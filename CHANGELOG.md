@@ -8,6 +8,21 @@ M2Office のサービス本体の版ごとの変更を、開発者と拡張機�
 
 仕様書・エージェント定義スキーマ・公開 API・拡張機能の版は、サービス本体の版とは独立しています（リリース規定 第2章）。
 
+## v0.43.1 WAF とログインの直し（2026-11-27）
+
+### 配備で行うこと
+- 移行・環境変数・権限の変更はなし
+- クラウドの形の VPS: `update.sh --tag v0.43.1 --allow-unsigned` のあと、`setup.sh` を走らせ直して Caddy の設定を作り直す（`deploy/vps/Caddyfile.template` の `(waf)` を変えた）。WAF を記録だけで見ている間は、「WAF の動き」の答えを `DetectionOnly` にする
+- 巻き戻し: 前の版に戻しても動く。Caddy の設定を戻すと、WAF の On の間は Google のログインが 403 で止まる
+
+### 修正
+- **Google からの戻りが WAF で止まる** — WAF を On にすると、Google が返す権限の名前 `scope` の `userinfo.profile` の `.profile` が、OS のファイルを探す規則（930120）に当たり、運営と会社のログインが本文の無い 403 で止まっていた。戻りの道（`/v1/ops/auth/callback`・`/v1/oauth/*/callback`・`/v1/oauth/google/login-callback`）では `scope` を OWASP の規則に当てない（`SecRule … id:10010 … ctl:ruleRemoveTargetByTag=OWASP_CRS;ARGS:scope`）。ほかの値と道は見続ける（仕様書 第20.4.6節、第 0.607.1 版）
+- **WAF の記録に何も残らない** — `SecAuditLogRelevantStatus "^999$"` では、Coraza は規則に当たった要求も残さず、WAF の記録と稼働状況の WAF の数が空だった。`^403$` にし、止めた要求（記録だけの間は、止めるはずだった要求）を残す
+- **見本の窓口の箱が、開発サーバーを長く動かすとメールを返さない** — 見本のメールの日付が起動の時刻を基準にしていたため、3 日を過ぎると読む範囲（直近 3 日）から外れ、smoke の問い合わせの記録の段 2 が落ちていた。いまの時刻の時の初めを基準にした（`packages/core/src/inquiries/mailbox.ts`）
+
+### 変更
+- **はじめかたと運営者マニュアル** — 利用者向けのはじめかた（`docs/getting-started-user/`、`npm run docs:getting-started-user-pdf`）を足した。運営者マニュアルの第 1 章「ログインできないとき」と第 13 章 手順 7「誤って止めたとき」に、WAF が止めたときの確かめ方を足した
+
 ## v0.43.0 秘書の読み取りと一覧のページ送り（2026-11-17）
 
 ### 配備で行うこと
