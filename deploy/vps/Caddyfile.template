@@ -30,21 +30,26 @@
 # WAF（Coraza と OWASP の規則）。記録は {{CADDY_LOG_DIR}}/waf-audit.log
 # 記録に残すのは基本の情報（A）・締め（H）・当たった規則（K）だけ。おすすめの設定（ABIJDEFHZ）のままでは、Cookie を含む要求のヘッダー（B）・
 # 要求と応答の中身（I・J・E）が残り、当たった規則が残らない（仕様書 第20.4.6節「ログ」。2026-11-03 に VPS で確かめた）
-# 残すのは規則に当たった要求だけ。おすすめの設定は、規則に当たらなくても応答が 400 番台・500 番台の要求を残す（SecAuditLogRelevantStatus）ので、
-# どの応答の番号にも当たらない値で打ち消す（仕様書 第 0.515.4 版。ログインの切れた画面の問い合わせ 401 が 1 日 2,000 件あまり残った）
+# 残すのは止めた要求（記録だけの間は、止めるはずだった要求）だけにする。Coraza は規則に当たっても、応答の番号が SecAuditLogRelevantStatus に
+# 合わない要求を残さない。止めたとき（記録だけの間の止めるはずだったときも）は 403 で判断するので、403 だけにする。どの番号にも合わない値にすると、
+# 何も残らない（仕様書 第 0.607.1 版。2026-11-27 に、On にして止めた要求が残っていなかった）。API が自分で返した 403 も行として残るが、
+# 当たった規則が無いので数えない（m2office-edge-status）
+# Google などからの戻り（運営と会社のログイン・Google 連携・ほかのサービスとの連携）では、相手が返す権限の名前 scope を規則に当てない。
+# userinfo.profile の .profile が OS のファイルを探す規則（930120）に当たり、ログインが 403 で止まった（第 0.607.1 版）。ほかの値は見続ける
 (waf) {
 	coraza_waf {
 		load_owasp_crs
 		directives `
 			Include @coraza.conf-recommended
 			Include @crs-setup.conf.example
+			SecRule REQUEST_FILENAME "@rx ^/v1/(?:ops/auth/callback|oauth/[a-z-]+/(?:login-)?callback)$" "id:10010,phase:1,pass,nolog,ctl:ruleRemoveTargetByTag=OWASP_CRS;ARGS:scope"
 			Include @owasp_crs/*.conf
 			SecRuleEngine {{WAF_ENGINE}}
 			SecAuditEngine RelevantOnly
 			SecAuditLog {{CADDY_LOG_DIR}}/waf-audit.log
 			SecAuditLogFormat JSON
 			SecAuditLogParts AHKZ
-			SecAuditLogRelevantStatus "^999$"
+			SecAuditLogRelevantStatus "^403$"
 		`
 	}
 }

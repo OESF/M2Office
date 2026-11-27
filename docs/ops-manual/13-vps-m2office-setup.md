@@ -188,7 +188,23 @@ cd / && sudo -u m2office node --env-file=/etc/m2office/m2office.env /opt/m2offic
 
 ### 手順 7. WAF を止める形にする（1〜2 週間後）
 
-WAF は記録だけで始めます。週に 1 回、記録（`/var/log/caddy/waf-audit.log`。8 日分を残す）を見て、ふだんの使い方で当たっているものが無いか確かめます。記録には、時刻・相手・要求の方法と道・当たった規則だけが残り、Cookie と要求の中身は残しません。どの規則に当たったかは、稼働状況の「セキュリティ」の「WAF の種類」でも見られます。当たっているものがあれば運営に知らせ、外す規則を決めてから、`setup.sh` を走らせ直して「WAF の動き」を `On` にします。
+WAF は記録だけで始めます。週に 1 回、記録（`/var/log/caddy/waf-audit.log`。8 日分を残す）を見て、ふだんの使い方で当たっているものが無いか確かめます。記録に残るのは、止めた要求（記録だけの間は、止めるはずだった要求）です。記録には、時刻・相手・要求の方法と道・当たった規則だけが残り、Cookie と要求の中身は残しません。どの規則に当たったかは、稼働状況の「セキュリティ」の「WAF の種類」でも見られます。当たっているものがあれば運営に知らせ、外す規則を決めてから、`setup.sh` を走らせ直して「WAF の動き」を `On` にします。
+
+#### 誤って止めたとき
+
+ふだんの使い方の画面が「HTTP ERROR 403」（本文の無い 403）で止まったら、WAF が止めています。Caddy の記録で、止めた道と当たった規則を確かめます。
+
+```bash
+sudo journalctl -u caddy --since "1 hour ago" | grep -oE 'id \\"[0-9]+|msg \\"[^\\]+|uri \\"[^?\\]+' | sort | uniq -c
+```
+
+`949110`（点数が基準を超えた）は締めの規則なので、それ以外の番号が当たった規則です。急ぐときは、「WAF の動き」を記録だけに戻してから運営に知らせます。
+
+```bash
+sudo sed -i 's/SecRuleEngine On/SecRuleEngine DetectionOnly/' /etc/caddy/Caddyfile && sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
+```
+
+外す規則と値が決まったら、`deploy/vps/Caddyfile.template` の `(waf)` に足し、`setup.sh` を走らせ直します。2026-11-27 には、Google からの戻りの `scope` の `userinfo.profile` が、OS のファイルを探す規則（930120）に当たってログインが止まりました。いまの雛形では、戻りの道の `scope` を規則に当てません。
 
 ### 手順 8. 更新する
 

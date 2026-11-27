@@ -145,14 +145,22 @@ test('setup.sh: 公開前の確認の名前とハッシュは両方か空で、�
   assert.ok(!ok(`$2a$14$${'A'.repeat(52)}`), '短いハッシュは断る');
 });
 
-test('ログ: アクセスのログは毎日入れ替えて 28 日、前のページの URL の問い合わせも残さない。WAF の記録は当たった規則まで・Cookie と中身は残さず 8 日', () => {
+test('ログ: アクセスのログは毎日入れ替えて 28 日、前のページの URL の問い合わせも残さない。WAF の記録は止めた要求の当たった規則まで・Cookie と中身は残さず 8 日。戻りの道の scope は規則に当てない', () => {
   const file = readFileSync(join(render('no'), 'Caddyfile'), 'utf8');
   assert.match(file, /roll_interval 24h\n\t\t\troll_keep_for 672h/);
   assert.match(file, /request>headers>Referer regexp \\\?\.\*\$ \?\*\*\*/);
   // おすすめの設定（ABIJDEFHZ）を読み込んだ後で、残す部分を基本の情報・締め・当たった規則に絞る（第20.4.6節「ログ」）
   assert.match(file, /Include @coraza\.conf-recommended[\s\S]*SecAuditLogParts AHKZ\n/);
-  // 規則に当たらなくても応答の番号で残す設定（おすすめの設定は 400 番台・500 番台）を、どの応答にも当たらない値で打ち消す（第 0.515.4 版）
-  assert.match(file, /SecAuditLogParts AHKZ\n\t+SecAuditLogRelevantStatus "\^999\$"\n/);
+  // 残すのは止めた要求（記録だけの間は止めるはずだった要求）。Coraza は規則に当たっても応答の番号が合わないと残さないので、
+  // どの番号にも合わない値にすると何も残らない（第 0.607.1 版。第 0.515.4 版の ^999$ で起きた）
+  assert.match(file, /SecAuditLogParts AHKZ\n\t+SecAuditLogRelevantStatus "\^403\$"\n/);
+  // Google などからの戻りの道では、相手が返す権限の名前 scope を規則に当てない（userinfo.profile が 930120 に当たった。第 0.607.1 版）
+  const exclusion = file.match(/SecRule REQUEST_FILENAME "@rx ([^"]+)" "id:10010,phase:1,pass,nolog,ctl:ruleRemoveTargetByTag=OWASP_CRS;ARGS:scope"/);
+  assert.ok(exclusion, '戻りの道で scope を外す規則がある');
+  assert.ok(file.indexOf(exclusion[0]) < file.indexOf('Include @owasp_crs/*.conf'), 'OWASP の規則より前に置く');
+  const callback = new RegExp(exclusion[1]!);
+  for (const p of ['/v1/ops/auth/callback', '/v1/oauth/google/login-callback', '/v1/oauth/google/callback', '/v1/oauth/connection/callback', '/v1/oauth/canva/callback']) assert.ok(callback.test(p), p);
+  for (const p of ['/v1/oauth/google/start', '/v1/ops/tenants', '/v1/oauth/google/callback/x', '/v1/me']) assert.ok(!callback.test(p), p);
   const body = readFileSync(setup, 'utf8');
   assert.match(body, /waf-audit\.log \{\\n\\tdaily\\n\\trotate 8\\n\\tmaxage 8/);
   assert.match(body, /\/etc\/logrotate\.d\/m2office-waf/);
