@@ -173,8 +173,12 @@ export class GoogleMailbox implements Mailbox {
   }
 }
 
-/** 見本の箱の基準の時刻（同じプロセスの中では同じ日時を返す）。 */
-const MOCK_BASE = Date.now();
+/**
+ * 見本の箱の基準の時刻（いまの時刻の、時の初め）。同じ時間の中では同じ日時を返す。
+ * 起動の時刻にすると、開発サーバーを 3 日より長く動かしたときに、見本のメールが読む範囲（直近 3 日）から外れて 1 通も読めなくなる
+ * （2026-11-27 の自動テストで起きた）。時が変わって日時がずれても、読んだメールは ID で見分けるので、二重には残らない。
+ */
+const mockBase = (): number => Math.floor(Date.now() / 3_600_000) * 3_600_000;
 
 /** 見本の箱が送ったメール（会社ごと。プロセスの記憶だけ。外には何も送らない）。 */
 const mockSent = new Map<string, MailItem[]>();
@@ -212,7 +216,8 @@ export class MockMailbox implements Mailbox {
   }
 
   private inbox(): MailItem[] {
-    const at = (h: number) => new Date(MOCK_BASE - h * 3_600_000).toISOString();
+    const base0 = mockBase();
+    const at = (h: number) => new Date(base0 - h * 3_600_000).toISOString();
     const d = this.domain;
     const base = (x: Partial<MailItem> & Pick<MailItem, 'id' | 'from' | 'subject' | 'body'>): MailItem => {
       const f = parseAddress(x.from);
