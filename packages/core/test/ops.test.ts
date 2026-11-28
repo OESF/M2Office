@@ -9,7 +9,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
-import { checkNewTenant, operatorCan, parseOpsDomains, opsDomainAllowed, OpsAppSide, OpsRuleError, OpsStore, proxyAllowed, ProxyAccessStore, tenantsCsv, welcomeText } from '../src/index.js';
+import { checkNewTenant, operatorCan, parseOpsDomains, opsDomainAllowed, opsSharedDomain, OpsAppSide, OpsRuleError, OpsStore, proxyAllowed, ProxyAccessStore, tenantsCsv, welcomeText } from '../src/index.js';
 
 test('会社を作る入力: 整え、規則・予約語・ドメインを確かめる', () => {
   const ok = checkNewTenant({ subdomain: ' Acme ', name: 'アクメ', domain: '@ACME.example', admin: 'Boss@acme.example' });
@@ -64,6 +64,15 @@ test('運営者に許すドメイン: カンマか空白で複数並べ、小文
   assert.equal(opsDomainAllowed('anyone@anywhere.example', []), true, '空なら制限しない（開発だけ）');
 });
 
+test('運営者のドメインだけは、ほかの会社と重ねて会社を作れる。空なら重ねない（第23.8.15節、第 0.608.0 版）', () => {
+  const domains = parseOpsDomains('ops.example,partner.example.co.jp');
+  assert.equal(opsSharedDomain('ops.example', domains), true);
+  assert.equal(opsSharedDomain(' Partner.Example.co.jp ', domains), true);
+  assert.equal(opsSharedDomain('acme.example', domains), false);
+  assert.equal(opsSharedDomain('x.ops.example', domains), false, 'サブドメインは別のドメイン');
+  assert.equal(opsSharedDomain('ops.example', []), false, '運営者のドメインが無ければ、どのドメインも重ねない');
+});
+
 test('ロール: 運営管理者はすべて、サポートは会社まで、監視は見るだけ', () => {
   assert.equal(operatorCan('admin', 'operator.manage'), true);
   assert.equal(operatorCan('support', 'tenant.create'), true);
@@ -100,6 +109,13 @@ test('運営のロール: 顧客の表と関数に届かず、決めた関数で
     assert.equal(id, `t-${sub}`);
     await assert.rejects(store.createTenant({ subdomain: sub, name: 'x', domain: `other-${sub}.example`, admin: `a@other-${sub}.example`, status: 'trial' }, 'op-test'),
       (e: unknown) => e instanceof OpsRuleError && e.code === 'subdomain_taken');
+    // 同じドメインは断る。運営者のドメインとして重ねてよいときだけ作れる（申し込みの口の 6 つの引数の形は断ったまま）
+    await assert.rejects(store.createTenant({ subdomain: `${sub}-b`, name: 'x', domain: `${sub}.example`, admin: `a@${sub}.example`, status: 'trial' }, 'op-test'),
+      (e: unknown) => e instanceof OpsRuleError && e.code === 'domain_taken');
+    await assert.rejects(owner.query('select ops.create_tenant($1,$2,$3,$4,$5,$6)', [`${sub}-b`, 'x', `${sub}.example`, `a@${sub}.example`, 'trial', 'signup']), /domain_taken/);
+    assert.equal(await store.createTenant({ subdomain: `${sub}-b`, name: '重ねた会社', domain: `${sub}.example`, admin: `a@${sub}.example`, status: 'trial' }, 'op-test', { sharedDomain: true }), `t-${sub}-b`);
+    const shared = await owner.query(`select detail->>'sharedDomain' as s from audit_events where tenant_id = $1 and action = 'tenant.create'`, [`t-${sub}-b`]);
+    assert.equal(shared.rows[0]?.s, 'true');
     const row = (await store.tenantOverview()).find((t) => t.id === id);
     assert.equal(row?.usersActive, 1);
     assert.equal(row?.usersInvited, 1);
@@ -135,7 +151,7 @@ test('運営のロール: 顧客の表と関数に届かず、決めた関数で
       await appPool.end();
     }
   } finally {
-    await owner.query('delete from tenants where id = $1', [`t-${sub}`]);
+    await owner.query('delete from tenants where id = any($1)', [[`t-${sub}`, `t-${sub}-b`]]);
     await owner.end();
     await pool.end();
   }

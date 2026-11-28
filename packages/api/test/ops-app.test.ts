@@ -19,7 +19,7 @@ function fakeStore() {
   const sessions = new Map<string, { operatorId: string; verified: boolean }>();
   const passkeys: { id: string; operatorId: string; publicKey: string; counter: number; transports: string[]; name: string }[] = [];
   const codes = new Map<string, string>([['op-mon', 'GOOD-CODE-0001']]);
-  const created: NewTenantInput[] = [];
+  const created: (NewTenantInput & { sharedDomain?: boolean })[] = [];
   const audits: string[] = [];
   let n = 0;
   // 運営の税率の表（第15.1.1.1節）。はじめは空（同梱の表を出す）
@@ -46,7 +46,7 @@ function fakeStore() {
     checkEnrollCode: async (operatorId: string, code: string, consume: boolean) => { const ok = codes.get(operatorId) === code; if (ok && consume) codes.delete(operatorId); return ok; },
     revokeSession: async () => undefined,
     audit: async (_op: string, action: string) => { audits.push(action); },
-    createTenant: async (input: NewTenantInput) => { created.push(input); return `t-${input.subdomain}`; },
+    createTenant: async (input: NewTenantInput, _op: string, opts: { sharedDomain?: boolean } = {}) => { created.push({ ...input, sharedDomain: opts.sharedDomain === true }); return `t-${input.subdomain}`; },
     tenantDetail: async (id: string) => (id === 't-acme' ? { tenant: { id, subdomain: 'acme' } } : null),
     listAuditFor: async () => [],
     tenantOverview: async () => [{ name: '=cmd', subdomain: 'acme', workspaceDomain: null, status: 'trial', createdAt: '', usersActive: 0, usersInvited: 0, users30d: 0, lastUsedAt: null,
@@ -113,6 +113,18 @@ test('会社を作る: 入力を確かめ、ログインの URL と案内の文�
   assert.ok(audits.includes('tenant.create'));
   const mon = await login(app, 'mon@ops.example');
   assert.equal((await post(mon, { subdomain: 'beta', name: 'b', domain: 'b.example', admin: 'a@b.example' })).status, 403);
+});
+
+test('会社を作る: 運営者のドメインのときだけ、ほかの会社と重ねてよいと保存の口に伝える（第23.8.15節）', async () => {
+  const { store, created } = fakeStore();
+  const app = opsApp({ store, config: { ...config, googleDomains: ['ops.example'] }, log });
+  const admin = await login(app, 'admin@ops.example');
+  const post = (body: unknown) => app.request('/v1/ops/tenants', {
+    method: 'POST', headers: { ...OPS, origin: 'https://ops.lvh.me:3100', cookie: admin.cookie, 'x-csrf-token': admin.csrfToken, 'content-type': 'application/json' }, body: JSON.stringify(body),
+  });
+  assert.equal((await post({ subdomain: 'playground', name: '試し', domain: 'ops.example', admin: 'admin@ops.example' })).status, 201);
+  assert.equal((await post({ subdomain: 'acme', name: 'アクメ', domain: 'acme.example', admin: 'boss@acme.example' })).status, 201);
+  assert.deepEqual(created.map((t) => [t.subdomain, t.sharedDomain]), [['playground', true], ['acme', false]]);
 });
 
 test('会社の詳細と CSV は開いたことを残す。運営主体の設定は運営管理者だけ', async () => {

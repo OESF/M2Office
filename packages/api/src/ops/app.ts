@@ -9,7 +9,7 @@
 import { Hono, type Context, type Next } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { runtimeEnvironment, sampleDays, inferenceText, localLlmFromEnv, deploymentFromEnv,
-  buildGoogleLoginUrl, createPkce, exchangeGoogleLoginCode, googleUserInfo, checkNewTenant, operatorCan, opsDomainAllowed, OPERATOR_ROLES,
+  buildGoogleLoginUrl, createPkce, exchangeGoogleLoginCode, googleUserInfo, checkNewTenant, operatorCan, opsDomainAllowed, opsSharedDomain, OPERATOR_ROLES,
   tenantErrorText, welcomeText, tenantsCsv, statusNoticeText, SUSPEND_REASONS, LOCK_REASONS, OpsRuleError,
   OPS_PASSKEY_MAX, parseLogFilter, logExportZip, SYSTEM_LOG_PAGE, SYSTEM_LOG_EXPORT_MAX, SYSTEM_LOG_KEEP_DAYS, appPath, loadOpsManual, searchOpsManual, readOpsManualImage,
   checkGeminiText, defaultGeminiModels, jstMonth, readCloudBackupRun, readRestorePoints, cloudBackupView, readEdgeStatus, edgeStatusView, opsHealth, type CheckResult, type SecretBox,
@@ -956,10 +956,12 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
     const checked = checkNewTenant(await c.req.json().catch(() => ({})));
     if (!checked.ok) return c.json({ error: checked.error }, 400);
     const op = c.get('operator');
+    // 運営者のドメインだけは、ほかの会社と重ねて作れる（試しや見せる用の会社。第23.8.15節）
+    const sharedDomain = opsSharedDomain(checked.value.domain, config.googleDomains);
     try {
-      const id = await store.createTenant(checked.value, op.id);
+      const id = await store.createTenant(checked.value, op.id, { sharedDomain });
       const v = checked.value;
-      await store.audit(op.id, 'tenant.create', 'tenant', id, { subdomain: v.subdomain, domain: v.domain, admin: v.admin, status: v.status });
+      await store.audit(op.id, 'tenant.create', 'tenant', id, { subdomain: v.subdomain, domain: v.domain, admin: v.admin, status: v.status, ...(sharedDomain ? { sharedDomain } : {}) });
       const loginUrl = tenantLoginUrl(originOf(c), v.subdomain);
       return c.json({ id, loginUrl, welcome: welcomeText({ name: v.name, loginUrl, admin: v.admin, domain: v.domain }) }, 201);
     } catch (err) {

@@ -1034,12 +1034,13 @@ export class OpsStore {
   /**
    * 会社と最初の管理者を作る。
    *
+   * @param opts.sharedDomain ほかの会社と同じドメインでも作る（運営者のドメインのときだけ。`opsSharedDomain` で決める。第23.8.15節）
    * @throws {OpsRuleError} サブドメイン・ドメインが使われているなど
    */
-  async createTenant(input: NewTenantInput, operatorId: string): Promise<string> {
+  async createTenant(input: NewTenantInput, operatorId: string, opts: { sharedDomain?: boolean } = {}): Promise<string> {
     try {
-      const { rows } = await this.pool.query('select ops.create_tenant($1,$2,$3,$4,$5,$6) as id',
-        [input.subdomain, input.name, input.domain, input.admin, input.status, operatorId]);
+      const { rows } = await this.pool.query('select ops.create_tenant($1,$2,$3,$4,$5,$6,$7) as id',
+        [input.subdomain, input.name, input.domain, input.admin, input.status, operatorId, opts.sharedDomain === true]);
       return rows[0].id as string;
     } catch (err) { rethrow(err); }
   }

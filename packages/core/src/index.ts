@@ -267,7 +267,7 @@ export {
 } from './machine/index.js';
 export {
   RESERVED_SUBDOMAINS, OPERATOR_ROLES,
-  operatorCan, parseOpsDomains, opsDomainAllowed, checkNewTenant, tenantErrorText, welcomeText, tenantsCsv, statusNoticeText, SUSPEND_REASONS, LOCK_REASONS,
+  operatorCan, parseOpsDomains, opsDomainAllowed, opsSharedDomain, checkNewTenant, tenantErrorText, welcomeText, tenantsCsv, statusNoticeText, SUSPEND_REASONS, LOCK_REASONS,
   type OperatorRole, type OpsAction, type NewTenantInput,
   OpsStore, OpsRuleError, sha256 as opsSha256,
   type Operator, type OpsSession, type TenantOverview, type OpsAuditEntry,

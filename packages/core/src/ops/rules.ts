@@ -57,6 +57,16 @@ export function operatorCan(role: OperatorRole, action: OpsAction): boolean {
   return role === 'support' && (action === 'tenant.create' || action === 'tenant.status' || action === 'tenant.suspend' || action === 'demo.manage');
 }
 
+/**
+ * そのドメインで、ほかの会社と重ねて会社を作ってよいか（運営者のドメインだけ。仕様書 第23.8.15節、第 0.608.0 版）。
+ * 運営が試しや見せる用の会社をいくつも作るため。マスター管理画面から作るときだけ使い、申し込みのページでは使わない。
+ *
+ * @param domains 運営者に許すドメイン（{@link parseOpsDomains}）。空なら、どのドメインも重ねられない（{@link opsDomainAllowed} と違い、空を「制限しない」と読まない）
+ */
+export function opsSharedDomain(domain: string, domains: readonly string[]): boolean {
+  return domains.includes(domain.trim().toLowerCase());
+}
+
 /** 停止の理由の種類（第23.8.6節）。 */
 export const SUSPEND_REASONS = { unpaid: '未入金', violation: '規約違反', other: 'そのほか' } as const;
 /** 緊急停止の理由の種類（第23.8.6節）。 */
