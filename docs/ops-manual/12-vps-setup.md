@@ -255,6 +255,14 @@ ping -c 3 10.66.0.1
 
 `sudo wg show` の `latest handshake` に時刻が出ていれば、つながっています。
 
+5. 手元のアプリで、トンネルの「オンデマンド」を入れる（トンネルの管理の画面で `m2office-cloud-1` を選び、「編集」で「イーサネット」と「Wi-Fi」に印を付けて保存する）。入れないと、端末の再起動やスリープのあとにトンネルが切れたままになり、SSH にもマスター管理画面にも届かなくなります。`AllowedIPs` が `10.66.0.1/32` なので、いつもつないでいても、ふだんの通信は網を通りません
+
+Mac の WireGuard のアプリはメニューバーだけに出ます（Dock にも窓にも出ません）。メニューバーのアイコンから「トンネルを管理」を選ぶと、管理の画面が開きます。Mac でオンデマンドが入ったかは、次で `OnDemandEnabled : TRUE` と出るかで確かめます。
+
+```bash
+scutil --nc show "m2office-cloud-1" | grep OnDemand
+```
+
 #### SSH を WireGuard の網からだけにする
 
 まず、WireGuard の網から SSH を受ける規則を足します。
@@ -291,7 +299,7 @@ Host m2office-cloud-1
 
 | 操作 | 行うこと |
 |---|---|
-| 足す | 上の「手元の端末を登録する」を、その人に 2 を、VPS で 3 を行う。網のアドレスは、まだ使っていない次の番号にする。SSH で入る人なら、手順 2 のとおり自分の名前の利用者も作る |
+| 足す | 上の「手元の端末を登録する」を、その人に 1・2・4・5 を、VPS で 3 を行う。網のアドレスは、まだ使っていない次の番号にする。SSH で入る人なら、手順 2 のとおり自分の名前の利用者も作る |
 | 運営者（画面だけ） | マスター管理画面だけを使う運営者も同じく足す。VPS の利用者は作らない（SSH には入れない） |
 | 外す | `/etc/wireguard/wg0.conf` からその人の `[Peer]` の 4 行を消し（`sudo nano /etc/wireguard/wg0.conf`）、`sudo bash -c 'wg syncconf wg0 <(wg-quick strip wg0)'` で効かせる。VPS の利用者も消す（`sudo deluser --remove-home <名前>`） |
 | 記録 | 足した・外した日と人と網のアドレスを、作業の記録に残す |
@@ -332,7 +340,7 @@ M2Office の設定の置き場（`/etc/m2office`）の見張りは、セット�
 | 症状 | まず確かめること |
 |---|---|
 | SSH で入れなくなった | Xserver の管理画面のコンソールで入り、`/etc/ssh/sshd_config.d/10-hardening.conf` と `sudo ufw status` を確かめる。直したら `sudo systemctl reload ssh` |
-| WireGuard でつながらない | 手元のアプリでトンネルが有効か。VPS の上で `sudo wg show`（自分の `peer` があるか・`latest handshake` が出るか）と `sudo systemctl status wg-quick@wg0`。Xserver のパケットフィルターに UDP 51820 があるか。どうしても入れなければ、Xserver の管理画面のコンソールで入る |
+| WireGuard でつながらない | 手元のアプリでトンネルが有効か（再起動のあとに切れていたら、手順 8 の「手元の端末を登録する」の 5 のオンデマンドを入れる。Mac なら `scutil --nc list` で `Connected` か）。VPS の上で `sudo wg show`（自分の `peer` があるか・`latest handshake` が出るか）と `sudo systemctl status wg-quick@wg0`。Xserver のパケットフィルターに UDP 51820 があるか。どうしても入れなければ、Xserver の管理画面のコンソールで入る |
 | メモリが足りず遅い | `free -h` と `top`。スワップを毎日使っていれば、運営に知らせてプランを上げる |
 | 自動の再起動が困る時間に起きた | `/etc/apt/apt.conf.d/52m2office-reboot` の時刻を確かめる（M2Office の更新の 3 時と重ねない） |
 
