@@ -124,7 +124,9 @@ function ctx(repo: ReturnType<typeof fakeRepo>, notices?: NoticeService, userId 
 
 test('ツール notices.list: 本人宛てを返し、初めて返したものを「載せた」と記録する。読むだけ', async () => {
   const { repo, notices } = setup();
-  await notices.create('t1', 'u-a', { title: '年末調整の書類', body: '総務へ', all: true, dueOn: '2026-12-05' }, NOW);
+  // 道具はいまの日付で期限切れを見るので、期限はいまから先にする（日付を決め打ちすると、その日を過ぎてから落ちる）
+  const dueOn = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+  await notices.create('t1', 'u-a', { title: '年末調整の書類', body: '総務へ', all: true, dueOn }, NOW);
   const tool = registry.get('notices.list')!;
   assert.equal(tool.risk, 'read');
   const first = await tool.invoke({}, ctx(repo, notices)) as { notices: { title: string; isNew: boolean }[] };
