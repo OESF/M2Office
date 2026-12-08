@@ -15,7 +15,7 @@ import {
   PostgresRepository, ToolRegistry, BUILTIN_TOOLS, GoogleDataRetention, GoogleRevocation, agentUsesGoogle,
   RunEngine, Secretary, OFFICIAL_AGENTS, buildConnector, LocalFileStore,
   BillingAppStore, paymentProviderName, createLoggerFromEnv, HelpCatalog, BufferedHealthSink, PostgresHealthStore, installHealthSink, installPoolLogger, keepAliveOnTransientErrors, workerDown, PostgresApiGapStore, installApiGapSink, createPool, OpsAppSide, ProxyAccessStore, type HealthStore, parseArticle, parseManual, ExtensionHub, HttpMcpClient, loadExtensions,
-  TenantAiResolver, platformAi, secretBoxFromEnv, enqueueJob, LOOKUP_AGENT_ID, deploymentFromEnv, localLlmFromEnv,
+  TenantAiResolver, platformAi, platformKeyAllowed, secretBoxFromEnv, enqueueJob, LOOKUP_AGENT_ID, deploymentFromEnv, localLlmFromEnv,
   defaultGeminiModels, ConnectionCredentials, type ConnectionAuthProvider,
   PostgresChatInboxStore, type ChatInboxStore,
   CardService, PostgresContactStore, cardsAccess, type ContactStore, GoogleContactsService, TerminalService, PostgresTerminalStore, BulkMailService, PostgresBulkMailStore, NoticeService, PostgresNoticeStore,
@@ -443,7 +443,8 @@ export function buildDeps(): AppDeps {
   const billingStore = new BillingAppStore(createPool(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office', { max: 2, name: 'billing' }));
   const cardReady = paymentProviderName(process.env) !== null;
   const ai = new TenantAiResolver({
-    platformAllowed: async (tenantId) => (await billingStore.category(tenantId)) === 'none',
+    // 運営の鍵はクラウドの形では体験版だけ（第23.4.5節、ADR-0151）
+    platformAllowed: async (tenantId) => platformKeyAllowed(deploymentFromEnv(process.env), tenantId),
     repo, box, fallbackLlm: llm, fallbackResearch: research, meter: aiMeter,
     platformKey: platform.platformKey, platformKeyOf: () => platformSource.key(), testMode: platform.testMode,
     defaults: defaultGeminiModels(),

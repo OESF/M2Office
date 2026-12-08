@@ -145,7 +145,7 @@ export function connectionsRoute(deps: AppDeps) {
         localConfigured: deps.ai.localLlm().name === 'local',
       },
       gemini: {
-        // 運営の鍵を使えない会社（クラウド版のスターターと有料の会社。第23.4.5節）は、自社の鍵だけ
+        // 運営の鍵を使えない会社（クラウドの形では体験版のほかすべて。第23.4.5節、ADR-0151）は、自社の鍵だけ
         mode: platformAllowed ? gmeta.mode ?? 'platform' : 'byok',
         platformAllowed,
         keyRegistered: !!gemini?.secretEnc,
@@ -425,6 +425,9 @@ export function connectionsRoute(deps: AppDeps) {
    */
   app.post('/google/login-audit/connect', async (c) => {
     const { tenant, user } = c.get('ctx');
+    // 戻る画面。セットアップウィザード（`/setup`）から始めたときはそこへ、ほかは管理者ページへ（第6.10.3節 段 3.1）
+    const body = await c.req.json<{ back?: unknown }>().catch(() => ({} as { back?: unknown }));
+    const back = body.back === '/setup' ? '/setup' : '/admin/connectors/google';
     const conn = await googleLoginConnection(deps.repo, tenant.id);
     if (conn.state === 'na') return c.json({ error: 'Google Workspace の会社のドメインでログインしている会社だけが使えます' }, 409);
     if (deps.connector.sourceFor(tenant.id) === 'mock') {
@@ -438,7 +441,7 @@ export function connectionsRoute(deps: AppDeps) {
     if (!client) return c.json({ error: '先に OAuth クライアントを登録してください' }, 409);
     const { verifier, challenge } = createPkce();
     const state = deps.oauth.states.issue({
-      tenantId: tenant.id, userId: user.id, codeVerifier: verifier, returnTo: returnTo(c, '/admin/connectors/google'), purpose: 'google-login-audit',
+      tenantId: tenant.id, userId: user.id, codeVerifier: verifier, returnTo: returnTo(c, back), purpose: 'google-login-audit',
     });
     const url = buildGoogleAuthUrl({
       clientId: client.clientId, redirectUri: deps.oauth.redirectUri, scopes: GOOGLE_LOGIN_SCOPES, state, codeChallenge: challenge, selectAccount: true, onlyTheseScopes: true,

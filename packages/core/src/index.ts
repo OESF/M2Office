@@ -109,7 +109,7 @@ export * from './files/index.js';
 export { SecretBox, secretBoxFromEnv } from './secrets/box.js';
 export { fetchGooglePhoto, isGooglePhotoUrl, MAX_PHOTO_BYTES } from './google/photo.js';
 export {
-  TenantAiResolver, platformAi, type GeminiModels, type GeminiSettingsMeta, type ResolvedGemini, type TenantAiResolverDeps,
+  TenantAiResolver, platformAi, platformKeyAllowed, type GeminiModels, type GeminiSettingsMeta, type ResolvedGemini, type TenantAiResolverDeps,
 } from './secrets/tenant-ai.js';
 export { checkGeminiText, checkGeminiLive, type CheckResult } from './secrets/gemini-check.js';
 export {

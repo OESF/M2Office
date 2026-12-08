@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   AI_NOT_CONFIGURED_MESSAGE, AiNotConfiguredError, OFFICIAL_AGENTS, RunEngine, SecretBox, Secretary, TenantAiResolver,
-  ToolRegistry, BUILTIN_TOOLS, MockWorkspaceConnector, MemoryFileStore, UnconfiguredLlmProvider, platformAi,
+  ToolRegistry, BUILTIN_TOOLS, MockWorkspaceConnector, MemoryFileStore, UnconfiguredLlmProvider, platformAi, platformKeyAllowed,
   type Repository,
 } from '../src/index.js';
 
@@ -87,6 +87,20 @@ test('スターターと有料の会社は運営の鍵を使わない。自社�
   assert.equal((await of()).source, 'platform');
 });
 
+
+test('運営の鍵を使えるのは、クラウドの形では体験版の会社だけ。ローカル・自社運用はどの会社も使える。自動テストの形はスタブで答える（ADR-0151）', async () => {
+  assert.equal(platformKeyAllowed('cloud', 'd-abc123'), true, '体験版の会社');
+  assert.equal(platformKeyAllowed('cloud', 't-playground'), false, '区分の無い会社・「請求しない」の会社も自社の鍵');
+  assert.equal(platformKeyAllowed('onsite', 't-office'), true, 'ローカル・自社運用の配備の鍵は、その会社自身の鍵');
+  const repo = { getTenantCredential: async () => null, getTenantSettings: async () => ({}) } as unknown as Repository;
+  const stub = new TenantAiResolver({
+    repo, box: new SecretBox('k'), fallbackLlm: { name: 'stub' } as unknown as LlmProvider, fallbackResearch: platformAi({}).research, platformKey: null,
+    defaults: { fast: 'f', standard: 's', advanced: 'a', research: 'r', live: 'l' }, baseUrl: 'http://x', testMode: true,
+    platformAllowed: async (t) => platformKeyAllowed('cloud', t),
+  });
+  assert.equal(await stub.platformAllowedFor('t-playground'), true);
+  assert.equal(stub.hasPlatformKey(), true);
+});
 
 test('運営の鍵を使えない会社は、前に「運営一括」を選んだままでも、登録した自社の鍵で動く（第23.4.5節）', async () => {
   const box = new SecretBox('k');

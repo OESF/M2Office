@@ -170,8 +170,8 @@ function usePlatformAiAlert(): string | null {
         const used = s.month.usedJpy;
         const yen = (v: number) => `${v.toLocaleString('ja-JP')} 円`;
         setText(!cap || used < cap * 0.8 ? null : used >= cap
-          ? `運営の鍵の今月の AI の費用が全体の上限に達し、運営の鍵を使う会社の AI を止めています（${yen(used)} ／ ${yen(cap)}）`
-          : `運営の鍵の今月の AI の費用が全体の上限の 8 割を超えました（${yen(used)} ／ ${yen(cap)}）`);
+          ? `体験版の鍵の今月の AI の費用が全体の上限に達し、体験版の AI を止めています（${yen(used)} ／ ${yen(cap)}）`
+          : `体験版の鍵の今月の AI の費用が全体の上限の 8 割を超えました（${yen(used)} ／ ${yen(cap)}）`);
       }).catch(() => setText(null));
     };
     load();
@@ -1229,7 +1229,8 @@ function OperatorProfileCard({ me }: { me: OpsMe }) {
 
 /**
  * 運営の AI（仕様書 第23.8.14節「マスター管理画面の設定を広げる」）。運営の鍵は書くだけで、画面には末尾の 4 文字しか出さない。
- * 保存の前に Gemini に試し、通らなければ保存しない。会社ごとの上限の既定と、運営の鍵の全体の月の上限。
+ * 第 0.609.0 版で、運営の鍵は体験版だけが使うので、画面では「体験版の鍵」と呼ぶ（第23.4.5節、ADR-0151）。
+ * 保存の前に Gemini に試し、通らなければ保存しない。体験版の会社ごとの月の上限の既定と、体験版の鍵の全体の月の上限。
  */
 function AiSettingsCard({ me }: { me: OpsMe }) {
   const [s, setS] = useState<OpsAiSettingsView | null>(null);
@@ -1262,9 +1263,9 @@ function AiSettingsCard({ me }: { me: OpsMe }) {
       {s && (
         <>
           <dl className="kv">
-            <dt>運営の鍵（Gemini）</dt>
+            <dt>体験版の鍵（Gemini）</dt>
             <dd>{s.key.source === 'none' ? <span className="badge warn">{keyText}</span> : keyText}</dd>
-            <dt>今月の運営の鍵の費用（{s.month.month}）</dt>
+            <dt>今月の体験版の鍵の費用（{s.month.month}）</dt>
             <dd>{yenText(used)}{s.platformCapJpy ? ` ／ 全体の上限 ${yenText(s.platformCapJpy)}（${pct}%）` : ''}
               {pct !== null && pct >= 100 ? <span className="badge danger">上限に達しています</span> : pct !== null && pct >= 80 ? <span className="badge warn">8 割を超えました</span> : null}</dd>
           </dl>
@@ -1276,7 +1277,7 @@ function AiSettingsCard({ me }: { me: OpsMe }) {
             }, 'つながりませんでした')}>つながるか試す</button>
             {edit && s.key.source === 'screen' && (
               <button className="btn danger small" disabled={busy} onClick={() => {
-                if (!confirm('画面で入れた運営の鍵を削除しますか？（配備の設定の鍵があれば、それに戻ります）')) return;
+                if (!confirm('画面で入れた体験版の鍵を削除しますか？（配備の設定の鍵があれば、それに戻ります）')) return;
                 void run(async () => { await opsApi.deleteAiKey(); return '削除しました'; }, '削除できませんでした');
               }}>画面の鍵を削除</button>
             )}
@@ -1287,7 +1288,7 @@ function AiSettingsCard({ me }: { me: OpsMe }) {
                 <div className="field span-8">
                   <label>{s.key.source === 'screen' ? '新しい鍵に入れ替える' : '鍵を入れる'}</label>
                   <div className="row">
-                    <input type="password" aria-label="運営の鍵" autoComplete="off" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} style={{ flex: 1 }} />
+                    <input type="password" aria-label="体験版の鍵" autoComplete="off" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} style={{ flex: 1 }} />
                     <button className="btn small" disabled={busy || !key.trim()} onClick={() => void run(async () => {
                       const r = await opsApi.setAiKey(key.trim()); setKey('');
                       return `試して通ったので保存しました（${r.ms} ms）。1 分以内にすべての処理で替わります`;
@@ -1297,13 +1298,13 @@ function AiSettingsCard({ me }: { me: OpsMe }) {
               </div>
               <div className="form-grid">
                 <div className="field span-4">
-                  <label>会社ごとの月の上限の既定（円）</label>
-                  <input type="number" aria-label="会社ごとの月の上限の既定（円）" min={1} step={1} className="num-input" value={caps.tenant} placeholder={s.envTenantCapJpy ? `配備の設定 ${s.envTenantCapJpy}` : '上限なし'}
+                  <label>体験版の会社ごとの月の上限の既定（円）</label>
+                  <input type="number" aria-label="体験版の会社ごとの月の上限の既定（円）" min={1} step={1} className="num-input" value={caps.tenant} placeholder={s.envTenantCapJpy ? `配備の設定 ${s.envTenantCapJpy}` : '上限なし'}
                     onChange={(e) => setCaps({ ...caps, tenant: e.target.value })} />
                 </div>
                 <div className="field span-4">
-                  <label>運営の鍵の全体の月の上限（円）</label>
-                  <input type="number" aria-label="運営の鍵の全体の月の上限（円）" min={1} step={1} className="num-input" value={caps.platform} placeholder="上限なし" onChange={(e) => setCaps({ ...caps, platform: e.target.value })} />
+                  <label>体験版の鍵の全体の月の上限（円）</label>
+                  <input type="number" aria-label="体験版の鍵の全体の月の上限（円）" min={1} step={1} className="num-input" value={caps.platform} placeholder="上限なし" onChange={(e) => setCaps({ ...caps, platform: e.target.value })} />
                 </div>
                 <div className="field span-12">
                   <button className="btn small" disabled={busy} onClick={() => void run(async () => {

@@ -2937,7 +2937,7 @@ export const api = {
     /** Google のログインの記録の担当の許可の状態（不正の兆しの見張りの段 3）。 */
     googleLoginAudit: () => call<GoogleLoginAuditStatus>('/admin/connections/google/login-audit'),
     /** 担当の許可をつなぐ（Google の認可の画面の URL。見本の会社ではすぐつなぐ）。 */
-    connectGoogleLoginAudit: () => call<{ url?: string; connected?: true }>('/admin/connections/google/login-audit/connect', { method: 'POST' }),
+    connectGoogleLoginAudit: (back?: '/setup') => call<{ url?: string; connected?: true }>('/admin/connections/google/login-audit/connect', { method: 'POST', ...(back ? { body: JSON.stringify({ back }) } : {}) }),
     /** 担当の許可を切断する（Google の許可も取り消す）。 */
     disconnectGoogleLoginAudit: () => call<{ ok: true }>('/admin/connections/google/login-audit', { method: 'DELETE' }),
     saveGoogleClient: (v: { clientId: string; clientSecret?: string }) =>

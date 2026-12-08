@@ -4,18 +4,23 @@
  * 新しい会社の管理者がログインしたとき、ウィザードを終えるまで、ワークスペースと管理者ページの代わりに全画面で出す。
  * 段ごとに、その場で入力させる（別の画面へ移さない）。済みの判定はチェックリストと同じもの（`/v1/onboarding/wizard`）を使う。
  * 支払いの方法はお金に関わるので、管理者が自分で選ぶ（ADR-0028）。カードの登録と Google の接続で外へ移っても、`/setup` に戻る。
+ * 会社情報と Gemini の鍵はスキップできない（済むまで先の段へ進めない。第 0.609.0 版、ADR-0151）。
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { inviteEffect, type BillingView, type ContractTerm, type TenantSettings } from '@m2office/shared';
-import { api, describeError, type ChecklistItem, type ConnectionSettings, type ExtensionView, type Me, type MyGoogle } from './api.js';
+import { api, describeError, type ChecklistItem, type ConnectionSettings, type ExtensionView, type GoogleLoginAuditStatus, type Me, type MyGoogle } from './api.js';
+import { ChatAppKey, GoogleLoginAudit, PickerKey, StateBadge } from './Connections.js';
 import { copyText } from './clipboard.js';
 
-/** 段の名前（チェックリストの項目の ID と同じ。拡張機能と終わりの段は、ウィザードだけの段）。 */
-type StepId = 'company' | 'ai' | 'google' | 'agents' | 'extensions' | 'knowledge' | 'users' | 'notify' | 'finish';
+/** 段の名前（チェックリストの項目の ID と同じ。追加の機能・拡張機能・終わりの段は、ウィザードだけの段）。 */
+type StepId = 'company' | 'ai' | 'google' | 'extras' | 'agents' | 'extensions' | 'knowledge' | 'users' | 'notify' | 'finish';
+
+/** スキップできない段（済むまで先の段へ進めない）。 */
+const REQUIRED: readonly StepId[] = ['company', 'ai'];
 
 const STEP_LABEL: Record<StepId, string> = {
-  company: '会社情報', ai: 'Gemini の鍵', google: 'Google Workspace', agents: '使う業務', extensions: '拡張機能',
+  company: '会社情報', ai: 'Gemini の鍵', google: 'Google Workspace', extras: '追加の機能', agents: '使う業務', extensions: '拡張機能',
   knowledge: '規程', users: '同僚の招待', notify: '従業員へ知らせる', finish: '使い始める',
 };
 
@@ -49,8 +54,11 @@ export function SetupWizard({ me, onLater, onLogout }: { me: Me; onLater: () => 
   const [invited, setInvited] = useState(false);
   // 「拡張機能」の段を一度保存したか（チェックリストには無い、ウィザードだけの段）
   const [extDone, setExtDone] = useState(false);
-  // Google から戻ったときの結果（`?google=`）。最初に読んで URL から消す
+  // 「追加の機能」の 3 つがすべて入っているか（ウィザードだけの段。段の中で読んで知らせる）
+  const [extrasDone, setExtrasDone] = useState(false);
+  // Google から戻ったときの結果（`?google=`・ログインの見張りの `?loginaudit=`）。最初に読んで URL から消す
   const googleResult = useRef<string | null>(null);
+  const auditResult = useRef<string | null>(null);
 
   const load = useCallback(async (): Promise<{ items: ChecklistItem[]; extensionsReviewed: boolean } | null> => {
     try {
@@ -67,14 +75,16 @@ export function SetupWizard({ me, onLater, onLogout }: { me: Me; onLater: () => 
   useEffect(() => {
     const q = new URLSearchParams(location.search);
     googleResult.current = q.get('google');
+    auditResult.current = q.get('loginaudit');
     history.replaceState(null, '', '/setup');
     void load().then((got) => {
       if (!got) return;
       if (googleResult.current) { setStep('google'); return; }
+      if (auditResult.current) { setStep('extras'); return; }
       // 開いたときは、まだ済んでいない最初の段から（会社情報はスキップできないので、空なら必ずそこから）
       const order = stepsOf(got.items, false);
-      // 拡張機能の段はチェックリストに無いので、済みは別の値で見る
-      const done = (s: StepId) => (s === 'extensions' ? got.extensionsReviewed : got.items.find((i) => i.id === s)?.done);
+      // 拡張機能の段はチェックリストに無いので、済みは別の値で見る。追加の機能は飛ばしてよい段なので、開いたときの行き先にしない
+      const done = (s: StepId) => (s === 'extras' ? true : s === 'extensions' ? got.extensionsReviewed : got.items.find((i) => i.id === s)?.done);
       setStep(order.find((s) => s !== 'finish' && !done(s)) ?? 'finish');
     });
   }, [load]);
@@ -82,8 +92,11 @@ export function SetupWizard({ me, onLater, onLogout }: { me: Me; onLater: () => 
   if (!items || !step) return <div className="wizard"><p className={error ? 'error' : 'muted'}>{error ?? '読み込み中…'}</p></div>;
   const steps = stepsOf(items, invited);
   const index = Math.max(0, steps.indexOf(step));
-  const doneOf = (s: StepId) => (s === 'extensions' ? extDone : items.find((i) => i.id === s)?.done ?? false);
-  const go = (to: number) => { setError(null); setStep(steps[Math.min(Math.max(0, to), steps.length - 1)]!); window.scrollTo(0, 0); };
+  const doneOf = (s: StepId) => (s === 'extensions' ? extDone : s === 'extras' ? extrasDone : items.find((i) => i.id === s)?.done ?? false);
+  // スキップできない段のうち、まだ済んでいない最初の段。そこより先へは進めない
+  const gateAt = steps.findIndex((s) => REQUIRED.includes(s) && !doneOf(s));
+  const gate = gateAt < 0 ? steps.length - 1 : gateAt;
+  const go = (to: number) => { setError(null); setStep(steps[Math.min(Math.max(0, to), gate)]!); window.scrollTo(0, 0); };
   const next = () => go(index + 1);
   const later = () => {
     try { sessionStorage.setItem(LATER_KEY, '1'); } catch { /* 覚えられなくても、閉じることはできる */ }
@@ -103,7 +116,7 @@ export function SetupWizard({ me, onLater, onLogout }: { me: Me; onLater: () => 
           <ol className="wizard-steps" aria-label="段の並び">
             {steps.map((s, i) => (
               <li key={s} className={`${i === index ? 'current' : ''}${s !== 'finish' && doneOf(s) ? ' done' : ''}`}>
-                <button type="button" onClick={() => go(i)} aria-current={i === index ? 'step' : undefined}>
+                <button type="button" onClick={() => go(i)} disabled={i > gate} aria-current={i === index ? 'step' : undefined}>
                   <span className="wizard-step-no">{s !== 'finish' && doneOf(s) ? '✓' : i + 1}</span>
                   <span className="wizard-step-label">{STEP_LABEL[s]}</span>
                 </button>
@@ -117,6 +130,7 @@ export function SetupWizard({ me, onLater, onLogout }: { me: Me; onLater: () => 
           {step === 'company' && <CompanyStep me={me} onSaved={async () => { await refresh(); next(); }} />}
           {step === 'ai' && <AiStep done={doneOf('ai')} onChanged={refresh} />}
           {step === 'google' && <GoogleStep result={googleResult.current} onChanged={refresh} />}
+          {step === 'extras' && <ExtrasStep auditResult={auditResult.current} onDone={setExtrasDone} />}
           {step === 'agents' && <AgentsStep onSaved={async () => { await refresh(); next(); }} />}
           {step === 'extensions' && <ExtensionsStep reviewed={extDone} onSaved={async () => { await refresh(); next(); }} />}
           {step === 'knowledge' && <KnowledgeStep done={doneOf('knowledge')} onChanged={refresh} />}
@@ -131,7 +145,7 @@ export function SetupWizard({ me, onLater, onLogout }: { me: Me; onLater: () => 
           <button type="button" className="btn ghost" onClick={later}>中断</button>
           <span className="wizard-foot-gap" />
           {/* 会社情報・使う業務・拡張機能は、段の中の保存で進む */}
-          {step !== 'company' && step !== 'agents' && step !== 'extensions' && step !== 'finish' && (
+          {step !== 'company' && step !== 'agents' && step !== 'extensions' && step !== 'finish' && !(step === 'ai' && !doneOf('ai')) && (
             <button type="button" className={doneOf(step) || (step === 'users' && invited) ? 'btn' : 'btn ghost'} onClick={next}>
               {doneOf(step) || (step === 'users' && invited) ? '次へ' : step === 'users' ? 'しばらく 1 人で使う' : 'スキップ'}
             </button>
@@ -148,14 +162,14 @@ export function SetupWizard({ me, onLater, onLogout }: { me: Me; onLater: () => 
   );
 }
 
-/** 段の並び。Gemini の鍵はチェックリストに出る会社だけ。従業員へ知らせるのは、招待したときだけ。 */
+/** 段の並び。Gemini の鍵はチェックリストに出る会社だけ（クラウドの形では体験版のほかすべて）。従業員へ知らせるのは、招待したときだけ。 */
 function stepsOf(items: ChecklistItem[], invited: boolean): StepId[] {
   const has = (id: string) => items.some((i) => i.id === id);
   const usersDone = items.find((i) => i.id === 'users')?.done ?? false;
   return [
     'company',
     ...(has('ai') ? ['ai' as const] : []),
-    'google', 'agents', 'extensions', 'knowledge', 'users',
+    'google', 'extras', 'agents', 'extensions', 'knowledge', 'users',
     ...(invited || usersDone ? ['notify' as const] : []),
     'finish',
   ];
@@ -229,7 +243,7 @@ function AiStep({ done, onChanged }: { done: boolean; onChanged: () => Promise<v
         <button className="btn" disabled={busy || !key.trim()}>{busy ? '確かめています…' : done ? '入れ直す' : '入れる'}</button>
       </form>
       {result && <p className={result.ok ? 'ok-msg small' : 'error'}>{result.text}</p>}
-      {!done && <p className="muted small">鍵を入れるまで、AI は動きません。</p>}
+      {!done && <p className="muted small">鍵を入れるまで、AI は動かず、次の段へも進めません。</p>}
       <HelpLink id="admin-gemini-key">鍵の取り方</HelpLink>
     </>
   );
@@ -306,6 +320,56 @@ function GoogleStep({ result, onChanged }: { result: string | null; onChanged: (
         : <button type="button" className="btn" disabled={busy} onClick={() => void connect()}>Google と接続する</button>)}
       {message && <p className={message.ok ? 'ok-msg small' : 'error'}>{message.text}</p>}
       <HelpLink id="admin-google-setup">Google 側の設定の手順</HelpLink>
+    </>
+  );
+}
+
+/**
+ * 段 3.1: 追加の機能（Picker の API キー・Chat アプリの鍵・ログインの見張り。第6.10.3節、ADR-0151）。
+ * 管理者ページ「接続 › Google Workspace」の「追加の機能」と同じ欄を、その場で入れさせる。まだ使わない機能は入れずにスキップしてよい。
+ *
+ * @param auditResult ログインの見張りの接続から戻ったときの結果（`?loginaudit=`。ウィザードが最初に読んで渡す）
+ * @param onDone 3 つとも入っているか（使えない配備のログインの見張りは数えない）を知らせる
+ */
+function ExtrasStep({ auditResult, onDone }: { auditResult: string | null; onDone: (done: boolean) => void }) {
+  const [conn, setConn] = useState<ConnectionSettings['google'] | null>(null);
+  const [audit, setAudit] = useState<GoogleLoginAuditStatus | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(() => {
+    api.admin.connections().then((c) => setConn(c.google)).catch((e) => setError(describeError(e, '読み込めませんでした')));
+    api.admin.googleLoginAudit().then(setAudit).catch(() => setAudit(null));
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (!conn) return;
+    const auditOk = !audit || audit.state === 'na' || audit.state === 'connected';
+    onDone(!!conn.pickerKeyRegistered && !!conn.chatApp?.registered && auditOk);
+  }, [conn, audit, onDone]);
+  if (!conn) return <p className={error ? 'error' : 'muted'}>{error ?? '読み込み中…'}</p>;
+  if (conn.workspaceSource === 'mock') return <p className="muted">いまは準備中のため、見本のデータで動いています。</p>;
+  if (!conn.clientId || !conn.secretRegistered) return <p className="muted">先に「Google Workspace」の段で、会社の OAuth クライアントを登録してください。</p>;
+  const badge = (ok: boolean) => <StateBadge state={ok ? 'ok' : 'off'} text={ok ? '設定済み' : '未設定'} />;
+  return (
+    <>
+      <p className="muted small">まだ使わない機能は、入れずにスキップできます。あとで管理者ページの「接続」でも入れられます。</p>
+      <section className="wizard-extra">
+        <h3>ファイルを選ぶ画面（Picker の API キー） {badge(!!conn.pickerKeyRegistered)}</h3>
+        <p className="muted small">スライドのテーマ・文書と表のテンプレート・秘書にドライブのファイルを渡す・販促物の「ドライブから」</p>
+        <PickerKey registered={!!conn.pickerKeyRegistered} onSaved={load} />
+      </section>
+      <section className="wizard-extra">
+        <h3>Chat への通知（Chat アプリの鍵） {badge(!!conn.chatApp?.registered)}</h3>
+        <p className="muted small">通知を Google Chat にも届ける</p>
+        <ChatAppKey data={conn.chatApp ?? null} onSaved={load} />
+      </section>
+      {audit && audit.state !== 'na' && (
+        <section className="wizard-extra">
+          <h3>ログインの見張り（ログインの記録） {badge(audit.state === 'connected')}</h3>
+          <p className="muted small">Google アカウントの不正の兆しを見張る</p>
+          <GoogleLoginAudit status={audit} reload={load} back="/setup" initialResult={auditResult} />
+        </section>
+      )}
+      <HelpLink id="admin-google-setup">設定の手順</HelpLink>
     </>
   );
 }

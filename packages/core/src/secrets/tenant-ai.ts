@@ -30,6 +30,7 @@ import {
 } from '../llm/policy.js';
 import type { ToolRegistry } from '../tools/registry.js';
 import { currentAiUsage, meterLlm, meterResearch, voiceUsageEntry, type AiUsageMeter } from '../usage/ai-usage.js';
+import { isDemoTenantId } from '../demo/rules.js';
 
 /** 役割ごとのモデル名。 */
 export interface GeminiModels {
@@ -77,8 +78,8 @@ export interface TenantAiResolverDeps {
   /** 配備の形（仕様書 第8.6節）。既定はクラウド。 */
   deployment?: Deployment;
   /**
-   * その会社が運営の鍵を使えるか（第23.4.5節「運営の鍵を使える範囲」）。省略すると、どの会社も使える。
-   * スターターと有料の会社は自社の鍵だけで動き、既定の推論（運営の鍵で動く）へも落ちない
+   * その会社が運営の鍵を使えるか（第23.4.5節「運営の鍵を使える範囲」。{@link platformKeyAllowed}）。省略すると、どの会社も使える。
+   * 使えない会社は自社の鍵だけで動き、既定の推論（運営の鍵で動く）へも落ちない
    */
   platformAllowed?: (tenantId: string) => Promise<boolean>;
   /** ローカル AI（ローカル LLM）の口。ローカルの形で、ローカルの方針の会社が使う（第16.3.7.1節）。無ければ `null`。 */
@@ -89,6 +90,17 @@ export interface TenantAiResolverDeps {
   logger?: Pick<Logger, 'warn'>;
   /** AI の利用の記録と上限（第6.6.2節、ADR-0079）。無ければ記録も確かめもしない（自動テストなど）。 */
   meter?: AiUsageMeter;
+}
+
+/**
+ * その会社が運営の鍵を使えるか（仕様書 第23.4.5節「運営の鍵を使える範囲」、ADR-0151）。
+ * クラウドの形では体験版の会社だけ。会社は区分（「請求しない」・区分なし）に関わらず自社の鍵だけで動く。
+ * ローカル・自社運用では、配備の設定の鍵（`GEMINI_API_KEY`）がその会社自身の鍵なので、どの会社も使える。
+ *
+ * @remarks API とワーカーの `platformAllowed` に渡す
+ */
+export function platformKeyAllowed(deployment: Deployment, tenantId: string): boolean {
+  return deployment !== 'cloud' || isDemoTenantId(tenantId);
 }
 
 /**
@@ -127,9 +139,9 @@ export class TenantAiResolver {
     return { ...this.deps.defaults };
   }
 
-  /** 運営の鍵があるか（「運営一括」を選んだときに推論できるか）。 */
+  /** 運営の鍵があるか（「運営一括」を選んだときに推論できるか）。自動テストの形では、スタブが答えるので「ある」とする。 */
   hasPlatformKey(): boolean {
-    return !!this.platformKey();
+    return this.deps.testMode === true || !!this.platformKey();
   }
 
   /**
@@ -141,7 +153,8 @@ export class TenantAiResolver {
   }
 
   private async platformAllowed(tenantId: string): Promise<boolean> {
-    if (!this.deps.platformAllowed) return true;
+    // 自動テストの形（`LLM_PROVIDER=stub`）は運営の鍵を持たず、スタブで答えるだけなので、どの会社にも使わせる
+    if (!this.deps.platformAllowed || this.deps.testMode) return true;
     return this.deps.platformAllowed(tenantId).catch(() => false);
   }
 

@@ -245,7 +245,7 @@ function GeminiCard({ data, onSaved }: { data: ConnectionSettings['gemini']; onS
       </div>
       <div className="card">
         <h3>設定</h3>
-        {/* 運営の鍵を使える会社（体験版と運営が作った会社）だけ選ばせる。ほかは自社の鍵だけ（第23.4.5節） */}
+        {/* 運営の鍵を使える会社（クラウドの形では体験版だけ。ローカル・自社運用は配備の鍵）だけ選ばせる。ほかは自社の鍵だけ（第23.4.5節、ADR-0151） */}
         {data.platformAllowed && (
           <div className="field">
             <label>契約の形態</label>
@@ -319,8 +319,8 @@ function RequiredScopes({ scopes }: { scopes: ConnectionSettings['google']['requ
   );
 }
 
-/** ドライブの写真を選ぶ画面（Google Picker）の API キー（仕様書 第41.19.2節）。 */
-function PickerKey({ registered, onSaved }: { registered: boolean; onSaved: () => void }) {
+/** ドライブの写真を選ぶ画面（Google Picker）の API キー（仕様書 第41.19.2節）。セットアップウィザードの「追加の機能」でも使う。 */
+export function PickerKey({ registered, onSaved }: { registered: boolean; onSaved: () => void }) {
   const [key, setKey] = useState('');
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const save = async (value: string) => {
@@ -349,9 +349,10 @@ function PickerKey({ registered, onSaved }: { registered: boolean; onSaved: () =
 /**
  * 通知の控えを送る会社の Chat アプリの鍵（サービスアカウントの JSON。仕様書 第6.5.5.2.1節）。貼るかファイルを選んで登録する。
  *
- * @remarks 登録のときに Google で Chat アプリとして認証できるかを確かめ、できなければ保存しない。鍵は画面に戻さない
+ * @remarks 登録のときに Google で Chat アプリとして認証できるかを確かめ、できなければ保存しない。鍵は画面に戻さない。
+ * セットアップウィザードの「追加の機能」でも使う
  */
-function ChatAppKey({ data, onSaved }: { data: { registered: boolean; clientEmail: string; hook?: boolean; subscription?: string } | null; onSaved: () => void }) {
+export function ChatAppKey({ data, onSaved }: { data: { registered: boolean; clientEmail: string; hook?: boolean; subscription?: string } | null; onSaved: () => void }) {
   const [key, setKey] = useState('');
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -434,12 +435,16 @@ function ChatAppInbound({ data, onSaved }: { data: { hook?: boolean; subscriptio
  * Google のログインの記録（不正の兆しの見張りの段 3。仕様書 第16.8.6節）。担当（Google の管理者である M2Office の管理者）の許可と、読めているか。
  *
  * @remarks 読み取りだけの許可を、本人の Google の接続とは別に預ける。戻ってきたら結果（`?loginaudit=`）を出す。
- * Google Workspace の会社のドメインでログインしていない会社では出さない
+ * Google Workspace の会社のドメインでログインしていない会社では出さない。
+ * セットアップウィザードの「追加の機能」では `back="/setup"` で使い、戻ったときの結果はウィザードが読んで `initialResult` で渡す
  */
-function GoogleLoginAudit({ status, reload }: { status: GoogleLoginAuditStatus | null; reload: () => void }) {
+export function GoogleLoginAudit({ status, reload, back, initialResult }: {
+  status: GoogleLoginAuditStatus | null; reload: () => void; back?: '/setup'; initialResult?: string | null;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result] = useState(() => {
+    if (initialResult !== undefined) return initialResult;
     const r = new URLSearchParams(location.search).get('loginaudit');
     if (r) history.replaceState(null, '', location.pathname);
     return r;
@@ -451,7 +456,7 @@ function GoogleLoginAudit({ status, reload }: { status: GoogleLoginAuditStatus |
   const load = reload;
   const connect = () => {
     setBusy(true); setError(null);
-    api.admin.connectGoogleLoginAudit().then((r) => { if (r.url) location.href = r.url; else load(); })
+    api.admin.connectGoogleLoginAudit(back).then((r) => { if (r.url) location.href = r.url; else load(); })
       .catch((e) => setError(describeError(e, '接続できませんでした'))).finally(() => setBusy(false));
   };
   const disconnect = () => {
@@ -481,8 +486,8 @@ function GoogleLoginAudit({ status, reload }: { status: GoogleLoginAuditStatus |
   );
 }
 
-/** 状態の札（設定済み・未設定・注意）。 */
-function StateBadge({ state, text }: { state: 'ok' | 'off' | 'warn'; text: string }) {
+/** 状態の札（設定済み・未設定・注意）。セットアップウィザードでも使う。 */
+export function StateBadge({ state, text }: { state: 'ok' | 'off' | 'warn'; text: string }) {
   return <span className={state === 'ok' ? 'badge ok' : state === 'warn' ? 'badge warn' : 'badge muted-badge'}>{text}</span>;
 }
 

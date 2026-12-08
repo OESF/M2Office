@@ -44,8 +44,9 @@ export async function buildChecklist(deps: AppDeps, tenantId: string, userId: st
     deps.repo.getGoogleConnection(tenantId, userId).catch(() => null),
   ]);
   const source = deps.connector.sourceFor(tenantId);
-  // スターターと有料の会社は自社の鍵で動く（第23.4.5節）。鍵を入れるまで AI が動かないので、いちばん上に出す
-  const needsOwnKey = deps.ai.deployment() === 'cloud' && (await deps.billing.store.category(tenantId).catch(() => 'none')) !== 'none';
+  // クラウドの形の会社は、区分に関わらず自社の鍵で動く（第23.4.5節、ADR-0151）。ローカルの形でも、配備の設定の鍵が無ければ要る。
+  // 鍵を入れるまで AI が動かないので、いちばん上に出す
+  const needsOwnKey = !(await deps.ai.platformAllowedFor(tenantId)) || !deps.ai.hasPlatformKey();
   const aiItems: ChecklistItem[] = needsOwnKey
     ? [{ id: 'ai', label: 'Gemini の鍵を入れる', done: (await deps.ai.geminiFor(tenantId)).source === 'tenant', go: 'connectors', help: 'admin-gemini-key', important: true }]
     : [];

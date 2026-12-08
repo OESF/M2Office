@@ -3274,6 +3274,9 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .wizard-agent { display: flex; gap: calc(8px * var(--space-scale)); align-items: flex-start; padding: calc(6px * var(--space-scale)); border: 1px solid var(--line); border-radius: 4px; cursor: pointer; }
 .wizard-agent > span { display: flex; flex-direction: column; min-width: 0; }
 .wizard-agent input { margin-top: 3px; }
+.wizard-steps button:disabled { cursor: default; opacity: 0.5; }
+.wizard-extra { display: flex; flex-direction: column; gap: calc(6px * var(--space-scale)); padding-top: calc(10px * var(--space-scale)); border-top: 1px solid var(--line); }
+.wizard-extra h3 { margin: 0; font-size: calc(15px * var(--font-scale)); display: flex; align-items: center; gap: calc(8px * var(--space-scale)); flex-wrap: wrap; }
 .wizard-foot { display: flex; flex-wrap: wrap; gap: calc(8px * var(--space-scale)); align-items: center; border-top: 1px solid var(--line); padding-top: calc(12px * var(--space-scale)); }
 .wizard-foot-gap { flex: 1; }
 .wizard label.btn { display: inline-block; align-self: flex-start; cursor: pointer; }
