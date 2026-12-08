@@ -1110,9 +1110,9 @@ function InventoryFields({ settings, busy, onChanged }: { settings: InventorySet
         ))}
       </div>
       <div className="row wrap">
-        <label>残りわずかの目安 <input type="number" min={0} className="num" value={low} onChange={(e) => setLow(e.target.value)}
+        <label>品薄の目安 <input type="number" min={0} className="num" value={low} onChange={(e) => setLow(e.target.value)}
           onBlur={() => saveNumber(low, 'lowDefault', settings.lowDefault)} /></label>
-        <label>仕入れにかかる日数 <input type="number" min={0} className="num" value={lead} onChange={(e) => setLead(e.target.value)}
+        <label>入荷日数 <input type="number" min={0} className="num" value={lead} onChange={(e) => setLead(e.target.value)}
           onBlur={() => saveNumber(lead, 'leadDaysDefault', settings.leadDaysDefault)} /> 日</label>
       </div>
       <YahooClientIdField current={settings.yahooClientId ?? ''} busy={busy} onChanged={onChanged} />

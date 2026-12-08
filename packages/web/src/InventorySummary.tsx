@@ -14,7 +14,7 @@ export type SummaryFilter = 'out' | 'order' | 'expired' | 'expiring' | 'sale' | 
 
 /** 在庫切れ（使える数が 0 以下）。 */
 export const isOut = (i: InventoryItemView) => i.status === 'active' && i.available <= 0;
-/** 要発注（残りわずか、または仕入れにかかる日数より早く無くなりそう）。 */
+/** 要発注（残りわずか、または入荷日数より早く無くなりそう）。 */
 export const needsOrder = (i: InventoryItemView, runningOut: Set<string>) => i.status === 'active' && (i.low || runningOut.has(i.id));
 
 /**

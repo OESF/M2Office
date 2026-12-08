@@ -27,9 +27,9 @@ export interface InventorySettings {
   /** 在庫管理を使うか（既定は切り）。 */
   enabled: boolean;
   features: Record<InventoryFeature, boolean>;
-  /** 残りわずかの目安の既定の数（品目ごとに変えられる）。 */
+  /** 品薄の目安の既定の数（品目ごとに変えられる）。 */
   lowDefault: number;
-  /** 仕入れにかかる日数の既定（仕入先・品目に無いとき）。 */
+  /** 入荷日数の既定（仕入先・品目に無いとき）。 */
   leadDaysDefault: number;
   /** 棚卸しの頻度（日）。`null` なら知らせない。 */
   countEveryDays: number | null;
@@ -63,7 +63,7 @@ export interface InventorySupplier {
   method: 'mail' | 'web' | 'phone';
   /** メールの宛先・発注の画面の URL・電話番号。 */
   contact: string;
-  /** 仕入れにかかる日数。`null` なら会社の既定。 */
+  /** 入荷日数。`null` なら会社の既定。 */
   leadDays: number | null;
   note: string;
   status: 'active' | 'stopped';
@@ -136,14 +136,15 @@ export function discontinuedText(d: InventoryDiscontinued): string {
   return `${d.status === 'ended' ? '終売済み' : '終売予定'}${d.date ? `（${d.date}）` : ''}${d.successor ? `。後継品: ${d.successor}` : ''}`;
 }
 
-/** 品目の区分（第29.6.1節、Q-242）。4 つに固定する（会社が増やさない）。 */
-export type InventoryItemKind = 'sale' | 'supply' | 'material' | 'other';
+/** 品目の区分（第29.6.1節、Q-242）。5 つに固定する（会社が増やさない。備品は第 0.610.0 版で足した）。 */
+export type InventoryItemKind = 'sale' | 'supply' | 'material' | 'equipment' | 'other';
 
 /** 区分の呼び方（並びは画面の並び）。 */
 export const INVENTORY_ITEM_KINDS: { id: InventoryItemKind; label: string }[] = [
   { id: 'sale', label: '販売品' },
   { id: 'supply', label: '消耗品' },
   { id: 'material', label: '原材料' },
+  { id: 'equipment', label: '備品' },
   { id: 'other', label: 'その他' },
 ];
 
@@ -161,8 +162,10 @@ export interface InventoryItem {
   publicName: string;
   /** 自社のコード（任意）。 */
   sku: string;
+  /** メーカー（任意。ブランド・製造元・販売元を区別しない。第29.6.4節）。 */
+  maker: string;
   category: string;
-  /** 区分（販売品・消耗品・原材料・その他。第29.6.1節）。分類とは別に持つ。 */
+  /** 区分（販売品・消耗品・原材料・備品・その他。第29.6.1節）。分類とは別に持つ。 */
   kind: InventoryItemKind;
   /** 消費税率（販売品だけが使う。第29.6.1節）。 */
   taxRate: InventoryTaxRate;
@@ -188,8 +191,12 @@ export interface InventoryItem {
   purchasePrice?: number | null;
   /** 仕入価格が税込か（既定は税抜）。 */
   purchaseTaxIncluded?: boolean;
+  /**
+   * 品目の画像の ID（第29.6.4節）。中身は会社の置き場の `inventory-image-<ID>`（縮小は末尾に `-s`）にあり、
+   * 在庫管理を使える人は `GET /v1/inventory/items/:id/photo` で読む。画像が無ければ `null`
+   */
   photoFileId: string | null;
-  /** 残りわずかの目安。`null` なら会社の既定（需要の予測があればその目安）。会社が決めた値は「固定」として予測で変えない（第29.14節）。 */
+  /** 品薄の目安。`null` なら会社の既定（需要の予測があればその目安）。会社が決めた値は「固定」として予測で変えない（第29.14節）。 */
   lowThreshold: number | null;
   /**
    * 需要の予測（第29.14節、Q-116）。週に 1 回、ワーカーが決め直す。`low` は予測の目安（会社が目安を決めていない品目に効く）、
@@ -203,7 +210,7 @@ export interface InventoryItem {
   /** メーカーの終売の見込み（第29.24.1節）。見込みが無ければ `null`。 */
   discontinued?: InventoryDiscontinued | null;
   supplierId: string | null;
-  /** 仕入れにかかる日数。`null` なら仕入先か会社の既定。 */
+  /** 入荷日数。`null` なら仕入先か会社の既定。 */
   leadDays: number | null;
   note: string;
   status: 'active' | 'stopped';
@@ -409,7 +416,7 @@ export interface InventoryBooking {
 }
 
 /** Web への公開に出せる項目（第29.12.1節）。名前と状態はいつも出す。 */
-export type InventoryPublicField = 'category' | 'price';
+export type InventoryPublicField = 'category' | 'price' | 'maker' | 'image';
 
 /**
  * 区分と分類で品目を選ぶ条件（第29.12.3節、Q-245）。Web への公開と外部のアプリの「商品の一覧を読む」で使う。
@@ -452,7 +459,7 @@ export function inventoryRuleOf(v: unknown): InventoryItemRule | null {
   const b = v as Record<string, unknown>;
   const known = new Set(INVENTORY_ITEM_KINDS.map((k) => k.id));
   const strs = (x: unknown, max: number) => (Array.isArray(x) ? [...new Set(x.filter((y): y is string => typeof y === 'string' && y.trim() !== ''))].slice(0, max) : []);
-  const kinds = strs(b['kinds'], 4).filter((k): k is InventoryItemKind => known.has(k as InventoryItemKind));
+  const kinds = strs(b['kinds'], INVENTORY_ITEM_KINDS.length).filter((k): k is InventoryItemKind => known.has(k as InventoryItemKind));
   const categories = strs(b['categories'], 200);
   if (kinds.length === 0 && categories.length === 0) return null;
   return { kinds, categories, excluded: strs(b['excluded'], 5000) };
@@ -484,6 +491,15 @@ export interface InventoryPublicRow {
   /** 使える数（数を出す会社だけ。0 未満は 0）。 */
   available?: number;
   unit?: string;
+  /** メーカー（「メーカー」を出す公開で、メーカーのある品目だけ。第29.6.4節）。 */
+  maker?: string;
+  /**
+   * 画像の ID（「画像」を出す公開で、画像のある品目だけ）。置いておく中身にだけ入れ、公開のデータでは
+   * `imageUrl`・`thumbnailUrl` に置き換えて返す（`/v1/public/inventory/<鍵>/images/<ID>`）
+   */
+  image?: string;
+  imageUrl?: string;
+  thumbnailUrl?: string;
   status: InventoryPublicStatus;
 }
 

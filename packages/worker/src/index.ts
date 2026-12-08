@@ -186,6 +186,7 @@ const inventory = new InventoryService({
   // 秘書から頼まれた記録のあとも、見張りが見直す（第29.14節）
   onChanged: async (tenantId, itemIds) => inventoryWatch?.afterMoves(tenantId, itemIds),
   onPublicChange: (tenantId) => inventoryPublisher?.changed(tenantId),
+  files,
 });
 inventoryPublisher = new InventoryPublisher({ store: inventory.store, service: inventory, repo, logger: log });
 // 予約との引き当て（第29.13節）。秘書から頼まれた取り置きと、毎朝の見直しが使う

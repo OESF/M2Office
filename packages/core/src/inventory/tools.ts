@@ -77,8 +77,8 @@ export const inventorySearch: Tool = {
   name: 'inventory.search',
   risk: 'read',
   activityLabel: '在庫を調べています',
-  helpText: '品目の名前・コード・バーコードで、使える数・在庫・期限の近いロットを調べます。見るだけです',
-  description: '在庫の品目を探し、使える数（在庫−引き当て−期限切れ）・在庫・引き当て・場所とロットごとの数を返す。query は品名・分類・自社のコード・バーコードの一部。lowOnly を true にすると残りわずかの品目だけ',
+  helpText: '品目の名前・メーカー・コード・バーコードで、使える数・在庫・期限の近いロットを調べます。見るだけです',
+  description: '在庫の品目を探し、使える数（在庫−引き当て−期限切れ）・在庫・引き当て・場所とロットごとの数を返す（メーカーのある品目はメーカーも）。query は品名・メーカー・分類・自社のコード・バーコードの一部。lowOnly を true にすると残りわずかの品目だけ',
   args: {
     properties: {
       query: { type: 'string', description: '探す言葉（空なら全品目）' },
@@ -101,7 +101,7 @@ export const inventorySearch: Tool = {
     for (const i of top) {
       const d = await inv.service.detail(ctx.tenantId, i.id);
       out.push({
-        itemId: i.id, name: i.name, category: i.category, sku: i.sku,
+        itemId: i.id, name: i.name, category: i.category, sku: i.sku, ...(i.maker ? { maker: i.maker } : {}),
         available: formatQty(i, i.available), onHand: formatQty(i, i.onHand),
         ...(inv.settings.features.reserve ? { reserved: formatQty(i, i.reserved) } : {}),
         ...(i.expired > 0 ? { expired: formatQty(i, i.expired) } : {}),
@@ -263,7 +263,7 @@ export const inventoryForecast: Tool = {
   risk: 'read',
   activityLabel: '足りなくなりそうなものを調べています',
   helpText: '在庫の使う速さから、あと何日で無くなるか・残りわずか・使用期限の近いものと、発注の案を出します。見るだけです',
-  description: '在庫の見張りの結果を急ぐ順に返す。各品目に、使える数・1 日に使う数・あと何日で無くなるか・仕入れにかかる日数・使用期限の近いロット・発注の案（数・仕入先・発注の方法 mail/web/phone・連絡先・理由）。query で品目を絞れる。all を true にすると足りている品目も返す',
+  description: '在庫の見張りの結果を急ぐ順に返す。各品目に、使える数・1 日に使う数・あと何日で無くなるか・入荷日数・使用期限の近いロット・発注の案（数・仕入先・発注の方法 mail/web/phone・連絡先・理由）。query で品目を絞れる。all を true にすると足りている品目も返す',
   args: {
     properties: {
       query: { type: 'string', description: '品目の名前の一部（省けば全品目）' },

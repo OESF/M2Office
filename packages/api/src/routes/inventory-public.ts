@@ -7,19 +7,44 @@
  */
 
 import { Hono } from 'hono';
-import { renderPublicPage } from '@m2office/core';
+import { publicSnapshotJson, renderPublicPage } from '@m2office/core';
+import { tenantOrigin } from '../tenant-origin.js';
 import type { AppDeps } from '../context.js';
 
 /** ページの見出し。スクリプトと外の読み込みを許さず、どのサイトの iframe にも入れてよい。 */
-const PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors *; base-uri 'none'; form-action 'none'";
+const PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors *; base-uri 'none'; form-action 'none'";
 
 /**
- * 公開のページ（`GET /v1/public/inventory/:key`）とデータ（`GET /v1/public/inventory/:key.json`）。
+ * 公開のページ（`GET /v1/public/inventory/:key`）とデータ（`GET /v1/public/inventory/:key.json`）と、
+ * 画像（`GET /v1/public/inventory/:key/images/:imageId`。`?size=s` で縮小。第29.6.4節）。
  *
- * @remarks 毎回、置いてある最新の中身を返す（`no-cache`）。作り直しは在庫が変わったときに行う
+ * @remarks 毎回、置いてある最新の中身を返す（`no-cache`）。作り直しは在庫が変わったときに行う。
+ * 画像は、いまの公開の中身に入っているものだけを返し、ほかは 404 にする
  */
 export function inventoryPublicRoute(deps: AppDeps) {
   const app = new Hono();
+
+  app.get('/:key/images/:imageId', async (c) => {
+    let got = null;
+    try {
+      got = await deps.inventory.publisher.imageByKey(c.req.param('key'), c.req.param('imageId'), c.req.query('size') === 's' ? 's' : undefined);
+    } catch (err) {
+      deps.log.warn('在庫の公開の画像を読めませんでした', { error: String(err) });
+      return c.json({ error: 'unavailable' }, 500);
+    }
+    if (!got) return c.json({ error: 'not found' }, 404);
+    return new Response(Buffer.from(got.bytes), {
+      headers: {
+        'content-type': got.mime,
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': "default-src 'none'; sandbox",
+        'access-control-allow-origin': '*',
+        'cross-origin-resource-policy': 'cross-origin',
+        // 画像を入れ直すと ID が変わる。公開を止めたら読めなくするため、長くは置かせない
+        'cache-control': 'public, max-age=300',
+      },
+    });
+  });
 
   app.get('/:key', async (c) => {
     const raw = c.req.param('key');
@@ -38,10 +63,10 @@ export function inventoryPublicRoute(deps: AppDeps) {
     if (json) {
       // 公開のデータは、どのサイトの画面からも読める（ログインの情報は使わない）
       c.header('Access-Control-Allow-Origin', '*');
-      return snapshot ? c.json(snapshot) : c.json({ error: 'not found' }, 404);
+      return snapshot ? c.json(publicSnapshotJson(snapshot, key, tenantOrigin(undefined, c.req.header('host')))) : c.json({ error: 'not found' }, 404);
     }
     c.header('Content-Security-Policy', PAGE_CSP);
-    return c.html(renderPublicPage(snapshot), snapshot ? 200 : 404);
+    return c.html(renderPublicPage(snapshot, key), snapshot ? 200 : 404);
   });
 
   return app;

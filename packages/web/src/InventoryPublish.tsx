@@ -185,12 +185,14 @@ function PublicationEditor({ view: initial, items, onChanged }: {
         </div>
         <label className="check"><input type="checkbox" checked={scope.fields.includes('category')} onChange={(e) => setField('category', e.target.checked)} />分類で分ける</label>
         <label className="check"><input type="checkbox" checked={scope.fields.includes('price')} onChange={(e) => setField('price', e.target.checked)} />販売価格</label>
+        <label className="check"><input type="checkbox" checked={scope.fields.includes('maker')} onChange={(e) => setField('maker', e.target.checked)} />メーカー</label>
+        <label className="check"><input type="checkbox" checked={scope.fields.includes('image')} onChange={(e) => setField('image', e.target.checked)} />画像</label>
       </div>
 
       <div className="publish-body">
         <InventoryItemPicker items={active} value={scope} onChange={setScope} nameOf={(i) => i.publicName || i.name} />
         <div className="publish-preview" aria-label="見本">
-          {preview && preview.items.length > 0 ? <PreviewTable snapshot={preview} /> : <p className="muted small">品目を選んでください</p>}
+          {preview && preview.items.length > 0 ? <PreviewTable snapshot={preview} items={active} /> : <p className="muted small">品目を選んでください</p>}
         </div>
       </div>
 
@@ -229,7 +231,10 @@ function PublicationEditor({ view: initial, items, onChanged }: {
 }
 
 /** 見本の表（公開のページと同じ並び・同じ項目）。 */
-function PreviewTable({ snapshot }: { snapshot: InventoryPublicSnapshot }) {
+function PreviewTable({ snapshot, items }: { snapshot: InventoryPublicSnapshot; items: InventoryItemView[] }) {
+  // 見本の画像は、ログインした人の品目の画像の URL で出す（公開の画像の URL は承認のあとに使える）
+  const byImage = new Map(items.filter((i) => i.photoFileId).map((i) => [i.photoFileId!, i]));
+  const images = snapshot.items.some((r) => r.image);
   const groups = new Map<string, InventoryPublicSnapshot['items']>();
   for (const r of snapshot.items) groups.set(r.category ?? '', [...(groups.get(r.category ?? '') ?? []), r]);
   const named = [...groups.keys()].some((k) => k);
@@ -242,7 +247,8 @@ function PreviewTable({ snapshot }: { snapshot: InventoryPublicSnapshot }) {
             <tbody>
               {rows.map((r, n) => (
                 <tr key={n}>
-                  <td>{r.name}</td>
+                  {images && <td className="publish-thumb">{r.image && byImage.get(r.image) && <img className="inv-thumb" src={api.inventory.photoUrl(byImage.get(r.image)!, 's')!} alt="" />}</td>}
+                  <td>{r.name}{r.maker && <div className="small muted">{r.maker}</div>}</td>
                   {r.price !== undefined && <td className="num">{r.price.toLocaleString('ja-JP')}円{r.priceTaxIncluded ? '（税込）' : '（税抜）'}</td>}
                   {r.available !== undefined && <td className="num">{r.available}{r.unit}</td>}
                   <td className={`publish-status ${r.status}`}>{INVENTORY_PUBLIC_STATUS_LABELS[r.status]}</td>

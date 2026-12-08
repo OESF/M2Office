@@ -217,10 +217,11 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `GET /v1/inventory/market`・`POST /v1/inventory/market/check`・`GET /v1/inventory/items/:id/market` | 販売品の相場（品目ごとのいちばん新しい結果・まとめて調べている途中か）／相場を調べる（`itemIds`。1 品目は待って結果、ほかは 202 で始める）／品目の結果の履歴（12 か月）。`kind=purchase`（本文は `kind: 'purchase'`）で仕入れの相場（利用範囲の管理者だけ。ほかの人は 403、履歴からも除く。第29.6.2節）。相場の比較を切っている会社と「ローカルだけ」の会社は使えない（第29.24節） |
 | `GET /v1/inventory/usage` | 品目ごとの減り具合（1 日の出庫（予約で使った分と廃棄を除く）・前の 4 週からの増減・あと何日（曜日の波を入れる）・次の 4 週の見込み（この先 4 週の取り置き `booked` を含む）・予測の倍率と理由・曜日の重み `weekdays` と `weekdayNote`。第29.14.1節〜第29.14.3節） |
 | `POST /v1/inventory/items/:id/discontinued/dismiss` | 「終売ではない」として終売の見込みを外す（利用範囲の管理者だけ。同じ出典では付け直さない。第29.24.1節）。品目の一覧と詳細は終売の見込み `discontinued` を返す |
-| `POST /v1/inventory/items` ／ `PUT /v1/inventory/items/:id` | 品目を作る・直す（バーコードは `codes` で足す。会社の中で重ならない）。作るときは `initialQty`（いまの数）を入庫として記録し、単位の欄の数ははじめの数として読んで `note` で返す。直すときに単位へ数を入れると 400 |
+| `POST /v1/inventory/items` ／ `PUT /v1/inventory/items/:id` | 品目を作る・直す（バーコードは `codes` で足す。会社の中で重ならない。メーカーは `maker`。区分 `kind` は `sale`・`supply`・`material`・`equipment`（備品）・`other`）。作るときは `initialQty`（いまの数）を入庫として記録し、単位の欄の数ははじめの数として読んで `note` で返す。直すときに単位へ数を入れると 400 |
 | `PUT /v1/inventory/items/:id/status` | 管理者: 品目を止める・使うに戻す（在庫が残れば止められない） |
 | `DELETE /v1/inventory/items/:id` ／ `POST /v1/inventory/items/:id/restore` | 管理者: 品目を削除する（在庫・取り置き・入荷待ちの発注が残れば 400。記録の無い品目は行ごと消し `purged: true`、記録のある品目は記録を残して出さない。バーコードは外す）／削除した直後に元に戻す（削除した本人が 1 時間のうち。ほかの品目に付いたバーコードは戻さず `codesTaken` で返す。第29.6.3節） |
 | `DELETE /v1/inventory/items/:id/codes/:code` | 品目からバーコードを外す |
+| `PUT /v1/inventory/items/:id/photo` ／ `DELETE …/photo` ／ `GET …/photo` | 品目の画像（第29.6.4節）を入れる（multipart の `image`（長辺 1600 の JPEG か PNG。2 MB まで）と `thumb`（一覧の縮小。100 KB まで）。どちらも画面で縮めて送る。入れ直すと置き換え、`photoFileId` が変わる）／外す／読む（`?size=s` で縮小）。在庫管理を使える人なら誰でも。監査ログ `inventory.item.photo` |
 | `GET /v1/inventory/lookup` | 読んだ値（`code`。GS1・JAN・棚のラベル）から品目か棚を引く。GS1 なら使用期限とロットも返す |
 | `GET /v1/inventory/jan/:code` | JAN（GTIN）から商品名・メーカー・分類を Gemini の Google 検索で引く（第29.6節）。一致を確かめられたときだけ `found: true`。見つからない・調べられない（鍵が無い・「ローカルだけ」の会社）ときも 200 で `found: false`。同じ会社の同じコードは 24 時間使い回す |
 | `POST /v1/inventory/locations` ／ `DELETE /v1/inventory/locations/:id` | 場所を足す・外す（外すのは管理者。在庫が残れば外せない） |
@@ -418,6 +419,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `PUT` ／ `DELETE /v1/admin/extensions/inquiries/line` | 管理者: LINE 公式アカウントをつなぐ（`secret`・`token`。鍵を確かめて預け、受け口の URL `webhookUrl` を 1 度だけ返す。見本の会社では鍵を確かめない。ローカルの形では 409）／ 外す（受け口も止める） |
 | `POST /v1/admin/extensions/inquiries/mailbox/connect` ／ `DELETE /v1/admin/extensions/inquiries/mailbox` | 管理者: 窓口のアカウントをつなぐ（Google の認可の URL。アカウントを選ばせる。見本の会社ではすぐつながる。M2Office の利用者のアカウントは断る（`?mailbox=user`）。仕様書 第33.24節）／ 外す（Google の許可も取り消す）。戻りは `/v1/oauth/google/callback` |
 | `GET /v1/public/inventory/:key` ／ `:key.json` | **認証なし**。在庫の公開のページ（他のサイトの iframe に入れてよい。`frame-ancestors *`・スクリプトなし）とデータ（`Access-Control-Allow-Origin: *`）。作り直して置いた中身だけを返す。知らない鍵・止めた公開・公開を切った会社はどれも 404 |
+| `GET /v1/public/inventory/:key/images/:imageId` | **認証なし**。公開している品目の画像（`?size=s` で縮小。第29.6.4節）。いまの公開の中身に入っている画像だけを返し、ほかの ID・止めた公開は 404。公開のデータ（JSON）は、画像を出す公開で `imageUrl`・`thumbnailUrl` を返す |
 | `GET /v1/company/profile` | **外部のアプリの鍵**（`Authorization: Bearer m2oa_…`）。機能 `company.profile`。会社の基本情報（会社名・略称・郵便番号・所在地・電話・Web・登録番号・会計年度の開始月・営業する曜日）。経理の設定とロゴは返さない（第13.4.1節） |
 | `GET /v1/inventory/catalog` | 外部のアプリの鍵。機能 `inventory.catalog`。承認した範囲の商品の一覧（`updatedSince`・`categories`・`ids`・`codes`・`barcodes`・`limit`・`cursor`）。外れた品目は `active: false`。在庫管理を切った会社は 404（第29.20.1節） |
 | `POST /v1/inventory/receipts` | 外部のアプリの鍵。機能 `inventory.receipts`。入庫の通知（`received`・`cancelled`）。照らし方と照らせない行は販売の通知と同じ（第13.4.2節） |

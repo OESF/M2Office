@@ -15,6 +15,7 @@ import {
 } from '@m2office/shared';
 import type { Repository } from '../repository/types.js';
 import type { LlmProvider } from '../llm/provider.js';
+import type { FileStore } from '../files/store.js';
 import { aiAvailable } from '../llm/unconfigured.js';
 import { dateIn } from '../cards/service.js';
 import { weekStartJst, type InventoryStore, type ItemRecord, type NewMove, type StockRecord } from './store.js';
@@ -38,6 +39,8 @@ export interface ItemInput {
   name?: string;
   publicName?: string;
   sku?: string;
+  /** メーカー（第29.6.4節）。 */
+  maker?: string;
   category?: string;
   /** 区分（第29.6.1節）。作るときに省けば、販売価格があれば販売品、無ければ消耗品。 */
   kind?: InventoryItemKind;
@@ -145,15 +148,33 @@ export interface ImportResult {
   stocked: number;
 }
 
+/** 品目の画像の大きさの上限（第29.6.4節）。 */
+export const ITEM_IMAGE_LIMITS = { imageBytes: 2 * 1024 * 1024, thumbBytes: 100 * 1024 } as const;
+
+/** 品目の画像の ID の形（置き場の名前に使うため、形の違う ID は読まない）。 */
+export const ITEM_IMAGE_ID = /^[0-9a-f]{24}$/;
+
+/** 品目の画像の置き場の名前。`s` なら縮小。 */
+export function itemImageKey(id: string, size?: 's'): string {
+  return `inventory-image-${id}${size === 's' ? '-s' : ''}`;
+}
+
+/** 品目の画像が JPEG か PNG か（先頭の印で見る）。どちらでもなければ `null`。 */
+export function itemImageMime(bytes: Uint8Array): 'image/jpeg' | 'image/png' | null {
+  if (bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (bytes.length > 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'image/png';
+  return null;
+}
+
 /** 取り込みで読む項目。 */
 export type ImportField =
-  | 'name' | 'publicName' | 'sku' | 'category' | 'kind' | 'taxRate' | 'unit' | 'packUnit' | 'packSize' | 'price' | 'employeePrice' | 'purchasePrice' | 'code'
+  | 'name' | 'publicName' | 'sku' | 'maker' | 'category' | 'kind' | 'taxRate' | 'unit' | 'packUnit' | 'packSize' | 'price' | 'employeePrice' | 'purchasePrice' | 'code'
   | 'lowThreshold' | 'leadDays' | 'note' | 'qty' | 'warehouse' | 'shelf' | 'lot' | 'expiresOn';
 
 const IMPORT_FIELDS: Record<ImportField, string> = {
-  name: '品名', publicName: '公開する名前', sku: '自社のコード（品番）', category: '分類', kind: '区分（販売品・消耗品・原材料・その他）', taxRate: '消費税率',
+  name: '品名', publicName: '公開する名前', sku: '自社のコード（品番）', maker: 'メーカー（製造元・ブランド）', category: '分類', kind: '区分（販売品・消耗品・原材料・その他）', taxRate: '消費税率',
   unit: '単位', packUnit: '仕入れの単位',
-  packSize: '入り数', price: '販売価格', employeePrice: '社員価格', purchasePrice: '仕入価格（1 つあたり）', code: 'バーコード（JAN）', lowThreshold: '残りわずかの目安', leadDays: '仕入れにかかる日数',
+  packSize: '入り数', price: '販売価格', employeePrice: '社員価格', purchasePrice: '仕入価格（1 つあたり）', code: 'バーコード（JAN）', lowThreshold: '品薄の目安', leadDays: '入荷日数',
   note: 'メモ', qty: '在庫の数', warehouse: '倉庫', shelf: '棚', lot: 'ロット', expiresOn: '使用期限',
 };
 
@@ -163,7 +184,8 @@ const HEADER_WORDS: [ImportField, RegExp][] = [
   ['code', /jan|バーコード|gtin|ean|upc/i],
   ['sku', /^(sku|品番|型番|商品コード|品目コード|コード)$/i],
   ['name', /^(品名|品目|品目名|商品名|名前|名称|商品|アイテム|item|name)$/i],
-  // 区分（販売品・消耗品・原材料・その他）は分類より先に見る（第29.6.1節）
+  ['maker', /メーカー|製造元|製造者|製造会社|ブランド|発売元|販売元|maker|brand|manufacturer/i],
+  // 区分（販売品・消耗品・原材料・備品・その他）は分類より先に見る（第29.6.1節）
   ['kind', /^(区分|品目区分|在庫区分|種別)$/],
   ['taxRate', /消費税率|税率|tax.?rate/i],
   ['category', /分類|カテゴリ|区分|種類|category/i],
@@ -174,8 +196,8 @@ const HEADER_WORDS: [ImportField, RegExp][] = [
   ['purchasePrice', /仕入価格|仕入値|仕入れ値|仕入単価|仕入れ単価|原価|cost/i],
   ['employeePrice', /社員価格|社販|社員販売|従業員価格|employee.?price/i],
   ['price', /売価|販売価格|価格|定価|price/i],
-  ['lowThreshold', /発注点|最低在庫|安全在庫|残りわずか/],
-  ['leadDays', /リードタイム|納期|仕入れにかかる/],
+  ['lowThreshold', /発注点|最低在庫|安全在庫|品薄|残りわずか/],
+  ['leadDays', /リードタイム|納期|入荷日数|入荷までの日数|仕入れにかかる/],
   ['qty', /在庫|数量|個数|残数|qty|quantity/i],
   ['warehouse', /倉庫|保管場所|場所/],
   ['shelf', /棚|ロケーション/],
@@ -184,12 +206,13 @@ const HEADER_WORDS: [ImportField, RegExp][] = [
   ['note', /メモ|備考|note/i],
 ];
 
-/** 取り込みの区分の値を 4 つのどれかにする（どれでもなければその他。第29.6.1節）。 */
+/** 取り込みの区分の値を 5 つのどれかにする（どれでもなければその他。第29.6.1節）。 */
 export function kindOf(v: string): InventoryItemKind {
   const s = v.normalize('NFKC').trim();
   if (/販売|商品|売り物|物販/.test(s)) return 'sale';
   if (/原材料|材料|原料/.test(s)) return 'material';
   if (/消耗/.test(s)) return 'supply';
+  if (/備品|什器|器具|設備/.test(s)) return 'equipment';
   return 'other';
 }
 
@@ -272,6 +295,8 @@ export interface InventoryServiceDeps {
    * 待たずに呼び、失敗しても記録は止めない。
    */
   onPublicChange?: (tenantId: string) => void;
+  /** 品目の画像の置き場（第29.6.4節）。無ければ画像を入れられない。 */
+  files?: FileStore;
 }
 
 /**
@@ -318,14 +343,14 @@ export class InventoryService {
   /**
    * 品目の一覧（数と印つき）。
    *
-   * @param opts.q 名前・分類・コードの一部で絞る
+   * @param opts.q 名前・メーカー・分類・コードの一部で絞る
    * @param opts.today 使用期限の判断に使う日（YYYY-MM-DD）。省けば日本時間の今日
    */
   async list(tenantId: string, opts: { q?: string; includeStopped?: boolean; today?: string } = {}): Promise<InventoryItemView[]> {
     const [items, settings] = await Promise.all([this.deps.store.listItems(tenantId, { includeStopped: opts.includeStopped }), this.settings(tenantId)]);
     const q = (opts.q ?? '').normalize('NFKC').toLowerCase().trim();
     const hit = q
-      ? items.filter((i) => [i.name, i.publicName, i.sku, i.category, ...i.codes].some((v) => v.normalize('NFKC').toLowerCase().includes(q)))
+      ? items.filter((i) => [i.name, i.publicName, i.sku, i.maker ?? '', i.category, ...i.codes].some((v) => v.normalize('NFKC').toLowerCase().includes(q)))
       : items;
     return this.views(tenantId, hit, settings, opts.today);
   }
@@ -500,8 +525,9 @@ export class InventoryService {
       name,
       publicName: input.publicName !== undefined ? trimTo(input.publicName, 200) : prev?.publicName ?? '',
       sku: input.sku !== undefined ? trimTo(input.sku, 100) : prev?.sku ?? '',
+      maker: input.maker !== undefined ? trimTo(input.maker, 100) : prev?.maker ?? '',
       category: input.category !== undefined ? trimTo(input.category, 100) : prev?.category ?? '',
-      // 区分は 4 つに固定（第29.6.1節）。作るときに省けば、販売価格があれば販売品、無ければ消耗品
+      // 区分は 5 つに固定（第29.6.1節）。作るときに省けば、販売価格があれば販売品、無ければ消耗品
       kind: input.kind && INVENTORY_ITEM_KINDS.some((k) => k.id === input.kind) ? input.kind
         : prev?.kind ?? ((input.price ?? null) !== null ? 'sale' : 'supply'),
       taxRate: input.taxRate === 8 || input.taxRate === 10 ? input.taxRate : prev?.taxRate ?? 10,
@@ -603,6 +629,8 @@ export class InventoryService {
     if (view && round3(view.reserved) > 0) return { error: `取り置きが ${formatQty(item, view.reserved)} あるため削除できません` };
     if (view && round3(view.onOrder ?? 0) > 0) return { error: `入荷待ちの発注が ${formatQty(item, view.onOrder ?? 0)} あるため削除できません。発注をキャンセルしてから削除してください` };
     const purged = !(await this.deps.store.itemHasRecords(tenantId, itemId));
+    // 画像も消す。取り消しても画像は戻さない（第29.6.4節）
+    if (item.photoFileId) await this.dropPhoto(tenantId, userId, item);
     if (purged) await this.deps.store.purgeItem(tenantId, itemId);
     else await this.deps.store.setItemDeleted(tenantId, itemId, now(), userId);
     this.touch(tenantId);
@@ -620,7 +648,7 @@ export class InventoryService {
   async restoreItem(tenantId: string, userId: string, item: InventoryItem, purged: boolean): Promise<{ ok: true; codesTaken: string[] }> {
     if (purged) {
       const { codes: _c, updatedAt: _u, ...rec } = item;
-      await this.deps.store.saveItem(tenantId, rec, userId, now());
+      await this.deps.store.saveItem(tenantId, { ...rec, photoFileId: null }, userId, now());
     } else {
       await this.deps.store.setItemDeleted(tenantId, item.id, null, userId);
     }
@@ -631,6 +659,87 @@ export class InventoryService {
     this.touch(tenantId);
     await this.audit(tenantId, userId, 'inventory.item.restore', 'inventory_item', item.id, { name: item.name, codesTaken });
     return { ok: true, codesTaken };
+  }
+
+  /**
+   * 品目の画像を入れる（入れ直すと前の画像と置き換える。第29.6.4節）。
+   *
+   * @param image 画面で長辺 1600 に縮めた画像（JPEG か PNG。2 MB まで）
+   * @param thumb 一覧に出す縮小（JPEG か PNG。100 KB まで）
+   * @returns 画像を入れた品目か、入れられない理由
+   * @remarks 中身は会社の置き場の `inventory-image-<ID>` と、末尾に `-s` を付けた名前に置く（上げた人のファイルにしない）。
+   * 監査ログに `inventory.item.photo` を残す（画像そのものは残さない）。危険度: write-internal
+   */
+  async setPhoto(tenantId: string, userId: string, itemId: string, image: Uint8Array, thumb: Uint8Array): Promise<{ item: InventoryItem } | { error: string }> {
+    const files = this.deps.files;
+    if (!files) return { error: '画像の置き場がありません' };
+    const item = await this.deps.store.getItem(tenantId, itemId);
+    if (!item) return { error: '品目が見つかりません' };
+    if (!itemImageMime(image) || !itemImageMime(thumb)) return { error: '画像は JPEG か PNG にしてください' };
+    if (image.length > ITEM_IMAGE_LIMITS.imageBytes) return { error: '画像が大きすぎます（2 MB まで）' };
+    if (thumb.length > ITEM_IMAGE_LIMITS.thumbBytes) return { error: '縮小の画像が大きすぎます（100 KB まで）' };
+    const id = randomBytes(12).toString('hex');
+    await files.put(tenantId, itemImageKey(id), image);
+    await files.put(tenantId, itemImageKey(id, 's'), thumb);
+    const { codes: _c, updatedAt: _u, ...rec } = item;
+    await this.deps.store.saveItem(tenantId, { ...rec, photoFileId: id }, userId, now());
+    if (item.photoFileId) await this.removeImageFiles(tenantId, item.photoFileId);
+    this.touch(tenantId);
+    await this.audit(tenantId, userId, 'inventory.item.photo', 'inventory_item', itemId, { name: item.name, set: true });
+    return { item: (await this.deps.store.getItem(tenantId, itemId))! };
+  }
+
+  /**
+   * 品目の画像を外す（第29.6.4節）。画像が無ければ何もしない。
+   *
+   * @remarks 監査ログに `inventory.item.photo`（`set: false`）。危険度: write-internal
+   */
+  async removePhoto(tenantId: string, userId: string, itemId: string): Promise<{ item: InventoryItem } | { error: string }> {
+    const item = await this.deps.store.getItem(tenantId, itemId);
+    if (!item) return { error: '品目が見つかりません' };
+    if (item.photoFileId) {
+      await this.dropPhoto(tenantId, userId, item);
+      this.touch(tenantId);
+    }
+    return { item: (await this.deps.store.getItem(tenantId, itemId))! };
+  }
+
+  /**
+   * 品目の画像の中身を読む（在庫管理を使える人が見る。第29.6.4節）。
+   *
+   * @param size `s` なら一覧の縮小
+   * @returns 画像が無ければ `null`
+   */
+  async photo(tenantId: string, itemId: string, size?: 's'): Promise<{ bytes: Uint8Array; mime: 'image/jpeg' | 'image/png' } | null> {
+    const item = await this.deps.store.getItem(tenantId, itemId);
+    if (!item?.photoFileId) return null;
+    return this.imageById(tenantId, item.photoFileId, size);
+  }
+
+  /**
+   * 画像の ID から中身を読む（Web への公開が、公開の中身に入っている ID だけで呼ぶ。第29.12.1節）。
+   *
+   * @returns 無いか、画像でなければ `null`
+   */
+  async imageById(tenantId: string, imageId: string, size?: 's'): Promise<{ bytes: Uint8Array; mime: 'image/jpeg' | 'image/png' } | null> {
+    if (!this.deps.files || !ITEM_IMAGE_ID.test(imageId)) return null;
+    const bytes = await this.deps.files.get(tenantId, itemImageKey(imageId, size));
+    const mime = bytes ? itemImageMime(bytes) : null;
+    return bytes && mime ? { bytes, mime } : null;
+  }
+
+  /** 品目から画像を外し、中身を消して監査ログに残す。 */
+  private async dropPhoto(tenantId: string, userId: string, item: InventoryItem): Promise<void> {
+    const { codes: _c, updatedAt: _u, ...rec } = item;
+    await this.deps.store.saveItem(tenantId, { ...rec, photoFileId: null }, userId, now());
+    if (item.photoFileId) await this.removeImageFiles(tenantId, item.photoFileId);
+    await this.audit(tenantId, userId, 'inventory.item.photo', 'inventory_item', item.id, { name: item.name, set: false });
+  }
+
+  private async removeImageFiles(tenantId: string, imageId: string): Promise<void> {
+    if (!this.deps.files || !ITEM_IMAGE_ID.test(imageId)) return;
+    await this.deps.files.remove(tenantId, itemImageKey(imageId));
+    await this.deps.files.remove(tenantId, itemImageKey(imageId, 's'));
   }
 
   /** バーコードを外す。 */
@@ -966,7 +1075,7 @@ export class InventoryService {
     return `PO-${ym}-${String((await this.deps.store.countOrdersInMonth(tenantId, ym)) + 1).padStart(3, '0')}`;
   }
 
-  /** 届く予定の日（発注した日 ＋ 品目の中でいちばん長い仕入れにかかる日数。品目 → 仕入先 → 会社の既定）。 */
+  /** 届く予定の日（発注した日 ＋ 品目の中でいちばん長い入荷日数。品目 → 仕入先 → 会社の既定）。 */
   private dueOn(orderedAt: string, items: InventoryItem[], supplier: InventorySupplier | null, settings: InventorySettings): string {
     const lead = Math.max(0, ...items.map((i) => i.leadDays ?? supplier?.leadDays ?? settings.leadDaysDefault));
     return dateIn('Asia/Tokyo', new Date(Date.parse(orderedAt) + lead * 86_400_000));
@@ -1439,6 +1548,7 @@ export class InventoryService {
         name,
         ...(text('publicName') !== undefined ? { publicName: text('publicName') } : {}),
         ...(sku ? { sku } : {}),
+        ...(text('maker') !== undefined ? { maker: text('maker') } : {}),
         ...(text('category') !== undefined ? { category: text('category') } : {}),
         ...(text('kind') ? { kind: kindOf(text('kind')!) } : {}),
         ...(text('taxRate') && taxRateOf(text('taxRate')!) ? { taxRate: taxRateOf(text('taxRate')!)! } : {}),
@@ -1543,12 +1653,12 @@ export class InventoryService {
     const items = await this.list(tenantId, { includeStopped: true });
     const locs = new Map((await this.deps.store.listLocations(tenantId)).map((l) => [l.id, l]));
     const stock = await this.deps.store.listStock(tenantId);
-    const columns = ['品名', '公開する名前', '自社のコード', 'バーコード', '分類', '区分', '単位', '仕入れの単位', '入り数', '販売価格', '社員価格', '消費税率',
-      ...(opts.withPurchase ? ['仕入価格', '仕入価格の税'] : []), '倉庫', '棚', 'ロット', '使用期限', '在庫の数', '使える数', '残りわずかの目安', '状態'];
+    const columns = ['品名', '公開する名前', '自社のコード', 'バーコード', 'メーカー', '分類', '区分', '単位', '仕入れの単位', '入り数', '販売価格', '社員価格', '消費税率',
+      ...(opts.withPurchase ? ['仕入価格', '仕入価格の税'] : []), '倉庫', '棚', 'ロット', '使用期限', '在庫の数', '使える数', '品薄の目安', '状態'];
     const rows: (string | number | null)[][] = [];
     for (const i of items) {
       const mine = stock.filter((s) => s.itemId === i.id);
-      const head = [i.name, i.publicName, i.sku, i.codes.join(' '), i.category, inventoryKindLabel(i.kind), i.unit, i.packUnit, i.packSize, i.price, i.employeePrice, i.kind === 'sale' ? `${i.taxRate}%` : '',
+      const head = [i.name, i.publicName, i.sku, i.codes.join(' '), i.maker, i.category, inventoryKindLabel(i.kind), i.unit, i.packUnit, i.packSize, i.price, i.employeePrice, i.kind === 'sale' ? `${i.taxRate}%` : '',
         // 仕入価格は利用範囲の管理者の書き出しだけに出す（第29.6.2節）
         ...(opts.withPurchase ? [i.purchasePrice ?? null, i.purchasePrice === null || i.purchasePrice === undefined ? '' : i.purchaseTaxIncluded ? '税込' : '税抜'] : [])];
       const tail = [i.available, i.lowThreshold, i.status === 'active' ? '使う' : '止めた'];

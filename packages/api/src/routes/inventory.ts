@@ -12,7 +12,7 @@ import { Hono } from 'hono';
 import QRCode from 'qrcode';
 import {
   readSheet, renderSheet, renderShelfLabels, saveFile, detectKind, enqueueJob, toInstant, IMPORT_MAX_ROWS, INVENTORY_ORDER, MAX_FILE_BYTES, MIME,
-  MOBILE_INVENTORY_PATH, createOrderSheet, orderQuantityText, type ItemInput, type MoveInput, type PublicationView,
+  MOBILE_INVENTORY_PATH, createOrderSheet, orderQuantityText, ITEM_IMAGE_LIMITS, type ItemInput, type MoveInput, type PublicationView,
 } from '@m2office/core';
 import { INVENTORY_ITEM_KINDS, INVENTORY_PUBLICATION_MAX, inventoryRuleOf, withoutPurchase, type InventoryItem, type InventoryItemKind, type InventoryMoveKind, type InventoryOutPurpose, type InventoryPublicationScope, type InventoryPublicField } from '@m2office/shared';
 import type { AppDeps } from '../context.js';
@@ -37,7 +37,7 @@ const numOrNull = (v: unknown): number | null | undefined => {
 /** 画面から受け取った品目の値を、処理の形にする（知らない項目は捨てる）。 */
 function itemInput(body: Record<string, unknown>): ItemInput {
   const out: ItemInput = {};
-  for (const k of ['name', 'publicName', 'sku', 'category', 'unit', 'packUnit', 'note'] as const) {
+  for (const k of ['name', 'publicName', 'sku', 'maker', 'category', 'unit', 'packUnit', 'note'] as const) {
     const v = str(body[k]);
     if (v !== undefined) out[k] = v;
   }
@@ -211,6 +211,52 @@ export function inventoryRoute(deps: AppDeps) {
     return c.json({ item: res.item });
   });
 
+  // ---- 品目の画像（第29.6.4節） ----
+
+  /**
+   * 品目の画像を入れる（入れ直すと置き換える）。本文は multipart の `image`（長辺 1600 の JPEG か PNG。2 MB まで）と
+   * `thumb`（一覧の縮小。100 KB まで）。どちらも画面で縮めてから送る。在庫管理を使える人なら誰でも入れられる。
+   */
+  app.put('/items/:id/photo', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const form = await c.req.parseBody().catch(() => ({} as Record<string, unknown>));
+    const image = form['image'];
+    const thumb = form['thumb'];
+    if (!(image instanceof File) || !(thumb instanceof File)) return c.json({ error: '画像を選んでください' }, 400);
+    if (image.size > ITEM_IMAGE_LIMITS.imageBytes || thumb.size > ITEM_IMAGE_LIMITS.thumbBytes) return c.json({ error: '画像が大きすぎます（2 MB まで）' }, 413);
+    const res = await service.setPhoto(tenant.id, user.id, c.req.param('id'),
+      new Uint8Array(await image.arrayBuffer()), new Uint8Array(await thumb.arrayBuffer()));
+    if ('error' in res) return c.json({ error: res.error }, res.error === '品目が見つかりません' ? 404 : 400);
+    return c.json({ item: res.item });
+  });
+
+  /** 品目の画像を外す。 */
+  app.delete('/items/:id/photo', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const res = await service.removePhoto(tenant.id, user.id, c.req.param('id'));
+    if ('error' in res) return c.json({ error: res.error }, 404);
+    return c.json({ item: res.item });
+  });
+
+  /**
+   * 品目の画像（`?size=s` で一覧の縮小）。在庫管理を使える人が見る。
+   *
+   * @remarks 画面に埋め込むため inline で返すが、スクリプトは動かさない（CSP と nosniff）。入れ直すと画面の URL の `v=` が変わる
+   */
+  app.get('/items/:id/photo', async (c) => {
+    const { tenant } = c.get('ctx');
+    const got = await service.photo(tenant.id, c.req.param('id'), c.req.query('size') === 's' ? 's' : undefined);
+    if (!got) return c.json({ error: '画像はありません' }, 404);
+    return new Response(Buffer.from(got.bytes), {
+      headers: {
+        'content-type': got.mime,
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': "default-src 'none'; sandbox",
+        'cache-control': 'private, max-age=86400',
+      },
+    });
+  });
+
   // ---- 品目の削除（第29.6.3節、Q-252） ----
 
   /** 削除した直後の品目（「取り消す」を受けるため。削除した人と時刻・削除する前の品目。1 時間で忘れる）。 */
@@ -291,7 +337,7 @@ export function inventoryRoute(deps: AppDeps) {
    * `create: true` で作る。作る前に同じ名前でバーコードの無い品目があれば、作らずに候補（`similar`）を返す。
    *
    * 本文: `code`（読んだ値）・`name`（見つからなかったとき・名前を直したとき）・`force`（同じ名前があっても別の品目として作る）・
-   * `create`（作る）。作るときは `kind`・`unit`・`price`（販売品）・`category`・`qty`（いまの数。入庫として記録）・`locationId`（棚）も受ける
+   * `create`（作る）。作るときは `kind`・`unit`・`price`（販売品）・`category`・`maker`（JAN で見つかったメーカー）・`qty`（いまの数。入庫として記録）・`locationId`（棚）も受ける
    */
   app.post('/register', async (c) => {
     const { tenant, user } = c.get('ctx');
@@ -306,7 +352,7 @@ export function inventoryRoute(deps: AppDeps) {
     const create = b['create'] === true;
     let name = (str(b['name']) ?? '').trim().slice(0, 100);
     let category = (str(b['category']) ?? '').trim().slice(0, 40);
-    let maker = '';
+    let maker = (str(b['maker']) ?? '').trim().slice(0, 100);
     if (!name) {
       if (create) return c.json({ error: '品名を入れてください' }, 400);
       // JAN・GTIN なら商品名を Web で調べる（外へ渡すのはバーコードの数字だけ）
@@ -317,7 +363,7 @@ export function inventoryRoute(deps: AppDeps) {
       if (!jan.found || !('name' in jan) || !jan.name) return c.json({ kind: 'notFound', code });
       name = jan.name.slice(0, 100);
       category = ('category' in jan && jan.category) ? String(jan.category).slice(0, 40) : '';
-      maker = ('maker' in jan && jan.maker) ? String(jan.maker).slice(0, 60) : '';
+      maker = ('maker' in jan && jan.maker) ? String(jan.maker).slice(0, 100) : '';
     }
     // 同じ名前（または名前を含み合う）でバーコードの無い品目があれば、作らずに結び付けを先に出す（二重に作らないため）
     if (b['force'] !== true) {
@@ -330,7 +376,7 @@ export function inventoryRoute(deps: AppDeps) {
     if (!create) return c.json({ kind: 'proposal', code, name, category, maker });
     const input = itemInput(b);
     const res = await service.createItem(tenant.id, user.id, {
-      name, category, kind: input.kind ?? 'supply', unit: (input.unit ?? '').trim() || '個', codes: [code],
+      name, category, maker, kind: input.kind ?? 'supply', unit: (input.unit ?? '').trim() || '個', codes: [code],
       ...(input.price !== undefined ? { price: input.price } : {}),
     }, null);
     if ('error' in res) return c.json({ error: res.error }, 400);
@@ -794,7 +840,7 @@ export function inventoryRoute(deps: AppDeps) {
   };
   const scopeOf = (body: Record<string, unknown>): InventoryPublicationScope => ({
     itemIds: Array.isArray(body['itemIds']) ? body['itemIds'].filter((x): x is string => typeof x === 'string').slice(0, 5000) : [],
-    fields: Array.isArray(body['fields']) ? body['fields'].filter((x): x is InventoryPublicField => x === 'category' || x === 'price') : [],
+    fields: Array.isArray(body['fields']) ? body['fields'].filter((x): x is InventoryPublicField => x === 'category' || x === 'price' || x === 'maker' || x === 'image') : [],
     showCount: body['showCount'] === true,
     rule: inventoryRuleOf(body['rule']),
   });

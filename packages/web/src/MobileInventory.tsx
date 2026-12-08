@@ -8,6 +8,7 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { INVENTORY_ITEM_KINDS, inventoryPurposeLabel, type InventoryItemKind, type InventoryCountRow, type InventoryCountView, type InventoryItemView, type InventoryLocation, type InventoryOutPurpose } from '@m2office/shared';
 import { api, describeError, type InventoryDetail, type InventoryList, type InventoryRegisterResult, type InventorySlipResult, type Me } from './api.js';
+import { InventoryPhoto } from './InventoryPhoto.js';
 import { Scanner } from './Scanner.js';
 import { OutDoneLine, PurposeChips, purposeOf, type OutDone } from './inventory-out.js';
 import { YahooCredit } from './yahoo-credit.js';
@@ -264,7 +265,7 @@ function RegisterFlow({ list, shelf, initialCode, backLabel, onBack, onChanged }
     setError(null);
     try {
       const r = await api.inventory.registerCreate(d.code, {
-        ...form, force: d.force, ...(d.category ? { category: d.category } : {}), ...(shelf ? { locationId: shelf.id } : {}),
+        ...form, force: d.force, ...(d.category ? { category: d.category } : {}), ...(d.maker ? { maker: d.maker } : {}), ...(shelf ? { locationId: shelf.id } : {}),
       });
       if (r.kind === 'created') {
         setDraft(null);
@@ -315,6 +316,8 @@ function RegisterFlow({ list, shelf, initialCode, backLabel, onBack, onChanged }
             「{registered.item.name}」を登録しました{registered.qty > 0 && !registered.warning ? `。${registered.qty} ${registered.item.unit} 入庫しました` : ''}
           </p>
           {registered.warning && <p className="m-note error">{registered.warning}</p>}
+          {/* 登録した品目の画像を、その場で撮って入れられる（第29.6.4節） */}
+          <InventoryPhoto item={registered.item} mobile onChanged={(it) => { setRegistered({ ...registered, item: { ...registered.item, photoFileId: it.photoFileId } }); onChanged(); }} />
           <button className="m-tertiary" onClick={() => void undo(registered)}>取り消す</button>
         </>
       )}
@@ -668,7 +671,9 @@ function FindFlow({ list, onShelf }: { list: InventoryList; onShelf: (l: Invento
       <Picker items={list.items} onItem={(i) => show(i)} onShelf={onShelf} />
       {detail && (
         <div className="m-card">
+          <InventoryPhoto item={detail.item} mobile onChanged={(it) => setDetail({ ...detail, item: { ...detail.item, photoFileId: it.photoFileId } })} />
           <div className="m-name">{detail.item.name}</div>
+          {detail.item.maker && <div className="m-sub">{detail.item.maker}</div>}
           <div className="m-qty big">{qtyText(detail.item, detail.item.available)}</div>
           <div className="m-sub">
             使える数{detail.item.onHand !== detail.item.available ? `・在庫 ${qtyText(detail.item, detail.item.onHand)}` : ''}

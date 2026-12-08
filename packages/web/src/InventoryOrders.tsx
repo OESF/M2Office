@@ -217,7 +217,7 @@ function OpenOrders({ title, orders, onChanged, onOpenItem }: { title: string; o
   );
 }
 
-/** 仕入先（発注の方法・連絡先・仕入れにかかる日数）の一覧と、足す・直す。 */
+/** 仕入先（発注の方法・連絡先・入荷日数）の一覧と、足す・直す。 */
 export function SuppliersPanel() {
   const [list, setList] = useState<InventorySupplier[] | null>(null);
   const [draft, setDraft] = useState<Partial<InventorySupplier>>({ method: 'mail' });
@@ -253,7 +253,7 @@ export function SuppliersPanel() {
           <option value="mail">メール</option><option value="web">Web</option><option value="phone">電話</option>
         </select>
         <input className="grow" placeholder={placeholder} value={draft.contact ?? ''} onChange={(e) => setDraft({ ...draft, contact: e.target.value })} aria-label="連絡先" />
-        <input className="num-input" type="number" min={0} placeholder="日数" value={draft.leadDays ?? ''} aria-label="仕入れにかかる日数"
+        <input className="num-input" type="number" min={0} placeholder="日数" value={draft.leadDays ?? ''} aria-label="入荷日数"
           onChange={(e) => setDraft({ ...draft, leadDays: e.target.value === '' ? null : Number(e.target.value) })} />
         <button className="btn small" disabled={!draft.name?.trim()} onClick={() => void save()}>{draft.id ? '保存' : '追加'}</button>
         {draft.id && <button className="btn ghost small" onClick={() => setDraft({ method: 'mail' })}>キャンセル</button>}

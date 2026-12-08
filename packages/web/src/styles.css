@@ -1520,6 +1520,10 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .inventory-table .marks .badge + .badge, .inventory-figures .badge + .badge { margin-left: 4px; }
 .inventory-foot { margin-top: calc(10px * var(--space-scale)); gap: calc(14px * var(--space-scale)); align-items: center; }
 .inventory-new, .inventory-places, .inventory-move { padding: calc(10px * var(--space-scale)); margin-bottom: calc(12px * var(--space-scale)); }
+/* 入出庫の欄の使用期限は中身の幅にする（伸ばすとメモの欄の場所が無くなる）。メモは押すと開き、残りの幅を使う */
+.inventory-move .row input[type="date"] { flex: 0 0 auto; width: auto; }
+.inventory-move .row input.grow { flex: 1 1 12em; min-width: 8em; }
+.inventory-move .inv-memo { flex: none; }
 .inventory .row.wrap { flex-wrap: wrap; gap: calc(6px * var(--space-scale)); align-items: center; }
 .inventory .row.wrap + .row.wrap { margin-top: calc(6px * var(--space-scale)); }
 .inventory input.short { width: 9em; flex: 0 1 9em; }
@@ -1532,6 +1536,16 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .inventory-places li .grow, .inventory-moves li .grow { flex: 1; min-width: 0; }
 .inventory-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: calc(6px * var(--space-scale)) calc(18px * var(--space-scale)); margin: calc(8px * var(--space-scale)) 0 calc(12px * var(--space-scale)); }
 .inventory-head h2 { margin: 0; font-size: calc(22px * var(--font-scale)); }
+.inventory-head .inv-photo { flex-basis: 100%; }
+.inv-maker { margin-left: calc(10px * var(--space-scale)); font-weight: normal; }
+/* 品目の画像（第29.6.4節）。詳細の上に出し、押すと大きな画像を開く */
+.inv-photo { display: flex; flex-wrap: wrap; align-items: flex-end; gap: calc(8px * var(--space-scale)); outline: none; }
+.inv-photo img { display: block; max-width: min(240px, 100%); max-height: 240px; object-fit: contain; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); }
+.inv-photo-drop { display: flex; align-items: center; justify-content: center; width: 160px; height: 72px; border: 1px dashed var(--line); border-radius: 6px; cursor: pointer; }
+.inv-photo.over .inv-photo-drop, .inv-photo.over img { border-color: var(--accent); }
+/* 一覧の名前の左の縮小。画像の無い品目は場所を空けない */
+.inv-name { display: inline-flex; align-items: center; gap: calc(8px * var(--space-scale)); }
+.inv-thumb { width: 32px; height: 32px; object-fit: cover; border-radius: 4px; border: 1px solid var(--line); flex: none; }
 .inventory-figures { display: flex; flex-wrap: wrap; align-items: baseline; gap: calc(10px * var(--space-scale)); }
 .inventory-figures strong { font-size: calc(20px * var(--font-scale)); font-variant-numeric: tabular-nums; }
 .inventory-stock { max-width: 640px; margin-bottom: calc(14px * var(--space-scale)); }

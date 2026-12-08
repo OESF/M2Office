@@ -25,7 +25,7 @@ const FIRST_PUBLICATION_ID = 'p-first';
 const REFRESH_DEBOUNCE_MS = 1000;
 
 /** 出せる項目。 */
-const FIELDS: InventoryPublicField[] = ['category', 'price'];
+const FIELDS: InventoryPublicField[] = ['category', 'price', 'maker', 'image'];
 
 /** 依存。 */
 export interface InventoryPublisherDeps {
@@ -82,10 +82,33 @@ export function buildPublicSnapshot(views: InventoryItemView[], scope: Inventory
       ...(scope.fields.includes('category') ? { category: v.category } : {}),
       ...(scope.fields.includes('price') && v.price !== null ? { price: v.price, priceTaxIncluded: v.priceTaxIncluded } : {}),
       ...(scope.showCount ? { available: Math.max(0, v.available), unit: v.unit } : {}),
+      ...(scope.fields.includes('maker') && v.maker ? { maker: v.maker } : {}),
+      ...(scope.fields.includes('image') && v.photoFileId ? { image: v.photoFileId } : {}),
       status,
     };
   });
   return { generatedAt: at, showCount: scope.showCount, items };
+}
+
+/**
+ * 公開の画像の道（`/v1/public/inventory/<鍵>/images/<ID>`。`s` なら縮小）。第29.12.1節。
+ */
+export function publicImagePath(key: string, imageId: string, size?: 's'): string {
+  return `/v1/public/inventory/${key}/images/${imageId}${size === 's' ? '?size=s' : ''}`;
+}
+
+/**
+ * 公開のデータ（JSON）に出す形にする。置いておく画像の ID を、画像と縮小の URL に置き換える。
+ *
+ * @param origin 公開のページを出している場所（例: `https://acme.m2office.net`）
+ */
+export function publicSnapshotJson(snapshot: InventoryPublicSnapshot, key: string, origin: string): InventoryPublicSnapshot {
+  return {
+    ...snapshot,
+    items: snapshot.items.map(({ image, ...r }) => (image
+      ? { ...r, imageUrl: `${origin}${publicImagePath(key, image)}`, thumbnailUrl: `${origin}${publicImagePath(key, image, 's')}` }
+      : r)),
+  };
 }
 
 /** HTML に入れる文字を逃がす。 */
@@ -106,14 +129,15 @@ function jstTime(iso: string): string {
  * @param snapshot 作り直して置いた公開の中身。`null` なら「表示できません」
  * @remarks スクリプトを持たず、外のものを読まない。文字はすべて逃がす（品目の名前は会社が入れた文字）
  */
-export function renderPublicPage(snapshot: InventoryPublicSnapshot | null): string {
+export function renderPublicPage(snapshot: InventoryPublicSnapshot | null, key = ''): string {
   const head = `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex"><title>在庫の状況</title><style>
 :root{--fg:#1f2328;--muted:#656d76;--line:#d0d7de;--in:#1a7f37;--low:#9a6700;--out:#cf222e;--bg:#fff}
 body{margin:0;padding:12px;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;color:var(--fg);background:var(--bg)}
 h2{font-size:13px;color:var(--muted);margin:14px 0 4px;font-weight:600}
 table{width:100%;border-collapse:collapse}td{padding:6px 4px;border-bottom:1px solid var(--line);vertical-align:top}
-td.n{text-align:right;white-space:nowrap}.s{white-space:nowrap;font-weight:600}.s.in{color:var(--in)}.s.low{color:var(--low)}.s.out{color:var(--out)}
+td.n{text-align:right;white-space:nowrap}td.i{width:56px;padding-right:8px}td.i img{display:block;width:48px;height:48px;object-fit:cover;border-radius:4px;border:1px solid var(--line)}
+.m{color:var(--muted);font-size:12px}.s{white-space:nowrap;font-weight:600}.s.in{color:var(--in)}.s.low{color:var(--low)}.s.out{color:var(--out)}
 .u{color:var(--muted);font-size:12px;margin-top:10px}p.none{color:var(--muted)}
 </style></head><body>`;
   if (!snapshot) return `${head}<p class="none">表示できません</p></body></html>`;
@@ -123,10 +147,14 @@ td.n{text-align:right;white-space:nowrap}.s{white-space:nowrap;font-weight:600}.
     groups.set(k, [...(groups.get(k) ?? []), r]);
   }
   const named = [...groups.keys()].some((k) => k);
+  // 画像を出す公開では、画像の無い品目にも同じ幅の欄を置いて名前の位置をそろえる
+  const images = snapshot.items.some((r) => r.image);
   const row = (r: InventoryPublicRow) => {
+    const img = !images ? '' : `<td class="i">${r.image && key ? `<a href="${esc(publicImagePath(key, r.image))}" target="_blank" rel="noopener"><img src="${esc(publicImagePath(key, r.image, 's'))}" alt="" loading="lazy"></a>` : ''}</td>`;
+    const name = `<td>${esc(r.name)}${r.maker ? `<div class="m">${esc(r.maker)}</div>` : ''}</td>`;
     const price = r.price !== undefined ? `<td class="n">${esc(r.price.toLocaleString('ja-JP'))}円${r.priceTaxIncluded ? '（税込）' : '（税抜）'}</td>` : '';
     const count = r.available !== undefined ? `<td class="n">${esc(String(r.available))}${esc(r.unit ?? '')}</td>` : '';
-    return `<tr><td>${esc(r.name)}</td>${price}${count}<td class="s ${r.status}">${INVENTORY_PUBLIC_STATUS_LABELS[r.status]}</td></tr>`;
+    return `<tr>${img}${name}${price}${count}<td class="s ${r.status}">${INVENTORY_PUBLIC_STATUS_LABELS[r.status]}</td></tr>`;
   };
   const body = [...groups].map(([k, rows]) =>
     `${named ? `<h2>${esc(k || 'その他')}</h2>` : ''}<table>${rows.map(row).join('')}</table>`).join('');
@@ -342,6 +370,19 @@ export class InventoryPublisher {
     const p = await this.deps.store.findPublicationByKey(key);
     if (!p || p.status !== 'live' || !p.snapshot || !(await this.enabled(p.tenantId))) return null;
     return p.snapshot;
+  }
+
+  /**
+   * 鍵と画像の ID から、公開している画像を引く（ログインの無い人が読む。第29.12.1節）。
+   *
+   * @returns いまの公開の中身に入っていない画像・鍵が違う・止めた公開は、どれも `null`
+   */
+  async imageByKey(key: string, imageId: string, size?: 's'): Promise<{ bytes: Uint8Array; mime: 'image/jpeg' | 'image/png' } | null> {
+    if (!PUBLICATION_KEY.test(key)) return null;
+    const p = await this.deps.store.findPublicationByKey(key);
+    if (!p || p.status !== 'live' || !p.snapshot || !(await this.enabled(p.tenantId))) return null;
+    if (!p.snapshot.items.some((r) => r.image === imageId)) return null;
+    return this.deps.service.imageById(p.tenantId, imageId, size);
   }
 
   /** 公開の中身を確かめ、整える（知らない品目・止めた品目・知らない項目を除く）。 */

@@ -102,7 +102,7 @@ export async function askDemandFactors(llm: LlmProvider | null, bases: DemandBas
  * 1 社の品目の需要の予測を決め直す。
  *
  * @returns 予測を書いた品目の数
- * @remarks 予測の目安は「仕入れにかかる日数の間に使う見込みの数」（1 以上）。使っていない品目は目安を出さない（倍率だけ）
+ * @remarks 予測の目安は「入荷日数の間に使う見込みの数」（1 以上）。使っていない品目は目安を出さない（倍率だけ）
  */
 export async function forecastDemand(
   deps: {

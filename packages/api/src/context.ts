@@ -487,6 +487,7 @@ export function buildDeps(): AppDeps {
     repo, llm: (tenantId) => ai.llmFor(tenantId),
     onChanged: async (tenantId, itemIds) => inventoryWatch?.afterMoves(tenantId, itemIds),
     onPublicChange: (tenantId) => inventoryPublisher?.changed(tenantId),
+    files,
   });
   inventoryPublisher = new InventoryPublisher({ store: inventoryService.store, service: inventoryService, repo, logger: log });
   // 予約との引き当て（第29.13節）

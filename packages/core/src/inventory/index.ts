@@ -9,6 +9,7 @@ export type { InventoryStore, BookingSourceRecord, PublicationRecord, ItemRecord
 export { parseCode, gs1Date, validGtin, type ParsedCode } from './gs1.js';
 export {
   InventoryService, inventoryAccess, formatQty, toNumber, toDate, splitUnit, UNIT_IS_NAME, MOVE_KIND_LABELS, DEFAULT_WAREHOUSE, IMPORT_MAX_ROWS,
+  ITEM_IMAGE_LIMITS, ITEM_IMAGE_ID, itemImageKey, itemImageMime,
 } from './service.js';
 export type { InventoryServiceDeps, SlipResult, CreateItemResult, ItemInput, MoveInput, MoveResult, ItemDetail, ImportResult, ImportField } from './service.js';
 export { INVENTORY_TOOLS, type InventoryToolContext } from './tools.js';
@@ -22,7 +23,7 @@ export {
   InventoryBookings, STANDARD_BOOKING_MAPPING, BOOKING_PAYLOAD_MAX_BYTES, hookHash, menuKey, pick, toInstant, toBookingEvent, skeleton,
   type InventoryBookingsDeps, type BookingEvent, type IngestResult,
 } from './bookings.js';
-export { InventoryPublisher, buildPublicSnapshot, renderPublicPage, stockChanges, PUBLICATION_KEY, type InventoryPublisherDeps, type PublicationView, type StockChange, type StockChangeListener } from './publication.js';
+export { InventoryPublisher, buildPublicSnapshot, renderPublicPage, publicImagePath, publicSnapshotJson, stockChanges, PUBLICATION_KEY, type InventoryPublisherDeps, type PublicationView, type StockChange, type StockChangeListener } from './publication.js';
 export { JanLookupService, JAN_CACHE_MS, type JanLookup, type JanLookupDeps } from './jan.js';
 export {
   InventorySales, PostgresSalesStore, MemorySalesStore, parseSaleEvent, parseReceiptEvent, catalogScopeOf, SALES_PAYLOAD_MAX_BYTES, SALES_LINES_MAX,

@@ -12,6 +12,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { discontinuedText, INVENTORY_ITEM_KINDS, inventoryCostValue, inventoryKindLabel, inventoryMargin, inventoryPurposeLabel, inventorySaleValue, type InventoryDiscontinued, type InventoryItem, type InventoryOutPurpose, type InventoryItemKind, type InventoryItemView, type InventoryLocation, type InventoryMove, type InventoryMoveKind, type InventorySupplier } from '@m2office/shared';
+import { InventoryPhoto } from './InventoryPhoto.js';
 import { api, describeError, type InventoryDetail, type InventoryList } from './api.js';
 import { Stocktake } from './Stocktake.js';
 import { Scanner } from './Scanner.js';
@@ -229,6 +230,7 @@ const EXTRA_COLUMNS: { label: string; num?: boolean; adminOnly?: boolean; cell: 
   { label: '自社のコード', cell: (i) => i.sku },
   { label: 'バーコード', cell: (i) => i.codes.join(' ') },
   { label: '公開する名前', cell: (i) => i.publicName },
+  { label: 'メーカー', cell: (i) => i.maker },
   { label: '単位', cell: (i) => (i.packUnit && i.packSize ? `${i.unit}（1 ${i.packUnit} = ${i.packSize} ${i.unit}）` : i.unit) },
   { label: '販売価格', num: true, cell: (i) => (i.price === null ? '' : `${yenText(i.price)}（${i.priceTaxIncluded ? '税込' : '税抜'}）`) },
   { label: '消費税率', num: true, cell: (i) => (i.kind === 'sale' ? `${i.taxRate}%` : '') },
@@ -250,11 +252,11 @@ const EXTRA_COLUMNS: { label: string; num?: boolean; adminOnly?: boolean; cell: 
   { label: '取り置き', num: true, cell: (i) => (i.reserved ? qtyText(i, i.reserved) : '') },
   { label: '期限切れの数', num: true, cell: (i) => (i.expired ? qtyText(i, i.expired) : '') },
   {
-    label: '残りわずかの目安', num: true,
+    label: '品薄の目安', num: true,
     cell: (i, x) => (i.lowThreshold !== null ? `${i.lowThreshold} ${i.unit}` : x.forecastOn && i.forecast?.low != null ? `${i.forecast.low} ${i.unit}（予測）` : `${x.lowDefault} ${i.unit}（既定）`),
   },
   { label: '仕入先', cell: (i, x) => (i.supplierId ? x.suppliers.get(i.supplierId) ?? '' : '') },
-  { label: '仕入れにかかる日数', num: true, cell: (i) => (i.leadDays === null ? '' : `${i.leadDays} 日`) },
+  { label: '入荷日数', num: true, cell: (i) => (i.leadDays === null ? '' : `${i.leadDays} 日`) },
   { label: 'メモ', cell: (i) => i.note },
 ];
 
@@ -572,7 +574,11 @@ function ListView({ onOpen, onStocktake }: { onOpen: (id: string, note?: string 
                   )}
                 </td>
                 <td>
-                  <button className="link" onClick={(e) => { e.stopPropagation(); onOpen(i.id); }}>{i.name}</button>
+                  <span className="inv-name">
+                    {/* 画像のある品目だけ縮小を出す（無い品目は場所を空けない。第29.6.4節） */}
+                    {i.photoFileId && <img className="inv-thumb" src={api.inventory.photoUrl(i, 's')!} alt="" loading="lazy" />}
+                    <button className="link" onClick={(e) => { e.stopPropagation(); onOpen(i.id); }}>{i.name}</button>
+                  </span>
                 </td>
                 <td className="small nowrap">{inventoryKindLabel(i.kind)}</td>
                 <td className="small muted">{i.category}</td>
@@ -677,6 +683,8 @@ function NewItem({ initial, onCancel, onSaved }: {
   const [qty, setQty] = useState('');
   const [unit, setUnit] = useState('個');
   const [category, setCategory] = useState('');
+  // メーカー（第29.6.4節）。JAN から引けたときに入れておく
+  const [maker, setMaker] = useState('');
   // 区分（第29.6.1節）。既定は消耗品
   const [kind, setKind] = useState<InventoryItemKind>('supply');
   const [error, setError] = useState<string | null>(null);
@@ -692,6 +700,7 @@ function NewItem({ initial, onCancel, onSaved }: {
       if (!r.found) return;
       setName((cur) => cur || r.name || '');
       setCategory((cur) => cur || r.category || '');
+      setMaker((cur) => cur || r.maker || '');
     }).catch(() => { if (alive) setLooking('none'); });
     return () => { alive = false; };
   }, [initial.code, initial.name]);
@@ -699,7 +708,7 @@ function NewItem({ initial, onCancel, onSaved }: {
     try {
       const n = qty.trim() === '' ? null : Number(qty);
       if (n !== null && (!Number.isFinite(n) || n < 0)) { setError('数は 0 以上で入れてください'); return; }
-      const r = await api.inventory.create({ name, unit, category, kind, initialQty: n, ...(initial.code ? { codes: [initial.code] } : {}) });
+      const r = await api.inventory.create({ name, unit, category, kind, maker, initialQty: n, ...(initial.code ? { codes: [initial.code] } : {}) });
       onSaved(r.item.id, r.note);
     } catch (e) {
       setError(describeError(e, '足せませんでした'));
@@ -722,6 +731,7 @@ function NewItem({ initial, onCancel, onSaved }: {
           {INVENTORY_ITEM_KINDS.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}
         </select>
         <input className="short" placeholder="分類" value={category} onChange={(e) => setCategory(e.target.value)} aria-label="分類" />
+        <input className="short" placeholder="メーカー" value={maker} onChange={(e) => setMaker(e.target.value)} aria-label="メーカー" />
         <button className="btn" disabled={!name.trim()} onClick={() => void save()}>追加</button>
         <button className="btn ghost" onClick={onCancel}>キャンセル</button>
       </div>
@@ -830,7 +840,8 @@ function ItemView({ id, onBack, userId, initialMessage = null, onDeleted }: {
     <div className="inventory">
       <BackButton label="品目の一覧" onClick={onBack} />
       <div className="inventory-head">
-        <h2>{item.name}</h2>
+        <InventoryPhoto item={item} onChanged={() => load()} />
+        <h2>{item.name}{item.maker && <span className="muted small inv-maker">{item.maker}</span>}</h2>
         <div className="inventory-figures">
           <span><span className="muted small">使える数</span> <strong>{qtyText(item, item.available)}</strong></span>
           {item.onHand !== item.available && <span className="muted small">在庫 {qtyText(item, item.onHand)}</span>}
@@ -895,7 +906,7 @@ function ItemView({ id, onBack, userId, initialMessage = null, onDeleted }: {
       {list.admin && (
         <div className="row small">
           {item.status === 'active'
-            ? <button className="link danger" onClick={() => void setStatus('stopped')}>この品目を止める</button>
+            ? <button className="link danger" onClick={() => void setStatus('stopped')}>本品目を停止</button>
             : <button className="link" onClick={() => void setStatus('active')}>使うに戻す</button>}
           {/* 終売で在庫の無くなった品目は、削除を目立たせる（第29.6.3節） */}
           {item.discontinued && Math.abs(item.onHand) < 0.0005
@@ -995,8 +1006,9 @@ function MoveForm({ item, locations, features, onDone }: {
         {kind === 'out' && <PurposeChips value={purpose} onChange={setPurpose} />}
         {/* 理由の文はふだん出さない。調整は理由が要るので出す。ほかは「メモ」で開く（第29.9.1節） */}
         {kind === 'adjust' || memo
-          ? <input className="grow" placeholder={kind === 'adjust' ? '理由（必須）' : 'メモ'} value={reason} onChange={(e) => setReason(e.target.value)} aria-label={kind === 'adjust' ? '理由' : 'メモ'} />
-          : <button className="link small" onClick={() => setMemo(true)}>メモ</button>}
+          ? <input className="grow" placeholder={kind === 'adjust' ? '理由（必須）' : 'メモ'} value={reason} onChange={(e) => setReason(e.target.value)} aria-label={kind === 'adjust' ? '理由' : 'メモ'}
+            autoFocus={kind !== 'adjust'} />
+          : <button className="btn ghost small inv-memo" onClick={() => setMemo(true)}>＋ メモ</button>}
         <button className="btn" disabled={busy || !qty || (kind === 'transfer' && !to) || (kind === 'adjust' && !reason.trim())} onClick={() => void save()}>決定</button>
       </div>
       {error && <p className="error small">{error}</p>}
@@ -1022,7 +1034,7 @@ function ItemFields({ item, unitsOn, suppliers, onSaved, admin = false }: {
   const save = async (extraCode?: string) => {
     try {
       await api.inventory.update(item.id, {
-        name: draft.name, publicName: draft.publicName, sku: draft.sku, category: draft.category, kind: draft.kind, taxRate: draft.taxRate, unit: draft.unit, note: draft.note,
+        name: draft.name, publicName: draft.publicName, sku: draft.sku, maker: draft.maker, category: draft.category, kind: draft.kind, taxRate: draft.taxRate, unit: draft.unit, note: draft.note,
         packUnit: draft.packUnit, packSize: numOrNull(draft.packSize), price: numOrNull(draft.price), employeePrice: numOrNull(draft.employeePrice), lowThreshold: numOrNull(draft.lowThreshold),
         // 仕入価格は利用範囲の管理者だけが送る（第29.6.2節）
         ...(admin ? { purchasePrice: numOrNull(draft.purchasePrice), purchaseTaxIncluded: draft.purchaseTaxIncluded } : {}),
@@ -1053,6 +1065,7 @@ function ItemFields({ item, unitsOn, suppliers, onSaved, admin = false }: {
         {field('name', '品名')}
         {field('publicName', '公開する名前')}
         {field('sku', '自社のコード')}
+        {field('maker', 'メーカー')}
         {field('category', '分類')}
         <dt>区分</dt>
         <dd>
@@ -1095,15 +1108,15 @@ function ItemFields({ item, unitsOn, suppliers, onSaved, admin = false }: {
             </dd>
           </>
         )}
-        {field('lowThreshold', '残りわずかの目安', 'number')}
+        {field('lowThreshold', '品薄の目安', 'number')}
         <dt>仕入先</dt>
         <dd>
           <select value={draft.supplierId} onChange={(e) => setDraft({ ...draft, supplierId: e.target.value })} aria-label="仕入先">
-            <option value="">決めていない</option>
+            <option value="">未決定</option>
             {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
         </dd>
-        {field('leadDays', '仕入れにかかる日数', 'number')}
+        {field('leadDays', '入荷日数', 'number')}
         <dt>バーコード</dt>
         <dd>
           {item.codes.map((c) => (
@@ -1132,7 +1145,7 @@ function ItemFields({ item, unitsOn, suppliers, onSaved, admin = false }: {
 function toDraft(i: InventoryItem) {
   const s = (n: number | null) => (n === null ? '' : String(n));
   return {
-    name: i.name, publicName: i.publicName, sku: i.sku, category: i.category, kind: i.kind, taxRate: i.taxRate as 10 | 8, unit: i.unit, packUnit: i.packUnit,
+    name: i.name, publicName: i.publicName, sku: i.sku, maker: i.maker, category: i.category, kind: i.kind, taxRate: i.taxRate as 10 | 8, unit: i.unit, packUnit: i.packUnit,
     packSize: s(i.packSize), price: s(i.price), employeePrice: s(i.employeePrice), lowThreshold: s(i.lowThreshold), note: i.note,
     purchasePrice: s(i.purchasePrice ?? null), purchaseTaxIncluded: !!i.purchaseTaxIncluded,
     supplierId: i.supplierId ?? '', leadDays: s(i.leadDays),

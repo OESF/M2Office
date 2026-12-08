@@ -118,7 +118,7 @@ export function pickDiscontinued(v: unknown, refs: { shop: string; url: string }
  */
 export async function researchItemPrice(
   deps: { research: ResearchProvider | null; llm: LlmProvider | null },
-  item: Pick<InventoryItemView, 'name' | 'publicName' | 'codes' | 'taxRate'>,
+  item: Pick<InventoryItemView, 'name' | 'publicName' | 'codes' | 'taxRate'> & { maker?: string },
   facts: CompetitorPriceFact[] = [],
 ): Promise<{ status: 'found' | 'none' | 'unavailable'; sources: InventoryMarketSource[]; reason?: string; discontinued?: InventoryDiscontinued | null }> {
   const { research, llm } = deps;
@@ -127,9 +127,11 @@ export async function researchItemPrice(
   }
   const name = (item.publicName || item.name).trim();
   const jan = item.codes.find((c) => /^\d{8,14}$/.test(c)) ?? null;
+  // 商品を取り違えないよう、メーカーも添える（メーカーは公の情報で、会社のデータではない。第29.6.4節）
+  const maker = (item.maker ?? '').trim();
   let r;
   try {
-    r = await research.research(`商品「${name}」${jan ? `（JAN ${jan}）` : ''}の販売価格`, {
+    r = await research.research(`商品「${name}」${maker ? `（メーカー ${maker}）` : ''}${jan ? `（JAN ${jan}）` : ''}の販売価格`, {
       focus: `この商品と同じ商品（${jan ? `JAN が ${jan} のもの、または` : ''}商品名と容量・入り数が同じもの）を売っている店・通販サイトと、その販売価格（税込か税抜か）。中古・セット品・まとめ買い・ポイント還元後の価格は除く。分からない点は推測で埋めない。あわせて、この商品の終売・販売終了・生産終了の知らせと後継品があれば、それも（メーカー・販売店のページにはっきり書いてあるものだけ）`,
     });
   } catch (err) {
@@ -183,7 +185,7 @@ export async function researchItemPrice(
  */
 export async function researchItemPurchase(
   deps: { research: ResearchProvider | null; llm: LlmProvider | null },
-  item: Pick<InventoryItemView, 'name' | 'publicName' | 'codes' | 'taxRate'>,
+  item: Pick<InventoryItemView, 'name' | 'publicName' | 'codes' | 'taxRate'> & { maker?: string },
 ): Promise<{ status: 'found' | 'none' | 'unavailable'; sources: InventoryMarketSource[]; reason?: string; discontinued?: InventoryDiscontinued | null }> {
   const { research, llm } = deps;
   if (!research || !llm || research.name === 'mock' || research.name === 'unconfigured' || llm.name === 'stub' || llm.name === 'unconfigured') {
@@ -191,9 +193,11 @@ export async function researchItemPurchase(
   }
   const name = (item.publicName || item.name).trim();
   const jan = item.codes.find((c) => /^\d{8,14}$/.test(c)) ?? null;
+  // 商品を取り違えないよう、メーカーも添える（メーカーは公の情報で、会社のデータではない。第29.6.4節）
+  const maker = (item.maker ?? '').trim();
   let r;
   try {
-    r = await research.research(`商品「${name}」${jan ? `（JAN ${jan}）` : ''}の卸・業務用・ケース販売の価格`, {
+    r = await research.research(`商品「${name}」${maker ? `（メーカー ${maker}）` : ''}${jan ? `（JAN ${jan}）` : ''}の卸・業務用・ケース販売の価格`, {
       focus: `この商品と同じ商品（${jan ? `JAN が ${jan} のもの、または` : ''}商品名と容量が同じもの）を、卸売・業務用通販・ケース単位で売っている店と、その価格・入り数（1 ケースに何個か）・税込か税抜か。中古・ポイント還元後の価格は除く。分からない点は推測で埋めない。あわせて、この商品の終売・販売終了・生産終了の知らせと後継品があれば、それも（メーカー・販売店のページにはっきり書いてあるものだけ）`,
     });
   } catch (err) {

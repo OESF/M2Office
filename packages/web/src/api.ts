@@ -520,7 +520,7 @@ export interface InventoryList {
   settings: Pick<InventorySettings, 'features' | 'lowDefault'>;
   /** 見ている人が管理者か（品目の止め・場所の削除）。 */
   admin: boolean;
-  /** 仕入れにかかる日数より早く無くなりそうな品目（一覧の絞り込み。第29.6.1節）。 */
+  /** 入荷日数より早く無くなりそうな品目（一覧の絞り込み。第29.6.1節）。 */
   runningOut: string[];
   /** 会社の端数の扱い（販売品の在庫額。第29.6.1節）。 */
   taxRounding: 'floor' | 'round' | 'ceil';
@@ -569,6 +569,8 @@ export type InventoryRegisterResult =
 export interface InventoryRegisterCreate {
   name: string;
   category?: string;
+  /** メーカー（JAN で見つかったもの。第29.6.4節）。 */
+  maker?: string;
   kind: InventoryItemKind;
   unit: string;
   price?: number;
@@ -2375,6 +2377,20 @@ export const api = {
     restore: (id: string) => call<{ ok: true; codesTaken: string[] }>(`/inventory/items/${encodeURIComponent(id)}/restore`, { method: 'POST' }),
     removeCode: (id: string, code: string) =>
       call<{ ok: true }>(`/inventory/items/${encodeURIComponent(id)}/codes/${encodeURIComponent(code)}`, { method: 'DELETE' }),
+    /**
+     * 品目の画像を入れる（入れ直すと置き換える。第29.6.4節）。画像と一覧の縮小は、先に `itemImageBlobs` で縮めておく。
+     */
+    setPhoto: (id: string, image: Blob, thumb: Blob) => {
+      const form = new FormData();
+      form.append('image', image, 'image.jpg');
+      form.append('thumb', thumb, 'thumb.jpg');
+      return postForm<{ item: InventoryItem }>(`/inventory/items/${encodeURIComponent(id)}/photo`, form, 'PUT');
+    },
+    /** 品目の画像を外す。 */
+    removePhoto: (id: string) => call<{ item: InventoryItem }>(`/inventory/items/${encodeURIComponent(id)}/photo`, { method: 'DELETE' }),
+    /** 品目の画像の URL（`<img>` に入れる）。画像を入れ直すと `photoFileId` が変わり、URL も変わる。`s` なら一覧の縮小。 */
+    photoUrl: (item: { id: string; photoFileId: string | null }, size?: 's') =>
+      item.photoFileId ? `/v1/inventory/items/${encodeURIComponent(item.id)}/photo?v=${encodeURIComponent(item.photoFileId)}${size === 's' ? '&size=s' : ''}` : null,
     /** 読んだバーコード・QR から品目か棚を引く（仕様書 第29.11節）。 */
     lookup: (code: string) => call<{
       parsed: { code: string; gtin: string | null; expiresOn: string | null; lot: string | null; kind: 'gs1' | 'ean' | 'other' };

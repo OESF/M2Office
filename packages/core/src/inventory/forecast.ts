@@ -51,10 +51,10 @@ export interface ForecastRow {
   dailyUse: number;
   /** あと何日で無くなるか。使っていなければ `null`。 */
   daysLeft: number | null;
-  /** 仕入れにかかる日数（品目・仕入先・会社の既定の順）。 */
+  /** 入荷日数（品目・仕入先・会社の既定の順）。 */
   leadDays: number;
   low: boolean;
-  /** 仕入れにかかる日数より早く無くなる見込み。 */
+  /** 入荷日数より早く無くなる見込み。 */
   runningOut: boolean;
   expiring: ExpiringLot[];
   /** 発注の案（発注の案の機能を入れていて、残りわずか・無くなる見込みのとき）。 */
@@ -122,7 +122,7 @@ export function weekdayNote(weights: number[] | null | undefined): string {
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-/** 残りわずかの目安（会社が品目に決めた値 → 需要の予測の目安 → 会社の既定。第29.14節）。 */
+/** 品薄の目安（会社が品目に決めた値 → 需要の予測の目安 → 会社の既定。第29.14節）。 */
 export function effectiveLow(item: Pick<InventoryItemView, 'lowThreshold' | 'forecast'>, settings: Pick<InventorySettings, 'lowDefault' | 'features'>): number {
   const predicted = settings.features.forecast !== false ? item.forecast?.low ?? null : null;
   return item.lowThreshold ?? predicted ?? settings.lowDefault;
