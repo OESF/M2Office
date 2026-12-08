@@ -1,6 +1,6 @@
 {
   "name": "@m2office/core",
-  "version": "0.44.0",
+  "version": "0.45.0",
   "private": true,
   "type": "module",
   "description": "ドメインロジック。実行エンジン、承認、ツール、知識、LLM 抽象化層",
@@ -28,6 +28,6 @@
     "@types/pg": "^8.11.0",
     "@types/qrcode": "^1.5.6",
     "@types/ws": "^8.18.1",
-    "ws": "^8.21.3"
+    "ws": "^8.23.1"
   }
 }

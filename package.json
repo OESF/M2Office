@@ -1,6 +1,6 @@
 {
   "name": "m2office",
-  "version": "0.44.0",
+  "version": "0.45.0",
   "private": true,
   "type": "module",
   "description": "中小企業向け AI エージェントシステム",
@@ -60,12 +60,12 @@
     "concurrently": "^9.1.0",
     "tsx": "^4.19.0",
     "typescript": "^5.7.0",
-    "ws": "^8.21.3"
+    "ws": "^8.23.1"
   },
   "overrides": {
     "exceljs": {
       "uuid": "^11.1.1"
     },
-    "unzipper": "0.12.3"
+    "unzipper": "0.12.5"
   }
 }
