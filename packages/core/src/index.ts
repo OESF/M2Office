@@ -159,7 +159,7 @@ export { ScheduleReplyWatcher, SCHEDULE_TOOLS, SCHEDULE_WAIT_MS, SCHEDULING_CONF
 
 export { AUTO_PASS_REASON, RunEngine, costOf, needsHuman } from './engine/run-engine.js';
 export {
-  DEFAULT_MODELS, DEFAULT_LIVE_MODEL, DEFAULT_IMAGE_MODEL, imageModel, MODEL_PRICES, UNKNOWN_MODEL_PRICE,
+  DEFAULT_MODELS, DEFAULT_LIVE_MODEL, DEFAULT_IMAGE_MODEL, imageModel, MODEL_PRICES, MODEL_PRICE_CHANGES, modelPrice, UNKNOWN_MODEL_PRICE,
   costJpy, defaultGeminiModels, isHotSwapAlias, usdJpy, warnHotSwapModels,
   type ModelPrice,
 } from './llm/models.js';

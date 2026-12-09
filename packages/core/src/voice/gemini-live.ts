@@ -105,7 +105,7 @@ export class GeminiLiveProvider implements VoiceProvider {
           setup: {
             model,
             generationConfig: {
-              // 常に音声で求める。現行のモデル（gemini-3.1-flash-live-preview）は文字だけ（TEXT）を断り、
+              // 常に音声で求める。前の既定（gemini-3.1-flash-live-preview）は文字だけ（TEXT）を断り、
               // 「The requested combination of response modalities (TEXT) is not supported」で接続を切る
               // （2026-09-27 に実機で確認）。声で答えない人には、受け取った音を渡さずに捨てる（第10.5.5節）
               responseModalities: ['AUDIO'],

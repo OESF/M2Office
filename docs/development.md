@@ -208,7 +208,7 @@ docs/            開発規約・リリース規定・設計判断記録
 | `YAHOO_CLIENT_ID` | — | JAN から商品名を引く Yahoo!ショッピングの商品検索の Client ID の運営の既定（会社が管理者ページの在庫管理の設定で入れていなければこれを使う。無ければ使わない。使うと JAN から商品名を引く画面の下にクレジットを出す。仕様書 第29.11.3節） |
 | `MODEL_FAST` | `gemini-3.5-flash-lite` | 振り分け・分類・その場の学習と要約。安いものを既定にする（仕様書 第20.2.2節） |
 | `MODEL_STANDARD` | `gemini-3.5-flash-lite` | 業務のステップ・秘書の対話・文字の読み取り |
-| `MODEL_ADVANCED` | `gemini-3.8-flash` | 難しい計画・長文の分析（いまは使っていない） |
+| `MODEL_ADVANCED` | `gemini-4-hydrogen` | 難しい業務（`effort` が `xhigh`・`max`）・記憶の整理・コラムの執筆（2026-12-09 に `gemini-3.8-flash` から替えた。仕様書 第20.2.2節） |
 | `MODEL_RESEARCH` | `MODEL_STANDARD` と同じ | Web の調査（`web.research`） |
 | `MODEL_IMAGE` | `gemini-nano-banana-2.1` | 画像を作るモデル（コラムのカバーとサイネージの挿絵・販促物の画像。Nano Banana 2.1。それまでの `gemini-3.1-flash-image` は 2026-10-29 に終了） |
 | `MODEL_VIDEO` | `veo-3.1-lite-generate-preview` | コラムのサイネージ用の 8 秒の動画（720p。仕様書 第32.18.6節） |
@@ -216,7 +216,7 @@ docs/            開発規約・リリース規定・設計判断記録
 | `MODEL_TTS` | `gemini-3.8-flash-tts` | コラムのナレーション付きスライドの読み上げ（仕様書 第32.18.6節 段 3） |
 | `FFMPEG_PATH` | `ffmpeg`（`PATH` のもの） | ナレーション付きスライドを MP4 にまとめる ffmpeg。**M2Office には同梱しない**（ライセンスのため）。クラウドは組み立てで、ローカルの形は `setup.sh` が Homebrew で入れる。無いサーバーではナレーション付きスライドを作れない |
 | `MODEL_FALLBACK` | — | 推論が混雑・障害などで失敗したときに最初に試す退避先。未設定なら、ほかの役割のモデルに退避する（同じ鍵の中だけ。仕様書 第20.2.5節） |
-| `MODEL_LIVE` | `gemini-3.1-flash-live-preview` | 音声の対話（Gemini Live） |
+| `MODEL_LIVE` | `gemini-4-live` | 音声の対話（Gemini Live。2026-12-09 に `gemini-3.1-flash-live-preview` から替えた） |
 | `USD_JPY` | 155 | 費用を円で示すときの為替（概算） |
 | `GOOGLE_LOGIN_CLIENT_ID` / `GOOGLE_LOGIN_CLIENT_SECRET` | — | Google ログインに使う**運営の** OAuth クライアント（仕様書 第16.1.1節）。求める権限は openid・email・profile だけ。未設定なら Google ログインは無効 |
 | `GOOGLE_LOGIN_REDIRECT_URI` | `http://localhost:<API_PORT>/v1/oauth/google/login-callback` | Google に登録する戻り先。**運営のホスト 1 本**（第16.1.2節） |

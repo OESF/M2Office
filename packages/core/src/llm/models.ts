@@ -15,7 +15,7 @@ import type { ModelTier } from './provider.js';
  * 1 モデルあたりの値段（100 万トークンあたりの米ドル、文章の場合）。
  *
  * @remarks
- * 出どころ: https://ai.google.dev/gemini-api/docs/pricing （2026-09-24 に確認、有料枠）。
+ * 出どころ: https://aistudio.google.com/docs/pricing （2026-12-09 に確認、有料枠の Standard）。
  * **音声・画像の入力は単価が違う。** ここでは文章として概算する。
  */
 export interface ModelPrice {
@@ -26,11 +26,11 @@ export interface ModelPrice {
 }
 
 /**
- * モデルごとの値段（2026-09-24 に Google の料金表で確認）。
+ * モデルごとの値段（いまの値段。2026-12-09 に Google の料金表で確認）。
  *
  * @remarks
- * **`gemini-3.6/3.7/3.8-flash` は 2027-01-01 に単価が 2 倍になる**（入力 $1.50・出力 $7.50）。
- * その日が近づいたら、この表と既定の見直しが要る。
+ * 日付で変わると告げられた値段は `MODEL_PRICE_CHANGES` に持ち、費用は `modelPrice` で引く（仕様書 第20.2.2節）。
+ * 音声の入出力の単価は文章と違う。この表は文章の単価で、音声は呼び出す側で数える。
  */
 export const MODEL_PRICES: Record<string, ModelPrice> = {
   // 軽いモデル。安い順
@@ -46,18 +46,61 @@ export const MODEL_PRICES: Record<string, ModelPrice> = {
   // 重いモデル
   'gemini-2.5-pro': { inputUsd: 1.25, outputUsd: 10.00 },
   'gemini-3.1-pro-preview': { inputUsd: 2.00, outputUsd: 12.00 },
+  // Gemini 4（2026-12-09 に確認）。argon は 2026-12-15 から carbon に回され、carbon の値段で数えられる
+  'gemini-4-hydrogen': { inputUsd: 1.50, outputUsd: 7.50 },
+  'gemini-4-neon': { inputUsd: 3.00, outputUsd: 15.00 },
+  'gemini-4-carbon': { inputUsd: 4.00, outputUsd: 20.00 },
+  'gemini-4-argon': { inputUsd: 4.00, outputUsd: 20.00 },
+  // 音声の対話（Gemini Live）の文字の単価。音声は入力 3.00・出力 12.00（3 つとも同じ値段）
+  'gemini-4-live': { inputUsd: 0.75, outputUsd: 4.50 },
+  'gemini-3.8-live': { inputUsd: 0.75, outputUsd: 4.50 },
+  'gemini-3.1-flash-live-preview': { inputUsd: 0.75, outputUsd: 4.50 },
+  // 読み上げ（TTS）。入力は文字、出力は音声の単価（料金の頁の要約で読んだ。原文で確かめ直す）
+  'gemini-3.8-flash-tts': { inputUsd: 0.50, outputUsd: 9.00 },
+  'gemini-3.8-flash-lite-tts': { inputUsd: 0.50, outputUsd: 6.00 },
   // 埋め込み（知識の意味の検索。第11.7.6.1節）。2026-10-07 に料金の一覧（第三者のもの）で確認。Google の料金表で確かめ直す
   'gemini-embedding-2': { inputUsd: 0.20, outputUsd: 0 },
+};
+
+/**
+ * 日付で変わると告げられた値段（仕様書 第20.2.2節。2026-12-09 に Google の料金表で確認）。
+ *
+ * @remarks
+ * `from`（UTC の日付。その日の 0 時から）より後の呼び出しは新しい値段で数える。表を直し忘れても、費用を少なく見せないため。
+ * 読み上げの 2 つは料金の頁の要約で読んだ値で、原文で確かめ直す。
+ */
+export const MODEL_PRICE_CHANGES: Record<string, ReadonlyArray<{ from: string; price: ModelPrice }>> = {
+  'gemini-3.6-flash': [{ from: '2027-01-01', price: { inputUsd: 1.50, outputUsd: 7.50 } }],
+  'gemini-3.7-flash': [{ from: '2027-01-01', price: { inputUsd: 1.50, outputUsd: 7.50 } }],
+  'gemini-3.8-flash': [{ from: '2027-01-01', price: { inputUsd: 1.50, outputUsd: 7.50 } }],
+  'gemini-3.8-flash-tts': [{ from: '2027-01-01', price: { inputUsd: 1.00, outputUsd: 18.00 } }],
+  'gemini-3.8-flash-lite-tts': [{ from: '2027-01-01', price: { inputUsd: 1.00, outputUsd: 12.00 } }],
 };
 
 /**
  * 値段の分からないモデルに使う単価。
  *
  * @remarks
- * **推測ではなく、上限として置く。** 表にあるうちで最も高いものに合わせ、
+ * **推測ではなく、上限として置く。** 表にあるうちで最も高いもの（2026-12-09 の時点では `gemini-4-carbon`）に合わせ、
  * 費用を少なく見せないようにする。表に足せば正しい値になる。
  */
-export const UNKNOWN_MODEL_PRICE: ModelPrice = { inputUsd: 2.00, outputUsd: 12.00 };
+export const UNKNOWN_MODEL_PRICE: ModelPrice = { inputUsd: 4.00, outputUsd: 20.00 };
+
+/**
+ * ある時点でのモデルの値段（日付で変わる値段を当てる）。表に無ければ `null`。
+ *
+ * @param model モデル名（`models/` の前置きがあってもよい）
+ * @param at 呼び出しの時点。省けばいま
+ */
+export function modelPrice(model: string, at: Date = new Date()): ModelPrice | null {
+  const name = model.replace(/^models\//, '');
+  const base = MODEL_PRICES[name];
+  if (!base) return null;
+  const day = at.toISOString().slice(0, 10);
+  let price = base;
+  for (const c of MODEL_PRICE_CHANGES[name] ?? []) if (day >= c.from) price = c.price;
+  return price;
+}
 
 /**
  * 役割ごとの既定のモデル（仕様書 第20.2.2節）。
@@ -70,7 +113,7 @@ export const UNKNOWN_MODEL_PRICE: ModelPrice = { inputUsd: 2.00, outputUsd: 12.0
  * |---|---|---|---|
  * | 高速 | `gemini-3.5-flash-lite` | 0.30 / 2.50 | 振り分けと分類。判断が短い |
  * | 標準 | `gemini-3.5-flash-lite` | 0.30 / 2.50 | 業務のステップと秘書の対話。**まず安いほうで試す** |
- * | 高性能 | `gemini-3.8-flash` | 0.75 / 3.75 | 難しい計画や長文の分析。いまは使っていない |
+ * | 高性能 | `gemini-4-hydrogen` | 1.50 / 7.50 | 難しい業務・記憶の整理・コラムの執筆。`gemini-3.8-flash` は 2027-01-01 から同じ値段になるので、新しい世代にした（2026-12-09。ADR-0152） |
  *
  * `gemini-2.5-flash-lite` は 0.10 / 0.40 でさらに安いが、**新しいプロジェクトからは使えない**
  * （Google の廃止予定の頁に「過去の利用者に限る」とある。2026-09-24 に確認）。使えるなら上書きしてよい。
@@ -78,7 +121,7 @@ export const UNKNOWN_MODEL_PRICE: ModelPrice = { inputUsd: 2.00, outputUsd: 12.0
 export const DEFAULT_MODELS: Record<ModelTier, string> = {
   fast: 'gemini-3.5-flash-lite',
   standard: 'gemini-3.5-flash-lite',
-  advanced: 'gemini-3.8-flash',
+  advanced: 'gemini-4-hydrogen',
 };
 
 /**
@@ -115,8 +158,8 @@ export function usdJpy(env: Record<string, string | undefined> = process.env): n
  * 入力と出力は単価が違う（出力は 5〜10 倍）。**まとめて数えると実態から外れる。**
  * 表に無いモデルは、費用を少なく見せないよう最も高い単価で見積もる。
  */
-export function costJpy(model: string, inputTokens: number, outputTokens: number): number {
-  const price = MODEL_PRICES[model.replace(/^models\//, '')] ?? UNKNOWN_MODEL_PRICE;
+export function costJpy(model: string, inputTokens: number, outputTokens: number, at: Date = new Date()): number {
+  const price = modelPrice(model, at) ?? UNKNOWN_MODEL_PRICE;
   const usd = (inputTokens * price.inputUsd + outputTokens * price.outputUsd) / 1_000_000;
   // 小数 4 桁まで残す。1 回の呼び出しは 0.01 円に満たないことがある
   return Math.round(usd * usdJpy() * 10_000) / 10_000;
@@ -128,8 +171,8 @@ export function costJpy(model: string, inputTokens: number, outputTokens: number
  * @remarks 音声の入力の単価は、少なく見積もらないよう、文章の入力の単価の 3 倍か 100 万トークンあたり 1 ドルの大きいほうで数える
  * （2.5 系の料金表の音声と文章の比を当てた見積もり。Google の料金表で確かめ直す）。入力には指示の文も入るが、ほとんどが音声なので分けない
  */
-export function audioCostJpy(model: string, inputTokens: number, outputTokens: number): number {
-  const price = MODEL_PRICES[model.replace(/^models\//, '')] ?? UNKNOWN_MODEL_PRICE;
+export function audioCostJpy(model: string, inputTokens: number, outputTokens: number, at: Date = new Date()): number {
+  const price = modelPrice(model, at) ?? UNKNOWN_MODEL_PRICE;
   const usd = (inputTokens * Math.max(price.inputUsd * 3, 1) + outputTokens * price.outputUsd) / 1_000_000;
   return Math.round(usd * usdJpy() * 10_000) / 10_000;
 }
@@ -169,8 +212,14 @@ export function imageModel(): string {
   return process.env['MODEL_IMAGE']?.trim() || DEFAULT_IMAGE_MODEL;
 }
 
-/** 音声の既定のモデル。B-3 で接続を確かめたもの（仕様書 第24.4.2節）。 */
-export const DEFAULT_LIVE_MODEL = 'gemini-3.1-flash-live-preview';
+/**
+ * 音声の既定のモデル（仕様書 第20.2.2節・第24.4.2節）。
+ *
+ * @remarks
+ * それまでの `gemini-3.1-flash-live-preview` は「旧い試験版」の扱いになり、Google は後継に `gemini-4-live` を挙げた
+ * （値段は同じ。2026-12-09。ADR-0152）。合わなければ `MODEL_LIVE` で前のモデルに戻せる。
+ */
+export const DEFAULT_LIVE_MODEL = 'gemini-4-live';
 
 /**
  * 「そのときの最新」を指す別名が設定されていたら知らせる。

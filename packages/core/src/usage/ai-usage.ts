@@ -18,7 +18,7 @@ import { DEFAULT_AI_PER_USER_SHARE, type AiLimitSettings, type Notification } fr
 import type { LlmProvider, LlmResponse } from '../llm/provider.js';
 import type { ResearchProvider } from '../research/provider.js';
 import type { Repository } from '../repository/types.js';
-import { audioCostJpy, costJpy, usdJpy } from '../llm/models.js';
+import { audioCostJpy, costJpy, modelPrice, UNKNOWN_MODEL_PRICE, usdJpy } from '../llm/models.js';
 
 /** 誰の・何のための呼び出しか。 */
 export interface AiUsageScope {
@@ -506,8 +506,11 @@ const IMAGE_USD = 0.067;
 const videoUsdPerSecond = (model: string) => (/lite/i.test(model) ? 0.05 : /fast/i.test(model) ? 0.10 : 0.40);
 /** 動画の長さ（秒。8 秒、延長したときは＋7 秒。コラムの動画は延長しない。第32.18.6節）。 */
 const VIDEO_SECONDS = { base: 8, extended: 15 };
-/** 読み上げ 1 秒の費用の目安（米ドル。`gemini-3.8-flash-tts` の音の出力。1 秒 25 トークン × 100 万トークン 9 ドル。2026 年中の料金）。 */
-const SPEECH_USD_PER_SECOND = 25 * 9 / 1_000_000;
+/**
+ * 読み上げ 1 秒の費用の目安（米ドル）。音の出力は 1 秒 25 トークンで、そのモデルのその日の出力の単価を当てる
+ * （`gemini-3.8-flash-tts` は 2026 年中 9 ドル、2027-01-01 から 18 ドル。第20.2.2節）。表に無いモデルは高いほうで数える。
+ */
+const speechUsdPerSecond = (model: string) => 25 * (modelPrice(model) ?? UNKNOWN_MODEL_PRICE).outputUsd / 1_000_000;
 /** Web の調べもの 1 回の検索の費用の目安（米ドル。Google 検索のグラウンディング）。 */
 const GROUNDING_USD = 0.014;
 
@@ -595,7 +598,7 @@ export function meterLlm(tenantId: string, inner: LlmProvider, meter: AiUsageMet
       await guard();
       const out = await inner.generateSpeech!(req);
       const seconds = out ? out.durationMs / 1000 : 0;
-      log({ model: req.model, inputTokens: 0, outputTokens: Math.round(seconds * 25), units: Math.round(seconds), costJpy: local ? 0 : yenOf(seconds * SPEECH_USD_PER_SECOND) });
+      log({ model: req.model, inputTokens: 0, outputTokens: Math.round(seconds * 25), units: Math.round(seconds), costJpy: local ? 0 : yenOf(seconds * speechUsdPerSecond(req.model)) });
       return out;
     };
   }
