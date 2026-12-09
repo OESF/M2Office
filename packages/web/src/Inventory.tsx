@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { createPortal } from 'react-dom';
 import { discontinuedText, INVENTORY_ITEM_KINDS, inventoryCostValue, inventoryKindLabel, inventoryMargin, inventoryPurposeLabel, inventorySaleValue, type InventoryDiscontinued, type InventoryItem, type InventoryOutPurpose, type InventoryItemKind, type InventoryItemView, type InventoryLocation, type InventoryMove, type InventoryMoveKind, type InventorySupplier } from '@m2office/shared';
 import { InventoryPhoto } from './InventoryPhoto.js';
+import { canOpen, fromLocalInput, lifeDraftOf, lifeHoursOf, openedBreakdown, openedExpired, openedUntil, toLocalInput } from './inventory-opened.js';
 import { api, describeError, type InventoryDetail, type InventoryList } from './api.js';
 import { Stocktake } from './Stocktake.js';
 import { Scanner } from './Scanner.js';
@@ -28,7 +29,7 @@ import { YahooCredit } from './yahoo-credit.js';
 import { BackButton } from './back-button.js';
 
 // 記録の種類 `out` は画面では「出庫」と呼ぶ（第 0.406.0 版。第29.11.1節）
-const KIND_LABELS: Record<InventoryMoveKind, string> = { in: '入庫', out: '出庫', transfer: '移動', adjust: '調整' };
+const KIND_LABELS: Record<InventoryMoveKind, string> = { in: '入庫', out: '出庫', transfer: '移動', adjust: '調整', open: '開封' };
 
 const round = (n: number) => Math.round(n * 1000) / 1000;
 
@@ -844,6 +845,7 @@ function ItemView({ id, onBack, userId, initialMessage = null, onDeleted }: {
         <h2>{item.name}{item.maker && <span className="muted small inv-maker">{item.maker}</span>}</h2>
         <div className="inventory-figures">
           <span><span className="muted small">使える数</span> <strong>{qtyText(item, item.available)}</strong></span>
+          {openedBreakdown(item) && <span className="muted small">{openedBreakdown(item)}</span>}
           {item.onHand !== item.available && <span className="muted small">在庫 {qtyText(item, item.onHand)}</span>}
           {item.reserved > 0 && <span className="muted small">取り置き {qtyText(item, item.reserved)}</span>}
           {/* 利益と利益率（利用範囲の管理者だけ。第29.6.2節） */}
@@ -866,6 +868,14 @@ function ItemView({ id, onBack, userId, initialMessage = null, onDeleted }: {
         <MoveForm item={item} locations={list.locations} features={list.settings.features}
           onDone={(text) => { setMessage(text); load(); }} />
       )}
+      {canOpen(item, list.settings.features.lots) && detail.stock.some((s) => !s.openedAt && s.qty > 0) && (
+        <div className="row">
+          {/* 使うときは自動で開けるので、これは溶かしておく・先に開けておくとき（第29.8.1節） */}
+          <button className="btn ghost small" onClick={() => void api.inventory.openPack(item.id)
+            .then((r) => { setMessage(`1 ${item.packUnit && item.packSize ? item.packUnit : item.unit}開封しました。使える数は ${qtyText(r.item, r.item.available)} です`); load(); })
+            .catch((e) => setMessage(describeError(e, '開封できませんでした')))}>開封</button>
+        </div>
+      )}
       {detail.stock.length > 0 && (
         <table className="table inventory-stock">
           <thead><tr><th>場所</th>{list.settings.features.lots && <th>ロット</th>}{list.settings.features.lots && <th>使用期限</th>}<th className="num">数</th></tr></thead>
@@ -873,8 +883,10 @@ function ItemView({ id, onBack, userId, initialMessage = null, onDeleted }: {
             {detail.stock.map((s) => (
               <tr key={`${s.locationId}:${s.lotId ?? ''}`}>
                 <td>{placeName(locs.get(s.locationId))}</td>
-                {list.settings.features.lots && <td>{s.lot ?? ''}</td>}
-                {list.settings.features.lots && <td className={s.expiresOn && s.expiresOn < today ? 'danger' : ''}>{s.expiresOn ?? ''}</td>}
+                {list.settings.features.lots && <td>{s.openedAt ? <><span className="badge">開封</span> {s.lot ?? ''}</> : s.lot ?? ''}</td>}
+                {list.settings.features.lots && (s.openedAt
+                  ? <td><OpenedExpiry item={item} row={s} onDone={(text) => { setMessage(text); load(); }} /></td>
+                  : <td className={s.expiresOn && s.expiresOn < today ? 'danger' : ''}>{s.expiresOn ?? ''}</td>)}
                 <td className="num">{qtyText(item, s.qty)}</td>
               </tr>
             ))}
@@ -883,7 +895,7 @@ function ItemView({ id, onBack, userId, initialMessage = null, onDeleted }: {
       )}
       <UsageChart weekly={detail.weekly ?? []} usage={detail.usage ?? null} unit={item.unit} />
       {list.settings.features.market !== false && <MarketSection item={item} admin={list.admin} />}
-      <ItemFields item={item} unitsOn={list.settings.features.units} suppliers={suppliers} onSaved={load} admin={list.admin} />
+      <ItemFields item={item} unitsOn={list.settings.features.units} lotsOn={list.settings.features.lots} suppliers={suppliers} onSaved={load} admin={list.admin} />
       {detail.moves.length > 0 && (
         <>
           <h3>記録</h3>
@@ -895,7 +907,7 @@ function ItemView({ id, onBack, userId, initialMessage = null, onDeleted }: {
                 <span className="num">{m.kind === 'transfer' ? qtyText(item, m.delta) : `${m.delta > 0 ? '+' : ''}${qtyText(item, m.delta)}`}</span>
                 <span className="small muted grow">
                   {m.kind === 'transfer' ? `${placeName(locs.get(m.fromLocationId ?? ''))} → ${placeName(locs.get(m.toLocationId ?? ''))}` : placeName(locs.get((m.toLocationId ?? m.fromLocationId) ?? ''))}
-                  {m.purpose ? ` ${inventoryPurposeLabel(m.purpose)}` : ''}{m.lot ? ` ロット ${m.lot}` : ''}{m.reason ? ` ${m.reason}` : ''} {m.createdByName ?? ''}
+                  {m.purpose ? ` ${inventoryPurposeLabel(m.purpose)}` : ''}{m.lot ? ` ロット ${m.lot}` : ''}{m.reason && m.kind !== 'open' ? ` ${m.reason}` : ''} {m.createdByName ?? ''}
                 </span>
                 {canUndo(m) && <button className="link small" onClick={() => void undo(m.id)}>取り消す</button>}
               </li>
@@ -1017,8 +1029,10 @@ function MoveForm({ item, locations, features, onDone }: {
 }
 
 /** 品目の項目（その場で直す）。 */
-function ItemFields({ item, unitsOn, suppliers, onSaved, admin = false }: {
+function ItemFields({ item, unitsOn, lotsOn = false, suppliers, onSaved, admin = false }: {
   item: InventoryItemView; unitsOn: boolean; suppliers: InventorySupplier[]; onSaved: () => void;
+  /** ロットと使用期限を使う会社か（開封後の期限を出す。第29.8.1節）。 */
+  lotsOn?: boolean;
   /** 利用範囲の管理者か（仕入価格を見て直せる。第29.6.2節）。 */
   admin?: boolean;
 }) {
@@ -1039,6 +1053,7 @@ function ItemFields({ item, unitsOn, suppliers, onSaved, admin = false }: {
         // 仕入価格は利用範囲の管理者だけが送る（第29.6.2節）
         ...(admin ? { purchasePrice: numOrNull(draft.purchasePrice), purchaseTaxIncluded: draft.purchaseTaxIncluded } : {}),
         supplierId: draft.supplierId || null, leadDays: numOrNull(draft.leadDays),
+        ...(lotsOn ? { openLifeHours: lifeHoursOf(draft.lifeValue, draft.lifeUnit) } : {}),
         ...(extraCode ? { codes: [extraCode] } : {}),
       });
       setError(null);
@@ -1117,6 +1132,19 @@ function ItemFields({ item, unitsOn, suppliers, onSaved, admin = false }: {
           </select>
         </dd>
         {field('leadDays', '入荷日数', 'number')}
+        {lotsOn && (
+          <>
+            {/* 添付文書・ラベルの値を人が入れる（推測で埋めない。第29.8.1節） */}
+            <dt>開封後の期限</dt>
+            <dd>
+              <input type="number" className="short" min="1" value={draft.lifeValue} onChange={(e) => setDraft({ ...draft, lifeValue: e.target.value })} aria-label="開封後の期限" />
+              <select value={draft.lifeUnit} onChange={(e) => setDraft({ ...draft, lifeUnit: e.target.value === 'hour' ? 'hour' : 'day' })} aria-label="開封後の期限の単位">
+                <option value="day">日</option>
+                <option value="hour">時間</option>
+              </select>
+            </dd>
+          </>
+        )}
         <dt>バーコード</dt>
         <dd>
           {item.codes.map((c) => (
@@ -1149,5 +1177,58 @@ function toDraft(i: InventoryItem) {
     packSize: s(i.packSize), price: s(i.price), employeePrice: s(i.employeePrice), lowThreshold: s(i.lowThreshold), note: i.note,
     purchasePrice: s(i.purchasePrice ?? null), purchaseTaxIncluded: !!i.purchaseTaxIncluded,
     supplierId: i.supplierId ?? '', leadDays: s(i.leadDays),
+    lifeValue: lifeDraftOf(i.openLifeHours).value, lifeUnit: lifeDraftOf(i.openLifeHours).unit,
   };
+}
+
+/**
+ * 開封品の期限（時刻まで）。押すと直せる（元のロットの使用期限より後にはできない）。切れていれば廃棄の記録を促す
+ * （自動で廃棄にしない。第29.8.1節、Q-392）。
+ */
+function OpenedExpiry({ item, row, onDone }: {
+  item: InventoryItemView; row: InventoryDetail['stock'][number]; onDone: (text: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(() => toLocalInput(row.expiresAt));
+  const [error, setError] = useState<string | null>(null);
+  const expired = openedExpired(row.expiresAt);
+  const save = async () => {
+    const iso = fromLocalInput(value);
+    if (!iso || !row.lotId) { setError('日時を入れてください'); return; }
+    try {
+      await api.inventory.setOpenedExpiry(row.lotId, iso);
+      setEditing(false);
+      setError(null);
+      onDone(`期限を ${openedUntil(iso)}に直しました`);
+    } catch (e) {
+      setError(describeError(e, '直せませんでした'));
+    }
+  };
+  const dispose = async () => {
+    try {
+      const r = await api.inventory.move({ kind: 'out', itemId: item.id, qty: row.qty, purpose: 'disposal', locationId: row.locationId, lot: row.lot ?? '' });
+      onDone(`期限の切れた開封品 ${qtyText(item, row.qty)}を廃棄にしました。使える数は ${qtyText(r.item, r.item.available)} です`);
+    } catch (e) {
+      setError(describeError(e, '記録できませんでした'));
+    }
+  };
+  if (editing) {
+    return (
+      <span className="row wrap">
+        <input type="datetime-local" value={value} onChange={(e) => setValue(e.target.value)} aria-label="開封品の期限" />
+        <button className="btn small" onClick={() => void save()}>保存</button>
+        <button className="btn ghost small" onClick={() => setEditing(false)}>キャンセル</button>
+        {error && <span className="error small">{error}</span>}
+      </span>
+    );
+  }
+  return (
+    <span className="row wrap">
+      <button className={`link small${expired ? ' danger' : ''}`} onClick={() => { setValue(toLocalInput(row.expiresAt)); setEditing(true); }}>
+        {expired ? `期限切れ（${openedUntil(row.expiresAt).replace(' まで', '')}）` : openedUntil(row.expiresAt)}
+      </button>
+      {expired && row.qty > 0 && <button className="btn ghost small" onClick={() => void dispose()}>廃棄</button>}
+      {error && <span className="error small">{error}</span>}
+    </span>
+  );
 }

@@ -212,6 +212,11 @@ export interface InventoryItem {
   supplierId: string | null;
   /** 入荷日数。`null` なら仕入先か会社の既定。 */
   leadDays: number | null;
+  /**
+   * 開封後の期限（時間。28 日なら 672。第29.8.1節）。入っている品目は、開けた 1 つ（仕入れの単位 1 つ）を「開封品」として分け、
+   * 開けた日時＋この時間（元のロットの使用期限より後にはしない）を期限にする。`null`・無しなら開けても期限は変わらない
+   */
+  openLifeHours?: number | null;
   note: string;
   status: 'active' | 'stopped';
   /** バーコード（JAN・GS1 の商品コードなど）。 */
@@ -229,8 +234,8 @@ export interface InventoryLocation {
   labelKey: string;
 }
 
-/** 入出庫の種類（第29.9節）。 */
-export type InventoryMoveKind = 'in' | 'out' | 'transfer' | 'adjust';
+/** 入出庫の種類（第29.9節）。`open` は開封（元のロットから開封品へ 1 つ分を移す。第29.8.1節）で、人が直接は選ばない。 */
+export type InventoryMoveKind = 'in' | 'out' | 'transfer' | 'adjust' | 'open';
 
 /** 出庫の用途（第29.9.1節、Q-247）。4 つに固定する（会社が増やさない）。 */
 export type InventoryOutPurpose = 'sale' | 'internal' | 'disposal' | 'other';
@@ -263,6 +268,8 @@ export interface InventoryMove {
   itemName?: string;
   lotId: string | null;
   lot?: string | null;
+  /** ロットが開封品か（第29.8.1節。開封品を捨てた分は使う速さに数える）。 */
+  lotOpened?: boolean;
   fromLocationId: string | null;
   toLocationId: string | null;
   /** 増減の量（使う単位）。移動は動かした量（正）。 */
@@ -285,6 +292,18 @@ export interface InventoryStockRow {
   lot: string | null;
   expiresOn: string | null;
   qty: number;
+  /** 開封品なら、開けた日時（第29.8.1節）。 */
+  openedAt?: string | null;
+  /** 開封品の期限（時刻まで）。この時刻を過ぎたら使える数から外す。 */
+  expiresAt?: string | null;
+  /** 開封品の元のロット（ロットを使わない品目なら `null`）。 */
+  parentLot?: string | null;
+}
+
+/** 開封後の期限を、画面に出す言い方にする（24 の倍数なら日、ほかは時間）。 */
+export function openLifeLabel(hours: number | null | undefined): string {
+  if (!hours || hours <= 0) return '';
+  return hours % 24 === 0 ? `${hours / 24} 日` : `${hours} 時間`;
 }
 
 /** 一覧に出す品目（数と印つき）。 */
@@ -297,6 +316,8 @@ export interface InventoryItemView extends InventoryItem {
   expired: number;
   /** 使える数（在庫 − 引き当て − 期限切れ）。 */
   available: number;
+  /** 使える数のうち、開封品にある数（期限の切れていないもの。第29.8.1節）。開封品が無ければ 0。 */
+  opened?: number;
   /** 残りわずか（使える数が目安以下）。 */
   low: boolean;
   /** 残っているロットのうち、いちばん近い使用期限。 */

@@ -2407,6 +2407,12 @@ export const api = {
     removeLocation: (id: string) => call<{ ok: true }>(`/inventory/locations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     move: (m: InventoryMoveRequest) => call<InventoryMoveResult>('/inventory/moves', { method: 'POST', body: JSON.stringify(m) }),
     undo: (moveId: string) => call<InventoryMoveResult>(`/inventory/moves/${encodeURIComponent(moveId)}/undo`, { method: 'POST' }),
+    /** 使わずに 1 つ開ける（開封後の期限のある品目。第29.8.1節）。省けば使う順で先の未開封のロットから。 */
+    openPack: (itemId: string, opts: { locationId?: string; lot?: string } = {}) =>
+      call<InventoryMoveResult>(`/inventory/items/${encodeURIComponent(itemId)}/open`, { method: 'POST', body: JSON.stringify(opts) }),
+    /** 開封品の期限を直す（ISO の日時。元のロットの使用期限より後にはできない）。 */
+    setOpenedExpiry: (lotId: string, expiresAt: string) =>
+      call<{ ok: true; item: InventoryItemView }>(`/inventory/lots/${encodeURIComponent(lotId)}/expiry`, { method: 'PUT', body: JSON.stringify({ expiresAt }) }),
     /** CSV・Excel から品目を取り込む。列の見出しは AI が読む（仕様書 第29.6節）。 */
     importFile: async (file: File): Promise<InventoryImportResult> => {
       const form = new FormData();

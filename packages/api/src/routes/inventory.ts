@@ -41,7 +41,7 @@ function itemInput(body: Record<string, unknown>): ItemInput {
     const v = str(body[k]);
     if (v !== undefined) out[k] = v;
   }
-  for (const k of ['packSize', 'price', 'employeePrice', 'lowThreshold', 'leadDays'] as const) {
+  for (const k of ['packSize', 'price', 'employeePrice', 'lowThreshold', 'leadDays', 'openLifeHours'] as const) {
     const v = numOrNull(body[k]);
     if (v !== undefined) out[k] = v;
   }
@@ -457,6 +457,31 @@ export function inventoryRoute(deps: AppDeps) {
     const res = await service.recordMove(tenant.id, user.id, input);
     if (!res.ok) return c.json({ error: res.error }, res.error === '品目が見つかりません' ? 404 : 400);
     return c.json(res, 201);
+  });
+
+  /**
+   * 使わずに 1 つ開ける（開封後の期限のある品目。第29.8.1節）。本文の `locationId`・`lot` は任意（省けば使う順で決める）。
+   * 使うときは自動で開けるので、これは溶かしておく・先に開けておくときに使う
+   */
+  app.post('/items/:id/open', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const b = await c.req.json().catch(() => ({})) as Record<string, unknown>;
+    const res = await service.openPack(tenant.id, user.id, {
+      itemId: c.req.param('id'),
+      ...(str(b['locationId']) ? { locationId: str(b['locationId'])! } : {}),
+      ...(str(b['lot']) ? { lot: str(b['lot'])! } : {}),
+    });
+    if (!res.ok) return c.json({ error: res.error }, res.error === '品目が見つかりません' ? 404 : 400);
+    return c.json(res, 201);
+  });
+
+  /** 開封品の期限を直す（本文の `expiresAt` は ISO の日時。元のロットの使用期限より後にはできない。第29.8.1節）。 */
+  app.put('/lots/:id/expiry', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const b = await c.req.json().catch(() => ({})) as Record<string, unknown>;
+    const res = await service.setOpenedExpiry(tenant.id, user.id, c.req.param('id'), str(b['expiresAt']) ?? '');
+    if (!res.ok) return c.json({ error: res.error }, res.error === 'ロットが見つかりません' ? 404 : 400);
+    return c.json(res);
   });
 
   /** 自分の記録を、その日のうちなら取り消す（逆の記録を足す。第29.9節）。 */

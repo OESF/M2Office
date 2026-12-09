@@ -145,9 +145,13 @@ export class InventoryWatch {
     // 届く予定の日を過ぎても届いていない発注（第29.14.4節）
     const late = (await this.deps.service.orders(tenantId, { open: true, today: dateIn('Asia/Tokyo', now) })).filter((o) => (o.overdueDays ?? 0) > 0);
     const lateLines = late.slice(0, 20).map((o) => `${o.number} ${o.supplierName}: ${o.lines.map((l) => `${l.itemName ?? ''} ${Math.round((l.qty - l.received) * 1000) / 1000} ${l.unit ?? ''}`.trim()).join('・')}（${o.dueOn} の予定から ${o.overdueDays} 日遅れ）`);
+    // 開封品（第29.8.1節）は期限が短いため、今日と明日のうちに切れるものを、時刻を添えて知らせる
+    const at = (iso?: string | null) => (iso ? new Date(iso).toLocaleTimeString('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit' }) : '');
     const expiring = rows.flatMap((r) => r.expiring
-      .filter((e) => (EXPIRY_NOTICE_DAYS as readonly number[]).includes(e.days) || e.days === 0)
-      .map((e) => `${r.name}${e.lot ? `（ロット ${e.lot}）` : ''}: ${qty(r, e.qty)}が${e.days === 0 ? '今日' : ` ${e.days} 日後`}に期限`));
+      .filter((e) => (e.opened ? e.days === 0 || e.days === 1 : (EXPIRY_NOTICE_DAYS as readonly number[]).includes(e.days) || e.days === 0))
+      .map((e) => e.opened
+        ? `${r.name}（開封品${e.lot ? ` ${e.lot}` : ''}）: ${qty(r, e.qty)}が${e.days === 0 ? '今日' : '明日'} ${at(e.expiresAt)} に期限`
+        : `${r.name}${e.lot ? `（ロット ${e.lot}）` : ''}: ${qty(r, e.qty)}が${e.days === 0 ? '今日' : ` ${e.days} 日後`}に期限`));
     if (short.length === 0 && expiring.length === 0 && overdue.length === 0 && unknownMenus.length === 0 && unmatched.count === 0 && lateLines.length === 0) return 0;
     const day = dateIn('Asia/Tokyo', now);
     const title = `在庫の見張り（${day.slice(5).replace('-', '/')}）`;

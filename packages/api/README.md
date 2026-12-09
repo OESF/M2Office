@@ -222,6 +222,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `DELETE /v1/inventory/items/:id` ／ `POST /v1/inventory/items/:id/restore` | 管理者: 品目を削除する（在庫・取り置き・入荷待ちの発注が残れば 400。記録の無い品目は行ごと消し `purged: true`、記録のある品目は記録を残して出さない。バーコードは外す）／削除した直後に元に戻す（削除した本人が 1 時間のうち。ほかの品目に付いたバーコードは戻さず `codesTaken` で返す。第29.6.3節） |
 | `DELETE /v1/inventory/items/:id/codes/:code` | 品目からバーコードを外す |
 | `PUT /v1/inventory/items/:id/photo` ／ `DELETE …/photo` ／ `GET …/photo` | 品目の画像（第29.6.4節）を入れる（multipart の `image`（長辺 1600 の JPEG か PNG。2 MB まで）と `thumb`（一覧の縮小。100 KB まで）。どちらも画面で縮めて送る。入れ直すと置き換え、`photoFileId` が変わる）／外す／読む（`?size=s` で縮小）。在庫管理を使える人なら誰でも。監査ログ `inventory.item.photo` |
+| `POST /v1/inventory/items/:id/open` ／ `PUT /v1/inventory/lots/:id/expiry` | 開封すると期限が変わる品（第29.8.1節）。使わずに 1 つ開ける（本文の `locationId`・`lot` は任意。使う順で先の未開封のロットから、仕入れの単位 1 つ分を開封品へ移す。使う（出庫する）ときは自動で開けるので、溶かしておく・先に開けておくときに使う）／開封品の期限を直す（本文の `expiresAt` は ISO の日時。元のロットの使用期限より後にはできない。監査ログ `inventory.lot.expiry`）。品目の `openLifeHours`（開封後の期限。時間）は `POST`・`PUT /v1/inventory/items` で入れ、在庫の行の開封品には `openedAt`・`expiresAt`・`parentLot` が付く |
 | `GET /v1/inventory/lookup` | 読んだ値（`code`。GS1・JAN・棚のラベル）から品目か棚を引く。GS1 なら使用期限とロットも返す |
 | `GET /v1/inventory/jan/:code` | JAN（GTIN）から商品名・メーカー・分類を Gemini の Google 検索で引く（第29.6節）。一致を確かめられたときだけ `found: true`。見つからない・調べられない（鍵が無い・「ローカルだけ」の会社）ときも 200 で `found: false`。同じ会社の同じコードは 24 時間使い回す |
 | `POST /v1/inventory/locations` ／ `DELETE /v1/inventory/locations/:id` | 場所を足す・外す（外すのは管理者。在庫が残れば外せない） |

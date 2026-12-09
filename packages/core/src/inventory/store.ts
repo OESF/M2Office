@@ -46,14 +46,23 @@ export interface StockRecord {
   lot: string | null;
   expiresOn: string | null;
   qty: number;
+  /** 開封品なら、開けた日時と期限（時刻まで）、元のロット（第29.8.1節）。 */
+  openedAt?: string | null;
+  expiresAt?: string | null;
+  parentLotId?: string | null;
+  parentLot?: string | null;
 }
 
-/** ロット。 */
+/** ロット。開封品（第29.8.1節）は元のロット・開けた日時と人・期限の時刻を持つ。 */
 export interface LotRecord {
   id: string;
   itemId: string;
   lot: string;
   expiresOn: string | null;
+  parentLotId?: string | null;
+  openedAt?: string | null;
+  openedBy?: string | null;
+  expiresAt?: string | null;
 }
 
 /** 棚卸しの行（品目・場所・ロットごと）。 */
@@ -229,7 +238,13 @@ export interface InventoryStore {
   removeLocation(tenantId: string, id: string): Promise<boolean>;
 
   findLot(tenantId: string, itemId: string, lot: string): Promise<LotRecord | null>;
+  /** ロットを ID で引く。 */
+  getLot(tenantId: string, id: string): Promise<LotRecord | null>;
   saveLot(tenantId: string, lot: LotRecord): Promise<void>;
+  /** その品目の開封品のロットの数（開封品の名前の番号に使う。第29.8.1節）。 */
+  countOpenedLots(tenantId: string, itemId: string): Promise<number>;
+  /** 開封品の期限を直す（直した人と日時を残す。第29.8.1節）。 */
+  setLotExpiry(tenantId: string, lotId: string, e: { expiresAt: string; expiresOn: string; by: string; at: string }): Promise<void>;
 
   /** 品目ごとのいまの数（ロットと場所ごと）。`itemIds` を省けば全品目。 */
   listStock(tenantId: string, itemIds?: string[]): Promise<StockRecord[]>;
@@ -335,7 +350,7 @@ function day(v: unknown): string | null {
 interface ItemRow {
   id: string; name: string; public_name: string; sku: string; maker?: string | null; category: string; kind?: InventoryItemKind | null; tax_rate?: number | null; unit: string; pack_unit: string;
   pack_size: unknown; price: unknown; price_tax_included: boolean; employee_price: unknown; purchase_price?: unknown; purchase_tax_included?: boolean | null; photo_file_id: string | null; low_threshold: unknown;
-  supplier_id: string | null; lead_days: number | null; note: string; status: 'active' | 'stopped'; updated_at: unknown;
+  supplier_id: string | null; lead_days: number | null; open_life_hours?: number | null; note: string; status: 'active' | 'stopped'; updated_at: unknown;
   codes: string[] | null;
   forecast_low?: unknown; forecast_factor?: unknown; forecast_note?: string | null; forecast_at?: unknown;
   forecast_weekdays?: unknown; discontinued?: { current?: InventoryDiscontinued | null } | null;
@@ -351,7 +366,7 @@ function toItem(r: ItemRow): InventoryItem {
     packSize: numOrNull(r.pack_size), price: numOrNull(r.price), priceTaxIncluded: r.price_tax_included, employeePrice: numOrNull(r.employee_price),
     purchasePrice: numOrNull(r.purchase_price), purchaseTaxIncluded: !!r.purchase_tax_included,
     photoFileId: r.photo_file_id, lowThreshold: numOrNull(r.low_threshold), supplierId: r.supplier_id, leadDays: r.lead_days,
-    note: r.note, status: r.status, codes: r.codes ?? [], updatedAt: iso(r.updated_at),
+    openLifeHours: r.open_life_hours ?? null, note: r.note, status: r.status, codes: r.codes ?? [], updatedAt: iso(r.updated_at),
     forecast: r.forecast_at ? {
       low: numOrNull(r.forecast_low), factor: numOrNull(r.forecast_factor) ?? 1, note: r.forecast_note ?? '', at: iso(r.forecast_at),
       weekdays: Array.isArray(r.forecast_weekdays) && r.forecast_weekdays.length === 7 ? r.forecast_weekdays.map(Number) : null,
@@ -366,7 +381,7 @@ const ITEM_SELECT = `select i.*, coalesce((select array_agg(c.value order by c.c
 interface MoveRow {
   id: string; kind: InventoryMoveKind; item_id: string; item_name: string | null; lot_id: string | null; lot: string | null;
   from_location_id: string | null; to_location_id: string | null; delta: unknown; reason: string; purpose: InventoryOutPurpose | null; source: InventoryMove['source'];
-  reversal_of: string | null; created_by: string; created_by_name: string | null; created_at: unknown;
+  reversal_of: string | null; created_by: string; created_by_name: string | null; created_at: unknown; lot_opened?: boolean | null;
 }
 
 function toMove(r: MoveRow): InventoryMove {
@@ -374,7 +389,7 @@ function toMove(r: MoveRow): InventoryMove {
     id: r.id, kind: r.kind, itemId: r.item_id, itemName: r.item_name ?? undefined, lotId: r.lot_id, lot: r.lot,
     fromLocationId: r.from_location_id, toLocationId: r.to_location_id, delta: num(r.delta), reason: r.reason, purpose: r.purpose ?? null,
     source: r.source, reversalOf: r.reversal_of, createdBy: r.created_by, createdByName: r.created_by_name ?? undefined,
-    createdAt: iso(r.created_at),
+    createdAt: iso(r.created_at), ...(r.lot_opened ? { lotOpened: true } : {}),
   };
 }
 
@@ -418,6 +433,19 @@ function toPublication(r: PublicationRow): PublicationRecord {
   return {
     id: r.id, name: r.name, key: r.public_key, scope: r.approved, approvedBy: r.approved_by, approvedAt: r.approved_at ? iso(r.approved_at) : null,
     status: r.status, snapshot: r.snapshot, snapshotAt: r.snapshot_at ? iso(r.snapshot_at) : null, createdAt: iso(r.created_at),
+  };
+}
+
+interface LotRow {
+  id: string; item_id: string; lot: string; expires_on: unknown; parent_lot_id: string | null; opened_at: unknown; opened_by: string | null; expires_at: unknown;
+}
+
+const LOT_SELECT = `select id, item_id, lot, expires_on, parent_lot_id, opened_at, opened_by, expires_at from inventory_lots`;
+
+function toLot(r: LotRow): LotRecord {
+  return {
+    id: r.id, itemId: r.item_id, lot: r.lot, expiresOn: day(r.expires_on),
+    ...(r.opened_at ? { parentLotId: r.parent_lot_id, openedAt: iso(r.opened_at), openedBy: r.opened_by, expiresAt: r.expires_at ? iso(r.expires_at) : null } : {}),
   };
 }
 
@@ -498,7 +526,7 @@ export class PostgresInventoryStore implements InventoryStore {
   async weeklyUsage(tenantId: string, itemId: string, since: string): Promise<InventoryWeeklyUsage[]> {
     const rows = await this.q<{ week: string; used: unknown }>(tenantId,
       `select to_char(date_trunc('week', created_at at time zone 'Asia/Tokyo'), 'YYYY-MM-DD') as week, -sum(delta) as used
-         from inventory_moves where tenant_id = $1 and item_id = $2 and kind = 'out' and purpose is distinct from 'disposal' and created_at >= $3 group by 1 order by 1`,
+         from inventory_moves where tenant_id = $1 and item_id = $2 and kind = 'out' and (purpose is distinct from 'disposal' or lot_id in (select id from inventory_lots where opened_at is not null)) and created_at >= $3 group by 1 order by 1`,
       [tenantId, itemId, since]);
     return rows.map((r) => ({ week: r.week, qty: Math.max(0, Number(r.used) || 0) }));
   }
@@ -506,7 +534,7 @@ export class PostgresInventoryStore implements InventoryStore {
   async usageByItem(tenantId: string, since: string, until: string): Promise<Map<string, number>> {
     const rows = await this.q<{ item_id: string; used: unknown }>(tenantId,
       `select item_id, -sum(delta) as used from inventory_moves
-        where tenant_id = $1 and kind = 'out' and purpose is distinct from 'disposal' and source <> 'reservation' and created_at >= $2 and created_at < $3 group by item_id`,
+        where tenant_id = $1 and kind = 'out' and (purpose is distinct from 'disposal' or lot_id in (select id from inventory_lots where opened_at is not null)) and source <> 'reservation' and created_at >= $2 and created_at < $3 group by item_id`,
       [tenantId, since, until]);
     return new Map(rows.map((r) => [r.item_id, Math.max(0, Number(r.used) || 0)]));
   }
@@ -522,7 +550,7 @@ export class PostgresInventoryStore implements InventoryStore {
       `select item_id, extract(dow from (created_at at time zone 'Asia/Tokyo'))::int as dow, -sum(delta) as qty,
               count(distinct (created_at at time zone 'Asia/Tokyo')::date) as days, min(created_at) as first
          from inventory_moves
-        where tenant_id = $1 and kind = 'out' and purpose is distinct from 'disposal' and source <> 'reservation' and created_at >= $2
+        where tenant_id = $1 and kind = 'out' and (purpose is distinct from 'disposal' or lot_id in (select id from inventory_lots where opened_at is not null)) and source <> 'reservation' and created_at >= $2
         group by 1, 2`, [tenantId, since]);
     return rows.map((r) => ({ itemId: r.item_id, dow: Number(r.dow), qty: Math.max(0, Number(r.qty) || 0), days: Number(r.days) || 0, first: iso(r.first) }));
   }
@@ -552,18 +580,18 @@ export class PostgresInventoryStore implements InventoryStore {
     await this.q(tenantId,
       `insert into inventory_items (id, tenant_id, name, public_name, sku, category, unit, pack_unit, pack_size, price,
          price_tax_included, photo_file_id, low_threshold, supplier_id, lead_days, note, status, created_by, created_at, updated_by, updated_at,
-         employee_price, kind, tax_rate, purchase_price, purchase_tax_included, maker)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$18,$19,$20,$21,$22,$23,$24,$25)
+         employee_price, kind, tax_rate, purchase_price, purchase_tax_included, maker, open_life_hours)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$18,$19,$20,$21,$22,$23,$24,$25,$26)
        on conflict (id) do update set name = excluded.name, public_name = excluded.public_name, sku = excluded.sku,
          category = excluded.category, unit = excluded.unit, pack_unit = excluded.pack_unit, pack_size = excluded.pack_size,
          price = excluded.price, price_tax_included = excluded.price_tax_included, employee_price = excluded.employee_price, photo_file_id = excluded.photo_file_id,
          low_threshold = excluded.low_threshold, supplier_id = excluded.supplier_id, lead_days = excluded.lead_days,
          note = excluded.note, status = excluded.status, updated_by = excluded.updated_by, updated_at = excluded.updated_at,
          kind = excluded.kind, tax_rate = excluded.tax_rate, purchase_price = excluded.purchase_price, purchase_tax_included = excluded.purchase_tax_included,
-         maker = excluded.maker
+         maker = excluded.maker, open_life_hours = excluded.open_life_hours
        where inventory_items.tenant_id = excluded.tenant_id`,
       [i.id, tenantId, i.name, i.publicName, i.sku, i.category, i.unit, i.packUnit, i.packSize, i.price, i.priceTaxIncluded,
-        i.photoFileId, i.lowThreshold, i.supplierId, i.leadDays, i.note, i.status, userId, at, i.employeePrice, i.kind, i.taxRate, i.purchasePrice ?? null, !!i.purchaseTaxIncluded, i.maker ?? '']);
+        i.photoFileId, i.lowThreshold, i.supplierId, i.leadDays, i.note, i.status, userId, at, i.employeePrice, i.kind, i.taxRate, i.purchasePrice ?? null, !!i.purchaseTaxIncluded, i.maker ?? '', i.openLifeHours ?? null]);
   }
 
   async addCode(tenantId: string, itemId: string, value: string, kind: string): Promise<boolean> {
@@ -624,26 +652,49 @@ export class PostgresInventoryStore implements InventoryStore {
   }
 
   async findLot(tenantId: string, itemId: string, lot: string): Promise<LotRecord | null> {
-    const rows = await this.q<{ id: string; item_id: string; lot: string; expires_on: unknown }>(tenantId,
-      `select id, item_id, lot, expires_on from inventory_lots where tenant_id = $1 and item_id = $2 and lot = $3`, [tenantId, itemId, lot]);
-    const r = rows[0];
-    return r ? { id: r.id, itemId: r.item_id, lot: r.lot, expiresOn: day(r.expires_on) } : null;
+    const rows = await this.q<LotRow>(tenantId, `${LOT_SELECT} where tenant_id = $1 and item_id = $2 and lot = $3`, [tenantId, itemId, lot]);
+    return rows[0] ? toLot(rows[0]) : null;
+  }
+
+  async getLot(tenantId: string, id: string): Promise<LotRecord | null> {
+    const rows = await this.q<LotRow>(tenantId, `${LOT_SELECT} where tenant_id = $1 and id = $2`, [tenantId, id]);
+    return rows[0] ? toLot(rows[0]) : null;
   }
 
   async saveLot(tenantId: string, l: LotRecord): Promise<void> {
     await this.q(tenantId,
-      `insert into inventory_lots (id, tenant_id, item_id, lot, expires_on) values ($1,$2,$3,$4,$5)
+      `insert into inventory_lots (id, tenant_id, item_id, lot, expires_on, parent_lot_id, opened_at, opened_by, expires_at) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)
        on conflict (tenant_id, item_id, lot) do update set expires_on = coalesce(excluded.expires_on, inventory_lots.expires_on)`,
-      [l.id, tenantId, l.itemId, l.lot, l.expiresOn]);
+      [l.id, tenantId, l.itemId, l.lot, l.expiresOn, l.parentLotId ?? null, l.openedAt ?? null, l.openedBy ?? null, l.expiresAt ?? null]);
+  }
+
+  async countOpenedLots(tenantId: string, itemId: string): Promise<number> {
+    const rows = await this.q<{ n: unknown }>(tenantId,
+      `select count(*) as n from inventory_lots where tenant_id = $1 and item_id = $2 and opened_at is not null`, [tenantId, itemId]);
+    return Number(rows[0]?.n ?? 0);
+  }
+
+  async setLotExpiry(tenantId: string, lotId: string, e: { expiresAt: string; expiresOn: string; by: string; at: string }): Promise<void> {
+    await this.q(tenantId,
+      `update inventory_lots set expires_at = $3, expires_on = $4, expiry_set_by = $5, expiry_set_at = $6 where tenant_id = $1 and id = $2`,
+      [tenantId, lotId, e.expiresAt, e.expiresOn, e.by, e.at]);
   }
 
   async listStock(tenantId: string, itemIds?: string[]): Promise<StockRecord[]> {
-    const rows = await this.q<{ item_id: string; location_id: string; lot_id: string | null; lot: string | null; expires_on: unknown; qty: unknown }>(tenantId,
-      `select s.item_id, s.location_id, s.lot_id, l.lot, l.expires_on, s.qty from inventory_stock s
+    const rows = await this.q<{
+      item_id: string; location_id: string; lot_id: string | null; lot: string | null; expires_on: unknown; qty: unknown;
+      opened_at: unknown; expires_at: unknown; parent_lot_id: string | null; parent_lot: string | null;
+    }>(tenantId,
+      `select s.item_id, s.location_id, s.lot_id, l.lot, l.expires_on, s.qty, l.opened_at, l.expires_at, l.parent_lot_id, p.lot as parent_lot
+         from inventory_stock s
          left join inventory_lots l on l.id = s.lot_id
+         left join inventory_lots p on p.id = l.parent_lot_id
         where s.tenant_id = $1 ${itemIds ? 'and s.item_id = any($2::text[])' : ''} and s.qty <> 0
         order by l.expires_on nulls last`, itemIds ? [tenantId, itemIds] : [tenantId]);
-    return rows.map((r) => ({ itemId: r.item_id, locationId: r.location_id, lotId: r.lot_id, lot: r.lot, expiresOn: day(r.expires_on), qty: num(r.qty) }));
+    return rows.map((r) => ({
+      itemId: r.item_id, locationId: r.location_id, lotId: r.lot_id, lot: r.lot, expiresOn: day(r.expires_on), qty: num(r.qty),
+      ...(r.opened_at ? { openedAt: iso(r.opened_at), expiresAt: r.expires_at ? iso(r.expires_at) : null, parentLotId: r.parent_lot_id, parentLot: r.parent_lot } : {}),
+    }));
   }
 
   async heldByItem(tenantId: string, source?: ReservationRecord['source']): Promise<Map<string, number>> {
@@ -788,7 +839,7 @@ export class PostgresInventoryStore implements InventoryStore {
   }
 
   // 外部のアプリからの記録（記録した人が `app:<アプリ>`）は「外部のアプリ（アプリの名前）」と出す（第13.4.1節・第29.20.1節）
-  private readonly MOVE_SELECT = `select m.*, i.name as item_name, l.lot,
+  private readonly MOVE_SELECT = `select m.*, i.name as item_name, l.lot, (l.opened_at is not null) as lot_opened,
       coalesce(u.display_name, '外部のアプリ（' || xa.name || '）', case when m.created_by like 'app:%' then '外部のアプリ' end) as created_by_name
     from inventory_moves m
     join inventory_items i on i.id = m.item_id left join inventory_lots l on l.id = m.lot_id left join users u on u.id = m.created_by
@@ -1139,7 +1190,7 @@ export class MemoryInventoryStore implements InventoryStore {
     const out = new Map<string, number>();
     for (const m of this.moves) {
       const at = (m as { createdAt?: string }).createdAt ?? '';
-      if (m.tenantId !== tenantId || m.itemId !== itemId || m.kind !== 'out' || m.purpose === 'disposal' || at < since) continue;
+      if (m.tenantId !== tenantId || m.itemId !== itemId || m.kind !== 'out' || !this.countsAsUse(m) || at < since) continue;
       const week = weekStartJst(at);
       out.set(week, (out.get(week) ?? 0) - m.delta);
     }
@@ -1150,7 +1201,7 @@ export class MemoryInventoryStore implements InventoryStore {
     const out = new Map<string, number>();
     for (const m of this.moves) {
       const at = (m as { createdAt?: string }).createdAt ?? '';
-      if (m.tenantId !== tenantId || m.kind !== 'out' || m.purpose === 'disposal' || m.source === 'reservation' || at < since || at >= until) continue;
+      if (m.tenantId !== tenantId || m.kind !== 'out' || !this.countsAsUse(m) || m.source === 'reservation' || at < since || at >= until) continue;
       out.set(m.itemId, (out.get(m.itemId) ?? 0) - m.delta);
     }
     return out;
@@ -1164,7 +1215,7 @@ export class MemoryInventoryStore implements InventoryStore {
   async weekdayUsage(tenantId: string, since: string): Promise<{ itemId: string; dow: number; qty: number; days: number; first: string }[]> {
     const acc = new Map<string, { itemId: string; dow: number; qty: number; dates: Set<string>; first: string }>();
     for (const m of this.moves) {
-      if (m.tenantId !== tenantId || m.kind !== 'out' || m.purpose === 'disposal' || m.source === 'reservation' || m.createdAt < since) continue;
+      if (m.tenantId !== tenantId || m.kind !== 'out' || !this.countsAsUse(m) || m.source === 'reservation' || m.createdAt < since) continue;
       const jst = new Date(Date.parse(m.createdAt) + 9 * 3_600_000);
       const dow = jst.getUTCDay();
       const k = `${m.itemId}\u0000${dow}`;
@@ -1328,7 +1379,30 @@ export class MemoryInventoryStore implements InventoryStore {
 
   async findLot(tenantId: string, itemId: string, lot: string): Promise<LotRecord | null> {
     const l = [...this.lots.values()].find((x) => x.tenantId === tenantId && x.itemId === itemId && x.lot === lot);
-    return l ? { id: l.id, itemId: l.itemId, lot: l.lot, expiresOn: l.expiresOn } : null;
+    if (!l) return null;
+    const { tenantId: _t, ...rec } = l;
+    return rec;
+  }
+
+  async getLot(tenantId: string, id: string): Promise<LotRecord | null> {
+    const l = this.lots.get(id);
+    if (!l || l.tenantId !== tenantId) return null;
+    const { tenantId: _t, ...rec } = l;
+    return rec;
+  }
+
+  async countOpenedLots(tenantId: string, itemId: string): Promise<number> {
+    return [...this.lots.values()].filter((x) => x.tenantId === tenantId && x.itemId === itemId && x.openedAt).length;
+  }
+
+  async setLotExpiry(tenantId: string, lotId: string, e: { expiresAt: string; expiresOn: string; by: string; at: string }): Promise<void> {
+    const l = this.lots.get(lotId);
+    if (l && l.tenantId === tenantId) { l.expiresAt = e.expiresAt; l.expiresOn = e.expiresOn; }
+  }
+
+  /** 使う速さに数える出庫か（廃棄は数えない。ただし開封品を捨てた分は数える。第29.8.1節）。 */
+  private countsAsUse(m: { purpose?: InventoryOutPurpose | null; lotId: string | null }): boolean {
+    return m.purpose !== 'disposal' || (!!m.lotId && !!this.lots.get(m.lotId)?.openedAt);
   }
 
   async saveLot(tenantId: string, lot: LotRecord): Promise<void> {
@@ -1342,7 +1416,11 @@ export class MemoryInventoryStore implements InventoryStore {
       .filter((s) => s.tenantId === tenantId && s.qty !== 0 && (!itemIds || itemIds.includes(s.itemId)))
       .map((s) => {
         const lot = s.lotId ? this.lots.get(s.lotId) : undefined;
-        return { itemId: s.itemId, locationId: s.locationId, lotId: s.lotId, lot: lot?.lot ?? null, expiresOn: lot?.expiresOn ?? null, qty: s.qty };
+        const parent = lot?.parentLotId ? this.lots.get(lot.parentLotId) : undefined;
+        return {
+          itemId: s.itemId, locationId: s.locationId, lotId: s.lotId, lot: lot?.lot ?? null, expiresOn: lot?.expiresOn ?? null, qty: s.qty,
+          ...(lot?.openedAt ? { openedAt: lot.openedAt, expiresAt: lot.expiresAt ?? null, parentLotId: lot.parentLotId ?? null, parentLot: parent?.lot ?? null } : {}),
+        };
       })
       .sort((a, b) => (a.expiresOn ?? '9999').localeCompare(b.expiresOn ?? '9999'));
   }
@@ -1375,7 +1453,8 @@ export class MemoryInventoryStore implements InventoryStore {
   private toView(m: NewMove & { tenantId: string }): InventoryMove {
     return {
       id: m.id, kind: m.kind, itemId: m.itemId, itemName: this.items.get(m.itemId)?.name, lotId: m.lotId,
-      lot: m.lotId ? this.lots.get(m.lotId)?.lot ?? null : null, fromLocationId: m.fromLocationId, toLocationId: m.toLocationId,
+      lot: m.lotId ? this.lots.get(m.lotId)?.lot ?? null : null, ...(m.lotId && this.lots.get(m.lotId)?.openedAt ? { lotOpened: true } : {}),
+      fromLocationId: m.fromLocationId, toLocationId: m.toLocationId,
       delta: m.delta, reason: m.reason, purpose: m.kind === 'out' ? m.purpose ?? null : null, source: m.source, reversalOf: m.reversalOf,
       createdBy: m.createdBy, createdAt: m.createdAt,
     };

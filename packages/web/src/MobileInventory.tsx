@@ -9,6 +9,7 @@ import { createContext, useCallback, useContext, useEffect, useState } from 'rea
 import { INVENTORY_ITEM_KINDS, inventoryPurposeLabel, type InventoryItemKind, type InventoryCountRow, type InventoryCountView, type InventoryItemView, type InventoryLocation, type InventoryOutPurpose } from '@m2office/shared';
 import { api, describeError, type InventoryDetail, type InventoryList, type InventoryRegisterResult, type InventorySlipResult, type Me } from './api.js';
 import { InventoryPhoto } from './InventoryPhoto.js';
+import { canOpen, openedBreakdown, openedExpired, openedUntil } from './inventory-opened.js';
 import { Scanner } from './Scanner.js';
 import { OutDoneLine, PurposeChips, purposeOf, type OutDone } from './inventory-out.js';
 import { YahooCredit } from './yahoo-credit.js';
@@ -448,8 +449,11 @@ function MoveFlow({ kind, list, shelf, onShelf, onRecorded }: {
         ...(shelf ? { locationId: shelf.id } : {}), ...(kind === 'in' ? lot : { purpose }),
       });
       const how = kind === 'in' ? '入庫' : `出庫（${inventoryPurposeLabel(purpose)}）`;
+      // 自動で開けたら、そのことを添える（第29.8.1節）
+      const opened = r.moves.filter((m) => m.kind === 'open' && m.delta > 0).length;
+      const openedText = opened ? `（${opened} ${item.packUnit && item.packSize ? item.packUnit : item.unit}開封しました）` : '';
       setDone({
-        text: [`${item.name} を ${pack && canPack ? `${qty} ${item.packUnit}` : `${qty} ${item.unit}`} ${how}しました。使える数は ${qtyText(r.item, r.item.available)}`, ...r.warnings].join('。'),
+        text: [`${item.name} を ${pack && canPack ? `${qty} ${item.packUnit}` : `${qty} ${item.unit}`} ${how}しました${openedText}。使える数は ${qtyText(r.item, r.item.available)}`, ...r.warnings].join('。'),
         moveId: r.moves[0]?.id ?? null,
       });
       setItem(null);
@@ -501,6 +505,9 @@ function MoveFlow({ kind, list, shelf, onShelf, onRecorded }: {
         <div className="m-card">
           <div className="m-name">{item.name}</div>
           <div className="m-sub">使える数 {qtyText(item, item.available)}{lot.lot ? `・ロット ${lot.lot}` : ''}{lot.expiresOn ? `・期限 ${lot.expiresOn}` : ''}</div>
+          {openedBreakdown(item) && <div className="m-sub">{openedBreakdown(item)}</div>}
+          {/* 期限の切れたものは使わない。使う前にその場で知らせる（第29.8.1節） */}
+          {kind === 'out' && item.expired > 0 && <p className="m-note error">期限切れ {qtyText(item, item.expired)}があります（使いません）。捨てたら用途を「廃棄」にして記録してください</p>}
           <QtyStepper value={qty} onChange={setQty} unit={pack && canPack ? item.packUnit : item.unit} />
           {canPack && (
             <div className="segmented m-units">
@@ -679,15 +686,26 @@ function FindFlow({ list, onShelf }: { list: InventoryList; onShelf: (l: Invento
             使える数{detail.item.onHand !== detail.item.available ? `・在庫 ${qtyText(detail.item, detail.item.onHand)}` : ''}
             {detail.item.expired > 0 ? `・期限切れ ${qtyText(detail.item, detail.item.expired)}` : ''}{detail.item.low ? '・残りわずか' : ''}
           </div>
+          {openedBreakdown(detail.item) && <div className="m-sub">{openedBreakdown(detail.item)}</div>}
           {detail.stock.length > 0 && (
             <div className="m-rows">
               {detail.stock.map((s) => (
                 <div key={`${s.locationId}:${s.lotId ?? ''}`} className="m-row">
-                  <div className="m-row-name">{placeName(locs.get(s.locationId))}{s.lot ? <span className="m-sub"> {s.lot}{s.expiresOn ? `・${s.expiresOn}` : ''}</span> : null}</div>
+                  <div className="m-row-name">
+                    {placeName(locs.get(s.locationId))}
+                    {s.openedAt
+                      ? <span className={`m-sub${openedExpired(s.expiresAt) ? ' error' : ''}`}> 開封 {s.lot ?? ''}・{openedExpired(s.expiresAt) ? '期限切れ' : openedUntil(s.expiresAt)}</span>
+                      : s.lot ? <span className="m-sub"> {s.lot}{s.expiresOn ? `・${s.expiresOn}` : ''}</span> : null}
+                  </div>
                   <div className="m-row-nums">{qtyText(detail.item, s.qty)}</div>
                 </div>
               ))}
             </div>
+          )}
+          {/* 使うときは自動で開けるので、これは溶かしておく・先に開けておくとき（第29.8.1節） */}
+          {canOpen(detail.item, list.settings.features.lots) && detail.stock.some((s) => !s.openedAt && s.qty > 0) && (
+            <button className="m-secondary" onClick={() => void api.inventory.openPack(detail.item.id)
+              .then(() => api.inventory.get(detail.item.id)).then(setDetail).catch(() => undefined)}>開封</button>
           )}
         </div>
       )}

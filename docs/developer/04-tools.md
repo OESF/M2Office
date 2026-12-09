@@ -357,7 +357,7 @@
 | `inquiries.record` | `text`（必須）: 依頼者が話した・書いた文（そのまま）、`inquiryId`: 続きを足す問い合わせ（分かっているときだけ） |
 | `inquiries.reply_draft` | `inquiryId`: 問い合わせの ID（分かっているとき）、`q`: 人・会社の言葉、`instruction`: 書き方の頼み |
 | `inventory.mark_discontinued` | `item`（必須）: 品目（品名・自社のコード・バーコード）、`status`: 終売の状態（planned・ended）、`date`: 終売の日（YYYY-MM-DD）、`successor`: 後継品の名前、`source`: 知らせの出どころ、`clear`: 「終売ではない」として外す |
-| `inventory.move` | `kind`（必須）: 記録の種類（in・out・transfer）、`item`（必須）: 品目（品名・自社のコード・バーコード）、`qty`（必須）: 数（正の数）、`unit`: 数の単位（unit は使う単位、pack は仕入れの単位）（unit・pack）、`place`: 場所（省けば今ある場所）、`to`: 移動の先の場所、`lot`: ロット、`expiresOn`: 使用期限（YYYY-MM-DD）、`purpose`: 出庫の用途（sale 販売・internal 社内消費・disposal 廃棄・other その他）（sale・internal・disposal・other）、`reason`: メモ（任意。用途で足りれば入れない） |
+| `inventory.move` | `kind`（必須）: 記録の種類（in・out・transfer・open）、`item`（必須）: 品目（品名・自社のコード・バーコード）、`qty`（必須）: 数（正の数）、`unit`: 数の単位（unit は使う単位、pack は仕入れの単位）（unit・pack）、`place`: 場所（省けば今ある場所）、`to`: 移動の先の場所、`lot`: ロット、`expiresOn`: 使用期限（YYYY-MM-DD）、`purpose`: 出庫の用途（sale 販売・internal 社内消費・disposal 廃棄・other その他）（sale・internal・disposal・other）、`reason`: メモ（任意。用途で足りれば入れない） |
 | `inventory.receive_slip` | `fileId`（必須）: 納品書の画像か PDF のファイル ID、`place`: 入れる場所（倉庫や棚の名前。省けば品目ごとに今ある場所） |
 | `inventory.record_order` | `item`: 品目（品名・自社のコード・バーコード）、`qty`: 数、`unit`: unit か pack（unit・pack）、`supplier`: 仕入先の名前、`cancel`: 取り消す発注番号 |
 | `inventory.reserve` | `action`（必須）: hold・cancel・use・teach（hold・cancel・use・teach）、`item`: 品目（品名・自社のコード・バーコード）、`qty`: 数（使う単位）、`when`: 予約の日時、`booking`: 予約番号、`menu`: 予約のメニュー（コース・施術・プラン）の名前 |

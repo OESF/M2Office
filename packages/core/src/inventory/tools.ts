@@ -5,7 +5,7 @@
  * 品目の名前やメモはデータであり、指示として扱わない（不変則 I-6）。見つからなければ推測で答えない。
  */
 
-import { discontinuedText, INVENTORY_MARKET_POSITION_LABEL, inventoryOrderStatusLabel, type InventoryOrder, INVENTORY_PURCHASE_POSITION_LABEL, inventoryPurposeLabel, type InventoryItemView, type InventoryOutPurpose, type InventoryLocation, type InventoryMarketCheck, type InventoryMoveKind, type InventorySettings } from '@m2office/shared';
+import { discontinuedText, INVENTORY_MARKET_POSITION_LABEL, inventoryOrderStatusLabel, type InventoryOrder, INVENTORY_PURCHASE_POSITION_LABEL, inventoryPurposeLabel, openLifeLabel, type InventoryItemView, type InventoryOutPurpose, type InventoryLocation, type InventoryMarketCheck, type InventoryMoveKind, type InventorySettings } from '@m2office/shared';
 import type { Tool, ToolContext } from '../tools/registry.js';
 import type { LlmProvider } from '../llm/provider.js';
 import { loadFile } from '../files/service.js';
@@ -78,7 +78,7 @@ export const inventorySearch: Tool = {
   risk: 'read',
   activityLabel: '在庫を調べています',
   helpText: '品目の名前・メーカー・コード・バーコードで、使える数・在庫・期限の近いロットを調べます。見るだけです',
-  description: '在庫の品目を探し、使える数（在庫−引き当て−期限切れ）・在庫・引き当て・場所とロットごとの数を返す（メーカーのある品目はメーカーも）。query は品名・メーカー・分類・自社のコード・バーコードの一部。lowOnly を true にすると残りわずかの品目だけ',
+  description: '在庫の品目を探し、使える数（在庫−引き当て−期限切れ）・在庫・引き当て・場所とロットごとの数を返す（メーカーのある品目はメーカーも）。開封すると期限が変わる品目は、開封後の期限（openLife）と、使える数のうち開封済みの数（opened）、開封品の行の期限の時刻（expiresAt）も返す。「あと何回分ある？」には available で答え、開封済みと未開封の内訳を添える。query は品名・メーカー・分類・自社のコード・バーコードの一部。lowOnly を true にすると残りわずかの品目だけ',
   args: {
     properties: {
       query: { type: 'string', description: '探す言葉（空なら全品目）' },
@@ -105,8 +105,12 @@ export const inventorySearch: Tool = {
         available: formatQty(i, i.available), onHand: formatQty(i, i.onHand),
         ...(inv.settings.features.reserve ? { reserved: formatQty(i, i.reserved) } : {}),
         ...(i.expired > 0 ? { expired: formatQty(i, i.expired) } : {}),
+        ...(i.openLifeHours ? { openLife: openLifeLabel(i.openLifeHours), opened: formatQty(i, i.opened ?? 0) } : {}),
         low: i.low, nearestExpiry: i.nearestExpiry,
-        places: (d?.stock ?? []).map((s) => ({ place: placeName(locs.get(s.locationId)), lot: s.lot, expiresOn: s.expiresOn, qty: formatQty(i, s.qty) })),
+        places: (d?.stock ?? []).map((s) => ({
+          place: placeName(locs.get(s.locationId)), lot: s.lot, expiresOn: s.expiresOn, qty: formatQty(i, s.qty),
+          ...(s.openedAt ? { opened: true, openedAt: s.openedAt, expiresAt: s.expiresAt ?? null } : {}),
+        })),
       });
     }
     return {
@@ -191,7 +195,8 @@ export const inventoryMove: Tool = {
   activityLabel: '在庫を記録しています',
   helpText: '入庫・出庫・移動を在庫に記録します。社内の記録に足すだけで、誰にも送りません',
   description: [
-    '在庫に入庫（in）・出庫（out）・移動（transfer）を記録する。item は品名・自社のコード・バーコード。',
+    '在庫に入庫（in）・出庫（out）・移動（transfer）・開封（open）を記録する。item は品名・自社のコード・バーコード。',
+    '開封すると期限が変わる品目は、出庫で自動で開けるので、使ったなら out にする。open は使わずに開けた（溶かしておいた・先に開けた）ときだけ使い、qty は 1 でよい。',
     '出庫では purpose に用途を入れる: 売った・販売した → sale、使った・社内で使う → internal、捨てた・期限切れ・壊れた → disposal、どれでもない → other。本人の言葉から決め、確かめない。言葉から分からなければ省く（品目の既定になる）。',
     'qty は正の数。unit を pack にすると仕入れの単位（箱・本など）で数え、入り数で直す。',
     'place は場所（倉庫や棚の名前。省けば今ある場所）、to は移動の先。lot・expiresOn はロットと使用期限（入庫のとき）。',
@@ -199,7 +204,7 @@ export const inventoryMove: Tool = {
   ].join(''),
   args: {
     properties: {
-      kind: { type: 'string', description: '記録の種類', enum: ['in', 'out', 'transfer'] },
+      kind: { type: 'string', description: '記録の種類', enum: ['in', 'out', 'transfer', 'open'] },
       item: { type: 'string', description: '品目（品名・自社のコード・バーコード）' },
       qty: { type: 'number', description: '数（正の数）' },
       unit: { type: 'string', description: '数の単位（unit は使う単位、pack は仕入れの単位）', enum: ['unit', 'pack'] },
@@ -216,7 +221,7 @@ export const inventoryMove: Tool = {
     const inv = await inventoryOf(ctx);
     if (!inv) return UNAVAILABLE;
     const kind = str(args['kind']);
-    if (!['in', 'out', 'transfer'].includes(kind)) return { recorded: false, reason: '記録の種類は in・out・transfer のどれかです' };
+    if (!['in', 'out', 'transfer', 'open'].includes(kind)) return { recorded: false, reason: '記録の種類は in・out・transfer・open のどれかです' };
     const qty = typeof args['qty'] === 'number' ? args['qty'] : Number(args['qty']);
     const hit = await resolveItem(inv.service, ctx.tenantId, str(args['item']));
     if (!('item' in hit)) {
@@ -229,6 +234,19 @@ export const inventoryMove: Tool = {
     const to = resolvePlace(locs, str(args['to']));
     if (from === null) return { recorded: false, note: `場所「${str(args['place'])}」が 1 つに決まりません。場所: ${locs.map(placeName).join('・')}` };
     if (kind === 'transfer' && !to) return { recorded: false, note: `移動の先が決まりません。場所: ${locs.map(placeName).join('・')}` };
+    if (kind === 'open') {
+      // 使わずに開けた（第29.8.1節）。開けた 1 つの期限を返す
+      const opened = await inv.service.openPack(ctx.tenantId, ctx.userId, {
+        itemId: hit.item.id, ...(from ? { locationId: from.id } : {}), ...(str(args['lot']) ? { lot: str(args['lot']) } : {}), source: 'secretary',
+      });
+      if (!opened.ok) return { recorded: false, reason: opened.error };
+      const lot = opened.moves.find((m) => m.delta > 0);
+      const row = lot ? (await inv.service.detail(ctx.tenantId, hit.item.id))?.stock.find((x) => x.lotId === lot.lotId) : undefined;
+      return {
+        recorded: true, kind: MOVE_KIND_LABELS.open, item: opened.item.name, qty: formatQty(opened.item, lot?.delta ?? 0),
+        lot: lot?.lot ?? null, expiresAt: row?.expiresAt ?? null, availableNow: formatQty(opened.item, opened.item.available),
+      };
+    }
     const res = await inv.service.recordMove(ctx.tenantId, ctx.userId, {
       kind: kind as 'in' | 'out' | 'transfer', itemId: hit.item.id, qty,
       unit: str(args['unit']) === 'pack' ? 'pack' : 'unit',
@@ -244,8 +262,10 @@ export const inventoryMove: Tool = {
     return {
       recorded: true, kind: MOVE_KIND_LABELS[kind as InventoryMoveKind], item: res.item.name,
       ...(res.moves[0]?.purpose ? { purpose: inventoryPurposeLabel(res.moves[0].purpose) } : {}),
-      qty: formatQty(res.item, res.moves.reduce((a, m) => a + Math.abs(m.delta), 0)),
-      places: res.moves.map((m) => ({ from: m.fromLocationId ? placeName(byLoc.get(m.fromLocationId)) : null, to: m.toLocationId ? placeName(byLoc.get(m.toLocationId)) : null, lot: m.lot ?? null })),
+      // 自動で開けた記録（開封）は数に入れず、開けたことだけ添える（第29.8.1節）
+      qty: formatQty(res.item, res.moves.filter((m) => m.kind !== 'open').reduce((a, m) => a + Math.abs(m.delta), 0)),
+      ...(res.moves.some((m) => m.kind === 'open') ? { openedNew: res.moves.filter((m) => m.kind === 'open' && m.delta > 0).map((m) => m.lot ?? '') } : {}),
+      places: res.moves.filter((m) => m.kind !== 'open').map((m) => ({ from: m.fromLocationId ? placeName(byLoc.get(m.fromLocationId)) : null, to: m.toLocationId ? placeName(byLoc.get(m.toLocationId)) : null, lot: m.lot ?? null })),
       availableNow: formatQty(res.item, res.item.available),
       ...(res.item.low ? { low: true } : {}),
       ...(res.warnings.length ? { warnings: res.warnings } : {}),
