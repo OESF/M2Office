@@ -7,17 +7,17 @@
   "display": "browser",
   "icons": [
     {
-      "src": "/icon-inventory-192.png",
+      "src": "/icon-inventory-192.png?v=2",
       "sizes": "192x192",
       "type": "image/png"
     },
     {
-      "src": "/icon-inventory-512.png",
+      "src": "/icon-inventory-512.png?v=2",
       "sizes": "512x512",
       "type": "image/png"
     },
     {
-      "src": "/icon-inventory-maskable-512.png",
+      "src": "/icon-inventory-maskable-512.png?v=2",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"

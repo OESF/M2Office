@@ -63,7 +63,7 @@ test('開いているページに合わせて、manifest・iPhone のアイコ�
   (globalThis as { document?: unknown }).document = f.doc;
   try {
     applyHomeScreen('/m/inventory');
-    assert.deepEqual([f.href('manifest'), f.href('apple-touch-icon'), f.title()], ['/manifest-inventory.webmanifest?v=1', '/apple-touch-icon-inventory.png?v=1', '在庫']);
+    assert.deepEqual([f.href('manifest'), f.href('apple-touch-icon'), f.title()], ['/manifest-inventory.webmanifest?v=2', '/apple-touch-icon-inventory.png?v=2', '在庫']);
     applyHomeScreen('/');
     assert.deepEqual([f.href('manifest'), f.href('apple-touch-icon'), f.title()], ['/manifest.webmanifest?v=1', '/apple-touch-icon.png?v=1', null]);
   } finally {
@@ -84,9 +84,9 @@ test('ログインの後に画面の中で元のページへ書き換えても�
     installHomeScreen();
     assert.equal(f.href('manifest'), '/manifest.webmanifest?v=1', 'トップでは共通のもの');
     (g.history as History).replaceState(null, '', '/m/inventory');
-    assert.deepEqual([f.href('manifest'), f.title()], ['/manifest-inventory.webmanifest?v=1', '在庫']);
+    assert.deepEqual([f.href('manifest'), f.title()], ['/manifest-inventory.webmanifest?v=2', '在庫']);
     (g.history as History).pushState(null, '', '/m/memo');
-    assert.equal(f.href('apple-touch-icon'), '/apple-touch-icon-memo.png?v=1');
+    assert.equal(f.href('apple-touch-icon'), '/apple-touch-icon-memo.png?v=2');
     path = '/';
     for (const fn of listeners) fn();
     assert.equal(f.href('manifest'), '/manifest.webmanifest?v=1', '戻ると共通のものに戻す');
@@ -115,8 +115,8 @@ test('ページごとの manifest があり、起動先がそのページで、�
     const icons = m.icons as { src: string; purpose?: string }[];
     assert.ok(icons.length >= 3);
     for (const icon of icons) {
-      assert.match(icon.src, new RegExp(`^/icon-${page}-`));
-      assert.ok(existsSync(join(webDir, 'public', icon.src)), `${icon.src} がある`);
+      assert.match(icon.src, new RegExp(`^/icon-${page}-[a-z0-9-]+\\.png\\?v=2$`), 'アイコンを作り直したら ?v= を上げる（home-screen.ts の PAGE_ICON_VERSION とそろえる）');
+      assert.ok(existsSync(join(webDir, 'public', icon.src.replace(/\?.*$/, ''))), `${icon.src} がある`);
     }
     assert.ok(icons.some((icon) => icon.purpose === 'maskable'), 'マスク用がある');
     assert.ok(existsSync(join(webDir, 'public', `apple-touch-icon-${page}.png`)), `apple-touch-icon-${page}.png がある`);

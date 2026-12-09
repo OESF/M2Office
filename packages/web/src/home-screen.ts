@@ -18,8 +18,14 @@ export const HOME_SCREEN_PAGES = {
 /** ホーム画面に置けるスマホのページの名前。 */
 export type HomeScreenPage = keyof typeof HOME_SCREEN_PAGES;
 
-/** アイコンを作り直したら上げる数（ブラウザーが古いアイコンを覚えたままにしないため。index.html の ?v= とそろえる）。 */
+/** 共通のアイコンを作り直したら上げる数（ブラウザーが古いアイコンを覚えたままにしないため。index.html の ?v= とそろえる）。 */
 const ICON_VERSION = 1;
+
+/**
+ * ページごとのアイコンを作り直したら上げる数（ページの manifest の中のアイコンの ?v= ともそろえる）。
+ * 2: 印を右下から右上に移した（Android の Chrome が右下に Chrome の印を重ねるため。第 0.617.2 版）。
+ */
+const PAGE_ICON_VERSION = 2;
 
 /**
  * 道からスマホのページを見分ける。ページの下の道（`/m/inventory/…`）は、そのページとはみなさない。
@@ -52,8 +58,9 @@ function linkOf(rel: string): HTMLLinkElement {
 export function applyHomeScreen(pathname: string = location.pathname): void {
   const page = homeScreenPageOf(pathname);
   const suffix = page ? `-${page}` : '';
-  const manifest = `/manifest${suffix}.webmanifest?v=${ICON_VERSION}`;
-  const icon = `/apple-touch-icon${suffix}.png?v=${ICON_VERSION}`;
+  const version = page ? PAGE_ICON_VERSION : ICON_VERSION;
+  const manifest = `/manifest${suffix}.webmanifest?v=${version}`;
+  const icon = `/apple-touch-icon${suffix}.png?v=${version}`;
   const manifestLink = linkOf('manifest');
   if (manifestLink.getAttribute('href') !== manifest) manifestLink.setAttribute('href', manifest);
   const iconLink = linkOf('apple-touch-icon');

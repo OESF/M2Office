@@ -7,7 +7,7 @@
  * - icon-192.png・icon-512.png（Android のホーム画面。manifest.webmanifest から指す）
  * - icon-maskable-512.png（丸く切り抜かれても欠けないよう、絵を中央の 8 割に縮め、周りを元の画像の四隅の色で埋めたもの）
  * - スマホのページ（在庫・会員・打刻・サイネージ）ごとの apple-touch-icon-{ページ}.png・icon-{ページ}-192/512.png・icon-{ページ}-maskable-512.png
- *   （共通のアイコンの右下に、ページごとの色と絵の印を重ねたもの。ホーム画面で見分けるため）
+ *   （共通のアイコンの右上に、ページごとの色と絵の印を重ねたもの。ホーム画面で見分けるため）
  *
  * 使い方: node scripts/build-icons.mjs
  * 元の画像を差し替えたら、もう一度実行して、できたファイルをコミットする（仕様書 第6.1.1.3節）。
@@ -92,40 +92,49 @@ write('icon-maskable-512.png', render(512, [
 ].join('')));
 
 // スマホのページのアイコン（仕様書 第6.1.1.3節「スマホのページを置いたとき」）。
-// ホーム画面にいくつ置いても見分けられるよう、共通のアイコンの右下に、ページごとの色の丸と白い絵の印を重ねる。
+// ホーム画面にいくつ置いても見分けられるよう、共通のアイコンの右上に、ページごとの色の絵の印（白い縁）を重ねる。
+// 右下は Android の Chrome がショートカットに Chrome の印を重ねる場所なので使わない。左上はロボットの顔に重なる
 // 絵は 100 四方で描き、印の大きさに合わせて縮める
+/** 線で描く部分を、白い縁つきの色の線にする（太い白の上に細い色を重ねる）。 */
+function outlined(d, color) {
+  return `<path d="${d}" fill="none" stroke="#fff" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>`
+    + `<path d="${d}" fill="none" stroke="${color}" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>`;
+}
+
 const PAGE_BADGES = {
-  // 在庫: 箱
-  inventory: { color: '#E8781E', art: '<path d="M50 14 L86 32 L86 72 L50 90 L14 72 L14 32 Z M14 32 L50 50 L86 32 M50 50 L50 90" fill="none" stroke="#fff" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"/>' },
-  // 会員: 人
-  members: { color: '#2A6FE0', art: '<circle cx="50" cy="33" r="18" fill="#fff"/><path d="M16 90 C16 64 31 56 50 56 C69 56 84 64 84 90 Z" fill="#fff"/>' },
-  // 打刻: 時計
-  punch: { color: '#7A45D0', art: '<circle cx="50" cy="50" r="37" fill="none" stroke="#fff" stroke-width="9"/><path d="M50 27 L50 52 L67 62" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>' },
-  // メモ: マイク（第10.17.7節）
-  memo: { color: '#0F9D58', art: '<rect x="35" y="10" width="30" height="50" rx="15" fill="#fff"/><path d="M22 46 C22 64 34 74 50 74 C66 74 78 64 78 46 M50 74 L50 90" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round"/>' },
-  // サイネージ: 画面
-  signage: { color: '#D93A4A', art: '<rect x="10" y="16" width="80" height="54" rx="7" fill="none" stroke="#fff" stroke-width="9"/><path d="M50 70 L50 84 M30 87 L70 87" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round"/>' },
+  // 在庫: 立方体（面ごとに橙の濃さを変える）
+  inventory: { art: '<g stroke="#fff" stroke-width="5" stroke-linejoin="round"><path d="M50 8 L90 29 L50 50 L10 29 Z" fill="#F7A65A"/><path d="M10 29 L50 50 L50 94 L10 73 Z" fill="#E8781E"/><path d="M90 29 L50 50 L50 94 L90 73 Z" fill="#C25E12"/></g>' },
+  // 会員: 人（青）
+  members: { art: '<g fill="#2A6FE0" stroke="#fff" stroke-width="5" stroke-linejoin="round"><circle cx="50" cy="29" r="20"/><path d="M12 93 C12 64 30 54 50 54 C70 54 88 64 88 93 Z"/></g>' },
+  // 打刻: 時計（紫）
+  punch: { art: '<circle cx="50" cy="50" r="42" fill="#7A45D0" stroke="#fff" stroke-width="5"/><path d="M50 26 L50 52 L68 63" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>' },
+  // メモ: マイク（地の緑に埋もれないよう、濃い緑。第10.17.7節）
+  memo: { art: outlined('M22 44 C22 64 34 74 50 74 C66 74 78 64 78 44 M50 74 L50 91 M34 91 L66 91', '#0B7A43') + '<rect x="34" y="6" width="32" height="56" rx="16" fill="#0B7A43" stroke="#fff" stroke-width="5"/>' },
+  // サイネージ: 画面（赤）
+  signage: { art: outlined('M50 72 L50 87 M30 90 L70 90', '#D93A4A') + '<rect x="6" y="12" width="88" height="60" rx="8" fill="#D93A4A" stroke="#fff" stroke-width="5"/><rect x="17" y="23" width="66" height="38" rx="3" fill="#F49AA3"/>' },
 };
 
-/** 中心 (cx, cy)・半径 r の印の SVG。白い縁で、緑の地とロボットの絵から浮かせる。 */
-function badge({ color, art }, cx, cy, r) {
-  const s = (r * 1.15) / 100;
-  return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${color}" stroke="#fff" stroke-width="${(r * 0.1).toFixed(1)}"/>`
-    + `<g transform="translate(${(cx - 50 * s).toFixed(2)} ${(cy - 50 * s).toFixed(2)}) scale(${s.toFixed(4)})">${art}</g>`;
+/**
+ * 中心 (cx, cy)・半径 r に収まる印の SVG。丸の地は付けず、色の絵だけを白い縁で緑の地とロボットの絵から浮かせる
+ * （丸の地つきでは大きく重たく見えた。第 0.617.2 版）。
+ */
+function badge({ art }, cx, cy, r) {
+  const t = (r * 1.45) / 100;
+  return `<g transform="translate(${(cx - 50 * t).toFixed(2)} ${(cy - 50 * t).toFixed(2)}) scale(${t.toFixed(4)})">${art}</g>`;
 }
 
 const plain = (size) => `<image href="${source}" x="0" y="0" width="${size}" height="${size}"/>`;
 const maskableBody = readFileSync(new URL('icon-maskable-512.png', out)).toString('base64');
 for (const [page, b] of Object.entries(PAGE_BADGES)) {
-  // 印は 512 四方で右下（中心 384・半径 104）。iPhone の角の丸みにかからない位置
+  // 印は 512 四方で右上（中心 384, 128・半径 104）。iPhone の角の丸みにかからない位置
   const withBadge = (size) => {
     const k = size / 512;
-    return plain(size) + badge(b, 384 * k, 384 * k, 104 * k);
+    return plain(size) + badge(b, 384 * k, 128 * k, 104 * k);
   };
   write(`apple-touch-icon-${page}.png`, render(180, withBadge(180)));
   write(`icon-${page}-192.png`, render(192, withBadge(192)));
   write(`icon-${page}-512.png`, render(512, withBadge(512)));
   // マスク用は丸く切り抜かれても印が欠けないよう、中央の 8 割の円（半径 205）の内側に置く
   write(`icon-${page}-maskable-512.png`, render(512,
-    `<image href="data:image/png;base64,${maskableBody}" x="0" y="0" width="512" height="512"/>${badge(b, 340, 340, 78)}`));
+    `<image href="data:image/png;base64,${maskableBody}" x="0" y="0" width="512" height="512"/>${badge(b, 340, 172, 78)}`));
 }
