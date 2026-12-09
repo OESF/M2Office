@@ -7769,14 +7769,14 @@ console.log('\n■ 106. 在庫の区分・消費税率・一覧の絞り込み�
     s2?.taxRate === 8 && m2?.kind === 'material' && Array.isArray(list?.runningOut) && ['floor', 'round', 'ceil'].includes(list?.taxRounding)
       ? ok('区分と消費税率を直せ、一覧は絞り込みの材料（無くなる見込み・端数の扱い）を返す') : ng('区分・税率・一覧が違う', JSON.stringify({ tax: s2?.taxRate, kind: m2?.kind, runningOut: list?.runningOut, rounding: list?.taxRounding }));
     const form = new FormData();
-    form.append('file', new Blob([`品名,区分,消費税率,販売価格\n${tag} 粉,原材料,,\n${tag} 菓子,販売品,8%,300\n${tag} 机,備品,,\n`], { type: 'text/csv' }), 'kinds.csv');
+    form.append('file', new Blob([`品名,区分,消費税率,販売価格\n${tag} 粉,原材料,,\n${tag} 菓子,販売品,8%,300\n${tag} 机,備品,,\n${tag} 棚,展示見本,,\n`], { type: 'text/csv' }), 'kinds.csv');
     const imp = await fetch(`${API}/v1/inventory/import`, { method: 'POST', body: form, headers: { 'x-tenant': 'a', 'x-user': 'member@alpha.example.jp' } }).then((r) => r.json());
     const after = ((await call('a', '/v1/inventory', {}, 'member')).body?.items ?? []).filter((i) => i.name.startsWith(tag));
     const by = (n) => after.find((i) => i.name === `${tag} ${n}`);
     const exp = await fetch(`${API}/v1/inventory/export?format=csv`, { headers: { 'x-tenant': 'a', 'x-user': 'member@alpha.example.jp' } }).then((r) => r.text());
-    imp.created === 3 && by('粉')?.kind === 'material' && by('菓子')?.kind === 'sale' && by('菓子')?.taxRate === 8 && by('机')?.kind === 'other'
+    imp.created === 4 && by('粉')?.kind === 'material' && by('菓子')?.kind === 'sale' && by('菓子')?.taxRate === 8 && by('机')?.kind === 'equipment' && by('棚')?.kind === 'other'
       && /区分/.test(exp.split('\n')[0]) && /消費税率/.test(exp.split('\n')[0])
-      ? ok('取り込みは区分（4 つのどれでもなければその他）と消費税率を読み、書き出しにも区分と消費税率を出す') : ng('区分の取り込み・書き出しが違う', JSON.stringify({ imp: imp.created, kinds: after.map((i) => [i.name, i.kind, i.taxRate]), head: exp.split('\n')[0] }));
+      ? ok('取り込みは区分（5 つのどれでもなければその他。備品は第 0.610.0 版から）と消費税率を読み、書き出しにも区分と消費税率を出す') : ng('区分の取り込み・書き出しが違う', JSON.stringify({ imp: imp.created, kinds: after.map((i) => [i.name, i.kind, i.taxRate]), head: exp.split('\n')[0] }));
   } catch (err) {
     ng('在庫の区分の確認が途中で止まった', String(err));
   } finally {
