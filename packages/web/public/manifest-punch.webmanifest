@@ -1,0 +1,26 @@
+{
+  "name": "M2Office 打刻",
+  "short_name": "打刻",
+  "id": "/m/punch",
+  "start_url": "/m/punch",
+  "scope": "/",
+  "display": "browser",
+  "icons": [
+    {
+      "src": "/icon-punch-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-punch-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-punch-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

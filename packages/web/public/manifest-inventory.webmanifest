@@ -1,0 +1,26 @@
+{
+  "name": "M2Office 在庫",
+  "short_name": "在庫",
+  "id": "/m/inventory",
+  "start_url": "/m/inventory",
+  "scope": "/",
+  "display": "browser",
+  "icons": [
+    {
+      "src": "/icon-inventory-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-inventory-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-inventory-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

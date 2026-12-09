@@ -1,0 +1,26 @@
+{
+  "name": "M2Office 会員",
+  "short_name": "会員",
+  "id": "/m/members",
+  "start_url": "/m/members",
+  "scope": "/",
+  "display": "browser",
+  "icons": [
+    {
+      "src": "/icon-members-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-members-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-members-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
