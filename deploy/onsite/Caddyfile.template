@@ -28,6 +28,9 @@
 	# 画面。知らない道は画面の入口に回す（画面の中で道を見分ける）
 	handle {
 		root * {{RELEASE_DIR}}/web
+		# ホーム画面に置くための manifest。拡張子からは種類が決まらず、種類なしで返していた（第6.1.1.3節）
+		@manifest path *.webmanifest
+		header @manifest Content-Type "application/manifest+json"
 		try_files {path} /index.html
 		file_server
 	}

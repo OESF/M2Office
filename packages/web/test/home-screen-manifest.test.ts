@@ -1,6 +1,7 @@
 /**
  * @file スマホのページをホーム画面に置いたときの起動先のテスト。ページごとの manifest があり、起動先がそのページであることと、
- * アイコンがページごとの印つきのものであることと、index.html がそのページを開いたときに差し替える対象と食い違わないこと。
+ * アイコンがページごとの印つきのものであることと、開いているページに合わせて差し替え、
+ * 画面の中で URL を書き換えたとき（ログインの後に元のページへ戻すとき）にも合わせ直すこと。
  *
  * @see 仕様書 第6.1.1.3節 画面のアイコン（スマホのページを置いたとき）
  */
@@ -10,23 +11,99 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { HOME_SCREEN_PAGES, applyHomeScreen, homeScreenPageOf, installHomeScreen } from '../src/home-screen.js';
 
 const webDir = join(dirname(fileURLToPath(import.meta.url)), '..');
 const html = readFileSync(join(webDir, 'index.html'), 'utf8');
 
-/** index.html の差し替えの正規表現に並ぶページ（`/^\/m\/(a|b)\/?$/` の a・b）。 */
-function pagesInHtml(): string[] {
-  const m = /\/\^\\\/m\\\/\(([a-z|]+)\)/.exec(html);
-  assert.ok(m, 'index.html に、スマホのページの manifest を差し替える処理がある');
-  return m[1].split('|');
+/** ホーム画面に置けるページ。 */
+const pages = (): string[] => Object.keys(HOME_SCREEN_PAGES);
+
+/** 差し替えを確かめるための、head の link と meta だけを持つ小さな文書。 */
+function fakeDocument() {
+  const nodes: { tag: string; rel?: string; name?: string; content?: string; attrs: Record<string, string>; remove: () => void }[] = [];
+  const make = (tag: string) => {
+    const n = {
+      tag, attrs: {} as Record<string, string>, content: '',
+      get rel() { return this.attrs.rel; }, set rel(v: string) { this.attrs.rel = v; },
+      get name() { return this.attrs.name; }, set name(v: string) { this.attrs.name = v; },
+      getAttribute(k: string) { return this.attrs[k] ?? null; },
+      setAttribute(k: string, v: string) { this.attrs[k] = v; },
+      remove() { nodes.splice(nodes.indexOf(n as never), 1); },
+    };
+    return n;
+  };
+  const doc = {
+    head: { appendChild: (n: never) => { nodes.push(n); } },
+    createElement: make,
+    querySelector: (sel: string) => {
+      const m = /^(link|meta)\[(rel|name)="([^"]+)"\]$/.exec(sel);
+      return (m && nodes.find((n) => n.tag === m[1] && n.attrs[m[2]!] === m[3])) ?? null;
+    },
+  };
+  for (const [rel, href] of [['manifest', '/manifest.webmanifest?v=1'], ['apple-touch-icon', '/apple-touch-icon.png?v=1']]) {
+    const l = make('link'); l.rel = rel!; l.setAttribute('href', href!); nodes.push(l as never);
+  }
+  const href = (rel: string) => (doc.querySelector(`link[rel="${rel}"]`) as { getAttribute(k: string): string } | null)?.getAttribute('href');
+  const title = () => (doc.querySelector('meta[name="apple-mobile-web-app-title"]') as { content: string } | null)?.content ?? null;
+  return { doc, href, title };
 }
 
-test('スマホのページは、在庫・会員・打刻・サイネージの 4 つ', () => {
-  assert.deepEqual(pagesInHtml().sort(), ['inventory', 'members', 'memo', 'punch', 'signage']);
+test('スマホのページは、在庫・会員・打刻・サイネージ・メモの 5 つ。ページの下の道は含めない', () => {
+  assert.deepEqual(pages().sort(), ['inventory', 'members', 'memo', 'punch', 'signage']);
+  assert.equal(homeScreenPageOf('/m/inventory'), 'inventory');
+  assert.equal(homeScreenPageOf('/m/memo/'), 'memo');
+  assert.equal(homeScreenPageOf('/m/signage/pair'), null, '組み合わせは 1 回きりの操作なので置かない');
+  assert.equal(homeScreenPageOf('/m/unknown'), null);
+  assert.equal(homeScreenPageOf('/'), null);
+});
+
+test('開いているページに合わせて、manifest・iPhone のアイコン・名前を差し替え、ほかのページでは共通のものに戻す', () => {
+  const f = fakeDocument();
+  (globalThis as { document?: unknown }).document = f.doc;
+  try {
+    applyHomeScreen('/m/inventory');
+    assert.deepEqual([f.href('manifest'), f.href('apple-touch-icon'), f.title()], ['/manifest-inventory.webmanifest?v=1', '/apple-touch-icon-inventory.png?v=1', '在庫']);
+    applyHomeScreen('/');
+    assert.deepEqual([f.href('manifest'), f.href('apple-touch-icon'), f.title()], ['/manifest.webmanifest?v=1', '/apple-touch-icon.png?v=1', null]);
+  } finally {
+    delete (globalThis as { document?: unknown }).document;
+  }
+});
+
+test('ログインの後に画面の中で元のページへ書き換えても、そのページのものに合わせ直す（第 0.617.1 版で直した）', () => {
+  const f = fakeDocument();
+  let path = '/';
+  const listeners: (() => void)[] = [];
+  const g = globalThis as Record<string, unknown>;
+  g.document = f.doc;
+  g.location = { get pathname() { return path; } };
+  g.history = { pushState: (_s: unknown, _t: string, url: string) => { path = url; }, replaceState: (_s: unknown, _t: string, url: string) => { path = url; } };
+  g.window = { addEventListener: (_e: string, fn: () => void) => { listeners.push(fn); } };
+  try {
+    installHomeScreen();
+    assert.equal(f.href('manifest'), '/manifest.webmanifest?v=1', 'トップでは共通のもの');
+    (g.history as History).replaceState(null, '', '/m/inventory');
+    assert.deepEqual([f.href('manifest'), f.title()], ['/manifest-inventory.webmanifest?v=1', '在庫']);
+    (g.history as History).pushState(null, '', '/m/memo');
+    assert.equal(f.href('apple-touch-icon'), '/apple-touch-icon-memo.png?v=1');
+    path = '/';
+    for (const fn of listeners) fn();
+    assert.equal(f.href('manifest'), '/manifest.webmanifest?v=1', '戻ると共通のものに戻す');
+  } finally {
+    for (const k of ['document', 'location', 'history', 'window']) delete g[k];
+  }
+});
+
+test('index.html には共通の manifest とアイコンを置き、差し替えは画面の入口で行う', () => {
+  assert.match(html, /<link rel="manifest" href="\/manifest\.webmanifest\?v=1" \/>/);
+  assert.match(html, /<link rel="apple-touch-icon" href="\/apple-touch-icon\.png\?v=1" \/>/);
+  const main = readFileSync(join(webDir, 'src', 'main.tsx'), 'utf8');
+  assert.match(main, /^installHomeScreen\(\);$/m);
 });
 
 test('ページごとの manifest があり、起動先がそのページで、問い合わせの部分を含まない', () => {
-  for (const page of pagesInHtml()) {
+  for (const page of pages()) {
     const file = join(webDir, 'public', `manifest-${page}.webmanifest`);
     assert.ok(existsSync(file), `manifest-${page}.webmanifest がある`);
     const m = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
@@ -44,10 +121,6 @@ test('ページごとの manifest があり、起動先がそのページで、�
     assert.ok(icons.some((icon) => icon.purpose === 'maskable'), 'マスク用がある');
     assert.ok(existsSync(join(webDir, 'public', `apple-touch-icon-${page}.png`)), `apple-touch-icon-${page}.png がある`);
   }
-});
-
-test('index.html は、iPhone のアイコンもページごとのものに差し替える', () => {
-  assert.match(html, /link\[rel="apple-touch-icon"\]'\)\.setAttribute\('href', '\/apple-touch-icon-' \+ mp\[1\]/);
 });
 
 test('共通の manifest の起動先はトップのまま', () => {
