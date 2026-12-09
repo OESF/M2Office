@@ -101,6 +101,8 @@ const PAGE_BADGES = {
   members: { color: '#2A6FE0', art: '<circle cx="50" cy="33" r="18" fill="#fff"/><path d="M16 90 C16 64 31 56 50 56 C69 56 84 64 84 90 Z" fill="#fff"/>' },
   // 打刻: 時計
   punch: { color: '#7A45D0', art: '<circle cx="50" cy="50" r="37" fill="none" stroke="#fff" stroke-width="9"/><path d="M50 27 L50 52 L67 62" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>' },
+  // メモ: マイク（第10.17.7節）
+  memo: { color: '#0F9D58', art: '<rect x="35" y="10" width="30" height="50" rx="15" fill="#fff"/><path d="M22 46 C22 64 34 74 50 74 C66 74 78 64 78 46 M50 74 L50 90" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round"/>' },
   // サイネージ: 画面
   signage: { color: '#D93A4A', art: '<rect x="10" y="16" width="80" height="54" rx="7" fill="none" stroke="#fff" stroke-width="9"/><path d="M50 70 L50 84 M30 87 L70 87" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round"/>' },
 };

@@ -50,6 +50,7 @@ import type { BulkMailService } from '../cards/bulk.js';
 import type { GoogleContactsService } from '../cards/google-contacts.js';
 import type { AiKind } from '../llm/policy.js';
 import type { NoticeService } from '../notices/service.js';
+import type { MemoService } from '../memos/service.js';
 import type { InventoryService } from '../inventory/service.js';
 import type { InventoryBookings } from '../inventory/bookings.js';
 import type { InventoryMarketService } from '../inventory/market.js';
@@ -168,6 +169,8 @@ export interface RunEngineDeps {
   };
   /** 社内のお知らせ（仕様書 第10.15節）。ツール `notices.list` に渡す。無ければ「読めなかった」と返す。 */
   notices?: NoticeService;
+  /** 秘書のメモ（仕様書 第10.17節）。ツール `memo.*` に渡す。無ければ「読めなかった」と返す。 */
+  memos?: MemoService;
   /**
    * 在庫管理（内蔵の拡張。仕様書 第29章）。ツールに渡す。無ければ在庫のツールは「使えない」と返す。
    *
@@ -1574,6 +1577,7 @@ export class RunEngine {
       } : {}),
       // 社内のお知らせ（第10.15節）。朝のブリーフが読む
       ...(this.deps.notices ? { notices: this.deps.notices } : {}),
+      ...(this.deps.memos ? { memos: this.deps.memos } : {}),
     };
   }
 

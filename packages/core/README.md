@@ -210,6 +210,7 @@ src/secretary/   秘書。3 層の応答振り分け（層 1 は頼みの全体�
                  最初の画面の一言（home.ts。今日の様子と次の頼みの候補を AI に作らせる指示と答えの読み方・会話の例の取り出し。第6.1.5節）
                  秘書に渡すいまの日時と曜日（clock.ts。文字の会話・音声・最初の画面の一言で同じ形。第10.3.1節）
 src/brief/       朝のブリーフの人ごとの中身（第9.5.5.1.1節）。秘書が最初の関心の分野を選ぶ・会話で直す（settings.ts）、ツール brief.settings
+src/memos/       秘書のメモと催促（第10.17節）。置き場（PostgreSQL とメモリ）、推論の答えの読み取り（時刻の直し・期限の前の知らせ。read.ts）、残す・並べる・直す・知らせる・90 日で消す（service.ts）、ツール memo.add・memo.list・memo.update。秘書の会話は secretary/memos.ts。
 src/notices/     社内のお知らせ（第10.15節）。置き場（PostgreSQL とメモリ）、宛先・期間・初めて載せたか・済んだ・取り下げ（service.ts）、ツール notices.list。
                  第10.15.1節の届け方（合う Chat のスペースへの投稿・締切の前の知らせ・済んだ人の数・もう知らせない）
 src/machine/     ローカルの形の「サーバー」（status.ts。各部の動き・ディスク・証明書・ローカル AI）とバックアップ（backup.ts。pg_dump と rsync・残す数・戻せるかの確かめ。第8.6.5節・第8.6.7節）と別の置き場のバックアップ（offsite.ts。restic で暗号化して NAS の rest-server（足せるが消せない形）か S3 互換の置き場へ・残す数・毎月の確かめ）と、更新の様子（update.ts。deploy/onsite/update.sh が書いた結果・止める／延ばす印・失敗の知らせ。第8.6.4節）、サーバーの管理者（machine-admin.ts。合言葉のバックアップ・認証アプリの確認コード・署名したログイン状態・間違いが続いたら止める。第8.6.3節）、稼働環境（runtime.ts。API とワーカーが版・Node.js・サーバーの様子（負荷・Swap・ディスクを含む）を runtime_beats に置き、画面の形に組み立てる。macOS の使えるメモリー、Linux と macOS の Swap。API はサーバーの資源の標本を runtime_samples に置き 7 日で消す。第8.6.7.1節・第23.8.7節）

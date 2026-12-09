@@ -234,6 +234,8 @@ export * from './web-review/index.js';
 export * from './hr/index.js';
 export * from './signage/index.js';
 export * from './notices/index.js';
+export * from './memos/index.js';
+export { MEMO_KINDS, answerMemo, memoAddedText, memoOverviewText, parseMemoUpdate, memoUpdatePrompt, type MemoKindOfRequest } from './secretary/memos.js';
 export * from './brief/index.js';
 export { NOTICE_KINDS, answerNotice, type NoticeAnswer, type NoticeKind } from './secretary/notices.js';
 export { signageRequest, signageFileRequest, answerSignage, signageConfirmText, SIGNAGE_YES, SIGNAGE_NO, type SignageSecretaryDeps, type SignageRequest } from './secretary/signage.js';

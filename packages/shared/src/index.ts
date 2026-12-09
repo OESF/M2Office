@@ -17,6 +17,7 @@ export * from './types/settings.js';
 export * from './types/access.js';
 export * from './types/cards.js';
 export * from './types/notice.js';
+export * from './types/memo.js';
 export * from './types/inventory.js';
 export * from './types/apps.js';
 export * from './types/hr.js';

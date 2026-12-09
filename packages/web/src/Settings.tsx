@@ -1413,6 +1413,7 @@ function ChatKinds({ groups, off, received, onChange }: {
   const kinds: [string, string][] = [
     ...groups.flatMap(([, list]) => list.filter(([k, , , shown]) => shown && received[k]).map(([k, name]) => [k, name] as [string, string])),
     ['notice', '社内のお知らせ'],
+    ['memo', 'メモ'],
   ];
   return (
     <div className="chat-kinds">

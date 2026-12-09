@@ -81,6 +81,7 @@
 | `meet.transcript` | read | `meetings.space.readonly`（機密） | Meet の会議の文字起こしを読みます。あなたが参加した会議だけで、会議の終了から 30 日を過ぎたものは読めません |
 | `meeting.get_transcript` | read | — | 会議の記録（文字起こし）を読みます |
 | `members.find` | read | — | 会員の数・ポイント・来店の回数・最後の来店を引きます |
+| `memo.list` | read | — | あなたのメモ（今日のもの・期限を過ぎたもの・近いうちのもの）を確かめます。メモを書き換えることはしません |
 | `notices.list` | read | — | あなた宛ての社内のお知らせ（部署などからのお願い）を確かめます。お知らせを書き換えることはしません |
 | `pdf.extract` | read | — | PDF から文字を読み取ります。文字の無いページ（スキャンなど）は読み取りにかけますが、読み取り結果は確かめが要ります |
 | `print.find` | read | — | 作った販促物を、掲示の状態や置き場所で探します |
@@ -172,6 +173,8 @@
 | `members.points` | write-internal | — | 会員のポイントを足す・引く（理由を残す） |
 | `members.rank` | write-internal | — | 会員のランクの境（直近 1 年の来店の回数）を見る・決める・自動に戻す（決めるのは管理者） |
 | `members.rewards` | write-internal | — | ポイントと交換できる特典を作る・直す・止める（管理者） |
+| `memo.add` | write-internal | — | あなたのメモを残します。あなただけが見られ、時刻が来たら秘書がお知らせします |
+| `memo.update` | write-internal | — | あなたのメモを済みにする・時刻を変える・あとでもう一度知らせるようにします |
 | `notification.send` | write-internal | — | 依頼した本人にだけお知らせを届けます。他の人には送りません |
 | `print.announce` | write-internal | — | 作った販促物の文面から、お知らせの作成の下書きを作ります（出すのは承認の後） |
 | `print.create` | write-internal | — | ポップ・チラシ・パンフレット・案内・ポスター・ショップカードの案を 3 つ作ります |
@@ -278,6 +281,7 @@
 | `meet.transcript` | `query`: 会議の題名に含まれる言葉（空ならいちばん新しい会議）、`meetingId`: 会議の記録の ID（自動の議事録が入力に入れたもの。無ければ空） |
 | `meeting.get_transcript` | `transcript`（必須）: 会議の記録（文字起こし） |
 | `members.find` | `query`: 会員番号か呼び名、`order`: points・visits・recent・away、`awayDays`: 何日来ていない会員か、`rank`: gold・silver（そのランクの会員だけ） |
+| `memo.list` | `query`: 探す言葉（省けば全部）、`state`: 状態（省けば残っているもの）（open・done・cancelled） |
 | `notices.list` | なし |
 | `pdf.extract` | `fileId`（必須）: ファイルの ID |
 | `print.find` | `query`: 題名・置き場所・種類の言葉、`state`: posted・upcoming・ended・draft |
@@ -370,6 +374,8 @@
 | `members.points` | `query`（必須）: 会員番号か呼び名、`points`（必須）: 足す数（引くなら負）、`note`（必須）: 理由 |
 | `members.rank` | `action`（必須）: show・set・auto、`silver`: シルバーになる直近 1 年の来店の回数、`gold`: ゴールドになる直近 1 年の来店の回数 |
 | `members.rewards` | `action`（必須）: list・create・update・stop、`name`: 特典の名前、`points`: 必要なポイント、`newName`: 新しい名前、`birthdayOnly`: 誕生月の会員だけが使える特典か、`minRank`: regular（全員）・silver（シルバー以上）・gold（ゴールドだけ） |
+| `memo.add` | `text`（必須）: 残すこと（500 字まで）、`kind`: 種類（todo・note）、`remindAt`: 知らせる時刻（ISO 8601。例: 2026-12-10T13:00:00+09:00）、`dueAt`: 期限（ISO 8601）。やることだけ |
+| `memo.update` | `id`（必須）: メモの ID、`action`（必須）: すること（done・cancel・reopen・snooze・change）、`minutes`: snooze で何分後に知らせ直すか、`until`: snooze で知らせ直す時刻（ISO 8601）、`text`: change で直す本文、`remindAt`: change で変える知らせる時刻（ISO 8601）、`dueAt`: change で変える期限（ISO 8601） |
 | `notification.send` | `kind`: 種類（brief・run）、`title`（必須）: 題名、`body`（必須）: 本文 |
 | `print.announce` | `query`: 物の題名の言葉 |
 | `print.create` | `request`（必須）: 頼みの文、`kind`: 種類、`size`: 大きさ、`photoFileId`: 写真のファイルの ID |

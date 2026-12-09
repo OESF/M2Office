@@ -49,6 +49,8 @@ import { CARD_BULK_MAIL, CARD_UPDATE } from '../cards/agents.js';
 import { answerBriefSettings } from '../brief/settings.js';
 import type { NoticeService } from '../notices/service.js';
 import { NOTICE_KINDS, answerNotice, type NoticeKind } from './notices.js';
+import type { MemoService } from '../memos/service.js';
+import { MEMO_KINDS, answerMemo, memoAddedText, type MemoKindOfRequest } from './memos.js';
 import { answerLauncher } from './launcher.js';
 import { INVENTORY_KINDS, answerStock, bareStockQuestion, type InventoryRequest } from './inventory.js';
 import type { InventoryService } from '../inventory/service.js';
@@ -145,6 +147,10 @@ export interface SecretaryDeps {
   /** 社内のお知らせ（仕様書 第10.15節）。無ければお知らせの依頼を扱わない。 */
   notices?: NoticeService;
   /**
+   * 秘書のメモ（仕様書 第10.17節）。無ければメモの頼みを扱わず、拾った本人の用事は Google の ToDo に入れる（第10.12節のこれまでの扱い）。
+   */
+  memos?: MemoService;
+  /**
    * 会社がつないでいるサイトと、本人が選んだ対象のサイト（仕様書 第47.6節）。無ければ対象のサイトを決めない。
    *
    * @returns `sites` は本人が使えるサイト、`denied` は会社がつないでいるが本人は使えないサイト、`site` は本人の既定のサイト
@@ -224,7 +230,7 @@ export class Secretary {
   /** 応答の途中の、本人ごとの作業の記憶と開いている画面（1 回の依頼の間だけ。業務への依頼で同じものを使い回す）。 */
   /** いまの依頼の読み取り（応答の後で、やりかけの控えに使う）。 */
   private readonly lastReading = new Map<string, Reading | null>();
-  private readonly working = new Map<string, { message: string; screen: ScreenContext | null; memory: Promise<WorkingMemory> | null; reading?: Reading | null }>();
+  private readonly working = new Map<string, { message: string; screen: ScreenContext | null; memory: Promise<WorkingMemory> | null; reading?: Reading | null; channel?: 'chat' }>();
 
   constructor(private readonly deps: SecretaryDeps) {}
 
@@ -255,7 +261,7 @@ export class Secretary {
     let answered: { reply: SecretaryReply; keep: boolean };
     // 作業の記憶は、必要になった段で 1 回だけ集める（第10.7.4.2節）
     const key = `${tenantId}\u0000${userId}`;
-    this.working.set(key, { message, screen: options.screen ?? null, memory: null });
+    this.working.set(key, { message, screen: options.screen ?? null, memory: null, ...(options.channel ? { channel: options.channel } : {}) });
     try {
       answered = await this.reply(tenantId, userId, message, files);
     } catch (err) {
@@ -266,9 +272,17 @@ export class Secretary {
       this.working.delete(key);
     }
     const { reply, keep } = answered;
-    // 「あとで〇〇する」は本人の ToDo に入れる（第10.12節）。本人がこれからする用事を述べていると読み取ったときだけ（言葉の一覧で当たりを付けない。第49.5節）
-    const added = this.lastReading.get(key)?.ownTodo ? await this.captureTodo(tenantId, userId, message, llm).catch(() => null) : null;
+    // 「あとで〇〇する」は本人のメモに入れる（第10.12節・第10.17.6節、Q-399）。本人がこれからする用事を述べていると読み取ったときだけ（言葉の一覧で当たりを付けない。第49.5節）。
+    // メモの頼みとして扱ったときは、もう残しているので拾わない
+    const read = this.lastReading.get(key);
     this.lastReading.delete(key);
+    const ownTodo = !!read?.ownTodo && read.to !== MEMO;
+    const memo = ownTodo && this.deps.memos ? await this.captureMemo(tenantId, userId, message, llm, options.channel).catch(() => null) : null;
+    if (memo) {
+      reply.text = `${reply.text}\n\n（${memo}）`;
+      reply.evidence = [...reply.evidence, { label: 'メモした', value: memo }];
+    }
+    const added = ownTodo && !this.deps.memos ? await this.captureTodo(tenantId, userId, message, llm).catch(() => null) : null;
     if (added) {
       reply.text = `${reply.text}\n\n（ToDo に「${added.title}」を入れました${added.due ? `。期限は ${Number(added.due.slice(5, 7))}/${Number(added.due.slice(8, 10))}` : ''}）`;
       reply.evidence = [...reply.evidence, { label: 'ToDo に入れた', value: added.title }];
@@ -310,7 +324,27 @@ export class Secretary {
   }
 
   /**
+   * 本人自身のこれからの用事（「あとで見積もりを送る」など）を、本人のメモに残す（仕様書 第10.12節・第10.17.6節、Q-399）。
+   *
+   * @returns 答えに添える一言（「メモしました: …」）。残さなかったときは `null`
+   * @remarks
+   * 時刻を持て、催促できるため、Google の ToDo ではなくメモにする。Google の ToDo には、本人が「ToDo に入れて」と頼んだときだけ入れる。
+   * 秘書の積極性が「控えめ」の人には行わない（先回りのため）。本人だけのメモなので確認しない（ADR-0028）
+   */
+  private async captureMemo(tenantId: string, userId: string, message: string, llm: LlmProvider, channel?: 'chat'): Promise<string | null> {
+    const memos = this.deps.memos;
+    if (!memos || llm.name === 'stub') return null;
+    const prefs = await this.deps.repo.getUserSettings(tenantId, userId);
+    if (prefs.secretary.proactivity === 'low') return null;
+    const now = new Date();
+    const m = await memos.addFromText(tenantId, userId, message, channel === 'chat' ? 'chat' : 'capture', llm, now);
+    await this.audit(tenantId, userId, 'secretary.memo', 'capture');
+    return memoAddedText(m, now, prefs.profile.timezone || 'Asia/Tokyo');
+  }
+
+  /**
    * 本人自身のこれからの用事（「あとで見積もりを送る」など）を、本人の ToDo に入れる（仕様書 第10.12節、ADR-0036）。
+   * メモ（第10.17節）を持たない構成のときだけ使う。
    *
    * @returns 入れた ToDo。入れなかったときは `null`
    *
@@ -1549,6 +1583,12 @@ export class Secretary {
       const titles = (mine ?? []).slice(0, 5).map((n) => `「${n.title}」`).join('・');
       choices.push({ id: NOTICE, text: `社内のお知らせの頼み${titles ? `（いま本人に届いているお知らせ: ${titles}）` : ''}`, kinds: NOTICE_KINDS });
     }
+    if (this.deps.memos) {
+      // 残っているメモを添える（「資料、終わった」がどのメモへの答えか、読み取りが分かるように。第10.17.3節）
+      const open = await this.deps.memos.search(tenantId, userId, { limit: 5 }).catch(() => []);
+      const titles = open.map((m) => `「${m.text.slice(0, 30)}」`).join('・');
+      choices.push({ id: MEMO, text: `本人のメモ（秘書が覚えて時刻に知らせる、ちょっとした用事や覚え書き）の頼み${titles ? `（いまのメモ: ${titles}）` : ''}`, kinds: MEMO_KINDS });
+    }
     const schedules = await Promise.resolve().then(() => this.deps.repo.listSchedules(tenantId, userId)).catch(() => []);
     if ((schedules ?? []).length > 0) choices.push({ id: SCHEDULE, text: '本人の定時実行（決まった時刻に自動で動く業務。朝のブリーフなど）の頼み', kinds: SCHEDULE_ACTIONS });
     const active = await Promise.resolve().then(() => this.deps.repo.listActivePlans(tenantId, userId)).catch(() => []);
@@ -1609,6 +1649,14 @@ export class Secretary {
       if (!notice) return null;
       await this.audit(tenantId, userId, 'secretary.notice', notice.action);
       return light(notice.text, notice.evidence);
+    }
+    if (to === MEMO && this.deps.memos) {
+      // 本人のメモ（第10.17節）
+      const channel = this.working.get(`${tenantId}\u0000${userId}`)?.channel;
+      const memo = await answerMemo({ memos: this.deps.memos, llm }, tenantId, userId, message, kind as MemoKindOfRequest, channel === 'chat' ? 'chat' : 'secretary').catch(() => null);
+      if (!memo) return null;
+      await this.audit(tenantId, userId, 'secretary.memo', memo.action);
+      return light(memo.text, memo.evidence);
     }
     if (to === SCHEDULE) {
       // 定時実行の確認・停止・再開・今すぐ実行（仕様書 第10.9.8節）
@@ -1964,6 +2012,8 @@ const HELP_NOTE = 'help-note';
 const MEMORY_FIX = 'memory-fix';
 const LAUNCHER = 'launcher';
 const NOTICE = 'notice';
+/** 本人のメモの頼み（第10.17節）。 */
+const MEMO = 'memo';
 const SCHEDULE = 'schedule';
 const PLAN_TALK = 'plan-talk';
 const APPROVAL_FIX = 'approval-fix';

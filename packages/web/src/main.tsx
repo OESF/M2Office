@@ -15,6 +15,7 @@ import { DemoTerms } from './demo-terms.js';
 import { SetupWizard, setupLater } from './SetupWizard.js';
 import { MobileInventory } from './MobileInventory.js';
 import { MobileMembers } from './MobileMembers.js';
+import { MobileMemo } from './MobileMemo.js';
 import { MobilePunch } from './MobilePunch.js';
 import { HrTerminal } from './HrTerminal.js';
 import { SignagePair } from './SignagePair.js';
@@ -110,6 +111,8 @@ function Root() {
   if (location.pathname.startsWith('/m/inventory')) return withDebug(<MobileInventory me={me} />);
   // 店員の会員のページ（会員証の QR を読んでポイントを付ける・特典を使う。仕様書 第40.9節）
   if (location.pathname.startsWith('/m/members')) return withDebug(<MobileMembers me={me} />);
+  // 秘書のメモ（声で残す・打って残す・済み・あとで。仕様書 第10.17.7節）
+  if (location.pathname.startsWith('/m/memo')) return withDebug(<MobileMemo />);
   // 共有の端末の QR を本人のスマホで読んだあとの打刻（仕様書 第30.6.3節）
   if (location.pathname.startsWith('/m/punch')) return withDebug(<MobilePunch />);
   // サイネージの画面の登録（端末の QR を管理者がスマホで読む。仕様書 第31.5.1節）

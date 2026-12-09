@@ -4,6 +4,8 @@
  * 画面内のお知らせはすぐ作り、控えはここが後から届ける（仕様書 第6.5.5.2節、ADR-0011）。
  * 本人の控える時（既定は 21:00〜翌 7:00 と会社の営業日でない日。第10.16.5節、ADR-0138）の間は送らず、
  * 明けてから、たまった分を 1 通にまとめて送る。本人が Chat に送らないと決めた種類は送らない（画面内には届いている）。
+ * ただし秘書のメモの知らせ（`memo`）は、本人が自分で決めた時刻の知らせなので、控える時にも送る（第10.17.3節、Q-401）。
+ * メモの催促（期限の前・期限）は、控える時には作られないため、ここで分けなくてよい。
  * 1 つの通知につき送るのは 1 回だけで、送り終えた時刻を通知に記録する。
  */
 
@@ -54,6 +56,7 @@ export const NOTIFICATION_KIND_LABELS: Record<string, string> = {
   attendance: '給与・勤怠',
   library: 'ナレッジの整理',
   site: 'サイトの更新',
+  memo: 'メモ',
   billing: 'ご利用料金',
 };
 
@@ -184,11 +187,18 @@ export class NotificationDelivery {
     // 本人が Chat に送らないと決めた種類（第10.16.5節「種類ごとの Chat」）。画面内には届いている
     const off = new Set(settings.notifications.chatOff ?? []);
     await doneAll(list.filter((n) => off.has(n.kind)), 'Chat に送らない種類');
-    const pending = list.filter((n) => !off.has(n.kind));
+    let pending = list.filter((n) => !off.has(n.kind));
     if (pending.length === 0) return { sent: 0, held: 0 };
-    // 控える時（夜・休みの日）の間は送らず、明けてから送る（画面内のお知らせはすでに届いている）
+    // 控える時（夜・休みの日）の間は送らず、明けてから送る（画面内のお知らせはすでに届いている）。
+    // メモの知らせは本人が決めた時刻のものなので、控える時にも送る（Q-401）
     const businessDay = this.deps.businessDay ? (day: string) => this.deps.businessDay!(tenant.id, day) : undefined;
-    if (await inQuietTime(settings, now, businessDay)) return { sent: 0, held: pending.length };
+    let held = 0;
+    if (await inQuietTime(settings, now, businessDay)) {
+      const alarms = pending.filter((n) => n.kind === QUIET_EXEMPT_KIND);
+      held = pending.length - alarms.length;
+      if (alarms.length === 0) return { sent: 0, held };
+      pending = alarms;
+    }
 
     const base = this.deps.linkFor(tenant).replace(/\/+$/, '');
     const label = (n: Notification) => NOTIFICATION_KIND_LABELS[n.kind] ?? 'お知らせ';
@@ -228,9 +238,12 @@ export class NotificationDelivery {
         detail: { channels, kind: n.kind, source, ...(pending.length > 1 ? { bundled: pending.length } : {}) }, occurredAt: at,
       });
     }
-    return { sent: pending.length, held: 0 };
+    return { sent: pending.length, held };
   }
 }
+
+/** 控える時にも Chat に送る種類（本人が時刻を決めたメモの知らせ。第10.17.3節、Q-401）。 */
+export const QUIET_EXEMPT_KIND = 'memo';
 
 /** まとめた 1 通の題名（「承認依頼 2 件・業務の完了 3 件」）。多い種類から並べる。 */
 export function bundleTitle(list: Notification[], label: (n: Notification) => string): string {

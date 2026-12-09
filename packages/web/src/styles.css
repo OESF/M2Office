@@ -2550,6 +2550,25 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .m-punch { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; }
 .m-punch-buttons { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
 .m-punch-buttons .btn { font-size: 20px; padding: 16px 28px; }
+/* 秘書のメモのページ（第10.17.7節） */
+.m-memo { display: flex; flex-direction: column; gap: 14px; }
+.m-memo-record { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; width: 168px; height: 168px; margin: 16px auto 4px; border-radius: 50%; border: none; background: var(--accent); color: var(--on-accent); font-size: 18px; font-weight: 600; cursor: pointer; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18); }
+.m-memo-record.on { background: var(--danger); animation: m-memo-pulse 1.4s ease-in-out infinite; }
+.m-memo-record:disabled { opacity: 0.6; }
+.m-memo-mic { font-size: 40px; line-height: 1; }
+@keyframes m-memo-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(217, 58, 74, 0.45); } 50% { box-shadow: 0 0 0 14px rgba(217, 58, 74, 0); } }
+.m-memo-input { display: flex; gap: 8px; }
+.m-memo-input input { flex: 1; min-width: 0; font-size: 16px; padding: 10px 12px; }
+.m-memo-section h3 { font-size: 14px; margin: 4px 0 6px; color: var(--muted); }
+.m-memo-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.m-memo-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.m-memo-row.overdue { border-color: var(--danger-line); background: var(--danger-soft); }
+.m-memo-row.closed { opacity: 0.6; }
+.m-memo-text { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; overflow-wrap: anywhere; }
+.m-memo-time { font-weight: 600; }
+.m-memo-due { font-size: 12px; color: var(--muted); }
+.m-memo-row.overdue .m-memo-due { color: var(--danger); }
+.m-memo-actions { display: flex; gap: 6px; flex-shrink: 0; }
 
 /* マスター管理画面の表（仕様書 第23.8.15節）。列が多いため折り返さず、枠の中で横に送る */
 .ops-table th, .ops-table td { white-space: nowrap; }

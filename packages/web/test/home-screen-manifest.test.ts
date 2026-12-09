@@ -22,7 +22,7 @@ function pagesInHtml(): string[] {
 }
 
 test('スマホのページは、在庫・会員・打刻・サイネージの 4 つ', () => {
-  assert.deepEqual(pagesInHtml().sort(), ['inventory', 'members', 'punch', 'signage']);
+  assert.deepEqual(pagesInHtml().sort(), ['inventory', 'members', 'memo', 'punch', 'signage']);
 });
 
 test('ページごとの manifest があり、起動先がそのページで、問い合わせの部分を含まない', () => {

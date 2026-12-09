@@ -14,9 +14,9 @@
       // スマホのページをホーム画面に置いたら、トップではなくそのページが開くようにする（仕様書 第6.1.1.3節）。
       // 共通の manifest は起動先がトップのため、ページごとの manifest に差し替える。iPhone の名前とアイコンもそろえる
       try {
-        var mp = /^\/m\/(inventory|members|punch|signage)\/?$/.exec(location.pathname);
+        var mp = /^\/m\/(inventory|members|punch|signage|memo)\/?$/.exec(location.pathname);
         if (mp) {
-          var names = { inventory: '在庫', members: '会員', punch: '打刻', signage: 'サイネージ' };
+          var names = { inventory: '在庫', members: '会員', punch: '打刻', signage: 'サイネージ', memo: 'メモ' };
           document.querySelector('link[rel="manifest"]').setAttribute('href', '/manifest-' + mp[1] + '.webmanifest?v=1');
           // アイコンもページごとの印つきのものにする（ホーム画面にいくつ置いても見分けられるように）
           document.querySelector('link[rel="apple-touch-icon"]').setAttribute('href', '/apple-touch-icon-' + mp[1] + '.png?v=1');

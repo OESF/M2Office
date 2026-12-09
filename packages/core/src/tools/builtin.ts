@@ -23,6 +23,7 @@ import { PROFILE_TOOLS } from './profile.js';
 import { CARD_TOOLS } from '../cards/tools.js';
 import { BRIEF_TOOLS } from '../brief/tools.js';
 import { NOTICE_TOOLS } from '../notices/tools.js';
+import { MEMO_TOOLS } from '../memos/tools.js';
 import { INVENTORY_TOOLS } from '../inventory/tools.js';
 import { COLUMN_TOOLS } from '../columns/tools.js';
 import { INQUIRY_TOOLS } from '../inquiries/tools.js';
@@ -217,6 +218,7 @@ export const BUILTIN_TOOLS: Tool[] = [
   // 朝のブリーフの中身と社内のお知らせ（第9.5.5.1.1節・第10.15節）
   ...BRIEF_TOOLS,
   ...NOTICE_TOOLS,
+  ...MEMO_TOOLS,
   // 在庫管理（内蔵の拡張。第29.15節）。会社が使っていて、依頼者が利用範囲の中のときだけ働く
   ...INVENTORY_TOOLS,
   // Web のコラム（内蔵の拡張。第32.18.1節）。会社が使っていて、依頼者が利用範囲の中のときだけ働く

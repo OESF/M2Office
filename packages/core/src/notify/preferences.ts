@@ -26,6 +26,7 @@ const KIND_WORDS: [RegExp, string][] = [
   [/(?:朝の|週の|週次の)?ブリーフ/, 'brief'],
   [/(?:急ぎの)?メール/, 'mail'],
   [/社内のお知らせ|お知らせ/, 'notice'],
+  [/(?:秘書の)?メモ/, 'memo'],
   [/在庫/, 'inventory'],
   [/予約/, 'reservation'],
   [/契約/, 'contract'],

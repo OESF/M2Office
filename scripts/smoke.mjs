@@ -9768,5 +9768,44 @@ console.log('\n■ 139. 資料の共有とつながり（グループ・会社�
   }
 }
 
+console.log('\n■ 140. 秘書のメモ（本人の境界・ほかの会社・済み・あとで・入力の確かめ・記録に中身を残さない。第10.17節）');
+{
+  const { default: pg } = await import('pg');
+  const owner = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL ?? 'postgres://m2office:m2office@localhost:3105/m2office' });
+  await owner.connect();
+  const made = [];
+  try {
+    const add = await call('a', '/v1/memos', { method: 'POST', body: JSON.stringify({ text: '確認用: 午後一番に資料の確認' }) }, 'member');
+    const id = add.body?.memo?.id;
+    if (id) made.push(id);
+    add.status === 201 && id && add.body.memo.state === 'open' ? ok('打ったメモを残せる') : ng('メモを残せない', JSON.stringify(add.body));
+    const mine = await call('a', '/v1/memos', {}, 'member');
+    const all = (b) => [...(b?.overdue ?? []), ...(b?.today ?? []), ...(b?.upcoming ?? []), ...(b?.untimed ?? []), ...(b?.closed ?? [])];
+    all(mine.body).some((m) => m.id === id) && typeof mine.body.canRecord === 'boolean' ? ok('本人の一覧に載る（録れるかも返す）') : ng('本人の一覧に無い', JSON.stringify(mine.body).slice(0, 200));
+    const admin = await call('a', '/v1/memos', {}, 'admin');
+    !all(admin.body).some((m) => m.id === id) ? ok('同じ会社の管理者にも見えない（本人だけ）') : ng('ほかの人に見えた');
+    const other = await call('b', '/v1/memos');
+    !all(other.body).some((m) => m.id === id) ? ok('ほかの会社には見えない') : ng('ほかの会社に見えた');
+    const byAdmin = await call('a', `/v1/memos/${id}/done`, { method: 'POST', body: '{}' }, 'admin');
+    const byB = await call('b', `/v1/memos/${id}/done`, { method: 'POST', body: '{}' });
+    byAdmin.status === 404 && byB.status === 404 ? ok('ほかの人・ほかの会社は済みにできない（404）') : ng(`済みにできた（${byAdmin.status} ${byB.status}）`);
+    const snooze = await call('a', `/v1/memos/${id}/snooze`, { method: 'POST', body: JSON.stringify({ minutes: 30 }) }, 'member');
+    const later = Date.parse(snooze.body?.memo?.remindAt ?? '') - Date.now();
+    snooze.status === 200 && later > 25 * 60_000 && later < 35 * 60_000 ? ok('「あとで」で 30 分後に知らせ直す') : ng('あとでにできない', JSON.stringify(snooze.body));
+    const done = await call('a', `/v1/memos/${id}/done`, { method: 'POST', body: '{}' }, 'member');
+    done.status === 200 && done.body.memo.state === 'done' ? ok('本人は済みにできる') : ng('済みにできない', JSON.stringify(done.body));
+    const empty = await call('a', '/v1/memos', { method: 'POST', body: JSON.stringify({ text: '  ' }) }, 'member');
+    const badAct = await call('a', `/v1/memos/${id}/delete-all`, { method: 'POST', body: '{}' }, 'member');
+    empty.status === 400 && badAct.status === 400 ? ok('空のメモと分からない操作は断る') : ng(`断らない（${empty.status} ${badAct.status}）`);
+    const row = id ? await owner.query('select tenant_id, user_id from secretary_memos where id = $1', [id]) : { rows: [] };
+    row.rows[0]?.tenant_id === 't-alpha' ? ok('メモは本人の会社の行として残る') : ng('会社の行が違う', JSON.stringify(row.rows));
+    const audits = await owner.query(`select action, detail::text as detail from audit_events where tenant_id = 't-alpha' and target_id = $1`, [id]);
+    audits.rows.some((a) => a.action === 'memo.add') && audits.rows.every((a) => !a.detail.includes('資料')) ? ok('残したことを記録し、中身を残さない') : ng('記録が違う', JSON.stringify(audits.rows).slice(0, 300));
+  } finally {
+    if (made.length) await owner.query('delete from secretary_memos where id = any($1)', [made]);
+    await owner.end();
+  }
+}
+
 console.log('');
 console.log(process.exitCode ? '\x1b[31m一部の確認に失敗しました\x1b[0m' : '\x1b[32mすべての確認を通過しました\x1b[0m');

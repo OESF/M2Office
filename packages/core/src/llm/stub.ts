@@ -379,7 +379,7 @@ function chooseTools(tools: string[], prompt: string): Call[] {
   // 収集: 読み取り系をまとめて呼ぶ（AG-05。仕様書 第9.5.5節）
   if (/を収集/.test(instruction)) {
     const collectors: Call[] = [];
-    for (const name of ['profile.read', 'brief.settings', 'notices.list']) if (has(name)) collectors.push({ name, args: {} });
+    for (const name of ['profile.read', 'brief.settings', 'notices.list', 'memo.list']) if (has(name)) collectors.push({ name, args: {} });
     if (has('calendar.list')) collectors.push({ name: 'calendar.list', args: {} });
     if (has('tasks.list')) collectors.push({ name: 'tasks.list', args: {} });
     if (has('gmail.list')) collectors.push({ name: 'gmail.list', args: { limit: 20 } });

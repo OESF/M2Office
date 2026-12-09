@@ -1439,6 +1439,33 @@ export interface MyConnectionView {
   usedBy: { id: string; name: string }[];
 }
 
+/** 画面に出すメモ 1 件（仕様書 第10.17節）。時刻の言い方（「13:00」「明日 9:00」）を添える。 */
+export interface MemoView {
+  id: string;
+  text: string;
+  kind: 'todo' | 'note';
+  state: 'open' | 'done' | 'cancelled';
+  source: string;
+  createdAt: string;
+  closedAt: string | null;
+  remindAt: string | null;
+  remindText: string | null;
+  dueAt: string | null;
+  dueText: string | null;
+  overdue: boolean;
+}
+
+/** 本人のメモの一覧（仕様書 第10.17.7節）。 */
+export interface MemoListView {
+  overdue: MemoView[];
+  today: MemoView[];
+  upcoming: MemoView[];
+  untimed: MemoView[];
+  closed: MemoView[];
+  /** 録る押し釦を出すか（録音を文字にできない会社では出さない）。 */
+  canRecord: boolean;
+}
+
 export const api = {
   download,
   /** デバッグモードのサーバーの記録（仕様書 第20.4.1節「デバッグモード」）。 */
@@ -1572,6 +1599,18 @@ export const api = {
       await call<{ ok: true }>('/machine-admin/logout', { method: 'POST', body: '{}' });
       csrfToken = null;
     },
+  },
+  /** 秘書のメモ（仕様書 第10.17節）。本人のメモだけを扱う。 */
+  memos: {
+    /** 本人のメモ（期限を過ぎたもの・今日・近いうち・時刻の無いもの・最近済んだもの）と、録れるか。 */
+    list: () => call<MemoListView>('/memos'),
+    /** 打ったメモを残す（秘書が時刻を読み取る）。 */
+    add: (text: string) => call<{ memo: MemoView }>('/memos', { method: 'POST', body: JSON.stringify({ text }) }),
+    /** 声のメモ（16 kHz・モノラル・16 ビットの PCM）を文字にして残す。録音は残らない。 */
+    addAudio: (pcm: Blob) => sendRaw<{ memo: MemoView; heard: string }>('POST', '/memos/audio', pcm),
+    /** 済み・やめる・戻す・あとで（`minutes` 分後。省けば 30 分後）。 */
+    act: (id: string, action: 'done' | 'cancel' | 'reopen' | 'snooze', minutes?: number) =>
+      call<{ memo: MemoView }>(`/memos/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: JSON.stringify(minutes ? { minutes } : {}) }),
   },
   /** その場で録る録音（仕様書 第9.4.5.1節）。途中の録音は本人だけが扱う。 */
   recordings: {
