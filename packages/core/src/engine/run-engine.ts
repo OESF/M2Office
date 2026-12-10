@@ -1589,6 +1589,8 @@ export class RunEngine {
         extensionTables: {
           service: this.deps.extensionTables,
           actor: async () => ({ userId: requestedBy, admin: !!(await this.deps.repo.findUserById(run.tenantId, requestedBy))?.roles.includes('admin') }),
+          // 決まりが始めた業務が書いた記録では、変わったときの決まりを動かさない（第50.6.3節）
+          quiet: async () => (await this.deps.repo.getJob(run.tenantId, run.jobId))?.origin === 'rule',
         },
       } : {}),
       // 拡張機能を作る（第50.8節）。推論が無ければ作れない

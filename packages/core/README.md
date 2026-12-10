@@ -214,7 +214,9 @@ src/memos/       秘書のメモと催促（第10.17節）。置き場（Postgre
 src/extension-tables/ 宣言で作る拡張機能（第50章）。表と画面の宣言の読み取りと確かめ（declaration）、記録の置き場（PostgreSQL とメモリ。
                  見える範囲・絞り込み・合計・変えた記録・削除と 30 日の消去。store）、値の確かめと人・参照の名前の引き当て（service）、
                  表の道具 `x.{拡張機能}.{表}.{操作}`（tools）、取り込みと書き出し（transfer）、版（versions）、AI が作る・直す・戻す・
-                 全員に出す（builder）と、その道具 `extensions.*`（builder-tools）・業務「拡張機能を作る」（agent）
+                 全員に出す（builder）と、その道具 `extensions.*`（builder-tools）・業務「拡張機能を作る」（agent）。
+                 決まりの宣言と条件（rules）、決まりを動かす仕組み（rule-runner。変わったときは書き終えたあと、日付・時刻は見回り）と
+                 動いた記録（firings）、スマホのページの宣言・読む・ボタン（mobile）。第50.5.1節・第50.6節
 src/notices/     社内のお知らせ（第10.15節）。置き場（PostgreSQL とメモリ）、宛先・期間・初めて載せたか・済んだ・取り下げ（service.ts）、ツール notices.list。
                  第10.15.1節の届け方（合う Chat のスペースへの投稿・締切の前の知らせ・済んだ人の数・もう知らせない）
 src/machine/     ローカルの形の「サーバー」（status.ts。各部の動き・ディスク・証明書・ローカル AI）とバックアップ（backup.ts。pg_dump と rsync・残す数・戻せるかの確かめ。第8.6.5節・第8.6.7節）と別の置き場のバックアップ（offsite.ts。restic で暗号化して NAS の rest-server（足せるが消せない形）か S3 互換の置き場へ・残す数・毎月の確かめ）と、更新の様子（update.ts。deploy/onsite/update.sh が書いた結果・止める／延ばす印・失敗の知らせ。第8.6.4節）、サーバーの管理者（machine-admin.ts。合言葉のバックアップ・認証アプリの確認コード・署名したログイン状態・間違いが続いたら止める。第8.6.3節）、稼働環境（runtime.ts。API とワーカーが版・Node.js・サーバーの様子（負荷・Swap・ディスクを含む）を runtime_beats に置き、画面の形に組み立てる。macOS の使えるメモリー、Linux と macOS の Swap。API はサーバーの資源の標本を runtime_samples に置き 7 日で消す。第8.6.7.1節・第23.8.7節）

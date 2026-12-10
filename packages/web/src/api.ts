@@ -347,6 +347,25 @@ export interface ExtTable {
   scope: 'shared' | 'mine' | 'people';
   fields: ExtField[];
   screen: { table: string; fields: string[]; list: { columns: string[]; filters: string[]; sums: string[]; sort?: { field: string; dir?: 'asc' | 'desc' } } };
+  /** スマホのページ（第50.5.1節）。バーコードの項目が無い表は `null`。 */
+  mobile: ExtMobile | null;
+}
+
+/** 宣言で作る拡張機能のスマホのページ（仕様書 第50.5.1節）。 */
+export interface ExtMobile {
+  barcode: string[];
+  /** 読んだ記録に出す項目。 */
+  fields: string[];
+  actions: { name: string; kind: 'update' | 'create' | 'update-related'; table: string }[];
+  /** ボタンを宣言していないときに出す「〇〇を足す」の相手。 */
+  related: { table: string; field: string }[];
+}
+
+/** 読んだ値で見つかった記録と、使えるボタン。 */
+export interface ExtScanHit {
+  record: ExtRecordView;
+  actions: { index: number; name: string; needs: string[] }[];
+  related: { table: string; records: ExtRecordView[] }[];
 }
 
 /** 表を持つ拡張機能（左の「業務」の並びに出す）。 */
@@ -2021,6 +2040,16 @@ export const api = {
       return postForm<{ created: number; skipped: { row: number; problems: string[] }[]; skippedCount: number; columns: { header: string; field: string | null }[] }>(`${extBase(ext, table)}/import`, form);
     },
     exportFile: (ext: string, table: string, format: 'csv' | 'xlsx') => getAndSave(`${extBase(ext, table)}/export?format=${format}`, `${table}.${format}`),
+    /** スマホのページを開く QR（画像の URL。`URL.createObjectURL`）。作れなければ `null`。 */
+    mobileQrUrl: async (ext: string): Promise<string | null> => {
+      const blob = await fetchBlob(`/extension-apps/${encodeURIComponent(ext)}/mobile-qr.svg`);
+      return blob ? URL.createObjectURL(blob) : null;
+    },
+    /** スマホのページ: 読んだ値で記録を引く（第50.5.1節）。 */
+    scan: (ext: string, table: string, code: string) => call<{ hits: ExtScanHit[] }>(`${extBase(ext, table)}/scan?${new URLSearchParams({ code })}`),
+    /** スマホのページ: ボタンを押す。`values` はその場で尋ねた項目。 */
+    act: (ext: string, table: string, id: string, index: number, values: Record<string, unknown>) =>
+      call<{ table: string; record: ExtRecordView }>(`${extBase(ext, table)}/records/${encodeURIComponent(id)}/actions/${index}`, { method: 'POST', body: JSON.stringify({ values }) }),
   },
   /** 会員とポイント（内蔵の拡張。仕様書 第40章）。 */
   members: {

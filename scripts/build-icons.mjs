@@ -110,6 +110,8 @@ const PAGE_BADGES = {
   punch: { art: '<circle cx="50" cy="50" r="42" fill="#7A45D0" stroke="#fff" stroke-width="5"/><path d="M50 26 L50 52 L68 63" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>' },
   // メモ: マイク（地の緑に埋もれないよう、濃い緑。第10.17.7節）
   memo: { art: outlined('M22 44 C22 64 34 74 50 74 C66 74 78 64 78 44 M50 74 L50 91 M34 91 L66 91', '#0B7A43') + '<rect x="34" y="6" width="32" height="56" rx="16" fill="#0B7A43" stroke="#fff" stroke-width="5"/>' },
+  // 宣言で作る拡張機能のスマホのページ: 台帳（紺の表。拡張機能ごとに作り分けない。第50.5.1節）
+  ext: { art: '<rect x="8" y="10" width="84" height="80" rx="9" fill="#1E3A8A" stroke="#fff" stroke-width="5"/><path d="M8 34 L92 34 M8 56 L92 56 M36 34 L36 90" stroke="#fff" stroke-width="6"/>' },
   // サイネージ: 画面（赤）
   signage: { art: outlined('M50 72 L50 87 M30 90 L70 90', '#D93A4A') + '<rect x="6" y="12" width="88" height="60" rx="8" fill="#D93A4A" stroke="#fff" stroke-width="5"/><rect x="17" y="23" width="66" height="38" rx="3" fill="#F49AA3"/>' },
 };

@@ -24,6 +24,6 @@ export const IN_FLOW_HOURS = 12;
  */
 export function isInFlowApproval(approval: Pick<Approval, 'createdAt'>, job: Pick<Job, 'requestedBy' | 'origin' | 'startedBy'> | null, viewerId: string, now = Date.now()): boolean {
   if (!job || job.requestedBy !== viewerId) return false;
-  if (job.origin === 'schedule' || job.startedBy === 'system') return false;
+  if (job.origin === 'schedule' || job.origin === 'rule' || job.startedBy === 'system') return false;
   return now - Date.parse(approval.createdAt) < IN_FLOW_HOURS * 3_600_000;
 }

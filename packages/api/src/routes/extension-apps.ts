@@ -9,17 +9,24 @@
  * - `GET /v1/extension-apps/people` 人の項目で選べる利用者
  * - `GET /v1/extension-apps/own` その人が直せる、作った拡張機能と版・`POST /v1/extension-apps/{拡張機能}/share` 全員に出す（管理者）・
  *   `POST /v1/extension-apps/{拡張機能}/rollback` 前の版に戻す（作る・直すは業務「拡張機能を作る」に頼む。第50.8節）
+ * - スマホのページ（第50.5.1節）: `GET …/tables/{表}/scan?code=` 読んだ値で記録を引き、使えるボタンを添える・
+ *   `POST …/records/{ID}/actions/{番号}` ボタンを押す・`GET /v1/extension-apps/{拡張機能}/manifest.webmanifest` ホーム画面に置くときの manifest・
+ *   `GET /v1/extension-apps/{拡張機能}/mobile-qr.svg` スマホで開く QR
+ *
+ * 足す・直すを書き終えたあとに、変わったときの決まり（第50.6節）が動く（表の処理に結び付けてある）。
  *
  * 秘書と業務の道具も同じ処理（ExtTableService）を使う（仕様書 第13.1節 A-2）。
  */
 
 import { Hono, type Context } from 'hono';
+import QRCode from 'qrcode';
 import { canUseAgent } from '@m2office/shared';
 import {
-  exportRows, importRows, readSheet, renderSheet, screenFor, type Actor, type ExtensionEntry, type TableRef,
+  exportRows, importRows, mobileFor, readSheet, renderSheet, runMobileAction, scanRecords, screenFor, type Actor, type ExtensionEntry, type TableRef,
 } from '@m2office/core';
 import type { AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
+import { tenantOrigin } from '../tenant-origin.js';
 
 /** 取り込むファイルの大きさの上限。 */
 const IMPORT_MAX_BYTES = 5 * 1024 * 1024;
@@ -47,17 +54,19 @@ export function extensionAppsRoute(deps: AppDeps) {
   };
 
   /** 道の拡張機能と表を引く。使えなければ `null`。 */
-  const resolve = async (c: Context<AppEnv>): Promise<{ ref: TableRef; who: Actor; tenantId: string } | null> => {
+  const resolve = async (c: Context<AppEnv>): Promise<{ ref: TableRef; who: Actor; tenantId: string; entry: ExtensionEntry } | null> => {
     const { tenant, user } = c.get('ctx');
     const entry = (await appsFor(tenant.id, user.id)).find((e) => e.pkg.manifest.id === c.req.param('ext'));
     const tables = entry?.pkg.tables ?? [];
     const table = tables.find((t) => t.key === c.req.param('table'));
     if (!entry || !table) return null;
     return {
-      tenantId: tenant.id, who: { userId: user.id, admin: user.roles.includes('admin') },
-      ref: { extensionId: entry.pkg.manifest.id, extensionName: entry.pkg.manifest.name, table, tables },
+      tenantId: tenant.id, who: { userId: user.id, admin: user.roles.includes('admin') }, entry,
+      ref: { extensionId: entry.pkg.manifest.id, extensionName: entry.pkg.manifest.name, table, tables, ...(entry.pkg.rules?.length ? { rules: entry.pkg.rules } : {}) },
     };
   };
+  /** 表のスマホのページの宣言（ボタン）。 */
+  const actionsOf = (entry: ExtensionEntry, table: string) => entry.pkg.screens?.find((s) => s.table === table)?.mobile?.actions ?? [];
   const notFound = (c: Context<AppEnv>) => c.json({ error: '見つかりません' }, 404);
 
   app.get('/', async (c) => {
@@ -66,12 +75,44 @@ export function extensionAppsRoute(deps: AppDeps) {
     return c.json({
       apps: apps.map((e) => ({
         id: e.pkg.manifest.id, name: e.pkg.manifest.name, description: e.pkg.manifest.description ?? '', icon: e.pkg.icon, origin: e.origin,
-        tables: (e.pkg.tables ?? []).map((t) => ({
-          key: t.key, name: t.name, scope: t.scope, fields: t.fields,
-          screen: screenFor(t, e.pkg.screens?.find((s) => s.table === t.key)),
-        })),
+        tables: (e.pkg.tables ?? []).map((t) => {
+          const declared = e.pkg.screens?.find((s) => s.table === t.key);
+          const screen = screenFor(t, declared);
+          return { key: t.key, name: t.name, scope: t.scope, fields: t.fields, screen, mobile: mobileFor(t, declared, e.pkg.tables ?? [], screen.list.columns) };
+        }),
       })),
     });
+  });
+
+  /**
+   * ホーム画面に置くときの manifest（第50.5.1節・第6.1.1.3節）。起動先はその拡張機能のスマホのページ。
+   * 画面は Cookie を付けて読む（`crossorigin="use-credentials"`）。
+   */
+  app.get('/:ext/manifest.webmanifest', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const entry = (await appsFor(tenant.id, user.id)).find((e) => e.pkg.manifest.id === c.req.param('ext'));
+    if (!entry) return c.json({ error: '見つかりません' }, 404);
+    const name = entry.pkg.manifest.name;
+    const start = `/m/x/${encodeURIComponent(entry.pkg.manifest.id)}`;
+    c.header('Content-Type', 'application/manifest+json; charset=utf-8');
+    return c.body(JSON.stringify({
+      name: `M2Office ${name}`, short_name: [...name].slice(0, 12).join(''), id: start, start_url: start, scope: '/', display: 'browser',
+      icons: [
+        { src: '/icon-ext-192.png?v=2', sizes: '192x192', type: 'image/png' },
+        { src: '/icon-ext-512.png?v=2', sizes: '512x512', type: 'image/png' },
+        { src: '/icon-ext-maskable-512.png?v=2', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+      ],
+    }));
+  });
+
+  /** スマホのページ（/m/x/{拡張機能}）を開く QR（パソコンの画面の「スマホで開く」。第50.5.1節）。 */
+  app.get('/:ext/mobile-qr.svg', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const entry = (await appsFor(tenant.id, user.id)).find((e) => e.pkg.manifest.id === c.req.param('ext'));
+    if (!entry) return c.json({ error: '見つかりません' }, 404);
+    const url = `${tenantOrigin(c.req.header('origin'), c.req.header('host'))}/m/x/${encodeURIComponent(entry.pkg.manifest.id)}`;
+    const svg = await QRCode.toString(url, { type: 'svg', errorCorrectionLevel: 'M', margin: 2 });
+    return c.body(svg, 200, { 'content-type': 'image/svg+xml', 'cache-control': 'no-store' });
   });
 
   /** 人の項目で選べる、会社の利用者（名前だけ。第50.5節「入力」）。 */
@@ -171,9 +212,34 @@ export function extensionAppsRoute(deps: AppDeps) {
     if (!r) return notFound(c);
     const changes = await deps.extensionTables.history(r.tenantId, r.who, r.ref, c.req.param('id'));
     if (!changes) return notFound(c);
-    // 変えた人の名前を添える
+    // 変えた人の名前を添える（決まりが変えたものは「決まり『{名前}』」。第50.6.3節）
     const users = await deps.repo.listUsers(r.tenantId);
-    return c.json({ changes: changes.map((h) => ({ ...h, byName: users.find((u) => u.id === h.by)?.displayName ?? '（いない人）' })) });
+    return c.json({
+      changes: changes.map((h) => ({
+        ...h, byName: h.by.startsWith('rule:') ? `決まり「${h.by.slice(5)}」` : users.find((u) => u.id === h.by)?.displayName ?? '（いない人）',
+      })),
+    });
+  });
+
+  /** 読んだ値（バーコード）で記録を引き、使えるボタンを添える（第50.5.1節）。 */
+  app.get('/:ext/tables/:table/scan', async (c) => {
+    const r = await resolve(c);
+    if (!r) return notFound(c);
+    if (!r.ref.table.fields.some((f) => f.type === 'barcode')) return c.json({ error: 'この表にはバーコードの項目がありません' }, 400);
+    const code = (c.req.query('code') ?? '').slice(0, 200);
+    return c.json({ hits: await scanRecords(deps.extensionTables, r.tenantId, r.who, r.ref, actionsOf(r.entry, r.ref.table.key), code) });
+  });
+
+  /** ボタンを押す（第50.5.1節）。その場で尋ねた項目の値を values に入れる。 */
+  app.post('/:ext/tables/:table/records/:id/actions/:index', async (c) => {
+    const r = await resolve(c);
+    if (!r) return notFound(c);
+    const body = await c.req.json<{ values?: Record<string, unknown> }>().catch(() => ({}) as { values?: Record<string, unknown> });
+    const res = await runMobileAction(deps.extensionTables, r.tenantId, r.who, r.ref, actionsOf(r.entry, r.ref.table.key), c.req.param('id'), Number(c.req.param('index')), body.values ?? {});
+    if (!res.ok) return c.json({ error: res.problems.join('\n'), problems: res.problems }, 400);
+    const table = r.ref.tables.find((t) => t.key === res.table)!;
+    const [view] = await deps.extensionTables.views(r.tenantId, r.who, { ...r.ref, table }, [res.record]);
+    return c.json({ table: res.table, record: view });
   });
 
   /** 表計算のファイル（CSV・Excel）から取り込む。列は AI が項目に当てる（第50.4.3節）。 */

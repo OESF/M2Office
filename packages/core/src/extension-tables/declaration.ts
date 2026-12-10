@@ -1,10 +1,14 @@
 /**
- * @file 宣言で作る拡張機能の表と画面の宣言（`tables/*.json`・`screens/*.json`）の形と確かめ（仕様書 第50.4節・第50.5節、ADR-0154）。
+ * @file 宣言で作る拡張機能の表・画面・決まりの宣言（`tables/*.json`・`screens/*.json`・`rules/*.json`）の形と確かめ（仕様書 第50.4節〜第50.6節、ADR-0154）。
  *
  * 拡張機能は表と画面を JSON で宣言するだけで、HTML・CSS・サーバーで動くコードは持ち込まない（不変則 I-7）。
  * M2Office がこの宣言を読み、記録の置き場・秘書と業務の道具・画面を組み立てる。
  * ここでは宣言を読んで確かめ、記録の値を宣言に合わせて確かめる（どれもデータを触らない純粋な関数）。
+ * 決まりの中身は rules.ts、スマホのページの中身は mobile.ts が確かめる。
  */
+
+import { normalizeMobile, type MobileScreen } from './mobile.js';
+import { readRules, type RuleDeclaration } from './rules.js';
 
 /** 項目の種類（第50.4.1節）。 */
 export const FIELD_TYPES = ['text', 'longtext', 'number', 'date', 'datetime', 'choice', 'bool', 'person', 'file', 'barcode', 'ref'] as const;
@@ -75,6 +79,8 @@ export interface ScreenDeclaration {
   list?: ListScreen;
   /** 詳細と入力に並べる項目の順。省けば宣言の順。 */
   fields?: string[];
+  /** スマホのページ（第50.5.1節）。省いても、バーコードの項目があれば M2Office が作る。 */
+  mobile?: MobileScreen;
 }
 
 /** 表の数・項目の数などの上限。 */
@@ -119,15 +125,19 @@ export function parseTableToolName(name: string): { extensionId: string; table: 
 /** 推論に渡す道具の名前の長さの上限（`.` を `__` に置き換えたあと。llm/tools.ts）。 */
 const LLM_TOOL_NAME_MAX = 64;
 
+/** 宣言のファイルのパス（表・画面・決まり）。 */
+export const DECLARATION_FILE = /^(tables|screens|rules)\/[^/]+\.json$/;
+
 /**
- * 表の宣言のファイル（`tables/*.json`）を読み、確かめる。
+ * 表・画面・決まりの宣言のファイルを読み、確かめる。
  *
- * @param files パス → 中身（文字）。`tables/` と `screens/` の下だけを見る
+ * @param files パス → 中身（文字）。`tables/`・`screens/`・`rules/` の下だけを見る
  * @param extensionId 道具の名前の長さを確かめるのに使う
- * @returns 読めた表と画面、見つかった問題。問題があれば使ってはならない
+ * @returns 読めた表・画面・決まり、見つかった問題。問題があれば使ってはならない
+ * @remarks 決まりが始める業務が拡張機能の中にあるかは、業務を読んだあとに読み込みの側で確かめる
  */
 export function readDeclarations(files: Map<string, string>, extensionId: string): {
-  tables: TableDeclaration[]; screens: ScreenDeclaration[]; problems: string[];
+  tables: TableDeclaration[]; screens: ScreenDeclaration[]; rules: RuleDeclaration[]; problems: string[];
 } {
   const problems: string[] = [];
   const tables: TableDeclaration[] = [];
@@ -176,9 +186,17 @@ export function readDeclarations(files: Map<string, string>, extensionId: string
       ...(Array.isArray(raw['fields']) ? { fields: (raw['fields'] as unknown[]).map(String) } : {}),
     };
     problems.push(...checkScreen(s, tables).map((p) => `${path}: ${p}`));
+    const t = tables.find((x) => x.key === s.table);
+    if (raw['mobile'] !== undefined && t) {
+      const m = normalizeMobile(raw['mobile'], t, tables);
+      problems.push(...m.problems.map((p) => `${path}: ${p}`));
+      if (m.mobile) s.mobile = m.mobile;
+    }
     screens.push(s);
   }
-  return { tables, screens, problems };
+  const rules = readRules(files, tables);
+  problems.push(...rules.problems);
+  return { tables, screens, rules: rules.rules, problems };
 }
 
 /** 1 つの表の宣言を確かめる。 */

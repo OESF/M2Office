@@ -2454,6 +2454,15 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .mbr-points tr.is-reversed td { text-decoration: line-through; opacity: 0.6; }
 .mbr-pt { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .m-mbr-card { display: flex; flex-direction: column; gap: 10px; }
+/* 宣言で作る拡張機能のスマホのページ（第50.5.1節） */
+.m-ext-fields { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 8px 0; }
+.m-ext-fields > div { display: contents; }
+.m-ext-fields dt { color: var(--muted); font-size: 14px; }
+.m-ext-fields dd { margin: 0; font-size: 16px; min-width: 0; overflow-wrap: anywhere; }
+.m-ext-related ul { margin: 2px 0 8px; padding-left: 18px; font-size: 14px; }
+.m-ext-actions { display: flex; flex-direction: column; margin-top: 10px; }
+.m-ext .xa-form { margin-top: 8px; }
+.m-ext a.m-hit { text-decoration: none; display: block; }
 .m-mbr-name { font-size: 18px; font-weight: 700; margin: 0; }
 .m-mbr-points { font-size: 40px; font-weight: 700; margin: 0; text-align: center; }
 .m-mbr-points small { font-size: 16px; }

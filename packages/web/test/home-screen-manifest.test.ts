@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { HOME_SCREEN_PAGES, applyHomeScreen, homeScreenPageOf, installHomeScreen } from '../src/home-screen.js';
+import { HOME_SCREEN_PAGES, applyHomeScreen, extensionPageOf, homeScreenPageOf, installHomeScreen, setHomeScreenName } from '../src/home-screen.js';
 
 const webDir = join(dirname(fileURLToPath(import.meta.url)), '..');
 const html = readFileSync(join(webDir, 'index.html'), 'utf8');
@@ -29,6 +29,7 @@ function fakeDocument() {
       get name() { return this.attrs.name; }, set name(v: string) { this.attrs.name = v; },
       getAttribute(k: string) { return this.attrs[k] ?? null; },
       setAttribute(k: string, v: string) { this.attrs[k] = v; },
+      removeAttribute(k: string) { delete this.attrs[k]; },
       remove() { nodes.splice(nodes.indexOf(n as never), 1); },
     };
     return n;
@@ -68,6 +69,32 @@ test('開いているページに合わせて、manifest・iPhone のアイコ�
     assert.deepEqual([f.href('manifest'), f.href('apple-touch-icon'), f.title()], ['/manifest.webmanifest?v=1', '/apple-touch-icon.png?v=1', null]);
   } finally {
     delete (globalThis as { document?: unknown }).document;
+  }
+});
+
+test('拡張機能のスマホのページ: manifest は API が作るものを Cookie つきで読み、アイコンは共通の印、名前は拡張機能の名前（第50.5.1節）', () => {
+  assert.equal(extensionPageOf('/m/x/skill.equipment-lending'), 'skill.equipment-lending');
+  assert.equal(extensionPageOf('/m/x/skill.equipment-lending/equipment'), 'skill.equipment-lending');
+  assert.equal(extensionPageOf('/m/x/'), null);
+  assert.equal(extensionPageOf('/x/skill.equipment-lending'), null, 'パソコンの画面は置かない');
+  const f = fakeDocument();
+  (globalThis as { document?: unknown }).document = f.doc;
+  try {
+    setHomeScreenName('機材の貸し出し台帳（会社で共有）');
+    applyHomeScreen('/m/x/skill.equipment-lending');
+    assert.deepEqual([f.href('manifest'), f.href('apple-touch-icon'), f.title()],
+      ['/v1/extension-apps/skill.equipment-lending/manifest.webmanifest', '/apple-touch-icon-ext.png?v=2', '機材の貸し出し台帳（会社'], '12 字まで');
+    const link = f.doc.querySelector('link[rel="manifest"]') as unknown as { getAttribute(k: string): string | null };
+    assert.equal(link.getAttribute('crossorigin'), 'use-credentials', 'ログインの Cookie を付けて読む');
+    applyHomeScreen('/');
+    assert.equal(link.getAttribute('crossorigin'), null, 'ほかのページでは外す');
+    assert.equal(f.href('manifest'), '/manifest.webmanifest?v=1');
+  } finally {
+    setHomeScreenName(null);
+    delete (globalThis as { document?: unknown }).document;
+  }
+  for (const icon of ['icon-ext-192.png', 'icon-ext-512.png', 'icon-ext-maskable-512.png', 'apple-touch-icon-ext.png']) {
+    assert.ok(existsSync(join(webDir, 'public', icon)), `${icon} がある`);
   }
 });
 

@@ -43,14 +43,36 @@ export function ExtensionApp({ app, table, recordId, onOpen, changeKey }: {
   changeKey: string;
 }) {
   const t = app.tables.find((x) => x.key === table) ?? app.tables[0];
+  const [qr, setQr] = useState<string | null>(null);
+  useEffect(() => () => { if (qr) URL.revokeObjectURL(qr); }, [qr]);
   if (!t) return <p className="muted">表がありません。</p>;
+  // スマホのページ（バーコードの項目のある表。第50.5.1節）があれば、開く QR を出せるようにする
+  const mobile = app.tables.some((x) => x.mobile);
   return (
     <div className="xa">
-      {app.tables.length > 1 && !recordId && (
-        <div className="row wrap xa-tabs" role="tablist">
-          {app.tables.map((x) => (
-            <button key={x.key} role="tab" aria-selected={x.key === t.key} className={x.key === t.key ? 'btn small' : 'btn ghost small'} onClick={() => onOpen(x.key, null)}>{x.name}</button>
-          ))}
+      {(app.tables.length > 1 || mobile) && !recordId && (
+        <div className="row wrap xa-tabs">
+          {app.tables.length > 1 && (
+            <div className="row wrap" role="tablist">
+              {app.tables.map((x) => (
+                <button key={x.key} role="tab" aria-selected={x.key === t.key} className={x.key === t.key ? 'btn small' : 'btn ghost small'} onClick={() => onOpen(x.key, null)}>{x.name}</button>
+              ))}
+            </div>
+          )}
+          {mobile && <span className="grow" />}
+          {mobile && <button className="btn ghost small" onClick={() => {
+            if (qr) { setQr(null); return; }
+            void api.extensionApps.mobileQrUrl(app.id).then(setQr);
+          }}>スマホで開く</button>}
+        </div>
+      )}
+      {qr && (
+        <div className="tour-backdrop" role="dialog" aria-modal="true" aria-label="スマホで開く" onClick={() => setQr(null)}>
+          <div className="tour signage-qr-popup" onClick={(e) => e.stopPropagation()}>
+            <h2>スマホで開く</h2>
+            <img className="signage-mobile-qr" src={qr} alt={`${app.name}のスマホのページの QR コード`} />
+            <div className="row"><span className="spacer" /><button className="btn ghost small" autoFocus onClick={() => setQr(null)}>閉じる</button></div>
+          </div>
         </div>
       )}
       {recordId
@@ -320,15 +342,25 @@ function History({ app, table: t, id, labels }: { app: ExtApp; table: ExtTable; 
 }
 
 /** 入力（足す・直す）。値は API が確かめ、合わなければ理由を出す。 */
-function RecordForm({ app, table: t, initial, onCancel, onSaved }: {
+/**
+ * 記録の入力（足す・直す）。スマホのページ（第50.5.1節）も使う。
+ *
+ * @param preset 足すときに先に入れておく値（読んだバーコード・読んだ記録への参照）。入れた項目は尋ねない
+ * @param onlyRequired 足すとき、決めていない必須の項目だけを尋ねる（スマホのページ）
+ */
+export function RecordForm({ app, table: t, initial, onCancel, onSaved, preset, onlyRequired }: {
   app: ExtApp; table: ExtTable; initial: ExtRecordView | null; onCancel: () => void; onSaved: (r: ExtRecordView) => void;
+  preset?: Record<string, unknown>; onlyRequired?: boolean;
 }) {
-  const fields = ordered(t);
+  const all = ordered(t);
+  const fields = initial || !onlyRequired
+    ? all.filter((f) => initial || !preset || !(f.key in preset))
+    : all.filter((f) => f.required && (f.default === undefined || f.default === null) && !(preset && f.key in preset));
   const [values, setValues] = useState<Record<string, unknown>>(() => {
     if (initial) return { ...initial.values };
-    const v: Record<string, unknown> = {};
-    for (const f of fields) {
-      if (f.default === undefined || f.default === null) continue;
+    const v: Record<string, unknown> = { ...preset };
+    for (const f of all) {
+      if (f.default === undefined || f.default === null || f.key in v) continue;
       v[f.key] = f.type === 'date' && f.default === 'today' ? new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(new Date()) : f.default;
     }
     return v;
@@ -366,8 +398,8 @@ function RecordForm({ app, table: t, initial, onCancel, onSaved }: {
   );
 }
 
-/** 項目の種類ごとの入力の部品。 */
-function FieldInput({ app, field: f, value, labels, onChange }: {
+/** 項目の種類ごとの入力の部品（スマホのページのボタンで尋ねる項目にも使う）。 */
+export function FieldInput({ app, field: f, value, labels, onChange }: {
   app: ExtApp; field: ExtField; value: unknown; labels: Record<string, string>; onChange: (v: unknown) => void;
 }) {
   const people = usePeople(f.type === 'person');

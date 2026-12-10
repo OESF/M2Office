@@ -60,6 +60,8 @@ export interface RecordQuery {
   sums?: string[];
   /** 削除の印の付いたものだけを探す（戻すとき）。 */
   deleted?: boolean;
+  /** 並べ替えを書かないときに、古い順にする（決まりが古い記録から扱う。第50.6.3節）。 */
+  oldestFirst?: boolean;
 }
 
 /** 探した結果。 */
@@ -192,7 +194,7 @@ export class PostgresExtRecordStore implements ExtRecordStore {
       const sp = (v: unknown) => { sortParams.push(v); return `$${sortParams.length}`; };
       const order = q.sort
         ? `${q.sort.numeric ? `(data ->> ${sp(q.sort.key)})::numeric` : `data ->> ${sp(q.sort.key)}`} ${q.sort.dir === 'desc' ? 'desc' : 'asc'} nulls last, created_at desc`
-        : 'created_at desc';
+        : q.oldestFirst ? 'created_at asc' : 'created_at desc';
       const rows = await c.query<Row>(`select * from extension_records where ${w} order by ${order} limit ${sp(q.limit)} offset ${sp(q.offset ?? 0)}`, sortParams);
       return { records: rows.rows.map(toRecord), total: Number(head.rows[0]?.['__n'] ?? 0), sums };
     });
@@ -349,7 +351,7 @@ export class MemoryExtRecordStore implements ExtRecordStore {
       rows = rows.filter((r) => r.data[g.key] !== null && r.data[g.key] !== undefined && (g.from === undefined || val(r) >= g.from) && (g.to === undefined || val(r) <= g.to));
     }
     const sums = Object.fromEntries((q.sums ?? []).map((k) => [k, rows.reduce((n, r) => n + (typeof r.data[k] === 'number' ? (r.data[k] as number) : 0), 0)]));
-    const sorted = [...rows].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const sorted = [...rows].sort((a, b) => (q.oldestFirst ? a.createdAt.localeCompare(b.createdAt) : b.createdAt.localeCompare(a.createdAt)));
     if (q.sort) {
       const s = q.sort;
       const key = (r: ExtRecord) => r.data[s.key];

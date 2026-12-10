@@ -19,7 +19,8 @@ import { buildSkillPackage, SKILL_FOLDER_ENTRY, type SkillPackage } from './skil
 import {
   checkConnector, connectionPlaceholder, connectorToolName, connectorTools, type ConnectorDeclaration,
 } from './connectors.js';
-import { readDeclarations, type ScreenDeclaration, type TableDeclaration } from '../extension-tables/declaration.js';
+import { DECLARATION_FILE, readDeclarations, type ScreenDeclaration, type TableDeclaration } from '../extension-tables/declaration.js';
+import type { RuleDeclaration } from '../extension-tables/rules.js';
 import { tableTools } from '../extension-tables/tools.js';
 
 /** 拡張機能のマニフェスト（仕様書 第12.3節）。 */
@@ -61,6 +62,8 @@ export interface ExtensionPackage {
   tables?: TableDeclaration[];
   /** 画面の宣言（仕様書 第50.5節）。省いた表の画面は M2Office が作る。 */
   screens?: ScreenDeclaration[];
+  /** 決まりの宣言（仕様書 第50.6節）。 */
+  rules?: RuleDeclaration[];
   /** 管理者向けの説明（`README.md`）。 */
   readme: string | null;
   /** アイコン（`icon.png`）。`data:` URL。内蔵の拡張は、画面の置き場の画像のパス（`/extensions/{名前}.png`。256×256 の PNG）。 */
@@ -97,6 +100,7 @@ const ALLOWED_FILES = [
   // 表と画面の宣言（第50.3節）。JSON の宣言だけで、画面のコードは持ち込まない（不変則 I-7）
   /^tables\/[^/]+\.json$/,
   /^screens\/[^/]+\.json$/,
+  /^rules\/[^/]+\.json$/,
   /^help\/[^/]+\.md$/,
   /^README\.md$/,
   /^icon\.png$/,
@@ -269,15 +273,15 @@ function loadPackageFiles(
       }
     }
   }
-  // 表と画面の宣言（第50.4節・第50.5節）
+  // 表・画面・決まりの宣言（第50.4節〜第50.6節）
   const declarations = readDeclarations(
-    new Map([...files.keys()].filter((k) => /^(tables|screens)\/[^/]+\.json$/.test(k)).map((k) => [k, text(k)])), manifest.id);
+    new Map([...files.keys()].filter((k) => DECLARATION_FILE.test(k)).map((k) => [k, text(k)])), manifest.id);
   problems.push(...declarations.problems);
   // この拡張機能の中で使えるツール = 内蔵のツール + この拡張機能のコネクタのツール + 会社の接続のツール（仮）+ 表の道具
   const local = registry.extend([
     ...connectors.flatMap((c) => connectorTools(c)),
     ...(manifest.permissions.connections ?? []).map((n) => connectionPlaceholder(n)),
-    ...tableTools(manifest.id, manifest.name, declarations.tables),
+    ...tableTools(manifest.id, manifest.name, declarations.tables, declarations.rules),
   ]);
   const unknown = manifest.permissions.tools.filter((t) => !local.get(t));
   if (unknown.length > 0) {
@@ -320,6 +324,12 @@ function loadPackageFiles(
   for (const agentId of evals.keys()) {
     if (!localIds.has(agentId)) problems.push(`evals: 業務エージェント ${agentId} の定義がありません`);
   }
+  // 決まりが始める業務は、同じ拡張機能の業務だけ（第50.6.2節）
+  for (const r of declarations.rules) {
+    for (const a of r.do) {
+      if (a.type === 'start' && !localIds.has(a.agent)) problems.push(`rules/${r.key}.json: 始める業務（${a.agent}）がこの拡張機能にありません`);
+    }
+  }
 
   let icon: string | null = null;
   const png = files.get('icon.png');
@@ -331,7 +341,10 @@ function loadPackageFiles(
   }
   const readme = files.has('README.md') ? text('README.md') : null;
   return {
-    pkg: { manifest, agents, connectors, readme, icon, dir: null, ...(declarations.tables.length > 0 ? { tables: declarations.tables, screens: declarations.screens } : {}) },
+    pkg: {
+      manifest, agents, connectors, readme, icon, dir: null,
+      ...(declarations.tables.length > 0 ? { tables: declarations.tables, screens: declarations.screens, ...(declarations.rules.length > 0 ? { rules: declarations.rules } : {}) } : {}),
+    },
     problems,
   };
 }

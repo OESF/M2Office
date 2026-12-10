@@ -9874,5 +9874,92 @@ console.log('\n■ 141. 宣言で作る拡張機能の表（会社の境界・�
   }
 }
 
+console.log('\n■ 142. 宣言で作る拡張機能の決まりとスマホのページ（読む・ボタン・変わったときの決まり・知らせ・会社の境界。第50.5.1節・第50.6節）');
+{
+  const { default: pg } = await import('pg');
+  const { default: JSZip } = await import('jszip');
+  const owner = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL ?? 'postgres://m2office:m2office@localhost:3105/m2office' });
+  await owner.connect();
+  const EXT = 'skill.smoke-scan';
+  const base = `/v1/extension-apps/${EXT}/tables`;
+  const code = `SMOKE-${Date.now()}`;
+  // 監査ログは消さないので、前に流した回の分を数えないよう、この節を始めた時より後だけを見る
+  const startedAt = new Date().toISOString();
+  try {
+    const zip = new JSZip();
+    zip.file('SKILL.md', ['---', 'name: smoke-scan', 'description: 確認用の機材の貸し出し（スマホ）', 'metadata:', `  m2office-id: ${EXT}`, '  version: "1.0.0"', '  author: 確認用', '---', '', '# 確認用: 機材の貸し出し（スマホ）', '', '貸し出しを表に記録する。', ''].join('\n'));
+    zip.file('tables/equipment.json', JSON.stringify({ name: '機材', scope: 'shared', fields: [{ key: 'name', name: '機材の名前', type: 'text', required: true }, { key: 'label', name: 'ラベル', type: 'barcode', unique: true }] }));
+    zip.file('tables/loans.json', JSON.stringify({ name: '貸し出し', scope: 'shared', title: 'item', fields: [
+      { key: 'item', name: '機材', type: 'ref', table: 'equipment', required: true }, { key: 'borrower', name: '借りた人', type: 'person' },
+      { key: 'returned_on', name: '返した日', type: 'date' }, { key: 'status', name: '状態', type: 'choice', choices: ['貸し出し中', '返却済み'], default: '貸し出し中' }] }));
+    zip.file('screens/equipment.json', JSON.stringify({ table: 'equipment', mobile: { actions: [
+      { name: '貸す', kind: 'create', table: '貸し出し', values: { 借りた人: '$me', 状態: '貸し出し中' } },
+      { name: '返す', kind: 'update-related', table: '貸し出し', values: { 状態: '返却済み' }, where: [{ field: '状態', op: 'eq', value: '貸し出し中' }] },
+    ] } }));
+    zip.file('rules/returned.json', JSON.stringify({ name: '返したとき', table: '貸し出し', when: { kind: 'changed', field: '状態', to: '返却済み' },
+      do: [{ type: 'set', values: { 返した日: '$today' } }, { type: 'notify', to: ['creator'], text: '{機材} が返されました' }] }));
+    const imp = await call('a', '/v1/admin/extensions/import', { method: 'POST', body: await zip.generateAsync({ type: 'uint8array' }), headers: { 'content-type': 'application/octet-stream' } });
+    const inst = await call('a', `/v1/admin/extensions/${EXT}/install`, { method: 'POST', body: JSON.stringify({ consent: true }) });
+    imp.status === 200 && inst.status < 300 ? ok('決まりとスマホのページを持つスキルを取り込んで入れられる') : ng('取り込めない', `${imp.status} ${JSON.stringify(imp.body).slice(0, 300)} ${inst.status}`);
+    const apps = await call('a', '/v1/extension-apps', {}, 'member');
+    const app = apps.body?.apps?.find((x) => x.id === EXT);
+    const eqTable = app?.tables?.find((t) => t.key === 'equipment');
+    eqTable?.mobile?.barcode?.[0] === 'label' && eqTable.mobile.actions.length === 2 && app.tables.find((t) => t.key === 'loans')?.mobile === null
+      ? ok('バーコードの項目のある表にだけスマホのページが付く') : ng('スマホのページが違う', JSON.stringify(app?.tables).slice(0, 300));
+    const eq = await call('a', `${base}/equipment/records`, { method: 'POST', body: JSON.stringify({ values: { 機材の名前: '確認用カメラ', ラベル: code } }) }, 'member');
+    const eqId = eq.body?.record?.id;
+    const scan = await call('a', `${base}/equipment/scan?code=${encodeURIComponent(code)}`, {}, 'member');
+    const hit = scan.body?.hits?.[0];
+    scan.status === 200 && hit?.record?.id === eqId && hit.actions.map((x) => x.name).join(',') === '貸す' ? ok('読んだ値で記録を引き、使えるボタンだけを出す（貸し出し中が無いので「返す」は出ない）') : ng('読めない', JSON.stringify(scan.body).slice(0, 300));
+    const byB = await call('b', `${base}/equipment/scan?code=${encodeURIComponent(code)}`);
+    byB.status === 404 ? ok('ほかの会社は読めない（404）') : ng(`ほかの会社が読めた（${byB.status}）`);
+    const lend = await call('a', `${base}/equipment/records/${eqId}/actions/0`, { method: 'POST', body: JSON.stringify({ values: {} }) }, 'member');
+    const loanId = lend.body?.record?.id;
+    lend.status === 200 && lend.body.table === 'loans' && lend.body.record.values.item === eqId && !!lend.body.record.values.borrower ? ok('「貸す」で、読んだ機材と自分を入れた貸し出しを足す') : ng('貸せない', JSON.stringify(lend.body).slice(0, 300));
+    const back = await call('a', `${base}/equipment/records/${eqId}/actions/1`, { method: 'POST', body: JSON.stringify({}) }, 'member');
+    const loan = await call('a', `${base}/loans/records/${loanId}`, {}, 'member');
+    back.status === 200 && loan.body?.record?.values?.status === '返却済み' && /^\d{4}-\d{2}-\d{2}$/.test(loan.body?.record?.values?.returned_on ?? '')
+      ? ok('「返す」で貸し出しを返却済みにし、変わったときの決まりが返した日を入れる') : ng('返す・決まりが違う', JSON.stringify(loan.body).slice(0, 300));
+    const again = await call('a', `${base}/equipment/records/${eqId}/actions/1`, { method: 'POST', body: '{}' }, 'member');
+    again.status === 400 ? ok('返すものが無ければ「返す」はできない（400）') : ng(`返せてしまう（${again.status}）`);
+    const hist = await call('a', `${base}/loans/records/${loanId}/history`, {}, 'member');
+    hist.body?.changes?.some((c) => c.byName === '決まり「返したとき」') ? ok('決まりが変えたことは「決まり『返したとき』」と記録に残る') : ng('決まりの記録が無い', JSON.stringify(hist.body).slice(0, 300));
+    const notes = await owner.query(`select tenant_id, body from notifications where kind = 'extension' and body like $1`, [`%${loanId}%`]);
+    notes.rows.length === 1 && notes.rows[0].tenant_id === 't-alpha' && notes.rows[0].body.includes('確認用カメラ が返されました')
+      ? ok('貸し出しを書いた人に、記録へのリンクつきで知らせる（1 回だけ）') : ng('知らせが違う', JSON.stringify(notes.rows).slice(0, 300));
+    const firings = await owner.query('select tenant_id, result from extension_rule_firings where extension_id = $1', [EXT]);
+    firings.rows.length === 1 && firings.rows[0].tenant_id === 't-alpha' && firings.rows[0].result === 'ok' ? ok('動いた記録を会社の行として残す') : ng('動いた記録が違う', JSON.stringify(firings.rows));
+    const audit = await owner.query(`select actor_type from audit_events where tenant_id = 't-alpha' and action = 'extension.rule.fire' and target_id = $1 and occurred_at >= $2`, [EXT, startedAt]);
+    audit.rows.length === 1 && audit.rows[0].actor_type === 'system' ? ok('決まりが動いたことを監査ログに残す') : ng('監査ログが違う', JSON.stringify(audit.rows));
+    const man = await call('a', `/v1/extension-apps/${EXT}/manifest.webmanifest`, {}, 'member');
+    const manB = await call('b', `/v1/extension-apps/${EXT}/manifest.webmanifest`);
+    man.status === 200 && man.body?.start_url === `/m/x/${EXT}` && man.body?.icons?.[0]?.src?.startsWith('/icon-ext-') && manB.status === 404
+      ? ok('ホーム画面に置くときの manifest は、起動先がスマホのページ。ほかの会社には無い') : ng('manifest が違う', `${man.status} ${JSON.stringify(man.body).slice(0, 200)} ${manB.status}`);
+    const qr = await fetch(`${API}/v1/extension-apps/${EXT}/mobile-qr.svg`, { headers: { 'x-tenant': 'a', 'x-user': 'member@alpha.example.jp' } });
+    qr.status === 200 && (await qr.text()).startsWith('<svg') ? ok('スマホで開く QR を出せる') : ng(`QR が出ない（${qr.status}）`);
+    const rls = await (async () => {
+      const app2 = new pg.Client({ connectionString: process.env.DATABASE_URL ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office' });
+      await app2.connect();
+      try {
+        await app2.query('begin');
+        await app2.query(`select set_config('app.tenant_id', 't-beta', true)`);
+        const r = await app2.query('select count(*)::int as n from extension_rule_firings where extension_id = $1', [EXT]);
+        await app2.query('rollback');
+        return r.rows[0].n;
+      } finally {
+        await app2.end();
+      }
+    })();
+    rls === 0 ? ok('動いた記録は、ほかの会社からは見えない（行単位の制限）') : ng(`ほかの会社から見えた（${rls}）`);
+  } finally {
+    await call('a', `/v1/admin/extensions/${EXT}`, { method: 'DELETE' }).catch(() => undefined);
+    for (const t of ['extension_record_changes', 'extension_records', 'extension_removals', 'extension_field_removals', 'tenant_extension_versions', 'extension_rule_firings']) {
+      await owner.query(`delete from ${t} where extension_id = $1`, [EXT]);
+    }
+    await owner.query(`delete from notifications where kind = 'extension' and body like $1`, [`%/x/${EXT}/%`]).catch(() => undefined);
+    await owner.end();
+  }
+}
+
 console.log('');
 console.log(process.exitCode ? '\x1b[31m一部の確認に失敗しました\x1b[0m' : '\x1b[32mすべての確認を通過しました\x1b[0m');

@@ -9,6 +9,7 @@ import type { ArgSpec, Tool, ToolContext } from '../tools/registry.js';
 import {
   FIELD_TYPE_LABELS, fieldOf, tableToolName, type FieldDeclaration, type TableDeclaration,
 } from './declaration.js';
+import type { RuleDeclaration } from './rules.js';
 import type { Actor, ExtTableService, RecordView, TableRef } from './service.js';
 
 /** 道具が使う、表の処理と頼んだ人。 */
@@ -16,6 +17,8 @@ export interface ExtensionTableToolContext {
   service: ExtTableService;
   /** 頼んだ人（管理者かどうか）。 */
   actor(): Promise<Actor>;
+  /** 決まりが始めた業務か。そうなら、変わったときの決まりを動かさない（第50.6.3節「つながり」）。 */
+  quiet?(): Promise<boolean>;
 }
 
 /** 道具が返す件数の既定と上限。 */
@@ -75,13 +78,14 @@ async function use(ctx: ToolContext): Promise<{ tc: ExtensionTableToolContext; w
  * 1 つの拡張機能の表の道具を作る。
  *
  * @param extensionName 道具の説明に使う
+ * @param rules 拡張機能の決まり（足す・直すのあとに、変わったときの決まりを動かす）
  * @remarks
  * 危険度: 探すのは `read`。足す・直す・削除は `write-internal`（会社の中の表を変えるだけ。社外には何も出ない。削除は 30 日戻せる）。
  */
-export function tableTools(extensionId: string, extensionName: string, tables: TableDeclaration[]): Tool[] {
+export function tableTools(extensionId: string, extensionName: string, tables: TableDeclaration[], rules?: RuleDeclaration[]): Tool[] {
   const tools: Tool[] = [];
   for (const t of tables) {
-    const ref: TableRef = { extensionId, extensionName, table: t, tables };
+    const ref: TableRef = { extensionId, extensionName, table: t, tables, ...(rules?.length ? { rules } : {}) };
     const where = `拡張機能「${extensionName}」の表「${t.name}」`;
     const fieldArgs = Object.fromEntries(t.fields.map((f) => [f.key, argOf(f)]));
     const filterArgs: Record<string, ArgSpec> = {};
@@ -141,7 +145,7 @@ export function tableTools(extensionId: string, extensionName: string, tables: T
       async invoke(args, ctx) {
         const u = await use(ctx);
         if (!u) return UNAVAILABLE;
-        const res = await u.tc.service.create(ctx.tenantId, u.who, ref, valuesFrom(t, args));
+        const res = await u.tc.service.create(ctx.tenantId, u.who, ref, valuesFrom(t, args), new Date(), { quiet: !!(await u.tc.quiet?.()) });
         if (!res.ok) return { ok: false, problems: res.problems };
         const [v] = await u.tc.service.views(ctx.tenantId, u.who, ref, [res.record]);
         return { ok: true, record: plain(t, v!) };
@@ -157,7 +161,7 @@ export function tableTools(extensionId: string, extensionName: string, tables: T
       async invoke(args, ctx) {
         const u = await use(ctx);
         if (!u) return UNAVAILABLE;
-        const res = await u.tc.service.update(ctx.tenantId, u.who, ref, String(args['id'] ?? ''), valuesFrom(t, args));
+        const res = await u.tc.service.update(ctx.tenantId, u.who, ref, String(args['id'] ?? ''), valuesFrom(t, args), new Date(), { quiet: !!(await u.tc.quiet?.()) });
         if (!res.ok) return { ok: false, problems: res.problems };
         const [v] = await u.tc.service.views(ctx.tenantId, u.who, ref, [res.record]);
         return { ok: true, record: plain(t, v!) };

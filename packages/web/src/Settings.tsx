@@ -126,6 +126,7 @@ export function Settings({ me, agents, onChanged, section, photo, onPhoto }: {
       ['library', 'ナレッジの整理', '古い版が見つかった', !!(me.library)],
       ['contract', '契約', '解約の申し出の期限・契約の終わり・自動更新', !!(me.contracts)],
       ['column', 'コラムの作成', 'テーマ案・予定表・予約', !!(me.webColumns)],
+      ['extension', '拡張機能', '作った拡張機能の決まりの知らせ', true],
     ]],
   ] as [string, [NotificationKindKey, string, string, boolean][]][]);
 

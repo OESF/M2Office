@@ -37,7 +37,11 @@ function beep(): void {
  * @param onClose 閉じる。省けば「閉じる」を出さない（スマホ用のページは、作業の間カメラを開いたままにする）
  * @param busy 読んだ値の処理中（処理中は次の値を渡さない）
  */
-export function Scanner({ onCode, onClose, busy = false }: { onCode: (code: string) => void; onClose?: () => void; busy?: boolean }) {
+export function Scanner({ onCode, onClose, busy = false, noCamera = 'カメラを使えません。数字を入れるか、名前で探してください' }: {
+  onCode: (code: string) => void; onClose?: () => void; busy?: boolean;
+  /** カメラを使えないときの文（名前で探せないページでは「数字を入れてください」だけにする）。 */
+  noCamera?: string;
+}) {
   const video = useRef<HTMLVideoElement>(null);
   const controls = useRef<{ stop(): void; switchTorch?: (on: boolean) => Promise<void> } | null>(null);
   const last = useRef<{ code: string; at: number }>({ code: '', at: 0 });
@@ -78,7 +82,7 @@ export function Scanner({ onCode, onClose, busy = false }: { onCode: (code: stri
         controls.current = c;
         setTorch(c.switchTorch ? false : null);
       } catch {
-        if (!stopped) setError('カメラを使えません。数字を入れるか、名前で探してください');
+        if (!stopped) setError(noCamera);
       }
     })();
     return () => {

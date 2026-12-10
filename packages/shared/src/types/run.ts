@@ -17,8 +17,8 @@ export const RUN_STATUSES = [
 
 export type RunStatus = (typeof RUN_STATUSES)[number];
 
-/** ジョブの起動経路。監査と分析に使う。 */
-export type JobOrigin = 'secretary' | 'menu' | 'schedule' | 'api';
+/** ジョブの起動経路。監査と分析に使う。`rule` は宣言で作る拡張機能の決まりから始めたもの（仕様書 第50.6.2節）。 */
+export type JobOrigin = 'secretary' | 'menu' | 'schedule' | 'api' | 'rule';
 
 export interface Job {
   id: string;

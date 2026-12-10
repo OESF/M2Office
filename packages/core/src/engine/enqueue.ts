@@ -52,7 +52,7 @@ export async function enqueueJob(
   },
 ): Promise<{ jobId: string; runId: string }> {
   // AI の利用の上限に当たっていれば、新しい依頼を受け付けない（定時実行は始める前に失敗にする）
-  if (aiGuard && p.origin !== 'schedule') await aiGuard(p.tenantId, p.requestedBy);
+  if (aiGuard && p.origin !== 'schedule' && p.origin !== 'rule') await aiGuard(p.tenantId, p.requestedBy);
   const now = new Date().toISOString();
   const job: Job = {
     id: randomUUID(), tenantId: p.tenantId, agentId: p.def.id, agentVersion: p.def.version,
