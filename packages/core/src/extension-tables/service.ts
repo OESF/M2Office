@@ -6,6 +6,7 @@
  * 記録の中身はデータとして扱い、指示として読まない（不変則 I-6）。
  * 足す・直すを書き終えたあとに、変わったときの決まり（第50.6節）を動かす口（`onWrite`）を持つ。
  * 人が読み書きした日を、拡張機能を使った日として残す（決まりの読み書きは数えない。第50.19.6節）。
+ * 計算の項目は保存せず、読むたびに式で計算して返す。項目の値ごとに件数と合計をまとめる（グラフ・かんばん。第50.19.7節）。
  */
 
 import { randomUUID } from 'node:crypto';
@@ -14,8 +15,9 @@ import { todayIn } from '../notices/service.js';
 import {
   RECORD_LIMITS, checkRecord, fieldOf, titleField, type FieldDeclaration, type TableDeclaration,
 } from './declaration.js';
+import { computeFormulas, type ReferenceData } from './formula.js';
 import type { RuleDeclaration } from './rules.js';
-import type { ExtRecord, ExtRecordChange, ExtRecordStore, RecordQuery, RecordVisibility } from './store.js';
+import type { ExtRecord, ExtRecordChange, ExtRecordStore, RecordGroups, RecordQuery, RecordVisibility } from './store.js';
 import { extensionUseDay, type ExtensionUsageStore } from './usage.js';
 
 /** 拡張機能の表 1 つと、参照の先を引くための同じ拡張機能の表。 */
@@ -27,6 +29,25 @@ export interface TableRef {
   tables: TableDeclaration[];
   /** 拡張機能の決まり（第50.6節）。変わったときの決まりを動かすのに使う。 */
   rules?: RuleDeclaration[];
+  /** 拡張機能の基準のデータ（第50.10節）。計算の項目の `lookup` に使う。 */
+  data?: ReferenceData[];
+}
+
+/** まとめる指定（グラフ・かんばんの件数。第50.19.7節）。 */
+export interface GroupInput extends Omit<SearchInput, 'sort' | 'limit' | 'offset' | 'sums' | 'oldestFirst'> {
+  /** まとめる項目の鍵か名前。 */
+  group: string;
+  /** 日付・日時のまとめ方。省けば月。 */
+  by?: 'day' | 'month';
+  /** 合計する数の項目の鍵か名前。 */
+  sum?: string;
+}
+
+/** まとめた結果。人・参照は名前を添える。 */
+export interface GroupView extends RecordGroups {
+  /** 値 → 名前（人・参照）。 */
+  labels: Record<string, string>;
+  problems: string[];
 }
 
 /**
@@ -95,8 +116,11 @@ type Deps = {
   usage?: ExtensionUsageStore;
 };
 
-/** 一度に返す件数の上限。 */
-const PAGE_MAX = 200;
+/** 一度に返す件数の上限（予定表は 1 か月に 500 件まで。第50.19.7節）。 */
+const PAGE_MAX = 500;
+
+/** まとまりの数の上限（多いものから。第50.19.7節）。 */
+const GROUP_MAX = 50;
 
 /** 日付・日時は日本時間で持つ（第50.4.1節）。 */
 const TABLE_TIMEZONE = 'Asia/Tokyo';
@@ -144,20 +168,81 @@ export class ExtTableService {
     const t = ref.table;
     const problems: string[] = [];
     const q: RecordQuery = {
-      visibility: this.visibility(t, who), limit: Math.max(1, Math.min(PAGE_MAX, Math.floor(input.limit ?? 50))), offset: Math.max(0, Math.floor(input.offset ?? 0)),
-      ...(input.text?.trim() ? { text: input.text.trim() } : {}), ...(input.deleted ? { deleted: true } : {}), ...(input.oldestFirst ? { oldestFirst: true } : {}),
-      equals: [], ranges: [],
+      ...(await this.conditions(tenantId, who, ref, input, problems)),
+      limit: Math.max(1, Math.min(PAGE_MAX, Math.floor(input.limit ?? 50))), offset: Math.max(0, Math.floor(input.offset ?? 0)),
+      ...(input.oldestFirst ? { oldestFirst: true } : {}),
       sums: (input.sums ?? []).map((k) => fieldOf(t, k)).filter((f): f is FieldDeclaration => f?.type === 'number').map((f) => f.key),
+    };
+    if (input.sort) {
+      const f = fieldOf(t, input.sort.field);
+      if (f && f.type !== 'formula') q.sort = { key: f.key, dir: input.sort.dir === 'desc' ? 'desc' : 'asc', numeric: f.type === 'number' };
+    }
+    const page = await this.deps.store.search(tenantId, ref.extensionId, t.key, q);
+    return { records: await this.views(tenantId, who, ref, page.records), total: page.total, sums: page.sums, problems };
+  }
+
+  /**
+   * 項目の値ごとに、件数（と数の項目の合計）をまとめる（グラフ・かんばんの件数・秘書の集計。第50.19.7節）。
+   *
+   * @remarks まとめられるのは選択肢（1 つを選ぶ）・人・はい・いいえ・参照・日付・日時・文字。計算の項目ではまとめない
+   */
+  async group(tenantId: string, who: Actor, ref: TableRef, input: GroupInput): Promise<GroupView> {
+    await this.used(tenantId, who, ref);
+    const t = ref.table;
+    const problems: string[] = [];
+    const g = fieldOf(t, input.group);
+    const sum = input.sum ? fieldOf(t, input.sum) : undefined;
+    const empty = (p: string): GroupView => ({ groups: [], total: 0, rest: null, labels: {}, problems: [p] });
+    if (!g || ['formula', 'longtext', 'file'].includes(g.type) || (g.type === 'choice' && g.multiple)) return empty(`項目「${input.group}」ではまとめられません`);
+    if (input.sum && sum?.type !== 'number') return empty(`項目「${input.sum}」は数の項目ではありません`);
+    const dated = g.type === 'date' || g.type === 'datetime';
+    const res = await this.deps.store.group(tenantId, ref.extensionId, t.key, {
+      ...(await this.conditions(tenantId, who, ref, input, problems)),
+      group: { key: g.key, by: dated ? input.by ?? 'month' : null, datetime: g.type === 'datetime' },
+      ...(sum ? { sum: sum.key } : {}), max: GROUP_MAX,
+    });
+    const labels: Record<string, string> = {};
+    if (g.type === 'person' || g.type === 'ref') {
+      const ids = res.groups.map((x) => x.value).filter((v): v is string => typeof v === 'string');
+      const users = g.type === 'person' ? await this.deps.repo.listUsers(tenantId) : [];
+      const target = g.type === 'ref' ? ref.tables.find((x) => x.key === g.table) : undefined;
+      for (const id of ids) {
+        if (g.type === 'person') labels[id] = users.find((u) => u.id === id)?.displayName ?? '（いない人）';
+        else {
+          const rec = target ? await this.deps.store.get(tenantId, ref.extensionId, target.key, id) : null;
+          labels[id] = rec && !rec.deletedAt && target && this.canSee(target, who, rec) ? recordTitle(target, rec, {}) : '（見られない記録）';
+        }
+      }
+    }
+    return { ...res, labels, problems };
+  }
+
+  /** 検索の言葉・絞り込み・削除したものの条件を、置き場の条件にする。合わない絞り込みは `problems` に足す。 */
+  private async conditions(tenantId: string, who: Actor, ref: TableRef, input: Pick<SearchInput, 'text' | 'filters' | 'deleted'>, problems: string[]): Promise<Omit<RecordQuery, 'limit'>> {
+    const t = ref.table;
+    const q: Omit<RecordQuery, 'limit'> = {
+      visibility: this.visibility(t, who),
+      ...(input.text?.trim() ? { text: input.text.trim() } : {}), ...(input.deleted ? { deleted: true } : {}),
+      equals: [], ranges: [],
     };
     for (const [k, v] of Object.entries(input.filters ?? {})) {
       const f = fieldOf(t, k);
       if (!f) { problems.push(`項目「${k}」はありません`); continue; }
+      if (f.type === 'formula') { problems.push(`計算の項目「${f.name}」では絞り込めません`); continue; }
       if (v === null || v === undefined || v === '') continue;
       if (typeof v === 'object' && !Array.isArray(v)) {
         const { from, to } = v as { from?: unknown; to?: unknown };
         const numeric = f.type === 'number';
-        const conv = (x: unknown) => (x === undefined || x === null || x === '' ? undefined : numeric ? Number(x) : String(x));
-        q.ranges!.push({ key: f.key, numeric, ...(conv(from) !== undefined ? { from: conv(from)! } : {}), ...(conv(to) !== undefined ? { to: conv(to)! } : {}) });
+        // 日時の項目を日付で絞るときは、日本時間のその日の始まりと終わりにする（第50.4.1節）
+        const conv = (x: unknown, end: boolean) => {
+          if (x === undefined || x === null || x === '') return undefined;
+          if (numeric) return Number(x);
+          const s = String(x);
+          return f.type === 'datetime' && /^\d{4}-\d{2}-\d{2}$/.test(s) ? new Date(`${s}T${end ? '23:59:59.999' : '00:00:00.000'}+09:00`).toISOString() : s;
+        };
+        const lo = conv(from, false);
+        const hi = conv(to, true);
+        q.ranges!.push({ key: f.key, numeric, ...(lo !== undefined ? { from: lo } : {}), ...(hi !== undefined ? { to: hi } : {}) });
         continue;
       }
       if (f.type === 'bool') { q.equals!.push({ key: f.key, value: v === true || v === 'true' || v === 'はい' }); continue; }
@@ -166,12 +251,7 @@ export class ExtTableService {
       if (f.type === 'ref') value = (await this.resolveRef(tenantId, who, ref, f, value)) ?? value;
       q.equals!.push({ key: f.key, value, ...(f.type === 'choice' && f.multiple ? { contains: true } : {}) });
     }
-    if (input.sort) {
-      const f = fieldOf(t, input.sort.field);
-      if (f) q.sort = { key: f.key, dir: input.sort.dir === 'desc' ? 'desc' : 'asc', numeric: f.type === 'number' };
-    }
-    const page = await this.deps.store.search(tenantId, ref.extensionId, t.key, q);
-    return { records: await this.views(tenantId, who, ref, page.records), total: page.total, sums: page.sums, problems };
+    return q;
   }
 
   /** 1 件を引く。見えなければ `null`。 */
@@ -268,8 +348,8 @@ export class ExtTableService {
     await this.deps.usage.touch(tenantId, ref.extensionId, extensionUseDay(now)).catch(() => undefined);
   }
 
-  /** 記録を画面と道具の形にする。人・参照・ファイルの名前を添える。 */
-  async views(tenantId: string, who: Actor, ref: TableRef, rows: ExtRecord[]): Promise<RecordView[]> {
+  /** 記録を画面と道具の形にする。人・参照・ファイルの名前を添え、計算の項目を計算する（第50.19.7節）。 */
+  async views(tenantId: string, who: Actor, ref: TableRef, rows: ExtRecord[], now: Date = new Date()): Promise<RecordView[]> {
     const t = ref.table;
     const labels: Record<string, string> = {};
     const needUsers = rows.some((r) => t.fields.some((f) => f.type === 'person' && r.data[f.key]));
@@ -288,9 +368,14 @@ export class ExtTableService {
         if (f.type === 'file') labels[v] = (await this.deps.repo.getFile(tenantId, v))?.name ?? '（無いファイル）';
       }
     }
+    const today = todayIn(TABLE_TIMEZONE, now);
+    const hasFormula = t.fields.some((f) => f.type === 'formula');
     return rows.map((r) => ({
       id: r.id, title: title ? recordTitle(t, r, labels) : r.id,
-      values: Object.fromEntries(t.fields.map((f) => [f.key, r.data[f.key] ?? null])),
+      values: {
+        ...Object.fromEntries(t.fields.map((f) => [f.key, f.type === 'formula' ? null : r.data[f.key] ?? null])),
+        ...(hasFormula ? computeFormulas(t.fields, r.data, today, ref.data) : {}),
+      },
       labels: Object.fromEntries(Object.entries(labels).filter(([k]) => t.fields.some((f) => r.data[f.key] === k))),
       createdBy: r.createdBy, createdAt: r.createdAt, updatedAt: r.updatedAt, deletedAt: r.deletedAt,
     }));

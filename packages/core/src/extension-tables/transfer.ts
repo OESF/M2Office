@@ -32,13 +32,14 @@ export async function mapColumns(ref: TableRef, headers: string[], llm?: LlmProv
   const used = new Set<string>();
   const out = headers.map((h) => {
     const f = h ? fieldOf(t, h.normalize('NFKC').trim()) : undefined;
-    if (!f || used.has(f.key)) return null;
+    // 計算の項目は取り込まない（式で計算する。第50.19.7節）
+    if (!f || used.has(f.key) || f.type === 'formula') return null;
     used.add(f.key);
     return f;
   });
   const unknown = out.map((f, i) => ({ f, i, h: headers[i] ?? '' })).filter((x) => !x.f && x.h.trim());
   if (unknown.length === 0 || !llm || !aiAvailable(llm)) return out;
-  const free = t.fields.filter((f) => !used.has(f.key));
+  const free = t.fields.filter((f) => !used.has(f.key) && f.type !== 'formula');
   if (free.length === 0) return out;
   try {
     const res = await llm.complete({

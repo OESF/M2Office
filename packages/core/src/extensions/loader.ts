@@ -20,6 +20,7 @@ import {
   checkConnector, connectionPlaceholder, connectorToolName, connectorTools, type ConnectorDeclaration,
 } from './connectors.js';
 import { DECLARATION_FILE, readDeclarations, type ScreenDeclaration, type TableDeclaration } from '../extension-tables/declaration.js';
+import type { ReferenceData } from '../extension-tables/formula.js';
 import type { RuleDeclaration } from '../extension-tables/rules.js';
 import { tableTools } from '../extension-tables/tools.js';
 
@@ -70,6 +71,8 @@ export interface ExtensionPackage {
   screens?: ScreenDeclaration[];
   /** 決まりの宣言（仕様書 第50.6節）。 */
   rules?: RuleDeclaration[];
+  /** 基準のデータ（仕様書 第50.10節・第50.19.7節）。計算の項目の `lookup` と選択肢の元に使う。 */
+  data?: ReferenceData[];
   /** 管理者向けの説明（`README.md`）。 */
   readme: string | null;
   /** アイコン（`icon.png`）。`data:` URL。内蔵の拡張は、画面の置き場の画像のパス（`/extensions/{名前}.png`。256×256 の PNG）。 */
@@ -107,6 +110,8 @@ const ALLOWED_FILES = [
   /^tables\/[^/]+\.json$/,
   /^screens\/[^/]+\.json$/,
   /^rules\/[^/]+\.json$/,
+  // 基準のデータ（第50.10節）。読むだけのデータで、出どころと権利の宣言（data/{鍵}.json）と対にする
+  /^data\/[^/]+\.(csv|json)$/,
   /^help\/[^/]+\.md$/,
   /^README\.md$/,
   /^icon\.png$/,
@@ -287,7 +292,7 @@ function loadPackageFiles(
   const local = registry.extend([
     ...connectors.flatMap((c) => connectorTools(c)),
     ...(manifest.permissions.connections ?? []).map((n) => connectionPlaceholder(n)),
-    ...tableTools(manifest.id, manifest.name, declarations.tables, declarations.rules),
+    ...tableTools(manifest.id, manifest.name, declarations.tables, declarations.rules, declarations.data),
   ]);
   const unknown = manifest.permissions.tools.filter((t) => !local.get(t));
   if (unknown.length > 0) {
@@ -349,7 +354,10 @@ function loadPackageFiles(
   return {
     pkg: {
       manifest, agents, connectors, readme, icon, dir: null,
-      ...(declarations.tables.length > 0 ? { tables: declarations.tables, screens: declarations.screens, ...(declarations.rules.length > 0 ? { rules: declarations.rules } : {}) } : {}),
+      ...(declarations.tables.length > 0 ? {
+        tables: declarations.tables, screens: declarations.screens,
+        ...(declarations.rules.length > 0 ? { rules: declarations.rules } : {}), ...(declarations.data.length > 0 ? { data: declarations.data } : {}),
+      } : {}),
     },
     problems,
   };

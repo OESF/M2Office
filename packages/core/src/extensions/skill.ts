@@ -460,7 +460,7 @@ export function buildSkillPackage(files: ExtensionFiles, registry: ToolRegistry)
   // 表を宣言していれば、表の道具（x.{拡張機能}.{表}.…）も allowed-tools に書ける（第50.7節）
   const extensionId = meta['m2office-id']?.trim() || `skill.${name}`;
   const declarations = readDeclarations(new Map([...keep].filter(([k]) => DECLARATION_FILE.test(k)).map(([k, v]) => [k, decode(v)])), extensionId);
-  const ownTableTools = declarations.problems.length === 0 ? tableTools(extensionId, text(fm['name']).trim() || name, declarations.tables, declarations.rules) : [];
+  const ownTableTools = declarations.problems.length === 0 ? tableTools(extensionId, text(fm['name']).trim() || name, declarations.tables, declarations.rules, declarations.data) : [];
   const local = registry.extend([
     ...connectors.flatMap((c) => connectorTools(c)),
     ...connections.map((n) => connectionPlaceholder(n)),
@@ -522,7 +522,7 @@ export function buildSkillPackage(files: ExtensionFiles, registry: ToolRegistry)
   const encode = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
   out.set('manifest.json', encode(manifest));
   out.set(`agents/${name}.json`, encode(def));
-  for (const [k, v] of keep) if (k === 'icon.png' || k === 'README.md' || k.startsWith('evals/') || k.startsWith('connectors/') || k.startsWith('tables/') || k.startsWith('screens/') || k.startsWith('rules/')) out.set(k, v);
+  for (const [k, v] of keep) if (k === 'icon.png' || k === 'README.md' || k.startsWith('evals/') || k.startsWith('connectors/') || k.startsWith('tables/') || k.startsWith('screens/') || k.startsWith('rules/') || k.startsWith('data/')) out.set(k, v);
   return { files: out, keep, notices, problems };
 }
 

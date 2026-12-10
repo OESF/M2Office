@@ -23,7 +23,7 @@ import { Hono, type Context } from 'hono';
 import QRCode from 'qrcode';
 import { canUseAgent } from '@m2office/shared';
 import {
-  exportRows, importRows, mobileFor, readSheet, renderSheet, runMobileAction, scanRecords, screenFor, type Actor, type ExtensionEntry, type TableRef,
+  exportRows, importRows, mobileFor, readSheet, renderSheet, runMobileAction, scanRecords, screenFor, viewsFor, withoutFormulas, type Actor, type ExtensionEntry, type TableRef,
 } from '@m2office/core';
 import type { AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
@@ -63,7 +63,10 @@ export function extensionAppsRoute(deps: AppDeps) {
     if (!entry || !table) return null;
     return {
       tenantId: tenant.id, who: { userId: user.id, admin: user.roles.includes('admin') }, entry,
-      ref: { extensionId: entry.pkg.manifest.id, extensionName: entry.pkg.manifest.name, table, tables, ...(entry.pkg.rules?.length ? { rules: entry.pkg.rules } : {}) },
+      ref: {
+        extensionId: entry.pkg.manifest.id, extensionName: entry.pkg.manifest.name, table, tables,
+        ...(entry.pkg.rules?.length ? { rules: entry.pkg.rules } : {}), ...(entry.pkg.data?.length ? { data: entry.pkg.data } : {}),
+      },
     };
   };
   /** 表のスマホのページの宣言（ボタン）。 */
@@ -80,7 +83,10 @@ export function extensionAppsRoute(deps: AppDeps) {
         tables: (e.pkg.tables ?? []).map((t) => {
           const declared = e.pkg.screens?.find((s) => s.table === t.key);
           const screen = screenFor(t, declared);
-          return { key: t.key, name: t.name, scope: t.scope, fields: t.fields, screen, mobile: mobileFor(t, declared, e.pkg.tables ?? [], screen.list.columns) };
+          return {
+            key: t.key, name: t.name, scope: t.scope, fields: t.fields, screen: { ...screen, views: viewsFor(t, declared) },
+            mobile: mobileFor(withoutFormulas(t), declared, (e.pkg.tables ?? []).map(withoutFormulas), screen.list.columns.filter((k) => t.fields.find((f) => f.key === k)?.type !== 'formula')),
+          };
         }),
       })),
     });
@@ -164,6 +170,27 @@ export function extensionAppsRoute(deps: AppDeps) {
       ...(sortField ? { sort: { field: sortField, dir: c.req.query('dir') === 'desc' ? 'desc' : 'asc' } } : {}),
       limit: Number(c.req.query('limit')) || 50, offset: Number(c.req.query('offset')) || 0,
       sums: (c.req.query('sums') ?? '').split(',').filter(Boolean), deleted: c.req.query('deleted') === '1',
+    });
+    return c.json(res);
+  });
+
+  /** 項目の値ごとの件数と合計（グラフ・かんばんの件数。第50.19.7節）。検索と絞り込みは一覧と同じに効く。 */
+  app.get('/:ext/tables/:table/groups', async (c) => {
+    const r = await resolve(c);
+    if (!r) return notFound(c);
+    let filters: Record<string, unknown> = {};
+    try {
+      const raw = c.req.query('filters');
+      if (raw) filters = JSON.parse(raw) as Record<string, unknown>;
+    } catch {
+      return c.json({ error: '絞り込みの形が読めません' }, 400);
+    }
+    const group = c.req.query('group');
+    if (!group) return c.json({ error: 'group（まとめる項目）を指定してください' }, 400);
+    const sum = c.req.query('sum');
+    const res = await deps.extensionTables.group(r.tenantId, r.who, r.ref, {
+      group, ...(c.req.query('q') ? { text: c.req.query('q')! } : {}), filters,
+      ...(c.req.query('by') === 'day' ? { by: 'day' as const } : {}), ...(sum ? { sum } : {}),
     });
     return c.json(res);
   });

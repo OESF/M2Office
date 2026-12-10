@@ -1,23 +1,25 @@
 /**
- * @file 宣言で作る拡張機能の表・画面・決まりの宣言（`tables/*.json`・`screens/*.json`・`rules/*.json`）の形と確かめ（仕様書 第50.4節〜第50.6節、ADR-0154）。
+ * @file 宣言で作る拡張機能の表・画面・決まり・基準のデータの宣言（`tables/*.json`・`screens/*.json`・`rules/*.json`・`data/*`）の形と確かめ（仕様書 第50.4節〜第50.6節・第50.10節・第50.19.7節、ADR-0154）。
  *
  * 拡張機能は表と画面を JSON で宣言するだけで、HTML・CSS・サーバーで動くコードは持ち込まない（不変則 I-7）。
  * M2Office がこの宣言を読み、記録の置き場・秘書と業務の道具・画面を組み立てる。
  * ここでは宣言を読んで確かめ、記録の値を宣言に合わせて確かめる（どれもデータを触らない純粋な関数）。
- * 決まりの中身は rules.ts、スマホのページの中身は mobile.ts が確かめる。
+ * 決まりの中身は rules.ts、スマホのページの中身は mobile.ts、計算の項目の式は formula.ts、基準のデータは refdata.ts が確かめる。
  */
 
+import { checkFormulas, FORMULA_RESULTS, type FormulaExample, type FormulaResult, type ReferenceData } from './formula.js';
 import { normalizeMobile, type MobileScreen } from './mobile.js';
+import { REFERENCE_DATA_FILE, readReferenceData } from './refdata.js';
 import { readRules, type RuleDeclaration } from './rules.js';
 
 /** 項目の種類（第50.4.1節）。 */
-export const FIELD_TYPES = ['text', 'longtext', 'number', 'date', 'datetime', 'choice', 'bool', 'person', 'file', 'barcode', 'ref'] as const;
+export const FIELD_TYPES = ['text', 'longtext', 'number', 'date', 'datetime', 'choice', 'bool', 'person', 'file', 'barcode', 'ref', 'formula'] as const;
 export type FieldType = typeof FIELD_TYPES[number];
 
 /** 項目の種類の、画面と道具の説明で使う言い方。 */
 export const FIELD_TYPE_LABELS: Record<FieldType, string> = {
   text: '文字', longtext: '長い文字', number: '数', date: '日付', datetime: '日時', choice: '選択肢',
-  bool: 'はい・いいえ', person: '人', file: 'ファイル・画像', barcode: 'バーコード', ref: '参照',
+  bool: 'はい・いいえ', person: '人', file: 'ファイル・画像', barcode: 'バーコード', ref: '参照', formula: '計算',
 };
 
 /** 表の見える範囲（第50.4.2節）。shared: 会社で共有・mine: 自分だけ・people: 作った人と人の項目の人。 */
@@ -50,6 +52,14 @@ export interface FieldDeclaration {
   table?: string;
   /** 前の版での名前（名前を変えたとき。第50.9節）。値は鍵で引き継ぐので、画面の表示の切り替えにだけ使う。 */
   renamed_from?: string;
+  /** 選択肢の元にする基準のデータの列（`choice` だけ。第50.19.7節）。読み込むときに `choices` を作る。 */
+  choices_from?: { data: string; column: string };
+  /** 式（`formula` だけ。第50.19.7節）。M2Office が読んで計算する。 */
+  formula?: string;
+  /** 計算の答えの形（`formula` だけ。省けば数）。 */
+  result?: FormulaResult;
+  /** 計算の見本（`formula` だけ）。読み込むたびに通し、合わなければ入れない。 */
+  examples?: FormulaExample[];
 }
 
 /** 1 つの表の宣言（`tables/{鍵}.json`）。 */
@@ -71,6 +81,29 @@ export interface ListScreen {
   sums?: string[];
 }
 
+/** 予定表（第50.19.7節）。日付・日時の項目の日に記録を並べる。 */
+export interface CalendarView {
+  date: string;
+  /** 終わりの日の項目。あればその日まで並べる。 */
+  end?: string;
+}
+
+/** かんばん（第50.19.7節）。1 つを選ぶ選択肢の項目の列に並べる。 */
+export interface BoardView {
+  field: string;
+}
+
+/** グラフ（第50.19.7節）。項目ごとの件数か、数の項目の合計。 */
+export interface ChartView {
+  group: string;
+  /** 日付・日時でまとめるときの単位。省けば月。 */
+  by?: 'day' | 'month';
+  /** 合計する数の項目。省けば件数。 */
+  sum?: string;
+  /** 省けば、日付は線・ほかは棒。 */
+  kind?: 'bar' | 'line';
+}
+
 /** 1 つの画面の宣言（`screens/{鍵}.json`）。省けば表から M2Office が作る（第50.5節）。 */
 export interface ScreenDeclaration {
   key: string;
@@ -81,10 +114,16 @@ export interface ScreenDeclaration {
   fields?: string[];
   /** スマホのページ（第50.5.1節）。省いても、バーコードの項目があれば M2Office が作る。 */
   mobile?: MobileScreen;
+  /** 予定表。`false` で出さない。省けば M2Office が決める。 */
+  calendar?: CalendarView | false;
+  /** かんばん。`false` で出さない。省けば M2Office が決める。 */
+  board?: BoardView | false;
+  /** グラフ。`false` で出さない。省けば M2Office が決める。 */
+  chart?: ChartView | false;
 }
 
 /** 表の数・項目の数などの上限。 */
-export const DECLARATION_LIMITS = { tables: 20, fields: 60, choices: 50, nameChars: 40, text: 200, longtext: 5000 };
+export const DECLARATION_LIMITS = { tables: 20, fields: 60, choices: 50, dataChoices: 1000, boardChoices: 12, nameChars: 40, text: 200, longtext: 5000 };
 
 /** 記録の数の上限（Q-395 は案 A）。 */
 export const RECORD_LIMITS = { perTable: 50_000, perTenant: 500_000 };
@@ -125,21 +164,28 @@ export function parseTableToolName(name: string): { extensionId: string; table: 
 /** 推論に渡す道具の名前の長さの上限（`.` を `__` に置き換えたあと。llm/tools.ts）。 */
 const LLM_TOOL_NAME_MAX = 64;
 
-/** 宣言のファイルのパス（表・画面・決まり）。 */
-export const DECLARATION_FILE = /^(tables|screens|rules)\/[^/]+\.json$/;
+/** 宣言のファイルのパス（表・画面・決まり・基準のデータ）。 */
+export const DECLARATION_FILE = /^((tables|screens|rules)\/[^/]+\.json|data\/[^/]+\.(json|csv))$/;
+
+/** 計算の項目を除いた表（決まり・スマホのページは計算の項目を使えない。第50.19.7節）。 */
+export function withoutFormulas(t: TableDeclaration): TableDeclaration {
+  return t.fields.some((f) => f.type === 'formula') ? { ...t, fields: t.fields.filter((f) => f.type !== 'formula') } : t;
+}
 
 /**
  * 表・画面・決まりの宣言のファイルを読み、確かめる。
  *
  * @param files パス → 中身（文字）。`tables/`・`screens/`・`rules/` の下だけを見る
  * @param extensionId 道具の名前の長さを確かめるのに使う
- * @returns 読めた表・画面・決まり、見つかった問題。問題があれば使ってはならない
+ * @returns 読めた表・画面・決まり・基準のデータ、見つかった問題。問題があれば使ってはならない
  * @remarks 決まりが始める業務が拡張機能の中にあるかは、業務を読んだあとに読み込みの側で確かめる
  */
 export function readDeclarations(files: Map<string, string>, extensionId: string): {
-  tables: TableDeclaration[]; screens: ScreenDeclaration[]; rules: RuleDeclaration[]; problems: string[];
+  tables: TableDeclaration[]; screens: ScreenDeclaration[]; rules: RuleDeclaration[]; data: ReferenceData[]; problems: string[];
 } {
   const problems: string[] = [];
+  const refData = readReferenceData(new Map([...files].filter(([k]) => REFERENCE_DATA_FILE.test(k))));
+  problems.push(...refData.problems);
   const tables: TableDeclaration[] = [];
   const screens: ScreenDeclaration[] = [];
   const parse = (path: string): Record<string, unknown> | null => {
@@ -166,7 +212,9 @@ export function readDeclarations(files: Map<string, string>, extensionId: string
       ...(typeof raw['title'] === 'string' ? { title: raw['title'] } : {}),
     };
     if (!TABLE_SCOPES.includes(t.scope)) t.scope = raw['scope'] === undefined ? 'shared' : t.scope;
+    problems.push(...resolveDataChoices(t, refData.data).map((p) => `${path}: ${p}`));
     problems.push(...checkTable(t, extensionId).map((p) => `${path}: ${p}`));
+    if (t.fields.every((f) => f && typeof f === 'object')) problems.push(...checkFormulas(t.fields, refData.data).map((p) => `${path}: ${p}`));
     tables.push(t);
   }
   // 参照は同じ拡張機能の表だけ（第50.7節）
@@ -184,19 +232,41 @@ export function readDeclarations(files: Map<string, string>, extensionId: string
       key, table: str(raw['table']),
       ...(raw['list'] && typeof raw['list'] === 'object' ? { list: raw['list'] as ListScreen } : {}),
       ...(Array.isArray(raw['fields']) ? { fields: (raw['fields'] as unknown[]).map(String) } : {}),
+      ...(raw['calendar'] !== undefined ? { calendar: raw['calendar'] as CalendarView | false } : {}),
+      ...(raw['board'] !== undefined ? { board: raw['board'] as BoardView | false } : {}),
+      ...(raw['chart'] !== undefined ? { chart: raw['chart'] as ChartView | false } : {}),
     };
     problems.push(...checkScreen(s, tables).map((p) => `${path}: ${p}`));
     const t = tables.find((x) => x.key === s.table);
     if (raw['mobile'] !== undefined && t) {
-      const m = normalizeMobile(raw['mobile'], t, tables);
+      const m = normalizeMobile(raw['mobile'], withoutFormulas(t), tables.map(withoutFormulas));
       problems.push(...m.problems.map((p) => `${path}: ${p}`));
       if (m.mobile) s.mobile = m.mobile;
     }
     screens.push(s);
   }
-  const rules = readRules(files, tables);
+  const rules = readRules(files, tables.map(withoutFormulas));
   problems.push(...rules.problems);
-  return { tables, screens, rules: rules.rules, problems };
+  return { tables, screens, rules: rules.rules, data: refData.data, problems };
+}
+
+/** 選択肢の元（`choices_from`）から選択肢を作る（第50.19.7節）。 */
+function resolveDataChoices(t: TableDeclaration, data: ReferenceData[]): string[] {
+  const p: string[] = [];
+  for (const f of t.fields) {
+    if (!f || typeof f !== 'object' || f.choices_from === undefined) continue;
+    const at = `項目「${f.name}」`;
+    const from = f.choices_from;
+    if (f.type !== 'choice') { p.push(`${at}: choices_from は選択肢（choice）の項目だけに書けます`); continue; }
+    const d = from && typeof from === 'object' ? data.find((x) => x.key === from.data) : undefined;
+    if (!d) { p.push(`${at}: choices_from の基準のデータ（${String((from as { data?: unknown })?.data ?? '書かれていません')}）がありません`); continue; }
+    const i = d.columns.indexOf(from.column);
+    if (i < 0) { p.push(`${at}: 基準のデータ「${d.name}」に列「${from.column}」がありません`); continue; }
+    const values = [...new Set(d.rows.map((r) => r[i] ?? '').filter(Boolean))];
+    if (values.length === 0 || values.length > DECLARATION_LIMITS.dataChoices) { p.push(`${at}: 基準のデータから作る選択肢は 1〜${DECLARATION_LIMITS.dataChoices} 個です（${values.length} 個あります）`); continue; }
+    f.choices = values;
+  }
+  return p;
 }
 
 /** 1 つの表の宣言を確かめる。 */
@@ -222,15 +292,25 @@ export function checkTable(t: TableDeclaration, extensionId: string): string[] {
     if (!FIELD_TYPES.includes(f.type)) { p.push(`${at}: type は ${FIELD_TYPES.join('・')} のいずれかです`); continue; }
     if (f.type === 'choice') {
       const c = Array.isArray(f.choices) ? f.choices : [];
-      if (c.length === 0 || c.length > DECLARATION_LIMITS.choices) p.push(`${at}: choices（選択肢）を 1〜${DECLARATION_LIMITS.choices} 個書いてください`);
+      const max = f.choices_from ? DECLARATION_LIMITS.dataChoices : DECLARATION_LIMITS.choices;
+      if (c.length === 0 || c.length > max) p.push(`${at}: choices（選択肢）を 1〜${max} 個書いてください`);
       else if (new Set(c).size !== c.length || c.some((x) => typeof x !== 'string' || !x.trim())) p.push(`${at}: 選択肢が空か重なっています`);
     } else if (f.choices !== undefined || f.multiple !== undefined) {
       p.push(`${at}: choices と multiple は選択肢（choice）の項目だけに書けます`);
     }
-    if (f.decimals !== undefined && (f.type !== 'number' || !Number.isInteger(f.decimals) || f.decimals < 0 || f.decimals > 6)) p.push(`${at}: decimals は数（number）の項目に 0〜6 で書きます`);
-    if (f.unit !== undefined && (f.type !== 'number' || typeof f.unit !== 'string' || f.unit.length > 10)) p.push(`${at}: unit は数（number）の項目に 10 字までで書きます`);
+    if (f.type === 'formula') {
+      if (typeof f.formula !== 'string' || !f.formula.trim()) p.push(`${at}: formula（式）を書いてください`);
+      if (f.result !== undefined && !FORMULA_RESULTS.includes(f.result)) p.push(`${at}: result は ${FORMULA_RESULTS.join('・')} のいずれかです`);
+      if (f.required || f.unique || f.search || (f.default !== undefined && f.default !== null)) p.push(`${at}: 計算の項目には required・unique・search・default は書けません（入れる値ではないため）`);
+      if (t.title === f.key) p.push(`${at}: 計算の項目は記録の見出し（title）にできません`);
+    } else if (f.formula !== undefined || f.result !== undefined || f.examples !== undefined) {
+      p.push(`${at}: formula・result・examples は計算（formula）の項目だけに書けます`);
+    }
+    const numeric = f.type === 'number' || (f.type === 'formula' && (f.result ?? 'number') === 'number');
+    if (f.decimals !== undefined && (!numeric || !Number.isInteger(f.decimals) || f.decimals < 0 || f.decimals > 6)) p.push(`${at}: decimals は数（number）の項目に 0〜6 で書きます`);
+    if (f.unit !== undefined && (!numeric || typeof f.unit !== 'string' || f.unit.length > 10)) p.push(`${at}: unit は数（number）の項目に 10 字までで書きます`);
     if (f.unique && !['text', 'barcode', 'number', 'date'].includes(f.type)) p.push(`${at}: unique（重ならない）は文字・バーコード・数・日付の項目だけに付けられます`);
-    if (f.default !== undefined && f.default !== null) {
+    if (f.type !== 'formula' && f.default !== undefined && f.default !== null) {
       const d = f.type === 'date' && f.default === 'today' ? { ok: true as const } : checkValue(f, f.default);
       if (!d.ok) p.push(`${at}: 既定値が合いません（${d.problem}）`);
     }
@@ -264,7 +344,60 @@ function checkScreen(s: ScreenDeclaration, tables: TableDeclaration[]): string[]
     if (f && f.type !== 'number') p.push(`list.sums の ${f.name} は数の項目ではありません`);
   }
   if (s.list?.sort && !field(s.list.sort.field)) p.push(`list.sort の ${s.list.sort.field} は表にありません`);
+  if (s.list?.sort && field(s.list.sort.field)?.type === 'formula') p.push('list.sort に計算の項目は使えません');
+  const isObj = (v: unknown) => !!v && typeof v === 'object' && !Array.isArray(v);
+  if (s.calendar !== undefined && s.calendar !== false) {
+    if (!isObj(s.calendar)) p.push('calendar は {"date": 項目} か false で書きます');
+    else {
+      for (const [k, v] of [['date', s.calendar.date], ['end', s.calendar.end]] as const) {
+        if (k === 'end' && v === undefined) continue;
+        const f = field(String(v));
+        if (!f || !['date', 'datetime'].includes(f.type)) p.push(`calendar.${k}（${String(v)}）は日付・日時の項目にしてください`);
+      }
+    }
+  }
+  if (s.board !== undefined && s.board !== false) {
+    const f = isObj(s.board) ? field(String(s.board.field)) : undefined;
+    if (!f || f.type !== 'choice' || f.multiple) p.push('board.field は 1 つを選ぶ選択肢の項目にしてください');
+    else if ((f.choices?.length ?? 0) > DECLARATION_LIMITS.boardChoices) p.push(`board.field の選択肢は ${DECLARATION_LIMITS.boardChoices} までです（かんばんの列）`);
+  }
+  if (s.chart !== undefined && s.chart !== false) {
+    const c = isObj(s.chart) ? s.chart : null;
+    const g = c ? field(String(c.group)) : undefined;
+    if (!c || !g || !CHART_GROUPS.includes(g.type) || (g.type === 'choice' && g.multiple)) p.push('chart.group は選択肢（1 つを選ぶ）・人・はい・いいえ・参照・日付・日時の項目にしてください');
+    if (c?.sum !== undefined && field(String(c.sum))?.type !== 'number') p.push('chart.sum は数の項目にしてください');
+    if (c?.by !== undefined && !['day', 'month'].includes(c.by)) p.push('chart.by は day か month です');
+    if (c?.kind !== undefined && !['bar', 'line'].includes(c.kind)) p.push('chart.kind は bar か line です');
+  }
   return p;
+}
+
+/** グラフでまとめられる項目の種類。 */
+const CHART_GROUPS: readonly FieldType[] = ['choice', 'person', 'bool', 'ref', 'date', 'datetime'];
+
+/** 画面の部品（第50.19.7節）。出さないものは `null`。 */
+export interface ScreenViews {
+  calendar: CalendarView | null;
+  board: BoardView | null;
+  chart: (ChartView & { by: 'day' | 'month'; kind: 'bar' | 'line' }) | null;
+}
+
+/**
+ * 表の予定表・かんばん・グラフを決める。宣言が無ければ M2Office が決める（第50.19.7節）。
+ */
+export function viewsFor(t: TableDeclaration, declared?: ScreenDeclaration): ScreenViews {
+  const dates = t.fields.filter((f) => f.type === 'date' || f.type === 'datetime');
+  const autoDate = dates.find((f) => f.required) ?? dates[0];
+  const calendar = declared?.calendar === false ? null : declared?.calendar ?? (autoDate ? { date: autoDate.key } : null);
+  // 状態の項目は既定値（最初の状態）を持つことが多いので先に選ぶ。基準のデータから作る選択肢（種類の一覧など）は使わない
+  const boardable = t.fields.filter((f) => f.type === 'choice' && !f.multiple && !f.choices_from && (f.choices?.length ?? 0) >= 2 && (f.choices?.length ?? 0) <= DECLARATION_LIMITS.boardChoices);
+  const autoBoard = boardable.find((f) => f.default !== undefined && f.default !== null) ?? boardable[0];
+  const board = declared?.board === false ? null : declared?.board ?? (autoBoard ? { field: autoBoard.key } : null);
+  const autoChart: ChartView | null = board ? { group: board.field } : calendar ? { group: calendar.date } : null;
+  const c = declared?.chart === false ? null : declared?.chart ?? autoChart;
+  const g = c ? t.fields.find((f) => f.key === c.group) : undefined;
+  const chart = c && g ? { ...c, by: c.by ?? 'month', kind: c.kind ?? (g.type === 'date' || g.type === 'datetime' ? 'line' : 'bar') } : null;
+  return { calendar, board, chart };
 }
 
 /**
@@ -364,6 +497,8 @@ export function checkValue(f: FieldDeclaration, v: unknown): ValueCheck {
       if (typeof v !== 'string' || !v.trim() || v.length > 200) return { ok: false, problem: 'ID で入れてください' };
       return { ok: true, value: v.trim() };
     }
+    case 'formula':
+      return { ok: false, problem: '計算の項目には入れられません（式で計算します）' };
   }
 }
 

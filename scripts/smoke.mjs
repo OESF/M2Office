@@ -10073,5 +10073,76 @@ console.log('\n■ 144. 宣言で作る拡張機能の M2（使った日・片�
   }
 }
 
+console.log('\n■ 145. 宣言で作る拡張機能の M3-1（予定表・かんばん・グラフ・計算の項目・基準のデータ・会社の境界。第50.19.7節）');
+{
+  const { default: JSZip } = await import('jszip');
+  const EXT = 'skill.smoke-m3';
+  const pack = async (license) => {
+    const zip = new JSZip();
+    zip.file('SKILL.md', ['---', 'name: smoke-m3', 'description: 確認用の修理の受付', 'metadata:', `  m2office-id: ${EXT}`, '  version: "1.0.0"', '---', '', '# 確認用: 修理の受付', '', '修理を表に記録する。', ''].join('\n'));
+    zip.file('data/kinds.csv', '種類,目安の日数\n画面,5\n電池,2\n');
+    zip.file('data/kinds.json', JSON.stringify({ name: '修理の種類', source: '確認用に書いた表', ...(license ? { license } : {}) }));
+    zip.file('tables/repairs.json', JSON.stringify({
+      name: '修理', scope: 'shared', fields: [
+        { key: 'item', name: '品物', type: 'text', required: true, search: true },
+        { key: 'kind', name: '種類', type: 'choice', choices_from: { data: 'kinds', column: '種類' } },
+        { key: 'status', name: '状態', type: 'choice', choices: ['受付', '修理中', '完了'], default: '受付' },
+        { key: 'received', name: '受けた日時', type: 'datetime' },
+        { key: 'due', name: '期限', type: 'date' },
+        { key: 'price', name: '料金', type: 'number', unit: '円' },
+        { key: 'days', name: '目安の日数', type: 'formula', formula: 'lookup("kinds", "種類", kind, "目安の日数")', unit: '日', examples: [{ values: { kind: '画面' }, expect: 5 }] },
+        { key: 'tax', name: '税込', type: 'formula', formula: 'round(price * 1.1)', unit: '円', examples: [{ values: { price: 1000 }, expect: 1100 }] },
+      ],
+    }));
+    return zip.generateAsync({ type: 'uint8array' });
+  };
+  try {
+    const noLicense = await call('a', '/v1/admin/extensions/import', { method: 'POST', body: await pack(null), headers: { 'content-type': 'application/octet-stream' } });
+    noLicense.status === 400 && /license/.test(JSON.stringify(noLicense.body)) ? ok('権利（license）の無い基準のデータは取り込まない') : ng('権利の無いデータを取り込んだ', `${noLicense.status} ${JSON.stringify(noLicense.body).slice(0, 200)}`);
+    const imp = await call('a', '/v1/admin/extensions/import', { method: 'POST', body: await pack('自社'), headers: { 'content-type': 'application/octet-stream' } });
+    const inst = await call('a', `/v1/admin/extensions/${EXT}/install`, { method: 'POST', body: JSON.stringify({ consent: true }) });
+    imp.status === 200 && inst.status < 300 ? ok('計算の項目と基準のデータを持つ拡張機能を取り込んで入れられる') : ng('取り込めない', `${imp.status} ${JSON.stringify(imp.body).slice(0, 300)} ${inst.status}`);
+    const app = (await call('a', '/v1/extension-apps', {}, 'member')).body?.apps?.find((x) => x.id === EXT);
+    const t = app?.tables?.[0];
+    const views = t?.screen?.views;
+    views?.calendar?.date === 'received' && views?.board?.field === 'status' && views?.chart?.group === 'status'
+      && JSON.stringify(t.fields.find((f) => f.key === 'kind')?.choices) === '["画面","電池"]'
+      ? ok('予定表・かんばん・グラフを表から決め、選択肢を基準のデータから作る') : ng('画面の部品か選択肢が違う', JSON.stringify(views));
+    const base = `/v1/extension-apps/${EXT}/tables/repairs/records`;
+    const add = (values) => call('a', base, { method: 'POST', body: JSON.stringify({ values }) }, 'member');
+    const r1 = await add({ item: 'スマホ', kind: '画面', price: 12000, received: '2026-12-09T15:30:00Z' });
+    await add({ item: '時計', kind: '電池', status: '修理中', price: 800, received: '2026-12-10T02:00:00Z' });
+    await add({ item: 'カメラ', kind: '画面', status: '修理中', price: 3000, received: '2026-12-09T14:00:00Z' });
+    const v = r1.body?.record?.values;
+    r1.status === 201 && v?.days === 5 && v?.tax === 13200 ? ok('計算の項目を、基準のデータを引いて計算して返す') : ng('計算の値が違う', `${r1.status} ${JSON.stringify(r1.body).slice(0, 200)}`);
+    const bad = await add({ item: 'X', tax: 1 });
+    bad.status === 400 && /計算の項目/.test(bad.body?.error ?? '') ? ok('計算の項目には入れられない') : ng('計算の項目に入れられた', `${bad.status}`);
+    const g = await call('a', `/v1/extension-apps/${EXT}/tables/repairs/groups?group=status&sum=price`, {}, 'member');
+    const counts = Object.fromEntries((g.body?.groups ?? []).map((x) => [x.value, [x.count, x.sum]]));
+    g.status === 200 && JSON.stringify(counts) === JSON.stringify({ 修理中: [2, 3800], 受付: [1, 12000] }) && g.body.total === 3
+      ? ok('状態ごとの件数と料金の合計をまとめる') : ng('まとめが違う', JSON.stringify(g.body).slice(0, 300));
+    const byDay = await call('a', `/v1/extension-apps/${EXT}/tables/repairs/groups?group=received&by=day`, {}, 'member');
+    const days = Object.fromEntries((byDay.body?.groups ?? []).map((x) => [x.value, x.count]));
+    days['2026-12-10'] === 2 && days['2026-12-09'] === 1 ? ok('日時は日本時間の日付でまとめる') : ng('日付のまとめが違う', JSON.stringify(byDay.body).slice(0, 300));
+    const filtered = await call('a', `/v1/extension-apps/${EXT}/tables/repairs/records?filters=${encodeURIComponent(JSON.stringify({ received: { from: '2026-12-10', to: '2026-12-10' } }))}`, {}, 'member');
+    filtered.body?.total === 2 ? ok('日時の項目を日付で絞ると、日本時間のその日（予定表の 1 か月の引き方）') : ng('日時の絞り込みが違う', JSON.stringify(filtered.body).slice(0, 200));
+    const moved = await call('a', `${base}/${r1.body.record.id}`, { method: 'PATCH', body: JSON.stringify({ values: { status: '完了' } }) }, 'member');
+    moved.status === 200 && moved.body?.record?.values?.status === '完了' ? ok('かんばんでカードを動かすと、状態を直す') : ng('状態を直せない', `${moved.status} ${JSON.stringify(moved.body).slice(0, 200)}`);
+    const other = await call('b', `/v1/extension-apps/${EXT}/tables/repairs/groups?group=status`);
+    other.status === 404 ? ok('ほかの会社からはまとめも見えない') : ng(`ほかの会社から見えた（${other.status}）`);
+    const noGroup = await call('a', `/v1/extension-apps/${EXT}/tables/repairs/groups?group=tax`, {}, 'member');
+    (noGroup.body?.problems ?? []).length > 0 && (noGroup.body?.groups ?? []).length === 0 ? ok('計算の項目ではまとめない') : ng('計算の項目でまとめた', JSON.stringify(noGroup.body).slice(0, 200));
+  } finally {
+    await call('a', `/v1/admin/extensions/${EXT}`, { method: 'DELETE' }).catch(() => undefined);
+    const { default: pg } = await import('pg');
+    const owner = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL ?? 'postgres://m2office:m2office@localhost:3105/m2office' });
+    await owner.connect();
+    for (const t of ['extension_records', 'extension_record_changes', 'extension_removals', 'tenant_extension_versions', 'extension_use_days', 'extension_tidied']) {
+      await owner.query(`delete from ${t} where extension_id = $1`, [EXT]).catch(() => undefined);
+    }
+    await owner.end();
+  }
+}
+
 console.log('');
 console.log(process.exitCode ? '\x1b[31m一部の確認に失敗しました\x1b[0m' : '\x1b[32mすべての確認を通過しました\x1b[0m');

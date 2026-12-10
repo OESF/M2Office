@@ -3421,7 +3421,38 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .xa-input > span:first-child { display: inline-flex; gap: 2px; }
 .xa-required { color: var(--danger); margin-left: 2px; }
 .xa-input input[type="checkbox"] { width: auto; align-self: flex-start; }
+/* 予定表・かんばん・グラフ（仕様書 第50.19.7節） */
+.xa-views { gap: 4px; }
+.xa-cal { display: flex; flex-direction: column; gap: 6px; }
+.xa-cal-head { gap: 8px; align-items: center; }
+.xa-cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-top: 1px solid var(--line); border-left: 1px solid var(--line); }
+.xa-cal-wd { text-align: center; padding: 2px 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.xa-cal-day { min-height: calc(84px * var(--space-scale)); max-height: calc(160px * var(--space-scale)); overflow-y: auto; padding: 2px 3px; display: flex; flex-direction: column; gap: 2px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); min-width: 0; }
+.xa-cal-day.blank { background: var(--subtle-bg); }
+.xa-cal-day.today .xa-cal-num { background: var(--accent); color: var(--on-accent); border-radius: 999px; padding: 0 6px; }
+.xa-cal-num { align-self: flex-start; }
+.xa-cal-item { text-align: left; background: var(--accent-soft); border: 0; border-radius: 4px; padding: 1px 4px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; min-width: 0; }
+.xa-board-cols { display: flex; gap: 10px; overflow-x: auto; align-items: flex-start; padding-bottom: 4px; }
+.xa-board-col { flex: 0 0 calc(220px * var(--space-scale)); background: var(--subtle-bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px; display: flex; flex-direction: column; gap: 6px; min-height: 80px; }
+.xa-board-col.over { border-color: var(--accent); background: var(--accent-soft); }
+.xa-board-col h4 { margin: 0; display: flex; gap: 6px; }
+.xa-card { display: flex; flex-direction: column; gap: 2px; text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; color: var(--ink); cursor: grab; min-width: 0; overflow-wrap: anywhere; }
+.xa-card:active { cursor: grabbing; }
+.xa-chart { margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.xa-bars { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: fit-content(12em) minmax(0, 1fr) max-content; gap: 4px 8px; align-items: center; }
+.xa-bars li { display: contents; }
+.xa-bar-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xa-bar-track { height: 14px; background: var(--subtle-bg); border-radius: 3px; overflow: hidden; }
+.xa-bar { display: block; height: 100%; background: var(--accent); border-radius: 3px; min-width: 2px; }
+.xa-bar-value { text-align: right; }
+.xa-line svg { width: 100%; height: auto; max-height: 260px; }
+.xa-axis { stroke: var(--line); }
+.xa-polyline { fill: none; stroke: var(--accent); stroke-width: 2; }
+.xa-dot { fill: var(--accent); }
+.xa-tick { fill: var(--muted); font-size: 11px; }
 @media (max-width: 600px) {
   .xa-fields { grid-template-columns: 1fr; }
+  .xa-bars { grid-template-columns: fit-content(8em) minmax(0, 1fr) max-content; }
+  .xa-cal-day { min-height: 56px; }
   .xa-search { margin-left: 0; max-width: none; flex: 1; }
 }

@@ -64,6 +64,25 @@ export interface RecordQuery {
   oldestFirst?: boolean;
 }
 
+/** まとめる条件（グラフ・かんばんの件数。第50.19.7節）。 */
+export interface RecordGroupQuery extends Omit<RecordQuery, 'limit' | 'offset' | 'sort' | 'sums' | 'oldestFirst'> {
+  /** まとめる項目。`by` は日付・日時のまとめ方（日時は日本時間の日・月にする）。 */
+  group: { key: string; by?: 'day' | 'month' | null; datetime?: boolean };
+  /** 合計する数の項目。 */
+  sum?: string;
+  /** まとまりの数の上限（多いものから）。 */
+  max: number;
+}
+
+/** まとめた結果。`value` は項目の値（日付は `YYYY-MM-DD` か `YYYY-MM`）。値の無いものは `null`。 */
+export interface RecordGroups {
+  groups: { value: string | boolean | null; count: number; sum?: number }[];
+  /** 当たった記録の全部の数。 */
+  total: number;
+  /** 上限を超えて出さなかったまとまりの件数と合計（「そのほか」）。 */
+  rest: { count: number; sum?: number } | null;
+}
+
 /** 探した結果。 */
 export interface RecordPage {
   records: ExtRecord[];
@@ -75,6 +94,8 @@ export interface ExtRecordStore {
   create(r: ExtRecord): Promise<void>;
   get(tenantId: string, extensionId: string, table: string, id: string): Promise<ExtRecord | null>;
   search(tenantId: string, extensionId: string, table: string, q: RecordQuery): Promise<RecordPage>;
+  /** 項目の値ごとに件数（と合計）をまとめる（第50.19.7節）。 */
+  group(tenantId: string, extensionId: string, table: string, q: RecordGroupQuery): Promise<RecordGroups>;
   /** 値を書き換える。削除の印の付いたものは書き換えない。 */
   update(tenantId: string, extensionId: string, table: string, id: string, patch: Pick<ExtRecord, 'data' | 'people' | 'searchText'>, by: string, at: string): Promise<ExtRecord | null>;
   /** 削除の印を付ける（`deleted: true`）か外す（`false`）。 */
@@ -165,7 +186,8 @@ export class PostgresExtRecordStore implements ExtRecordStore {
     });
   }
 
-  async search(tenantId: string, extensionId: string, table: string, q: RecordQuery): Promise<RecordPage> {
+  /** 探す条件を SQL の where にする。 */
+  private whereOf(tenantId: string, extensionId: string, table: string, q: Omit<RecordQuery, 'limit'>): { params: unknown[]; w: string } {
     const params: unknown[] = [tenantId, extensionId, table];
     const p = (v: unknown) => { params.push(v); return `$${params.length}`; };
     const where = ['tenant_id = $1', 'extension_id = $2', 'table_key = $3', q.deleted ? 'deleted_at is not null' : 'deleted_at is null'];
@@ -182,7 +204,33 @@ export class PostgresExtRecordStore implements ExtRecordStore {
       if (r.from !== undefined) where.push(`${col} >= ${p(r.from)}`);
       if (r.to !== undefined) where.push(`${col} <= ${p(r.to)}`);
     }
-    const w = where.join(' and ');
+    return { params, w: where.join(' and ') };
+  }
+
+  async group(tenantId: string, extensionId: string, table: string, q: RecordGroupQuery): Promise<RecordGroups> {
+    const { params, w } = this.whereOf(tenantId, extensionId, table, q);
+    const p = (v: unknown) => { params.push(v); return `$${params.length}`; };
+    const k = p(q.group.key);
+    const len = q.group.by === 'day' ? 10 : q.group.by === 'month' ? 7 : null;
+    // 日時は日本時間の日付にしてからまとめる（第50.4.1節）
+    const raw = q.group.datetime && len
+      ? `to_char((data ->> ${k})::timestamptz at time zone 'Asia/Tokyo', 'YYYY-MM-DD')`
+      : `data ->> ${k}`;
+    const expr = len ? `left(${raw}, ${len})` : raw;
+    const sumCol = q.sum ? (() => { const x = p(q.sum); return `, coalesce(sum(case when jsonb_typeof(data -> ${x}) = 'number' then (data ->> ${x})::numeric end), 0)::text as s`; })() : '';
+    return this.tx(tenantId, async (c) => {
+      const res = await c.query<{ v: string | null; n: string; s?: string; t: string | null }>(
+        `select ${expr} as v, count(*)::text as n${sumCol}, max(jsonb_typeof(data -> ${k})) as t from extension_records where ${w} group by 1 order by count(*) desc, 1 asc nulls last`, params);
+      const all = res.rows.map((x) => ({
+        value: x.v === null ? null : x.t === 'boolean' && !len ? x.v === 'true' : x.v,
+        count: Number(x.n), ...(q.sum ? { sum: Number(x.s ?? 0) } : {}),
+      }));
+      return splitGroups(all, q.max, !!q.sum);
+    });
+  }
+
+  async search(tenantId: string, extensionId: string, table: string, q: RecordQuery): Promise<RecordPage> {
+    const { params, w } = this.whereOf(tenantId, extensionId, table, q);
     return this.tx(tenantId, async (c) => {
       // 合計の項目の引数は数えるほうの問い合わせにだけ渡す（使わない引数があると型が決まらず断られる）
       const headParams = [...params];
@@ -337,7 +385,32 @@ export class MemoryExtRecordStore implements ExtRecordStore {
     return r ? structuredClone(r) : null;
   }
 
-  async search(tenantId: string, extensionId: string, table: string, q: RecordQuery): Promise<RecordPage> {
+  async group(tenantId: string, extensionId: string, table: string, q: RecordGroupQuery): Promise<RecordGroups> {
+    const rows = this.filtered(tenantId, extensionId, table, q);
+    const keyOf = (r: ExtRecord): string | boolean | null => {
+      const v = r.data[q.group.key];
+      if (v === null || v === undefined || v === '') return null;
+      if (typeof v === 'boolean') return v;
+      const len = q.group.by === 'day' ? 10 : q.group.by === 'month' ? 7 : null;
+      if (!len) return String(v);
+      const d = q.group.datetime ? new Date(Date.parse(String(v)) + 9 * 3_600_000).toISOString() : String(v);
+      return d.slice(0, len);
+    };
+    const m = new Map<string | boolean | null, { count: number; sum: number }>();
+    for (const r of rows) {
+      const k = keyOf(r);
+      const g = m.get(k) ?? { count: 0, sum: 0 };
+      g.count++;
+      if (q.sum && typeof r.data[q.sum] === 'number') g.sum += r.data[q.sum] as number;
+      m.set(k, g);
+    }
+    const all = [...m].map(([value, g]) => ({ value, count: g.count, ...(q.sum ? { sum: g.sum } : {}) }))
+      .sort((a, b) => b.count - a.count || (a.value === null ? 1 : b.value === null ? -1 : String(a.value).localeCompare(String(b.value))));
+    return splitGroups(all, q.max, !!q.sum);
+  }
+
+  /** 探す条件に当たる記録（並べ替えの前）。 */
+  private filtered(tenantId: string, extensionId: string, table: string, q: Omit<RecordQuery, 'limit'>): ExtRecord[] {
     const v = q.visibility;
     let rows = this.records.filter((r) => r.tenantId === tenantId && r.extensionId === extensionId && r.table === table && (q.deleted ? r.deletedAt !== null : r.deletedAt === null));
     if (v.kind === 'own') rows = rows.filter((r) => r.createdBy === v.userId);
@@ -350,6 +423,11 @@ export class MemoryExtRecordStore implements ExtRecordStore {
       const val = (r: ExtRecord) => (g.numeric ? Number(r.data[g.key]) : String(r.data[g.key] ?? ''));
       rows = rows.filter((r) => r.data[g.key] !== null && r.data[g.key] !== undefined && (g.from === undefined || val(r) >= g.from) && (g.to === undefined || val(r) <= g.to));
     }
+    return rows;
+  }
+
+  async search(tenantId: string, extensionId: string, table: string, q: RecordQuery): Promise<RecordPage> {
+    const rows = this.filtered(tenantId, extensionId, table, q);
     const sums = Object.fromEntries((q.sums ?? []).map((k) => [k, rows.reduce((n, r) => n + (typeof r.data[k] === 'number' ? (r.data[k] as number) : 0), 0)]));
     const sorted = [...rows].sort((a, b) => (q.oldestFirst ? a.createdAt.localeCompare(b.createdAt) : b.createdAt.localeCompare(a.createdAt)));
     if (q.sort) {
@@ -436,4 +514,15 @@ export class MemoryExtRecordStore implements ExtRecordStore {
     }
     return n;
   }
+}
+
+/** まとまりを上限で切り、残りを「そのほか」にまとめる。 */
+function splitGroups(all: RecordGroups['groups'], max: number, withSum: boolean): RecordGroups {
+  const total = all.reduce((n, g) => n + g.count, 0);
+  if (all.length <= max) return { groups: all, total, rest: null };
+  const rest = all.slice(max);
+  return {
+    groups: all.slice(0, max), total,
+    rest: { count: rest.reduce((n, g) => n + g.count, 0), ...(withSum ? { sum: rest.reduce((n, g) => n + (g.sum ?? 0), 0) } : {}) },
+  };
 }

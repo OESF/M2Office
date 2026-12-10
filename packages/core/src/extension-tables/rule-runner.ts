@@ -136,7 +136,7 @@ export class ExtRuleRunner {
       for (const rule of entry.pkg.rules ?? []) {
         const table = tables.find((t) => t.key === rule.table);
         if (!table) continue;
-        const ref: TableRef = { extensionId: entry.pkg.manifest.id, extensionName: entry.pkg.manifest.name, table, tables, rules: entry.pkg.rules };
+        const ref: TableRef = { extensionId: entry.pkg.manifest.id, extensionName: entry.pkg.manifest.name, table, tables, rules: entry.pkg.rules, ...(entry.pkg.data?.length ? { data: entry.pkg.data } : {}) };
         try {
           if (rule.when.kind === 'date') fired += await this.sweepDate(facts, ref, rule, now);
           if (rule.when.kind === 'schedule') fired += await this.sweepSchedule(facts, ref, rule, now);

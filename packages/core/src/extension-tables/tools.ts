@@ -3,12 +3,14 @@
  *
  * 道具の引数は表の項目から作る（項目ごとに 1 つ。選択肢は enum）。推論が項目の名前で渡しても受ける。
  * 秘書はその場で表を引き、数を覚えない。記録の中身はデータとして扱い、指示として読まない（不変則 I-6）。
+ * 探す道具は、項目の値ごとに件数と合計をまとめることもできる（`group_by`。第50.19.7節）。計算の項目は答えに出すが、入れる引数にはしない。
  */
 
 import type { ArgSpec, Tool, ToolContext } from '../tools/registry.js';
 import {
   FIELD_TYPE_LABELS, fieldOf, tableToolName, type FieldDeclaration, type TableDeclaration,
 } from './declaration.js';
+import type { ReferenceData } from './formula.js';
 import type { RuleDeclaration } from './rules.js';
 import type { Actor, ExtTableService, RecordView, TableRef } from './service.js';
 
@@ -62,7 +64,8 @@ function valuesFrom(t: TableDeclaration, args: Record<string, unknown>): Record<
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(args)) {
     if (k === 'id' || v === undefined) continue;
-    if (fieldOf(t, k)) out[k] = v;
+    const f = fieldOf(t, k);
+    if (f && f.type !== 'formula') out[k] = v;
   }
   return out;
 }
@@ -79,15 +82,19 @@ async function use(ctx: ToolContext): Promise<{ tc: ExtensionTableToolContext; w
  *
  * @param extensionName 道具の説明に使う
  * @param rules 拡張機能の決まり（足す・直すのあとに、変わったときの決まりを動かす）
+ * @param data 拡張機能の基準のデータ（計算の項目の `lookup` に使う）
  * @remarks
  * 危険度: 探すのは `read`。足す・直す・削除は `write-internal`（会社の中の表を変えるだけ。社外には何も出ない。削除は 30 日戻せる）。
  */
-export function tableTools(extensionId: string, extensionName: string, tables: TableDeclaration[], rules?: RuleDeclaration[]): Tool[] {
+export function tableTools(extensionId: string, extensionName: string, tables: TableDeclaration[], rules?: RuleDeclaration[], data?: ReferenceData[]): Tool[] {
   const tools: Tool[] = [];
   for (const t of tables) {
-    const ref: TableRef = { extensionId, extensionName, table: t, tables, ...(rules?.length ? { rules } : {}) };
+    const ref: TableRef = { extensionId, extensionName, table: t, tables, ...(rules?.length ? { rules } : {}), ...(data?.length ? { data } : {}) };
     const where = `拡張機能「${extensionName}」の表「${t.name}」`;
-    const fieldArgs = Object.fromEntries(t.fields.map((f) => [f.key, argOf(f)]));
+    // 計算の項目は入れられない（第50.19.7節）
+    const fieldArgs = Object.fromEntries(t.fields.filter((f) => f.type !== 'formula').map((f) => [f.key, argOf(f)]));
+    const groupable = t.fields.filter((f) => ['choice', 'person', 'bool', 'ref', 'date', 'datetime', 'text'].includes(f.type) && !f.multiple);
+    const numbers = t.fields.filter((f) => f.type === 'number');
     const filterArgs: Record<string, ArgSpec> = {};
     for (const f of t.fields) {
       if (['choice', 'person', 'bool', 'ref'].includes(f.type)) filterArgs[f.key] = { ...argOf(f), description: `${f.name}で絞る` };
@@ -102,13 +109,19 @@ export function tableTools(extensionId: string, extensionName: string, tables: T
       activityLabel: `${t.name}を探しています`,
       helpText: `${where}を探します（見られる記録だけ）`,
       description: `${where}の記録を探す。text で探すときに使う項目を言葉で探し、項目ごとに絞れる。見える範囲の記録だけを返す。件数（total）も返す。`
-        + `項目: ${t.fields.map((f) => `${f.name}（${FIELD_TYPE_LABELS[f.type]}${f.choices ? `: ${f.choices.join('・')}` : ''}）`).join('、')}`,
+        + '「〇〇ごとの件数」「月ごとの合計」は group_by（と sum）でまとめて数える（記録は返さず、まとまりごとの件数と合計を返す）。計算の項目は式で計算した答えを返す。'
+        + `項目: ${t.fields.map((f) => `${f.name}（${FIELD_TYPE_LABELS[f.type]}${f.choices ? `: ${f.choices.slice(0, 30).join('・')}${f.choices.length > 30 ? ' ほか' : ''}` : ''}）`).join('、')}`,
       args: {
         properties: {
           text: { type: 'string', description: '探す言葉' },
           ...filterArgs,
           sort: { type: 'string', description: '並べる項目の名前。後ろに「 desc」を付けると新しい・大きい順' },
           limit: { type: 'number', description: `返す数（既定 ${SEARCH_DEFAULT}、${SEARCH_MAX} まで）` },
+          ...(groupable.length > 0 ? {
+            group_by: { type: 'string', description: 'まとめて数える項目', enum: groupable.map((f) => f.name) },
+            group_unit: { type: 'string', description: '日付・日時でまとめるときの単位（既定 month）', enum: ['day', 'month'] },
+            ...(numbers.length > 0 ? { sum: { type: 'string', description: 'まとまりごとに合計する数の項目', enum: numbers.map((f) => f.name) } } : {}),
+          } : {}),
         },
       },
       async invoke(args, ctx) {
@@ -119,6 +132,18 @@ export function tableTools(extensionId: string, extensionName: string, tables: T
           if (args[f.key] !== undefined) filters[f.key] = args[f.key];
           const from = args[`${f.key}_from`]; const to = args[`${f.key}_to`];
           if (from !== undefined || to !== undefined) filters[f.key] = { from, to };
+        }
+        if (typeof args['group_by'] === 'string' && args['group_by']) {
+          const g = await u.tc.service.group(ctx.tenantId, u.who, ref, {
+            group: args['group_by'], ...(typeof args['text'] === 'string' ? { text: args['text'] } : {}), filters,
+            ...(args['group_unit'] === 'day' ? { by: 'day' as const } : {}), ...(typeof args['sum'] === 'string' && args['sum'] ? { sum: args['sum'] } : {}),
+          });
+          const name = (v: string | boolean | null) => (v === null ? '（空）' : typeof v === 'boolean' ? (v ? 'はい' : 'いいえ') : g.labels[v] ?? v);
+          return {
+            ok: g.problems.length === 0 || g.groups.length > 0, table: t.name, total: g.total,
+            groups: g.groups.map((x) => ({ value: name(x.value), count: x.count, ...(x.sum !== undefined ? { sum: x.sum } : {}) })),
+            ...(g.rest ? { others: g.rest } : {}), ...(g.problems.length > 0 ? { problems: g.problems } : {}),
+          };
         }
         const sortText = typeof args['sort'] === 'string' ? args['sort'].trim() : '';
         const sort = sortText ? { field: sortText.replace(/\s+desc$/i, ''), dir: /\s+desc$/i.test(sortText) ? 'desc' as const : 'asc' as const } : undefined;
@@ -141,7 +166,7 @@ export function tableTools(extensionId: string, extensionName: string, tables: T
       activityLabel: `${t.name}に記録を足しています`,
       helpText: `${where}に記録を足します（会社の中の表だけ。社外には送りません）`,
       description: `${where}に記録を 1 件足す。値は項目ごとの引数で渡す。宣言に合わない値は足さず、理由（problems）を返すので、直して呼び直すか本人に聞く`,
-      args: { properties: fieldArgs, required: t.fields.filter((f) => f.required && f.default === undefined).map((f) => f.key) },
+      args: { properties: fieldArgs, required: t.fields.filter((f) => f.type !== 'formula' && f.required && f.default === undefined).map((f) => f.key) },
       async invoke(args, ctx) {
         const u = await use(ctx);
         if (!u) return UNAVAILABLE;

@@ -328,7 +328,9 @@ function saveBlob(blob: Blob, name: string): void {
 export interface ExtField {
   key: string;
   name: string;
-  type: 'text' | 'longtext' | 'number' | 'date' | 'datetime' | 'choice' | 'bool' | 'person' | 'file' | 'barcode' | 'ref';
+  type: 'text' | 'longtext' | 'number' | 'date' | 'datetime' | 'choice' | 'bool' | 'person' | 'file' | 'barcode' | 'ref' | 'formula';
+  /** 計算の項目の答えの形（第50.19.7節）。 */
+  result?: 'number' | 'text' | 'date' | 'bool';
   required?: boolean;
   unique?: boolean;
   default?: unknown;
@@ -346,9 +348,25 @@ export interface ExtTable {
   name: string;
   scope: 'shared' | 'mine' | 'people';
   fields: ExtField[];
-  screen: { table: string; fields: string[]; list: { columns: string[]; filters: string[]; sums: string[]; sort?: { field: string; dir?: 'asc' | 'desc' } } };
+  screen: { table: string; fields: string[]; list: { columns: string[]; filters: string[]; sums: string[]; sort?: { field: string; dir?: 'asc' | 'desc' } }; views: ExtViews };
   /** スマホのページ（第50.5.1節）。バーコードの項目が無い表は `null`。 */
   mobile: ExtMobile | null;
+}
+
+/** 表の予定表・かんばん・グラフ（仕様書 第50.19.7節）。出さないものは `null`。 */
+export interface ExtViews {
+  calendar: { date: string; end?: string } | null;
+  board: { field: string } | null;
+  chart: { group: string; by: 'day' | 'month'; sum?: string; kind: 'bar' | 'line' } | null;
+}
+
+/** 項目の値ごとの件数と合計（仕様書 第50.19.7節）。 */
+export interface ExtGroups {
+  groups: { value: string | boolean | null; count: number; sum?: number }[];
+  total: number;
+  rest: { count: number; sum?: number } | null;
+  labels: Record<string, string>;
+  problems: string[];
 }
 
 /** 宣言で作る拡張機能のスマホのページ（仕様書 第50.5.1節）。 */
@@ -2035,6 +2053,14 @@ export const api = {
       if (q.sums?.length) p.set('sums', q.sums.join(','));
       if (q.deleted) p.set('deleted', '1');
       return call<{ records: ExtRecordView[]; total: number; sums: Record<string, number>; problems: string[] }>(`${extBase(ext, table)}/records${p.size ? `?${p}` : ''}`);
+    },
+    groups: (ext: string, table: string, q: { group: string; by?: 'day' | 'month'; sum?: string; q?: string; filters?: Record<string, unknown> }) => {
+      const p = new URLSearchParams({ group: q.group });
+      if (q.by) p.set('by', q.by);
+      if (q.sum) p.set('sum', q.sum);
+      if (q.q) p.set('q', q.q);
+      if (q.filters && Object.keys(q.filters).length > 0) p.set('filters', JSON.stringify(q.filters));
+      return call<ExtGroups>(`${extBase(ext, table)}/groups?${p}`);
     },
     get: (ext: string, table: string, id: string) => call<{ record: ExtRecordView; referencedBy: { table: string; records: ExtRecordView[] }[] }>(`${extBase(ext, table)}/records/${encodeURIComponent(id)}`),
     create: (ext: string, table: string, values: Record<string, unknown>) => call<{ record: ExtRecordView }>(`${extBase(ext, table)}/records`, { method: 'POST', body: JSON.stringify({ values }) }),

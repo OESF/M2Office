@@ -1,6 +1,8 @@
 /**
  * @file 宣言で作る拡張機能の画面（仕様書 第50.5節）。表の宣言から、一覧（検索・絞り込み・並べ替え・ページ送り・合計）・
  * 詳細（全部の項目・変えた記録・参照している記録と参照されている記録）・入力を作る。表が 2 つ以上なら上で切り替える。
+ * 一覧のほかに、予定表・かんばん・グラフに切り替えられる（同じ検索と絞り込みが効く。第50.19.7節。中身は ExtensionViews.tsx）。
+ * 計算の項目は式で計算した値を出すだけで、入力には出さない。
  *
  * 見た目は M2Office の部品のまま。宣言で色や大きさは変えない。説明の文は常に出さない（原則 u11。説明は HELP.md）。
  * 記録の中身は利用者が書いたデータとして、文字のまま出す（HTML として解釈しない）。
@@ -9,6 +11,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, describeError, type ExtApp, type ExtField, type ExtRecordView, type ExtTable } from './api.js';
 import { BackButton } from './back-button.js';
+import { BoardPart, CalendarPart, ChartPart } from './ExtensionViews.js';
 import { PAGE_SIZE, Pager } from './Pager.js';
 
 const dateText = (v: string) => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? `${Number(v.slice(0, 4))}/${Number(v.slice(5, 7))}/${Number(v.slice(8, 10))}` : v);
@@ -28,6 +31,13 @@ export function valueText(f: ExtField, v: unknown, labels: Record<string, string
     case 'date': return dateText(String(v));
     case 'datetime': return dateTimeText(String(v));
     case 'person': case 'ref': case 'file': return labels[String(v)] ?? '（見つかりません）';
+    case 'formula': {
+      const result = f.result ?? 'number';
+      if (result === 'number' && typeof v === 'number') return numberText(f, v);
+      if (result === 'date') return dateText(String(v));
+      if (result === 'bool') return v ? 'はい' : 'いいえ';
+      return String(v);
+    }
     default: return String(v);
   }
 }
@@ -84,6 +94,20 @@ export function ExtensionApp({ app, table, recordId, onOpen, changeKey }: {
 
 type Filters = Record<string, unknown>;
 
+/** 一覧と、予定表・かんばん・グラフ（第50.19.7節）。 */
+type ListView = 'list' | 'calendar' | 'board' | 'chart';
+const VIEW_LABELS: Record<ListView, string> = { list: '一覧', calendar: '予定表', board: 'かんばん', chart: 'グラフ' };
+
+/** 表ごとに最後に見た形（記録を開いて戻っても同じ形にする）。 */
+function rememberedView(appId: string, table: string): ListView {
+  try {
+    const v = sessionStorage.getItem(`m2o.xa.view.${appId}.${table}`);
+    return v === 'calendar' || v === 'board' || v === 'chart' ? v : 'list';
+  } catch {
+    return 'list';
+  }
+}
+
 /** 一覧。 */
 function RecordList({ app, table: t, onOpen, changeKey }: { app: ExtApp; table: ExtTable; onOpen: (id: string) => void; changeKey: string }) {
   const screen = t.screen;
@@ -97,14 +121,24 @@ function RecordList({ app, table: t, onOpen, changeKey }: { app: ExtApp; table: 
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const views = screen.views;
+  const available = (['list', 'calendar', 'board', 'chart'] as const).filter((v) => v === 'list' || views?.[v]);
+  const [view, setViewState] = useState<ListView>(() => {
+    const v = rememberedView(app.id, t.key);
+    return available.includes(v) ? v : 'list';
+  });
+  const setView = (v: ListView) => {
+    setViewState(v);
+    try { sessionStorage.setItem(`m2o.xa.view.${app.id}.${t.key}`, v); } catch { /* 覚えられなくても切り替える */ }
+  };
 
   const load = useCallback(() => {
     api.extensionApps.records(app.id, t.key, {
       q: q.trim(), filters, ...(sort ? { sort: sort.field, dir: sort.dir } : {}), offset: page * PAGE_SIZE, limit: PAGE_SIZE, sums: screen.list.sums, deleted,
     }).then((r) => { setData(r); setError(null); }).catch((e) => setError(describeError(e, '読めませんでした')));
   }, [app.id, t.key, q, filters, sort, page, deleted, screen.list.sums]);
-  useEffect(() => { const x = setTimeout(load, q ? 250 : 0); return () => clearTimeout(x); }, [load, q]);
-  useEffect(() => { if (changeKey) load(); }, [changeKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (view !== 'list') return; const x = setTimeout(load, q ? 250 : 0); return () => clearTimeout(x); }, [load, q, view]);
+  useEffect(() => { if (changeKey && view === 'list') load(); }, [changeKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const setFilter = (key: string, v: unknown) => {
     setPage(0);
@@ -127,7 +161,7 @@ function RecordList({ app, table: t, onOpen, changeKey }: { app: ExtApp; table: 
         <ImportButton app={app} table={t} onDone={(text) => { setNote(text); load(); }} />
         <button className="btn ghost small" onClick={() => void api.extensionApps.exportFile(app.id, t.key, 'xlsx').catch((e) => setNote(describeError(e, '書き出せませんでした')))}>Excel に書き出す</button>
         <button className="btn ghost small" onClick={() => void api.extensionApps.exportFile(app.id, t.key, 'csv').catch((e) => setNote(describeError(e, '書き出せませんでした')))}>CSV</button>
-        <label className="small muted xa-check"><input type="checkbox" checked={deleted} onChange={(e) => { setDeleted(e.target.checked); setPage(0); }} /> 削除したもの</label>
+        {view === 'list' && <label className="small muted xa-check"><input type="checkbox" checked={deleted} onChange={(e) => { setDeleted(e.target.checked); setPage(0); }} /> 削除したもの</label>}
         <input className="xa-search" type="search" value={q} placeholder="探す" aria-label="探す" onChange={(e) => { setQ(e.target.value); setPage(0); }} />
       </div>
       {screen.list.filters.length > 0 && (
@@ -138,12 +172,22 @@ function RecordList({ app, table: t, onOpen, changeKey }: { app: ExtApp; table: 
           })}
         </div>
       )}
+      {available.length > 1 && (
+        <div className="row wrap xa-views" role="tablist" aria-label="見せ方">
+          {available.map((v) => (
+            <button key={v} role="tab" aria-selected={view === v} className={view === v ? 'btn small' : 'btn ghost small'} onClick={() => setView(v)}>{VIEW_LABELS[v]}</button>
+          ))}
+        </div>
+      )}
       {note && <p className="small" role="status">{note}</p>}
       {adding && (
         <RecordForm app={app} table={t} initial={null} onCancel={() => setAdding(false)}
           onSaved={(r) => { setAdding(false); onOpen(r.id); }} />
       )}
-      {error ? <p className="error">{error}</p> : !data ? <p className="muted">読み込み中…</p> : (
+      {view === 'calendar' && views?.calendar && <CalendarPart app={app} table={t} view={views.calendar} q={q} filters={filters} onOpen={onOpen} changeKey={changeKey} />}
+      {view === 'board' && views?.board && <BoardPart app={app} table={t} view={views.board} q={q} filters={filters} onOpen={onOpen} changeKey={changeKey} />}
+      {view === 'chart' && views?.chart && <ChartPart app={app} table={t} view={views.chart} q={q} filters={filters} changeKey={changeKey} />}
+      {view !== 'list' ? null : error ? <p className="error">{error}</p> : !data ? <p className="muted">読み込み中…</p> : (
         <>
           {data.problems.length > 0 && <p className="small error">{data.problems.join('／')}</p>}
           <div className="row wrap small muted xa-summary">
@@ -159,9 +203,12 @@ function RecordList({ app, table: t, onOpen, changeKey }: { app: ExtApp; table: 
               <div className="table-scroll"><table className="table">
                 <thead><tr>{columns.map((f) => (
                   <th key={f.key}>
-                    <button className="link xa-sort" onClick={() => toggleSort(f.key)} aria-label={`${f.name}で並べ替え`}>
-                      {f.name}{sort?.field === f.key ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : ''}
-                    </button>
+                    {/* 計算の項目は読むたびに計算するので並べ替えない（仕様書 第50.19.7節） */}
+                    {f.type === 'formula' ? f.name : (
+                      <button className="link xa-sort" onClick={() => toggleSort(f.key)} aria-label={`${f.name}で並べ替え`}>
+                        {f.name}{sort?.field === f.key ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : ''}
+                      </button>
+                    )}
                   </th>
                 ))}</tr></thead>
                 <tbody>
@@ -352,7 +399,8 @@ export function RecordForm({ app, table: t, initial, onCancel, onSaved, preset, 
   app: ExtApp; table: ExtTable; initial: ExtRecordView | null; onCancel: () => void; onSaved: (r: ExtRecordView) => void;
   preset?: Record<string, unknown>; onlyRequired?: boolean;
 }) {
-  const all = ordered(t);
+  // 計算の項目は式で計算するので入れない（第50.19.7節）
+  const all = ordered(t).filter((f) => f.type !== 'formula');
   const fields = initial || !onlyRequired
     ? all.filter((f) => initial || !preset || !(f.key in preset))
     : all.filter((f) => f.required && (f.default === undefined || f.default === null) && !(preset && f.key in preset));
@@ -372,7 +420,8 @@ export function RecordForm({ app, table: t, initial, onCancel, onSaved, preset, 
     setBusy(true);
     setProblems([]);
     try {
-      const r = initial ? await api.extensionApps.update(app.id, t.key, initial.id, values) : await api.extensionApps.create(app.id, t.key, values);
+      const input = Object.fromEntries(Object.entries(values).filter(([k]) => t.fields.find((f) => f.key === k)?.type !== 'formula'));
+      const r = initial ? await api.extensionApps.update(app.id, t.key, initial.id, input) : await api.extensionApps.create(app.id, t.key, input);
       onSaved(r.record);
     } catch (e) {
       const p = (e as { problems?: string[] }).problems;

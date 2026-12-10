@@ -13,6 +13,8 @@ export * from './tools.js';
 export * from './transfer.js';
 export * from './versions.js';
 export * from './usage.js';
+export * from './formula.js';
+export * from './refdata.js';
 export * from './lifecycle.js';
 export * from './catalog.js';
 export * from './skill-edit.js';

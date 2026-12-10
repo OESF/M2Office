@@ -141,13 +141,21 @@ function declarationGuide(): string[] {
   return [
     `項目: {"key": "英小文字と下線", "name": "日本語の名前", "type": "${FIELD_TYPES.join(' | ')}", "required": true/false, "unique": true/false, "search": true/false, "default": 値, "choices": ["選択肢"], "multiple": false, "decimals": 0, "unit": "単位", "table": "参照する表の key"}`,
     '決まり:',
-    '- type の意味: text 1 行の文字・longtext 何行もの文字・number 数（decimals と unit を持てる）・date 日付・datetime 日時・choice 選択肢（choices が要る）・bool はい・いいえ・person 会社の利用者・file ファイル・barcode バーコード・ref 同じ拡張機能の別の表の記録（table が要る）',
+    '- type の意味: text 1 行の文字・longtext 何行もの文字・number 数（decimals と unit を持てる）・date 日付・datetime 日時・choice 選択肢（choices が要る）・bool はい・いいえ・person 会社の利用者・file ファイル・barcode バーコード・ref 同じ拡張機能の別の表の記録（table が要る）・formula 計算（下の「計算の項目」）',
     `- scope: shared は会社で共有、mine は作った人だけ、people は作った人と person の項目の人だけ（person の項目が要る）。${TABLE_SCOPES.join('・')} のどれか`,
     '- 頼みに要る表と項目だけにする（表は 1〜3、項目は 3〜12 くらい）。台帳と記録のように、物と出来事を分けるときは ref でつなぐ',
     '- 状態を追うものは choice の項目に状態を並べ、default に最初の状態を入れる。日付の default に "today" を書ける',
     '- 期限・返す日・更新の日など、日付で追うものは date にする。人を指すものは person にする',
     '- search は名前・番号など探すときに使う項目に付ける。重なってはならない番号には unique を付ける',
     '- screens は省いてよい（省けば M2Office が決める）。並べ方に意味があるときだけ書く',
+    '- 予定表・かんばん・グラフは M2Office が出す（日付の項目があれば予定表、状態の選択肢があればかんばん、その件数のグラフ）。違う項目にしたいときだけ screens に "calendar": {"date": "key", "end": "key"}・"board": {"field": "key"}・"chart": {"group": "key", "sum": "数の key", "by": "day か month"} を書き、要らなければ false を書く',
+    '計算の項目（頼みに「〇日前」「残り日数」「合計金額」「単価×数」など、入れた値から決まる値があるときだけ）:',
+    '{"key": "…", "name": "…", "type": "formula", "formula": "式", "result": "number か text か date か bool", "decimals": 0, "unit": "単位", "examples": [{"values": {"項目の key": 値}, "today": "YYYY-MM-DD", "expect": 答え}]}',
+    '- 式には数・"文字"・同じ表の項目の key・+ - * /・= != < <= > >=・and or not・括弧と、関数 if(条件, はい, いいえ)・round(数, 桁)・floor・ceil・abs・min・max・today()・days(から, まで)（日数）・add_days(日付, 日数)・concat(…)・empty(値) だけを書く',
+    '- 例: 返す予定日までの日数は days(today(), due)。金額は price * quantity。期限切れかは if(empty(due), false, due < today())',
+    '- 空の値を含む計算の答えは空になる。計算の項目は入れられず、並べ替え・絞り込み・合計・決まりには使えない',
+    '- examples（見本）を 1〜3 個、必ず書く。答えを自分で計算して書く（合わなければ入れない）。today を使う式は見本に today を書く',
+    '- それらしい式をこしらえない。決まった計算の方法があるものはそれに従う。基準のデータ（data/）は作らない',
     '決まり（rules。頼みに「知らせて」「〇日前に」「毎週」「〜になったら」などがあるときだけ書く。無ければ省く）:',
     '{"key": "英小文字とハイフン", "name": "日本語の名前（例: 返す予定日の前の知らせ）", "table": "表の名前", "when": きっかけ, "if": [条件], "do": [すること]}',
     '- 項目と表は日本語の名前で書いてよい',
@@ -160,6 +168,24 @@ function declarationGuide(): string[] {
     '- update は読んだ記録を直す・create は読んだ記録を参照する表に足す（参照の項目は自動で入る）・update-related は読んだ記録を参照する記録のうち where に合う新しい 1 件を直す',
     '- values の値は決まった値・"$me"（自分）・"$today"・"$now"・null。決めていない必須の項目はその場で尋ねる。ボタンは 6 まで',
   ];
+}
+
+/**
+ * AI が書いた計算の項目に、見本が付いているかを確かめる（第50.19.7節）。前の版と同じ式のもの（人が書いたものを含む）は見ない。
+ *
+ * @returns 問題（推論に直させる）
+ */
+export function formulaExampleProblems(tables: TableDeclaration[], prev: TableDeclaration[] = []): string[] {
+  const out: string[] = [];
+  for (const t of tables) {
+    for (const f of t.fields ?? []) {
+      if (!f || f.type !== 'formula' || (Array.isArray(f.examples) && f.examples.length > 0)) continue;
+      const before = prev.find((x) => x.key === t.key)?.fields.find((x) => x.key === f.key);
+      if (before?.type === 'formula' && before.formula === f.formula) continue;
+      out.push(`表「${t.name}」の計算の項目「${f.name}」に examples（見本）を 1 つ以上書いてください（答えを自分で計算して書く）`);
+    }
+  }
+  return out;
 }
 
 /** 下書きを作る推論への指示。 */
@@ -679,11 +705,12 @@ export class ExtensionBuilder {
         alignKeys(d.tables, prevTables);
         const files = augmentFiles(cur.files, d, extensionId, version);
         const checked = await this.deps.hub.validateImport(tenantId, files);
-        if (checked.pkg && checked.problems.length === 0) {
+        const missing = formulaExampleProblems(d.tables, prevTables);
+        if (checked.pkg && checked.problems.length === 0 && missing.length === 0) {
           done = { d, files: checked.keep ?? files, pkg: checked.pkg };
           break;
         }
-        problems = checked.problems;
+        problems = [...checked.problems, ...missing];
         messages.push({ role: 'assistant', content: res.text });
       }
       messages.push({ role: 'user', content: `確かめで次の問題がありました。直した JSON 全体を返してください:\n- ${problems.join('\n- ')}` });
@@ -778,8 +805,9 @@ export class ExtensionBuilder {
         const extensionId = idOf(draft);
         const files = draftToFiles(draft, extensionId, version);
         const checked = await this.deps.hub.validateImport(tenantId, files);
-        if (checked.pkg && checked.problems.length === 0) return { ok: true, draft, files: checked.keep ?? files, pkg: checked.pkg, extensionId, dropped: picked.dropped };
-        problems = checked.problems;
+        const missing = formulaExampleProblems(draft.tables, prev?.tables);
+        if (checked.pkg && checked.problems.length === 0 && missing.length === 0) return { ok: true, draft, files: checked.keep ?? files, pkg: checked.pkg, extensionId, dropped: picked.dropped };
+        problems = [...checked.problems, ...missing];
         messages.push({ role: 'assistant', content: res.text });
       }
       messages.push({ role: 'user', content: `確かめで次の問題がありました。直した JSON 全体を返してください:\n- ${problems.join('\n- ')}` });
@@ -1066,7 +1094,7 @@ function scopeOf(settings: TenantSettings, extensionId: string): 'me' | 'all' | 
 }
 
 function typeLabel(f: FieldDeclaration): string {
-  return { text: '文字', longtext: '長い文字', number: '数', date: '日付', datetime: '日時', choice: '選択肢', bool: 'はい・いいえ', person: '人', file: 'ファイル', barcode: 'バーコード', ref: '参照' }[f.type];
+  return { text: '文字', longtext: '長い文字', number: '数', date: '日付', datetime: '日時', choice: '選択肢', bool: 'はい・いいえ', person: '人', file: 'ファイル', barcode: 'バーコード', ref: '参照', formula: '計算' }[f.type];
 }
 
 /**
