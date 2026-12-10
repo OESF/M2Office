@@ -48,6 +48,8 @@ npm run dev
 
 画面・API・ワーカーが同時に立ち上がります。
 
+データベースのコンテナは `init: true` で動かします（`docker-compose.yml`）。重いときにヘルスチェックが時間切れになると、親を失った `pg_isready` を Postgres 本体が引き取り、自分の接続が落ちたと受け取って全体を立ち直らせてしまうためです（その間、API はどの画面にも 500 を返します）。データベースの記録に `server process (PID …) exited with exit code 2` が出ていたら、コンテナが `init: true` で作られているか（`docker exec m2office-db cat /proc/1/comm` が `docker-init` か）を確かめてください。
+
 | テナント | URL |
 |---|---|
 | 株式会社アルファ商事 | http://a.lvh.me:3100 |

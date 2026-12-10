@@ -3,6 +3,10 @@ services:
     # 知識の意味の検索（仕様書 第11.7.6節）のため、pgvector を含む PostgreSQL 17 を使う
     image: pgvector/pgvector:pg17
     container_name: m2office-db
+    # 小さな init を PID 1 に置く。重いときにヘルスチェックが時間切れになると、止められたシェルの子の
+    # pg_isready が親を失う。PID 1 が Postgres 本体だとそれを引き取り、終了コード 2 を自分の接続の
+    # 落ちと受け取って全体を立ち直らせてしまう（開発中に 500 が出る・smoke がまれに失敗する原因）
+    init: true
     environment:
       POSTGRES_USER: m2office
       POSTGRES_PASSWORD: m2office
