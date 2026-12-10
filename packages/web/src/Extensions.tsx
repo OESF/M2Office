@@ -39,9 +39,16 @@ export function ExtensionSettings({ focus = null }: { focus?: string | null } = 
   const fileInput = useRef<HTMLInputElement>(null);
   const access = useAccessOptions();
 
-  const load = () => api.admin.extensions().then((r) => setItems(r.items))
-    .catch((e) => setNotice({ kind: 'error', text: describeError(e, '読み込めませんでした') }));
-  useEffect(() => { void load(); }, []);
+  const load = () => api.admin.extensions().then((r) => { setItems(r.items); return r.items; })
+    .catch((e) => { setNotice({ kind: 'error', text: describeError(e, '読み込めませんでした') }); return null; });
+  useEffect(() => {
+    // 知らせから開いたとき（?focus=…）、確かめて入れるものなら同意の画面を開く（仕様書 第50.19.5節）
+    const wanted = focus ?? new URLSearchParams(location.search).get('focus');
+    void load().then((list) => {
+      const hit = list?.find((x) => x.id === wanted);
+      if (hit && (!hit.installed || hit.needsReconsent)) setConsenting(hit.id);
+    });
+  }, []);
 
   /** 操作を 1 つ行い、結果を知らせて読み直す。 */
   const act = async (fn: () => Promise<unknown>, done: string) => {
@@ -86,7 +93,9 @@ export function ExtensionSettings({ focus = null }: { focus?: string | null } = 
 
   if (!items) return notice ? <p className="error">{notice.text}</p> : <p className="muted">読み込んでいます…</p>;
   const installed = items.filter((x) => x.installed);
-  const available = items.filter((x) => !x.installed);
+  // 自社専用で入っていないもの（社外へ送る道具を使うので、AI が作ったまま管理者を待つもの。第50.19.5節）は、配布元の一覧と分けて上に出す
+  const waiting = items.filter((x) => !x.installed && x.origin === 'private');
+  const available = items.filter((x) => !x.installed && x.origin !== 'private');
   const consentItem = items.find((x) => x.id === consenting) ?? null;
 
   return (
@@ -114,6 +123,7 @@ export function ExtensionSettings({ focus = null }: { focus?: string | null } = 
         </div>
       </div>
       <p className="muted small">SKILL.md・.zip・.m2ext はドラッグでも追加できます</p>
+      <BuildBox />
 
       {notice && (
         <div className={notice.kind === 'ok' ? 'ok-msg' : 'error'}>
@@ -145,6 +155,21 @@ export function ExtensionSettings({ focus = null }: { focus?: string | null } = 
                 <Title item={x} />
                 <p className="small">{x.description}</p>
                 <button className="btn small" onClick={() => setConsenting(x.id)}>内容を確認して導入する</button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {waiting.length > 0 && !consentItem && (
+        <section className="ext-add">
+          <h2>確かめて入れるもの</h2>
+          <div className="ext-grid">
+            {waiting.map((x) => (
+              <div className="card ext-card" key={x.id}>
+                <Title item={x} />
+                <p className="small">{x.description}</p>
+                <button className="btn small" onClick={() => setConsenting(x.id)}>使う道具を見て入れる</button>
               </div>
             ))}
           </div>
@@ -201,7 +226,44 @@ function Title({ item: x, badge = true }: { item: ExtensionView; badge?: boolean
           {badge && <>{' '}<OriginBadge item={x} /></>}
         </div>
         <div className="muted small">提供: {x.publisher.name}{parts.length > 0 && `・${parts.join('・')}`}</div>
+        {x.copiedFrom && (
+          <div className="muted small">
+            公式の「{x.copiedFrom.name}」（{x.copiedFrom.version}）の写し
+            {x.copiedFrom.latest && x.copiedFrom.latest !== x.copiedFrom.version && <>{' '}<span className="badge warn">公式は {x.copiedFrom.latest} に上がりました</span></>}
+          </div>
+        )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * 作りたいもの・直したいことを書いて、業務「拡張機能を作る」を始める入口（仕様書 第50.19.5節）。結果は業務の結果の画面で見る。
+ */
+function BuildBox() {
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const start = async () => {
+    if (!text.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const { runId } = await api.createJob('extension-builder', { request: text.trim() });
+      location.href = `/runs/${encodeURIComponent(runId)}`;
+    } catch (e) {
+      setError(describeError(e, '始められませんでした'));
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="ext-build">
+      <textarea
+        rows={2} value={text} onChange={(e) => setText(e.target.value)} aria-label="作りたいもの・直したいこと"
+        placeholder="例: 来客の受付簿を作って。来客を記録したら予定に入れてほしい"
+      />
+      <button className="btn" disabled={busy || !text.trim()} onClick={() => void start()}>{busy ? '始めています…' : 'AI に作ってもらう'}</button>
+      {error && <p className="error small">{error}</p>}
     </div>
   );
 }

@@ -46,6 +46,12 @@ export interface ExtensionManifest {
      */
     connections?: string[];
   };
+  /**
+   * 公式のスキルの写しなら、元の ID と版（`metadata.m2office-copied-from` の `{ID}@{版}`。仕様書 第50.19.5節、Q-406）。
+   *
+   * @remarks 公式の版が上がったことを、管理者ページの「拡張機能」に出すのに使う
+   */
+  copied_from?: { id: string; version: string };
 }
 
 /** 拡張機能を構成するファイル。キーはパッケージの中のパス（`/` 区切り）。 */

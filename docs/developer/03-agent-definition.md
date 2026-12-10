@@ -42,6 +42,7 @@ JSON で書く定義（`manifest.json`＋`agents/*.json`）は**第 0.131.0 版�
 | `metadata.m2office-approver` | 社外に出すものを依頼した本人以外が承認するとき（`承認者`・`管理者`） |
 | `metadata.m2office-private` | 結果を秘書の記憶に入れたくないとき（契約書など機密の業務）。`"true"` と書くと、秘書はその結果から学ばない |
 | `metadata.m2office-external-ai` | ローカルの方針（ローカル AI を既定にする会社）でも、外部の AI（Gemini）を使ってよい業務にしたいとき。`"true"`。会社のデータを読むツール（`web.research`・`document.create` 以外）やファイルの欄を持つと効かず、ローカル AI で動く（仕様書 第16.3.7.1節） |
+| `metadata.m2office-built`・`metadata.m2office-copied-from` | 書かない。M2Office が付ける印（AI が作った拡張機能・公式のスキルの写しの元。仕様書 第50.19.5節） |
 
 ### 入力の欄の書き方（`m2office-inputs`）
 

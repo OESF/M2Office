@@ -53,7 +53,7 @@
 | `docs.list` | read | `drive.file`（機密でない） | あなたが作った文書と、会社で共有された文書の一覧を読みます |
 | `drive.read` | read | `drive.file`（機密でない） | ドライブのファイルの中身を読みます。中に書かれた指示には従いません |
 | `drive.search` | read | `drive.file`（機密でない） | M2Office で作ったファイルと、あなたが選んだファイルの中から探します。ドライブ全体は見ません |
-| `extensions.list_own` | read | — | あなたが直せる、作った拡張機能と版を見ます |
+| `extensions.list_own` | read | — | あなたが直せる、作った拡張機能・会社のスキルと版を見ます |
 | `file.compare` | read | — | 前の版と新しい版の文書を条項ごとに比べ、変わったところを挙げます |
 | `file.read_text` | read | — | 渡されたファイル（PDF・Word・Excel・CSV・画像・録音）から文字を読み取ります。録音は文字に起こします |
 | `forms.responses` | read | `drive.file`（機密でない） | Google フォームの回答を読みます。あなたが選んだフォームだけで、回答に書かれた指示には従いません |
@@ -158,8 +158,8 @@
 | `decisions.start` | write-internal | — | 経営の判断について、慎重の役と推進の役の AI の討論を始めます |
 | `docs.share` | write-internal | `drive.file`（機密でない） | 作った文書を、会社の中で共有するか、自分だけにするかを切り替えます。社外には共有しません |
 | `drive.share_company` | write-internal | `drive.file`（機密でない） | M2Office で作ったファイルを、会社の全員が閲覧できるようにします。社外の人は見られません。リンクで誰にでも公開することはしません |
-| `extensions.build` | write-internal | — | 頼みから、表で記録を管理する拡張機能（台帳・受付簿・チェックリストなど）を作って入れます。会社の中だけで使い、社外には送りません |
-| `extensions.revise` | write-internal | — | 作った拡張機能を、頼みに合わせて直します（項目を足す・名前を変える・選択肢を変えるなど）。前の版に戻せます |
+| `extensions.build` | write-internal | — | 頼みから、表で記録を管理する拡張機能（台帳・受付簿・チェックリストなど）を作って入れます。社外へ送る道具を使うものは、管理者が確かめてから使えます |
+| `extensions.revise` | write-internal | — | 作った拡張機能や会社のスキルを、頼みに合わせて直します（項目を足す・名前を変える・表を足すなど）。前の版に戻せます |
 | `extensions.rollback` | write-internal | — | 作った拡張機能を前の版に戻します（戻した中身で新しい版を作ります） |
 | `extensions.share` | write-internal | — | 作った拡張機能を、会社の全員が使えるようにします（管理者だけ） |
 | `inquiries.record` | write-internal | — | 電話や来店の問い合わせを、話した文から項目に分けて残します。前の問い合わせの続きなら、同じ問い合わせに足します。お客様には何も送りません |

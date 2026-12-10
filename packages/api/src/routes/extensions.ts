@@ -88,9 +88,16 @@ export function extensionsRoute(deps: AppDeps) {
     };
   }
 
-  /** 会社から見た状態（区分・導入・有効・再同意）。 */
-  function stateOf(e: ExtensionEntry) {
+  /**
+   * 会社から見た状態（区分・導入・有効・再同意）。
+   *
+   * @param view 渡せば、公式のスキルの写しの元と、元の版が上がったか（`copiedFrom`。第50.19.5節）も返す
+   */
+  function stateOf(e: ExtensionEntry, view?: TenantExtensions) {
+    const from = e.pkg.manifest.copied_from;
+    const upstream = from && view ? view.entries.find((x) => x.origin === 'official' && x.pkg.manifest.id === from.id) : undefined;
     return {
+      ...(from ? { copiedFrom: { id: from.id, name: upstream?.pkg.manifest.name ?? from.id, version: from.version, latest: upstream?.pkg.manifest.version ?? null } } : {}),
       origin: e.origin,
       originText: e.origin === 'official' ? '公式' : e.origin === 'builtin' ? '公式・内蔵' : '自社専用',
       installed: e.installed ? { version: e.installed.version, installedAt: e.installed.installedAt } : null,
@@ -111,7 +118,7 @@ export function extensionsRoute(deps: AppDeps) {
     const operatorName = (await deps.opsSide.operatorProfile().catch(() => null))?.nameJa ?? null;
     return c.json({
       items: view.entries.map((e) => ({
-        ...describe(e.pkg, view, operatorName), ...stateOf(e),
+        ...describe(e.pkg, view, operatorName), ...stateOf(e, view),
         // 利用できる人（第16.7節）。設定が無ければ全員
         scope: settings.access.scopes[e.pkg.manifest.id] ?? 'all',
         // 内蔵の拡張の会社の設定（名刺管理: 取り込んだ名刺の既定の範囲。第27.7節）
@@ -1074,6 +1081,19 @@ export function extensionsRoute(deps: AppDeps) {
     }
     const notices = await installExtensionPackage(deps.repo, tenant.id, user.id, pkg, entry.origin);
     if (parsed) await saveScope(deps, tenant.id, user.id, pkg.manifest.id, parsed.scope);
+    // 公式のスキルの写しを入れたら、元の公式のスキルを切る（同じ頼みを 2 つの業務が取り合わないため。第50.19.5節）
+    const from = pkg.manifest.copied_from;
+    if (entry.origin === 'private' && from) {
+      const official = find(await deps.tenantView(tenant.id), from.id);
+      if (official?.origin === 'official' && official.installed?.enabled) {
+        await deps.repo.setExtensionEnabled(tenant.id, from.id, false);
+        await deps.repo.appendAudit({
+          id: randomUUID(), tenantId: tenant.id, actorType: 'user', actorId: user.id, action: 'extension.disable',
+          targetType: 'extension', targetId: from.id, detail: { reason: 'copied', copy: pkg.manifest.id }, occurredAt: new Date().toISOString(),
+        });
+        notices.push(`元の公式のスキル「${official.pkg.manifest.name}」を切りました（同じ頼みを写しが受けます）`);
+      }
+    }
     return c.json({ ok: true, notices });
   });
 

@@ -28,6 +28,12 @@ export interface ExtensionVersionStore {
   /** 新しい順。中身は含めない。 */
   list(tenantId: string, extensionId: string): Promise<Omit<ExtensionVersion, 'files'>[]>;
   get(tenantId: string, extensionId: string, version: string): Promise<ExtensionVersion | null>;
+  /**
+   * その会社で、覚え書きが `prefix` で始まる版の覚え書き（新しい順に `limit` 件。拡張機能をまたぐ）。
+   *
+   * @remarks 作り方の学び（第50.19.5節）に使う。「直した: 〇〇」の頼みを、次に作るときに推論へ見せる
+   */
+  recentNotes(tenantId: string, prefix: string, limit: number): Promise<{ extensionId: string; note: string; savedAt: string }[]>;
 }
 
 type Row = { tenant_id: string; extension_id: string; version: string; files: Record<string, string>; size_bytes: number; note: string; saved_by: string; saved_at: Date | string };
@@ -81,6 +87,13 @@ export class PostgresExtensionVersionStore implements ExtensionVersionStore {
     const r = rows[0];
     return r ? { tenantId: r.tenant_id, extensionId: r.extension_id, version: r.version, files: r.files, sizeBytes: r.size_bytes, note: r.note, savedBy: r.saved_by, savedAt: isoOf(r.saved_at) } : null;
   }
+
+  async recentNotes(tenantId: string, prefix: string, limit: number): Promise<{ extensionId: string; note: string; savedAt: string }[]> {
+    const rows = await this.q<Row>(tenantId,
+      `select extension_id, note, saved_at from tenant_extension_versions
+       where tenant_id = $1 and starts_with(note, $2) order by saved_at desc limit $3`, [tenantId, prefix, limit]);
+    return rows.map((r) => ({ extensionId: r.extension_id, note: r.note, savedAt: isoOf(r.saved_at) }));
+  }
 }
 
 /** 自動テスト用のメモリの置き場。 */
@@ -100,5 +113,11 @@ export class MemoryExtensionVersionStore implements ExtensionVersionStore {
   async get(tenantId: string, extensionId: string, version: string): Promise<ExtensionVersion | null> {
     const v = this.versions.find((x) => x.tenantId === tenantId && x.extensionId === extensionId && x.version === version);
     return v ? structuredClone(v) : null;
+  }
+
+  async recentNotes(tenantId: string, prefix: string, limit: number): Promise<{ extensionId: string; note: string; savedAt: string }[]> {
+    return this.versions.filter((v) => v.tenantId === tenantId && v.note.startsWith(prefix))
+      .sort((a, b) => b.savedAt.localeCompare(a.savedAt)).slice(0, limit)
+      .map((v) => ({ extensionId: v.extensionId, note: v.note, savedAt: v.savedAt }));
   }
 }

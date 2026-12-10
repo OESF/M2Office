@@ -516,6 +516,7 @@ export function buildSkillPackage(files: ExtensionFiles, registry: ToolRegistry)
       max_risk_level: risks.reduce<RiskLevel>((top, r) => (RISK_ORDER[r] > RISK_ORDER[top] ? r : top), 'read'),
       ...(connections.length > 0 ? { connections } : {}),
     },
+    ...copiedFrom(meta['m2office-copied-from']),
   };
   const out: ExtensionFiles = new Map();
   const encode = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
@@ -523,6 +524,12 @@ export function buildSkillPackage(files: ExtensionFiles, registry: ToolRegistry)
   out.set(`agents/${name}.json`, encode(def));
   for (const [k, v] of keep) if (k === 'icon.png' || k === 'README.md' || k.startsWith('evals/') || k.startsWith('connectors/') || k.startsWith('tables/') || k.startsWith('screens/') || k.startsWith('rules/')) out.set(k, v);
   return { files: out, keep, notices, problems };
+}
+
+/** 公式のスキルの写しの元（`{ID}@{版}`。仕様書 第50.19.5節）。読めなければ持たない。 */
+function copiedFrom(v: string | undefined): { copied_from?: { id: string; version: string } } {
+  const m = /^([A-Za-z0-9._-]+)@(\d+\.\d+\.\d+)$/.exec(v?.trim() ?? '');
+  return m ? { copied_from: { id: m[1]!, version: m[2]! } } : {};
 }
 
 /** 本文の最初の見出し（`# 〇〇`）。 */

@@ -1,5 +1,5 @@
 /**
- * @file 宣言で作る拡張機能の表・画面・決まり（仕様書 第50章、ADR-0154）。宣言の確かめ・記録の置き場・処理・道具・決まり・スマホのページを書き出す。
+ * @file 宣言で作る拡張機能の表・画面・決まり（仕様書 第50章、ADR-0154）。宣言の確かめ・記録の置き場・処理・道具・決まり・スマホのページ・AI が作る仕組みを書き出す。
  */
 
 export * from './declaration.js';
@@ -12,6 +12,8 @@ export * from './rule-runner.js';
 export * from './tools.js';
 export * from './transfer.js';
 export * from './versions.js';
+export * from './catalog.js';
+export * from './skill-edit.js';
 export * from './builder.js';
 export * from './builder-tools.js';
 export * from './agent.js';

@@ -10,66 +10,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_TENANT_SETTINGS, type TenantSettings } from '@m2office/shared';
-import {
-  BUILTIN_TOOLS, ExtTableService, ExtensionBuilder, MemoryExtRecordStore, MemoryExtensionVersionStore, ToolRegistry, alignKeys,
-  decodeFiles, loadExtensionFiles, type LlmProvider, type PrivateExtension, type TableDeclaration,
-} from '../src/index.js';
+import { alignKeys, decodeFiles, loadExtensionFiles, type TableDeclaration } from '../src/index.js';
 
-const registry = new ToolRegistry();
-for (const t of BUILTIN_TOOLS) registry.register(t);
-
-const DRAFT = {
-  name: 'equipment-lending', title: '機材の貸し出し', description: '機材の貸し出しを記録し、誰が何を借りているかに答える',
-  instructions: '貸し出しの頼みは loans に足す。返したら状態を返却済みにする。', help: '機材の貸し出しの台帳です。',
-  examples: ['プロジェクターを田中さんに貸した', 'いま貸し出し中の機材は？'],
-  tables: [
-    { key: 'equipment', name: '機材', scope: 'shared', fields: [{ key: 'name', name: '機材の名前', type: 'text', required: true, search: true }] },
-    {
-      key: 'loans', name: '貸し出し', scope: 'shared', title: 'item', fields: [
-        { key: 'item', name: '機材', type: 'ref', table: 'equipment', required: true },
-        { key: 'borrower', name: '借りた人', type: 'text' },
-        { key: 'due', name: '返す予定日', type: 'date' },
-        { key: 'status', name: '状態', type: 'choice', choices: ['貸し出し中', '修理中', '返却済み'], default: '貸し出し中' },
-      ],
-    },
-  ],
-  summary: '機材と貸し出しの 2 つの表を作りました',
-};
-
-/** 決まった答えを順に返す推論。 */
-function fakeLlm(answers: string[]): LlmProvider & { calls: number } {
-  const llm = {
-    calls: 0,
-    async complete() { llm.calls++; return { text: answers.shift() ?? '{}', tokensUsed: 0 }; },
-  };
-  return llm as unknown as LlmProvider & { calls: number };
-}
-
-function setup() {
-  const privates: PrivateExtension[] = [];
-  let settings: TenantSettings = structuredClone(DEFAULT_TENANT_SETTINGS);
-  const installed: string[] = [];
-  const audits: string[] = [];
-  const repo = {
-    listPrivateExtensions: async () => privates,
-    savePrivateExtension: async (p: PrivateExtension) => { const i = privates.findIndex((x) => x.extensionId === p.extensionId); if (i >= 0) privates[i] = p; else privates.push(p); },
-    installExtension: async (r: { extensionId: string; version: string }) => { installed.push(`${r.extensionId}@${r.version}`); },
-    appendAudit: async (e: { action: string }) => { audits.push(e.action); },
-    getTenantSettings: async () => settings,
-    saveTenantSettings: async (_t: string, section: keyof TenantSettings, v: unknown) => { settings = { ...settings, [section]: v }; },
-  };
-  const hub = {
-    validateImport: async (_t: string, files: Map<string, Uint8Array>) => loadExtensionFiles(files, registry, {}),
-    forTenant: async () => ({
-      entries: privates.map((p) => ({ pkg: loadExtensionFiles(decodeFiles(p.files), registry, {}).pkg!, origin: 'private' as const, installed: null, needsReconsent: false, active: true })),
-    }),
-  };
-  const records = new MemoryExtRecordStore();
-  const versions = new MemoryExtensionVersionStore();
-  const builder = new ExtensionBuilder({ hub: hub as never, repo: repo as never, records, versions });
-  const tables = new ExtTableService({ store: records, repo: { listUsers: async () => [], getFile: async () => null, createNotification: async () => undefined, appendAudit: async () => undefined } as never });
-  return { builder, privates, installed, audits, records, versions, tables, settings: () => settings };
-}
+import { DRAFT, fakeLlm, registry, setup } from './builder-fixtures.js';
 
 const member = { userId: 'u-sato', admin: false };
 const admin = { userId: 'u-admin', admin: true };

@@ -3,7 +3,8 @@
  * 仕様書 第50.8節・第50.9節、ADR-0154、Q-393）。
  *
  * 秘書に「機材の貸し出しを管理したい」と頼むと、業務「拡張機能を作る」がこのツールを呼ぶ。
- * 作った拡張機能の道具は、その拡張機能の表の道具だけで、権限は会社の中に閉じる（社外への送信・お金は扱わない）。
+ * 作った拡張機能の道具は、その拡張機能の表の道具と、M2Office が決めた一覧から選んだ道具だけ（第50.19.5節、Q-405）。
+ * 社外へ送る道具を使うものは入れずに保存し、管理者が見てから入れる。お金は扱わない。
  */
 
 import type { LlmProvider } from '../llm/provider.js';
@@ -32,16 +33,18 @@ async function pick(b: ExtensionBuilderToolContext, ctx: ToolContext, who: Actor
  * 頼みから拡張機能を作る。
  *
  * @remarks
- * 危険度: `write-internal`。会社の中だけで使う拡張機能を入れる（道具は自分の表の道具だけ。社外には何も出ない）。
+ * 危険度: `write-internal`。会社の中で使う拡張機能を入れる。このツール自身は社外に何も出さない。
+ * 作ったものが社外へ送る道具を使うなら、入れずに保存して管理者に知らせる（送るのは、入れた後に業務の承認を通ってから。Q-405）。
  * 一般の利用者が頼んだものは、その人だけが使える形で入る（Q-393）。頼みの文はデータとして扱う。
  */
 export const extensionsBuild: Tool = {
   name: 'extensions.build',
   risk: 'write-internal',
   activityLabel: '拡張機能を作っています',
-  helpText: '頼みから、表で記録を管理する拡張機能（台帳・受付簿・チェックリストなど）を作って入れます。会社の中だけで使い、社外には送りません',
+  helpText: '頼みから、表で記録を管理する拡張機能（台帳・受付簿・チェックリストなど）を作って入れます。社外へ送る道具を使うものは、管理者が確かめてから使えます',
   description: '頼み（request）から、表・画面・スキル・ヘルプを持つ拡張機能を作り、自社専用として入れる。request は本人の頼みを要約せずに渡す。'
-    + '返す path が画面の道。summary・tables をそのまま伝える。ok が false なら reason と problems を伝える',
+    + '返す path が画面の道。summary・tables をそのまま伝える。pending が空でなければ、社外へ送る道具を使うので管理者が確かめてから使えると伝える。'
+    + 'ok が false なら reason と problems を伝える',
   args: { properties: { request: { type: 'string', description: '本人の頼み（何を管理したいか）。要約しない' } }, required: ['request'] },
   async invoke(args, ctx) {
     const b = ctx.extensionBuilder;
@@ -62,9 +65,10 @@ export const extensionsRevise: Tool = {
   name: 'extensions.revise',
   risk: 'write-internal',
   activityLabel: '拡張機能を直しています',
-  helpText: '作った拡張機能を、頼みに合わせて直します（項目を足す・名前を変える・選択肢を変えるなど）。前の版に戻せます',
-  description: '作った拡張機能（extension は ID か名前）を、頼み（request）に合わせて直し、新しい版にする。request は要約しない。'
-    + 'changes（データの扱い）をそのまま伝える。どれを直すか分からなければ extensions.list_own で見る',
+  helpText: '作った拡張機能や会社のスキルを、頼みに合わせて直します（項目を足す・名前を変える・表を足すなど）。前の版に戻せます',
+  description: '拡張機能（extension は ID か名前）を、頼み（request）に合わせて直し、新しい版にする。request は要約しない。'
+    + 'AI が作ったものは全体を直す。人が書いたスキルには表・画面・決まりを足す。公式のスキルには自社専用の写しを作って足す（管理者だけ）。'
+    + 'changes（データの扱い）と pending をそのまま伝える。どれを直すか分からなければ extensions.list_own で見る',
   args: {
     properties: {
       extension: { type: 'string', description: '直す拡張機能の ID か名前' },
@@ -92,8 +96,9 @@ export const extensionsListOwn: Tool = {
   name: 'extensions.list_own',
   risk: 'read',
   activityLabel: '作った拡張機能を見ています',
-  helpText: 'あなたが直せる、作った拡張機能と版を見ます',
-  description: 'その人が直せる自社専用の拡張機能（表を持つもの）と、その版・使える範囲（me は本人だけ・all は会社の全員）・画面の道を返す',
+  helpText: 'あなたが直せる、作った拡張機能・会社のスキルと版を見ます',
+  description: 'その人が直せる拡張機能と、その版・種類（built は AI が作ったもの・skill は人が書いたスキル・official は公式のスキル）・'
+    + '使える範囲（me は本人だけ・all は会社の全員）・画面の道を返す',
   args: { properties: {} },
   async invoke(_args, ctx) {
     const b = ctx.extensionBuilder;

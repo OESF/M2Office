@@ -21,6 +21,6 @@ export {
   type Frontmatter, type SkillPackage,
 } from './skill.js';
 export {
-  ExtensionHub, bundledConnection, consentSnapshot, decodeFiles, encodeFiles, blockedByDisabledTool, BUILTIN_EXTENSIONS, builtinSection,
+  ExtensionHub, bundledConnection, consentSnapshot, consentCovers, decodeFiles, encodeFiles, blockedByDisabledTool, BUILTIN_EXTENSIONS, builtinSection,
   type TenantExtensions, type ExtensionEntry, type ConsentSnapshot, type ExtensionHubDeps, type BuiltinSection,
 } from './hub.js';

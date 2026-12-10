@@ -1029,6 +1029,10 @@ tr.muted td { color: var(--muted); }
 .ext-page.dragging { outline: 2px dashed var(--accent); outline-offset: 6px; border-radius: 8px; }
 .ext-head { display: flex; align-items: center; justify-content: space-between; gap: calc(12px * var(--space-scale)); flex-wrap: wrap; }
 .ext-head h1 { margin-bottom: 0; }
+/* 管理者ページの拡張機能: AI に作ってもらう入口（仕様書 第50.19.5節） */
+.ext-build { display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; margin-bottom: calc(16px * var(--space-scale)); }
+.ext-build textarea { flex: 1 1 320px; min-width: 0; }
+.ext-build .error { flex-basis: 100%; margin: 0; }
 .ext-add { background: var(--accent-soft); border-radius: 8px; padding: calc(4px * var(--space-scale)) calc(14px * var(--space-scale)) calc(12px * var(--space-scale)); margin-bottom: calc(16px * var(--space-scale)); }
 .ext-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: calc(12px * var(--space-scale)); }
 .ext-card.off { opacity: .72; }

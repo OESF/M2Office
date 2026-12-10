@@ -1158,6 +1158,8 @@ export interface ExtensionView {
   active: boolean;
   /** 利用できる人（第16.7節）。 */
   scope: ScopeValue;
+  /** 公式のスキルの写しなら、元の名前・写したときの版・いまの公式の版（仕様書 第50.19.5節）。 */
+  copiedFrom?: { id: string; name: string; version: string; latest: string | null };
   /** 名刺管理の会社の設定（取り込んだ名刺の既定の範囲。仕様書 第27.7節）。名刺管理のときだけある。 */
   cards?: { defaultScope: ContactScope; mailSignature: boolean; bulkMailAdminApproval: boolean; optOuts: number };
   /** サイトの更新の会社の設定（管理者の承認も加えるか。仕様書 第45.6節）。サイトの更新のときだけある。 */

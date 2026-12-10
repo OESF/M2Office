@@ -377,6 +377,10 @@ export function consentSnapshot(pkg: ExtensionPackage): ConsentSnapshot {
 }
 
 /** 同意した権限が、求める権限をすべて含むか。含まなければ再同意が要る。 */
+export function consentCovers(consented: InstalledExtension['consentedPermissions'], wanted: ConsentSnapshot): boolean {
+  return covers(consented, wanted);
+}
+
 function covers(consented: InstalledExtension['consentedPermissions'], wanted: ConsentSnapshot): boolean {
   const had = consented as Partial<ConsentSnapshot>;
   if (!wanted.tools.every((t) => had.tools?.includes(t))) return false;

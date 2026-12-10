@@ -9961,5 +9961,62 @@ console.log('\n■ 142. 宣言で作る拡張機能の決まりとスマホの�
   }
 }
 
+console.log('\n■ 143. 宣言で作る拡張機能の M1（公式のスキルの写し・元を切る・会社の境界・作り方の学びの読み出し。第50.19.5節）');
+{
+  const { default: pg } = await import('pg');
+  const { default: JSZip } = await import('jszip');
+  const owner = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL ?? 'postgres://m2office:m2office@localhost:3105/m2office' });
+  await owner.connect();
+  const OFFICIAL = 'jp.m2office.samples.hello-world';
+  const COPY = 'skill.smoke-hello-own';
+  const before = (await call('a', '/v1/admin/extensions')).body?.items?.find((x) => x.id === OFFICIAL);
+  try {
+    await call('a', `/v1/admin/extensions/${OFFICIAL}/install`, { method: 'POST', body: JSON.stringify({ consent: true }) });
+    await call('a', `/v1/admin/extensions/${OFFICIAL}/enabled`, { method: 'PUT', body: JSON.stringify({ enabled: true }) });
+    const zip = new JSZip();
+    zip.file('SKILL.md', ['---', 'name: smoke-hello-own', 'description: 確認用のあいさつの写し', 'allowed-tools: []', 'metadata:', `  m2office-id: ${COPY}`, '  version: "1.0.0"',
+      `  m2office-copied-from: "${OFFICIAL}@1.0.0"`, '---', '', '# 確認用: あいさつ（自社）', '', 'あいさつに返事をする。', ''].join('\n'));
+    const imp = await call('a', '/v1/admin/extensions/import', { method: 'POST', body: await zip.generateAsync({ type: 'uint8array' }), headers: { 'content-type': 'application/octet-stream' } });
+    const item = (await call('a', '/v1/admin/extensions')).body?.items?.find((x) => x.id === COPY);
+    imp.status === 200 && item?.copiedFrom?.id === OFFICIAL && item.copiedFrom.version === '1.0.0' && item.copiedFrom.latest === '2.1.0' && !item.installed
+      ? ok('公式のスキルの写しは、元の名前と、公式の版が上がったことを一覧に出す') : ng('写しの元が出ない', JSON.stringify(item?.copiedFrom ?? imp.body).slice(0, 300));
+    const inst = await call('a', `/v1/admin/extensions/${COPY}/install`, { method: 'POST', body: JSON.stringify({ consent: true }) });
+    const officialAfter = (await call('a', '/v1/admin/extensions')).body?.items?.find((x) => x.id === OFFICIAL);
+    inst.status === 200 && inst.body?.notices?.some((n) => n.includes('切りました')) && officialAfter?.enabled === false
+      ? ok('写しを入れると、元の公式のスキルを切る（同じ頼みを取り合わない）') : ng('元が切れない', `${inst.status} ${JSON.stringify(inst.body).slice(0, 200)} ${officialAfter?.enabled}`);
+    const audit = await owner.query(`select detail from audit_events where tenant_id = 't-alpha' and action = 'extension.disable' and target_id = $1 order by occurred_at desc limit 1`, [OFFICIAL]);
+    audit.rows[0]?.detail?.copy === COPY ? ok('元を切ったことを、写しの名前とともに監査ログに残す') : ng('監査ログが違う', JSON.stringify(audit.rows));
+    const bList = (await call('b', '/v1/admin/extensions')).body?.items ?? [];
+    !bList.some((x) => x.id === COPY) ? ok('写しはほかの会社には見えない') : ng('ほかの会社に写しが見えた');
+    // 作り方の学び（前に直した頼み）は、版の記録から会社ごとに読む（行単位の制限）
+    await owner.query(`insert into tenant_extension_versions (tenant_id, extension_id, version, files, size_bytes, note, saved_by, saved_at)
+      values ('t-alpha', $1, '9.9.9', '{}'::jsonb, 0, '直した: 確認用に担当の人を足して', 'smoke', now())`, [COPY]);
+    const app = new pg.Client({ connectionString: process.env.DATABASE_URL ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office' });
+    await app.connect();
+    const notesOf = async (tenant) => {
+      await app.query('begin');
+      await app.query(`select set_config('app.tenant_id', $1, true)`, [tenant]);
+      const r = await app.query(`select note from tenant_extension_versions where tenant_id = $1 and starts_with(note, $2) order by saved_at desc limit $3`, [tenant, '直した: ', 10]);
+      await app.query('rollback');
+      return r.rows.map((x) => x.note);
+    };
+    try {
+      const alpha = await notesOf('t-alpha');
+      const beta = await notesOf('t-beta');
+      alpha.includes('直した: 確認用に担当の人を足して') && !beta.includes('直した: 確認用に担当の人を足して')
+        ? ok('前に直した頼みは本人の会社の分だけを読む（ほかの会社からは見えない）') : ng('直した頼みの読み出しが違う', JSON.stringify({ alpha: alpha.slice(0, 3), beta: beta.slice(0, 3) }));
+    } finally {
+      await app.end();
+    }
+  } finally {
+    await call('a', `/v1/admin/extensions/${COPY}`, { method: 'DELETE' }).catch(() => undefined);
+    await owner.query('delete from tenant_extension_versions where extension_id = $1', [COPY]).catch(() => undefined);
+    // 元の公式のスキルを、始める前の状態に戻す
+    if (!before?.installed) await call('a', `/v1/admin/extensions/${OFFICIAL}`, { method: 'DELETE' }).catch(() => undefined);
+    else await call('a', `/v1/admin/extensions/${OFFICIAL}/enabled`, { method: 'PUT', body: JSON.stringify({ enabled: before.enabled }) }).catch(() => undefined);
+    await owner.end();
+  }
+}
+
 console.log('');
 console.log(process.exitCode ? '\x1b[31m一部の確認に失敗しました\x1b[0m' : '\x1b[32mすべての確認を通過しました\x1b[0m');
