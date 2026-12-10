@@ -224,6 +224,7 @@ function Title({ item: x, badge = true }: { item: ExtensionView; badge?: boolean
         <div>
           <strong>{x.name}</strong> <span className="muted small">{x.version}</span>
           {badge && <>{' '}<OriginBadge item={x} /></>}
+          {x.tidied && <>{' '}<span className="badge">メニューから外しています</span></>}
         </div>
         <div className="muted small">提供: {x.publisher.name}{parts.length > 0 && `・${parts.join('・')}`}</div>
         {x.copiedFrom && (

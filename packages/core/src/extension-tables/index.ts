@@ -12,6 +12,8 @@ export * from './rule-runner.js';
 export * from './tools.js';
 export * from './transfer.js';
 export * from './versions.js';
+export * from './usage.js';
+export * from './lifecycle.js';
 export * from './catalog.js';
 export * from './skill-edit.js';
 export * from './builder.js';

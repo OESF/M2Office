@@ -1,7 +1,8 @@
 /**
  * @file 宣言で作る拡張機能の表の API（画面が使う。仕様書 第50.4節・第50.5節、ADR-0154）。
  *
- * - `GET /v1/extension-apps` 使える拡張機能のうち、表を持つものと、その表・項目・画面（宣言が無ければ M2Office が決めたもの）
+ * - `GET /v1/extension-apps` 使える拡張機能のうち、表を持つものと、その表・項目・画面（宣言が無ければ M2Office が決めたもの）。
+ *   使っていないので片付けたもの（`tidied`）は、画面が左のメニューに出さない（第50.19.6節）
  * - `GET /v1/extension-apps/{拡張機能}/tables/{表}/records` 見える範囲の記録を探す（検索・絞り込み・並べ替え・ページ送り・合計）
  * - `POST …/records` 足す・`GET …/records/{ID}` 1 件と参照・`PATCH …/records/{ID}` 直す・`DELETE …/records/{ID}` 削除（30 日は戻せる）
  * - `POST …/records/{ID}/restore` 戻す・`GET …/records/{ID}/history` 変えた記録
@@ -71,10 +72,11 @@ export function extensionAppsRoute(deps: AppDeps) {
 
   app.get('/', async (c) => {
     const { tenant, user } = c.get('ctx');
-    const apps = await appsFor(tenant.id, user.id);
+    const [apps, tidied] = await Promise.all([appsFor(tenant.id, user.id), deps.extensionUsage.tidied(tenant.id)]);
     return c.json({
       apps: apps.map((e) => ({
         id: e.pkg.manifest.id, name: e.pkg.manifest.name, description: e.pkg.manifest.description ?? '', icon: e.pkg.icon, origin: e.origin,
+        tidied: tidied.has(e.pkg.manifest.id),
         tables: (e.pkg.tables ?? []).map((t) => {
           const declared = e.pkg.screens?.find((s) => s.table === t.key);
           const screen = screenFor(t, declared);

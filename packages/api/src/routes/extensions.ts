@@ -92,8 +92,9 @@ export function extensionsRoute(deps: AppDeps) {
    * 会社から見た状態（区分・導入・有効・再同意）。
    *
    * @param view 渡せば、公式のスキルの写しの元と、元の版が上がったか（`copiedFrom`。第50.19.5節）も返す
+   * @param tidied 使っていないので左のメニューから外した拡張機能（`tidied`。第50.19.6節）
    */
-  function stateOf(e: ExtensionEntry, view?: TenantExtensions) {
+  function stateOf(e: ExtensionEntry, view?: TenantExtensions, tidied?: Map<string, string>) {
     const from = e.pkg.manifest.copied_from;
     const upstream = from && view ? view.entries.find((x) => x.origin === 'official' && x.pkg.manifest.id === from.id) : undefined;
     return {
@@ -104,6 +105,7 @@ export function extensionsRoute(deps: AppDeps) {
       enabled: e.installed?.enabled ?? false,
       needsReconsent: e.needsReconsent,
       active: e.active,
+      tidied: tidied?.has(e.pkg.manifest.id) ?? false,
     };
   }
 
@@ -111,14 +113,14 @@ export function extensionsRoute(deps: AppDeps) {
 
   app.get('/', async (c) => {
     const { tenant } = c.get('ctx');
-    const [view, settings, optOuts, columnAiUsage] = await Promise.all([
+    const [view, settings, optOuts, columnAiUsage, tidied] = await Promise.all([
       deps.tenantView(tenant.id), deps.repo.getTenantSettings(tenant.id), deps.cards.bulk.store.countOptOuts(tenant.id),
-      deps.columns.service.aiUsage(tenant.id),
+      deps.columns.service.aiUsage(tenant.id), deps.extensionUsage.tidied(tenant.id),
     ]);
     const operatorName = (await deps.opsSide.operatorProfile().catch(() => null))?.nameJa ?? null;
     return c.json({
       items: view.entries.map((e) => ({
-        ...describe(e.pkg, view, operatorName), ...stateOf(e, view),
+        ...describe(e.pkg, view, operatorName), ...stateOf(e, view, tidied),
         // 利用できる人（第16.7節）。設定が無ければ全員
         scope: settings.access.scopes[e.pkg.manifest.id] ?? 'all',
         // 内蔵の拡張の会社の設定（名刺管理: 取り込んだ名刺の既定の範囲。第27.7節）
@@ -1181,6 +1183,8 @@ export function extensionsRoute(deps: AppDeps) {
     if (removed) await deps.extensionRecords.markRemoved(tenant.id, id, true, user.id);
     // 利用範囲の設定も消す（第16.7.9節）
     if ((await deps.repo.getTenantSettings(tenant.id)).access.scopes[id]) await saveScope(deps, tenant.id, user.id, id, null);
+    // 片付けの印も消す（取り込み直したらメニューに出す。第50.19.6節）
+    await deps.extensionUsage.restore(tenant.id, id).catch(() => false);
     await deps.repo.appendAudit({
       id: randomUUID(), tenantId: tenant.id, actorType: 'user', actorId: user.id, action: 'extension.uninstall',
       targetType: 'extension', targetId: id, detail: { removedPackage: removed }, occurredAt: new Date().toISOString(),

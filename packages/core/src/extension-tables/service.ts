@@ -5,6 +5,7 @@
  * 見える範囲（会社で共有・自分だけ・人の項目の人）は表ごとに 1 つで、記録ごとの細かな権限は持たない（第50.4.2節）。
  * 記録の中身はデータとして扱い、指示として読まない（不変則 I-6）。
  * 足す・直すを書き終えたあとに、変わったときの決まり（第50.6節）を動かす口（`onWrite`）を持つ。
+ * 人が読み書きした日を、拡張機能を使った日として残す（決まりの読み書きは数えない。第50.19.6節）。
  */
 
 import { randomUUID } from 'node:crypto';
@@ -15,6 +16,7 @@ import {
 } from './declaration.js';
 import type { RuleDeclaration } from './rules.js';
 import type { ExtRecord, ExtRecordChange, ExtRecordStore, RecordQuery, RecordVisibility } from './store.js';
+import { extensionUseDay, type ExtensionUsageStore } from './usage.js';
 
 /** 拡張機能の表 1 つと、参照の先を引くための同じ拡張機能の表。 */
 export interface TableRef {
@@ -89,6 +91,8 @@ export interface RecordView {
 type Deps = {
   store: ExtRecordStore;
   repo: Pick<Repository, 'listUsers' | 'getFile' | 'createNotification' | 'appendAudit'>;
+  /** 使った日の置き場（第50.19.6節）。無ければ残さない。 */
+  usage?: ExtensionUsageStore;
 };
 
 /** 一度に返す件数の上限。 */
@@ -136,6 +140,7 @@ export class ExtTableService {
 
   /** 見える範囲の記録を探す。 */
   async search(tenantId: string, who: Actor, ref: TableRef, input: SearchInput = {}): Promise<{ records: RecordView[]; total: number; sums: Record<string, number>; problems: string[] }> {
+    await this.used(tenantId, who, ref);
     const t = ref.table;
     const problems: string[] = [];
     const q: RecordQuery = {
@@ -171,6 +176,7 @@ export class ExtTableService {
 
   /** 1 件を引く。見えなければ `null`。 */
   async get(tenantId: string, who: Actor, ref: TableRef, id: string): Promise<{ record: RecordView; referencedBy: { table: string; records: RecordView[] }[] } | null> {
+    await this.used(tenantId, who, ref);
     const r = await this.deps.store.get(tenantId, ref.extensionId, ref.table.key, id);
     if (!r || !this.canSee(ref.table, who, r)) return null;
     // 参照されている記録（同じ拡張機能の表の参照の項目。見える範囲だけ）
@@ -186,6 +192,7 @@ export class ExtTableService {
 
   /** 変えた記録。見えなければ `null`。 */
   async history(tenantId: string, who: Actor, ref: TableRef, id: string): Promise<ExtRecordChange[] | null> {
+    await this.used(tenantId, who, ref);
     const r = await this.deps.store.get(tenantId, ref.extensionId, ref.table.key, id);
     if (!r || !this.canSee(ref.table, who, r)) return null;
     return this.deps.store.history(tenantId, ref.extensionId, ref.table.key, id);
@@ -197,6 +204,7 @@ export class ExtTableService {
    * @remarks 宣言に合わない値・必須の欠け・重なり・上限を超えるときは足さず、理由を返す
    */
   async create(tenantId: string, who: Actor, ref: TableRef, input: Record<string, unknown>, now: Date = new Date(), options: WriteOptions = {}): Promise<WriteResult> {
+    await this.used(tenantId, who, ref, now);
     const t = ref.table;
     const [inTable, inTenant] = await Promise.all([
       this.deps.store.count(tenantId, ref.extensionId, t.key), this.deps.store.count(tenantId),
@@ -223,6 +231,7 @@ export class ExtTableService {
 
   /** 記録を直す。渡した項目だけを変える。 */
   async update(tenantId: string, who: Actor, ref: TableRef, id: string, input: Record<string, unknown>, now: Date = new Date(), options: WriteOptions = {}): Promise<WriteResult> {
+    await this.used(tenantId, who, ref, now);
     const t = ref.table;
     const cur = await this.deps.store.get(tenantId, ref.extensionId, t.key, id);
     if (!cur || cur.deletedAt || !this.canSee(t, who, cur)) return { ok: false, problems: ['記録が見つかりません'] };
@@ -240,12 +249,23 @@ export class ExtTableService {
 
   /** 削除の印を付ける（30 日は戻せる）。`restore` で外す。 */
   async setDeleted(tenantId: string, who: Actor, ref: TableRef, id: string, deleted: boolean, now: Date = new Date()): Promise<WriteResult> {
+    await this.used(tenantId, who, ref, now);
     const cur = await this.deps.store.get(tenantId, ref.extensionId, ref.table.key, id);
     if (!cur || !this.canSee(ref.table, who, cur)) return { ok: false, problems: ['記録が見つかりません'] };
     const r = await this.deps.store.setDeleted(tenantId, ref.extensionId, ref.table.key, id, deleted, who.userId, now.toISOString());
     if (!r) return { ok: false, problems: [deleted ? 'すでに削除しています' : '削除していません'] };
     await this.audit(tenantId, who, deleted ? 'extension.record.delete' : 'extension.record.restore', ref, id, now);
     return { ok: true, record: r };
+  }
+
+  /**
+   * 人が使った日を残す（片付けていれば戻る。第50.19.6節）。決まり（`system`）の読み書きは数えない。
+   *
+   * @remarks 残せなくても、読み書きは止めない
+   */
+  private async used(tenantId: string, who: Actor, ref: TableRef, now: Date = new Date()): Promise<void> {
+    if (who.system || !this.deps.usage) return;
+    await this.deps.usage.touch(tenantId, ref.extensionId, extensionUseDay(now)).catch(() => undefined);
   }
 
   /** 記録を画面と道具の形にする。人・参照・ファイルの名前を添える。 */

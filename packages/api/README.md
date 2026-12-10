@@ -440,7 +440,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `POST /v1/memos` | 打ったメモを残す（`text`）。秘書の推論が種類・知らせる時刻・期限を読み取る。201 |
 | `POST /v1/memos/audio` | 声のメモ（16 kHz・モノラル・16 ビットの PCM。3 分まで）を文字にして残す。録音は置き場に残さない。録音を文字にできない会社では 400。201 |
 | `POST /v1/memos/:id/(done\|cancel\|reopen\|snooze)` | 済み・やめる・戻す・あとで（`minutes`。省けば 30 分後）。ほかの人・ほかの会社のメモは 404 |
-| `GET /v1/extension-apps` | 本人が使える、表を持つ拡張機能と、表・項目・画面（宣言が無ければ M2Office が決めた列・絞り込み・合計）・スマホのページ（`mobile`。バーコードの項目が無い表は `null`）。仕様書 第50.5節 |
+| `GET /v1/extension-apps` | 本人が使える、表を持つ拡張機能と、表・項目・画面（宣言が無ければ M2Office が決めた列・絞り込み・合計）・スマホのページ（`mobile`。バーコードの項目が無い表は `null`）・使っていないので左のメニューから外しているか（`tidied`。表を読み書きすれば戻る）。仕様書 第50.5節・第50.19.6節 |
 | `GET /v1/extension-apps/people` | 人の項目で選べる、会社の利用者（ID と名前だけ） |
 | `GET /v1/extension-apps/own` | 本人が直せる、作った拡張機能と版（一般の利用者は自分が作って自分だけが使うもの、管理者はすべて） |
 | `POST /v1/extension-apps/:ext/share` | 会社の全員に出す・本人だけに戻す（`to`: `all`／`me`）。管理者だけ（それ以外は 403）。Q-393 |
@@ -506,7 +506,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `GET /v1/unsubscribe/:token`・`POST /v1/unsubscribe/:token` | まとめてのメールの配信の停止（ログイン不要。鍵は会社とアドレスを暗号化したもの。GET は「配信を停止する」の画面、POST で止める。`List-Unsubscribe-Post` も同じ URL。仕様書 第27.9.1節） |
 | `GET /v1/oauth/connection/callback` | 認証の要る会社の接続（Slack など）の相手からの戻り（ログイン不要。state で照合し、認可を暗号化して保存して個人設定へ戻す。仕様書 第12.11.6.3節） |
 | `GET /v1/admin/google-permissions` | 管理者: この会社の業務が求める Google の権限と段階（制限付きかどうか）、使うツールと業務 |
-| `GET /v1/admin/extensions` | 管理者: 拡張機能の一覧（公式・自社専用）、構成要素、必要な権限の説明、導入と有効・無効の状態。公式のスキルの写しは `copiedFrom`（元の ID・名前・写したときの版・いまの公式の版 `latest`。第50.19.5節） |
+| `GET /v1/admin/extensions` | 管理者: 拡張機能の一覧（公式・自社専用）、構成要素、必要な権限の説明、導入と有効・無効の状態。公式のスキルの写しは `copiedFrom`（元の ID・名前・写したときの版・いまの公式の版 `latest`。第50.19.5節）。左のメニューから外しているものは `tidied`（第50.19.6節） |
 | `POST /v1/admin/extensions/import` | 管理者: `.m2ext` を取り込む（本文はファイルのバイト列。5 MB まで）。検証を通らなければ `problems` を返す |
 | `POST /v1/admin/extensions/:id/install` | 管理者: 同意して導入（本文に `consent: true`）。導入すると有効になる。同梱の接続は会社の接続として登録する（同じ ID が別の接続先で登録済みなら `notices` で知らせる）。公式のスキルの写しを入れると、元の公式のスキルを切る（`notices` で知らせ、監査ログに残す。第50.19.5節） |
 | `PUT /v1/admin/extensions/:id/enabled` | 管理者: 有効・無効の切り替え（本文に `enabled`）。権限が増えた版は 409。内蔵の拡張（名刺管理・在庫管理）は会社の設定で入り切りし、データは消さない（導入と削除は 409。仕様書 第12.13節） |
@@ -537,7 +537,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `GET /v1/admin/connections/mcp/:id/tools/:tool/impact` | 管理者: そのツールを止めると使えなくなる業務の名前と、飛ばす定時実行の数（仕様書 第6.6.3.1節） |
 | `PUT /v1/admin/connections/mcp/:id/tools/:tool/enabled` | 管理者: ツールを 1 つ、有効または無効にする。止めたツールを使う業務はメニュー・秘書・定時実行・API から消える。動いている実行は止めない |
 | `DELETE /v1/admin/connections/mcp/:id` | 管理者: 会社の接続を消す。そのツールを使う業務は使えなくなる |
-| `DELETE /v1/admin/extensions/:id` | 管理者: 削除する。自社専用のものは取り込んだファイルも消す |
+| `DELETE /v1/admin/extensions/:id` | 管理者: 削除する。自社専用のものは取り込んだファイルも消す（片付けた印も消す。第50.19.6節） |
 | `GET /v1/admin/groups` | 管理者: グループの一覧（所属する人と、割り当て先の区画・業務を含む。第16.7節） |
 | `POST /v1/admin/groups` | 管理者: グループを作る（名前は会社の中で重ならない） |
 | `PATCH /v1/admin/groups/:id` | 管理者: グループの名前・説明を変える |

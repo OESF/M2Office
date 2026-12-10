@@ -1,13 +1,14 @@
 /**
  * @file AI が拡張機能を作る処理のテストで共に使う部品（決まった答えを返す推論・偽の置き場・機材の貸し出しの下書き）。
  *
- * @see 仕様書 第50.8節・第50.19.5節
+ * @see 仕様書 第50.8節・第50.19.5節・第50.19.6節
  */
 
-import { DEFAULT_TENANT_SETTINGS, type TenantSettings } from '@m2office/shared';
+import { DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, type TenantSettings } from '@m2office/shared';
 import {
-  BUILTIN_TOOLS, ExtTableService, ExtensionBuilder, MemoryExtRecordStore, MemoryExtensionVersionStore, ToolRegistry,
-  decodeFiles, loadExtensionFiles, type ExtensionPackage, type InstalledExtension, type LlmProvider, type PrivateExtension,
+  BUILTIN_TOOLS, ExtTableService, ExtensionBuilder, ExtensionLifecycle, MemoryExtRecordStore, MemoryExtensionUsageStore, MemoryExtensionVersionStore,
+  MemoryRuleFiringStore, ToolRegistry, decodeFiles, loadExtensionFiles,
+  type ConversationDigest, type ExtensionPackage, type InstalledExtension, type LlmProvider, type PrivateExtension,
 } from '../src/index.js';
 
 /** 内蔵のツールの登録簿。 */
@@ -36,6 +37,7 @@ export const DRAFT = {
 /** 決まった答えを順に返す推論。 */
 export function fakeLlm(answers: string[]): LlmProvider & { calls: number } {
   const llm = {
+    name: 'fake',
     calls: 0,
     async complete() { llm.calls++; return { text: answers.shift() ?? '{}', tokensUsed: 0 }; },
   };
@@ -50,6 +52,9 @@ export function setup(official: ExtensionPackage[] = []) {
   const records_: InstalledExtension[] = [];
   const audits: string[] = [];
   const notifications: { userId: string; title: string; body: string }[] = [];
+  const auditRows: { action: string; occurredAt: string }[] = [];
+  const digests: ConversationDigest[] = [];
+  const learningOff = new Set<string>();
   const repo = {
     listPrivateExtensions: async () => privates,
     savePrivateExtension: async (p: PrivateExtension) => { const i = privates.findIndex((x) => x.extensionId === p.extensionId); if (i >= 0) privates[i] = p; else privates.push(p); },
@@ -66,7 +71,11 @@ export function setup(official: ExtensionPackage[] = []) {
       { id: 'u-sato', tenantId: 't1', email: 's@x.example', displayName: '佐藤', roles: ['member'], status: 'active' },
     ],
     createNotification: async (n: { userId: string; title: string; body: string }) => { notifications.push(n); },
-    appendAudit: async (e: { action: string }) => { audits.push(e.action); },
+    appendAudit: async (e: { action: string; occurredAt: string }) => { audits.push(e.action); auditRows.push(e); },
+    listAuditSince: async (_t: string, actions: string[], limit: number) => auditRows.filter((a) => actions.includes(a.action)).reverse().slice(0, limit),
+    listUserGroupIds: async () => [],
+    getUserSettings: async (_t: string, userId: string) => ({ ...DEFAULT_USER_SETTINGS, memory: { ...DEFAULT_USER_SETTINGS.memory, learning: !learningOff.has(userId) } }),
+    listConversationDigests: async (_t: string, userId: string, limit: number) => digests.filter((d) => d.userId === userId).sort((a, b) => b.day.localeCompare(a.day)).slice(0, limit),
     getTenantSettings: async () => settings,
     saveTenantSettings: async (_t: string, section: keyof TenantSettings, v: unknown) => { settings = { ...settings, [section]: v }; },
   };
@@ -74,16 +83,30 @@ export function setup(official: ExtensionPackage[] = []) {
     validateImport: async (_t: string, files: Map<string, Uint8Array>) => loadExtensionFiles(files, registry, {}),
     forTenant: async () => ({
       registry,
+      isAvailable: () => true,
       entries: [
         ...official.map((pkg) => ({ pkg, origin: 'official' as const, installed: records_.find((r) => r.extensionId === pkg.manifest.id) ?? null, needsReconsent: false, active: true })),
-        ...privates.map((p) => ({ pkg: loadExtensionFiles(decodeFiles(p.files), registry, {}).pkg!, origin: 'private' as const, installed: records_.find((r) => r.extensionId === p.extensionId) ?? null, needsReconsent: false, active: true })),
+        // 自社専用のものは、入っていて有効なときだけ使える（入れずに保存しただけのものは使えない）
+        ...privates.map((p) => {
+          const rec = records_.find((r) => r.extensionId === p.extensionId) ?? null;
+          return { pkg: loadExtensionFiles(decodeFiles(p.files), registry, {}).pkg!, origin: 'private' as const, installed: rec, needsReconsent: false, active: !!rec?.enabled };
+        }),
       ],
     }),
   };
   const records = new MemoryExtRecordStore();
   const versions = new MemoryExtensionVersionStore();
-  const builder = new ExtensionBuilder({ hub: hub as never, repo: repo as never, records, versions });
-  const tables = new ExtTableService({ store: records, repo: { listUsers: async () => [], getFile: async () => null, createNotification: async () => undefined, appendAudit: async () => undefined } as never });
-  return { builder, privates, installed, installedRecords: records_, audits, notifications, records, versions, tables, settings: () => settings };
+  const usage = new MemoryExtensionUsageStore();
+  const firings = new MemoryRuleFiringStore();
+  const builder = new ExtensionBuilder({ hub: hub as never, repo: repo as never, records, versions, usage });
+  const tables = new ExtTableService({ store: records, usage, repo: { listUsers: async () => [], getFile: async () => null, createNotification: async () => undefined, appendAudit: async () => undefined } as never });
+  /** 使い捨てと定着の処理。`llm` は先回りの推論（作る推論も同じものを使う）。 */
+  const lifecycle = (llm: LlmProvider) => new ExtensionLifecycle({
+    hub: hub as never, repo: repo as never, usage, firings, versions, builder, llmFor: async () => llm,
+  });
+  return {
+    builder, privates, installed, installedRecords: records_, audits, notifications, records, versions, tables, usage, firings, digests, learningOff, lifecycle,
+    settings: () => settings,
+  };
 }
 

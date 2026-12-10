@@ -374,6 +374,8 @@ export interface ExtApp {
   name: string;
   description: string;
   origin: string;
+  /** 使っていないので左のメニューから外している（使えば戻る。仕様書 第50.19.6節）。 */
+  tidied?: boolean;
   tables: ExtTable[];
 }
 
@@ -397,6 +399,8 @@ export interface OwnExtension {
   scope: 'me' | 'all' | 'some';
   tables: string[];
   path: string;
+  /** 使っていないので左のメニューから外している（仕様書 第50.19.6節）。 */
+  tidied?: boolean;
   versions: { version: string; note: string; savedAt: string }[];
 }
 
@@ -1160,6 +1164,8 @@ export interface ExtensionView {
   scope: ScopeValue;
   /** 公式のスキルの写しなら、元の名前・写したときの版・いまの公式の版（仕様書 第50.19.5節）。 */
   copiedFrom?: { id: string; name: string; version: string; latest: string | null };
+  /** 使っていないので左のメニューから外している（仕様書 第50.19.6節）。 */
+  tidied?: boolean;
   /** 名刺管理の会社の設定（取り込んだ名刺の既定の範囲。仕様書 第27.7節）。名刺管理のときだけある。 */
   cards?: { defaultScope: ContactScope; mailSignature: boolean; bulkMailAdminApproval: boolean; optOuts: number };
   /** サイトの更新の会社の設定（管理者の承認も加えるか。仕様書 第45.6節）。サイトの更新のときだけある。 */

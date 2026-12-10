@@ -159,6 +159,7 @@
 | `docs.share` | write-internal | `drive.file`（機密でない） | 作った文書を、会社の中で共有するか、自分だけにするかを切り替えます。社外には共有しません |
 | `drive.share_company` | write-internal | `drive.file`（機密でない） | M2Office で作ったファイルを、会社の全員が閲覧できるようにします。社外の人は見られません。リンクで誰にでも公開することはしません |
 | `extensions.build` | write-internal | — | 頼みから、表で記録を管理する拡張機能（台帳・受付簿・チェックリストなど）を作って入れます。社外へ送る道具を使うものは、管理者が確かめてから使えます |
+| `extensions.restore` | write-internal | — | 使っていないのでメニューから外した拡張機能を、左のメニューに戻します |
 | `extensions.revise` | write-internal | — | 作った拡張機能や会社のスキルを、頼みに合わせて直します（項目を足す・名前を変える・表を足すなど）。前の版に戻せます |
 | `extensions.rollback` | write-internal | — | 作った拡張機能を前の版に戻します（戻した中身で新しい版を作ります） |
 | `extensions.share` | write-internal | — | 作った拡張機能を、会社の全員が使えるようにします（管理者だけ） |
@@ -364,7 +365,8 @@
 | `decisions.start` | `topic`（必須）: お題（経営者の言葉）、`turns`: ターン数（1〜30。既定 10）、`crossCheck`: 突き合わせるか、`fileId`: 材料にする添付のファイルの ID |
 | `docs.share` | `draftId`（必須）: 文書の ID（docs.draft の draftId か docs.list の id）、`sharing`（必須）: 「会社で共有」か「自分だけ」 |
 | `drive.share_company` | `fileId`（必須）: ファイルの ID（docs.create の結果の file.id） |
-| `extensions.build` | `request`（必須）: 本人の頼み（何を管理したいか）。要約しない |
+| `extensions.build` | `request`（必須）: 本人の頼み（何を管理したいか）。要約しない、`fresh`: 似たものを探さずに新しく作る（本人が新しく作ってと言ったときだけ） |
+| `extensions.restore` | `extension`（必須）: 戻す拡張機能の ID か名前 |
 | `extensions.revise` | `extension`（必須）: 直す拡張機能の ID か名前、`request`（必須）: 直したいこと（例: 返す予定日を足して） |
 | `extensions.rollback` | `extension`（必須）: 拡張機能の ID か名前、`version`: 戻す版（例: 1.0.0）。省けば 1 つ前 |
 | `extensions.share` | `extension`（必須）: 拡張機能の ID か名前、`to`（必須）: 使える人（all・me） |

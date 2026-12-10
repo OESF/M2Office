@@ -10018,5 +10018,60 @@ console.log('\n■ 143. 宣言で作る拡張機能の M1（公式のスキル�
   }
 }
 
+console.log('\n■ 144. 宣言で作る拡張機能の M2（使った日・片付けたものをメニューから外す・使えば戻る・会社の境界。第50.19.6節）');
+{
+  const { default: pg } = await import('pg');
+  const { default: JSZip } = await import('jszip');
+  const owner = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL ?? 'postgres://m2office:m2office@localhost:3105/m2office' });
+  await owner.connect();
+  const EXT = 'skill.smoke-tidy';
+  try {
+    const zip = new JSZip();
+    zip.file('SKILL.md', ['---', 'name: smoke-tidy', 'description: 確認用の来客の受付', 'metadata:', `  m2office-id: ${EXT}`, '  version: "1.0.0"', '  m2office-built: "true"', '---', '', '# 確認用: 来客の受付', '', '来客を表に記録する。', ''].join('\n'));
+    zip.file('tables/visits.json', JSON.stringify({ name: '来客', scope: 'shared', fields: [{ key: 'who', name: '相手', type: 'text', required: true }] }));
+    const imp = await call('a', '/v1/admin/extensions/import', { method: 'POST', body: await zip.generateAsync({ type: 'uint8array' }), headers: { 'content-type': 'application/octet-stream' } });
+    const inst = await call('a', `/v1/admin/extensions/${EXT}/install`, { method: 'POST', body: JSON.stringify({ consent: true }) });
+    imp.status === 200 && inst.status < 300 ? ok('AI が作った印のある拡張機能を取り込んで入れられる') : ng('取り込めない', `${imp.status} ${JSON.stringify(imp.body).slice(0, 200)} ${inst.status}`);
+    // ワーカーが片付けたのと同じ印を置く（30 日は待てないため）
+    await owner.query(`insert into extension_tidied (tenant_id, extension_id) values ('t-alpha', $1) on conflict do nothing`, [EXT]);
+    const list = await call('a', '/v1/extension-apps', {}, 'member');
+    const admin = (await call('a', '/v1/admin/extensions')).body?.items?.find((x) => x.id === EXT);
+    list.body?.apps?.find((x) => x.id === EXT)?.tidied === true && admin?.tidied === true
+      ? ok('片付けたものは、一覧に「メニューから外している」と出る（画面は左のメニューに出さない）') : ng('片付けた印が出ない', JSON.stringify(list.body?.apps?.find((x) => x.id === EXT)).slice(0, 200));
+    const rec = await call('a', `/v1/extension-apps/${EXT}/tables/visits/records`, {}, 'member');
+    const after = await call('a', '/v1/extension-apps', {}, 'member');
+    rec.status === 200 && after.body?.apps?.find((x) => x.id === EXT)?.tidied === false ? ok('開いて使えば、メニューに戻る') : ng('使っても戻らない', `${rec.status}`);
+    const days = await owner.query('select tenant_id, to_char(day, \'YYYY-MM-DD\') as day from extension_use_days where extension_id = $1', [EXT]);
+    days.rows.length === 1 && days.rows[0].tenant_id === 't-alpha' ? ok('使った日を、日付だけ 1 日 1 行残す') : ng('使った日が違う', JSON.stringify(days.rows));
+    const bApps = await call('b', '/v1/extension-apps');
+    !(bApps.body?.apps ?? []).some((x) => x.id === EXT) ? ok('ほかの会社には見えない') : ng('ほかの会社に見えた');
+    const rls = await (async () => {
+      const app2 = new pg.Client({ connectionString: process.env.DATABASE_URL ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office' });
+      await app2.connect();
+      try {
+        await owner.query(`insert into extension_tidied (tenant_id, extension_id) values ('t-alpha', $1) on conflict do nothing`, [EXT]);
+        await app2.query('begin');
+        await app2.query(`select set_config('app.tenant_id', 't-beta', true)`);
+        const a = await app2.query('select count(*)::int as n from extension_use_days where extension_id = $1', [EXT]);
+        const b = await app2.query('select count(*)::int as n from extension_tidied where extension_id = $1', [EXT]);
+        await app2.query('rollback');
+        return a.rows[0].n + b.rows[0].n;
+      } finally {
+        await app2.end();
+      }
+    })();
+    rls === 0 ? ok('使った日と片付けた印は、ほかの会社からは見えない（行単位の制限）') : ng(`ほかの会社から見えた（${rls}）`);
+    await call('a', `/v1/admin/extensions/${EXT}`, { method: 'DELETE' });
+    const left = await owner.query('select count(*)::int as n from extension_tidied where extension_id = $1', [EXT]);
+    left.rows[0].n === 0 ? ok('削除すると片付けた印も消す（取り込み直せばメニューに出る）') : ng('片付けた印が残った');
+  } finally {
+    await call('a', `/v1/admin/extensions/${EXT}`, { method: 'DELETE' }).catch(() => undefined);
+    for (const t of ['extension_records', 'extension_removals', 'tenant_extension_versions', 'extension_use_days', 'extension_tidied']) {
+      await owner.query(`delete from ${t} where extension_id = $1`, [EXT]).catch(() => undefined);
+    }
+    await owner.end();
+  }
+}
+
 console.log('');
 console.log(process.exitCode ? '\x1b[31m一部の確認に失敗しました\x1b[0m' : '\x1b[32mすべての確認を通過しました\x1b[0m');

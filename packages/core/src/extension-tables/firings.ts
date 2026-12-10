@@ -34,6 +34,8 @@ export interface RuleFiringStore {
   forRecord(tenantId: string, extensionId: string, recordId: string, limit: number): Promise<RuleFiring[]>;
   /** 古い記録を消す（90 日）。 */
   purge(tenantId: string, before: string): Promise<number>;
+  /** 拡張機能ごとの、決まりが最後に動いた時刻（失敗の知らせの印は除く。片付けるかの判断に使う。第50.19.6節）。 */
+  lastFired(tenantId: string): Promise<Map<string, string>>;
 }
 
 type Row = { extension_id: string; rule_key: string; record_id: string; occurrence: string; fired_at: Date | string; result: RuleFiring['result']; detail: Record<string, unknown> };
@@ -99,6 +101,14 @@ export class PostgresRuleFiringStore implements RuleFiringStore {
   async purge(tenantId: string, before: string): Promise<number> {
     return this.tx(tenantId, async (c) => (await c.query(`delete from extension_rule_firings where tenant_id = $1 and fired_at < $2`, [tenantId, before])).rowCount ?? 0);
   }
+
+  async lastFired(tenantId: string): Promise<Map<string, string>> {
+    return this.tx(tenantId, async (c) => {
+      const res = await c.query<{ extension_id: string; at: Date | string }>(
+        `select extension_id, max(fired_at) as at from extension_rule_firings where tenant_id = $1 and record_id <> '!failure' group by extension_id`, [tenantId]);
+      return new Map(res.rows.map((r) => [r.extension_id, isoOf(r.at)]));
+    });
+  }
 }
 
 /** 自動テスト用のメモリの置き場。 */
@@ -129,5 +139,14 @@ export class MemoryRuleFiringStore implements RuleFiringStore {
     let n = 0;
     for (let i = this.rows.length - 1; i >= 0; i--) if (this.rows[i]!.tenantId === tenantId && this.rows[i]!.firedAt < before) { this.rows.splice(i, 1); n++; }
     return n;
+  }
+
+  async lastFired(tenantId: string): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    for (const r of this.rows) {
+      if (r.tenantId !== tenantId || r.recordId === '!failure') continue;
+      if ((out.get(r.extensionId) ?? '') < r.firedAt) out.set(r.extensionId, r.firedAt);
+    }
+    return out;
   }
 }
