@@ -1352,7 +1352,10 @@ export class InventoryService {
       .sort((a, b) => {
         const pa = supplier && (a.supplierName.includes(supplier) || supplier.includes(a.supplierName)) ? 0 : 1;
         const pb = supplier && (b.supplierName.includes(supplier) || supplier.includes(b.supplierName)) ? 0 : 1;
-        return pa - pb || (a.orderedAt ?? a.createdAt).localeCompare(b.orderedAt ?? b.createdAt);
+        // 同じ時刻に記録した発注は、発注番号（会社ごと・月ごとの連番）の若い順にする。
+        // 時刻だけで比べると、続けて記録した発注の前後が置き場の並びで入れ替わる。番号は数として比べる（1000 番を超えても崩れない）
+        return pa - pb || (a.orderedAt ?? a.createdAt).localeCompare(b.orderedAt ?? b.createdAt)
+          || a.number.localeCompare(b.number, 'en', { numeric: true });
       });
     let rest = qty;
     const touched = new Set<string>();
