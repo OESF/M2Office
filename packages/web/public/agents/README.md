@@ -9,7 +9,7 @@
 このディレクトリに、次の名前で置いてください。
 
 ```
-agent01.png ～ agent60.png
+agent01.png ～ agent80.png
 ```
 
 置いた画像は `/agents/agent01.png` として配信されます。
@@ -82,7 +82,7 @@ agent01.png ～ agent60.png
 | 58 | 会社の見た目（`company-design`） | 公式のカタログ |
 | 59 | 拡張機能を作る（`extension-builder`） | 公式のカタログ |
 
-**未使用: 60**
+**未使用: 60〜80**
 
 ### 業務を足すとき
 
@@ -96,7 +96,7 @@ agent01.png ～ agent60.png
 `face` を書かない定義（会社が後から入れた拡張機能の業務）は、ID から機械的に決めます（`agentFace()`）。
 ダッシュボードに並べるときは、ここで使っている番号と重ならないように、次の空いている番号にずらします（`assignAgentFaces()`）。
 
-61 個目が要るようになったら、画像を足したうえで
+81 個目が要るようになったら、画像を足したうえで
 `packages/shared/src/types/agent.ts` の `AGENT_FACE_COUNT` を増やしてください。
 枚数を増やすと、`face` を書かない業務の絵（ID から決まる番号）が一度だけ入れ替わります。
 
