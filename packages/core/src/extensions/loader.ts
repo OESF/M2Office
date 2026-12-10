@@ -19,6 +19,8 @@ import { buildSkillPackage, SKILL_FOLDER_ENTRY, type SkillPackage } from './skil
 import {
   checkConnector, connectionPlaceholder, connectorToolName, connectorTools, type ConnectorDeclaration,
 } from './connectors.js';
+import { readDeclarations, type ScreenDeclaration, type TableDeclaration } from '../extension-tables/declaration.js';
+import { tableTools } from '../extension-tables/tools.js';
 
 /** 拡張機能のマニフェスト（仕様書 第12.3節）。 */
 export interface ExtensionManifest {
@@ -55,6 +57,10 @@ export interface ExtensionPackage {
   agents: AgentDefinition[];
   /** コネクタの宣言（仕様書 第12.11節）。 */
   connectors: ConnectorDeclaration[];
+  /** 表の宣言（仕様書 第50.4節）。内蔵の拡張は持たない。 */
+  tables?: TableDeclaration[];
+  /** 画面の宣言（仕様書 第50.5節）。省いた表の画面は M2Office が作る。 */
+  screens?: ScreenDeclaration[];
   /** 管理者向けの説明（`README.md`）。 */
   readme: string | null;
   /** アイコン（`icon.png`）。`data:` URL。内蔵の拡張は、画面の置き場の画像のパス（`/extensions/{名前}.png`。256×256 の PNG）。 */
@@ -88,6 +94,9 @@ const ALLOWED_FILES = [
   /^(?!scripts\/)[^.][^]*\.(md|markdown|txt)$/i,
   /^connectors\/[^/]+\.json$/,
   /^evals\/[^/]+\.json$/,
+  // 表と画面の宣言（第50.3節）。JSON の宣言だけで、画面のコードは持ち込まない（不変則 I-7）
+  /^tables\/[^/]+\.json$/,
+  /^screens\/[^/]+\.json$/,
   /^help\/[^/]+\.md$/,
   /^README\.md$/,
   /^icon\.png$/,
@@ -260,10 +269,15 @@ function loadPackageFiles(
       }
     }
   }
-  // この拡張機能の中で使えるツール = 内蔵のツール + この拡張機能のコネクタのツール + 会社の接続のツール（仮）
+  // 表と画面の宣言（第50.4節・第50.5節）
+  const declarations = readDeclarations(
+    new Map([...files.keys()].filter((k) => /^(tables|screens)\/[^/]+\.json$/.test(k)).map((k) => [k, text(k)])), manifest.id);
+  problems.push(...declarations.problems);
+  // この拡張機能の中で使えるツール = 内蔵のツール + この拡張機能のコネクタのツール + 会社の接続のツール（仮）+ 表の道具
   const local = registry.extend([
     ...connectors.flatMap((c) => connectorTools(c)),
     ...(manifest.permissions.connections ?? []).map((n) => connectionPlaceholder(n)),
+    ...tableTools(manifest.id, manifest.name, declarations.tables),
   ]);
   const unknown = manifest.permissions.tools.filter((t) => !local.get(t));
   if (unknown.length > 0) {
@@ -283,8 +297,8 @@ function loadPackageFiles(
   const localIds = new Set<string>();
   const takenAgents = new Set(options.takenAgents ?? []);
   const agentFiles = under('agents', '.json');
-  if (agentFiles.length === 0 && connectors.length === 0) {
-    problems.push('業務エージェント（agents/*.json）かコネクタ（connectors/*.json）が 1 つ以上必要です');
+  if (agentFiles.length === 0 && connectors.length === 0 && declarations.tables.length === 0) {
+    problems.push('業務エージェント（agents/*.json）・コネクタ（connectors/*.json）・表（tables/*.json）のどれかが 1 つ以上必要です');
   }
   for (const f of agentFiles) {
     const raw = json<AgentDefinition>(f);
@@ -316,7 +330,10 @@ function loadPackageFiles(
     else icon = `data:image/png;base64,${Buffer.from(png).toString('base64')}`;
   }
   const readme = files.has('README.md') ? text('README.md') : null;
-  return { pkg: { manifest, agents, connectors, readme, icon, dir: null }, problems };
+  return {
+    pkg: { manifest, agents, connectors, readme, icon, dir: null, ...(declarations.tables.length > 0 ? { tables: declarations.tables, screens: declarations.screens } : {}) },
+    problems,
+  };
 }
 
 /** マニフェストの必須項目を確かめる（仕様書 第12.9.2節 検証 1）。 */

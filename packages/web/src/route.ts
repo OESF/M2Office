@@ -52,6 +52,8 @@ export type Route =
   | { kind: 'mail'; threadId: string | null }
   /** Webの分析（仕様書 第34.18節）。`month`（YYYY-MM）があればその月の便り。 */
   | { kind: 'webReview'; month: string | null }
+  /** 宣言で作る拡張機能の表（仕様書 第50.5節）。`/x/{拡張機能}/{表}/{記録}`。表と記録は省ける。 */
+  | { kind: 'extApp'; extensionId: string; table: string | null; recordId: string | null }
   | { kind: 'settings'; section: string | null }
   | { kind: 'help'; articleId: string | null }
   | { kind: 'unknown' };
@@ -75,6 +77,12 @@ const id = (v: string | undefined) => (v !== undefined && ID.test(v) ? v : null)
  */
 export function parseRoute(pathname: string): Route {
   const [head, second, ...rest] = segments(pathname);
+  if (head === 'x') {
+    const [table, recordId, ...more] = rest;
+    const ext = id(second);
+    if (!ext || more.length > 0 || (table !== undefined && !id(table)) || (recordId !== undefined && !id(recordId))) return { kind: 'unknown' };
+    return { kind: 'extApp', extensionId: ext, table: table ?? null, recordId: recordId ?? null };
+  }
   if (rest.length > 0) return { kind: 'unknown' };
   switch (head) {
     case undefined: return { kind: 'home' };
@@ -135,6 +143,7 @@ export function routePath(route: Route): string {
     case 'mail': return route.threadId ? `/mail/${enc(route.threadId)}` : '/mail';
     case 'printDesigns': return route.designId ? `/print-designs/${enc(route.designId)}` : '/print-designs';
     case 'webReview': return route.month ? `/web-review/${enc(route.month)}` : '/web-review';
+    case 'extApp': return `/x/${enc(route.extensionId)}${route.table ? `/${enc(route.table)}${route.recordId ? `/${enc(route.recordId)}` : ''}` : ''}`;
     case 'settings': return route.section ? `/settings/${enc(route.section)}` : '/settings';
     case 'help': return route.articleId ? `/help/${enc(route.articleId)}` : '/help';
   }

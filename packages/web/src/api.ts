@@ -264,6 +264,9 @@ export interface LiveRecordingView {
   nextSeq: number;
 }
 
+/** 宣言で作る拡張機能の表の道。 */
+const extBase = (ext: string, table: string) => `/extension-apps/${encodeURIComponent(ext)}/tables/${encodeURIComponent(table)}`;
+
 /** ファイルを送る（multipart。既定は POST）。失敗なら ApiError（`problems` つき）。 */
 async function postForm<T>(path: string, form: FormData, method: 'POST' | 'PUT' = 'POST'): Promise<T> {
   const res = await fetch(`/v1${path}`, {
@@ -319,6 +322,63 @@ function saveBlob(blob: Blob, name: string): void {
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** 宣言で作る拡張機能の表の項目（仕様書 第50.4.1節）。 */
+export interface ExtField {
+  key: string;
+  name: string;
+  type: 'text' | 'longtext' | 'number' | 'date' | 'datetime' | 'choice' | 'bool' | 'person' | 'file' | 'barcode' | 'ref';
+  required?: boolean;
+  unique?: boolean;
+  default?: unknown;
+  search?: boolean;
+  choices?: string[];
+  multiple?: boolean;
+  decimals?: number;
+  unit?: string;
+  table?: string;
+}
+
+/** 宣言で作る拡張機能の表と、その画面（仕様書 第50.5節）。 */
+export interface ExtTable {
+  key: string;
+  name: string;
+  scope: 'shared' | 'mine' | 'people';
+  fields: ExtField[];
+  screen: { table: string; fields: string[]; list: { columns: string[]; filters: string[]; sums: string[]; sort?: { field: string; dir?: 'asc' | 'desc' } } };
+}
+
+/** 表を持つ拡張機能（左の「業務」の並びに出す）。 */
+export interface ExtApp {
+  id: string;
+  name: string;
+  description: string;
+  origin: string;
+  tables: ExtTable[];
+}
+
+/** 表の記録 1 件。人・参照・ファイルの名前は `labels`（ID → 名前）。 */
+export interface ExtRecordView {
+  id: string;
+  title: string;
+  values: Record<string, unknown>;
+  labels: Record<string, string>;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
+/** 作った拡張機能（その人が直せるもの）。 */
+export interface OwnExtension {
+  id: string;
+  name: string;
+  version: string;
+  scope: 'me' | 'all' | 'some';
+  tables: string[];
+  path: string;
+  versions: { version: string; note: string; savedAt: string }[];
 }
 
 /** API が返した業務上のエラー。画面では平易な文言として表示する。 */
@@ -1930,6 +1990,37 @@ export const api = {
     /** 受注にする（同じ見積書からの受注があれば `duplicate: true`）。 */
     toOrder: (id: string) => call<{ order: SalesOrder; duplicate: boolean }>(`/quotes/${encodeURIComponent(id)}/order`, { method: 'POST', body: '{}' }),
     pdfUrl: (id: string, download = false) => `/v1/quotes/${encodeURIComponent(id)}/pdf${download ? '?download=1' : ''}`,
+  },
+  /** 宣言で作る拡張機能の表と記録（仕様書 第50章）。 */
+  extensionApps: {
+    list: () => call<{ apps: ExtApp[] }>('/extension-apps'),
+    own: () => call<{ extensions: OwnExtension[] }>('/extension-apps/own'),
+    people: () => call<{ items: { id: string; name: string }[] }>('/extension-apps/people'),
+    share: (ext: string, to: 'all' | 'me') => call<{ ok: true; scope: 'all' | 'me' }>(`/extension-apps/${encodeURIComponent(ext)}/share`, { method: 'POST', body: JSON.stringify({ to }) }),
+    rollback: (ext: string, version: string) => call<{ ok: true; version: string; summary: string; changes: string[] }>(`/extension-apps/${encodeURIComponent(ext)}/rollback`, { method: 'POST', body: JSON.stringify({ version }) }),
+    records: (ext: string, table: string, q: { q?: string; filters?: Record<string, unknown>; sort?: string; dir?: 'asc' | 'desc'; offset?: number; limit?: number; sums?: string[]; deleted?: boolean }) => {
+      const p = new URLSearchParams();
+      if (q.q) p.set('q', q.q);
+      if (q.filters && Object.keys(q.filters).length > 0) p.set('filters', JSON.stringify(q.filters));
+      if (q.sort) { p.set('sort', q.sort); p.set('dir', q.dir ?? 'asc'); }
+      if (q.offset) p.set('offset', String(q.offset));
+      if (q.limit) p.set('limit', String(q.limit));
+      if (q.sums?.length) p.set('sums', q.sums.join(','));
+      if (q.deleted) p.set('deleted', '1');
+      return call<{ records: ExtRecordView[]; total: number; sums: Record<string, number>; problems: string[] }>(`${extBase(ext, table)}/records${p.size ? `?${p}` : ''}`);
+    },
+    get: (ext: string, table: string, id: string) => call<{ record: ExtRecordView; referencedBy: { table: string; records: ExtRecordView[] }[] }>(`${extBase(ext, table)}/records/${encodeURIComponent(id)}`),
+    create: (ext: string, table: string, values: Record<string, unknown>) => call<{ record: ExtRecordView }>(`${extBase(ext, table)}/records`, { method: 'POST', body: JSON.stringify({ values }) }),
+    update: (ext: string, table: string, id: string, values: Record<string, unknown>) => call<{ record: ExtRecordView }>(`${extBase(ext, table)}/records/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ values }) }),
+    remove: (ext: string, table: string, id: string) => call<{ deleted: true }>(`${extBase(ext, table)}/records/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    restore: (ext: string, table: string, id: string) => call<{ restored: true }>(`${extBase(ext, table)}/records/${encodeURIComponent(id)}/restore`, { method: 'POST', body: '{}' }),
+    history: (ext: string, table: string, id: string) => call<{ changes: { at: string; by: string; byName: string; action: 'create' | 'update' | 'delete' | 'restore'; before: Record<string, unknown> | null; after: Record<string, unknown> | null }[] }>(`${extBase(ext, table)}/records/${encodeURIComponent(id)}/history`),
+    importFile: (ext: string, table: string, file: File) => {
+      const form = new FormData();
+      form.set('file', file);
+      return postForm<{ created: number; skipped: { row: number; problems: string[] }[]; skippedCount: number; columns: { header: string; field: string | null }[] }>(`${extBase(ext, table)}/import`, form);
+    },
+    exportFile: (ext: string, table: string, format: 'csv' | 'xlsx') => getAndSave(`${extBase(ext, table)}/export?format=${format}`, `${table}.${format}`),
   },
   /** 会員とポイント（内蔵の拡張。仕様書 第40章）。 */
   members: {

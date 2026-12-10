@@ -3381,3 +3381,34 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .site-row .site-row-action { margin-left: auto; }
 .site-row .table { margin-top: 8px; }
 .site-row-scope { display: flex; align-items: center; gap: 8px; }
+
+/* 宣言で作る拡張機能の画面（第50.5節）。見た目は M2Office の部品のまま */
+.xa, .xa-list, .xa-detail { display: flex; flex-direction: column; gap: calc(10px * var(--space-scale)); }
+.xa .row.wrap { flex-wrap: wrap; gap: calc(6px * var(--space-scale)); align-items: center; margin-top: 0; }
+.xa-search { margin-left: auto; max-width: 240px; }
+.xa-check { display: inline-flex; gap: 4px; align-items: center; }
+.xa-range { gap: 4px; align-items: center; flex-wrap: wrap; margin-top: 0; }
+.xa-range > span { white-space: nowrap; }
+.xa-range input[type="date"] { width: 10.5em; flex: none; }
+.xa .table th, .xa .table td { white-space: nowrap; }
+.xa-filters select { width: auto; max-width: 220px; }
+.xa-summary { gap: calc(14px * var(--space-scale)); }
+.xa-sort { font-weight: inherit; color: inherit; }
+.xa-title { margin: 0; }
+.xa-actions { margin-left: auto; gap: 6px; }
+.xa-fields { display: grid; grid-template-columns: minmax(8em, max-content) 1fr; gap: 6px 16px; margin: 0; }
+.xa-field { display: contents; }
+.xa-field dt { color: var(--muted); }
+.xa-field dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.xa-longtext { white-space: pre-wrap; }
+.xa-refs h4 { margin: 8px 0 4px; }
+.xa-refs ul, .xa-history { margin: 0; padding-left: 1.2em; }
+.xa-form { display: flex; flex-direction: column; gap: 8px; margin-bottom: 0; }
+.xa-input { display: flex; flex-direction: column; gap: 2px; }
+.xa-input > span:first-child { display: inline-flex; gap: 2px; }
+.xa-required { color: var(--danger); margin-left: 2px; }
+.xa-input input[type="checkbox"] { width: auto; align-self: flex-start; }
+@media (max-width: 600px) {
+  .xa-fields { grid-template-columns: 1fr; }
+  .xa-search { margin-left: 0; max-width: none; flex: 1; }
+}

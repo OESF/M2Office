@@ -107,9 +107,9 @@ console.log('\n■ 1. 疎通と一覧');
   const official = (body.agents ?? []).filter((a) => !a.extension);
   // 段取りの報告（第10.14節）・日程調整の招待・外部のアプリからの配信（第13.4.4節）・メールの返事を送る（第9.5.1.1節）はメニューに出ない中の業務。
   // メールの整理と返信待ちの追跡は、第 0.540.0 版でメールの画面に置き換えた（前の実行の記録のため定義は残し、メニューに出さない）
-  // 会社の見た目（第46章）は秘書から頼む業務で、メニューに出ない
-  official.length === 21 && official.filter((a) => a.menu === false).map((a) => a.id).sort().join() === 'company-design,delivery-send,inbox-triage,mail-reply-send,reply-followup,scheduling-confirm,secretary-plan-report'
-    ? ok(`公式の業務エージェントが 21 件（うち中の業務と置き換えた業務 7。${official.map((a) => a.name).join(' / ')}）`)
+  // 会社の見た目（第46章）と拡張機能を作る（第50.8節）は秘書から頼む業務で、メニューに出ない
+  official.length === 22 && official.filter((a) => a.menu === false).map((a) => a.id).sort().join() === 'company-design,delivery-send,extension-builder,inbox-triage,mail-reply-send,reply-followup,scheduling-confirm,secretary-plan-report'
+    ? ok(`公式の業務エージェントが 22 件（うち中の業務と置き換えた業務 8。${official.map((a) => a.name).join(' / ')}）`)
     : ng('エージェントの一覧が取得できない', JSON.stringify(body));
 }
 
@@ -9803,6 +9803,73 @@ console.log('\n■ 140. 秘書のメモ（本人の境界・ほかの会社・�
     audits.rows.some((a) => a.action === 'memo.add') && audits.rows.every((a) => !a.detail.includes('資料')) ? ok('残したことを記録し、中身を残さない') : ng('記録が違う', JSON.stringify(audits.rows).slice(0, 300));
   } finally {
     if (made.length) await owner.query('delete from secretary_memos where id = any($1)', [made]);
+    await owner.end();
+  }
+}
+
+console.log('\n■ 141. 宣言で作る拡張機能の表（会社の境界・値の確かめ・重ならない値・参照・削除と戻す・変えた記録・書き出し。第50章）');
+{
+  const { default: pg } = await import('pg');
+  const { default: JSZip } = await import('jszip');
+  const owner = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL ?? 'postgres://m2office:m2office@localhost:3105/m2office' });
+  await owner.connect();
+  const EXT = 'skill.smoke-lending';
+  const base = `/v1/extension-apps/${EXT}/tables`;
+  try {
+    const zip = new JSZip();
+    zip.file('SKILL.md', ['---', 'name: smoke-lending', 'description: 確認用の機材の貸し出し', 'metadata:', `  m2office-id: ${EXT}`, '  version: "1.0.0"', '  author: 確認用', '---', '', '# 確認用: 機材の貸し出し', '', '貸し出しを表に記録する。', ''].join('\n'));
+    zip.file('tables/equipment.json', JSON.stringify({ name: '機材', scope: 'shared', fields: [{ key: 'name', name: '機材の名前', type: 'text', required: true, unique: true, search: true }, { key: 'price', name: '値段', type: 'number', unit: '円' }] }));
+    zip.file('tables/loans.json', JSON.stringify({ name: '貸し出し', scope: 'shared', title: 'item', fields: [{ key: 'item', name: '機材', type: 'ref', table: 'equipment', required: true }, { key: 'due', name: '返す予定日', type: 'date' }, { key: 'status', name: '状態', type: 'choice', choices: ['貸し出し中', '返却済み'], default: '貸し出し中' }] }));
+    const imp = await call('a', '/v1/admin/extensions/import', { method: 'POST', body: await zip.generateAsync({ type: 'uint8array' }), headers: { 'content-type': 'application/octet-stream' } });
+    const inst = await call('a', `/v1/admin/extensions/${EXT}/install`, { method: 'POST', body: JSON.stringify({ consent: true }) });
+    imp.status === 200 && inst.status < 300 ? ok('表を持つスキルを取り込んで入れられる') : ng('取り込めない', `${imp.status} ${JSON.stringify(imp.body).slice(0, 300)} ${inst.status}`);
+    const apps = await call('a', '/v1/extension-apps', {}, 'member');
+    const app = apps.body?.apps?.find((x) => x.id === EXT);
+    app?.tables?.length === 2 && app.tables[1].screen.list.columns.includes('item') ? ok('使える人に、表と画面（宣言が無いときの列）が返る') : ng('表が返らない', JSON.stringify(apps.body).slice(0, 300));
+    const other = await call('b', '/v1/extension-apps');
+    !other.body?.apps?.some((x) => x.id === EXT) && (await call('b', `${base}/equipment/records`)).status === 404 ? ok('ほかの会社には表が見えない（404）') : ng('ほかの会社に見えた');
+    const eq = await call('a', `${base}/equipment/records`, { method: 'POST', body: JSON.stringify({ values: { 機材の名前: '確認用プロジェクター', 値段: '１２，０００' } }) }, 'member');
+    const eqId = eq.body?.record?.id;
+    eq.status === 201 && eq.body.record.values.price === 12000 ? ok('項目の名前で書け、全角の数とカンマを数にする') : ng('記録を足せない', JSON.stringify(eq.body));
+    const dup = await call('a', `${base}/equipment/records`, { method: 'POST', body: JSON.stringify({ values: { name: '確認用プロジェクター' } }) }, 'member');
+    const missing = await call('a', `${base}/equipment/records`, { method: 'POST', body: JSON.stringify({ values: { price: 1 } }) }, 'member');
+    dup.status === 400 && missing.status === 400 && (missing.body.problems ?? []).some((p) => p.includes('機材の名前')) ? ok('重なる値と必須の抜けは足さずに理由を返す（400）') : ng(`断らない（${dup.status} ${missing.status}）`);
+    const loan = await call('a', `${base}/loans/records`, { method: 'POST', body: JSON.stringify({ values: { 機材: '確認用プロジェクター', 返す予定日: '2026/12/24' } }) }, 'member');
+    const loanId = loan.body?.record?.id;
+    loan.status === 201 && loan.body.record.values.item === eqId && loan.body.record.values.status === '貸し出し中' && loan.body.record.values.due === '2026-12-24'
+      ? ok('参照を見出しで引き、既定値と日付の書き方をそろえる') : ng('参照・既定値が違う', JSON.stringify(loan.body));
+    const detail = await call('a', `${base}/equipment/records/${eqId}`, {}, 'member');
+    detail.body?.referencedBy?.[0]?.records?.[0]?.id === loanId ? ok('参照されている記録が詳細に出る') : ng('参照されている記録が出ない', JSON.stringify(detail.body).slice(0, 300));
+    const found = await call('a', `${base}/loans/records?filters=${encodeURIComponent(JSON.stringify({ status: '貸し出し中', due: { from: '2026-12-01', to: '2026-12-31' } }))}`, {}, 'member');
+    found.body?.records?.some((r) => r.id === loanId) ? ok('選択肢と日付の範囲で絞り込める') : ng('絞り込めない', JSON.stringify(found.body).slice(0, 300));
+    const upd = await call('a', `${base}/loans/records/${loanId}`, { method: 'PATCH', body: JSON.stringify({ values: { 状態: '返却済み' } }) }, 'member');
+    const byB = await call('b', `${base}/loans/records/${loanId}`, { method: 'PATCH', body: JSON.stringify({ values: { 状態: '返却済み' } }) });
+    upd.status === 200 && byB.status === 404 ? ok('直せる。ほかの会社は直せない（404）') : ng(`直せない・ほかの会社が直せた（${upd.status} ${byB.status}）`);
+    await call('a', `${base}/loans/records/${loanId}`, { method: 'DELETE' }, 'member');
+    const after = await call('a', `${base}/loans/records`, {}, 'member');
+    const trash = await call('a', `${base}/loans/records?deleted=1`, {}, 'member');
+    !after.body?.records?.some((r) => r.id === loanId) && trash.body?.records?.some((r) => r.id === loanId) ? ok('削除すると一覧から外れ、削除したものに残る') : ng('削除が違う');
+    const back = await call('a', `${base}/loans/records/${loanId}/restore`, { method: 'POST', body: '{}' }, 'member');
+    const hist = await call('a', `${base}/loans/records/${loanId}/history`, {}, 'member');
+    back.status === 200 && hist.body?.changes?.map((c) => c.action).join(',') === 'create,update,delete,restore'
+      ? ok('戻せる。変えた記録が残る（作成・変更・削除・戻す）') : ng('戻せない・記録が違う', JSON.stringify(hist.body).slice(0, 300));
+    const csv = await fetch(`${API}${base}/equipment/export?format=csv`, { headers: { 'x-tenant': 'a', 'x-user': 'member@alpha.example.jp' } });
+    const text = await csv.text();
+    csv.status === 200 && text.includes('機材の名前') && text.includes('確認用プロジェクター') ? ok('CSV に書き出せる（見出しは項目の名前）') : ng('書き出せない', `${csv.status} ${text.slice(0, 200)}`);
+    const rows = await owner.query('select distinct tenant_id from extension_records where extension_id = $1', [EXT]);
+    rows.rows.length === 1 && rows.rows[0].tenant_id === 't-alpha' ? ok('記録は本人の会社の行として残る') : ng('会社の行が違う', JSON.stringify(rows.rows));
+    const audits = await owner.query(`select action, detail::text as detail from audit_events where tenant_id = 't-alpha' and action like 'extension.record%' and target_id = any($1)`, [[eqId, loanId].filter(Boolean)]);
+    audits.rows.length >= 3 && audits.rows.every((a) => !a.detail.includes('プロジェクター')) ? ok('足した・直したことを記録し、中身を残さない') : ng('記録が違う', JSON.stringify(audits.rows).slice(0, 300));
+    await call('a', `/v1/admin/extensions/${EXT}`, { method: 'DELETE' });
+    const gone = await call('a', '/v1/extension-apps', {}, 'member');
+    const kept = await owner.query('select count(*)::int as n from extension_records where tenant_id = $1 and extension_id = $2', ['t-alpha', EXT]);
+    const mark = await owner.query('select 1 from extension_removals where tenant_id = $1 and extension_id = $2', ['t-alpha', EXT]);
+    !gone.body?.apps?.some((x) => x.id === EXT) && kept.rows[0].n === 2 && mark.rows.length === 1 ? ok('拡張機能を削除すると画面から消え、記録は 30 日残す印を付ける（Q-394）') : ng('削除の扱いが違う', `${kept.rows[0]?.n} ${mark.rows.length}`);
+  } finally {
+    await call('a', `/v1/admin/extensions/${EXT}`, { method: 'DELETE' }).catch(() => undefined);
+    for (const t of ['extension_record_changes', 'extension_records', 'extension_removals', 'extension_field_removals', 'tenant_extension_versions']) {
+      await owner.query(`delete from ${t} where extension_id = $1`, [EXT]);
+    }
     await owner.end();
   }
 }

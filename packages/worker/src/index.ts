@@ -15,7 +15,7 @@ import {
   fillApprovalCompartments, discardStaleRecordings, discardStaleLiveRecordings, PostgresSystemLogStore, SystemLogSink, attachLogSink, EvidenceBuilder, SYSTEM_LOG_KEEP_DAYS,
   assertDatabaseConfigured,
   PostgresRepository, ToolRegistry, BUILTIN_TOOLS,
-  RunEngine, Scheduler, scheduleChecks, siteHandOff, outputSiteOf, siteChildFinished, CardService, PostgresContactStore, GoogleContactsService, KnowledgeEmbedder, MemoryEmbedder, cardsAccess, SignatureWatcher, BulkMailService, PostgresBulkMailStore, InventoryService, InventoryWatch, InventoryBookings, InventoryPublisher, InventorySales, PostgresSalesStore, ExternalApps, PostgresAppStore, PostgresInventoryStore, inventoryAccess, ColumnService, PostgresColumnStore, webColumnsAccess, InquiryService, PostgresInquiryStore, InquiryWatch, inquiriesAccess, contactBookFrom, CompetitorService, PostgresCompetitorStore, CompetitorWatch, competitorsAccess, crawlerUserAgent, isLocalPolicy, AnnouncementService, PostgresAnnouncementStore, announcementsAccess, ContractService, SalesDocService, PostgresSalesDocStore, salesDocsAccess, SalesDocWatch, salesInventoryFrom, PostgresContractStore, contractsAccess, CONTRACT_REVIEW_AGENT_ID, ReservationService, PostgresReservationStore, reservationsAccess, SubsidyService, PostgresSubsidyStore, MockResearchProvider, JGrantsApi, MockJGrants, subsidiesAccess, DecisionService, PostgresDecisionStore, DecisionRunner, decisionsAccess, MemberService, PostgresMemberStore, membersAccess, PrintDesignService, PostgresPrintDesignStore, printDesignsAccess, LibraryService, LibraryMailWatch, LibraryKeeper, PostgresLibraryStore, MailWatch, PostgresMailStore, libraryAccess, libraryReaderFor, libraryContactOf, MEMBER_LINE_SEND, signageForAnnouncements, ANNOUNCEMENT_PUBLISH, SiteUpdateService, CompanyDesignService, PostgresCompanyDesignStore, PostgresSiteEditStore, PostgresWordPressUserStore, siteUpdatesAccess, SITE_UPDATE_APPLY, businessDayChecker, announcementMailFrom, WebReviewService, PostgresWebReviewStore, webReviewAccess, EffectService, PostgresEffectStore, webReviewColumnsFrom, inquiryCountsFrom, competitorLinksFrom, ColumnPlanner, columnMaterialsFrom, HttpPageFetcher, ColumnSignageService, PostgresColumnSignageStore, signageForColumns, SignageService, SignageInterrupts, PostgresSignageStore, applyStockChanges, sweepStockNotices, AttendanceService, PostgresAttendanceStore, PostgresHrStore, PostgresPayrollStore, PostgresLaborStore, PostgresShiftStore, LaborCalendar, hrAccess, LAW_BOOK, NoticeService, PostgresNoticeStore, MemoService, PostgresMemoStore, buildConnector, LocalFileStore, createLoggerFromEnv, ExtensionHub, HttpMcpClient, GoogleDataRetention, GoogleRevocation, agentUsesGoogle, BufferedHealthSink, PostgresHealthStore, installHealthSink, installPoolLogger, PostgresApiGapStore, installApiGapSink,
+  RunEngine, Scheduler, scheduleChecks, siteHandOff, outputSiteOf, siteChildFinished, CardService, PostgresContactStore, GoogleContactsService, KnowledgeEmbedder, MemoryEmbedder, cardsAccess, SignatureWatcher, BulkMailService, PostgresBulkMailStore, InventoryService, InventoryWatch, InventoryBookings, InventoryPublisher, InventorySales, PostgresSalesStore, ExternalApps, PostgresAppStore, PostgresInventoryStore, inventoryAccess, ColumnService, PostgresColumnStore, webColumnsAccess, InquiryService, PostgresInquiryStore, InquiryWatch, inquiriesAccess, contactBookFrom, CompetitorService, PostgresCompetitorStore, CompetitorWatch, competitorsAccess, crawlerUserAgent, isLocalPolicy, AnnouncementService, PostgresAnnouncementStore, announcementsAccess, ContractService, SalesDocService, PostgresSalesDocStore, salesDocsAccess, SalesDocWatch, salesInventoryFrom, PostgresContractStore, contractsAccess, CONTRACT_REVIEW_AGENT_ID, ReservationService, PostgresReservationStore, reservationsAccess, SubsidyService, PostgresSubsidyStore, MockResearchProvider, JGrantsApi, MockJGrants, subsidiesAccess, DecisionService, PostgresDecisionStore, DecisionRunner, decisionsAccess, MemberService, PostgresMemberStore, membersAccess, PrintDesignService, PostgresPrintDesignStore, printDesignsAccess, LibraryService, LibraryMailWatch, LibraryKeeper, PostgresLibraryStore, MailWatch, PostgresMailStore, libraryAccess, libraryReaderFor, libraryContactOf, MEMBER_LINE_SEND, signageForAnnouncements, ANNOUNCEMENT_PUBLISH, SiteUpdateService, CompanyDesignService, PostgresCompanyDesignStore, PostgresSiteEditStore, PostgresWordPressUserStore, siteUpdatesAccess, SITE_UPDATE_APPLY, businessDayChecker, announcementMailFrom, WebReviewService, PostgresWebReviewStore, webReviewAccess, EffectService, PostgresEffectStore, webReviewColumnsFrom, inquiryCountsFrom, competitorLinksFrom, ColumnPlanner, columnMaterialsFrom, HttpPageFetcher, ColumnSignageService, PostgresColumnSignageStore, signageForColumns, SignageService, SignageInterrupts, PostgresSignageStore, applyStockChanges, sweepStockNotices, AttendanceService, PostgresAttendanceStore, PostgresHrStore, PostgresPayrollStore, PostgresLaborStore, PostgresShiftStore, LaborCalendar, hrAccess, LAW_BOOK, NoticeService, PostgresNoticeStore, MemoService, PostgresMemoStore, ExtTableService, PostgresExtRecordStore, PostgresExtensionVersionStore, ExtensionBuilder, buildConnector, LocalFileStore, createLoggerFromEnv, ExtensionHub, HttpMcpClient, GoogleDataRetention, GoogleRevocation, agentUsesGoogle, BufferedHealthSink, PostgresHealthStore, installHealthSink, installPoolLogger, PostgresApiGapStore, installApiGapSink,
   NotificationDelivery, MockNotificationSender, RoutingNotificationSender, GoogleChatAppSender, ScheduleReplyWatcher, SCHEDULING_CONFIRM_AGENT_ID, purgeRecruitingRuns, runDemandForecasts, ConversationRotation, MemoryLearning, SecretaryConductor, PlanRunner, enqueueJob,
   loadExtensions, OFFICIAL_AGENTS, TenantAiResolver, platformAi, platformKeyAllowed, PlatformAiSource, PostgresPlatformAiSettingsReader, envTenantCapJpy, secretBoxFromEnv, deploymentFromEnv, localLlmFromEnv,
   InventoryMarketService, PostgresMarketStore, competitorPriceFacts, runMarketWatch,
@@ -181,6 +181,11 @@ const notices = new NoticeService({
 const memoStore = new PostgresMemoStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office');
 let memoBusinessDay: ((tenantId: string, day: string) => Promise<boolean>) | undefined;
 const memos = new MemoService({ store: memoStore, repo, businessDay: (tenantId, day) => (memoBusinessDay ? memoBusinessDay(tenantId, day) : Promise.resolve(true)) });
+// 宣言で作る拡張機能の表（仕様書 第50章）。業務の表の道具が使い、1 日 1 回、30 日を過ぎた削除したものを消す（Q-394）
+const extensionRecords = new PostgresExtRecordStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office');
+const extensionTables = new ExtTableService({ store: extensionRecords, repo });
+// 拡張機能を作る（第50.8節）。業務「拡張機能を作る」が使う
+const extensionBuilder = new ExtensionBuilder({ hub, repo, records: extensionRecords, versions: new PostgresExtensionVersionStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office') });
 // 在庫管理（内蔵の拡張。仕様書 第29章）。秘書から頼まれた入出庫の記録（第29.15節）が使う
 let inventoryWatch: InventoryWatch | null = null;
 // 秘書から頼まれた記録のあとも、Web への公開を作り直す（第29.12.1節）
@@ -513,7 +518,7 @@ const columnSignage = new ColumnSignageService({
   ...(process.env['MODEL_TTS']?.trim() ? { ttsModel: process.env['MODEL_TTS'].trim() } : {}),
 });
 const engine = new RunEngine({
-  repo, llm, registry, connector, files, resolveDefinition, isAvailable, logger: log, research, notices, memos,
+  repo, llm, registry, connector, files, resolveDefinition, isAvailable, logger: log, research, notices, memos, extensionTables, extensionBuilder,
   // お知らせで出した休業の期間（予定の候補で休業日を避ける。第35.7節）
   closedOn: (tenantId, day) => announcementStore.closedOn(tenantId, day),
   cards: { store: contactStore, service: cards, access: cardsAccess(repo), bulk: bulkMail, google: googleContacts },
@@ -833,6 +838,8 @@ const MEMO_TICK_INTERVAL_MS = Number(process.env['MEMO_TICK_INTERVAL_MS'] ?? 60_
 let lastMemoTick = 0;
 /** 済んだメモを消す間隔（1 日。Q-400）。 */
 const MEMO_PURGE_INTERVAL_MS = 24 * 3_600_000;
+/** 拡張機能の表の削除したものを残す日数（第50.4.3節、Q-394）。 */
+const EXTENSION_KEEP_DAYS = 30;
 let lastMemoPurge = 0;
 /** 控えの設定（ローカルの形で M2O_BACKUP_DIR があるときだけ。第8.6.5節）。 */
 const onsite = deploymentFromEnv(process.env) === 'onsite';
@@ -1115,6 +1122,9 @@ async function patrolOnce(): Promise<void> {
         if (purge) {
           const n = await memos.purge(tenantId, new Date());
           if (n > 0) log.info('済んで 90 日を過ぎたメモを消しました', { tenantId, count: n });
+          // 拡張機能の表: 削除して 30 日を過ぎた記録・削除した拡張機能の記録・消した項目の値（第50.4.3節・第50.9節、Q-394）
+          const x = await extensionRecords.purge(tenantId, new Date(Date.now() - EXTENSION_KEEP_DAYS * 86_400_000).toISOString());
+          if (x > 0) log.info('削除して 30 日を過ぎた拡張機能の表の記録を消しました', { tenantId, count: x });
         }
       } catch (err) {
         log.warn('秘書のメモの見回りで例外が発生しました', { tenantId, err });

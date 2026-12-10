@@ -19,7 +19,7 @@ import { CategoryMenuActions, ItemMenuActions } from './MenuActions.js';
 import { openDebugPanel } from './debug.js';
 import {
   api, ApiError, describeError, setSecretaryScreen,
-  type AgentSummary, type ApprovalView, type Lookup, type Me, type RunDetail, type SecretaryHome, type SecretaryReply, type SecretaryScreen,
+  type AgentSummary, type ExtApp, type ApprovalView, type Lookup, type Me, type RunDetail, type SecretaryHome, type SecretaryReply, type SecretaryScreen,
 } from './api.js';
 import { BriefScreen } from './Briefs.js';
 import { AgentHelpTip, HelpCenter, HelpRating, HelpTip, Markdown, PageTitle, Tour, openHelp, useOpenHelp } from './help.js';
@@ -51,6 +51,7 @@ import { Decisions } from './Decisions.js';
 import { PrintDesigns } from './PrintDesigns.js';
 import { Library } from './Library.js';
 import { Members } from './Members.js';
+import { ExtensionApp } from './ExtensionApps.js';
 import { WebReview } from './WebReview.js';
 import { Signage } from './Signage.js';
 import { driveFileIdOf, pickDriveFile } from './google-picker.js';
@@ -146,6 +147,8 @@ type View =
   | { kind: 'library'; itemId: string | null }
   | { kind: 'mail'; threadId: string | null }
   | { kind: 'webReview'; month: string | null }
+  /** 宣言で作る拡張機能の表（仕様書 第50.5節）。`name` は秘書に添える画面の名前。 */
+  | { kind: 'extApp'; extensionId: string; table: string | null; recordId: string | null; name?: string }
   | { kind: 'settings'; section: SettingsSection }
   | { kind: 'help'; articleId: string | null };
 
@@ -170,6 +173,7 @@ function viewPath(v: View): string {
     case 'webReview': return routePath({ kind: 'webReview', month: v.month });
     case 'decisions': return routePath({ kind: 'decisions', decisionId: v.decisionId });
     case 'help': return routePath({ kind: 'help', articleId: v.articleId });
+    case 'extApp': return routePath({ kind: 'extApp', extensionId: v.extensionId, table: v.table, recordId: v.recordId });
     default: return routePath({ kind: v.kind });
   }
 }
@@ -201,6 +205,7 @@ function viewOf(r: Route): View | null {
     case 'webReview': return { kind: 'webReview', month: r.month };
     case 'decisions': return { kind: 'decisions', decisionId: r.decisionId };
     case 'help': return { kind: 'help', articleId: r.articleId };
+    case 'extApp': return { kind: 'extApp', extensionId: r.extensionId, table: r.table, recordId: r.recordId };
     default: return { kind: r.kind };
   }
 }
@@ -230,6 +235,8 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
   const [history, setHistory] = useState<
     { run: { id: string; status: string; startedAt: string }; job: { agentId: string } | null }[]
   >([]);
+  // 宣言で作る拡張機能（表を持つもの。仕様書 第50.5節）。業務の並びに拡張機能の名前で出す
+  const [extApps, setExtApps] = useState<ExtApp[]>([]);
   /*
     画面の URL（仕様書 第6.1.6節）。開いたときの URL から画面を決める。
     業務の画面は、業務の一覧を読むまで決められないため、読み終えてから開く（pendingAgent）
@@ -395,6 +402,14 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
   // 秘書が会員のポイントや特典を直したら、会員の画面を読み直す
   const libraryChangeKey = history.filter((h) => h.job?.agentId?.startsWith('library:') && ['completed', 'failed'].includes(h.run.status)).map((h) => `${h.run.id}:${h.run.status}`).join(',');
   const printChangeKey = history.filter((h) => h.job?.agentId?.startsWith('print-designs:') && ['completed', 'failed'].includes(h.run.status)).map((h) => `${h.run.id}:${h.run.status}`).join(',');
+  // 宣言で作る拡張機能の画面は、秘書や業務が動き終えたら読み直す（記録を足した・拡張機能を作った・直したかもしれない）
+  const doneKey = history.filter((h) => ['completed', 'failed'].includes(h.run.status)).slice(0, 5).map((h) => `${h.run.id}:${h.run.status}`).join(',');
+  const extChangeKey = doneKey;
+  const [extAppsLoaded, setExtAppsLoaded] = useState(false);
+  const agentIdsKey = agents.map((a) => a.id).join(',');
+  useEffect(() => {
+    api.extensionApps.list().then((r) => setExtApps(r.apps)).catch(() => undefined).finally(() => setExtAppsLoaded(true));
+  }, [doneKey, agentIdsKey]);
   const memberChangeKey = history.filter((h) => h.job?.agentId?.startsWith('members:') && ['completed', 'failed'].includes(h.run.status)).map((h) => `${h.run.id}:${h.run.status}`).join(',');
   const announcementChangeKey = history.filter((h) => h.job?.agentId?.startsWith('announcements:') && ['completed', 'failed', 'rejected', 'cancelled'].includes(h.run.status)).map((h) => `${h.run.id}:${h.run.status}`).join(',');
 
@@ -468,7 +483,9 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
   // キーボードの割り当て（仕様書 第6.11.3節）。表は keys.ts に 1 つだけ置く
   // スキルの user-invocable: false の業務はメニューに出さない。秘書が取り次いだときだけ使う（仕様書 第12.12.2節）
   // 名刺（内蔵の拡張）も業務の 1 つとして並べる。ピン止め・たたみ・並び・押すキーはほかの業務と同じ（仕様書 第6.1.1節）
-  const agentItems: MenuItem[] = agents.filter((a) => a.menu !== false)
+  // 表を持つ拡張機能の業務は、拡張機能の画面として 1 つだけ出す（同じものが 2 つ並ばないように）
+  const extAppIds = new Set(extApps.map((x) => x.id));
+  const agentItems: MenuItem[] = agents.filter((a) => a.menu !== false && !(a.extension && extAppIds.has(a.extension.id)))
     .map((a) => ({ id: a.id, name: a.name, description: a.description, icon: agentIcon(a.category), agent: a }));
   // メールの画面（仕様書 第9.5.1.1節「画面」）。業務の並びの項目として、議事録の作成の次に置く（はじめからピン止め）
   const mailAt = agentItems.findIndex((a) => a.id === 'minutes') + 1;
@@ -508,6 +525,8 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
     // 競合の分析（仕様書 第36.18節）。会社で入れていて利用範囲の人にだけ出す
     ...(me.competitors ? [{ id: COMPETITORS_EXTENSION_ID, name: '競合の分析', description: '近くの同業や同じような事業の会社を探し、公開のページから動きと違いをまとめる', icon: 'research' as IconName, agent: null }] : []),
     ...(me.webColumns ? [{ id: WEB_COLUMNS_EXTENSION_ID, name: 'コラムの作成', description: 'テーマを調べて出典つきのコラムを書き、承認して WordPress に入れる', icon: 'doc' as IconName, agent: null }] : []),
+    // 宣言で作る拡張機能（第50.5節）。使える人にだけ API が返す
+    ...extApps.map((x) => ({ id: x.id, name: x.name, description: x.description, icon: 'folder' as IconName, agent: null })),
   ];
   const allMenuAgents = orderAgents(menuItems, menu.order).filter((a) => !menu.hidden.includes(a.id));
   // ピン止めした業務だけを上に出し、ほかはカテゴリーごと・「ほかの業務」にたたむ（仕様書 第6.1.1節「業務の並び」）。
@@ -522,6 +541,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
     return true;
   };
   const openItem = (m: MenuItem) => (m.agent ? setView({ kind: 'agent', agent: m.agent })
+    : extAppIds.has(m.id) ? setView({ kind: 'extApp', extensionId: m.id, table: null, recordId: null, name: m.name })
     : m.id === MAIL_MENU_ID ? setView({ kind: 'mail', threadId: null })
     : m.id === INVENTORY_EXTENSION_ID ? setView({ kind: 'inventory', itemId: null })
       : m.id === HR_EXTENSION_ID ? setView({ kind: 'hr', employeeId: null })
@@ -541,6 +561,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
                   : m.id === LIBRARY_EXTENSION_ID ? setView({ kind: 'library', itemId: null })
                   : m.id === WEB_REVIEW_EXTENSION_ID ? setView({ kind: 'webReview', month: null }) : setView({ kind: 'cards', contactId: null }));
   const isOpen = (m: MenuItem) => (m.agent ? view.kind === 'agent' && view.agent.id === m.id
+    : extAppIds.has(m.id) ? view.kind === 'extApp' && view.extensionId === m.id
     : m.id === MAIL_MENU_ID ? view.kind === 'mail'
     : m.id === INVENTORY_EXTENSION_ID ? view.kind === 'inventory' : m.id === HR_EXTENSION_ID ? view.kind === 'hr'
       : m.id === SIGNAGE_EXTENSION_ID ? view.kind === 'signage' : m.id === WEB_COLUMNS_EXTENSION_ID ? view.kind === 'columns'
@@ -901,6 +922,17 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
                 {...(me.webColumns ? { onColumn: async (theme: string) => { const { id } = await api.columns.create(theme, 'お客様からよく聞かれる質問です'); setView({ kind: 'columns', columnId: id }); } } : {})} />
             </>
           )}
+          {view.kind === 'extApp' && (() => {
+            const app = extApps.find((x) => x.id === view.extensionId);
+            if (!app) return extAppsLoaded ? <p className="muted">この拡張機能は見つからないか、使えません。</p> : <p className="muted">読み込み中…</p>;
+            return (
+              <>
+                <ViewTitle>{app.name}</ViewTitle>
+                <ExtensionApp app={app} table={view.table} recordId={view.recordId} changeKey={extChangeKey}
+                  onOpen={(table, recordId) => setView({ kind: 'extApp', extensionId: app.id, table, recordId, name: app.name })} />
+              </>
+            );
+          })()}
           {view.kind === 'members' && (
             <>
               <ViewTitle>会員 <HelpTip article="start-members">お客様を会員にし、来店と購入でポイントを貯めて特典と交換します。店員はスマホの会員のページで QR を読みます。</HelpTip></ViewTitle>
@@ -1173,7 +1205,7 @@ function HistoryRow({ run, agentName, viewerId }: {
 /** ヘルプを開く前の画面へ戻す道（仕様書 第6.10.7.2節）。名前で示す。 */
 function backTo(view: View | null, go: (v: View) => void): { label: string; go: () => void } | undefined {
   if (!view) return undefined;
-  const label = VIEW_LABELS[view.kind] ?? (view.kind === 'agent' ? view.agent.name : '前の画面');
+  const label = VIEW_LABELS[view.kind] ?? (view.kind === 'agent' ? view.agent.name : view.kind === 'extApp' ? view.name ?? '前の画面' : '前の画面');
   return { label, go: () => go(view) };
 }
 
@@ -1183,7 +1215,7 @@ function backTo(view: View | null, go: (v: View) => void): { label: string; go: 
  * @remarks 人事・給与の 1 件は添えない（人事区画のもの。第16.3節）
  */
 function screenOf(v: View): SecretaryScreen {
-  const label = VIEW_LABELS[v.kind] ?? (v.kind === 'agent' ? v.agent.name : v.kind);
+  const label = VIEW_LABELS[v.kind] ?? (v.kind === 'agent' ? v.agent.name : v.kind === 'extApp' ? v.name ?? '拡張機能' : v.kind);
   const item = ((): { kind: string; id: string } | null => {
     switch (v.kind) {
       case 'library': return v.itemId ? { kind: 'library', id: v.itemId } : null;

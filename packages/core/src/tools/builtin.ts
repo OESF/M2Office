@@ -24,6 +24,7 @@ import { CARD_TOOLS } from '../cards/tools.js';
 import { BRIEF_TOOLS } from '../brief/tools.js';
 import { NOTICE_TOOLS } from '../notices/tools.js';
 import { MEMO_TOOLS } from '../memos/tools.js';
+import { EXTENSION_BUILDER_TOOLS } from '../extension-tables/builder-tools.js';
 import { INVENTORY_TOOLS } from '../inventory/tools.js';
 import { COLUMN_TOOLS } from '../columns/tools.js';
 import { INQUIRY_TOOLS } from '../inquiries/tools.js';
@@ -219,6 +220,8 @@ export const BUILTIN_TOOLS: Tool[] = [
   ...BRIEF_TOOLS,
   ...NOTICE_TOOLS,
   ...MEMO_TOOLS,
+  // 拡張機能を作る（第50.8節）
+  ...EXTENSION_BUILDER_TOOLS,
   // 在庫管理（内蔵の拡張。第29.15節）。会社が使っていて、依頼者が利用範囲の中のときだけ働く
   ...INVENTORY_TOOLS,
   // Web のコラム（内蔵の拡張。第32.18.1節）。会社が使っていて、依頼者が利用範囲の中のときだけ働く

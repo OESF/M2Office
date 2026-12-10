@@ -1032,6 +1032,12 @@ export function extensionsRoute(deps: AppDeps) {
       tenantId: tenant.id, extensionId: pkg.manifest.id, version: pkg.manifest.version,
       files: encodeFiles(keep ?? unpacked.files), sizeBytes: data.length, importedBy: user.id, importedAt: now,
     });
+    // 30 日のうちに戻した拡張機能は、表のデータも戻る（Q-394）。版も残す（第50.9節）
+    await deps.extensionRecords.markRemoved(tenant.id, pkg.manifest.id, false, user.id);
+    await deps.extensionVersions.save({
+      tenantId: tenant.id, extensionId: pkg.manifest.id, version: pkg.manifest.version, files: encodeFiles(keep ?? unpacked.files),
+      sizeBytes: data.length, note: 'ファイルから取り込み', savedBy: user.id, savedAt: now,
+    });
     await deps.repo.appendAudit({
       id: randomUUID(), tenantId: tenant.id, actorType: 'user', actorId: user.id, action: 'extension.import',
       targetType: 'extension', targetId: pkg.manifest.id,
@@ -1151,6 +1157,8 @@ export function extensionsRoute(deps: AppDeps) {
     const uninstalled = await deps.repo.uninstallExtension(tenant.id, id);
     const removed = await deps.repo.deletePrivateExtension(tenant.id, id);
     if (!uninstalled && !removed) return c.json({ error: '導入されていません' }, 404);
+    // 表のデータは 30 日残し、そのうちに戻せばデータも戻る（第50.4.3節、Q-394）
+    if (removed) await deps.extensionRecords.markRemoved(tenant.id, id, true, user.id);
     // 利用範囲の設定も消す（第16.7.9節）
     if ((await deps.repo.getTenantSettings(tenant.id)).access.scopes[id]) await saveScope(deps, tenant.id, user.id, id, null);
     await deps.repo.appendAudit({

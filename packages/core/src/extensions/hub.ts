@@ -35,6 +35,7 @@ import { MEMBERS_PACKAGE } from '../members/agents.js';
 import { PRINT_DESIGNS_PACKAGE } from '../print-designs/agents.js';
 import { LIBRARY_PACKAGE } from '../library/agents.js';
 import { SITE_UPDATES_PACKAGE } from '../site-updates/agents.js';
+import { tableTools } from '../extension-tables/tools.js';
 
 /**
  * 内蔵の拡張（第12.13節）と、入り切りを持つ会社の設定の区分。導入の手順は無く、この区分の `enabled` だけで決まる。
@@ -237,9 +238,12 @@ export class ExtensionHub {
       connections = await repo.listConnections(tenantId);
     }
     // 止めたツールは、その会社のツールの一覧から外す。業務からも接続の確認からも見えない
-    const tenantRegistry = registry.extend(
-      connections.flatMap((c) => connectorTools(c, mcp, connectionAuth)).filter((t) => !disabledTools.has(t.name)),
-    );
+    // 使える拡張機能の表の道具（第50.7節）。同じ拡張機能のスキルだけが allowed-tools に書いて使う
+    const ownTableTools = active.flatMap((e) => (e.pkg.tables?.length ? tableTools(e.pkg.manifest.id, e.pkg.manifest.name, e.pkg.tables) : []));
+    const tenantRegistry = registry.extend([
+      ...connections.flatMap((c) => connectorTools(c, mcp, connectionAuth)).filter((t) => !disabledTools.has(t.name)),
+      ...ownTableTools,
+    ]);
     const missingToolsOf = (def: AgentDefinition) => def.tools.filter((name) => !tenantRegistry.get(name));
     // 秘書の調べものは、会社の接続の読むだけのツールを使える（第12.11.0節）
     // 見直しの道具（予定の中身を返す。第47.4.1節）は、準備と組で使うものなので渡さない

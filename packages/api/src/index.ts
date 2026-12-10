@@ -72,6 +72,7 @@ import { slideDecksRoute } from './routes/slide-decks.js';
 import { slideThemesRoute } from './routes/slide-themes.js';
 import { noticesRoute } from './routes/notices.js';
 import { memosRoute } from './routes/memos.js';
+import { extensionAppsRoute } from './routes/extension-apps.js';
 import { adminRoute } from './routes/admin.js';
 import { mcpConnectionsRoute } from './routes/mcp-connections.js';
 import { meRoute } from './routes/me.js';
@@ -366,6 +367,7 @@ app.route('/v1/hr', hrRoute(deps));
 app.route('/v1/hr-photos', hrPhotosRoute(deps));
 app.route('/v1/notices', noticesRoute(deps));
 app.route('/v1/memos', memosRoute(deps));
+app.route('/v1/extension-apps', extensionAppsRoute(deps));
 // 会社の見た目（第46章。管理者だけ）
 app.route('/v1/admin/company-design', companyDesignRoute(deps));
 app.route('/v1/admin/billing', billingRoute(deps));

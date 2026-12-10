@@ -51,6 +51,8 @@ import type { GoogleContactsService } from '../cards/google-contacts.js';
 import type { AiKind } from '../llm/policy.js';
 import type { NoticeService } from '../notices/service.js';
 import type { MemoService } from '../memos/service.js';
+import type { ExtTableService } from '../extension-tables/service.js';
+import type { ExtensionBuilder } from '../extension-tables/builder.js';
 import type { InventoryService } from '../inventory/service.js';
 import type { InventoryBookings } from '../inventory/bookings.js';
 import type { InventoryMarketService } from '../inventory/market.js';
@@ -171,6 +173,10 @@ export interface RunEngineDeps {
   notices?: NoticeService;
   /** 秘書のメモ（仕様書 第10.17節）。ツール `memo.*` に渡す。無ければ「読めなかった」と返す。 */
   memos?: MemoService;
+  /** 宣言で作る拡張機能の表（仕様書 第50.7節）。表の道具（`x.…`）に渡す。無ければ「使えません」と返す。 */
+  extensionTables?: ExtTableService;
+  /** 拡張機能を作る（仕様書 第50.8節）。ツール `extensions.*` に渡す。推論と組で渡す。 */
+  extensionBuilder?: ExtensionBuilder;
   /**
    * 在庫管理（内蔵の拡張。仕様書 第29章）。ツールに渡す。無ければ在庫のツールは「使えない」と返す。
    *
@@ -1578,6 +1584,20 @@ export class RunEngine {
       // 社内のお知らせ（第10.15節）。朝のブリーフが読む
       ...(this.deps.notices ? { notices: this.deps.notices } : {}),
       ...(this.deps.memos ? { memos: this.deps.memos } : {}),
+      // 宣言で作る拡張機能の表（第50.7節）。管理者は会社で共有の表をすべて見られる
+      ...(this.deps.extensionTables ? {
+        extensionTables: {
+          service: this.deps.extensionTables,
+          actor: async () => ({ userId: requestedBy, admin: !!(await this.deps.repo.findUserById(run.tenantId, requestedBy))?.roles.includes('admin') }),
+        },
+      } : {}),
+      // 拡張機能を作る（第50.8節）。推論が無ければ作れない
+      ...(this.deps.extensionBuilder && llm ? {
+        extensionBuilder: {
+          builder: this.deps.extensionBuilder, llm,
+          actor: async () => ({ userId: requestedBy, admin: !!(await this.deps.repo.findUserById(run.tenantId, requestedBy))?.roles.includes('admin') }),
+        },
+      } : {}),
     };
   }
 

@@ -34,6 +34,8 @@ import type { MailToolContext } from '../mail/tools.js';
 import type { ReservationService } from '../reservations/service.js';
 import type { ReservationSettings } from '@m2office/shared';
 import type { DeliveryToolContext } from '../deliveries/tools.js';
+import type { ExtensionTableToolContext } from '../extension-tables/tools.js';
+import type { ExtensionBuilderToolContext } from '../extension-tables/builder-tools.js';
 
 /** ツール呼び出しの文脈。テナント境界と実行の同一性を持ち回る。 */
 export interface ToolContext {
@@ -115,6 +117,14 @@ export interface ToolContext {
    * 秘書のメモ（仕様書 第10.17節）。無ければ `memo.*` は「読めなかった」と返す。
    */
   memos?: MemoService;
+  /**
+   * 宣言で作る拡張機能の表（仕様書 第50.7節）。無ければ表の道具（`x.…`）は「使えません」と返す。
+   */
+  extensionTables?: ExtensionTableToolContext;
+  /**
+   * 拡張機能を作る（仕様書 第50.8節）。無ければ `extensions.*` は「準備がありません」と返す。
+   */
+  extensionBuilder?: ExtensionBuilderToolContext;
   /**
    * 在庫管理（内蔵の拡張。仕様書 第29章）。使えるかどうか（会社の入り切り・利用範囲）は、ツールが呼ぶたびに確かめる。
    *

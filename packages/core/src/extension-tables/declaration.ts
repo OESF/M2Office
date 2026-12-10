@@ -1,0 +1,407 @@
+/**
+ * @file 宣言で作る拡張機能の表と画面の宣言（`tables/*.json`・`screens/*.json`）の形と確かめ（仕様書 第50.4節・第50.5節、ADR-0154）。
+ *
+ * 拡張機能は表と画面を JSON で宣言するだけで、HTML・CSS・サーバーで動くコードは持ち込まない（不変則 I-7）。
+ * M2Office がこの宣言を読み、記録の置き場・秘書と業務の道具・画面を組み立てる。
+ * ここでは宣言を読んで確かめ、記録の値を宣言に合わせて確かめる（どれもデータを触らない純粋な関数）。
+ */
+
+/** 項目の種類（第50.4.1節）。 */
+export const FIELD_TYPES = ['text', 'longtext', 'number', 'date', 'datetime', 'choice', 'bool', 'person', 'file', 'barcode', 'ref'] as const;
+export type FieldType = typeof FIELD_TYPES[number];
+
+/** 項目の種類の、画面と道具の説明で使う言い方。 */
+export const FIELD_TYPE_LABELS: Record<FieldType, string> = {
+  text: '文字', longtext: '長い文字', number: '数', date: '日付', datetime: '日時', choice: '選択肢',
+  bool: 'はい・いいえ', person: '人', file: 'ファイル・画像', barcode: 'バーコード', ref: '参照',
+};
+
+/** 表の見える範囲（第50.4.2節）。shared: 会社で共有・mine: 自分だけ・people: 作った人と人の項目の人。 */
+export const TABLE_SCOPES = ['shared', 'mine', 'people'] as const;
+export type TableScope = typeof TABLE_SCOPES[number];
+
+/** 1 つの項目の宣言。 */
+export interface FieldDeclaration {
+  /** データの中の鍵（英小文字・数字・下線）。M2Office が作るときに付ける。名前を変えても変わらない。 */
+  key: string;
+  /** 項目の名前（日本語）。 */
+  name: string;
+  type: FieldType;
+  required?: boolean;
+  /** 同じ値を 2 つ持たない。 */
+  unique?: boolean;
+  /** 既定値。足すときに値が無ければ使う。日付は `today` も書ける。 */
+  default?: unknown;
+  /** 一覧の検索の対象にする。 */
+  search?: boolean;
+  /** 選択肢（`choice` だけ）。 */
+  choices?: string[];
+  /** 複数を選べる（`choice` だけ）。 */
+  multiple?: boolean;
+  /** 小数の桁（`number` だけ。0〜6）。 */
+  decimals?: number;
+  /** 単位（`number` だけ。例: 台）。 */
+  unit?: string;
+  /** 参照する表の鍵（`ref` だけ。同じ拡張機能の表）。 */
+  table?: string;
+  /** 前の版での名前（名前を変えたとき。第50.9節）。値は鍵で引き継ぐので、画面の表示の切り替えにだけ使う。 */
+  renamed_from?: string;
+}
+
+/** 1 つの表の宣言（`tables/{鍵}.json`）。 */
+export interface TableDeclaration {
+  /** 表の鍵。ファイルの名前から取る。 */
+  key: string;
+  name: string;
+  scope: TableScope;
+  fields: FieldDeclaration[];
+  /** 記録の見出しに使う項目の鍵。省けば最初の文字の項目。 */
+  title?: string;
+}
+
+/** 一覧の画面の宣言。 */
+export interface ListScreen {
+  columns?: string[];
+  sort?: { field: string; dir?: 'asc' | 'desc' };
+  filters?: string[];
+  sums?: string[];
+}
+
+/** 1 つの画面の宣言（`screens/{鍵}.json`）。省けば表から M2Office が作る（第50.5節）。 */
+export interface ScreenDeclaration {
+  key: string;
+  /** どの表の画面か。 */
+  table: string;
+  list?: ListScreen;
+  /** 詳細と入力に並べる項目の順。省けば宣言の順。 */
+  fields?: string[];
+}
+
+/** 表の数・項目の数などの上限。 */
+export const DECLARATION_LIMITS = { tables: 20, fields: 60, choices: 50, nameChars: 40, text: 200, longtext: 5000 };
+
+/** 記録の数の上限（Q-395 は案 A）。 */
+export const RECORD_LIMITS = { perTable: 50_000, perTenant: 500_000 };
+
+const KEY = /^[a-z][a-z0-9_]{0,31}$/;
+const TABLE_KEY = /^[a-z][a-z0-9_]{0,23}$/;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** 絞り込みに使える種類。 */
+const FILTERABLE: readonly FieldType[] = ['choice', 'person', 'date', 'datetime', 'bool', 'ref'];
+
+/** 道具の名前の頭（第50.7節）。 */
+export const TABLE_TOOL_PREFIX = 'x';
+
+/** 表の道具の操作。 */
+export const TABLE_TOOL_OPS = ['search', 'create', 'update', 'delete'] as const;
+export type TableToolOp = typeof TABLE_TOOL_OPS[number];
+
+/** 表の道具の名前（`x.{拡張機能}.{表}.{操作}`）。 */
+export function tableToolName(extensionId: string, table: string, op: TableToolOp): string {
+  return `${TABLE_TOOL_PREFIX}.${extensionId}.${table}.${op}`;
+}
+
+/**
+ * 表の道具の名前から、拡張機能・表・操作を読む。
+ *
+ * @returns 表の道具の名前でなければ `null`
+ */
+export function parseTableToolName(name: string): { extensionId: string; table: string; op: TableToolOp } | null {
+  if (!name.startsWith(`${TABLE_TOOL_PREFIX}.`)) return null;
+  const parts = name.split('.');
+  if (parts.length < 4) return null;
+  const op = parts[parts.length - 1] as TableToolOp;
+  if (!TABLE_TOOL_OPS.includes(op)) return null;
+  return { extensionId: parts.slice(1, -2).join('.'), table: parts[parts.length - 2]!, op };
+}
+
+/** 推論に渡す道具の名前の長さの上限（`.` を `__` に置き換えたあと。llm/tools.ts）。 */
+const LLM_TOOL_NAME_MAX = 64;
+
+/**
+ * 表の宣言のファイル（`tables/*.json`）を読み、確かめる。
+ *
+ * @param files パス → 中身（文字）。`tables/` と `screens/` の下だけを見る
+ * @param extensionId 道具の名前の長さを確かめるのに使う
+ * @returns 読めた表と画面、見つかった問題。問題があれば使ってはならない
+ */
+export function readDeclarations(files: Map<string, string>, extensionId: string): {
+  tables: TableDeclaration[]; screens: ScreenDeclaration[]; problems: string[];
+} {
+  const problems: string[] = [];
+  const tables: TableDeclaration[] = [];
+  const screens: ScreenDeclaration[] = [];
+  const parse = (path: string): Record<string, unknown> | null => {
+    try {
+      const v = JSON.parse(files.get(path) ?? '') as unknown;
+      if (v && typeof v === 'object' && !Array.isArray(v)) return v as Record<string, unknown>;
+      problems.push(`${path}: JSON のオブジェクトで書いてください`);
+    } catch (err) {
+      problems.push(`${path}: JSON として読めません: ${(err as Error).message}`);
+    }
+    return null;
+  };
+  const tablePaths = [...files.keys()].filter((p) => /^tables\/[^/]+\.json$/.test(p)).sort();
+  const screenPaths = [...files.keys()].filter((p) => /^screens\/[^/]+\.json$/.test(p)).sort();
+  if (tablePaths.length > DECLARATION_LIMITS.tables) problems.push(`表は ${DECLARATION_LIMITS.tables} までです（${tablePaths.length} あります）`);
+  for (const path of tablePaths) {
+    const key = path.slice('tables/'.length, -'.json'.length);
+    const raw = parse(path);
+    if (!raw) continue;
+    if (!TABLE_KEY.test(key)) { problems.push(`${path}: ファイルの名前（表の鍵）は英小文字・数字・下線で書いてください（24 字まで。例: loans）`); continue; }
+    const t: TableDeclaration = {
+      key, name: str(raw['name']), scope: raw['scope'] as TableScope,
+      fields: Array.isArray(raw['fields']) ? (raw['fields'] as FieldDeclaration[]) : [],
+      ...(typeof raw['title'] === 'string' ? { title: raw['title'] } : {}),
+    };
+    if (!TABLE_SCOPES.includes(t.scope)) t.scope = raw['scope'] === undefined ? 'shared' : t.scope;
+    problems.push(...checkTable(t, extensionId).map((p) => `${path}: ${p}`));
+    tables.push(t);
+  }
+  // 参照は同じ拡張機能の表だけ（第50.7節）
+  const keys = new Set(tables.map((t) => t.key));
+  for (const t of tables) {
+    for (const f of t.fields) {
+      if (f.type === 'ref' && (!f.table || !keys.has(f.table))) problems.push(`tables/${t.key}.json: 項目「${f.name}」が参照する表（${f.table ?? '書かれていません'}）がこの拡張機能にありません`);
+    }
+  }
+  for (const path of screenPaths) {
+    const key = path.slice('screens/'.length, -'.json'.length);
+    const raw = parse(path);
+    if (!raw) continue;
+    const s: ScreenDeclaration = {
+      key, table: str(raw['table']),
+      ...(raw['list'] && typeof raw['list'] === 'object' ? { list: raw['list'] as ListScreen } : {}),
+      ...(Array.isArray(raw['fields']) ? { fields: (raw['fields'] as unknown[]).map(String) } : {}),
+    };
+    problems.push(...checkScreen(s, tables).map((p) => `${path}: ${p}`));
+    screens.push(s);
+  }
+  return { tables, screens, problems };
+}
+
+/** 1 つの表の宣言を確かめる。 */
+export function checkTable(t: TableDeclaration, extensionId: string): string[] {
+  const p: string[] = [];
+  if (!t.name || t.name.length > DECLARATION_LIMITS.nameChars) p.push(`name（表の名前）を ${DECLARATION_LIMITS.nameChars} 字までで書いてください`);
+  if (!TABLE_SCOPES.includes(t.scope)) p.push(`scope は ${TABLE_SCOPES.join('・')} のいずれかです`);
+  if (t.fields.length === 0) p.push('fields（項目）が 1 つ以上必要です');
+  if (t.fields.length > DECLARATION_LIMITS.fields) p.push(`項目は ${DECLARATION_LIMITS.fields} までです`);
+  const longest = Math.max(...TABLE_TOOL_OPS.map((op) => tableToolName(extensionId, t.key, op).replace(/\./g, '__').length));
+  if (longest > LLM_TOOL_NAME_MAX) p.push(`拡張機能の ID と表の鍵が長すぎます（道具の名前が ${LLM_TOOL_NAME_MAX} 字を超えます）`);
+  const keys = new Set<string>();
+  const names = new Set<string>();
+  for (const [i, f] of t.fields.entries()) {
+    const at = `項目 ${i + 1}（${typeof f?.name === 'string' && f.name ? f.name : '名前なし'}）`;
+    if (!f || typeof f !== 'object') { p.push(`${at}: オブジェクトで書いてください`); continue; }
+    if (typeof f.key !== 'string' || !KEY.test(f.key)) p.push(`${at}: key は英小文字・数字・下線で書いてください（32 字まで）`);
+    else if (keys.has(f.key)) p.push(`${at}: key（${f.key}）が重なっています`);
+    else keys.add(f.key);
+    if (typeof f.name !== 'string' || !f.name.trim() || f.name.length > DECLARATION_LIMITS.nameChars) p.push(`${at}: name を ${DECLARATION_LIMITS.nameChars} 字までで書いてください`);
+    else if (names.has(f.name)) p.push(`${at}: 名前が重なっています`);
+    else names.add(f.name);
+    if (!FIELD_TYPES.includes(f.type)) { p.push(`${at}: type は ${FIELD_TYPES.join('・')} のいずれかです`); continue; }
+    if (f.type === 'choice') {
+      const c = Array.isArray(f.choices) ? f.choices : [];
+      if (c.length === 0 || c.length > DECLARATION_LIMITS.choices) p.push(`${at}: choices（選択肢）を 1〜${DECLARATION_LIMITS.choices} 個書いてください`);
+      else if (new Set(c).size !== c.length || c.some((x) => typeof x !== 'string' || !x.trim())) p.push(`${at}: 選択肢が空か重なっています`);
+    } else if (f.choices !== undefined || f.multiple !== undefined) {
+      p.push(`${at}: choices と multiple は選択肢（choice）の項目だけに書けます`);
+    }
+    if (f.decimals !== undefined && (f.type !== 'number' || !Number.isInteger(f.decimals) || f.decimals < 0 || f.decimals > 6)) p.push(`${at}: decimals は数（number）の項目に 0〜6 で書きます`);
+    if (f.unit !== undefined && (f.type !== 'number' || typeof f.unit !== 'string' || f.unit.length > 10)) p.push(`${at}: unit は数（number）の項目に 10 字までで書きます`);
+    if (f.unique && !['text', 'barcode', 'number', 'date'].includes(f.type)) p.push(`${at}: unique（重ならない）は文字・バーコード・数・日付の項目だけに付けられます`);
+    if (f.default !== undefined && f.default !== null) {
+      const d = f.type === 'date' && f.default === 'today' ? { ok: true as const } : checkValue(f, f.default);
+      if (!d.ok) p.push(`${at}: 既定値が合いません（${d.problem}）`);
+    }
+  }
+  if (t.scope === 'people' && !t.fields.some((f) => f.type === 'person')) p.push('scope が people のときは、人（person）の項目が 1 つ以上必要です');
+  if (t.title !== undefined && !t.fields.some((f) => f.key === t.title)) p.push(`title（${t.title}）の項目がありません`);
+  return p;
+}
+
+/** 1 つの画面の宣言を確かめる。 */
+function checkScreen(s: ScreenDeclaration, tables: TableDeclaration[]): string[] {
+  const p: string[] = [];
+  const t = tables.find((x) => x.key === s.table);
+  if (!t) return [`table（${s.table || '書かれていません'}）の表がありません`];
+  const field = (k: string) => t.fields.find((f) => f.key === k);
+  const unknown = (ks: unknown, label: string) => {
+    if (ks === undefined) return;
+    if (!Array.isArray(ks)) { p.push(`${label} は項目の鍵の一覧で書きます`); return; }
+    for (const k of ks) if (!field(String(k))) p.push(`${label} の ${String(k)} は表「${t.name}」にありません`);
+  };
+  unknown(s.list?.columns, 'list.columns');
+  unknown(s.list?.filters, 'list.filters');
+  unknown(s.list?.sums, 'list.sums');
+  unknown(s.fields, 'fields');
+  for (const k of s.list?.filters ?? []) {
+    const f = field(String(k));
+    if (f && !FILTERABLE.includes(f.type)) p.push(`list.filters の ${f.name} は絞り込みに使えません（選択肢・人・日付・はい・いいえ・参照だけ）`);
+  }
+  for (const k of s.list?.sums ?? []) {
+    const f = field(String(k));
+    if (f && f.type !== 'number') p.push(`list.sums の ${f.name} は数の項目ではありません`);
+  }
+  if (s.list?.sort && !field(s.list.sort.field)) p.push(`list.sort の ${s.list.sort.field} は表にありません`);
+  return p;
+}
+
+/**
+ * 画面の宣言が無い表に、M2Office が画面を作る（第50.5節「宣言が無いとき」）。
+ *
+ * @remarks 並べる列は、探すときに使う項目と必須の項目から決める（6 列まで）。絞り込みは選択肢・人・日付。数の項目は合計を出す
+ */
+export function screenFor(t: TableDeclaration, declared?: ScreenDeclaration): Required<Pick<ScreenDeclaration, 'table' | 'fields'>> & { list: Required<Pick<ListScreen, 'columns' | 'filters' | 'sums'>> & Pick<ListScreen, 'sort'> } {
+  const titleKey = titleField(t)?.key;
+  const picked = t.fields.filter((f) => f.key === titleKey || f.search || f.required).filter((f) => f.type !== 'longtext');
+  const rest = t.fields.filter((f) => !picked.includes(f) && !['longtext', 'file'].includes(f.type));
+  const auto = [...picked, ...rest].slice(0, 6).map((f) => f.key);
+  const list = declared?.list ?? {};
+  return {
+    table: t.key,
+    fields: declared?.fields ?? t.fields.map((f) => f.key),
+    list: {
+      columns: list.columns ?? auto,
+      filters: list.filters ?? t.fields.filter((f) => ['choice', 'person', 'date'].includes(f.type)).slice(0, 4).map((f) => f.key),
+      sums: list.sums ?? t.fields.filter((f) => f.type === 'number').slice(0, 3).map((f) => f.key),
+      ...(list.sort ? { sort: list.sort } : {}),
+    },
+  };
+}
+
+/** 記録の見出しに使う項目。 */
+export function titleField(t: TableDeclaration): FieldDeclaration | undefined {
+  return (t.title ? t.fields.find((f) => f.key === t.title) : undefined)
+    ?? t.fields.find((f) => f.type === 'text' || f.type === 'barcode')
+    ?? t.fields[0];
+}
+
+/** 値の確かめの結果。 */
+export type ValueCheck = { ok: true; value?: unknown } | { ok: false; problem: string };
+
+/**
+ * 1 つの値を項目の宣言に合わせて確かめ、保存の形にそろえる。
+ *
+ * @remarks 人・ファイル・参照は、形（文字の ID）だけを確かめる。在るかどうかは置き場の側で確かめる
+ */
+export function checkValue(f: FieldDeclaration, v: unknown): ValueCheck {
+  if (v === null || v === undefined || v === '') return { ok: true, value: null };
+  switch (f.type) {
+    case 'text':
+    case 'barcode': {
+      if (typeof v !== 'string' && typeof v !== 'number') return { ok: false, problem: '文字で入れてください' };
+      const s = String(v).replace(/[\r\n]+/g, ' ').trim();
+      if (s.length > DECLARATION_LIMITS.text) return { ok: false, problem: `${DECLARATION_LIMITS.text} 字までです` };
+      return { ok: true, value: s };
+    }
+    case 'longtext': {
+      if (typeof v !== 'string') return { ok: false, problem: '文字で入れてください' };
+      if (v.length > DECLARATION_LIMITS.longtext) return { ok: false, problem: `${DECLARATION_LIMITS.longtext} 字までです` };
+      return { ok: true, value: v.trim() };
+    }
+    case 'number': {
+      const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v.replace(/[,，\s]/g, '').replace(/[０-９．－]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))) : NaN;
+      if (!Number.isFinite(n)) return { ok: false, problem: '数で入れてください' };
+      const d = f.decimals ?? 0;
+      return { ok: true, value: Math.round(n * 10 ** d) / 10 ** d };
+    }
+    case 'date': {
+      const s = String(v).trim().replace(/\//g, '-');
+      const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s.slice(0, 10));
+      if (!m) return { ok: false, problem: '日付は YYYY-MM-DD で入れてください' };
+      const iso = `${m[1]}-${m[2]!.padStart(2, '0')}-${m[3]!.padStart(2, '0')}`;
+      if (!DATE.test(iso) || Number.isNaN(Date.parse(`${iso}T00:00:00Z`)) || new Date(`${iso}T00:00:00Z`).toISOString().slice(0, 10) !== iso) return { ok: false, problem: '無い日付です' };
+      return { ok: true, value: iso };
+    }
+    case 'datetime': {
+      const t = Date.parse(String(v));
+      if (Number.isNaN(t)) return { ok: false, problem: '日時は ISO 8601 で入れてください（例: 2026-12-10T10:00:00+09:00）' };
+      return { ok: true, value: new Date(t).toISOString() };
+    }
+    case 'choice': {
+      const choices = f.choices ?? [];
+      if (f.multiple) {
+        const arr = Array.isArray(v) ? v.map(String) : String(v).split(/[、,]/).map((x) => x.trim()).filter(Boolean);
+        const bad = arr.filter((x) => !choices.includes(x));
+        if (bad.length > 0) return { ok: false, problem: `選択肢に無い値です（${bad.join('・')}）。選べるのは ${choices.join('・')}` };
+        return { ok: true, value: [...new Set(arr)] };
+      }
+      const s = String(Array.isArray(v) ? v[0] : v).trim();
+      if (!choices.includes(s)) return { ok: false, problem: `選択肢に無い値です（${s}）。選べるのは ${choices.join('・')}` };
+      return { ok: true, value: s };
+    }
+    case 'bool': {
+      if (typeof v === 'boolean') return { ok: true, value: v };
+      const s = String(v).trim().toLowerCase();
+      if (['true', 'はい', 'あり', '1', 'yes', '○'].includes(s)) return { ok: true, value: true };
+      if (['false', 'いいえ', 'なし', '0', 'no', '×'].includes(s)) return { ok: true, value: false };
+      return { ok: false, problem: 'はい・いいえで入れてください' };
+    }
+    case 'person':
+    case 'file':
+    case 'ref': {
+      if (typeof v !== 'string' || !v.trim() || v.length > 200) return { ok: false, problem: 'ID で入れてください' };
+      return { ok: true, value: v.trim() };
+    }
+  }
+}
+
+/**
+ * 記録の値の一式を、表の宣言に合わせて確かめる。
+ *
+ * @param input 項目の鍵か名前 → 値
+ * @param mode `create` は必須と既定値を見る。`update` は渡した項目だけを見る
+ * @param today 既定値の `today`（本人の時間帯の今日。YYYY-MM-DD）
+ * @returns そろえた値（鍵 → 値）と、問題（あれば書かない）
+ */
+export function checkRecord(t: TableDeclaration, input: Record<string, unknown>, mode: 'create' | 'update', today: string): {
+  values: Record<string, unknown>; problems: string[];
+} {
+  const values: Record<string, unknown> = {};
+  const problems: string[] = [];
+  for (const [k, v] of Object.entries(input)) {
+    const f = fieldOf(t, k);
+    if (!f) { problems.push(`項目「${k}」は表「${t.name}」にありません（項目: ${t.fields.map((x) => x.name).join('・')}）`); continue; }
+    const r = checkValue(f, v);
+    if (!r.ok) problems.push(`${f.name}: ${r.problem}`);
+    else values[f.key] = r.value ?? null;
+  }
+  for (const f of t.fields) {
+    if (mode === 'create' && (values[f.key] === undefined || values[f.key] === null) && f.default !== undefined && f.default !== null) {
+      values[f.key] = f.type === 'date' && f.default === 'today' ? today : (checkValue(f, f.default) as { value?: unknown }).value ?? null;
+    }
+    const empty = values[f.key] === undefined || values[f.key] === null || (Array.isArray(values[f.key]) && (values[f.key] as unknown[]).length === 0);
+    if (f.required && empty && (mode === 'create' || f.key in values)) problems.push(`${f.name} は必須です`);
+  }
+  return { values, problems };
+}
+
+/** 鍵か名前（前の名前を含む）で項目を引く。推論が名前で渡しても受ける。 */
+export function fieldOf(t: TableDeclaration, keyOrName: string): FieldDeclaration | undefined {
+  const k = keyOrName.trim();
+  return t.fields.find((f) => f.key === k) ?? t.fields.find((f) => f.name === k) ?? t.fields.find((f) => f.renamed_from === k);
+}
+
+/** 文字の値（それ以外は空）。 */
+function str(v: unknown): string {
+  return typeof v === 'string' ? v.trim() : '';
+}
+
+/**
+ * 版を上げるときに、種類を変えてよい組み合わせ（第50.9節）。
+ *
+ * @remarks 値を失わずに読み替えられるものだけ。ほかは変えられない値の件数を示して止める
+ */
+export const TYPE_CHANGES: Partial<Record<FieldType, FieldType[]>> = {
+  text: ['longtext', 'barcode', 'choice'],
+  barcode: ['text', 'longtext'],
+  longtext: ['text'],
+  number: ['text', 'longtext'],
+  date: ['datetime', 'text'],
+  datetime: ['text'],
+  choice: ['text', 'longtext'],
+  bool: ['text', 'choice'],
+};

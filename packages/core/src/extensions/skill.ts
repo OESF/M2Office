@@ -14,6 +14,8 @@ import { RISK_ORDER, type AgentDefinition, type AgentStep, type ApprovalStep, ty
 import type { ToolRegistry } from '../tools/registry.js';
 import type { ExtensionFiles, ExtensionManifest } from './loader.js';
 import { connectionPlaceholder, connectorTools, isConnectionToolName, type ConnectorDeclaration } from './connectors.js';
+import { readDeclarations } from '../extension-tables/declaration.js';
+import { tableTools } from '../extension-tables/tools.js';
 
 /** 補助のファイルの合計の上限（字。第12.12.2節）。 */
 export const SKILL_FILES_MAX_CHARS = 500_000;
@@ -415,7 +417,9 @@ export function buildSkillPackage(files: ExtensionFiles, registry: ToolRegistry)
   for (const [path, bytes] of files) {
     // コネクタの宣言（第12.11節）は SKILL.md と同じフォルダに置ける（第12.12.7節、第 0.131.0 版）
     if (path === 'SKILL.md' || path === 'icon.png' || path === 'README.md' || path === SKILL_FOLDER_ENTRY
-      || /^evals\/[^/]+\.json$/.test(path) || /^connectors\/[^/]+\.json$/.test(path)) {
+      || /^evals\/[^/]+\.json$/.test(path) || /^connectors\/[^/]+\.json$/.test(path)
+      // 表と画面の宣言（第50.3節）。M2Office が読んで組み立てる
+      || /^(tables|screens)\/[^/]+\.json$/.test(path)) {
       keep.set(path, bytes);
       continue;
     }
@@ -453,9 +457,14 @@ export function buildSkillPackage(files: ExtensionFiles, registry: ToolRegistry)
   const builtinPrefixes = new Set(registry.names().map((n) => n.split('.')[0]!));
   const bundledIds = new Set(connectors.map((c) => c.id));
   const connections = [...new Set(declared.filter((t) => isConnectionToolName(t, builtinPrefixes) && !bundledIds.has(t.split('.')[0]!)))];
+  // 表を宣言していれば、表の道具（x.{拡張機能}.{表}.…）も allowed-tools に書ける（第50.7節）
+  const extensionId = meta['m2office-id']?.trim() || `skill.${name}`;
+  const declarations = readDeclarations(new Map([...keep].filter(([k]) => /^(tables|screens)\//.test(k)).map(([k, v]) => [k, decode(v)])), extensionId);
+  const ownTableTools = declarations.problems.length === 0 ? tableTools(extensionId, text(fm['name']).trim() || name, declarations.tables) : [];
   const local = registry.extend([
     ...connectors.flatMap((c) => connectorTools(c)),
     ...connections.map((n) => connectionPlaceholder(n)),
+    ...ownTableTools,
   ]);
   if (connections.length > 0) {
     const ids = [...new Set(connections.map((n) => n.split('.')[0]!))];
@@ -466,7 +475,9 @@ export function buildSkillPackage(files: ExtensionFiles, registry: ToolRegistry)
   if (unknown.length > 0) notices.push(`allowed-tools の ${[...new Set(unknown)].join('・')} は M2Office のツールではないため使いません（M2Office のツールは開発者マニュアル 第4章）`);
   // allowed-tools を空で書けばツールを使わない。書かない・M2Office のツールが 1 つも無いときは、読むだけのツール
   const none = 'allowed-tools' in fm && declared.length === 0;
-  const tools = [...new Set(none ? [] : known.length > 0 ? known : SKILL_DEFAULT_TOOLS), ...(supporting.length > 0 ? [SKILL_READ_TOOL] : [])];
+  // 表を宣言してツールを書かないときは、その表の道具をすべて使う（表だけの拡張機能。第50.3節）
+  const fallback = ownTableTools.length > 0 ? [...ownTableTools.map((t) => t.name), ...SKILL_DEFAULT_TOOLS] : SKILL_DEFAULT_TOOLS;
+  const tools = [...new Set(none ? [] : known.length > 0 ? known : fallback), ...(supporting.length > 0 ? [SKILL_READ_TOOL] : [])];
 
   const args = list(fm['arguments']);
   const { schema, problems: inputProblems, notices: inputNotices } = parseInputs(meta['m2office-inputs'], args, text(fm['argument-hint']));
@@ -494,7 +505,7 @@ export function buildSkillPackage(files: ExtensionFiles, registry: ToolRegistry)
   const risks = tools.map((t): RiskLevel | undefined => (connections.includes(t) ? 'external-send' : local.get(t)?.risk))
     .filter((r): r is RiskLevel => !!r);
   const manifest: ExtensionManifest = {
-    id: meta['m2office-id']?.trim() || `skill.${name}`,
+    id: extensionId,
     name: def.name,
     version: /^\d+\.\d+\.\d+$/.test(meta['version'] ?? '') ? meta['version']! : '1.0.0',
     description,
@@ -510,7 +521,7 @@ export function buildSkillPackage(files: ExtensionFiles, registry: ToolRegistry)
   const encode = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
   out.set('manifest.json', encode(manifest));
   out.set(`agents/${name}.json`, encode(def));
-  for (const [k, v] of keep) if (k === 'icon.png' || k === 'README.md' || k.startsWith('evals/') || k.startsWith('connectors/')) out.set(k, v);
+  for (const [k, v] of keep) if (k === 'icon.png' || k === 'README.md' || k.startsWith('evals/') || k.startsWith('connectors/') || k.startsWith('tables/') || k.startsWith('screens/')) out.set(k, v);
   return { files: out, keep, notices, problems };
 }
 

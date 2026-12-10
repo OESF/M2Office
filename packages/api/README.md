@@ -440,6 +440,14 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `POST /v1/memos` | 打ったメモを残す（`text`）。秘書の推論が種類・知らせる時刻・期限を読み取る。201 |
 | `POST /v1/memos/audio` | 声のメモ（16 kHz・モノラル・16 ビットの PCM。3 分まで）を文字にして残す。録音は置き場に残さない。録音を文字にできない会社では 400。201 |
 | `POST /v1/memos/:id/(done\|cancel\|reopen\|snooze)` | 済み・やめる・戻す・あとで（`minutes`。省けば 30 分後）。ほかの人・ほかの会社のメモは 404 |
+| `GET /v1/extension-apps` | 本人が使える、表を持つ拡張機能と、表・項目・画面（宣言が無ければ M2Office が決めた列・絞り込み・合計）。仕様書 第50.5節 |
+| `GET /v1/extension-apps/people` | 人の項目で選べる、会社の利用者（ID と名前だけ） |
+| `GET /v1/extension-apps/own` | 本人が直せる、作った拡張機能と版（一般の利用者は自分が作って自分だけが使うもの、管理者はすべて） |
+| `POST /v1/extension-apps/:ext/share` | 会社の全員に出す・本人だけに戻す（`to`: `all`／`me`）。管理者だけ（それ以外は 403）。Q-393 |
+| `POST /v1/extension-apps/:ext/rollback` | 前の版（`version`）の中身に戻し、新しい版を作る。データは版を上げるときと同じに扱う（第50.9節） |
+| `GET /v1/extension-apps/:ext/tables/:table/records` | 記録の一覧（`q`・`filters`（JSON。項目の鍵か名前 → 値か `{from,to}`）・`sort`・`dir`・`limit`・`offset`・`sums`・`deleted=1`）。見える範囲（会社で共有・自分だけ・人の項目の人）で絞る |
+| `POST /v1/extension-apps/:ext/tables/:table/records` ／ `GET`・`PATCH`・`DELETE …/records/:id` ／ `POST …/records/:id/restore` ／ `GET …/records/:id/history` | 足す・見る（参照されている記録つき）・直す・削除（30 日で消す）・戻す・変えた記録。値は宣言で確かめ、合わなければ 400 と `problems` |
+| `POST /v1/extension-apps/:ext/tables/:table/import` ／ `GET …/export?format=csv\|xlsx` | 表計算のファイル（5 MB・5,000 行まで）から取り込む（見出しと項目を名前で当て、当たらない列は推論で当てる）・書き出す（監査ログに残す） |
 | `GET /v1/notices` | 本人宛ての有効な社内のお知らせ（取り下げ・期間切れ・本人が済んだものを除く。`isNew`・`daysLeft` つき。仕様書 第10.15節） |
 | `POST /v1/notices` | 社内のお知らせを出す（`title`・`body`・`link`（https だけ）・`all` か `groupIds`・`dueOn`・`until`）。会社の全員が出せる。承認は挟まない。201 |
 | `POST /v1/notices/:id/withdraw` | 取り下げる（出した人と管理者だけ。ほかの人は 403、ほかの会社のものは 404） |

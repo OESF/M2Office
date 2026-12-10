@@ -57,6 +57,7 @@ export const NOTIFICATION_KIND_LABELS: Record<string, string> = {
   library: 'ナレッジの整理',
   site: 'サイトの更新',
   memo: 'メモ',
+  extension: '拡張機能',
   billing: 'ご利用料金',
 };
 
