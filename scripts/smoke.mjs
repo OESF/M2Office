@@ -9155,11 +9155,10 @@ console.log('\n■ 136. 申し込み（ロールの分け方・受付と利用�
   try {
     await owner.query(`update ops.signup_settings set signup_open = false, max_tenants = 0, terms_version = 'smoke-terms', terms_text = '' where id = 1`);
 
-    // 料金の表と仕掛けは、移行 220 が消した（すべて無償。ADR-0157）
-    const left = (await owner.query(`select count(*)::int as n from pg_tables where schemaname = 'ops' and tablename like 'billing\_%'`)).rows[0].n;
+    // 料金の仕掛けと関数は、移行 220 が外した（すべて無償。ADR-0157）。表は次のリリースで消すので、ここでは見ない
     const fns = (await owner.query(`select count(*)::int as n from pg_proc p join pg_namespace n on n.oid = p.pronamespace where (n.nspname = 'ops' and p.proname like 'billing\_%') or p.proname like 'm2o\_billing\_%' or p.proname in ('signup_card_take', 'signup_charges_due')`)).rows[0].n;
     const trg = (await owner.query(`select count(*)::int as n from pg_trigger where tgname in ('billing_seats', 'billing_starter_guard', 'billing_first_login')`)).rows[0].n;
-    left === 0 && fns === 0 && trg === 0 ? ok('料金の表・関数・仕掛けが残っていない') : ng('料金の表や仕掛けが残っている', JSON.stringify({ left, fns, trg }));
+    fns === 0 && trg === 0 ? ok('料金の関数と仕掛けが残っていない') : ng('料金の関数や仕掛けが残っている', JSON.stringify({ fns, trg }));
 
     const direct = await signup.query('select * from tenants').then(() => 'read', code);
     const directOps = await signup.query('select * from ops.signup_accounts').then(() => 'read', code);
