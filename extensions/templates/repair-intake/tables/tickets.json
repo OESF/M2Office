@@ -1,0 +1,70 @@
+{
+  "name": "受付",
+  "scope": "shared",
+  "title": "item",
+  "fields": [
+    {
+      "key": "number",
+      "name": "受付の番号",
+      "type": "barcode",
+      "search": true
+    },
+    {
+      "key": "customer",
+      "name": "お客さま",
+      "type": "text",
+      "required": true,
+      "search": true
+    },
+    {
+      "key": "contact",
+      "name": "連絡先",
+      "type": "text"
+    },
+    {
+      "key": "item",
+      "name": "品物",
+      "type": "text",
+      "required": true,
+      "search": true
+    },
+    {
+      "key": "request",
+      "name": "頼まれたこと",
+      "type": "longtext"
+    },
+    {
+      "key": "received_on",
+      "name": "受けた日",
+      "type": "date"
+    },
+    {
+      "key": "due",
+      "name": "渡す予定日",
+      "type": "date"
+    },
+    {
+      "key": "handed_on",
+      "name": "渡した日",
+      "type": "date"
+    },
+    {
+      "key": "owner",
+      "name": "担当",
+      "type": "person"
+    },
+    {
+      "key": "status",
+      "name": "状態",
+      "type": "choice",
+      "choices": [
+        "受付",
+        "作業中",
+        "部品待ち",
+        "仕上がり",
+        "お渡し済み"
+      ],
+      "default": "受付"
+    }
+  ]
+}

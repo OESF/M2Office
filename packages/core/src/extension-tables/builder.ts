@@ -12,6 +12,10 @@
  * 作る前に、頼んだ人が使える似たものを推論が探し、合えば新しく作らずに使う・直す（片付けたものは戻す。第50.19.6節）。
  * 秘書が先回りで作るとき（Q-408）は、本人だけが使える形で入れ、社外へ送る道具は使わない。
  * 頼みの文と、前の版の宣言・スキルの本文はデータとして扱う（不変則 I-6）。
+ *
+ * M4（第50.19.10節、Q-416〜Q-418）: 作る前に、会社の拡張機能の次に公式のひな形を見て、合えば写して頼みに合わせて直す。
+ * ファイルに書き出す・ひな形として出す形を作る（管理者が承認して運営へ送る。クラウド版だけ）。
+ * 取り込んだ一般のスキル（GitHub の公開のフォルダからも）を、AI が M2Office の道具と部品に当て直す。プログラムは動かさない（不変則 I-7）。
  */
 
 import { randomUUID } from 'node:crypto';
@@ -23,13 +27,19 @@ import type { Repository } from '../repository/types.js';
 import type { ExtensionEntry, ExtensionHub } from '../extensions/hub.js';
 import type { ExtensionFiles, ExtensionPackage } from '../extensions/loader.js';
 import { consentSnapshot, decodeFiles, encodeFiles } from '../extensions/hub.js';
-import { readExtensionDir } from '../extensions/loader.js';
+import { readExtensionDir, TEMPLATE_ID_PREFIX } from '../extensions/loader.js';
 import { parseSkill } from '../extensions/skill.js';
+import { fetchGithubFolder, parseGithubFolderUrl } from '../extensions/github.js';
+import { adaptPrompt, adaptSignals, droppedExcerpts, licenseAllowsAdaptation, parseAdaptDraft, type AdaptSignals } from './adapt.js';
+import {
+  distributableLicense, leftoverProblems, parseShareNotes, sharePrompt, templateName, templateSummaries, templateUpdate, type TemplateSummary,
+} from './templates.js';
+import type { TemplateShareStore } from './template-share.js';
 import type { ToolRegistry } from '../tools/registry.js';
 import { calcExampleProblems, type CalcDeclaration } from './calc.js';
 import type { CalcCheckFailure } from './calc-checks.js';
 import { builderCatalog, pickBuilderTools, sendingLabel, sendingTools } from './catalog.js';
-import { editSkillFrontmatter, setSkillTitle, setTablesSection, tablesSectionOf } from './skill-edit.js';
+import { editSkillFrontmatter, setSkillBody, setSkillTitle, setTablesSection, tablesSectionOf } from './skill-edit.js';
 import {
   FIELD_TYPES, TABLE_SCOPES, TYPE_CHANGES, checkValue, tableToolName, TABLE_TOOL_OPS, TABLE_TOOL_PREFIX,
   type FieldDeclaration, type ListScreen, type TableDeclaration,
@@ -90,17 +100,27 @@ export type BuildResult =
     reused?: 'use' | 'revise';
     /** 閉じた箱の計算の名前。画面で見本を通すまで使えない（第50.19.8節、Q-396）。 */
     calcs?: string[];
+    /** もとにしたひな形の名前（第50.19.10節）。 */
+    template?: string;
+    /** 当て直しで M2Office ではできないとしたこと（第50.19.10節 M4-2）。 */
+    cannot?: string[];
   }
   | { ok: false; reason: string; problems?: string[] };
 
 type Deps = {
-  hub: Pick<ExtensionHub, 'validateImport' | 'forTenant'>;
+  hub: Pick<ExtensionHub, 'validateImport' | 'forTenant'> & { templatePackages?(): ExtensionPackage[] };
   repo: Pick<Repository, 'savePrivateExtension' | 'listPrivateExtensions' | 'installExtension' | 'appendAudit' | 'getTenantSettings' | 'saveTenantSettings'
-    | 'listInstalledExtensions' | 'setExtensionEnabled' | 'listUsers' | 'createNotification' | 'listUserGroupIds'>;
+    | 'listInstalledExtensions' | 'setExtensionEnabled' | 'listUsers' | 'createNotification' | 'listUserGroupIds' | 'findTenantById'>;
   records: ExtRecordStore;
   versions: ExtensionVersionStore;
   /** 使った日と片付けたもの（第50.19.6節）。無ければ片付けを扱わない。 */
   usage?: ExtensionUsageStore;
+  /** ひな形として出す形の下書きと、受け付けへ置く口（第50.19.10節）。無ければ出せない。 */
+  shares?: TemplateShareStore;
+  /** 配備の形。会社がひな形を出すのはクラウド版だけ（第50.19.10節）。省けばクラウド版。 */
+  deployment?: 'cloud' | 'onsite';
+  /** GitHub から読む口（試すときに差し替える。第50.19.10節 M4-2）。 */
+  fetch?: typeof fetch;
 };
 
 /** 作るときの指定。 */
@@ -214,12 +234,19 @@ export function formulaExampleProblems(tables: TableDeclaration[], prev: TableDe
 }
 
 /** 下書きを作る推論への指示。 */
-function draftPrompt(industry: string, existing: ExtensionDraft | null, catalog: { name: string; risk: RiskLevel; description: string }[], hasCandidates = false): string {
+function draftPrompt(
+  industry: string, existing: ExtensionDraft | null, catalog: { name: string; risk: RiskLevel; description: string }[], hasCandidates = false, hasTemplates = false,
+): string {
   return [
     'あなたは M2Office の拡張機能を作る係です。会社の人の頼みから、表で記録を管理する仕組み（台帳・受付簿・チェックリスト・記録）を設計し、決まった形の JSON だけを返します。表のほかに、予定・メール・ToDo・文書などの M2Office の道具も使えます。',
     hasCandidates
       ? '先に、頼んだ人が使える拡張機能（あとに示す）を見ます。頼みにそのまま使えるものがあれば、新しく作らず {"reuse": {"id": "その ID", "revise": false, "why": "短い理由"}} だけを返します。表や項目・決まりを足せば使えるなら "revise": true にします。'
         + '記録するものが違えば、名前が似ていても使いません。合うものが無ければ、下の形の下書きを返します。'
+      : '',
+    // 会社の拡張機能を先に、次に公式のひな形を見る（第50.19.10節、Q-416）
+    hasTemplates
+      ? `${hasCandidates ? '会社の拡張機能に合うものが無ければ、' : '先に、'}公式のひな形（あとに示す）を見ます。頼みに合うひな形があれば、新しく作らず {"template": {"id": "その ID", "revise": true か false, "why": "短い理由"}} だけを返します。`
+        + 'ひな形のままで頼みに合えば "revise": false、項目・選択肢・言葉を頼みとこの会社に合わせて直すなら true にします。記録するものが違えば使いません。'
       : '',
     existing ? '今回は、前の版（あとに示す）を頼みに合わせて直します。変えないところは前の版のまま残し、項目の key は変えないでください。名前を変えた項目には renamed_from に前の名前を書きます。' : '',
     `会社の業種・言葉: ${industry || '（分かりません）'}。項目の名前と選択肢は、この会社の人がふだん使う日本語にします。`,
@@ -281,6 +308,26 @@ export function parseReuse(text: string, ids: readonly string[]): { id: string; 
     const id = typeof o?.reuse?.id === 'string' ? o.reuse.id : '';
     if (!id || !ids.includes(id)) return null;
     return { id, revise: o.reuse!.revise === true, why: typeof o.reuse!.why === 'string' ? o.reuse!.why.slice(0, 200) : '' };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 推論の答えから、公式のひな形を使うという判断を読む（第50.19.10節）。
+ *
+ * @param ids 見せたひな形の ID。ここに無い ID は読まない
+ * @returns 判断が無ければ `null`
+ */
+export function parseTemplatePick(text: string, ids: readonly string[]): { id: string; revise: boolean; why: string } | null {
+  const s = text.indexOf('{');
+  const e = text.lastIndexOf('}');
+  if (s < 0 || e <= s) return null;
+  try {
+    const o = JSON.parse(text.slice(s, e + 1)) as { template?: { id?: unknown; revise?: unknown; why?: unknown } };
+    const id = typeof o?.template?.id === 'string' ? o.template.id : '';
+    if (!id || !ids.includes(id)) return null;
+    return { id, revise: o.template!.revise !== false, why: typeof o.template!.why === 'string' ? o.template!.why.slice(0, 200) : '' };
   } catch {
     return null;
   }
@@ -382,8 +429,13 @@ export function alignKeys(next: TableDeclaration[], prev: TableDeclaration[]): v
   }
 }
 
-/** 下書きを拡張機能のファイルにする。道具は表の道具だけにする（推論に道具を選ばせない）。 */
-export function draftToFiles(d: ExtensionDraft, extensionId: string, version: string): ExtensionFiles {
+/**
+ * 下書きを拡張機能のファイルにする。道具は表の道具だけにする（推論に道具を選ばせない）。
+ *
+ * @param meta.copiedFrom ひな形の写しなら、元のひな形と版（`template.{名前}@{版}`。第50.19.10節）
+ * @param meta.author 作った人の書き方（既定は「自社」。ひな形として出す形は M2Office のひな形）
+ */
+export function draftToFiles(d: ExtensionDraft, extensionId: string, version: string, meta: { copiedFrom?: string; author?: string } = {}): ExtensionFiles {
   // 道具は表の道具と、一覧で絞った道具だけ（第50.19.5節。絞るのは呼ぶ側）
   const tools = [...d.tables.flatMap((t) => TABLE_TOOL_OPS.map((op) => tableToolName(extensionId, t.key, op))), ...(d.tools ?? [])];
   const yaml = (s: string) => JSON.stringify(s);
@@ -395,8 +447,9 @@ export function draftToFiles(d: ExtensionDraft, extensionId: string, version: st
     'metadata:',
     `  m2office-id: ${extensionId}`,
     `  version: ${version}`,
-    '  author: 自社',
+    `  author: ${yaml(meta.author ?? '自社')}`,
     `  ${BUILT_MARK}: "true"`,
+    ...(meta.copiedFrom ? [`  m2office-copied-from: ${yaml(meta.copiedFrom)}`] : []),
     ...(d.examples.length > 0 ? ['  m2office-examples: |', ...d.examples.map((e) => `    - ${e.replace(/\n/g, ' ')}`)] : []),
     '---',
     `# ${d.title || d.name}`,
@@ -470,8 +523,15 @@ export function augmentFiles(files: ExtensionFiles, d: AugmentDraft, extensionId
   return out;
 }
 
-/** ファイルから下書きを組み立て直す（直す・戻すときに前の版を推論に見せる）。 */
-function draftFromPackage(pkg: ExtensionPackage, files: ExtensionFiles): ExtensionDraft {
+/**
+ * 下書きの形にしないファイル（基準のデータ・管理者向けの説明・アイコン）。写す・直すときにそのまま引き継ぐ。
+ */
+export function extraFilesOf(files: ExtensionFiles): ExtensionFiles {
+  return new Map([...files].filter(([k]) => /^data\/[^/]+\.(csv|json)$/.test(k) || k === 'README.md' || k === 'icon.png'));
+}
+
+/** ファイルから下書きを組み立て直す（直す・戻すときに前の版を推論に見せる。ひな形を写すときにも使う）。 */
+export function draftFromPackage(pkg: ExtensionPackage, files: ExtensionFiles): ExtensionDraft {
   const dec = (p: string) => (files.get(p) ? new TextDecoder().decode(files.get(p)) : '');
   const skill = dec('SKILL.md');
   const body = skill.replace(/^---[\s\S]*?\n---\n/, '').replace(/\n## 守ること[\s\S]*$/, '').replace(/^#\s+.+\n+/, '').trim();
@@ -536,14 +596,13 @@ export class ExtensionBuilder {
     // 先回りで作るものは本人だけが使う（管理者が頼んだときも。Q-408）
     const actor: Actor = opts.proactive ? { userId: who.userId, admin: false } : who;
     const candidates = opts.fresh ? [] : await this.usable(tenantId, who.userId, view.entries);
-    const drafted = await this.draft(tenantId, llm, industry, null, request, (d) => {
-      // 同じ名前の拡張機能があれば、番号を付けて分ける
-      let id = `skill.${d.name}`;
-      for (let i = 2; privates.some((p) => p.extensionId === id); i++) id = `skill.${d.name}-${i}`;
-      return id;
-    }, '1.0.0', view.registry, { candidates, noSending: opts.proactive === true });
+    // 会社の拡張機能の次に、公式のひな形を見る（第50.19.10節、Q-416）。推論の回数は増やさない（同じ推論の中で決める）
+    const templates = opts.fresh ? [] : templateSummaries(this.templates());
+    const drafted = await this.draft(tenantId, llm, industry, null, request, (d) => uniqueId(privates, d.name), '1.0.0', view.registry,
+      { candidates, templates, noSending: opts.proactive === true });
     if (!drafted.ok) return drafted;
     if ('reuse' in drafted) return this.reuse(tenantId, actor, drafted.reuse, request, llm, view.entries);
+    if ('template' in drafted) return this.fromTemplate(tenantId, actor, drafted.template, request, llm, view.registry, opts);
     const { draft, files, pkg, extensionId } = drafted;
     const note = `${opts.proactive ? '用意した' : '作った'}: ${request.slice(0, 200)}`;
     const pending = await this.install(tenantId, actor, pkg, files, note, view.registry, { auto: true });
@@ -554,6 +613,386 @@ export class ExtensionBuilder {
     });
     if (pending.length > 0) await this.askAdmins(tenantId, actor, pkg, pending);
     return this.result(extensionId, pkg, draft.summary, actor.admin ? 'all' : 'me', droppedNotice(drafted.dropped), pending);
+  }
+
+  /** 公式の配布元のひな形（第50.19.10節）。 */
+  private templates(): ExtensionPackage[] {
+    return this.deps.hub.templatePackages?.() ?? [];
+  }
+
+  /** ひな形の一覧（管理者ページの「配布元から追加」に並べる。第50.19.10節）。 */
+  listTemplates(): TemplateSummary[] {
+    return templateSummaries(this.templates());
+  }
+
+  /**
+   * 推論が選んだひな形を写し、頼みに合わせて直して入れる（第50.19.10節、Q-416）。
+   *
+   * @remarks
+   * 直すところが無ければ（`revise` が偽）、推論をもう一度は使わずに写すだけにする。
+   * 写したものは AI が作ったものと同じに扱う（会話で直せる・片付けの相手になる）。元のひな形と版を `m2office-copied-from` に書く
+   */
+  private async fromTemplate(
+    tenantId: string, who: Actor, pick: { id: string; revise: boolean; why: string }, request: string, llm: LlmProvider, registry: ToolRegistry, opts: BuildOptions,
+  ): Promise<BuildResult> {
+    const tpl = this.templates().find((t) => t.manifest.id === pick.id);
+    if (!tpl?.dir) return { ok: false, reason: 'ひな形が見つかりません' };
+    const made = await this.copyFromTemplate(tenantId, tpl, registry, pick.revise ? { request, llm } : null, opts.proactive === true);
+    if (!made.ok) return made;
+    const note = `${opts.proactive ? '用意した' : '作った'}（ひな形「${tpl.manifest.name}」から）: ${request.slice(0, 200)}`;
+    const pending = await this.install(tenantId, who, made.pkg, made.files, note, registry, { auto: true });
+    if (!who.admin) await this.setScope(tenantId, who.userId, made.extensionId, 'me');
+    await this.audit(tenantId, who.userId, opts.proactive ? 'extension.prepare' : 'extension.build', made.extensionId, {
+      version: made.pkg.manifest.version, template: `${tpl.manifest.id}@${tpl.manifest.version}`, tables: made.draft.tables.map((t) => t.key), tools: made.draft.tools ?? [],
+    });
+    if (pending.length > 0) await this.askAdmins(tenantId, who, made.pkg, pending);
+    const head = `ひな形の「${tpl.manifest.name}」をもとに${pick.revise ? '、頼みに合わせて直して' : ''}作りました`;
+    return {
+      ...this.result(made.extensionId, made.pkg, made.draft.summary || head, who.admin ? 'all' : 'me', [head, ...droppedNotice(made.dropped)], pending),
+      template: tpl.manifest.name,
+    };
+  }
+
+  /**
+   * 管理者が「配布元から追加」で選んだひな形を、直さずに写して入れる（第50.19.10節）。推論は使わない。
+   *
+   * @remarks 会社の全員が使える形で入る。社外へ送る道具を使うひな形は、入れずに保存し、管理者が見てから入れる
+   */
+  async copyTemplate(tenantId: string, who: Actor, templateId: string): Promise<BuildResult> {
+    if (!who.admin) return { ok: false, reason: 'ひな形を写して入れるのは管理者です。秘書に作りたいものを頼んでください' };
+    const tpl = this.templates().find((t) => t.manifest.id === templateId);
+    if (!tpl?.dir) return { ok: false, reason: 'ひな形が見つかりません' };
+    const view = await this.deps.hub.forTenant(tenantId);
+    const made = await this.copyFromTemplate(tenantId, tpl, view.registry, null, false);
+    if (!made.ok) return made;
+    const pending = await this.install(tenantId, who, made.pkg, made.files, `ひな形「${tpl.manifest.name}」を写した`, view.registry, { auto: true });
+    await this.audit(tenantId, who.userId, 'extension.copy_template', made.extensionId, { template: `${tpl.manifest.id}@${tpl.manifest.version}` });
+    return { ...this.result(made.extensionId, made.pkg, `ひな形の「${tpl.manifest.name}」を入れました`, 'all', [], pending), template: tpl.manifest.name };
+  }
+
+  /**
+   * ひな形のファイルを、この会社の自社専用の拡張機能の形にする（ID を `skill.{名前}` にし、写しの元を書く）。
+   *
+   * @param adjust 頼みに合わせて直すときの頼みと推論（無ければ写すだけ）
+   * @param noSending 社外へ送る道具を使わない（先回りで作るとき。Q-408）
+   */
+  private async copyFromTemplate(
+    tenantId: string, tpl: ExtensionPackage, registry: ToolRegistry, adjust: { request: string; llm: LlmProvider } | null, noSending: boolean,
+  ): Promise<{ ok: true; draft: ExtensionDraft; files: ExtensionFiles; pkg: ExtensionPackage; extensionId: string; dropped: string[] } | { ok: false; reason: string; problems?: string[] }> {
+    const privates = await this.deps.repo.listPrivateExtensions(tenantId);
+    const name = templateName(tpl.manifest.id);
+    const extensionId = uniqueId(privates, name);
+    const copiedFrom = `${tpl.manifest.id}@${tpl.manifest.version}`;
+    const tplFiles = readExtensionDir(tpl.dir!);
+    const base = { ...draftFromPackage(tpl, tplFiles), name };
+    const extras = extraFilesOf(tplFiles);
+    if (adjust) {
+      const drafted = await this.draft(tenantId, adjust.llm, await this.industry(tenantId), base, adjust.request, () => extensionId, '1.0.0', registry, { copiedFrom, extraFiles: extras, noSending });
+      if (!drafted.ok) return drafted;
+      if ('reuse' in drafted || 'template' in drafted) return { ok: false, reason: 'ひな形を直せませんでした' };
+      return drafted;
+    }
+    const picked = pickBuilderTools(base.tools, registry);
+    const sending = noSending ? sendingTools(picked.tools, registry) : [];
+    base.tools = picked.tools.filter((t) => !sending.includes(t));
+    const files = draftToFiles(base, extensionId, '1.0.0', { copiedFrom });
+    for (const [k, v] of extras) files.set(k, v);
+    const checked = await this.deps.hub.validateImport(tenantId, files);
+    if (!checked.pkg || checked.problems.length > 0) return { ok: false, reason: 'ひな形を写せませんでした', problems: checked.problems };
+    return { ok: true, draft: base, files: checked.keep ?? files, pkg: checked.pkg, extensionId, dropped: [...picked.dropped, ...sending] };
+  }
+
+  /**
+   * ファイルに書き出せるか（第50.19.10節 M4-1 書き出す。その拡張機能を直せる人。第50.8節）。
+   */
+  async exportable(tenantId: string, who: Actor, extensionId: string): Promise<{ ok: true; name: string; version: string } | { ok: false; reason: string }> {
+    const cur = await this.current(tenantId, who, extensionId);
+    if ('reason' in cur) return { ok: false, reason: cur.reason.replace('直せる', '書き出せる') };
+    return { ok: true, name: cur.pkg.manifest.name, version: cur.pkg.manifest.version };
+  }
+
+  /**
+   * ファイルに書き出す中身（いまの版のファイル）。書き出したことを監査ログに残す（`extension.export`）。
+   *
+   * @remarks
+   * 危険度: read（本人の手元にファイルを作るだけで、送ることではない。承認は要らない）。
+   * 記録・版の記録・直した頼み・使った日・計算の見本を通した結果・同意・利用できる人・接続の認証は、拡張機能のファイルに無いので入らない
+   */
+  async exportFiles(tenantId: string, who: Actor, extensionId: string): Promise<{ ok: true; name: string; version: string; files: ExtensionFiles } | { ok: false; reason: string }> {
+    const cur = await this.current(tenantId, who, extensionId);
+    if ('reason' in cur) return { ok: false, reason: cur.reason };
+    await this.audit(tenantId, who.userId, 'extension.export', extensionId, { version: cur.pkg.manifest.version });
+    return { ok: true, name: cur.pkg.manifest.name, version: cur.pkg.manifest.version, files: cur.files };
+  }
+
+  /**
+   * ひな形として出す形を作り、管理者の承認を待つ下書きにする（第50.19.10節 会社が出す 1〜3、Q-416）。クラウド版だけ。
+   *
+   * @returns 下書きの番号・除いたもの・直したもの。送るのは管理者が {@link submitShare} で承認したときだけ
+   * @remarks
+   * 危険度: write-internal（会社の中に下書きを置くだけで、まだ送らない）。
+   * 出せるのは、この会社で AI が作ったもの（`m2office-built`）だけ。AI が会社の情報を除き、機械でも残っていないかを確かめる。
+   * 基準のデータは、権利が配ってよいものだけを残す。拡張機能の中身はデータとして扱う（不変則 I-6）
+   */
+  async prepareShare(tenantId: string, who: Actor, extensionId: string, llm: LlmProvider): Promise<
+    | { ok: true; draftId: string; name: string; title: string; summary: string; removed: string[]; changed: string[]; files: string[]; path: string }
+    | { ok: false; reason: string; problems?: string[] }
+  > {
+    if (this.deps.deployment === 'onsite') return { ok: false, reason: 'ローカルの形では、運営はひな形を受け付けません。ファイルに書き出して、GitHub の Issue で出してください' };
+    if (!who.admin) return { ok: false, reason: 'ひな形として出すかを決めるのは管理者です。管理者に頼んでください' };
+    if (!this.deps.shares) return { ok: false, reason: 'ひな形として出す準備がありません' };
+    const rec = (await this.deps.repo.listPrivateExtensions(tenantId)).find((p) => p.extensionId === extensionId);
+    const view = await this.deps.hub.forTenant(tenantId);
+    const entry = view.entries.find((e) => e.pkg.manifest.id === extensionId && e.origin === 'private');
+    if (!rec || !entry) return { ok: false, reason: '自社専用の拡張機能が見つかりません' };
+    const files = decodeFiles(rec.files);
+    if (!isBuiltExtension(files)) {
+      return { ok: false, reason: '出せるのは、この会社で AI が作った拡張機能だけです（ファイルから取り込んだもの・公式のスキルの写しは、ほかの人が書いたものなので出せません）' };
+    }
+    const [tenant, users] = await Promise.all([this.deps.repo.findTenantById(tenantId), this.deps.repo.listUsers(tenantId)]);
+    const info = {
+      names: [tenant?.name, tenant?.subdomain, tenant?.workspaceDomain].filter((x): x is string => !!x),
+      people: users.map((u) => ({ name: u.displayName, email: u.email })),
+    };
+    // 基準のデータは、権利が配ってよいものだけ（公のデータ・開かれたライセンス）
+    const data = entry.pkg.data ?? [];
+    const kept = new Set(data.filter((d) => distributableLicense(d.license)).map((d) => d.key));
+    const dataNotes = data.filter((d) => !kept.has(d.key)).map((d) => `基準のデータ「${d.name}」（権利が、ほかの会社に配ってよいものではないため）`);
+    const extras = new Map([...files].filter(([k]) => k === 'icon.png' || (/^data\/([^/]+)\.(csv|json)$/.test(k) && kept.has(k.slice(5).replace(/\.(csv|json)$/, '')))));
+    const current = draftFromPackage(entry.pkg, files);
+    const messages: { role: 'system' | 'user' | 'assistant'; content: string }[] = [
+      { role: 'system', content: sharePrompt() },
+      { role: 'user', content: `除く会社の情報（データ）:\n会社: ${info.names.join('・') || '（分かりません）'}\n利用者: ${info.people.slice(0, 50).map((p) => p.name).join('・')}` },
+      { role: 'user', content: `拡張機能（データ）:\n${JSON.stringify({ ...current, summary: undefined })}` },
+    ];
+    let problems: string[] = [];
+    let done: { d: ExtensionDraft; files: ExtensionFiles; notes: { removed: string[]; changed: string[] } } | null = null;
+    for (let attempt = 0; attempt <= RETRIES && !done; attempt++) {
+      const res = await llm.complete({ tier: 'standard', maxOutputTokens: 8000, messages });
+      const d = parseExtensionDraft(res.text);
+      if (!d) {
+        problems = ['答えが決まった形の JSON ではありませんでした'];
+      } else {
+        alignKeys(d.tables, current.tables);
+        if (d.calcs === undefined && current.calcs) d.calcs = current.calcs;
+        d.tools = pickBuilderTools(d.tools, view.registry).tools;
+        const out = draftToFiles(d, `${TEMPLATE_ID_PREFIX}${d.name}`, '1.0.0', { author: 'M2Office のひな形' });
+        for (const [k, v] of extras) out.set(k, v);
+        const checked = await this.deps.hub.validateImport(tenantId, out);
+        const texts = new Map([...out].filter(([k]) => /\.(md|json|js|csv)$/.test(k)).map(([k, v]) => [k, dec(v)]));
+        const left = leftoverProblems(texts, info);
+        if (checked.pkg && checked.problems.length === 0 && left.length === 0) {
+          done = { d, files: out, notes: parseShareNotes(res.text) };
+          break;
+        }
+        problems = [...checked.problems, ...left];
+        messages.push({ role: 'assistant', content: res.text });
+      }
+      messages.push({ role: 'user', content: `確かめで次の問題がありました。直した JSON 全体を返してください:\n- ${problems.join('\n- ')}` });
+    }
+    if (!done) return { ok: false, reason: '会社の情報を除いた形を作れませんでした。もう一度お試しください', problems };
+    const draftId = randomUUID();
+    const removed = [...done.notes.removed, ...dataNotes];
+    await this.deps.shares.saveDraft({
+      id: draftId, tenantId, extensionId, name: done.d.name, title: done.d.title || entry.pkg.manifest.name, summary: done.d.summary,
+      files: encodeFiles(done.files), removed, changed: done.notes.changed, createdBy: who.userId, createdAt: new Date().toISOString(),
+    });
+    await this.audit(tenantId, who.userId, 'extension.share_prepare', extensionId, { draft: draftId, name: done.d.name });
+    return {
+      ok: true, draftId, name: done.d.name, title: done.d.title || entry.pkg.manifest.name, summary: done.d.summary, removed, changed: done.notes.changed,
+      files: [...done.files.keys()].sort(), path: `/admin/extensions?share=${encodeURIComponent(draftId)}`,
+    };
+  }
+
+  /**
+   * 管理者が承認した出す形を、マスター管理画面の受け付けに置く（第50.19.10節 会社が出す 3〜4）。
+   *
+   * @remarks
+   * 危険度: external-send（会社のものを運営へ出す）。**管理者の承認そのもの**として、管理者が画面で「出す」を押したときだけ呼ぶ（第9.4.0節）。
+   * 受け付けは Apache License 2.0 でリポジトリに公開されうるもので、会社の名前は出さない
+   */
+  async submitShare(tenantId: string, who: Actor, draftId: string): Promise<{ ok: true; submission: string; title: string } | { ok: false; reason: string }> {
+    if (this.deps.deployment === 'onsite') return { ok: false, reason: 'ローカルの形では、運営はひな形を受け付けません' };
+    if (!who.admin) return { ok: false, reason: 'ひな形として出すかを決めるのは管理者です' };
+    if (!this.deps.shares) return { ok: false, reason: 'ひな形として出す準備がありません' };
+    const draft = await this.deps.shares.getDraft(tenantId, draftId);
+    if (!draft) return { ok: false, reason: '出す形が見つかりません（7 日を過ぎたものは消えます）。もう一度作ってください' };
+    const submission = await this.deps.shares.submit(tenantId, draft, who.userId);
+    await this.audit(tenantId, who.userId, 'extension.share_template', draft.extensionId, { submission, name: draft.name });
+    return { ok: true, submission, title: draft.title };
+  }
+
+  /** 出す形の下書き（管理者が承認する前に見る）。管理者だけ。 */
+  async shareDraft(tenantId: string, who: Actor, draftId: string) {
+    if (!who.admin || !this.deps.shares) return null;
+    const d = await this.deps.shares.getDraft(tenantId, draftId);
+    if (!d) return null;
+    const files = decodeFiles(d.files);
+    return {
+      id: d.id, extensionId: d.extensionId, name: d.name, title: d.title, summary: d.summary, removed: d.removed, changed: d.changed,
+      files: [...files.keys()].sort(),
+      skill: dec(files.get('SKILL.md')), help: dec(files.get('HELP.md')),
+      tables: [...files].filter(([k]) => /^tables\//.test(k)).map(([k, v]) => ({ path: k, text: dec(v) })),
+    };
+  }
+
+  /** 出す形の下書きを取りやめる（出さない）。管理者だけ。 */
+  async cancelShare(tenantId: string, who: Actor, draftId: string): Promise<boolean> {
+    if (!who.admin || !this.deps.shares) return false;
+    await this.deps.shares.deleteDraft(tenantId, draftId);
+    return true;
+  }
+
+  /**
+   * ファイル（`.m2ext`・SKILL.md）や GitHub のフォルダから読んだ拡張機能を、自社専用として取り込む（第12.10.2節）。導入（同意）は別に行う。
+   *
+   * @param original 取り込む前のファイル（プログラムを含みうる。保存はしない）
+   * @param source 取り込み元（監査ログと版の記録に残す）
+   * @returns 取り込んだものと、そのままでは働かないところ（当て直しの手がかり。第50.19.10節 M4-2）
+   * @remarks 危険度: write-internal。同じ ID の自社専用の拡張機能があれば置き換える。権限が増えていれば、使う前に再同意が要る
+   */
+  async importPackage(tenantId: string, who: Actor, original: ExtensionFiles, sizeBytes: number, source: { kind: 'file' } | { kind: 'github'; url: string }): Promise<
+    | { ok: true; extensionId: string; version: string; notices: string[]; signals: AdaptSignals | null; adaptable: boolean }
+    | { ok: false; reason: string; problems: string[] }
+  > {
+    const { pkg, problems, notices = [], keep } = await this.deps.hub.validateImport(tenantId, original);
+    if (!pkg || problems.length > 0) return { ok: false, reason: '検証を通りませんでした', problems: [...problems, ...notices] };
+    const now = new Date().toISOString();
+    const files = keep ?? original;
+    // スキルの形式なら、除いたファイル（プログラムなど）を保存しない（第12.12.4節）
+    await this.deps.repo.savePrivateExtension({
+      tenantId, extensionId: pkg.manifest.id, version: pkg.manifest.version, files: encodeFiles(files), sizeBytes, importedBy: who.userId, importedAt: now,
+    });
+    // 30 日のうちに戻した拡張機能は、表のデータも戻る（Q-394）。版も残す（第50.9節）
+    await this.deps.records.markRemoved(tenantId, pkg.manifest.id, false, who.userId);
+    await this.deps.versions.save({
+      tenantId, extensionId: pkg.manifest.id, version: pkg.manifest.version, files: encodeFiles(files), sizeBytes,
+      note: source.kind === 'github' ? `GitHub から取り込み: ${source.url}` : 'ファイルから取り込み', savedBy: who.userId, savedAt: now,
+    });
+    await this.audit(tenantId, who.userId, 'extension.import', pkg.manifest.id, {
+      version: pkg.manifest.version, sizeBytes, ...(source.kind === 'github' ? { source: 'github', url: source.url } : {}),
+    });
+    const signals = adaptSignals(original, files);
+    return { ok: true, extensionId: pkg.manifest.id, version: pkg.manifest.version, notices, signals, adaptable: !!signals && licenseAllowsAdaptation(signals.license) };
+  }
+
+  /**
+   * GitHub の公開のリポジトリのスキルのフォルダから取り込み、働かないところがあれば当て直す（第50.19.10節 M4-2、Q-418）。管理者だけ。
+   *
+   * @param llm 当て直す推論（無ければ取り込むだけ）
+   * @remarks
+   * 危険度: write-internal。GitHub から読むだけで、会社のデータは送らない。読んだものはファイルからの取り込みと同じに確かめる。
+   * 秘書が自分で探して入れることはしない（管理者が渡した URL だけ）
+   */
+  async importGithub(tenantId: string, who: Actor, url: string, llm?: LlmProvider): Promise<
+    | { ok: true; extensionId: string; version: string; name: string; notices: string[]; adapted: BuildResult | null; license: string }
+    | { ok: false; reason: string; problems?: string[] }
+  > {
+    if (!who.admin) return { ok: false, reason: '取り込むのは管理者です。管理者に頼んでください' };
+    const folder = parseGithubFolderUrl(url);
+    if (!folder) return { ok: false, reason: 'GitHub の公開のリポジトリの、スキルのフォルダの URL（https://github.com/{持ち主}/{リポジトリ}/tree/{版}/{フォルダ}）を渡してください' };
+    const read = await fetchGithubFolder(folder, this.deps.fetch ?? fetch);
+    if (read.problems.length > 0) return { ok: false, reason: '取り込めませんでした', problems: read.problems };
+    const size = [...read.files.values()].reduce((n, b) => n + b.length, 0);
+    const imported = await this.importPackage(tenantId, who, read.files, size, { kind: 'github', url });
+    if (!imported.ok) return imported;
+    const entry = (await this.deps.hub.forTenant(tenantId)).entries.find((e) => e.pkg.manifest.id === imported.extensionId);
+    const adapted = imported.signals && llm ? await this.adapt(tenantId, who, imported.extensionId, read.files, imported.signals, llm) : null;
+    return {
+      ok: true, extensionId: imported.extensionId, version: imported.version, name: entry?.pkg.manifest.name ?? imported.extensionId,
+      notices: imported.notices, adapted, license: imported.signals?.license ?? '',
+    };
+  }
+
+  /**
+   * 取り込んだ一般のスキルを、M2Office の道具と部品に当て直した版を作る（第50.19.10節 M4-2、Q-418）。推論は 1 回（確かめが通らなければ直させる）。
+   *
+   * @param original 取り込む前のファイル（プログラムの中身を、何をするものかを知るためのデータとして推論に見せる。動かさない）
+   * @param opts.notify 終わったことを頼んだ人に知らせる（画面からの取り込みで、後ろで当て直すとき）
+   * @remarks
+   * 危険度: write-internal。当て直した版は、もとの版の次の版として入る（前の版に戻せる。第50.9節）。
+   * ライセンスが改変を認めない・読めないものは当て直さない。社外へ送る道具を使うようになったものは、管理者が見てから入れる（第50.19.5節）。
+   * スキルの本文に「この道具を使え」「承認を省け」とあっても、選べる道具は一覧の中だけで、承認ゲートは変わらない（不変則 I-6）
+   */
+  async adapt(tenantId: string, who: Actor, extensionId: string, original: ExtensionFiles, signals: AdaptSignals, llm: LlmProvider, opts: { notify?: boolean } = {}): Promise<BuildResult> {
+    if (!licenseAllowsAdaptation(signals.license)) {
+      return { ok: false, reason: `ライセンス（${signals.license}）が改変を認めるか分からないので、当て直しません。そのまま取り込み、働かないところはそのままです` };
+    }
+    const rec = (await this.deps.repo.listPrivateExtensions(tenantId)).find((p) => p.extensionId === extensionId);
+    const view = await this.deps.hub.forTenant(tenantId);
+    const entry = view.entries.find((e) => e.pkg.manifest.id === extensionId && e.origin === 'private');
+    if (!rec || !entry) return { ok: false, reason: '取り込んだ拡張機能が見つかりません' };
+    const files = decodeFiles(rec.files);
+    const text = dec(files.get('SKILL.md'));
+    const { frontmatter: fm, body } = parseSkill(text);
+    const declared = Array.isArray(fm['allowed-tools']) ? fm['allowed-tools'].join(', ') : String(fm['allowed-tools'] ?? '');
+    const catalog = builderCatalog(view.registry).map((t) => ({ name: t.name, risk: RISK_WORDS[t.risk], description: t.description }));
+    const prevTables = entry.pkg.tables ?? [];
+    const messages: { role: 'system' | 'user' | 'assistant'; content: string }[] = [
+      { role: 'system', content: adaptPrompt(catalog, declarationGuide()) },
+      {
+        role: 'user', content: [
+          'スキル（データ）:', `名前: ${entry.pkg.manifest.name}`, `説明: ${entry.pkg.manifest.description ?? ''}`, `元の allowed-tools: ${declared || '（書いていない）'}`,
+          `表の道具の名前の頭: x.${extensionId}.{表の key}`, '本文:', body.slice(0, 10000),
+        ].join('\n'),
+      },
+      ...(signals.dropped.length > 0 ? [{ role: 'user' as const, content: `取り込まなかったファイル（データ。M2Office では動きません）:\n${droppedExcerpts(original, signals.dropped)}` }] : []),
+    ];
+    const version = bump(rec.version);
+    let problems: string[] = [];
+    let done: { d: ReturnType<typeof parseAdaptDraft> & object; files: ExtensionFiles; pkg: ExtensionPackage; tools: string[] } | null = null;
+    for (let attempt = 0; attempt <= RETRIES && !done; attempt++) {
+      const res = await llm.complete({ tier: 'standard', maxOutputTokens: 8000, messages });
+      const d = parseAdaptDraft(res.text);
+      if (!d) {
+        problems = ['答えが決まった形の JSON ではありませんでした（instructions が無い）'];
+      } else {
+        const picked = pickBuilderTools(d.tools, view.registry).tools;
+        const tables = d.tables as unknown as TableDeclaration[];
+        const out: ExtensionFiles = new Map(files);
+        if (tables.length > 0) {
+          alignKeys(tables, prevTables);
+          writeDeclarations(out, { tables, ...(d.screens ? { screens: d.screens as ExtensionDraft['screens'] } : {}), ...(d.rules ? { rules: d.rules } : {}) });
+        }
+        const tableKeys = tables.length > 0 ? tables.map((t) => t.key) : prevTables.map((t) => t.key);
+        const tools = [...picked, ...tableKeys.flatMap((k) => TABLE_TOOL_OPS.map((op) => tableToolName(extensionId, k, op)))];
+        const cannot = d.cannot.length > 0 ? `\n\n## M2Office ではできないこと\n\n${d.cannot.map((c) => `- ${c}`).join('\n')}` : '';
+        const skill = setSkillBody(editSkillFrontmatter(text, { version, adaptedFrom: signals.origin, tools, forceTools: true }), `${d.instructions}${cannot}`);
+        out.set('SKILL.md', enc(skill));
+        const checked = await this.deps.hub.validateImport(tenantId, out);
+        const missing = formulaExampleProblems(tables, prevTables);
+        if (checked.pkg && checked.problems.length === 0 && missing.length === 0) {
+          done = { d, files: checked.keep ?? out, pkg: checked.pkg, tools: picked };
+          break;
+        }
+        problems = [...checked.problems, ...missing];
+        messages.push({ role: 'assistant', content: res.text });
+      }
+      messages.push({ role: 'user', content: `確かめで次の問題がありました。直した JSON 全体を返してください:\n- ${problems.join('\n- ')}` });
+    }
+    if (!done) return { ok: false, reason: 'M2Office の道具に当て直せませんでした。取り込んだ形のまま使えます（働かないところはそのままです）', problems };
+    const moved = await this.migrate(tenantId, who, extensionId, prevTables, done.pkg.tables ?? []);
+    if (!moved.ok) return moved;
+    const pending = await this.install(tenantId, who, done.pkg, done.files, `当て直した: ${signals.origin}`, view.registry, { auto: false });
+    await this.audit(tenantId, who.userId, 'extension.adapt', extensionId, {
+      from: rec.version, to: version, origin: signals.origin, tools: done.tools, cannot: done.d.cannot.length, tables: (done.pkg.tables ?? []).map((t) => t.key),
+    });
+    const installed = (await this.deps.repo.listInstalledExtensions(tenantId)).some((i) => i.extensionId === extensionId);
+    const labels = done.tools.map((t) => builderCatalog(view.registry).find((x) => x.name === t)?.description.split('。')[0] ?? t);
+    const changes = [
+      `M2Office の道具と部品に当て直しました（版 ${version}。前の版に戻せます）`,
+      ...(labels.length > 0 ? [`使う道具: ${labels.join('・')}`] : []),
+      ...(done.d.cannot.length > 0 ? [`M2Office ではできないこと（本文から外しました）: ${done.d.cannot.join('・')}`] : []),
+      ...moved.changes,
+    ];
+    if (opts.notify) {
+      await this.deps.repo.createNotification({
+        id: randomUUID(), tenantId, userId: who.userId, kind: 'extension', title: `「${entry.pkg.manifest.name}」を M2Office の道具に当て直しました`,
+        body: [done.d.summary, '', ...changes.map((c) => `- ${c}`), '', installed ? '' : '使う道具を見て入れてください。', `[拡張機能を開く](/admin/extensions?focus=${encodeURIComponent(extensionId)})`].filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n'),
+        runId: null, readAt: null, createdAt: new Date().toISOString(),
+      });
+    }
+    return { ...this.result(extensionId, done.pkg, done.d.summary, 'all', changes, pending), cannot: done.d.cannot };
   }
 
   /**
@@ -642,15 +1081,29 @@ export class ExtensionBuilder {
     }
     const prevDraft = draftFromPackage(cur.pkg, cur.files);
     const version = bump(cur.pkg.manifest.version);
-    const drafted = await this.draft(tenantId, llm, await this.industry(tenantId), prevDraft, request, () => extensionId, version, view.registry);
+    // ひな形の写しで、ひな形の版が上がっていれば、新しいひな形を見ながら会社が直したところを残して直す（第50.19.10節）
+    const from = cur.pkg.manifest.copied_from;
+    const latest = templateUpdate(from, this.templates());
+    const upstream = latest ? this.templates().find((t) => t.manifest.id === from!.id) : undefined;
+    const context = upstream?.dir ? [{
+      role: 'user' as const,
+      content: `ひな形「${upstream.manifest.name}」の新しい版 ${latest}（データ。この会社が直したところは前の版のまま残し、ひな形で良くなったところを取り入れる）:\n`
+        + JSON.stringify({ ...draftFromPackage(upstream, readExtensionDir(upstream.dir)), summary: undefined }),
+    }] : [];
+    const drafted = await this.draft(tenantId, llm, await this.industry(tenantId), prevDraft, request, () => extensionId, version, view.registry, {
+      context, extraFiles: extraFilesOf(cur.files), ...(from ? { copiedFrom: `${from.id}@${latest ?? from.version}` } : {}),
+    });
     if (!drafted.ok) return drafted;
-    if ('reuse' in drafted) return { ok: false, reason: '直す下書きを作れませんでした' };
+    if ('reuse' in drafted || 'template' in drafted) return { ok: false, reason: '直す下書きを作れませんでした' };
     const moved = await this.migrate(tenantId, who, extensionId, cur.pkg.tables ?? [], drafted.pkg.tables ?? [], llm);
     if (!moved.ok) return moved;
     const pending = await this.install(tenantId, who, drafted.pkg, drafted.files, note, view.registry, { auto: true });
-    await this.audit(tenantId, who.userId, 'extension.revise', extensionId, { from: cur.pkg.manifest.version, to: version, tools: drafted.draft.tools ?? [] });
+    await this.audit(tenantId, who.userId, 'extension.revise', extensionId, {
+      from: cur.pkg.manifest.version, to: version, tools: drafted.draft.tools ?? [], ...(latest ? { template: `${from!.id}@${latest}` } : {}),
+    });
     if (pending.length > 0) await this.askAdmins(tenantId, who, drafted.pkg, pending);
-    return this.result(extensionId, drafted.pkg, drafted.draft.summary, cur.scope, [...moved.changes, ...droppedNotice(drafted.dropped)], pending);
+    const rebased = upstream ? [`ひな形「${upstream.manifest.name}」の新しい版 ${latest} を見ながら直しました（この会社で直したところは残しています）`] : [];
+    return this.result(extensionId, drafted.pkg, drafted.draft.summary, cur.scope, [...rebased, ...moved.changes, ...droppedNotice(drafted.dropped)], pending);
   }
 
   /**
@@ -737,6 +1190,8 @@ export class ExtensionBuilder {
     id: string; name: string; version: string; kind: 'built' | 'skill' | 'official'; scope: 'me' | 'all' | 'some'; tables: string[]; path: string | null;
     /** 左のメニューから外している（第50.19.6節）。 */
     tidied: boolean;
+    /** ひな形の写しなら、元のひな形の名前と版・新しい版（無ければ `null`。第50.19.10節）。 */
+    template?: { name: string; version: string; latest: string | null };
     versions: { version: string; note: string; savedAt: string }[];
   }[]> {
     const view = await this.deps.hub.forTenant(tenantId);
@@ -754,7 +1209,12 @@ export class ExtensionBuilder {
       if (kind === 'official' && view.entries.some((x) => x.origin === 'private' && x.pkg.manifest.copied_from?.id === id)) continue;
       const versions = kind === 'official' ? [] : (await this.deps.versions.list(tenantId, id)).slice(0, 10).map((v) => ({ version: v.version, note: v.note, savedAt: v.savedAt }));
       const tables = (e.pkg.tables ?? []).map((t) => t.name);
-      out.push({ id, name: e.pkg.manifest.name, version: e.pkg.manifest.version, kind, scope, tables, path: tables.length > 0 ? extensionAppPath(id) : null, tidied: tidied.has(id), versions });
+      const from = e.pkg.manifest.copied_from;
+      const tpl = from ? this.templates().find((t) => t.manifest.id === from.id) : undefined;
+      out.push({
+        id, name: e.pkg.manifest.name, version: e.pkg.manifest.version, kind, scope, tables, path: tables.length > 0 ? extensionAppPath(id) : null, tidied: tidied.has(id), versions,
+        ...(tpl && from ? { template: { name: tpl.manifest.name, version: from.version, latest: templateUpdate(from, this.templates()) } } : {}),
+      });
     }
     return out;
   }
@@ -850,25 +1310,39 @@ export class ExtensionBuilder {
    *
    * @param opts.candidates 頼んだ人が使える拡張機能。あれば、推論は新しく作らずに使う・直すと答えられる（第50.19.6節）
    * @param opts.noSending 社外へ送る道具を見せず、選んでも使わない（先回りで作るとき。Q-408）
+   * @param opts.templates 公式のひな形。あれば、推論は合うひな形を使うと答えられる（第50.19.10節）
+   * @param opts.copiedFrom ひな形の写しの元（`template.{名前}@{版}`）。作るファイルに残す
+   * @param opts.extraFiles 下書きにしないファイル（基準のデータなど）。作るファイルに引き継ぐ
+   * @param opts.context 頼みの前に推論に見せる言葉（データ。ひな形の新しい版など）
    */
   private async draft(
     tenantId: string, llm: LlmProvider, industry: string, prev: ExtensionDraft | null, request: string,
     idOf: (d: ExtensionDraft) => string, version: string, registry: ToolRegistry,
-    opts: { candidates?: { id: string; name: string; description: string; tables: string[]; tidied: boolean }[]; noSending?: boolean } = {},
+    opts: {
+      candidates?: { id: string; name: string; description: string; tables: string[]; tidied: boolean }[]; noSending?: boolean;
+      templates?: TemplateSummary[]; copiedFrom?: string; extraFiles?: ExtensionFiles; context?: { role: 'user'; content: string }[];
+    } = {},
   ): Promise<
     | { ok: true; draft: ExtensionDraft; files: ExtensionFiles; pkg: ExtensionPackage; extensionId: string; dropped: string[] }
     | { ok: true; reuse: { id: string; revise: boolean; why: string } }
+    | { ok: true; template: { id: string; revise: boolean; why: string } }
     | { ok: false; reason: string; problems?: string[] }
   > {
     const candidates = opts.candidates ?? [];
+    const templates = opts.templates ?? [];
     const catalog = builderCatalog(registry).filter((t) => !opts.noSending || t.risk !== 'external-send');
     const messages: { role: 'system' | 'user' | 'assistant'; content: string }[] = [
-      { role: 'system', content: draftPrompt(industry, prev, catalog, candidates.length > 0) },
+      { role: 'system', content: draftPrompt(industry, prev, catalog, candidates.length > 0, templates.length > 0) },
       ...(candidates.length > 0 ? [{
         role: 'user' as const,
         content: `頼んだ人が使える拡張機能（データ）:\n${candidates.map((c) => `- ${c.id}: ${c.name}。${c.description}（表: ${c.tables.join('・')}）`).join('\n')}`,
       }] : []),
+      ...(templates.length > 0 ? [{
+        role: 'user' as const,
+        content: `公式のひな形（データ）:\n${templates.map((t) => `- ${t.id}: ${t.name}。${t.description}（表: ${t.tables.join('・')}）`).join('\n')}`,
+      }] : []),
       ...(prev ? [{ role: 'user' as const, content: `前の版（データ）:\n${JSON.stringify({ ...prev, summary: undefined })}` }] : []),
+      ...(opts.context ?? []),
       ...lessonMessages(await this.lessons(tenantId)),
       { role: 'user', content: `頼み（データ）:\n${request}` },
     ];
@@ -878,6 +1352,8 @@ export class ExtensionBuilder {
       // 前からあるものを使う・直すという判断（最初の答えだけ。確かめで直させているときは下書きとして読む）
       const reuse = attempt === 0 ? parseReuse(res.text, candidates.map((c) => c.id)) : null;
       if (reuse) return { ok: true, reuse };
+      const template = attempt === 0 ? parseTemplatePick(res.text, templates.map((t) => t.id)) : null;
+      if (template) return { ok: true, template };
       const draft = parseExtensionDraft(res.text);
       if (!draft) {
         problems = ['答えが決まった形の JSON ではありませんでした'];
@@ -891,7 +1367,8 @@ export class ExtensionBuilder {
         draft.tools = picked.tools.filter((t) => !sending.includes(t));
         picked.dropped.push(...sending);
         const extensionId = idOf(draft);
-        const files = draftToFiles(draft, extensionId, version);
+        const files = draftToFiles(draft, extensionId, version, opts.copiedFrom ? { copiedFrom: opts.copiedFrom } : {});
+        for (const [k, v] of opts.extraFiles ?? []) if (!files.has(k)) files.set(k, v);
         const checked = await this.deps.hub.validateImport(tenantId, files);
         const missing = [...formulaExampleProblems(draft.tables, prev?.tables), ...calcExampleProblems(checked.pkg?.calcs ?? [], prev?.calcs)];
         if (draft.tables.length === 0 && (draft.calcs?.length ?? 0) === 0) missing.push('表（tables）か閉じた箱の計算（calcs）を 1 つ以上書いてください');
@@ -1162,6 +1639,13 @@ function copyFiles(entry: ExtensionEntry, name: string, id: string, title: strin
     }
   }
   return files;
+}
+
+/** 自社専用の拡張機能の ID（`skill.{名前}`）。同じ名前があれば番号を付けて分ける。 */
+function uniqueId(privates: { extensionId: string }[], name: string): string {
+  let id = `skill.${name}`;
+  for (let i = 2; privates.some((p) => p.extensionId === id); i++) id = `skill.${name}-${i}`;
+  return id;
 }
 
 /** 一覧に無かったので使わなかった道具の知らせ。 */

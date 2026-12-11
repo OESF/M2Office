@@ -1,0 +1,46 @@
+{
+  "name": "貸し出し",
+  "scope": "shared",
+  "title": "item",
+  "fields": [
+    {
+      "key": "item",
+      "name": "機材・備品",
+      "type": "ref",
+      "table": "items",
+      "required": true
+    },
+    {
+      "key": "borrower",
+      "name": "借りた人",
+      "type": "person",
+      "required": true
+    },
+    {
+      "key": "lent_on",
+      "name": "貸した日",
+      "type": "date"
+    },
+    {
+      "key": "due",
+      "name": "返す予定日",
+      "type": "date"
+    },
+    {
+      "key": "returned_on",
+      "name": "返した日",
+      "type": "date"
+    },
+    {
+      "key": "status",
+      "name": "状態",
+      "type": "choice",
+      "choices": [
+        "貸し出し中",
+        "返却済み",
+        "修理中"
+      ],
+      "default": "貸し出し中"
+    }
+  ]
+}

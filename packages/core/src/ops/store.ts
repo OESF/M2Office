@@ -307,6 +307,39 @@ function rethrowBilling(err: unknown): never {
   throw err;
 }
 
+/** ひな形の受け付けの 1 件（仕様書 第50.19.10節 会社が出す）。出した会社は持たない。 */
+export interface ExtensionTemplateSubmission {
+  id: string;
+  /** ひな形の名前（`template.{name}`） */
+  name: string;
+  title: string;
+  summary: string;
+  /** AI が除いたもの・直したもの（出した会社の管理者が承認の前に見たもの） */
+  removed: string[];
+  changed: string[];
+  /** 中のファイルのパス */
+  files: string[];
+  submittedAt: string;
+  state: 'pending' | 'accepted' | 'rejected';
+  reason: string | null;
+  decidedBy: string | null;
+  decidedAt: string | null;
+}
+
+/** 会社をまたいだ数（仕様書 第50.19.10節、Q-417）。数だけ。 */
+export interface ExtensionStats {
+  /** ひな形ごと: 写した会社の数・写してから 30 日たった会社の数・そのうち 30 日を過ぎても使った会社の数（定着）・片付けられた数 */
+  templates: { templateId: string; copiedTenants: number; maturedTenants: number; retainedTenants: number; tidied: number }[];
+  /** AI が作った拡張機能の数 */
+  built: number;
+  /** そのうち、ひな形から作った数 */
+  fromTemplate: number;
+  /** そのうち、3 つ以上の週に使った数（定着。第50.19.6節） */
+  settled: number;
+  /** AI が作った拡張機能のある会社の数 */
+  tenants: number;
+}
+
 export class OpsRuleError extends Error {
   constructor(readonly code: string) { super(code); }
 }
@@ -1012,6 +1045,57 @@ export class OpsStore {
       tenantId: r.tenant_id, person: r.person, kind: r.kind, count: Number(r.count),
       week: typeof r.week === 'string' ? r.week.slice(0, 10) : new Date(r.week.getTime() - r.week.getTimezoneOffset() * 60_000).toISOString().slice(0, 10),
     }));
+  }
+
+  /**
+   * ひな形の受け付け（仕様書 第50.19.10節 会社が出す、Q-416）。確かめ待ちを先に、新しい順。決めてから 30 日を過ぎたものは、このときに消す。
+   *
+   * @remarks 出した会社の名前と ID は返さない（運営は、届いたもののほかは見られない）
+   */
+  async listExtensionTemplates(): Promise<ExtensionTemplateSubmission[]> {
+    const { rows } = await this.pool.query('select * from ops.list_extension_templates()');
+    return rows.map((r) => ({
+      id: r.id, name: r.name, title: r.title, summary: r.summary, removed: r.removed ?? [], changed: r.changed ?? [], files: r.files ?? [],
+      submittedAt: iso(r.submitted_at) ?? '', state: r.state, reason: r.reason ?? null, decidedBy: r.decided_by ?? null, decidedAt: iso(r.decided_at),
+    }));
+  }
+
+  /** ひな形の受け付けの 1 件の中身（ファイルはパス → base64）。無ければ `null`。 */
+  async extensionTemplateFiles(id: string): Promise<{ name: string; title: string; files: Record<string, string> } | null> {
+    const { rows } = await this.pool.query('select * from ops.get_extension_template($1)', [id]);
+    const r = rows[0];
+    return r ? { name: r.name, title: r.title, files: r.files ?? {} } : null;
+  }
+
+  /**
+   * ひな形の受け付けを受ける・断る。出した会社の管理者に知らせる（断るときは理由を添える）。
+   *
+   * @throws {OpsRuleError} `not_found`・`reason_required`・`already_decided`
+   */
+  async decideExtensionTemplate(id: string, decision: 'accepted' | 'rejected', reason: string, operatorId: string): Promise<void> {
+    await this.pool.query('select ops.decide_extension_template($1, $2, $3, $4)', [id, decision, reason, operatorId]).catch((err: unknown) => {
+      const msg = (err as Error).message;
+      if (['not_found', 'reason_required', 'already_decided', 'invalid_decision'].includes(msg)) throw new OpsRuleError(msg);
+      throw err;
+    });
+  }
+
+  /**
+   * 会社をまたいだ数（仕様書 第50.19.10節、Q-417）。ひな形ごとと全体の数だけで、会社の名前・作ったアプリの名前と中身は返さない。
+   */
+  async extensionStats(): Promise<ExtensionStats> {
+    const [t, b] = await Promise.all([
+      this.pool.query('select * from ops.extension_template_stats()'),
+      this.pool.query('select * from ops.extension_build_stats()'),
+    ]);
+    const all = b.rows[0] ?? {};
+    return {
+      templates: t.rows.map((r) => ({
+        templateId: r.template_id, copiedTenants: Number(r.copied_tenants), maturedTenants: Number(r.matured_tenants),
+        retainedTenants: Number(r.retained_tenants), tidied: Number(r.tidied),
+      })),
+      built: Number(all.built ?? 0), fromTemplate: Number(all.from_template ?? 0), settled: Number(all.settled ?? 0), tenants: Number(all.tenants ?? 0),
+    };
   }
 
   /** 会社ごとの数（その場で数える）。 */

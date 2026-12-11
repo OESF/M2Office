@@ -1,0 +1,36 @@
+{
+  "name": "研修",
+  "scope": "shared",
+  "title": "course",
+  "fields": [
+    {
+      "key": "person",
+      "name": "受けた人",
+      "type": "person",
+      "required": true
+    },
+    {
+      "key": "course",
+      "name": "研修の名前",
+      "type": "text",
+      "required": true,
+      "search": true
+    },
+    {
+      "key": "taken_on",
+      "name": "受けた日",
+      "type": "date"
+    },
+    {
+      "key": "hours",
+      "name": "時間",
+      "type": "number",
+      "unit": "時間"
+    },
+    {
+      "key": "note",
+      "name": "メモ",
+      "type": "longtext"
+    }
+  ]
+}

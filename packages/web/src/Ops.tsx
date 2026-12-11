@@ -137,7 +137,7 @@ function OpsLogin({ onLoggedIn }: { onLoggedIn: () => void }) {
   );
 }
 
-type OpsPage = 'tenants' | 'billing' | 'demos' | 'requests' | 'server' | 'incidents' | 'logs' | 'operators' | 'audit' | 'law' | 'learning' | 'settings' | 'help';
+type OpsPage = 'tenants' | 'billing' | 'demos' | 'requests' | 'server' | 'incidents' | 'logs' | 'operators' | 'audit' | 'law' | 'learning' | 'templates' | 'settings' | 'help';
 const PAGES: { id: OpsPage; label: string; icon: IconName }[] = [
   { id: 'tenants', label: '会社一覧', icon: 'company' },
   { id: 'billing', label: '請求', icon: 'report' },
@@ -151,6 +151,8 @@ const PAGES: { id: OpsPage; label: string; icon: IconName }[] = [
   { id: 'law', label: '法令の表', icon: 'doc' },
   // 秘書の学びのベータテスト（第11.13.7節）。本人が共有を頼んだ人の週ごとの数だけ
   { id: 'learning', label: '秘書の学び', icon: 'agent' },
+  // 会社が出したひな形の受け付けと、会社をまたいだ数（第50.19.10節）
+  { id: 'templates', label: 'ひな形', icon: 'extensions' },
   { id: 'settings', label: '設定', icon: 'settings' },
   // 運営者のヘルプ（第23.8.16節）。いちばん下
   { id: 'help', label: 'ヘルプ', icon: 'help' },
@@ -257,6 +259,7 @@ function OpsConsole({ me, onLogout }: { me: OpsMe; onLogout: () => void }) {
           {page === 'settings' && <Settings me={me} />}
           {page === 'law' && <LawTables me={me} />}
           {page === 'learning' && <LearningShared />}
+          {page === 'templates' && <Templates me={me} />}
           {page === 'operators' && <Operators me={me} />}
           {page === 'audit' && <Audit />}
           {page === 'billing' && <OpsBilling me={me} />}
@@ -725,6 +728,90 @@ function LearningShared() {
             })}
           </tbody>
         </table></div>
+      )}
+    </>
+  );
+}
+
+/**
+ * ひな形（仕様書 第50.19.10節、Q-416・Q-417）。会社が出したひな形の受け付けと、会社をまたいだ数。
+ *
+ * @remarks 出した会社の名前は出さない。届いたものはファイルで受け取って確かめ、受けるならリポジトリの `extensions/templates/` に置く。
+ * 受ける・断るは運営管理者だけ。断るときの理由は、出した会社の管理者に届く
+ */
+function Templates({ me }: { me: OpsMe }) {
+  const [data, setData] = useState<Awaited<ReturnType<typeof opsApi.templates>> | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [reasons, setReasons] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const load = () => opsApi.templates().then(setData).catch((e) => setError(errText(e, '読み込めませんでした')));
+  useEffect(() => { void load(); }, []);
+  const decide = (id: string, decision: 'accepted' | 'rejected') => {
+    setBusy(true);
+    setError(null);
+    opsApi.decideTemplate(id, decision, reasons[id] ?? '').then(load).catch((e) => setError(errText(e, '決められませんでした'))).finally(() => setBusy(false));
+  };
+  const pct = (n: number, d: number) => (d > 0 ? `${Math.round((n / d) * 1000) / 10}%` : '—');
+  const s = data?.stats;
+  return (
+    <>
+      <OpsTitle title="ひな形" help={{ chapter: '20-templates', text: '会社が出したひな形を確かめ、ひな形がどれだけ使われているかを数で見ます。' }} />
+      {error && <p className="error">{error}</p>}
+      {!data && !error && <p className="muted">読み込んでいます…</p>}
+      {data && (
+        <>
+          <OpsSubTitle title="受け付け" help={{ chapter: '20-templates', text: '会社の管理者が承認して出したひな形です。確かめて、受けるか断るかを決めます。' }} />
+          {data.items.length === 0 && <p className="muted">届いたものはありません</p>}
+          {data.items.map((t) => (
+            <div className="card" key={t.id}>
+              <div className="row wrap">
+                <strong>{t.title}</strong> <span className="muted small">template.{t.name}</span>
+                <span className={t.state === 'pending' ? 'badge warn' : 'badge'}>{t.state === 'pending' ? '確かめ待ち' : t.state === 'accepted' ? '受けた' : '断った'}</span>
+                <span className="muted small">{t.submittedAt.slice(0, 10)}</span>
+              </div>
+              {t.summary && <p className="small">{t.summary}</p>}
+              {t.removed.length > 0 && <p className="small muted">会社の側で除いたもの: {t.removed.join('・')}</p>}
+              {t.changed.length > 0 && <p className="small muted">直したもの: {t.changed.join('・')}</p>}
+              <p className="small muted">ファイル: {t.files.join('・')}</p>
+              <div className="row wrap">
+                <a className="btn ghost small" href={`/v1/ops/templates/${encodeURIComponent(t.id)}/download`} download>ファイルで受け取る</a>
+                {t.state === 'pending' && me.can['template.manage'] && (
+                  <>
+                    <button className="btn small" disabled={busy} onClick={() => decide(t.id, 'accepted')}>受ける</button>
+                    <input
+                      value={reasons[t.id] ?? ''} onChange={(e) => setReasons({ ...reasons, [t.id]: e.target.value })}
+                      placeholder="断る理由（出した会社に届きます）" aria-label="断る理由" style={{ flex: 1, minWidth: '14em' }}
+                    />
+                    <button className="btn ghost small" disabled={busy || !(reasons[t.id] ?? '').trim()} onClick={() => decide(t.id, 'rejected')}>断る</button>
+                  </>
+                )}
+                {t.state === 'rejected' && t.reason && <span className="small muted">理由: {t.reason}</span>}
+              </div>
+            </div>
+          ))}
+          <OpsSubTitle title="会社をまたいだ数" help={{ chapter: '20-templates', text: '会社の名前を付けない数だけです。よく定着するひな形を残し、片付けられるものを直す材料にします。' }} />
+          {s && (
+            <div className="table-scroll"><table className="table">
+              <thead><tr><th className="num">AI が作った拡張機能</th><th className="num">ひな形から作った割合</th><th className="num">定着した割合</th><th className="num">作った会社</th></tr></thead>
+              <tbody><tr>
+                <td className="num">{s.built}</td><td className="num">{pct(s.fromTemplate, s.built)}</td><td className="num">{pct(s.settled, s.built)}</td><td className="num">{s.tenants}</td>
+              </tr></tbody>
+            </table></div>
+          )}
+          {s && s.templates.length > 0 && (
+            <div className="table-scroll"><table className="table">
+              <thead><tr><th>ひな形</th><th className="num">写した会社</th><th className="num">30 日後も使っている会社</th><th className="num">片付けられた数</th></tr></thead>
+              <tbody>
+                {s.templates.map((t) => (
+                  <tr key={t.templateId}>
+                    <td>{t.templateId}</td><td className="num">{t.copiedTenants}</td>
+                    <td className="num">{t.retainedTenants} / {t.maturedTenants}</td><td className="num">{t.tidied}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table></div>
+          )}
+        </>
       )}
     </>
   );

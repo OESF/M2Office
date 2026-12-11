@@ -152,7 +152,8 @@ export function loadExtensions(root: string, registry: ToolRegistry, takenIds: I
   const takenConnectors = new Set<string>();
   for (const name of readdirSync(root).sort()) {
     const dir = join(root, name);
-    if (!statSync(dir).isDirectory() || name.startsWith('.')) continue;
+    // ひな形（第50.19.10節）は入れて使う拡張機能ではないので、ここでは読まない（{@link loadTemplates}）
+    if (!statSync(dir).isDirectory() || name.startsWith('.') || name === TEMPLATES_DIR) continue;
     const { pkg, problems } = loadExtension(dir, registry, { takenAgents, takenConnectors });
     if (pkg && problems.length === 0) {
       result.packages.push(pkg);
@@ -161,6 +162,38 @@ export function loadExtensions(root: string, registry: ToolRegistry, takenIds: I
     } else {
       result.errors.push({ dir, problems });
     }
+  }
+  return result;
+}
+
+/** 公式の配布元の中の、ひな形を置くフォルダの名前（`extensions/templates/`。仕様書 第50.19.10節）。 */
+export const TEMPLATES_DIR = 'templates';
+
+/** ひな形の拡張機能の ID の頭（`template.{名前}`）。写すときに `skill.{名前}` に変える。 */
+export const TEMPLATE_ID_PREFIX = 'template.';
+
+/**
+ * 公式の配布元のひな形をすべて読み込む（仕様書 第50.19.10節、Q-416）。
+ *
+ * @param root 拡張機能を置くディレクトリ（例: リポジトリ直下の `extensions`）。ひな形はその下の `templates/`
+ * @remarks
+ * ひな形は会社が頼んだときに AI が写して直す出発点で、そのまま入れて使うものではない。
+ * ID が `template.` で始まり、表を持つ（第50.3節）ものだけを使う。表の道具のほかに使う道具は、AI が作るときの一覧の中だけにする（呼ぶ側で確かめる）
+ */
+export function loadTemplates(root: string, registry: ToolRegistry): LoadResult {
+  const result: LoadResult = { packages: [], errors: [] };
+  const base = join(root, TEMPLATES_DIR);
+  if (!existsSync(base)) return result;
+  for (const name of readdirSync(base).sort()) {
+    const dir = join(base, name);
+    if (!statSync(dir).isDirectory() || name.startsWith('.')) continue;
+    const { pkg, problems } = loadExtension(dir, registry, {});
+    const more = [
+      ...(pkg && !pkg.manifest.id.startsWith(TEMPLATE_ID_PREFIX) ? [`ひな形の ID は ${TEMPLATE_ID_PREFIX}{名前} にしてください（${pkg.manifest.id}）`] : []),
+      ...(pkg && (pkg.tables?.length ?? 0) === 0 ? ['ひな形には表（tables/）が要ります'] : []),
+    ];
+    if (pkg && problems.length === 0 && more.length === 0) result.packages.push(pkg);
+    else result.errors.push({ dir, problems: [...problems, ...more] });
   }
   return result;
 }

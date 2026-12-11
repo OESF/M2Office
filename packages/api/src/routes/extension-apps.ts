@@ -14,7 +14,8 @@
  *   帳票は、書体に無い字を置き換えたとき、その字を見出し `X-M2O-Replaced-Characters`（URL の形に符号化）で返す
  * - `GET /v1/extension-apps/people` 人の項目で選べる利用者
  * - `GET /v1/extension-apps/own` その人が直せる、作った拡張機能と版・`POST /v1/extension-apps/{拡張機能}/share` 全員に出す（管理者）・
- *   `POST /v1/extension-apps/{拡張機能}/rollback` 前の版に戻す（作る・直すは業務「拡張機能を作る」に頼む。第50.8節）
+ *   `POST /v1/extension-apps/{拡張機能}/rollback` 前の版に戻す（作る・直すは業務「拡張機能を作る」に頼む。第50.8節）・
+ *   `GET /v1/extension-apps/{拡張機能}/export` ファイル（`.m2ext`）に書き出す（直せる人。記録は入れない。第50.19.10節）
  * - スマホのページ（第50.5.1節）: `GET …/tables/{表}/scan?code=` 読んだ値で記録を引き、使えるボタンを添える・
  *   `POST …/records/{ID}/actions/{番号}` ボタンを押す・`GET /v1/extension-apps/{拡張機能}/manifest.webmanifest` ホーム画面に置くときの manifest・
  *   `GET /v1/extension-apps/{拡張機能}/mobile-qr.svg` スマホで開く QR
@@ -29,7 +30,7 @@ import QRCode from 'qrcode';
 import { canUseAgent } from '@m2office/shared';
 import {
   autoRevisionsSincePass, CALC_FRAME_CSP, calcFrameHtml, isBuiltExtension, decodeFiles, type CalcCheck, type CalcCheckFailure, type CalcDeclaration,
-  exportRows, importRows, mobileFor, printFor, printTable, readSheet, renderSheet, runMobileAction, scanRecords, screenFor, viewsFor, withoutFormulas, type Actor, type ExtensionEntry,
+  exportRows, importRows, mobileFor, packExtension, printFor, printTable, readSheet, renderSheet, runMobileAction, scanRecords, screenFor, viewsFor, withoutFormulas, type Actor, type ExtensionEntry,
   type PrintRequest, type TableRef,
 } from '@m2office/core';
 import type { AppDeps } from '../context.js';
@@ -191,6 +192,26 @@ export function extensionAppsRoute(deps: AppDeps) {
     if (body.to !== 'all' && body.to !== 'me') return c.json({ error: 'to に all か me を指定してください' }, 400);
     const r = await deps.extensionBuilder.share(tenant.id, { userId: user.id, admin: user.roles.includes('admin') }, c.req.param('ext'), body.to);
     return r.ok ? c.json(r) : c.json({ error: r.reason }, user.roles.includes('admin') ? 404 : 403);
+  });
+
+  /**
+   * ファイル（`.m2ext`）に書き出す（第50.19.10節 M4-1）。その拡張機能を直せる人（作った本人と管理者）だけ。
+   *
+   * @remarks 本人の手元にファイルを作るだけで、送ることではないので承認は要らない。書き出したことは監査ログに残す（`extension.export`）
+   */
+  app.get('/:ext/export', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const r = await deps.extensionBuilder.exportFiles(tenant.id, { userId: user.id, admin: user.roles.includes('admin') }, c.req.param('ext'));
+    if (!r.ok) return c.json({ error: r.reason }, 404);
+    const { data } = await packExtension(r.files);
+    const ascii = c.req.param('ext').replace(/^skill\./, '').replace(/[^A-Za-z0-9._-]+/g, '-') || 'extension';
+    return new Response(data as unknown as ArrayBuffer, {
+      headers: {
+        'Content-Type': 'application/zip',
+        'Content-Disposition': `attachment; filename="${ascii}.m2ext"; filename*=UTF-8''${encodeURIComponent(`${r.name}.m2ext`)}`,
+        'Cache-Control': 'no-store',
+      },
+    });
   });
 
   /** 道の拡張機能と閉じた箱の計算を引く。使えなければ `null`。 */

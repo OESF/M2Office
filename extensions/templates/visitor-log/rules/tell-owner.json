@@ -1,0 +1,16 @@
+{
+  "name": "担当への知らせ",
+  "table": "entries",
+  "when": {
+    "kind": "created"
+  },
+  "do": [
+    {
+      "type": "notify",
+      "to": [
+        "field:owner"
+      ],
+      "text": "{相手}（{相手の会社}）から{種類}がありました: {用件}"
+    }
+  ]
+}

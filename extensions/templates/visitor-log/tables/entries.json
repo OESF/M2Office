@@ -1,0 +1,62 @@
+{
+  "name": "受付",
+  "scope": "shared",
+  "title": "visitor",
+  "fields": [
+    {
+      "key": "kind",
+      "name": "種類",
+      "type": "choice",
+      "choices": [
+        "来客",
+        "電話"
+      ],
+      "default": "電話",
+      "required": true
+    },
+    {
+      "key": "at",
+      "name": "日時",
+      "type": "datetime"
+    },
+    {
+      "key": "visitor",
+      "name": "相手",
+      "type": "text",
+      "required": true,
+      "search": true
+    },
+    {
+      "key": "company",
+      "name": "相手の会社",
+      "type": "text",
+      "search": true
+    },
+    {
+      "key": "contact",
+      "name": "連絡先",
+      "type": "text"
+    },
+    {
+      "key": "owner",
+      "name": "担当",
+      "type": "person"
+    },
+    {
+      "key": "subject",
+      "name": "用件",
+      "type": "longtext",
+      "search": true
+    },
+    {
+      "key": "status",
+      "name": "状態",
+      "type": "choice",
+      "choices": [
+        "折り返し待ち",
+        "済み"
+      ],
+      "default": "済み"
+    }
+  ]
+}

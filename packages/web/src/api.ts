@@ -1209,6 +1209,21 @@ export interface AgentSummary {
 
 /** 導入できる拡張機能（仕様書 第12.9.3節）。 */
 /** 拡張機能 1 つ分の表示（仕様書 第12.10.5節）。 */
+/** 公式のひな形（仕様書 第50.19.10節）。 */
+export interface ExtensionTemplateView {
+  id: string; name: string; description: string; version: string; tables: string[];
+}
+
+/** ひな形として出す形の下書き（管理者が承認の前に見る。仕様書 第50.19.10節）。 */
+export interface TemplateShareDraftView {
+  id: string; extensionId: string; name: string; title: string; summary: string;
+  /** AI が除いたもの・直したもの */
+  removed: string[]; changed: string[];
+  files: string[];
+  skill: string; help: string;
+  tables: { path: string; text: string }[];
+}
+
 export interface ExtensionView {
   id: string; name: string; version: string; description: string;
   publisher: { name: string; verified?: boolean };
@@ -1234,8 +1249,10 @@ export interface ExtensionView {
   active: boolean;
   /** 利用できる人（第16.7節）。 */
   scope: ScopeValue;
-  /** 公式のスキルの写しなら、元の名前・写したときの版・いまの公式の版（仕様書 第50.19.5節）。 */
-  copiedFrom?: { id: string; name: string; version: string; latest: string | null };
+  /** 公式のスキルかひな形の写しなら、元の名前・写したときの版・いまの元の版（仕様書 第50.19.5節・第50.19.10節）。 */
+  copiedFrom?: { id: string; name: string; version: string; latest: string | null; kind?: 'official' | 'template' };
+  /** この会社で AI が作ったもの（ひな形として出せる。仕様書 第50.19.10節）。 */
+  built?: boolean;
   /** 使っていないので左のメニューから外している（仕様書 第50.19.6節）。 */
   tidied?: boolean;
   /** 名刺管理の会社の設定（取り込んだ名刺の既定の範囲。仕様書 第27.7節）。名刺管理のときだけある。 */
@@ -3377,7 +3394,25 @@ export const api = {
     restoreKnowledge: (id: string) => call(`/admin/knowledge/${id}/restore`, { method: 'POST' }),
     /** 秘書が学んだことを消す（社内規程と議事録は消せない）。 */
     deleteKnowledge: (id: string) => call(`/admin/knowledge/${id}`, { method: 'DELETE' }),
-    extensions: () => call<{ items: ExtensionView[] }>('/admin/extensions'),
+    extensions: () => call<{ items: ExtensionView[]; canShareTemplates?: boolean }>('/admin/extensions'),
+    /** 公式のひな形（仕様書 第50.19.10節）。「配布元から追加」に並べる。 */
+    extensionTemplates: () => call<{ templates: ExtensionTemplateView[] }>('/admin/extensions/templates'),
+    /** ひな形を直さずに写して入れる。 */
+    copyExtensionTemplate: (id: string) =>
+      call<{ ok: true; extensionId: string; name: string; path: string | null; pending: string[] }>(`/admin/extensions/templates/${encodeURIComponent(id)}/copy`, { method: 'POST', body: '{}' }),
+    /** GitHub の公開のスキルのフォルダから取り込む（仕様書 第50.19.10節 M4-2）。 */
+    importExtensionUrl: (url: string) =>
+      call<{ ok: true; item: ExtensionView | null; notices?: string[] }>('/admin/extensions/import-url', { method: 'POST', body: JSON.stringify({ url }) }),
+    /** ひな形として出す形を作る（まだ送らない。クラウド版だけ）。 */
+    prepareTemplateShare: (id: string) =>
+      call<{ ok: true; draftId: string }>(`/admin/extensions/${encodeURIComponent(id)}/share-template`, { method: 'POST', body: '{}' }),
+    /** 出す形の下書き（承認の前に見る）。 */
+    templateShareDraft: (draftId: string) => call<TemplateShareDraftView>(`/admin/extensions/share-drafts/${encodeURIComponent(draftId)}`),
+    /** 管理者の承認として、出す形を運営へ出す。 */
+    submitTemplateShare: (draftId: string) =>
+      call<{ ok: true; submission: string; title: string }>(`/admin/extensions/share-drafts/${encodeURIComponent(draftId)}/submit`, { method: 'POST', body: JSON.stringify({ approve: true }) }),
+    /** 出す形の下書きを取りやめる。 */
+    cancelTemplateShare: (draftId: string) => call(`/admin/extensions/share-drafts/${encodeURIComponent(draftId)}`, { method: 'DELETE' }),
     installExtension: (id: string, scope: ScopeValue = 'all') =>
       call(`/admin/extensions/${encodeURIComponent(id)}/install`, { method: 'POST', body: JSON.stringify({ consent: true, scope }) }),
     /** グループに合う Chat のスペースと、メンバーの違いを確かめる（第16.7.12.1節）。 */

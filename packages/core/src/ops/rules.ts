@@ -39,7 +39,7 @@ export function opsDomainAllowed(email: string, domains: readonly string[]): boo
 }
 
 /** 運営者の操作。 */
-export type OpsAction = 'view' | 'incident.manage' | 'tenant.create' | 'tenant.status' | 'tenant.suspend' | 'tenant.lock' | 'operator.manage' | 'settings.manage' | 'evidence.create' | 'evidence.delete' | 'demo.manage';
+export type OpsAction = 'view' | 'incident.manage' | 'tenant.create' | 'tenant.status' | 'tenant.suspend' | 'tenant.lock' | 'operator.manage' | 'settings.manage' | 'evidence.create' | 'evidence.delete' | 'demo.manage' | 'template.manage';
 
 /**
  * 運営者のロールで、その操作ができるか。
@@ -48,7 +48,8 @@ export type OpsAction = 'view' | 'incident.manage' | 'tenant.create' | 'tenant.s
  * 監視は見ることと、緊急停止の発動だけ（緊急停止は運営者なら誰でも発動できる。Q-63）。
  * 証拠保全は急ぐため、緊急停止と同じく運営者なら誰でも始められる。保全したものを消すのは運営管理者だけ（第16.10.5節）。
  * 障害・計画停止の知らせも急ぐため、運営者なら誰でも出せる（第16.11.3節 G-9）。
- * 体験版を出す・延ばす・出し直す・終えるは、運営管理者とサポート（第23.3.2節「マスター管理画面」）
+ * 体験版を出す・延ばす・出し直す・終えるは、運営管理者とサポート（第23.3.2節「マスター管理画面」）。
+ * ひな形の受け付けを受ける・断る（`template.manage`）は、運営管理者だけ（公式の配布元に置くものを決めるため。第50.19.10節）
  */
 export function operatorCan(role: OperatorRole, action: OpsAction): boolean {
   if (role === 'admin') return true;

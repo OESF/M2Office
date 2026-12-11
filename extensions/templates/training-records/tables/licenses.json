@@ -1,0 +1,35 @@
+{
+  "name": "資格",
+  "scope": "shared",
+  "title": "license",
+  "fields": [
+    {
+      "key": "person",
+      "name": "持っている人",
+      "type": "person",
+      "required": true
+    },
+    {
+      "key": "license",
+      "name": "資格の名前",
+      "type": "text",
+      "required": true,
+      "search": true
+    },
+    {
+      "key": "number",
+      "name": "番号",
+      "type": "text"
+    },
+    {
+      "key": "acquired_on",
+      "name": "取った日",
+      "type": "date"
+    },
+    {
+      "key": "expires_on",
+      "name": "有効期限",
+      "type": "date"
+    }
+  ]
+}

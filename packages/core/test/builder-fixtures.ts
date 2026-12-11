@@ -1,13 +1,13 @@
 /**
  * @file AI が拡張機能を作る処理のテストで共に使う部品（決まった答えを返す推論・偽の置き場・機材の貸し出しの下書き）。
  *
- * @see 仕様書 第50.8節・第50.19.5節・第50.19.6節
+ * @see 仕様書 第50.8節・第50.19.5節・第50.19.6節・第50.19.10節
  */
 
 import { DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, type TenantSettings } from '@m2office/shared';
 import {
   BUILTIN_TOOLS, ExtTableService, ExtensionBuilder, ExtensionLifecycle, MemoryExtRecordStore, MemoryExtensionUsageStore, MemoryExtensionVersionStore,
-  MemoryRuleFiringStore, ToolRegistry, decodeFiles, loadExtensionFiles,
+  MemoryRuleFiringStore, MemoryTemplateShareStore, ToolRegistry, decodeFiles, loadExtensionFiles,
   type ConversationDigest, type ExtensionPackage, type InstalledExtension, type LlmProvider, type PrivateExtension,
 } from '../src/index.js';
 
@@ -44,8 +44,14 @@ export function fakeLlm(answers: string[]): LlmProvider & { calls: number } {
   return llm as unknown as LlmProvider & { calls: number };
 }
 
-/** 偽の置き場と、それを使う作る処理。`official` は公式の配布元にある拡張機能。 */
-export function setup(official: ExtensionPackage[] = []) {
+/**
+ * 偽の置き場と、それを使う作る処理。`official` は公式の配布元にある拡張機能。
+ *
+ * @param extra.templates 公式のひな形（入れ替えられるよう、同じ配列を読み続ける。第50.19.10節）
+ * @param extra.deployment 配備の形（既定はクラウド版）
+ * @param extra.fetch GitHub から読むときの fetch
+ */
+export function setup(official: ExtensionPackage[] = [], extra: { templates?: ExtensionPackage[]; deployment?: 'cloud' | 'onsite'; fetch?: typeof fetch } = {}) {
   const privates: PrivateExtension[] = [];
   let settings: TenantSettings = structuredClone(DEFAULT_TENANT_SETTINGS);
   const installed: string[] = [];
@@ -77,9 +83,12 @@ export function setup(official: ExtensionPackage[] = []) {
     getUserSettings: async (_t: string, userId: string) => ({ ...DEFAULT_USER_SETTINGS, memory: { ...DEFAULT_USER_SETTINGS.memory, learning: !learningOff.has(userId) } }),
     listConversationDigests: async (_t: string, userId: string, limit: number) => digests.filter((d) => d.userId === userId).sort((a, b) => b.day.localeCompare(a.day)).slice(0, limit),
     getTenantSettings: async () => settings,
+    findTenantById: async () => ({ id: 't1', name: 'ひかり工房', subdomain: 'hikari-kobo', workspaceDomain: 'hikari.example' }),
     saveTenantSettings: async (_t: string, section: keyof TenantSettings, v: unknown) => { settings = { ...settings, [section]: v }; },
   };
+  const templates = extra.templates ?? [];
   const hub = {
+    templatePackages: () => templates,
     validateImport: async (_t: string, files: Map<string, Uint8Array>) => loadExtensionFiles(files, registry, {}),
     forTenant: async () => ({
       registry,
@@ -98,14 +107,17 @@ export function setup(official: ExtensionPackage[] = []) {
   const versions = new MemoryExtensionVersionStore();
   const usage = new MemoryExtensionUsageStore();
   const firings = new MemoryRuleFiringStore();
-  const builder = new ExtensionBuilder({ hub: hub as never, repo: repo as never, records, versions, usage });
+  const shares = new MemoryTemplateShareStore();
+  const builder = new ExtensionBuilder({
+    hub: hub as never, repo: repo as never, records, versions, usage, shares, deployment: extra.deployment ?? 'cloud', ...(extra.fetch ? { fetch: extra.fetch } : {}),
+  });
   const tables = new ExtTableService({ store: records, usage, repo: { listUsers: async () => [], getFile: async () => null, createNotification: async () => undefined, appendAudit: async () => undefined } as never });
   /** 使い捨てと定着の処理。`llm` は先回りの推論（作る推論も同じものを使う）。 */
   const lifecycle = (llm: LlmProvider) => new ExtensionLifecycle({
     hub: hub as never, repo: repo as never, usage, firings, versions, builder, llmFor: async () => llm,
   });
   return {
-    builder, privates, installed, installedRecords: records_, audits, notifications, records, versions, tables, usage, firings, digests, learningOff, lifecycle,
+    builder, privates, installed, installedRecords: records_, audits, notifications, records, versions, tables, usage, firings, digests, learningOff, lifecycle, shares, templates,
     settings: () => settings,
   };
 }

@@ -8,6 +8,7 @@
 
 export {
   loadExtensions, loadExtension, loadExtensionFiles, loadCompiledExtension, readExtensionDir, isAllowedExtensionFile, JSON_FORMAT_RETIRED,
+  loadTemplates, TEMPLATES_DIR, TEMPLATE_ID_PREFIX,
   type ExtensionManifest, type ExtensionPackage, type ExtensionFiles, type LoadResult, type LoadOptions,
 } from './loader.js';
 export {
@@ -15,6 +16,7 @@ export {
   type ConnectorDeclaration, type ConnectorToolDeclaration, type ConnectorAuthType, type ConnectorAuth, type ConnectionAuthProvider,
 } from './connectors.js';
 export { packExtension, unpackExtension, EXTENSION_FILE_MAX_BYTES } from './package-file.js';
+export { parseGithubFolderUrl, fetchGithubFolder, type GithubFolder } from './github.js';
 export {
   buildSkillPackage, compileSkill, parseInputs, parseSkill, substituteArguments,
   SKILL_DEFAULT_TOOLS, SKILL_FILES_MAX_CHARS, SKILL_FOLDER_ENTRY, SKILL_READ_TOOL,

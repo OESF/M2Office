@@ -1,0 +1,34 @@
+{
+  "name": "訪問先",
+  "scope": "shared",
+  "title": "name",
+  "fields": [
+    {
+      "key": "name",
+      "name": "名前",
+      "type": "text",
+      "required": true,
+      "search": true
+    },
+    {
+      "key": "address",
+      "name": "住所",
+      "type": "location"
+    },
+    {
+      "key": "contact",
+      "name": "連絡先",
+      "type": "text"
+    },
+    {
+      "key": "owner",
+      "name": "担当",
+      "type": "person"
+    },
+    {
+      "key": "note",
+      "name": "メモ",
+      "type": "longtext"
+    }
+  ]
+}

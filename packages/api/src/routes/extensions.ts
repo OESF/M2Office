@@ -1,6 +1,10 @@
 /**
  * @file 拡張機能の API（管理者向け）。一覧、ファイルからの取り込み、同意して導入、スイッチ、接続の確認、削除。
  *
+ * M4（仕様書 第50.19.10節）: 公式のひな形の一覧と写す（`GET /templates`・`POST /templates/{ID}/copy`）、
+ * GitHub の公開のスキルのフォルダからの取り込み（`POST /import-url`）と当て直し、
+ * ひな形として出す形を作る（`POST /{ID}/share-template`）・見る（`GET /share-drafts/{ID}`）・承認して出す（`POST /share-drafts/{ID}/submit`）・取りやめる（`DELETE /share-drafts/{ID}`）。
+ *
  * 導入の前に必要な権限を構成要素ごとに平易な言葉で示し、管理者の同意を得て、同意した権限を記録する（不変則 I-8）。
  * スイッチの切り替えに同意のやり直しは要らない。ただし権限が増えた版では再同意を求める。
  * ファイルから取り込んだ拡張機能（自社専用）は、取り込んだ会社にだけ見える。
@@ -16,8 +20,9 @@ import { maskClientId,
   CARDS_EXTENSION_ID, HR_EXTENSION_ID, INVENTORY_EXTENSION_ID, INVENTORY_FEATURES, SIGNAGE_EXTENSION_ID, SIGNAGE_JINGLES, WEB_COLUMNS_EXTENSION_ID, INQUIRIES_EXTENSION_ID, COMPETITORS_EXTENSION_ID, ANNOUNCEMENTS_EXTENSION_ID, WEB_REVIEW_EXTENSION_ID, CONTRACTS_EXTENSION_ID, SALES_DOCS_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, MEMBERS_EXTENSION_ID, WEB_REVIEW_SCOPES, COLUMN_INDUSTRIES, type WebColumnSettings, type HrSettings, type InventorySettings, type RiskLevel, type SignageSettings,
 } from '@m2office/shared';
 import { type BookingSourceRecord,
-  builtinSection, encodeFiles, isDemoTenantId, unpackExtension, EXTENSION_FILE_MAX_BYTES,
+  builtinSection, decodeFiles, isBuiltExtension, isDemoTenantId, unpackExtension, EXTENSION_FILE_MAX_BYTES, type AdaptSignals, type ExtensionFiles,
   detectKind, MAX_FILE_BYTES, LAW_BOOK, itemRule, createPkce, buildGoogleAuthUrl, revokeGoogleToken, MAILBOX_SCOPES, type ExtensionEntry, type ExtensionPackage, type TenantExtensions,
+  fetchGithubFolder, parseGithubFolderUrl,
 } from '@m2office/core';
 import { siteOptions, type AppDeps } from '../context.js';
 import { tenantOrigin } from '../tenant-origin.js';
@@ -97,8 +102,15 @@ export function extensionsRoute(deps: AppDeps) {
   function stateOf(e: ExtensionEntry, view?: TenantExtensions, tidied?: Map<string, string>) {
     const from = e.pkg.manifest.copied_from;
     const upstream = from && view ? view.entries.find((x) => x.origin === 'official' && x.pkg.manifest.id === from.id) : undefined;
+    // ひな形の写し（第50.19.10節）。ひな形の版が上がっても写したものは変えず、新しい版があることだけを出す
+    const template = from ? deps.hub.templatePackages().find((t) => t.manifest.id === from.id) : undefined;
     return {
-      ...(from ? { copiedFrom: { id: from.id, name: upstream?.pkg.manifest.name ?? from.id, version: from.version, latest: upstream?.pkg.manifest.version ?? null } } : {}),
+      ...(from ? {
+        copiedFrom: {
+          id: from.id, name: template?.manifest.name ?? upstream?.pkg.manifest.name ?? from.id, version: from.version,
+          latest: template?.manifest.version ?? upstream?.pkg.manifest.version ?? null, kind: template ? 'template' as const : 'official' as const,
+        },
+      } : {}),
       origin: e.origin,
       originText: e.origin === 'official' ? '公式' : e.origin === 'builtin' ? '公式・内蔵' : '自社専用',
       installed: e.installed ? { version: e.installed.version, installedAt: e.installed.installedAt } : null,
@@ -113,14 +125,19 @@ export function extensionsRoute(deps: AppDeps) {
 
   app.get('/', async (c) => {
     const { tenant } = c.get('ctx');
-    const [view, settings, optOuts, columnAiUsage, tidied] = await Promise.all([
+    const [view, settings, optOuts, columnAiUsage, tidied, privates] = await Promise.all([
       deps.tenantView(tenant.id), deps.repo.getTenantSettings(tenant.id), deps.cards.bulk.store.countOptOuts(tenant.id),
-      deps.columns.service.aiUsage(tenant.id), deps.extensionUsage.tidied(tenant.id),
+      deps.columns.service.aiUsage(tenant.id), deps.extensionUsage.tidied(tenant.id), deps.repo.listPrivateExtensions(tenant.id),
     ]);
     const operatorName = (await deps.opsSide.operatorProfile().catch(() => null))?.nameJa ?? null;
+    // AI が作ったもの（ひな形として出せるもの。第50.19.10節）
+    const built = new Set(privates.filter((p) => isBuiltExtension(decodeFiles(p.files))).map((p) => p.extensionId));
     return c.json({
+      // ひな形として出せる配備の形か（クラウド版だけ。第50.19.10節）
+      canShareTemplates: deps.ai.deployment() !== 'onsite',
       items: view.entries.map((e) => ({
         ...describe(e.pkg, view, operatorName), ...stateOf(e, view, tidied),
+        ...(built.has(e.pkg.manifest.id) && e.origin === 'private' ? { built: true } : {}),
         // 利用できる人（第16.7節）。設定が無ければ全員
         scope: settings.access.scopes[e.pkg.manifest.id] ?? 'all',
         // 内蔵の拡張の会社の設定（名刺管理: 取り込んだ名刺の既定の範囲。第27.7節）
@@ -1031,31 +1048,112 @@ export function extensionsRoute(deps: AppDeps) {
     if (unpacked.problems.length > 0) {
       return c.json({ error: '取り込めませんでした', problems: unpacked.problems }, 400);
     }
-    const { pkg, problems, notices = [], keep } = await deps.hub.validateImport(tenant.id, unpacked.files);
-    if (!pkg || problems.length > 0) {
-      return c.json({ error: '検証を通りませんでした', problems: [...problems, ...notices] }, 400);
-    }
-    const now = new Date().toISOString();
-    // スキルの形式なら、除いたファイル（プログラムなど）を保存しない（第12.12.4節）
-    await deps.repo.savePrivateExtension({
-      tenantId: tenant.id, extensionId: pkg.manifest.id, version: pkg.manifest.version,
-      files: encodeFiles(keep ?? unpacked.files), sizeBytes: data.length, importedBy: user.id, importedAt: now,
-    });
-    // 30 日のうちに戻した拡張機能は、表のデータも戻る（Q-394）。版も残す（第50.9節）
-    await deps.extensionRecords.markRemoved(tenant.id, pkg.manifest.id, false, user.id);
-    await deps.extensionVersions.save({
-      tenantId: tenant.id, extensionId: pkg.manifest.id, version: pkg.manifest.version, files: encodeFiles(keep ?? unpacked.files),
-      sizeBytes: data.length, note: 'ファイルから取り込み', savedBy: user.id, savedAt: now,
-    });
-    await deps.repo.appendAudit({
-      id: randomUUID(), tenantId: tenant.id, actorType: 'user', actorId: user.id, action: 'extension.import',
-      targetType: 'extension', targetId: pkg.manifest.id,
-      detail: { version: pkg.manifest.version, sizeBytes: data.length }, occurredAt: now,
-    });
-    const view = await deps.tenantView(tenant.id);
-    const entry = find(view, pkg.manifest.id);
+    const who = { userId: user.id, admin: true };
+    const r = await deps.extensionBuilder.importPackage(tenant.id, who, unpacked.files, data.length, { kind: 'file' });
+    if (!r.ok) return c.json({ error: r.reason, problems: r.problems }, 400);
+    const adapting = await adaptLater(tenant.id, who, r.extensionId, unpacked.files, r.signals, r.adaptable);
+    return c.json({ ok: true, notices: [...r.notices, ...adapting], item: await itemOf(tenant.id, r.extensionId) });
+  });
+
+  /**
+   * GitHub の公開のリポジトリの、スキルのフォルダの URL から取り込む（第50.19.10節 M4-2、Q-418）。
+   *
+   * @remarks GitHub から読むだけで、会社のデータは送らない。取り込んだあと、働かないところがあれば後ろで当て直して知らせる
+   */
+  app.post('/import-url', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const body = await c.req.json<{ url?: unknown }>().catch(() => ({} as { url?: unknown }));
+    const url = typeof body.url === 'string' ? body.url.trim() : '';
+    const folder = url ? parseGithubFolderUrl(url) : null;
+    if (!folder) return c.json({ error: 'GitHub の公開のリポジトリの、スキルのフォルダの URL（https://github.com/{持ち主}/{リポジトリ}/tree/{版}/{フォルダ}）を入れてください' }, 400);
+    const read = await fetchGithubFolder(folder);
+    if (read.problems.length > 0) return c.json({ error: '取り込めませんでした', problems: read.problems }, 400);
+    const who = { userId: user.id, admin: true };
+    const size = [...read.files.values()].reduce((n, b) => n + b.length, 0);
+    const r = await deps.extensionBuilder.importPackage(tenant.id, who, read.files, size, { kind: 'github', url });
+    if (!r.ok) return c.json({ error: r.reason, problems: r.problems }, 400);
+    const adapting = await adaptLater(tenant.id, who, r.extensionId, read.files, r.signals, r.adaptable);
+    return c.json({ ok: true, notices: [...r.notices, ...adapting], item: await itemOf(tenant.id, r.extensionId) });
+  });
+
+  /**
+   * 取り込んだスキルに働かないところがあれば、後ろで M2Office の道具に当て直し、終わったら知らせる（第50.19.10節 M4-2）。
+   *
+   * @returns 画面に添える知らせ
+   */
+  async function adaptLater(tenantId: string, who: { userId: string; admin: boolean }, extensionId: string, original: ExtensionFiles, signals: AdaptSignals | null, adaptable: boolean): Promise<string[]> {
+    if (!signals) return [];
+    if (!adaptable) return [`ライセンス（${signals.license}）が改変を認めるか分からないので、M2Office の道具への当て直しはしません。働かないところはそのままです`];
+    const llm = await deps.ai.llmFor(tenantId).catch(() => undefined);
+    if (!llm) return ['AI が使えないので、M2Office の道具への当て直しはしていません'];
+    void deps.extensionBuilder.adapt(tenantId, who, extensionId, original, signals, llm, { notify: true })
+      .then(async (res) => {
+        if (res.ok) return;
+        await deps.repo.createNotification({
+          id: randomUUID(), tenantId, userId: who.userId, kind: 'extension', title: '取り込んだスキルを当て直せませんでした',
+          body: [res.reason, ...(res.problems ?? []).slice(0, 5).map((p) => `- ${p}`)].join('\n'), runId: null, readAt: null, createdAt: new Date().toISOString(),
+        });
+      })
+      .catch((err) => deps.log.warn('スキルの当て直しに失敗しました', { tenantId, extensionId, error: (err as Error).message }));
+    return ['そのままでは働かないところがあるので、AI が M2Office の道具に当て直しています。終わったら知らせます（入れるのはそのあとでも、いまでもかまいません）'];
+  }
+
+  /** 一覧の 1 件（取り込んだあとに画面へ返す）。 */
+  async function itemOf(tenantId: string, extensionId: string) {
+    const view = await deps.tenantView(tenantId);
+    const entry = find(view, extensionId);
     const operatorName = (await deps.opsSide.operatorProfile().catch(() => null))?.nameJa ?? null;
-    return c.json({ ok: true, notices, item: entry ? { ...describe(entry.pkg, view, operatorName), ...stateOf(entry) } : null });
+    return entry ? { ...describe(entry.pkg, view, operatorName), ...stateOf(entry, view) } : null;
+  }
+
+  /** 公式のひな形（第50.19.10節）。「配布元から追加」に並べる。 */
+  app.get('/templates', (c) => c.json({ templates: deps.extensionBuilder.listTemplates() }));
+
+  /** ひな形を直さずに写して入れる（第50.19.10節）。推論は使わない。 */
+  app.post('/templates/:id/copy', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const r = await deps.extensionBuilder.copyTemplate(tenant.id, { userId: user.id, admin: true }, c.req.param('id'));
+    return r.ok ? c.json(r) : c.json({ error: r.reason, problems: r.problems }, 400);
+  });
+
+  /**
+   * ひな形として出す形を作る（第50.19.10節 会社が出す 1〜2、Q-416）。クラウド版だけ。まだ送らない。
+   *
+   * @remarks 送るのは、管理者が中身と除いたものを見て `POST /share-drafts/{ID}/submit` で承認したときだけ
+   */
+  app.post('/:id/share-template', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const llm = await deps.ai.llmFor(tenant.id).catch(() => undefined);
+    if (!llm) return c.json({ error: 'AI が使えないので、出す形を作れません' }, 409);
+    const r = await deps.extensionBuilder.prepareShare(tenant.id, { userId: user.id, admin: true }, c.req.param('id'), llm);
+    return r.ok ? c.json(r) : c.json({ error: r.reason, problems: r.problems }, 400);
+  });
+
+  /** 出す形の下書き（承認する前に見る）。 */
+  app.get('/share-drafts/:id', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const d = await deps.extensionBuilder.shareDraft(tenant.id, { userId: user.id, admin: true }, c.req.param('id'));
+    return d ? c.json(d) : c.json({ error: '出す形が見つかりません（7 日を過ぎたものは消えます）' }, 404);
+  });
+
+  /**
+   * 管理者が承認して、出す形をマスター管理画面の受け付けに置く（第50.19.10節 会社が出す 3〜4）。
+   *
+   * @remarks 社外に出るもの（第9.4.0節）。管理者がこの画面で「出す」を押すことが承認になる。本文に `approve: true` が無ければ出さない
+   */
+  app.post('/share-drafts/:id/submit', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const body = await c.req.json<{ approve?: unknown }>().catch(() => ({} as { approve?: unknown }));
+    if (body.approve !== true) return c.json({ error: '中身と除いたものを確かめて、承認してから出してください' }, 400);
+    const r = await deps.extensionBuilder.submitShare(tenant.id, { userId: user.id, admin: true }, c.req.param('id'));
+    return r.ok ? c.json(r) : c.json({ error: r.reason }, 400);
+  });
+
+  /** 出す形の下書きを取りやめる（出さない）。 */
+  app.delete('/share-drafts/:id', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    await deps.extensionBuilder.cancelShare(tenant.id, { userId: user.id, admin: true }, c.req.param('id'));
+    return c.json({ ok: true });
   });
 
   /**

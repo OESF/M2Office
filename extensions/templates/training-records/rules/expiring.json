@@ -1,0 +1,18 @@
+{
+  "name": "資格の期限の知らせ",
+  "table": "licenses",
+  "when": {
+    "kind": "date",
+    "field": "expires_on",
+    "days": -60
+  },
+  "do": [
+    {
+      "type": "notify",
+      "to": [
+        "field:person"
+      ],
+      "text": "{資格の名前}の有効期限まで 60 日です"
+    }
+  ]
+}

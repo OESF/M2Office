@@ -1,7 +1,7 @@
 /**
- * @file 人が書いた SKILL.md を、書いたところを壊さずに直す（仕様書 第50.19.5節、Q-406）。
+ * @file 人が書いた SKILL.md を、書いたところを壊さずに直す（仕様書 第50.19.5節・第50.19.10節、Q-406・Q-418）。
  *
- * すでにあるスキルに表・画面・決まりを足すときと、公式のスキルの写しを作るときに使う。
+ * すでにあるスキルに表・画面・決まりを足すとき、公式のスキルの写しを作るとき、一般のスキルを M2Office の道具に当て直すときに使う。
  * 頭の見出し（YAML）は、直す項目の行だけを書き換え、ほかの行はそのまま残す。
  * 本文には「表の使い方」の節を印（HTML の注釈）で囲んで置き、次に直すときはその節だけを置き換える。
  */
@@ -73,7 +73,7 @@ const quoted = (v: string) => JSON.stringify(v);
  * @param edit.forceTools `allowed-tools` を書いていなくても、この一覧を書く（公式のスキルの写しで、道具を確かに残すため）
  */
 export function editSkillFrontmatter(text: string, edit: {
-  name?: string; version?: string; id?: string; copiedFrom?: string; tools?: string[]; forceTools?: boolean;
+  name?: string; version?: string; id?: string; copiedFrom?: string; adaptedFrom?: string; tools?: string[]; forceTools?: boolean;
 }): string {
   const { lines, body } = split(text);
   if (edit.name !== undefined) setTop(lines, 'name', edit.name);
@@ -81,7 +81,22 @@ export function editSkillFrontmatter(text: string, edit: {
   if (edit.id !== undefined) setMeta(lines, 'm2office-id', edit.id);
   if (edit.version !== undefined) setMeta(lines, 'version', edit.version);
   if (edit.copiedFrom !== undefined) setMeta(lines, 'm2office-copied-from', quoted(edit.copiedFrom));
+  // 一般のスキルを当て直した印（`{元の名前}@{元の版か指紋}`。第50.19.10節、Q-418）
+  if (edit.adaptedFrom !== undefined) setMeta(lines, 'm2office-adapted-from', quoted(edit.adaptedFrom));
   return join(lines, body);
+}
+
+/**
+ * 本文を置き換える（頭の見出しはそのまま）。一般のスキルを当て直すときに使う（第50.19.10節、Q-418）。
+ *
+ * @remarks 「表の使い方」の節があれば、置き換えた本文の終わりに残す
+ */
+export function setSkillBody(text: string, body: string): string {
+  const { lines, had } = split(text);
+  const usage = tablesSectionOf(text);
+  const next = `${body.trim()}\n`;
+  const out = had ? join(lines, next) : next;
+  return usage ? setTablesSection(out, usage) : out;
 }
 
 /** 本文の「表の使い方」の節を置き換える（無ければ終わりに足す）。 */

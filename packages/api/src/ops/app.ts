@@ -14,7 +14,7 @@ import { runtimeEnvironment, sampleDays, inferenceText, localLlmFromEnv, deploym
   OPS_PASSKEY_MAX, parseLogFilter, logExportZip, SYSTEM_LOG_PAGE, SYSTEM_LOG_EXPORT_MAX, SYSTEM_LOG_KEEP_DAYS, appPath, loadOpsManual, searchOpsManual, readOpsManualImage,
   checkGeminiText, defaultGeminiModels, jstMonth, readCloudBackupRun, readRestorePoints, cloudBackupView, readEdgeStatus, edgeStatusView, opsHealth, type CheckResult, type SecretBox,
   checkNewDemo, demoSubdomain, demoWelcomeText, hashMachinePassword, newGuestLoginId, newGuestPassword, DEMO_COMPANY_NAME, DEMO_EXTEND_MAX_DAYS, DEMO_MAX_DAYS,
-  type SystemLogLine,
+  type SystemLogLine, packExtension,
   type Logger, type Operator, type OperatorRole, type OpsAction, type OpsSession, type OpsStore,
 } from '@m2office/core';
 import { TAX_CATEGORY_LABELS, TAX_RATE_TABLE, checkTaxTable, type TaxCategory, type TaxRateEntry } from '@m2office/shared';
@@ -285,7 +285,7 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
       operator: op, csrfToken: c.get('session').csrfToken,
       // パスキーで確かめたか。確かめていなければ、登録済みなら確かめ、まだなら登録の合言葉で登録する
       verified: c.get('session').verified, passkeyCount: op.passkeyCount ?? 0,
-      can: Object.fromEntries((['tenant.create', 'tenant.status', 'tenant.suspend', 'tenant.lock', 'operator.manage', 'settings.manage', 'evidence.create', 'evidence.delete', 'demo.manage'] as OpsAction[]).map((a) => [a, operatorCan(op.role, a)])),
+      can: Object.fromEntries((['tenant.create', 'tenant.status', 'tenant.suspend', 'tenant.lock', 'operator.manage', 'settings.manage', 'evidence.create', 'evidence.delete', 'demo.manage', 'template.manage'] as OpsAction[]).map((a) => [a, operatorCan(op.role, a)])),
     });
   });
 
@@ -402,6 +402,47 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
 
   // 秘書の学びの週ごとの数（ベータテスト。本人が共有を頼んだ人だけ。数だけで、名前・中身は返さない。第11.13.7節）
   app.get('/v1/ops/learning', async (c) => c.json({ rows: await store.learningShared() }));
+
+  // ---- ひな形（仕様書 第50.19.10節、Q-416・Q-417）。クラウド版だけ ----
+  // 受け付け（出した会社は出さない）と、会社をまたいだ数（数だけ）
+  app.get('/v1/ops/templates', async (c) => {
+    const [items, stats] = await Promise.all([store.listExtensionTemplates(), store.extensionStats()]);
+    return c.json({ items, stats });
+  });
+
+  // 届いたひな形をファイル（.m2ext）で受け取る。確かめて、受けるならリポジトリの extensions/templates/ に置く
+  app.get('/v1/ops/templates/:id/download', async (c) => {
+    const t = await store.extensionTemplateFiles(c.req.param('id'));
+    if (!t) return c.json({ error: '見つかりません' }, 404);
+    const files = new Map(Object.entries(t.files).map(([k, v]) => [k, new Uint8Array(Buffer.from(v, 'base64'))]));
+    const { data } = await packExtension(files);
+    await store.audit(c.get('operator').id, 'template.download', 'template', c.req.param('id'), { name: t.name });
+    return new Response(data as unknown as ArrayBuffer, {
+      headers: {
+        'content-type': 'application/zip', 'cache-control': 'no-store',
+        'content-disposition': `attachment; filename="${t.name.replace(/[^a-z0-9-]/g, '') || 'template'}.m2ext"`,
+      },
+    });
+  });
+
+  // 受ける・断る（運営管理者だけ。断るときは理由が要る。出した会社の管理者に知らせる）
+  app.post('/v1/ops/templates/:id/decide', async (c) => {
+    if (!can(c, 'template.manage')) return denied(c);
+    const b = await c.req.json<{ decision?: unknown; reason?: unknown }>().catch(() => ({} as { decision?: unknown; reason?: unknown }));
+    if (b.decision !== 'accepted' && b.decision !== 'rejected') return c.json({ error: 'decision に accepted か rejected を指定してください' }, 400);
+    const reason = typeof b.reason === 'string' ? b.reason.trim().slice(0, 2000) : '';
+    try {
+      await store.decideExtensionTemplate(c.req.param('id'), b.decision, reason, c.get('operator').id);
+    } catch (err) {
+      if (err instanceof OpsRuleError) {
+        const text = err.code === 'reason_required' ? '断る理由を書いてください' : err.code === 'already_decided' ? 'すでに決めています' : '見つかりません';
+        return c.json({ error: text }, err.code === 'not_found' ? 404 : 409);
+      }
+      throw err;
+    }
+    await store.audit(c.get('operator').id, `template.${b.decision === 'accepted' ? 'accept' : 'reject'}`, 'template', c.req.param('id'), reason ? { reason } : {});
+    return c.json({ ok: true });
+  });
 
   // CSV の書き出し（運営の操作の記録に残す）
   app.get('/v1/ops/tenants.csv', async (c) => {

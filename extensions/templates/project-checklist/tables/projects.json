@@ -1,0 +1,40 @@
+{
+  "name": "案件",
+  "scope": "shared",
+  "title": "name",
+  "fields": [
+    {
+      "key": "name",
+      "name": "案件の名前",
+      "type": "text",
+      "required": true,
+      "search": true
+    },
+    {
+      "key": "owner",
+      "name": "担当",
+      "type": "person"
+    },
+    {
+      "key": "start",
+      "name": "始める日",
+      "type": "date"
+    },
+    {
+      "key": "end",
+      "name": "終える日",
+      "type": "date"
+    },
+    {
+      "key": "status",
+      "name": "状態",
+      "type": "choice",
+      "choices": [
+        "準備",
+        "進行中",
+        "完了"
+      ],
+      "default": "準備"
+    }
+  ]
+}

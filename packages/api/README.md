@@ -449,6 +449,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `GET /v1/extension-apps/:ext/tables/:table/print.pdf` | 一覧（`kind=list`。A4 横）かラベル（`kind=labels`。A4 に 3×7。バーコードの項目のある表だけ）の PDF。検索と絞り込みは一覧と同じ。500 件を超えれば 400 |
 | `GET /v1/extension-apps/people` | 人の項目で選べる、会社の利用者（ID と名前だけ） |
 | `GET /v1/extension-apps/own` | 本人が直せる、作った拡張機能と版（一般の利用者は自分が作って自分だけが使うもの、管理者はすべて） |
+| `GET /v1/extension-apps/:ext/export` | 本人が直せる拡張機能をファイル（`.m2ext`）に書き出す。記録・版の記録・直した頼みは入れない。監査ログ `extension.export`。仕様書 第50.19.10節 |
 | `POST /v1/extension-apps/:ext/share` | 会社の全員に出す・本人だけに戻す（`to`: `all`／`me`）。管理者だけ（それ以外は 403）。Q-393 |
 | `POST /v1/extension-apps/:ext/rollback` | 前の版（`version`）の中身に戻し、新しい版を作る。データは版を上げるときと同じに扱う（第50.9節） |
 | `GET /v1/extension-apps/:ext/tables/:table/records` | 記録の一覧（`q`・`filters`（JSON。項目の鍵か名前 → 値か `{from,to}`）・`sort`・`dir`・`limit`・`offset`・`sums`・`deleted=1`）。見える範囲（会社で共有・自分だけ・人の項目の人）で絞る |
@@ -513,7 +514,11 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `GET /v1/oauth/connection/callback` | 認証の要る会社の接続（Slack など）の相手からの戻り（ログイン不要。state で照合し、認可を暗号化して保存して個人設定へ戻す。仕様書 第12.11.6.3節） |
 | `GET /v1/admin/google-permissions` | 管理者: この会社の業務が求める Google の権限と段階（制限付きかどうか）、使うツールと業務 |
 | `GET /v1/admin/extensions` | 管理者: 拡張機能の一覧（公式・自社専用）、構成要素、必要な権限の説明、導入と有効・無効の状態。公式のスキルの写しは `copiedFrom`（元の ID・名前・写したときの版・いまの公式の版 `latest`。第50.19.5節）。左のメニューから外しているものは `tidied`（第50.19.6節） |
-| `POST /v1/admin/extensions/import` | 管理者: `.m2ext` を取り込む（本文はファイルのバイト列。5 MB まで）。検証を通らなければ `problems` を返す |
+| `POST /v1/admin/extensions/import` | 管理者: `.m2ext` を取り込む（本文はファイルのバイト列。5 MB まで）。検証を通らなければ `problems` を返す。そのままでは働かないスキルは、後ろで M2Office の道具に当て直し、終わったら知らせる（仕様書 第50.19.10節 M4-2） |
+| `POST /v1/admin/extensions/import-url` | 管理者: GitHub の公開のリポジトリの、スキルのフォルダの URL（`url`。`https://github.com/{持ち主}/{リポジトリ}/tree/{版}/{フォルダ}`）から取り込む。`api.github.com` と `raw.githubusercontent.com` だけを読み、会社のデータは送らない。当て直しはファイルの取り込みと同じ |
+| `GET /v1/admin/extensions/templates` ／ `POST /v1/admin/extensions/templates/:id/copy` | 管理者: 公式のひな形（`extensions/templates/`）／ ひな形を直さずに写して自社専用として入れる（推論を使わない。監査ログ `extension.copy_template`）。仕様書 第50.19.10節 |
+| `POST /v1/admin/extensions/:id/share-template` | 管理者: AI が作った拡張機能から、会社の情報を除いた「出す形」を作り、会社の中の下書きに置く（まだ送らない。クラウド版だけ。7 日で消える） |
+| `GET` ／ `DELETE /v1/admin/extensions/share-drafts/:id` ／ `POST …/share-drafts/:id/submit` | 管理者: 出す形の中身と除いたもの ／ 取りやめる ／ 承認として運営の受け付けに置く（本文 `approve: true` が要る。社外に出るもの。監査ログ `extension.share_template`） |
 | `POST /v1/admin/extensions/:id/install` | 管理者: 同意して導入（本文に `consent: true`）。導入すると有効になる。同梱の接続は会社の接続として登録する（同じ ID が別の接続先で登録済みなら `notices` で知らせる）。公式のスキルの写しを入れると、元の公式のスキルを切る（`notices` で知らせ、監査ログに残す。第50.19.5節） |
 | `PUT /v1/admin/extensions/:id/enabled` | 管理者: 有効・無効の切り替え（本文に `enabled`）。権限が増えた版は 409。内蔵の拡張（名刺管理・在庫管理）は会社の設定で入り切りし、データは消さない（導入と削除は 409。仕様書 第12.13節） |
 | `PUT /v1/admin/extensions/business-cards/settings` | 管理者: 名刺管理の、取り込んだ名刺の既定の範囲（`defaultScope`。第27.7節）と、メールの署名からの更新の入り切り（`mailSignature`。第27.6.1節）。渡した項目だけを変える。まとめてのメールで管理者の承認を加えるか（`bulkMailAdminApproval`。第27.9.1節） |
@@ -680,6 +685,9 @@ src/signup/           申し込みの口（別のプロセス。仕様書 第23.
 | GET・POST | `/v1/ops/tenants` | 会社ごとの数（件数・金額・状態だけ）・会社を作る（ログインの URL と案内の文を返す） | 見る: すべて・作る: 運営管理者とサポート |
 | PUT | `/v1/ops/tenants/:id/status` | 試用と稼働の切り替え | 運営管理者とサポート |
 | GET | `/v1/ops/tenants/:id` | 会社の詳細（概要・利用状況の 12 か月・稼働・シートの氏名とロール・履歴）。開いたことを記録に残す | すべて |
+| GET | `/v1/ops/templates` | ひな形の受け付け（出した会社は出さない。決めてから 30 日を過ぎたものは読むときに消す）と、会社をまたいだ数（`stats`。数だけ）。仕様書 第50.19.10節 | すべて |
+| GET | `/v1/ops/templates/:id/download` | 届いたひな形をファイル（`.m2ext`）で受け取る（運営の操作の記録 `template.download`） | すべて |
+| POST | `/v1/ops/templates/:id/decide` | 受ける・断る（`decision`: `accepted`／`rejected`。断るときは `reason` が要る）。出した会社の管理者に知らせる | 運営管理者 |
 | GET | `/v1/ops/learning` | 秘書の学びの週ごとの数（ベータテスト。本人が共有を頼んだ人だけ。種類ごとの直しの数と頼んだ数だけで、名前・直しの文・中身は返さない。仕様書 第11.13.7節） | すべて |
 | GET | `/v1/ops/tenants.csv` | 会社一覧の CSV（書き出したことを記録に残す） | すべて |
 | GET | `/v1/ops/health` | 全体の状態だけ（どの画面にも出す警戒の帯のため。第23.8.7節「警戒のときの知らせ」）。運営のプロセスは、`M2O_OPS_ALERT_WEBHOOK` があれば同じ判断を 5 分ごとに行い、警戒を Google Chat か Slack へ知らせる | すべて |

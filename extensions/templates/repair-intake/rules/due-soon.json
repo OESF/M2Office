@@ -1,0 +1,18 @@
+{
+  "name": "渡す予定日の前日の知らせ",
+  "table": "tickets",
+  "when": {
+    "kind": "date",
+    "field": "due",
+    "days": -1
+  },
+  "do": [
+    {
+      "type": "notify",
+      "to": [
+        "field:owner"
+      ],
+      "text": "{お客さま}の{品物}を渡す予定日は明日です"
+    }
+  ]
+}

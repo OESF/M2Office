@@ -1,0 +1,30 @@
+{
+  "name": "機材・備品",
+  "scope": "shared",
+  "title": "name",
+  "fields": [
+    {
+      "key": "name",
+      "name": "名前",
+      "type": "text",
+      "required": true,
+      "search": true
+    },
+    {
+      "key": "code",
+      "name": "管理の番号",
+      "type": "barcode",
+      "search": true
+    },
+    {
+      "key": "place",
+      "name": "置き場所",
+      "type": "text"
+    },
+    {
+      "key": "note",
+      "name": "メモ",
+      "type": "longtext"
+    }
+  ]
+}

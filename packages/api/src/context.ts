@@ -14,7 +14,7 @@ import {
   HelpFeedback, PostgresHelpFeedbackStore, PostgresHelpNoteStore, noteText, type HelpNoteStore,
   PostgresRepository, ToolRegistry, BUILTIN_TOOLS, GoogleDataRetention, GoogleRevocation, agentUsesGoogle,
   RunEngine, Secretary, OFFICIAL_AGENTS, buildConnector, LocalFileStore,
-  BillingAppStore, paymentProviderName, createLoggerFromEnv, HelpCatalog, BufferedHealthSink, PostgresHealthStore, installHealthSink, installPoolLogger, keepAliveOnTransientErrors, workerDown, PostgresApiGapStore, installApiGapSink, createPool, OpsAppSide, ProxyAccessStore, type HealthStore, parseArticle, parseManual, ExtensionHub, HttpMcpClient, loadExtensions,
+  BillingAppStore, paymentProviderName, createLoggerFromEnv, HelpCatalog, BufferedHealthSink, PostgresHealthStore, installHealthSink, installPoolLogger, keepAliveOnTransientErrors, workerDown, PostgresApiGapStore, installApiGapSink, createPool, OpsAppSide, ProxyAccessStore, type HealthStore, parseArticle, parseManual, ExtensionHub, HttpMcpClient, loadExtensions, loadTemplates, PostgresTemplateShareStore,
   TenantAiResolver, platformAi, platformKeyAllowed, secretBoxFromEnv, enqueueJob, LOOKUP_AGENT_ID, deploymentFromEnv, localLlmFromEnv,
   defaultGeminiModels, ConnectionCredentials, type ConnectionAuthProvider,
   PostgresChatInboxStore, type ChatInboxStore,
@@ -507,8 +507,11 @@ export function buildDeps(): AppDeps {
     ...(geocoderFromUrl(process.env['GEOCODER_URL']) ? { geocoder: geocoderFromUrl(process.env['GEOCODER_URL'])! } : {}),
   });
   const extensionVersions = new PostgresExtensionVersionStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office');
-  // 拡張機能を作る（第50.8節）。業務「拡張機能を作る」が使う
-  const extensionBuilder = new ExtensionBuilder({ hub, repo, records: extensionRecords, versions: extensionVersions, usage: extensionUsage });
+  // 拡張機能を作る（第50.8節）。業務「拡張機能を作る」が使う。ひな形として出す形の下書きと受け付けへの口（第50.19.10節。クラウド版だけ）
+  const extensionBuilder = new ExtensionBuilder({
+    hub, repo, records: extensionRecords, versions: extensionVersions, usage: extensionUsage, deployment: deploymentFromEnv(process.env),
+    shares: new PostgresTemplateShareStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
+  });
   // 拡張機能の決まり（第50.6節）。画面から書いた記録で、変わったときの決まりを動かす（日付・時刻の決まりはワーカーが動かす）
   new ExtRuleRunner({
     service: extensionTables, firings: new PostgresRuleFiringStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'), hub, repo, logger: log,
@@ -1274,6 +1277,9 @@ export function buildHub(repo: Repository, registry: ToolRegistry, log: Logger, 
   const dir = process.env['EXTENSIONS_DIR'] ?? appPath('extensions');
   const { packages, errors } = loadExtensions(dir, registry, OFFICIAL_AGENTS.map((a) => a.id));
   for (const e of errors) log.warn('拡張機能を読み込めませんでした', { dir: e.dir, problems: e.problems });
+  // 公式のひな形（`extensions/templates/`。第50.19.10節）。AI が作るときに写して直す出発点
+  const templates = loadTemplates(dir, registry);
+  for (const e of templates.errors) log.warn('ひな形を読み込めませんでした', { dir: e.dir, problems: e.problems });
   for (const p of packages) {
     log.info('拡張機能を読み込みました', {
       extensionId: p.manifest.id, version: p.manifest.version, agents: p.agents.map((a) => a.id),
@@ -1281,7 +1287,7 @@ export function buildHub(repo: Repository, registry: ToolRegistry, log: Logger, 
     });
   }
   return new ExtensionHub({
-    repo, registry, official: OFFICIAL_AGENTS, packages, mcp: new HttpMcpClient(), logger: log,
+    repo, registry, official: OFFICIAL_AGENTS, packages, templates: templates.packages, mcp: new HttpMcpClient(), logger: log,
     ...(connectionAuth ? { connectionAuth } : {}),
   });
 }

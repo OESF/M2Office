@@ -2,7 +2,7 @@
  * @file 拡張機能を検証する。API が読み込み・取り込みの時点で行うのと同じ検証を、導入の前に手元で行う。
  *
  * 使い方:
- *   npm run ext:validate                                  # extensions/ の下をすべて
+ *   npm run ext:validate                                  # extensions/ の下をすべて（ひな形の extensions/templates/ の下も）
  *   npm run ext:validate extensions/hello-world           # 指定したディレクトリだけ
  *   npm run ext:validate dist/extensions/foo-1.0.0.m2ext  # 作ったファイル
  *
@@ -23,9 +23,12 @@ const registry = new ToolRegistry();
 for (const t of BUILTIN_TOOLS) registry.register(t);
 
 const root = join(import.meta.dirname, '..', 'extensions');
+/** ディレクトリの下のフォルダ（`.` で始まるものを除く）。 */
+const dirsIn = (d) => readdirSync(d).filter((n) => !n.startsWith('.')).map((n) => join(d, n)).filter((x) => statSync(x).isDirectory());
+// 公式のひな形（extensions/templates/。仕様書 第50.19.10節）は、その下の 1 つずつを拡張機能として確かめる
 const targets = process.argv.slice(2).length > 0
   ? process.argv.slice(2).map((d) => resolve(d))
-  : readdirSync(root).map((d) => join(root, d)).filter((d) => statSync(d).isDirectory());
+  : dirsIn(root).flatMap((d) => (d === join(root, 'templates') ? dirsIn(d) : [d]));
 
 const takenAgents = new Set(OFFICIAL_AGENTS.map((a) => a.id));
 const takenConnectors = new Set();
@@ -54,8 +57,10 @@ for (const target of targets) {
     console.log(`    コネクタ ${c.id}: ${c.url}（認証 ${c.auth.type}）`);
     for (const t of c.tools) console.log(`      ツール ${c.id}.${t.name}=${t.risk}`);
   }
+  // 表の道具（x.{拡張機能}.{表}.{操作}）は、読み込んだときに作るので、ここでは「表の道具」と出す（第50.4節）
   const risk = (name) => registry.get(name)?.risk
-    ?? pkg.connectors.flatMap((c) => c.tools.map((t) => [`${c.id}.${t.name}`, t.risk])).find(([n]) => n === name)?.[1];
+    ?? pkg.connectors.flatMap((c) => c.tools.map((t) => [`${c.id}.${t.name}`, t.risk])).find(([n]) => n === name)?.[1]
+    ?? (name.startsWith('x.') ? '表の道具' : '不明');
   for (const a of pkg.agents) {
     const withStub = (a.evals ?? []).filter((e) => e.stub).length;
     console.log(`    業務エージェント ${a.id}: ${a.steps.length} ステップ、ツール ${a.tools.map((t) => `${t}=${risk(t)}`).join(', ')}`);

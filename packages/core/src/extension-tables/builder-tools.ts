@@ -1,11 +1,13 @@
 /**
  * @file 拡張機能を作る業務のツール（`extensions.build`・`extensions.revise`・`extensions.list_own`・`extensions.share`・`extensions.rollback`・
- * `extensions.restore`。仕様書 第50.8節・第50.9節・第50.19.6節、ADR-0154、Q-393）。
+ * `extensions.restore`・`extensions.export`・`extensions.share_template`・`extensions.import_url`。仕様書 第50.8節・第50.9節・第50.19.6節・第50.19.10節、ADR-0154、Q-393・Q-416・Q-418）。
  *
  * 秘書に「機材の貸し出しを管理したい」と頼むと、業務「拡張機能を作る」がこのツールを呼ぶ。
  * 作った拡張機能の道具は、その拡張機能の表の道具と、M2Office が決めた一覧から選んだ道具だけ（第50.19.5節、Q-405）。
  * 社外へ送る道具を使うものは入れずに保存し、管理者が見てから入れる。お金は扱わない。
  * 作る前に似たものを探し、合えば新しく作らずに使う・直す。片付けたもの（メニューから外したもの）は戻せる（第50.19.6節）。
+ * 作ったものはファイルに書き出せる。会社で作ったものは、管理者が承認すればひな形として運営へ出せる（クラウド版だけ）。
+ * 管理者が渡した GitHub の公開のスキルのフォルダを取り込み、M2Office の道具に当て直す（第50.19.10節）。
  */
 
 import type { LlmProvider } from '../llm/provider.js';
@@ -195,5 +197,83 @@ export const extensionsRestore: Tool = {
   },
 };
 
+/**
+ * 拡張機能をファイル（`.m2ext`）に書き出すところを示す（第50.19.10節 M4-1）。
+ *
+ * @remarks 危険度: `read`。書き出せるかを確かめ、書き出す道（画面で押すとファイルが手元に保存される）を返すだけ。送ることではない
+ */
+export const extensionsExport: Tool = {
+  name: 'extensions.export',
+  risk: 'read',
+  activityLabel: '書き出すところを用意しています',
+  helpText: '作った拡張機能をファイル（.m2ext）に書き出すところを示します。記録（表のデータ）は入りません',
+  description: '拡張機能（extension は ID か名前）をファイル（.m2ext）に書き出す道（path）を返す。path を [ファイルにする](path) の形で伝える。'
+    + '入るのは表・画面・決まり・やり方で、記録・版の記録・直した頼みは入らないと一言添える。ok が false なら reason を伝える',
+  args: { properties: { extension: { type: 'string', description: '書き出す拡張機能の ID か名前' } }, required: ['extension'] },
+  async invoke(args, ctx) {
+    const b = ctx.extensionBuilder;
+    if (!b) return UNAVAILABLE;
+    const who = await b.actor();
+    const { hit, own } = await pick(b, ctx, who, str(args['extension']));
+    if (!hit) return { ok: false, reason: '書き出せる拡張機能が見つかりません', choices: own.map((e) => e.name) };
+    const r = await b.builder.exportable(ctx.tenantId, who, hit.id);
+    if (!r.ok) return r;
+    return { ok: true, name: r.name, version: r.version, path: `/v1/extension-apps/${encodeURIComponent(hit.id)}/export` };
+  },
+};
+
+/**
+ * 会社で作った拡張機能を、ほかの会社が使うひな形として出す形を作る（第50.19.10節 会社が出す、Q-416）。クラウド版だけ。
+ *
+ * @remarks
+ * 危険度: `write-internal`。会社の情報を除いた「出す形」の下書きを会社の中に置くだけで、まだ送らない。
+ * 送る（運営へ出す）のは、管理者が管理者ページで中身と除いたものを見て承認したときだけ（社外に出るもの。第9.4.0節）
+ */
+export const extensionsShareTemplate: Tool = {
+  name: 'extensions.share_template',
+  risk: 'write-internal',
+  activityLabel: 'ひな形として出す形を作っています',
+  helpText: '会社で AI が作った拡張機能から、会社の情報を除いた「出す形」を作ります。運営へ出すのは、管理者が中身を見て承認したときだけです',
+  description: '拡張機能（extension は ID か名前）から、会社の名前・人・連絡先を除いた、ひな形として出す形を作る。まだ送らない。'
+    + 'title と removed（除いたもの）・changed（直したもの）を短く伝え、[中身を見て出す](path) を添えて、管理者が中身を見て承認すると運営へ届くと伝える。ok が false なら reason を伝える',
+  args: { properties: { extension: { type: 'string', description: 'ひな形として出す拡張機能の ID か名前' } }, required: ['extension'] },
+  async invoke(args, ctx) {
+    const b = ctx.extensionBuilder;
+    if (!b) return UNAVAILABLE;
+    const who = await b.actor();
+    const { hit, own } = await pick(b, ctx, who, str(args['extension']));
+    if (!hit) return { ok: false, reason: '拡張機能が見つかりません', choices: own.map((e) => e.name) };
+    await ctx.progress?.('会社の情報を除いています');
+    return b.builder.prepareShare(ctx.tenantId, who, hit.id, b.llm);
+  },
+};
+
+/**
+ * GitHub の公開のリポジトリのスキルのフォルダを取り込み、M2Office の道具に当て直す（第50.19.10節 M4-2、Q-418）。管理者だけ。
+ *
+ * @remarks
+ * 危険度: `write-internal`。GitHub から読むだけで、会社のデータは送らない。読んだものはファイルの取り込みと同じに確かめ、プログラムは動かさない。
+ * 入れる（同意する）のは管理者が管理者ページの「拡張機能」で行う。秘書が自分で探して入れることはしない（管理者が渡した URL だけ）
+ */
+export const extensionsImportUrl: Tool = {
+  name: 'extensions.import_url',
+  risk: 'write-internal',
+  activityLabel: 'スキルを取り込んでいます',
+  helpText: '管理者が渡した GitHub の公開のスキルのフォルダを取り込み、M2Office の道具に当て直します。入れるのは管理者が中身を見てからです',
+  description: '管理者が渡した GitHub のスキルのフォルダの URL（url。https://github.com/…/tree/…）から取り込み、そのままでは働かないところを M2Office の道具に当て直す。'
+    + 'name と、adapted.changes（当て直したこと・使う道具・できないこと）を伝え、管理者ページの「拡張機能」で使う道具を見て入れると伝える。'
+    + 'adapted が無ければ、そのまま取り込めたか、ライセンスのため当て直さなかった（license）と伝える。ok が false なら reason と problems を伝える。URL は本人が渡したものだけを使い、自分で探さない',
+  args: { properties: { url: { type: 'string', description: '管理者が渡した GitHub のフォルダの URL' } }, required: ['url'] },
+  async invoke(args, ctx) {
+    const b = ctx.extensionBuilder;
+    if (!b) return UNAVAILABLE;
+    await ctx.progress?.('GitHub から読んでいます');
+    return b.builder.importGithub(ctx.tenantId, await b.actor(), str(args['url']), b.llm);
+  },
+};
+
 /** 拡張機能を作る業務のツール。 */
-export const EXTENSION_BUILDER_TOOLS: Tool[] = [extensionsBuild, extensionsRevise, extensionsListOwn, extensionsShare, extensionsRollback, extensionsRestore];
+export const EXTENSION_BUILDER_TOOLS: Tool[] = [
+  extensionsBuild, extensionsRevise, extensionsListOwn, extensionsShare, extensionsRollback, extensionsRestore,
+  extensionsExport, extensionsShareTemplate, extensionsImportUrl,
+];

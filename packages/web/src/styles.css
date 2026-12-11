@@ -1057,6 +1057,8 @@ tr.muted td { color: var(--muted); }
 .ext-body { border-top: 1px solid var(--line); margin-top: calc(10px * var(--space-scale)); padding-top: calc(10px * var(--space-scale)); display: grid; gap: calc(8px * var(--space-scale)); }
 .ext-body .ext-details { border-top: 0; margin-top: 0; padding-top: 0; }
 .ext-foot { justify-content: flex-end; }
+/* ひな形として出す中身（第50.19.10節） */
+.ext-share-file { max-height: 16em; overflow: auto; white-space: pre-wrap; background: var(--surface-2, var(--accent-soft)); padding: 8px; border-radius: 6px; }
 .ext-title { display: flex; align-items: center; gap: calc(10px * var(--space-scale)); }
 .ext-icon { width: 36px; height: 36px; border-radius: 8px; flex: none; }
 .ext-icon.blank { display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); font-weight: bold; }

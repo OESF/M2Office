@@ -90,13 +90,26 @@ export interface OperatorView {
   passkeyCount?: number;
 }
 
+/** ひな形の受け付けの 1 件（仕様書 第50.19.10節 会社が出す）。出した会社は持たない。 */
+export interface OpsTemplateSubmission {
+  id: string; name: string; title: string; summary: string;
+  removed: string[]; changed: string[]; files: string[];
+  submittedAt: string; state: 'pending' | 'accepted' | 'rejected'; reason: string | null; decidedBy: string | null; decidedAt: string | null;
+}
+
+/** 会社をまたいだ数（仕様書 第50.19.10節、Q-417）。 */
+export interface OpsExtensionStats {
+  templates: { templateId: string; copiedTenants: number; maturedTenants: number; retainedTenants: number; tidied: number }[];
+  built: number; fromTemplate: number; settled: number; tenants: number;
+}
+
 export interface OpsMe {
   operator: OperatorView;
   csrfToken: string;
   /** パスキーで確かめたか（第23.8.15節）。確かめるまでは、ほかの操作ができない。 */
   verified: boolean;
   passkeyCount: number;
-  can: Record<'tenant.create' | 'tenant.status' | 'tenant.suspend' | 'tenant.lock' | 'operator.manage' | 'settings.manage' | 'evidence.create' | 'evidence.delete' | 'demo.manage', boolean>;
+  can: Record<'tenant.create' | 'tenant.status' | 'tenant.suspend' | 'tenant.lock' | 'operator.manage' | 'settings.manage' | 'evidence.create' | 'evidence.delete' | 'demo.manage' | 'template.manage', boolean>;
 }
 
 export interface TenantRow {
@@ -354,6 +367,11 @@ export const opsApi = {
   tenants: () => call<{ tenants: TenantRow[] }>('/tenants'),
   /** 秘書の学びの週ごとの数（ベータテスト。本人が共有を頼んだ人だけ。種類ごとの直しと、頼んだ数 `requests`）。 */
   learning: () => call<{ rows: { tenantId: string; person: string; week: string; kind: string; count: number }[] }>('/learning'),
+  /** ひな形の受け付けと、会社をまたいだ数（仕様書 第50.19.10節。数だけで、出した会社は出さない）。 */
+  templates: () => call<{ items: OpsTemplateSubmission[]; stats: OpsExtensionStats }>('/templates'),
+  /** ひな形の受け付けを受ける・断る（運営管理者だけ。断るときは理由が要る）。 */
+  decideTemplate: (id: string, decision: 'accepted' | 'rejected', reason: string) =>
+    call<{ ok: true }>(`/templates/${encodeURIComponent(id)}/decide`, send('POST', { decision, reason })),
   createTenant: (b: { subdomain: string; name: string; domain: string; admin: string; status: 'trial' | 'active' }) =>
     call<{ id: string; loginUrl: string; welcome: string }>('/tenants', send('POST', b)),
   setTenantStatus: (id: string, status: 'trial' | 'active') => call<{ ok: true }>(`/tenants/${encodeURIComponent(id)}/status`, send('PUT', { status })),

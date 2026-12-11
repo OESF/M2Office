@@ -1,0 +1,35 @@
+{
+  "name": "訪問",
+  "scope": "shared",
+  "title": "place",
+  "fields": [
+    {
+      "key": "place",
+      "name": "訪問先",
+      "type": "ref",
+      "table": "places",
+      "required": true
+    },
+    {
+      "key": "visited_on",
+      "name": "訪ねた日",
+      "type": "date"
+    },
+    {
+      "key": "by",
+      "name": "訪ねた人",
+      "type": "person"
+    },
+    {
+      "key": "summary",
+      "name": "内容",
+      "type": "longtext",
+      "search": true
+    },
+    {
+      "key": "next",
+      "name": "次に訪ねる日",
+      "type": "date"
+    }
+  ]
+}

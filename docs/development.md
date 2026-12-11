@@ -153,6 +153,8 @@ npm run ext:pack examples/extensions/weekly-report  # 持ち運べるファイ�
 ```
 
 `extensions/`（公式の配布元）は API とワーカーの起動時に読み込まれます。
+`extensions/templates/` は公式の**ひな形**です（宣言で作る拡張機能の出発点。AI が作るときに写して直し、管理者は「配布元から追加」で写せます。仕様書 第50.19.10節）。
+ID は `template.{名前}` にし、表（`tables/`）を持たせます。`npm run ext:validate` はひな形も確かめます。
 管理者ページから取り込んだファイルは、取り込んだ時点でその会社だけで使えます（再起動は要りません）。
 
 ## ログ

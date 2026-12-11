@@ -157,6 +157,8 @@ export interface ExtensionHubDeps {
   official: AgentDefinition[];
   /** 公式の配布元から読み込んだ拡張機能。 */
   packages: ExtensionPackage[];
+  /** 公式の配布元のひな形（`extensions/templates/`。AI が作るときに写して直す出発点。第50.19.10節）。 */
+  templates?: ExtensionPackage[];
   /** コネクタの MCP サーバへの接続口。省略するとコネクタのツールは「接続されていません」を返す。 */
   mcp?: McpClient;
   /**
@@ -176,6 +178,13 @@ export class ExtensionHub {
   /** 公式の配布元の拡張機能。 */
   officialPackages(): ExtensionPackage[] {
     return this.deps.packages;
+  }
+
+  /**
+   * 公式の配布元のひな形（第50.19.10節、Q-416）。会社に入れるものではなく、AI が作るとき・管理者が選んだときに写す出発点。
+   */
+  templatePackages(): ExtensionPackage[] {
+    return this.deps.templates ?? [];
   }
 
   /** 公式の業務エージェントと、公式の配布元の拡張機能の業務エージェント（見本の応答を引くなどに使う）。 */

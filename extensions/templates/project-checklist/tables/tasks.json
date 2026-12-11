@@ -1,0 +1,42 @@
+{
+  "name": "やること",
+  "scope": "shared",
+  "title": "task",
+  "fields": [
+    {
+      "key": "project",
+      "name": "案件",
+      "type": "ref",
+      "table": "projects",
+      "required": true
+    },
+    {
+      "key": "task",
+      "name": "やること",
+      "type": "text",
+      "required": true,
+      "search": true
+    },
+    {
+      "key": "owner",
+      "name": "担当",
+      "type": "person"
+    },
+    {
+      "key": "due",
+      "name": "期限",
+      "type": "date"
+    },
+    {
+      "key": "status",
+      "name": "状態",
+      "type": "choice",
+      "choices": [
+        "未着手",
+        "作業中",
+        "済み"
+      ],
+      "default": "未着手"
+    }
+  ]
+}

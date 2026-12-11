@@ -4,7 +4,10 @@
  * 導入済みの拡張機能はカードで並べ、スイッチで有効と無効を切り替える。
  * 追加は「配布元から追加」（公式の配布元と、取り込み済みのファイル）と「ファイルから追加」（SKILL.md・`.zip`・`.m2ext`）の 2 つ。
  * 導入の前に、業務エージェント・コネクタ・ツールごとに、何をするかと危険度を示して同意を得る。
+ * 「配布元から追加」には公式のひな形も並べ、選ぶと直さずに写して入れる。GitHub の公開のスキルのフォルダの URL からも取り込める。
+ * 自社専用のものはファイル（`.m2ext`）に書き出せ、AI が作ったものはひな形として運営へ出せる（クラウド版だけ。管理者の承認で送る）。
  *
+ * @see 仕様書 第50.19.10節 M4（書き出し・ひな形・一般のスキルの当て直し）
  * @see 仕様書 第12.10.5節 画面（管理者ページ「拡張機能」）
  */
 
@@ -12,7 +15,7 @@ import { copyText } from './clipboard.js';
 import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { adminPath } from './route.js';
 import { JinglePlayer } from './signage-audio.js';
-import { api, ApiError, describeError, type AccessOptions, type ExtensionView, type HrProposalField, type ScopeValue } from './api.js';
+import { api, ApiError, describeError, type AccessOptions, type ExtensionTemplateView, type ExtensionView, type HrProposalField, type ScopeValue, type TemplateShareDraftView } from './api.js';
 import {
   INVENTORY_FEATURES, SIGNAGE_DEFAULT_COLOR, SIGNAGE_JINGLES, type HrSettings, type InventoryBookingSource, type InventoryFeature, type InventorySettings,
   type SignageSettings, type SignageSound, COLUMN_INDUSTRIES, COLUMN_RULE_SET_LABELS, COLUMN_PLAN_FREQUENCY_LABELS, type ColumnPlanFrequency, type ColumnBgmTrack, type WebColumnSettings, COMPETITORS_AUTO_RANGE, COMPETITORS_NOTIFY_MAX, COMPETITOR_WATCH_LABELS, competitorAutoMax, competitorWatch, competitorsMax, type CompetitorSettings, type AnnouncementSettings, type ContractSettings, type SalesDocsSettings, type MemberSettings, type WebReviewSettings, type WebReviewCandidates, type WebReviewStatus,
@@ -36,11 +39,19 @@ export function ExtensionSettings({ focus = null }: { focus?: string | null } = 
   const [notice, setNotice] = useState<Notice>(null);
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [templates, setTemplates] = useState<ExtensionTemplateView[] | null>(null);
+  const [canShare, setCanShare] = useState(false);
+  const [url, setUrl] = useState('');
+  // ひな形として出す形の下書き（管理者が見て承認する。第50.19.10節）
+  const [sharing, setSharing] = useState<string | null>(() => new URLSearchParams(location.search).get('share'));
   const fileInput = useRef<HTMLInputElement>(null);
   const access = useAccessOptions();
 
-  const load = () => api.admin.extensions().then((r) => { setItems(r.items); return r.items; })
+  const load = () => api.admin.extensions().then((r) => { setItems(r.items); setCanShare(r.canShareTemplates === true); return r.items; })
     .catch((e) => { setNotice({ kind: 'error', text: describeError(e, '読み込めませんでした') }); return null; });
+  useEffect(() => {
+    if (adding && !templates) void api.admin.extensionTemplates().then((r) => setTemplates(r.templates)).catch(() => setTemplates([]));
+  }, [adding]);
   useEffect(() => {
     // 知らせから開いたとき（?focus=…）、確かめて入れるものなら同意の画面を開く（仕様書 第50.19.5節）
     const wanted = focus ?? new URLSearchParams(location.search).get('focus');
@@ -83,6 +94,30 @@ export function ExtensionSettings({ focus = null }: { focus?: string | null } = 
     }, done);
     if (notes.length > 0) setNotice({ kind: 'ok', text: done, problems: notes });
   };
+
+  /** GitHub の公開のスキルのフォルダから取り込む（第50.19.10節 M4-2）。当て直しは後ろで行い、終わったら知らせが届く。 */
+  const importUrl = async () => {
+    const target = url.trim();
+    if (!target) return;
+    let notes: string[] = [];
+    const done = '取り込みました。内容を確認して導入してください';
+    await act(async () => {
+      const res = await api.admin.importExtensionUrl(target);
+      notes = res.notices ?? [];
+      setUrl('');
+      if (res.item) {
+        setAdding(false);
+        setConsenting(res.item.installed && !res.item.needsReconsent ? null : res.item.id);
+      }
+    }, done);
+    if (notes.length > 0) setNotice({ kind: 'ok', text: done, problems: notes });
+  };
+
+  /** ひな形として出す形を作る（まだ送らない）。できたら中身を見せる。 */
+  const prepareShare = (x: ExtensionView) => void act(async () => {
+    const r = await api.admin.prepareTemplateShare(x.id);
+    setSharing(r.draftId);
+  }, `「${x.name}」から、会社の情報を除いた出す形を作りました。中身を確かめてください`);
 
   const onDrop = (e: DragEvent) => {
     e.preventDefault();
@@ -134,6 +169,23 @@ export function ExtensionSettings({ focus = null }: { focus?: string | null } = 
         </div>
       )}
 
+      {sharing && !consentItem && (
+        <ShareReview
+          draftId={sharing} busy={busy}
+          onClose={() => { setSharing(null); history.replaceState(null, '', location.pathname); }}
+          onSubmit={() => void act(async () => {
+            await api.admin.submitTemplateShare(sharing);
+            setSharing(null);
+            history.replaceState(null, '', location.pathname);
+          }, '運営へ出しました。受けるか断るかが決まったら知らせが届きます')}
+          onCancel={() => void act(async () => {
+            await api.admin.cancelTemplateShare(sharing);
+            setSharing(null);
+            history.replaceState(null, '', location.pathname);
+          }, '出すのを取りやめました')}
+        />
+      )}
+
       {consentItem && (
         <Consent
           item={consentItem} busy={busy} options={access.options}
@@ -148,7 +200,7 @@ export function ExtensionSettings({ focus = null }: { focus?: string | null } = 
       {adding && !consentItem && (
         <section className="ext-add">
           <h2>配布元から追加</h2>
-          {available.length === 0 && <p className="muted">追加できる拡張機能はありません。</p>}
+          {available.length === 0 && (templates?.length ?? 0) === 0 && <p className="muted">追加できる拡張機能はありません。</p>}
           <div className="ext-grid">
             {available.map((x) => (
               <div className="card ext-card" key={x.id}>
@@ -157,6 +209,41 @@ export function ExtensionSettings({ focus = null }: { focus?: string | null } = 
                 <button className="btn small" onClick={() => setConsenting(x.id)}>内容を確認して導入する</button>
               </div>
             ))}
+          </div>
+          {/* 公式のひな形（第50.19.10節）。直さずに写して入れる。直したいことは写したあと秘書に頼む */}
+          {templates && templates.length > 0 && (
+            <>
+              <h3>ひな形</h3>
+              <div className="ext-grid">
+                {templates.map((t) => (
+                  <div className="card ext-card" key={t.id}>
+                    <div className="ext-title">
+                      <div className="ext-icon blank">{t.name.slice(0, 1)}</div>
+                      <div>
+                        <div><strong>{t.name}</strong> <span className="muted small">{t.version}</span> <span className="badge">ひな形</span></div>
+                        <div className="muted small">表: {t.tables.join('・')}</div>
+                      </div>
+                    </div>
+                    <p className="small">{t.description}</p>
+                    <button className="btn small" disabled={busy} onClick={() => void act(async () => {
+                      const r = await api.admin.copyExtensionTemplate(t.id);
+                      setAdding(false);
+                      if (r.pending.length > 0) setConsenting(r.extensionId);
+                    }, `ひな形の「${t.name}」を入れました。左の「業務」の並びから開けます`)}>写して入れる</button>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+          {/* GitHub の公開のスキルのフォルダ（第50.19.10節 M4-2）。そのままでは働かないところは AI が当て直す */}
+          <h3>GitHub から</h3>
+          <div className="row wrap">
+            <input
+              type="url" value={url} onChange={(e) => setUrl(e.target.value)} aria-label="スキルのフォルダの URL"
+              placeholder="https://github.com/…/tree/main/skills/…" style={{ flex: 1, minWidth: '16em' }}
+              onKeyDown={(e) => { if (e.key === 'Enter') void importUrl(); }}
+            />
+            <button className="btn small" disabled={busy || !url.trim()} onClick={() => void importUrl()}>取り込む</button>
           </div>
         </section>
       )}
@@ -184,6 +271,7 @@ export function ExtensionSettings({ focus = null }: { focus?: string | null } = 
         <InstalledCard
           key={x.id} item={x} busy={busy} focused={x.id === focus}
           options={access.options} onChanged={() => void Promise.all([load(), access.reload()])}
+          onShare={x.built && canShare ? () => prepareShare(x) : null}
           onToggle={(on) => void act(
             () => api.admin.setExtensionEnabled(x.id, on),
             on ? `「${x.name}」を有効にしました` : `「${x.name}」を無効にしました。業務はメニューから消えます`,
@@ -229,8 +317,10 @@ function Title({ item: x, badge = true }: { item: ExtensionView; badge?: boolean
         <div className="muted small">提供: {x.publisher.name}{parts.length > 0 && `・${parts.join('・')}`}</div>
         {x.copiedFrom && (
           <div className="muted small">
-            公式の「{x.copiedFrom.name}」（{x.copiedFrom.version}）の写し
-            {x.copiedFrom.latest && x.copiedFrom.latest !== x.copiedFrom.version && <>{' '}<span className="badge warn">公式は {x.copiedFrom.latest} に上がりました</span></>}
+            {x.copiedFrom.kind === 'template' ? 'ひな形' : '公式'}の「{x.copiedFrom.name}」（{x.copiedFrom.version}）の写し
+            {x.copiedFrom.latest && x.copiedFrom.latest !== x.copiedFrom.version && (
+              <>{' '}<span className="badge warn">{x.copiedFrom.kind === 'template' ? 'ひな形' : '公式'}は {x.copiedFrom.latest} に上がりました</span></>
+            )}
           </div>
         )}
       </div>
@@ -275,8 +365,10 @@ function BuildBox() {
  * どのカードも、閉じているときは同じ形（アイコン・名前・提供者・スイッチ）で並べる。名前の行を押すと開き、
  * 利用できる人・拡張ごとの設定・業務と説明・削除が出る。同意のやり直しが要るときは、閉じていても出す（使えないため）。
  */
-function InstalledCard({ item: x, busy, focused = false, options, onChanged, onToggle, onReconsent, onDelete }: {
+function InstalledCard({ item: x, busy, focused = false, options, onChanged, onToggle, onReconsent, onDelete, onShare = null }: {
   item: ExtensionView; busy: boolean;
+  /** ひな形として出す（AI が作ったもので、クラウド版のときだけ。第50.19.10節） */
+  onShare?: (() => void) | null;
   /** 詳細を開いた状態で出し、画面の中へ送る（「接続 › コネクタ」から移ったとき） */
   focused?: boolean;
   options: AccessOptions | null;
@@ -389,10 +481,58 @@ function InstalledCard({ item: x, busy, focused = false, options, onChanged, onT
       <Details item={x} onChanged={onChanged} />
       {/* 内蔵の拡張は削除しない。スイッチで切る（データは消えない。第12.13節） */}
       {x.origin !== 'builtin' && (
-        <div className="row small ext-foot"><button className="link danger" disabled={busy} onClick={onDelete}>削除</button></div>
+        <div className="row small ext-foot">
+          {/* 自社専用のものはファイルに書き出せる（記録は入らない。第50.19.10節） */}
+          {x.origin === 'private' && <a className="link" href={`/v1/extension-apps/${encodeURIComponent(x.id)}/export`} download>ファイルに書き出す</a>}
+          {onShare && <button className="link" disabled={busy} onClick={onShare}>ひな形として出す</button>}
+          <button className="link danger" disabled={busy} onClick={onDelete}>削除</button>
+        </div>
       )}
       </div>}
     </div>
+  );
+}
+
+/**
+ * ひな形として出す形を見て、出すかを決める（仕様書 第50.19.10節 会社が出す 3）。社外に出るものなので、管理者がここで「出す」を押すことが承認になる。
+ */
+function ShareReview({ draftId, busy, onSubmit, onCancel, onClose }: {
+  draftId: string; busy: boolean; onSubmit: () => void; onCancel: () => void; onClose: () => void;
+}) {
+  const [d, setD] = useState<TemplateShareDraftView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    void api.admin.templateShareDraft(draftId).then(setD).catch((e) => setError(describeError(e, '出す形を読めませんでした')));
+  }, [draftId]);
+  if (error) return <section className="card consent"><p className="error">{error}</p><button className="btn ghost small" onClick={onClose}>閉じる</button></section>;
+  if (!d) return <p className="muted">読み込んでいます…</p>;
+  return (
+    <section className="card consent">
+      <h2>ひな形として出す: {d.title}</h2>
+      {d.summary && <p className="small">{d.summary}</p>}
+      <h3>除いたもの</h3>
+      {d.removed.length === 0 ? <p className="muted small">ありません</p> : <ul className="small">{d.removed.map((r) => <li key={r}>{r}</li>)}</ul>}
+      {d.changed.length > 0 && (
+        <>
+          <h3>直したもの</h3>
+          <ul className="small">{d.changed.map((r) => <li key={r}>{r}</li>)}</ul>
+        </>
+      )}
+      <details className="small">
+        <summary>出す中身（{d.files.length} 個のファイル）</summary>
+        <pre className="ext-share-file">{d.skill}</pre>
+        {d.tables.map((t) => <pre key={t.path} className="ext-share-file">{`${t.path}\n${t.text}`}</pre>)}
+        {d.help && <pre className="ext-share-file">{d.help}</pre>}
+      </details>
+      <p className="warn-msg small">
+        出したものは、運営が確かめたうえで、Apache License 2.0 でリポジトリに公開され、ほかの会社が使うひな形になることがあります。
+        記録（表のデータ）は入りません。会社の名前は出しません。
+      </p>
+      <div className="row">
+        <button className="btn" disabled={busy} onClick={onSubmit}>運営へ出す</button>
+        <button className="btn ghost" disabled={busy} onClick={onCancel}>出さない</button>
+      </div>
+    </section>
   );
 }
 
