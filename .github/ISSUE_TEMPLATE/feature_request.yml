@@ -1,0 +1,27 @@
+name: 要望
+description: こうしてほしい・こんな機能がほしい
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **個人の情報と、お客様の業務の中身を書かないでください。** 誰でも読めます。
+        使い方の質問は Discussions へどうぞ。
+  - type: textarea
+    id: problem
+    attributes:
+      label: 困っていること
+      description: いまどんな業務で、何に困っているか
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: こうなるとよい
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: 確かめ
+      options:
+        - label: 個人の情報と、お客様の業務の中身を書いていません
+          required: true

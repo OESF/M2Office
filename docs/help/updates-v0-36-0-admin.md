@@ -3,7 +3,7 @@ id: updates-v0-36-0-admin
 title: ご利用料金と資料（管理者・2026 年 11 月 7 日）
 audience: admin
 category: updates
-related: [admin-billing, admin-users, admin-gemini-key, admin-extensions, start-library]
+related: [admin-users, admin-gemini-key, admin-extensions, start-library]
 ---
 クラウド版で 2 人目を招くときは、先に管理者ページの「ご利用料金」で、契約の形（年間か月間か）と支払いの方法（カードか銀行振込）を選んでください。選ぶまでは、2 人目を招けません。
 

@@ -223,7 +223,7 @@ export * from './sales-docs/index.js';
 export * from './reservations/index.js';
 export * from './subsidies/index.js';
 export * from './decisions/index.js';
-export * from './billing/index.js';
+export * from './signup/index.js';
 export * from './print-designs/index.js';
 export * from './library/index.js';
 export * from './site-updates/index.js';

@@ -1,0 +1,45 @@
+name: 不具合の報告
+description: 動きがおかしいとき
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **個人の情報を書かないでください。** 氏名・メールアドレス・電話番号・お客様や社員の情報は、誰でも読めます。画面の写しを貼るときは、業務の中身を隠してください。
+        **脆弱性は、ここに書かないでください。** SECURITY.md の手順で、非公開で知らせてください。
+  - type: input
+    id: version
+    attributes:
+      label: 版
+      description: 画面の上の「M2Office」の右に出る番号
+      placeholder: v0.48.0
+    validations:
+      required: true
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: 動かしている形
+      options:
+        - クラウド版（m2office.net）
+        - 自分で動かしている（社内の機械・自分のサーバー）
+        - 開発環境
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: 起きたこと
+      description: どうすると起き、何が起きたか
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期待したこと
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: 確かめ
+      options:
+        - label: 個人の情報と、お客様の業務の中身を書いていません
+          required: true

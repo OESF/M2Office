@@ -1,19 +1,18 @@
 /**
- * @file 申し込みの口の API（仕様書 第23.3.1節・第23.4.5節、ADR-0107・ADR-0123）。`signup.` のホストだけで受ける。
+ * @file 申し込みの口の API（仕様書 第23.3.1節、ADR-0107・ADR-0157）。`signup.` のホストだけで受ける。
  *
  * 誰でも開けるページなので、顧客向けの API・運営の API と別のプロセスにする。データベースには専用のロールで接続し、
- * 決めた関数だけを使う。Google でログインした会社のアカウントだけが申し込め、送るとその場で 1 人の無料のスターターができる。
- * 支払いの方法は申し込みでは聞かない（2 人目を招くときに管理者ページから来る）。
+ * 決めた関数だけを使う。Google でログインした会社のアカウントだけが申し込め、送るとその場で会社ができる（すべて無償。第 0.630.0 版）。
  *
- * @remarks 危険度: 中（会社を作る）。ロボットよけ・送り元ごとの回数・1 ドメインに 1 社で抑える。カードの番号は通さない
+ * @remarks 危険度: 中（会社を作る）。ロボットよけ・送り元ごとの回数・1 ドメインに 1 社・受け付ける会社の数の上限で抑える
  */
 
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import {
-  buildGoogleLoginUrl, checkNewTenant, createDemoChallenge, createPkce, exchangeGoogleLoginCode, googleUserInfo, MockPaymentProvider,
-  tenantErrorText, verifyDemoChallenge, type Logger, type PaymentEvent, type PaymentProvider, type SignupStore,
+  buildGoogleLoginUrl, checkNewTenant, createDemoChallenge, createPkce, exchangeGoogleLoginCode, googleUserInfo,
+  tenantErrorText, verifyDemoChallenge, type Logger, type SignupStore,
 } from '@m2office/core';
 import { HandoffStore } from '../auth/handoff.js';
 import { OAuthStateStore } from '../auth/oauth-state.js';
@@ -68,21 +67,9 @@ function originOf(c: Context): string {
   return `${dev ? 'http' : 'https'}://${host}`;
 }
 
-/**
- * 支払いの口から届いた知らせを記録する。
- *
- * @param store 申し込みの口のデータベースの口
- * @param e 知らせ（署名を確かめた後のもの。中身は指示として扱わない。不変則 I-6）
- */
-export async function applyPaymentEvent(store: Pick<SignupStore, 'cardDone' | 'chargeResult'>, e: PaymentEvent): Promise<void> {
-  if (e.kind === 'card.registered') await store.cardDone(e.tenantId, e.customerId);
-  else if (e.kind === 'charge.succeeded') await store.chargeResult(e.id, e.invoiceId, true, e.paymentId, null);
-  else await store.chargeResult(e.id, e.invoiceId, false, null, e.error);
-}
-
 /** 申し込みの口のアプリを作る。 */
-export function signupApp(deps: { store: SignupStore; config: SignupConfig; provider: PaymentProvider | null; log: Logger }) {
-  const { store, config, provider, log } = deps;
+export function signupApp(deps: { store: SignupStore; config: SignupConfig; log: Logger }) {
+  const { store, config, log } = deps;
   const app = new Hono();
   const states = new OAuthStateStore();
   const handoffs = new HandoffStore();
@@ -104,16 +91,15 @@ export function signupApp(deps: { store: SignupStore; config: SignupConfig; prov
     return { email: v.email, domain: v.email.split('@')[1]! };
   };
 
-  // 名前が signup. で始まる要求だけを受ける。Google からの戻りは、開発では localhost に戻るため例外にする。
-  // Stripe の知らせも signup. へ届くので、この段で絞ってよい
+  // 名前が signup. で始まる要求だけを受ける。Google からの戻りは、開発では localhost に戻るため例外にする
   app.get('/health', (c) => c.json({ ok: true }));
   app.use('/v1/signup/*', async (c, next) => {
     if (c.req.path === '/v1/signup/auth/callback' || isSignupHost(c.req.header('host'))) return next();
     return c.json({ error: '見つかりません' }, 404);
   });
-  // 書き換える要求は、同じ所のページからだけ受ける（Stripe の知らせは署名で確かめる）
+  // 書き換える要求は、同じ所のページからだけ受ける
   app.use('/v1/signup/*', async (c, next) => {
-    if (c.req.method === 'GET' || c.req.path === '/v1/signup/stripe/webhook') return next();
+    if (c.req.method === 'GET') return next();
     const o = c.req.header('origin');
     let same = false;
     try { same = !!o && new URL(o).host === c.req.header('host'); } catch { same = false; }
@@ -197,11 +183,12 @@ export function signupApp(deps: { store: SignupStore; config: SignupConfig; prov
     return c.json({ ok: true });
   });
 
-  // ---- 申し込み（その場でスターターを払い出す） ----
+  // ---- 申し込み（その場で会社を払い出す） ----
   app.post('/v1/signup/provision', async (c) => {
     const me = applicant(c);
     if (!me) return c.json({ error: 'ログインをやり直してください', needsLogin: true }, 401);
     const status = await store.status();
+    if (status.full) return c.json({ error: 'いまは受け付けを止めています', code: 'signup_full' }, 403);
     if (!status.open) return c.json({ error: 'いまは申し込みを受け付けていません' }, 403);
     const address = clientAddress(c);
     const now = Date.now();
@@ -226,40 +213,10 @@ export function signupApp(deps: { store: SignupStore; config: SignupConfig; prov
       const code = err instanceof Error ? err.message : '';
       if (code === 'subdomain_taken' || code === 'subdomain_invalid' || code === 'domain_taken') return c.json({ error: tenantErrorText(code), code }, 409);
       if (code === 'signup_closed') return c.json({ error: 'いまは申し込みを受け付けていません' }, 403);
+      if (code === 'signup_full') return c.json({ error: 'いまは受け付けを止めています', code }, 403);
       if (code === 'terms_changed') return c.json({ error: '利用規約が変わりました。画面を開き直して、確かめてください', code }, 409);
       throw err;
     }
-  });
-
-  // ---- カードの登録（管理者ページから 1 回限りの札を持って来る） ----
-  app.post('/v1/signup/billing/card', async (c) => {
-    if (!provider) return c.json({ error: 'いまはカードを登録できません' }, 503);
-    const { ticket } = await c.req.json<{ ticket?: string }>().catch(() => ({} as { ticket?: string }));
-    if (!ticket) return c.json({ error: '管理者ページからやり直してください' }, 400);
-    const got = await store.takeCardTicket(createHash('sha256').update(ticket).digest('hex'));
-    if (!got) return c.json({ error: '期限が切れました。管理者ページからやり直してください' }, 400);
-    const { url } = await provider.startCardSetup({ tenantId: got.tenantId, returnUrl: got.returnUrl, customerId: got.customerId });
-    return c.json({ url });
-  });
-
-  // ダミーのカードの登録（開発だけ。カードの番号を受け取らない。第23.4.5節「ダミーの動き」）
-  app.post('/v1/signup/billing/mock-card', async (c) => {
-    if (!(provider instanceof MockPaymentProvider)) return c.json({ error: '見つかりません' }, 404);
-    const b = await c.req.json<{ session?: string; fails?: boolean }>().catch(() => ({} as { session?: string; fails?: boolean }));
-    const e = provider.completeCardSetup(b.session ?? '', b.fails === true);
-    if (!e || e.kind !== 'card.registered') return c.json({ error: '期限が切れました。管理者ページからやり直してください' }, 400);
-    await applyPaymentEvent(store, e);
-    return c.json({ returnUrl: e.returnUrl });
-  });
-
-  // 支払いの口からの知らせ。署名を確かめ、同じ知らせは 1 度だけ扱う（不変則 I-6）
-  app.post('/v1/signup/stripe/webhook', async (c) => {
-    if (!provider) return c.json({ error: '見つかりません' }, 404);
-    const body = await c.req.text();
-    const e = provider.readEvent(body, c.req.header('stripe-signature') ?? null);
-    if (!e) return c.json({ error: '確かめに失敗しました' }, 400);
-    await applyPaymentEvent(store, e);
-    return c.json({ ok: true });
   });
 
   app.onError((err, c) => {
@@ -267,24 +224,4 @@ export function signupApp(deps: { store: SignupStore; config: SignupConfig; prov
     return c.json({ error: '処理できませんでした。しばらく待ってから、もう一度お試しください' }, 500);
   });
   return app;
-}
-
-/**
- * 課金する請求を支払いの口へ渡す（1 回分）。
- *
- * @returns 渡した数
- * @remarks 渡せなかった請求は `pending` のまま残り、次の回に試し直す。結果の知らせを受ける側と同じ処理で記録する
- */
-export async function chargeDueInvoices(store: Pick<SignupStore, 'chargesDue' | 'cardDone' | 'chargeResult'>, provider: PaymentProvider, log: Pick<Logger, 'warn'>): Promise<number> {
-  let n = 0;
-  for (const i of await store.chargesDue()) {
-    try {
-      const e = await provider.charge({ invoiceId: i.id, number: i.number, totalJpy: i.totalJpy, customerId: i.customerId });
-      await applyPaymentEvent(store, e);
-      n++;
-    } catch (err) {
-      log.warn('課金できませんでした。次の回に試し直します', { invoiceId: i.id, err: err instanceof Error ? err.message : String(err) });
-    }
-  }
-  return n;
 }

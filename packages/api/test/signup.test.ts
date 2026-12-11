@@ -1,38 +1,38 @@
 /**
  * @file 申し込みの口（仕様書 第23.3.1節）の確かめ。signup. のホストだけで受けること、個人のアカウントを断ること、
- * 受付を閉じている間は作らないこと、1 ドメインに 1 社、1 回限りの札、ダミーのカードの登録、課金の知らせの記録を見る。
+ * 受付を閉じている間と、受け付ける会社の数の上限に達した後は作らないこと、1 ドメインに 1 社を見る。
+ * 長く使われない会社の片付けの知らせ（第23.3節）も見る。
  */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createDemoChallenge, MockPaymentProvider, silentLogger, type PaymentProvider, type SignupStore, type SignupStatus } from '@m2office/core';
+import { createDemoChallenge, IDLE_NOTICE, idleWatchTick, silentLogger, type SignupStore, type SignupStatus } from '@m2office/core';
 import { createHash } from 'node:crypto';
-import { applyPaymentEvent, chargeDueInvoices, companyUrl, isSignupHost, signupApp, type SignupConfig } from '../src/signup/app.js';
-import { signupOrigin } from '../src/routes/billing.js';
+import { companyUrl, isSignupHost, signupApp, type SignupConfig } from '../src/signup/app.js';
 
 const SECRET = 'secret-for-test';
 const HOST = 'signup.example.jp';
 
 function fakeStore(over: Partial<SignupStatus> = {}) {
-  const calls: Record<string, unknown[]> = { provision: [], cardDone: [], chargeResult: [] };
+  const calls: Record<string, unknown[]> = { provision: [] };
   const taken = new Set(['taken']);
   const domains = new Map<string, string>();
-  const tickets = new Map<string, { tenantId: string; returnUrl: string; customerId: string | null }>();
+  let refuse: string | null = null;
   const store = {
-    status: async () => ({ open: true, monthlyPriceJpy: 1800, annualPriceJpy: 1500, taxPercent: 10, termsVersion: 'v1', ...over }),
+    status: async () => ({ open: true, full: false, termsVersion: 'v1', ...over }),
     subdomainFree: async (s: string) => !taken.has(s),
     domainTenant: async (d: string) => domains.get(d) ?? null,
-    provision: async (v: unknown) => { calls['provision']!.push(v); return 't-new'; },
-    takeCardTicket: async (h: string) => { const t = tickets.get(h) ?? null; tickets.delete(h); return t; },
-    cardDone: async (t: string, c: string) => { calls['cardDone']!.push([t, c]); },
-    chargesDue: async () => [],
-    chargeResult: async (...a: unknown[]) => { calls['chargeResult']!.push(a); return true; },
+    provision: async (v: unknown) => {
+      if (refuse) throw new Error(refuse);
+      calls['provision']!.push(v);
+      return 't-new';
+    },
   } as unknown as SignupStore;
-  return { store, calls, domains, tickets };
+  return { store, calls, domains, refuseWith: (code: string) => { refuse = code; } };
 }
 
-function make(s: ReturnType<typeof fakeStore>, provider: PaymentProvider | null = new MockPaymentProvider(SECRET, '/billing/mock-card'), config: Partial<SignupConfig> = {}) {
-  return signupApp({ store: s.store, provider, log: silentLogger, config: { login: null, devLogin: true, cookieSecure: false, secret: SECRET, ...config } });
+function make(s: ReturnType<typeof fakeStore>, config: Partial<SignupConfig> = {}) {
+  return signupApp({ store: s.store, log: silentLogger, config: { login: null, devLogin: true, cookieSecure: false, secret: SECRET, ...config } });
 }
 
 const send = (path: string, body: unknown, cookie?: string, host = HOST) => new Request(`http://${host}${path}`, {
@@ -78,7 +78,7 @@ test('個人のアカウントは断り、ログインしていなければ作�
   assert.equal(s.calls['provision']!.length, 0);
 });
 
-test('入力とロボットよけを確かめて、スターターを作る。支払いの方法は聞かない', async () => {
+test('入力とロボットよけを確かめて、会社を作る', async () => {
   const s = fakeStore();
   const app = make(s);
   const cookie = await login(app);
@@ -98,6 +98,22 @@ test('受付を閉じている間は作らない', async () => {
   const cookie = await login(app);
   assert.equal((await app.fetch(send('/v1/signup/provision', form(), cookie))).status, 403);
   assert.equal(s.calls['provision']!.length, 0);
+});
+
+test('受け付ける会社の数の上限に達したら作らず、止めていることを示す', async () => {
+  const s = fakeStore({ open: false, full: true });
+  const app = make(s);
+  const res = await app.fetch(send('/v1/signup/provision', form(), await login(app)));
+  assert.equal(res.status, 403);
+  assert.equal((await res.json() as { code: string }).code, 'signup_full');
+  assert.equal(s.calls['provision']!.length, 0);
+  // 画面を開いた後に、ほかの申し込みで上限に達したとき（データベースが断る）
+  const s2 = fakeStore();
+  s2.refuseWith('signup_full');
+  const app2 = make(s2);
+  const res2 = await app2.fetch(send('/v1/signup/provision', form(), await login(app2)));
+  assert.equal(res2.status, 403);
+  assert.equal((await res2.json() as { code: string }).code, 'signup_full');
 });
 
 test('1 つのドメインに 1 社。すでにあれば、その会社のアドレスを示す', async () => {
@@ -126,72 +142,22 @@ test('サブドメインの空きを確かめる', async () => {
   assert.equal((await q('ops')).available, false);
 });
 
-test('カードの登録: 札は 1 回限りで、ダミーの登録の結果を記録する', async () => {
-  const s = fakeStore();
-  const app = make(s);
-  const ticket = 'ticket-value';
-  s.tickets.set(createHash('sha256').update(ticket).digest('hex'), { tenantId: 't-a', returnUrl: 'https://a.example.jp/admin/billing', customerId: null });
-  const first = await app.fetch(send('/v1/signup/billing/card', { ticket }));
-  assert.equal(first.status, 200);
-  const { url } = await first.json() as { url: string };
-  assert.equal((await app.fetch(send('/v1/signup/billing/card', { ticket }))).status, 400);
-
-  const session = new URL(url, `https://${HOST}`).searchParams.get('session')!;
-  assert.equal((await app.fetch(send('/v1/signup/billing/mock-card', { session: 'にせ' }))).status, 400);
-  const done = await app.fetch(send('/v1/signup/billing/mock-card', { session }));
-  assert.equal(done.status, 200);
-  assert.equal((await done.json() as { returnUrl: string }).returnUrl, 'https://a.example.jp/admin/billing');
-  assert.equal((s.calls['cardDone']![0] as string[])[0], 't-a');
-});
-
-test('本物の支払いの口ではダミーの登録の口を開けない。口が無ければカードを登録できない', async () => {
-  const notMock = { name: 'stripe' } as unknown as PaymentProvider;
-  const app = make(fakeStore(), notMock);
-  assert.equal((await app.fetch(send('/v1/signup/billing/mock-card', { session: 'x' }))).status, 404);
-  assert.equal((await make(fakeStore(), null).fetch(send('/v1/signup/billing/card', { ticket: 'x' }))).status, 503);
-});
-
-test('支払いの口の知らせは署名を確かめてから記録する', async () => {
-  const s = fakeStore();
-  const provider = new MockPaymentProvider(SECRET, '/x');
-  const app = make(s, provider);
-  const body = JSON.stringify({ id: 'evt1', kind: 'charge.succeeded', invoiceId: 'inv', paymentId: 'pay' });
-  const post = (sig: string) => new Request(`http://${HOST}/v1/signup/stripe/webhook`, { method: 'POST', headers: { host: HOST, 'stripe-signature': sig }, body });
-  assert.equal((await app.fetch(post('fake'))).status, 400);
-  assert.equal(s.calls['chargeResult']!.length, 0);
-  assert.equal((await app.fetch(post(provider.signature(body)))).status, 200);
-  assert.deepEqual(s.calls['chargeResult']![0], ['evt1', 'inv', true, 'pay', null]);
-});
-
-test('課金: 渡せなかった請求は次の回に残し、ほかの請求を続ける', async () => {
-  const results: unknown[] = [];
-  const store = {
-    chargesDue: async () => [{ id: 'a', tenantId: 't', number: 'n1', totalJpy: 1, customerId: 'c' }, { id: 'b', tenantId: 't', number: 'n2', totalJpy: 1, customerId: 'c' }],
-    cardDone: async () => undefined,
-    chargeResult: async (...a: unknown[]) => { results.push(a); return true; },
-  };
-  const provider = {
-    charge: async (i: { invoiceId: string }) => {
-      if (i.invoiceId === 'a') throw new Error('つながらない');
-      return { id: 'e', kind: 'charge.succeeded', invoiceId: i.invoiceId, paymentId: 'p' };
-    },
-  } as unknown as PaymentProvider;
+test('長く使われない会社: 180 日で管理者に知らせ、知らせに失敗してもほかの会社を続ける', async () => {
+  const told: string[] = [];
   const warned: string[] = [];
-  assert.equal(await chargeDueInvoices(store, provider, { warn: (m: string) => { warned.push(m); } }), 1);
-  assert.equal(results.length, 1);
+  const done = await idleWatchTick({
+    store: { idle: async () => [{ tenantId: 't-a', action: 'notice' }, { tenantId: 't-b', action: 'notice' }, { tenantId: 't-c', action: 'cancelled' }] },
+    notifyAdmins: async (tenantId, title) => {
+      if (tenantId === 't-a') throw new Error('届かない');
+      told.push(`${tenantId}:${title}`);
+    },
+    log: { warn: (m) => { warned.push(m); } },
+  });
+  assert.equal(done.length, 3);
+  assert.deepEqual(told, [`t-b:${IDLE_NOTICE.title}`]);
   assert.equal(warned.length, 1);
-});
-
-test('知らせの記録の振り分け', async () => {
-  const calls: unknown[][] = [];
-  const store = { cardDone: async (...a: unknown[]) => { calls.push(['card', ...a]); }, chargeResult: async (...a: unknown[]) => { calls.push(['charge', ...a]); return true; } };
-  await applyPaymentEvent(store, { id: 'e', kind: 'card.registered', tenantId: 't', customerId: 'c', returnUrl: 'r' });
-  await applyPaymentEvent(store, { id: 'f', kind: 'charge.failed', invoiceId: 'i', error: 'x' });
-  assert.deepEqual(calls, [['card', 't', 'c'], ['charge', 'f', 'i', false, null, 'x']]);
 });
 
 test('オリジンの作り方', () => {
   assert.equal(companyUrl('https://signup.example.jp', 'acme'), 'https://acme.example.jp/');
-  assert.equal(signupOrigin('https://acme.example.jp', 'acme'), 'https://signup.example.jp');
-  assert.equal(signupOrigin('https://acme.localhost:3100', 'acme'), 'https://signup.localhost:3100');
 });

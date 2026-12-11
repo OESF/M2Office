@@ -3,7 +3,7 @@ id: admin-gemini-key
 title: Gemini の鍵の取り方（管理者）
 audience: admin
 category: admin
-related: [admin-connectors, admin-billing, admin-data-recipients]
+related: [admin-connectors, admin-data-recipients]
 group: 設定
 order: 2
 ---

@@ -1,9 +1,7 @@
 /**
  * @file 申し込みのページ（仕様書 第23.3.1節）。名前が signup. のときだけ、必要なときに読み込む。
  *
- * Google でログインし、会社名とサブドメインを入れると、その場で 1 人の無料のスターターができる。
- * 支払いの方法は聞かない。`/billing/card` は管理者ページから来るカードの登録の入口で、`/billing/mock-card` はダミーの登録のページ。
- * カードの番号を入れる欄は、どこにも置かない（第23.4.5節）。
+ * Google でログインし、会社名とサブドメインを入れると、その場で会社ができる（すべて無償。第 0.630.0 版、ADR-0157）。
  */
 
 import { useEffect, useRef, useState } from 'react';
@@ -11,9 +9,8 @@ import { Markdown } from './help.js';
 
 interface SignupStatus {
   open: boolean;
-  monthlyPriceJpy: number;
-  annualPriceJpy: number;
-  taxPercent: number;
+  /** 受け付ける会社の数の上限に達して止めているか。 */
+  full: boolean;
   termsVersion: string;
   google: boolean;
   devLogin: boolean;
@@ -44,8 +41,6 @@ async function solveChallenge(): Promise<unknown> {
 
 /** 申し込みのページの入口。 */
 export function SignupRoot() {
-  if (location.pathname.startsWith('/billing/card')) return <CardStart />;
-  if (location.pathname.startsWith('/billing/mock-card')) return <MockCard />;
   return <Apply />;
 }
 
@@ -116,8 +111,7 @@ function Apply() {
     <div className="login">
       <div className="card signup-card">
         <h1>M2Office のお申し込み</h1>
-        {/* 料金は紹介のサイトに書いてあるので、ここには出さない（仕様書 第23.3.1節「料金」） */}
-        {!status.open && <p className="error">いまは申し込みを受け付けていません。</p>}
+        {!status.open && <p className="error">{status.full ? 'いまは受け付けを止めています。' : 'いまは申し込みを受け付けていません。'}</p>}
         {status.open && !status.applicant && <p className="muted">会社の Google Workspace のメールアドレスで申し込みます（gmail.com などの個人のアカウントでは申し込めません）。</p>}
         {status.open && !status.applicant && (
           <div className="row signup-login">
@@ -155,38 +149,6 @@ function Apply() {
         )}
         {error && <p className="error">{error}</p>}
         {existing && <p><a href={existing}>{existing}</a></p>}
-      </div>
-    </div>
-  );
-}
-
-/** 管理者ページから来たカードの登録の入口。札を渡して支払いのページへ移る。 */
-function CardStart() {
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    const ticket = new URLSearchParams(location.search).get('ticket') ?? '';
-    history.replaceState(null, '', location.pathname);
-    void call<{ url: string }>('/billing/card', post({ ticket })).then((r) => { location.href = r.url; }).catch((e: Error) => setError(e.message));
-  }, []);
-  return <div className="login"><p className={error ? 'error' : 'muted'}>{error ?? 'カードの登録のページへ移っています…'}</p></div>;
-}
-
-/** ダミーのカードの登録（開発だけ。カードの番号を入れる欄を置かない。第23.4.5節「ダミーの動き」）。 */
-function MockCard() {
-  const [error, setError] = useState<string | null>(null);
-  const session = new URLSearchParams(location.search).get('session') ?? '';
-  const done = (fails: boolean) => call<{ returnUrl: string }>('/billing/mock-card', post({ session, fails }))
-    .then((r) => { location.href = r.returnUrl; }).catch((e: Error) => setError(e.message));
-  return (
-    <div className="login">
-      <div className="card signup-card">
-        <h1>ダミーのカードの登録</h1>
-        <p className="muted">開発用のページです。本物のカードは使いません。</p>
-        <div className="row">
-          <button className="btn" onClick={() => void done(false)}>登録したことにする</button>
-          <button className="btn ghost" onClick={() => void done(true)}>課金が失敗するカードとして登録する</button>
-        </div>
-        {error && <p className="error">{error}</p>}
       </div>
     </div>
   );

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 使い方の質問・相談
+    url: https://github.com/OESF/M2Office/discussions
+    about: 使い方が分からないとき、相談したいときは Discussions へ
+  - name: 脆弱性の報告（非公開）
+    url: https://github.com/OESF/M2Office/security/advisories/new
+    about: 脆弱性は公開の場に書かず、こちらから非公開で知らせてください

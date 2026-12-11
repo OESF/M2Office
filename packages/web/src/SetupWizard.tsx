@@ -3,12 +3,12 @@
  *
  * 新しい会社の管理者がログインしたとき、ウィザードを終えるまで、ワークスペースと管理者ページの代わりに全画面で出す。
  * 段ごとに、その場で入力させる（別の画面へ移さない）。済みの判定はチェックリストと同じもの（`/v1/onboarding/wizard`）を使う。
- * 支払いの方法はお金に関わるので、管理者が自分で選ぶ（ADR-0028）。カードの登録と Google の接続で外へ移っても、`/setup` に戻る。
+ * Google の接続で外へ移っても、`/setup` に戻る。
  * 会社情報と Gemini の鍵はスキップできない（済むまで先の段へ進めない。第 0.609.0 版、ADR-0151）。
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { inviteEffect, type BillingView, type ContractTerm, type TenantSettings } from '@m2office/shared';
+import type { TenantSettings } from '@m2office/shared';
 import { api, describeError, type ChecklistItem, type ConnectionSettings, type ExtensionView, type GoogleLoginAuditStatus, type Me, type MyGoogle } from './api.js';
 import { ChatAppKey, GoogleLoginAudit, PickerKey, StateBadge } from './Connections.js';
 import { copyText } from './clipboard.js';
@@ -507,84 +507,28 @@ function KnowledgeStep({ done, onChanged }: { done: boolean; onChanged: () => Pr
 }
 
 /**
- * 段 6: 同僚の招待。スターターは、先に契約の形と支払いの方法を選ぶ（第23.4.5節「有料への移り方と招待」）。
- * 料金が増える招待は、管理者ページと同じく金額を示して確かめる。
+ * 段 6: 同僚の招待（すべて無償。第 0.630.0 版で、支払いの方法を選ぶ段をなくした）。
  */
 function UsersStep({ me, onInvited }: { me: Me; onInvited: () => Promise<void> }) {
-  const [billing, setBilling] = useState<BillingView | null>(null);
-  const [billable, setBillable] = useState<boolean | null>(null);
-  const [term, setTerm] = useState<ContractTerm>('monthly');
-  const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [invitedList, setInvitedList] = useState<string[]>([]);
-  const load = useCallback(() => {
-    // 請求の無い会社（ローカルの形・請求しない）は、支払いの方法を聞かない
-    if ((me.billingCategory ?? 'none') === 'none') { setBillable(false); return Promise.resolve(); }
-    return api.admin.billing()
-      .then((v) => { setBilling(v); setBillable(true); setName((n) => n || v.billingName || me.tenant.name); })
-      .catch((e) => { setBillable(false); setMessage({ ok: false, text: describeError(e, '料金を読み込めませんでした') }); });
-  }, [me.billingCategory, me.tenant.name]);
-  useEffect(() => { void load(); }, [load]);
-  if (billable === null) return <p className="muted">読み込み中…</p>;
 
-  const yen = (n: number) => `${n.toLocaleString('ja-JP')} 円`;
   const run = async (f: () => Promise<void>) => {
     setBusy(true);
     setMessage(null);
     try { await f(); } catch (e) { setMessage({ ok: false, text: describeError(e, 'できませんでした') }); } finally { setBusy(false); }
   };
   const invite = () => run(async () => {
-    const view = billable ? await api.admin.billing() : null;
-    if (view) {
-      const effect = inviteEffect(view);
-      if (effect.kind === 'payment_required') { setBilling(view); return; }
-      if (effect.kind === 'class_limit') { setMessage({ ok: false, text: `人数の上限（${effect.limit} 人）に達しています。上のクラスは「ご利用料金」のお問い合わせ先へご連絡ください` }); return; }
-      const total = (n: number) => `${yen(n)}（税込）`;
-      if (effect.kind === 'monthly' && !confirm(`今月の料金は有料の ${effect.paidSeats} 人分で ${total(effect.totalJpy)}になります。招待しますか。`)) return;
-      if (effect.kind === 'annual_start' && !confirm(`この方が使い始めた日から 12 か月の年間契約が始まります。${total(effect.totalJpy)}を請求します。招待しますか。`)) return;
-      if (effect.kind === 'annual_add' && !confirm(`席が増え、残り ${effect.months} か月分の ${total(effect.totalJpy)}を翌月 1 日に請求します。招待しますか。`)) return;
-    }
     await api.admin.inviteUser(email.trim(), displayName.trim(), ['member']);
     setInvitedList((l) => [...l, email.trim()]);
     setEmail('');
     setDisplayName('');
     setMessage({ ok: true, text: '招待しました。最初にログインしたときから使い始めます' });
     await onInvited();
-    await load();
   });
-
-  // スターターは、招待の前に契約の形と支払いの方法を選ぶ（お金に関わるので、管理者が自分で選ぶ。ADR-0028）
-  if (billable && billing && billing.category === 'starter') {
-    return (
-      <>
-        <p>2 人目からは料金がかかります。最初の 1 人は無料のままです。</p>
-        <div className="row">
-          <label className="check"><input type="radio" name="wizard-term" checked={term === 'monthly'} onChange={() => setTerm('monthly')} /> 月間契約（1 人 1 か月 {yen(billing.monthlyPriceJpy)}・税別）</label>
-          <label className="check"><input type="radio" name="wizard-term" checked={term === 'annual'} onChange={() => setTerm('annual')} /> 年間契約（1 人 1 か月 {yen(billing.annualPriceJpy)}・税別。12 か月分を一括）</label>
-        </div>
-        <div className="field">
-          <label htmlFor="wizard-billing-name">請求書の宛名</label>
-          <input id="wizard-billing-name" value={name} maxLength={200} onChange={(e) => setName(e.target.value)} />
-        </div>
-        <div className="row">
-          {billing.cardReady && (
-            <button type="button" className="btn" disabled={busy || !name.trim()}
-              onClick={() => void run(async () => { location.href = (await api.admin.billingCard(name, term, 'setup')).url; })}>カードで払う</button>
-          )}
-          {billing.transferReady && (
-            <button type="button" className="btn ghost" disabled={busy || !name.trim()}
-              onClick={() => void run(async () => { await api.admin.billingTransfer(name, term); await load(); })}>銀行振込で払う</button>
-          )}
-        </div>
-        {!billing.cardReady && !billing.transferReady && <p className="muted small">いまは支払いの方法を準備中です。</p>}
-        {message && <p className={message.ok ? 'ok-msg small' : 'error'}>{message.text}</p>}
-        <HelpLink id="admin-billing">料金と支払いの方法</HelpLink>
-      </>
-    );
-  }
 
   return (
     <>
