@@ -17,6 +17,7 @@ import {
 import { api, describeError, type InquiryRecorded } from './api.js';
 import { PAGE_SIZE, Pager, usePaged } from './Pager.js';
 import { BackButton } from './back-button.js';
+import { ExportButton } from './ExportButton.js';
 
 const when = (iso: string) => new Date(iso).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 const dayLabel = (d: string) => { const [, m, dd] = d.split('-'); return `${Number(m)}/${Number(dd)}`; };
@@ -174,6 +175,8 @@ function InquiryList({ onOpen, changeKey, onColumn }: { onOpen: (id: string) => 
         <button className="btn ghost small" onClick={() => { void api.inquiries.checkMail().catch(() => undefined).finally(load); }}>更新</button>
         <button className={panel === 'skipped' ? 'btn small' : 'btn ghost small'} onClick={() => setPanel(panel === 'skipped' ? null : 'skipped')}>問い合わせでないもの</button>
         <button className={panel === 'review' ? 'btn small' : 'btn ghost small'} onClick={() => setPanel(panel === 'review' ? null : 'review')}>振り返り</button>
+        {/* 問い合わせの一覧の書き出し（第52章） */}
+        <ExportButton kind="inquiries" id="current" />
       </div>
       {panel === 'skipped' && <SkippedMails onOpen={onOpen} onChanged={load} />}
       {panel === 'review' && <MonthReview {...(onColumn ? { onColumn } : {})} />}

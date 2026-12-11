@@ -16,6 +16,7 @@ import { BulkMailView } from './BulkMail.js';
 import { cropCard, prepareCardPhoto } from './card-image.js';
 import { BackButton } from './back-button.js';
 import { PAGE_SIZE, Pager } from './Pager.js';
+import { ExportButton } from './ExportButton.js';
 
 /** 名刺の一覧の 1 ページの件数（API と同じ。画像を並べるので 100 件。第6.8節 原則 u14）。 */
 const CARD_PAGE = 100;
@@ -236,6 +237,8 @@ function CardListView({ onOpen, admin, onBulk }: { onOpen: (id: string) => void;
             <option value="xlsx">Excel でダウンロード</option>
           </select>
         )}
+        {/* 会社で共有の名刺を Google スプレッドシートに（第52章） */}
+        {admin && <ExportButton kind="cards" id="current" label="スプレッドシートに書き出す" />}
         <input ref={camera} type="file" accept="image/*" capture="environment" hidden
           onChange={(e) => { shot(e.target.files?.[0]); e.target.value = ''; }} />
         <input ref={picker} type="file" accept={mobile ? ACCEPT_MOBILE : ACCEPT_DESKTOP} multiple hidden

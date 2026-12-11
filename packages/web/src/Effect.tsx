@@ -11,6 +11,7 @@ import type { EffectFigures, EffectPeriod, EffectReport, EffectReportBrief } fro
 import { api, describeError } from './api.js';
 import { copyText } from './clipboard.js';
 import { Busy } from './components.js';
+import { ExportButton } from './ExportButton.js';
 import { Markdown } from './help.js';
 
 const PERIODS: [EffectPeriod, string][] = [['thisMonth', '今月'], ['lastMonth', '先月'], ['all', '導入から']];
@@ -114,7 +115,7 @@ function EffectReports() {
   const [reports, setReports] = useState<EffectReportBrief[] | null>(null);
   const [open, setOpen] = useState<{ report: EffectReport; markdown: string } | null>(null);
   const [which, setWhich] = useState<'this' | 'last'>('last');
-  const [busy, setBusy] = useState<'create' | 'doc' | null>(null);
+  const [busy, setBusy] = useState<'create' | null>(null);
   const [note, setNote] = useState<{ text: string; url?: string | null; warn?: boolean } | null>(null);
   const load = useCallback(() => { api.admin.effectReports().then((r) => setReports(r.reports)).catch(() => setReports([])); }, []);
   useEffect(load, [load]);
@@ -127,13 +128,6 @@ function EffectReports() {
     setNote(null);
     api.admin.createEffectReport(which).then((r) => { load(); show(r.report.id); })
       .catch((e) => setNote({ text: describeError(e, '作れませんでした'), warn: true })).finally(() => setBusy(null));
-  };
-  const toDoc = () => {
-    if (!open) return;
-    setBusy('doc');
-    setNote(null);
-    api.admin.effectReportDoc(open.report.id).then((r) => setNote({ text: `Google ドキュメント「${r.name}」に書き出しました`, url: r.url }))
-      .catch((e) => setNote({ text: describeError(e, '書き出せませんでした'), warn: true })).finally(() => setBusy(null));
   };
   const monthLabel = (m: string) => `${Number(m.slice(0, 4))} 年 ${Number(m.slice(5))} 月`;
   return (
@@ -163,7 +157,8 @@ function EffectReports() {
           <div className="row wrap">
             <span className="grow" />
             <button className="btn ghost small" onClick={() => void copyText(open.markdown).then((ok) => setNote({ text: ok ? 'コピーしました' : 'コピーできませんでした', warn: !ok }))}>コピー</button>
-            <button className="btn ghost small" disabled={!!busy} onClick={toDoc}>{busy === 'doc' ? <Busy>書き出しています…</Busy> : 'Google ドキュメントに書き出す'}</button>
+            {/* 書き出し（第52章）。Google ドキュメント・PDF・Word を選べる */}
+            <ExportButton kind="effect-report" id={open.report.id} />
             <button className="btn ghost small" onClick={() => setOpen(null)}>閉じる</button>
           </div>
           <Markdown text={open.markdown} />

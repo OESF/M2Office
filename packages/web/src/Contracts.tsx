@@ -13,6 +13,7 @@ import {
 import { api, describeError } from './api.js';
 import { BackButton } from './back-button.js';
 import { PAGE_SIZE, Pager } from './Pager.js';
+import { ExportButton } from './ExportButton.js';
 
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const dayLabel = (d: string | null) => (d ? d.replace(/-/g, '/') : '');
@@ -133,6 +134,8 @@ function ContractList({ onOpen, changeKey }: { onOpen: (id: string) => void; cha
           {(Object.keys(CONTRACT_KIND_LABELS) as ContractKind[]).map((k) => <option key={k} value={k}>{CONTRACT_KIND_LABELS[k]}</option>)}
         </select>
         <input className="contracts-search" type="search" value={q} placeholder="相手・件名で探す" aria-label="探す" onChange={(e) => setQ(e.target.value)} />
+        {/* 契約の台帳の書き出し（第52章）。見られる契約のすべて */}
+        <ExportButton kind="contracts" id="current" />
       </div>
       {error && <p className="error">{error}</p>}
       {items && shown.length === 0 && <p className="muted">{status === 'all' && !kind && !q.trim() ? 'まだ契約がありません。' : '当たる契約はありません。'}</p>}

@@ -19,6 +19,7 @@ import { BackButton } from './back-button.js';
 import { Busy } from './components.js';
 import { Markdown } from './help.js';
 import { Pager, usePaged } from './Pager.js';
+import { ExportButton } from './ExportButton.js';
 
 const RUNNING = new Set(['queued', 'gathering', 'debating', 'summarizing']);
 const timeLabel = (iso: string) => new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
@@ -213,6 +214,9 @@ function DecisionView({ id, onBack }: { id: string; onBack: () => void }) {
           <StatusBadge status={s.status} />
           {running && s.progress && <span className="small"><Busy>{s.progress}</Busy></span>}
           {s.endReason && !running && <span className="small muted">{DECISION_END_LABELS[s.endReason]}</span>}
+          {/* 報告の書き出し（第52章）。討論の全文を入れるときは「討論も書き出す」 */}
+          {s.report && <ExportButton kind="decision-report" id={s.id} />}
+          {s.report && <ExportButton kind="decision-report" id={s.id} part="debate" label="討論も書き出す" />}
           {s.costJpy !== null && <span className="small muted">AI の費用 約 {Math.round(s.costJpy).toLocaleString('ja-JP')} 円{s.ai === 'local' ? '（社内の AI）' : ''}</span>}
         </div>
         {s.question && s.question !== s.topic && <p className="small muted">お題: {s.topic}</p>}

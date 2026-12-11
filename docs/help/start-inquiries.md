@@ -3,7 +3,7 @@ id: start-inquiries
 title: 問い合わせの記録
 audience: all
 category: start
-related: [start-cards, start-secretary, admin-extensions]
+related: [start-cards, start-secretary, admin-extensions, report-export]
 business: inquiries
 extension: inquiries
 ---
@@ -100,3 +100,7 @@ LINE から来た問い合わせの返事は、LINE で送ります（件名は�
 - 医療機関の**患者さん**としての問い合わせは、ここには入れないでください
 - 秘書に話した文そのものは 90 日で消え、要約と項目だけが残ります
 - お客様に送るのは、承認された返事だけです。窓口のアカウントや LINE をつないでいないときは、いつもどおりメールや電話で返事をしてください
+
+## 書き出す
+
+問い合わせの一覧は「書き出す」で Google スプレッドシート・Excel・PDF にできます。お客様の情報を含むので、社外に出さないでください（[報告を書き出す](report-export)）。

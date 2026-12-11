@@ -99,6 +99,8 @@ export interface Competitor {
    */
   rating: number | null;
   ratingCount: number | null;
+  /** 地図の place ID（地図で見つけたものだけ。期限なく残してよい。書き出しで地図へのリンクにする。第52.10節） */
+  placeId?: string | null;
   createdBy: string;
   createdAt: string;
 }

@@ -99,7 +99,7 @@ export {
 } from './connectors/credentials.js';
 export type {
   WorkspaceConnector, ConnectorPrincipal, DataSource, MailSummary, MailMessage,
-  CalendarEvent, TaskItem, BusySlot, DriveFile, DirectoryPerson, MeetTranscript, FormResponses, ConnectorUnavailableKind,
+  CalendarEvent, TaskItem, BusySlot, DriveFile, DrivePermission, DirectoryPerson, MeetTranscript, FormResponses, ConnectorUnavailableKind,
   ContactsConnector, PeoplePerson, PeopleField,
 } from './connectors/types.js';
 export { PEOPLE_FIELDS } from './connectors/types.js';
@@ -235,6 +235,7 @@ export * from './hr/index.js';
 export * from './signage/index.js';
 export * from './notices/index.js';
 export * from './memos/index.js';
+export * from './exports/index.js';
 export { MEMO_KINDS, answerMemo, memoAddedText, memoOverviewText, parseMemoUpdate, memoUpdatePrompt, type MemoKindOfRequest } from './secretary/memos.js';
 export * from './extension-tables/index.js';
 export * from './brief/index.js';

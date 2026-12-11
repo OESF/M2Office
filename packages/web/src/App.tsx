@@ -34,6 +34,7 @@ import { meetingMinutesRequest } from './meeting-request.js';
 import { PAGE_SIZE, Pager, usePaged } from './Pager.js';
 import { EMPTY_HISTORY, INPUT_HISTORY_MAX, mergeHistory, shouldRecall, stepHistory, type HistoryState } from './input-history.js';
 import { AgentForm, ApprovalRow, ApprovalTray, AskBox, Elapsed, FILE_ACCEPT, isRecordingFile, KNOWLEDGE_QA_AGENT_ID, RunView, statusLabel, SuspendedBanner, tooLargeMessage } from './components.js';
+import { ExportButton } from './ExportButton.js';
 import { DemoBanner } from './demo-terms.js';
 import { Sources } from './sources.js';
 import { Schedules } from './Schedules.js';
@@ -1354,6 +1355,8 @@ export interface CanvasResult {
   fileId?: string | null;
   helpArticles?: { id: string; title: string }[];
   evidence?: { label: string; value: string; kind?: 'source'; cited?: boolean }[];
+  /** 残した会話の ID（答えを書き出すときに使う。仕様書 第52.8節）。 */
+  conversationId?: string;
 }
 
 /** 秘書のキャンバスの幅の下限（px。仕様書 第6.2節）。これより狭いと答えが読めない。 */
@@ -1446,6 +1449,8 @@ function CanvasView({ result, onOpenAgent }: {
         <span>{result.request}</span>
       </p>
       <div className="md"><Markdown text={result.text} lineBreaks /></div>
+      {/* 答えの書き出し（第52.8節）。長い答えだけに置く（短い返事に出すと邪魔になる） */}
+      {result.conversationId && result.text.length >= 200 && <ExportButton kind="secretary-answer" id={result.conversationId} />}
       {result.suggestedAgent && (
         <button className="btn small" onClick={() => onOpenAgent(result.suggestedAgent!.id, result.fileId ?? null)}>
           {result.suggestedAgent.name} を開く
@@ -1746,6 +1751,7 @@ function SecretaryBar({ drive, lookups, avatar, captions, request, onRequestTake
           ? { suggestedAgent: { id: reply.suggestedAgent.id, name: reply.suggestedAgent.name }, fileId: withFiles[0]?.id ?? null }
           : {}),
         ...(reply.helpArticles ? { helpArticles: reply.helpArticles } : {}),
+        ...(reply.conversationId ? { conversationId: reply.conversationId } : {}),
         ...(reply.evidence.length > 0 ? { evidence: reply.evidence } : {}),
       });
       // どの層で答えたかは出さない（仕様書 第6.2節）。「考えています…」を消すだけ

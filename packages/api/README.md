@@ -440,6 +440,9 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `POST /v1/memos` | 打ったメモを残す（`text`）。秘書の推論が種類・知らせる時刻・期限を読み取る。201 |
 | `POST /v1/memos/audio` | 声のメモ（16 kHz・モノラル・16 ビットの PCM。3 分まで）を文字にして残す。録音は置き場に残さない。録音を文字にできない会社では 400。201 |
 | `POST /v1/memos/:id/(done\|cancel\|reopen\|snooze)` | 済み・やめる・戻す・あとで（`minutes`。省けば 30 分後）。ほかの人・ほかの会社のメモは 404 |
+| `GET /v1/exports/options?kind=&id=` | 画面の報告の書き出し（第52章）: その報告で選べる形・前回の選び方・書き出し済みのファイル・フォルダを選べるか。報告を見られなければ 403・404 |
+| `POST /v1/exports` | 報告を書き出す。本文 `{ source: { kind, id, part? }, format, destination: { kind: 'default' \| 'folder' \| 'download', folderId? }, confirmExternal? }`。ドライブなら `{ name, url, folderName, replaced, external, note? }`、ダウンロードならファイル。置き場が社外に届き `confirmExternal` が無ければ 409 と `{ external }`（第52.5節）。本文は受け取らない（報告から作る） |
+| `GET /v1/exports/picker` | フォルダを選ぶ画面に渡す API キーと、`drive.file` だけに絞ったトークン（見本の接続口ではフォルダの一覧） |
 | `GET /v1/extension-apps` | 本人が使える、表を持つ拡張機能と、表・項目・画面（宣言が無ければ M2Office が決めた列・絞り込み・合計）・スマホのページ（`mobile`。バーコードの項目が無い表は `null`）・使っていないので左のメニューから外しているか（`tidied`。表を読み書きすれば戻る）・予定表・かんばん・グラフ（`screen.views`）。計算の項目は式で計算した値を返し、入れられない。表が無く閉じた箱の計算だけを持つものも返す。`calcs` は計算の宣言・見本・指紋（`hash`）と状態（`state`: `unverified` 見本なし・`checking` 確かめ中・`passed`・`failed` と `failures`）で、計算の本体は返さない。仕様書 第50.5節・第50.19.6節・第50.19.7節・第50.19.8節 |
 | `GET /v1/extension-apps/:ext/calcs/:calc/frame` | 閉じた箱の計算を動かす囲いの文書（HTML）。外と通信できない見出し（`Content-Security-Policy: sandbox allow-scripts; … connect-src 'none'`）を付ける。使える人だけ（ほかは 404）。画面は `<iframe sandbox="allow-scripts">` で開く。仕様書 第50.19.8節 |
 | `POST /v1/extension-apps/:ext/calcs/:calc/checks` | 画面が見本を通した結果を残す（`version`・`hash`・`passed`・`failures`）。版か指紋が今と違えば 409。同じ中身の結果がもうあれば残さない（`recorded: false`）。合わず、AI が作ったものなら AI が直す（通るまでの流れの中で 2 回まで。`revising: true`）。直せなければ作った人に知らせる。Q-396・Q-412 |
@@ -566,7 +569,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `GET /v1/admin/effect/reports` | 管理者: 効果のレポートの一覧（新しい順・25 か月） |
 | `GET /v1/admin/effect/reports/:id` | 管理者: 効果のレポート（数字と AI が書いた文） |
 | `POST /v1/admin/effect/reports` | 管理者: `{ month: "this" \| "last" }` の月のレポートを作る（同じ月は置き換える。AI の利用は `api:effect`） |
-| `POST /v1/admin/effect/reports/:id/doc` | 管理者: Google ドキュメントに書き出す（本人の Google の接続。`{ url, name }`。接続が無ければ 409） |
+| （移した） | 効果のレポートの書き出しは `POST /v1/exports`（種類 `effect-report`）に移した（第52章） |
 | `POST /v1/admin/dashboard/failures/dismiss` | 管理者: 今日、失敗した業務を確認したものとして囲みから外す（`runIds` で 1 件ずつ。省くと今日の分をすべて）。**外すのは表示だけ**で、実行の記録・集計・監査ログは残す。返すのは外した件数（仕様書 第6.7.5.1節） |
 | `GET /v1/admin/dashboard/people/:userId/photo` | 管理者: 人の状態に添える本人のプロフィール写真。**個人名で表示する会社の、停止していない利用者のものだけ**（仕様書 第6.7.4.4節） |
 | `GET /v1/admin/dashboard/people/:userId/secretary-avatar` | 管理者: その人の秘書のアバター（本人が上げた画像）。**本人が個人設定に登録した画像だけ**を返し、ファイルの ID は受け取らない。同じく個人名で表示する会社だけ |

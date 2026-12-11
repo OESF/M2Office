@@ -3479,3 +3479,20 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
   .xa-cal-day { min-height: 56px; }
   .xa-search { margin-left: 0; max-width: none; flex: 1; }
 }
+
+/* 報告の「書き出す」（仕様書 第52.7節）。題名の横に小さく置き、結果はボタンの横に出す */
+.export-button { position: relative; display: inline-flex; flex-wrap: wrap; align-items: center; gap: calc(6px * var(--space-scale)); vertical-align: middle; }
+.export-actions { display: inline-flex; }
+.export-actions .btn.small:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.export-actions .export-more { border-left: none; border-top-left-radius: 0; border-bottom-left-radius: 0; padding-left: calc(6px * var(--space-scale)); padding-right: calc(6px * var(--space-scale)); }
+.export-menu {
+  position: absolute; z-index: 60; top: calc(100% + 6px); left: 0; min-width: 220px; max-width: calc(100vw - 32px);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px var(--shadow-sm);
+  padding: calc(8px * var(--space-scale)) calc(12px * var(--space-scale)); display: flex; flex-direction: column; gap: calc(6px * var(--space-scale));
+}
+.export-menu-group { display: flex; flex-direction: column; }
+.export-menu-title { font-size: calc(11px * var(--font-scale)); color: var(--muted); letter-spacing: .04em; }
+.export-menu .link-btn { text-align: left; }
+.export-note { font-size: calc(12px * var(--font-scale)); color: var(--muted); display: inline-flex; flex-wrap: wrap; align-items: center; gap: calc(6px * var(--space-scale)); }
+.export-note.error { color: var(--danger); }
+.export-note.warn { color: var(--warn); }

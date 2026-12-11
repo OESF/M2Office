@@ -9,9 +9,11 @@
 import { SlideThemeUnavailableError } from '../slides/theme.js';
 import { randomUUID } from 'node:crypto';
 import type { SlidePlan } from '../slides/plan.js';
+import { renderDocx } from '../files/docx.js';
+import { renderSheet } from '../files/sheet.js';
 import { renderSvgPng } from '../columns/cover.js';
 import type {
-  BusySlot, CalendarEvent, ConnectorPrincipal, DriveFile, MailAttachment, MailAttachmentList, MailAttachmentQuery, MailHead, MailMessage, TaskItem, WorkspaceConnector, EndedMeeting, PeoplePerson
+  BusySlot, CalendarEvent, ConnectorPrincipal, DriveFile, DrivePermission, MailAttachment, MailAttachmentList, MailAttachmentQuery, MailHead, MailMessage, TaskItem, WorkspaceConnector, EndedMeeting, PeoplePerson
 } from './types.js';
 
 /**
@@ -78,6 +80,18 @@ export class MockWorkspaceConnector implements WorkspaceConnector {
   /** 変更して、作った予定の側に置き換えた見本の予定。 */
   private readonly replacedEvents = new Set<string>();
   /** M2Office が作ったドライブのファイル（文書は本文、表は値を持つ）。 */
+  /** ファイルの共有（テストが `setDrivePermissions` で足す。書き出しの置き場の確かめ。第52.5節）。 */
+  private readonly drivePermissions = new Map<string, DrivePermission[]>();
+  /**
+   * ファイルの共有を決める（テスト用。社外に届く置き場を作る）。
+   *
+   * @param perms 共有。`null` なら外す
+   */
+  setDrivePermissions(fileId: string, perms: DrivePermission[] | null): void {
+    if (perms) this.drivePermissions.set(fileId, perms);
+    else this.drivePermissions.delete(fileId);
+  }
+
   private readonly driveFiles = new Map<string, { file: DriveFile; owner: string; text?: string; values?: string[][]; bytes?: Uint8Array; mimeType?: string; viewedAt?: string }>();
 
   /** 本人がドライブでファイルを開いたことにする（見本と試験。ドライブの `viewedByMeTime` を模す）。 */
@@ -361,6 +375,11 @@ export class MockWorkspaceConnector implements WorkspaceConnector {
       this.outbox.push({ kind: 'drive.share', principal: p, body: s });
       return { fileId: s.fileId, sharedWith: s.emails };
     },
+    // 共有（書き出しの置き場の確かめ。第52.5節）。見本では、テストが足した共有だけを返す
+    permissions: async (p: ConnectorPrincipal, fileId: string) => {
+      if (!this.visibleFiles(p).some((x) => x.file.id === fileId)) return null;
+      return this.drivePermissions.get(fileId) ?? [];
+    },
     unshare: async (p: ConnectorPrincipal, s: { fileId: string; emails: string[]; domain: string | null }) => {
       const f = this.driveFiles.get(s.fileId);
       if (!f || f.owner !== key(p)) return null;
@@ -507,8 +526,14 @@ export class MockWorkspaceConnector implements WorkspaceConnector {
       f.file = { ...f.file, name: d.title, modifiedAt: this.now().toISOString() };
       return f.file;
     },
-    // 見本の接続口では書き出せない
-    export: async () => null,
+    // 見本の接続口では、M2Office が作った文書だけを Word にする（Google の変換の代わり。PDF には変換できない）
+    export: async (p: ConnectorPrincipal, id: string, format: 'docx' | 'pdf') => {
+      const f = this.driveFiles.get(id);
+      if (!f || f.owner !== key(p) || f.file.kind !== 'document' || format !== 'docx') return null;
+      const blocks = (f.text ?? '').split('\n').filter((l) => l.trim())
+        .map((l) => (/^#{1,3}\s/.test(l) ? { heading: l.replace(/^#+\s*/, ''), level: Math.min(3, l.indexOf(' ')) as 1 | 2 | 3 } : { text: l }));
+      return renderDocx(f.file.name, blocks);
+    },
     // テンプレート（見本のドライブのドキュメント）。複製の代わりに、M2Office が作った文書として足す
     inspectTemplate: async (p: ConnectorPrincipal, id: string) => {
       const f = this.visibleFiles(p).find((x) => x.file.id === id && x.file.kind === 'document');
@@ -540,8 +565,13 @@ export class MockWorkspaceConnector implements WorkspaceConnector {
       f.values = [...(f.values ?? []), ...s.rows];
       return { appended: s.rows.length };
     },
-    // 見本の接続口では書き出せない
-    export: async () => null,
+    // 見本の接続口では、M2Office が作った表だけを Excel にする（Google の変換の代わり。PDF には変換できない）
+    export: async (p: ConnectorPrincipal, id: string, format: 'xlsx' | 'pdf') => {
+      const f = this.driveFiles.get(id);
+      if (!f || f.owner !== key(p) || f.file.kind !== 'spreadsheet' || format !== 'xlsx') return null;
+      const [columns = [], ...rows] = f.values ?? [];
+      return renderSheet(f.file.name, columns, rows, 'xlsx');
+    },
     // テンプレート（見本のドライブの表）。複製の代わりに、M2Office が作った表として足す
     inspectTemplate: async (p: ConnectorPrincipal, id: string) => {
       const f = this.visibleFiles(p).find((x) => x.file.id === id && x.file.kind === 'spreadsheet');

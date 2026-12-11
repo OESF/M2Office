@@ -91,6 +91,7 @@
 | `quote.prepare_mail` | read | — | 見積書を送るメールの宛先と添えるファイルを確かめます。送るのは承認の後です |
 | `quote.search` | read | — | これまでに作った見積書を、宛先で探します |
 | `recruit.check_text` | read | — | 求人原稿・応募書類の要約・面接の質問に、使ってはならない言葉や抜けている明示事項がないかを確かめます |
+| `report.find` | read | — | 書き出せる報告（競合の分析・補助金・意思決定支援・Web の月の便り・ブリーフなど）を探します |
 | `sales.brief` | read | — | 朝のブリーフに載せる、発行を待っている請求書の下書きと、納期の近い受注を読みます |
 | `sales.documents` | read | — | 作った見積書・注文書・納品書・請求書・領収書を、取引先・日付・金額で探します |
 | `sales.orders` | read | — | 受注を、取引先・注文番号・品名・状態で探します |
@@ -223,6 +224,7 @@
 | `mail.bulk_send` | external-send | `gmail.send`（機密） | 承認されたまとめてのメールを、あなたの Gmail から 1 人に 1 通ずつ送ります |
 | `mail.reply_send` | external-send | `gmail.send`（機密） | メールの画面で確かめた返事を、同じスレッドへの返信として送ります |
 | `members.send_line` | external-send | — | 承認された会員への知らせを、LINE で 1 人ずつ送ります |
+| `report.export` | external-send | `drive.file`（機密でない） | 報告をドキュメント・スプレッドシート・PDF・Word・Excel にして、あなたの Google ドライブに置きます。社外の人と共有しているフォルダに置くときは、承認を待ちます |
 | `schedule.invite` | external-send | — | 社外の方が選んだ日時で予定を作り、参加者を招待します。必ずあなたの確認の後に行います |
 | `schedule.send_candidates` | external-send | — | 社外の方に日程の候補をメールで送り、候補の時間をあなたのカレンダーに仮押さえします。必ずあなたの確認の後に行います |
 | `site_updates.apply` | external-send | — | 承認されたサイトの直しを WordPress に入れ、公開のページに出たかを確かめます。公開中のページはすぐに変わります |
@@ -300,6 +302,7 @@
 | `quote.prepare_mail` | `quoteId`: quote.create が返した quoteId、`sendTo`: 送り先のメールアドレス（無ければ空） |
 | `quote.search` | `to`: 宛先に含まれる言葉（会社名など） |
 | `recruit.check_text` | `kind`（必須）: posting・summary・questions のどれか、`text`（必須）: 点検する文 |
+| `report.find` | `kind`: 報告の種類（artifact・secretary-answer・effect-report・competitor-report・competitor-list・subsidy-list・subsidy・decision-report・web-review・brief・service-report・contracts・inquiries・reservations・extension-table・cards）。無ければすべて |
 | `sales.brief` | なし |
 | `sales.documents` | `kind`: 書類の種類、`party`: 取引先の名前、`from`: 取引の日の始め、`to`: 取引の日の終わり、`min`: 合計の下限（円）、`max`: 合計の上限（円）、`status`: draft・issued・cancelled、`number`: 番号、`unbilled`: 未請求の納品書だけ |
 | `sales.orders` | `search`: 取引先・注文番号・品名、`status`: 状態、`notDelivered`: 納品が終わっていない受注だけ、`notAcknowledged`: 注文請書を出していない受注だけ |
@@ -433,6 +436,7 @@
 | `mail.bulk_send` | `bulkMailId`（必須）: まとめてのメールの ID |
 | `mail.reply_send` | `threadId`（必須）: スレッドの ID |
 | `members.send_line` | `messageId`（必須）: 知らせの ID |
+| `report.export` | `kind`（必須）: 報告の種類、`id`（必須）: 報告の ID、`format`: 形（PDF・Word・Excel・Google ドキュメント・Google スプレッドシート）、`folder`: フォルダの名前（頼まれたときだけ）、`part`: 報告の一部（意思決定支援の討論の全文は "debate"）、`folderId`: 承認の前の確かめが入れるフォルダの ID（推論は渡さない） |
 | `schedule.invite` | `requestId`（必須）: 日程調整の ID |
 | `schedule.send_candidates` | `title`（必須）: 打ち合わせの件名、`attendees`（必須）: 参加者全員のメールアドレス（社内と社外）、`candidates`（必須）: 候補。{ start, end } の配列（3 つ）、`subject`（必須）: メールの件名、`body`（必須）: メールの本文（候補の日時を並べ、どれがよいかを尋ねる） |
 | `site_updates.apply` | `editId`（必須）: 直しの ID |

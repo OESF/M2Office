@@ -84,6 +84,8 @@ export interface SecretaryReply {
   display?: UserSettings['display'];
   /** このやり取りで話に出たもの（頼んだ業務など）。会話ログに残し、「さっきの」をたどる（第10.7.4.1節）。 */
   mentions?: ConversationMention[];
+  /** 残した会話の ID（答えを書き出すときに渡す。第52.8節）。残さなかったときは無い */
+  conversationId?: string;
   tokensUsed: number;
 }
 
@@ -404,6 +406,7 @@ export class Secretary {
         agentId: reply.suggestedAgent?.id ?? null, runId: null, createdAt: new Date().toISOString(), ...(channel ? { channel } : {}),
         ...(mentions.length ? { mentions } : {}),
       };
+      reply.conversationId = row.id;
       if (!prefs.memory.keepConversations) {
         // 会話を残さない人は、その日の間だけ持つ（Q-366）。日が変われば捨てる
         const key = `${tenantId}\u0000${userId}`;
@@ -416,6 +419,18 @@ export class Secretary {
     } catch {
       // 会話ログに残せなくても、応答は返す
     }
+  }
+
+  /**
+   * 本人の 1 つの答え（書き出す中身。仕様書 第52.8節）。会話を残さない人は、その日の間だけ持つ分から探す。
+   *
+   * @returns 本人のものでなければ・見つからなければ `null`
+   */
+  async answer(tenantId: string, userId: string, id: string): Promise<{ message: string; reply: string; createdAt: string } | null> {
+    const kept = (this.transient.get(`${tenantId}\u0000${userId}`) ?? []).find((c) => c.id === id);
+    const c = kept ?? await this.deps.repo.getConversation(tenantId, id).catch(() => null);
+    if (!c || c.tenantId !== tenantId || c.userId !== userId) return null;
+    return { message: c.message, reply: c.reply, createdAt: c.createdAt };
   }
 
   /** 秘書が名乗るときの会社の呼び方（略称、無ければ正式な会社名。仕様書 第6.6.1節）。読めなければ空。 */

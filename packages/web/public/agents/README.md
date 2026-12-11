@@ -81,8 +81,9 @@ agent01.png ～ agent80.png
 | 57 | サイトに入れる（`site-updates:apply`） | サイトの更新 |
 | 58 | 会社の見た目（`company-design`） | 公式のカタログ |
 | 59 | 拡張機能を作る（`extension-builder`） | 公式のカタログ |
+| 60 | 報告の書き出し（`report-export`） | 公式のカタログ |
 
-**未使用: 60〜80**
+**未使用: 61〜80**
 
 ### 業務を足すとき
 

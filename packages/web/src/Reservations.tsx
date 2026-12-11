@@ -12,6 +12,7 @@ import {
 import { api, ApiError, describeError } from './api.js';
 import { SortableList } from './Sortable.js';
 import { PAGE_SIZE, Pager } from './Pager.js';
+import { ExportButton } from './ExportButton.js';
 
 const JST = 9 * 3_600_000;
 const SLOT = 15;
@@ -132,6 +133,8 @@ export function Reservations({ userId, changeKey }: {
             </select>
           )}
           {admin && <button className={manage ? 'btn small' : 'btn ghost small'} onClick={() => setManage(!manage)}>予約できるもの</button>}
+          {/* 表示している期間の予約の書き出し（第52章） */}
+          <ExportButton kind="reservations" id={`${first}~${shift(first, days - 1)}`} />
         </div>
       )}
       <NoteText note={note} />

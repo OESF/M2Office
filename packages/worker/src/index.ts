@@ -11,6 +11,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
+import { ReportExportService, PostgresReportExportStore, exportSources, exportCatalog, type ExportSourceDeps } from '@m2office/core';
 import {
   fillApprovalCompartments, discardStaleRecordings, discardStaleLiveRecordings, PostgresSystemLogStore, SystemLogSink, attachLogSink, EvidenceBuilder, SYSTEM_LOG_KEEP_DAYS,
   assertDatabaseConfigured,
@@ -540,6 +541,22 @@ const columnSignage = new ColumnSignageService({
   ...(process.env['MODEL_VIDEO_LONG']?.trim() ? { videoLongModel: process.env['MODEL_VIDEO_LONG'].trim() } : {}),
   ...(process.env['MODEL_TTS']?.trim() ? { ttsModel: process.env['MODEL_TTS'].trim() } : {}),
 });
+// 画面の報告の書き出し（仕様書 第52章）。秘書の付属の業務「報告の書き出し」が使う（画面からの書き出しは API が行う）
+const reportExportSources: ExportSourceDeps = {
+  repo, effect,
+  competitors: { service: competitors, access: competitorsAccess(repo) },
+  subsidies: { service: subsidies, access: subsidiesAccess(repo) },
+  decisions: { service: decisions, access: decisionsAccess(repo) },
+  webReview: { service: webReview, access: webReviewAccess(repo) },
+  contracts: { service: contracts, access: contractsAccess(repo) },
+  inquiries: { service: inquiries, access: inquiriesAccess(repo) },
+  reservations: { service: reservations, access: reservationsAccess(repo) },
+};
+const reportExports = new ReportExportService({
+  repo, connector, resolve: exportSources(reportExportSources),
+  store: new PostgresReportExportStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
+  appOrigin: async (tenantId) => appUrl((await repo.findTenantById(tenantId))?.subdomain ?? ''),
+});
 const engine = new RunEngine({
   repo, llm, registry, connector, files, resolveDefinition, isAvailable, logger: log, research, notices, memos, extensionTables, extensionBuilder,
   // お知らせで出した休業の期間（予定の候補で休業日を避ける。第35.7節）
@@ -553,6 +570,7 @@ const engine = new RunEngine({
   announcements: { service: announcements, access: announcementsAccess(repo) },
   siteUpdates: { service: siteUpdates, access: siteUpdatesAccess(repo) },
   companyDesign,
+  reportExport: { service: reportExports, catalog: exportCatalog(reportExportSources) },
   webReview: { service: webReview, access: webReviewAccess(repo) },
   contracts: { service: contracts, access: contractsAccess(repo) },
   salesDocs: { service: salesDocs, access: salesDocsAccess(repo) },

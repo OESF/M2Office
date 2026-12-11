@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, describeError, type ServiceReportView } from './api.js';
 import { PageTitle } from './help.js';
+import { ExportButton } from './ExportButton.js';
 
 const IMPACT_LABEL = { down: '障害（止まった）', degraded: '一部の不具合', maintenance: '計画停止' } as const;
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('ja-JP', { dateStyle: 'medium', timeStyle: 'short' }) : '');
@@ -40,10 +41,12 @@ export function ServiceReport() {
           {data.open.map((i) => <div key={i.id}><strong>{IMPACT_LABEL[i.impact]}: {i.title}</strong>（{when(i.startedAt)} から）{i.body}</div>)}
         </div>
       )}
-      <div className="row">
+      <div className="row wrap">
         <select value={month} onChange={(e) => setMonth(e.target.value)}>
           {months.map((m) => <option key={m} value={m}>{m.replace('-', ' 年 ')} 月</option>)}
         </select>
+        {/* 稼働の報告の書き出し（第52章） */}
+        <ExportButton kind="service-report" id={month} />
       </div>
       {!data && !error && <p className="muted">読み込み中…</p>}
       {r && (

@@ -3,7 +3,7 @@ id: start-competitors
 title: 競合の分析
 audience: all
 category: start
-related: [start-secretary, admin-extensions, start-web-columns]
+related: [start-secretary, admin-extensions, start-web-columns, report-export]
 business: competitors
 extension: competitors
 ---
@@ -62,3 +62,7 @@ extension: competitors
 - 相手のページの文章や画像は残しません。残すのは、取り出した事実と出典の URL だけです
 - レポートは社内向けです。広告やコラムで他社と比べるときは、表現の決まりに気をつけてください（コラムの作成の校正が助けになります）
 - 相手に連絡したり、問い合わせのフォームに書き込んだりはしません
+
+## 書き出す
+
+レポートと競合の一覧は「書き出す」で Google ドキュメント・スプレッドシート・PDF・Word・Excel にできます。Google マップの評価と口コミは書き出しません（[報告を書き出す](report-export)）。

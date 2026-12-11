@@ -5,7 +5,7 @@
  * ドライブ全体は見ない。共有は指定した人にだけ行い、「リンクを知っている全員」への公開は作らない。
  */
 
-import type { ConnectorPrincipal, DocsConnector, DriveConnector, DriveFile } from '../types.js';
+import type { ConnectorPrincipal, DocsConnector, DriveConnector, DriveFile, DrivePermission } from '../types.js';
 import { extractPdfText } from '../../files/pdf.js';
 import { callGoogle, callGoogleLocation, downloadGoogle, type GoogleApiEndpoints, type GoogleTokenSource } from './http.js';
 import { markdownToDocHtml } from './doc-html.js';
@@ -242,6 +242,19 @@ export function googleDrive(ctx: Ctx): DriveConnector {
         sharedWith.push(email);
       }
       return { fileId: f.id, sharedWith };
+    },
+
+    permissions: async (p, fileId) => {
+      try {
+        const res = await api(p, `/files/${encodeURIComponent(fileId)}/permissions?fields=${encodeURIComponent('permissions(type,emailAddress,domain,role)')}`);
+        if (!res) return null;
+        return ((res['permissions'] ?? []) as { type?: string; emailAddress?: string; domain?: string; role?: string }[])
+          .filter((x) => x.type === 'user' || x.type === 'group' || x.type === 'domain' || x.type === 'anyone')
+          .map((x) => ({ type: x.type as DrivePermission['type'], email: x.emailAddress?.toLowerCase() ?? null, domain: x.domain?.toLowerCase() ?? null, role: x.role ?? '' }));
+      } catch {
+        // 共有を読めない（権限が足りない・届かない）。呼ぶ側は社外とみなす（第52.5節）
+        return null;
+      }
     },
 
     unshare: async (p, s) => {

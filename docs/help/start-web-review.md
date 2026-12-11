@@ -3,7 +3,7 @@ id: start-web-review
 title: Webの分析
 audience: all
 category: start
-related: [start-secretary, admin-extensions, start-web-columns, start-competitors]
+related: [start-secretary, admin-extensions, start-web-columns, start-competitors, report-export]
 business: web-review
 extension: web-review
 ---
@@ -62,3 +62,7 @@ extension: web-review
 
 - 会社情報の「Web サイト」に合うプロパティとサイトを、M2Office が選びます。決められないときは、設定の画面で選んでください
 - 担当のアカウントでプロパティもサイトも見えないときは、制作会社が持っている見込みです。「Webの分析」の画面に、閲覧の権限をもらう依頼文の下書きが出ます（送るのはご自身で）
+
+## 書き出す
+
+月の便りは「書き出す」で Google ドキュメント・PDF・Word にできます（[報告を書き出す](report-export)）。

@@ -18,6 +18,7 @@ import { CalcSandbox, normalizeInput, verifyCalc } from './calc-runner.js';
 import { CalcScreen } from './ExtensionCalc.js';
 import { BoardPart, CalendarPart, ChartPart } from './ExtensionViews.js';
 import { PAGE_SIZE, Pager } from './Pager.js';
+import { ExportButton } from './ExportButton.js';
 
 // 地図の部品は大きいので、地図を使う画面を開いたときだけ読む
 const MapPart = lazy(() => import('./ExtensionMap.js').then((m) => ({ default: m.MapPart })));
@@ -186,6 +187,8 @@ function RecordList({ app, table: t, onOpen, changeKey }: { app: ExtApp; table: 
         <ImportButton app={app} table={t} onDone={(text) => { setNote(text); load(); }} />
         <button className="btn ghost small" onClick={() => void api.extensionApps.exportFile(app.id, t.key, 'xlsx').catch((e) => setNote(describeError(e, '書き出せませんでした')))}>Excel に書き出す</button>
         <button className="btn ghost small" onClick={() => void api.extensionApps.exportFile(app.id, t.key, 'csv').catch((e) => setNote(describeError(e, '書き出せませんでした')))}>CSV</button>
+        {/* Google スプレッドシートへの書き出し（第52章） */}
+        <ExportButton kind="extension-table" id={`${app.id}/${t.key}`} label="スプレッドシートに書き出す" />
         {t.print && !deleted && (['list', ...(t.print.labels ? ['labels'] as const : [])] as const).map((kind) => (
           <button key={kind} className="btn ghost small" onClick={() => {
             setNote(null);

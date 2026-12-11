@@ -25,6 +25,14 @@ import {
   type FileStore, type TenantExtensions, type HelpArticle, type ManualMeta, type LlmProvider, type Logger, type Repository, type WorkspaceConnector, aiUsageMeterFromEnv, setEnqueueAiGuard, appPath,
   siteHandOff, userSites, outputSiteOf, siteChildFinished,
 } from '@m2office/core';
+import {
+  ReportExportService, PostgresReportExportStore, exportSources, exportCatalog, plainTableContent, exportRows, serviceReport, monthRange,
+  type ExportSourceDeps, type ExportViewer, type ExportCandidate,
+} from '@m2office/core';
+import type { ExportSourceKind } from '@m2office/shared';
+/** 会社の画面の入口（書き出したファイルに入れる M2Office へのリンク。`APP_BASE_URL` の `{tenant}` をサブドメインに。ワーカーと同じ）。 */
+const tenantAppUrl = (subdomain: string): string =>
+  (process.env['APP_BASE_URL'] ?? `http://{tenant}.${process.env['BASE_DOMAIN'] ?? 'lvh.me'}:${process.env['WEB_PORT'] ?? 3100}`).replace('{tenant}', subdomain);
 import { canRunAgent, canUseAgent, siteScopeTarget, RISK_ORDER, type RiskLevel, type AgentDefinition, type ContactScope, type HrSettings, type InventorySettings, type SignageSettings, type WebColumnSettings, type InquirySettings, type CompetitorSettings, type AnnouncementSettings, type WebReviewSettings, type ContractSettings, type SalesDocsSettings, type TaxRateEntry, type ReservationSettings, type SubsidySettings, type DecisionSettings, type MemberSettings, type PrintDesignSettings, type LibrarySettings, type SiteUpdatesSettings, fileInputKey } from '@m2office/shared';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -313,6 +321,12 @@ export interface AppDeps {
   };
   /** 効果の欄と効果のレポート（仕様書 第6.7.13節）。見るのは管理者だけ。毎月の分はワーカーが作る。 */
   effect: EffectService;
+  /**
+   * 画面の報告の書き出し（仕様書 第52章）。画面の「書き出す」と、秘書の付属の業務「報告の書き出し」が使う。
+   *
+   * @remarks 書き出せるのは、その報告を画面で見られる人だけ（`sources` が確かめる）
+   */
+  reportExports: { service: ReportExportService; catalog: (who: ExportViewer, kind?: ExportSourceKind) => Promise<ExportCandidate[]> };
   /** 人事・給与（内蔵の拡張。仕様書 第30章）。使えるのは会社で入れていて人事区画に入っている人だけ。 */
   hr: {
     service: HrService;
@@ -959,7 +973,51 @@ export function buildDeps(): AppDeps {
     researchFor: (tenantId) => ai.researchFor(tenantId),
     materials: columnMaterialsFrom({ repo, webReview: webReview.service, competitorStore: competitors.service.store, inquiries: inquiries.service }),
   });
+  // 画面の報告の書き出し（第52章）。秘書の答えは秘書を作ってから引く。稼働の報告は運営の知らせから計算する
+  const opsSide = new OpsAppSide(createPool(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office', { max: 1, name: 'ops' }));
+  let answerOf: NonNullable<ExportSourceDeps['secretaryAnswer']> = async () => null;
+  const exportSourceDeps: ExportSourceDeps = {
+    repo, effect, competitors, subsidies, decisions, webReview, contracts, inquiries, reservations,
+    secretaryAnswer: (tenantId, userId, id) => answerOf(tenantId, userId, id),
+    serviceReport: async (tenantId, month) => {
+      const { from, to } = monthRange(month);
+      return serviceReport(month, await opsSide.serviceIncidents(tenantId, from, to), new Date());
+    },
+    extensionTable: async (who, id) => {
+      // ID は「拡張機能の ID/表の鍵」。画面の表の書き出しと同じく、利用範囲の中の人だけ（第50章）
+      const [extId = '', tableKey = ''] = id.split('/');
+      const [view, settings, groups] = await Promise.all([tenantView(who.tenantId), repo.getTenantSettings(who.tenantId), repo.listUserGroupIds(who.tenantId, who.userId)]);
+      const entry = view.entries.find((e) => e.active && e.pkg.manifest.id === extId && canUseAgent(settings.access, `${extId}:tables`, who.userId, groups));
+      const tables = entry?.pkg.tables ?? [];
+      const table = tables.find((t) => t.key === tableKey);
+      if (!entry || !table) return null;
+      const ref = {
+        extensionId: entry.pkg.manifest.id, extensionName: entry.pkg.manifest.name, table, tables,
+        ...(entry.pkg.rules?.length ? { rules: entry.pkg.rules } : {}), ...(entry.pkg.data?.length ? { data: entry.pkg.data } : {}),
+      };
+      const [header = [], ...rows] = await exportRows(extensionTables, who.tenantId, { userId: who.userId, admin: who.roles.includes('admin') }, ref);
+      return plainTableContent(`${entry.pkg.manifest.name}「${table.name}」`, entry.pkg.manifest.name, `/x/${encodeURIComponent(extId)}`, header.map(String), rows);
+    },
+    cards: async (who) => {
+      const { columns, rows } = await cards.service.exportTable({ tenantId: who.tenantId, userId: who.userId }, 'xlsx');
+      return plainTableContent('名刺', '名刺の管理', '/cards', columns, rows as (string | number | boolean | null)[][]);
+    },
+  };
+  const reportExports = {
+    service: new ReportExportService({
+      repo, connector, resolve: exportSources(exportSourceDeps),
+      store: new PostgresReportExportStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
+      appOrigin: async (tenantId: string) => tenantAppUrl((await repo.findTenantById(tenantId))?.subdomain ?? ''),
+      canPickFolder: async (who: ExportViewer) => {
+        if (connector.sourceFor(who.tenantId) === 'mock') return false;
+        const cred = await repo.getTenantCredential(who.tenantId, 'google_oauth');
+        return typeof cred?.meta['pickerApiKey'] === 'string' && !!cred.meta['pickerApiKey'];
+      },
+    }),
+    catalog: exportCatalog(exportSourceDeps),
+  };
   const engine = new RunEngine({
+    reportExport: reportExports,
     repo, llm, registry, connector, files, logger: log, research, cards, notices, memos, extensionTables, extensionBuilder, inventory, columns, inquiries, competitors, announcements, webReview, contracts, salesDocs, subsidies, decisions, members, printDesigns, library, reservations, siteUpdates, companyDesign,
     mail: { store: mailStore },
     deliveries: { service: deliveries }, slideDecks, slideThemes,
@@ -1002,7 +1060,7 @@ export function buildDeps(): AppDeps {
   const helpFeedback = new HelpFeedback(new PostgresHelpFeedbackStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'));
   const helpNotes = new PostgresHelpNoteStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office');
   const knowledgeGaps = new KnowledgeGaps({ store: new PostgresKnowledgeGapStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'), repo, logger: log });
-  const secretary = new Secretary({
+  const secretary: Secretary = new Secretary({
     // メールの画面（第9.5.1.1節）。メールの確認と返事待ちは一覧から答え、見回りの頼みを受ける
     mail: mail.service,
     // 不正の兆しの見張り（第16.8.3節）。管理者の「セキュリティの知らせは？」などに答える
@@ -1131,6 +1189,7 @@ export function buildDeps(): AppDeps {
       },
     },
   });
+  answerOf = (tenantId, userId, id) => secretary.answer(tenantId, userId, id);
   // Google のデータを扱うツールは、内蔵のツールのうち権限（google）を宣言しているもの（第9.4.4節）
   const retention = retentionRef;
   // 許可がなくなったときの後始末（仕様書 第6.5.2.1節）
@@ -1147,7 +1206,8 @@ export function buildDeps(): AppDeps {
   const googleRedirect = process.env['GOOGLE_OAUTH_REDIRECT_URI'] ?? 'http://localhost:3100/v1/oauth/google/callback';
   return {
     proxy: new ProxyAccessStore(createPool(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office', { max: 2, name: 'proxy' })),
-    opsSide: new OpsAppSide(createPool(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office', { max: 1, name: 'ops' })),
+    opsSide,
+    reportExports,
     deliveries,
     slideImages, slideDecks, slideThemes, apiGaps,
     runtime: { store: runtimeStore, startedAt: new Date() },

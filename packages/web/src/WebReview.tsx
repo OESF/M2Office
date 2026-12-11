@@ -12,6 +12,7 @@ import {
   type WebReviewFinding, type WebReviewFindingStatus, type WebReviewNumber, type WebReviewReport, type WebReviewReportBrief, type WebReviewStatus,
 } from '@m2office/shared';
 import { api, describeError } from './api.js';
+import { ExportButton } from './ExportButton.js';
 
 const monthLabel = (m: string) => `${m.slice(0, 4)} 年 ${Number(m.slice(5, 7))} 月`;
 const num = (v: number | null, digits = 0) => (v === null ? '取得できませんでした' : v.toLocaleString('ja-JP', { maximumFractionDigits: digits }));
@@ -77,7 +78,7 @@ function Figures({ r }: { r: WebReviewReport }) {
 function Report({ r }: { r: WebReviewReport }) {
   return (
     <div className="card web-review-report">
-      <h2>{monthLabel(r.month)}の便り</h2>
+      <div className="row wrap"><h2 className="grow">{monthLabel(r.month)}の便り</h2><ExportButton kind="web-review" id={r.month} /></div>
       <p className="web-review-summary">{r.summary}</p>
       <div className="web-review-points">
         <div><h4>よかったこと</h4><p>{r.good}</p></div>

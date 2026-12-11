@@ -8,6 +8,7 @@
  */
 
 import type { CompanyDesignView, MailOverview, MailThreadDetail, SiteEditView, SlideDesign } from '@m2office/shared';
+import type { ExportExternalView, ExportOptionsView, ExportRequest, ExportResultView, ExportSourceKind } from '@m2office/shared';
 import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint, NodeSecurityNotice, DeliveryView, DataRecipient, InventoryMarketCheck, InventoryUsageRow, InventoryWeeklyUsage, CardCorners, CardEnglish, LibraryFacets, LibraryItem, LibraryGraph, LibraryItemPage, LibraryItemView, LibraryMailState, LibraryProgress, LibraryShareScope, PrintDesign, PrintDesignDetailView, PrintKind, PrintSize, PrintState,
   Approval, Artifact, Brief, InventoryOrder, Notification, Run, RunStep, Schedule, ScheduleRule, Tenant,
   TenantSettings, User, UserSettings, CardFields, Contact, ContactChange, ContactScope,
@@ -1481,6 +1482,8 @@ export interface SecretaryReply {
   lookup?: { runId: string; request: string };
   /** 秘書が文字の大きさを変えたとき、変えた後の値（仕様書 第6.1節・第10.9.2節）。画面はすぐに当てる。 */
   display?: { textSize: TextSize };
+  /** 残した会話の ID（答えを書き出すときに渡す。仕様書 第52.8節）。残さなかったときは無い。 */
+  conversationId?: string;
   tokensUsed: number;
   elapsedMs: number;
 }
@@ -1503,6 +1506,48 @@ async function download(fileId: string, name: string): Promise<void> {
   a.download = name;
   a.click();
   URL.revokeObjectURL(url);
+}
+
+/** 書き出しの結果（ドライブに置いた・手元に保存した・社外に届く置き場なので確かめを待つ）。 */
+export type ExportOutcome =
+  | { kind: 'done'; result: ExportResultView }
+  | { kind: 'saved'; name: string }
+  | { kind: 'external'; external: ExportExternalView };
+
+/**
+ * 報告を書き出す（仕様書 第52章）。ダウンロードならファイルを保存させる。社外に届く置き場なら 409 と、社外の誰が見られるかを受け取る。
+ *
+ * @remarks 本文は送らない（API が報告から作る）。失敗は `ApiError` で投げる
+ */
+async function exportReport(req: ExportRequest): Promise<ExportOutcome> {
+  const res = await fetch('/v1/exports', {
+    method: 'POST', credentials: 'same-origin', body: JSON.stringify(req),
+    headers: {
+      'content-type': 'application/json',
+      ...(devTenant ? { 'x-tenant': devTenant } : {}),
+      ...(csrfToken ? { 'x-csrf-token': csrfToken } : {}),
+    },
+  });
+  const type = res.headers.get('content-type') ?? '';
+  if (res.ok && !type.includes('application/json')) {
+    const cd = res.headers.get('content-disposition') ?? '';
+    const m = /filename\*=UTF-8''([^;]+)/.exec(cd);
+    const name = m ? decodeURIComponent(m[1]!) : 'report';
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    a.click();
+    URL.revokeObjectURL(url);
+    return { kind: 'saved', name };
+  }
+  const body = await res.json().catch(() => ({ error: '通信に失敗しました' }));
+  if (res.status === 409 && body.external) return { kind: 'external', external: body.external as ExportExternalView };
+  if (!res.ok) {
+    if (res.status === 401 && body.login) onUnauthorized?.();
+    throw new ApiError(body.error ?? `エラー (${res.status})`, res.status, !!body.login, body.requestId ?? res.headers.get('x-request-id'));
+  }
+  return { kind: 'done', result: body as ExportResultView };
 }
 
 /**
@@ -1774,6 +1819,12 @@ export const api = {
     },
   },
   /** 秘書のメモ（仕様書 第10.17節）。本人のメモだけを扱う。 */
+  /** 画面の報告の書き出し（仕様書 第52章）。 */
+  exports: {
+    options: (kind: ExportSourceKind, id: string) => call<ExportOptionsView>(`/exports/options?kind=${encodeURIComponent(kind)}&id=${encodeURIComponent(id)}`),
+    run: exportReport,
+    picker: () => call<{ kind: 'google'; apiKey: string; appId: string; accessToken: string } | { kind: 'mock'; items: { id: string; name: string }[] }>('/exports/picker'),
+  },
   memos: {
     /** 本人のメモ（期限を過ぎたもの・今日・近いうち・時刻の無いもの・最近済んだもの）と、録れるか。 */
     list: () => call<MemoListView>('/memos'),
@@ -3194,7 +3245,6 @@ export const api = {
     /** 今月（ここまで）か先月のレポートを作る（同じ月は置き換える）。 */
     createEffectReport: (month: 'this' | 'last') => call<{ report: EffectReport }>('/admin/effect/reports', { method: 'POST', body: JSON.stringify({ month }) }),
     /** Google ドキュメントに書き出す（本人の Google の接続）。 */
-    effectReportDoc: (id: string) => call<{ url: string | null; name: string }>(`/admin/effect/reports/${encodeURIComponent(id)}/doc`, { method: 'POST', body: '{}' }),
     /** 実行の一覧の `offset` から 1 ページ分と、すべての数（第6.8節 原則 u14）。 */
     runs: (offset = 0) => call<{ items: AdminRun[]; total: number }>(`/admin/runs${offset > 0 ? `?offset=${offset}` : ''}`),
     /** 会社の全員の定時実行（仕様書 第6.6.8.2節）。見るだけ。 */

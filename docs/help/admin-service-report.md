@@ -3,7 +3,7 @@ id: admin-service-report
 title: 稼働の報告と障害の知らせ（管理者）
 audience: admin
 category: admin
-related: [admin-usage, admin-data-recipients]
+related: [admin-usage, admin-data-recipients, report-export]
 group: 記録
 order: 3
 ---
@@ -22,3 +22,7 @@ M2Office が止まったときや、計画停止をするときは、運営か�
 ここに出るのは、運営が知らせた障害・計画停止のうち、この会社に関わるものだけです。
 
 社内に置いたサーバーで使っている会社（ローカルの形）には出ません。サーバーの様子は「サーバー」で見られます。
+
+## 書き出す
+
+稼働の報告は「書き出す」で PDF・Google ドキュメントにできます（[報告を書き出す](report-export)）。

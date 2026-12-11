@@ -22,6 +22,7 @@ import { DELIVERY_SEND } from '../deliveries/agents.js';
 import { MAIL_REPLY_SEND } from '../mail/agents.js';
 import { COMPANY_DESIGN_AGENT } from '../design/agents.js';
 import { EXTENSION_BUILDER_AGENT } from '../extension-tables/agent.js';
+import { REPORT_EXPORT_AGENT } from '../exports/agent.js';
 
 /**
  * 公式エージェントのカタログ。
@@ -41,6 +42,8 @@ export const OFFICIAL_AGENTS: AgentDefinition[] = [
   COMPANY_DESIGN_AGENT,
   // 宣言で作る拡張機能を作る・直す（第50.8節）。秘書から頼む。メニューには出さない
   EXTENSION_BUILDER_AGENT,
+  // 画面の報告の書き出し（第52.8節）。秘書から頼む。メニューには出さない
+  REPORT_EXPORT_AGENT,
 ];
 
 /**

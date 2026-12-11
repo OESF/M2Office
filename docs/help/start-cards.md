@@ -3,7 +3,7 @@ id: start-cards
 title: 名刺管理
 audience: all
 category: start
-related: [start-secretary, faq-privacy, start-settings]
+related: [start-secretary, faq-privacy, start-settings, report-export]
 business: cards
 extension: business-cards
 ---
@@ -107,3 +107,7 @@ extension: business-cards
 「削除」でごみ箱へ移り、30 日たつと画像ごと消えます。一覧の「ごみ箱」から戻せます。
 名刺の相手から消してほしいと頼まれたときは、ごみ箱の「完全に削除」で、すぐに画像ごと削除できます。
 ごみ箱では、名刺の左の印で選ぶ（「すべて選ぶ」もあります）と、「選んだ〇件を戻す」「選んだ〇件を完全に削除」でまとめて行えます。
+
+## 書き出す
+
+管理者は「スプレッドシートに書き出す」で、会社で共有の名刺を Google スプレッドシートにできます（[報告を書き出す](report-export)）。

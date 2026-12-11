@@ -3,7 +3,7 @@ id: start-subsidies
 title: 補助金・助成金の案内
 audience: all
 category: start
-related: [start-secretary, admin-extensions, start-secretary-examples]
+related: [start-secretary, admin-extensions, start-secretary-examples, report-export]
 business: subsidies
 extension: subsidies
 ---
@@ -46,3 +46,7 @@ extension: subsidies
 - **申請書や事業計画書は作りません。申請を代わりに出すこともしません**（行政書士・社会保険労務士の業務です）。申請は、ご自身か、商工会・商工会議所・よろず支援拠点・認定支援機関・社会保険労務士・行政書士などに相談してください
 - 受けられるかどうかや、採択の見込みは言いません
 - 社員やお客様の情報は、調べものに使いません
+
+## 書き出す
+
+候補の一覧と 1 件ずつの説明は「書き出す」でスプレッドシート・ドキュメント・PDF などにできます（[報告を書き出す](report-export)）。

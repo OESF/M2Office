@@ -3,7 +3,7 @@ id: start-reservations
 title: 会議室・社用車・備品
 audience: all
 category: start
-related: [start-secretary, admin-extensions, start-secretary-examples]
+related: [start-secretary, admin-extensions, start-secretary-examples, report-export]
 business: reservations
 extension: reservations
 ---
@@ -55,3 +55,7 @@ extension: reservations
 - 予約した人の名前・時間・用件は、予約を使える人が全員見られます
 - 承認は要りません。社用車の走った距離や行き先は記録しません
 - 終わった予約は 1 年で消します
+
+## 書き出す
+
+表示している期間の予約は「書き出す」で Google スプレッドシート・Excel・PDF にできます（[報告を書き出す](report-export)）。

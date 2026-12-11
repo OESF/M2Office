@@ -9,6 +9,7 @@
 interface DocsView {
   setMimeTypes(m: string): DocsView; setIncludeFolders(b: boolean): DocsView; setFileIds?(ids: string): DocsView;
   setMode?(m: string): DocsView; setLabel?(l: string): DocsView;
+  setSelectFolderEnabled?(b: boolean): DocsView; setEnableDrives?(b: boolean): DocsView;
 }
 interface PickerData { action: string; docs?: { id: string; name: string }[] }
 interface PickerBuilder {
@@ -24,7 +25,7 @@ interface PickerNamespace {
   ViewId: { DOCS_IMAGES: string; DOCS: string; PRESENTATIONS?: string; DOCUMENTS?: string; SPREADSHEETS?: string };
   DocsViewMode?: { LIST: string; GRID: string };
   Action: { PICKED: string; CANCEL: string };
-  Feature?: { MULTISELECT_ENABLED: string };
+  Feature?: { MULTISELECT_ENABLED: string; SUPPORT_DRIVES?: string };
 }
 
 const SCRIPT = 'https://apis.google.com/js/api.js';
@@ -181,6 +182,37 @@ export async function pickDriveFiles(p: { apiKey: string; appId: string; accessT
       .setCallback((data) => {
         if (data.action === picker.Action.PICKED) resolve((data.docs ?? []).map((d) => ({ id: d.id, name: d.name })));
         else if (data.action === picker.Action.CANCEL) resolve([]);
+      })
+      .build()
+      .setVisible(true);
+  });
+}
+
+/**
+ * 報告を書き出すフォルダを 1 つ選ぶ（仕様書 第52.4節）。マイドライブと、本人が入っている共有ドライブのフォルダを選べる。
+ *
+ * @returns 選んだフォルダの ID と名前。やめたら `null`
+ */
+export async function pickDriveFolder(p: { apiKey: string; appId: string; accessToken: string }): Promise<{ id: string; name: string } | null> {
+  await loadPicker();
+  const picker = (window as unknown as { google: { picker: PickerNamespace } }).google.picker;
+  return new Promise((resolve) => {
+    let mine = new picker.DocsView(picker.ViewId.DOCS).setMimeTypes('application/vnd.google-apps.folder').setIncludeFolders(true);
+    if (mine.setSelectFolderEnabled) mine = mine.setSelectFolderEnabled(true);
+    let shared = new picker.DocsView(picker.ViewId.DOCS).setMimeTypes('application/vnd.google-apps.folder').setIncludeFolders(true);
+    if (shared.setSelectFolderEnabled) shared = shared.setSelectFolderEnabled(true);
+    if (shared.setEnableDrives) shared = shared.setEnableDrives(true);
+    let builder = new picker.PickerBuilder().addView(mine).addView(shared);
+    if (picker.Feature?.SUPPORT_DRIVES && builder.enableFeature) builder = builder.enableFeature(picker.Feature.SUPPORT_DRIVES);
+    if (builder.setTitle) builder = builder.setTitle('書き出すフォルダを選ぶ');
+    builder
+      .setOAuthToken(p.accessToken)
+      .setDeveloperKey(p.apiKey)
+      .setAppId(p.appId)
+      .setLocale('ja')
+      .setCallback((data) => {
+        if (data.action === picker.Action.PICKED && data.docs?.[0]) resolve({ id: data.docs[0].id, name: data.docs[0].name });
+        else if (data.action === picker.Action.CANCEL) resolve(null);
       })
       .build()
       .setVisible(true);

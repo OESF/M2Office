@@ -16,6 +16,7 @@ import { api, describeError } from './api.js';
 import { Markdown } from './help.js';
 import { Pager, usePaged } from './Pager.js';
 import { stripTableLinks } from './table-links.js';
+import { ExportButton } from './ExportButton.js';
 
 /** 回の見出し（見回った日の回は「10 月 4 日」、年月の回は「2026 年 10 月」）。 */
 const periodLabel = (p: string) => (p.length === 10 ? `${Number(p.slice(5, 7))} 月 ${Number(p.slice(8, 10))} 日` : `${p.slice(0, 4)} 年 ${Number(p.slice(5, 7))} 月`);
@@ -229,6 +230,7 @@ export function Competitors({ changeKey = '', onColumn, onAnnouncement }: {
         <NoteText note={note} />
       </div>
 
+      {o.competitors.length > 0 && <div className="row wrap"><span className="grow" /><ExportButton kind="competitor-list" id="current" /></div>}
       {o.competitors.length > 0 ? (
         <div className="table-scroll"><table className="table competitors-table">
           <thead><tr><th>競合</th><th>距離</th><th><span translate="no">Google</span> の評価</th><th>取得日</th><th>データ数</th><th /></tr></thead>
@@ -260,6 +262,8 @@ export function Competitors({ changeKey = '', onColumn, onAnnouncement }: {
               {new Date(r.createdAt).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
               {r.changes ? `（前の回から ${r.changes} 件の動き）` : ''}
             </button>
+            {/* 書き出し（第52章）。地図の評価と口コミは書き出さない（Q-429） */}
+            {shownReport === r.id && <div className="row wrap"><span className="grow" /><ExportButton kind="competitor-report" id={r.id} /></div>}
             {shownReport === r.id && <div className="competitors-report-body"><Markdown text={gatherMapSource(stripTableLinks(r.text))} lineBreaks /></div>}
             {shownReport === r.id && r.themes.length > 0 && (
               <div className="competitors-themes">

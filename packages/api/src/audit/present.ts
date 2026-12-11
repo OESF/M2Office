@@ -326,6 +326,7 @@ const ACTION_LABELS: Record<string, string> = {
   'web_review.select': 'Webの分析で見るプロパティとサイトを選んだ',
   'web_review.report': 'Web の月の便りを作った',
   'effect.report': '効果のレポートを作った',
+  'report.export': '報告を書き出した',
   'knowledge.confirm.auto': '秘書が会社の知識を確かめた（同じ事柄を学んだ）',
   'knowledge.gaps': '答えられなかった問いを見直した',
   'memory.cases': '秘書が案件ノートを書き足した',
@@ -471,6 +472,7 @@ export const AUDIT_CATEGORIES: { id: string; label: string; prefixes: string[] }
   { id: 'inventory', label: '在庫', prefixes: ['inventory.'] },
   { id: 'hr', label: '人事・給与', prefixes: ['hr.'] },
   { id: 'signage', label: 'サイネージ', prefixes: ['signage.'] },
+  { id: 'export', label: '書き出し', prefixes: ['report.'] },
 ];
 
 /** 仕組みの名前（主体が `system` のとき）。 */

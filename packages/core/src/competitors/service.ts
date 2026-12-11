@@ -385,7 +385,7 @@ export class CompetitorService {
     const distance = geo && c.lat !== null && c.lng !== null ? distanceM(geo, { lat: c.lat, lng: c.lng }) : null;
     return {
       id: c.id, origin: c.origin, name, url, distanceM: distance, reason: c.reason, status: c.status, lastReadAt: c.lastReadAt,
-      pagesRead: c.pagesRead, pagesFailed: c.pagesFailed, readNote: c.readNote, factCount, attributions, rating, ratingCount, createdBy: c.createdBy, createdAt: c.createdAt,
+      pagesRead: c.pagesRead, pagesFailed: c.pagesFailed, readNote: c.readNote, factCount, attributions, rating, ratingCount, placeId: c.placeId, createdBy: c.createdBy, createdAt: c.createdAt,
     };
   }
 

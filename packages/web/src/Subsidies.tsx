@@ -13,6 +13,7 @@ import {
 } from '@m2office/shared';
 import { api, describeError } from './api.js';
 import { PAGE_SIZE, Pager } from './Pager.js';
+import { ExportButton } from './ExportButton.js';
 
 type View = 'active' | 'past' | 'skipped';
 type Data = Awaited<ReturnType<typeof api.subsidies.list>>;
@@ -90,6 +91,8 @@ export function Subsidies({ changeKey }: {
         {/* 調べるのは 1 日 1 回まで（第39.4節） */}
         <button className="btn small" disabled={data.searching || searchedToday} onClick={search}>{data.searching ? <Busy>調べています…</Busy> : searchedToday ? '今日は調べました' : 'いま調べる'}</button>
         {data.searchedAt && <span className="small muted">最後に調べた日時: {timeLabel(data.searchedAt)}</span>}
+        {/* 候補の一覧の書き出し（第52章） */}
+        <ExportButton kind="subsidy-list" id="current" />
         <div className="seg" role="group" aria-label="表示">
           {([['active', '候補'], ['past', '過ぎたもの'], ['skipped', '見送ったもの']] as const).map(([v, label]) => (
             <button key={v} className={view === v ? 'on' : ''} aria-pressed={view === v} onClick={() => setView(v)}>{label}</button>
@@ -173,6 +176,7 @@ function SubsidyCard({ c, today, onMark }: { c: Subsidy; today: string; onMark: 
         {c.status !== 'interested' && c.status !== 'skipped' && <button className="btn ghost small" onClick={() => onMark(c.id, 'interested')}>気になる</button>}
         {c.status !== 'skipped' && <button className="btn ghost small" onClick={() => onMark(c.id, 'skipped')}>見送り</button>}
         {c.status !== 'new' && <button className="btn ghost small" onClick={() => onMark(c.id, 'new')}>戻す</button>}
+        <ExportButton kind="subsidy" id={c.id} />
       </div>
     </li>
   );

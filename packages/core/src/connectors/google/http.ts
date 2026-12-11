@@ -251,9 +251,26 @@ export async function downloadGoogle(
  *
  * @returns 成功した応答。`404`・`410`（と `missingOn400` の `400`）なら `null`
  */
+/**
+ * ドライブのファイルの口に `supportsAllDrives=true` を付ける（共有ドライブのフォルダに置く・読むため。仕様書 第52.4節）。
+ *
+ * マイドライブのファイルにも付けてよい（Google の決まり）。書き出しの口（`/export`）は受け付けないので付けない。
+ *
+ * @param url 呼ぶ URL
+ * @returns 付けた URL（ドライブのファイルの口でなければそのまま）
+ */
+export function withAllDrives(url: string): string {
+  let u: URL;
+  try { u = new URL(url); } catch { return url; }
+  if (!/\/drive\/v3\/files/.test(u.pathname) || /\/export$/.test(u.pathname) || u.searchParams.has('supportsAllDrives')) return url;
+  // 元の書き方（エスケープ）を変えないよう、文字のまま後ろに足す
+  return `${url}${url.includes('?') ? '&' : '?'}supportsAllDrives=true`;
+}
+
 async function requestGoogle(
-  tokens: GoogleTokenSource, p: ConnectorPrincipal, api: GoogleApiName, url: string, init: GoogleRequestInit,
+  tokens: GoogleTokenSource, p: ConnectorPrincipal, api: GoogleApiName, rawUrl: string, init: GoogleRequestInit,
 ): Promise<Response | null> {
+  const url = withAllDrives(rawUrl);
   // 接続先の健全性に、成否と時間だけを残す（仕様書 第6.7.6節。中身と誰の呼び出しかは残さない）
   const started = Date.now();
   try {

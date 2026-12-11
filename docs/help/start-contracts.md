@@ -3,7 +3,7 @@ id: start-contracts
 title: 契約書の管理
 audience: all
 category: start
-related: [start-secretary, admin-extensions, start-secretary-examples]
+related: [start-secretary, admin-extensions, start-secretary-examples, report-export]
 business: contracts
 extension: contracts
 ---
@@ -53,3 +53,7 @@ extension: contracts
 - 契約書を開くと、M2Office がドライブから読んで出します。ドライブの共有の設定は要りません
 - 解約するか・更新するかは会社が決めます。M2Office は決めません
 - 契約の中身は、秘書の記憶と会社の知識に入れません
+
+## 書き出す
+
+契約の台帳は「書き出す」で Google スプレッドシート・Excel・PDF にできます（[報告を書き出す](report-export)）。

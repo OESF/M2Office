@@ -3,7 +3,7 @@ id: start-secretary
 title: 秘書の使い方
 audience: all
 category: start
-related: [start-screen, start-memos, start-memory, start-voice, start-agents, faq-mistakes]
+related: [start-screen, start-memos, start-memory, start-voice, start-agents, faq-mistakes, report-export]
 order: 2
 ---
 画面の下の入力欄から、秘書に話しかけられます。何を頼めるかは、入力欄の横の「？」から開く「秘書にできること（会話の例）」にまとめています。答えは画面右の**秘書のキャンバス**に出ます
@@ -139,3 +139,7 @@ order: 2
 ## 秘書の名前や話し方
 
 個人設定の「秘書」で、秘書の名前、あなたの呼ばれ方、丁寧か簡潔かを変えられます。
+
+## 書き出す
+
+長い答えは「書き出す」で Google ドキュメント・PDF・Word にできます（[報告を書き出す](report-export)）。

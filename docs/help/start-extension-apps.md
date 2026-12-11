@@ -3,7 +3,7 @@ id: start-extension-apps
 title: 頼んで作る台帳と記録
 audience: all
 category: start
-related: [start-secretary, start-secretary-examples, admin-extensions]
+related: [start-secretary, start-secretary-examples, admin-extensions, report-export]
 ---
 「機材の貸し出しを管理したい」「修理の受付を記録したい」のように秘書に頼むと、AI が**表で記録を管理する仕組み**（台帳・受付簿・チェックリスト・記録）を作ります。
 項目や画面を自分で設計する必要はありません。作ったものは左のメニューの「業務」の並びに、名前で出ます。
@@ -107,3 +107,7 @@ related: [start-secretary, start-secretary-examples, admin-extensions]
 - 作ってと頼んだとき、使える似たものがすでにあれば、新しく作らずにそれを使うか直します。別に作りたいときは「新しく作って」と頼みます
 - AI が作ったもので 30 日使っていないものは、左のメニューから外れます（何週にもわたって使ったものは外れません）。記録はそのまま残ります。知らせのリンクから開くか、秘書に「〇〇を戻して」と頼めば戻ります
 - 同じ記録を何度も頼んでいると、秘書が先回りして仕組みを用意し、「用意しました」と知らせることがあります。あなただけが使え、使わなければ 30 日でメニューから外れます
+
+## 書き出す
+
+表は「スプレッドシートに書き出す」で Google スプレッドシートにもできます（[報告を書き出す](report-export)）。

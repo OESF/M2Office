@@ -3,7 +3,7 @@ id: start-decisions
 title: 意思決定支援
 audience: all
 category: start
-related: [start-secretary, admin-extensions, start-secretary-examples]
+related: [start-secretary, admin-extensions, start-secretary-examples, report-export]
 business: decisions
 extension: decisions
 ---
@@ -63,3 +63,7 @@ extension: decisions
 - 税務・法務・労務について断定しません。報告では相談先を挙げます
 - 人事・給与の中身は材料にしません
 - 社外には何も送りません
+
+## 書き出す
+
+報告は「書き出す」で Google ドキュメント・PDF・Word にできます。「討論も書き出す」なら討論の全文も入れます（[報告を書き出す](report-export)）。

@@ -5,7 +5,7 @@
  */
 
 import { Hono } from 'hono';
-import { ConnectorUnavailableError, effectReportMarkdown, withAiUsage } from '@m2office/core';
+import { effectReportMarkdown, withAiUsage } from '@m2office/core';
 import type { EffectPeriod } from '@m2office/shared';
 import type { AppDeps } from '../context.js';
 import { requireRole, type AppEnv } from '../middleware/tenant.js';
@@ -52,22 +52,7 @@ export function effectRoute(deps: AppDeps) {
     return c.json({ report });
   });
 
-  /** Google ドキュメントに書き出す（書き出す管理者本人の Google の接続。本人のマイドライブに作る）。 */
-  app.post('/reports/:id/doc', async (c) => {
-    const { tenant, user } = c.get('ctx');
-    const r = await deps.effect.get(tenant.id, c.req.param('id'));
-    if (!r) return c.json({ error: 'レポートが見つかりません' }, 404);
-    const company = await companyName(tenant.id);
-    try {
-      const file = await deps.connector.docs.create({ tenantId: tenant.id, userId: user.id }, {
-        title: `M2Office の効果のレポート（${r.figures.label}）`, body: effectReportMarkdown(r, company), folderId: null,
-      });
-      return c.json({ url: file.url, name: file.name });
-    } catch (err) {
-      if (err instanceof ConnectorUnavailableError) return c.json({ error: 'Google ドキュメントに書き出せません。Google の接続を確かめてください（個人設定の「接続」）' }, 409);
-      throw err;
-    }
-  });
+  // 書き出しは、画面の報告の書き出し（`POST /v1/exports`。種類 `effect-report`。仕様書 第52章）に移した
 
   return app;
 }

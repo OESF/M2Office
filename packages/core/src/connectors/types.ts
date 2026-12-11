@@ -345,6 +345,21 @@ export interface DriveConnector {
    * @param limit 返す数の上限
    */
   viewedSince(p: ConnectorPrincipal, since: string | null, limit: number): Promise<{ id: string; viewedAt: string }[]>;
+  /**
+   * ファイルかフォルダの共有を読む（書き出しの置き場が社外に届くかを確かめる。仕様書 第52.5節）。
+   * 共有ドライブの中なら、共有ドライブのメンバーも含む。見えない・読めないなら `null`（呼ぶ側は社外とみなす）。
+   */
+  permissions(p: ConnectorPrincipal, fileId: string): Promise<DrivePermission[] | null>;
+}
+
+/** ドライブの共有 1 つ（仕様書 第52.5節）。 */
+export interface DrivePermission {
+  type: 'user' | 'group' | 'domain' | 'anyone';
+  /** 人・グループのメールアドレス（無ければ `null`）。 */
+  email: string | null;
+  /** 共有したドメイン（種類 `domain` のとき）。 */
+  domain: string | null;
+  role: string;
 }
 
 /** 会社の中の人（Google Workspace のディレクトリ）。 */
