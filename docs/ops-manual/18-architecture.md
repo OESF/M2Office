@@ -136,6 +136,7 @@ M2Office の 3 つのプログラムは、専用の利用者 `m2office` で動�
 | 入口の守りと VPN の様子を集める仕組み | 第 13 章 | `deploy/vps/edge/` |
 | M2Office の 3 つのプログラムとデータベース | 第 13 章 | `deploy/vps/setup.sh`・`deploy/vps/systemd/`・`deploy/vps/m2office.env.template` |
 | 更新 | 第 13 章 手順 8 | `deploy/vps/update.sh` |
+| Node.js | 第 13 章 手順 8.1 | なし（`setup.sh` が入れた NodeSource の apt の置き場から上げる） |
 | 社外バックアップ | 第 13 章 手順 9・第 17 章 | `deploy/vps/backup/` |
 | 紹介のページ | 第 13 章「紹介のページを公開する」 | なし |
 

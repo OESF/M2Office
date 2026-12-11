@@ -219,6 +219,30 @@ sudo /opt/m2office/app/deploy/vps/update.sh --tag <リリースのタグ> --allo
 - 最後に「deploy/vps の雛形が変わっています」と出たら、`setup.sh` を走らせ直します（前の答えのまま Enter で進めます）
 - 記録は `/var/log/m2office/update.log` に残ります
 
+### 手順 8.1 Node.js を上げる
+
+Node.js は、`setup.sh` が NodeSource の apt の置き場（24 系）から入れています。M2Office の版とは別に上げます。上げるのは、次のどちらかのときです。
+
+- 稼働状況（[第 7 章](07-server.md)）の稼働環境に「セキュリティの修正があります（v24.24.0 以上に更新してください）」と赤く出たとき
+- Node.js のセキュリティの発表（https://nodejs.org/en/blog/vulnerability）があったとき
+
+```bash
+# 求める版（赤い表示に出る版）が置き場に来ているかを確かめる。「Candidate:」を見る
+sudo apt-get update && apt-cache policy nodejs
+# 来ていれば上げる
+sudo apt-get install --only-upgrade -y nodejs
+node -v
+# M2Office を新しい Node.js で動かし直す（m2office-signup は置いていれば）
+sudo systemctl restart m2office-api m2office-worker m2office-ops
+systemctl cat m2office-signup >/dev/null 2>&1 && sudo systemctl restart m2office-signup
+```
+
+- 「Candidate:」が求める版より古ければ、NodeSource にまだ来ていません。数日おいて確かめ直します。待つ間も M2Office は止まらず、稼働状況に赤く出続けるだけです
+- 続けて M2Office を更新する（手順 8）ときは、起動し直しは要りません。`update.sh` が止めて起動し直します
+- 地図の位置を引く道具（手順 10）を入れていれば、`sudo systemctl restart m2office-geocoder` も行います
+- 確かめ: 稼働状況の稼働環境で、API とワーカーの Node.js が新しい版になり、赤い表示が消えていること
+- 系（24 から 26 など）は、この手順では変わりません。運営が `setup.sh` の `NODE_MAJOR` を変えた版を出したら、`setup.sh` を走らせ直します（入っている系が違えば入れ替えます）
+
 ### 手順 9. 社外バックアップを入れる（Google Cloud Storage）
 
 データベースとファイルのバックアップを、Google Cloud Storage の東京へ送ります（仕様書 第20.4.6節「控え」、ADR-0120）。**顧客を入れる前に入れます。** Google Cloud の用意は運営の管理者のアカウント（2 段階の認証）で行い、VPS には読み書きだけの鍵を置きます。
