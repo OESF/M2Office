@@ -10144,5 +10144,63 @@ console.log('\n■ 145. 宣言で作る拡張機能の M3-1（予定表・かん
   }
 }
 
+console.log('\n■ 146. 宣言で作る拡張機能の M3-2（閉じた箱の計算・囲いの文書・見本の結果・会社の境界。第50.19.8節）');
+{
+  const { default: JSZip } = await import('jszip');
+  const EXT = 'skill.smoke-calc';
+  const zip = new JSZip();
+  zip.file('SKILL.md', ['---', 'name: smoke-calc', 'description: 確認用の計算', 'metadata:', `  m2office-id: ${EXT}`, '  version: "1.0.0"', '---', '', '# 確認用の計算', '', '画面の計算で使う。', ''].join('\n'));
+  const decl = (examples) => JSON.stringify({ name: '2 倍', inputs: [{ key: 'x', name: 'x', type: 'number', required: true }], outputs: [{ key: 'y', name: 'y', type: 'number' }], ...(examples ? { examples } : {}) });
+  zip.file('calc/twice.json', decl([{ input: { x: 2 }, expect: { y: 4 }, source: '確認用の値' }]));
+  zip.file('calc/twice.js', 'function calculate(input) { return { y: input.x * 3 }; }');
+  zip.file('calc/plain.json', decl(null));
+  zip.file('calc/plain.js', 'function calculate(input) { return { y: input.x * 2 }; }');
+  const raw = (tenant, path, init = {}) => fetch(`${API}${path}`, { ...init, headers: { 'x-tenant': tenant, 'x-user': `member@${tenant === 'a' ? 'alpha' : 'beta'}.example.jp`, ...(init.headers ?? {}) } });
+  try {
+    const imp = await call('a', '/v1/admin/extensions/import', { method: 'POST', body: await zip.generateAsync({ type: 'uint8array' }), headers: { 'content-type': 'application/octet-stream' } });
+    const inst = await call('a', `/v1/admin/extensions/${EXT}/install`, { method: 'POST', body: JSON.stringify({ consent: true }) });
+    imp.status === 200 && inst.status < 300 ? ok('表の無い、閉じた箱の計算だけの拡張機能を取り込んで入れられる') : ng('取り込めない', `${imp.status} ${JSON.stringify(imp.body).slice(0, 300)} ${inst.status}`);
+    const list = async () => (await call('a', '/v1/extension-apps', {}, 'member')).body?.apps?.find((x) => x.id === EXT);
+    const app = await list();
+    const twice = app?.calcs?.find((c) => c.key === 'twice');
+    const plain = app?.calcs?.find((c) => c.key === 'plain');
+    app && app.tables.length === 0 && twice?.state === 'checking' && plain?.state === 'unverified' && /^[0-9a-f]{64}$/.test(twice.hash ?? '')
+      ? ok('計算の一覧: 見本のあるものは「確かめ中」、見本の無いものは「確かめられていない」') : ng('計算の一覧が違う', JSON.stringify(app).slice(0, 400));
+    !JSON.stringify(app ?? {}).includes('input.x * 3') ? ok('一覧は計算の本体を返さない') : ng('一覧が計算の本体を返した');
+    const frame = await raw('a', `/v1/extension-apps/${EXT}/calcs/twice/frame`);
+    const csp = frame.headers.get('content-security-policy') ?? '';
+    const html = await frame.text();
+    frame.status === 200 && /^sandbox allow-scripts;/.test(csp) && /connect-src 'none'/.test(csp) && !/allow-same-origin/.test(csp) && html.includes('input.x * 3') && frame.headers.get('cache-control') === 'no-store'
+      ? ok('囲いの文書: 外と通信できない見出しを付けて、計算を入れて返す') : ng('囲いの文書が違う', `${frame.status} ${csp}`);
+    const otherFrame = await raw('b', `/v1/extension-apps/${EXT}/calcs/twice/frame`);
+    otherFrame.status === 404 ? ok('ほかの会社からは囲いの文書（計算の本体）を読めない') : ng(`ほかの会社から読めた（${otherFrame.status}）`);
+    const post = (tenant, key, body) => call(tenant, `/v1/extension-apps/${EXT}/calcs/${key}/checks`, { method: 'POST', body: JSON.stringify(body) }, 'member');
+    const stale = await post('a', 'twice', { version: app.version, hash: '0'.repeat(64), passed: true, failures: [] });
+    stale.status === 409 ? ok('指紋が今と違う結果は残さない（409）') : ng(`古い中身の結果を受け取った（${stale.status}）`);
+    const other = await post('b', 'twice', { version: app.version, hash: twice.hash, passed: true, failures: [] });
+    other.status === 404 ? ok('ほかの会社からは結果を残せない') : ng(`ほかの会社から残せた（${other.status}）`);
+    const noEx = await post('a', 'plain', { version: app.version, hash: plain.hash, passed: true, failures: [] });
+    noEx.status === 400 ? ok('見本の無い計算の結果は受け取らない') : ng(`見本の無い計算の結果を受け取った（${noEx.status}）`);
+    const failed = await post('a', 'twice', { version: app.version, hash: twice.hash, passed: false, failures: [{ example: 1, expect: { y: 4 }, got: { y: 6 } }] });
+    const again = await post('a', 'twice', { version: app.version, hash: twice.hash, passed: true, failures: [] });
+    failed.status === 200 && failed.body?.recorded === true && failed.body?.revising === false && again.body?.recorded === false
+      ? ok('最初の結果だけを残し、人が書いた計算は自動では直さない') : ng('結果の残し方が違う', `${JSON.stringify(failed.body)} ${JSON.stringify(again.body)}`);
+    const after = (await list())?.calcs?.find((c) => c.key === 'twice');
+    after?.state === 'failed' && after.failures?.[0]?.got?.y === 6 ? ok('合わなかった計算は「使えない」になり、合わなかった値を添える') : ng('状態が変わらない', JSON.stringify(after).slice(0, 300));
+    const notes = (await call('a', '/v1/notifications')).body;
+    JSON.stringify(notes ?? {}).includes('計算「2 倍」は使えません') ? ok('使えないことを、取り込んだ人に知らせる') : ng('知らせが無い', JSON.stringify(notes).slice(0, 300));
+  } finally {
+    await call('a', `/v1/admin/extensions/${EXT}`, { method: 'DELETE' }).catch(() => undefined);
+    const { default: pg } = await import('pg');
+    const owner = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL ?? 'postgres://m2office:m2office@localhost:3105/m2office' });
+    await owner.connect();
+    for (const t of ['extension_calc_checks', 'tenant_extension_versions', 'extension_use_days', 'extension_tidied']) {
+      await owner.query(`delete from ${t} where extension_id = $1`, [EXT]).catch(() => undefined);
+    }
+    await owner.query(`delete from notifications where title like '%の計算「2 倍」は使えません'`).catch(() => undefined);
+    await owner.end();
+  }
+}
+
 console.log('');
 console.log(process.exitCode ? '\x1b[31m一部の確認に失敗しました\x1b[0m' : '\x1b[32mすべての確認を通過しました\x1b[0m');

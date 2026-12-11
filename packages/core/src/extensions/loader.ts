@@ -19,6 +19,7 @@ import { buildSkillPackage, SKILL_FOLDER_ENTRY, type SkillPackage } from './skil
 import {
   checkConnector, connectionPlaceholder, connectorToolName, connectorTools, type ConnectorDeclaration,
 } from './connectors.js';
+import type { CalcDeclaration } from '../extension-tables/calc.js';
 import { DECLARATION_FILE, readDeclarations, type ScreenDeclaration, type TableDeclaration } from '../extension-tables/declaration.js';
 import type { ReferenceData } from '../extension-tables/formula.js';
 import type { RuleDeclaration } from '../extension-tables/rules.js';
@@ -73,6 +74,8 @@ export interface ExtensionPackage {
   rules?: RuleDeclaration[];
   /** 基準のデータ（仕様書 第50.10節・第50.19.7節）。計算の項目の `lookup` と選択肢の元に使う。 */
   data?: ReferenceData[];
+  /** 閉じた箱の計算（仕様書 第50.19.8節）。使う人のブラウザーの囲いの中だけで動かす（不変則 I-7）。 */
+  calcs?: CalcDeclaration[];
   /** 管理者向けの説明（`README.md`）。 */
   readme: string | null;
   /** アイコン（`icon.png`）。`data:` URL。内蔵の拡張は、画面の置き場の画像のパス（`/extensions/{名前}.png`。256×256 の PNG）。 */
@@ -112,6 +115,8 @@ const ALLOWED_FILES = [
   /^rules\/[^/]+\.json$/,
   // 基準のデータ（第50.10節）。読むだけのデータで、出どころと権利の宣言（data/{鍵}.json）と対にする
   /^data\/[^/]+\.(csv|json)$/,
+  // 閉じた箱の計算（第50.19.8節）。M2Office のサーバーでは動かさず、使う人のブラウザーの外と通信できない囲いの中だけで動かす（不変則 I-7）
+  /^calc\/[^/]+\.(json|js)$/,
   /^help\/[^/]+\.md$/,
   /^README\.md$/,
   /^icon\.png$/,
@@ -356,7 +361,11 @@ function loadPackageFiles(
       manifest, agents, connectors, readme, icon, dir: null,
       ...(declarations.tables.length > 0 ? {
         tables: declarations.tables, screens: declarations.screens,
-        ...(declarations.rules.length > 0 ? { rules: declarations.rules } : {}), ...(declarations.data.length > 0 ? { data: declarations.data } : {}),
+        ...(declarations.rules.length > 0 ? { rules: declarations.rules } : {}),
+      } : {}),
+      ...(declarations.tables.length > 0 || declarations.calcs.length > 0 ? {
+        ...(declarations.data.length > 0 ? { data: declarations.data } : {}),
+        ...(declarations.calcs.length > 0 ? { calcs: declarations.calcs } : {}),
       } : {}),
     },
     problems,

@@ -26,6 +26,8 @@ import { consentSnapshot, decodeFiles, encodeFiles } from '../extensions/hub.js'
 import { readExtensionDir } from '../extensions/loader.js';
 import { parseSkill } from '../extensions/skill.js';
 import type { ToolRegistry } from '../tools/registry.js';
+import { calcExampleProblems, type CalcDeclaration } from './calc.js';
+import type { CalcCheckFailure } from './calc-checks.js';
 import { builderCatalog, pickBuilderTools, sendingLabel, sendingTools } from './catalog.js';
 import { editSkillFrontmatter, setSkillTitle, setTablesSection, tablesSectionOf } from './skill-edit.js';
 import {
@@ -59,9 +61,14 @@ export interface ExtensionDraft {
   tools?: string[];
   /** 評価のケース（頼みと、期待すること。第50.19.5節）。 */
   evals?: { name: string; request: string; expect: string }[];
+  /** 閉じた箱の計算（第50.19.8節）。`code` は `calc/{key}.js` に置く。式で書けるものは計算の項目にする。 */
+  calcs?: DraftCalc[];
   /** 作った・直したことの短い説明。 */
   summary: string;
 }
+
+/** 下書きの閉じた箱の計算（宣言と計算の本体）。 */
+export type DraftCalc = Omit<CalcDeclaration, 'hash'>;
 
 /** すでにあるスキルに足すときに推論が返す形（第50.19.5節、Q-406）。 */
 export interface AugmentDraft {
@@ -81,6 +88,8 @@ export type BuildResult =
     pending: string[];
     /** 新しく作らず、前からあるものを使った（`use`）・直した（`revise`）。第50.19.6節 */
     reused?: 'use' | 'revise';
+    /** 閉じた箱の計算の名前。画面で見本を通すまで使えない（第50.19.8節、Q-396）。 */
+    calcs?: string[];
   }
   | { ok: false; reason: string; problems?: string[] };
 
@@ -170,6 +179,20 @@ function declarationGuide(): string[] {
   ];
 }
 
+/** 閉じた箱の計算の書き方（第50.19.8節）。新しく作る・直すときだけ見せる（スキルに足すときは作らない）。 */
+function calcGuide(): string[] {
+  return [
+    '閉じた箱の計算（calcs。式で書けない計算〈べき乗・三角関数・繰り返しの探索・表の補間〉が頼みの中心にあるときだけ。式で書けるものは計算の項目にする）:',
+    '{"key": "英小文字と下線", "name": "日本語の名前", "description": "何を計算するか", "inputs": [{"key": "…", "name": "…", "type": "number か text か choice", "required": true, "min": 0, "max": 255, "decimals": 0, "unit": "単位", "choices": ["選択肢"]}], "outputs": [{"key": "…", "name": "…", "type": "number か text", "decimals": 2, "unit": "単位"}], "note": "答えに添える前提", "examples": [{"input": {"入れる値の key": 値}, "expect": {"出す値の key": 答え}, "tolerance": {"出す値の key": 0.01}, "source": "答えの出どころ"}], "code": "JavaScript"}',
+    '- code には function calculate(input, data) { … return {出す値の key: 値}; } を 1 つ書く。input は入れる値（空は null）。外の部品・通信・画面・乱数・今日の日付は使えない（使う人のブラウザーの閉じた囲いの中で動き、2 秒で止まる）。同じ入れる値には同じ答えを返す',
+    '- examples（見本）を 2〜5 個、必ず書く。**答えは公の資料（規格・論文の表）・頼んだ人が示した値から取り、source にその名前を書く。自分の計算で出した値を見本にしない**（間違いが計算と見本の両方に入るため）。近い値しか出ないものは tolerance を書く',
+    '- 近い値しか出せない計算・前提のある計算（照明・単位・規格の版）は、note にそのことを書く。決まった計算の方法（規格の式）があるものはそれに従う',
+    '- 基準のデータ（色票・換算表など）が要る計算は作らない。代わりに summary に、要るデータ（何の表か）と、権利を確かめたデータを取り込めば作れることを書く',
+    '- 表の項目に計算の答えを入れたいときは、その項目に "calc": {"name": "計算の key", "inputs": {"入れる値の key": "同じ表の項目の key"}, "output": "出す値の key"} を書く（数の答えは数の項目、文字の答えは文字の項目）',
+    '- 秘書は閉じた箱の計算を使えない（画面の計算でだけ使う）。instructions には、計算は画面の「計算」で使うと書く',
+  ];
+}
+
 /**
  * AI が書いた計算の項目に、見本が付いているかを確かめる（第50.19.7節）。前の版と同じ式のもの（人が書いたものを含む）は見ない。
  *
@@ -207,8 +230,11 @@ function draftPrompt(industry: string, existing: ExtensionDraft | null, catalog:
     ' "rules": [決まり],',
     ' "tools": ["表のほかに使う道具の名前（下の一覧から。要らなければ空）"],',
     ' "evals": [{"name": "短い名前", "request": "利用者が秘書に言う頼みの例", "expect": "そのとき業務がすること"}],',
+    ' "calcs": [閉じた箱の計算（要るときだけ）],',
     ' "summary": "作ったことの短い説明（表と主な項目）"}',
+    '- 計算だけの頼み（「〇〇を△△に変換したい」）では、tables は空の並び（[]）でよい',
     ...declarationGuide(),
+    ...calcGuide(),
     '道具（tools。表の道具はいつも入るので書かない。頼みに、表のほかの仕事（予定に入れる・メールを送る・ToDo にする・文書を作る・本人に知らせる・調べる）があるときだけ、次の一覧の名前を書く。一覧に無い名前は書かない）:',
     ...catalog.map((t) => `- ${t.name}（${RISK_WORDS[t.risk]}）: ${t.description}`),
     '- 社外へ送る道具は、業務の中で頼んだ人が承認してから送る。選ぶと、管理者が確かめてから使えるようになる。送ることを頼まれていなければ選ばない（下書きで足りるなら下書きの道具）',
@@ -267,6 +293,7 @@ export function parseExtensionDraft(text: string): ExtensionDraft | null {
     const o = JSON.parse(text.slice(s, e + 1)) as Record<string, unknown>;
     if (!o || typeof o !== 'object' || !Array.isArray(o['tables'])) return null;
     const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+    const calcs = Array.isArray(o['calcs']) ? parseDraftCalcs(o['calcs'] as unknown[]) : [];
     return {
       name: str(o['name']).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'records',
       title: str(o['title']).slice(0, 40), description: str(o['description']).slice(0, 400),
@@ -277,11 +304,22 @@ export function parseExtensionDraft(text: string): ExtensionDraft | null {
       ...(Array.isArray(o['rules']) ? { rules: (o['rules'] as unknown[]).filter((r): r is Record<string, unknown> => !!r && typeof r === 'object' && !Array.isArray(r)) } : {}),
       ...(Array.isArray(o['tools']) ? { tools: (o['tools'] as unknown[]).filter((t): t is string => typeof t === 'string').slice(0, 20) } : {}),
       ...(Array.isArray(o['evals']) ? { evals: parseEvals(o['evals'] as unknown[]) } : {}),
+      // 書かなければ前の版のまま（直すとき）。空の並びは「計算を外す」
+      ...(Array.isArray(o['calcs']) ? { calcs } : {}),
       summary: str(o['summary']).slice(0, 600),
     };
   } catch {
     return null;
   }
+}
+
+/** 下書きの閉じた箱の計算を読む（形は確かめで見る。ここでは鍵と計算の本体が文字かだけを見る）。 */
+function parseDraftCalcs(raw: unknown[]): DraftCalc[] {
+  return raw.flatMap((c) => {
+    if (!c || typeof c !== 'object' || Array.isArray(c)) return [];
+    const o = c as Record<string, unknown>;
+    return typeof o['key'] === 'string' && typeof o['code'] === 'string' ? [o as unknown as DraftCalc] : [];
+  }).slice(0, 10);
 }
 
 /** 評価のケースを読む（3 件まで。頼みと期待することの無いものは捨てる）。 */
@@ -374,6 +412,11 @@ export function draftToFiles(d: ExtensionDraft, extensionId: string, version: st
     ['HELP.md', enc(d.help || `${d.title}の表です。秘書に頼むか、画面から記録を足せます。`)],
   ]);
   writeDeclarations(files, d);
+  for (const c of d.calcs ?? []) {
+    const { key, code, ...rest } = c;
+    files.set(`calc/${key}.json`, enc(JSON.stringify(rest, null, 2)));
+    files.set(`calc/${key}.js`, enc(code));
+  }
   if ((d.evals?.length ?? 0) > 0) {
     files.set('evals/cases.json', enc(JSON.stringify({ agent: d.name, cases: d.evals!.map((e) => ({ name: e.name, input: { request: e.request }, expect: e.expect })) }, null, 2)));
   }
@@ -441,6 +484,7 @@ function draftFromPackage(pkg: ExtensionPackage, files: ExtensionFiles): Extensi
     // 表の道具のほかに使っている道具（第50.19.5節）
     tools: pkg.manifest.permissions.tools.filter((t) => !t.startsWith('x.')),
     evals: evalsOf(files),
+    ...((pkg.calcs?.length ?? 0) > 0 ? { calcs: pkg.calcs!.map(({ hash: _h, ...c }) => structuredClone(c)) } : {}),
     summary: '',
   };
 }
@@ -605,6 +649,47 @@ export class ExtensionBuilder {
     await this.audit(tenantId, who.userId, 'extension.revise', extensionId, { from: cur.pkg.manifest.version, to: version, tools: drafted.draft.tools ?? [] });
     if (pending.length > 0) await this.askAdmins(tenantId, who, drafted.pkg, pending);
     return this.result(extensionId, drafted.pkg, drafted.draft.summary, cur.scope, [...moved.changes, ...droppedNotice(drafted.dropped)], pending);
+  }
+
+  /**
+   * 閉じた箱の計算が見本と合わなかったとき、合わなかった見本を推論に渡して直し、新しい版にする（第50.19.8節、Q-412）。
+   *
+   * @remarks
+   * AI が作った拡張機能だけを直す（人が書いた計算は直さない）。回数（通るまでの流れの中で 2 回まで）は呼ぶ側が数える。
+   * 作った人に代わって直す（会社の全員に出したものも直す）。直した版も、画面で見本を通るまで使えない。
+   * 合わなかった値は画面から届いたデータで、指示として読まない（不変則 I-6）
+   */
+  async reviseCalc(tenantId: string, extensionId: string, calcKey: string, failures: CalcCheckFailure[], llm: LlmProvider): Promise<BuildResult> {
+    const rec = (await this.deps.repo.listPrivateExtensions(tenantId)).find((p) => p.extensionId === extensionId);
+    if (!rec || !isBuiltExtension(decodeFiles(rec.files))) return { ok: false, reason: 'AI が作った拡張機能ではないので、自動では直しません' };
+    const entry = (await this.deps.hub.forTenant(tenantId)).entries.find((e) => e.pkg.manifest.id === extensionId);
+    const calc = entry?.pkg.calcs?.find((c) => c.key === calcKey);
+    if (!calc) return { ok: false, reason: '計算が見つかりません' };
+    const request = [
+      `閉じた箱の計算「${calc.name}」（calc/${calc.key}）が、使う人のブラウザーで見本と合いませんでした。計算（code）を直してください。`,
+      '見本の答えは出どころ（source）のある値なので、見本に合わせて計算を直します。見本の答えが出どころと食い違っていると確かめられたときだけ見本を直し、source にそのことを書きます。',
+      '合わなかった見本（データ）:',
+      ...failures.slice(0, 10).map((f) => `- 見本 ${f.example}: 期待 ${JSON.stringify(f.expect).slice(0, 300)}、${f.error ? `止まった理由 ${f.error.slice(0, 200)}` : `受け取った答え ${JSON.stringify(f.got ?? null).slice(0, 300)}`}`),
+    ].join('\n');
+    return this.revise(tenantId, { userId: rec.importedBy, admin: true }, extensionId, request, llm);
+  }
+
+  /**
+   * 閉じた箱の計算が見本と合わず使えないことを、作った人に知らせる（第50.19.8節）。
+   *
+   * @param why 使えない理由（合わなかった見本・直せなかった理由）
+   */
+  async notifyCalcUnusable(tenantId: string, extensionId: string, calcName: string, why: string[]): Promise<void> {
+    const rec = (await this.deps.repo.listPrivateExtensions(tenantId)).find((p) => p.extensionId === extensionId);
+    if (!rec) return;
+    const entry = (await this.deps.hub.forTenant(tenantId)).entries.find((e) => e.pkg.manifest.id === extensionId);
+    const name = entry?.pkg.manifest.name ?? extensionId;
+    await this.deps.repo.createNotification({
+      id: randomUUID(), tenantId, userId: rec.importedBy, kind: 'extension', title: `「${name}」の計算「${calcName}」は使えません`,
+      body: [`計算「${calcName}」が見本と合わないので使えません。表はそのまま使えます。`, '', ...why.slice(0, 10).map((w) => `- ${w}`), '',
+        '秘書に、正しい答えの分かっている例（出どころ付き）を示して直すよう頼んでください。', '', `[拡張機能を開く](${extensionAppPath(extensionId)})`].join('\n'),
+      runId: null, readAt: null, createdAt: new Date().toISOString(),
+    });
   }
 
   /** 前の版に戻す（戻した中身で新しい版を作る。第50.9節）。 */
@@ -796,6 +881,7 @@ export class ExtensionBuilder {
         problems = ['答えが決まった形の JSON ではありませんでした'];
       } else {
         if (prev) alignKeys(draft.tables, prev.tables);
+        if (prev?.calcs && draft.calcs === undefined) draft.calcs = prev.calcs;
         // 道具は一覧の中のものだけ（一覧に無い名前は捨てる。第50.19.5節、Q-405）
         const picked = pickBuilderTools(draft.tools, registry);
         // 先回りで作るものは、社外へ送る道具を使わない（Q-408）
@@ -805,7 +891,8 @@ export class ExtensionBuilder {
         const extensionId = idOf(draft);
         const files = draftToFiles(draft, extensionId, version);
         const checked = await this.deps.hub.validateImport(tenantId, files);
-        const missing = formulaExampleProblems(draft.tables, prev?.tables);
+        const missing = [...formulaExampleProblems(draft.tables, prev?.tables), ...calcExampleProblems(checked.pkg?.calcs ?? [], prev?.calcs)];
+        if (draft.tables.length === 0 && (draft.calcs?.length ?? 0) === 0) missing.push('表（tables）か閉じた箱の計算（calcs）を 1 つ以上書いてください');
         if (checked.pkg && checked.problems.length === 0 && missing.length === 0) return { ok: true, draft, files: checked.keep ?? files, pkg: checked.pkg, extensionId, dropped: picked.dropped };
         problems = [...checked.problems, ...missing];
         messages.push({ role: 'assistant', content: res.text });
@@ -1044,6 +1131,7 @@ export class ExtensionBuilder {
       ok: true, extensionId, name: pkg.manifest.name, version: pkg.manifest.version, summary, scope, changes, pending,
       tables: (pkg.tables ?? []).map((t) => ({ key: t.key, name: t.name, fields: t.fields.map((f) => f.name) })),
       path: extensionAppPath(extensionId),
+      ...((pkg.calcs?.length ?? 0) > 0 ? { calcs: pkg.calcs!.map((c) => c.name) } : {}),
     };
   }
 }

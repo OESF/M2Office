@@ -47,6 +47,7 @@ export const extensionsBuild: Tool = {
   description: '頼み（request）から、表・画面・スキル・ヘルプを持つ拡張機能を作り、自社専用として入れる。request は本人の頼みを要約せずに渡す。'
     + '返す path が画面の道。summary・tables をそのまま伝える。pending が空でなければ、社外へ送る道具を使うので管理者が確かめてから使えると伝える。'
     + 'reused が use なら新しく作らず前からあるものを使う、revise なら前からあるものを直した（changes をそのまま伝える）。'
+    + 'calcs（閉じた箱の計算の名前）があれば、その計算は画面（path）で切り替えて使い、見本で確かめ終わるまで使えないと伝える。秘書は閉じた箱の計算をしない。'
     + '本人が「新しく作って」「別に作って」と言ったときだけ fresh を true にする。ok が false なら reason と problems を伝える',
   args: {
     properties: {

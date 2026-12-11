@@ -1,0 +1,144 @@
+{
+  "name": "色差 ΔE00",
+  "description": "2 つの L*a*b* の色差（CIEDE2000）",
+  "inputs": [
+    {
+      "key": "l1",
+      "name": "1 つ目の L*",
+      "type": "number",
+      "required": true,
+      "decimals": 4
+    },
+    {
+      "key": "a1",
+      "name": "1 つ目の a*",
+      "type": "number",
+      "required": true,
+      "decimals": 4
+    },
+    {
+      "key": "b1",
+      "name": "1 つ目の b*",
+      "type": "number",
+      "required": true,
+      "decimals": 4
+    },
+    {
+      "key": "l2",
+      "name": "2 つ目の L*",
+      "type": "number",
+      "required": true,
+      "decimals": 4
+    },
+    {
+      "key": "a2",
+      "name": "2 つ目の a*",
+      "type": "number",
+      "required": true,
+      "decimals": 4
+    },
+    {
+      "key": "b2",
+      "name": "2 つ目の b*",
+      "type": "number",
+      "required": true,
+      "decimals": 4
+    }
+  ],
+  "outputs": [
+    {
+      "key": "de",
+      "name": "ΔE00",
+      "type": "number",
+      "decimals": 2
+    }
+  ],
+  "note": "CIEDE2000（CIE 142-2001）で、重みは kL = kC = kH = 1 です。",
+  "examples": [
+    {
+      "input": {
+        "l1": 50,
+        "a1": 2.6772,
+        "b1": -79.7751,
+        "l2": 50,
+        "a2": 0,
+        "b2": -82.7485
+      },
+      "expect": {
+        "de": 2.0425
+      },
+      "tolerance": {
+        "de": 0.0001
+      },
+      "source": "Sharma, Wu, Dalal (2005) の CIEDE2000 の試験データ（表 1）"
+    },
+    {
+      "input": {
+        "l1": 50,
+        "a1": 3.1571,
+        "b1": -77.2803,
+        "l2": 50,
+        "a2": 0,
+        "b2": -82.7485
+      },
+      "expect": {
+        "de": 2.8615
+      },
+      "tolerance": {
+        "de": 0.0001
+      },
+      "source": "Sharma, Wu, Dalal (2005) の CIEDE2000 の試験データ（表 1）"
+    },
+    {
+      "input": {
+        "l1": 50,
+        "a1": 2.8361,
+        "b1": -74.02,
+        "l2": 50,
+        "a2": 0,
+        "b2": -82.7485
+      },
+      "expect": {
+        "de": 3.4412
+      },
+      "tolerance": {
+        "de": 0.0001
+      },
+      "source": "Sharma, Wu, Dalal (2005) の CIEDE2000 の試験データ（表 1）"
+    },
+    {
+      "input": {
+        "l1": 50,
+        "a1": 0,
+        "b1": 0,
+        "l2": 50,
+        "a2": -1,
+        "b2": 2
+      },
+      "expect": {
+        "de": 2.3669
+      },
+      "tolerance": {
+        "de": 0.0001
+      },
+      "source": "Sharma, Wu, Dalal (2005) の CIEDE2000 の試験データ（表 1）"
+    },
+    {
+      "input": {
+        "l1": 50,
+        "a1": 2.5,
+        "b1": 0,
+        "l2": 73,
+        "a2": 25,
+        "b2": -18
+      },
+      "expect": {
+        "de": 27.1492
+      },
+      "tolerance": {
+        "de": 0.0001
+      },
+      "source": "Sharma, Wu, Dalal (2005) の CIEDE2000 の試験データ（表 1）"
+    }
+  ]
+}

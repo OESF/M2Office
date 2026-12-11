@@ -166,13 +166,13 @@ function ScanPage({ me, app, table: t }: { me: Me; app: ExtApp; table: ExtTable 
       )}
 
       {step.kind === 'edit' && (
-        <RecordForm app={app} table={t} initial={step.hit.record} onCancel={back} onSaved={(r) => done(`${r.title}: 保存しました`)} />
+        <RecordForm app={app} table={t} initial={step.hit.record} mobile onCancel={back} onSaved={(r) => done(`${r.title}: 保存しました`)} />
       )}
 
       {step.kind === 'add' && (
         <>
           <p className="m-flow-title">{step.title}</p>
-          <RecordForm app={app} table={step.table} initial={null} preset={step.preset} onlyRequired onCancel={back}
+          <RecordForm app={app} table={step.table} initial={null} preset={step.preset} onlyRequired mobile onCancel={back}
             onSaved={(r) => done(`${r.title}: 足しました`)} />
         </>
       )}

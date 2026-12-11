@@ -340,6 +340,33 @@ export interface ExtField {
   decimals?: number;
   unit?: string;
   table?: string;
+  /** 閉じた箱の計算の結び付け（入力の画面の「計算して入れる」。仕様書 第50.19.8節）。 */
+  calc?: { name: string; inputs: Record<string, string>; output: string };
+}
+
+/** 閉じた箱の計算（仕様書 第50.19.8節）。計算の本体は囲いの文書だけが持つ。 */
+export interface ExtCalc {
+  key: string;
+  name: string;
+  description: string;
+  inputs: { key: string; name: string; type: 'number' | 'text' | 'choice'; required?: boolean; min?: number; max?: number; decimals?: number; unit?: string; choices?: string[] }[];
+  outputs: { key: string; name: string; type: 'number' | 'text'; decimals?: number; unit?: string }[];
+  /** 答えに添える前提。 */
+  note: string;
+  examples: { input: Record<string, unknown>; expect: Record<string, unknown>; tolerance?: Record<string, number>; source?: string }[];
+  /** 計算・宣言・使う基準のデータの指紋。 */
+  hash: string;
+  /** 見本の無いもの（unverified）・いまの中身で見本を通していない（checking）・通った（passed）・合わなかった（failed）。 */
+  state: 'unverified' | 'checking' | 'passed' | 'failed';
+  failures?: ExtCalcFailure[];
+}
+
+/** 合わなかった見本 1 つ。 */
+export interface ExtCalcFailure {
+  example: number;
+  expect: Record<string, unknown>;
+  got?: Record<string, unknown> | null;
+  error?: string;
 }
 
 /** 宣言で作る拡張機能の表と、その画面（仕様書 第50.5節）。 */
@@ -394,7 +421,11 @@ export interface ExtApp {
   origin: string;
   /** 使っていないので左のメニューから外している（使えば戻る。仕様書 第50.19.6節）。 */
   tidied?: boolean;
+  /** 版（見本を通した結果を残すときに添える）。 */
+  version: string;
   tables: ExtTable[];
+  /** 閉じた箱の計算（仕様書 第50.19.8節）。 */
+  calcs: ExtCalc[];
 }
 
 /** 表の記録 1 件。人・参照・ファイルの名前は `labels`（ID → 名前）。 */
@@ -2042,6 +2073,11 @@ export const api = {
     own: () => call<{ extensions: OwnExtension[] }>('/extension-apps/own'),
     people: () => call<{ items: { id: string; name: string }[] }>('/extension-apps/people'),
     share: (ext: string, to: 'all' | 'me') => call<{ ok: true; scope: 'all' | 'me' }>(`/extension-apps/${encodeURIComponent(ext)}/share`, { method: 'POST', body: JSON.stringify({ to }) }),
+    /** 閉じた箱の計算の囲いの文書の道（`<iframe sandbox="allow-scripts">` の src）。 */
+    calcFrameUrl: (ext: string, calc: string) => `/v1/extension-apps/${encodeURIComponent(ext)}/calcs/${encodeURIComponent(calc)}/frame`,
+    /** 見本を通した結果を残す（仕様書 第50.19.8節）。 */
+    calcCheck: (ext: string, calc: string, body: { version: string; hash: string; passed: boolean; failures: ExtCalcFailure[] }) =>
+      call<{ recorded: boolean; revising?: boolean }>(`/extension-apps/${encodeURIComponent(ext)}/calcs/${encodeURIComponent(calc)}/checks`, { method: 'POST', body: JSON.stringify(body) }),
     rollback: (ext: string, version: string) => call<{ ok: true; version: string; summary: string; changes: string[] }>(`/extension-apps/${encodeURIComponent(ext)}/rollback`, { method: 'POST', body: JSON.stringify({ version }) }),
     records: (ext: string, table: string, q: { q?: string; filters?: Record<string, unknown>; sort?: string; dir?: 'asc' | 'desc'; offset?: number; limit?: number; sums?: string[]; deleted?: boolean }) => {
       const p = new URLSearchParams();

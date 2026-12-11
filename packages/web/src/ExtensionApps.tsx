@@ -3,6 +3,7 @@
  * 詳細（全部の項目・変えた記録・参照している記録と参照されている記録）・入力を作る。表が 2 つ以上なら上で切り替える。
  * 一覧のほかに、予定表・かんばん・グラフに切り替えられる（同じ検索と絞り込みが効く。第50.19.7節。中身は ExtensionViews.tsx）。
  * 計算の項目は式で計算した値を出すだけで、入力には出さない。
+ * 閉じた箱の計算は、表と並べて切り替える（`/x/{拡張機能}/calc/{計算}`。中身は ExtensionCalc.tsx）。結び付けた項目には、入力に「計算して入れる」を出す（第50.19.8節）。
  *
  * 見た目は M2Office の部品のまま。宣言で色や大きさは変えない。説明の文は常に出さない（原則 u11。説明は HELP.md）。
  * 記録の中身は利用者が書いたデータとして、文字のまま出す（HTML として解釈しない）。
@@ -11,6 +12,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, describeError, type ExtApp, type ExtField, type ExtRecordView, type ExtTable } from './api.js';
 import { BackButton } from './back-button.js';
+import { CalcSandbox, normalizeInput, verifyCalc } from './calc-runner.js';
+import { CalcScreen } from './ExtensionCalc.js';
 import { BoardPart, CalendarPart, ChartPart } from './ExtensionViews.js';
 import { PAGE_SIZE, Pager } from './Pager.js';
 
@@ -45,27 +48,33 @@ export function valueText(f: ExtField, v: unknown, labels: Record<string, string
 /** 拡張機能 1 つの画面。 */
 export function ExtensionApp({ app, table, recordId, onOpen, changeKey }: {
   app: ExtApp;
-  /** 開いている表の鍵。`null` なら最初の表。 */
+  /** 開いている表の鍵。`null` なら最初の表。`calc` なら閉じた箱の計算（`recordId` が計算の鍵）。 */
   table: string | null;
   recordId: string | null;
   onOpen: (table: string | null, recordId: string | null) => void;
   /** 秘書が記録を変え終えるたびに変わる値。変わったら読み直す。 */
   changeKey: string;
 }) {
-  const t = app.tables.find((x) => x.key === table) ?? app.tables[0];
+  // 閉じた箱の計算（表が無ければ最初の計算）
+  const calc = table === 'calc' ? app.calcs.find((x) => x.key === recordId) : app.tables.length === 0 && !table ? app.calcs[0] : undefined;
+  const t = calc ? undefined : app.tables.find((x) => x.key === table) ?? app.tables[0];
   const [qr, setQr] = useState<string | null>(null);
   useEffect(() => () => { if (qr) URL.revokeObjectURL(qr); }, [qr]);
-  if (!t) return <p className="muted">表がありません。</p>;
+  if (!t && !calc) return <p className="muted">{table === 'calc' ? 'この計算は見つかりません。' : '表がありません。'}</p>;
   // スマホのページ（バーコードの項目のある表。第50.5.1節）があれば、開く QR を出せるようにする
   const mobile = app.tables.some((x) => x.mobile);
+  const tabs = app.tables.length + app.calcs.length > 1;
   return (
     <div className="xa">
-      {(app.tables.length > 1 || mobile) && !recordId && (
+      {(tabs || mobile) && (calc || !recordId) && (
         <div className="row wrap xa-tabs">
-          {app.tables.length > 1 && (
+          {tabs && (
             <div className="row wrap" role="tablist">
               {app.tables.map((x) => (
-                <button key={x.key} role="tab" aria-selected={x.key === t.key} className={x.key === t.key ? 'btn small' : 'btn ghost small'} onClick={() => onOpen(x.key, null)}>{x.name}</button>
+                <button key={x.key} role="tab" aria-selected={x.key === t?.key} className={x.key === t?.key ? 'btn small' : 'btn ghost small'} onClick={() => onOpen(x.key, null)}>{x.name}</button>
+              ))}
+              {app.calcs.map((x) => (
+                <button key={`calc:${x.key}`} role="tab" aria-selected={x.key === calc?.key} className={x.key === calc?.key ? 'btn small' : 'btn ghost small'} onClick={() => onOpen('calc', x.key)}>{x.name}</button>
               ))}
             </div>
           )}
@@ -85,9 +94,11 @@ export function ExtensionApp({ app, table, recordId, onOpen, changeKey }: {
           </div>
         </div>
       )}
-      {recordId
-        ? <RecordDetail key={`${t.key}:${recordId}`} app={app} table={t} id={recordId} onOpen={onOpen} changeKey={changeKey} />
-        : <RecordList key={t.key} app={app} table={t} onOpen={(id) => onOpen(t.key, id)} changeKey={changeKey} />}
+      {calc
+        ? <CalcScreen key={`calc:${calc.key}:${calc.hash}`} app={app} calc={calc} />
+        : t && (recordId
+          ? <RecordDetail key={`${t.key}:${recordId}`} app={app} table={t} id={recordId} onOpen={onOpen} changeKey={changeKey} />
+          : <RecordList key={t.key} app={app} table={t} onOpen={(id) => onOpen(t.key, id)} changeKey={changeKey} />)}
     </div>
   );
 }
@@ -395,9 +406,11 @@ function History({ app, table: t, id, labels }: { app: ExtApp; table: ExtTable; 
  * @param preset 足すときに先に入れておく値（読んだバーコード・読んだ記録への参照）。入れた項目は尋ねない
  * @param onlyRequired 足すとき、決めていない必須の項目だけを尋ねる（スマホのページ）
  */
-export function RecordForm({ app, table: t, initial, onCancel, onSaved, preset, onlyRequired }: {
+export function RecordForm({ app, table: t, initial, onCancel, onSaved, preset, onlyRequired, mobile }: {
   app: ExtApp; table: ExtTable; initial: ExtRecordView | null; onCancel: () => void; onSaved: (r: ExtRecordView) => void;
   preset?: Record<string, unknown>; onlyRequired?: boolean;
+  /** スマホのページで使う（閉じた箱の計算の「計算して入れる」を出さない。第50.19.8節）。 */
+  mobile?: boolean;
 }) {
   // 計算の項目は式で計算するので入れない（第50.19.7節）
   const all = ordered(t).filter((f) => f.type !== 'formula');
@@ -416,6 +429,33 @@ export function RecordForm({ app, table: t, initial, onCancel, onSaved, preset, 
   const [problems, setProblems] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const missing = fields.some((f) => f.required && isEmpty(values[f.key]) && (f.default === undefined || f.default === null));
+  const [calcing, setCalcing] = useState<string | null>(null);
+  /** 閉じた箱の計算で、同じ記録の項目から値を出して入れる（保存は人が押す。値は保存のときに普通の値と同じに確かめる）。 */
+  const fillByCalc = async (f: ExtField) => {
+    const b = f.calc;
+    const calc = b ? app.calcs.find((x) => x.key === b.name) : undefined;
+    if (!b || !calc) return;
+    setProblems([]);
+    setCalcing(f.key);
+    try {
+      const verdict = await verifyCalc(app, calc);
+      if (!verdict.usable) { setProblems([`計算「${calc.name}」: ${verdict.reason}`]); return; }
+      const input = normalizeInput(calc, Object.fromEntries(Object.entries(b.inputs).map(([ik, fk]) => [ik, values[fk]])));
+      if (!input.ok) { setProblems(input.problems.map((p) => `計算「${calc.name}」: ${p}`)); return; }
+      const box = new CalcSandbox(app.id, calc);
+      try {
+        const r = await box.run(input.values);
+        if (!r.ok) { setProblems([`計算「${calc.name}」: ${r.error}`]); return; }
+        let v = r.output[b.output] ?? null;
+        if (typeof v === 'number' && f.decimals !== undefined) v = Number(v.toFixed(f.decimals));
+        setValues((cur) => ({ ...cur, [f.key]: v }));
+      } finally {
+        box.dispose();
+      }
+    } finally {
+      setCalcing(null);
+    }
+  };
   const save = async () => {
     setBusy(true);
     setProblems([]);
@@ -436,6 +476,9 @@ export function RecordForm({ app, table: t, initial, onCancel, onSaved, preset, 
         <label key={f.key} className="xa-input">
           <span className="small">{f.name}{f.required && <span className="xa-required" aria-label="必須">*</span>}{f.unit ? <span className="muted">（{f.unit}）</span> : null}</span>
           <FieldInput app={app} field={f} value={values[f.key]} labels={initial?.labels ?? {}} onChange={(v) => setValues((cur) => ({ ...cur, [f.key]: v }))} />
+          {!mobile && f.calc && app.calcs.some((x) => x.key === f.calc!.name) && (
+            <button type="button" className="btn ghost small xa-calc-fill" disabled={calcing !== null} onClick={() => void fillByCalc(f)}>{calcing === f.key ? '計算中…' : '計算して入れる'}</button>
+          )}
         </label>
       ))}
       {problems.length > 0 && <ul className="error small" role="alert">{problems.map((p) => <li key={p}>{p}</li>)}</ul>}

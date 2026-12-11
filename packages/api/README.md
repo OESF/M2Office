@@ -440,7 +440,9 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `POST /v1/memos` | 打ったメモを残す（`text`）。秘書の推論が種類・知らせる時刻・期限を読み取る。201 |
 | `POST /v1/memos/audio` | 声のメモ（16 kHz・モノラル・16 ビットの PCM。3 分まで）を文字にして残す。録音は置き場に残さない。録音を文字にできない会社では 400。201 |
 | `POST /v1/memos/:id/(done\|cancel\|reopen\|snooze)` | 済み・やめる・戻す・あとで（`minutes`。省けば 30 分後）。ほかの人・ほかの会社のメモは 404 |
-| `GET /v1/extension-apps` | 本人が使える、表を持つ拡張機能と、表・項目・画面（宣言が無ければ M2Office が決めた列・絞り込み・合計）・スマホのページ（`mobile`。バーコードの項目が無い表は `null`）・使っていないので左のメニューから外しているか（`tidied`。表を読み書きすれば戻る）・予定表・かんばん・グラフ（`screen.views`）。計算の項目は式で計算した値を返し、入れられない。仕様書 第50.5節・第50.19.6節・第50.19.7節 |
+| `GET /v1/extension-apps` | 本人が使える、表を持つ拡張機能と、表・項目・画面（宣言が無ければ M2Office が決めた列・絞り込み・合計）・スマホのページ（`mobile`。バーコードの項目が無い表は `null`）・使っていないので左のメニューから外しているか（`tidied`。表を読み書きすれば戻る）・予定表・かんばん・グラフ（`screen.views`）。計算の項目は式で計算した値を返し、入れられない。表が無く閉じた箱の計算だけを持つものも返す。`calcs` は計算の宣言・見本・指紋（`hash`）と状態（`state`: `unverified` 見本なし・`checking` 確かめ中・`passed`・`failed` と `failures`）で、計算の本体は返さない。仕様書 第50.5節・第50.19.6節・第50.19.7節・第50.19.8節 |
+| `GET /v1/extension-apps/:ext/calcs/:calc/frame` | 閉じた箱の計算を動かす囲いの文書（HTML）。外と通信できない見出し（`Content-Security-Policy: sandbox allow-scripts; … connect-src 'none'`）を付ける。使える人だけ（ほかは 404）。画面は `<iframe sandbox="allow-scripts">` で開く。仕様書 第50.19.8節 |
+| `POST /v1/extension-apps/:ext/calcs/:calc/checks` | 画面が見本を通した結果を残す（`version`・`hash`・`passed`・`failures`）。版か指紋が今と違えば 409。同じ中身の結果がもうあれば残さない（`recorded: false`）。合わず、AI が作ったものなら AI が直す（通るまでの流れの中で 2 回まで。`revising: true`）。直せなければ作った人に知らせる。Q-396・Q-412 |
 | `GET /v1/extension-apps/:ext/tables/:table/groups` | 項目（`group`）の値ごとの件数と、数の項目（`sum`）の合計。日付・日時は `by`（`day`・`month`）でまとめる（日時は日本時間）。検索（`q`）と絞り込み（`filters`）は一覧と同じ。多いものから 50 まで（残りは `rest`）。仕様書 第50.19.7節 |
 | `GET /v1/extension-apps/people` | 人の項目で選べる、会社の利用者（ID と名前だけ） |
 | `GET /v1/extension-apps/own` | 本人が直せる、作った拡張機能と版（一般の利用者は自分が作って自分だけが使うもの、管理者はすべて） |

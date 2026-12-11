@@ -223,7 +223,10 @@ src/extension-tables/ 宣言で作る拡張機能（第50章）。表と画面�
                  builder は作る前に似たものを探して使う・直し、片付けたものを戻す（extensions.restore）。
                  M3-1（第50.19.7節）: 計算の項目の式を読んで計算する（formula。JavaScript として動かさない）、
                  基準のデータ data/*.csv を読む（refdata）、予定表・かんばん・グラフを決める（declaration の viewsFor）、
-                 項目ごとにまとめて数える（service の group・store の group）
+                 項目ごとにまとめて数える（service の group・store の group）。
+                 M3-2（第50.19.8節）: 閉じた箱の計算 calc/{鍵}.json・.js を読んで確かめ、中身の指紋を取り、外と通信できない囲いの文書を作る（calc。
+                 計算はサーバーで動かさない）、見本を通した結果の置き場（calc-checks。PostgreSQL とメモリ）。builder は計算を作り、
+                 見本が合わなければ合わなかった値を渡して直す（reviseCalc）・使えないことを作った人に知らせる
 src/notices/     社内のお知らせ（第10.15節）。置き場（PostgreSQL とメモリ）、宛先・期間・初めて載せたか・済んだ・取り下げ（service.ts）、ツール notices.list。
                  第10.15.1節の届け方（合う Chat のスペースへの投稿・締切の前の知らせ・済んだ人の数・もう知らせない）
 src/machine/     ローカルの形の「サーバー」（status.ts。各部の動き・ディスク・証明書・ローカル AI）とバックアップ（backup.ts。pg_dump と rsync・残す数・戻せるかの確かめ。第8.6.5節・第8.6.7節）と別の置き場のバックアップ（offsite.ts。restic で暗号化して NAS の rest-server（足せるが消せない形）か S3 互換の置き場へ・残す数・毎月の確かめ）と、更新の様子（update.ts。deploy/onsite/update.sh が書いた結果・止める／延ばす印・失敗の知らせ。第8.6.4節）、サーバーの管理者（machine-admin.ts。合言葉のバックアップ・認証アプリの確認コード・署名したログイン状態・間違いが続いたら止める。第8.6.3節）、稼働環境（runtime.ts。API とワーカーが版・Node.js・サーバーの様子（負荷・Swap・ディスクを含む）を runtime_beats に置き、画面の形に組み立てる。macOS の使えるメモリー、Linux と macOS の Swap。API はサーバーの資源の標本を runtime_samples に置き 7 日で消す。第8.6.7.1節・第23.8.7節）

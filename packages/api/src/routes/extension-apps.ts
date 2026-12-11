@@ -1,8 +1,10 @@
 /**
  * @file 宣言で作る拡張機能の表の API（画面が使う。仕様書 第50.4節・第50.5節、ADR-0154）。
  *
- * - `GET /v1/extension-apps` 使える拡張機能のうち、表を持つものと、その表・項目・画面（宣言が無ければ M2Office が決めたもの）。
+ * - `GET /v1/extension-apps` 使える拡張機能のうち、表か閉じた箱の計算を持つものと、その表・項目・画面（宣言が無ければ M2Office が決めたもの）・計算。
  *   使っていないので片付けたもの（`tidied`）は、画面が左のメニューに出さない（第50.19.6節）
+ * - 閉じた箱の計算（第50.19.8節）: `GET …/{拡張機能}/calcs/{計算}/frame` 計算を動かす囲いの文書（外と通信できない見出しを付ける）・
+ *   `POST …/{拡張機能}/calcs/{計算}/checks` 画面が見本を通した結果を残す（合わなければ AI が作ったものは自動で直す。2 回まで）
  * - `GET /v1/extension-apps/{拡張機能}/tables/{表}/records` 見える範囲の記録を探す（検索・絞り込み・並べ替え・ページ送り・合計）
  * - `POST …/records` 足す・`GET …/records/{ID}` 1 件と参照・`PATCH …/records/{ID}` 直す・`DELETE …/records/{ID}` 削除（30 日は戻せる）
  * - `POST …/records/{ID}/restore` 戻す・`GET …/records/{ID}/history` 変えた記録
@@ -23,11 +25,36 @@ import { Hono, type Context } from 'hono';
 import QRCode from 'qrcode';
 import { canUseAgent } from '@m2office/shared';
 import {
+  autoRevisionsSincePass, CALC_FRAME_CSP, calcFrameHtml, isBuiltExtension, decodeFiles, type CalcCheck, type CalcCheckFailure, type CalcDeclaration,
   exportRows, importRows, mobileFor, readSheet, renderSheet, runMobileAction, scanRecords, screenFor, viewsFor, withoutFormulas, type Actor, type ExtensionEntry, type TableRef,
 } from '@m2office/core';
 import type { AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
 import { tenantOrigin } from '../tenant-origin.js';
+
+/**
+ * 画面から届いた、合わなかった見本を整える（数と長さを絞る。中身はデータとして扱う）。
+ *
+ * @param count 見本の数（番号がこの中のものだけを受け取る）
+ */
+function cleanFailures(raw: unknown, count: number): CalcCheckFailure[] {
+  if (!Array.isArray(raw)) return [];
+  const small = (v: unknown) => {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+    const s = JSON.stringify(v);
+    return s.length <= 2000 ? JSON.parse(s) as Record<string, unknown> : null;
+  };
+  return raw.flatMap((f) => {
+    if (!f || typeof f !== 'object') return [];
+    const o = f as Record<string, unknown>;
+    const example = Number(o['example']);
+    if (!Number.isInteger(example) || example < 1 || example > count) return [];
+    return [{
+      example, expect: small(o['expect']) ?? {}, ...(o['got'] !== undefined ? { got: small(o['got']) } : {}),
+      ...(typeof o['error'] === 'string' ? { error: o['error'].slice(0, 300) } : {}),
+    }];
+  }).slice(0, 20);
+}
 
 /** 取り込むファイルの大きさの上限。 */
 const IMPORT_MAX_BYTES = 5 * 1024 * 1024;
@@ -45,13 +72,24 @@ const IMPORT_MAX_ROWS = 5_001;
 export function extensionAppsRoute(deps: AppDeps) {
   const app = new Hono<AppEnv>();
 
-  /** その人が使える、表を持つ拡張機能。 */
+  /** その人が使える、表か閉じた箱の計算を持つ拡張機能。 */
   const appsFor = async (tenantId: string, userId: string): Promise<ExtensionEntry[]> => {
     const [view, settings, groups] = await Promise.all([
       deps.tenantView(tenantId), deps.repo.getTenantSettings(tenantId), deps.repo.listUserGroupIds(tenantId, userId),
     ]);
-    return view.entries.filter((e) => e.active && (e.pkg.tables?.length ?? 0) > 0
+    return view.entries.filter((e) => e.active && ((e.pkg.tables?.length ?? 0) > 0 || (e.pkg.calcs?.length ?? 0) > 0)
       && canUseAgent(settings.access, `${e.pkg.manifest.id}:tables`, userId, groups));
+  };
+
+  /**
+   * 計算の状態（第50.19.8節）。見本の無いものは「確かめられていない計算」で使える。
+   * 見本のあるものは、いまの中身で見本を通るまで「確かめ中」で使えない。
+   */
+  const calcState = (calc: CalcDeclaration, checks: CalcCheck[]): { state: 'unverified' | 'checking' | 'passed' | 'failed'; failures?: CalcCheckFailure[] } => {
+    if ((calc.examples?.length ?? 0) === 0) return { state: 'unverified' };
+    const mine = checks.find((x) => x.calcKey === calc.key && x.hash === calc.hash);
+    if (!mine) return { state: 'checking' };
+    return mine.passed ? { state: 'passed' } : { state: 'failed', failures: mine.failures };
   };
 
   /** 道の拡張機能と表を引く。使えなければ `null`。 */
@@ -76,10 +114,17 @@ export function extensionAppsRoute(deps: AppDeps) {
   app.get('/', async (c) => {
     const { tenant, user } = c.get('ctx');
     const [apps, tidied] = await Promise.all([appsFor(tenant.id, user.id), deps.extensionUsage.tidied(tenant.id)]);
+    const checks = new Map(await Promise.all(apps.filter((e) => (e.pkg.calcs?.length ?? 0) > 0)
+      .map(async (e) => [e.pkg.manifest.id, await deps.extensionCalcChecks.list(tenant.id, e.pkg.manifest.id)] as const)));
     return c.json({
       apps: apps.map((e) => ({
         id: e.pkg.manifest.id, name: e.pkg.manifest.name, description: e.pkg.manifest.description ?? '', icon: e.pkg.icon, origin: e.origin,
-        tidied: tidied.has(e.pkg.manifest.id),
+        tidied: tidied.has(e.pkg.manifest.id), version: e.pkg.manifest.version,
+        // 計算の本体は返さない（囲いの文書だけが持つ）。見本は画面が使うたびに囲いの中で通す
+        calcs: (e.pkg.calcs ?? []).map((k) => ({
+          key: k.key, name: k.name, description: k.description ?? '', inputs: k.inputs, outputs: k.outputs, note: k.note ?? '',
+          examples: k.examples ?? [], hash: k.hash, ...calcState(k, checks.get(e.pkg.manifest.id) ?? []),
+        })),
         tables: (e.pkg.tables ?? []).map((t) => {
           const declared = e.pkg.screens?.find((s) => s.table === t.key);
           const screen = screenFor(t, declared);
@@ -142,6 +187,64 @@ export function extensionAppsRoute(deps: AppDeps) {
     if (body.to !== 'all' && body.to !== 'me') return c.json({ error: 'to に all か me を指定してください' }, 400);
     const r = await deps.extensionBuilder.share(tenant.id, { userId: user.id, admin: user.roles.includes('admin') }, c.req.param('ext'), body.to);
     return r.ok ? c.json(r) : c.json({ error: r.reason }, user.roles.includes('admin') ? 404 : 403);
+  });
+
+  /** 道の拡張機能と閉じた箱の計算を引く。使えなければ `null`。 */
+  const resolveCalc = async (c: Context<AppEnv>): Promise<{ entry: ExtensionEntry; calc: CalcDeclaration } | null> => {
+    const { tenant, user } = c.get('ctx');
+    const entry = (await appsFor(tenant.id, user.id)).find((e) => e.pkg.manifest.id === c.req.param('ext'));
+    const calc = entry?.pkg.calcs?.find((k) => k.key === c.req.param('calc'));
+    return entry && calc ? { entry, calc } : null;
+  };
+
+  /**
+   * 計算を動かす囲いの文書（第50.19.8節）。使える人だけが読める。
+   * 画面は `<iframe sandbox="allow-scripts">` で開き、見出し（CSP）でも外と通信できなくする（不変則 I-7）。
+   */
+  app.get('/:ext/calcs/:calc/frame', async (c) => {
+    const r = await resolveCalc(c);
+    if (!r) return notFound(c);
+    return c.body(calcFrameHtml(r.calc, r.entry.pkg.data ?? []), 200, {
+      'content-type': 'text/html; charset=utf-8', 'content-security-policy': CALC_FRAME_CSP, 'x-content-type-options': 'nosniff',
+      'cache-control': 'no-store', 'referrer-policy': 'no-referrer',
+    });
+  });
+
+  /**
+   * 画面が見本を通した結果を残す（第50.19.8節、Q-396）。版と中身の指紋が、いまのものと同じときだけ残す。
+   * 同じ中身の結果がもうあれば書き直さない。合わず、AI が作ったものなら、通るまでの流れの中で 2 回まで自動で直す（Q-412）。
+   */
+  app.post('/:ext/calcs/:calc/checks', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const r = await resolveCalc(c);
+    if (!r) return notFound(c);
+    const body = await c.req.json<{ version?: unknown; hash?: unknown; passed?: unknown; failures?: unknown }>().catch(() => ({}) as Record<string, unknown>);
+    if (body.version !== r.entry.pkg.manifest.version || body.hash !== r.calc.hash) return c.json({ error: '計算が新しくなりました。開き直してください' }, 409);
+    if (typeof body.passed !== 'boolean') return c.json({ error: 'passed を指定してください' }, 400);
+    if ((r.calc.examples?.length ?? 0) === 0) return c.json({ error: 'この計算には見本がありません' }, 400);
+    const failures = cleanFailures(body.failures, r.calc.examples!.length);
+    if (!body.passed && failures.length === 0) return c.json({ error: '合わなかった見本を指定してください' }, 400);
+    const extensionId = r.entry.pkg.manifest.id;
+    const recorded = await deps.extensionCalcChecks.record(tenant.id, {
+      extensionId, version: r.entry.pkg.manifest.version, calcKey: r.calc.key, hash: r.calc.hash, passed: body.passed, failures: body.passed ? [] : failures, checkedBy: user.id,
+    });
+    if (!recorded || body.passed) return c.json({ recorded });
+    // 合わなかった。AI が作ったものなら直す（通るまでの流れの中で 2 回まで）。直せなければ作った人に知らせる
+    const why = failures.map((f) => (f.error ? `見本 ${f.example}: ${f.error}` : `見本 ${f.example}: 期待 ${JSON.stringify(f.expect)}、計算の答え ${JSON.stringify(f.got ?? null)}`));
+    const history = (await deps.extensionCalcChecks.list(tenant.id, extensionId)).filter((x) => x.calcKey === r.calc.key);
+    const rec = (await deps.repo.listPrivateExtensions(tenant.id)).find((p) => p.extensionId === extensionId);
+    const built = !!rec && isBuiltExtension(decodeFiles(rec.files));
+    const llm = built && autoRevisionsSincePass(history) < 2 ? await deps.ai.llmFor(tenant.id).catch(() => undefined) : undefined;
+    if (!llm) {
+      if (rec) await deps.extensionBuilder.notifyCalcUnusable(tenant.id, extensionId, r.calc.name, why);
+      return c.json({ recorded, revising: false });
+    }
+    await deps.extensionCalcChecks.markAutoRevised(tenant.id, extensionId, r.calc.key, r.calc.hash);
+    // 直すのには時間がかかるので、待たずに返す（直した版は、次に開いた画面が見本を通す）
+    void deps.extensionBuilder.reviseCalc(tenant.id, extensionId, r.calc.key, failures, llm)
+      .then((res) => (res.ok ? undefined : deps.extensionBuilder.notifyCalcUnusable(tenant.id, extensionId, r.calc.name, [...why, `AI が直せませんでした: ${res.reason}`])))
+      .catch((err: unknown) => deps.extensionBuilder.notifyCalcUnusable(tenant.id, extensionId, r.calc.name, [...why, `AI が直せませんでした: ${String((err as Error)?.message ?? err).slice(0, 200)}`]).catch(() => undefined));
+    return c.json({ recorded, revising: true });
   });
 
   /** 前の版に戻す（戻した中身で新しい版を作る。第50.9節）。 */

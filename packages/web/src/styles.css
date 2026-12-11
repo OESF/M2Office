@@ -3421,6 +3421,16 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .xa-input > span:first-child { display: inline-flex; gap: 2px; }
 .xa-required { color: var(--danger); margin-left: 2px; }
 .xa-input input[type="checkbox"] { width: auto; align-self: flex-start; }
+/* 閉じた箱の計算（仕様書 第50.19.8節） */
+.calc-frame { position: absolute; width: 0; height: 0; border: 0; visibility: hidden; }
+.xa-calc { display: flex; flex-direction: column; gap: 10px; max-width: 36em; }
+.xa-calc .row { gap: 8px; align-items: center; }
+.xa-calc-name { margin: 0; font-size: 1.1em; }
+.xa-calc-form { display: flex; flex-direction: column; gap: 8px; }
+.xa-calc-output { display: grid; grid-template-columns: minmax(8em, max-content) 1fr; gap: 4px 16px; margin: 0; }
+.xa-calc-row { display: contents; }
+.xa-calc-row dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 600; }
+.xa-calc-fill { align-self: flex-start; }
 /* 予定表・かんばん・グラフ（仕様書 第50.19.7節） */
 .xa-views { gap: 4px; }
 .xa-cal { display: flex; flex-direction: column; gap: 6px; }

@@ -52,6 +52,7 @@ import { PrintDesigns } from './PrintDesigns.js';
 import { Library } from './Library.js';
 import { Members } from './Members.js';
 import { ExtensionApp } from './ExtensionApps.js';
+import { verifyPending } from './calc-runner.js';
 import { WebReview } from './WebReview.js';
 import { Signage } from './Signage.js';
 import { driveFileIdOf, pickDriveFile } from './google-picker.js';
@@ -408,7 +409,9 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
   const [extAppsLoaded, setExtAppsLoaded] = useState(false);
   const agentIdsKey = agents.map((a) => a.id).join(',');
   useEffect(() => {
-    api.extensionApps.list().then((r) => setExtApps(r.apps)).catch(() => undefined).finally(() => setExtAppsLoaded(true));
+    const load = () => api.extensionApps.list().then((r) => { setExtApps(r.apps); return r.apps; }).finally(() => setExtAppsLoaded(true));
+    // 作った・直した閉じた箱の計算は、開いた画面が後ろで見本を通す（第50.19.8節）。通したら状態を読み直す
+    load().then((apps) => verifyPending(apps)).then((done) => (done ? load() : undefined)).catch(() => undefined);
   }, [doneKey, agentIdsKey]);
   const memberChangeKey = history.filter((h) => h.job?.agentId?.startsWith('members:') && ['completed', 'failed'].includes(h.run.status)).map((h) => `${h.run.id}:${h.run.status}`).join(',');
   const announcementChangeKey = history.filter((h) => h.job?.agentId?.startsWith('announcements:') && ['completed', 'failed', 'rejected', 'cancelled'].includes(h.run.status)).map((h) => `${h.run.id}:${h.run.status}`).join(',');

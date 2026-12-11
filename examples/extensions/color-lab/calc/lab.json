@@ -1,0 +1,110 @@
+{
+  "name": "RGB から L*a*b*",
+  "description": "sRGB の色（0〜255）を CIE L*a*b*（D65）にする",
+  "inputs": [
+    {
+      "key": "r",
+      "name": "R",
+      "type": "number",
+      "required": true,
+      "min": 0,
+      "max": 255,
+      "decimals": 0
+    },
+    {
+      "key": "g",
+      "name": "G",
+      "type": "number",
+      "required": true,
+      "min": 0,
+      "max": 255,
+      "decimals": 0
+    },
+    {
+      "key": "b",
+      "name": "B",
+      "type": "number",
+      "required": true,
+      "min": 0,
+      "max": 255,
+      "decimals": 0
+    }
+  ],
+  "outputs": [
+    {
+      "key": "l",
+      "name": "L*",
+      "type": "number",
+      "decimals": 2
+    },
+    {
+      "key": "a",
+      "name": "a*",
+      "type": "number",
+      "decimals": 2
+    },
+    {
+      "key": "b",
+      "name": "b*",
+      "type": "number",
+      "decimals": 2
+    }
+  ],
+  "note": "sRGB（IEC 61966-2-1）として計算し、基準の白は D65・2 度視野です。画面や印刷の機器ごとの色のずれは含みません。",
+  "examples": [
+    {
+      "input": {
+        "r": 255,
+        "g": 0,
+        "b": 0
+      },
+      "expect": {
+        "l": 53.2408,
+        "a": 80.0925,
+        "b": 67.2032
+      },
+      "tolerance": {
+        "l": 0.01,
+        "a": 0.01,
+        "b": 0.01
+      },
+      "source": "B. Lindbloom, CIE Color Calculator（sRGB・D65 の赤）"
+    },
+    {
+      "input": {
+        "r": 255,
+        "g": 255,
+        "b": 255
+      },
+      "expect": {
+        "l": 100,
+        "a": 0,
+        "b": 0
+      },
+      "tolerance": {
+        "l": 0.01,
+        "a": 0.01,
+        "b": 0.01
+      },
+      "source": "CIE 15（基準の白は L* 100・a* 0・b* 0）"
+    },
+    {
+      "input": {
+        "r": 0,
+        "g": 0,
+        "b": 0
+      },
+      "expect": {
+        "l": 0,
+        "a": 0,
+        "b": 0
+      },
+      "tolerance": {
+        "l": 0.01,
+        "a": 0.01,
+        "b": 0.01
+      },
+      "source": "CIE 15（黒は L* 0）"
+    }
+  ]
+}

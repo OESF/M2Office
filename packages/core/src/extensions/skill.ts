@@ -522,7 +522,7 @@ export function buildSkillPackage(files: ExtensionFiles, registry: ToolRegistry)
   const encode = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
   out.set('manifest.json', encode(manifest));
   out.set(`agents/${name}.json`, encode(def));
-  for (const [k, v] of keep) if (k === 'icon.png' || k === 'README.md' || k.startsWith('evals/') || k.startsWith('connectors/') || k.startsWith('tables/') || k.startsWith('screens/') || k.startsWith('rules/') || k.startsWith('data/')) out.set(k, v);
+  for (const [k, v] of keep) if (k === 'icon.png' || k === 'README.md' || k.startsWith('evals/') || k.startsWith('connectors/') || k.startsWith('tables/') || k.startsWith('screens/') || k.startsWith('rules/') || k.startsWith('data/') || k.startsWith('calc/')) out.set(k, v);
   return { files: out, keep, notices, problems };
 }
 
