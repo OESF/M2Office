@@ -138,12 +138,21 @@ export class PostgresExtensionUsageStore implements ExtensionUsageStore {
   }
 
   async tidy(tenantId: string, extensionId: string, at: string): Promise<boolean> {
+    this.forget(tenantId, extensionId);
     return this.tx(tenantId, async (c) => ((await c.query(
       `insert into extension_tidied (tenant_id, extension_id, tidied_at) values ($1, $2, $3) on conflict do nothing`, [tenantId, extensionId, at])).rowCount ?? 0) > 0);
   }
 
   async restore(tenantId: string, extensionId: string): Promise<boolean> {
+    // 削除・作り直しでも呼ばれる。入れ直したものを同じ日に片付けて使ったとき、書かずに済ませないように忘れる
+    this.forget(tenantId, extensionId);
     return this.tx(tenantId, async (c) => ((await c.query(`delete from extension_tidied where tenant_id = $1 and extension_id = $2`, [tenantId, extensionId])).rowCount ?? 0) > 0);
+  }
+
+  /** その拡張機能について、書いたと覚えている日を忘れる（次に使えば、使った日を書き、片付けの印を外す）。 */
+  private forget(tenantId: string, extensionId: string): void {
+    const prefix = `${tenantId}\u0000${extensionId}\u0000`;
+    for (const k of this.written) if (k.startsWith(prefix)) this.written.delete(k);
   }
 
   async purge(tenantId: string, before: string): Promise<number> {

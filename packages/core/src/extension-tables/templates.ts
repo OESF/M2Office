@@ -108,6 +108,29 @@ export interface CompanyInfo {
 }
 
 /**
+ * 見本（`*.example`）でないメールアドレスが文にあるか。
+ *
+ * 文全体に 1 つの正規表現を当てると、記号が続く入力で遅くなる（CodeQL の js/polynomial-redos）。
+ * このため空白と区切りの記号で語に分け、「@」を含む語だけを、先頭と末尾を固定した短い形で確かめる。
+ */
+function hasRealEmail(text: string): boolean {
+  for (const raw of text.split(/[\s<>()[\]{}"'`,;:、。「」（）]+/)) {
+    if (!raw.includes('@')) continue;
+    const word = raw.slice(0, 254);
+    const at = word.lastIndexOf('@');
+    const local = word.slice(0, at);
+    const labels = word.slice(at + 1).split('.');
+    while (labels.length > 0 && labels[labels.length - 1] === '') labels.pop();
+    if (!/^[A-Za-z0-9._%+-]+$/.test(local) || labels.length < 2) continue;
+    if (!labels.every((x) => /^[A-Za-z0-9-]+$/.test(x))) continue;
+    const top = labels[labels.length - 1] ?? '';
+    if (!/^[A-Za-z]{2,}$/.test(top) || top.toLowerCase() === 'example') continue;
+    return true;
+  }
+  return false;
+}
+
+/**
  * 出す形のファイルに、会社の情報が残っていないかを確かめる（推論が除き損ねたものを見つける）。
  *
  * @param texts パス → 中身（文字）
@@ -126,7 +149,7 @@ export function leftoverProblems(texts: Map<string, string>, info: CompanyInfo):
     const lower = text.toLowerCase();
     const found = new Set<string>();
     for (const w of words) if (lower.includes(w.word.toLowerCase())) found.add(w.kind);
-    if (/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.test(text.replace(/[a-z0-9._%+-]+@[a-z0-9.-]+\.example\b/gi, ''))) found.add('メールアドレス');
+    if (hasRealEmail(text)) found.add('メールアドレス');
     if (/(?:\+81[-\s]?|\b0)\d{1,4}[-\s(]?\d{1,4}[-\s)]?\d{3,4}\b/.test(text)) found.add('電話番号');
     for (const kind of found) out.push(`${path} に${kind}が残っています。役割や一般の言葉に置き換えてください`);
   }

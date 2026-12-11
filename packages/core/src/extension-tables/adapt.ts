@@ -30,7 +30,8 @@ const OPEN_LICENSES = /^(MIT|MIT-0|Apache[-\s]?2(\.0)?|Apache License,? Version 
 export function licenseAllowsAdaptation(license: string): boolean {
   const l = license.trim();
   if (!l) return true;
-  return l.split(/\s+(?:OR|AND)\s+|\s*\/\s*/i).every((part) => OPEN_LICENSES.test(part.replace(/^\(|\)$/g, '').trim()));
+  // 区切り（OR・AND・/）の前後の空白は、分けたあとに trim で落とす（\s* を区切りに含めると、空白が続く入力で遅くなる）
+  return l.slice(0, 300).split(/\s(?:OR|AND)\s|\//i).every((part) => OPEN_LICENSES.test(part.trim().replace(/^\(|\)$/g, '').trim()));
 }
 
 /** 取り込んだスキルの、そのままでは働かないところ。 */

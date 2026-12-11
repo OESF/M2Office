@@ -435,6 +435,13 @@ export function alignKeys(next: TableDeclaration[], prev: TableDeclaration[]): v
  * @param meta.copiedFrom ひな形の写しなら、元のひな形と版（`template.{名前}@{版}`。第50.19.10節）
  * @param meta.author 作った人の書き方（既定は「自社」。ひな形として出す形は M2Office のひな形）
  */
+/** 末尾の「-」を落とす（`-+$` の正規表現は「-」が続く入力で遅くなるため、前から数える）。 */
+function trimTrailingDashes(s: string): string {
+  let end = s.length;
+  while (end > 0 && s[end - 1] === '-') end--;
+  return s.slice(0, end);
+}
+
 export function draftToFiles(d: ExtensionDraft, extensionId: string, version: string, meta: { copiedFrom?: string; author?: string } = {}): ExtensionFiles {
   // 道具は表の道具と、一覧で絞った道具だけ（第50.19.5節。絞るのは呼ぶ側）
   const tools = [...d.tables.flatMap((t) => TABLE_TOOL_OPS.map((op) => tableToolName(extensionId, t.key, op))), ...(d.tools ?? [])];
@@ -492,7 +499,7 @@ function writeDeclarations(files: ExtensionFiles, d: Pick<ExtensionDraft, 'table
   const used = new Set<string>();
   for (const [i, r] of (d.rules ?? []).entries()) {
     const { key, ...rest } = r;
-    let k = typeof key === 'string' ? key.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^[^a-z]+|-+$/g, '').slice(0, 40) : '';
+    let k = typeof key === 'string' ? trimTrailingDashes(key.slice(0, 80).toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^[^a-z]+/, '').slice(0, 40)) : '';
     if (!k || used.has(k)) k = `rule-${i + 1}`;
     used.add(k);
     files.set(`rules/${k}.json`, enc(JSON.stringify(rest, null, 2)));
