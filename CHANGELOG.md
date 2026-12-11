@@ -8,6 +8,33 @@ M2Office のサービス本体の版ごとの変更を、開発者と拡張機�
 
 仕様書・エージェント定義スキーマ・公開 API・拡張機能の版は、サービス本体の版とは独立しています（リリース規定 第2章）。
 
+## v0.49.0 すべて無償に（2026-12-11）
+
+### 配備で行うこと
+- `npm run db:migrate`（移行 `182_billing.sql` の書き換え・`191_signup_terms.sql` を何もしない形に・`220_remove_billing.sql` を追加）。VPS では update.sh が当てます
+  - 移行 220 は、申し込みの設定（受付・利用規約の版と本文）と、申し込みで作った会社の記録（規約の同意・長く使われない会社の印）を新しい表 `ops.signup_settings`・`ops.signup_accounts` に写します。そのあと課金の仕掛け（`billing_seats`・`billing_starter_guard`・`billing_first_login`）と関数を外します。申し込みで作り、まだスターター（`trial`）の会社は稼働中（`active`）にします
+  - 課金の表（`ops.billing_*`）・連番・`users.first_login_at` は**この版では消しません**。読まれずに残ります。巻き戻せない削除は、旧版のコードが動かなくなった後の別のリリースで行います（リリース規定 第6.2節・第7章）
+- クラウドの形（VPS）: `update.sh --tag v0.49.0 --allow-unsigned`。Caddyfile は変わらないので、`setup.sh` の走らせ直しは要りません
+- 環境変数 `M2O_PAYMENT_PROVIDER`・`STRIPE_SECRET_KEY`・`STRIPE_WEBHOOK_SECRET`・`BILLING_INTERVAL_MS`・`SIGNUP_CHARGE_INTERVAL_MS` は使わなくなりました。`m2office.env` に残っていても害はありませんが、消してかまいません
+- マスター管理画面の「申し込み」で、受け付ける会社の数の上限を確かめてください（既定 50 社。0 は上限なし）
+- Google の権限の変更はありません
+- 巻き戻し: v0.48.0 に戻せます。先に `drop function if exists ops.signup_status();` を流してから（返す列が変わったため）、前の版の移行を当て直してください。課金の仕掛けと関数が作り直され、残した表をまた使います。v0.49.0 のあいだに申し込みで作った会社は、前の版では課金の行が無く、「請求しない」と同じ扱いになります
+
+### 追加
+- **受け付ける会社の数の上限（第23.3.1節）** — `ops.signup_settings.max_tenants`（既定 50。0 は上限なし）を足しました。数えるのは、申し込みで作り、解約済みでない会社です（`ops.signup_count()`）。上限に達すると、`ops.signup_status()` が `is_full` を返し、`ops.signup_provision` は `signup_full` で断ります。申し込みのページには「いまは受け付けを止めています」と出ます。同時の申し込みで上限を越えないよう、設定の行をロックして数えます
+- **マスター管理画面の「申し込み」**（`GET`・`PUT /v1/ops/signup`） — 受付・上限・利用規約の版と本文を設定し、いまの会社の数を出します。操作は `signup.settings` として残ります。運営者マニュアル 第 19 章を「申し込み」に書き直しました
+- **コミュニティの文書** — `SUPPORT.md`（サポートは GitHub の Issues と Discussions だけ。無保証）・`SECURITY.md`（脆弱性は Private vulnerability reporting で非公開に）・`CONTRIBUTING.md`（DCO の `Signed-off-by:`）・`CODE_OF_CONDUCT.md`（Contributor Covenant 2.1）・Issues と Pull Request のひな形を足しました。Pull Request のコミットに署名があるかを `.github/workflows/dco.yml` が確かめます
+
+### 変更
+- **すべて無償にした（仕様書 第 0.630.0 版、ADR-0157。ADR-0118・0123・0124 を置き換え）** — MarkBrain Lab. がオープンソースのコミュニティとして運営し、クラウド版も含めて料金を取りません。第21章を「運営の費用と続け方」に改めました
+- **申し込みで作る会社は稼働中に** — 人数の制限（スターターは 1 人・クラスの上限）をなくしました。招待で 402 を返すことはなくなりました
+- **長く使われない会社の片付け** — 前の版のスターターだけの片付けを、申し込みで作ったすべての会社に当てます（`m2o_signup_idle()`。180 日で管理者に知らせ、さらに 30 日で解約済み。ログインがあれば知らせを取り消す）。ワーカーは 1 時間ごとに見回り、知らせの種類は `service` で届けます
+- `core` の `billing/` を `signup/`（`SignupStore`・`SignupIdleStore`・`idleWatchTick`）に置き換えました。`SignupStatus` は `open`・`full`・`termsVersion` だけを返します
+
+### 削除
+- **料金と請求の仕組み** — 管理者ページの「ご利用料金」と `/v1/admin/billing/*`、セットアップウィザードの支払いの段、招待のときの金額の確かめ、マスター管理画面の「請求」と `/v1/ops/billing/*`、申し込みの口のカードの登録（`/v1/signup/billing/*`・`/v1/signup/stripe/webhook`）と毎月の課金、ワーカーの料金の見回り（締め・督促・更新・解約）、ダミーの支払いの口（`MockPaymentProvider`）をなくしました。`shared` の `BillingView`・`inviteEffect` などの型と関数、知らせの種類 `billing` も消しました。どれも会社の画面からだけ使う API で、公開 API の利用者はいないため、非推奨の期間は置きません
+- ヘルプの記事「ご利用料金」（`admin-billing`）を消し、導入の手引きから「運営の切り替えを待つ」段をなくしました
+
 ## v0.48.0 宣言で作る拡張機能（2026-12-11）
 
 ### 配備で行うこと
