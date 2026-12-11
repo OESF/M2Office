@@ -7,6 +7,7 @@
  * 足す・直すを書き終えたあとに、変わったときの決まり（第50.6節）を動かす口（`onWrite`）を持つ。
  * 人が読み書きした日を、拡張機能を使った日として残す（決まりの読み書きは数えない。第50.19.6節）。
  * 計算の項目は保存せず、読むたびに式で計算して返す。項目の値ごとに件数と合計をまとめる（グラフ・かんばん。第50.19.7節）。
+ * 場所の項目は、住所が書かれて位置が無ければ、住所の変換の道具（会社の外に送らない）で位置を引いて入れる。地図に並べる記録を返す（第50.19.9節）。
  */
 
 import { randomUUID } from 'node:crypto';
@@ -16,6 +17,7 @@ import {
   RECORD_LIMITS, checkRecord, fieldOf, titleField, type FieldDeclaration, type TableDeclaration,
 } from './declaration.js';
 import { computeFormulas, type ReferenceData } from './formula.js';
+import { LOCATION_LIMITS, hasPosition, isLocationValue, locationText, type Geocoder, type LocationValue } from './location.js';
 import type { RuleDeclaration } from './rules.js';
 import type { ExtRecord, ExtRecordChange, ExtRecordStore, RecordGroups, RecordQuery, RecordVisibility } from './store.js';
 import { extensionUseDay, type ExtensionUsageStore } from './usage.js';
@@ -114,7 +116,18 @@ type Deps = {
   repo: Pick<Repository, 'listUsers' | 'getFile' | 'createNotification' | 'appendAudit'>;
   /** 使った日の置き場（第50.19.6節）。無ければ残さない。 */
   usage?: ExtensionUsageStore;
+  /** 住所から位置を引く口（第50.19.9節）。無ければ位置を引かない（住所だけを残す）。 */
+  geocoder?: Geocoder;
 };
+
+/** 地図に並べる記録 1 件（見出しと位置だけ。第50.19.9節）。 */
+export interface PlaceView {
+  id: string;
+  title: string;
+  lat: number;
+  lng: number;
+  precision: LocationValue['precision'];
+}
 
 /** 一度に返す件数の上限（予定表は 1 か月に 500 件まで。第50.19.7節）。 */
 const PAGE_MAX = 500;
@@ -175,7 +188,7 @@ export class ExtTableService {
     };
     if (input.sort) {
       const f = fieldOf(t, input.sort.field);
-      if (f && f.type !== 'formula') q.sort = { key: f.key, dir: input.sort.dir === 'desc' ? 'desc' : 'asc', numeric: f.type === 'number' };
+      if (f && f.type !== 'formula' && f.type !== 'location') q.sort = { key: f.key, dir: input.sort.dir === 'desc' ? 'desc' : 'asc', numeric: f.type === 'number' };
     }
     const page = await this.deps.store.search(tenantId, ref.extensionId, t.key, q);
     return { records: await this.views(tenantId, who, ref, page.records), total: page.total, sums: page.sums, problems };
@@ -193,7 +206,7 @@ export class ExtTableService {
     const g = fieldOf(t, input.group);
     const sum = input.sum ? fieldOf(t, input.sum) : undefined;
     const empty = (p: string): GroupView => ({ groups: [], total: 0, rest: null, labels: {}, problems: [p] });
-    if (!g || ['formula', 'longtext', 'file'].includes(g.type) || (g.type === 'choice' && g.multiple)) return empty(`項目「${input.group}」ではまとめられません`);
+    if (!g || ['formula', 'longtext', 'file', 'location'].includes(g.type) || (g.type === 'choice' && g.multiple)) return empty(`項目「${input.group}」ではまとめられません`);
     if (input.sum && sum?.type !== 'number') return empty(`項目「${input.sum}」は数の項目ではありません`);
     const dated = g.type === 'date' || g.type === 'datetime';
     const res = await this.deps.store.group(tenantId, ref.extensionId, t.key, {
@@ -229,6 +242,7 @@ export class ExtTableService {
       const f = fieldOf(t, k);
       if (!f) { problems.push(`項目「${k}」はありません`); continue; }
       if (f.type === 'formula') { problems.push(`計算の項目「${f.name}」では絞り込めません`); continue; }
+      if (f.type === 'location') { problems.push(`場所の項目「${f.name}」では絞り込めません（言葉で探すか、地図で見てください）`); continue; }
       if (v === null || v === undefined || v === '') continue;
       if (typeof v === 'object' && !Array.isArray(v)) {
         const { from, to } = v as { from?: unknown; to?: unknown };
@@ -252,6 +266,31 @@ export class ExtTableService {
       q.equals!.push({ key: f.key, value, ...(f.type === 'choice' && f.multiple ? { contains: true } : {}) });
     }
     return q;
+  }
+
+  /**
+   * 地図に並べる、位置のある記録（第50.19.9節）。検索と絞り込みは一覧と同じに効く。
+   *
+   * @param field 場所の項目の鍵か名前
+   * @returns 見出しと位置だけ。500 件を超えるときは並べず `over` を立てる。位置の無い記録の数を `missing` に返す
+   */
+  async places(tenantId: string, who: Actor, ref: TableRef, field: string, input: Pick<SearchInput, 'text' | 'filters'> = {}): Promise<{
+    places: PlaceView[]; total: number; missing: number; over: boolean; problems: string[];
+  }> {
+    await this.used(tenantId, who, ref);
+    const f = fieldOf(ref.table, field);
+    if (!f || f.type !== 'location') return { places: [], total: 0, missing: 0, over: false, problems: [`項目「${field}」は場所の項目ではありません`] };
+    const problems: string[] = [];
+    const q: RecordQuery = { ...(await this.conditions(tenantId, who, ref, input, problems)), limit: LOCATION_LIMITS.mapRecords, offset: 0 };
+    const page = await this.deps.store.search(tenantId, ref.extensionId, ref.table.key, q);
+    if (page.total > LOCATION_LIMITS.mapRecords) return { places: [], total: page.total, missing: 0, over: true, problems };
+    const views = await this.views(tenantId, who, ref, page.records);
+    const places: PlaceView[] = [];
+    for (const v of views) {
+      const x = v.values[f.key];
+      if (hasPosition(x)) places.push({ id: v.id, title: v.title, lat: x.lat, lng: x.lng, precision: x.precision });
+    }
+    return { places, total: page.total, missing: page.total - places.length, over: false, problems };
   }
 
   /** 1 件を引く。見えなければ `null`。 */
@@ -293,7 +332,7 @@ export class ExtTableService {
     if (inTenant >= RECORD_LIMITS.perTenant) return { ok: false, problems: [`拡張機能の表は会社の合計で ${RECORD_LIMITS.perTenant.toLocaleString('ja-JP')} 件までです。管理者に相談してください`] };
     const today = todayIn(TABLE_TIMEZONE, now);
     const checked = checkRecord(t, input, 'create', today);
-    const values = await this.resolveValues(tenantId, who, ref, checked.values, checked.problems);
+    const values = await this.resolveValues(tenantId, who, ref, checked.values, checked.problems, null);
     await this.checkUnique(tenantId, ref, values, checked.problems);
     if (checked.problems.length > 0) return { ok: false, problems: checked.problems };
     const at = now.toISOString();
@@ -316,7 +355,7 @@ export class ExtTableService {
     const cur = await this.deps.store.get(tenantId, ref.extensionId, t.key, id);
     if (!cur || cur.deletedAt || !this.canSee(t, who, cur)) return { ok: false, problems: ['記録が見つかりません'] };
     const checked = checkRecord(t, input, 'update', todayIn(TABLE_TIMEZONE, now));
-    const values = await this.resolveValues(tenantId, who, ref, checked.values, checked.problems);
+    const values = await this.resolveValues(tenantId, who, ref, checked.values, checked.problems, cur.data);
     await this.checkUnique(tenantId, ref, values, checked.problems, id);
     if (checked.problems.length > 0) return { ok: false, problems: checked.problems };
     const data = { ...cur.data, ...values };
@@ -383,10 +422,17 @@ export class ExtTableService {
 
   /**
    * 人・参照・ファイルの値を確かめ、名前で渡されたものを ID にする（秘書が「田中さん」「プロジェクター」と渡しても受ける）。
+   * 場所の項目は、住所があって位置が無ければ位置を引く（第50.19.9節）。
+   *
+   * @param before 直す前の値（足すときは `null`）。住所だけを変えて位置が前のままなら、位置を引き直す
    */
-  private async resolveValues(tenantId: string, who: Actor, ref: TableRef, values: Record<string, unknown>, problems: string[]): Promise<Record<string, unknown>> {
+  private async resolveValues(tenantId: string, who: Actor, ref: TableRef, values: Record<string, unknown>, problems: string[], before: Record<string, unknown> | null): Promise<Record<string, unknown>> {
     const out = { ...values };
     for (const f of ref.table.fields) {
+      if (f.type === 'location' && isLocationValue(out[f.key])) {
+        out[f.key] = await this.locate(out[f.key] as LocationValue, before?.[f.key]);
+        continue;
+      }
       const v = out[f.key];
       if (typeof v !== 'string') continue;
       if (f.type === 'person') {
@@ -400,6 +446,20 @@ export class ExtTableService {
       if (f.type === 'file' && !(await this.deps.repo.getFile(tenantId, v))) problems.push(`${f.name}: ファイルが見つかりません`);
     }
     return out;
+  }
+
+  /**
+   * 場所の値に位置を入れる。住所が変わったのに位置が前のままなら、前の位置は捨てて引き直す。
+   * 引けなければ位置は空のまま（推測で埋めない。第50.19.9節）。
+   */
+  private async locate(v: LocationValue, before: unknown): Promise<LocationValue> {
+    let cur = v;
+    if (isLocationValue(before) && hasPosition(cur) && (before.address ?? null) !== (cur.address ?? null) && before.lat === cur.lat && before.lng === cur.lng) {
+      cur = { ...cur, lat: null, lng: null, precision: null };
+    }
+    if (hasPosition(cur) || !cur.address || !this.deps.geocoder) return cur;
+    const hit = await this.deps.geocoder.geocode(cur.address).catch(() => null);
+    return hit ? { ...cur, lat: hit.lat, lng: hit.lng, precision: hit.precision } : cur;
   }
 
   /** 利用者を ID・メールアドレス・表示名で引く。1 人に決まらなければ `null`。 */
@@ -452,6 +512,16 @@ export class ExtTableService {
     }
   }
 
+  /**
+   * 帳票を出したことを監査ログに残す（書き出しと同じ。第50.19.9節）。中身は残さず、種類と件数だけ。
+   */
+  async recordPrint(tenantId: string, who: Actor, ref: TableRef, kind: string, count: number, now: Date = new Date()): Promise<void> {
+    await this.deps.repo.appendAudit({
+      id: randomUUID(), tenantId, actorType: who.system ? 'system' : 'user', actorId: who.userId, action: 'extension.records.print',
+      targetType: 'extension-table', targetId: `${ref.extensionId}/${ref.table.key}`, detail: { kind, rows: count }, occurredAt: now.toISOString(),
+    });
+  }
+
   private async audit(tenantId: string, who: Actor, action: string, ref: TableRef, recordId: string, now: Date): Promise<void> {
     // 記録の中身は監査ログに残さない（足し引きの事実だけ。中身は変えた記録にある）
     await this.deps.repo.appendAudit({
@@ -471,7 +541,7 @@ export function searchTextOf(t: TableDeclaration, data: Record<string, unknown>)
   const title = titleField(t);
   return t.fields.filter((f) => f.search || f.key === title?.key || f.type === 'barcode')
     .map((f) => data[f.key]).filter((v) => v !== null && v !== undefined)
-    .map((v) => (Array.isArray(v) ? v.join(' ') : String(v))).join(' ').toLowerCase().slice(0, 2000);
+    .map((v) => (Array.isArray(v) ? v.join(' ') : isLocationValue(v) ? locationText(v) : String(v))).join(' ').toLowerCase().slice(0, 2000);
 }
 
 /** 記録の見出し。 */
@@ -480,5 +550,6 @@ function recordTitle(t: TableDeclaration, r: ExtRecord, labels: Record<string, s
   const v = f ? r.data[f.key] : null;
   if (v === null || v === undefined || v === '') return '（見出しなし）';
   if (typeof v === 'string' && labels[v]) return labels[v]!;
+  if (isLocationValue(v)) return locationText(v) || '（見出しなし）';
   return Array.isArray(v) ? v.join('・') : String(v);
 }

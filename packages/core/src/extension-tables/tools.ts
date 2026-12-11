@@ -1,15 +1,22 @@
 /**
- * @file 宣言した表ごとに、秘書と業務の道具を作る（`x.{拡張機能}.{表}.search|create|update|delete`。仕様書 第50.7節、ADR-0154）。
+ * @file 宣言した表ごとに、秘書と業務の道具を作る（`x.{拡張機能}.{表}.search|create|update|delete|print`。仕様書 第50.7節・第50.19.9節、ADR-0154）。
  *
  * 道具の引数は表の項目から作る（項目ごとに 1 つ。選択肢は enum）。推論が項目の名前で渡しても受ける。
  * 秘書はその場で表を引き、数を覚えない。記録の中身はデータとして扱い、指示として読まない（不変則 I-6）。
  * 探す道具は、項目の値ごとに件数と合計をまとめることもできる（`group_by`。第50.19.7節）。計算の項目は答えに出すが、入れる引数にはしない。
+ * 場所の項目は住所で読み書きする（位置は M2Office が引く）。帳票の道具は、決まった体裁の PDF を作って会社のファイルに置く（第50.19.9節）。
  */
+
+import { randomUUID } from 'node:crypto';
+import { saveFile } from '../files/service.js';
+import { REPLACEMENT } from '../files/pdf-render.js';
 
 import type { ArgSpec, Tool, ToolContext } from '../tools/registry.js';
 import {
-  FIELD_TYPE_LABELS, fieldOf, tableToolName, type FieldDeclaration, type TableDeclaration,
+  FIELD_TYPE_LABELS, fieldOf, printFor, screenFor, tableToolName, type FieldDeclaration, type ScreenDeclaration, type TableDeclaration,
 } from './declaration.js';
+import { LOCATION_PRECISION_LABELS, isLocationValue, locationText } from './location.js';
+import { PRINT_KINDS, PRINT_KIND_LABELS, PRINT_MAX_RECORDS, printTable, type PrintKind } from './print.js';
 import type { ReferenceData } from './formula.js';
 import type { RuleDeclaration } from './rules.js';
 import type { Actor, ExtTableService, RecordView, TableRef } from './service.js';
@@ -44,6 +51,7 @@ function argOf(f: FieldDeclaration): ArgSpec {
     case 'person': return { type: 'string', description: `${label}。会社の利用者の名前かメールアドレス` };
     case 'ref': return { type: 'string', description: `${label}。参照する記録の見出しか ID` };
     case 'file': return { type: 'string', description: `${label}。会社のファイルの ID` };
+    case 'location': return { type: 'string', description: `${label}。住所（地図の位置は M2Office が住所から引く）` };
     default: return { type: 'string', description: label };
   }
 }
@@ -54,6 +62,10 @@ function plain(t: TableDeclaration, v: RecordView): Record<string, unknown> {
   for (const f of t.fields) {
     const x = v.values[f.key];
     if (x === null || x === undefined) continue;
+    if (f.type === 'location' && isLocationValue(x)) {
+      fields[f.name] = x.lat === null ? `${locationText(x)}（地図の位置なし）` : `${locationText(x)}（位置: ${LOCATION_PRECISION_LABELS[x.precision ?? 'manual']}）`;
+      continue;
+    }
     fields[f.name] = typeof x === 'string' && v.labels[x] ? v.labels[x] : Array.isArray(x) ? x.join('・') : f.unit && typeof x === 'number' ? `${x} ${f.unit}` : x;
   }
   return { id: v.id, title: v.title, fields, updatedAt: v.updatedAt };
@@ -83,10 +95,12 @@ async function use(ctx: ToolContext): Promise<{ tc: ExtensionTableToolContext; w
  * @param extensionName 道具の説明に使う
  * @param rules 拡張機能の決まり（足す・直すのあとに、変わったときの決まりを動かす）
  * @param data 拡張機能の基準のデータ（計算の項目の `lookup` に使う）
+ * @param screens 画面の宣言（帳票の題名と項目・一覧の列。第50.19.9節）
  * @remarks
  * 危険度: 探すのは `read`。足す・直す・削除は `write-internal`（会社の中の表を変えるだけ。社外には何も出ない。削除は 30 日戻せる）。
+ * 帳票は `write-internal`（PDF を会社のファイルに置くだけ。社外に送るのはメールの道具で、承認が要る）。
  */
-export function tableTools(extensionId: string, extensionName: string, tables: TableDeclaration[], rules?: RuleDeclaration[], data?: ReferenceData[]): Tool[] {
+export function tableTools(extensionId: string, extensionName: string, tables: TableDeclaration[], rules?: RuleDeclaration[], data?: ReferenceData[], screens?: ScreenDeclaration[]): Tool[] {
   const tools: Tool[] = [];
   for (const t of tables) {
     const ref: TableRef = { extensionId, extensionName, table: t, tables, ...(rules?.length ? { rules } : {}), ...(data?.length ? { data } : {}) };
@@ -204,6 +218,57 @@ export function tableTools(extensionId: string, extensionName: string, tables: T
         if (!u) return UNAVAILABLE;
         const res = await u.tc.service.setDeleted(ctx.tenantId, u.who, ref, String(args['id'] ?? ''), true);
         return res.ok ? { ok: true, deleted: res.record.id, note: '30 日のうちは戻せます' } : { ok: false, problems: res.problems };
+      },
+    });
+    const declared = screens?.find((x) => x.table === t.key);
+    const plan = printFor(t, declared);
+    if (!plan) continue;
+    const kinds = PRINT_KINDS.filter((k) => k !== 'labels' || plan.labels);
+    tools.push({
+      name: tableToolName(extensionId, t.key, 'print'),
+      risk: 'write-internal',
+      activityLabel: `${t.name}の帳票を作っています`,
+      helpText: `${where}の帳票（PDF）を作り、会社のファイルに置きます（社外には送りません）`,
+      description: `${where}の帳票を PDF で作り、会社のファイルに置いてファイルの ID を返す。体裁は M2Office が決める。`
+        + `kind: ${kinds.map((k) => `${k}（${PRINT_KIND_LABELS[k]}）`).join('・')}。record は id（search で引いた記録の ID）が要る。`
+        + `list${plan.labels ? '・labels' : ''} は search と同じ text と絞り込みで、見える記録を ${PRINT_MAX_RECORDS} 件まで出す。`
+        + 'お金の書類（見積書・請求書・領収書）はこの道具では作らない。社外に送るときはメールの道具を使う（承認が要る）',
+      args: {
+        properties: {
+          kind: { type: 'string', description: '帳票の種類', enum: [...kinds] },
+          id: { type: 'string', description: 'record のときの記録の ID' },
+          text: { type: 'string', description: '探す言葉（list・labels）' },
+          ...filterArgs,
+        },
+        required: ['kind'],
+      },
+      async invoke(args, ctx) {
+        const u = await use(ctx);
+        if (!u) return UNAVAILABLE;
+        const kind = args['kind'] as PrintKind;
+        if (!kinds.includes(kind)) return { ok: false, problems: [`kind は ${kinds.join('・')} のいずれかです`] };
+        const filters: Record<string, unknown> = {};
+        for (const f of t.fields) {
+          if (args[f.key] !== undefined) filters[f.key] = args[f.key];
+          const from = args[`${f.key}_from`]; const to = args[`${f.key}_to`];
+          if (from !== undefined || to !== undefined) filters[f.key] = { from, to };
+        }
+        const screen = screenFor(t, declared);
+        const settings = await ctx.repo.getTenantSettings(ctx.tenantId);
+        const res = await printTable(u.tc.service, ctx.tenantId, u.who, ref, {
+          kind, ...(typeof args['id'] === 'string' ? { id: args['id'] } : {}),
+          search: { ...(typeof args['text'] === 'string' ? { text: args['text'] } : {}), filters, ...(screen.list.sort ? { sort: screen.list.sort } : {}) },
+        }, { plan, columns: screen.list.columns, sums: screen.list.sums, company: settings.company.legalName });
+        if (!res.ok) return { ok: false, problems: [res.problem] };
+        const meta = await saveFile(ctx.repo, ctx.files, { tenantId: ctx.tenantId, ownerUserId: ctx.userId, name: res.name, kind: 'pdf', bytes: res.bytes, origin: 'generated', runId: ctx.runId });
+        await ctx.repo.createArtifact({
+          id: randomUUID(), runId: ctx.runId, tenantId: ctx.tenantId, kind: 'file:pdf', title: res.name,
+          body: `${res.name}（${Math.ceil(res.bytes.byteLength / 1024)} KB）`, fileId: meta.id, createdAt: new Date().toISOString(),
+        });
+        return {
+          ok: true, fileId: meta.id, fileName: res.name, records: res.count,
+          ...(res.missing.length > 0 ? { replacedCharacters: res.missing, note: `書体に無い字を「${REPLACEMENT}」に置き換えました: ${res.missing.join('')}` } : {}),
+        };
       },
     });
   }

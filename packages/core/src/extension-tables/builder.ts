@@ -150,7 +150,7 @@ function declarationGuide(): string[] {
   return [
     `項目: {"key": "英小文字と下線", "name": "日本語の名前", "type": "${FIELD_TYPES.join(' | ')}", "required": true/false, "unique": true/false, "search": true/false, "default": 値, "choices": ["選択肢"], "multiple": false, "decimals": 0, "unit": "単位", "table": "参照する表の key"}`,
     '決まり:',
-    '- type の意味: text 1 行の文字・longtext 何行もの文字・number 数（decimals と unit を持てる）・date 日付・datetime 日時・choice 選択肢（choices が要る）・bool はい・いいえ・person 会社の利用者・file ファイル・barcode バーコード・ref 同じ拡張機能の別の表の記録（table が要る）・formula 計算（下の「計算の項目」）',
+    '- type の意味: text 1 行の文字・longtext 何行もの文字・number 数（decimals と unit を持てる）・date 日付・datetime 日時・choice 選択肢（choices が要る）・bool はい・いいえ・person 会社の利用者・file ファイル・barcode バーコード・ref 同じ拡張機能の別の表の記録（table が要る）・formula 計算（下の「計算の項目」）・location 場所（住所。地図の位置は M2Office が住所から引く）',
     `- scope: shared は会社で共有、mine は作った人だけ、people は作った人と person の項目の人だけ（person の項目が要る）。${TABLE_SCOPES.join('・')} のどれか`,
     '- 頼みに要る表と項目だけにする（表は 1〜3、項目は 3〜12 くらい）。台帳と記録のように、物と出来事を分けるときは ref でつなぐ',
     '- 状態を追うものは choice の項目に状態を並べ、default に最初の状態を入れる。日付の default に "today" を書ける',
@@ -158,6 +158,8 @@ function declarationGuide(): string[] {
     '- search は名前・番号など探すときに使う項目に付ける。重なってはならない番号には unique を付ける',
     '- screens は省いてよい（省けば M2Office が決める）。並べ方に意味があるときだけ書く',
     '- 予定表・かんばん・グラフは M2Office が出す（日付の項目があれば予定表、状態の選択肢があればかんばん、その件数のグラフ）。違う項目にしたいときだけ screens に "calendar": {"date": "key", "end": "key"}・"board": {"field": "key"}・"chart": {"group": "key", "sum": "数の key", "by": "day か month"} を書き、要らなければ false を書く',
+    '- 訪問先・配達先・現場・物件・設置した場所など、場所で探す・訪ねるものの台帳には location の項目を足す。地図は M2Office が出す（違う項目にしたいときだけ "map": {"field": "key"}、要らなければ false）',
+    '- 帳票（記録の票・一覧・ラベルの PDF）は M2Office が決まった体裁で出す。題名や項目を変えたいときだけ screens に "print": {"title": "題名", "fields": ["記録の票の項目"], "labels": {"fields": ["ラベルの項目。2 まで"]}} を書く（ラベルは barcode の項目のある表だけ）。体裁（配置・罫線・色）は書けない。頼みが会社の書式どおりの申込書などの体裁の作り込みなら、作れないことと、決まった体裁なら出せることを summary に書く。見積書・請求書・領収書は作らない（内蔵の書類の業務を使う）',
     '計算の項目（頼みに「〇日前」「残り日数」「合計金額」「単価×数」など、入れた値から決まる値があるときだけ）:',
     '{"key": "…", "name": "…", "type": "formula", "formula": "式", "result": "number か text か date か bool", "decimals": 0, "unit": "単位", "examples": [{"values": {"項目の key": 値}, "today": "YYYY-MM-DD", "expect": 答え}]}',
     '- 式には数・"文字"・同じ表の項目の key・+ - * /・= != < <= > >=・and or not・括弧と、関数 if(条件, はい, いいえ)・round(数, 桁)・floor・ceil・abs・min・max・today()・days(から, まで)（日数）・add_days(日付, 日数)・concat(…)・empty(値) だけを書く',
@@ -1182,7 +1184,7 @@ function scopeOf(settings: TenantSettings, extensionId: string): 'me' | 'all' | 
 }
 
 function typeLabel(f: FieldDeclaration): string {
-  return { text: '文字', longtext: '長い文字', number: '数', date: '日付', datetime: '日時', choice: '選択肢', bool: 'はい・いいえ', person: '人', file: 'ファイル', barcode: 'バーコード', ref: '参照', formula: '計算' }[f.type];
+  return { text: '文字', longtext: '長い文字', number: '数', date: '日付', datetime: '日時', choice: '選択肢', bool: 'はい・いいえ', person: '人', file: 'ファイル', barcode: 'バーコード', ref: '参照', formula: '計算', location: '場所' }[f.type];
 }
 
 /**

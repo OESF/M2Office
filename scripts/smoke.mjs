@@ -10202,5 +10202,84 @@ console.log('\n■ 146. 宣言で作る拡張機能の M3-2（閉じた箱の計
   }
 }
 
+console.log('\n■ 147. 宣言で作る拡張機能の M3-3（場所の項目・地図に並べる記録・帳票の PDF・会社の境界。第50.19.9節）');
+{
+  const { default: JSZip } = await import('jszip');
+  const EXT = 'skill.smoke-map';
+  const pack = (screen) => {
+    const zip = new JSZip();
+    zip.file('SKILL.md', ['---', 'name: smoke-map', 'description: 確認用の訪問先', 'metadata:', `  m2office-id: ${EXT}`, '  version: "1.0.0"', '---', '', '# 確認用: 訪問先', '', '訪問先を表に記録する。', ''].join('\n'));
+    zip.file('tables/sites.json', JSON.stringify({
+      name: '訪問先', scope: 'shared', fields: [
+        { key: 'name', name: '訪問先', type: 'text', required: true, search: true },
+        { key: 'place', name: '場所', type: 'location', search: true },
+        { key: 'code', name: '管理番号', type: 'barcode' },
+        { key: 'visits', name: '訪問回数', type: 'number', unit: '回' },
+      ],
+    }));
+    if (screen) zip.file('screens/sites.json', JSON.stringify({ table: 'sites', ...screen }));
+    return zip.generateAsync({ type: 'uint8array' });
+  };
+  const raw = (tenant, path) => fetch(`${API}${path}`, { headers: { 'x-tenant': tenant, 'x-user': `member@${tenant === 'a' ? 'alpha' : 'beta'}.example.jp` } });
+  const install = async (screen) => {
+    const imp = await call('a', '/v1/admin/extensions/import', { method: 'POST', body: await pack(screen), headers: { 'content-type': 'application/octet-stream' } });
+    const inst = await call('a', `/v1/admin/extensions/${EXT}/install`, { method: 'POST', body: JSON.stringify({ consent: true }) });
+    return imp.status === 200 && inst.status < 300 ? null : `${imp.status} ${JSON.stringify(imp.body).slice(0, 300)} ${inst.status}`;
+  };
+  try {
+    const failed = await install({ print: { title: '訪問先の票' } });
+    !failed ? ok('場所の項目を持つ拡張機能を取り込んで入れられる') : ng('取り込めない', failed);
+    const t = (await call('a', '/v1/extension-apps', {}, 'member')).body?.apps?.find((x) => x.id === EXT)?.tables?.[0];
+    t?.screen?.views?.map?.field === 'place' && t?.print?.title === '訪問先の票' && t?.print?.labels?.barcode === 'code'
+      ? ok('地図を場所の項目で出し、帳票の題名を宣言から、ラベルをバーコードの項目で決める') : ng('地図か帳票の決め方が違う', JSON.stringify({ views: t?.screen?.views, print: t?.print }));
+    const base = `/v1/extension-apps/${EXT}/tables/sites`;
+    const add = (values) => call('a', `${base}/records`, { method: 'POST', body: JSON.stringify({ values }) }, 'member');
+    const r1 = await add({ name: '本社', place: { address: '東京都千代田区丸の内1-9-1', lat: 35.681236, lng: 139.767125 }, code: 'S-0001', visits: 12 });
+    const r2 = await add({ name: '支店', place: '確認用の住所 1-1', code: 'S-0002', visits: 3 });
+    await add({ name: '場所なし', visits: 1 });
+    const p1 = r1.body?.record?.values?.place;
+    r1.status === 201 && p1?.precision === 'manual' && p1?.lat === 35.681236 ? ok('位置を書いた場所は「手で置いた」で残す') : ng('場所の値が違う', `${r1.status} ${JSON.stringify(r1.body).slice(0, 200)}`);
+    const p2 = r2.body?.record?.values?.place;
+    r2.status === 201 && p2?.address === '確認用の住所 1-1' && (process.env.GEOCODER_URL || p2?.lat === null)
+      ? ok('住所だけの場所: 住所を残し、引けなければ位置を空にする（推測で埋めない）') : ng('住所だけの場所が違う', JSON.stringify(p2));
+    const places = await call('a', `${base}/places`, {}, 'member');
+    places.status === 200 && places.body?.places?.length === 1 && places.body.places[0].title === '本社' && places.body.missing === 2 && places.body.over === false
+      && JSON.stringify(Object.keys(places.body.places[0]).sort()) === '["id","lat","lng","precision","title"]'
+      ? ok('地図に並べる記録は、位置のあるものの見出しと位置だけ。位置の無い数を添える') : ng('地図の記録が違う', JSON.stringify(places.body).slice(0, 300));
+    const byText = await call('a', `${base}/places?q=${encodeURIComponent('丸の内')}`, {}, 'member');
+    byText.body?.places?.length === 1 ? ok('地図にも言葉の検索が効き、住所で探せる') : ng('地図の検索が違う', JSON.stringify(byText.body).slice(0, 200));
+    const filt = await call('a', `${base}/records?filters=${encodeURIComponent(JSON.stringify({ place: '東京' }))}`, {}, 'member');
+    (filt.body?.problems ?? []).some((x) => /場所の項目「場所」では絞り込めません/.test(x)) ? ok('場所の項目では絞り込まず、理由を返す') : ng('場所で絞り込んだ', JSON.stringify(filt.body).slice(0, 200));
+    const pdfOf = async (res) => ({ status: res.status, type: res.headers.get('content-type'), disp: res.headers.get('content-disposition') ?? '', head: Buffer.from(await res.arrayBuffer()).subarray(0, 5).toString('latin1') });
+    const sheet = await pdfOf(await raw('a', `${base}/records/${r1.body.record.id}/print.pdf`));
+    sheet.status === 200 && sheet.type === 'application/pdf' && sheet.head === '%PDF-' && sheet.disp.includes(encodeURIComponent('訪問先の票_本社'))
+      ? ok('記録の票の PDF を作る（題名と見出しのファイル名）') : ng('記録の票が違う', JSON.stringify(sheet));
+    const list = await pdfOf(await raw('a', `${base}/print.pdf?kind=list&q=${encodeURIComponent('本社')}`));
+    list.status === 200 && list.head === '%PDF-' ? ok('一覧の PDF を作る') : ng('一覧の PDF が違う', JSON.stringify(list));
+    const labels = await pdfOf(await raw('a', `${base}/print.pdf?kind=labels`));
+    labels.status === 200 && labels.head === '%PDF-' && labels.disp.includes(encodeURIComponent('ラベル')) ? ok('ラベルの PDF を作る') : ng('ラベルの PDF が違う', JSON.stringify(labels));
+    const otherSheet = await raw('b', `${base}/records/${r1.body.record.id}/print.pdf`);
+    const otherPlaces = await call('b', `${base}/places`);
+    otherSheet.status === 404 && otherPlaces.status === 404 ? ok('ほかの会社からは帳票も地図の記録も見えない') : ng(`ほかの会社から見えた（${otherSheet.status}・${otherPlaces.status}）`);
+    const recips = (await call('a', '/v1/admin/connections/recipients')).body?.items ?? [];
+    recips.find((x) => x.id === 'gsi-tiles')?.active === true ? ok('データの渡し先に、地図の絵（地理院タイル）を「使っている」と出す') : ng('渡し先に地図の絵が無い', JSON.stringify(recips.find((x) => x.id === 'gsi-tiles')));
+    await call('a', `/v1/admin/extensions/${EXT}`, { method: 'DELETE' }).catch(() => undefined);
+    const again = await install({ print: false, map: false });
+    const t2 = (await call('a', '/v1/extension-apps', {}, 'member')).body?.apps?.find((x) => x.id === EXT)?.tables?.[0];
+    const off = await raw('a', `${base}/print.pdf?kind=list`);
+    !again && t2?.print === null && t2?.screen?.views?.map === null && off.status === 404
+      ? ok('帳票と地図を出さないと宣言した表は、PDF を作らず（404）地図も出さない') : ng('出さない宣言が効かない', `${again} ${JSON.stringify(t2?.print)} ${off.status}`);
+  } finally {
+    await call('a', `/v1/admin/extensions/${EXT}`, { method: 'DELETE' }).catch(() => undefined);
+    const { default: pg } = await import('pg');
+    const owner = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL ?? 'postgres://m2office:m2office@localhost:3105/m2office' });
+    await owner.connect();
+    for (const t of ['extension_records', 'extension_record_changes', 'extension_removals', 'tenant_extension_versions', 'extension_use_days', 'extension_tidied']) {
+      await owner.query(`delete from ${t} where extension_id = $1`, [EXT]).catch(() => undefined);
+    }
+    await owner.end();
+  }
+}
+
 console.log('');
 console.log(process.exitCode ? '\x1b[31m一部の確認に失敗しました\x1b[0m' : '\x1b[32mすべての確認を通過しました\x1b[0m');

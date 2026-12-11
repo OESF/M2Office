@@ -4,18 +4,27 @@
  * 一覧のほかに、予定表・かんばん・グラフに切り替えられる（同じ検索と絞り込みが効く。第50.19.7節。中身は ExtensionViews.tsx）。
  * 計算の項目は式で計算した値を出すだけで、入力には出さない。
  * 閉じた箱の計算は、表と並べて切り替える（`/x/{拡張機能}/calc/{計算}`。中身は ExtensionCalc.tsx）。結び付けた項目には、入力に「計算して入れる」を出す（第50.19.8節）。
+ * 場所の項目のある表は地図にも切り替えられ、詳細には小さな地図を出す（中身は ExtensionMap.tsx。使うときだけ読む）。
+ * 一覧と詳細から、決まった体裁の帳票（一覧・ラベル・記録の票の PDF）を出せる（第50.19.9節）。
  *
  * 見た目は M2Office の部品のまま。宣言で色や大きさは変えない。説明の文は常に出さない（原則 u11。説明は HELP.md）。
  * 記録の中身は利用者が書いたデータとして、文字のまま出す（HTML として解釈しない）。
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { api, describeError, type ExtApp, type ExtField, type ExtRecordView, type ExtTable } from './api.js';
 import { BackButton } from './back-button.js';
 import { CalcSandbox, normalizeInput, verifyCalc } from './calc-runner.js';
 import { CalcScreen } from './ExtensionCalc.js';
 import { BoardPart, CalendarPart, ChartPart } from './ExtensionViews.js';
 import { PAGE_SIZE, Pager } from './Pager.js';
+
+// 地図の部品は大きいので、地図を使う画面を開いたときだけ読む
+const MapPart = lazy(() => import('./ExtensionMap.js').then((m) => ({ default: m.MapPart })));
+const LocationPanel = lazy(() => import('./ExtensionMap.js').then((m) => ({ default: m.LocationPanel })));
+
+/** 帳票で書体に無い字を置き換えたときの知らせ。 */
+const replacedNote = (chars: string) => (chars ? `書体に無い字を「〓」にしました: ${chars}` : null);
 
 const dateText = (v: string) => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? `${Number(v.slice(0, 4))}/${Number(v.slice(5, 7))}/${Number(v.slice(8, 10))}` : v);
 const dateTimeText = (iso: string) => {
@@ -34,6 +43,11 @@ export function valueText(f: ExtField, v: unknown, labels: Record<string, string
     case 'date': return dateText(String(v));
     case 'datetime': return dateTimeText(String(v));
     case 'person': case 'ref': case 'file': return labels[String(v)] ?? '（見つかりません）';
+    case 'location': {
+      const o = v as { address?: string | null; lat?: number | null; lng?: number | null };
+      if (typeof v !== 'object') return String(v);
+      return o.address || (typeof o.lat === 'number' && typeof o.lng === 'number' ? `${o.lat}, ${o.lng}` : '');
+    }
     case 'formula': {
       const result = f.result ?? 'number';
       if (result === 'number' && typeof v === 'number') return numberText(f, v);
@@ -106,14 +120,14 @@ export function ExtensionApp({ app, table, recordId, onOpen, changeKey }: {
 type Filters = Record<string, unknown>;
 
 /** 一覧と、予定表・かんばん・グラフ（第50.19.7節）。 */
-type ListView = 'list' | 'calendar' | 'board' | 'chart';
-const VIEW_LABELS: Record<ListView, string> = { list: '一覧', calendar: '予定表', board: 'かんばん', chart: 'グラフ' };
+type ListView = 'list' | 'calendar' | 'board' | 'chart' | 'map';
+const VIEW_LABELS: Record<ListView, string> = { list: '一覧', calendar: '予定表', board: 'かんばん', chart: 'グラフ', map: '地図' };
 
 /** 表ごとに最後に見た形（記録を開いて戻っても同じ形にする）。 */
 function rememberedView(appId: string, table: string): ListView {
   try {
     const v = sessionStorage.getItem(`m2o.xa.view.${appId}.${table}`);
-    return v === 'calendar' || v === 'board' || v === 'chart' ? v : 'list';
+    return v === 'calendar' || v === 'board' || v === 'chart' || v === 'map' ? v : 'list';
   } catch {
     return 'list';
   }
@@ -133,7 +147,7 @@ function RecordList({ app, table: t, onOpen, changeKey }: { app: ExtApp; table: 
   const [adding, setAdding] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const views = screen.views;
-  const available = (['list', 'calendar', 'board', 'chart'] as const).filter((v) => v === 'list' || views?.[v]);
+  const available = (['list', 'calendar', 'board', 'chart', 'map'] as const).filter((v) => v === 'list' || views?.[v]);
   const [view, setViewState] = useState<ListView>(() => {
     const v = rememberedView(app.id, t.key);
     return available.includes(v) ? v : 'list';
@@ -172,6 +186,13 @@ function RecordList({ app, table: t, onOpen, changeKey }: { app: ExtApp; table: 
         <ImportButton app={app} table={t} onDone={(text) => { setNote(text); load(); }} />
         <button className="btn ghost small" onClick={() => void api.extensionApps.exportFile(app.id, t.key, 'xlsx').catch((e) => setNote(describeError(e, '書き出せませんでした')))}>Excel に書き出す</button>
         <button className="btn ghost small" onClick={() => void api.extensionApps.exportFile(app.id, t.key, 'csv').catch((e) => setNote(describeError(e, '書き出せませんでした')))}>CSV</button>
+        {t.print && !deleted && (['list', ...(t.print.labels ? ['labels'] as const : [])] as const).map((kind) => (
+          <button key={kind} className="btn ghost small" onClick={() => {
+            setNote(null);
+            void api.extensionApps.printFile(app.id, t.key, { kind, q: q.trim(), filters, ...(sort ? { sort: sort.field, dir: sort.dir } : {}) })
+              .then((chars) => setNote(replacedNote(chars))).catch((e) => setNote(describeError(e, '帳票を作れませんでした')));
+          }}>{kind === 'list' ? 'PDF' : 'ラベル'}</button>
+        ))}
         {view === 'list' && <label className="small muted xa-check"><input type="checkbox" checked={deleted} onChange={(e) => { setDeleted(e.target.checked); setPage(0); }} /> 削除したもの</label>}
         <input className="xa-search" type="search" value={q} placeholder="探す" aria-label="探す" onChange={(e) => { setQ(e.target.value); setPage(0); }} />
       </div>
@@ -198,6 +219,11 @@ function RecordList({ app, table: t, onOpen, changeKey }: { app: ExtApp; table: 
       {view === 'calendar' && views?.calendar && <CalendarPart app={app} table={t} view={views.calendar} q={q} filters={filters} onOpen={onOpen} changeKey={changeKey} />}
       {view === 'board' && views?.board && <BoardPart app={app} table={t} view={views.board} q={q} filters={filters} onOpen={onOpen} changeKey={changeKey} />}
       {view === 'chart' && views?.chart && <ChartPart app={app} table={t} view={views.chart} q={q} filters={filters} changeKey={changeKey} />}
+      {view === 'map' && views?.map && (
+        <Suspense fallback={<p className="muted">読み込み中…</p>}>
+          <MapPart app={app} table={t} view={views.map} q={q} filters={filters} onOpen={onOpen} changeKey={changeKey} />
+        </Suspense>
+      )}
       {view !== 'list' ? null : error ? <p className="error">{error}</p> : !data ? <p className="muted">読み込み中…</p> : (
         <>
           {data.problems.length > 0 && <p className="small error">{data.problems.join('／')}</p>}
@@ -214,8 +240,8 @@ function RecordList({ app, table: t, onOpen, changeKey }: { app: ExtApp; table: 
               <div className="table-scroll"><table className="table">
                 <thead><tr>{columns.map((f) => (
                   <th key={f.key}>
-                    {/* 計算の項目は読むたびに計算するので並べ替えない（仕様書 第50.19.7節） */}
-                    {f.type === 'formula' ? f.name : (
+                    {/* 計算の項目は読むたびに計算するので並べ替えない（仕様書 第50.19.7節）。場所も並べ替えない */}
+                    {f.type === 'formula' || f.type === 'location' ? f.name : (
                       <button className="link xa-sort" onClick={() => toggleSort(f.key)} aria-label={`${f.name}で並べ替え`}>
                         {f.name}{sort?.field === f.key ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : ''}
                       </button>
@@ -308,6 +334,7 @@ function RecordDetail({ app, table: t, id, onOpen, changeKey }: {
   const [editing, setEditing] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
   const load = useCallback(() => {
     api.extensionApps.get(app.id, t.key, id).then((r) => { setData(r); setError(null); }).catch((e) => setError(describeError(e, '読めませんでした')));
   }, [app.id, t.key, id]);
@@ -335,17 +362,28 @@ function RecordDetail({ app, table: t, id, onOpen, changeKey }: {
                 ? <button className="btn small" disabled={busy} onClick={() => void act(() => api.extensionApps.restore(app.id, t.key, id))}>戻す</button>
                 : <>
                   <button className="btn small" onClick={() => setEditing(true)}>直す</button>
+                  {t.print && <button className="btn ghost small" onClick={() => {
+                    setNote(null);
+                    void api.extensionApps.printFile(app.id, t.key, { id }).then((chars) => setNote(replacedNote(chars))).catch((e) => setNote(describeError(e, '帳票を作れませんでした')));
+                  }}>PDF</button>}
                   <button className="btn ghost small" disabled={busy} onClick={() => void act(() => api.extensionApps.remove(app.id, t.key, id))}>削除</button>
                 </>}
             </span>
           </div>
+          {note && <p className="small" role="status">{note}</p>}
           <dl className="xa-fields">
             {fields.map((f) => {
               const v = data.record.values[f.key];
               return (
                 <div key={f.key} className="xa-field">
                   <dt>{f.name}</dt>
-                  <dd>{f.type === 'ref' && typeof v === 'string' && f.table
+                  <dd>{f.type === 'location' && v
+                    ? (
+                      <Suspense fallback={<span>{valueText(f, v, data.record.labels)}</span>}>
+                        <LocationPanel app={app} table={t} recordId={id} field={f} value={v} editable={!data.record.deletedAt} onSaved={load} />
+                      </Suspense>
+                    )
+                    : f.type === 'ref' && typeof v === 'string' && f.table
                     ? <button className="link" onClick={() => onOpen(f.table!, v)}>{valueText(f, v, data.record.labels)}</button>
                     : f.type === 'file' && typeof v === 'string'
                       ? <button className="link" onClick={() => void api.download(v, data.record.labels[v] ?? 'file')}>{valueText(f, v, data.record.labels)}</button>
@@ -475,7 +513,7 @@ export function RecordForm({ app, table: t, initial, onCancel, onSaved, preset, 
       {fields.map((f) => (
         <label key={f.key} className="xa-input">
           <span className="small">{f.name}{f.required && <span className="xa-required" aria-label="必須">*</span>}{f.unit ? <span className="muted">（{f.unit}）</span> : null}</span>
-          <FieldInput app={app} field={f} value={values[f.key]} labels={initial?.labels ?? {}} onChange={(v) => setValues((cur) => ({ ...cur, [f.key]: v }))} />
+          <FieldInput app={app} field={f} value={values[f.key]} labels={initial?.labels ?? {}} mobile={mobile} onChange={(v) => setValues((cur) => ({ ...cur, [f.key]: v }))} />
           {!mobile && f.calc && app.calcs.some((x) => x.key === f.calc!.name) && (
             <button type="button" className="btn ghost small xa-calc-fill" disabled={calcing !== null} onClick={() => void fillByCalc(f)}>{calcing === f.key ? '計算中…' : '計算して入れる'}</button>
           )}
@@ -491,15 +529,43 @@ export function RecordForm({ app, table: t, initial, onCancel, onSaved, preset, 
 }
 
 /** 項目の種類ごとの入力の部品（スマホのページのボタンで尋ねる項目にも使う）。 */
-export function FieldInput({ app, field: f, value, labels, onChange }: {
+export function FieldInput({ app, field: f, value, labels, onChange, mobile }: {
   app: ExtApp; field: ExtField; value: unknown; labels: Record<string, string>; onChange: (v: unknown) => void;
+  /** スマホのページで使う（場所の項目に「いまの場所」を出す。第50.19.9節）。 */
+  mobile?: boolean;
 }) {
   const people = usePeople(f.type === 'person');
   const refs = useRefOptions(app, f.type === 'ref' ? f.table ?? null : null);
   const [uploading, setUploading] = useState(false);
   const [fileName, setFileName] = useState<string | null>(typeof value === 'string' ? labels[value] ?? null : null);
+  const [locating, setLocating] = useState<string | null>(null);
   const str = value === null || value === undefined ? '' : String(value);
   switch (f.type) {
+    case 'location': {
+      const loc = value && typeof value === 'object' ? value as { address?: string | null; lat?: number | null; lng?: number | null; precision?: string | null } : null;
+      const address = loc ? loc.address ?? '' : str;
+      const here = loc?.precision === 'here' && typeof loc.lat === 'number';
+      // 住所を書き換えたら位置は捨てる（保存のときに M2Office が住所から引き直す）
+      return (
+        <span className="xa-location-input">
+          <input value={address} maxLength={200} placeholder="住所" onChange={(e) => onChange(e.target.value ? { address: e.target.value, lat: null, lng: null, precision: null } : null)} />
+          {mobile && (
+            <button type="button" className="btn ghost small" disabled={locating === '…'} onClick={(e) => {
+              e.preventDefault();
+              if (!navigator.geolocation) { setLocating('この端末では場所を取れません'); return; }
+              setLocating('…');
+              navigator.geolocation.getCurrentPosition(
+                (p) => { setLocating(null); onChange({ address: address || null, lat: p.coords.latitude, lng: p.coords.longitude, precision: 'here' }); },
+                () => setLocating('場所を取れませんでした（ブラウザーの位置の許しを確かめてください）'),
+                { enableHighAccuracy: true, timeout: 15_000, maximumAge: 60_000 },
+              );
+            }}>{locating === '…' ? '場所を取っています…' : 'いまの場所'}</button>
+          )}
+          {here && <span className="small muted">いまの場所（{loc!.lat!.toFixed(5)}, {loc!.lng!.toFixed(5)}）</span>}
+          {locating && locating !== '…' && <span className="small error">{locating}</span>}
+        </span>
+      );
+    }
     case 'longtext':
       return <textarea rows={4} value={str} maxLength={5000} onChange={(e) => onChange(e.target.value)} />;
     case 'number':

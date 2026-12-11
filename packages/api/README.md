@@ -444,6 +444,9 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `GET /v1/extension-apps/:ext/calcs/:calc/frame` | 閉じた箱の計算を動かす囲いの文書（HTML）。外と通信できない見出し（`Content-Security-Policy: sandbox allow-scripts; … connect-src 'none'`）を付ける。使える人だけ（ほかは 404）。画面は `<iframe sandbox="allow-scripts">` で開く。仕様書 第50.19.8節 |
 | `POST /v1/extension-apps/:ext/calcs/:calc/checks` | 画面が見本を通した結果を残す（`version`・`hash`・`passed`・`failures`）。版か指紋が今と違えば 409。同じ中身の結果がもうあれば残さない（`recorded: false`）。合わず、AI が作ったものなら AI が直す（通るまでの流れの中で 2 回まで。`revising: true`）。直せなければ作った人に知らせる。Q-396・Q-412 |
 | `GET /v1/extension-apps/:ext/tables/:table/groups` | 項目（`group`）の値ごとの件数と、数の項目（`sum`）の合計。日付・日時は `by`（`day`・`month`）でまとめる（日時は日本時間）。検索（`q`）と絞り込み（`filters`）は一覧と同じ。多いものから 50 まで（残りは `rest`）。仕様書 第50.19.7節 |
+| `GET /v1/extension-apps/:ext/tables/:table/places` | 地図に並べる記録（見出しと位置だけ）。場所の項目（`field`。省けば画面の地図の項目）・検索（`q`）・絞り込み（`filters`）は一覧と同じ。500 件まで（超えれば `over: true` で位置を返さない）。位置の無い記録の数は `missing`。仕様書 第50.19.9節 |
+| `GET /v1/extension-apps/:ext/tables/:table/records/:id/print.pdf` | 記録の票の PDF（A4 縦）。宣言で帳票を出さない表（`print: false`）は 404。書体に無い字は見出し `x-m2o-replaced-characters`（URL の符号化）で返す。監査ログ `extension.records.print` |
+| `GET /v1/extension-apps/:ext/tables/:table/print.pdf` | 一覧（`kind=list`。A4 横）かラベル（`kind=labels`。A4 に 3×7。バーコードの項目のある表だけ）の PDF。検索と絞り込みは一覧と同じ。500 件を超えれば 400 |
 | `GET /v1/extension-apps/people` | 人の項目で選べる、会社の利用者（ID と名前だけ） |
 | `GET /v1/extension-apps/own` | 本人が直せる、作った拡張機能と版（一般の利用者は自分が作って自分だけが使うもの、管理者はすべて） |
 | `POST /v1/extension-apps/:ext/share` | 会社の全員に出す・本人だけに戻す（`to`: `all`／`me`）。管理者だけ（それ以外は 403）。Q-393 |

@@ -43,3 +43,14 @@ test('使っている機能のつなぎと、会社が登録したコネクタ�
   assert.match(m.get('connector:c1')!.name, /見本の販売管理（コネクタ。mcp\.example\.jp）/);
   assert.equal(m.has('canva'), false, 'Canva のつなぎが無ければ出さない');
 });
+
+test('宣言で作る拡張機能の地図: 地図の絵は場所の項目を使うときだけ、住所の公のデータは道具を置いたときだけ（住所は渡さない）', () => {
+  assert.equal(byId(base).get('gsi-tiles')!.active, false, '使っていなければ使っていない');
+  const m = byId({ ...base, maps: { used: true, geocoder: true } });
+  assert.equal(m.get('gsi-tiles')!.active, true);
+  assert.match(m.get('gsi-tiles')!.data, /記録の中身・住所・ピンの位置・会社の画面のアドレスは渡さない/);
+  assert.equal(m.get('address-registry')!.active, true);
+  assert.match(m.get('address-registry')!.data, /渡さない/);
+  assert.equal(byId({ ...base, maps: { used: true, geocoder: false } }).get('address-registry')!.active, false);
+  assert.equal(byId({ ...base, deployment: 'onsite', maps: { used: true, geocoder: true } }).get('address-registry')!.contract, 'machine');
+});

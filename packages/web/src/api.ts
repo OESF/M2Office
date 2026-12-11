@@ -328,7 +328,7 @@ function saveBlob(blob: Blob, name: string): void {
 export interface ExtField {
   key: string;
   name: string;
-  type: 'text' | 'longtext' | 'number' | 'date' | 'datetime' | 'choice' | 'bool' | 'person' | 'file' | 'barcode' | 'ref' | 'formula';
+  type: 'text' | 'longtext' | 'number' | 'date' | 'datetime' | 'choice' | 'bool' | 'person' | 'file' | 'barcode' | 'ref' | 'formula' | 'location';
   /** 計算の項目の答えの形（第50.19.7節）。 */
   result?: 'number' | 'text' | 'date' | 'bool';
   required?: boolean;
@@ -378,6 +378,27 @@ export interface ExtTable {
   screen: { table: string; fields: string[]; list: { columns: string[]; filters: string[]; sums: string[]; sort?: { field: string; dir?: 'asc' | 'desc' } }; views: ExtViews };
   /** スマホのページ（第50.5.1節）。バーコードの項目が無い表は `null`。 */
   mobile: ExtMobile | null;
+  /** 帳票（仕様書 第50.19.9節）。出さない表は `null`。ラベルはバーコードの項目のある表だけ。 */
+  print: { title: string; fields: string[]; labels: { barcode: string; fields: string[] } | null } | null;
+}
+
+/** 場所の項目の値（仕様書 第50.19.9節）。位置の細かさ: block 番地・town 町丁目・city 市区町村・manual 手で置いた・here いまの場所。 */
+export interface ExtLocation {
+  address: string | null;
+  lat: number | null;
+  lng: number | null;
+  precision: 'block' | 'town' | 'city' | 'manual' | 'here' | null;
+}
+
+/** 地図に並べる記録（見出しと位置だけ）。 */
+export interface ExtPlaces {
+  places: { id: string; title: string; lat: number; lng: number; precision: ExtLocation['precision'] }[];
+  total: number;
+  /** 位置の無い記録の数。 */
+  missing: number;
+  /** 500 件を超えて並べなかった。 */
+  over: boolean;
+  problems: string[];
 }
 
 /** 表の予定表・かんばん・グラフ（仕様書 第50.19.7節）。出さないものは `null`。 */
@@ -385,6 +406,8 @@ export interface ExtViews {
   calendar: { date: string; end?: string } | null;
   board: { field: string } | null;
   chart: { group: string; by: 'day' | 'month'; sum?: string; kind: 'bar' | 'line' } | null;
+  /** 地図（仕様書 第50.19.9節）。 */
+  map: { field: string } | null;
 }
 
 /** 項目の値ごとの件数と合計（仕様書 第50.19.7節）。 */
@@ -2110,6 +2133,40 @@ export const api = {
       return postForm<{ created: number; skipped: { row: number; problems: string[] }[]; skippedCount: number; columns: { header: string; field: string | null }[] }>(`${extBase(ext, table)}/import`, form);
     },
     exportFile: (ext: string, table: string, format: 'csv' | 'xlsx') => getAndSave(`${extBase(ext, table)}/export?format=${format}`, `${table}.${format}`),
+    /** 地図に並べる、位置のある記録（仕様書 第50.19.9節）。検索と絞り込みは一覧と同じ。 */
+    places: (ext: string, table: string, q: { field?: string; q?: string; filters?: Record<string, unknown> }) => {
+      const p = new URLSearchParams();
+      if (q.field) p.set('field', q.field);
+      if (q.q) p.set('q', q.q);
+      if (q.filters && Object.keys(q.filters).length > 0) p.set('filters', JSON.stringify(q.filters));
+      return call<ExtPlaces>(`${extBase(ext, table)}/places${p.size ? `?${p}` : ''}`);
+    },
+    /**
+     * 帳票の PDF を保存させる（記録の票・一覧・ラベル。仕様書 第50.19.9節）。
+     *
+     * @returns 書体に無いので「〓」に置き換えた字（無ければ空）
+     */
+    printFile: async (ext: string, table: string, what: { id: string } | { kind: 'list' | 'labels'; q?: string; filters?: Record<string, unknown>; sort?: string; dir?: 'asc' | 'desc' }): Promise<string> => {
+      let path: string;
+      if ('id' in what) path = `${extBase(ext, table)}/records/${encodeURIComponent(what.id)}/print.pdf`;
+      else {
+        const p = new URLSearchParams({ kind: what.kind });
+        if (what.q) p.set('q', what.q);
+        if (what.filters && Object.keys(what.filters).length > 0) p.set('filters', JSON.stringify(what.filters));
+        if (what.sort) { p.set('sort', what.sort); p.set('dir', what.dir ?? 'asc'); }
+        path = `${extBase(ext, table)}/print.pdf?${p}`;
+      }
+      const res = await fetch(`/v1${path}`, { credentials: 'same-origin', headers: { ...(devTenant ? { 'x-tenant': devTenant } : {}) } });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({ error: '通信に失敗しました' }));
+        throw new ApiError(body.error ?? `エラー (${res.status})`, res.status);
+      }
+      const star = /filename\*=UTF-8''([^;]+)/.exec(res.headers.get('content-disposition') ?? '')?.[1];
+      let name = `${table}.pdf`;
+      try { if (star) name = decodeURIComponent(star); } catch { /* 名前が読めなければ表の鍵にする */ }
+      saveBlob(await res.blob(), name);
+      try { return decodeURIComponent(res.headers.get('x-m2o-replaced-characters') ?? ''); } catch { return ''; }
+    },
     /** スマホのページを開く QR（画像の URL。`URL.createObjectURL`）。作れなければ `null`。 */
     mobileQrUrl: async (ext: string): Promise<string | null> => {
       const blob = await fetchBlob(`/extension-apps/${encodeURIComponent(ext)}/mobile-qr.svg`);

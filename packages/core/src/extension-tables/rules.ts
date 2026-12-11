@@ -7,6 +7,7 @@
  */
 
 import { checkValue, fieldOf, type FieldDeclaration, type TableDeclaration } from './declaration.js';
+import { locationText } from './location.js';
 
 /** きっかけ（第50.6.1節）。 */
 export type RuleTrigger =
@@ -193,7 +194,7 @@ function normalizeCondition(raw: unknown, t: TableDeclaration, field: (k: unknow
     if (!v.ok || v.value === null) { p.push(`${label}: value が「${f.name}」に合いません`); return null; }
     return { field: f.key, op, value: v.value };
   }
-  if (f.type === 'person' || f.type === 'ref' || f.type === 'file') { p.push(`${label}: 人・参照・ファイルの項目は empty か filled で比べます`); return null; }
+  if (f.type === 'person' || f.type === 'ref' || f.type === 'file' || f.type === 'location') { p.push(`${label}: 人・参照・ファイル・場所の項目は empty か filled で比べます`); return null; }
   if (op === 'in') {
     if (!Array.isArray(c['value']) || c['value'].length === 0) { p.push(`${label}: in の value は値の一覧で書きます`); return null; }
     const vals: unknown[] = [];
@@ -363,6 +364,7 @@ export function renderRuleText(t: TableDeclaration, text: string, values: Record
     if (f.type === 'datetime' && typeof v === 'string') return new Date(v).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', dateStyle: 'short', timeStyle: 'short' });
     if (typeof v === 'boolean') return v ? 'はい' : 'いいえ';
     if (Array.isArray(v)) return v.join('・');
+    if (f.type === 'location') return locationText(v) || '（なし）';
     return f.unit && typeof v === 'number' ? `${v} ${f.unit}` : String(v);
   }).replace(/[\r\n]+/g, ' ');
 }

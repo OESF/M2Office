@@ -187,7 +187,7 @@ test('表の道具: 探す・足す・直す・削除を項目ごとの引数で
   const { service, tables } = setup();
   const tools = tableTools('skill.equipment-lending', '機材の貸し出し', tables);
   const get = (t: string, op: 'search' | 'create' | 'update' | 'delete') => tools.find((x) => x.name === tableToolName('skill.equipment-lending', t, op))!;
-  assert.equal(tools.length, 8);
+  assert.equal(tools.length, 10, '表ごとに探す・足す・直す・削除・帳票');
   assert.equal(get('loans', 'search').risk, 'read');
   assert.equal(get('loans', 'create').risk, 'write-internal');
   assert.deepEqual(get('loans', 'create').args?.properties['status']?.enum, ['貸し出し中', '返却済み']);

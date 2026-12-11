@@ -297,7 +297,7 @@ function loadPackageFiles(
   const local = registry.extend([
     ...connectors.flatMap((c) => connectorTools(c)),
     ...(manifest.permissions.connections ?? []).map((n) => connectionPlaceholder(n)),
-    ...tableTools(manifest.id, manifest.name, declarations.tables, declarations.rules, declarations.data),
+    ...tableTools(manifest.id, manifest.name, declarations.tables, declarations.rules, declarations.data, declarations.screens),
   ]);
   const unknown = manifest.permissions.tools.filter((t) => !local.get(t));
   if (unknown.length > 0) {

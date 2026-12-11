@@ -211,11 +211,11 @@ test('秘書の道具: group_by でまとめて数え、計算の項目は入れ
 test('画面の部品: 宣言が無ければ日付・状態から決め、宣言で変える・出さない', () => {
   const { tables } = tableSetup();
   const t = tables[0]!;
-  assert.deepEqual(viewsFor(t), { calendar: { date: 'due' }, board: { field: 'status' }, chart: { group: 'status', by: 'month', kind: 'bar' } });
+  assert.deepEqual(viewsFor(t), { calendar: { date: 'due' }, board: { field: 'status' }, chart: { group: 'status', by: 'month', kind: 'bar' }, map: null });
   const kindFirst = { ...t, fields: [{ key: 'kind', name: '種類', type: 'choice' as const, choices: ['画面', '電池'] }, ...t.fields] };
   assert.equal(viewsFor(kindFirst).board?.field, 'status', '既定値のある選択肢（状態）を先に選ぶ');
   assert.deepEqual(viewsFor(t, { key: 'x', table: 'cases', calendar: { date: 'visited' }, board: false, chart: { group: 'visited', sum: 'price', by: 'day' } }),
-    { calendar: { date: 'visited' }, board: null, chart: { group: 'visited', sum: 'price', by: 'day', kind: 'line' } });
+    { calendar: { date: 'visited' }, board: null, chart: { group: 'visited', sum: 'price', by: 'day', kind: 'line' }, map: null });
   const read = (screen: unknown) => readDeclarations(new Map([
     ['tables/cases.json', JSON.stringify({ name: '案件', scope: 'shared', fields: t.fields })], ['screens/cases.json', JSON.stringify({ table: 'cases', ...(screen as object) })],
   ]), 'skill.cases').problems;

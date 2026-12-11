@@ -222,7 +222,7 @@ function AskForm({ app, table: t, action, busy, onSubmit, onCancel }: {
       {fields.map((f) => (
         <label key={f!.key} className="xa-input">
           <span className="small">{f!.name}{f!.unit ? <span className="muted">（{f!.unit}）</span> : null}</span>
-          <FieldInput app={app} field={f!} value={values[f!.key]} labels={{}} onChange={(v) => setValues((cur) => ({ ...cur, [f!.key]: v }))} />
+          <FieldInput app={app} field={f!} value={values[f!.key]} labels={{}} mobile onChange={(v) => setValues((cur) => ({ ...cur, [f!.key]: v }))} />
         </label>
       ))}
       <div className="row">

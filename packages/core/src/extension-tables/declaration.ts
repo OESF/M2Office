@@ -1,26 +1,28 @@
 /**
- * @file 宣言で作る拡張機能の表・画面・決まり・基準のデータ・閉じた箱の計算の宣言（`tables/*.json`・`screens/*.json`・`rules/*.json`・`data/*`・`calc/*`）の形と確かめ（仕様書 第50.4節〜第50.6節・第50.10節・第50.19.7節・第50.19.8節、ADR-0154）。
+ * @file 宣言で作る拡張機能の表・画面・決まり・基準のデータ・閉じた箱の計算の宣言（`tables/*.json`・`screens/*.json`・`rules/*.json`・`data/*`・`calc/*`）の形と確かめ（仕様書 第50.4節〜第50.6節・第50.10節・第50.19.7節〜第50.19.9節、ADR-0154）。
  *
  * 拡張機能は表と画面を JSON で宣言するだけで、HTML・CSS・サーバーで動くコードは持ち込まない（不変則 I-7）。
  * M2Office がこの宣言を読み、記録の置き場・秘書と業務の道具・画面を組み立てる。
  * ここでは宣言を読んで確かめ、記録の値を宣言に合わせて確かめる（どれもデータを触らない純粋な関数）。
- * 決まりの中身は rules.ts、スマホのページの中身は mobile.ts、計算の項目の式は formula.ts、基準のデータは refdata.ts、閉じた箱の計算は calc.ts が確かめる。
+ * 決まりの中身は rules.ts、スマホのページの中身は mobile.ts、計算の項目の式は formula.ts、基準のデータは refdata.ts、閉じた箱の計算は calc.ts、
+ * 場所の項目の値は location.ts が確かめる。地図（`map`）と帳票（`print`）は、M2Office の部品に使う項目と題名を選ぶだけ（第50.19.9節）。
  */
 
 import { CALC_FILE, checkFieldCalcs, readCalcs, type CalcDeclaration, type FieldCalc } from './calc.js';
+import { checkLocationValue } from './location.js';
 import { checkFormulas, FORMULA_RESULTS, type FormulaExample, type FormulaResult, type ReferenceData } from './formula.js';
 import { normalizeMobile, type MobileScreen } from './mobile.js';
 import { REFERENCE_DATA_FILE, readReferenceData } from './refdata.js';
 import { readRules, type RuleDeclaration } from './rules.js';
 
 /** 項目の種類（第50.4.1節）。 */
-export const FIELD_TYPES = ['text', 'longtext', 'number', 'date', 'datetime', 'choice', 'bool', 'person', 'file', 'barcode', 'ref', 'formula'] as const;
+export const FIELD_TYPES = ['text', 'longtext', 'number', 'date', 'datetime', 'choice', 'bool', 'person', 'file', 'barcode', 'ref', 'formula', 'location'] as const;
 export type FieldType = typeof FIELD_TYPES[number];
 
 /** 項目の種類の、画面と道具の説明で使う言い方。 */
 export const FIELD_TYPE_LABELS: Record<FieldType, string> = {
   text: '文字', longtext: '長い文字', number: '数', date: '日付', datetime: '日時', choice: '選択肢',
-  bool: 'はい・いいえ', person: '人', file: 'ファイル・画像', barcode: 'バーコード', ref: '参照', formula: '計算',
+  bool: 'はい・いいえ', person: '人', file: 'ファイル・画像', barcode: 'バーコード', ref: '参照', formula: '計算', location: '場所',
 };
 
 /** 表の見える範囲（第50.4.2節）。shared: 会社で共有・mine: 自分だけ・people: 作った人と人の項目の人。 */
@@ -107,6 +109,21 @@ export interface ChartView {
   kind?: 'bar' | 'line';
 }
 
+/** 地図（第50.19.9節）。場所の項目の位置に記録を並べる。 */
+export interface MapView {
+  field: string;
+}
+
+/** 帳票（第50.19.9節）。体裁は M2Office が決め、題名と項目だけを選ぶ。 */
+export interface PrintDeclaration {
+  /** 題名。省けば表の名前。 */
+  title?: string;
+  /** 記録の票に出す項目。省けば全部。 */
+  fields?: string[];
+  /** ラベルに出す項目（2 まで）。省けば見出しの項目。ラベルはバーコードの項目のある表だけ。 */
+  labels?: { fields?: string[] };
+}
+
 /** 1 つの画面の宣言（`screens/{鍵}.json`）。省けば表から M2Office が作る（第50.5節）。 */
 export interface ScreenDeclaration {
   key: string;
@@ -123,10 +140,14 @@ export interface ScreenDeclaration {
   board?: BoardView | false;
   /** グラフ。`false` で出さない。省けば M2Office が決める。 */
   chart?: ChartView | false;
+  /** 地図。`false` で出さない。省けば場所の項目があれば出す（第50.19.9節）。 */
+  map?: MapView | false;
+  /** 帳票（PDF・ラベル）。`false` で出さない。省けば M2Office が決める（第50.19.9節）。 */
+  print?: PrintDeclaration | false;
 }
 
 /** 表の数・項目の数などの上限。 */
-export const DECLARATION_LIMITS = { tables: 20, fields: 60, choices: 50, dataChoices: 1000, boardChoices: 12, nameChars: 40, text: 200, longtext: 5000 };
+export const DECLARATION_LIMITS = { tables: 20, fields: 60, choices: 50, dataChoices: 1000, boardChoices: 12, nameChars: 40, text: 200, longtext: 5000, labelFields: 2 };
 
 /** 記録の数の上限（Q-395 は案 A）。 */
 export const RECORD_LIMITS = { perTable: 50_000, perTenant: 500_000 };
@@ -142,7 +163,7 @@ const FILTERABLE: readonly FieldType[] = ['choice', 'person', 'date', 'datetime'
 export const TABLE_TOOL_PREFIX = 'x';
 
 /** 表の道具の操作。 */
-export const TABLE_TOOL_OPS = ['search', 'create', 'update', 'delete'] as const;
+export const TABLE_TOOL_OPS = ['search', 'create', 'update', 'delete', 'print'] as const;
 export type TableToolOp = typeof TABLE_TOOL_OPS[number];
 
 /** 表の道具の名前（`x.{拡張機能}.{表}.{操作}`）。 */
@@ -245,6 +266,8 @@ export function readDeclarations(files: Map<string, string>, extensionId: string
       ...(raw['calendar'] !== undefined ? { calendar: raw['calendar'] as CalendarView | false } : {}),
       ...(raw['board'] !== undefined ? { board: raw['board'] as BoardView | false } : {}),
       ...(raw['chart'] !== undefined ? { chart: raw['chart'] as ChartView | false } : {}),
+      ...(raw['map'] !== undefined ? { map: raw['map'] as MapView | false } : {}),
+      ...(raw['print'] !== undefined ? { print: raw['print'] as PrintDeclaration | false } : {}),
     };
     problems.push(...checkScreen(s, tables).map((p) => `${path}: ${p}`));
     const t = tables.find((x) => x.key === s.table);
@@ -380,6 +403,26 @@ function checkScreen(s: ScreenDeclaration, tables: TableDeclaration[]): string[]
     if (c?.by !== undefined && !['day', 'month'].includes(c.by)) p.push('chart.by は day か month です');
     if (c?.kind !== undefined && !['bar', 'line'].includes(c.kind)) p.push('chart.kind は bar か line です');
   }
+  if (s.map !== undefined && s.map !== false) {
+    const f = isObj(s.map) ? field(String(s.map.field)) : undefined;
+    if (!f || f.type !== 'location') p.push('map.field は場所（location）の項目にしてください');
+  }
+  if (s.print !== undefined && s.print !== false) {
+    if (!isObj(s.print)) p.push('print は {"title": 題名, "fields": [項目], "labels": {"fields": [項目]}} か false で書きます');
+    else {
+      const pr = s.print;
+      if (pr.title !== undefined && (typeof pr.title !== 'string' || !pr.title.trim() || pr.title.length > DECLARATION_LIMITS.nameChars)) p.push(`print.title は ${DECLARATION_LIMITS.nameChars} 字までの文字で書きます`);
+      unknown(pr.fields, 'print.fields');
+      if (pr.labels !== undefined) {
+        if (!isObj(pr.labels)) p.push('print.labels は {"fields": [項目]} で書きます');
+        else {
+          unknown(pr.labels.fields, 'print.labels.fields');
+          if (Array.isArray(pr.labels.fields) && pr.labels.fields.length > DECLARATION_LIMITS.labelFields) p.push(`print.labels.fields は ${DECLARATION_LIMITS.labelFields} つまでです`);
+          if (!t.fields.some((f) => f.type === 'barcode')) p.push('print.labels はバーコードの項目のある表だけに書けます');
+        }
+      }
+    }
+  }
   return p;
 }
 
@@ -391,6 +434,7 @@ export interface ScreenViews {
   calendar: CalendarView | null;
   board: BoardView | null;
   chart: (ChartView & { by: 'day' | 'month'; kind: 'bar' | 'line' }) | null;
+  map: MapView | null;
 }
 
 /**
@@ -408,7 +452,36 @@ export function viewsFor(t: TableDeclaration, declared?: ScreenDeclaration): Scr
   const c = declared?.chart === false ? null : declared?.chart ?? autoChart;
   const g = c ? t.fields.find((f) => f.key === c.group) : undefined;
   const chart = c && g ? { ...c, by: c.by ?? 'month', kind: c.kind ?? (g.type === 'date' || g.type === 'datetime' ? 'line' : 'bar') } : null;
-  return { calendar, board, chart };
+  // 地図は場所の項目があれば出す（必須のもの、無ければ最初のもの。第50.19.9節）
+  const places = t.fields.filter((f) => f.type === 'location');
+  const autoMap = places.find((f) => f.required) ?? places[0];
+  const map = declared?.map === false ? null : declared?.map ?? (autoMap ? { field: autoMap.key } : null);
+  return { calendar, board, chart, map };
+}
+
+/** 帳票の決まり（第50.19.9節）。出さなければ `null`。ラベルはバーコードの項目のある表だけ。 */
+export interface PrintPlan {
+  title: string;
+  /** 記録の票に出す項目の鍵。 */
+  fields: string[];
+  /** ラベル。バーコードの項目が無ければ `null`。 */
+  labels: { barcode: string; fields: string[] } | null;
+}
+
+/**
+ * 表の帳票を決める。宣言が無ければ、題名は表の名前・記録の票は全部の項目・ラベルは見出しの項目にする（第50.19.9節）。
+ */
+export function printFor(t: TableDeclaration, declared?: ScreenDeclaration): PrintPlan | null {
+  if (declared?.print === false) return null;
+  const d = declared?.print || {};
+  const barcode = t.fields.find((f) => f.type === 'barcode');
+  const title = titleField(t);
+  const labelFields = d.labels?.fields ?? (title && title.key !== barcode?.key ? [title.key] : []);
+  return {
+    title: d.title?.trim() || t.name,
+    fields: d.fields ?? t.fields.map((f) => f.key),
+    labels: barcode ? { barcode: barcode.key, fields: labelFields.slice(0, DECLARATION_LIMITS.labelFields) } : null,
+  };
 }
 
 /**
@@ -510,6 +583,8 @@ export function checkValue(f: FieldDeclaration, v: unknown): ValueCheck {
     }
     case 'formula':
       return { ok: false, problem: '計算の項目には入れられません（式で計算します）' };
+    case 'location':
+      return checkLocationValue(v);
   }
 }
 

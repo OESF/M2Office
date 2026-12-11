@@ -3431,6 +3431,17 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .xa-calc-row { display: contents; }
 .xa-calc-row dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 600; }
 .xa-calc-fill { align-self: flex-start; }
+/* 地図と場所の項目（仕様書 第50.19.9節） */
+.xa-map { height: min(62vh, 560px); border: 1px solid var(--line); border-radius: 8px; z-index: 0; }
+.xa-map.is-small { height: 220px; max-width: 36em; margin-top: 6px; }
+.xa-map-view { display: flex; flex-direction: column; gap: 6px; }
+.xa-map-fallback { margin: 0; padding-left: 1.2em; }
+.xa-location .row { gap: 8px; align-items: center; }
+.xa-location-input { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.xa-location-input input { flex: 1 1 16em; min-width: 0; }
+.xa-pin { background: var(--accent); border: 2px solid #fff; border-radius: 999px; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45); }
+.xa-pin.is-approx { background: transparent; border: 2px dashed var(--accent); box-shadow: none; }
+.xa-pin.is-draggable { cursor: grab; }
 /* 予定表・かんばん・グラフ（仕様書 第50.19.7節） */
 .xa-views { gap: 4px; }
 .xa-cal { display: flex; flex-direction: column; gap: 6px; }

@@ -243,6 +243,7 @@ docs/            開発規約・リリース規定・設計判断記録
 | `M2OFFICE_SECRET_KEY` | （開発は固定の鍵） | 秘密の値（Gemini の鍵・OAuth のシークレット・利用者のトークン）を暗号化する鍵（AES-256-GCM。ADR-0007）。本番では必須 |
 | `M2OFFICE_SECRET_KEY_OLD` | （なし） | 前の鍵（カンマで複数）。読むときだけ使う。鍵を入れ替えたら、`npm run secrets:rotate` で残りを今の鍵で暗号化し直す（仕様書 第16.11.3節 G-10） |
 | `HOSTING_PROVIDER`・`HOSTING_LOCATION` | （なし） | インフラ事業者の名前と置き場。管理者ページの「データの渡し先」に出す。空なら「運営が設定していません」と出す（仕様書 第16.11.3節 G-3） |
+| `GEOCODER_URL` | （なし） | 住所から地図の位置を引く道具（デジタル庁の ABR ジオコーダの `abrg serve`）の口。M2Office とは別のプロセスで、同じ機械か会社の中に置く。空なら位置を引かず、住所だけを残す（住所を外に送らない。仕様書 第50.19.9節。入れ方は運営者マニュアル 第 13 章 手順 10） |
 | `SECURITY_CONTACT` | （なし） | 脆弱性の報告の窓口（`/.well-known/security.txt`。RFC 9116）の連絡先。`mailto:` か `https:` の URL をカンマで複数。空なら出さない（仕様書 第16.11.3節 G-11） |
 | `COOKIE_SECURE` | false | HTTPS で配信する環境では true |
 | `SCHEDULE_INTERVAL_MS` | 15000 | 定時実行の見回り間隔 |

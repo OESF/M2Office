@@ -9,6 +9,9 @@
  * - `POST …/records` 足す・`GET …/records/{ID}` 1 件と参照・`PATCH …/records/{ID}` 直す・`DELETE …/records/{ID}` 削除（30 日は戻せる）
  * - `POST …/records/{ID}/restore` 戻す・`GET …/records/{ID}/history` 変えた記録
  * - `POST …/import` 表計算のファイルから取り込む・`GET …/export` 書き出す（CSV・Excel）
+ * - 地図と帳票（第50.19.9節）: `GET …/tables/{表}/places` 地図に並べる、位置のある記録（見出しと位置だけ。500 件まで）・
+ *   `GET …/records/{ID}/print.pdf` 記録の票・`GET …/tables/{表}/print.pdf?kind=list|labels` 一覧・ラベル（検索と絞り込みは一覧と同じ）。
+ *   帳票は、書体に無い字を置き換えたとき、その字を見出し `X-M2O-Replaced-Characters`（URL の形に符号化）で返す
  * - `GET /v1/extension-apps/people` 人の項目で選べる利用者
  * - `GET /v1/extension-apps/own` その人が直せる、作った拡張機能と版・`POST /v1/extension-apps/{拡張機能}/share` 全員に出す（管理者）・
  *   `POST /v1/extension-apps/{拡張機能}/rollback` 前の版に戻す（作る・直すは業務「拡張機能を作る」に頼む。第50.8節）
@@ -26,7 +29,8 @@ import QRCode from 'qrcode';
 import { canUseAgent } from '@m2office/shared';
 import {
   autoRevisionsSincePass, CALC_FRAME_CSP, calcFrameHtml, isBuiltExtension, decodeFiles, type CalcCheck, type CalcCheckFailure, type CalcDeclaration,
-  exportRows, importRows, mobileFor, readSheet, renderSheet, runMobileAction, scanRecords, screenFor, viewsFor, withoutFormulas, type Actor, type ExtensionEntry, type TableRef,
+  exportRows, importRows, mobileFor, printFor, printTable, readSheet, renderSheet, runMobileAction, scanRecords, screenFor, viewsFor, withoutFormulas, type Actor, type ExtensionEntry,
+  type PrintRequest, type TableRef,
 } from '@m2office/core';
 import type { AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
@@ -129,7 +133,7 @@ export function extensionAppsRoute(deps: AppDeps) {
           const declared = e.pkg.screens?.find((s) => s.table === t.key);
           const screen = screenFor(t, declared);
           return {
-            key: t.key, name: t.name, scope: t.scope, fields: t.fields, screen: { ...screen, views: viewsFor(t, declared) },
+            key: t.key, name: t.name, scope: t.scope, fields: t.fields, screen: { ...screen, views: viewsFor(t, declared) }, print: printFor(t, declared),
             mobile: mobileFor(withoutFormulas(t), declared, (e.pkg.tables ?? []).map(withoutFormulas), screen.list.columns.filter((k) => t.fields.find((f) => f.key === k)?.type !== 'formula')),
           };
         }),
@@ -372,6 +376,70 @@ export function extensionAppsRoute(deps: AppDeps) {
     const table = r.ref.tables.find((t) => t.key === res.table)!;
     const [view] = await deps.extensionTables.views(r.tenantId, r.who, { ...r.ref, table }, [res.record]);
     return c.json({ table: res.table, record: view });
+  });
+
+  /** 一覧の検索と絞り込みの引数を読む。読めなければ `null`。 */
+  const searchOf = (c: Context<AppEnv>): Pick<NonNullable<PrintRequest['search']>, 'text' | 'filters' | 'sort'> | null => {
+    let filters: Record<string, unknown> = {};
+    try {
+      const raw = c.req.query('filters');
+      if (raw) filters = JSON.parse(raw) as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+    const sortField = c.req.query('sort');
+    return {
+      ...(c.req.query('q') ? { text: c.req.query('q')! } : {}), filters,
+      ...(sortField ? { sort: { field: sortField, dir: c.req.query('dir') === 'desc' ? 'desc' as const : 'asc' as const } } : {}),
+    };
+  };
+
+  /** 地図に並べる、位置のある記録（第50.19.9節）。`field` を省けば画面の地図の項目。 */
+  app.get('/:ext/tables/:table/places', async (c) => {
+    const r = await resolve(c);
+    if (!r) return notFound(c);
+    const search = searchOf(c);
+    if (!search) return c.json({ error: '絞り込みの形が読めません' }, 400);
+    const field = c.req.query('field') ?? viewsFor(r.ref.table, r.entry.pkg.screens?.find((s) => s.table === r.ref.table.key)).map?.field;
+    if (!field) return c.json({ error: 'この表には場所の項目がありません' }, 400);
+    return c.json(await deps.extensionTables.places(r.tenantId, r.who, r.ref, field, { ...(search.text ? { text: search.text } : {}), filters: search.filters ?? {} }));
+  });
+
+  /**
+   * 帳票を作って返す（第50.19.9節）。書体に無い字を置き換えたら、その字を見出しで返す（画面が知らせる）。
+   */
+  const sendPrint = async (c: Context<AppEnv>, r: NonNullable<Awaited<ReturnType<typeof resolve>>>, req: PrintRequest) => {
+    const declared = r.entry.pkg.screens?.find((s) => s.table === r.ref.table.key);
+    const plan = printFor(r.ref.table, declared);
+    if (!plan) return c.json({ error: 'この表では帳票を出しません' }, 404);
+    const screen = screenFor(r.ref.table, declared);
+    const settings = await deps.repo.getTenantSettings(r.tenantId);
+    const res = await printTable(deps.extensionTables, r.tenantId, r.who, r.ref, req, {
+      plan, columns: screen.list.columns, sums: screen.list.sums, company: settings.company.legalName,
+    });
+    if (!res.ok) return c.json({ error: res.problem }, res.problem === '記録が見つかりません' ? 404 : 400);
+    return c.body(res.bytes as unknown as ArrayBuffer, 200, {
+      'content-type': 'application/pdf',
+      'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(res.name)}`,
+      'cache-control': 'no-store',
+      ...(res.missing.length > 0 ? { 'x-m2o-replaced-characters': encodeURIComponent(res.missing.join('')) } : {}),
+    });
+  };
+
+  app.get('/:ext/tables/:table/records/:id/print.pdf', async (c) => {
+    const r = await resolve(c);
+    if (!r) return notFound(c);
+    return sendPrint(c, r, { kind: 'record', id: c.req.param('id') });
+  });
+
+  app.get('/:ext/tables/:table/print.pdf', async (c) => {
+    const r = await resolve(c);
+    if (!r) return notFound(c);
+    const kind = c.req.query('kind');
+    if (kind !== 'list' && kind !== 'labels') return c.json({ error: 'kind に list か labels を指定してください' }, 400);
+    const search = searchOf(c);
+    if (!search) return c.json({ error: '絞り込みの形が読めません' }, 400);
+    return sendPrint(c, r, { kind, search });
   });
 
   /** 表計算のファイル（CSV・Excel）から取り込む。列は AI が項目に当てる（第50.4.3節）。 */

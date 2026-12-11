@@ -211,6 +211,11 @@ export function connectionsRoute(deps: AppDeps) {
       },
       canvaAvailable: !!deps.canva,
       connectors: view.connections.map((x) => ({ id: x.id, name: x.name, url: x.url })),
+      // 場所の項目を持つ拡張機能（地図の絵と住所の変換。第50.19.9節）
+      maps: {
+        used: view.entries.some((e) => e.active && (e.pkg.tables ?? []).some((t) => t.fields.some((x) => x.type === 'location'))),
+        geocoder: !!env('GEOCODER_URL'),
+      },
     });
     return c.json({ items });
   });

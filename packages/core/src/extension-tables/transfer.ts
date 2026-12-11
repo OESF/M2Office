@@ -9,6 +9,7 @@
 import type { LlmProvider } from '../llm/provider.js';
 import { aiAvailable } from '../llm/unconfigured.js';
 import { fieldOf, type FieldDeclaration } from './declaration.js';
+import { locationText } from './location.js';
 import type { Actor, ExtTableService, RecordView, TableRef } from './service.js';
 
 /** 一度に取り込める行の上限。 */
@@ -112,6 +113,8 @@ export async function importRows(
 /** 記録の 1 つの値を、書き出しの形にする（人・参照・ファイルは名前）。 */
 export function displayValue(f: FieldDeclaration, v: unknown, labels: Record<string, string>): string | number | boolean | null {
   if (v === null || v === undefined) return null;
+  // 場所は住所（無ければ緯度と経度）。取り込み直すと住所から位置を引き直す（第50.19.9節）
+  if (f.type === 'location') return locationText(v) || null;
   if (typeof v === 'string' && labels[v] && ['person', 'ref', 'file'].includes(f.type)) return labels[v]!;
   if (Array.isArray(v)) return v.join('・');
   if (typeof v === 'boolean') return v ? 'はい' : 'いいえ';

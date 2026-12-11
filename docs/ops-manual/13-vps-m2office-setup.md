@@ -267,6 +267,50 @@ sudo m2office-backup --status
 - 結果はマスター管理画面の「稼働状況」の「バックアップ」に出ます。見張りの道具からは `sudo m2office-backup --status`（失敗か 26 時間より古いと 1 で終わる）で確かめます
 - 更新（手順 8）のときは、`update.sh` が戻す点（`update-<版>`）を記録します
 
+### 手順 10. 地図の位置を引く道具を入れる（任意）
+
+宣言で作る拡張機能の「場所」の項目は、書かれた住所から地図の位置を引きます（仕様書 第50.19.9節、Q-414）。**住所を M2Office の外に送らない**ため、デジタル庁の住所の公のデータ（アドレス・ベース・レジストリ。公共データ利用規約 PDL1.0）を、デジタル庁が公開している住所の変換の道具（ABR ジオコーダ。MIT ライセンス）で、VPS の中で引きます。入れなくても M2Office は動き、住所だけを残します（地図には出ません）。
+
+道具は M2Office とは別のプロセスで動かします（第三者のコードを M2Office のプロセスで動かさない。不変則 I-7）。
+
+```bash
+# 道具を入れる（専用の利用者 m2office の置き場に）
+sudo -u m2office -H bash -c 'mkdir -p /opt/m2office/geocoder && cd /opt/m2office/geocoder && npm init -y >/dev/null && npm install --save-exact @digital-go-jp/abr-geocoder@2.3.1'
+# 入れるときに動く処理を、データベースの部品（better-sqlite3）にだけ許して組み立てる
+sudo -u m2office -H bash -c 'cd /opt/m2office/geocoder && npm install-scripts approve better-sqlite3 && npm rebuild better-sqlite3'
+# 住所のデータを取り込む（全国。都道府県を絞るときは -c <地方公共団体コード>）
+sudo -u m2office -H /opt/m2office/geocoder/node_modules/.bin/abrg download -d /var/lib/m2office/abr
+```
+
+systemd で動かします（`/etc/systemd/system/m2office-geocoder.service`）。
+
+```ini
+[Unit]
+Description=M2Office の住所の変換の道具（ABR ジオコーダ）
+After=network.target
+
+[Service]
+User=m2office
+ExecStart=/opt/m2office/geocoder/node_modules/.bin/abrg serve start -p 3110 -d /var/lib/m2office/abr
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo systemctl daemon-reload && sudo systemctl enable --now m2office-geocoder
+curl -s 'http://127.0.0.1:3110/geocode?address=東京都千代田区紀尾井町1-3&format=json'   # 位置が返ることを確かめる
+echo 'GEOCODER_URL=http://127.0.0.1:3110/geocode' | sudo tee -a /etc/m2office/m2office.env
+sudo systemctl restart m2office-api m2office-worker
+```
+
+- 道具の口（3110 番と、道具が使う操作の口）は外に開けません（手順 3 の設定で開けるのは 80・443 だけです）
+- 住所のデータは、月に 1 回ほど `abrg download` を走らせ直して新しくし、`m2office-geocoder` を起動し直します
+- 引けた位置の細かさ（番地・町丁目・市区町村）は、記録に残して画面に出します。番地まで引けない地域は町丁目の代表の位置になります
+- **この手順は、本物の住所のデータではまだ確かめていません**（データの大きさ・取り込みの時間・番地まで引ける範囲）。初めて入れるときに確かめて、この節を直します
+- 出典（アドレス・ベース・レジストリ）は、管理者ページ「接続 › データの渡し先」とヘルプに出しています
+
 ### バックアップから戻す
 
 戻し方と、いざというときの手順（バックアップの失敗・更新の失敗・VPS をなくしたとき・乗っ取りを疑うとき）は、[第 17 章](17-backup-recovery.md) にまとめています。**サーバーが止まると画面のヘルプは読めないので、第 17 章の印刷を手元に置きます**（第 17 章「8. 印刷して保管する」）。

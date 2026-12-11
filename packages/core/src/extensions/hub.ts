@@ -239,7 +239,7 @@ export class ExtensionHub {
     }
     // 止めたツールは、その会社のツールの一覧から外す。業務からも接続の確認からも見えない
     // 使える拡張機能の表の道具（第50.7節）。同じ拡張機能のスキルだけが allowed-tools に書いて使う
-    const ownTableTools = active.flatMap((e) => (e.pkg.tables?.length ? tableTools(e.pkg.manifest.id, e.pkg.manifest.name, e.pkg.tables, e.pkg.rules) : []));
+    const ownTableTools = active.flatMap((e) => (e.pkg.tables?.length ? tableTools(e.pkg.manifest.id, e.pkg.manifest.name, e.pkg.tables, e.pkg.rules, e.pkg.data, e.pkg.screens) : []));
     const tenantRegistry = registry.extend([
       ...connections.flatMap((c) => connectorTools(c, mcp, connectionAuth)).filter((t) => !disabledTools.has(t.name)),
       ...ownTableTools,

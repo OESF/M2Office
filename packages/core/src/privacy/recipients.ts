@@ -23,6 +23,11 @@ export interface DataRecipientFacts {
   canvaAvailable: boolean;
   /** 会社が登録したコネクタ（MCP）。 */
   connectors: { id: string; name: string; url: string }[];
+  /**
+   * 宣言で作る拡張機能の地図（第50.19.9節）。`used` は場所の項目を持つ拡張機能を使っているか、
+   * `geocoder` は住所から位置を引く道具（`GEOCODER_URL`）を置いているか。省けばどちらも使っていない。
+   */
+  maps?: { used: boolean; geocoder: boolean };
 }
 
 const UNSET = '（運営が設定していません）';
@@ -59,6 +64,14 @@ export function buildDataRecipients(f: DataRecipientFacts): DataRecipient[] {
     { id: 'wordpress-org', name: 'WordPress.org', purpose: 'サイトのプラグイン・テーマ・本体に新しい版があるかを調べる', data: 'プラグインとテーマの名前（サイトの名前や URL は渡さない）', location: '国外を含む（WordPress.org の設備）', contract: 'operator', active: f.extensions.siteUpdates && f.credentials.has('wordpress') },
     { id: 'places', name: 'Google（地図の API）', purpose: '競合の見つけと見回り', data: '会社の地域と、競合の名前（個人の情報は渡さない）', location: '国外を含む（Google の設備）', contract: 'company', active: f.extensions.competitors && f.credentials.has('places') },
     { id: 'web-review', name: 'Google（アナリティクス・Search Console・PageSpeed Insights）', purpose: 'Web の分析', data: '会社の Web サイトの URL（アクセスの数字は読むだけ）', location: '国外を含む（Google の設備）', contract: 'company', active: f.extensions.webReview && f.credentials.has('web_review') },
+    {
+      id: 'gsi-tiles', name: '国土地理院（地理院タイル）', purpose: '宣言で作る拡張機能の地図の絵（使う人のブラウザーが読む）',
+      data: '見ている範囲の地図の絵の求めだけ（記録の中身・住所・ピンの位置・会社の画面のアドレスは渡さない）', location: '日本（国土地理院の設備）', contract: 'operator', active: !!f.maps?.used,
+    },
+    {
+      id: 'address-registry', name: 'デジタル庁（アドレス・ベース・レジストリ）', purpose: '住所から地図の位置を引く（公のデータを取り込んで、M2Office のサーバーの中で引く）',
+      data: '渡さない（住所は外に送らない）', location: onsite ? '会社の中' : '運営のサーバーの中', contract: onsite ? 'machine' : 'operator', active: !!f.maps?.used && !!f.maps.geocoder,
+    },
     ...(f.canvaAvailable ? [{ id: 'canva', name: 'Canva', purpose: '販促物を Canva で仕上げる（本人がつないだとき）', data: '販促物のデザインと画像', location: '国外を含む（Canva の設備）', contract: 'operator' as const, active: f.extensions.printDesigns }] : []),
     ...f.connectors.map((c) => ({
       id: `connector:${c.id}`, name: `${c.name}（コネクタ。${host(c.url)}）`, purpose: '会社が登録したコネクタの道具を業務が呼ぶ', data: '業務が道具に渡す入力（会社の AI の方針で社外に出さないものは除く）',
