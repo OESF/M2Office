@@ -466,7 +466,11 @@ export interface EndedMeeting {
 
 /** Google ドキュメント。 */
 export interface DocsConnector {
-  create(p: ConnectorPrincipal, d: { title: string; body: string; folderId: string | null }): Promise<DriveFile>;
+  /**
+   * 文書を作る。本文は Markdown。`html` を渡すと、本文の代わりにその HTML を取り込ませる（報告の体裁。第52.3.1節）。
+   * 見本の接続口は `html` を使わず本文を残す。
+   */
+  create(p: ConnectorPrincipal, d: { title: string; body: string; folderId: string | null; html?: string }): Promise<DriveFile>;
   /** 末尾に追記する。M2Office が作った文書だけ（見つからなければ `null`）。 */
   append(p: ConnectorPrincipal, d: { documentId: string; text: string }): Promise<{ documentId: string } | null>;
   /**
@@ -474,7 +478,7 @@ export interface DocsConnector {
    *
    * @returns 入れ替えたもの。見つからなければ `null`
    */
-  replace(p: ConnectorPrincipal, d: { documentId: string; title: string; body: string }): Promise<DriveFile | null>;
+  replace(p: ConnectorPrincipal, d: { documentId: string; title: string; body: string; html?: string }): Promise<DriveFile | null>;
   /**
    * Word か PDF の形で受け取る（Drive の書き出し。M2Office が作った文書だけ）。
    *
@@ -500,10 +504,26 @@ export interface DocsConnector {
   rewrite(p: ConnectorPrincipal, d: { documentId: string; title: string; body: string }): Promise<DriveFile | null>;
 }
 
+/** 報告の表の体裁（仕様書 第52.3.1節）。色は `#rrggbb`。 */
+export interface SheetReportLayout {
+  /** 見出しの行の塗り。 */
+  header: string;
+  /** 見出しの行の文字。 */
+  headerText: string;
+  /** 本文の 1 行おきの塗り。 */
+  band: string;
+  /** 2 枚目のシート「この表について」に 1 行ずつ置く文（作った日・AI の断り・注・リンク）。 */
+  about: string[];
+}
+
 /** Google スプレッドシート。 */
 export interface SheetsConnector {
+  /**
+   * 表を作る。`report` を渡すと報告の体裁（第52.3.1節）にし、2 枚目のシート「この表について」を足す。
+   * 渡さなければ標準の見た目（第9.5.5.2節）にする。
+   */
   create(
-    p: ConnectorPrincipal, s: { title: string; columns: string[]; rows: string[][]; folderId: string | null },
+    p: ConnectorPrincipal, s: { title: string; columns: string[]; rows: string[][]; folderId: string | null; report?: SheetReportLayout },
   ): Promise<DriveFile>;
   /** 値を読む。1 行目は見出し。見つからなければ `null`。 */
   read(p: ConnectorPrincipal, s: { spreadsheetId: string; maxRows: number }): Promise<{ file: DriveFile; values: string[][] } | null>;
@@ -512,9 +532,10 @@ export interface SheetsConnector {
   /**
    * Excel か PDF の形で受け取る（Drive の書き出し。M2Office が作った表だけ。第9.5.5.2節「表の作成の扱いとテンプレート」）。
    *
+   * @param opts `report` なら、PDF を報告の印刷の体裁（横向きの A4・幅に合わせる・枠線なし・見出しの行をくり返す。第52.3.1節）にする
    * @returns 中身。見つからなければ `null`、Google の書き出しの上限（10 MB）を超えれば `'too-large'`
    */
-  export(p: ConnectorPrincipal, spreadsheetId: string, format: 'xlsx' | 'pdf'): Promise<Uint8Array | 'too-large' | null>;
+  export(p: ConnectorPrincipal, spreadsheetId: string, format: 'xlsx' | 'pdf', opts?: { report?: boolean }): Promise<Uint8Array | 'too-large' | null>;
   /**
    * テンプレートにするスプレッドシートを確かめる（本人が選んだもの）。名前と見本の縮小の絵を返す。
    *
@@ -531,7 +552,7 @@ export interface SheetsConnector {
    *
    * @returns 書き直したもの。見つからなければ `null`
    */
-  rewrite(p: ConnectorPrincipal, s: { spreadsheetId: string; title: string; columns: string[]; rows: string[][] }): Promise<DriveFile | null>;
+  rewrite(p: ConnectorPrincipal, s: { spreadsheetId: string; title: string; columns: string[]; rows: string[][]; report?: SheetReportLayout }): Promise<DriveFile | null>;
 }
 
 export interface ChatConnector {

@@ -336,7 +336,7 @@ export function googleDocs(ctx: Ctx): DocsConnector {
       const metadata = { name: d.title, mimeType: MIME.document, ...(d.folderId ? { parents: [d.folderId] } : {}) };
       const body = [
         `--${boundary}`, 'Content-Type: application/json; charset=UTF-8', '', JSON.stringify(metadata),
-        `--${boundary}`, 'Content-Type: text/html; charset=UTF-8', '', markdownToDocHtml(d.body),
+        `--${boundary}`, 'Content-Type: text/html; charset=UTF-8', '', d.html ?? markdownToDocHtml(d.body),
         `--${boundary}--`, '',
       ].join('\r\n');
       const res = (await callGoogle(ctx().tokens, p, 'ドキュメント', `${ctx().endpoints.driveUpload}/files?uploadType=multipart&fields=${FIELDS}`, {
@@ -368,7 +368,7 @@ export function googleDocs(ctx: Ctx): DocsConnector {
       const boundary = `m2office-${Math.random().toString(36).slice(2)}`;
       const body = [
         `--${boundary}`, 'Content-Type: application/json; charset=UTF-8', '', JSON.stringify({ name: d.title }),
-        `--${boundary}`, 'Content-Type: text/html; charset=UTF-8', '', markdownToDocHtml(d.body),
+        `--${boundary}`, 'Content-Type: text/html; charset=UTF-8', '', d.html ?? markdownToDocHtml(d.body),
         `--${boundary}--`, '',
       ].join('\r\n');
       const res = (await callGoogle(ctx().tokens, p, 'ドキュメント', `${ctx().endpoints.driveUpload}/files/${id}?uploadType=multipart&fields=${FIELDS}`, {

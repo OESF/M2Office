@@ -556,6 +556,8 @@ const reportExports = new ReportExportService({
   repo, connector, resolve: exportSources(reportExportSources),
   store: new PostgresReportExportStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
   appOrigin: async (tenantId) => appUrl((await repo.findTenantById(tenantId))?.subdomain ?? ''),
+  // 会社の見た目の主の色で、書き出す報告に色を付ける（第52.3.1節）
+  design: async (tenantId) => (await companyDesign.current(tenantId))?.tokens.colors ?? null,
 });
 const engine = new RunEngine({
   repo, llm, registry, connector, files, resolveDefinition, isAvailable, logger: log, research, notices, memos, extensionTables, extensionBuilder,

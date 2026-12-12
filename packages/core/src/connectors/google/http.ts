@@ -66,6 +66,11 @@ export interface GoogleApiEndpoints {
   sheets: string;
   /** Slides API（プレゼンテーションの作成と組み立て）。 */
   slides: string;
+  /**
+   * スプレッドシートの印刷の書き出し口（`…/{ID}/export?format=pdf&…`。向き・幅・枠線を選べる。仕様書 第52.3.1節）。
+   * 省略時は本物の口（`https://docs.google.com/spreadsheets/d`）。
+   */
+  sheetsPrint?: string;
   /** People API（本人の Google の連絡先。仕様書 第27.15節）。省略時は本物の口。 */
   people?: string;
   /** Meet REST API（会議の記録と文字起こし。仕様書 第14.3.4節「Meet」）。省略時は本物の口。 */
@@ -247,11 +252,6 @@ export async function downloadGoogle(
 }
 
 /**
- * Google へ 1 回要求し、成功した応答をそのまま返す（中身はまだ読まない）。
- *
- * @returns 成功した応答。`404`・`410`（と `missingOn400` の `400`）なら `null`
- */
-/**
  * ドライブのファイルの口に `supportsAllDrives=true` を付ける（共有ドライブのフォルダに置く・読むため。仕様書 第52.4節）。
  *
  * マイドライブのファイルにも付けてよい（Google の決まり）。書き出しの口（`/export`）は受け付けないので付けない。
@@ -267,6 +267,11 @@ export function withAllDrives(url: string): string {
   return `${url}${url.includes('?') ? '&' : '?'}supportsAllDrives=true`;
 }
 
+/**
+ * Google へ 1 回要求し、成功した応答をそのまま返す（中身はまだ読まない）。
+ *
+ * @returns 成功した応答。`404`・`410`（と `missingOn400` の `400`）なら `null`
+ */
 async function requestGoogle(
   tokens: GoogleTokenSource, p: ConnectorPrincipal, api: GoogleApiName, rawUrl: string, init: GoogleRequestInit,
 ): Promise<Response | null> {

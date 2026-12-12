@@ -11,11 +11,22 @@
 import type { ConnectorPrincipal, DriveFile, SheetsConnector } from '../types.js';
 import { callGoogle, downloadGoogle, type GoogleApiEndpoints, type GoogleTokenSource } from './http.js';
 import { FIELDS, MIME, toFile, type DriveMeta } from './drive.js';
-import { lookRequests, readLook, type SheetLook } from './sheet-look.js';
+import { ABOUT_SHEET, aboutSheetRequests, lookRequests, readLook, reportSheetRequests, type SheetLook } from './sheet-look.js';
 import { SlideThemeUnavailableError } from '../../slides/theme.js';
 
 /** 書き出しの上限（Google の書き出しの上限と同じ 10 MB）。 */
 const EXPORT_MAX_BYTES = 10 * 1024 * 1024;
+/** スプレッドシートの印刷の書き出し口（本物）。 */
+const SHEETS_PRINT = 'https://docs.google.com/spreadsheets/d';
+/**
+ * 報告の表の PDF の印刷の体裁（横向きの A4・幅に合わせる・枠線なし・固定した見出しの行をくり返す・題名とページ番号。第52.3.1節）。
+ * 2 枚目のシート「この表について」も最後のページに入る。
+ */
+const REPORT_PRINT = new URLSearchParams({
+  format: 'pdf', size: 'A4', portrait: 'false', fitw: 'true', gridlines: 'false', fzr: 'true',
+  printtitle: 'true', sheetnames: 'false', pagenum: 'CENTER', top_margin: '0.5', bottom_margin: '0.5', left_margin: '0.4', right_margin: '0.4',
+});
+
 /** テンプレートの見た目を読む範囲（最初の表は上のほうにある）。 */
 const LOOK_RANGE = 'A1:Z40';
 
@@ -33,6 +44,9 @@ const NUMBER = /^-?(0|[1-9]\d{0,14})(\.\d+)?$/;
 export function toCell(v: string): string | number {
   return NUMBER.test(v) ? Number(v) : v;
 }
+
+/** 中身が PDF か（先頭が `%PDF-`）。印刷の口がサインインの画面などを返したときに、PDF として渡さないため。 */
+const isPdf = (b: Uint8Array) => b.length > 4 && b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46;
 
 /** シートの名前を範囲の書き方に入れる（`'` は `''` にして囲む）。 */
 export const sheetRange = (title: string, a1: string) => `'${title.replace(/'/g, "''")}'!${a1}`;
@@ -76,6 +90,21 @@ export function googleSheets(ctx: Ctx): SheetsConnector {
       .map((s) => ({ sheetId: Number(s.properties?.sheetId ?? 0), title: String(s.properties?.title ?? ''), bandings: (s.bandedRanges ?? []).map((b) => Number(b.bandedRangeId)) }));
   };
 
+  /** 2 枚目のシート「この表について」を置く（あれば中身を消して書き直す）。 */
+  const putAbout = async (p: ConnectorPrincipal, id: string, lines: string[]) => {
+    if (!lines.length) return;
+    const list = await sheetList(p, id);
+    let sheetId = list.find((x) => x.title === ABOUT_SHEET)?.sheetId;
+    if (sheetId === undefined) {
+      const added = await batch(p, id, [{ addSheet: { properties: { title: ABOUT_SHEET, index: list.length } } }]);
+      sheetId = Number((added?.['replies'] as { addSheet?: { properties?: { sheetId?: number } } }[] | undefined)?.[0]?.addSheet?.properties?.sheetId ?? 0);
+    } else {
+      await batch(p, id, [{ updateCells: { range: { sheetId }, fields: 'userEnteredValue,userEnteredFormat' } }]);
+    }
+    await putValues(p, id, ABOUT_SHEET, [lines[0]!], lines.slice(1).map((l) => [l]));
+    await batch(p, id, aboutSheetRequests(sheetId, lines.length));
+  };
+
   /** 最初のシートの名前。 */
   const firstSheet = async (p: ConnectorPrincipal, id: string): Promise<string | null> => {
     const res = await sheets(p, `/spreadsheets/${encodeURIComponent(id)}?fields=sheets.properties.title`);
@@ -98,8 +127,14 @@ export function googleSheets(ctx: Ctx): SheetsConnector {
       const first = (made?.['sheets'] as { properties?: { title?: string; sheetId?: number } }[] | undefined)?.[0]?.properties;
       const sheet = first?.title ?? 'Sheet1';
       await putValues(p, id, sheet, s.columns, s.rows);
-      // 標準の見た目（見出しの行・1 行おきの塗り・見出しの固定・列の幅。第9.5.5.2節「表の作成の扱いとテンプレート」）。付けられなくても表は残す
-      await batch(p, id, lookRequests(Number(first?.sheetId ?? 0), { columns: s.columns.length, rows: s.rows.length + 1 }, null)).catch(() => null);
+      if (s.report) {
+        // 報告の体裁（第52.3.1節）と、2 枚目のシート「この表について」。付けられなくても表は残す
+        await batch(p, id, reportSheetRequests(Number(first?.sheetId ?? 0), s.columns, s.rows, s.report)).catch(() => null);
+        await putAbout(p, id, s.report.about).catch(() => null);
+      } else {
+        // 標準の見た目（見出しの行・1 行おきの塗り・見出しの固定・列の幅。第9.5.5.2節「表の作成の扱いとテンプレート」）。付けられなくても表は残す
+        await batch(p, id, lookRequests(Number(first?.sheetId ?? 0), { columns: s.columns.length, rows: s.rows.length + 1 }, null)).catch(() => null);
+      }
       if (s.folderId) {
         const cur = (await drive(p, `/files/${id}?fields=parents`)) as { parents?: string[] } | null;
         const q = new URLSearchParams({ addParents: s.folderId, removeParents: (cur?.parents ?? []).join(','), fields: 'id' });
@@ -124,7 +159,14 @@ export function googleSheets(ctx: Ctx): SheetsConnector {
       return { file: toFile(f), values };
     },
 
-    export: async (p, id, format) => {
+    export: async (p, id, format, opts) => {
+      if (format === 'pdf' && opts?.report && await meta(p, id)) {
+        // 印刷の体裁で受け取る。受け取れなければ、Drive の書き出し（標準の体裁）にする
+        const url = `${ctx().endpoints.sheetsPrint ?? SHEETS_PRINT}/${encodeURIComponent(id)}/export?${REPORT_PRINT}`;
+        const got = await downloadGoogle(ctx().tokens, p, 'スプレッドシート', url, EXPORT_MAX_BYTES).catch(() => null);
+        if (got && 'tooLarge' in got) return 'too-large';
+        if (got && isPdf(got.bytes)) return got.bytes;
+      }
       const mime = format === 'xlsx' ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'application/pdf';
       try {
         const got = await downloadGoogle(ctx().tokens, p, 'ドライブ', `${ctx().endpoints.drive}/files/${encodeURIComponent(id)}/export?mimeType=${encodeURIComponent(mime)}`, EXPORT_MAX_BYTES);
@@ -183,14 +225,19 @@ export function googleSheets(ctx: Ctx): SheetsConnector {
       const list = await sheetList(p, f.id);
       const first = list[0];
       if (!first) return null;
-      // 今の表の見た目を読んでから、値と書式と 1 行おきの塗りを消して書き直す
-      const look = await lookOf(p, f.id, first.title);
+      // 今の表の見た目を読んでから、値と書式と 1 行おきの塗りを消して書き直す（報告の体裁なら、見た目は読まずに付け直す）
+      const look = s.report ? null : await lookOf(p, f.id, first.title);
       await batch(p, f.id, [
         ...first.bandings.map((bandedRangeId) => ({ deleteBanding: { bandedRangeId } })),
         { updateCells: { range: { sheetId: first.sheetId }, fields: 'userEnteredValue,userEnteredFormat' } },
       ]);
       await putValues(p, f.id, first.title, s.columns, s.rows);
-      await batch(p, f.id, lookRequests(first.sheetId, { columns: s.columns.length, rows: s.rows.length + 1 }, look));
+      if (s.report) {
+        await batch(p, f.id, reportSheetRequests(first.sheetId, s.columns, s.rows, s.report));
+        await putAbout(p, f.id, s.report.about).catch(() => null);
+      } else {
+        await batch(p, f.id, lookRequests(first.sheetId, { columns: s.columns.length, rows: s.rows.length + 1 }, look));
+      }
       const renamed = (await drive(p, `/files/${encodeURIComponent(f.id)}?fields=${FIELDS}`, { method: 'PATCH', body: { name: s.title } }).catch(() => null)) as DriveMeta | null;
       return toFile(renamed ?? f);
     },

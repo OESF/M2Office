@@ -13,7 +13,7 @@ import { renderDocx } from '../files/docx.js';
 import { renderSheet } from '../files/sheet.js';
 import { renderSvgPng } from '../columns/cover.js';
 import type {
-  BusySlot, CalendarEvent, ConnectorPrincipal, DriveFile, DrivePermission, MailAttachment, MailAttachmentList, MailAttachmentQuery, MailHead, MailMessage, TaskItem, WorkspaceConnector, EndedMeeting, PeoplePerson
+  BusySlot, CalendarEvent, ConnectorPrincipal, DriveFile, DrivePermission, SheetReportLayout, MailAttachment, MailAttachmentList, MailAttachmentQuery, MailHead, MailMessage, TaskItem, WorkspaceConnector, EndedMeeting, PeoplePerson
 } from './types.js';
 
 /**
@@ -79,7 +79,6 @@ export class MockWorkspaceConnector implements WorkspaceConnector {
   private readonly cancelledEvents = new Set<string>();
   /** 変更して、作った予定の側に置き換えた見本の予定。 */
   private readonly replacedEvents = new Set<string>();
-  /** M2Office が作ったドライブのファイル（文書は本文、表は値を持つ）。 */
   /** ファイルの共有（テストが `setDrivePermissions` で足す。書き出しの置き場の確かめ。第52.5節）。 */
   private readonly drivePermissions = new Map<string, DrivePermission[]>();
   /**
@@ -92,7 +91,17 @@ export class MockWorkspaceConnector implements WorkspaceConnector {
     else this.drivePermissions.delete(fileId);
   }
 
-  private readonly driveFiles = new Map<string, { file: DriveFile; owner: string; text?: string; values?: string[][]; bytes?: Uint8Array; mimeType?: string; viewedAt?: string }>();
+  /** M2Office が作ったドライブのファイル（文書は本文、表は値と 2 枚目のシート「この表について」の文を持つ）。 */
+  private readonly driveFiles = new Map<string, { file: DriveFile; owner: string; text?: string; values?: string[][]; about?: string[]; bytes?: Uint8Array; mimeType?: string; viewedAt?: string }>();
+
+  /**
+   * 表の 2 枚目のシート「この表について」の文（テスト用。報告の体裁で作った表だけ。第52.3.1節）。
+   *
+   * @returns 文。無ければ `null`
+   */
+  sheetAbout(spreadsheetId: string): string[] | null {
+    return this.driveFiles.get(spreadsheetId)?.about ?? null;
+  }
 
   /** 本人がドライブでファイルを開いたことにする（見本と試験。ドライブの `viewedByMeTime` を模す）。 */
   markViewed(fileId: string, at: string): boolean {
@@ -553,8 +562,8 @@ export class MockWorkspaceConnector implements WorkspaceConnector {
   };
 
   sheets = {
-    create: async (p: ConnectorPrincipal, s: { title: string; columns: string[]; rows: string[][]; folderId: string | null }) =>
-      this.addFile(p, s.title, 'spreadsheet', { values: [s.columns, ...s.rows] }),
+    create: async (p: ConnectorPrincipal, s: { title: string; columns: string[]; rows: string[][]; folderId: string | null; report?: SheetReportLayout }) =>
+      this.addFile(p, s.title, 'spreadsheet', { values: [s.columns, ...s.rows], ...(s.report ? { about: s.report.about } : {}) }),
     read: async (p: ConnectorPrincipal, s: { spreadsheetId: string; maxRows: number }) => {
       const f = this.visibleFiles(p).find((x) => x.file.id === s.spreadsheetId && x.file.kind === 'spreadsheet');
       return f ? { file: f.file, values: (f.values ?? []).slice(0, s.maxRows + 1) } : null;
@@ -581,17 +590,18 @@ export class MockWorkspaceConnector implements WorkspaceConnector {
       if (!this.visibleFiles(p).some((x) => x.file.id === s.templateId)) throw new SlideThemeUnavailableError(`テンプレート「${s.templateName}」のファイルが見つかりませんでした`);
       return this.addFile(p, s.title, 'spreadsheet', { values: [s.columns, ...s.rows] });
     },
-    rewrite: async (p: ConnectorPrincipal, s: { spreadsheetId: string; title: string; columns: string[]; rows: string[][] }) => {
+    rewrite: async (p: ConnectorPrincipal, s: { spreadsheetId: string; title: string; columns: string[]; rows: string[][]; report?: SheetReportLayout }) => {
       const f = this.driveFiles.get(s.spreadsheetId);
       if (!f || f.owner !== key(p) || f.file.kind !== 'spreadsheet') return null;
       f.values = [s.columns, ...s.rows];
+      if (s.report) f.about = s.report.about;
       f.file = { ...f.file, name: s.title, modifiedAt: this.now().toISOString() };
       return f.file;
     },
   };
 
   private addFile(
-    p: ConnectorPrincipal, name: string, kind: DriveFile['kind'], content: { text?: string; values?: string[][]; bytes?: Uint8Array; mimeType?: string },
+    p: ConnectorPrincipal, name: string, kind: DriveFile['kind'], content: { text?: string; values?: string[][]; about?: string[]; bytes?: Uint8Array; mimeType?: string },
   ): DriveFile {
     const file: DriveFile = { id: `mock-file-${randomUUID().slice(0, 8)}`, name, kind, modifiedAt: this.now().toISOString(), url: null };
     this.driveFiles.set(file.id, { file, owner: key(p), ...content });

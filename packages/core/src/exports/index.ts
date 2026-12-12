@@ -5,6 +5,7 @@
 export * from './content.js';
 export * from './store.js';
 export * from './service.js';
+export * from './look.js';
 export * from './sources.js';
 export * from './tools.js';
 export * from './agent.js';

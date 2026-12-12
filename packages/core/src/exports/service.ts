@@ -4,6 +4,7 @@
  *
  * 中身は M2Office が持つ報告から作る（`content.ts`）。置き場が社外に届くなら、本人がもう一度押したときだけ置く（承認ゲート。第52.5節）。
  * PDF・Word・Excel は、Google ドキュメント（表はスプレッドシート）を作って Google に変換させ、途中のファイルはゴミ箱に入れる（Q-427）。
+ * 見た目は会社の見た目の主の色で付ける（題名の帯・見出し・表の見出しの行。表の頭書きと注は 2 枚目のシート。第52.3.1節）。
  * 同じ報告・同じ形・同じ置き場なら、同じファイルの中身を入れ替える。人が手を入れた後なら、上書きせずに新しいファイルにする（第52.6節）。
  */
 
@@ -11,12 +12,13 @@ import { randomUUID } from 'node:crypto';
 import {
   EXPORT_FORMATS_OF, EXPORT_FORMAT_LABELS, EXPORT_ROOT_FOLDER, EXPORT_SOURCE_KINDS, EXPORT_SOURCE_LABELS,
   type ExportDestination, type ExportExternalView, type ExportFormat, type ExportOptionsView, type ExportRequest, type ExportResultView,
-  type ExportSourceKind,
+  type CompanyDesignTokens, type ExportSourceKind,
 } from '@m2office/shared';
 import type { Repository } from '../repository/types.js';
 import { ConnectorUnavailableError, type ConnectorPrincipal, type DriveFile, type DrivePermission, type WorkspaceConnector } from '../connectors/types.js';
 import { HAND_EDIT_GRACE_MS } from '../slides/decks.js';
 import { jpDate, type ExportContent } from './content.js';
+import { reportDocHtml, reportPalette, reportSheetLayout, type ReportPalette } from './look.js';
 import type { ReportExportRecord, ReportExportStore } from './store.js';
 
 /** 書き出す人。 */
@@ -40,6 +42,8 @@ export interface ReportExportServiceDeps {
   appOrigin?: (tenantId: string) => Promise<string | null>;
   /** フォルダを選べるか（会社がファイル選びの API キーを登録しているか。第52.4節）。 */
   canPickFolder?: (who: ExportViewer) => Promise<boolean>;
+  /** 会社の見た目の色（第46章）。無ければ標準の紺で作る（第52.3.1節）。 */
+  design?: (tenantId: string) => Promise<Pick<CompanyDesignTokens['colors'], 'primary'> | null>;
   now?: () => Date;
 }
 
@@ -234,29 +238,39 @@ export class ReportExportService {
   }
 
   /** 書き出しの中身（頭書き・本文・リンク）を、文書の Markdown か表にする。 */
+  /** 頭書きの 1 行（会社名・作った日・作った機能）。 */
+  private metaLine(feature: string, head: Head): string {
+    return `${head.company ? `${head.company}　` : ''}${jpDate(this.now().toISOString())} 作成（M2Office の${feature}）`;
+  }
+
+  /** 文書の本文（Markdown。見本の接続口と、HTML を使えないときに残す文）。 */
   private docBody(content: Extract<ExportContent, { kind: 'doc' }>, head: Head): string {
-    const { company } = head;
-    const lines = [
-      `${company ? `${company}　` : ''}${jpDate(this.now().toISOString())} 作成（M2Office の${content.feature}）`,
-      ...(content.ai ? ['AI が作成した部分を含みます。内容を確かめてお使いください。'] : []),
-    ];
+    const lines = [this.metaLine(content.feature, head), ...(content.ai ? [AI_NOTICE] : [])];
     const link = this.link(head.origin, content.path);
     return [...lines, '', content.body.trim(), ...(link ? ['', `M2Office で開く: ${link}`] : [])].join('\n');
   }
 
-  private tableRows(content: Extract<ExportContent, { kind: 'table' }>, head: Head): { columns: string[]; rows: string[][] } {
-    const { company } = head;
-    // 表の頭は 1 行目に列名を置く決まり（第14.3.4節）。頭書き・注・リンクは表の下に足す
+  /** 文書の HTML（題名の帯・頭書き・AI の断りの囲み・本文・末尾のリンク。第52.3.1節）。 */
+  private docHtml(content: Extract<ExportContent, { kind: 'doc' }>, head: Head): string {
+    return reportDocHtml({
+      title: content.title, meta: this.metaLine(content.feature, head), notice: content.ai ? AI_NOTICE : null,
+      body: content.body.trim(), link: this.link(head.origin, content.path),
+    }, head.palette);
+  }
+
+  /** 表（1 枚目のシートは表だけ）と、2 枚目のシート「この表について」の文。 */
+  private tableRows(content: Extract<ExportContent, { kind: 'table' }>, head: Head): { columns: string[]; rows: string[][]; about: string[] } {
+    // 表の頭は 1 行目に列名を置く決まり（第14.3.4節）。頭書き・注・リンクは 2 枚目のシートに置く（第52.3.1節）
     const width = content.columns.length;
     const pad = (cells: string[]) => [...cells, ...Array(Math.max(0, width - cells.length)).fill('')];
     const link = this.link(head.origin, content.path);
-    const foot = [
-      [], [`${company ? `${company}　` : ''}${jpDate(this.now().toISOString())} 作成（M2Office の${content.feature}）`],
-      ...(content.ai ? [['AI が作成した部分を含みます。内容を確かめてお使いください。']] : []),
-      ...content.notes.map((n) => [n]),
-      ...(link ? [[`M2Office で開く: ${link}`]] : []),
+    const about = [
+      content.title, this.metaLine(content.feature, head),
+      ...(content.ai ? [AI_NOTICE] : []),
+      ...content.notes,
+      ...(link ? [`M2Office で開く: ${link}`] : []),
     ];
-    return { columns: content.columns, rows: [...content.rows.map(pad), ...foot.map(pad)] };
+    return { columns: content.columns, rows: content.rows.map(pad), about };
   }
 
   private link(origin: string | null, path: string | null): string | null {
@@ -266,18 +280,21 @@ export class ReportExportService {
 
   /** 頭書きに入れる会社名と、M2Office へのリンクの入口。 */
   private async company(tenantId: string): Promise<Head> {
-    const [s, origin] = await Promise.all([
+    const [s, origin, colors] = await Promise.all([
       Promise.resolve().then(() => this.deps.repo.getTenantSettings(tenantId)).catch(() => null),
       this.deps.appOrigin ? this.deps.appOrigin(tenantId).catch(() => null) : Promise.resolve(null),
+      this.deps.design ? this.deps.design(tenantId).catch(() => null) : Promise.resolve(null),
     ]);
-    return { company: s?.company?.shortName?.trim() || s?.company?.legalName?.trim() || '', origin };
+    return { company: s?.company?.shortName?.trim() || s?.company?.legalName?.trim() || '', origin, palette: reportPalette(colors) };
   }
 
   /** Google ドキュメントかスプレッドシートを作る（置き場を指定）。 */
   private async createNative(p: ConnectorPrincipal, content: ExportContent, company: Head, title: string, folderId: string | null): Promise<DriveFile> {
-    if (content.kind === 'doc') return this.deps.connector.docs.create(p, { title, body: this.docBody(content, company), folderId });
+    if (content.kind === 'doc') {
+      return this.deps.connector.docs.create(p, { title, body: this.docBody(content, company), html: this.docHtml(content, company), folderId });
+    }
     const t = this.tableRows(content, company);
-    return this.deps.connector.sheets.create(p, { title, columns: t.columns, rows: t.rows, folderId });
+    return this.deps.connector.sheets.create(p, { title, columns: t.columns, rows: t.rows, folderId, report: reportSheetLayout(company.palette, t.about) });
   }
 
   /** Google に変換させる（途中のファイルは置き場の外に作り、すぐゴミ箱に入れる。Q-427）。 */
@@ -286,7 +303,7 @@ export class ReportExportService {
     try {
       const got = content.kind === 'doc'
         ? await this.deps.connector.docs.export(p, tmp.id, format === 'pdf' ? 'pdf' : 'docx')
-        : await this.deps.connector.sheets.export(p, tmp.id, format === 'pdf' ? 'pdf' : 'xlsx');
+        : await this.deps.connector.sheets.export(p, tmp.id, format === 'pdf' ? 'pdf' : 'xlsx', { report: true });
       if (got === 'too-large') throw new ExportError('大きすぎて Google で変換できませんでした。Google ドキュメントかスプレッドシートで書き出してください');
       if (!got) {
         throw new ExportError(this.deps.connector.sourceFor(p.tenantId) === 'mock'
@@ -391,10 +408,12 @@ export class ReportExportService {
 
   /** 前のファイルの中身を入れ替える。入れ替えられなければ `null`（新しく作る）。 */
   private async replace(p: ConnectorPrincipal, format: ExportFormat, content: ExportContent, company: Head, title: string, fileId: string): Promise<DriveFile | null> {
-    if (format === 'gdoc' && content.kind === 'doc') return this.deps.connector.docs.replace(p, { documentId: fileId, title, body: this.docBody(content, company) });
+    if (format === 'gdoc' && content.kind === 'doc') {
+      return this.deps.connector.docs.replace(p, { documentId: fileId, title, body: this.docBody(content, company), html: this.docHtml(content, company) });
+    }
     if (format === 'gsheet' && content.kind === 'table') {
       const t = this.tableRows(content, company);
-      return this.deps.connector.sheets.rewrite(p, { spreadsheetId: fileId, title, columns: t.columns, rows: t.rows });
+      return this.deps.connector.sheets.rewrite(p, { spreadsheetId: fileId, title, columns: t.columns, rows: t.rows, report: reportSheetLayout(company.palette, t.about) });
     }
     if (format === 'pdf' || format === 'docx' || format === 'xlsx') {
       const bytes = await this.convert(p, content, company, title, format);
@@ -413,11 +432,15 @@ export class ReportExportService {
   }
 }
 
-/** 頭書きの材料。 */
+/** 頭書きの材料と配色。 */
 interface Head {
   company: string;
   origin: string | null;
+  palette: ReportPalette;
 }
+
+/** AI が書いた文を含む報告に入れる断り（第52.10節）。 */
+const AI_NOTICE = 'AI が作成した部分を含みます。内容を確かめてお使いください。';
 
 /** 書き出しの中で、利用者に伝える失敗。 */
 class ExportError extends Error {}

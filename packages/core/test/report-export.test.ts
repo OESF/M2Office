@@ -158,11 +158,16 @@ test('社外の人と共有しているフォルダは、本人がもう一度�
     assert.equal(done.result.folderName, '税理士と共有');
   }
   assert.equal(audits.at(-1)!.detail['external'], true);
-  // 表は 1 行目が列名で、注と頭書きは表の下
-  const sheet = await connector.sheets.read(p1, { spreadsheetId: store.records[0]!.fileId, maxRows: 20 });
-  assert.deepEqual(sheet!.values[0], ['制度', '締め切り']);
-  assert.deepEqual(sheet!.values[1], ['ものづくり補助金', '不明']);
-  assert.ok(sheet!.values.some((r) => r[0] === '金額と日付は出典の文のまま'));
+  // 1 枚目のシートは表だけ（1 行目が列名）。題名・頭書き・注・リンクは 2 枚目のシート「この表について」（第52.3.1節）
+  const id = store.records[0]!.fileId;
+  const sheet = await connector.sheets.read(p1, { spreadsheetId: id, maxRows: 20 });
+  assert.deepEqual(sheet!.values, [['制度', '締め切り'], ['ものづくり補助金', '不明']]);
+  const about = connector.sheetAbout(id)!;
+  assert.equal(about[0], '補助金・助成金の候補');
+  assert.match(about[1]!, /アルファ　.* 作成（M2Office の補助金・助成金の案内）/);
+  assert.ok(about.includes('AI が作成した部分を含みます。内容を確かめてお使いください。'));
+  assert.ok(about.includes('金額と日付は出典の文のまま'));
+  assert.ok(about.includes('M2Office で開く: https://alpha.example.test/subsidies'));
 });
 
 test('選んだフォルダが見つからなければ、既定の置き場に置いて伝える', async () => {

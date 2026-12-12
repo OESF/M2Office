@@ -1013,6 +1013,8 @@ export function buildDeps(): AppDeps {
         const cred = await repo.getTenantCredential(who.tenantId, 'google_oauth');
         return typeof cred?.meta['pickerApiKey'] === 'string' && !!cred.meta['pickerApiKey'];
       },
+      // 会社の見た目の主の色で、書き出す報告に色を付ける（第52.3.1節）
+      design: async (tenantId: string) => (await companyDesign.current(tenantId))?.tokens.colors ?? null,
     }),
     catalog: exportCatalog(exportSourceDeps),
   };
