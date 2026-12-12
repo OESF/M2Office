@@ -3,6 +3,7 @@
  *
  * 場所は、よく使う場所を並べた 1 つの選択欄で選ぶ（第52.4.1節）。パソコン（ダウンロード・デスクトップ・書類・前に選んだフォルダ）と
  * Google ドライブ（「M2Office」・前に選んだフォルダ）。前回の場所が既定になり、一覧の画面は「その他のフォルダ…」のときだけ出す。
+ * 「書き出したら開く」を指定しておけば、ドライブに書き出したファイルを新しいタブで開く（第52.7節）。
  * 結果は押したボタンの横に出す（原則 u12）。置き場が社外に届くときは、同じ場所に誰が見られるかと「書き出す」「キャンセル」を出す（第52.5節）。
  * 説明文は常には出さない（原則 u11）。本文は送らない（API が報告から作る）。
  */
@@ -24,6 +25,37 @@ const DOWNLOADABLE: ExportFormat[] = ['pdf', 'docx', 'xlsx'];
  * `local:downloads`・`local:desktop`・`local:documents`・`local:dir-…`（前に選んだフォルダ）・`local:pick`（その他）。
  */
 type Place = string;
+
+const AUTO_OPEN_KEY = 'm2o.export.autoOpen';
+
+/** 「書き出したら開く」を指定しているか（ブラウザーの中に覚える。第52.7節）。 */
+function autoOpenWanted(): boolean {
+  try { return localStorage.getItem(AUTO_OPEN_KEY) === '1'; } catch { return false; }
+}
+
+function rememberAutoOpen(on: boolean): void {
+  try { localStorage.setItem(AUTO_OPEN_KEY, on ? '1' : '0'); } catch { /* 覚えられなくても書き出せる */ }
+}
+
+/**
+ * 書き出したファイルを出す空のタブを、押した時点で開く（待ってから開くタブはブラウザーが止めることがあるため）。
+ *
+ * @returns 開いたタブ。止められたら `null`（そのときは「開く」のリンクだけにする）
+ * @remarks 開いたタブから M2Office の画面を触れないよう、`opener` を切る
+ */
+function openWaitingTab(): Window | null {
+  const tab = window.open('', '_blank');
+  if (!tab) return null;
+  try {
+    tab.opener = null;
+    tab.document.title = '書き出しています…';
+    tab.document.body.style.font = '14px sans-serif';
+    tab.document.body.style.color = '#5f6b7a';
+    tab.document.body.style.padding = '24px';
+    tab.document.body.textContent = '書き出しています…';
+  } catch { /* 表示を整えられなくても、移るだけはできる */ }
+  return tab;
+}
 
 /** 社外の誰が見られるかの文。 */
 function reachText(e: ExportExternalView): string {
@@ -65,6 +97,7 @@ export function ExportButton({ kind, id, part, label = '書き出す' }: { kind:
   const [open, setOpen] = useState(false);
   const [format, setFormat] = useState<ExportFormat | null>(null);
   const [place, setPlace] = useState<Place>('drive:default');
+  const [autoOpen, setAutoOpen] = useState(autoOpenWanted);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; url?: string | null; error?: boolean } | null>(null);
   const [external, setExternal] = useState<{ view: ExportExternalView; format: ExportFormat; destination: ExportDestination } | null>(null);
@@ -98,8 +131,13 @@ export function ExportButton({ kind, id, part, label = '書き出す' }: { kind:
 
   if (!id) return null;
 
-  const run = async (f: ExportFormat, destination: ExportDestination, opts: { confirmExternal?: boolean; save?: { label: string; write: (name: string, blob: Blob) => Promise<string> } } = {}) => {
+  const run = async (
+    f: ExportFormat, destination: ExportDestination,
+    opts: { confirmExternal?: boolean; save?: { label: string; write: (name: string, blob: Blob) => Promise<string> } } = {},
+  ) => {
     setOpen(false);
+    // ドライブに置くときは、指定があれば押した時点で空のタブを開いておき、できたらそこに出す
+    const tab = destination.kind !== 'download' && autoOpenWanted() ? openWaitingTab() : null;
     setBusy(true);
     setMessage(null);
     setExternal(null);
@@ -108,6 +146,8 @@ export function ExportButton({ kind, id, part, label = '書き出す' }: { kind:
         { source: { kind, id, ...(part ? { part } : {}) }, format: f, destination, ...(opts.confirmExternal ? { confirmExternal: true } : {}) },
         opts.save?.write,
       );
+      if (out.kind !== 'done' || !out.result.url) tab?.close();
+      else if (tab) tab.location.href = out.result.url;
       if (out.kind === 'external') setExternal({ view: out.external, format: f, destination });
       else if (out.kind === 'saved') setMessage({ text: `${EXPORT_FORMAT_LABELS[f]}「${out.name}」を${opts.save ? `「${opts.save.label}」に` : ''}保存しました` });
       else {
@@ -116,6 +156,7 @@ export function ExportButton({ kind, id, part, label = '書き出す' }: { kind:
       }
       api.exports.options(kind, id).then(setOptions).catch(() => undefined);
     } catch (err) {
+      tab?.close();
       setMessage({ text: describeError(err, '書き出せませんでした'), error: true });
     } finally {
       setBusy(false);
@@ -239,6 +280,12 @@ export function ExportButton({ kind, id, part, label = '書き出す' }: { kind:
             </label>
             <button type="button" className="btn small" onClick={() => void go(o, format, place, customs)}>書き出す</button>
           </span>
+          {place.startsWith('drive:') && (
+            <label className="export-auto-open">
+              <input type="checkbox" checked={autoOpen} onChange={(e) => { setAutoOpen(e.target.checked); rememberAutoOpen(e.target.checked); }} />
+              書き出したら開く
+            </label>
+          )}
           {o.previous.length > 0 && (
             <span className="export-menu-previous">
               <span className="export-menu-title">書き出したファイル</span>

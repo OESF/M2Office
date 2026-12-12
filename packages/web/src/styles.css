@@ -3498,6 +3498,10 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .export-field { display: flex; flex-direction: column; gap: calc(3px * var(--space-scale)); min-width: 0; }
 .export-field > span { font-size: calc(11px * var(--font-scale)); color: var(--muted); letter-spacing: .04em; }
 .export-field select { font-size: calc(13px * var(--font-scale)); padding: calc(4px * var(--space-scale)) calc(8px * var(--space-scale)); max-width: 15em; }
+.export-auto-open {
+  display: flex; align-items: center; gap: calc(6px * var(--space-scale)); font-size: calc(12px * var(--font-scale)); color: var(--ink);
+  padding: 0 calc(14px * var(--space-scale)) calc(10px * var(--space-scale)); margin-top: calc(-4px * var(--space-scale)); cursor: pointer;
+}
 .export-menu-previous {
   display: flex; flex-direction: column; border-top: 1px solid var(--line); background: var(--subtle-bg);
   padding: calc(8px * var(--space-scale)) calc(14px * var(--space-scale)) calc(4px * var(--space-scale));
