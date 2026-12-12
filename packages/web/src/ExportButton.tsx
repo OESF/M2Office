@@ -7,11 +7,44 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { EXPORT_FORMAT_LABELS, type ExportDestination, type ExportExternalView, type ExportFormat, type ExportOptionsView, type ExportSourceKind } from '@m2office/shared';
-import { api, describeError } from './api.js';
+import { api, describeError, type SaveTarget } from './api.js';
 import { pickDriveFolder } from './google-picker.js';
 
 /** ドライブに置く形か（PDF・Word・Excel はダウンロードもできる）。 */
 const DOWNLOADABLE: ExportFormat[] = ['pdf', 'docx', 'xlsx'];
+
+/** 保存の画面に渡す、形ごとのファイルの種類。 */
+const SAVE_TYPES: Record<'pdf' | 'docx' | 'xlsx', { description: string; accept: Record<string, string[]> }> = {
+  pdf: { description: 'PDF', accept: { 'application/pdf': ['.pdf'] } },
+  docx: { description: 'Word', accept: { 'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['.docx'] } },
+  xlsx: { description: 'Excel', accept: { 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'] } },
+};
+
+type SavePicker = (o: { suggestedName: string; id: string; startIn: string; types: { description: string; accept: Record<string, string[]> }[] }) => Promise<SaveTarget>;
+
+/**
+ * パソコンのいつもの保存の画面で、保存する場所と名前を選ばせる（仕様書 第52.4.1節）。
+ *
+ * 初めはダウンロードのフォルダで開き、次からは前に保存した場所で開く（報告の種類ごとに、ブラウザーが `id` で覚える）。
+ * 押した直後でないと開けないので、報告を作る前に呼ぶ。
+ *
+ * @returns 選んだファイル。キャンセルなら `'cancel'`。保存の画面を開けないブラウザーなら `null`（いままでどおりのダウンロードにする）
+ */
+async function chooseSaveTarget(kind: ExportSourceKind, title: string, format: 'pdf' | 'docx' | 'xlsx'): Promise<SaveTarget | 'cancel' | null> {
+  const pick = (window as unknown as { showSaveFilePicker?: SavePicker }).showSaveFilePicker;
+  if (!pick) return null;
+  try {
+    return await pick({
+      suggestedName: `${title}.${format}`,
+      id: `m2o-${kind}`.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 32),
+      startIn: 'downloads',
+      types: [SAVE_TYPES[format]],
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') return 'cancel';
+    return null;
+  }
+}
 
 /** 社外の誰が見られるかの文。 */
 function reachText(e: ExportExternalView): string {
@@ -64,13 +97,20 @@ export function ExportButton({ kind, id, part, label = '書き出す' }: { kind:
 
   if (!id) return null;
 
-  const run = async (format: ExportFormat, destination: ExportDestination, confirmExternal = false) => {
+  const run = async (format: ExportFormat, destination: ExportDestination, confirmExternal = false, title = options?.fileTitle) => {
     setOpen(false);
+    // 手元に保存するときは、報告を作る前に保存の画面で場所を決める（第52.4.1節）
+    let save: SaveTarget | undefined;
+    if (destination.kind === 'download' && (format === 'pdf' || format === 'docx' || format === 'xlsx')) {
+      const t = await chooseSaveTarget(kind, title || 'M2Office の報告', format);
+      if (t === 'cancel') return;
+      if (t) save = t;
+    }
     setBusy(true);
     setMessage(null);
     setExternal(null);
     try {
-      const out = await api.exports.run({ source: { kind, id, ...(part ? { part } : {}) }, format, destination, ...(confirmExternal ? { confirmExternal: true } : {}) });
+      const out = await api.exports.run({ source: { kind, id, ...(part ? { part } : {}) }, format, destination, ...(confirmExternal ? { confirmExternal: true } : {}) }, save);
       if (out.kind === 'external') setExternal({ view: out.external, format, destination });
       else if (out.kind === 'saved') setMessage({ text: `${EXPORT_FORMAT_LABELS[format]}「${out.name}」を保存しました` });
       else {
@@ -109,12 +149,12 @@ export function ExportButton({ kind, id, part, label = '書き出す' }: { kind:
     const l = o.last;
     if (!o.canUseDrive) {
       const f = o.formats.find((x) => DOWNLOADABLE.includes(x));
-      if (f) void run(f, { kind: 'download' });
+      if (f) void run(f, { kind: 'download' }, false, o.fileTitle);
       else setMessage({ text: 'Google ドライブにつないでいません。個人設定の「接続」で Google につないでください', error: true });
       return;
     }
     void run(l.format, l.destination === 'folder' && l.folderId ? { kind: 'folder', folderId: l.folderId }
-      : l.destination === 'download' && DOWNLOADABLE.includes(l.format) ? { kind: 'download' } : { kind: 'default' });
+      : l.destination === 'download' && DOWNLOADABLE.includes(l.format) ? { kind: 'download' } : { kind: 'default' }, false, o.fileTitle);
   };
 
   return (

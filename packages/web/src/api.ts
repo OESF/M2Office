@@ -1514,12 +1514,19 @@ export type ExportOutcome =
   | { kind: 'saved'; name: string }
   | { kind: 'external'; external: ExportExternalView };
 
+/** 保存の画面で選んだファイル（File System Access API の、ここで使う所だけの型）。 */
+export interface SaveTarget {
+  name: string;
+  createWritable(): Promise<{ write(data: Blob): Promise<void>; close(): Promise<void> }>;
+}
+
 /**
  * 報告を書き出す（仕様書 第52章）。ダウンロードならファイルを保存させる。社外に届く置き場なら 409 と、社外の誰が見られるかを受け取る。
  *
+ * @param save 保存の画面で選んだファイル（第52.4.1節）。あればそこへ書き、無ければブラウザーのダウンロードにする
  * @remarks 本文は送らない（API が報告から作る）。失敗は `ApiError` で投げる
  */
-async function exportReport(req: ExportRequest): Promise<ExportOutcome> {
+async function exportReport(req: ExportRequest, save?: SaveTarget): Promise<ExportOutcome> {
   const res = await fetch('/v1/exports', {
     method: 'POST', credentials: 'same-origin', body: JSON.stringify(req),
     headers: {
@@ -1533,6 +1540,12 @@ async function exportReport(req: ExportRequest): Promise<ExportOutcome> {
     const cd = res.headers.get('content-disposition') ?? '';
     const m = /filename\*=UTF-8''([^;]+)/.exec(cd);
     const name = m ? decodeURIComponent(m[1]!) : 'report';
+    if (save) {
+      const w = await save.createWritable();
+      await w.write(await res.blob());
+      await w.close();
+      return { kind: 'saved', name: save.name };
+    }
     const url = URL.createObjectURL(await res.blob());
     const a = document.createElement('a');
     a.href = url;

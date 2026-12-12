@@ -112,6 +112,8 @@ export interface ExportOptionsView {
   canUseDrive: boolean;
   /** この報告を前に書き出したファイル（新しい順に 3 つまで）。 */
   previous: { name: string; url: string | null; format: ExportFormat; at: string }[];
+  /** 手元に保存するときのファイルの名前（拡張子なし）。保存の画面に入れて開く（第52.4.1節）。 */
+  fileTitle: string;
 }
 
 /** 既定の置き場の親のフォルダの名前（Q-428）。 */

@@ -216,6 +216,8 @@ test('前回の選び方を覚え、選べる形の先頭にする', async () =>
   if ('error' in before) return;
   assert.deepEqual(before.formats, ['gdoc', 'pdf', 'docx']);
   assert.equal(before.last.format, 'gdoc');
+  // 手元に保存するときの保存の画面に入れる名前（第52.4.1節）
+  assert.equal(before.fileTitle, '競合の分析（2026 年 12 月）');
   await service.export(u1, { source: { kind: 'competitor-report', id: 'r1' }, format: 'docx', destination: { kind: 'download' } });
   const after = await service.options(u1, 'competitor-report', 'r1');
   assert.ok(!('error' in after) && after.last.format === 'docx' && after.last.destination === 'download');

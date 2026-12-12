@@ -136,6 +136,7 @@ export class ReportExportService {
       canPickFolder: canUseDrive && canPickFolder,
       canUseDrive,
       previous: previous.map((r) => ({ name: r.fileName, url: r.url, format: r.format, at: r.writtenAt })),
+      fileTitle: safeName(content.title),
     };
   }
 
