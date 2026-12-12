@@ -3502,6 +3502,9 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
   display: flex; align-items: center; gap: calc(6px * var(--space-scale)); font-size: calc(12px * var(--font-scale)); color: var(--ink);
   padding: 0 calc(14px * var(--space-scale)) calc(10px * var(--space-scale)); margin-top: calc(-4px * var(--space-scale)); cursor: pointer;
 }
+/* 置いた場所の決まり（.row input など）で伸びないようにする */
+.export-menu .export-auto-open input[type="checkbox"] { flex: none; width: auto; margin: 0; padding: 0; }
+.export-menu .export-field select { flex: none; }
 .export-menu-previous {
   display: flex; flex-direction: column; border-top: 1px solid var(--line); background: var(--subtle-bg);
   padding: calc(8px * var(--space-scale)) calc(14px * var(--space-scale)) calc(4px * var(--space-scale));
