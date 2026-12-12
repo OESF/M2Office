@@ -9,7 +9,7 @@
 interface DocsView {
   setMimeTypes(m: string): DocsView; setIncludeFolders(b: boolean): DocsView; setFileIds?(ids: string): DocsView;
   setMode?(m: string): DocsView; setLabel?(l: string): DocsView;
-  setSelectFolderEnabled?(b: boolean): DocsView; setEnableDrives?(b: boolean): DocsView;
+  setSelectFolderEnabled?(b: boolean): DocsView; setEnableDrives?(b: boolean): DocsView; setParent?(id: string): DocsView;
 }
 interface PickerData { action: string; docs?: { id: string; name: string }[] }
 interface PickerBuilder {
@@ -191,16 +191,26 @@ export async function pickDriveFiles(p: { apiKey: string; appId: string; accessT
 /**
  * 報告を書き出すフォルダを 1 つ選ぶ（仕様書 第52.4節）。マイドライブと、本人が入っている共有ドライブのフォルダを選べる。
  *
+ * すべてのフォルダを平たく並べると、どこのフォルダか分からない。そこで、ドライブの画面と同じように
+ * マイドライブのいちばん上から一覧（名前・更新日）で開き、フォルダを開いてたどれるようにする（上に今いる場所が出る）。
+ * 共有ドライブは別のタブに分ける。
+ *
  * @returns 選んだフォルダの ID と名前。やめたら `null`
  */
 export async function pickDriveFolder(p: { apiKey: string; appId: string; accessToken: string }): Promise<{ id: string; name: string } | null> {
   await loadPicker();
   const picker = (window as unknown as { google: { picker: PickerNamespace } }).google.picker;
+  const folderView = (label: string) => {
+    let v = new picker.DocsView(picker.ViewId.DOCS).setMimeTypes('application/vnd.google-apps.folder').setIncludeFolders(true);
+    if (v.setSelectFolderEnabled) v = v.setSelectFolderEnabled(true);
+    if (picker.DocsViewMode && v.setMode) v = v.setMode(picker.DocsViewMode.LIST);
+    if (v.setLabel) v = v.setLabel(label);
+    return v;
+  };
   return new Promise((resolve) => {
-    let mine = new picker.DocsView(picker.ViewId.DOCS).setMimeTypes('application/vnd.google-apps.folder').setIncludeFolders(true);
-    if (mine.setSelectFolderEnabled) mine = mine.setSelectFolderEnabled(true);
-    let shared = new picker.DocsView(picker.ViewId.DOCS).setMimeTypes('application/vnd.google-apps.folder').setIncludeFolders(true);
-    if (shared.setSelectFolderEnabled) shared = shared.setSelectFolderEnabled(true);
+    let mine = folderView('マイドライブ');
+    if (mine.setParent) mine = mine.setParent('root');
+    let shared = folderView('共有ドライブ');
     if (shared.setEnableDrives) shared = shared.setEnableDrives(true);
     let builder = new picker.PickerBuilder().addView(mine).addView(shared);
     if (picker.Feature?.SUPPORT_DRIVES && builder.enableFeature) builder = builder.enableFeature(picker.Feature.SUPPORT_DRIVES);

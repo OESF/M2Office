@@ -125,19 +125,25 @@ export function ExportButton({ kind, id, part, label = '書き出す' }: { kind:
       </span>
       {open && options && (
         <span className="export-menu" role="menu">
-          {options.formats.map((f) => (
-            <span key={f} className="export-menu-group">
-              <span className="export-menu-title">{EXPORT_FORMAT_LABELS[f]}</span>
-              {options.canUseDrive && <button type="button" className="link-btn" role="menuitem" onClick={() => void run(f, { kind: 'default' })}>ドライブの「M2Office」に置く</button>}
-              {options.canUseDrive && last?.destination === 'folder' && last.folderId && (
-                <button type="button" className="link-btn" role="menuitem" onClick={() => void run(f, { kind: 'folder', folderId: last.folderId! })}>「{last.folderName}」に置く</button>
-              )}
-              {options.canPickFolder && <button type="button" className="link-btn" role="menuitem" onClick={() => void pickFolder(f)}>フォルダを選ぶ</button>}
-              {DOWNLOADABLE.includes(f) && <button type="button" className="link-btn" role="menuitem" onClick={() => void run(f, { kind: 'download' })}>ダウンロード</button>}
-            </span>
-          ))}
+          {/* 形ごとに 1 行。前回の形を先頭に置き、前回の置き場の印を塗る（第52.7節） */}
+          {[...options.formats].sort((a, b) => Number(b === last?.format) - Number(a === last?.format)).map((f) => {
+            const was = (d: string) => last?.format === f && last.destination === d;
+            return (
+              <span key={f} className="export-menu-row">
+                <span className="export-menu-format">{EXPORT_FORMAT_LABELS[f]}</span>
+                <span className="export-menu-choices">
+                  {options.canUseDrive && <button type="button" className={`export-choice${was('default') ? ' last' : ''}`} role="menuitem" onClick={() => void run(f, { kind: 'default' })}>「M2Office」に置く</button>}
+                  {options.canUseDrive && last?.destination === 'folder' && last.folderId && (
+                    <button type="button" className={`export-choice${was('folder') ? ' last' : ''}`} role="menuitem" onClick={() => void run(f, { kind: 'folder', folderId: last.folderId! })}>「{last.folderName}」に置く</button>
+                  )}
+                  {options.canPickFolder && <button type="button" className="export-choice" role="menuitem" onClick={() => void pickFolder(f)}>フォルダを選ぶ</button>}
+                  {DOWNLOADABLE.includes(f) && <button type="button" className={`export-choice${was('download') ? ' last' : ''}`} role="menuitem" onClick={() => void run(f, { kind: 'download' })}>ダウンロード</button>}
+                </span>
+              </span>
+            );
+          })}
           {options.previous.length > 0 && (
-            <span className="export-menu-group">
+            <span className="export-menu-previous">
               <span className="export-menu-title">書き出したファイル</span>
               {options.previous.map((x) => (x.url
                 ? <a key={`${x.url}-${x.at}`} className="link-btn" href={x.url} target="_blank" rel="noreferrer">{x.name}</a>
