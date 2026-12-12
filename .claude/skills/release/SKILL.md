@@ -239,6 +239,8 @@ pdftotext -f 1 -l 1 specification.pdf - | grep draft    # 表紙の版が仕様�
 
 運営者マニュアルの第 12 章・第 13 章・第 17 章・第 18 章（図の `images/` を含む）が前のリリースから変わっていれば（`git diff <直近のタグ>..HEAD --stat -- docs/ops-manual`）、**バックアップと復旧の手順書を刷り直す必要がある**ことを報告に書く（サーバーが止まったときに読む印刷。仕様書 第23.8.16節「印刷した控え」）。
 
+利用者向けのマニュアル（`docs/getting-started/`・`docs/getting-started-user/`・`docs/manual/`・`docs/developer/`）が前のリリースから変わっていれば（`git diff <直近のタグ>..HEAD --stat -- docs/getting-started docs/getting-started-user docs/manual docs/developer`）、**紹介のサイトのドキュメントを、新しいタグで作り直す必要がある**ことを報告に書く（仕様書 第23.3.1.1節、ADR-0159）。
+
 画面は、ビルドのときにルートの `package.json` の版を埋め込み、上の帯の「M2Office」の右に出す（仕様書 第6.1.1.1節）。
 **リリースのコミットの後に必ず作り直し、埋め込まれた値が新しい版か確かめること**
 （AI Radio で、作り直しを省いて画面の版が古いまま残った事故がある）。
