@@ -447,9 +447,10 @@ export interface MeetConnector {
   /**
    * `since` より後に終わった、本人が主催者か参加者だった会議（会議が終わったら議事録を作り始める。仕様書 第9.5.2.1節）。
    *
+   * @param opts.skip 呼び出し側が扱い終えた会議の記録の ID。返さず、予定・会議の場所・文字起こしも読まない（呼ぶ回数を減らす。第14.3.5.5節）
    * @remarks 持たない接続口では未定義にし、呼び出し側は見回らない
    */
-  ended?(p: ConnectorPrincipal, since: string): Promise<EndedMeeting[]>;
+  ended?(p: ConnectorPrincipal, since: string, opts?: { skip?: ReadonlySet<string> }): Promise<EndedMeeting[]>;
 }
 
 /** 終わった会議（第9.5.2.1節）。 */

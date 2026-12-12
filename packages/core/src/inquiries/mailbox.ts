@@ -10,6 +10,7 @@
 import type { Repository } from '../repository/types.js';
 import type { SecretBox } from '../secrets/box.js';
 import { GOOGLE_OAUTH_ENDPOINTS, refreshGoogleAccessToken, type GoogleOAuthEndpoints } from '../google/oauth.js';
+import { countGoogleCall } from '../google/usage.js';
 import { buildRawMessage, decodeHeaderWords, extractBody, header, type GmailPart } from '../connectors/google/mime.js';
 
 /** 窓口のアカウントの秘密の値の種類（会社の接続）。 */
@@ -110,6 +111,8 @@ export class GoogleMailbox implements Mailbox {
     readonly address: string,
     private readonly creds: { clientId: string; clientSecret: string; refreshToken: string },
     private readonly endpoints = { gmail: 'https://gmail.googleapis.com/gmail/v1', oauth: GOOGLE_OAUTH_ENDPOINTS as GoogleOAuthEndpoints },
+    /** 呼んだ回数を数える会社（第14.3.5.5節）。無ければ数えない。 */
+    private readonly tenantId?: string,
   ) {}
 
   private async accessToken(force = false): Promise<string> {
@@ -125,7 +128,9 @@ export class GoogleMailbox implements Mailbox {
 
   private async call<T>(path: string, init: RequestInit = {}): Promise<T> {
     for (let attempt = 0; attempt < 2; attempt++) {
-      const res = await fetch(`${this.endpoints.gmail}/users/me${path}`, {
+      const url = `${this.endpoints.gmail}/users/me${path}`;
+      if (this.tenantId) countGoogleCall(this.tenantId, url);
+      const res = await fetch(url, {
         ...init, headers: { authorization: `Bearer ${await this.accessToken(attempt > 0)}`, 'content-type': 'application/json', ...(init.headers ?? {}) },
         signal: AbortSignal.timeout(20_000),
       }).catch((err: unknown) => { throw new MailboxUnavailableError(`Gmail に届きませんでした（${err instanceof Error ? err.message : String(err)}）`); });
@@ -306,7 +311,7 @@ export async function openMailbox(deps: MailboxDeps, tenantId: string): Promise<
     const client = await deps.repo.getTenantCredential(tenantId, 'google_oauth');
     const clientId = typeof client?.meta['clientId'] === 'string' ? client.meta['clientId'] : '';
     if (!client?.secretEnc || !clientId || !cred.secretEnc) throw new MailboxUnavailableError('会社の Google 接続の設定がありません。管理者に伝えてください');
-    box = new GoogleMailbox(address, { clientId, clientSecret: deps.box.decrypt(client.secretEnc), refreshToken: deps.box.decrypt(cred.secretEnc) });
+    box = new GoogleMailbox(address, { clientId, clientSecret: deps.box.decrypt(client.secretEnc), refreshToken: deps.box.decrypt(cred.secretEnc) }, undefined, tenantId);
   }
   opened.set(tenantId, { key, box });
   return box;

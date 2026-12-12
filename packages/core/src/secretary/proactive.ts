@@ -96,9 +96,19 @@ export class ProactiveWatcher {
     const recent = await repo.listRunsWithJobs(tenantId, { limit: 50, requestedBy: user.id });
     const started: string[] = [];
 
+    // 前日の移動の知らせがまだなら、48 時間分を 1 回だけ読み、会議の直前の準備にも使う
+    // （同じ見回りで予定を 2 回読まない。第14.3.5.5節）
+    const tomorrow = dateIn(new Date(now.getTime() + 86_400_000), tz);
+    const head = `${TRAVEL_PREFIX}${mdOf(tomorrow)}`;
+    const travelDue = !!lookup && hourIn(now, tz) >= TRAVEL_NOTICE_HOUR
+      && !recent.some(({ job }) => job.agentId === lookup.id && String(job.input['request'] ?? '').startsWith(head));
+    const wide = travelDue
+      ? await connector.calendar.list(p, { from: now.toISOString(), to: new Date(now.getTime() + 48 * 3_600_000).toISOString() })
+      : null;
+
     // 会議の直前の準備（20〜60 分前）
     if (prep) {
-      const events = await connector.calendar.list(p, {
+      const events = wide ?? await connector.calendar.list(p, {
         from: now.toISOString(), to: new Date(now.getTime() + PREP_WINDOW_MIN.to * 60_000).toISOString(),
       });
       for (const e of events.filter((x) => isMeetingSoon(x, user.email, now))) {
@@ -113,27 +123,19 @@ export class ProactiveWatcher {
     }
 
     // 前日の移動の知らせ（17 時以降に 1 回）
-    if (lookup && hourIn(now, tz) >= TRAVEL_NOTICE_HOUR) {
-      const tomorrow = dateIn(new Date(now.getTime() + 86_400_000), tz);
-      const head = `${TRAVEL_PREFIX}${mdOf(tomorrow)}`;
-      const done = recent.some(({ job }) => job.agentId === lookup.id && String(job.input['request'] ?? '').startsWith(head));
-      if (!done) {
-        const events = await connector.calendar.list(p, {
-          from: now.toISOString(), to: new Date(now.getTime() + 48 * 3_600_000).toISOString(),
+    if (lookup && wide) {
+      const going = wide.filter((e) => !e.allDay && dateIn(new Date(e.start), tz) === tomorrow && hasPlace(e));
+      if (going.length > 0) {
+        // 検索に渡りうるため、予定の題名・参加者は書かない。時刻と場所だけ（第10.12節）
+        const request = [
+          `${head}（${weekdayOf(tomorrow)}）の次の予定に間に合う出発時刻と行き方を、自宅か勤務地から教えてください。`,
+          ...going.map((e) => `- ${hmIn(new Date(e.start), tz)}〜 ${e.location}`),
+        ].join('\n');
+        const { runId } = await enqueueJob(repo, {
+          tenantId, requestedBy: user.id, def: lookup, input: { request, trigger: PROACTIVE_TRIGGER },
+          origin: 'secretary', actor: { type: 'system', id: 'secretary-proactive' },
         });
-        const going = events.filter((e) => !e.allDay && dateIn(new Date(e.start), tz) === tomorrow && hasPlace(e));
-        if (going.length > 0) {
-          // 検索に渡りうるため、予定の題名・参加者は書かない。時刻と場所だけ（第10.12節）
-          const request = [
-            `${head}（${weekdayOf(tomorrow)}）の次の予定に間に合う出発時刻と行き方を、自宅か勤務地から教えてください。`,
-            ...going.map((e) => `- ${hmIn(new Date(e.start), tz)}〜 ${e.location}`),
-          ].join('\n');
-          const { runId } = await enqueueJob(repo, {
-            tenantId, requestedBy: user.id, def: lookup, input: { request, trigger: PROACTIVE_TRIGGER },
-            origin: 'secretary', actor: { type: 'system', id: 'secretary-proactive' },
-          });
-          started.push(runId);
-        }
+        started.push(runId);
       }
     }
     return started;

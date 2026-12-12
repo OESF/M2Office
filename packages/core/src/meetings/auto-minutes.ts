@@ -10,7 +10,7 @@
 import { randomUUID } from 'node:crypto';
 import type { AgentDefinition, UserSettings } from '@m2office/shared';
 import type { Repository } from '../repository/types.js';
-import type { WorkspaceConnector } from '../connectors/types.js';
+import type { EndedMeeting, WorkspaceConnector } from '../connectors/types.js';
 import { enqueueJob } from '../engine/enqueue.js';
 import { AiLimitError } from '../usage/ai-usage.js';
 import { meetingTitleKey } from './title.js';
@@ -38,8 +38,17 @@ export interface AutoMinutesDeps {
   agentFor(tenantId: string, userId: string): Promise<AgentDefinition | null>;
 }
 
-/** 会議が終わったら議事録を作り始める見回り。 */
+/**
+ * 会議が終わったら議事録を作り始める見回り。
+ *
+ * @remarks 扱い終えた会議（議事録を始めた・すでにある・主催していない・短い）は覚えておき、次からは Google に
+ * 予定・会議の場所・文字起こしを読み直さない（第14.3.5.5節）。覚えるのはプロセスの中だけで、再起動したら今までどおり読み直す。
+ * 文字起こしがまだの会議と、本人が止めた会議は覚えない（できあがりを待つ・止めるのをやめたら作るため）
+ */
 export class AutoMinutes {
+  /** 人ごと（`会社:人`）の、扱い終えた会議の記録の ID と、その会議の終わりの時刻（ミリ秒）。 */
+  private readonly settled = new Map<string, Map<string, number>>();
+
   constructor(private readonly deps: AutoMinutesDeps) {}
 
   /**
@@ -69,9 +78,21 @@ export class AutoMinutes {
     const def = await this.deps.agentFor(tenantId, userId);
     if (!def) return 0;
     const p = { tenantId, userId };
-    const meetings = (await this.deps.connector.meet.ended!(p, new Date(now.getTime() - LOOKBACK_MS).toISOString()))
-      .filter((m) => m.organizerSelf && m.hasTranscript && Date.parse(m.endedAt) - Date.parse(m.startedAt) >= MIN_MINUTES * 60_000)
-      .filter((m) => !minutesStopped(prefs.secretary, m.title));
+    const sinceMs = now.getTime() - LOOKBACK_MS;
+    const userKey = `${tenantId}:${userId}`;
+    const settled = this.settled.get(userKey) ?? new Map<string, number>();
+    this.settled.set(userKey, settled);
+    // 見る範囲を過ぎた会議は忘れる
+    for (const [id, endedMs] of settled) if (endedMs < sinceMs) settled.delete(id);
+    const settle = (m: EndedMeeting) => settled.set(m.id, Date.parse(m.endedAt) || now.getTime());
+    const all = await this.deps.connector.meet.ended!(p, new Date(sinceMs).toISOString(), { skip: new Set(settled.keys()) });
+    const meetings: EndedMeeting[] = [];
+    for (const m of all) {
+      // 主催していない・短い会議は、この先も作らない
+      if (!m.organizerSelf || Date.parse(m.endedAt) - Date.parse(m.startedAt) < MIN_MINUTES * 60_000) { settle(m); continue; }
+      if (!m.hasTranscript || minutesStopped(prefs.secretary, m.title)) continue;
+      meetings.push(m);
+    }
     if (!meetings.length) return 0;
     const past = (await this.deps.repo.listRunsWithJobs(tenantId, { limit: 200, requestedBy: userId }))
       .map((r) => r.job).filter((j) => j.agentId === MINUTES_AGENT_ID);
@@ -80,7 +101,7 @@ export class AutoMinutes {
       const ended = new Date(Date.parse(m.endedAt) + 9 * 3_600_000);
       const title = `${m.title}（${ended.getUTCMonth() + 1}/${ended.getUTCDate()}）`;
       // 同じ会議の議事録はすでにある（自動か本人の依頼か）
-      if (past.some((j) => j.input['title'] === title || j.input['meetingId'] === m.id)) continue;
+      if (past.some((j) => j.input['title'] === title || j.input['meetingId'] === m.id)) { settle(m); continue; }
       // 共有先は、同じ題名の会議で前に共有したスペース
       const space = past.find((j) => meetingTitleKey(String(j.input['title'] ?? '')) === meetingTitleKey(m.title) && typeof j.input['space'] === 'string' && j.input['space'])?.input['space'] as string | undefined;
       try {
@@ -94,6 +115,7 @@ export class AutoMinutes {
           detail: { title, meetingId: m.id, space: space ?? null }, occurredAt: now.toISOString(),
         });
         past.push({ id: runId, tenantId, agentId: MINUTES_AGENT_ID, agentVersion: def.version, requestedBy: userId, origin: 'secretary', input: { title, meetingId: m.id }, createdAt: now.toISOString() });
+        settle(m);
         started++;
       } catch (err) {
         // AI の利用の上限に当たっていれば始めない（第6.6.2節）

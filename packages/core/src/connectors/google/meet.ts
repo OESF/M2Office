@@ -182,9 +182,11 @@ export function googleMeet(ctx: Ctx): Required<MeetConnector> {
   };
 
   return {
-    ended: async (p, since) => {
+    ended: async (p, since, opts) => {
       const now = new Date();
-      const recs = (await records(p, `end_time>="${new Date(since).toISOString()}"`, 2)).filter((r) => r.endTime);
+      // 扱い終えた会議は、予定・会議の場所・文字起こしを読み直さない（第14.3.5.5節）
+      const recs = (await records(p, `end_time>="${new Date(since).toISOString()}"`, 2))
+        .filter((r) => r.endTime && !opts?.skip?.has(conferenceIdOf(r.name) ?? ''));
       if (!recs.length) return [];
       const oldest = Math.min(...recs.map((r) => Date.parse(r.startTime ?? '') || now.getTime()));
       const events = await eventsByCode(p, new Date(oldest - 3_600_000), now);

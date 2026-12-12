@@ -12,7 +12,7 @@ import { Hono } from 'hono';
 import { agentDisplayName, isValidAvatar, needsCompartments, type AgentDefinition, type Approval, type AuditEvent, type Job, type Run, type RuntimeEnvironment, type User } from '@m2office/shared';
 import { runtimeEnvironment,
   ACTIVE_WINDOW_MIN, HEALTH_WINDOW_MIN, RETIRED_AGENT_IDS, agentFace, assignAgentFaces, buildPresence, healthView, summarizePresence, stepLabel,
-  type HealthView, type TenantExtensions,
+  usageDayOf, type GoogleUsageProduct, type HealthView, type TenantExtensions,
 } from '@m2office/core';
 import type { AppDeps } from '../context.js';
 import { agentArea } from '../agent-group.js';
@@ -37,10 +37,11 @@ const EVENT_ACTIONS = [
 ];
 
 /** 接続先に並べる Google のサービス（仕様書 第6.7.6節。ドキュメントなどはドライブにまとめる）。 */
-const GOOGLE_HEALTH_TARGETS: { target: string; name: string }[] = [
-  { target: 'google:gmail', name: 'Gmail' }, { target: 'google:calendar', name: 'カレンダー' },
-  { target: 'google:tasks', name: 'ToDo' }, { target: 'google:chat', name: 'Chat' }, { target: 'google:drive', name: 'ドライブ' },
-  { target: 'google:contacts', name: '連絡先' }, { target: 'google:meet', name: 'Meet' },
+const GOOGLE_HEALTH_TARGETS: { target: string; name: string; products: GoogleUsageProduct[] }[] = [
+  { target: 'google:gmail', name: 'Gmail', products: ['gmail'] }, { target: 'google:calendar', name: 'カレンダー', products: ['calendar'] },
+  { target: 'google:tasks', name: 'ToDo', products: ['tasks'] }, { target: 'google:chat', name: 'Chat', products: ['chat'] },
+  { target: 'google:drive', name: 'ドライブ', products: ['drive', 'docs', 'sheets', 'slides'] },
+  { target: 'google:contacts', name: '連絡先', products: ['people'] }, { target: 'google:meet', name: 'Meet', products: ['meet'] },
 ];
 
 /** 接続先の状態を組み立て直す間隔（ミリ秒）。SSE の周期より長くし、データベースを読みすぎない。 */
@@ -55,6 +56,8 @@ export interface ConnectionHealthItem extends HealthView {
   /** 区分（AI・Google・会社の接続）。 */
   group: 'ai' | 'google' | 'mcp';
   name: string;
+  /** 今日（日本時間）この会社が Google を呼んだ回数（Google だけ。第14.3.5.5節）。 */
+  today?: number;
 }
 
 /** 流れの中の 1 段階の状態。 */
@@ -228,18 +231,20 @@ export function dashboardRoute(deps: AppDeps) {
       await deps.health.prune(tenantId, new Date(nowMs - HEALTH_KEEP_MS).toISOString()).catch(() => 0);
     }
     const now = new Date(nowMs);
-    const [summary, googleClient, conns, llm] = await Promise.all([
+    const [summary, googleClient, conns, llm, usage] = await Promise.all([
       deps.health.summary(tenantId, new Date(nowMs - HEALTH_WINDOW_MIN * 60_000).toISOString()).catch(() => []),
       deps.repo.getTenantCredential(tenantId, 'google_oauth'),
       deps.repo.listConnections(tenantId),
       deps.ai.llmFor(tenantId),
+      deps.googleUsage.list(tenantId, usageDayOf(nowMs)).catch(() => []),
     ]);
     const by = new Map(summary.map((s) => [s.target, s]));
+    const todayOf = (products: GoogleUsageProduct[]) => usage.filter((u) => products.includes(u.product)).reduce((n, u) => n + u.calls, 0);
     // 見本のデータの会社と、会社の Google の接続の設定が無い会社は、Google を未接続にする
     const google = deps.connector.sourceFor(tenantId) === 'google' && !!googleClient?.secretEnc;
     const items: ConnectionHealthItem[] = [
       { target: 'ai', group: 'ai', name: llm.name === 'local' ? 'ローカル AI' : 'Gemini', ...healthView(by.get('ai'), 'ai', llm.name !== 'unconfigured', now) },
-      ...GOOGLE_HEALTH_TARGETS.map((g) => ({ target: g.target, group: 'google' as const, name: g.name, ...healthView(by.get(g.target), 'google', google, now) })),
+      ...GOOGLE_HEALTH_TARGETS.map((g) => ({ target: g.target, group: 'google' as const, name: g.name, ...healthView(by.get(g.target), 'google', google, now), today: todayOf(g.products) })),
       ...conns.map((x) => ({ target: `mcp:${x.id}`, group: 'mcp' as const, name: x.name, ...healthView(by.get(`mcp:${x.id}`), 'mcp', true, now) })),
     ];
     healthCache.set(tenantId, { at: nowMs, items });

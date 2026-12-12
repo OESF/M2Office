@@ -31,12 +31,18 @@ function world(o: { source?: 'google' | 'mock'; proactivity?: 'low' | 'normal'; 
     createRun: async () => undefined,
     appendAudit: async () => undefined,
   } as unknown as Repository;
+  const reads: number[] = [];
   const connector = {
     sourceFor: () => o.source ?? 'google',
-    calendar: { list: async () => o.events },
+    calendar: {
+      list: async (_p: unknown, r: { from: string; to: string }) => {
+        reads.push((Date.parse(r.to) - Date.parse(r.from)) / 3_600_000);
+        return o.events.filter((e) => e.start >= r.from && e.start <= r.to);
+      },
+    },
   } as never;
   const w = new ProactiveWatcher({ repo, connector, agentsFor: async () => OFFICIAL_AGENTS });
-  return { w, jobs };
+  return { w, jobs, reads };
 }
 
 test('ほかの人のいる会議の 20〜60 分前に、会議の準備を一度だけ起こす', async () => {
@@ -128,4 +134,14 @@ test('秘書への依頼・本人の用事でないもの・「控えめ」の�
   const low = secretary('{"todo":"資料を作る","due":null}', 'low');
   await low.s.respond('t', 'u', '明日までに資料を作らないと');
   assert.equal(low.tasks.length, 0);
+});
+
+test('予定は 1 回の見回りで 1 回だけ読む。17 時以降は 48 時間分を会議の準備にも使う（第14.3.5.5節）', async () => {
+  const morning = world({ events: [ev({ start: '2026-09-28T01:30:00Z' })] });
+  await morning.w.tick(at('2026-09-28T01:00:00Z')); // 10:00
+  assert.deepEqual(morning.reads, [1], '17 時より前は、会議の準備の 1 時間分だけ');
+  const evening = world({ events: [ev({ id: 'p', start: '2026-09-28T09:30:00Z' })] });
+  await evening.w.tick(at('2026-09-28T09:00:00Z')); // 18:00。翌日の出かける予定は無い
+  assert.deepEqual(evening.reads, [48], '48 時間分を 1 回だけ読む');
+  assert.deepEqual(evening.jobs.map((j) => j.agentId), ['meeting-prep'], '同じ読みから会議の準備を起こす');
 });

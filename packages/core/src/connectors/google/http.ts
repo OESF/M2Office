@@ -13,6 +13,7 @@ import {
 import { ConnectorUnavailableError, type ConnectorPrincipal } from '../types.js';
 import { recordHealth } from '../../health/recorder.js';
 import { noteApiDisabled, noteApiOk } from '../../google/api-gaps.js';
+import { countGoogleCall } from '../../google/usage.js';
 
 /** 接続先の健全性の記録に使う、サービスの呼び名（ドキュメント・スプレッドシート・スライドはドライブにまとめる。仕様書 第6.7.6節）。 */
 const HEALTH_TARGET: Record<GoogleApiName, string> = {
@@ -301,6 +302,8 @@ async function requestGoogleOnce(
 ): Promise<Response | null> {
   for (let attempt = 1; ; attempt++) {
     const token = await tokens.token(p);
+    // Google の量の上限は要求の 1 回ずつに数えられるので、呼び直しも数える（第14.3.5.5節）
+    countGoogleCall(p.tenantId, url);
     let res: Response;
     try {
       res = await fetch(url, {

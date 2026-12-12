@@ -45,9 +45,11 @@ export function HealthList({ items }: { items: ConnectionHealth[] }) {
 /** 状態に添える短い言葉。 */
 function healthNote(x: ConnectionHealth): string {
   if (x.state === 'off') return '';
-  if (x.calls === 0) return '直近の呼び出しなし';
+  // Google は、量の上限に収まるかを見られるよう、今日の回数も添える（第14.3.5.5節）
+  const today = x.today ? `今日 ${x.today.toLocaleString('ja-JP')} 回` : '';
+  if (x.calls === 0) return ['直近の呼び出しなし', today].filter(Boolean).join('・');
   const avg = x.avgMs === null ? '' : x.avgMs < 1000 ? `${x.avgMs} ms` : `${(x.avgMs / 1000).toFixed(1)} 秒`;
-  return [`${x.calls} 回`, avg, x.fails > 0 ? `失敗 ${x.fails}${x.lastError ? `（${x.lastError}）` : ''}` : ''].filter(Boolean).join('・');
+  return [`${x.calls} 回`, avg, x.fails > 0 ? `失敗 ${x.fails}${x.lastError ? `（${x.lastError}）` : ''}` : '', today].filter(Boolean).join('・');
 }
 
 /** マウスを重ねたときの説明（読み上げにも使う）。 */

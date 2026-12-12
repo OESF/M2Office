@@ -13,6 +13,7 @@ import type { Repository } from '../repository/types.js';
 import type { SecretBox } from '../secrets/box.js';
 import { GOOGLE_OAUTH_ENDPOINTS, refreshGoogleAccessToken, type GoogleOAuthEndpoints } from '../google/oauth.js';
 import type { SecuritySignalType } from './store.js';
+import { countingFetch } from '../google/usage.js';
 
 /** 担当の許可を預ける、会社の鍵の置き場の種類。 */
 export const GOOGLE_LOGIN_KIND = 'google_login_audit' as const;
@@ -103,28 +104,55 @@ export function parseLoginActivities(items: unknown[]): GoogleLoginEvent[] {
   return out;
 }
 
-/** 担当の許可で、Google の Reports API を読む口。 */
+/**
+ * 担当の許可で、Google の Reports API を読む口。
+ *
+ * @remarks アクセス トークンは期限の 1 分前まで使い回す（5 分ごとの見回りのたびに取り直さない。第14.3.5.5節）。
+ * 期限の前に Google に断られた（401）ときは、1 回だけ取り直して読み直す
+ */
 export class HttpGoogleLoginSource implements GoogleLoginSource {
+  private token: { value: string; expiresAt: number } | null = null;
+
   constructor(private readonly p: {
     clientId: string; clientSecret: string; refreshToken: string; fetch?: typeof fetch; endpoints?: GoogleOAuthEndpoints;
+    now?: () => number;
   }) {}
 
-  async list(from: string, to: string): Promise<GoogleLoginEvent[]> {
-    let accessToken: string;
+  private now(): number {
+    return this.p.now ? this.p.now() : Date.now();
+  }
+
+  private async accessToken(): Promise<string> {
+    if (this.token && this.token.expiresAt - 60_000 > this.now()) return this.token.value;
     try {
-      ({ accessToken } = await refreshGoogleAccessToken(this.p, this.p.endpoints ?? GOOGLE_OAUTH_ENDPOINTS));
+      const t = await refreshGoogleAccessToken(this.p, this.p.endpoints ?? GOOGLE_OAUTH_ENDPOINTS);
+      this.token = { value: t.accessToken, expiresAt: this.now() + t.expiresIn * 1000 };
+      return t.accessToken;
     } catch {
+      this.token = null;
       throw new GoogleLoginError('担当の Google の許可が切れています', 'auth');
     }
+  }
+
+  async list(from: string, to: string): Promise<GoogleLoginEvent[]> {
     const doFetch = this.p.fetch ?? fetch;
     const items: unknown[] = [];
     let pageToken = '';
+    let retried = false;
     // 5 分ごとの見回りで読む量は少ない。長く読めなかったときも 10 ページ（1 万件）で止める
     for (let page = 0; page < 10; page++) {
+      const accessToken = await this.accessToken();
       const url = 'https://admin.googleapis.com/admin/reports/v1/activity/users/all/applications/login'
         + `?startTime=${encodeURIComponent(from)}&endTime=${encodeURIComponent(to)}&maxResults=1000${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
       const res = await doFetch(url, { headers: { authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(15_000) })
         .catch(() => { throw new GoogleLoginError('Google が答えませんでした', 'failed'); });
+      if (res.status === 401 && !retried) {
+        // 使い回していたトークンが期限の前に使えなくなった。捨てて 1 回だけ取り直す
+        retried = true;
+        this.token = null;
+        page--;
+        continue;
+      }
       if (res.status === 401) throw new GoogleLoginError('担当の Google の許可が切れています', 'auth');
       if (res.status === 403) throw new GoogleLoginError('担当のアカウントでは、ログインの記録を見られません（Google の管理者でないか、Admin SDK API が有効でない）', 'forbidden');
       if (!res.ok) throw new GoogleLoginError(`Google が答えませんでした（${res.status}）`, 'failed');
@@ -195,6 +223,9 @@ export async function googleLoginConnection(repo: Repository, tenantId: string):
  * @remarks 担当を替えると鍵の置き場の行が置き換わるため、前の担当の許可では読まない
  */
 export function googleLoginAccessFrom(deps: GoogleLoginDeps): (tenantId: string) => Promise<GoogleLoginAccess> {
+  // 会社ごとに読む口を使い回し、アクセス トークンを見回りのたびに取り直さない（第14.3.5.5節）。
+  // 担当の許可か会社のクライアントが変われば、作り直す
+  const sources = new Map<string, { key: string; source: HttpGoogleLoginSource }>();
   return async (tenantId) => {
     const conn = await googleLoginConnection(deps.repo, tenantId);
     if (conn.state !== 'connected') return { state: conn.state };
@@ -208,11 +239,19 @@ export function googleLoginAccessFrom(deps: GoogleLoginDeps): (tenantId: string)
     if (!client?.secretEnc || !clientId || !cred.secretEnc) {
       return { state: 'connected', source: { list: async () => { throw new GoogleLoginError('会社の Google 接続の設定がありません', 'failed'); } }, email: conn.email ?? '', assigneeId: conn.assigneeId };
     }
-    return {
-      state: 'connected', email: conn.email ?? '', assigneeId: conn.assigneeId,
-      source: new HttpGoogleLoginSource({
-        clientId, clientSecret: deps.box.decrypt(client.secretEnc), refreshToken: deps.box.decrypt(cred.secretEnc), ...(deps.fetch ? { fetch: deps.fetch } : {}),
-      }),
-    };
+    const key = `${clientId}:${client.secretEnc}:${cred.secretEnc}`;
+    let hit = sources.get(tenantId);
+    if (hit?.key !== key) {
+      hit = {
+        key,
+        source: new HttpGoogleLoginSource({
+          clientId, clientSecret: deps.box.decrypt(client.secretEnc), refreshToken: deps.box.decrypt(cred.secretEnc),
+          // 呼んだ回数を数える（第14.3.5.5節）
+          fetch: countingFetch(tenantId, deps.fetch ?? fetch),
+        }),
+      };
+      sources.set(tenantId, hit);
+    }
+    return { state: 'connected', email: conn.email ?? '', assigneeId: conn.assigneeId, source: hit.source };
   };
 }

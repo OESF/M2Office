@@ -14,7 +14,7 @@ import {
   HelpFeedback, PostgresHelpFeedbackStore, PostgresHelpNoteStore, noteText, type HelpNoteStore,
   PostgresRepository, ToolRegistry, BUILTIN_TOOLS, GoogleDataRetention, GoogleRevocation, agentUsesGoogle,
   RunEngine, Secretary, OFFICIAL_AGENTS, buildConnector, LocalFileStore,
-  createLoggerFromEnv, HelpCatalog, BufferedHealthSink, PostgresHealthStore, installHealthSink, installPoolLogger, keepAliveOnTransientErrors, workerDown, PostgresApiGapStore, installApiGapSink, createPool, OpsAppSide, ProxyAccessStore, type HealthStore, parseArticle, parseManual, ExtensionHub, HttpMcpClient, loadExtensions, loadTemplates, PostgresTemplateShareStore,
+  createLoggerFromEnv, HelpCatalog, BufferedHealthSink, PostgresHealthStore, installHealthSink, BufferedGoogleUsageSink, PostgresGoogleUsageStore, installGoogleUsageSink, type GoogleUsageStore, installPoolLogger, keepAliveOnTransientErrors, workerDown, PostgresApiGapStore, installApiGapSink, createPool, OpsAppSide, ProxyAccessStore, type HealthStore, parseArticle, parseManual, ExtensionHub, HttpMcpClient, loadExtensions, loadTemplates, PostgresTemplateShareStore,
   TenantAiResolver, platformAi, platformKeyAllowed, secretBoxFromEnv, enqueueJob, LOOKUP_AGENT_ID, deploymentFromEnv, localLlmFromEnv,
   defaultGeminiModels, ConnectionCredentials, type ConnectionAuthProvider,
   PostgresChatInboxStore, type ChatInboxStore,
@@ -66,6 +66,8 @@ export interface AppDeps {
   log: Logger;
   /** 接続先の健全性の置き場（仕様書 第6.7.6節）。ダッシュボードの「接続先」が読む。 */
   health: HealthStore;
+  /** Google の API を呼んだ回数（仕様書 第14.3.5.5節）。 */
+  googleUsage: GoogleUsageStore;
   /** デバッグモードの記録（仕様書 第20.4.1節「デバッグモード」）。`M2O_DEBUG=true` のときだけある。 */
   debug: DebugLog | null;
   /** ヘルプの記事（仕様書 第6.10節）。業務のマニュアルの章を含む。 */
@@ -390,6 +392,11 @@ export function buildDeps(): AppDeps {
   const healthSink = new BufferedHealthSink(health);
   installHealthSink(healthSink);
   setInterval(() => { void healthSink.flush(); }, 30_000).unref();
+  // Google の API を呼んだ回数（仕様書 第14.3.5.5節）。会社ごと・製品ごと・日ごとに足し込む
+  const googleUsage = new PostgresGoogleUsageStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office');
+  const googleUsageSink = new BufferedGoogleUsageSink(googleUsage);
+  installGoogleUsageSink(googleUsageSink);
+  setInterval(() => { void googleUsageSink.flush(); }, 30_000).unref();
   // 動いている環境の知らせの置き場と、ワーカーが止まっているかの答え（30 秒覚える。第8.6.7.1節）
   const runtimeStore = new PostgresRuntimeBeatStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office');
   let workerCheck = { at: 0, down: false };
@@ -1219,7 +1226,7 @@ export function buildDeps(): AppDeps {
       workerCheck = { at: Date.now(), down };
       return down;
     },
-    repo, llm, connector, files, registry, engine, secretary, auth: loadAuthConfig(), log, health, debug, help, helpManuals: manuals.list, apiDocs, apps, appLinks, appKnowledge, security, helpFeedback, knowledgeGaps, systemLogs, helpNotes, retention, revocation,
+    repo, llm, connector, files, registry, engine, secretary, auth: loadAuthConfig(), log, health, googleUsage, debug, help, helpManuals: manuals.list, apiDocs, apps, appLinks, appKnowledge, security, helpFeedback, knowledgeGaps, systemLogs, helpNotes, retention, revocation,
     hub, tenantView, agentsFor, canUse, isAvailable, box, ai, connections,
     onsiteTenant: ai.deployment() === 'onsite' ? (process.env['M2O_ONSITE_TENANT']?.trim() || null) : null,
     demo: {

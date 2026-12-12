@@ -12,6 +12,7 @@ import { ConnectorUnavailableError, type WorkspaceConnector } from '../connector
 import type { Repository } from '../repository/types.js';
 import type { SecretBox } from '../secrets/box.js';
 import type { NotificationEnvelope, NotificationSender } from './sender.js';
+import { countGoogleCall } from '../google/usage.js';
 
 /** 会社の Chat アプリのサービスアカウントの鍵（必要なところだけ）。 */
 export interface ServiceAccountKey {
@@ -87,6 +88,8 @@ export class ChatAppClient {
     private readonly key: ServiceAccountKey,
     private readonly endpoints: ChatAppEndpoints = CHAT_APP_ENDPOINTS,
     private readonly now: () => number = () => Date.now(),
+    /** 呼んだ回数を数える会社（第14.3.5.5節）。無ければ数えない。Pub/Sub は Workspace の製品でないので数えない。 */
+    private readonly tenantId?: string,
   ) {}
 
   /** アプリとしてのアクセス トークン（JWT で取る）。権限ごとに使い回す。 */
@@ -121,6 +124,7 @@ export class ChatAppClient {
   }
 
   private async call(path: string, init: { method?: string; body?: unknown } = {}): Promise<{ status: number; json: Record<string, unknown> }> {
+    if (this.tenantId) countGoogleCall(this.tenantId, `${this.endpoints.chat}${path}`);
     const res = await fetch(`${this.endpoints.chat}${path}`, {
       method: init.method ?? 'GET', signal: AbortSignal.timeout(TIMEOUT_MS),
       headers: { authorization: `Bearer ${await this.token()}`, ...(init.body ? { 'content-type': 'application/json' } : {}) },
@@ -262,7 +266,7 @@ export class ChatAppClients {
     if (hit && hit.secretEnc === cred.secretEnc) return hit.client;
     const key = await keyOf(this.deps.repo, this.deps.box, tenantId);
     if (!key) return null;
-    const client = new ChatAppClient(key, this.deps.endpoints);
+    const client = new ChatAppClient(key, this.deps.endpoints, undefined, tenantId);
     this.clients.set(tenantId, { secretEnc: cred.secretEnc, client });
     return client;
   }

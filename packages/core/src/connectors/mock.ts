@@ -488,8 +488,8 @@ export class MockWorkspaceConnector implements WorkspaceConnector {
 
   /** Meet の文字起こし。見本の会議を 1 つ持つ（題名に（見本））。終わった会議は {@link endedMeetings} から返す。 */
   meet = {
-    ended: async (p: ConnectorPrincipal, since: string): Promise<EndedMeeting[]> =>
-      this.endedMeetings.filter((m) => m.owner === key(p) && m.endedAt > since).map(({ owner: _owner, ...m }) => m),
+    ended: async (p: ConnectorPrincipal, since: string, opts?: { skip?: ReadonlySet<string> }): Promise<EndedMeeting[]> =>
+      this.endedMeetings.filter((m) => m.owner === key(p) && m.endedAt > since && !opts?.skip?.has(m.id)).map(({ owner: _owner, ...m }) => m),
     transcript: async (p: ConnectorPrincipal, q: { query: string; meetingId?: string }) => {
       // 自動の議事録が渡す会議の記録の ID（見本の終わった会議）
       const ended = q.meetingId ? this.endedMeetings.find((m) => m.owner === key(p) && m.id === q.meetingId) : undefined;

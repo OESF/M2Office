@@ -28,9 +28,18 @@ function setup(meetings: EndedMeeting[], secretary: Partial<UserSettings['secret
     createRun: async () => undefined,
     appendAudit: async (e: { action: string }) => { audits.push(e.action); },
   } as unknown as Repository;
-  const connector = { meet: { transcript: async () => null, ended: async () => meetings } } as unknown as WorkspaceConnector;
+  const skips: string[][] = [];
+  const connector = {
+    meet: {
+      transcript: async () => null,
+      ended: async (_p: unknown, _since: string, opts?: { skip?: ReadonlySet<string> }) => {
+        skips.push([...(opts?.skip ?? [])].sort());
+        return meetings.filter((m) => !opts?.skip?.has(m.id));
+      },
+    },
+  } as unknown as WorkspaceConnector;
   const auto = new AutoMinutes({ repo, connector, agentFor: async () => def });
-  return { auto, jobs, audits };
+  return { auto, jobs, audits, skips, meetings };
 }
 
 const meeting = (over: Partial<EndedMeeting> = {}): EndedMeeting => ({
@@ -67,6 +76,25 @@ test('止める: 全部止めた人・止めた題名の会議は始めない。
   } finally {
     setEnqueueAiGuard(null);
   }
+});
+
+test('扱い終えた会議は読み直さない。文字起こしがまだの会議と、止めた会議は読み続ける（第14.3.5.5節）', async () => {
+  const s = setup([
+    meeting(),
+    meeting({ id: 'c2', title: '参加しただけ', organizerSelf: false }),
+    meeting({ id: 'c3', title: '文字起こし待ち', hasTranscript: false }),
+    meeting({ id: 'c4', title: '短い', startedAt: at(35), endedAt: at(30) }),
+    meeting({ id: 'c5', title: '朝会', startedAt: at(90), endedAt: at(40) }),
+  ], { noMinutes: ['朝会'] });
+  assert.equal(await s.auto.tick(NOW), 1);
+  assert.equal(await s.auto.tick(NOW), 0);
+  assert.deepEqual(s.skips[1], ['c1', 'c2', 'c4'], '始めた・主催していない・短い会議は、2 回目から読まない');
+  // 文字起こしができたら、今までどおり始める
+  s.meetings[2] = meeting({ id: 'c3', title: '文字起こし待ち' });
+  assert.equal(await s.auto.tick(NOW), 1);
+  // 見る範囲（24 時間）を過ぎたら忘れる
+  await s.auto.tick(new Date(NOW.getTime() + 25 * 3_600_000));
+  assert.deepEqual(s.skips.at(-1), []);
 });
 
 test('会話: 全部止める・戻す・題名ごとに止めるを見分ける', () => {

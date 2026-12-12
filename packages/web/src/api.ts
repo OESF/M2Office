@@ -1058,6 +1058,8 @@ export interface ConnectionHealth {
   avgMs: number | null;
   /** 最後の失敗の種類の言葉（「混雑」など）。 */
   lastError: string | null;
+  /** 今日（日本時間）この会社が Google を呼んだ回数（Google だけ。仕様書 第14.3.5.5節）。 */
+  today?: number;
 }
 
 /** OAuth クライアントを Google で確かめた結果（仕様書 第14.3.3節「登録の確認」）。 */

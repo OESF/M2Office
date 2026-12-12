@@ -132,6 +132,10 @@ export {
 } from './slides/plan.js';
 export { PostgresSlideImageHost, isPublicImageBase, SLIDE_IMAGE_TTL_MS } from './slides/image-host.js';
 export { PostgresApiGapStore, installApiGapSink, noteApiDisabled, noteApiOk, type ApiGap, type ApiGapSink } from './google/api-gaps.js';
+export {
+  BufferedGoogleUsageSink, GOOGLE_USAGE_KEEP_DAYS, GOOGLE_USAGE_PRODUCTS, PostgresGoogleUsageStore, countGoogleCall, countingFetch,
+  googleUsageProductOf, installGoogleUsageSink, usageDayOf, type GoogleUsageProduct, type GoogleUsageRow, type GoogleUsageStore,
+} from './google/usage.js';
 export { PostgresSlideThemeStore, InMemorySlideThemeStore, SlideThemeService, SLIDE_THEMES_MAX, type SlideTheme, type SlideThemeStore, type SlideThemeViewer } from './slides/themes.js';
 export { readTheme, SlideThemeUnavailableError, THEME_FIELDS, type ThemeLook, type ThemeLayout } from './slides/theme.js';
 export { PostgresSlideDeckStore, InMemorySlideDeckStore, SlideDeckService, SLIDE_DECK_LIST_MAX, slideDeckLinks, draftLinks, EXPORT_MIME, HAND_EDIT_GRACE_MS, type SlideDeck, type SlideDeckStore, type SlideDeckViewer } from './slides/decks.js';
