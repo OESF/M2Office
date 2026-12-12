@@ -1,56 +1,54 @@
 /**
- * @file 報告の「書き出す」ボタン（仕様書 第52.7節）。押せば前回（無ければ既定）の形と置き場ですぐ書き出し、横の小さな印から形と置き場を選べる。
+ * @file 報告の「書き出す」ボタン（仕様書 第52.7節）。押せば前回（無ければ既定）の形と場所ですぐ書き出し、横の小さな印から形と場所を選べる。
  *
- * 結果は押したボタンの横に出す（原則 u12）。置き場が社外に届くときは、同じ場所に誰が見られるかと「書き出す」「やめる」を出す（第52.5節）。
+ * 場所は、よく使う場所を並べた 1 つの選択欄で選ぶ（第52.4.1節）。パソコン（ダウンロード・デスクトップ・書類・前に選んだフォルダ）と
+ * Google ドライブ（「M2Office」・前に選んだフォルダ）。前回の場所が既定になり、一覧の画面は「その他のフォルダ…」のときだけ出す。
+ * 結果は押したボタンの横に出す（原則 u12）。置き場が社外に届くときは、同じ場所に誰が見られるかと「書き出す」「キャンセル」を出す（第52.5節）。
  * 説明文は常には出さない（原則 u11）。本文は送らない（API が報告から作る）。
  */
 
 import { useEffect, useRef, useState } from 'react';
 import { EXPORT_FORMAT_LABELS, type ExportDestination, type ExportExternalView, type ExportFormat, type ExportOptionsView, type ExportSourceKind } from '@m2office/shared';
-import { api, describeError, type SaveTarget } from './api.js';
+import { api, describeError } from './api.js';
 import { pickDriveFolder } from './google-picker.js';
+import {
+  DOWNLOADS, KNOWN_PLACES, canSaveToFolder, customPlaces, lastLocalPlace, prepareFolder, rememberLocalPlace, writeToFolder, type LocalPlace,
+} from './local-save.js';
 
-/** ドライブに置く形か（PDF・Word・Excel はダウンロードもできる）。 */
+/** 手元にも保存できる形（PDF・Word・Excel）。 */
 const DOWNLOADABLE: ExportFormat[] = ['pdf', 'docx', 'xlsx'];
 
-/** 保存の画面に渡す、形ごとのファイルの種類。 */
-const SAVE_TYPES: Record<'pdf' | 'docx' | 'xlsx', { description: string; accept: Record<string, string[]> }> = {
-  pdf: { description: 'PDF', accept: { 'application/pdf': ['.pdf'] } },
-  docx: { description: 'Word', accept: { 'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['.docx'] } },
-  xlsx: { description: 'Excel', accept: { 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'] } },
-};
-
-type SavePicker = (o: { suggestedName: string; id: string; startIn: string; types: { description: string; accept: Record<string, string[]> }[] }) => Promise<SaveTarget>;
-
 /**
- * パソコンのいつもの保存の画面で、保存する場所と名前を選ばせる（仕様書 第52.4.1節）。
- *
- * 初めはダウンロードのフォルダで開き、次からは前に保存した場所で開く（報告の種類ごとに、ブラウザーが `id` で覚える）。
- * 押した直後でないと開けないので、報告を作る前に呼ぶ。
- *
- * @returns 選んだファイル。キャンセルなら `'cancel'`。保存の画面を開けないブラウザーなら `null`（いままでどおりのダウンロードにする）
+ * 場所の選択欄の値。
+ * `drive:default`（「M2Office」）・`drive:last`（前に選んだドライブのフォルダ）・`drive:pick`（その他）、
+ * `local:downloads`・`local:desktop`・`local:documents`・`local:dir-…`（前に選んだフォルダ）・`local:pick`（その他）。
  */
-async function chooseSaveTarget(kind: ExportSourceKind, title: string, format: 'pdf' | 'docx' | 'xlsx'): Promise<SaveTarget | 'cancel' | null> {
-  const pick = (window as unknown as { showSaveFilePicker?: SavePicker }).showSaveFilePicker;
-  if (!pick) return null;
-  try {
-    return await pick({
-      suggestedName: `${title}.${format}`,
-      id: `m2o-${kind}`.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 32),
-      startIn: 'downloads',
-      types: [SAVE_TYPES[format]],
-    });
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') return 'cancel';
-    return null;
-  }
-}
+type Place = string;
 
 /** 社外の誰が見られるかの文。 */
 function reachText(e: ExportExternalView): string {
   if (e.unknown) return `フォルダ「${e.folderName}」の共有を確かめられませんでした。社外の人が見られるかもしれません`;
   const who = [e.people ? `社外の ${e.people} 人` : '', e.domains.length ? `${e.domains.join('・')} の人` : '', e.anyone ? 'リンクを知っている全員' : ''].filter(Boolean).join('・');
   return `フォルダ「${e.folderName}」は、${who}が見られます`;
+}
+
+/** その形で選べる場所か。 */
+function placeFits(o: ExportOptionsView, f: ExportFormat, p: Place, customs: LocalPlace[]): boolean {
+  if (p.startsWith('drive:')) return o.canUseDrive && (p !== 'drive:last' || !!o.last.folderId) && (p !== 'drive:pick' || o.canPickFolder);
+  if (!DOWNLOADABLE.includes(f)) return false;
+  const key = p.slice('local:'.length);
+  if (key === DOWNLOADS) return true;
+  if (!canSaveToFolder()) return false;
+  return key === 'pick' || KNOWN_PLACES.some((k) => k.key === key) || customs.some((c) => c.key === key);
+}
+
+/** その形の既定の場所（前回の場所。選べなければドライブの「M2Office」、それも無ければダウンロード）。 */
+function defaultPlace(o: ExportOptionsView, f: ExportFormat, kind: ExportSourceKind, customs: LocalPlace[]): Place {
+  const wanted: Place = o.last.destination === 'download' ? `local:${lastLocalPlace(kind)}`
+    : o.last.destination === 'folder' && o.last.folderId ? 'drive:last' : 'drive:default';
+  if (placeFits(o, f, wanted, customs)) return wanted;
+  if (o.canUseDrive) return 'drive:default';
+  return `local:${DOWNLOADS}`;
 }
 
 /**
@@ -63,7 +61,10 @@ function reachText(e: ExportExternalView): string {
  */
 export function ExportButton({ kind, id, part, label = '書き出す' }: { kind: ExportSourceKind; id: string; part?: string; label?: string }) {
   const [options, setOptions] = useState<ExportOptionsView | null>(null);
+  const [customs, setCustoms] = useState<LocalPlace[]>([]);
   const [open, setOpen] = useState(false);
+  const [format, setFormat] = useState<ExportFormat | null>(null);
+  const [place, setPlace] = useState<Place>('drive:default');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; url?: string | null; error?: boolean } | null>(null);
   const [external, setExternal] = useState<{ view: ExportExternalView; format: ExportFormat; destination: ExportDestination } | null>(null);
@@ -75,12 +76,12 @@ export function ExportButton({ kind, id, part, label = '書き出す' }: { kind:
     setMessage(null);
     setExternal(null);
   }, [kind, id]);
-  const ensure = async (): Promise<ExportOptionsView | null> => {
-    if (options) return options;
+  const ensure = async (): Promise<{ o: ExportOptionsView; c: LocalPlace[] } | null> => {
     try {
-      const o = await api.exports.options(kind, id);
+      const [o, c] = await Promise.all([options ? Promise.resolve(options) : api.exports.options(kind, id), customPlaces()]);
       setOptions(o);
-      return o;
+      setCustoms(c);
+      return { o, c };
     } catch (err) {
       setMessage({ text: describeError(err, '書き出せませんでした'), error: true });
       return null;
@@ -97,25 +98,21 @@ export function ExportButton({ kind, id, part, label = '書き出す' }: { kind:
 
   if (!id) return null;
 
-  const run = async (format: ExportFormat, destination: ExportDestination, confirmExternal = false, title = options?.fileTitle) => {
+  const run = async (f: ExportFormat, destination: ExportDestination, opts: { confirmExternal?: boolean; save?: { label: string; write: (name: string, blob: Blob) => Promise<string> } } = {}) => {
     setOpen(false);
-    // 手元に保存するときは、報告を作る前に保存の画面で場所を決める（第52.4.1節）
-    let save: SaveTarget | undefined;
-    if (destination.kind === 'download' && (format === 'pdf' || format === 'docx' || format === 'xlsx')) {
-      const t = await chooseSaveTarget(kind, title || 'M2Office の報告', format);
-      if (t === 'cancel') return;
-      if (t) save = t;
-    }
     setBusy(true);
     setMessage(null);
     setExternal(null);
     try {
-      const out = await api.exports.run({ source: { kind, id, ...(part ? { part } : {}) }, format, destination, ...(confirmExternal ? { confirmExternal: true } : {}) }, save);
-      if (out.kind === 'external') setExternal({ view: out.external, format, destination });
-      else if (out.kind === 'saved') setMessage({ text: `${EXPORT_FORMAT_LABELS[format]}「${out.name}」を保存しました` });
+      const out = await api.exports.run(
+        { source: { kind, id, ...(part ? { part } : {}) }, format: f, destination, ...(opts.confirmExternal ? { confirmExternal: true } : {}) },
+        opts.save?.write,
+      );
+      if (out.kind === 'external') setExternal({ view: out.external, format: f, destination });
+      else if (out.kind === 'saved') setMessage({ text: `${EXPORT_FORMAT_LABELS[f]}「${out.name}」を${opts.save ? `「${opts.save.label}」に` : ''}保存しました` });
       else {
         const r = out.result;
-        setMessage({ text: `${r.note ? `${r.note}。` : ''}${EXPORT_FORMAT_LABELS[format]}「${r.name}」を${r.replaced ? '新しい中身にしました' : `「${r.folderName}」に書き出しました`}`, url: r.url });
+        setMessage({ text: `${r.note ? `${r.note}。` : ''}${EXPORT_FORMAT_LABELS[f]}「${r.name}」を${r.replaced ? '新しい中身にしました' : `「${r.folderName}」に書き出しました`}`, url: r.url });
       }
       api.exports.options(kind, id).then(setOptions).catch(() => undefined);
     } catch (err) {
@@ -125,67 +122,127 @@ export function ExportButton({ kind, id, part, label = '書き出す' }: { kind:
     }
   };
 
-  const pickFolder = async (format: ExportFormat) => {
+  const pickDrive = async (f: ExportFormat) => {
     setOpen(false);
     try {
       const p = await api.exports.picker();
       if (p.kind === 'mock') {
-        const f = p.items[0];
-        if (!f) { setMessage({ text: '選べるフォルダがありません', error: true }); return; }
-        await run(format, { kind: 'folder', folderId: f.id });
+        const folder = p.items[0];
+        if (!folder) { setMessage({ text: '選べるフォルダがありません', error: true }); return; }
+        await run(f, { kind: 'folder', folderId: folder.id });
         return;
       }
-      const f = await pickDriveFolder(p);
-      if (f) await run(format, { kind: 'folder', folderId: f.id });
+      const folder = await pickDriveFolder(p);
+      if (folder) await run(f, { kind: 'folder', folderId: folder.id });
     } catch (err) {
       setMessage({ text: describeError(err, 'フォルダを選べませんでした'), error: true });
     }
   };
 
-  const last = options?.last;
-  const quick = async () => {
-    const o = await ensure();
-    if (!o) return;
-    const l = o.last;
-    if (!o.canUseDrive) {
-      const f = o.formats.find((x) => DOWNLOADABLE.includes(x));
-      if (f) void run(f, { kind: 'download' }, false, o.fileTitle);
-      else setMessage({ text: 'Google ドライブにつないでいません。個人設定の「接続」で Google につないでください', error: true });
+  /** 選んだ形と場所で書き出す。パソコンのフォルダは、押した直後に用意する（フォルダ選びと許可の確かめは押した直後でないと出せない）。 */
+  const go = async (o: ExportOptionsView, f: ExportFormat, p: Place, c: LocalPlace[]) => {
+    if (p === 'drive:default') return run(f, { kind: 'default' });
+    if (p === 'drive:last' && o.last.folderId) return run(f, { kind: 'folder', folderId: o.last.folderId });
+    if (p === 'drive:pick') return pickDrive(f);
+    const key = p.slice('local:'.length);
+    if (key === DOWNLOADS || !canSaveToFolder()) {
+      rememberLocalPlace(kind, DOWNLOADS);
+      return run(f, { kind: 'download' });
+    }
+    setOpen(false);
+    let folder: Awaited<ReturnType<typeof prepareFolder>>;
+    try {
+      folder = await prepareFolder(key);
+    } catch (err) {
+      setMessage({ text: describeError(err, 'フォルダを選べませんでした'), error: true });
       return;
     }
-    void run(l.format, l.destination === 'folder' && l.folderId ? { kind: 'folder', folderId: l.folderId }
-      : l.destination === 'download' && DOWNLOADABLE.includes(l.format) ? { kind: 'download' } : { kind: 'default' }, false, o.fileTitle);
+    if (folder === 'cancel') return;
+    if (folder === 'denied') { setMessage({ text: 'フォルダへの保存が許可されませんでした', error: true }); return; }
+    const chosen = folder;
+    rememberLocalPlace(kind, chosen.key);
+    const placeLabel = KNOWN_PLACES.find((k) => k.key === chosen.key)?.label ?? c.find((x) => x.key === chosen.key)?.label ?? chosen.handle.name;
+    await run(f, { kind: 'download' }, { save: { label: placeLabel, write: (name, blob) => writeToFolder(chosen.key, chosen.handle, name, blob) } });
+    void customPlaces().then(setCustoms);
   };
+
+  const quick = async () => {
+    const got = await ensure();
+    if (!got) return;
+    const { o, c } = got;
+    const f = o.canUseDrive || DOWNLOADABLE.includes(o.last.format) ? o.last.format : o.formats.find((x) => DOWNLOADABLE.includes(x));
+    if (!f) {
+      setMessage({ text: 'Google ドライブにつないでいません。個人設定の「接続」で Google につないでください', error: true });
+      return;
+    }
+    await go(o, f, defaultPlace(o, f, kind, c), c);
+  };
+
+  const openMenu = async () => {
+    if (open) { setOpen(false); return; }
+    const got = await ensure();
+    if (!got) return;
+    const { o, c } = got;
+    const usable = o.formats.filter((x) => o.canUseDrive || DOWNLOADABLE.includes(x));
+    const f = usable.includes(o.last.format) ? o.last.format : usable[0];
+    if (!f) {
+      setMessage({ text: 'Google ドライブにつないでいません。個人設定の「接続」で Google につないでください', error: true });
+      return;
+    }
+    setFormat(f);
+    setPlace(defaultPlace(o, f, kind, c));
+    setOpen(true);
+  };
+
+  const changeFormat = (f: ExportFormat) => {
+    setFormat(f);
+    if (options && !placeFits(options, f, place, customs)) setPlace(defaultPlace(options, f, kind, customs));
+  };
+
+  const o = options;
+  const canLocal = !!format && DOWNLOADABLE.includes(format);
 
   return (
     <span className="export-button" ref={box}>
       <span className="export-actions">
         <button type="button" className="btn ghost small" disabled={busy} onClick={() => void quick()}>{busy ? '書き出しています…' : label}</button>
-        <button type="button" className="btn ghost small export-more" aria-label="書き出す形と場所を選ぶ" aria-expanded={open} disabled={busy} onClick={() => { if (open) setOpen(false); else void ensure().then((o) => { if (o) setOpen(true); }); }}>▾</button>
+        <button type="button" className="btn ghost small export-more" aria-label="書き出す形と場所を選ぶ" aria-expanded={open} disabled={busy} onClick={() => void openMenu()}>▾</button>
       </span>
-      {open && options && (
-        <span className="export-menu" role="menu">
-          {/* 形ごとに 1 行。前回の形を先頭に置き、前回の置き場の印を塗る（第52.7節） */}
-          {[...options.formats].sort((a, b) => Number(b === last?.format) - Number(a === last?.format)).map((f) => {
-            const was = (d: string) => last?.format === f && last.destination === d;
-            return (
-              <span key={f} className="export-menu-row">
-                <span className="export-menu-format">{EXPORT_FORMAT_LABELS[f]}</span>
-                <span className="export-menu-choices">
-                  {options.canUseDrive && <button type="button" className={`export-choice${was('default') ? ' last' : ''}`} role="menuitem" onClick={() => void run(f, { kind: 'default' })}>「M2Office」に置く</button>}
-                  {options.canUseDrive && last?.destination === 'folder' && last.folderId && (
-                    <button type="button" className={`export-choice${was('folder') ? ' last' : ''}`} role="menuitem" onClick={() => void run(f, { kind: 'folder', folderId: last.folderId! })}>「{last.folderName}」に置く</button>
-                  )}
-                  {options.canPickFolder && <button type="button" className="export-choice" role="menuitem" onClick={() => void pickFolder(f)}>フォルダを選ぶ</button>}
-                  {DOWNLOADABLE.includes(f) && <button type="button" className={`export-choice${was('download') ? ' last' : ''}`} role="menuitem" onClick={() => void run(f, { kind: 'download' })}>ダウンロード</button>}
-                </span>
-              </span>
-            );
-          })}
-          {options.previous.length > 0 && (
+      {open && o && format && (
+        <span className="export-menu" role="dialog" aria-label="書き出す形と場所">
+          <span className="export-form">
+            <label className="export-field">
+              <span>形</span>
+              <select value={format} onChange={(e) => changeFormat(e.target.value as ExportFormat)}>
+                {o.formats.filter((x) => o.canUseDrive || DOWNLOADABLE.includes(x)).map((x) => <option key={x} value={x}>{EXPORT_FORMAT_LABELS[x]}</option>)}
+              </select>
+            </label>
+            <label className="export-field">
+              <span>場所</span>
+              <select value={place} onChange={(e) => setPlace(e.target.value)}>
+                {canLocal && (
+                  <optgroup label="パソコン">
+                    <option value={`local:${DOWNLOADS}`}>ダウンロード</option>
+                    {canSaveToFolder() && KNOWN_PLACES.map((k) => <option key={k.key} value={`local:${k.key}`}>{k.label}</option>)}
+                    {canSaveToFolder() && customs.map((x) => <option key={x.key} value={`local:${x.key}`}>{x.label}</option>)}
+                    {canSaveToFolder() && <option value="local:pick">その他のフォルダ…</option>}
+                  </optgroup>
+                )}
+                {o.canUseDrive && (
+                  <optgroup label="Google ドライブ">
+                    <option value="drive:default">「M2Office」</option>
+                    {o.last.folderId && <option value="drive:last">「{o.last.folderName}」</option>}
+                    {o.canPickFolder && <option value="drive:pick">その他のフォルダ…</option>}
+                  </optgroup>
+                )}
+              </select>
+            </label>
+            <button type="button" className="btn small" onClick={() => void go(o, format, place, customs)}>書き出す</button>
+          </span>
+          {o.previous.length > 0 && (
             <span className="export-menu-previous">
               <span className="export-menu-title">書き出したファイル</span>
-              {options.previous.map((x) => (x.url
+              {o.previous.map((x) => (x.url
                 ? <a key={`${x.url}-${x.at}`} className="link-btn" href={x.url} target="_blank" rel="noreferrer">{x.name}</a>
                 : <span key={`${x.name}-${x.at}`} className="small muted">{x.name}</span>))}
             </span>
@@ -195,7 +252,7 @@ export function ExportButton({ kind, id, part, label = '書き出す' }: { kind:
       {external && (
         <span className="export-note warn" role="alert">
           {reachText(external.view)}
-          <button type="button" className="btn small" onClick={() => void run(external.format, external.destination, true)}>書き出す</button>
+          <button type="button" className="btn small" onClick={() => void run(external.format, external.destination, { confirmExternal: true })}>書き出す</button>
           <button type="button" className="btn ghost small" onClick={() => setExternal(null)}>キャンセル</button>
         </span>
       )}

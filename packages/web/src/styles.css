@@ -3488,36 +3488,23 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .export-menu {
   position: absolute; z-index: 60; top: calc(100% + 6px); left: 0; width: max-content; max-width: calc(100vw - 32px);
   background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px var(--shadow-sm);
-  padding: calc(4px * var(--space-scale)) 0; display: grid; grid-template-columns: max-content max-content;
+  display: flex; flex-direction: column;
 }
-/* 形ごとに 1 行。左に形、右に置き場の小さなボタン。どの行も同じ列の幅にそろえる */
-.export-menu-row {
-  grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; column-gap: calc(16px * var(--space-scale));
-  padding: calc(8px * var(--space-scale)) calc(14px * var(--space-scale));
+/* 形と場所の 2 つの選択欄と「書き出す」を 1 行に（第52.4.1節） */
+.export-form {
+  display: flex; flex-wrap: wrap; align-items: flex-end; gap: calc(10px * var(--space-scale));
+  padding: calc(12px * var(--space-scale)) calc(14px * var(--space-scale));
 }
-.export-menu-row + .export-menu-row { border-top: 1px solid var(--line); }
-.export-menu-format { font-size: calc(13px * var(--font-scale)); font-weight: 600; color: var(--ink); white-space: nowrap; }
-.export-menu-choices { display: flex; gap: calc(6px * var(--space-scale)); }
-.export-choice {
-  font: inherit; font-size: calc(12px * var(--font-scale)); line-height: 1.4; white-space: nowrap; cursor: pointer;
-  padding: calc(3px * var(--space-scale)) calc(10px * var(--space-scale)); border-radius: 999px;
-  background: var(--subtle-bg); color: var(--ink); border: 1px solid var(--line);
-}
-.export-choice:hover, .export-choice:focus-visible { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
-/* 前回の置き場 */
-.export-choice.last { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.export-field { display: flex; flex-direction: column; gap: calc(3px * var(--space-scale)); min-width: 0; }
+.export-field > span { font-size: calc(11px * var(--font-scale)); color: var(--muted); letter-spacing: .04em; }
+.export-field select { font-size: calc(13px * var(--font-scale)); padding: calc(4px * var(--space-scale)) calc(8px * var(--space-scale)); max-width: 15em; }
 .export-menu-previous {
-  grid-column: 1 / -1; display: flex; flex-direction: column; border-top: 1px solid var(--line); background: var(--subtle-bg);
-  padding: calc(8px * var(--space-scale)) calc(14px * var(--space-scale)) calc(4px * var(--space-scale)); margin-bottom: calc(-4px * var(--space-scale));
+  display: flex; flex-direction: column; border-top: 1px solid var(--line); background: var(--subtle-bg);
+  padding: calc(8px * var(--space-scale)) calc(14px * var(--space-scale)) calc(4px * var(--space-scale));
   border-radius: 0 0 10px 10px;
 }
 .export-menu-title { font-size: calc(11px * var(--font-scale)); color: var(--muted); letter-spacing: .04em; }
 .export-menu .link-btn { text-align: left; }
-@media (max-width: 520px) {
-  .export-menu { grid-template-columns: minmax(0, 1fr); }
-  .export-menu-row { display: flex; flex-direction: column; align-items: stretch; gap: calc(6px * var(--space-scale)); }
-  .export-menu-choices { flex-wrap: wrap; }
-}
 .export-note { font-size: calc(12px * var(--font-scale)); color: var(--muted); display: inline-flex; flex-wrap: wrap; align-items: center; gap: calc(6px * var(--space-scale)); }
 .export-note.error { color: var(--danger); }
 .export-note.warn { color: var(--warn); }
