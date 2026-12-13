@@ -93,8 +93,8 @@ export type NewSiteEdit = Pick<StoredSiteEdit, 'requestedBy' | 'request' | 'reve
 export interface SiteEditStore {
   create(tenantId: string, e: NewSiteEdit): Promise<string>;
   get(tenantId: string, id: string): Promise<StoredSiteEdit | null>;
-  /** 新しい順。`offset` から `limit` 件。 */
-  list(tenantId: string, limit: number, offset?: number): Promise<StoredSiteEdit[]>;
+  /** 新しい順。`offset` から `limit` 件。`requestedBy` を渡すと、その人が頼んだ直しだけ。 */
+  list(tenantId: string, limit: number, offset?: number, requestedBy?: string): Promise<StoredSiteEdit[]>;
   /** 一覧と同じ絞り込みでの数（ページを数える。仕様書 第6.8節 原則 u14）。 */
   count(tenantId: string): Promise<number>;
   update(tenantId: string, id: string, patch: Partial<Pick<StoredSiteEdit, 'status' | 'runId' | 'pages' | 'terms' | 'actions' | 'appliedAt' | 'revertedAt'>>): Promise<void>;
@@ -183,9 +183,10 @@ export class PostgresSiteEditStore implements SiteEditStore {
     return rows[0] ? toEdit(rows[0]) : null;
   }
 
-  async list(tenantId: string, limit: number, offset = 0): Promise<StoredSiteEdit[]> {
-    return (await this.q<Row>(tenantId, `select ${COLUMNS} from site_edits where tenant_id = $1 order by created_at desc, id desc limit $2 offset $3`,
-      [tenantId, limit, Math.max(0, Math.floor(offset))])).map(toEdit);
+  async list(tenantId: string, limit: number, offset = 0, requestedBy?: string): Promise<StoredSiteEdit[]> {
+    const params: unknown[] = [tenantId, limit, Math.max(0, Math.floor(offset))];
+    const by = requestedBy ? ` and requested_by = $${params.push(requestedBy)}` : '';
+    return (await this.q<Row>(tenantId, `select ${COLUMNS} from site_edits where tenant_id = $1${by} order by created_at desc, id desc limit $2 offset $3`, params)).map(toEdit);
   }
 
   async count(tenantId: string): Promise<number> {
@@ -258,8 +259,8 @@ export class MemorySiteEditStore implements SiteEditStore {
     return r && r.tenantId === tenantId ? structuredClone(r.e) : null;
   }
 
-  async list(tenantId: string, limit: number, offset = 0): Promise<StoredSiteEdit[]> {
-    return [...this.rows.values()].filter((r) => r.tenantId === tenantId).map((r) => structuredClone(r.e))
+  async list(tenantId: string, limit: number, offset = 0, requestedBy?: string): Promise<StoredSiteEdit[]> {
+    return [...this.rows.values()].filter((r) => r.tenantId === tenantId && (!requestedBy || r.e.requestedBy === requestedBy)).map((r) => structuredClone(r.e))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id)).slice(offset, offset + limit);
   }
 

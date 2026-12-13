@@ -1533,10 +1533,14 @@ export class SiteUpdateService {
     return { edit: this.view((await this.deps.store.get(who.tenantId, newId))!), runId };
   }
 
-  /** 直しの一覧（新しい順。`offset` から `limit` 件）。承認待ちのまま却下・失敗した実行は、記録も直す。 */
-  async list(who: SiteUpdateViewer, limit = 30, offset = 0): Promise<SiteEditView[]> {
+  /**
+   * 直しの一覧（新しい順。`offset` から `limit` 件）。承認待ちのまま却下・失敗した実行は、記録も直す。
+   *
+   * @param opts.mine 頼んだ本人（`who.userId`）の直しだけにする（道具が「いちばん新しい直し」を暗に選ぶとき。仕様書 第54.4.5節）
+   */
+  async list(who: SiteUpdateViewer, limit = 30, offset = 0, opts: { mine?: boolean } = {}): Promise<SiteEditView[]> {
     await this.purgeOld(who.tenantId);
-    const edits = await this.deps.store.list(who.tenantId, limit, offset);
+    const edits = await this.deps.store.list(who.tenantId, limit, offset, opts.mine ? who.userId : undefined);
     for (const e of edits) {
       if (e.status !== 'awaiting' || !e.runId || !this.deps.runStatus) continue;
       const s = await this.deps.runStatus(who.tenantId, e.runId).catch(() => null);

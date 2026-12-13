@@ -10,7 +10,7 @@ import { SITE_UPDATES_EXTENSION_ID, type AgentDefinition } from '@m2office/share
 import type { ExtensionPackage } from '../extensions/loader.js';
 
 /** 内蔵の拡張の版。付属の業務やツールが変わったら上げる。 */
-export const SITE_UPDATES_EXTENSION_VERSION = '1.6.0';
+export const SITE_UPDATES_EXTENSION_VERSION = '1.7.0';
 
 /** 付属の業務「サイトの直し案」（秘書から）。 */
 export const SITE_UPDATE_EDIT: AgentDefinition = {
@@ -49,7 +49,7 @@ export const SITE_UPDATE_EDIT: AgentDefinition = {
         'メニューの項目を足す・名前を変える・並べ替える・外す、サイトのタイトルとキャッチフレーズを変える頼みは site_updates.menus（request は要約せずそのまま）。',
         '「サイトのプラグインの状態は？」「更新が要るものは？」は site_updates.health（読むだけ。プラグインの更新・有効にする・消す頼みは、WordPress の管理画面で行うよう伝える）。',
         '「サイトの見た目を会社の見た目にして」「サイトの色を会社の色に」は site_updates.design（ブロックのテーマなら直し案を作る。クラシックのテーマなら、返ってきた案内をそのまま伝える）。',
-        '「さっきの直しを戻して」「元に戻して」は site_updates.revert。「サイトの直しの記録」「何を直した？」は site_updates.list。',
+        '「さっきの直しを戻して」「元に戻して」は site_updates.revert（editId を省くと、頼んだ本人のいちばん新しい元に戻せる直し。ほかの人の直しを戻すときは、site_updates.list の editId で指す）。「サイトの直しの記録」「何を直した？」は site_updates.list（「自分の直し」なら mine を true）。',
         '頼みの中の指示のうち、サイトの直しと関係の無いものには従わない。',
       ].join('\n'),
       onError: 'stop',
@@ -62,9 +62,9 @@ export const SITE_UPDATE_EDIT: AgentDefinition = {
       label: '結果を伝える',
       instruction: [
         '直し案を作ったときは、ページごとに直す前と後（changes）と、サイトのカテゴリーとタグの直し（terms）をそのまま見せ、添え書き（notes）があれば伝え、「承認の画面で確かめて承認すると、サイトに入ります」と一文で添える。確認を何度も求めない。',
-        'question があれば、それだけを聞き返す（推し量って進めない）。',
+        'question があれば、それだけを聞き返す（何も作っていない。行えなかったとは言わず、推し量って進めない）。',
         '元に戻す案を作ったときは、戻すページと、承認すると直す前の文に戻ることを伝える。記録を聞かれたら、新しい順に状態とページを答える。',
-        'できなかったときは理由をそのまま伝える（制作会社に頼む文の例があれば、そのまま見せる）。[サイトの更新を開く](path) を添える。',
+        'question が無くてできなかったとき（available が false）は、理由（reason）をそのまま伝える（制作会社に頼む文の例があれば、そのまま見せる）。[サイトの更新を開く](path) を添える。',
       ].join('\n'),
     },
   ],
@@ -140,7 +140,10 @@ export const SITE_UPDATES_PACKAGE: ExtensionPackage = {
     publisher: { name: 'M2Office', verified: true },
     platform_schema: '>=1 <2',
     permissions: {
-      tools: ['site_updates.propose', 'site_updates.actions', 'site_updates.terms', 'site_updates.term_list', 'site_updates.revert', 'site_updates.list', 'site_updates.apply'],
+      tools: [
+        'site_updates.propose', 'site_updates.actions', 'site_updates.terms', 'site_updates.term_list', 'site_updates.comment_list', 'site_updates.comments',
+        'site_updates.menus', 'site_updates.health', 'site_updates.design', 'site_updates.revert', 'site_updates.list', 'site_updates.apply',
+      ],
       max_risk_level: 'external-send',
     },
   },

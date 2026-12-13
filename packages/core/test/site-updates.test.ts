@@ -11,7 +11,7 @@ import { DEFAULT_TENANT_SETTINGS, type TenantSettings } from '@m2office/shared';
 import {
   categoryTarget, categoryAnswer, buildTermChanges, readTermPlan, asksToPublish,
   SiteUpdateService, MemorySiteEditStore, MemoryWordPressUserStore, stableJson, PostgresRepository, PostgresSiteEditStore, PostgresWordPressUserStore, SITE_UPDATE_TOOLS, applySiteEdits, segmentContent, looksLikePageBuilder, plainText, siteEditDigest,
-  type LlmProvider, type LlmRequest, type Repository, type TenantCredential, type ToolContext,
+  recordedCallFailure, type LlmProvider, type LlmRequest, type Repository, type TenantCredential, type ToolContext,
 } from '../src/index.js';
 
 const SITE = 'https://www.example.jp';
@@ -452,6 +452,8 @@ test('置き場（PostgreSQL）: リポジトリと同じ接続の設定でも�
     await edits.update(tenant, id, { status: 'applied', appliedAt: '2026-11-12T01:00:00.000Z' });
     assert.equal((await edits.get(tenant, id))!.appliedAt, '2026-11-12T01:00:00.000Z');
     assert.ok((await edits.list(tenant, 5)).some((x) => x.id === id));
+    assert.deepEqual((await edits.list(tenant, 5, 0, userId)).map((x) => x.id), [id], '頼んだ人で絞れる（仕様書 第54.4.5節）');
+    assert.deepEqual(await edits.list(tenant, 5, 0, `${userId}-other`), [], 'ほかの人の直しは入らない');
     const c = new pg.Client({ connectionString: APP });
     await c.connect();
     await c.query('begin');
@@ -761,12 +763,15 @@ test('指紋: 保存で項目の並びが入れ替わっても同じ指紋にな
   assert.ok([...site.items.values()].some((v) => v.title === '冬の営業'));
 });
 
-test('入れるツール: 入れられなければ例外を投げて実行を失敗にする（「済んだ」と伝えない）', async (t) => {
+test('入れるツール: 入れられなければ行えなかった形で返し、実行を失敗にする（「済んだ」と伝えない。仕様書 第54.4.5節）', async (t) => {
   fakeSite(t);
   const { service, settings } = setup(llmAnswer({ create: [{ kind: 'post', title: '冬の営業', body: '営業します', publish: 'draft' }] }));
   const r = await service.proposeActions(who, '冬の営業の記事を作って');
   assert.ok('edit' in r);
   const ctx = { tenantId: 't1', userId: 'u1', siteUpdates: { service, access: async () => settings().siteUpdates } } as unknown as ToolContext;
   const apply = SITE_UPDATE_TOOLS.find((x) => x.name === 'site_updates.apply')!;
-  await assert.rejects(apply.invoke({ editId: r.edit.id, digest: 'wrong' }, ctx), /入れませんでした/);
+  const out = await apply.invoke({ editId: r.edit.id, digest: 'wrong' }, ctx) as { available: boolean; reason: string };
+  assert.equal(out.available, false);
+  assert.match(out.reason, /入れませんでした/);
+  assert.match(recordedCallFailure({ result: out }) ?? '', /入れませんでした/, '承認の後の実行は失敗になる');
 });
