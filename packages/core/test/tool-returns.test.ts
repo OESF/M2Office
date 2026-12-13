@@ -1,16 +1,17 @@
 /**
  * @file 道具が返すものの定義（`returns`）の単体テスト（仕様書 第54.4.2節、Q-458・Q-459）。
  *
- * - 拡張機能に開く道具（`BUILDER_TOOL_CATALOG`）は、どれも返すものの定義を持つ
+ * - 拡張機能に開く道具（`BUILDER_TOOL_CATALOG`）は、どれも返すものの定義を持つ（段 A で足した 29 を含む。第54.4.3節）
  * - 見本のデータで実際に呼び、返したものが定義に合う（合わなければテストが落ちる）
  * - 確かめの部品が、合わないところを項目の道筋だけで返す（値を出さない）
  */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_USER_SETTINGS } from '@m2office/shared';
+import { DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS } from '@m2office/shared';
 import {
-  BUILDER_TOOL_CATALOG, BUILTIN_TOOLS, MemoService, MemoryMemoStore, MockResearchProvider, MockWorkspaceConnector, ToolRegistry,
+  BUILDER_TOOL_CATALOG, BUILTIN_TOOLS, InMemorySlideDeckStore, InMemorySlideThemeStore, MemoService, MemoryMemoStore, MemoryNoticeStore,
+  MockResearchProvider, MockWorkspaceConnector, NoticeService, SlideDeckService, SlideThemeService, ToolRegistry,
   checkToolReturns, describeReturns, type ToolContext, type ToolReturnsSchema,
 } from '../src/index.js';
 import { MemoryFileStore } from '../src/files/store.js';
@@ -115,6 +116,109 @@ test('作る・書く・送る道具: 見本のデータで呼んだ結果が約
   await call('calendar.update', { eventId: ev['eventId'], title: '打ち合わせ（変更）' }, ctx);
   await call('calendar.update', { eventId: 'none', title: 'x' }, ctx);
   await call('chat.post', { space: 'spaces/AAAA', text: 'こんにちは' }, ctx);
+});
+
+/** 段 A で足した道具（第54.4.3節）を呼べる文脈。作った文書・表・スライド・社内のお知らせ・ファイルの保存まで動かす。 */
+async function makeStageACtx() {
+  const files = new Map<string, Record<string, unknown>>();
+  const repo = {
+    getTenantSettings: async () => structuredClone(DEFAULT_TENANT_SETTINGS),
+    findTenantById: async () => ({ id: 't', workspaceDomain: 'example.co.jp' }),
+    findUserById: async (_t: string, id: string) => ({ id, email: `${id}@example.co.jp`, displayName: id, roles: [] }),
+    getUserSettings: async () => structuredClone(DEFAULT_USER_SETTINGS),
+    listUserGroupIds: async () => [],
+    listGroups: async () => [],
+    createNotification: async () => undefined,
+    appendAudit: async () => undefined,
+    createArtifact: async () => undefined,
+    createFile: async (m: Record<string, unknown>) => { files.set(String(m['id']), m); },
+    getFile: async (_t: string, id: string) => files.get(id) ?? null,
+  };
+  const store = new MemoryFileStore();
+  const put = async (id: string, name: string, kind: string, text: string) => {
+    const bytes = new TextEncoder().encode(text);
+    files.set(id, { id, tenantId: 't', ownerUserId: 'u1', name, kind, mime: 'text/plain', size: bytes.byteLength, sha256: '', origin: 'upload', runId: null, createdAt: '2026-12-13T00:00:00.000Z' });
+    await store.put('t', id, bytes);
+  };
+  await put('v1', '契約書（前）.txt', 'txt', '第1条（目的）\n本契約は業務の委託を定める。\n第2条（期間）\n期間は1年とする。');
+  await put('v2', '契約書（後）.txt', 'txt', '第1条（目的）\n本契約は業務の委託を定める。\n第2条（期間）\n期間は2年とする。');
+  await put('c1', '訪問の記録.csv', 'csv', '日付,会社,件数\n12/1,見本工業,3\n12/2,見本商事,1');
+  const connector = new MockWorkspaceConnector();
+  const notices = new NoticeService({ store: new MemoryNoticeStore({ u1: '総務' }), repo: repo as never });
+  await notices.create('t', 'u1', { title: '年末調整の書類', body: '12/20 までに総務へ', all: true, dueOn: '2026-12-20' }, new Date('2026-12-13T00:00:00+09:00'));
+  const ctx: ToolContext = {
+    tenantId: 't', userId: 'u1', runId: 'r', compartment: null, repo: repo as never, files: store, connector,
+    memos: new MemoService({ store: new MemoryMemoStore(), repo: repo as never }),
+    slideDecks: new SlideDeckService({ store: new InMemorySlideDeckStore(), repo: repo as never, connector }),
+    slideThemes: new SlideThemeService({ store: new InMemorySlideThemeStore(), connector }),
+    notices,
+  };
+  return ctx;
+}
+
+test('段 A で足した道具: 見本のデータで呼んだ結果が約束に合う（第54.4.3節）', async () => {
+  const ctx = await makeStageACtx();
+  // メール・予定
+  await call('gmail.list', {}, ctx);
+  await call('gmail.unread', { limit: 1 }, ctx);
+  const ev = await call('calendar.create', { title: '打ち合わせ', start: '2026-12-15T10:00:00+09:00', end: '2026-12-15T11:00:00+09:00', attendees: [] }, ctx);
+  assert.equal((await call('calendar.cancel', { eventId: ev['eventId'] }, ctx))['cancelled'], true);
+  assert.equal((await call('calendar.cancel', { eventId: 'none' }, ctx))['cancelled'], false);
+  // メモ・社内のお知らせ
+  const memo = await call('memo.add', { text: '見積を送る', kind: 'todo' }, ctx);
+  assert.equal((await call('memo.update', { id: memo['memo'].id, action: 'done' }, ctx))['updated'], true);
+  await call('memo.update', { id: 'none', action: 'done' }, ctx);
+  await call('memo.update', { id: memo['memo'].id, action: 'unknown' }, ctx);
+  assert.equal((await call('notices.list', {}, ctx))['notices'].length, 1);
+  await call('notices.list', {}, { ...ctx, notices: undefined });
+  // ドライブ
+  await call('drive.create_folder', { name: '見積' }, ctx);
+  const doc = await call('docs.create', { title: '議事メモ', body: '1 行目' }, ctx);
+  assert.equal((await call('drive.share_company', { fileId: doc['file'].id }, ctx))['shared'], true);
+  await call('drive.share_company', { fileId: 'none' }, ctx);
+  assert.equal((await call('drive.share', { fileId: doc['file'].id, emails: ['a@customer.example'] }, ctx))['shared'], true);
+  await call('drive.share', { fileId: doc['file'].id, emails: [] }, ctx);
+  // ドキュメント・スプレッドシート・スライド
+  const d = await call('docs.draft', { title: '社内の案内', body: '# 案内\n本文' }, ctx);
+  assert.ok(d['draftId'], '文書を作れた');
+  await call('docs.draft', { title: '空', body: '' }, ctx);
+  await call('docs.list', {}, ctx);
+  await call('docs.share', { draftId: d['draftId'], sharing: '会社で共有' }, ctx);
+  await call('docs.share', { draftId: 'none', sharing: '自分だけ' }, ctx);
+  const sh = await call('sheets.draft', { title: '訪問の記録', columns: ['日付', '会社'], rows: [['12/1', '見本工業']] }, ctx);
+  assert.ok(sh['draftId'], '表を作れた');
+  await call('sheets.draft', { title: '空', columns: [] }, ctx);
+  await call('sheets.list', {}, ctx);
+  await call('sheets.get', { draftId: sh['draftId'] }, ctx);
+  await call('sheets.get', { draftId: 'none' }, ctx);
+  await call('sheets.share', { draftId: sh['draftId'], sharing: '会社で共有' }, ctx);
+  assert.ok((await call('slides.template', {}, ctx))['message']);
+  const deck = await call('slides.create', { title: '来期の方針', slides: [{ layout: 'BULLET', title: '重点', body: '採用\n育成', takeaway: '人を増やす' }], images: false }, ctx);
+  assert.ok(deck['deckId'], `スライドを作れた: ${JSON.stringify(deck)}`);
+  await call('slides.list', {}, ctx);
+  assert.ok((await call('slides.get', { deckId: deck['deckId'] }, ctx))['plan']);
+  await call('slides.get', { deckId: 'none' }, ctx);
+  await call('slides.share', { deckId: deck['deckId'], sharing: '自分だけ' }, ctx);
+  await call('slides.list', {}, { ...ctx, slideDecks: undefined });
+  // ファイルの形
+  await call('document.create', { title: '議事録', body: '決めたこと' }, ctx);
+  await call('docx.render', { title: '案内', blocks: [{ heading: '案内' }, { text: '本文' }] }, ctx);
+  assert.equal((await call('docx.redline', { fileId: 'v1', edits: [{ before: '1年', after: '2年', reason: '期間を延ばす' }] }, ctx))['created'], true);
+  await call('docx.redline', { fileId: 'none', edits: [] }, ctx);
+  assert.equal((await call('pdf.render', { title: '納品書', rows: [{ name: '作業', quantity: 1, unitPrice: 1000, amount: 1000 }] }, ctx))['created'], true);
+  await call('pdf.render', { title: '納品書', rows: [] }, ctx);
+  await call('sheet.render', { title: '一覧', format: 'csv', columns: ['a'], rows: [['1']] }, ctx);
+  await call('sheet.render', { title: '一覧', columns: [], rows: [] }, ctx);
+  assert.equal((await call('sheet.read', { fileId: 'c1' }, ctx))['rows'].length, 3);
+  await call('sheet.read', { fileId: 'v1' }, ctx);
+  const cmp = await call('file.compare', { before: 'v1', after: 'v2' }, ctx);
+  assert.ok(cmp['changes'].length > 0);
+  await call('file.compare', { before: 'none', after: 'v2' }, ctx);
+  // 会議・フォーム
+  assert.equal((await call('meet.transcript', {}, ctx))['available'], true);
+  await call('meet.transcript', { meetingId: 'none' }, ctx);
+  assert.equal((await call('forms.responses', { formId: 'mock-file-t-3' }, ctx))['count'], 3);
+  await call('forms.responses', { formId: 'none' }, ctx);
 });
 
 test('確かめ: 合わないところを、値を出さずに項目の道筋で返す', () => {

@@ -1,5 +1,5 @@
 /**
- * @file AI が作る拡張機能に開く道具の一覧（仕様書 第50.19.5節、Q-405）。
+ * @file AI が作る拡張機能に開く道具の一覧（仕様書 第50.19.5節・第54.4.3節、Q-405・Q-450）。
  *
  * M1 から、AI が作る拡張機能は表の道具のほかに、この一覧の道具を選んで使える。
  * 一覧は M2Office が決め、AI が書いた名前のうち一覧に無いものは捨てる（頼みの文に道具の名前があっても使わない。不変則 I-6）。
@@ -14,12 +14,22 @@ export const BUILDER_TOOL_CATALOG: readonly string[] = [
   // 読む
   'calendar.list', 'calendar.freebusy', 'gmail.search', 'gmail.get', 'knowledge.search', 'drive.search', 'drive.read',
   'docs.get', 'sheets.read', 'tasks.list', 'memo.list', 'file.read_text', 'web.research', 'directory.search',
+  // 読む（段 A で足したもの。仕様書 第54.4.3節）
+  'gmail.list', 'gmail.unread', 'notices.list', 'docs.list', 'sheets.list', 'sheets.get', 'slides.list', 'slides.get',
+  'slides.template', 'sheet.read', 'file.compare', 'meet.transcript', 'forms.responses',
   // 下書き
   'docs.create', 'sheets.create', 'gmail.create_draft',
+  // 下書き（段 A で足したもの）
+  'drive.create_folder', 'docs.draft', 'sheets.draft', 'slides.create', 'document.create', 'docx.render', 'docx.redline',
+  'pdf.render', 'sheet.render',
   // 社内に書く
   'tasks.create', 'tasks.complete', 'memo.add', 'notification.send', 'sheets.append', 'docs.append',
+  // 社内に書く（段 A で足したもの）
+  'memo.update', 'drive.share_company', 'docs.share', 'sheets.share', 'slides.share',
   // 社外へ送る（業務の中で承認を通ってから送る。この道具を使う拡張機能は、管理者が見てから入れる）
   'gmail.send', 'calendar.create', 'calendar.update', 'chat.post',
+  // 社外へ送る（段 A で足したもの）
+  'calendar.cancel', 'drive.share',
 ];
 
 /** 一覧のうち、登録簿にあるものを危険度つきで返す（推論に見せる）。 */
@@ -55,6 +65,7 @@ export function sendingTools(tools: readonly string[], registry: Pick<ToolRegist
 /** 社外へ送る道具の、利用者に見せる言い方。 */
 const SENDING_LABELS: Record<string, string> = {
   'gmail.send': 'メールを送る', 'calendar.create': '予定を入れる', 'calendar.update': '予定を直す', 'chat.post': 'Chat に送る',
+  'calendar.cancel': '予定を取り消す', 'drive.share': 'ファイルを共有する',
 };
 
 /** 道具の、利用者に見せる言い方（社外へ送る道具。無ければ名前のまま）。 */

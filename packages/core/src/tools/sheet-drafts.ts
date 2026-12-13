@@ -12,6 +12,7 @@ import type { Tool, ToolContext } from './registry.js';
 import { HAND_EDIT_GRACE_MS, draftLinks } from '../slides/decks.js';
 import { SlideThemeUnavailableError } from '../slides/theme.js';
 import { STANDARD, chooseTemplate } from './doc-drafts.js';
+import { DRAFT_SUMMARY, common, rArr, rBool, rNum, rStr } from './returns.js';
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 const S = (description: string) => ({ type: 'string' as const, description });
@@ -42,7 +43,7 @@ export const sheetsDraft: Tool = {
   risk: 'draft',
   activityLabel: '表を作成しています',
   helpText: 'あなたのドライブに Google スプレッドシートの表を作ります。前に作った表を直すこともできます。共有はしません',
-  description: '本人のドライブに Google スプレッドシートの表を作る（共有しない。見出しの行・1 行おきの塗りなどの見た目を付ける）。columns は列名、rows は行の配列（数は数字だけ）。'
+  description: '本人のドライブに Google スプレッドシートの表を作る（共有しない。見出しの行・1 行おきの塗りなどの見た目を付ける）。あとで作り直す表で、返す draftId を sheets.get・sheets.share に渡す（行を足していく表なら sheets.create）。columns は列名、rows は行の配列（数は数字だけ）。'
     + '前に作った表を直すときは draftId（sheets.get で読んだもの）と、頼みの分だけ直した列と行を渡す（同じファイルの表が書き直される）。request には依頼の文を渡す。'
     + 'template にテンプレートの名前か theme:<ID>（無ければ会社の既定。「標準」なら使わない）を渡すと、そのテンプレートの見た目（字体・配色・見出しの書式）で作る',
   args: {
@@ -57,15 +58,17 @@ export const sheetsDraft: Tool = {
     required: ['title', 'columns'],
   },
   google: { scope: 'drive.file', level: 'non-sensitive' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { artifactId: rStr('成果物の ID'), draftId: rStr('直すときに渡す ID（sheets.get・sheets.share。覚えられないときは null）', { nullable: true }), spreadsheetId: rStr('ドライブのファイルの ID'), url: rStr('開くリンク（見本のデータでは null）', { nullable: true }), title: rStr('題名', { label: true }), rowCount: rNum('行の数'), template: rStr('使ったテンプレート（使わなければ「標準」）'), sharing: rStr('共有の範囲（下書きを覚えられないときは null）', { enum: ['会社で共有', '自分だけ'], nullable: true }), rebuilt: rBool('前のファイルを書き換えたか'), warnings: rArr(rStr('注意'), '作るときの注意') } },
   async invoke(args, ctx) {
     const title = str(args['title']).slice(0, 200) || '無題の表';
     const warnings: string[] = [];
     const { columns, rows } = tableOf(args, warnings);
-    if (columns.length === 0) return { error: '列（columns）を渡してください' };
+    if (columns.length === 0) return { available: false, reason: '列（columns）を渡してください' };
     const p = who(ctx);
     const draftId = str(args['draftId']);
     const prev = draftId && ctx.slideDecks ? await ctx.slideDecks.store.get(ctx.tenantId, draftId) : null;
-    if (draftId && (!prev || prev.userId !== ctx.userId || prev.kind !== 'sheet')) return { error: '直す表が見つかりません（作った人だけが直せます。sheets.list で探してください）' };
+    if (draftId && (!prev || prev.userId !== ctx.userId || prev.kind !== 'sheet')) return { available: false, reason: '直す表が見つかりません（作った人だけが直せます。sheets.list で探してください）' };
     const chosen = await chooseTemplate(ctx, str(args['template']), prev, 'sheet');
     if (chosen.warning) warnings.push(chosen.warning);
     let template = chosen.template;
@@ -148,8 +151,10 @@ export const sheetsList: Tool = {
   description: '作った表の一覧を返す（新しい順。mine は本人が作ったもの、shared は会社で共有されたもの）。各項目は id・title・sharing・updatedAt。前に作った表を直す・共有する頼みで、どの表かを探すのに使う',
   args: { properties: {} },
   google: { scope: 'drive.file', level: 'non-sensitive' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { mine: rArr(DRAFT_SUMMARY, '本人が作ったもの（新しい順。30 件まで）'), shared: rArr(DRAFT_SUMMARY, '会社で共有されたもの（新しい順。30 件まで）') } },
   async invoke(_args, ctx) {
-    if (!ctx.slideDecks) return { error: '作った表の一覧を使えません' };
+    if (!ctx.slideDecks) return { available: false, reason: '作った表の一覧を使えません' };
     const { mine, shared } = await ctx.slideDecks.list(who(ctx), 'sheet');
     const pick = (d: SlideDeckSummary) => ({ id: d.id, title: d.title, sharing: SLIDE_DECK_SHARING_LABEL[d.sharing], updatedAt: d.updatedAt, ...(d.ownerName ? { owner: d.ownerName } : {}) });
     return { mine: mine.slice(0, 30).map(pick), shared: shared.slice(0, 30).map(pick) };
@@ -165,10 +170,12 @@ export const sheetsGet: Tool = {
   description: '前に作った表の列（columns）・行（rows）・頼み・共有の範囲を返す。直す頼みのときは、この表を頼みの分だけ直して sheets.draft に draftId と一緒に渡す',
   args: { properties: { draftId: S('表の ID（sheets.list の id）') }, required: ['draftId'] },
   google: { scope: 'drive.file', level: 'non-sensitive' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { draftId: rStr('表の ID'), title: rStr('題名', { label: true }), sharing: rStr('共有の範囲', { enum: ['会社で共有', '自分だけ'] }), request: rStr('作ったときの頼み'), mine: rBool('本人が作ったものか'), columns: rArr(rStr('列名'), '列名'), rows: rArr(rArr(rStr('値'), '1 行'), '行'), ...common('note') } },
   async invoke(args, ctx) {
-    if (!ctx.slideDecks) return { error: '作った表を読めません' };
+    if (!ctx.slideDecks) return { available: false, reason: '作った表を読めません' };
     const d = await ctx.slideDecks.get(who(ctx), str(args['draftId']));
-    if (!d || d.kind !== 'sheet') return { error: '表が見つかりません' };
+    if (!d || d.kind !== 'sheet') return { available: false, reason: '表が見つかりません' };
     return {
       draftId: d.id, title: d.title, sharing: SLIDE_DECK_SHARING_LABEL[d.sharing], request: d.request, mine: d.userId === ctx.userId,
       columns: d.table?.columns ?? [], rows: d.table?.rows ?? [],
@@ -190,13 +197,15 @@ export const sheetsShare: Tool = {
   description: '作った表の共有の範囲を切り替える。sharing は「会社で共有」（会社の Google Workspace の人が見られる。編集はできない）か「自分だけ」。作った人だけが切り替えられる',
   args: { properties: { draftId: S('表の ID（sheets.draft の draftId か sheets.list の id）'), sharing: S('「会社で共有」か「自分だけ」') }, required: ['draftId', 'sharing'] },
   google: { scope: 'drive.file', level: 'non-sensitive' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { draftId: rStr('ID'), title: rStr('題名', { label: true }), sharing: rStr('共有の範囲', { enum: ['会社で共有', '自分だけ'] }) } },
   async invoke(args, ctx) {
-    if (!ctx.slideDecks) return { error: '作った表の共有を切り替えられません' };
+    if (!ctx.slideDecks) return { available: false, reason: '作った表の共有を切り替えられません' };
     const d = await ctx.slideDecks.store.get(ctx.tenantId, str(args['draftId']));
-    if (!d || d.kind !== 'sheet') return { error: '表が見つかりません' };
+    if (!d || d.kind !== 'sheet') return { available: false, reason: '表が見つかりません' };
     const sharing = String(args['sharing'] ?? '').includes('会社') || args['sharing'] === 'company' ? 'company' : 'private';
     const got = await ctx.slideDecks.share(who(ctx), d.id, sharing);
-    if ('error' in got) return { error: got.error };
+    if ('error' in got) return { available: false, reason: got.error };
     return { draftId: got.id, title: got.title, sharing: SLIDE_DECK_SHARING_LABEL[got.sharing] };
   },
 };

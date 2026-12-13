@@ -131,17 +131,19 @@ export const memoUpdate: Tool = {
     },
     required: ['id', 'action'],
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { updated: rBool('直せたか。false なら理由は reason'), memo: opt(MEMO_VIEW) } },
   async invoke(args, ctx) {
-    if (!ctx.memos) return { updated: false, note: 'メモを直せませんでした' };
+    if (!ctx.memos) return { updated: false, reason: 'メモを直せませんでした' };
     const str = (k: string) => (typeof args[k] === 'string' && args[k] ? String(args[k]) : undefined);
     const kind = String(args['action']);
     const action: MemoAction | null = kind === 'done' || kind === 'cancel' || kind === 'reopen' ? { kind }
       : kind === 'snooze' ? { kind, ...(typeof args['minutes'] === 'number' ? { minutes: args['minutes'] } : {}), ...(str('until') ? { until: str('until')! } : {}) }
         : kind === 'change' ? { kind, ...(str('text') ? { text: str('text')! } : {}), ...(str('remindAt') ? { remindAt: str('remindAt')! } : {}), ...(str('dueAt') ? { dueAt: str('dueAt')! } : {}) }
           : null;
-    if (!action) return { updated: false, note: 'すること（action）が分かりません' };
+    if (!action) return { updated: false, reason: 'すること（action）が分かりません' };
     const m = await ctx.memos.act(ctx.tenantId, ctx.userId, String(args['id'] ?? ''), action);
-    if (!m) return { updated: false, note: 'そのメモは見つかりません' };
+    if (!m) return { updated: false, reason: 'そのメモは見つかりません' };
     const { timeZone } = await ctx.memos.overview(ctx.tenantId, ctx.userId);
     return { updated: true, memo: view(m, new Date(), timeZone) };
   },

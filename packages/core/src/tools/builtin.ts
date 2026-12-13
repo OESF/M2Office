@@ -134,6 +134,8 @@ export const documentCreate: Tool = {
   helpText: '文書を作り、成果物として保存します。社外へは出しません',
   description: '文書を作成し、成果物として保存する',
   args: { properties: { kind: { type: 'string', description: '種類（例: minutes・reply）' }, title: { type: 'string', description: '題名' }, body: { type: 'string', description: '本文' } }, required: ['title', 'body'] },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { artifactId: rStr('成果物の ID（docs.create・knowledge.register に渡す）'), title: rStr('題名', { label: true }) } },
   async invoke(args, ctx) {
     const id = randomUUID();
     await ctx.repo.createArtifact({
@@ -145,7 +147,7 @@ export const documentCreate: Tool = {
       body: String(args['body'] ?? ''),
       createdAt: new Date().toISOString(),
     });
-    return { artifactId: id, title: args['title'] };
+    return { artifactId: id, title: String(args['title'] ?? '無題') };
   },
 };
 

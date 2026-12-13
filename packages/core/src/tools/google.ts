@@ -153,6 +153,8 @@ export const calendarCancel: Tool = {
   description: '予定を取り消す。参加者に取り消しの通知が届く',
   args: { properties: { eventId: S('予定の ID') }, required: ['eventId'] },
   google: { scope: 'calendar.events', level: 'sensitive' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { cancelled: rBool('取り消せたか。false なら理由は reason'), eventId: opt(rStr('取り消した予定の ID')) } },
   async invoke(args, ctx) {
     const res = await ctx.connector.calendar.cancel(principal(ctx), { eventId: str(args['eventId']) });
     return res ? { source: ctx.connector.sourceFor(ctx.tenantId), cancelled: true, ...res } : { source: ctx.connector.sourceFor(ctx.tenantId), cancelled: false, reason: '予定が見つかりません' };
@@ -239,6 +241,8 @@ export const driveCreateFolder: Tool = {
   description: '本人のドライブにフォルダを作る（共有しない）',
   args: { properties: { name: S('フォルダの名前'), parentId: S('親のフォルダの ID（任意）') }, required: ['name'] },
   google: { scope: 'drive.file', level: 'non-sensitive' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { created: rBool('作れたか'), folder: DRIVE_FILE } },
   async invoke(args, ctx) {
     const folder = await ctx.connector.drive.createFolder(principal(ctx), { name: str(args['name']), parentId: str(args['parentId']) || null });
     return { source: ctx.connector.sourceFor(ctx.tenantId), created: true, folder };
@@ -259,7 +263,8 @@ export const docsCreate: Tool = {
   risk: 'draft',
   activityLabel: '文書を作っています',
   helpText: 'あなたのドライブに Google ドキュメントを作ります。共有はしません',
-  description: '本人のドライブに Google ドキュメントを作る（共有しない）。承認で確かめた成果物を保存するときは、body の代わりに artifactId を渡す（本文を変えずに入れる）',
+  description: '本人のドライブに Google ドキュメントを作る（共有しない）。承認で確かめた成果物を保存するときは、body の代わりに artifactId を渡す（本文を変えずに入れる）。'
+    + '1 回きり置く文書で、返すのはファイルの ID（docs.append・drive.share に渡す）。あとで直す文書は docs.draft で作る',
   args: {
     properties: {
       title: S('題名（artifactId のときは省略できる。成果物の題名に日付を添える）'),
@@ -331,7 +336,7 @@ export const sheetsCreate: Tool = {
   risk: 'draft',
   activityLabel: '表を作っています',
   helpText: 'あなたのドライブに Google スプレッドシートを作ります。共有はしません',
-  description: '本人のドライブに Google スプレッドシートを作る（共有しない）',
+  description: '本人のドライブに Google スプレッドシートを作る（共有しない）。行を足していく表で、返すのはファイルの ID（sheets.append・sheets.read に渡す）。あとで作り直す表は sheets.draft で作る',
   args: {
     properties: { title: S('題名'), columns: SA('列名'), rows: { type: 'array', description: '行の配列（各行は値の配列）' }, folderId: S('入れるフォルダの ID（任意）') },
     required: ['title', 'columns'],
@@ -357,7 +362,7 @@ export const sheetsRead: Tool = {
   risk: 'read',
   activityLabel: '表を読んでいます',
   helpText: 'Google スプレッドシートの表を読みます',
-  description: 'Google スプレッドシートの値を読む（1 行目は見出し）',
+  description: 'Google スプレッドシートの値を読む（1 行目は見出し）。渡されたファイル（Excel・CSV）を読むときは sheet.read',
   args: { properties: { spreadsheetId: S('スプレッドシートの ID'), maxRows: N('読む行数の上限（既定 500）') }, required: ['spreadsheetId'] },
   google: { scope: 'drive.file', level: 'non-sensitive' },
   /** 返すもの（仕様書 第54.4.2節）。 */
@@ -420,6 +425,8 @@ export const driveShare: Tool = {
   async prepare(args, ctx): Promise<PreparedCall> {
     return { kind: 'ready', args, audience: await audienceOf(ctx, list(args['emails'])) };
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { shared: rBool('共有できたか。false なら理由は reason'), role: opt(rStr('役割', { enum: ['reader', 'commenter', 'writer'] })), roleLabel: opt(rStr('役割の言い方')), fileId: opt(rStr('共有したファイルの ID')), sharedWith: opt(rArr(rStr('メールアドレス'), '共有した相手')) } },
   async invoke(args, ctx) {
     const emails = list(args['emails']);
     if (emails.length === 0) return { source: ctx.connector.sourceFor(ctx.tenantId), shared: false, reason: '共有する相手がいません' };
@@ -491,6 +498,8 @@ export const driveShareCompany: Tool = {
       return { kind: 'unchecked', reason: err instanceof Error ? err.message : '確かめられませんでした' };
     }
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { shared: rBool('共有できたか。false なら理由は reason'), fileId: opt(rStr('共有したファイルの ID')), domain: opt(rStr('共有した会社のドメイン')) } },
   async invoke(args, ctx) {
     const source = ctx.connector.sourceFor(ctx.tenantId);
     const d = await companyDomain(ctx);
@@ -541,6 +550,8 @@ export const meetTranscript: Tool = {
   description: 'Meet の会議の文字起こしを取る（題名に言葉を含む、いちばん新しい会議。本人が参加した会議だけ。題名の後ろの「（10/16）」は会議の日付。meetingId があればその会議）',
   args: { properties: { query: S('会議の題名に含まれる言葉（空ならいちばん新しい会議）'), meetingId: S('会議の記録の ID（自動の議事録が入力に入れたもの。無ければ空）') } },
   google: { scope: 'meetings.space.readonly', level: 'sensitive' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { ...common('untrusted', 'truncated'), conference: rObj({ id: rStr('会議の記録の ID'), title: rStr('会議の題名', { label: true, external: true }), startedAt: rStr('始まった日時（ISO 8601）'), endedAt: rStr('終わった日時（ISO 8601）') }, '会議'), text: rStr('文字起こし（話した人: 発言 の行）', { external: true }) } },
   async invoke(args, ctx) {
     const meetingId = str(args['meetingId']).trim();
     const t = await ctx.connector.meet.transcript(principal(ctx), { query: str(args['query']), ...(meetingId ? { meetingId } : {}) });
@@ -575,6 +586,8 @@ export const formsResponses: Tool = {
     required: ['formId'],
   },
   google: { scope: 'drive.file', level: 'non-sensitive' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { ...common('untrusted', 'count'), form: rObj({ id: rStr('フォームの ID'), title: rStr('フォームの題名', { label: true }), questions: rArr(rStr('質問の文'), '質問') }, 'フォーム'), responses: rArr(rObj({ id: rStr('回答の ID'), submittedAt: rStr('送られた日時（ISO 8601）'), respondent: rStr('回答した人のメールアドレス（集めていなければ null）', { nullable: true }), answers: rObj(undefined, '質問の文ごとの答え', { external: true }) }, '回答 1 件'), '回答（新しい順）') } },
   async invoke(args, ctx) {
     const res = await ctx.connector.forms.responses(principal(ctx), {
       formId: str(args['formId']), since: str(args['since']) || null, limit: Math.min(Number(args['limit'] ?? 100) || 100, 1000),

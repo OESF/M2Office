@@ -18,7 +18,7 @@ import { addDays, jst, ymd } from '../connectors/mock.js';
 import { ConnectorUnavailableError } from '../connectors/types.js';
 import { audienceOf } from './google.js';
 import { reachNotes, resolveGroupSpace } from '../chat/group-share.js';
-import { BUSY_SLOT, CALENDAR_EVENT, MAIL_MESSAGE, TASK_ITEM, common, opt, rArr, rBool, rObj, rStr } from './returns.js';
+import { BUSY_SLOT, CALENDAR_EVENT, MAIL_MESSAGE, MAIL_SUMMARY, TASK_ITEM, common, opt, rArr, rBool, rNum, rObj, rStr } from './returns.js';
 
 const principal = (ctx: ToolContext) => ({ tenantId: ctx.tenantId, userId: ctx.userId });
 const str = (v: unknown, fallback = '') => (typeof v === 'string' ? v : fallback);
@@ -36,6 +36,8 @@ export const gmailList: Tool = {
   description: '受信トレイの「メイン」のメールを新しい順に一覧する（本文なし。プロモーションなどに振り分けられたものは含まない）',
   args: { properties: { since: { type: 'string', description: 'この時刻以降（ISO 形式。任意）' }, limit: { type: 'number', description: '件数（既定 20）' } } },
   google: { scope: 'gmail.readonly', level: 'restricted' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { ...common('count'), items: rArr(MAIL_SUMMARY, 'メール（新しい順。本文なし）') } },
   async invoke(args, ctx) {
     const items = await ctx.connector.mail.list(principal(ctx), {
       since: str(args['since']) || undefined,
@@ -60,6 +62,8 @@ export const gmailUnread: Tool = {
   description: '受信トレイの「メイン」の未読を、数（total）と新しい順の一覧（最大 50 通。本文なし）で返す。since を渡すとその日以降の未読だけ',
   args: { properties: { since: { type: 'string', description: 'この日時以降の未読だけ（ISO 形式。任意）' }, limit: { type: 'number', description: '一覧の件数（既定 50、上限 50）' } } },
   google: { scope: 'gmail.readonly', level: 'restricted' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { total: rNum('未読の数'), ...common('more', 'count'), items: rArr(MAIL_SUMMARY, '未読のメール（新しい順。本文なし）'), remaining: opt(rStr('一覧に入れなかった未読の知らせ')) } },
   async invoke(args, ctx) {
     // 日付だけ（YYYY-MM-DD）なら、日本時間のその日の 0 時からにする
     const since = str(args['since']);

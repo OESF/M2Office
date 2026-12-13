@@ -125,7 +125,8 @@ test('slides.create: ほかの人のスライドは直せない。ドライブ�
   const s = setup();
   const first = await create(s.ctx(), { ...structuredClone(PLAN) });
   const other = await create(s.ctx('v'), { ...structuredClone(PLAN), deckId: first['deckId'] });
-  assert.match(String(other['error']), /作った人だけ/);
+  assert.equal(other['available'], false);
+  assert.match(String(other['reason']), /作った人だけ/);
   s.fake.state.delete('DECK1');
   const out = await create(s.ctx(), { ...structuredClone(PLAN), deckId: first['deckId'] });
   assert.equal(out['deckId'], first['deckId']);

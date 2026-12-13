@@ -91,10 +91,10 @@ test('docs.draft: 直すときは同じファイルの本文を入れ替え、�
   const edited = await draft(s.ctx(), { title: '案内', body: '本文 3', draftId: first['draftId'] });
   assert.notEqual(edited['draftId'], first['draftId']);
   assert.ok((edited['warnings'] as string[]).some((w) => w.includes('手で直した跡')));
-  assert.match(String((await draft(s.ctx('v'), { title: 'x', body: 'y', draftId: first['draftId'] }))['error']), /作った人だけ/);
+  assert.match(String((await draft(s.ctx('v'), { title: 'x', body: 'y', draftId: first['draftId'] }))['reason']), /作った人だけ/);
   // スライドの ID では直せない
   await s.decks.store.save({ ...d, id: 'deck-slides', kind: 'slides', plan: { title: 'x', slides: [] }, body: null });
-  assert.match(String((await draft(s.ctx(), { title: 'x', body: 'y', draftId: 'deck-slides' }))['error']), /見つかりません/);
+  assert.match(String((await draft(s.ctx(), { title: 'x', body: 'y', draftId: 'deck-slides' }))['reason']), /見つかりません/);
 });
 
 test('docs.list・docs.get・docs.share: 一覧と前の本文を読み、会社で共有に切り替える（write-internal）', async () => {

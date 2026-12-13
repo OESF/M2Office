@@ -11,7 +11,7 @@ import { SLIDE_DECK_SHARING_LABEL, SLIDE_THEME_PREFIX, type SlideDeckSummary } f
 import type { Tool, ToolContext } from './registry.js';
 import { HAND_EDIT_GRACE_MS, draftLinks, type SlideDeck } from '../slides/decks.js';
 import { SlideThemeUnavailableError } from '../slides/theme.js';
-import { common, rBool, rStr } from './returns.js';
+import { DRAFT_SUMMARY, common, rArr, rBool, rStr } from './returns.js';
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 const S = (description: string) => ({ type: 'string' as const, description });
@@ -61,7 +61,7 @@ export const docsDraft: Tool = {
   risk: 'draft',
   activityLabel: '文書を作成しています',
   helpText: 'あなたのドライブに Google ドキュメントを作ります。前に作った文書を直すこともできます。共有はしません',
-  description: '本人のドライブに Google ドキュメントを作る（共有しない）。body は Markdown（# 題名・## 見出し・箇条書き・表）。'
+  description: '本人のドライブに Google ドキュメントを作る（共有しない）。あとで直す文書で、返す draftId を docs.get・docs.share に渡す（1 回きり置くなら docs.create）。body は Markdown（# 題名・## 見出し・箇条書き・表）。'
     + '前に作った文書を直すときは draftId（docs.get で読んだもの）と、頼みの分だけ直した本文を渡す（同じファイルの本文が入れ替わる）。request には依頼の文を渡す。'
     + 'template にテンプレートの名前か theme:<ID>（無ければ会社の既定。「標準」なら使わない）を渡すと、そのテンプレートの見た目（字体・色・ヘッダー・フッター）で作る',
   args: {
@@ -75,17 +75,19 @@ export const docsDraft: Tool = {
     required: ['title', 'body'],
   },
   google: { scope: 'drive.file', level: 'non-sensitive' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { artifactId: rStr('成果物の ID'), draftId: rStr('直すときに渡す ID（docs.get・docs.share。覚えられないときは null）', { nullable: true }), documentId: rStr('ドライブのファイルの ID'), url: rStr('開くリンク（見本のデータでは null）', { nullable: true }), title: rStr('題名', { label: true }), template: rStr('使ったテンプレート（使わなければ「標準」）'), sharing: rStr('共有の範囲（下書きを覚えられないときは null）', { enum: ['会社で共有', '自分だけ'], nullable: true }), rebuilt: rBool('前のファイルを書き換えたか'), warnings: rArr(rStr('注意'), '作るときの注意') } },
   async invoke(args, ctx) {
     const title = str(args['title']).slice(0, 200) || '無題の文書';
     const body = str(args['body']);
-    if (!body) return { error: '本文（body）を渡してください' };
+    if (!body) return { available: false, reason: '本文（body）を渡してください' };
     const warnings: string[] = [];
     if (body.length > BODY_MAX) warnings.push(`本文が長いため、${BODY_MAX} 文字までにしました`);
     const text = body.slice(0, BODY_MAX);
     const p = who(ctx);
     const draftId = str(args['draftId']);
     const prev = draftId && ctx.slideDecks ? await ctx.slideDecks.store.get(ctx.tenantId, draftId) : null;
-    if (draftId && (!prev || prev.userId !== ctx.userId || prev.kind !== 'doc')) return { error: '直す文書が見つかりません（作った人だけが直せます。docs.list で探してください）' };
+    if (draftId && (!prev || prev.userId !== ctx.userId || prev.kind !== 'doc')) return { available: false, reason: '直す文書が見つかりません（作った人だけが直せます。docs.list で探してください）' };
     // テンプレート（第9.5.5.2節「文書のテンプレート」）
     const chosen = await chooseTemplate(ctx, str(args['template']), prev);
     if (chosen.warning) warnings.push(chosen.warning);
@@ -174,8 +176,10 @@ export const docsList: Tool = {
     + '前に作った文書を直す・共有する頼みで、どの文書かを探すのに使う',
   args: { properties: {} },
   google: { scope: 'drive.file', level: 'non-sensitive' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { mine: rArr(DRAFT_SUMMARY, '本人が作ったもの（新しい順。30 件まで）'), shared: rArr(DRAFT_SUMMARY, '会社で共有されたもの（新しい順。30 件まで）') } },
   async invoke(_args, ctx) {
-    if (!ctx.slideDecks) return { error: '作った文書の一覧を使えません' };
+    if (!ctx.slideDecks) return { available: false, reason: '作った文書の一覧を使えません' };
     const { mine, shared } = await ctx.slideDecks.list(who(ctx), 'doc');
     const pick = (d: SlideDeckSummary) => ({ id: d.id, title: d.title, sharing: SLIDE_DECK_SHARING_LABEL[d.sharing], updatedAt: d.updatedAt, ...(d.ownerName ? { owner: d.ownerName } : {}) });
     return { mine: mine.slice(0, 30).map(pick), shared: shared.slice(0, 30).map(pick) };
@@ -224,13 +228,15 @@ export const docsShare: Tool = {
     + '作った人だけが切り替えられる。会社のドメインを確かめられないときは共有せず、理由を返す',
   args: { properties: { draftId: S('文書の ID（docs.draft の draftId か docs.list の id）'), sharing: S('「会社で共有」か「自分だけ」') }, required: ['draftId', 'sharing'] },
   google: { scope: 'drive.file', level: 'non-sensitive' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { draftId: rStr('ID'), title: rStr('題名', { label: true }), sharing: rStr('共有の範囲', { enum: ['会社で共有', '自分だけ'] }) } },
   async invoke(args, ctx) {
-    if (!ctx.slideDecks) return { error: '作った文書の共有を切り替えられません' };
+    if (!ctx.slideDecks) return { available: false, reason: '作った文書の共有を切り替えられません' };
     const d = await ctx.slideDecks.store.get(ctx.tenantId, str(args['draftId']));
-    if (!d || d.kind !== 'doc') return { error: '文書が見つかりません' };
+    if (!d || d.kind !== 'doc') return { available: false, reason: '文書が見つかりません' };
     const sharing = String(args['sharing'] ?? '').includes('会社') || args['sharing'] === 'company' ? 'company' : 'private';
     const got = await ctx.slideDecks.share(who(ctx), d.id, sharing);
-    if ('error' in got) return { error: got.error };
+    if ('error' in got) return { available: false, reason: got.error };
     return { draftId: got.id, title: got.title, sharing: SLIDE_DECK_SHARING_LABEL[got.sharing] };
   },
 };

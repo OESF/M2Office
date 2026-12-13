@@ -18,7 +18,7 @@ import { pieChartPng } from '../slides/pie.js';
 import { SlideThemeUnavailableError } from '../slides/theme.js';
 import { HAND_EDIT_GRACE_MS } from '../slides/decks.js';
 import { palette } from '../connectors/google/slide-infographics.js';
-import { rArr, rObj, rStr } from './returns.js';
+import { DRAFT_SUMMARY, common, opt, rArr, rBool, rNum, rObj, rStr } from './returns.js';
 
 /**
  * テーマを Google 検索で調べ、出典つきの文章を返す。
@@ -221,6 +221,8 @@ export const slidesTemplate: Tool = {
     + '組み込みのデザイン（ビジネス・ナチュラル・ポップ・モノトーン・クリーン・ダーク）なら、標準のレイアウトで構成する',
   args: { properties: { design: { type: 'string', description: 'デザインの名前（組み込みのデザインか会社のテンプレート。任意）' } } },
   google: { scope: 'drive', level: 'restricted' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { template: rStr('会社のテンプレートの名前（使わなければ null）', { nullable: true }), design: opt(rStr('組み込みのデザインかテーマの名前', { nullable: true })), choices: opt(rArr(rStr('名前'), '選べるデザインとテンプレート')), layouts: opt(rArr(rObj({ name: rStr('見本のスライドの名前', { label: true }), slots: rArr(rObj({ key: rStr('入れ場所の名前'), lines: rNum('入る行の目安'), charsPerLine: rNum('1 行に入る字の目安') }, '入れ場所'), '入れ場所'), chart: opt(rStr('表を置けるときの知らせ')), image: opt(rStr('画像の置き場所の知らせ')) }, '見本のスライド 1 枚'), 'テンプレートの見本のスライド')), deckVariables: opt(rArr(rStr('名前'), 'スライド全体で入れ替える値の名前')), warnings: opt(rArr(rStr('注意'), '注意')), message: rStr('どう作るかの知らせ') } },
   async invoke(args, ctx) {
     const { template, design, theme, warning } = await chooseLook(ctx, wantedLook(args));
     const choices = await lookChoices(ctx);
@@ -289,15 +291,17 @@ export const slidesCreate: Tool = {
   google: { scope: 'drive.file', level: 'non-sensitive' },
   // 会社のテンプレートを本人のドライブへ複製するため（仕様書 第9.4.2節、Q-88）
   googleAlso: [{ scope: 'drive', level: 'restricted' }],
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { artifactId: rStr('成果物の ID'), deckId: rStr('直すときに渡す ID（slides.get・slides.share。覚えられないときは null）', { nullable: true }), presentationId: rStr('ドライブのファイルの ID'), url: rStr('開くリンク（見本のデータでは null）', { nullable: true }), pptxUrl: rStr('PowerPoint 形式で取り出すリンク（見本のデータでは null）', { nullable: true }), slideCount: rNum('スライドの枚数（表紙を含む）'), template: rStr('使った会社のテンプレート', { nullable: true }), design: rStr('使ったデザインの名前'), sharing: rStr('共有の範囲', { enum: ['company', 'private'] }), warnings: rArr(rStr('注意'), '作るときの注意'), rebuilt: rBool('前のファイルを書き換えたか') } },
   async invoke(args, ctx) {
     const checked = normalizeSlidePlan(args);
-    if ('error' in checked) return { error: `スライドを作れませんでした: ${checked.error}` };
+    if ('error' in checked) return { available: false, reason: `スライドを作れませんでした: ${checked.error}` };
     const { plan, warnings } = checked;
     const who = { tenantId: ctx.tenantId, userId: ctx.userId };
     // 直す前のもの（作った人だけが直せる。第9.4.2節「作ったスライドの扱い」）
     const deckId = typeof args['deckId'] === 'string' ? args['deckId'].trim() : '';
     const prev = deckId && ctx.slideDecks ? await ctx.slideDecks.store.get(ctx.tenantId, deckId) : null;
-    if (deckId && (!prev || prev.userId !== ctx.userId || prev.kind !== 'slides')) return { error: '直すスライドが見つかりません（作った人だけが直せます。slides.list で探してください）' };
+    if (deckId && (!prev || prev.userId !== ctx.userId || prev.kind !== 'slides')) return { available: false, reason: '直すスライドが見つかりません（作った人だけが直せます。slides.list で探してください）' };
     // 見た目（第9.4.2節）: 組み込みのデザインか会社のテンプレート。指定が無ければ前と同じ、前も無ければ会社の既定
     const chosen = await chooseLook(ctx, wantedLook(args) || (prev ? (prev.theme ? `${SLIDE_THEME_PREFIX}${prev.theme}` : null) ?? prev.template ?? prev.design ?? '' : ''));
     if (chosen.warning) warnings.push(chosen.warning);
@@ -354,7 +358,7 @@ export const slidesCreate: Tool = {
       }
     } catch (err) {
       // 見本に無い名前などは推論が直せる。段を失敗にせず、理由を返す
-      if (err instanceof SlidePlanError) return { error: `スライドを作れませんでした: ${err.message}` };
+      if (err instanceof SlidePlanError) return { available: false, reason: `スライドを作れませんでした: ${err.message}` };
       throw err;
     }
     const mock = ctx.connector.sourceFor(ctx.tenantId) === 'mock';
@@ -421,8 +425,10 @@ export const slidesList: Tool = {
   args: { properties: {} },
   // M2Office が覚えている一覧を読むだけ。作ったスライドと同じ権限を宣言する（第14.3.2節 規定 1）
   google: { scope: 'drive.file', level: 'non-sensitive' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { mine: rArr(rObj({ ...DRAFT_SUMMARY.properties!, design: rStr('デザインの名前', { nullable: true }) }, 'スライド 1 件'), '本人が作ったもの（新しい順。30 件まで）'), shared: rArr(rObj({ ...DRAFT_SUMMARY.properties!, design: rStr('デザインの名前', { nullable: true }) }, 'スライド 1 件'), '会社で共有されたもの（新しい順。30 件まで）') } },
   async invoke(_args, ctx) {
-    if (!ctx.slideDecks) return { error: '作ったスライドの一覧を使えません' };
+    if (!ctx.slideDecks) return { available: false, reason: '作ったスライドの一覧を使えません' };
     const { mine, shared } = await ctx.slideDecks.list({ tenantId: ctx.tenantId, userId: ctx.userId });
     const pick = (d: SlideDeckSummary) => ({ id: d.id, title: d.title, design: d.design, sharing: SLIDE_DECK_SHARING_LABEL[d.sharing], updatedAt: d.updatedAt, ...(d.ownerName ? { owner: d.ownerName } : {}) });
     return { mine: mine.slice(0, 30).map(pick), shared: shared.slice(0, 30).map(pick) };
@@ -443,10 +449,12 @@ export const slidesGet: Tool = {
     + '画像を変える頼みでなければ imagePrompt は前のまま書く（同じ画像が使い回される）',
   args: { properties: { deckId: { type: 'string', description: 'スライドの ID（slides.list の id）' } }, required: ['deckId'] },
   google: { scope: 'drive.file', level: 'non-sensitive' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { deckId: rStr('スライドの ID'), title: rStr('題名', { label: true }), design: rStr('テンプレートかデザインの名前', { nullable: true }), sharing: rStr('共有の範囲', { enum: ['会社で共有', '自分だけ'] }), request: rStr('作ったときの頼み'), mine: rBool('本人が作ったものか'), plan: rObj(undefined, '構成（表紙と本文のスライド。slides.create の引数と同じ形）', { nullable: true }), ...common('note') } },
   async invoke(args, ctx) {
-    if (!ctx.slideDecks) return { error: '作ったスライドを読めません' };
+    if (!ctx.slideDecks) return { available: false, reason: '作ったスライドを読めません' };
     const d = await ctx.slideDecks.get({ tenantId: ctx.tenantId, userId: ctx.userId }, String(args['deckId'] ?? ''));
-    if (!d || d.kind !== 'slides') return { error: 'スライドが見つかりません' };
+    if (!d || d.kind !== 'slides') return { available: false, reason: 'スライドが見つかりません' };
     return {
       deckId: d.id, title: d.title, design: d.template ?? d.design, sharing: SLIDE_DECK_SHARING_LABEL[d.sharing], request: d.request,
       mine: d.userId === ctx.userId, plan: d.plan,
@@ -474,11 +482,13 @@ export const slidesShare: Tool = {
     sharing: { type: 'string', description: '「会社で共有」か「自分だけ」' },
   }, required: ['deckId', 'sharing'] },
   google: { scope: 'drive.file', level: 'non-sensitive' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { deckId: rStr('ID'), title: rStr('題名', { label: true }), sharing: rStr('共有の範囲', { enum: ['会社で共有', '自分だけ'] }) } },
   async invoke(args, ctx) {
-    if (!ctx.slideDecks) return { error: '作ったスライドの共有を切り替えられません' };
+    if (!ctx.slideDecks) return { available: false, reason: '作ったスライドの共有を切り替えられません' };
     const sharing = String(args['sharing'] ?? '').includes('会社') || args['sharing'] === 'company' ? 'company' : 'private';
     const got = await ctx.slideDecks.share({ tenantId: ctx.tenantId, userId: ctx.userId }, String(args['deckId'] ?? ''), sharing);
-    if ('error' in got) return { error: got.error };
+    if ('error' in got) return { available: false, reason: got.error };
     return { deckId: got.id, title: got.title, sharing: SLIDE_DECK_SHARING_LABEL[got.sharing] };
   },
 };

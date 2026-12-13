@@ -133,9 +133,10 @@ test('ツール notices.list: 本人宛てを返し、初めて返したもの�
   assert.deepEqual(first.notices.map((n) => [n.title, n.isNew]), [['年末調整の書類', true]]);
   const second = await tool.invoke({}, ctx(repo, notices)) as { notices: { isNew: boolean }[] };
   assert.equal(second.notices[0]!.isNew, false);
-  const none = await tool.invoke({}, ctx(repo)) as { notices: unknown[]; note?: string };
-  assert.equal(none.notices.length, 0);
-  assert.match(String(none.note), /読めませんでした/, '読めないときは空として扱わせない');
+  const none = await tool.invoke({}, ctx(repo)) as { available?: boolean; reason?: string; notices?: unknown[] };
+  assert.equal(none.available, false, '読めないときは空として扱わせない');
+  assert.equal(none.notices, undefined);
+  assert.match(String(none.reason), /読めませんでした/);
 });
 
 test('ツール brief.settings: 分野と外した項目を返し、秘書が選んだことは一度だけ伝える', async () => {

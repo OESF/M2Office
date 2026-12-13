@@ -27,7 +27,7 @@ import { fileToText, outlineOf, splitParts } from '../files/to-text.js';
 const FULL_TEXT_LIMIT = 300_000;
 import { compareTexts } from '../files/compare.js';
 import { redlineDocx, type RedlineEdit } from '../files/redline.js';
-import { common, opt, rArr, rNum, rObj, rStr } from './returns.js';
+import { PUBLISHED_FILE, common, opt, rArr, rBool, rNum, rObj, rStr } from './returns.js';
 
 const str = (v: unknown, fallback = '') => (typeof v === 'string' ? v : fallback);
 
@@ -89,6 +89,8 @@ export const fileCompare: Tool = {
     },
     required: ['before', 'after'],
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { ...common('untrusted', 'note'), before: rObj({ file: rStr('ファイルの名前') }, '前の版'), after: rObj({ file: rStr('ファイルの名前') }, '新しい版'), beforeClauses: rNum('前の版の条項の数'), afterClauses: rNum('新しい版の条項の数'), unchanged: rNum('中身の変わらなかった条項の数'), renumbered: rArr(rStr('「第5条 → 第6条」の形'), '番号だけ変わった条項'), changes: rArr(rObj({ kind: rStr('変わり方', { enum: ['changed', 'added', 'removed'] }), before: rObj({ number: rStr('条の番号'), title: rStr('条の見出し', { external: true }) }, '前の版の条項（足されたものは null）', { nullable: true }), after: rObj({ number: rStr('条の番号'), title: rStr('条の見出し', { external: true }) }, '新しい版の条項（消されたものは null）', { nullable: true }), removed: rArr(rStr('文', { external: true }), '前の版にだけある文'), added: rArr(rStr('文', { external: true }), '新しい版にだけある文') }, '変わった条項 1 つ'), '変わった条項（60 件まで）'), similarity: rNum('文の重なり（0〜1）') } },
   async invoke(args, ctx) {
     const [a, b] = await Promise.all([
       fileToText(ctx.repo, ctx.files, ctx.tenantId, str(args['before']), ctx.userId, ctx.ocr),
@@ -102,7 +104,7 @@ export const fileCompare: Tool = {
       r.similarity < 0.3 ? '2 つの文書の重なりがわずかです。別の文書を比べている見込みがあります' : '',
       r.changes.length >= 60 ? '変わったところが多いため、先頭の 60 件だけを返しました' : '',
     ].filter(Boolean);
-    return { available: true, untrusted: true, before: { file: a.name }, after: { file: b.name }, ...r, note: notes.join('。') || null };
+    return { available: true, untrusted: true, before: { file: a.name }, after: { file: b.name }, ...r, ...(notes.length ? { note: notes.join('。') } : {}) };
   },
 };
 
@@ -116,8 +118,10 @@ export const sheetRead: Tool = {
   risk: 'read',
   activityLabel: '書類を読んでいます',
   helpText: 'Excel・CSV を表として読みます',
-  description: 'Excel・CSV を表として読む',
+  description: '渡されたファイル（Excel・CSV）を表として読む。Google スプレッドシートを読むときは sheets.read',
   args: { properties: { fileId: { type: 'string', description: 'ファイルの ID' }, sheet: { type: 'string', description: 'シート名（任意）' }, maxRows: { type: 'number', description: '読む行数の上限（既定 500）' } }, required: ['fileId'] },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { ...common('untrusted'), file: rStr('ファイルの名前'), sheets: rArr(rStr('シート名'), 'シートの名前'), sheet: rStr('読んだシート'), rows: rArr({ type: 'array', description: '1 行（値は文字・数・真偽・null）', external: true }, '行（1 行目から）'), totalRows: rNum('シートの行の数'), encoding: rStr('CSV の文字コード（Excel では null）', { enum: ['utf-8', 'shift_jis'], nullable: true }) } },
   async invoke(args, ctx) {
     const f = await open(ctx, str(args['fileId']));
     if (!f) return { available: false, reason: 'ファイルが見つかりません' };
@@ -207,8 +211,10 @@ export const sheetRender: Tool = {
   risk: 'draft',
   activityLabel: '資料を作成しています',
   helpText: '表を Excel・CSV として作り、成果物として保存します',
-  description: '表を Excel または CSV として出力する',
+  description: '表を Excel または CSV のファイルにし、成果物として保存する（ダウンロードして渡すもの）。ドライブに置く表は sheets.create か sheets.draft',
   args: { properties: { title: { type: 'string', description: '題名' }, format: { type: 'string', description: '形式', enum: ['xlsx', 'csv'] }, columns: { type: 'array', description: '列名', items: { type: 'string', description: '要素' } }, rows: { type: 'array', description: '行の配列（各行は値の配列）' } }, required: ['title', 'columns', 'rows'] },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { created: rBool('作れたか。false なら理由は reason'), fileId: opt(PUBLISHED_FILE['fileId']!), name: opt(PUBLISHED_FILE['name']!), size: opt(PUBLISHED_FILE['size']!) } },
   async invoke(args, ctx) {
     const title = str(args['title'], '一覧');
     const format = args['format'] === 'csv' ? 'csv' : 'xlsx';
@@ -234,8 +240,10 @@ export const docxRender: Tool = {
   risk: 'draft',
   activityLabel: '資料を作成しています',
   helpText: 'Word 形式の文書を作り、成果物として保存します',
-  description: 'Word 形式で文書を出力する',
+  description: 'Word 形式のファイルにし、成果物として保存する（ダウンロードして渡すもの）。ドライブに置く文書は docs.create か docs.draft',
   args: { properties: { title: { type: 'string', description: '題名' }, blocks: { type: 'array', description: '{ heading } か { text } の配列' } }, required: ['title', 'blocks'] },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { created: rBool('作れたか'), ...PUBLISHED_FILE } },
   async invoke(args, ctx) {
     const title = str(args['title'], '文書');
     const blocks: DocBlock[] = (Array.isArray(args['blocks']) ? args['blocks'] : [])
@@ -273,6 +281,8 @@ export const docxRedline: Tool = {
     },
     required: ['fileId', 'edits'],
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { created: rBool('作れたか'), ...PUBLISHED_FILE, applied: rNum('入れられた修正の数'), unapplied: rNum('元の文に見つからず入れられなかった修正の数'), fromText: rBool('PDF・画像から読み取った本文で作ったか（書式は元と違う）') } },
   async invoke(args, ctx) {
     const fileId = str(args['fileId']);
     const f = await open(ctx, fileId);
@@ -325,6 +335,8 @@ export const pdfRender: Tool = {
     },
     required: ['title', 'rows'],
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { created: rBool('作れたか。false なら理由は reason'), fileId: opt(PUBLISHED_FILE['fileId']!), name: opt(PUBLISHED_FILE['name']!), size: opt(PUBLISHED_FILE['size']!), replacedCharacters: opt(rArr(rStr('字'), '書体に無く置き換えた字')), ...common('note') } },
   async invoke(args, ctx) {
     const title = str(args['title'], '帳票');
     const list = (v: unknown) => (Array.isArray(v) ? v : []);

@@ -76,7 +76,7 @@ test('sheets.draft: 表を作って種類 sheet で覚え、成果物は表そ�
   assert.deepEqual(s.calls.rewritten, ['SHEET1']);
   assert.equal((await s.decks.list({ tenantId: 't', userId: 'u' }, 'sheet')).mine[0]!.downloads.join(), 'xlsx,pdf');
   assert.equal((await s.decks.list({ tenantId: 't', userId: 'u' }, 'doc')).mine.length, 0, '文書の一覧には出ない');
-  assert.match(String((await draft(s.ctx('v'), { title: 'x', columns: ['a'], draftId: out['draftId'] }))['error']), /作った人だけ/);
+  assert.match(String((await draft(s.ctx('v'), { title: 'x', columns: ['a'], draftId: out['draftId'] }))['reason']), /作った人だけ/);
 });
 
 test('sheets.draft: テンプレートから作り、テンプレートを変えたら新しいファイル。開けなければ標準', async () => {

@@ -108,6 +108,22 @@ export const BUSY_SLOT: ReturnSpec = rObj({
   end: rStr('終わり（ISO 8601）'),
 }, '予定が埋まっている時間帯');
 
+/** 作った文書・表・スライドの一覧の 1 件（`docs.list`・`sheets.list`・`slides.list`）。 */
+export const DRAFT_SUMMARY: ReturnSpec = rObj({
+  id: rStr('ID（docs.get・sheets.get・slides.get に渡す）'),
+  title: rStr('題名', { label: true }),
+  sharing: rStr('共有の範囲', { enum: ['会社で共有', '自分だけ'] }),
+  updatedAt: rStr('最後に直した日時（ISO 8601）'),
+  owner: opt(rStr('作った人（会社で共有されたものだけ）')),
+}, '作ったもの 1 件');
+
+/** 作った成果物のファイル（`docx.render`・`sheet.render`・`pdf.render`・`docx.redline`）。 */
+export const PUBLISHED_FILE: Record<string, ReturnSpec> = {
+  fileId: rStr('成果物のファイルの ID（file.read_text・gmail.send の添付に渡す）'),
+  name: rStr('ファイルの名前', { label: true }),
+  size: rNum('大きさ（バイト）'),
+};
+
 /** 型の名前（確かめの文に使う）。 */
 function typeOf(v: unknown): string {
   if (v === null) return 'null';
