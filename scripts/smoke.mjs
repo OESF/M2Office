@@ -107,9 +107,9 @@ console.log('\n■ 1. 疎通と一覧');
   const official = (body.agents ?? []).filter((a) => !a.extension);
   // 段取りの報告（第10.14節）・日程調整の招待・外部のアプリからの配信（第13.4.4節）・メールの返事を送る（第9.5.1.1節）はメニューに出ない中の業務。
   // メールの整理と返信待ちの追跡は、第 0.540.0 版でメールの画面に置き換えた（前の実行の記録のため定義は残し、メニューに出さない）
-  // 会社の見た目（第46章）と拡張機能を作る（第50.8節）は秘書から頼む業務で、メニューに出ない
-  official.length === 22 && official.filter((a) => a.menu === false).map((a) => a.id).sort().join() === 'company-design,delivery-send,extension-builder,inbox-triage,mail-reply-send,reply-followup,scheduling-confirm,secretary-plan-report'
-    ? ok(`公式の業務エージェントが 22 件（うち中の業務と置き換えた業務 8。${official.map((a) => a.name).join(' / ')}）`)
+  // 会社の見た目（第46章）・拡張機能を作る（第50.8節）・報告の書き出し（第52章）は秘書から頼む業務で、メニューに出ない
+  official.length === 23 && official.filter((a) => a.menu === false).map((a) => a.id).sort().join() === 'company-design,delivery-send,extension-builder,inbox-triage,mail-reply-send,reply-followup,report-export,scheduling-confirm,secretary-plan-report'
+    ? ok(`公式の業務エージェントが 23 件（うち中の業務と置き換えた業務 9。${official.map((a) => a.name).join(' / ')}）`)
     : ng('エージェントの一覧が取得できない', JSON.stringify(body));
 }
 
@@ -6312,7 +6312,8 @@ console.log('\n■ 75. 接続先の健全性（AI・Google の各サービス・
   items.filter((x) => x.group === 'google').every((x) => x.state === 'off')
     ? ok('見本のデータの会社では、Google を未接続として出す') : ng('見本のデータの会社で Google が未接続になっていない', JSON.stringify(items.filter((x) => x.group === 'google')));
   const keys = new Set(items.flatMap((x) => Object.keys(x)));
-  ['target', 'group', 'name', 'state', 'active', 'calls', 'fails', 'avgMs', 'lastError'].every((k) => keys.has(k)) && keys.size === 9
+  // today は Google のサービスごとの今日の呼び出しの回数（第14.3.5.5節）。中身や誰の呼び出しかは持たない
+  ['target', 'group', 'name', 'state', 'active', 'calls', 'fails', 'avgMs', 'lastError'].every((k) => keys.has(k)) && [...keys].every((k) => ['target', 'group', 'name', 'state', 'active', 'calls', 'fails', 'avgMs', 'lastError', 'today'].includes(k))
     ? ok('返すのは状態と回数・時間・失敗の種類だけ（中身や誰の呼び出しかは無い）') : ng('接続先に余計な項目がある', JSON.stringify([...keys]));
   const member = await call('a', '/v1/admin/dashboard/connections', {}, 'member');
   const admin = await call('a', '/v1/admin/dashboard/connections');
@@ -7315,7 +7316,8 @@ console.log('\n■ 90. 効果の欄と効果のレポート（数字はプログ
     const fromB = await call('b', `/v1/admin/effect/reports/${reportId}`);
     const byMemberMake = await call('a', '/v1/admin/effect/reports', { method: 'POST', body: JSON.stringify({ month: 'this' }) }, 'member');
     fromB.status === 404 && byMemberMake.status === 403 ? ok('効果のレポートは、ほかの会社から見えず、管理者のほかは作れない') : ng('効果のレポートの境界が違う', JSON.stringify({ b: fromB.status, m: byMemberMake.status }));
-    const doc = await call('a', `/v1/admin/effect/reports/${reportId}/doc`, { method: 'POST', body: '{}' });
+    // 書き出しは画面の報告の書き出しの口に移した（第52章）
+    const doc = await call('a', '/v1/exports', { method: 'POST', body: JSON.stringify({ source: { kind: 'effect-report', id: reportId }, format: 'gdoc', destination: { kind: 'default' } }) });
     doc.status === 200 && typeof doc.body?.name === 'string' ? ok('効果のレポートを、本人の Google の接続で Google ドキュメントに書き出せる（見本の接続）') : ng('Google ドキュメントに書き出せない', JSON.stringify({ s: doc.status, b: doc.body }));
   } catch (err) {
     ng('効果の確認が途中で止まった', String(err));
