@@ -9,7 +9,7 @@ import { CONTRACTS_EXTENSION_ID, type AgentDefinition } from '@m2office/shared';
 import type { ExtensionPackage } from '../extensions/loader.js';
 
 /** 内蔵の拡張の版。付属の業務やツールが変わったら上げる。 */
-export const CONTRACTS_EXTENSION_VERSION = '1.0.0';
+export const CONTRACTS_EXTENSION_VERSION = '1.1.0';
 
 /** 付属の業務「契約の台帳」（秘書から）。 */
 export const CONTRACT_LEDGER: AgentDefinition = {
@@ -58,6 +58,7 @@ export const CONTRACT_LEDGER: AgentDefinition = {
         '台帳に入れたときは、相手・種類・期間・自動更新と解約の申し出の期限を短く伝え、[契約を開く](path) を添える。読めなかった項目（unknown）があれば「確かめてください」と挙げる。fileNote があればそのまま伝える。',
         '台帳を引いたときは、契約ごとに相手・種類・期間・状態・次の期限を 1 行で。無ければ「台帳にはありません」と答える（結んでいないとは断定しない）。',
         '解約を申し出たにしたときは、そのことと、申し出の文が要るなら「解約の申し出の文を書いて」と頼めることを一言添える。',
+        'いくつも当たって直さなかったとき（candidates）は、候補の label を並べ、どれのことかを尋ねる。',
         '契約書の本文を長く写さない。結ぶか・解約するかの判断はしない。',
       ].join('\n'),
     },

@@ -225,7 +225,7 @@ test('ツール: 在庫管理を切った会社では使えない。品目が決
   } as unknown as ToolContext;
   const move = INVENTORY_TOOLS.find((t) => t.name === 'inventory.move')!;
   const search = INVENTORY_TOOLS.find((t) => t.name === 'inventory.search')!;
-  const ambiguous = await move.invoke({ kind: 'in', item: 'コピー用紙', qty: 1 }, ctx) as { recorded: boolean; candidates?: string[] };
+  const ambiguous = await move.invoke({ kind: 'in', item: 'コピー用紙', qty: 1 }, ctx) as { recorded: boolean; candidates?: { id: string; label: string }[] };
   assert.equal(ambiguous.recorded, false);
   assert.equal(ambiguous.candidates?.length, 2);
   const ok = await move.invoke({ kind: 'in', item: 'コピー用紙 A4', qty: 3 }, ctx) as { recorded: boolean; availableNow: string };

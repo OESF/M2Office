@@ -16,8 +16,8 @@ import type { QuoteItem, QuoteRecord } from '../repository/types.js';
 import { renderPdf, renderRuledQuote, type InvoiceRow, type InvoiceStyleInput } from '../files/pdf-render.js';
 import { loadInvoiceStyle } from '../files/invoice-style.js';
 import { saveFile } from '../files/service.js';
-import type { Tool, ToolContext } from './registry.js';
-import { opt, rArr, rBool, rNum, rObj, rStr } from './returns.js';
+import type { ReturnSpec, Tool, ToolContext } from './registry.js';
+import { common, opt, rArr, rBool, rNum, rObj, rStr } from './returns.js';
 import type { CreatedQuote } from '../sales-docs/service.js';
 import { docMarkdown } from '../sales-docs/render.js';
 
@@ -70,6 +70,39 @@ export function quoteItemAmount(i: QuoteItem): number {
 /** 日本時間の日付（`YYYY-MM-DD`）。 */
 const jstDay = (d: Date) => new Date(d.getTime() + 9 * 3_600_000).toISOString().slice(0, 10);
 const yen = (n: number) => `${n.toLocaleString('ja-JP')} 円`;
+
+/**
+ * 書く道具の、行えなかった結果（仕様書 第54.4.2節）。道具の印（`created`・`done`）を false にし、理由を `reason` に入れる。
+ * `available: false` も付ける（実行の記録が失敗として読む。第49.7節）
+ */
+const failed = (flag: 'created' | 'done', reason: string) => ({ available: false, [flag]: false, reason });
+
+/**
+ * 見積書を作った・再見積したときの返し方（`quote.create`・`quote.revise`。仕様書 第54.4.2節）。
+ * 販売の書類の処理がある環境（`path`・`stock`・`diff`）と、無い環境（`fileName`・`fromPast`）で、添える項目が少し違う。
+ */
+const QUOTE_MADE: Record<string, ReturnSpec> = {
+  created: rBool('作れたか。false なら理由は reason'),
+  quoteId: rStr('見積書の ID（quote.revise・quote.lost の quote、quote.prepare_mail の quoteId、sales.import_order の quoteNumber に渡す）'),
+  path: opt(rStr('見積書の画面の場所（販売の書類として残したときだけ）')),
+  number: rStr('見積番号（再見積なら版を添える）', { label: true }),
+  fileId: rStr('見積書の PDF のファイルの ID（gmail.send の添付に渡す。無ければ null）', { nullable: true }),
+  fileName: opt(rStr('PDF のファイルの名前（販売の書類の処理が無い環境だけ）')),
+  to: rStr('宛先（無ければ空）', { label: true }),
+  subtotal: rNum('税抜の小計（円）'),
+  tax: rNum('消費税（円）'),
+  total: rNum('合計（円・税込）'),
+  validUntil: rStr('有効期限（YYYY-MM-DD。無ければ null）', { nullable: true }),
+  fromPast: opt(rArr(rStr('品名'), '前の見積書の単価を使った品目（販売の書類の処理が無い環境だけ）')),
+  missingPrice: opt(rArr(rStr('品名'), '単価が入っていない品目（0 円で作った）')),
+  warning: opt(rStr('示すこと（単価の無い品目・決まっている税率の変更など）')),
+  taxNote: opt(rStr('品名から税の区分を決めた品目の知らせ')),
+  stock: opt(rStr('在庫が見積の数より少ない販売品の知らせ（見積書には載せない）')),
+  diff: opt(rArr(rStr('違い 1 つ'), '再見積のとき: 前の版からの違い')),
+  docUrl: opt(rStr('本人のドライブに残した Google ドキュメントのリンク（見本のデータでは null）', { nullable: true })),
+  docError: opt(rStr('Google ドキュメントに残せなかった理由（見積書はできている）')),
+  ...common('note'),
+};
 
 /** 渡された品目を整える（名前の無い行は落とす）。 */
 function itemsOf(v: unknown): QuoteItem[] {
@@ -200,9 +233,11 @@ export const quoteCreate: Tool = {
     },
     required: ['items'],
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: QUOTE_MADE },
   async invoke(args, ctx) {
     const items = itemsOf(args['items']);
-    if (items.length === 0) return { created: false, reason: '品目がありません' };
+    if (items.length === 0) return failed('created', '品目がありません');
     if (ctx.salesDocs) return createAsDocument(args, items, ctx);
     const settings = await ctx.repo.getTenantSettings(ctx.tenantId);
 
@@ -397,7 +432,7 @@ async function createAsDocument(args: Record<string, unknown>, items: QuoteItem[
     ...(num(args['validDays']) !== null ? { validDays: num(args['validDays'])! } : {}),
     ...(str(args['paymentTerms']) ? { paymentTerms: str(args['paymentTerms']) } : {}), terms: str(args['terms']), notes: str(args['notes']),
   }, ctx.runId);
-  if ('error' in r) return { created: false, reason: r.error };
+  if ('error' in r) return failed('created', r.error);
   return reportQuote(r, ctx);
 }
 
@@ -444,13 +479,13 @@ export const quoteRevise: Tool = {
   activityLabel: '見積書を出し直しています',
   helpText: '前に出した見積書を、同じ見積番号の新しい版（再見積）にします。前の版は残します。社外へは送りません',
   description: [
-    '前に出した見積書の再見積をする。quote に見積番号（Q-…）か quoteId（分からなければ quote.search で探す）。',
+    '前に出した見積書の再見積をする。quote に見積番号（Q-…）か見積書の ID（quote.search の結果の quoteId。分からなければ quote.search で探す）。',
     '品目を変えるときは items に**新しい版の品目をすべて**渡す（単価を下げた品目・外した品目を反映したもの。変えない品目もそのまま入れる）。品目を変えなければ items は空。',
     '「合計から 5 万円値引き」のような見積全体の値引きは discountTotal（円。税抜の額。0 で値引きを外す）。**値引きを自分で決めない**（頼まれた額だけ）。金額はツールが計算する',
   ].join(''),
   args: {
     properties: {
-      quote: { type: 'string', description: '見積番号（Q-…）か quoteId' },
+      quote: { type: 'string', description: '再見積する見積書。見積番号（Q-…）か見積書の ID（quote.search の結果の quoteId）' },
       items: { type: 'array', description: '新しい版の品目（すべて）。{ name, quantity, unit, unitPrice, taxCategory, group, discount }。変えなければ空' },
       discountTotal: { type: 'number', description: '見積全体の値引き（円・税抜。任意）' },
       to: { type: 'string', description: '宛先を変えるとき' },
@@ -460,8 +495,10 @@ export const quoteRevise: Tool = {
     },
     required: ['quote'],
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: QUOTE_MADE },
   async invoke(args, ctx) {
-    if (!ctx.salesDocs) return { created: false, reason: '再見積はこの環境では使えません' };
+    if (!ctx.salesDocs) return failed('created', '再見積はこの環境では使えません');
     const items = itemsOf(args['items']);
     const r = await ctx.salesDocs.service.reviseQuote({ tenantId: ctx.tenantId, userId: ctx.userId }, str(args['quote']), {
       ...(items.length ? { items: items.map((i) => ({ ...i, code: '' })) } : {}),
@@ -469,7 +506,7 @@ export const quoteRevise: Tool = {
       ...(str(args['to']) ? { to: str(args['to']) } : {}), ...(num(args['validDays']) !== null ? { validDays: num(args['validDays'])! } : {}),
       ...(str(args['paymentTerms']) ? { paymentTerms: str(args['paymentTerms']) } : {}), ...(str(args['notes']) ? { notes: str(args['notes']) } : {}),
     }, ctx.runId);
-    if ('error' in r) return { created: false, reason: r.error };
+    if ('error' in r) return failed('created', r.error);
     return reportQuote(r, ctx);
   },
 };
@@ -484,12 +521,20 @@ export const quoteLost: Tool = {
   risk: 'write-internal',
   activityLabel: '見積書を失注にしています',
   helpText: '見積書を失注にし、理由を残します',
-  description: '見積書を失注にする。quote に見積番号（Q-…）か quoteId（分からなければ quote.search で探す）、reason に理由（言われたもの。無ければ空）',
-  args: { properties: { quote: { type: 'string', description: '見積番号か quoteId' }, reason: { type: 'string', description: '理由（任意）' } }, required: ['quote'] },
+  description: '見積書を失注にする。quote に見積番号（Q-…）か見積書の ID（quote.search の結果の quoteId。分からなければ quote.search で探す）、reason に理由（言われたもの。無ければ空）',
+  args: {
+    properties: {
+      quote: { type: 'string', description: '失注にする見積書。見積番号（Q-…）か見積書の ID（quote.search の結果の quoteId）' },
+      reason: { type: 'string', description: '理由（任意）' },
+    },
+    required: ['quote'],
+  },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { done: rBool('失注にできたか。false なら理由は reason') } },
   async invoke(args, ctx) {
-    if (!ctx.salesDocs) return { done: false, reason: 'この環境では使えません' };
+    if (!ctx.salesDocs) return failed('done', '失注はこの環境では使えません');
     const err = await ctx.salesDocs.service.loseQuote({ tenantId: ctx.tenantId, userId: ctx.userId }, str(args['quote']), str(args['reason']));
-    return err ? { done: false, reason: err } : { done: true };
+    return err ? failed('done', err) : { done: true };
   },
 };
 

@@ -9,7 +9,7 @@ import { LIBRARY_EXTENSION_ID, type AgentDefinition } from '@m2office/shared';
 import type { ExtensionPackage } from '../extensions/loader.js';
 
 /** 内蔵の拡張の版。付属の業務やツールが変わったら上げる。 */
-export const LIBRARY_EXTENSION_VERSION = '1.5.0';
+export const LIBRARY_EXTENSION_VERSION = '1.6.0';
 
 const TOOLS = ['library.search', 'library.read', 'library.add', 'library.update', 'library.share', 'library.knowledge', 'library.forget_mail'];
 
@@ -48,7 +48,7 @@ export const LIBRARY_DESK: AgentDefinition = {
         '中身を聞かれたら、library.search で選んでから library.read で読む。「この資料」が前の会話で分かるなら context を手がかりにする。',
         'ファイル（fileId）を渡されて入れる頼みは library.add。題名・種類・取引先・タグを直す頼みは library.update（tags は置き換わるので、足すときは今のタグに加えて渡す）。',
         '共有する頼みは、library.search で選んでから library.share。範囲は依頼の言葉で決める（グループの名前なら group、「会社の全員」「社内に」なら company、「自分だけに戻して」なら self）。本人が頼んでいないのに共有しない。共有できるのは本人の資料だけ（sharedBy の付いたものは共有しない）。',
-        'held が返ったら共有していないので、理由を伝える。本人が「それでも共有して」ともう一度頼んだときだけ、その 1 件を again: true で呼ぶ。',
+        'held が返ったら共有していないので、理由を伝える。本人が「それでも共有して」ともう一度頼んだときだけ、その 1 件を again: true で呼ぶ。グループが 1 つに決まらず候補（candidates）が返ったら、候補の label を挙げてどれかを尋ねる（選ばれたら、その id を groupId にして呼ぶ）。',
         '「会社の知識にして」は library.search で選んでから library.knowledge。',
         'メールのやり取り（docType が「メールのやり取り」）も資料として探せる。決まったことや条件を聞かれたら、要約で答え、細かいことは library.read で読む。',
         '「このメールのやり取りも残して」と言われたら、そのメールの ID（前の会話やメールの画面で分かるもの）を mailId にして library.add。「このメールは残さなくていい」と言われたら、library.search で選んでから library.forget_mail（メールのやり取りの資料だけ。ファイルの資料は外さない）。',

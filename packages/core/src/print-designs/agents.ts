@@ -8,7 +8,7 @@ import { PRINT_DESIGNS_EXTENSION_ID, type AgentDefinition } from '@m2office/shar
 import type { ExtensionPackage } from '../extensions/loader.js';
 
 /** 内蔵の拡張の版。付属の業務やツールが変わったら上げる。 */
-export const PRINT_DESIGNS_EXTENSION_VERSION = '1.1.0';
+export const PRINT_DESIGNS_EXTENSION_VERSION = '1.2.0';
 
 /** 付属の業務「販促物の作成」（秘書から）。 */
 export const PRINT_DESK: AgentDefinition = {

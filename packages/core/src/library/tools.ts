@@ -185,10 +185,19 @@ export const libraryAdd: Tool = {
   args: {
     properties: {
       fileId: { type: 'string', description: 'ファイルの ID' },
-      mailId: { type: 'string', description: 'メールの ID かスレッドの ID（メールのやり取りを残すとき）' },
+      mailId: { type: 'string', description: 'メールの ID かスレッドの ID（gmail.search・gmail.get の結果の id か threadId。メールのやり取りを残すとき）' },
     },
   },
   google: { scope: 'drive.file', level: 'non-sensitive' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      ...common('untrusted'),
+      item: opt(rObj(LIBRARY_BRIEF, '入れた資料（メールのやり取りを読み直せなかったときは無く、id だけを返す）')),
+      id: opt(rStr('入れた資料の ID（メールのやり取りを入れて、資料を読み直せなかったときだけ）')),
+      duplicate: opt(rBool('同じファイルがもう資料にあったか（ファイルを入れたときだけ。true なら前の資料を返す）')),
+    },
+  },
   async invoke(args, ctx) {
     const service = await serviceOf(ctx);
     if (!service) return UNAVAILABLE;
@@ -205,7 +214,7 @@ export const libraryAdd: Tool = {
     if (!str(args['fileId'])) return { available: false, reason: 'fileId か mailId を渡してください' };
     const r = await service.addStoredFile(who(ctx), { fileId: str(args['fileId']), entry: 'chat', runId: ctx.runId });
     if ('error' in r) return { available: false, reason: r.error };
-    return { available: true, duplicate: r.duplicate, item: brief(r.item) };
+    return { available: true, untrusted: true, duplicate: r.duplicate, item: brief(r.item) };
   },
 };
 
@@ -220,12 +229,14 @@ export const libraryForgetMail: Tool = {
   activityLabel: 'メールのやり取りを外しています',
   helpText: '「このメールは残さなくていい」と言われたとき、そのやり取りの資料を外します。メールそのものは Gmail に残ります',
   description: 'メールのやり取りの資料（library.search で docType が「メールのやり取り」のもの）を目録から外す。本人に頼まれたときだけ使う。id は資料の ID',
-  args: { properties: { id: { type: 'string', description: '資料の ID' } }, required: ['id'] },
+  args: { properties: { id: { type: 'string', description: '資料の ID（library.search の結果の id）' } }, required: ['id'] },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { removed: rBool('目録から外せたか。false のときは available も false にし、理由は reason（メールは Gmail に残る）') } },
   async invoke(args, ctx) {
     const service = await serviceOf(ctx);
     if (!service) return UNAVAILABLE;
     const r = await service.forgetThread(who(ctx), str(args['id']));
-    if ('error' in r) return { available: false, reason: r.error };
+    if ('error' in r) return { available: false, removed: false, reason: r.error };
     await countCorrection(ctx.repo, ctx.tenantId, ctx.userId, 'conversation').catch(() => undefined);
     return { available: true, removed: true };
   },
@@ -252,12 +263,14 @@ export const libraryUpdate: Tool = {
     },
     required: ['id'],
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { ...common('untrusted'), item: rObj(LIBRARY_BRIEF, '直したあとの資料') } },
   async invoke(args, ctx) {
     const service = await serviceOf(ctx);
     if (!service) return UNAVAILABLE;
     const r = await service.update(who(ctx), str(args['id']), { title: args['title'], docType: args['docType'], counterparty: args['counterparty'], tags: args['tags'] });
     if ('error' in r) return { available: false, reason: r.error };
-    return { available: true, item: brief(r) };
+    return { available: true, untrusted: true, item: brief(r) };
   },
 };
 
@@ -279,12 +292,25 @@ export const libraryShare: Tool = {
     properties: {
       ids: { type: 'array', items: { type: 'string', description: '資料の ID' }, description: '共有する資料の ID' },
       scope: { type: 'string', description: '共有の範囲', enum: ['self', 'group', 'company'] },
-      group: { type: 'string', description: 'グループの名前（scope が group のとき）' },
+      group: { type: 'string', description: 'グループの名前（scope が group で、groupId が無いとき）' },
+      groupId: { type: 'string', description: 'グループの ID（scope が group のとき。グループが決まらなかったときに返した candidates の id）' },
       again: { type: 'boolean', description: '止めた後に本人がもう一度頼んだときだけ true' },
     },
     required: ['ids', 'scope'],
   },
   google: { scope: 'drive.file', level: 'non-sensitive' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      ...common('untrusted', 'candidates'),
+      scope: rStr('共有の範囲', { enum: Object.values(LIBRARY_SHARE_LABELS) }),
+      shared: rArr(rObj({ ...LIBRARY_BRIEF, people: rNum('共有した先の人数（自分だけに戻したときは 0）') }, '共有した資料 1 件'), '共有の範囲を変えた資料'),
+      held: opt(rArr(rObj({ id: rStr('資料の ID'), reason: rStr('止めた理由') }, '止めた資料 1 件'), '機微な資料として、会社で共有するのを止めた資料')),
+      heldNote: opt(rStr('止めたものがあるときの知らせ（本人がもう一度頼めば 1 件ずつ共有できる）')),
+      failed: opt(rArr(rObj({ id: rStr('資料の ID'), reason: rStr('できなかった理由') }, 'できなかった資料 1 件'), '共有の範囲を変えられなかった資料')),
+      undo: rStr('元に戻す方法（自分だけに戻したときは null）', { nullable: true }),
+    },
+  },
   async invoke(args, ctx) {
     const service = await serviceOf(ctx);
     if (!service) return UNAVAILABLE;
@@ -294,11 +320,23 @@ export const libraryShare: Tool = {
     if (ids.length === 0) return { available: false, reason: '共有する資料を選んでください' };
     let groupIds: string[] = [];
     if (scope === 'group') {
+      const groupId = str(args['groupId']);
       const name = str(args['group']);
       const groups = await ctx.repo.listGroups(ctx.tenantId);
-      const hit = groups.find((g) => g.name === name) ?? groups.filter((g) => !!name && (g.name.includes(name) || name.includes(g.name)))[0];
-      if (!hit) return { available: false, reason: name ? `「${name}」というグループが見つかりません` : 'グループの名前を指定してください', groups: groups.map((g) => g.name) };
-      groupIds = [hit.id];
+      const candidates = (list: typeof groups) => list.map((g) => ({ id: g.id, label: g.name }));
+      if (groupId) {
+        const byId = groups.find((g) => g.id === groupId);
+        if (!byId) return { available: false, reason: 'そのグループが見つかりません', candidates: candidates(groups) };
+        groupIds = [byId.id];
+      } else {
+        // 名前がそのまま同じものを先に。部分で当たるものが 2 つ以上なら、選ばずに候補を返す（違うグループに共有しない）
+        const exact = groups.find((g) => g.name === name);
+        const partial = name ? groups.filter((g) => g.name.includes(name) || name.includes(g.name)) : [];
+        const hit = exact ?? (partial.length === 1 ? partial[0] : undefined);
+        if (!hit && partial.length > 1) return { available: false, reason: `「${name}」に当たるグループが 1 つに決まりません`, candidates: candidates(partial) };
+        if (!hit) return { available: false, reason: name ? `「${name}」というグループが見つかりません` : 'グループの名前を指定してください', candidates: candidates(groups) };
+        groupIds = [hit.id];
+      }
     }
     const again = args['again'] === true;
     const shared: unknown[] = [];
@@ -310,9 +348,14 @@ export const libraryShare: Tool = {
       else if ('error' in r) failed.push({ id, reason: r.error });
       else shared.push({ ...brief(r.item), people: r.people });
     }
+    const heldNote = '機微な資料のようなので、会社で共有するのを止めました。本人がもう一度頼めば 1 件ずつ共有できます';
+    // 1 件も変えられなかったときは、行えなかったとして返す（止めたもの・できなかったものの理由は held・failed に残す）
+    const none = shared.length === 0;
     return {
-      available: true, scope: LIBRARY_SHARE_LABELS[scope], shared,
-      ...(held.length ? { held, heldNote: '機微な資料のようなので、会社で共有するのを止めました。本人がもう一度頼めば 1 件ずつ共有できます' } : {}),
+      available: !none,
+      ...(none ? { reason: failed.length ? failed.map((f) => f.reason).filter((r, i, a) => a.indexOf(r) === i).join('／') : heldNote } : {}),
+      untrusted: true, scope: LIBRARY_SHARE_LABELS[scope], shared,
+      ...(held.length ? { held, heldNote } : {}),
       ...(failed.length ? { failed } : {}),
       undo: scope === 'self' ? null : '元に戻すには、同じ資料を scope: self で共有し直す',
     };
@@ -331,9 +374,16 @@ export const libraryKnowledge: Tool = {
   risk: 'write-internal',
   activityLabel: '資料を会社の知識にしています',
   helpText: '本人の資料を、会社の全員の秘書が参照できる知識にします。個人の情報に関わる資料はしません',
-  description: '本人が頼んだときだけ、本人の資料を会社の知識にする。id は library.search の id（自分の資料だけ）',
-  args: { properties: { id: { type: 'string', description: '資料の ID' } }, required: ['id'] },
+  description: '本人が頼んだときだけ、本人の資料を会社の知識にする。id は library.search の id（自分の資料だけ）。給与・人事・個人番号・健康診断など個人の情報に関わる資料はしない（理由を返す）',
+  args: { properties: { id: { type: 'string', description: '資料の ID（library.search の結果の id）' } }, required: ['id'] },
   google: { scope: 'drive.file', level: 'non-sensitive' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      knowledgeId: rStr('社内ナレッジに入れた知識の ID'),
+      already: rBool('前にもう会社の知識にしていたか（true なら入れ直さず、前の知識の ID を返す）'),
+    },
+  },
   async invoke(args, ctx) {
     const service = await serviceOf(ctx);
     if (!service) return UNAVAILABLE;

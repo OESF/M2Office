@@ -13,7 +13,7 @@ import { INVENTORY_EXTENSION_ID, type AgentDefinition } from '@m2office/shared';
 import type { ExtensionPackage } from '../extensions/loader.js';
 
 /** 内蔵の拡張の版。付属の業務やツールが変わったら上げる。 */
-export const INVENTORY_EXTENSION_VERSION = '1.2.0';
+export const INVENTORY_EXTENSION_VERSION = '1.3.0';
 
 /** 付属の業務「在庫の記録」。 */
 export const INVENTORY_RECORD: AgentDefinition = {
@@ -46,8 +46,8 @@ export const INVENTORY_RECORD: AgentDefinition = {
         '依頼から、記録の種類（入庫 in・出庫 out・移動 transfer）、品目、数、単位、場所を読む。これまでの会話（context）に品目があれば、そこから読む。',
         '「入れた・届いた・仕入れた」は入庫、「使った・売れた・出した・捨てた」は出庫、「移した」は移動。出庫の用途は「売れた・販売した」は sale、「使った」は internal、「捨てた・期限切れ・壊れた」は disposal を purpose に入れる。',
         '「2 箱」「1 本」のように仕入れの単位で言われたら unit を pack にする。使う単位（個・回など）なら unit を unit にする。分からなければ inventory.search で品目の単位を確かめる。',
-        '品目の名前が曖昧なら inventory.search で探してから、inventory.move の item に品名を入れて記録する。',
-        'inventory.move が候補を返したとき（needsChoice）は記録せず、候補を挙げる。品目が無いときも記録しない。',
+        '品目の名前が曖昧なら inventory.search で探してから、inventory.move の itemId にその品目の itemId を入れて記録する（探していなければ item に品名を入れる）。',
+        'inventory.move などが候補（candidates）を返したときは記録されていない。候補の label を挙げて本人に選んでもらう。品目が無いときも記録しない。',
         '頼まれていない記録をしない。1 つの依頼に品目がいくつもあれば、品目ごとに inventory.move を呼ぶ。',
         '予約の取り置き（「〇〇の予約の△△を取り置いて」）は inventory.reserve の action=hold で行う。日時は今日の日付から計算して when に入れ、予約番号があれば booking に入れる。予約した人の名前は入れない。',
         '取り置きの取り消し・使った（「予約 A123 は来なかった」「予約 A123 で使った」）は action=cancel・use。メニューで使う品目（「体験コースでは体験セットを 1 つ使う」「〇〇コースでは在庫は使わない」）は action=teach。',

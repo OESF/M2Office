@@ -43,7 +43,7 @@ function brief(c: Subsidy) {
 
 /** {@link brief} の返し方（仕様書 第54.4.2節）。中身は外の公開の情報から読んだもの。 */
 const SUBSIDY_BRIEF: ReturnSpec = rObj({
-  id: rStr('候補の ID（制度を ID で指すときに使う）'),
+  id: rStr('候補の ID（subsidies.mark の subsidyId に渡す）'),
   name: rStr('制度の名前', { label: true, external: true }),
   provider: rStr('実施する所（国・県・市など。分からなければ「不明」）', { external: true }),
   kind: rStr('種類', { enum: Object.values(SUBSIDY_KIND_LABELS) }),
@@ -145,24 +145,40 @@ export const subsidiesMark: Tool = {
   risk: 'write-internal',
   activityLabel: '補助金・助成金の候補の状態を変えています',
   helpText: '補助金・助成金の候補を「気になる」か「見送り」にします',
-  description: '候補の状態を変える。query は制度の名前の言葉。status は interested（気になる）・skipped（見送り）・new（戻す）',
+  description: '候補の状態を変える。subsidyId は subsidies.find の結果の id（分かっているとき）。無ければ query に制度の名前の言葉を入れる。status は interested（気になる）・skipped（見送り）・new（戻す）。1 つに決まらなければ候補（candidates）を返す',
   args: {
     properties: {
-      query: { type: 'string', description: '制度の名前の言葉' },
+      subsidyId: { type: 'string', description: '候補の ID（subsidies.find の結果の id）' },
+      query: { type: 'string', description: '制度の名前の言葉（subsidyId が無いとき）' },
       status: { type: 'string', description: 'interested・skipped・new' },
     },
-    required: ['query', 'status'],
+    required: ['status'],
+  },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      ...common('untrusted', 'candidates'),
+      id: rStr('状態を変えた候補の ID'),
+      name: rStr('制度の名前', { label: true, external: true }),
+      status: rStr('変えたあとの状態', { enum: Object.values(SUBSIDY_STATUS_LABELS) }),
+    },
   },
   async invoke(args, ctx) {
     const service = await serviceOf(ctx);
     if (!service) return UNAVAILABLE;
     const status = str(args['status']) as SubsidyStatus;
-    const hits = matching(await service.list(who(ctx)), str(args['query']));
+    const subsidyId = str(args['subsidyId']);
+    const query = str(args['query']);
+    if (!subsidyId && !query) return { available: false, reason: 'どの制度かが分かりません（subsidyId か、制度の名前の言葉 query で指してください）' };
+    const list = await service.list(who(ctx));
+    const hits = subsidyId ? list.filter((c) => c.id === subsidyId) : matching(list, query);
     if (!hits.length) return { available: false, reason: 'その制度は候補にありません' };
-    if (hits.length > 1) return { available: false, reason: 'いくつも当たりました。名前をもう少し足してください', candidates: hits.slice(0, 5).map((c) => c.name) };
+    if (hits.length > 1) {
+      return { available: false, reason: 'いくつも当たりました。名前をもう少し足してください', candidates: hits.slice(0, 5).map((c) => ({ id: c.id, label: c.name })), untrusted: true };
+    }
     const problem = await service.mark(who(ctx), hits[0]!.id, status);
     if (problem) return { available: false, reason: problem };
-    return { available: true, name: hits[0]!.name, status: SUBSIDY_STATUS_LABELS[status] };
+    return { available: true, untrusted: true, id: hits[0]!.id, name: hits[0]!.name, status: SUBSIDY_STATUS_LABELS[status] };
   },
 };
 

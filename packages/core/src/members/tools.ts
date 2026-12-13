@@ -39,7 +39,7 @@ const brief = (m: Member) => ({
 
 /** 会員 1 人の返すものの定義（{@link brief}。仕様書 第54.4.2節）。 */
 const MEMBER_RETURN = rObj({
-  id: rStr('会員の ID（会員 1 人を指す）'),
+  id: rStr('会員の ID（会員 1 人を指す。members.points の memberId に渡す）'),
   path: rStr('会員の画面の場所'),
   number: rNum('会員番号'),
   nickname: rStr('呼び名（LINE で会員になった人は本人が入れたもの）', { label: true, external: true }),
@@ -50,6 +50,9 @@ const MEMBER_RETURN = rObj({
   lastVisit: rStr('最後に来店した日（YYYY-MM-DD）', { nullable: true }),
   line: rBool('LINE で会員になったか'),
 }, '会員 1 人（電話は入れない）');
+
+/** 1 人に決まらなかったときの候補にする（共通の `candidates` の形。仕様書 第54.4.4節）。呼び名は本人が入れたものなので、返すときは `untrusted` を付ける。 */
+const candidateOf = (m: Member) => ({ id: m.id, label: `会員番号 ${m.number} ${m.nickname}` });
 
 /** 会員番号か呼び名で 1 人を選ぶ。いくつも当たれば候補。 */
 async function pick(service: MemberService, ctx: ToolContext, q: string): Promise<Member | { candidates: Member[] } | null> {
@@ -131,24 +134,37 @@ export const membersPoints: Tool = {
   risk: 'write-internal',
   activityLabel: '会員のポイントを直しています',
   helpText: '会員のポイントを足す・引く（理由を残す）',
-  description: '会員のポイントを調整する。query は会員番号か呼び名。points は足す数（引くなら負の数）。note は理由（必須）',
+  description: '会員のポイントを調整する。会員は memberId（members.find の結果の id）か query（会員番号か呼び名）で指す。いく人も当たれば直さずに candidates（id・label）を返すので、選んだ id を memberId に入れて呼び直す。'
+    + 'points は足す数（引くなら負の数）。note は理由（必須）',
   args: {
     properties: {
-      query: { type: 'string', description: '会員番号か呼び名' },
+      memberId: { type: 'string', description: '会員の ID（members.find の結果の id）。あれば query より先に使う' },
+      query: { type: 'string', description: '会員番号か呼び名。memberId が無いときに使う' },
       points: { type: 'number', description: '足す数（引くなら負）' },
       note: { type: 'string', description: '理由' },
     },
-    required: ['query', 'points', 'note'],
+    required: ['points', 'note'],
+  },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      member: MEMBER_RETURN,
+      added: rNum('足したポイント（引いたなら負）'),
+      ...common('untrusted', 'candidates'),
+    },
   },
   async invoke(args, ctx) {
     const service = await serviceOf(ctx);
     if (!service) return UNAVAILABLE;
-    const m = await pick(service, ctx, str(args['query']));
+    const id = str(args['memberId']);
+    const query = str(args['query']);
+    if (!id && !query) return { available: false, reason: 'ポイントを直す会員が指されていません' };
+    const m = id ? (await service.list(who(ctx))).find((x) => x.id === id) ?? null : await pick(service, ctx, query);
     if (!m) return { available: false, reason: 'その会員は見つかりません' };
-    if ('candidates' in m) return { available: false, reason: 'いく人も当たりました。会員番号で言ってください', candidates: m.candidates.map(brief) };
+    if ('candidates' in m) return { available: false, untrusted: true, reason: 'いく人も当たりました。どなたか選んでください', candidates: m.candidates.map(candidateOf) };
     const r = await service.adjust(who(ctx), m.id, args['points'], args['note']);
     if ('error' in r) return { available: false, reason: r.error };
-    return { available: true, member: brief(r.member), added: r.points };
+    return { available: true, untrusted: true, member: brief(r.member), added: r.points };
   },
 };
 

@@ -37,7 +37,9 @@ function capturingLlm(answers: string[]): LlmProvider & { seen: string[] } {
 test('道具の一覧: お金の道具・一覧に無い名前は捨て、社外へ送る道具を見分ける', () => {
   const names = builderCatalog(registry).map((t) => t.name);
   assert.ok(names.includes('calendar.create') && names.includes('tasks.create') && names.includes('knowledge.search'));
-  assert.ok(!names.includes('sales.issue') && !names.includes('extensions.build') && !names.includes('inventory.move'));
+  // 段 B2 で業務の道具を開いても、発行した書類の取り消し・社内の知識への登録・設定の道具は閉じたまま（仕様書 第54.4.4節）
+  assert.ok(!names.includes('sales.issue') && !names.includes('extensions.build') && !names.includes('sales.cancel'));
+  assert.ok(!names.includes('knowledge.register') && !names.includes('columns.rules') && names.includes('inventory.move'));
   const picked = pickBuilderTools(['tasks.create', 'calendar.create', 'sales.issue', 'evil.run', 'tasks.create', 3], registry);
   assert.deepEqual(picked.tools, ['tasks.create', 'calendar.create']);
   assert.deepEqual(picked.dropped, ['sales.issue', 'evil.run']);

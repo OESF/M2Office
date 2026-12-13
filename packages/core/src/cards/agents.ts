@@ -13,7 +13,7 @@ import { CARDS_EXTENSION_ID, type AgentDefinition } from '@m2office/shared';
 import type { ExtensionPackage } from '../extensions/loader.js';
 
 /** 内蔵の拡張の版。付属の業務やツールが変わったら上げる。 */
-export const CARDS_EXTENSION_VERSION = '1.1.0';
+export const CARDS_EXTENSION_VERSION = '1.2.0';
 
 /** 付属の業務「名刺の取り込み」。 */
 export const CARD_IMPORT: AgentDefinition = {

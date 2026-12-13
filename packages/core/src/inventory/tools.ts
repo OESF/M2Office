@@ -112,6 +112,39 @@ async function resolveItem(service: InventoryService, tenantId: string, query: s
   return { candidates: found.slice(0, 10) };
 }
 
+/** 書く道具が品目を決められなかったときの答え（印のほかに入れるもの。仕様書 第54.4.4節）。 */
+interface ItemMiss {
+  reason: string;
+  candidates?: { id: string; label: string }[];
+}
+
+/**
+ * 書く道具の品目を、品目の ID か言葉で決める（仕様書 第54.4.4節、Q-464）。
+ *
+ * `itemId`（inventory.search の結果の itemId）があればそれを使い、無ければ `item`（品名・自社のコード・バーコード）で探す。
+ * 言葉が 1 つに決まらなければ、共通の候補の形（`id`・`label`）で返す。
+ */
+async function itemFor(service: InventoryService, tenantId: string, args: Record<string, unknown>): Promise<{ item: InventoryItemView } | ItemMiss> {
+  const id = str(args['itemId']);
+  if (id) {
+    const item = (await service.list(tenantId)).find((i) => i.id === id);
+    return item ? { item } : { reason: '品目が見つかりません（止めたか、削除した品目です）' };
+  }
+  const query = str(args['item']).slice(0, 100);
+  if (!query) return { reason: '品目が指されていません' };
+  const hit = await resolveItem(service, tenantId, query);
+  if ('item' in hit) return hit;
+  return hit.candidates.length
+    ? { reason: '品目が 1 つに決まりません。どれか選んでください', candidates: itemCandidates(hit.candidates) }
+    : { reason: `「${query}」という品目はありません。品目は在庫管理の画面で作れます` };
+}
+
+/** 書く道具の、品目を ID で指す入れるもの（Q-464）。 */
+const ITEM_ID_ARG = { type: 'string', description: '品目の ID（inventory.search の結果の itemId）。あれば item より先に使う' } as const;
+
+/** 書く道具が返す、品目の ID。 */
+const ITEM_ID_RETURN = rStr('品目の ID（inventory.move などの itemId に渡せる）');
+
 /** 場所の言葉から場所を決める（倉庫・棚の名前の一部）。 */
 function resolvePlace(locs: InventoryLocation[], words: string): InventoryLocation | null | undefined {
   if (!words) return undefined;
@@ -299,12 +332,13 @@ export const inventoryMove: Tool = {
     '出庫では purpose に用途を入れる: 売った・販売した → sale、使った・社内で使う → internal、捨てた・期限切れ・壊れた → disposal、どれでもない → other。本人の言葉から決め、確かめない。言葉から分からなければ省く（品目の既定になる）。',
     'qty は正の数。unit を pack にすると仕入れの単位（箱・本など）で数え、入り数で直す。',
     'place は場所（倉庫や棚の名前。省けば今ある場所）、to は移動の先。lot・expiresOn はロットと使用期限（入庫のとき）。',
-    '品目が 1 つに決まらなければ記録せず候補を返すので、本人に選んでもらう。',
+    '品目は itemId（inventory.search の itemId）か item で指す。1 つに決まらなければ記録せず candidates（id・label）を返すので、本人に選んでもらい、選んだ id を itemId に入れて呼び直す。',
   ].join(''),
   args: {
     properties: {
       kind: { type: 'string', description: '記録の種類', enum: ['in', 'out', 'transfer', 'open'] },
-      item: { type: 'string', description: '品目（品名・自社のコード・バーコード）' },
+      itemId: ITEM_ID_ARG,
+      item: { type: 'string', description: '品目（品名・自社のコード・バーコード）。itemId が無いときに使う' },
       qty: { type: 'number', description: '数（正の数）' },
       unit: { type: 'string', description: '数の単位（unit は使う単位、pack は仕入れの単位）', enum: ['unit', 'pack'] },
       place: { type: 'string', description: '場所（省けば今ある場所）' },
@@ -314,35 +348,54 @@ export const inventoryMove: Tool = {
       purpose: { type: 'string', description: '出庫の用途（sale 販売・internal 社内消費・disposal 廃棄・other その他）', enum: ['sale', 'internal', 'disposal', 'other'] },
       reason: { type: 'string', description: 'メモ（任意。用途で足りれば入れない）' },
     },
-    required: ['kind', 'item', 'qty'],
+    required: ['kind', 'qty'],
+  },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      recorded: rBool('記録したか。false なら available も false で、理由は reason（品目が 1 つに決まらなければ candidates も）'),
+      itemId: opt(ITEM_ID_RETURN),
+      kind: opt(rStr('記録の種類', { enum: Object.values(MOVE_KIND_LABELS) })),
+      item: opt(rStr('品名', { label: true })),
+      purpose: opt(rStr('出庫の用途（販売・社内消費・廃棄・その他）')),
+      qty: opt(qtyText('記録した数（開封は開けた数）')),
+      openedNew: opt(rArr(rStr('開けたロット（無ければ空）'), '使うために自動で開けたもの（開封すると期限が変わる品目）')),
+      places: opt(rArr(rObj({
+        from: rStr('出した場所（無ければ null）', { nullable: true }),
+        to: rStr('入れた場所（無ければ null）', { nullable: true }),
+        lot: rStr('ロット', { nullable: true }),
+      }, '記録 1 行'), '動かした場所とロット')),
+      lot: opt(rStr('開けたもののロット（開封のとき）', { nullable: true })),
+      expiresAt: opt(rStr('開けたものの期限の時刻（ISO 8601。開封のとき）', { nullable: true })),
+      availableNow: opt(qtyText('記録した後の使える数')),
+      low: opt(rBool('残りわずかになったか（なったときだけ true）')),
+      warnings: opt(rArr(rStr('知らせ'), '確かめてほしいこと（在庫がマイナスになった など）')),
+      ...common('candidates'),
+    },
   },
   async invoke(args, ctx) {
     const inv = await inventoryOf(ctx);
     if (!inv) return UNAVAILABLE;
     const kind = str(args['kind']);
-    if (!['in', 'out', 'transfer', 'open'].includes(kind)) return { recorded: false, reason: '記録の種類は in・out・transfer・open のどれかです' };
+    if (!['in', 'out', 'transfer', 'open'].includes(kind)) return { available: false, recorded: false, reason: '記録の種類は in・out・transfer・open のどれかです' };
     const qty = typeof args['qty'] === 'number' ? args['qty'] : Number(args['qty']);
-    const hit = await resolveItem(inv.service, ctx.tenantId, str(args['item']));
-    if (!('item' in hit)) {
-      return hit.candidates.length
-        ? { recorded: false, needsChoice: true, candidates: hit.candidates.map((c) => c.name), note: '品目が 1 つに決まりません。どれのことか本人に尋ねてください' }
-        : { recorded: false, note: `「${str(args['item'])}」という品目はありません。品目は在庫管理の画面で作れます` };
-    }
+    const hit = await itemFor(inv.service, ctx.tenantId, args);
+    if (!('item' in hit)) return { available: false, recorded: false, ...hit };
     const locs = await inv.service.locations(ctx.tenantId);
     const from = resolvePlace(locs, str(args['place']));
     const to = resolvePlace(locs, str(args['to']));
-    if (from === null) return { recorded: false, note: `場所「${str(args['place'])}」が 1 つに決まりません。場所: ${locs.map(placeName).join('・')}` };
-    if (kind === 'transfer' && !to) return { recorded: false, note: `移動の先が決まりません。場所: ${locs.map(placeName).join('・')}` };
+    if (from === null) return { available: false, recorded: false, reason: `場所「${str(args['place'])}」が 1 つに決まりません。場所: ${locs.map(placeName).join('・')}` };
+    if (kind === 'transfer' && !to) return { available: false, recorded: false, reason: `移動の先が決まりません。場所: ${locs.map(placeName).join('・')}` };
     if (kind === 'open') {
       // 使わずに開けた（第29.8.1節）。開けた 1 つの期限を返す
       const opened = await inv.service.openPack(ctx.tenantId, ctx.userId, {
         itemId: hit.item.id, ...(from ? { locationId: from.id } : {}), ...(str(args['lot']) ? { lot: str(args['lot']) } : {}), source: 'secretary',
       });
-      if (!opened.ok) return { recorded: false, reason: opened.error };
+      if (!opened.ok) return { available: false, recorded: false, reason: opened.error };
       const lot = opened.moves.find((m) => m.delta > 0);
       const row = lot ? (await inv.service.detail(ctx.tenantId, hit.item.id))?.stock.find((x) => x.lotId === lot.lotId) : undefined;
       return {
-        recorded: true, kind: MOVE_KIND_LABELS.open, item: opened.item.name, qty: formatQty(opened.item, lot?.delta ?? 0),
+        recorded: true, itemId: hit.item.id, kind: MOVE_KIND_LABELS.open, item: opened.item.name, qty: formatQty(opened.item, lot?.delta ?? 0),
         lot: lot?.lot ?? null, expiresAt: row?.expiresAt ?? null, availableNow: formatQty(opened.item, opened.item.available),
       };
     }
@@ -356,10 +409,10 @@ export const inventoryMove: Tool = {
       ...(kind === 'out' && ['sale', 'internal', 'disposal', 'other'].includes(str(args['purpose'])) ? { purpose: str(args['purpose']) as InventoryOutPurpose } : {}),
       reason: str(args['reason']), source: 'secretary',
     });
-    if (!res.ok) return { recorded: false, reason: res.error };
+    if (!res.ok) return { available: false, recorded: false, reason: res.error };
     const byLoc = new Map(locs.map((l) => [l.id, l]));
     return {
-      recorded: true, kind: MOVE_KIND_LABELS[kind as InventoryMoveKind], item: res.item.name,
+      recorded: true, itemId: hit.item.id, kind: MOVE_KIND_LABELS[kind as InventoryMoveKind], item: res.item.name,
       ...(res.moves[0]?.purpose ? { purpose: inventoryPurposeLabel(res.moves[0].purpose) } : {}),
       // 自動で開けた記録（開封）は数に入れず、開けたことだけ添える（第29.8.1節）
       qty: formatQty(res.item, res.moves.filter((m) => m.kind !== 'open').reduce((a, m) => a + Math.abs(m.delta), 0)),
@@ -518,7 +571,7 @@ export const inventoryReceiveSlip: Tool = {
   risk: 'write-internal',
   activityLabel: '納品書から入庫しています',
   helpText: '納品書の写真や PDF を読み取り、在庫の品目に当てはまる行を入庫にします。当てはまらない行は残します。誰にも送りません',
-  description: '納品書の画像・PDF（fileId）を読み取り、品目に照らせた行を入庫にする。結果は入庫にした行（recorded）と、照らせなかった行（unmatched。理由と候補）',
+  description: '納品書の画像・PDF（fileId）を読み取り、品目に照らせた行を入庫にする。結果は入庫にした行（received）と、照らせなかった行（unmatched。理由と候補の id・label。候補の id は inventory.move の itemId に渡せる）',
   args: {
     properties: {
       fileId: { type: 'string', description: '納品書の画像か PDF のファイル ID' },
@@ -526,18 +579,38 @@ export const inventoryReceiveSlip: Tool = {
     },
     required: ['fileId'],
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      recorded: rBool('納品書を読み取り、入庫の処理をしたか（照らせた行が無くても true）。false なら available も false で、理由は reason'),
+      supplier: opt(rStr('仕入先（読めなければ空）', { external: true })),
+      date: opt(rStr('納品書の日付（書かれたまま。読めなければ空）', { external: true })),
+      received: opt(rArr(rStr('入庫にした品目と数（例「トナー（黒）: 10 本（2 箱）」）'), '入庫にした行')),
+      unmatched: opt(rArr(rObj({
+        name: rStr('品名（無ければ品番かバーコード）', { external: true, label: true }),
+        qty: rNum('数（書かれた単位での数。読めなければ null）', { nullable: true }),
+        unit: rStr('単位（無ければ空）', { external: true }),
+        reason: rStr('入庫にしなかった理由'),
+        candidates: rArr(rObj({
+          id: rStr('品目の ID（inventory.move の itemId に渡せる）'),
+          label: rStr('品名', { label: true }),
+        }, '候補 1 つ'), '当てはまりそうな品目（無ければ空）'),
+      }, '入庫にしなかった行'), '入庫にしなかった行（品目に照らせない・数が読めない）')),
+      ...common('untrusted'),
+    },
+  },
   async invoke(args, ctx) {
     const inv = await inventoryOf(ctx);
     if (!inv) return UNAVAILABLE;
     const f = await slipFile(ctx, str(args['fileId']));
-    if ('error' in f) return { recorded: false, reason: f.error };
+    if ('error' in f) return { available: false, recorded: false, reason: f.error };
     const place = resolvePlace(await inv.service.locations(ctx.tenantId), str(args['place']));
     const res = await inv.service.receiveSlip(ctx.tenantId, ctx.userId, { bytes: f.bytes, mimeType: f.mimeType, sourceId: f.id }, place?.id);
-    if (!res.read.ok) return { recorded: false, reason: res.read.reason };
+    if (!res.read.ok) return { available: false, recorded: false, reason: res.read.reason };
     return {
       recorded: true, untrusted: true, supplier: res.read.supplier, date: res.read.date,
       received: res.recorded.map((r) => r.text),
-      unmatched: res.unmatched.map((u) => ({ name: u.line.name || u.line.sku || u.line.code, qty: u.line.qty, unit: u.line.unit, reason: u.reason, candidates: u.candidates.map((c) => c.name) })),
+      unmatched: res.unmatched.map((u) => ({ name: u.line.name || u.line.sku || u.line.code, qty: u.line.qty, unit: u.line.unit, reason: u.reason, candidates: u.candidates.map((c) => ({ id: c.id, label: c.name })) })),
     };
   },
 };
@@ -555,13 +628,15 @@ export const inventoryReserve: Tool = {
   description: [
     'action=hold: 品目（item）を数（qty）だけ、予約の日時（when。ISO 8601 か「2026-09-30 10:00」の形。今日の日付から計算）に取り置く。予約番号（booking）があれば入れる。',
     'action=cancel / use: 予約番号（booking）の取り置きを取り消す・使ったにする（使用の記録を足す）。',
-    'action=teach: 予約のメニュー（menu）で使う品目（item）と数（qty）を覚える。在庫を使わないメニューなら item を空にする。',
+    'action=teach: 予約のメニュー（menu）で使う品目（item）と数（qty）を覚える。在庫を使わないメニューなら item と itemId を空にする。',
+    '品目は itemId（inventory.search の itemId）か item で指す。1 つに決まらなければ candidates（id・label）を返すので、選んだ id を itemId に入れて呼び直す。',
     '予約した人の名前は入れない。',
   ].join(''),
   args: {
     properties: {
       action: { type: 'string', description: 'hold・cancel・use・teach', enum: ['hold', 'cancel', 'use', 'teach'] },
-      item: { type: 'string', description: '品目（品名・自社のコード・バーコード）' },
+      itemId: ITEM_ID_ARG,
+      item: { type: 'string', description: '品目（品名・自社のコード・バーコード）。itemId が無いときに使う' },
       qty: { type: 'number', description: '数（使う単位）' },
       when: { type: 'string', description: '予約の日時' },
       booking: { type: 'string', description: '予約番号' },
@@ -569,50 +644,63 @@ export const inventoryReserve: Tool = {
     },
     required: ['action'],
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      done: rBool('行えたか。false なら available も false で、理由は reason（品目が 1 つに決まらなければ candidates も）'),
+      booking: opt(rStr('予約番号（取り置き・取り消し・使った）')),
+      when: opt(rStr('予約の日時（ISO 8601。分からなければ null）', { nullable: true })),
+      action: opt(rStr('取り消し・使ったのどちらをしたか', { enum: ['使った', '取り消した'] })),
+      itemId: opt(ITEM_ID_RETURN),
+      item: opt(rStr('品名', { label: true })),
+      qty: opt(qtyText('取り置いた数・メニューで使う数')),
+      availableNow: opt({ ...qtyText('取り置いた後の使える数（品目が止められていれば null）'), nullable: true }),
+      menu: opt(rStr('覚えたメニューの名前')),
+      applied: opt(rNum('覚えたメニューを当てはめ直した予約の数')),
+      ...common('note', 'candidates'),
+    },
+  },
   async invoke(args, ctx) {
     const inv = await inventoryOf(ctx);
     if (!inv || !ctx.inventory?.bookings) return UNAVAILABLE;
-    if (!inv.settings.features.reserve) return { done: false, reason: '予約との引き当てを使っていません（管理者ページの拡張機能の在庫管理で入れられます）' };
+    if (!inv.settings.features.reserve) return { available: false, done: false, reason: '予約との引き当てを使っていません（管理者ページの拡張機能の在庫管理で入れられます）' };
     const bookings = ctx.inventory.bookings;
     const action = str(args['action']);
-    const findItem = async (): Promise<{ item: InventoryItemView } | { candidates: string[] }> => {
-      const hit = await resolveItem(inv.service, ctx.tenantId, str(args['item']));
-      return 'item' in hit ? { item: hit.item } : { candidates: hit.candidates.map((c) => c.name) };
-    };
     if (action === 'hold') {
-      const found = await findItem();
-      if (!('item' in found)) return { done: false, needsChoice: found.candidates.length > 0, candidates: found.candidates, note: '品目が 1 つに決まりません。どれか本人に尋ねてください' };
+      const found = await itemFor(inv.service, ctx.tenantId, args);
+      if (!('item' in found)) return { available: false, done: false, ...found };
       const qty = typeof args['qty'] === 'number' ? args['qty'] : Number(args['qty'] ?? 1);
       const res = await bookings.hold(ctx.tenantId, ctx.userId, {
         itemId: found.item.id, qty, startsAt: toInstant(str(args['when'])), externalId: str(args['booking']) || undefined,
         menu: str(args['menu']) || undefined, source: 'secretary',
       });
-      if ('error' in res) return { done: false, reason: res.error };
+      if ('error' in res) return { available: false, done: false, reason: res.error };
       const [view] = (await inv.service.list(ctx.tenantId)).filter((i) => i.id === found.item.id);
-      return { done: true, booking: res.externalId, when: res.startsAt, item: found.item.name, qty: formatQty(found.item, qty), availableNow: view ? formatQty(view, view.available) : null };
+      return { done: true, booking: res.externalId, when: res.startsAt, itemId: found.item.id, item: found.item.name, qty: formatQty(found.item, qty), availableNow: view ? formatQty(view, view.available) : null };
     }
     if (action === 'cancel' || action === 'use') {
       const ref = str(args['booking']);
       const b = (await bookings.list(ctx.tenantId, { limit: 1000 })).find((x) => x.externalId === ref && x.status === 'booked');
-      if (!b) return { done: false, reason: `予約番号「${ref}」の取り置きが見つかりません` };
+      if (!b) return { available: false, done: false, reason: `予約番号「${ref}」の取り置きが見つかりません` };
       const res = action === 'use' ? await bookings.consume(ctx.tenantId, ctx.userId, b.id) : await bookings.cancel(ctx.tenantId, b.id);
-      if ('error' in res) return { done: false, reason: res.error };
+      if ('error' in res) return { available: false, done: false, reason: res.error };
       return { done: true, booking: ref, action: action === 'use' ? '使った' : '取り消した' };
     }
     if (action === 'teach') {
       const menu = str(args['menu']);
-      if (!menu) return { done: false, reason: 'メニューの名前を入れてください' };
-      if (!str(args['item'])) {
+      if (!menu) return { available: false, done: false, reason: 'メニューの名前を入れてください' };
+      if (!str(args['item']) && !str(args['itemId'])) {
         const n = await bookings.teachMenu(ctx.tenantId, ctx.userId, menu, []);
         return { done: true, menu, note: '在庫を使わないメニューとして覚えました', applied: n };
       }
-      const found = await findItem();
-      if (!('item' in found)) return { done: false, needsChoice: found.candidates.length > 0, candidates: found.candidates };
-      const qty = typeof args['qty'] === 'number' ? args['qty'] : Number(args['qty'] ?? 1);
-      const n = await bookings.teachMenu(ctx.tenantId, ctx.userId, menu, [{ itemId: found.item.id, qty: qty > 0 ? qty : 1 }]);
-      return { done: true, menu, item: found.item.name, qty, applied: n };
+      const found = await itemFor(inv.service, ctx.tenantId, args);
+      if (!('item' in found)) return { available: false, done: false, ...found };
+      const asked = typeof args['qty'] === 'number' ? args['qty'] : Number(args['qty'] ?? 1);
+      const qty = asked > 0 ? asked : 1;
+      const n = await bookings.teachMenu(ctx.tenantId, ctx.userId, menu, [{ itemId: found.item.id, qty }]);
+      return { done: true, menu, itemId: found.item.id, item: found.item.name, qty: formatQty(found.item, qty), applied: n };
     }
-    return { done: false, reason: 'action は hold・cancel・use・teach のどれかです' };
+    return { available: false, done: false, reason: 'action は hold・cancel・use・teach のどれかです' };
   },
 };
 
@@ -715,33 +803,41 @@ export const inventoryMarkDiscontinued: Tool = {
   helpText: '仕入先からの終売の知らせをもとに、品目に「終売」の印を付けます（外すのは管理者だけ）。発注や品目の停止はしません',
   description: [
     '品目に終売の見込みを付ける。仕入先から届いた終売・販売終了・生産終了の知らせ（本人が渡したメール・写真・文書）に書いてあるときだけ使う。推測で付けない。',
-    'item は品名・自社のコード・バーコード。status は planned（これから終売）か ended（もう終売）。date は終売の日（YYYY-MM-DD。書いてなければ省く）。successor は後継品の名前（書いてあれば）。',
+    '品目は itemId（inventory.search の itemId）か item（品名・自社のコード・バーコード）で指す。1 つに決まらなければ candidates（id・label）を返す。',
+    'status は planned（これから終売）か ended（もう終売）。date は終売の日（YYYY-MM-DD。書いてなければ省く）。successor は後継品の名前（書いてあれば）。',
     'source は知らせの出どころ（例: 「〇〇商事からの知らせ」）。clear を true にすると「終売ではない」として外す（管理者だけ）。',
   ].join(''),
   args: {
     properties: {
-      item: { type: 'string', description: '品目（品名・自社のコード・バーコード）' },
+      itemId: ITEM_ID_ARG,
+      item: { type: 'string', description: '品目（品名・自社のコード・バーコード）。itemId が無いときに使う' },
       status: { type: 'string', description: '終売の状態', enum: ['planned', 'ended'] },
       date: { type: 'string', description: '終売の日（YYYY-MM-DD）' },
       successor: { type: 'string', description: '後継品の名前' },
       source: { type: 'string', description: '知らせの出どころ' },
       clear: { type: 'boolean', description: '「終売ではない」として外す' },
     },
-    required: ['item'],
+  },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      recorded: rBool('印を付けた（外した）か。false なら available も false で、理由は reason（品目が 1 つに決まらなければ candidates も）'),
+      itemId: opt(ITEM_ID_RETURN),
+      item: opt(rStr('品名', { label: true })),
+      discontinued: opt(rStr('付けた終売の見込み（例「終売予定（2027-03-31）。後継品: …」）')),
+      cleared: opt(rBool('「終売ではない」として外したか')),
+      ...common('candidates'),
+    },
   },
   async invoke(args, ctx) {
     const inv = await inventoryOf(ctx);
     if (!inv) return UNAVAILABLE;
-    const hit = await resolveItem(inv.service, ctx.tenantId, str(args['item']).slice(0, 100));
-    if (!('item' in hit)) {
-      return hit.candidates.length
-        ? { recorded: false, needsChoice: true, candidates: hit.candidates.map((c) => c.name), note: '品目が 1 つに決まりません。どれのことか本人に尋ねてください' }
-        : { recorded: false, note: `「${str(args['item'])}」という品目はありません` };
-    }
+    const hit = await itemFor(inv.service, ctx.tenantId, args);
+    if (!('item' in hit)) return { available: false, recorded: false, ...hit };
     if (args['clear'] === true) {
-      if (!(await isAdminUser(ctx))) return { recorded: false, note: '終売の印を外せるのは、在庫管理を使える管理者だけです' };
+      if (!(await isAdminUser(ctx))) return { available: false, recorded: false, reason: '終売の印を外せるのは、在庫管理を使える管理者だけです' };
       const r = await inv.service.dismissDiscontinued(ctx.tenantId, ctx.userId, hit.item.id);
-      return 'error' in r ? { recorded: false, note: r.error } : { recorded: true, item: hit.item.name, cleared: true };
+      return 'error' in r ? { available: false, recorded: false, reason: r.error } : { recorded: true, itemId: hit.item.id, item: hit.item.name, cleared: true };
     }
     const status = str(args['status']) === 'ended' ? 'ended' : 'planned';
     const date = toDate(str(args['date']));
@@ -750,7 +846,7 @@ export const inventoryMarkDiscontinued: Tool = {
       source: (str(args['source']) || '仕入先からの知らせ').slice(0, 60), checkedAt: new Date().toISOString(),
     } as const;
     const r = await inv.service.markDiscontinued(ctx.tenantId, ctx.userId, hit.item.id, d);
-    return 'error' in r ? { recorded: false, note: r.error } : { recorded: true, item: hit.item.name, discontinued: discontinuedText(d) };
+    return 'error' in r ? { available: false, recorded: false, reason: r.error } : { recorded: true, itemId: hit.item.id, item: hit.item.name, discontinued: discontinuedText(d) };
   },
 };
 
@@ -803,16 +899,27 @@ export const inventoryRecordOrder: Tool = {
   activityLabel: '発注を記録しています',
   helpText: '発注したことを記録し、届くまで入荷待ちにします（社内の記録だけで、仕入先には何も送りません）',
   description: [
-    '本人が「〇〇を発注した」と話したとき、発注を入荷待ちとして記録する。item は品目、qty は数、unit は unit（使う単位）か pack（仕入れの単位）。',
+    '本人が「〇〇を発注した」と話したとき、発注を入荷待ちとして記録する。品目は itemId（inventory.search の itemId）か item で指す（1 つに決まらなければ candidates（id・label）を返す）。qty は数、unit は unit（使う単位）か pack（仕入れの単位）。',
     'supplier は仕入先の名前（省けば品目の仕入先）。cancel に発注番号を入れると、その発注を取り消す（社内の記録だけ）。発注していないのに記録しない。',
   ].join(''),
   args: {
     properties: {
-      item: { type: 'string', description: '品目（品名・自社のコード・バーコード）' },
+      itemId: ITEM_ID_ARG,
+      item: { type: 'string', description: '品目（品名・自社のコード・バーコード）。itemId が無いときに使う' },
       qty: { type: 'number', description: '数' },
       unit: { type: 'string', description: 'unit か pack', enum: ['unit', 'pack'] },
       supplier: { type: 'string', description: '仕入先の名前' },
       cancel: { type: 'string', description: '取り消す発注番号' },
+    },
+  },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      recorded: rBool('記録した（取り消した）か。false なら available も false で、理由は reason（品目が 1 つに決まらなければ candidates も）'),
+      itemId: opt(ITEM_ID_RETURN),
+      order: opt(ORDER_RETURN),
+      cancelled: opt(ORDER_RETURN),
+      ...common('candidates'),
     },
   },
   async invoke(args, ctx) {
@@ -820,25 +927,21 @@ export const inventoryRecordOrder: Tool = {
     if (!inv) return UNAVAILABLE;
     if (str(args['cancel'])) {
       const o = (await inv.service.orders(ctx.tenantId, { open: true })).find((x) => x.number === str(args['cancel']).trim());
-      if (!o) return { recorded: false, note: `発注番号「${str(args['cancel'])}」の閉じていない発注はありません` };
+      if (!o) return { available: false, recorded: false, reason: `発注番号「${str(args['cancel'])}」の閉じていない発注はありません` };
       const r = await inv.service.cancelOrder(ctx.tenantId, ctx.userId, o.id);
-      return 'error' in r ? { recorded: false, note: r.error } : { recorded: true, cancelled: orderView(r) };
+      return 'error' in r ? { available: false, recorded: false, reason: r.error } : { recorded: true, cancelled: orderView(r) };
     }
-    const hit = await resolveItem(inv.service, ctx.tenantId, str(args['item']).slice(0, 100));
-    if (!('item' in hit)) {
-      return hit.candidates.length
-        ? { recorded: false, needsChoice: true, candidates: hit.candidates.map((c) => c.name), note: '品目が 1 つに決まりません。どれのことか本人に尋ねてください' }
-        : { recorded: false, note: `「${str(args['item'])}」という品目はありません` };
-    }
+    const hit = await itemFor(inv.service, ctx.tenantId, args);
+    if (!('item' in hit)) return { available: false, recorded: false, ...hit };
     const suppliers = await inv.service.suppliers(ctx.tenantId);
     const name = str(args['supplier']).trim();
     const supplier = name ? suppliers.find((x) => x.name.includes(name) || name.includes(x.name)) : suppliers.find((x) => x.id === hit.item.supplierId);
-    if (!supplier) return { recorded: false, note: name ? `仕入先「${name}」が見つかりません` : `${hit.item.name} の仕入先が決まっていません。どこに発注したか本人に尋ねてください` };
+    if (!supplier) return { available: false, recorded: false, reason: name ? `仕入先「${name}」が見つかりません` : `${hit.item.name} の仕入先が決まっていません。どこに発注したかを教えてください` };
     let qty = typeof args['qty'] === 'number' ? args['qty'] : Number(args['qty']);
-    if (!Number.isFinite(qty) || qty <= 0) return { recorded: false, note: '発注した数を本人に尋ねてください' };
+    if (!Number.isFinite(qty) || qty <= 0) return { available: false, recorded: false, reason: '発注した数が分かりません。数を教えてください' };
     if (str(args['unit']) === 'pack' && hit.item.packSize) qty *= hit.item.packSize;
     const r = await inv.service.createOrder(ctx.tenantId, ctx.userId, { supplierId: supplier.id, lines: [{ itemId: hit.item.id, qty }], status: 'ordered' });
-    return 'error' in r ? { recorded: false, note: r.error } : { recorded: true, order: orderView(r) };
+    return 'error' in r ? { available: false, recorded: false, reason: r.error } : { recorded: true, itemId: hit.item.id, order: orderView(r) };
   },
 };
 

@@ -30,6 +30,13 @@ export const BUILDER_TOOL_CATALOG: readonly string[] = [
   // 下書き（段 A で足したもの）
   'drive.create_folder', 'docs.draft', 'sheets.draft', 'slides.create', 'document.create', 'docx.render', 'docx.redline',
   'pdf.render', 'sheet.render',
+  // 下書き・社内に書く（段 B2。業務の記録に書く・書類の下書きを作る。発行（お金を確定する）はしない。仕様書 第54.4.4節）
+  'contacts.save', 'contacts.google_push',
+  'inventory.move', 'inventory.record_order', 'inventory.reserve', 'inventory.receive_slip', 'inventory.mark_discontinued',
+  'inquiries.record', 'inquiries.reply_draft', 'contracts.register', 'contracts.update', 'members.points',
+  'sales.record_order', 'sales.update_order', 'sales.import_order', 'sales.create_document', 'sales.revise',
+  'quote.create', 'quote.revise', 'quote.lost',
+  'library.add', 'library.update', 'library.share', 'library.forget_mail', 'library.knowledge', 'subsidies.mark',
   // 社内に書く
   'tasks.create', 'tasks.complete', 'memo.add', 'notification.send', 'sheets.append', 'docs.append',
   // 社内に書く（段 A で足したもの）

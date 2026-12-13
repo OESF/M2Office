@@ -129,6 +129,21 @@ const ORDER_BRIEF: ReturnSpec = rObj({
   next: opt(rStr('次にやること（無ければ null）', { nullable: true })),
 }, '受注 1 件');
 
+/** 書類を作った・訂正版を作ったときの返し方（`sales.create_document`・`sales.revise`。仕様書 第54.4.2節）。 */
+const DOC_MADE: Record<string, ReturnSpec> = {
+  created: rBool('作れたか。false なら理由は reason'),
+  ...DOC_BRIEF.properties!,
+  fileId: rStr('書類の PDF のファイルの ID（file.read_text・gmail.send の添付に渡す。無ければ null）', { nullable: true }),
+  ...common('note'),
+};
+
+/** 受注を入れた・取り込んだときの返し方（`sales.record_order`・`sales.import_order`。仕様書 第54.4.2節）。 */
+const ORDER_SAVED: Record<string, ReturnSpec> = {
+  imported: rBool('受注にしたか。false なら理由は reason（同じ注文がもう受注にあるときは duplicate と、その受注の order）'),
+  duplicate: opt(rBool('true なら、同じ注文がもう受注にあるので作らなかった（order がその受注）')),
+  order: rObj(ORDER_BRIEF.properties, '作った受注（duplicate なら、もうあった受注）'),
+};
+
 /** 日本時間の今日。 */
 const jstDay = () => new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
 
@@ -141,12 +156,36 @@ async function findDoc(service: SalesDocService, ctx: ToolContext, ref: string):
   return list.sort((a, b) => b.version - a.version)[0] ?? null;
 }
 
-/** 番号か ID から受注を引く。 */
-async function findOrder(service: SalesDocService, ctx: ToolContext, ref: string): Promise<SalesOrder | null> {
+/** 受注の候補 1 つ（共通の `candidates` の形。仕様書 第54.4.2節）。 */
+const orderCandidate = (o: SalesOrder) => ({ id: o.id, label: `${o.number}（${o.party.name}${o.orderedOn ? `・${o.orderedOn}` : ''}）` });
+
+/**
+ * 受注番号・相手の注文番号・受注の ID から受注を引く。
+ *
+ * @returns 見つからなければ `null`。相手の注文番号が、いくつもの受注に当たれば候補（受注の ID か受注番号で指し直してもらう）
+ */
+async function findOrder(service: SalesDocService, ctx: ToolContext, ref: string): Promise<{ order: SalesOrder } | { candidates: { id: string; label: string }[] } | null> {
   if (!ref) return null;
-  if (ref.startsWith('so-')) return (await service.getOrder(who(ctx), ref))?.order ?? null;
-  return (await service.listOrders(who(ctx), { search: ref })).find((o) => o.number === ref || o.customerRef === ref) ?? null;
+  if (ref.startsWith('so-')) {
+    const o = (await service.getOrder(who(ctx), ref))?.order;
+    return o ? { order: o } : null;
+  }
+  const list = await service.listOrders(who(ctx), { search: ref });
+  const byNumber = list.find((o) => o.number === ref);
+  if (byNumber) return { order: byNumber };
+  const byRef = list.filter((o) => o.customerRef === ref);
+  if (byRef.length > 1) return { candidates: byRef.slice(0, 10).map(orderCandidate) };
+  return byRef[0] ? { order: byRef[0] } : null;
 }
+
+/** 受注が 1 つに決まらなかったときの理由。 */
+const orderAmbiguous = (ref: string) => `相手の注文番号 ${ref} の受注がいくつもあります（受注の ID か受注番号で指してください）`;
+
+/**
+ * 書く道具の、行えなかった結果（仕様書 第54.4.2節）。道具の印（`created`・`imported` など）を false にし、理由を `reason` に入れる。
+ * `available: false` も付ける（実行の記録が失敗として読む。第49.7節）
+ */
+const failed = (flag: string, reason: string) => ({ available: false, [flag]: false, reason });
 
 /** 成果物を残す（承認の画面の「判断するもの」に出る。第9.3.3節）。 */
 async function artifact(ctx: ToolContext, d: SalesDocument): Promise<void> {
@@ -180,20 +219,21 @@ export const salesCreateDocument: Tool = {
   description: [
     '書類を作る。kind は purchase_order（注文書）・delivery（納品書）・invoice（請求書）・receipt（領収書）・acknowledgement（注文請書。受けた注文の写しを相手に送る書類。orderNumber から作る）。',
     '品目（items）は { name, code, quantity, unit, unitPrice, taxCategory, discount } の配列。**金額・消費税・合計を自分で計算しない**（ツールが計算する）。単価が分からなければ unitPrice を空にする。taxCategory は消費税の区分で、standard（標準 10%）・food（飲食料品。軽減税率）・news（定期購読の新聞。軽減税率）・exempt（対象外: 対価の無い会費・寄付・印紙・切手など）。酒類・外食・ケータリングは standard。税率の数は渡さない（取引の日の税率をツールが当てる）。分からなければ空にする（ツールが品名から決める）。',
-    '受注から作るときは orderNumber（S-…）。請求書で納品書をまとめるときは deliveryNumbers（D-… の配列）か、取引先の未請求の納品書をまとめるなら collectFor に取引先の名前。',
-    '領収書は invoiceNumber（I-…）。一部の入金なら amount に受け取った額（税込）。下書きを直すときは documentId にその書類を渡し、直す項目だけを渡す。',
+    '受注から作るときは orderNumber（S-… か sales.orders の結果の orderId）。請求書で納品書をまとめるときは deliveryNumbers（D-… か sales.documents の結果の documentId の配列）か、取引先の未請求の納品書をまとめるなら collectFor に取引先の名前。',
+    '領収書は invoiceNumber（I-… か sales.documents の結果の documentId）。一部の入金なら amount に受け取った額（税込）。下書きを直すときは documentId にその書類（sales.documents の結果の documentId か番号）を渡し、直す項目だけを渡す。',
+    '受注がいくつも当たれば、作らずに candidates（id・label）を返すので、選んだ id を orderNumber に入れて呼び直す。',
   ].join(''),
   args: {
     properties: {
       kind: { type: 'string', description: 'purchase_order・delivery・invoice・receipt・acknowledgement' },
-      documentId: { type: 'string', description: '直す下書きの書類（documentId か番号）' },
+      documentId: { type: 'string', description: '直す下書きの書類。書類の ID（sales.documents の結果の documentId）か番号' },
       ...PARTY_ARGS,
       subject: { type: 'string', description: '件名（請求書の「〇〇の件」、領収書の但し書き）' },
       items: { type: 'array', description: '品目。{ name, code, quantity, unit, unitPrice, taxCategory, discount } の配列。taxCategory は standard・food・news・exempt' },
-      orderNumber: { type: 'string', description: 'つなぐ受注の番号（S-…）' },
-      deliveryNumbers: { type: 'array', description: '請求書にまとめる納品書の番号（D-…）' },
+      orderNumber: { type: 'string', description: 'つなぐ受注。受注番号（S-…）・相手の注文番号か、受注の ID（sales.orders の結果の orderId）' },
+      deliveryNumbers: { type: 'array', description: '請求書にまとめる納品書。番号（D-…）か書類の ID（sales.documents の結果の documentId）の配列' },
       collectFor: { type: 'string', description: '請求書: この取引先の未請求の納品書をまとめる' },
-      invoiceNumber: { type: 'string', description: '領収書: 元の請求書の番号（I-…）' },
+      invoiceNumber: { type: 'string', description: '領収書: 元の請求書。番号（I-…）か書類の ID（sales.documents の結果の documentId）' },
       amount: { type: 'number', description: '領収書: 受け取った額（税込。一部の入金のとき）' },
       dueOn: { type: 'string', description: '支払期限（請求書）・納期（注文書）。YYYY-MM-DD' },
       terms: { type: 'string', description: '支払い条件・納品場所などの条件' },
@@ -201,16 +241,25 @@ export const salesCreateDocument: Tool = {
     },
     required: ['kind'],
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      ...DOC_MADE,
+      ...common('candidates'),
+      next: opt(rStr('下書きのとき: 次にすること（発行は承認の後）')),
+      warning: opt(rStr('示すこと（単価の無い品目・外した納品書・登録番号が無いなど）')),
+    },
+  },
   async invoke(args, ctx) {
     const service = await serviceOf(ctx);
-    if (!service) return UNAVAILABLE;
+    if (!service) return failed('created', UNAVAILABLE.reason);
     const kind = kindOf(args['kind']);
-    if (!kind) return { available: false, created: false, reason: 'kind は purchase_order・delivery・invoice・receipt・acknowledgement のどれかです' };
+    if (!kind) return failed('created', 'kind は purchase_order・delivery・invoice・receipt・acknowledgement のどれかです');
     const input: CreateDocInput = { kind };
     const docRef = str(args['documentId'], 80);
     if (docRef) {
       const d = await findDoc(service, ctx, docRef);
-      if (!d) return { available: false, created: false, reason: `書類 ${docRef} が見つかりません` };
+      if (!d) return failed('created', `書類 ${docRef} が見つかりません`);
       input.documentId = d.id;
     }
     const party = partyOf(args);
@@ -221,8 +270,9 @@ export const salesCreateDocument: Tool = {
     const orderRef = str(args['orderNumber'], 80);
     if (orderRef) {
       const o = await findOrder(service, ctx, orderRef);
-      if (!o) return { available: false, created: false, reason: `受注 ${orderRef} が見つかりません` };
-      input.orderId = o.id;
+      if (!o) return failed('created', `受注 ${orderRef} が見つかりません`);
+      if ('candidates' in o) return { ...failed('created', orderAmbiguous(orderRef)), candidates: o.candidates };
+      input.orderId = o.order.id;
     }
     const deliveries = Array.isArray(args['deliveryNumbers']) ? args['deliveryNumbers'].map((x) => str(x, 40)).filter(Boolean).slice(0, 50) : [];
     if (deliveries.length) {
@@ -231,20 +281,20 @@ export const salesCreateDocument: Tool = {
         const d = await findDoc(service, ctx, n);
         if (d) input.deliveryIds.push(d.id);
       }
-      if (input.deliveryIds.length === 0) return { available: false, created: false, reason: '納品書が見つかりません' };
+      if (input.deliveryIds.length === 0) return failed('created', '納品書が見つかりません');
     }
     if (str(args['collectFor'])) input.collectFor = str(args['collectFor'], 100);
     const invRef = str(args['invoiceNumber'], 80);
     if (invRef) {
       const inv = await findDoc(service, ctx, invRef);
-      if (!inv) return { available: false, created: false, reason: `請求書 ${invRef} が見つかりません` };
+      if (!inv) return failed('created', `請求書 ${invRef} が見つかりません`);
       input.invoiceId = inv.id;
     }
     const amount = numOf(args['amount']);
     if (amount) input.amount = amount;
     for (const k of ['dueOn', 'terms', 'notes'] as const) if (str(args[k])) input[k] = str(args[k], 400);
     const r = await service.createDocument(who(ctx), input, ctx.runId);
-    if ('error' in r) return { available: false, created: false, reason: r.error };
+    if ('error' in r) return failed('created', r.error);
     await artifact(ctx, r.doc);
     return {
       created: true, ...briefDoc(r.doc), fileId: r.doc.fileId,
@@ -265,10 +315,10 @@ export const salesRevise: Tool = {
   risk: 'draft',
   activityLabel: '書類の訂正版を作っています',
   helpText: '発行した書類を消さずに、同じ番号の訂正版を作ります。注文書・請求書・領収書の訂正版は、あなたの確認の後に発行します',
-  description: '発行した書類の訂正版を作る。number に書類の番号（I-… など）、直す項目だけを渡す（items を渡すと品目をすべて置き換える。金額は自分で計算しない）',
+  description: '発行した書類の訂正版を作る。number に書類の番号（I-… など）か書類の ID（sales.documents の結果の documentId）、直す項目だけを渡す（items を渡すと品目をすべて置き換える。金額は自分で計算しない）',
   args: {
     properties: {
-      number: { type: 'string', description: '訂正する書類の番号（I-… など）か documentId' },
+      number: { type: 'string', description: '訂正する書類。番号（I-… など）か書類の ID（sales.documents の結果の documentId）' },
       ...PARTY_ARGS,
       subject: { type: 'string', description: '件名' },
       items: { type: 'array', description: '品目（すべて置き換える）' },
@@ -278,11 +328,13 @@ export const salesRevise: Tool = {
     },
     required: ['number'],
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: DOC_MADE },
   async invoke(args, ctx) {
     const service = await serviceOf(ctx);
-    if (!service) return UNAVAILABLE;
+    if (!service) return failed('created', UNAVAILABLE.reason);
     const d = await findDoc(service, ctx, str(args['number'], 80));
-    if (!d) return { available: false, created: false, reason: '書類が見つかりません' };
+    if (!d) return failed('created', '書類が見つかりません');
     const items = itemsFrom(args['items']);
     const party = partyOf(args);
     const r = await service.revise(who(ctx), d.id, {
@@ -291,7 +343,7 @@ export const salesRevise: Tool = {
       ...(str(args['dueOn']) ? { dueOn: str(args['dueOn'], 10) } : {}), ...(str(args['terms']) ? { terms: str(args['terms'], 120) } : {}),
       ...(str(args['notes']) ? { notes: str(args['notes'], 400) } : {}),
     }, ctx.runId);
-    if ('error' in r) return { available: false, created: false, reason: r.error };
+    if ('error' in r) return failed('created', r.error);
     await artifact(ctx, r.doc);
     return { created: true, ...briefDoc(r.doc), fileId: r.doc.fileId, ...(r.notes.length ? { note: r.notes.join('。') } : {}) };
   },
@@ -454,23 +506,26 @@ export const salesImportOrder: Tool = {
   helpText: '受け取った注文書を読み、受注として整理します。金額の食い違いや見積との違いは印を付けてお知らせします',
   description: [
     '受け取った注文書を受注にする。fileId に注文書のファイル（同じ取引先の見積書があればツールがつなぐ）。',
-    '見積書から受注にするときは quoteNumber（Q-…）。「この前の見積でお願いします」のように番号が分からなければ quoteParty に取引先の名前（いちばん新しい提出済みの見積書から作る）',
+    '見積書から受注にするときは quoteNumber（Q-… か quote.search の結果の quoteId）。「この前の見積でお願いします」のように番号が分からなければ quoteParty に取引先の名前（いちばん新しい提出済みの見積書から作る）',
   ].join(''),
   args: {
     properties: {
-      fileId: { type: 'string', description: '注文書のファイルの ID' }, quoteNumber: { type: 'string', description: '見積書の番号（Q-…）' },
+      fileId: { type: 'string', description: '注文書のファイルの ID' },
+      quoteNumber: { type: 'string', description: '受注にする見積書。見積番号（Q-…）か見積書の ID（quote.search の結果の quoteId）' },
       quoteParty: { type: 'string', description: 'この取引先のいちばん新しい提出済みの見積書から受注にする' },
     },
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { ...ORDER_SAVED, linked: opt(rBool('duplicate のとき: 手で入れた受注に、この注文書をつないだか')) } },
   async invoke(args, ctx) {
     const service = await serviceOf(ctx);
-    if (!service) return UNAVAILABLE;
+    if (!service) return failed('imported', UNAVAILABLE.reason);
     const fileId = str(args['fileId'], 80);
     const quote = str(args['quoteNumber'], 40);
     const quoteParty = str(args['quoteParty'], 100);
     const r = fileId ? await service.importOrder(who(ctx), fileId, 'secretary') : quote ? await service.orderFromQuote(who(ctx), quote)
       : quoteParty ? await service.orderFromLatestQuote(who(ctx), quoteParty) : { error: '注文書のファイルか見積書を渡してください' };
-    if ('error' in r) return { imported: false, reason: r.error };
+    if ('error' in r) return failed('imported', r.error);
     return r.duplicate
       ? { imported: false, duplicate: true, linked: !!r.linked, reason: r.linked ? `手で入れた受注 ${r.order.number} に、この注文書をつなぎました` : `同じ注文がもう受注 ${r.order.number} にあります`, order: briefOrder(r.order) }
       : { imported: true, order: briefOrder(r.order) };
@@ -502,15 +557,17 @@ export const salesRecordOrder: Tool = {
     },
     required: ['party', 'items'],
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: ORDER_SAVED },
   async invoke(args, ctx) {
     const service = await serviceOf(ctx);
-    if (!service) return UNAVAILABLE;
+    if (!service) return failed('imported', UNAVAILABLE.reason);
     const r = await service.recordOrder(who(ctx), {
       party: str(args['party'], 100), person: str(args['person'], 40), items: itemsFrom(args['items']),
       dueOn: str(args['dueOn'], 10), orderedOn: str(args['orderedOn'], 10), customerRef: str(args['customerRef'], 60),
       deliverTo: str(args['deliverTo'], 120), terms: str(args['terms'], 80), notes: str(args['notes'], 300),
     }, 'secretary');
-    if ('error' in r) return { imported: false, reason: r.error };
+    if ('error' in r) return failed('imported', r.error);
     return r.duplicate
       ? { imported: false, duplicate: true, reason: `同じ注文がもう受注 ${r.order.number} にあります`, order: briefOrder(r.order) }
       : { imported: true, order: briefOrder(r.order) };
@@ -564,30 +621,45 @@ export const salesUpdateOrder: Tool = {
   risk: 'write-internal',
   activityLabel: '受注を直しています',
   helpText: '受注の納期・品目などを直す、または取り消します（社内の記録だけ）',
-  description: '受注を直す。number に受注番号（S-…）か相手の注文番号。直す項目だけを渡す（dueOn・orderedOn は YYYY-MM-DD、items は品目をすべて置き換える）。取り消すなら cancelReason に理由',
+  description: '受注を直す。number に受注番号（S-…）・相手の注文番号か受注の ID（sales.orders の結果の orderId）。直す項目だけを渡す（dueOn・orderedOn は YYYY-MM-DD、items は品目をすべて置き換える）。取り消すなら cancelReason に理由。'
+    + '相手の注文番号がいくつもの受注に当たれば、直さずに candidates（id・label）を返すので、選んだ id を number に入れて呼び直す',
   args: {
     properties: {
-      number: { type: 'string', description: '受注番号か相手の注文番号' }, dueOn: { type: 'string', description: '納期' },
+      number: { type: 'string', description: '直す受注。受注番号（S-…）・相手の注文番号か、受注の ID（sales.orders の結果の orderId）' }, dueOn: { type: 'string', description: '納期' },
       orderedOn: { type: 'string', description: '注文日' }, customerRef: { type: 'string', description: '相手の注文番号' },
       deliverTo: { type: 'string', description: '納品先' }, terms: { type: 'string', description: '支払い条件' },
       items: { type: 'array', description: '品目（すべて置き換える）' }, cancelReason: { type: 'string', description: '取り消すときの理由' },
     },
     required: ['number'],
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      updated: rBool('直せたか（取り消せたか）。false なら理由は reason'),
+      cancelled: opt(rBool('true なら、受注を取り消した（orderId・number だけを返す）')),
+      orderId: opt(rStr('取り消した受注の ID')),
+      number: opt(rStr('取り消した受注の番号（S-…）', { label: true })),
+      order: opt(rObj(ORDER_BRIEF.properties, '直した後の受注')),
+      ...common('candidates'),
+    },
+  },
   async invoke(args, ctx) {
     const service = await serviceOf(ctx);
-    if (!service) return UNAVAILABLE;
-    const o = await findOrder(service, ctx, str(args['number'], 80));
-    if (!o) return { updated: false, reason: '受注が見つかりません' };
+    if (!service) return failed('updated', UNAVAILABLE.reason);
+    const ref = str(args['number'], 80);
+    const found = await findOrder(service, ctx, ref);
+    if (!found) return failed('updated', '受注が見つかりません');
+    if ('candidates' in found) return { ...failed('updated', orderAmbiguous(ref)), candidates: found.candidates };
+    const o = found.order;
     if (str(args['cancelReason'])) {
       const problem = await service.cancelOrder(who(ctx), o.id, str(args['cancelReason'], 200));
-      return problem ? { updated: false, reason: problem } : { updated: true, cancelled: true, number: o.number };
+      return problem ? failed('updated', problem) : { updated: true, cancelled: true, orderId: o.id, number: o.number };
     }
     const body: Record<string, unknown> = {};
     for (const k of ['dueOn', 'orderedOn', 'customerRef', 'deliverTo', 'terms']) if (str(args[k])) body[k] = str(args[k], 120);
     if (Array.isArray(args['items'])) body['items'] = args['items'];
     const problem = await service.updateOrder(who(ctx), o.id, body);
-    if (problem) return { updated: false, reason: problem };
+    if (problem) return failed('updated', problem);
     return { updated: true, order: briefOrder((await service.getOrder(who(ctx), o.id))!.order) };
   },
 };

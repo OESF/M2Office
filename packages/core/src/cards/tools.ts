@@ -302,6 +302,18 @@ export const contactsSave: Tool = {
       cardId: { type: 'string', description: '受け取った日を直す名刺（contacts.get の exchanges の cardId）。省くと呼んだ人のいちばん新しい名刺' },
     },
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      saved: rBool('登録した（直した）か。false なら available も false で、理由は reason'),
+      contactId: opt(CONTACT_MAIN_RETURN.contactId),
+      receivedOn: opt(rStr('直した受け取った日（YYYY-MM-DD。直したときだけ）')),
+      name: opt(cardText('登録した名刺の氏名（新しく登録したときだけ。無ければ空）', { label: true })),
+      company: opt(cardText('登録した名刺の会社名（新しく登録したときだけ。無ければ空）')),
+      scope: opt(rStr('登録した名刺の範囲（新しく登録したときだけ）', { enum: ['自分だけ', '会社で共有'] })),
+      ...common('untrusted'),
+    },
+  },
   async invoke(args, ctx) {
     const cards = await cardsOf(ctx);
     if (!cards) return UNAVAILABLE;
@@ -315,22 +327,22 @@ export const contactsSave: Tool = {
         // 受け取った日は、呼んだ人が受け取った名刺のものだけを直す（第27.3節）
         const mine = (await cards.store.listCardsOfContact(who, contactId)).filter((x) => x.status === 'done' && x.ownerUserId === ctx.userId);
         const target = str(args['cardId']) ? mine.find((x) => x.id === str(args['cardId'])) : mine[0];
-        if (!target) return { saved: false, reason: 'あなたが受け取った、この人の名刺が見つかりません' };
+        if (!target) return { available: false, saved: false, reason: 'あなたが受け取った、この人の名刺が見つかりません' };
         const err = await cards.service.setReceivedOn(who, target.id, receivedOn);
-        if (err) return { saved: false, reason: err };
+        if (err) return { available: false, saved: false, reason: err };
         if (Object.keys(fields).length === 0 && !('note' in note)) return { saved: true, contactId, receivedOn };
       }
       const ok = await cards.service.updateFields(who, contactId, { ...fields, ...note });
-      return ok ? { saved: true, contactId, ...(receivedOn ? { receivedOn } : {}) } : { saved: false, reason: '名刺が見つかりません' };
+      return ok ? { saved: true, contactId, ...(receivedOn ? { receivedOn } : {}) } : { available: false, saved: false, reason: '名刺が見つかりません' };
     }
     const card = (args['card'] && typeof args['card'] === 'object' ? args['card'] : null) as Record<string, unknown> | null;
     const fileId = str(card?.['fileId']);
-    if (!card || !fileId) return { saved: false, reason: 'contactId か card を指定してください' };
+    if (!card || !fileId) return { available: false, saved: false, reason: 'contactId か card を指定してください' };
     const f = await loadFile(ctx.repo, ctx.files, ctx.tenantId, fileId, { id: ctx.userId, roles: [] });
-    if (!f || !CARD_MIME[f.meta.kind as CardFileKind]) return { saved: false, reason: '名刺の画像が見つかりません' };
+    if (!f || !CARD_MIME[f.meta.kind as CardFileKind]) return { available: false, saved: false, reason: '名刺の画像が見つかりません' };
     // 推論が書き写した項目を、読み取りの結果と同じ決まりで整える（知らない項目は捨てる・推測で埋めない）
     const reading = parseCardReading(JSON.stringify({ isCard: true, ...(card['fields'] as object ?? {}), rotation: card['rotation'], corners: card['corners'] }));
-    if (reading.kind !== 'card') return { saved: false, reason: '氏名も会社名も無いため、登録できません' };
+    if (reading.kind !== 'card') return { available: false, saved: false, reason: '氏名も会社名も無いため、登録できません' };
     const parsed = reading.cards[0]!;
     // 秘書に渡したファイルは 4 週で消えるため、名刺の画像として写しを持つ（連絡先がある間は残す。第27.10節）
     const image = await saveFile(ctx.repo, ctx.files, {
@@ -342,7 +354,7 @@ export const contactsSave: Tool = {
     await cards.store.createCards(who, [{ id: cardId, scope, batchId: `cb-${randomUUID()}`, seq: 0, frontFileId: image.id, backFileId: null, paired: false, receivedOn: today }]);
     const saved = await cards.service.register(who, { id: cardId, scope, receivedOn: today }, { ...EMPTY_CARD_FIELDS, ...parsed.fields }, ctx.userId);
     await cards.store.updateCard(who, cardId, { status: 'done', contactId: saved, extracted: parsed.fields, frontRotation: parsed.rotation, frontCorners: parsed.corners });
-    return { saved: true, contactId: saved, name: parsed.fields.name, company: parsed.fields.company, scope: scope === 'personal' ? '自分だけ' : '会社で共有' };
+    return { saved: true, untrusted: true, contactId: saved, name: parsed.fields.name, company: parsed.fields.company, scope: scope === 'personal' ? '自分だけ' : '会社で共有' };
   },
 };
 
@@ -368,12 +380,27 @@ export const contactsGooglePush: Tool = {
     },
     required: ['contactIds'],
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      done: rBool('入れた（外した）か。false なら available も false で、理由は reason'),
+      added: opt(rNum('新しく入れた数')),
+      updated: opt(rNum('入れてあったものを新しくした数')),
+      failed: opt(rArr(rObj({
+        contactId: rStr('入れられなかった連絡先の ID'),
+        reason: rStr('入れられなかった理由'),
+      }, '入れられなかった名刺 1 件'), '入れられなかった名刺')),
+      label: opt(rStr('入れた先の Google の連絡先のラベル', { enum: ['M2Office の名刺'] })),
+      removed: opt(rNum('Google の連絡先から外した数（外したときだけ）')),
+      ...common('note'),
+    },
+  },
   async invoke(args, ctx) {
     const cards = await cardsOf(ctx);
     if (!cards) return UNAVAILABLE;
-    if (!cards.google) return { available: false, reason: 'Google の連絡先へのつなぎは、ここでは使えません' };
+    if (!cards.google) return { available: false, done: false, reason: 'Google の連絡先へのつなぎは、ここでは使えません' };
     const ids = (Array.isArray(args['contactIds']) ? args['contactIds'] : []).map(str).filter(Boolean);
-    if (ids.length === 0) return { done: false, reason: 'contactIds を指定してください' };
+    if (ids.length === 0) return { available: false, done: false, reason: 'contactIds を指定してください' };
     const who = viewer(ctx);
     try {
       if (args['remove'] === true) {
@@ -385,9 +412,9 @@ export const contactsGooglePush: Tool = {
       return { done: true, added: r.added, updated: r.updated, failed: r.failed, label: 'M2Office の名刺' };
     } catch (err) {
       if (err instanceof ConnectorUnavailableError && err.kind === 'insufficient-scope') {
-        return { done: false, reason: 'Google の連絡先を使う許可がまだありません。名刺の画面で「Google の連絡先に入れる」を押し、Google で許可してください' };
+        return { available: false, done: false, reason: 'Google の連絡先を使う許可がまだありません。名刺の画面で「Google の連絡先に入れる」を押し、Google で許可してください' };
       }
-      if (err instanceof ConnectorUnavailableError) return { done: false, reason: err.message };
+      if (err instanceof ConnectorUnavailableError) return { available: false, done: false, reason: err.message };
       throw err;
     }
   },

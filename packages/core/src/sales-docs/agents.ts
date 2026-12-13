@@ -10,7 +10,7 @@ import { SALES_DOCS_EXTENSION_ID, type AgentDefinition, type AgentStep, type Sal
 import type { ExtensionPackage } from '../extensions/loader.js';
 
 /** 内蔵の拡張の版。付属の業務やツールが変わったら上げる。 */
-export const SALES_DOCS_EXTENSION_VERSION = '1.3.0';
+export const SALES_DOCS_EXTENSION_VERSION = '1.4.0';
 
 /** 書類の種類ごとの業務の ID。 */
 export const SALES_DOC_AGENT_IDS: Record<Exclude<SalesDocKind, 'quote'>, string> = {
@@ -316,6 +316,7 @@ export const ORDER_INTAKE_AGENT: AgentDefinition = {
         '取り込んだとき・入れたときは、受注番号・取引先・相手の注文番号・納期・合計と品目を短く伝え、[受注を開く](path) を添える。flags（印）があれば「確かめてください」として挙げる（「いつもの」をどう読んだかも必ず伝える）。',
         '手で入れた受注に注文書をつないだ（linked）ときは、そう伝える。',
         '同じ注文がもうあった（duplicate）ときは、取り込まなかったことと、その受注を伝える。',
+        '受注がいくつも当たって直さなかった（candidates）ときは、候補の label を並べ、どれのことかを尋ねる。',
         '見積書から受注にしたときは、どの見積（番号と版）に対する受注かを伝える。見積との違いの印（flags）があれば挙げる。',
         '受注を探したときは、受注ごとに番号・取引先・納期・状態・見積・次にやること（next）を 1 行で。無い段は「—」のまま書く。',
         '注文書の本文を長く写さない。',

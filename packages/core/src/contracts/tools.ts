@@ -9,7 +9,7 @@
 import { CONTRACT_KIND_LABELS, CONTRACT_STATUS_LABELS, CONTRACT_UNKNOWN_LABELS, type Contract, type ContractSettings } from '@m2office/shared';
 import type { Tool, ToolContext } from '../tools/registry.js';
 import type { ContractService } from './service.js';
-import { rArr, rBool, rNum, rObj, rStr } from '../tools/returns.js';
+import { common, opt, rArr, rBool, rNum, rObj, rStr } from '../tools/returns.js';
 
 /** ツールに渡す契約の管理の文脈。 */
 export interface ContractToolContext {
@@ -46,7 +46,7 @@ function brief(c: Contract) {
 
 /** 台帳の 1 件の返すものの定義（{@link brief}。仕様書 第54.4.2節）。 */
 const CONTRACT_RETURN = rObj({
-  id: rStr('契約の ID（台帳の 1 件を指す）'),
+  id: rStr('契約の ID（台帳の 1 件を指す。contracts.update の contractId に渡す）'),
   path: rStr('契約の画面の場所'),
   party: rStr('相手（会社名か、個人なら氏名。分からなければ「不明」）'),
   kind: rStr('種類', { enum: Object.values(CONTRACT_KIND_LABELS) }),
@@ -59,6 +59,9 @@ const CONTRACT_RETURN = rObj({
   owner: rStr('担当の名前'),
   unknown: rArr(rStr('項目の名前', { enum: Object.values(CONTRACT_UNKNOWN_LABELS) }), '契約書から読めなかった項目（確かめてください）'),
 }, '台帳の 1 件');
+
+/** 1 つに決まらなかったときの候補にする（共通の `candidates` の形。仕様書 第54.4.4節）。 */
+const candidateOf = (c: Contract) => ({ id: c.id, label: [c.party || '不明', c.title || CONTRACT_KIND_LABELS[c.kind]].join('・') });
 
 /** 名前の言葉で 1 件を選ぶ（相手・件名・種類）。いくつも当たれば候補。 */
 async function pick(service: ContractService, ctx: ToolContext, q: string): Promise<Contract | { candidates: Contract[] } | null> {
@@ -132,6 +135,15 @@ export const contractsRegister: Tool = {
       fromReview: { type: 'boolean', description: 'いちばん新しい契約書チェックの契約書を使うか' },
     },
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      contract: CONTRACT_RETURN,
+      noticeRule: rStr('契約書にある解約の申し出の決まり（書かれたまま。無ければ null）', { nullable: true }),
+      linkedToPrevious: rBool('同じ相手・種類の契約の新しい版（変更契約・覚書）としてつないだか'),
+      fileNote: rStr('契約書を会社のドライブに置けなかった理由（置けたら null）', { nullable: true }),
+    },
+  },
   async invoke(args, ctx) {
     const service = await serviceOf(ctx);
     if (!service) return UNAVAILABLE;
@@ -152,23 +164,29 @@ export const contractsUpdate: Tool = {
   risk: 'write-internal',
   activityLabel: '契約の台帳を直しています',
   helpText: '契約の状態（解約を申し出た など）・担当・期間を直します',
-  description: '台帳の 1 件を直す。query は相手・件名・種類の言葉。status は active（有効）・cancel_requested（解約を申し出た）・ended（終了）。endOn・startOn は YYYY-MM-DD',
+  description: '台帳の 1 件を直す。契約は contractId（contracts.find の結果の id）か query（相手・件名・種類の言葉）で指す。いくつも当たれば直さずに candidates（id・label）を返すので、選んだ id を contractId に入れて呼び直す。'
+    + 'status は active（有効）・cancel_requested（解約を申し出た）・ended（終了）。endOn・startOn は YYYY-MM-DD',
   args: {
     properties: {
-      query: { type: 'string', description: '相手・件名・種類の言葉' },
+      contractId: { type: 'string', description: '契約の ID（contracts.find の結果の id）。あれば query より先に使う' },
+      query: { type: 'string', description: '相手・件名・種類の言葉。contractId が無いときに使う' },
       status: { type: 'string', description: 'active・cancel_requested・ended' },
       startOn: { type: 'string', description: '始め（YYYY-MM-DD）' },
       endOn: { type: 'string', description: '終わり（YYYY-MM-DD）' },
       note: { type: 'string', description: 'メモ' },
     },
-    required: ['query'],
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { contract: CONTRACT_RETURN, ...common('candidates') } },
   async invoke(args, ctx) {
     const service = await serviceOf(ctx);
     if (!service) return UNAVAILABLE;
-    const target = await pick(service, ctx, str(args['query']));
+    const id = str(args['contractId']);
+    const query = str(args['query']);
+    if (!id && !query) return { available: false, reason: '直す契約が指されていません' };
+    const target = id ? await service.get(who(ctx), id) : await pick(service, ctx, query);
     if (!target) return { available: false, reason: 'その契約が台帳にありません' };
-    if ('candidates' in target) return { available: false, reason: 'いくつも当たりました。相手か種類を足してください', candidates: target.candidates.map(brief) };
+    if ('candidates' in target) return { available: false, reason: 'いくつも当たりました。どれか選んでください', candidates: target.candidates.map(candidateOf) };
     const patch: Record<string, unknown> = {};
     for (const k of ['status', 'startOn', 'endOn', 'note']) if (typeof args[k] === 'string' && args[k]) patch[k] = args[k];
     const problem = await service.update(who(ctx), target.id, patch);

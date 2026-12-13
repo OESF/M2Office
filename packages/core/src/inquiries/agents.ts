@@ -14,7 +14,7 @@ import { INQUIRIES_EXTENSION_ID, type AgentDefinition } from '@m2office/shared';
 import type { ExtensionPackage } from '../extensions/loader.js';
 
 /** 内蔵の拡張の版。付属の業務やツールが変わったら上げる。 */
-export const INQUIRIES_EXTENSION_VERSION = '1.5.0';
+export const INQUIRIES_EXTENSION_VERSION = '1.6.0';
 
 /** 付属の業務「問い合わせを残す」（秘書から）。 */
 export const INQUIRY_RECORD: AgentDefinition = {
@@ -63,7 +63,7 @@ export const INQUIRY_RECORD: AgentDefinition = {
         '残したことを一文で伝える（「田中さんの見積もりの問い合わせを残しました。見積もりを送る、期限は 10 月 10 日です」）。確認を求めない。違っていれば言い直せばよい。',
         '続きとして足したときは、どの問い合わせに足したかと、済んだことにした次にやること（closedTask）を伝える。',
         'inquiries.record の結果の path を [問い合わせを開く](path) の形で添える。note があれば一言添える。',
-        '候補が返ったときは、候補を誰から・用件で挙げて、どれの続きかを尋ねる。残せなかったときは理由を伝える。',
+        '候補（candidates）が返ったときは、候補の label（誰から・用件）を挙げて、どれの続きかを尋ねる。残せなかったときは理由（reason）を伝える。',
       ].join('\n'),
     },
   ],
@@ -190,7 +190,7 @@ export const INQUIRY_REPLY_DRAFT: AgentDefinition = {
       instruction: [
         '誰への返事を書いたか（宛先）と件名を一文で伝え、本文をそのまま見せる。',
         'inquiries.reply_draft の結果の path を [問い合わせを開く](path) の形で添え、画面で確かめて「承認へ進む」を押すと承認の後に送ることを一言添える。',
-        '候補が返ったときは、候補を挙げてどれかを尋ねる。書けなかったときは理由を伝える。',
+        '候補（candidates）が返ったときは、候補の label（誰から・用件）を挙げてどれかを尋ねる。書けなかったときは理由（reason）を伝える。',
       ].join('\n'),
     },
   ],

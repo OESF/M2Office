@@ -75,6 +75,9 @@ const INQUIRY_ITEM: ReturnSpec = rObj({
   lastAt: rStr('最後に動いた日時（ISO 8601）'),
 }, '問い合わせ 1 件');
 
+/** 1 つに決まらないときの候補（共通の `candidates` の形。仕様書 第54.4.2節）。名前は「誰から・用件」。 */
+const candidate = (i: Inquiry) => ({ id: i.id, label: `${brief(i).from}・${i.summary.slice(0, 40)}` });
+
 /**
  * 問い合わせを残す（第33.5節）。新しい問い合わせか、前の問い合わせの続きかは AI が見分ける。
  *
@@ -89,9 +92,24 @@ export const inquiriesRecord: Tool = {
   args: {
     properties: {
       text: { type: 'string', description: '依頼者が話した・書いた文（そのまま）' },
-      inquiryId: { type: 'string', description: '続きを足す問い合わせ（分かっているときだけ）' },
+      inquiryId: { type: 'string', description: '続きを足す問い合わせの ID（inquiries.list の結果の id。分かっているときだけ）' },
     },
     required: ['text'],
+  },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      ...common('untrusted', 'note', 'candidates'),
+      kind: rStr('新しく残したか、前の問い合わせに続きを足したか', { enum: ['新しい問い合わせ', '前の問い合わせの続き'] }),
+      ...INQUIRY_ITEM.properties!,
+      // 問い合わせの「どこで知ったか」を、1 件の形のまま返す（共通の source とは意味が違う）
+      source: rStr('どこで知ったか（分からなければ「不明」）。共通の source（どこのデータか）ではない', { external: true }),
+      addedTask: rObj({
+        what: rStr('中身（「見積もりを送る」など）'),
+        due: rStr('期限（YYYY-MM-DD。無ければ null）', { nullable: true }),
+      }, '新しく足した次にやること（無ければ null）', { nullable: true }),
+      closedTask: rStr('済んだことにした次にやることの中身（無ければ null）', { nullable: true }),
+    },
   },
   async invoke(args, ctx) {
     const service = await inquiriesOf(ctx);
@@ -101,16 +119,17 @@ export const inquiriesRecord: Tool = {
     });
     if (res.kind === 'error') return { available: false, reason: res.error };
     if (res.kind === 'ambiguous') {
-      return { available: false, reason: 'どの問い合わせの続きか、1 つに決まりません', candidates: res.candidates.map(brief), untrusted: true };
+      return { available: false, reason: 'どの問い合わせの続きか、1 つに決まりません', candidates: res.candidates.map(candidate), untrusted: true };
     }
+    const note = [
+      res.sensitive ? '健康などのことを話されていたため、その部分は記録に入れていません' : '',
+      res.contactCreated ? '名刺管理に連絡先を作りました' : '',
+    ].filter(Boolean).join('。');
     return {
-      available: true, untrusted: true, kind: res.kind === 'created' ? '新しい問い合わせ' : '前の問い合わせの続き', ...brief(res.inquiry),
+      available: true, untrusted: true, kind: res.kind === 'created' ? '新しい問い合わせ' : '前の問い合わせの続き', id: res.inquiry.id, ...brief(res.inquiry),
       addedTask: res.task ? { what: res.task.what, due: res.task.due } : null,
       closedTask: res.closedTask ? res.closedTask.what : null,
-      note: [
-        res.sensitive ? '健康などのことを話されていたため、その部分は記録に入れていません' : '',
-        res.contactCreated ? '名刺管理に連絡先を作りました' : '',
-      ].filter(Boolean).join('。') || null,
+      ...(note ? { note } : {}),
     };
   },
 };
@@ -163,12 +182,25 @@ export const inquiriesReplyDraft: Tool = {
   risk: 'write-internal',
   activityLabel: '問い合わせの返事を書いています',
   helpText: '問い合わせへの返事の下書きを書きます。送るのは、画面で確かめて承認へ進め、承認された後です',
-  description: '問い合わせへの返事のメールの下書きを書く。inquiryId か、q（人・会社の言葉）で問い合わせを選ぶ。instruction は書き方の頼み（「もっと丁寧に」など）。送らない',
+  description: '問い合わせへの返事のメールの下書きを書く。inquiryId（inquiries.list の結果の id）か、q（人・会社の言葉）で問い合わせを選ぶ。instruction は書き方の頼み（「もっと丁寧に」など）。送らない。返す replyId は、承認の後に送る inquiries.reply_send に渡す',
   args: {
     properties: {
-      inquiryId: { type: 'string', description: '問い合わせの ID（分かっているとき）' },
-      q: { type: 'string', description: '人・会社の言葉' },
+      inquiryId: { type: 'string', description: '問い合わせの ID（inquiries.list の結果の id。分かっているとき）' },
+      q: { type: 'string', description: '人・会社の言葉（inquiryId が無いとき。対応中の問い合わせから探す）' },
       instruction: { type: 'string', description: '書き方の頼み' },
+    },
+  },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      ...common('untrusted', 'note', 'candidates'),
+      replyId: rStr('返事の ID（承認の後に送る inquiries.reply_send に渡す）'),
+      inquiryId: rStr('返事を書いた問い合わせの ID'),
+      path: rStr('問い合わせの画面の場所（確かめて「承認へ進む」を押す所）'),
+      to: rStr('宛先（メールならアドレス、LINE なら相手の LINE の利用者 ID）', { external: true }),
+      from: rStr('差出人（窓口のアカウントのアドレスか、LINE 公式アカウントの名前）'),
+      subject: rStr('件名（お客様のメールの件名に「Re:」を付けたもの。LINE なら空）', { external: true, label: true }),
+      body: rStr('本文（AI が問い合わせのやり取りから書いたもの）', { external: true }),
     },
   },
   async invoke(args, ctx) {
@@ -177,16 +209,18 @@ export const inquiriesReplyDraft: Tool = {
     let id = str(args['inquiryId']);
     if (!id) {
       const words = norm(str(args['q']));
+      if (!words) return { available: false, reason: 'どの問い合わせへの返事かが分かりません（inquiryId か、人・会社の言葉 q で指してください）' };
       const open = await service.list(viewer(ctx), { status: 'open', limit: 200 });
-      const found = words ? open.filter((i) => norm(`${i.from.name}${i.from.company}${i.from.email}`).includes(words)) : [];
+      const found = open.filter((i) => norm(`${i.from.name}${i.from.company}${i.from.email}`).includes(words));
       if (found.length === 0) return { available: false, reason: 'その問い合わせが見つかりません（対応中のものから探しました）' };
-      if (found.length > 1) return { available: false, reason: '問い合わせが 1 つに決まりません', candidates: found.slice(0, 8).map(brief), untrusted: true };
+      if (found.length > 1) return { available: false, reason: '問い合わせが 1 つに決まりません', candidates: found.slice(0, 8).map(candidate), untrusted: true };
       id = found[0]!.id;
     }
     const res = await service.draftReply(viewer(ctx), id, str(args['instruction']));
     if ('error' in res) return { available: false, reason: res.error };
     return {
-      available: true, path: inquiryPath(id), to: res.reply.to, from: res.reply.from, subject: res.reply.subject, body: res.reply.body,
+      available: true, untrusted: true, replyId: res.reply.id, inquiryId: id, path: inquiryPath(id),
+      to: res.reply.to, from: res.reply.from, subject: res.reply.subject, body: res.reply.body,
       note: '下書きを書きました。問い合わせの画面で確かめて「承認へ進む」を押すと、承認の後に送ります',
     };
   },

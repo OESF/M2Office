@@ -11,7 +11,7 @@ import { ANNOUNCEMENTS_EXTENSION_ID, type AgentDefinition } from '@m2office/shar
 import type { ExtensionPackage } from '../extensions/loader.js';
 
 /** 内蔵の拡張の版。付属の業務やツールが変わったら上げる。 */
-export const ANNOUNCEMENTS_EXTENSION_VERSION = '1.3.0';
+export const ANNOUNCEMENTS_EXTENSION_VERSION = '1.4.0';
 
 /** 付属の業務「お知らせの下書き」（秘書から）。 */
 export const ANNOUNCEMENT_DRAFT: AgentDefinition = {

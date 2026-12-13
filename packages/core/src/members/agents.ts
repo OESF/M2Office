@@ -9,7 +9,7 @@ import { MEMBERS_EXTENSION_ID, type AgentDefinition } from '@m2office/shared';
 import type { ExtensionPackage } from '../extensions/loader.js';
 
 /** 内蔵の拡張の版。付属の業務やツールが変わったら上げる。 */
-export const MEMBERS_EXTENSION_VERSION = '1.2.0';
+export const MEMBERS_EXTENSION_VERSION = '1.3.0';
 
 /** 付属の業務「会員とポイント」（秘書から）。 */
 export const MEMBER_DESK: AgentDefinition = {
@@ -56,6 +56,7 @@ export const MEMBER_DESK: AgentDefinition = {
       label: '結果を伝える',
       instruction: [
         '結果を短く伝え、会員には [会員を開く](path) を添える。電話や個人のことは書かない。',
+        'いく人も当たってポイントを直さなかったとき（candidates）は、候補の label（会員番号と呼び名）を並べ、どなたかを尋ねる。',
         'ポイントは来店と購入のおまけで、お金ではない。現金との交換や値引きの計算はしない（レジで行う）。',
         '特典の価値の上限（景品表示法の決まり）を聞かれたら、一般的な目安にとどめ、判断は会社がすることを添える。',
       ].join('\n'),
