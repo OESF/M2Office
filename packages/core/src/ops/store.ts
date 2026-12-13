@@ -955,6 +955,19 @@ export class OpsStore {
   }
 
   /**
+   * 道具の足りなさ（仕様書 第54.4.8節「磨き方」）。直近 90 日の、種類と道具ごとの回数と、記録のあった会社の数。多い順。
+   *
+   * @remarks 会社の名前と ID は返さない。頼みの文・引数・結果はもともと残していない
+   */
+  async toolGaps(): Promise<{ kind: string; tool: string; count: number; tenants: number; lastDay: string }[]> {
+    const { rows } = await this.pool.query<{ kind: string; tool: string; count: number; tenants: number; last_day: string | Date }>('select * from ops.tool_gaps()');
+    return rows.map((r) => ({
+      kind: r.kind, tool: r.tool, count: Number(r.count), tenants: Number(r.tenants),
+      lastDay: typeof r.last_day === 'string' ? r.last_day.slice(0, 10) : new Date(r.last_day.getTime() - r.last_day.getTimezoneOffset() * 60_000).toISOString().slice(0, 10),
+    }));
+  }
+
+  /**
    * 秘書の学びの週ごとの数（ベータテスト。第11.13.7節「見せ方」）。本人が秘書に共有を頼んだ人だけ。種類ごとの直しの数と、頼んだ数（`requests`）。
    *
    * @remarks 名前・メールアドレス・直しの文・メールの中身は返さない。人は、会社と利用者の ID から作った番号で表す

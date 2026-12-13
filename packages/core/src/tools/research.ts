@@ -292,7 +292,7 @@ export const slidesCreate: Tool = {
   // 会社のテンプレートを本人のドライブへ複製するため（仕様書 第9.4.2節、Q-88）
   googleAlso: [{ scope: 'drive', level: 'restricted' }],
   /** 返すもの（仕様書 第54.4.2節）。 */
-  returns: { properties: { artifactId: rStr('成果物の ID'), deckId: rStr('直すときに渡す ID（slides.get・slides.share。覚えられないときは null）', { nullable: true }), presentationId: rStr('ドライブのファイルの ID'), url: rStr('開くリンク（見本のデータでは null）', { nullable: true }), pptxUrl: rStr('PowerPoint 形式で取り出すリンク（見本のデータでは null）', { nullable: true }), slideCount: rNum('スライドの枚数（表紙を含む）'), template: rStr('使った会社のテンプレート', { nullable: true }), design: rStr('使ったデザインの名前'), sharing: rStr('共有の範囲', { enum: ['company', 'private'] }), warnings: rArr(rStr('注意'), '作るときの注意'), rebuilt: rBool('前のファイルを書き換えたか') } },
+  returns: { properties: { artifactId: rStr('成果物の ID'), deckId: rStr('直すときに渡す ID（slides.get・slides.share。覚えられないときは null）', { nullable: true }), presentationId: rStr('ドライブのファイルの ID'), url: rStr('開くリンク（見本のデータでは null）', { nullable: true }), pptxUrl: rStr('PowerPoint 形式で取り出すリンク（見本のデータでは null）', { nullable: true }), slideCount: rNum('スライドの枚数（表紙を含む）'), template: rStr('使った会社のテンプレート', { nullable: true }), design: rStr('使ったデザインの名前（会社のテンプレートで作ったときは null）', { nullable: true }), sharing: rStr('共有の範囲', { enum: ['company', 'private'] }), warnings: rArr(rStr('注意'), '作るときの注意'), rebuilt: rBool('前のファイルを書き換えたか') } },
   async invoke(args, ctx) {
     const checked = normalizeSlidePlan(args);
     if ('error' in checked) return { available: false, reason: `スライドを作れませんでした: ${checked.error}` };

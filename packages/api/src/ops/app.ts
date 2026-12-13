@@ -403,6 +403,9 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
   // 秘書の学びの週ごとの数（ベータテスト。本人が共有を頼んだ人だけ。数だけで、名前・中身は返さない。第11.13.7節）
   app.get('/v1/ops/learning', async (c) => c.json({ rows: await store.learningShared() }));
 
+  // 道具の足りなさ（仕様書 第54.4.8節「磨き方」）。種類と道具ごとの回数と会社の数だけで、会社の名前は返さない
+  app.get('/v1/ops/tool-gaps', async (c) => c.json({ rows: await store.toolGaps() }));
+
   // ---- ひな形（仕様書 第50.19.10節、Q-416・Q-417）。クラウド版だけ ----
   // 受け付け（出した会社は出さない）と、会社をまたいだ数（数だけ）
   app.get('/v1/ops/templates', async (c) => {

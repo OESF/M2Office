@@ -20,7 +20,7 @@ import {
   ApprovalForbiddenError, ConnectorUnavailableError, hideInternalIds, repeatsArtifact, DefinitionInvalidError, validateDefinition, OFFICIAL_AGENTS, todayJst, describeCall, jpDate,
   type LlmProvider, type LlmRequest, type Repository, type KnowledgeItem,
   applyReviewedRoles, connectionAgent, connectorTools, checkJsonArgs, sanitizeSchema, toWireName, fromWireName,
-  type LlmToolRequest, type McpClient, type TenantConnection,
+  type LlmToolRequest, type McpClient, type TenantConnection, type ToolGap, toolGapName, toolGaps,
 } from '../src/index.js';
 
 /** 実行エンジンが使う操作だけを持つ、記憶上の永続化層。 */
@@ -1002,6 +1002,41 @@ test('docs.create の artifactId は、承認で確かめた成果物だけを�
   }) as { created: boolean; reason: string };
   assert.equal(res.created, false);
   assert.match(res.reason, /この実行で作った成果物が見つかりません。Google ドキュメントに保存しませんでした/);
+});
+
+test('道具の足りなさは、名前の形のものだけを数える（第54.4.8節）', () => {
+  assert.equal(toolGapName('gmail.send'), 'gmail.send');
+  assert.equal(toolGapName(' acct.list_invoices '), 'acct.list_invoices');
+  assert.equal(toolGapName('請求書を送る'), null, '推論が書いた文は残さない');
+  assert.equal(toolGapName('send'), null);
+  assert.equal(toolGapName('x.skill.a.loans.add'), null, '表の道具は数えない');
+  assert.equal(toolGapName(`a.${'b'.repeat(70)}`), null);
+  assert.deepEqual(toolGaps('refused', ['gmail.send', 'gmail.send', 42, 'メールを送って']), [{ kind: 'refused', tool: 'gmail.send' }]);
+});
+
+test('拡張機能の業務が断られた道具と、約束と違う形で返した道具を数える。内蔵の業務の断りは数えない（第54.4.8節）', async () => {
+  const DEF: AgentDefinition = {
+    schemaVersion: 1, id: 'gap-test', version: 1, name: 'テスト', category: 'skill', description: 'テスト',
+    locale: 'ja-JP', compartment: null, inputs: {}, tools: ['test.odd'],
+    steps: [{ id: 'work', type: 'agent', instruction: '進める' }],
+    constraints: [], limits: { maxSteps: 10, maxTokens: 10_000, timeoutSec: 60 },
+  };
+  const run = async (origin: 'private' | 'builtin', call: string) => {
+    const ctx = setup(DEF, { name: call, args: {} });
+    const gaps: ToolGap[] = [];
+    (ctx.repo as unknown as { addToolGaps: (t: string, g: ToolGap[]) => Promise<void> }).addToolGaps = async (_t, g) => { gaps.push(...g); };
+    const deps = (ctx.engine as unknown as { deps: { registry: ToolRegistry; definitionOrigin: () => Promise<string> } }).deps;
+    deps.definitionOrigin = async () => origin;
+    deps.registry.register({
+      name: 'test.odd', risk: 'read', description: '見本', returns: { properties: { items: { type: 'array', description: '一覧' } } },
+      invoke: async () => ({ items: [], unexpected: 1 }),
+    });
+    await ctx.engine.advance(ctx.run);
+    return gaps;
+  };
+  assert.ok((await run('private', 'gmail.send')).some((g) => g.kind === 'refused' && g.tool === 'gmail.send'), '定義に無い道具を呼んで断られた');
+  assert.ok(!(await run('builtin', 'gmail.send')).some((g) => g.kind === 'refused'), '内蔵の業務の断りは数えない');
+  assert.ok((await run('builtin', 'test.odd')).some((g) => g.kind === 'returns_mismatch' && g.tool === 'test.odd'), '約束と違う形はどの業務でも数える');
 });
 
 test('承認を却下したら、組み立てた送信は実行しない', async () => {

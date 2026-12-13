@@ -9,6 +9,7 @@ import type {
   StoredFile, Tenant, TenantSettings, User, UserGroup, GroupChatSpace, UserSettings, TaxCategory,
 } from '@m2office/shared';
 import type { ConnectorDeclaration } from '../extensions/connectors.js';
+import type { ToolGap } from '../tools/gaps.js';
 import type { ConnectionProfile } from '../connectors/profile.js';
 
 /**
@@ -330,6 +331,12 @@ export interface Repository {
    * @param limit 秘書が業務を選ぶときは新しい 200 件（既定）。記憶の画面は `null` ですべて（見て、直して、消せるように。第6.8節 原則 u14）
    */
   listRoutingMemories(tenantId: string, userId: string, limit?: number | null): Promise<Memory[]>;
+  /**
+   * 道具の足りなさを、今日（日本時間）の回数に足す（仕様書 第54.4.8節「磨き方」）。あわせて、保存期間を過ぎたその会社の分を消す。
+   *
+   * @remarks 名前と種類と回数だけ。頼みの文・引数・結果は渡さない。無い永続化層（自動テストの見本など）では数えない
+   */
+  addToolGaps?(tenantId: string, gaps: readonly ToolGap[]): Promise<void>;
   /** 週ごとの直しの数と頼んだ数を足す（第11.13.7節「数える」。種類は `conversation`・`remake`・`reject`・`reroute`・`requests`）。 */
   addLearningCount(tenantId: string, userId: string, week: string, kind: string, n: number): Promise<void>;
   /** 週ごとの直しの数と頼んだ数（`since` の週から。新しい週から）。 */

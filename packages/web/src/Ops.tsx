@@ -137,7 +137,7 @@ function OpsLogin({ onLoggedIn }: { onLoggedIn: () => void }) {
   );
 }
 
-type OpsPage = 'tenants' | 'signup' | 'demos' | 'requests' | 'server' | 'incidents' | 'logs' | 'operators' | 'audit' | 'law' | 'learning' | 'templates' | 'settings' | 'help';
+type OpsPage = 'tenants' | 'signup' | 'demos' | 'requests' | 'server' | 'incidents' | 'logs' | 'operators' | 'audit' | 'law' | 'learning' | 'templates' | 'tool-gaps' | 'settings' | 'help';
 const PAGES: { id: OpsPage; label: string; icon: IconName }[] = [
   { id: 'tenants', label: '会社一覧', icon: 'company' },
   { id: 'signup', label: '申し込み', icon: 'report' },
@@ -153,6 +153,8 @@ const PAGES: { id: OpsPage; label: string; icon: IconName }[] = [
   { id: 'learning', label: '秘書の学び', icon: 'agent' },
   // 会社が出したひな形の受け付けと、会社をまたいだ数（第50.19.10節）
   { id: 'templates', label: 'ひな形', icon: 'extensions' },
+  // 拡張機能が使えなかった道具・足りなかった道具の数（第54.4.8節）。次に作る道具を決める材料
+  { id: 'tool-gaps', label: '道具の足りなさ', icon: 'connectors' },
   { id: 'settings', label: '設定', icon: 'settings' },
   // 運営者のヘルプ（第23.8.16節）。いちばん下
   { id: 'help', label: 'ヘルプ', icon: 'help' },
@@ -260,6 +262,7 @@ function OpsConsole({ me, onLogout }: { me: OpsMe; onLogout: () => void }) {
           {page === 'law' && <LawTables me={me} />}
           {page === 'learning' && <LearningShared />}
           {page === 'templates' && <Templates me={me} />}
+          {page === 'tool-gaps' && <ToolGaps />}
           {page === 'operators' && <Operators me={me} />}
           {page === 'audit' && <Audit />}
           {page === 'signup' && <OpsSignup me={me} />}
@@ -622,6 +625,51 @@ function LearningShared() {
                 </tr>
               );
             })}
+          </tbody>
+        </table></div>
+      )}
+    </>
+  );
+}
+
+const GAP_LABEL: Record<string, string> = {
+  not_in_catalog: '一覧に無い', unusable: '会社で使えない', refused: '使うときに断られた', returns_mismatch: '返すものが約束と違う',
+};
+
+/**
+ * 道具の足りなさ（仕様書 第54.4.8節「磨き方」）。拡張機能が使えなかった道具・足りなかった道具の、直近 90 日の回数。
+ *
+ * @remarks 会社の名前は出さない（記録のあった会社の数だけ）。頼みの文・引数・結果はもともと残していない。種類で絞れる
+ */
+function ToolGaps() {
+  const [rows, setRows] = useState<Awaited<ReturnType<typeof opsApi.toolGaps>>['rows'] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [kind, setKind] = useState('');
+  useEffect(() => { opsApi.toolGaps().then((r) => setRows(r.rows)).catch((e) => setError(errText(e, '読み込めませんでした'))); }, []);
+  const shown = (rows ?? []).filter((r) => !kind || r.kind === kind);
+  return (
+    <>
+      <OpsTitle title="道具の足りなさ" help={{ chapter: '03-tenants', text: '拡張機能が使えなかった道具の、直近 90 日の回数です。' }} />
+      {error && <p className="error">{error}</p>}
+      {rows && rows.length > 0 && (
+        <div className="field">
+          <select value={kind} onChange={(e) => setKind(e.target.value)} style={{ width: 'auto' }} aria-label="種類">
+            <option value="">すべての種類</option>
+            {Object.entries(GAP_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+        </div>
+      )}
+      {rows && shown.length === 0 && <p className="muted">記録はありません</p>}
+      {shown.length > 0 && (
+        <div className="table-scroll"><table className="table">
+          <thead><tr><th>道具</th><th>種類</th><th className="num">回数</th><th className="num">会社の数</th><th>最後</th></tr></thead>
+          <tbody>
+            {shown.map((r) => (
+              <tr key={`${r.kind} ${r.tool}`}>
+                <td><code>{r.tool}</code></td><td>{GAP_LABEL[r.kind] ?? r.kind}</td>
+                <td className="num">{r.count}</td><td className="num">{r.tenants}</td><td>{r.lastDay}</td>
+              </tr>
+            ))}
           </tbody>
         </table></div>
       )}

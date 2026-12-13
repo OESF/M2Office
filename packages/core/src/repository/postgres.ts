@@ -18,6 +18,7 @@ import type { AgentEvent, Plan, PlanStep, DecidedApproval, AuditQuery, Compartme
 import { SPLIT_VERSION, citationOf, splitKnowledge } from '../knowledge/sections.js';
 import { FUSION_DEPTH, SEARCH_CANDIDATES, SEMANTIC_THRESHOLD, asksOldVersion, bigrams, expandTerms, extractTerms, fuseRankings, limitSections, normalizeForSearch, orderSections, rankSections, rewritesOf } from '../knowledge/search.js';
 import { createHash } from 'node:crypto';
+import { TOOL_GAP_KEEP_DAYS, type ToolGap } from '../tools/gaps.js';
 
 /** 日本時間の今日（`YYYY-MM-DD`）。社内規程の施行日で版を切り替えるのに使う（第11.11.2節）。 */
 const jstToday = (now = new Date()) => new Date(now.getTime() + 9 * 3_600_000).toISOString().slice(0, 10);
@@ -1705,6 +1706,18 @@ export class PostgresRepository implements Repository {
               created_at as "createdAt", last_used_at as "lastUsedAt"
          from memories where tenant_id = $1 and user_id = $2 and status = 'active' and kind = 'routing' order by created_at desc limit $3`,
       [tenantId, userId, limit]);
+  }
+
+  async addToolGaps(tenantId: string, gaps: readonly ToolGap[]): Promise<void> {
+    if (gaps.length === 0) return;
+    const day = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(new Date());
+    for (const g of gaps) {
+      await this.q(tenantId,
+        `insert into tool_gaps (tenant_id, day, kind, tool, count) values ($1, $2, $3, $4, 1)
+         on conflict (tenant_id, day, kind, tool) do update set count = tool_gaps.count + 1`,
+        [tenantId, day, g.kind, g.tool]);
+    }
+    await this.q(tenantId, `delete from tool_gaps where tenant_id = $1 and day < ($2::date - $3::int)`, [tenantId, day, TOOL_GAP_KEEP_DAYS]);
   }
 
   async addLearningCount(tenantId: string, userId: string, week: string, kind: string, n: number): Promise<void> {

@@ -347,6 +347,8 @@ export const opsApi = {
   tenants: () => call<{ tenants: TenantRow[] }>('/tenants'),
   /** 秘書の学びの週ごとの数（ベータテスト。本人が共有を頼んだ人だけ。種類ごとの直しと、頼んだ数 `requests`）。 */
   learning: () => call<{ rows: { tenantId: string; person: string; week: string; kind: string; count: number }[] }>('/learning'),
+  /** 道具の足りなさ（仕様書 第54.4.8節。直近 90 日の、種類と道具ごとの回数と会社の数。会社の名前は出さない）。 */
+  toolGaps: () => call<{ rows: { kind: string; tool: string; count: number; tenants: number; lastDay: string }[] }>('/tool-gaps'),
   /** ひな形の受け付けと、会社をまたいだ数（仕様書 第50.19.10節。数だけで、出した会社は出さない）。 */
   templates: () => call<{ items: OpsTemplateSubmission[]; stats: OpsExtensionStats }>('/templates'),
   /** ひな形の受け付けを受ける・断る（運営管理者だけ。断るときは理由が要る）。 */

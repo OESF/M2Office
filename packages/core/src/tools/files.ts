@@ -59,7 +59,8 @@ export const fileReadText: Tool = {
     const r = await fileToText(ctx.repo, ctx.files, ctx.tenantId, str(args['fileId']), ctx.userId, ctx.ocr, { limit: FULL_TEXT_LIMIT, ...(ctx.transcribe ? { transcribe: ctx.transcribe } : {}) });
     if (!r.ok) return { available: false, reason: r.note ?? 'ファイルを読めませんでした' };
     const parts = splitParts(r.text);
-    if (parts.length === 1) return { available: true, untrusted: true, file: r.name, text: r.text, note: r.note };
+    // 知らせることが無ければ note を付けない（null は約束に無い。第54.4.2節）
+    if (parts.length === 1) return { available: true, untrusted: true, file: r.name, text: r.text, ...(r.note ? { note: r.note } : {}) };
     const part = Math.min(parts.length, Math.max(1, Math.round(typeof args['part'] === 'number' ? args['part'] : 1)));
     return {
       available: true, untrusted: true, file: r.name, text: parts[part - 1], part, parts: parts.length, outline: outlineOf(parts),

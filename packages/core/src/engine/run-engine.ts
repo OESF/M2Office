@@ -30,6 +30,7 @@ import type { FileStore } from '../files/store.js';
 import type { ResearchProvider } from '../research/provider.js';
 import { silentLogger, type Logger } from '../log/logger.js';
 import { checkToolReturns } from '../tools/returns.js';
+import { toolGaps, type ToolGapKind } from '../tools/gaps.js';
 import { ApprovalForbiddenError, RunNotResumableError } from './errors.js';
 import { standardMinutes, stepLabel } from '../agents/index.js';
 import { describeCall } from './describe-call.js';
@@ -1296,11 +1297,13 @@ export class RunEngine {
           if (!tool || !def.tools.includes(call.name)) {
             // 定義が許可していないツールは呼ばない（最小権限）
             roundResults.push({ name: call.name, error: '許可されていないツールです' });
+            await this.noteGap(run, def, 'refused', call.name);
             continue;
           }
           if (!stepTools.includes(call.name)) {
             // 段の区切りを推論の行儀に頼らない。この段で使えないツールは呼ばない（仕様書 第9.2.7節）
             roundResults.push({ name: call.name, error: `この段（${stepLabel(step)}）では使えないツールです` });
+            await this.noteGap(run, def, 'refused', call.name);
             continue;
           }
           if (selection.selected && tool.connection && !allowedNames.has(call.name)) {
@@ -1367,6 +1370,7 @@ export class RunEngine {
             roundResults.push({
               name: call.name, error: '承認の直後のステップでのみ実行できます', risk: tool.risk,
             });
+            await this.noteGap(run, def, 'refused', call.name);
             this.log.warn('承認の手前で対外送信のツールを止めました', {
               runId: run.id, tenantId: run.tenantId, stepId: step.id, tool: call.name, risk: tool.risk,
             });
@@ -1497,6 +1501,23 @@ export class RunEngine {
    * @param stepIndex 呼び出したステップの、定義の中の位置。後に残る承認ステップの数を数えるのに使う
    */
   /** 業務がどこから来た拡張機能のものか（道具に渡す。仕様書 第54.4.5節）。分からなければ null。 */
+  /**
+   * 道具の足りなさを数える（仕様書 第54.4.8節「磨き方」）。名前と種類だけ。数えられなくても業務は止めない。
+   *
+   * @remarks 断られたもの（`refused`）は拡張機能の業務だけを数える（内蔵の業務の作りの手がかりではないため）。
+   * 返すものの約束違い（`returns_mismatch`）は、どの業務でも数える
+   */
+  private async noteGap(run: Run, def: AgentDefinition, kind: ToolGapKind, tool: string): Promise<void> {
+    const add = this.deps.repo.addToolGaps?.bind(this.deps.repo);
+    if (!add) return;
+    if (kind === 'refused') {
+      const origin = await this.originOf(run.tenantId, def);
+      if (origin !== 'private' && origin !== 'official') return;
+    }
+    await add(run.tenantId, toolGaps(kind, [tool]))
+      .catch((err: unknown) => this.log.warn('道具の足りなさを数えられませんでした', { runId: run.id, tenantId: run.tenantId, err: err instanceof Error ? err.message : 'unknown' }));
+  }
+
   private async originOf(tenantId: string, def: AgentDefinition): Promise<'builtin' | 'official' | 'private' | null> {
     if (!this.deps.definitionOrigin) return null;
     return this.deps.definitionOrigin(tenantId, def.id).catch(() => null);
@@ -1680,7 +1701,10 @@ export class RunEngine {
     // 返したものが約束（returns）と合うかを確かめる。本番では止めず、道具の名前と項目の道筋だけを記録する（第54.4.2節、Q-459）
     if (tool.returns) {
       const mismatch = checkToolReturns(tool.returns, out);
-      if (mismatch.length > 0) this.log.warn('道具が約束と違う形で返しました', { runId: run.id, tenantId: run.tenantId, tool: call.name, mismatch: mismatch.slice(0, 10) });
+      if (mismatch.length > 0) {
+        this.log.warn('道具が約束と違う形で返しました', { runId: run.id, tenantId: run.tenantId, tool: call.name, mismatch: mismatch.slice(0, 10) });
+        await this.noteGap(run, def, 'returns_mismatch', call.name);
+      }
     }
     await repo.appendAudit({
       id: randomUUID(), tenantId: run.tenantId, actorType: 'agent', actorId: def.id,

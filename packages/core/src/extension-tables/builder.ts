@@ -39,7 +39,8 @@ import type { TemplateShareStore } from './template-share.js';
 import type { ToolRegistry } from '../tools/registry.js';
 import { calcExampleProblems, type CalcDeclaration } from './calc.js';
 import type { CalcCheckFailure } from './calc-checks.js';
-import { builderCatalog, isBuilderConnectionTool, pickBuilderTools, sendingLabel, sendingTools } from './catalog.js';
+import { BUILDER_TOOL_CATALOG, builderCatalog, isBuilderConnectionTool, pickBuilderTools, sendingLabel, sendingTools } from './catalog.js';
+import { toolGaps } from '../tools/gaps.js';
 import { editSkillFrontmatter, setSkillBody, setSkillTitle, setTablesSection, tablesSectionOf } from './skill-edit.js';
 import {
   FIELD_TYPES, TABLE_SCOPES, TYPE_CHANGES, checkValue, tableToolName, TABLE_TOOL_OPS, TABLE_TOOL_PREFIX,
@@ -111,7 +112,7 @@ export type BuildResult =
 type Deps = {
   hub: Pick<ExtensionHub, 'validateImport' | 'forTenant'> & { templatePackages?(): ExtensionPackage[] };
   repo: Pick<Repository, 'savePrivateExtension' | 'listPrivateExtensions' | 'installExtension' | 'appendAudit' | 'getTenantSettings' | 'saveTenantSettings'
-    | 'listInstalledExtensions' | 'setExtensionEnabled' | 'listUsers' | 'createNotification' | 'listUserGroupIds' | 'findTenantById'>;
+    | 'listInstalledExtensions' | 'setExtensionEnabled' | 'listUsers' | 'createNotification' | 'listUserGroupIds' | 'findTenantById' | 'addToolGaps'>;
   records: ExtRecordStore;
   versions: ExtensionVersionStore;
   /** 使った日と片付けたもの（第50.19.6節）。無ければ片付けを扱わない。 */
@@ -710,6 +711,7 @@ export class ExtensionBuilder {
     for (const [k, v] of extras) files.set(k, v);
     const checked = await this.deps.hub.validateImport(tenantId, files);
     if (!checked.pkg || checked.problems.length > 0) return { ok: false, reason: 'ひな形を写せませんでした', problems: checked.problems };
+    await this.noteDropped(tenantId, picked.dropped);
     return { ok: true, draft: base, files: checked.keep ?? files, pkg: checked.pkg, extensionId, dropped: [...picked.dropped, ...sending] };
   }
 
@@ -953,14 +955,15 @@ export class ExtensionBuilder {
     ];
     const version = bump(rec.version);
     let problems: string[] = [];
-    let done: { d: ReturnType<typeof parseAdaptDraft> & object; files: ExtensionFiles; pkg: ExtensionPackage; tools: string[] } | null = null;
+    let done: { d: ReturnType<typeof parseAdaptDraft> & object; files: ExtensionFiles; pkg: ExtensionPackage; tools: string[]; dropped: string[] } | null = null;
     for (let attempt = 0; attempt <= RETRIES && !done; attempt++) {
       const res = await llm.complete({ tier: 'standard', maxOutputTokens: 8000, messages });
       const d = parseAdaptDraft(res.text);
       if (!d) {
         problems = ['答えが決まった形の JSON ではありませんでした（instructions が無い）'];
       } else {
-        const picked = pickBuilderTools(d.tools, view.registry, usable).tools;
+        const pickedAll = pickBuilderTools(d.tools, view.registry, usable);
+        const picked = pickedAll.tools;
         const tables = d.tables as unknown as TableDeclaration[];
         const out: ExtensionFiles = new Map(files);
         if (tables.length > 0) {
@@ -975,7 +978,7 @@ export class ExtensionBuilder {
         const checked = await this.deps.hub.validateImport(tenantId, out);
         const missing = formulaExampleProblems(tables, prevTables);
         if (checked.pkg && checked.problems.length === 0 && missing.length === 0) {
-          done = { d, files: checked.keep ?? out, pkg: checked.pkg, tools: picked };
+          done = { d, files: checked.keep ?? out, pkg: checked.pkg, tools: picked, dropped: pickedAll.dropped };
           break;
         }
         problems = [...checked.problems, ...missing];
@@ -984,6 +987,7 @@ export class ExtensionBuilder {
       messages.push({ role: 'user', content: `確かめで次の問題がありました。直した JSON 全体を返してください:\n- ${problems.join('\n- ')}` });
     }
     if (!done) return { ok: false, reason: 'M2Office の道具に当て直せませんでした。取り込んだ形のまま使えます（働かないところはそのままです）', problems };
+    await this.noteDropped(tenantId, done.dropped);
     const moved = await this.migrate(tenantId, who, extensionId, prevTables, done.pkg.tables ?? []);
     if (!moved.ok) return moved;
     const pending = await this.install(tenantId, who, done.pkg, done.files, `当て直した: ${signals.origin}`, view.registry, { auto: false });
@@ -1387,7 +1391,11 @@ export class ExtensionBuilder {
         const checked = await this.deps.hub.validateImport(tenantId, files);
         const missing = [...formulaExampleProblems(draft.tables, prev?.tables), ...calcExampleProblems(checked.pkg?.calcs ?? [], prev?.calcs)];
         if (draft.tables.length === 0 && (draft.calcs?.length ?? 0) === 0) missing.push('表（tables）か閉じた箱の計算（calcs）を 1 つ以上書いてください');
-        if (checked.pkg && checked.problems.length === 0 && missing.length === 0) return { ok: true, draft, files: checked.keep ?? files, pkg: checked.pkg, extensionId, dropped: picked.dropped };
+        if (checked.pkg && checked.problems.length === 0 && missing.length === 0) {
+          // 先回りで外した送る道具は、足りなさではないので数えない
+          await this.noteDropped(tenantId, picked.dropped.filter((n) => !sending.includes(n)));
+          return { ok: true, draft, files: checked.keep ?? files, pkg: checked.pkg, extensionId, dropped: picked.dropped };
+        }
         problems = [...checked.problems, ...missing];
         messages.push({ role: 'assistant', content: res.text });
       }
@@ -1613,6 +1621,21 @@ export class ExtensionBuilder {
    *
    * @param keep 前の版が使っていた道具。業務を一時止めていても、直すときに黙って外さない（入った後に「足りないもの」として出る）
    */
+  /**
+   * 作るときに使えなかった道具を数える（仕様書 第54.4.8節「磨き方」）。一覧にあって会社で使えないものと、一覧に無いものに分ける。
+   *
+   * @remarks 名前の形でないもの（推論が書いた文など）は数えない。数えられなくても作るのは止めない
+   */
+  private async noteDropped(tenantId: string, dropped: readonly string[]): Promise<void> {
+    const add = this.deps.repo.addToolGaps?.bind(this.deps.repo);
+    if (!add || dropped.length === 0) return;
+    const gaps = [
+      ...toolGaps('unusable', dropped.filter((n) => BUILDER_TOOL_CATALOG.includes(n))),
+      ...toolGaps('not_in_catalog', dropped.filter((n) => !BUILDER_TOOL_CATALOG.includes(n))),
+    ];
+    await add(tenantId, gaps).catch(() => undefined);
+  }
+
   private async usableTools(tenantId: string, keep: readonly string[] = []): Promise<(name: string) => boolean> {
     const settings = await this.deps.repo.getTenantSettings(tenantId);
     const kept = new Set(keep);

@@ -152,14 +152,19 @@ test('作るときの道具の一覧は、会社で使える業務と接続の�
   };
   const draft = { ...DRAFT, name: 'site-notes', title: 'サイトの直しの控え', tools: ['site_updates.propose', 'memo.add'] };
 
+  // 使えなかった道具は、名前と種類だけ数える（第54.4.8節）
+  const gaps: { kind: string; tool: string }[] = [];
+  s.builder['deps'].repo.addToolGaps = async (_t: string, g: readonly { kind: string; tool: string }[]) => { gaps.push(...g); };
+
   // サイトの更新も WordPress も無い会社: 推論に見せず、選んでも入れない
-  const first = watching(draft);
+  const first = watching({ ...draft, tools: [...draft.tools, 'evil.run', '請求書を送る'] });
   const made = await s.builder.build('t1', admin, 'サイトの直しを控えたい', first.llm);
   assert.ok(made.ok);
   assert.doesNotMatch(first.seen[0]!, /site_updates\.propose/, '使えない業務の道具は推論に見せない');
   assert.match(first.seen[0]!, /memo\.add/);
   assert.doesNotMatch(skillOf('skill.site-notes'), /site_updates\.propose/, '選んでも使わない');
   assert.ok(made.changes.some((c) => c.includes('site_updates.propose')), '入れなかった道具を伝える');
+  assert.deepEqual(gaps, [{ kind: 'unusable', tool: 'site_updates.propose' }, { kind: 'not_in_catalog', tool: 'evil.run' }], '名前の形でないものは数えない');
 
   // そろえた会社では見せて使う
   const shared = structuredClone(DEFAULT_TENANT_SETTINGS);
