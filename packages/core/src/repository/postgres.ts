@@ -981,11 +981,11 @@ export class PostgresRepository implements Repository {
   async createSchedule(s: Schedule): Promise<void> {
     await this.q(s.tenantId, 
       `insert into schedules (id, tenant_id, user_id, agent_id, agent_version, input, rule,
-                              timezone, enabled, next_run_at, last_run_at, created_by, created_at)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+                              timezone, enabled, next_run_at, last_run_at, created_by, created_at, trigger)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
       [s.id, s.tenantId, s.userId, s.agentId, s.agentVersion, JSON.stringify(s.input),
        JSON.stringify(s.rule), s.timezone, s.enabled, s.nextRunAt, s.lastRunAt,
-       s.createdBy, s.createdAt],
+       s.createdBy, s.createdAt, s.trigger ? JSON.stringify(s.trigger) : null],
     );
   }
 
@@ -1009,10 +1009,13 @@ export class PostgresRepository implements Repository {
   async updateSchedule(s: Schedule): Promise<void> {
     await this.q(s.tenantId, 
       `update schedules set input=$3, rule=$4, timezone=$5, enabled=$6, next_run_at=$7,
-                            last_run_at=$8
+                            last_run_at=$8, agent_version=$9,
+                            trigger = case when $10::boolean then $11::jsonb else trigger end
          where tenant_id=$1 and id=$2`,
       [s.tenantId, s.id, JSON.stringify(s.input), JSON.stringify(s.rule), s.timezone,
-       s.enabled, s.nextRunAt, s.lastRunAt],
+       s.enabled, s.nextRunAt, s.lastRunAt, s.agentVersion,
+       // 由来を渡さない呼び出し（人が時刻を変えたなど）では、由来をそのまま残す
+       s.trigger !== undefined, s.trigger ? JSON.stringify(s.trigger) : null],
     );
   }
 
@@ -2811,4 +2814,4 @@ const PLAN_STEP_COLUMNS = `id, tenant_id as "tenantId", plan_id as "planId", seq
 
 const SCHEDULE_COLUMNS = `id, tenant_id as "tenantId", user_id as "userId", agent_id as "agentId",
   agent_version as "agentVersion", input, rule, timezone, enabled, next_run_at as "nextRunAt",
-  last_run_at as "lastRunAt", created_by as "createdBy", created_at as "createdAt"`;
+  last_run_at as "lastRunAt", created_by as "createdBy", created_at as "createdAt", trigger`;

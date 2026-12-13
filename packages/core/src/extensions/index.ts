@@ -31,3 +31,5 @@ export {
   inferRequires, parseRequires, hasConnection, BUILTIN_BUSINESS_IDS, REQUIRABLE_CONNECTIONS, REQUIRED_CONNECTION_LABELS,
   type ExtensionRequires, type RequiredConnection,
 } from './requires.js';
+export * from './triggers.js';
+export * from './trigger-sync.js';

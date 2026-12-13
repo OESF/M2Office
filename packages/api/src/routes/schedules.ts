@@ -107,12 +107,18 @@ export function schedulesRoute(deps: AppDeps) {
   /**
    * 消す（仕様書 第6.1.7節）。確かめの画面は出さない（社外にもお金にも関わらない。ADR-0028）。
    *
-   * @remarks 動いている実行は止めない。
+   * @remarks 動いている実行は止めない。拡張機能の時刻の入口から作ったものは、消さずに止める
+   * （消すと、入口のそろえで次の 1 分に作り直されるため。外すなら拡張機能を切るか外す。第54.5.1節）。
    */
   app.delete('/:id', async (c) => {
     const { tenant, user } = c.get('ctx');
     const current = await deps.repo.getSchedule(tenant.id, c.req.param('id'));
     if (!current || current.userId !== user.id) return c.json({ error: '定時実行が見つかりません' }, 404);
+    if (current.trigger) {
+      await deps.repo.updateSchedule({ ...current, enabled: false, trigger: { ...current.trigger, paused: false } });
+      await audit(deps, tenant.id, user.id, 'schedule.update', current.id, { agentId: current.agentId, enabled: false });
+      return c.json({ ok: true, stopped: true });
+    }
     await deps.repo.deleteSchedule(tenant.id, current.id);
     await audit(deps, tenant.id, user.id, 'schedule.delete', current.id, { agentId: current.agentId });
     return c.json({ ok: true });

@@ -74,9 +74,12 @@ export function Schedules({ agents, reloadKey }: {
               act(() => api.triggerSchedule(s.id), '次の見回りで実行します。結果は「お知らせ」と「実行履歴」に出ます。')}>
               今すぐ実行
             </button>
-            <button className="btn danger small" onClick={() => act(() => api.deleteSchedule(s.id), `「${nameOf(s.agentId)}」の定時実行を削除しました。`)}>
-              削除
-            </button>
+            {/* 拡張機能の時刻の入口から作ったものは削除しない（止めるか、拡張機能を切る。第54.5.1節） */}
+            {!s.trigger && (
+              <button className="btn danger small" onClick={() => act(() => api.deleteSchedule(s.id), `「${nameOf(s.agentId)}」の定時実行を削除しました。`)}>
+                削除
+              </button>
+            )}
           </div>
         </div>
       ))}

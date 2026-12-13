@@ -22,6 +22,7 @@ import {
 } from './connectors.js';
 import type { CalcDeclaration } from '../extension-tables/calc.js';
 import { DECLARATION_FILE, readDeclarations, type ScreenDeclaration, type TableDeclaration } from '../extension-tables/declaration.js';
+import { readTriggers, type TriggerDeclaration } from './triggers.js';
 import type { ReferenceData } from '../extension-tables/formula.js';
 import type { RuleDeclaration } from '../extension-tables/rules.js';
 import { tableTools } from '../extension-tables/tools.js';
@@ -79,6 +80,8 @@ export interface ExtensionPackage {
   screens?: ScreenDeclaration[];
   /** 決まりの宣言（仕様書 第50.6節）。 */
   rules?: RuleDeclaration[];
+  /** 入口の宣言（仕様書 第54.5.1節）。いまは時刻の入口だけ。 */
+  triggers?: TriggerDeclaration[];
   /** 基準のデータ（仕様書 第50.10節・第50.19.7節）。計算の項目の `lookup` と選択肢の元に使う。 */
   data?: ReferenceData[];
   /** 閉じた箱の計算（仕様書 第50.19.8節）。使う人のブラウザーの囲いの中だけで動かす（不変則 I-7）。 */
@@ -120,6 +123,8 @@ const ALLOWED_FILES = [
   /^tables\/[^/]+\.json$/,
   /^screens\/[^/]+\.json$/,
   /^rules\/[^/]+\.json$/,
+  // 入口（第54.5節）。いまは時刻の入口だけ
+  /^triggers\/[^/]+\.json$/,
   // 基準のデータ（第50.10節）。読むだけのデータで、出どころと権利の宣言（data/{鍵}.json）と対にする
   /^data\/[^/]+\.(csv|json)$/,
   // 閉じた箱の計算（第50.19.8節）。M2Office のサーバーでは動かさず、使う人のブラウザーの外と通信できない囲いの中だけで動かす（不変則 I-7）
@@ -386,6 +391,10 @@ function loadPackageFiles(
       if (a.type === 'start' && !localIds.has(a.agent)) problems.push(`rules/${r.key}.json: 始める業務（${a.agent}）がこの拡張機能にありません`);
     }
   }
+  // 入口（第54.5.1節）。始めるのは同じ拡張機能の業務だけ
+  const triggerFiles = new Map([...files.keys()].filter((k) => /^triggers\/[^/]+\.json$/.test(k)).map((k) => [k, text(k)]));
+  const triggers = readTriggers(triggerFiles, manifest.id, [...localIds]);
+  problems.push(...triggers.problems);
 
   let icon: string | null = null;
   const png = files.get('icon.png');
@@ -403,6 +412,8 @@ function loadPackageFiles(
         tables: declarations.tables, screens: declarations.screens,
         ...(declarations.rules.length > 0 ? { rules: declarations.rules } : {}),
       } : {}),
+      // 入口は表を持たない業務にも書ける（毎朝の段取りなど）
+      ...(triggers.triggers.length > 0 ? { triggers: triggers.triggers } : {}),
       ...(declarations.tables.length > 0 || declarations.calcs.length > 0 ? {
         ...(declarations.data.length > 0 ? { data: declarations.data } : {}),
         ...(declarations.calcs.length > 0 ? { calcs: declarations.calcs } : {}),

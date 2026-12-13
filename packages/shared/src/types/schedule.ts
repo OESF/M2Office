@@ -37,6 +37,13 @@ export interface Schedule {
   lastRunAt: string | null;
   createdBy: string;
   createdAt: string;
+  /**
+   * 拡張機能の時刻の入口から作った定時実行の由来（仕様書 第54.5.1節）。人が頼んで作ったものは無い。
+   *
+   * @remarks `rule` は宣言の規則。いまの `rule` と違えば、人が時刻を変えたものとして、版を上げても上書きしない。
+   * `paused` は、拡張機能を切った・要るものが足りないなどで M2Office が止めたもの（人が止めたものは戻さない）
+   */
+  trigger?: { extensionId: string; key: string; rule: ScheduleRule; paused?: boolean } | null;
 }
 
 /** 通知の種類（仕様書 第6.5.5節「受け取る種類」）。 */

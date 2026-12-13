@@ -69,6 +69,8 @@ export interface ExtensionDraft {
   screens?: { table: string; list?: ListScreen; fields?: string[]; mobile?: object }[];
   /** 決まり（第50.6節）。`key` はファイルの名前になる。表と項目は名前で書いてよい（確かめで鍵に直す）。 */
   rules?: (Record<string, unknown> & { key?: string })[];
+  /** 時刻の入口（第54.5.1節）。`key` はファイルの名前になる。書かなければ前の版のまま（直すとき）。 */
+  triggers?: (Record<string, unknown> & { key?: string })[];
   /** 表の道具のほかに使う道具（作るときの道具の一覧から。第50.19.5節、Q-405）。 */
   tools?: string[];
   /** 評価のケース（頼みと、期待すること。第50.19.5節）。 */
@@ -259,12 +261,18 @@ function draftPrompt(
     ' "tables": [{"key": "英小文字と下線", "name": "表の名前", "scope": "shared か mine か people", "title": "見出しにする項目の key", "fields": [項目]}],',
     ' "screens": [{"table": "表の key", "list": {"columns": ["key"], "sort": {"field": "key", "dir": "asc か desc"}, "filters": ["key"], "sums": ["key"]}, "mobile": スマホのページ}],',
     ' "rules": [決まり],',
+    ' "triggers": [時刻の入口（要るときだけ）],',
     ' "tools": ["表のほかに使う道具の名前（下の一覧から。要らなければ空）"],',
     ' "evals": [{"name": "短い名前", "request": "利用者が秘書に言う頼みの例", "expect": "そのとき業務がすること"}],',
     ' "calcs": [閉じた箱の計算（要るときだけ）],',
     ' "summary": "作ったことの短い説明（表と主な項目）"}',
     '- 計算だけの頼み（「〇〇を△△に変換したい」）では、tables は空の並び（[]）でよい',
     ...declarationGuide(),
+    '時刻の入口（triggers。頼みに「毎朝」「毎週月曜に」のように決まった時刻に業務をすることがあり、表の記録を相手にしないときだけ書く。表の記録を相手にするなら決まり（rules）の schedule にする）:',
+    '{"key": "英小文字とハイフン", "name": "日本語の名前（例: 週の段取り）", "when": {"every": "daily か weekdays か business か weekly", "weekday": 1, "time": "09:00"}, "request": "そのときに業務へ渡す頼みの文（例: 今週の予定と期限の近い ToDo をまとめて）"}',
+    '- weekday は 0=日〜6=土（weekly のときだけ）。business は会社の営業日。時刻は日本時間。入口は 5 まで',
+    '- 入口から始まった業務は、作った人の権限で動き、結果もその人に届く。社外へ送るものは、その人が承認してから送る',
+    '- 表の記録を使わない業務なら、tables は空の並び（[]）でよい',
     ...calcGuide(),
     '道具（tools。表の道具はいつも入るので書かない。頼みに、表のほかの仕事（予定に入れる・メールを送る・ToDo にする・文書を作る・本人に知らせる・調べる）があるときだけ、次の一覧の名前を書く。一覧に無い名前は書かない）:',
     ...catalog.map((t) => `- ${t.name}（${RISK_WORDS[t.risk]}）: ${t.description}`),
@@ -353,6 +361,7 @@ export function parseExtensionDraft(text: string): ExtensionDraft | null {
       tables: (o['tables'] as ExtensionDraft['tables']).filter((t) => t && typeof t === 'object'),
       ...(Array.isArray(o['screens']) ? { screens: o['screens'] as ExtensionDraft['screens'] } : {}),
       ...(Array.isArray(o['rules']) ? { rules: (o['rules'] as unknown[]).filter((r): r is Record<string, unknown> => !!r && typeof r === 'object' && !Array.isArray(r)) } : {}),
+      ...(Array.isArray(o['triggers']) ? { triggers: (o['triggers'] as unknown[]).filter((r): r is Record<string, unknown> => !!r && typeof r === 'object' && !Array.isArray(r)) } : {}),
       ...(Array.isArray(o['tools']) ? { tools: (o['tools'] as unknown[]).filter((t): t is string => typeof t === 'string').slice(0, 20) } : {}),
       ...(Array.isArray(o['evals']) ? { evals: parseEvals(o['evals'] as unknown[]) } : {}),
       // 書かなければ前の版のまま（直すとき）。空の並びは「計算を外す」
@@ -490,8 +499,8 @@ export function draftToFiles(d: ExtensionDraft, extensionId: string, version: st
   return files;
 }
 
-/** 表・画面・決まりのファイルを置く（前のものは消してから置く）。 */
-function writeDeclarations(files: ExtensionFiles, d: Pick<ExtensionDraft, 'tables' | 'screens' | 'rules'>): void {
+/** 表・画面・決まり・入口のファイルを置く（前のものは消してから置く。入口は書いたときだけ置き換える）。 */
+function writeDeclarations(files: ExtensionFiles, d: Pick<ExtensionDraft, 'tables' | 'screens' | 'rules' | 'triggers'>): void {
   for (const k of [...files.keys()]) if (/^(tables|screens|rules)\//.test(k)) files.delete(k);
   for (const t of d.tables) {
     const { key, ...rest } = t;
@@ -508,6 +517,17 @@ function writeDeclarations(files: ExtensionFiles, d: Pick<ExtensionDraft, 'table
     if (!k || used.has(k)) k = `rule-${i + 1}`;
     used.add(k);
     files.set(`rules/${k}.json`, enc(JSON.stringify(rest, null, 2)));
+  }
+  // 時刻の入口（第54.5.1節）。スキルに足すとき（入口を書かない）は、いまの入口を残す
+  if (d.triggers === undefined) return;
+  for (const k of [...files.keys()]) if (k.startsWith('triggers/')) files.delete(k);
+  const keys = new Set<string>();
+  for (const [i, t] of d.triggers.entries()) {
+    const { key, ...rest } = t;
+    let k = typeof key === 'string' ? trimTrailingDashes(key.slice(0, 80).toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^[^a-z]+/, '').slice(0, 40)) : '';
+    if (!k || keys.has(k)) k = `time-${i + 1}`;
+    keys.add(k);
+    files.set(`triggers/${k}.json`, enc(JSON.stringify(rest, null, 2)));
   }
 }
 
@@ -555,12 +575,24 @@ export function draftFromPackage(pkg: ExtensionPackage, files: ExtensionFiles): 
     tables: structuredClone(pkg.tables ?? []), screens: structuredClone(pkg.screens ?? []),
     // 決まりは書いたままの形（名前で書いた項目を残す）で見せる
     ...((pkg.rules?.length ?? 0) > 0 ? { rules: rawRules(files) } : {}),
+    ...((pkg.triggers?.length ?? 0) > 0 ? { triggers: rawTriggers(files) } : {}),
     // 表の道具のほかに使っている道具（第50.19.5節）
     tools: pkg.manifest.permissions.tools.filter((t) => !t.startsWith('x.')),
     evals: evalsOf(files),
     ...((pkg.calcs?.length ?? 0) > 0 ? { calcs: pkg.calcs!.map(({ hash: _h, ...c }) => structuredClone(c)) } : {}),
     summary: '',
   };
+}
+
+/** 時刻の入口を書いたままの形で読む（第54.5.1節）。 */
+function rawTriggers(files: ExtensionFiles): (Record<string, unknown> & { key?: string })[] {
+  return [...files.keys()].filter((p) => /^triggers\/[^/]+\.json$/.test(p)).sort().map((p) => {
+    try {
+      return { key: p.slice(9, -5), ...(JSON.parse(dec(files.get(p))) as Record<string, unknown>) };
+    } catch {
+      return { key: p.slice(9, -5) };
+    }
+  });
 }
 
 /** 決まりを書いたままの形で読む（名前で書いた項目を残す）。 */
@@ -1390,7 +1422,8 @@ export class ExtensionBuilder {
         for (const [k, v] of opts.extraFiles ?? []) if (!files.has(k)) files.set(k, v);
         const checked = await this.deps.hub.validateImport(tenantId, files);
         const missing = [...formulaExampleProblems(draft.tables, prev?.tables), ...calcExampleProblems(checked.pkg?.calcs ?? [], prev?.calcs)];
-        if (draft.tables.length === 0 && (draft.calcs?.length ?? 0) === 0) missing.push('表（tables）か閉じた箱の計算（calcs）を 1 つ以上書いてください');
+        // 表を持たない業務も、時刻の入口があれば作れる（毎朝の段取りなど。第54.5.1節）
+        if (draft.tables.length === 0 && (draft.calcs?.length ?? 0) === 0 && (draft.triggers?.length ?? 0) === 0) missing.push('表（tables）か閉じた箱の計算（calcs）か時刻の入口（triggers）を 1 つ以上書いてください');
         if (checked.pkg && checked.problems.length === 0 && missing.length === 0) {
           // 先回りで外した送る道具は、足りなさではないので数えない
           await this.noteDropped(tenantId, picked.dropped.filter((n) => !sending.includes(n)));
@@ -1539,7 +1572,7 @@ export class ExtensionBuilder {
     const fmName = parseSkill(text).frontmatter['name'];
     const name = typeof fmName === 'string' && fmName.trim() ? fmName.trim() : cur.pkg.manifest.id.replace(/^skill\./, '');
     const files = copyFiles(upstream, name, cur.pkg.manifest.id, cur.pkg.manifest.name, cur.pkg.manifest.version);
-    for (const [k, v] of cur.files) if (/^(tables|screens|rules)\//.test(k)) files.set(k, v);
+    for (const [k, v] of cur.files) if (/^(tables|screens|rules|triggers)\//.test(k)) files.set(k, v);
     const usage = tablesSectionOf(text);
     if (usage) files.set('SKILL.md', enc(setTablesSection(dec(files.get('SKILL.md')), usage)));
     const checked = await this.deps.hub.validateImport(tenantId, files);

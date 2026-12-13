@@ -188,8 +188,8 @@ export function parseTableToolName(name: string): { extensionId: string; table: 
 /** 推論に渡す道具の名前の長さの上限（`.` を `__` に置き換えたあと。llm/tools.ts）。 */
 const LLM_TOOL_NAME_MAX = 64;
 
-/** 宣言のファイルのパス（表・画面・決まり・基準のデータ）。 */
-export const DECLARATION_FILE = /^((tables|screens|rules)\/[^/]+\.json|data\/[^/]+\.(json|csv)|calc\/[^/]+\.(json|js))$/;
+/** 宣言のファイルのパス（表・画面・決まり・入口・基準のデータ）。 */
+export const DECLARATION_FILE = /^((tables|screens|rules|triggers)\/[^/]+\.json|data\/[^/]+\.(json|csv)|calc\/[^/]+\.(json|js))$/;
 
 /** 計算の項目を除いた表（決まり・スマホのページは計算の項目を使えない。第50.19.7節）。 */
 export function withoutFormulas(t: TableDeclaration): TableDeclaration {
