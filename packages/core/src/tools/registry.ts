@@ -80,6 +80,14 @@ export interface ToolContext {
    * 実行エンジンの外から呼ぶ場合は持たない。持たないときは、そうした操作を行わない。
    */
   approvalsAhead?: number;
+  /**
+   * 呼んだ業務が使える道具の名前（業務の定義の `tools`）。
+   *
+   * @remarks
+   * 続く操作を同じ業務で行えるかで、道具の動きを変えるときに使う（例: 発行できない業務では、販売の書類の下書きを送る準備をしない。
+   * 仕様書 第54.4.4節）。実行エンジンの外から呼ぶ場合は持たない。持たないときは、これまでどおりに動く。
+   */
+  allowedTools?: readonly string[];
   /** ツール名から、Google の権限を持つツールか（`Tool.google` の宣言があるか）を返す。 */
   isGoogleTool?: (name: string) => boolean;
   /**

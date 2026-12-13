@@ -10,7 +10,7 @@ import { SALES_DOCS_EXTENSION_ID, type AgentDefinition, type AgentStep, type Sal
 import type { ExtensionPackage } from '../extensions/loader.js';
 
 /** 内蔵の拡張の版。付属の業務やツールが変わったら上げる。 */
-export const SALES_DOCS_EXTENSION_VERSION = '1.4.0';
+export const SALES_DOCS_EXTENSION_VERSION = '1.5.0';
 
 /** 書類の種類ごとの業務の ID。 */
 export const SALES_DOC_AGENT_IDS: Record<Exclude<SalesDocKind, 'quote'>, string> = {

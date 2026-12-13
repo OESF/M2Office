@@ -400,8 +400,19 @@ export const quotePrepareMail: Tool = {
   risk: 'read',
   activityLabel: '見積書を送るメールを用意しています',
   helpText: '見積書を送るメールの宛先と添えるファイルを確かめます。送るのは承認の後です',
-  description: '見積書を送るメールの用意。sendTo（送り先のメールアドレス）と quoteId を渡す。送り先が無ければ送らない',
-  args: { properties: { quoteId: { type: 'string', description: 'quote.create が返した quoteId' }, sendTo: { type: 'string', description: '送り先のメールアドレス（無ければ空）' } } },
+  description: '見積書を送るメールの用意。sendTo（送り先のメールアドレス）と quoteId を渡す。送り先が無ければ送らない。この依頼で作った（作り直した）見積書だけを送れる。送るのは gmail.send（attachments に結果の attachments を渡す）',
+  args: { properties: { quoteId: { type: 'string', description: 'quote.create・quote.revise が返した quoteId' }, sendTo: { type: 'string', description: '送り先のメールアドレス（無ければ空）' } } },
+  returns: {
+    properties: {
+      to: rStr('送り先のメールアドレス（gmail.send の to に渡す）', { external: true }),
+      attachments: rArr(rStr('ファイルの ID'), '添えるファイル（gmail.send の attachments にそのまま渡す）'),
+      number: rStr('見積書の番号', { label: true }),
+      toName: rStr('宛名（「御中」「様」を付けたもの）'),
+      total: rNum('合計（税込み、円）'),
+      validUntil: rStr('有効期限（YYYY-MM-DD。決めていなければ null）', { nullable: true }),
+      subjectHint: rStr('件名の案'),
+    },
+  },
   async invoke(args, ctx: ToolContext) {
     const to = str(args['sendTo']);
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) return { available: false, reason: '送り先のメールアドレスが無いので、見積書は送りません（PDF はできています）' };

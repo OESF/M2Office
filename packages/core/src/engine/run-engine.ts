@@ -1479,7 +1479,7 @@ export class RunEngine {
       // お知らせで出した休業の期間（予定の候補で休業日を避ける。第35.7節）
       ...(this.deps.closedOn ? { closedOn: (day: string) => this.deps.closedOn!(run.tenantId, day) } : {}),
       ...(this.deps.taxTable ? { taxTable: this.deps.taxTable } : {}),
-      approvalsAhead, isGoogleTool: (name) => !!registry.get(name)?.google,
+      approvalsAhead, allowedTools: def.tools, isGoogleTool: (name) => !!registry.get(name)?.google,
       // 画像から文字を読む手段。推論が持っていなければ渡さない（第9.4.1節、Q-56）
       ...(llm?.readImage ? { ocr: async (r) => (await llm.readImage!(r)).text } : {}),
       // 録音を文字にする手段（第9.4.5節）。推論が録音を扱えなければ渡さない（ローカル AI・鍵の無い会社）

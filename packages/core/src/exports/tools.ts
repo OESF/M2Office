@@ -7,7 +7,7 @@
 
 import { EXPORT_FORMAT_LABELS, EXPORT_FORMATS_OF, EXPORT_SOURCE_KINDS, EXPORT_SOURCE_LABELS, type ExportFormat, type ExportSourceKind } from '@m2office/shared';
 import type { PreparedCall, Tool, ToolContext } from '../tools/registry.js';
-import { common, rArr, rObj, rStr } from '../tools/returns.js';
+import { common, opt, rArr, rBool, rObj, rStr } from '../tools/returns.js';
 import type { ReportExportService, ExportViewer } from './service.js';
 import type { ExportCandidate } from './sources.js';
 
@@ -116,6 +116,17 @@ export const reportExport: Tool = {
     },
     required: ['kind', 'id'],
   },
+  returns: {
+    properties: {
+      ...common('note'),
+      exported: rBool('書き出したか。false なら available も false で、理由は reason'),
+      name: opt(rStr('書き出したファイルの名前', { label: true })),
+      url: opt(rStr('ファイルを開くリンク（取れなければ null）', { nullable: true })),
+      folderName: opt(rStr('置いたフォルダの名前')),
+      replaced: opt(rBool('前に書き出したファイルの中身を入れ替えたか')),
+      external: opt(rBool('社外の人が見られる置き場に、本人の確かめを経て置いたか')),
+    },
+  },
   google: { scope: 'drive.file', level: 'non-sensitive' },
   planKey: (args) => `${str(args['kind'])}:${str(args['id'])}:${str(args['format'])}`,
   async prepare(args, ctx): Promise<PreparedCall> {
@@ -143,9 +154,9 @@ export const reportExport: Tool = {
     const x = ctx.reportExport;
     if (!x) return UNAVAILABLE;
     const kind = str(args['kind']);
-    if (!isKind(kind)) return { available: true, exported: false, reason: '書き出せない種類です' };
+    if (!isKind(kind)) return { available: false, exported: false, reason: '書き出せない種類です' };
     const format = formatOf(kind, str(args['format']));
-    if (!format) return { available: true, exported: false, reason: 'その形には書き出せません' };
+    if (!format) return { available: false, exported: false, reason: 'その形には書き出せません' };
     const folderId = str(args['folderId']);
     // ここに来たのは、社内と確かめた（承認の段を自動で通した）か、本人が承認したとき。社外の確かめは済んでいる
     const out = await x.service.export(await viewer(ctx), {
@@ -153,8 +164,8 @@ export const reportExport: Tool = {
       destination: folderId ? { kind: 'folder', folderId } : { kind: 'default' }, confirmExternal: true,
     }, 'secretary');
     if (out.kind === 'done') return { available: true, exported: true, ...out.result };
-    if (out.kind === 'error') return { available: true, exported: false, reason: out.error };
-    return { available: true, exported: false, reason: '書き出せませんでした' };
+    if (out.kind === 'error') return { available: false, exported: false, reason: out.error };
+    return { available: false, exported: false, reason: '書き出せませんでした' };
   },
 };
 

@@ -465,8 +465,24 @@ export const salesPrepareMail: Tool = {
   risk: 'read',
   activityLabel: '書類を送るメールを用意しています',
   helpText: '書類を送るメールの宛先と添えるファイルを確かめます。送るのは承認の後です',
-  description: '書類を送るメールの用意。documentId と sendTo（送り先のメールアドレス）を渡す。送り先が無ければ送らない',
-  args: { properties: { documentId: { type: 'string', description: '送る書類の documentId か番号' }, sendTo: { type: 'string', description: '送り先のメールアドレス（無ければ空）' } } },
+  description: [
+    '書類を送るメールの用意。documentId と sendTo（送り先のメールアドレス）を渡す。送り先が無ければ送らない。',
+    '発行済みの書類は、誰が作ったものでも送れる。下書きは、この依頼で作り直したもので、同じ業務で発行できる（sales.issue を使える）ときだけ。送るのは gmail.send（attachments に結果の attachments を渡す）',
+  ].join(''),
+  args: { properties: { documentId: { type: 'string', description: '送る書類の documentId か番号（sales.documents の結果の id か number）' }, sendTo: { type: 'string', description: '送り先のメールアドレス（無ければ空）' } } },
+  returns: {
+    properties: {
+      ...common('note'),
+      to: rStr('送り先のメールアドレス（gmail.send の to に渡す）', { external: true }),
+      attachments: rArr(rStr('ファイルの ID'), '添えるファイル（gmail.send の attachments にそのまま渡す）'),
+      kind: rStr('書類の種類（「請求書」など）'),
+      number: rStr('書類の番号（下書きは発行で付くので null）', { nullable: true, label: true }),
+      toName: rStr('相手の名前'),
+      total: rNum('合計（税込み、円）'),
+      dueOn: rStr('支払いの期限（YYYY-MM-DD。無ければ null）', { nullable: true }),
+      subjectHint: rStr('件名の案'),
+    },
+  },
   async invoke(args, ctx) {
     const service = await serviceOf(ctx);
     if (!service) return UNAVAILABLE;
@@ -475,6 +491,10 @@ export const salesPrepareMail: Tool = {
     const d = await findDoc(service, ctx, str(args['documentId'], 80));
     if (!d?.fileId) return { available: false, reason: '送る書類が見つかりません' };
     if (d.status === 'cancelled') return { available: false, reason: '取り消した書類は送れません' };
+    // 発行できない業務（拡張機能など）は、下書きを送らない。発行は本人が確かめて行う（お金の確定。第9.4.0節、第54.4.4節）
+    if (d.status === 'draft' && ctx.allowedTools && !ctx.allowedTools.includes('sales.issue')) {
+      return { available: false, reason: '下書きの書類は送れません。書類の画面で発行してから送ってください' };
+    }
     let attachment = d.fileId;
     if (d.status === 'issued') {
       // 発行済みの書類は書き換えないので、この実行のファイルとして写して添える（ほかの人が作った書類でも送れるように）

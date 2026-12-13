@@ -351,7 +351,15 @@ export const webReviewRequestSend: Tool = {
   activityLabel: '制作会社に依頼文を送っています',
   helpText: '直すべき所の依頼文を、承認の後に制作会社へ送ります',
   description: '直すべき所（findingId）の依頼文を、宛先（to）に送る。承認の後だけ',
-  args: { properties: { findingId: { type: 'string', description: '直すべき所の ID' }, to: { type: 'string', description: '宛先のメールアドレス' } }, required: ['findingId', 'to'] },
+  args: { properties: { findingId: { type: 'string', description: '直すべき所の ID（web_review.findings の結果の id）' }, to: { type: 'string', description: '宛先のメールアドレス' } }, required: ['findingId', 'to'] },
+  returns: {
+    properties: {
+      sent: rBool('送ったか。false なら available も false で、理由は reason'),
+      findingId: opt(rStr('依頼した直すべき所の ID')),
+      to: opt(rStr('送った先のメールアドレス', { external: true })),
+      path: opt(PATH_RETURNS),
+    },
+  },
   google: { scope: 'gmail.send', level: 'sensitive' },
   planKey: (args) => `web-review-request:${str(args['findingId'])}`,
   async prepare(args, ctx) {
@@ -369,8 +377,8 @@ export const webReviewRequestSend: Tool = {
     if (!service) return UNAVAILABLE;
     const r = await service.sendRequest({ tenantId: ctx.tenantId, userId: ctx.userId }, str(args['findingId']), str(args['to']), str(args['digest']),
       (m) => ctx.connector.mail.send({ tenantId: ctx.tenantId, userId: ctx.userId }, { to: [m.to], cc: [], subject: m.subject, body: m.body, replyTo: null }));
-    if ('error' in r) return { available: false, reason: r.error };
-    return { available: true, sent: true, to: r.to, path: PATH };
+    if ('error' in r) return { available: false, sent: false, reason: r.error };
+    return { available: true, sent: true, findingId: str(args['findingId']), to: r.to, path: PATH };
   },
 };
 

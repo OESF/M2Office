@@ -12,6 +12,7 @@ import type { Repository, ScheduleCandidate, ScheduleRequest } from '../reposito
 import type { WorkspaceConnector } from '../connectors/types.js';
 import type { LlmProvider } from '../llm/provider.js';
 import type { PreparedCall, Tool, ToolContext } from '../tools/registry.js';
+import { common, opt, rArr, rBool, rNum, rStr } from '../tools/returns.js';
 import { enqueueJob } from '../engine/enqueue.js';
 import { AiLimitError } from '../usage/ai-usage.js';
 
@@ -72,11 +73,21 @@ export const scheduleSendCandidates: Tool = {
     properties: {
       title: { type: 'string', description: '打ち合わせの件名' },
       attendees: { type: 'array', description: '参加者全員のメールアドレス（社内と社外）', items: { type: 'string', description: 'メールアドレス' } },
-      candidates: { type: 'array', description: '候補。{ start, end } の配列（3 つ）' },
+      candidates: { type: 'array', description: '候補。{ start, end } の配列（3 つ）', items: { type: 'object', description: '候補 1 つ（{ start, end }。ISO の日時）' } },
       subject: { type: 'string', description: 'メールの件名' },
       body: { type: 'string', description: 'メールの本文（候補の日時を並べ、どれがよいかを尋ねる）' },
     },
     required: ['title', 'attendees', 'candidates', 'subject', 'body'],
+  },
+  returns: {
+    properties: {
+      ...common('source', 'note'),
+      sent: rBool('送ったか。false なら available も false で、理由は reason'),
+      requestId: opt(rStr('日程調整の ID（schedule.confirm_prepare・schedule.invite の requestId に渡す）')),
+      to: opt(rArr(rStr('メールアドレス'), '候補を送った社外の人', { external: true })),
+      holds: opt(rNum('カレンダーに仮押さえした候補の数')),
+      waiting: opt(rStr('返事を待っていることの知らせ（利用者に見せる文）')),
+    },
   },
   async prepare(args, ctx): Promise<PreparedCall> {
     const emails = list(args['attendees']);
@@ -95,8 +106,8 @@ export const scheduleSendCandidates: Tool = {
     const emails = list(args['attendees']);
     const { internal, external } = await splitAttendees(ctx, emails);
     const cands = candidatesOf(args['candidates'], Date.now());
-    if (!external.length) return { source, sent: false, reason: '社外の参加者がいません' };
-    if (!cands.length) return { source, sent: false, reason: 'これからの日時の候補がありません' };
+    if (!external.length) return { source, available: false, sent: false, reason: '社外の参加者がいません' };
+    if (!cands.length) return { source, available: false, sent: false, reason: 'これからの日時の候補がありません' };
     const title = str(args['title']) || '打ち合わせ';
     const p = { tenantId: ctx.tenantId, userId: ctx.userId };
     const sent = await ctx.connector.mail.send(p, { to: external, cc: [], subject: str(args['subject']) || `${title}の日程のご相談`, body: str(args['body']), replyTo: null });
@@ -115,7 +126,7 @@ export const scheduleSendCandidates: Tool = {
     };
     await ctx.repo.createScheduleRequest(req);
     return {
-      source, sent: true, requestId: req.id, to: external, holds: candidates.filter((c) => c.holdEventId).length,
+      source, available: true, sent: true, requestId: req.id, to: external, holds: candidates.filter((c) => c.holdEventId).length,
       waiting: `${external.join('、')} の返事を 7 日待ちます。返事が届いたら、選ばれた日時で招待の確認をお願いします`,
       ...(req.threadId ? {} : { note: 'スレッドが分からないため、返事を見張れません。返事が届いたら、秘書に日時を伝えてください' }),
     };
@@ -129,7 +140,17 @@ export const scheduleConfirmPrepare: Tool = {
   activityLabel: '選ばれた日時を確かめています',
   helpText: '社外の方が返事で選んだ日時と参加者を確かめます',
   description: '社外との日程調整で、相手が返事で選んだ日時と参加者を返す（requestId を渡す）',
-  args: { properties: { requestId: { type: 'string', description: '日程調整の ID' } }, required: ['requestId'] },
+  args: { properties: { requestId: { type: 'string', description: '日程調整の ID（schedule.send_candidates の結果の requestId）' } }, required: ['requestId'] },
+  returns: {
+    properties: {
+      requestId: rStr('日程調整の ID'),
+      title: rStr('打ち合わせの件名', { label: true }),
+      start: rStr('始まり（ISO の日時）'),
+      end: rStr('終わり（ISO の日時）'),
+      when: rStr('日時の言い方（利用者に見せる文）'),
+      attendees: rArr(rStr('メールアドレス'), '招く人（社内と社外）'),
+    },
+  },
   async invoke(args, ctx) {
     const r = await ctx.repo.getScheduleRequest(ctx.tenantId, str(args['requestId']));
     if (!r || r.requestedBy !== ctx.userId) return { available: false, reason: '日程調整が見つかりません' };
@@ -150,7 +171,16 @@ export const scheduleInvite: Tool = {
   activityLabel: '招待を送っています',
   helpText: '社外の方が選んだ日時で予定を作り、参加者を招待します。必ずあなたの確認の後に行います',
   description: '社外との日程調整で、相手が選んだ日時の予定を作り、参加者を招く（requestId を渡す）',
-  args: { properties: { requestId: { type: 'string', description: '日程調整の ID' } }, required: ['requestId'] },
+  args: { properties: { requestId: { type: 'string', description: '日程調整の ID（schedule.send_candidates の結果の requestId）' } }, required: ['requestId'] },
+  returns: {
+    properties: {
+      ...common('source'),
+      invited: rBool('招いたか。false なら available も false で、理由は reason'),
+      eventId: opt(rStr('作った予定の ID（calendar.* の eventId に渡せる）')),
+      when: opt(rStr('日時の言い方（利用者に見せる文）')),
+      attendees: opt(rArr(rStr('メールアドレス'), '招いた人（社内と社外）')),
+    },
+  },
   async prepare(args, ctx): Promise<PreparedCall> {
     const r = await ctx.repo.getScheduleRequest(ctx.tenantId, str(args['requestId']));
     if (!r || r.requestedBy !== ctx.userId || r.status !== 'chosen' || r.chosenIndex === null) return { kind: 'problem', reason: '招待できる日程調整がありません' };
@@ -160,13 +190,13 @@ export const scheduleInvite: Tool = {
   async invoke(args, ctx) {
     const source = ctx.connector.sourceFor(ctx.tenantId);
     const r = await ctx.repo.getScheduleRequest(ctx.tenantId, str(args['requestId']));
-    if (!r || r.requestedBy !== ctx.userId || r.status !== 'chosen' || r.chosenIndex === null) return { source, invited: false, reason: '招待できる日程調整がありません' };
+    if (!r || r.requestedBy !== ctx.userId || r.status !== 'chosen' || r.chosenIndex === null) return { source, available: false, invited: false, reason: '招待できる日程調整がありません' };
     const p = { tenantId: ctx.tenantId, userId: ctx.userId };
     const c = r.candidates[r.chosenIndex]!;
     const ev = await ctx.connector.calendar.create(p, { title: r.title, start: c.start, end: c.end, attendees: [...r.internalAttendees, ...r.externalAttendees] });
     await releaseHolds(ctx.connector, p, r.candidates);
     await ctx.repo.updateScheduleRequest(ctx.tenantId, r.id, { status: 'done' });
-    return { source, invited: true, eventId: ev.eventId, when: slotText(c), attendees: [...r.internalAttendees, ...r.externalAttendees] };
+    return { source, available: true, invited: true, eventId: ev.eventId, when: slotText(c), attendees: [...r.internalAttendees, ...r.externalAttendees] };
   },
 };
 

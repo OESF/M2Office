@@ -37,6 +37,9 @@ export const BUILDER_TOOL_CATALOG: readonly string[] = [
   'sales.record_order', 'sales.update_order', 'sales.import_order', 'sales.create_document', 'sales.revise',
   'quote.create', 'quote.revise', 'quote.lost',
   'library.add', 'library.update', 'library.share', 'library.forget_mail', 'library.knowledge', 'subsidies.mark',
+  // 社外へ送る（段 B3。どれも承認を通る。見積書・書類は送る準備だけで、送るのは gmail.send。仕様書 第54.4.4節）
+  'inquiries.reply_send', 'quote.prepare_mail', 'sales.prepare_mail',
+  'schedule.send_candidates', 'schedule.confirm_prepare', 'schedule.invite', 'report.export', 'web_review.request_send',
   // 社内に書く
   'tasks.create', 'tasks.complete', 'memo.add', 'notification.send', 'sheets.append', 'docs.append',
   // 社内に書く（段 A で足したもの）
@@ -81,6 +84,8 @@ export function sendingTools(tools: readonly string[], registry: Pick<ToolRegist
 const SENDING_LABELS: Record<string, string> = {
   'gmail.send': 'メールを送る', 'calendar.create': '予定を入れる', 'calendar.update': '予定を直す', 'chat.post': 'Chat に送る',
   'calendar.cancel': '予定を取り消す', 'drive.share': 'ファイルを共有する',
+  'inquiries.reply_send': '問い合わせに返事を送る', 'schedule.send_candidates': '社外の人に日程の候補を送る', 'schedule.invite': '社外の人を予定に招く',
+  'report.export': '報告をドライブに書き出す', 'web_review.request_send': '制作会社に直しを頼む',
 };
 
 /** 道具の、利用者に見せる言い方（社外へ送る道具。無ければ名前のまま）。 */

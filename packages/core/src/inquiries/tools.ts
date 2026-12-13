@@ -14,7 +14,7 @@ import {
 import { dateIn } from '../cards/service.js';
 import { monthStats, previousMonth, reviewText } from './review.js';
 import type { ReturnSpec, Tool, ToolContext } from '../tools/registry.js';
-import { common, rArr, rNum, rObj, rStr } from '../tools/returns.js';
+import { common, opt, rArr, rBool, rNum, rObj, rStr } from '../tools/returns.js';
 import type { InquiryService } from './service.js';
 
 /** ツールに渡す問い合わせの記録の文脈。 */
@@ -236,8 +236,16 @@ export const inquiriesReplySend: Tool = {
   risk: 'external-send',
   activityLabel: '問い合わせの返事を送っています',
   helpText: '承認された問い合わせの返事を、会社の窓口のアカウントから送ります',
-  description: '承認された返事（replyId）を、会社の窓口のアカウントから送る',
-  args: { properties: { replyId: { type: 'string', description: '返事の ID' } }, required: ['replyId'] },
+  description: '承認された返事（replyId）を、会社の窓口のアカウントから送る。replyId は inquiries.reply_draft の結果の replyId',
+  args: { properties: { replyId: { type: 'string', description: '返事の ID（inquiries.reply_draft の結果の replyId）' } }, required: ['replyId'] },
+  returns: {
+    properties: {
+      ...common('note'),
+      sent: rBool('送ったか。false なら available も false で、理由は reason'),
+      replyId: opt(rStr('送った返事の ID')),
+      to: opt(rStr('送った先（メールはアドレス、LINE は相手の ID）', { external: true })),
+    },
+  },
   planKey: (args) => `inquiry-reply:${str(args['replyId'])}`,
   async prepare(args, ctx) {
     const service = await inquiriesOf(ctx);
@@ -264,8 +272,8 @@ export const inquiriesReplySend: Tool = {
     const service = await inquiriesOf(ctx);
     if (!service) return UNAVAILABLE;
     const res = await service.sendReply(viewer(ctx), str(args['replyId']), str(args['digest']));
-    if ('error' in res) return { available: false, reason: res.error };
-    return { available: true, sent: true, note: `返事を送りました（${res.to}）` };
+    if ('error' in res) return { available: false, sent: false, reason: res.error };
+    return { available: true, sent: true, replyId: str(args['replyId']), to: res.to, note: `返事を送りました（${res.to}）` };
   },
 };
 
