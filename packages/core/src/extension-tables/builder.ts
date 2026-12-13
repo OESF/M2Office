@@ -26,7 +26,8 @@ import type { LlmProvider } from '../llm/provider.js';
 import type { Repository } from '../repository/types.js';
 import type { ExtensionEntry, ExtensionHub } from '../extensions/hub.js';
 import type { ExtensionFiles, ExtensionPackage } from '../extensions/loader.js';
-import { consentSnapshot, decodeFiles, encodeFiles } from '../extensions/hub.js';
+import { consentSnapshot, decodeFiles, encodeFiles, unmetRequirements } from '../extensions/hub.js';
+import { inferRequires } from '../extensions/requires.js';
 import { readExtensionDir, TEMPLATE_ID_PREFIX } from '../extensions/loader.js';
 import { parseSkill } from '../extensions/skill.js';
 import { fetchGithubFolder, parseGithubFolderUrl } from '../extensions/github.js';
@@ -933,7 +934,9 @@ export class ExtensionBuilder {
     const text = dec(files.get('SKILL.md'));
     const { frontmatter: fm, body } = parseSkill(text);
     const declared = Array.isArray(fm['allowed-tools']) ? fm['allowed-tools'].join(', ') : String(fm['allowed-tools'] ?? '');
-    const catalog = builderCatalog(view.registry).map((t) => ({ name: t.name, risk: RISK_WORDS[t.risk], description: t.description }));
+    // 会社で使えない業務・接続の道具は見せない（第54.4.6節）
+    const usable = await this.usableTools(tenantId);
+    const catalog = builderCatalog(view.registry, usable).map((t) => ({ name: t.name, risk: RISK_WORDS[t.risk], description: t.description }));
     const prevTables = entry.pkg.tables ?? [];
     const messages: { role: 'system' | 'user' | 'assistant'; content: string }[] = [
       { role: 'system', content: adaptPrompt(catalog, declarationGuide()) },
@@ -954,7 +957,7 @@ export class ExtensionBuilder {
       if (!d) {
         problems = ['答えが決まった形の JSON ではありませんでした（instructions が無い）'];
       } else {
-        const picked = pickBuilderTools(d.tools, view.registry).tools;
+        const picked = pickBuilderTools(d.tools, view.registry, usable).tools;
         const tables = d.tables as unknown as TableDeclaration[];
         const out: ExtensionFiles = new Map(files);
         if (tables.length > 0) {
@@ -1337,7 +1340,9 @@ export class ExtensionBuilder {
   > {
     const candidates = opts.candidates ?? [];
     const templates = opts.templates ?? [];
-    const catalog = builderCatalog(registry).filter((t) => !opts.noSending || t.risk !== 'external-send');
+    // 会社で使えない業務・接続の道具は見せない。前の版が使っていた道具は、業務を止めていても黙って外さない（第54.4.6節）
+    const usable = await this.usableTools(tenantId, prev?.tools ?? []);
+    const catalog = builderCatalog(registry, usable).filter((t) => !opts.noSending || t.risk !== 'external-send');
     const messages: { role: 'system' | 'user' | 'assistant'; content: string }[] = [
       { role: 'system', content: draftPrompt(industry, prev, catalog, candidates.length > 0, templates.length > 0) },
       ...(candidates.length > 0 ? [{
@@ -1368,7 +1373,7 @@ export class ExtensionBuilder {
         if (prev) alignKeys(draft.tables, prev.tables);
         if (prev?.calcs && draft.calcs === undefined) draft.calcs = prev.calcs;
         // 道具は一覧の中のものだけ（一覧に無い名前は捨てる。第50.19.5節、Q-405）
-        const picked = pickBuilderTools(draft.tools, registry);
+        const picked = pickBuilderTools(draft.tools, registry, usable);
         // 先回りで作るものは、社外へ送る道具を使わない（Q-408）
         const sending = opts.noSending ? sendingTools(picked.tools, registry) : [];
         draft.tools = picked.tools.filter((t) => !sending.includes(t));
@@ -1598,6 +1603,17 @@ export class ExtensionBuilder {
     if (to === 'all') delete scopes[extensionId];
     else scopes[extensionId] = { groups: [], users: [by] };
     await this.deps.repo.saveTenantSettings(tenantId, 'access', { ...settings.access, scopes }, by);
+  }
+
+  /**
+   * 会社で使える道具かを返す関数を作る（その道具が要る業務を入れていない・接続が無いものを外す。第54.4.6節）。
+   *
+   * @param keep 前の版が使っていた道具。業務を一時止めていても、直すときに黙って外さない（入った後に「足りないもの」として出る）
+   */
+  private async usableTools(tenantId: string, keep: readonly string[] = []): Promise<(name: string) => boolean> {
+    const settings = await this.deps.repo.getTenantSettings(tenantId);
+    const kept = new Set(keep);
+    return (name) => kept.has(name) || unmetRequirements(inferRequires([name], { businesses: [], connections: [] }), settings).length === 0;
   }
 
   private async industry(tenantId: string): Promise<string> {

@@ -5,14 +5,16 @@
  * - 見積書の道具は販売の書類を要るものにしない
  * - 知らない名前は取り込むときに知らせ、満たせないものとして扱う
  * - 会社に業務・接続が無ければ、入れた拡張機能を使えないものにし、足りないものを返す。そろえば使える
+ * - AI が作るときは、会社で使えない業務・接続の道具を見せず、選んでも使わない。前の版が使っていた道具は黙って外さない
  */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_TENANT_SETTINGS, type TenantSettings } from '@m2office/shared';
+import { DRAFT, fakeLlm, setup } from './builder-fixtures.js';
 import {
   BUILTIN_BUSINESS_IDS, BUILTIN_EXTENSIONS, BUILTIN_TOOLS, ExtensionHub, OFFICIAL_AGENTS, ToolRegistry,
-  consentSnapshot, encodeFiles, inferRequires, loadExtensionFiles, parseRequires, unmetRequirements,
+  builderCatalog, consentSnapshot, decodeFiles, encodeFiles, inferRequires, loadExtensionFiles, parseRequires, pickBuilderTools, unmetRequirements,
   type ExtensionFiles, type InstalledExtension, type PrivateExtension, type Repository,
 } from '../src/index.js';
 
@@ -127,4 +129,51 @@ test('入れた後に業務を切った・接続が無いときは使えず、�
   assert.equal(view.isAvailable(agentId), true, 'そろえば使える');
   // 内蔵の拡張は要るものを持たない
   assert.ok(view.entries.filter((e) => e.origin === 'builtin').every((e) => e.unmet.length === 0));
+});
+
+test('作るときの道具の一覧は、会社で使える業務と接続の道具だけ。選んでも使わず、前の版の道具は残す', async () => {
+  // 一覧の関数は、使えるかの確かめを渡したときだけ絞る（ひな形として出すときは絞らない）
+  const noSite = (n: string) => !n.startsWith('site_updates.');
+  assert.ok(builderCatalog(registry).some((t) => t.name === 'site_updates.propose'));
+  assert.ok(!builderCatalog(registry, noSite).some((t) => t.name === 'site_updates.propose'));
+  assert.deepEqual(pickBuilderTools(['site_updates.propose', 'memo.add'], registry, noSite), { tools: ['memo.add'], dropped: ['site_updates.propose'] });
+
+  const s = setup();
+  const admin = { userId: 'u-admin', admin: true };
+  const skillOf = (id: string) => new TextDecoder().decode(decodeFiles(s.privates.find((p) => p.extensionId === id)!.files).get('SKILL.md'));
+  /** 推論に見せた言葉を覚える、決まった答えを返す推論。 */
+  const watching = (answer: object) => {
+    const llm = fakeLlm([JSON.stringify(answer)]);
+    const seen: string[] = [];
+    const complete = llm.complete.bind(llm);
+    llm.complete = (async (req: { messages: { content: string }[] }) => { seen.push(req.messages.map((m) => m.content).join('\n')); return complete(req as never); }) as never;
+    return { llm, seen };
+  };
+  const draft = { ...DRAFT, name: 'site-notes', title: 'サイトの直しの控え', tools: ['site_updates.propose', 'memo.add'] };
+
+  // サイトの更新も WordPress も無い会社: 推論に見せず、選んでも入れない
+  const first = watching(draft);
+  const made = await s.builder.build('t1', admin, 'サイトの直しを控えたい', first.llm);
+  assert.ok(made.ok);
+  assert.doesNotMatch(first.seen[0]!, /site_updates\.propose/, '使えない業務の道具は推論に見せない');
+  assert.match(first.seen[0]!, /memo\.add/);
+  assert.doesNotMatch(skillOf('skill.site-notes'), /site_updates\.propose/, '選んでも使わない');
+  assert.ok(made.changes.some((c) => c.includes('site_updates.propose')), '入れなかった道具を伝える');
+
+  // そろえた会社では見せて使う
+  const shared = structuredClone(DEFAULT_TENANT_SETTINGS);
+  await s.builder['deps'].repo.saveTenantSettings('t1', 'siteUpdates', { ...shared.siteUpdates, enabled: true });
+  await s.builder['deps'].repo.saveTenantSettings('t1', 'webColumns', { ...shared.webColumns, wordpress: { siteUrl: 'https://www.alpha.example', username: 'editor' } });
+  const second = watching({ ...draft, name: 'site-notes2' });
+  const made2 = await s.builder.build('t1', admin, 'サイトの直しを控えたい', second.llm);
+  assert.ok(made2.ok);
+  assert.match(second.seen[0]!, /site_updates\.propose/);
+  assert.match(skillOf('skill.site-notes2'), /site_updates\.propose/);
+
+  // 後で業務を止めても、直すときに前の版の道具を黙って外さない（入った後に「足りないもの」として出る）
+  await s.builder['deps'].repo.saveTenantSettings('t1', 'siteUpdates', { ...shared.siteUpdates, enabled: false });
+  const third = watching({ ...draft, name: 'site-notes2', title: 'サイトの直しの控え（直した）' });
+  const revised = await s.builder.revise('t1', admin, 'skill.site-notes2', '名前を変えて', third.llm);
+  assert.ok(revised.ok);
+  assert.match(skillOf('skill.site-notes2'), /site_updates\.propose/);
 });

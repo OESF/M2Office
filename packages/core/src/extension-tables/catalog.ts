@@ -61,10 +61,15 @@ export const BUILDER_TOOL_CATALOG: readonly string[] = [
   'calendar.cancel', 'drive.share',
 ];
 
-/** 一覧のうち、登録簿にあるものを危険度つきで返す（推論に見せる）。 */
-export function builderCatalog(registry: Pick<ToolRegistry, 'get'>): { name: string; risk: RiskLevel; description: string }[] {
+/**
+ * 一覧のうち、登録簿にあるものを危険度つきで返す（推論に見せる）。
+ *
+ * @param usable 会社で使える道具か（業務を入れていない・接続が無い道具を外す。第54.4.6節）。無ければ絞らない（ひな形として出すときなど）
+ */
+export function builderCatalog(registry: Pick<ToolRegistry, 'get'>, usable?: (name: string) => boolean): { name: string; risk: RiskLevel; description: string }[] {
   return BUILDER_TOOL_CATALOG.flatMap((name) => {
     const t = registry.get(name);
+    if (usable && !usable(name)) return [];
     // お金を確定する道具は、一覧に誤って入っても開かない
     return t && RISK_ORDER[t.risk] < RISK_ORDER.financial ? [{ name, risk: t.risk, description: t.helpText || t.description }] : [];
   });
@@ -73,10 +78,11 @@ export function builderCatalog(registry: Pick<ToolRegistry, 'get'>): { name: str
 /**
  * 推論が選んだ道具を一覧で絞る。
  *
- * @returns 使う道具と、一覧に無かったので捨てた名前
+ * @param usable 会社で使える道具か（{@link builderCatalog} と同じ）
+ * @returns 使う道具と、一覧に無かった・会社で使えないので捨てた名前
  */
-export function pickBuilderTools(chosen: unknown, registry: Pick<ToolRegistry, 'get'>): { tools: string[]; dropped: string[] } {
-  const allowed = new Set(builderCatalog(registry).map((t) => t.name));
+export function pickBuilderTools(chosen: unknown, registry: Pick<ToolRegistry, 'get'>, usable?: (name: string) => boolean): { tools: string[]; dropped: string[] } {
+  const allowed = new Set(builderCatalog(registry, usable).map((t) => t.name));
   const names = Array.isArray(chosen) ? chosen.filter((x): x is string => typeof x === 'string').map((x) => x.trim()).filter(Boolean) : [];
   const tools = [...new Set(names.filter((n) => allowed.has(n)))];
   const dropped = [...new Set(names.filter((n) => !allowed.has(n)))];
