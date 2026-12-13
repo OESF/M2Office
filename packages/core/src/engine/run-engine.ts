@@ -620,6 +620,9 @@ export class RunEngine {
         ...run, status: 'cancelled', endedAt: now,
         failureReason: comment || '承認が却下されました',
       });
+      // 頼んだ人は、画面を開くまで止まったことに気づけないので知らせる（第6.5.5.1節）。知らせられなくても却下は済ませる
+      await this.notifyRejected(run, decidedBy, comment, now)
+        .catch((err: unknown) => this.log.warn('却下を頼んだ人に知らせられませんでした', { runId: run.id, tenantId, err: err instanceof Error ? err.message : 'unknown' }));
       await this.finished(run, 'cancelled', comment || '承認が却下されました');
       return { runId: run.id };
     }
@@ -846,6 +849,27 @@ export class RunEngine {
     await this.deps.repo.createNotification({
       id: randomUUID(), tenantId, userId, kind: n.kind, title: n.title, body: n.body,
       runId: n.runId, readAt: null, createdAt: n.at,
+    });
+  }
+
+  /**
+   * 承認が却下されたことを、依頼した本人に知らせる（仕様書 第6.5.5.1節）。種類は失敗（`failure`）。
+   *
+   * @remarks
+   * 判断した人の名前と理由を添える。本人が自分で却下したときは知らせない（自分で決めたことなので）。
+   * 1 本の会話の中の、理由を返して続ける却下（第48.4節）はここに来ない。
+   */
+  private async notifyRejected(run: Run, deciderId: string, comment: string | null, at: string): Promise<void> {
+    const { repo } = this.deps;
+    const job = await repo.getJob(run.tenantId, run.jobId);
+    if (!job || job.requestedBy === deciderId) return;
+    const def = await this.deps.resolveDefinition(job.agentId, job.agentVersion, run.tenantId);
+    const name = def?.name ?? job.agentId;
+    const who = (await repo.findUserById(run.tenantId, deciderId))?.displayName?.trim();
+    const reason = comment?.trim() ? `理由: ${comment.trim()}` : '理由は書かれていません。';
+    await this.notify(run.tenantId, job.requestedBy, {
+      kind: 'failure', title: `承認されませんでした: ${name}`,
+      body: `${who ? `${who}さん` : '承認する人'}が承認しませんでした。\n${reason}`, runId: run.id, at,
     });
   }
 

@@ -1010,6 +1010,33 @@ test('承認を却下したら、組み立てた送信は実行しない', async
   assert.equal(repo.knowledge.length, 0);
 });
 
+test('承認を却下したら、頼んだ人に、判断した人と理由を添えて知らせる（第6.5.5.1節）', async () => {
+  const { repo } = await runMinutes({ rejectShare: true });
+  const sent = repo.notifications.filter((n) => n.userId === 'u-member' && n.kind === 'failure');
+  assert.equal(sent.length, 1);
+  assert.match(sent[0]!.title, /^承認されませんでした: /);
+  assert.match(sent[0]!.body, /さんが承認しませんでした。\n理由は書かれていません。/);
+  assert.equal(sent[0]!.runId, 'r1');
+  assert.ok(!repo.notifications.some((n) => n.userId === 'u-member' && n.kind === 'run'), '完了とは知らせない');
+
+  // 理由があれば添える
+  const ctx = setup(AG02_MINUTES, { name: 'noop', args: {} });
+  (ctx.engine as unknown as { deps: { llm: LlmProvider } }).deps.llm = minutesLlm(ctx.repo);
+  const first = await ctx.engine.advance(ctx.run);
+  if (first.outcome !== 'awaiting_approval') assert.fail(`承認①で止まらない: ${first.outcome}`);
+  await ctx.engine.decideApproval('t', first.approvalId, 'rejected', { id: 'u-admin', roles: ['admin', 'approver'] }, '共有先のスペースが違います');
+  assert.match(ctx.repo.notifications.find((n) => n.kind === 'failure')!.body, /理由: 共有先のスペースが違います/);
+
+  // 頼んだ本人が自分で却下したときは知らせない
+  const own = setup(AG02_MINUTES, { name: 'noop', args: {} });
+  own.repo.jobs = own.repo.jobs.map((j) => ({ ...j, requestedBy: 'u-admin' }));
+  (own.engine as unknown as { deps: { llm: LlmProvider } }).deps.llm = minutesLlm(own.repo);
+  const mine = await own.engine.advance(own.run);
+  if (mine.outcome !== 'awaiting_approval') assert.fail(`承認①で止まらない: ${mine.outcome}`);
+  await own.engine.decideApproval('t', mine.approvalId, 'rejected', { id: 'u-admin', roles: ['admin', 'approver'] }, null);
+  assert.ok(!own.repo.notifications.some((n) => n.kind === 'failure'), '自分で却下したら知らせない');
+});
+
 test('段がツールを宣言していれば、その段ではそれ以外を呼ばせない（第9.2.7節）', async () => {
   const DEF: AgentDefinition = {
     schemaVersion: 1, id: 'scoped', version: 1, name: 'テスト', category: 'test', description: 'テスト',
