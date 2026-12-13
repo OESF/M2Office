@@ -1,8 +1,9 @@
 /**
- * @file 拡張機能の入口（仕様書 第54.5節）。いまは時刻の入口（第54.5.1節）だけを読む。
+ * @file 拡張機能の入口（仕様書 第54.5節）。時刻の入口（第54.5.1節）とメールの窓口の入口（第54.5.2節）を読む。
  *
- * `triggers/{鍵}.json` に、決まった時刻に同じ拡張機能のスキルを始めることを書く。
- * 動かすのは、拡張機能を入れた人の定時実行（第9章）として。入口ごとの抜け道は作らず、実行・承認・記録はふつうの業務と同じ。
+ * `triggers/{鍵}.json` に、決まった時刻に、または窓口のアドレスに届いたメールで、同じ拡張機能のスキルを始めることを書く。
+ * 時刻は拡張機能を入れた人の定時実行（第9章）として、メールは送った社内の人の頼みとして動かす。
+ * 入口ごとの抜け道は作らず、実行・承認・記録はふつうの業務と同じ。
  */
 
 import type { ScheduleRule } from '@m2office/shared';
@@ -10,21 +11,44 @@ import type { ScheduleRule } from '@m2office/shared';
 /** 1 つの拡張機能に書ける入口の数。 */
 export const TRIGGER_LIMIT = 5;
 
-/** 時刻の入口（`triggers/{鍵}.json`。第54.5.1節）。 */
-export interface TriggerDeclaration {
+/** 入口に共通の項目。 */
+interface TriggerBase {
   /** ファイルの名前（入口の鍵）。 */
   key: string;
   /** 名前（「週の段取り」）。 */
   name: string;
-  /** 入口の種類。いまは時刻だけ。 */
+  /** 始める業務（ID は `<拡張機能の ID>:<定義の ID>` に置き換え済み）。 */
+  agent: string;
+}
+
+/** 時刻の入口（`"kind": "time"`。第54.5.1節）。 */
+export interface TimeTrigger extends TriggerBase {
   kind: 'time';
   /** 毎日・毎平日・会社の営業日・毎週（曜日）と時刻（日本時間）。 */
   rule: ScheduleRule;
-  /** 始める業務（ID は `<拡張機能の ID>:<定義の ID>` に置き換え済み）。 */
-  agent: string;
   /** 渡す頼み（決まった文）。無ければ空の頼みで始める。 */
   request?: string;
 }
+
+/** メールの窓口の入口（`"kind": "mail"`。第54.5.2節）。 */
+export interface MailTrigger extends TriggerBase {
+  kind: 'mail';
+  /** 窓口のアドレスの名前（`seikyu@…` の `seikyu`）。会社では管理者が秘書に頼んで変えられる（Q-438）。 */
+  address: string;
+}
+
+/** 入口（`triggers/{鍵}.json`）。 */
+export type TriggerDeclaration = TimeTrigger | MailTrigger;
+
+/**
+ * 窓口のアドレスの名前の形（英小文字で始まり、英小文字・数字・ハイフンで 2〜30 字）。
+ *
+ * @remarks `hisho` は秘書のアドレスに取っておく（第53.9節）
+ */
+export const MAIL_WINDOW_NAME = /^[a-z][a-z0-9-]{1,29}$/;
+
+/** 窓口の名前に使えない名前（秘書のアドレスと、よくある受け口）。 */
+export const RESERVED_WINDOW_NAMES: readonly string[] = ['hisho', 'postmaster', 'abuse', 'noreply', 'no-reply', 'mailer-daemon'];
 
 const TRIGGER_KEY = /^[a-z][a-z0-9_-]{0,39}$/;
 const TIME = /^([01]\d|2[0-3]):([0-5]\d)$/;
@@ -59,13 +83,24 @@ export function readTriggers(files: Map<string, string>, extensionId: string, ag
     }
     const name = typeof raw['name'] === 'string' ? raw['name'].trim() : '';
     if (!name) p('name（入口の名前）を書いてください');
-    const when = raw['when'] && typeof raw['when'] === 'object' ? raw['when'] as Record<string, unknown> : null;
-    const rule = when ? ruleOf(when, p) : (p('when（いつ始めるか）を書いてください'), null);
     // 業務は、書かなければこの拡張機能の業務が 1 つのときだけそれにする
     const named = typeof raw['agent'] === 'string' ? raw['agent'].trim() : '';
     const local = named || (agentIds.length === 1 ? agentIds[0]! : '');
     if (!local) p('agent（始める業務）を書いてください（この拡張機能の業務が 2 つ以上あるため）');
     else if (!agentIds.includes(local)) p(`agent の ${local} は、この拡張機能の業務ではありません（ほかの拡張機能と内蔵の業務は始めません）`);
+    const kind = raw['kind'] ?? 'time';
+    if (kind === 'mail') {
+      const address = typeof raw['address'] === 'string' ? raw['address'].trim().toLowerCase() : '';
+      if (!MAIL_WINDOW_NAME.test(address)) { p('address（窓口のアドレスの名前）は英小文字で始め、英小文字・数字・ハイフンで 2〜30 字にしてください（例: seikyu）'); continue; }
+      if (RESERVED_WINDOW_NAMES.includes(address)) { p(`address の ${address} は使えません（取っておく名前です）`); continue; }
+      if (triggers.some((t) => t.kind === 'mail' && t.address === address)) { p(`address の ${address} は、ほかの入口で使っています`); continue; }
+      if (!name || !local || !agentIds.includes(local)) continue;
+      triggers.push({ key, name, kind: 'mail', address, agent: `${extensionId}:${local}` });
+      continue;
+    }
+    if (kind !== 'time') { p('kind は time（時刻）か mail（メールの窓口）です'); continue; }
+    const when = raw['when'] && typeof raw['when'] === 'object' ? raw['when'] as Record<string, unknown> : null;
+    const rule = when ? ruleOf(when, p) : (p('when（いつ始めるか）を書いてください'), null);
     const request = typeof raw['request'] === 'string' ? raw['request'].trim() : '';
     if (request.length > REQUEST_MAX) p(`request は ${REQUEST_MAX} 字までです`);
     if (!name || !rule || !local || !agentIds.includes(local) || request.length > REQUEST_MAX) continue;

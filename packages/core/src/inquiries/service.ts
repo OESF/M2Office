@@ -71,6 +71,14 @@ export interface InquiryServiceDeps {
    * 問い合わせに入れない窓口のアカウントのメールか（外部のアプリからの配信の停止の返信・送れなかった知らせ。第13.4.4節）。理由を返し、違えば `null`。
    */
   skipMail?(tenantId: string, m: MailItem, mailboxAddress: string): Promise<string | null>;
+  /**
+   * メールの窓口の入口（第54.5.2節）。窓口のアドレスに社内の人から届いたメールは、問い合わせにせずこちらで受ける。
+   * `review` は読む回ごとに 1 度呼び、窓口の別名が無いことなどを管理者に知らせる
+   */
+  entrance?: {
+    take(tenantId: string, m: MailItem, mailboxAddress: string, now?: Date): Promise<boolean>;
+    review(tenantId: string, mailboxAddress: string, sendAs: readonly string[], now?: Date): Promise<void>;
+  };
   logger?: Logger;
 }
 
@@ -676,6 +684,7 @@ export class InquiryService {
     const llm = await this.deps.llmFor(tenantId).catch(() => null);
     const today = { date: dateIn('Asia/Tokyo', now) };
     const owner = settings.mailbox.connectedBy;
+    await this.deps.entrance?.review(tenantId, box.address, sendAs, now).catch((err: unknown) => this.log.warn('メールの窓口を確かめられませんでした', { tenantId, error: String(err) }));
     // 返事を送る設定（送信元）が無い宛先（第33.23節）
     const noSendAs = new Set<string>();
     // 古いものから読む（続きの順を保つ）
@@ -686,6 +695,16 @@ export class InquiryService {
       // 窓口のアカウント自身が送ったもの（受信トレイに残った控え）は、送信済みのほうで扱う
       if (sendAs.includes(m.fromAddress)) continue;
       const to = this.mailTo(m, sendAs, box.address);
+      // 窓口のアドレスに社内の人から届いたものは、メールの窓口の入口で受ける（問い合わせにしない。第54.5.2節）
+      const entered = await this.deps.entrance?.take(tenantId, m, box.address, now).catch((err: unknown) => {
+        this.log.warn('メールの窓口で受けられませんでした', { tenantId, error: String(err) });
+        return false;
+      });
+      if (entered) {
+        await store.logMail(tenantId, { messageId: m.id, threadId: m.threadId, direction: 'in', from: m.from, subject: m.subject, to, receivedAt: m.date, status: 'skipped', inquiryId: null, reason: 'メールの窓口で受けた社内の人の頼み' });
+        out.skipped += 1;
+        continue;
+      }
       // 外部のアプリからの配信の停止の返信と送れなかった知らせは、配信のほうで読む（問い合わせにしない）
       const skip = await this.deps.skipMail?.(tenantId, m, box.address).catch(() => null);
       if (skip) {

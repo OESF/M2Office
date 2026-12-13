@@ -10,6 +10,7 @@ import type { Schedule, ScheduleRule } from '@m2office/shared';
 import type { Repository } from '../repository/types.js';
 import { nextRunAt } from '../scheduler/rule.js';
 import type { ExtensionEntry } from './hub.js';
+import type { TimeTrigger } from './triggers.js';
 
 /** そろえた結果（記録と自動テストのため）。 */
 export interface TriggerSyncResult {
@@ -47,7 +48,7 @@ export async function syncExtensionTriggers(
   const existing = (await repo.listSchedules(tenantId, null)).filter((s) => s.trigger);
   const wanted = new Set<string>();
   for (const e of entries) {
-    const triggers = e.pkg.triggers ?? [];
+    const triggers = (e.pkg.triggers ?? []).filter((t): t is TimeTrigger => t.kind === 'time');
     const installedBy = e.installed?.installedBy;
     if (triggers.length === 0 || !installedBy || installedBy === 'system' || e.origin === 'builtin') continue;
     for (const t of triggers) {

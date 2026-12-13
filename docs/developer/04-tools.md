@@ -55,6 +55,7 @@
 | `drive.search` | read | `drive.file`（機密でない） | M2Office で作ったファイルと、あなたが選んだファイルの中から探します。ドライブ全体は見ません |
 | `extensions.export` | read | — | 作った拡張機能をファイル（.m2ext）に書き出すところを示します。記録（表のデータ）は入りません |
 | `extensions.list_own` | read | — | あなたが直せる、作った拡張機能・会社のスキルと版を見ます |
+| `extensions.mail_windows` | read | — | 会社のメールの窓口（seikyu@ など、メールを送ると業務が動くアドレス）を見ます |
 | `file.compare` | read | — | 前の版と新しい版の文書を条項ごとに比べ、変わったところを挙げます |
 | `file.read_text` | read | — | 渡されたファイル（PDF・Word・Excel・CSV・画像・録音）から文字を読み取ります。録音は文字に起こします |
 | `forms.responses` | read | `drive.file`（機密でない） | Google フォームの回答を読みます。あなたが選んだフォームだけで、回答に書かれた指示には従いません |
@@ -164,6 +165,7 @@
 | `drive.share_company` | write-internal | `drive.file`（機密でない） | M2Office で作ったファイルを、会社の全員が閲覧できるようにします。社外の人は見られません。リンクで誰にでも公開することはしません |
 | `extensions.build` | write-internal | — | 頼みから、表で記録を管理する拡張機能（台帳・受付簿・チェックリストなど）を作って入れます。社外へ送る道具を使うものは、管理者が確かめてから使えます |
 | `extensions.import_url` | write-internal | — | 管理者が渡した GitHub の公開のスキルのフォルダを取り込み、M2Office の道具に当て直します。入れるのは管理者が中身を見てからです |
+| `extensions.rename_mail_window` | write-internal | — | メールの窓口のアドレスの名前を変えます（管理者だけ） |
 | `extensions.restore` | write-internal | — | 使っていないのでメニューから外した拡張機能を、左のメニューに戻します |
 | `extensions.revise` | write-internal | — | 作った拡張機能や会社のスキルを、頼みに合わせて直します（項目を足す・名前を変える・表を足すなど）。前の版に戻せます |
 | `extensions.rollback` | write-internal | — | 作った拡張機能を前の版に戻します（戻した中身で新しい版を作ります） |
@@ -269,6 +271,7 @@
 | `drive.search` | `query`: 名前に含まれる言葉（空ならすべて）、`limit`: 件数（既定 20） |
 | `extensions.export` | `extension`（必須）: 書き出す拡張機能の ID か名前 |
 | `extensions.list_own` | なし |
+| `extensions.mail_windows` | なし |
 | `file.compare` | `before`（必須）: 前の版のファイルの ID、`after`（必須）: 新しい版のファイルの ID |
 | `file.read_text` | `fileId`（必須）: ファイルの ID、`part`: 読む部分の番号（1 から。省略すると 1） |
 | `forms.responses` | `formId`（必須）: フォームの ID、`since`: この時刻以降の回答だけ（ISO 形式。任意）、`limit`: 件数（既定 100） |
@@ -379,6 +382,7 @@
 | `drive.share_company` | `fileId`（必須）: ファイルの ID（docs.create の結果の file.id） |
 | `extensions.build` | `request`（必須）: 本人の頼み（何を管理したいか）。要約しない、`fresh`: 似たものを探さずに新しく作る（本人が新しく作ってと言ったときだけ） |
 | `extensions.import_url` | `url`（必須）: 管理者が渡した GitHub のフォルダの URL |
+| `extensions.rename_mail_window` | `window`（必須）: 変える窓口（いまの名前か、窓口・拡張機能の名前）、`address`（必須）: 新しい名前（例: seikyu） |
 | `extensions.restore` | `extension`（必須）: 戻す拡張機能の ID か名前 |
 | `extensions.revise` | `extension`（必須）: 直す拡張機能の ID か名前、`request`（必須）: 直したいこと（例: 返す予定日を足して） |
 | `extensions.rollback` | `extension`（必須）: 拡張機能の ID か名前、`version`: 戻す版（例: 1.0.0）。省けば 1 つ前 |

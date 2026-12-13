@@ -8,7 +8,7 @@
  * **流れの中の承認**: 本人が操作して起こした業務（秘書に頼んだ・画面で「承認へ進める」を押した。そこから続けて起きた業務も）の承認で、
  * 本人が判断でき、作られてから {@link IN_FLOW_HOURS} 時間の内のもの。
  * **承認トレイに出すもの**: ほかの人が頼んだ業務の承認・システムが起こした業務（定時実行・会議の後の自動の議事録・
- * 先回りの準備・相手からの返事・外部のアプリ）の承認・時間がたったもの。
+ * 先回りの準備・相手からの返事・外部のアプリ・メールの窓口）の承認・時間がたったもの。
  */
 
 import type { Approval, Job } from '@m2office/shared';
@@ -24,6 +24,6 @@ export const IN_FLOW_HOURS = 12;
  */
 export function isInFlowApproval(approval: Pick<Approval, 'createdAt'>, job: Pick<Job, 'requestedBy' | 'origin' | 'startedBy'> | null, viewerId: string, now = Date.now()): boolean {
   if (!job || job.requestedBy !== viewerId) return false;
-  if (job.origin === 'schedule' || job.origin === 'rule' || job.startedBy === 'system') return false;
+  if (job.origin === 'schedule' || job.origin === 'rule' || job.origin === 'mail' || job.startedBy === 'system') return false;
   return now - Date.parse(approval.createdAt) < IN_FLOW_HOURS * 3_600_000;
 }

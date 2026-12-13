@@ -36,7 +36,7 @@ import type { ReservationService } from '../reservations/service.js';
 import type { ReservationSettings } from '@m2office/shared';
 import type { DeliveryToolContext } from '../deliveries/tools.js';
 import type { ExtensionTableToolContext } from '../extension-tables/tools.js';
-import type { ExtensionBuilderToolContext } from '../extension-tables/builder-tools.js';
+import type { ExtensionBuilderToolContext, MailWindowToolContext } from '../extension-tables/builder-tools.js';
 
 /** ツール呼び出しの文脈。テナント境界と実行の同一性を持ち回る。 */
 export interface ToolContext {
@@ -142,6 +142,10 @@ export interface ToolContext {
    * 拡張機能を作る（仕様書 第50.8節）。無ければ `extensions.*` は「準備がありません」と返す。
    */
   extensionBuilder?: ExtensionBuilderToolContext;
+  /**
+   * メールの窓口（仕様書 第54.5.2節）。無ければ `extensions.mail_windows` などは「準備がありません」と返す。
+   */
+  mailWindows?: MailWindowToolContext;
   /**
    * 在庫管理（内蔵の拡張。仕様書 第29章）。使えるかどうか（会社の入り切り・利用範囲）は、ツールが呼ぶたびに確かめる。
    *

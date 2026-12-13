@@ -286,3 +286,30 @@ test('別名: 返事を送る設定が無い宛先に届いたら、宛先ごと
     MockMailbox.prototype.sendAs = original;
   }
 });
+
+test('メールの窓口: 入口が受けたメールは問い合わせにせず、受けた記録だけを残す。読む回ごとに窓口を確かめる（第54.5.2節）', async () => {
+  const { store, repo, service: plain } = setup();
+  await plain.connectMailbox(admin, { email: 'info@alpha.example.jp', refreshToken: null });
+  const taken: string[] = [];
+  const reviewed: string[][] = [];
+  const service = new InquiryService({
+    store, repo, llmFor: async () => new StubLlmProvider(),
+    mailbox: { repo, box: { encrypt: (s: string) => `enc:${s}`, decrypt: (s: string) => s.slice(4) } as never, sourceFor: () => 'mock' },
+    entrance: {
+      take: async (_t, m) => { if (!m.to.includes('seikyu@alpha.example.jp')) return false; taken.push(m.id); return true; },
+      review: async (_t, _box, sendAs) => { reviewed.push([...sendAs]); },
+    },
+  });
+  MockMailbox.deliver('info@alpha.example.jp', {
+    id: 'entrance-1', from: '受付 <u1@alpha.example.jp>', fromAddress: 'u1@alpha.example.jp', to: ['seikyu@alpha.example.jp'],
+    subject: '請求書', date: new Date(Date.now() - 60_000).toISOString(), body: '記録してください',
+  });
+  const r = await service.ingest('t1');
+  assert.deepEqual(taken, ['entrance-1']);
+  assert.equal(r.created, 2, 'ほかのメールはこれまでどおり問い合わせにする');
+  assert.equal((await service.list(member, { status: 'open' })).length, 2, '窓口のメールは問い合わせにしない');
+  const { items } = await service.skippedMails(member);
+  assert.ok(items.some((m) => m.messageId === 'entrance-1' && m.reason === 'メールの窓口で受けた社内の人の頼み'));
+  assert.equal(reviewed.length, 1);
+  assert.ok(reviewed[0]!.includes('info@alpha.example.jp'));
+});

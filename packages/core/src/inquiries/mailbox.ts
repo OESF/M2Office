@@ -40,6 +40,30 @@ export interface MailItem {
   body: string;
   /** メールマガジンなどの印（`List-Unsubscribe`・`Precedence: bulk`・`Auto-Submitted`）。 */
   bulk: boolean;
+  /**
+   * 送信元の確かめ（DMARC）が通り、差出人のドメインと合ったか（仕様書 第54.5.2節、Q-435）。
+   *
+   * @remarks Google が受け取ったときにいちばん上に付けた確かめの結果（`Authentication-Results: mx.google.com`）だけを見る。
+   * 送った側が書いた同じ名前の見出しは信じない。読めなければ偽
+   */
+  dmarc?: boolean;
+}
+
+/**
+ * Google が付けた送信元の確かめの結果から、DMARC が通り差出人のドメインと合ったかを読む。
+ *
+ * @param headers メールの見出し（並びのまま。Google が付けたものがいちばん上）
+ * @param fromAddress 差出人のアドレス
+ */
+export function dmarcPassed(headers: readonly { name: string; value: string }[], fromAddress: string): boolean {
+  const first = headers.find((h) => h.name.toLowerCase() === 'authentication-results');
+  if (!first) return false;
+  const v = first.value.replace(/\s+/g, ' ').trim();
+  // 確かめた者（authserv-id）が Google のときだけ信じる
+  if (!/^mx\.google\.com\s*;/i.test(v)) return false;
+  const m = /\bdmarc=pass\b[^;]*?\bheader\.from=([a-z0-9.-]+)/i.exec(v);
+  const domain = fromAddress.split('@')[1]?.toLowerCase() ?? '';
+  return !!m && !!domain && m[1]!.toLowerCase() === domain;
 }
 
 /** 窓口のアカウントのメール箱。 */
@@ -100,6 +124,7 @@ function toItem(m: { id: string; threadId: string; internalDate?: string; payloa
     references: header(p, 'References'),
     body: extractBody(p),
     bulk: !!header(p, 'List-Unsubscribe') || /bulk|list|junk/i.test(header(p, 'Precedence')) || /auto-(generated|replied)/i.test(header(p, 'Auto-Submitted')),
+    dmarc: dmarcPassed(p.headers ?? [], from.address),
   };
 }
 

@@ -804,7 +804,7 @@ function Audit() {
 
 /** Google の権限の段階の表示（仕様書 第14.3.1節）。 */
 function originLabel(origin: string | null): string {
-  return ({ menu: 'メニュー', secretary: '秘書', schedule: '定時実行', api: 'API' } as Record<string, string>)[origin ?? ''] ?? '—';
+  return ({ menu: 'メニュー', secretary: '秘書', schedule: '定時実行', api: 'API', rule: '決まり', mail: 'メール' } as Record<string, string>)[origin ?? ''] ?? '—';
 }
 
 function roleLabel(role: string): string {

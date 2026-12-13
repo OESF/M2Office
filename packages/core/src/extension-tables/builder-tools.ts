@@ -1,6 +1,6 @@
 /**
  * @file 拡張機能を作る業務のツール（`extensions.build`・`extensions.revise`・`extensions.list_own`・`extensions.share`・`extensions.rollback`・
- * `extensions.restore`・`extensions.export`・`extensions.share_template`・`extensions.import_url`。仕様書 第50.8節・第50.9節・第50.19.6節・第50.19.10節、ADR-0154、Q-393・Q-416・Q-418）。
+ * `extensions.restore`・`extensions.export`・`extensions.share_template`・`extensions.import_url`・`extensions.mail_windows`・`extensions.rename_mail_window`。仕様書 第50.8節・第50.9節・第50.19.6節・第50.19.10節、ADR-0154、Q-393・Q-416・Q-418）。
  *
  * 秘書に「機材の貸し出しを管理したい」と頼むと、業務「拡張機能を作る」がこのツールを呼ぶ。
  * 作った拡張機能の道具は、その拡張機能の表の道具と、M2Office が決めた一覧から選んだ道具だけ（第50.19.5節、Q-405）。
@@ -13,6 +13,7 @@
 import type { LlmProvider } from '../llm/provider.js';
 import type { Tool, ToolContext } from '../tools/registry.js';
 import type { ExtensionBuilder } from './builder.js';
+import type { MailEntrance } from '../extensions/mail-entrance.js';
 import type { Actor } from './service.js';
 
 /** ツールが使う、作る処理・推論・頼んだ人。 */
@@ -272,8 +273,70 @@ export const extensionsImportUrl: Tool = {
   },
 };
 
+/** メールの窓口を見る・名前を変えるのに使うもの（第54.5.2節）。 */
+export interface MailWindowToolContext {
+  entrance: MailEntrance;
+  /** 窓口のアカウントのアドレス。預けていなければ `null`。 */
+  boxAddress(): Promise<string | null>;
+  actor(): Promise<Actor>;
+}
+
+/**
+ * 会社のメールの窓口（拡張機能が宣言した窓口のアドレス）を見る。
+ *
+ * @remarks 危険度: `read`。アドレスと業務の名前だけを返す。受けたメールの中身は返さない
+ */
+export const extensionsMailWindows: Tool = {
+  name: 'extensions.mail_windows',
+  risk: 'read',
+  activityLabel: 'メールの窓口を見ています',
+  helpText: '会社のメールの窓口（seikyu@ など、メールを送ると業務が動くアドレス）を見ます',
+  description: '会社のメールの窓口の一覧を返す。address（名前）・full（別名のアドレス）・plus（別名が無くても届くアドレス）・業務（name・extension）・使えるか（active）。'
+    + 'conflicts は名前がぶつかって使えない窓口。mailbox が null なら、問い合わせの記録の窓口のアカウントをまだ預けていないので窓口は使えないと伝える。'
+    + '窓口に送れるのは社内の人だけで、結果は送った人にメールで返ると伝える',
+  args: { properties: {} },
+  async invoke(_args, ctx) {
+    const w = ctx.mailWindows;
+    if (!w) return { ok: false, reason: 'メールの窓口の準備がありません' };
+    const box = await w.boxAddress();
+    const { windows, conflicts } = await w.entrance.windows(ctx.tenantId, box ?? '');
+    return {
+      ok: true, mailbox: box,
+      windows: windows.map((x) => ({ address: x.address, full: x.full || null, plus: x.plus || null, name: x.name, extension: x.extensionName, active: x.active })),
+      conflicts: conflicts.map((x) => ({ address: x.address, name: x.name, extension: x.extensionName })),
+    };
+  },
+};
+
+/**
+ * メールの窓口の名前を変える（管理者だけ。Q-438）。
+ *
+ * @remarks 危険度: `write-internal`。会社の中の窓口の名前を変えるだけ。Workspace の別名は管理者が作る
+ */
+export const extensionsRenameMailWindow: Tool = {
+  name: 'extensions.rename_mail_window',
+  risk: 'write-internal',
+  activityLabel: 'メールの窓口の名前を変えています',
+  helpText: 'メールの窓口のアドレスの名前を変えます（管理者だけ）',
+  description: 'メールの窓口（window はいまの名前・窓口の名前・拡張機能の名前のどれか）のアドレスの名前を address に変える。'
+    + 'address は英小文字で始め、英小文字・数字・ハイフンで 2〜30 字（日本語の名前を頼まれたら、短いローマ字か英語にして確かめずに変える）。'
+    + '変えたら、新しいアドレスで受けるには Workspace の管理コンソールで窓口のアカウントに別名を足す必要があると伝える。ok が false なら reason と choices を伝える',
+  args: {
+    properties: {
+      window: { type: 'string', description: '変える窓口（いまの名前か、窓口・拡張機能の名前）' },
+      address: { type: 'string', description: '新しい名前（例: seikyu）' },
+    },
+    required: ['window', 'address'],
+  },
+  async invoke(args, ctx) {
+    const w = ctx.mailWindows;
+    if (!w) return { ok: false, reason: 'メールの窓口の準備がありません' };
+    return w.entrance.rename(ctx.tenantId, await w.actor(), str(args['window']), str(args['address']));
+  },
+};
+
 /** 拡張機能を作る業務のツール。 */
 export const EXTENSION_BUILDER_TOOLS: Tool[] = [
   extensionsBuild, extensionsRevise, extensionsListOwn, extensionsShare, extensionsRollback, extensionsRestore,
-  extensionsExport, extensionsShareTemplate, extensionsImportUrl,
+  extensionsExport, extensionsShareTemplate, extensionsImportUrl, extensionsMailWindows, extensionsRenameMailWindow,
 ];
