@@ -15,30 +15,33 @@ import {
   type CounterpartSources, type ToolContext,
 } from '../src/index.js';
 
+/** フリーメールのドメインの見本（本物のドメインをテストに書かない）。 */
+const PERSONAL = ['free.example'];
+
 const seeds = {
   contacts: [
     { email: 'Yamada@Partner.example', name: '山田', company: '株式会社パートナー' },
     { email: 'sato@partner.example', name: '佐藤', company: 'パートナー' },
-    { email: 'kimura@gmail.com', name: '木村', company: 'パートナー' },
+    { email: 'kimura@free.example', name: '木村', company: 'パートナー' },
     { email: 'self@corp.example', name: '自分', company: '見本商事' },
     { email: 'tax@advisor.example', name: '税の先生', company: '会計事務所' },
   ],
   sales: [{ email: 'buyer@shop.example', name: '買い手', company: 'ショップ' }],
-  inquiries: [{ email: 'asker@gmail.com', name: '問い合わせた人', company: '' }],
+  inquiries: [{ email: 'asker@free.example', name: '問い合わせた人', company: '' }],
   contracts: ['株式会社パートナー'],
 };
 
 test('会社の記録から集め、記録から種類を推す。契約の相手の会社はドメインで持つ', () => {
-  const list = gatherCounterparts(seeds, ['corp.example'], new Date('2026-12-14T00:00:00Z'));
+  const list = gatherCounterparts(seeds, ['corp.example'], new Date('2026-12-14T00:00:00Z'), PERSONAL);
   const by = (v: string) => list.find((c) => c.value === v);
   assert.equal(by('yamada@partner.example')?.relation, 'partner', '契約の相手の会社の人は取引先');
   assert.equal(by('partner.example')?.match, 'domain');
   assert.equal(by('partner.example')?.company, '株式会社パートナー');
-  assert.equal(by('gmail.com'), undefined, 'フリーメールは会社のドメインにしない');
-  assert.equal(by('kimura@gmail.com')?.relation, 'other', 'フリーメールの人は、その人のアドレスだけで持つ');
+  assert.equal(by('free.example'), undefined, 'フリーメールは会社のドメインにしない');
+  assert.equal(by('kimura@free.example')?.relation, 'other', 'フリーメールの人は、その人のアドレスだけで持つ');
   assert.equal(by('self@corp.example'), undefined, '自分の会社の人は作らない');
   assert.equal(by('buyer@shop.example')?.relation, 'customer', '販売の書類の相手はお客様');
-  assert.equal(by('asker@gmail.com')?.relation, 'customer', '返事をした問い合わせの相手はお客様');
+  assert.equal(by('asker@free.example')?.relation, 'customer', '返事をした問い合わせの相手はお客様');
   assert.equal(by('tax@advisor.example')?.relation, 'other', '名刺だけならその他');
 });
 
@@ -55,7 +58,7 @@ function setup() {
     findUserById: async (_t: string, id: string) => (id === 'boss' ? { id, roles: ['admin'] } : { id, roles: ['member'] }),
     appendAudit: async (a: { action: string; detail: Record<string, unknown> }) => { audits.push(a); },
   };
-  const service = new CounterpartService({ store, repo: repo as never, sources });
+  const service = new CounterpartService({ store, repo: repo as never, sources, personalDomains: PERSONAL });
   return { service, store, audits, repo, set: (f: (c: typeof current) => typeof current) => { current = f(current); } };
 }
 
@@ -65,11 +68,11 @@ test('集め直し: 人が直したものは上書きせず、元の記録が無
   assert.ok(first.added >= 7);
   assert.deepEqual(await s.service.refresh('t'), { added: 0, changed: 0, removed: 0 }, '変わらなければ書かない');
   assert.equal((await s.service.correct('t', 'u1', 'tax@advisor.example', { relation: 'advisor' })).ok, true);
-  s.set((c) => ({ ...c, contacts: c.contacts.filter((x) => x.email !== 'tax@advisor.example' && x.email !== 'kimura@gmail.com') }));
+  s.set((c) => ({ ...c, contacts: c.contacts.filter((x) => x.email !== 'tax@advisor.example' && x.email !== 'kimura@free.example') }));
   const r = await s.service.refresh('t');
   assert.equal(r.removed, 1, '元の記録が無くなった相手は外す（人が直したものは残す）');
   assert.equal((await s.service.of('t', 'tax@advisor.example'))?.relation, 'advisor', '人が直した種類は残る');
-  assert.equal(await s.service.of('t', 'kimura@gmail.com'), null);
+  assert.equal(await s.service.of('t', 'kimura@free.example'), null);
 });
 
 test('差出人はアドレスを先に、無ければ会社のドメインで引く。外したものは知らない相手', async () => {
@@ -93,7 +96,7 @@ test('直す: 知らないアドレスやドメインは人が足した相手と
   assert.equal((await s.service.of('t', 'lawyer@law.example'))?.relation, 'advisor');
   await s.service.refresh('t');
   assert.ok(await s.service.of('t', 'lawyer@law.example'), '人が足した相手は集め直しで消さない');
-  assert.equal((await s.service.correct('t', 'u1', 'gmail.com', { relation: 'partner' })).ok, false);
+  assert.equal((await s.service.correct('t', 'u1', 'free.example', { relation: 'partner' })).ok, false);
   assert.equal((await s.service.correct('t', 'u1', '知らない人', { relation: 'partner' })).ok, false);
   assert.equal((await s.service.correct('t', 'u1', 'lawyer@law.example', {})).ok, false, '何を直すか分からなければ直さない');
 });

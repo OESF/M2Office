@@ -101,10 +101,11 @@ function relationOf(sources: readonly CounterpartSource[], partnerDomain: boolea
  * 会社の記録から知っている相手を作る（人が直したものと合わせる前の形）。
  *
  * @param ownDomains 自分の会社のドメイン（会社の利用者のメールのドメイン）。この相手は作らない
+ * @param personalDomains 会社のドメインで持たないドメイン（既定は {@link PERSONAL_MAIL_DOMAINS}）
  */
 export function gatherCounterparts(
   seeds: { contacts: CounterpartSeed[]; sales: CounterpartSeed[]; inquiries: CounterpartSeed[]; contracts: string[] },
-  ownDomains: readonly string[], now: Date = new Date(),
+  ownDomains: readonly string[], now: Date = new Date(), personalDomains: readonly string[] = PERSONAL_MAIL_DOMAINS,
 ): Counterpart[] {
   const own = new Set(ownDomains.map((d) => d.toLowerCase()));
   const byAddress = new Map<string, Counterpart>();
@@ -134,7 +135,7 @@ export function gatherCounterparts(
   for (const s of seeds.contacts) {
     const party = contractKeys.get(companyKey(s.company));
     const domain = domainOf(s.email);
-    if (!party || !domain || own.has(domain) || PERSONAL_MAIL_DOMAINS.includes(domain) || byDomain.has(domain)) continue;
+    if (!party || !domain || own.has(domain) || personalDomains.includes(domain) || byDomain.has(domain)) continue;
     byDomain.set(domain, {
       match: 'domain', value: domain, name: '', company: party, relation: 'partner', sources: ['contracts'],
       status: 'active', correctedBy: null, updatedAt: now.toISOString(),
@@ -146,7 +147,14 @@ export function gatherCounterparts(
 
 /** 知っている相手の扱い。 */
 export class CounterpartService {
-  constructor(private readonly deps: { store: CounterpartStore; repo: Repository; sources: CounterpartSources }) {}
+  /**
+   * @param deps.personalDomains 会社のドメインで持たないドメイン。省けば {@link PERSONAL_MAIL_DOMAINS}（テストで見本のドメインに差し替える）
+   */
+  constructor(private readonly deps: { store: CounterpartStore; repo: Repository; sources: CounterpartSources; personalDomains?: readonly string[] }) {}
+
+  private get personal(): readonly string[] {
+    return this.deps.personalDomains ?? PERSONAL_MAIL_DOMAINS;
+  }
 
   /**
    * 会社の記録から集め直す（ワーカーが会社ごとに 1 日 1 回呼ぶ）。人が直したものは上書きせず、
@@ -162,7 +170,7 @@ export class CounterpartService {
       safe(sources.contractParties?.bind(sources)), repo.listUsers(tenantId),
     ]);
     const ownDomains = [...new Set(users.map((u) => domainOf(u.email)).filter(Boolean))];
-    const gathered = gatherCounterparts({ contacts, sales, inquiries, contracts }, ownDomains, now);
+    const gathered = gatherCounterparts({ contacts, sales, inquiries, contracts }, ownDomains, now, this.personal);
     const current = await store.list(tenantId);
     const keyOf = (c: Pick<Counterpart, 'match' | 'value'>) => `${c.match}:${c.value}`;
     const before = new Map(current.map((c) => [keyOf(c), c] as const));
@@ -238,7 +246,7 @@ export class CounterpartService {
       const isDomain = !isEmail && /^@?[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(q);
       if (!isEmail && !isDomain) return { ok: false, reason: 'その相手は知っている相手にありません。メールアドレスかドメインで指してください' };
       const value = q.replace(/^@/, '');
-      if (isDomain && PERSONAL_MAIL_DOMAINS.includes(value)) return { ok: false, reason: `${value} はフリーメールのドメインなので、会社として持てません。メールアドレスで指してください` };
+      if (isDomain && this.personal.includes(value)) return { ok: false, reason: `${value} はフリーメールのドメインなので、会社として持てません。メールアドレスで指してください` };
       hits = [{
         match: isEmail ? 'address' : 'domain', value, name: change.name ?? '', company: change.company ?? '', relation: 'other', sources: ['manual'],
         status: 'active', correctedBy: userId, updatedAt: now.toISOString(),
