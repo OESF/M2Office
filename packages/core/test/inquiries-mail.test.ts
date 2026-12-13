@@ -292,12 +292,14 @@ test('メールの窓口: 入口が受けたメールは問い合わせにせず
   await plain.connectMailbox(admin, { email: 'info@alpha.example.jp', refreshToken: null });
   const taken: string[] = [];
   const reviewed: string[][] = [];
+  const externals: { id: string; inquiryId: string }[] = [];
   const service = new InquiryService({
     store, repo, llmFor: async () => new StubLlmProvider(),
     mailbox: { repo, box: { encrypt: (s: string) => `enc:${s}`, decrypt: (s: string) => s.slice(4) } as never, sourceFor: () => 'mock' },
     entrance: {
       take: async (_t, m) => { if (!m.to.includes('seikyu@alpha.example.jp')) return false; taken.push(m.id); return true; },
       review: async (_t, _box, sendAs) => { reviewed.push([...sendAs]); },
+      external: async (_t, m, _box, inquiryId) => { externals.push({ id: m.id, inquiryId }); },
     },
   });
   MockMailbox.deliver('info@alpha.example.jp', {
@@ -311,5 +313,10 @@ test('メールの窓口: 入口が受けたメールは問い合わせにせず
   const { items } = await service.skippedMails(member);
   assert.ok(items.some((m) => m.messageId === 'entrance-1' && m.reason === 'メールの窓口で受けた社内の人の頼み'));
   assert.equal(reviewed.length, 1);
+  // 問い合わせにした社外の人のメールは、問い合わせの ID と一緒に窓口に渡す（第54.5.3節）。問い合わせにしなかったものと窓口で受けたものは渡さない
+  assert.equal(externals.length, 2);
+  assert.ok(externals.every((e) => e.inquiryId && e.id !== 'entrance-1'));
+  const open = await service.list(member, { status: 'open' });
+  assert.deepEqual(new Set(externals.map((e) => e.inquiryId)), new Set(open.map((i) => i.id)));
   assert.ok(reviewed[0]!.includes('info@alpha.example.jp'));
 });

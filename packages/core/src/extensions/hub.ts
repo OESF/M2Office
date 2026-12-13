@@ -169,6 +169,11 @@ export interface ConsentSnapshot {
   tools: string[];
   max_risk_level: RiskLevel;
   connectors: { id: string; url: string; auth: string; tools: { name: string; risk: RiskLevel }[] }[];
+  /**
+   * 社外の人のメールも受けるメールの窓口の鍵（`"external": true`。第54.5.3節）。受け取りの連絡を自動で返すので、同意に含める。
+   * 無ければ省く（社外の人を受けない拡張機能の、これまでの同意をそのまま通すため）。
+   */
+  external_mail?: string[];
 }
 
 export interface ExtensionHubDeps {
@@ -410,7 +415,14 @@ export function consentSnapshot(pkg: ExtensionPackage): ConsentSnapshot {
     connectors: pkg.connectors.map((c) => ({
       id: c.id, url: c.url, auth: c.auth.type, tools: c.tools.map((t) => ({ name: t.name, risk: t.risk })),
     })),
+    ...externalMailOf(pkg),
   };
+}
+
+/** 社外の人を受けるメールの窓口の鍵（無ければ空の形）。 */
+function externalMailOf(pkg: ExtensionPackage): { external_mail?: string[] } {
+  const keys = (pkg.triggers ?? []).filter((t) => t.kind === 'mail' && t.external === true).map((t) => t.key).sort();
+  return keys.length > 0 ? { external_mail: keys } : {};
 }
 
 /** 同意した権限が、求める権限をすべて含むか。含まなければ再同意が要る。 */
@@ -426,7 +438,7 @@ function covers(consented: InstalledExtension['consentedPermissions'], wanted: C
     const c = had.connectors?.find((x) => x.id === w.id);
     return !!c && c.url === w.url && c.auth === w.auth &&
       w.tools.every((t) => c.tools.some((x) => x.name === t.name && RISK_ORDER[x.risk] >= RISK_ORDER[t.risk]));
-  });
+  }) && (wanted.external_mail ?? []).every((k) => had.external_mail?.includes(k) ?? false);
 }
 
 /** 保存の形（パス→Base64）から、ファイルの集まりに戻す。 */

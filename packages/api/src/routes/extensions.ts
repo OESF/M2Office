@@ -68,6 +68,8 @@ export function extensionsRoute(deps: AppDeps) {
       readme: pkg.readme,
       counts: { agents: pkg.agents.length, connectors: pkg.connectors.length, tools: connectorTools.length },
       agents: pkg.agents.map((a) => ({ id: a.id, name: a.name, summary: a.help?.summary ?? a.description })),
+      // メールの窓口（第54.5.2節・第54.5.3節）。社外の人を受ける窓口は、受け取りの連絡を自動で返すので同意の画面に出す
+      mailWindows: (pkg.triggers ?? []).filter((t) => t.kind === 'mail').map((t) => ({ name: t.name, address: t.address, external: t.external === true })),
       connectors: pkg.connectors.map((c) => ({
         id: c.id, name: c.name, description: c.description ?? '', url: c.url,
         auth: c.auth.type, authText: AUTH_WORDS[c.auth.type] ?? c.auth.type,

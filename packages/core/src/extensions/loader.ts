@@ -202,7 +202,8 @@ export function loadTemplates(root: string, registry: ToolRegistry): LoadResult 
     const { pkg, problems } = loadExtension(dir, registry, {});
     const more = [
       ...(pkg && !pkg.manifest.id.startsWith(TEMPLATE_ID_PREFIX) ? [`ひな形の ID は ${TEMPLATE_ID_PREFIX}{名前} にしてください（${pkg.manifest.id}）`] : []),
-      ...(pkg && (pkg.tables?.length ?? 0) === 0 ? ['ひな形には表（tables/）が要ります'] : []),
+      // 表か入口（メールの窓口など。第54.5節）のどちらかが要る
+      ...(pkg && (pkg.tables?.length ?? 0) === 0 && (pkg.triggers?.length ?? 0) === 0 ? ['ひな形には表（tables/）か入口（triggers/）が要ります'] : []),
     ];
     if (pkg && problems.length === 0 && more.length === 0) result.packages.push(pkg);
     else result.errors.push({ dir, problems: [...problems, ...more] });

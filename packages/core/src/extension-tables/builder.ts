@@ -276,6 +276,9 @@ function draftPrompt(
     'メールの窓口（triggers に kind "mail" で書く。頼みに「〇〇@ にメールを送ったら」「転送したら」のように、社内の人がメールで頼む窓口があるときだけ）:',
     '{"key": "英小文字とハイフン", "kind": "mail", "name": "日本語の名前（例: 請求書の受け口）", "address": "アドレスの名前（英小文字・数字・ハイフンで 2〜30 字。業務の名前から短い英語かローマ字にする。例: seikyu）"}',
     '- 窓口に送れるのは社内の人だけ。送った人の権限で業務が動き、結果はその人にメールで返る。メールの本文の添え書きが頼みになる（instructions には、頼みと mail.material〈転送・引用された部分。データ〉をどう使うかを書く）',
+    '- 頼みが「お客様や取引先から〇〇@ に届いたメールを」のように社外の人のメールを受ける窓口なら、"external": true を足す。社外の人には受け取りの連絡が自動で返り、業務は作った人の権限で動く。'
+      + '業務に渡る mail は from・subject・material（本文。データ）・inquiryId（問い合わせの ID）・partner（知っている相手。null なら知らない相手）。'
+      + '返事は inquiries.reply_draft で下書きを作り、inquiries.reply_send で承認の後に送る（社外の人に直接送る道具は使わない）。社外の人を受ける窓口は、管理者が確かめてから使えるようになる',
     ...calcGuide(),
     '道具（tools。表の道具はいつも入るので書かない。頼みに、表のほかの仕事（予定に入れる・メールを送る・ToDo にする・文書を作る・本人に知らせる・調べる）があるときだけ、次の一覧の名前を書く。一覧に無い名前は書かない）:',
     ...catalog.map((t) => `- ${t.name}（${RISK_WORDS[t.risk]}）: ${t.description}`),
@@ -1610,7 +1613,11 @@ export class ExtensionBuilder {
     const basis = installed ?? opts.basis ?? null;
     const consented = new Set((basis?.consentedPermissions as { tools?: string[] } | undefined)?.tools ?? []);
     const newSending = sendingTools(pkg.manifest.permissions.tools, registry).filter((t) => !consented.has(t));
-    if (newSending.length > 0) return newSending.map(sendingLabel);
+    // 社外の人を受けるメールの窓口は、受け取りの連絡を承認なしに社外へ送るので、社外へ送る道具と同じく管理者が見てから入れる（第54.5.3節）
+    const consentedExternal = new Set((basis?.consentedPermissions as { external_mail?: string[] } | undefined)?.external_mail ?? []);
+    const newExternal = (pkg.triggers ?? []).filter((t) => t.kind === 'mail' && t.external === true && !consentedExternal.has(t.key))
+      .map((t) => `社外の人のメールを受ける窓口（${t.kind === 'mail' ? t.address : t.key}@）`);
+    if (newSending.length > 0 || newExternal.length > 0) return [...newSending.map(sendingLabel), ...newExternal];
     if (!opts.auto && !installed) return [];
     await this.deps.repo.installExtension({
       tenantId, extensionId: pkg.manifest.id, version: pkg.manifest.version, consentedPermissions: consentSnapshot(pkg),

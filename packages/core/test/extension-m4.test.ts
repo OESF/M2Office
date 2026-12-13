@@ -29,14 +29,17 @@ function bumped(pkg: ExtensionPackage, version: string): ExtensionPackage {
   return { ...pkg, manifest: { ...pkg.manifest, version } };
 }
 
-test('公式のひな形を読み込む（ID は template.{名前}・表を持つ）', () => {
+test('公式のひな形を読み込む（ID は template.{名前}・表か入口を持つ）', () => {
   const { packages, errors } = loadTemplates(root, registry);
   assert.deepEqual(errors, []);
-  assert.equal(packages.length, 6);
+  assert.equal(packages.length, 7);
   for (const p of packages) {
     assert.match(p.manifest.id, /^template\.[a-z0-9-]+$/);
-    assert.ok((p.tables?.length ?? 0) > 0, p.manifest.id);
+    assert.ok((p.tables?.length ?? 0) > 0 || (p.triggers?.length ?? 0) > 0, p.manifest.id);
   }
+  // 問い合わせの窓口係は、社外の人を受けるメールの窓口を持つ（第54.5.3節）
+  const clerk = packages.find((p) => p.manifest.id === 'template.inquiry-clerk')!;
+  assert.deepEqual(clerk.triggers, [{ key: 'inbox', name: 'お問い合わせの窓口', kind: 'mail', address: 'toiawase', agent: 'template.inquiry-clerk:inquiry-clerk', external: true }]);
   // 訪問先の台帳は場所の項目を持つ（地図に並ぶ。第50.19.9節）
   const visits = packages.find((p) => p.manifest.id === 'template.visit-places')!;
   assert.ok(visits.tables!.some((t) => t.fields.some((f) => f.type === 'location')));
@@ -333,7 +336,8 @@ test('ひな形のファイルは作る係が作る形と同じ（読み直す�
     const files = readExtensionDir(p.dir!);
     const again = loadExtensionFiles(files, registry, {});
     assert.deepEqual(again.problems, [], p.manifest.id);
-    assert.deepEqual(again.pkg!.tables!.map((x) => x.key), p.tables!.map((x) => x.key));
+    assert.deepEqual((again.pkg!.tables ?? []).map((x) => x.key), (p.tables ?? []).map((x) => x.key));
+    assert.deepEqual(again.pkg!.triggers ?? [], p.triggers ?? [], '入口も読み直して同じ');
     assert.match(dec(files.get('SKILL.md')), /author: "M2Office のひな形"/);
   }
 });

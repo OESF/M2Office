@@ -1231,6 +1231,8 @@ export interface ExtensionView {
   readme: string | null;
   counts: { agents: number; connectors: number; tools: number };
   agents: { id: string; name: string; summary: string }[];
+  /** メールの窓口（仕様書 第54.5.2節・第54.5.3節）。`external` は社外の人のメールも受け、受け取りの連絡を自動で返すもの。 */
+  mailWindows?: { name: string; address: string; external: boolean }[];
   connectors: {
     id: string; name: string; description: string; url: string; auth: string; authText: string;
     tools: { name: string; description: string; risk: string; riskText: string; enabled: boolean }[];

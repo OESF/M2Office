@@ -56,6 +56,7 @@ import type { MemoService } from '../memos/service.js';
 import type { ExtTableService } from '../extension-tables/service.js';
 import type { ExtensionBuilder } from '../extension-tables/builder.js';
 import type { MailEntrance } from '../extensions/mail-entrance.js';
+import type { CounterpartService } from '../counterparts/counterparts.js';
 import type { InventoryService } from '../inventory/service.js';
 import type { InventoryBookings } from '../inventory/bookings.js';
 import type { InventoryMarketService } from '../inventory/market.js';
@@ -188,6 +189,8 @@ export interface RunEngineDeps {
   extensionBuilder?: ExtensionBuilder;
   /** メールの窓口（第54.5.2節）。秘書に頼んで窓口を見る・名前を変えるのに使う。 */
   mailEntrance?: MailEntrance;
+  /** 知っている相手（第53.5節）。ツール `counterparts.*` に渡す（問い合わせの記録を使える人だけ）。 */
+  counterparts?: CounterpartService;
   /**
    * 在庫管理（内蔵の拡張。仕様書 第29章）。ツールに渡す。無ければ在庫のツールは「使えない」と返す。
    *
@@ -1672,6 +1675,7 @@ export class RunEngine {
           actor: async () => ({ userId: requestedBy, admin: !!(await this.deps.repo.findUserById(run.tenantId, requestedBy))?.roles.includes('admin') }),
         },
       } : {}),
+      ...(this.deps.counterparts ? { counterparts: this.deps.counterparts } : {}),
     };
   }
 

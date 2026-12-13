@@ -47,6 +47,7 @@
 | `contacts.get` | read | — | 1 人分の名刺の中身と、誰がいつ名刺を受け取ったかを見ます。見るだけです |
 | `contacts.search` | read | — | 取り込んだ名刺から、氏名・会社名・住所・電話番号などで人を探します。見るだけです |
 | `contracts.find` | read | — | 契約の台帳から、相手・種類・期限で契約を探します |
+| `counterparts.list` | read | — | 会社の記録から集めた、知っている相手（取引先・お客様など）の一覧を見ます（管理者だけ） |
 | `decisions.find` | read | — | 意思決定支援の相談の状態と報告を読みます |
 | `directory.search` | read | `directory.readonly`（機密） | 社内の人を名前・メール・部署で探します。社外の連絡先は探しません |
 | `docs.get` | read | `drive.file`（機密でない） | 前に作った文書の本文を読みます（直すため） |
@@ -158,6 +159,7 @@
 | `contacts.save` | write-internal | — | 名刺を連絡先として登録するか、電話番号やメモなどを直します。社内の名刺の置き場に書くだけで、誰にも送りません |
 | `contracts.register` | write-internal | — | 結んだ契約書から相手・期間・自動更新と解約の申し出の期限を取り出し、契約の台帳に入れます |
 | `contracts.update` | write-internal | — | 契約の状態（解約を申し出た など）・担当・期間を直します |
+| `counterparts.correct` | write-internal | — | 知っている相手の種類（取引先・お客様・仕入先・顧問・その他）を直す・外す・戻すことができます |
 | `decisions.add_material` | write-internal | — | 意思決定支援の相談に、添付を材料として足します |
 | `decisions.interject` | write-internal | — | 意思決定支援の討論に、事実の訂正や材料を一言足します。論点を掘り下げることもできます |
 | `decisions.start` | write-internal | — | 経営の判断について、慎重の役と推進の役の AI の討論を始めます |
@@ -263,6 +265,7 @@
 | `contacts.get` | `contactId`（必須）: 連絡先の ID（contacts.search の結果） |
 | `contacts.search` | `query`: 探す言葉（空なら交換した日の範囲だけで絞る）、`from`: 交換した日の始め（YYYY-MM-DD）、`to`: 交換した日の終わり（YYYY-MM-DD） |
 | `contracts.find` | `query`: 相手・件名・種類の言葉、`dueWithinDays`: 期限が何日のうちに来るか、`includeEnded`: 終わった契約も含めるか |
+| `counterparts.list` | `q`: 名前・会社・アドレスの一部（省けばすべて） |
 | `decisions.find` | `id`: 相談の ID（省略可）、`query`: 判断の問いの言葉 |
 | `directory.search` | `query`（必須）: 名前・メール・部署に含まれる言葉、`limit`: 件数（既定 20） |
 | `docs.get` | `draftId`（必須）: 文書の ID（docs.list の id） |
@@ -375,6 +378,7 @@
 | `contacts.save` | `contactId`: 直す連絡先の ID。新しく登録するときは書かない、`fields`: 直す項目（name・nameKana・company・department・title・postalCode・address・phones・emails・website・extra）、`note`: メモ（「展示会で会った」など）。書くと置き換える、`card`: 登録する名刺。card.read の結果の fileId・fields・rotation、`receivedOn`: 名刺を受け取った日（YYYY-MM-DD）。直すときだけ書く、`cardId`: 受け取った日を直す名刺（contacts.get の exchanges の cardId）。省くと呼んだ人のいちばん新しい名刺 |
 | `contracts.register` | `fileId`: 契約書のファイルの ID、`fromReview`: いちばん新しい契約書チェックの契約書を使うか |
 | `contracts.update` | `contractId`: 契約の ID（contracts.find の結果の id）。あれば query より先に使う、`query`: 相手・件名・種類の言葉。contractId が無いときに使う、`status`: active・cancel_requested・ended、`startOn`: 始め（YYYY-MM-DD）、`endOn`: 終わり（YYYY-MM-DD）、`note`: メモ |
+| `counterparts.correct` | `target`（必須）: メールアドレス・ドメイン・人の名前・会社の名前、`relation`: 種類（partner・customer・supplier・advisor・other）、`exclude`: 外すなら true、戻すなら false、`name`: 人の名前（新しく足すとき）、`company`: 会社の名前（新しく足すとき） |
 | `decisions.add_material` | `fileId`（必須）: ファイルの ID、`id`: 相談の ID（省略可） |
 | `decisions.interject` | `text`: 経営者の一言、`dig`: 掘り下げる論点の名前、`turns`: 掘り下げのターン数、`id`: 相談の ID（省略可） |
 | `decisions.start` | `topic`（必須）: お題（経営者の言葉）、`turns`: ターン数（1〜30。既定 10）、`crossCheck`: 突き合わせるか、`fileId`: 材料にする添付のファイルの ID |

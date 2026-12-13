@@ -588,6 +588,20 @@ function Consent({ item: x, busy, options, onAgree, onCancel }: {
           <ul className="small">{x.agents.map((a) => <li key={a.id}><strong>{a.name}</strong>: {a.summary}</li>)}</ul>
         </>
       )}
+      {(x.mailWindows ?? []).length > 0 && (
+        <>
+          <p className="small"><strong>メールの窓口</strong></p>
+          <ul className="small">
+            {(x.mailWindows ?? []).map((w) => (
+              <li key={w.address}>
+                {w.name}（<code>{w.address}@</code>）: {w.external
+                  ? '社内の人と社外の人のメールで業務を始めます。社外の人には、受け取ったことの連絡を承認なしに自動で返します（返事は承認の後）'
+                  : '社内の人のメールで業務を始め、結果を返します'}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       {x.connectors.length > 0 && (
         <>
           <p className="small"><strong>外部のサービスへの接続</strong>（入力の一部がこの接続先へ送られます）</p>

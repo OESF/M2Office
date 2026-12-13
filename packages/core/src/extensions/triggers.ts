@@ -35,6 +35,11 @@ export interface MailTrigger extends TriggerBase {
   kind: 'mail';
   /** 窓口のアドレスの名前（`seikyu@…` の `seikyu`）。会社では管理者が秘書に頼んで変えられる（Q-438）。 */
   address: string;
+  /**
+   * 社外の人のメールも受けるか（`"external": true`。第54.5.3節）。受けると、受け取りの連絡を承認なしに自動で返す（ADR-0160）。
+   * 入れるときの同意の画面に出し、新しい版で増えたら同意をやり直す。書かなければ社内の人だけ。
+   */
+  external?: boolean;
 }
 
 /** 入口（`triggers/{鍵}.json`）。 */
@@ -94,8 +99,9 @@ export function readTriggers(files: Map<string, string>, extensionId: string, ag
       if (!MAIL_WINDOW_NAME.test(address)) { p('address（窓口のアドレスの名前）は英小文字で始め、英小文字・数字・ハイフンで 2〜30 字にしてください（例: seikyu）'); continue; }
       if (RESERVED_WINDOW_NAMES.includes(address)) { p(`address の ${address} は使えません（取っておく名前です）`); continue; }
       if (triggers.some((t) => t.kind === 'mail' && t.address === address)) { p(`address の ${address} は、ほかの入口で使っています`); continue; }
+      if (raw['external'] !== undefined && typeof raw['external'] !== 'boolean') { p('external は true か false にしてください'); continue; }
       if (!name || !local || !agentIds.includes(local)) continue;
-      triggers.push({ key, name, kind: 'mail', address, agent: `${extensionId}:${local}` });
+      triggers.push({ key, name, kind: 'mail', address, agent: `${extensionId}:${local}`, ...(raw['external'] === true ? { external: true } : {}) });
       continue;
     }
     if (kind !== 'time') { p('kind は time（時刻）か mail（メールの窓口）です'); continue; }

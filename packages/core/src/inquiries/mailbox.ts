@@ -38,7 +38,7 @@ export interface MailItem {
   messageIdHeader: string;
   references: string;
   body: string;
-  /** メールマガジンなどの印（`List-Unsubscribe`・`Precedence: bulk`・`Auto-Submitted`）。 */
+  /** メールマガジンなどの印（`List-Unsubscribe`・`List-Id`・`Precedence: bulk`・`Auto-Submitted`）。 */
   bulk: boolean;
   /**
    * 送信元の確かめ（DMARC）が通り、差出人のドメインと合ったか（仕様書 第54.5.2節、Q-435）。
@@ -123,7 +123,7 @@ function toItem(m: { id: string; threadId: string; internalDate?: string; payloa
     messageIdHeader: header(p, 'Message-ID') || header(p, 'Message-Id'),
     references: header(p, 'References'),
     body: extractBody(p),
-    bulk: !!header(p, 'List-Unsubscribe') || /bulk|list|junk/i.test(header(p, 'Precedence')) || /auto-(generated|replied)/i.test(header(p, 'Auto-Submitted')),
+    bulk: !!header(p, 'List-Unsubscribe') || !!header(p, 'List-Id') || /bulk|list|junk/i.test(header(p, 'Precedence')) || /auto-(generated|replied)/i.test(header(p, 'Auto-Submitted')),
     dmarc: dmarcPassed(p.headers ?? [], from.address),
   };
 }

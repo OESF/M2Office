@@ -78,6 +78,8 @@ export interface InquiryServiceDeps {
   entrance?: {
     take(tenantId: string, m: MailItem, mailboxAddress: string, now?: Date): Promise<boolean>;
     review(tenantId: string, mailboxAddress: string, sendAs: readonly string[], now?: Date): Promise<void>;
+    /** 問い合わせにした社外の人のメールを、社外の人を受ける窓口に渡す（第54.5.3節）。窓口宛てでなければ何もしない。 */
+    external?(tenantId: string, m: MailItem, mailboxAddress: string, inquiryId: string, now?: Date): Promise<void>;
   };
   logger?: Logger;
 }
@@ -713,9 +715,15 @@ export class InquiryService {
         continue;
       }
       const reading = await readMail(llm, m, today, box.address);
-      const r = await this.takeMail(tenantId, m, reading, to, owner);
+      const { r, inquiryId } = await this.takeMail(tenantId, m, reading, to, owner);
       if (r !== 'skipped' && to !== box.address && !sendAs.includes(to)) noSendAs.add(to);
       out[r] += 1;
+      // 社外の人を受けるメールの窓口宛てなら、受け取りの連絡を返し、窓口の業務を始める（第54.5.3節）
+      if (inquiryId) {
+        await this.deps.entrance?.external?.(tenantId, m, box.address, inquiryId, now).catch((err: unknown) => {
+          this.log.warn('メールの窓口で社外の人のメールを扱えませんでした', { tenantId, error: String(err) });
+        });
+      }
     }
     await this.aliasNotice(tenantId, [...noSendAs], sendAs, now).catch((err: unknown) => this.log.warn('送信元の別名の知らせを出せませんでした', { tenantId, error: String(err) }));
     for (const id of [...sent].reverse()) {
@@ -752,15 +760,15 @@ export class InquiryService {
   /**
    * 届いたメール 1 通を問い合わせに取り込む。同じスレッド・同じメールアドレスの対応中の問い合わせがあれば足す。
    *
-   * @returns 新しく作った・足した・問い合わせでない
+   * @returns 新しく作った・足した・問い合わせでないと、取り込んだ問い合わせの ID
    */
-  private async takeMail(tenantId: string, m: MailItem, reading: MailReading, to: string, owner: string, force = false): Promise<'created' | 'appended' | 'skipped'> {
+  private async takeMail(tenantId: string, m: MailItem, reading: MailReading, to: string, owner: string, force = false): Promise<{ r: 'created' | 'appended' | 'skipped'; inquiryId: string | null }> {
     const { store } = this.deps;
     const log = { messageId: m.id, threadId: m.threadId, direction: 'in' as const, from: m.from, subject: m.subject, to, receivedAt: m.date };
     const threadInquiry = await store.inquiryOfThread(tenantId, m.threadId);
     if (!threadInquiry && !reading.isInquiry && !force) {
       await store.logMail(tenantId, { ...log, status: 'skipped', inquiryId: null, reason: reading.reason || '問い合わせではない' });
-      return 'skipped';
+      return { r: 'skipped', inquiryId: null };
     }
     const mail = { messageId: m.id, threadId: m.threadId, to };
     // 同じスレッドか、同じメールアドレスの対応中の問い合わせなら続きにする（名前だけでは続きにしない）
@@ -783,7 +791,7 @@ export class InquiryService {
         await store.update(tenantId, target.id, { from, lastAt: m.date, status: 'open', idleNotifiedAt: null });
         await store.logMail(tenantId, { ...log, status: 'inquiry', inquiryId: target.id, reason: '' });
         await this.auditSystem(tenantId, 'inquiry.mail_append', target.id, { channel: reading.channel, sensitiveRemoved: reading.sensitive });
-        return 'appended';
+        return { r: 'appended', inquiryId: target.id };
       }
     }
     const linked = reading.from.name || reading.from.email || reading.from.phone
@@ -799,7 +807,7 @@ export class InquiryService {
     await store.logMail(tenantId, { ...log, status: 'inquiry', inquiryId: id, reason: '' });
     await this.auditSystem(tenantId, 'inquiry.mail_create', id, { channel: reading.channel, sensitiveRemoved: reading.sensitive, contactCreated: !!linked?.created });
     await this.closureReply(tenantId, id, owner, m.date);
-    return 'created';
+    return { r: 'created', inquiryId: id };
   }
 
   /**

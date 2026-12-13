@@ -145,6 +145,7 @@ export {
 } from './slides/template.js';
 export * from './help/index.js';
 export * from './extensions/index.js';
+export * from './counterparts/index.js';
 
 export { ToolRegistry, validateToolArgs, toolGoogleScopes } from './tools/registry.js';
 export type { Tool, ToolContext, ArgSpec, ToolArgsSchema, ReturnSpec, ToolReturnsSchema, GoogleScope, GoogleScopeLevel } from './tools/registry.js';
