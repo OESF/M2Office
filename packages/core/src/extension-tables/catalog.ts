@@ -49,6 +49,8 @@ export const BUILDER_TOOL_CATALOG: readonly string[] = [
   'site_updates.list', 'site_updates.term_list', 'site_updates.comment_list', 'site_updates.health',
   'site_updates.propose', 'site_updates.actions', 'site_updates.terms', 'site_updates.comments', 'site_updates.menus',
   'site_updates.design', 'site_updates.revert', 'site_updates.apply',
+  // 段 C3（競合を確かめる。待たずに作業の ID を返す。競合を探す道具は会社の設定を書き換えるので閉じたまま。仕様書 第54.4.5節）
+  'competitors.check',
   // 社内に書く
   'tasks.create', 'tasks.complete', 'memo.add', 'notification.send', 'sheets.append', 'docs.append',
   // 社内に書く（段 A で足したもの）

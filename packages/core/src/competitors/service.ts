@@ -863,6 +863,26 @@ export class CompetitorService {
     return { ok: true, message };
   }
 
+  /**
+   * 頼んだ人が始めた作業の状態（作業の状態を読む道具 `work.status` が使う。仕様書 第54.4.5節、Q-466）。
+   *
+   * @returns 頼んだ本人の作業でなければ `null`
+   */
+  async workStatus(who: CompetitorViewer, jobId: string): Promise<CompetitorJob | null> {
+    const job = await this.deps.store.getJob(who.tenantId, jobId);
+    return job && job.requestedBy === who.userId ? publicJob(job) : null;
+  }
+
+  /**
+   * 作業が失敗したことを、頼んだ人に知らせる（仕様書 第54.4.5節。終わりだけでなく失敗も知らせる）。
+   *
+   * @remarks 定期の見回り（仕組みが頼んだもの）は知らせない
+   */
+  async notifyFailed(tenantId: string, job: StoredJob, message: string): Promise<void> {
+    const what = job.kind === 'discover' ? '競合を探せませんでした' : '競合を見回れませんでした';
+    await this.notify({ tenantId, userId: job.requestedBy }, what, message);
+  }
+
   /** 頼んだ人に知らせる（個人設定で切っていれば知らせない）。 */
   private async notify(who: CompetitorViewer, title: string, body: string): Promise<void> {
     if (who.userId === COMPETITOR_SYSTEM) return;
@@ -932,10 +952,15 @@ export class CompetitorWatch {
       if (!job) continue;
       this.busy = true;
       const run = service.runJob(tenantId, job)
-        .then((r) => store.finishJob(tenantId, job.id, r.ok ? 'done' : 'failed', r.message))
+        .then(async (r) => {
+          await store.finishJob(tenantId, job.id, r.ok ? 'done' : 'failed', r.message);
+          if (!r.ok) await service.notifyFailed(tenantId, job, r.message);
+        })
         .catch(async (err: unknown) => {
           log.warn('競合の分析の作業に失敗しました', { tenantId, kind: job.kind, error: String(err) });
-          await store.finishJob(tenantId, job.id, 'failed', '途中で止まりました。もう一度頼んでください').catch(() => undefined);
+          const message = '途中で止まりました。もう一度頼んでください';
+          await store.finishJob(tenantId, job.id, 'failed', message).catch(() => undefined);
+          await service.notifyFailed(tenantId, job, message).catch(() => undefined);
         })
         .finally(() => { this.busy = false; });
       if (opts.wait) await run;

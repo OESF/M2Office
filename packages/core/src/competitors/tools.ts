@@ -9,7 +9,7 @@
 
 import { COMPETITOR_FACT_LABELS, COMPETITOR_ORIGIN_LABELS, type Competitor, type CompetitorSettings } from '@m2office/shared';
 import type { ReturnSpec, Tool, ToolContext } from '../tools/registry.js';
-import { common, opt, rArr, rNum, rObj, rStr } from '../tools/returns.js';
+import { common, opt, rArr, rBool, rNum, rObj, rStr } from '../tools/returns.js';
 import type { CompetitorService } from './service.js';
 
 /** ツールに渡す競合の分析の文脈。 */
@@ -282,13 +282,29 @@ export const competitorsCheck: Tool = {
   risk: 'write-internal',
   activityLabel: '見回りを始めています',
   helpText: '自社と競合のサイトを今すぐ読み、レポートを作る作業を始めます',
-  description: '自社と覚えている競合のサイトを今すぐ読んでレポートを作る作業を始める（数分かかる。終わったら知らせる）',
+  description: [
+    '自社と覚えている競合のサイトを今すぐ読んでレポートを作る作業を始める。待たずに作業の ID（jobId）を返す（数分かかる。終わったときと失敗したときは知らせる）。',
+    '状態は work.status（kind=competitor、id=jobId）で読める。レポートは終わってから competitors.report で読む',
+  ].join(''),
   args: { properties: {} },
+  /** 返すもの（仕様書 第54.4.2節・第54.4.5節）。 */
+  returns: {
+    properties: {
+      ...common('note'),
+      path: rStr('画面のリンク'),
+      started: rBool('新しく作業を始めたか（false なら、すでに見回っている作業がある）'),
+      jobId: rStr('作業の ID（work.status の kind=competitor の id に渡す）。すでに見回っているときは、その作業の ID'),
+      status: rStr('作業の状態（「始める前」「動いている」）'),
+    },
+  },
   async invoke(_args, ctx) {
     const service = await serviceOf(ctx);
     if (!service) return UNAVAILABLE;
     const r = await service.requestCheck(who(ctx));
-    return { available: true, path: PATH, started: !r.already, note: r.already ? 'すでに見回っています' : '見回りを始めました。数分かかります。終わったらお知らせに届きます' };
+    return {
+      available: true, path: PATH, started: !r.already, jobId: r.jobId, status: r.already ? '動いている' : '始める前',
+      note: r.already ? 'すでに見回っています' : '見回りを始めました。数分かかります。終わったらお知らせに届きます',
+    };
   },
 };
 

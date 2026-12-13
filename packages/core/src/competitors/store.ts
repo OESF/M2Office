@@ -92,6 +92,8 @@ export interface CompetitorStore {
   activeJob(tenantId: string): Promise<StoredJob | null>;
   /** 最後に終わった作業 */
   lastJob(tenantId: string): Promise<StoredJob | null>;
+  /** ID で 1 つの作業（作業の状態を読む。仕様書 第54.4.5節） */
+  getJob(tenantId: string, id: string): Promise<StoredJob | null>;
   /** 待っている作業を 1 つ取り、動いている状態にする（ほかが取らないように） */
   claimJob(tenantId: string): Promise<StoredJob | null>;
   setJobMessage(tenantId: string, id: string, message: string): Promise<void>;
@@ -298,6 +300,11 @@ export class PostgresCompetitorStore implements CompetitorStore {
     return rows[0] ? toJob(rows[0]) : null;
   }
 
+  async getJob(tenantId: string, id: string): Promise<StoredJob | null> {
+    const rows = await this.q<JobRow>(tenantId, 'select * from competitor_jobs where tenant_id = $1 and id = $2', [tenantId, id]);
+    return rows[0] ? toJob(rows[0]) : null;
+  }
+
   async lastJob(tenantId: string): Promise<StoredJob | null> {
     const rows = await this.q<JobRow>(tenantId, `select * from competitor_jobs where tenant_id = $1 and status in ('done', 'failed') order by finished_at desc nulls last limit 1`, [tenantId]);
     return rows[0] ? toJob(rows[0]) : null;
@@ -462,6 +469,10 @@ export class MemoryCompetitorStore implements CompetitorStore {
 
   async activeJob(tenantId: string) {
     return this.strip(this.jobs.filter((j) => j.tenantId === tenantId && (j.status === 'queued' || j.status === 'running')).at(-1));
+  }
+
+  async getJob(tenantId: string, id: string) {
+    return this.strip(this.jobs.find((j) => j.tenantId === tenantId && j.id === id));
   }
 
   async lastJob(tenantId: string) {
