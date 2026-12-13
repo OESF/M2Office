@@ -14,7 +14,7 @@ export {
   renderCover, coverSvg, wrapTitle, pickPattern, fallbackColor, readableColor, tint, brightness, wantsDark, imageWish, brandColor, illustrationPrompt, checkIllustration, checkBeforeAfter, STYLE_PROMPTS, describePhoto, choosePhoto,
   COVER_WIDTH, COVER_HEIGHT, COVER_AI_TRIES, COVER_AI_MONTHLY_LIMIT, COVER_MIN_BRIGHTNESS, COVER_MIN_PHOTO_BRIGHTNESS, COVER_PATTERNS, type CoverInput, type CoverPattern,
 } from './cover.js';
-export { ColumnService, webColumnsAccess, finalMarkdown, COLUMN_PHOTO_MAX_BYTES, type CoverRequest, type ColumnServiceDeps, type ColumnViewer, type ColumnDetail, type ColumnPreview } from './service.js';
+export { ColumnService, webColumnsAccess, finalMarkdown, COLUMN_PHOTO_MAX_BYTES, type CoverRequest, type ColumnServiceDeps, type ColumnViewer, type ColumnDetail, type ColumnPreview, type ColumnWorkStatus } from './service.js';
 export { COLUMN_TOOLS, type ColumnToolContext } from './tools.js';
 export { monthSlots, slotTime, plainThemes, writeThemes, normalizeTheme, overlapRatio, similarityReview, type ThemeMaterials } from './plan.js';
 export { ColumnPlanner, columnPublicUrl, type ColumnPlannerDeps, type ColumnThemeMaterials, type PastePageColumn, type PublishedColumn } from './planner.js';
@@ -23,5 +23,5 @@ export { columnMaterialsFrom } from './materials.js';
 export { PostgresColumnSignageStore, MemoryColumnSignageStore, type ColumnSignageStore, type StoredColumnSignage, type ColumnSignagePatch } from './signage-store.js';
 export {
   ColumnSignageService, signageForColumns, planScenes, narrationScript, scenePrompt, slideSvg, signageDigest, cleanCaption, videoPrompts, videoCaption, SIGNAGE_SIZE,
-  type ColumnSignageDeps, type ColumnSignageOutlet, type ColumnSignageViewer, type SlideInput, type SignageSide,
+  type ColumnSignageDeps, type ColumnSignageOutlet, type ColumnSignageViewer, type ColumnSignageWorkStatus, type SlideInput, type SignageSide,
 } from './signage.js';

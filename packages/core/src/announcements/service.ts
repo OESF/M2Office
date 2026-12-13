@@ -25,7 +25,7 @@ import { noticeList } from '../notify/list.js';
 import { dateIn } from '../cards/service.js';
 import { categoryFieldOf, columnHtml, createWordPressPost, ensureWordPressTerm, listPostTypes, listTaxonomies, pickNewsTypes, updateWordPressTitle, type WordPressAuth, type WordPressPostType, type WordPressTaxonomy } from '../columns/wordpress.js';
 import { openLine, LineUnavailableError, type LineDeps } from '../inquiries/line.js';
-import { periodText, writeDraft } from './draft.js';
+import { periodText, writeDraft, type DraftFixed } from './draft.js';
 import { renderScreenCard, screenPaletteOf, type ScreenCard } from './screen-image.js';
 import { designVoiceLine } from '../design/hints.js';
 import type { AnnouncementPatch, AnnouncementStore, StoredAnnouncement } from './store.js';
@@ -134,6 +134,34 @@ export const isClosure = (a: Pick<StoredAnnouncement, 'title' | 'body'>) => /(�
 
 /** 期間が終わったか（終わりの日の次の日（日本時間）になったら）。 */
 const endedBy = (endDate: string | null, now: Date) => !!endDate && dateIn('Asia/Tokyo', now) > endDate;
+
+/**
+ * 下書きの決まった値を確かめる（画面で直すとき（{@link AnnouncementService.update}）と同じ決まり）。
+ * 長すぎる値は切らずに断る（渡した値を変えないため）。
+ *
+ * @returns 使えなければ理由
+ */
+export function checkAnnouncementFixed(f: DraftFixed): string | null {
+  if (f.title !== undefined && !f.title.trim()) return '題名が空です';
+  if (f.title !== undefined && f.title.trim().length > 80) return '題名は 80 字までです';
+  if (f.body !== undefined && !f.body.trim()) return '本文が空です';
+  if (f.body !== undefined && f.body.length > 6000) return '本文は 6,000 字までです';
+  const isDay = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
+  if (f.startDate && !isDay(f.startDate)) return '期間の始めの日付が読めません（YYYY-MM-DD）';
+  if (f.endDate && !isDay(f.endDate)) return '期間の終わりの日付が読めません（YYYY-MM-DD）';
+  if (f.startDate && f.endDate && f.endDate < f.startDate) return '期間の終わりが始めより前です';
+  if (f.publishAt) {
+    const t = Date.parse(f.publishAt);
+    if (Number.isNaN(t)) return '予約の日時が読めません';
+    if (t < Date.now()) return '予約の日時が過ぎています';
+  }
+  if (f.channels !== undefined) {
+    if (!f.channels.length) return '出し先がありません';
+    const bad = f.channels.filter((c) => !ANNOUNCEMENT_CHANNELS.includes(c));
+    if (bad.length) return `出し先が読めません（${bad.join('・')}）`;
+  }
+  return null;
+}
 
 /**
  * お知らせの作成の操作。
@@ -274,16 +302,27 @@ export class AnnouncementService {
   /**
    * 1 つの頼みから下書きを作る（第35.5節 ②）。
    *
-   * @returns 作ったお知らせ
+   * @param fixed 決まった値（題名・本文・期間・予約・出し先。仕様書 第54.4.5節）。渡した値は推論で変えない。
+   *   頼みの文が空でも、題名か本文があれば、それを材料に出し先ごとの文を作る
+   * @returns 作ったお知らせ。決まった値が読めない・使えない出し先を指したときは `error`
    */
-  async draft(who: AnnouncementViewer, request: string): Promise<{ announcement: Announcement } | { error: string }> {
-    const text = request.trim().slice(0, 2000);
+  async draft(who: AnnouncementViewer, request: string, fixed: DraftFixed = {}): Promise<{ announcement: Announcement } | { error: string }> {
+    const text = (request.trim() || [fixed.title, fixed.body].filter(Boolean).join('\n').trim()).slice(0, 2000);
     if (!text) return { error: 'どんなお知らせかを書いてください' };
+    const problem = checkAnnouncementFixed(fixed);
+    if (problem) return { error: problem };
+    // 書き方だけをそろえる（題名の前後の空白・予約の日時を ISO に。値は変えない）
+    fixed = { ...fixed, ...(fixed.title !== undefined ? { title: fixed.title.trim() } : {}), ...(fixed.publishAt ? { publishAt: new Date(fixed.publishAt).toISOString() } : {}) };
     const settings = await this.deps.repo.getTenantSettings(who.tenantId);
     const avail = await this.available(who.tenantId, who.userId);
     // メールの宛先の案（取引先・最近のお客様）。案が無ければメールを出し先に入れない
     const suggested = avail.channels.mail && this.deps.mail ? await this.deps.mail.suggest(who.tenantId, who.userId).catch(() => []) : [];
     if (!suggested.length) avail.channels.mail = false;
+    // 決まった出し先は変えない。いま使えない出し先を指したら作らない（黙って外さない）
+    const unusable = (fixed.channels ?? []).filter((c) => !avail.channels[c]);
+    if (unusable.length) {
+      return { error: `${unusable.map((c) => (c === 'mail' && this.deps.mail ? 'メール（宛先の案がありません）' : ANNOUNCEMENT_CHANNEL_LABELS[c])).join('・')}は、いま出し先にできません` };
+    }
     const llm = await this.deps.llmFor(who.tenantId).catch(() => null);
     const tenant = await this.deps.repo.findTenantById(who.tenantId).catch(() => null);
     const d = await writeDraft(llm, {
@@ -292,11 +331,34 @@ export class AnnouncementService {
       selfReference: settings.writingStyle.selfReference,
       available: ANNOUNCEMENT_CHANNELS.filter((c) => avail.channels[c]),
       voice: designVoiceLine(this.deps.design ? await this.deps.design(who.tenantId).catch(() => null) : null),
+      fixed,
     });
     const id = await this.deps.store.create(who.tenantId, { ...d, mailContactIds: d.channels.includes('mail') ? suggested.map((r) => r.contactId) : [], createdBy: who.userId });
     await this.audit(who, 'announcement.draft', id, { channels: d.channels });
     const a = (await this.deps.store.get(who.tenantId, id))!;
     return { announcement: this.toView(a, await this.names(who.tenantId)) };
+  }
+
+  /**
+   * 頼んだ本人が作った、いちばん新しい下書き（秘書や道具が ID を省いたとき。仕様書 第54.4.5節「作り直しの決まり」の 2）。
+   * ほかの人の下書きは選ばない。
+   *
+   * @param match 下書きをさらに絞る条件（メールを出し先にしたもの など）
+   * @returns 無ければ `null`
+   */
+  async latestOwnDraft(who: AnnouncementViewer, match: (a: StoredAnnouncement) => boolean = () => true): Promise<StoredAnnouncement | null> {
+    const PAGE_SIZE = 200;
+    // 新しい順に 1,000 件までを見る（それより古い下書きは、ID で指してもらう）
+    for (let offset = 0; offset < 1000; offset += PAGE_SIZE) {
+      const page = await this.deps.store.list(who.tenantId, PAGE_SIZE, offset);
+      for (const raw of page) {
+        if (raw.createdBy !== who.userId) continue;
+        const a = await this.sync(who.tenantId, raw);
+        if (a.status === 'draft' && match(a)) return a;
+      }
+      if (page.length < PAGE_SIZE) break;
+    }
+    return null;
   }
 
   /** 一覧（新しい順。`offset` から `limit` 件）。 */
@@ -380,14 +442,16 @@ export class AnnouncementService {
   }
 
   /**
-   * 秘書からの直し（「もっと丁寧に」「来週月曜の朝 9 時に出して」）。いちばん新しい下書き（`id` があればそれ）を直す。
+   * 秘書からの直し（「もっと丁寧に」「来週月曜の朝 9 時に出して」）。`id` があればそれを、無ければ頼んだ本人が作ったいちばん新しい下書きを直す
+   * （ほかの人の下書きは暗に選ばない。仕様書 第54.4.5節）。
    *
+   * @param id お知らせの ID。画面と同じく、お知らせの作成を使える人なら、ほかの人が作った下書きも直せる
    * @param instruction 書き方の頼み（推論で文を書き直す。推論が使えなければ文は変えない）
    * @param publishAt 予約の日時（ISO）
    */
   async revise(who: AnnouncementViewer, id: string | null, instruction: string, publishAt: string | null): Promise<{ announcement: Announcement } | { error: string }> {
-    const target = id ? await this.deps.store.get(who.tenantId, id) : (await this.deps.store.list(who.tenantId, 20)).find((x) => x.status === 'draft') ?? null;
-    if (!target) return { error: '直せる下書きがありません' };
+    const target = id ? await this.deps.store.get(who.tenantId, id) : await this.latestOwnDraft(who);
+    if (!target) return { error: id ? 'お知らせが見つかりません' : 'あなたが作った下書きがありません（ほかの人の下書きは、お知らせの ID で指してください）' };
     if (target.status !== 'draft') return { error: '下書きのときだけ直せます' };
     const patch: Parameters<AnnouncementService['update']>[2] = {};
     if (publishAt) patch.publishAt = publishAt;
@@ -712,14 +776,26 @@ export class AnnouncementService {
   }
 
   /**
-   * 秘書からの宛先の直し（「取引先だけにして」）。いちばん新しい下書きのうち、メールを出し先にしたものを直して保存する。
+   * 秘書からの宛先の直し（「取引先だけにして」）。`id` があればそれを、無ければ頼んだ本人が作った下書きのうち、
+   * メールを出し先にしたいちばん新しいものを直して保存する（ほかの人の下書きは暗に選ばない。仕様書 第54.4.5節）。
    *
+   * @param id お知らせの ID。画面と同じく、お知らせの作成を使える人なら、ほかの人が作った下書きも直せる
    * @returns 何をしたかの一文
    */
-  async reviseRecipients(who: AnnouncementViewer, request: string): Promise<{ text: string; announcementId: string } | { error: string }> {
-    const drafts = (await this.deps.store.list(who.tenantId, 20)).filter((x) => x.status === 'draft');
-    const target = drafts.find((x) => x.channels.includes('mail')) ?? null;
-    if (!target) return { error: drafts.length ? 'メールを出し先にした下書きがありません' : '直せる下書きがありません' };
+  async reviseRecipients(who: AnnouncementViewer, request: string, id: string | null = null): Promise<{ text: string; announcementId: string } | { error: string }> {
+    let target: StoredAnnouncement | null;
+    if (id) {
+      target = await this.deps.store.get(who.tenantId, id);
+      if (!target) return { error: 'お知らせが見つかりません' };
+      if (target.status !== 'draft') return { error: '下書きのときだけ直せます' };
+      if (!target.channels.includes('mail')) return { error: 'このお知らせはメールを出し先にしていません' };
+    } else {
+      target = await this.latestOwnDraft(who, (x) => x.channels.includes('mail'));
+      if (!target) {
+        const any = await this.latestOwnDraft(who);
+        return { error: any ? 'メールを出し先にした下書きがありません' : 'あなたが作った下書きがありません（ほかの人の下書きは、お知らせの ID で指してください）' };
+      }
+    }
     const r = await this.refineRecipients(who, target.id, request);
     if ('error' in r) return r;
     if (r.changed) {

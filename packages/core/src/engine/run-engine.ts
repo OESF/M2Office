@@ -136,6 +136,11 @@ export interface RunEngineDeps {
     agentId: string, version: number, tenantId: string,
   ): AgentDefinition | undefined | Promise<AgentDefinition | undefined>;
   /**
+   * 業務がどこから来た拡張機能のものか（仕様書 第54.4.5節）。道具に `extensionOrigin` として渡す。
+   * 省略時と、拡張機能の業務でないときは渡さない。
+   */
+  definitionOrigin?(tenantId: string, agentId: string): Promise<'builtin' | 'official' | 'private' | null>;
+  /**
    * その会社で使えるツールの登録簿（内蔵と、使える拡張機能のコネクタのツール。仕様書 第12.11節）。
    * 省略時は `registry` を使う。
    */
@@ -1291,7 +1296,7 @@ export class RunEngine {
             let check: PreparedCall | null = null;
             if (tool.prepare) {
               const original = callKey(call);
-              check = prepared.get(original) ?? await tool.prepare(call.args, this.toolContext(run, def, run.cursor, requestedBy, registry, ai.research, ai.llm));
+              check = prepared.get(original) ?? await tool.prepare(call.args, this.toolContext(run, def, run.cursor, requestedBy, registry, ai.research, ai.llm, undefined, await this.originOf(run.tenantId, def)));
               prepared.set(original, check);
             }
             if (check?.kind === 'problem') {
@@ -1467,9 +1472,16 @@ export class RunEngine {
    *
    * @param stepIndex 呼び出したステップの、定義の中の位置。後に残る承認ステップの数を数えるのに使う
    */
+  /** 業務がどこから来た拡張機能のものか（道具に渡す。仕様書 第54.4.5節）。分からなければ null。 */
+  private async originOf(tenantId: string, def: AgentDefinition): Promise<'builtin' | 'official' | 'private' | null> {
+    if (!this.deps.definitionOrigin) return null;
+    return this.deps.definitionOrigin(tenantId, def.id).catch(() => null);
+  }
+
   private toolContext(
     run: Run, def: AgentDefinition, stepIndex: number, requestedBy: string, registry: ToolRegistry,
     research: ResearchProvider | undefined, llm?: LlmProvider, progress?: (label: string) => Promise<void>,
+    origin?: 'builtin' | 'official' | 'private' | null,
   ): ToolContext {
     const { repo, connector, files } = this.deps;
     const approvalsAhead = def.steps.slice(stepIndex + 1).filter((s) => s.type === 'approval').length;
@@ -1479,7 +1491,7 @@ export class RunEngine {
       // お知らせで出した休業の期間（予定の候補で休業日を避ける。第35.7節）
       ...(this.deps.closedOn ? { closedOn: (day: string) => this.deps.closedOn!(run.tenantId, day) } : {}),
       ...(this.deps.taxTable ? { taxTable: this.deps.taxTable } : {}),
-      approvalsAhead, allowedTools: def.tools, isGoogleTool: (name) => !!registry.get(name)?.google,
+      approvalsAhead, allowedTools: def.tools, ...(origin ? { extensionOrigin: origin } : {}), isGoogleTool: (name) => !!registry.get(name)?.google,
       // 画像から文字を読む手段。推論が持っていなければ渡さない（第9.4.1節、Q-56）
       ...(llm?.readImage ? { ocr: async (r) => (await llm.readImage!(r)).text } : {}),
       // 録音を文字にする手段（第9.4.5節）。推論が録音を扱えなければ渡さない（ローカル AI・鍵の無い会社）
@@ -1631,7 +1643,7 @@ export class RunEngine {
     this.log.debug('ツールを呼び出し', { runId: run.id, tenantId: run.tenantId, tool: call.name, risk: tool.risk });
     let out: unknown;
     try {
-      out = await tool.invoke(call.args, this.toolContext(run, def, stepIndex, requestedBy, registry, research, llm, progress));
+      out = await tool.invoke(call.args, this.toolContext(run, def, stepIndex, requestedBy, registry, research, llm, progress, await this.originOf(run.tenantId, def)));
     } catch (err) {
       // 接続口に断られたとき（ADR-0022）。読むだけのツールなら実行を止めず、取得できなかったことを理由つきで返す。
       // 書くツールはそのまま失敗にする（書いたつもりで先へ進ませない）

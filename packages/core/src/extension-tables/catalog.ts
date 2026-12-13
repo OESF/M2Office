@@ -40,6 +40,11 @@ export const BUILDER_TOOL_CATALOG: readonly string[] = [
   // 社外へ送る（段 B3。どれも承認を通る。見積書・書類は送る準備だけで、送るのは gmail.send。仕様書 第54.4.4節）
   'inquiries.reply_send', 'quote.prepare_mail', 'sales.prepare_mail',
   'schedule.send_candidates', 'schedule.confirm_prepare', 'schedule.invite', 'report.export', 'web_review.request_send',
+  // 段 C1（お知らせ・販促物・コラム。ID で指し、時間のかかる作業は ID と状態を返す。出すのは承認の後。仕様書 第54.4.5節）
+  'announcements.draft', 'announcements.revise', 'announcements.recipients', 'announcements.submit', 'announcements.publish',
+  'print.create', 'print.remake', 'print.revise', 'print.choose', 'print.announce', 'print.signage',
+  'columns.draft', 'columns.prepare', 'columns.cover', 'columns.preview', 'columns.submit', 'columns.place', 'columns.signage_make', 'columns.themes',
+  'work.status',
   // 社内に書く
   'tasks.create', 'tasks.complete', 'memo.add', 'notification.send', 'sheets.append', 'docs.append',
   // 社内に書く（段 A で足したもの）
@@ -86,6 +91,7 @@ const SENDING_LABELS: Record<string, string> = {
   'calendar.cancel': '予定を取り消す', 'drive.share': 'ファイルを共有する',
   'inquiries.reply_send': '問い合わせに返事を送る', 'schedule.send_candidates': '社外の人に日程の候補を送る', 'schedule.invite': '社外の人を予定に招く',
   'report.export': '報告をドライブに書き出す', 'web_review.request_send': '制作会社に直しを頼む',
+  'announcements.publish': 'お知らせを出す（Web・LINE・メール・サイネージ）', 'columns.place': 'コラムを会社のサイトに入れる',
 };
 
 /** 道具の、利用者に見せる言い方（社外へ送る道具。無ければ名前のまま）。 */

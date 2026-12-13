@@ -69,7 +69,33 @@ export interface ColumnServiceDeps {
   pagesFor?(tenantId: string): PageFetcher | null;
   /** 読まれたコラムの書き方の傾向（Webの分析。第32.18.5節）。無ければ `null` */
   tendencyFor?(tenantId: string): Promise<string | null>;
+  /**
+   * 承認へ進める口（付属の業務「コラムを WordPress に入れる」を始め、実行の ID を返す。第32.18.1節）。
+   * 画面の「承認へ進む」と道具 `columns.submit` が使う（{@link ColumnService.submit}）。無ければ承認へ進められない
+   *
+   * @param input 業務の入力（コラムの ID と、承認する人に見せるカバーのファイル）
+   */
+  submitter?(tenantId: string, userId: string, input: { columnId: string; coverFileId?: string }): Promise<string>;
   logger?: Logger;
+}
+
+/**
+ * 時間のかかる作業（コラムを書く）の状態（仕様書 第54.4.5節「作り直しの決まり」4、共通の読む道具 `work.status`）。
+ * 頼んだ本人が始めた作業だけを返す（{@link ColumnService.workStatus}）。
+ */
+export interface ColumnWorkStatus {
+  /** コラムの ID。 */
+  id: string;
+  /** 作業の進み（`running` は書いている途中、`done` は書けた、`failed` は書けなかった）。 */
+  state: 'running' | 'done' | 'failed';
+  /** コラムの状態（書けた後は、下書き・承認待ちなどへ進む）。 */
+  status: WebColumn['status'];
+  /** 題名（書いている間はテーマ）。 */
+  title: string;
+  /** 残った指摘の数（書いている間は 0）。 */
+  reviewCount: number;
+  /** 書けなかった理由（書けなかったときだけ。ほかは `null`）。 */
+  reason: string | null;
 }
 
 /** カバーを作り直すときの頼み方（画面と秘書）。 */
@@ -223,8 +249,9 @@ export class ColumnService {
   /**
    * コラムを書き始める。記録を作り、書き上げは裏で進める（終わると下書き、書けなければ「書けませんでした」）。
    *
-   * @param wait 書き上げを待つか（秘書のツールと自動テストは待つ）
+   * @param wait 書き上げを待つか（自動テストは待つ。画面と道具 `columns.draft` は待たない。第54.4.5節、Q-466）
    * @returns 作ったコラムの ID。作れなければ理由
+   * @remarks 書き上がったとき・書けなかったときは、頼んだ人に知らせる（仕組みが書くときは、予定表の知らせに任せて知らせない）
    */
   async create(who: ColumnViewer, input: { theme: string; memo?: string }, wait = false): Promise<{ id: string } | { error: string }> {
     const theme = input.theme.trim().slice(0, THEME_MAX);
@@ -287,11 +314,31 @@ export class ColumnService {
         sources: draft.sources, review, cover, origin: 'writer', createdBy: who.userId,
       });
       await store.update(who.tenantId, id, { status: 'draft', failure: null });
+      await this.notify(who, `コラム「${title}」を書き上げました`,
+        `${review.length ? `直したほうがよい箇所が ${review.length} つあります。` : ''}コラムの画面で確かめて、承認へ進めてください`);
     } catch (err) {
       const reason = err instanceof ColumnWriteError ? err.message : 'コラムを書けませんでした。時間をおいて書き直してください';
       this.log.warn('column.write_failed', { columnId: id, error: err instanceof Error ? err.message : String(err) });
       await store.update(who.tenantId, id, { status: 'failed', failure: reason }).catch(() => undefined);
+      const theme = (await store.get(who.tenantId, id).catch(() => null))?.theme ?? '';
+      await this.notify(who, theme ? `コラム「${theme}」を書けませんでした` : 'コラムを書けませんでした', reason);
     }
+  }
+
+  /**
+   * 書いている途中・書けた・書けなかったを読む（共通の読む道具 `work.status` が使う。仕様書 第54.4.5節）。
+   *
+   * @returns 頼んだ本人（`who.userId`）が書き始めたコラムだけ。見つからない・ほかの人が始めたものは `null`
+   * @remarks 止まった書き上げは「書けませんでした」にしてから読む
+   */
+  async workStatus(who: ColumnViewer, id: string): Promise<ColumnWorkStatus | null> {
+    await this.failStuck(who.tenantId);
+    const c = await this.deps.store.get(who.tenantId, id);
+    if (!c || c.createdBy !== who.userId) return null;
+    return {
+      id: c.id, state: c.status === 'writing' ? 'running' : c.status === 'failed' ? 'failed' : 'done', status: c.status,
+      title: c.title || c.theme, reviewCount: c.status === 'writing' ? 0 : c.reviewCount, reason: c.status === 'failed' ? (c.failure ?? 'コラムを書けませんでした') : null,
+    };
   }
 
   /**
@@ -406,6 +453,34 @@ export class ColumnService {
     };
   }
 
+  /**
+   * 承認へ進める（付属の業務「コラムを WordPress に入れる」を始め、責任者の承認を待つ。第32.18.1節）。
+   * 道具 `columns.submit` が使う（画面の「承認へ進む」と同じく、承認待ちにして版の指紋を残す）。
+   *
+   * @returns 始めた実行の ID。進められなければ理由
+   * @remarks 危険度 write-internal（承認の依頼を出すだけ。社外に出すのは承認の後の `columns.place`）
+   */
+  async submit(who: ColumnViewer, id: string): Promise<{ runId: string } | { error: string }> {
+    await this.syncAwaiting(who, id);
+    const c = await this.deps.store.get(who.tenantId, id);
+    if (!c) return { error: 'コラムが見つかりません' };
+    if (c.status === 'awaiting') return { error: 'すでに承認へ進めています' };
+    const p = await this.preview(who, id);
+    if (!p) return { error: 'コラムが見つかりません' };
+    if (p.problems.length > 0) return { error: p.problems.join('／') };
+    if (!this.deps.submitter) return { error: '承認へ進める仕組みがありません' };
+    let runId: string;
+    try {
+      // カバーのファイルを入力に含め、承認する人がその画像を見られるようにする（第32.18.2節）
+      runId = await this.deps.submitter(who.tenantId, who.userId, { columnId: id, ...(p.cover ? { coverFileId: p.cover.fileId } : {}) });
+    } catch (err) {
+      this.log.warn('column.submit_failed', { columnId: id, error: err instanceof Error ? err.message : String(err) });
+      return { error: err instanceof Error && err.message ? err.message : '承認へ進められませんでした' };
+    }
+    await this.markAwaiting(who, id, runId, p);
+    return { runId };
+  }
+
   /** 承認待ちにする（業務の実行を始めたとき）。承認へ進めた版の指紋を残す。 */
   async markAwaiting(who: ColumnViewer, id: string, runId: string, p: ColumnPreview): Promise<void> {
     await this.deps.store.update(who.tenantId, id, { status: 'awaiting', runId, submittedVersion: p.version, submittedDigest: p.digest });
@@ -426,9 +501,9 @@ export class ColumnService {
    * 承認されたコラムを WordPress に下書きとして入れる（`columns.place` が承認の後に呼ぶ）。WordPress が無ければ承認済みにする。
    *
    * @param digest 承認したときの版の指紋。今の版と違えば入れない
-   * @returns 入れた先（編集の画面の URL）。入れられなければ理由
+   * @returns 入れた先（編集の画面の URL）。MCP のサイトに頼んだときは、そのサイトの名前と頼んだ業務（子）の実行の ID。入れられなければ理由
    */
-  async place(who: ColumnViewer, id: string, digest: string): Promise<{ placed: boolean; editUrl: string | null; scheduledAt?: string; handedTo?: string } | { error: string }> {
+  async place(who: ColumnViewer, id: string, digest: string): Promise<{ placed: boolean; editUrl: string | null; scheduledAt?: string; handedTo?: string; runId?: string } | { error: string }> {
     const { store, repo } = this.deps;
     const c = await store.get(who.tenantId, id);
     if (!c) return { error: 'コラムが見つかりません' };
@@ -485,7 +560,7 @@ export class ColumnService {
   }
 
   /** 承認した版を入れる（WordPress の下書き。無ければ承認済みにする）。 */
-  private async placeVersion(who: ColumnViewer, id: string, version: number): Promise<{ placed: boolean; editUrl: string | null; handedTo?: string } | { error: string }> {
+  private async placeVersion(who: ColumnViewer, id: string, version: number): Promise<{ placed: boolean; editUrl: string | null; handedTo?: string; runId?: string } | { error: string }> {
     const { store, repo } = this.deps;
     const v = (await store.versions(who.tenantId, id)).find((x) => x.version === version)!;
     const settings = (await repo.getTenantSettings(who.tenantId)).webColumns;
@@ -511,7 +586,7 @@ export class ColumnService {
       // 下書きを作るのは相手の道具（頼んだ業務＝子が後で行う）。子が終わるまで「承認待ち」にし、結果で「入れた」か「下書き」にする（親と子。第48.8節）
       await store.update(who.tenantId, id, { status: 'awaiting', submittedVersion: v.version, wpPostId: null, wpEditUrl: null, runId: r.runId });
       await this.audit(who, 'column.place', id, { version: v.version, site: `mcp:${mcp}`, handedRun: r.runId });
-      return { placed: false, editUrl: null, handedTo: r.siteName };
+      return { placed: false, editUrl: null, handedTo: r.siteName, runId: r.runId };
     }
     if (!settings.wordpress) {
       await store.update(who.tenantId, id, { status: 'approved', submittedVersion: v.version, runId: null });
@@ -939,6 +1014,25 @@ export class ColumnService {
     if (legalName.trim()) return legalName.trim();
     const tenant = await this.deps.repo.findTenantById(tenantId).catch(() => null);
     return tenant?.name ?? '';
+  }
+
+  /**
+   * 頼んだ人に知らせる（書き上がった・書けなかった）。仕組み（ワーカー）が書くときと、知らせを切った人には送らない。
+   *
+   * @remarks 知らせを作れなくても、書き上げは止めない
+   */
+  private async notify(who: ColumnViewer, title: string, body: string): Promise<void> {
+    if (who.userId === 'system') return;
+    try {
+      const prefs = await this.deps.repo.getUserSettings(who.tenantId, who.userId).catch(() => null);
+      if (prefs?.notifications.kinds.column === false) return;
+      await this.deps.repo.createNotification({
+        id: randomUUID(), tenantId: who.tenantId, userId: who.userId, kind: 'column', title: title.slice(0, 120), body: body.slice(0, 300),
+        runId: null, readAt: null, createdAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      this.log.warn('column.notify_failed', { error: err instanceof Error ? err.message : String(err) });
+    }
   }
 
   private async audit(who: ColumnViewer, action: string, id: string, detail: Record<string, unknown>): Promise<void> {

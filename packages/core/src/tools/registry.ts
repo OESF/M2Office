@@ -88,6 +88,14 @@ export interface ToolContext {
    * 仕様書 第54.4.4節）。実行エンジンの外から呼ぶ場合は持たない。持たないときは、これまでどおりに動く。
    */
   allowedTools?: readonly string[];
+  /**
+   * 呼んだ業務が、どこから来た拡張機能のものか（`builtin` は内蔵、`official` は公式、`private` は会社で作った・取り込んだもの）。
+   *
+   * @remarks
+   * 拡張機能からは行わせないこと（お金のかかる作り。仕様書 第54.4.5節、Q-467）を、道具が見分けるときに使う。
+   * 拡張機能の業務でないとき（秘書・内蔵の業務）と、実行エンジンの外から呼ぶ場合は持たない。
+   */
+  extensionOrigin?: 'builtin' | 'official' | 'private';
   /** ツール名から、Google の権限を持つツールか（`Tool.google` の宣言があるか）を返す。 */
   isGoogleTool?: (name: string) => boolean;
   /**

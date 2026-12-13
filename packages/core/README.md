@@ -14,7 +14,7 @@ Node.js 22 以上。PostgreSQL への接続が必要です（`DATABASE_URL`）�
 ```
 src/engine/      実行エンジン。会社の接続の業務の 1 本の会話（conversation.ts の約束事・取り寄せ・畳み方。RunEngine.runConversationStep が、見える状態を変える呼び出しで止めて続ける。仕様書 第48章）。承認による中断と再開、ジョブの投入（起こしたのが本人かシステムかを記録する）。一連の流れの中の承認の見分け（in-flow.ts。仕様書 第47.5節）。道具の多い会社の接続から段で使う道具を先に選ぶ（tool-select.ts。仕様書 第47.4.3節）。承認の画面に相手の見直しの結果と注意を出す（approval-present.ts）。行ったこと・読んだものを記録から書く（done-record.ts。業務の結果の「行ったこと」と調べものの「読んだもの」。仕様書 第49.7節）。M2Office の道具の名前は `m2office.` でそろえる（`m2office.tools_load`・`m2office.files_send`。第49.8節）。実行を見られる人と承認を判断できる人（run-access.ts。権限区画に属する業務は区画に入っている人だけ。approval-compartments.ts で古い承認に区画を埋める。ADR-0096）
 src/tools/       ツールの登録簿と内蔵ツール（quote.ts は見積書。金額は quoteTotals の決まった計算。recruit.ts は採用の文の点検。
-                 returns.ts は返すものの定義の部品と確かめ。第54.4.2節）
+                 returns.ts は返すものの定義の部品と確かめ。第54.4.2節。work-status.ts は時間のかかる作業の状態を読む work.status。第54.4.5節）
 src/connectors/  メール・予定・タスク・チャット・本人の Google の連絡先（google/people.ts。第27.15節）への接続口（見本と Google の実装）と、MCP サーバのクライアント。認証の要る会社の接続の許可の流れとアプリの自動登録（oauth.ts。動的クライアント登録）・登録の型（presets.ts。Slack）・呼ぶときの認可（credentials.ts。仕様書 第12.11.6節）。ツールの役割と接続の説明を推論で決める（profile.ts）・接続ごとの汎用の業務（connection-agent.ts。仕様書 第47.4.1節・第47.7節、ADR-0148）・コラムとお知らせを MCP のサイトの業務に頼む（site-handoff.ts。第47.6節）・頼んだ業務に預けたファイルを相手の示した送り先へ送る（file-send.ts。送り先はその接続のサイトの https だけ。第48.8.1節）
 src/chat/        グループの名前で共有する（group-share.ts。グループに合う Chat のスペースを探す・承認の画面に届く先とグループとの違いを出す。仕様書 第16.7.12.1節、ADR-0076）と、Chat で秘書に頼む受け口の部品（inbound.ts。出来事の読み取り・Google の署名の確かめ・置き場。第10.16節、ADR-0138）
 src/privacy/     データの渡し先（委託先）の一覧の組み立て（recipients.ts。第16.11.3節 G-3）
@@ -112,7 +112,7 @@ src/design/      会社の見た目（第46章）。値の形と明るさの差�
 src/print-designs/ 販促物の作成（内蔵の拡張。第41章の段 1）。型 12 種と組み版（templates.ts。mm の SVG・塗り足し・配色 3 通り・字の大きさを枠に合わせる）、
                  書き出し（render.ts。案の小さな画像・印刷の解像度の PNG・実寸と入稿用の PDF）、点検（checks.ts。曜日・連絡先・入りきらない文・推論の誤字と表示の決まり）、
                  置き場（store.ts）、処理（service.ts。3 案・会話で直す・文面を直す・作り直す・書き出し・掲示の期間の見張り）、
-                 ツール（tools.ts。print.create・revise・remake・find・signage・announce）、付属の業務「販促物の作成」（agents.ts）。
+                 ツール（tools.ts。print.create・choose・revise・remake・find・signage・announce）、付属の業務「販促物の作成」（agents.ts）。
                  段 2 のつなぎ（第41.18節）: サイネージに流す・外す、お知らせの下書き、在庫の品目から値札のシート（templates.ts の price-sheet）。
                  段 2 の残り（第41.19節）: 同じ型で何枚も（文面の pieces）・特典のポップ・ドライブの写真（PrintDrive）、
                  Canva とのつなぎ（canva.ts。本物の口・見本・本人ごとの接続の置き場・CanvaService）。
@@ -139,10 +139,10 @@ src/columns/     Web のコラム（内蔵の拡張。第32章の段 1・段 2�
                  当てる表現の決まりの選び方（rules.ts。業種・分野・読み手・監修者から推論と決まった言葉で選ぶ）、
                  カバー画像（cover.ts。型の模様・題名の折り返しと重ね・SVG から PNG（@resvg/resvg-js）・AI の挿絵と描いた後の確かめ・写真の説明と選び方）、
                  サイネージ用の画像と動画（signage.ts・signage-store.ts。場面の分け方・字を組んだ 1920×1080 と 1080×1920 の画像・Veo の 8 秒か 15 秒の動画と英語の指示と確かめ・承認の後に流れの先頭へ・30 日で外す。第32.18.6節）、
-                 処理（service.ts。裏で書き上げ・版・承認待ち・版の指紋（公開の日時を含む）・入れる・予約から入れる・取り下げ・削除・鍵を預ける）、
+                 処理（service.ts。裏で書き上げ（終わりと失敗を知らせる）・作業の状態（workStatus）・承認へ進める（submit）・版・承認待ち・版の指紋（公開の日時を含む）・入れる・予約から入れる・取り下げ・削除・鍵を預ける）、
                  段 2 の決まり（plan.ts。予定表の回・テーマ案の推論と決まった形・似すぎの確かめ）、段 2 の処理（planner.ts。テーマ案（ニュースの調べものを 24 時間使い回す）・先回りと飛ばす回・
                  予約・貼るだけのページ・ワーカーの tick）、テーマ案の材料（materials.ts。Webの分析・競合の分析・問い合わせの記録から）、
-                 ツール 7 つ（columns.draft・preview・place・cover・rules・themes・prepare）、付属の業務「コラムの下書き」「コラムを WordPress に入れる」ほか
+                 ツール 9 つ（columns.draft・preview・submit・place・cover・rules・themes・prepare・signage_make。書く・サイネージ用を作るは待たずに ID を返し、終わりと失敗を知らせる。第54.4.5節）、付属の業務「コラムの下書き」「コラムを WordPress に入れる」ほか
 src/inquiries/   問い合わせの記録（内蔵の拡張。第33章の段 1〜3）。置き場（問い合わせ・会話の履歴・次にやること。PostgreSQL とメモリ。store.ts）、
                  項目の取り出し（extract.ts。推論の JSON と決まった言葉・期限の読み方・要配慮個人情報を除く）、処理（service.ts。残す・続き・直す・
                  次にやること・削除・絞り込み・本人から求められたときのまとめての削除）、名刺管理とのつなぎ（contacts.ts）、見張り（watch.ts。期限と手つかずの知らせ・原文を 90 日で消す）、

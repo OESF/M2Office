@@ -9,7 +9,7 @@
  */
 
 import { Hono, type Context } from 'hono';
-import { AI_NOT_CONFIGURED_MESSAGE, COLUMN_PHOTO_MAX_BYTES, WEB_COLUMN_PLACE, aiAvailable, columnPublicUrl, enqueueJob, type ColumnViewer } from '@m2office/core';
+import { AI_NOT_CONFIGURED_MESSAGE, COLUMN_PHOTO_MAX_BYTES, aiAvailable, columnPublicUrl, type ColumnViewer } from '@m2office/core';
 import type { AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
 import { PAGE, offsetOf } from '../paging.js';
@@ -279,25 +279,13 @@ export function columnsRoute(deps: AppDeps) {
    * @returns 実行の ID。入れられない理由があれば 400
    */
   app.post('/:id/submit', async (c) => {
-    const { tenant, user } = c.get('ctx');
-    const v = who(c);
+    const { tenant } = c.get('ctx');
     const id = c.req.param('id');
-    await service.syncAwaiting(v, id);
-    const col = await service.store.get(tenant.id, id);
-    if (!col) return c.json({ error: 'コラムが見つかりません' }, 404);
-    if (col.status === 'awaiting') return c.json({ error: 'すでに承認へ進めています' }, 409);
-    const p = await service.preview(v, id);
-    if (!p) return c.json({ error: 'コラムが見つかりません' }, 404);
-    if (p.problems.length > 0) return c.json({ error: p.problems.join('／') }, 400);
-    const def = (await deps.tenantView(tenant.id)).resolve(WEB_COLUMN_PLACE.id, WEB_COLUMN_PLACE.version);
-    if (!def) return c.json({ error: 'コラムを WordPress に入れる業務が見つかりません' }, 404);
+    if (!(await service.store.get(tenant.id, id))) return c.json({ error: 'コラムが見つかりません' }, 404);
     if (!aiAvailable(await deps.ai.llmFor(tenant.id))) return c.json({ error: AI_NOT_CONFIGURED_MESSAGE }, 409);
-    const { runId } = await enqueueJob(deps.repo, {
-      // カバーのファイルを入力に含め、承認する人がその画像を見られるようにする（第32.18.2節）
-      tenantId: tenant.id, requestedBy: user.id, def, input: { columnId: id, ...(p.cover ? { coverFileId: p.cover.fileId } : {}) }, origin: 'menu', actor: { type: 'user', id: user.id },
-    });
-    await service.markAwaiting(v, id, runId, p);
-    return c.json({ runId }, 201);
+    // 道具 columns.submit と同じ処理（業務を始め、承認待ちにして版の指紋を残す。第54.4.5節）
+    const r = await service.submit(who(c), id);
+    return 'error' in r ? c.json({ error: r.error }, 400) : c.json({ runId: r.runId }, 201);
   });
 
   /** 削除する（承認へ進めていないものだけ）。 */

@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import {
   COLUMN_SIGNAGE_CAPTION_MAX, COLUMN_SIGNAGE_SLIDES_MAX, COLUMN_SIGNAGE_VIDEO_LONG_MODEL, COLUMN_SIGNAGE_VIDEO_MODEL, COLUMN_SIGNAGE_VIDEO_MONTHLY_LIMIT,
   COLUMN_IMAGE_STYLE_DEFAULT, COLUMN_BGM_DEFAULT, COLUMN_BGM_NONE, COLUMN_BUILTIN_BGM, COLUMN_NARRATED_LIMITS, COLUMN_NARRATION_TTS_MODEL, COLUMN_NARRATION_VOICES, COLUMN_NARRATION_VOICE_DEFAULT,
-  type ColumnBgmTrack, type ColumnImageStyle, type ColumnNarrationVoice, type ColumnRuleSet, type ColumnSignageVideoSeconds, type ColumnSignageKind, type ColumnSignageOutput, type ColumnSignageScene, type ColumnSignageSet, type WebColumn,
+  type ColumnBgmTrack, type ColumnImageStyle, type ColumnNarrationVoice, type ColumnRuleSet, type ColumnSignageVideoSeconds, type ColumnSignageKind, type ColumnSignageStatus, type ColumnSignageOutput, type ColumnSignageScene, type ColumnSignageSet, type WebColumn,
 } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
 import type { Repository } from '../repository/types.js';
@@ -65,6 +65,28 @@ export interface ColumnSignageOutlet {
   addVideo(tenantId: string, userId: string, mp4: Uint8Array, name: string, caption: string, poster?: Uint8Array | null, narration?: boolean): Promise<{ assetId: string } | { error: string }>;
   /** 素材を外す（流れからも外れる）。 */
   removeAssets(tenantId: string, userId: string, assetIds: string[]): Promise<void>;
+}
+
+/**
+ * サイネージ用の組を作る作業の状態（仕様書 第54.4.5節「作り直しの決まり」4、共通の読む道具 `work.status`）。
+ * 頼んだ本人が作り始めた組だけを返す（{@link ColumnSignageService.workStatus}）。
+ */
+export interface ColumnSignageWorkStatus {
+  /** 組の ID。 */
+  id: string;
+  /** 元のコラムの ID。 */
+  columnId: string;
+  kind: ColumnSignageKind;
+  /** 組の状態（できた後は、素材に登録した などへ進む）。 */
+  status: ColumnSignageStatus;
+  /** 作業の進み（`running` は作っている途中、`done` はできた、`failed` は作れなかった）。 */
+  state: 'running' | 'done' | 'failed';
+  /** できた画像・動画の数（向きごとに数える）。 */
+  outputs: number;
+  /** 作れなかった理由（作れなかったときだけ。ほかは `null`）。 */
+  reason: string | null;
+  /** 描き直しや型にしたことなど、頼んだ人に伝えること（無ければ `null`）。 */
+  note: string | null;
 }
 
 /** 組を動かす人（画面・秘書・ワーカー）。 */
@@ -435,7 +457,13 @@ export class ColumnSignageService {
         if (!settings.webColumns.enabled) continue;
         for (const s of await this.deps.store.listByStatus(tenantId, 'making', 5)) {
           if (!(await this.deps.store.claim(tenantId, s.id, new Date(now.getTime() - STALE_MS).toISOString()))) continue;
-          await this.build(tenantId, s, settings.webColumns.rules, settings.webColumns.aiIllustration);
+          try {
+            await this.build(tenantId, s, settings.webColumns.rules, settings.webColumns.aiIllustration);
+          } catch (err) {
+            // 思いがけない失敗も「作れませんでした」にして頼んだ人に知らせる（受け持ち直して、お金のかかる作りを繰り返さない。第54.4.5節）
+            this.deps.logger?.warn('サイネージ用の組を作る途中で失敗しました', { tenantId, setId: s.id, error: String(err) });
+            await this.failSet(tenantId, s, '作る途中で失敗しました。時間をおいて、もう一度作ってください');
+          }
           n += 1;
         }
       } catch (err) {
@@ -447,10 +475,7 @@ export class ColumnSignageService {
 
   /** 場面に分け、絵を描き、字を組んで画像にする。 */
   private async build(tenantId: string, s: StoredColumnSignage, rules: readonly ColumnRuleSet[], aiOn: boolean): Promise<void> {
-    const fail = async (error: string) => {
-      await this.deps.store.update(tenantId, s.id, { status: 'failed', error });
-      await this.notify(tenantId, s.createdBy, s.kind === 'video' ? 'サイネージ用の動画を作れませんでした' : s.kind === 'narrated' ? 'ナレーション付きスライドを作れませんでした' : 'サイネージ用の画像を作れませんでした', error);
-    };
+    const fail = (error: string) => this.failSet(tenantId, s, error);
     const c = await this.deps.columns.get(tenantId, s.columnId);
     const v = c ? (await this.deps.columns.versions(tenantId, c.id))[0] : null;
     if (!c || !v) return fail('元のコラムが見つかりません');
@@ -775,6 +800,27 @@ export class ColumnSignageService {
     if (!o) return null;
     const bytes = await this.deps.files.get(tenantId, fileId);
     return bytes ? { bytes, mime: o.kind === 'video' ? 'video/mp4' : 'image/png' } : null;
+  }
+
+  /** 組を「作れませんでした」にし、頼んだ人に理由を知らせる。 */
+  private async failSet(tenantId: string, s: StoredColumnSignage, error: string): Promise<void> {
+    await this.deps.store.update(tenantId, s.id, { status: 'failed', error }).catch(() => undefined);
+    await this.notify(tenantId, s.createdBy, s.kind === 'video' ? 'サイネージ用の動画を作れませんでした' : s.kind === 'narrated' ? 'ナレーション付きスライドを作れませんでした' : 'サイネージ用の画像を作れませんでした', error);
+  }
+
+  /**
+   * 組を作っている途中・できた・作れなかったを読む（共通の読む道具 `work.status` が使う。仕様書 第54.4.5節）。
+   *
+   * @returns 頼んだ本人（`who.userId`）が作り始めた組だけ。見つからない・ほかの人が始めたものは `null`
+   */
+  async workStatus(who: ColumnSignageViewer, setId: string): Promise<ColumnSignageWorkStatus | null> {
+    const s = await this.deps.store.get(who.tenantId, setId);
+    if (!s || s.createdBy !== who.userId) return null;
+    return {
+      id: s.id, columnId: s.columnId, kind: s.kind, status: s.status,
+      state: s.status === 'making' ? 'running' : s.status === 'failed' ? 'failed' : 'done',
+      outputs: s.outputs.length, reason: s.status === 'failed' ? (s.error ?? '作れませんでした') : null, note: s.note || null,
+    };
   }
 
   private async notify(tenantId: string, userId: string, title: string, body: string): Promise<void> {

@@ -249,7 +249,7 @@ test('削除: 下書きだけ。ツール: 使えない人には使えないと�
   assert.ok('id' in created);
   const place = COLUMN_TOOLS.find((x) => x.name === 'columns.place')!;
   const off = { tenantId: 't1', userId: 'u1', columns: { service, access: async () => null } } as unknown as ToolContext;
-  assert.deepEqual(await place.invoke({ columnId: created.id }, off), { available: false, reason: 'コラムの作成は使えません（会社で切っているか、利用範囲の外です）' });
+  assert.deepEqual(await place.invoke({ columnId: created.id }, off), { available: false, placed: false, reason: 'コラムの作成は使えません（会社で切っているか、利用範囲の外です）' });
   const on = { tenantId: 't1', userId: 'u1', columns: { service, access: async () => DEFAULT_TENANT_SETTINGS.webColumns } } as unknown as ToolContext;
   const prepared = await place.prepare!({ columnId: created.id }, on);
   assert.equal(prepared.kind, 'ready');

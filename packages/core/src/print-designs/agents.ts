@@ -1,14 +1,14 @@
 /**
  * @file 販促物の作成（内蔵の拡張）の付属の業務と、拡張機能の一覧に並べるための形（仕様書 第41.2節・第41.10節）。
  *
- * 付属の業務「販促物の作成」は、秘書から頼まれた販促物を作る・直す・作り直す・探す。社外には何も出さない（最上位の危険度は write-internal）。
+ * 付属の業務「販促物の作成」は、秘書から頼まれた販促物を作る・案を選ぶ・直す・作り直す・探す。社外には何も出さない（最上位の危険度は write-internal）。
  */
 
 import { PRINT_DESIGNS_EXTENSION_ID, type AgentDefinition } from '@m2office/shared';
 import type { ExtensionPackage } from '../extensions/loader.js';
 
 /** 内蔵の拡張の版。付属の業務やツールが変わったら上げる。 */
-export const PRINT_DESIGNS_EXTENSION_VERSION = '1.2.0';
+export const PRINT_DESIGNS_EXTENSION_VERSION = '1.3.0';
 
 /** 付属の業務「販促物の作成」（秘書から）。 */
 export const PRINT_DESK: AgentDefinition = {
@@ -18,7 +18,7 @@ export const PRINT_DESK: AgentDefinition = {
   name: '販促物の作成',
   category: 'sample',
   description: 'チラシ・ポップ・値札などの案を作り、頼みのとおりに直します',
-  routeHint: 'ポップ・チラシ・パンフレット・案内・ポスター・ショップカード・値札の案を 3 つ作り（「春の決算セールのチラシを A4 で」「在庫のケーキの値札を作って」）、頼みのとおりに直し（「見出しをもっと大きく」）、前の物から作り直し（「去年の夏祭りのチラシを今年の日付で」）、サイネージに流し（「このチラシをサイネージに流して」）、お知らせの下書きにし、掲示中の物を答えます（「いま貼っているポスターは？」）',
+  routeHint: 'ポップ・チラシ・パンフレット・案内・ポスター・ショップカード・値札の案を 3 つ作り（「春の決算セールのチラシを A4 で」「在庫のケーキの値札を作って」）、案を選び（「2 番目の案にして」）、頼みのとおりに直し（「見出しをもっと大きく」）、前の物から作り直し（「去年の夏祭りのチラシを今年の日付で」）、サイネージに流し（「このチラシをサイネージに流して」）、お知らせの下書きにし、掲示中の物を答えます（「いま貼っているポスターは？」）',
   locale: 'ja-JP',
   compartment: null,
   menu: false,
@@ -32,18 +32,20 @@ export const PRINT_DESK: AgentDefinition = {
       context: { type: 'string', title: 'これまでの会話', format: 'hidden' },
     },
   },
-  tools: ['print.create', 'print.revise', 'print.remake', 'print.find', 'print.signage', 'print.announce'],
+  tools: ['print.create', 'print.choose', 'print.revise', 'print.remake', 'print.find', 'print.signage', 'print.announce'],
   steps: [
     {
       id: 'act',
       type: 'agent',
-      tools: ['print.create', 'print.revise', 'print.remake', 'print.find', 'print.signage', 'print.announce'],
+      tools: ['print.create', 'print.choose', 'print.revise', 'print.remake', 'print.find', 'print.signage', 'print.announce'],
       label: '販促物を扱う',
       instruction: [
         '依頼（request）に合わせて、ツールを 1 回だけ呼ぶ。',
         '新しく作る頼み（「〇〇のチラシを作って」「ポップを 3 枚」）は print.create。request には頼みの文をそのまま入れる（言い換えない）。写真（fileId）が渡されていれば photoFileId に入れる。',
-        '作った物を直す頼み（「見出しをもっと大きく」「色を落ち着いた感じに」「画像を描き直して」「この写真に変えて」）は print.revise。どの物か言われなければ query は空。',
+        '3 案から選ぶ頼み（「2 番目の案にして」「案 1 で」）は print.choose（no に案の番号）。',
+        '作った物を直す頼み（「見出しをもっと大きく」「色を落ち着いた感じに」「画像を描き直して」「この写真に変えて」）は print.revise。',
         '前の物から作る頼み（「去年の夏祭りのチラシを今年の日付で」）は print.remake（query は前の物の題名の言葉）。',
+        'どの物か言われなければ designId も query も空にする（頼んだ本人がいちばん新しく直した物になる）。これまでの会話に designId があれば、それを入れる。',
         '「いま貼っているポスターは？」「入口のポスターは？」は print.find（掲示中は state に posted）。',
         '値札の頼み（「在庫のケーキの値札を作って」「モンブラン 480 円の値札」）は print.create（request は頼みの文のまま。kind は tags）。',
         '「サイネージに流して」は print.signage（action は start）、「サイネージから外して」は action を stop。会社の中の画面なので、確認を求めずに流す。',
@@ -58,7 +60,8 @@ export const PRINT_DESK: AgentDefinition = {
       tools: [],
       label: '結果を伝える',
       instruction: [
-        '結果を短く伝え、物には [開く](path) を添える。作ったときは「3 案から 1 つを選んでください」と添える。お知らせの下書きには [お知らせを開く](path) を添え、承認の後に出ることを伝える。',
+        '結果を短く伝え、物には [開く](path) を添える。作ったときは 3 案（choices の label）を挙げ、「どれにするか番号で言ってください（画面でも選べます）」と添える。お知らせの下書きには [お知らせを開く](path) を添え、承認の後に出ることを伝える。',
+        'いくつも当たって行わなかったとき（candidates）は、候補の label を並べ、どれのことかを尋ねる。',
         '点検の印（checks）があれば、確かめてほしいこととして短く添える（断定しない）。',
         '言われていない値段・期間を足していないことを、必要なら一言添える。印刷の発注はしない（データを渡すまで）。',
       ].join('\n'),
@@ -71,6 +74,7 @@ export const PRINT_DESK: AgentDefinition = {
     examples: [
       { title: 'チラシを作る', input: { request: '春の決算セールのチラシを A4 で。3/1〜15、全品 10% オフ、駐車場あり' } },
       { title: 'ポップを作る', input: { request: 'レジ横に置くおすすめのポップ。新作のケーキ 450 円' } },
+      { title: '案を選ぶ', input: { request: '2 番目の案にして' } },
       { title: '直す', input: { request: '見出しをもっと大きく' } },
       { title: '作り直す', input: { request: '去年の夏祭りのチラシを今年の日付で' } },
       { title: '値札を作る', input: { request: '在庫のケーキの値札を作って' } },
@@ -93,7 +97,7 @@ export const PRINT_DESIGNS_PACKAGE: ExtensionPackage = {
     description: 'チラシ・ポップ・値札などを秘書に頼んで作り、印刷用の PDF にします',
     publisher: { name: 'M2Office', verified: true },
     platform_schema: '>=1 <2',
-    permissions: { tools: ['print.create', 'print.revise', 'print.remake', 'print.find', 'print.signage', 'print.announce'], max_risk_level: 'write-internal' },
+    permissions: { tools: ['print.create', 'print.choose', 'print.revise', 'print.remake', 'print.find', 'print.signage', 'print.announce'], max_risk_level: 'write-internal' },
   },
   agents: PRINT_DESIGN_AGENTS,
   connectors: [],

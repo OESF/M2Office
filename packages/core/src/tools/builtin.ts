@@ -27,6 +27,7 @@ import { MEMO_TOOLS } from '../memos/tools.js';
 import { EXTENSION_BUILDER_TOOLS } from '../extension-tables/builder-tools.js';
 import { INVENTORY_TOOLS } from '../inventory/tools.js';
 import { COLUMN_TOOLS } from '../columns/tools.js';
+import { workStatus } from './work-status.js';
 import { INQUIRY_TOOLS } from '../inquiries/tools.js';
 import { MAIL_TOOLS } from '../mail/tools.js';
 import { COMPETITOR_TOOLS } from '../competitors/tools.js';
@@ -207,6 +208,7 @@ export const knowledgeRegister: Tool = {
 /** 基盤が提供するツールの全体。エージェント定義はここから選ぶ。 */
 export const BUILTIN_TOOLS: Tool[] = [
   knowledgeSearch,
+  workStatus,
   skillRead,
   knowledgeRegister,
   meetingGetTranscript,
