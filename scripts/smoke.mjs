@@ -1842,8 +1842,8 @@ console.log('\n■ 34. 会社の利用の停止（第23.8.6節）');
 
 console.log('\n■ 35. 通知（画面内のお知らせと、Chat・メールへの控え。第6.5.5節）');
 {
-  // 依頼した本人（member）が控えを受け取る設定にする
-  const settings = { kinds: { brief: true, run: true, approval: true, failure: true }, quietHours: null, channels: { chat: true } };
+  // 依頼した本人（member）が控えを受け取る設定にする。休みの日に確かめても落ちないよう、休みの日に控える決まりも外す（第10.16.5節）
+  const settings = { kinds: { brief: true, run: true, approval: true, failure: true }, quietHours: null, quietDaysOff: false, channels: { chat: true } };
   await call('a', '/v1/me/settings/notifications', { method: 'PUT', body: JSON.stringify(settings) }, 'member');
 
   const { body: job } = await call('a', '/v1/jobs', {
