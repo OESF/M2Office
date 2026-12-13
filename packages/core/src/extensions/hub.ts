@@ -9,7 +9,7 @@
  * @see 仕様書 第12.10節 持ち運べる拡張機能
  */
 
-import { RISK_ORDER, SITE_UPDATES_EXTENSION_ID, type AgentDefinition, type RiskLevel } from '@m2office/shared';
+import { RISK_ORDER, SITE_UPDATES_EXTENSION_ID, type AgentDefinition, type RiskLevel, type TenantSettings } from '@m2office/shared';
 import type { InstalledExtension, Repository, TenantConnection } from '../repository/types.js';
 import type { ToolRegistry } from '../tools/registry.js';
 import type { McpClient } from '../connectors/mcp.js';
@@ -17,6 +17,7 @@ import { silentLogger, type Logger } from '../log/logger.js';
 import { connectorToolName, connectorTools, type ConnectionAuthProvider, type ConnectorDeclaration } from './connectors.js';
 import { SITE_CONNECTION_AGENT_PREFIX, connectionAgent, siteConnectionAgentId } from '../connectors/connection-agent.js';
 import { loadExtensionFiles, type ExtensionFiles, type ExtensionPackage } from './loader.js';
+import { REQUIRED_CONNECTION_LABELS, REQUIRABLE_CONNECTIONS, hasConnection, type ExtensionRequires, type RequiredConnection } from './requires.js';
 import { CARDS_PACKAGE } from '../cards/agents.js';
 import { INVENTORY_PACKAGE } from '../inventory/agents.js';
 import { HR_PACKAGE } from '../hr/package.js';
@@ -71,6 +72,25 @@ export function builtinSection(extensionId: string): BuiltinSection | null {
   return BUILTIN_EXTENSIONS.find((b) => b.pkg.manifest.id === extensionId)?.section ?? null;
 }
 
+/**
+ * 拡張機能の要るもの（内蔵の業務と会社の接続）のうち、この会社に無いもの（仕様書 第54.4.6節）。
+ *
+ * @returns 管理者に見せる名前（「サイトの更新（業務）」「WordPress（更新サイト）の接続」など）。満たしていれば空
+ */
+export function unmetRequirements(requires: ExtensionRequires | undefined, settings: TenantSettings): string[] {
+  const out: string[] = [];
+  for (const id of requires?.businesses ?? []) {
+    const b = BUILTIN_EXTENSIONS.find((x) => x.pkg.manifest.id === id);
+    if (!b) out.push(`この M2Office に無い業務（${id}）`);
+    else if (!settings[b.section].enabled) out.push(`${b.pkg.manifest.name}（業務）`);
+  }
+  for (const kind of requires?.connections ?? []) {
+    if (!(REQUIRABLE_CONNECTIONS as readonly string[]).includes(kind)) out.push(`この M2Office に無い接続（${kind}）`);
+    else if (!hasConnection(settings, kind)) out.push(REQUIRED_CONNECTION_LABELS[kind as RequiredConnection]);
+  }
+  return out;
+}
+
 /** 会社から見た拡張機能 1 つ分。 */
 export interface ExtensionEntry {
   pkg: ExtensionPackage;
@@ -80,8 +100,10 @@ export interface ExtensionEntry {
   installed: InstalledExtension | null;
   /** 導入したときより権限が増えている。スイッチを入れる前に再同意が要る（第12.6節）。 */
   needsReconsent: boolean;
-  /** その会社で使える（導入済み・有効・再同意が不要）。 */
+  /** その会社で使える（導入済み・有効・再同意が不要・要るものがそろっている）。 */
   active: boolean;
+  /** 要るもの（内蔵の業務と会社の接続）のうち、この会社に無いもの（第54.4.6節）。内蔵の拡張は空。 */
+  unmet: string[];
 }
 
 /** 会社から見た拡張機能の全体。 */
@@ -224,13 +246,15 @@ export class ExtensionHub {
     const entries: ExtensionEntry[] = packages.map(({ pkg, origin }) => {
       const rec = installed.find((i) => i.extensionId === pkg.manifest.id) ?? null;
       const needsReconsent = rec !== null && !covers(rec.consentedPermissions, consentSnapshot(pkg));
-      return { pkg, origin, installed: rec, needsReconsent, active: rec !== null && rec.enabled && !needsReconsent };
+      // 要るもの（第54.4.6節）。入れた後に業務を切った・接続を外したら、使えないものにする（表のデータは消さない）
+      const unmet = unmetRequirements(pkg.manifest.requires, settings);
+      return { pkg, origin, installed: rec, needsReconsent, unmet, active: rec !== null && rec.enabled && !needsReconsent && unmet.length === 0 };
     });
     // 内蔵の拡張（名刺管理・在庫管理・人事・給与・サイネージ。第12.13節）。導入の手順は無く、会社の設定の入り切りだけで決まる
     for (const { pkg, section } of BUILTIN_EXTENSIONS) {
       const enabled = settings[section].enabled;
       entries.push({
-        pkg, origin: 'builtin', needsReconsent: false, active: enabled,
+        pkg, origin: 'builtin', needsReconsent: false, active: enabled, unmet: [],
         installed: {
           tenantId, extensionId: pkg.manifest.id, version: pkg.manifest.version,
           consentedPermissions: { tools: pkg.manifest.permissions.tools, max_risk_level: pkg.manifest.permissions.max_risk_level },

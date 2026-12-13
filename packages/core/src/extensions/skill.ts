@@ -13,6 +13,7 @@
 import { RISK_ORDER, type AgentDefinition, type AgentStep, type ApprovalStep, type RiskLevel } from '@m2office/shared';
 import type { ToolRegistry } from '../tools/registry.js';
 import type { ExtensionFiles, ExtensionManifest } from './loader.js';
+import { inferRequires, parseRequires } from './requires.js';
 import { connectionPlaceholder, connectorTools, isConnectionToolName, type ConnectorDeclaration } from './connectors.js';
 import { DECLARATION_FILE, readDeclarations } from '../extension-tables/declaration.js';
 import { tableTools } from '../extension-tables/tools.js';
@@ -504,6 +505,12 @@ export function buildSkillPackage(files: ExtensionFiles, registry: ToolRegistry)
   // 仮のツールの危険度（read）のまま数えると、投稿する業務でも同意の画面に「読むだけ」と出ていた。仕様書 第12.11.2節）
   const risks = tools.map((t): RiskLevel | undefined => (connections.includes(t) ? 'external-send' : local.get(t)?.risk))
     .filter((r): r is RiskLevel => !!r);
+  // 要るもの（内蔵の業務と会社の接続。第54.4.6節）。書いたものに、道具から分かるものを足す
+  const declaredRequires = parseRequires(meta['m2office-requires']);
+  if (declaredRequires.unknown.length > 0) {
+    notices.push(`m2office-requires の ${declaredRequires.unknown.join('・')} は、この M2Office に無い業務・接続です。このままでは入れられません`);
+  }
+  const requires = inferRequires(tools, declaredRequires);
   const manifest: ExtensionManifest = {
     id: extensionId,
     name: def.name,
@@ -517,6 +524,7 @@ export function buildSkillPackage(files: ExtensionFiles, registry: ToolRegistry)
       ...(connections.length > 0 ? { connections } : {}),
     },
     ...copiedFrom(meta['m2office-copied-from']),
+    ...(requires ? { requires } : {}),
   };
   const out: ExtensionFiles = new Map();
   const encode = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));

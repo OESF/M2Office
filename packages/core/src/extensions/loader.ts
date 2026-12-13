@@ -15,6 +15,7 @@ import { basename, join, relative, sep } from 'node:path';
 import { RISK_LEVELS, RISK_ORDER, type AgentDefinition, type EvalCase, type RiskLevel } from '@m2office/shared';
 import type { ToolRegistry } from '../tools/registry.js';
 import { validateDefinition } from '../engine/validate.js';
+import type { ExtensionRequires } from './requires.js';
 import { buildSkillPackage, SKILL_FOLDER_ENTRY, type SkillPackage } from './skill.js';
 import {
   checkConnector, connectionPlaceholder, connectorToolName, connectorTools, type ConnectorDeclaration,
@@ -54,6 +55,12 @@ export interface ExtensionManifest {
    * @remarks 公式の版が上がったことを、管理者ページの「拡張機能」に出すのに使う
    */
   copied_from?: { id: string; version: string };
+  /**
+   * 要るもの（内蔵の業務と会社の接続。仕様書 第54.4.6節）。`SKILL.md` の `metadata.m2office-requires` と、道具から分かるものを合わせて組み立てる。
+   *
+   * @remarks 会社で満たせなければ、導入とスイッチを断り、入れた後なら業務を使えないものにする
+   */
+  requires?: ExtensionRequires;
 }
 
 /** 拡張機能を構成するファイル。キーはパッケージの中のパス（`/` 区切り）。 */
@@ -417,6 +424,10 @@ function checkManifest(m: ExtensionManifest): string[] {
   if (!Array.isArray(m.permissions?.tools)) p.push('permissions.tools がありません');
   if (!RISK_LEVELS.includes(m.permissions?.max_risk_level)) {
     p.push(`permissions.max_risk_level は ${RISK_LEVELS.join('・')} のいずれかです`);
+  }
+  const names = (v: unknown) => v === undefined || (Array.isArray(v) && v.every((x) => typeof x === 'string'));
+  if (m.requires !== undefined && (typeof m.requires !== 'object' || !names(m.requires?.businesses) || !names(m.requires?.connections))) {
+    p.push('requires の businesses と connections は、名前の並びで書いてください');
   }
   return p;
 }

@@ -116,12 +116,17 @@ export function extensionsRoute(deps: AppDeps) {
       installed: e.installed ? { version: e.installed.version, installedAt: e.installed.installedAt } : null,
       enabled: e.installed?.enabled ?? false,
       needsReconsent: e.needsReconsent,
+      // 要るもの（内蔵の業務と会社の接続）のうち、この会社に無いもの（第54.4.6節）
+      unmet: e.unmet,
       active: e.active,
       tidied: tidied?.has(e.pkg.manifest.id) ?? false,
     };
   }
 
   const find = (view: TenantExtensions, id: string) => view.entries.find((e) => e.pkg.manifest.id === id);
+
+  /** 要るものが足りないときの言葉（第54.4.6節）。 */
+  const unmetMessage = (unmet: string[]) => `この会社には、この拡張機能に要るものがありません: ${unmet.join('・')}。業務を入れるか、管理者ページの「接続」でつないでから入れてください`;
 
   app.get('/', async (c) => {
     const { tenant } = c.get('ctx');
@@ -1175,6 +1180,8 @@ export function extensionsRoute(deps: AppDeps) {
     const parsed = body.scope === undefined ? null : await parseScope(deps, tenant.id, body.scope);
     if (parsed && 'error' in parsed) return c.json({ error: parsed.error }, 400);
     const { pkg } = entry;
+    // 要るもの（内蔵の業務と会社の接続）が足りなければ、何が足りないかを示して入れない（第54.4.6節）
+    if (entry.unmet.length > 0) return c.json({ error: unmetMessage(entry.unmet), unmet: entry.unmet }, 409);
     // 体験用の会社では会社の接続を作れない（データベースの仕掛けで断る）。同梱の接続を持つものは、導入の記録を残す前に断る（第23.3.2節）
     if (isDemoTenantId(tenant.id) && pkg.connectors.length > 0) {
       return c.json({ error: '体験版では、会社の接続が要る拡張機能は導入できません' }, 403);
@@ -1256,6 +1263,8 @@ export function extensionsRoute(deps: AppDeps) {
     if (body.enabled && entry.needsReconsent) {
       return c.json({ error: '新しい版で必要な権限が増えています。内容を確認して、もう一度同意してください' }, 409);
     }
+    // 要るものが足りなければ、スイッチを入れない（第54.4.6節）
+    if (body.enabled && entry.unmet.length > 0) return c.json({ error: unmetMessage(entry.unmet), unmet: entry.unmet }, 409);
     await deps.repo.setExtensionEnabled(tenant.id, id, body.enabled);
     await deps.repo.appendAudit({
       id: randomUUID(), tenantId: tenant.id, actorType: 'user', actorId: user.id,

@@ -404,6 +404,8 @@ function InstalledCard({ item: x, busy, focused = false, options, onChanged, onT
           <Icon name={open ? 'caret-down' : 'caret-right'} />
         </button>
       </div>
+      {/* 要るもの（内蔵の業務と会社の接続）が足りない（仕様書 第54.4.6節） */}
+      {!!x.unmet?.length && <p className="warn-msg small">足りないもの: {x.unmet.join('・')}</p>}
       {x.needsReconsent && (
         <p className="warn-msg small">
           新しい版で必要な権限が増えています。内容を確認して同意するまで使えません。{' '}

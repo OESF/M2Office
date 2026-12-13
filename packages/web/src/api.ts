@@ -1246,6 +1246,8 @@ export interface ExtensionView {
   enabled: boolean;
   /** 権限が増えた版。有効にする前に再同意が要る。 */
   needsReconsent: boolean;
+  /** 要るもの（内蔵の業務と会社の接続）のうち、この会社に無いもの（仕様書 第54.4.6節）。あれば入れられず、入れた後なら使えない。 */
+  unmet?: string[];
   active: boolean;
   /** 利用できる人（第16.7節）。 */
   scope: ScopeValue;

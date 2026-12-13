@@ -34,7 +34,7 @@ src/knowledge/   組織知識の節への分割（章・条・見出し）と、
                  意味での検索（embed.ts。節を後から埋め込む見回り KnowledgeEmbedder・質問を埋め込む queryEmbedder・本番での入り切り。
                  言葉の検索との順位の融合は search.ts の fuseRankings。第11.7.6節）、
                  秘書が学んだことと各人の記憶の週 1 回の整理と、残す期間の片付け（consolidate.ts。第11.11節）
-src/extensions/  拡張機能の読み込みと検証、.m2ext の作成と展開、コネクタの宣言、会社ごとの見え方
+src/extensions/  拡張機能の読み込みと検証、.m2ext の作成と展開、コネクタの宣言、会社ごとの見え方、要るもの（業務と接続。requires.ts）
 src/scheduler/   定時実行の規則と起動役、画面と秘書で共通の操作の決まり（登録できる業務・必須の入力・再開・今すぐ実行）、次の回に動かない理由の判定（blocker.ts。起動役と管理者の一覧が共有）
 src/notify/      通知の転送（Chat）の送信口と、届ける見回り役、秘書への頼みで届け方を変える読み取り（preferences.ts）
 src/net/         外へ送る前の宛先の確かめ（outbound.ts。管理者が登録した MCP・その認可の口・WordPress の URL で、社内のアドレスへ送らせない。仕様書 第16.9節）

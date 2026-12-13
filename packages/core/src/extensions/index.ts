@@ -4,6 +4,7 @@
  * @see 仕様書 第12.9節 拡張機能の読み込みと導入
  * @see 仕様書 第12.10節 持ち運べる拡張機能
  * @see 仕様書 第12.11節 コネクタ（L2）の実装
+ * @see 仕様書 第54.4.6節 要るものの業務と接続
  */
 
 export {
@@ -23,6 +24,10 @@ export {
   type Frontmatter, type SkillPackage,
 } from './skill.js';
 export {
-  ExtensionHub, bundledConnection, consentSnapshot, consentCovers, decodeFiles, encodeFiles, blockedByDisabledTool, BUILTIN_EXTENSIONS, builtinSection,
+  ExtensionHub, bundledConnection, consentSnapshot, consentCovers, decodeFiles, encodeFiles, blockedByDisabledTool, BUILTIN_EXTENSIONS, builtinSection, unmetRequirements,
   type TenantExtensions, type ExtensionEntry, type ConsentSnapshot, type ExtensionHubDeps, type BuiltinSection,
 } from './hub.js';
+export {
+  inferRequires, parseRequires, hasConnection, BUILTIN_BUSINESS_IDS, REQUIRABLE_CONNECTIONS, REQUIRED_CONNECTION_LABELS,
+  type ExtensionRequires, type RequiredConnection,
+} from './requires.js';
