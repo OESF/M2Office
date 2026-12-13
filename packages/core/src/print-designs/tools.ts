@@ -7,6 +7,7 @@
 
 import { PRINT_KIND_LABELS, PRINT_SIZES, PRINT_STATE_LABELS, printDesignPath, type PrintDesign, type PrintDesignSettings, type PrintState } from '@m2office/shared';
 import type { Tool, ToolContext } from '../tools/registry.js';
+import { common, rArr, rObj, rStr } from '../tools/returns.js';
 import type { PrintDesignDetail, PrintDesignService } from './service.js';
 
 /** ツールに渡す販促物の作成の文脈。 */
@@ -159,6 +160,22 @@ export const printFind: Tool = {
       state: { type: 'string', description: 'posted・upcoming・ended・draft' },
     },
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      path: rStr('販促物の一覧の画面の場所'),
+      ...common('count'),
+      items: rArr(rObj({
+        id: rStr('販促物の ID（物を ID で指すときに使う）'),
+        path: rStr('販促物の画面の場所'),
+        title: rStr('題名', { label: true }),
+        kind: rStr('種類', { enum: Object.values(PRINT_KIND_LABELS) }),
+        state: rStr('掲示の状態', { enum: Object.values(PRINT_STATE_LABELS) }),
+        place: rStr('置き場所（無ければ null）', { nullable: true }),
+        period: rStr('掲示の期間（「YYYY-MM-DD〜YYYY-MM-DD」の形。片方だけのこともある。無ければ null）', { nullable: true }),
+      }, '販促物 1 つ'), '当たった販促物（新しく直した順。20 件まで。count は 20 に切る前の数）'),
+    },
+  },
   async invoke(args, ctx) {
     const service = await serviceOf(ctx);
     if (!service) return UNAVAILABLE;
@@ -170,7 +187,7 @@ export const printFind: Tool = {
     return {
       available: true, path: '/print-designs', count: list.length,
       items: list.slice(0, 20).map((d) => ({
-        path: printDesignPath(d.id), title: d.title, kind: PRINT_KIND_LABELS[d.kind], state: PRINT_STATE_LABELS[d.state], place: d.place || null,
+        id: d.id, path: printDesignPath(d.id), title: d.title, kind: PRINT_KIND_LABELS[d.kind], state: PRINT_STATE_LABELS[d.state], place: d.place || null,
         period: d.postFrom || d.postTo ? `${d.postFrom ?? ''}〜${d.postTo ?? ''}` : null,
       })),
     };

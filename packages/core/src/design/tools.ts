@@ -6,6 +6,7 @@
 
 import { COMPANY_DESIGN_SOURCE_LABELS, type CompanyDesignView } from '@m2office/shared';
 import type { Tool, ToolContext } from '../tools/registry.js';
+import { common, opt, rArr, rBool, rNum, rObj, rStr } from '../tools/returns.js';
 import type { CompanyDesignService, DesignChange } from './service.js';
 
 const UNAVAILABLE = { available: false, reason: '会社の見た目は、いま使えません' };
@@ -42,13 +43,62 @@ export const companyDesignShow: Tool = {
   helpText: '会社の見た目（色・文字・形・写真と絵の雰囲気・文の調子）と、前の版を読みます',
   description: 'いまの会社の見た目（色・書体・角の丸み・余白・写真と絵の雰囲気・文の調子・説明）と、前の版の一覧（版・出どころ・日時）を返す。まだ無ければ exists が偽',
   args: { properties: {} },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      ...common('untrusted', 'note'),
+      exists: rBool('会社の見た目があるか。false なら作り方は note'),
+      design: opt(rObj({
+        version: rNum('版（1 から）'),
+        source: rStr('出どころ（「AI がロゴとサイトから作った」「取り込んだ」「会話で直した」「前の版に戻した」）'),
+        sourceName: rStr('取り込んだ元の名前（ファイル名か URL）か頼み', { external: true }),
+        summary: rStr('AI が書いた説明（全体の印象・使い方）', { external: true }),
+        colors: rObj({
+          primary: rStr('主の色（#rrggbb。ボタン・見出しの差し）'),
+          onPrimary: rStr('主の色の上の文字の色（#rrggbb）'),
+          secondary: rStr('二番目の色（#rrggbb）'),
+          accent: rStr('差し色（#rrggbb）'),
+          background: rStr('背景の色（#rrggbb）'),
+          surface: rStr('面（カード）の色（#rrggbb）'),
+          text: rStr('本文の色（#rrggbb）'),
+          muted: rStr('薄い文字の色（#rrggbb。日付・注）'),
+          border: rStr('線の色（#rrggbb）'),
+          link: rStr('リンクの色（#rrggbb）'),
+        }, '色'),
+        fonts: rObj({
+          heading: rStr('見出しの和文の書体'),
+          body: rStr('本文の和文の書体'),
+          latin: rStr('欧文の書体'),
+        }, '書体'),
+        shape: rObj({
+          radiusSmall: rNum('小さい角の丸み（px）'),
+          radiusMedium: rNum('中くらいの角の丸み（px）'),
+          radiusLarge: rNum('大きい角の丸み（px）'),
+          spacing: rNum('余白の基準（px）'),
+          shadow: rBool('影を付けるか'),
+          button: rStr('ボタンの形', { enum: ['square', 'rounded', 'pill'] }),
+        }, '形'),
+        imagery: rStr('写真と絵の雰囲気（AI の挿絵の頼みに添える）', { external: true }),
+        voice: rStr('文の調子（会社の名前で書く文に添える）', { external: true }),
+      }, 'いまの会社の見た目（無ければ無い）')),
+      versions: opt(rArr(rObj({
+        version: rNum('版'),
+        source: rStr('出どころ'),
+        sourceName: rStr('取り込んだ元の名前か頼み', { external: true }),
+        createdAt: rStr('作った日時（ISO 8601）'),
+      }, '版 1 つ'), '前の版の一覧（新しい順）')),
+      path: opt(rStr('画面のリンク（管理者ページの会社情報。見本と書き出しがある）')),
+    },
+  },
   async invoke(_args, ctx) {
     const s = service(ctx);
     if (!s) return UNAVAILABLE;
     const cur = await s.current(ctx.tenantId);
     if (!cur) return { available: true, exists: false, note: 'まだ会社の見た目がありません。「会社の見た目を作って」と頼めば、ロゴとサイトから作ります' };
     const list = await s.history(ctx.tenantId);
-    return { available: true, exists: true, design: brief(cur), versions: list.map((v) => ({ version: v.version, source: COMPANY_DESIGN_SOURCE_LABELS[v.source], sourceName: v.sourceName, createdAt: v.createdAt })), path: COMPANY_DESIGN_PATH };
+    // 取り込んだ DESIGN.md（外の文）から作った版があれば、説明・雰囲気・文の調子に外の文が混ざりうる（不変則 I-6）
+    const imported = cur.source === 'import' || list.some((v) => v.source === 'import');
+    return { available: true, exists: true, ...(imported ? { untrusted: true } : {}), design: brief(cur), versions: list.map((v) => ({ version: v.version, source: COMPANY_DESIGN_SOURCE_LABELS[v.source], sourceName: v.sourceName, createdAt: v.createdAt })), path: COMPANY_DESIGN_PATH };
   },
 };
 

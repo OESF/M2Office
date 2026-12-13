@@ -20,6 +20,7 @@ import type { ContactStore } from './store.js';
 import type { BulkMailService, BulkPreview } from './bulk.js';
 import { ConnectorUnavailableError } from '../connectors/types.js';
 import { GOOGLE_PUSH_MAX, type GoogleContactsService } from './google-contacts.js';
+import { common, opt, rArr, rBool, rNum, rObj, rStr } from '../tools/returns.js';
 
 /** ツールに渡す名刺管理の文脈。 */
 export interface CardToolContext {
@@ -53,6 +54,56 @@ const str = (v: unknown) => (typeof v === 'string' ? v : '');
 /** 呼んだ人として見る。 */
 const viewer = (ctx: ToolContext) => ({ tenantId: ctx.tenantId, userId: ctx.userId });
 
+// ---- 返すものの定義の部品（仕様書 第54.4.2節）。名刺に書かれた文は相手が書いたもの（external） ----
+
+/** 名刺に書かれた文字の項目。 */
+const cardText = (description: string, more: Parameters<typeof rStr>[1] = {}) => rStr(description, { external: true, ...more });
+
+/** 電話番号の並び（`ContactPhone[]`）。 */
+const PHONES_RETURN = rArr(rObj({
+  kind: rStr('種類（main 代表・direct 直通・mobile 携帯・fax FAX）', { enum: ['main', 'direct', 'mobile', 'fax'] }),
+  number: cardText('電話番号'),
+}, '電話番号 1 つ'), '電話番号');
+
+/** メールアドレスの並び。 */
+const EMAILS_RETURN = rArr(cardText('メールアドレス'), 'メールアドレス');
+
+/** 連絡先の主な項目（`contacts.search`・`contacts.get` で共通）。 */
+const CONTACT_MAIN_RETURN = {
+  contactId: rStr('連絡先の ID（contacts.get・contacts.save・contacts.bulk_draft・contacts.google_push に渡す）'),
+  name: cardText('氏名（無ければ空）', { label: true }),
+  nameKana: cardText('ふりがな（無ければ空）'),
+  company: cardText('会社名（無ければ空）'),
+  department: cardText('部署（無ければ空）'),
+  title: cardText('役職（無ければ空）'),
+  address: cardText('住所（無ければ空）'),
+  phones: PHONES_RETURN,
+  emails: EMAILS_RETURN,
+};
+
+/** 名刺から読み取った項目（`CardFields`）。 */
+const CARD_FIELDS_RETURN = rObj({
+  name: cardText('氏名（無ければ空）', { label: true }),
+  nameKana: cardText('ふりがな（無ければ空）'),
+  kanaEstimated: rBool('ふりがなを名刺から読まずに推定したか'),
+  company: cardText('会社名（無ければ空）'),
+  department: cardText('部署（無ければ空）'),
+  title: cardText('役職（無ければ空）'),
+  postalCode: cardText('郵便番号（無ければ空）'),
+  address: cardText('住所（無ければ空）'),
+  phones: PHONES_RETURN,
+  emails: EMAILS_RETURN,
+  website: cardText('Web のアドレス（無ければ空）'),
+  extra: cardText('資格・SNS など、ほかの項目（無ければ空）'),
+}, '名刺から読み取った項目（名刺に無い項目は空。推測で埋めない）');
+
+/** 画像を正しい向きに回す角度。 */
+const ROTATION_RETURN = rNum('画像を正しい向きに回す角度（0・90・180・270）');
+
+/** 名刺の四隅。 */
+const CORNERS_RETURN = rArr(rArr(rNum('画像の幅か高さを 1,000 とした割合'), '点 1 つ（[x, y]）'),
+  '名刺の四隅（文字の向きで左上・右上・右下・左下の順。読めなければ null）', { nullable: true });
+
 /**
  * 名刺の画像から項目を取り出す（第27.5節）。
  *
@@ -65,6 +116,19 @@ export const cardRead: Tool = {
   helpText: '名刺の画像から、氏名・会社名・電話・メールアドレスなどを読み取ります。登録はしません',
   description: '名刺の画像（PNG・JPEG・HEIC・WebP・PDF）から項目を取り出す。何枚も写っていれば cards に名刺ごとに返す。名刺ごとに contacts.save の card（fileId・fields・rotation・corners）に渡すと登録できる',
   args: { properties: { fileId: { type: 'string', description: '名刺の画像のファイル ID' } }, required: ['fileId'] },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      isCard: rBool('名刺として読めたか（読めなければ available も false で、理由は reason）'),
+      fileId: rStr('読み取った画像のファイル ID（contacts.save の card.fileId に渡す）'),
+      fields: CARD_FIELDS_RETURN,
+      rotation: ROTATION_RETURN,
+      corners: CORNERS_RETURN,
+      cards: opt(rArr(rObj({ fields: CARD_FIELDS_RETURN, rotation: ROTATION_RETURN, corners: CORNERS_RETURN }, '名刺 1 枚'),
+        '1 枚の写真に何枚も写っていたときの名刺ごとの結果（大きく写っている順。1 枚目は fields と同じ）')),
+      ...common('untrusted', 'note'),
+    },
+  },
   async invoke(args, ctx) {
     const cards = await cardsOf(ctx);
     if (!cards) return UNAVAILABLE;
@@ -74,7 +138,7 @@ export const cardRead: Tool = {
     if (!mime) return { available: false, reason: `名刺の画像ではありません: ${f.meta.kind}` };
     const { reading } = await readCard(cards.llm, f.bytes, mime);
     if (reading.kind === 'unavailable') return { available: false, reason: reading.reason };
-    if (reading.kind === 'not-card') return { available: true, isCard: false, note: '名刺と見分けられないか、文字が読めませんでした' };
+    if (reading.kind === 'not-card') return { available: false, isCard: false, reason: '名刺と見分けられないか、文字が読めませんでした' };
     const [first] = reading.cards;
     return {
       available: true, isCard: true, untrusted: true, fileId: f.meta.id, fields: first!.fields, rotation: first!.rotation, corners: first!.corners,
@@ -104,6 +168,17 @@ export const contactsSearch: Tool = {
       query: { type: 'string', description: '探す言葉（空なら交換した日の範囲だけで絞る）' },
       from: { type: 'string', description: '交換した日の始め（YYYY-MM-DD）' },
       to: { type: 'string', description: '交換した日の終わり（YYYY-MM-DD）' },
+    },
+  },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      items: rArr(rObj({
+        ...CONTACT_MAIN_RETURN,
+        lastReceivedOn: rStr('最後に名刺を受け取った日（YYYY-MM-DD）', { nullable: true }),
+        scope: rStr('範囲', { enum: ['自分だけ', '会社で共有'] }),
+      }, '連絡先 1 件'), `当たった連絡先（${SEARCH_LIMIT} 件まで）`),
+      ...common('count', 'more', 'untrusted', 'note'),
     },
   },
   async invoke(args, ctx) {
@@ -147,6 +222,37 @@ export const contactsGet: Tool = {
   helpText: '1 人分の名刺の中身と、誰がいつ名刺を受け取ったかを見ます。見るだけです',
   description: '1 件の連絡先（contactId）の項目・メモ・英語の表記・名刺の裏の文と関連会社・商品とサービス・名刺の履歴（以前の会社・役職）・交換の記録（受け取った人と日）を返す',
   args: { properties: { contactId: { type: 'string', description: '連絡先の ID（contacts.search の結果）' } }, required: ['contactId'] },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      contact: rObj({
+        ...CONTACT_MAIN_RETURN,
+        postalCode: cardText('郵便番号（無ければ空）'),
+        website: cardText('Web のアドレス（無ければ空）'),
+        extra: cardText('資格・SNS など、ほかの項目（無ければ空）'),
+        note: rStr('社内のメモ（無ければ空）'),
+        english: rObj({
+          name: cardText('氏名'), company: cardText('会社名'), department: cardText('部署'), title: cardText('役職'), address: cardText('住所'),
+        }, '英語の表記（名刺の裏から。英語のメールに使う。無ければ null）', { nullable: true }),
+        related: rArr(cardText('会社の名前'), '関連会社・グループ会社（名刺の裏から）'),
+        products: rArr(cardText('商品・サービスの名前'), '商品・サービス（名刺の裏から）'),
+        backText: cardText('名刺の裏の文（無ければ空）'),
+      }, '連絡先'),
+      exchanges: rArr(rObj({
+        cardId: rStr('名刺の ID（contacts.save の cardId に渡す）'),
+        receivedOn: rStr('受け取った日（YYYY-MM-DD）'),
+        receivedBy: rStr('受け取った人の名前'),
+        mine: rBool('呼んだ人が受け取った名刺か'),
+      }, '名刺 1 枚'), '名刺の交換の記録'),
+      history: rArr(rObj({
+        receivedOn: rStr('その名刺を受け取った日（YYYY-MM-DD）'),
+        company: cardText('そのときの会社名'),
+        department: cardText('そのときの部署'),
+        title: cardText('そのときの役職'),
+      }, '以前の名刺 1 枚'), '名刺の履歴（以前の会社・役職）'),
+      ...common('untrusted'),
+    },
+  },
   async invoke(args, ctx) {
     const cards = await cardsOf(ctx);
     if (!cards) return UNAVAILABLE;
@@ -311,6 +417,23 @@ export const contactsChanges: Tool = {
     properties: {
       days: { type: 'number', description: '何日前までを見るか（既定 30、最大 90）' },
       mine: { type: 'boolean', description: '自分が受け取ったメールから分かったものだけにする' },
+    },
+  },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      items: rArr(rObj({
+        contactId: CONTACT_MAIN_RETURN.contactId,
+        name: CONTACT_MAIN_RETURN.name,
+        company: rStr('いまの会社名（無ければ空）', { external: true }),
+        date: rStr('新しくした日（メールの日。YYYY-MM-DD）'),
+        changes: rArr(rObj({
+          field: rStr('項目の名前', { enum: Object.values(CHANGE_LABELS) }),
+          before: rStr('前の値（電話は「・」でつないだ 1 行）', { external: true }),
+          after: rStr('新しい値（電話は「・」でつないだ 1 行）', { external: true }),
+        }, '変わった項目 1 つ'), '変わった項目（会社名・部署・役職…の順）'),
+      }, '新しくなった名刺 1 件'), '新しくなった名刺（新しい順。30 件まで）'),
+      ...common('count', 'untrusted', 'note'),
     },
   },
   async invoke(args, ctx) {

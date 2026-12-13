@@ -11,7 +11,8 @@ import {
   SALES_DOC_KIND_LABELS, SALES_DOC_STATUS_LABELS, SALES_ORDER_STATUS_LABELS, SALES_QUOTE_STATE_LABELS, plannedTaxNote, salesQuoteState, taxCategoryOf, taxRateLabel,
   type SalesDocKind, type SalesDocsSettings, type SalesDocument, type SalesOrder, type SalesOrderStatus,
 } from '@m2office/shared';
-import type { Tool, ToolContext } from '../tools/registry.js';
+import type { ReturnSpec, Tool, ToolContext } from '../tools/registry.js';
+import { common, opt, rArr, rBool, rNum, rObj, rStr } from '../tools/returns.js';
 import { saveFile } from '../files/service.js';
 import { itemsFrom } from './extract.js';
 import { docMarkdown, docTitle, numberText, DOC_WORDS } from './render.js';
@@ -81,6 +82,52 @@ export function briefOrder(o: SalesOrder) {
     } : {}),
   };
 }
+
+/** {@link briefDoc} の返し方（仕様書 第54.4.2節）。 */
+const DOC_BRIEF: ReturnSpec = rObj({
+  documentId: rStr('書類の ID（sales.create_document の documentId・sales.issue・sales.prepare_mail に渡す）'),
+  path: rStr('書類の画面の場所'),
+  kind: rStr('種類', { enum: Object.values(SALES_DOC_KIND_LABELS) }),
+  number: rStr('番号（訂正版・再見積は版を添える。下書きは「（下書き。発行時に付けます）」）', { label: true }),
+  status: rStr('状態', { enum: Object.values(SALES_DOC_STATUS_LABELS) }),
+  to: rStr('宛先（取引先の名前。無ければ担当者）', { label: true }),
+  subject: rStr('件名'),
+  date: rStr('取引の日（YYYY-MM-DD。下書きは作った日）'),
+  due: rStr('支払期限・納期（YYYY-MM-DD。無ければ null）', { nullable: true }),
+  subtotal: rNum('税抜の小計（円）'),
+  tax: rNum('消費税（円）'),
+  total: rNum('合計（円・税込）'),
+  taxLines: rArr(rStr('「10% 対象 10,000 円・消費税 1,000 円」の形'), '税率ごとの内訳'),
+  items: rArr(rStr('「品名 数量単位 × 単価」の形'), '品目（20 行まで）'),
+  billed: opt(rBool('納品書だけ: 請求書にまとめたか')),
+  validUntil: opt(rStr('見積書だけ: 有効期限（YYYY-MM-DD。無ければ null）', { nullable: true })),
+  state: opt(rStr('見積書だけ: 見積の状態', { enum: Object.values(SALES_QUOTE_STATE_LABELS) })),
+  lostReason: opt(rStr('見積書だけ: 失注の理由')),
+  notices: opt(rArr(rStr('知らせ'), '知らせ（請求済みの納品書が訂正された、など）')),
+  cancelReason: opt(rStr('取り消しの理由')),
+}, '書類 1 通');
+
+/** {@link briefOrder} の返し方（仕様書 第54.4.2節）。 */
+const ORDER_BRIEF: ReturnSpec = rObj({
+  orderId: rStr('受注の ID（sales.update_order の number・sales.create_document の orderNumber にも渡せる）'),
+  path: rStr('受注の画面の場所'),
+  number: rStr('受注番号（S-…）', { label: true }),
+  status: rStr('状態', { enum: Object.values(SALES_ORDER_STATUS_LABELS) }),
+  from: rStr('取引先の名前', { label: true }),
+  customerRef: rStr('相手の注文番号（無ければ空）', { external: true }),
+  orderedOn: rStr('注文日（YYYY-MM-DD。無ければ null）', { nullable: true }),
+  dueOn: rStr('納期（YYYY-MM-DD。無ければ null）', { nullable: true }),
+  total: rNum('こちらの決まった計算の合計（円・税込）'),
+  statedTotal: rNum('相手が注文書に書いた合計（円。読めなければ null）', { nullable: true }),
+  items: rArr(rStr('「品名 数量単位（納品 数）」の形'), '品目（20 行まで。注文書から読んだもの）', { external: true }),
+  flags: rArr(rStr('印の文'), 'AI が確かめて合わなかったことの印（計算の食い違い・見積との違いなど）'),
+  quote: rStr('つないだ見積書の番号（無ければ「—」）'),
+  acknowledgement: opt(rStr('注文請書を出したか', { enum: ['出した', '—'] })),
+  delivered: opt(rStr('納めた割合（「60%」の形）')),
+  invoiced: opt(rStr('請求の進み具合（請求済み・未請求 n 枚・一部・—）')),
+  receipt: opt(rStr('領収書を出したか', { enum: ['出した', '—'] })),
+  next: opt(rStr('次にやること（無ければ null）', { nullable: true })),
+}, '受注 1 件');
 
 /** 日本時間の今日。 */
 const jstDay = () => new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
@@ -337,6 +384,8 @@ export const salesDocuments: Tool = {
       unbilled: { type: 'boolean', description: '未請求の納品書だけ' },
     },
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { path: rStr('販売の書類の画面の場所'), ...common('count'), documents: rArr(DOC_BRIEF, '当たった書類（20 通まで。count は 20 に切る前の数）') } },
   async invoke(args, ctx) {
     const service = await serviceOf(ctx);
     if (!service) return UNAVAILABLE;
@@ -490,6 +539,8 @@ export const salesOrders: Tool = {
       notAcknowledged: { type: 'boolean', description: '注文請書を出していない受注だけ' },
     },
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { path: rStr('受注の画面の場所'), ...common('count'), orders: rArr(ORDER_BRIEF, '当たった受注（20 件まで。count は 20 に切る前の数）') } },
   async invoke(args, ctx) {
     const service = await serviceOf(ctx);
     if (!service) return UNAVAILABLE;

@@ -10,7 +10,8 @@ import {
   WEB_REVIEW_BREAKDOWNS, WEB_REVIEW_FINDING_LABELS, WEB_REVIEW_FINDING_STATUS_LABELS, WEB_REVIEW_METRICS, WEB_REVIEW_PERIODS,
   type WebReviewBreakdown, type WebReviewMetric, type WebReviewPeriod, type WebReviewSettings,
 } from '@m2office/shared';
-import type { Tool, ToolContext } from '../tools/registry.js';
+import type { ReturnSpec, Tool, ToolContext } from '../tools/registry.js';
+import { common, opt, rArr, rBool, rNum, rObj, rStr } from '../tools/returns.js';
 import type { WebReviewService } from './service.js';
 
 /** ツールに渡す Webの分析の文脈。 */
@@ -33,6 +34,62 @@ async function serviceOf(ctx: ToolContext): Promise<WebReviewService | null> {
   return (await ctx.webReview.access()) ? ctx.webReview.service : null;
 }
 
+/** 画面のリンクの定義。 */
+const PATH_RETURNS = rStr('画面のリンク（Webの分析）');
+
+/** 便りの数字 1 つ（今月・前の月・前の年の同じ月。取れなければ null）。 */
+const NUMBER_RETURNS = (what: string, more: Record<string, ReturnSpec> = {}): ReturnSpec => rObj({
+  value: rNum(`${what}（その月）`, { nullable: true }),
+  previous: rNum(`${what}（前の月）`, { nullable: true }),
+  lastYear: rNum(`${what}（前の年の同じ月）`, { nullable: true }),
+  ...more,
+}, `${what}。取れなければ null`);
+
+/** 月の便りの数字（`WebReviewFigures`。プログラムが API の値から計算したもの）。 */
+const FIGURES_RETURNS: ReturnSpec = rObj({
+  month: rStr('対象の月（YYYY-MM）'),
+  start: rStr('期間の始め（YYYY-MM-DD）'),
+  end: rStr('期間の終わり（YYYY-MM-DD）'),
+  few: rBool('来た人が少ない月か（true なら率の上下を言わない）'),
+  analytics: rObj({
+    users: NUMBER_RETURNS('サイトに来た人'),
+    newUsers: NUMBER_RETURNS('新しく来た人'),
+    sessions: NUMBER_RETURNS('サイトに来た回数'),
+    pageViews: NUMBER_RETURNS('ページが見られた回数'),
+    engagementRate: NUMBER_RETURNS('じっくり読まれた割合（0〜1）'),
+    inquiries: NUMBER_RETURNS('問い合わせのページへ進んだ数', { basis: rStr('数え方（keyEvents はキーイベント、pages は問い合わせのページを見た回数）', { enum: ['keyEvents', 'pages'] }) }),
+    sources: rArr(rObj({ label: rStr('どこから来たか'), sessions: rNum('来た回数') }, '来た元 1 つ'), 'どこから来たか（多い順）'),
+    topPages: rArr(rObj({ path: rStr('ページのパス'), title: rStr('ページの題名'), views: rNum('見られた回数') }, 'ページ 1 つ'), 'よく見られたページ（上位 5）'),
+    mobileShare: rNum('スマホの割合（0〜1）', { nullable: true }),
+    regions: rArr(rObj({ label: rStr('都道府県'), users: rNum('来た人') }, '都道府県 1 つ'), '都道府県（上位 3）'),
+  }, 'アナリティクスの数字（取れなければ null）', { nullable: true }),
+  search: rObj({
+    impressions: NUMBER_RETURNS('検索で表示された回数'),
+    clicks: NUMBER_RETURNS('検索で押された回数'),
+    ctr: NUMBER_RETURNS('検索で表示されて押された割合（0〜1）'),
+    position: NUMBER_RETURNS('検索の平均の順位（小さいほど上位）'),
+    topQueries: rArr(rObj({ query: rStr('検索の言葉（検索した人が書いたもの）', { external: true }), clicks: rNum('押された回数'), impressions: rNum('表示された回数') }, '言葉 1 つ'), '押された言葉（上位 5）'),
+    risingQueries: rArr(rObj({ query: rStr('検索の言葉（検索した人が書いたもの）', { external: true }), clicks: rNum('押された回数'), previous: rNum('前の月に押された回数') }, '言葉 1 つ'), '伸びた言葉（上位 3）'),
+  }, 'Search Console の数字（取れなければ null）', { nullable: true }),
+  missing: rArr(rStr('取れなかったものと理由'), '取れなかったもの'),
+  inquiryRecords: opt(rObj({
+    value: rNum('その月の問い合わせの件数'),
+    previous: rNum('前の月の件数'),
+    bySource: rArr(rObj({ label: rStr('どこから来たか'), count: rNum('件数') }, '来た元 1 つ'), '来た元ごとの件数'),
+  }, '問い合わせの記録の件数（使っていなければ null か無い）', { nullable: true })),
+  competitors: opt(rObj({
+    changes: rNum('競合の公開のページの、その月の変化の数'),
+    kinds: rArr(rObj({ label: rStr('種類'), count: rNum('数') }, '種類 1 つ'), '種類ごとの数（競合の名前は入れない）'),
+  }, '競合の動きの数（使っていなければ null か無い）', { nullable: true })),
+  closureDays: opt(rNum('その月の休業の日数')),
+}, '便りの数字（プログラムが計算したもの）');
+
+/** 直すべき所の依頼文の下書き（送らない）。 */
+const REQUEST_DRAFT_RETURNS = (what: string): ReturnSpec => rObj({
+  subject: rStr('件名'),
+  body: rStr('本文'),
+}, what, { nullable: true });
+
 const list = (o: Record<string, string>) => Object.entries(o).map(([k, v]) => `${k}（${v}）`).join('・');
 
 /**
@@ -52,21 +109,38 @@ export const webReviewReport: Tool = {
       recent: { type: 'boolean', description: 'この 8 日に届いた便りの要点だけ' },
     },
   },
+  /** 返すもの（仕様書 第54.4.2節）。recent のときは month・summary・next・path だけを返す。 */
+  returns: {
+    properties: {
+      ...common('untrusted', 'note'),
+      path: PATH_RETURNS,
+      report: opt({ type: 'object', nullable: true, description: '便りがまだ無いときだけ null（ほかのときは無い）' }),
+      month: opt(rStr('便りの月（YYYY-MM。web_review.report の month に渡せる）', { label: true })),
+      summary: opt(rStr('要約（3 行まで。検索の言葉やページの題名を含むことがある）', { external: true })),
+      good: opt(rStr('よかったこと', { external: true })),
+      concern: opt(rStr('気になること', { external: true })),
+      next: opt(rArr(rStr('次にやること 1 つ', { external: true }), '次にやること（1〜3 つ）')),
+      figures: opt(FIGURES_RETURNS),
+      missing: opt(rArr(rStr('取れなかったものと理由'), '取れなかったもの（figures.missing と同じ）')),
+    },
+  },
   async invoke(args, ctx) {
     const service = await serviceOf(ctx);
     if (!service) return UNAVAILABLE;
     if (args['recent'] === true) {
       const r = await service.recentSummary(ctx.tenantId);
-      return r ? { available: true, ...r, path: PATH } : { available: false, reason: 'この 8 日に届いた Web の便りはありません' };
+      return r ? { available: true, untrusted: true, ...r, path: PATH } : { available: false, reason: 'この 8 日に届いた Web の便りはありません' };
     }
     const month = /^\d{4}-\d{2}$/.test(str(args['month'])) ? str(args['month']) : undefined;
     const r = await service.report(ctx.tenantId, month);
     if (!r) {
       const st = await service.status(ctx.tenantId);
-      return { available: true, report: null, note: st.state === 'ready' ? 'まだ便りがありません。毎月 3 日の朝に先月の分が届きます' : st.advice, path: PATH };
+      // 始める前（つないでいない・選んでいない）は「読めない」。始めていて便りがまだ無いだけなら、空として返す
+      if (st.state !== 'ready') return { available: false, reason: st.advice, path: PATH };
+      return { available: true, report: null, note: 'まだ便りがありません。毎月 3 日の朝に先月の分が届きます', path: PATH };
     }
     return {
-      available: true, month: r.month, summary: r.summary, good: r.good, concern: r.concern, next: r.next,
+      available: true, untrusted: true, month: r.month, summary: r.summary, good: r.good, concern: r.concern, next: r.next,
       figures: r.figures, missing: r.figures.missing, path: `${PATH}/${r.month}`,
     };
   },
@@ -100,6 +174,27 @@ export const webReviewAsk: Tool = {
     },
     required: ['metric'],
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      ...common('untrusted', 'note'),
+      path: opt(PATH_RETURNS),
+      metric: rStr('指標の名前（「サイトに来た人」など）'),
+      breakdown: rStr('切り口の名前（「ページ」など。切り口なしなら null）', { nullable: true }),
+      period: rObj({ start: rStr('始め（YYYY-MM-DD）'), end: rStr('終わり（YYYY-MM-DD）'), label: rStr('期間の言い方（「9 月」など）') }, '期間'),
+      compare: rObj({ start: rStr('始め（YYYY-MM-DD）'), end: rStr('終わり（YYYY-MM-DD）') }, '比べた期間（直前の同じ長さの期間）'),
+      value: rNum('期間の値（取れなければ null。割合は 0〜1）', { nullable: true }),
+      previous: rNum('比べた期間の値（取れなければ null）', { nullable: true }),
+      change: rNum('比べた期間からの増減の率（%。出せなければ null）', { nullable: true }),
+      rows: rArr(rObj({
+        label: rStr('切り口の値（ページ・検索の言葉・端末など。検索の言葉は検索した人が書いたもの）', { external: true }),
+        value: rNum('期間の値'),
+        previous: rNum('比べた期間の値（無ければ null）', { nullable: true }),
+      }, '切り口の 1 行'), '切り口ごとの値（切り口なしなら空）'),
+      // 共通の source（データの出どころ）とは値が違う。いまの名前のまま書き起こした（第54.4.2節「いまの名前を変えずに書き起こす」）
+      source: rStr('数字の出どころ（アナリティクスか Search Console）', { enum: ['アナリティクス', 'Search Console'] }),
+    },
+  },
   async invoke(args, ctx) {
     const service = await serviceOf(ctx);
     if (!service) return UNAVAILABLE;
@@ -112,7 +207,8 @@ export const webReviewAsk: Tool = {
       ...(str(args['contains']) ? { contains: str(args['contains']) } : {}),
     });
     if ('error' in r) return { available: false, reason: r.error, path: PATH };
-    return { available: true, ...r, note: '数字は Google の集計の値です。比べた相手は直前の同じ長さの期間です', path: PATH };
+    // 検索の言葉は検索した人が書いたもの（不変則 I-6）
+    return { available: true, ...(str(args['breakdown']) === 'searchQuery' ? { untrusted: true } : {}), ...r, note: '数字は Google の集計の値です。比べた相手は直前の同じ長さの期間です', path: PATH };
   },
 };
 
@@ -128,6 +224,24 @@ export const webReviewStatus: Tool = {
   helpText: 'Google とつないだか・選んだプロパティとサイト・次にすることを読みます。制作会社への依頼文の下書きも作ります（送りません）',
   description: 'Webの分析の状態（つないだか・選んだアナリティクスのプロパティと Search Console のサイト・次にすること・制作会社に閲覧の権限をもらう依頼文の下書き）を返す',
   args: { properties: {} },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      state: rStr('状態（off は切っている、notConnected はつないでいない、noWebsite は会社情報に Web サイトが無い、apiDisabled は Google Cloud の API が有効でない、nothingVisible はプロパティもサイトも見えない、choose は選ぶのを待つ、ready は使える）', {
+        enum: ['off', 'notConnected', 'noWebsite', 'apiDisabled', 'nothingVisible', 'choose', 'ready'],
+      }),
+      connection: rObj({
+        email: rStr('担当の Google アカウント'),
+        connectedByName: rStr('つないだ人の名前（引けなければ空）'),
+        connectedAt: rStr('つないだ日時（ISO 8601）'),
+      }, '担当の許可（つないでいなければ null）', { nullable: true }),
+      property: rObj({ id: rStr('プロパティの ID（properties/123 の形）'), name: rStr('プロパティの名前', { label: true }) }, '選んだアナリティクスのプロパティ（選んでいなければ null）', { nullable: true }),
+      siteUrl: rStr('選んだ Search Console のサイト（選んでいなければ null）', { nullable: true }),
+      advice: rStr('次にすること（1 文。ready なら空）'),
+      requestDraft: REQUEST_DRAFT_RETURNS('制作会社に閲覧の権限をもらう依頼文の下書き（nothingVisible のときだけ。送らない。ほかは null）'),
+      settingsPath: rStr('設定の画面のリンク（拡張機能）'),
+    },
+  },
   async invoke(_args, ctx) {
     const service = await serviceOf(ctx);
     if (!service) return UNAVAILABLE;
@@ -188,6 +302,25 @@ export const webReviewFindings: Tool = {
       kind: { type: 'string', enum: Object.keys(WEB_REVIEW_FINDING_LABELS), description: '種類で絞る' },
     },
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      ...common('untrusted'),
+      path: PATH_RETURNS,
+      checkedAt: rStr('最後に見回った日時（ISO 8601。まだなら null）', { nullable: true }),
+      items: rArr(rObj({
+        id: rStr('直すべき所の ID（web_review.request_send の findingId に渡す）'),
+        kind: rStr('種類（「スマホで遅いページ」など）'),
+        page: rStr('ページの題名か検索の言葉', { label: true, external: true }),
+        target: rStr('対象（ページの URL かパス、または検索の言葉）', { external: true }),
+        status: rStr('状態', { enum: ['新しい', '見た', '済んだ', '見送り'] }),
+        advice: rStr('何が起きているか・どう直すとよいか', { external: true }),
+        requestDraft: REQUEST_DRAFT_RETURNS('制作会社への依頼文の下書き（送らない。コラムと検索の言葉には無く null）'),
+        column: rStr('コラムのページならその印（ほかは null）', { nullable: true }),
+      }, '直すべき所 1 つ'), '直すべき所（新しい・見たもの。見つけた新しい順に 10 まで）'),
+      note: rStr('一覧が空のときの知らせ（まだ見回っていない・見つかっていない。空でなければ null）', { nullable: true }),
+    },
+  },
   async invoke(args, ctx) {
     const service = await serviceOf(ctx);
     if (!service) return UNAVAILABLE;
@@ -195,9 +328,10 @@ export const webReviewFindings: Tool = {
     const items = (await service.findings(ctx.tenantId)).filter((f) => !kind || f.kind === kind).slice(0, 10);
     const checkedAt = (await ctx.webReview!.access())?.checkedAt ?? null;
     return {
-      available: true, checkedAt,
+      // ページの題名と検索の言葉は、外の人が書いたものを含む（不変則 I-6）
+      available: true, ...(items.length ? { untrusted: true } : {}), checkedAt,
       items: items.map((f) => ({
-        kind: WEB_REVIEW_FINDING_LABELS[f.kind], page: f.title, target: f.target, status: WEB_REVIEW_FINDING_STATUS_LABELS[f.status],
+        id: f.id, kind: WEB_REVIEW_FINDING_LABELS[f.kind], page: f.title, target: f.target, status: WEB_REVIEW_FINDING_STATUS_LABELS[f.status],
         advice: f.advice, requestDraft: f.requestDraft, column: f.columnId ? 'コラム（画面の「書き直しを頼む」で直せる）' : null,
       })),
       note: items.length ? null : checkedAt ? '直すべき所は見つかっていません' : 'まだ見回っていません。週に 1 回、自動で探します',

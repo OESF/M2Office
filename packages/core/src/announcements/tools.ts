@@ -8,6 +8,7 @@
 
 import { ANNOUNCEMENT_CHANNEL_LABELS, ANNOUNCEMENT_STATUS_LABELS, type Announcement, type AnnouncementSettings } from '@m2office/shared';
 import type { Tool, ToolContext } from '../tools/registry.js';
+import { common, rArr, rBool, rNum, rObj, rStr } from '../tools/returns.js';
 import { periodText } from './draft.js';
 import type { AnnouncementService } from './service.js';
 
@@ -151,12 +152,33 @@ export const announcementsList: Tool = {
   helpText: 'お知らせの一覧（下書き・予約・出したもの）と、LINE の友だちの数・今月あと何通送れるかを読みます',
   description: 'お知らせの一覧（新しい順に 10 件）と、LINE の友だちの数・今月の残りの数を返す',
   args: { properties: {} },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      items: rArr(rObj({
+        id: rStr('お知らせの ID（announcements.publish の announcementId に渡す）'),
+        path: rStr('お知らせの画面の場所'),
+        title: rStr('題名', { label: true }),
+        status: rStr('状態', { enum: Object.values(ANNOUNCEMENT_STATUS_LABELS) }),
+        period: rStr('期間（「12 月 28 日（月）〜1 月 5 日（火）」の形。無ければ null）', { nullable: true }),
+        publishAt: rStr('出す予約の日時（ISO 8601。予約が無ければ null）', { nullable: true }),
+        channels: rArr(rStr('出し先', { enum: Object.values(ANNOUNCEMENT_CHANNEL_LABELS) }), '出し先'),
+      }, 'お知らせ 1 件'), 'お知らせ（新しい順。10 件まで）'),
+      line: rObj({
+        followers: rNum('友だちの数（読めなければ null）', { nullable: true }),
+        limit: rNum('今月送れる通数（上限なしなら null）', { nullable: true }),
+        used: rNum('今月送った通数'),
+        remaining: rNum('今月の残りの通数（上限なしなら null）', { nullable: true }),
+      }, 'LINE 公式アカウントの友だちの数と今月の残り（つないでいなければ null）', { nullable: true }),
+      path: rStr('お知らせの一覧の画面の場所'),
+    },
+  },
   async invoke(_args, ctx) {
     const service = await serviceOf(ctx);
     if (!service) return UNAVAILABLE;
     const list = await service.list(who(ctx), 10);
     const line = await service.lineStatus(ctx.tenantId);
-    return { available: true, items: list.map(brief), line, path: '/announcements' };
+    return { available: true, items: list.map((a) => ({ id: a.id, ...brief(a) })), line, path: '/announcements' };
   },
 };
 
@@ -219,11 +241,24 @@ export const announcementsClosures: Tool = {
   helpText: '会社の営業日（曜日と祝日）と、お知らせで出した休業の期間を読みます',
   description: '会社の営業する曜日・祝日を休むか・これからの休業の期間（お知らせで出したもの）を返す。「年末は何日まで営業？」「次の休みはいつ？」に答えるのに使う',
   args: { properties: {} },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      ...common('note'),
+      businessDays: rStr('営業する曜日（「月・火・水・木・金」の形）'),
+      holidaysClosed: rBool('祝日を休むか'),
+      closures: rArr(rObj({
+        period: rStr('期間（「12 月 28 日（月）〜1 月 5 日（火）」の形）', { label: true }),
+        startDate: rStr('休業の始まり（YYYY-MM-DD）'),
+        endDate: rStr('休業の終わり（YYYY-MM-DD）'),
+      }, '休業の期間 1 つ'), 'これからの休業の期間（お知らせで出したもの。始まりの順。無ければ空で、note に知らせを添える）'),
+    },
+  },
   async invoke(_args, ctx) {
     const service = await serviceOf(ctx);
     if (!service) return UNAVAILABLE;
     const r = await service.closures(ctx.tenantId);
-    return { available: true, ...r, note: r.closures.length ? null : 'お知らせで出した休業の期間はありません' };
+    return { available: true, ...r, ...(r.closures.length ? {} : { note: 'お知らせで出した休業の期間はありません' }) };
   },
 };
 

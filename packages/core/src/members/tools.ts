@@ -8,6 +8,7 @@
 import { MEMBER_RANK_LABELS, minRankText, type Member, type MemberSettings } from '@m2office/shared';
 import type { Tool, ToolContext } from '../tools/registry.js';
 import type { MemberService } from './service.js';
+import { common, opt, rArr, rBool, rNum, rObj, rStr } from '../tools/returns.js';
 
 /** ツールに渡す会員とポイントの文脈。 */
 export interface MemberToolContext {
@@ -32,9 +33,23 @@ async function serviceOf(ctx: ToolContext): Promise<MemberService | null> {
 
 /** 秘書に返す 1 人の形（電話は入れない）。 */
 const brief = (m: Member) => ({
-  path: `${PATH}/${encodeURIComponent(m.id)}`, number: m.number, nickname: m.nickname, points: m.balance, visits: m.visits,
+  id: m.id, path: `${PATH}/${encodeURIComponent(m.id)}`, number: m.number, nickname: m.nickname, points: m.balance, visits: m.visits,
   yearVisits: m.yearVisits, rank: MEMBER_RANK_LABELS[m.rank], lastVisit: m.lastVisitAt ? m.lastVisitAt.slice(0, 10) : null, line: m.line,
 });
+
+/** 会員 1 人の返すものの定義（{@link brief}。仕様書 第54.4.2節）。 */
+const MEMBER_RETURN = rObj({
+  id: rStr('会員の ID（会員 1 人を指す）'),
+  path: rStr('会員の画面の場所'),
+  number: rNum('会員番号'),
+  nickname: rStr('呼び名（LINE で会員になった人は本人が入れたもの）', { label: true, external: true }),
+  points: rNum('いまのポイント'),
+  visits: rNum('来店の回数'),
+  yearVisits: rNum('直近 1 年の来店の回数（ランクの元）'),
+  rank: rStr('ランク', { enum: Object.values(MEMBER_RANK_LABELS) }),
+  lastVisit: rStr('最後に来店した日（YYYY-MM-DD）', { nullable: true }),
+  line: rBool('LINE で会員になったか'),
+}, '会員 1 人（電話は入れない）');
 
 /** 会員番号か呼び名で 1 人を選ぶ。いくつも当たれば候補。 */
 async function pick(service: MemberService, ctx: ToolContext, q: string): Promise<Member | { candidates: Member[] } | null> {
@@ -65,6 +80,16 @@ export const membersFind: Tool = {
       rank: { type: 'string', description: 'gold・silver（そのランクの会員だけ）' },
     },
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      path: rStr('会員の一覧の画面の場所'),
+      total: opt(rNum('会員の全体の数（query が無いときだけ）')),
+      count: rNum('当たった会員の数（members に載せるのは 20 人まで）'),
+      members: rArr(MEMBER_RETURN, '当たった会員（20 人まで。query が 1 人に決まらなければ候補の全員）'),
+      ...common('untrusted'),
+    },
+  },
   async invoke(args, ctx) {
     const service = await serviceOf(ctx);
     if (!service) return UNAVAILABLE;
@@ -72,8 +97,8 @@ export const membersFind: Tool = {
     if (q) {
       const m = await pick(service, ctx, q);
       if (!m) return { available: true, path: PATH, count: 0, members: [] };
-      if ('candidates' in m) return { available: true, path: PATH, count: m.candidates.length, members: m.candidates.map(brief) };
-      return { available: true, path: PATH, count: 1, members: [brief(m)] };
+      if ('candidates' in m) return { available: true, untrusted: true, path: PATH, count: m.candidates.length, members: m.candidates.map(brief) };
+      return { available: true, untrusted: true, path: PATH, count: 1, members: [brief(m)] };
     }
     let list = await service.list(who(ctx));
     const total = list.length;
@@ -92,7 +117,7 @@ export const membersFind: Tool = {
       away: (a, b) => (a.lastVisitAt ?? '').localeCompare(b.lastVisitAt ?? ''),
     };
     if (by[order]) list = [...list].sort(by[order]);
-    return { available: true, path: PATH, total, count: list.length, members: list.slice(0, 20).map(brief) };
+    return { available: true, untrusted: true, path: PATH, total, count: list.length, members: list.slice(0, 20).map(brief) };
   },
 };
 

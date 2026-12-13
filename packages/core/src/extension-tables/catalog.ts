@@ -1,9 +1,9 @@
 /**
- * @file AI が作る拡張機能に開く道具の一覧（仕様書 第50.19.5節・第54.4.3節、Q-405・Q-450）。
+ * @file AI が作る拡張機能に開く道具の一覧（仕様書 第50.19.5節・第54.4.3節・第54.4.4節、Q-405・Q-450・Q-462）。
  *
  * M1 から、AI が作る拡張機能は表の道具のほかに、この一覧の道具を選んで使える。
  * 一覧は M2Office が決め、AI が書いた名前のうち一覧に無いものは捨てる（頼みの文に道具の名前があっても使わない。不変則 I-6）。
- * お金を確定する道具・内蔵の拡張の道具・設定や管理の道具・拡張機能を作る道具・会社の接続の道具は入れない。
+ * お金を確定する道具・設定や管理の道具・拡張機能を作る道具・会社の接続の道具は入れない。業務の道具は段ごとに足す（第54.4.4節）。
  */
 
 import { RISK_ORDER, type RiskLevel } from '@m2office/shared';
@@ -17,6 +17,14 @@ export const BUILDER_TOOL_CATALOG: readonly string[] = [
   // 読む（段 A で足したもの。仕様書 第54.4.3節）
   'gmail.list', 'gmail.unread', 'notices.list', 'docs.list', 'sheets.list', 'sheets.get', 'slides.list', 'slides.get',
   'slides.template', 'sheet.read', 'file.compare', 'meet.transcript', 'forms.responses',
+  // 読む（段 B1。業務の記録。その業務を使っていない会社では「行えなかった」を返す。仕様書 第54.4.4節）
+  'contacts.search', 'contacts.get', 'contacts.changes', 'card.read',
+  'inventory.search', 'inventory.history', 'inventory.orders', 'inventory.forecast', 'inventory.market', 'inventory.check_market', 'inventory.read_slip',
+  'inquiries.list', 'inquiries.review', 'inquiries.faq', 'contracts.find', 'members.find',
+  'sales.documents', 'sales.orders', 'quote.search', 'library.search', 'library.read', 'subsidies.find', 'subsidies.search',
+  'announcements.list', 'announcements.closures', 'print.find',
+  'competitors.list', 'competitors.facts', 'competitors.report', 'web_review.ask', 'web_review.findings', 'web_review.report', 'web_review.status',
+  'report.find', 'recruit.check_text', 'company_design.show',
   // 下書き
   'docs.create', 'sheets.create', 'gmail.create_draft',
   // 下書き（段 A で足したもの）

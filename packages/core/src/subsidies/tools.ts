@@ -7,7 +7,8 @@
  */
 
 import { SUBSIDY_FIT_LABELS, SUBSIDY_KIND_LABELS, SUBSIDY_STATUS_LABELS, type Subsidy, type SubsidySettings, type SubsidyStatus } from '@m2office/shared';
-import type { Tool, ToolContext } from '../tools/registry.js';
+import type { ReturnSpec, Tool, ToolContext } from '../tools/registry.js';
+import { common, rArr, rBool, rNum, rObj, rStr } from '../tools/returns.js';
 import type { SubsidyService } from './service.js';
 
 /** ツールに渡す補助金・助成金の案内の文脈。 */
@@ -34,11 +35,27 @@ async function serviceOf(ctx: ToolContext): Promise<SubsidyService | null> {
 /** 秘書に返す 1 件の形。金額と日付は出典どおり（無ければ「不明」）。 */
 function brief(c: Subsidy) {
   return {
-    name: c.name, provider: c.provider || '不明', kind: SUBSIDY_KIND_LABELS[c.kind], fit: SUBSIDY_FIT_LABELS[c.fit], status: SUBSIDY_STATUS_LABELS[c.status],
+    id: c.id, name: c.name, provider: c.provider || '不明', kind: SUBSIDY_KIND_LABELS[c.kind], fit: SUBSIDY_FIT_LABELS[c.fit], status: SUBSIDY_STATUS_LABELS[c.status],
     reason: c.reason, conditions: c.conditions, amount: c.amount || '不明（出典で確かめてください）', rate: c.rate || '不明（出典で確かめてください）',
     deadline: c.deadline ?? '不明（出典で確かめてください）', source: { title: c.sourceTitle, url: c.sourceUrl },
   };
 }
+
+/** {@link brief} の返し方（仕様書 第54.4.2節）。中身は外の公開の情報から読んだもの。 */
+const SUBSIDY_BRIEF: ReturnSpec = rObj({
+  id: rStr('候補の ID（制度を ID で指すときに使う）'),
+  name: rStr('制度の名前', { label: true, external: true }),
+  provider: rStr('実施する所（国・県・市など。分からなければ「不明」）', { external: true }),
+  kind: rStr('種類', { enum: Object.values(SUBSIDY_KIND_LABELS) }),
+  fit: rStr('合いそうか', { enum: Object.values(SUBSIDY_FIT_LABELS) }),
+  status: rStr('候補の状態', { enum: Object.values(SUBSIDY_STATUS_LABELS) }),
+  reason: rStr('合う理由（会社のどの点が対象に合うか）', { external: true }),
+  conditions: rStr('確かめたい条件', { external: true }),
+  amount: rStr('上限額（出典の文のまま。無ければ「不明（出典で確かめてください）」）', { external: true }),
+  rate: rStr('補助率（出典の文のまま。無ければ「不明（出典で確かめてください）」）', { external: true }),
+  deadline: rStr('締め切り（YYYY-MM-DD。分からなければ「不明（出典で確かめてください）」）'),
+  source: rObj({ title: rStr('出典の題名', { external: true }), url: rStr('出典の URL') }, '出典'),
+}, '補助金・助成金の候補 1 つ');
 
 /** 名前の言葉で候補を絞る。 */
 function matching(list: Subsidy[], q: string): Subsidy[] {
@@ -58,6 +75,20 @@ export const subsidiesFind: Tool = {
   helpText: '会社に合いそうな補助金・助成金の候補を、締め切りの近い順に引きます',
   description: '補助金・助成金の候補を引く。query は制度の名前の言葉（空なら全部）。締め切りの過ぎたものと見送りは返さない。searchedAt は最後に調べた日時',
   args: { properties: { query: { type: 'string', description: '制度の名前の言葉' } } },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      ...common('untrusted', 'count', 'note'),
+      path: rStr('補助金・助成金の画面の場所'),
+      searchedAt: rStr('最後に調べた日時（ISO 8601。まだ調べていなければ null）', { nullable: true }),
+      items: rArr(SUBSIDY_BRIEF, '候補（締め切りの近い順。10 件まで。count は 10 に切る前の数）'),
+      contacts: rArr(rObj({
+        name: rStr('窓口の名前', { label: true, external: true }),
+        role: rStr('何を相談できるか', { external: true }),
+        url: rStr('出典の URL（無ければ空）'),
+      }, '相談先 1 つ'), '相談先（地域の窓口と専門家）'),
+    },
+  },
   async invoke(args, ctx) {
     const service = await serviceOf(ctx);
     if (!service) return UNAVAILABLE;
@@ -83,6 +114,16 @@ export const subsidiesSearch: Tool = {
   helpText: '国・自治体の補助金と助成金を調べ、会社に合いそうなものを候補にします',
   description: '補助金・助成金を調べて候補にする。interest は頼みにあった関心（「人の採用」「IT の導入」など。無ければ空）。今日もう調べていれば、今ある候補を返す',
   args: { properties: { interest: { type: 'string', description: '頼みにあった関心' } } },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      ...common('untrusted', 'note'),
+      path: rStr('補助金・助成金の画面の場所'),
+      searchedToday: rBool('今日もう調べていたため、調べ直さずに今ある候補を返したか'),
+      added: rNum('新しく候補にした数'),
+      items: rArr(SUBSIDY_BRIEF, '候補（締め切りの近い順。10 件まで）'),
+    },
+  },
   async invoke(args, ctx) {
     const service = await serviceOf(ctx);
     if (!service) return UNAVAILABLE;

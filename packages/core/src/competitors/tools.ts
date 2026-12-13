@@ -8,7 +8,8 @@
  */
 
 import { COMPETITOR_FACT_LABELS, COMPETITOR_ORIGIN_LABELS, type Competitor, type CompetitorSettings } from '@m2office/shared';
-import type { Tool, ToolContext } from '../tools/registry.js';
+import type { ReturnSpec, Tool, ToolContext } from '../tools/registry.js';
+import { common, opt, rArr, rNum, rObj, rStr } from '../tools/returns.js';
 import type { CompetitorService } from './service.js';
 
 /** ツールに渡す競合の分析の文脈。 */
@@ -46,6 +47,33 @@ function brief(c: Competitor) {
   };
 }
 
+/** 秘書に返す 1 社の項目（{@link brief}）の定義。`facts` は道具ごとに形が違うので、ここには入れない。 */
+const BRIEF_RETURNS: Record<string, ReturnSpec> = {
+  id: rStr('競合の ID（記録の ID。画面や書き出しの記録と突き合わせるのに使う）'),
+  name: rStr('名前（引けなければ「（名前を引けませんでした）」）', { label: true, external: true }),
+  url: rStr('Web サイトの URL（地図で見つけて引けなければ空）'),
+  foundBy: rStr('見つけ方（Google Maps・AI・手で入れた）'),
+  distance: rStr('自社からの距離（「1.2 km」の形。商圏が無い・分からなければ null）', { nullable: true }),
+  reason: rStr('競合とみた理由（一言）', { external: true }),
+  lastRead: rStr('最後に読んだ日時（ISO 8601。まだ読んでいなければ null）', { nullable: true }),
+  note: rStr('読めなかった理由（robots.txt で断られた・届かない など。無ければ null）', { nullable: true }),
+  googleRating: rStr('Google の評価と件数（「4.3（52 件）」の形。引けなければ null）', { nullable: true }),
+  source: rStr('地図の情報の出典の表記（地図で見つけたものは「Google Maps」。ほかは null）', { nullable: true }),
+};
+
+/** 事実 1 つの定義。 */
+const FACT_RETURNS: ReturnSpec = rObj({
+  kind: rStr('種類（サービスと値段・キャンペーン・お知らせ・ブログ・営業時間・対応の範囲・打ち出していること）'),
+  fact: rStr('事実（短い文。相手のサイトから取り出したもの）', { external: true }),
+  source: rStr('出典のページの URL'),
+}, '取り出した事実 1 つ');
+
+/** 画面のリンクの定義。 */
+const PATH_RETURNS = rStr('画面のリンク（競合の分析）');
+
+/** 行えたうえで添える知らせ（無ければ null）。 */
+const NOTE_NULLABLE = opt(rStr('行えたうえで添える知らせ（地図が使えないときの理由など。無ければ null）', { nullable: true }));
+
 /**
  * 自社の像と、覚えている競合を読む（「競合はどこ？」）。
  *
@@ -58,6 +86,23 @@ export const competitorsList: Tool = {
   helpText: '自社の像と商圏、覚えている競合（名前・距離・見つけ方・最後に読んだ日）を読みます',
   description: '競合の分析が覚えている、自社の像（事業・商圏）と競合の一覧を返す。動いている作業（探している・見回っている）があればそれも返す',
   args: { properties: {} },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      ...common('untrusted'),
+      path: PATH_RETURNS,
+      profile: rObj({
+        business: rStr('事業（一言。自社の Web サイトから AI がまとめたもの）'),
+        area: rStr('商圏（「半径 2.0 km」か「全国（商圏なし）」）'),
+        areaReason: rStr('商圏をそう決めた理由（一言）'),
+        website: rStr('読んだ自社の Web サイト（無ければ null）', { nullable: true }),
+        googleRating: rStr('自社の Google の評価と件数（引けなければ null）', { nullable: true }),
+      }, '自社の像（まだ探していなければ null）', { nullable: true }),
+      competitors: rArr(rObj({ ...BRIEF_RETURNS, facts: rNum('いまの事実の数') }, '競合 1 社'), '覚えている競合（近い順）'),
+      working: rStr('動いている作業（「競合を探しています」など。無ければ null）', { nullable: true }),
+      note: NOTE_NULLABLE,
+    },
+  },
   async invoke(_args, ctx) {
     const service = await serviceOf(ctx);
     if (!service) return UNAVAILABLE;
@@ -69,7 +114,7 @@ export const competitorsList: Tool = {
         areaReason: o.profile.area.reason, website: o.profile.website || null,
         googleRating: o.selfRating ? `${o.selfRating.rating}（${o.selfRating.count} 件）` : null,
       } : null,
-      competitors: o.competitors.map(brief),
+      competitors: o.competitors.map((c) => ({ id: c.id, ...brief(c) })),
       working: o.job ? o.job.message || (o.job.kind === 'discover' ? '競合を探しています' : '見回っています') : null,
       note: o.mapNote || null,
     };
@@ -88,6 +133,15 @@ export const competitorsFacts: Tool = {
   helpText: '競合と自社の Web サイトから取り出した事実（サービスと値段・キャンペーン・お知らせ・営業時間）を、出典の URL と一緒に読みます',
   description: '競合（q に名前か URL の言葉）と自社の、いちばん新しい回の事実を出典の URL つきで返す。q が無ければ全社。違いを答えるときに使う',
   args: { properties: { q: { type: 'string', description: '競合の名前か URL の言葉（無ければ全社）' } } },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      ...common('untrusted'),
+      path: opt(PATH_RETURNS),
+      self: rArr(FACT_RETURNS, '自社の事実（いちばん新しい回。30 まで）'),
+      competitors: rArr(rObj({ ...BRIEF_RETURNS, facts: rArr(FACT_RETURNS, 'いちばん新しい回の事実（30 まで）') }, '競合 1 社と事実'), '競合と事実（10 社まで）'),
+    },
+  },
   async invoke(args, ctx) {
     const service = await serviceOf(ctx);
     if (!service) return UNAVAILABLE;
@@ -99,7 +153,7 @@ export const competitorsFacts: Tool = {
     };
     const self = latest(await service.facts(who(ctx), null));
     const competitors = [];
-    for (const c of list.slice(0, 10)) competitors.push({ ...brief(c), facts: latest(await service.facts(who(ctx), c.id)) });
+    for (const c of list.slice(0, 10)) competitors.push({ id: c.id, ...brief(c), facts: latest(await service.facts(who(ctx), c.id)) });
     return { available: true, untrusted: true, path: PATH, self, competitors };
   },
 };
@@ -116,12 +170,29 @@ export const competitorsReport: Tool = {
   helpText: 'いちばん新しい競合のレポート（前の回からの動き・自社との違い・相手の強み・次の一手）を読みます',
   description: 'いちばん新しい競合のレポートを返す。まだ無ければ、その旨を返す',
   args: { properties: {} },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      ...common('untrusted'),
+      path: opt(PATH_RETURNS),
+      id: rStr('レポートの ID（report.export に kind「competitor-report」と一緒に渡す）'),
+      period: rStr('回（YYYY-MM）', { label: true }),
+      createdAt: rStr('作った日時（ISO 8601）'),
+      changes: rNum('前の回から変わった事実の数'),
+      columnThemes: rArr(rStr('話題', { external: true }), 'コラムの話題の案（競合の名前は入れない）'),
+      announcementIdeas: rArr(rObj({
+        text: rStr('お知らせの案（お知らせの作成への頼みにそのまま使える）', { external: true }),
+        why: rStr('出すとよい理由', { external: true }),
+      }, 'お知らせの案 1 つ'), '出すとよいお知らせの案（競合の名前は入れない）'),
+      report: rStr('レポートの本文（Markdown。前の回からの動き・自社との違い・相手の強み・次の一手）', { external: true }),
+    },
+  },
   async invoke(_args, ctx) {
     const service = await serviceOf(ctx);
     if (!service) return UNAVAILABLE;
     const [r] = await service.reports(who(ctx), 1);
     if (!r) return { available: false, reason: 'レポートはまだありません。「競合を探して」か「今すぐ見回って」と頼んでください', path: PATH };
-    return { available: true, untrusted: true, path: PATH, period: r.period, createdAt: r.createdAt, changes: r.changes, columnThemes: r.themes, announcementIdeas: r.announcementIdeas ?? [], report: r.text };
+    return { available: true, untrusted: true, path: PATH, id: r.id, period: r.period, createdAt: r.createdAt, changes: r.changes, columnThemes: r.themes, announcementIdeas: r.announcementIdeas ?? [], report: r.text };
   },
 };
 

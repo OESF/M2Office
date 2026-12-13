@@ -13,7 +13,8 @@ import {
 } from '@m2office/shared';
 import { dateIn } from '../cards/service.js';
 import { monthStats, previousMonth, reviewText } from './review.js';
-import type { Tool, ToolContext } from '../tools/registry.js';
+import type { ReturnSpec, Tool, ToolContext } from '../tools/registry.js';
+import { common, rArr, rNum, rObj, rStr } from '../tools/returns.js';
 import type { InquiryService } from './service.js';
 
 /** ツールに渡す問い合わせの記録の文脈。 */
@@ -50,6 +51,29 @@ function brief(i: Inquiry) {
     receivedBy: i.receivedByName, lastAt: i.lastAt,
   };
 }
+
+/** 数を数えた表（キーは数えたものの名前、値は件数）。 */
+const countMap = (description: string): ReturnSpec => rObj(undefined, description);
+
+/** 一覧の 1 件の返し方（仕様書 第54.4.2節）。{@link brief} に記録の ID を足した形。 */
+const INQUIRY_ITEM: ReturnSpec = rObj({
+  id: rStr('問い合わせの ID（inquiries.record・inquiries.reply_draft の inquiryId に渡す）'),
+  path: rStr('問い合わせの画面の場所'),
+  from: rStr('誰から（「田中さん（見本商事）」の形。分からなければ「お名前は記録していません」）', { external: true, label: true }),
+  channel: rStr('届いた入口', { enum: Object.values(INQUIRY_CHANNEL_LABELS) }),
+  category: rStr('分類（AI が付けたもの。見積もり・予約・質問など）'),
+  summary: rStr('用件の要約', { external: true }),
+  source: rStr('どこで知ったか（分からなければ「不明」）', { external: true }),
+  temperature: rStr('見込みの強さ', { enum: Object.values(INQUIRY_TEMPERATURE_LABELS) }),
+  status: rStr('状態', { enum: Object.values(INQUIRY_STATUS_LABELS) }),
+  nextTask: rObj({
+    what: rStr('中身（「見積もりを送る」など）'),
+    due: rStr('期限（YYYY-MM-DD。無ければ null）', { nullable: true }),
+    assignee: rStr('担当の人の名前'),
+  }, '次にやること（無ければ null）', { nullable: true }),
+  receivedBy: rStr('受けた人の名前'),
+  lastAt: rStr('最後に動いた日時（ISO 8601）'),
+}, '問い合わせ 1 件');
 
 /**
  * 問い合わせを残す（第33.5節）。新しい問い合わせか、前の問い合わせの続きかは AI が見分ける。
@@ -110,6 +134,8 @@ export const inquiriesList: Tool = {
       waiting: { type: 'boolean', description: '次にやることが残っているものだけ' },
     },
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { ...common('untrusted', 'count'), items: rArr(INQUIRY_ITEM, '問い合わせ（期限の近い順。30 件まで）'), path: rStr('問い合わせの一覧の画面の場所') } },
   async invoke(args, ctx) {
     const service = await inquiriesOf(ctx);
     if (!service) return UNAVAILABLE;
@@ -119,7 +145,7 @@ export const inquiriesList: Tool = {
       ...(days ? { since: new Date(Date.now() - days * 86_400_000).toISOString() } : {}), limit: 200,
     });
     const items = (args['waiting'] === true ? all.filter((i) => i.nextTask) : all).slice(0, 30);
-    return { available: true, untrusted: true, count: items.length, items: items.map(brief), path: '/inquiries' };
+    return { available: true, untrusted: true, count: items.length, items: items.map((i) => ({ id: i.id, ...brief(i) })), path: '/inquiries' };
   },
 };
 
@@ -251,6 +277,20 @@ export const inquiriesReview: Tool = {
   helpText: 'ある月の問い合わせの件数・経路・どこで知ったか・分類を数えます',
   description: 'ある月（month: YYYY-MM。無ければ先月）の問い合わせの件数・経路・どこで知ったか・分類・温度感・窓口の宛先ごとの数と、前の月の件数を返す。数はそのまま答えること',
   args: { properties: { month: { type: 'string', description: '月（YYYY-MM）' } } },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      month: rStr('数えた月（YYYY-MM）'),
+      total: rNum('その月の件数'),
+      previousTotal: rNum('前の月の件数'),
+      byChannel: countMap('入口ごとの件数（キーは phone・mail・form・line・visit・other）'),
+      bySource: countMap('どこで知ったかごとの件数（キーはどこで知ったか）'),
+      byCategory: countMap('分類ごとの件数（キーは分類）'),
+      byTemperature: countMap('見込みの強さごとの件数（キーは high・normal・low）'),
+      byMailTo: countMap('窓口のアカウントの宛先ごとの件数（キーはメールアドレス）'),
+      text: rStr('振り返りの文（決まった形。数はそのまま答える）'),
+    },
+  },
   async invoke(args, ctx) {
     const service = await inquiriesOf(ctx);
     if (!service) return UNAVAILABLE;
@@ -272,6 +312,16 @@ export const inquiriesFaq: Tool = {
   helpText: '最近の問い合わせから、何度も聞かれている話題を挙げます（コラムのテーマ案にできます）',
   description: '最近（days 日。既定 90 日）の問い合わせから、何度も聞かれている話題を件数つきで 5 つまで返す。人や会社の名前は返さない',
   args: { properties: { days: { type: 'number', description: 'さかのぼる日数' } } },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      days: rNum('さかのぼった日数'),
+      topics: rArr(rObj({
+        topic: rStr('話題（お客様の用件から AI がまとめた短い言葉。人や会社の名前は入れない）', { external: true, label: true }),
+        count: rNum('聞かれた件数'),
+      }, '話題 1 つ'), '何度も聞かれている話題（多い順。5 つまで。2 件に満たなければ空）'),
+    },
+  },
   async invoke(args, ctx) {
     const service = await inquiriesOf(ctx);
     if (!service) return UNAVAILABLE;

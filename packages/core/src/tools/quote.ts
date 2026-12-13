@@ -17,6 +17,7 @@ import { renderPdf, renderRuledQuote, type InvoiceRow, type InvoiceStyleInput } 
 import { loadInvoiceStyle } from '../files/invoice-style.js';
 import { saveFile } from '../files/service.js';
 import type { Tool, ToolContext } from './registry.js';
+import { opt, rArr, rBool, rNum, rObj, rStr } from './returns.js';
 import type { CreatedQuote } from '../sales-docs/service.js';
 import { docMarkdown } from '../sales-docs/render.js';
 
@@ -315,6 +316,24 @@ export const quoteSearch: Tool = {
   helpText: 'これまでに作った見積書を、宛先で探します',
   description: 'これまでに作った見積書を探す（宛先に言葉を含むもの。空なら新しい順に 20 件）。state は 提出済み・受注済み・失注・期限切れ・取り消し',
   args: { properties: { to: { type: 'string', description: '宛先に含まれる言葉（会社名など）' } } },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      found: rNum('見つけた見積書の数（20 まで）'),
+      quotes: rArr(rObj({
+        quoteId: rStr('見積書の ID（quote.revise・quote.lost の quote と、quote.prepare_mail の quoteId に渡す）'),
+        number: rStr('見積番号（再見積なら版を添える）', { label: true }),
+        to: rStr('宛先', { label: true }),
+        total: rNum('合計（円・税込）'),
+        validUntil: rStr('有効期限（YYYY-MM-DD。無ければ null）', { nullable: true }),
+        issuedAt: rStr('出した日（YYYY-MM-DD）'),
+        state: opt(rStr('見積の状態（販売の書類として残した見積書だけ）', { enum: Object.values(SALES_QUOTE_STATE_LABELS) })),
+        expired: opt(rBool('有効期限を過ぎたか（販売の書類の処理が無い環境だけ）')),
+        items: rArr(rStr('品目（「品名 数量単位 × 単価」の形か品名）'), '品目'),
+        lostReason: opt(rStr('失注の理由')),
+      }, '見積書 1 通'), '見積書（新しい順）'),
+    },
+  },
   async invoke(args, ctx) {
     const today = jstDay(new Date());
     if (ctx.salesDocs) {
@@ -329,7 +348,7 @@ export const quoteSearch: Tool = {
       };
     }
     const items = (await ctx.repo.listQuotes(ctx.tenantId, { to: str(args['to']), limit: 20 })).map((q) => ({
-      number: q.number, to: q.toName, total: q.total, validUntil: q.validUntil, issuedAt: q.createdAt.slice(0, 10),
+      quoteId: q.id, number: q.number, to: q.toName, total: q.total, validUntil: q.validUntil, issuedAt: q.createdAt.slice(0, 10),
       expired: !!q.validUntil && q.validUntil < today, items: q.items.map((i) => i.name),
     }));
     return { found: items.length, quotes: items };

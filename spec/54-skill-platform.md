@@ -1,4 +1,4 @@
-## 54. 拡張機能で業務アプリを作り、配る（AI エージェントの OS。第 0.643.0 版で案、第 0.644.0 版で道具を棚卸し、第 0.645.0 版で返すものの定義の案、第 0.646.0 版で返すものの定義を決めて実装、第 0.647.0 版で段 A の道具を決めて実装。Q-449〜Q-461）
+## 54. 拡張機能で業務アプリを作り、配る（AI エージェントの OS。第 0.643.0 版で案、第 0.644.0 版で道具を棚卸し、第 0.645.0 版で返すものの定義の案、第 0.646.0 版で返すものの定義を決めて実装、第 0.647.0 版で段 A の道具を決めて実装、第 0.648.0 版で段 B の道具を決め、B1 を実装。Q-449〜Q-464）
 
 この章で決めること: M2Office を、業務アプリ（拡張機能）を作り、入れ、ほかの会社へ持っていける土台にすること。運営は部品（道具・入口・出口）と境界を作り、個々の業務は拡張機能として書く。
 目的、考え方、拡張機能の箱、道具、入口、出口、会社ごとの設定と持ち運び、作る人と作り方、サーバーで動かしたい処理、守ること、内蔵の業務との関係、ほかの章との関係、行わないこと、段階、未決事項。
@@ -62,7 +62,7 @@
 
 **この節で決めること**: 拡張機能が呼ぶ道具を、どう約束し、どう開くか。**道具を磨くことが、M2Office の開発の中心になる。**
 
-いま、M2Office の道具は 203 ある（第 0.642.0 版の時点）。AI が作る拡張機能に開いているのは、そのうち 56（読む・下書き・社内に書く・社外へ送る。第50.19.5節。第 0.646.0 版までは 27、第 0.647.0 版で段 A の 29 を足した。第54.4.3節）である。
+いま、M2Office の道具は 203 ある（第 0.642.0 版の時点）。AI が作る拡張機能に開いているのは、そのうち 92（読む・下書き・社内に書く・社外へ送る。第50.19.5節。第 0.646.0 版までは 27、第 0.647.0 版で段 A の 29 を、第 0.648.0 版で段 B1 の 36 を足した。第54.4.3節・第54.4.4節）である。
 
 | 分け方 | 中身 | 例 |
 |---|---|---|
@@ -128,7 +128,7 @@ S1（道具の約束）の下調べとして、組み込みの道具をすべて
 | 拡張機能を作る（`extensions`） | 9 | 読む 2・社内 7 | 0 | 閉じたまま（第50.19.5節） |
 
 - **段 A**（基本の道具）: いまの 27 に、およそ 30 を足す。多くは Google と M2Office の基本の操作で、会社の準備が要らない（第 0.647.0 版で 29 に決めて開いた。第54.4.3節）
-- **段 B**（業務の道具）: 業務ごとに、読む → 社内に書く → 社外へ送るの順で開く。開く前に、その業務の道具を ID で指せる形にし、返すものを決める
+- **段 B**（業務の道具）: 業務ごとに、読む → 社内に書く → 社外へ送るの順で開く。開く前に、その業務の道具を ID で指せる形にし、返すものを決める（第 0.648.0 版で B1〜B3 と段 C に分けて決め、B1 を開いた。第54.4.4節）
 - どの段でも、お金を確定する道具は開かない
 
 **約束にするためにすること**:
@@ -283,6 +283,123 @@ S1（道具の約束）の下調べとして、組み込みの道具をすべて
 - `document.create` は、題名を受け取ったまま返していた（文字でないことがある）。文字にして返す
 - `slides.create` の共有の範囲は、ほかの作る道具と違い `company`・`private` で返す。名前と値は変えず、約束にそのまま書いた
 
+#### 54.4.4 段 B で開く道具（第 0.648.0 版で決定、B1 を実装。Q-462〜Q-464）
+
+**この節で決めること**: 段 B（業務の道具）で、拡張機能に開く道具と、その順。第54.4.1節の段 B の群（業務の道具 125）と、第54.4.3節で段 B に回した `knowledge.register` を、1 つずつ実装と見比べて決めた（2026-12-13 に三浦さんが Q-462〜Q-464 を案 A とした）。
+
+**見たこと**:
+
+| 見たこと | 結果 |
+|---|---|
+| 業務が入っていない会社 | どの業務の道具も、業務を切っている会社では「行えなかった」（`available: false` と理由）を返す。`requires` に書く業務と突き合わせられる |
+| ID で指せるか | 読む道具の多くは、ID の代わりに画面のリンク（`path`）を返す。書く道具の一部（`contracts.update`・`members.points`・`subsidies.mark`）は、相手・会員・制度を言葉で指す。部品として呼ぶには、読む道具が `id` を返し、書く道具が `id` を受け取る形が要る |
+| 候補の形 | 言葉が 1 つに決まらないときに返す候補が、道具ごとに違う（`subsidies.mark` は名前だけの並び）。共通の `candidates`（`id` と `label`）にそろえる |
+| 頼みをそのまま渡す道具 | お知らせ・サイトの更新・コラム・販促物・会社の見た目の多くは、依頼者の頼みの文（`request`）をそのまま受け取り、道具の中で推論して下書きを作る。「いちばん新しい下書き」を直す形でもある。部品として呼ぶには作り直しが要る |
+| 時間のかかる作業 | 競合の調べ（`competitors.check`・`discover`）と意思決定支援の討論（`decisions.start`・`interject`）は、裏で長い作業を始める |
+
+**開く順**（Q-462）:
+
+| 段 | 中身 | 数 |
+|---|---|---|
+| B1 | 業務の記録を読む | 36 |
+| B2 | 業務の記録に書く・書類の下書きを作る | 26 |
+| B3 | 業務から社外へ送る（承認を通る）と、その確かめ | 8 |
+| 段 C | 作り直してから開く（頼みをそのまま渡す道具・時間のかかる作業） | 35 |
+| 閉じたまま | お金を確定する・設定を変える・朝のブリーフの部品・画面に結び付いたもの | 21 |
+
+**B1: 読む（36）**:
+
+| 業務 | 道具 |
+|---|---|
+| 名刺 | `contacts.search`・`contacts.get`・`contacts.changes`・`card.read` |
+| 在庫 | `inventory.search`・`inventory.history`・`inventory.orders`・`inventory.forecast`・`inventory.market`・`inventory.check_market`・`inventory.read_slip` |
+| 問い合わせ | `inquiries.list`・`inquiries.review`・`inquiries.faq` |
+| 契約・会員 | `contracts.find`・`members.find` |
+| 販売の書類と見積 | `sales.documents`・`sales.orders`・`quote.search` |
+| ナレッジ | `library.search`・`library.read` |
+| 補助金 | `subsidies.find`・`subsidies.search` |
+| お知らせ・販促物 | `announcements.list`・`announcements.closures`・`print.find` |
+| 競合・Web の分析 | `competitors.list`・`competitors.facts`・`competitors.report`・`web_review.ask`・`web_review.findings`・`web_review.report`・`web_review.status` |
+| そのほか | `report.find`・`recruit.check_text`・`company_design.show` |
+
+- `inventory.check_market` と `subsidies.search` は Web で調べる（外に渡すのは品名・関心の言葉だけ。いまの道具のまま）
+- `company_design.show` は、拡張機能の画面を会社の見た目に合わせるために使う（Q-449）
+
+**B2: 記録に書く・書類の下書きを作る（26）**:
+
+| 業務 | 道具 |
+|---|---|
+| 名刺 | `contacts.save`・`contacts.google_push` |
+| 在庫 | `inventory.move`・`inventory.record_order`・`inventory.reserve`・`inventory.receive_slip`・`inventory.mark_discontinued` |
+| 問い合わせ | `inquiries.record`・`inquiries.reply_draft` |
+| 契約・会員 | `contracts.register`・`contracts.update`・`members.points` |
+| 販売の書類と見積 | `sales.record_order`・`sales.update_order`・`sales.import_order`・`sales.create_document`・`sales.revise`・`quote.create`・`quote.revise`・`quote.lost` |
+| ナレッジ | `library.add`・`library.update`・`library.share`・`library.forget_mail`・`library.knowledge` |
+| 補助金 | `subsidies.mark` |
+
+- 販売の書類は下書きまで。発行（`sales.issue`。お金を確定する）は開かない。拡張機能が作った下書きは、いまと同じく人が確かめて発行する
+- 社内の知識に書くのは `library.knowledge`（本人の資料を会社の知識にする。個人の情報に関わる資料はしない）を開く。`knowledge.register` は、承認の流れの中で承認した人が見た内容だけを登録する道具なので、閉じたままにする（Q-463。第54.4.3節の Q-461 の「段 B で開く」を、こう読み替える）
+
+**B3: 社外へ送る（8）**:
+
+| 業務 | 道具 |
+|---|---|
+| 問い合わせ | `inquiries.reply_send`（`inquiries.reply_draft` の返事を送る） |
+| 見積・書類のメール | `quote.prepare_mail`・`sales.prepare_mail`（読む。送るのは `gmail.send`） |
+| 社外との日程調整 | `schedule.send_candidates`・`schedule.confirm_prepare`・`schedule.invite` |
+| 報告・Web の直し | `report.export`・`web_review.request_send` |
+
+- どれも承認を通る。社外へ送る道具を使う拡張機能は、いまと同じく管理者が見てから入れる（第50.19.5節）
+
+**段 C: 作り直してから開く（35）**:
+
+| 群 | 道具 | 作り直すこと |
+|---|---|---|
+| お知らせ | `announcements.draft`・`revise`・`recipients`・`submit`・`publish` | 頼みの文の代わりに、題名・本文・期間・出す先を入れるもので受け取る。下書きを ID で指す |
+| 販促物 | `print.create`・`remake`・`revise`・`announce`・`signage` | 同じ |
+| コラム | `columns.draft`・`prepare`・`cover`・`preview`・`place`・`signage_make`・`themes` | 同じ。時間のかかる作業は、始めた作業の ID と状態を返す |
+| サイトの更新 | `site_updates.*`（12） | 同じ。第54.4.1節のとおり、読むものから |
+| 競合・意思決定 | `competitors.check`・`competitors.discover`・`decisions.start`・`decisions.interject`・`decisions.find`・`decisions.add_material` | 始めた作業の ID と状態を返す。意思決定支援は経営者の相談なので、開くかを改めて決める |
+
+段 C は、内蔵の業務を作り直すときに合わせて行う（第54.11節）。
+
+**閉じたまま（21）**:
+
+| 理由 | 道具 |
+|---|---|
+| お金を確定する | `sales.issue` |
+| 発行した書類を取り消す（取り消しは人が画面で行う） | `sales.cancel` |
+| 設定を変える（管理者の操作） | `columns.rules`・`web_review.select`・`members.rank`・`members.rewards`・`company_design.update`・`announcements.web_target`・`sales.remember_party`・`competitors.add`・`competitors.remove` |
+| 朝のブリーフの部品（同じものを一覧の道具で読める） | `inquiries.brief`・`sales.brief`・`subsidies.brief` |
+| 画面や外の仕組みに結び付いたもの | `contacts.bulk_draft`・`contacts.bulk_preview`（まとめてのメール）・`members.send_line`（会員への知らせを作る道具が無い）・`deliveries.send`（外部のアプリからの配信） |
+| 承認の流れの中だけで使う | `knowledge.register` |
+| 会社の見た目の書き出し（拡張機能は `company_design.show` を使う） | `company_design.export`・`company_design.site_css` |
+
+**B1 の実装**（第 0.648.0 版）:
+
+| すること | 場所 |
+|---|---|
+| 作るときの道具の一覧に B1 の 36 を足した（56 から 92 に） | `packages/core/src/extension-tables/catalog.ts`（第50.19.5節） |
+| 36 の道具に `returns` を書いた | 各業務の `tools.ts` |
+| 見本のデータで、業務が入っている会社と切っている会社の両方で呼び、約束に合うことを確かめる | `packages/core/test/tool-returns-b1-*.test.ts`（3 つ） |
+
+**B1 の書き起こしで直したこと**:
+
+- **ID を足した**（Q-464）: `contracts.find`・`members.find`（`brief` に `id`。同じ形を返す `contracts.update`・`contracts.register`・`members.points` にも付く）、`inquiries.list`・`announcements.list`・`print.find`・`subsidies.find`・`subsidies.search`・`competitors.list`・`competitors.facts`・`competitors.report`・`web_review.findings`（`id`）、`inventory.market`（`itemId`）、`quote.search`（販売の書類を使わない会社でも `quoteId`）。画面のリンク（`path`）は残した。もとから ID を返していたもの（`contactId`・`itemId`・`documentId`・`orderId`・`quoteId`・資料の `id`）は、名前を変えずにそのまま書いた
+- **行えなかったときの形をそろえた**: `card.read`（名刺として読めない）・`inventory.read_slip`（納品書として読めない）・`inventory.check_market`（販売品でない）・`web_review.report`（Google とつないでいない・選んでいない）・`recruit.check_text`（点検する文が無い）は、`available: true` か印だけで返していた。`available: false` と `reason` にした。`card.read`・`inventory.read_slip` の印（`isCard`・`isSlip`）は残した
+- **空の一覧と見分けられない返し方を直した**: `inventory.history` は品目が見つからないとき、`inventory.orders` は 1 つに決まらないとき、空の一覧を返していた。`available: false` と `reason` にした
+- **候補をそろえた**: `inventory.history`・`inventory.orders`・`inventory.check_market` は、品目が 1 つに決まらないとき名前だけの候補を返していた。共通の `candidates`（`id` と `label`）にした（`inventory.history` の `needsChoice` はやめた）
+- **社外の中身の印**: 会員の呼び名（LINE で本人が入れる）・Web の分析の便りと直すべき所（検索の言葉とページの題名から書く）・取り込んだ会社の見た目には `untrusted: true` を付けた。`announcements.closures` が返していた `note: null` は、項目ごと省くようにした
+- **そのままにしたもの**: `web_review.ask` の `source` は、ほかの道具の `source`（どこのデータか）と違い、「アナリティクス」か「Search Console」を返す。`report.find` の `candidates` は、候補ではなく探した結果の一覧。どちらも名前を変えない決まりに従い、意味を約束に書いた。名前をそろえるかは、道具の版を上げるときに決める
+
+**開く前にすること**（Q-464。B2・B3 でも同じ）:
+
+1. 読む道具が `id` を返すようにする（いまの `path` は残す）。書く道具が、言葉の代わりに `id` を受け取れるようにする（`contracts.update` に `contractId`、`members.points` に `memberId`、`subsidies.mark` に `subsidyId`。言葉の形は秘書のために残す）
+2. 1 つに決まらないときの候補を、共通の `candidates`（`id` と `label`）にそろえる
+3. 開く道具に `returns` を書き、行えなかった理由を `reason` にそろえる（第54.4.2節）。見本のデータで、業務が入っている会社と入っていない会社の両方を呼んで確かめる
+4. 拡張機能の `requires` に、使う業務を書けるようにし、入れるときに会社で使えるかを確かめる（第54.4.1節「約束にするためにすること」の 4）
+5. 段ごとに、作るときの道具の一覧（第50.19.5節）に足す。B1 → B2 → B3 の順で、1 つの段を入れてから次へ進む（B1 は第 0.648.0 版で入れた。B2 では、`inventory.move`・`inventory.record_order`・`inventory.mark_discontinued` が理由を `note` に入れ、候補を名前だけで返していること、`contracts.update`・`members.points` の候補が共通の形でないことも直す）
+
 ### 54.5 入口
 
 **この節で決めること**: 拡張機能の業務が、何をきっかけに始まるか（Q-451）。
@@ -432,4 +549,7 @@ S1（道具の約束）の下調べとして、組み込みの道具をすべて
 | Q-458 | 道具が返すものの定義の形 | **決定**（2026-12-13、案 A。第 0.646.0 版で実装）: 道具の定義に `returns` を足し、入れるものと同じ書き方にする。共通の項目（`available`・`reason`・`note`・`untrusted`・`candidates`・`count`・`items`・`more`・`source`）の意味をそろえ、道具ごとの成否の印は残す（第54.4.2節）。退けた案: すべての結果を決まった封筒で包み直す |
 | Q-459 | 返すものが約束と違うときの扱い | **決定**（2026-12-13、案 A。第 0.646.0 版で実装）: 自動テストでは失敗にし、本番では止めずに食い違いを記録だけに残す（中身は残さない）。退けた案: 本番でも、約束と違う結果は推論に渡さない |
 | Q-460 | 段 A で、重なる道具をどう扱うか | **決定**（2026-12-13、案 A。第 0.647.0 版で実装）: 名前は変えず、役割の違いを説明で分かるようにし、拡張機能には重ならないものだけを開く（`pdf.extract`・`image.read_text`・`meeting.get_transcript` は開かない。第54.4.3節）。退けた案: 1 つの道具にまとめ、古い名前は別名としてしばらく残す |
-| Q-461 | 社内の知識に登録する道具（`knowledge.register`）を段 A で開くか | **決定**（2026-12-13、案 A）: 開かない。会社の全員の答えに効くので、段 B でナレッジの業務と一緒に開く。退けた案: 段 A で開き、承認のあとだけ登録する |
+| Q-461 | 社内の知識に登録する道具（`knowledge.register`）を段 A で開くか | **決定**（2026-12-13、案 A）: 開かない。会社の全員の答えに効くので、段 B でナレッジの業務と一緒に開く。退けた案: 段 A で開き、承認のあとだけ登録する（第 0.648.0 版で Q-463 のとおり読み替えた） |
+| Q-462 | 段 B の道具を、どの順で開くか | **決定**（2026-12-13、案 A。第 0.648.0 版で B1 を開いた）: 業務をまたいで、読む（B1・36）→ 記録に書く・書類の下書き（B2・26）→ 社外へ送る（B3・8）の段で開く。頼みをそのまま渡す道具と時間のかかる作業（35）は段 C で作り直してから。お金・設定・ブリーフの部品・画面に結び付いたもの（21）は閉じたまま（第54.4.4節）。退けた案: 業務ごとに、読む・書く・送るをまとめて開く |
+| Q-463 | 社内の知識に書く道具をどう開くか（Q-461 の読み替え） | **決定**（2026-12-13、案 A）: B2 で `library.knowledge`（本人の資料を会社の知識にする。個人の情報に関わる資料はしない）を開き、`knowledge.register`（承認の流れの中で、承認した人が見た内容だけを登録する）は閉じたままにする。退けた案: 両方を B2 で開く |
+| Q-464 | 段 B の道具を ID で指せるようにするか | **決定**（2026-12-13、案 A。B1 の読む道具は第 0.648.0 版で `id` を返すようにした）: 開く前に、読む道具が `id` を返し、書く道具が `id` を受け取れるようにする（`contractId`・`memberId`・`subsidyId` を足す）。言葉で指す形は秘書のために残す。候補は共通の `candidates` にそろえる。退けた案: 言葉で指す形のまま開き、候補から選び直させる |

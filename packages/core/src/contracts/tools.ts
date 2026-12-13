@@ -9,6 +9,7 @@
 import { CONTRACT_KIND_LABELS, CONTRACT_STATUS_LABELS, CONTRACT_UNKNOWN_LABELS, type Contract, type ContractSettings } from '@m2office/shared';
 import type { Tool, ToolContext } from '../tools/registry.js';
 import type { ContractService } from './service.js';
+import { rArr, rBool, rNum, rObj, rStr } from '../tools/returns.js';
 
 /** ツールに渡す契約の管理の文脈。 */
 export interface ContractToolContext {
@@ -37,11 +38,27 @@ export const contractPath = (id: string) => `/contracts/${encodeURIComponent(id)
 /** 秘書に返す 1 件の形（台帳の項目だけ）。 */
 function brief(c: Contract) {
   return {
-    path: contractPath(c.id), party: c.party || '不明', kind: CONTRACT_KIND_LABELS[c.kind], title: c.title, status: CONTRACT_STATUS_LABELS[c.status],
+    id: c.id, path: contractPath(c.id), party: c.party || '不明', kind: CONTRACT_KIND_LABELS[c.kind], title: c.title, status: CONTRACT_STATUS_LABELS[c.status],
     start: c.startOn, end: c.endOn, autoRenew: c.autoRenew, noticeDeadline: c.noticeDeadline, owner: c.ownerName,
     unknown: c.unknown.map((u) => CONTRACT_UNKNOWN_LABELS[u]),
   };
 }
+
+/** 台帳の 1 件の返すものの定義（{@link brief}。仕様書 第54.4.2節）。 */
+const CONTRACT_RETURN = rObj({
+  id: rStr('契約の ID（台帳の 1 件を指す）'),
+  path: rStr('契約の画面の場所'),
+  party: rStr('相手（会社名か、個人なら氏名。分からなければ「不明」）'),
+  kind: rStr('種類', { enum: Object.values(CONTRACT_KIND_LABELS) }),
+  title: rStr('件名（契約書の題名と、何についての契約かの一言）', { label: true }),
+  status: rStr('状態', { enum: Object.values(CONTRACT_STATUS_LABELS) }),
+  start: rStr('始め（YYYY-MM-DD）', { nullable: true }),
+  end: rStr('終わり（YYYY-MM-DD。期間の無い契約は null）', { nullable: true }),
+  autoRenew: rBool('自動更新か'),
+  noticeDeadline: rStr('解約の申し出の期限（YYYY-MM-DD。分からなければ null）', { nullable: true }),
+  owner: rStr('担当の名前'),
+  unknown: rArr(rStr('項目の名前', { enum: Object.values(CONTRACT_UNKNOWN_LABELS) }), '契約書から読めなかった項目（確かめてください）'),
+}, '台帳の 1 件');
 
 /** 名前の言葉で 1 件を選ぶ（相手・件名・種類）。いくつも当たれば候補。 */
 async function pick(service: ContractService, ctx: ToolContext, q: string): Promise<Contract | { candidates: Contract[] } | null> {
@@ -69,6 +86,14 @@ export const contractsFind: Tool = {
       query: { type: 'string', description: '相手・件名・種類の言葉' },
       dueWithinDays: { type: 'number', description: '期限が何日のうちに来るか' },
       includeEnded: { type: 'boolean', description: '終わった契約も含めるか' },
+    },
+  },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      path: rStr('契約の台帳の画面の場所'),
+      count: rNum('当たった契約の数（contracts に載せるのは 20 件まで）'),
+      contracts: rArr(CONTRACT_RETURN, '当たった契約（20 件まで）'),
     },
   },
   async invoke(args, ctx) {

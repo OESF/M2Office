@@ -8,6 +8,7 @@
  */
 
 import type { Tool } from './registry.js';
+import { opt, rArr, rBool, rObj, rStr } from './returns.js';
 
 /** 性別を限る・決めつける書き方（男女雇用機会均等法。職種名の「〜マン」など）。 */
 const GENDER = /(男性|女性|男子|女子)(のみ|限定|歓迎|募集|向け|活躍中)|ウェイトレス|ウェイター|看護婦|保母|営業マン|セールスマン|ビジネスマン|OL/g;
@@ -76,10 +77,23 @@ export const recruitCheckText: Tool = {
     },
     required: ['kind', 'text'],
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      checked: rBool('点検したか。false なら理由は reason'),
+      kind: opt(rStr('点検した文の種類（posting は求人原稿、summary は応募書類の要約と比較、questions は面接の質問）', { enum: ['posting', 'summary', 'questions'] })),
+      ok: opt(rBool('確かめたい点も抜けも無いか')),
+      problems: opt(rArr(rObj({
+        word: rStr('当たった言葉（点検した文から取り出したもの）'),
+        why: rStr('確かめたい理由と直し方'),
+      }, '確かめたい点 1 つ'), '確かめたい点（使ってはならない言葉など。当たるかの判断は会社が行う）')),
+      missing: opt(rArr(rStr('明示事項'), '求人原稿で抜けている労働条件の明示事項（求人原稿でなければ空）')),
+    },
+  },
   async invoke(args, ctx) {
     const kind = args['kind'] === 'summary' || args['kind'] === 'questions' ? args['kind'] : 'posting';
     const text = typeof args['text'] === 'string' ? args['text'] : '';
-    if (!text.trim()) return { checked: false, reason: '点検する文がありません' };
+    if (!text.trim()) return { checked: false, available: false, reason: '点検する文がありません' };
     const company = (await ctx.repo.getTenantSettings(ctx.tenantId)).company.legalName;
     const r = checkRecruitText(kind, text, company);
     return { checked: true, kind, ok: r.problems.length === 0 && r.missing.length === 0, ...r };

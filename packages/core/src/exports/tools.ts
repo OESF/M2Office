@@ -7,6 +7,7 @@
 
 import { EXPORT_FORMAT_LABELS, EXPORT_FORMATS_OF, EXPORT_SOURCE_KINDS, EXPORT_SOURCE_LABELS, type ExportFormat, type ExportSourceKind } from '@m2office/shared';
 import type { PreparedCall, Tool, ToolContext } from '../tools/registry.js';
+import { common, rArr, rObj, rStr } from '../tools/returns.js';
 import type { ReportExportService, ExportViewer } from './service.js';
 import type { ExportCandidate } from './sources.js';
 
@@ -58,6 +59,24 @@ export const reportFind: Tool = {
   args: {
     properties: {
       kind: { type: 'string', description: `報告の種類（${EXPORT_SOURCE_KINDS.join('・')}）。無ければすべて` },
+    },
+  },
+  /**
+   * 返すもの（仕様書 第54.4.2節）。
+   *
+   * @remarks `candidates` は 1 つに決まらないときの共通の候補ではなく、探した結果の一覧（いまの名前のまま書き起こした）。
+   * 共通の形（`id`・`label`）を含むが、`label` は報告の種類の名前で、1 件の名前は `title`
+   */
+  returns: {
+    properties: {
+      ...common('note'),
+      candidates: rArr(rObj({
+        kind: rStr('報告の種類（report.export の kind に渡す）', { enum: [...EXPORT_SOURCE_KINDS] }),
+        id: rStr('報告の ID（report.export の id に渡す。一覧の報告は current）'),
+        label: rStr('報告の種類の名前（「競合の分析」など）'),
+        title: rStr('報告の題名（補助金の名前など、外の Web から取った名前を含むことがある）', { label: true, external: true }),
+        date: rStr('報告の日付（YYYY-MM-DD か YYYY-MM。日付の無いものは空）'),
+      }, '書き出せる報告 1 件'), '書き出せる報告（新しいものから。見つからなければ空で、理由は note）'),
     },
   },
   async invoke(args, ctx) {

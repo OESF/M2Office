@@ -15,6 +15,7 @@ import { readSlip } from './slip.js';
 import { toInstant, type InventoryBookings } from './bookings.js';
 import { proposalLine } from './watch.js';
 import type { InventoryMarketService } from './market.js';
+import { common, opt, rArr, rBool, rNum, rObj, rStr } from '../tools/returns.js';
 
 /** ツールに渡す在庫管理の文脈。 */
 export interface InventoryToolContext {
@@ -42,6 +43,58 @@ async function inventoryOf(ctx: ToolContext): Promise<{ service: InventoryServic
   const settings = await ctx.inventory.access();
   return settings ? { service: ctx.inventory.service, settings } : null;
 }
+
+// ---- 返すものの定義の部品（仕様書 第54.4.2節） ----
+
+/** 単位つきの数（`formatQty` の形）。 */
+const qtyText = (description: string) => rStr(`${description}（単位つき。仕入れの単位があれば括弧で添える。例「12 個（1 箱）」）`);
+
+/** 品目を 1 つに決められなかったときの候補にする（共通の `candidates` の形）。 */
+const itemCandidates = (items: InventoryItemView[]) => items.map((i) => ({ id: i.id, label: i.name }));
+
+/** 品目が 1 つに決まらなかった・見つからなかったときの答え（読む道具。仕様書 第54.4.2節）。 */
+function unresolved(query: string, candidates: InventoryItemView[]) {
+  return candidates.length
+    ? { available: false, reason: '品目が 1 つに決まりません。どれか選んでください', candidates: itemCandidates(candidates) }
+    : { available: false, reason: `「${query}」という品目は見つかりませんでした` };
+}
+
+/** 相場の結果 1 つ（`marketView`。まだ調べていない品目は `itemId`・`name`・`status`・`comment` だけ）。 */
+const MARKET_RETURN = rObj({
+  itemId: rStr('品目の ID'),
+  name: rStr('品名', { label: true }),
+  kind: opt(rStr('sale は販売価格の相場、purchase は仕入れの相場', { enum: ['sale', 'purchase'] })),
+  status: rStr('found（見つかった）・none（同じ商品と確かめられる価格が無かった）・unavailable（調べられなかった）・unchecked（まだ調べていない）', { enum: ['found', 'none', 'unavailable', 'unchecked'] }),
+  ourPrice: opt(rNum('自社の価格（円。販売価格は税込、仕入れは税抜にそろえたもの）', { nullable: true })),
+  median: opt(rNum('相場の中央値（円）', { nullable: true })),
+  min: opt(rNum('相場の最安（円）', { nullable: true })),
+  max: opt(rNum('相場の最高（円）', { nullable: true })),
+  diffPct: opt(rNum('自社の価格の、中央値との差（%）', { nullable: true })),
+  position: opt(rStr('位置（安め・相場並み・高め。仕入れは「安く仕入れている」など）', { nullable: true })),
+  comment: rStr('ひとこと（調べられなかったときは理由）'),
+  checkedAt: opt(rStr('調べた日（YYYY-MM-DD）')),
+  sources: opt(rArr(rObj({
+    shop: rStr('店・サイトの名前', { external: true }),
+    price: rNum('税込にそろえた価格（円）'),
+    url: rStr('出典の URL', { external: true }),
+    competitor: rBool('競合の分析のサイトの事実から取ったか'),
+  }, '出典 1 つ'), '出典（安い順に 3 件まで）')),
+}, '品目 1 つの相場');
+
+/** 発注 1 件（`orderView`）。 */
+const ORDER_RETURN = rObj({
+  number: rStr('発注番号（例「PO-202610-001」。inventory.record_order の cancel に渡す）'),
+  supplier: rStr('仕入先', { label: true }),
+  status: rStr('状態（発注待ち・承認待ち・入荷待ち・一部入荷・入荷済み・取り消し）'),
+  orderedAt: rStr('発注した日（YYYY-MM-DD。まだなら null）', { nullable: true }),
+  dueOn: rStr('届く予定の日（YYYY-MM-DD）', { nullable: true }),
+  overdueDays: opt(rNum('届く予定の日を過ぎた日数')),
+  lines: rArr(rObj({
+    item: rStr('品名', { label: true }),
+    ordered: rStr('発注した数（単位つき）'),
+    received: rStr('届いた数（単位つき）'),
+  }, '品目 1 行'), '発注した品目'),
+}, '発注 1 件');
 
 const placeName = (l: InventoryLocation | undefined) => (l ? (l.shelf ? `${l.warehouse} ${l.shelf}` : l.warehouse) : '不明な場所');
 
@@ -83,6 +136,36 @@ export const inventorySearch: Tool = {
     properties: {
       query: { type: 'string', description: '探す言葉（空なら全品目）' },
       lowOnly: { type: 'boolean', description: '残りわずかの品目だけにするか' },
+    },
+  },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      items: rArr(rObj({
+        itemId: rStr('品目の ID'),
+        name: rStr('品名', { label: true }),
+        category: rStr('分類（無ければ空）'),
+        sku: rStr('自社のコード（無ければ空）'),
+        maker: opt(rStr('メーカー')),
+        available: qtyText('使える数（在庫−引き当て−期限切れ）'),
+        onHand: qtyText('在庫（帳簿の数）'),
+        reserved: opt(qtyText('引き当て（予約で取り置いた数。予約との引き当てを使う会社だけ）')),
+        expired: opt(qtyText('使用期限を過ぎた数')),
+        openLife: opt(rStr('開封後の期限（例「28 日」）。開封すると期限が変わる品目だけ')),
+        opened: opt(qtyText('使える数のうち開封済みの数')),
+        low: rBool('残りわずかか'),
+        nearestExpiry: rStr('いちばん近い使用期限（YYYY-MM-DD）', { nullable: true }),
+        places: rArr(rObj({
+          place: rStr('場所（倉庫と棚）'),
+          lot: rStr('ロット', { nullable: true }),
+          expiresOn: rStr('使用期限（YYYY-MM-DD）', { nullable: true }),
+          qty: qtyText('数'),
+          opened: opt(rBool('開封品か')),
+          openedAt: opt(rStr('開けた日時（ISO 8601）')),
+          expiresAt: opt(rStr('開封品の期限の時刻（ISO 8601）', { nullable: true })),
+        }, '場所とロットごとの数'), '場所とロットごとの数'),
+      }, '品目 1 つ'), '当たった品目（20 件まで）'),
+      ...common('count', 'untrusted', 'note'),
     },
   },
   async invoke(args, ctx) {
@@ -140,6 +223,26 @@ export const inventoryHistory: Tool = {
       kind: { type: 'string', description: '記録の種類', enum: ['in', 'out', 'transfer', 'adjust'] },
     },
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      moves: rArr(rObj({
+        at: rStr('記録した日時（ISO 8601）'),
+        kind: rStr('種類', { enum: Object.values(MOVE_KIND_LABELS) }),
+        item: rStr('品名', { label: true }),
+        qty: qtyText('増減（減ったものは負。移動は動かした数）'),
+        from: rStr('出した場所（無ければ null）', { nullable: true }),
+        to: rStr('入れた場所（無ければ null）', { nullable: true }),
+        lot: rStr('ロット', { nullable: true }),
+        purpose: opt(rStr('出庫の用途（販売・社内消費・廃棄・その他）')),
+        reason: rStr('メモ（無ければ空）'),
+        by: rStr('記録した人'),
+        undo: opt(rBool('取り消しの記録か')),
+      }, '記録 1 件'), '入出庫の記録（新しい順。100 件まで）'),
+      totals: rArr(rObj({ item: rStr('品名', { label: true }), change: qtyText('期間の増減（移動を除く）') }, '品目 1 つ'), '品目ごとの期間の増減'),
+      ...common('count', 'untrusted', 'note', 'candidates'),
+    },
+  },
   async invoke(args, ctx) {
     const inv = await inventoryOf(ctx);
     if (!inv) return UNAVAILABLE;
@@ -147,11 +250,7 @@ export const inventoryHistory: Tool = {
     let itemId: string | undefined;
     if (q) {
       const hit = await resolveItem(inv.service, ctx.tenantId, q);
-      if (!('item' in hit)) {
-        return hit.candidates.length
-          ? { available: true, needsChoice: true, candidates: hit.candidates.map((c) => c.name), note: '品目が 1 つに決まりません。どれか選んでください' }
-          : { available: true, count: 0, items: [], note: `「${q}」という品目は見つかりませんでした` };
-      }
+      if (!('item' in hit)) return unresolved(q, hit.candidates);
       itemId = hit.item.id;
     }
     // 日本時間の日付の範囲を、時刻に直す
@@ -290,6 +389,44 @@ export const inventoryForecast: Tool = {
       all: { type: 'boolean', description: '足りている品目も返すか' },
     },
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      items: rArr(rObj({
+        itemId: rStr('品目の ID'),
+        name: rStr('品名', { label: true }),
+        available: qtyText('使える数'),
+        dailyUse: rStr('1 日に使う数（過去 4 週の平均。単位つき）'),
+        daysLeft: rNum('あと何日で無くなるか（使っていなければ null）', { nullable: true }),
+        leadDays: rNum('入荷日数（日）'),
+        low: rBool('残りわずかか'),
+        runningOut: rBool('入荷日数より早く無くなる見込みか'),
+        forecast: opt(rStr('需要の予測の理由（1 行）')),
+        weekday: opt(rStr('曜日の波（例「土日に多い」）')),
+        onOrder: opt(qtyText('入荷待ちの数')),
+        onOrderDue: opt(rStr('入荷待ちのいちばん早い届く予定の日（YYYY-MM-DD）', { nullable: true })),
+        discontinued: opt(rStr('終売の見込み（例「終売予定（2027-03-31）。後継品: …」）')),
+        expiring: rArr(rObj({
+          lot: rStr('ロット', { nullable: true }),
+          expiresOn: rStr('使用期限（YYYY-MM-DD）'),
+          qty: qtyText('数'),
+          days: rNum('期限までの日数（切れていれば負）'),
+        }, 'ロット 1 つ'), '使用期限の近いロット'),
+        proposal: rObj({
+          text: rStr('発注の案の 1 行', { nullable: true }),
+          qty: rNum('発注する数（使う単位）'),
+          packs: rNum('仕入れの単位での数（入り数が無ければ null）', { nullable: true }),
+          unit: rStr('使う単位'),
+          packUnit: rStr('仕入れの単位（無ければ空）'),
+          supplier: rStr('仕入先', { nullable: true }),
+          method: rStr('発注の方法', { enum: ['mail', 'web', 'phone'], nullable: true }),
+          contact: rStr('仕入先の連絡先（メールの宛先・発注の画面の URL・電話番号）', { nullable: true }),
+          reason: rStr('理由（1 行）'),
+        }, '発注の案（無ければ null）', { nullable: true }),
+      }, '品目 1 つ'), '見張りの結果（急ぐ順。30 件まで）'),
+      ...common('count', 'untrusted', 'note'),
+    },
+  },
   async invoke(args, ctx) {
     const inv = await inventoryOf(ctx);
     if (!inv) return UNAVAILABLE;
@@ -338,6 +475,26 @@ export const inventoryReadSlip: Tool = {
   helpText: '納品書の写真や PDF から、品名・品番・数・ロット・使用期限を読み取ります。入庫はしません',
   description: '納品書の画像・PDF（fileId）から、行ごとの品名・品番・バーコード・数・単位・ロット・使用期限を取り出す。金額は読まない',
   args: { properties: { fileId: { type: 'string', description: '納品書の画像か PDF のファイル ID' } }, required: ['fileId'] },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      isSlip: rBool('納品書として読めたか（読めなければ available も false で、理由は reason）'),
+      supplier: rStr('仕入先（読めなければ空）', { external: true }),
+      date: rStr('納品書の日付（書かれたまま。読めなければ空）', { external: true }),
+      lines: rArr(rObj({
+        name: rStr('品名', { external: true, label: true }),
+        sku: rStr('品番（無ければ空）', { external: true }),
+        code: rStr('バーコード（無ければ空）', { external: true }),
+        qty: rNum('数（書かれた単位での数。読めなければ null）', { nullable: true }),
+        unit: rStr('単位（無ければ空）', { external: true }),
+        lot: rStr('ロット（無ければ空）', { external: true }),
+        expiresOn: rStr('使用期限（YYYY-MM-DD。読めなければ空）'),
+        unitPrice: opt(rNum('単価（円。書かれた単位 1 つあたり。読めなければ null）', { nullable: true })),
+        unitPriceTaxIncluded: opt(rBool('単価が税込か（分からなければ null）', { nullable: true })),
+      }, '納品書の 1 行'), '読み取った行'),
+      ...common('untrusted', 'note'),
+    },
+  },
   async invoke(args, ctx) {
     const inv = await inventoryOf(ctx);
     if (!inv || !ctx.inventory?.llm) return UNAVAILABLE;
@@ -345,7 +502,7 @@ export const inventoryReadSlip: Tool = {
     if ('error' in f) return { available: false, reason: f.error };
     const r = await readSlip(await ctx.inventory.llm(), f.bytes, f.mimeType);
     if (r.kind === 'unavailable') return { available: false, reason: r.reason };
-    if (r.kind === 'not-slip') return { available: true, isSlip: false, note: '納品書として読めませんでした' };
+    if (r.kind === 'not-slip') return { available: false, isSlip: false, reason: '納品書として読めませんでした' };
     return { available: true, isSlip: true, untrusted: true, supplier: r.supplier, date: r.date, lines: r.lines };
   },
 };
@@ -467,7 +624,7 @@ async function isAdminUser(ctx: ToolContext): Promise<boolean> {
 
 /** 相場の結果を秘書に渡す形（出典は安い順に 3 件まで）。 */
 const marketView = (name: string, c: InventoryMarketCheck) => ({
-  name, kind: c.kind ?? 'sale', status: c.status, ourPrice: c.ourPrice, median: c.median, min: c.min, max: c.max, diffPct: c.diffPct,
+  itemId: c.itemId, name, kind: c.kind ?? 'sale', status: c.status, ourPrice: c.ourPrice, median: c.median, min: c.min, max: c.max, diffPct: c.diffPct,
   position: c.position ? (c.kind === 'purchase' ? INVENTORY_PURCHASE_POSITION_LABEL : INVENTORY_MARKET_POSITION_LABEL)[c.position] : null, comment: c.comment, checkedAt: c.checkedAt.slice(0, 10),
   sources: c.sources.slice().sort((a, b) => a.price - b.price).slice(0, 3).map((s) => ({ shop: s.shop, price: s.price, url: s.url, competitor: s.from === 'competitor' })),
 });
@@ -490,6 +647,8 @@ export const inventoryMarket: Tool = {
       kind: { type: 'string', description: 'sale（販売価格の相場。既定）か purchase（仕入れの相場）' },
     },
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { items: rArr(MARKET_RETURN, '品目ごとの相場（20 件まで）'), ...common('count', 'untrusted', 'note') } },
   async invoke(args, ctx) {
     const inv = await inventoryOf(ctx);
     if (!inv || !ctx.inventory?.market) return UNAVAILABLE;
@@ -503,7 +662,7 @@ export const inventoryMarket: Tool = {
     const pos = str(args['position']);
     const rows = items.map((i) => ({ i, c: latest.get(i.id) }))
       .filter((x) => !pos || x.c?.position === pos).slice(0, 20)
-      .map(({ i, c }) => (c ? marketView(i.name, c) : { name: i.name, status: 'unchecked', comment: 'まだ調べていません' }));
+      .map(({ i, c }) => (c ? marketView(i.name, c) : { itemId: i.id, name: i.name, status: 'unchecked', comment: 'まだ調べていません' }));
     return { available: true, untrusted: true, count: rows.length, items: rows, ...(rows.length === 0 ? { note: '当たる販売品はありません' } : {}) };
   },
 };
@@ -520,15 +679,24 @@ export const inventoryCheckMarket: Tool = {
   helpText: '販売品の相場を Web で調べ、自社の価格と比べます。外に渡すのは商品の名前とバーコードだけで、価格は変えません',
   description: '販売品の相場をいま調べる。query は品名（1 つの品目に決まらなければ候補を返す）。kind を purchase にすると仕入れの相場（頼んだ人が在庫管理の管理者のときだけ）。結果は inventory.market と同じ形',
   args: { properties: { query: { type: 'string', description: '品名' }, kind: { type: 'string', description: 'sale（既定）か purchase' } }, required: ['query'] },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      checked: rBool('調べたか（調べられなければ available も false で、理由は reason）'),
+      item: MARKET_RETURN,
+      ...common('untrusted', 'candidates'),
+    },
+  },
   async invoke(args, ctx) {
     const inv = await inventoryOf(ctx);
     if (!inv || !ctx.inventory?.market) return UNAVAILABLE;
     if (inv.settings.features.market === false) return { available: false, reason: '相場の比較は、在庫の設定で切られています' };
     const kind = str(args['kind']) === 'purchase' ? 'purchase' : 'sale';
     if (kind === 'purchase' && !(await isAdminUser(ctx))) return { available: false, reason: '仕入れの相場は、在庫管理を使える管理者だけが調べられます' };
-    const hit = await resolveItem(inv.service, ctx.tenantId, str(args['query']).slice(0, 100));
-    if (!('item' in hit)) return { available: true, checked: false, candidates: hit.candidates.filter((i) => kind === 'purchase' || i.kind === 'sale').map((i) => i.name), note: '品目を 1 つに決められませんでした' };
-    if (kind === 'sale' && hit.item.kind !== 'sale') return { available: true, checked: false, note: `${hit.item.name} は販売品ではありません（区分を販売品にすると調べられます）` };
+    const query = str(args['query']).slice(0, 100);
+    const hit = await resolveItem(inv.service, ctx.tenantId, query);
+    if (!('item' in hit)) return { checked: false, ...unresolved(query, hit.candidates.filter((i) => kind === 'purchase' || i.kind === 'sale')) };
+    if (kind === 'sale' && hit.item.kind !== 'sale') return { available: false, checked: false, reason: `${hit.item.name} は販売品ではありません（区分を販売品にすると調べられます）` };
     const [c] = await ctx.inventory.market.check(ctx.tenantId, ctx.userId, [hit.item], new Date(), kind);
     return { available: true, untrusted: true, checked: true, item: marketView(hit.item.name, c!) };
   },
@@ -607,14 +775,17 @@ export const inventoryOrders: Tool = {
   helpText: '発注済み・入荷待ち・届いていない発注を確かめます',
   description: '発注の記録を返す。item を入れるとその品目の発注だけ、late を true にすると届く予定の日を過ぎた発注だけ。既定は閉じていない発注（発注前・承認待ち・入荷待ち・一部入荷）',
   args: { properties: { item: { type: 'string', description: '品目（品名・コード）' }, late: { type: 'boolean', description: '届いていない（遅れた）発注だけ' } } },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { orders: rArr(ORDER_RETURN, '発注（30 件まで）'), ...common('note', 'candidates') } },
   async invoke(args, ctx) {
     const inv = await inventoryOf(ctx);
     if (!inv) return UNAVAILABLE;
     let orders = await inv.service.orders(ctx.tenantId, { open: true });
     if (args['late'] === true) orders = orders.filter((o) => (o.overdueDays ?? 0) > 0);
     if (str(args['item'])) {
-      const hit = await resolveItem(inv.service, ctx.tenantId, str(args['item']).slice(0, 100));
-      if (!('item' in hit)) return { available: true, orders: [], candidates: hit.candidates.map((c) => c.name), note: '品目を 1 つに決められませんでした' };
+      const query = str(args['item']).slice(0, 100);
+      const hit = await resolveItem(inv.service, ctx.tenantId, query);
+      if (!('item' in hit)) return unresolved(query, hit.candidates);
       orders = orders.filter((o) => o.lines.some((l) => l.itemId === hit.item.id));
     }
     return { available: true, orders: orders.slice(0, 30).map(orderView), ...(orders.length === 0 ? { note: '閉じていない発注はありません' } : {}) };
