@@ -27,6 +27,7 @@ import { fileToText, outlineOf, splitParts } from '../files/to-text.js';
 const FULL_TEXT_LIMIT = 300_000;
 import { compareTexts } from '../files/compare.js';
 import { redlineDocx, type RedlineEdit } from '../files/redline.js';
+import { common, opt, rArr, rNum, rObj, rStr } from './returns.js';
 
 const str = (v: unknown, fallback = '') => (typeof v === 'string' ? v : fallback);
 
@@ -51,6 +52,8 @@ export const fileReadText: Tool = {
   helpText: '渡されたファイル（PDF・Word・Excel・CSV・画像・録音）から文字を読み取ります。録音は文字に起こします',
   description: '渡されたファイルを、形式によらず文字として読む。録音（MP3・M4A・WAV）は話者と時刻つきの文字起こしにして返す（長い録音は数分かかる）。長い文書は部分（part）に分けて返す。parts が 2 以上なら、outline（条の見出しとその部分の番号）を見て、part を変えて続きを読む',
   args: { properties: { fileId: { type: 'string', description: 'ファイルの ID' }, part: { type: 'number', description: '読む部分の番号（1 から。省略すると 1）' } }, required: ['fileId'] },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { ...common('untrusted', 'note'), file: rStr('ファイルの名前', { label: true }), text: rStr('中身の文（長いときはその部分）', { external: true }), part: opt(rNum('いまの部分の番号（1 から）')), parts: opt(rNum('部分の数')), outline: opt(rArr(rObj({ heading: rStr('見出し（条など）'), part: rNum('その見出しがある部分') }, '見出し'), '部分ごとの見出し')) } },
   async invoke(args, ctx) {
     // 読めるのは依頼者本人のファイルだけ（仕様書 第9.4.1節）。長い文書は部分に分けて返す（第28.15節）
     const r = await fileToText(ctx.repo, ctx.files, ctx.tenantId, str(args['fileId']), ctx.userId, ctx.ocr, { limit: FULL_TEXT_LIMIT, ...(ctx.transcribe ? { transcribe: ctx.transcribe } : {}) });

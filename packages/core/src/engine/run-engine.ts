@@ -29,6 +29,7 @@ import { ConnectorUnavailableError, type WorkspaceConnector } from '../connector
 import type { FileStore } from '../files/store.js';
 import type { ResearchProvider } from '../research/provider.js';
 import { silentLogger, type Logger } from '../log/logger.js';
+import { checkToolReturns } from '../tools/returns.js';
 import { ApprovalForbiddenError, RunNotResumableError } from './errors.js';
 import { standardMinutes, stepLabel } from '../agents/index.js';
 import { describeCall } from './describe-call.js';
@@ -1639,6 +1640,11 @@ export class RunEngine {
         runId: run.id, tenantId: run.tenantId, tool: call.name, kind: err.kind,
       });
       out = { source: connector.sourceFor(run.tenantId), available: false, reason: `取得できませんでした: ${err.message}` };
+    }
+    // 返したものが約束（returns）と合うかを確かめる。本番では止めず、道具の名前と項目の道筋だけを記録する（第54.4.2節、Q-459）
+    if (tool.returns) {
+      const mismatch = checkToolReturns(tool.returns, out);
+      if (mismatch.length > 0) this.log.warn('道具が約束と違う形で返しました', { runId: run.id, tenantId: run.tenantId, tool: call.name, mismatch: mismatch.slice(0, 10) });
     }
     await repo.appendAudit({
       id: randomUUID(), tenantId: run.tenantId, actorType: 'agent', actorId: def.id,

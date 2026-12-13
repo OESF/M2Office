@@ -11,6 +11,7 @@ import { SLIDE_DECK_SHARING_LABEL, SLIDE_THEME_PREFIX, type SlideDeckSummary } f
 import type { Tool, ToolContext } from './registry.js';
 import { HAND_EDIT_GRACE_MS, draftLinks, type SlideDeck } from '../slides/decks.js';
 import { SlideThemeUnavailableError } from '../slides/theme.js';
+import { common, rBool, rStr } from './returns.js';
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 const S = (description: string) => ({ type: 'string' as const, description });
@@ -194,10 +195,12 @@ export const docsGet: Tool = {
   description: '前に作った文書の本文（Markdown）・頼み・共有の範囲を返す。直す頼みのときは、この本文を頼みの分だけ直して docs.draft に draftId と一緒に渡す',
   args: { properties: { draftId: S('文書の ID（docs.list の id）') }, required: ['draftId'] },
   google: { scope: 'drive.file', level: 'non-sensitive' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { draftId: rStr('文書の ID'), title: rStr('題名', { label: true }), sharing: rStr('共有の範囲（会社で共有・自分だけ）'), request: rStr('作ったときの頼み'), mine: rBool('本人が作ったものか'), body: rStr('本文（Markdown）'), ...common('note') } },
   async invoke(args, ctx) {
-    if (!ctx.slideDecks) return { error: '作った文書を読めません' };
+    if (!ctx.slideDecks) return { available: false, reason: '作った文書を読めません' };
     const d = await ctx.slideDecks.get(who(ctx), str(args['draftId']));
-    if (!d || d.kind !== 'doc') return { error: '文書が見つかりません' };
+    if (!d || d.kind !== 'doc') return { available: false, reason: '文書が見つかりません' };
     return {
       draftId: d.id, title: d.title, sharing: SLIDE_DECK_SHARING_LABEL[d.sharing], request: d.request, mine: d.userId === ctx.userId, body: d.body ?? '',
       ...(d.userId === ctx.userId ? {} : { note: 'ほかの人の文書は直せません。直したいときは、この本文で新しく作ってください（draftId を渡さない）' }),

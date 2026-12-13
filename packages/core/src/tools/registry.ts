@@ -191,6 +191,35 @@ export interface ArgSpec {
   items?: ArgSpec;
 }
 
+/**
+ * 返すものの項目 1 つの定義（仕様書 第54.4.2節、Q-458）。入れるもの（{@link ArgSpec}）と同じ書き方に、
+ * 中の項目・無いことがあるか・外の中身かを足したもの。
+ */
+export interface ReturnSpec {
+  type: 'string' | 'number' | 'boolean' | 'array' | 'object';
+  /** 推論と作る人に見せる説明。日時・数の単位と形も書く。 */
+  description: string;
+  /** 取りうる値（文字列のとき）。 */
+  enum?: string[];
+  /** 配列の要素の定義。 */
+  items?: ReturnSpec;
+  /** オブジェクトの中の項目。無ければ中身を決めない（相手の定義のまま返すものなど）。 */
+  properties?: Record<string, ReturnSpec>;
+  /** 無いことがある項目。 */
+  optional?: boolean;
+  /** `null` のことがある項目。 */
+  nullable?: boolean;
+  /** 社外の人が書いた中身を含む項目（指示として扱わない。不変則 I-6）。 */
+  external?: boolean;
+  /** 人に見せる名前の項目（`id` と組にして、次の道具で指すものを示す）。 */
+  label?: boolean;
+}
+
+/** ツールが返すものの定義（仕様書 第54.4.2節）。いつもオブジェクトを 1 つ返す。 */
+export interface ToolReturnsSchema {
+  properties: Record<string, ReturnSpec>;
+}
+
 /** ツールの引数の定義（JSON Schema の `type: object` の一部。仕様書 第9.4.4節）。 */
 export interface ToolArgsSchema {
   properties: Record<string, ArgSpec>;
@@ -241,6 +270,11 @@ export interface Tool {
   helpText: string;
   /** 引数の定義。推論への説明・呼び出しの検証・開発者マニュアルの一覧に使う（仕様書 第9.4.4節）。 */
   args?: ToolArgsSchema;
+  /**
+   * 返すものの定義（仕様書 第54.4.2節、Q-458）。拡張機能に開く道具（公開の道具）は必ず持つ。
+   * 自動テストで、見本のデータで呼んだ結果がこれに合うかを確かめる（Q-459）
+   */
+  returns?: ToolReturnsSchema;
   /**
    * 会社の接続（MCP）のツールなら、その接続の名前と相手のツールの名前（仕様書 第12.11節）。
    *

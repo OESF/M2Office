@@ -45,6 +45,7 @@ import { WEB_REVIEW_TOOLS } from '../web-review/tools.js';
 import { HR_TOOLS } from '../hr/tools.js';
 import { KNOWLEDGE_CATEGORY_LABEL, KNOWLEDGE_PRIORITY_NOTE, rewriteNote } from '../knowledge/search.js';
 import { approvedArtifact, jstDate } from './approved-artifact.js';
+import { common, opt, rArr, rNum, rObj, rStr } from './returns.js';
 
 /**
  * 組織知識を検索する。関係の深い節（条など）を、出典を伴って返す（仕様書 第11.7.4節）。
@@ -58,6 +59,8 @@ export const knowledgeSearch: Tool = {
   helpText: '社内の知識（規程・議事録など）を調べます。区画の外の人には区画内の文書を見せません',
   description: '組織知識を検索し、関係の深い節（条など）を出典つきで返す。出典は citation をそのまま示す',
   args: { properties: { query: { type: 'string', description: '調べる言葉' } }, required: ['query'] },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { query: rStr('探した言葉'), hits: rArr(rObj({ kind: rStr('種類（社内規程・議事録・秘書が学んだこと など）'), citation: rStr('出典（文書名 › 見出しの経路）', { label: true }), title: rStr('文書の題名'), heading: rStr('節の見出し（無ければ空）'), source: rStr('登録したときの出典（リンク・ファイル名など）'), body: rStr('節の本文'), foundBy: opt(rStr('言葉が合わず、意味で見つけたときの印')) }, '見つけた節'), '見つけた節（関係の深い順）'), found: rNum('見つけた節の数'), priority: opt(rStr('食い違ったときの従い方')), rewrites: rArr(rObj({ from: rStr('もとの言葉'), to: rArr(rStr('読み替えた言葉'), '読み替えた言葉') }, '読み替え'), '言い換えで読み替えた言葉'), ...common('note') } },
   async invoke(args, ctx) {
     const query = String(args['query'] ?? '');
     // 言い換えは秘書が考える（第11.7.7.0節）

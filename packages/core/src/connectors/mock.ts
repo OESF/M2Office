@@ -119,12 +119,12 @@ export class MockWorkspaceConnector implements WorkspaceConnector {
       return this.mails(p)
         .filter((m) => Date.parse(m.receivedAt) >= since)
         .slice(0, opts.limit ?? 20)
-        .map(({ body: _body, ...summary }) => summary);
+        .map(({ body: _body, html: _html, ...summary }) => summary);
     },
     unread: async (p: ConnectorPrincipal, opts: { limit?: number; since?: string }) => {
       const since = opts.since ? Date.parse(opts.since) : 0;
       const unread = this.mails(p).filter((m) => m.unread && Date.parse(m.receivedAt) >= since)
-        .map(({ body: _body, ...summary }) => summary);
+        .map(({ body: _body, html: _html, ...summary }) => summary);
       return { total: unread.length, more: false, items: unread.slice(0, opts.limit ?? 5) };
     },
     get: async (p: ConnectorPrincipal, id: string) =>
@@ -159,7 +159,7 @@ export class MockWorkspaceConnector implements WorkspaceConnector {
       return this.mails(p)
         .filter((m) => words.every((w) => `${m.from} ${m.subject} ${m.body}`.includes(w)))
         .slice(0, q.limit ?? 20)
-        .map(({ body: _body, ...summary }) => summary);
+        .map(({ body: _body, html: _html, ...summary }) => summary);
     },
     send: async (
       p: ConnectorPrincipal,

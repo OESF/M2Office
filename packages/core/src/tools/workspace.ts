@@ -18,6 +18,7 @@ import { addDays, jst, ymd } from '../connectors/mock.js';
 import { ConnectorUnavailableError } from '../connectors/types.js';
 import { audienceOf } from './google.js';
 import { reachNotes, resolveGroupSpace } from '../chat/group-share.js';
+import { BUSY_SLOT, CALENDAR_EVENT, MAIL_MESSAGE, TASK_ITEM, common, opt, rArr, rBool, rObj, rStr } from './returns.js';
 
 const principal = (ctx: ToolContext) => ({ tenantId: ctx.tenantId, userId: ctx.userId });
 const str = (v: unknown, fallback = '') => (typeof v === 'string' ? v : fallback);
@@ -89,6 +90,8 @@ export const gmailGet: Tool = {
   description: 'メールを 1 通、本文つきで取得する',
   args: { properties: { id: { type: 'string', description: 'メールの ID' } }, required: ['id'] },
   google: { scope: 'gmail.readonly', level: 'restricted' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { ...common('untrusted'), mail: MAIL_MESSAGE } },
   async invoke(args, ctx) {
     const mail = await ctx.connector.mail.get(principal(ctx), str(args['id']));
     if (!mail) return { source: ctx.connector.sourceFor(ctx.tenantId), available: false, reason: 'メールが見つかりません' };
@@ -111,6 +114,8 @@ export const gmailCreateDraft: Tool = {
   description: '返信の下書きを作る（送信はしない）',
   args: { properties: { replyTo: { type: 'string', description: '返信するメールの ID（任意）' }, to: { type: 'string', description: '宛先（返信のときは省略可。元のメールの差出人になる）' }, subject: { type: 'string', description: '件名' }, body: { type: 'string', description: '本文' } }, required: ['subject', 'body'] },
   google: { scope: 'gmail.compose', level: 'restricted' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { draftId: rStr('下書きの ID'), sent: rBool('いつも false（送っていない）') } },
   async invoke(args, ctx) {
     const res = await ctx.connector.mail.createDraft(principal(ctx), {
       replyTo: str(args['replyTo']) || null,
@@ -135,6 +140,8 @@ export const calendarList: Tool = {
   description: '期間内の予定を一覧する（既定は今日から 7 日間）',
   args: { properties: { from: { type: 'string', description: '期間の始まり（ISO 形式。既定は今日）' }, to: { type: 'string', description: '期間の終わり（既定は 7 日後）' } } },
   google: { scope: 'calendar.readonly', level: 'sensitive' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { from: rStr('期間の始まり（ISO 8601）'), to: rStr('期間の終わり（ISO 8601）'), ...common('count'), items: rArr(CALENDAR_EVENT, '予定') } },
   async invoke(args, ctx) {
     const today = ymd(new Date());
     const from = str(args['from']) || jst(today, 0);
@@ -157,6 +164,8 @@ export const calendarFreeBusy: Tool = {
   description: '参加者の埋まっている時間帯を取得する',
   args: { properties: { emails: { type: 'array', description: '参加者のメールアドレス', items: { type: 'string', description: '要素' } }, from: { type: 'string', description: '期間の始まり（任意）' }, to: { type: 'string', description: '期間の終わり（任意）' } }, required: ['emails'] },
   google: { scope: 'calendar.readonly', level: 'sensitive' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { from: rStr('期間の始まり（ISO 8601）'), to: rStr('期間の終わり（ISO 8601）'), busy: rArr(BUSY_SLOT, '埋まっている時間帯'), companyClosed: opt(rArr(rObj({ date: rStr('日付（YYYY-MM-DD）'), reason: rStr('休みの理由') }, '休みの日'), '期間の中の、会社の営業日でない日')), closedNote: opt(rStr('休みの日の扱いの知らせ')), unknown: opt(rArr(rStr('メールアドレス'), '予定を見られなかった人')), ...common('note') } },
   async invoke(args, ctx) {
     const emails = Array.isArray(args['emails']) ? args['emails'].map(String) : [];
     if (emails.length === 0) {
@@ -200,6 +209,8 @@ export const calendarCreate: Tool = {
     const attendees = Array.isArray(args['attendees']) ? args['attendees'].map(String) : [];
     return { kind: 'ready', args, audience: await audienceOf(ctx, attendees) };
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { eventId: rStr('作った予定の ID'), room: opt(rObj({ booked: opt(rStr('取った会議室の名前')), note: opt(rStr('会議室を取れなかった理由')) }, '会議室も頼んだときの結果')) } },
   async invoke(args, ctx) {
     const attendees = Array.isArray(args['attendees']) ? args['attendees'].map(String) : [];
     const res = await ctx.connector.calendar.create(principal(ctx), {
@@ -249,6 +260,8 @@ export const tasksList: Tool = {
   description: '未完了のタスクを一覧する',
   args: { properties: {} },
   google: { scope: 'tasks', level: 'sensitive' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { ...common('count'), items: rArr(TASK_ITEM, '未完了の ToDo') } },
   async invoke(_args, ctx) {
     const items = await ctx.connector.tasks.list(principal(ctx), {});
     return { source: ctx.connector.sourceFor(ctx.tenantId), count: items.length, items };
@@ -264,6 +277,8 @@ export const tasksCreate: Tool = {
   description: 'ToDo を起票する',
   args: { properties: { title: { type: 'string', description: 'ToDo の題名' }, due: { type: 'string', description: '期限（YYYY-MM-DD。任意）' } }, required: ['title'] },
   google: { scope: 'tasks', level: 'sensitive' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { created: rBool('作れたか'), taskId: rStr('作った ToDo の ID'), title: rStr('題名', { label: true }) } },
   async invoke(args, ctx) {
     const res = await ctx.connector.tasks.create(principal(ctx), {
       title: str(args['title'], '無題のタスク'),
@@ -323,6 +338,8 @@ export const chatPost: Tool = {
       return { kind: 'unchecked', reason: err instanceof Error ? err.message : '確かめられませんでした' };
     }
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { posted: rBool('投稿できたか'), messageId: rStr('投稿の ID') } },
   async invoke(args, ctx) {
     const res = await ctx.connector.chat.post(principal(ctx), {
       space: str(args['space'], 'general'),
@@ -352,6 +369,8 @@ export const notificationSend: Tool = {
   helpText: '依頼した本人にだけお知らせを届けます。他の人には送りません',
   description: '依頼者本人へ通知する（宛先は指定できない）',
   args: { properties: { kind: { type: 'string', description: '種類', enum: ['brief', 'run'] }, title: { type: 'string', description: '題名' }, body: { type: 'string', description: '本文' } }, required: ['title', 'body'] },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { sent: rBool('届けたか。false なら理由は reason'), notificationId: opt(rStr('知らせの ID')) } },
   async invoke(args, ctx) {
     const attempted = RECIPIENT_KEYS.filter((k) => k in args);
     if (attempted.length > 0) {

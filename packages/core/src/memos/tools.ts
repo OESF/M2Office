@@ -8,8 +8,22 @@ import type { MemoState } from '@m2office/shared';
 import type { Tool } from '../tools/registry.js';
 import type { MemoAction } from './service.js';
 import { memoTimeText } from './read.js';
+import { opt, rArr, rBool, rObj, rStr } from '../tools/returns.js';
 
 /** ツールに返すメモの形（時刻は本人の時間帯の言い方も添える）。 */
+/** メモ 1 件の返し方（{@link view}。仕様書 第54.4.2節）。 */
+const MEMO_VIEW = rObj({
+  id: rStr('メモの ID（memo.update に渡す）'),
+  text: rStr('残したこと', { label: true }),
+  kind: rStr('種類（todo はやること、note は覚え書き）', { enum: ['todo', 'note'] }),
+  state: rStr('状態', { enum: ['open', 'done', 'cancelled'] }),
+  remindAt: rStr('知らせる日時（ISO 8601）', { nullable: true }),
+  remindText: rStr('知らせる日時の言い方（「明日 9:00」など）', { nullable: true }),
+  dueAt: rStr('期限（ISO 8601）', { nullable: true }),
+  dueText: rStr('期限の言い方', { nullable: true }),
+  overdue: rBool('期限を過ぎているか'),
+}, 'メモ 1 件');
+
 function view(m: { id: string; text: string; kind: string; remindAt: string | null; dueAt: string | null; state: string }, now: Date, tz: string) {
   return {
     id: m.id, text: m.text, kind: m.kind, state: m.state,
@@ -42,8 +56,10 @@ export const memoAdd: Tool = {
     },
     required: ['text'],
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { added: rBool('残せたか。false なら理由は reason'), memo: opt(MEMO_VIEW) } },
   async invoke(args, ctx) {
-    if (!ctx.memos) return { added: false, note: 'メモを残せませんでした' };
+    if (!ctx.memos) return { added: false, reason: 'メモを残せませんでした' };
     const m = await ctx.memos.add(ctx.tenantId, ctx.userId, {
       text: String(args['text'] ?? ''), kind: args['kind'] === 'note' ? 'note' : 'todo',
       remindAt: typeof args['remindAt'] === 'string' ? args['remindAt'] : null,
@@ -74,8 +90,10 @@ export const memoList: Tool = {
       state: { type: 'string', description: '状態（省けば残っているもの）', enum: ['open', 'done', 'cancelled'] },
     },
   },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { memos: opt(rArr(MEMO_VIEW, '探したメモ')), overdue: opt(rArr(MEMO_VIEW, '期限を過ぎたもの')), today: opt(rArr(MEMO_VIEW, '今日のもの')), upcoming: opt(rArr(MEMO_VIEW, 'これからのもの（10 件まで）')), untimed: opt(rArr(MEMO_VIEW, '日時の無いもの（10 件まで）')) } },
   async invoke(args, ctx) {
-    if (!ctx.memos) return { available: false, note: 'メモを読めませんでした' };
+    if (!ctx.memos) return { available: false, reason: 'メモを読めませんでした' };
     const now = new Date();
     const query = typeof args['query'] === 'string' ? args['query'].trim() : '';
     const state = ['open', 'done', 'cancelled'].includes(String(args['state'])) ? String(args['state']) as MemoState : null;

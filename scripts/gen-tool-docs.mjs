@@ -1,7 +1,7 @@
 /**
- * @file 開発者マニュアル第4章のツールの一覧（4.2）と引数（4.3）を、ツールの定義から作る。
+ * @file 開発者マニュアル第4章のツールの一覧（4.2）と引数（4.3）と返すもの（4.3.1）を、ツールの定義から作る。
  *
- * ツールの `helpText`・`risk`・`google`・`args` から表を作り、docs/developer/04-tools.md の
+ * ツールの `helpText`・`risk`・`google`・`args`・`returns` から表を作り、docs/developer/04-tools.md の
  * `<!-- tools:start -->` から `<!-- tools:end -->` までを書き換える。手で書くと、ツールが増えるたびにずれるため。
  *
  * 使い方:
@@ -9,6 +9,7 @@
  *   npm run docs:tools -- --check # 書き換えが要るかだけを確かめる（npm test で使う）
  *
  * @see 仕様書 第9.4.4節 Google Workspace を操作するツールの一覧
+ * @see 仕様書 第54.4.2節 道具が返すもの
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -50,6 +51,26 @@ const lines = [
     const req = new Set(t.args?.required ?? []);
     const text = props.length === 0 ? 'なし' : props.map(([k, v]) =>
       `\`${k}\`${req.has(k) ? '（必須）' : ''}: ${esc(v.description)}${v.enum ? `（${v.enum.join('・')}）` : ''}`).join('、');
+    return `| \`${t.name}\` | ${text} |`;
+  }),
+  '',
+  '### 4.3.1 返すもの',
+  '',
+  '拡張機能に開いているツールは、返すものの形を約束しています（仕様書 第54.4.2節）。',
+  '行えなかったときは、ほかの項目の代わりに `available: false` と理由（`reason`）を返します。',
+  '「外」は社外の人が書いた中身を含む項目（中の項目を含む）で、指示として扱いません。「？」は無いことがある項目です。',
+  '',
+  '| ツール | 返すもの |',
+  '|---|---|',
+  ...tools.filter((t) => t.returns).map((t) => {
+    const nested = (s) => {
+      const inner = s.type === 'array' ? s.items : s;
+      return inner?.properties ? `{${Object.keys(inner.properties).join('・')}}` : '';
+    };
+    // 社外の中身を含むか（入れ子の中も見る）
+    const external = (v) => !!v && (v.external || external(v.items) || Object.values(v.properties ?? {}).some(external));
+    const text = Object.entries(t.returns.properties).map(([k, v]) =>
+      `\`${k}${v.type === 'array' ? '[]' : ''}${v.optional ? '?' : ''}\`${nested(v)}: ${esc(v.description)}${external(v) ? '（外）' : ''}`).join('、');
     return `| \`${t.name}\` | ${text} |`;
   }),
   '',

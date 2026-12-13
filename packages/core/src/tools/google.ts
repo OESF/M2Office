@@ -16,6 +16,7 @@ import type { PreparedCall, Tool, ToolContext } from './registry.js';
 import type { MailAttachment } from '../connectors/types.js';
 import { approvedArtifact, jstDate } from './approved-artifact.js';
 import { gmailThreadUrl } from '../mail/service.js';
+import { DIRECTORY_PERSON, DRIVE_FILE, MAIL_SUMMARY, common, opt, rArr, rBool, rNum, rObj, rStr } from './returns.js';
 
 const principal = (ctx: ToolContext) => ({ tenantId: ctx.tenantId, userId: ctx.userId });
 const str = (v: unknown, fallback = '') => (typeof v === 'string' ? v.trim() : fallback);
@@ -38,6 +39,8 @@ export const gmailSearch: Tool = {
   description: '検索の条件（Gmail の検索の書き方。例: from:sato 見積）でメールを探す。本文は返さない。url は Gmail でそのメールを開くリンク（答えに添える）',
   args: { properties: { query: S('検索の条件'), limit: N('件数（既定 20）') }, required: ['query'] },
   google: { scope: 'gmail.readonly', level: 'restricted' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { ...common('count'), items: rArr(rObj({ ...MAIL_SUMMARY.properties!, url: rStr('本人が Gmail で開くリンク') }, '見つけたメール'), '見つけたメール（新しい順）') } },
   async invoke(args, ctx) {
     const items = await ctx.connector.mail.search(principal(ctx), {
       query: str(args['query']), limit: Math.min(Number(args['limit'] ?? 20) || 20, 100),
@@ -69,6 +72,8 @@ export const gmailSend: Tool = {
     required: ['to', 'subject', 'body'],
   },
   google: { scope: 'gmail.send', level: 'sensitive' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { sent: rBool('送れたか。false なら理由は reason'), messageId: opt(rStr('送ったメールの ID')), threadId: opt(rStr('スレッドの ID')), attached: opt(rArr(rStr('ファイルの名前'), '添えたファイル')) } },
   async invoke(args, ctx) {
     const to = list(args['to']);
     if (to.length === 0) return { source: ctx.connector.sourceFor(ctx.tenantId), sent: false, reason: '宛先がありません' };
@@ -123,6 +128,8 @@ export const calendarUpdate: Tool = {
     required: ['eventId'],
   },
   google: { scope: 'calendar.events', level: 'sensitive' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { updated: rBool('直せたか。false なら理由は reason'), eventId: opt(rStr('直した予定の ID')) } },
   async invoke(args, ctx) {
     const res = await ctx.connector.calendar.update(principal(ctx), {
       eventId: str(args['eventId']),
@@ -165,6 +172,8 @@ export const tasksComplete: Tool = {
   description: 'ToDo を完了にする',
   args: { properties: { taskId: S('ToDo の ID') }, required: ['taskId'] },
   google: { scope: 'tasks', level: 'sensitive' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { completed: rBool('済みにできたか。false なら理由は reason'), taskId: opt(rStr('済みにした ToDo の ID')) } },
   async invoke(args, ctx) {
     const res = await ctx.connector.tasks.complete(principal(ctx), { taskId: str(args['taskId']) });
     return res ? { source: ctx.connector.sourceFor(ctx.tenantId), completed: true, ...res } : { source: ctx.connector.sourceFor(ctx.tenantId), completed: false, reason: 'ToDo が見つかりません' };
@@ -184,6 +193,8 @@ export const driveSearch: Tool = {
   description: 'ドライブのファイルを名前で探す（M2Office が作った・利用者が選んだファイルだけ）',
   args: { properties: { query: S('名前に含まれる言葉（空ならすべて）'), limit: N('件数（既定 20）') } },
   google: { scope: 'drive.file', level: 'non-sensitive' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { ...common('count'), items: rArr(DRIVE_FILE, '見つけたファイル') } },
   async invoke(args, ctx) {
     const items = await ctx.connector.drive.search(principal(ctx), { query: str(args['query']), limit: Math.min(Number(args['limit'] ?? 20) || 20, 100) });
     return { source: ctx.connector.sourceFor(ctx.tenantId), count: items.length, items };
@@ -206,6 +217,8 @@ export const driveRead: Tool = {
   description: 'ドライブのファイルの中身を文字で読む（ドキュメント・スプレッドシート・スライド・PDF）',
   args: { properties: { fileId: S('ファイルの ID') }, required: ['fileId'] },
   google: { scope: 'drive.file', level: 'non-sensitive' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { ...common('untrusted', 'truncated'), file: DRIVE_FILE, text: rStr('中身の文', { external: true }) } },
   async invoke(args, ctx) {
     const res = await ctx.connector.drive.read(principal(ctx), str(args['fileId']));
     if (!res) return { source: ctx.connector.sourceFor(ctx.tenantId), available: false, reason: 'ファイルが見つからないか、読めません' };
@@ -257,6 +270,8 @@ export const docsCreate: Tool = {
     },
   },
   google: { scope: 'drive.file', level: 'non-sensitive' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { created: rBool('作れたか。false なら理由は reason'), file: opt(DRIVE_FILE), fromArtifact: opt(rStr('もとにした成果物の ID')), title: opt(rStr('作ろうとした題名')) } },
   async invoke(args, ctx) {
     const source = ctx.connector.sourceFor(ctx.tenantId);
     const artifactId = str(args['artifactId']);
@@ -302,6 +317,8 @@ export const docsAppend: Tool = {
   description: 'M2Office が作った Google ドキュメントの末尾に追記する',
   args: { properties: { documentId: S('文書の ID'), text: S('追記する文') }, required: ['documentId', 'text'] },
   google: { scope: 'drive.file', level: 'non-sensitive' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { appended: rBool('書き足せたか。false なら理由は reason'), documentId: opt(rStr('書き足した文書の ID')) } },
   async invoke(args, ctx) {
     const res = await ctx.connector.docs.append(principal(ctx), { documentId: str(args['documentId']), text: str(args['text']) });
     return res ? { source: ctx.connector.sourceFor(ctx.tenantId), appended: true, ...res } : { source: ctx.connector.sourceFor(ctx.tenantId), appended: false, reason: 'M2Office で作った文書が見つかりません' };
@@ -320,6 +337,8 @@ export const sheetsCreate: Tool = {
     required: ['title', 'columns'],
   },
   google: { scope: 'drive.file', level: 'non-sensitive' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { created: rBool('作れたか'), file: DRIVE_FILE } },
   async invoke(args, ctx) {
     const file = await ctx.connector.sheets.create(principal(ctx), {
       title: str(args['title']), columns: list(args['columns']), rows: rows(args['rows']), folderId: str(args['folderId']) || null,
@@ -341,6 +360,8 @@ export const sheetsRead: Tool = {
   description: 'Google スプレッドシートの値を読む（1 行目は見出し）',
   args: { properties: { spreadsheetId: S('スプレッドシートの ID'), maxRows: N('読む行数の上限（既定 500）') }, required: ['spreadsheetId'] },
   google: { scope: 'drive.file', level: 'non-sensitive' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { ...common('untrusted'), file: DRIVE_FILE, columns: rArr(rStr('見出し', { external: true }), '1 行目の見出し'), rows: rArr(rArr(rStr('値', { external: true }), '1 行'), '2 行目から後の行') } },
   async invoke(args, ctx) {
     const res = await ctx.connector.sheets.read(principal(ctx), {
       spreadsheetId: str(args['spreadsheetId']), maxRows: Math.min(Number(args['maxRows'] ?? 500) || 500, 5000),
@@ -364,6 +385,8 @@ export const sheetsAppend: Tool = {
   description: 'M2Office が作った Google スプレッドシートの末尾に行を足す',
   args: { properties: { spreadsheetId: S('スプレッドシートの ID'), rows: { type: 'array', description: '足す行の配列（各行は値の配列）' } }, required: ['spreadsheetId', 'rows'] },
   google: { scope: 'drive.file', level: 'non-sensitive' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { appended: rNum('足した行の数。0 なら理由は reason') } },
   async invoke(args, ctx) {
     const r = rows(args['rows']);
     if (r.length === 0) return { source: ctx.connector.sourceFor(ctx.tenantId), appended: 0, reason: '足す行がありません' };
@@ -492,6 +515,8 @@ export const directorySearch: Tool = {
   description: '社内の人（名前・メール・部署・役職）を探す。社外の連絡先は探さない',
   args: { properties: { query: S('名前・メール・部署に含まれる言葉'), limit: N('件数（既定 20）') }, required: ['query'] },
   google: { scope: 'directory.readonly', level: 'sensitive' },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: { properties: { ...common('count'), people: rArr(DIRECTORY_PERSON, '見つけた社内の人') } },
   async invoke(args, ctx) {
     const people = await ctx.connector.directory.search(principal(ctx), { query: str(args['query']), limit: Math.min(Number(args['limit'] ?? 20) || 20, 100) });
     return { source: ctx.connector.sourceFor(ctx.tenantId), count: people.length, people };

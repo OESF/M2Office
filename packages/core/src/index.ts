@@ -147,7 +147,8 @@ export * from './help/index.js';
 export * from './extensions/index.js';
 
 export { ToolRegistry, validateToolArgs, toolGoogleScopes } from './tools/registry.js';
-export type { Tool, ToolContext, ArgSpec, ToolArgsSchema, GoogleScope, GoogleScopeLevel } from './tools/registry.js';
+export type { Tool, ToolContext, ArgSpec, ToolArgsSchema, ReturnSpec, ToolReturnsSchema, GoogleScope, GoogleScopeLevel } from './tools/registry.js';
+export { checkToolReturns, describeReturns, COMMON_RETURNS } from './tools/returns.js';
 export { BUILTIN_TOOLS } from './tools/builtin.js';
 export { quoteTotals, quoteItemKey, quoteItemAmount, quoteMarkdown, QUOTE_TOOLS, QUOTE_VALID_DAYS } from './tools/quote.js';
 export { readQuoteSample, type QuoteSampleKind } from './files/quote-sample.js';

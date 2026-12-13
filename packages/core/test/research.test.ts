@@ -327,7 +327,8 @@ test('web.research: 見本の調査は、見本であることを明示して返
   assert.equal(out['source'], 'mock');
   assert.match(String(out['text']), /実際には調べていません/);
   const none = await registry.get('web.research')!.invoke({ topic: 'x' }, { ...ctx(), research: undefined }) as Record<string, unknown>;
-  assert.match(String(none['error']), /^取得できませんでした/);
+  assert.equal(none['available'], false);
+  assert.match(String(none['reason']), /^取得できませんでした/);
 });
 
 test('権限区画に属する業務では web.research を使えない', () => {
