@@ -224,7 +224,7 @@ export const sheetRender: Tool = {
           (Array.isArray(r) ? r : []).map((v) =>
             v === null || typeof v === 'number' || typeof v === 'boolean' ? v : String(v)))
       : [];
-    if (columns.length === 0) return { created: false, reason: '列が指定されていません' };
+    if (columns.length === 0) return { created: false, available: false, reason: '列が指定されていません' };
     const bytes = await renderSheet(title, columns, rows, format);
     return { created: true, ...(await publish(ctx, `${title}.${format}`, format, bytes, title)) };
   },
@@ -353,7 +353,7 @@ export const pdfRender: Tool = {
         unitPrice: typeof o['unitPrice'] === 'number' ? o['unitPrice'] : null,
         amount: typeof o['amount'] === 'number' ? o['amount'] : null,
       }));
-    if (rows.length === 0) return { created: false, reason: '明細がありません' };
+    if (rows.length === 0) return { created: false, available: false, reason: '明細がありません' };
 
     // 会社の体裁（ロゴ・差出人・振込先・備考の定型文・印の欄。第15.2.2節）
     const style: InvoiceStyleInput = await loadInvoiceStyle(ctx);

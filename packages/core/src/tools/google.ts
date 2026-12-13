@@ -76,9 +76,9 @@ export const gmailSend: Tool = {
   returns: { properties: { sent: rBool('送れたか。false なら理由は reason'), messageId: opt(rStr('送ったメールの ID')), threadId: opt(rStr('スレッドの ID')), attached: opt(rArr(rStr('ファイルの名前'), '添えたファイル')) } },
   async invoke(args, ctx) {
     const to = list(args['to']);
-    if (to.length === 0) return { source: ctx.connector.sourceFor(ctx.tenantId), sent: false, reason: '宛先がありません' };
+    if (to.length === 0) return { source: ctx.connector.sourceFor(ctx.tenantId), sent: false, available: false, reason: '宛先がありません' };
     const attachments = await mailAttachments(ctx, list(args['attachments']));
-    if ('reason' in attachments) return { source: ctx.connector.sourceFor(ctx.tenantId), sent: false, reason: attachments.reason };
+    if ('reason' in attachments) return { source: ctx.connector.sourceFor(ctx.tenantId), sent: false, available: false, reason: attachments.reason };
     const res = await ctx.connector.mail.send(principal(ctx), {
       to, cc: list(args['cc']), subject: str(args['subject']), body: str(args['body']), replyTo: str(args['replyTo']) || null,
       ...(attachments.files.length ? { attachments: attachments.files } : {}),
@@ -136,7 +136,7 @@ export const calendarUpdate: Tool = {
       title: str(args['title']) || undefined, start: str(args['start']) || undefined, end: str(args['end']) || undefined,
       attendees: Array.isArray(args['attendees']) ? list(args['attendees']) : undefined,
     });
-    return res ? { source: ctx.connector.sourceFor(ctx.tenantId), updated: true, ...res } : { source: ctx.connector.sourceFor(ctx.tenantId), updated: false, reason: '予定が見つかりません' };
+    return res ? { source: ctx.connector.sourceFor(ctx.tenantId), updated: true, ...res } : { source: ctx.connector.sourceFor(ctx.tenantId), updated: false, available: false, reason: '予定が見つかりません' };
   },
 };
 
@@ -157,7 +157,7 @@ export const calendarCancel: Tool = {
   returns: { properties: { cancelled: rBool('取り消せたか。false なら理由は reason'), eventId: opt(rStr('取り消した予定の ID')) } },
   async invoke(args, ctx) {
     const res = await ctx.connector.calendar.cancel(principal(ctx), { eventId: str(args['eventId']) });
-    return res ? { source: ctx.connector.sourceFor(ctx.tenantId), cancelled: true, ...res } : { source: ctx.connector.sourceFor(ctx.tenantId), cancelled: false, reason: '予定が見つかりません' };
+    return res ? { source: ctx.connector.sourceFor(ctx.tenantId), cancelled: true, ...res } : { source: ctx.connector.sourceFor(ctx.tenantId), cancelled: false, available: false, reason: '予定が見つかりません' };
   },
 };
 
@@ -178,7 +178,7 @@ export const tasksComplete: Tool = {
   returns: { properties: { completed: rBool('済みにできたか。false なら理由は reason'), taskId: opt(rStr('済みにした ToDo の ID')) } },
   async invoke(args, ctx) {
     const res = await ctx.connector.tasks.complete(principal(ctx), { taskId: str(args['taskId']) });
-    return res ? { source: ctx.connector.sourceFor(ctx.tenantId), completed: true, ...res } : { source: ctx.connector.sourceFor(ctx.tenantId), completed: false, reason: 'ToDo が見つかりません' };
+    return res ? { source: ctx.connector.sourceFor(ctx.tenantId), completed: true, ...res } : { source: ctx.connector.sourceFor(ctx.tenantId), completed: false, available: false, reason: 'ToDo が見つかりません' };
   },
 };
 
@@ -281,13 +281,13 @@ export const docsCreate: Tool = {
     const source = ctx.connector.sourceFor(ctx.tenantId);
     const artifactId = str(args['artifactId']);
     if (!artifactId) {
-      if (!str(args['body'])) return { source, created: false, reason: '本文（body）か、成果物の ID（artifactId）を渡してください' };
+      if (!str(args['body'])) return { source, created: false, available: false, reason: '本文（body）か、成果物の ID（artifactId）を渡してください' };
       const folderId = str(args['folderId']) || (str(args['folderName']) ? await folderByName(ctx, str(args['folderName'])) : null);
       const file = await ctx.connector.docs.create(principal(ctx), { title: str(args['title']) || '無題の文書', body: str(args['body']), folderId });
       return { source, created: true, file };
     }
     const picked = await approvedArtifact(ctx, artifactId);
-    if ('reason' in picked) return { source, created: false, reason: `${picked.reason}。Google ドキュメントに保存しませんでした` };
+    if ('reason' in picked) return { source, created: false, available: false, reason: `${picked.reason}。Google ドキュメントに保存しませんでした` };
     const { artifact } = picked;
     const title = str(args['title']) || `${artifact.title}（${jstDate(artifact.createdAt)}）`;
     try {
@@ -296,7 +296,7 @@ export const docsCreate: Tool = {
       return { source, created: true, file, fromArtifact: artifact.id };
     } catch (err) {
       // 議事録は成果物と組織知識に残る。保存できなかったことを理由つきで返し、業務は止めない（仕様書 第9.5.2節）
-      return { source, created: false, title, reason: err instanceof Error ? err.message : '保存できませんでした' };
+      return { source, created: false, available: false, title, reason: err instanceof Error ? err.message : '保存できませんでした' };
     }
   },
 };
@@ -326,7 +326,7 @@ export const docsAppend: Tool = {
   returns: { properties: { appended: rBool('書き足せたか。false なら理由は reason'), documentId: opt(rStr('書き足した文書の ID')) } },
   async invoke(args, ctx) {
     const res = await ctx.connector.docs.append(principal(ctx), { documentId: str(args['documentId']), text: str(args['text']) });
-    return res ? { source: ctx.connector.sourceFor(ctx.tenantId), appended: true, ...res } : { source: ctx.connector.sourceFor(ctx.tenantId), appended: false, reason: 'M2Office で作った文書が見つかりません' };
+    return res ? { source: ctx.connector.sourceFor(ctx.tenantId), appended: true, ...res } : { source: ctx.connector.sourceFor(ctx.tenantId), appended: false, available: false, reason: 'M2Office で作った文書が見つかりません' };
   },
 };
 
@@ -391,12 +391,12 @@ export const sheetsAppend: Tool = {
   args: { properties: { spreadsheetId: S('スプレッドシートの ID'), rows: { type: 'array', description: '足す行の配列（各行は値の配列）' } }, required: ['spreadsheetId', 'rows'] },
   google: { scope: 'drive.file', level: 'non-sensitive' },
   /** 返すもの（仕様書 第54.4.2節）。 */
-  returns: { properties: { appended: rNum('足した行の数。0 なら理由は reason') } },
+  returns: { properties: { appended: rNum('足した行の数。行えなかったときは available が false で、理由は reason。足す行が無かっただけなら note'), ...common('note') } },
   async invoke(args, ctx) {
     const r = rows(args['rows']);
-    if (r.length === 0) return { source: ctx.connector.sourceFor(ctx.tenantId), appended: 0, reason: '足す行がありません' };
+    if (r.length === 0) return { source: ctx.connector.sourceFor(ctx.tenantId), appended: 0, note: '足す行がありませんでした' };
     const res = await ctx.connector.sheets.append(principal(ctx), { spreadsheetId: str(args['spreadsheetId']), rows: r });
-    return res ? { source: ctx.connector.sourceFor(ctx.tenantId), ...res } : { source: ctx.connector.sourceFor(ctx.tenantId), appended: 0, reason: 'M2Office で作ったスプレッドシートが見つかりません' };
+    return res ? { source: ctx.connector.sourceFor(ctx.tenantId), ...res } : { source: ctx.connector.sourceFor(ctx.tenantId), appended: 0, available: false, reason: 'M2Office で作ったスプレッドシートが見つかりません' };
   },
 };
 
@@ -429,12 +429,12 @@ export const driveShare: Tool = {
   returns: { properties: { shared: rBool('共有できたか。false なら理由は reason'), role: opt(rStr('役割', { enum: ['reader', 'commenter', 'writer'] })), roleLabel: opt(rStr('役割の言い方')), fileId: opt(rStr('共有したファイルの ID')), sharedWith: opt(rArr(rStr('メールアドレス'), '共有した相手')) } },
   async invoke(args, ctx) {
     const emails = list(args['emails']);
-    if (emails.length === 0) return { source: ctx.connector.sourceFor(ctx.tenantId), shared: false, reason: '共有する相手がいません' };
+    if (emails.length === 0) return { source: ctx.connector.sourceFor(ctx.tenantId), shared: false, available: false, reason: '共有する相手がいません' };
     const role = (['reader', 'commenter', 'writer'] as const).find((r) => r === args['role']) ?? 'reader';
     const res = await ctx.connector.drive.share(principal(ctx), { fileId: str(args['fileId']), emails, role });
     return res
       ? { source: ctx.connector.sourceFor(ctx.tenantId), shared: true, role, roleLabel: ROLE_LABEL[role], ...res }
-      : { source: ctx.connector.sourceFor(ctx.tenantId), shared: false, reason: 'M2Office で作ったファイルが見つかりません（それ以外のファイルは共有しません）' };
+      : { source: ctx.connector.sourceFor(ctx.tenantId), shared: false, available: false, reason: 'M2Office で作ったファイルが見つかりません（それ以外のファイルは共有しません）' };
   },
 };
 
@@ -503,11 +503,11 @@ export const driveShareCompany: Tool = {
   async invoke(args, ctx) {
     const source = ctx.connector.sourceFor(ctx.tenantId);
     const d = await companyDomain(ctx);
-    if ('reason' in d) return { source, shared: false, reason: d.reason };
+    if ('reason' in d) return { source, shared: false, available: false, reason: d.reason };
     const res = await ctx.connector.drive.shareWithDomain(principal(ctx), { fileId: str(args['fileId']), domain: d.domain });
     return res
       ? { source, shared: true, ...res }
-      : { source, shared: false, reason: 'M2Office で作ったファイルが見つかりません（それ以外のファイルは共有しません）' };
+      : { source, shared: false, available: false, reason: 'M2Office で作ったファイルが見つかりません（それ以外のファイルは共有しません）' };
   },
 };
 

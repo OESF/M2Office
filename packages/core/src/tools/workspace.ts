@@ -374,18 +374,18 @@ export const notificationSend: Tool = {
   description: '依頼者本人へ通知する（宛先は指定できない）',
   args: { properties: { kind: { type: 'string', description: '種類', enum: ['brief', 'run'] }, title: { type: 'string', description: '題名' }, body: { type: 'string', description: '本文' } }, required: ['title', 'body'] },
   /** 返すもの（仕様書 第54.4.2節）。 */
-  returns: { properties: { sent: rBool('届けたか。false なら理由は reason'), notificationId: opt(rStr('知らせの ID')) } },
+  returns: { properties: { sent: rBool('届けたか。行えなかったときは available が false で、理由は reason。本人が受け取らない種類なら note'), notificationId: opt(rStr('知らせの ID')), ...common('note') } },
   async invoke(args, ctx) {
     const attempted = RECIPIENT_KEYS.filter((k) => k in args);
     if (attempted.length > 0) {
-      return { sent: false, reason: `宛先は指定できません（本人のみ）: ${attempted.join(', ')}` };
+      return { sent: false, available: false, reason: `宛先は指定できません（本人のみ）: ${attempted.join(', ')}` };
     }
     const id = randomUUID();
     const kind = args['kind'] === 'brief' ? 'brief' : 'run';
     // 本人が受け取らないと決めた種類は届けない（仕様書 第6.5.5節）
     const prefs = await ctx.repo.getUserSettings(ctx.tenantId, ctx.userId);
     if (!prefs.notifications.kinds[kind]) {
-      return { sent: false, reason: '本人の設定により、この種類の通知は受け取りません' };
+      return { sent: false, note: '本人の設定により、この種類の通知は受け取りません' };
     }
     await ctx.repo.createNotification({
       id, tenantId: ctx.tenantId, userId: ctx.userId, kind,

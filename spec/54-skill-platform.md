@@ -283,6 +283,18 @@ S1（道具の約束）の下調べとして、組み込みの道具をすべて
 - `document.create` は、題名を受け取ったまま返していた（文字でないことがある）。文字にして返す
 - `slides.create` の共有の範囲は、ほかの作る道具と違い `company`・`private` で返す。名前と値は変えず、約束にそのまま書いた
 
+**書く道具の、行えなかったときの形をそろえた**（第 0.657.0 版）: 段 B2 で決めた形（第54.4.4節）に、段 A までの書く道具・送る道具をそろえた。行えなかったときは印を false にし、`available: false` と `reason` を付ける。印と理由だけでは、実行の記録が「行った」と読んでいた。
+
+| 道具 | 行えなかったとき |
+|---|---|
+| `docs.create`・`docs.append`・`sheets.append`・`tasks.complete`・`memo.add`・`memo.update` | 本文が無い・相手のファイル・ToDo・メモが見つからない・すること（`action`）が分からない |
+| `notification.send`・`gmail.send` | 宛先を指定しようとした・宛先が無い・添えるファイルを添えられない |
+| `calendar.update`・`calendar.cancel`・`drive.share`・`drive.share_company` | 予定・ファイルが見つからない・共有する相手がいない・会社のドメインが分からない |
+| `pdf.render`・`sheet.render` | 明細・列が無い |
+
+- **何もすることが無かっただけなら、失敗にしない**: `sheets.append` で足す行が無かったときと、`notification.send` で本人が受け取らない種類の知らせのときは、`available: false` を付けず、`note` に書く（前は `reason` に書いていた）。重複で何もしなかったとき（`duplicate`・`already`）と同じ扱い
+- 作った文書・表・スライドの道具と `docx.redline` は、段 A の書き起こしで `available: false` を付けていた。`calendar.create` の会議室の知らせ（`note`）は、予定を入れたうえでの知らせなので変えない
+
 #### 54.4.4 段 B で開く道具（第 0.648.0 版で決定、B1 を実装、第 0.649.0 版で B2 を、第 0.650.0 版で B3 を実装。Q-462〜Q-464）
 
 **この節で決めること**: 段 B（業務の道具）で、拡張機能に開く道具と、その順。第54.4.1節の段 B の群（業務の道具 125）と、第54.4.3節で段 B に回した `knowledge.register` を、1 つずつ実装と見比べて決めた（2026-12-13 に三浦さんが Q-462〜Q-464 を案 A とした）。
@@ -403,7 +415,7 @@ S1（道具の約束）の下調べとして、組み込みの道具をすべて
 
 **B2 の書き起こしで直したこと**:
 
-- **書く道具の、行えなかったときの形**: 印（`saved`・`recorded`・`done`・`created`・`updated` など）を false にし、`available: false` と `reason` も付ける。実行の記録（`failureOf`・`recordedCallFailure`）は `available: false` か `error` のときだけ失敗と読むので、印だけだと「行った」と記録されていた。`note`・`error` に入れていた理由は `reason` にした。重複で何もしなかったが失敗ではないとき（`duplicate`・`already`）には付けない。段 A の書く道具（印と理由だけ）は、まだこの形にそろえていない
+- **書く道具の、行えなかったときの形**: 印（`saved`・`recorded`・`done`・`created`・`updated` など）を false にし、`available: false` と `reason` も付ける。実行の記録（`failureOf`・`recordedCallFailure`）は `available: false` か `error` のときだけ失敗と読むので、印だけだと「行った」と記録されていた。`note`・`error` に入れていた理由は `reason` にした。重複で何もしなかったが失敗ではないとき（`duplicate`・`already`）には付けない。段 A までの書く道具（印と理由だけ）は、第 0.657.0 版でこの形にそろえた（第54.4.3節）
 - **ID で受け取る**（Q-464）: `contracts.update` に `contractId`、`members.points` に `memberId`、`subsidies.mark` に `subsidyId`、在庫の書く道具に `itemId`、`library.share` に `groupId` を足した。言葉の形は残し、言葉が必須だったものは必須を外した。どちらも無ければ行えなかったとして返す。販売の書類・受注・見積は、もとから番号と ID の両方を受け付けていたので、説明に「どの読む道具の結果の何を渡すか」を書いた
 - **候補をそろえた**: 在庫の `needsChoice` と名前だけの候補、契約・会員の `brief` の並びの候補、補助金・グループの名前だけの候補を、共通の `candidates`（`id` と `label`）にした。業務の定義は、候補の `label` を並べて尋ねるようにした
 - **黙って 1 つを選ばないようにした**（動きが変わる）: 言葉がいくつにも当たるときや、言葉が空のときに、最初の 1 件や唯一の 1 件に黙って書いていたものは、書かずに候補か理由を返す。在庫（品目が 1 つしかない会社で言葉が空のとき）・受注と書類（相手の注文番号がいくつもの受注に当たるとき）・ナレッジの共有（グループの名前が一部でいくつにも当たるとき）・補助金の印（言葉が空のとき）

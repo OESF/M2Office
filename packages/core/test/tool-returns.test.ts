@@ -4,6 +4,7 @@
  * - 拡張機能に開く道具（`BUILDER_TOOL_CATALOG`）は、どれも返すものの定義を持つ（段 A で足した 29 を含む。第54.4.3節）
  * - 見本のデータで実際に呼び、返したものが定義に合う（合わなければテストが落ちる）
  * - 確かめの部品が、合わないところを項目の道筋だけで返す（値を出さない）
+ * - 段 A までの書く道具も、行えなかったときは印を false にし `available: false` と `reason` を返す。実行の記録が失敗と読む（第54.4.4節）
  */
 
 import { test } from 'node:test';
@@ -12,7 +13,7 @@ import { DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS } from '@m2office/shared
 import {
   BUILDER_TOOL_CATALOG, BUILTIN_TOOLS, InMemorySlideDeckStore, InMemorySlideThemeStore, MemoService, MemoryMemoStore, MemoryNoticeStore,
   MockResearchProvider, MockWorkspaceConnector, NoticeService, SlideDeckService, SlideThemeService, ToolRegistry,
-  checkToolReturns, describeReturns, type ToolContext, type ToolReturnsSchema,
+  checkToolReturns, describeReturns, failureOf, type ToolContext, type ToolReturnsSchema,
 } from '../src/index.js';
 import { MemoryFileStore } from '../src/files/store.js';
 
@@ -219,6 +220,47 @@ test('段 A で足した道具: 見本のデータで呼んだ結果が約束に
   await call('meet.transcript', { meetingId: 'none' }, ctx);
   assert.equal((await call('forms.responses', { formId: 'mock-file-t-3' }, ctx))['count'], 3);
   await call('forms.responses', { formId: 'none' }, ctx);
+});
+
+test('段 A までの書く道具: 行えなかったときは available が false で、実行の記録が失敗と読む（第54.4.4節）', async () => {
+  const ctx = await makeStageACtx();
+  /** 行えなかった結果か（印が false・available が false・理由がある・実行の記録が失敗と読む）。 */
+  const failed = async (name: string, args: Record<string, unknown>, flag: string, c: ToolContext = ctx) => {
+    const out = await call(name, args, c);
+    assert.ok(out[flag] === false || out[flag] === 0, `${name} の ${flag} が false でない`);
+    assert.equal(out['available'], false, `${name} が available: false を返さない`);
+    assert.ok(typeof out['reason'] === 'string' && out['reason'], `${name} が理由を返さない`);
+    assert.equal(failureOf({ result: out }), out['reason'], `${name} を実行の記録が失敗と読まない`);
+  };
+  const doc = await call('docs.create', { title: '議事メモ', body: '1 行目' }, ctx);
+  await failed('docs.create', { title: '空' }, 'created');
+  await failed('docs.append', { documentId: 'none', text: 'x' }, 'appended');
+  await failed('sheets.append', { spreadsheetId: 'none', rows: [['1']] }, 'appended');
+  await failed('tasks.complete', { taskId: 'none' }, 'completed');
+  await failed('memo.update', { id: 'none', action: 'done' }, 'updated');
+  await failed('memo.update', { id: 'none', action: 'unknown' }, 'updated');
+  await failed('memo.add', { text: 'x' }, 'added', { ...ctx, memos: undefined });
+  await failed('notification.send', { title: 'x', body: 'y', to: 'other' }, 'sent');
+  await failed('gmail.send', { to: [], subject: '件名', body: '本文' }, 'sent');
+  await failed('calendar.update', { eventId: 'none', title: 'x' }, 'updated');
+  await failed('calendar.cancel', { eventId: 'none' }, 'cancelled');
+  await failed('drive.share', { fileId: doc['file'].id, emails: [] }, 'shared');
+  await failed('drive.share', { fileId: 'none', emails: ['a@customer.example'] }, 'shared');
+  await failed('drive.share_company', { fileId: 'none' }, 'shared');
+  await failed('pdf.render', { title: '納品書', rows: [] }, 'created');
+  await failed('sheet.render', { title: '一覧', columns: [], rows: [] }, 'created');
+
+  // 何もすることが無かっただけのときは失敗にしない（足す行が無い・本人が受け取らない種類の知らせ）
+  const sheet = await call('sheets.create', { title: '訪問の記録', columns: ['日付'], rows: [] }, ctx);
+  const none = await call('sheets.append', { spreadsheetId: sheet['file'].id, rows: [] }, ctx);
+  assert.equal(none['appended'], 0);
+  assert.equal(failureOf({ result: none }), null);
+  assert.ok(none['note']);
+  const quiet = { ...ctx, repo: { ...(ctx.repo as object), getUserSettings: async () => ({ ...structuredClone(DEFAULT_USER_SETTINGS), notifications: { ...DEFAULT_USER_SETTINGS.notifications, kinds: { ...DEFAULT_USER_SETTINGS.notifications.kinds, run: false } } }) } } as never;
+  const skipped = await call('notification.send', { title: 'x', body: 'y' }, quiet);
+  assert.equal(skipped['sent'], false);
+  assert.equal(failureOf({ result: skipped }), null);
+  assert.ok(skipped['note']);
 });
 
 test('確かめ: 合わないところを、値を出さずに項目の道筋で返す', () => {
