@@ -15,7 +15,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_TENANT_SETTINGS, type AgentDefinition, type Job, type Run, type User } from '@m2office/shared';
 import {
-  BUILTIN_TOOLS, MAIL_ACK_DAILY_PER_SENDER, MAIL_ENTRANCE_DAILY_LIMIT, MAIL_ENTRANCE_EXTERNAL_DAILY_LIMIT, MailEntrance, consentCovers, consentSnapshot, type Counterpart, MemoryMailEntranceStore, MockMailbox, ToolRegistry, dmarcPassed, loadExtensionFiles,
+  BUILTIN_TOOLS, MAIL_ACK_DAILY_PER_SENDER, MAIL_ENTRANCE_DAILY_LIMIT, MAIL_ENTRANCE_EXTERNAL_DAILY_LIMIT, MailEntrance, consentCovers, consentSnapshot, type Counterpart, MemoryMailEntranceStore, MockMailbox, ToolRegistry, dmarcPassed, mailAuthKind, loadExtensionFiles,
   mailWindowsOf, readTriggers, splitMailBody, type ExtensionEntry, type ExtensionPackage, type MailItem,
 } from '../src/index.js';
 
@@ -311,4 +311,56 @@ test('社外の人を受ける窓口は同意に含め、新しい版で増え�
   assert.equal(consentCovers(consentSnapshot(inner), consentSnapshot(outer)), false, '社外の人を受ける窓口が増えたら同意をやり直す');
   assert.equal(consentCovers(consentSnapshot(outer), consentSnapshot(outer)), true);
   assert.equal(consentCovers(consentSnapshot(outer), consentSnapshot(inner)), true);
+});
+
+test('送信元の確かめの結果を種類に分けて読む（第54.5.2.1節）', () => {
+  const ar = (value: string) => [{ name: 'Authentication-Results', value }];
+  assert.equal(mailAuthKind(ar('mx.google.com; dkim=pass; dmarc=pass (p=NONE) header.from=corp.example'), 'tanaka@corp.example'), 'pass');
+  assert.equal(mailAuthKind([], 'tanaka@corp.example'), 'no_result');
+  assert.equal(mailAuthKind(ar('evil.example; dmarc=pass header.from=corp.example'), 'tanaka@corp.example'), 'no_result', 'Google でない確かめは結果が無いのと同じ');
+  assert.equal(mailAuthKind(ar('mx.google.com; dkim=none; spf=pass smtp.mailfrom=tanaka@corp.example'), 'tanaka@corp.example'), 'none', 'DMARC の結果が無いのは設定が無い');
+  assert.equal(mailAuthKind(ar('mx.google.com; spf=pass; dmarc=none header.from=corp.example'), 'tanaka@corp.example'), 'none');
+  assert.equal(mailAuthKind(ar('mx.google.com; spf=fail; dmarc=fail (p=REJECT) header.from=corp.example'), 'tanaka@corp.example'), 'fail');
+  assert.equal(mailAuthKind(ar('mx.google.com; dmarc=pass header.from=other.example'), 'tanaka@corp.example'), 'mismatch');
+});
+
+test('社内の人を名乗るのに確かめが通らないメールは、業務を始めず記録し、管理者に種類ごと 1 日 1 回知らせる。本人には返さない', async () => {
+  const s = setup();
+  const now = new Date('2026-12-14T01:00:00.000Z');
+  assert.equal(await s.entrance.take('t', mail('u1', { dmarc: false, auth: 'none' }), BOX, now), false, '問い合わせの記録に回す');
+  assert.equal(await s.entrance.take('t', mail('u2', { dmarc: false, auth: 'no_result' }), BOX, now), false);
+  assert.equal(s.jobs.length, 0);
+  assert.equal(MockMailbox.sent(BOX).length, 0, '本人にも返さない');
+  const setupTold = s.notifications.filter((n) => n.title.startsWith('会社のメールが本物か確かめられません'));
+  assert.equal(setupTold.length, 1, '設定の知らせは管理者に 1 日 1 回');
+  assert.equal(setupTold[0]!.userId, 'u-admin');
+  assert.equal(await s.entrance.take('t', mail('u3', { dmarc: false, auth: 'fail' }), BOX, now), false);
+  assert.equal(s.notifications.filter((n) => n.title.startsWith('社内の人を名乗る')).length, 1, 'なりすましの疑いは別に知らせる');
+  // 次の日はまた知らせる
+  await s.entrance.take('t', mail('u4', { dmarc: false, auth: 'none' }), BOX, new Date('2026-12-15T01:00:00.000Z'));
+  assert.equal(s.notifications.filter((n) => n.title.startsWith('会社のメールが本物か確かめられません')).length, 2);
+  // 会社の利用者でない差出人は記録しない（これまでどおり）
+  await s.entrance.take('t', mail('u5', { dmarc: false, auth: 'none', fromAddress: 'someone@other.example' }), BOX, now);
+  const rows = await s.store.recent('t', '2026-12-01T00:00:00.000Z', 50);
+  assert.deepEqual(rows.map((r) => `${r.messageId}:${r.outcome}:${r.reason}`).sort(), ['u1:unverified:none', 'u2:unverified:no_result', 'u3:unverified:fail', 'u4:unverified:none']);
+  // 確かめの通らない記録は、1 人 1 日の数に入れない
+  assert.equal((await s.store.countSince('t', 'u-tanaka', '2026-12-14T00:00:00.000Z')).total, 0);
+});
+
+test('受けたメールの記録を秘書で調べる: 管理者は全部、ほかの人は自分の名前のものだけ', async () => {
+  const s = setup();
+  const now = new Date('2026-12-14T01:00:00.000Z');
+  await s.entrance.take('t', mail('ok1'), BOX, now);
+  await s.entrance.take('t', mail('ng1', { dmarc: false, auth: 'none' }), BOX, now);
+  await s.entrance.take('t', mail('ng2', { dmarc: false, auth: 'fail', from: '管理者 <admin@corp.example>', fromAddress: 'admin@corp.example', replyAddress: 'admin@corp.example' }), BOX, now);
+  const admin = await s.entrance.recentLog('t', { userId: 'u-admin', admin: true }, now);
+  assert.equal(admin.days, 7);
+  assert.deepEqual(admin.counts, { started: 1, refused: 0, limit: 0, unverified: 2 });
+  assert.deepEqual(admin.unverified.map((u) => `${u.kind}:${u.count}`).sort(), ['fail:1', 'none:1']);
+  assert.ok(admin.items.some((i) => i.reason.includes('DMARC の設定が無い')));
+  const tanaka = await s.entrance.recentLog('t', { userId: 'u-tanaka', admin: false }, now);
+  assert.deepEqual(tanaka.counts, { started: 1, refused: 0, limit: 0, unverified: 1 });
+  assert.ok(tanaka.items.every((i) => i.sender === 'tanaka@corp.example'), 'ほかの人の差出人は見えない');
+  const later = await s.entrance.recentLog('t', { userId: 'u-admin', admin: true }, new Date('2026-12-22T01:00:00.000Z'));
+  assert.equal(later.items.length, 0, '7 日より前は出さない');
 });

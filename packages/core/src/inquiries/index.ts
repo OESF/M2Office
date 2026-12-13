@@ -11,7 +11,7 @@ export { contactBookFrom, type InquiryContactBook } from './contacts.js';
 export { InquiryWatch, businessDaysAgo, INQUIRY_IDLE_BUSINESS_DAYS, INQUIRY_BODY_DAYS, INQUIRY_REVIEW_HOUR } from './watch.js';
 export { INQUIRY_TOOLS, inquiryPath, type InquiryToolContext } from './tools.js';
 export { INQUIRY_AGENTS, INQUIRY_RECORD, INQUIRY_LOOKUP, INQUIRY_REPLY_DRAFT, INQUIRY_REPLY_SEND, INQUIRIES_PACKAGE, INQUIRIES_EXTENSION_VERSION } from './agents.js';
-export { openMailbox, GoogleMailbox, MockMailbox, MailboxUnavailableError, parseAddress, dmarcPassed, MAILBOX_KIND, MAILBOX_SCOPES, type Mailbox, type MailItem, type MailboxDeps } from './mailbox.js';
+export { openMailbox, GoogleMailbox, MockMailbox, MailboxUnavailableError, parseAddress, dmarcPassed, mailAuthKind, MAILBOX_KIND, MAILBOX_SCOPES, type Mailbox, type MailItem, type MailAuthKind, type MailboxDeps } from './mailbox.js';
 export { readMail, guessMail, sentSummary, type MailReading } from './mail.js';
 export { monthStats, monthRange, previousMonth, reviewText } from './review.js';
 export { openLine, LineApiClient, MockLineClient, LineUnavailableError, verifyLineSignature, readLine, guessLine, partyFromText, LINE_KIND, LINE_THREAD_DAYS, type LineClient, type LineDeps, type LineReading } from './line.js';

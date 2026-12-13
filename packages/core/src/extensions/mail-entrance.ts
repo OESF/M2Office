@@ -16,7 +16,7 @@ import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import type { AgentDefinition, User } from '@m2office/shared';
 import { enqueueJob } from '../engine/enqueue.js';
-import type { Mailbox, MailItem } from '../inquiries/mailbox.js';
+import type { Mailbox, MailAuthKind, MailItem } from '../inquiries/mailbox.js';
 import type { Logger } from '../log/logger.js';
 import { answerOfSteps } from '../memory/work.js';
 import { createPool } from '../repository/pool.js';
@@ -33,6 +33,28 @@ export const MAIL_ENTRANCE_DAILY_LIMIT = 20;
 export const MAIL_ENTRANCE_EXTERNAL_DAILY_LIMIT = 50;
 /** 同じ差出人に 1 日に送る受け取りの連絡の数（ADR-0160）。 */
 export const MAIL_ACK_DAILY_PER_SENDER = 3;
+
+/** 秘書で調べるときに見る日数（第54.5.2.1節）。 */
+export const MAIL_ENTRANCE_LOG_DAYS = 7;
+
+/** 送信元の確かめの結果の種類の言い方（第54.5.2.1節）。 */
+export const MAIL_AUTH_LABELS: Record<MailAuthKind, string> = {
+  pass: '確かめが通った',
+  no_result: '送信元の確かめの結果が付いていない',
+  none: '差出人のドメインに DMARC の設定が無い',
+  fail: '送信元の確かめ（DMARC）が通らない（なりすましかもしれない）',
+  mismatch: '確かめたドメインと差出人のドメインが合わない',
+};
+
+/** 受けたメールの記録のまとめ（秘書で調べるため）。 */
+export interface MailEntranceLogView {
+  days: number;
+  counts: Record<MailEntranceRow['outcome'], number>;
+  /** 確かめが通らなかったものの種類と件数。 */
+  unverified: { kind: MailAuthKind; label: string; count: number }[];
+  /** 新しい順に 30 件まで。 */
+  items: { at: string; window: string; external: boolean; outcome: MailEntranceRow['outcome']; reason: string; sender: string; subject: string }[];
+}
 /** 自動の送信の差出人（受け取りの連絡を返さない）。 */
 const AUTOMATED_SENDER = /^(no-?reply|do-?not-?reply|mailer-daemon|postmaster|bounces?|notifications?)([+.-]|$)/i;
 /** 受けたメールの記録を残す日数。 */
@@ -81,7 +103,8 @@ export interface MailEntranceRow {
   /** 受けた窓口のアドレス（全体）。返事の差出人にする。 */
   windowAddress: string;
   userId: string | null;
-  outcome: 'started' | 'refused' | 'limit';
+  /** 始めた・断った・上限・確かめが通らない（社内の人を名乗るのに DMARC が通らない。第54.5.2.1節。理由に確かめの種類を書く）。 */
+  outcome: 'started' | 'refused' | 'limit' | 'unverified';
   reason: string;
   runId: string | null;
   /** 返す先（送った本人のアドレス）。 */
@@ -120,6 +143,8 @@ export interface MailEntranceStore {
   /** その差出人にこの時刻から後に送った受け取りの連絡の数と、そのスレッドにもう送ったか。 */
   ackState(tenantId: string, sender: string, threadId: string, since: string): Promise<{ today: number; thread: boolean }>;
   /** 結果をまだ返していない、社内の人の頼みで始めた業務の記録。 */
+  /** この日時より後に受けたメールの記録（新しい順。秘書で調べるため）。 */
+  recent(tenantId: string, since: string, limit: number): Promise<MailEntranceRow[]>;
   pending(tenantId: string): Promise<MailEntranceRow[]>;
   update(tenantId: string, messageId: string, patch: { approvalTold?: boolean; repliedAt?: string; acked?: boolean }): Promise<void>;
   names(tenantId: string): Promise<MailWindowName[]>;
@@ -233,7 +258,10 @@ export class MailEntrance {
     if (windows.length === 0) return false;
     const hit = m.to.map((addr) => windows.find((w) => addr === w.full || addr === w.plus)).find(Boolean);
     if (!hit) return false;
-    if (!m.dmarc) return false;
+    if (!m.dmarc) {
+      await this.unverified(tenantId, m, hit, now);
+      return false;
+    }
     const user = (await this.deps.repo.listUsers(tenantId)).find((u) => u.email.toLowerCase() === m.fromAddress.toLowerCase());
     if (!user) return false;
     const base: MailEntranceRow = {
@@ -461,6 +489,32 @@ export class MailEntrance {
   }
 
   /**
+   * 直近の受けたメールの記録を、秘書が答えられる形にまとめる（第54.5.2.1節）。
+   *
+   * @param actor 聞いた人。管理者は会社の全部、ほかの人は自分の名前で届いたもの（社内の人として受けたもの）だけを見る
+   * @remarks 差出人のアドレスは管理者と本人にだけ返す。本文は記録に無いので返さない
+   */
+  async recentLog(tenantId: string, actor: { userId: string; admin: boolean }, now: Date = new Date()): Promise<MailEntranceLogView> {
+    const since = new Date(now.getTime() - MAIL_ENTRANCE_LOG_DAYS * 86_400_000).toISOString();
+    const rows = (await this.deps.store.recent(tenantId, since, 500)).filter((r) => actor.admin || (!r.external && r.userId === actor.userId));
+    const counts = { started: 0, refused: 0, limit: 0, unverified: 0 };
+    const unverified: Partial<Record<MailAuthKind, number>> = {};
+    for (const r of rows) {
+      counts[r.outcome] += 1;
+      if (r.outcome === 'unverified') unverified[r.reason as MailAuthKind] = (unverified[r.reason as MailAuthKind] ?? 0) + 1;
+    }
+    return {
+      days: MAIL_ENTRANCE_LOG_DAYS, counts,
+      unverified: Object.entries(unverified).map(([kind, n]) => ({ kind: kind as MailAuthKind, label: MAIL_AUTH_LABELS[kind as MailAuthKind], count: n ?? 0 })),
+      items: rows.slice(0, 30).map((r) => ({
+        at: r.createdAt, window: r.windowAddress, external: r.external, outcome: r.outcome,
+        reason: r.outcome === 'unverified' ? MAIL_AUTH_LABELS[r.reason as MailAuthKind] ?? r.reason : r.reason,
+        sender: r.replyTo, subject: r.subject,
+      })),
+    };
+  }
+
+  /**
    * 窓口の名前を変える（管理者だけ。Q-438）。
    *
    * @param window 窓口（いまの名前・入口の名前・拡張機能の名前のどれか）
@@ -502,6 +556,39 @@ export class MailEntrance {
     for (const w of conflicts) {
       await tell(`メールの窓口 ${w.address} を使えません`,
         `拡張機能「${w.extensionName}」の窓口「${w.name}」の名前 ${w.address} は、ほかの窓口で使っているか、使えない名前です。秘書に「${w.name}の窓口の名前を〇〇に変えて」と頼んでください。`);
+    }
+  }
+
+  /**
+   * 社内の人を名乗るのに送信元の確かめ（DMARC）が通らないメールを記録し、管理者に知らせる（第54.5.2.1節、Q-470）。
+   *
+   * @remarks
+   * 業務は始めず、本人にも返さない（差出人は偽られているかもしれず、本物の本人に身に覚えのない知らせが届くため）。
+   * 管理者には、設定が無い（結果の見出しが無い・DMARC の設定が無い）ときと、通らない（なりすましかもしれない）ときを分け、
+   * それぞれ会社に 1 日 1 回まで知らせる。社外の人を受ける窓口でも、同じメールで業務は始めない（記録が先にあるため）
+   */
+  private async unverified(tenantId: string, m: MailItem, hit: MailWindow & { full: string; plus: string }, now: Date): Promise<void> {
+    const sender = m.fromAddress.toLowerCase();
+    const user = (await this.deps.repo.listUsers(tenantId)).find((u) => u.email.toLowerCase() === sender);
+    if (!user) return;
+    const kind: MailAuthKind = m.auth && m.auth !== 'pass' ? m.auth : 'no_result';
+    const row: MailEntranceRow = {
+      tenantId, messageId: m.id, threadId: m.threadId, extensionId: hit.extensionId, key: hit.key,
+      windowAddress: m.to.find((a) => a === hit.full || a === hit.plus) ?? hit.full, userId: user.id, outcome: 'unverified', reason: kind, runId: null,
+      replyTo: sender, subject: m.subject.slice(0, 200), messageIdHeader: m.messageIdHeader, references: m.references, approvalTold: false,
+      repliedAt: null, createdAt: now.toISOString(), external: false, inquiryId: null, acked: false,
+    };
+    if (!(await this.deps.store.add(row))) return;
+    const day = dayStartJst(now).slice(0, 10);
+    if (kind === 'no_result' || kind === 'none') {
+      await this.tellAdmins(tenantId, `会社のメールが本物か確かめられません（${day}）`,
+        `メールの窓口 ${hit.address} に社内の人から届いたメールを、送信元の確かめ（DMARC）ができないため受けていません。業務は動かさず、問い合わせの記録に回しました。`
+        + '会社のドメインの DNS に DMARC の設定を足し、Google Workspace の管理コンソールで DKIM の署名を始めてください（いちばん軽い p=none で足ります）。'
+        + '手順はヘルプ「拡張機能の管理」の「メールの確かめ」にあります。', now);
+    } else {
+      await this.tellAdmins(tenantId, `社内の人を名乗る、確かめの通らないメールが届きました（${day}）`,
+        `メールの窓口 ${hit.address} に、社内の人のアドレスを差出人にしたメールが届きましたが、送信元の確かめ（DMARC）が通りませんでした。`
+        + 'なりすましかもしれないので、業務は動かさず、問い合わせの記録に回しました。詳しくは秘書に「メールの窓口で受けなかったメール」と聞いてください。', now);
     }
   }
 
@@ -561,7 +648,7 @@ export class MemoryMailEntranceStore implements MailEntranceStore {
 
   async countSince(tenantId: string, userId: string, since: string): Promise<{ total: number; limitTold: boolean }> {
     const mine = this.rows.filter((r) => r.tenantId === tenantId && !r.external && r.userId === userId && r.createdAt >= since);
-    return { total: mine.filter((r) => r.outcome !== 'limit').length, limitTold: mine.some((r) => r.outcome === 'limit') };
+    return { total: mine.filter((r) => r.outcome === 'started' || r.outcome === 'refused').length, limitTold: mine.some((r) => r.outcome === 'limit') };
   }
 
   async windowCountSince(tenantId: string, extensionId: string, key: string, since: string): Promise<{ total: number; limitTold: boolean }> {
@@ -575,6 +662,10 @@ export class MemoryMailEntranceStore implements MailEntranceStore {
       today: acked.filter((r) => r.replyTo === sender && r.createdAt >= since).length,
       thread: !!threadId && acked.some((r) => r.threadId === threadId),
     };
+  }
+
+  async recent(tenantId: string, since: string, limit: number): Promise<MailEntranceRow[]> {
+    return this.rows.filter((r) => r.tenantId === tenantId && r.createdAt >= since).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit).map((r) => ({ ...r }));
   }
 
   async pending(tenantId: string): Promise<MailEntranceRow[]> {
@@ -608,6 +699,16 @@ interface RowDb {
   user_id: string | null; outcome: MailEntranceRow['outcome']; reason: string; run_id: string | null; reply_to: string; subject: string;
   message_id_header: string; mail_references: string; approval_told: boolean; replied_at: Date | null; created_at: Date;
   external: boolean; inquiry_id: string | null; acked: boolean;
+}
+
+/** データベースの行を記録の形にする。 */
+function rowOf(r: RowDb): MailEntranceRow {
+  return {
+    tenantId: r.tenant_id, messageId: r.message_id, threadId: r.thread_id, extensionId: r.extension_id, key: r.trigger_key, windowAddress: r.window_address,
+    userId: r.user_id, outcome: r.outcome, reason: r.reason, runId: r.run_id, replyTo: r.reply_to, subject: r.subject, messageIdHeader: r.message_id_header,
+    references: r.mail_references, approvalTold: r.approval_told, repliedAt: r.replied_at?.toISOString() ?? null, createdAt: r.created_at.toISOString(),
+    external: r.external, inquiryId: r.inquiry_id, acked: r.acked,
+  };
 }
 
 /** PostgreSQL の置き場（移行 225）。会社ごとの行レベルセキュリティで絞る（不変則 I-2）。 */
@@ -655,7 +756,7 @@ export class PostgresMailEntranceStore implements MailEntranceStore {
 
   async countSince(tenantId: string, userId: string, since: string): Promise<{ total: number; limitTold: boolean }> {
     const rows = await this.q<{ total: string; told: boolean }>(tenantId,
-      `select count(*) filter (where outcome <> 'limit') as total, bool_or(outcome = 'limit') as told
+      `select count(*) filter (where outcome in ('started', 'refused')) as total, bool_or(outcome = 'limit') as told
          from mail_entrance_log where tenant_id = $1 and not external and user_id = $2 and created_at >= $3`, [tenantId, userId, since]);
     return { total: Number(rows[0]?.total ?? 0), limitTold: rows[0]?.told === true };
   }
@@ -675,15 +776,16 @@ export class PostgresMailEntranceStore implements MailEntranceStore {
     return { today: Number(rows[0]?.today ?? 0), thread: rows[0]?.thread === true };
   }
 
+  async recent(tenantId: string, since: string, limit: number): Promise<MailEntranceRow[]> {
+    const rows = await this.q<RowDb>(tenantId,
+      `select * from mail_entrance_log where tenant_id = $1 and created_at >= $2 order by created_at desc limit $3`, [tenantId, since, limit]);
+    return rows.map(rowOf);
+  }
+
   async pending(tenantId: string): Promise<MailEntranceRow[]> {
     const rows = await this.q<RowDb>(tenantId,
       `select * from mail_entrance_log where tenant_id = $1 and not external and run_id is not null and replied_at is null order by created_at limit 200`, [tenantId]);
-    return rows.map((r) => ({
-      tenantId: r.tenant_id, messageId: r.message_id, threadId: r.thread_id, extensionId: r.extension_id, key: r.trigger_key, windowAddress: r.window_address,
-      userId: r.user_id, outcome: r.outcome, reason: r.reason, runId: r.run_id, replyTo: r.reply_to, subject: r.subject, messageIdHeader: r.message_id_header,
-      references: r.mail_references, approvalTold: r.approval_told, repliedAt: r.replied_at?.toISOString() ?? null, createdAt: r.created_at.toISOString(),
-      external: r.external, inquiryId: r.inquiry_id, acked: r.acked,
-    }));
+    return rows.map(rowOf);
   }
 
   async update(tenantId: string, messageId: string, patch: { approvalTold?: boolean; repliedAt?: string; acked?: boolean }): Promise<void> {

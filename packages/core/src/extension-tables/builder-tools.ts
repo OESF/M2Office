@@ -282,9 +282,10 @@ export interface MailWindowToolContext {
 }
 
 /**
- * 会社のメールの窓口（拡張機能が宣言した窓口のアドレス）を見る。
+ * 会社のメールの窓口（拡張機能が宣言した窓口のアドレス）と、直近 7 日に受けたメールの記録を見る。
  *
- * @remarks 危険度: `read`。アドレスと業務の名前だけを返す。受けたメールの中身は返さない
+ * @remarks 危険度: `read`。アドレス・業務の名前と、受けたメールの記録（件名・差出人・結果）を返す。本文は記録に無いので返さない。
+ * 記録は、管理者には会社の全部、ほかの人には自分の名前で届いたものだけ（第54.5.2.1節）
  */
 export const extensionsMailWindows: Tool = {
   name: 'extensions.mail_windows',
@@ -293,7 +294,10 @@ export const extensionsMailWindows: Tool = {
   helpText: '会社のメールの窓口（seikyu@ など、メールを送ると業務が動くアドレス）を見ます',
   description: '会社のメールの窓口の一覧を返す。address（名前）・full（別名のアドレス）・plus（別名が無くても届くアドレス）・業務（name・extension）・使えるか（active）。'
     + 'conflicts は名前がぶつかって使えない窓口。mailbox が null なら、問い合わせの記録の窓口のアカウントをまだ預けていないので窓口は使えないと伝える。'
-    + '窓口に送れるのは社内の人だけで、結果は送った人にメールで返ると伝える',
+    + '社内の人が送ると結果は送った人にメールで返る。external が真の窓口は社外の人のメールも受ける。'
+    + 'log は直近 7 日に受けたメールの記録（counts: started 始めた・refused 断った・limit 上限・unverified 確かめが通らず受けなかった）。'
+    + '「メールで頼んだのに動かない」と聞かれたら log.items の reason を伝える。unverified が「結果が付いていない」「DMARC の設定が無い」なら、'
+    + '会社のドメインに DMARC の設定を足し DKIM の署名を始めれば受けられると伝える（ヘルプ「拡張機能の管理」）。「通らない」なら、なりすましかもしれないと伝える',
   args: { properties: {} },
   async invoke(_args, ctx) {
     const w = ctx.mailWindows;
@@ -302,8 +306,9 @@ export const extensionsMailWindows: Tool = {
     const { windows, conflicts } = await w.entrance.windows(ctx.tenantId, box ?? '');
     return {
       ok: true, mailbox: box,
-      windows: windows.map((x) => ({ address: x.address, full: x.full || null, plus: x.plus || null, name: x.name, extension: x.extensionName, active: x.active })),
+      windows: windows.map((x) => ({ address: x.address, full: x.full || null, plus: x.plus || null, name: x.name, extension: x.extensionName, active: x.active, external: x.external })),
       conflicts: conflicts.map((x) => ({ address: x.address, name: x.name, extension: x.extensionName })),
+      log: await w.entrance.recentLog(ctx.tenantId, await w.actor()),
     };
   },
 };

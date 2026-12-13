@@ -47,6 +47,40 @@ export interface MailItem {
    * 送った側が書いた同じ名前の見出しは信じない。読めなければ偽
    */
   dmarc?: boolean;
+  /** 送信元の確かめの結果の種類（第54.5.2.1節）。読めなければ省く。 */
+  auth?: MailAuthKind;
+}
+
+/**
+ * 送信元の確かめの結果の種類（仕様書 第54.5.2.1節）。
+ *
+ * - `pass`: DMARC が通り、差出人のドメインと合った
+ * - `no_result`: Google が付けた確かめの結果の見出しが無い
+ * - `none`: 差出人のドメインに DMARC の設定が無い（`dmarc=none` か、DMARC の結果が無い）
+ * - `fail`: DMARC が通らない
+ * - `mismatch`: DMARC は通ったが、差出人のドメインと合わない
+ */
+export type MailAuthKind = 'pass' | 'no_result' | 'none' | 'fail' | 'mismatch';
+
+/**
+ * Google が付けた送信元の確かめの結果を、種類に分けて読む。
+ *
+ * @param headers メールの見出し（並びのまま。Google が付けたものがいちばん上）
+ * @param fromAddress 差出人のアドレス
+ * @remarks いちばん上の `Authentication-Results` が Google（`mx.google.com`）のものでなければ `no_result`。送った側が書いた見出しは信じない
+ */
+export function mailAuthKind(headers: readonly { name: string; value: string }[], fromAddress: string): MailAuthKind {
+  const first = headers.find((h) => h.name.toLowerCase() === 'authentication-results');
+  if (!first) return 'no_result';
+  const v = first.value.replace(/\s+/g, ' ').trim();
+  // 確かめた者（authserv-id）が Google のときだけ信じる
+  if (!/^mx\.google\.com\s*;/i.test(v)) return 'no_result';
+  const r = /\bdmarc=([a-z]+)\b([^;]*)/i.exec(v);
+  if (!r || r[1]!.toLowerCase() === 'none') return 'none';
+  if (r[1]!.toLowerCase() !== 'pass') return 'fail';
+  const from = /\bheader\.from=([a-z0-9.-]+)/i.exec(r[2]!);
+  const domain = fromAddress.split('@')[1]?.toLowerCase() ?? '';
+  return from && domain && from[1]!.toLowerCase() === domain ? 'pass' : 'mismatch';
 }
 
 /**
@@ -56,14 +90,7 @@ export interface MailItem {
  * @param fromAddress 差出人のアドレス
  */
 export function dmarcPassed(headers: readonly { name: string; value: string }[], fromAddress: string): boolean {
-  const first = headers.find((h) => h.name.toLowerCase() === 'authentication-results');
-  if (!first) return false;
-  const v = first.value.replace(/\s+/g, ' ').trim();
-  // 確かめた者（authserv-id）が Google のときだけ信じる
-  if (!/^mx\.google\.com\s*;/i.test(v)) return false;
-  const m = /\bdmarc=pass\b[^;]*?\bheader\.from=([a-z0-9.-]+)/i.exec(v);
-  const domain = fromAddress.split('@')[1]?.toLowerCase() ?? '';
-  return !!m && !!domain && m[1]!.toLowerCase() === domain;
+  return mailAuthKind(headers, fromAddress) === 'pass';
 }
 
 /** 窓口のアカウントのメール箱。 */
@@ -125,6 +152,7 @@ function toItem(m: { id: string; threadId: string; internalDate?: string; payloa
     body: extractBody(p),
     bulk: !!header(p, 'List-Unsubscribe') || !!header(p, 'List-Id') || /bulk|list|junk/i.test(header(p, 'Precedence')) || /auto-(generated|replied)/i.test(header(p, 'Auto-Submitted')),
     dmarc: dmarcPassed(p.headers ?? [], from.address),
+    auth: mailAuthKind(p.headers ?? [], from.address),
   };
 }
 
