@@ -277,7 +277,11 @@ export class ExtensionHub {
       ...connections.flatMap((c) => connectorTools(c, mcp, connectionAuth)).filter((t) => !disabledTools.has(t.name)),
       ...ownTableTools,
     ]);
-    const missingToolsOf = (def: AgentDefinition) => def.tools.filter((name) => !tenantRegistry.get(name));
+    // 読むだけとして使う会社の接続の道具（第54.4.7節）は、会社で危険度が「読む」のときだけ使える（承認の段を置いていないため）
+    const missingToolsOf = (def: AgentDefinition) => def.tools.filter((name) => {
+      const t = tenantRegistry.get(name);
+      return !t || (def.connectionReads?.includes(name) === true && t.risk !== 'read');
+    });
     // 秘書の調べものは、会社の接続の読むだけのツールを使える（第12.11.0節）
     // 見直しの道具（予定の中身を返す。第47.4.1節）は、準備と組で使うものなので渡さない
     const readTools = connections.flatMap((c) => connectorTools(c)).filter((t) => t.risk === 'read' && t.connection?.role !== 'review' && tenantRegistry.get(t.name)).map((t) => t.name);

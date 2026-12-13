@@ -487,12 +487,14 @@ export function buildSkillPackage(files: ExtensionFiles, registry: ToolRegistry)
   if (problems.length > 0) return { files: new Map(), keep, notices, problems };
 
   const effort = text(fm['effort']).trim().toLowerCase();
+  // 読むだけとして使う会社の接続の道具（第54.4.7節）。承認の段に置かない。実行のときは会社で読むだけのときだけ使える（hub.ts）
+  const reads = [...new Set(list(meta['m2office-reads']).filter((x) => connections.includes(x) && tools.includes(x)))];
   const def = compileSkill({
     name, description, whenToUse: text(fm['when_to_use']).trim(), body, supporting, tools, inputs: schema,
     title: firstHeading(body) || name, approver: meta['m2office-approver']?.trim() ?? '',
     examples: (meta['m2office-examples'] ?? '').split('\n').map((l) => l.replace(/^[-*・\s]+/, '').trim()).filter(Boolean),
     help, arguments: meta['m2office-inputs'] ? Object.keys(schema.properties) : args,
-    connections,
+    connections, reads,
     route: !truthy(fm['disable-model-invocation']),
     // 学ばない業務の印（第12.12.3節。契約書チェックなど）
     private: truthy(meta['m2office-private']),
@@ -503,7 +505,7 @@ export function buildSkillPackage(files: ExtensionFiles, registry: ToolRegistry)
   }, local);
   // 会社の接続のツールは、組み立てのときには危険度が分からない。送るツールとして数える（承認の段が入るのと同じ扱い。
   // 仮のツールの危険度（read）のまま数えると、投稿する業務でも同意の画面に「読むだけ」と出ていた。仕様書 第12.11.2節）
-  const risks = tools.map((t): RiskLevel | undefined => (connections.includes(t) ? 'external-send' : local.get(t)?.risk))
+  const risks = tools.map((t): RiskLevel | undefined => (connections.includes(t) && !reads.includes(t) ? 'external-send' : local.get(t)?.risk))
     .filter((r): r is RiskLevel => !!r);
   // 要るもの（内蔵の業務と会社の接続。第54.4.6節）。書いたものに、道具から分かるものを足す
   const declaredRequires = parseRequires(meta['m2office-requires']);
@@ -563,8 +565,11 @@ export function compileSkill(s: {
   externalAi?: boolean;
   /** 同梱していない会社の接続のツール。危険度が分からないため、作業の段と送る段の両方に置く（第12.11.2節）。 */
   connections?: string[];
+  /** そのうち、読むだけとして使うもの（`metadata.m2office-reads`。第54.4.7節）。作業の段にだけ置く。 */
+  reads?: string[];
 }, registry: ToolRegistry): AgentDefinition {
   const connections = s.connections ?? [];
+  const reads = (s.reads ?? []).filter((t) => connections.includes(t));
   const sends = s.tools.filter((t) => {
     if (connections.includes(t)) return false;
     const risk = registry.get(t)?.risk;
@@ -582,7 +587,7 @@ export function compileSkill(s: {
   };
   const steps: AgentDefinition['steps'] = [work];
   // 会社の接続のツールは、送る・書き込むツールかもしれない。承認の後の段にも置く（読むだけなら、作業の段で使える）
-  const afterGate = [...sends, ...connections];
+  const afterGate = [...sends, ...connections.filter((t) => !reads.includes(t))];
   if (afterGate.length > 0) {
     const byRequester = !s.approver || /依頼|本人/.test(s.approver);
     const roles = /管理者/.test(s.approver) ? ['admin'] : ['admin', 'approver'];
@@ -611,6 +616,7 @@ export function compileSkill(s: {
     ...(s.tier ? { tier: s.tier } : {}),
     ...(s.private ? { private: true } : {}),
     ...(s.externalAi ? { externalAi: true } : {}),
+    ...(reads.length > 0 ? { connectionReads: reads } : {}),
     skill: { arguments: s.arguments, files: s.supporting },
     inputs: s.inputs, tools: s.tools, steps, constraints: [], limits: s.tier === 'advanced' ? LIMITS_ADVANCED : LIMITS,
     help: {

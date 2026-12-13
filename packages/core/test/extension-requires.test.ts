@@ -14,9 +14,10 @@ import { DEFAULT_TENANT_SETTINGS, type TenantSettings } from '@m2office/shared';
 import { DRAFT, fakeLlm, setup } from './builder-fixtures.js';
 import {
   BUILTIN_BUSINESS_IDS, BUILTIN_EXTENSIONS, BUILTIN_TOOLS, ExtensionHub, OFFICIAL_AGENTS, ToolRegistry,
-  builderCatalog, consentSnapshot, decodeFiles, encodeFiles, inferRequires, loadExtensionFiles, parseRequires, pickBuilderTools, unmetRequirements,
-  type ExtensionFiles, type InstalledExtension, type PrivateExtension, type Repository,
+  builderCatalog, connectorTools, consentSnapshot, decodeFiles, encodeFiles, inferRequires, loadExtensionFiles, parseRequires, pickBuilderTools, unmetRequirements,
+  type ExtensionFiles, type InstalledExtension, type PrivateExtension, type Repository, type TenantConnection,
 } from '../src/index.js';
+import { draftToFiles } from '../src/extension-tables/builder.js';
 
 const registry = new ToolRegistry();
 for (const t of BUILTIN_TOOLS) registry.register(t);
@@ -176,4 +177,62 @@ test('作るときの道具の一覧は、会社で使える業務と接続の�
   const revised = await s.builder.revise('t1', admin, 'skill.site-notes2', '名前を変えて', third.llm);
   assert.ok(revised.ok);
   assert.match(skillOf('skill.site-notes2'), /site_updates\.propose/);
+});
+
+test('作るときの一覧に会社の接続の読む道具を入れ、承認の段を置かずに使う。会社で読むだけでなくなったら使えない（第54.4.7節）', async () => {
+  const acct = (risk: 'read' | 'external-send'): TenantConnection => ({
+    tenantId: 'a', id: 'acct', name: '会計', transport: 'http', url: 'https://mcp.acct.example/mcp', auth: { type: 'none' },
+    tools: [
+      { name: 'list_invoices', description: `請求書を探す。${'とても長い説明。'.repeat(40)}`, risk },
+      { name: 'post_entry', description: '仕訳を入れる', risk: 'external-send' },
+      { name: 'review_change', description: '直す前と後を見る', risk: 'read', role: 'review' },
+    ],
+    origin: 'manual', createdBy: 'u', createdAt: '', updatedAt: '',
+  });
+  const tenantReg = registry.extend(connectorTools(acct('read')));
+  const names = builderCatalog(tenantReg).map((t) => t.name);
+  assert.ok(names.includes('acct.list_invoices'), '読む道具は入れる');
+  assert.ok(!names.includes('acct.post_entry'), '書く道具は入れない');
+  assert.ok(!names.includes('acct.review_change'), '見直しの道具は入れない');
+  assert.ok(builderCatalog(tenantReg).find((t) => t.name === 'acct.list_invoices')!.description.length <= 160, '相手の説明は短く切る');
+  assert.ok(!builderCatalog(registry).some((t) => t.name.startsWith('acct.')), '接続の無い登録簿では入れない');
+  assert.deepEqual(pickBuilderTools(['acct.list_invoices', 'acct.post_entry'], tenantReg).tools, ['acct.list_invoices']);
+
+  // 作ったものには読むだけの印が付き、承認の段を置かない
+  const files = draftToFiles({ ...DRAFT, tools: ['memo.add', 'acct.list_invoices'] }, 'skill.equipment-lending', '1.0.0');
+  const text = new TextDecoder().decode(files.get('SKILL.md'));
+  assert.match(text, /m2office-reads: "acct\.list_invoices"/);
+  const res = loadExtensionFiles(files, registry);
+  assert.deepEqual(res.problems, []);
+  const agent = res.pkg!.agents[0]!;
+  assert.deepEqual(agent.steps.map((x) => x.type), ['agent'], '承認の段を置かない');
+  assert.deepEqual(agent.connectionReads, ['acct.list_invoices']);
+  assert.equal(res.pkg!.manifest.permissions.max_risk_level, 'write-internal', '表に書くだけ。接続の道具を送るものとして数えない');
+  // 印が無ければ、いままでどおり承認の段を置く
+  const unmarked = new Map(files);
+  unmarked.set('SKILL.md', new TextEncoder().encode(text.replace(/\n {2}m2office-reads: .*$/m, '')));
+  assert.ok(loadExtensionFiles(unmarked, registry).pkg!.agents[0]!.steps.some((x) => x.type === 'approval'));
+
+  // 会社で読むだけのときは使え、管理者が危険度を変えたら使えない
+  let conn = acct('read');
+  const pkg = res.pkg!;
+  const repo = {
+    listInstalledExtensions: async () => [{
+      tenantId: 'a', extensionId: pkg.manifest.id, version: pkg.manifest.version, consentedPermissions: consentSnapshot(pkg),
+      installedBy: 'u', installedAt: '', enabled: true,
+    }],
+    listDisabledConnectorTools: async () => [],
+    getTenantSettings: async () => DEFAULT_TENANT_SETTINGS,
+    listPrivateExtensions: async () => [{
+      tenantId: 'a', extensionId: pkg.manifest.id, version: pkg.manifest.version, files: encodeFiles(files), sizeBytes: 1, importedBy: 'u', importedAt: '',
+    }],
+    listConnections: async () => [conn],
+    saveConnection: async () => undefined,
+  } as unknown as Repository;
+  const hub = new ExtensionHub({ repo, registry, official: OFFICIAL_AGENTS, packages: [] });
+  assert.equal((await hub.forTenant('a')).isAvailable(agent.id), true);
+  conn = acct('external-send');
+  const view = await hub.forTenant('a');
+  assert.equal(view.isAvailable(agent.id), false, '承認の段が無いので、読むだけでなくなったら使わない');
+  assert.deepEqual(view.missingToolsOf(view.allAgents.find((a) => a.id === agent.id)!), ['acct.list_invoices']);
 });

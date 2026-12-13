@@ -225,6 +225,12 @@ export interface AgentDefinition {
    */
   externalAi?: boolean;
   /**
+   * 読むだけとして使う会社の接続の道具（仕様書 第54.4.7節）。スキルでは `metadata.m2office-reads`。
+   *
+   * @remarks 承認の段を置かずに作業の段で使う。会社で危険度が「読む」でなくなったら、この業務は使えない（足りない道具として扱う）
+   */
+  connectionReads?: string[];
+  /**
    * メニューに出すか（仕様書 第12.12.2節）。既定は `true`。スキルの `user-invocable: false` で `false` になる。
    *
    * @remarks `false` の業務は、秘書が取り次いだときだけ使う

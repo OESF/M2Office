@@ -39,7 +39,7 @@ import type { TemplateShareStore } from './template-share.js';
 import type { ToolRegistry } from '../tools/registry.js';
 import { calcExampleProblems, type CalcDeclaration } from './calc.js';
 import type { CalcCheckFailure } from './calc-checks.js';
-import { builderCatalog, pickBuilderTools, sendingLabel, sendingTools } from './catalog.js';
+import { builderCatalog, isBuilderConnectionTool, pickBuilderTools, sendingLabel, sendingTools } from './catalog.js';
 import { editSkillFrontmatter, setSkillBody, setSkillTitle, setTablesSection, tablesSectionOf } from './skill-edit.js';
 import {
   FIELD_TYPES, TABLE_SCOPES, TYPE_CHANGES, checkValue, tableToolName, TABLE_TOOL_OPS, TABLE_TOOL_PREFIX,
@@ -446,6 +446,8 @@ function trimTrailingDashes(s: string): string {
 export function draftToFiles(d: ExtensionDraft, extensionId: string, version: string, meta: { copiedFrom?: string; author?: string } = {}): ExtensionFiles {
   // 道具は表の道具と、一覧で絞った道具だけ（第50.19.5節。絞るのは呼ぶ側）
   const tools = [...d.tables.flatMap((t) => TABLE_TOOL_OPS.map((op) => tableToolName(extensionId, t.key, op))), ...(d.tools ?? [])];
+  // 会社の接続の道具は、一覧に読むだけのものしか入れていない。承認の段を置かずに使う印を付ける（第54.4.7節）
+  const reads = (d.tools ?? []).filter(isBuilderConnectionTool);
   const yaml = (s: string) => JSON.stringify(s);
   const skill = [
     '---',
@@ -458,6 +460,7 @@ export function draftToFiles(d: ExtensionDraft, extensionId: string, version: st
     `  author: ${yaml(meta.author ?? '自社')}`,
     `  ${BUILT_MARK}: "true"`,
     ...(meta.copiedFrom ? [`  m2office-copied-from: ${yaml(meta.copiedFrom)}`] : []),
+    ...(reads.length > 0 ? [`  m2office-reads: ${yaml(reads.join(' '))}`] : []),
     ...(d.examples.length > 0 ? ['  m2office-examples: |', ...d.examples.map((e) => `    - ${e.replace(/\n/g, ' ')}`)] : []),
     '---',
     `# ${d.title || d.name}`,

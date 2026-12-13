@@ -61,18 +61,47 @@ export const BUILDER_TOOL_CATALOG: readonly string[] = [
   'calendar.cancel', 'drive.share',
 ];
 
+/** 推論に見せる、会社の接続の道具の説明の長さの上限（相手の説明は英語で長いことがある）。 */
+const CONNECTION_DESCRIPTION_MAX = 160;
+
 /**
- * 一覧のうち、登録簿にあるものを危険度つきで返す（推論に見せる）。
+ * 会社の接続の道具のうち、作るときの一覧に入れるもの（第54.4.7節）。
+ *
+ * @remarks 秘書の調べものと同じ範囲。読むだけで、見直しの道具（準備と組で使う。第47.4.1節）でないもの。
+ * 管理者が止めた道具と会社に無い接続の道具は、会社の登録簿にもともと無い
+ */
+export function connectionReadTools(registry: Pick<ToolRegistry, 'get'> & Partial<Pick<ToolRegistry, 'names'>>): string[] {
+  return (registry.names?.() ?? []).filter((n) => {
+    const t = registry.get(n);
+    return !!t?.connection && t.risk === 'read' && t.connection.role !== 'review';
+  });
+}
+
+/** 作るときの一覧に入っている会社の接続の道具か（`SKILL.md` に読むだけの印を付けるもの）。 */
+export function isBuilderConnectionTool(name: string): boolean {
+  return !BUILDER_TOOL_CATALOG.includes(name) && !name.startsWith('x.');
+}
+
+/**
+ * 一覧のうち、登録簿にあるものを危険度つきで返す（推論に見せる）。会社の登録簿なら、会社の接続の読む道具も足す（第54.4.7節）。
  *
  * @param usable 会社で使える道具か（業務を入れていない・接続が無い道具を外す。第54.4.6節）。無ければ絞らない（ひな形として出すときなど）
  */
-export function builderCatalog(registry: Pick<ToolRegistry, 'get'>, usable?: (name: string) => boolean): { name: string; risk: RiskLevel; description: string }[] {
-  return BUILDER_TOOL_CATALOG.flatMap((name) => {
+export function builderCatalog(
+  registry: Pick<ToolRegistry, 'get'> & Partial<Pick<ToolRegistry, 'names'>>, usable?: (name: string) => boolean,
+): { name: string; risk: RiskLevel; description: string }[] {
+  const builtin = BUILDER_TOOL_CATALOG.flatMap((name) => {
     const t = registry.get(name);
     if (usable && !usable(name)) return [];
     // お金を確定する道具は、一覧に誤って入っても開かない
     return t && RISK_ORDER[t.risk] < RISK_ORDER.financial ? [{ name, risk: t.risk, description: t.helpText || t.description }] : [];
   });
+  // 相手の説明は外から来た文なので、短く切って道具の説明としてだけ見せる（不変則 I-6）
+  const connections = connectionReadTools(registry).map((name) => {
+    const t = registry.get(name)!;
+    return { name, risk: t.risk, description: t.description.replace(/\s+/g, ' ').slice(0, CONNECTION_DESCRIPTION_MAX) };
+  });
+  return [...builtin, ...connections];
 }
 
 /**
@@ -81,7 +110,7 @@ export function builderCatalog(registry: Pick<ToolRegistry, 'get'>, usable?: (na
  * @param usable 会社で使える道具か（{@link builderCatalog} と同じ）
  * @returns 使う道具と、一覧に無かった・会社で使えないので捨てた名前
  */
-export function pickBuilderTools(chosen: unknown, registry: Pick<ToolRegistry, 'get'>, usable?: (name: string) => boolean): { tools: string[]; dropped: string[] } {
+export function pickBuilderTools(chosen: unknown, registry: Pick<ToolRegistry, 'get'> & Partial<Pick<ToolRegistry, 'names'>>, usable?: (name: string) => boolean): { tools: string[]; dropped: string[] } {
   const allowed = new Set(builderCatalog(registry, usable).map((t) => t.name));
   const names = Array.isArray(chosen) ? chosen.filter((x): x is string => typeof x === 'string').map((x) => x.trim()).filter(Boolean) : [];
   const tools = [...new Set(names.filter((n) => allowed.has(n)))];
