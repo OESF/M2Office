@@ -82,12 +82,12 @@ test('フォルダごと圧縮した ZIP も取り込める。OS が作るファ
   zip.file('hello-world/.DS_Store', 'x');
   const { files, problems } = await unpackExtension(await zip.generateAsync({ type: 'uint8array' }));
   assert.deepEqual(problems, []);
-  assert.ok(files.has('SKILL.md'));
+  assert.ok(files.has('ROLE.md'));
   assert.deepEqual(problemsOf(files), []);
 });
 
 test('ZIP でないもの・不正なパスを含むものは取り込まない', async () => {
-  assert.match((await unpackExtension(enc('not a zip'))).problems[0]!, /ZIP としても SKILL\.md としても読めません/);
+  assert.match((await unpackExtension(enc('not a zip'))).problems[0]!, /ZIP としても ROLE\.md・SKILL\.md としても読めません/);
   const zip = new JSZip();
   zip.file('../manifest.json', '{}');
   assert.match((await unpackExtension(await zip.generateAsync({ type: 'uint8array' }))).problems[0]!, /不正なパス/);
@@ -144,8 +144,8 @@ test('組み立てた後の形でも、コネクタのツールの危険度は�
 
 test('宣言していないコネクタのツールを allowed-tools に書いても使わず、そのことを知らせる', () => {
   const files = readExtensionDir(DEEPWIKI);
-  const skill = new TextDecoder().decode(files.get('SKILL.md')).replace('allowed-tools: deepwiki.ask_wiki_question', 'allowed-tools: deepwiki.read_wiki_contents deepwiki.ask_wiki_question');
-  files.set('SKILL.md', enc(skill));
+  const skill = new TextDecoder().decode(files.get('ROLE.md')).replace('allowed-tools: deepwiki.ask_wiki_question', 'allowed-tools: deepwiki.read_wiki_contents deepwiki.ask_wiki_question');
+  files.set('ROLE.md', enc(skill));
   const { pkg, problems, notices } = loadExtensionFiles(files, registry);
   assert.deepEqual(problems, []);
   assert.ok(!pkg!.agents[0]!.tools.includes('deepwiki.read_wiki_contents'));

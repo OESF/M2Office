@@ -141,7 +141,7 @@ test('作るときの道具の一覧は、会社で使える業務と接続の�
 
   const s = setup();
   const admin = { userId: 'u-admin', admin: true };
-  const skillOf = (id: string) => new TextDecoder().decode(decodeFiles(s.privates.find((p) => p.extensionId === id)!.files).get('SKILL.md'));
+  const skillOf = (id: string) => new TextDecoder().decode(decodeFiles(s.privates.find((p) => p.extensionId === id)!.files).get('ROLE.md'));
   /** 推論に見せた言葉を覚える、決まった答えを返す推論。 */
   const watching = (answer: object) => {
     const llm = fakeLlm([JSON.stringify(answer)]);
@@ -205,7 +205,7 @@ test('作るときの一覧に会社の接続の読む道具を入れ、承認�
 
   // 作ったものには読むだけの印が付き、承認の段を置かない
   const files = draftToFiles({ ...DRAFT, tools: ['memo.add', 'acct.list_invoices'] }, 'skill.equipment-lending', '1.0.0');
-  const text = new TextDecoder().decode(files.get('SKILL.md'));
+  const text = new TextDecoder().decode(files.get('ROLE.md'));
   assert.match(text, /m2office-reads: "acct\.list_invoices"/);
   const res = loadExtensionFiles(files, registry);
   assert.deepEqual(res.problems, []);
@@ -215,7 +215,7 @@ test('作るときの一覧に会社の接続の読む道具を入れ、承認�
   assert.equal(res.pkg!.manifest.permissions.max_risk_level, 'write-internal', '表に書くだけ。接続の道具を送るものとして数えない');
   // 印が無ければ、いままでどおり承認の段を置く
   const unmarked = new Map(files);
-  unmarked.set('SKILL.md', new TextEncoder().encode(text.replace(/\n {2}m2office-reads: .*$/m, '')));
+  unmarked.set('ROLE.md', new TextEncoder().encode(text.replace(/\n {2}m2office-reads: .*$/m, '')));
   assert.ok(loadExtensionFiles(unmarked, registry).pkg!.agents[0]!.steps.some((x) => x.type === 'approval'));
 
   // 会社で読むだけのときは使え、管理者が危険度を変えたら使えない

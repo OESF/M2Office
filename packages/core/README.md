@@ -541,7 +541,7 @@ AG-02 議事録の作成・共有は、承認②のあとに `knowledge.register
 `.m2ext` を展開しても（`unpackExtension()`）、同じ検証を通ります（仕様書 第12.9.2節、第12.10.2節）。
 入れてよいファイル以外（とくにプログラム）が入っていれば拒否します。
 
-**拡張機能は SKILL.md だけで書きます**（仕様書 第12.12節、ADR-0029。`extensions/skill.ts`）。
+**拡張機能はロール（`ROLE.md`）で書きます**（仕様書 第12.12節・第12.1.2節、ADR-0029・ADR-0161。`extensions/skill.ts`）。書き方は SKILL.md と同じで、一般のスキル（`SKILL.md`）も受け付け、読み込みの入口（`readExtensionDir()`・`unpackExtension()`・`fetchGithubFolder()`・`decodeFiles()`・`loadExtensionFiles()`）で `toRoleFiles()` を通して `ROLE.md` として持ちます。両方あるものは断ります。
 `buildSkillPackage()` がスキル（Claude Code の Skills・Agent Skills）の項目をスキルと同じ意味で読み、
 マニフェストとエージェント定義を組み立てて同じ検証に回します。`name`（省けばフォルダ名。`SKILL_FOLDER_ENTRY`）・`description`（画面の一覧の説明）＋`when_to_use`（秘書の取り次ぎの手がかり `routeHint`。秘書は `routeText()` で読む）・
 `argument-hint`・`arguments`（入力の欄）・`disable-model-invocation`（`secretaryRoute: false`）・`user-invocable: false`（`menu: false`）・`effort`（`tier`）・
@@ -549,7 +549,7 @@ AG-02 議事録の作成・共有は、承認②のあとに `knowledge.register
 段は本文を指示にした 1 つで、送るツールがあれば「作業 → 承認 → 送る」を組みます。`HELP.md` は業務の説明の本文（`help.body`）になります。
 補助のファイル（Markdown・テキスト）は定義の `skill.files` に入れ、推論がツール `skill.read` で必要なときに開きます。
 `scripts/` などのプログラムと画像は除き、本文の `` !`コマンド` `` は消します（`notices` で知らせ、保存もしない）。
-フロントマターは依存を足さず、YAML の基本の形だけを読みます（`parseSkill()`）。SKILL.md 1 つのファイルも取り込めます。
+フロントマターは依存を足さず、YAML の基本の形だけを読みます（`parseSkill()`）。ROLE.md・SKILL.md 1 つのファイルも取り込めます。
 JSON の定義（`manifest.json`＋`agents/*.json`）は第 0.131.0 版で廃止し、`loadExtensionFiles()` は `JSON_FORMAT_RETIRED` を返して断ります。組み立てた後の形の検証の規則は `loadCompiledExtension()`（単体テスト用）で確かめます。
 
 `ExtensionHub.forTenant()` は、公式の配布元の拡張機能と、その会社がファイルから取り込んだもの（自社専用）を合わせ、

@@ -10237,5 +10237,19 @@ console.log('\n■ 150. 拡張機能のコミュニティの配布元（使わ�
   items.every((x) => !x.community || x.originText === 'コミュニティ') ? ok('一覧の区分: コミュニティから入れたものは「コミュニティ」と出す') : ng('区分が違う');
 }
 
+console.log('\n■ 151. クルーのロール（ROLE.md で取り込める・SKILL.md と両方は断る。第12.1.2節）');
+{
+  const { default: JSZip } = await import('jszip');
+  const ID = 'jp.example.smoke-role';
+  const text = ['---', 'name: smoke-role', 'description: 確認用のロール', 'allowed-tools: []', 'metadata:', `  m2office-id: ${ID}`, '  version: "1.0.0"', '---', '', '# 確認用のロール', '', '確認用の業務。', ''].join('\n');
+  const zipOf = async (names) => { const z = new JSZip(); for (const n of names) z.file(`smoke-role/${n}`, text); return z.generateAsync({ type: 'uint8array' }); };
+  const up = async (data) => call('a', '/v1/admin/extensions/import', { method: 'POST', body: data, headers: { 'content-type': 'application/octet-stream' } });
+  const role = await up(await zipOf(['ROLE.md']));
+  role.status === 200 && role.body.item?.id === ID ? ok('ROLE.md のフォルダの ZIP を取り込める') : ng(`取り込めない（${role.status}）`, JSON.stringify(role.body).slice(0, 200));
+  const both = await up(await zipOf(['ROLE.md', 'SKILL.md']));
+  both.status === 400 && (both.body.problems ?? [both.body.error]).some((x) => String(x).includes('両方')) ? ok('ROLE.md と SKILL.md の両方があるものは断る（400）') : ng(`両方でも取り込める（${both.status}）`, JSON.stringify(both.body).slice(0, 200));
+  await call('a', `/v1/admin/extensions/${ID}`, { method: 'DELETE' });
+}
+
 console.log('');
 console.log(process.exitCode ? '\x1b[31m一部の確認に失敗しました\x1b[0m' : '\x1b[32mすべての確認を通過しました\x1b[0m');

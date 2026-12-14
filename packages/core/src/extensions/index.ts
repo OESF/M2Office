@@ -20,7 +20,7 @@ export { packExtension, unpackExtension, EXTENSION_FILE_MAX_BYTES } from './pack
 export { parseGithubFolderUrl, fetchGithubFolder, type GithubFolder } from './github.js';
 export {
   buildSkillPackage, compileSkill, parseInputs, parseSkill, substituteArguments,
-  SKILL_DEFAULT_TOOLS, SKILL_FILES_MAX_CHARS, SKILL_FOLDER_ENTRY, SKILL_READ_TOOL,
+  ROLE_FILE, SKILL_FILE, toRoleFiles, SKILL_DEFAULT_TOOLS, SKILL_FILES_MAX_CHARS, SKILL_FOLDER_ENTRY, SKILL_READ_TOOL,
   type Frontmatter, type SkillPackage,
 } from './skill.js';
 export {

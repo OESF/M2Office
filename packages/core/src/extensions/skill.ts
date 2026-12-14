@@ -18,6 +18,28 @@ import { connectionPlaceholder, connectorTools, isConnectionToolName, type Conne
 import { DECLARATION_FILE, readDeclarations } from '../extension-tables/declaration.js';
 import { tableTools } from '../extension-tables/tools.js';
 
+/**
+ * クルーのロールのファイルの名前（仕様書 第12.1.2節、ADR-0161）。M2Office が作る・書き出すものはこの名前にする。
+ */
+export const ROLE_FILE = 'ROLE.md';
+
+/** 一般のスキルの形式のファイルの名前。取り込みでは今までどおり受け付け、ロールとして持つ（第12.1.2節）。 */
+export const SKILL_FILE = 'SKILL.md';
+
+/**
+ * ファイルの集まりの SKILL.md を ROLE.md に置き換える（ROLE.md が無いときだけ）。
+ *
+ * @remarks
+ * 一般のスキルと、前に取り込んだ SKILL.md のものを、中では ROLE.md として扱うため、読み込みの入口ごとに通す。
+ * 両方あるときは置き換えず、{@link loadExtensionFiles} が「どちらか 1 つ」と断る。もとの集まりは変えない
+ *
+ * @returns 置き換えた写し（置き換えが要らなければ、もとの集まり）
+ */
+export function toRoleFiles(files: ExtensionFiles): ExtensionFiles {
+  if (files.has(ROLE_FILE) || !files.has(SKILL_FILE)) return files;
+  return new Map([...files].map(([k, v]) => [k === SKILL_FILE ? ROLE_FILE : k, v]));
+}
+
 /** 補助のファイルの合計の上限（字。第12.12.2節）。 */
 export const SKILL_FILES_MAX_CHARS = 500_000;
 
@@ -386,7 +408,7 @@ export function buildSkillPackage(files: ExtensionFiles, registry: ToolRegistry)
   const notices: string[] = [];
   const problems: string[] = [];
   const decode = (b: Uint8Array) => new TextDecoder().decode(b);
-  const { frontmatter: fm, body: rawBody } = parseSkill(decode(files.get('SKILL.md') ?? new Uint8Array()));
+  const { frontmatter: fm, body: rawBody } = parseSkill(decode(files.get(ROLE_FILE) ?? new Uint8Array()));
   const meta = (typeof fm['metadata'] === 'object' && !Array.isArray(fm['metadata']) ? fm['metadata'] : {}) as Record<string, string>;
 
   // 本文のコマンド（!`...`）は実行しない。消して知らせる（第12.12.6節）
@@ -404,10 +426,10 @@ export function buildSkillPackage(files: ExtensionFiles, registry: ToolRegistry)
   if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name) || name.length > 64) {
     problems.push(name
       ? `name（${name}）は英小文字・数字・ハイフンで書いてください（64 字まで。例: expense-check）`
-      : 'name がありません。name を書くか、SKILL.md をスキルの名前のフォルダに入れて ZIP にしてください');
+      : 'name がありません。name を書くか、ROLE.md を名前のフォルダに入れて ZIP にしてください');
   }
   if (!description) problems.push('description がありません。何をするか・いつ使うかを書いてください');
-  if (!body) problems.push('SKILL.md に本文（業務の指示）がありません');
+  if (!body) problems.push('ROLE.md に本文（業務の指示）がありません');
   for (const [k, why] of Object.entries(IGNORED_FIELDS)) if (k in fm) notices.push(`${k} は使いません（${why}）`);
 
   // 持ち込むもの: SKILL.md・HELP.md・補助のファイル（Markdown・テキスト）・アイコン・評価のケース。ほかは除く
@@ -417,7 +439,7 @@ export function buildSkillPackage(files: ExtensionFiles, registry: ToolRegistry)
   let help = '';
   for (const [path, bytes] of files) {
     // コネクタの宣言（第12.11節）は SKILL.md と同じフォルダに置ける（第12.12.7節、第 0.131.0 版）
-    if (path === 'SKILL.md' || path === 'icon.png' || path === 'README.md' || path === SKILL_FOLDER_ENTRY
+    if (path === ROLE_FILE || path === 'icon.png' || path === 'README.md' || path === SKILL_FOLDER_ENTRY
       || /^evals\/[^/]+\.json$/.test(path) || /^connectors\/[^/]+\.json$/.test(path)
       // 表・画面・決まりの宣言（第50.3節）。M2Office が読んで組み立てる
       || DECLARATION_FILE.test(path)

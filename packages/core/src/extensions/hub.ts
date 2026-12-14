@@ -10,6 +10,7 @@
  */
 
 import { missingSettings } from './settings.js';
+import { toRoleFiles } from './skill.js';
 import { RISK_ORDER, SITE_UPDATES_EXTENSION_ID, type AgentDefinition, type RiskLevel, type TenantSettings } from '@m2office/shared';
 import type { InstalledExtension, PrivateExtensionSource, Repository, TenantConnection } from '../repository/types.js';
 import type { ToolRegistry } from '../tools/registry.js';
@@ -450,7 +451,8 @@ function covers(consented: InstalledExtension['consentedPermissions'], wanted: C
 
 /** 保存の形（パス→Base64）から、ファイルの集まりに戻す。 */
 export function decodeFiles(files: Record<string, string>): ExtensionFiles {
-  return new Map(Object.entries(files).map(([k, v]) => [k, new Uint8Array(Buffer.from(v, 'base64'))]));
+  // 前に SKILL.md で取り込んだものも、ROLE.md として読む（次に保存するときに ROLE.md になる。第12.1.2節）
+  return toRoleFiles(new Map(Object.entries(files).map(([k, v]) => [k, new Uint8Array(Buffer.from(v, 'base64'))])));
 }
 
 /** ファイルの集まりを、保存の形（パス→Base64）にする。 */

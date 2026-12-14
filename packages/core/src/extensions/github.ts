@@ -6,7 +6,7 @@
  * 読んだものは、ファイルからの取り込みと同じ確かめに通す（第12.9.2節）。プログラムは読んでも動かさない（不変則 I-7）。
  */
 
-import { SKILL_FOLDER_ENTRY } from './skill.js';
+import { ROLE_FILE, SKILL_FILE, SKILL_FOLDER_ENTRY, toRoleFiles } from './skill.js';
 import type { ExtensionFiles } from './loader.js';
 import { EXTENSION_FILE_MAX_BYTES } from './package-file.js';
 
@@ -81,7 +81,7 @@ export async function fetchGithubFolder(
     if (res.status === 404) return 'フォルダが見つかりません（公開のリポジトリか、URL の版とフォルダを確かめてください）';
     if (!res.ok) return `GitHub から読めませんでした（${res.status}）`;
     const list = await res.json() as ContentItem[] | ContentItem;
-    if (!Array.isArray(list)) return 'URL はフォルダではありません。スキルのフォルダ（SKILL.md のあるフォルダ）の URL を渡してください';
+    if (!Array.isArray(list)) return 'URL はフォルダではありません。スキルのフォルダ（ROLE.md か SKILL.md のあるフォルダ）の URL を渡してください';
     for (const item of list) {
       const rel = folder.path ? item.path.slice(folder.path.length + 1) : item.path;
       if (item.type === 'dir') {
@@ -110,9 +110,10 @@ export async function fetchGithubFolder(
   } catch (err) {
     return { files: new Map(), problems: [`GitHub から読めませんでした（${(err as Error).message}）`] };
   }
-  if (!files.has('SKILL.md')) return { files: new Map(), problems: ['フォルダに SKILL.md がありません。スキルのフォルダの URL を渡してください'] };
+  if (!files.has(ROLE_FILE) && !files.has(SKILL_FILE)) return { files: new Map(), problems: ['フォルダに ROLE.md も SKILL.md もありません。スキルのフォルダの URL を渡してください'] };
   // スキルの name を省いたときは、フォルダの名前を使う（第12.12.2節）
   const last = (folder.path || folder.repo).split('/').pop()!;
   files.set(SKILL_FOLDER_ENTRY, new TextEncoder().encode(last));
-  return { files, problems: [] };
+  // 一般のスキル（SKILL.md）も、クルーのロール（ROLE.md）として持つ（第12.1.2節）
+  return { files: toRoleFiles(files), problems: [] };
 }

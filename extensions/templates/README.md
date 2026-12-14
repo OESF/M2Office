@@ -16,7 +16,7 @@
 
 ## 決まり
 
-- 1 つのフォルダが 1 つのひな形です。`SKILL.md` の `metadata` は `m2office-id: template.{名前}`・`m2office-built: "true"`・`author: "M2Office のひな形"` にします
+- 1 つのフォルダが 1 つのひな形です。`ROLE.md` の `metadata` は `m2office-id: template.{名前}`・`m2office-built: "true"`・`author: "M2Office のひな形"` にします
 - 表（`tables/`）か入口（`triggers/`）を必ず持たせます。使う道具は、表の道具と、AI が作るときの道具の一覧（仕様書 第50.19.5節）の中だけにします
 - 会社・人・取引先の名前や連絡先を書きません。例の人や会社は一般の言い方にします
 - 医療の情報を扱うもの・お金の書類を作るものは置きません

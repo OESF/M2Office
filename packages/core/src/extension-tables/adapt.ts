@@ -10,7 +10,7 @@
  */
 
 import type { ExtensionFiles } from '../extensions/loader.js';
-import { parseSkill, SKILL_FOLDER_ENTRY } from '../extensions/skill.js';
+import { parseSkill, ROLE_FILE, SKILL_FOLDER_ENTRY, toRoleFiles } from '../extensions/skill.js';
 
 /** スキルの環境（Claude Code など）の手元の道具。M2Office には無い。 */
 export const ENV_TOOLS = ['Bash', 'Read', 'Write', 'Edit', 'MultiEdit', 'Glob', 'Grep', 'LS', 'WebFetch', 'WebSearch', 'NotebookEdit', 'NotebookRead', 'Task', 'TodoWrite'];
@@ -51,12 +51,15 @@ export interface AdaptSignals {
 /**
  * 取り込む前のファイルから、そのままでは働かないところを見つける。
  *
- * @param original 取り込む前のファイル（プログラムを含む。読むだけで動かさない）
+ * @param given 取り込む前のファイル（プログラムを含む。読むだけで動かさない）
  * @param keep 取り込んで残したファイル
  * @returns 働かないところが無ければ `null`（当て直さない）
  */
-export function adaptSignals(original: ExtensionFiles, keep: ExtensionFiles): AdaptSignals | null {
-  const text = new TextDecoder().decode(original.get('SKILL.md') ?? new Uint8Array());
+export function adaptSignals(given: ExtensionFiles, keep: ExtensionFiles): AdaptSignals | null {
+  // 一般のスキル（SKILL.md）も、ロール（ROLE.md）として見る（第12.1.2節）
+  const original = toRoleFiles(given);
+  const kept = toRoleFiles(keep);
+  const text = new TextDecoder().decode(original.get(ROLE_FILE) ?? new Uint8Array());
   const { frontmatter: fm, body } = parseSkill(text);
   // 印の付いたもの（M2Office が作った・当て直した・公式の写し）は当て直さない
   const meta = (fm['metadata'] && typeof fm['metadata'] === 'object' && !Array.isArray(fm['metadata']) ? fm['metadata'] : {}) as Record<string, unknown>;
@@ -64,7 +67,7 @@ export function adaptSignals(original: ExtensionFiles, keep: ExtensionFiles): Ad
   const declared = (Array.isArray(fm['allowed-tools']) ? fm['allowed-tools'] : String(fm['allowed-tools'] ?? '').split(/[\s,、]+/))
     .map((t) => String(t).replace(/\(.*\)$/, '').trim()).filter(Boolean);
   const envTools = [...new Set(declared.filter((t) => ENV_TOOLS.includes(t)))];
-  const dropped = [...original.keys()].filter((p) => !keep.has(p) && p !== SKILL_FOLDER_ENTRY && !p.split('/').some((x) => x.startsWith('.')));
+  const dropped = [...original.keys()].filter((p) => !kept.has(p) && p !== SKILL_FOLDER_ENTRY && !p.split('/').some((x) => x.startsWith('.')));
   const commands = [...body.matchAll(/!`[^`\n]+`|```!\n[\s\S]*?```/g)].length;
   const mentionsEnv = ENV_TOOLS.some((t) => new RegExp(`\\b${t}\\b`).test(body)) && /\b(Bash|Read|Write|Edit|WebFetch|WebSearch)\b(?:\s*(?:ツール|tool|で|を使))/i.test(body);
   if (envTools.length === 0 && dropped.length === 0 && commands === 0 && !mentionsEnv) return null;

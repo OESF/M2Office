@@ -172,7 +172,7 @@ test('先回り: 繰り返しに気づいたら聞かずに本人だけの形で
   assert.match(llm.seen[0]!, /会話の要約（データ。古い順）:\n2026-12-01: 来客の山田様/);
   // 本人だけ（管理者でも）・社外へ送る道具は使わない・入れる
   assert.deepEqual(s.settings().access.scopes['skill.visitors'], { groups: [], users: ['u-admin'] });
-  const skill = new TextDecoder().decode(Buffer.from(s.privates.find((p) => p.extensionId === 'skill.visitors')!.files['SKILL.md']!, 'base64'));
+  const skill = new TextDecoder().decode(Buffer.from(s.privates.find((p) => p.extensionId === 'skill.visitors')!.files['ROLE.md']!, 'base64'));
   assert.match(skill, /tasks\.create/);
   assert.doesNotMatch(skill, /gmail\.send/);
   assert.doesNotMatch(llm.seen[1]!, /gmail\.send/, '社外へ送る道具は見せない');

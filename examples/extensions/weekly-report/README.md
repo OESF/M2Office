@@ -9,7 +9,7 @@
 
 | 構成要素 | ファイル | 内容 |
 |---|---|---|
-| 業務 | `SKILL.md` | 予定と ToDo を集めて（`calendar.list`・`tasks.list`）、下書きを保存する（`document.create`）。スキルの書き方のまま |
+| 業務 | `ROLE.md` | 予定と ToDo を集めて（`calendar.list`・`tasks.list`）、下書きを保存する（`document.create`）。スキルの書き方のまま |
 | 利用者向けの説明 | `HELP.md` | 業務の「？」とヘルプセンターに出る |
 | 評価のケース | `evals/weekly.json` | 評価のケース（入力と期待する結果）。中の `stub` は M2Office の自動テスト用で、拡張機能を作るときは書かない |
 

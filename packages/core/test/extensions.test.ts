@@ -104,7 +104,7 @@ test('検証を通らない拡張機能は、読み込みの結果から除く',
   const root = mkdtempSync(join(tmpdir(), 'm2o-exts-'));
   cpSync(HELLO_SKILL, join(root, 'good'), { recursive: true });
   cpSync(HELLO_SKILL, join(root, 'bad'), { recursive: true });
-  const skill = join(root, 'bad/SKILL.md');
+  const skill = join(root, 'bad/ROLE.md');
   writeFileSync(skill, readFileSync(skill, 'utf8').replace('m2office-id: jp.m2office.samples.hello-world', 'm2office-id: jp.example.bad').replace('name: hello', 'name: Bad Name'));
   const { packages, errors } = loadExtensions(root, registry, OFFICIAL_AGENTS.map((a) => a.id));
   assert.deepEqual(packages.map((p) => p.manifest.id), ['jp.m2office.samples.hello-world']);

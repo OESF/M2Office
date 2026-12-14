@@ -23,10 +23,10 @@ npm run ext:new -- ../my-extensions/lending-desk --kind ledger --id jp.example.l
 
 | 形 | 入るファイル |
 |---|---|
-| 業務だけ（既定） | `SKILL.md`・`HELP.md`・`evals/cases.json` |
+| 業務だけ（既定） | `ROLE.md`・`HELP.md`・`evals/cases.json` |
 | 台帳（`--kind ledger`） | 上に加えて `tables/items.json`（名前・状態・担当・期日・メモ）。一覧の画面は表から M2Office が作ります |
 
-- フォルダの名前が拡張機能の名前（SKILL.md の `name`）になります。英小文字で始め、英小文字・数字・ハイフンの 2〜40 字です
+- フォルダの名前が拡張機能の名前（ROLE.md の `name`）になります。ROLE.md の書き方は SKILL.md と同じです（仕様書 第12.1.2節）。英小文字で始め、英小文字・数字・ハイフンの 2〜40 字です
 - ID を省くと `skill.{名前}`（自社専用）になります。ほかの会社にも配るものは、`--id` で逆ドメイン名の ID にします
 - すでにあるフォルダには書きません
 - 入るファイルの「（…）」の所は書きかけです。そのままでも確かめは通るので、書き換えながら試せます
@@ -79,7 +79,7 @@ npm run ext:try -- ../my-extensions/lending-desk --yes --only 電話
 
 - うまくいく場合だけでなく、止まるべき場合（入力が足りない・対象が無い）も書きます
 - `checks` は、言い回しが変わっても落ちないように、組で書きます（`[["日付", "日にち", "いつ"]]` は、どれか 1 つが出れば通ります）
-- 推論の答えは毎回少し違います。落ちたら、まず答えを読み、本文（SKILL.md）か `checks` のどちらを直すかを決めます
+- 推論の答えは毎回少し違います。落ちたら、まず答えを読み、本文（ROLE.md）か `checks` のどちらを直すかを決めます
 
 ## 10.5 出す
 
@@ -94,7 +94,7 @@ npm run ext:try -- ../my-extensions/lending-desk --yes --only 電話
 
 | 使っているもの | ファイル | 章 |
 |---|---|---|
-| 業務 | `SKILL.md` | 第3章 |
+| 業務 | `ROLE.md` | 第3章 |
 | 表 | `tables/reservations.json` | ― |
 | 決まり（予約が入ったら担当に知らせる） | `rules/tell-owner.json` | ― |
 | 時刻の入口（毎営業日の朝のまとめ） | `triggers/morning.json` | 第5.7節 |

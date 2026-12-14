@@ -16,7 +16,7 @@ import { RISK_LEVELS, RISK_ORDER, type AgentDefinition, type EvalCase, type Risk
 import type { ToolRegistry } from '../tools/registry.js';
 import { validateDefinition } from '../engine/validate.js';
 import type { ExtensionRequires } from './requires.js';
-import { buildSkillPackage, SKILL_FOLDER_ENTRY, type SkillPackage } from './skill.js';
+import { buildSkillPackage, ROLE_FILE, SKILL_FILE, SKILL_FOLDER_ENTRY, toRoleFiles, type SkillPackage } from './skill.js';
 import {
   checkConnector, connectionPlaceholder, connectorToolName, connectorTools, type ConnectorDeclaration,
 } from './connectors.js';
@@ -121,7 +121,7 @@ export interface LoadOptions {
  */
 const ALLOWED_FILES = [
   // スキルの形式（第12.12節）。資料は Markdown・テキストだけ（プログラムの置き場所の scripts/ は除く）
-  /^SKILL\.md$/,
+  /^(ROLE|SKILL)\.md$/,
   /^(?!scripts\/)[^.][^]*\.(md|markdown|txt)$/i,
   /^connectors\/[^/]+\.json$/,
   /^evals\/[^/]+\.json$/,
@@ -223,7 +223,7 @@ export function loadTemplates(root: string, registry: ToolRegistry): LoadResult 
 
 /** ディレクトリの中のファイルを読み集める。`.` で始まるものは飛ばす。 */
 export function readExtensionDir(dir: string): ExtensionFiles {
-  const files: ExtensionFiles = new Map();
+  let files: ExtensionFiles = new Map();
   const walk = (d: string) => {
     for (const name of readdirSync(d).sort()) {
       if (name.startsWith('.')) continue;
@@ -233,6 +233,8 @@ export function readExtensionDir(dir: string): ExtensionFiles {
     }
   };
   walk(dir);
+  // SKILL.md のものも ROLE.md として読む（第12.1.2節）
+  files = toRoleFiles(files);
   return files;
 }
 
@@ -246,13 +248,13 @@ export function loadExtension(
   registry: ToolRegistry,
   options: LoadOptions | Set<string> = {},
 ): { pkg: ExtensionPackage | null; problems: string[]; notices?: string[] } {
-  if (!existsSync(join(dir, 'SKILL.md'))) {
-    return { pkg: null, problems: [existsSync(join(dir, 'manifest.json')) ? JSON_FORMAT_RETIRED : 'SKILL.md がありません'] };
+  if (!existsSync(join(dir, ROLE_FILE)) && !existsSync(join(dir, SKILL_FILE))) {
+    return { pkg: null, problems: [existsSync(join(dir, 'manifest.json')) ? JSON_FORMAT_RETIRED : NO_ROLE] };
   }
   const opts = options instanceof Set ? { takenAgents: options } : options;
   const files = readExtensionDir(dir);
   // スキルの name を省いたときは、フォルダの名前を使う（スキルと同じ。仕様書 第12.12.2節）
-  if (files.has('SKILL.md')) files.set(SKILL_FOLDER_ENTRY, new TextEncoder().encode(basename(dir)));
+  if (files.has(ROLE_FILE)) files.set(SKILL_FOLDER_ENTRY, new TextEncoder().encode(basename(dir)));
   const res = loadExtensionFiles(files, registry, opts);
   return { pkg: res.pkg ? { ...res.pkg, dir } : null, problems: res.problems, ...(res.notices ? { notices: res.notices } : {}) };
 }
@@ -263,17 +265,20 @@ export function loadExtension(
  * @remarks ディレクトリからも `.m2ext` からも、この関数で同じ検証を行う。
  */
 export function loadExtensionFiles(
-  source: ExtensionFiles,
+  given: ExtensionFiles,
   registry: ToolRegistry,
   options: LoadOptions = {},
 ): { pkg: ExtensionPackage | null; problems: string[]; notices?: string[]; keep?: ExtensionFiles } {
+  // クルーのロールは ROLE.md。一般のスキル（SKILL.md）も受け付け、ロールとして読む（第12.1.2節）
+  if (given.has(ROLE_FILE) && given.has(SKILL_FILE)) return { pkg: null, problems: ['ROLE.md と SKILL.md の両方があります。どちらか 1 つにしてください'] };
+  const source = toRoleFiles(given);
   // 拡張機能は SKILL.md で書く。JSON の定義（manifest.json＋agents/*.json）は第 0.131.0 版で廃止した（第12.12.7節）
   const jsonDefinition = [...source.keys()].filter((k) => k === 'manifest.json' || /^agents\/[^/]+\.json$/.test(k));
-  if (!source.has('SKILL.md')) {
-    return { pkg: null, problems: [jsonDefinition.length > 0 ? JSON_FORMAT_RETIRED : 'SKILL.md がありません'] };
+  if (!source.has(ROLE_FILE)) {
+    return { pkg: null, problems: [jsonDefinition.length > 0 ? JSON_FORMAT_RETIRED : NO_ROLE] };
   }
   if (jsonDefinition.length > 0) {
-    return { pkg: null, problems: [`${jsonDefinition.join('・')} は入れられません。SKILL.md から M2Office が組み立てます（第12.12.7節）`] };
+    return { pkg: null, problems: [`${jsonDefinition.join('・')} は入れられません。ROLE.md から M2Office が組み立てます（第12.12.7節）`] };
   }
   // SKILL.md を拡張機能の中の形に組み立ててから、同じ検証を通す（第12.12節）
   const skill: SkillPackage = buildSkillPackage(source, registry);
@@ -283,7 +288,10 @@ export function loadExtensionFiles(
 }
 
 /** JSON の定義の拡張機能を断るときの言葉。 */
-export const JSON_FORMAT_RETIRED = 'JSON の定義（manifest.json と agents/*.json）の拡張機能は廃止しました（第 0.131.0 版）。SKILL.md で書いてください（開発者マニュアル 第2章・第3章）';
+export const JSON_FORMAT_RETIRED = 'JSON の定義（manifest.json と agents/*.json）の拡張機能は廃止しました（第 0.131.0 版）。ROLE.md（または SKILL.md）で書いてください（開発者マニュアル 第2章・第3章）';
+
+/** ロールのファイルが無いときの言葉。 */
+const NO_ROLE = 'ROLE.md（または SKILL.md）がありません';
 
 /**
  * 組み立てた後の形（manifest.json＋agents/*.json）を検証する（仕様書 第12.9.2節）。

@@ -180,7 +180,7 @@ export function ExtensionSettings({ focus = null }: { focus?: string | null } = 
           />
         </div>
       </div>
-      <p className="muted small">SKILL.md・.zip・.m2ext はドラッグでも追加できます</p>
+      <p className="muted small">ROLE.md・SKILL.md・.zip・.m2ext はドラッグでも追加できます</p>
       <BuildBox />
 
       {notice && (

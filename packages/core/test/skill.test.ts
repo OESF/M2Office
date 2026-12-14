@@ -177,7 +177,7 @@ test('プログラムと画像は取り込まず、本文のコマンドは消�
   const notes = res.notices!.join('\n');
   assert.match(notes, /コマンド（!`…`）1 か所は実行しません/);
   assert.match(notes, /scripts\/extract\.py, assets\/logo\.png/);
-  assert.deepEqual([...res.keep!.keys()].sort(), ['SKILL.md', 'reference.md']);
+  assert.deepEqual([...res.keep!.keys()].sort(), ['ROLE.md', 'reference.md']);
   const def = res.pkg!.agents[0]!;
   assert.doesNotMatch((def.steps[0] as { instruction: string }).instruction, /git diff/);
   assert.deepEqual(def.skill?.files.map((f) => f.path), ['reference.md']);
@@ -195,7 +195,7 @@ test('name を省けばフォルダの名前。description を省けば本文の
   assert.equal(pkg!.agents[0]!.help?.summary, '会議メモの整理');
   assert.ok(keep!.has(SKILL_FOLDER_ENTRY), '保存し直しても名前が変わらないように、フォルダの名前も残す');
   const single = await unpackExtension(enc('---\nname: a\ndescription: b\n---\n本文'));
-  assert.deepEqual([...single.files.keys()], ['SKILL.md']);
+  assert.deepEqual([...single.files.keys()], ['ROLE.md']);
 });
 
 test('書き方の誤りは、直し方の分かる言葉で断る', () => {

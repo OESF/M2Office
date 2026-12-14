@@ -61,7 +61,7 @@ test('ひな形が合えば、直さずに写す（推論は 1 回。写しの�
   assert.equal(r.template, '機材・備品の貸し出し');
   assert.ok(r.changes.some((c) => c.includes('ひな形の「機材・備品の貸し出し」をもとに')));
   const files = new Map(Object.entries(t.privates[0]!.files).map(([k, v]) => [k, Buffer.from(v, 'base64')])) as ExtensionFiles;
-  const meta = parseSkill(dec(files.get('SKILL.md'))).frontmatter['metadata'] as Record<string, string>;
+  const meta = parseSkill(dec(files.get('ROLE.md'))).frontmatter['metadata'] as Record<string, string>;
   assert.equal(meta['m2office-copied-from'], 'template.equipment-lending@1.0.0');
   assert.equal(meta['m2office-built'], 'true');
   assert.equal(meta['m2office-id'], 'skill.equipment-lending');
@@ -80,7 +80,7 @@ test('ひな形を頼みに合わせて直すときは、写しの元を残し�
   assert.equal(llm.calls, 2);
   assert.equal(r.extensionId, 'skill.equipment-lending');
   assert.equal(r.scope, 'me');
-  const skill = Buffer.from(t.privates[0]!.files['SKILL.md']!, 'base64').toString('utf8');
+  const skill = Buffer.from(t.privates[0]!.files['ROLE.md']!, 'base64').toString('utf8');
   assert.match(skill, /m2office-copied-from: "template\.equipment-lending@1\.0\.0"/);
 });
 
@@ -90,7 +90,7 @@ test('新しく作ってと言われたら、ひな形を見せない', async ()
   const r = await t.builder.build('t1', ADMIN, '機材の貸し出しを管理したい', llm, { fresh: true });
   assert.ok(r.ok);
   assert.equal(r.template, undefined);
-  assert.doesNotMatch(Buffer.from(t.privates[0]!.files['SKILL.md']!, 'base64').toString('utf8'), /m2office-copied-from/);
+  assert.doesNotMatch(Buffer.from(t.privates[0]!.files['ROLE.md']!, 'base64').toString('utf8'), /m2office-copied-from/);
 });
 
 test('管理者は「配布元から追加」でひな形を写して入れる（推論を使わない）。管理者でなければ断る', async () => {
@@ -137,7 +137,7 @@ test('直す頼みのとき、ひな形の新しい版があれば見せて、�
   assert.ok(r.ok, JSON.stringify(r));
   assert.ok(seen.some((c) => c.includes('新しい版 1.1.0')));
   assert.ok(r.changes.some((c) => c.includes('新しい版 1.1.0 を見ながら')));
-  const skill = Buffer.from(t.privates.find((p) => p.extensionId === 'skill.equipment-lending')!.files['SKILL.md']!, 'base64').toString('utf8');
+  const skill = Buffer.from(t.privates.find((p) => p.extensionId === 'skill.equipment-lending')!.files['ROLE.md']!, 'base64').toString('utf8');
   assert.match(skill, /m2office-copied-from: "template\.equipment-lending@1\.1\.0"/);
 });
 
@@ -147,7 +147,7 @@ test('書き出せるのは直せる人だけ。書き出したことを監査�
   assert.ok(built.ok);
   const mine = await t.builder.exportFiles('t1', SATO, built.extensionId);
   assert.ok(mine.ok);
-  assert.ok(mine.files.has('SKILL.md') && mine.files.has('tables/loans.json'));
+  assert.ok(mine.files.has('ROLE.md') && mine.files.has('tables/loans.json'));
   assert.ok(t.audits.includes('extension.export'));
   const other = await t.builder.exportable('t1', { userId: 'u-other', admin: false }, built.extensionId);
   assert.equal(other.ok, false);
@@ -288,7 +288,7 @@ test('GitHub から取り込み、手元の道具とプログラムを M2Office 
   // 当て直した版は次の版。元の名前と版（指紋）・ライセンスを残す
   const rec = t.privates.find((p) => p.extensionId === 'skill.csv-log')!;
   assert.equal(rec.version, '1.1.0');
-  const skill = Buffer.from(rec.files['SKILL.md']!, 'base64').toString('utf8');
+  const skill = Buffer.from(rec.files['ROLE.md']!, 'base64').toString('utf8');
   const { frontmatter: fm, body } = parseSkill(skill);
   const meta = fm['metadata'] as Record<string, string>;
   assert.match(meta['m2office-adapted-from']!, /^csv-log@[0-9a-f]{8}$/);
@@ -338,6 +338,6 @@ test('ひな形のファイルは作る係が作る形と同じ（読み直す�
     assert.deepEqual(again.problems, [], p.manifest.id);
     assert.deepEqual((again.pkg!.tables ?? []).map((x) => x.key), (p.tables ?? []).map((x) => x.key));
     assert.deepEqual(again.pkg!.triggers ?? [], p.triggers ?? [], '入口も読み直して同じ');
-    assert.match(dec(files.get('SKILL.md')), /author: "M2Office のひな形"/);
+    assert.match(dec(files.get('ROLE.md')), /author: "M2Office のひな形"/);
   }
 });

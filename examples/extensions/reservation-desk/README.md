@@ -4,7 +4,7 @@
 
 | 使っているもの | ファイル | 説明 |
 |---|---|---|
-| 業務 | `SKILL.md` | 予約を足す・答える・朝のまとめ |
+| 業務 | `ROLE.md` | 予約を足す・答える・朝のまとめ |
 | 表 | `tables/reservations.json` | 予約（状態・担当・人数など） |
 | 決まり | `rules/tell-owner.json` | 予約が入ったら担当に知らせる |
 | 時刻の入口 | `triggers/morning.json` | 毎営業日の朝のまとめ |

@@ -22,7 +22,7 @@ test('書き始めのファイルは、そのまま確かめを通る（業務�
   const skill = scaffoldExtension({ name: 'visitor-desk' });
   assert.ok(skill.ok);
   assert.equal(skill.id, 'skill.visitor-desk');
-  assert.deepEqual([...skill.files.keys()].sort(), ['HELP.md', 'SKILL.md', 'evals/cases.json']);
+  assert.deepEqual([...skill.files.keys()].sort(), ['HELP.md', 'ROLE.md', 'evals/cases.json']);
   const a = loadExtensionFiles(new Map([...skill.files].map(([p, b]) => [p, enc(b)])), registry, {});
   assert.deepEqual(a.problems, []);
   assert.equal(a.pkg!.agents[0]!.evals!.length, 2);

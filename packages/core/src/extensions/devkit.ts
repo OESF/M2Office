@@ -8,6 +8,7 @@
 
 import type { EvalCase } from '@m2office/shared';
 import type { ExtensionPackage } from './loader.js';
+import { ROLE_FILE } from './skill.js';
 
 /** 書き始めの形。`skill` は業務だけ、`ledger` は表のある台帳。 */
 export type ScaffoldKind = 'skill' | 'ledger';
@@ -40,7 +41,7 @@ export function scaffoldExtension(opts: { name: string; kind?: ScaffoldKind; id?
   if (!ID.test(id)) return { ok: false, reason: `ID は逆ドメイン名（例: jp.example.${opts.name}）にしてください: ${id}` };
   const tools = kind === 'ledger' ? ['search', 'create', 'update', 'delete'].map((op) => `x.${id}.items.${op}`) : [];
   const files = new Map<string, string>();
-  files.set('SKILL.md', [
+  files.set(ROLE_FILE, [
     '---',
     `name: ${opts.name}`,
     'description: "（この業務がすることを 1 文で。秘書が頼みを取り次ぐ手がかりになります）"',

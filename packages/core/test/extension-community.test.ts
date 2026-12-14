@@ -90,7 +90,7 @@ test('目録を覚えておき、読めないときは前のものを使う。�
   assert.ok(stale.ok && stale.catalog.entries.length === 1, '読めないときは前のものを使う');
   state.down = false;
   const read = await c.read('community.visitor-desk');
-  assert.ok(read.ok && read.files.has('SKILL.md'));
+  assert.ok(read.ok && read.files.has('ROLE.md'));
   assert.ok(gh.urls.some((u) => u.includes(`?ref=${C1}`)), '目録に書いたコミットを読む');
   assert.ok(gh.urls.every((u) => u.startsWith('https://api.github.com/') || u.startsWith('https://raw.githubusercontent.com/')));
   assert.equal((await c.read('community.nothing')).ok, false);

@@ -8,7 +8,7 @@
  */
 
 import JSZip from 'jszip';
-import { SKILL_FOLDER_ENTRY } from './skill.js';
+import { ROLE_FILE, SKILL_FILE, SKILL_FOLDER_ENTRY, toRoleFiles } from './skill.js';
 import { isAllowedExtensionFile, type ExtensionFiles } from './loader.js';
 
 /** `.m2ext` の大きさの上限（仕様書 第12.10.2節）。 */
@@ -54,13 +54,13 @@ export async function unpackExtension(data: Uint8Array): Promise<{ files: Extens
   let zip: JSZip;
   // SKILL.md を 1 つだけ渡されたとき（ZIP でない。第12.10.2節）
   if (looksLikeSkill(data)) {
-    files.set('SKILL.md', data);
+    files.set(ROLE_FILE, data);
     return { files, problems: [] };
   }
   try {
     zip = await JSZip.loadAsync(data);
   } catch {
-    return { files, problems: ['ZIP としても SKILL.md としても読めません。拡張機能のファイル（.m2ext・.zip・.skill）か、SKILL.md を選んでください'] };
+    return { files, problems: ['ZIP としても ROLE.md・SKILL.md としても読めません。拡張機能のファイル（.m2ext・.zip・.skill）か、ROLE.md・SKILL.md を選んでください'] };
   }
   const entries = Object.values(zip.files).filter((e) => !e.dir && !isJunk(e.name));
   if (entries.length > MAX_ENTRIES) return { files, problems: [`ファイルの数が多すぎます（${MAX_ENTRIES} まで）`] };
@@ -81,8 +81,14 @@ export async function unpackExtension(data: Uint8Array): Promise<{ files: Extens
     total += bytes.length;
     files.set(e.name.slice(prefix.length), bytes);
   }
+  // 一般のスキル（SKILL.md）も、クルーのロール（ROLE.md）として持つ（第12.1.2節）
+  if (!files.has(ROLE_FILE) && files.has(SKILL_FILE)) {
+    const moved = toRoleFiles(files);
+    files.clear();
+    for (const [k, v] of moved) files.set(k, v);
+  }
   // スキルの name を省いたときは、フォルダの名前を使う（スキルと同じ。仕様書 第12.12.2節）
-  if (prefix && files.has('SKILL.md')) files.set(SKILL_FOLDER_ENTRY, new TextEncoder().encode(prefix.replace(/\/$/, '')));
+  if (prefix && files.has(ROLE_FILE)) files.set(SKILL_FOLDER_ENTRY, new TextEncoder().encode(prefix.replace(/\/$/, '')));
   return { files, problems: [] };
 }
 
@@ -122,7 +128,7 @@ function isJunk(name: string): boolean {
 
 /** すべてのパスが同じ 1 つのフォルダの下にあり、直下に manifest.json が無ければ、そのフォルダ名（末尾に `/`）。 */
 function commonFolder(names: string[]): string {
-  if (names.includes('manifest.json') || names.includes('SKILL.md')) return '';
+  if (names.includes('manifest.json') || names.includes(SKILL_FILE) || names.includes(ROLE_FILE)) return '';
   const first = names[0]?.split('/')[0];
   if (!first || !names.every((n) => n.startsWith(`${first}/`))) return '';
   return `${first}/`;

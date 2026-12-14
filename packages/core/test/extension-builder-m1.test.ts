@@ -54,7 +54,7 @@ test('作る: 社内の道具だけなら入れ、社外へ送る道具を選ん
   assert.deepEqual(made.pending, []);
   assert.deepEqual(s.installed, ['skill.visitors@1.0.0']);
   const files = filesOf(s, 'skill.visitors');
-  assert.match(dec(files.get('SKILL.md')), /tasks\.create/);
+  assert.match(dec(files.get('ROLE.md')), /tasks\.create/);
   assert.ok(isBuiltExtension(files));
   const evals = JSON.parse(dec(files.get('evals/cases.json'))) as { agent: string; cases: { input: { request: string } }[] };
   assert.equal(evals.agent, 'visitors');
@@ -73,7 +73,7 @@ test('作る: 社内の道具だけなら入れ、社外へ送る道具を選ん
   // 送る道具は承認の後の段に置かれる
   const pkg = (await s.builder.listOwn('t1', admin)).find((e) => e.id === 'skill.visits');
   assert.equal(pkg?.kind, 'built');
-  const skill = dec(filesOf(s, 'skill.visits').get('SKILL.md'));
+  const skill = dec(filesOf(s, 'skill.visits').get('ROLE.md'));
   assert.doesNotMatch(skill, /sales\.issue|evil\.run/);
 });
 
@@ -142,7 +142,7 @@ test('人が書いたスキルに足す: 本文を書き換えず、表・決ま
   assert.ok(done.ok, JSON.stringify(done));
   assert.equal(done.version, '1.3.0');
   const after = filesOf(s, 'skill.contract-memo');
-  const text = dec(after.get('SKILL.md'));
+  const text = dec(after.get('ROLE.md'));
   assert.ok(text.includes('契約書を読み、要点を 3 行でまとめる。'), '本文は残す');
   assert.ok(text.includes('  m2office-examples: |\n    - 契約の要点をまとめて'), 'ほかの見出しの行は残す');
   assert.equal(tablesSectionOf(text), AUGMENT.usage);
@@ -171,7 +171,7 @@ test('公式のスキル: 自社専用の写しを作って足し、元を切る
   assert.equal(s.installedRecords.find((r) => r.extensionId === official.manifest.id)?.enabled, false);
   assert.ok(s.installed.includes(`skill.hello-own@${done.version}`), '元が入っていたので、写しはそのまま入れる');
   const files = filesOf(s, 'skill.hello-own');
-  const text = dec(files.get('SKILL.md'));
+  const text = dec(files.get('ROLE.md'));
   assert.match(text, /m2office-copied-from: "jp\.m2office\.samples\.hello-world@2\.1\.0"/);
   assert.ok(text.includes('次のあいさつに、英語で 1 行だけ返事をする。'));
   assert.equal((JSON.parse(dec([...files].find(([k]) => k.startsWith('evals/'))![1])) as { agent: string }).agent, 'hello-own');
@@ -189,7 +189,7 @@ test('公式のスキル: 自社専用の写しを作って足し、元を切る
   assert.ok(rebased.ok, JSON.stringify(rebased));
   assert.ok(rebased.changes[0]!.includes('公式の版 2.2.0 の中身に写し直しました'));
   const after = filesOf(s, 'skill.hello-own');
-  const t2 = dec(after.get('SKILL.md'));
+  const t2 = dec(after.get('ROLE.md'));
   assert.match(t2, /m2office-copied-from: "jp\.m2office\.samples\.hello-world@2\.2\.0"/);
   assert.equal(tablesSectionOf(t2), AUGMENT.usage);
   assert.ok(after.has('tables/contracts.json'));
