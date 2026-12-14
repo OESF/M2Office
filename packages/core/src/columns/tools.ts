@@ -56,7 +56,7 @@ const COLUMN_STATUSES = Object.keys(WEB_COLUMN_STATUS_LABELS);
 /** 返すもの: コラムの ID。 */
 const R_COLUMN_ID = rStr('コラムの ID（columns.preview・columns.cover・columns.submit・columns.signage_make の columnId に渡す）');
 /** 返すもの: コラムの画面の場所。 */
-const R_PATH = rStr('コラムの画面の場所（[コラムを開く](path) の形で添える）');
+const R_PATH = rStr('コラムの画面の場所（`[コラムを開く](path)` の形で添える）');
 /** 返すもの: コラムの状態。 */
 const R_STATUS = rStr('コラムの状態（writing 書いている途中・draft 下書き・awaiting 承認待ち・approved 承認済み・scheduled 予約・placed WordPress に入れた・withdrawn 取り下げ・failed 書けなかった）', { enum: COLUMN_STATUSES });
 
