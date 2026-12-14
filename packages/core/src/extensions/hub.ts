@@ -75,16 +75,16 @@ export function builtinSection(extensionId: string): BuiltinSection | null {
 }
 
 /**
- * 拡張機能の要るもの（内蔵の業務と会社の接続）のうち、この会社に無いもの（仕様書 第54.4.6節）。
+ * クルーの要るもの（運営が組み込んだ拡張機能と会社の接続）のうち、この会社に無いもの（仕様書 第54.4.6節）。
  *
- * @returns 管理者に見せる名前（「サイトの更新（業務）」「WordPress（更新サイト）の接続」など）。満たしていれば空
+ * @returns 管理者に見せる名前（「サイトの更新（拡張機能）」「WordPress（更新サイト）の接続」など）。満たしていれば空
  */
 export function unmetRequirements(requires: ExtensionRequires | undefined, settings: TenantSettings): string[] {
   const out: string[] = [];
   for (const id of requires?.businesses ?? []) {
     const b = BUILTIN_EXTENSIONS.find((x) => x.pkg.manifest.id === id);
-    if (!b) out.push(`この M2Office に無い業務（${id}）`);
-    else if (!settings[b.section].enabled) out.push(`${b.pkg.manifest.name}（業務）`);
+    if (!b) out.push(`この M2Office に無い拡張機能（${id}）`);
+    else if (!settings[b.section].enabled) out.push(`${b.pkg.manifest.name}（拡張機能）`);
   }
   for (const kind of requires?.connections ?? []) {
     if (!(REQUIRABLE_CONNECTIONS as readonly string[]).includes(kind)) out.push(`この M2Office に無い接続（${kind}）`);

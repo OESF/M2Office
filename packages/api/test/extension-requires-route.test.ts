@@ -51,21 +51,21 @@ function appWith(entries: ExtensionEntry[]) {
 const json = (body: unknown) => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 
 test('要るものが足りない拡張機能は、同意しても導入できず、足りないものを返す', async () => {
-  const { app, enabledCalls, audits } = appWith([entry('skill.site-note', { installed: false, unmet: ['サイトの更新（業務）', 'WordPress（更新サイト）の接続'] })]);
+  const { app, enabledCalls, audits } = appWith([entry('skill.site-note', { installed: false, unmet: ['サイトの更新（拡張機能）', 'WordPress（更新サイト）の接続'] })]);
   const res = await app.request('/skill.site-note/install', json({ consent: true }));
   assert.equal(res.status, 409);
   const body = await res.json() as { error: string; unmet: string[] };
-  assert.deepEqual(body.unmet, ['サイトの更新（業務）', 'WordPress（更新サイト）の接続']);
-  assert.match(body.error, /サイトの更新（業務）・WordPress/);
+  assert.deepEqual(body.unmet, ['サイトの更新（拡張機能）', 'WordPress（更新サイト）の接続']);
+  assert.match(body.error, /サイトの更新（拡張機能）・WordPress/);
   assert.deepEqual(enabledCalls, []);
   assert.deepEqual(audits, []);
 });
 
 test('足りない拡張機能のスイッチは入れられないが、切ることはできる。そろえば入る', async () => {
-  const lacking = appWith([entry('skill.site-note', { installed: true, enabled: true, unmet: ['サイトの更新（業務）'] })]);
+  const lacking = appWith([entry('skill.site-note', { installed: true, enabled: true, unmet: ['サイトの更新（拡張機能）'] })]);
   const on = await lacking.app.request('/skill.site-note/enabled', { ...json({ enabled: true }), method: 'PUT' });
   assert.equal(on.status, 409);
-  assert.deepEqual((await on.json() as { unmet: string[] }).unmet, ['サイトの更新（業務）']);
+  assert.deepEqual((await on.json() as { unmet: string[] }).unmet, ['サイトの更新（拡張機能）']);
   assert.deepEqual(lacking.enabledCalls, []);
 
   const off = await lacking.app.request('/skill.site-note/enabled', { ...json({ enabled: false }), method: 'PUT' });

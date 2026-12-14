@@ -43,7 +43,7 @@ JSON で書く定義（`manifest.json`＋`agents/*.json`）は**第 0.131.0 版�
 | `metadata.m2office-approver` | 社外に出すものを依頼した本人以外が承認するとき（`承認者`・`管理者`） |
 | `metadata.m2office-private` | 結果を秘書の記憶に入れたくないとき（契約書など機密の業務）。`"true"` と書くと、秘書はその結果から学ばない |
 | `metadata.m2office-external-ai` | ローカルの方針（ローカル AI を既定にする会社）でも、外部の AI（Gemini）を使ってよい業務にしたいとき。`"true"`。会社のデータを読むツール（`web.research`・`document.create` 以外）やファイルの欄を持つと効かず、ローカル AI で動く（仕様書 第16.3.7.1節） |
-| `metadata.m2office-requires` | 道具から分からない内蔵の業務・会社の接続を前提にするとき（お知らせを LINE にも出すなど）。内蔵の業務の ID（`site-updates`・`announcements` など）と接続の種類（`wordpress`・`line`）を、カンマか空白で区切って並べる。業務の道具から分かるもの（`site_updates.*` → `site-updates` と `wordpress` など）は M2Office が足すので書かなくてよい。会社に無ければ導入できず、入れた後に無くなれば使えない（仕様書 第54.4.6節） |
+| `metadata.m2office-requires` | 道具から分からない拡張機能・会社の接続を前提にするとき（お知らせを LINE にも出すなど）。拡張機能の ID（`site-updates`・`announcements` など）と接続の種類（`wordpress`・`line`）を、カンマか空白で区切って並べる。業務の道具から分かるもの（`site_updates.*` → `site-updates` と `wordpress` など）は M2Office が足すので書かなくてよい。会社に無ければ導入できず、入れた後に無くなれば使えない（仕様書 第54.4.6節） |
 | `metadata.m2office-reads` | `allowed-tools` に書いた会社の接続の道具（`<接続の ID>.<ツール>`）のうち、読むだけとして使うもの（空白で区切る）。書けば承認の段を置かずに作業の段で使う。会社でその道具の危険度が「読む」でなければ、この業務は使えない。書かなければ、接続の道具は送るものとして承認の段の後にも置く（仕様書 第54.4.7節） |
 | `metadata.m2office-built`・`metadata.m2office-copied-from` | 書かない。M2Office が付ける印（AI が作ったクルー・公式のクルーの写しの元。仕様書 第50.19.5節） |
 

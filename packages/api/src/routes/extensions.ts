@@ -136,7 +136,7 @@ export function extensionsRoute(deps: AppDeps) {
   const unmetMessage = (unmet: string[]) => unmet.every((u) => u.startsWith('会社の設定（'))
     // 会社ごとの設定が空（第54.7.1節）
     ? `このクルーは、会社ごとの設定が入るまで動きません: ${unmet.join('・')}。クルーの詳細の「会社ごとの設定」か、秘書から入れてください`
-    : `この会社には、この拡張機能に要るものがありません: ${unmet.join('・')}。業務を入れるか、管理者ページの「接続」でつないでから入れてください`;
+    : `この会社には、このクルーに要るものがありません: ${unmet.join('・')}。管理者ページの「拡張機能」で入れるか、「接続」でつないでから入れてください`;
 
   app.get('/', async (c) => {
     const { tenant } = c.get('ctx');
