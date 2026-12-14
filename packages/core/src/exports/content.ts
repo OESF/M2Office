@@ -110,8 +110,9 @@ export function stripMapInfo(text: string): string {
         drop = new Set(cells.map((c, k) => (MAP_COLUMN.test(c) ? k : -1)).filter((k) => k >= 0));
       }
       const kept = cells.filter((_, k) => !drop!.has(k))
-        // 頭に空白の繰り返しを置くと長い空白で時間を食うので、消した後で前後の空白を切る
-        .map((c) => c.replace(/[（(]?\[(出典|🔗)\]\([^)\s]+\)[）)]?/g, '').replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '$1')
+        // 長い入力で時間を食わないよう、頭に空白の繰り返しを置かず（消した後で前後の空白を切る）、
+        // リンクの文字と URL には区切りの括弧を含めない（同じ所から何度も読み直さないように）
+        .map((c) => c.replace(/[（(]?\[(出典|🔗)\]\([^()\s]+\)[）)]?/g, '').replace(/\[([^[\]]+)\]\(([^()\s]+)\)/g, '$1')
           .replace(/[（(]\s*出典\s*[:：]\s*Google\s*Maps\s*[）)]/g, '').trim());
       out.push(`| ${kept.join(' | ')} |`);
       continue;
