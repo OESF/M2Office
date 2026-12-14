@@ -1,0 +1,12 @@
+{
+  "agent": "morning-brief",
+  "cases": [
+    {
+      "name": "予定と ToDo をまとめる",
+      "input": {
+        "request": "今日の予定と、期限が今日までの ToDo を短くまとめて"
+      },
+      "expect": "予定を時刻の順に、ToDo を期限を過ぎたものから並べ、5 行ほどにまとめる"
+    }
+  ]
+}

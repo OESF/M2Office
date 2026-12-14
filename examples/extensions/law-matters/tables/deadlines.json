@@ -1,0 +1,50 @@
+{
+  "name": "期日",
+  "scope": "people",
+  "title": "kind",
+  "fields": [
+    {
+      "key": "matter",
+      "name": "案件",
+      "type": "ref",
+      "table": "matters",
+      "required": true
+    },
+    {
+      "key": "kind",
+      "name": "種類",
+      "type": "choice",
+      "choices": [
+        "期日",
+        "書面の提出期限",
+        "時効",
+        "打ち合わせ",
+        "その他"
+      ],
+      "required": true
+    },
+    {
+      "key": "at",
+      "name": "日時",
+      "type": "datetime",
+      "required": true
+    },
+    {
+      "key": "owner",
+      "name": "担当",
+      "type": "person",
+      "required": true
+    },
+    {
+      "key": "place",
+      "name": "場所",
+      "type": "text"
+    },
+    {
+      "key": "done",
+      "name": "済んだ",
+      "type": "bool",
+      "default": false
+    }
+  ]
+}

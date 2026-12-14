@@ -1,0 +1,47 @@
+{
+  "kind": "form",
+  "name": "資料請求",
+  "fields": [
+    {
+      "key": "name",
+      "label": "お名前",
+      "type": "text",
+      "required": true
+    },
+    {
+      "key": "company",
+      "label": "会社名",
+      "type": "text"
+    },
+    {
+      "key": "email",
+      "label": "メールアドレス",
+      "type": "email",
+      "required": true
+    },
+    {
+      "key": "material",
+      "label": "ご希望の資料",
+      "type": "select",
+      "options": [
+        "会社案内",
+        "料金表",
+        "事例集"
+      ],
+      "required": true
+    },
+    {
+      "key": "note",
+      "label": "ご質問",
+      "type": "textarea"
+    },
+    {
+      "key": "agree",
+      "label": "個人情報の扱いに同意します",
+      "type": "consent",
+      "required": true
+    }
+  ],
+  "inquiry": true,
+  "done": "資料請求を受け付けました。担当からメールでお送りします。"
+}

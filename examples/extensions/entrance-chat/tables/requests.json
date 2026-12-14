@@ -1,0 +1,44 @@
+{
+  "name": "申請",
+  "scope": "shared",
+  "title": "item",
+  "fields": [
+    {
+      "key": "item",
+      "name": "品物",
+      "type": "text",
+      "required": true,
+      "search": true
+    },
+    {
+      "key": "quantity",
+      "name": "数",
+      "type": "number",
+      "required": true,
+      "decimals": 0
+    },
+    {
+      "key": "requester",
+      "name": "申請した人",
+      "type": "person",
+      "required": true
+    },
+    {
+      "key": "urgent",
+      "name": "急ぎ",
+      "type": "bool",
+      "default": false
+    },
+    {
+      "key": "status",
+      "name": "状態",
+      "type": "choice",
+      "choices": [
+        "申請",
+        "発注済み",
+        "届いた"
+      ],
+      "default": "申請"
+    }
+  ]
+}

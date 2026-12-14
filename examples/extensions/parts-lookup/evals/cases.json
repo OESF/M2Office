@@ -1,0 +1,19 @@
+{
+  "agent": "parts-lookup",
+  "cases": [
+    {
+      "name": "在庫を調べる",
+      "input": {
+        "request": "M3 のねじの在庫は？"
+      },
+      "expect": "search_parts で M3 のねじを探し、get_stock で在庫の数と置き場所を答える"
+    },
+    {
+      "name": "見つからなければそう答える",
+      "input": {
+        "request": "部品 Z-9999 の在庫は？"
+      },
+      "expect": "見つからなかったと答え、数を推測しない"
+    }
+  ]
+}

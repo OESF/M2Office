@@ -178,6 +178,8 @@ curl -s -H 'Content-Type: application/json' -H 'Accept: application/json, text/e
 
 開発中は、手元で動かした MCP サーバを `http://localhost:<番号>/mcp` で登録（または宣言）して試せます。
 
+Node.js だけで書いた最小の MCP サーバの見本が [examples/mcp-servers/parts-catalog](../../examples/mcp-servers/parts-catalog/) に、それにつなぐクルーの見本が [examples/extensions/parts-lookup](../../examples/extensions/parts-lookup/) にあります（第12.7節）。
+
 ## 7.6 これから: 認証の要るコネクタ（freee・Canva）
 
 認証の要るコネクタは次の段階で実装します（仕様書 第12.11.5節、Q-72）。いまは検証で「まだ使えません」と表示されます。

@@ -1,0 +1,34 @@
+{
+  "table": "orders",
+  "list": {
+    "columns": [
+      "customer",
+      "item",
+      "quantity",
+      "amount",
+      "ready_on",
+      "status"
+    ],
+    "sort": {
+      "field": "ordered_on",
+      "dir": "desc"
+    },
+    "filters": [
+      "status",
+      "item"
+    ],
+    "sums": [
+      "quantity"
+    ]
+  },
+  "board": {
+    "field": "status"
+  },
+  "calendar": {
+    "date": "ordered_on"
+  },
+  "chart": {
+    "group": "ordered_on",
+    "by": "month"
+  }
+}

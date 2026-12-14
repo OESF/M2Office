@@ -1,0 +1,35 @@
+{
+  "name": "生徒",
+  "scope": "shared",
+  "title": "name",
+  "fields": [
+    {
+      "key": "name",
+      "name": "名前",
+      "type": "text",
+      "required": true,
+      "search": true
+    },
+    {
+      "key": "class_name",
+      "name": "クラス",
+      "type": "choice",
+      "choices": [
+        "1 組",
+        "2 組",
+        "3 組"
+      ]
+    },
+    {
+      "key": "card",
+      "name": "会員証の番号",
+      "type": "barcode",
+      "unique": true
+    },
+    {
+      "key": "guardian",
+      "name": "保護者の連絡先",
+      "type": "text"
+    }
+  ]
+}

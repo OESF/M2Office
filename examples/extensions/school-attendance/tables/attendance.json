@@ -1,0 +1,39 @@
+{
+  "name": "出欠",
+  "scope": "shared",
+  "title": "student",
+  "fields": [
+    {
+      "key": "student",
+      "name": "生徒",
+      "type": "ref",
+      "table": "students",
+      "required": true
+    },
+    {
+      "key": "day",
+      "name": "日付",
+      "type": "date",
+      "default": "today",
+      "required": true
+    },
+    {
+      "key": "status",
+      "name": "出欠",
+      "type": "choice",
+      "choices": [
+        "出席",
+        "遅刻",
+        "早退",
+        "欠席"
+      ],
+      "default": "出席",
+      "required": true
+    },
+    {
+      "key": "reason",
+      "name": "理由",
+      "type": "text"
+    }
+  ]
+}

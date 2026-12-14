@@ -1,0 +1,49 @@
+{
+  "name": "注文",
+  "scope": "shared",
+  "title": "order_no",
+  "fields": [
+    {
+      "key": "order_no",
+      "name": "注文の番号",
+      "type": "text",
+      "required": true,
+      "unique": true,
+      "search": true
+    },
+    {
+      "key": "customer",
+      "name": "お客さま",
+      "type": "text",
+      "search": true
+    },
+    {
+      "key": "items",
+      "name": "品物と数",
+      "type": "longtext"
+    },
+    {
+      "key": "total",
+      "name": "合計",
+      "type": "number",
+      "decimals": 0,
+      "unit": "円"
+    },
+    {
+      "key": "ordered_at",
+      "name": "注文の日時",
+      "type": "datetime"
+    },
+    {
+      "key": "status",
+      "name": "状態",
+      "type": "choice",
+      "choices": [
+        "受付",
+        "発送済み",
+        "キャンセル"
+      ],
+      "default": "受付"
+    }
+  ]
+}

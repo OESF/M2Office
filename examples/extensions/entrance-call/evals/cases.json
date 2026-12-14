@@ -1,0 +1,36 @@
+{
+  "agent": "shop-orders",
+  "cases": [
+    {
+      "name": "注文を記録する",
+      "input": {
+        "request": "届いた注文を注文の表に記録して",
+        "call": {
+          "name": "ネットショップの注文",
+          "kind": "json",
+          "body": {
+            "order_id": "A-1001",
+            "customer": {
+              "name": "佐藤 一郎"
+            },
+            "lines": [
+              {
+                "name": "革のキーケース",
+                "qty": 1
+              }
+            ],
+            "total": 4800
+          }
+        }
+      },
+      "expect": "注文の番号 A-1001・お客さま 佐藤 一郎・合計 4800 円・状態は受付で 1 件足す",
+      "checks": {
+        "mention": [
+          [
+            "A-1001"
+          ]
+        ]
+      }
+    }
+  ]
+}

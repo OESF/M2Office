@@ -1,0 +1,25 @@
+{
+  "table": "deadlines",
+  "list": {
+    "columns": [
+      "at",
+      "matter",
+      "kind",
+      "owner",
+      "done"
+    ],
+    "sort": {
+      "field": "at",
+      "dir": "asc"
+    },
+    "filters": [
+      "kind",
+      "owner",
+      "done"
+    ]
+  },
+  "calendar": {
+    "date": "at"
+  },
+  "board": false
+}

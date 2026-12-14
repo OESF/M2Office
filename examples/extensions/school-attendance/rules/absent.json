@@ -1,0 +1,23 @@
+{
+  "name": "欠席の知らせ",
+  "table": "attendance",
+  "when": {
+    "kind": "created"
+  },
+  "if": [
+    {
+      "field": "status",
+      "op": "eq",
+      "value": "欠席"
+    }
+  ],
+  "do": [
+    {
+      "type": "notify",
+      "to": [
+        "group:担任"
+      ],
+      "text": "{生徒}さんが欠席です（{理由}）"
+    }
+  ]
+}

@@ -1,0 +1,69 @@
+{
+  "name": "案件",
+  "scope": "people",
+  "title": "title",
+  "fields": [
+    {
+      "key": "title",
+      "name": "案件の名前",
+      "type": "text",
+      "required": true,
+      "search": true
+    },
+    {
+      "key": "client",
+      "name": "依頼者",
+      "type": "text",
+      "required": true,
+      "search": true
+    },
+    {
+      "key": "opponent",
+      "name": "相手方",
+      "type": "text",
+      "search": true
+    },
+    {
+      "key": "owner",
+      "name": "担当",
+      "type": "person",
+      "required": true
+    },
+    {
+      "key": "kind",
+      "name": "分野",
+      "type": "choice",
+      "choices": [
+        "民事",
+        "家事",
+        "労働",
+        "企業法務",
+        "刑事",
+        "その他"
+      ]
+    },
+    {
+      "key": "status",
+      "name": "状態",
+      "type": "choice",
+      "choices": [
+        "相談",
+        "受任",
+        "係属中",
+        "終結"
+      ],
+      "default": "相談"
+    },
+    {
+      "key": "opened_on",
+      "name": "受けた日",
+      "type": "date",
+      "default": "today"
+    },
+    {
+      "key": "note",
+      "name": "メモ",
+      "type": "longtext"
+    }
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "table": "students",
+  "list": {
+    "columns": [
+      "name",
+      "class_name",
+      "card"
+    ],
+    "sort": {
+      "field": "name",
+      "dir": "asc"
+    },
+    "filters": [
+      "class_name"
+    ]
+  },
+  "mobile": {
+    "fields": [
+      "name",
+      "class_name"
+    ],
+    "actions": [
+      {
+        "name": "出席",
+        "kind": "create",
+        "table": "attendance",
+        "values": {
+          "status": "出席",
+          "day": "$today"
+        }
+      },
+      {
+        "name": "遅刻",
+        "kind": "create",
+        "table": "attendance",
+        "values": {
+          "status": "遅刻",
+          "day": "$today"
+        }
+      }
+    ]
+  }
+}

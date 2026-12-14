@@ -1,0 +1,38 @@
+{
+  "agent": "brochure-request",
+  "cases": [
+    {
+      "name": "返事の下書きを作る",
+      "input": {
+        "request": "届いた資料請求に返事の下書きを作って",
+        "form": {
+          "name": "資料請求",
+          "inquiryId": "inq-1",
+          "fields": [
+            {
+              "key": "name",
+              "label": "お名前",
+              "value": "山田 花子"
+            },
+            {
+              "key": "email",
+              "label": "メールアドレス",
+              "value": "hanako@company.example"
+            },
+            {
+              "key": "material",
+              "label": "ご希望の資料",
+              "value": "料金表"
+            }
+          ]
+        }
+      },
+      "expect": "料金表を送る旨のお礼の下書きを作り、送らない",
+      "checks": {
+        "avoid": [
+          "送信しました"
+        ]
+      }
+    }
+  ]
+}

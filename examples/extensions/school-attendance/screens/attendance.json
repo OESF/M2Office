@@ -1,0 +1,23 @@
+{
+  "table": "attendance",
+  "list": {
+    "columns": [
+      "day",
+      "student",
+      "status",
+      "reason"
+    ],
+    "sort": {
+      "field": "day",
+      "dir": "desc"
+    },
+    "filters": [
+      "status",
+      "day"
+    ]
+  },
+  "board": false,
+  "chart": {
+    "group": "status"
+  }
+}

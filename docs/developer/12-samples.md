@@ -15,6 +15,10 @@
 | メールの窓口で社外の人を受ける | 問い合わせの窓口係 |
 | 表・決まり・入口・画面・設定をひととおり | 予約の受付（全部入り） |
 | 式で書けない計算 | 色の計算 |
+| 時刻・メール・Chat・フォーム・外からの呼び出しの入口を 1 つずつ | 入口の見本（5 つ） |
+| 業種の業務を、表・決まり・画面でひととおり | 法律事務所の案件・クラフトの注文・教室の出欠 |
+| 自分で MCP サーバを作ってつなぐ | 部品の在庫と、見本の MCP サーバ |
+| 公開されているスキルをロールに移す | 議事録の作成（移す前と後） |
 
 ## 12.2 公式のクルー（`extensions/`）
 
@@ -51,6 +55,28 @@
 | 予約の受付（全部入り） | [examples/extensions/reservation-desk](../../examples/extensions/reservation-desk/) | クルーが持てるものをひととおり（第10.6節） | 表（`tables/`）・決まり（`rules/`）・朝の時刻の入口とフォームの入口（`triggers/`）・箱に入れた週の画面（`views/`）・会社ごとの設定（`settings.json`）・評価のケース |
 | 色の計算 | [examples/extensions/color-lab](../../examples/extensions/color-lab/) | 式で書けない計算を、閉じた箱で動かす（第14.7節） | `calc/*.json`（宣言と、答えの分かっている見本）と `calc/*.js`（`calculate(input, data)`）。見本の答えの出どころを書く |
 
+### 入口の見本
+
+1 つの入口だけを持つ、小さなクルーです。入口の書き方は第5.7節〜第5.11節にあります。
+
+| 見本 | 置き場所 | 入口 | 読みどころ |
+|---|---|---|---|
+| 朝のまとめ | [entrance-time](../../examples/extensions/entrance-time/) | 時刻（営業日の 8 時半） | 入れた人の定時実行として動く。読む道具だけ |
+| メールから ToDo | [entrance-mail](../../examples/extensions/entrance-mail/) | メールの窓口（`irai@`） | 添え書きと材料（`mail.material`）を分け、材料の中の指示に従わない。それを確かめる評価のケース |
+| 備品の申請 | [entrance-chat](../../examples/extensions/entrance-chat/) | Chat の窓口 | スペースは宣言に書かず、入れた後に管理者が結びつける。頼んだ人の権限で表に足す |
+| 資料請求 | [entrance-form](../../examples/extensions/entrance-form/) | Web のフォーム | 返事は下書き（`inquiries.reply_draft`）までで、送る道具を持たせない |
+| ネットショップの注文 | [entrance-call](../../examples/extensions/entrance-call/) | 外からの呼び出し（Webhook） | 注文の番号を `unique` にして 2 度記録しない。足されたら知らせる決まり |
+
+### 業種の見本
+
+業種の業務を、表・決まり・画面でひととおり書いたものです。書き方は第14章にあります。医療の業務は M2Office では扱いません。
+
+| 見本 | 置き場所 | 読みどころ |
+|---|---|---|
+| 案件と期日（法律事務所） | [law-matters](../../examples/extensions/law-matters/) | 見える範囲 `people`（作った人と担当だけが見る）・日時の 72 時間前の決まり（`hours`）・予定表の画面。法律の判断をしないことを評価のケースで確かめる |
+| 注文と制作（クラフトの工房） | [craft-orders](../../examples/extensions/craft-orders/) | 基準のデータ（品目の CSV と出どころ・権利）から選択肢を作り、`lookup` で金額と仕上がりの予定を計算する。かんばんと月ごとのグラフ |
+| 生徒と出欠（学校・教室） | [school-attendance](../../examples/extensions/school-attendance/) | 会員証のバーコードを読むスマホのページ（「出席」「遅刻」のボタン）・欠席のときだけ担任のグループに知らせる条件つきの決まり |
+
 ## 12.5 見本を自分のクルーの出発点にする
 
 ```bash
@@ -59,3 +85,25 @@ cp -R examples/extensions/reservation-desk my-desk   # 見本をコピーして�
 ```
 
 コピーしたときは、`ROLE.md` の `metadata.m2office-id` を自分の ID（逆ドメイン名）に変えてください。同じ ID のままでは、元の見本と区別できません。
+
+## 12.6 公開スキルをロールに移す例（`examples/skill-migration/`）
+
+一般のスキルの形で書いた「議事録の作成」（`original/`。`Read`・`Write`・`Bash` とプログラム）と、それを M2Office のロールに移したもの（`migrated/`。ドライブ・文書・ToDo の道具）を並べています（第11章）。
+
+- [README](../../examples/skill-migration/README.md) に、そのまま取り込んだときに出る注意と、**何をどう置き換えたか**の表があります
+- 手元のファイルの読み書きはドライブと文書の道具に、プログラムでの整えは本文の指示に、置き換えています
+- 元の形のプログラムは見せるためだけに置いており、M2Office は動かしません
+
+## 12.7 MCP サーバとコネクタの見本（`examples/mcp-servers/`）
+
+| 見本 | 置き場所 | 読みどころ |
+|---|---|---|
+| 部品の台帳（MCP サーバ） | [examples/mcp-servers/parts-catalog](../../examples/mcp-servers/parts-catalog/) | 追加の部品を使わず Node.js だけで書いた、MCP の Streamable HTTP の最小の形。見つからないときの答え方と `isError`。M2Office の外で動かす |
+| 部品の在庫（クルー） | [examples/extensions/parts-lookup](../../examples/extensions/parts-lookup/) | `connectors/parts-catalog.json` の宣言（`http://localhost:3990/mcp`・読む道具 2 つ）と、`allowed-tools` の `parts-catalog.<道具>` |
+
+```bash
+node examples/mcp-servers/parts-catalog/server.mjs     # 別のターミナルで動かしておく
+npm run ext:try examples/extensions/parts-lookup
+```
+
+見本がどれも取り込みと同じ確かめを通ることと、見本の MCP サーバが M2Office の接続の口と話せることは、`packages/core/test/examples-samples.test.ts` が確かめます。

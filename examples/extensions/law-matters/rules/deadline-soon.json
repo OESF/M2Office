@@ -1,0 +1,25 @@
+{
+  "name": "期日の 3 日前（72 時間前）の知らせ",
+  "table": "deadlines",
+  "when": {
+    "kind": "date",
+    "field": "at",
+    "hours": -72
+  },
+  "if": [
+    {
+      "field": "done",
+      "op": "eq",
+      "value": false
+    }
+  ],
+  "do": [
+    {
+      "type": "notify",
+      "to": [
+        "field:owner"
+      ],
+      "text": "{案件}の{種類}が 3 日後です（{場所}）"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "name": "新しい注文の知らせ",
+  "table": "orders",
+  "when": {
+    "kind": "created"
+  },
+  "do": [
+    {
+      "type": "notify",
+      "to": [
+        "creator"
+      ],
+      "text": "注文 {注文の番号}（{お客さま}様）が届きました"
+    }
+  ]
+}

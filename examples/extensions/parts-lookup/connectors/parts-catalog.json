@@ -1,0 +1,22 @@
+{
+  "id": "parts-catalog",
+  "name": "部品の台帳（見本）",
+  "description": "手元で動かす見本の MCP サーバー（examples/mcp-servers/parts-catalog）です。部品の仕様と在庫を読むだけで、書き換えません",
+  "transport": "http",
+  "url": "http://localhost:3990/mcp",
+  "auth": {
+    "type": "none"
+  },
+  "tools": [
+    {
+      "name": "search_parts",
+      "description": "部品を名前・ことばで探し、番号・名前・仕様を返します",
+      "risk": "read"
+    },
+    {
+      "name": "get_stock",
+      "description": "部品の番号から在庫の数と置き場所を返します",
+      "risk": "read"
+    }
+  ]
+}
