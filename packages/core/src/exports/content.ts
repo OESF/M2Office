@@ -110,14 +110,15 @@ export function stripMapInfo(text: string): string {
         drop = new Set(cells.map((c, k) => (MAP_COLUMN.test(c) ? k : -1)).filter((k) => k >= 0));
       }
       const kept = cells.filter((_, k) => !drop!.has(k))
-        .map((c) => c.replace(/\s*[（(]?\[(出典|🔗)\]\([^)\s]+\)[）)]?/g, '').replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '$1')
-          .replace(/\s*[（(]\s*出典\s*[:：]\s*Google\s*Maps\s*[）)]/g, ''));
+        // 頭に空白の繰り返しを置くと長い空白で時間を食うので、消した後で前後の空白を切る
+        .map((c) => c.replace(/[（(]?\[(出典|🔗)\]\([^)\s]+\)[）)]?/g, '').replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '$1')
+          .replace(/[（(]\s*出典\s*[:：]\s*Google\s*Maps\s*[）)]/g, '').trim());
       out.push(`| ${kept.join(' | ')} |`);
       continue;
     }
     drop = null;
     if (line.includes(REPORT_MAP_SOURCE_LINE) || /Google\s*Maps/.test(line)) continue;
-    if (/★\s*\d(\.\d)?|評価\s*[:：]?\s*\d\.\d|\d\.\d\s*[（(]\s*\d[\d,]*\s*件/.test(line)) continue;
+    if (/★\s*\d(\.\d)?|評価[\s:：]*\d\.\d|\d\.\d\s*[（(]\s*\d[\d,]*\s*件/.test(line)) continue;
     out.push(line);
   }
   return out.join('\n');

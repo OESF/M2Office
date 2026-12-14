@@ -116,7 +116,7 @@ test('既定の置き場（マイドライブ／M2Office／報告の種類）に
   const file = await connector.drive.read(p1, store.records[0]!.fileId);
   assert.ok(file?.text.includes('アルファ'), '頭書きに会社名が無い');
   assert.ok(file?.text.includes('AI が作成した部分を含みます'), 'AI の断りが無い');
-  assert.ok(file?.text.includes('https://alpha.example.test/competitors'), 'M2Office へのリンクが無い');
+  assert.match(file?.text ?? '', /https:\/\/alpha\.example\.test\/competitors\b/, 'M2Office へのリンクが無い');
   assert.equal(audits[0]!.targetType, 'competitor-report');
   assert.equal(audits[0]!.detail['external'], false);
 

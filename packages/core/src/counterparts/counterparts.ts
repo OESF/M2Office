@@ -83,7 +83,8 @@ export const PERSONAL_MAIL_DOMAINS: readonly string[] = [
   'so-net.ne.jp', 'ocn.ne.jp', 'excite.co.jp', 'goo.jp', 'mail.goo.ne.jp',
 ];
 
-const EMAIL = /^[^\s@]+@([^\s@]+\.[^\s@]+)$/;
+// ドメインの区切りを 1 通りに読む書き方にする（長い入力で時間を食わないように）
+const EMAIL = /^[^\s@]+@([^\s@.]+(?:\.[^\s@.]+)+)$/;
 const domainOf = (email: string): string => EMAIL.exec(email.trim().toLowerCase())?.[1] ?? '';
 
 /** 会社の名前を比べる形（法人格と空白を除く）。 */

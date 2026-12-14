@@ -221,15 +221,21 @@ export function loadTemplates(root: string, registry: ToolRegistry): LoadResult 
   return result;
 }
 
-/** ディレクトリの中のファイルを読み集める。`.` で始まるものは飛ばす。 */
+/**
+ * ディレクトリの中のファイルを読み集める。`.` で始まるものは飛ばす。
+ *
+ * 種類は一覧を取るときに受け取り、読む前に調べ直さない（調べてから読むまでの間に差し替えられないように）。
+ * シンボリックリンクは、フォルダの外を指しうるので読まない。
+ */
 export function readExtensionDir(dir: string): ExtensionFiles {
   let files: ExtensionFiles = new Map();
   const walk = (d: string) => {
-    for (const name of readdirSync(d).sort()) {
-      if (name.startsWith('.')) continue;
-      const full = join(d, name);
-      if (statSync(full).isDirectory()) walk(full);
-      else files.set(relative(dir, full).split(sep).join('/'), readFileSync(full));
+    const entries = readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const e of entries) {
+      if (e.name.startsWith('.')) continue;
+      const full = join(d, e.name);
+      if (e.isDirectory()) walk(full);
+      else if (e.isFile()) files.set(relative(dir, full).split(sep).join('/'), readFileSync(full));
     }
   };
   walk(dir);

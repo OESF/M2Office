@@ -35,7 +35,8 @@ export interface SettingItem {
 export const SETTINGS_FILE = 'settings.json';
 
 const KEY = /^[a-z][a-z0-9_]{0,31}$/;
-const EMAIL = /^[^\s@<>()",;:]+@[^\s@<>()",;:]+\.[^\s@<>()",;:]+$/;
+// ドメインの区切りを 1 通りに読む書き方にする（長い入力で時間を食わないように）
+const EMAIL = /^[^\s@<>()",;:]+@[^\s@<>()",;:.]+(?:\.[^\s@<>()",;:.]+)+$/;
 const FOLDER_ID = /^[A-Za-z0-9_-]{10,100}$/;
 
 /**
