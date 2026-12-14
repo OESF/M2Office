@@ -156,6 +156,17 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     throw last ?? new LlmRequestError(failure, '');
   }
 
+  /**
+   * 推論が止まった理由を受け取り、ふつうでない止まり方（上限で切れた・提供者に止められたなど）ならログに残す。
+   *
+   * @returns 止まった理由（無ければ `undefined`）
+   * @remarks ログには理由とモデルだけを残す（依頼の中身は残さない。仕様書 第20.2.5節「記録」と同じ）
+   */
+  private noteFinish(reason: string | undefined, model: string): string | undefined {
+    if (reason && reason !== 'stop' && reason !== 'tool_calls') this.log?.warn('推論がふつうでない形で止まりました', { provider: this.name, model, finishReason: reason });
+    return reason || undefined;
+  }
+
   async complete(req: LlmRequest): Promise<LlmResponse> {
     const { res, model } = await this.withFallback(req.tier, (m) => fetch(`${this.baseUrl}/chat/completions`, {
       method: 'POST',
@@ -172,12 +183,14 @@ export class OpenAiCompatibleProvider implements LlmProvider {
 
     const json = (await res.json()) as {
       model?: string;
-      choices?: { message?: { content?: string } }[];
+      choices?: { message?: { content?: string }; finish_reason?: string }[];
       usage?: { total_tokens?: number; prompt_tokens?: number; completion_tokens?: number };
     };
     // 入力と出力は単価が違う。分けて返す（仕様書 第21.4節）
     const used = json.usage ?? {};
+    const finishReason = this.noteFinish(json.choices?.[0]?.finish_reason, json.model ?? model);
     return {
+      ...(finishReason ? { finishReason } : {}),
       text: json.choices?.[0]?.message?.content ?? '',
       tokensUsed: used.total_tokens ?? (used.prompt_tokens ?? 0) + (used.completion_tokens ?? 0),
       ...(used.prompt_tokens !== undefined ? { inputTokens: used.prompt_tokens } : {}),
@@ -198,12 +211,14 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     }), 'LLM 呼び出しに失敗しました');
     const json = (await res.json()) as {
       model?: string;
-      choices?: { message?: { content?: string | null; tool_calls?: { id?: string; function?: { name?: string; arguments?: string }; extra_content?: unknown }[] } }[];
+      choices?: { message?: { content?: string | null; tool_calls?: { id?: string; function?: { name?: string; arguments?: string }; extra_content?: unknown }[] }; finish_reason?: string }[];
       usage?: { total_tokens?: number; prompt_tokens?: number; completion_tokens?: number };
     };
     const used = json.usage ?? {};
     const out = openAiToolCalls(json.choices?.[0]?.message, req.tools.map((t) => t.name));
+    const finishReason = this.noteFinish(json.choices?.[0]?.finish_reason, json.model ?? model);
     return {
+      ...(finishReason ? { finishReason } : {}),
       text: out.text, toolCalls: out.toolCalls,
       tokensUsed: used.total_tokens ?? (used.prompt_tokens ?? 0) + (used.completion_tokens ?? 0),
       ...(used.prompt_tokens !== undefined ? { inputTokens: used.prompt_tokens } : {}),

@@ -15,13 +15,11 @@ import { silentLogger, type Logger } from '../log/logger.js';
 /**
  * 意味での検索を使うか（環境変数 `KNOWLEDGE_SEMANTIC` の `on`・`off`）。
  *
- * @remarks 既定は、本番（`NODE_ENV=production`）では切り、それ以外では入り。本番では、評価（第11.7.6.5節）で採用の条件を満たしたと確かめてから入れる
+ * @remarks 既定は入り（本番も）。本物の埋め込みでの評価（第11.7.6.5節）で採用の条件を満たしたため、第 0.680.0 版で本番の既定も入りにした（Q-217）。
+ * `off` なら言葉の検索だけで探し、埋め込みも作らない
  */
 export function semanticSearchEnabled(env: Record<string, string | undefined> = process.env): boolean {
-  const v = env['KNOWLEDGE_SEMANTIC']?.trim().toLowerCase();
-  if (v === 'on') return true;
-  if (v === 'off') return false;
-  return env['NODE_ENV'] !== 'production';
+  return env['KNOWLEDGE_SEMANTIC']?.trim().toLowerCase() !== 'off';
 }
 
 /** 1 回に埋め込む節の数（Gemini の `batchEmbedContents` の上限より小さく）。 */

@@ -168,7 +168,7 @@ export function foldMessages(messages: LlmChatMessage[]): LlmChatMessage[] {
  *
  * @remarks 道具の定義（JSON Schema）は文で渡す。道具の答えは「道具の答え」として利用者の発言に入れる
  */
-export async function completeByText(llm: LlmProvider, tier: 'fast' | 'standard' | 'advanced', messages: LlmChatMessage[], tools: LlmToolSpec[], maxOutputTokens: number): Promise<LlmResponse & { toolCalls: LlmToolCall[] }> {
+export async function completeByText(llm: LlmProvider, tier: 'fast' | 'standard' | 'advanced', messages: LlmChatMessage[], tools: LlmToolSpec[], maxOutputTokens?: number): Promise<LlmResponse & { toolCalls: LlmToolCall[] }> {
   const toolText = tools.map((t) => `### ${t.name}\n${t.description}\n引数の定義（JSON Schema）: ${JSON.stringify(t.parameters)}`).join('\n\n');
   const flat = messages.map((m) => {
     if (m.role === 'tool') return { role: 'user' as const, content: `道具の答え（${m.toolCallId}）:\n${m.content}` };
@@ -177,7 +177,7 @@ export async function completeByText(llm: LlmProvider, tier: 'fast' | 'standard'
   });
   const howTo = `\n\n## 道具の呼び方\n道具を呼ぶときは、次の形で書いてください（いくつでも）。\n\`\`\`tool\n{"name": "道具の名前", "args": {引数}}\n\`\`\`\n\n${toolText}`;
   const [first, ...rest] = flat;
-  const res = await llm.complete({ tier, maxOutputTokens, messages: first ? [{ ...first, content: first.content + howTo }, ...rest] : rest });
+  const res = await llm.complete({ tier, ...(maxOutputTokens ? { maxOutputTokens } : {}), messages: first ? [{ ...first, content: first.content + howTo }, ...rest] : rest });
   const calls = parseToolCalls(res.text).map((c, i) => ({ id: `text_${Date.now().toString(36)}_${i}`, name: c.name, args: c.args }));
   return { ...res, text: res.text.replace(/```tool[\s\S]*?```/g, '').trim(), toolCalls: calls };
 }

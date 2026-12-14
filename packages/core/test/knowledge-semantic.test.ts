@@ -101,9 +101,10 @@ test('質問を埋め込めなければ null（言葉の検索だけで答える
   assert.equal(queryEmbedder({ name: 'unconfigured', complete: async () => ({ text: '', tokensUsed: 0 }), embed: failing.embed }), undefined);
   const ok = await queryEmbedder(new StubLlmProvider())!('残業の上限');
   assert.equal(ok!.model, 'stub:concepts-1');
-  // 本番では、評価で確かめてから入れる（既定は切り）
+  // 切ってあれば質問を埋め込まない。既定は本番も入り（評価で採用の条件を満たした。第 0.680.0 版、Q-217）
   assert.equal(queryEmbedder(new StubLlmProvider(), undefined, () => false), undefined);
-  assert.equal(semanticSearchEnabled({ NODE_ENV: 'production' }), false);
+  assert.equal(semanticSearchEnabled({ NODE_ENV: 'production' }), true);
+  assert.equal(semanticSearchEnabled({ NODE_ENV: 'production', KNOWLEDGE_SEMANTIC: 'off' }), false);
   assert.equal(semanticSearchEnabled({ NODE_ENV: 'production', KNOWLEDGE_SEMANTIC: 'on' }), true);
   assert.equal(semanticSearchEnabled({}), true);
   assert.equal(semanticSearchEnabled({ KNOWLEDGE_SEMANTIC: 'off' }), false);

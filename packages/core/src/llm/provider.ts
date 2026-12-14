@@ -53,6 +53,12 @@ export interface LlmResponse {
   outputTokens?: number;
   /** 実際に使ったモデル名。費用の単価を引くのに使う。分からなければ入れない。 */
   model?: string;
+  /**
+   * 推論が止まった理由（提供者の言い方のまま。`stop`・`tool_calls`・`length`・Gemini の `MALFORMED_FUNCTION_CALL` など）。分かるときだけ入れる。
+   *
+   * @remarks 答えが空のときに、上限で切れたのか、提供者に止められたのかを見分ける手がかりにする
+   */
+  finishReason?: string;
 }
 
 /**

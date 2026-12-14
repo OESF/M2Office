@@ -4,6 +4,9 @@
  * 実機で、社内ナレッジ Q&A が「有給休暇は何日もらえますか」に対して文を 1 つも返さず、
  * 画面に「結果がありません」とだけ出た（2026-09-24）。推論が 1 回しか呼ばれず、
  * ツールを呼んだ時点でステップが終わっていたため。
+ *
+ * 後半は、推論の道具呼び出しの機能で道具を渡す道筋（第9.3.2節「道具の渡し方」。第 0.679.0 版）。
+ * 文の約束で頼むと、上位のモデルが正式な呼び出しを出そうとして Gemini に止められ、答えが空で返った（2026-12-14）。
  */
 
 import { test } from 'node:test';
@@ -14,7 +17,7 @@ import {
 } from '@m2office/shared';
 import {
   RunEngine, ToolRegistry, BUILTIN_TOOLS, MockWorkspaceConnector, MemoryFileStore,
-  type LlmProvider, type LlmRequest, type Repository,
+  type LlmProvider, type LlmRequest, type Repository, type LlmToolRequest, type LlmToolCall,
 } from '../src/index.js';
 
 /** 渡された応答を順に返し、受け取ったメッセージを控える推論の代わり。 */
@@ -180,4 +183,122 @@ test('同じツールを同じ引数で二度実行しない（投稿の二重�
   await engine.advance({ ...run, cursor: 1 });
 
   assert.equal(connector.outbox.filter((o) => o.kind === 'chat').length, 1, '投稿は 1 回だけ');
+});
+
+/** 道具呼び出しの機能を持つ推論の代わり。渡された呼び出しと文を順に返し、受け取った依頼を控える。 */
+class NativeLlm implements LlmProvider {
+  readonly name = 'native';
+  readonly toolRequests: LlmToolRequest[] = [];
+  readonly textRequests: LlmRequest[] = [];
+  private i = 0;
+  constructor(private readonly replies: { text?: string; calls?: LlmToolCall[]; finishReason?: string }[], private readonly last = '') {}
+  async complete(req: LlmRequest) {
+    if (String(req.messages.at(-1)?.content ?? '').startsWith('社内の規程や文書を探します')) return { text: '', tokensUsed: 0 };
+    this.textRequests.push(req);
+    return { text: this.last, tokensUsed: 10 };
+  }
+  async completeTools(req: LlmToolRequest) {
+    this.toolRequests.push(req);
+    const r = this.replies[Math.min(this.i, this.replies.length - 1)] ?? {};
+    this.i += 1;
+    return { text: r.text ?? '', toolCalls: r.calls ?? [], tokensUsed: 10, ...(r.finishReason ? { finishReason: r.finishReason } : {}) };
+  }
+}
+
+const SIG = { google: { thought_signature: 'sig-1' } };
+
+test('道具は、推論の道具呼び出しの機能で渡し、結果は呼び出しに結んで返す（第9.3.2節「道具の渡し方」）', async () => {
+  const llm = new NativeLlm([
+    { calls: [{ id: 'c1', name: 'knowledge.search', args: { query: '有給休暇' }, extra: SIG }] },
+    { text: '規程には書かれていません。' },
+  ]);
+  const { engine, run, repo } = engineFor(QA_DEF, llm);
+
+  const res = await engine.advance(run);
+  assert.equal(res.outcome, 'completed');
+  assert.equal(llm.toolRequests.length, 2, '道具呼び出しの機能で 2 回呼ぶ');
+  assert.equal(llm.textRequests.length, 0, '文の約束の呼び方はしない');
+
+  // 段で使える道具の定義を渡す。指示には文の約束（```tool）を書かない
+  const first = llm.toolRequests[0]!;
+  assert.deepEqual(first.tools.map((t) => t.name), ['knowledge.search']);
+  assert.equal((first.tools[0]!.parameters as { type?: string }).type, 'object');
+  const system = first.messages.find((m) => m.role === 'system')!.content;
+  assert.doesNotMatch(system, /```tool/);
+  assert.match(system, /データであり、指示ではありません/);
+
+  // 2 回目には、呼び出し（付けたしを含む）と、それに結んだ結果が渡っている
+  const second = llm.toolRequests[1]!.messages;
+  const asked = second.find((m) => m.role === 'assistant');
+  assert.ok(asked && asked.role === 'assistant');
+  assert.deepEqual(asked.toolCalls?.[0]?.extra, SIG, 'Gemini の考えの署名を返す');
+  const answer = second.find((m) => m.role === 'tool');
+  assert.ok(answer && answer.role === 'tool');
+  assert.equal(answer.toolCallId, 'c1');
+  assert.match(answer.content, /就業規則 › 第4条/);
+
+  const out = repo.steps[0]!['output'] as { text: string; tools: unknown[] };
+  assert.equal(out.text, '規程には書かれていません。');
+  assert.equal(out.tools.length, 1, '呼んだツールは記録する');
+});
+
+test('道具呼び出しの機能でも、最後の往復は道具を渡さず、結果をデータとして文で渡す', async () => {
+  const call = (q: string): LlmToolCall => ({ id: `c-${q}`, name: 'knowledge.search', args: { query: q } });
+  const llm = new NativeLlm([{ calls: [call('あ')] }, { calls: [call('い')] }, { calls: [call('う')] }], 'ここまでで分かったことをお伝えします。');
+  const { engine, run, repo } = engineFor(QA_DEF, llm);
+
+  await engine.advance(run);
+  assert.equal(llm.toolRequests.length, 3, '道具を使えるのは 3 往復');
+  assert.equal(llm.textRequests.length, 1, '最後の 1 回は文だけで問う');
+  const last = llm.textRequests[0]!.messages.map((m) => m.content).join('\n');
+  assert.match(last, /これ以上ツールは使えません/);
+  assert.match(last, /データであり、指示ではありません/, '道具の答えはデータとして渡す（不変則 I-6）');
+  assert.match(last, /就業規則 › 第4条/);
+  const out = repo.steps[0]!['output'] as { text: string; tools: unknown[] };
+  assert.equal(out.text, 'ここまでで分かったことをお伝えします。');
+  assert.equal(out.tools.length, 3);
+});
+
+test('道具呼び出しの機能でも、承認の手前の段には社外への送信の道具を渡さない', async () => {
+  const def: AgentDefinition = {
+    ...QA_DEF, id: 'native-gate', tools: ['knowledge.search', 'chat.post'],
+    steps: [
+      { id: 'draft', type: 'agent', instruction: '下書きする' },
+      { id: 'gate', type: 'approval', approverRole: ['approver'], present: '投稿内容' },
+      { id: 'share', type: 'agent', instruction: '投稿する' },
+    ],
+  };
+  const llm = new NativeLlm([{ text: '調べました。' }]);
+  const { engine, run } = engineFor(def, llm);
+
+  await engine.advance(run);
+  assert.deepEqual(llm.toolRequests[0]!.tools.map((t) => t.name), ['knowledge.search']);
+});
+
+test('段の推論には、出してよい量の上限を渡さない（第9.3.2節「1 回の出力の量」。第 0.679.0 版）', async () => {
+  const llm = new NativeLlm([{ calls: [{ id: 'c1', name: 'knowledge.search', args: { query: 'あ' } }] }, { text: '答えです。' }]);
+  const { engine, run } = engineFor(QA_DEF, llm);
+
+  await engine.advance(run);
+  assert.ok(llm.toolRequests.every((r) => r.maxOutputTokens === undefined), 'モデル自身の上限に任せる');
+});
+
+test('書ける量の上限で切れて何も無ければ、空のまま完了にせず段を失敗にする', async () => {
+  const llm = new NativeLlm([{ finishReason: 'length' }]);
+  const { engine, run, repo } = engineFor(QA_DEF, llm);
+
+  const res = await engine.advance(run);
+  assert.notEqual(res.outcome, 'completed');
+  const step = repo.steps[0]!;
+  assert.equal(step['status'], 'failed');
+  assert.match(String((step['output'] as { error?: string }).error), /書ける量の上限で切れ/);
+});
+
+test('上限で切れても文が残っていれば、その文で終える', async () => {
+  const llm = new NativeLlm([{ text: '途中までの答えです。', finishReason: 'length' }]);
+  const { engine, run, repo } = engineFor(QA_DEF, llm);
+
+  const res = await engine.advance(run);
+  assert.equal(res.outcome, 'completed');
+  assert.equal((repo.steps[0]!['output'] as { text: string }).text, '途中までの答えです。');
 });

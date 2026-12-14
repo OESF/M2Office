@@ -24,7 +24,7 @@ const argv = process.argv.slice(2);
 const stub = argv.includes('--stub');
 
 const { splitKnowledge, citationOf } = await tsImport('../packages/core/src/knowledge/sections.ts', import.meta.url);
-const { orderSections, fuseRankings, limitSections, expandTerms, extractTerms, bigrams, normalizeForSearch, FUSION_DEPTH } =
+const { orderSections, fuseRankings, limitSections, expandTerms, extractTerms, bigrams, normalizeForSearch, FUSION_DEPTH, SEMANTIC_THRESHOLD } =
   await tsImport('../packages/core/src/knowledge/search.ts', import.meta.url);
 const { STANDARD_SYNONYMS } = await tsImport('../packages/shared/src/types/settings.ts', import.meta.url);
 const { OpenAiCompatibleProvider } = await tsImport('../packages/core/src/llm/gemini.ts', import.meta.url);
@@ -98,7 +98,8 @@ const base = measure(null);
 const thresholds = [0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8];
 const results = thresholds.map((t) => {
   const s = measure(t);
-  const adopt = s.paraphrase > base.paraphrase && s.literal >= base.literal && s.none / total('none') >= 0.9;
+  // 答えが無い質問で何も返さない数が、言葉の検索だけのときより 1 割以上減らない（第11.7.6.5節。第 0.680.0 版、Q-217）
+  const adopt = s.paraphrase > base.paraphrase && s.literal >= base.literal && base.none - s.none < total('none') * 0.1;
   return { t, s, adopt };
 });
 const best = results.filter((r) => r.adopt).sort((a, b) => b.s.paraphrase - a.s.paraphrase || b.t - a.t)[0] ?? null;
@@ -116,8 +117,8 @@ console.log(`モデル: ${model}・質問の埋め込みの平均 ${avgMs} ミ�
 if (!stub) {
   const day = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
   mkdirSync(join(dir, 'results'), { recursive: true });
-  // 言い換えの質問で見つからなかったもの（採用のしきい値。無ければ 0.6）
-  const at = best?.t ?? 0.6;
+  // 言い換えの質問で見つからなかったもの（採用のしきい値。無ければ本番のしきい値）
+  const at = best?.t ?? SEMANTIC_THRESHOLD;
   const missed = rows.filter((r) => r.c.kind === 'paraphrase'
     && !correct(r.c, limitSections(fuseRankings(r.words.slice(0, FUSION_DEPTH), r.sims.filter((s) => s.similarity >= at).slice(0, FUSION_DEPTH), keyOf))))
     .map((r) => `- ${r.c.question}（正解: ${r.c.title} › ${r.c.heading}・類似度 ${r.sims.find((s) => s.title === r.c.title && s.heading === r.c.heading)?.similarity.toFixed(3) ?? '—'}）`);

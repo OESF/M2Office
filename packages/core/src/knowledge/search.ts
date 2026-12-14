@@ -278,8 +278,8 @@ export function limitSections<T extends { body: string }>(ordered: T[]): T[] {
   return out;
 }
 
-/** 意味での検索で、候補にする類似度の下限（第11.7.6.3節。初期値。評価で決め直す）。 */
-export const SEMANTIC_THRESHOLD = 0.6;
+/** 意味での検索で、候補にする類似度の下限（第11.7.6.3節）。本物の埋め込みでの評価で 0.6 から 0.7 に決めた（第11.7.6.5節、Q-217。2026-12-14） */
+export const SEMANTIC_THRESHOLD = 0.7;
 /** 言葉の検索と意味での検索から、それぞれ合わせる上位の数（第11.7.6.3節）。 */
 export const FUSION_DEPTH = 20;
 /** 順位の融合の定数（第11.7.6.3節）。 */

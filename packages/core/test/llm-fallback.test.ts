@@ -87,3 +87,30 @@ test('窓口に届かなくても、別のモデルを試してから断る', as
   const p = new OpenAiCompatibleProvider('k', MODELS, 'http://127.0.0.1:1');
   await assert.rejects(p.complete(ask), (e: unknown) => e instanceof LlmRequestError && /届きませんでした/.test(e.message));
 });
+
+test('止まった理由を答えに持たせ、ふつうでない止まり方は理由とモデルだけをログに残す（仕様書 第9.3.2節）', async () => {
+  const read = (req: IncomingMessage) => new Promise<string>((r) => { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => r(b)); });
+  const sent: Record<string, unknown>[] = [];
+  const server = createServer(async (req, res) => {
+    const body = JSON.parse(await read(req)) as Record<string, unknown>;
+    sent.push(body);
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ model: body['model'], choices: [{ message: { content: '' }, finish_reason: sent.length === 1 ? 'length' : 'stop' }], usage: { prompt_tokens: 3, completion_tokens: 0 } }));
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const warned: { msg: string; f: Record<string, unknown> }[] = [];
+  try {
+    const p = new OpenAiCompatibleProvider('key-1', MODELS, base, 'gemini', { warn: (msg: string, f?: Record<string, unknown>) => { warned.push({ msg, f: f ?? {} }); } });
+    const cut = await p.complete(ask);
+    assert.equal(cut.finishReason, 'length');
+    assert.equal('max_tokens' in sent[0]!, false, '上限を渡さなければ、窓口にも送らない');
+    const ok = await p.complete(ask);
+    assert.equal(ok.finishReason, 'stop');
+    assert.equal(warned.length, 1, 'ふつうの止まり方は残さない');
+    assert.deepEqual(warned[0]!.f, { provider: 'gemini', model: 'm-lite', finishReason: 'length' });
+    assert.ok(!JSON.stringify(warned).includes('こんにちは'), 'ログに依頼の中身を残さない');
+  } finally {
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+});
