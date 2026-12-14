@@ -21,7 +21,7 @@ export type RunStatus = (typeof RUN_STATUSES)[number];
  * ジョブの起動経路。監査と分析に使う。`rule` は宣言で作る拡張機能の決まりから始めたもの（仕様書 第50.6.2節）。
  * `mail` は拡張機能のメールの窓口に、社内の人が送ったメールで始めたもの（第54.5.2節）。
  */
-export type JobOrigin = 'secretary' | 'menu' | 'schedule' | 'api' | 'rule' | 'mail' | 'chat';
+export type JobOrigin = 'secretary' | 'menu' | 'schedule' | 'api' | 'rule' | 'mail' | 'chat' | 'form';
 
 export interface Job {
   id: string;

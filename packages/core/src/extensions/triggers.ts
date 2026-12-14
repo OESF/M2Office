@@ -1,8 +1,8 @@
 /**
- * @file 拡張機能の入口（仕様書 第54.5節）。時刻の入口（第54.5.1節）とメールの窓口の入口（第54.5.2節）を読む。
+ * @file 拡張機能の入口（仕様書 第54.5節）。時刻（第54.5.1節）・メールの窓口（第54.5.2節）・Chat の窓口（第54.5.4節）・Web のフォーム（第54.5.5節）を読む。
  *
- * `triggers/{鍵}.json` に、決まった時刻に、または窓口のアドレスに届いたメールで、同じ拡張機能のスキルを始めることを書く。
- * 時刻は拡張機能を入れた人の定時実行（第9章）として、メールは送った社内の人の頼みとして動かす。
+ * `triggers/{鍵}.json` に、決まった時刻に、窓口のアドレスに届いたメールで、結びつけたスペースの頼みで、または公開したフォームで、同じ拡張機能のスキルを始めることを書く。
+ * 時刻とフォームは拡張機能を入れた人の業務として、メールと Chat は送った社内の人の頼みとして動かす。
  * 入口ごとの抜け道は作らず、実行・承認・記録はふつうの業務と同じ。
  */
 
@@ -51,8 +51,45 @@ export interface ChatTrigger extends TriggerBase {
   kind: 'chat';
 }
 
+/** フォームの項目の種類（1 行の文・長い文・メールアドレス・電話・日付・数・選択肢・同意のチェック）。 */
+export const FORM_FIELD_TYPES = ['text', 'textarea', 'email', 'tel', 'date', 'number', 'select', 'consent'] as const;
+/** フォームの項目の種類。 */
+export type FormFieldType = (typeof FORM_FIELD_TYPES)[number];
+/** 1 つのフォームの項目の数の上限。 */
+export const FORM_FIELD_LIMIT = 20;
+/** 選択肢の数の上限。 */
+export const FORM_OPTION_LIMIT = 20;
+/** 送った後に出す文の長さの上限。 */
+export const FORM_DONE_MAX = 200;
+
+/** フォームの項目 1 つ。 */
+export interface FormField {
+  /** 鍵（英小文字で始まる）。`name`・`company`・`email`・`phone` は問い合わせの相手に当てる。 */
+  key: string;
+  /** 見出し（フォームに出す）。同意のチェックでは、同意する文。 */
+  label: string;
+  type: FormFieldType;
+  required: boolean;
+  /** 選択肢（`select` だけ）。 */
+  options?: string[];
+}
+
+/**
+ * Web のフォームの入口（`"kind": "form"`。第54.5.5節）。
+ *
+ * @remarks フォームは M2Office が公開のページとして出す。出すのは社外に出るものなので、管理者が承認して公開するまで出さない（Q-472）
+ */
+export interface FormTrigger extends TriggerBase {
+  kind: 'form';
+  fields: FormField[];
+  /** 受けたものを問い合わせの記録に残すか。既定は残す（Q-472）。採用の応募など、問い合わせを見る人に見せたくないものは `false`。 */
+  inquiry: boolean;
+  /** 送った後に出す文。無ければ決まった文。 */
+  done?: string;
+}
+
 /** 入口（`triggers/{鍵}.json`）。 */
-export type TriggerDeclaration = TimeTrigger | MailTrigger | ChatTrigger;
+export type TriggerDeclaration = TimeTrigger | MailTrigger | ChatTrigger | FormTrigger;
 
 /**
  * 窓口のアドレスの名前の形（英小文字で始まり、英小文字・数字・ハイフンで 2〜30 字）。
@@ -119,7 +156,18 @@ export function readTriggers(files: Map<string, string>, extensionId: string, ag
       triggers.push({ key, name, kind: 'chat', agent: `${extensionId}:${local}` });
       continue;
     }
-    if (kind !== 'time') { p('kind は time（時刻）・mail（メールの窓口）・chat（Chat の窓口）のどれかです'); continue; }
+    if (kind === 'form') {
+      if (triggers.some((t) => t.kind === 'form' && t.name === name)) { p(`name の ${name} は、ほかのフォームで使っています`); continue; }
+      const fields = formFieldsOf(raw['fields'], p);
+      if (raw['inquiry'] !== undefined && typeof raw['inquiry'] !== 'boolean') { p('inquiry は true か false にしてください'); continue; }
+      const done = typeof raw['done'] === 'string' ? raw['done'].trim() : '';
+      if (raw['done'] !== undefined && typeof raw['done'] !== 'string') { p('done は文字で書いてください'); continue; }
+      if (done.length > FORM_DONE_MAX) { p(`done は ${FORM_DONE_MAX} 字までです`); continue; }
+      if (!fields || !name || !local || !agentIds.includes(local)) continue;
+      triggers.push({ key, name, kind: 'form', agent: `${extensionId}:${local}`, fields, inquiry: raw['inquiry'] !== false, ...(done ? { done } : {}) });
+      continue;
+    }
+    if (kind !== 'time') { p('kind は time（時刻）・mail（メールの窓口）・chat（Chat の窓口）・form（Web のフォーム）のどれかです'); continue; }
     const when = raw['when'] && typeof raw['when'] === 'object' ? raw['when'] as Record<string, unknown> : null;
     const rule = when ? ruleOf(when, p) : (p('when（いつ始めるか）を書いてください'), null);
     const request = typeof raw['request'] === 'string' ? raw['request'].trim() : '';
@@ -128,6 +176,39 @@ export function readTriggers(files: Map<string, string>, extensionId: string, ag
     triggers.push({ key, name, kind: 'time', rule, agent: `${extensionId}:${local}`, ...(request ? { request } : {}) });
   }
   return { triggers, problems };
+}
+
+const FIELD_KEY = /^[a-z][a-z0-9_]{0,39}$/;
+
+/** フォームの項目（`fields`）を読む。問題があれば `null`。 */
+function formFieldsOf(v: unknown, p: (s: string) => void): FormField[] | null {
+  if (!Array.isArray(v) || v.length === 0) { p('fields（フォームの項目）を 1 つ以上書いてください'); return null; }
+  if (v.length > FORM_FIELD_LIMIT) { p(`fields は ${FORM_FIELD_LIMIT} までです`); return null; }
+  const out: FormField[] = [];
+  let ok = true;
+  v.forEach((x, i) => {
+    const at = `fields[${i}]`;
+    if (!x || typeof x !== 'object' || Array.isArray(x)) { p(`${at} はオブジェクトで書いてください`); ok = false; return; }
+    const f = x as Record<string, unknown>;
+    const key = typeof f['key'] === 'string' ? f['key'].trim() : '';
+    const label = typeof f['label'] === 'string' ? f['label'].trim() : '';
+    const type = (f['type'] ?? 'text') as FormFieldType;
+    if (!FIELD_KEY.test(key)) { p(`${at}.key は英小文字で始め、英小文字・数字・下線で書いてください（40 字まで）`); ok = false; return; }
+    if (out.some((o) => o.key === key)) { p(`${at}.key の ${key} は、ほかの項目で使っています`); ok = false; return; }
+    if (!label || label.length > 100) { p(`${at}.label（見出し）を 1〜100 字で書いてください`); ok = false; return; }
+    if (!FORM_FIELD_TYPES.includes(type)) { p(`${at}.type は ${FORM_FIELD_TYPES.join('・')} のどれかです`); ok = false; return; }
+    if (f['required'] !== undefined && typeof f['required'] !== 'boolean') { p(`${at}.required は true か false にしてください`); ok = false; return; }
+    const field: FormField = { key, label, type, required: f['required'] === true };
+    if (type === 'select') {
+      const options = Array.isArray(f['options']) ? f['options'].filter((o): o is string => typeof o === 'string').map((o) => o.trim()).filter(Boolean) : [];
+      if (options.length === 0 || options.length > FORM_OPTION_LIMIT || options.some((o) => o.length > 100) || new Set(options).size !== options.length) {
+        p(`${at}.options（選択肢）は、重ならない 1〜100 字の文字を 1〜${FORM_OPTION_LIMIT} 個書いてください`); ok = false; return;
+      }
+      field.options = options;
+    }
+    out.push(field);
+  });
+  return ok ? out : null;
 }
 
 /** `when` を定時実行の規則にする（毎日・毎平日・営業日・毎週と時刻）。 */

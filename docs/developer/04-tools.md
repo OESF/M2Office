@@ -56,6 +56,7 @@
 | `drive.search` | read | `drive.file`（機密でない） | M2Office で作ったファイルと、あなたが選んだファイルの中から探します。ドライブ全体は見ません |
 | `extensions.chat_windows` | read | — | 会社の Chat の窓口（スペースで頼むと決まった業務が動くもの）を見ます |
 | `extensions.export` | read | — | 作った拡張機能をファイル（.m2ext）に書き出すところを示します。記録（表のデータ）は入りません |
+| `extensions.form_windows` | read | — | 会社の Web のフォーム（拡張機能が持つ、サイトに貼るフォーム）と公開の状態を見ます |
 | `extensions.list_own` | read | — | あなたが直せる、作った拡張機能・会社のスキルと版を見ます |
 | `extensions.mail_windows` | read | — | 会社のメールの窓口（seikyu@ など、メールを送ると業務が動くアドレス）を見ます |
 | `file.compare` | read | — | 前の版と新しい版の文書を条項ごとに比べ、変わったところを挙げます |
@@ -170,11 +171,13 @@
 | `extensions.build` | write-internal | — | 頼みから、表で記録を管理する拡張機能（台帳・受付簿・チェックリストなど）を作って入れます。社外へ送る道具を使うものは、管理者が確かめてから使えます |
 | `extensions.import_url` | write-internal | — | 管理者が渡した GitHub の公開のスキルのフォルダを取り込み、M2Office の道具に当て直します。入れるのは管理者が中身を見てからです |
 | `extensions.rename_mail_window` | write-internal | — | メールの窓口のアドレスの名前を変えます（管理者だけ） |
+| `extensions.renew_form_key` | write-internal | — | Web のフォームの URL を作り直します（管理者だけ。前の URL は使えなくなります） |
 | `extensions.restore` | write-internal | — | 使っていないのでメニューから外した拡張機能を、左のメニューに戻します |
 | `extensions.revise` | write-internal | — | 作った拡張機能や会社のスキルを、頼みに合わせて直します（項目を足す・名前を変える・表を足すなど）。前の版に戻せます |
 | `extensions.rollback` | write-internal | — | 作った拡張機能を前の版に戻します（戻した中身で新しい版を作ります） |
 | `extensions.share` | write-internal | — | 作った拡張機能を、会社の全員が使えるようにします（管理者だけ） |
 | `extensions.share_template` | write-internal | — | 会社で AI が作った拡張機能から、会社の情報を除いた「出す形」を作ります。運営へ出すのは、管理者が中身を見て承認したときだけです |
+| `extensions.stop_form` | write-internal | — | 公開している Web のフォームを止めます（管理者だけ） |
 | `extensions.unbind_chat_window` | write-internal | — | Chat の窓口の、スペースへの結びつけを外します（管理者だけ） |
 | `inquiries.record` | write-internal | — | 電話や来店の問い合わせを、話した文から項目に分けて残します。前の問い合わせの続きなら、同じ問い合わせに足します。お客様には何も送りません |
 | `inquiries.reply_draft` | write-internal | — | 問い合わせへの返事の下書きを書きます。送るのは、画面で確かめて承認へ進め、承認された後です |
@@ -229,6 +232,7 @@
 | `columns.place` | external-send | — | 承認されたコラムを、会社の WordPress に下書きとして入れます。公開は WordPress の側で行います |
 | `deliveries.send` | external-send | — | 外部のアプリから届いた配信の依頼を、承認の後に会社の窓口のアカウントから送ります |
 | `drive.share` | external-send | `drive.file`（機密でない） | M2Office で作ったファイルを、指定した人と共有します。社外の人との共有は、承認のあとに行います。リンクで誰にでも公開することはしません |
+| `extensions.publish_form` | external-send | — | 拡張機能の Web のフォームを、承認のあとに公開します（管理者だけ）。止めたフォームの再開もこれです |
 | `gmail.send` | external-send | `gmail.send`（機密） | メールを送ります。必ず承認のあとに行います |
 | `inquiries.reply_send` | external-send | — | 承認された問い合わせの返事を、会社の窓口のアカウントから送ります |
 | `mail.bulk_send` | external-send | `gmail.send`（機密） | 承認されたまとめてのメールを、あなたの Gmail から 1 人に 1 通ずつ送ります |
@@ -277,6 +281,7 @@
 | `drive.search` | `query`: 名前に含まれる言葉（空ならすべて）、`limit`: 件数（既定 20） |
 | `extensions.chat_windows` | なし |
 | `extensions.export` | `extension`（必須）: 書き出す拡張機能の ID か名前 |
+| `extensions.form_windows` | なし |
 | `extensions.list_own` | なし |
 | `extensions.mail_windows` | なし |
 | `file.compare` | `before`（必須）: 前の版のファイルの ID、`after`（必須）: 新しい版のファイルの ID |
@@ -392,11 +397,13 @@
 | `extensions.build` | `request`（必須）: 本人の頼み（何を管理したいか）。要約しない、`fresh`: 似たものを探さずに新しく作る（本人が新しく作ってと言ったときだけ） |
 | `extensions.import_url` | `url`（必須）: 管理者が渡した GitHub のフォルダの URL |
 | `extensions.rename_mail_window` | `window`（必須）: 変える窓口（いまの名前か、窓口・拡張機能の名前）、`address`（必須）: 新しい名前（例: seikyu） |
+| `extensions.renew_form_key` | `window`（必須）: 作り直すフォーム（フォームの名前か拡張機能の名前） |
 | `extensions.restore` | `extension`（必須）: 戻す拡張機能の ID か名前 |
 | `extensions.revise` | `extension`（必須）: 直す拡張機能の ID か名前、`request`（必須）: 直したいこと（例: 返す予定日を足して） |
 | `extensions.rollback` | `extension`（必須）: 拡張機能の ID か名前、`version`: 戻す版（例: 1.0.0）。省けば 1 つ前 |
 | `extensions.share` | `extension`（必須）: 拡張機能の ID か名前、`to`（必須）: 使える人（all・me） |
 | `extensions.share_template` | `extension`（必須）: ひな形として出す拡張機能の ID か名前 |
+| `extensions.stop_form` | `window`（必須）: 止めるフォーム（フォームの名前か拡張機能の名前） |
 | `extensions.unbind_chat_window` | `window`（必須）: 外す窓口（窓口の名前か拡張機能の名前） |
 | `inquiries.record` | `text`（必須）: 依頼者が話した・書いた文（そのまま）、`inquiryId`: 続きを足す問い合わせの ID（inquiries.list の結果の id。分かっているときだけ） |
 | `inquiries.reply_draft` | `inquiryId`: 問い合わせの ID（inquiries.list の結果の id。分かっているとき）、`q`: 人・会社の言葉（inquiryId が無いとき。対応中の問い合わせから探す）、`instruction`: 書き方の頼み |
@@ -451,6 +458,7 @@
 | `columns.place` | `columnId`（必須）: コラムの ID（columns.submit で承認へ進めたもの） |
 | `deliveries.send` | `deliveryId`（必須）: 配信の ID |
 | `drive.share` | `fileId`（必須）: ファイルの ID、`emails`（必須）: 共有する相手のメールアドレス、`role`: 役割（reader・commenter・writer） |
+| `extensions.publish_form` | `window`（必須）: 公開するフォーム（フォームの名前か拡張機能の名前） |
 | `gmail.send` | `to`（必須）: 宛先のメールアドレス、`cc`: CC（任意）、`subject`（必須）: 件名、`body`（必須）: 本文、`replyTo`: 返信するメールの ID（任意）、`attachments`: 添えるファイルの ID（この実行で作ったものか、依頼した本人のもの。5 つ・合わせて 10 MB まで） |
 | `inquiries.reply_send` | `replyId`（必須）: 返事の ID（inquiries.reply_draft の結果の replyId） |
 | `mail.bulk_send` | `bulkMailId`（必須）: まとめてのメールの ID |

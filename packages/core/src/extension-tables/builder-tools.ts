@@ -1,6 +1,6 @@
 /**
  * @file 拡張機能を作る業務のツール（`extensions.build`・`extensions.revise`・`extensions.list_own`・`extensions.share`・`extensions.rollback`・
- * `extensions.restore`・`extensions.export`・`extensions.share_template`・`extensions.import_url`・`extensions.mail_windows`・`extensions.rename_mail_window`。仕様書 第50.8節・第50.9節・第50.19.6節・第50.19.10節、ADR-0154、Q-393・Q-416・Q-418）。
+ * `extensions.restore`・`extensions.export`・`extensions.share_template`・`extensions.import_url`・`extensions.mail_windows`・`extensions.rename_mail_window`・Chat の窓口と Web のフォームの道具。仕様書 第50.8節・第50.9節・第50.19.6節・第50.19.10節、ADR-0154、Q-393・Q-416・Q-418）。
  *
  * 秘書に「機材の貸し出しを管理したい」と頼むと、業務「拡張機能を作る」がこのツールを呼ぶ。
  * 作った拡張機能の道具は、その拡張機能の表の道具と、M2Office が決めた一覧から選んだ道具だけ（第50.19.5節、Q-405）。
@@ -15,6 +15,7 @@ import type { Tool, ToolContext } from '../tools/registry.js';
 import type { ExtensionBuilder } from './builder.js';
 import type { MailEntrance } from '../extensions/mail-entrance.js';
 import type { ChatEntrance } from '../extensions/chat-entrance.js';
+import type { FormEntrance } from '../extensions/form-entrance.js';
 import type { Actor } from './service.js';
 
 /** ツールが使う、作る処理・推論・頼んだ人。 */
@@ -416,9 +417,136 @@ export const extensionsUnbindChatWindow: Tool = {
   },
 };
 
+/** Web のフォームのツールに渡すもの（第54.5.5節）。 */
+export interface FormWindowToolContext {
+  entrance: FormEntrance;
+  actor(): Promise<Actor>;
+}
+
+/**
+ * 会社の Web のフォームと公開の状態、直近 7 日に受けた記録を見る。
+ *
+ * @remarks 危険度: `read`。フォームの名前・項目の見出し・公開の状態と URL・受けた記録（結果と理由）を返す。受けた値は記録に無いので返さない。
+ * 受けた記録と URL は管理者にだけ返す
+ */
+export const extensionsFormWindows: Tool = {
+  name: 'extensions.form_windows',
+  risk: 'read',
+  activityLabel: 'Web のフォームを見ています',
+  helpText: '会社の Web のフォーム（拡張機能が持つ、サイトに貼るフォーム）と公開の状態を見ます',
+  description: '会社の Web のフォームの一覧を返す。name・extension・active（使えるか）・fields（項目の見出し）・inquiry（問い合わせの記録に残すか）・'
+    + 'status（unpublished まだ公開していない・live 公開中・stopped 止めた）・changed（項目が変わり、承認し直すまで前の項目のまま出している）・url と embed（管理者だけ。サイトに貼る 1 行）。'
+    + 'unpublished なら「〇〇のフォームを公開して」と頼めば、項目を確かめて承認したあとに公開すると伝える。'
+    + 'log は直近 7 日に受けた記録（管理者だけ。counts: started 業務を始めた・recorded 問い合わせだけ残した・refused 受けたが業務を始められない・limit 1 日の上限で受けなかった）。'
+    + '送った人に自動のメールは送らないこと、ロボットとみなしたものは数えないことを、聞かれたら伝える',
+  args: { properties: {} },
+  async invoke(_args, ctx) {
+    const f = ctx.formWindows;
+    if (!f) return { ok: false, reason: 'Web のフォームの準備がありません' };
+    const actor = await f.actor();
+    const windows = await f.entrance.windows(ctx.tenantId);
+    return {
+      ok: true,
+      windows: await Promise.all(windows.map(async (w) => ({
+        name: w.name, extension: w.extensionName, active: w.active, fields: w.declared.fields.map((x) => x.label), inquiry: w.declared.inquiry,
+        status: w.publication ? w.publication.status : 'unpublished', changed: w.changed,
+        ...(actor.admin && w.publication ? await f.entrance.urlOf(ctx.tenantId, w.publication.publicKey) : {}),
+      }))),
+      log: await f.entrance.recentLog(ctx.tenantId, actor),
+    };
+  },
+};
+
+/**
+ * Web のフォームを公開する（管理者だけ。承認の後）。止めたフォームの再開と、項目が変わったフォームの承認し直しも同じ。
+ *
+ * @remarks 危険度: `external-send`。フォームを社外に出すため、承認の画面に項目の見本を出して承認を通す（第54.5.5節、第9.4.0節）。
+ * 承認した管理者が承認者。鍵は初めての公開のときに作る
+ */
+export const extensionsPublishForm: Tool = {
+  name: 'extensions.publish_form',
+  risk: 'external-send',
+  activityLabel: 'Web のフォームを公開しています',
+  helpText: '拡張機能の Web のフォームを、承認のあとに公開します（管理者だけ）。止めたフォームの再開もこれです',
+  description: 'window（フォームの名前・拡張機能の名前）を公開する。承認の画面に項目の見本が出る。管理者だけ。'
+    + 'ok が真なら url（フォームのページ）と embed（会社のサイトに貼る 1 行）を伝え、サイトの制作会社に渡せることと、リンクや QR コードで案内してもよいことを伝える。'
+    + 'fresh が偽なら、URL は前と同じ（貼り直しは要らない）と伝える。ok が false なら reason と choices を伝える',
+  args: {
+    properties: { window: { type: 'string', description: '公開するフォーム（フォームの名前か拡張機能の名前）' } },
+    required: ['window'],
+  },
+  planKey: (args) => `publish_form:${str(args['window'])}`,
+  async prepare(args, ctx) {
+    const f = ctx.formWindows;
+    if (!f) return { kind: 'problem', reason: 'Web のフォームの準備がありません' };
+    try {
+      const p = await f.entrance.preview(ctx.tenantId, await f.actor(), str(args['window']));
+      if (!p.ok) return { kind: 'problem', reason: p.choices ? `${p.reason}（${p.choices.join('・')}）` : p.reason };
+      return {
+        kind: 'ready', args: { window: p.name }, shown: `フォーム「${p.name}」を公開します`,
+        notes: [`項目: ${p.lines.join('、')}`, p.inquiry ? '受けたものは問い合わせの記録に残します' : '受けたものは問い合わせの記録に残さず、業務に渡すだけにします', '送った人に自動のメールは送りません'],
+      };
+    } catch (err) {
+      return { kind: 'unchecked', reason: err instanceof Error ? err.message : 'フォームを確かめられませんでした' };
+    }
+  },
+  async invoke(args, ctx) {
+    const f = ctx.formWindows;
+    if (!f) return { ok: false, reason: 'Web のフォームの準備がありません' };
+    return f.entrance.publish(ctx.tenantId, await f.actor(), str(args['window']));
+  },
+};
+
+/**
+ * Web のフォームを止める（管理者だけ）。
+ *
+ * @remarks 危険度: `write-internal`。外に出すのをやめるだけ。ページは「いまは受け付けていません」になる
+ */
+export const extensionsStopForm: Tool = {
+  name: 'extensions.stop_form',
+  risk: 'write-internal',
+  activityLabel: 'Web のフォームを止めています',
+  helpText: '公開している Web のフォームを止めます（管理者だけ）',
+  description: 'window（フォームの名前・拡張機能の名前）の公開を止める。ページは「いまは受け付けていません」になり、URL はそのまま残るので、再開すれば貼り直しは要らないと伝える。'
+    + 'ok が false なら reason と choices を伝える',
+  args: {
+    properties: { window: { type: 'string', description: '止めるフォーム（フォームの名前か拡張機能の名前）' } },
+    required: ['window'],
+  },
+  async invoke(args, ctx) {
+    const f = ctx.formWindows;
+    if (!f) return { ok: false, reason: 'Web のフォームの準備がありません' };
+    return f.entrance.stop(ctx.tenantId, await f.actor(), str(args['window']));
+  },
+};
+
+/**
+ * Web のフォームの URL を作り直す（管理者だけ）。
+ *
+ * @remarks 危険度: `write-internal`。前の URL と貼った 1 行は使えなくなる。出す中身は変えない
+ */
+export const extensionsRenewFormKey: Tool = {
+  name: 'extensions.renew_form_key',
+  risk: 'write-internal',
+  activityLabel: 'Web のフォームの URL を作り直しています',
+  helpText: 'Web のフォームの URL を作り直します（管理者だけ。前の URL は使えなくなります）',
+  description: 'window（フォームの名前・拡張機能の名前）の URL を作り直す。いたずらが続くときなどに使う。前の URL と貼った 1 行は使えなくなるので、'
+    + '新しい url と embed をサイトに貼り直す必要があると伝える。ok が false なら reason と choices を伝える',
+  args: {
+    properties: { window: { type: 'string', description: '作り直すフォーム（フォームの名前か拡張機能の名前）' } },
+    required: ['window'],
+  },
+  async invoke(args, ctx) {
+    const f = ctx.formWindows;
+    if (!f) return { ok: false, reason: 'Web のフォームの準備がありません' };
+    return f.entrance.renewKey(ctx.tenantId, await f.actor(), str(args['window']));
+  },
+};
+
 /** 拡張機能を作る業務のツール。 */
 export const EXTENSION_BUILDER_TOOLS: Tool[] = [
   extensionsBuild, extensionsRevise, extensionsListOwn, extensionsShare, extensionsRollback, extensionsRestore,
   extensionsExport, extensionsShareTemplate, extensionsImportUrl, extensionsMailWindows, extensionsRenameMailWindow,
   extensionsChatWindows, extensionsBindChatWindow, extensionsUnbindChatWindow,
+  extensionsFormWindows, extensionsPublishForm, extensionsStopForm, extensionsRenewFormKey,
 ];

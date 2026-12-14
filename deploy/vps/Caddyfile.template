@@ -65,7 +65,7 @@
 		}
 		format filter {
 			request>uri multi_regexp {
-				regexp ^(/v1/(?:hooks/[a-z-]+|member-card|unsubscribe|public/inventory|public/columns))/[^/?]+ ${1}/***
+				regexp ^(/v1/(?:hooks/[a-z-]+|member-card|unsubscribe|public/inventory|public/columns|public/forms))/[^/?]+ ${1}/***
 				regexp \?.*$ ?***
 			}
 			request>headers>Referer regexp \?.*$ ?***

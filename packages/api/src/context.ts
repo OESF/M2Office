@@ -13,7 +13,7 @@ import {
   assertDatabaseConfigured, PlatformAiSource, PostgresPlatformAiSettingsReader, envTenantCapJpy, InventoryMarketService, PostgresMarketStore, competitorPriceFacts, type CompetitorPriceFact,
   HelpFeedback, PostgresHelpFeedbackStore, PostgresHelpNoteStore, noteText, type HelpNoteStore,
   PostgresRepository, ToolRegistry, BUILTIN_TOOLS, GoogleDataRetention, GoogleRevocation, agentUsesGoogle,
-  MailEntrance, PostgresMailEntranceStore, scheduleChecks, CounterpartService, PostgresCounterpartStore, ChatEntrance, PostgresChatEntranceStore,
+  MailEntrance, PostgresMailEntranceStore, scheduleChecks, CounterpartService, PostgresCounterpartStore, ChatEntrance, PostgresChatEntranceStore, FormEntrance, PostgresFormEntranceStore,
   RunEngine, Secretary, OFFICIAL_AGENTS, buildConnector, LocalFileStore,
   createLoggerFromEnv, HelpCatalog, BufferedHealthSink, PostgresHealthStore, installHealthSink, BufferedGoogleUsageSink, PostgresGoogleUsageStore, installGoogleUsageSink, type GoogleUsageStore, installPoolLogger, keepAliveOnTransientErrors, workerDown, PostgresApiGapStore, installApiGapSink, createPool, OpsAppSide, ProxyAccessStore, type HealthStore, parseArticle, parseManual, ExtensionHub, HttpMcpClient, loadExtensions, loadTemplates, PostgresTemplateShareStore,
   TenantAiResolver, platformAi, platformKeyAllowed, secretBoxFromEnv, enqueueJob, LOOKUP_AGENT_ID, deploymentFromEnv, localLlmFromEnv,
@@ -187,6 +187,8 @@ export interface AppDeps {
   chatInbox: ChatInboxStore;
   /** Chat の窓口（第54.5.4節）。結びつけたスペースでの言及を窓口の業務へ渡す。 */
   chatEntrance: ChatEntrance;
+  /** Web のフォームの入口（第54.5.5節）。公開のページで受け、拡張機能の業務を始める。 */
+  formEntrance: FormEntrance;
   /**
    * 在庫管理（内蔵の拡張。仕様書 第29章）。
    *
@@ -709,6 +711,25 @@ export function buildDeps(): AppDeps {
     }),
     access: inquiriesAccess(repo),
   };
+  // Web のフォームの入口（第54.5.5節）。公開のページで受けたものを、宣言で残すと決めたものは問い合わせの記録に残し、入れた人の権限で業務を始める
+  const formEntrance = new FormEntrance({
+    store: new PostgresFormEntranceStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
+    repo, entries: async (tenantId) => (await hub.forTenant(tenantId)).entries, checks: scheduleChecks({ repo, hub, connector }),
+    appUrl: async (tenantId) => tenantAppUrl((await repo.findTenantById(tenantId))?.subdomain ?? ''),
+    // 問い合わせの記録を切った会社では残さない（業務には渡す）
+    inquiries: {
+      intakeFromApp: async (tenantId, actor, owner, input) => {
+        if (!(await repo.getTenantSettings(tenantId)).inquiries.enabled) throw new Error('問い合わせの記録を切っています');
+        return inquiries.service.intakeFromApp(tenantId, actor, owner, input);
+      },
+    },
+    counterparts,
+    look: async (tenantId) => {
+      const t = (await companyDesign.current(tenantId))?.tokens;
+      return t ? { primary: t.colors.primary, text: t.colors.text, background: t.colors.background, font: t.typography.bodyJa } : null;
+    },
+    logger: log,
+  });
   // 競合の分析（内蔵の拡張。仕様書 第36章）。地図は会社の Gemini の鍵で Places API を呼ぶ。見本の会社では見本の地図とサイト
   const competitors = {
     service: new CompetitorService({
@@ -1053,7 +1074,7 @@ export function buildDeps(): AppDeps {
   };
   const engine = new RunEngine({
     reportExport: reportExports,
-    repo, llm, registry, connector, files, logger: log, research, cards, notices, memos, extensionTables, extensionBuilder, mailEntrance, chatEntrance, counterparts, inventory, columns, inquiries, competitors, announcements, webReview, contracts, salesDocs, subsidies, decisions, members, printDesigns, library, reservations, siteUpdates, companyDesign,
+    repo, llm, registry, connector, files, logger: log, research, cards, notices, memos, extensionTables, extensionBuilder, mailEntrance, chatEntrance, formEntrance, counterparts, inventory, columns, inquiries, competitors, announcements, webReview, contracts, salesDocs, subsidies, decisions, members, printDesigns, library, reservations, siteUpdates, companyDesign,
     mail: { store: mailStore },
     deliveries: { service: deliveries }, slideDecks, slideThemes,
     taxTable: () => taxSide.taxRates(),
@@ -1317,6 +1338,7 @@ export function buildDeps(): AppDeps {
     extensionUsage,
     extensionCalcChecks,
     chatEntrance,
+    formEntrance,
     chatInbox: new PostgresChatInboxStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
     inventory,
     columns,

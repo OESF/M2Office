@@ -283,6 +283,12 @@ function draftPrompt(
     '{"key": "英小文字とハイフン", "kind": "chat", "name": "日本語の名前（例: 経費）"}',
     '- どのスペースで受けるかは書かない。入れた後に、管理者が使いたいスペースで Chat アプリに「このスペースを〇〇の窓口にして」と頼んで結びつける。'
       + '結びつけたスペースでアプリに言及した発言の文が、送った人の頼みとして業務の最初の入力の欄に入る。答えは頼んだ人にだけ見える',
+    'Web のフォーム（triggers に kind "form" で書く。頼みに「予約のリクエストのフォームを作って」「サイトに資料請求のフォームを置きたい」のように、会社のサイトでお客様などに書いてもらうフォームがあるときだけ）:',
+    '{"key": "英小文字とハイフン", "kind": "form", "name": "日本語の名前（例: 予約のリクエスト）", "fields": [{"key": "英小文字と下線", "label": "見出し", "type": "text か textarea か email か tel か date か number か select か consent", "required": true, "options": ["select の選択肢"]}], "inquiry": true, "done": "送った後に出す文（省けば決まった文）"}',
+    '- 項目は 20 まで。名前・会社・メール・電話の項目の key は name・company・email・phone にする（問い合わせの相手になる）。返事が要るフォームには email か phone を入れる。consent は同意する文を label に書く',
+    '- inquiry は、受けたものを問い合わせの記録に残すか。お客様からの問い合わせ・予約・資料請求は true。採用の応募・社内のアンケートなど、問い合わせを見る人に見せたくないものは false にし、表に記録する',
+    '- フォームは管理者が承認して公開するまで出ない。受けると、作った人の権限で業務が動く。業務に渡る form は name・at・fields（key・label・value。データ）・inquiryId・partner（知っている相手。null なら知らない相手）。'
+      + '送った人に自動のメールは送らない。返事は inquiries.reply_draft で下書きを作り、inquiries.reply_send で承認の後に送る。instructions には、form.fields をどう使うか（表に足す・返事の下書きを作るなど）を書く',
     ...calcGuide(),
     '道具（tools。表の道具はいつも入るので書かない。頼みに、表のほかの仕事（予定に入れる・メールを送る・ToDo にする・文書を作る・本人に知らせる・調べる）があるときだけ、次の一覧の名前を書く。一覧に無い名前は書かない）:',
     ...catalog.map((t) => `- ${t.name}（${RISK_WORDS[t.risk]}）: ${t.description}`),

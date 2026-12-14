@@ -36,7 +36,7 @@ import type { ReservationService } from '../reservations/service.js';
 import type { ReservationSettings } from '@m2office/shared';
 import type { DeliveryToolContext } from '../deliveries/tools.js';
 import type { ExtensionTableToolContext } from '../extension-tables/tools.js';
-import type { ChatWindowToolContext, ExtensionBuilderToolContext, MailWindowToolContext } from '../extension-tables/builder-tools.js';
+import type { ChatWindowToolContext, ExtensionBuilderToolContext, FormWindowToolContext, MailWindowToolContext } from '../extension-tables/builder-tools.js';
 import type { CounterpartService } from '../counterparts/counterparts.js';
 
 /** ツール呼び出しの文脈。テナント境界と実行の同一性を持ち回る。 */
@@ -151,6 +151,10 @@ export interface ToolContext {
    * Chat の窓口（仕様書 第54.5.4節）。無ければ `extensions.chat_windows` などは「準備がありません」と返す。
    */
   chatWindows?: ChatWindowToolContext;
+  /**
+   * Web のフォーム（仕様書 第54.5.5節）。無ければ `extensions.form_windows` などは「準備がありません」と返す。
+   */
+  formWindows?: FormWindowToolContext;
   /** 知っている相手（第53.5節）。問い合わせの記録を使える人だけが使う。 */
   counterparts?: CounterpartService;
   /**
