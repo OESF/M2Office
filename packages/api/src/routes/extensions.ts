@@ -114,7 +114,8 @@ export function extensionsRoute(deps: AppDeps) {
         },
       } : {}),
       origin: e.origin,
-      originText: e.origin === 'official' ? '公式' : e.origin === 'builtin' ? '公式・内蔵' : e.community ? 'コミュニティ' : '自社専用',
+      // クルーの出どころの印（仕様書 第12.1.2節）。運営が組み込んだ拡張機能は印を出さない
+      originText: e.origin === 'official' ? '公式' : e.origin === 'builtin' ? '' : e.community ? 'コミュニティ（未審査）' : '自社',
       // コミュニティの配布元から入れたもの（第54.7.2節）。目録の新しい版は「配布元から追加」の一覧で見る
       ...(e.community ? { community: { id: e.community.id, version: e.community.version, author: e.community.author, license: e.community.license, commit: e.community.commit } } : {}),
       installed: e.installed ? { version: e.installed.version, installedAt: e.installed.installedAt } : null,
@@ -134,7 +135,7 @@ export function extensionsRoute(deps: AppDeps) {
   /** 要るものが足りないときの言葉（第54.4.6節）。 */
   const unmetMessage = (unmet: string[]) => unmet.every((u) => u.startsWith('会社の設定（'))
     // 会社ごとの設定が空（第54.7.1節）
-    ? `この拡張機能は、会社ごとの設定が入るまで動きません: ${unmet.join('・')}。拡張機能の詳細の「会社ごとの設定」か、秘書から入れてください`
+    ? `このクルーは、会社ごとの設定が入るまで動きません: ${unmet.join('・')}。クルーの詳細の「会社ごとの設定」か、秘書から入れてください`
     : `この会社には、この拡張機能に要るものがありません: ${unmet.join('・')}。業務を入れるか、管理者ページの「接続」でつないでから入れてください`;
 
   app.get('/', async (c) => {
@@ -1317,7 +1318,7 @@ export function extensionsRoute(deps: AppDeps) {
     const body = await c.req.json<{ values?: unknown }>().catch(() => ({ values: undefined }));
     if (!body.values || typeof body.values !== 'object' || Array.isArray(body.values)) return c.json({ error: 'values に項目と値を指定してください' }, 400);
     const r = await deps.extensionSettings.set(tenant.id, { userId: user.id, admin: true }, c.req.param('id'), body.values as Record<string, unknown>);
-    if (!r.ok) return c.json({ error: [r.reason, ...(r.problems ?? [])].join('。') , problems: r.problems ?? [] }, r.reason === '拡張機能が見つかりません' || r.reason.includes('入っていません') ? 404 : 400);
+    if (!r.ok) return c.json({ error: [r.reason, ...(r.problems ?? [])].join('。') , problems: r.problems ?? [] }, r.reason === 'クルーが見つかりません' || r.reason.includes('入っていません') ? 404 : 400);
     return c.json({ items: r.items, missing: r.missing });
   });
 

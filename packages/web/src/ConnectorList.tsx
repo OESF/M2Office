@@ -96,7 +96,7 @@ export function ConnectorList() {
     <>
       <PageTitle trail={['接続', 'コネクタ（MCP）']} help={{
         article: 'admin-connectors',
-        text: '外部のサービス（MCP サーバ）への接続です。秘書・業務・拡張機能のどれからでも使えます。',
+        text: '外部のサービス（MCP サーバ）への接続です。秘書・業務・クルー・拡張機能のどれからでも使えます。',
       }} />
       {error && <p className="error">{error}</p>}
       {/* 追加の欄。コネクタがあるときは畳んでおき、「＋ コネクタを追加」で開く（1 件も無ければはじめから開く） */}

@@ -69,7 +69,7 @@ test('作る: 社内の道具だけなら入れ、社外へ送る道具を選ん
   assert.ok(s.privates.some((p) => p.extensionId === 'skill.visits'));
   // 頼んだ管理者には知らせず、ほかの管理者に知らせる（一般の利用者には知らせない）
   assert.deepEqual(s.notifications.map((n) => n.userId), ['u-admin2']);
-  assert.match(s.notifications[0]!.body, /\/admin\/extensions\?focus=skill\.visits/);
+  assert.match(s.notifications[0]!.body, /\/admin\/crews\?focus=skill\.visits/);
   // 送る道具は承認の後の段に置かれる
   const pkg = (await s.builder.listOwn('t1', admin)).find((e) => e.id === 'skill.visits');
   assert.equal(pkg?.kind, 'built');

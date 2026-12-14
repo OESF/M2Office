@@ -65,7 +65,7 @@ export function buildDataRecipients(f: DataRecipientFacts): DataRecipient[] {
     { id: 'places', name: 'Google（地図の API）', purpose: '競合の見つけと見回り', data: '会社の地域と、競合の名前（個人の情報は渡さない）', location: '国外を含む（Google の設備）', contract: 'company', active: f.extensions.competitors && f.credentials.has('places') },
     { id: 'web-review', name: 'Google（アナリティクス・Search Console・PageSpeed Insights）', purpose: 'Web の分析', data: '会社の Web サイトの URL（アクセスの数字は読むだけ）', location: '国外を含む（Google の設備）', contract: 'company', active: f.extensions.webReview && f.credentials.has('web_review') },
     {
-      id: 'gsi-tiles', name: '国土地理院（地理院タイル）', purpose: '宣言で作る拡張機能の地図の絵（使う人のブラウザーが読む）',
+      id: 'gsi-tiles', name: '国土地理院（地理院タイル）', purpose: '宣言で作るクルーの地図の絵（使う人のブラウザーが読む）',
       data: '見ている範囲の地図の絵の求めだけ（記録の中身・住所・ピンの位置・会社の画面のアドレスは渡さない）', location: '日本（国土地理院の設備）', contract: 'operator', active: !!f.maps?.used,
     },
     {

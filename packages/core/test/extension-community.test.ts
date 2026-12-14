@@ -115,7 +115,7 @@ test('取り込み: 目録と中身が合わなければ入れない。自社の
   assert.equal(t.privates[0]!.source, null);
   // 自社のもの（出どころの無い同じ ID）は、コミュニティのもので上書きしない
   const own = await t.builder.importPackage('t1', ADMIN, files('1.0.0'), 10, { kind: 'community', url, from });
-  assert.ok(!own.ok && /同じ ID の自社専用の拡張機能/.test(own.reason));
+  assert.ok(!own.ok && /同じ ID の自社のクルー/.test(own.reason));
 });
 
 test('目録から下げたものは切って管理者に知らせる。同じコミットでは一度だけで、入れ直したら切らない', async () => {

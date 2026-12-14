@@ -49,7 +49,7 @@ test('理由ごとに種類と、画面の言葉を返す', async () => {
     [{ user: null }, 'user', /利用できません/],
     [{ disabled: ['daily'] }, 'agent-disabled', /無効/],
     [{ tool: 'slack.slack_send_message' }, 'tool-disabled', /ツール（slack\.slack_send_message）/],
-    [{ available: false }, 'not-installed', /導入されていません/],
+    [{ available: false }, 'not-installed', /入っていません/],
     [{ google: true }, 'google', /Google と接続していません/],
     [{ connection: 'Slack' }, 'connection', /「Slack」と接続していません/],
   ];

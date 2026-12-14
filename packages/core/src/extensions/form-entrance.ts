@@ -278,7 +278,7 @@ export class FormEntrance {
     const found = windows.filter((w) => w.name === s || w.key === s.toLowerCase() || w.extensionName === s);
     const loose = found.length > 0 ? found : windows.filter((w) => s && (w.name.includes(s) || s.includes(w.name)));
     if (loose.length === 1) return { ok: true, w: loose[0]! };
-    if (windows.length === 0) return { ok: false, reason: 'フォームを持つ拡張機能が入っていません' };
+    if (windows.length === 0) return { ok: false, reason: 'フォームを持つクルーが入っていません' };
     return { ok: false, reason: loose.length === 0 ? 'フォームが見つかりません' : 'どのフォームか決められません', choices: windows.map((w) => `${w.name}（${w.extensionName}）`) };
   }
 
@@ -289,7 +289,7 @@ export class FormEntrance {
     if (!actor.admin) return { ok: false, reason: 'フォームを公開できるのは管理者だけです' };
     const hit = this.find(await this.windows(tenantId), window);
     if (!hit.ok) return hit;
-    if (!hit.w.active) return { ok: false, reason: `拡張機能「${hit.w.extensionName}」がいま使えません（切っているか、要るものが足りません）` };
+    if (!hit.w.active) return { ok: false, reason: `クルー「${hit.w.extensionName}」がいま使えません（切っているか、要るものが足りません）` };
     return { ok: true, name: hit.w.name, lines: hit.w.declared.fields.map(formFieldLine), inquiry: hit.w.declared.inquiry };
   }
 
@@ -302,7 +302,7 @@ export class FormEntrance {
     if (!actor.admin) return { ok: false, reason: 'フォームを公開できるのは管理者だけです' };
     const hit = this.find(await this.windows(tenantId), window);
     if (!hit.ok) return hit;
-    if (!hit.w.active) return { ok: false, reason: `拡張機能「${hit.w.extensionName}」がいま使えません（切っているか、要るものが足りません）` };
+    if (!hit.w.active) return { ok: false, reason: `クルー「${hit.w.extensionName}」がいま使えません（切っているか、要るものが足りません）` };
     const at = now.toISOString();
     const prev = hit.w.publication;
     const p: FormPublication = {
@@ -449,7 +449,7 @@ export class FormEntrance {
 
     let reason = '';
     let def = null;
-    if (!installer || installer.status !== 'active') reason = `拡張機能「${window.extensionName}」を入れた人がいま使えません`;
+    if (!installer || installer.status !== 'active') reason = `クルー「${window.extensionName}」を入れた人がいま使えません`;
     else {
       const version = (await this.deps.entries(tenantId)).find((e) => e.pkg.manifest.id === window.extensionId)?.pkg.agents.find((a) => a.id === window.agent)?.version ?? 1;
       const checked = await scheduleBlocker(this.deps.checks, { tenantId, userId: installer.id, agentId: window.agent, agentVersion: version });
@@ -495,11 +495,11 @@ export class FormEntrance {
       if (!w.active) continue;
       if (!w.publication) {
         await this.tellAdmins(tenantId, `フォーム「${w.name}」を公開してください`,
-          `拡張機能「${w.extensionName}」のフォーム「${w.name}」は、まだ公開していません。公開するには、秘書に「${w.name}のフォームを公開して」と頼み、項目を確かめて承認してください（管理者だけ）。`, now);
+          `クルー「${w.extensionName}」のフォーム「${w.name}」は、まだ公開していません。公開するには、秘書に「${w.name}のフォームを公開して」と頼み、項目を確かめて承認してください（管理者だけ）。`, now);
       } else if (w.changed && w.publication.status === 'live') {
         const mark = createHash('sha256').update(JSON.stringify(w.declared)).digest('hex').slice(0, 8);
         await this.tellAdmins(tenantId, `フォーム「${w.name}」の項目が変わりました（${mark}）`,
-          `拡張機能「${w.extensionName}」のフォーム「${w.name}」の項目が変わりました。承認し直すまで、前の項目のまま出しています。新しい項目で出すには、秘書に「${w.name}のフォームを公開して」と頼んでください。`, now);
+          `クルー「${w.extensionName}」のフォーム「${w.name}」の項目が変わりました。承認し直すまで、前の項目のまま出しています。新しい項目で出すには、秘書に「${w.name}のフォームを公開して」と頼んでください。`, now);
       }
     }
   }

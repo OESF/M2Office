@@ -85,7 +85,7 @@ export function secretaryExamples(markdown: string): string[] {
   const out: string[] = [];
   let skip = false;
   for (const line of markdown.split('\n')) {
-    if (line.startsWith('## ')) skip = /拡張機能|アプリの一覧/.test(line);
+    if (line.startsWith('## ')) skip = /拡張機能|クルー|アプリの一覧/.test(line);
     if (skip || !line.startsWith('- 「')) continue;
     const m = /^- 「([^」]+)」/.exec(line);
     // 「〇〇の件は覚えないで」のような、言葉を入れ替えて使う型は、そのままでは頼めないので使わない

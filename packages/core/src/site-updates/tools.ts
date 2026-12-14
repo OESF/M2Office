@@ -114,7 +114,7 @@ function proposed(r: { edit: SiteEditView; runId: string; notes?: string[] }, no
 const PROPOSED_NOTE = '直し案を作り、承認へ進めました。承認の画面で確かめて承認すると、サイトに入ります';
 
 /** 頼みの文（入れるもの）。 */
-const REQUEST_ARG = { type: 'string', description: '依頼者の頼み（そのまま。拡張機能からは、自分の記録から頼みの文を組み立てて渡す）' } as const;
+const REQUEST_ARG = { type: 'string', description: '依頼者の頼み（そのまま。クルーからは、自分の記録から頼みの文を組み立てて渡す）' } as const;
 
 /** 直し案を作る道具に共通の説明の結び。 */
 const PROPOSAL_TAIL = '承認を待たずに、直しの ID（editId）と承認を待つ実行の ID（runId。work.status の kind=run に渡せる）を返す。';
@@ -433,10 +433,10 @@ export const siteUpdatesRevert: Tool = {
   helpText: '自分が入れたいちばん新しいサイトの直し（直しを指したときはその直し）を、直す前の文に戻す案を作って承認へ進めます（90 日の間。戻すのも承認の後です）',
   description: [
     '入れたサイトの直しを元に戻す案を作り、承認へ進める。editId は戻す直しの ID（site_updates.list の結果の editId）。',
-    '省くと、頼んだ本人の直しのうち、いちばん新しい元に戻せるもの（ほかの人の直しは editId で指す）。拡張機能の業務からは editId が要る。',
+    '省くと、頼んだ本人の直しのうち、いちばん新しい元に戻せるもの（ほかの人の直しは editId で指す）。クルーの業務からは editId が要る。',
     PROPOSAL_TAIL,
   ].join(''),
-  args: { properties: { editId: { type: 'string', description: '戻す直しの ID（site_updates.list の結果の editId。省くと、頼んだ本人のいちばん新しい元に戻せる直し。拡張機能からは必須）' } } },
+  args: { properties: { editId: { type: 'string', description: '戻す直しの ID（site_updates.list の結果の editId。省くと、頼んだ本人のいちばん新しい元に戻せる直し。クルーからは必須）' } } },
   /** 返すもの（仕様書 第54.4.2節）。 */
   returns: { properties: PROPOSAL_RETURNS },
   async invoke(args, ctx) {

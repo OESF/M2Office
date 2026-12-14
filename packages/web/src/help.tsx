@@ -525,7 +525,7 @@ function inline(s: string): ReactNode {
  * 入力欄を下へ押し下げるだけのものになる。
  *
  * @param onExample 実行例を押したときに、入力欄へ入れる値を受け取る
- * @param extension 拡張機能の業務なら、その名前と提供者。説明の最後に出す（入力の画面には出さない）
+ * @param extension クルーか拡張機能の業務なら、その名前と提供者。説明の最後に出す（入力の画面には出さない）
  */
 export function AgentHelpTip({ agentId, onExample, extension }: {
   agentId: string; onExample: (input: Record<string, unknown>) => void;
@@ -617,7 +617,7 @@ export function AgentHelpTip({ agentId, onExample, extension }: {
           </button>
         </>
       )}
-      {extension && <p className="muted small">拡張機能「{extension.name}」・提供: {extension.publisher}</p>}
+      {extension && <p className="muted small">{extension.name}・提供: {extension.publisher}</p>}
     </div>
       )}
     </span>

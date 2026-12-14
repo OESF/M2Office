@@ -253,7 +253,7 @@ export function readDeclarations(files: Map<string, string>, extensionId: string
   const keys = new Set(tables.map((t) => t.key));
   for (const t of tables) {
     for (const f of t.fields) {
-      if (f.type === 'ref' && (!f.table || !keys.has(f.table))) problems.push(`tables/${t.key}.json: 項目「${f.name}」が参照する表（${f.table ?? '書かれていません'}）がこの拡張機能にありません`);
+      if (f.type === 'ref' && (!f.table || !keys.has(f.table))) problems.push(`tables/${t.key}.json: 項目「${f.name}」が参照する表（${f.table ?? '書かれていません'}）がこのクルーにありません`);
     }
   }
   for (const path of screenPaths) {
@@ -314,7 +314,7 @@ export function checkTable(t: TableDeclaration, extensionId: string): string[] {
   if (t.fields.length === 0) p.push('fields（項目）が 1 つ以上必要です');
   if (t.fields.length > DECLARATION_LIMITS.fields) p.push(`項目は ${DECLARATION_LIMITS.fields} までです`);
   const longest = Math.max(...TABLE_TOOL_OPS.map((op) => tableToolName(extensionId, t.key, op).replace(/\./g, '__').length));
-  if (longest > LLM_TOOL_NAME_MAX) p.push(`拡張機能の ID と表の鍵が長すぎます（道具の名前が ${LLM_TOOL_NAME_MAX} 字を超えます）`);
+  if (longest > LLM_TOOL_NAME_MAX) p.push(`クルーの ID と表の鍵が長すぎます（道具の名前が ${LLM_TOOL_NAME_MAX} 字を超えます）`);
   const keys = new Set<string>();
   const names = new Set<string>();
   for (const [i, f] of t.fields.entries()) {

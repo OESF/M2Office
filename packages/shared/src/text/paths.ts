@@ -12,14 +12,15 @@ const RUN_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
  * お知らせから開く画面の道（`/` から始まる）。
  *
  * @remarks 承認の依頼は承認トレイ、実行に結び付くもの（完了・失敗など）は実行の詳細、在庫の見張りは在庫管理、問い合わせの知らせは問い合わせの記録、
- * 拡張機能の決まりの知らせは本文の最初の記録（拡張機能の画面）、ほかは最初の画面
+ * クルーの決まりの知らせは本文の最初の記録（クルーの画面）、ほかは最初の画面
  */
 export function notificationPath(n: { kind: string; runId: string | null; body?: string }): string {
   if (n.kind === 'approval') return '/approvals';
-  // 拡張機能の決まりの知らせは、本文に添えた記録（`/x/{拡張機能}/…`）を開く（第50.6.2節）。
-  // 管理者が確かめて入れる拡張機能の知らせは、管理者ページの「拡張機能」を開く（第50.19.5節）
+  // クルーの決まりの知らせは、本文に添えた記録（`/x/{クルー}/…`）を開く（第50.6.2節）。
+  // 管理者が確かめて入れるクルーの知らせは、管理者ページの「クルー」を開く（第50.19.5節・第12.1.2節）。
+  // 前の版で送った知らせ（`/admin/extensions?…`）も開けるように残す
   if (n.kind === 'extension') {
-    const m = /\]\((\/(?:x\/|admin\/extensions)[^()\s]*)\)/.exec(n.body ?? '');
+    const m = /\]\((\/(?:x\/|admin\/(?:crews|extensions))[^()\s]*)\)/.exec(n.body ?? '');
     return m ? m[1]! : '/';
   }
   if (n.kind === 'inventory') return '/inventory';

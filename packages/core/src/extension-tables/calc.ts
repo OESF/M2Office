@@ -306,7 +306,7 @@ export function checkFieldCalcs(fields: { key: string; name: string; type: strin
       p.push(`${at}: calc は {"name": 計算の鍵, "inputs": {入れる値の鍵: 項目の鍵}, "output": 出す値の鍵} で書いてください`); continue;
     }
     const c = calcs.find((x) => x.key === b.name);
-    if (!c) { p.push(`${at}: 計算「${b.name}」がこの拡張機能にありません（calc/${b.name}.js）`); continue; }
+    if (!c) { p.push(`${at}: 計算「${b.name}」がこのクルーにありません（calc/${b.name}.js）`); continue; }
     const o = c.outputs.find((x) => x.key === b.output);
     if (!o) p.push(`${at}: 計算「${c.name}」に出す値「${b.output}」がありません`);
     else if (o.type === 'number' ? f.type !== 'number' : !['text', 'longtext'].includes(f.type)) p.push(`${at}: 出す値「${o.name}」（${o.type === 'number' ? '数' : '文字'}）はこの項目の種類に入れられません`);

@@ -27,12 +27,30 @@ import { ScopeEditor, ScopeField, useAccessOptions } from './Scope.js';
 /** 画面の下に出す知らせ。 */
 type Notice = { kind: 'ok' | 'error'; text: string; problems?: string[] } | null;
 
+/** 外から乗り込むクルーか（運営が組み込んだ拡張機能でないか。仕様書 第12.1.2節）。 */
+function isCrew(x: { origin: ExtensionView['origin'] }): boolean {
+  return x.origin !== 'builtin';
+}
+
+/** 画面の文に出す呼び名。クルーか拡張機能か（第12.1.2節）。 */
+function nounOf(x: { origin: ExtensionView['origin'] }): string {
+  return isCrew(x) ? 'クルー' : '拡張機能';
+}
+
 /**
- * 拡張機能の画面。
+ * クルーの画面と、拡張機能の画面（仕様書 第6.6.5節・第12.1.2節）。
  *
- * @param focus 詳細を開いて見せる拡張機能の ID（「接続 › コネクタ」から移ったとき。仕様書 第6.6.3.0節）
+ * 作りの中では同じ「拡張機能」の一覧を読み、出どころで分けて出す。クルー（公式・自社・コミュニティ）は
+ * 迎える・作る・入り切りを、拡張機能（運営が組み込んだもの）は入り切りと機能ごとの設定だけを行う。
+ *
+ * @param kind `crew` はクルーの画面、`builtin` は拡張機能の画面
+ * @param focus 詳細を開いて見せるものの ID（「接続 › コネクタ」から移ったとき。仕様書 第6.6.3.0節）
+ * @param onOtherKind 開くよう頼まれたもの（`?focus=…`）がもう一方の画面のものだったときに呼ぶ
  */
-export function ExtensionSettings({ focus = null }: { focus?: string | null } = {}) {
+export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind }: {
+  kind?: 'crew' | 'builtin'; focus?: string | null; onOtherKind?: () => void;
+} = {}) {
+  const crewPage = kind === 'crew';
   const [items, setItems] = useState<ExtensionView[] | null>(null);
   const [consenting, setConsenting] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice>(null);
@@ -64,6 +82,7 @@ export function ExtensionSettings({ focus = null }: { focus?: string | null } = 
     const wanted = focus ?? new URLSearchParams(location.search).get('focus');
     void load().then((list) => {
       const hit = list?.find((x) => x.id === wanted);
+      if (hit && isCrew(hit) !== crewPage) { onOtherKind?.(); return; }
       if (hit && (!hit.installed || hit.needsReconsent)) setConsenting(hit.id);
     });
   }, []);
@@ -150,11 +169,70 @@ export function ExtensionSettings({ focus = null }: { focus?: string | null } = 
   };
 
   if (!items) return notice ? <p className="error">{notice.text}</p> : <p className="muted">読み込んでいます…</p>;
-  const installed = items.filter((x) => x.installed);
-  // 自社専用で入っていないもの（社外へ送る道具を使うので、AI が作ったまま管理者を待つもの。第50.19.5節）は、配布元の一覧と分けて上に出す
-  const waiting = items.filter((x) => !x.installed && x.origin === 'private');
-  const available = items.filter((x) => !x.installed && x.origin !== 'private');
+  // この画面で扱うもの（クルーか、運営が組み込んだ拡張機能か。第12.1.2節）
+  const mine = items.filter((x) => isCrew(x) === crewPage);
+  const installed = mine.filter((x) => x.installed);
+  // 自社のもので入っていないもの（社外へ送る道具を使うので、AI が作ったまま管理者を待つもの。第50.19.5節）は、配布元の一覧と分けて上に出す
+  const waiting = mine.filter((x) => !x.installed && x.origin === 'private');
+  const available = mine.filter((x) => !x.installed && x.origin !== 'private');
   const consentItem = items.find((x) => x.id === consenting) ?? null;
+
+  if (!crewPage) return (
+    <div className="ext-page">
+      <div className="ext-head">
+        <h1>
+          拡張機能{' '}
+          <HelpTip article="admin-extensions">
+            運営が M2Office に組み込んだ、どの業種にも使える機能です。会社ごとにスイッチで入り切りし、機能ごとの設定をここで行います。
+            業務を受け持つクルーは、左の「クルー」で迎えます。
+          </HelpTip>
+        </h1>
+      </div>
+      {notice && <div className={notice.kind === 'ok' ? 'ok-msg' : 'error'}>{notice.text}</div>}
+      {consentItem && (
+        <Consent
+          item={consentItem} busy={busy} options={access.options}
+          onCancel={() => setConsenting(null)}
+          onAgree={(scope) => void act(async () => {
+            await api.admin.installExtension(consentItem.id, scope);
+            setConsenting(null);
+          }, `「${consentItem.name}」を入れました`)}
+        />
+      )}
+      {available.length > 0 && !consentItem && (
+        <section className="ext-add">
+          <h2>入れていない機能</h2>
+          <div className="ext-grid">
+            {available.map((x) => (
+              <div className="card ext-card" key={x.id}>
+                <Title item={x} />
+                <p className="small">{x.description}</p>
+                <button className="btn small" onClick={() => setConsenting(x.id)}>内容を確認して入れる</button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+      <h2>入れている機能</h2>
+      {installed.length === 0 && <p className="muted">まだありません</p>}
+      {installed.map((x) => (
+        <InstalledCard
+          key={x.id} item={x} busy={busy} focused={x.id === focus}
+          options={access.options} onChanged={() => void Promise.all([load(), access.reload()])}
+          onToggle={(on) => void act(
+            () => api.admin.setExtensionEnabled(x.id, on),
+            on ? `「${x.name}」を有効にしました` : `「${x.name}」を無効にしました。業務はメニューから消えます`,
+          )}
+          onReconsent={() => setConsenting(x.id)}
+          onDelete={() => {
+            if (confirm(`「${x.name}」を削除しますか。業務は使えなくなります（実行の記録は残ります）。`)) {
+              void act(() => api.admin.uninstallExtension(x.id), `「${x.name}」を削除しました`);
+            }
+          }}
+        />
+      ))}
+    </div>
+  );
 
   return (
     <div
@@ -165,10 +243,10 @@ export function ExtensionSettings({ focus = null }: { focus?: string | null } = 
     >
       <div className="ext-head">
         <h1>
-          拡張機能{' '}
-          <HelpTip article="admin-extensions">
-            業務エージェントや、外部のサービスとのつながり（コネクタ。MCP サーバ）を追加します。スイッチで有効と無効を切り替えられます。
-            Gemini と Google Workspace への接続は、左の「接続」で設定します。
+          クルー{' '}
+          <HelpTip article="admin-crews">
+            業務を受け持つクルーを迎えます。秘書に頼んで作る・ひな形をコピーする・コミュニティやファイルや GitHub から取り込む、のどれでも迎えられます。
+            クルーの力の定義はロール（ROLE.md）です。運営が組み込んだ機能は、左の「拡張機能」で入り切りします。
           </HelpTip>
         </h1>
         <div className="row">
@@ -216,14 +294,14 @@ export function ExtensionSettings({ focus = null }: { focus?: string | null } = 
           onAgree={(scope) => void act(async () => {
             await api.admin.installExtension(consentItem.id, scope);
             setConsenting(null);
-          }, `「${consentItem.name}」を導入しました。左のメニューに業務が加わります`)}
+          }, `「${consentItem.name}」を迎えました。左のメニューに業務が加わります`)}
         />
       )}
 
       {adding && !consentItem && (
         <section className="ext-add">
           <h2>配布元から追加</h2>
-          {available.length === 0 && (templates?.length ?? 0) === 0 && <p className="muted">追加できる拡張機能はありません。</p>}
+          {available.length === 0 && (templates?.length ?? 0) === 0 && <p className="muted">追加できるクルーはありません。</p>}
           <div className="ext-grid">
             {available.map((x) => (
               <div className="card ext-card" key={x.id}>
@@ -339,8 +417,10 @@ export function ExtensionSettings({ focus = null }: { focus?: string | null } = 
   );
 }
 
-/** 区分（公式・内蔵・自社専用など）の印。 */
+/** クルーの出どころ（公式・自社・コミュニティ）の印（第12.1.2節）。 */
 function OriginBadge({ item: x }: { item: ExtensionView }) {
+  // 運営が組み込んだ拡張機能は印を持たない（第12.1.2節）
+  if (!isCrew(x)) return null;
   return <span className={x.origin === 'private' ? 'badge warn' : 'badge'}>{x.originText}</span>;
 }
 
@@ -349,7 +429,7 @@ function CommunityNote({ item: x }: { item: ExtensionView }) {
   if (!x.community) return null;
   return (
     <p className="warn-msg small">
-      コミュニティの拡張機能です。運営は中身を確かめていません。作った人: {x.community.author || '（書かれていません）'}・ライセンス: {x.community.license}
+      コミュニティのクルーです。運営は中身を確かめていません。作った人: {x.community.author || '（書かれていません）'}・ライセンス: {x.community.license}
     </p>
   );
 }
@@ -616,7 +696,7 @@ function Details({ item: x }: { item: ExtensionView; onChanged: () => void }) {
       )}
       {x.connectors.length > 0 && (
         <>
-          <h4>同梱の接続 <HelpTip article="admin-extensions">導入すると会社の接続として登録されます。ツールの危険度と入り切りは「接続 › コネクタ（MCP）」で決めます。</HelpTip></h4>
+          <h4>同梱の接続 <HelpTip article={isCrew(x) ? 'admin-crews' : 'admin-extensions'}>導入すると会社の接続として登録されます。ツールの危険度と入り切りは「接続 › コネクタ（MCP）」で決めます。</HelpTip></h4>
           <ul className="small">
             {x.connectors.map((c) => <li key={c.id}>{c.name}（<code>{c.id}</code>）: <code>{c.url}</code></li>)}
           </ul>
@@ -644,7 +724,7 @@ function Consent({ item: x, busy, options, onAgree, onCancel }: {
       <Title item={x} />
       <CommunityNote item={x} />
       <p className="small">{x.description}</p>
-      <h4>この拡張機能に許可すること</h4>
+      <h4>この{nounOf(x)}に許可すること</h4>
       {x.agents.length > 0 && (
         <>
           <p className="small"><strong>業務エージェント</strong>（メニュー・秘書・定時実行に加わります）</p>

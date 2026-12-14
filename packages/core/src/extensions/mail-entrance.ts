@@ -286,7 +286,7 @@ export class MailEntrance {
       }
       return true;
     };
-    if (!hit.active) return refuse(`窓口の拡張機能「${hit.extensionName}」がいま使えません（管理者が切っているか、要るものが足りません）`);
+    if (!hit.active) return refuse(`窓口のクルー「${hit.extensionName}」がいま使えません（管理者が切っているか、要るものが足りません）`);
     const { def, block } = await scheduleBlocker(this.deps.checks, { tenantId, userId: user.id, agentId: hit.agent, agentVersion: (await this.versionOf(tenantId, hit)) ?? 1 });
     if (!def) return refuse('業務の定義が見つかりません');
     if (block) return refuse(block.label);
@@ -339,9 +339,9 @@ export class MailEntrance {
     if (used.total >= MAIL_ENTRANCE_EXTERNAL_DAILY_LIMIT) {
       row = { ...base, outcome: 'limit', reason: `1 つの窓口で 1 日に始める業務は ${MAIL_ENTRANCE_EXTERNAL_DAILY_LIMIT} 通までです` };
     } else if (!hit.active) {
-      row = { ...base, outcome: 'refused', reason: `拡張機能「${hit.extensionName}」がいま使えません（切っているか、要るものが足りません）` };
+      row = { ...base, outcome: 'refused', reason: `クルー「${hit.extensionName}」がいま使えません（切っているか、要るものが足りません）` };
     } else if (!installer || installer.status !== 'active') {
-      row = { ...base, outcome: 'refused', reason: `拡張機能「${hit.extensionName}」を入れた人がいま使えません` };
+      row = { ...base, outcome: 'refused', reason: `クルー「${hit.extensionName}」を入れた人がいま使えません` };
     } else {
       const checked = await scheduleBlocker(this.deps.checks, { tenantId, userId: installer.id, agentId: hit.agent, agentVersion: (await this.versionOf(tenantId, hit)) ?? 1 });
       if (!checked.def) row = { ...base, outcome: 'refused', reason: '業務の定義が見つかりません' };
@@ -551,11 +551,11 @@ export class MailEntrance {
     const tell = (title: string, body: string) => this.tellAdmins(tenantId, title, body, now);
     for (const w of missing) {
       await tell(`メールの窓口 ${w.full} の別名がありません`,
-        `拡張機能「${w.extensionName}」の窓口「${w.name}」は、いまは ${w.plus} で使えます。${w.full} で受けるには、Google Workspace の管理コンソールで窓口のアカウント（${boxAddress}）に別名 ${w.address} を足し、Gmail の「送信元」にも登録してください。名前を変えたいときは秘書に頼んでください。`);
+        `クルー「${w.extensionName}」の窓口「${w.name}」は、いまは ${w.plus} で使えます。${w.full} で受けるには、Google Workspace の管理コンソールで窓口のアカウント（${boxAddress}）に別名 ${w.address} を足し、Gmail の「送信元」にも登録してください。名前を変えたいときは秘書に頼んでください。`);
     }
     for (const w of conflicts) {
       await tell(`メールの窓口 ${w.address} を使えません`,
-        `拡張機能「${w.extensionName}」の窓口「${w.name}」の名前 ${w.address} は、ほかの窓口で使っているか、使えない名前です。秘書に「${w.name}の窓口の名前を〇〇に変えて」と頼んでください。`);
+        `クルー「${w.extensionName}」の窓口「${w.name}」の名前 ${w.address} は、ほかの窓口で使っているか、使えない名前です。秘書に「${w.name}の窓口の名前を〇〇に変えて」と頼んでください。`);
     }
   }
 
@@ -584,7 +584,7 @@ export class MailEntrance {
       await this.tellAdmins(tenantId, `会社のメールが本物か確かめられません（${day}）`,
         `メールの窓口 ${hit.address} に社内の人から届いたメールを、送信元の確かめ（DMARC）ができないため受けていません。業務は動かさず、問い合わせの記録に回しました。`
         + '会社のドメインの DNS に DMARC の設定を足し、Google Workspace の管理コンソールで DKIM の署名を始めてください（いちばん軽い p=none で足ります）。'
-        + '手順はヘルプ「拡張機能の管理」の「メールの確かめ」にあります。', now);
+        + '手順はヘルプ「クルーの迎え方と管理」の「メールの確かめ」にあります。', now);
     } else {
       await this.tellAdmins(tenantId, `社内の人を名乗る、確かめの通らないメールが届きました（${day}）`,
         `メールの窓口 ${hit.address} に、社内の人のアドレスを差出人にしたメールが届きましたが、送信元の確かめ（DMARC）が通りませんでした。`

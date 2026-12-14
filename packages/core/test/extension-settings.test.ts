@@ -119,7 +119,7 @@ test('必須の項目が空のあいだは動かさず、入れると動く。�
   assert.equal(view.isAvailable(agentId), false);
 
   const refused = await service.set('a', { userId: 'u-tanabe', admin: false }, '経費', { 経理の担当: '田中' });
-  assert.ok(!refused.ok && /管理者と、その拡張機能を入れた人/.test(refused.reason));
+  assert.ok(!refused.ok && /管理者と、そのクルーを入れた人/.test(refused.reason));
   const partlyBad = await service.set('a', { userId: 'u-admin', admin: true }, '経費', { 経理の担当: '田中', 確かめ方: 'ゆるく', 無い項目: 'x' });
   assert.ok(!partlyBad.ok && partlyBad.problems!.length === 2, '1 つでも合わなければ何も入れない');
   assert.deepEqual((await service.view('a', id) as { missing: string[] }).missing, ['経理の担当', '確かめ方']);

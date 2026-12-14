@@ -155,7 +155,7 @@ test('表の項目の結び付け（calc）: 計算・出す値・入れる値�
   ]), 'x.colors').problems.join('\n');
   const r = { key: 'r', name: 'R', type: 'number' };
   assert.equal(read([r, { key: 'l', name: 'L', type: 'number', calc: { name: 'lab', inputs: { r: 'r' }, output: 'l' } }]), '');
-  assert.match(read([r, { key: 'l', name: 'L', type: 'number', calc: { name: 'nope', inputs: { r: 'r' }, output: 'l' } }]), /計算「nope」がこの拡張機能にありません/);
+  assert.match(read([r, { key: 'l', name: 'L', type: 'number', calc: { name: 'nope', inputs: { r: 'r' }, output: 'l' } }]), /計算「nope」がこのクルーにありません/);
   assert.match(read([r, { key: 'l', name: 'L', type: 'text', calc: { name: 'lab', inputs: { r: 'r' }, output: 'l' } }]), /この項目の種類に入れられません/);
   assert.match(read([r, { key: 'l', name: 'L', type: 'number', calc: { name: 'lab', inputs: {}, output: 'l' } }]), /必須の入れる値「R」/);
   assert.match(read([r, { key: 'l', name: 'L', type: 'number', calc: { name: 'lab', inputs: { r: 'zz' }, output: 'l' } }]), /元の項目「zz」がありません/);

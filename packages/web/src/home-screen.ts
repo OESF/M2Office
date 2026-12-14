@@ -103,7 +103,7 @@ export function applyHomeScreen(pathname: string = location.pathname): void {
       title.name = 'apple-mobile-web-app-title';
       document.head.appendChild(title);
     }
-    title.content = page ? HOME_SCREEN_PAGES[page] : [...(extensionName ?? '拡張機能')].slice(0, 12).join('');
+    title.content = page ? HOME_SCREEN_PAGES[page] : [...(extensionName ?? 'クルー')].slice(0, 12).join('');
   } else {
     title?.remove();
   }

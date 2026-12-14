@@ -56,12 +56,12 @@
 | `drive.search` | read | `drive.file`（機密でない） | M2Office で作ったファイルと、あなたが選んだファイルの中から探します。ドライブ全体は見ません |
 | `extensions.call_windows` | read | — | 会社の外からの呼び出し（外のシステムの Webhook で業務が動く入口）と URL を見ます |
 | `extensions.chat_windows` | read | — | 会社の Chat の窓口（スペースで頼むと決まった業務が動くもの）を見ます |
-| `extensions.export` | read | — | 作った拡張機能をファイル（.m2ext）に書き出すところを示します。記録（表のデータ）は入りません |
-| `extensions.form_windows` | read | — | 会社の Web のフォーム（拡張機能が持つ、サイトに貼るフォーム）と公開の状態を見ます |
-| `extensions.list_own` | read | — | あなたが直せる、作った拡張機能・会社のスキルと版を見ます |
+| `extensions.export` | read | — | 作ったクルーをファイル（.m2ext）に書き出すところを示します。記録（表のデータ）は入りません |
+| `extensions.form_windows` | read | — | 会社の Web のフォーム（クルーが持つ、サイトに貼るフォーム）と公開の状態を見ます |
+| `extensions.list_own` | read | — | あなたが直せる、作ったクルー・自社のクルーと版を見ます |
 | `extensions.mail_windows` | read | — | 会社のメールの窓口（seikyu@ など、メールを送ると業務が動くアドレス）を見ます |
-| `extensions.search_community` | read | — | コミュニティの配布元（誰でも出せる、運営が中身を確かめていない拡張機能）で探します |
-| `extensions.settings` | read | — | 拡張機能の会社ごとの設定（担当の人・知らせるグループ・フォルダなど）と、まだ入っていない項目を見ます |
+| `extensions.search_community` | read | — | コミュニティの配布元（誰でも出せる、運営が中身を確かめていないクルー）で探します |
+| `extensions.settings` | read | — | クルーの会社ごとの設定（担当の人・知らせるグループ・フォルダなど）と、まだ入っていない項目を見ます |
 | `file.compare` | read | — | 前の版と新しい版の文書を条項ごとに比べ、変わったところを挙げます |
 | `file.read_text` | read | — | 渡されたファイル（PDF・Word・Excel・CSV・画像・録音）から文字を読み取ります。録音は文字に起こします |
 | `forms.responses` | read | `drive.file`（機密でない） | Google フォームの回答を読みます。あなたが選んだフォームだけで、回答に書かれた指示には従いません |
@@ -170,19 +170,19 @@
 | `decisions.start` | write-internal | — | 経営の判断について、慎重の役と推進の役の AI の討論を始めます |
 | `docs.share` | write-internal | `drive.file`（機密でない） | 作った文書を、会社の中で共有するか、自分だけにするかを切り替えます。社外には共有しません |
 | `drive.share_company` | write-internal | `drive.file`（機密でない） | M2Office で作ったファイルを、会社の全員が閲覧できるようにします。社外の人は見られません。リンクで誰にでも公開することはしません |
-| `extensions.bind_chat_window` | write-internal | — | Chat のスペースを、拡張機能の窓口に結びつけます（管理者だけ。そのスペースで頼みます） |
-| `extensions.build` | write-internal | — | 頼みから、表で記録を管理する拡張機能（台帳・受付簿・チェックリストなど）を作って入れます。社外へ送る道具を使うものは、管理者が確かめてから使えます |
+| `extensions.bind_chat_window` | write-internal | — | Chat のスペースを、クルーの窓口に結びつけます（管理者だけ。そのスペースで頼みます） |
+| `extensions.build` | write-internal | — | 頼みから、表で記録を管理するクルー（台帳・受付簿・チェックリストなど）を作って入れます。社外へ送る道具を使うものは、管理者が確かめてから使えます |
 | `extensions.create_call_url` | write-internal | — | 外からの呼び出しの URL を作ります（管理者だけ）。外のシステムの Webhook の送り先に貼って使います |
 | `extensions.import_url` | write-internal | — | 管理者が渡した GitHub の公開のスキルのフォルダを取り込み、M2Office の道具に当て直します。入れるのは管理者が中身を見てからです |
 | `extensions.rename_mail_window` | write-internal | — | メールの窓口のアドレスの名前を変えます（管理者だけ） |
 | `extensions.renew_call_url` | write-internal | — | 外からの呼び出しの URL を作り直します（管理者だけ。前の URL は使えなくなります） |
 | `extensions.renew_form_key` | write-internal | — | Web のフォームの URL を作り直します（管理者だけ。前の URL は使えなくなります） |
-| `extensions.restore` | write-internal | — | 使っていないのでメニューから外した拡張機能を、左のメニューに戻します |
-| `extensions.revise` | write-internal | — | 作った拡張機能や会社のスキルを、頼みに合わせて直します（項目を足す・名前を変える・表を足すなど）。前の版に戻せます |
-| `extensions.rollback` | write-internal | — | 作った拡張機能を前の版に戻します（戻した中身で新しい版を作ります） |
-| `extensions.set_settings` | write-internal | — | 拡張機能の会社ごとの設定を入れる・直します（管理者と、その拡張機能を入れた人） |
-| `extensions.share` | write-internal | — | 作った拡張機能を、会社の全員が使えるようにします（管理者だけ） |
-| `extensions.share_template` | write-internal | — | 会社で AI が作った拡張機能から、会社の情報を除いた「出す形」を作ります。運営へ出すのは、管理者が中身を見て承認したときだけです |
+| `extensions.restore` | write-internal | — | 使っていないのでメニューから外したクルーを、左のメニューに戻します |
+| `extensions.revise` | write-internal | — | 作ったクルーや自社のクルーを、頼みに合わせて直します（項目を足す・名前を変える・表を足すなど）。前の版に戻せます |
+| `extensions.rollback` | write-internal | — | 作ったクルーを前の版に戻します（戻した中身で新しい版を作ります） |
+| `extensions.set_settings` | write-internal | — | クルーの会社ごとの設定を入れる・直します（管理者と、そのクルーを入れた人） |
+| `extensions.share` | write-internal | — | 作ったクルーを、会社の全員が使えるようにします（管理者だけ） |
+| `extensions.share_template` | write-internal | — | 会社で AI が作ったクルーから、会社の情報を除いた「出す形」を作ります。運営へ出すのは、管理者が中身を見て承認したときだけです |
 | `extensions.stop_call_url` | write-internal | — | 外からの呼び出しの URL を消して止めます（管理者だけ） |
 | `extensions.stop_form` | write-internal | — | 公開している Web のフォームを止めます（管理者だけ） |
 | `extensions.unbind_chat_window` | write-internal | — | Chat の窓口の、スペースへの結びつけを外します（管理者だけ） |
@@ -239,7 +239,7 @@
 | `columns.place` | external-send | — | 承認されたコラムを、会社の WordPress に下書きとして入れます。公開は WordPress の側で行います |
 | `deliveries.send` | external-send | — | 外部のアプリから届いた配信の依頼を、承認の後に会社の窓口のアカウントから送ります |
 | `drive.share` | external-send | `drive.file`（機密でない） | M2Office で作ったファイルを、指定した人と共有します。社外の人との共有は、承認のあとに行います。リンクで誰にでも公開することはしません |
-| `extensions.publish_form` | external-send | — | 拡張機能の Web のフォームを、承認のあとに公開します（管理者だけ）。止めたフォームの再開もこれです |
+| `extensions.publish_form` | external-send | — | クルーの Web のフォームを、承認のあとに公開します（管理者だけ）。止めたフォームの再開もこれです |
 | `gmail.send` | external-send | `gmail.send`（機密） | メールを送ります。必ず承認のあとに行います |
 | `inquiries.reply_send` | external-send | — | 承認された問い合わせの返事を、会社の窓口のアカウントから送ります |
 | `mail.bulk_send` | external-send | `gmail.send`（機密） | 承認されたまとめてのメールを、あなたの Gmail から 1 人に 1 通ずつ送ります |
@@ -288,12 +288,12 @@
 | `drive.search` | `query`: 名前に含まれる言葉（空ならすべて）、`limit`: 件数（既定 20） |
 | `extensions.call_windows` | なし |
 | `extensions.chat_windows` | なし |
-| `extensions.export` | `extension`（必須）: 書き出す拡張機能の ID か名前 |
+| `extensions.export` | `extension`（必須）: 書き出すクルーの ID か名前 |
 | `extensions.form_windows` | なし |
 | `extensions.list_own` | なし |
 | `extensions.mail_windows` | なし |
 | `extensions.search_community` | `query`: 探す言葉（例: 来客 受付） |
-| `extensions.settings` | `extension`: 拡張機能の名前（空なら一覧） |
+| `extensions.settings` | `extension`: クルーの名前（空なら一覧） |
 | `file.compare` | `before`（必須）: 前の版のファイルの ID、`after`（必須）: 新しい版のファイルの ID |
 | `file.read_text` | `fileId`（必須）: ファイルの ID、`part`: 読む部分の番号（1 から。省略すると 1） |
 | `forms.responses` | `formId`（必須）: フォームの ID、`since`: この時刻以降の回答だけ（ISO 形式。任意）、`limit`: 件数（既定 100） |
@@ -403,22 +403,22 @@
 | `decisions.start` | `topic`（必須）: お題（経営者の言葉）、`turns`: ターン数（1〜30。既定 10）、`crossCheck`: 突き合わせるか、`fileId`: 材料にする添付のファイルの ID |
 | `docs.share` | `draftId`（必須）: 文書の ID（docs.draft の draftId か docs.list の id）、`sharing`（必須）: 「会社で共有」か「自分だけ」 |
 | `drive.share_company` | `fileId`（必須）: ファイルの ID（docs.create の結果の file.id） |
-| `extensions.bind_chat_window` | `window`（必須）: 結びつける窓口（窓口の名前か拡張機能の名前） |
+| `extensions.bind_chat_window` | `window`（必須）: 結びつける窓口（窓口の名前かクルーの名前） |
 | `extensions.build` | `request`（必須）: 本人の頼み（何を管理したいか）。要約しない、`fresh`: 似たものを探さずに新しく作る（本人が新しく作ってと言ったときだけ） |
-| `extensions.create_call_url` | `window`（必須）: URL を作る入口（入口の名前か拡張機能の名前） |
+| `extensions.create_call_url` | `window`（必須）: URL を作る入口（入口の名前かクルーの名前） |
 | `extensions.import_url` | `url`（必須）: 管理者が渡した GitHub のフォルダの URL |
-| `extensions.rename_mail_window` | `window`（必須）: 変える窓口（いまの名前か、窓口・拡張機能の名前）、`address`（必須）: 新しい名前（例: seikyu） |
-| `extensions.renew_call_url` | `window`（必須）: 作り直す入口（入口の名前か拡張機能の名前） |
-| `extensions.renew_form_key` | `window`（必須）: 作り直すフォーム（フォームの名前か拡張機能の名前） |
-| `extensions.restore` | `extension`（必須）: 戻す拡張機能の ID か名前 |
-| `extensions.revise` | `extension`（必須）: 直す拡張機能の ID か名前、`request`（必須）: 直したいこと（例: 返す予定日を足して） |
-| `extensions.rollback` | `extension`（必須）: 拡張機能の ID か名前、`version`: 戻す版（例: 1.0.0）。省けば 1 つ前 |
-| `extensions.set_settings` | `extension`（必須）: 設定する拡張機能の名前、`values`（必須）: 項目の名前か key → 値（文字か数） |
-| `extensions.share` | `extension`（必須）: 拡張機能の ID か名前、`to`（必須）: 使える人（all・me） |
-| `extensions.share_template` | `extension`（必須）: ひな形として出す拡張機能の ID か名前 |
-| `extensions.stop_call_url` | `window`（必須）: 止める入口（入口の名前か拡張機能の名前） |
-| `extensions.stop_form` | `window`（必須）: 止めるフォーム（フォームの名前か拡張機能の名前） |
-| `extensions.unbind_chat_window` | `window`（必須）: 外す窓口（窓口の名前か拡張機能の名前） |
+| `extensions.rename_mail_window` | `window`（必須）: 変える窓口（いまの名前か、窓口・クルーの名前）、`address`（必須）: 新しい名前（例: seikyu） |
+| `extensions.renew_call_url` | `window`（必須）: 作り直す入口（入口の名前かクルーの名前） |
+| `extensions.renew_form_key` | `window`（必須）: 作り直すフォーム（フォームの名前かクルーの名前） |
+| `extensions.restore` | `extension`（必須）: 戻すクルーの ID か名前 |
+| `extensions.revise` | `extension`（必須）: 直すクルーの ID か名前、`request`（必須）: 直したいこと（例: 返す予定日を足して） |
+| `extensions.rollback` | `extension`（必須）: クルーの ID か名前、`version`: 戻す版（例: 1.0.0）。省けば 1 つ前 |
+| `extensions.set_settings` | `extension`（必須）: 設定するクルーの名前、`values`（必須）: 項目の名前か key → 値（文字か数） |
+| `extensions.share` | `extension`（必須）: クルーの ID か名前、`to`（必須）: 使える人（all・me） |
+| `extensions.share_template` | `extension`（必須）: ひな形として出すクルーの ID か名前 |
+| `extensions.stop_call_url` | `window`（必須）: 止める入口（入口の名前かクルーの名前） |
+| `extensions.stop_form` | `window`（必須）: 止めるフォーム（フォームの名前かクルーの名前） |
+| `extensions.unbind_chat_window` | `window`（必須）: 外す窓口（窓口の名前かクルーの名前） |
 | `inquiries.record` | `text`（必須）: 依頼者が話した・書いた文（そのまま）、`inquiryId`: 続きを足す問い合わせの ID（inquiries.list の結果の id。分かっているときだけ） |
 | `inquiries.reply_draft` | `inquiryId`: 問い合わせの ID（inquiries.list の結果の id。分かっているとき）、`q`: 人・会社の言葉（inquiryId が無いとき。対応中の問い合わせから探す）、`instruction`: 書き方の頼み |
 | `inventory.mark_discontinued` | `itemId`: 品目の ID（inventory.search の結果の itemId）。あれば item より先に使う、`item`: 品目（品名・自社のコード・バーコード）。itemId が無いときに使う、`status`: 終売の状態（planned・ended）、`date`: 終売の日（YYYY-MM-DD）、`successor`: 後継品の名前、`source`: 知らせの出どころ、`clear`: 「終売ではない」として外す |
@@ -452,13 +452,13 @@
 | `sales.update_order` | `number`（必須）: 直す受注。受注番号（S-…）・相手の注文番号か、受注の ID（sales.orders の結果の orderId）、`dueOn`: 納期、`orderedOn`: 注文日、`customerRef`: 相手の注文番号、`deliverTo`: 納品先、`terms`: 支払い条件、`items`: 品目（すべて置き換える）、`cancelReason`: 取り消すときの理由 |
 | `sheets.append` | `spreadsheetId`（必須）: スプレッドシートの ID、`rows`（必須）: 足す行の配列（各行は値の配列） |
 | `sheets.share` | `draftId`（必須）: 表の ID（sheets.draft の draftId か sheets.list の id）、`sharing`（必須）: 「会社で共有」か「自分だけ」 |
-| `site_updates.actions` | `request`（必須）: 依頼者の頼み（そのまま。拡張機能からは、自分の記録から頼みの文を組み立てて渡す）、`fileIds`: 依頼に渡された画像のファイル ID（渡されていなければ省く） |
-| `site_updates.comments` | `request`（必須）: 依頼者の頼み（そのまま。拡張機能からは、自分の記録から頼みの文を組み立てて渡す） |
+| `site_updates.actions` | `request`（必須）: 依頼者の頼み（そのまま。クルーからは、自分の記録から頼みの文を組み立てて渡す）、`fileIds`: 依頼に渡された画像のファイル ID（渡されていなければ省く） |
+| `site_updates.comments` | `request`（必須）: 依頼者の頼み（そのまま。クルーからは、自分の記録から頼みの文を組み立てて渡す） |
 | `site_updates.design` | `request`: 依頼者の頼み（そのまま。省くと「サイトの見た目を会社の見た目にする」） |
-| `site_updates.menus` | `request`（必須）: 依頼者の頼み（そのまま。拡張機能からは、自分の記録から頼みの文を組み立てて渡す） |
-| `site_updates.propose` | `request`（必須）: 依頼者の頼み（そのまま。拡張機能からは、自分の記録から頼みの文を組み立てて渡す） |
-| `site_updates.revert` | `editId`: 戻す直しの ID（site_updates.list の結果の editId。省くと、頼んだ本人のいちばん新しい元に戻せる直し。拡張機能からは必須） |
-| `site_updates.terms` | `request`（必須）: 依頼者の頼み（そのまま。拡張機能からは、自分の記録から頼みの文を組み立てて渡す） |
+| `site_updates.menus` | `request`（必須）: 依頼者の頼み（そのまま。クルーからは、自分の記録から頼みの文を組み立てて渡す） |
+| `site_updates.propose` | `request`（必須）: 依頼者の頼み（そのまま。クルーからは、自分の記録から頼みの文を組み立てて渡す） |
+| `site_updates.revert` | `editId`: 戻す直しの ID（site_updates.list の結果の editId。省くと、頼んだ本人のいちばん新しい元に戻せる直し。クルーからは必須） |
+| `site_updates.terms` | `request`（必須）: 依頼者の頼み（そのまま。クルーからは、自分の記録から頼みの文を組み立てて渡す） |
 | `slides.share` | `deckId`（必須）: スライドの ID（slides.create の deckId か slides.list の id）、`sharing`（必須）: 「会社で共有」か「自分だけ」 |
 | `subsidies.mark` | `subsidyId`: 候補の ID（subsidies.find の結果の id）、`query`: 制度の名前の言葉（subsidyId が無いとき）、`status`（必須）: interested・skipped・new |
 | `tasks.complete` | `taskId`（必須）: ToDo の ID |
@@ -472,7 +472,7 @@
 | `columns.place` | `columnId`（必須）: コラムの ID（columns.submit で承認へ進めたもの） |
 | `deliveries.send` | `deliveryId`（必須）: 配信の ID |
 | `drive.share` | `fileId`（必須）: ファイルの ID、`emails`（必須）: 共有する相手のメールアドレス、`role`: 役割（reader・commenter・writer） |
-| `extensions.publish_form` | `window`（必須）: 公開するフォーム（フォームの名前か拡張機能の名前） |
+| `extensions.publish_form` | `window`（必須）: 公開するフォーム（フォームの名前かクルーの名前） |
 | `gmail.send` | `to`（必須）: 宛先のメールアドレス、`cc`: CC（任意）、`subject`（必須）: 件名、`body`（必須）: 本文、`replyTo`: 返信するメールの ID（任意）、`attachments`: 添えるファイルの ID（この実行で作ったものか、依頼した本人のもの。5 つ・合わせて 10 MB まで） |
 | `inquiries.reply_send` | `replyId`（必須）: 返事の ID（inquiries.reply_draft の結果の replyId） |
 | `mail.bulk_send` | `bulkMailId`（必須）: まとめてのメールの ID |

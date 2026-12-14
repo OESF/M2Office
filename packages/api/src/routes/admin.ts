@@ -729,8 +729,8 @@ const ROLES: Role[] = ['admin', 'approver', 'member', 'external', 'developer'];
 function normalizeRoles(input: string[]): { value: Role[] } | { error: string } {
   const roles = [...new Set(input)];
   const unknown = roles.filter((r) => !ROLES.includes(r as Role));
-  if (unknown.length > 0) return { error: `不明なロールです: ${unknown.join(', ')}` };
-  if (roles.length === 0) return { error: 'ロールを 1 つ以上指定してください' };
+  if (unknown.length > 0) return { error: `不明な権限です: ${unknown.join(', ')}` };
+  if (roles.length === 0) return { error: '権限を 1 つ以上指定してください' };
   return { value: roles as Role[] };
 }
 

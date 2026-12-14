@@ -441,7 +441,7 @@ function Operators({ me }: { me: OpsMe }) {
   const run = (p: Promise<unknown>, fallback: string) => { setError(null); p.then(load).catch((e) => setError(errText(e, fallback))); };
   return (
     <>
-      <OpsTitle title="運営者" help={{ chapter: '02-operators', text: '運営者を足し、ロールとパスキーを扱います。' }} />
+      <OpsTitle title="運営者" help={{ chapter: '02-operators', text: '運営者を足し、権限とパスキーを扱います。' }} />
       {error && <p className="error">{error}</p>}
       <MyPasskeys />
       {issued && (
@@ -465,7 +465,7 @@ function Operators({ me }: { me: OpsMe }) {
       {rows && (
         <div style={{ overflowX: 'auto' }}>
         <div className="table-scroll"><table className="table ops-table">
-          <thead><tr><th>名前</th><th>メールアドレス</th><th>ロール</th><th>状態</th><th className="num">パスキー</th><th>最後のログイン</th><th /></tr></thead>
+          <thead><tr><th>名前</th><th>メールアドレス</th><th>権限</th><th>状態</th><th className="num">パスキー</th><th>最後のログイン</th><th /></tr></thead>
           <tbody>
             {rows.map((o) => (
               <tr key={o.id}>
@@ -822,7 +822,7 @@ function TenantDetail({ id, me, onBack, onChanged }: { id: string; me: OpsMe; on
           <div className="card">
             <h3>シート（{d.seats.filter((s) => s.status === 'active').length} 人）</h3>
             <table className="table">
-              <thead><tr><th>氏名</th><th>ロール</th><th>状態</th><th>最後に使った</th></tr></thead>
+              <thead><tr><th>氏名</th><th>権限</th><th>状態</th><th>最後に使った</th></tr></thead>
               <tbody>{d.seats.map((s, i) => (
                 <tr key={i}><td>{s.displayName}</td><td>{s.roles.join('・')}</td><td>{s.status === 'active' ? '利用中' : '停止'}</td><td>{when(s.lastUsedAt)}</td></tr>
               ))}</tbody>

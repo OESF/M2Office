@@ -678,7 +678,7 @@ export function AgentSettings({ page }: { page: string }) {
             </tbody>
           </table>
         )}
-        <p className="muted small">拡張機能の業務は「拡張機能」で設定</p>
+        <p className="muted small">クルーの業務は「クルー」、組み込みの機能は「拡張機能」で設定</p>
       </div>
       )}
       {page === 'effect' && (
@@ -738,8 +738,8 @@ const USER_TITLES: Record<string, string> = {
 
 /** 小分けごとの「？」の説明（仕様書 第6.10.4.4節）。 */
 const USER_HELP: Record<string, PageHelp> = {
-  list: { article: 'admin-users', text: '招待した人の一覧です。ロールの変更と停止をここで行います。管理者は 2 人以上にしておくことをおすすめします。' },
-  invite: { article: 'admin-users', text: 'メールアドレスとロールを指定して招待します。ログインは各自の Google アカウントで行います。' },
+  list: { article: 'admin-users', text: '招待した人の一覧です。権限の変更と停止をここで行います。管理者は 2 人以上にしておくことをおすすめします。' },
+  invite: { article: 'admin-users', text: 'メールアドレスと権限を指定して招待します。ログインは各自の Google アカウントで行います。' },
   groups: { article: 'admin-groups', text: '業務を使える人と、権限区画を割り当てる人のまとまりです。Google Chat のスペースとは別のものです。' },
   compartments: { article: 'admin-groups', text: '給与や評価のような機微なデータを隔てる区画です。区画ごとに、入れるグループと人を割り当てます。' },
 };
@@ -782,7 +782,7 @@ export function UserSettings({ meId, page }: { meId: string; page: string }) {
       <PageTitle trail={['ユーザーと権限', USER_TITLES[page] ?? '']} help={USER_HELP[page]} />
       {page === 'list' && <>
       <table className="table">
-        <thead><tr><th>名前</th><th>メールアドレス</th><th>ロール</th><th>状態</th></tr></thead>
+        <thead><tr><th>名前</th><th>メールアドレス</th><th>権限</th><th>状態</th></tr></thead>
         <tbody>
           {users.map((u) => (
             <tr key={u.id}>
@@ -823,7 +823,7 @@ export function UserSettings({ meId, page }: { meId: string; page: string }) {
             setInvite({ email: '', displayName: '' });
             await load();
           }, '招待しました')}>
-          一般ロールで招待する
+          一般の権限で招待する
         </button>
         {saver.view}
       </div>

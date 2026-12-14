@@ -40,7 +40,7 @@ test('入口のファイルを読み、規則と始める業務を確かめる',
   }), 'e', ['x', 'y']);
   assert.equal(bad.triggers.length, 0);
   assert.ok(bad.problems.some((p) => p.includes('when.time')));
-  assert.ok(bad.problems.some((p) => p.includes('この拡張機能の業務ではありません')), 'ほかの業務は始めない');
+  assert.ok(bad.problems.some((p) => p.includes('このクルーの業務ではありません')), 'ほかの業務は始めない');
   assert.ok(bad.problems.some((p) => p.includes('weekday')));
   const many = readTriggers(files(Object.fromEntries([1, 2, 3, 4, 5, 6].map((i) => [`triggers/t${i}.json`, { name: `入口${i}`, when: { every: 'daily', time: '09:00' } }]))), 'e', ['x']);
   assert.ok(many.problems.some((p) => p.includes('5 まで')));

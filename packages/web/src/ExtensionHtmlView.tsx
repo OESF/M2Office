@@ -129,7 +129,7 @@ export function HtmlViewScreen({ app, view, changeKey }: { app: ExtApp; view: Ex
           // 2 回目の読み込みは、囲いが自分で別のページへ移ったもの。すぐ捨てる
           if (loads.current > 1) {
             ready.current = false;
-            setClosed('画面が別のページへ移ろうとしたので閉じました。拡張機能を作った人に知らせてください');
+            setClosed('画面が別のページへ移ろうとしたので閉じました。クルーを作った人に知らせてください');
           }
         }}
       />

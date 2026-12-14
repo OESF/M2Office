@@ -117,14 +117,14 @@ test('似たものを探す: 使えるものがあれば新しく作らず使い
   assert.ok(again.changes.some((c) => c.includes('戻しました')));
   assert.equal(s.privates.length, 1, '新しく作らない');
   assert.equal((await s.usage.tidied('t1')).size, 0);
-  assert.match(llm.seen[0]!, new RegExp(`頼んだ人が使える拡張機能（データ）:\\n- ${made.extensionId.replace('.', '\\.')}: 機材の貸し出し`));
+  assert.match(llm.seen[0]!, new RegExp(`頼んだ人が使えるクルー（データ）:\\n- ${made.extensionId.replace('.', '\\.')}: 機材の貸し出し`));
 
   const fresh = capturingLlm([JSON.stringify({ ...DRAFT, name: 'equipment-lending' })]);
   const second = await s.builder.build('t1', admin, '別に作って', fresh, { fresh: true });
   assert.ok(second.ok);
   assert.equal(second.reused, undefined);
   assert.equal(second.extensionId, 'skill.equipment-lending-2');
-  assert.doesNotMatch(fresh.seen[0]!, /頼んだ人が使える拡張機能/);
+  assert.doesNotMatch(fresh.seen[0]!, /頼んだ人が使えるクルー/);
 });
 
 test('似たものを直す: 直せる人なら直し、直せない人なら直さずに使って管理者だと伝える。一覧に無い ID は使わない', async () => {

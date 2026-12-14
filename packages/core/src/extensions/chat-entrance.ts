@@ -145,7 +145,7 @@ export class ChatEntrance {
       return null;
     }
     const refuse = (reason: string): ChatEntranceResult => ({ text: `「${window.name}」の窓口の業務は動かしていません。\n理由: ${reason}`, runId: null, window: window.name });
-    if (!window.active) return refuse(`拡張機能「${window.extensionName}」がいま使えません（管理者が切っているか、要るものが足りません）`);
+    if (!window.active) return refuse(`クルー「${window.extensionName}」がいま使えません（管理者が切っているか、要るものが足りません）`);
     const version = (await this.deps.entries(tenantId)).find((e) => e.pkg.manifest.id === window.extensionId)?.pkg.agents.find((a) => a.id === window.agent)?.version ?? 1;
     const { def, block } = await scheduleBlocker(this.deps.checks, { tenantId, userId: user.id, agentId: window.agent, agentVersion: version });
     if (!def) return refuse('業務の定義が見つかりません');
@@ -171,7 +171,7 @@ export class ChatEntrance {
     const found = windows.filter((w) => w.name === s || w.key === s.toLowerCase() || w.extensionName === s);
     const loose = found.length > 0 ? found : windows.filter((w) => s && (w.name.includes(s) || s.includes(w.name)));
     if (loose.length === 1) return { ok: true, w: loose[0]! };
-    if (windows.length === 0) return { ok: false, reason: 'Chat の窓口を持つ拡張機能が入っていません' };
+    if (windows.length === 0) return { ok: false, reason: 'Chat の窓口を持つクルーが入っていません' };
     return { ok: false, reason: loose.length === 0 ? 'Chat の窓口が見つかりません' : 'どの窓口か決められません', choices: windows.map((w) => `${w.name}（${w.extensionName}）`) };
   }
 
@@ -227,7 +227,7 @@ export class ChatEntrance {
     const admins = (await this.deps.repo.listUsers(tenantId)).filter((u) => u.roles.includes('admin') && u.status === 'active');
     for (const w of unbound) {
       const title = `Chat の窓口「${w.name}」をスペースに結びつけてください`;
-      const body = `拡張機能「${w.extensionName}」の Chat の窓口「${w.name}」は、まだどのスペースにも結びついていません。`
+      const body = `クルー「${w.extensionName}」の Chat の窓口「${w.name}」は、まだどのスペースにも結びついていません。`
         + `使いたいスペースで、Chat アプリに言及して「このスペースを${w.name}の窓口にして」と頼んでください（管理者だけ）。`;
       for (const a of admins) {
         const seen = (await this.deps.repo.listNotifications(tenantId, a.id, 100)).some((n) => n.title === title);

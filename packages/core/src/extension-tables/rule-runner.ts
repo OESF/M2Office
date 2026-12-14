@@ -106,7 +106,7 @@ export class ExtRuleRunner {
       if (!(await this.deps.firings.claim(e.tenantId, e.ref.extensionId, rule.key, e.record.id, `w:${e.record.updatedAt}`, e.at.toISOString()))) continue;
       facts ??= await this.facts(e.tenantId, e.ref.extensionId);
       if (!facts) {
-        await this.deps.firings.finish(e.tenantId, e.ref.extensionId, rule.key, e.record.id, `w:${e.record.updatedAt}`, 'skipped', { reason: '拡張機能が使えません' });
+        await this.deps.firings.finish(e.tenantId, e.ref.extensionId, rule.key, e.record.id, `w:${e.record.updatedAt}`, 'skipped', { reason: 'クルーが使えません' });
         continue;
       }
       // 業務は、記録を書いた人の権限で始める（Q-402）
@@ -318,8 +318,8 @@ export class ExtRuleRunner {
     const user = runAs ? facts.users.find((u) => u.id === runAs && u.status === 'active') : undefined;
     if (!user || !this.canUse(facts, user.id)) {
       // 作った人がもう使えなければ動かさず、管理者に知らせる（Q-402）
-      await this.tell(facts, ref, rule, 'cannot-start', `決まり「${rule.name}」で業務を始める人（拡張機能を作った人か記録を書いた人）が、もうこの拡張機能を使えません。決まりを直すか、拡張機能を作り直してください`, true);
-      return '業務を始める人がこの拡張機能を使えません';
+      await this.tell(facts, ref, rule, 'cannot-start', `決まり「${rule.name}」で業務を始める人（クルーを作った人か記録を書いた人）が、もうこのクルーを使えません。決まりを直すか、クルーを作り直してください`, true);
+      return '業務を始める人がこのクルーを使えません';
     }
     const t = ref.table;
     const plain = (v: RecordView) => Object.fromEntries(t.fields.map((f) => [f.name, displayOf(v, f.key)]).filter(([, x]) => x !== null));

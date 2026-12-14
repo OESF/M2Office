@@ -1010,8 +1010,8 @@ console.log('\n■ 21. 持ち運べる拡張機能（ファイルからの取り
   await call('a', `/v1/admin/extensions/${EXT}`, { method: 'DELETE' });
 
   const official = await upload('a', await zipDir(new URL('../extensions/hello-world/', import.meta.url).pathname));
-  official.status === 400 && official.body.problems?.some((x) => x.includes('公式の拡張機能と同じ ID'))
-    ? ok('公式の拡張機能と同じ ID のファイルは取り込めない') : ng(`取り込めてしまう（${official.status}）`);
+  official.status === 400 && official.body.problems?.some((x) => x.includes('公式のクルーと同じ ID'))
+    ? ok('公式のクルーと同じ ID のファイルは取り込めない') : ng(`取り込めてしまう（${official.status}）`);
 
   const imp = await upload('a', await zipDir(DIR));
   imp.status === 200 && imp.body.item?.origin === 'private' && !imp.body.item.installed
@@ -10234,7 +10234,7 @@ console.log('\n■ 150. 拡張機能のコミュニティの配布元（使わ�
   const memberImp = await call('a', '/v1/admin/extensions/community/community.anything/import', { method: 'POST', body: '{}' }, 'member');
   asMember.status === 403 && memberImp.status === 403 ? ok('目録を見る・取り込むのは管理者だけ（403）') : ng(`管理者でなくても届く（${asMember.status} ${memberImp.status}）`);
   const items = (await call('a', '/v1/admin/extensions')).body?.items ?? [];
-  items.every((x) => !x.community || x.originText === 'コミュニティ') ? ok('一覧の区分: コミュニティから入れたものは「コミュニティ」と出す') : ng('区分が違う');
+  items.every((x) => !x.community || x.originText === 'コミュニティ（未審査）') ? ok('一覧の区分: コミュニティから入れたものは「コミュニティ（未審査）」と出す') : ng('区分が違う');
 }
 
 console.log('\n■ 151. クルーのロール（ROLE.md で取り込める・SKILL.md と両方は断る。第12.1.2節）');
@@ -10248,6 +10248,12 @@ console.log('\n■ 151. クルーのロール（ROLE.md で取り込める・SKI
   role.status === 200 && role.body.item?.id === ID ? ok('ROLE.md のフォルダの ZIP を取り込める') : ng(`取り込めない（${role.status}）`, JSON.stringify(role.body).slice(0, 200));
   const both = await up(await zipOf(['ROLE.md', 'SKILL.md']));
   both.status === 400 && (both.body.problems ?? [both.body.error]).some((x) => String(x).includes('両方')) ? ok('ROLE.md と SKILL.md の両方があるものは断る（400）') : ng(`両方でも取り込める（${both.status}）`, JSON.stringify(both.body).slice(0, 200));
+  // 出どころの印（第12.1.2節）: 取り込んだクルーは「自社」、運営が組み込んだ拡張機能は印を出さない
+  const marks = await call('a', '/v1/admin/extensions');
+  const mine = marks.body.items?.find((x) => x.id === ID);
+  const builtin = (marks.body.items ?? []).filter((x) => x.origin === 'builtin');
+  mine?.originText === '自社' && builtin.length > 0 && builtin.every((x) => x.originText === '')
+    ? ok('出どころの印: 取り込んだクルーは「自社」、組み込みの拡張機能は印なし') : ng('印が違う', JSON.stringify({ mine: mine?.originText, builtin: builtin.map((x) => x.originText) }));
   await call('a', `/v1/admin/extensions/${ID}`, { method: 'DELETE' });
 }
 

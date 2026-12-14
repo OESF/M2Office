@@ -288,7 +288,7 @@ export function loadExtensionFiles(
 }
 
 /** JSON の定義の拡張機能を断るときの言葉。 */
-export const JSON_FORMAT_RETIRED = 'JSON の定義（manifest.json と agents/*.json）の拡張機能は廃止しました（第 0.131.0 版）。ROLE.md（または SKILL.md）で書いてください（開発者マニュアル 第2章・第3章）';
+export const JSON_FORMAT_RETIRED = 'JSON の定義（manifest.json と agents/*.json）のクルーは廃止しました（第 0.131.0 版）。ROLE.md（または SKILL.md）で書いてください（開発者マニュアル 第2章・第3章）';
 
 /** ロールのファイルが無いときの言葉。 */
 const NO_ROLE = 'ROLE.md（または SKILL.md）がありません';
@@ -365,7 +365,7 @@ function loadPackageFiles(
   ]);
   const unknown = manifest.permissions.tools.filter((t) => !local.get(t));
   if (unknown.length > 0) {
-    problems.push(`manifest.json: permissions.tools に、内蔵のツールにもこの拡張機能のコネクタにも無いツールがあります: ${unknown.join(', ')}`);
+    problems.push(`manifest.json: permissions.tools に、内蔵のツールにもこのクルーのコネクタにも無いツールがあります: ${unknown.join(', ')}`);
   }
 
   // 評価のケース（見本の応答を含む）を、業務エージェントごとに集める
@@ -407,7 +407,7 @@ function loadPackageFiles(
   // 決まりが始める業務は、同じ拡張機能の業務だけ（第50.6.2節）
   for (const r of declarations.rules) {
     for (const a of r.do) {
-      if (a.type === 'start' && !localIds.has(a.agent)) problems.push(`rules/${r.key}.json: 始める業務（${a.agent}）がこの拡張機能にありません`);
+      if (a.type === 'start' && !localIds.has(a.agent)) problems.push(`rules/${r.key}.json: 始める業務（${a.agent}）がこのクルーにありません`);
     }
   }
   // 入口（第54.5.1節）。始めるのは同じ拡張機能の業務だけ
@@ -484,7 +484,7 @@ function checkAgent(
   if (tooRisky.length > 0) {
     p.push(`max_risk_level（${m.permissions.max_risk_level}）を超えるツールを使っています: ${tooRisky.map((t) => `${t.name}（${t.risk}）`).join(', ')}`);
   }
-  if (!def.help?.summary) p.push('help.summary がありません。拡張機能の業務エージェントには必須です');
+  if (!def.help?.summary) p.push('help.summary がありません。クルーの業務エージェントには必須です');
   if (taken.has(def.id)) p.push(`ID ${def.id} はすでに使われています`);
   return p;
 }

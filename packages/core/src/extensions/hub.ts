@@ -390,7 +390,7 @@ export class ExtensionHub {
     const extId = first.pkg?.manifest.id;
     if (!first.pkg || !extId) return first;
     if (this.deps.packages.some((p) => p.manifest.id === extId)) {
-      return { pkg: first.pkg, problems: [`公式の拡張機能と同じ ID（${extId}）です。ID を変えてください`] };
+      return { pkg: first.pkg, problems: [`公式のクルーと同じ ID（${extId}）です。ID を変えてください`] };
     }
     const others = (await repo.listPrivateExtensions(tenantId)).filter((r) => r.extensionId !== extId);
     const takenAgents = new Set(this.officialAgents().map((a) => a.id));

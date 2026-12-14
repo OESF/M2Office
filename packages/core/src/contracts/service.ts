@@ -322,7 +322,7 @@ export class ContractService {
   private async placeFile(who: ContractViewer, contractId: string, fileId: string): Promise<string | null> {
     const settings = await this.deps.repo.getTenantSettings(who.tenantId);
     const storage = settings.contracts.storage;
-    if (!storage) return '契約書の置き場をつないでいないため、契約書はドライブに置いていません（管理者が拡張機能の設定でつなぎます）';
+    if (!storage) return '契約書の置き場をつないでいないため、契約書はドライブに置いていません（管理者がクルーの設定でつなぎます）';
     const f = await loadFile(this.deps.repo, this.deps.files, who.tenantId, fileId, { id: who.userId, roles: [] });
     if (!f) return '契約書のファイルが見つかりません';
     const c = await this.deps.store.get(who.tenantId, contractId);
@@ -349,7 +349,7 @@ export class ContractService {
     if (!c) return { error: '契約が見つかりません' };
     if (!c.driveFileId) return { error: 'この契約の契約書はドライブに置いていません' };
     const storage = (await this.deps.repo.getTenantSettings(who.tenantId)).contracts.storage;
-    if (!storage) return { error: '契約書の置き場がつながっていません（管理者が拡張機能の設定でつなぎます）' };
+    if (!storage) return { error: '契約書の置き場がつながっていません（管理者がクルーの設定でつなぎます）' };
     const got = await this.deps.drive.download({ tenantId: who.tenantId, userId: storage.connectedBy }, c.driveFileId).catch(() => null);
     if (!got) return { error: '契約書が見つかりません（ドライブで消されたか、置き場から動かされました）' };
     if ('tooLarge' in got) return { error: '契約書が大きすぎて開けません（25 MB まで）。ドライブで開いてください' };
@@ -391,7 +391,7 @@ export class ContractService {
     if (!kind) return { error: 'この形式の契約書は、契約書チェックで読めません（PDF・Word・写真）' };
     const saved = await saveFile(this.deps.repo, this.deps.files, { tenantId: who.tenantId, ownerUserId: who.userId, name: f.name, kind, bytes: f.bytes, origin: 'upload', runId: null });
     const runId = await this.deps.reviewStarter(who.tenantId, who.userId, saved.id);
-    if (!runId) return { error: '契約書チェックを使えません（拡張機能の「契約書チェック」を入れていないか、利用範囲の外です）' };
+    if (!runId) return { error: '契約書チェックを使えません（クルーの「契約書チェック」を入れていないか、利用範囲の外です）' };
     await this.audit(who, 'contract.review', id, {});
     return { runId };
   }

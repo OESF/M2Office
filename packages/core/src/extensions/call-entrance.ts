@@ -211,7 +211,7 @@ export class CallEntrance {
     const found = windows.filter((w) => w.name === s || w.key === s.toLowerCase() || w.extensionName === s);
     const loose = found.length > 0 ? found : windows.filter((w) => s && (w.name.includes(s) || s.includes(w.name)));
     if (loose.length === 1) return { ok: true, w: loose[0]! };
-    if (windows.length === 0) return { ok: false, reason: '外からの呼び出しを持つ拡張機能が入っていません' };
+    if (windows.length === 0) return { ok: false, reason: '外からの呼び出しを持つクルーが入っていません' };
     return { ok: false, reason: loose.length === 0 ? '外からの呼び出しが見つかりません' : 'どの入口か決められません', choices: windows.map((w) => `${w.name}（${w.extensionName}）`) };
   }
 
@@ -223,7 +223,7 @@ export class CallEntrance {
     const hit = this.find(await this.windows(tenantId), window);
     if (!hit.ok) return hit;
     if (hit.w.url) return { ok: true, name: hit.w.name, url: await this.urlOf(tenantId, hit.w.url.callKey), already: true };
-    if (!hit.w.active) return { ok: false, reason: `拡張機能「${hit.w.extensionName}」がいま使えません（切っているか、要るものが足りません）` };
+    if (!hit.w.active) return { ok: false, reason: `クルー「${hit.w.extensionName}」がいま使えません（切っているか、要るものが足りません）` };
     const callKey = randomBytes(24).toString('base64url');
     await this.deps.store.saveUrl({ tenantId, extensionId: hit.w.extensionId, key: hit.w.key, callKey, createdBy: actor.userId, createdAt: now.toISOString() });
     await this.audit(tenantId, actor.userId, 'call_entrance.create', hit.w.extensionId, { key: hit.w.key });
@@ -304,9 +304,9 @@ export class CallEntrance {
         `外からの呼び出し「${window.name}」を受けましたが、業務を始められませんでした。理由: ${reason}。外のシステムには「いまは受け付けていない」と返しています（送り直されることがあります）。`, now);
       return { status: 503, body: { error: 'unavailable' }, retryAfter: 600 };
     };
-    if (!window.active) return refuse(`拡張機能「${window.extensionName}」がいま使えません（切っているか、要るものが足りません）`);
+    if (!window.active) return refuse(`クルー「${window.extensionName}」がいま使えません（切っているか、要るものが足りません）`);
     const installer = window.installedBy ? await this.deps.repo.findUserById(tenantId, window.installedBy) : null;
-    if (!installer || installer.status !== 'active') return refuse(`拡張機能「${window.extensionName}」を入れた人がいま使えません`);
+    if (!installer || installer.status !== 'active') return refuse(`クルー「${window.extensionName}」を入れた人がいま使えません`);
     const version = (await this.deps.entries(tenantId)).find((e) => e.pkg.manifest.id === window.extensionId)?.pkg.agents.find((a) => a.id === window.agent)?.version ?? 1;
     const checked = await scheduleBlocker(this.deps.checks, { tenantId, userId: installer.id, agentId: window.agent, agentVersion: version });
     if (!checked.def) return refuse('業務の定義が見つかりません');
@@ -338,7 +338,7 @@ export class CallEntrance {
     for (const w of await this.windows(tenantId)) {
       if (!w.active || w.url) continue;
       await this.tellAdmins(tenantId, `外からの呼び出し「${w.name}」の URL を作ってください`,
-        `拡張機能「${w.extensionName}」の外からの呼び出し「${w.name}」は、まだ URL がありません。秘書に「${w.name}の呼び出しの URL を作って」と頼むと作れます（管理者だけ）。外のシステムの Webhook の送り先に貼って使います。`, now);
+        `クルー「${w.extensionName}」の外からの呼び出し「${w.name}」は、まだ URL がありません。秘書に「${w.name}の呼び出しの URL を作って」と頼むと作れます（管理者だけ）。外のシステムの Webhook の送り先に貼って使います。`, now);
     }
   }
 

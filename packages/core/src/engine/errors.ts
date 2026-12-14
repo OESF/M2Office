@@ -37,7 +37,7 @@ export class ApprovalForbiddenError extends Error {
     super(
       approval.approverUserId
         ? 'この承認は、依頼した本人だけが判断できます'
-        : `この承認を判断する権限がありません（必要なロール: ${approval.approverRole.join('、')}）`,
+        : `この承認を判断する権限がありません（必要な権限: ${approval.approverRole.join('、')}）`,
     );
     this.name = 'ApprovalForbiddenError';
   }

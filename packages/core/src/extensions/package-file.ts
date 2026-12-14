@@ -60,7 +60,7 @@ export async function unpackExtension(data: Uint8Array): Promise<{ files: Extens
   try {
     zip = await JSZip.loadAsync(data);
   } catch {
-    return { files, problems: ['ZIP としても ROLE.md・SKILL.md としても読めません。拡張機能のファイル（.m2ext・.zip・.skill）か、ROLE.md・SKILL.md を選んでください'] };
+    return { files, problems: ['ZIP としても ROLE.md・SKILL.md としても読めません。クルーのファイル（.m2ext・.zip・.skill）か、ROLE.md・SKILL.md を選んでください'] };
   }
   const entries = Object.values(zip.files).filter((e) => !e.dir && !isJunk(e.name));
   if (entries.length > MAX_ENTRIES) return { files, problems: [`ファイルの数が多すぎます（${MAX_ENTRIES} まで）`] };

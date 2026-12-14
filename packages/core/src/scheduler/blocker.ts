@@ -93,7 +93,7 @@ export async function scheduleBlocker(
   const tool = checks.disabledToolOf ? await checks.disabledToolOf(s.tenantId, def) : null;
   if (tool) return { def, block: { kind: 'tool-disabled', reason: TOOL_DISABLED, label: `管理者がこの業務の使うツール（${tool}）を止めています`, tool } };
   if (checks.isAvailable && !(await checks.isAvailable(s.tenantId, def.id))) {
-    return { def, block: fixed('not-installed', 'この業務の拡張機能が導入されていません') };
+    return { def, block: fixed('not-installed', 'この業務を持つクルーか拡張機能が入っていません') };
   }
   // 利用範囲から外れた人の定時実行は起動しない（仕様書 第16.7.4節）
   if (!canUseAgent(settings.access, def.id, s.userId, await repo.listUserGroupIds(s.tenantId, s.userId))) {

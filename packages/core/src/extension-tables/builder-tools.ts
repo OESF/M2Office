@@ -28,7 +28,7 @@ export interface ExtensionBuilderToolContext {
   actor(): Promise<Actor>;
 }
 
-const UNAVAILABLE = { ok: false, reason: '拡張機能を作る準備がありません' };
+const UNAVAILABLE = { ok: false, reason: 'クルーを作る準備がありません' };
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 
 /** 拡張機能を ID か名前で引く（その人が直せるものの中から）。 */
@@ -50,9 +50,9 @@ async function pick(b: ExtensionBuilderToolContext, ctx: ToolContext, who: Actor
 export const extensionsBuild: Tool = {
   name: 'extensions.build',
   risk: 'write-internal',
-  activityLabel: '拡張機能を作っています',
-  helpText: '頼みから、表で記録を管理する拡張機能（台帳・受付簿・チェックリストなど）を作って入れます。社外へ送る道具を使うものは、管理者が確かめてから使えます',
-  description: '頼み（request）から、表・画面・スキル・ヘルプを持つ拡張機能を作り、自社専用として入れる。request は本人の頼みを要約せずに渡す。'
+  activityLabel: 'クルーを作っています',
+  helpText: '頼みから、表で記録を管理するクルー（台帳・受付簿・チェックリストなど）を作って入れます。社外へ送る道具を使うものは、管理者が確かめてから使えます',
+  description: '頼み（request）から、表・画面・ロール・ヘルプを持つクルーを作り、自社として入れる。request は本人の頼みを要約せずに渡す。'
     + '返す path が画面の道。summary・tables をそのまま伝える。pending が空でなければ、社外へ送る道具を使うので管理者が確かめてから使えると伝える。'
     + 'reused が use なら新しく作らず前からあるものを使う、revise なら前からあるものを直した（changes をそのまま伝える）。'
     + 'calcs（閉じた箱の計算の名前）があれば、その計算は画面（path）で切り替えて使い、見本で確かめ終わるまで使えないと伝える。秘書は閉じた箱の計算をしない。'
@@ -82,14 +82,14 @@ export const extensionsBuild: Tool = {
 export const extensionsRevise: Tool = {
   name: 'extensions.revise',
   risk: 'write-internal',
-  activityLabel: '拡張機能を直しています',
-  helpText: '作った拡張機能や会社のスキルを、頼みに合わせて直します（項目を足す・名前を変える・表を足すなど）。前の版に戻せます',
-  description: '拡張機能（extension は ID か名前）を、頼み（request）に合わせて直し、新しい版にする。request は要約しない。'
-    + 'AI が作ったものは全体を直す。人が書いたスキルには表・画面・決まりを足す。公式のスキルには自社専用の写しを作って足す（管理者だけ）。'
+  activityLabel: 'クルーを直しています',
+  helpText: '作ったクルーや自社のクルーを、頼みに合わせて直します（項目を足す・名前を変える・表を足すなど）。前の版に戻せます',
+  description: 'クルー（extension は ID か名前）を、頼み（request）に合わせて直し、新しい版にする。request は要約しない。'
+    + 'AI が作ったものは全体を直す。人が書いたロールには表・画面・決まりを足す。公式のクルーには自社の写しを作って足す（管理者だけ）。'
     + 'changes（データの扱い）と pending をそのまま伝える。どれを直すか分からなければ extensions.list_own で見る',
   args: {
     properties: {
-      extension: { type: 'string', description: '直す拡張機能の ID か名前' },
+      extension: { type: 'string', description: '直すクルーの ID か名前' },
       request: { type: 'string', description: '直したいこと（例: 返す予定日を足して）' },
     },
     required: ['extension', 'request'],
@@ -99,7 +99,7 @@ export const extensionsRevise: Tool = {
     if (!b) return UNAVAILABLE;
     const who = await b.actor();
     const { hit, own } = await pick(b, ctx, who, str(args['extension']));
-    if (!hit) return { ok: false, reason: '直せる拡張機能が見つかりません', choices: own.map((e) => e.name) };
+    if (!hit) return { ok: false, reason: '直せるクルーが見つかりません', choices: own.map((e) => e.name) };
     await ctx.progress?.('表と画面を直しています');
     return b.builder.revise(ctx.tenantId, who, hit.id, str(args['request']), b.llm);
   },
@@ -113,9 +113,9 @@ export const extensionsRevise: Tool = {
 export const extensionsListOwn: Tool = {
   name: 'extensions.list_own',
   risk: 'read',
-  activityLabel: '作った拡張機能を見ています',
-  helpText: 'あなたが直せる、作った拡張機能・会社のスキルと版を見ます',
-  description: 'その人が直せる拡張機能と、その版・種類（built は AI が作ったもの・skill は人が書いたスキル・official は公式のスキル）・'
+  activityLabel: '作ったクルーを見ています',
+  helpText: 'あなたが直せる、作ったクルー・自社のクルーと版を見ます',
+  description: 'その人が直せるクルーと、その版・種類（built は AI が作ったもの・skill は人が書いたロール・official は公式のクルー）・'
     + '使える範囲（me は本人だけ・all は会社の全員）・画面の道・メニューから外しているか（tidied）を返す',
   args: { properties: {} },
   async invoke(_args, ctx) {
@@ -133,12 +133,12 @@ export const extensionsListOwn: Tool = {
 export const extensionsShare: Tool = {
   name: 'extensions.share',
   risk: 'write-internal',
-  activityLabel: '拡張機能を使える人を変えています',
-  helpText: '作った拡張機能を、会社の全員が使えるようにします（管理者だけ）',
-  description: '作った拡張機能（extension は ID か名前）を、to が all なら会社の全員に出し、me なら頼んだ管理者だけに戻す。管理者でなければ断られる',
+  activityLabel: 'クルーを使える人を変えています',
+  helpText: '作ったクルーを、会社の全員が使えるようにします（管理者だけ）',
+  description: '作ったクルー（extension は ID か名前）を、to が all なら会社の全員に出し、me なら頼んだ管理者だけに戻す。管理者でなければ断られる',
   args: {
     properties: {
-      extension: { type: 'string', description: '拡張機能の ID か名前' },
+      extension: { type: 'string', description: 'クルーの ID か名前' },
       to: { type: 'string', description: '使える人', enum: ['all', 'me'] },
     },
     required: ['extension', 'to'],
@@ -148,7 +148,7 @@ export const extensionsShare: Tool = {
     if (!b) return UNAVAILABLE;
     const who = await b.actor();
     const { hit } = await pick(b, ctx, who, str(args['extension']));
-    if (!hit) return { ok: false, reason: '拡張機能が見つかりません（会社の全員に出すのは管理者です）' };
+    if (!hit) return { ok: false, reason: 'クルーが見つかりません（会社の全員に出すのは管理者です）' };
     return b.builder.share(ctx.tenantId, who, hit.id, args['to'] === 'me' ? 'me' : 'all');
   },
 };
@@ -161,12 +161,12 @@ export const extensionsShare: Tool = {
 export const extensionsRollback: Tool = {
   name: 'extensions.rollback',
   risk: 'write-internal',
-  activityLabel: '拡張機能を前の版に戻しています',
-  helpText: '作った拡張機能を前の版に戻します（戻した中身で新しい版を作ります）',
-  description: '作った拡張機能（extension は ID か名前）を、version の版の中身に戻す。version を省けば 1 つ前の版。版は extensions.list_own で見る',
+  activityLabel: 'クルーを前の版に戻しています',
+  helpText: '作ったクルーを前の版に戻します（戻した中身で新しい版を作ります）',
+  description: '作ったクルー（extension は ID か名前）を、version の版の中身に戻す。version を省けば 1 つ前の版。版は extensions.list_own で見る',
   args: {
     properties: {
-      extension: { type: 'string', description: '拡張機能の ID か名前' },
+      extension: { type: 'string', description: 'クルーの ID か名前' },
       version: { type: 'string', description: '戻す版（例: 1.0.0）。省けば 1 つ前' },
     },
     required: ['extension'],
@@ -176,7 +176,7 @@ export const extensionsRollback: Tool = {
     if (!b) return UNAVAILABLE;
     const who = await b.actor();
     const { hit } = await pick(b, ctx, who, str(args['extension']));
-    if (!hit) return { ok: false, reason: '直せる拡張機能が見つかりません' };
+    if (!hit) return { ok: false, reason: '直せるクルーが見つかりません' };
     const version = str(args['version']) || hit.versions[1]?.version;
     if (!version) return { ok: false, reason: '戻せる前の版がありません' };
     return b.builder.rollback(ctx.tenantId, who, hit.id, version, b.llm);
@@ -191,11 +191,11 @@ export const extensionsRollback: Tool = {
 export const extensionsRestore: Tool = {
   name: 'extensions.restore',
   risk: 'write-internal',
-  activityLabel: '拡張機能をメニューに戻しています',
-  helpText: '使っていないのでメニューから外した拡張機能を、左のメニューに戻します',
-  description: '拡張機能（extension は ID か名前）を左のメニューに戻す。記録はそのまま残っている。返す path を伝える。'
+  activityLabel: 'クルーをメニューに戻しています',
+  helpText: '使っていないのでメニューから外したクルーを、左のメニューに戻します',
+  description: 'クルー（extension は ID か名前）を左のメニューに戻す。記録はそのまま残っている。返す path を伝える。'
     + 'restored が false なら、もともとメニューに出ている',
-  args: { properties: { extension: { type: 'string', description: '戻す拡張機能の ID か名前' } }, required: ['extension'] },
+  args: { properties: { extension: { type: 'string', description: '戻すクルーの ID か名前' } }, required: ['extension'] },
   async invoke(args, ctx) {
     const b = ctx.extensionBuilder;
     if (!b) return UNAVAILABLE;
@@ -212,16 +212,16 @@ export const extensionsExport: Tool = {
   name: 'extensions.export',
   risk: 'read',
   activityLabel: '書き出すところを用意しています',
-  helpText: '作った拡張機能をファイル（.m2ext）に書き出すところを示します。記録（表のデータ）は入りません',
-  description: '拡張機能（extension は ID か名前）をファイル（.m2ext）に書き出す道（path）を返す。path を [ファイルにする](path) の形で伝える。'
+  helpText: '作ったクルーをファイル（.m2ext）に書き出すところを示します。記録（表のデータ）は入りません',
+  description: 'クルー（extension は ID か名前）をファイル（.m2ext）に書き出す道（path）を返す。path を [ファイルにする](path) の形で伝える。'
     + '入るのは表・画面・決まり・やり方で、記録・版の記録・直した頼みは入らないと一言添える。ok が false なら reason を伝える',
-  args: { properties: { extension: { type: 'string', description: '書き出す拡張機能の ID か名前' } }, required: ['extension'] },
+  args: { properties: { extension: { type: 'string', description: '書き出すクルーの ID か名前' } }, required: ['extension'] },
   async invoke(args, ctx) {
     const b = ctx.extensionBuilder;
     if (!b) return UNAVAILABLE;
     const who = await b.actor();
     const { hit, own } = await pick(b, ctx, who, str(args['extension']));
-    if (!hit) return { ok: false, reason: '書き出せる拡張機能が見つかりません', choices: own.map((e) => e.name) };
+    if (!hit) return { ok: false, reason: '書き出せるクルーが見つかりません', choices: own.map((e) => e.name) };
     const r = await b.builder.exportable(ctx.tenantId, who, hit.id);
     if (!r.ok) return r;
     return { ok: true, name: r.name, version: r.version, path: `/v1/extension-apps/${encodeURIComponent(hit.id)}/export` };
@@ -239,16 +239,16 @@ export const extensionsShareTemplate: Tool = {
   name: 'extensions.share_template',
   risk: 'write-internal',
   activityLabel: 'ひな形として出す形を作っています',
-  helpText: '会社で AI が作った拡張機能から、会社の情報を除いた「出す形」を作ります。運営へ出すのは、管理者が中身を見て承認したときだけです',
-  description: '拡張機能（extension は ID か名前）から、会社の名前・人・連絡先を除いた、ひな形として出す形を作る。まだ送らない。'
+  helpText: '会社で AI が作ったクルーから、会社の情報を除いた「出す形」を作ります。運営へ出すのは、管理者が中身を見て承認したときだけです',
+  description: 'クルー（extension は ID か名前）から、会社の名前・人・連絡先を除いた、ひな形として出す形を作る。まだ送らない。'
     + 'title と removed（除いたもの）・changed（直したもの）を短く伝え、[中身を見て出す](path) を添えて、管理者が中身を見て承認すると運営へ届くと伝える。ok が false なら reason を伝える',
-  args: { properties: { extension: { type: 'string', description: 'ひな形として出す拡張機能の ID か名前' } }, required: ['extension'] },
+  args: { properties: { extension: { type: 'string', description: 'ひな形として出すクルーの ID か名前' } }, required: ['extension'] },
   async invoke(args, ctx) {
     const b = ctx.extensionBuilder;
     if (!b) return UNAVAILABLE;
     const who = await b.actor();
     const { hit, own } = await pick(b, ctx, who, str(args['extension']));
-    if (!hit) return { ok: false, reason: '拡張機能が見つかりません', choices: own.map((e) => e.name) };
+    if (!hit) return { ok: false, reason: 'クルーが見つかりません', choices: own.map((e) => e.name) };
     await ctx.progress?.('会社の情報を除いています');
     return b.builder.prepareShare(ctx.tenantId, who, hit.id, b.llm);
   },
@@ -267,7 +267,7 @@ export const extensionsImportUrl: Tool = {
   activityLabel: 'スキルを取り込んでいます',
   helpText: '管理者が渡した GitHub の公開のスキルのフォルダを取り込み、M2Office の道具に当て直します。入れるのは管理者が中身を見てからです',
   description: '管理者が渡した GitHub のスキルのフォルダの URL（url。https://github.com/…/tree/…）から取り込み、そのままでは働かないところを M2Office の道具に当て直す。'
-    + 'name と、adapted.changes（当て直したこと・使う道具・できないこと）を伝え、管理者ページの「拡張機能」で使う道具を見て入れると伝える。'
+    + 'name と、adapted.changes（当て直したこと・使う道具・できないこと）を伝え、管理者ページの「クルー」で使う道具を見て入れると伝える。'
     + 'adapted が無ければ、そのまま取り込めたか、ライセンスのため当て直さなかった（license）と伝える。ok が false なら reason と problems を伝える。URL は本人が渡したものだけを使い、自分で探さない',
   args: { properties: { url: { type: 'string', description: '管理者が渡した GitHub のフォルダの URL' } }, required: ['url'] },
   async invoke(args, ctx) {
@@ -302,7 +302,7 @@ export const extensionsMailWindows: Tool = {
     + '社内の人が送ると結果は送った人にメールで返る。external が真の窓口は社外の人のメールも受ける。'
     + 'log は直近 7 日に受けたメールの記録（counts: started 始めた・refused 断った・limit 上限・unverified 確かめが通らず受けなかった）。'
     + '「メールで頼んだのに動かない」と聞かれたら log.items の reason を伝える。unverified が「結果が付いていない」「DMARC の設定が無い」なら、'
-    + '会社のドメインに DMARC の設定を足し DKIM の署名を始めれば受けられると伝える（ヘルプ「拡張機能の管理」）。「通らない」なら、なりすましかもしれないと伝える',
+    + '会社のドメインに DMARC の設定を足し DKIM の署名を始めれば受けられると伝える（ヘルプ「クルーの迎え方と管理」）。「通らない」なら、なりすましかもしれないと伝える',
   args: { properties: {} },
   async invoke(_args, ctx) {
     const w = ctx.mailWindows;
@@ -328,12 +328,12 @@ export const extensionsRenameMailWindow: Tool = {
   risk: 'write-internal',
   activityLabel: 'メールの窓口の名前を変えています',
   helpText: 'メールの窓口のアドレスの名前を変えます（管理者だけ）',
-  description: 'メールの窓口（window はいまの名前・窓口の名前・拡張機能の名前のどれか）のアドレスの名前を address に変える。'
+  description: 'メールの窓口（window はいまの名前・窓口の名前・クルーの名前のどれか）のアドレスの名前を address に変える。'
     + 'address は英小文字で始め、英小文字・数字・ハイフンで 2〜30 字（日本語の名前を頼まれたら、短いローマ字か英語にして確かめずに変える）。'
     + '変えたら、新しいアドレスで受けるには Workspace の管理コンソールで窓口のアカウントに別名を足す必要があると伝える。ok が false なら reason と choices を伝える',
   args: {
     properties: {
-      window: { type: 'string', description: '変える窓口（いまの名前か、窓口・拡張機能の名前）' },
+      window: { type: 'string', description: '変える窓口（いまの名前か、窓口・クルーの名前）' },
       address: { type: 'string', description: '新しい名前（例: seikyu）' },
     },
     required: ['window', 'address'],
@@ -361,7 +361,7 @@ export const extensionsChatWindows: Tool = {
   risk: 'read',
   activityLabel: 'Chat の窓口を見ています',
   helpText: '会社の Chat の窓口（スペースで頼むと決まった業務が動くもの）を見ます',
-  description: '会社の Chat の窓口の一覧を返す。name（窓口の名前）・extension（拡張機能）・active（使えるか）・spaces（結びつけたスペースの数）。'
+  description: '会社の Chat の窓口の一覧を返す。name（窓口の名前）・extension（クルー）・active（使えるか）・spaces（結びつけたスペースの数）。'
     + 'spaces が 0 の窓口は、管理者が使いたいスペースで Chat アプリに言及して「このスペースを〇〇の窓口にして」と頼めば結びつくと伝える。'
     + '結びつけたスペースでアプリに言及した頼みは、秘書ではなくその業務に届き、答えは頼んだ人にだけ見えると伝える',
   args: { properties: {} },
@@ -382,12 +382,12 @@ export const extensionsBindChatWindow: Tool = {
   name: 'extensions.bind_chat_window',
   risk: 'write-internal',
   activityLabel: 'Chat の窓口をスペースに結びつけています',
-  helpText: 'Chat のスペースを、拡張機能の窓口に結びつけます（管理者だけ。そのスペースで頼みます）',
-  description: '管理者が Chat のスペースで「このスペースを〇〇の窓口にして」と頼んだときに、window（窓口の名前・拡張機能の名前）をそのスペースに結びつける。'
+  helpText: 'Chat のスペースを、クルーの窓口に結びつけます（管理者だけ。そのスペースで頼みます）',
+  description: '管理者が Chat のスペースで「このスペースを〇〇の窓口にして」と頼んだときに、window（窓口の名前・クルーの名前）をそのスペースに結びつける。'
     + '結びつけ先は、頼んだ人が直近に Chat アプリに言及したスペース（名前で探さない）。画面で頼まれたときは結びつけられないので、使いたいスペースで頼むよう伝える。'
     + 'ok が真なら、これからそのスペースでアプリに言及した頼みは「〇〇」の業務に届き、答えは頼んだ人にだけ見えると伝える。ok が false なら reason と choices を伝える',
   args: {
-    properties: { window: { type: 'string', description: '結びつける窓口（窓口の名前か拡張機能の名前）' } },
+    properties: { window: { type: 'string', description: '結びつける窓口（窓口の名前かクルーの名前）' } },
     required: ['window'],
   },
   async invoke(args, ctx) {
@@ -407,10 +407,10 @@ export const extensionsUnbindChatWindow: Tool = {
   risk: 'write-internal',
   activityLabel: 'Chat の窓口を外しています',
   helpText: 'Chat の窓口の、スペースへの結びつけを外します（管理者だけ）',
-  description: 'window（窓口の名前・拡張機能の名前）の、すべてのスペースへの結びつけを外す。外したスペースでアプリに言及した頼みは、これまでどおり秘書が受けると伝える。'
+  description: 'window（窓口の名前・クルーの名前）の、すべてのスペースへの結びつけを外す。外したスペースでアプリに言及した頼みは、これまでどおり秘書が受けると伝える。'
     + 'ok が false なら reason と choices を伝える',
   args: {
-    properties: { window: { type: 'string', description: '外す窓口（窓口の名前か拡張機能の名前）' } },
+    properties: { window: { type: 'string', description: '外す窓口（窓口の名前かクルーの名前）' } },
     required: ['window'],
   },
   async invoke(args, ctx) {
@@ -436,7 +436,7 @@ export const extensionsFormWindows: Tool = {
   name: 'extensions.form_windows',
   risk: 'read',
   activityLabel: 'Web のフォームを見ています',
-  helpText: '会社の Web のフォーム（拡張機能が持つ、サイトに貼るフォーム）と公開の状態を見ます',
+  helpText: '会社の Web のフォーム（クルーが持つ、サイトに貼るフォーム）と公開の状態を見ます',
   description: '会社の Web のフォームの一覧を返す。name・extension・active（使えるか）・fields（項目の見出し）・inquiry（問い合わせの記録に残すか）・'
     + 'status（unpublished まだ公開していない・live 公開中・stopped 止めた）・changed（項目が変わり、承認し直すまで前の項目のまま出している）・url と embed（管理者だけ。サイトに貼る 1 行）。'
     + 'unpublished なら「〇〇のフォームを公開して」と頼めば、項目を確かめて承認したあとに公開すると伝える。'
@@ -470,12 +470,12 @@ export const extensionsPublishForm: Tool = {
   name: 'extensions.publish_form',
   risk: 'external-send',
   activityLabel: 'Web のフォームを公開しています',
-  helpText: '拡張機能の Web のフォームを、承認のあとに公開します（管理者だけ）。止めたフォームの再開もこれです',
-  description: 'window（フォームの名前・拡張機能の名前）を公開する。承認の画面に項目の見本が出る。管理者だけ。'
+  helpText: 'クルーの Web のフォームを、承認のあとに公開します（管理者だけ）。止めたフォームの再開もこれです',
+  description: 'window（フォームの名前・クルーの名前）を公開する。承認の画面に項目の見本が出る。管理者だけ。'
     + 'ok が真なら url（フォームのページ）と embed（会社のサイトに貼る 1 行）を伝え、サイトの制作会社に渡せることと、リンクや QR コードで案内してもよいことを伝える。'
     + 'fresh が偽なら、URL は前と同じ（貼り直しは要らない）と伝える。ok が false なら reason と choices を伝える',
   args: {
-    properties: { window: { type: 'string', description: '公開するフォーム（フォームの名前か拡張機能の名前）' } },
+    properties: { window: { type: 'string', description: '公開するフォーム（フォームの名前かクルーの名前）' } },
     required: ['window'],
   },
   planKey: (args) => `publish_form:${str(args['window'])}`,
@@ -510,10 +510,10 @@ export const extensionsStopForm: Tool = {
   risk: 'write-internal',
   activityLabel: 'Web のフォームを止めています',
   helpText: '公開している Web のフォームを止めます（管理者だけ）',
-  description: 'window（フォームの名前・拡張機能の名前）の公開を止める。ページは「いまは受け付けていません」になり、URL はそのまま残るので、再開すれば貼り直しは要らないと伝える。'
+  description: 'window（フォームの名前・クルーの名前）の公開を止める。ページは「いまは受け付けていません」になり、URL はそのまま残るので、再開すれば貼り直しは要らないと伝える。'
     + 'ok が false なら reason と choices を伝える',
   args: {
-    properties: { window: { type: 'string', description: '止めるフォーム（フォームの名前か拡張機能の名前）' } },
+    properties: { window: { type: 'string', description: '止めるフォーム（フォームの名前かクルーの名前）' } },
     required: ['window'],
   },
   async invoke(args, ctx) {
@@ -533,10 +533,10 @@ export const extensionsRenewFormKey: Tool = {
   risk: 'write-internal',
   activityLabel: 'Web のフォームの URL を作り直しています',
   helpText: 'Web のフォームの URL を作り直します（管理者だけ。前の URL は使えなくなります）',
-  description: 'window（フォームの名前・拡張機能の名前）の URL を作り直す。いたずらが続くときなどに使う。前の URL と貼った 1 行は使えなくなるので、'
+  description: 'window（フォームの名前・クルーの名前）の URL を作り直す。いたずらが続くときなどに使う。前の URL と貼った 1 行は使えなくなるので、'
     + '新しい url と embed をサイトに貼り直す必要があると伝える。ok が false なら reason と choices を伝える',
   args: {
-    properties: { window: { type: 'string', description: '作り直すフォーム（フォームの名前か拡張機能の名前）' } },
+    properties: { window: { type: 'string', description: '作り直すフォーム（フォームの名前かクルーの名前）' } },
     required: ['window'],
   },
   async invoke(args, ctx) {
@@ -593,11 +593,11 @@ export const extensionsCreateCallUrl: Tool = {
   risk: 'write-internal',
   activityLabel: '外からの呼び出しの URL を作っています',
   helpText: '外からの呼び出しの URL を作ります（管理者だけ）。外のシステムの Webhook の送り先に貼って使います',
-  description: 'window（入口の名前・拡張機能の名前）の URL を作る。ok が真なら url を伝え、外のシステムの Webhook（送り先の URL）に貼ると業務が動くこと、'
-    + '業務は拡張機能を入れた人の権限で動くこと、呼んだ側には受け付けたことだけが返ることを伝える。URL は知られると誰でも呼べるので、渡す相手に気をつけるよう一言添える。'
+  description: 'window（入口の名前・クルーの名前）の URL を作る。ok が真なら url を伝え、外のシステムの Webhook（送り先の URL）に貼ると業務が動くこと、'
+    + '業務はクルーを入れた人の権限で動くこと、呼んだ側には受け付けたことだけが返ることを伝える。URL は知られると誰でも呼べるので、渡す相手に気をつけるよう一言添える。'
     + 'already が真なら、前からある URL だと伝える。ok が false なら reason と choices を伝える',
   args: {
-    properties: { window: { type: 'string', description: 'URL を作る入口（入口の名前か拡張機能の名前）' } },
+    properties: { window: { type: 'string', description: 'URL を作る入口（入口の名前かクルーの名前）' } },
     required: ['window'],
   },
   async invoke(args, ctx) {
@@ -617,10 +617,10 @@ export const extensionsRenewCallUrl: Tool = {
   risk: 'write-internal',
   activityLabel: '外からの呼び出しの URL を作り直しています',
   helpText: '外からの呼び出しの URL を作り直します（管理者だけ。前の URL は使えなくなります）',
-  description: 'window（入口の名前・拡張機能の名前）の URL を作り直す。URL が漏れたかもしれないときに使う。新しい url を外のシステムに貼り直す必要があると伝える。'
+  description: 'window（入口の名前・クルーの名前）の URL を作り直す。URL が漏れたかもしれないときに使う。新しい url を外のシステムに貼り直す必要があると伝える。'
     + 'ok が false なら reason と choices を伝える',
   args: {
-    properties: { window: { type: 'string', description: '作り直す入口（入口の名前か拡張機能の名前）' } },
+    properties: { window: { type: 'string', description: '作り直す入口（入口の名前かクルーの名前）' } },
     required: ['window'],
   },
   async invoke(args, ctx) {
@@ -640,10 +640,10 @@ export const extensionsStopCallUrl: Tool = {
   risk: 'write-internal',
   activityLabel: '外からの呼び出しを止めています',
   helpText: '外からの呼び出しの URL を消して止めます（管理者だけ）',
-  description: 'window（入口の名前・拡張機能の名前）の URL を消して止める。また使うときは URL を作り直し、外のシステムに貼り直す必要があると伝える。'
+  description: 'window（入口の名前・クルーの名前）の URL を消して止める。また使うときは URL を作り直し、外のシステムに貼り直す必要があると伝える。'
     + 'ok が false なら reason と choices を伝える',
   args: {
-    properties: { window: { type: 'string', description: '止める入口（入口の名前か拡張機能の名前）' } },
+    properties: { window: { type: 'string', description: '止める入口（入口の名前かクルーの名前）' } },
     required: ['window'],
   },
   async invoke(args, ctx) {
@@ -667,12 +667,12 @@ export interface ExtensionSettingsToolContext {
 export const extensionsSettings: Tool = {
   name: 'extensions.settings',
   risk: 'read',
-  activityLabel: '拡張機能の設定を見ています',
-  helpText: '拡張機能の会社ごとの設定（担当の人・知らせるグループ・フォルダなど）と、まだ入っていない項目を見ます',
-  description: 'extension（拡張機能の名前。空なら設定を持つ拡張機能の一覧）の会社ごとの設定を返す。items は項目（name・type・required・hint・text が値。null は未設定）、'
-    + 'missing は必須なのに空の項目（入るまでその拡張機能は動かない）。missing があれば、hint を手がかりに 1 つずつではなくまとめて聞く'
-    + '（人は名前、グループは名前、フォルダはリンク、choice は options から選んでもらう）。list があれば、どの拡張機能の設定かを尋ねる',
-  args: { properties: { extension: { type: 'string', description: '拡張機能の名前（空なら一覧）' } } },
+  activityLabel: 'クルーの設定を見ています',
+  helpText: 'クルーの会社ごとの設定（担当の人・知らせるグループ・フォルダなど）と、まだ入っていない項目を見ます',
+  description: 'extension（クルーの名前。空なら設定を持つクルーの一覧）の会社ごとの設定を返す。items は項目（name・type・required・hint・text が値。null は未設定）、'
+    + 'missing は必須なのに空の項目（入るまでそのクルーは動かない）。missing があれば、hint を手がかりに 1 つずつではなくまとめて聞く'
+    + '（人は名前、グループは名前、フォルダはリンク、choice は options から選んでもらう）。list があれば、どのクルーの設定かを尋ねる',
+  args: { properties: { extension: { type: 'string', description: 'クルーの名前（空なら一覧）' } } },
   async invoke(args, ctx) {
     const c = ctx.extensionSettings;
     if (!c) return { ok: false, reason: '会社ごとの設定の準備がありません' };
@@ -691,15 +691,15 @@ export const extensionsSettings: Tool = {
 export const extensionsSetSettings: Tool = {
   name: 'extensions.set_settings',
   risk: 'write-internal',
-  activityLabel: '拡張機能の設定を入れています',
-  helpText: '拡張機能の会社ごとの設定を入れる・直します（管理者と、その拡張機能を入れた人）',
-  description: 'extension（拡張機能の名前）の設定を values（項目の名前か key → 値）で入れる。人は名前かメールアドレス、グループは名前、フォルダはドライブのリンク、'
+  activityLabel: 'クルーの設定を入れています',
+  helpText: 'クルーの会社ごとの設定を入れる・直します（管理者と、そのクルーを入れた人）',
+  description: 'extension（クルーの名前）の設定を values（項目の名前か key → 値）で入れる。人は名前かメールアドレス、グループは名前、フォルダはドライブのリンク、'
     + 'choice は選択肢の文字、number は数。空の文字はその項目を消す。本人が言った値だけを入れ、推測で埋めない。'
-    + 'ok が真なら、入れた値（items の text）と、まだ足りない項目（missing）を伝える。missing が空になれば、その拡張機能が動くようになったと伝える。'
+    + 'ok が真なら、入れた値（items の text）と、まだ足りない項目（missing）を伝える。missing が空になれば、そのクルーが動くようになったと伝える。'
     + 'ok が false なら reason と problems（候補が何人もいるときは名前の候補）をそのまま伝えて聞き直す',
   args: {
     properties: {
-      extension: { type: 'string', description: '設定する拡張機能の名前' },
+      extension: { type: 'string', description: '設定するクルーの名前' },
       values: { type: 'object', description: '項目の名前か key → 値（文字か数）' },
     },
     required: ['extension', 'values'],
@@ -729,12 +729,12 @@ export interface CommunityToolContext {
 export const extensionsSearchCommunity: Tool = {
   name: 'extensions.search_community',
   risk: 'read',
-  activityLabel: 'コミュニティの拡張機能を探しています',
-  helpText: 'コミュニティの配布元（誰でも出せる、運営が中身を確かめていない拡張機能）で探します',
-  description: 'query（探す言葉。短い言葉を空白で区切る。空なら新しいものから）に合う、コミュニティの拡張機能を返す。items は name・description・author・license・version・'
+  activityLabel: 'コミュニティのクルーを探しています',
+  helpText: 'コミュニティの配布元（誰でも出せる、運営が中身を確かめていないクルー）で探します',
+  description: 'query（探す言葉。短い言葉を空白で区切る。空なら新しいものから）に合う、コミュニティのクルーを返す。items は name・description・author・license・version・'
     + 'installed（入れている版。無ければ null）・newer（新しい版がある）・path（管理者ページの行）。'
     + 'コミュニティのものは運営が中身を確かめていない（未審査）ことを一言添え、入れるときは管理者が [管理者ページで見る](path) から、作った人・ライセンス・使う道具を見て入れると伝える。自分では入れない。'
-    + 'enabled が false なら、この M2Office ではコミュニティの配布元を使っていないと伝える。会社で作りたいものなら、拡張機能を作る頼みもできると添える',
+    + 'enabled が false なら、この M2Office ではコミュニティの配布元を使っていないと伝える。会社で作りたいものなら、クルーを作る頼みもできると添える',
   args: { properties: { query: { type: 'string', description: '探す言葉（例: 来客 受付）' } } },
   async invoke(args, ctx) {
     const c = ctx.community;
@@ -747,7 +747,7 @@ export const extensionsSearchCommunity: Tool = {
       items: searchCatalog(r.catalog.entries, str(args['query'])).map((e) => ({
         name: e.name, description: e.description, author: e.author, license: e.license, version: e.version,
         installed: installed.get(e.id) ?? null, newer: installed.has(e.id) && installed.get(e.id) !== e.version,
-        path: `/admin/extensions?community=${encodeURIComponent(e.id)}`,
+        path: `/admin/crews?community=${encodeURIComponent(e.id)}`,
       })),
     };
   },

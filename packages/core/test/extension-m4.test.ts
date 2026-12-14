@@ -212,7 +212,7 @@ test('ひな形として出せないもの: ローカルの形・AI が作って
   assert.ok(imported.ok);
   const r2 = await t.builder.prepareShare('t1', ADMIN, imported.extensionId, fakeLlm([]));
   assert.equal(r2.ok, false);
-  assert.match(r2.ok ? '' : r2.reason, /AI が作った拡張機能だけ/);
+  assert.match(r2.ok ? '' : r2.reason, /AI が作ったクルーだけ/);
 });
 
 test('GitHub のフォルダの URL は、公開のリポジトリの tree の形だけを受け付ける', () => {

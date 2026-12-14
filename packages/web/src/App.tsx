@@ -928,7 +928,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
           )}
           {view.kind === 'extApp' && (() => {
             const app = extApps.find((x) => x.id === view.extensionId);
-            if (!app) return extAppsLoaded ? <p className="muted">この拡張機能は見つからないか、使えません。</p> : <p className="muted">読み込み中…</p>;
+            if (!app) return extAppsLoaded ? <p className="muted">このクルーは見つからないか、使えません。</p> : <p className="muted">読み込み中…</p>;
             return (
               <>
                 <ViewTitle>{app.name}</ViewTitle>
@@ -1219,7 +1219,7 @@ function backTo(view: View | null, go: (v: View) => void): { label: string; go: 
  * @remarks 人事・給与の 1 件は添えない（人事区画のもの。第16.3節）
  */
 function screenOf(v: View): SecretaryScreen {
-  const label = VIEW_LABELS[v.kind] ?? (v.kind === 'agent' ? v.agent.name : v.kind === 'extApp' ? v.name ?? '拡張機能' : v.kind);
+  const label = VIEW_LABELS[v.kind] ?? (v.kind === 'agent' ? v.agent.name : v.kind === 'extApp' ? v.name ?? 'クルー' : v.kind);
   const item = ((): { kind: string; id: string } | null => {
     switch (v.kind) {
       case 'library': return v.itemId ? { kind: 'library', id: v.itemId } : null;

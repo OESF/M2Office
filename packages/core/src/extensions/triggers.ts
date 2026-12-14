@@ -148,8 +148,8 @@ export function readTriggers(files: Map<string, string>, extensionId: string, ag
     // 業務は、書かなければこの拡張機能の業務が 1 つのときだけそれにする
     const named = typeof raw['agent'] === 'string' ? raw['agent'].trim() : '';
     const local = named || (agentIds.length === 1 ? agentIds[0]! : '');
-    if (!local) p('agent（始める業務）を書いてください（この拡張機能の業務が 2 つ以上あるため）');
-    else if (!agentIds.includes(local)) p(`agent の ${local} は、この拡張機能の業務ではありません（ほかの拡張機能と内蔵の業務は始めません）`);
+    if (!local) p('agent（始める業務）を書いてください（このクルーの業務が 2 つ以上あるため）');
+    else if (!agentIds.includes(local)) p(`agent の ${local} は、このクルーの業務ではありません（ほかのクルーと内蔵の業務は始めません）`);
     const kind = raw['kind'] ?? 'time';
     if (kind === 'mail') {
       const address = typeof raw['address'] === 'string' ? raw['address'].trim().toLowerCase() : '';

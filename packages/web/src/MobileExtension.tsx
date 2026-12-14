@@ -43,7 +43,7 @@ export function MobileExtension({ me }: { me: Me }) {
       .then((r) => {
         const a = r.apps.find((x) => x.id === route.ext) ?? null;
         setApp(a);
-        if (!a) setError('この拡張機能は見つかりません（使える範囲の外か、まだ入れていません）。');
+        if (!a) setError('このクルーは見つかりません（使える範囲の外か、まだ迎えていません）。');
       })
       .catch((e) => setError(describeError(e, '読み込めませんでした')));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -64,7 +64,7 @@ export function MobileExtension({ me }: { me: Me }) {
       <div className="m-inv">
         <header className="m-head"><span className="m-title">{app.name}</span><span className="m-tenant">{me.tenant.name}</span></header>
         {mobileTables.length === 0
-          ? <p className="muted">この拡張機能には、スマホで読む表（バーコードの項目のある表）がありません。</p>
+          ? <p className="muted">このクルーには、スマホで読む表（バーコードの項目のある表）がありません。</p>
           : (
             <div className="m-hits">
               {mobileTables.map((t) => (

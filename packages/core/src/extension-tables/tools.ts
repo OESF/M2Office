@@ -34,7 +34,7 @@ export interface ExtensionTableToolContext {
 const SEARCH_DEFAULT = 20;
 const SEARCH_MAX = 50;
 
-const UNAVAILABLE = { ok: false, reason: '拡張機能の表を使えません' };
+const UNAVAILABLE = { ok: false, reason: 'クルーの表を使えません' };
 
 /** 項目 1 つ分の引数の定義。 */
 function argOf(f: FieldDeclaration): ArgSpec {
@@ -104,7 +104,7 @@ export function tableTools(extensionId: string, extensionName: string, tables: T
   const tools: Tool[] = [];
   for (const t of tables) {
     const ref: TableRef = { extensionId, extensionName, table: t, tables, ...(rules?.length ? { rules } : {}), ...(data?.length ? { data } : {}) };
-    const where = `拡張機能「${extensionName}」の表「${t.name}」`;
+    const where = `クルー「${extensionName}」の表「${t.name}」`;
     // 計算の項目は入れられない（第50.19.7節）
     const fieldArgs = Object.fromEntries(t.fields.filter((f) => f.type !== 'formula').map((f) => [f.key, argOf(f)]));
     const groupable = t.fields.filter((f) => ['choice', 'person', 'bool', 'ref', 'date', 'datetime', 'text'].includes(f.type) && !f.multiple);

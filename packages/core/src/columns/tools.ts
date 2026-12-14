@@ -516,7 +516,7 @@ export const columnsSignageMake: Tool = {
     const kind = str(args['kind']) === 'video' ? 'video' : str(args['kind']) === 'narrated' ? 'narrated' : 'slides';
     // お金のかかる作りは、拡張機能からは行わない（Q-467）
     if (PAID_SIGNAGE_KINDS.has(kind) && (ctx.extensionOrigin === 'official' || ctx.extensionOrigin === 'private')) {
-      return { available: false, reason: '動画とナレーション付きスライドはお金がかかるため、拡張機能からは作れません。画像（slides）なら作れます' };
+      return { available: false, reason: '動画とナレーション付きスライドはお金がかかるため、クルーからは作れません。画像（slides）なら作れます' };
     }
     const picked = await pickColumn(service, ctx, args, (c) => ['approved', 'scheduled', 'placed'].includes(c.status), '承認済みのコラム');
     if (!('column' in picked)) return picked;

@@ -329,7 +329,7 @@ export class ExtTableService {
       this.deps.store.count(tenantId, ref.extensionId, t.key), this.deps.store.count(tenantId),
     ]);
     if (inTable >= RECORD_LIMITS.perTable) return { ok: false, problems: [`表「${t.name}」は ${RECORD_LIMITS.perTable.toLocaleString('ja-JP')} 件までです。古い記録を削除してください`] };
-    if (inTenant >= RECORD_LIMITS.perTenant) return { ok: false, problems: [`拡張機能の表は会社の合計で ${RECORD_LIMITS.perTenant.toLocaleString('ja-JP')} 件までです。管理者に相談してください`] };
+    if (inTenant >= RECORD_LIMITS.perTenant) return { ok: false, problems: [`クルーの表は会社の合計で ${RECORD_LIMITS.perTenant.toLocaleString('ja-JP')} 件までです。管理者に相談してください`] };
     const today = todayIn(TABLE_TIMEZONE, now);
     const checked = checkRecord(t, input, 'create', today);
     const values = await this.resolveValues(tenantId, who, ref, checked.values, checked.problems, null);
@@ -499,9 +499,9 @@ export class ExtTableService {
   private async warnNearLimit(tenantId: string, ref: TableRef, inTable: number, inTenant: number, now: Date): Promise<void> {
     const crossed = (n: number, max: number) => n === Math.ceil(max * NEAR_LIMIT);
     const title = crossed(inTable, RECORD_LIMITS.perTable)
-      ? `拡張機能「${ref.extensionName}」の表「${ref.table.name}」が ${inTable.toLocaleString('ja-JP')} 件になりました（${RECORD_LIMITS.perTable.toLocaleString('ja-JP')} 件まで）`
+      ? `クルー「${ref.extensionName}」の表「${ref.table.name}」が ${inTable.toLocaleString('ja-JP')} 件になりました（${RECORD_LIMITS.perTable.toLocaleString('ja-JP')} 件まで）`
       : crossed(inTenant, RECORD_LIMITS.perTenant)
-        ? `拡張機能の表の記録が会社の合計で ${inTenant.toLocaleString('ja-JP')} 件になりました（${RECORD_LIMITS.perTenant.toLocaleString('ja-JP')} 件まで）`
+        ? `クルーの表の記録が会社の合計で ${inTenant.toLocaleString('ja-JP')} 件になりました（${RECORD_LIMITS.perTenant.toLocaleString('ja-JP')} 件まで）`
         : null;
     if (!title) return;
     const admins = (await this.deps.repo.listUsers(tenantId)).filter((u) => u.status === 'active' && u.roles.includes('admin'));

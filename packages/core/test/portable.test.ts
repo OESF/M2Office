@@ -234,7 +234,7 @@ test('公式の拡張機能と同じ ID のファイルは取り込めない', a
   const { repo } = fakeRepo();
   const hub = new ExtensionHub({ repo, registry, official: OFFICIAL_AGENTS, packages: [pkg!] });
   const res = await hub.validateImport('a', readExtensionDir(HELLO));
-  assert.ok(res.problems.some((x) => x.includes('公式の拡張機能と同じ ID')), res.problems.join('\n'));
+  assert.ok(res.problems.some((x) => x.includes('公式のクルーと同じ ID')), res.problems.join('\n'));
 });
 
 // ---- MCP の呼び出し（第12.11.3節） ----

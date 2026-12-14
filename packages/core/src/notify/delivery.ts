@@ -57,7 +57,7 @@ export const NOTIFICATION_KIND_LABELS: Record<string, string> = {
   library: 'ナレッジの整理',
   site: 'サイトの更新',
   memo: 'メモ',
-  extension: '拡張機能',
+  extension: 'クルー',
 };
 
 /** 会社が業務を受け付ける状態か（仕様書 第23.8.6節）。停止中の会社へは控えを送らない。 */

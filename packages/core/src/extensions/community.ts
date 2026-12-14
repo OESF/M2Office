@@ -98,7 +98,7 @@ export function parseCatalog(text: string): { catalog: CommunityCatalogData; pro
   const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
   const entries: CatalogEntry[] = [];
   const list = Array.isArray(o['extensions']) ? (o['extensions'] as unknown[]).slice(0, CATALOG_LIMITS.entries) : [];
-  if (!Array.isArray(o['extensions'])) problems.push('目録に extensions（拡張機能の並び）がありません');
+  if (!Array.isArray(o['extensions'])) problems.push('目録に extensions（クルーの並び）がありません');
   for (const [i, v] of list.entries()) {
     const e = v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {};
     const entry: CatalogEntry = {
@@ -194,7 +194,7 @@ export class CommunityCatalog {
     const c = await this.catalog();
     if (!c.ok) return c;
     const withdrawn = c.catalog.withdrawn.find((w) => w.id === id);
-    if (withdrawn) return { ok: false, reason: `この拡張機能はコミュニティの目録から下げられています（${withdrawn.reason}）` };
+    if (withdrawn) return { ok: false, reason: `このクルーはコミュニティの目録から下げられています（${withdrawn.reason}）` };
     const entry = c.catalog.entries.find((e) => e.id === id);
     if (!entry || !this.source) return { ok: false, reason: 'コミュニティの目録にありません' };
     const read = await fetchGithubFolder({ owner: this.source.owner, repo: this.source.repo, ref: entry.commit, path: entry.path }, this.deps.fetch ?? fetch);
@@ -257,8 +257,8 @@ export async function reviewWithdrawn(
     for (const a of admins) {
       await deps.repo.createNotification({
         id: randomUUID(), tenantId, userId: a.id, kind: 'extension', runId: null, readAt: null, createdAt: now.toISOString(),
-        title: `コミュニティの拡張機能「${e.pkg.manifest.name}」を切りました`,
-        body: `コミュニティの目録から下げられました（理由: ${w.reason}）。データは消していません。理由を読んで使い続けるなら、管理者ページの「拡張機能」でスイッチを入れ直せます。`,
+        title: `コミュニティのクルー「${e.pkg.manifest.name}」を切りました`,
+        body: `コミュニティの目録から下げられました（理由: ${w.reason}）。データは消していません。理由を読んで使い続けるなら、管理者ページの「クルー」でスイッチを入れ直せます。`,
       });
     }
     off.push(id);
