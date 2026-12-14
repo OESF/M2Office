@@ -14,6 +14,7 @@ export * from './transfer.js';
 export * from './versions.js';
 export * from './usage.js';
 export * from './calc.js';
+export * from './views.js';
 export * from './calc-checks.js';
 export * from './location.js';
 export * from './print.js';

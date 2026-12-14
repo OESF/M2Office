@@ -3425,6 +3425,9 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .xa-input input[type="checkbox"] { width: auto; align-self: flex-start; }
 /* 閉じた箱の計算（仕様書 第50.19.8節） */
 .calc-frame { position: absolute; width: 0; height: 0; border: 0; visibility: hidden; }
+/* 箱に入れた HTML の画面（仕様書 第54.6.1節）。囲いの高さは中身に合わせる */
+.xa-html-view { display: flex; flex-direction: column; gap: 8px; }
+.xa-html-frame { display: block; width: 100%; border: 0; background: transparent; }
 .xa-calc { display: flex; flex-direction: column; gap: 10px; max-width: 36em; }
 .xa-calc .row { gap: 8px; align-items: center; }
 .xa-calc-name { margin: 0; font-size: 1.1em; }

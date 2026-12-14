@@ -3,7 +3,8 @@
  * 詳細（全部の項目・変えた記録・参照している記録と参照されている記録）・入力を作る。表が 2 つ以上なら上で切り替える。
  * 一覧のほかに、予定表・かんばん・グラフに切り替えられる（同じ検索と絞り込みが効く。第50.19.7節。中身は ExtensionViews.tsx）。
  * 計算の項目は式で計算した値を出すだけで、入力には出さない。
- * 閉じた箱の計算は、表と並べて切り替える（`/x/{拡張機能}/calc/{計算}`。中身は ExtensionCalc.tsx）。結び付けた項目には、入力に「計算して入れる」を出す（第50.19.8節）。
+ * 閉じた箱の計算は、表と並べて切り替える（`/x/{拡張機能}/calc/{計算}`。中身は ExtensionCalc.tsx）。
+ * 箱に入れた HTML の画面も、表と並べて切り替える（`/x/{拡張機能}/view/{画面}`。囲いの中で描く。中身は ExtensionHtmlView.tsx。第54.6.1節）。結び付けた項目には、入力に「計算して入れる」を出す（第50.19.8節）。
  * 場所の項目のある表は地図にも切り替えられ、詳細には小さな地図を出す（中身は ExtensionMap.tsx。使うときだけ読む）。
  * 一覧と詳細から、決まった体裁の帳票（一覧・ラベル・記録の票の PDF）を出せる（第50.19.9節）。
  *
@@ -16,6 +17,7 @@ import { api, describeError, type ExtApp, type ExtField, type ExtRecordView, typ
 import { BackButton } from './back-button.js';
 import { CalcSandbox, normalizeInput, verifyCalc } from './calc-runner.js';
 import { CalcScreen } from './ExtensionCalc.js';
+import { HtmlViewScreen } from './ExtensionHtmlView.js';
 import { BoardPart, CalendarPart, ChartPart } from './ExtensionViews.js';
 import { PAGE_SIZE, Pager } from './Pager.js';
 import { ExportButton } from './ExportButton.js';
@@ -63,7 +65,7 @@ export function valueText(f: ExtField, v: unknown, labels: Record<string, string
 /** 拡張機能 1 つの画面。 */
 export function ExtensionApp({ app, table, recordId, onOpen, changeKey }: {
   app: ExtApp;
-  /** 開いている表の鍵。`null` なら最初の表。`calc` なら閉じた箱の計算（`recordId` が計算の鍵）。 */
+  /** 開いている表の鍵。`null` なら最初の表。`calc` なら閉じた箱の計算（`recordId` が計算の鍵）、`view` なら箱に入れた画面（`recordId` が画面の鍵）。 */
   table: string | null;
   recordId: string | null;
   onOpen: (table: string | null, recordId: string | null) => void;
@@ -72,21 +74,26 @@ export function ExtensionApp({ app, table, recordId, onOpen, changeKey }: {
 }) {
   // 閉じた箱の計算（表が無ければ最初の計算）
   const calc = table === 'calc' ? app.calcs.find((x) => x.key === recordId) : app.tables.length === 0 && !table ? app.calcs[0] : undefined;
-  const t = calc ? undefined : app.tables.find((x) => x.key === table) ?? app.tables[0];
+  const htmlViews = app.views ?? [];
+  const htmlView = table === 'view' ? htmlViews.find((x) => x.key === recordId) : undefined;
+  const t = calc || htmlView ? undefined : app.tables.find((x) => x.key === table) ?? app.tables[0];
   const [qr, setQr] = useState<string | null>(null);
   useEffect(() => () => { if (qr) URL.revokeObjectURL(qr); }, [qr]);
-  if (!t && !calc) return <p className="muted">{table === 'calc' ? 'この計算は見つかりません。' : '表がありません。'}</p>;
+  if (!t && !calc && !htmlView) return <p className="muted">{table === 'calc' ? 'この計算は見つかりません。' : table === 'view' ? 'この画面は見つかりません。' : '表がありません。'}</p>;
   // スマホのページ（バーコードの項目のある表。第50.5.1節）があれば、開く QR を出せるようにする
   const mobile = app.tables.some((x) => x.mobile);
-  const tabs = app.tables.length + app.calcs.length > 1;
+  const tabs = app.tables.length + app.calcs.length + htmlViews.length > 1;
   return (
     <div className="xa">
-      {(tabs || mobile) && (calc || !recordId) && (
+      {(tabs || mobile) && (calc || htmlView || !recordId) && (
         <div className="row wrap xa-tabs">
           {tabs && (
             <div className="row wrap" role="tablist">
               {app.tables.map((x) => (
                 <button key={x.key} role="tab" aria-selected={x.key === t?.key} className={x.key === t?.key ? 'btn small' : 'btn ghost small'} onClick={() => onOpen(x.key, null)}>{x.name}</button>
+              ))}
+              {htmlViews.map((x) => (
+                <button key={`view:${x.key}`} role="tab" aria-selected={x.key === htmlView?.key} className={x.key === htmlView?.key ? 'btn small' : 'btn ghost small'} onClick={() => onOpen('view', x.key)}>{x.name}</button>
               ))}
               {app.calcs.map((x) => (
                 <button key={`calc:${x.key}`} role="tab" aria-selected={x.key === calc?.key} className={x.key === calc?.key ? 'btn small' : 'btn ghost small'} onClick={() => onOpen('calc', x.key)}>{x.name}</button>
@@ -109,7 +116,9 @@ export function ExtensionApp({ app, table, recordId, onOpen, changeKey }: {
           </div>
         </div>
       )}
-      {calc
+      {htmlView
+        ? <HtmlViewScreen key={`view:${htmlView.key}:${htmlView.hash}`} app={app} view={htmlView} changeKey={changeKey} />
+        : calc
         ? <CalcScreen key={`calc:${calc.key}:${calc.hash}`} app={app} calc={calc} />
         : t && (recordId
           ? <RecordDetail key={`${t.key}:${recordId}`} app={app} table={t} id={recordId} onOpen={onOpen} changeKey={changeKey} />

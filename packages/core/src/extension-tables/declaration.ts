@@ -1,7 +1,7 @@
 /**
  * @file 宣言で作る拡張機能の表・画面・決まり・基準のデータ・閉じた箱の計算の宣言（`tables/*.json`・`screens/*.json`・`rules/*.json`・`data/*`・`calc/*`）の形と確かめ（仕様書 第50.4節〜第50.6節・第50.10節・第50.19.7節〜第50.19.9節、ADR-0154）。
  *
- * 拡張機能は表と画面を JSON で宣言するだけで、HTML・CSS・サーバーで動くコードは持ち込まない（不変則 I-7）。
+ * 拡張機能は表と画面を JSON で宣言し、サーバーで動くコードは持ち込まない（不変則 I-7）。HTML の画面（views/）は、使う人のブラウザーの外と通信できない囲いの中だけで描く（第54.6.1節）。
  * M2Office がこの宣言を読み、記録の置き場・秘書と業務の道具・画面を組み立てる。
  * ここでは宣言を読んで確かめ、記録の値を宣言に合わせて確かめる（どれもデータを触らない純粋な関数）。
  * 決まりの中身は rules.ts、スマホのページの中身は mobile.ts、計算の項目の式は formula.ts、基準のデータは refdata.ts、閉じた箱の計算は calc.ts、
@@ -9,6 +9,7 @@
  */
 
 import { CALC_FILE, checkFieldCalcs, readCalcs, type CalcDeclaration, type FieldCalc } from './calc.js';
+import { VIEW_FILE, readViews, type ViewDeclaration } from './views.js';
 import { checkLocationValue } from './location.js';
 import { checkFormulas, FORMULA_RESULTS, type FormulaExample, type FormulaResult, type ReferenceData } from './formula.js';
 import { normalizeMobile, type MobileScreen } from './mobile.js';
@@ -189,7 +190,7 @@ export function parseTableToolName(name: string): { extensionId: string; table: 
 const LLM_TOOL_NAME_MAX = 64;
 
 /** 宣言のファイルのパス（表・画面・決まり・入口・基準のデータ）。 */
-export const DECLARATION_FILE = /^((tables|screens|rules|triggers)\/[^/]+\.json|data\/[^/]+\.(json|csv)|calc\/[^/]+\.(json|js))$/;
+export const DECLARATION_FILE = /^((tables|screens|rules|triggers)\/[^/]+\.json|data\/[^/]+\.(json|csv)|calc\/[^/]+\.(json|js)|views\/[^/]+\.(json|html))$/;
 
 /** 計算の項目を除いた表（決まり・スマホのページは計算の項目を使えない。第50.19.7節）。 */
 export function withoutFormulas(t: TableDeclaration): TableDeclaration {
@@ -201,11 +202,11 @@ export function withoutFormulas(t: TableDeclaration): TableDeclaration {
  *
  * @param files パス → 中身（文字）。`tables/`・`screens/`・`rules/` の下だけを見る
  * @param extensionId 道具の名前の長さを確かめるのに使う
- * @returns 読めた表・画面・決まり・基準のデータ・閉じた箱の計算、見つかった問題。問題があれば使ってはならない
+ * @returns 読めた表・画面・決まり・基準のデータ・閉じた箱の計算・箱に入れた画面、見つかった問題。問題があれば使ってはならない
  * @remarks 決まりが始める業務が拡張機能の中にあるかは、業務を読んだあとに読み込みの側で確かめる
  */
 export function readDeclarations(files: Map<string, string>, extensionId: string): {
-  tables: TableDeclaration[]; screens: ScreenDeclaration[]; rules: RuleDeclaration[]; data: ReferenceData[]; calcs: CalcDeclaration[]; problems: string[];
+  tables: TableDeclaration[]; screens: ScreenDeclaration[]; rules: RuleDeclaration[]; data: ReferenceData[]; calcs: CalcDeclaration[]; views: ViewDeclaration[]; problems: string[];
 } {
   const problems: string[] = [];
   const refData = readReferenceData(new Map([...files].filter(([k]) => REFERENCE_DATA_FILE.test(k))));
@@ -280,7 +281,10 @@ export function readDeclarations(files: Map<string, string>, extensionId: string
   }
   const rules = readRules(files, tables.map(withoutFormulas));
   problems.push(...rules.problems);
-  return { tables, screens, rules: rules.rules, data: refData.data, calcs: calcs.calcs, problems };
+  // 箱に入れた画面（第54.6.1節）。読む表と操作の表は、宣言した表だけ
+  const views = readViews(new Map([...files].filter(([k]) => VIEW_FILE.test(k))), tables);
+  problems.push(...views.problems);
+  return { tables, screens, rules: rules.rules, data: refData.data, calcs: calcs.calcs, views: views.views, problems };
 }
 
 /** 選択肢の元（`choices_from`）から選択肢を作る（第50.19.7節）。 */

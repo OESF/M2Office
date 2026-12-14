@@ -21,6 +21,7 @@ import {
   checkConnector, connectionPlaceholder, connectorToolName, connectorTools, type ConnectorDeclaration,
 } from './connectors.js';
 import type { CalcDeclaration } from '../extension-tables/calc.js';
+import type { ViewDeclaration } from '../extension-tables/views.js';
 import { DECLARATION_FILE, readDeclarations, type ScreenDeclaration, type TableDeclaration } from '../extension-tables/declaration.js';
 import { readTriggers, type TriggerDeclaration } from './triggers.js';
 import type { ReferenceData } from '../extension-tables/formula.js';
@@ -86,6 +87,8 @@ export interface ExtensionPackage {
   data?: ReferenceData[];
   /** 閉じた箱の計算（仕様書 第50.19.8節）。使う人のブラウザーの囲いの中だけで動かす（不変則 I-7）。 */
   calcs?: CalcDeclaration[];
+  /** 箱に入れた HTML の画面（仕様書 第54.6.1節）。使う人のブラウザーの囲いの中だけで描く。 */
+  views?: ViewDeclaration[];
   /** 管理者向けの説明（`README.md`）。 */
   readme: string | null;
   /** アイコン（`icon.png`）。`data:` URL。内蔵の拡張は、画面の置き場の画像のパス（`/extensions/{名前}.png`。256×256 の PNG）。 */
@@ -119,7 +122,7 @@ const ALLOWED_FILES = [
   /^(?!scripts\/)[^.][^]*\.(md|markdown|txt)$/i,
   /^connectors\/[^/]+\.json$/,
   /^evals\/[^/]+\.json$/,
-  // 表と画面の宣言（第50.3節）。JSON の宣言だけで、画面のコードは持ち込まない（不変則 I-7）
+  // 表と画面の宣言（第50.3節）。JSON の宣言。HTML の画面は views/ に置き、囲いの中だけで描く（下。不変則 I-7）
   /^tables\/[^/]+\.json$/,
   /^screens\/[^/]+\.json$/,
   /^rules\/[^/]+\.json$/,
@@ -129,6 +132,8 @@ const ALLOWED_FILES = [
   /^data\/[^/]+\.(csv|json)$/,
   // 閉じた箱の計算（第50.19.8節）。M2Office のサーバーでは動かさず、使う人のブラウザーの外と通信できない囲いの中だけで動かす（不変則 I-7）
   /^calc\/[^/]+\.(json|js)$/,
+  // 箱に入れた HTML の画面（第54.6.1節）。M2Office のサーバーでは動かさず、使う人のブラウザーの外と通信できない囲いの中だけで描く
+  /^views\/[^/]+\.(json|html)$/,
   /^help\/[^/]+\.md$/,
   /^README\.md$/,
   /^icon\.png$/,
@@ -412,6 +417,7 @@ function loadPackageFiles(
       ...(declarations.tables.length > 0 ? {
         tables: declarations.tables, screens: declarations.screens,
         ...(declarations.rules.length > 0 ? { rules: declarations.rules } : {}),
+        ...(declarations.views.length > 0 ? { views: declarations.views } : {}),
       } : {}),
       // 入口は表を持たない業務にも書ける（毎朝の段取りなど）
       ...(triggers.triggers.length > 0 ? { triggers: triggers.triggers } : {}),

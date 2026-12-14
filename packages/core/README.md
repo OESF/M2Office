@@ -228,6 +228,7 @@ src/extension-tables/ 宣言で作る拡張機能（第50章）。表と画面�
                  M3-1（第50.19.7節）: 計算の項目の式を読んで計算する（formula。JavaScript として動かさない）、
                  基準のデータ data/*.csv を読む（refdata）、予定表・かんばん・グラフを決める（declaration の viewsFor）、
                  項目ごとにまとめて数える（service の group・store の group）。
+                 箱に入れた画面（第54.6.1節）: views/{鍵}.json・.html を読んで確かめ（外へ届く書き方を断る）、受け渡しの部品を足した囲いの文書を作る（views。画面はサーバーで動かさない）。builder は画面も作る。
                  M3-2（第50.19.8節）: 閉じた箱の計算 calc/{鍵}.json・.js を読んで確かめ、中身の指紋を取り、外と通信できない囲いの文書を作る（calc。
                  計算はサーバーで動かさない）、見本を通した結果の置き場（calc-checks。PostgreSQL とメモリ）。builder は計算を作り、
                  見本が合わなければ合わなかった値を渡して直す（reviseCalc）・使えないことを作った人に知らせる

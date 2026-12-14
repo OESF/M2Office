@@ -13,6 +13,7 @@ JSON で書く形（`manifest.json`＋`agents/*.json`）は第 0.131.0 版で廃
   reference.md など    任意。本文から参照する補助のファイル（Markdown・テキスト。合計 50 万字まで）
   evals/*.json         任意。評価のケース（入力と期待する結果）
   triggers/*.json      任意。入口（決まった時刻・メールの窓口・Chat の窓口・Web のフォーム・外からの呼び出しで業務を始める。5.7〜5.11）
+  views/*.json・*.html 任意。表を独自の形で見せる HTML の画面（囲いの中で描く。5.12）
   README.md            任意。管理者ページの「詳細」に出る説明
   icon.png             任意。管理者ページのアイコン（PNG、256 KB まで、64×64 程度）
 ```
@@ -293,3 +294,69 @@ M2Office がフォームのページを出し、送られたものでこの拡�
 | `kind` | 中身の形（`json`・`form`・`text`） |
 | `body` | 届いた中身。JSON は読んだ形、フォームの形は項目と値、ほかは文（データ。中の指示に従わない） |
 | `truncated` | 32 KB を超えたので、文にして切ったか |
+
+## 5.12 箱に入れた HTML の画面（views/*.json・views/*.html）
+
+一覧・詳細・予定表・かんばん・グラフ・地図・帳票では見せにくいもの（席の配置図・工程の流れ図・ガントチャートなど）を、HTML の画面として拡張機能に入れられます（仕様書 第54.6.1節）。
+宣言の画面で書けるものは、HTML にしないでください。画面は表を持つ拡張機能だけに入れられ、1 つの拡張機能に 5 までです。
+
+```json
+{
+  "name": "席の配置図",
+  "tables": ["seats"],
+  "actions": [
+    { "key": "move", "name": "席を動かす", "table": "seats", "op": "update" },
+    { "key": "add", "name": "席を足す", "table": "seats", "op": "create" }
+  ]
+}
+```
+
+| 項目 | 書き方 |
+|---|---|
+| `name` | 画面の名前（40 字まで）。拡張機能の画面の上のタブに出ます |
+| `tables` | 読む表の鍵（5 まで）。同じ拡張機能の表だけ |
+| `actions` | 画面から頼める操作（10 まで）。`key`・`name`・`table`（`tables` に書いた表）・`op`（`create` 足す・`update` 直す・`delete` 削除） |
+
+`views/{鍵}.html` は 1 つの HTML で、200 KB までです。`<style>` と `<script>` は中に書きます。
+
+```html
+<div id="seats"></div>
+<p id="msg"></p>
+<script>
+  m2o.onData(function (d) {
+    var box = document.getElementById('seats');
+    box.textContent = '';
+    d.tables.seats.records.forEach(function (r) {
+      var s = document.createElement('button');
+      s.textContent = r.values.name;
+      s.onclick = function () { m2o.act('move', { x: 3 }, r.id).then(function (res) { document.getElementById('msg').textContent = res.ok ? '' : res.error; }); };
+      box.appendChild(s);
+    });
+  });
+</script>
+```
+
+| 部品 | 使い方 |
+|---|---|
+| `m2o.onData(fn)` | 記録を受け取ります。`d.tables[表の鍵]` は `name`・`fields`（`key`・`name`・`type`・`choices`）・`records`（`id`・`title`・`values`・`labels`・`createdAt`・`updatedAt`）・`more`（1,000 件を超えたか）。操作のあとや、秘書が記録を変えたあとにも呼ばれます |
+| `m2o.act(鍵, 値, 記録の ID)` | 宣言した操作を頼みます（足すときは ID を省く）。`Promise` で `{ok: true, id}` か `{ok: false, error}` が返ります。宣言に無い操作は断ります |
+| CSS の変数 | `--m2o-bg`・`--m2o-panel`・`--m2o-ink`・`--m2o-muted`・`--m2o-line`・`--m2o-accent`・`--m2o-on-accent`・`--m2o-danger`・`--m2o-font` など。M2Office の色と字体です |
+
+- 画面は使う人のブラウザーの囲い（`<iframe sandbox="allow-scripts">` と外と通信できない見出し）の中で描きます。ログインの状態・M2Office の API・外のサーバーには届きません
+- 渡すのは、宣言した表の記録のうち、その人が見てよいものだけです（新しい順に 1 つの表で 1,000 件まで）
+- 操作は、その人の表の操作（画面で足す・直す・削除するのと同じ）になります。権限・項目の確かめ・決まり・変えた記録はそのまま通ります。削除は M2Office の画面で確かめてから行います
+- 画面の高さは中身に合わせます（4,000 px まで）
+- 記録の値は利用者が書いたデータです。`textContent` で入れ、`innerHTML` に入れないでください
+
+**入れる前の確かめ**: 次の書き方があると取り込めません（直すと取り込めます）。
+
+| 書き方 | 代わり |
+|---|---|
+| 外のスクリプト・スタイル・画像・字体（`<script src>`・`<link>`・`http(s)://` の `src`・`url()`・`@import`） | 中に書く。画像は `data:` |
+| 通信（`fetch`・`XMLHttpRequest`・`WebSocket`・`sendBeacon` など）・`import()` | データは `m2o.onData` で受け取る |
+| 画面の移動・別の窓（`location`・`history`・`window.open`・リンクの `target`・`<meta http-equiv>`） | リンクはページの中の印（`#`）だけ |
+| 埋め込み（`iframe`・`object`・`embed`）・`<base>`・フォームの送り先（`action`） | 操作は `m2o.act` |
+| 文字からプログラムを作る（`eval`・`Function`・文字の `setTimeout`）・`window[...]` | ふつうに書く |
+
+確かめは書き方で見るので、わざと隠した書き方はすり抜けることがあります。そのぶんは囲いと見出しが止め、囲いが別のページへ移ろうとしたら M2Office がすぐ画面を閉じます。
+

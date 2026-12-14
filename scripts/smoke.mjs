@@ -10092,5 +10092,73 @@ console.log('\n■ 147. 宣言で作る拡張機能の M3-3（場所の項目・
   }
 }
 
+console.log('\n■ 148. 拡張機能の箱に入れた画面（囲いの文書・渡す記録・宣言した操作だけ・外へ届く書き方を断る・会社の境界。第54.6.1節）');
+{
+  const { default: JSZip } = await import('jszip');
+  const EXT = 'skill.smoke-view';
+  const raw = (tenant, path, init = {}) => fetch(`${API}${path}`, { ...init, headers: { 'x-tenant': tenant, 'x-user': `member@${tenant === 'a' ? 'alpha' : 'beta'}.example.jp`, ...(init.headers ?? {}) } });
+  const pack = (html) => {
+    const zip = new JSZip();
+    zip.file('SKILL.md', ['---', 'name: smoke-view', 'description: 確認用の席の配置', 'metadata:', `  m2office-id: ${EXT}`, '  version: "1.0.0"', '---', '', '# 確認用の席', '', '席を表に記録する。', ''].join('\n'));
+    zip.file('tables/seats.json', JSON.stringify({ name: '席', scope: 'shared', fields: [{ key: 'name', name: '席の名前', type: 'text', required: true }, { key: 'x', name: '横', type: 'number' }] }));
+    zip.file('tables/notes.json', JSON.stringify({ name: '控え', scope: 'shared', fields: [{ key: 'text', name: '控え', type: 'text', required: true }] }));
+    zip.file('views/floor.json', JSON.stringify({ name: '席の配置図', tables: ['seats'], actions: [{ key: 'add', name: '席を足す', table: 'seats', op: 'create' }, { key: 'move', name: '席を動かす', table: 'seats', op: 'update' }, { key: 'drop', name: '席を外す', table: 'seats', op: 'delete' }] }));
+    zip.file('views/floor.html', html);
+    return zip.generateAsync({ type: 'uint8array' });
+  };
+  const HTML = '<div id="n"></div><script>m2o.onData(function (d) { document.getElementById("n").textContent = d.tables.seats.records.length; });</script>';
+  try {
+    const bad = await call('a', '/v1/admin/extensions/import', { method: 'POST', body: await pack('<script>fetch("/v1/me")</script>'), headers: { 'content-type': 'application/octet-stream' } });
+    bad.status >= 400 && JSON.stringify(bad.body).includes('通信の書き方') ? ok('外へ届く書き方のある画面は取り込まない（理由を返す）') : ng('外へ届く画面を取り込んだ', `${bad.status} ${JSON.stringify(bad.body).slice(0, 300)}`);
+    const imp = await call('a', '/v1/admin/extensions/import', { method: 'POST', body: await pack(HTML), headers: { 'content-type': 'application/octet-stream' } });
+    const inst = await call('a', `/v1/admin/extensions/${EXT}/install`, { method: 'POST', body: JSON.stringify({ consent: true }) });
+    imp.status === 200 && inst.status < 300 ? ok('箱に入れた画面を持つ拡張機能を取り込んで入れられる') : ng('取り込めない', `${imp.status} ${JSON.stringify(imp.body).slice(0, 300)} ${inst.status}`);
+    const app = (await call('a', '/v1/extension-apps', {}, 'member')).body?.apps?.find((x) => x.id === EXT);
+    const view = app?.views?.[0];
+    view?.key === 'floor' && view.actions.length === 3 && !JSON.stringify(app).includes('m2o.onData') ? ok('一覧に画面の名前と操作を返し、HTML は返さない') : ng('画面の一覧が違う', JSON.stringify(app?.views));
+    const frame = await raw('a', `/v1/extension-apps/${EXT}/views/floor/frame`);
+    const csp = frame.headers.get('content-security-policy') ?? '';
+    const html = await frame.text();
+    frame.status === 200 && /^sandbox allow-scripts;/.test(csp) && /connect-src 'none'/.test(csp) && /form-action 'none'/.test(csp) && !/allow-same-origin/.test(csp)
+      && html.indexOf('window.m2o') >= 0 && html.indexOf('window.m2o') < html.indexOf('m2o.onData(function') && frame.headers.get('cache-control') === 'no-store'
+      ? ok('囲いの文書: 外と通信できない見出しを付け、受け渡しの部品を画面より先に入れて返す') : ng('囲いの文書が違う', `${frame.status} ${csp}`);
+    const seats = `/v1/extension-apps/${EXT}/tables/seats/records`;
+    await call('a', seats, { method: 'POST', body: JSON.stringify({ values: { name: '窓際', x: 1 } }) }, 'member');
+    await call('a', `/v1/extension-apps/${EXT}/tables/notes/records`, { method: 'POST', body: JSON.stringify({ values: { text: '渡さない控え' } }) }, 'member');
+    const data = await call('a', `/v1/extension-apps/${EXT}/views/floor/data`, {}, 'member');
+    const t = data.body?.tables;
+    t?.seats?.records?.length === 1 && t.seats.records[0].values.name === '窓際' && t.seats.fields.some((f) => f.key === 'x') && !t.notes && !JSON.stringify(data.body).includes('渡さない控え') && data.body.hash === view.hash
+      ? ok('渡す記録は宣言した表のものだけ（項目の名前と種類を添える）') : ng('渡す記録が違う', JSON.stringify(data.body).slice(0, 300));
+    const act = (tenant, key, body) => call(tenant, `/v1/extension-apps/${EXT}/views/floor/actions/${key}`, { method: 'POST', body: JSON.stringify(body) }, 'member');
+    const add = await act('a', 'add', { values: { name: '入口', x: 3 } });
+    const moved = await act('a', 'move', { values: { x: 9 }, recordId: add.body?.recordId });
+    const badVal = await act('a', 'add', { values: { x: 1 } });
+    const undeclared = await act('a', 'wipe', { values: {} });
+    const noId = await act('a', 'move', { values: { x: 1 } });
+    const after = (await call('a', `${seats}`, {}, 'member')).body?.records ?? [];
+    add.status === 200 && moved.status === 200 && after.find((r) => r.id === add.body.recordId)?.values?.x === 9
+      ? ok('宣言した操作を、その人の表の操作（足す・直す）に直す') : ng('操作が違う', `${add.status} ${moved.status} ${JSON.stringify(after).slice(0, 200)}`);
+    badVal.status === 400 && undeclared.status === 400 && noId.status === 400 ? ok('必須の抜け・宣言に無い操作・記録の無い直しは断る（400）') : ng(`断らない（${badVal.status} ${undeclared.status} ${noId.status}）`);
+    const dropped = await act('a', 'drop', { recordId: add.body?.recordId });
+    const trash = (await call('a', `${seats}?deleted=1`, {}, 'member')).body?.records ?? [];
+    const hist = await call('a', `${seats}/${add.body?.recordId}/history`, {}, 'member');
+    dropped.status === 200 && trash.some((r) => r.id === add.body.recordId) && hist.body?.changes?.map((c) => c.action).join(',') === 'create,update,delete'
+      ? ok('削除は 30 日戻せる削除にし、変えた記録がふつうに残る') : ng('削除・記録が違う', JSON.stringify(hist.body).slice(0, 200));
+    const oFrame = await raw('b', `/v1/extension-apps/${EXT}/views/floor/frame`);
+    const oData = await call('b', `/v1/extension-apps/${EXT}/views/floor/data`);
+    const oAct = await act('b', 'add', { values: { name: 'よそ' } });
+    oFrame.status === 404 && oData.status === 404 && oAct.status === 404 ? ok('ほかの会社からは画面・記録・操作のどれも 404') : ng(`ほかの会社から届いた（${oFrame.status} ${oData.status} ${oAct.status}）`);
+  } finally {
+    await call('a', `/v1/admin/extensions/${EXT}`, { method: 'DELETE' }).catch(() => undefined);
+    const { default: pg } = await import('pg');
+    const owner = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL ?? 'postgres://m2office:m2office@localhost:3105/m2office' });
+    await owner.connect();
+    for (const t of ['extension_records', 'extension_record_changes', 'extension_removals', 'tenant_extension_versions', 'extension_use_days', 'extension_tidied']) {
+      await owner.query(`delete from ${t} where extension_id = $1`, [EXT]).catch(() => undefined);
+    }
+    await owner.end();
+  }
+}
+
 console.log('');
 console.log(process.exitCode ? '\x1b[31m一部の確認に失敗しました\x1b[0m' : '\x1b[32mすべての確認を通過しました\x1b[0m');

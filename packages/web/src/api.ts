@@ -449,6 +449,18 @@ export interface ExtApp {
   tables: ExtTable[];
   /** 閉じた箱の計算（仕様書 第50.19.8節）。 */
   calcs: ExtCalc[];
+  /** 箱に入れた HTML の画面（仕様書 第54.6.1節）。HTML は囲いの文書だけが持つ。 */
+  views?: ExtHtmlView[];
+}
+
+/** 箱に入れた HTML の画面（仕様書 第54.6.1節）。 */
+export interface ExtHtmlView {
+  key: string;
+  name: string;
+  /** 宣言と HTML の指紋（古い囲いを使わないように）。 */
+  hash: string;
+  tables: string[];
+  actions: { key: string; name: string; table: string; op: 'create' | 'update' | 'delete' }[];
 }
 
 /** 表の記録 1 件。人・参照・ファイルの名前は `labels`（ID → 名前）。 */
@@ -2171,6 +2183,13 @@ export const api = {
     share: (ext: string, to: 'all' | 'me') => call<{ ok: true; scope: 'all' | 'me' }>(`/extension-apps/${encodeURIComponent(ext)}/share`, { method: 'POST', body: JSON.stringify({ to }) }),
     /** 閉じた箱の計算の囲いの文書の道（`<iframe sandbox="allow-scripts">` の src）。 */
     calcFrameUrl: (ext: string, calc: string) => `/v1/extension-apps/${encodeURIComponent(ext)}/calcs/${encodeURIComponent(calc)}/frame`,
+    /** 箱に入れた画面の囲いの文書の道（`<iframe sandbox="allow-scripts">` の src。仕様書 第54.6.1節）。 */
+    viewFrameUrl: (ext: string, view: string) => `/v1/extension-apps/${encodeURIComponent(ext)}/views/${encodeURIComponent(view)}/frame`,
+    /** 箱に入れた画面に渡す記録（宣言した表の、見てよいものだけ）。 */
+    viewData: (ext: string, view: string) => call<{ hash: string; tables: Record<string, unknown> }>(`/extension-apps/${encodeURIComponent(ext)}/views/${encodeURIComponent(view)}/data`),
+    /** 箱に入れた画面から頼まれた操作を行う。 */
+    viewAction: (ext: string, view: string, action: string, body: { values: Record<string, unknown>; recordId: string | null }) =>
+      call<{ ok: true; recordId: string }>(`/extension-apps/${encodeURIComponent(ext)}/views/${encodeURIComponent(view)}/actions/${encodeURIComponent(action)}`, { method: 'POST', body: JSON.stringify(body) }),
     /** 見本を通した結果を残す（仕様書 第50.19.8節）。 */
     calcCheck: (ext: string, calc: string, body: { version: string; hash: string; passed: boolean; failures: ExtCalcFailure[] }) =>
       call<{ recorded: boolean; revising?: boolean }>(`/extension-apps/${encodeURIComponent(ext)}/calcs/${encodeURIComponent(calc)}/checks`, { method: 'POST', body: JSON.stringify(body) }),

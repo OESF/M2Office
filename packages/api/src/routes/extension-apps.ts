@@ -5,6 +5,9 @@
  *   使っていないので片付けたもの（`tidied`）は、画面が左のメニューに出さない（第50.19.6節）
  * - 閉じた箱の計算（第50.19.8節）: `GET …/{拡張機能}/calcs/{計算}/frame` 計算を動かす囲いの文書（外と通信できない見出しを付ける）・
  *   `POST …/{拡張機能}/calcs/{計算}/checks` 画面が見本を通した結果を残す（合わなければ AI が作ったものは自動で直す。2 回まで）
+ * - 箱に入れた画面（第54.6.1節）: `GET …/{拡張機能}/views/{画面}/frame` 画面の囲いの文書（外と通信できない見出しを付ける）・
+ *   `GET …/views/{画面}/data` 宣言した表の、その人が見てよい記録（1 つの表で 1,000 件まで）・
+ *   `POST …/views/{画面}/actions/{操作}` 画面から頼まれた宣言した操作を、その人の表の操作（足す・直す・削除）に直す
  * - `GET /v1/extension-apps/{拡張機能}/tables/{表}/records` 見える範囲の記録を探す（検索・絞り込み・並べ替え・ページ送り・合計）
  * - `POST …/records` 足す・`GET …/records/{ID}` 1 件と参照・`PATCH …/records/{ID}` 直す・`DELETE …/records/{ID}` 削除（30 日は戻せる）
  * - `POST …/records/{ID}/restore` 戻す・`GET …/records/{ID}/history` 変えた記録
@@ -29,7 +32,7 @@ import { Hono, type Context } from 'hono';
 import QRCode from 'qrcode';
 import { canUseAgent } from '@m2office/shared';
 import {
-  autoRevisionsSincePass, CALC_FRAME_CSP, calcFrameHtml, isBuiltExtension, decodeFiles, type CalcCheck, type CalcCheckFailure, type CalcDeclaration,
+  autoRevisionsSincePass, CALC_FRAME_CSP, calcFrameHtml, VIEW_FRAME_CSP, VIEW_LIMITS, viewFrameHtml, type ViewDeclaration, isBuiltExtension, decodeFiles, type CalcCheck, type CalcCheckFailure, type CalcDeclaration,
   exportRows, importRows, mobileFor, packExtension, printFor, printTable, readSheet, renderSheet, runMobileAction, scanRecords, screenFor, viewsFor, withoutFormulas, type Actor, type ExtensionEntry,
   type PrintRequest, type TableRef,
 } from '@m2office/core';
@@ -126,6 +129,10 @@ export function extensionAppsRoute(deps: AppDeps) {
         id: e.pkg.manifest.id, name: e.pkg.manifest.name, description: e.pkg.manifest.description ?? '', icon: e.pkg.icon, origin: e.origin,
         tidied: tidied.has(e.pkg.manifest.id), version: e.pkg.manifest.version,
         // 計算の本体は返さない（囲いの文書だけが持つ）。見本は画面が使うたびに囲いの中で通す
+        // 画面の HTML は返さない（囲いの文書だけが持つ）
+        views: (e.pkg.views ?? []).map((v) => ({
+          key: v.key, name: v.name, hash: v.hash, tables: v.tables, actions: v.actions,
+        })),
         calcs: (e.pkg.calcs ?? []).map((k) => ({
           key: k.key, name: k.name, description: k.description ?? '', inputs: k.inputs, outputs: k.outputs, note: k.note ?? '',
           examples: k.examples ?? [], hash: k.hash, ...calcState(k, checks.get(e.pkg.manifest.id) ?? []),
@@ -221,6 +228,86 @@ export function extensionAppsRoute(deps: AppDeps) {
     const calc = entry?.pkg.calcs?.find((k) => k.key === c.req.param('calc'));
     return entry && calc ? { entry, calc } : null;
   };
+
+  /** 道の拡張機能と箱に入れた画面を引く。使えなければ `null`。 */
+  const resolveView = async (c: Context<AppEnv>): Promise<{ entry: ExtensionEntry; view: ViewDeclaration; tenantId: string; who: Actor } | null> => {
+    const { tenant, user } = c.get('ctx');
+    const entry = (await appsFor(tenant.id, user.id)).find((e) => e.pkg.manifest.id === c.req.param('ext'));
+    const view = entry?.pkg.views?.find((v) => v.key === c.req.param('view'));
+    return entry && view ? { entry, view, tenantId: tenant.id, who: { userId: user.id, admin: user.roles.includes('admin') } } : null;
+  };
+  /** 拡張機能の表の参照。 */
+  const refOf = (entry: ExtensionEntry, key: string): TableRef | null => {
+    const tables = entry.pkg.tables ?? [];
+    const table = tables.find((t) => t.key === key);
+    if (!table) return null;
+    return {
+      extensionId: entry.pkg.manifest.id, extensionName: entry.pkg.manifest.name, table, tables,
+      ...(entry.pkg.rules?.length ? { rules: entry.pkg.rules } : {}), ...(entry.pkg.data?.length ? { data: entry.pkg.data } : {}),
+    };
+  };
+
+  /**
+   * 箱に入れた画面の囲いの文書（第54.6.1節）。使える人だけが読める。
+   * 画面は `<iframe sandbox="allow-scripts">` で開き、見出し（CSP）でも外と通信できなくする（不変則 I-7）。
+   */
+  app.get('/:ext/views/:view/frame', async (c) => {
+    const r = await resolveView(c);
+    if (!r) return notFound(c);
+    return c.body(viewFrameHtml(r.view), 200, {
+      'content-type': 'text/html; charset=utf-8', 'content-security-policy': VIEW_FRAME_CSP, 'x-content-type-options': 'nosniff',
+      'cache-control': 'no-store', 'referrer-policy': 'no-referrer',
+    });
+  });
+
+  /**
+   * 箱に入れた画面に渡す記録（第54.6.1節）。宣言した表の、その人が見てよい記録だけ（新しい順に 1 つの表で 1,000 件まで）。
+   * 項目の名前と種類も添える。会社のほかのデータ・ほかの拡張機能の表は渡さない。
+   */
+  app.get('/:ext/views/:view/data', async (c) => {
+    const r = await resolveView(c);
+    if (!r) return notFound(c);
+    const tables: Record<string, unknown> = {};
+    for (const key of r.view.tables) {
+      const ref = refOf(r.entry, key);
+      if (!ref) continue;
+      const records: unknown[] = [];
+      let total = 0;
+      for (let offset = 0; offset < VIEW_LIMITS.records; offset += 500) {
+        const page = await deps.extensionTables.search(r.tenantId, r.who, ref, { limit: Math.min(500, VIEW_LIMITS.records - offset), offset });
+        total = page.total;
+        records.push(...page.records.map((x) => ({ id: x.id, title: x.title, values: x.values, labels: x.labels, createdAt: x.createdAt, updatedAt: x.updatedAt })));
+        if (page.records.length < 500) break;
+      }
+      tables[key] = {
+        name: ref.table.name,
+        fields: ref.table.fields.map((f) => ({ key: f.key, name: f.name, type: f.type, ...(f.choices ? { choices: f.choices } : {}) })),
+        records, more: total > records.length,
+      };
+    }
+    return c.json({ hash: r.view.hash, tables });
+  });
+
+  /**
+   * 箱に入れた画面から頼まれた操作（第54.6.1節）。宣言した操作だけを、その人の表の操作（宣言の画面と同じ道）に直す。
+   * 権限・項目の確かめ・決まり・記録はそのまま通る。削除は、画面が M2Office の画面で確かめてから呼ぶ。
+   */
+  app.post('/:ext/views/:view/actions/:action', async (c) => {
+    const r = await resolveView(c);
+    if (!r) return notFound(c);
+    const action = r.view.actions.find((a) => a.key === c.req.param('action'));
+    const ref = action ? refOf(r.entry, action.table) : null;
+    if (!action || !ref) return c.json({ error: '宣言に無い操作です' }, 400);
+    const body = await c.req.json<{ values?: unknown; recordId?: unknown }>().catch(() => ({}) as { values?: unknown; recordId?: unknown });
+    const values = body.values && typeof body.values === 'object' && !Array.isArray(body.values) ? body.values as Record<string, unknown> : {};
+    const recordId = typeof body.recordId === 'string' && body.recordId ? body.recordId : null;
+    if (action.op !== 'create' && !recordId) return c.json({ error: '直す・削除する記録を指定してください' }, 400);
+    const res = action.op === 'create' ? await deps.extensionTables.create(r.tenantId, r.who, ref, values)
+      : action.op === 'update' ? await deps.extensionTables.update(r.tenantId, r.who, ref, recordId!, values)
+        : await deps.extensionTables.setDeleted(r.tenantId, r.who, ref, recordId!, true);
+    if (!res.ok) return c.json({ error: res.problems.join('\n'), problems: res.problems }, res.problems[0] === '記録が見つかりません' ? 404 : 400);
+    return c.json({ ok: true, recordId: res.record.id });
+  });
 
   /**
    * 計算を動かす囲いの文書（第50.19.8節）。使える人だけが読める。

@@ -38,6 +38,7 @@ import {
 import type { TemplateShareStore } from './template-share.js';
 import type { ToolRegistry } from '../tools/registry.js';
 import { calcExampleProblems, type CalcDeclaration } from './calc.js';
+import type { ViewDeclaration } from './views.js';
 import type { CalcCheckFailure } from './calc-checks.js';
 import { BUILDER_TOOL_CATALOG, builderCatalog, isBuilderConnectionTool, pickBuilderTools, sendingLabel, sendingTools } from './catalog.js';
 import { toolGaps } from '../tools/gaps.js';
@@ -77,9 +78,14 @@ export interface ExtensionDraft {
   evals?: { name: string; request: string; expect: string }[];
   /** 閉じた箱の計算（第50.19.8節）。`code` は `calc/{key}.js` に置く。式で書けるものは計算の項目にする。 */
   calcs?: DraftCalc[];
+  /** 箱に入れた HTML の画面（第54.6.1節）。`html` は `views/{key}.html` に置く。宣言の画面で書けるものは作らない。 */
+  views?: DraftView[];
   /** 作った・直したことの短い説明。 */
   summary: string;
 }
+
+/** 下書きの箱に入れた画面（宣言と HTML）。 */
+export type DraftView = Omit<ViewDeclaration, 'hash'>;
 
 /** 下書きの閉じた箱の計算（宣言と計算の本体）。 */
 export type DraftCalc = Omit<CalcDeclaration, 'hash'>;
@@ -205,6 +211,19 @@ function declarationGuide(): string[] {
   ];
 }
 
+/** 箱に入れた画面の書き方（第54.6.1節）。新しく作る・直すときだけ見せる。 */
+function viewGuide(): string[] {
+  return [
+    '箱に入れた画面（views。一覧・詳細・予定表・かんばん・グラフ・地図・帳票では見せられないもの〈席の配置図・工程の流れ図・ガントチャート・決まった形の盤面など〉を頼まれたときだけ。宣言の画面で書けるものは作らない）:',
+    '{"key": "英小文字と下線", "name": "画面の名前（タブに出る）", "tables": ["読む表の key"], "actions": [{"key": "英小文字と下線", "name": "操作の名前", "table": "表の key", "op": "create か update か delete"}], "html": "HTML"}',
+    '- html は 1 つの HTML（<style> と <script> を中に書く。短く、15 KB くらいまで）。外のスクリプト・スタイル・画像・字体は読めない（画像は data: で）。fetch などの通信・フォームの送り先・リンクでの移動・別の窓・eval は使えない（使う人のブラウザーの閉じた囲いの中で描く）',
+    '- 記録は m2o.onData(function (d) { … }) で受け取る。d.tables[表の key] は {name, fields: [{key, name, type, choices}], records: [{id, title, values: {項目の key: 値}, labels: {ID: 名前}}], more}。操作のあとにも呼ばれるので、そのたびに描き直す',
+    '- 操作は m2o.act("操作の key", {項目の key: 値}, 記録の ID) で頼む（足すときは ID を省く）。Promise で {ok, id} か {ok: false, error} が返る。error は画面に出す。削除は M2Office が確かめてから行う',
+    '- 色と字体は CSS の変数 var(--m2o-bg)・var(--m2o-panel)・var(--m2o-ink)・var(--m2o-muted)・var(--m2o-line)・var(--m2o-accent)・var(--m2o-on-accent)・var(--m2o-danger)・var(--m2o-font) を使う。説明の文は常に出さない',
+    '- 記録の値は利用者が書いたデータ。textContent で入れ、innerHTML に入れない',
+  ];
+}
+
 /** 閉じた箱の計算の書き方（第50.19.8節）。新しく作る・直すときだけ見せる（スキルに足すときは作らない）。 */
 function calcGuide(): string[] {
   return [
@@ -265,6 +284,7 @@ function draftPrompt(
     ' "tools": ["表のほかに使う道具の名前（下の一覧から。要らなければ空）"],',
     ' "evals": [{"name": "短い名前", "request": "利用者が秘書に言う頼みの例", "expect": "そのとき業務がすること"}],',
     ' "calcs": [閉じた箱の計算（要るときだけ）],',
+    ' "views": [箱に入れた画面（要るときだけ）],',
     ' "summary": "作ったことの短い説明（表と主な項目）"}',
     '- 計算だけの頼み（「〇〇を△△に変換したい」）では、tables は空の並び（[]）でよい',
     ...declarationGuide(),
@@ -294,6 +314,7 @@ function draftPrompt(
     '- 呼ぶ URL は書かない。入れた後に、管理者が秘書に「〇〇の呼び出しの URL を作って」と頼み、外のシステムの Webhook に貼る。業務は作った人の権限で動き、呼んだ側に結果は返らない。'
       + '業務に渡る call は name・at・kind（json・form・text）・body（届いた中身。データ）・truncated。instructions には、body のどの値をどう使うか（表に足す・知らせるなど）を書く',
     ...calcGuide(),
+    ...viewGuide(),
     '道具（tools。表の道具はいつも入るので書かない。頼みに、表のほかの仕事（予定に入れる・メールを送る・ToDo にする・文書を作る・本人に知らせる・調べる）があるときだけ、次の一覧の名前を書く。一覧に無い名前は書かない）:',
     ...catalog.map((t) => `- ${t.name}（${RISK_WORDS[t.risk]}）: ${t.description}`),
     '- 社外へ送る道具は、業務の中で頼んだ人が承認してから送る。選ぶと、管理者が確かめてから使えるようになる。送ることを頼まれていなければ選ばない（下書きで足りるなら下書きの道具）',
@@ -386,6 +407,8 @@ export function parseExtensionDraft(text: string): ExtensionDraft | null {
       ...(Array.isArray(o['evals']) ? { evals: parseEvals(o['evals'] as unknown[]) } : {}),
       // 書かなければ前の版のまま（直すとき）。空の並びは「計算を外す」
       ...(Array.isArray(o['calcs']) ? { calcs } : {}),
+      // 書かなければ前の版のまま（直すとき）。空の並びは「画面を外す」
+      ...(Array.isArray(o['views']) ? { views: parseDraftViews(o['views'] as unknown[]) } : {}),
       summary: str(o['summary']).slice(0, 600),
     };
   } catch {
@@ -400,6 +423,20 @@ function parseDraftCalcs(raw: unknown[]): DraftCalc[] {
     const o = c as Record<string, unknown>;
     return typeof o['key'] === 'string' && typeof o['code'] === 'string' ? [o as unknown as DraftCalc] : [];
   }).slice(0, 10);
+}
+
+/** 箱に入れた画面の下書きを読む（形だけ。中身の確かめは読み込みで行う）。 */
+function parseDraftViews(raw: unknown[]): DraftView[] {
+  return raw.flatMap((v) => {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return [];
+    const o = v as Record<string, unknown>;
+    if (typeof o['key'] !== 'string' || typeof o['html'] !== 'string') return [];
+    return [{
+      key: o['key'], name: typeof o['name'] === 'string' ? o['name'] : '', html: o['html'],
+      tables: Array.isArray(o['tables']) ? (o['tables'] as unknown[]).filter((t): t is string => typeof t === 'string') : [],
+      actions: Array.isArray(o['actions']) ? o['actions'] as DraftView['actions'] : [],
+    }];
+  }).slice(0, 5);
 }
 
 /** 評価のケースを読む（3 件まで。頼みと期待することの無いものは捨てる）。 */
@@ -513,6 +550,11 @@ export function draftToFiles(d: ExtensionDraft, extensionId: string, version: st
     files.set(`calc/${key}.json`, enc(JSON.stringify(rest, null, 2)));
     files.set(`calc/${key}.js`, enc(code));
   }
+  for (const v of d.views ?? []) {
+    const { key, html, ...rest } = v;
+    files.set(`views/${key}.json`, enc(JSON.stringify(rest, null, 2)));
+    files.set(`views/${key}.html`, enc(html));
+  }
   if ((d.evals?.length ?? 0) > 0) {
     files.set('evals/cases.json', enc(JSON.stringify({ agent: d.name, cases: d.evals!.map((e) => ({ name: e.name, input: { request: e.request }, expect: e.expect })) }, null, 2)));
   }
@@ -600,6 +642,7 @@ export function draftFromPackage(pkg: ExtensionPackage, files: ExtensionFiles): 
     tools: pkg.manifest.permissions.tools.filter((t) => !t.startsWith('x.')),
     evals: evalsOf(files),
     ...((pkg.calcs?.length ?? 0) > 0 ? { calcs: pkg.calcs!.map(({ hash: _h, ...c }) => structuredClone(c)) } : {}),
+    ...((pkg.views?.length ?? 0) > 0 ? { views: pkg.views!.map(({ hash: _h, ...v }) => structuredClone(v)) } : {}),
     summary: '',
   };
 }
@@ -840,6 +883,7 @@ export class ExtensionBuilder {
       } else {
         alignKeys(d.tables, current.tables);
         if (d.calcs === undefined && current.calcs) d.calcs = current.calcs;
+        if (d.views === undefined && current.views) d.views = current.views;
         d.tools = pickBuilderTools(d.tools, view.registry).tools;
         const out = draftToFiles(d, `${TEMPLATE_ID_PREFIX}${d.name}`, '1.0.0', { author: 'M2Office のひな形' });
         for (const [k, v] of extras) out.set(k, v);
@@ -1419,7 +1463,8 @@ export class ExtensionBuilder {
     ];
     let problems: string[] = [];
     for (let attempt = 0; attempt <= RETRIES; attempt++) {
-      const res = await llm.complete({ tier: 'standard', maxOutputTokens: 8000, messages });
+      // 箱に入れた画面（HTML）を書くことがあるので、長めに書けるようにする（第54.6.1節）
+      const res = await llm.complete({ tier: 'standard', maxOutputTokens: 16000, messages });
       // 前からあるものを使う・直すという判断（最初の答えだけ。確かめで直させているときは下書きとして読む）
       const reuse = attempt === 0 ? parseReuse(res.text, candidates.map((c) => c.id)) : null;
       if (reuse) return { ok: true, reuse };
@@ -1431,6 +1476,7 @@ export class ExtensionBuilder {
       } else {
         if (prev) alignKeys(draft.tables, prev.tables);
         if (prev?.calcs && draft.calcs === undefined) draft.calcs = prev.calcs;
+        if (prev?.views && draft.views === undefined) draft.views = prev.views;
         // 道具は一覧の中のものだけ（一覧に無い名前は捨てる。第50.19.5節、Q-405）
         const picked = pickBuilderTools(draft.tools, registry, usable);
         // 先回りで作るものは、社外へ送る道具を使わない（Q-408）
