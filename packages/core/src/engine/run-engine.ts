@@ -56,6 +56,7 @@ import type { MemoService } from '../memos/service.js';
 import type { ExtTableService } from '../extension-tables/service.js';
 import type { ExtensionBuilder } from '../extension-tables/builder.js';
 import type { MailEntrance } from '../extensions/mail-entrance.js';
+import type { ChatEntrance } from '../extensions/chat-entrance.js';
 import type { CounterpartService } from '../counterparts/counterparts.js';
 import type { InventoryService } from '../inventory/service.js';
 import type { InventoryBookings } from '../inventory/bookings.js';
@@ -189,6 +190,8 @@ export interface RunEngineDeps {
   extensionBuilder?: ExtensionBuilder;
   /** メールの窓口（第54.5.2節）。秘書に頼んで窓口を見る・名前を変えるのに使う。 */
   mailEntrance?: MailEntrance;
+  /** Chat の窓口（第54.5.4節）。無ければ `extensions.chat_windows` などは「準備がありません」と返す。 */
+  chatEntrance?: ChatEntrance;
   /** 知っている相手（第53.5節）。ツール `counterparts.*` に渡す（問い合わせの記録を使える人だけ）。 */
   counterparts?: CounterpartService;
   /**
@@ -1672,6 +1675,12 @@ export class RunEngine {
         mailWindows: {
           entrance: this.deps.mailEntrance,
           boxAddress: async () => (await this.deps.repo.getTenantSettings(run.tenantId)).inquiries.mailbox?.email ?? null,
+          actor: async () => ({ userId: requestedBy, admin: !!(await this.deps.repo.findUserById(run.tenantId, requestedBy))?.roles.includes('admin') }),
+        },
+      } : {}),
+      ...(this.deps.chatEntrance ? {
+        chatWindows: {
+          entrance: this.deps.chatEntrance,
           actor: async () => ({ userId: requestedBy, admin: !!(await this.deps.repo.findUserById(run.tenantId, requestedBy))?.roles.includes('admin') }),
         },
       } : {}),

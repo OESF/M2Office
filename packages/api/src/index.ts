@@ -172,7 +172,7 @@ app.route('/v1/hooks/line', lineHooksRoute(deps));
 const chatMockReplies = new MockChatReplySender();
 const chatGoogleReplies = new GoogleChatReplySender({ repo: deps.repo, box: deps.box });
 const chatBridge = new ChatSecretaryBridge({
-  repo: deps.repo, secretary: deps.secretary, store: deps.chatInbox, log: deps.log, debug: deps.debug,
+  repo: deps.repo, secretary: deps.secretary, store: deps.chatInbox, log: deps.log, debug: deps.debug, chatEntrance: deps.chatEntrance,
   senderFor: (tenantId) => (deps.connector.sourceFor(tenantId) === 'mock' ? chatMockReplies : chatGoogleReplies),
   appUrl: async (tenantId) => tenantAppUrl((await deps.repo.findTenantById(tenantId))?.subdomain ?? ''),
   agentNames: async (tenantId) => { const view = await deps.tenantView(tenantId); return (agentId) => view.agents.find((a) => a.id === agentId)?.name; },

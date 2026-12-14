@@ -853,7 +853,7 @@ function stateLabel(s: string): string {
 }
 
 function originLabel(o: string): string {
-  return ({ menu: 'メニュー', secretary: '秘書', schedule: '定時実行', api: 'API', rule: '決まり', mail: 'メール' } as Record<string, string>)[o] ?? o;
+  return ({ menu: 'メニュー', secretary: '秘書', schedule: '定時実行', api: 'API', rule: '決まり', mail: 'メール', chat: 'Chat' } as Record<string, string>)[o] ?? o;
 }
 
 const time = (iso: string) =>

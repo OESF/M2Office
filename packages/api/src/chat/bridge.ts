@@ -11,7 +11,7 @@
 
 import { randomUUID } from 'node:crypto';
 import {
-  ChatAppClients, chatReplyText, parseChatEvent, type ChatInboxStore, type Logger, type Repository, type Secretary, type WorkspaceConnector, type SecretBox,
+  ChatAppClients, chatReplyText, parseChatEvent, type ChatEntrance, type ChatInboxStore, type Logger, type Repository, type Secretary, type WorkspaceConnector, type SecretBox,
 } from '@m2office/core';
 import type { User } from '@m2office/shared';
 import { listLookups, rememberLookup } from '../secretary/lookups.js';
@@ -62,6 +62,8 @@ export interface ChatBridgeDeps {
   /** その会社の業務の名前を引く関数（拡張機能の業務を含む）。無ければ公式の業務の名前だけ。 */
   agentNames?(tenantId: string): Promise<(agentId: string) => string | undefined>;
   log: Logger;
+  /** Chat の窓口（第54.5.4節）。結びつけたスペースでの言及を、秘書を通さずに窓口の業務へ渡す。無ければすべて秘書。 */
+  chatEntrance?: Pick<ChatEntrance, 'take' | 'noteMention'>;
   /** デバッグモードの記録（仕様書 第20.4.1節）。 */
   debug?: { add(tenantId: string, userId: string, kind: 'secretary', title: string, detail?: unknown): void } | null;
 }
@@ -114,6 +116,29 @@ export class ChatSecretaryBridge {
     // 個別メッセージの場所を覚える（通知の控えも同じ場所に届く。第6.5.5.2.1節）
     if (msg.direct) await this.deps.repo.setChatDmSpace(tenantId, user.id, msg.space).catch(() => undefined);
     this.deps.debug?.add(tenantId, user.id, 'secretary', `Chat の依頼（${msg.direct ? '個別メッセージ' : 'スペースでの言及'}）: ${msg.text}`, { space: msg.space });
+    // スペースでの言及: 場所を覚え（窓口の結びつけに使う）、結びつけたスペースなら窓口の業務へ渡す（第54.5.4節）
+    if (!msg.direct && this.deps.chatEntrance) {
+      await this.deps.chatEntrance.noteMention(tenantId, user.id, msg.space, now).catch(() => undefined);
+      try {
+        const taken = await this.deps.chatEntrance.take(tenantId, msg, user, now);
+        if (taken) {
+          const base = (await this.deps.appUrl(tenantId)).replace(/\/+$/, '');
+          await sender.reply(tenantId, msg.space, chatReplyText(taken.text, taken.runId ? `${base}/runs/${encodeURIComponent(taken.runId)}` : null), where);
+          if (taken.runId) {
+            await this.deps.store.addPending({
+              tenantId, runId: taken.runId, userId: user.id, space: msg.space, thread: msg.thread, privateViewer: where.privateViewer,
+              request: msg.text, approvalTold: false, createdAt: now.toISOString(),
+            });
+          }
+          this.deps.debug?.add(tenantId, user.id, 'secretary', `Chat の窓口「${taken.window}」: ${taken.text}`);
+          return 'answered';
+        }
+      } catch (err) {
+        this.deps.log.warn('Chat の窓口で受けられませんでした', { tenantId, err });
+        await sender.reply(tenantId, msg.space, 'いまお答えできませんでした。少し後にもう一度頼んでください。', where).catch(() => false);
+        return 'failed';
+      }
+    }
     try {
       const reply = await this.deps.secretary.respond(tenantId, user.id, msg.text, undefined, { channel: 'chat' });
       const runId = reply.lookup?.runId && !reply.lookup.runId.startsWith('plan:') ? reply.lookup.runId : null;

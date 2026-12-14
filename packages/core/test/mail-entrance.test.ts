@@ -56,7 +56,7 @@ test('入口の宣言（kind mail）を読み、名前を確かめる', () => {
     'triggers/b.json': { kind: 'mail', name: 'b', address: '請求' },
     'triggers/c.json': { kind: 'mail', name: 'c', address: 'order' },
     'triggers/d.json': { kind: 'mail', name: 'd', address: 'order' },
-    'triggers/e.json': { kind: 'chat', name: 'e' },
+    'triggers/e.json': { kind: 'slack', name: 'e' },
   }), 'skill.x', ['x']);
   assert.ok(bad.problems.some((p) => p.includes('取っておく名前')));
   assert.ok(bad.problems.some((p) => p.includes('英小文字で始め')));

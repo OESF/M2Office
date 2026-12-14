@@ -42,8 +42,17 @@ export interface MailTrigger extends TriggerBase {
   external?: boolean;
 }
 
+/**
+ * Chat の窓口の入口（`"kind": "chat"`。第54.5.4節）。
+ *
+ * @remarks どのスペースで受けるかは宣言に書かない。管理者が、使いたいスペースで Chat アプリに頼んで結びつける（Q-471）
+ */
+export interface ChatTrigger extends TriggerBase {
+  kind: 'chat';
+}
+
 /** 入口（`triggers/{鍵}.json`）。 */
-export type TriggerDeclaration = TimeTrigger | MailTrigger;
+export type TriggerDeclaration = TimeTrigger | MailTrigger | ChatTrigger;
 
 /**
  * 窓口のアドレスの名前の形（英小文字で始まり、英小文字・数字・ハイフンで 2〜30 字）。
@@ -104,7 +113,13 @@ export function readTriggers(files: Map<string, string>, extensionId: string, ag
       triggers.push({ key, name, kind: 'mail', address, agent: `${extensionId}:${local}`, ...(raw['external'] === true ? { external: true } : {}) });
       continue;
     }
-    if (kind !== 'time') { p('kind は time（時刻）か mail（メールの窓口）です'); continue; }
+    if (kind === 'chat') {
+      if (triggers.some((t) => t.kind === 'chat' && t.name === name)) { p(`name の ${name} は、ほかの Chat の窓口で使っています`); continue; }
+      if (!name || !local || !agentIds.includes(local)) continue;
+      triggers.push({ key, name, kind: 'chat', agent: `${extensionId}:${local}` });
+      continue;
+    }
+    if (kind !== 'time') { p('kind は time（時刻）・mail（メールの窓口）・chat（Chat の窓口）のどれかです'); continue; }
     const when = raw['when'] && typeof raw['when'] === 'object' ? raw['when'] as Record<string, unknown> : null;
     const rule = when ? ruleOf(when, p) : (p('when（いつ始めるか）を書いてください'), null);
     const request = typeof raw['request'] === 'string' ? raw['request'].trim() : '';

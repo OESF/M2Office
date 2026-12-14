@@ -14,6 +14,7 @@ import type { LlmProvider } from '../llm/provider.js';
 import type { Tool, ToolContext } from '../tools/registry.js';
 import type { ExtensionBuilder } from './builder.js';
 import type { MailEntrance } from '../extensions/mail-entrance.js';
+import type { ChatEntrance } from '../extensions/chat-entrance.js';
 import type { Actor } from './service.js';
 
 /** ツールが使う、作る処理・推論・頼んだ人。 */
@@ -340,8 +341,84 @@ export const extensionsRenameMailWindow: Tool = {
   },
 };
 
+/** Chat の窓口のツールに渡すもの（第54.5.4節）。 */
+export interface ChatWindowToolContext {
+  entrance: ChatEntrance;
+  actor(): Promise<Actor>;
+}
+
+/**
+ * 会社の Chat の窓口と、結びつけたスペースの数を見る。
+ *
+ * @remarks 危険度: `read`。窓口の名前・業務・結びつけたスペースの数だけを返す。スペースの ID と発言は返さない
+ */
+export const extensionsChatWindows: Tool = {
+  name: 'extensions.chat_windows',
+  risk: 'read',
+  activityLabel: 'Chat の窓口を見ています',
+  helpText: '会社の Chat の窓口（スペースで頼むと決まった業務が動くもの）を見ます',
+  description: '会社の Chat の窓口の一覧を返す。name（窓口の名前）・extension（拡張機能）・active（使えるか）・spaces（結びつけたスペースの数）。'
+    + 'spaces が 0 の窓口は、管理者が使いたいスペースで Chat アプリに言及して「このスペースを〇〇の窓口にして」と頼めば結びつくと伝える。'
+    + '結びつけたスペースでアプリに言及した頼みは、秘書ではなくその業務に届き、答えは頼んだ人にだけ見えると伝える',
+  args: { properties: {} },
+  async invoke(_args, ctx) {
+    const c = ctx.chatWindows;
+    if (!c) return { ok: false, reason: 'Chat の窓口の準備がありません' };
+    const windows = await c.entrance.windows(ctx.tenantId);
+    return { ok: true, windows: windows.map((w) => ({ name: w.name, extension: w.extensionName, active: w.active, spaces: w.spaces.length })) };
+  },
+};
+
+/**
+ * Chat の窓口を、頼んだ管理者が直近に言及したスペースに結びつける（Q-471）。
+ *
+ * @remarks 危険度: `write-internal`。会社の中のスペースと窓口を結びつけるだけ。結びつけ先は Chat で頼まれたスペースそのもので、名前からは探さない
+ */
+export const extensionsBindChatWindow: Tool = {
+  name: 'extensions.bind_chat_window',
+  risk: 'write-internal',
+  activityLabel: 'Chat の窓口をスペースに結びつけています',
+  helpText: 'Chat のスペースを、拡張機能の窓口に結びつけます（管理者だけ。そのスペースで頼みます）',
+  description: '管理者が Chat のスペースで「このスペースを〇〇の窓口にして」と頼んだときに、window（窓口の名前・拡張機能の名前）をそのスペースに結びつける。'
+    + '結びつけ先は、頼んだ人が直近に Chat アプリに言及したスペース（名前で探さない）。画面で頼まれたときは結びつけられないので、使いたいスペースで頼むよう伝える。'
+    + 'ok が真なら、これからそのスペースでアプリに言及した頼みは「〇〇」の業務に届き、答えは頼んだ人にだけ見えると伝える。ok が false なら reason と choices を伝える',
+  args: {
+    properties: { window: { type: 'string', description: '結びつける窓口（窓口の名前か拡張機能の名前）' } },
+    required: ['window'],
+  },
+  async invoke(args, ctx) {
+    const c = ctx.chatWindows;
+    if (!c) return { ok: false, reason: 'Chat の窓口の準備がありません' };
+    return c.entrance.bind(ctx.tenantId, await c.actor(), str(args['window']));
+  },
+};
+
+/**
+ * Chat の窓口の結びつけを外す（管理者だけ）。
+ *
+ * @remarks 危険度: `write-internal`。結びつけを外すだけ。外したスペースでの言及は、これまでどおり秘書が受ける
+ */
+export const extensionsUnbindChatWindow: Tool = {
+  name: 'extensions.unbind_chat_window',
+  risk: 'write-internal',
+  activityLabel: 'Chat の窓口を外しています',
+  helpText: 'Chat の窓口の、スペースへの結びつけを外します（管理者だけ）',
+  description: 'window（窓口の名前・拡張機能の名前）の、すべてのスペースへの結びつけを外す。外したスペースでアプリに言及した頼みは、これまでどおり秘書が受けると伝える。'
+    + 'ok が false なら reason と choices を伝える',
+  args: {
+    properties: { window: { type: 'string', description: '外す窓口（窓口の名前か拡張機能の名前）' } },
+    required: ['window'],
+  },
+  async invoke(args, ctx) {
+    const c = ctx.chatWindows;
+    if (!c) return { ok: false, reason: 'Chat の窓口の準備がありません' };
+    return c.entrance.unbind(ctx.tenantId, await c.actor(), str(args['window']));
+  },
+};
+
 /** 拡張機能を作る業務のツール。 */
 export const EXTENSION_BUILDER_TOOLS: Tool[] = [
   extensionsBuild, extensionsRevise, extensionsListOwn, extensionsShare, extensionsRollback, extensionsRestore,
   extensionsExport, extensionsShareTemplate, extensionsImportUrl, extensionsMailWindows, extensionsRenameMailWindow,
+  extensionsChatWindows, extensionsBindChatWindow, extensionsUnbindChatWindow,
 ];

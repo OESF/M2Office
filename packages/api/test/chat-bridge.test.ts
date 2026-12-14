@@ -17,7 +17,7 @@ const USERS = [
   { id: 'u2', tenantId: 't1', email: 'suzuki@a.example.jp', displayName: '鈴木', roles: ['member'], status: 'active' },
 ];
 
-function setup(reply: { text: string; lookup?: { runId: string; request: string } } = { text: '10 時から定例です。' }) {
+function setup(reply: { text: string; lookup?: { runId: string; request: string } } = { text: '10 時から定例です。' }, chatEntrance?: ConstructorParameters<typeof ChatSecretaryBridge>[0]['chatEntrance']) {
   const store = new MemoryChatInboxStore();
   const sender = new MockChatReplySender();
   const asked: { userId: string; message: string; channel?: string }[] = [];
@@ -43,7 +43,7 @@ function setup(reply: { text: string; lookup?: { runId: string; request: string 
     appendConversation: async (c: { message: string }) => { conversations.push(c); },
   } as unknown as Repository;
   const bridge = new ChatSecretaryBridge({
-    repo, store, log: silentLogger, senderFor: () => sender, appUrl: async () => 'https://a.m2office.example',
+    repo, store, log: silentLogger, senderFor: () => sender, appUrl: async () => 'https://a.m2office.example', ...(chatEntrance ? { chatEntrance } : {}),
     secretary: { respond: async (_t: string, userId: string, message: string, _f?: unknown, opts?: { channel?: 'chat' }) => {
       asked.push({ userId, message, channel: opts?.channel });
       return { layer: 'direct', evidence: [], tokensUsed: 0, ...reply };
@@ -107,4 +107,29 @@ test('後ろへ回した依頼: 終わったら同じ場所に結果を返し、
   assert.ok(s.claimed.has('r1'), '伝えたと記録する（画面では重ねて伝えない）');
   assert.equal(s.conversations.length, 1, '伝えた結果を会話の記録に残す');
   assert.equal((await s.store.listPending('t1')).length, 0);
+});
+
+test('Chat の窓口: 結びつけたスペースの言及は秘書を通さず窓口の業務へ渡し、本人にだけ見える形で受け付けを返す。場所を覚える（第54.5.4節）', async () => {
+  const noted: string[] = [];
+  const taken: { space: string; text: string; userId: string }[] = [];
+  const entrance = {
+    noteMention: async (_t: string, userId: string, space: string) => { noted.push(`${userId}:${space}`); },
+    take: async (_t: string, msg: { space: string; text: string }, user: { id: string }) => {
+      if (msg.space !== 'spaces/KEIHI') return null;
+      taken.push({ space: msg.space, text: msg.text, userId: user.id });
+      return { text: '「経費」で受け付けました。終わったらここでお知らせします。', runId: 'r-keihi', window: '経費' };
+    },
+  };
+  const s = setup(undefined, entrance as never);
+  assert.equal(await s.bridge.handle('t1', event({ space: 'spaces/KEIHI', dm: false, name: 'spaces/KEIHI/messages/k1', text: 'タクシー代 2300 円' })), 'answered');
+  assert.equal(s.asked.length, 0, '秘書には渡さない');
+  assert.deepEqual(taken, [{ space: 'spaces/KEIHI', text: 'タクシー代 2300 円', userId: 'u1' }]);
+  assert.equal(s.sender.outbox[0]!.privateViewer, 'users/111', '本人にだけ見える');
+  assert.match(s.sender.outbox[0]!.text, /「経費」で受け付けました/);
+  assert.equal((await s.store.listPending('t1'))[0]?.runId, 'r-keihi', '終わったら同じ場所に返す');
+  // 結びつけていないスペースと個別メッセージは秘書
+  assert.equal(await s.bridge.handle('t1', event({ space: 'spaces/ROOM', dm: false, name: 'spaces/ROOM/messages/r1' })), 'answered');
+  assert.equal(await s.bridge.handle('t1', event({ name: 'spaces/DM1/messages/d1' })), 'answered');
+  assert.equal(s.asked.length, 2);
+  assert.deepEqual(noted, ['u1:spaces/KEIHI', 'u1:spaces/ROOM'], 'スペースでの言及の場所だけを覚える');
 });
