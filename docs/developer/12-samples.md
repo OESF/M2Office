@@ -11,7 +11,7 @@
 | 長い文書を、資料を見ながら確かめる | 契約書チェック |
 | 本体の業務と同じ動きを、ロールで書く | スライドの作成（見本） |
 | 外のサービス（MCP サーバ）につなぐ | リポジトリ調査（DeepWiki） |
-| 表で記録を持ち、知らせる | 台帳のひな形（7 つ） |
+| 表で記録を持ち、知らせる（第14章） | 台帳のひな形（7 つ） |
 | メールの窓口で社外の人を受ける | 問い合わせの窓口係 |
 | 表・決まり・入口・画面・設定をひととおり | 予約の受付（全部入り） |
 | 式で書けない計算 | 色の計算 |
@@ -49,7 +49,7 @@
 |---|---|---|---|
 | 週報の下書き | [examples/extensions/weekly-report](../../examples/extensions/weekly-report/) | 内蔵の道具を組み合わせた実務の業務（第6章） | 予定・メール・ToDo を読む道具を並べ、下書きを作るところで止める。社外には送らない |
 | 予約の受付（全部入り） | [examples/extensions/reservation-desk](../../examples/extensions/reservation-desk/) | クルーが持てるものをひととおり（第10.6節） | 表（`tables/`）・決まり（`rules/`）・朝の時刻の入口とフォームの入口（`triggers/`）・箱に入れた週の画面（`views/`）・会社ごとの設定（`settings.json`）・評価のケース |
-| 色の計算 | [examples/extensions/color-lab](../../examples/extensions/color-lab/) | 式で書けない計算を、閉じた箱で動かす（第5章） | `calc/*.json`（宣言と、答えの分かっている見本）と `calc/*.js`（`calculate(input, data)`）。見本の答えの出どころを書く |
+| 色の計算 | [examples/extensions/color-lab](../../examples/extensions/color-lab/) | 式で書けない計算を、閉じた箱で動かす（第14.7節） | `calc/*.json`（宣言と、答えの分かっている見本）と `calc/*.js`（`calculate(input, data)`）。見本の答えの出どころを書く |
 
 ## 12.5 見本を自分のクルーの出発点にする
 

@@ -116,11 +116,12 @@ def convert(name, text, first_heading):
 def fix_images(line):
     """図（`![説明](images/名前.svg)`）を、置き場の絶対パスにする（印刷用 HTML は別の場所で作るため。仕様書 第23.8.16節「図」）。"""
     def repl(m):
-        path = os.path.join(DOC_DIR, m.group(2))
+        path = os.path.normpath(os.path.join(DOC_DIR, m.group(2)))
         if not os.path.exists(path):
             sys.exit(f'図がありません: {os.path.relpath(path, ROOT)}')
         return f'![{m.group(1)}](file://{path})'
-    return re.sub(r'!\[([^\]]*)\]\((images/[^)\s]+)\)', repl, line)
+    # ほかのマニュアルの図（`../ops-manual/images/…`）も、同じ 1 枚を使う（図を写して食い違わせない）
+    return re.sub(r'!\[([^\]]*)\]\(((?:\.\./[a-z-]+/)?images/[^)\s]+)\)', repl, line)
 
 
 def fix_links(line):

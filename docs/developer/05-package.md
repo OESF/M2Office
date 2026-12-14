@@ -10,6 +10,8 @@ JSON で書く形（`manifest.json`＋`agents/*.json`）は第 0.131.0 版で廃
   ROLE.md              必須。ロール。スキル（SKILL.md）と同じ書き方。SKILL.md の名前のままでも読む
   HELP.md              任意。利用者向けの説明
   connectors/*.json    任意。外部のサービス（MCP サーバ）をつなぐコネクタの宣言（第7章）
+  tables/・screens/・rules/  任意。表・画面・決まり（記録を持つクルー。第14章）
+  data/・calc/         任意。基準のデータと、式で書けない計算（第14.5節・第14.7節）
   reference.md など    任意。本文から参照する補助のファイル（Markdown・テキスト。合計 50 万字まで）
   evals/*.json         任意。評価のケース（入力と期待する結果）
   triggers/*.json      任意。入口（決まった時刻・メールの窓口・Chat の窓口・Web のフォーム・外からの呼び出しで業務を始める。5.7〜5.11）

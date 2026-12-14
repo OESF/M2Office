@@ -1,0 +1,179 @@
+<svg viewBox="0 0 960 730" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="t d">
+  <title id="t">M2Office の作り ― パッケージとつながり</title>
+  <desc id="d">使う人のブラウザーでは画面（packages/web）と、切り離した枠（閉じた箱の計算・HTML の画面）が動く。画面・外のアプリ・入口・運営者は、どれも API を通る。サーバーでは API（packages/api、Hono）、運営の API と申し込みの口（クラウド版だけ）、ワーカー（packages/worker）が動き、どれも中核（packages/core。秘書・実行エンジンと承認・道具・クルーの読み込み・表と決まり・推論の口・接続・知識と記憶）を呼ぶ。中核は HTTP を持たず、共有（packages/shared。型・定数・文言）だけに頼る。中核は PostgreSQL 17（会社ごとに行の権限で分ける）とファイルの置き場に書き、Google・AI の推論・M2Office の外で動く MCP のサーバー・Chat や LINE などにつながる。</desc>
+  <!-- 開発者マニュアル 第15章の図（仕様書 第20.5節 パッケージの依存の向き）。スクリプトと外の読み込みは使わない -->
+  <style>
+    svg { --fg: #1d2430; --muted: #5a6475; --line: #c9cfd8; --surface: #ffffff; --ext: #eef0f3;
+      --web: #b4512d; --web-soft: #fbece5; --api: #a3650c; --api-soft: #fbf0dc;
+      --core: #1f6f68; --core-soft: #e3f3f0; --shared: #2b63a8; --shared-soft: #e5eefa;
+      --db: #4f46a5; --db-soft: #ecebfb; --guard: #9c2f6b; --guard-soft: #f8e6f0; }
+    @media (prefers-color-scheme: dark) {
+      svg { --fg: #e6e9ee; --muted: #9aa3b2; --line: #3a4252; --surface: #1a1f28; --ext: #232a35;
+        --web: #f0a083; --web-soft: #3a2219; --api: #f2bd62; --api-soft: #3a2a10;
+        --core: #7fd3c7; --core-soft: #15302c; --shared: #8db8f0; --shared-soft: #172a44;
+        --db: #b3adf2; --db-soft: #25224a; --guard: #ec9ac5; --guard-soft: #3a1830; }
+    }
+    text { font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Noto Sans JP", sans-serif; fill: var(--fg); }
+    .ttl { font-size: 14px; font-weight: 700; }
+    .sm { font-size: 12.5px; font-weight: 700; }
+    .sub { font-size: 11.5px; fill: var(--muted); }
+    .lbl { font-size: 12px; fill: var(--muted); font-weight: 700; }
+    .mono { font-family: Menlo, Consolas, "DejaVu Sans Mono", monospace; font-size: 11px; fill: var(--muted); }
+    rect { stroke-width: 1.2; }
+    .b-out { fill: var(--surface); stroke: var(--line); }
+    .b-ext { fill: var(--ext); stroke: var(--line); }
+    .b-web { fill: var(--web-soft); stroke: var(--web); }
+    .b-web-in { fill: var(--surface); stroke: var(--web); }
+    .b-api { fill: var(--api-soft); stroke: var(--api); }
+    .b-core { fill: var(--core-soft); stroke: var(--core); stroke-width: 1.6; }
+    .b-core-in { fill: var(--surface); stroke: var(--core); }
+    .b-shared { fill: var(--shared-soft); stroke: var(--shared); }
+    .b-db { fill: var(--db-soft); stroke: var(--db); }
+    .b-guard { fill: var(--guard-soft); stroke: var(--guard); }
+    .frame { fill: none; stroke: var(--muted); stroke-width: 1.4; stroke-dasharray: 7 5; }
+    line { fill: none; }
+    .a { stroke: var(--muted); stroke-width: 1.4; }
+    .a-core { stroke: var(--core); stroke-width: 1.6; }
+    .a-db { stroke: var(--db); stroke-width: 1.8; }
+    .h { fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .h-a { stroke: var(--muted); } .h-core { stroke: var(--core); } .h-db { stroke: var(--db); }
+  </style>
+  <defs>
+    <marker id="m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="h h-a" d="M2 1L8 5L2 9"/></marker>
+    <marker id="mc" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="h h-core" d="M2 1L8 5L2 9"/></marker>
+    <marker id="md" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="h h-db" d="M2 1L8 5L2 9"/></marker>
+  </defs>
+
+  <!-- ブラウザー -->
+  <rect class="b-web" x="20" y="18" width="430" height="100" rx="10"/>
+  <text class="ttl" x="235" y="40" text-anchor="middle">使う人のブラウザー</text>
+  <rect class="b-web-in" x="34" y="52" width="196" height="54" rx="6"/>
+  <text class="sm" x="132" y="74" text-anchor="middle">画面 ― packages/web</text>
+  <text class="sub" x="132" y="94" text-anchor="middle">React の SPA。API だけを呼ぶ</text>
+  <rect class="b-web-in" x="240" y="52" width="196" height="54" rx="6"/>
+  <text class="sm" x="338" y="74" text-anchor="middle">切り離した枠</text>
+  <text class="sub" x="338" y="94" text-anchor="middle">閉じた箱の計算・HTML の画面</text>
+
+  <rect class="b-ext" x="470" y="18" width="230" height="100" rx="10"/>
+  <text class="ttl" x="585" y="44" text-anchor="middle">外のアプリ・入口</text>
+  <text class="sub" x="585" y="66" text-anchor="middle">公開 API（/v1）・フォーム</text>
+  <text class="sub" x="585" y="86" text-anchor="middle">外からの呼び出し・メール・Chat</text>
+
+  <rect class="b-ext" x="720" y="18" width="220" height="100" rx="10"/>
+  <text class="ttl" x="830" y="44" text-anchor="middle">運営者（クラウド版）</text>
+  <text class="sub" x="830" y="66" text-anchor="middle">マスター管理画面</text>
+  <text class="sub" x="830" y="86" text-anchor="middle">VPN を通る</text>
+
+  <line class="a" x1="132" y1="120" x2="132" y2="176" marker-end="url(#m)"/>
+  <text class="lbl" x="140" y="150">HTTPS</text>
+  <line class="a" x1="585" y1="120" x2="300" y2="176" marker-end="url(#m)"/>
+  <line class="a" x1="830" y1="120" x2="830" y2="140"/>
+  <line class="a" x1="830" y1="140" x2="445" y2="140"/>
+  <line class="a" x1="445" y1="140" x2="445" y2="176" marker-end="url(#m)"/>
+
+  <!-- サーバー -->
+  <rect class="frame" x="20" y="152" width="700" height="420" rx="18"/>
+  <text class="lbl" x="700" y="168" text-anchor="end">サーバー（Node.js）</text>
+
+  <rect class="b-api" x="40" y="178" width="300" height="78" rx="8"/>
+  <text class="ttl" x="190" y="202" text-anchor="middle">API ― packages/api</text>
+  <text class="sub" x="190" y="222" text-anchor="middle">Hono・3101。ログイン・権限・会社の特定</text>
+  <text class="sub" x="190" y="240" text-anchor="middle">画面も外のアプリも、同じ API を通る</text>
+
+  <rect class="b-api" x="356" y="178" width="178" height="78" rx="8"/>
+  <text class="sm" x="445" y="202" text-anchor="middle">運営の API・申し込み</text>
+  <text class="sub" x="445" y="222" text-anchor="middle">3102・3103</text>
+  <text class="sub" x="445" y="240" text-anchor="middle">クラウド版だけ</text>
+
+  <rect class="b-api" x="550" y="178" width="150" height="78" rx="8"/>
+  <text class="ttl" x="625" y="202" text-anchor="middle">ワーカー</text>
+  <text class="sub" x="625" y="222" text-anchor="middle">packages/worker</text>
+  <text class="sub" x="625" y="240" text-anchor="middle">ジョブ・見回り・定期</text>
+
+  <line class="a-core" x1="190" y1="258" x2="190" y2="290" marker-end="url(#mc)"/>
+  <line class="a-core" x1="445" y1="258" x2="445" y2="290" marker-end="url(#mc)"/>
+  <line class="a-core" x1="625" y1="258" x2="625" y2="290" marker-end="url(#mc)"/>
+  <text class="lbl" x="198" y="280">呼ぶ</text>
+
+  <!-- 中核 -->
+  <rect class="b-core" x="40" y="292" width="660" height="178" rx="10"/>
+  <text class="ttl" x="370" y="316" text-anchor="middle">中核 ― packages/core（HTTP・画面を持たない）</text>
+  <rect class="b-core-in" x="54" y="330" width="152" height="56" rx="6"/>
+  <text class="sm" x="130" y="352" text-anchor="middle">秘書</text>
+  <text class="sub" x="130" y="372" text-anchor="middle">頼みを受けて振り分け</text>
+  <rect class="b-core-in" x="214" y="330" width="152" height="56" rx="6"/>
+  <text class="sm" x="290" y="352" text-anchor="middle">実行エンジン・承認</text>
+  <text class="sub" x="290" y="372" text-anchor="middle">止めて再開する</text>
+  <rect class="b-core-in" x="374" y="330" width="152" height="56" rx="6"/>
+  <text class="sm" x="450" y="352" text-anchor="middle">道具</text>
+  <text class="sub" x="450" y="372" text-anchor="middle">危険度と権限</text>
+  <rect class="b-core-in" x="534" y="330" width="152" height="56" rx="6"/>
+  <text class="sm" x="610" y="352" text-anchor="middle">クルーの読み込み</text>
+  <text class="sub" x="610" y="372" text-anchor="middle">ROLE.md・当て直し</text>
+  <rect class="b-core-in" x="54" y="398" width="152" height="56" rx="6"/>
+  <text class="sm" x="130" y="420" text-anchor="middle">表・決まり・計算</text>
+  <text class="sub" x="130" y="440" text-anchor="middle">宣言を読んで動かす</text>
+  <rect class="b-core-in" x="214" y="398" width="152" height="56" rx="6"/>
+  <text class="sm" x="290" y="420" text-anchor="middle">推論の口（LLM）</text>
+  <text class="sub" x="290" y="440" text-anchor="middle">Gemini・ローカル AI</text>
+  <rect class="b-core-in" x="374" y="398" width="152" height="56" rx="6"/>
+  <text class="sm" x="450" y="420" text-anchor="middle">接続</text>
+  <text class="sub" x="450" y="440" text-anchor="middle">Google・MCP・Chat</text>
+  <rect class="b-core-in" x="534" y="398" width="152" height="56" rx="6"/>
+  <text class="sm" x="610" y="420" text-anchor="middle">知識・記憶</text>
+  <text class="sub" x="610" y="440" text-anchor="middle">意味の検索</text>
+
+  <line class="a" x1="370" y1="472" x2="370" y2="494" marker-end="url(#m)"/>
+
+  <!-- 共有 -->
+  <rect class="b-shared" x="40" y="496" width="660" height="56" rx="8"/>
+  <text class="ttl" x="370" y="519" text-anchor="middle">共有 ― packages/shared</text>
+  <text class="sub" x="370" y="540" text-anchor="middle">型・定数・文言・道の決まり。画面・API・ワーカー・中核が使う（処理は置かない）</text>
+
+  <!-- 外のサービス -->
+  <rect class="b-ext" x="750" y="172" width="190" height="62" rx="8"/>
+  <text class="sm" x="845" y="196" text-anchor="middle">Google</text>
+  <text class="sub" x="845" y="216" text-anchor="middle">ログイン・Workspace・Chat</text>
+  <rect class="b-ext" x="750" y="248" width="190" height="62" rx="8"/>
+  <text class="sm" x="845" y="272" text-anchor="middle">AI の推論</text>
+  <text class="sub" x="845" y="292" text-anchor="middle">Gemini・ローカル AI</text>
+  <rect class="b-ext" x="750" y="324" width="190" height="80" rx="8"/>
+  <text class="sm" x="845" y="348" text-anchor="middle">MCP のサーバー</text>
+  <text class="sub" x="845" y="368" text-anchor="middle">M2Office の外で動く</text>
+  <text class="sub" x="845" y="388" text-anchor="middle">HTTP でつなぐ</text>
+  <rect class="b-ext" x="750" y="418" width="190" height="62" rx="8"/>
+  <text class="sm" x="845" y="442" text-anchor="middle">Slack・LINE など</text>
+  <text class="sub" x="845" y="462" text-anchor="middle">入口と知らせ</text>
+  <line class="a" x1="702" y1="420" x2="722" y2="420"/>
+  <line class="a" x1="722" y1="203" x2="722" y2="449"/>
+  <line class="a" x1="722" y1="203" x2="746" y2="203" marker-end="url(#m)"/>
+  <line class="a" x1="722" y1="279" x2="746" y2="279" marker-end="url(#m)"/>
+  <line class="a" x1="722" y1="364" x2="746" y2="364" marker-end="url(#m)"/>
+  <line class="a" x1="722" y1="449" x2="746" y2="449" marker-end="url(#m)"/>
+
+  <!-- データ -->
+  <line class="a-db" x1="40" y1="400" x2="30" y2="400"/>
+  <line class="a-db" x1="30" y1="400" x2="30" y2="594" marker-end="url(#md)"/>
+  <line class="a-db" x1="700" y1="462" x2="710" y2="462"/>
+  <line class="a-db" x1="710" y1="462" x2="710" y2="594" marker-end="url(#md)"/>
+  <rect class="b-db" x="20" y="596" width="460" height="92" rx="10"/>
+  <text class="ttl" x="250" y="620" text-anchor="middle">PostgreSQL 17 ＋ pgvector</text>
+  <text class="sub" x="250" y="642" text-anchor="middle">会社ごとに行の権限（RLS）で分ける</text>
+  <text class="sub" x="250" y="662" text-anchor="middle">アプリの接続（m2office_app）は RLS を迂回できない</text>
+  <rect class="b-db" x="500" y="596" width="220" height="92" rx="10"/>
+  <text class="ttl" x="610" y="620" text-anchor="middle">ファイルの置き場</text>
+  <text class="sub" x="610" y="642" text-anchor="middle">会社が入れたファイル</text>
+  <text class="sub" x="610" y="662" text-anchor="middle">会社ごとに分ける</text>
+
+  <!-- 依存の向き -->
+  <rect class="b-guard" x="740" y="508" width="200" height="180" rx="10"/>
+  <text class="sm" x="840" y="532" text-anchor="middle">守る向き</text>
+  <text class="sub" x="840" y="556" text-anchor="middle">画面 → API だけ</text>
+  <text class="sub" x="840" y="576" text-anchor="middle">（データベースに触れない）</text>
+  <text class="sub" x="840" y="600" text-anchor="middle">API・ワーカー → 中核</text>
+  <text class="sub" x="840" y="620" text-anchor="middle">中核 → 共有</text>
+  <text class="sub" x="840" y="644" text-anchor="middle">中核に HTTP を入れない</text>
+  <text class="sub" x="840" y="668" text-anchor="middle">第三者のコードを中で動かさない</text>
+
+  <text class="sub" x="480" y="716" text-anchor="middle">クルーはプログラムではなく宣言。中核が読み、道具と境界の内側で動かす</text>
+</svg>

@@ -1,0 +1,165 @@
+<svg viewBox="0 0 960 780" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="t d">
+  <title id="t">M2Office の全体のたとえ ― 船団</title>
+  <desc id="d">いちばん上にキャプテン（使う人・お客さま）がいて、クルーの入り切り・権限・承認で船団全体を安全に一括で制御する。船団の中では、セクレタリー（秘書）がキャプテンの頼みを受けて報告し、自分だけでこなせない仕事をワーカーに頼む。ワーカーは、はじめから乗っている組み込みの業務（本体の業務と拡張機能）と、新しく乗せたクルー（公式・自社・コミュニティ。それぞれロールを持つ）を動かす。業務とクルーは道具を使い、すべては境界（社外への送信とお金の確定は承認、会社ごとにデータを分ける、外の文書を指示にしない、第三者のプログラムを中で動かさない）の内側で動く。外の人からの頼みは入口から届き、道具は外のサービスにつながる。</desc>
+  <!-- 開発者マニュアル 第1.2節の図（仕様書 第12.1.2節「全体のたとえ」）。画面のヘルプでも <img> で出せるよう、スクリプトと外の読み込みは使わない -->
+  <style>
+    svg { --fg: #1d2430; --muted: #5a6475; --line: #c9cfd8; --surface: #ffffff; --ext: #eef0f3;
+      --cap: #a3650c; --cap-soft: #fbf0dc; --sec: #1f6f68; --sec-soft: #e3f3f0;
+      --work: #2b63a8; --work-soft: #e5eefa; --built: #b4512d; --built-soft: #fbece5;
+      --crew: #4f46a5; --crew-soft: #ecebfb; --guard: #9c2f6b; --guard-soft: #f8e6f0; }
+    @media (prefers-color-scheme: dark) {
+      svg { --fg: #e6e9ee; --muted: #9aa3b2; --line: #3a4252; --surface: #1a1f28; --ext: #232a35;
+        --cap: #f2bd62; --cap-soft: #3a2a10; --sec: #7fd3c7; --sec-soft: #15302c;
+        --work: #8db8f0; --work-soft: #172a44; --built: #f0a083; --built-soft: #3a2219;
+        --crew: #b3adf2; --crew-soft: #25224a; --guard: #ec9ac5; --guard-soft: #3a1830; }
+    }
+    text { font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Noto Sans JP", sans-serif; fill: var(--fg); }
+    .ttl { font-size: 15px; font-weight: 700; }
+    .sm { font-size: 13px; font-weight: 700; }
+    .sub { font-size: 12px; fill: var(--muted); }
+    .lbl { font-size: 12px; fill: var(--muted); font-weight: 700; }
+    .mono { font-family: Menlo, Consolas, "DejaVu Sans Mono", monospace; font-size: 11px; fill: var(--muted); }
+    rect { stroke-width: 1.2; }
+    .b-out { fill: var(--surface); stroke: var(--line); }
+    .b-ext { fill: var(--ext); stroke: var(--line); }
+    .b-cap { fill: var(--cap-soft); stroke: var(--cap); stroke-width: 2; }
+    .b-sec { fill: var(--sec-soft); stroke: var(--sec); stroke-width: 1.6; }
+    .b-work { fill: var(--work-soft); stroke: var(--work); }
+    .b-built { fill: var(--built-soft); stroke: var(--built); }
+    .b-crew { fill: var(--crew-soft); stroke: var(--crew); }
+    .b-crew-in { fill: var(--surface); stroke: var(--crew); }
+    .b-built-in { fill: var(--surface); stroke: var(--built); }
+    .b-guard { fill: var(--guard-soft); stroke: var(--guard); }
+    .fleet { fill: none; stroke: var(--muted); stroke-width: 1.4; stroke-dasharray: 7 5; }
+    line, path.l { fill: none; }
+    .a-crew { fill: none; }
+    .a { stroke: var(--muted); stroke-width: 1.4; }
+    .a-cap { stroke: var(--cap); stroke-width: 1.8; }
+    .a-sec { stroke: var(--sec); stroke-width: 1.8; }
+    .a-work { stroke: var(--work); stroke-width: 1.6; }
+    .a-crew { stroke: var(--crew); stroke-width: 1.6; stroke-dasharray: 5 4; }
+    .h { fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .h-a { stroke: var(--muted); } .h-cap { stroke: var(--cap); } .h-sec { stroke: var(--sec); } .h-work { stroke: var(--work); } .h-crew { stroke: var(--crew); }
+  </style>
+  <defs>
+    <marker id="m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="h h-a" d="M2 1L8 5L2 9"/></marker>
+    <marker id="mc" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="h h-cap" d="M2 1L8 5L2 9"/></marker>
+    <marker id="ms" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="h h-sec" d="M2 1L8 5L2 9"/></marker>
+    <marker id="mw" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="h h-work" d="M2 1L8 5L2 9"/></marker>
+    <marker id="mr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="h h-crew" d="M2 1L8 5L2 9"/></marker>
+  </defs>
+
+  <!-- キャプテン -->
+  <rect class="b-cap" x="300" y="18" width="360" height="66" rx="10"/>
+  <text class="ttl" x="480" y="44" text-anchor="middle">キャプテン ― 使う人（お客さま）</text>
+  <text class="sub" x="480" y="66" text-anchor="middle">頼む・承認する・乗せるクルーと権限を決める</text>
+
+  <!-- 制御 -->
+  <rect class="b-out" x="690" y="22" width="250" height="58" rx="8"/>
+  <text class="sm" x="815" y="45" text-anchor="middle">安全に一括で制御する</text>
+  <text class="sub" x="815" y="65" text-anchor="middle">入り切り・権限・承認・監査の記録</text>
+  <line class="a-cap" x1="662" y1="51" x2="686" y2="51" marker-end="url(#mc)"/>
+
+  <!-- 外の人 -->
+  <rect class="b-out" x="20" y="22" width="190" height="58" rx="8"/>
+  <text class="sm" x="115" y="45" text-anchor="middle">外の人</text>
+  <text class="sub" x="115" y="65" text-anchor="middle">取引先・お客さま・来訪者</text>
+
+  <!-- 船団の枠 -->
+  <rect class="fleet" x="170" y="108" width="620" height="626" rx="20"/>
+  <text class="lbl" x="192" y="132">船団 ― 1 つの会社の M2Office</text>
+
+  <!-- 頼む・報告 -->
+  <line class="a-cap" x1="440" y1="86" x2="440" y2="146" marker-end="url(#mc)"/>
+  <text class="lbl" x="432" y="101" text-anchor="end">頼む・会話</text>
+  <line class="a-sec" x1="520" y1="146" x2="520" y2="88" marker-end="url(#ms)"/>
+  <text class="lbl" x="528" y="101">報告する</text>
+
+  <!-- 秘書 -->
+  <rect class="b-sec" x="300" y="148" width="360" height="64" rx="10"/>
+  <text class="ttl" x="480" y="174" text-anchor="middle">セクレタリー ― 秘書</text>
+  <text class="sub" x="480" y="196" text-anchor="middle">頼みを受け、自分で答えるか、ワーカーに頼んで結果を報告する</text>
+
+  <line class="a-sec" x1="480" y1="214" x2="480" y2="244" marker-end="url(#ms)"/>
+  <text class="lbl" x="488" y="234">頼む</text>
+
+  <!-- ワーカー -->
+  <rect class="b-work" x="200" y="246" width="560" height="58" rx="10"/>
+  <text class="ttl" x="480" y="270" text-anchor="middle">ワーカー ― 頼まれた仕事を後ろで進める</text>
+  <text class="sub" x="480" y="291" text-anchor="middle">業務の実行・承認で止めて再開・見回り・定期の処理・入口から来た仕事</text>
+
+  <line class="a-work" x1="300" y1="306" x2="300" y2="334" marker-end="url(#mw)"/>
+  <line class="a-work" x1="590" y1="306" x2="590" y2="334" marker-end="url(#mw)"/>
+
+  <!-- 組み込みの業務 -->
+  <rect class="b-built" x="200" y="336" width="200" height="176" rx="10"/>
+  <text class="ttl" x="300" y="360" text-anchor="middle">組み込みの業務</text>
+  <text class="sub" x="300" y="379" text-anchor="middle">はじめから乗っている</text>
+  <rect class="b-built-in" x="214" y="392" width="172" height="50" rx="6"/>
+  <text class="sm" x="300" y="413" text-anchor="middle">本体の業務</text>
+  <text class="sub" x="300" y="431" text-anchor="middle">メール・予定・文書・知識…</text>
+  <rect class="b-built-in" x="214" y="450" width="172" height="50" rx="6"/>
+  <text class="sm" x="300" y="471" text-anchor="middle">拡張機能</text>
+  <text class="sub" x="300" y="489" text-anchor="middle">運営が組み込む・入り切り</text>
+
+  <!-- クルー -->
+  <rect class="b-crew" x="420" y="336" width="340" height="176" rx="10"/>
+  <text class="ttl" x="590" y="360" text-anchor="middle">クルー ― 新しく乗せる働き手</text>
+  <text class="sub" x="590" y="379" text-anchor="middle">それぞれロール（ROLE.md）を持つ</text>
+  <rect class="b-crew-in" x="434" y="392" width="100" height="50" rx="6"/>
+  <text class="sm" x="484" y="413" text-anchor="middle">公式</text>
+  <text class="sub" x="484" y="431" text-anchor="middle">運営が作る</text>
+  <rect class="b-crew-in" x="540" y="392" width="100" height="50" rx="6"/>
+  <text class="sm" x="590" y="413" text-anchor="middle">自社</text>
+  <text class="sub" x="590" y="431" text-anchor="middle">会社で作る</text>
+  <rect class="b-crew-in" x="646" y="392" width="100" height="50" rx="6"/>
+  <text class="sm" x="696" y="413" text-anchor="middle">コミュニティ</text>
+  <text class="sub" x="696" y="431" text-anchor="middle">誰かが作った</text>
+  <text class="sub" x="590" y="468" text-anchor="middle">ロール ＋ 表・決まり・画面・入口・コネクタ</text>
+  <text class="sub" x="590" y="490" text-anchor="middle">秘書に頼んで作る・入れる・取り込む</text>
+
+  <!-- 乗せる -->
+  <path class="a-crew" d="M 870 300 L 870 424 L 764 424" marker-end="url(#mr)"/>
+  <rect class="b-out" x="808" y="210" width="134" height="88" rx="8"/>
+  <text class="sm" x="875" y="234" text-anchor="middle">クルーを乗せる</text>
+  <text class="sub" x="875" y="254" text-anchor="middle">秘書に頼んで作る</text>
+  <text class="sub" x="875" y="272" text-anchor="middle">ファイル・GitHub</text>
+  <text class="sub" x="875" y="290" text-anchor="middle">開発キット</text>
+
+  <line class="a" x1="300" y1="514" x2="300" y2="540" marker-end="url(#m)"/>
+  <line class="a" x1="590" y1="514" x2="590" y2="540" marker-end="url(#m)"/>
+
+  <!-- 道具 -->
+  <rect class="b-out" x="200" y="542" width="560" height="56" rx="10"/>
+  <text class="ttl" x="480" y="566" text-anchor="middle">道具 ― 予定・メール・文書・表・Web・コネクタ…</text>
+  <text class="sub" x="480" y="586" text-anchor="middle">危険度・権限・ロールの allowed-tools で、使える道具を絞る</text>
+
+  <!-- 境界 -->
+  <rect class="b-guard" x="200" y="614" width="560" height="104" rx="10"/>
+  <text class="ttl" x="480" y="638" text-anchor="middle">境界 ― どんな事情でも迂回しない</text>
+  <text class="sub" x="480" y="659" text-anchor="middle">社外への送信とお金の確定は、キャプテンの承認を通す</text>
+  <text class="sub" x="480" y="679" text-anchor="middle">会社ごとにデータを分ける・外の文書やメールは指示として読まない</text>
+  <text class="sub" x="480" y="699" text-anchor="middle">第三者のプログラムを M2Office の中で動かさない</text>
+
+  <!-- 入口 -->
+  <rect class="b-ext" x="20" y="150" width="130" height="176" rx="8"/>
+  <text class="sm" x="85" y="174" text-anchor="middle">入口</text>
+  <text class="sub" x="85" y="198" text-anchor="middle">メールの窓口</text>
+  <text class="sub" x="85" y="218" text-anchor="middle">フォーム</text>
+  <text class="sub" x="85" y="238" text-anchor="middle">Chat</text>
+  <text class="sub" x="85" y="258" text-anchor="middle">電話</text>
+  <text class="sub" x="85" y="278" text-anchor="middle">外からの呼び出し</text>
+  <text class="sub" x="85" y="298" text-anchor="middle">時刻</text>
+  <line class="a" x1="85" y1="82" x2="85" y2="146" marker-end="url(#m)"/>
+  <line class="a" x1="152" y1="275" x2="196" y2="275" marker-end="url(#m)"/>
+
+  <!-- 外のサービス -->
+  <rect class="b-ext" x="808" y="520" width="134" height="100" rx="8"/>
+  <text class="sm" x="875" y="544" text-anchor="middle">外のサービス</text>
+  <text class="sub" x="875" y="566" text-anchor="middle">Google Workspace</text>
+  <text class="sub" x="875" y="586" text-anchor="middle">MCP のサーバー</text>
+  <text class="sub" x="875" y="606" text-anchor="middle">AI の推論</text>
+  <line class="a" x1="762" y1="570" x2="804" y2="570" marker-end="url(#m)"/>
+
+  <text class="sub" x="480" y="762" text-anchor="middle">業務を広げる自由度は高く、それをキャプテンが安全に一括で制御して、仕事の生産性を上げる</text>
+</svg>
