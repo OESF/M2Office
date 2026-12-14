@@ -29,12 +29,13 @@ export class MemoryCounterpartStore implements CounterpartStore {
 
 interface Row {
   match: Counterpart['match']; value: string; name: string; company: string; relation: Counterpart['relation'];
-  sources: Counterpart['sources']; status: Counterpart['status']; corrected_by: string | null; updated_at: Date;
+  sources: Counterpart['sources']; status: Counterpart['status']; corrected_by: string | null; updated_at: Date | string;
 }
 
+// 日時は、置き場の共通の読み方（ISO の文字）でも Date でも受ける（ワーカーでは文字で届き、集め直しが止まっていた）
 const toCounterpart = (r: Row): Counterpart => ({
   match: r.match, value: r.value, name: r.name, company: r.company, relation: r.relation, sources: r.sources ?? [],
-  status: r.status, correctedBy: r.corrected_by, updatedAt: r.updated_at.toISOString(),
+  status: r.status, correctedBy: r.corrected_by, updatedAt: new Date(r.updated_at).toISOString(),
 });
 
 /** PostgreSQL の置き場（移行 226）。会社ごとの行レベルセキュリティで絞る（不変則 I-2）。 */

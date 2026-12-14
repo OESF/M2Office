@@ -697,16 +697,16 @@ export class MemoryMailEntranceStore implements MailEntranceStore {
 interface RowDb {
   tenant_id: string; message_id: string; thread_id: string; extension_id: string; trigger_key: string; window_address: string;
   user_id: string | null; outcome: MailEntranceRow['outcome']; reason: string; run_id: string | null; reply_to: string; subject: string;
-  message_id_header: string; mail_references: string; approval_told: boolean; replied_at: Date | null; created_at: Date;
+  message_id_header: string; mail_references: string; approval_told: boolean; replied_at: Date | string | null; created_at: Date | string;
   external: boolean; inquiry_id: string | null; acked: boolean;
 }
 
-/** データベースの行を記録の形にする。 */
+/** データベースの行を記録の形にする。日時は、置き場の共通の読み方（ISO の文字）でも Date でも受ける。 */
 function rowOf(r: RowDb): MailEntranceRow {
   return {
     tenantId: r.tenant_id, messageId: r.message_id, threadId: r.thread_id, extensionId: r.extension_id, key: r.trigger_key, windowAddress: r.window_address,
     userId: r.user_id, outcome: r.outcome, reason: r.reason, runId: r.run_id, replyTo: r.reply_to, subject: r.subject, messageIdHeader: r.message_id_header,
-    references: r.mail_references, approvalTold: r.approval_told, repliedAt: r.replied_at?.toISOString() ?? null, createdAt: r.created_at.toISOString(),
+    references: r.mail_references, approvalTold: r.approval_told, repliedAt: r.replied_at == null ? null : new Date(r.replied_at).toISOString(), createdAt: new Date(r.created_at).toISOString(),
     external: r.external, inquiryId: r.inquiry_id, acked: r.acked,
   };
 }

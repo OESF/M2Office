@@ -305,9 +305,9 @@ export class PostgresChatEntranceStore implements ChatEntranceStore {
   }
 
   async bindings(tenantId: string): Promise<ChatWindowBinding[]> {
-    const { rows } = await this.q<{ space: string; extension_id: string; trigger_key: string; bound_by: string; bound_at: Date }>(tenantId,
+    const { rows } = await this.q<{ space: string; extension_id: string; trigger_key: string; bound_by: string; bound_at: Date | string }>(tenantId,
       `select space, extension_id, trigger_key, bound_by, bound_at from chat_window_bindings where tenant_id = $1 order by bound_at`, [tenantId]);
-    return rows.map((r) => ({ space: r.space, extensionId: r.extension_id, key: r.trigger_key, boundBy: r.bound_by, boundAt: r.bound_at.toISOString() }));
+    return rows.map((r) => ({ space: r.space, extensionId: r.extension_id, key: r.trigger_key, boundBy: r.bound_by, boundAt: new Date(r.bound_at).toISOString() }));
   }
 
   async bind(tenantId: string, b: ChatWindowBinding): Promise<void> {
