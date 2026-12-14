@@ -420,7 +420,9 @@ export function buildSkillPackage(files: ExtensionFiles, registry: ToolRegistry)
     if (path === 'SKILL.md' || path === 'icon.png' || path === 'README.md' || path === SKILL_FOLDER_ENTRY
       || /^evals\/[^/]+\.json$/.test(path) || /^connectors\/[^/]+\.json$/.test(path)
       // 表・画面・決まりの宣言（第50.3節）。M2Office が読んで組み立てる
-      || DECLARATION_FILE.test(path)) {
+      || DECLARATION_FILE.test(path)
+      // 会社ごとの設定の宣言（第54.7.1節）
+      || path === 'settings.json') {
       keep.set(path, bytes);
       continue;
     }
@@ -532,7 +534,7 @@ export function buildSkillPackage(files: ExtensionFiles, registry: ToolRegistry)
   const encode = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
   out.set('manifest.json', encode(manifest));
   out.set(`agents/${name}.json`, encode(def));
-  for (const [k, v] of keep) if (k === 'icon.png' || k === 'README.md' || k.startsWith('evals/') || k.startsWith('connectors/') || k.startsWith('tables/') || k.startsWith('screens/') || k.startsWith('rules/') || k.startsWith('triggers/') || k.startsWith('data/') || k.startsWith('calc/') || k.startsWith('views/')) out.set(k, v);
+  for (const [k, v] of keep) if (k === 'icon.png' || k === 'README.md' || k.startsWith('evals/') || k.startsWith('connectors/') || k.startsWith('tables/') || k.startsWith('screens/') || k.startsWith('rules/') || k.startsWith('triggers/') || k.startsWith('data/') || k.startsWith('calc/') || k.startsWith('views/') || k === 'settings.json') out.set(k, v);
   return { files: out, keep, notices, problems };
 }
 

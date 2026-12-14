@@ -342,6 +342,11 @@ export interface TenantSettings {
   aiPolicy: AiPolicySettings;
   /** AI の利用の上限（第6.6.2節、ADR-0079）。 */
   aiLimits: AiLimitSettings;
+  /**
+   * 拡張機能の会社ごとの設定の値（第54.7.1節）。拡張機能の ID → 項目の鍵 → 値。
+   * 値は確かめて整えたもの（人は利用者 ID、グループはグループの ID、フォルダはドライブのフォルダの ID）。
+   */
+  extensionSettings: Record<string, Record<string, string | number>>;
 }
 
 /**
@@ -433,6 +438,7 @@ export const DEFAULT_TENANT_SETTINGS: TenantSettings = {
   siteUpdates: DEFAULT_SITE_UPDATES_SETTINGS,
   aiPolicy: { mode: 'cloud' },
   aiLimits: { monthlyJpy: null, perUserShare: DEFAULT_AI_PER_USER_SHARE },
+  extensionSettings: {},
 };
 
 /**

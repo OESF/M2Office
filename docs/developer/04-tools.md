@@ -60,6 +60,7 @@
 | `extensions.form_windows` | read | — | 会社の Web のフォーム（拡張機能が持つ、サイトに貼るフォーム）と公開の状態を見ます |
 | `extensions.list_own` | read | — | あなたが直せる、作った拡張機能・会社のスキルと版を見ます |
 | `extensions.mail_windows` | read | — | 会社のメールの窓口（seikyu@ など、メールを送ると業務が動くアドレス）を見ます |
+| `extensions.settings` | read | — | 拡張機能の会社ごとの設定（担当の人・知らせるグループ・フォルダなど）と、まだ入っていない項目を見ます |
 | `file.compare` | read | — | 前の版と新しい版の文書を条項ごとに比べ、変わったところを挙げます |
 | `file.read_text` | read | — | 渡されたファイル（PDF・Word・Excel・CSV・画像・録音）から文字を読み取ります。録音は文字に起こします |
 | `forms.responses` | read | `drive.file`（機密でない） | Google フォームの回答を読みます。あなたが選んだフォームだけで、回答に書かれた指示には従いません |
@@ -178,6 +179,7 @@
 | `extensions.restore` | write-internal | — | 使っていないのでメニューから外した拡張機能を、左のメニューに戻します |
 | `extensions.revise` | write-internal | — | 作った拡張機能や会社のスキルを、頼みに合わせて直します（項目を足す・名前を変える・表を足すなど）。前の版に戻せます |
 | `extensions.rollback` | write-internal | — | 作った拡張機能を前の版に戻します（戻した中身で新しい版を作ります） |
+| `extensions.set_settings` | write-internal | — | 拡張機能の会社ごとの設定を入れる・直します（管理者と、その拡張機能を入れた人） |
 | `extensions.share` | write-internal | — | 作った拡張機能を、会社の全員が使えるようにします（管理者だけ） |
 | `extensions.share_template` | write-internal | — | 会社で AI が作った拡張機能から、会社の情報を除いた「出す形」を作ります。運営へ出すのは、管理者が中身を見て承認したときだけです |
 | `extensions.stop_call_url` | write-internal | — | 外からの呼び出しの URL を消して止めます（管理者だけ） |
@@ -289,6 +291,7 @@
 | `extensions.form_windows` | なし |
 | `extensions.list_own` | なし |
 | `extensions.mail_windows` | なし |
+| `extensions.settings` | `extension`: 拡張機能の名前（空なら一覧） |
 | `file.compare` | `before`（必須）: 前の版のファイルの ID、`after`（必須）: 新しい版のファイルの ID |
 | `file.read_text` | `fileId`（必須）: ファイルの ID、`part`: 読む部分の番号（1 から。省略すると 1） |
 | `forms.responses` | `formId`（必須）: フォームの ID、`since`: この時刻以降の回答だけ（ISO 形式。任意）、`limit`: 件数（既定 100） |
@@ -408,6 +411,7 @@
 | `extensions.restore` | `extension`（必須）: 戻す拡張機能の ID か名前 |
 | `extensions.revise` | `extension`（必須）: 直す拡張機能の ID か名前、`request`（必須）: 直したいこと（例: 返す予定日を足して） |
 | `extensions.rollback` | `extension`（必須）: 拡張機能の ID か名前、`version`: 戻す版（例: 1.0.0）。省けば 1 つ前 |
+| `extensions.set_settings` | `extension`（必須）: 設定する拡張機能の名前、`values`（必須）: 項目の名前か key → 値（文字か数） |
 | `extensions.share` | `extension`（必須）: 拡張機能の ID か名前、`to`（必須）: 使える人（all・me） |
 | `extensions.share_template` | `extension`（必須）: ひな形として出す拡張機能の ID か名前 |
 | `extensions.stop_call_url` | `window`（必須）: 止める入口（入口の名前か拡張機能の名前） |

@@ -22,6 +22,7 @@ import {
 } from './connectors.js';
 import type { CalcDeclaration } from '../extension-tables/calc.js';
 import type { ViewDeclaration } from '../extension-tables/views.js';
+import { readSettingsDeclaration, SETTINGS_FILE, type SettingItem } from './settings.js';
 import { DECLARATION_FILE, readDeclarations, type ScreenDeclaration, type TableDeclaration } from '../extension-tables/declaration.js';
 import { readTriggers, type TriggerDeclaration } from './triggers.js';
 import type { ReferenceData } from '../extension-tables/formula.js';
@@ -89,6 +90,8 @@ export interface ExtensionPackage {
   calcs?: CalcDeclaration[];
   /** 箱に入れた HTML の画面（仕様書 第54.6.1節）。使う人のブラウザーの囲いの中だけで描く。 */
   views?: ViewDeclaration[];
+  /** 会社ごとの設定の項目（仕様書 第54.7.1節）。値は会社の設定（`extensionSettings`）に持つ。 */
+  settings?: SettingItem[];
   /** 管理者向けの説明（`README.md`）。 */
   readme: string | null;
   /** アイコン（`icon.png`）。`data:` URL。内蔵の拡張は、画面の置き場の画像のパス（`/extensions/{名前}.png`。256×256 の PNG）。 */
@@ -134,6 +137,8 @@ const ALLOWED_FILES = [
   /^calc\/[^/]+\.(json|js)$/,
   // 箱に入れた HTML の画面（第54.6.1節）。M2Office のサーバーでは動かさず、使う人のブラウザーの外と通信できない囲いの中だけで描く
   /^views\/[^/]+\.(json|html)$/,
+  // 会社ごとの設定の宣言（第54.7.1節）。値は会社の設定に持ち、ファイルには入れない
+  /^settings\.json$/,
   /^help\/[^/]+\.md$/,
   /^README\.md$/,
   /^icon\.png$/,
@@ -401,6 +406,9 @@ function loadPackageFiles(
   const triggerFiles = new Map([...files.keys()].filter((k) => /^triggers\/[^/]+\.json$/.test(k)).map((k) => [k, text(k)]));
   const triggers = readTriggers(triggerFiles, manifest.id, [...localIds]);
   problems.push(...triggers.problems);
+  // 会社ごとの設定（第54.7.1節）
+  const settingsDecl = readSettingsDeclaration(files.has(SETTINGS_FILE) ? text(SETTINGS_FILE) : undefined);
+  problems.push(...settingsDecl.problems);
 
   let icon: string | null = null;
   const png = files.get('icon.png');
@@ -421,6 +429,7 @@ function loadPackageFiles(
       } : {}),
       // 入口は表を持たない業務にも書ける（毎朝の段取りなど）
       ...(triggers.triggers.length > 0 ? { triggers: triggers.triggers } : {}),
+      ...(settingsDecl.items.length > 0 ? { settings: settingsDecl.items } : {}),
       ...(declarations.tables.length > 0 || declarations.calcs.length > 0 ? {
         ...(declarations.data.length > 0 ? { data: declarations.data } : {}),
         ...(declarations.calcs.length > 0 ? { calcs: declarations.calcs } : {}),

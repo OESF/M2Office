@@ -15,7 +15,7 @@ import { copyText } from './clipboard.js';
 import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { adminPath } from './route.js';
 import { JinglePlayer } from './signage-audio.js';
-import { api, ApiError, describeError, type AccessOptions, type ExtensionTemplateView, type ExtensionView, type HrProposalField, type ScopeValue, type TemplateShareDraftView } from './api.js';
+import { api, ApiError, describeError, type AccessOptions, type ExtCompanySettings, type ExtensionTemplateView, type ExtensionView, type HrProposalField, type ScopeValue, type TemplateShareDraftView } from './api.js';
 import {
   INVENTORY_FEATURES, SIGNAGE_DEFAULT_COLOR, SIGNAGE_JINGLES, type HrSettings, type InventoryBookingSource, type InventoryFeature, type InventorySettings,
   type SignageSettings, type SignageSound, COLUMN_INDUSTRIES, COLUMN_RULE_SET_LABELS, COLUMN_PLAN_FREQUENCY_LABELS, type ColumnPlanFrequency, type ColumnBgmTrack, type WebColumnSettings, COMPETITORS_AUTO_RANGE, COMPETITORS_NOTIFY_MAX, COMPETITOR_WATCH_LABELS, competitorAutoMax, competitorWatch, competitorsMax, type CompetitorSettings, type AnnouncementSettings, type ContractSettings, type SalesDocsSettings, type MemberSettings, type WebReviewSettings, type WebReviewCandidates, type WebReviewStatus,
@@ -480,6 +480,8 @@ function InstalledCard({ item: x, busy, focused = false, options, onChanged, onT
       {x.salesDocs && on && <SalesDocsFields settings={x.salesDocs} busy={busy} onChanged={onChanged} />}
       {x.subsidies && on && <SubsidyFields settings={x.subsidies} busy={busy} onChanged={onChanged} />}
       {x.members && on && <MemberFields settings={x.members} busy={busy} onChanged={onChanged} />}
+      {/* 会社ごとの設定（仕様書 第54.7.1節）。秘書に頼んでも入れられる */}
+      {x.hasSettings && x.installed && <CompanySettingsFields id={x.id} busy={busy} onChanged={onChanged} />}
       <Details item={x} onChanged={onChanged} />
       {/* 内蔵の拡張は削除しない。スイッチで切る（データは消えない。第12.13節） */}
       {x.origin !== 'builtin' && (
@@ -983,6 +985,78 @@ function CompetitorNotifyUsers({ settings, disabled, onChanged, onError }: {
             onChange={(e) => toggle(u.id, e.target.checked)} />{u.name}
         </label>
       ))}
+    </div>
+  );
+}
+
+/**
+ * 拡張機能の会社ごとの設定（仕様書 第54.7.1節）。拡張機能が宣言した項目を出し、まとめて保存する。
+ * 人・グループ・選択肢は選び、ほかは入れる。必須が空のあいだは拡張機能が動かない。値は秘書に頼んでも入れられる。
+ */
+function CompanySettingsFields({ id, busy, onChanged }: { id: string; busy: boolean; onChanged: () => void }) {
+  const [data, setData] = useState<ExtCompanySettings | null>(null);
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(() => {
+    api.admin.extensionCompanySettings(id).then((r) => {
+      setData(r);
+      // フォルダはリンクで見せ、そのまま直せるようにする
+      setDraft(Object.fromEntries(r.items.map((i) => [i.key, i.value === null ? '' : i.type === 'folder' ? (i.text ?? '') : String(i.value)])));
+    }).catch((e) => setError(describeError(e, '読み込めませんでした')));
+  }, [id]);
+  useEffect(load, [load]);
+  if (!data) return error ? <p className="error small">{error}</p> : null;
+  const original = (key: string) => {
+    const i = data.items.find((x) => x.key === key)!;
+    return i.value === null ? '' : i.type === 'folder' ? (i.text ?? '') : String(i.value);
+  };
+  const changed = data.items.filter((i) => (draft[i.key] ?? '') !== original(i.key));
+  const save = () => {
+    setSaving(true);
+    api.admin.setExtensionCompanySettings(id, Object.fromEntries(changed.map((i) => [i.key, draft[i.key] ?? ''])))
+      .then(() => { setError(null); load(); onChanged(); })
+      .catch((e) => setError(describeError(e, '保存できませんでした')))
+      .finally(() => setSaving(false));
+  };
+  const set = (key: string, v: string) => setDraft({ ...draft, [key]: v });
+  return (
+    <div className="small ext-inventory ext-company-settings">
+      <strong>会社ごとの設定</strong>
+      {data.missing.length > 0 && <p className="warn-msg">入るまで動きません: {data.missing.join('・')}</p>}
+      {data.items.map((i) => {
+        const v = draft[i.key] ?? '';
+        const label = `${i.name}${i.required ? '（必須）' : ''}`;
+        return (
+          <label key={i.key} className="row wrap" title={i.hint}>
+            <span>{label}</span>
+            {i.type === 'person' ? (
+              <select value={v} disabled={busy || saving} onChange={(e) => set(i.key, e.target.value)} aria-label={i.name}>
+                <option value="">（未設定）</option>
+                {data.choices.people.map((p) => <option key={p.id} value={p.id}>{p.name || p.email}</option>)}
+              </select>
+            ) : i.type === 'group' ? (
+              <select value={v} disabled={busy || saving} onChange={(e) => set(i.key, e.target.value)} aria-label={i.name}>
+                <option value="">（未設定）</option>
+                {data.choices.groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+              </select>
+            ) : i.type === 'choice' ? (
+              <select value={v} disabled={busy || saving} onChange={(e) => set(i.key, e.target.value)} aria-label={i.name}>
+                <option value="">（未設定）</option>
+                {(i.options ?? []).map((o) => <option key={o} value={o}>{o}</option>)}
+              </select>
+            ) : (
+              <input
+                type={i.type === 'number' ? 'number' : i.type === 'email' ? 'email' : i.type === 'folder' ? 'url' : 'text'}
+                value={v} disabled={busy || saving} aria-label={i.name} onChange={(e) => set(i.key, e.target.value)}
+                placeholder={i.type === 'folder' ? 'https://drive.google.com/drive/folders/…' : undefined}
+              />
+            )}
+          </label>
+        );
+      })}
+      {changed.length > 0 && <div className="row"><button className="btn small" disabled={busy || saving} onClick={save}>{saving ? '保存しています…' : '保存'}</button></div>}
+      {error && <p className="error">{error}</p>}
     </div>
   );
 }

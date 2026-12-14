@@ -9,6 +9,7 @@
  * @see 仕様書 第12.10節 持ち運べる拡張機能
  */
 
+import { missingSettings } from './settings.js';
 import { RISK_ORDER, SITE_UPDATES_EXTENSION_ID, type AgentDefinition, type RiskLevel, type TenantSettings } from '@m2office/shared';
 import type { InstalledExtension, Repository, TenantConnection } from '../repository/types.js';
 import type { ToolRegistry } from '../tools/registry.js';
@@ -252,7 +253,11 @@ export class ExtensionHub {
       const rec = installed.find((i) => i.extensionId === pkg.manifest.id) ?? null;
       const needsReconsent = rec !== null && !covers(rec.consentedPermissions, consentSnapshot(pkg));
       // 要るもの（第54.4.6節）。入れた後に業務を切った・接続を外したら、使えないものにする（表のデータは消さない）
-      const unmet = unmetRequirements(pkg.manifest.requires, settings);
+      const unmet = [
+        ...unmetRequirements(pkg.manifest.requires, settings),
+        // 必須の会社ごとの設定が空なら、入るまで動かさない（第54.7.1節）
+        ...(rec ? missingSettings(pkg.settings ?? [], settings.extensionSettings[pkg.manifest.id]).map((n) => `会社の設定（${n}）`) : []),
+      ];
       return { pkg, origin, installed: rec, needsReconsent, unmet, active: rec !== null && rec.enabled && !needsReconsent && unmet.length === 0 };
     });
     // 内蔵の拡張（名刺管理・在庫管理・人事・給与・サイネージ。第12.13節）。導入の手順は無く、会社の設定の入り切りだけで決まる

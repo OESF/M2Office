@@ -10160,5 +10160,64 @@ console.log('\n■ 148. 拡張機能の箱に入れた画面（囲いの文書�
   }
 }
 
+console.log('\n■ 149. 拡張機能の会社ごとの設定（宣言の確かめ・必須が空なら動かさない・値の確かめ・会社の境界・削除で消す。第54.7.1節）');
+{
+  const { default: JSZip } = await import('jszip');
+  const EXT = 'skill.smoke-settings';
+  const pack = (items) => {
+    const zip = new JSZip();
+    zip.file('SKILL.md', ['---', 'name: smoke-settings', 'description: 確認用の経費の確かめ', 'metadata:', `  m2office-id: ${EXT}`, '  version: "1.0.0"', '---', '', '# 確認用の経費', '', '会社の設定の「担当」に知らせる。', ''].join('\n'));
+    zip.file('settings.json', JSON.stringify({ items }));
+    return zip.generateAsync({ type: 'uint8array' });
+  };
+  const ITEMS = [
+    { key: 'owner', name: '担当', type: 'person', required: true, hint: '申請を知らせる人' },
+    { key: 'mode', name: '確かめ方', type: 'choice', required: false, options: ['厳しく', 'ふつう'] },
+    { key: 'folder', name: '控えのフォルダ', type: 'folder', required: false },
+  ];
+  const entryOf = async () => (await call('a', '/v1/admin/extensions')).body?.items?.find((x) => x.id === EXT);
+  const { default: pg } = await import('pg');
+  const owner = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL ?? 'postgres://m2office:m2office@localhost:3105/m2office' });
+  await owner.connect();
+  try {
+    const bad = await call('a', '/v1/admin/extensions/import', { method: 'POST', body: await pack([{ key: 'x', name: 'お金', type: 'money' }]), headers: { 'content-type': 'application/octet-stream' } });
+    bad.status >= 400 && JSON.stringify(bad.body).includes('settings.json') ? ok('種類の違う設定の宣言は取り込まない（理由を返す）') : ng('違う宣言を取り込んだ', `${bad.status} ${JSON.stringify(bad.body).slice(0, 300)}`);
+    const imp = await call('a', '/v1/admin/extensions/import', { method: 'POST', body: await pack(ITEMS), headers: { 'content-type': 'application/octet-stream' } });
+    const inst = await call('a', `/v1/admin/extensions/${EXT}/install`, { method: 'POST', body: JSON.stringify({ consent: true }) });
+    let e = await entryOf();
+    imp.status === 200 && inst.status < 300 && e?.hasSettings === true && e.active === false && JSON.stringify(e.unmet) === JSON.stringify(['会社の設定（担当）'])
+      ? ok('入れられるが、必須の設定が空のあいだは動かない（足りないものに出す）') : ng('必須が空でも動く', `${imp.status} ${inst.status} ${JSON.stringify(e).slice(0, 300)}`);
+    const path = `/v1/admin/extensions/${EXT}/company-settings`;
+    const view = await call('a', path);
+    view.status === 200 && view.body.items.length === 3 && JSON.stringify(view.body.missing) === JSON.stringify(['担当']) && view.body.choices.people.some((p) => p.email === 'member@alpha.example.jp')
+      ? ok('設定の項目・足りないもの・人とグループの候補を返す') : ng('設定の様子が違う', JSON.stringify(view.body).slice(0, 300));
+    const wrong = await call('a', path, { method: 'PUT', body: JSON.stringify({ values: { 担当: 'member@alpha.example.jp', 確かめ方: 'ゆるく', 控えのフォルダ: 'どこか' } }) });
+    const still = await call('a', path);
+    wrong.status === 400 && wrong.body.problems?.length === 2 && JSON.stringify(still.body.missing) === JSON.stringify(['担当'])
+      ? ok('合わない値が 1 つでもあれば何も入れない（理由を返す）') : ng('合わない値を入れた', `${wrong.status} ${JSON.stringify(wrong.body).slice(0, 300)}`);
+    const put = await call('a', path, { method: 'PUT', body: JSON.stringify({ values: { owner: 'member@alpha.example.jp', mode: 'ふつう', folder: 'https://drive.google.com/drive/folders/1SmokeFolderIdX' } }) });
+    e = await entryOf();
+    put.status === 200 && put.body.missing.length === 0 && put.body.items.find((i) => i.key === 'folder')?.value === '1SmokeFolderIdX' && e?.active === true && (e.unmet ?? []).length === 0
+      ? ok('必須の設定を入れると動く（人は ID、フォルダはリンクから ID にする）') : ng('入れても動かない', `${put.status} ${JSON.stringify(put.body).slice(0, 300)} ${JSON.stringify(e?.unmet)}`);
+    const audit = await owner.query(`select detail from audit_events where tenant_id = 't-alpha' and action = 'extension.settings' and target_id = $1 order by occurred_at desc limit 1`, [EXT]).catch(() => ({ rows: [] }));
+    const detail = JSON.stringify(audit.rows[0]?.detail ?? null);
+    audit.rows.length === 1 && detail.includes('owner') && !detail.includes('member@') && !detail.includes('1SmokeFolderIdX')
+      ? ok('監査ログには変えた項目の鍵だけを残す（値は残さない）') : ng('監査ログが違う', detail);
+    const asMember = await call('a', path, {}, 'member');
+    const other = await call('b', path);
+    const otherPut = await call('b', path, { method: 'PUT', body: JSON.stringify({ values: { owner: 'x' } }) });
+    asMember.status === 403 && other.status === 404 && otherPut.status >= 400 ? ok('管理者でない人の画面からの読み書きは 403、ほかの会社からは 404') : ng(`境界が違う（${asMember.status} ${other.status} ${otherPut.status}）`);
+    await call('a', `/v1/admin/extensions/${EXT}`, { method: 'DELETE' });
+    const row = await owner.query(`select extension_settings from tenant_settings where tenant_id = 't-alpha'`);
+    !JSON.stringify(row.rows[0]?.extension_settings ?? {}).includes(EXT) ? ok('拡張機能を削除すると設定の値も消える') : ng('値が残った', JSON.stringify(row.rows[0]));
+  } finally {
+    await call('a', `/v1/admin/extensions/${EXT}`, { method: 'DELETE' }).catch(() => undefined);
+    for (const t of ['tenant_extension_versions', 'extension_use_days', 'extension_tidied']) {
+      await owner.query(`delete from ${t} where extension_id = $1`, [EXT]).catch(() => undefined);
+    }
+    await owner.end();
+  }
+}
+
 console.log('');
 console.log(process.exitCode ? '\x1b[31m一部の確認に失敗しました\x1b[0m' : '\x1b[32mすべての確認を通過しました\x1b[0m');

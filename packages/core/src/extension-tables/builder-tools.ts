@@ -17,6 +17,7 @@ import type { MailEntrance } from '../extensions/mail-entrance.js';
 import type { ChatEntrance } from '../extensions/chat-entrance.js';
 import type { FormEntrance } from '../extensions/form-entrance.js';
 import type { CallEntrance } from '../extensions/call-entrance.js';
+import type { ExtensionSettings } from '../extensions/settings.js';
 import type { Actor } from './service.js';
 
 /** ツールが使う、作る処理・推論・頼んだ人。 */
@@ -651,6 +652,67 @@ export const extensionsStopCallUrl: Tool = {
   },
 };
 
+/** 会社ごとの設定の道具に渡すもの（仕様書 第54.7.1節）。 */
+export interface ExtensionSettingsToolContext {
+  service: ExtensionSettings;
+  actor(): Promise<Actor>;
+}
+
+/**
+ * 拡張機能の会社ごとの設定（項目と値・足りない項目）を見る。
+ *
+ * @remarks 危険度: `read`。その会社の、入れた拡張機能の設定だけを返す（不変則 I-2）
+ */
+export const extensionsSettings: Tool = {
+  name: 'extensions.settings',
+  risk: 'read',
+  activityLabel: '拡張機能の設定を見ています',
+  helpText: '拡張機能の会社ごとの設定（担当の人・知らせるグループ・フォルダなど）と、まだ入っていない項目を見ます',
+  description: 'extension（拡張機能の名前。空なら設定を持つ拡張機能の一覧）の会社ごとの設定を返す。items は項目（name・type・required・hint・text が値。null は未設定）、'
+    + 'missing は必須なのに空の項目（入るまでその拡張機能は動かない）。missing があれば、hint を手がかりに 1 つずつではなくまとめて聞く'
+    + '（人は名前、グループは名前、フォルダはリンク、choice は options から選んでもらう）。list があれば、どの拡張機能の設定かを尋ねる',
+  args: { properties: { extension: { type: 'string', description: '拡張機能の名前（空なら一覧）' } } },
+  async invoke(args, ctx) {
+    const c = ctx.extensionSettings;
+    if (!c) return { ok: false, reason: '会社ごとの設定の準備がありません' };
+    const r = await c.service.view(ctx.tenantId, str(args['extension']));
+    if (!r.ok) return r;
+    return { ...r, items: r.items.map(({ key, name, type, required, hint, options, text }) => ({ key, name, type, required, ...(hint ? { hint } : {}), ...(options ? { options } : {}), text })) };
+  },
+};
+
+/**
+ * 拡張機能の会社ごとの設定を入れる・直す（管理者と、その拡張機能を入れた人）。
+ *
+ * @remarks 危険度: `write-internal`。会社の設定の値を変えるだけで、社外には何も送らない。値は確かめてから入れ（人はいまの社員・グループはある・フォルダはリンクの形）、
+ * 1 つでも合わなければ何も入れない。監査ログには項目の鍵だけを残す（第54.7.1節）
+ */
+export const extensionsSetSettings: Tool = {
+  name: 'extensions.set_settings',
+  risk: 'write-internal',
+  activityLabel: '拡張機能の設定を入れています',
+  helpText: '拡張機能の会社ごとの設定を入れる・直します（管理者と、その拡張機能を入れた人）',
+  description: 'extension（拡張機能の名前）の設定を values（項目の名前か key → 値）で入れる。人は名前かメールアドレス、グループは名前、フォルダはドライブのリンク、'
+    + 'choice は選択肢の文字、number は数。空の文字はその項目を消す。本人が言った値だけを入れ、推測で埋めない。'
+    + 'ok が真なら、入れた値（items の text）と、まだ足りない項目（missing）を伝える。missing が空になれば、その拡張機能が動くようになったと伝える。'
+    + 'ok が false なら reason と problems（候補が何人もいるときは名前の候補）をそのまま伝えて聞き直す',
+  args: {
+    properties: {
+      extension: { type: 'string', description: '設定する拡張機能の名前' },
+      values: { type: 'object', description: '項目の名前か key → 値（文字か数）' },
+    },
+    required: ['extension', 'values'],
+  },
+  async invoke(args, ctx) {
+    const c = ctx.extensionSettings;
+    if (!c) return { ok: false, reason: '会社ごとの設定の準備がありません' };
+    const values = args['values'] && typeof args['values'] === 'object' && !Array.isArray(args['values']) ? args['values'] as Record<string, unknown> : {};
+    const r = await c.service.set(ctx.tenantId, await c.actor(), str(args['extension']), values);
+    if (!r.ok) return r;
+    return { ok: true, extension: r.name, items: r.items.map(({ name, text }) => ({ name, text })), missing: r.missing };
+  },
+};
+
 /** 拡張機能を作る業務のツール。 */
 export const EXTENSION_BUILDER_TOOLS: Tool[] = [
   extensionsBuild, extensionsRevise, extensionsListOwn, extensionsShare, extensionsRollback, extensionsRestore,
@@ -658,4 +720,5 @@ export const EXTENSION_BUILDER_TOOLS: Tool[] = [
   extensionsChatWindows, extensionsBindChatWindow, extensionsUnbindChatWindow,
   extensionsFormWindows, extensionsPublishForm, extensionsStopForm, extensionsRenewFormKey,
   extensionsCallWindows, extensionsCreateCallUrl, extensionsRenewCallUrl, extensionsStopCallUrl,
+  extensionsSettings, extensionsSetSettings,
 ];

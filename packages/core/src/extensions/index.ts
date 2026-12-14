@@ -38,3 +38,4 @@ export * from './chat-entrance.js';
 export * from './form-entrance.js';
 export * from './form-page.js';
 export * from './call-entrance.js';
+export * from './settings.js';

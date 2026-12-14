@@ -39,6 +39,7 @@ import type { TemplateShareStore } from './template-share.js';
 import type { ToolRegistry } from '../tools/registry.js';
 import { calcExampleProblems, type CalcDeclaration } from './calc.js';
 import type { ViewDeclaration } from './views.js';
+import type { SettingItem } from '../extensions/settings.js';
 import type { CalcCheckFailure } from './calc-checks.js';
 import { BUILDER_TOOL_CATALOG, builderCatalog, isBuilderConnectionTool, pickBuilderTools, sendingLabel, sendingTools } from './catalog.js';
 import { toolGaps } from '../tools/gaps.js';
@@ -80,6 +81,8 @@ export interface ExtensionDraft {
   calcs?: DraftCalc[];
   /** 箱に入れた HTML の画面（第54.6.1節）。`html` は `views/{key}.html` に置く。宣言の画面で書けるものは作らない。 */
   views?: DraftView[];
+  /** 会社ごとの設定の項目（第54.7.1節）。`settings.json` に置く。書かなければ前の版のまま（直すとき）、空の並びは外す。 */
+  settings?: SettingItem[];
   /** 作った・直したことの短い説明。 */
   summary: string;
 }
@@ -211,6 +214,16 @@ function declarationGuide(): string[] {
   ];
 }
 
+/** 会社ごとの設定の書き方（第54.7.1節）。 */
+function settingsGuide(): string[] {
+  return [
+    '会社ごとの設定（settings。頼みに会社によって違う値〈「経理の担当に知らせる」「総務のグループに回す」「契約書のフォルダに置く」「上限の金額」など〉があるときだけ。値は本文に書かず、項目にする。値は入れた会社が秘書か画面で入れる）:',
+    '{"key": "英小文字と下線", "name": "項目の名前（例: 経理の担当）", "type": "person か group か email か folder か choice か text か number", "required": true か false, "options": ["choice の選択肢"], "hint": "何に使うか（80 字まで）"}',
+    '- 項目は 20 まで。必須の項目が空のあいだは業務が動かないので、無くても動くものは required を false にする',
+    '- 業務の指示（instructions）では「会社の設定の『経理の担当』に知らせる」のように項目の名前で書く。値は業務の実行のときに「会社の設定（データ）」として渡る',
+  ];
+}
+
 /** 箱に入れた画面の書き方（第54.6.1節）。新しく作る・直すときだけ見せる。 */
 function viewGuide(): string[] {
   return [
@@ -285,6 +298,7 @@ function draftPrompt(
     ' "evals": [{"name": "短い名前", "request": "利用者が秘書に言う頼みの例", "expect": "そのとき業務がすること"}],',
     ' "calcs": [閉じた箱の計算（要るときだけ）],',
     ' "views": [箱に入れた画面（要るときだけ）],',
+    ' "settings": [会社ごとの設定の項目（要るときだけ）],',
     ' "summary": "作ったことの短い説明（表と主な項目）"}',
     '- 計算だけの頼み（「〇〇を△△に変換したい」）では、tables は空の並び（[]）でよい',
     ...declarationGuide(),
@@ -315,6 +329,7 @@ function draftPrompt(
       + '業務に渡る call は name・at・kind（json・form・text）・body（届いた中身。データ）・truncated。instructions には、body のどの値をどう使うか（表に足す・知らせるなど）を書く',
     ...calcGuide(),
     ...viewGuide(),
+    ...settingsGuide(),
     '道具（tools。表の道具はいつも入るので書かない。頼みに、表のほかの仕事（予定に入れる・メールを送る・ToDo にする・文書を作る・本人に知らせる・調べる）があるときだけ、次の一覧の名前を書く。一覧に無い名前は書かない）:',
     ...catalog.map((t) => `- ${t.name}（${RISK_WORDS[t.risk]}）: ${t.description}`),
     '- 社外へ送る道具は、業務の中で頼んだ人が承認してから送る。選ぶと、管理者が確かめてから使えるようになる。送ることを頼まれていなければ選ばない（下書きで足りるなら下書きの道具）',
@@ -409,6 +424,8 @@ export function parseExtensionDraft(text: string): ExtensionDraft | null {
       ...(Array.isArray(o['calcs']) ? { calcs } : {}),
       // 書かなければ前の版のまま（直すとき）。空の並びは「画面を外す」
       ...(Array.isArray(o['views']) ? { views: parseDraftViews(o['views'] as unknown[]) } : {}),
+      // 書かなければ前の版のまま（直すとき）。空の並びは「設定を外す」。形の確かめは読み込みで行う
+      ...(Array.isArray(o['settings']) ? { settings: (o['settings'] as unknown[]).filter((x): x is SettingItem => !!x && typeof x === 'object' && !Array.isArray(x)).slice(0, 20) } : {}),
       summary: str(o['summary']).slice(0, 600),
     };
   } catch {
@@ -555,6 +572,7 @@ export function draftToFiles(d: ExtensionDraft, extensionId: string, version: st
     files.set(`views/${key}.json`, enc(JSON.stringify(rest, null, 2)));
     files.set(`views/${key}.html`, enc(html));
   }
+  if ((d.settings?.length ?? 0) > 0) files.set('settings.json', enc(JSON.stringify({ items: d.settings }, null, 2)));
   if ((d.evals?.length ?? 0) > 0) {
     files.set('evals/cases.json', enc(JSON.stringify({ agent: d.name, cases: d.evals!.map((e) => ({ name: e.name, input: { request: e.request }, expect: e.expect })) }, null, 2)));
   }
@@ -643,6 +661,7 @@ export function draftFromPackage(pkg: ExtensionPackage, files: ExtensionFiles): 
     evals: evalsOf(files),
     ...((pkg.calcs?.length ?? 0) > 0 ? { calcs: pkg.calcs!.map(({ hash: _h, ...c }) => structuredClone(c)) } : {}),
     ...((pkg.views?.length ?? 0) > 0 ? { views: pkg.views!.map(({ hash: _h, ...v }) => structuredClone(v)) } : {}),
+    ...((pkg.settings?.length ?? 0) > 0 ? { settings: structuredClone(pkg.settings!) } : {}),
     summary: '',
   };
 }
@@ -884,6 +903,7 @@ export class ExtensionBuilder {
         alignKeys(d.tables, current.tables);
         if (d.calcs === undefined && current.calcs) d.calcs = current.calcs;
         if (d.views === undefined && current.views) d.views = current.views;
+        if (d.settings === undefined && current.settings) d.settings = current.settings;
         d.tools = pickBuilderTools(d.tools, view.registry).tools;
         const out = draftToFiles(d, `${TEMPLATE_ID_PREFIX}${d.name}`, '1.0.0', { author: 'M2Office のひな形' });
         for (const [k, v] of extras) out.set(k, v);
@@ -1477,6 +1497,7 @@ export class ExtensionBuilder {
         if (prev) alignKeys(draft.tables, prev.tables);
         if (prev?.calcs && draft.calcs === undefined) draft.calcs = prev.calcs;
         if (prev?.views && draft.views === undefined) draft.views = prev.views;
+        if (prev?.settings && draft.settings === undefined) draft.settings = prev.settings;
         // 道具は一覧の中のものだけ（一覧に無い名前は捨てる。第50.19.5節、Q-405）
         const picked = pickBuilderTools(draft.tools, registry, usable);
         // 先回りで作るものは、社外へ送る道具を使わない（Q-408）

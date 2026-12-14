@@ -120,6 +120,8 @@ export function extensionsRoute(deps: AppDeps) {
       needsReconsent: e.needsReconsent,
       // 要るもの（内蔵の業務と会社の接続）のうち、この会社に無いもの（第54.4.6節）
       unmet: e.unmet,
+      // 会社ごとの設定の項目を持つか（第54.7.1節）。中身は /:id/company-settings で返す
+      hasSettings: (e.pkg.settings?.length ?? 0) > 0,
       active: e.active,
       tidied: tidied?.has(e.pkg.manifest.id) ?? false,
     };
@@ -128,7 +130,10 @@ export function extensionsRoute(deps: AppDeps) {
   const find = (view: TenantExtensions, id: string) => view.entries.find((e) => e.pkg.manifest.id === id);
 
   /** 要るものが足りないときの言葉（第54.4.6節）。 */
-  const unmetMessage = (unmet: string[]) => `この会社には、この拡張機能に要るものがありません: ${unmet.join('・')}。業務を入れるか、管理者ページの「接続」でつないでから入れてください`;
+  const unmetMessage = (unmet: string[]) => unmet.every((u) => u.startsWith('会社の設定（'))
+    // 会社ごとの設定が空（第54.7.1節）
+    ? `この拡張機能は、会社ごとの設定が入るまで動きません: ${unmet.join('・')}。拡張機能の詳細の「会社ごとの設定」か、秘書から入れてください`
+    : `この会社には、この拡張機能に要るものがありません: ${unmet.join('・')}。業務を入れるか、管理者ページの「接続」でつないでから入れてください`;
 
   app.get('/', async (c) => {
     const { tenant } = c.get('ctx');
@@ -1245,6 +1250,35 @@ export function extensionsRoute(deps: AppDeps) {
   });
 
   /**
+   * 会社ごとの設定の項目と値（第54.7.1節）。人・グループは選べるように、会社の人とグループの候補も返す。
+   */
+  app.get('/:id/company-settings', async (c) => {
+    const { tenant } = c.get('ctx');
+    const r = await deps.extensionSettings.view(tenant.id, c.req.param('id'));
+    if (!r.ok) return c.json({ error: r.reason }, 404);
+    const [users, groups] = await Promise.all([deps.repo.listUsers(tenant.id), deps.repo.listGroups(tenant.id)]);
+    return c.json({
+      items: r.items, missing: r.missing,
+      choices: {
+        people: users.filter((u) => u.status === 'active').map((u) => ({ id: u.id, name: u.displayName, email: u.email })),
+        groups: groups.map((g) => ({ id: g.id, name: g.name })),
+      },
+    });
+  });
+
+  /**
+   * 会社ごとの設定を入れる（第54.7.1節）。値は確かめてから入れ、1 つでも合わなければ何も入れない。監査ログには項目の鍵だけを残す。
+   */
+  app.put('/:id/company-settings', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const body = await c.req.json<{ values?: unknown }>().catch(() => ({ values: undefined }));
+    if (!body.values || typeof body.values !== 'object' || Array.isArray(body.values)) return c.json({ error: 'values に項目と値を指定してください' }, 400);
+    const r = await deps.extensionSettings.set(tenant.id, { userId: user.id, admin: true }, c.req.param('id'), body.values as Record<string, unknown>);
+    if (!r.ok) return c.json({ error: [r.reason, ...(r.problems ?? [])].join('。') , problems: r.problems ?? [] }, r.reason === '拡張機能が見つかりません' || r.reason.includes('入っていません') ? 404 : 400);
+    return c.json({ items: r.items, missing: r.missing });
+  });
+
+  /**
    * 有効・無効を切り替える（スイッチ。第12.10.4節）。すぐに反映し、監査ログに残す。
    *
    * @remarks 権限が増えた版を有効にするときは、先に再同意（導入）を求める。
@@ -1294,6 +1328,12 @@ export function extensionsRoute(deps: AppDeps) {
     if ((await deps.repo.getTenantSettings(tenant.id)).access.scopes[id]) await saveScope(deps, tenant.id, user.id, id, null);
     // 片付けの印も消す（取り込み直したらメニューに出す。第50.19.6節）
     await deps.extensionUsage.restore(tenant.id, id).catch(() => false);
+    // 会社ごとの設定の値も消す（第54.7.1節）
+    const tenantSettings = await deps.repo.getTenantSettings(tenant.id);
+    if (tenantSettings.extensionSettings[id]) {
+      const { [id]: _dropped, ...kept } = tenantSettings.extensionSettings;
+      await deps.repo.saveTenantSettings(tenant.id, 'extensionSettings', kept, user.id);
+    }
     await deps.repo.appendAudit({
       id: randomUUID(), tenantId: tenant.id, actorType: 'user', actorId: user.id, action: 'extension.uninstall',
       targetType: 'extension', targetId: id, detail: { removedPackage: removed }, occurredAt: new Date().toISOString(),

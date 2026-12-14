@@ -454,6 +454,28 @@ export interface ExtApp {
 }
 
 /** 箱に入れた HTML の画面（仕様書 第54.6.1節）。 */
+/** 拡張機能の会社ごとの設定の項目 1 つ（仕様書 第54.7.1節）。 */
+export interface ExtSettingItem {
+  key: string;
+  name: string;
+  type: 'person' | 'group' | 'email' | 'folder' | 'choice' | 'text' | 'number';
+  required: boolean;
+  options?: string[];
+  hint?: string;
+  /** 整えた値（人・グループは ID、フォルダはフォルダの ID）。空なら `null`。 */
+  value: string | number | null;
+  /** 人が読める値。 */
+  text: string | null;
+}
+
+/** 拡張機能の会社ごとの設定と、人・グループの候補。 */
+export interface ExtCompanySettings {
+  items: ExtSettingItem[];
+  /** 必須なのに空の項目の名前。入るまで拡張機能は動かない。 */
+  missing: string[];
+  choices: { people: { id: string; name: string; email: string }[]; groups: { id: string; name: string }[] };
+}
+
 export interface ExtHtmlView {
   key: string;
   name: string;
@@ -1271,6 +1293,8 @@ export interface ExtensionView {
   built?: boolean;
   /** 使っていないので左のメニューから外している（仕様書 第50.19.6節）。 */
   tidied?: boolean;
+  /** 会社ごとの設定の項目を持つ（仕様書 第54.7.1節）。中身は `admin.extensionCompanySettings` で読む。 */
+  hasSettings?: boolean;
   /** 名刺管理の会社の設定（取り込んだ名刺の既定の範囲。仕様書 第27.7節）。名刺管理のときだけある。 */
   cards?: { defaultScope: ContactScope; mailSignature: boolean; bulkMailAdminApproval: boolean; optOuts: number };
   /** サイトの更新の会社の設定（管理者の承認も加えるか。仕様書 第45.6節）。サイトの更新のときだけある。 */
@@ -3592,6 +3616,11 @@ export const api = {
     removeCompetitorMapKey: () => call<{ ok: true }>('/admin/extensions/competitors/map-key', { method: 'DELETE' }),
     /** お知らせの作成の設定（Web の出し方・カテゴリー。第35.4節）。 */
     /** 契約の管理の、契約書の置き場をつなぐ・つなぎ直す（第38.7節）。 */
+    /** 拡張機能の会社ごとの設定の項目と値・人とグループの候補（仕様書 第54.7.1節）。 */
+    extensionCompanySettings: (id: string) => call<ExtCompanySettings>(`/admin/extensions/${encodeURIComponent(id)}/company-settings`),
+    /** 拡張機能の会社ごとの設定を入れる。空の文字はその項目を消す。1 つでも合わなければ何も入れない。 */
+    setExtensionCompanySettings: (id: string, values: Record<string, string | number>) =>
+      call<{ items: ExtSettingItem[]; missing: string[] }>(`/admin/extensions/${encodeURIComponent(id)}/company-settings`, { method: 'PUT', body: JSON.stringify({ values }) }),
     connectContractStorage: () => call<{ ok: true; folderName: string }>('/admin/extensions/contracts/storage', { method: 'PUT', body: '{}' }),
     /** 販売の書類と受注の、メールに届いた注文書を受注に入れるか（第42.13.1節）。 */
     setSalesDocsMailIntake: (mailIntake: boolean) => call<{ ok: true }>('/admin/extensions/sales-docs/settings', { method: 'PUT', body: JSON.stringify({ mailIntake }) }),

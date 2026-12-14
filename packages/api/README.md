@@ -528,7 +528,9 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `POST /v1/admin/extensions/:id/share-template` | 管理者: AI が作った拡張機能から、会社の情報を除いた「出す形」を作り、会社の中の下書きに置く（まだ送らない。クラウド版だけ。7 日で消える） |
 | `GET` ／ `DELETE /v1/admin/extensions/share-drafts/:id` ／ `POST …/share-drafts/:id/submit` | 管理者: 出す形の中身と除いたもの ／ 取りやめる ／ 承認として運営の受け付けに置く（本文 `approve: true` が要る。社外に出るもの。監査ログ `extension.share_template`） |
 | `POST /v1/admin/extensions/:id/install` | 管理者: 同意して導入（本文に `consent: true`）。導入すると有効になる。同梱の接続は会社の接続として登録する（同じ ID が別の接続先で登録済みなら `notices` で知らせる）。公式のスキルの写しを入れると、元の公式のスキルを切る（`notices` で知らせ、監査ログに残す。第50.19.5節） |
-| `PUT /v1/admin/extensions/:id/enabled` | 管理者: 有効・無効の切り替え（本文に `enabled`）。権限が増えた版は 409。内蔵の拡張（名刺管理・在庫管理）は会社の設定で入り切りし、データは消さない（導入と削除は 409。仕様書 第12.13節） |
+| `PUT /v1/admin/extensions/:id/enabled` | 管理者: 有効・無効の切り替え（本文に `enabled`）。権限が増えた版は 409。必須の会社ごとの設定が空なら 409（第54.7.1節）。内蔵の拡張（名刺管理・在庫管理）は会社の設定で入り切りし、データは消さない（導入と削除は 409。仕様書 第12.13節） |
+| `GET /v1/admin/extensions/:id/company-settings` | 管理者: 拡張機能の会社ごとの設定（`items`: 項目と値・`missing`: 必須なのに空の項目・`choices`: 人とグループの候補）。仕様書 第54.7.1節 |
+| `PUT /v1/admin/extensions/:id/company-settings` | 管理者: 会社ごとの設定を入れる（本文に `values`: 項目の鍵か名前 → 値。空の文字は消す）。人はいまの社員・グループはある・アドレスとフォルダは形・選択肢は宣言の中・数を確かめ、1 つでも合わなければ何も入れずに 400（`problems`）。監査ログには項目の鍵だけを残す。拡張機能を削除すると値も消える |
 | `PUT /v1/admin/extensions/business-cards/settings` | 管理者: 名刺管理の、取り込んだ名刺の既定の範囲（`defaultScope`。第27.7節）と、メールの署名からの更新の入り切り（`mailSignature`。第27.6.1節）。渡した項目だけを変える。まとめてのメールで管理者の承認を加えるか（`bulkMailAdminApproval`。第27.9.1節） |
 | `GET /v1/admin/extensions/business-cards/opt-outs` ／ `POST …/opt-outs/remove` | 管理者: まとめてのメールの配信を停止したアドレスの一覧（`q` で探す）と、停止を外す（`email`。本人から求められたとき。監査ログ `mail.opt_out.remove` にはアドレスそのものを残さない） |
 | `GET /v1/admin/extensions/inventory/booking-sources` ／ `POST` | 管理者: 予約の受け口の一覧 ／ 作る（`name`）。作ったときだけ送り先の URL（鍵を含む）を返す。鍵はハッシュだけを持つ |

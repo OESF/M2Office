@@ -59,6 +59,7 @@ import type { MailEntrance } from '../extensions/mail-entrance.js';
 import type { ChatEntrance } from '../extensions/chat-entrance.js';
 import type { FormEntrance } from '../extensions/form-entrance.js';
 import type { CallEntrance } from '../extensions/call-entrance.js';
+import type { ExtensionSettings } from '../extensions/settings.js';
 import type { CounterpartService } from '../counterparts/counterparts.js';
 import type { InventoryService } from '../inventory/service.js';
 import type { InventoryBookings } from '../inventory/bookings.js';
@@ -198,6 +199,8 @@ export interface RunEngineDeps {
   formEntrance?: FormEntrance;
   /** 外からの呼び出し（第54.5.6節）。拡張機能を作る業務の URL を作る・止める道具に使う。 */
   callEntrance?: CallEntrance;
+  /** 拡張機能の会社ごとの設定（第54.7.1節）。拡張機能の業務に値を渡し、設定の道具に使う。 */
+  extensionSettings?: ExtensionSettings;
   /** 知っている相手（第53.5節）。ツール `counterparts.*` に渡す（問い合わせの記録を使える人だけ）。 */
   counterparts?: CounterpartService;
   /**
@@ -1239,7 +1242,9 @@ export class RunEngine {
       // 見せなかったツールがあれば、それは承認のあとの段で行うことを伝える。伝えないと推論が「ツールが使えないため行えない」と
       // 書き、承認の前の組み立てがその文をなぞって送る操作を記録せず、承認が自動で通ってしまった（2026-09-27 に Slack で確認）
       const held = allowed.length - visible.length;
-      const system = buildSystemPrompt(def, tools, settings.writingStyle, await this.companyNames(run.tenantId, settings), await this.preferencesOf(run.tenantId, requestedBy, def.id));
+      // 拡張機能の業務には、その会社が入れた設定の値を渡す（データとして。第54.7.1節）
+      const extensionSettingsText = this.deps.extensionSettings ? await this.deps.extensionSettings.promptOf(run.tenantId, def.id, settings) : '';
+      const system = buildSystemPrompt(def, tools, settings.writingStyle, await this.companyNames(run.tenantId, settings), await this.preferencesOf(run.tenantId, requestedBy, def.id)) + extensionSettingsText;
       // 承認の前の組み立てでは、記録された操作を「待つ」ものと取り違えさせない（2026-09-25 に本物の推論で、
       // 社内への共有を記録したあと「承認待ち」として投稿と登録を出さずに終えた）
       // スキルの業務は、指示の $ARGUMENTS・$名前 を入力で置き換える（スキルと同じ。仕様書 第12.12.2節）
@@ -1699,6 +1704,12 @@ export class RunEngine {
       ...(this.deps.callEntrance ? {
         callWindows: {
           entrance: this.deps.callEntrance,
+          actor: async () => ({ userId: requestedBy, admin: !!(await this.deps.repo.findUserById(run.tenantId, requestedBy))?.roles.includes('admin') }),
+        },
+      } : {}),
+      ...(this.deps.extensionSettings ? {
+        extensionSettings: {
+          service: this.deps.extensionSettings,
           actor: async () => ({ userId: requestedBy, admin: !!(await this.deps.repo.findUserById(run.tenantId, requestedBy))?.roles.includes('admin') }),
         },
       } : {}),
