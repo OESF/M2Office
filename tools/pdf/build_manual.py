@@ -25,7 +25,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 MANUALS = {
     'developer': {
         'dir': os.path.join(ROOT, 'docs', 'developer'), 'pdf': 'developer-manual.pdf',
-        'title': 'M2Office 開発者マニュアル', 'subtitle': '業務エージェントとコネクタの作り方',
+        'title': 'M2Office 開発者マニュアル', 'subtitle': 'クルーとコネクタの作り方',
     },
     'inventory': {
         'dir': os.path.join(ROOT, 'docs', 'manual', 'inventory'), 'pdf': 'inventory-manual.pdf',

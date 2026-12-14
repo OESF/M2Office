@@ -45,6 +45,6 @@ const out = resolve(process.env.INIT_CWD ?? process.cwd(), outArg ?? join(import
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, data);
 console.log(`\x1b[32m✓\x1b[0m ${pkg.manifest.name}（${pkg.manifest.id} ${pkg.manifest.version}）`);
-console.log(`    業務エージェント ${pkg.agents.length}・コネクタ ${pkg.connectors.length}`);
+console.log(`    業務 ${pkg.agents.length}・コネクタ ${pkg.connectors.length}`);
 console.log(`    ${out}（${data.length} バイト）`);
 if (skipped.length > 0) console.log(`    入れなかったファイル: ${skipped.join(', ')}`);

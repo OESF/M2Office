@@ -1,10 +1,11 @@
-# 3. 業務エージェントの書き方
+# 3. ロール（ROLE.md）の書き方
 
-**業務エージェントは、スキルの形式（SKILL.md）で書きます**（仕様書 第12.12節）。第3.0節がそのリファレンスです。
-JSON で書く定義（`manifest.json`＋`agents/*.json`）は**第 0.131.0 版で廃止しました**。取り込もうとすると「SKILL.md で書いてください」と断ります
-（M2Office の中では、SKILL.md を中の定義に組み立てて動かします。書く人が触る必要はありません）。
+**クルーの業務は、ロール（`ROLE.md`）に書きます。書き方は一般のスキル（`SKILL.md`）と同じです**（仕様書 第12.1.2節・第12.12節）。第3.0節がそのリファレンスです。
+`SKILL.md` という名前のまま渡しても読み、そのクルーのロールとして `ROLE.md` で持ちます。スキルとの違いは第11章にまとめました。
+JSON で書く定義（`manifest.json`＋`agents/*.json`）は**第 0.131.0 版で廃止しました**。取り込もうとすると「ROLE.md（または SKILL.md）で書いてください」と断ります
+（M2Office の中では、ROLE.md を中の定義に組み立てて動かします。書く人が触る必要はありません）。
 
-## 3.0 SKILL.md（標準）
+## 3.0 ROLE.md（標準）
 
 スキル（Claude Code の Skills・Agent Skills）の書き方のまま書きます。**M2Office で覚えることは第2章の冒頭の 4 つだけ**です。
 
@@ -12,7 +13,7 @@ JSON で書く定義（`manifest.json`＋`agents/*.json`）は**第 0.131.0 版�
 
 | スキルの項目 | M2Office での扱い |
 |---|---|
-| `name` | 業務の ID の一部（`<拡張機能の ID>:<name>`）。省けばフォルダの名前 |
+| `name` | 業務の ID の一部（`<クルーの ID>:<name>`）。省けばフォルダの名前 |
 | `description` | メニューの説明と、秘書が業務へ取り次ぐ手がかり。省けば本文の最初の行 |
 | `when_to_use` | `description` に添えて、秘書の取り次ぎの手がかりにする |
 | 本文の最初の見出し（`# 〇〇`） | 画面に出す業務の名前。無ければ `name` |
@@ -25,8 +26,8 @@ JSON で書く定義（`manifest.json`＋`agents/*.json`）は**第 0.131.0 版�
 | `allowed-tools` | **M2Office のツールの一覧**（第4章）。書いたツールしか使えない。書かなければ読むだけのツール（`knowledge.search`・`file.read_text`）、`""` ならツールなし。M2Office に無いツール（`Bash`・`Read` など）は無視して知らせる |
 | `effort` | `low` は高速のモデル、`medium`・`high` は標準、`xhigh`・`max` は高性能のモデル（上限もトークン 30 万・時間 10 分に広がる。長い文書を読む業務向け） |
 | `model`・`context`・`agent`・`background`・`disallowed-tools`・`hooks`・`paths`・`shell` | 使わない（知らせる） |
-| `license`・`compatibility`・`metadata` | 保つ。`metadata.version`・`metadata.author` は拡張機能の版と提供者 |
-| `connectors/*.json` | 外部のサービス（MCP サーバ）をつなぐコネクタの宣言。SKILL.md と同じフォルダに置き、そのツールを `allowed-tools` に `<コネクタの ID>.<ツール>` で書く（第7章） |
+| `license`・`compatibility`・`metadata` | 保つ。`metadata.version`・`metadata.author` はクルーの版と提供者 |
+| `connectors/*.json` | 外部のサービス（MCP サーバ）をつなぐコネクタの宣言。ROLE.md と同じフォルダに置き、そのツールを `allowed-tools` に `<コネクタの ID>.<ツール>` で書く（第7章） |
 | `allowed-tools` の `<接続の ID>.<ツール>`（同梱しない） | 会社がすでに登録した接続（MCP）のツールを使う。その会社に接続が無ければ、業務は使えない（第7.2節） |
 | 補助のファイル（`reference.md`・`examples.md` など） | スキルと同じく、本文から参照したものを推論が必要なときに読む（ツール `skill.read` が自動で付く）。Markdown・テキストのみ |
 | `scripts/`・`` !`コマンド` ``・`${CLAUDE_SKILL_DIR}` | 動かさない。ファイルは除き、コマンドは消して知らせる |
@@ -36,7 +37,7 @@ JSON で書く定義（`manifest.json`＋`agents/*.json`）は**第 0.131.0 版�
 | もの | 使うとき |
 |---|---|
 | `HELP.md` | 利用者向けの説明。業務の題名の「？」とヘルプセンターに出る |
-| `metadata.m2office-id` | 他の会社に配るときの ID（逆ドメイン名）。無ければ `skill.<name>`（自社専用） |
+| `metadata.m2office-id` | 他の会社に配るときの ID（逆ドメイン名）。無ければ `skill.<name>`（自社） |
 | `metadata.m2office-inputs` | 欄に型・任意の印・例を付けたいとき。1 行に 1 つ `欄の名前: 型 @属性(…)`（下の「入力の欄の書き方」） |
 | `metadata.m2office-examples` | 業務の説明に実行例のボタンを出したいとき（1 行に 1 つ） |
 | `metadata.m2office-approver` | 社外に出すものを依頼した本人以外が承認するとき（`承認者`・`管理者`） |
@@ -44,7 +45,7 @@ JSON で書く定義（`manifest.json`＋`agents/*.json`）は**第 0.131.0 版�
 | `metadata.m2office-external-ai` | ローカルの方針（ローカル AI を既定にする会社）でも、外部の AI（Gemini）を使ってよい業務にしたいとき。`"true"`。会社のデータを読むツール（`web.research`・`document.create` 以外）やファイルの欄を持つと効かず、ローカル AI で動く（仕様書 第16.3.7.1節） |
 | `metadata.m2office-requires` | 道具から分からない内蔵の業務・会社の接続を前提にするとき（お知らせを LINE にも出すなど）。内蔵の業務の ID（`site-updates`・`announcements` など）と接続の種類（`wordpress`・`line`）を、カンマか空白で区切って並べる。業務の道具から分かるもの（`site_updates.*` → `site-updates` と `wordpress` など）は M2Office が足すので書かなくてよい。会社に無ければ導入できず、入れた後に無くなれば使えない（仕様書 第54.4.6節） |
 | `metadata.m2office-reads` | `allowed-tools` に書いた会社の接続の道具（`<接続の ID>.<ツール>`）のうち、読むだけとして使うもの（空白で区切る）。書けば承認の段を置かずに作業の段で使う。会社でその道具の危険度が「読む」でなければ、この業務は使えない。書かなければ、接続の道具は送るものとして承認の段の後にも置く（仕様書 第54.4.7節） |
-| `metadata.m2office-built`・`metadata.m2office-copied-from` | 書かない。M2Office が付ける印（AI が作った拡張機能・公式のスキルの写しの元。仕様書 第50.19.5節） |
+| `metadata.m2office-built`・`metadata.m2office-copied-from` | 書かない。M2Office が付ける印（AI が作ったクルー・公式のクルーの写しの元。仕様書 第50.19.5節） |
 
 ### 入力の欄の書き方（`m2office-inputs`）
 

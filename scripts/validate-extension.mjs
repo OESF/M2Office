@@ -63,7 +63,7 @@ for (const target of targets) {
     ?? (name.startsWith('x.') ? '表の道具' : '不明');
   for (const a of pkg.agents) {
     const withStub = (a.evals ?? []).filter((e) => e.stub).length;
-    console.log(`    業務エージェント ${a.id}: ${a.steps.length} ステップ、ツール ${a.tools.map((t) => `${t}=${risk(t)}`).join(', ')}`);
+    console.log(`    業務 ${a.id}: ${a.steps.length} ステップ、ツール ${a.tools.map((t) => `${t}=${risk(t)}`).join(', ')}`);
     console.log(`    評価のケース ${(a.evals ?? []).length} 件${withStub > 0 ? `（うち自動テスト用の見本の応答つき ${withStub} 件）` : ''}`);
     // 評価のケースは手元では求めないが、注意を出す（コミュニティに出すときは必須。仕様書 第54.8.1節）
     if ((a.evals ?? []).length === 0) console.log('    \x1b[33m注意\x1b[0m: 評価のケース（evals/*.json）がありません。npm run ext:try で試すときと、コミュニティに出すときに要ります');
