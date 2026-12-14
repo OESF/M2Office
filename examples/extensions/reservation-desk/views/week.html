@@ -1,0 +1,66 @@
+<style>
+  .week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; font-family: var(--m2o-font); color: var(--m2o-ink); }
+  .day { background: var(--m2o-panel); border: 1px solid var(--m2o-line); border-radius: 8px; padding: 8px; min-height: 120px; display: flex; flex-direction: column; gap: 6px; }
+  .day h3 { margin: 0; font-size: 13px; color: var(--m2o-muted); font-weight: 600; }
+  .day.today h3 { color: var(--m2o-accent); }
+  .card { border: 1px solid var(--m2o-line); border-radius: 6px; padding: 6px; background: var(--m2o-bg); font-size: 13px; display: flex; flex-direction: column; gap: 2px; }
+  .card.tentative { border-style: dashed; }
+  .card .who { font-weight: 600; }
+  .card .meta { color: var(--m2o-muted); font-size: 12px; }
+  .card button { align-self: flex-start; margin-top: 4px; font: inherit; font-size: 12px; padding: 2px 8px; border-radius: 4px; border: 1px solid var(--m2o-accent); background: var(--m2o-accent); color: var(--m2o-on-accent); cursor: pointer; }
+  .empty { color: var(--m2o-muted); font-size: 12px; }
+  #msg { color: var(--m2o-danger); font-size: 13px; min-height: 1em; margin: 8px 0 0; }
+  @media (max-width: 640px) { .week { grid-template-columns: 1fr; } .day { min-height: 0; } }
+</style>
+<div class="week" id="week"></div>
+<p id="msg"></p>
+<script>
+  // 今日から 7 日分の予約を日ごとに並べる。キャンセルは出さない。仮予約はその場で確定にできる
+  var WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土'];
+  function ymd(d) {
+    var m = String(d.getMonth() + 1).padStart(2, '0');
+    var day = String(d.getDate()).padStart(2, '0');
+    return d.getFullYear() + '-' + m + '-' + day;
+  }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text) e.textContent = text;
+    return e;
+  }
+  m2o.onData(function (d) {
+    var box = document.getElementById('week');
+    box.textContent = '';
+    var records = d.tables.reservations.records.filter(function (r) { return r.values.status !== 'キャンセル'; });
+    var start = new Date();
+    for (var i = 0; i < 7; i++) {
+      var day = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
+      var key = ymd(day);
+      var col = el('section', 'day' + (i === 0 ? ' today' : ''));
+      col.appendChild(el('h3', '', (day.getMonth() + 1) + '/' + day.getDate() + '（' + WEEKDAYS[day.getDay()] + '）'));
+      var todays = records.filter(function (r) { return r.values.day === key; })
+        .sort(function (a, b) { return String(a.values.time || '').localeCompare(String(b.values.time || '')); });
+      if (todays.length === 0) col.appendChild(el('p', 'empty', '予約なし'));
+      todays.forEach(function (r) {
+        var tentative = r.values.status === '仮予約';
+        var card = el('div', 'card' + (tentative ? ' tentative' : ''));
+        card.appendChild(el('span', 'who', r.values.name + ' 様'));
+        var meta = [r.values.time, r.values.purpose, r.values.people ? r.values.people + ' 名' : '', r.values.status].filter(Boolean).join('・');
+        card.appendChild(el('span', 'meta', meta));
+        if (tentative) {
+          var b = el('button', '', '確定にする');
+          b.onclick = function () {
+            b.disabled = true;
+            m2o.act('confirm', { status: '確定' }, r.id).then(function (res) {
+              document.getElementById('msg').textContent = res.ok ? '' : res.error;
+              b.disabled = false;
+            });
+          };
+          card.appendChild(b);
+        }
+        col.appendChild(card);
+      });
+      box.appendChild(col);
+    }
+  });
+</script>

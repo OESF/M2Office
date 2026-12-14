@@ -3,7 +3,7 @@
  *
  * コミュニティのリポジトリの自動の確かめ（GitHub Actions）で、M2Office を手元に置いて動かす。運営は中身を読まないので、
  * ここで形だけを確かめる: 目録の形・フォルダがある・M2Office の取り込みと同じ確かめが通る・目録の ID と版が中身と合う・
- * プログラムが無い（除くファイルが無い）・ライセンスがある。
+ * プログラムが無い（除くファイルが無い）・ライセンスがある・業務ごとに評価のケースが 1 件以上ある（第54.8.1節）。
  *
  * 使い方:
  *   npm run ext:catalog -- ../community-repo        # リポジトリの直下（catalog.json のある所）
@@ -14,7 +14,7 @@
 
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { BUILTIN_TOOLS, OFFICIAL_AGENTS, ToolRegistry, loadExtension, parseCatalog } from '../packages/core/src/index.ts';
+import { BUILTIN_TOOLS, OFFICIAL_AGENTS, ToolRegistry, agentsWithoutEvals, loadExtension, parseCatalog } from '../packages/core/src/index.ts';
 
 const root = resolve(process.argv[2] ?? '.');
 const registry = new ToolRegistry();
@@ -41,6 +41,9 @@ for (const e of catalog.entries) {
   // プログラムなど、取り込むときに除くファイルがあれば載せない
   const dropped = notices.filter((n) => n.includes('取り込みませんでした') || n.includes('実行しません'));
   if (dropped.length > 0) { bad(dropped.join(' / ')); continue; }
+  // 評価のケースはコミュニティでは必須（業務ごとに 1 件以上。第54.8.1節）
+  const noEvals = agentsWithoutEvals(pkg);
+  if (noEvals.length > 0) { bad(`評価のケース（evals/*.json）がない業務があります: ${noEvals.join('・')}`); continue; }
   for (const a of pkg.agents) takenAgents.add(a.id);
   console.log(`\x1b[32m✓\x1b[0m ${e.name}（${e.id} ${e.version}・${e.license}）`);
 }

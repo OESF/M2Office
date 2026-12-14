@@ -22,6 +22,7 @@ M2Office に**業務を追加する人**のための手引きです。拡張機�
 | 7 | [コネクタの作り方（DeepWiki を例に）](07-connectors.md) | MCP サーバをつないで、外部のサービスのツールを使う方法 |
 | 8 | [良い業務エージェントの書き方](08-writing-good-agents.md) | 指示・止める条件・承認の置き場所・ヘルプの書き方 |
 | 9 | [公開の前の点検](09-review.md) | 審査で確かめること |
+| 10 | [開発キット](10-devkit.md) | 書き始め（`ext:new`）・見本の会社で試す（`ext:try`）・評価のケースを流す・出すまで |
 
 **はじめての人は、第1章と第2章から読んでください。**
 
@@ -30,6 +31,7 @@ M2Office に**業務を追加する人**のための手引きです。拡張機�
 | あいさつ | [extensions/hello-world](../../extensions/hello-world/) | いちばん小さい拡張機能。SKILL.md で書いた見本（第2章） |
 | リポジトリ調査（DeepWiki） | [extensions/deepwiki-research](../../extensions/deepwiki-research/) | コネクタ（MCP）を使う拡張機能（第7章） |
 | スライドの作成（見本） | [extensions/research-slides](../../extensions/research-slides/) | 公式の「スライドの作成」と同じ動きを SKILL.md で書いた見本（第4.5節） |
+| 予約の受付（全部入り） | [examples/extensions/reservation-desk](../../examples/extensions/reservation-desk/) | 表・決まり・時刻とフォームの入口・箱に入れた画面・会社ごとの設定・評価のケースをひととおり使う見本（第10章） |
 | 週報の下書き | [examples/extensions/weekly-report](../../examples/extensions/weekly-report/) | 内蔵ツールを組み合わせた実務の例。ファイルにして取り込む自社専用の拡張機能（第6章） |
 
 ## 1 冊の PDF で読む

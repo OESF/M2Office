@@ -1,0 +1,7 @@
+{
+  "items": [
+    { "key": "owner", "name": "受付の担当", "type": "person", "required": true, "hint": "予約を知らせ、記録の担当にする人" },
+    { "key": "capacity", "name": "1 枠の上限の人数", "type": "number", "hint": "同じ日・同じ時間の人数の合計の上限" },
+    { "key": "hours", "name": "受け付ける時間", "type": "text", "hint": "例: 平日の 10 時〜17 時" }
+  ]
+}

@@ -24,7 +24,8 @@ if (!dirArg) {
   console.error('使い方: npm run ext:pack <拡張機能のディレクトリ> [出力するファイル]');
   process.exit(2);
 }
-const dir = resolve(dirArg);
+// npm run は動かした場所（INIT_CWD）から数える
+const dir = resolve(process.env.INIT_CWD ?? process.cwd(), dirArg);
 const registry = new ToolRegistry();
 for (const t of BUILTIN_TOOLS) registry.register(t);
 
@@ -40,7 +41,7 @@ if (data.length > EXTENSION_FILE_MAX_BYTES) {
   console.log(`\x1b[31m✗\x1b[0m 大きすぎます（${data.length} バイト。5 MB まで）`);
   process.exit(1);
 }
-const out = resolve(outArg ?? join(import.meta.dirname, '..', 'dist', 'extensions', `${pkg.manifest.id}-${pkg.manifest.version}.m2ext`));
+const out = resolve(process.env.INIT_CWD ?? process.cwd(), outArg ?? join(import.meta.dirname, '..', 'dist', 'extensions', `${pkg.manifest.id}-${pkg.manifest.version}.m2ext`));
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, data);
 console.log(`\x1b[32m✓\x1b[0m ${pkg.manifest.name}（${pkg.manifest.id} ${pkg.manifest.version}）`);

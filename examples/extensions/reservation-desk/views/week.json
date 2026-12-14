@@ -1,0 +1,7 @@
+{
+  "name": "1 週間の予約",
+  "tables": ["reservations"],
+  "actions": [
+    { "key": "confirm", "name": "確定にする", "table": "reservations", "op": "update" }
+  ]
+}

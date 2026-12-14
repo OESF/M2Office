@@ -27,7 +27,7 @@ const root = join(import.meta.dirname, '..', 'extensions');
 const dirsIn = (d) => readdirSync(d).filter((n) => !n.startsWith('.')).map((n) => join(d, n)).filter((x) => statSync(x).isDirectory());
 // 公式のひな形（extensions/templates/。仕様書 第50.19.10節）は、その下の 1 つずつを拡張機能として確かめる
 const targets = process.argv.slice(2).length > 0
-  ? process.argv.slice(2).map((d) => resolve(d))
+  ? process.argv.slice(2).map((d) => resolve(process.env.INIT_CWD ?? process.cwd(), d))
   : dirsIn(root).flatMap((d) => (d === join(root, 'templates') ? dirsIn(d) : [d]));
 
 const takenAgents = new Set(OFFICIAL_AGENTS.map((a) => a.id));
@@ -65,6 +65,8 @@ for (const target of targets) {
     const withStub = (a.evals ?? []).filter((e) => e.stub).length;
     console.log(`    業務エージェント ${a.id}: ${a.steps.length} ステップ、ツール ${a.tools.map((t) => `${t}=${risk(t)}`).join(', ')}`);
     console.log(`    評価のケース ${(a.evals ?? []).length} 件${withStub > 0 ? `（うち自動テスト用の見本の応答つき ${withStub} 件）` : ''}`);
+    // 評価のケースは手元では求めないが、注意を出す（コミュニティに出すときは必須。仕様書 第54.8.1節）
+    if ((a.evals ?? []).length === 0) console.log('    \x1b[33m注意\x1b[0m: 評価のケース（evals/*.json）がありません。npm run ext:try で試すときと、コミュニティに出すときに要ります');
   }
   for (const a of pkg.agents) takenAgents.add(a.id);
   for (const c of pkg.connectors) takenConnectors.add(c.id);

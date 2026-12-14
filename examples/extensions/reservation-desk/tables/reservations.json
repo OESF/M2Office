@@ -1,0 +1,16 @@
+{
+  "name": "予約",
+  "scope": "shared",
+  "title": "name",
+  "fields": [
+    { "key": "name", "name": "お名前", "type": "text", "required": true, "search": true },
+    { "key": "day", "name": "日付", "type": "date", "required": true },
+    { "key": "time", "name": "時間", "type": "text" },
+    { "key": "purpose", "name": "用件", "type": "choice", "choices": ["見学", "相談", "体験", "その他"], "default": "見学" },
+    { "key": "people", "name": "人数", "type": "number" },
+    { "key": "contact", "name": "連絡先", "type": "text" },
+    { "key": "status", "name": "状態", "type": "choice", "choices": ["仮予約", "確定", "キャンセル"], "default": "仮予約", "required": true },
+    { "key": "owner", "name": "担当", "type": "person" },
+    { "key": "note", "name": "メモ", "type": "longtext" }
+  ]
+}

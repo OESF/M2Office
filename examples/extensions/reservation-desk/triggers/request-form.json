@@ -1,0 +1,17 @@
+{
+  "kind": "form",
+  "name": "予約のリクエスト",
+  "fields": [
+    { "key": "name", "label": "お名前", "type": "text", "required": true },
+    { "key": "email", "label": "メールアドレス", "type": "email", "required": true },
+    { "key": "phone", "label": "電話番号", "type": "tel" },
+    { "key": "day", "label": "希望日", "type": "date", "required": true },
+    { "key": "time", "label": "希望の時間", "type": "select", "options": ["午前", "午後"] },
+    { "key": "purpose", "label": "用件", "type": "select", "options": ["見学", "相談", "体験", "その他"] },
+    { "key": "people", "label": "人数", "type": "number" },
+    { "key": "note", "label": "ご要望", "type": "textarea" },
+    { "key": "agree", "label": "個人情報の扱いに同意します", "type": "consent", "required": true }
+  ],
+  "inquiry": false,
+  "done": "予約のリクエストを受け付けました。担当から確定のご連絡をします。"
+}

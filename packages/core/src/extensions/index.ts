@@ -40,3 +40,4 @@ export * from './form-page.js';
 export * from './call-entrance.js';
 export * from './settings.js';
 export * from './community.js';
+export * from './devkit.js';

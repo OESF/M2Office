@@ -1,0 +1,8 @@
+{
+  "name": "担当への知らせ",
+  "table": "reservations",
+  "when": { "kind": "created" },
+  "do": [
+    { "type": "notify", "to": ["field:owner"], "text": "{お名前}様の{用件}の予約が入りました（{日付} {時間}・{人数} 名）" }
+  ]
+}
