@@ -67,6 +67,7 @@ import { unsubscribeRoute } from './routes/unsubscribe.js';
 import { columnsPublicRoute } from './routes/columns-public.js';
 import { inventoryPublicRoute } from './routes/inventory-public.js';
 import { formsPublicRoute } from './routes/forms-public.js';
+import { callHooksRoute } from './routes/call-hooks.js';
 import { slideImagesPublicRoute } from './routes/slide-images.js';
 import { slideDecksRoute } from './routes/slide-decks.js';
 import { slideThemesRoute } from './routes/slide-themes.js';
@@ -161,6 +162,8 @@ app.route('/internal/tls-allowed', tlsAskRoute(deps.repo));
 app.route('/v1/oauth', oauthCallbackRoute(deps));
 // 予約の受け口（第29.13.1節）。予約のシステムがログインの無いまま呼ぶ。URL の鍵から会社を引くため、会社の判定より前に置く
 app.route('/v1/hooks/inventory', inventoryHooksRoute(deps));
+// 外からの呼び出し（第54.5.6節）。外のシステムの Webhook がログインの無いまま呼ぶ。URL の鍵から会社を引くため、会社の判定より前に置く
+app.route('/v1/hooks/calls', callHooksRoute(deps));
 // 在庫の Web への公開（第29.12.1節）。会社の Web サイトに貼られ、ログインの無い人が読む。URL の鍵から会社を引くため、会社の判定より前に置く
 app.route('/v1/public/inventory', inventoryPublicRoute(deps));
 // コラムの貼るだけのページ（第32.18.4節）。在庫の公開と同じく、会社の判定とログインより前に置く

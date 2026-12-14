@@ -13,7 +13,7 @@ import {
   assertDatabaseConfigured, PlatformAiSource, PostgresPlatformAiSettingsReader, envTenantCapJpy, InventoryMarketService, PostgresMarketStore, competitorPriceFacts, type CompetitorPriceFact,
   HelpFeedback, PostgresHelpFeedbackStore, PostgresHelpNoteStore, noteText, type HelpNoteStore,
   PostgresRepository, ToolRegistry, BUILTIN_TOOLS, GoogleDataRetention, GoogleRevocation, agentUsesGoogle,
-  MailEntrance, PostgresMailEntranceStore, scheduleChecks, CounterpartService, PostgresCounterpartStore, ChatEntrance, PostgresChatEntranceStore, FormEntrance, PostgresFormEntranceStore,
+  MailEntrance, PostgresMailEntranceStore, scheduleChecks, CounterpartService, PostgresCounterpartStore, ChatEntrance, PostgresChatEntranceStore, FormEntrance, PostgresFormEntranceStore, CallEntrance, PostgresCallEntranceStore,
   RunEngine, Secretary, OFFICIAL_AGENTS, buildConnector, LocalFileStore,
   createLoggerFromEnv, HelpCatalog, BufferedHealthSink, PostgresHealthStore, installHealthSink, BufferedGoogleUsageSink, PostgresGoogleUsageStore, installGoogleUsageSink, type GoogleUsageStore, installPoolLogger, keepAliveOnTransientErrors, workerDown, PostgresApiGapStore, installApiGapSink, createPool, OpsAppSide, ProxyAccessStore, type HealthStore, parseArticle, parseManual, ExtensionHub, HttpMcpClient, loadExtensions, loadTemplates, PostgresTemplateShareStore,
   TenantAiResolver, platformAi, platformKeyAllowed, secretBoxFromEnv, enqueueJob, LOOKUP_AGENT_ID, deploymentFromEnv, localLlmFromEnv,
@@ -189,6 +189,8 @@ export interface AppDeps {
   chatEntrance: ChatEntrance;
   /** Web のフォームの入口（第54.5.5節）。公開のページで受け、拡張機能の業務を始める。 */
   formEntrance: FormEntrance;
+  /** 外からの呼び出しの入口（第54.5.6節）。入口ごとの URL で受け、拡張機能の業務を始める。 */
+  callEntrance: CallEntrance;
   /**
    * 在庫管理（内蔵の拡張。仕様書 第29章）。
    *
@@ -711,6 +713,12 @@ export function buildDeps(): AppDeps {
     }),
     access: inquiriesAccess(repo),
   };
+  // 外からの呼び出しの入口（第54.5.6節）。外のシステムの Webhook で、入れた人の権限で拡張機能の業務を始める
+  const callEntrance = new CallEntrance({
+    store: new PostgresCallEntranceStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
+    repo, entries: async (tenantId) => (await hub.forTenant(tenantId)).entries, checks: scheduleChecks({ repo, hub, connector }),
+    appUrl: async (tenantId) => tenantAppUrl((await repo.findTenantById(tenantId))?.subdomain ?? ''), logger: log,
+  });
   // Web のフォームの入口（第54.5.5節）。公開のページで受けたものを、宣言で残すと決めたものは問い合わせの記録に残し、入れた人の権限で業務を始める
   const formEntrance = new FormEntrance({
     store: new PostgresFormEntranceStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
@@ -1074,7 +1082,7 @@ export function buildDeps(): AppDeps {
   };
   const engine = new RunEngine({
     reportExport: reportExports,
-    repo, llm, registry, connector, files, logger: log, research, cards, notices, memos, extensionTables, extensionBuilder, mailEntrance, chatEntrance, formEntrance, counterparts, inventory, columns, inquiries, competitors, announcements, webReview, contracts, salesDocs, subsidies, decisions, members, printDesigns, library, reservations, siteUpdates, companyDesign,
+    repo, llm, registry, connector, files, logger: log, research, cards, notices, memos, extensionTables, extensionBuilder, mailEntrance, chatEntrance, formEntrance, callEntrance, counterparts, inventory, columns, inquiries, competitors, announcements, webReview, contracts, salesDocs, subsidies, decisions, members, printDesigns, library, reservations, siteUpdates, companyDesign,
     mail: { store: mailStore },
     deliveries: { service: deliveries }, slideDecks, slideThemes,
     taxTable: () => taxSide.taxRates(),
@@ -1339,6 +1347,7 @@ export function buildDeps(): AppDeps {
     extensionCalcChecks,
     chatEntrance,
     formEntrance,
+    callEntrance,
     chatInbox: new PostgresChatInboxStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
     inventory,
     columns,

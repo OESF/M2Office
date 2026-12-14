@@ -1,8 +1,8 @@
 /**
- * @file 拡張機能の入口（仕様書 第54.5節）。時刻（第54.5.1節）・メールの窓口（第54.5.2節）・Chat の窓口（第54.5.4節）・Web のフォーム（第54.5.5節）を読む。
+ * @file 拡張機能の入口（仕様書 第54.5節）。時刻（第54.5.1節）・メールの窓口（第54.5.2節）・Chat の窓口（第54.5.4節）・Web のフォーム（第54.5.5節）・外からの呼び出し（第54.5.6節）を読む。
  *
- * `triggers/{鍵}.json` に、決まった時刻に、窓口のアドレスに届いたメールで、結びつけたスペースの頼みで、または公開したフォームで、同じ拡張機能のスキルを始めることを書く。
- * 時刻とフォームは拡張機能を入れた人の業務として、メールと Chat は送った社内の人の頼みとして動かす。
+ * `triggers/{鍵}.json` に、決まった時刻に、窓口のアドレスに届いたメールで、結びつけたスペースの頼みで、公開したフォームで、または外のシステムからの呼び出しで、同じ拡張機能のスキルを始めることを書く。
+ * 時刻・フォーム・外からの呼び出しは拡張機能を入れた人の業務として、メールと Chat は送った社内の人の頼みとして動かす。
  * 入口ごとの抜け道は作らず、実行・承認・記録はふつうの業務と同じ。
  */
 
@@ -88,8 +88,19 @@ export interface FormTrigger extends TriggerBase {
   done?: string;
 }
 
+/**
+ * 外からの呼び出しの入口（`"kind": "call"`。第54.5.6節）。
+ *
+ * @remarks 呼ぶ URL は宣言に書かない。管理者が秘書に頼んで、入口ごとに鍵を含む URL を作る（Q-473）
+ */
+export interface CallTrigger extends TriggerBase {
+  kind: 'call';
+  /** 業務に渡す決まった頼み。無ければ決まった文。 */
+  request?: string;
+}
+
 /** 入口（`triggers/{鍵}.json`）。 */
-export type TriggerDeclaration = TimeTrigger | MailTrigger | ChatTrigger | FormTrigger;
+export type TriggerDeclaration = TimeTrigger | MailTrigger | ChatTrigger | FormTrigger | CallTrigger;
 
 /**
  * 窓口のアドレスの名前の形（英小文字で始まり、英小文字・数字・ハイフンで 2〜30 字）。
@@ -167,7 +178,16 @@ export function readTriggers(files: Map<string, string>, extensionId: string, ag
       triggers.push({ key, name, kind: 'form', agent: `${extensionId}:${local}`, fields, inquiry: raw['inquiry'] !== false, ...(done ? { done } : {}) });
       continue;
     }
-    if (kind !== 'time') { p('kind は time（時刻）・mail（メールの窓口）・chat（Chat の窓口）・form（Web のフォーム）のどれかです'); continue; }
+    if (kind === 'call') {
+      if (triggers.some((t) => t.kind === 'call' && t.name === name)) { p(`name の ${name} は、ほかの外からの呼び出しで使っています`); continue; }
+      if (raw['request'] !== undefined && typeof raw['request'] !== 'string') { p('request は文字で書いてください'); continue; }
+      const request = typeof raw['request'] === 'string' ? raw['request'].trim() : '';
+      if (request.length > REQUEST_MAX) { p(`request は ${REQUEST_MAX} 字までです`); continue; }
+      if (!name || !local || !agentIds.includes(local)) continue;
+      triggers.push({ key, name, kind: 'call', agent: `${extensionId}:${local}`, ...(request ? { request } : {}) });
+      continue;
+    }
+    if (kind !== 'time') { p('kind は time（時刻）・mail（メールの窓口）・chat（Chat の窓口）・form（Web のフォーム）・call（外からの呼び出し）のどれかです'); continue; }
     const when = raw['when'] && typeof raw['when'] === 'object' ? raw['when'] as Record<string, unknown> : null;
     const rule = when ? ruleOf(when, p) : (p('when（いつ始めるか）を書いてください'), null);
     const request = typeof raw['request'] === 'string' ? raw['request'].trim() : '';

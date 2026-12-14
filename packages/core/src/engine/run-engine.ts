@@ -58,6 +58,7 @@ import type { ExtensionBuilder } from '../extension-tables/builder.js';
 import type { MailEntrance } from '../extensions/mail-entrance.js';
 import type { ChatEntrance } from '../extensions/chat-entrance.js';
 import type { FormEntrance } from '../extensions/form-entrance.js';
+import type { CallEntrance } from '../extensions/call-entrance.js';
 import type { CounterpartService } from '../counterparts/counterparts.js';
 import type { InventoryService } from '../inventory/service.js';
 import type { InventoryBookings } from '../inventory/bookings.js';
@@ -195,6 +196,8 @@ export interface RunEngineDeps {
   chatEntrance?: ChatEntrance;
   /** Web のフォーム（第54.5.5節）。拡張機能を作る業務の公開・止める道具に使う。 */
   formEntrance?: FormEntrance;
+  /** 外からの呼び出し（第54.5.6節）。拡張機能を作る業務の URL を作る・止める道具に使う。 */
+  callEntrance?: CallEntrance;
   /** 知っている相手（第53.5節）。ツール `counterparts.*` に渡す（問い合わせの記録を使える人だけ）。 */
   counterparts?: CounterpartService;
   /**
@@ -1690,6 +1693,12 @@ export class RunEngine {
       ...(this.deps.formEntrance ? {
         formWindows: {
           entrance: this.deps.formEntrance,
+          actor: async () => ({ userId: requestedBy, admin: !!(await this.deps.repo.findUserById(run.tenantId, requestedBy))?.roles.includes('admin') }),
+        },
+      } : {}),
+      ...(this.deps.callEntrance ? {
+        callWindows: {
+          entrance: this.deps.callEntrance,
           actor: async () => ({ userId: requestedBy, admin: !!(await this.deps.repo.findUserById(run.tenantId, requestedBy))?.roles.includes('admin') }),
         },
       } : {}),

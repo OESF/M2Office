@@ -1,6 +1,6 @@
 /**
  * @file 拡張機能を作る業務のツール（`extensions.build`・`extensions.revise`・`extensions.list_own`・`extensions.share`・`extensions.rollback`・
- * `extensions.restore`・`extensions.export`・`extensions.share_template`・`extensions.import_url`・`extensions.mail_windows`・`extensions.rename_mail_window`・Chat の窓口と Web のフォームの道具。仕様書 第50.8節・第50.9節・第50.19.6節・第50.19.10節、ADR-0154、Q-393・Q-416・Q-418）。
+ * `extensions.restore`・`extensions.export`・`extensions.share_template`・`extensions.import_url`・`extensions.mail_windows`・`extensions.rename_mail_window`・Chat の窓口・Web のフォーム・外からの呼び出しの道具。仕様書 第50.8節・第50.9節・第50.19.6節・第50.19.10節、ADR-0154、Q-393・Q-416・Q-418）。
  *
  * 秘書に「機材の貸し出しを管理したい」と頼むと、業務「拡張機能を作る」がこのツールを呼ぶ。
  * 作った拡張機能の道具は、その拡張機能の表の道具と、M2Office が決めた一覧から選んだ道具だけ（第50.19.5節、Q-405）。
@@ -16,6 +16,7 @@ import type { ExtensionBuilder } from './builder.js';
 import type { MailEntrance } from '../extensions/mail-entrance.js';
 import type { ChatEntrance } from '../extensions/chat-entrance.js';
 import type { FormEntrance } from '../extensions/form-entrance.js';
+import type { CallEntrance } from '../extensions/call-entrance.js';
 import type { Actor } from './service.js';
 
 /** ツールが使う、作る処理・推論・頼んだ人。 */
@@ -543,10 +544,118 @@ export const extensionsRenewFormKey: Tool = {
   },
 };
 
+/** 外からの呼び出しのツールに渡すもの（第54.5.6節）。 */
+export interface CallWindowToolContext {
+  entrance: CallEntrance;
+  actor(): Promise<Actor>;
+}
+
+/**
+ * 会社の外からの呼び出しと URL、直近 7 日に受けた記録を見る。
+ *
+ * @remarks 危険度: `read`。入口の名前・業務・URL があるか・受けた記録（結果と理由）を返す。URL と受けた記録は管理者にだけ返す。届いた中身は記録に無いので返さない
+ */
+export const extensionsCallWindows: Tool = {
+  name: 'extensions.call_windows',
+  risk: 'read',
+  activityLabel: '外からの呼び出しを見ています',
+  helpText: '会社の外からの呼び出し（外のシステムの Webhook で業務が動く入口）と URL を見ます',
+  description: '会社の外からの呼び出しの一覧を返す。name・extension・active（使えるか）・hasUrl（URL を作ったか）・url（管理者だけ）。'
+    + 'hasUrl が偽なら「〇〇の呼び出しの URL を作って」と頼めば作れると伝える。url は外のシステムの Webhook の送り先に貼ると伝える。'
+    + 'log は直近 7 日に受けた記録（管理者だけ。counts: started 業務を始めた・duplicate 送り直しで始めなかった・refused 始められなかった・limit 上限で受けなかった）。'
+    + '呼んだ側には受け付けたことだけを返し、業務の結果は返さないことを、聞かれたら伝える',
+  args: { properties: {} },
+  async invoke(_args, ctx) {
+    const c = ctx.callWindows;
+    if (!c) return { ok: false, reason: '外からの呼び出しの準備がありません' };
+    const actor = await c.actor();
+    const windows = await c.entrance.windows(ctx.tenantId);
+    return {
+      ok: true,
+      windows: await Promise.all(windows.map(async (w) => ({
+        name: w.name, extension: w.extensionName, active: w.active, hasUrl: !!w.url,
+        ...(actor.admin && w.url ? { url: await c.entrance.urlOf(ctx.tenantId, w.url.callKey) } : {}),
+      }))),
+      log: await c.entrance.recentLog(ctx.tenantId, actor),
+    };
+  },
+};
+
+/**
+ * 外からの呼び出しの URL を作る（管理者だけ）。
+ *
+ * @remarks 危険度: `write-internal`。外から入ってくる口を作るだけで、社外には何も送らない（第54.5.6節）。もう URL があれば、いまの URL を返す
+ */
+export const extensionsCreateCallUrl: Tool = {
+  name: 'extensions.create_call_url',
+  risk: 'write-internal',
+  activityLabel: '外からの呼び出しの URL を作っています',
+  helpText: '外からの呼び出しの URL を作ります（管理者だけ）。外のシステムの Webhook の送り先に貼って使います',
+  description: 'window（入口の名前・拡張機能の名前）の URL を作る。ok が真なら url を伝え、外のシステムの Webhook（送り先の URL）に貼ると業務が動くこと、'
+    + '業務は拡張機能を入れた人の権限で動くこと、呼んだ側には受け付けたことだけが返ることを伝える。URL は知られると誰でも呼べるので、渡す相手に気をつけるよう一言添える。'
+    + 'already が真なら、前からある URL だと伝える。ok が false なら reason と choices を伝える',
+  args: {
+    properties: { window: { type: 'string', description: 'URL を作る入口（入口の名前か拡張機能の名前）' } },
+    required: ['window'],
+  },
+  async invoke(args, ctx) {
+    const c = ctx.callWindows;
+    if (!c) return { ok: false, reason: '外からの呼び出しの準備がありません' };
+    return c.entrance.createUrl(ctx.tenantId, await c.actor(), str(args['window']));
+  },
+};
+
+/**
+ * 外からの呼び出しの URL を作り直す（管理者だけ）。
+ *
+ * @remarks 危険度: `write-internal`。前の URL は使えなくなる
+ */
+export const extensionsRenewCallUrl: Tool = {
+  name: 'extensions.renew_call_url',
+  risk: 'write-internal',
+  activityLabel: '外からの呼び出しの URL を作り直しています',
+  helpText: '外からの呼び出しの URL を作り直します（管理者だけ。前の URL は使えなくなります）',
+  description: 'window（入口の名前・拡張機能の名前）の URL を作り直す。URL が漏れたかもしれないときに使う。新しい url を外のシステムに貼り直す必要があると伝える。'
+    + 'ok が false なら reason と choices を伝える',
+  args: {
+    properties: { window: { type: 'string', description: '作り直す入口（入口の名前か拡張機能の名前）' } },
+    required: ['window'],
+  },
+  async invoke(args, ctx) {
+    const c = ctx.callWindows;
+    if (!c) return { ok: false, reason: '外からの呼び出しの準備がありません' };
+    return c.entrance.renewUrl(ctx.tenantId, await c.actor(), str(args['window']));
+  },
+};
+
+/**
+ * 外からの呼び出しを止める（URL を消す。管理者だけ）。
+ *
+ * @remarks 危険度: `write-internal`。外からの口を閉じるだけ。また使うときは URL を作り直す
+ */
+export const extensionsStopCallUrl: Tool = {
+  name: 'extensions.stop_call_url',
+  risk: 'write-internal',
+  activityLabel: '外からの呼び出しを止めています',
+  helpText: '外からの呼び出しの URL を消して止めます（管理者だけ）',
+  description: 'window（入口の名前・拡張機能の名前）の URL を消して止める。また使うときは URL を作り直し、外のシステムに貼り直す必要があると伝える。'
+    + 'ok が false なら reason と choices を伝える',
+  args: {
+    properties: { window: { type: 'string', description: '止める入口（入口の名前か拡張機能の名前）' } },
+    required: ['window'],
+  },
+  async invoke(args, ctx) {
+    const c = ctx.callWindows;
+    if (!c) return { ok: false, reason: '外からの呼び出しの準備がありません' };
+    return c.entrance.stopUrl(ctx.tenantId, await c.actor(), str(args['window']));
+  },
+};
+
 /** 拡張機能を作る業務のツール。 */
 export const EXTENSION_BUILDER_TOOLS: Tool[] = [
   extensionsBuild, extensionsRevise, extensionsListOwn, extensionsShare, extensionsRollback, extensionsRestore,
   extensionsExport, extensionsShareTemplate, extensionsImportUrl, extensionsMailWindows, extensionsRenameMailWindow,
   extensionsChatWindows, extensionsBindChatWindow, extensionsUnbindChatWindow,
   extensionsFormWindows, extensionsPublishForm, extensionsStopForm, extensionsRenewFormKey,
+  extensionsCallWindows, extensionsCreateCallUrl, extensionsRenewCallUrl, extensionsStopCallUrl,
 ];

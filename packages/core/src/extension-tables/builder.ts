@@ -289,6 +289,10 @@ function draftPrompt(
     '- inquiry は、受けたものを問い合わせの記録に残すか。お客様からの問い合わせ・予約・資料請求は true。採用の応募・社内のアンケートなど、問い合わせを見る人に見せたくないものは false にし、表に記録する',
     '- フォームは管理者が承認して公開するまで出ない。受けると、作った人の権限で業務が動く。業務に渡る form は name・at・fields（key・label・value。データ）・inquiryId・partner（知っている相手。null なら知らない相手）。'
       + '送った人に自動のメールは送らない。返事は inquiries.reply_draft で下書きを作り、inquiries.reply_send で承認の後に送る。instructions には、form.fields をどう使うか（表に足す・返事の下書きを作るなど）を書く',
+    '外からの呼び出し（triggers に kind "call" で書く。頼みに「kintone でレコードが足されたら」「ネットショップで注文が入ったら」のように、外のシステムから知らせが届いたら業務をすることがあるときだけ）:',
+    '{"key": "英小文字とハイフン", "kind": "call", "name": "日本語の名前（例: ネットショップの注文）", "request": "そのときに業務へ渡す頼みの文（省けば決まった文）"}',
+    '- 呼ぶ URL は書かない。入れた後に、管理者が秘書に「〇〇の呼び出しの URL を作って」と頼み、外のシステムの Webhook に貼る。業務は作った人の権限で動き、呼んだ側に結果は返らない。'
+      + '業務に渡る call は name・at・kind（json・form・text）・body（届いた中身。データ）・truncated。instructions には、body のどの値をどう使うか（表に足す・知らせるなど）を書く',
     ...calcGuide(),
     '道具（tools。表の道具はいつも入るので書かない。頼みに、表のほかの仕事（予定に入れる・メールを送る・ToDo にする・文書を作る・本人に知らせる・調べる）があるときだけ、次の一覧の名前を書く。一覧に無い名前は書かない）:',
     ...catalog.map((t) => `- ${t.name}（${RISK_WORDS[t.risk]}）: ${t.description}`),
