@@ -13,7 +13,7 @@ import {
   assertDatabaseConfigured, PlatformAiSource, PostgresPlatformAiSettingsReader, envTenantCapJpy, InventoryMarketService, PostgresMarketStore, competitorPriceFacts, type CompetitorPriceFact,
   HelpFeedback, PostgresHelpFeedbackStore, PostgresHelpNoteStore, noteText, type HelpNoteStore,
   PostgresRepository, ToolRegistry, BUILTIN_TOOLS, GoogleDataRetention, GoogleRevocation, agentUsesGoogle,
-  MailEntrance, PostgresMailEntranceStore, scheduleChecks, CounterpartService, PostgresCounterpartStore, ChatEntrance, PostgresChatEntranceStore, FormEntrance, PostgresFormEntranceStore, CallEntrance, PostgresCallEntranceStore, ExtensionSettings,
+  MailEntrance, PostgresMailEntranceStore, scheduleChecks, CounterpartService, PostgresCounterpartStore, ChatEntrance, PostgresChatEntranceStore, FormEntrance, PostgresFormEntranceStore, CallEntrance, PostgresCallEntranceStore, ExtensionSettings, CommunityCatalog,
   RunEngine, Secretary, OFFICIAL_AGENTS, buildConnector, LocalFileStore,
   createLoggerFromEnv, HelpCatalog, BufferedHealthSink, PostgresHealthStore, installHealthSink, BufferedGoogleUsageSink, PostgresGoogleUsageStore, installGoogleUsageSink, type GoogleUsageStore, installPoolLogger, keepAliveOnTransientErrors, workerDown, PostgresApiGapStore, installApiGapSink, createPool, OpsAppSide, ProxyAccessStore, type HealthStore, parseArticle, parseManual, ExtensionHub, HttpMcpClient, loadExtensions, loadTemplates, PostgresTemplateShareStore,
   TenantAiResolver, platformAi, platformKeyAllowed, secretBoxFromEnv, enqueueJob, LOOKUP_AGENT_ID, deploymentFromEnv, localLlmFromEnv,
@@ -193,6 +193,8 @@ export interface AppDeps {
   callEntrance: CallEntrance;
   /** 拡張機能の会社ごとの設定（第54.7.1節）。管理者ページの画面と秘書の道具で入れ、業務に渡す。 */
   extensionSettings: ExtensionSettings;
+  /** コミュニティの配布元（第54.7.2節）。`M2O_COMMUNITY_CATALOG` が空なら使わない。 */
+  communityCatalog: CommunityCatalog;
   /**
    * 在庫管理（内蔵の拡張。仕様書 第29章）。
    *
@@ -723,6 +725,8 @@ export function buildDeps(): AppDeps {
   });
   // 拡張機能の会社ごとの設定（第54.7.1節）
   const extensionSettings = new ExtensionSettings({ repo, entries: async (tenantId) => (await hub.forTenant(tenantId)).entries });
+  // コミュニティの配布元（第54.7.2節）。目録の場所は配備ごとの設定で、製品の既定値には書かない
+  const communityCatalog = new CommunityCatalog({ source: process.env['M2O_COMMUNITY_CATALOG'] });
   // Web のフォームの入口（第54.5.5節）。公開のページで受けたものを、宣言で残すと決めたものは問い合わせの記録に残し、入れた人の権限で業務を始める
   const formEntrance = new FormEntrance({
     store: new PostgresFormEntranceStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
@@ -1086,7 +1090,7 @@ export function buildDeps(): AppDeps {
   };
   const engine = new RunEngine({
     reportExport: reportExports,
-    repo, llm, registry, connector, files, logger: log, research, cards, notices, memos, extensionTables, extensionBuilder, mailEntrance, chatEntrance, formEntrance, callEntrance, extensionSettings, counterparts, inventory, columns, inquiries, competitors, announcements, webReview, contracts, salesDocs, subsidies, decisions, members, printDesigns, library, reservations, siteUpdates, companyDesign,
+    repo, llm, registry, connector, files, logger: log, research, cards, notices, memos, extensionTables, extensionBuilder, mailEntrance, chatEntrance, formEntrance, callEntrance, extensionSettings, communityCatalog, counterparts, inventory, columns, inquiries, competitors, announcements, webReview, contracts, salesDocs, subsidies, decisions, members, printDesigns, library, reservations, siteUpdates, companyDesign,
     mail: { store: mailStore },
     deliveries: { service: deliveries }, slideDecks, slideThemes,
     taxTable: () => taxSide.taxRates(),
@@ -1353,6 +1357,7 @@ export function buildDeps(): AppDeps {
     formEntrance,
     callEntrance,
     extensionSettings,
+    communityCatalog,
     chatInbox: new PostgresChatInboxStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
     inventory,
     columns,

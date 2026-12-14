@@ -60,6 +60,7 @@
 | `extensions.form_windows` | read | — | 会社の Web のフォーム（拡張機能が持つ、サイトに貼るフォーム）と公開の状態を見ます |
 | `extensions.list_own` | read | — | あなたが直せる、作った拡張機能・会社のスキルと版を見ます |
 | `extensions.mail_windows` | read | — | 会社のメールの窓口（seikyu@ など、メールを送ると業務が動くアドレス）を見ます |
+| `extensions.search_community` | read | — | コミュニティの配布元（誰でも出せる、運営が中身を確かめていない拡張機能）で探します |
 | `extensions.settings` | read | — | 拡張機能の会社ごとの設定（担当の人・知らせるグループ・フォルダなど）と、まだ入っていない項目を見ます |
 | `file.compare` | read | — | 前の版と新しい版の文書を条項ごとに比べ、変わったところを挙げます |
 | `file.read_text` | read | — | 渡されたファイル（PDF・Word・Excel・CSV・画像・録音）から文字を読み取ります。録音は文字に起こします |
@@ -291,6 +292,7 @@
 | `extensions.form_windows` | なし |
 | `extensions.list_own` | なし |
 | `extensions.mail_windows` | なし |
+| `extensions.search_community` | `query`: 探す言葉（例: 来客 受付） |
 | `extensions.settings` | `extension`: 拡張機能の名前（空なら一覧） |
 | `file.compare` | `before`（必須）: 前の版のファイルの ID、`after`（必須）: 新しい版のファイルの ID |
 | `file.read_text` | `fileId`（必須）: ファイルの ID、`part`: 読む部分の番号（1 から。省略すると 1） |

@@ -10219,5 +10219,23 @@ console.log('\n■ 149. 拡張機能の会社ごとの設定（宣言の確か�
   }
 }
 
+console.log('\n■ 150. 拡張機能のコミュニティの配布元（使わない M2Office では出さない・管理者だけ。第54.7.2節）');
+{
+  // 開発の環境は M2O_COMMUNITY_CATALOG を決めていない（目録の場所は配備ごとの設定で、製品の既定値に書かない）
+  const list = await call('a', '/v1/admin/extensions/community');
+  const imp = await call('a', '/v1/admin/extensions/community/community.anything/import', { method: 'POST', body: '{}' });
+  if (process.env.M2O_COMMUNITY_CATALOG) {
+    list.status === 200 && list.body.enabled === true ? ok('目録の場所を決めた M2Office ではコミュニティを出す') : ng('コミュニティが出ない', JSON.stringify(list.body).slice(0, 200));
+  } else {
+    list.status === 200 && list.body.enabled === false && list.body.items.length === 0 && imp.status === 404
+      ? ok('目録の場所を決めていない M2Office ではコミュニティを出さず、取り込みも断る') : ng('使わないのにコミュニティが動く', `${list.status} ${JSON.stringify(list.body)} ${imp.status}`);
+  }
+  const asMember = await call('a', '/v1/admin/extensions/community', {}, 'member');
+  const memberImp = await call('a', '/v1/admin/extensions/community/community.anything/import', { method: 'POST', body: '{}' }, 'member');
+  asMember.status === 403 && memberImp.status === 403 ? ok('目録を見る・取り込むのは管理者だけ（403）') : ng(`管理者でなくても届く（${asMember.status} ${memberImp.status}）`);
+  const items = (await call('a', '/v1/admin/extensions')).body?.items ?? [];
+  items.every((x) => !x.community || x.originText === 'コミュニティ') ? ok('一覧の区分: コミュニティから入れたものは「コミュニティ」と出す') : ng('区分が違う');
+}
+
 console.log('');
 console.log(process.exitCode ? '\x1b[31m一部の確認に失敗しました\x1b[0m' : '\x1b[32mすべての確認を通過しました\x1b[0m');

@@ -1036,6 +1036,8 @@ tr.muted td { color: var(--muted); }
 .ext-add { background: var(--accent-soft); border-radius: 8px; padding: calc(4px * var(--space-scale)) calc(14px * var(--space-scale)) calc(12px * var(--space-scale)); margin-bottom: calc(16px * var(--space-scale)); }
 .ext-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: calc(12px * var(--space-scale)); }
 .ext-card.off { opacity: .72; }
+/* 秘書の案内から開いたコミュニティの拡張機能（仕様書 第54.7.2節） */
+.ext-card.focused { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ext-row { display: flex; align-items: center; justify-content: space-between; gap: calc(12px * var(--space-scale)); }
 /* 導入済みの拡張機能はアコーディオン。閉じているときはどれも同じ形（仕様書 第6.6.5節）。
    名前は左、スイッチはどのカードも同じ列、開く印はいちばん右に置く（列の幅を決めてそろえる） */

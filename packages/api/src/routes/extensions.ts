@@ -114,7 +114,9 @@ export function extensionsRoute(deps: AppDeps) {
         },
       } : {}),
       origin: e.origin,
-      originText: e.origin === 'official' ? '公式' : e.origin === 'builtin' ? '公式・内蔵' : '自社専用',
+      originText: e.origin === 'official' ? '公式' : e.origin === 'builtin' ? '公式・内蔵' : e.community ? 'コミュニティ' : '自社専用',
+      // コミュニティの配布元から入れたもの（第54.7.2節）。目録の新しい版は「配布元から追加」の一覧で見る
+      ...(e.community ? { community: { id: e.community.id, version: e.community.version, author: e.community.author, license: e.community.license, commit: e.community.commit } } : {}),
       installed: e.installed ? { version: e.installed.version, installedAt: e.installed.installedAt } : null,
       enabled: e.installed?.enabled ?? false,
       needsReconsent: e.needsReconsent,
@@ -1117,6 +1119,47 @@ export function extensionsRoute(deps: AppDeps) {
     const operatorName = (await deps.opsSide.operatorProfile().catch(() => null))?.nameJa ?? null;
     return entry ? { ...describe(entry.pkg, view, operatorName), ...stateOf(entry, view) } : null;
   }
+
+  /**
+   * コミュニティの配布元の目録（第54.7.2節）。入れている版と、新しい版があるかを添える。運営が中身を確かめていない（未審査）。
+   */
+  app.get('/community', async (c) => {
+    const { tenant } = c.get('ctx');
+    if (!deps.communityCatalog.enabled) return c.json({ enabled: false, items: [] });
+    const r = await deps.communityCatalog.catalog();
+    if (!r.ok) return c.json({ enabled: true, url: deps.communityCatalog.url, items: [], error: r.reason });
+    const installed = new Map((await deps.repo.listPrivateExtensions(tenant.id)).flatMap((p) => (p.source?.kind === 'community' ? [[p.source.id, p.source.version] as const] : [])));
+    return c.json({
+      enabled: true, url: deps.communityCatalog.url,
+      items: r.catalog.entries.map((e) => ({
+        id: e.id, name: e.name, description: e.description, author: e.author, license: e.license, version: e.version,
+        installed: installed.get(e.id) ?? null, newer: installed.has(e.id) && installed.get(e.id) !== e.version,
+      })),
+    });
+  });
+
+  /**
+   * コミュニティの拡張機能を取り込む（新しい版への更新も同じ。第54.7.2節）。目録に書いたコミットのフォルダだけを読み、ファイルからの取り込みと同じに確かめる。
+   * 導入（作った人・ライセンス・使う道具を見て同意する）は、いまの導入の手順で行う。
+   *
+   * @remarks GitHub から読むだけで、会社のデータは送らない。会社が自分で入れた同じ ID の拡張機能は上書きしない
+   */
+  app.post('/community/:id/import', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    if (!deps.communityCatalog.enabled) return c.json({ error: 'この M2Office ではコミュニティの配布元を使っていません' }, 404);
+    const read = await deps.communityCatalog.read(c.req.param('id'));
+    if (!read.ok) return c.json({ error: read.reason, problems: read.problems ?? [] }, read.reason === 'コミュニティの目録にありません' ? 404 : 400);
+    const { entry, files } = read;
+    const who = { userId: user.id, admin: true };
+    const size = [...files.values()].reduce((n, b) => n + b.length, 0);
+    const r = await deps.extensionBuilder.importPackage(tenant.id, who, files, size, {
+      kind: 'community', url: `${deps.communityCatalog.url}/tree/${entry.commit}/${entry.path}`,
+      from: { kind: 'community', id: entry.id, version: entry.version, commit: entry.commit, author: entry.author, license: entry.license },
+    });
+    if (!r.ok) return c.json({ error: r.reason, problems: r.problems }, 400);
+    const adapting = await adaptLater(tenant.id, who, r.extensionId, files, r.signals, r.adaptable);
+    return c.json({ ok: true, notices: [...r.notices, ...adapting], item: await itemOf(tenant.id, r.extensionId) });
+  });
 
   /** 公式のひな形（第50.19.10節）。「配布元から追加」に並べる。 */
   app.get('/templates', (c) => c.json({ templates: deps.extensionBuilder.listTemplates() }));

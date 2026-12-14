@@ -29,6 +29,7 @@
     "lint:headers": "node scripts/check-headers.mjs",
     "lint:help": "node scripts/check-help.mjs",
     "ext:validate": "node --import tsx scripts/validate-extension.mjs",
+    "ext:catalog": "node --import tsx scripts/check-catalog.mjs",
     "ext:pack": "node --import tsx scripts/pack-extension.mjs",
     "docs:manual-pdf": "python3 tools/pdf/build_manual.py",
     "docs:hr-manual-pdf": "python3 tools/pdf/build_manual.py hr-payroll",

@@ -530,6 +530,8 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `POST /v1/admin/extensions/:id/install` | 管理者: 同意して導入（本文に `consent: true`）。導入すると有効になる。同梱の接続は会社の接続として登録する（同じ ID が別の接続先で登録済みなら `notices` で知らせる）。公式のスキルの写しを入れると、元の公式のスキルを切る（`notices` で知らせ、監査ログに残す。第50.19.5節） |
 | `PUT /v1/admin/extensions/:id/enabled` | 管理者: 有効・無効の切り替え（本文に `enabled`）。権限が増えた版は 409。必須の会社ごとの設定が空なら 409（第54.7.1節）。内蔵の拡張（名刺管理・在庫管理）は会社の設定で入り切りし、データは消さない（導入と削除は 409。仕様書 第12.13節） |
 | `GET /v1/admin/extensions/:id/company-settings` | 管理者: 拡張機能の会社ごとの設定（`items`: 項目と値・`missing`: 必須なのに空の項目・`choices`: 人とグループの候補）。仕様書 第54.7.1節 |
+| `GET /v1/admin/extensions/community` | 管理者: コミュニティの配布元の目録（`enabled`・`items`: 名前・説明・作った人・ライセンス・版・入れている版・新しい版があるか）。`M2O_COMMUNITY_CATALOG` が空なら `enabled: false`。運営が中身を確かめていない（未審査）。仕様書 第54.7.2節 |
+| `POST /v1/admin/extensions/community/:id/import` | 管理者: コミュニティの拡張機能を取り込む（新しい版への更新も同じ）。目録に書いたコミットのフォルダだけを GitHub から読み、ファイルからの取り込みと同じに確かめる。目録と中身の ID・版が違う・会社が自分で入れた同じ ID がある・目録から下げたものは 400。導入は `install` で行う |
 | `PUT /v1/admin/extensions/:id/company-settings` | 管理者: 会社ごとの設定を入れる（本文に `values`: 項目の鍵か名前 → 値。空の文字は消す）。人はいまの社員・グループはある・アドレスとフォルダは形・選択肢は宣言の中・数を確かめ、1 つでも合わなければ何も入れずに 400（`problems`）。監査ログには項目の鍵だけを残す。拡張機能を削除すると値も消える |
 | `PUT /v1/admin/extensions/business-cards/settings` | 管理者: 名刺管理の、取り込んだ名刺の既定の範囲（`defaultScope`。第27.7節）と、メールの署名からの更新の入り切り（`mailSignature`。第27.6.1節）。渡した項目だけを変える。まとめてのメールで管理者の承認を加えるか（`bulkMailAdminApproval`。第27.9.1節） |
 | `GET /v1/admin/extensions/business-cards/opt-outs` ／ `POST …/opt-outs/remove` | 管理者: まとめてのメールの配信を停止したアドレスの一覧（`q` で探す）と、停止を外す（`email`。本人から求められたとき。監査ログ `mail.opt_out.remove` にはアドレスそのものを残さない） |

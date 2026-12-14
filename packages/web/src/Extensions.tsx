@@ -15,7 +15,7 @@ import { copyText } from './clipboard.js';
 import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { adminPath } from './route.js';
 import { JinglePlayer } from './signage-audio.js';
-import { api, ApiError, describeError, type AccessOptions, type ExtCompanySettings, type ExtensionTemplateView, type ExtensionView, type HrProposalField, type ScopeValue, type TemplateShareDraftView } from './api.js';
+import { api, ApiError, describeError, type AccessOptions, type CommunityExtensionView, type ExtCompanySettings, type ExtensionTemplateView, type ExtensionView, type HrProposalField, type ScopeValue, type TemplateShareDraftView } from './api.js';
 import {
   INVENTORY_FEATURES, SIGNAGE_DEFAULT_COLOR, SIGNAGE_JINGLES, type HrSettings, type InventoryBookingSource, type InventoryFeature, type InventorySettings,
   type SignageSettings, type SignageSound, COLUMN_INDUSTRIES, COLUMN_RULE_SET_LABELS, COLUMN_PLAN_FREQUENCY_LABELS, type ColumnPlanFrequency, type ColumnBgmTrack, type WebColumnSettings, COMPETITORS_AUTO_RANGE, COMPETITORS_NOTIFY_MAX, COMPETITOR_WATCH_LABELS, competitorAutoMax, competitorWatch, competitorsMax, type CompetitorSettings, type AnnouncementSettings, type ContractSettings, type SalesDocsSettings, type MemberSettings, type WebReviewSettings, type WebReviewCandidates, type WebReviewStatus,
@@ -34,12 +34,15 @@ type Notice = { kind: 'ok' | 'error'; text: string; problems?: string[] } | null
  */
 export function ExtensionSettings({ focus = null }: { focus?: string | null } = {}) {
   const [items, setItems] = useState<ExtensionView[] | null>(null);
-  const [adding, setAdding] = useState(false);
   const [consenting, setConsenting] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice>(null);
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [templates, setTemplates] = useState<ExtensionTemplateView[] | null>(null);
+  // コミュニティの配布元（第54.7.2節）。秘書の案内から開いたとき（?community=…）は、配布元から追加を開いてその行へ送る
+  const [community, setCommunity] = useState<{ enabled: boolean; items: CommunityExtensionView[]; error?: string } | null>(null);
+  const [communityFocus] = useState<string | null>(() => new URLSearchParams(location.search).get('community'));
+  const [adding, setAdding] = useState(() => !!new URLSearchParams(location.search).get('community'));
   const [canShare, setCanShare] = useState(false);
   const [url, setUrl] = useState('');
   // ひな形として出す形の下書き（管理者が見て承認する。第50.19.10節）
@@ -51,7 +54,11 @@ export function ExtensionSettings({ focus = null }: { focus?: string | null } = 
     .catch((e) => { setNotice({ kind: 'error', text: describeError(e, '読み込めませんでした') }); return null; });
   useEffect(() => {
     if (adding && !templates) void api.admin.extensionTemplates().then((r) => setTemplates(r.templates)).catch(() => setTemplates([]));
+    if (adding && !community) void api.admin.communityExtensions().then(setCommunity).catch(() => setCommunity({ enabled: true, items: [], error: '読み込めませんでした' }));
   }, [adding]);
+  useEffect(() => {
+    if (communityFocus && community) document.getElementById(`community-${communityFocus}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [community]);
   useEffect(() => {
     // 知らせから開いたとき（?focus=…）、確かめて入れるものなら同意の画面を開く（仕様書 第50.19.5節）
     const wanted = focus ?? new URLSearchParams(location.search).get('focus');
@@ -105,6 +112,22 @@ export function ExtensionSettings({ focus = null }: { focus?: string | null } = 
       const res = await api.admin.importExtensionUrl(target);
       notes = res.notices ?? [];
       setUrl('');
+      if (res.item) {
+        setAdding(false);
+        setConsenting(res.item.installed && !res.item.needsReconsent ? null : res.item.id);
+      }
+    }, done);
+    if (notes.length > 0) setNotice({ kind: 'ok', text: done, problems: notes });
+  };
+
+  /** コミュニティの拡張機能を取り込み（新しい版への更新も同じ）、同意の画面を開く（第54.7.2節）。 */
+  const importCommunity = async (x: CommunityExtensionView) => {
+    let notes: string[] = [];
+    const done = x.installed ? `「${x.name}」を ${x.version} にしました。使う道具が増えていれば、確かめてから使えます` : `「${x.name}」を取り込みました。内容を確認して導入してください`;
+    await act(async () => {
+      const res = await api.admin.importCommunityExtension(x.id);
+      notes = res.notices ?? [];
+      setCommunity(null);
       if (res.item) {
         setAdding(false);
         setConsenting(res.item.installed && !res.item.needsReconsent ? null : res.item.id);
@@ -235,6 +258,33 @@ export function ExtensionSettings({ focus = null }: { focus?: string | null } = 
               </div>
             </>
           )}
+          {/* コミュニティの配布元（第54.7.2節）。誰でも出せて、運営は中身を確かめていない。使わない M2Office では出さない */}
+          {community?.enabled && (
+            <>
+              <h3>コミュニティ</h3>
+              {community.error && <p className="error small">{community.error}</p>}
+              {!community.error && community.items.length === 0 && <p className="muted small">まだありません</p>}
+              <div className="ext-grid">
+                {community.items.map((x) => (
+                  <div className={`card ext-card${x.id === communityFocus ? ' focused' : ''}`} key={x.id} id={`community-${x.id}`}>
+                    <div className="ext-title">
+                      <div className="ext-icon blank">{x.name.slice(0, 1)}</div>
+                      <div>
+                        <div><strong>{x.name}</strong> <span className="muted small">{x.version}</span> <span className="badge warn">コミュニティ（未審査）</span></div>
+                        <div className="muted small">作った人: {x.author || '（書かれていません）'}・ライセンス: {x.license}</div>
+                      </div>
+                    </div>
+                    <p className="small">{x.description}</p>
+                    {x.installed && !x.newer ? <span className="muted small">入れています</span> : (
+                      <button className="btn small" disabled={busy} onClick={() => void importCommunity(x)}>
+                        {x.newer ? `${x.version} にする` : '取り込んで内容を確認する'}
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
           {/* GitHub の公開のスキルのフォルダ（第50.19.10節 M4-2）。そのままでは働かないところは AI が当て直す */}
           <h3>GitHub から</h3>
           <div className="row wrap">
@@ -292,6 +342,16 @@ export function ExtensionSettings({ focus = null }: { focus?: string | null } = 
 /** 区分（公式・内蔵・自社専用など）の印。 */
 function OriginBadge({ item: x }: { item: ExtensionView }) {
   return <span className={x.origin === 'private' ? 'badge warn' : 'badge'}>{x.originText}</span>;
+}
+
+/** コミュニティの配布元から入れたものの、作った人・ライセンス・運営が中身を確かめていないこと（第54.7.2節）。 */
+function CommunityNote({ item: x }: { item: ExtensionView }) {
+  if (!x.community) return null;
+  return (
+    <p className="warn-msg small">
+      コミュニティの拡張機能です。運営は中身を確かめていません。作った人: {x.community.author || '（書かれていません）'}・ライセンス: {x.community.license}
+    </p>
+  );
 }
 
 /**
@@ -582,6 +642,7 @@ function Consent({ item: x, busy, options, onAgree, onCancel }: {
   return (
     <div className="card consent">
       <Title item={x} />
+      <CommunityNote item={x} />
       <p className="small">{x.description}</p>
       <h4>この拡張機能に許可すること</h4>
       {x.agents.length > 0 && (

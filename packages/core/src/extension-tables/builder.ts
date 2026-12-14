@@ -23,7 +23,7 @@ import { basename } from 'node:path';
 import type { InstalledExtension } from '../repository/types.js';
 import { canUseAgent, type RiskLevel, type TenantSettings } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
-import type { Repository } from '../repository/types.js';
+import type { PrivateExtensionSource, Repository } from '../repository/types.js';
 import type { ExtensionEntry, ExtensionHub } from '../extensions/hub.js';
 import type { ExtensionFiles, ExtensionPackage } from '../extensions/loader.js';
 import { consentSnapshot, decodeFiles, encodeFiles, unmetRequirements } from '../extensions/hub.js';
@@ -980,26 +980,38 @@ export class ExtensionBuilder {
    * @returns 取り込んだものと、そのままでは働かないところ（当て直しの手がかり。第50.19.10節 M4-2）
    * @remarks 危険度: write-internal。同じ ID の自社専用の拡張機能があれば置き換える。権限が増えていれば、使う前に再同意が要る
    */
-  async importPackage(tenantId: string, who: Actor, original: ExtensionFiles, sizeBytes: number, source: { kind: 'file' } | { kind: 'github'; url: string }): Promise<
+  async importPackage(tenantId: string, who: Actor, original: ExtensionFiles, sizeBytes: number, source: { kind: 'file' } | { kind: 'github'; url: string } | { kind: 'community'; url: string; from: PrivateExtensionSource }): Promise<
     | { ok: true; extensionId: string; version: string; notices: string[]; signals: AdaptSignals | null; adaptable: boolean }
     | { ok: false; reason: string; problems: string[] }
   > {
     const { pkg, problems, notices = [], keep } = await this.deps.hub.validateImport(tenantId, original);
     if (!pkg || problems.length > 0) return { ok: false, reason: '検証を通りませんでした', problems: [...problems, ...notices] };
+    if (source.kind === 'community') {
+      // 目録と中身が合わなければ入れない（目録の名前で別のものが入るのを防ぐ。第54.7.2節）
+      if (pkg.manifest.id !== source.from.id || pkg.manifest.version !== source.from.version) {
+        return { ok: false, reason: '目録と中身が合いません', problems: [`目録は ${source.from.id}@${source.from.version}、中身は ${pkg.manifest.id}@${pkg.manifest.version} です`] };
+      }
+      // 会社が自分で取り込んだ・作った同じ ID の拡張機能を、コミュニティのもので上書きしない
+      const own = (await this.deps.repo.listPrivateExtensions(tenantId)).find((p) => p.extensionId === pkg.manifest.id);
+      if (own && own.source?.kind !== 'community') return { ok: false, reason: '同じ ID の自社専用の拡張機能があるので入れられません', problems: [pkg.manifest.id] };
+    }
     const now = new Date().toISOString();
     const files = keep ?? original;
     // スキルの形式なら、除いたファイル（プログラムなど）を保存しない（第12.12.4節）
     await this.deps.repo.savePrivateExtension({
       tenantId, extensionId: pkg.manifest.id, version: pkg.manifest.version, files: encodeFiles(files), sizeBytes, importedBy: who.userId, importedAt: now,
+      // 出どころ: コミュニティなら残し、ファイル・GitHub の URL から取り込み直したら消す（第54.7.2節）
+      source: source.kind === 'community' ? source.from : null,
     });
     // 30 日のうちに戻した拡張機能は、表のデータも戻る（Q-394）。版も残す（第50.9節）
     await this.deps.records.markRemoved(tenantId, pkg.manifest.id, false, who.userId);
     await this.deps.versions.save({
       tenantId, extensionId: pkg.manifest.id, version: pkg.manifest.version, files: encodeFiles(files), sizeBytes,
-      note: source.kind === 'github' ? `GitHub から取り込み: ${source.url}` : 'ファイルから取り込み', savedBy: who.userId, savedAt: now,
+      note: source.kind === 'github' ? `GitHub から取り込み: ${source.url}` : source.kind === 'community' ? `コミュニティから取り込み: ${source.from.id}@${source.from.version}（${source.from.commit.slice(0, 12)}）` : 'ファイルから取り込み', savedBy: who.userId, savedAt: now,
     });
     await this.audit(tenantId, who.userId, 'extension.import', pkg.manifest.id, {
       version: pkg.manifest.version, sizeBytes, ...(source.kind === 'github' ? { source: 'github', url: source.url } : {}),
+      ...(source.kind === 'community' ? { source: 'community', url: source.url, commit: source.from.commit } : {}),
     });
     const signals = adaptSignals(original, files);
     return { ok: true, extensionId: pkg.manifest.id, version: pkg.manifest.version, notices, signals, adaptable: !!signals && licenseAllowsAdaptation(signals.license) };

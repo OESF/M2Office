@@ -2771,19 +2771,22 @@ export class PostgresRepository implements Repository {
   async listPrivateExtensions(tenantId: string): Promise<PrivateExtension[]> {
     return this.q<PrivateExtension>(tenantId,
       `select tenant_id as "tenantId", extension_id as "extensionId", version, files,
-              size_bytes as "sizeBytes", imported_by as "importedBy", imported_at as "importedAt"
+              size_bytes as "sizeBytes", imported_by as "importedBy", imported_at as "importedAt", source
          from tenant_extension_packages where tenant_id = $1 order by imported_at`,
       [tenantId]);
   }
 
   async savePrivateExtension(r: PrivateExtension): Promise<void> {
     await this.q(r.tenantId,
-      `insert into tenant_extension_packages (tenant_id, extension_id, version, files, size_bytes, imported_by, imported_at)
-       values ($1,$2,$3,$4,$5,$6,$7)
+      `insert into tenant_extension_packages (tenant_id, extension_id, version, files, size_bytes, imported_by, imported_at, source)
+       values ($1,$2,$3,$4,$5,$6,$7,$8)
        on conflict (tenant_id, extension_id) do update
          set version = excluded.version, files = excluded.files, size_bytes = excluded.size_bytes,
-             imported_by = excluded.imported_by, imported_at = excluded.imported_at`,
-      [r.tenantId, r.extensionId, r.version, JSON.stringify(r.files), r.sizeBytes, r.importedBy, r.importedAt]);
+             imported_by = excluded.imported_by, imported_at = excluded.imported_at,
+             -- 出どころは、書かなければ前のまま（AI が直した版でも、コミュニティから来たことを残す。第54.7.2節）
+             source = case when $9 then tenant_extension_packages.source else excluded.source end`,
+      [r.tenantId, r.extensionId, r.version, JSON.stringify(r.files), r.sizeBytes, r.importedBy, r.importedAt,
+        r.source ? JSON.stringify(r.source) : null, r.source === undefined]);
   }
 
   async deletePrivateExtension(tenantId: string, extensionId: string): Promise<boolean> {

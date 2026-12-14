@@ -31,7 +31,7 @@ export { OpenAiCompatibleProvider, LlmRequestError, DEFAULT_EMBEDDING_MODEL, tra
 export type { GeminiModelMap } from './llm/gemini.js';
 
 export type {
-  Repository, AgentEvent, Plan, PlanStep, DisabledConnectorTool, TenantConnection, KnowledgeHit, KnowledgeItem, KnowledgeSearchResult, KnowledgeSectionView, RunStatRow, InstalledExtension, PrivateExtension, CompartmentAssignment,
+  Repository, AgentEvent, Plan, PlanStep, DisabledConnectorTool, TenantConnection, KnowledgeHit, KnowledgeItem, KnowledgeSearchResult, KnowledgeSectionView, RunStatRow, InstalledExtension, PrivateExtension, PrivateExtensionSource, CompartmentAssignment,
   CredentialKind, TenantCredential, GoogleConnection, UserPhoto, AuditQuery, DecidedApproval, ConnectionSecret, UserConnection, Memory, MemoryKind, UserProfile, MemoryEmbedItem, CaseNote, LiveRecording, QuoteItem, QuoteRecord, ScheduleRequest, ScheduleCandidate,
 } from './repository/types.js';
 export { PostgresRepository } from './repository/postgres.js';

@@ -1357,4 +1357,22 @@ export interface PrivateExtension {
   sizeBytes: number;
   importedBy: string;
   importedAt: string;
+  /**
+   * どこから来たか（コミュニティの配布元から入れたもの。仕様書 第54.7.2節）。
+   * 保存のとき、書かなければ（`undefined`）前のまま、`null` なら消す（ファイルから取り込み直したとき）。
+   */
+  source?: PrivateExtensionSource | null;
+}
+
+/** 自社専用の拡張機能の出どころ（コミュニティの配布元。仕様書 第54.7.2節）。 */
+export interface PrivateExtensionSource {
+  kind: 'community';
+  /** 目録の ID。 */
+  id: string;
+  /** 入れたときの目録の版。 */
+  version: string;
+  /** 読んだコミット。 */
+  commit: string;
+  author: string;
+  license: string;
 }

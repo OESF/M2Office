@@ -149,6 +149,7 @@ npm run eval:knowledge-search    # 知識の意味の検索の評価（本物の
 
 ```bash
 npm run ext:validate                                # 拡張機能を検証する
+npm run ext:catalog -- ../community                 # コミュニティの目録と載せたフォルダを確かめる（仕様書 第54.7.2節）
 npm run ext:pack examples/extensions/weekly-report  # 持ち運べるファイル（.m2ext）を作る
 ```
 
@@ -276,6 +277,7 @@ docs/            開発規約・リリース規定・設計判断記録
 | `CRAWLER_CONTACT_URL` | （なし） | 競合の分析・コラムの似すぎの確かめで相手のサイトを読むときに、名乗りに添える問い合わせ先の URL（仕様書 第36.7節） |
 | `M2O_OPS_ALERT_WEBHOOK` | （なし） | 稼働状況が警戒になったときに、運営の API が知らせる Google Chat か Slack の受け口（Webhook の URL。`{"text": …}` を送る）。空なら送らない（仕様書 第23.8.7節「警戒のときの知らせ」） |
 | `M2O_DEPLOYMENT` | cloud | 配備の形。`cloud`（多数の会社・サブドメイン）か `onsite`（社内の 1 台に 1 社だけ。ローカルの形）（仕様書 第8.6節） |
+| `M2O_COMMUNITY_CATALOG` | （空） | 拡張機能のコミュニティの配布元。目録（`catalog.json`）を置いた GitHub の公開のリポジトリの URL（`https://github.com/{持ち主}/{リポジトリ}`、版を決めるなら `…/tree/{版}`）。空ならコミュニティは出さない（仕様書 第54.7.2節） |
 | `M2O_ONSITE_TENANT` | （なし） | ローカルの形で入っている 1 社のサブドメイン。アドレスにかかわらずこの会社に決める |
 | `AI_MONTHLY_LIMIT_JPY` | （なし） | 運営が AI の費用をまとめて払う会社の、AI の利用の月の上限（円）の既定と、管理者が上げられる上限。無ければ上限なし。自社の鍵の会社には効かない（仕様書 第6.6.2節）。マスター管理画面で決めれば、そちらが優先する |
 | `M2O_BACKUP_DIR` | （なし） | ローカルの形のバックアップの置き場（RAID とは別のディスク）。あれば毎晩バックアップを取り、毎月戻せるかを確かめる（仕様書 第8.6.5節） |

@@ -34,7 +34,7 @@ src/knowledge/   組織知識の節への分割（章・条・見出し）と、
                  意味での検索（embed.ts。節を後から埋め込む見回り KnowledgeEmbedder・質問を埋め込む queryEmbedder・本番での入り切り。
                  言葉の検索との順位の融合は search.ts の fuseRankings。第11.7.6節）、
                  秘書が学んだことと各人の記憶の週 1 回の整理と、残す期間の片付け（consolidate.ts。第11.11節）
-src/extensions/  拡張機能の読み込みと検証、.m2ext の作成と展開、コネクタの宣言、会社ごとの見え方、要るもの（業務と接続。requires.ts）、時刻の入口（triggers.ts・trigger-sync.ts）、メールの窓口の入口（mail-entrance.ts。社内の人と、社外の人を受ける窓口。確かめが通らない社内の人のメールの記録と知らせ）、Chat の窓口の入口（chat-entrance.ts。スペースへの結びつけと、結びつけたスペースの頼みで業務を始める）、Web のフォームの入口（form-entrance.ts・form-page.ts。承認して公開するフォーム・ロボットよけ・問い合わせの記録と業務への受け渡し）、外からの呼び出しの入口（call-entrance.ts。入口ごとの URL・二重の呼び出しを除く・入れた人の権限で業務を始める）、会社ごとの設定（settings.ts。settings.json の項目の確かめ・値の確かめと引き当て・必須が空なら動かさない・業務に渡す文）
+src/extensions/  拡張機能の読み込みと検証、.m2ext の作成と展開、コネクタの宣言、会社ごとの見え方、要るもの（業務と接続。requires.ts）、時刻の入口（triggers.ts・trigger-sync.ts）、メールの窓口の入口（mail-entrance.ts。社内の人と、社外の人を受ける窓口。確かめが通らない社内の人のメールの記録と知らせ）、Chat の窓口の入口（chat-entrance.ts。スペースへの結びつけと、結びつけたスペースの頼みで業務を始める）、Web のフォームの入口（form-entrance.ts・form-page.ts。承認して公開するフォーム・ロボットよけ・問い合わせの記録と業務への受け渡し）、外からの呼び出しの入口（call-entrance.ts。入口ごとの URL・二重の呼び出しを除く・入れた人の権限で業務を始める）、会社ごとの設定（settings.ts。settings.json の項目の確かめ・値の確かめと引き当て・必須が空なら動かさない・業務に渡す文）、コミュニティの配布元（community.ts。目録の確かめ・決めたコミットのフォルダを読む・下げたものを切る）
 src/counterparts/ 知っている相手（仕様書 第53.5節）。名刺・販売の書類・返事をした問い合わせ・契約から集め（sources.ts）、秘書で直す道具（counterparts.list・counterparts.correct）
 src/scheduler/   定時実行の規則と起動役、画面と秘書で共通の操作の決まり（登録できる業務・必須の入力・再開・今すぐ実行）、次の回に動かない理由の判定（blocker.ts。起動役と管理者の一覧が共有）
 src/notify/      通知の転送（Chat）の送信口と、届ける見回り役、秘書への頼みで届け方を変える読み取り（preferences.ts）

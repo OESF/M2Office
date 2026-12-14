@@ -18,6 +18,7 @@ import type { ChatEntrance } from '../extensions/chat-entrance.js';
 import type { FormEntrance } from '../extensions/form-entrance.js';
 import type { CallEntrance } from '../extensions/call-entrance.js';
 import type { ExtensionSettings } from '../extensions/settings.js';
+import { searchCatalog, type CommunityCatalog } from '../extensions/community.js';
 import type { Actor } from './service.js';
 
 /** ツールが使う、作る処理・推論・頼んだ人。 */
@@ -713,6 +714,45 @@ export const extensionsSetSettings: Tool = {
   },
 };
 
+/** コミュニティの配布元の道具に渡すもの（仕様書 第54.7.2節）。 */
+export interface CommunityToolContext {
+  catalog: CommunityCatalog;
+  /** この会社がコミュニティから入れたもの（目録の ID → 入れた版）。 */
+  installed(): Promise<Map<string, string>>;
+}
+
+/**
+ * コミュニティの配布元で拡張機能を探す。入れるのは管理者ページ（作った人・ライセンス・使う道具を見て同意する）。
+ *
+ * @remarks 危険度: `read`。GitHub の目録を読むだけで、会社のことは何も送らない。運営が中身を確かめていない（未審査の）ものを並べる
+ */
+export const extensionsSearchCommunity: Tool = {
+  name: 'extensions.search_community',
+  risk: 'read',
+  activityLabel: 'コミュニティの拡張機能を探しています',
+  helpText: 'コミュニティの配布元（誰でも出せる、運営が中身を確かめていない拡張機能）で探します',
+  description: 'query（探す言葉。短い言葉を空白で区切る。空なら新しいものから）に合う、コミュニティの拡張機能を返す。items は name・description・author・license・version・'
+    + 'installed（入れている版。無ければ null）・newer（新しい版がある）・path（管理者ページの行）。'
+    + 'コミュニティのものは運営が中身を確かめていない（未審査）ことを一言添え、入れるときは管理者が [管理者ページで見る](path) から、作った人・ライセンス・使う道具を見て入れると伝える。自分では入れない。'
+    + 'enabled が false なら、この M2Office ではコミュニティの配布元を使っていないと伝える。会社で作りたいものなら、拡張機能を作る頼みもできると添える',
+  args: { properties: { query: { type: 'string', description: '探す言葉（例: 来客 受付）' } } },
+  async invoke(args, ctx) {
+    const c = ctx.community;
+    if (!c || !c.catalog.enabled) return { ok: true, enabled: false, items: [] };
+    const r = await c.catalog.catalog();
+    if (!r.ok) return { ok: false, reason: r.reason };
+    const installed = await c.installed();
+    return {
+      ok: true, enabled: true,
+      items: searchCatalog(r.catalog.entries, str(args['query'])).map((e) => ({
+        name: e.name, description: e.description, author: e.author, license: e.license, version: e.version,
+        installed: installed.get(e.id) ?? null, newer: installed.has(e.id) && installed.get(e.id) !== e.version,
+        path: `/admin/extensions?community=${encodeURIComponent(e.id)}`,
+      })),
+    };
+  },
+};
+
 /** 拡張機能を作る業務のツール。 */
 export const EXTENSION_BUILDER_TOOLS: Tool[] = [
   extensionsBuild, extensionsRevise, extensionsListOwn, extensionsShare, extensionsRollback, extensionsRestore,
@@ -720,5 +760,5 @@ export const EXTENSION_BUILDER_TOOLS: Tool[] = [
   extensionsChatWindows, extensionsBindChatWindow, extensionsUnbindChatWindow,
   extensionsFormWindows, extensionsPublishForm, extensionsStopForm, extensionsRenewFormKey,
   extensionsCallWindows, extensionsCreateCallUrl, extensionsRenewCallUrl, extensionsStopCallUrl,
-  extensionsSettings, extensionsSetSettings,
+  extensionsSettings, extensionsSetSettings, extensionsSearchCommunity,
 ];

@@ -60,6 +60,7 @@ import type { ChatEntrance } from '../extensions/chat-entrance.js';
 import type { FormEntrance } from '../extensions/form-entrance.js';
 import type { CallEntrance } from '../extensions/call-entrance.js';
 import type { ExtensionSettings } from '../extensions/settings.js';
+import type { CommunityCatalog } from '../extensions/community.js';
 import type { CounterpartService } from '../counterparts/counterparts.js';
 import type { InventoryService } from '../inventory/service.js';
 import type { InventoryBookings } from '../inventory/bookings.js';
@@ -201,6 +202,8 @@ export interface RunEngineDeps {
   callEntrance?: CallEntrance;
   /** 拡張機能の会社ごとの設定（第54.7.1節）。拡張機能の業務に値を渡し、設定の道具に使う。 */
   extensionSettings?: ExtensionSettings;
+  /** コミュニティの配布元（第54.7.2節）。秘書が探す道具に使う。 */
+  communityCatalog?: CommunityCatalog;
   /** 知っている相手（第53.5節）。ツール `counterparts.*` に渡す（問い合わせの記録を使える人だけ）。 */
   counterparts?: CounterpartService;
   /**
@@ -1711,6 +1714,13 @@ export class RunEngine {
         extensionSettings: {
           service: this.deps.extensionSettings,
           actor: async () => ({ userId: requestedBy, admin: !!(await this.deps.repo.findUserById(run.tenantId, requestedBy))?.roles.includes('admin') }),
+        },
+      } : {}),
+      ...(this.deps.communityCatalog ? {
+        community: {
+          catalog: this.deps.communityCatalog,
+          installed: async () => new Map((await this.deps.repo.listPrivateExtensions(run.tenantId))
+            .flatMap((p) => (p.source?.kind === 'community' ? [[p.source.id, p.source.version] as [string, string]] : []))),
         },
       } : {}),
       ...(this.deps.counterparts ? { counterparts: this.deps.counterparts } : {}),

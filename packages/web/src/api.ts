@@ -1244,6 +1244,20 @@ export interface AgentSummary {
 /** 導入できる拡張機能（仕様書 第12.9.3節）。 */
 /** 拡張機能 1 つ分の表示（仕様書 第12.10.5節）。 */
 /** 公式のひな形（仕様書 第50.19.10節）。 */
+/** コミュニティの配布元の目録の 1 件（仕様書 第54.7.2節）。運営が中身を確かめていない（未審査）。 */
+export interface CommunityExtensionView {
+  id: string;
+  name: string;
+  description: string;
+  author: string;
+  license: string;
+  version: string;
+  /** 入れている版。入れていなければ `null`。 */
+  installed: string | null;
+  /** 目録に新しい版がある。 */
+  newer: boolean;
+}
+
 export interface ExtensionTemplateView {
   id: string; name: string; description: string; version: string; tables: string[];
 }
@@ -1295,6 +1309,8 @@ export interface ExtensionView {
   tidied?: boolean;
   /** 会社ごとの設定の項目を持つ（仕様書 第54.7.1節）。中身は `admin.extensionCompanySettings` で読む。 */
   hasSettings?: boolean;
+  /** コミュニティの配布元から入れたもの（仕様書 第54.7.2節）。運営が中身を確かめていない。 */
+  community?: { id: string; version: string; author: string; license: string; commit: string };
   /** 名刺管理の会社の設定（取り込んだ名刺の既定の範囲。仕様書 第27.7節）。名刺管理のときだけある。 */
   cards?: { defaultScope: ContactScope; mailSignature: boolean; bulkMailAdminApproval: boolean; optOuts: number };
   /** サイトの更新の会社の設定（管理者の承認も加えるか。仕様書 第45.6節）。サイトの更新のときだけある。 */
@@ -3487,6 +3503,11 @@ export const api = {
     deleteKnowledge: (id: string) => call(`/admin/knowledge/${id}`, { method: 'DELETE' }),
     extensions: () => call<{ items: ExtensionView[]; canShareTemplates?: boolean }>('/admin/extensions'),
     /** 公式のひな形（仕様書 第50.19.10節）。「配布元から追加」に並べる。 */
+    /** コミュニティの配布元の目録（仕様書 第54.7.2節）。`enabled` が偽なら、この M2Office では使っていない。 */
+    communityExtensions: () => call<{ enabled: boolean; url?: string | null; items: CommunityExtensionView[]; error?: string }>('/admin/extensions/community'),
+    /** コミュニティの拡張機能を取り込む（新しい版への更新も同じ）。導入は同意の画面で行う。 */
+    importCommunityExtension: (id: string) =>
+      call<{ ok: true; item: ExtensionView | null; notices?: string[] }>(`/admin/extensions/community/${encodeURIComponent(id)}/import`, { method: 'POST', body: '{}' }),
     extensionTemplates: () => call<{ templates: ExtensionTemplateView[] }>('/admin/extensions/templates'),
     /** ひな形を直さずに写して入れる。 */
     copyExtensionTemplate: (id: string) =>
