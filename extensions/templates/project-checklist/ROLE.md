@@ -4,7 +4,7 @@ description: "案件ごとにやることを並べ、済んだもの・残って
 allowed-tools: [x.template.project-checklist.projects.search, x.template.project-checklist.projects.create, x.template.project-checklist.projects.update, x.template.project-checklist.projects.delete, x.template.project-checklist.projects.print, x.template.project-checklist.tasks.search, x.template.project-checklist.tasks.create, x.template.project-checklist.tasks.update, x.template.project-checklist.tasks.delete, x.template.project-checklist.tasks.print]
 metadata:
   m2office-id: template.project-checklist
-  version: 1.0.0
+  version: 1.0.1
   author: "M2Office のひな形"
   m2office-built: "true"
   m2office-examples: |
@@ -15,7 +15,7 @@ metadata:
 # 案件ごとのチェックリスト
 
 新しい案件の頼みは「案件」に足す。やることの頼みは「やること」に足し、案件を選ぶ。
-済んだと言われたら、そのやることの状態を「済み」にする。
+済んだと言われたら、そのやることの状態を「済み」にする。同じやることが別の案件にもあるので、やることを探すときは案件で絞る。
 「〇〇の残りは？」には、その案件のやることのうち済みでないものを答える。
 
 ## 守ること

@@ -6,13 +6,20 @@
     "field": "due",
     "days": -1
   },
+  "if": [
+    {
+      "field": "status",
+      "op": "ne",
+      "value": "済み"
+    }
+  ],
   "do": [
     {
       "type": "notify",
       "to": [
         "field:owner"
       ],
-      "text": "{やること}の期限は明日です"
+      "text": "{案件}の「{やること}」の期限は明日です"
     }
   ]
 }
