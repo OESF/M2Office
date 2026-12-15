@@ -80,8 +80,8 @@ if (!key) {
 const judge = new OpenAiCompatibleProvider(key, models, process.env.GEMINI_BASE_URL ?? 'https://generativelanguage.googleapis.com/v1beta/openai');
 
 const day = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
-/** 表の欄に入れられる形にする（縦棒と改行を逃がす）。 */
-const cell = (s) => String(s ?? '').replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ').trim() || '—';
+/** 表の欄に入れられる形にする（逆斜線・縦棒と改行を逃がす。逆斜線を先に逃がし、「\|」で表が崩れないようにする）。 */
+const cell = (s) => String(s ?? '').replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ').trim() || '—';
 
 /*
   点検の役の評価（第55.13.9節）。誤りを仕込んだ答えを、本番と同じ点検の役（REVIEW.md の観点）に点検させ、
