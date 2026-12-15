@@ -38,7 +38,7 @@ export function localLlmFromEnv(env: Record<string, string | undefined>): LocalL
   const pick = (tier: string) => env[`LOCAL_LLM_MODEL_${tier.toUpperCase()}`]?.trim() || model;
   return {
     baseUrl: baseUrl.replace(/\/+$/, ''),
-    models: { fast: pick('fast'), standard: pick('standard'), advanced: pick('advanced') },
+    models: { fast: pick('fast'), standard: pick('standard'), advanced: pick('advanced'), review: pick('review') },
     ...(env['LOCAL_LLM_KEY'] ? { apiKey: env['LOCAL_LLM_KEY'] } : {}),
     timeoutMs: Number(env['LOCAL_LLM_TIMEOUT_MS'] ?? 300_000),
     ...(env['LOCAL_LLM_EMBED_MODEL']?.trim() ? { embedModel: env['LOCAL_LLM_EMBED_MODEL'].trim() } : {}),

@@ -114,6 +114,7 @@ export function modelPrice(model: string, at: Date = new Date()): ModelPrice | n
  * | 高速 | `gemini-3.5-flash-lite` | 0.30 / 2.50 | 振り分けと分類。判断が短い |
  * | 標準 | `gemini-3.5-flash-lite` | 0.30 / 2.50 | 業務のステップと秘書の対話。**まず安いほうで試す** |
  * | 高性能 | `gemini-4-hydrogen` | 1.50 / 7.50 | 難しい業務・記憶の整理・コラムの執筆。`gemini-3.8-flash` は 2027-01-01 から同じ値段になるので、新しい世代にした（2026-12-09。ADR-0152） |
+ * | 点検 | `gemini-3.8-flash` | 0.75 / 3.75（2027-01-01 から 1.50 / 7.50） | 別の AI による点検と評価の判定（第55.9節、Q-476）。作業の役の高性能のモデルと違う系統にし、同じ思い違いを避ける |
  *
  * `gemini-2.5-flash-lite` は 0.10 / 0.40 でさらに安いが、**新しいプロジェクトからは使えない**
  * （Google の廃止予定の頁に「過去の利用者に限る」とある。2026-09-24 に確認）。使えるなら上書きしてよい。
@@ -122,6 +123,7 @@ export const DEFAULT_MODELS: Record<ModelTier, string> = {
   fast: 'gemini-3.5-flash-lite',
   standard: 'gemini-3.5-flash-lite',
   advanced: 'gemini-4-hydrogen',
+  review: 'gemini-3.8-flash',
 };
 
 /**
@@ -191,6 +193,7 @@ export function defaultGeminiModels(): GeminiModels {
     fast: process.env['MODEL_FAST'] ?? DEFAULT_MODELS.fast,
     standard,
     advanced: process.env['MODEL_ADVANCED'] ?? DEFAULT_MODELS.advanced,
+    review: process.env['MODEL_REVIEW']?.trim() || DEFAULT_MODELS.review,
     research: process.env['MODEL_RESEARCH'] ?? standard,
     live: process.env['MODEL_LIVE'] ?? DEFAULT_LIVE_MODEL,
     // 退避先（仕様書 第20.2.5節）。既定は置かない（設定にあるほかの役割のモデルに退避する）

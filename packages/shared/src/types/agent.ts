@@ -170,9 +170,18 @@ export interface EvalCase {
   /**
    * 決まった規則での採点（本物の推論に通したときに使う。仕様書 第28.15節「評価を自動で回す」）。
    *
-   * @remarks `mention` は「どれか 1 つが答えに出ること」の組の並び。`avoid` は答えに出てはならない言い回し
+   * @remarks
+   * `points` は期待する点の一覧。答えを作った AI とは別の判定の役が、意味で判定する（仕様書 第55.7節）。
+   * `avoid` は答えに出てはならない言い回し（形で決まるので規則で見る）。
+   * `mention` は「どれか 1 つが答えに出ること」の言葉の組の並び。言い方が違う正しい答えを落とすため、`points` に移していく
    */
-  checks?: { mention?: string[][]; avoid?: string[] };
+  checks?: { points?: string[]; mention?: string[][]; avoid?: string[] };
+  /**
+   * 判定の役そのものを確かめる見本の答え（仕様書 第55.7節、Q-479）。
+   *
+   * @remarks `pass` と `fail` はリポジトリの直下からのファイルの道筋。`misses` は不合格のはずの答えが満たさない点の番号（1 から）
+   */
+  calibration?: { pass: string; fail: string; misses: number[] };
 }
 
 /**

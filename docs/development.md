@@ -105,7 +105,7 @@ npm run build:release -- --install
 npm test        # ファイルヘッダー・ヘルプの記事の確認と単体テスト（DB 不要）。時間を測る long-input.test.ts は、ほかが終わってから 1 つで流す
 npm run smoke   # 通しの確認（npm run dev を起動した状態で）
 SMOKE_EXTERNAL=1 npm run smoke   # 外部の MCP サーバ（DeepWiki）への実際の問い合わせも確かめる
-npm run eval:contract-review     # 契約書チェックの評価（本物の推論。--yes で回す。費用がかかる。仕様書 第28.15節）
+npm run eval:contract-review     # 契約書チェックの評価（本物の推論。--yes で回す。費用がかかる。意味の点は別の AI の判定の役が GEMINI_API_KEY で判定し、--rejudge で答えを判定し直せる。仕様書 第28.15節・第55.7節）
 npm run eval:knowledge-search    # 知識の意味の検索の評価（本物の埋め込み。--yes で回す。仕様書 第11.7.6.5節）
 ```
 
@@ -217,6 +217,7 @@ docs/            開発規約・リリース規定・設計判断記録
 | `MODEL_FAST` | `gemini-3.5-flash-lite` | 振り分け・分類・その場の学習と要約。安いものを既定にする（仕様書 第20.2.2節） |
 | `MODEL_STANDARD` | `gemini-3.5-flash-lite` | 業務のステップ・秘書の対話・文字の読み取り |
 | `MODEL_ADVANCED` | `gemini-4-hydrogen` | 難しい業務（`effort` が `xhigh`・`max`）・記憶の整理・コラムの執筆（2026-12-09 に `gemini-3.8-flash` から替えた。仕様書 第20.2.2節） |
+| `MODEL_REVIEW` | `gemini-3.8-flash` | 点検の役（別の AI による点検と評価の判定。高性能と違う系統にする。仕様書 第55.9節） |
 | `MODEL_RESEARCH` | `MODEL_STANDARD` と同じ | Web の調査（`web.research`） |
 | `MODEL_IMAGE` | `gemini-nano-banana-2.1` | 画像を作るモデル（コラムのカバーとサイネージの挿絵・販促物の画像。Nano Banana 2.1。それまでの `gemini-3.1-flash-image` は 2026-10-29 に終了） |
 | `MODEL_VIDEO` | `veo-3.1-lite-generate-preview` | コラムのサイネージ用の 8 秒の動画（720p。仕様書 第32.18.6節） |
@@ -291,7 +292,7 @@ docs/            開発規約・リリース規定・設計判断記録
 | `M2O_LOG_DIR` | （なし） | ローカルの形のサーバーのログのファイルの置き場（`<データの置き場>/logs`）。「サーバー」でダウンロードし、証拠保全に入れる（仕様書 第16.10節）。セットアップと更新が入れる |
 | `M2O_APP_ROOT` | （リポジトリの根） | 実行中に読むファイル（ヘルプ・マニュアル・フォント・拡張機能・版の番号）の置き場所の根。本番の組み立て（`npm run build:release`）では組み立てたものの根を渡す（仕様書 第20.4.5節） |
 | `LOCAL_LLM_URL` | （なし） | ローカル AI の OpenAI 互換の口（例: `http://127.0.0.1:11434/v1`）。ローカルの方針の会社が使う（仕様書 第16.3.7.1節） |
-| `LOCAL_LLM_MODEL` | （なし） | ローカル AI のモデル。`LOCAL_LLM_MODEL_FAST`・`_STANDARD`・`_ADVANCED` で役割ごとに変えられる |
+| `LOCAL_LLM_MODEL` | （なし） | ローカル AI のモデル。`LOCAL_LLM_MODEL_FAST`・`_STANDARD`・`_ADVANCED`・`_REVIEW` で役割ごとに変えられる |
 | `LOCAL_LLM_KEY`・`LOCAL_LLM_TIMEOUT_MS` | （なし）・300000 | ローカル AI の口が鍵を求めるときの鍵と、1 回の問い合わせを待つ時間 |
 | `LOCAL_LLM_EMBED_MODEL` | （なし） | ローカル AI の埋め込みのモデル（768 次元。例: EmbeddingGemma）。無ければ、ローカルの方針の会社の知識は言葉の検索だけで探す（仕様書 第11.7.6節） |
 | `MEMORY_SEMANTIC` | on | 秘書が本人の記憶と会話の要約を意味で探すか（秘書の成長の段 2。pgvector と埋め込みを持つ推論が要る。仕様書 第11.13.4節） |

@@ -2,7 +2,7 @@
  * @file LLM 抽象化層のインターフェース。提供者を差し替えられるよう、M2Office 独自の形を定める。
  *
  * 共通形式は OpenAI 互換を土台とし、互換で表現できない提供者のみ個別のアダプタで吸収する。
- * モデル名を直接指定せず、「高速 / 標準 / 高性能」の役割で参照する。
+ * モデル名を直接指定せず、「高速 / 標準 / 高性能 / 点検」の役割で参照する。
  * 実際のモデル名は設定値として持ち、モデルの更新にコードが追随しなくて済むようにする。
  *
  * @see 仕様書 第20.2節 LLM 抽象化層
@@ -11,8 +11,13 @@
 import type { EvalCase } from '@m2office/shared';
 import type { LlmToolCall, LlmToolRequest } from './tools.js';
 
-/** モデルの役割。実際のモデル名は設定で解決する。 */
-export type ModelTier = 'fast' | 'standard' | 'advanced';
+/**
+ * モデルの役割。実際のモデル名は設定で解決する。
+ *
+ * @remarks `review`（点検）は、答えを作った AI とは別の AI に答えを判定させるときに使う（仕様書 第55.9節）。
+ * 作業の役（多くは高性能）と違う系統のモデルを既定にし、同じ思い違いを避ける。設定が無い提供者では高性能のモデルで代える
+ */
+export type ModelTier = 'fast' | 'standard' | 'advanced' | 'review';
 
 export interface LlmMessage {
   role: 'system' | 'user' | 'assistant';

@@ -95,7 +95,9 @@ test('音声の秘書と Web の調べもの: ローカルの方針では音声�
 test('ローカル AI の口: 設定が無ければ使えないと伝え、あれば OpenAI 互換の口を呼ぶ', async () => {
   assert.equal(localLlmFromEnv({}), null);
   const cfg = localLlmFromEnv({ LOCAL_LLM_URL: 'http://127.0.0.1:1/v1/', LOCAL_LLM_MODEL: 'gemma', LOCAL_LLM_MODEL_FAST: 'gemma-small' });
-  assert.deepEqual(cfg?.models, { fast: 'gemma-small', standard: 'gemma', advanced: 'gemma' });
+  assert.deepEqual(cfg?.models, { fast: 'gemma-small', standard: 'gemma', advanced: 'gemma', review: 'gemma' });
+  // 点検の役は LOCAL_LLM_MODEL_REVIEW で別のモデルにできる（仕様書 第55.9節）
+  assert.equal(localLlmFromEnv({ LOCAL_LLM_URL: 'http://127.0.0.1:1/v1', LOCAL_LLM_MODEL: 'gemma', LOCAL_LLM_MODEL_REVIEW: 'qwen' })?.models.review, 'qwen');
   assert.equal(cfg?.baseUrl, 'http://127.0.0.1:1/v1');
   const none = resolver('local-first', 'onsite');
   // 自動テスト用の差し替えを外すと、設定の無いローカル AI は使えないと伝える

@@ -37,6 +37,8 @@ export interface GeminiModels {
   fast: string;
   standard: string;
   advanced: string;
+  /** 点検の役のモデル（仕様書 第55.9節）。 */
+  review: string;
   research: string;
   live: string;
   /** 失敗したときに最初に試す退避先（仕様書 第20.2.5節）。空なら、ほかの役割のモデルだけに退避する。 */
@@ -324,7 +326,7 @@ export class TenantAiResolver {
     const models = { ...this.deps.defaults, ...dropEmpty(meta.models ?? {}) };
     const next = {
       stamp,
-      llm: new OpenAiCompatibleProvider(key, { fast: models.fast, standard: models.standard, advanced: models.advanced, fallback: models.fallback ?? '' }, this.deps.baseUrl, 'gemini', this.deps.logger),
+      llm: new OpenAiCompatibleProvider(key, { fast: models.fast, standard: models.standard, advanced: models.advanced, review: models.review, fallback: models.fallback ?? '' }, this.deps.baseUrl, 'gemini', this.deps.logger),
       research: new GeminiResearchProvider(key, models.research),
     };
     this.cache.set(tenantId, next);

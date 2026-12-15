@@ -193,7 +193,7 @@ export class PlatformAiSource {
     const m = this.deps.models;
     this.state = {
       stamp, key,
-      llm: new OpenAiCompatibleProvider(key, { fast: m.fast, standard: m.standard, advanced: m.advanced, fallback: m.fallback ?? '' }, this.deps.base.baseUrl, 'gemini', this.deps.logger),
+      llm: new OpenAiCompatibleProvider(key, { fast: m.fast, standard: m.standard, advanced: m.advanced, review: m.review, fallback: m.fallback ?? '' }, this.deps.base.baseUrl, 'gemini', this.deps.logger),
       research: new GeminiResearchProvider(key, m.research),
     };
     this.deps.logger?.info('運営の鍵を、マスター管理画面で入れたものに替えました');

@@ -15,6 +15,8 @@ export interface GeminiModelMap {
   fast: string;
   standard: string;
   advanced: string;
+  /** 点検の役のモデル（仕様書 第55.9節）。空なら高性能のモデルで代える。 */
+  review?: string;
   /** 失敗したときに最初に試す退避先（仕様書 第20.2.5節）。空なら、ほかの役割のモデルだけに退避する。 */
   fallback?: string;
 }
@@ -42,7 +44,8 @@ export function isFallbackStatus(status: number | null): boolean {
  * @remarks 設定にあるモデルだけから選ぶ。確かめていないモデル名をここで持ち込まない
  */
 export function modelCandidates(models: GeminiModelMap, tier: ModelTier): string[] {
-  const order = [models[tier], models.fallback ?? '', models.advanced, models.standard, models.fast];
+  const first = tier === 'review' ? (models.review?.trim() || models.advanced) : models[tier];
+  const order = [first, models.fallback ?? '', models.advanced, models.standard, models.fast];
   return [...new Set(order.map((m) => m.trim()).filter(Boolean))].slice(0, LLM_ATTEMPTS_MAX);
 }
 
