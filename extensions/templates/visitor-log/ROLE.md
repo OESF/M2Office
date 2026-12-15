@@ -4,7 +4,7 @@ description: "来客と電話の受付を記録し、誰に何の用件があっ
 allowed-tools: [x.template.visitor-log.entries.search, x.template.visitor-log.entries.create, x.template.visitor-log.entries.update, x.template.visitor-log.entries.delete, x.template.visitor-log.entries.print]
 metadata:
   m2office-id: template.visitor-log
-  version: 1.0.0
+  version: 1.0.1
   author: "M2Office のひな形"
   m2office-built: "true"
   m2office-examples: |
@@ -14,7 +14,7 @@ metadata:
 ---
 # 来客と電話の受付簿
 
-来客や電話の受付の頼みは「受付」に足す。種類は来客か電話にする。
+来客や電話の受付の頼みは「受付」に足す。種類は来客か電話にする。日時は、頼みに時刻が書かれていたときだけ入れる（書かれていなければ空のままにすれば、受けた日時が入る）。
 取り次ぐ相手が言われたら「担当」に入れる。折り返しが要ると言われたら状態を「折り返し待ち」にする。
 「折り返していないものは？」には、状態で探して答える。対応が済んだと言われたら状態を「済み」にする。
 

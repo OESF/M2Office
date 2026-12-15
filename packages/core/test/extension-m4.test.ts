@@ -113,12 +113,12 @@ test('ひな形の版が上がると、写しは変えずに新しい版があ�
   const t = setup([], { templates });
   await t.builder.copyTemplate('t1', ADMIN, 'template.visitor-log');
   let own = await t.builder.listOwn('t1', ADMIN);
-  assert.deepEqual(own.find((e) => e.id === 'skill.visitor-log')!.template, { name: '来客と電話の受付簿', version: '1.0.0', latest: null });
+  assert.deepEqual(own.find((e) => e.id === 'skill.visitor-log')!.template, { name: '来客と電話の受付簿', version: '1.0.1', latest: null });
   const i = templates.findIndex((p) => p.manifest.id === 'template.visitor-log');
   templates[i] = bumped(templates[i]!, '1.1.0');
   own = await t.builder.listOwn('t1', ADMIN);
   assert.equal(own.find((e) => e.id === 'skill.visitor-log')!.template!.latest, '1.1.0');
-  assert.equal(templateUpdate({ id: 'template.visitor-log', version: '1.0.0' }, templates), '1.1.0');
+  assert.equal(templateUpdate({ id: 'template.visitor-log', version: '1.0.1' }, templates), '1.1.0');
   // 写したものは変わらない
   assert.equal(own.find((e) => e.id === 'skill.visitor-log')!.version, '1.0.0');
 });

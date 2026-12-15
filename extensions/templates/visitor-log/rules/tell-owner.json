@@ -4,13 +4,19 @@
   "when": {
     "kind": "created"
   },
+  "if": [
+    {
+      "field": "company",
+      "op": "filled"
+    }
+  ],
   "do": [
     {
       "type": "notify",
       "to": [
         "field:owner"
       ],
-      "text": "{相手}（{相手の会社}）から{種類}がありました: {用件}"
+      "text": "{相手}（{相手の会社}）から{種類}がありました（{状態}）: {用件}"
     }
   ]
 }

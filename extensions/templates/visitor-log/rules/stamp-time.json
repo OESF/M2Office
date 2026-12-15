@@ -1,0 +1,21 @@
+{
+  "name": "受けた日時を入れる",
+  "table": "entries",
+  "when": {
+    "kind": "created"
+  },
+  "if": [
+    {
+      "field": "at",
+      "op": "empty"
+    }
+  ],
+  "do": [
+    {
+      "type": "set",
+      "values": {
+        "at": "$now"
+      }
+    }
+  ]
+}
