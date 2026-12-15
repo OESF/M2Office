@@ -13,7 +13,8 @@
     {
       "key": "visited_on",
       "name": "訪ねた日",
-      "type": "date"
+      "type": "date",
+      "default": "today"
     },
     {
       "key": "by",
@@ -25,11 +26,6 @@
       "name": "内容",
       "type": "longtext",
       "search": true
-    },
-    {
-      "key": "next",
-      "name": "次に訪ねる日",
-      "type": "date"
     }
   ]
 }

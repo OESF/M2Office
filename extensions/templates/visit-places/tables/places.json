@@ -26,6 +26,11 @@
       "type": "person"
     },
     {
+      "key": "next",
+      "name": "次に訪ねる日",
+      "type": "date"
+    },
+    {
       "key": "note",
       "name": "メモ",
       "type": "longtext"

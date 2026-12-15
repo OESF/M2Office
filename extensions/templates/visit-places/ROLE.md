@@ -4,7 +4,7 @@ description: "訪問する先（お客さま・現場・取引先など）の住
 allowed-tools: [x.template.visit-places.places.search, x.template.visit-places.places.create, x.template.visit-places.places.update, x.template.visit-places.places.delete, x.template.visit-places.places.print, x.template.visit-places.visits.search, x.template.visit-places.visits.create, x.template.visit-places.visits.update, x.template.visit-places.visits.delete, x.template.visit-places.visits.print]
 metadata:
   m2office-id: template.visit-places
-  version: 1.0.0
+  version: 1.0.1
   author: "M2Office のひな形"
   m2office-built: "true"
   m2office-examples: |
@@ -15,8 +15,9 @@ metadata:
 # 訪問先の台帳
 
 訪問先を足す頼みは「訪問先」に足す。住所は場所の項目に入れる。
-訪ねたという頼みは「訪問」に足し、訪問先を選ぶ。次に訪ねる日が言われたら入れる。
-「今週訪ねる予定の先は？」には、次に訪ねる日で探して答える。
+訪ねたという頼みは「訪問」に足し、訪問先を選ぶ。訪ねた日は、言われなければ渡さない（今日が入る）。
+次に訪ねる日は訪問先に持つ。訪ねたという頼みでは、訪問先の「次に訪ねる日」を、言われた日に直す（言われなければ空にする）。
+「今週訪ねる予定の先は？」には、訪問先を次に訪ねる日で探して答える。
 
 ## 守ること
 
