@@ -25,7 +25,8 @@
       "key": "hours",
       "name": "時間",
       "type": "number",
-      "unit": "時間"
+      "unit": "時間",
+      "decimals": 1
     },
     {
       "key": "note",
