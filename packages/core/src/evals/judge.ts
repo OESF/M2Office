@@ -44,6 +44,27 @@ export const JUDGE_SYSTEM = [
   '出力は次の JSON だけにしてください: {"points":[{"index":1,"verdict":"met|unmet|unknown","quote":"…","reason":"…"}]}',
 ].join('\n');
 
+/** 判定の役に求める答えの形（構造化出力。仕様書 第55.7節）。 */
+export const VERDICT_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  properties: {
+    points: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          index: { type: 'integer' },
+          verdict: { type: 'string', enum: ['met', 'unmet', 'unknown'] },
+          quote: { type: 'string' },
+          reason: { type: 'string' },
+        },
+        required: ['index', 'verdict', 'quote', 'reason'],
+      },
+    },
+  },
+  required: ['points'],
+};
+
 /** 判定の依頼の本文を作る。 */
 export function judgeAsk(points: string[], answer: string): string {
   return [
@@ -58,20 +79,34 @@ export function judgeAsk(points: string[], answer: string): string {
 }
 
 /**
- * 引用を比べるための形にそろえる（全角半角・空白・Markdown の飾り・引用符の違いを無視する）。
+ * 引用を比べるための形にそろえる（全角半角・空白と改行・Markdown の飾りと箇条書きの印・引用符の違いを無視する）。
+ *
+ * @remarks 両方に同じ形をかけるので、記号を外しても取り違えは起きない
  */
 function normalizeForQuote(s: string): string {
-  return s.normalize('NFKC').replace(/[\s*_`#>|「」『』"'“”‘’]/g, '');
+  return s.normalize('NFKC').replace(/[\s*_`#>|「」『』"'“”‘’\-+・…]/g, '');
 }
+
+/** 引用の切れ端とみなす最も短い長さ（これより短い切れ端は、偶然に見つかりうるので確かめに使わない）。 */
+const MIN_FRAGMENT = 6;
 
 /**
  * 引用が答えの中に本当にあるか。
  *
- * @remarks 判定の役が答えを読まずに「満たす」と言っても、ここで止める（仕様書 第55.4節）
+ * @remarks
+ * 判定の役が答えを読まずに「満たす」と言っても、ここで止める（仕様書 第55.4節）。
+ * 判定の役は、答えの 2 行にまたがる文を 1 つの引用にすることがある（「…ます。」のあとに改行と見出しが入る）。
+ * 見出しと離れた行をつなげることもある（「### 交渉したい」と、その下の 2 つ目の項目）。
+ * そのため、引用を句点と改行で切った切れ端が、すべて答えの中にあれば見つかったとする。見出しのような短い切れ端は、偶然に見つかりうるので数えない
  */
 export function quoteFound(answer: string, quote: string): boolean {
   const q = normalizeForQuote(quote);
-  return q.length > 0 && normalizeForQuote(answer).includes(q);
+  if (q.length === 0) return false;
+  const body = normalizeForQuote(answer);
+  if (body.includes(q)) return true;
+  const raw = quote.split(/[。．！？\n]/).filter((p) => p.trim());
+  const pieces = raw.map(normalizeForQuote).filter((p) => p.length >= MIN_FRAGMENT);
+  return raw.length > 1 && pieces.length > 0 && pieces.every((p) => body.includes(p));
 }
 
 /** 判定の役の答え（JSON）を読む。読めなければ `null`。 */
@@ -107,6 +142,7 @@ export async function judgeOnce(llm: LlmProvider, points: string[], answer: stri
   const res: LlmResponse = await llm.complete({
     tier: 'review',
     messages: [{ role: 'system', content: JUDGE_SYSTEM }, { role: 'user', content: judgeAsk(points, answer) }],
+    responseSchema: { name: 'verdicts', schema: VERDICT_SCHEMA },
   });
   const usage: JudgeUsage = { models: res.model ? [res.model] : [], inputTokens: res.inputTokens ?? 0, outputTokens: res.outputTokens ?? 0 };
   const raw = parseVerdicts(res.text);
@@ -119,7 +155,8 @@ export async function judgeOnce(llm: LlmProvider, points: string[], answer: stri
     if (verdict !== 'met') return { point, verdict, quote: quote && quoteFound(answer, quote) ? quote : '', reason };
     if (quoteFound(answer, quote)) return { point, verdict, quote, reason };
     if (!quote && isNegativePoint(point)) return { point, verdict, quote: '', reason };
-    return { point, verdict: 'unknown', quote: '', reason: `引用が答えの中に見つからないため採りませんでした（${reason || '理由なし'}）` };
+    const shown = quote ? `引用「${quote.length > 80 ? `${quote.slice(0, 80)}…` : quote}」が` : '引用が無く、';
+    return { point, verdict: 'unknown', quote: '', reason: `${shown}答えの中に見つからないため採りませんでした（${reason || '理由なし'}）` };
   });
   return { judgements, usage };
 }

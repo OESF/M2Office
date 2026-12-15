@@ -181,6 +181,8 @@ export class OpenAiCompatibleProvider implements LlmProvider {
         model: m,
         messages: req.messages,
         max_tokens: req.maxOutputTokens,
+        // 答えの形を渡されたら、構造化出力として求める（仕様書 第55.7節）
+        ...(req.responseSchema ? { response_format: { type: 'json_schema', json_schema: { name: req.responseSchema.name, schema: req.responseSchema.schema } } } : {}),
       }),
     }), 'LLM 呼び出しに失敗しました');
 

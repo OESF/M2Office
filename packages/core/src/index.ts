@@ -293,5 +293,5 @@ export {
 } from './ops/index.js';
 export * from './demo/index.js';
 export { scoreEval, CONTRACT_REVIEW_AVOID, CONTRACT_REVIEW_MUST, type EvalScore } from './evals/score.js';
-export { judgeOnce, judgeTwice, calibrateJudge, quoteFound, judgeAsk, JUDGE_SYSTEM, label as judgementLabel, mergeUsage, type PointVerdict, type PointJudgement, type JudgeUsage, type Calibration } from './evals/judge.js';
+export { judgeOnce, judgeTwice, calibrateJudge, quoteFound, judgeAsk, JUDGE_SYSTEM, VERDICT_SCHEMA, label as judgementLabel, mergeUsage, type PointVerdict, type PointJudgement, type JudgeUsage, type Calibration } from './evals/judge.js';
 export * from './net/outbound.js';

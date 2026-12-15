@@ -30,6 +30,12 @@ export interface LlmRequest {
   /** 生成の上限。実行の上限管理に使う（仕様書 第9.2節 limits）。 */
   maxOutputTokens?: number;
   /**
+   * 答えの形（JSON Schema）。渡すと、提供者の構造化出力の口で、この形の JSON だけを答えさせる。
+   *
+   * @remarks 評価の判定の役のように、答えを機械で読むときに使う（仕様書 第55.7節）。口を持たない提供者は無視してよい。読む側は、形が崩れたときの扱いも持つこと
+   */
+  responseSchema?: { name: string; schema: Record<string, unknown> };
+  /**
    * どの業務エージェントのどのステップか。**提供者へは送らない。**
    * 開発用のスタブが見本の応答を探すために使う（仕様書 第12.9.4節）。
    */

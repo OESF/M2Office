@@ -83,6 +83,16 @@ const upload = async (rel) => {
   return body.id;
 };
 
+/**
+ * 実行の記録から、業務の答えの文だけを取り出す。
+ *
+ * @remarks 段の出力は `{ text, tools, record }` の形で、`tools` には道具の結果（契約書の本文そのもの）が入る。
+ * それを含めて判定すると、契約書の本文にある言葉だけで「指摘した」ことになりうるため、答えの文（`text`）だけを渡す
+ */
+const answerText = (run) => (run.steps ?? [])
+  .map((s) => (typeof s.output === 'string' ? s.output : typeof s.output?.text === 'string' ? s.output.text : ''))
+  .filter(Boolean).join('\n\n');
+
 /** 業務を回して、答えの文と実行の様子を返す。 */
 const runCase = async (c) => {
   const started = Date.now();
@@ -96,7 +106,7 @@ const runCase = async (c) => {
     if (['completed', 'failed', 'cancelled'].includes(run.run?.status)) break;
     await new Promise((r) => setTimeout(r, 5000));
   }
-  const text = [...(run.steps ?? []).map((s) => (typeof s.output === 'string' ? s.output : JSON.stringify(s.output ?? ''))), ...(run.artifacts ?? []).map((a) => a.body ?? '')].join('\n');
+  const text = answerText(run);
   return {
     text, runId: job.body.runId, status: run.run?.status ?? 'unknown', seconds: Math.round((Date.now() - started) / 1000),
     words: (run.artifacts ?? []).filter((a) => a.kind === 'file:docx').length, cost: run.run?.costJpy ?? null,
