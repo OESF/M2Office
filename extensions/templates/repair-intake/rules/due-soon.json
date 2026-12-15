@@ -6,6 +6,13 @@
     "field": "due",
     "days": -1
   },
+  "if": [
+    {
+      "field": "status",
+      "op": "ne",
+      "value": "お渡し済み"
+    }
+  ],
   "do": [
     {
       "type": "notify",

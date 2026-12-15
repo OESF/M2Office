@@ -1,0 +1,23 @@
+{
+  "name": "渡した日を入れる",
+  "table": "tickets",
+  "when": {
+    "kind": "changed",
+    "field": "status",
+    "to": "お渡し済み"
+  },
+  "if": [
+    {
+      "field": "handed_on",
+      "op": "empty"
+    }
+  ],
+  "do": [
+    {
+      "type": "set",
+      "values": {
+        "handed_on": "$today"
+      }
+    }
+  ]
+}

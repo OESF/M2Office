@@ -36,7 +36,8 @@
     {
       "key": "received_on",
       "name": "受けた日",
-      "type": "date"
+      "type": "date",
+      "default": "today"
     },
     {
       "key": "due",

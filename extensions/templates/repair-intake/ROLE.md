@@ -4,7 +4,7 @@ description: "お客さまからの修理や持ち込みの受付を記録し、
 allowed-tools: [x.template.repair-intake.tickets.search, x.template.repair-intake.tickets.create, x.template.repair-intake.tickets.update, x.template.repair-intake.tickets.delete, x.template.repair-intake.tickets.print]
 metadata:
   m2office-id: template.repair-intake
-  version: 1.0.0
+  version: 1.0.1
   author: "M2Office のひな形"
   m2office-built: "true"
   m2office-examples: |
@@ -15,7 +15,7 @@ metadata:
 # 修理と持ち込みの受付
 
 修理や持ち込みの受付の頼みは「受付」に足す。受付の番号は、言われなければ空のままにする。
-進み具合が変わったと言われたら状態を変える。渡したと言われたら状態を「お渡し済み」にし、渡した日を入れる。
+進み具合が変わったと言われたら状態を変える。渡したと言われたら状態を「お渡し済み」にする（渡した日は、言われた日が今日でなければ入れる。今日なら空のままにすれば入る）。
 「今週渡す予定のものは？」「止まっているものは？」には、状態と渡す予定日で探して答える。
 
 ## 守ること
