@@ -55,4 +55,4 @@ npm run docs:manual-pdf    # → docs/developer/developer-manual.pdf
 
 ## この文書の版
 
-M2Office の仕様書 第 0.685.0 版に対応します。クルーはロール（`ROLE.md`。一般のスキル `SKILL.md` と同じ書き方）で書きます（仕様書 第12.1.2節・第12.12節。JSON の定義は廃止）。M2Office の中では `schema_version: 1` の定義に組み立てて動かします。
+M2Office の仕様書 第 0.686.0 版に対応します。クルーはロール（`ROLE.md`。一般のスキル `SKILL.md` と同じ書き方）で書きます（仕様書 第12.1.2節・第12.12節。JSON の定義は廃止）。M2Office の中では `schema_version: 1` の定義に組み立てて動かします。

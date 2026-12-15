@@ -22,7 +22,7 @@ import {
   InventoryMarketService, PostgresMarketStore, competitorPriceFacts, runMarketWatch,
   defaultGeminiModels, warnHotSwapModels, ProactiveWatcher, ConnectionCredentials, Consolidator, ProfileBuilder, CaseNoteBuilder, KnowledgeGaps, PostgresKnowledgeGapStore, aiUsageMeterFromEnv, enterAiUsage, withAiUsage, setEnqueueAiGuard, AutoMinutes, MINUTES_AGENT_ID, appPath, backupConfigFromEnv, machineDir, readBackupStatus, takeUnnotifiedUpdateFailure, machineStatus, machineConfigFromEnv, machineHealth, HealthAlerter, HEALTH_ALERT_INTERVAL_MS, runtimeEnvironment, inferenceText, restoreTest, runBackup, takeBackupRequest, writeWorkerBeat, OpsAppSide, createPool, offsiteConfigFromEnv, readOffsiteStatus, runOffsite, checkOffsite,
   SecurityWatch, PostgresSecurityStore, googleLoginAccessFrom, DeliveryService, PostgresDeliveryStore, PostgresSlideImageHost, isPublicImageBase, PostgresSlideDeckStore, SlideDeckService, PostgresSlideThemeStore, SlideThemeService, openMailbox, PostgresRuntimeBeatStore, writeRuntimeBeat, WORKER_BEAT_INTERVAL_MS, keepAliveOnTransientErrors,
-  PostgresDemoStore, isDemoTenantId, SignupIdleStore, idleWatchTick,
+  PostgresDemoStore, isDemoTenantId, SignupIdleStore, idleWatchTick, answerOfSteps,
 } from '@m2office/core';
 import { canRunAgent, fileInputKey } from '@m2office/shared';
 import { patrolLoop } from './patrol.js';
@@ -354,6 +354,8 @@ const contracts = new ContractService({
     const llm = await ai.llmFor(tenantId).catch(() => null);
     return llm?.readImage ? async (r) => (await llm.readImage!(r)).text : undefined;
   },
+  // 契約書チェックの答えの文。読んだ側を見分け、依頼者や第三者の契約書を台帳に入れない（第28.16.4節）
+  reviewAnswer: async (tenantId, runId) => answerOfSteps(await repo.listRunSteps(tenantId, runId)) || null,
   latestReview: async (tenantId, userId) => {
     const rows = await repo.listRunsWithJobs(tenantId, { limit: 50, requestedBy: userId });
     return rows.find((r) => r.job.agentId === CONTRACT_REVIEW_AGENT_ID && r.run.status === 'completed')?.run.id ?? null;

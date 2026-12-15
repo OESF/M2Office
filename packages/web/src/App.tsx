@@ -11,7 +11,7 @@ import { KnowledgeQa } from './knowledge-qa.js';
 import { SalesDocs } from './SalesDocs.js';
 import { QUOTE_AGENT_ID, QuoteList } from './quotes.js';
 import { DOCUMENT_AGENT_ID, SHEET_AGENT_ID, SLIDES_AGENT_ID, SlideDeckList } from './slide-decks.js';
-import { LIBRARY_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, CARDS_EXTENSION_ID, HR_EXTENSION_ID, INVENTORY_EXTENSION_ID, SIGNAGE_EXTENSION_ID, WEB_COLUMNS_EXTENSION_ID, INQUIRIES_EXTENSION_ID, COMPETITORS_EXTENSION_ID, ANNOUNCEMENTS_EXTENSION_ID, CONTRACTS_EXTENSION_ID, SALES_DOCS_EXTENSION_ID, RESERVATIONS_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, DECISIONS_EXTENSION_ID, MEMBERS_EXTENSION_ID, PRINT_DESIGNS_EXTENSION_ID, WEB_REVIEW_EXTENSION_ID, SECRETARY_FILES_MAX, SECRETARY_MESSAGE_MAX, MAIL_MENU_ID, showsCaptions, type Notification, type UserSettings } from '@m2office/shared';
+import { LIBRARY_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, CARDS_EXTENSION_ID, HR_EXTENSION_ID, INVENTORY_EXTENSION_ID, SIGNAGE_EXTENSION_ID, WEB_COLUMNS_EXTENSION_ID, INQUIRIES_EXTENSION_ID, COMPETITORS_EXTENSION_ID, ANNOUNCEMENTS_EXTENSION_ID, CONTRACTS_EXTENSION_ID, SALES_DOCS_EXTENSION_ID, RESERVATIONS_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, DECISIONS_EXTENSION_ID, MEMBERS_EXTENSION_ID, PRINT_DESIGNS_EXTENSION_ID, WEB_REVIEW_EXTENSION_ID, SECRETARY_FILES_MAX, SECRETARY_MESSAGE_MAX, MAIL_MENU_ID, readingSideOf, showsCaptions, type Notification, type UserSettings } from '@m2office/shared';
 import {
   addCategory, assignCategory, checkCategoryName, groupMenu, removeCategory, swapCategories, togglePinned, type MenuSection,
 } from './menu.js';
@@ -33,7 +33,7 @@ import { RecorderDialog } from './Recorder.js';
 import { meetingMinutesRequest } from './meeting-request.js';
 import { PAGE_SIZE, Pager, usePaged } from './Pager.js';
 import { EMPTY_HISTORY, INPUT_HISTORY_MAX, mergeHistory, shouldRecall, stepHistory, type HistoryState } from './input-history.js';
-import { AgentForm, ApprovalRow, ApprovalTray, AskBox, Elapsed, FILE_ACCEPT, isRecordingFile, KNOWLEDGE_QA_AGENT_ID, RunView, statusLabel, SuspendedBanner, tooLargeMessage } from './components.js';
+import { AgentForm, answerOf, ApprovalRow, ApprovalTray, AskBox, Elapsed, FILE_ACCEPT, isRecordingFile, KNOWLEDGE_QA_AGENT_ID, RunView, statusLabel, SuspendedBanner, tooLargeMessage } from './components.js';
 import { ExportButton } from './ExportButton.js';
 import { DemoBanner } from './demo-terms.js';
 import { Sources } from './sources.js';
@@ -873,8 +873,10 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
                     detail={detail} viewerId={me.user.id} onCancelled={() => void api.run(view.runId).then(setDetail)}
                     onOpenRun={(runId) => setView({ kind: 'run', runId })}
                   />
-                  {/* 契約書チェックの結果から、結んだ契約を台帳に入れる（契約の管理を使う人で、チェックを頼んだ本人だけ。第38.5節） */}
-                  {me.contracts && detail.job?.agentId === CONTRACT_REVIEW_AGENT_ID && detail.job.requestedBy === me.user.id && detail.run.status === 'completed' && (
+                  {/* 契約書チェックの結果から、結んだ契約を台帳に入れる（契約の管理を使う人で、チェックを頼んだ本人だけ。第38.5節）。
+                      依頼者や第三者の契約書として読んだものは、自社の契約ではないので出さない（第28.16.4節） */}
+                  {me.contracts && detail.job?.agentId === CONTRACT_REVIEW_AGENT_ID && detail.job.requestedBy === me.user.id && detail.run.status === 'completed'
+                    && !['client', 'both'].includes(readingSideOf(answerOf(detail.steps))) && (
                     <ContractFromReview runId={detail.run.id} onOpen={(contractId) => setView({ kind: 'contracts', contractId })} />
                   )}
                 </>

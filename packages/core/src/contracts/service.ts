@@ -9,7 +9,7 @@
 
 import { randomUUID } from 'node:crypto';
 import {
-  CONTRACTS_EXTENSION_ID, CONTRACT_END_DAYS_BEFORE, CONTRACT_FOLDER_NAME, CONTRACT_KIND_LABELS, CONTRACT_NOTICE_DAYS_BEFORE, canUseAgent,
+  CONTRACTS_EXTENSION_ID, CONTRACT_END_DAYS_BEFORE, CONTRACT_FOLDER_NAME, CONTRACT_KIND_LABELS, CONTRACT_NOTICE_DAYS_BEFORE, canUseAgent, readingSideOf,
   type Contract, type ContractKind, type ContractSettings, type ContractStatus, type ContractUnknownField,
 } from '@m2office/shared';
 import type { Repository } from '../repository/types.js';
@@ -43,6 +43,11 @@ export interface ContractServiceDeps {
   reviewFile?(tenantId: string, userId: string, runId: string): Promise<string | null>;
   /** 本人がいちばん新しく行った契約書チェックの実行の ID */
   latestReview?(tenantId: string, userId: string): Promise<string | null>;
+  /**
+   * 契約書チェックの実行の答えの文（第28.16.4節）。読んだ側を見分け、依頼者や第三者の契約書を台帳に入れないために使う。
+   * 無ければ見分けず、これまでどおり入れる
+   */
+  reviewAnswer?(tenantId: string, runId: string): Promise<string | null>;
   /**
    * 契約書チェックを起こす（更新の前に見直す。第38.18節）。本人が契約書チェックを使えなければ `null`。
    *
@@ -181,6 +186,12 @@ export class ContractService {
     if (!id) return { error: '契約書チェックの実行が見つかりません。結んだ契約書を渡してください' };
     const fileId = this.deps.reviewFile ? await this.deps.reviewFile(who.tenantId, who.userId, id) : null;
     if (!fileId) return { error: 'その契約書チェックの契約書が見つかりません（チェックを頼んだ本人だけが台帳に入れられます）' };
+    // 台帳は自社の契約だけを載せる（第28.16.4節）。依頼者や第三者の契約書として読んだものは入れない
+    const answer = this.deps.reviewAnswer ? await this.deps.reviewAnswer(who.tenantId, id) : null;
+    const side = answer ? readingSideOf(answer) : 'unknown';
+    if (side === 'client' || side === 'both') {
+      return { error: 'この契約書チェックは、依頼者や第三者の契約書として読んだものなので、会社の契約の台帳には入れません' };
+    }
     return this.importFile(who, fileId, id);
   }
 

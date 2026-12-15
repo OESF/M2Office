@@ -28,7 +28,7 @@ import {
 } from '@m2office/core';
 import {
   ReportExportService, PostgresReportExportStore, exportSources, exportCatalog, plainTableContent, exportRows, serviceReport, monthRange,
-  type ExportSourceDeps, type ExportViewer, type ExportCandidate,
+  type ExportSourceDeps, type ExportViewer, type ExportCandidate, answerOfSteps,
 } from '@m2office/core';
 import type { ExportSourceKind } from '@m2office/shared';
 /** 会社の画面の入口（書き出したファイルに入れる M2Office へのリンク。`APP_BASE_URL` の `{tenant}` をサブドメインに。ワーカーと同じ）。 */
@@ -825,6 +825,8 @@ export function buildDeps(): AppDeps {
         const v = key ? job.input[key] : null;
         return typeof v === 'string' && v ? v : null;
       },
+      // 契約書チェックの答えの文。読んだ側を見分け、依頼者や第三者の契約書を台帳に入れない（第28.16.4節）
+      reviewAnswer: async (tenantId, runId) => answerOfSteps(await repo.listRunSteps(tenantId, runId)) || null,
       latestReview: async (tenantId, userId) => {
         const rows = await repo.listRunsWithJobs(tenantId, { limit: 50, requestedBy: userId });
         return rows.find((r) => r.job.agentId === CONTRACT_REVIEW_AGENT_ID && r.run.status === 'completed')?.run.id ?? null;

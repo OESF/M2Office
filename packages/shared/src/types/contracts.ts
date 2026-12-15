@@ -101,3 +101,26 @@ export const CONTRACT_END_DAYS_BEFORE = 30;
 
 /** 契約書の置き場のフォルダの名前。 */
 export const CONTRACT_FOLDER_NAME = '契約書（M2Office）';
+
+/**
+ * 契約書チェックが読んだ側（仕様書 第28.16節）。`self` は自社の側、`client` は依頼者の側、`both` は双方の側、
+ * `unknown` は答えに読む側の行が無い（古い版の答えなど）。
+ */
+export type ReadingSide = 'self' | 'client' | 'both' | 'unknown';
+
+/**
+ * 契約書チェックの答えの冒頭の「読む側」の行から、読んだ側を見分ける（仕様書 第28.16.4節）。
+ *
+ * 結んだ契約を台帳に入れるのは自社の契約だけなので、依頼者や第三者の契約書として読んだ答えを見分けるのに使う。
+ *
+ * @param answer 契約書チェックの答えの文
+ * @returns 読んだ側。第 0.686.0 版より前の答え（「当社の立場:」の行）は自社の側とみなす
+ */
+export function readingSideOf(answer: string): ReadingSide {
+  const m = /読む側\s*[:：]\s*(\S+)/.exec(answer);
+  if (!m) return /当社の立場\s*[:：]/.test(answer) ? 'self' : 'unknown';
+  const head = m[1]!;
+  if (head.startsWith('当社')) return 'self';
+  if (head.startsWith('双方')) return 'both';
+  return 'client';
+}

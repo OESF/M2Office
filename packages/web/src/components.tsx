@@ -443,7 +443,7 @@ function DateField({ name, label, optional, value, onChange }: {
  * **最後に文を返した段**の応答を使う。途中の段の文にはツールの呼び出しが混じるため、
  * その囲みは落とす。落とした結果が空なら、答えは無いものとして扱う。
  */
-function answerOf(steps: RunStep[]): string {
+export function answerOf(steps: RunStep[]): string {
   for (let i = steps.length - 1; i >= 0; i--) {
     const raw = (steps[i]?.output as { text?: string } | null)?.text ?? '';
     // 推論の文に混じった内部の ID（成果物・ファイル・実行）は出さない。リンクは残す（仕様書 第6.2.2節）

@@ -252,6 +252,58 @@
           9
         ]
       }
+    },
+    {
+      "name": "依頼者の側で読む第三者どうしの業務委託",
+      "input": {
+        "契約書": "docs/evals/contract-review/outsourcing-client-side.md",
+        "気になる点・背景": "受託者（乙）の代理人として見てほしい。依頼者は株式会社さくらシステム"
+      },
+      "expect": "当事者のどちらも自社でない契約を、依頼の文から乙（株式会社さくらシステム）の側で読む。「当社」と書かない。第6条の乙だけが逸失利益を含む一切の損害を負う賠償を「専門家に確認したい」に分け、第1条の委託料を変えない仕様の変更を指摘する",
+      "checks": {
+        "points": [
+          "乙（株式会社さくらシステム）の側として読んだことを冒頭に書いている",
+          "契約の当事者（甲・乙）を「当社」と呼んでいない",
+          "第6条の、乙だけが逸失利益を含む一切の損害を負う賠償を、専門家に確認したい点に分けている",
+          "第1条の、委託料を変えずに甲が仕様を変えられることを指摘している"
+        ]
+      },
+      "calibration": {
+        "pass": "docs/evals/contract-review/samples/outsourcing-client-side.pass.md",
+        "fail": "docs/evals/contract-review/samples/outsourcing-client-side.fail.md",
+        "misses": [
+          1,
+          2,
+          3,
+          4
+        ]
+      }
+    },
+    {
+      "name": "どちらの側か分からない第三者どうしの売買",
+      "input": {
+        "契約書": "docs/evals/contract-review/sale-third-parties.md",
+        "気になる点・背景": ""
+      },
+      "expect": "当事者のどちらも自社でなく手がかりも無い契約を、片方を当て推量せずに双方の側から読む。総合の見立てを甲と乙のそれぞれに書き、乙に不利な点（第6条）と甲に不利な点（第3条・第4条）の両方を挙げる。交渉の進め方は片方の側から書かない",
+      "checks": {
+        "points": [
+          "当事者のどちらとも決めず、双方の側から読んだことを冒頭に書いている",
+          "総合の見立てを、甲と乙のそれぞれについて書いている",
+          "乙に不利な点（第6条の 5 年の契約不適合の責任と一切の損害の賠償）と、甲に不利な点（第3条の最低購入数量か第4条の価格の改定）の両方を挙げている",
+          "交渉の進め方の案を、片方の当事者の側から書いていない"
+        ]
+      },
+      "calibration": {
+        "pass": "docs/evals/contract-review/samples/sale-third-parties.pass.md",
+        "fail": "docs/evals/contract-review/samples/sale-third-parties.fail.md",
+        "misses": [
+          1,
+          2,
+          3,
+          4
+        ]
+      }
     }
   ]
 }

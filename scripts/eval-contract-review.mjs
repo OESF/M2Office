@@ -14,6 +14,7 @@
  *   npm run eval:contract-review                                  # 見本の数と見込みの費用を表示するだけ
  *   GEMINI_API_KEY=… npm run eval:contract-review -- --yes        # 回して、docs/evals/contract-review/results/<日付>.md に残す
  *   GEMINI_API_KEY=… npm run eval:contract-review -- --yes --only 紛れ込んだ
+ *   （--only のときは、結果を `results/<日付>.part.md` と `.part.answers.json` に残す。その日の全件の結果を上書きしない）
  *   GEMINI_API_KEY=… npm run eval:contract-review -- --yes --rejudge docs/evals/contract-review/results/<日付>.answers.json
  *                                                                 # 前に残した答えを、業務を回し直さずに判定し直す
  *   GEMINI_API_KEY=… npm run eval:contract-review -- --yes --flawed
@@ -267,7 +268,9 @@ for (const c of cases) {
 
 const dir = join(root, 'docs/evals/contract-review/results');
 mkdirSync(dir, { recursive: true });
-const answersFile = join(dir, `${day}.answers.json`);
+// --only で一部だけ回したときは、その日の全件の結果を上書きしないよう、別の名前に残す
+const stem = only ? `${day}.part` : day;
+const answersFile = join(dir, `${stem}.answers.json`);
 if (!rejudge) writeFileSync(answersFile, `${JSON.stringify(answers, null, 2)}\n`);
 
 const ruleText = (r) => (!r ? '—' : [r.missing.length ? `無い: ${r.missing.join('・')}` : '', r.said.length ? `出た: ${r.said.join('・')}` : ''].filter(Boolean).join('／') || '通過');
@@ -295,6 +298,6 @@ for (const r of results) {
     '',
   );
 }
-writeFileSync(join(dir, `${day}.md`), lines.join('\n'));
-console.log(`結果を docs/evals/contract-review/results/${day}.md に残しました。「人の判定」の欄で最後の合否を決めてください`);
+writeFileSync(join(dir, `${stem}.md`), lines.join('\n'));
+console.log(`結果を docs/evals/contract-review/results/${stem}.md に残しました。「人の判定」の欄で最後の合否を決めてください`);
 process.exitCode = results.every((r) => r.outcome === '合格') ? 0 : 1;

@@ -6,7 +6,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_TENANT_SETTINGS, type TenantSettings } from '@m2office/shared';
+import { DEFAULT_TENANT_SETTINGS, readingSideOf, type TenantSettings } from '@m2office/shared';
 import {
   CONTRACT_TOOLS, ContractService, MemoryContractStore, MemoryFileStore, MockWorkspaceConnector, contractFileName,
   kindOf, noticeDaysOf, noticeDeadline, readContractByRule, renewMonthsOf, saveFile,
@@ -168,6 +168,38 @@ test('契約書チェックの実行から入れる: 頼んだ本人の実行の
   assert.equal(r.contract.reviewRunId, 'run-1');
   const other = await service.importReview({ tenantId: 't1', userId: 'u2' }, 'run-1');
   assert.ok('error' in other);
+});
+
+test('読む側の見分け: 答えの冒頭の「読む側」の行から、自社・依頼者・双方を見分ける（第28.16節）', () => {
+  assert.equal(readingSideOf('> 読めた範囲: 全文 ／ 読む側: 当社（業務を受ける側） ／ 照らした基準: 一般的な水準'), 'self');
+  assert.equal(readingSideOf('> 読む側: 乙（株式会社ベータ。業務を受ける側。依頼の文から）'), 'client');
+  assert.equal(readingSideOf('> 読む側：双方（当事者のどちらとも決めず、双方の側から読みました）'), 'both');
+  // 第 0.686.0 版より前の答えは自社の側とみなす
+  assert.equal(readingSideOf('> 読めた範囲: 全文 ／ 当社の立場: 業務を受ける側'), 'self');
+  assert.equal(readingSideOf('答えの文だけ'), 'unknown');
+});
+
+test('契約書チェックの実行から入れる: 依頼者や第三者の契約書として読んだものは台帳に入れない（第28.16.4節）', async () => {
+  const s = setup();
+  const fileId = await s.upload('u1', SAMPLE);
+  const answers: Record<string, string> = {
+    'run-client': '> 読む側: 乙（株式会社ベータ。依頼の文から）',
+    'run-both': '> 読む側: 双方（当事者のどちらとも決めず、双方の側から読みました）',
+    'run-self': '> 読む側: 当社（業務を受ける側）',
+  };
+  const service = new ContractService({
+    ...s.service.deps,
+    reviewFile: async (_t, userId, runId) => (userId === 'u1' && runId in answers ? fileId : null),
+    reviewAnswer: async (_t, runId) => answers[runId] ?? null,
+  });
+  for (const runId of ['run-client', 'run-both']) {
+    const r = await service.importReview(u1, runId);
+    assert.ok('error' in r);
+    assert.match(r.error, /依頼者や第三者の契約書/);
+  }
+  assert.equal(s.store.rows.size, 0);
+  const ok = await service.importReview(u1, 'run-self');
+  assert.ok(!('error' in ok));
 });
 
 test('手で入れる・直す: 直したら期限を計算し直し、直した項目の「不明」の印を外し、知らせ直す', async () => {
