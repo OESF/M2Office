@@ -22,7 +22,7 @@ import { maskClientId,
 import { type BookingSourceRecord,
   builtinSection, decodeFiles, isBuiltExtension, isDemoTenantId, unpackExtension, EXTENSION_FILE_MAX_BYTES, type AdaptSignals, type ExtensionFiles,
   detectKind, MAX_FILE_BYTES, LAW_BOOK, itemRule, createPkce, buildGoogleAuthUrl, revokeGoogleToken, MAILBOX_SCOPES, type ExtensionEntry, type ExtensionPackage, type TenantExtensions,
-  fetchGithubFolder, parseGithubFolderUrl,
+  fetchGithubFolder, parseGithubFolderUrl, tableTools,
 } from '@m2office/core';
 import { siteOptions, type AppDeps } from '../context.js';
 import { tenantOrigin } from '../tenant-origin.js';
@@ -58,6 +58,9 @@ export function extensionsRoute(deps: AppDeps) {
   function describe(pkg: ExtensionPackage, view: TenantExtensions | null, operatorName: string | null = null) {
     const { tools, max_risk_level } = pkg.manifest.permissions;
     const connectorTools = pkg.connectors.flatMap((c) => c.tools.map((t) => ({ connector: c, tool: t })));
+    // クルー自身の表の道具は、入れて動いているあいだしか道具の一覧に載らない。同意の前（入れる前）や、
+    // 会社の設定が空で止まっているあいだも正しく示せるよう、表の宣言から作って引く（不変則 I-8）
+    const ownTableTools = pkg.tables?.length ? tableTools(pkg.manifest.id, pkg.manifest.name, pkg.tables, pkg.rules, pkg.data, pkg.screens) : [];
     return {
       id: pkg.manifest.id,
       name: pkg.manifest.name,
@@ -83,7 +86,7 @@ export function extensionsRoute(deps: AppDeps) {
         maxRisk: max_risk_level,
         maxRiskText: RISK_WORDS[max_risk_level],
         tools: tools.map((t) => {
-          const tool = view?.registry.get(t) ?? deps.registry.get(t);
+          const tool = view?.registry.get(t) ?? deps.registry.get(t) ?? ownTableTools.find((x) => x.name === t);
           const fromConnector = connectorTools.find(({ connector, tool: ct }) => `${connector.id}.${ct.name}` === t);
           return {
             name: t,
