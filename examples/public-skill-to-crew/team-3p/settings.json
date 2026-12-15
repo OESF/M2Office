@@ -1,0 +1,6 @@
+{
+  "items": [
+    { "key": "team", "name": "チームの名前", "type": "text", "required": true, "hint": "週報の頭に書くチームの名前" },
+    { "key": "space", "name": "投稿するスペース", "type": "text", "required": true, "hint": "週報を投稿する Chat のスペースの名前かリンク" }
+  ]
+}

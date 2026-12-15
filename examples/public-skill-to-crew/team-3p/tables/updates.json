@@ -1,0 +1,12 @@
+{
+  "name": "週報",
+  "scope": "shared",
+  "title": "heading",
+  "fields": [
+    { "key": "heading", "name": "見出し", "type": "text", "required": true, "search": true },
+    { "key": "week_start", "name": "期間の初めの日", "type": "date", "required": true },
+    { "key": "progress", "name": "進んだこと", "type": "longtext", "search": true },
+    { "key": "plans", "name": "予定", "type": "longtext", "search": true },
+    { "key": "problems", "name": "困っていること", "type": "longtext", "search": true }
+  ]
+}

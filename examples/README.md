@@ -26,6 +26,7 @@
 | 置き場所 | 内容 |
 |---|---|
 | [skill-migration](skill-migration/) | 公開スキルをロールに移す例（元の SKILL.md と、移した ROLE.md） |
+| [public-skill-to-crew](public-skill-to-crew/) | 公開されているスキルを、表・時刻の入口・会社ごとの設定・承認の段を持つクルーに書き直した例（チームの週報） |
 | [mcp-servers/parts-catalog](mcp-servers/parts-catalog/) | 見本の MCP サーバー（Node.js だけで書いた最小の形）。`parts-lookup` がつなぐ先 |
 
 公式のクルーと台帳のひな形は、リポジトリ直下の [extensions/](../extensions/) にあります。

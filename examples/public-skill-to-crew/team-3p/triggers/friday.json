@@ -1,0 +1,5 @@
+{
+  "name": "金曜の週報",
+  "when": { "every": "weekly", "weekday": 5, "time": "16:00" },
+  "request": "今週の週報を書いて、チームのスペースに投稿する"
+}

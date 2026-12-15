@@ -95,6 +95,8 @@ cp -R examples/extensions/reservation-desk my-desk   # 見本をコピーして�
 - 手元のファイルの読み書きはドライブと文書の道具に、プログラムでの整えは本文の指示に、置き換えています
 - 元の形のプログラムは見せるためだけに置いており、M2Office は動かしません
 
+公開されているスキル（Anthropic の `internal-comms`）を取り込み、表・時刻の入口・会社ごとの設定・承認の段を持つクルーに書き直した見本は、[`examples/public-skill-to-crew/`](../../examples/public-skill-to-crew/README.md) にあります。進め方は[クルー開発ガイド 第 9 章](../crew-guide/09-public-skill.md)です。
+
 ## 12.7 MCP サーバとコネクタの見本（`examples/mcp-servers/`）
 
 | 見本 | 置き場所 | 読みどころ |
