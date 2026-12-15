@@ -468,19 +468,20 @@ export interface PrintPlan {
   title: string;
   /** 記録の票に出す項目の鍵。 */
   fields: string[];
-  /** ラベル。バーコードの項目が無ければ `null`。 */
+  /** ラベル。`fields` は見出しの下に足す項目。バーコードの項目が無ければ `null`。 */
   labels: { barcode: string; fields: string[] } | null;
 }
 
 /**
- * 表の帳票を決める。宣言が無ければ、題名は表の名前・記録の票は全部の項目・ラベルは見出しの項目にする（第50.19.9節）。
+ * 表の帳票を決める。宣言が無ければ、題名は表の名前・記録の票は全部の項目・ラベルは見出しと QR だけにする（第50.19.9節）。
+ *
+ * @remarks ラベルの見出しは記録の見出しをいつも出すので、`labels.fields` は見出しの下に足す項目。既定で見出しの項目を入れると 2 度出る
  */
 export function printFor(t: TableDeclaration, declared?: ScreenDeclaration): PrintPlan | null {
   if (declared?.print === false) return null;
   const d = declared?.print || {};
   const barcode = t.fields.find((f) => f.type === 'barcode');
-  const title = titleField(t);
-  const labelFields = d.labels?.fields ?? (title && title.key !== barcode?.key ? [title.key] : []);
+  const labelFields = d.labels?.fields ?? [];
   return {
     title: d.title?.trim() || t.name,
     fields: d.fields ?? t.fields.map((f) => f.key),

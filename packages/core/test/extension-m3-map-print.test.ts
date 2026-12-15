@@ -153,7 +153,7 @@ test('地図と帳票の宣言: 場所の項目があれば地図を出し、帳
   const t = tables[0]!;
   assert.deepEqual(viewsFor(t).map, { field: 'place' });
   assert.equal(viewsFor(t, { key: 's', table: 'sites', map: false }).map, null);
-  assert.deepEqual(printFor(t), { title: '訪問先', fields: ['name', 'place', 'code', 'visits', 'memo'], labels: { barcode: 'code', fields: ['name'] } });
+  assert.deepEqual(printFor(t), { title: '訪問先', fields: ['name', 'place', 'code', 'visits', 'memo'], labels: { barcode: 'code', fields: [] } }, 'ラベルの既定は見出しと QR だけ（見出しを下の段に重ねない）');
   assert.equal(printFor(t, { key: 's', table: 'sites', print: false }), null);
   assert.deepEqual(printFor(t, { key: 's', table: 'sites', print: { title: '訪問先の票', fields: ['name', 'place'], labels: { fields: ['place', 'visits'] } } }),
     { title: '訪問先の票', fields: ['name', 'place'], labels: { barcode: 'code', fields: ['place', 'visits'] } });
