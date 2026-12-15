@@ -53,7 +53,7 @@
 | `default` | 既定の値。日付は `"today"` も書ける |
 | `choices`・`multiple` | 選択肢と、複数を選べるか（`choice` だけ。50 まで） |
 | `choices_from` | 選択肢を基準のデータの列から作る（`{"data": "鍵", "column": "列"}`。第14.5節） |
-| `decimals`・`unit` | 小数の桁（0〜6）と単位（`number` だけ） |
+| `decimals`・`unit` | 小数の桁（0〜6。書かなければ 0）と単位（`number` だけ）。値は桁に丸めて持ち、丸めて変わったときは道具の答えと画面に知らせる。時間・重さ・割合など半端の出る量には必ず書く |
 | `table` | 参照する表の鍵（`ref` だけ。同じクルーの表） |
 | `renamed_from` | 前の版での名前（名前を変えたとき。第14.8節） |
 
@@ -82,6 +82,8 @@
 | `search` | 探す | 読む |
 | `create`・`update`・`delete` | 足す・直す・消す | 社内に書き込む |
 | `print` | 記録の票・一覧・ラベルの PDF を作る | 下書き |
+
+`create`・`update` は、受けたが値を変えて書いたとき（数を桁に丸めたなど）、答えに `notes`（「時間: 1.5 を 2 にしました（この項目は整数です）」）を付けます。AI は本人への答えにそれを添えます。
 
 **使う道具を ROLE.md の `allowed-tools` に書き**、本文には「貸したという頼みは『貸し出し』に足す」のように、どの頼みでどの表をどう使うかを書きます（[見本](../../extensions/templates/equipment-lending/ROLE.md)）。
 
@@ -136,7 +138,10 @@
 | `date` | 日付の項目（`field`）の `days` 日前（負）・当日（0）・後（正）。`time` で時刻。日時の項目は `hours` |
 | `schedule` | 決まった時刻。`every` は `daily`（毎日）・`business`（平日）・`weekly`（`weekday` 0=日〜6=土）。`time` で時刻 |
 
-- **条件**（`if`）: `{"field", "op", "value"}` を並べ、全部に合うときだけ動きます。`op` は `eq`・`ne`・`in`・`empty`・`filled`・`before`・`after`（`before`・`after` は日付と `"$today"` を比べる）
+- **条件**（`if`）: `{"field", "op", "value"}` を並べ、全部に合うときだけ動きます。`op` は `eq`・`ne`・`in`・`empty`・`filled`・`before`・`after`・`within`
+  - `before`・`after`: 日付と比べる（両端を含まない）。相手は決まった日付・`"$today"`・`"$today+30"`・`"$today-180"`（今日から n 日後・前。n は 1〜366。日付・日時の項目だけ）
+  - `within`: 今日から n 日以内（`{"field": "expires_on", "op": "within", "days": 30}`）。`days` が正なら今日から n 日後まで、負なら n 日前から今日まで。両端を含む。`value` は書かない。日付・日時の項目だけ
+  - 日数の相手は条件にだけ使えます（`set` の値には使えない）
 - **すること**（`do`。1〜3）:
   - `notify`: 知らせる。`to` は `creator`（作った人）・`field:<人の項目>`・`group:<グループの名前>`・`everyone`。`text` の `{項目の名前}` に値が入ります
   - `set`: きっかけの記録の項目を直す（`"$today"`・`"$now"`・`null` も書ける）

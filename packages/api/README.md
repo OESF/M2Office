@@ -461,7 +461,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `POST /v1/extension-apps/:ext/share` | 会社の全員に出す・本人だけに戻す（`to`: `all`／`me`）。管理者だけ（それ以外は 403）。Q-393 |
 | `POST /v1/extension-apps/:ext/rollback` | 前の版（`version`）の中身に戻し、新しい版を作る。データは版を上げるときと同じに扱う（第50.9節） |
 | `GET /v1/extension-apps/:ext/tables/:table/records` | 記録の一覧（`q`・`filters`（JSON。項目の鍵か名前 → 値か `{from,to}`）・`sort`・`dir`・`limit`・`offset`・`sums`・`deleted=1`）。見える範囲（会社で共有・自分だけ・人の項目の人）で絞る |
-| `POST /v1/extension-apps/:ext/tables/:table/records` ／ `GET`・`PATCH`・`DELETE …/records/:id` ／ `POST …/records/:id/restore` ／ `GET …/records/:id/history` | 足す・見る（参照されている記録つき）・直す・削除（30 日で消す）・戻す・変えた記録（決まりが変えたものは「決まり『{名前}』」）。値は宣言で確かめ、合わなければ 400 と `problems`。足す・直すのあとに変わったときの決まり（第50.6節）が動く |
+| `POST /v1/extension-apps/:ext/tables/:table/records` ／ `GET`・`PATCH`・`DELETE …/records/:id` ／ `POST …/records/:id/restore` ／ `GET …/records/:id/history` | 足す・見る（参照されている記録つき）・直す・削除（30 日で消す）・戻す・変えた記録（決まりが変えたものは「決まり『{名前}』」）。値は宣言で確かめ、合わなければ 400 と `problems`。数を桁に丸めたなど値を変えて書いたときは、答えに `notes`。足す・直すのあとに変わったときの決まり（第50.6節）が動く |
 | `GET /v1/extension-apps/:ext/tables/:table/scan?code=` | スマホのページ: 読んだ値（バーコード）で記録を引き、使えるボタン（番号・名前・その場で尋ねる項目）と参照している新しい記録を添える。バーコードの項目が無い表は 400。仕様書 第50.5.1節 |
 | `POST /v1/extension-apps/:ext/tables/:table/records/:id/actions/:index` | スマホのページのボタンを押す（`values` はその場で尋ねた項目）。条件に合わない・相手が無ければ 400 と `problems` |
 | `GET /v1/extension-apps/:ext/manifest.webmanifest` ／ `GET /v1/extension-apps/:ext/mobile-qr.svg` | ホーム画面に置くときの manifest（起動先 `/m/x/{拡張機能}`）・スマホで開く QR。使えない拡張機能は 404 |

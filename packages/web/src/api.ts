@@ -2254,8 +2254,8 @@ export const api = {
       return call<ExtGroups>(`${extBase(ext, table)}/groups?${p}`);
     },
     get: (ext: string, table: string, id: string) => call<{ record: ExtRecordView; referencedBy: { table: string; records: ExtRecordView[] }[] }>(`${extBase(ext, table)}/records/${encodeURIComponent(id)}`),
-    create: (ext: string, table: string, values: Record<string, unknown>) => call<{ record: ExtRecordView }>(`${extBase(ext, table)}/records`, { method: 'POST', body: JSON.stringify({ values }) }),
-    update: (ext: string, table: string, id: string, values: Record<string, unknown>) => call<{ record: ExtRecordView }>(`${extBase(ext, table)}/records/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ values }) }),
+    create: (ext: string, table: string, values: Record<string, unknown>) => call<{ record: ExtRecordView; notes?: string[] }>(`${extBase(ext, table)}/records`, { method: 'POST', body: JSON.stringify({ values }) }),
+    update: (ext: string, table: string, id: string, values: Record<string, unknown>) => call<{ record: ExtRecordView; notes?: string[] }>(`${extBase(ext, table)}/records/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ values }) }),
     remove: (ext: string, table: string, id: string) => call<{ deleted: true }>(`${extBase(ext, table)}/records/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     restore: (ext: string, table: string, id: string) => call<{ restored: true }>(`${extBase(ext, table)}/records/${encodeURIComponent(id)}/restore`, { method: 'POST', body: '{}' }),
     history: (ext: string, table: string, id: string) => call<{ changes: { at: string; by: string; byName: string; action: 'create' | 'update' | 'delete' | 'restore'; before: Record<string, unknown> | null; after: Record<string, unknown> | null }[] }>(`${extBase(ext, table)}/records/${encodeURIComponent(id)}/history`),

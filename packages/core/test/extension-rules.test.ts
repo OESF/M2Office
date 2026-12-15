@@ -106,6 +106,51 @@ test('決まりの宣言: 表と項目を名前で書いても鍵に直す（時
   assert.deepEqual((rule.do[0] as { to: string[] }).to, ['field:borrower', 'creator']);
 });
 
+test('日数で比べる条件: 今日から n 日後・前と、今日から n 日以内（第50.19.11節、Q-493）', () => {
+  const r = rulesOf({
+    'rules/soon.json': { name: '期限が近い', table: '貸し出し', when: { kind: 'schedule', every: 'weekly', weekday: 1 }, if: [{ field: '返す予定日', op: 'within', days: 30 }], do: [{ type: 'notify', to: ['creator'] }] },
+    'rules/old.json': { name: '古い', table: '貸し出し', when: { kind: 'schedule', every: 'daily' }, if: [{ field: '貸した日', op: 'before', value: '$today-180' }], do: [{ type: 'notify', to: ['creator'] }] },
+  });
+  assert.deepEqual(r.problems, []);
+  const soon = r.rules.find((x) => x.key === 'soon')!.if!;
+  const old = r.rules.find((x) => x.key === 'old')!.if!;
+  assert.deepEqual(soon, [{ field: 'due', op: 'within', days: 30 }]);
+  assert.deepEqual(old, [{ field: 'lent_on', op: 'before', value: '$today-180' }]);
+  const t = tablesOf().find((x) => x.key === 'loans')!;
+  const today = '2026-12-15';
+  // 今日から 30 日以内（両端を含む）
+  assert.ok(matchesConditions(t, soon, { due: '2026-12-15' }, today), '今日');
+  assert.ok(matchesConditions(t, soon, { due: '2027-01-14' }, today), '30 日後');
+  assert.ok(!matchesConditions(t, soon, { due: '2027-01-15' }, today), '31 日後');
+  assert.ok(!matchesConditions(t, soon, { due: '2026-12-14' }, today), '昨日');
+  assert.ok(!matchesConditions(t, soon, { due: null }, today), '空');
+  // 負の日数は n 日前から今日まで
+  const past = [{ field: 'lent_on', op: 'within' as const, days: -7 }];
+  assert.ok(matchesConditions(t, past, { lent_on: '2026-12-08' }, today));
+  assert.ok(!matchesConditions(t, past, { lent_on: '2026-12-07' }, today));
+  assert.ok(!matchesConditions(t, past, { lent_on: '2026-12-16' }, today));
+  // 今日から n 日前・後と比べる（両端を含まない）。月と年をまたぐ
+  assert.ok(matchesConditions(t, old, { lent_on: '2026-06-17' }, today), '181 日前');
+  assert.ok(!matchesConditions(t, old, { lent_on: '2026-06-18' }, today), 'ちょうど 180 日前');
+  assert.ok(matchesConditions(t, [{ field: 'due', op: 'after', value: '$today+30' }], { due: '2027-01-15' }, today));
+  assert.ok(!matchesConditions(t, [{ field: 'due', op: 'after', value: '$today+30' }], { due: '2027-01-14' }, today));
+
+  const bad = rulesOf({
+    'rules/a.json': { name: 'A', table: '貸し出し', when: { kind: 'created' }, if: [{ field: '返す予定日', op: 'within', days: 0 }], do: [{ type: 'notify', to: ['creator'] }] },
+    'rules/b.json': { name: 'B', table: '貸し出し', when: { kind: 'created' }, if: [{ field: '返す予定日', op: 'within', days: 400 }], do: [{ type: 'notify', to: ['creator'] }] },
+    'rules/c.json': { name: 'C', table: '貸し出し', when: { kind: 'created' }, if: [{ field: '状態', op: 'within', days: 3 }], do: [{ type: 'notify', to: ['creator'] }] },
+    'rules/d.json': { name: 'D', table: '貸し出し', when: { kind: 'created' }, if: [{ field: '返す予定日', op: 'before', value: '$today+400' }], do: [{ type: 'notify', to: ['creator'] }] },
+    'rules/e.json': { name: 'E', table: '貸し出し', when: { kind: 'created' }, if: [{ field: '返す予定日', op: 'before', value: '$tomorrow' }], do: [{ type: 'notify', to: ['creator'] }] },
+  });
+  const all = bad.problems.join('\n');
+  assert.match(all, /rules\/a\.json: .*within の days は 0 でない整数/);
+  assert.match(all, /rules\/b\.json: .*within の days/);
+  assert.match(all, /rules\/c\.json: .*within は日付・日時の項目に使います/);
+  assert.match(all, /rules\/d\.json: .*\$today\+n/);
+  assert.match(all, /rules\/e\.json: .*value/);
+  assert.equal(bad.rules.length, 0);
+});
+
 test('決まりの宣言: 合わない宣言は理由を返す（無い項目・日数の上限・人の項目に値・することが無い・ファイルの名前）', () => {
   const r = rulesOf({
     'rules/a.json': { name: 'A', table: '貸し出し', when: { kind: 'date', field: '色', days: 1 }, do: [{ type: 'notify', to: ['creator'] }] },

@@ -519,8 +519,12 @@ export function titleField(t: TableDeclaration): FieldDeclaration | undefined {
     ?? t.fields[0];
 }
 
-/** 値の確かめの結果。 */
-export type ValueCheck = { ok: true; value?: unknown } | { ok: false; problem: string };
+/**
+ * 値の確かめの結果。
+ *
+ * @remarks `note` は、受けたが形をそろえて値が変わったときの一言（数を桁に丸めたなど。第50.19.11節）
+ */
+export type ValueCheck = { ok: true; value?: unknown; note?: string } | { ok: false; problem: string };
 
 /**
  * 1 つの値を項目の宣言に合わせて確かめ、保存の形にそろえる。
@@ -546,7 +550,9 @@ export function checkValue(f: FieldDeclaration, v: unknown): ValueCheck {
       const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v.replace(/[,，\s]/g, '').replace(/[０-９．－]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))) : NaN;
       if (!Number.isFinite(n)) return { ok: false, problem: '数で入れてください' };
       const d = f.decimals ?? 0;
-      return { ok: true, value: Math.round(n * 10 ** d) / 10 ** d };
+      const value = Math.round(n * 10 ** d) / 10 ** d;
+      // 桁を超える値は断らず丸めるが、黙らない（第50.19.11節、Q-492）
+      return value === n ? { ok: true, value } : { ok: true, value, note: `${n} を ${value} にしました（この項目は${d === 0 ? '整数' : `小数 ${d} 桁`}です）` };
     }
     case 'date': {
       const s = String(v).trim().replace(/\//g, '-');
@@ -599,19 +605,23 @@ export function checkValue(f: FieldDeclaration, v: unknown): ValueCheck {
  * @param input 項目の鍵か名前 → 値
  * @param mode `create` は必須と既定値を見る。`update` は渡した項目だけを見る
  * @param today 既定値の `today`（本人の時間帯の今日。YYYY-MM-DD）
- * @returns そろえた値（鍵 → 値）と、問題（あれば書かない）
+ * @returns そろえた値（鍵 → 値）と、問題（あれば書かない）と、受けたが値を変えたことの知らせ（数の丸め。第50.19.11節）
  */
 export function checkRecord(t: TableDeclaration, input: Record<string, unknown>, mode: 'create' | 'update', today: string): {
-  values: Record<string, unknown>; problems: string[];
+  values: Record<string, unknown>; problems: string[]; notes: string[];
 } {
   const values: Record<string, unknown> = {};
   const problems: string[] = [];
+  const notes: string[] = [];
   for (const [k, v] of Object.entries(input)) {
     const f = fieldOf(t, k);
     if (!f) { problems.push(`項目「${k}」は表「${t.name}」にありません（項目: ${t.fields.map((x) => x.name).join('・')}）`); continue; }
     const r = checkValue(f, v);
     if (!r.ok) problems.push(`${f.name}: ${r.problem}`);
-    else values[f.key] = r.value ?? null;
+    else {
+      values[f.key] = r.value ?? null;
+      if (r.note) notes.push(`${f.name}: ${r.note}`);
+    }
   }
   for (const f of t.fields) {
     if (mode === 'create' && (values[f.key] === undefined || values[f.key] === null) && f.default !== undefined && f.default !== null) {
@@ -620,7 +630,7 @@ export function checkRecord(t: TableDeclaration, input: Record<string, unknown>,
     const empty = values[f.key] === undefined || values[f.key] === null || (Array.isArray(values[f.key]) && (values[f.key] as unknown[]).length === 0);
     if (f.required && empty && (mode === 'create' || f.key in values)) problems.push(`${f.name} は必須です`);
   }
-  return { values, problems };
+  return { values, problems, notes };
 }
 
 /** 鍵か名前（前の名前を含む）で項目を引く。推論が名前で渡しても受ける。 */

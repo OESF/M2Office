@@ -96,7 +96,12 @@ export interface SearchInput {
 }
 
 /** 書いた結果。合わなければ理由を返す（宣言に合わない値は書かない）。 */
-export type WriteResult = { ok: true; record: ExtRecord } | { ok: false; problems: string[] };
+/**
+ * 書き込みの結果。
+ *
+ * @remarks `notes` は、書いたが渡された値を変えたこと（数を桁に丸めたなど。第50.19.11節）。道具と画面がそのまま伝える
+ */
+export type WriteResult = { ok: true; record: ExtRecord; notes?: string[] } | { ok: false; problems: string[] };
 
 /** 記録を画面と道具に返す形。人・参照は名前も添える。 */
 export interface RecordView {
@@ -345,7 +350,7 @@ export class ExtTableService {
     await this.audit(tenantId, who, 'extension.record.create', ref, record.id, now);
     await this.warnNearLimit(tenantId, ref, inTable + 1, inTenant + 1, now);
     await this.afterWrite({ tenantId, who, ref, before: null, record, at: now }, options);
-    return { ok: true, record };
+    return { ok: true, record, ...(checked.notes.length > 0 ? { notes: checked.notes } : {}) };
   }
 
   /** 記録を直す。渡した項目だけを変える。 */
@@ -363,7 +368,7 @@ export class ExtTableService {
     if (!r) return { ok: false, problems: ['記録が見つかりません'] };
     await this.audit(tenantId, who, 'extension.record.update', ref, id, now);
     await this.afterWrite({ tenantId, who, ref, before: cur.data, record: r, at: now }, options);
-    return { ok: true, record: r };
+    return { ok: true, record: r, ...(checked.notes.length > 0 ? { notes: checked.notes } : {}) };
   }
 
   /** 削除の印を付ける（30 日は戻せる）。`restore` で外す。 */

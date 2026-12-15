@@ -306,7 +306,7 @@ export function extensionAppsRoute(deps: AppDeps) {
       : action.op === 'update' ? await deps.extensionTables.update(r.tenantId, r.who, ref, recordId!, values)
         : await deps.extensionTables.setDeleted(r.tenantId, r.who, ref, recordId!, true);
     if (!res.ok) return c.json({ error: res.problems.join('\n'), problems: res.problems }, res.problems[0] === '記録が見つかりません' ? 404 : 400);
-    return c.json({ ok: true, recordId: res.record.id });
+    return c.json({ ok: true, recordId: res.record.id, ...(res.notes ? { notes: res.notes } : {}) });
   });
 
   /**
@@ -417,7 +417,7 @@ export function extensionAppsRoute(deps: AppDeps) {
     const res = await deps.extensionTables.create(r.tenantId, r.who, r.ref, body.values ?? {});
     if (!res.ok) return c.json({ error: res.problems.join('\n'), problems: res.problems }, 400);
     const [view] = await deps.extensionTables.views(r.tenantId, r.who, r.ref, [res.record]);
-    return c.json({ record: view }, 201);
+    return c.json({ record: view, ...(res.notes ? { notes: res.notes } : {}) }, 201);
   });
 
   app.get('/:ext/tables/:table/records/:id', async (c) => {
@@ -434,7 +434,7 @@ export function extensionAppsRoute(deps: AppDeps) {
     const res = await deps.extensionTables.update(r.tenantId, r.who, r.ref, c.req.param('id'), body.values ?? {});
     if (!res.ok) return c.json({ error: res.problems.join('\n'), problems: res.problems }, res.problems[0] === '記録が見つかりません' ? 404 : 400);
     const [view] = await deps.extensionTables.views(r.tenantId, r.who, r.ref, [res.record]);
-    return c.json({ record: view });
+    return c.json({ record: view, ...(res.notes ? { notes: res.notes } : {}) });
   });
 
   app.delete('/:ext/tables/:table/records/:id', async (c) => {

@@ -21,15 +21,36 @@ export type RuleTrigger =
   | { kind: 'schedule'; every: 'daily' | 'business' | 'weekly'; weekday?: number; time?: string };
 
 /** 条件の比べ方。 */
-export const CONDITION_OPS = ['eq', 'ne', 'in', 'empty', 'filled', 'before', 'after'] as const;
+export const CONDITION_OPS = ['eq', 'ne', 'in', 'empty', 'filled', 'before', 'after', 'within'] as const;
 export type ConditionOp = typeof CONDITION_OPS[number];
 
 /** 条件 1 つ（項目の比べ）。条件どうしは「かつ」でつなぐ。 */
 export interface RuleCondition {
   field: string;
   op: ConditionOp;
-  /** `in` は値の一覧。`before`・`after` は日付（`$today` は今日）。`empty`・`filled` は書かない。 */
+  /**
+   * `in` は値の一覧。`before`・`after` は日付（`$today` は今日、`$today+30`・`$today-180` は今日から n 日後・前）。
+   * `empty`・`filled`・`within` は書かない。
+   */
   value?: unknown;
+  /** `within` だけ。今日から何日以内か（正は今日から n 日後まで、負は n 日前から今日まで。両端を含む。第50.19.11節）。 */
+  days?: number;
+}
+
+/** 日数の相手と「以内」の日数の上限（第50.19.11節）。 */
+export const RULE_DAY_OFFSET_MAX = 366;
+
+/** `$today`・`$today+n`・`$today-n` を読む。今日からの日数を返し、形が違えば `null`。 */
+function todayOffset(v: unknown): number | null {
+  if (typeof v !== 'string') return null;
+  const m = /^\$today(?:([+-])(\d{1,3}))?$/.exec(v.replace(/\s/g, ''));
+  if (!m) return null;
+  return m[1] ? (m[1] === '-' ? -1 : 1) * Number(m[2]) : 0;
+}
+
+/** 日付（YYYY-MM-DD）に日数を足す。 */
+function shiftDay(day: string, days: number): string {
+  return new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 }
 
 /** すること（第50.6.2節）。 */
@@ -187,9 +208,25 @@ function normalizeCondition(raw: unknown, t: TableDeclaration, field: (k: unknow
   const op = c['op'] as ConditionOp;
   if (!CONDITION_OPS.includes(op)) { p.push(`${label}: op は ${CONDITION_OPS.join('・')} のどれかです`); return null; }
   if (op === 'empty' || op === 'filled') return { field: f.key, op };
+  if (op === 'within') {
+    if (f.type !== 'date' && f.type !== 'datetime') { p.push(`${label}: within は日付・日時の項目に使います`); return null; }
+    const d = c['days'];
+    if (typeof d !== 'number' || !Number.isInteger(d) || d === 0 || Math.abs(d) > RULE_DAY_OFFSET_MAX) {
+      p.push(`${label}: within の days は 0 でない整数（-${RULE_DAY_OFFSET_MAX}〜${RULE_DAY_OFFSET_MAX}）で書きます`); return null;
+    }
+    return { field: f.key, op, days: d };
+  }
   if (op === 'before' || op === 'after') {
     if (!['date', 'datetime', 'number'].includes(f.type)) { p.push(`${label}: before・after は日付・日時・数の項目に使います`); return null; }
     if (c['value'] === '$today') return { field: f.key, op, value: '$today' };
+    if (typeof c['value'] === 'string' && c['value'].trim().startsWith('$today')) {
+      const n = todayOffset(c['value']);
+      if (n === null || Math.abs(n) > RULE_DAY_OFFSET_MAX || n === 0) {
+        p.push(`${label}: value は $today・$today+n・$today-n（n は 1〜${RULE_DAY_OFFSET_MAX}）で書きます`); return null;
+      }
+      if (f.type !== 'date' && f.type !== 'datetime') { p.push(`${label}: $today+n・$today-n は日付・日時の項目に使います`); return null; }
+      return { field: f.key, op, value: `$today${n > 0 ? '+' : '-'}${Math.abs(n)}` };
+    }
     const v = checkValue(f, c['value']);
     if (!v.ok || v.value === null) { p.push(`${label}: value が「${f.name}」に合いません`); return null; }
     return { field: f.key, op, value: v.value };
@@ -297,7 +334,7 @@ function empty(v: unknown): boolean {
 /**
  * 記録が条件にすべて合うか（「かつ」）。
  *
- * @param today 今日（YYYY-MM-DD・日本時間）。`$today` に使う
+ * @param today 今日（YYYY-MM-DD・日本時間）。`$today`・`$today+n`・`$today-n`・`within` に使う
  * @remarks 複数を選べる選択肢は、選んだ中に値があれば「等しい」とみなす
  */
 export function matchesConditions(t: TableDeclaration, conds: RuleCondition[] | undefined, data: Record<string, unknown>, today: string): boolean {
@@ -312,10 +349,19 @@ export function matchesConditions(t: TableDeclaration, conds: RuleCondition[] | 
       case 'eq': if (!has(c.value)) return false; break;
       case 'ne': if (has(c.value)) return false; break;
       case 'in': if (!(c.value as unknown[]).some((x) => has(x))) return false; break;
+      case 'within': {
+        if (empty(v)) return false;
+        const end = shiftDay(today, c.days ?? 0);
+        const [lo, hi] = (c.days ?? 0) >= 0 ? [today, end] : [end, today];
+        const a = compareValues(f, v, lo); const b = compareValues(f, v, hi);
+        if (a === null || b === null || a < 0 || b > 0) return false;
+        break;
+      }
       case 'before':
       case 'after': {
         if (empty(v)) return false;
-        const target = c.value === '$today' ? today : c.value;
+        const n = todayOffset(c.value);
+        const target = n === null ? c.value : shiftDay(today, n);
         const cmp = compareValues(f, v, target);
         if (cmp === null || (c.op === 'before' ? cmp >= 0 : cmp <= 0)) return false;
         break;

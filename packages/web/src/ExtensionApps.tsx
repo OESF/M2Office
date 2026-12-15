@@ -338,6 +338,12 @@ function ImportButton({ app, table, onDone }: { app: ExtApp; table: ExtTable; on
 }
 
 /** 詳細。 */
+/**
+ * 保存したときに値を変えたことの知らせ（数を桁に丸めたなど。第50.19.11節）を、記録の ID ごとに 1 度だけ渡す置き場。
+ * フォームは保存すると閉じて詳細を開くので、詳細の側で読み出して出す。
+ */
+const savedNotes = new Map<string, string[]>();
+
 function RecordDetail({ app, table: t, id, onOpen, changeKey }: {
   app: ExtApp; table: ExtTable; id: string; onOpen: (table: string | null, recordId: string | null) => void; changeKey: string;
 }) {
@@ -348,7 +354,12 @@ function RecordDetail({ app, table: t, id, onOpen, changeKey }: {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const load = useCallback(() => {
-    api.extensionApps.get(app.id, t.key, id).then((r) => { setData(r); setError(null); }).catch((e) => setError(describeError(e, '読めませんでした')));
+    api.extensionApps.get(app.id, t.key, id).then((r) => {
+      setData(r);
+      setError(null);
+      const n = savedNotes.get(id);
+      if (n) { savedNotes.delete(id); setNote(n.join('／')); }
+    }).catch((e) => setError(describeError(e, '読めませんでした')));
   }, [app.id, t.key, id]);
   useEffect(load, [load]);
   useEffect(() => { if (changeKey) load(); }, [changeKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -457,7 +468,7 @@ function History({ app, table: t, id, labels }: { app: ExtApp; table: ExtTable; 
  * @param onlyRequired 足すとき、決めていない必須の項目だけを尋ねる（スマホのページ）
  */
 export function RecordForm({ app, table: t, initial, onCancel, onSaved, preset, onlyRequired, mobile }: {
-  app: ExtApp; table: ExtTable; initial: ExtRecordView | null; onCancel: () => void; onSaved: (r: ExtRecordView) => void;
+  app: ExtApp; table: ExtTable; initial: ExtRecordView | null; onCancel: () => void; onSaved: (r: ExtRecordView, notes?: string[]) => void;
   preset?: Record<string, unknown>; onlyRequired?: boolean;
   /** スマホのページで使う（閉じた箱の計算の「計算して入れる」を出さない。第50.19.8節）。 */
   mobile?: boolean;
@@ -512,7 +523,8 @@ export function RecordForm({ app, table: t, initial, onCancel, onSaved, preset, 
     try {
       const input = Object.fromEntries(Object.entries(values).filter(([k]) => t.fields.find((f) => f.key === k)?.type !== 'formula'));
       const r = initial ? await api.extensionApps.update(app.id, t.key, initial.id, input) : await api.extensionApps.create(app.id, t.key, input);
-      onSaved(r.record);
+      if (r.notes?.length && !mobile) savedNotes.set(r.record.id, r.notes);
+      onSaved(r.record, r.notes);
     } catch (e) {
       const p = (e as { problems?: string[] }).problems;
       setProblems(p && p.length > 0 ? p : [describeError(e, '保存できませんでした')]);

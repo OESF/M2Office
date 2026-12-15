@@ -179,7 +179,7 @@ export function tableTools(extensionId: string, extensionName: string, tables: T
       risk: 'write-internal',
       activityLabel: `${t.name}に記録を足しています`,
       helpText: `${where}に記録を足します（会社の中の表だけ。社外には送りません）`,
-      description: `${where}に記録を 1 件足す。値は項目ごとの引数で渡す。宣言に合わない値は足さず、理由（problems）を返すので、直して呼び直すか本人に聞く`,
+      description: `${where}に記録を 1 件足す。値は項目ごとの引数で渡す。宣言に合わない値は足さず、理由（problems）を返すので、直して呼び直すか本人に聞く。数を桁に丸めたなど、値を変えて足したときは notes に書くので、本人への答えに添える`,
       args: { properties: fieldArgs, required: t.fields.filter((f) => f.type !== 'formula' && f.required && f.default === undefined).map((f) => f.key) },
       async invoke(args, ctx) {
         const u = await use(ctx);
@@ -187,7 +187,8 @@ export function tableTools(extensionId: string, extensionName: string, tables: T
         const res = await u.tc.service.create(ctx.tenantId, u.who, ref, valuesFrom(t, args), new Date(), { quiet: !!(await u.tc.quiet?.()) });
         if (!res.ok) return { ok: false, problems: res.problems };
         const [v] = await u.tc.service.views(ctx.tenantId, u.who, ref, [res.record]);
-        return { ok: true, record: plain(t, v!) };
+        // 値を変えて書いたら、そのことを添える。AI が本人への答えに書けるように（第50.19.11節）
+        return { ok: true, record: plain(t, v!), ...(res.notes ? { notes: res.notes } : {}) };
       },
     });
     tools.push({
@@ -195,7 +196,7 @@ export function tableTools(extensionId: string, extensionName: string, tables: T
       risk: 'write-internal',
       activityLabel: `${t.name}の記録を直しています`,
       helpText: `${where}の記録を直します（会社の中の表だけ。社外には送りません）`,
-      description: `${where}の記録を 1 件直す。id は search で引いた記録の ID。渡した項目だけを変える`,
+      description: `${where}の記録を 1 件直す。id は search で引いた記録の ID。渡した項目だけを変える。値を変えて書いたときは notes に書くので、本人への答えに添える`,
       args: { properties: { id: { type: 'string', description: '直す記録の ID' }, ...fieldArgs }, required: ['id'] },
       async invoke(args, ctx) {
         const u = await use(ctx);
@@ -203,7 +204,8 @@ export function tableTools(extensionId: string, extensionName: string, tables: T
         const res = await u.tc.service.update(ctx.tenantId, u.who, ref, String(args['id'] ?? ''), valuesFrom(t, args), new Date(), { quiet: !!(await u.tc.quiet?.()) });
         if (!res.ok) return { ok: false, problems: res.problems };
         const [v] = await u.tc.service.views(ctx.tenantId, u.who, ref, [res.record]);
-        return { ok: true, record: plain(t, v!) };
+        // 値を変えて書いたら、そのことを添える。AI が本人への答えに書けるように（第50.19.11節）
+        return { ok: true, record: plain(t, v!), ...(res.notes ? { notes: res.notes } : {}) };
       },
     });
     tools.push({
