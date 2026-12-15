@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto';
 import {
   CONTRACTS_EXTENSION_ID, DECISIONS_EXTENSION_ID, SALES_DOCS_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, type TenantSettings,
 } from '@m2office/shared';
-import { bundledConnection, consentSnapshot, ensureHrCompartment, type BuiltinSection, type ExtensionPackage, type Repository } from '@m2office/core';
+import { bundledConnection, consentSnapshot, ensureHrCompartment, withListedArgs, type BuiltinSection, type ExtensionPackage, type McpClient, type Repository } from '@m2office/core';
 import type { AppDeps } from './context.js';
 
 /** 拡張機能を入れる・切るのに要る部品。 */
@@ -77,11 +77,14 @@ export async function setBuiltinEnabled(
  * 同意した拡張機能を導入する。導入すると有効（スイッチが入った状態）になる。同意した権限を記録し、同梱の接続を会社の接続として登録する。
  *
  * @param origin - 監査ログに残す出どころ（公式の配布元か、自社専用か）
+ * @param listTools - MCP サーバのツールの一覧を読む口。渡せば、新しく登録する同梱の接続（認証の要らないもの）に引数の定義を写す（第12.11.3節）。
+ *   つながらなければ宣言のまま登録し、管理者の「ツールを取り直す」で入る
  * @returns 画面に出す知らせ（同じ ID の会社の接続が別の接続先で登録済みのときなど）
  * @remarks 危険度: write-internal（会社に拡張機能を入れる。社外へは送らない）。同意の確かめは呼ぶ側で行う（不変則 I-8）
  */
 export async function installExtensionPackage(
   repo: Repository, tenantId: string, userId: string, pkg: ExtensionPackage, origin: 'official' | 'private',
+  listTools?: McpClient['listTools'],
 ): Promise<string[]> {
   const now = new Date().toISOString();
   const consented = consentSnapshot(pkg);
@@ -94,7 +97,15 @@ export async function installExtensionPackage(
   const notices: string[] = [];
   for (const decl of pkg.connectors) {
     const have = connections.find((x) => x.id === decl.id);
-    if (!have) await repo.saveConnection(bundledConnection(tenantId, decl, pkg.manifest.id, userId));
+    if (!have) {
+      let conn = bundledConnection(tenantId, decl, pkg.manifest.id, userId);
+      // 認証の要る接続は、許可を得るまでツールの一覧を読めない（許可の後の取り直しで入る。第12.11.6.2節）
+      if (listTools && decl.auth.type === 'none') {
+        const listed = await listTools(decl.url).catch(() => null);
+        if (listed?.ok) conn = withListedArgs(conn, listed.tools);
+      }
+      await repo.saveConnection(conn);
+    }
     else if (have.url !== decl.url) notices.push(`会社の接続「${decl.id}」は別の接続先（${have.url}）で登録済みのため、そのまま使います`);
   }
   await repo.appendAudit({

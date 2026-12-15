@@ -14,7 +14,7 @@ import { toRoleFiles } from './skill.js';
 import { RISK_ORDER, SITE_UPDATES_EXTENSION_ID, type AgentDefinition, type RiskLevel, type TenantSettings } from '@m2office/shared';
 import type { InstalledExtension, PrivateExtensionSource, Repository, TenantConnection } from '../repository/types.js';
 import type { ToolRegistry } from '../tools/registry.js';
-import type { McpClient } from '../connectors/mcp.js';
+import type { McpClient, McpToolInfo } from '../connectors/mcp.js';
 import { silentLogger, type Logger } from '../log/logger.js';
 import { connectorToolName, connectorTools, type ConnectionAuthProvider, type ConnectorDeclaration } from './connectors.js';
 import { SITE_CONNECTION_AGENT_PREFIX, connectionAgent, siteConnectionAgentId } from '../connectors/connection-agent.js';
@@ -414,6 +414,28 @@ export function bundledConnection(tenantId: string, c: ConnectorDeclaration, ext
   return {
     tenantId, id: c.id, name: c.name, description: c.description ?? '', transport: c.transport, url: c.url, auth: c.auth,
     tools: c.tools.map((t) => ({ ...t })), origin: `extension:${extensionId}`, createdBy: by, createdAt: now, updatedAt: now,
+  };
+}
+
+/**
+ * 同梱の接続に、MCP サーバのツールの一覧から引数の定義を写す（仕様書 第12.11.3節「引数の定義」）。
+ *
+ * 同梱の宣言は名前・説明・危険度だけで、引数の名前を持たないことが多い。写さないと、推論は引数の名前を推して呼ぶ。
+ * 写すのは引数の定義（`args`・`inputSchema`）だけで、説明と危険度は管理者が同意した宣言のまま変えない。
+ * 宣言にすでに引数の定義があるツールと、一覧に無いツールはそのままにする。
+ *
+ * @param listed MCP サーバの `tools/list` の答え（`McpClient.listTools` の `tools`）
+ * @returns 引数の定義を写した接続（写すものが無ければ同じ中身）
+ */
+export function withListedArgs(conn: TenantConnection, listed: readonly McpToolInfo[]): TenantConnection {
+  return {
+    ...conn,
+    tools: conn.tools.map((t) => {
+      if (t.args || t.inputSchema) return t;
+      const l = listed.find((x) => x.name === t.name);
+      if (!l) return t;
+      return { ...t, ...(l.args ? { args: l.args } : {}), ...(l.inputSchema ? { inputSchema: l.inputSchema } : {}) };
+    }),
   };
 }
 

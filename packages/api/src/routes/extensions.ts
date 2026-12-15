@@ -1240,7 +1240,7 @@ export function extensionsRoute(deps: AppDeps) {
     if (isDemoTenantId(tenant.id) && pkg.connectors.length > 0) {
       return c.json({ error: '体験版では、会社の接続が要る拡張機能は導入できません' }, 403);
     }
-    const notices = await installExtensionPackage(deps.repo, tenant.id, user.id, pkg, entry.origin);
+    const notices = await installExtensionPackage(deps.repo, tenant.id, user.id, pkg, entry.origin, (url) => deps.hub.listMcpTools(url));
     if (parsed) await saveScope(deps, tenant.id, user.id, pkg.manifest.id, parsed.scope);
     // 公式のスキルの写しを入れたら、元の公式のスキルを切る（同じ頼みを 2 つの業務が取り合わないため。第50.19.5節）
     const from = pkg.manifest.copied_from;

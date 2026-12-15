@@ -110,3 +110,5 @@ npm run ext:try examples/extensions/parts-lookup
 ```
 
 見本がどれも取り込みと同じ確かめを通ることと、見本の MCP サーバが M2Office の接続の口と話せることは、`packages/core/test/examples-samples.test.ts` が確かめます。
+
+MCP のやり取りの生の中身、入れたときに会社の接続として登録されるしくみ、AI が受け取るものは、[クルー開発ガイド 第 10 章](../crew-guide/10-mcp-connector.md)で読めます。
