@@ -4,7 +4,7 @@ description: "会社の機材や備品の貸し出しを記録し、誰が何を
 allowed-tools: [x.template.equipment-lending.items.search, x.template.equipment-lending.items.create, x.template.equipment-lending.items.update, x.template.equipment-lending.items.delete, x.template.equipment-lending.items.print, x.template.equipment-lending.loans.search, x.template.equipment-lending.loans.create, x.template.equipment-lending.loans.update, x.template.equipment-lending.loans.delete, x.template.equipment-lending.loans.print]
 metadata:
   m2office-id: template.equipment-lending
-  version: 1.0.0
+  version: 1.0.1
   author: "M2Office のひな形"
   m2office-built: "true"
   m2office-examples: |

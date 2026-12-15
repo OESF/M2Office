@@ -62,7 +62,7 @@ test('ひな形が合えば、直さずに写す（推論は 1 回。写しの�
   assert.ok(r.changes.some((c) => c.includes('ひな形の「機材・備品の貸し出し」をもとに')));
   const files = new Map(Object.entries(t.privates[0]!.files).map(([k, v]) => [k, Buffer.from(v, 'base64')])) as ExtensionFiles;
   const meta = parseSkill(dec(files.get('ROLE.md'))).frontmatter['metadata'] as Record<string, string>;
-  assert.equal(meta['m2office-copied-from'], 'template.equipment-lending@1.0.0');
+  assert.equal(meta['m2office-copied-from'], 'template.equipment-lending@1.0.1');
   assert.equal(meta['m2office-built'], 'true');
   assert.equal(meta['m2office-id'], 'skill.equipment-lending');
   // 決まりと評価のケースも写る
@@ -81,7 +81,7 @@ test('ひな形を頼みに合わせて直すときは、写しの元を残し�
   assert.equal(r.extensionId, 'skill.equipment-lending');
   assert.equal(r.scope, 'me');
   const skill = Buffer.from(t.privates[0]!.files['ROLE.md']!, 'base64').toString('utf8');
-  assert.match(skill, /m2office-copied-from: "template\.equipment-lending@1\.0\.0"/);
+  assert.match(skill, /m2office-copied-from: "template\.equipment-lending@1\.0\.1"/);
 });
 
 test('新しく作ってと言われたら、ひな形を見せない', async () => {

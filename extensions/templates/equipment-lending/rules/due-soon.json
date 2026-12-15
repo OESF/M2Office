@@ -6,6 +6,13 @@
     "field": "due",
     "days": -1
   },
+  "if": [
+    {
+      "field": "status",
+      "op": "eq",
+      "value": "貸し出し中"
+    }
+  ],
   "do": [
     {
       "type": "notify",

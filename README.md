@@ -80,6 +80,7 @@ npm run dev
 | [開発者ガイド](docs/development.md) | 開発する人 | 開発環境の詳しい動かし方・テスト・拡張機能・ログ・構成・環境変数 |
 | [実装状況](docs/implementation-status.md) | 全員 | いま入っている機能と、まだのもの |
 | [開発者マニュアル](docs/developer/README.md) | 拡張機能を作る人 | 業務エージェントとコネクタの作り方 |
+| [クルー開発ガイド](docs/crew-guide/README.md) | クルーを作る開発者・SIer | 公式のひな形を 1 つずつ読み解く教科書 |
 | [運営者マニュアル](docs/ops-manual/README.md) | サービスを運営する人 | マスター管理画面の使い方と、VPS への入れ方 |
 | [ヘルプの記事](docs/help/) | 利用者 | 画面のヘルプセンターに出る記事 |
 | [人事・給与](docs/manual/hr-payroll/README.md)・[在庫管理](docs/manual/inventory/README.md) | 担当者 | 業務のユーザーマニュアル |
