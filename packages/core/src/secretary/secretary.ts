@@ -59,6 +59,7 @@ import { normalizeGroupName } from '../chat/group-share.js';
 import { delegateContext, loadWorkingMemory, routeSituation, screenMention, type ScreenContext, type WorkingMemory } from './working-memory.js';
 import { APPROVAL_STOP, APPROVAL_TALK_HOURS, correctedRequest, isApprovalCorrection, type ApprovalTalkDeps, type PendingTalkApproval } from './approval-talk.js';
 import { answeredSite, isRestSiteAgent, isSiteAgent, namedSite, siteAskText, siteKeyOfAgent, type SiteOption } from './site-choice.js';
+import { definitionReviewed, reviewEstimateMinutes } from '../engine/review.js';
 
 /** 秘書がどの層で応答したか。計測と表示に使う（仕様書 第10.9.1節）。 */
 export type ResponseLayer = 'direct' | 'light' | 'full';
@@ -1219,12 +1220,16 @@ export class Secretary {
       return { reply: { layer: 'direct', text: `いま「${agent.name}」を使えません。`, evidence: [], suggestedAgent: suggested, tokensUsed: filled.tokensUsed }, keep: true };
     }
     await this.audit(tenantId, userId, 'secretary.delegate', started.runId);
+    // 別の AI が点検する業務は、点検してから返すことと目安の時間を伝える（仕様書 第55.13.6節）。目安は記録から出す
+    const review = !started.already && definitionReviewed(agent) ? await this.reviewMinutes(tenantId, agent.id) : null;
     return {
       reply: {
         layer: 'light',
         text: started.already
           ? `担当の業務「${agent.name}」で同じご依頼を進めています。終わりましたらお伝えします。`
-          : `担当の業務「${agent.name}」に頼みました。終わりましたらお伝えします。`,
+          : review !== null
+            ? `担当の業務「${agent.name}」に頼みました。別の AI が点検してからお返しするため、${review} 分ほどかかります。終わりましたらお伝えします。`
+            : `担当の業務「${agent.name}」に頼みました。終わりましたらお伝えします。`,
         evidence: [{ label: '判定', value: reason }],
         lookup: { runId: started.runId, request: message },
         mentions: [runMention(agent.name, message, started.runId)],
@@ -1232,6 +1237,12 @@ export class Secretary {
       },
       keep: true,
     };
+  }
+
+  /** 点検する業務の目安の時間（分。第55.13.6節、Q-484）。記録が読めなければ既定の時間。 */
+  private async reviewMinutes(tenantId: string, agentId: string): Promise<number> {
+    const rows = await Promise.resolve().then(() => this.deps.repo.listRunsWithJobs(tenantId, { limit: 20, agentId })).catch(() => []);
+    return reviewEstimateMinutes(rows.map((r) => r.run));
   }
 
   /** 覚えている本人の事実（新しいものから）。調べものに渡し、好みに合わせて組ませる。何も無ければ空。 */

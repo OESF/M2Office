@@ -249,7 +249,9 @@ export class ExtensionHub {
         continue;
       }
       for (const a of pkg.agents) takenAgents.add(a.id);
-      packages.push({ pkg, origin: 'private', ...(rec.source?.kind === 'community' ? { community: rec.source } : {}) });
+      // 会社やコミュニティの拡張機能の点検の観点（REVIEW.md）は、段 4（開発キット）までは効かせない（第55.13.1節、Q-487）
+      const own = { ...pkg, agents: pkg.agents.map(withoutReview) };
+      packages.push({ pkg: own, origin: 'private', ...(rec.source?.kind === 'community' ? { community: rec.source } : {}) });
     }
 
     const entries: ExtensionEntry[] = packages.map(({ pkg, origin, community }) => {
@@ -458,4 +460,10 @@ export function decodeFiles(files: Record<string, string>): ExtensionFiles {
 /** ファイルの集まりを、保存の形（パス→Base64）にする。 */
 export function encodeFiles(files: ExtensionFiles): Record<string, string> {
   return Object.fromEntries([...files.entries()].map(([k, v]) => [k, Buffer.from(v).toString('base64')]));
+}
+
+/** 業務の定義から点検の観点を外す（公式でない拡張機能。仕様書 第55.13.1節、Q-487）。 */
+function withoutReview(def: AgentDefinition): AgentDefinition {
+  if (!def.steps.some((s) => s.type === 'agent' && s.review)) return def;
+  return { ...def, steps: def.steps.map((s) => (s.type === 'agent' && s.review ? (({ review: _r, ...rest }) => rest)(s) : s)) };
 }

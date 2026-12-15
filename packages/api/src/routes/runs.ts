@@ -8,7 +8,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
-import { CANCELLABLE, canViewRun, cancelRun, createdDriveLinks, stepLabel } from '@m2office/core';
+import { CANCELLABLE, canViewRun, cancelRun, createdDriveLinks, stepLabel, supersededArtifactIds } from '@m2office/core';
 import type { AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
 
@@ -53,7 +53,11 @@ export function runsRoute(deps: AppDeps) {
     */
     const def = agents.find((a) => a.id === job.agentId);
     const labels = new Map((def?.steps ?? []).map((st) => [st.id, stepLabel(st)]));
-    const labelled = steps.map((st) => ({ ...st, label: labels.get(st.stepId) ?? st.stepId }));
+    // 点検と直しの記録（第55.13.7節）は、作業の段と同じ段の ID を持つ。「点検」「直し」と呼ぶ
+    const labelled = steps.map((st) => ({ ...st, label: st.kind === 'review' ? '点検' : st.kind === 'revise' ? '直し' : labels.get(st.stepId) ?? st.stepId }));
+    // 直しで作り直した成果物の前の版は、結果に出さない（消さない。点検の記録から辿る。第55.13.4節、Q-483）
+    const superseded = supersededArtifactIds(steps);
+    const shownArtifacts = artifacts.filter((a) => !superseded.has(a.id));
     // 誰がいつ判断したか（仕様書 第6.2.5節）。依頼した人が、自分の業務を誰が承認したかを確かめられるように
     const decisions = [];
     for (const a of await deps.repo.listRunApprovals(ctx.tenant.id, id)) {
@@ -67,7 +71,7 @@ export function runsRoute(deps: AppDeps) {
     }));
     // 待ち行列に入ったままで、ワーカーが止まっていれば知らせる（「準備しています」のまま待たせない。第8.6.7.1節「ワーカーが止まったら」）
     const worker = run.status === 'queued' && await deps.workerDown() ? 'down' as const : undefined;
-    return c.json({ run, job, steps: labelled, artifacts, decisions, plan, ...(worker ? { worker } : {}) });
+    return c.json({ run, job, steps: labelled, artifacts: shownArtifacts, decisions, plan, ...(worker ? { worker } : {}) });
   });
 
   /**

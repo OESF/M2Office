@@ -359,7 +359,7 @@ export class PostgresRepository implements Repository {
               s.status, s.input, s.output, s.started_at as "startedAt",
               s.ended_at as "endedAt"
          from run_steps s join runs r on r.id = s.run_id
-        where r.tenant_id = $1 and s.run_id = $2 order by s.seq`,
+        where r.tenant_id = $1 and s.run_id = $2 order by s.seq, s.started_at, s.id`,
       [tenantId, runId],
     );
   }

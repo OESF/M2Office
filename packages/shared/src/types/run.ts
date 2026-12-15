@@ -62,7 +62,12 @@ export interface Run {
   failureReason: string | null;
 }
 
-export type StepKind = 'agent' | 'approval';
+/**
+ * 段の記録の種類。`review`（点検）と `revise`（直し）は、作業の段の中で別の AI が点検し、作業の役が直した 1 回ごとの記録（仕様書 第55.13.7節）。
+ *
+ * @remarks `review`・`revise` の記録は答えの文（`output.text`）を持たない。答えは作業の段の記録にだけある
+ */
+export type StepKind = 'agent' | 'approval' | 'review' | 'revise';
 /** ステップの状態。`cancelled` は、承認待ちのまま実行が止められたとき（仕様書 第9.3.1節）。 */
 export type StepStatus = 'running' | 'succeeded' | 'failed' | 'awaiting' | 'rejected' | 'cancelled';
 

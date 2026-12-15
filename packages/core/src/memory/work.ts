@@ -59,14 +59,18 @@ export function learnableWork(item: { run: Run; job: Job }, agents: AgentDefinit
 }
 
 /**
- * 業務の答え。最後の段の文を使う。
+ * 業務の答え。文を持つ最後の段の文を使う。
  *
- * @remarks 途中の段の文にはツールの呼び出しの結果が混じるため使わない。成果物の本文も使わない。
+ * @remarks
+ * 途中の段の文にはツールの呼び出しの結果が混じるため使わない。成果物の本文も使わない。
+ * 点検と直しの記録（第55.13.7節）は作業の段のあとに並ぶが、文を持たないので飛ばす
  */
 export function answerOfSteps(steps: Pick<RunStep, 'output'>[]): string {
-  const last = steps.at(-1);
-  const text = (last?.output as { text?: unknown } | null)?.text;
-  return typeof text === 'string' ? text.trim() : '';
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const text = (steps[i]?.output as { text?: unknown } | null)?.text;
+    if (typeof text === 'string') return text.trim();
+  }
+  return '';
 }
 
 /**

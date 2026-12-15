@@ -166,6 +166,12 @@ export { ScheduleReplyWatcher, SCHEDULE_TOOLS, SCHEDULE_WAIT_MS, SCHEDULING_CONF
 
 export { AUTO_PASS_REASON, RunEngine, costOf, needsHuman } from './engine/run-engine.js';
 export {
+  MAX_REVISIONS, REVIEW_READ_ROUNDS, REVIEW_SCHEMA, REVIEW_SYSTEM, REPLY_HEADING, disputedSection, mustFix, reviewAsk, reviewHeader,
+  revisionAsk, runReview, sourceTextOf, splitReply, supersededArtifactIds, unfixedSection, verifyFindings,
+  REVIEW_DEFAULT_MINUTES, definitionReviewed, reviewEstimateMinutes,
+} from './engine/review.js';
+export type { FindingKind, FindingWeight, ReviewFinding, ReviewMaterial, ReviewOutcome, ReviewReply, ReviewTally } from './engine/review.js';
+export {
   DEFAULT_MODELS, DEFAULT_LIVE_MODEL, DEFAULT_IMAGE_MODEL, imageModel, MODEL_PRICES, MODEL_PRICE_CHANGES, modelPrice, UNKNOWN_MODEL_PRICE,
   costJpy, defaultGeminiModels, isHotSwapAlias, usdJpy, warnHotSwapModels,
   type ModelPrice,

@@ -88,6 +88,12 @@ export interface AgentStep {
    * 見える状態を変える呼び出しの所でだけ止める。`present` は、その承認の画面の 1 行目（どのサイト・接続か）
    */
   conversation?: { present: string; maxRounds?: number };
+  /**
+   * 点検の観点（拡張機能の `REVIEW.md` の本文。仕様書 第55.13.1節）。あれば、この段の答えを別の AI が点検し、作業の役が直してから段を進める。
+   *
+   * @remarks 公式の拡張機能だけで効く（第55.13.1節、Q-487）。作業の役には見せない
+   */
+  review?: string;
   /** 結果が空だった場合の扱い。既定は `continue`。 */
   onEmpty?: 'continue' | 'stop';
   /** 失敗した場合の扱い。既定は `stop`。 */

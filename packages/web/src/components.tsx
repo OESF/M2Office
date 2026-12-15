@@ -664,6 +664,7 @@ export function RunView({
               </li>
             ))}
           </ul>
+          <ReviewRecord steps={steps} />
           <h4>使ったツール</h4>
           <Evidence steps={steps} />
           <p className="muted small">実行 ID: {run.id}</p>
@@ -868,6 +869,66 @@ export function statusLabel(status: string): string {
     expired: '期限切れ',
   };
   return table[status] ?? status;
+}
+
+/** 点検の記録の指摘（エンジンの `ReviewFinding` と同じ形。画面では読むだけ）。 */
+interface ShownFinding {
+  index: number; kind: string; weight: string; answerQuote: string; sourceQuote: string; reason: string;
+}
+
+const FINDING_KIND: Record<string, string> = { confirmed: '確か', fix: '直すべき', missed: '見落とし', unknown: '判断できない' };
+
+/**
+ * 点検の記録（仕様書 第55.13.5節）。別の AI の点検と、作業の役の直しを 1 回ずつ並べる。点検しない業務では何も出さない。
+ *
+ * @remarks 実行の記録（既定で閉じる）の中に置く。指摘ごとの判定・引用・直したか・作業の役の返答・使ったモデル・費用を出す
+ */
+export function ReviewRecord({ steps }: { steps: RunStep[] }) {
+  const rows = steps.filter((s) => s.kind === 'review' || s.kind === 'revise');
+  if (rows.length === 0) return null;
+  const yen = (v: unknown) => (typeof v === 'number' ? `${v.toFixed(1)} 円` : '');
+  return (
+    <>
+      <h4>点検の記録</h4>
+      {rows.map((s) => {
+        const o = (s.output ?? {}) as {
+          ok?: boolean; error?: string; findings?: ShownFinding[] | number[]; models?: string[]; costJpy?: number;
+          replies?: { index: number; fixed: boolean; reason: string }[]; revision?: number; dropped?: number; redacted?: boolean;
+        };
+        if (o.redacted) return <p key={s.id} className="muted small">{s.kind === 'review' ? '点検' : '直し'}: 中身を消去済み</p>;
+        if (s.kind === 'revise') {
+          return (
+            <div key={s.id} className="small">
+              <p>直し（{o.revision ?? ''} 回目）{o.ok === false ? `: 直せませんでした（${o.error ?? ''}）` : ''} <span className="muted">{yen(o.costJpy)}</span></p>
+              {(o.replies ?? []).length > 0 && (
+                <ul>{o.replies!.map((r) => <li key={r.index}>指摘 {r.index}: {r.fixed ? '直した' : `直さない（${r.reason}）`}</li>)}</ul>
+              )}
+            </div>
+          );
+        }
+        const findings = (o.findings ?? []) as ShownFinding[];
+        return (
+          <div key={s.id} className="small">
+            <p>
+              点検{o.ok === false ? `: 行えませんでした（${o.error ?? ''}）` : ''}{' '}
+              <span className="muted">{[o.models?.join('・'), yen(o.costJpy), o.dropped ? `引用が見つからず採らなかった指摘 ${o.dropped}` : ''].filter(Boolean).join('・')}</span>
+            </p>
+            {findings.length > 0 && (
+              <ul>
+                {findings.map((f) => (
+                  <li key={f.index}>
+                    {f.index}. {FINDING_KIND[f.kind] ?? f.kind}{f.weight === 'note' && f.kind !== 'confirmed' ? '（気になる）' : ''}: {f.reason}
+                    {f.answerQuote && <div className="muted">答え: 「{f.answerQuote}」</div>}
+                    {f.sourceQuote && <div className="muted">元の文書: 「{f.sourceQuote}」</div>}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
 }
 
 /**

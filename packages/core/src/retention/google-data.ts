@@ -41,6 +41,8 @@ export interface RedactedOutput {
   redactedAt: string;
   reason: 'retention' | 'disconnect' | 'expired';
   tools: ToolMarker[];
+  /** 直しの記録（第55.13.7節）なら、前の版になった成果物の ID（ID だけ。中身を消したあとも、結果に前の版を出さないため）。 */
+  superseded?: string[];
 }
 
 const ID_KEYS = new Set(['id', 'messageId', 'fileId', 'eventId', 'taskId', 'draftId', 'documentId', 'spreadsheetId', 'presentationId', 'formId', 'threadId']);
@@ -90,7 +92,11 @@ export function redactStep(step: RunStep, reason: RedactedOutput['reason'], now:
     collectIds(t.result, ids);
     return { name: t.name, ...(t.risk ? { risk: t.risk } : {}), ids, count: countOf(t.result) };
   });
-  const output: RedactedOutput = { redacted: true, redactedAt: now, reason, tools };
+  const superseded = step.kind === 'revise' ? (step.output as { superseded?: unknown } | null)?.superseded : undefined;
+  const output: RedactedOutput = {
+    redacted: true, redactedAt: now, reason, tools,
+    ...(Array.isArray(superseded) ? { superseded: superseded.filter((x): x is string => typeof x === 'string') } : {}),
+  };
   return { ...step, input: null, output };
 }
 

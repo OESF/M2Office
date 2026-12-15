@@ -22,6 +22,7 @@ import { ConnectorUnavailableError, type DriveConnector, type MailConnector } fr
 import type { FileStore } from '../files/store.js';
 import type { OcrFn } from '../files/to-text.js';
 import { loadFile } from '../files/service.js';
+import { supersededArtifactIds } from '../engine/review.js';
 import type { LlmProvider, LlmResponse } from '../llm/provider.js';
 import { aiAvailable } from '../llm/unconfigured.js';
 import { extractTerms } from '../knowledge/search.js';
@@ -781,7 +782,10 @@ export class LibraryService {
     const who = { tenantId: run.tenantId, userId: job.requestedBy };
     if (!(await access(run.tenantId, job.requestedBy))) return 0;
     if (await this.deps.compartmentOf?.(run.tenantId, job.agentId, job.agentVersion)) return 0;
-    const artifacts: Artifact[] = await this.deps.repo.listArtifacts(run.tenantId, run.id);
+    // 直しで作り直した前の版は載せない（第55.13.4節、Q-483）。段の記録が読めなくても、成果物は載せる
+    const steps = await Promise.resolve().then(() => this.deps.repo.listRunSteps(run.tenantId, run.id)).catch(() => []);
+    const superseded = supersededArtifactIds(steps);
+    const artifacts: Artifact[] = (await this.deps.repo.listArtifacts(run.tenantId, run.id)).filter((a) => !superseded.has(a.id));
     let added = 0;
     for (const a of artifacts) {
       if (a.fileId) {

@@ -31,5 +31,8 @@ export function purposeLabel(purpose: string, agents: { id: string; name: string
     const id = purpose.slice(6);
     return agentDisplayName(agents.find((a) => a.id === id)?.name, id);
   }
+  // 別の AI による点検と直し（第55.13.7節）。業務の名前に添えて分ける
+  const reviewed = /^(review|revise):(.+)$/.exec(purpose);
+  if (reviewed) return `${agentDisplayName(agents.find((a) => a.id === reviewed[2])?.name, reviewed[2]!)}（${reviewed[1] === 'review' ? '点検' : '直し'}）`;
   return PURPOSE_LABELS[purpose] ?? (purpose.startsWith('api:') ? `画面の操作（${purpose.slice(4)}）` : purpose.startsWith('worker:') ? `自動の処理（${purpose.slice(7)}）` : purpose);
 }

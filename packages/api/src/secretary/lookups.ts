@@ -8,8 +8,9 @@
  * @see 仕様書 第10.11.7節 終わったことを伝える
  */
 
-import { AG05_WEEKLY_BRIEF, LOOKUP_AGENT_ID, MORNING_BRIEF, OFFICIAL_AGENTS, PLAN_REPORT_AGENT_ID, PROACTIVE_TRIGGER, REQUEST_LABEL, mentionsOfRun, planProgress } from '@m2office/core';
+import { AG05_WEEKLY_BRIEF, LOOKUP_AGENT_ID, MORNING_BRIEF, OFFICIAL_AGENTS, PLAN_REPORT_AGENT_ID, PROACTIVE_TRIGGER, REQUEST_LABEL, mentionsOfRun, planProgress, supersededArtifactIds } from '@m2office/core';
 import type { Repository } from '@m2office/core';
+import type { RunStep } from '@m2office/shared';
 import { randomUUID } from 'node:crypto';
 
 /** 調べもの（または秘書が頼んだ業務）1 件の状態。 */
@@ -124,10 +125,13 @@ const officialName = (agentId: string) => OFFICIAL_AGENTS.find((a) => a.id === a
  *
  * @remarks 成果物の本文は添えない（長い。開けば見られる）
  */
-async function resultOf(repo: Repository, tenantId: string, runId: string, steps: { output: unknown }[]): Promise<string> {
+async function resultOf(repo: Repository, tenantId: string, runId: string, steps: { kind?: RunStep['kind']; output: unknown }[]): Promise<string> {
   const text = answerOf(steps);
   // 成果物が読めなくても、答えは伝える
-  const artifacts = await Promise.resolve().then(() => repo.listArtifacts(tenantId, runId)).catch(() => []);
+  const all = await Promise.resolve().then(() => repo.listArtifacts(tenantId, runId)).catch(() => []);
+  // 直しで作り直した前の版は伝えない（第55.13.4節）
+  const superseded = supersededArtifactIds(steps as { kind: RunStep['kind']; output: unknown }[]);
+  const artifacts = all.filter((a) => !superseded.has(a.id));
   const lines = artifacts.map((a) => {
     const link = /^開く: (\S+)/m.exec(a.body)?.[1];
     return `- ${a.title}${link ? ` ${link}` : ''}`;
@@ -237,6 +241,10 @@ function progressOf(steps: { stepId: string; status: string }[]): string {
  * それを利用者に見せない。
  */
 function answerOf(steps: { output: unknown }[]): string {
-  const last = steps.at(-1);
-  return (last?.output as { text?: string } | null)?.text ?? '';
+  // 点検と直しの記録（第55.13.7節）は文を持たないので飛ばす
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const text = (steps[i]?.output as { text?: unknown } | null)?.text;
+    if (typeof text === 'string') return text;
+  }
+  return '';
 }

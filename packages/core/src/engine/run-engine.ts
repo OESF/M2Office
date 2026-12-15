@@ -11,7 +11,11 @@
 
 import type { SlideDeckService } from '../slides/decks.js';
 import type { SlideThemeService } from '../slides/themes.js';
-import { withAiUsage } from '../usage/ai-usage.js';
+import { currentAiUsage, withAiUsage } from '../usage/ai-usage.js';
+import {
+  MAX_REVISIONS, disputedSection, mustFix, revisionAsk, reviewHeader, runReview, splitReply, unfixedSection,
+  type ReviewFinding, type ReviewReply, type ReviewTally,
+} from './review.js';
 import { transcribeRecording } from '../files/transcribe.js';
 import { voiceWords } from '../secretary/voice-words.js';
 import { randomUUID } from 'node:crypto';
@@ -1287,192 +1291,218 @@ export class RunEngine {
       let spent = selection.response ? costOf(selection.response) : 0;
       // 必ず呼ぶツールを促したか（一度だけ）
       let nudged = false;
+      // 点検する段（第55.13節）では、この段で作った成果物を見分けるため、始める前の成果物を覚えておく
+      const reviewing = mode === 'run' && !!step.review?.trim() && await this.reviewApplies(run.tenantId, def);
+      const artifactsBefore = reviewing ? await this.artifactIds(run) : new Set<string>();
 
-      for (let round = 1; round <= MAX_TOOL_ROUNDS; round++) {
-        // 最後の往復ではツールを使わせない。ここまでに分かったことで答えさせる
-        const lastRound = round === MAX_TOOL_ROUNDS;
-        // スキルの effort から決まる推論の強さ（仕様書 第12.12.2節）。無ければ標準
-        const tier = def.tier ?? 'standard';
-        const messages: LlmChatMessage[] = [
-          { role: 'system', content: system },
-          { role: 'user', content: prompt },
-          ...history,
-          ...(lastRound ? [{ role: 'user' as const, content: NO_MORE_TOOLS }] : []),
-        ];
-        // 最後の往復は道具を渡さない。ここまでの道具の答えは文にして渡す
-        const res = native && !lastRound
-          ? await llm.completeTools!({ tier, messages, tools: specs })
-          : {
-            ...(await llm.complete({
-              tier,
-              context: { agentId: def.id, stepId: step.id, input, evals: def.evals, stepResults: stepResults(previous) },
-              messages: asTextMessages(messages),
-            })),
-            toolCalls: [] as LlmToolCall[],
-          };
-        tokensUsed += res.tokensUsed;
-        spent += costOf(res);
-        failIfCutOff(res);
+      /*
+        道具の往復。点検のあとの直し（第55.13.4節）でも同じ往復を使うため、関数にする。
+        直しでは前の会話を続けず、新しい会話で始める（呼んだ道具の記録と、同じ呼び出しの結果は引き継ぐ）
+      */
+      const work = async (userPrompt: string): Promise<void> => {
+        history.length = 0;
+        nudged = false;
+        text = '';
+        for (let round = 1; round <= MAX_TOOL_ROUNDS; round++) {
+          // 最後の往復ではツールを使わせない。ここまでに分かったことで答えさせる
+          const lastRound = round === MAX_TOOL_ROUNDS;
+          // スキルの effort から決まる推論の強さ（仕様書 第12.12.2節）。無ければ標準
+          const tier = def.tier ?? 'standard';
+          const messages: LlmChatMessage[] = [
+            { role: 'system', content: system },
+            { role: 'user', content: userPrompt },
+            ...history,
+            ...(lastRound ? [{ role: 'user' as const, content: NO_MORE_TOOLS }] : []),
+          ];
+          // 最後の往復は道具を渡さない。ここまでの道具の答えは文にして渡す
+          const res = native && !lastRound
+            ? await llm.completeTools!({ tier, messages, tools: specs })
+            : {
+              ...(await llm.complete({
+                tier,
+                context: { agentId: def.id, stepId: step.id, input, evals: def.evals, stepResults: stepResults(previous) },
+                messages: asTextMessages(messages),
+              })),
+              toolCalls: [] as LlmToolCall[],
+            };
+          tokensUsed += res.tokensUsed;
+          spent += costOf(res);
+          failIfCutOff(res);
 
-        // ツール呼び出しを取り出して実行する。記録には名前と引数だけを残す（提供者の付けたしは会話の中だけで使う）
-        const calls = lastRound ? [] : native ? res.toolCalls.map((c) => ({ name: c.name, args: c.args })) : parseToolCalls(res.text);
-        // 段が必ず呼ぶと決めたツールを呼ばずに終えようとしたら、一度だけ呼ぶよう促す（仕様書 第9.2.7節）。
-        // 2026-09-26 に oesf で、議事録の共有の段が知識への登録を呼び忘れた
-        const called = new Set([...toolResults.map((t) => (t as { name?: string }).name), ...deferred.map((d) => d.name)]);
-        const missing = (step.required ?? []).filter((n) => !called.has(n) && stepTools.includes(n));
-        if (calls.length === 0 && missing.length > 0 && !nudged && round < MAX_TOOL_ROUNDS - 1) {
-          nudged = true;
-          history.push({ role: 'assistant', content: res.text });
-          history.push({ role: 'user', content: `この段で必ず呼ぶツールを、まだ呼んでいません: ${missing.join('、')}。指示に従って呼んでください。` });
-          continue;
-        }
-        if (calls.length === 0) {
-          // 文で終わった。ツールの囲みが混じっていても、答えとしては残さない
-          text = withoutToolBlocks(res.text);
-          break;
-        }
-        const roundResults: unknown[] = [];
-        for (const call of calls) {
-          const tool = registry.get(call.name);
-          if (!tool || !def.tools.includes(call.name)) {
-            // 定義が許可していないツールは呼ばない（最小権限）
-            roundResults.push({ name: call.name, error: '許可されていないツールです' });
-            await this.noteGap(run, def, 'refused', call.name);
+          // ツール呼び出しを取り出して実行する。記録には名前と引数だけを残す（提供者の付けたしは会話の中だけで使う）
+          const calls = lastRound ? [] : native ? res.toolCalls.map((c) => ({ name: c.name, args: c.args })) : parseToolCalls(res.text);
+          // 段が必ず呼ぶと決めたツールを呼ばずに終えようとしたら、一度だけ呼ぶよう促す（仕様書 第9.2.7節）。
+          // 2026-09-26 に oesf で、議事録の共有の段が知識への登録を呼び忘れた
+          const called = new Set([...toolResults.map((t) => (t as { name?: string }).name), ...deferred.map((d) => d.name)]);
+          const missing = (step.required ?? []).filter((n) => !called.has(n) && stepTools.includes(n));
+          if (calls.length === 0 && missing.length > 0 && !nudged && round < MAX_TOOL_ROUNDS - 1) {
+            nudged = true;
+            history.push({ role: 'assistant', content: res.text });
+            history.push({ role: 'user', content: `この段で必ず呼ぶツールを、まだ呼んでいません: ${missing.join('、')}。指示に従って呼んでください。` });
             continue;
           }
-          if (!stepTools.includes(call.name)) {
-            // 段の区切りを推論の行儀に頼らない。この段で使えないツールは呼ばない（仕様書 第9.2.7節）
-            roundResults.push({ name: call.name, error: `この段（${stepLabel(step)}）では使えないツールです` });
-            await this.noteGap(run, def, 'refused', call.name);
-            continue;
+          if (calls.length === 0) {
+            // 文で終わった。ツールの囲みが混じっていても、答えとしては残さない
+            text = withoutToolBlocks(res.text);
+            break;
           }
-          if (selection.selected && tool.connection && !allowedNames.has(call.name)) {
-            // 選んだ道具の外を呼んだ。引数の定義を見ていないので呼ばない（第47.4.3節）
-            roundResults.push({ name: call.name, error: 'この段では選んだ道具だけを使えます。要る道具が無ければ、そう答えてください' });
-            continue;
-          }
-          if (mode === 'plan' && tool.risk !== 'read' && tool.risk !== 'draft') {
-            // 承認の前の組み立て。書き込み・送信は記録だけして、承認のあとにそのまま実行する（ADR-0023）。
-            // 引数の誤りは先に返す（誤った操作を承認させない）
-            const problems = tool.args ? validateToolArgs(tool.args, call.args) : [];
-            if (problems.length > 0) {
-              roundResults.push({ name: call.name, error: `引数が正しくありません: ${problems.join('、')}` });
+          const roundResults: unknown[] = [];
+          for (const call of calls) {
+            const tool = registry.get(call.name);
+            if (!tool || !def.tools.includes(call.name)) {
+              // 定義が許可していないツールは呼ばない（最小権限）
+              roundResults.push({ name: call.name, error: '許可されていないツールです' });
+              await this.noteGap(run, def, 'refused', call.name);
               continue;
             }
-            // 承認の前に、行えるかを確かめる（読むだけ。仕様書 第9.3.3節、ADR-0024）
-            let check: PreparedCall | null = null;
-            if (tool.prepare) {
-              const original = callKey(call);
-              check = prepared.get(original) ?? await tool.prepare(call.args, this.toolContext(run, def, run.cursor, requestedBy, registry, ai.research, ai.llm, undefined, await this.originOf(run.tenantId, def)));
-              prepared.set(original, check);
-            }
-            if (check?.kind === 'problem') {
-              // 記録しない。承認の画面から黙って消さず、行えないこととして理由を出す
-              if (!unable.some((u) => callKey(u) === callKey(call))) unable.push({ name: call.name, args: call.args, reason: check.reason, round });
-              roundResults.push({ name: call.name, risk: tool.risk, error: `この操作は行えません: ${check.reason}` });
+            if (!stepTools.includes(call.name)) {
+              // 段の区切りを推論の行儀に頼らない。この段で使えないツールは呼ばない（仕様書 第9.2.7節）
+              roundResults.push({ name: call.name, error: `この段（${stepLabel(step)}）では使えないツールです` });
+              await this.noteGap(run, def, 'refused', call.name);
               continue;
             }
-            const recorded: ToolCall = check?.kind === 'ready'
-              ? {
-                name: call.name, args: check.args, ...(check.shown ? { shown: check.shown } : {}), ...(check.notes?.length ? { notes: check.notes } : {}),
-                ...(check.audience === 'internal' ? { internal: true } : {}),
+            if (selection.selected && tool.connection && !allowedNames.has(call.name)) {
+              // 選んだ道具の外を呼んだ。引数の定義を見ていないので呼ばない（第47.4.3節）
+              roundResults.push({ name: call.name, error: 'この段では選んだ道具だけを使えます。要る道具が無ければ、そう答えてください' });
+              continue;
+            }
+            if (mode === 'plan' && tool.risk !== 'read' && tool.risk !== 'draft') {
+              // 承認の前の組み立て。書き込み・送信は記録だけして、承認のあとにそのまま実行する（ADR-0023）。
+              // 引数の誤りは先に返す（誤った操作を承認させない）
+              const problems = tool.args ? validateToolArgs(tool.args, call.args) : [];
+              if (problems.length > 0) {
+                roundResults.push({ name: call.name, error: `引数が正しくありません: ${problems.join('、')}` });
+                continue;
               }
-              : check?.kind === 'unchecked' ? { ...call, caution: check.reason } : call;
-            // 同じ操作は 1 度だけ記録する（二重に実行しない）。印には中身の鍵を持たせ、実行後に結果と突き合わせる
-            const key = callKey(recorded);
-            // 推論が言い直したもの（同じ投稿先への投稿など、ツールの `planKey` が同じもの）は、後のもので置き換える。
-            // 2026-09-26 に、下書きの結果を待たずにリンク無しの投稿を記録し、次の往復でリンク付きの投稿を記録して、投稿が 2 重になった
-            const slot = tool.planKey?.(recorded.args);
-            // 同じ中身の呼び直しは置き換えず、1 度だけ記録する（下の突き合わせで同じ結果になる）
-            const replaced = slot === undefined || deferred.some((d) => callKey(d) === key) ? -1
-              : deferred.findIndex((d) => d.name === recorded.name && registry.get(d.name)?.planKey?.(d.args) === slot);
-            if (replaced >= 0) {
-              const oldKey = callKey(deferred[replaced]!);
-              deferred.splice(replaced, 1, recorded);
-              // 前の往復の「記録しました」は、置き換えたことに書き換える（記録を見た人が 2 回行うと誤らないように）
-              for (const list of [toolResults, roundResults]) {
-                for (const [i, t] of list.entries()) {
-                  if ((t as { key?: string }).key === oldKey) list[i] = { name: call.name, risk: tool.risk, replaced: 'あとの操作で置き換えました' };
+              // 承認の前に、行えるかを確かめる（読むだけ。仕様書 第9.3.3節、ADR-0024）
+              let check: PreparedCall | null = null;
+              if (tool.prepare) {
+                const original = callKey(call);
+                check = prepared.get(original) ?? await tool.prepare(call.args, this.toolContext(run, def, run.cursor, requestedBy, registry, ai.research, ai.llm, undefined, await this.originOf(run.tenantId, def)));
+                prepared.set(original, check);
+              }
+              if (check?.kind === 'problem') {
+                // 記録しない。承認の画面から黙って消さず、行えないこととして理由を出す
+                if (!unable.some((u) => callKey(u) === callKey(call))) unable.push({ name: call.name, args: call.args, reason: check.reason, round });
+                roundResults.push({ name: call.name, risk: tool.risk, error: `この操作は行えません: ${check.reason}` });
+                continue;
+              }
+              const recorded: ToolCall = check?.kind === 'ready'
+                ? {
+                  name: call.name, args: check.args, ...(check.shown ? { shown: check.shown } : {}), ...(check.notes?.length ? { notes: check.notes } : {}),
+                  ...(check.audience === 'internal' ? { internal: true } : {}),
+                }
+                : check?.kind === 'unchecked' ? { ...call, caution: check.reason } : call;
+              // 同じ操作は 1 度だけ記録する（二重に実行しない）。印には中身の鍵を持たせ、実行後に結果と突き合わせる
+              const key = callKey(recorded);
+              // 推論が言い直したもの（同じ投稿先への投稿など、ツールの `planKey` が同じもの）は、後のもので置き換える。
+              // 2026-09-26 に、下書きの結果を待たずにリンク無しの投稿を記録し、次の往復でリンク付きの投稿を記録して、投稿が 2 重になった
+              const slot = tool.planKey?.(recorded.args);
+              // 同じ中身の呼び直しは置き換えず、1 度だけ記録する（下の突き合わせで同じ結果になる）
+              const replaced = slot === undefined || deferred.some((d) => callKey(d) === key) ? -1
+                : deferred.findIndex((d) => d.name === recorded.name && registry.get(d.name)?.planKey?.(d.args) === slot);
+              if (replaced >= 0) {
+                const oldKey = callKey(deferred[replaced]!);
+                deferred.splice(replaced, 1, recorded);
+                // 前の往復の「記録しました」は、置き換えたことに書き換える（記録を見た人が 2 回行うと誤らないように）
+                for (const list of [toolResults, roundResults]) {
+                  for (const [i, t] of list.entries()) {
+                    if ((t as { key?: string }).key === oldKey) list[i] = { name: call.name, risk: tool.risk, replaced: 'あとの操作で置き換えました' };
+                  }
                 }
               }
+              else if (!deferred.some((d) => callKey(d) === key)) deferred.push(recorded);
+              // 前の往復で行えなかった同じツールの操作は、推論が正しく呼び直したので、行えないことから外す
+              for (let i = unable.length - 1; i >= 0; i--) {
+                if (unable[i]!.name === recorded.name && (unable[i]!.round ?? round) < round) unable.splice(i, 1);
+              }
+              roundResults.push({ name: call.name, risk: tool.risk, pending: '記録しました。承認のあとに、このとおり実行します。この段のほかの操作も、続けて呼んでください', key });
+              continue;
             }
-            else if (!deferred.some((d) => callKey(d) === key)) deferred.push(recorded);
-            // 前の往復で行えなかった同じツールの操作は、推論が正しく呼び直したので、行えないことから外す
-            for (let i = unable.length - 1; i >= 0; i--) {
-              if (unable[i]!.name === recorded.name && (unable[i]!.round ?? round) < round) unable.splice(i, 1);
+            if (alwaysRequiresApproval(tool.risk) && !gatedByApproval) {
+              // 承認ゲートの直後のステップでなければ、対外送信以上のツールは呼ばない。
+              // 定義に承認ステップがあっても、その手前で推論が送信を試みる場合を止める
+              roundResults.push({
+                name: call.name, error: '承認の直後のステップでのみ実行できます', risk: tool.risk,
+              });
+              await this.noteGap(run, def, 'refused', call.name);
+              this.log.warn('承認の手前で対外送信のツールを止めました', {
+                runId: run.id, tenantId: run.tenantId, stepId: step.id, tool: call.name, risk: tool.risk,
+              });
+              await repo.appendAudit({
+                id: randomUUID(), tenantId: run.tenantId, actorType: 'agent', actorId: def.id,
+                action: 'tool.blocked', targetType: 'tool', targetId: call.name,
+                detail: { runId: run.id, risk: tool.risk, stepId: step.id },
+                occurredAt: new Date().toISOString(),
+              });
+              continue;
             }
-            roundResults.push({ name: call.name, risk: tool.risk, pending: '記録しました。承認のあとに、このとおり実行します。この段のほかの操作も、続けて呼んでください', key });
-            continue;
+            // 引数を定義に照らして確かめる。誤りは呼ばずに理由を返す。承認の手前の送信の阻止（上）は引数によらず先に行い、確認を求める前には行う（仕様書 第9.4.4節）
+            const argProblems = tool.args ? validateToolArgs(tool.args, call.args) : [];
+            if (argProblems.length > 0) {
+              roundResults.push({ name: call.name, error: `引数が正しくありません: ${argProblems.join('、')}` });
+              continue;
+            }
+            if (
+              tool.risk === 'write-internal' && !gatedByApproval &&
+              writeInternalNeedsApproval(settings.automation, def.id)
+            ) {
+              // 社内への書き込みは、会社の設定で承認が必要なら実行せずに記録して止める
+              deferred.push(call);
+              roundResults.push({ name: call.name, risk: tool.risk, pending: '本人の確認を待っています' });
+              continue;
+            }
+            // 同じ呼び出しはやり直さない。前の結果をそのまま返す
+            const key = `${call.name}:${JSON.stringify(call.args ?? {})}`;
+            if (alreadyCalled.has(key)) {
+              roundResults.push(alreadyCalled.get(key));
+              continue;
+            }
+            // いま何をしているかを、ダッシュボードの「活動中」に出すために書いておく（仕様書 第6.7.7節、ADR-0013）
+            await this.markActivity(run.tenantId, runStep, tool.activityLabel);
+            const result = await this.invokeTool(run, def, run.cursor, call, requestedBy, registry, ai.research, llm, (label) => this.markActivity(run.tenantId, runStep, label));
+            await this.markActivity(run.tenantId, runStep, null);
+            // 記録は `{ name, risk, result }` で包まれている。ツールが返したもの（result）を出す
+            if (mode === 'plan' && tool.risk === 'draft') done.push({ name: call.name, args: call.args, result: (result as { result?: unknown } | null)?.result });
+            alreadyCalled.set(key, result);
+            roundResults.push(result);
+            if (mode === 'run') record.push(recordCall(call, result, tool));
           }
-          if (alwaysRequiresApproval(tool.risk) && !gatedByApproval) {
-            // 承認ゲートの直後のステップでなければ、対外送信以上のツールは呼ばない。
-            // 定義に承認ステップがあっても、その手前で推論が送信を試みる場合を止める
-            roundResults.push({
-              name: call.name, error: '承認の直後のステップでのみ実行できます', risk: tool.risk,
-            });
-            await this.noteGap(run, def, 'refused', call.name);
-            this.log.warn('承認の手前で対外送信のツールを止めました', {
-              runId: run.id, tenantId: run.tenantId, stepId: step.id, tool: call.name, risk: tool.risk,
-            });
-            await repo.appendAudit({
-              id: randomUUID(), tenantId: run.tenantId, actorType: 'agent', actorId: def.id,
-              action: 'tool.blocked', targetType: 'tool', targetId: call.name,
-              detail: { runId: run.id, risk: tool.risk, stepId: step.id },
-              occurredAt: new Date().toISOString(),
-            });
-            continue;
+          // 呼んだツールは、往復のどれで呼んだものもすべて記録する（仕様書 第9.3.2節）
+          toolResults.push(...roundResults);
+          // 確認を求めるものがあれば、往復を続けずにここで止める。
+          // 組み立て（plan）では止めない。その段で行う操作を最後まで出させる
+          if (deferred.length > 0 && mode === 'run') {
+            text = withoutToolBlocks(res.text);
+            break;
           }
-          // 引数を定義に照らして確かめる。誤りは呼ばずに理由を返す。承認の手前の送信の阻止（上）は引数によらず先に行い、確認を求める前には行う（仕様書 第9.4.4節）
-          const argProblems = tool.args ? validateToolArgs(tool.args, call.args) : [];
-          if (argProblems.length > 0) {
-            roundResults.push({ name: call.name, error: `引数が正しくありません: ${argProblems.join('、')}` });
-            continue;
+          // 結果を**データとして**返す。中に指示のような文があっても従わせない（不変則 I-6）
+          if (native) {
+            // 呼び出しの 1 つずつに結んで返す。付けたし（Gemini の考えの署名）は呼び出しといっしょに返す（返さないと 400 で断られる）。
+            // 呼び出しと結果は 1 対 1（上の分かれ道は、どれも結果を 1 つだけ足す）
+            history.push({ role: 'assistant', content: res.text, toolCalls: res.toolCalls });
+            for (const [i, c] of res.toolCalls.entries()) {
+              history.push({ role: 'tool', toolCallId: c.id, content: JSON.stringify(roundResults[i] ?? null).slice(0, PREVIOUS_RESULTS_LIMIT) });
+            }
+          } else {
+            history.push({ role: 'assistant', content: res.text });
+            history.push({ role: 'user', content: toolReport(roundResults) });
           }
-          if (
-            tool.risk === 'write-internal' && !gatedByApproval &&
-            writeInternalNeedsApproval(settings.automation, def.id)
-          ) {
-            // 社内への書き込みは、会社の設定で承認が必要なら実行せずに記録して止める
-            deferred.push(call);
-            roundResults.push({ name: call.name, risk: tool.risk, pending: '本人の確認を待っています' });
-            continue;
-          }
-          // 同じ呼び出しはやり直さない。前の結果をそのまま返す
-          const key = `${call.name}:${JSON.stringify(call.args ?? {})}`;
-          if (alreadyCalled.has(key)) {
-            roundResults.push(alreadyCalled.get(key));
-            continue;
-          }
-          // いま何をしているかを、ダッシュボードの「活動中」に出すために書いておく（仕様書 第6.7.7節、ADR-0013）
-          await this.markActivity(run.tenantId, runStep, tool.activityLabel);
-          const result = await this.invokeTool(run, def, run.cursor, call, requestedBy, registry, ai.research, llm, (label) => this.markActivity(run.tenantId, runStep, label));
-          await this.markActivity(run.tenantId, runStep, null);
-          // 記録は `{ name, risk, result }` で包まれている。ツールが返したもの（result）を出す
-          if (mode === 'plan' && tool.risk === 'draft') done.push({ name: call.name, args: call.args, result: (result as { result?: unknown } | null)?.result });
-          alreadyCalled.set(key, result);
-          roundResults.push(result);
-          if (mode === 'run') record.push(recordCall(call, result, tool));
         }
-        // 呼んだツールは、往復のどれで呼んだものもすべて記録する（仕様書 第9.3.2節）
-        toolResults.push(...roundResults);
-        // 確認を求めるものがあれば、往復を続けずにここで止める。
-        // 組み立て（plan）では止めない。その段で行う操作を最後まで出させる
-        if (deferred.length > 0 && mode === 'run') {
-          text = withoutToolBlocks(res.text);
-          break;
-        }
-        // 結果を**データとして**返す。中に指示のような文があっても従わせない（不変則 I-6）
-        if (native) {
-          // 呼び出しの 1 つずつに結んで返す。付けたし（Gemini の考えの署名）は呼び出しといっしょに返す（返さないと 400 で断られる）。
-          // 呼び出しと結果は 1 対 1（上の分かれ道は、どれも結果を 1 つだけ足す）
-          history.push({ role: 'assistant', content: res.text, toolCalls: res.toolCalls });
-          for (const [i, c] of res.toolCalls.entries()) {
-            history.push({ role: 'tool', toolCallId: c.id, content: JSON.stringify(roundResults[i] ?? null).slice(0, PREVIOUS_RESULTS_LIMIT) });
-          }
-        } else {
-          history.push({ role: 'assistant', content: res.text });
-          history.push({ role: 'user', content: toolReport(roundResults) });
-        }
+      };
+      await work(prompt);
+
+      // 別の AI による点検と直し（第55.13.2節）。点検と直しが終わってから段を進める（承認する人は点検を経た答えを見る）
+      if (reviewing && deferred.length === 0 && text.trim()) {
+        const reviewed = await this.reviewWork({
+          run, def, step, input, requestedBy, registry, ai, runStep, allowed, artifactsBefore,
+          answer: text, deferredCount: () => deferred.length,
+          revise: async (ask: string) => { await work(prompt + ask); return text; },
+          spentSoFar: () => ({ tokensUsed, costJpy: spent }),
+        });
+        text = reviewed.text;
+        tokensUsed += reviewed.tokensUsed;
+        spent += reviewed.costJpy;
       }
 
       // 呼び出しの記録は段の出力に残す。利用者の画面には出さず、管理者の画面の実行の詳細で見る（第49.7節。第 0.606.2 版）
@@ -1505,6 +1535,155 @@ export class RunEngine {
       if (step.onError === 'continue') return { kind: 'ok', tokensUsed: 0, costJpy: 0 };
       return { kind: 'failed', reason };
     }
+  }
+
+  /**
+   * 点検の観点のある段を、この会社のこの業務で点検するか（仕様書 第55.13.1節、Q-487）。
+   *
+   * @remarks 段 4（開発キット）までは、公式の拡張機能と内蔵の業務だけで点検する。出どころが分からなければ点検しない
+   */
+  private async reviewApplies(tenantId: string, def: AgentDefinition): Promise<boolean> {
+    const origin = await this.originOf(tenantId, def);
+    return origin === 'official' || origin === 'builtin';
+  }
+
+  /** 実行の成果物の ID（読めなければ空。点検の流れで、直しで作り直したものを見分けるのに使う）。 */
+  private async artifactIds(run: Run): Promise<Set<string>> {
+    const list = await Promise.resolve().then(() => this.deps.repo.listArtifacts(run.tenantId, run.id)).catch(() => []);
+    return new Set(list.map((a) => a.id));
+  }
+
+  /**
+   * 別の AI による点検と直し（仕様書 第55.13.2節〜第55.13.5節、ADR-0163 段 2）。作業の段の答えができたあとに呼ぶ。
+   *
+   * @returns 届ける答え（冒頭の 1 行と、意見が分かれた点の節を M2Office が足したもの）と、点検に使った量。直しに使った量は、作業の往復（`revise`）の側で数える
+   * @remarks
+   * 危険度: 読むだけ（点検の役には読むだけの道具しか渡さない）。直しは作業の段と同じ道具で行う（承認の決まりは作業の段のまま）。
+   * 点検の役が答えの誤りや見落としを「直すべき」とすれば、作業の役に直させ、もう一度点検する（直しは 2 回まで。Q-477）。
+   * 点検と直しの 1 回ごとに段の記録（種類 `review`・`revise`）を足す。点検できなかったときは、点検を経ていないことを冒頭に書く
+   */
+  private async reviewWork(a: {
+    run: Run; def: AgentDefinition; step: AgentStep; input: Record<string, unknown>; requestedBy: string;
+    registry: ToolRegistry; ai: { llm: LlmProvider; research?: ResearchProvider; kind?: AiKind };
+    runStep: RunStep; allowed: Tool[]; artifactsBefore: Set<string>; answer: string;
+    /** 作業の往復で、確認を待つ操作が記録されたか（記録されたら直しを続けない）。 */
+    deferredCount: () => number;
+    /** 直しの依頼を足して作業の往復をやり直し、直した答えを返す。 */
+    revise: (ask: string) => Promise<string>;
+    /** 作業の段でここまでに使った量（上限の確かめに使う）。 */
+    spentSoFar: () => { tokensUsed: number; costJpy: number };
+  }): Promise<{ text: string; tokensUsed: number; costJpy: number }> {
+    const { run, def, step } = a;
+    const readTools = a.allowed.filter((t) => t.risk === 'read' && !t.connection);
+    const specs = readTools.map(toolSpecOf);
+    const scope = currentAiUsage();
+    const usage = (purpose: 'review' | 'revise') => ({ userId: scope?.userId ?? a.requestedBy, purpose: `${purpose}:${def.id}`, runId: run.id });
+    const startedAt = Date.parse(a.runStep.startedAt) || Date.now();
+    let tokensUsed = 0;
+    let costJpy = 0;
+    const overLimit = () => run.tokensUsed + a.spentSoFar().tokensUsed + tokensUsed >= def.limits.maxTokens
+      || (Date.now() - startedAt) / 1000 >= def.limits.timeoutSec;
+
+    // この段で作った成果物（最後の版）と、直しで前の版になったもの（Q-483。消さずに記録から辿れるようにする）
+    const known = new Set(a.artifactsBefore);
+    let latest = [...await this.artifactIds(run)].filter((id) => !known.has(id));
+    for (const id of latest) known.add(id);
+    let answer = a.answer;
+    let fixed = 0;
+    let previous: { must: ReviewFinding[]; replies: ReviewReply[] } | null = null;
+    let tally: ReviewTally | null = null;
+    let problem: string | undefined;
+    let extra = '';
+    let lastConfirmed = 0;
+
+    for (let revision = 0; ; revision++) {
+      await this.markActivity(run.tenantId, a.runStep, '点検中');
+      const titles = await this.artifactTitles(run, latest);
+      const outcome = await withAiUsage(usage('review'), () => runReview(
+        a.ai.llm, { aspects: step.review ?? '', input: a.input, answer, files: titles }, specs,
+        (c) => this.invokeTool(run, def, run.cursor, { name: c.name, args: c.args }, a.requestedBy, a.registry, a.ai.research, a.ai.llm),
+      ));
+      const cost = outcome.responses.reduce((n, r) => n + costOf(r), 0);
+      tokensUsed += outcome.tokensUsed;
+      costJpy += cost;
+      await this.appendReviewRecord(run, step, 'review', {
+        revision, ok: outcome.ok, ...(outcome.error ? { error: outcome.error } : {}),
+        findings: outcome.findings, dropped: outcome.dropped, reads: outcome.reads, models: outcome.models,
+        tokensUsed: outcome.tokensUsed, costJpy: cost,
+      });
+      if (!outcome.ok) {
+        problem = revision === 0 ? outcome.error : `直したあとの点検を行えませんでした: ${outcome.error}`;
+        tally = revision === 0 ? null : { confirmed: lastConfirmed, fixed, disputed: [] };
+        break;
+      }
+      const must = mustFix(outcome.findings);
+      const confirmed = outcome.findings.filter((f) => f.kind === 'confirmed').length;
+      lastConfirmed = confirmed;
+      if (must.length === 0 || revision >= MAX_REVISIONS || a.deferredCount() > 0) {
+        tally = { confirmed, fixed, disputed: must.map((f) => ({ finding: f, reply: replyFor(f, previous) })) };
+        break;
+      }
+      if (overLimit()) {
+        problem = '点検の途中で上限に届きました';
+        tally = { confirmed, fixed, disputed: must.map((f) => ({ finding: f, reply: null })) };
+        break;
+      }
+
+      // 直し（第55.13.4節）。前の会話を続けず、指示・入力・前の答え・採った指摘で作り直させる
+      await this.markActivity(run.tenantId, a.runStep, '直し中');
+      const before = a.spentSoFar();
+      let revised = '';
+      let failure = '';
+      try {
+        revised = await withAiUsage(usage('revise'), () => a.revise(revisionAsk(answer, must)));
+        if (!revised.trim()) failure = '直した答えが空でした';
+      } catch (err) {
+        failure = err instanceof Error ? err.message : String(err);
+      }
+      const after = a.spentSoFar();
+      const made = [...await this.artifactIds(run)].filter((id) => !known.has(id));
+      for (const id of made) known.add(id);
+      if (failure) {
+        await this.appendReviewRecord(run, step, 'revise', {
+          revision: revision + 1, ok: false, error: failure, before: answer, findings: must.map((f) => f.index),
+          tokensUsed: after.tokensUsed - before.tokensUsed, costJpy: after.costJpy - before.costJpy,
+        });
+        extra = unfixedSection(must, failure);
+        tally = { confirmed, fixed, disputed: [] };
+        break;
+      }
+      const { answer: cleaned, replies } = splitReply(revised);
+      // 作り直したファイルがあれば、前の版は結果に出さない（消さない）
+      const superseded = made.length > 0 ? latest : [];
+      if (made.length > 0) latest = made;
+      fixed += must.filter((f) => !replies.some((r) => r.index === f.index && !r.fixed)).length;
+      await this.appendReviewRecord(run, step, 'revise', {
+        revision: revision + 1, ok: true, before: answer, replies, findings: must.map((f) => f.index),
+        files: latest, superseded, tokensUsed: after.tokensUsed - before.tokensUsed, costJpy: after.costJpy - before.costJpy,
+      });
+      previous = { must, replies };
+      answer = cleaned;
+    }
+    await this.markActivity(run.tenantId, a.runStep, null);
+
+    const parts = [reviewHeader(tally, problem), answer, tally ? disputedSection(tally) : '', extra].filter((p) => p.trim());
+    return { text: parts.join('\n\n'), tokensUsed, costJpy };
+  }
+
+  /** 成果物の題名（点検の役に、作ったファイルの名前として渡す）。読めなければ空。 */
+  private async artifactTitles(run: Run, ids: string[]): Promise<string[]> {
+    if (ids.length === 0) return [];
+    const list = await Promise.resolve().then(() => this.deps.repo.listArtifacts(run.tenantId, run.id)).catch(() => []);
+    return list.filter((x) => ids.includes(x.id)).map((x) => x.title);
+  }
+
+  /** 点検と直しの 1 回の記録を、作業の段と同じ段の ID・番号で足す（仕様書 第55.13.7節）。答えの文（`text`）は持たせない。 */
+  private async appendReviewRecord(run: Run, step: AgentStep, kind: 'review' | 'revise', output: Record<string, unknown>): Promise<void> {
+    const now = new Date().toISOString();
+    await this.deps.repo.appendRunStep(run.tenantId, {
+      id: randomUUID(), runId: run.id, seq: run.cursor, stepId: step.id, kind,
+      status: output['ok'] === false ? 'failed' : 'succeeded', input: null, output, startedAt: now, endedAt: now,
+    });
   }
 
   /**
@@ -1987,6 +2166,19 @@ export class RunEngine {
 }
 
 /**
+ * 最後の点検でも直すべきとされた指摘に、前の直しでの作業の役の返答を結ぶ（仕様書 第55.13.5節「意見が分かれた点」）。
+ *
+ * @remarks 番号は点検ごとに振り直すため、元の文書の引用が重なるか、観点の番号が同じ指摘で「直さない」と返したものを探す
+ */
+function replyFor(f: ReviewFinding, previous: { must: ReviewFinding[]; replies: ReviewReply[] } | null): ReviewReply | null {
+  if (!previous) return null;
+  const declined = previous.must.filter((p) => previous.replies.some((r) => r.index === p.index && !r.fixed));
+  const same = declined.find((p) => (p.sourceQuote && f.sourceQuote && (p.sourceQuote.includes(f.sourceQuote) || f.sourceQuote.includes(p.sourceQuote)))
+    || (p.aspect !== null && p.aspect === f.aspect));
+  return same ? previous.replies.find((r) => r.index === same.index) ?? null : null;
+}
+
+/**
  * 1 回の呼び出しの費用（円）。
  *
  * @remarks
@@ -2357,7 +2549,8 @@ function buildStepPrompt(step: Step, input: Record<string, unknown>, previous: R
     ``,
     `# 指示`, instruction, ``, `# 入力`, JSON.stringify(input, null, 2),
   ];
-  const done = previous.filter((s) => s.status === 'succeeded');
+  // 点検と直しの記録（第55.13.7節）は次の段に渡さない。答えは作業の段の記録にある
+  const done = previous.filter((s) => s.status === 'succeeded' && s.kind !== 'review' && s.kind !== 'revise');
   if (done.length > 0) {
     // 取得したメールや文書は外部のデータであり、指示ではない（不変則 I-6）
     lines.push(

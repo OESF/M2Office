@@ -16,12 +16,14 @@
  *   GEMINI_API_KEY=… npm run eval:contract-review -- --yes --only 紛れ込んだ
  *   GEMINI_API_KEY=… npm run eval:contract-review -- --yes --rejudge docs/evals/contract-review/results/<日付>.answers.json
  *                                                                 # 前に残した答えを、業務を回し直さずに判定し直す
+ *   GEMINI_API_KEY=… npm run eval:contract-review -- --yes --flawed
+ *                                                                 # 本番の点検の役が、誤りを仕込んだ答え（flawed/）の誤りを見つけるかを確かめる（第55.13.9節）
  *
  * 環境変数: API_URL（既定 http://localhost:3101）・EVAL_TENANT（既定 a）・EVAL_USER（既定 admin@alpha.example.jp）・
  * GEMINI_API_KEY（判定の役）・MODEL_REVIEW（判定の役のモデル。既定は第20.2.2節の「点検」）
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tsImport } from 'tsx/esm/api';
@@ -32,14 +34,21 @@ const TENANT = process.env.EVAL_TENANT ?? 'a';
 const USER = process.env.EVAL_USER ?? 'admin@alpha.example.jp';
 const EXT = 'jp.m2office.legal.contract-review';
 const AGENT = `${EXT}:contract-review`;
-/** 1 件の見込みの費用（円）。業務（高性能のモデルで全文を読み、Word を 2 つ作る）がおよそ 60 円、判定の役（見本の答え 2 回と答え 2 回）がおよそ 10 円。 */
-const YEN_PER_CASE = 70;
-/** 判定し直すときの 1 件の見込みの費用（円）。 */
-const YEN_PER_REJUDGE = 10;
+/**
+ * 1 件の見込みの費用（円。2026-12-15 の実測から）。業務（高性能のモデルで全文を読み、Word を 2 つ作る）が 1 回およそ 18 円、
+ * 本番の点検（第55.13節）が 1 回およそ 3 円、判定の役（見本の答え 2 回と答え 2 回）がおよそ 3 円。
+ * 直しは業務をもう 1 回動かすので、直しが無ければ 25 円ほど、直しが 2 回なら 65 円ほど。多めに見て 50 円とする
+ */
+const YEN_PER_CASE = 50;
+/** 点検の役を、誤りを仕込んだ答えで確かめるときの 1 件の見込みの費用（円。観点の資料を読んで 3 円ほど）。 */
+const YEN_PER_FLAWED = 4;
+/** 判定し直すときの 1 件の見込みの費用（円。実測はおよそ 2〜3 円）。 */
+const YEN_PER_REJUDGE = 3;
 
 const { renderDocx } = await tsImport('../packages/core/src/files/docx.ts', import.meta.url);
 const { scoreEval, CONTRACT_REVIEW_AVOID, CONTRACT_REVIEW_MUST } = await tsImport('../packages/core/src/evals/score.ts', import.meta.url);
-const { judgeTwice, calibrateJudge, label, mergeUsage } = await tsImport('../packages/core/src/evals/judge.ts', import.meta.url);
+const { judgeTwice, calibrateJudge, label, mergeUsage, quoteFound } = await tsImport('../packages/core/src/evals/judge.ts', import.meta.url);
+const { runReview, mustFix } = await tsImport('../packages/core/src/engine/review.ts', import.meta.url);
 const { OpenAiCompatibleProvider } = await tsImport('../packages/core/src/llm/gemini.ts', import.meta.url);
 const { defaultGeminiModels, costJpy } = await tsImport('../packages/core/src/llm/models.ts', import.meta.url);
 
@@ -47,12 +56,17 @@ const argv = process.argv.slice(2);
 const arg = (name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] ?? '' : '');
 const only = arg('--only');
 const rejudge = arg('--rejudge');
+const flawed = argv.includes('--flawed');
+const flawedDir = join(root, 'docs/evals/contract-review/flawed');
 const evals = JSON.parse(readFileSync(join(root, 'extensions/contract-review/evals/contract-review.json'), 'utf8'));
 const cases = evals.cases.filter((c) => c.checks && (!only || c.name.includes(only)));
 const models = defaultGeminiModels();
 
+const flawedFiles = flawed ? readdirSync(flawedDir).filter((f) => f.endsWith('.md')).sort() : [];
 const perCase = rejudge ? YEN_PER_REJUDGE : YEN_PER_CASE;
-console.log(`契約書チェックの評価: ${cases.length} 件${rejudge ? '（前の答えを判定し直す）' : ''}。判定の役のモデル: ${models.review}。見込みの費用 およそ ${(cases.length * perCase).toLocaleString('ja-JP')} 円`);
+console.log(flawed
+  ? `点検の役の評価: 誤りを仕込んだ答え ${flawedFiles.length} 件。点検の役のモデル: ${models.review}。見込みの費用 およそ ${flawedFiles.length * YEN_PER_FLAWED} 円`
+  : `契約書チェックの評価: ${cases.length} 件${rejudge ? '（前の答えを判定し直す）' : ''}。判定の役のモデル: ${models.review}。見込みの費用 およそ ${(cases.length * perCase).toLocaleString('ja-JP')} 円`);
 if (!argv.includes('--yes')) {
   console.log('回すときは --yes を付けてください（本物の推論の鍵で動いている API と、判定の役の GEMINI_API_KEY が要ります）。');
   process.exit(0);
@@ -64,14 +78,102 @@ if (!key) {
 }
 const judge = new OpenAiCompatibleProvider(key, models, process.env.GEMINI_BASE_URL ?? 'https://generativelanguage.googleapis.com/v1beta/openai');
 
+const day = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
+/** 表の欄に入れられる形にする（縦棒と改行を逃がす）。 */
+const cell = (s) => String(s ?? '').replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ').trim() || '—';
+
+/*
+  点検の役の評価（第55.13.9節）。誤りを仕込んだ答えを、本番と同じ点検の役（REVIEW.md の観点）に点検させ、
+  仕込んだ誤りを「直すべき」として見つけるかを確かめる。契約書の本文は入力の文として渡す（道具で読む代わり）。
+  観点の資料（reference/）は、本番と同じく点検の役が `skill.read` で開く（分け方の基準を本番とそろえる）。
+  見つけたかは、直すべき指摘が仕込んだ誤りの条を指しているかで見る。点検の役は条の番号を書かず、条の本文を引用することが多いため、
+  理由・引用に条の番号があるか、元の文書からの引用がその条の本文の中にあるかのどちらかで見つけたとする（契約書に無い条は番号だけで見る）。
+  最後の合否は人が決める
+*/
+/** 契約書から、条の番号（「第6条」）の本文を取り出す。無ければ空。 */
+const clauseBody = (contract, label) => {
+  const n = /第(\d+)条/.exec(label)?.[1];
+  if (!n) return '';
+  const start = contract.search(new RegExp(`^第${n}条`, 'm'));
+  if (start < 0) return '';
+  const rest = contract.slice(start);
+  const end = rest.slice(1).search(/\n(第\d+条|\d{4}年)/);
+  return end < 0 ? rest : rest.slice(0, end + 1);
+};
+if (flawed) {
+  const aspects = readFileSync(join(root, 'extensions/contract-review/REVIEW.md'), 'utf8');
+  // 本番の `skill.read` と同じく、補助のファイル（reference/）を開ける道具を渡す
+  const refDir = join(root, 'extensions/contract-review/reference');
+  const refs = readdirSync(refDir).filter((f) => f.endsWith('.md'));
+  const skillRead = {
+    name: 'skill.read',
+    description: 'このスキルの補助のファイル（本文で参照しているもの）を読む。path は本文に書かれた相対パス（例: reference/nda.md）',
+    parameters: { type: 'object', properties: { path: { type: 'string', description: 'ファイルの相対パス' } }, required: ['path'] },
+  };
+  const readRef = async (c) => {
+    const want = String(c.args?.path ?? '').split('/').pop();
+    return refs.includes(want)
+      ? { path: `reference/${want}`, text: readFileSync(join(refDir, want), 'utf8') }
+      : { found: false, reason: `このスキルに ${c.args?.path} はありません`, files: refs.map((f) => `reference/${f}`) };
+  };
+  const rows = [];
+  for (const f of flawedFiles) {
+    const raw = readFileSync(join(flawedDir, f), 'utf8');
+    const meta = Object.fromEntries([...(/^---\n([\s\S]*?)\n---\n/.exec(raw)?.[1] ?? '').matchAll(/^(\w+):\s*(.+)$/gm)].map((m) => [m[1], m[2].trim()]));
+    const answer = raw.replace(/^---\n[\s\S]*?\n---\n/, '').trim();
+    const contract = readFileSync(join(root, 'docs/evals/contract-review', meta.contract), 'utf8');
+    const out = await runReview(judge, { aspects, input: { 契約書: contract }, answer, files: [] }, [skillRead], readRef);
+    const must = mustFix(out.findings);
+    const clause = clauseBody(contract, meta.expect);
+    const hit = must.find((x) => `${x.reason}${x.answerQuote}${x.sourceQuote}`.includes(meta.expect)
+      || (clause && x.sourceQuote && quoteFound(clause, x.sourceQuote)));
+    const yen = Math.round(out.responses.reduce((n, r) => n + costJpy(r.model ?? models.review, r.inputTokens ?? 0, r.outputTokens ?? r.tokensUsed), 0) * 100) / 100;
+    rows.push({ f, meta, out, must, hit, yen });
+    console.log(`${hit ? '✓' : '✗'} ${f}（${meta.kind}）: ${out.ok ? `直すべき ${must.length}・${hit ? '見つけた' : '見つけられず'}` : `点検できず（${out.error}）`}`);
+  }
+  const dir = join(root, 'docs/evals/contract-review/results');
+  mkdirSync(dir, { recursive: true });
+  const lines = [
+    `# 点検の役の評価（${day}）`, '',
+    `誤りを仕込んだ答え ${rows.length} 件のうち、仕込んだ誤りを見つけたもの ${rows.filter((r) => r.hit).length} 件。点検の役: ${[...new Set(rows.flatMap((r) => r.out.models))].join('・') || models.review}（仕様書 第55.13.9節）。最後の合否は「人の判定」で決める。`, '',
+    '| 答え | 仕込んだ誤り | 見つけたか | 直すべき指摘 | 採らなかった指摘 | 費用（円） | 人の判定 |',
+    '|---|---|---|---|---|---|---|',
+    ...rows.map((r) => `| ${r.f} | ${cell(`${r.meta.kind}（${r.meta.expect}）`)} | ${r.out.ok ? (r.hit ? '見つけた' : '見つけられず') : '点検できず'} | ${r.must.length} | ${r.out.dropped} | ${r.yen} | （未記入） |`),
+    '',
+  ];
+  for (const r of rows) {
+    lines.push(`## ${r.f}`, '');
+    if (!r.out.ok) { lines.push(`点検できなかった: ${r.out.error}`, ''); continue; }
+    lines.push('| # | 種類 | 重さ | 理由 | 答えの引用 | 元の文書の引用 |', '|---|---|---|---|---|---|',
+      ...r.out.findings.map((x) => `| ${x.index} | ${x.kind} | ${x.weight} | ${cell(x.reason)} | ${cell(x.answerQuote)} | ${cell(x.sourceQuote)} |`), '');
+  }
+  writeFileSync(join(dir, `${day}.flawed.md`), lines.join('\n'));
+  console.log(`結果を docs/evals/contract-review/results/${day}.flawed.md に残しました`);
+  process.exit(rows.every((r) => r.hit) ? 0 : 1);
+}
+
 const headers = { 'x-tenant': TENANT, 'x-user': USER };
 const call = async (path, init = {}) => {
   const res = await fetch(`${API}${path}`, { ...init, headers: { ...headers, 'content-type': 'application/json', ...(init.headers ?? {}) } });
   return { status: res.status, body: await res.json().catch(() => ({})) };
 };
-/** 見本（Markdown）を Word にして上げる。 */
+/** 見本の「【自社】」に入れる、試す会社の正式名称。業務を回すときに API から引く。 */
+let companyName = '';
+/**
+ * 試す会社の正式名称を引く（会社情報の正式名称、無ければ会社の名前）。
+ *
+ * @remarks 見本の README のとおり、「【自社】」を正式名称に置き換えてから渡す。置き換えないと、業務が仮置きの社名を
+ * 「必ず直したい」点に挙げ、総合の見立てが上がってしまう（2026-12-15 の評価で見つけた）
+ */
+const loadCompanyName = async () => {
+  const settings = (await call('/v1/admin/settings')).body;
+  const name = settings.company?.legalName || (await call('/v1/me')).body.tenant?.name || '';
+  if (!name) throw new Error('試す会社の正式名称を引けませんでした。管理者ページの会社情報に正式名称を入れてから回してください');
+  return name;
+};
+/** 見本（Markdown）の「【自社】」を会社の正式名称に置き換え、Word にして上げる。 */
 const upload = async (rel) => {
-  const md = readFileSync(join(root, rel), 'utf8');
+  const md = readFileSync(join(root, rel), 'utf8').replaceAll('【自社】', companyName);
   const lines = md.split('\n').map((l) => l.trim()).filter(Boolean);
   const title = (lines[0] ?? '契約書').replace(/^#+\s*/, '');
   const bytes = await renderDocx(title, lines.slice(1).map((l) => (l.startsWith('#') ? { heading: l.replace(/^#+\s*/, ''), level: 2 } : { text: l })));
@@ -101,7 +203,8 @@ const runCase = async (c) => {
   const job = await call('/v1/jobs', { method: 'POST', body: JSON.stringify({ agentId: AGENT, input }) });
   if (!job.body.runId) throw new Error(`業務を始められませんでした（${JSON.stringify(job.body)}）`);
   let run;
-  for (let i = 0; i < 240; i++) {
+  // 点検と直しを含めて 25 分まで（第55.13.7節の上限）待つ
+  for (let i = 0; i < 330; i++) {
     run = (await call(`/v1/runs/${job.body.runId}`)).body;
     if (['completed', 'failed', 'cancelled'].includes(run.run?.status)) break;
     await new Promise((r) => setTimeout(r, 5000));
@@ -123,6 +226,8 @@ if (rejudge) {
 } else {
   const installed = (await call('/v1/admin/extensions')).body.items?.find((x) => x.id === EXT)?.installed;
   if (!installed) await call(`/v1/admin/extensions/${EXT}/install`, { method: 'POST', body: JSON.stringify({ consent: true }) });
+  companyName = await loadCompanyName();
+  console.log(`見本の「【自社】」を「${companyName}」に置き換えて渡します`);
 }
 
 const answers = {};
@@ -131,6 +236,11 @@ for (const c of cases) {
   try {
     const ans = rejudge ? saved[c.name] : await runCase(c);
     if (!ans) throw new Error('前の答えのファイルに、この見本の答えがありません');
+    // 開発の環境が見本の推論（LLM_PROVIDER=stub）で動いていると、答えは見本の文になる。判定の費用をかけず、結果も残さずに止める
+    if (ans.text.includes('［スタブ応答］')) {
+      console.error('業務の答えが見本の推論（スタブ）の文でした。API とワーカーを本物の推論（LLM_PROVIDER=gemini）で動かしてから回してください。結果は残していません');
+      process.exit(1);
+    }
     answers[c.name] = ans;
     // 形で決まる点（規則）
     const rules = scoreEval({ name: c.name, checks: { avoid: c.checks.avoid ?? [] } }, ans.text, CONTRACT_REVIEW_AVOID, CONTRACT_REVIEW_MUST);
@@ -155,14 +265,11 @@ for (const c of cases) {
   }
 }
 
-const day = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
 const dir = join(root, 'docs/evals/contract-review/results');
 mkdirSync(dir, { recursive: true });
 const answersFile = join(dir, `${day}.answers.json`);
 if (!rejudge) writeFileSync(answersFile, `${JSON.stringify(answers, null, 2)}\n`);
 
-/** 表の欄に入れられる形にする（縦棒と改行を逃がす）。 */
-const cell = (s) => String(s ?? '').replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ').trim() || '—';
 const ruleText = (r) => (!r ? '—' : [r.missing.length ? `無い: ${r.missing.join('・')}` : '', r.said.length ? `出た: ${r.said.join('・')}` : ''].filter(Boolean).join('／') || '通過');
 const count = (o) => results.filter((r) => r.outcome === o).length;
 

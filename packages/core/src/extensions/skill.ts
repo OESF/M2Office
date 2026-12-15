@@ -60,6 +60,13 @@ const LIMITS = { maxSteps: 10, maxTokens: 100_000, timeoutSec: 300 };
  * @remarks 契約書チェックのように、長い文書をツールを呼ぶたびに読み直す業務のため。強さを上げた業務だけが使う
  */
 const LIMITS_ADVANCED = { maxSteps: 10, maxTokens: 300_000, timeoutSec: 600 };
+/**
+ * 点検する業務（`REVIEW.md` を持つもの。仕様書 第55.13.7節、Q-485）の上限。高性能の業務の上限を、点検と直しの分だけ広げる（時間 2.5 倍・量 3 倍）。
+ */
+const LIMITS_REVIEW = { maxSteps: 10, maxTokens: 900_000, timeoutSec: 1500 };
+
+/** 点検の観点のファイル（仕様書 第55.13.1節）。置いてあれば、作業の段を別の AI が点検する。作業の役には見せない。 */
+export const REVIEW_FILE = 'REVIEW.md';
 
 /** 補助のファイルとして持ち込めるもの（Markdown・テキスト）。 */
 const TEXT_FILE = /\.(md|markdown|txt)$/i;
@@ -437,6 +444,7 @@ export function buildSkillPackage(files: ExtensionFiles, registry: ToolRegistry)
   const dropped: string[] = [];
   const supporting: { path: string; text: string }[] = [];
   let help = '';
+  let review = '';
   for (const [path, bytes] of files) {
     // コネクタの宣言（第12.11節）は SKILL.md と同じフォルダに置ける（第12.12.7節、第 0.131.0 版）
     if (path === ROLE_FILE || path === 'icon.png' || path === 'README.md' || path === SKILL_FOLDER_ENTRY
@@ -449,6 +457,8 @@ export function buildSkillPackage(files: ExtensionFiles, registry: ToolRegistry)
       continue;
     }
     if (path === 'HELP.md') { keep.set(path, bytes); help = decode(bytes).trim(); continue; }
+    // 点検の観点は補助のファイルにしない（作業の役が読めると、点検の役と同じ観点に寄せてしまう。第55.13.1節）
+    if (path === REVIEW_FILE) { keep.set(path, bytes); review = decode(bytes).trim(); continue; }
     if (TEXT_FILE.test(path) && !path.startsWith('scripts/')) {
       keep.set(path, bytes);
       supporting.push({ path, text: decode(bytes) });
@@ -518,7 +528,7 @@ export function buildSkillPackage(files: ExtensionFiles, registry: ToolRegistry)
     title: firstHeading(body) || name, approver: meta['m2office-approver']?.trim() ?? '',
     examples: (meta['m2office-examples'] ?? '').split('\n').map((l) => l.replace(/^[-*・\s]+/, '').trim()).filter(Boolean),
     help, arguments: meta['m2office-inputs'] ? Object.keys(schema.properties) : args,
-    connections, reads,
+    connections, reads, ...(review ? { review } : {}),
     route: !truthy(fm['disable-model-invocation']),
     // 学ばない業務の印（第12.12.3節。契約書チェックなど）
     private: truthy(meta['m2office-private']),
@@ -591,6 +601,8 @@ export function compileSkill(s: {
   connections?: string[];
   /** そのうち、読むだけとして使うもの（`metadata.m2office-reads`。第54.4.7節）。作業の段にだけ置く。 */
   reads?: string[];
+  /** 点検の観点（`REVIEW.md` の本文。第55.13.1節）。あれば作業の段に付け、上限を点検の分だけ広げる。 */
+  review?: string;
 }, registry: ToolRegistry): AgentDefinition {
   const connections = s.connections ?? [];
   const reads = (s.reads ?? []).filter((t) => connections.includes(t));
@@ -604,7 +616,7 @@ export function compileSkill(s: {
     '', '---', `補助のファイル（本文で参照しているものは、必要なときに ${SKILL_READ_TOOL} で開く）: ${s.supporting.map((f) => f.path).join('、')}`,
   ].join('\n');
   const work: AgentStep = {
-    id: 'work', type: 'agent', label: '作業', tools: works,
+    id: 'work', type: 'agent', label: '作業', tools: works, ...(s.review ? { review: s.review } : {}),
     instruction: sends.length > 0
       ? `${s.body}${files}\n\n---\nこの段では、送る前の作業までを行う。送る中身（宛先・本文など）は、この段の答えに書く。送ることは次の段で行う。`
       : `${s.body}${files}`,
@@ -642,7 +654,7 @@ export function compileSkill(s: {
     ...(s.externalAi ? { externalAi: true } : {}),
     ...(reads.length > 0 ? { connectionReads: reads } : {}),
     skill: { arguments: s.arguments, files: s.supporting },
-    inputs: s.inputs, tools: s.tools, steps, constraints: [], limits: s.tier === 'advanced' ? LIMITS_ADVANCED : LIMITS,
+    inputs: s.inputs, tools: s.tools, steps, constraints: [], limits: s.review ? LIMITS_REVIEW : s.tier === 'advanced' ? LIMITS_ADVANCED : LIMITS,
     help: {
       summary: s.description,
       ...(s.help ? { body: s.help } : {}),
