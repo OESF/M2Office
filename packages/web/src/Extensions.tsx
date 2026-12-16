@@ -90,7 +90,7 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, pa
     if (communityFocus && community) document.getElementById(`community-${communityFocus}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }, [community]);
   useEffect(() => {
-    // 知らせから開いたとき（?focus=…）、確かめて入れるものなら同意の画面を開く（仕様書 第50.19.5節）
+    // 知らせから開いたとき（?focus=…）、未導入のものなら同意の画面を開く（仕様書 第50.19.5節）
     const wanted = focus ?? new URLSearchParams(location.search).get('focus');
     void load().then((list) => {
       const hit = list?.find((x) => x.id === wanted);
@@ -222,7 +222,7 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, pa
               <div className="card ext-card" key={x.id}>
                 <Title item={x} />
                 <p className="small">{x.description}</p>
-                <button className="btn small" onClick={() => setConsenting(x.id)}>内容を確認して入れる</button>
+                <button className="btn small" onClick={() => setConsenting(x.id)}>内容を確認して導入する</button>
               </div>
             ))}
           </div>
@@ -392,7 +392,7 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, pa
         </>
       )}
 
-      {/* 導入済み（第6.6.5節）: 確かめて入れるもの・入れたクルー */}
+      {/* 導入済み（第6.6.5節）: 未導入のもの・入れたクルー */}
       {!adding && (
         <>
           {sharing && (
@@ -414,14 +414,23 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, pa
 
           {waiting.length > 0 && (
             <section className="ext-add">
-              <h2>確かめて入れるもの</h2>
+              <h2>未導入</h2>
               <div className="ext-grid">
                 {waiting.map((x) => (
                   <Fragment key={x.id}>
                     <div className="card ext-card">
                       <Title item={x} />
                       <p className="small">{x.description}</p>
-                      <button className="btn small" disabled={consenting === x.id} onClick={() => setConsenting(x.id)}>使う道具を見て入れる</button>
+                      <div className="row">
+                        <button className="btn small" disabled={consenting === x.id} onClick={() => setConsenting(x.id)}>内容を確認して導入する</button>
+                        {/* 要らなくなった取り込み・作りかけを消す（取り込んだファイルも消える） */}
+                        <button className="link danger" disabled={busy} onClick={() => {
+                          if (confirm(`「${x.name}」を削除しますか。取り込んだファイルも消えます。`)) {
+                            if (consenting === x.id) setConsenting(null);
+                            void act(() => api.admin.uninstallExtension(x.id), `「${x.name}」を削除しました`);
+                          }
+                        }}>削除</button>
+                      </div>
                     </div>
                     {consenting === x.id && <div className="ext-grid-full">{consentPanel}</div>}
                   </Fragment>
@@ -841,7 +850,7 @@ function CrewEditor({ id, onClose, onSaved }: { id: string; onClose: () => void;
         setChecked({ version: r.version, removed: r.removed });
       } else {
         const r = await api.extensionApps.saveFiles(id, data.version, payload, removed);
-        onSaved(r.summary, [...r.changes, ...(r.pending.length > 0 ? [`社外へ送る道具（${r.pending.join('・')}）を使うので、使う道具を見て入れてください`] : [])]);
+        onSaved(r.summary, [...r.changes, ...(r.pending.length > 0 ? [`社外へ送る道具（${r.pending.join('・')}）を使うので、内容を確認して導入してください`] : [])]);
       }
     } catch (e) {
       setChecked(null);

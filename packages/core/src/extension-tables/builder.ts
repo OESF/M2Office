@@ -1151,7 +1151,7 @@ export class ExtensionBuilder {
     if (opts.notify) {
       await this.deps.repo.createNotification({
         id: randomUUID(), tenantId, userId: who.userId, kind: 'extension', title: `「${entry.pkg.manifest.name}」を M2Office の道具に当て直しました`,
-        body: [done.d.summary, '', ...changes.map((c) => `- ${c}`), '', installed ? '' : '使う道具を見て入れてください。', `[クルーを開く](/admin/crews?focus=${encodeURIComponent(extensionId)})`].filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n'),
+        body: [done.d.summary, '', ...changes.map((c) => `- ${c}`), '', installed ? '' : '内容を確認して導入してください。', `[クルーを開く](/admin/crews?focus=${encodeURIComponent(extensionId)})`].filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n'),
         runId: null, readAt: null, createdAt: new Date().toISOString(),
       });
     }
@@ -1910,8 +1910,8 @@ export class ExtensionBuilder {
     const name = pkg.manifest.name.replace(/[\[\]]/g, '');
     for (const u of users.filter((x) => x.status === 'active' && x.roles.includes('admin') && x.id !== who.userId)) {
       await this.deps.repo.createNotification({
-        id: randomUUID(), tenantId, userId: u.id, kind: 'extension', title: `「${name}」を確かめて入れてください`,
-        body: `${by ? `${by}さんが` : ''}作ったクルー「${name}」は、社外へ送る道具（${tools.join('・')}）を使います。送る前には業務の中で承認を通ります。使う道具を見て入れてください。\n\n[クルーを開く](/admin/crews?focus=${encodeURIComponent(pkg.manifest.id)})`,
+        id: randomUUID(), tenantId, userId: u.id, kind: 'extension', title: `「${name}」を確認して導入してください`,
+        body: `${by ? `${by}さんが` : ''}作ったクルー「${name}」は、社外へ送る道具（${tools.join('・')}）を使います。送る前には業務の中で承認を通ります。内容を確認して導入してください。\n\n[クルーを開く](/admin/crews?focus=${encodeURIComponent(pkg.manifest.id)})`,
         runId: null, readAt: null, createdAt: now,
       });
     }
