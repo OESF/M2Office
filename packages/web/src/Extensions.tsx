@@ -12,6 +12,7 @@
  */
 
 import { copyText } from './clipboard.js';
+import { currentText, editPayload } from './crew-editor.js';
 import { Fragment, useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { adminPath } from './route.js';
 import { JinglePlayer } from './signage-audio.js';
@@ -788,12 +789,10 @@ function CrewEditor({ id, onClose, onSaved }: { id: string; onClose: () => void;
       </section>
     );
   }
-  const original = (path: string) => data.files.find((f) => f.path === path)?.text ?? '';
-  const changed = Object.fromEntries(Object.entries(edits).filter(([p, t]) => !(p in added) && t !== original(p) && !removed.includes(p)));
-  const payload = { ...changed, ...Object.fromEntries(Object.keys(added).map((p) => [p, edits[p] ?? added[p]!])) };
-  const dirty = Object.keys(payload).length + removed.length > 0;
+  const state = { files: data.files, edits, added, removed };
+  const { files: payload, changed, dirty } = editPayload(state);
   const paths = [...data.files.map((f) => f.path), ...Object.keys(added)];
-  const textOf = (path: string): string | null => (path in added ? edits[path] ?? added[path]! : data.files.find((f) => f.path === path)?.text ?? null);
+  const textOf = (path: string) => currentText(state, path);
   const touch = () => setChecked(null);
 
   // 書き始めの中身に使う、いまの表と業務（直しかけの中身を読む）
