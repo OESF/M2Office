@@ -146,12 +146,12 @@ npm run eval:knowledge-search    # 知識の意味の検索の評価（本物の
 | スライドの作成（見本） | [extensions/research-slides](../extensions/research-slides/) | 公式の「スライドの作成」と同じ動きを SKILL.md で書いた見本 |
 | 契約書チェック | [extensions/contract-review](../extensions/contract-review/) | 契約書を読み、注意したい点・修正の案・交渉の進め方の案をまとめる公式の拡張機能（仕様書 第28章）。前の版を渡せば、相手の修正版で変わったところを挙げる。観点の補助資料と学ばない業務の印を使う |
 | 週報の下書き | [examples/extensions/weekly-report](../examples/extensions/weekly-report/) | 予定と ToDo から週報を下書きする。ファイルにして取り込む自社専用の例 |
-| 予約の受付 | [examples/extensions/reservation-desk](../examples/extensions/reservation-desk/) | 表・決まり・時刻とフォームの入口・箱に入れた画面・会社ごとの設定・評価のケースをひととおり使う全部入りの見本（開発者マニュアル 第10章） |
+| 予約の受付 | [examples/extensions/reservation-desk](../examples/extensions/reservation-desk/) | 表・決まり・時刻とフォームの入口・箱に入れた画面・会社ごとの設定・評価のケースをひととおり使う全部入りの見本（開発者マニュアル 第11章） |
 
 ```bash
 npm run ext:validate                                # 拡張機能を検証する
 npm run ext:catalog -- ../community                 # コミュニティの目録と載せたフォルダを確かめる（仕様書 第54.7.2節）
-npm run ext:new -- ../my-ext/visitor-desk           # 拡張機能の書き始めのフォルダを作る（開発者マニュアル 第10章）
+npm run ext:new -- ../my-ext/visitor-desk           # 拡張機能の書き始めのフォルダを作る（開発者マニュアル 第11章）
 npm run ext:try -- ../my-ext/visitor-desk --watch   # 手元の見本の会社に入れ、直すたびに取り込み直す（--yes で評価のケースを流す）
 npm run ext:pack examples/extensions/weekly-report  # 持ち運べるファイル（.m2ext）を作る
 ```

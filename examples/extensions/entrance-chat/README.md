@@ -1,6 +1,6 @@
 # 備品の申請 ― Chat の窓口の入口の見本
 
-Chat のスペースでアプリに言及された頼みで業務を始める、**Chat の窓口の入口**の見本です（開発者マニュアル 第5.9節）。
+Chat のスペースでアプリに言及された頼みで業務を始める、**Chat の窓口の入口**の見本です（開発者マニュアル 第8.9節）。
 
 | ファイル | 中身 |
 |---|---|
@@ -20,5 +20,5 @@ Chat のスペースでアプリに言及された頼みで業務を始める、
 
 ```bash
 npm run ext:validate examples/extensions/entrance-chat
-npm run ext:try examples/extensions/entrance-chat        # 手元の開発サーバーの見本の会社に入れる（開発者マニュアル 第10章）
+npm run ext:try examples/extensions/entrance-chat        # 手元の開発サーバーの見本の会社に入れる（開発者マニュアル 第11章）
 ```

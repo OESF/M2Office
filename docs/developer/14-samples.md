@@ -1,8 +1,8 @@
-# 12. 見本の案内
+# 14. 見本の案内
 
-見本は、**何を見せるための見本か**で選んでください。どれもリポジトリの中にあり、`npm run ext:try <フォルダ>` で手元の開発サーバーに入れて動かせます（第10章）。
+見本は、**何を見せるための見本か**で選んでください。どれもリポジトリの中にあり、`npm run ext:try <フォルダ>` で手元の開発サーバーに入れて動かせます（第11章）。
 
-## 12.1 どれから読むか
+## 14.1 どれから読むか
 
 | 知りたいこと | 読む見本 |
 |---|---|
@@ -11,7 +11,7 @@
 | 長い文書を、資料を見ながら確かめる | 契約書チェック |
 | 本体の業務と同じ動きを、ロールで書く | スライドの作成（見本） |
 | 外のサービス（MCP サーバ）につなぐ | リポジトリ調査（DeepWiki） |
-| 表で記録を持ち、知らせる（第14章） | 台帳のひな形（7 つ） |
+| 表で記録を持ち、知らせる（第9章） | 台帳のひな形（7 つ） |
 | メールの窓口で社外の人を受ける | 問い合わせの窓口係 |
 | 表・決まり・入口・画面・設定をひととおり | 予約の受付（全部入り） |
 | 式で書けない計算 | 色の計算 |
@@ -20,18 +20,18 @@
 | 自分で MCP サーバを作ってつなぐ | 部品の在庫と、見本の MCP サーバ |
 | 公開されているスキルをロールに移す | 議事録の作成（移す前と後） |
 
-## 12.2 公式のクルー（`extensions/`）
+## 14.2 公式のクルー（`extensions/`）
 
 運営が作り、管理者ページの「クルー」の「配布元から追加」に「公式」の印で並ぶものです。
 
 | 見本 | 置き場所 | 何を見せるか | 読みどころ |
 |---|---|---|---|
-| あいさつ | [extensions/hello-world](../../extensions/hello-world/) | いちばん小さいクルー（第2章） | `ROLE.md` の前書き（`name`・`description`・`allowed-tools: ""`・`metadata`）と、`HELP.md`・`evals/hello.json` の最小の形 |
-| リポジトリ調査（DeepWiki） | [extensions/deepwiki-research](../../extensions/deepwiki-research/) | コネクタを同梱するクルー（第7章） | `connectors/deepwiki.json` の宣言と、`allowed-tools` の `deepwiki.<道具>` の書き方。接続先に送られるものの説明 |
-| スライドの作成（見本） | [extensions/research-slides](../../extensions/research-slides/) | 本体の業務と同じ動きをロールで書く（第4.5節） | 調べもの（`web.research`）からスライドの下書きまでの道具のつなぎ方 |
+| あいさつ | [extensions/hello-world](../../extensions/hello-world/) | いちばん小さいクルー（第3章） | `ROLE.md` の前書き（`name`・`description`・`allowed-tools: ""`・`metadata`）と、`HELP.md`・`evals/hello.json` の最小の形 |
+| リポジトリ調査（DeepWiki） | [extensions/deepwiki-research](../../extensions/deepwiki-research/) | コネクタを同梱するクルー（第10章） | `connectors/deepwiki.json` の宣言と、`allowed-tools` の `deepwiki.<道具>` の書き方。接続先に送られるものの説明 |
+| スライドの作成（見本） | [extensions/research-slides](../../extensions/research-slides/) | 本体の業務と同じ動きをロールで書く（第6.5節） | 調べもの（`web.research`）からスライドの下書きまでの道具のつなぎ方 |
 | 契約書チェック | [extensions/contract-review](../../extensions/contract-review/) | 長い文書を、補助の資料を見ながら確かめる | `reference/` に契約の種類ごとの観点を分け、本文から参照する。`effort` で強い推論を使い、`metadata.m2office-private` で秘書の記憶に入れない |
 
-## 12.3 台帳のひな形（`extensions/templates/`）
+## 14.3 台帳のひな形（`extensions/templates/`）
 
 秘書に「〇〇を管理したい」と頼んだとき、AI が出発点にするクルーです。管理者は「配布元から追加」の「ひな形」でコピーして入れられます（[一覧と決まり](../../extensions/templates/README.md)）。
 ひな形を 1 つずつ開いて、ファイルの全文・AI が受け取るもの・入れたときのデータ・改造の例を解説したものが、[クルー開発ガイド](../crew-guide/README.md)です。
@@ -44,21 +44,21 @@
 | 研修と資格の記録 | つながりの無い 2 つの表と、資格の期限切れが近いものを知らせる決まり（`rules/expiring.json`）。研修の時間は小数の桁（`decimals`）を持ち、人ごとに合計できる |
 | 案件ごとのチェックリスト | 親と子の表（案件 → やること）と、案件の名前を入れたやることの期限の知らせ（`rules/due-soon.json`） |
 | 訪問先の台帳 | 場所の項目（地図に出す）と、訪問の記録。次に訪ねる日は、訪問ごとではなく訪問先に 1 つ持つ |
-| 問い合わせの窓口係 | 表を持たず、メールの窓口（`triggers/inbox.json`、`"external": true`）だけで社外の人を受ける（第5.8.1節）。道具は問い合わせの記録のものだけで、要るものは問い合わせの記録だけ |
+| 問い合わせの窓口係 | 表を持たず、メールの窓口（`triggers/inbox.json`、`"external": true`）だけで社外の人を受ける（第8.8.1節）。道具は問い合わせの記録のものだけで、要るものは問い合わせの記録だけ |
 
-## 12.4 開発の見本（`examples/extensions/`）
+## 14.4 開発の見本（`examples/extensions/`）
 
 配布元には並ばず、ファイルにして取り込むか、`ext:try` で試すための見本です。
 
 | 見本 | 置き場所 | 何を見せるか | 読みどころ |
 |---|---|---|---|
-| 週報の下書き | [examples/extensions/weekly-report](../../examples/extensions/weekly-report/) | 内蔵の道具を組み合わせた実務の業務（第6章） | 予定・メール・ToDo を読む道具を並べ、下書きを作るところで止める。社外には送らない |
-| 予約の受付（全部入り） | [examples/extensions/reservation-desk](../../examples/extensions/reservation-desk/) | クルーが持てるものをひととおり（第10.6節） | 表（`tables/`）・決まり（`rules/`）・朝の時刻の入口とフォームの入口（`triggers/`）・箱に入れた週の画面（`views/`）・会社ごとの設定（`settings.json`）・評価のケース |
-| 色の計算 | [examples/extensions/color-lab](../../examples/extensions/color-lab/) | 式で書けない計算を、閉じた箱で動かす（第14.7節） | `calc/*.json`（宣言と、答えの分かっている見本）と `calc/*.js`（`calculate(input, data)`）。見本の答えの出どころを書く |
+| 週報の下書き | [examples/extensions/weekly-report](../../examples/extensions/weekly-report/) | 内蔵の道具を組み合わせた実務の業務（第12章） | 予定・メール・ToDo を読む道具を並べ、下書きを作るところで止める。社外には送らない |
+| 予約の受付（全部入り） | [examples/extensions/reservation-desk](../../examples/extensions/reservation-desk/) | クルーが持てるものをひととおり（第11.6節） | 表（`tables/`）・決まり（`rules/`）・朝の時刻の入口とフォームの入口（`triggers/`）・箱に入れた週の画面（`views/`）・会社ごとの設定（`settings.json`）・評価のケース |
+| 色の計算 | [examples/extensions/color-lab](../../examples/extensions/color-lab/) | 式で書けない計算を、閉じた箱で動かす（第9.7節） | `calc/*.json`（宣言と、答えの分かっている見本）と `calc/*.js`（`calculate(input, data)`）。見本の答えの出どころを書く |
 
 ### 入口の見本
 
-1 つの入口だけを持つ、小さなクルーです。入口の書き方は第5.7節〜第5.11節にあります。
+1 つの入口だけを持つ、小さなクルーです。入口の書き方は第8.7節〜第8.11節にあります。
 
 | 見本 | 置き場所 | 入口 | 読みどころ |
 |---|---|---|---|
@@ -70,7 +70,7 @@
 
 ### 業種の見本
 
-業種の業務を、表・決まり・画面でひととおり書いたものです。書き方は第14章にあります。医療の業務は M2Office では扱いません。
+業種の業務を、表・決まり・画面でひととおり書いたものです。書き方は第9章にあります。医療の業務は M2Office では扱いません。
 
 | 見本 | 置き場所 | 読みどころ |
 |---|---|---|
@@ -78,18 +78,18 @@
 | 注文と制作（クラフトの工房） | [craft-orders](../../examples/extensions/craft-orders/) | 基準のデータ（品目の CSV と出どころ・権利）から選択肢を作り、`lookup` で金額と仕上がりの予定を計算する。かんばんと月ごとのグラフ |
 | 生徒と出欠（学校・教室） | [school-attendance](../../examples/extensions/school-attendance/) | 会員証のバーコードを読むスマホのページ（「出席」「遅刻」のボタン）・欠席のときだけ担任のグループに知らせる条件つきの決まり |
 
-## 12.5 見本を自分のクルーの出発点にする
+## 14.5 見本を自分のクルーの出発点にする
 
 ```bash
-npm run ext:new my-crew                 # 小さな形から書き始める（第10.1節）
+npm run ext:new my-crew                 # 小さな形から書き始める（第11.1節）
 cp -R examples/extensions/reservation-desk my-desk   # 見本をコピーして書き換える
 ```
 
 コピーしたときは、`ROLE.md` の `metadata.m2office-id` を自分の ID（逆ドメイン名）に変えてください。同じ ID のままでは、元の見本と区別できません。
 
-## 12.6 公開スキルをロールに移す例（`examples/skill-migration/`）
+## 14.6 公開スキルをロールに移す例（`examples/skill-migration/`）
 
-一般のスキルの形で書いた「議事録の作成」（`original/`。`Read`・`Write`・`Bash` とプログラム）と、それを M2Office のロールに移したもの（`migrated/`。ドライブ・文書・ToDo の道具）を並べています（第11章）。
+一般のスキルの形で書いた「議事録の作成」（`original/`。`Read`・`Write`・`Bash` とプログラム）と、それを M2Office のロールに移したもの（`migrated/`。ドライブ・文書・ToDo の道具）を並べています（第5章）。
 
 - [README](../../examples/skill-migration/README.md) に、そのまま取り込んだときに出る注意と、**何をどう置き換えたか**の表があります
 - 手元のファイルの読み書きはドライブと文書の道具に、プログラムでの整えは本文の指示に、置き換えています
@@ -97,7 +97,7 @@ cp -R examples/extensions/reservation-desk my-desk   # 見本をコピーして�
 
 公開されているスキル（Anthropic の `internal-comms`）を取り込み、表・時刻の入口・会社ごとの設定・承認の段を持つクルーに書き直した見本は、[`examples/public-skill-to-crew/`](../../examples/public-skill-to-crew/README.md) にあります。進め方は[クルー開発ガイド 第 9 章](../crew-guide/09-public-skill.md)です。
 
-## 12.7 MCP サーバとコネクタの見本（`examples/mcp-servers/`）
+## 14.7 MCP サーバとコネクタの見本（`examples/mcp-servers/`）
 
 | 見本 | 置き場所 | 読みどころ |
 |---|---|---|

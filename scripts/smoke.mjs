@@ -653,21 +653,23 @@ console.log('\n■ 16. 個人設定');
   await put('notifications', { kinds: { brief: false, run: true, approval: true, failure: true }, quietHours: null });
   const { body: sched } = await call('a', '/v1/schedules', {}, 'member');
   const brief = sched.items.find((x) => x.agentId === 'weekly-brief');
-  const { body: before } = await call('a', '/v1/notifications', {}, 'member');
   // 呼び出した後に始まった実行だけを待つ（直前の第 11 節の実行を、終わったものと取り違えないため）
   const triggeredAt = Date.now() - 1000;
   await call('a', `/v1/schedules/${brief.id}/trigger`, { method: 'POST' }, 'member');
-  const deadline = Date.now() + 40000;
-  let done = false;
+  // ワーカーは定時実行を 15 秒ごとに見回り、ほかの節の業務も並んでいるため、始まるまで待つ時間を長めにとる
+  const deadline = Date.now() + 90000;
+  let done = null;
   while (Date.now() < deadline && !done) {
     const { body: j } = await call('a', '/v1/jobs', {}, 'member');
     const latest = j.items.find((i) => i.job.agentId === 'weekly-brief');
-    done = latest && Date.parse(latest.run.startedAt) >= triggeredAt && latest.run.status === 'completed';
-    if (!done) await sleep(1000);
+    if (latest && Date.parse(latest.run.startedAt) >= triggeredAt && latest.run.status === 'completed') done = latest.run;
+    else await sleep(1000);
   }
+  // 一覧には件数の上限があるため、件数ではなく「その実行の通知」があるかで判定する（第 11 節と同じ）
   const { body: after } = await call('a', '/v1/notifications', {}, 'member');
-  done && after.items.length === before.items.length
-    ? ok('受け取らないと決めた種類の通知は届かない') : ng('設定に反して届いた、または実行が終わらない');
+  const leaked = done && (after.items ?? []).some((n) => n.runId === done.id);
+  !done ? ng('週次ブリーフの実行が終わらない')
+    : !leaked ? ok('受け取らないと決めた種類の通知は届かない') : ng('設定に反して届いた');
   await put('notifications', { kinds: { brief: true, run: true, approval: true, failure: true }, quietHours: null });
   // 動かした週次ブリーフを伝えたことにしておく（第 11 節と同じ理由）
   await call('a', '/v1/secretary/lookups/claim', { method: 'POST' }, 'member');
@@ -757,8 +759,8 @@ console.log('\n■ 18. ダッシュボード');
     : ng('業務の状態が足りない', JSON.stringify(states.map((a) => a.agentId)));
   // 絵の番号を業務ごとに返し、重ならない（第6.7.4.3節）
   const faces = states.map((a) => a.face);
-  // 絵は 60 枚（AGENT_FACE_COUNT。第 0.140.1 版で 50、第 0.458.0 版で 60）
-  faces.every((n) => Number.isInteger(n) && n >= 1 && n <= 60) && new Set(faces).size === faces.length
+  // 絵は 80 枚（AGENT_FACE_COUNT。第 0.140.1 版で 50、第 0.458.0 版で 60、第 0.618.1 版で 80）
+  faces.every((n) => Number.isInteger(n) && n >= 1 && n <= 80) && new Set(faces).size === faces.length
     ? ok(`業務ごとに絵の番号を返す（${faces.join('・')}）`)
     : ng('絵の番号が不正か重なっている', JSON.stringify(faces));
   // まとまり（第6.7.4.2.1節）: 仕事の分野でまとめる（第 0.292.0 版、ADR-0075）

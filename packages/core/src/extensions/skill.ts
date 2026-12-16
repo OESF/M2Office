@@ -507,7 +507,7 @@ export function buildSkillPackage(files: ExtensionFiles, registry: ToolRegistry)
   }
   const known = declared.filter((t) => local.get(t));
   const unknown = declared.filter((t) => !local.get(t));
-  if (unknown.length > 0) notices.push(`allowed-tools の ${[...new Set(unknown)].join('・')} は M2Office のツールではないため使いません（M2Office のツールは開発者マニュアル 第4章）`);
+  if (unknown.length > 0) notices.push(`allowed-tools の ${[...new Set(unknown)].join('・')} は M2Office のツールではないため使いません（M2Office のツールは開発者マニュアル 第6章）`);
   // allowed-tools を空で書けばツールを使わない。書かない・M2Office のツールが 1 つも無いときは、読むだけのツール
   const none = 'allowed-tools' in fm && declared.length === 0;
   // 表を宣言してツールを書かないときは、その表の道具をすべて使う（表だけの拡張機能。第50.3節）

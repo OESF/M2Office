@@ -1,6 +1,6 @@
 # 部品の台帳 ― 見本の MCP サーバー
 
-クルー [examples/extensions/parts-lookup](../../extensions/parts-lookup/) がつなぐ先の、小さな MCP サーバーです（開発者マニュアル 第7章）。
+クルー [examples/extensions/parts-lookup](../../extensions/parts-lookup/) がつなぐ先の、小さな MCP サーバーです（開発者マニュアル 第10章）。
 追加の部品を使わず、Node.js だけで MCP の Streamable HTTP の最小の形を書いています。部品と在庫は架空のデータです。
 
 ## 動かす

@@ -1,6 +1,6 @@
 # 資料請求 ― フォームの入口の見本
 
-M2Office が出す Web のフォームで業務を始める、**フォームの入口**の見本です（開発者マニュアル 第5.10節）。
+M2Office が出す Web のフォームで業務を始める、**フォームの入口**の見本です（開発者マニュアル 第8.10節）。
 
 | ファイル | 中身 |
 |---|---|
@@ -22,5 +22,5 @@ M2Office が出す Web のフォームで業務を始める、**フォームの�
 
 ```bash
 npm run ext:validate examples/extensions/entrance-form
-npm run ext:try examples/extensions/entrance-form        # 手元の開発サーバーの見本の会社に入れる（開発者マニュアル 第10章）
+npm run ext:try examples/extensions/entrance-form        # 手元の開発サーバーの見本の会社に入れる（開発者マニュアル 第11章）
 ```

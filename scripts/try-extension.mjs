@@ -145,6 +145,6 @@ if (flag('--watch')) {
     }
   }
   console.log(failed > 0 ? `\n\x1b[31m${failed} / ${cases.length} 件が通りませんでした\x1b[0m` : `\n\x1b[32m${cases.length} 件を流しました\x1b[0m`);
-  if (stubbed) console.log('\x1b[33m注意\x1b[0m: 開発サーバーが自動テストの形（LLM_PROVIDER=stub）で動いているので、答えは本物の推論ではありません。本物の推論で試すときは開発者マニュアル 第6.4節を見てください');
+  if (stubbed) console.log('\x1b[33m注意\x1b[0m: 開発サーバーが自動テストの形（LLM_PROVIDER=stub）で動いているので、答えは本物の推論ではありません。本物の推論で試すときは開発者マニュアル 第12.4節を見てください');
   process.exit(failed > 0 ? 1 : 0);
 }

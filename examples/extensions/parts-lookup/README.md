@@ -1,6 +1,6 @@
 # 部品の在庫 ― コネクタの見本（MCP サーバーつき）
 
-外の MCP サーバーにつなぎ、その道具で調べて答えるクルーの見本です（開発者マニュアル 第7章）。つなぐ先の MCP サーバーも [examples/mcp-servers/parts-catalog](../../mcp-servers/parts-catalog/) に置いています。
+外の MCP サーバーにつなぎ、その道具で調べて答えるクルーの見本です（開発者マニュアル 第10章）。つなぐ先の MCP サーバーも [examples/mcp-servers/parts-catalog](../../mcp-servers/parts-catalog/) に置いています。
 
 | ファイル | 中身 |
 |---|---|
@@ -26,5 +26,5 @@ node examples/mcp-servers/parts-catalog/server.mjs     # 別のターミナル�
 
 ```bash
 npm run ext:validate examples/extensions/parts-lookup
-npm run ext:try examples/extensions/parts-lookup        # 手元の開発サーバーの見本の会社に入れる（開発者マニュアル 第10章）
+npm run ext:try examples/extensions/parts-lookup        # 手元の開発サーバーの見本の会社に入れる（開発者マニュアル 第11章）
 ```

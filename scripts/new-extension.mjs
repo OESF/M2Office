@@ -48,7 +48,7 @@ console.log(`\x1b[32m✓\x1b[0m ${dir}（${made.id}）`);
 for (const path of made.files.keys()) console.log(`    ${path}`);
 console.log('');
 console.log('次にすること:');
-console.log('  1. 「（…）」の所を書き換える（開発者マニュアル 第2章・第5章）');
+console.log('  1. 「（…）」の所を書き換える（開発者マニュアル 第3章・第8章）');
 console.log(`  2. npm run ext:validate ${target}`);
 console.log(`  3. npm run ext:try -- ${target} --watch    # 開いたブラウザーで画面を見ながら直す`);
 console.log(`  4. npm run ext:try -- ${target} --yes      # 評価のケースを流して確かめる`);

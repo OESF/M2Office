@@ -1,6 +1,6 @@
 # 朝のまとめ ― 時刻の入口の見本
 
-決まった時刻にクルーの業務を始める、**時刻の入口**の最小の形です（開発者マニュアル 第5.7節）。
+決まった時刻にクルーの業務を始める、**時刻の入口**の最小の形です（開発者マニュアル 第8.7節）。
 
 | ファイル | 中身 |
 |---|---|
@@ -20,5 +20,5 @@
 
 ```bash
 npm run ext:validate examples/extensions/entrance-time
-npm run ext:try examples/extensions/entrance-time        # 手元の開発サーバーの見本の会社に入れる（開発者マニュアル 第10章）
+npm run ext:try examples/extensions/entrance-time        # 手元の開発サーバーの見本の会社に入れる（開発者マニュアル 第11章）
 ```

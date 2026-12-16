@@ -174,7 +174,7 @@ related: [<関係する記事の id>]
 | ワーカーの見回り・定期処理の追加 | `packages/worker/README.md` |
 | 画面のファイルの追加 | `packages/web/README.md` の構成 |
 | 実装状況の変化 | `docs/implementation-status.md` の実装状況の表 |
-| 新しいツール | 開発者マニュアル 第4章（`npm run docs:tools` で作り直す。`npm test` が食い違いを検出する） |
+| 新しいツール | 開発者マニュアル 第6章（`npm run docs:tools` で作り直す。`npm test` が食い違いを検出する） |
 
 兆候があれば、該当する節を実際に読んでから修正案を作る（想像で書かない）。
 該当が無ければ「今回は README の構造的な更新は不要と判断しました」と一言添える。

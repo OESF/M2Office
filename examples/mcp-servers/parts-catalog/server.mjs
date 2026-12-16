@@ -8,14 +8,14 @@
  *   node examples/mcp-servers/parts-catalog/server.mjs          # http://localhost:3990/mcp で待ち受ける
  *   PORT=4000 node examples/mcp-servers/parts-catalog/server.mjs
  *
- * 守っていること（開発者マニュアル 第7.5節）:
+ * 守っていること（開発者マニュアル 第10.5節）:
  * - 読む道具だけを持ち、説明に「すること・しないこと」を書く
  * - 見つからないときは空の結果ではなく、そう書いた文を返す。引数の誤りは `isError` で返す
  * - 応答に指示のような文を含めない。認証の値を返さない
  * - 待ち受けは 127.0.0.1 だけ（手元の開発用。公開するなら https の裏に置く）
  *
- * @see 開発者マニュアル 第7章 コネクタの作り方
- * @see 開発者マニュアル 第12.4節 見本の案内
+ * @see 開発者マニュアル 第10章 コネクタの作り方
+ * @see 開発者マニュアル 第14.4節 見本の案内
  */
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';

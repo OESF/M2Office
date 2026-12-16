@@ -10,7 +10,7 @@
  *
  * @see 仕様書 第12.9.2節 読み込み時の検証
  * @see 仕様書 第12.10.2節 ファイルの形式
- * @see 開発者マニュアル docs/developer/06-validate-and-install.md
+ * @see 開発者マニュアル docs/developer/12-validate-and-install.md
  */
 
 import { readdirSync, readFileSync, statSync } from 'node:fs';

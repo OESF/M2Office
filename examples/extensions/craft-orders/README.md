@@ -24,5 +24,5 @@
 
 ```bash
 npm run ext:validate examples/extensions/craft-orders
-npm run ext:try examples/extensions/craft-orders        # 手元の開発サーバーの見本の会社に入れる（開発者マニュアル 第10章）
+npm run ext:try examples/extensions/craft-orders        # 手元の開発サーバーの見本の会社に入れる（開発者マニュアル 第11章）
 ```

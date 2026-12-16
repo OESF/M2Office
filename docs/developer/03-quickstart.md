@@ -1,18 +1,18 @@
-# 2. はじめてのクルー ―「こんにちは」に「Hello World」と返す
+# 3. はじめてのクルー ―「こんにちは」に「Hello World」と返す
 
 クルーのロール（`ROLE.md`）は、**ふだん書いているスキル（SKILL.md）と同じ書き方**です（仕様書 第12.1.2節・第12.12節）。
 スキルの書き方を知っていれば、M2Office で覚えることは次の 4 つだけです。
 
 | # | M2Office で覚えること |
 |---|---|
-| 1 | **ツールは `allowed-tools` に M2Office のツールを書く**（第4章）。書かなければ読むだけのツール。`Bash`・`Read` などは M2Office には無い |
+| 1 | **ツールは `allowed-tools` に M2Office のツールを書く**（第6章）。書かなければ読むだけのツール。`Bash`・`Read` などは M2Office には無い |
 | 2 | **利用者向けの説明は `HELP.md` に書く**（ROLE.md の隣）。業務の題名の「？」とヘルプセンターに出る |
-| 3 | **プログラムは動かない**（`scripts/`・`` !`コマンド` ``）。処理が要るならコネクタ（第7章） |
+| 3 | **プログラムは動かない**（`scripts/`・`` !`コマンド` ``）。処理が要るならコネクタ（第10章） |
 | 4 | **承認は書かない**。送るツールを書けば、M2Office が承認を組み立てる |
 
 完成したものは [extensions/hello-world](../../extensions/hello-world/) にあります。
 
-## 2.1 フォルダを作る
+## 3.1 フォルダを作る
 
 ```
 hello-world/
@@ -22,7 +22,7 @@ hello-world/
     hello.json   ← 評価のケース（入力と期待する結果。任意）
 ```
 
-## 2.2 ROLE.md を書く
+## 3.2 ROLE.md を書く
 
 ```markdown
 ---
@@ -57,7 +57,7 @@ metadata:
 | `# あいさつ（サンプル）` | 本文の最初の見出しが、メニューに出る業務の名前 |
 | `metadata.m2office-id` | 他の会社に配るときの ID。自社だけで使うなら要らない |
 
-## 2.3 HELP.md を書く
+## 3.3 HELP.md を書く
 
 ```markdown
 # あいさつ（サンプル）
@@ -72,7 +72,7 @@ metadata:
 **ROLE.md は推論が読む指示、HELP.md は人が読む説明**です。分けておくと、指示を直しても説明が崩れません。
 承認が入る場所と実行例は M2Office が添えます。
 
-## 2.4 評価のケースを書く（任意）
+## 3.4 評価のケースを書く（任意）
 
 ```json
 {
@@ -85,7 +85,7 @@ metadata:
 
 本物の推論で実行し、結果が `expect` に合うかを見比べて指示を直します。
 
-## 2.5 検証する
+## 3.5 検証する
 
 ```bash
 npm run ext:validate extensions/hello-world
@@ -101,7 +101,7 @@ npm run ext:validate extensions/hello-world
 
 スキルの項目のうち M2Office で使わないもの（`model`・`context`・`hooks` など）や、M2Office に無いツールは、ここと取り込みの画面で知らせます。
 
-## 2.6 取り込んで動かす
+## 3.6 取り込んで動かす
 
 1. 管理者ページの「クルー」→「ファイルから追加」で、フォルダを ZIP にしたもの（または ROLE.md 1 つ）を選ぶ
 2. 「このクルーに許可すること」を確かめて「同意して導入する」
@@ -109,8 +109,8 @@ npm run ext:validate extensions/hello-world
 
 業務は会社の Gemini で動きます。接続が無い会社では「Gemini の接続が設定されていません」と出て動きません。
 
-## 2.7 次に読むもの
+## 3.7 次に読むもの
 
-- スキルの項目と M2Office での扱いの一覧 → [第3章](03-agent-definition.md)
-- 使えるツール → [第4章](04-tools.md)
-- 外部のシステムとつなぐ → [第7章](07-connectors.md)
+- スキルの項目と M2Office での扱いの一覧 → [第4章](04-agent-definition.md)
+- 使えるツール → [第6章](06-tools.md)
+- 外部のシステムとつなぐ → [第10章](10-connectors.md)

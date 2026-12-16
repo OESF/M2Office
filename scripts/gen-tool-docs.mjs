@@ -1,7 +1,7 @@
 /**
- * @file 開発者マニュアル第4章のツールの一覧（4.2）と引数（4.3）と返すもの（4.3.1）を、ツールの定義から作る。
+ * @file 開発者マニュアル第6章のツールの一覧（6.2）と引数（6.3）と返すもの（6.3.1）を、ツールの定義から作る。
  *
- * ツールの `helpText`・`risk`・`google`・`args`・`returns` から表を作り、docs/developer/04-tools.md の
+ * ツールの `helpText`・`risk`・`google`・`args`・`returns` から表を作り、docs/developer/06-tools.md の
  * `<!-- tools:start -->` から `<!-- tools:end -->` までを書き換える。手で書くと、ツールが増えるたびにずれるため。
  *
  * 使い方:
@@ -16,7 +16,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BUILTIN_TOOLS } from '../packages/core/src/index.ts';
 
-const FILE = join(import.meta.dirname, '..', 'docs', 'developer', '04-tools.md');
+const FILE = join(import.meta.dirname, '..', 'docs', 'developer', '06-tools.md');
 const START = '<!-- tools:start -->';
 const END = '<!-- tools:end -->';
 const RISK_ORDER = ['read', 'draft', 'write-internal', 'external-send', 'financial'];
@@ -29,7 +29,7 @@ const esc = (s) => String(s).replace(/\|/g, '\\|');
 const lines = [
   START,
   '',
-  '## 4.2 内蔵ツールの一覧',
+  '## 6.2 内蔵ツールの一覧',
   '',
   '右の列は、業務の説明の「この業務がすること」にそのまま出る文です。',
   '「Google の権限」は、そのツールが求める権限と段階です（段階は見込み。仕様書 第14.3.1節）。',
@@ -39,7 +39,7 @@ const lines = [
   '|---|---|---|---|',
   ...tools.map((t) => `| \`${t.name}\` | ${t.risk} | ${t.google ? [t.google, ...(t.googleAlso ?? [])].map((g) => `\`${g.scope}\`（${LEVEL[g.level]}）`).join('・') : '—'} | ${esc(t.helpText)} |`),
   '',
-  '## 4.3 引数',
+  '## 6.3 引数',
   '',
   '推論は、次の引数でツールを呼びます。',
   '必須の引数が無い・型が違う呼び出しは、ツールを呼ばずに理由を返します。',
@@ -54,7 +54,7 @@ const lines = [
     return `| \`${t.name}\` | ${text} |`;
   }),
   '',
-  '### 4.3.1 返すもの',
+  '### 6.3.1 返すもの',
   '',
   'クルーに開いているツールは、返すものの形を約束しています（仕様書 第54.4.2節）。',
   '行えなかったときは、ほかの項目の代わりに `available: false` と理由（`reason`）を返します。',
@@ -87,7 +87,7 @@ if (i === -1 || j === -1) {
 const next = doc.slice(0, i) + lines.join('\n') + doc.slice(j + END.length);
 if (process.argv.includes('--check')) {
   if (next !== doc) {
-    console.error('開発者マニュアル第4章のツールの一覧が古くなっています。npm run docs:tools を実行してください');
+    console.error('開発者マニュアル第6章のツールの一覧が古くなっています。npm run docs:tools を実行してください');
     process.exit(1);
   }
   console.log('ツールの一覧は最新です');

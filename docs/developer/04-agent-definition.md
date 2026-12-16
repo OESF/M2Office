@@ -1,13 +1,13 @@
-# 3. ロール（ROLE.md）の書き方
+# 4. ロール（ROLE.md）の書き方
 
-**クルーの業務は、ロール（`ROLE.md`）に書きます。書き方は一般のスキル（`SKILL.md`）と同じです**（仕様書 第12.1.2節・第12.12節）。第3.0節がそのリファレンスです。
-`SKILL.md` という名前のまま渡しても読み、そのクルーのロールとして `ROLE.md` で持ちます。スキルとの違いは第11章にまとめました。
+**クルーの業務は、ロール（`ROLE.md`）に書きます。書き方は一般のスキル（`SKILL.md`）と同じです**（仕様書 第12.1.2節・第12.12節）。第4.0節がそのリファレンスです。
+`SKILL.md` という名前のまま渡しても読み、そのクルーのロールとして `ROLE.md` で持ちます。スキルとの違いは第5章にまとめました。
 JSON で書く定義（`manifest.json`＋`agents/*.json`）は**第 0.131.0 版で廃止しました**。取り込もうとすると「ROLE.md（または SKILL.md）で書いてください」と断ります
 （M2Office の中では、ROLE.md を中の定義に組み立てて動かします。書く人が触る必要はありません）。
 
-## 3.0 ROLE.md（標準）
+## 4.0 ROLE.md（標準）
 
-スキル（Claude Code の Skills・Agent Skills）の書き方のまま書きます。**M2Office で覚えることは第2章の冒頭の 4 つだけ**です。
+スキル（Claude Code の Skills・Agent Skills）の書き方のまま書きます。**M2Office で覚えることは第3章の冒頭の 4 つだけ**です。
 
 ### スキルの項目の扱い
 
@@ -23,12 +23,12 @@ JSON で書く定義（`manifest.json`＋`agents/*.json`）は**第 0.131.0 版�
 | `$ARGUMENTS`・`$ARGUMENTS[N]`・`$N`・`$名前` | 実行のときに入力で置き換える（`\$` は `$` のまま） |
 | `disable-model-invocation: true` | 秘書は取り次がない。メニューからだけ使う |
 | `user-invocable: false` | メニューに出さない。秘書が取り次いだときだけ使う |
-| `allowed-tools` | **M2Office のツールの一覧**（第4章）。書いたツールしか使えない。書かなければ読むだけのツール（`knowledge.search`・`file.read_text`）、`""` ならツールなし。M2Office に無いツール（`Bash`・`Read` など）は無視して知らせる |
+| `allowed-tools` | **M2Office のツールの一覧**（第6章）。書いたツールしか使えない。書かなければ読むだけのツール（`knowledge.search`・`file.read_text`）、`""` ならツールなし。M2Office に無いツール（`Bash`・`Read` など）は無視して知らせる |
 | `effort` | `low` は高速のモデル、`medium`・`high` は標準、`xhigh`・`max` は高性能のモデル（上限もトークン 30 万・時間 10 分に広がる。長い文書を読む業務向け） |
 | `model`・`context`・`agent`・`background`・`disallowed-tools`・`hooks`・`paths`・`shell` | 使わない（知らせる） |
 | `license`・`compatibility`・`metadata` | 保つ。`metadata.version`・`metadata.author` はクルーの版と提供者 |
-| `connectors/*.json` | 外部のサービス（MCP サーバ）をつなぐコネクタの宣言。ROLE.md と同じフォルダに置き、そのツールを `allowed-tools` に `<コネクタの ID>.<ツール>` で書く（第7章） |
-| `allowed-tools` の `<接続の ID>.<ツール>`（同梱しない） | 会社がすでに登録した接続（MCP）のツールを使う。その会社に接続が無ければ、業務は使えない（第7.2節） |
+| `connectors/*.json` | 外部のサービス（MCP サーバ）をつなぐコネクタの宣言。ROLE.md と同じフォルダに置き、そのツールを `allowed-tools` に `<コネクタの ID>.<ツール>` で書く（第10章） |
+| `allowed-tools` の `<接続の ID>.<ツール>`（同梱しない） | 会社がすでに登録した接続（MCP）のツールを使う。その会社に接続が無ければ、業務は使えない（第10.2節） |
 | 補助のファイル（`reference.md`・`examples.md` など） | スキルと同じく、本文から参照したものを推論が必要なときに読む（ツール `skill.read` が自動で付く）。Markdown・テキストのみ |
 | `scripts/`・`` !`コマンド` ``・`${CLAUDE_SKILL_DIR}` | 動かさない。ファイルは除き、コマンドは消して知らせる |
 
@@ -88,7 +88,7 @@ metadata:
 送るツール（`gmail.send`・`chat.post` など）を `allowed-tools` に書けば「作業 → 承認 → 送る」になり、
 社外にもお金にも関わらなければ、承認は自動で通ります。結果は、最後に返した文がそのまま出ます。
 
-## 3.1 版の上げ方
+## 4.1 版の上げ方
 
 版は `metadata.version`（セマンティックバージョニング）に書きます。
 

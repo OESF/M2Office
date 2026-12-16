@@ -1,6 +1,6 @@
 # ネットショップの注文 ― 外からの呼び出しの入口の見本
 
-外のシステムの Webhook で業務を始める、**外からの呼び出しの入口**の見本です（開発者マニュアル 第5.11節）。
+外のシステムの Webhook で業務を始める、**外からの呼び出しの入口**の見本です（開発者マニュアル 第8.11節）。
 
 | ファイル | 中身 |
 |---|---|
@@ -22,5 +22,5 @@
 
 ```bash
 npm run ext:validate examples/extensions/entrance-call
-npm run ext:try examples/extensions/entrance-call        # 手元の開発サーバーの見本の会社に入れる（開発者マニュアル 第10章）
+npm run ext:try examples/extensions/entrance-call        # 手元の開発サーバーの見本の会社に入れる（開発者マニュアル 第11章）
 ```

@@ -26,7 +26,7 @@ GitHub で公開されているリポジトリについて質問すると、[Dee
 
 ## 開発者の方へ
 
-作り方の説明は [開発者マニュアル 第7章](../../docs/developer/07-connectors.md) にあります。
+作り方の説明は [開発者マニュアル 第10章](../../docs/developer/10-connectors.md) にあります。
 
 ```bash
 npm run ext:validate extensions/deepwiki-research

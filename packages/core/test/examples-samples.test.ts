@@ -1,5 +1,5 @@
 /**
- * @file 開発者マニュアルの見本（examples/）の単体テスト（開発者マニュアル 第12章、仕様書 第12.1.2節 段 4）。
+ * @file 開発者マニュアルの見本（examples/）の単体テスト（開発者マニュアル 第14章、仕様書 第12.1.2節 段 4）。
  *
  * - examples/extensions/ の下のクルーと、公開スキルを移した例（examples/skill-migration/migrated・examples/public-skill-to-crew/team-3p）が、取り込みと同じ確かめを通る
  * - 入口の見本が、それぞれの入口の種類を持つ。業種の見本が、表・決まり・画面・基準のデータ・スマホのページを持つ

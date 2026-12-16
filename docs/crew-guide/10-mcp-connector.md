@@ -13,7 +13,7 @@ M2Office は、MCP の**道具を使う側**（クライアント）です。外
 |---|---|
 | 見本のクルー | [`examples/extensions/parts-lookup`](../../examples/extensions/parts-lookup/)（`jp.example.parts-lookup`、版 1.0.0） |
 | 見本の MCP サーバー | [`examples/mcp-servers/parts-catalog`](../../examples/mcp-servers/parts-catalog/)（Node.js だけで書いた 139 行） |
-| 書き方の決まり | [開発者マニュアル 第7章「コネクタの作り方」](../developer/07-connectors.md) |
+| 書き方の決まり | [開発者マニュアル 第10章「コネクタの作り方」](../developer/10-connectors.md) |
 
 ## 10.1 MCP とは
 
@@ -44,7 +44,7 @@ USB にたとえると、MCP は差し込み口の形です。口の形がそろ
 
 - **MCP サーバーは M2Office の外で動きます**。M2Office は、第三者のプログラムを自分のプロセスの中で動かしません（仕様書 不変則 I-7）。重い計算や、外のシステムとの込み入ったやり取りは、MCP サーバーに任せます
 - **コネクタは会社の接続として管理します**。クルーの一部ではなく、秘書・組み込みの業務・クルーのどれからでも使える会社の資源です。管理者は「接続 › コネクタ（MCP）」で、道具ごとに危険度と入り切りを決めます
-- **安全の決まりは M2Office の側にあります**。どの道具を使うか、どの危険度で扱うか、承認を挟むか、記録に残すかは M2Office が決め、MCP サーバーは道具を差し出すだけです（[開発者マニュアル 第7.2節](../developer/07-connectors.md)）
+- **安全の決まりは M2Office の側にあります**。どの道具を使うか、どの危険度で扱うか、承認を挟むか、記録に残すかは M2Office が決め、MCP サーバーは道具を差し出すだけです（[開発者マニュアル 第10.2節](../developer/10-connectors.md)）
 
 ## 10.3 ファイルの構成
 
@@ -197,7 +197,7 @@ Mcp-Session-Id: 0a837a30-24c9-41b6-bed8-00336e4ecaf7
 | `id` | `parts-catalog` | 会社の接続の ID。道具の名前は `<接続の ID>.<道具>`（`parts-catalog.search_parts`）になる |
 | `transport` | `http` | Streamable HTTP だけ。M2Office の中でプログラムを起動する方式（stdio）は使えない |
 | `url` | `http://localhost:3990/mcp` | `http` は開発用の `localhost` だけ。本番は `https` |
-| `auth.type` | `none` | 認証の要らないサーバー。`oauth`・`api_key` もある（[開発者マニュアル 第7.6節](../developer/07-connectors.md)） |
+| `auth.type` | `none` | 認証の要らないサーバー。`oauth`・`api_key` もある（[開発者マニュアル 第10.6節](../developer/10-connectors.md)） |
 | `tools` | 2 つ、どちらも `read` | 使う道具だけを書く。**サーバーが出していても、ここに無い道具は使わない**。`risk` は推奨の危険度で、管理者が接続の画面で変えられる |
 
 道具の `description` は、**導入の同意の画面とヘルプに出る、人に見せる文**です。サーバーの説明（AI が読む文）より短く書きました。
@@ -393,8 +393,8 @@ AI が道具を呼ぶと、M2Office のワーカーが `tools/call` を送り、
 
 | 相手 | つなぎ方 |
 |---|---|
-| MCP サーバーを出しているサービス（Slack など） | 管理者が URL を入れて登録する。プログラムは要らない（[開発者マニュアル 第7.4節](../developer/07-connectors.md)） |
-| API はあるが MCP サーバーが無いシステム | API を呼ぶ MCP サーバーを作り、M2Office の外に置く。決まりは[開発者マニュアル 第7.5節](../developer/07-connectors.md) |
+| MCP サーバーを出しているサービス（Slack など） | 管理者が URL を入れて登録する。プログラムは要らない（[開発者マニュアル 第10.4節](../developer/10-connectors.md)） |
+| API はあるが MCP サーバーが無いシステム | API を呼ぶ MCP サーバーを作り、M2Office の外に置く。決まりは[開発者マニュアル 第10.5節](../developer/10-connectors.md) |
 | 社内の機械で動くシステム | 相手の側から外へ張る道（トンネル）で `https` の口を作り、`api_key` でつなぐ。読むだけを基本にし、相手が「外に出してよい」と決めたものだけを受け取る（仕様書 第12.11.7節） |
 
 自分で MCP サーバーを作るときは、見本の `server.mjs` の形をそのまま使えます。
@@ -422,13 +422,13 @@ AI が道具を呼ぶと、M2Office のワーカーが `tools/call` を送り、
 ## 10.12 よくある質問
 
 **Q. M2Office のクルーを、MCP でほかの AI（Claude など）から呼べますか。**
-A. いまはできません。M2Office は MCP の道具を使う側です。M2Office を MCP サーバーとして出し、外の AI から呼べるようにすることは、仕様書 第13.2節で後の段階としているだけで、まだ設計していません。ロールのファイル（`ROLE.md`）を `SKILL.md` に名前を変えて、ほかの AI の道具で読むことはできます（[開発者マニュアル 第11.7節](../developer/11-skills-and-roles.md)）。
+A. いまはできません。M2Office は MCP の道具を使う側です。M2Office を MCP サーバーとして出し、外の AI から呼べるようにすることは、仕様書 第13.2節で後の段階としているだけで、まだ設計していません。ロールのファイル（`ROLE.md`）を `SKILL.md` に名前を変えて、ほかの AI の道具で読むことはできます（[開発者マニュアル 第5.7節](../developer/05-skills-and-roles.md)）。
 
 **Q. 自分のパソコンで動かしている MCP サーバー（stdio で起動するもの）をつなげますか。**
 A. つなげません。M2Office は中でプログラムを起動しないので、Streamable HTTP で待ち受けるサーバーだけにつなぎます。
 
 **Q. 道具を呼ぶのは誰のものとしてですか。**
-A. 認証の要らない接続では、誰でも同じです。`oauth` の接続では依頼した本人の許可で、`api_key` の接続では会社の鍵で呼びます。監査ログには依頼した本人を残します（[開発者マニュアル 第7.6節](../developer/07-connectors.md)）。
+A. 認証の要らない接続では、誰でも同じです。`oauth` の接続では依頼した本人の許可で、`api_key` の接続では会社の鍵で呼びます。監査ログには依頼した本人を残します（[開発者マニュアル 第10.6節](../developer/10-connectors.md)）。
 
 ## 10.13 版の履歴
 

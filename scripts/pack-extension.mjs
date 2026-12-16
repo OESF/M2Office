@@ -9,7 +9,7 @@
  * 入れてよいファイル（仕様書 第12.10.2節）以外は入れない。
  *
  * @see 仕様書 第12.10.2節 ファイルの形式
- * @see 開発者マニュアル docs/developer/05-package.md
+ * @see 開発者マニュアル docs/developer/08-package.md
  */
 
 import { mkdirSync, writeFileSync } from 'node:fs';

@@ -1,6 +1,6 @@
 # メールから ToDo ― メールの窓口の入口の見本
 
-社内の人が窓口のアドレスに送ったメールで業務を始める、**メールの窓口の入口**の見本です（開発者マニュアル 第5.8節）。
+社内の人が窓口のアドレスに送ったメールで業務を始める、**メールの窓口の入口**の見本です（開発者マニュアル 第8.8節）。
 
 | ファイル | 中身 |
 |---|---|
@@ -20,5 +20,5 @@
 
 ```bash
 npm run ext:validate examples/extensions/entrance-mail
-npm run ext:try examples/extensions/entrance-mail        # 手元の開発サーバーの見本の会社に入れる（開発者マニュアル 第10章）
+npm run ext:try examples/extensions/entrance-mail        # 手元の開発サーバーの見本の会社に入れる（開発者マニュアル 第11章）
 ```

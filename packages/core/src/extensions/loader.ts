@@ -294,7 +294,7 @@ export function loadExtensionFiles(
 }
 
 /** JSON の定義の拡張機能を断るときの言葉。 */
-export const JSON_FORMAT_RETIRED = 'JSON の定義（manifest.json と agents/*.json）は廃止しました（第 0.131.0 版）。ROLE.md（または SKILL.md）で書いてください（開発者マニュアル 第2章・第3章）';
+export const JSON_FORMAT_RETIRED = 'JSON の定義（manifest.json と agents/*.json）は廃止しました（第 0.131.0 版）。ROLE.md（または SKILL.md）で書いてください（開発者マニュアル 第3章・第4章）';
 
 /** ロールのファイルが無いときの言葉。 */
 const NO_ROLE = 'ROLE.md（または SKILL.md）がありません';
