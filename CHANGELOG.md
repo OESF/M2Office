@@ -8,6 +8,36 @@ M2Office のサービス本体の版ごとの変更を、開発者と拡張機�
 
 仕様書・エージェント定義スキーマ・公開 API・拡張機能の版は、サービス本体の版とは独立しています（リリース規定 第2章）。
 
+## v0.54.0 クルーの名前・編集・アイコンとコミュニティに出す道（2026-12-16）
+
+### 配備で行うこと
+- `npm run db:migrate`（移行 `233_extension_display_name.sql`〜`235_crew_community_submissions.sql`）
+  - 233: `tenant_extensions.display_name`（会社の呼び名）
+  - 234: `tenant_extensions.icon_name`（会社で選んだアイコン）
+  - 235: `extension_share_drafts` に `review`・`own_work`、`ops.extension_templates` に `extension_id`・`author`・`review`・`kind`・`destination`・`published_name`。関数 `m2o_submit_crew`・`m2o_request_crew_withdrawal`・`ops.list_crew_submissions`・`ops.get_crew_submission`・`ops.decide_crew_submission` を足し、`ops.extension_template_stats`・`ops.extension_build_stats` を作り直す（移行 219 の関数は残す）
+- 環境変数: 追加なし。クラウド版でコミュニティを出すには、既存の `M2O_COMMUNITY_CATALOG` にコミュニティのリポジトリの URL を入れる
+- Google の権限: 変化なし（再同意は要らない）
+- 巻き戻し: v0.53.1 に戻してよい。移行は列と関数を足すだけで、前の版は足した列と関数を使わない（戻すと、会社の呼び名・会社のアイコン・出されたクルーの受け付けは画面に出なくなるが、データは残る）
+
+### 追加
+- **クルーの名前を変える・画面で直す**（仕様書 第54.8.2節、Q-495・Q-496、ADR-0166）— 入れたクルーの名前を、会社の呼び名としてクルーのファイルの外（`tenant_extensions.display_name`）に持つ（版を上げない。秘書の道具 `extensions.rename`、`PUT /v1/admin/extensions/:id/name`）。自社のクルーは、カードの「編集」でファイルを直し、足し、消して、取り込みと同じ確かめと道で新しい版として入れる（`GET`・`PUT /v1/extension-apps/:ext/files`。開いたときの版と違えば 409）。足すファイルのパスは自由で、宣言の場所なら宣言、ほかの文字のファイルは AI が参照する資料になる。`scripts/` の下は今までどおり除く（不変則 I-7）
+- **クルーのアイコン**（仕様書 第54.8.3節、Q-497、ADR-0167）— ロールの `metadata.m2office-icon` に M2Office の線のアイコンの名前（40 個。`@m2office/shared` の `CREW_ICONS`）を書く。会社で選んだアイコン（`tenant_extensions.icon_name`。秘書の道具 `extensions.set_icon`）→ `icon.png` → `m2office-icon` → 写しの元のアイコン → 名前と説明から決まりで選んだアイコン（`guessCrewIcon`）の順に出す。秘書がクルーを作る・直すときは AI が選ぶ。ワーカーの 1 時間ごとの見回りで、アイコンの無いクルーに AI が選び、推論が使えないときは決まりで選ぶ。公式のクルー・ひな形・見本にアイコンを書いて版を上げた
+- **コミュニティに出す**（仕様書 第54.7.3節、Q-498、ADR-0168）— 会社の「ひな形として出す」を「コミュニティに出す」にまとめた。ファイルから取り込んだクルーも、管理者が「自分たちで書いたもの」と確かめれば出せる（`POST /v1/admin/extensions/:id/share-template` の `ownWork`）。出す形を作るときに AI がインジェクションを点検し（`review`）、承認の画面で作った人の名前を入れられる（`…/submit` の `author`。既定は「M2Office の利用者」）。出すものには `license: Apache-2.0` を書く。載せたものの取り下げを秘書に頼める（道具 `extensions.withdraw_community`。危険度は社外への送信）
+- **マスター管理画面「出されたクルー」**（運営者マニュアル 第20章）— 確かめ待ちのものに、形の確かめ（`checkCrewSubmission`。プログラム・評価のケース・ライセンス）とインジェクションの印（`crewFlags`。見えない文字・HTML のコメント・長い Base64・外の URL・指示を覆す言い回し・社外へ送る道具）を出す。「コミュニティに載せる」（置く名前）・「公式のひな形にする」・「断る」、取り下げの頼みは「下げる」・「下げない」（`POST /v1/ops/templates/:id/decide` の `destination`・`name`）
+- **運営の手元の道具**— `npm run crews:add`（受け取った `.m2ext` を確かめてコミュニティのリポジトリの写しの `crews/{名前}/` に置く。`--id`・`--name`・`--template`）と、`npm run ext:catalog -- {リポジトリ} --write`（`crews/` の下をすべて確かめ、目録をコミットの ID とアイコンつきで作り直す）。目録は任意の `icon` を持てる（`parseCatalog`）
+
+### 変更
+- **管理者ページの「クルー」を「導入済み」と「追加」に分けた**（仕様書 第12.1.2節）。同意と編集の画面は、押したもののすぐ下に開く。確かめて入れる並びを「未導入」と呼び、「削除」を足した。中身を見て入れるボタンと知らせを「内容を確認して導入する」にそろえた
+- **「コミュニティ（未審査）」の印を「コミュニティ」にした**。運営が読んでから載せるため。同意の画面には「運営は載せる前に読みますが、動きは保証しません」と出す
+- 取り込みで、文字のファイルは場所と拡張子によらず補助のファイルにし、画像などは持ったまま読まない
+- 移行 219 の受け付けの関数は `SKILL.md` を見ていたため、ロールのファイル（`ROLE.md`）のクルーを受け付けられず、会社をまたいだ数も数えていなかった。移行 235 の関数は `ROLE.md` と `SKILL.md` のどちらも読む
+
+### 修正
+- **クルーの編集の画面で、すでにあるファイルに打った文字が元に戻る**のを直した（入力欄に元の中身を出していた。`crew-editor.ts` に切り出してテストを足した）
+
+### セキュリティ
+- **コミュニティの確かめの CodeQL の指摘**（#212〜#214）— HTML のコメントの印が `--!>` で閉じるコメントを別の形で拾っていた（`crewFlags`）のを、どちらも同じに拾うようにした。目録を確かめてから読み直していた（`scripts/check-catalog.mjs`）のを、1 度だけ読むようにした。運営の受け付けで印にしない URL の比べ方を、リポジトリの URL の前方一致からパスの区切りまで見る形にした（`…/M2Office-crews-other` を許さない）
+
 ## v0.53.1 クルー開発ガイドの PDF（2026-12-16）
 
 ### 配備で行うこと
