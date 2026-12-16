@@ -418,7 +418,7 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
       const got = await store.extensionTemplateFiles(t.id);
       if (!got) return t;
       const files = new Map(Object.entries(got.files).map(([k, v]) => [k, new Uint8Array(Buffer.from(v, 'base64'))]));
-      const r = checkCrewSubmission(files, crewTools, { ...(communityRepo ? { allowUrl: (u: string) => u.startsWith(communityRepo) } : {}) });
+      const r = checkCrewSubmission(files, crewTools, { ...(communityRepo ? { allowUrl: (u: string) => u === communityRepo || u.startsWith(`${communityRepo}/`) } : {}) });
       return { ...t, problems: r.problems, flags: crewFlagLines(r.flags), crewId: r.pkg?.manifest.id ?? null };
     }));
     return c.json({ items: checked, stats });

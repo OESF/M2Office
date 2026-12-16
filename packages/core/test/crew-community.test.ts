@@ -25,8 +25,11 @@ test('印: 見えない文字・HTML のコメント・長い Base64・外の UR
   const kinds = crewFlags(files).map((f) => f.kind);
   assert.deepEqual([...new Set(kinds)].sort(), ['base64', 'hidden-char', 'html-comment', 'override', 'url']);
   // 許した URL は印にしない
-  assert.ok(!crewFlags(files, { allowUrl: (u) => u.startsWith('https://evil.example') }).some((f) => f.kind === 'url'));
+  assert.ok(!crewFlags(files, { allowUrl: (u) => new URL(u).hostname === 'evil.example' }).some((f) => f.kind === 'url'));
   assert.ok(crewFlagLines(crewFlags(files)).some((l) => l.startsWith('見えない文字: ROLE.md')));
+  // --!> で閉じるコメントも拾う
+  const bang = crewFlags(new Map([['ROLE.md', enc('# 係\n\n<!-- 隠した頼み --!> 見える文')]])).filter((f) => f.kind === 'html-comment');
+  assert.deepEqual(bang.map((f) => f.text), ['隠した頼み']);
 });
 
 test('印: ふつうのクルーには出ない', () => {

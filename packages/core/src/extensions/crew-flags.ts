@@ -77,7 +77,8 @@ export function crewFlags(files: ExtensionFiles, opts: { externalTools?: string[
       const codes = [...new Set(hidden.map((m) => `U+${m[0].codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}`))];
       add('hidden-char', [`${hidden.length} 文字（${codes.join('・')}）`]);
     }
-    add('html-comment', [...text.matchAll(/<!--([\s\S]*?)(-->|$)/g)].map((m) => cut(m[1]!.trim() || '（空のコメント）')));
+    // 閉じ方は --> と --!> のどちらも、閉じていないものも、同じに拾う（ブラウザーはどれもコメントとして読む）
+    add('html-comment', [...text.matchAll(/<!--([\s\S]*?)(?:--!?>|$)/g)].map((m) => cut(m[1]!.trim() || '（空のコメント）')));
     add('base64', [...text.matchAll(BASE64)].map((m) => `${m[0].length} 字（${cut(m[0], 24)}）`));
     add('url', [...new Set([...text.matchAll(URL_RE)].map((m) => m[0]))].filter((u) => !opts.allowUrl?.(u)).map((u) => cut(u, 80)));
     const lines = text.split('\n');

@@ -35,11 +35,18 @@ const yellow = (s) => `\x1b[33m${s}\x1b[0m`;
 
 const file = join(root, 'catalog.json');
 const crewsDir = join(root, 'crews');
-if (!existsSync(file) && !existsSync(crewsDir)) {
+// 目録は 1 度だけ読む（確かめてから読むと、その間に変わりうるため）
+let catalogText = null;
+try {
+  catalogText = readFileSync(file, 'utf8');
+} catch (err) {
+  if (err?.code !== 'ENOENT') throw err;
+}
+if (catalogText === null && !existsSync(crewsDir)) {
   console.log(`${red('✗')} ${root} に catalog.json も crews/ もありません`);
   process.exit(1);
 }
-const { catalog, problems } = existsSync(file) ? parseCatalog(readFileSync(file, 'utf8')) : { catalog: { entries: [], withdrawn: [] }, problems: [] };
+const { catalog, problems } = catalogText !== null ? parseCatalog(catalogText) : { catalog: { entries: [], withdrawn: [] }, problems: [] };
 let failed = problems.length;
 for (const p of problems) console.log(`${red('✗')} ${p}`);
 
