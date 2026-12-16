@@ -2,10 +2,9 @@
  * @file 管理者ページ「拡張機能」。ブラウザの拡張機能と同じ感覚で、取り込み・導入・スイッチ・削除を行う。
  *
  * 導入済みの拡張機能はカードで並べ、スイッチで有効と無効を切り替える。
- * 追加は「配布元から追加」（公式の配布元と、取り込み済みのファイル）と「ファイルから追加」（SKILL.md・`.zip`・`.m2ext`）の 2 つ。
- * 導入の前に、業務エージェント・コネクタ・ツールごとに、何をするかと危険度を示して同意を得る。
- * 「配布元から追加」には公式のひな形も並べ、選ぶと直さずに写して入れる。GitHub の公開のスキルのフォルダの URL からも取り込める。
- * 自社専用のものはファイル（`.m2ext`）に書き出せ、AI が作ったものはひな形として運営へ出せる（クラウド版だけ。管理者の承認で送る）。
+ * 「追加」では、公式・ひな形・コミュニティ・GitHub・ファイルのどこからでも、同じ「内容を確認して導入する」で導入する（ひな形は「コピーして導入する」）。
+ * 導入の前に、業務エージェント・コネクタ・ツールごとに、何をするかと危険度を示して同意を得る。画面の言葉は「導入」「導入済み」「未導入」にそろえる。
+ * 自社専用のものはファイル（`.m2ext`）に書き出せ、コミュニティに出せる（クラウド版だけ。管理者の承認で送る）。
  *
  * @see 仕様書 第50.19.10節 M4（書き出し・ひな形・一般のスキルの当て直し）
  * @see 仕様書 第12.10.5節 画面（管理者ページ「拡張機能」）
@@ -108,6 +107,8 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, pa
     try {
       await fn();
       setNotice({ kind: 'ok', text: done });
+      // コミュニティの並びの「入れています」も、入れる・消すたびに読み直す
+      setCommunity(null);
       await Promise.all([load(), access.reload()]);
     } catch (e) {
       setNotice({
@@ -123,7 +124,7 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, pa
   const importFile = async (file: File) => {
     // スキルの形式で除いたファイル（プログラムなど）があれば、取り込めたことと一緒に知らせる（仕様書 第12.12.4節）
     let notes: string[] = [];
-    const done = `「${file.name}」を取り込みました。内容を確認して導入してください`;
+    const done = `「${file.name}」の内容を確認して導入してください`;
     await act(async () => {
       const res = await api.admin.importExtension(file);
       notes = res.notices ?? [];
@@ -141,7 +142,7 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, pa
     const target = url.trim();
     if (!target) return;
     let notes: string[] = [];
-    const done = '取り込みました。内容を確認して導入してください';
+    const done = '内容を確認して導入してください';
     await act(async () => {
       const res = await api.admin.importExtensionUrl(target);
       notes = res.notices ?? [];
@@ -158,7 +159,7 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, pa
   /** コミュニティの拡張機能を取り込み（新しい版への更新も同じ）、同意の画面を開く（第54.7.2節）。 */
   const importCommunity = async (x: CommunityExtensionView) => {
     let notes: string[] = [];
-    const done = x.installed ? `「${x.name}」を ${x.version} にしました。使う道具が増えていれば、確かめてから使えます` : `「${x.name}」を取り込みました。内容を確認して導入してください`;
+    const done = x.installed ? `「${x.name}」を ${x.version} にしました。使う道具が増えていれば、確かめてから使えます` : `「${x.name}」の内容を確認して導入してください`;
     await act(async () => {
       const res = await api.admin.importCommunityExtension(x.id);
       notes = res.notices ?? [];
@@ -220,12 +221,12 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, pa
           onAgree={(scope) => void act(async () => {
             await api.admin.installExtension(consentItem.id, scope);
             setConsenting(null);
-          }, `「${consentItem.name}」を入れました`)}
+          }, `「${consentItem.name}」を導入しました`)}
         />
       )}
       {available.length > 0 && !consentItem && (
         <section className="ext-add">
-          <h2>入れていない機能</h2>
+          <h2>未導入</h2>
           <div className="ext-grid">
             {available.map((x) => (
               <div className="card ext-card" key={x.id}>
@@ -237,7 +238,7 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, pa
           </div>
         </section>
       )}
-      <h2>入れている機能</h2>
+      <h2>導入済み</h2>
       {installed.length === 0 && <p className="muted">まだありません</p>}
       {installed.map((x) => (
         <InstalledCard
@@ -269,7 +270,7 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, pa
           setConsenting(null);
           setOpened(consentItem.id);
           if (adding) onPage?.('installed');
-        }, `「${consentItem.name}」を迎えました。左のメニューに業務が加わります`)}
+        }, `「${consentItem.name}」を導入しました。左のメニューに業務が加わります`)}
       />
     </InlinePanel>
   );
@@ -296,13 +297,13 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, pa
         <h1>
           {adding ? 'クルーを追加' : 'クルー'}{' '}
           <HelpTip article="admin-crews">
-            業務を受け持つクルーを迎えます。秘書に頼んで作る・ひな形をコピーする・コミュニティやファイルや GitHub から取り込む、のどれでも迎えられます。
+            業務を受け持つクルーを導入します。秘書に頼んで作る・ひな形をコピーする・コミュニティやファイルや GitHub から導入する、のどれでも導入できます。
             クルーの力の定義はロール（ROLE.md）です。運営が組み込んだ機能は、左の「拡張機能」で入り切りします。
           </HelpTip>
         </h1>
         <div className="row">
           {adding
-            ? <button className="btn" onClick={() => fileInput.current?.click()}>ファイルから追加</button>
+            ? <button className="btn" onClick={() => fileInput.current?.click()}>ファイルから導入する</button>
             : <button className="btn ghost" onClick={() => onPage?.('add')}>追加</button>}
           <input
             ref={fileInput} type="file" accept=".m2ext,.zip,.skill,.md" hidden
@@ -321,7 +322,7 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, pa
           <BuildBox />
           <section className="ext-add">
             <h2>公式</h2>
-            {available.length === 0 && <p className="muted small">いま入れられる公式のクルーはありません</p>}
+            {available.length === 0 && <p className="muted small">いま導入できる公式のクルーはありません</p>}
             <div className="ext-grid">
               {available.map((x) => (
                 <Fragment key={x.id}>
@@ -349,12 +350,18 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, pa
                         </div>
                       </div>
                       <p className="small">{t.description}</p>
-                      <button className="btn small" disabled={busy} onClick={() => void act(async () => {
-                        const r = await api.admin.copyExtensionTemplate(t.id);
-                        if (r.pending.length > 0) setConsenting(r.extensionId);
-                        else setOpened(r.extensionId);
-                        onPage?.('installed');
-                      }, `ひな形の「${t.name}」を入れました。左の「業務」の並びから開けます`)}>写して入れる</button>
+                      <button className="btn small" disabled={busy} onClick={() => {
+                        // 社外へ送る道具を使うひな形は、コピーしたあと内容を確認して導入する（第50.19.10節）
+                        let text = '';
+                        void act(async () => {
+                          const r = await api.admin.copyExtensionTemplate(t.id);
+                          if (r.pending.length > 0) setConsenting(r.extensionId);
+                          else setOpened(r.extensionId);
+                          text = r.pending.length > 0 ? `ひな形の「${t.name}」をコピーしました。内容を確認して導入してください`
+                            : `ひな形の「${t.name}」を導入しました。左の「業務」の並びから開けます`;
+                          onPage?.('installed');
+                        }, '').then(() => { if (text) setNotice({ kind: 'ok', text }); });
+                      }}>コピーして導入する</button>
                     </div>
                   ))}
                 </div>
@@ -377,11 +384,15 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, pa
                         </div>
                       </div>
                       <p className="small">{x.description}</p>
-                      {x.installed && !x.newer ? <span className="muted small">入れています</span> : (
-                        <button className="btn small" disabled={busy} onClick={() => void importCommunity(x)}>
-                          {x.newer ? `${x.version} にする` : '取り込んで内容を確認する'}
-                        </button>
-                      )}
+                      {/* 導入済みかは、導入まで済んだかで決める（取り込んだだけのものは「未導入」に並ぶ） */}
+                      {x.installed && !x.newer ? <span className="muted small">導入済み</span>
+                        : x.pending && !x.newer && x.extensionId ? (
+                          <button className="btn small" disabled={busy} onClick={() => { setConsenting(x.extensionId); onPage?.('installed'); }}>内容を確認して導入する</button>
+                        ) : (
+                          <button className="btn small" disabled={busy} onClick={() => void importCommunity(x)}>
+                            {x.newer ? `${x.version} にする` : '内容を確認して導入する'}
+                          </button>
+                        )}
                     </div>
                   ))}
                 </div>
@@ -395,7 +406,7 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, pa
                 placeholder="https://github.com/…/tree/main/skills/…" style={{ flex: 1, minWidth: '16em' }}
                 onKeyDown={(e) => { if (e.key === 'Enter') void importUrl(); }}
               />
-              <button className="btn small" disabled={busy || !url.trim()} onClick={() => void importUrl()}>取り込む</button>
+              <button className="btn small" disabled={busy || !url.trim()} onClick={() => void importUrl()}>内容を確認して導入する</button>
             </div>
           </section>
         </>
@@ -967,7 +978,7 @@ function CrewEditor({ id, onClose, onSaved }: { id: string; onClose: () => void;
       )}
       <div className="row">
         <button className="btn ghost" disabled={busy || !dirty} onClick={() => void run(true)}>確かめる</button>
-        <button className="btn" disabled={busy || !dirty} onClick={() => void run(false)}>{busy ? '入れています…' : '保存して入れる'}</button>
+        <button className="btn" disabled={busy || !dirty} onClick={() => void run(false)}>{busy ? '導入しています…' : '保存して導入する'}</button>
         <button className="btn ghost" disabled={busy} onClick={close}>閉じる</button>
       </div>
     </section>

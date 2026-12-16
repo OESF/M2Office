@@ -1254,8 +1254,12 @@ export interface CommunityExtensionView {
   version: string;
   /** アイコンの名前（目録に書かれたもの。第54.8.3節）。無ければ `null`。 */
   iconName: string | null;
-  /** 入れている版。入れていなければ `null`。 */
+  /** 導入まで済んだ版。導入していなければ `null`。 */
   installed: string | null;
+  /** 取り込んだが、まだ導入していない（「未導入」に並んでいる）。 */
+  pending: boolean;
+  /** 取り込んだクルーの ID（「導入済み」「未導入」の行）。取り込んでいなければ `null`。 */
+  extensionId: string | null;
   /** 目録に新しい版がある。 */
   newer: boolean;
 }

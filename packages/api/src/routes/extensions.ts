@@ -1135,19 +1135,28 @@ export function extensionsRoute(deps: AppDeps) {
 
   /**
    * コミュニティの配布元の目録（第54.7.2節）。入れている版と、新しい版があるかを添える。運営は載せる前に読むが、動きは保証しない（第54.7.3節）。
+   *
+   * @remarks 「入れている」（`installed`）は導入まで済んだものだけ。取り込んで導入の前のものは `pending` にする（取り込んだだけで「入れています」と出さない）。
+   * 取り込んだ版は `extensionId` の行のクルーの版で、目録と違えば `newer`
    */
   app.get('/community', async (c) => {
     const { tenant } = c.get('ctx');
     if (!deps.communityCatalog.enabled) return c.json({ enabled: false, items: [] });
     const r = await deps.communityCatalog.catalog();
     if (!r.ok) return c.json({ enabled: true, url: deps.communityCatalog.url, items: [], error: r.reason });
-    const installed = new Map((await deps.repo.listPrivateExtensions(tenant.id)).flatMap((p) => (p.source?.kind === 'community' ? [[p.source.id, p.source.version] as const] : [])));
+    const view = await deps.tenantView(tenant.id);
+    const held = new Map(view.entries.flatMap((x) => (x.origin === 'private' && x.community?.kind === 'community'
+      ? [[x.community.id, { extensionId: x.pkg.manifest.id, version: x.community.version, installed: x.installed !== null }] as const] : [])));
     return c.json({
       enabled: true, url: deps.communityCatalog.url,
-      items: r.catalog.entries.map((e) => ({
-        id: e.id, name: e.name, description: e.description, author: e.author, license: e.license, version: e.version, iconName: e.icon ?? null,
-        installed: installed.get(e.id) ?? null, newer: installed.has(e.id) && installed.get(e.id) !== e.version,
-      })),
+      items: r.catalog.entries.map((e) => {
+        const h = held.get(e.id);
+        return {
+          id: e.id, name: e.name, description: e.description, author: e.author, license: e.license, version: e.version, iconName: e.icon ?? null,
+          installed: h?.installed ? h.version : null, pending: !!h && !h.installed, extensionId: h?.extensionId ?? null,
+          newer: !!h && h.version !== e.version,
+        };
+      }),
     });
   });
 

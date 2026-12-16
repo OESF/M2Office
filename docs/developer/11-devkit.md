@@ -85,7 +85,7 @@ npm run ext:try -- ../my-extensions/lending-desk --yes --only 電話
 
 | 出し先 | すること |
 |---|---|
-| 自社 | `npm run ext:pack` でファイルにし、管理者ページの「ファイルから追加」で取り込む（第12.2節） |
+| 自社 | `npm run ext:pack` でファイルにし、管理者ページの「ファイルから導入する」で取り込む（第12.2節） |
 | コミュニティ | コミュニティのリポジトリにフォルダを置き、目録に 1 行足す Pull Request を出す（第8.14節）。出す前に `npm run ext:catalog` を通す |
 
 ## 11.6 全部入りの見本
