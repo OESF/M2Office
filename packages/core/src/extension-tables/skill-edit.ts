@@ -74,11 +74,11 @@ const quoted = (v: string) => JSON.stringify(v);
  */
 export function editSkillFrontmatter(text: string, edit: {
   name?: string; version?: string; id?: string; copiedFrom?: string; adaptedFrom?: string; tools?: string[]; forceTools?: boolean;
-  /** 作った人（`metadata.author`。コミュニティに出すときに承認の画面で入れた名前。第54.7.3節） */
+  /** 作った人（`metadata.author`。コミュニティに公開するときに承認の画面で入れた名前。第54.7.3節） */
   author?: string;
   /** アイコンの名前（`metadata.m2office-icon`。第54.8.3節） */
   icon?: string;
-  /** ライセンス（`license`。コミュニティに出すときは Apache-2.0。第54.7.3節） */
+  /** ライセンス（`license`。コミュニティに公開するときは Apache-2.0。第54.7.3節） */
   license?: string;
 }): string {
   const { lines, body } = split(text);

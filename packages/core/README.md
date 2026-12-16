@@ -235,11 +235,11 @@ src/extension-tables/ 宣言で作る拡張機能（第50章）。表と画面�
                  M3-3（第50.19.9節）: 場所の項目の値と、住所から位置を引く道具（location。デジタル庁の ABR ジオコーダを別のプロセスで動かし
                  GEOCODER_URL で尋ねる。住所を外に送らない）、地図に並べる記録（service の places）、
                  決まった体裁の帳票（print。記録の票・一覧・ラベルの PDF と、秘書の道具 x.{拡張機能}.{表}.print）
-                 M4（第50.19.10節）: 公式のひな形の要約・新しい版・会社の情報の残りの確かめ（templates）、コミュニティに出す形の下書きと
+                 M4（第50.19.10節）: 公式のひな形の要約・新しい版・会社の情報の残りの確かめ（templates）、コミュニティに公開する形の下書きと
                  運営の受け付けへの口（template-share。PostgreSQL とメモリ）、一般のスキルの当て直しの手がかり・ライセンス・答えの読み取り（adapt）。
                  builder がひな形を写して直す（copyTemplate）・書き出す（exportFiles）・出す形を作り承認で出す（prepareShare・submitShare）・
                  取り込んで当て直す（importPackage・importGithub・adapt）。道具 extensions.export・share_template・import_url。
-                 公式のひな形は extensions/templates/ に置き、loadTemplates で読む（extensions/）。コミュニティに出す確かめ
+                 公式のひな形は extensions/templates/ に置き、loadTemplates で読む（extensions/）。コミュニティに公開する確かめ
                  （extension-tables/community-submission の checkCrewSubmission・renameCrewId、extensions/crew-flags のインジェクションの印）。
                  道具 extensions.withdraw_community（載せたものの取り下げの頼み）。GitHub の公開のフォルダを読む（extensions/github）
 src/notices/     社内のお知らせ（第10.15節）。置き場（PostgreSQL とメモリ）、宛先・期間・初めて載せたか・済んだ・取り下げ（service.ts）、ツール notices.list。

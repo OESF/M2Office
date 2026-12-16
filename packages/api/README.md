@@ -527,7 +527,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `POST /v1/admin/extensions/import` | 管理者: `.m2ext` を取り込む（本文はファイルのバイト列。5 MB まで）。検証を通らなければ `problems` を返す。そのままでは働かないスキルは、後ろで M2Office の道具に当て直し、終わったら知らせる（仕様書 第50.19.10節 M4-2） |
 | `POST /v1/admin/extensions/import-url` | 管理者: GitHub の公開のリポジトリの、スキルのフォルダの URL（`url`。`https://github.com/{持ち主}/{リポジトリ}/tree/{版}/{フォルダ}`）から取り込む。`api.github.com` と `raw.githubusercontent.com` だけを読み、会社のデータは送らない。当て直しはファイルの取り込みと同じ |
 | `GET /v1/admin/extensions/templates` ／ `POST /v1/admin/extensions/templates/:id/copy` | 管理者: 公式のひな形（`extensions/templates/`）／ ひな形を直さずに写して自社専用として入れる（推論を使わない。監査ログ `extension.copy_template`）。仕様書 第50.19.10節 |
-| `POST /v1/admin/extensions/:id/share-template` | 管理者: コミュニティに出す形を作る（仕様書 第54.7.3節）。AI が作ったクルーは AI が会社の情報を除き、ファイルから取り込んだクルーは本文 `ownWork: true`（自分たちで書いた）のときだけ、そのまま確かめる。インジェクションの点検（`review`）を添えて会社の中の下書きに置く（まだ送らない。クラウド版だけ。7 日で消える）。`ownWork` が要るときは `needsOwnWork: true` |
+| `POST /v1/admin/extensions/:id/share-template` | 管理者: コミュニティに公開する形を作る（仕様書 第54.7.3節）。AI が作ったクルーは AI が会社の情報を除き、ファイルから取り込んだクルーは本文 `ownWork: true`（自分たちで書いた）のときだけ、そのまま確かめる。インジェクションの点検（`review`）を添えて会社の中の下書きに置く（まだ送らない。クラウド版だけ。7 日で消える）。`ownWork` が要るときは `needsOwnWork: true` |
 | `GET` ／ `DELETE /v1/admin/extensions/share-drafts/:id` ／ `POST …/share-drafts/:id/submit` | 管理者: 出す形の中身と除いたもの ／ 取りやめる ／ 承認として運営の受け付けに置く（本文 `approve: true` が要る。`author` で作った人として載せる名前。社外に出るもの。監査ログ `extension.share_template`） |
 | `POST /v1/admin/extensions/:id/install` | 管理者: 同意して導入（本文に `consent: true`）。導入すると有効になる。同梱の接続は会社の接続として登録する（同じ ID が別の接続先で登録済みなら `notices` で知らせる）。公式のスキルの写しを入れると、元の公式のスキルを切る（`notices` で知らせ、監査ログに残す。第50.19.5節） |
 | `PUT /v1/admin/extensions/:id/name` | 管理者: 入れたクルーの名前を会社の呼び名に変える（本文に `name`。空で元の名前に戻す）。クルーのファイルと働きには触らず、版も上げない。ほかのクルーと同じ名前なら 400。一覧の `originalName` に元の名前、`renamable`・`editable` に名前を変えられるか・画面で直せるかを返す（第54.8.2節） |
@@ -695,7 +695,7 @@ src/signup/           申し込みの口（別のプロセス。仕様書 第23.
 | GET・POST | `/v1/ops/tenants` | 会社ごとの数（件数・金額・状態だけ）・会社を作る（ログインの URL と案内の文を返す） | 見る: すべて・作る: 運営管理者とサポート |
 | PUT | `/v1/ops/tenants/:id/status` | 試用と稼働の切り替え | 運営管理者とサポート |
 | GET | `/v1/ops/tenants/:id` | 会社の詳細（概要・利用状況の 12 か月・稼働・シートの氏名とロール・履歴）。開いたことを記録に残す | すべて |
-| GET | `/v1/ops/templates` | 出されたクルーと取り下げの頼みの受け付け（出した会社は出さない。決めてから 30 日を過ぎたものは中身を消す）と、会社をまたいだ数（`stats`。数だけ）。確かめ待ちのものには `problems`（載せられない問題）・`flags`（インジェクションの印）・`crewId` を添える。仕様書 第54.7.3節・第50.19.10節 | すべて |
+| GET | `/v1/ops/templates` | 公開を申し込まれたクルーと取り下げの頼みの受け付け（出した会社は出さない。決めてから 30 日を過ぎたものは中身を消す）と、クルーの利用動向（`stats`。数だけ）。確かめ待ちのものには `problems`（載せられない問題）・`flags`（インジェクションの印）・`crewId` を添える。仕様書 第54.7.3節・第50.19.10節 | すべて |
 | GET | `/v1/ops/templates/:id/download` | 届いたクルーをファイル（`.m2ext`）で受け取る（運営の操作の記録 `template.download`）。`npm run crews:add` に渡す | すべて |
 | POST | `/v1/ops/templates/:id/decide` | 受ける・断る（`decision`: `accepted`／`rejected`。断るときは `reason` が要る）。出したものを受けるときは `destination`（`community`／`template`）と `name`（置く名前。省けば届いた名前）。取り下げの頼みを受けると下げる。出した会社の管理者に知らせる | 運営管理者 |
 | GET | `/v1/ops/learning` | 秘書の学びの週ごとの数（ベータテスト。本人が共有を頼んだ人だけ。種類ごとの直しの数と頼んだ数だけで、名前・直しの文・中身は返さない。仕様書 第11.13.7節） | すべて |

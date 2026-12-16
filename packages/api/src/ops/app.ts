@@ -406,8 +406,8 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
   // 道具の足りなさ（仕様書 第54.4.8節「磨き方」）。種類と道具ごとの回数と会社の数だけで、会社の名前は返さない
   app.get('/v1/ops/tool-gaps', async (c) => c.json({ rows: await store.toolGaps() }));
 
-  // ---- 出されたクルー（仕様書 第54.7.3節・第50.19.10節、Q-416・Q-417・Q-498）。クラウド版だけ ----
-  // 受け付け（出した会社は出さない）と、会社をまたいだ数（数だけ）。確かめ待ちのものには、形の確かめとインジェクションの印を添える
+  // ---- 公開を申し込まれたクルー（仕様書 第54.7.3節・第50.19.10節、Q-416・Q-417・Q-498）。クラウド版だけ ----
+  // 受け付け（出した会社は出さない）と、クルーの利用動向（数だけ）。確かめ待ちのものには、形の確かめとインジェクションの印を添える
   const crewTools = new ToolRegistry();
   for (const t of BUILTIN_TOOLS) crewTools.register(t);
   const communityRepo = (process.env['M2O_COMMUNITY_CATALOG'] ?? '').replace(/\/+$/, '');

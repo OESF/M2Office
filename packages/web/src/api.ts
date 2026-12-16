@@ -1270,7 +1270,7 @@ export interface ExtensionTemplateView {
   iconName?: string | null;
 }
 
-/** コミュニティに出す形の下書き（管理者が承認の前に見る。仕様書 第54.7.3節・第50.19.10節）。 */
+/** コミュニティに公開する形の下書き（管理者が承認の前に見る。仕様書 第54.7.3節・第50.19.10節）。 */
 export interface TemplateShareDraftView {
   id: string; extensionId: string; name: string; title: string; summary: string;
   /** AI が除いたもの・直したもの */
@@ -3553,7 +3553,7 @@ export const api = {
     /** GitHub の公開のスキルのフォルダから取り込む（仕様書 第50.19.10節 M4-2）。 */
     importExtensionUrl: (url: string) =>
       call<{ ok: true; item: ExtensionView | null; notices?: string[] }>('/admin/extensions/import-url', { method: 'POST', body: JSON.stringify({ url }) }),
-    /** コミュニティに出す形を作る（まだ送らない。クラウド版だけ）。`ownWork` はファイルから取り込んだ自社のクルーを「自分たちで書いた」と確かめたとき。 */
+    /** コミュニティに公開する形を作る（まだ送らない。クラウド版だけ）。`ownWork` はファイルから取り込んだ自社のクルーを「自分たちで書いた」と確かめたとき。 */
     prepareTemplateShare: (id: string, ownWork = false) =>
       call<{ ok: true; draftId: string }>(`/admin/extensions/${encodeURIComponent(id)}/share-template`, { method: 'POST', body: JSON.stringify({ ownWork }) }),
     /** 出す形の下書き（承認の前に見る）。 */

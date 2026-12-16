@@ -3,7 +3,7 @@
  *
  * M4（仕様書 第50.19.10節）: 公式のひな形の一覧と写す（`GET /templates`・`POST /templates/{ID}/copy`）、
  * GitHub の公開のスキルのフォルダからの取り込み（`POST /import-url`）と当て直し、
- * コミュニティに出す形を作る（`POST /{ID}/share-template`）・見る（`GET /share-drafts/{ID}`）・承認して出す（`POST /share-drafts/{ID}/submit`）・取りやめる（`DELETE /share-drafts/{ID}`）。
+ * コミュニティに公開する形を作る（`POST /{ID}/share-template`）・見る（`GET /share-drafts/{ID}`）・承認して出す（`POST /share-drafts/{ID}/submit`）・取りやめる（`DELETE /share-drafts/{ID}`）。
  *
  * 導入の前に必要な権限を構成要素ごとに平易な言葉で示し、管理者の同意を得て、同意した権限を記録する（不変則 I-8）。
  * スイッチの切り替えに同意のやり直しは要らない。ただし権限が増えた版では再同意を求める。
@@ -1194,7 +1194,7 @@ export function extensionsRoute(deps: AppDeps) {
   });
 
   /**
-   * コミュニティに出す形を作る（第54.7.3節・第50.19.10節 会社が出す 1〜2、Q-416・Q-498）。クラウド版だけ。まだ送らない。
+   * コミュニティに公開する形を作る（第54.7.3節・第50.19.10節 会社が出す 1〜2、Q-416・Q-498）。クラウド版だけ。まだ送らない。
    *
    * @remarks 本文の `ownWork: true` は、ファイルから取り込んだクルーを管理者が「自分たちで書いたもので、公開してよい」と確かめたこと。
    * 送るのは、管理者が中身と除いたものを見て `POST /share-drafts/{ID}/submit` で承認したときだけ

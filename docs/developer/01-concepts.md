@@ -132,6 +132,6 @@ M2Office が待ち行列に入れる（すぐに画面へ戻る）
 | 会社ごとの設定 | `settings.json` | 第8.13節 |
 | コネクタの宣言 | `connectors/*.json` | 第10章 |
 | 評価のケース | `evals/*.json` | 第8.3節・第11章 |
-| コミュニティに出す目録の項目 | `catalog.json` | 第8.14節 |
+| コミュニティに公開する目録の項目 | `catalog.json` | 第8.14節 |
 
 作りの中の名前は、いまも **extension**（拡張機能）のままです。API のパス（`/v1/admin/extensions`）・道具の名前（`extensions.*`・`x.*`）・ファイルの形（`.m2ext`）・`metadata.m2office-id`・`npm run ext:*` は変わりません（第15章）。

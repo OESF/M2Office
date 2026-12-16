@@ -151,8 +151,8 @@ const PAGES: { id: OpsPage; label: string; icon: IconName }[] = [
   { id: 'law', label: '法令の表', icon: 'doc' },
   // 秘書の学びのベータテスト（第11.13.7節）。本人が共有を頼んだ人の週ごとの数だけ
   { id: 'learning', label: '秘書の学び', icon: 'agent' },
-  // 会社が出したクルーの受け付けと、会社をまたいだ数（第54.7.3節・第50.19.10節）
-  { id: 'templates', label: '出されたクルー', icon: 'extensions' },
+  // 会社が出したクルーの受け付けと、クルーの利用動向（第54.7.3節・第50.19.10節）
+  { id: 'templates', label: 'クルーの公開', icon: 'extensions' },
   // 拡張機能が使えなかった道具・足りなかった道具の数（第54.4.8節）。次に作る道具を決める材料
   { id: 'tool-gaps', label: '道具の足りなさ', icon: 'connectors' },
   { id: 'settings', label: '設定', icon: 'settings' },
@@ -678,7 +678,7 @@ function ToolGaps() {
 }
 
 /**
- * 出されたクルー（仕様書 第54.7.3節・第50.19.10節、Q-416・Q-417・Q-498）。会社が出したクルーの受け付けと、会社をまたいだ数。
+ * 公開を申し込まれたクルー（仕様書 第54.7.3節・第50.19.10節、Q-416・Q-417・Q-498）。会社が出したクルーの受け付けと、クルーの利用動向。
  *
  * @remarks 出した会社の名前は出さない。確かめ待ちのものには、形の確かめ・インジェクションの印・会社の側の AI の点検を並べる。
  * コミュニティに載せるときは、ファイルで受け取り `npm run crews:add` で置いて push する。公式のひな形にするときは `extensions/templates/` に置く。
@@ -704,7 +704,7 @@ function Templates({ me }: { me: OpsMe }) {
       : t.state === 'rejected' ? '断った' : t.destination === 'community' ? `コミュニティに載せた（${t.publishedName ?? t.name}）` : '公式のひな形にした';
   return (
     <>
-      <OpsTitle title="出されたクルー" help={{ chapter: '20-templates', text: '会社が出したクルーを確かめてコミュニティに載せ、ひな形がどれだけ使われているかを数で見ます。' }} />
+      <OpsTitle title="クルーの公開" help={{ chapter: '20-templates', text: '会社が出したクルーを確かめてコミュニティに載せ、ひな形がどれだけ使われているかを数で見ます。' }} />
       {error && <p className="error">{error}</p>}
       {!data && !error && <p className="muted">読み込んでいます…</p>}
       {data && (
@@ -759,7 +759,7 @@ function Templates({ me }: { me: OpsMe }) {
               </div>
             </div>
           ))}
-          <OpsSubTitle title="会社をまたいだ数" help={{ chapter: '20-templates', text: '会社の名前を付けない数だけです。よく定着するひな形を残し、片付けられるものを直す材料にします。' }} />
+          <OpsSubTitle title="クルーの利用動向" help={{ chapter: '20-templates', text: '会社の名前を付けない数だけです。よく定着するひな形を残し、片付けられるものを直す材料にします。' }} />
           {s && (
             <div className="table-scroll"><table className="table">
               <thead><tr><th className="num">AI が作った拡張機能</th><th className="num">ひな形から作った割合</th><th className="num">定着した割合</th><th className="num">作った会社</th></tr></thead>

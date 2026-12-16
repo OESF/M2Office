@@ -112,7 +112,7 @@ export interface ExtensionEntry {
    * 会社の呼び名があるときの、クルーのファイルの名前（第54.8.2節）。
    *
    * @remarks 呼び名があると `pkg.manifest.name` は呼び名になる（画面・秘書・知らせはそのまま呼び名を使う）。
-   * クルーのファイルに書き戻すとき（直す・写す・コミュニティに出す）は {@link withOriginalName} で元の名前に戻す
+   * クルーのファイルに書き戻すとき（直す・写す・コミュニティに公開する）は {@link withOriginalName} で元の名前に戻す
    */
   originalName?: string;
   /**
@@ -126,7 +126,7 @@ export interface ExtensionEntry {
 /**
  * 呼び名を外し、クルーのファイルの名前に戻した拡張機能（第54.8.2節）。
  *
- * @remarks 呼び名は会社のもので、クルーのファイル・書き出したファイル・コミュニティに出す形には入れない
+ * @remarks 呼び名は会社のもので、クルーのファイル・書き出したファイル・コミュニティに公開する形には入れない
  */
 export function withOriginalName<T extends { pkg: ExtensionPackage; originalName?: string }>(entry: T): T {
   if (!entry.originalName) return entry;

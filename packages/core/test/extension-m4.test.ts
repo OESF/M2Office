@@ -176,7 +176,7 @@ test('会社の情報が残っていれば機械でも見つける（*.example �
   assert.ok(!p.some((x) => x.includes('ひかり工房') || x.includes('hikari.test')));
 });
 
-test('コミュニティに出す: AI が会社の情報を除いて点検し、管理者が承認したときだけ運営の受け付けに置く', async () => {
+test('コミュニティに公開: AI が会社の情報を除いて点検し、管理者が承認したときだけ運営の受け付けに置く', async () => {
   const t = setup();
   const built = await t.builder.build('t1', ADMIN, '機材の貸し出しを管理したい', fakeLlm([JSON.stringify({ ...DRAFT, help: 'ひかり工房の機材の台帳です。' })]));
   assert.ok(built.ok);
@@ -212,7 +212,7 @@ test('コミュニティに出す: AI が会社の情報を除いて点検し、
   assert.ok(t.audits.includes('extension.share_template'));
 });
 
-test('コミュニティに出す: ローカルの形は断り、ファイルから取り込んだものは「自分たちで書いた」と確かめてから出す', async () => {
+test('コミュニティに公開: ローカルの形は断り、ファイルから取り込んだものは「自分たちで書いた」と確かめてから出す', async () => {
   const onsite = setup([], { deployment: 'onsite' });
   const built = await onsite.builder.build('t1', ADMIN, '機材の貸し出しを管理したい', fakeLlm([JSON.stringify(DRAFT)]));
   assert.ok(built.ok);

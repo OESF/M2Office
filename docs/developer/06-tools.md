@@ -420,7 +420,7 @@
 | `extensions.set_icon` | `crew`（必須）: アイコンを変えるクルー（いまの名前・元の名前・ID）、`icon`（必須）: 線のアイコンの名前。空ならクルーのファイルのアイコンに戻す |
 | `extensions.set_settings` | `extension`（必須）: 設定するクルーの名前、`values`（必須）: 項目の名前か key → 値（文字か数） |
 | `extensions.share` | `extension`（必須）: クルーの ID か名前、`to`（必須）: 使える人（all・me） |
-| `extensions.share_template` | `extension`（必須）: コミュニティに出すクルーの ID か名前、`own_work`: ファイルから取り込んだクルーを、管理者が「自分たちで書いたもので、公開してよい」と答えたとき true |
+| `extensions.share_template` | `extension`（必須）: コミュニティに公開するクルーの ID か名前、`own_work`: ファイルから取り込んだクルーを、管理者が「自分たちで書いたもので、公開してよい」と答えたとき true |
 | `extensions.stop_call_url` | `window`（必須）: 止める入口（入口の名前かクルーの名前） |
 | `extensions.stop_form` | `window`（必須）: 止めるフォーム（フォームの名前かクルーの名前） |
 | `extensions.unbind_chat_window` | `window`（必須）: 外す窓口（窓口の名前かクルーの名前） |

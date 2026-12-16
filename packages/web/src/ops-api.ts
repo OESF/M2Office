@@ -70,7 +70,7 @@ export interface OperatorView {
   passkeyCount?: number;
 }
 
-/** 出されたクルーの受け付けの 1 件（仕様書 第54.7.3節・第50.19.10節 会社が出す）。出した会社は持たない。 */
+/** 公開を申し込まれたクルーの受け付けの 1 件（仕様書 第54.7.3節・第50.19.10節 会社が出す）。出した会社は持たない。 */
 export interface OpsTemplateSubmission {
   id: string; name: string; title: string; summary: string;
   /** submit（出したもの）・withdraw（取り下げの頼み。summary に理由） */
@@ -84,7 +84,7 @@ export interface OpsTemplateSubmission {
   problems?: string[]; flags?: string[]; crewId?: string | null;
 }
 
-/** 会社をまたいだ数（仕様書 第50.19.10節、Q-417）。 */
+/** クルーの利用動向（仕様書 第50.19.10節、Q-417）。 */
 export interface OpsExtensionStats {
   templates: { templateId: string; copiedTenants: number; maturedTenants: number; retainedTenants: number; tidied: number }[];
   built: number; fromTemplate: number; settled: number; tenants: number;
@@ -356,9 +356,9 @@ export const opsApi = {
   learning: () => call<{ rows: { tenantId: string; person: string; week: string; kind: string; count: number }[] }>('/learning'),
   /** 道具の足りなさ（仕様書 第54.4.8節。直近 90 日の、種類と道具ごとの回数と会社の数。会社の名前は出さない）。 */
   toolGaps: () => call<{ rows: { kind: string; tool: string; count: number; tenants: number; lastDay: string }[] }>('/tool-gaps'),
-  /** 出されたクルーの受け付けと、会社をまたいだ数（仕様書 第54.7.3節・第50.19.10節。数だけで、出した会社は出さない）。 */
+  /** 公開を申し込まれたクルーの受け付けと、クルーの利用動向（仕様書 第54.7.3節・第50.19.10節。数だけで、出した会社は出さない）。 */
   templates: () => call<{ items: OpsTemplateSubmission[]; stats: OpsExtensionStats }>('/templates'),
-  /** 出されたクルーを受ける・断る（運営管理者だけ。断るときは理由が要る。受けるときは置き場と名前）。 */
+  /** 公開を申し込まれたクルーを受ける・断る（運営管理者だけ。断るときは理由が要る。受けるときは置き場と名前）。 */
   decideTemplate: (id: string, decision: 'accepted' | 'rejected', reason: string, destination: 'community' | 'template' | null = null, name = '') =>
     call<{ ok: true }>(`/templates/${encodeURIComponent(id)}/decide`, send('POST', { decision, reason, destination, name })),
   createTenant: (b: { subdomain: string; name: string; domain: string; admin: string; status: 'trial' | 'active' }) =>

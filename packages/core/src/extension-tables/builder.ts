@@ -14,7 +14,7 @@
  * 頼みの文と、前の版の宣言・スキルの本文はデータとして扱う（不変則 I-6）。
  *
  * M4（第50.19.10節、Q-416〜Q-418）: 作る前に、会社の拡張機能の次に公式のひな形を見て、合えば写して頼みに合わせて直す。
- * ファイルに書き出す・コミュニティに出す形を作る（管理者が承認して運営へ送る。クラウド版だけ）。
+ * ファイルに書き出す・コミュニティに公開する形を作る（管理者が承認して運営へ送る。クラウド版だけ）。
  * 取り込んだ一般のスキル（GitHub の公開のフォルダからも）を、AI が M2Office の道具と部品に当て直す。プログラムは動かさない（不変則 I-7）。
  */
 
@@ -132,7 +132,7 @@ type Deps = {
   versions: ExtensionVersionStore;
   /** 使った日と片付けたもの（第50.19.6節）。無ければ片付けを扱わない。 */
   usage?: ExtensionUsageStore;
-  /** コミュニティに出す形の下書きと、受け付けへ置く口（第54.7.3節）。無ければ出せない。 */
+  /** コミュニティに公開する形の下書きと、受け付けへ置く口（第54.7.3節）。無ければ出せない。 */
   shares?: TemplateShareStore;
   /** 配備の形。会社がひな形を出すのはクラウド版だけ（第50.19.10節）。省けばクラウド版。 */
   deployment?: 'cloud' | 'onsite';
@@ -525,14 +525,14 @@ export function alignKeys(next: TableDeclaration[], prev: TableDeclaration[]): v
  * 下書きを拡張機能のファイルにする。道具は表の道具だけにする（推論に道具を選ばせない）。
  *
  * @param meta.copiedFrom ひな形の写しなら、元のひな形と版（`template.{名前}@{版}`。第50.19.10節）
- * @param meta.author 作った人の書き方（既定は「自社」。コミュニティに出す形は「M2Office の利用者」か、承認の画面で入れた名前）
+ * @param meta.author 作った人の書き方（既定は「自社」。コミュニティに公開する形は「M2Office の利用者」か、承認の画面で入れた名前）
  */
-/** コミュニティに出すクルーの ID の頭（AI が作ったものの出す形。第54.7.3節）。公式のひな形にするときは運営が `template.` に変える。 */
+/** コミュニティに公開するクルーの ID の頭（AI が作ったものの出す形。第54.7.3節）。公式のひな形にするときは運営が `template.` に変える。 */
 export const COMMUNITY_ID_PREFIX = 'community.';
 /** 作った人の名前を入れなかったときに載せる名前（第54.7.3節）。 */
 export const SHARE_AUTHOR = 'M2Office の利用者';
 
-/** コミュニティに出すクルーのライセンス（承認の画面で示す。第54.7.3節）。 */
+/** コミュニティに公開するクルーのライセンス（承認の画面で示す。第54.7.3節）。 */
 export const SHARE_LICENSE = 'Apache-2.0';
 
 /** 承認の画面で入れた作った人の名前を整える。空なら `null`（既定の名前にする）。 */
@@ -959,7 +959,7 @@ export class ExtensionBuilder {
   }
 
   /**
-   * コミュニティに出す形を作り、管理者の承認を待つ下書きにする（第54.7.3節・第50.19.10節 会社が出す 1〜3、Q-416・Q-498）。クラウド版だけ。
+   * コミュニティに公開する形を作り、管理者の承認を待つ下書きにする（第54.7.3節・第50.19.10節 会社が出す 1〜3、Q-416・Q-498）。クラウド版だけ。
    *
    * @param opts.ownWork ファイルから取り込んだ自社のクルーを出すとき、管理者が「自分たちが書いたもので、公開してよい」と確かめたか
    * @returns 下書きの番号・除いたもの・直したもの・AI の点検で気になったこと。送るのは管理者が {@link submitShare} で承認したときだけ。
@@ -976,13 +976,13 @@ export class ExtensionBuilder {
     | { ok: false; reason: string; problems?: string[]; needsOwnWork?: true }
   > {
     if (this.deps.deployment === 'onsite') return { ok: false, reason: 'ローカルの形では、運営はクルーを受け付けません。ファイルに書き出して、GitHub の Pull Request か Issue で出してください' };
-    if (!who.admin) return { ok: false, reason: 'コミュニティに出すかを決めるのは管理者です。管理者に頼んでください' };
-    if (!this.deps.shares) return { ok: false, reason: 'コミュニティに出す準備がありません' };
+    if (!who.admin) return { ok: false, reason: 'コミュニティに公開するかを決めるのは管理者です。管理者に頼んでください' };
+    if (!this.deps.shares) return { ok: false, reason: 'コミュニティに公開する準備がありません' };
     const rec = (await this.deps.repo.listPrivateExtensions(tenantId)).find((p) => p.extensionId === extensionId);
     const view = await this.deps.hub.forTenant(tenantId);
     const found = view.entries.find((e) => e.pkg.manifest.id === extensionId && e.origin === 'private');
     if (!rec || !found) return { ok: false, reason: '自社のクルーが見つかりません' };
-    // 会社の呼び名は、コミュニティに出す形に入れない（第54.8.2節）
+    // 会社の呼び名は、コミュニティに公開する形に入れない（第54.8.2節）
     const entry = withOriginalName(found);
     const files = decodeFiles(rec.files);
     const from = entry.pkg.manifest.copied_from;
@@ -1092,17 +1092,17 @@ export class ExtensionBuilder {
   }
 
   /**
-   * 管理者が承認した出す形を、マスター管理画面の受け付け「出されたクルー」に置く（第54.7.3節・第50.19.10節 会社が出す 3〜4）。
+   * 管理者が承認した出す形を、マスター管理画面の受け付け「クルーの公開」に置く（第54.7.3節・第50.19.10節 会社が出す 3〜4）。
    *
    * @param opts.author 作った人として載せる名前（承認の画面で入れたもの）。空なら「M2Office の利用者」
    * @remarks
-   * 危険度: external-send（会社のものを運営へ出す）。**管理者の承認そのもの**として、管理者が画面で「出す」を押したときだけ呼ぶ（第9.4.0節）。
+   * 危険度: external-send（会社のものを運営へ出す）。**管理者の承認そのもの**として、管理者が画面で「公開を申し込む」を押したときだけ呼ぶ（第9.4.0節）。
    * 受け付けは Apache License 2.0 で公開のリポジトリに載りうるもので、会社の名前は、管理者が作った人として入れたときだけ出る
    */
   async submitShare(tenantId: string, who: Actor, draftId: string, opts: { author?: string } = {}): Promise<{ ok: true; submission: string; title: string; author: string } | { ok: false; reason: string }> {
     if (this.deps.deployment === 'onsite') return { ok: false, reason: 'ローカルの形では、運営はクルーを受け付けません' };
-    if (!who.admin) return { ok: false, reason: 'コミュニティに出すかを決めるのは管理者です' };
-    if (!this.deps.shares) return { ok: false, reason: 'コミュニティに出す準備がありません' };
+    if (!who.admin) return { ok: false, reason: 'コミュニティに公開するかを決めるのは管理者です' };
+    if (!this.deps.shares) return { ok: false, reason: 'コミュニティに公開する準備がありません' };
     const draft = await this.deps.shares.getDraft(tenantId, draftId);
     if (!draft) return { ok: false, reason: '出す形が見つかりません（7 日を過ぎたものは消えます）。もう一度作ってください' };
     const author = shareAuthor(opts.author);

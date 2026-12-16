@@ -65,8 +65,8 @@ for (const target of targets) {
     const withStub = (a.evals ?? []).filter((e) => e.stub).length;
     console.log(`    業務 ${a.id}: ${a.steps.length} ステップ、ツール ${a.tools.map((t) => `${t}=${risk(t)}`).join(', ')}`);
     console.log(`    評価のケース ${(a.evals ?? []).length} 件${withStub > 0 ? `（うち自動テスト用の見本の応答つき ${withStub} 件）` : ''}`);
-    // 評価のケースは手元では求めないが、注意を出す（コミュニティに出すときは必須。仕様書 第54.8.1節）
-    if ((a.evals ?? []).length === 0) console.log('    \x1b[33m注意\x1b[0m: 評価のケース（evals/*.json）がありません。npm run ext:try で試すときと、コミュニティに出すときに要ります');
+    // 評価のケースは手元では求めないが、注意を出す（コミュニティに公開するときは必須。仕様書 第54.8.1節）
+    if ((a.evals ?? []).length === 0) console.log('    \x1b[33m注意\x1b[0m: 評価のケース（evals/*.json）がありません。npm run ext:try で試すときと、コミュニティに公開するときに要ります');
   }
   for (const a of pkg.agents) takenAgents.add(a.id);
   for (const c of pkg.connectors) takenConnectors.add(c.id);

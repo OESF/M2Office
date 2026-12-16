@@ -283,7 +283,7 @@ export const extensionsExport: Tool = {
 };
 
 /**
- * 会社で作ったクルーを、コミュニティに出す形を作る（第54.7.3節・第50.19.10節 会社が出す、Q-416・Q-498）。クラウド版だけ。
+ * 会社で作ったクルーを、コミュニティに公開する形を作る（第54.7.3節・第50.19.10節 会社が出す、Q-416・Q-498）。クラウド版だけ。
  *
  * @remarks
  * 危険度: `write-internal`。会社の情報を除いた「出す形」の下書きを会社の中に置くだけで、まだ送らない。
@@ -293,14 +293,14 @@ export const extensionsExport: Tool = {
 export const extensionsShareTemplate: Tool = {
   name: 'extensions.share_template',
   risk: 'write-internal',
-  activityLabel: 'コミュニティに出す形を作っています',
+  activityLabel: 'コミュニティに公開する形を作っています',
   helpText: '会社で作ったクルーから、会社の情報を除いた「出す形」を作ります。運営へ出すのは、管理者が中身を見て承認したときだけです',
-  description: 'クルー（extension は ID か名前）から、会社の名前・人・連絡先を除いた、コミュニティに出す形を作る。まだ送らない。'
+  description: 'クルー（extension は ID か名前）から、会社の名前・人・連絡先を除いた、コミュニティに公開する形を作る。まだ送らない。'
     + 'title と removed（除いたもの）・changed（直したもの）を短く伝え、[中身を見て出す](path) を添えて、管理者が中身を見て承認すると運営へ届くと伝える。'
     + 'needsOwnWork が true なら、自分たちで書いたもので公開してよいかを管理者に聞き、そうなら own_work を true にして呼び直す。ok が false なら reason を伝える',
   args: {
     properties: {
-      extension: { type: 'string', description: 'コミュニティに出すクルーの ID か名前' },
+      extension: { type: 'string', description: 'コミュニティに公開するクルーの ID か名前' },
       own_work: { type: 'boolean', description: 'ファイルから取り込んだクルーを、管理者が「自分たちで書いたもので、公開してよい」と答えたとき true' },
     },
     required: ['extension'],

@@ -274,7 +274,7 @@ export interface OpsSignupSettings {
   count?: number;
 }
 
-/** 出されたクルーの受け付けの 1 件（仕様書 第54.7.3節・第50.19.10節 会社が出す）。出した会社は持たない。 */
+/** 公開を申し込まれたクルーの受け付けの 1 件（仕様書 第54.7.3節・第50.19.10節 会社が出す）。出した会社は持たない。 */
 export interface ExtensionTemplateSubmission {
   id: string;
   /** submit（出したもの）・withdraw（コミュニティに載せたものの取り下げの頼み。summary に理由） */
@@ -302,7 +302,7 @@ export interface ExtensionTemplateSubmission {
   publishedName: string | null;
 }
 
-/** 会社をまたいだ数（仕様書 第50.19.10節、Q-417）。数だけ。 */
+/** クルーの利用動向（仕様書 第50.19.10節、Q-417）。数だけ。 */
 export interface ExtensionStats {
   /** ひな形ごと: 写した会社の数・写してから 30 日たった会社の数・そのうち 30 日を過ぎても使った会社の数（定着）・片付けられた数 */
   templates: { templateId: string; copiedTenants: number; maturedTenants: number; retainedTenants: number; tidied: number }[];
@@ -1004,7 +1004,7 @@ export class OpsStore {
     }));
   }
 
-  /** 出されたクルーの 1 件の中身（ファイルはパス → base64）。無ければ `null`。 */
+  /** 公開を申し込まれたクルーの 1 件の中身（ファイルはパス → base64）。無ければ `null`。 */
   async extensionTemplateFiles(id: string): Promise<{ name: string; title: string; files: Record<string, string>; kind: 'submit' | 'withdraw'; publishedName: string | null } | null> {
     const { rows } = await this.pool.query('select * from ops.get_crew_submission($1)', [id]);
     const r = rows[0];
@@ -1012,7 +1012,7 @@ export class OpsStore {
   }
 
   /**
-   * 出されたクルーを受ける・断る（取り下げの頼みなら、下げる・下げない）。出した会社の管理者に知らせる（断るときは理由を添える）。
+   * 公開を申し込まれたクルーを受ける・断る（取り下げの頼みなら、下げる・下げない）。出した会社の管理者に知らせる（断るときは理由を添える）。
    *
    * @param destination 出したものを受けるときの置き場（コミュニティか公式のひな形か）
    * @param name 置く名前（リポジトリのフォルダの名前）。省けば届いた名前
@@ -1027,7 +1027,7 @@ export class OpsStore {
   }
 
   /**
-   * 会社をまたいだ数（仕様書 第50.19.10節、Q-417）。ひな形ごとと全体の数だけで、会社の名前・作ったアプリの名前と中身は返さない。
+   * クルーの利用動向（仕様書 第50.19.10節、Q-417）。ひな形ごとと全体の数だけで、会社の名前・作ったアプリの名前と中身は返さない。
    */
   async extensionStats(): Promise<ExtensionStats> {
     const [t, b] = await Promise.all([

@@ -4,7 +4,7 @@
  * 導入済みの拡張機能はカードで並べ、スイッチで有効と無効を切り替える。
  * 「追加」では、公式・ひな形・コミュニティ・GitHub・ファイルのどこからでも、同じ「内容を確認して導入する」で導入する（ひな形は「コピーして導入する」）。
  * 導入の前に、業務エージェント・コネクタ・ツールごとに、何をするかと危険度を示して同意を得る。画面の言葉は「導入」「導入済み」「未導入」にそろえる。
- * 自社専用のものはファイル（`.m2ext`）に書き出せ、コミュニティに出せる（クラウド版だけ。管理者の承認で送る）。
+ * 自社専用のものはファイル（`.m2ext`）に書き出せ、コミュニティに公開できる（クラウド版だけ。管理者の承認で送る）。
  *
  * @see 仕様書 第50.19.10節 M4（書き出し・ひな形・一般のスキルの当て直し）
  * @see 仕様書 第12.10.5節 画面（管理者ページ「拡張機能」）
@@ -72,7 +72,7 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, pa
   const [opened, setOpened] = useState<string | null>(null);
   const [canShare, setCanShare] = useState(false);
   const [url, setUrl] = useState('');
-  // コミュニティに出す形の下書き（管理者が見て承認する。第54.7.3節）
+  // コミュニティに公開する形の下書き（管理者が見て承認する。第54.7.3節）
   const [sharing, setSharing] = useState<string | null>(() => new URLSearchParams(location.search).get('share'));
   // ファイルから取り込んだ自社のクルーを出す前の、「自分たちで書いたもの」かの確かめ（第54.7.3節）
   const [askOwn, setAskOwn] = useState<ExtensionView | null>(null);
@@ -174,7 +174,7 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, pa
   };
 
   /**
-   * コミュニティに出す形を作る（まだ送らない）。できたら中身を見せる。
+   * コミュニティに公開する形を作る（まだ送らない）。できたら中身を見せる。
    * ファイルから取り込んだ自社のクルーは、先に「自分たちで書いたもの」かを確かめる（第54.7.3節）
    */
   const prepareShare = (x: ExtensionView, ownWork = false) => {
@@ -183,7 +183,7 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, pa
     void act(async () => {
       const r = await api.admin.prepareTemplateShare(x.id, ownWork);
       setSharing(r.draftId);
-    }, `「${x.name}」から、コミュニティに出す形を作りました。中身を確かめてください`);
+    }, `「${x.name}」から、コミュニティに公開する形を作りました。中身を確かめてください`);
   };
 
   const onDrop = (e: DragEvent) => {
@@ -417,7 +417,7 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, pa
         <>
           {askOwn && (
             <section className="card consent">
-              <h2>コミュニティに出す: {askOwn.name}</h2>
+              <h2>コミュニティに公開: {askOwn.name}</h2>
               <p className="small">ファイルから取り込んだクルーです。出せるのは、自分たちで書いたもので、公開してよいものだけです。</p>
               <div className="row">
                 <button className="btn" disabled={busy} onClick={() => prepareShare(askOwn, true)}>自分たちで書いたもの。出す形を作る</button>
@@ -433,12 +433,12 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, pa
                 await api.admin.submitTemplateShare(sharing, author);
                 setSharing(null);
                 history.replaceState(null, '', location.pathname);
-              }, '運営へ出しました。運営が確かめて、載せるか断るかが決まったら知らせが届きます')}
+              }, '公開を申し込みました。運営が確かめて、載せるか断るかが決まったら知らせが届きます')}
               onCancel={() => void act(async () => {
                 await api.admin.cancelTemplateShare(sharing);
                 setSharing(null);
                 history.replaceState(null, '', location.pathname);
-              }, '出すのを取りやめました')}
+              }, '公開の申し込みをキャンセルしました')}
             />
           )}
 
@@ -547,7 +547,7 @@ function CommunityNote({ item: x }: { item: ExtensionView }) {
 }
 
 /**
- * コミュニティに出せるクルーか（第54.7.3節「出せるもの」）。自社で作ったものだけ。
+ * コミュニティに公開できるクルーか（第54.7.3節「出せるもの」）。自社で作ったものだけ。
  *
  * @remarks コミュニティから入れたもの・公式のクルーの写しは、ほかの人が書いたものなので出せない。
  * GitHub から取り込んだものは、出す形を作るときにサーバーが断る
@@ -631,7 +631,7 @@ function InstalledCard({ item: x, busy, focused = false, options, onChanged, onT
   item: ExtensionView; busy: boolean;
   /** カードのすぐ下に開く画面（同意・編集）。あるあいだはカードを開いておく */
   panel?: ReactNode;
-  /** コミュニティに出す（自社で作ったもので、クラウド版のときだけ。第54.7.3節） */
+  /** コミュニティに公開する（自社で作ったもので、クラウド版のときだけ。第54.7.3節） */
   onShare?: (() => void) | null;
   /** 画面で直す（自社のクルー。第54.8.2節） */
   onEdit?: (() => void) | null;
@@ -757,7 +757,7 @@ function InstalledCard({ item: x, busy, focused = false, options, onChanged, onT
           {onEdit && <button className="link" disabled={busy} onClick={onEdit}>編集</button>}
           {/* 自社専用のものはファイルに書き出せる（記録は入らない。第50.19.10節） */}
           {x.origin === 'private' && <a className="link" href={`/v1/extension-apps/${encodeURIComponent(x.id)}/export`} download>ファイルに書き出す</a>}
-          {onShare && <button className="link" disabled={busy} onClick={onShare}>コミュニティに出す</button>}
+          {onShare && <button className="link" disabled={busy} onClick={onShare}>コミュニティに公開</button>}
           <button className="link danger" disabled={busy} onClick={onDelete}>削除</button>
         </div>
       )}
@@ -986,7 +986,7 @@ function CrewEditor({ id, onClose, onSaved }: { id: string; onClose: () => void;
 }
 
 /**
- * コミュニティに出す形を見て、出すかを決める（仕様書 第54.7.3節・第50.19.10節 会社が出す 3）。社外に出るものなので、管理者がここで「出す」を押すことが承認になる。
+ * コミュニティに公開する形を見て、出すかを決める（仕様書 第54.7.3節・第50.19.10節 会社が出す 3）。社外に出るものなので、管理者がここで「出す」を押すことが承認になる。
  *
  * @remarks 作った人の名前は、入れたときだけ載る（空なら既定の名前）。会社の名前を出すかは管理者が決める
  */
@@ -1003,7 +1003,7 @@ function ShareReview({ draftId, busy, onSubmit, onCancel, onClose }: {
   if (!d) return <p className="muted">読み込んでいます…</p>;
   return (
     <section className="card consent">
-      <h2>コミュニティに出す: {d.title}</h2>
+      <h2>コミュニティに公開: {d.title}</h2>
       {d.summary && <p className="small">{d.summary}</p>}
       <h3>除いたもの</h3>
       {d.removed.length === 0 ? <p className="muted small">ありません</p> : <ul className="small">{d.removed.map((r) => <li key={r}>{r}</li>)}</ul>}
@@ -1035,8 +1035,8 @@ function ShareReview({ draftId, busy, onSubmit, onCancel, onClose }: {
         {d.ownWork && ' 自分たちで書いたもので、公開してよいものだけを出してください。'}
       </p>
       <div className="row">
-        <button className="btn" disabled={busy} onClick={() => onSubmit(author)}>運営へ出す</button>
-        <button className="btn ghost" disabled={busy} onClick={onCancel}>出さない</button>
+        <button className="btn" disabled={busy} onClick={() => onSubmit(author)}>公開を申し込む</button>
+        <button className="btn ghost" disabled={busy} onClick={onCancel}>キャンセル</button>
       </div>
     </section>
   );
