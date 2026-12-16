@@ -18,7 +18,8 @@
  * - `GET /v1/extension-apps/people` 人の項目で選べる利用者
  * - `GET /v1/extension-apps/own` その人が直せる、作った拡張機能と版・`POST /v1/extension-apps/{拡張機能}/share` 全員に出す（管理者）・
  *   `POST /v1/extension-apps/{拡張機能}/rollback` 前の版に戻す（作る・直すは業務「拡張機能を作る」に頼む。第50.8節）・
- *   `GET /v1/extension-apps/{拡張機能}/export` ファイル（`.m2ext`）に書き出す（直せる人。記録は入れない。第50.19.10節）
+ *   `GET /v1/extension-apps/{拡張機能}/export` ファイル（`.m2ext`）に書き出す（直せる人。記録は入れない。第50.19.10節）・
+ *   `GET`・`PUT /v1/extension-apps/{拡張機能}/files` 画面で直す（直せる人。開いたときの版と違えば断る。第54.8.2節）
  * - スマホのページ（第50.5.1節）: `GET …/tables/{表}/scan?code=` 読んだ値で記録を引き、使えるボタンを添える・
  *   `POST …/records/{ID}/actions/{番号}` ボタンを押す・`GET /v1/extension-apps/{拡張機能}/manifest.webmanifest` ホーム画面に置くときの manifest・
  *   `GET /v1/extension-apps/{拡張機能}/mobile-qr.svg` スマホで開く QR
@@ -34,7 +35,7 @@ import { canUseAgent } from '@m2office/shared';
 import {
   autoRevisionsSincePass, CALC_FRAME_CSP, calcFrameHtml, VIEW_FRAME_CSP, VIEW_LIMITS, viewFrameHtml, type ViewDeclaration, isBuiltExtension, decodeFiles, type CalcCheck, type CalcCheckFailure, type CalcDeclaration,
   exportRows, importRows, mobileFor, packExtension, printFor, printTable, readSheet, renderSheet, runMobileAction, scanRecords, screenFor, viewsFor, withoutFormulas, type Actor, type ExtensionEntry,
-  type PrintRequest, type TableRef,
+  type PrintRequest, type TableRef, EXTENSION_FILE_MAX_BYTES,
 } from '@m2office/core';
 import type { AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
@@ -219,6 +220,43 @@ export function extensionAppsRoute(deps: AppDeps) {
         'Cache-Control': 'no-store',
       },
     });
+  });
+
+  /**
+   * 画面で直すために、自社のクルーのいまの版のファイルを返す（第54.8.2節「編集」）。直せる人（管理者・自分だけが使う自作のものは作った人）だけ。
+   */
+  app.get('/:ext/files', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const r = await deps.extensionBuilder.editableFiles(tenant.id, { userId: user.id, admin: user.roles.includes('admin') }, c.req.param('ext'));
+    return r.ok ? c.json(r) : c.json({ error: r.reason }, 404);
+  });
+
+  /**
+   * 画面で直したファイルを確かめ、新しい版として入れ直す（第54.8.2節「編集」）。
+   *
+   * @remarks
+   * 本文: `{ base: 開いたときの版, files: { パス: 中身 }, remove?: [パス], check?: true }`。`files` には直したファイルと足すファイル、
+   * `remove` には消すファイルを入れる（第54.8.2節「ファイルを足す・消す」、Q-496）。`check` なら確かめだけ。
+   * 開いたときの版がいまの版と違えば 409（秘書やほかの人が先に直していたら上書きしない）。確かめ・同意・記録の移し方は取り込みと同じ
+   */
+  app.put('/:ext/files', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    type Body = { base?: unknown; files?: unknown; remove?: unknown; check?: unknown };
+    const body = await c.req.json<Body>().catch(() => ({}) as Body);
+    if (typeof body.base !== 'string' || !body.base) return c.json({ error: '開いたときの版（base）を指定してください' }, 400);
+    if (!body.files || typeof body.files !== 'object' || Array.isArray(body.files)) return c.json({ error: '直したファイル（files）を指定してください' }, 400);
+    const files = body.files as Record<string, unknown>;
+    if (Object.values(files).some((v) => typeof v !== 'string')) return c.json({ error: 'ファイルの中身は文で指定してください' }, 400);
+    const remove = body.remove ?? [];
+    if (!Array.isArray(remove) || remove.some((p) => typeof p !== 'string')) return c.json({ error: '消すファイル（remove）はパスの並びで指定してください' }, 400);
+    const size = Object.values(files).reduce<number>((n, v) => n + Buffer.byteLength(v as string), 0);
+    if (size > EXTENSION_FILE_MAX_BYTES) return c.json({ error: 'ファイルが大きすぎます（5 MB まで）' }, 413);
+    const llm = await deps.ai.llmFor(tenant.id).catch(() => undefined);
+    const r = await deps.extensionBuilder.edit(tenant.id, { userId: user.id, admin: user.roles.includes('admin') }, c.req.param('ext'),
+      body.base, files as Record<string, string>, { check: body.check === true, remove: remove as string[] }, llm);
+    if (r.ok) return c.json(r);
+    const stale = r.reason.startsWith('開いたあとに');
+    return c.json({ error: r.reason, problems: r.problems ?? [] }, stale ? 409 : 400);
   });
 
   /** 道の拡張機能と閉じた箱の計算を引く。使えなければ `null`。 */

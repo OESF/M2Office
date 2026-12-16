@@ -1,6 +1,6 @@
 /**
  * @file 拡張機能を作る業務のツール（`extensions.build`・`extensions.revise`・`extensions.list_own`・`extensions.share`・`extensions.rollback`・
- * `extensions.restore`・`extensions.export`・`extensions.share_template`・`extensions.import_url`・`extensions.mail_windows`・`extensions.rename_mail_window`・Chat の窓口・Web のフォーム・外からの呼び出しの道具。仕様書 第50.8節・第50.9節・第50.19.6節・第50.19.10節、ADR-0154、Q-393・Q-416・Q-418）。
+ * `extensions.rename`・`extensions.restore`・`extensions.export`・`extensions.share_template`・`extensions.import_url`・`extensions.mail_windows`・`extensions.rename_mail_window`・Chat の窓口・Web のフォーム・外からの呼び出しの道具。仕様書 第50.8節・第50.9節・第50.19.6節・第50.19.10節、ADR-0154、Q-393・Q-416・Q-418）。
  *
  * 秘書に「機材の貸し出しを管理したい」と頼むと、業務「拡張機能を作る」がこのツールを呼ぶ。
  * 作った拡張機能の道具は、その拡張機能の表の道具と、M2Office が決めた一覧から選んだ道具だけ（第50.19.5節、Q-405）。
@@ -180,6 +180,34 @@ export const extensionsRollback: Tool = {
     const version = str(args['version']) || hit.versions[1]?.version;
     if (!version) return { ok: false, reason: '戻せる前の版がありません' };
     return b.builder.rollback(ctx.tenantId, who, hit.id, version, b.llm);
+  },
+};
+
+/**
+ * 入れたクルーの名前を、会社の呼び名に変える（管理者だけ。第54.8.2節、Q-495）。
+ *
+ * @remarks
+ * 危険度: `write-internal`。会社の中のクルーの呼び名を変えるだけ。クルーのファイルと働きには触らず、版も上げない。
+ * 公式・コミュニティ・ひな形の写しも、写しを作らずに変えられる
+ */
+export const extensionsRename: Tool = {
+  name: 'extensions.rename',
+  risk: 'write-internal',
+  activityLabel: 'クルーの名前を変えています',
+  helpText: '入れたクルーの名前を、会社の呼び名に変えます（管理者だけ。働きは変わりません）',
+  description: '入れたクルー（crew はいまの名前・元の名前・ID のどれか）の名前を name に変える。name を空にすると元の名前に戻る。'
+    + 'クルー自体の名前だけを変える（表・項目・選択肢の名前を変える頼みは extensions.revise）。ok が false なら reason と choices を伝える',
+  args: {
+    properties: {
+      crew: { type: 'string', description: '名前を変えるクルー（いまの名前・元の名前・ID）' },
+      name: { type: 'string', description: '新しい名前。空なら元の名前に戻す' },
+    },
+    required: ['crew', 'name'],
+  },
+  async invoke(args, ctx) {
+    const b = ctx.extensionBuilder;
+    if (!b) return UNAVAILABLE;
+    return b.builder.rename(ctx.tenantId, await b.actor(), str(args['crew']), typeof args['name'] === 'string' ? args['name'] : '');
   },
 };
 
@@ -755,7 +783,7 @@ export const extensionsSearchCommunity: Tool = {
 
 /** 拡張機能を作る業務のツール。 */
 export const EXTENSION_BUILDER_TOOLS: Tool[] = [
-  extensionsBuild, extensionsRevise, extensionsListOwn, extensionsShare, extensionsRollback, extensionsRestore,
+  extensionsBuild, extensionsRevise, extensionsListOwn, extensionsShare, extensionsRollback, extensionsRename, extensionsRestore,
   extensionsExport, extensionsShareTemplate, extensionsImportUrl, extensionsMailWindows, extensionsRenameMailWindow,
   extensionsChatWindows, extensionsBindChatWindow, extensionsUnbindChatWindow,
   extensionsFormWindows, extensionsPublishForm, extensionsStopForm, extensionsRenewFormKey,

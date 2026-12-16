@@ -21,15 +21,15 @@
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import type { InstalledExtension } from '../repository/types.js';
-import { canUseAgent, type RiskLevel, type TenantSettings } from '@m2office/shared';
+import { canUseAgent, crewFileKind, type RiskLevel, type TenantSettings } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
 import type { PrivateExtensionSource, Repository } from '../repository/types.js';
 import type { ExtensionEntry, ExtensionHub } from '../extensions/hub.js';
 import type { ExtensionFiles, ExtensionPackage } from '../extensions/loader.js';
-import { consentSnapshot, decodeFiles, encodeFiles, unmetRequirements } from '../extensions/hub.js';
+import { consentSnapshot, decodeFiles, encodeFiles, unmetRequirements, withOriginalName } from '../extensions/hub.js';
 import { inferRequires } from '../extensions/requires.js';
 import { readExtensionDir, TEMPLATE_ID_PREFIX } from '../extensions/loader.js';
-import { parseSkill, ROLE_FILE } from '../extensions/skill.js';
+import { parseSkill, readCrewText, ROLE_FILE, SKILL_FILE } from '../extensions/skill.js';
 import { fetchGithubFolder, parseGithubFolderUrl } from '../extensions/github.js';
 import { adaptPrompt, adaptSignals, droppedExcerpts, licenseAllowsAdaptation, parseAdaptDraft, type AdaptSignals } from './adapt.js';
 import {
@@ -123,7 +123,9 @@ export type BuildResult =
 type Deps = {
   hub: Pick<ExtensionHub, 'validateImport' | 'forTenant'> & { templatePackages?(): ExtensionPackage[] };
   repo: Pick<Repository, 'savePrivateExtension' | 'listPrivateExtensions' | 'installExtension' | 'appendAudit' | 'getTenantSettings' | 'saveTenantSettings'
-    | 'listInstalledExtensions' | 'setExtensionEnabled' | 'listUsers' | 'createNotification' | 'listUserGroupIds' | 'findTenantById' | 'addToolGaps'>;
+    | 'listInstalledExtensions' | 'setExtensionEnabled' | 'listUsers' | 'createNotification' | 'listUserGroupIds' | 'findTenantById' | 'addToolGaps'>
+    // 会社の呼び名（第54.8.2節）。無ければ名前を変えられない
+    & Partial<Pick<Repository, 'setExtensionDisplayName'>>;
   records: ExtRecordStore;
   versions: ExtensionVersionStore;
   /** 使った日と片付けたもの（第50.19.6節）。無ければ片付けを扱わない。 */
@@ -705,6 +707,19 @@ function bump(v: string): string {
   return `${a}.${b + 1}.0`;
 }
 
+/** 会社の呼び名の長さの上限（第54.8.2節）。 */
+const CREW_NAME_MAX = 60;
+
+/** 編集の画面に出さないファイル（取り込みのときに覚えたフォルダの名前など、`.` で始まるもの）。 */
+const hiddenFile = (path: string) => path.split('/').some((p) => p.startsWith('.'));
+
+/** 編集の画面のファイルの並び（ロール → 説明 → 表 → 決まり → 入口 → 画面 → ほか）。 */
+function fileOrder(path: string): number {
+  const order = [ROLE_FILE, 'HELP.md', 'README.md', 'settings.json', 'tables/', 'rules/', 'triggers/', 'screens/', 'views/', 'calcs/', 'data/', 'evals/'];
+  const i = order.findIndex((p) => (p.endsWith('/') ? path.startsWith(p) : path === p));
+  return i < 0 ? order.length : i;
+}
+
 export class ExtensionBuilder {
   constructor(private readonly deps: Deps) {}
 
@@ -871,8 +886,10 @@ export class ExtensionBuilder {
     if (!this.deps.shares) return { ok: false, reason: 'ひな形として出す準備がありません' };
     const rec = (await this.deps.repo.listPrivateExtensions(tenantId)).find((p) => p.extensionId === extensionId);
     const view = await this.deps.hub.forTenant(tenantId);
-    const entry = view.entries.find((e) => e.pkg.manifest.id === extensionId && e.origin === 'private');
-    if (!rec || !entry) return { ok: false, reason: '自社のクルーが見つかりません' };
+    const found = view.entries.find((e) => e.pkg.manifest.id === extensionId && e.origin === 'private');
+    if (!rec || !found) return { ok: false, reason: '自社のクルーが見つかりません' };
+    // 会社の呼び名は、ひな形として出す形に入れない（第54.8.2節）
+    const entry = withOriginalName(found);
     const files = decodeFiles(rec.files);
     if (!isBuiltExtension(files)) {
       return { ok: false, reason: '出せるのは、この会社で AI が作ったクルーだけです（ファイルから取り込んだもの・公式のクルーの写しは、ほかの人が書いたものなので出せません）' };
@@ -1294,6 +1311,159 @@ export class ExtensionBuilder {
   }
 
   /** 前の版に戻す（戻した中身で新しい版を作る。第50.9節）。 */
+  /**
+   * 入れたクルーの名前を、会社の呼び名に変える（第54.8.2節「名前を変える」、Q-495）。
+   *
+   * @param crew 変えるクルー（ID・いまの名前・元の名前のどれか）
+   * @param name 新しい呼び名。空か元の名前なら、呼び名を外して元の名前に戻す
+   * @remarks
+   * 危険度: write-internal（会社の中の呼び名を変えるだけ。クルーのファイルと働きには触らず、版も上げない）。変えるのは管理者だけ。
+   * 公式・コミュニティ・ひな形の写しを含む、入れたすべてのクルーが相手（内蔵の拡張は除く）。
+   * ほかのクルーの名前・呼び名と同じなら断る（秘書が頼みの渡し先を取り違えないため）
+   */
+  async rename(tenantId: string, who: Actor, crew: string, name: string): Promise<
+    | { ok: true; extensionId: string; name: string; originalName: string; previous: string }
+    | { ok: false; reason: string; choices?: string[] }
+  > {
+    if (!who.admin) return { ok: false, reason: 'クルーの名前を変えるのは管理者です。管理者に頼んでください' };
+    if (!this.deps.repo.setExtensionDisplayName) return { ok: false, reason: '名前を変える準備がありません' };
+    const view = await this.deps.hub.forTenant(tenantId);
+    const list = view.entries.filter((e) => e.installed && e.origin !== 'builtin');
+    const key = crew.trim();
+    const exact = list.filter((e) => e.pkg.manifest.id === key || e.pkg.manifest.name === key || e.originalName === key);
+    const loose = exact.length > 0 ? exact : list.filter((e) => key && [e.pkg.manifest.name, e.originalName ?? ''].some((n) => n && (n.includes(key) || key.includes(n))));
+    if (loose.length !== 1) {
+      return { ok: false, reason: loose.length === 0 ? '名前を変えられるクルーが見つかりません（入れたクルーだけが相手です）' : 'どのクルーか決められません', choices: (loose.length > 0 ? loose : list).map((e) => e.pkg.manifest.name) };
+    }
+    const target = loose[0]!;
+    const original = target.originalName ?? target.pkg.manifest.name;
+    const next = name.replace(/\s+/g, ' ').trim();
+    if (next.length > CREW_NAME_MAX) return { ok: false, reason: `名前は ${CREW_NAME_MAX} 字までにしてください` };
+    if (/[\[\]<>\u0000-\u001f]/.test(next)) return { ok: false, reason: '名前に使えない文字（[ ] < > など）が入っています' };
+    const alias = next && next !== original ? next : null;
+    const shown = alias ?? original;
+    const clash = view.entries.find((e) => e !== target && (e.pkg.manifest.name === shown || e.originalName === shown));
+    if (clash) return { ok: false, reason: `「${shown}」は、ほかのクルー（${clash.pkg.manifest.name}）と同じ名前です。別の名前にしてください` };
+    const previous = target.pkg.manifest.name;
+    await this.deps.repo.setExtensionDisplayName(tenantId, target.pkg.manifest.id, alias);
+    await this.audit(tenantId, who.userId, 'extension.rename', target.pkg.manifest.id, { from: previous, to: shown, original });
+    return { ok: true, extensionId: target.pkg.manifest.id, name: shown, originalName: original, previous };
+  }
+
+  /**
+   * 画面で直すために、自社のクルーのいまの版のファイルを返す（第54.8.2節「編集」、Q-495）。
+   *
+   * @returns 文のファイルは中身、文でないファイル（画像など）は `text: null`
+   * @remarks 危険度: read。読めるのは直せる人だけ（管理者。自分だけが使っている自作のものは作った人も）
+   */
+  async editableFiles(tenantId: string, who: Actor, extensionId: string): Promise<
+    | { ok: true; extensionId: string; name: string; version: string; files: { path: string; text: string | null; size: number }[] }
+    | { ok: false; reason: string }
+  > {
+    const cur = await this.editable(tenantId, who, extensionId);
+    if ('reason' in cur) return { ok: false, reason: cur.reason };
+    const files = [...cur.files].filter(([path]) => !hiddenFile(path)).sort(([a], [b]) => fileOrder(a) - fileOrder(b) || a.localeCompare(b))
+      .map(([path, bytes]) => ({ path, text: readCrewText(bytes), size: bytes.length }));
+    return { ok: true, extensionId, name: cur.pkg.manifest.name, version: cur.pkg.manifest.version, files };
+  }
+
+  /**
+   * 画面で直したファイルを確かめ、新しい版として入れ直す（第54.8.2節「編集」、Q-495）。
+   *
+   * @param base 開いたときの版。いまの版と違えば断る（秘書やほかの人が先に直していたら上書きしない）
+   * @param changed 直した文のファイルと足すファイル（パス → 中身）。足すパスは自由（宣言の場所なら宣言、ほかは AI が参照する資料。第54.8.2節、Q-496）
+   * @param opts.check `true` なら確かめだけ（入れない）。消える項目と表、値のある記録の件数を返す
+   * @param opts.remove 消すファイルのパス。ロールは消せない
+   * @remarks
+   * 危険度: write-internal（会社の中のクルーを入れ直す。社外へ送る道具が増えたら入れずに保存し、管理者が見てから入れる）。
+   * 確かめ・記録の移し方・前の版に戻す・監査ログは、取り込みと前の版に戻すときと同じ道を通る（第50.9節、不変則 I-8）。
+   * 中身は M2Office が読む宣言で、M2Office の中で動かさない（不変則 I-7）
+   */
+  async edit(
+    tenantId: string, who: Actor, extensionId: string, base: string, changed: Record<string, string>, opts: { check?: boolean; remove?: string[] } = {}, llm?: LlmProvider,
+  ): Promise<
+    | Extract<BuildResult, { ok: true }>
+    | { ok: true; check: true; version: string; removed: string[]; changedFiles: string[]; addedFiles: string[]; removedFiles: string[] }
+    | { ok: false; reason: string; problems?: string[] }
+  > {
+    const cur = await this.editable(tenantId, who, extensionId);
+    if ('reason' in cur) return { ok: false, reason: cur.reason };
+    if (cur.pkg.manifest.version !== base) {
+      return { ok: false, reason: `開いたあとに、このクルーは直されています（いまの版 ${cur.pkg.manifest.version}）。直した中身を控えてから、開き直してください` };
+    }
+    const files = new Map(cur.files);
+    const touched: string[] = [];
+    const added: string[] = [];
+    const removed: string[] = [];
+    for (const path of opts.remove ?? []) {
+      if (path === ROLE_FILE || path === SKILL_FILE) return { ok: false, reason: 'ロール（ROLE.md）は消せません' };
+      if (!files.has(path) || hiddenFile(path)) return { ok: false, reason: `「${path}」はこのクルーにありません` };
+      if (path in changed) return { ok: false, reason: `「${path}」を直しながら消すことはできません` };
+      files.delete(path);
+      removed.push(path);
+    }
+    for (const [path, text] of Object.entries(changed)) {
+      if (typeof text !== 'string') return { ok: false, reason: `「${path}」の中身が文ではありません` };
+      const now = cur.files.get(path);
+      if (now) {
+        if (hiddenFile(path) || readCrewText(now) === null) return { ok: false, reason: `「${path}」は画面で直せるファイルではありません（画像など文字でないもの）` };
+        if (text === dec(now)) continue;
+        touched.push(path);
+      } else {
+        const kind = crewFileKind(path);
+        if (kind.kind === 'blocked') return { ok: false, reason: `「${path}」: ${kind.label}` };
+        if (path === SKILL_FILE) return { ok: false, reason: 'ロールは ROLE.md にあります。SKILL.md は足せません' };
+        added.push(path);
+      }
+      files.set(path, enc(text));
+    }
+    if (touched.length + added.length + removed.length === 0) return { ok: false, reason: '直したところがありません' };
+    const next = bump(cur.pkg.manifest.version);
+    files.set(ROLE_FILE, enc(editSkillFrontmatter(dec(files.get(ROLE_FILE)), { version: next })));
+    const checked = await this.deps.hub.validateImport(tenantId, files);
+    if (!checked.pkg || checked.problems.length > 0) return { ok: false, reason: '確かめを通りませんでした', problems: checked.problems };
+    if (checked.pkg.manifest.id !== extensionId) return { ok: false, reason: `クルーの ID（${extensionId}）は変えられません`, problems: [`ID が ${checked.pkg.manifest.id} になっています`] };
+    if (opts.check) {
+      return {
+        ok: true, check: true, version: next, removed: await this.removedWithCounts(tenantId, extensionId, cur.pkg.tables ?? [], checked.pkg.tables ?? []),
+        changedFiles: touched, addedFiles: added, removedFiles: removed,
+      };
+    }
+    const moved = await this.migrate(tenantId, who, extensionId, cur.pkg.tables ?? [], checked.pkg.tables ?? [], llm);
+    if (!moved.ok) return moved;
+    const registry = (await this.deps.hub.forTenant(tenantId)).registry;
+    const note = [...touched, ...added.map((p) => `${p}（足した）`), ...removed.map((p) => `${p}（消した）`)].join('・');
+    const pending = await this.install(tenantId, who, checked.pkg, checked.keep ?? files, `画面で直した: ${note.slice(0, 200)}`, registry, { auto: isBuiltExtension(cur.files) });
+    await this.audit(tenantId, who.userId, 'extension.edit', extensionId, { from: cur.pkg.manifest.version, to: next, files: touched, added, removed });
+    if (pending.length > 0) await this.askAdmins(tenantId, who, checked.pkg, pending);
+    return this.result(extensionId, checked.pkg, `画面で直した中身を新しい版 ${next} として入れました`, cur.scope, moved.changes, pending);
+  }
+
+  /** 画面で直せる自社のクルー（コミュニティのものは除く。第54.8.2節）。 */
+  private async editable(tenantId: string, who: Actor, extensionId: string): ReturnType<ExtensionBuilder['current']> {
+    const entry = (await this.deps.hub.forTenant(tenantId)).entries.find((e) => e.pkg.manifest.id === extensionId);
+    if (entry?.origin === 'official') return { reason: '公式のクルーは画面では直せません。秘書に表や項目を足すよう頼むと、自社の写しを作って直します' };
+    if (entry?.community) return { reason: 'コミュニティのクルーは画面では直せません（配布元の新しい版で入れ直すため）。ファイルに書き出して直し、自社のクルーとして取り込んでください' };
+    return this.current(tenantId, who, extensionId);
+  }
+
+  /** 直した版で消える表と項目を、値のある記録の件数と並べる（画面で直す前の確かめ。第54.8.2節）。 */
+  private async removedWithCounts(tenantId: string, extensionId: string, prev: TableDeclaration[], next: TableDeclaration[]): Promise<string[]> {
+    const out: string[] = [];
+    for (const old of prev) {
+      const t = next.find((x) => x.key === old.key);
+      if (!t) {
+        out.push(`表「${old.name}」（記録 ${await this.deps.records.count(tenantId, extensionId, old.key)} 件）`);
+        continue;
+      }
+      for (const f of old.fields) {
+        if (t.fields.some((x) => x.key === f.key)) continue;
+        out.push(`「${old.name}」の項目「${f.name}」（値のある記録 ${await this.countWithValue(tenantId, extensionId, old.key, f.key)} 件）`);
+      }
+    }
+    return out;
+  }
+
   async rollback(tenantId: string, who: Actor, extensionId: string, version: string, llm?: LlmProvider): Promise<BuildResult> {
     const cur = await this.current(tenantId, who, extensionId);
     if ('reason' in cur) return { ok: false, reason: cur.reason };
@@ -1426,7 +1596,9 @@ export class ExtensionBuilder {
     tenantId: string, who: Actor, entry: ExtensionEntry, entries: ExtensionEntry[], request: string, llm: LlmProvider, registry: ToolRegistry,
   ): Promise<BuildResult> {
     if (!who.admin) return { ok: false, reason: '公式のクルーに表を足すのは管理者です。管理者に頼んでください' };
-    const official = entry.pkg.manifest;
+    // 写しのファイルには元の名前を使い、会社の呼び名は写しに移す（第54.8.2節）
+    const alias = entry.originalName ? entry.pkg.manifest.name : null;
+    const official = withOriginalName(entry).pkg.manifest;
     const copy = entries.find((e) => e.origin === 'private' && e.pkg.manifest.copied_from?.id === official.id);
     if (copy) return this.revise(tenantId, who, copy.pkg.manifest.id, request, llm);
     if (!entry.pkg.dir) return { ok: false, reason: 'この公式のクルーは写せません' };
@@ -1446,6 +1618,11 @@ export class ExtensionBuilder {
       await this.deps.repo.setExtensionEnabled(tenantId, official.id, false);
       await this.audit(tenantId, who.userId, 'extension.disable', official.id, { reason: 'copied', copy: id });
       res.changes.push(`元の公式のクルー「${official.name}」を切りました（同じ頼みを写しが受けます）`);
+      if (alias && this.deps.repo.setExtensionDisplayName) {
+        await this.deps.repo.setExtensionDisplayName(tenantId, official.id, null);
+        await this.deps.repo.setExtensionDisplayName(tenantId, id, alias);
+        res.name = alias;
+      }
     }
     return res;
   }
@@ -1659,7 +1836,8 @@ export class ExtensionBuilder {
     if (!rec || !entry) return { reason: '直せるクルー（自社のもの）が見つかりません' };
     const scope = scopeOf(await this.deps.repo.getTenantSettings(tenantId), extensionId);
     if (!who.admin && !(rec.importedBy === who.userId && scope === 'me')) return { reason: 'このクルーを直せるのは管理者です（会社の全員に出したもの・ほかの人が作ったもの）。管理者に頼んでください' };
-    return { pkg: entry.pkg, files: decodeFiles(rec.files), scope: scope === 'me' ? 'me' : 'all' };
+    // 直す・戻す・書き出すときは、会社の呼び名ではなくクルーのファイルの名前で扱う（呼び名はファイルに入れない。第54.8.2節）
+    return { pkg: withOriginalName(entry).pkg, files: decodeFiles(rec.files), scope: scope === 'me' ? 'me' : 'all' };
   }
 
   /**

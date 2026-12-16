@@ -108,6 +108,29 @@ export interface ExtensionEntry {
   unmet: string[];
   /** コミュニティの配布元から入れたものなら、その出どころ（第54.7.2節）。 */
   community?: PrivateExtensionSource;
+  /**
+   * 会社の呼び名があるときの、クルーのファイルの名前（第54.8.2節）。
+   *
+   * @remarks 呼び名があると `pkg.manifest.name` は呼び名になる（画面・秘書・知らせはそのまま呼び名を使う）。
+   * クルーのファイルに書き戻すとき（直す・写す・ひな形として出す）は {@link withOriginalName} で元の名前に戻す
+   */
+  originalName?: string;
+}
+
+/**
+ * 呼び名を外し、クルーのファイルの名前に戻した拡張機能（第54.8.2節）。
+ *
+ * @remarks 呼び名は会社のもので、クルーのファイル・書き出したファイル・ひな形として出す形には入れない
+ */
+export function withOriginalName<T extends { pkg: ExtensionPackage; originalName?: string }>(entry: T): T {
+  if (!entry.originalName) return entry;
+  const { originalName, ...rest } = entry;
+  return { ...rest, pkg: { ...entry.pkg, manifest: { ...entry.pkg.manifest, name: originalName } } } as T;
+}
+
+/** 呼び名と元の名前を並べた、秘書や AI に見せるクルーの名前（呼び名が無ければ名前だけ）。 */
+export function crewLabel(entry: { pkg: ExtensionPackage; originalName?: string }): string {
+  return entry.originalName ? `${entry.pkg.manifest.name}（元の名前「${entry.originalName}」）` : entry.pkg.manifest.name;
 }
 
 /** 会社から見た拡張機能の全体。 */
@@ -254,8 +277,11 @@ export class ExtensionHub {
       packages.push({ pkg: own, origin: 'private', ...(rec.source?.kind === 'community' ? { community: rec.source } : {}) });
     }
 
-    const entries: ExtensionEntry[] = packages.map(({ pkg, origin, community }) => {
-      const rec = installed.find((i) => i.extensionId === pkg.manifest.id) ?? null;
+    const entries: ExtensionEntry[] = packages.map(({ pkg: filed, origin, community }) => {
+      const rec = installed.find((i) => i.extensionId === filed.manifest.id) ?? null;
+      // 会社の呼び名（第54.8.2節）。メニュー・管理者ページ・秘書・知らせは呼び名を使い、元の名前は originalName に残す
+      const alias = rec?.displayName?.trim() && rec.displayName.trim() !== filed.manifest.name ? rec.displayName.trim() : null;
+      const pkg = alias ? { ...filed, manifest: { ...filed.manifest, name: alias } } : filed;
       const needsReconsent = rec !== null && !covers(rec.consentedPermissions, consentSnapshot(pkg));
       // 要るもの（第54.4.6節）。入れた後に業務を切った・接続を外したら、使えないものにする（表のデータは消さない）
       const unmet = [
@@ -263,7 +289,10 @@ export class ExtensionHub {
         // 必須の会社ごとの設定が空なら、入るまで動かさない（第54.7.1節）
         ...(rec ? missingSettings(pkg.settings ?? [], settings.extensionSettings[pkg.manifest.id]).map((n) => `会社の設定（${n}）`) : []),
       ];
-      return { pkg, origin, installed: rec, needsReconsent, unmet, active: rec !== null && rec.enabled && !needsReconsent && unmet.length === 0, ...(community ? { community } : {}) };
+      return {
+        pkg, origin, installed: rec, needsReconsent, unmet, active: rec !== null && rec.enabled && !needsReconsent && unmet.length === 0,
+        ...(community ? { community } : {}), ...(alias ? { originalName: filed.manifest.name } : {}),
+      };
     });
     // 内蔵の拡張（名刺管理・在庫管理・人事・給与・サイネージ。第12.13節）。導入の手順は無く、会社の設定の入り切りだけで決まる
     for (const { pkg, section } of BUILTIN_EXTENSIONS) {
@@ -287,7 +316,8 @@ export class ExtensionHub {
     }
     // 止めたツールは、その会社のツールの一覧から外す。業務からも接続の確認からも見えない
     // 使える拡張機能の表の道具（第50.7節）。同じ拡張機能のスキルだけが allowed-tools に書いて使う
-    const ownTableTools = active.flatMap((e) => (e.pkg.tables?.length ? tableTools(e.pkg.manifest.id, e.pkg.manifest.name, e.pkg.tables, e.pkg.rules, e.pkg.data, e.pkg.screens) : []));
+    // 道具の説明には呼び名と元の名前を並べ、秘書がどちらで頼まれても分かるようにする（第54.8.2節）
+    const ownTableTools = active.flatMap((e) => (e.pkg.tables?.length ? tableTools(e.pkg.manifest.id, e.pkg.manifest.name, e.pkg.tables, e.pkg.rules, e.pkg.data, e.pkg.screens, crewLabel(e)) : []));
     const tenantRegistry = registry.extend([
       ...connections.flatMap((c) => connectorTools(c, mcp, connectionAuth)).filter((t) => !disabledTools.has(t.name)),
       ...ownTableTools,

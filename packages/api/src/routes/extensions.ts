@@ -1,5 +1,5 @@
 /**
- * @file 拡張機能の API（管理者向け）。一覧、ファイルからの取り込み、同意して導入、スイッチ、接続の確認、削除。
+ * @file 拡張機能の API（管理者向け）。一覧、ファイルからの取り込み、同意して導入、スイッチ、名前を変える（`PUT /{ID}/name`。第54.8.2節）、接続の確認、削除。
  *
  * M4（仕様書 第50.19.10節）: 公式のひな形の一覧と写す（`GET /templates`・`POST /templates/{ID}/copy`）、
  * GitHub の公開のスキルのフォルダからの取り込み（`POST /import-url`）と当て直し、
@@ -112,11 +112,16 @@ export function extensionsRoute(deps: AppDeps) {
     return {
       ...(from ? {
         copiedFrom: {
-          id: from.id, name: template?.manifest.name ?? upstream?.pkg.manifest.name ?? from.id, version: from.version,
+          id: from.id, name: template?.manifest.name ?? upstream?.originalName ?? upstream?.pkg.manifest.name ?? from.id, version: from.version,
           latest: template?.manifest.version ?? upstream?.pkg.manifest.version ?? null, kind: template ? 'template' as const : 'official' as const,
         },
       } : {}),
       origin: e.origin,
+      // 会社の呼び名があるときの元の名前（第54.8.2節）。呼び名は name に入っている
+      originalName: e.originalName ?? null,
+      // 名前を変えられる（入れたクルー。内蔵の拡張は除く）・画面で直せる（自社のクルー。コミュニティは除く）
+      renamable: e.installed !== null && e.origin !== 'builtin',
+      editable: e.origin === 'private' && !e.community,
       // クルーの出どころの印（仕様書 第12.1.2節）。運営が組み込んだ拡張機能は印を出さない
       originText: e.origin === 'official' ? '公式' : e.origin === 'builtin' ? '' : e.community ? 'コミュニティ（未審査）' : '自社',
       // コミュニティの配布元から入れたもの（第54.7.2節）。目録の新しい版は「配布元から追加」の一覧で見る
@@ -1323,6 +1328,19 @@ export function extensionsRoute(deps: AppDeps) {
     const r = await deps.extensionSettings.set(tenant.id, { userId: user.id, admin: true }, c.req.param('id'), body.values as Record<string, unknown>);
     if (!r.ok) return c.json({ error: [r.reason, ...(r.problems ?? [])].join('。') , problems: r.problems ?? [] }, r.reason === 'クルーが見つかりません' || r.reason.includes('入っていません') ? 404 : 400);
     return c.json({ items: r.items, missing: r.missing });
+  });
+
+  /**
+   * 入れたクルーの名前を、会社の呼び名に変える（第54.8.2節「名前を変える」）。管理者だけ。
+   *
+   * @remarks 本文 `{ name }`。空にすると元の名前に戻す。クルーのファイルと働きには触らず、版も上げない。監査ログに残す（`extension.rename`）
+   */
+  app.put('/:id/name', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const body = await c.req.json<{ name?: unknown }>().catch(() => ({ name: undefined }));
+    if (typeof body.name !== 'string') return c.json({ error: 'name に新しい名前を指定してください（空なら元の名前に戻します）' }, 400);
+    const r = await deps.extensionBuilder.rename(tenant.id, { userId: user.id, admin: true }, c.req.param('id'), body.name);
+    return r.ok ? c.json(r) : c.json({ error: r.reason }, r.reason.includes('見つかりません') ? 404 : 400);
   });
 
   /**

@@ -460,6 +460,8 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `GET /v1/extension-apps/:ext/export` | 本人が直せる拡張機能をファイル（`.m2ext`）に書き出す。記録・版の記録・直した頼みは入れない。監査ログ `extension.export`。仕様書 第50.19.10節 |
 | `POST /v1/extension-apps/:ext/share` | 会社の全員に出す・本人だけに戻す（`to`: `all`／`me`）。管理者だけ（それ以外は 403）。Q-393 |
 | `POST /v1/extension-apps/:ext/rollback` | 前の版（`version`）の中身に戻し、新しい版を作る。データは版を上げるときと同じに扱う（第50.9節） |
+| `GET /v1/extension-apps/:ext/files` | 画面で直すために、自社のクルーのいまの版のファイルを返す（文でないファイルは `text: null`）。直せる人（管理者・自分だけが使う自作のものは作った人）だけ。公式とコミュニティのクルーは 404（第54.8.2節） |
+| `PUT /v1/extension-apps/:ext/files` | 画面で直したファイルを確かめ、新しい版として入れ直す。本文 `{ base, files, remove?, check? }`（`base` は開いたときの版、`files` は直したファイルと足すファイル、`remove` は消すファイル。足すパスは自由で、宣言の場所なら宣言、ほかは AI が参照する資料になる。`scripts/` の下とロールの削除は断る）。`check` なら確かめだけで、消える表・項目と値のある記録の件数を返す。開いたときの版がいまの版と違えば 409。確かめ・同意・記録の移し方は取り込みと同じ（第54.8.2節） |
 | `GET /v1/extension-apps/:ext/tables/:table/records` | 記録の一覧（`q`・`filters`（JSON。項目の鍵か名前 → 値か `{from,to}`）・`sort`・`dir`・`limit`・`offset`・`sums`・`deleted=1`）。見える範囲（会社で共有・自分だけ・人の項目の人）で絞る |
 | `POST /v1/extension-apps/:ext/tables/:table/records` ／ `GET`・`PATCH`・`DELETE …/records/:id` ／ `POST …/records/:id/restore` ／ `GET …/records/:id/history` | 足す・見る（参照されている記録つき）・直す・削除（30 日で消す）・戻す・変えた記録（決まりが変えたものは「決まり『{名前}』」）。値は宣言で確かめ、合わなければ 400 と `problems`。数を桁に丸めたなど値を変えて書いたときは、答えに `notes`。足す・直すのあとに変わったときの決まり（第50.6節）が動く |
 | `GET /v1/extension-apps/:ext/tables/:table/scan?code=` | スマホのページ: 読んだ値（バーコード）で記録を引き、使えるボタン（番号・名前・その場で尋ねる項目）と参照している新しい記録を添える。バーコードの項目が無い表は 400。仕様書 第50.5.1節 |
@@ -528,6 +530,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `POST /v1/admin/extensions/:id/share-template` | 管理者: AI が作った拡張機能から、会社の情報を除いた「出す形」を作り、会社の中の下書きに置く（まだ送らない。クラウド版だけ。7 日で消える） |
 | `GET` ／ `DELETE /v1/admin/extensions/share-drafts/:id` ／ `POST …/share-drafts/:id/submit` | 管理者: 出す形の中身と除いたもの ／ 取りやめる ／ 承認として運営の受け付けに置く（本文 `approve: true` が要る。社外に出るもの。監査ログ `extension.share_template`） |
 | `POST /v1/admin/extensions/:id/install` | 管理者: 同意して導入（本文に `consent: true`）。導入すると有効になる。同梱の接続は会社の接続として登録する（同じ ID が別の接続先で登録済みなら `notices` で知らせる）。公式のスキルの写しを入れると、元の公式のスキルを切る（`notices` で知らせ、監査ログに残す。第50.19.5節） |
+| `PUT /v1/admin/extensions/:id/name` | 管理者: 入れたクルーの名前を会社の呼び名に変える（本文に `name`。空で元の名前に戻す）。クルーのファイルと働きには触らず、版も上げない。ほかのクルーと同じ名前なら 400。一覧の `originalName` に元の名前、`renamable`・`editable` に名前を変えられるか・画面で直せるかを返す（第54.8.2節） |
 | `PUT /v1/admin/extensions/:id/enabled` | 管理者: 有効・無効の切り替え（本文に `enabled`）。権限が増えた版は 409。必須の会社ごとの設定が空なら 409（第54.7.1節）。内蔵の拡張（名刺管理・在庫管理）は会社の設定で入り切りし、データは消さない（導入と削除は 409。仕様書 第12.13節） |
 | `GET /v1/admin/extensions/:id/company-settings` | 管理者: 拡張機能の会社ごとの設定（`items`: 項目と値・`missing`: 必須なのに空の項目・`choices`: 人とグループの候補）。仕様書 第54.7.1節 |
 | `GET /v1/admin/extensions/community` | 管理者: コミュニティの配布元の目録（`enabled`・`items`: 名前・説明・作った人・ライセンス・版・入れている版・新しい版があるか）。`M2O_COMMUNITY_CATALOG` が空なら `enabled: false`。運営が中身を確かめていない（未審査）。仕様書 第54.7.2節 |

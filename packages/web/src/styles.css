@@ -1060,6 +1060,23 @@ tr.muted td { color: var(--muted); }
 .ext-body .ext-details { border-top: 0; margin-top: 0; padding-top: 0; }
 .ext-foot { justify-content: flex-end; }
 /* ひな形として出す中身（第50.19.10節） */
+/* 押したもののすぐ下に開く同意・編集の画面（第6.6.5節）。格子の中では行の幅いっぱいに広げる */
+.ext-grid-full { grid-column: 1 / -1; min-width: 0; }
+.ext-inline { min-width: 0; }
+.ext-accordion .ext-inline > .card { border: 0; box-shadow: none; padding-left: 0; padding-right: 0; }
+.ext-accordion > .ext-inline, .ext-accordion > .crew-editor { border-top: 1px solid var(--line); margin-top: calc(10px * var(--space-scale)); padding-top: calc(10px * var(--space-scale)); }
+/* クルーを画面で直す（仕様書 第54.8.2節）。左にファイル、右に中身。狭い画面では縦に並べる */
+.crew-editor-body { display: grid; grid-template-columns: minmax(10rem, 16rem) 1fr; gap: calc(10px * var(--space-scale)); min-width: 0; }
+.crew-editor-files { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; align-content: start; max-height: 32rem; overflow: auto; font-size: 0.9em; }
+.crew-editor-files .link { text-align: left; word-break: break-all; }
+.crew-editor-files .link.on { font-weight: 700; text-decoration: underline; }
+.crew-editor-files li.removed .link:disabled { text-decoration: line-through; }
+.crew-editor-side { display: grid; gap: calc(6px * var(--space-scale)); align-content: start; min-width: 0; }
+.crew-editor-add { display: grid; gap: 4px; }
+.crew-editor-add input { width: 100%; min-width: 0; }
+.crew-editor-main { display: grid; gap: 4px; min-width: 0; }
+.crew-editor-text { width: 100%; min-width: 0; min-height: 32rem; font-family: Menlo, Consolas, monospace; font-size: 0.85em; line-height: 1.5; white-space: pre; overflow: auto; tab-size: 2; }
+@media (max-width: 680px) { .crew-editor-body { grid-template-columns: 1fr; } .crew-editor-files { max-height: 10rem; } .crew-editor-text { min-height: 20rem; } }
 .ext-share-file { max-height: 16em; overflow: auto; white-space: pre-wrap; background: var(--surface-2, var(--accent-soft)); padding: 8px; border-radius: 6px; }
 .ext-title { display: flex; align-items: center; gap: calc(10px * var(--space-scale)); }
 .ext-icon { width: 36px; height: 36px; border-radius: 8px; flex: none; }

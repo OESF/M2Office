@@ -8,6 +8,7 @@
  * 場所の項目の値は location.ts が確かめる。地図（`map`）と帳票（`print`）は、M2Office の部品に使う項目と題名を選ぶだけ（第50.19.9節）。
  */
 
+import { CREW_DECLARATION_FILE } from '@m2office/shared';
 import { CALC_FILE, checkFieldCalcs, readCalcs, type CalcDeclaration, type FieldCalc } from './calc.js';
 import { VIEW_FILE, readViews, type ViewDeclaration } from './views.js';
 import { checkLocationValue } from './location.js';
@@ -189,8 +190,8 @@ export function parseTableToolName(name: string): { extensionId: string; table: 
 /** 推論に渡す道具の名前の長さの上限（`.` を `__` に置き換えたあと。llm/tools.ts）。 */
 const LLM_TOOL_NAME_MAX = 64;
 
-/** 宣言のファイルのパス（表・画面・決まり・入口・基準のデータ）。 */
-export const DECLARATION_FILE = /^((tables|screens|rules|triggers)\/[^/]+\.json|data\/[^/]+\.(json|csv)|calc\/[^/]+\.(json|js)|views\/[^/]+\.(json|html))$/;
+/** 宣言のファイルのパス（表・画面・決まり・入口・基準のデータ・計算・箱に入れた画面）。編集の画面と同じ見分け方を使う（第54.8.2節）。 */
+export const DECLARATION_FILE = CREW_DECLARATION_FILE;
 
 /** 計算の項目を除いた表（決まり・スマホのページは計算の項目を使えない。第50.19.7節）。 */
 export function withoutFormulas(t: TableDeclaration): TableDeclaration {

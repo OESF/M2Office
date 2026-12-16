@@ -10,7 +10,7 @@ import type { AgentDefinition } from '@m2office/shared';
 export const EXTENSION_BUILDER_AGENT_ID = 'extension-builder';
 
 const TOOLS = [
-  'extensions.list_own', 'extensions.build', 'extensions.revise', 'extensions.share', 'extensions.rollback', 'extensions.restore',
+  'extensions.list_own', 'extensions.build', 'extensions.revise', 'extensions.share', 'extensions.rollback', 'extensions.rename', 'extensions.restore',
   'extensions.export', 'extensions.share_template', 'extensions.import_url', 'extensions.mail_windows', 'extensions.rename_mail_window',
   'extensions.chat_windows', 'extensions.bind_chat_window', 'extensions.unbind_chat_window',
   'extensions.form_windows', 'extensions.publish_form', 'extensions.stop_form', 'extensions.renew_form_key',
@@ -27,7 +27,8 @@ export const EXTENSION_BUILDER_AGENT: AgentDefinition = {
   category: 'sample',
   description: '頼みから、台帳や受付簿を管理するクルーを作り、直す',
   routeHint: '表で記録を管理する仕組み（機材や備品の貸し出しの台帳・来客や電話の受付簿・修理の受付・研修や資格の記録・案件のチェックリストなど）を、'
-    + '新しく作る・作ったものを直す（項目を足す・名前を変える・選択肢を変える）・会社の全員に出す・前の版に戻す。'
+    + '新しく作る・作ったものを直す（項目を足す・項目の名前を変える・選択肢を変える）・会社の全員に出す・前の版に戻す。'
+    + '入れたクルーの名前を会社の呼び名に変える頼み（「機材・備品の貸し出しの名前を備品の貸出台帳にして」）もここ。'
     + '記録と合わせて予定・メール・ToDo・文書を使う仕組み（「来客を記録したら予定に入れて」）も作る。'
     + '自社のクルー・公式のクルーに表や台帳を足す頼み（「契約書チェックに、確かめた契約の台帳を足して」）もここ。'
     + '使っていないのでメニューから外れたクルーを戻す頼み（「来客の受付簿を戻して」）もここ。'
@@ -65,6 +66,7 @@ export const EXTENSION_BUILDER_AGENT: AgentDefinition = {
         '予定に入れる・メールを送る・ToDo にするなど、表のほかの仕事の頼みも request にそのまま入れる（道具は M2Office の一覧から作る係が選ぶ）。',
         'すでにあるクルー（自社のクルー・公式のクルー）に表や台帳を足す頼みは、extensions.list_own でそのクルーを確かめてから extensions.revise（公式のクルーは自社の写しになる）。',
         '「会社の全員に使わせて」は extensions.share の to "all"。「前の版に戻して」は extensions.rollback。「〇〇を戻して」「〇〇をメニューに出して」は extensions.restore。',
+        'クルーそのものの名前を変える頼み（「〇〇の名前を△△にして」「〇〇を△△と呼びたい」「名前を元に戻して」）は extensions.rename（管理者だけ。働きは変えない。元に戻すときは name を空にする）。表・項目・選択肢の名前を変える頼みは extensions.revise。',
         '「〇〇をファイルにして」「〇〇を書き出して」は extensions.export。「〇〇をほかの会社にも使ってもらいたい」「ひな形として出して」は extensions.share_template（まだ送らない。管理者が中身を見て承認すると運営へ届く）。',
         '本人が GitHub のスキルのフォルダの URL を渡して「入れて」「取り込んで」と頼んだときは extensions.import_url。URL は本人が渡したものだけを使い、自分で探さない。',
         '「メールの窓口はどこ？」「窓口のアドレスを教えて」は extensions.mail_windows。「〇〇の窓口の名前を△△に変えて」は extensions.rename_mail_window（管理者だけ）。',
@@ -90,6 +92,7 @@ export const EXTENSION_BUILDER_AGENT: AgentDefinition = {
         'pending が空でなければ、社外へ送る道具（pending）を使うので、管理者が管理者ページの「クルー」で確かめて入れてから使えると伝える（送る前には承認を通ることも一言）。',
         'reused が use なら、新しく作らずに前からあるものを使うことを、名前と [開く](path) で伝える。revise なら、前からあるものを直したことを伝える。',
         '戻した（extensions.restore）ときは、名前と [開く](path) を伝える。',
+        '名前を変えた（extensions.rename）ときは、新しい名前（name）と元の名前（originalName）を伝え、働きと記録はそのままだと一言添える。',
         'template があれば「ひな形の〇〇をもとに作りました」と添える。',
         '書き出した（extensions.export）ときは [ファイルにする](path) を添え、記録（表のデータ）は入らないと一言伝える。',
         'ひな形として出す形を作った（extensions.share_template）ときは、除いたもの（removed）と直したもの（changed）を短く伝え、[中身を見て出す](path) を添える。まだ送っていないことと、管理者が承認すると運営へ届くことを伝える。',

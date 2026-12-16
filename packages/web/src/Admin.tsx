@@ -97,7 +97,14 @@ const TABS: {
     ],
   },
   // 外から乗り込むクルーと、運営が組み込んだ拡張機能を分ける（仕様書 第12.1.2節、ADR-0161）
-  { id: 'crews', label: 'クルー', icon: 'agent', description: '業務を受け持つクルーを迎える・作る（ひな形・コミュニティ・ファイル・GitHub）', group: '設定' },
+  {
+    id: 'crews', label: 'クルー', icon: 'agent', description: '業務を受け持つクルーを迎える・作る（ひな形・コミュニティ・ファイル・GitHub）', group: '設定',
+    // 入れたものと、迎える入口を分ける（第6.6.5節）
+    pages: [
+      { id: 'installed', label: '導入済み' },
+      { id: 'add', label: '追加' },
+    ],
+  },
   { id: 'extensions', label: '拡張機能', icon: 'extensions', description: '運営が組み込んだ機能の入り切りと設定', group: '設定' },
   {
     id: 'knowledge', label: '知識', icon: 'knowledge', description: '社内規程・議事録と、秘書が学んだこと', group: '設定',
@@ -138,6 +145,8 @@ function adminFromUrl(): { tab: Tab; page: string; article: string | null } {
   const r = parseAdminRoute(location.pathname) ?? { tab: null, page: null };
   // 前の知らせのリンク（/admin/extensions?share=… ・?community=…）は、クルーの画面で開く（第12.1.2節）
   if (r.tab === 'extensions' && /[?&](share|community)=/.test(location.search)) r.tab = 'crews';
+  // コミュニティのクルーの案内（?community=…）は「追加」で開く（第54.7.2節）
+  if (r.tab === 'crews' && /[?&]community=/.test(location.search)) r.page = 'add';
   const t = TABS.find((x) => x.id === r.tab);
   if (!t) return { tab: 'dashboard', page: '', article: null };
   if (t.id === 'help') return { tab: 'help', page: '', article: r.page };
@@ -305,7 +314,7 @@ export function Admin({ me, onLogout }: { me: Me; onLogout: () => void }) {
             {tab === 'schedules' && <TenantSchedules />}
             {tab === 'company' && <CompanySettings page={page} />}
             {tab === 'agents' && <AgentSettings page={page} />}
-            {tab === 'crews' && <ExtensionSettings kind="crew" focus={extFocus} onOtherKind={() => setTab('extensions')} />}
+            {tab === 'crews' && <ExtensionSettings kind="crew" focus={extFocus} onOtherKind={() => setTab('extensions')} page={page} onPage={setPage} />}
             {tab === 'extensions' && <ExtensionSettings kind="builtin" focus={extFocus} onOtherKind={() => setTab('crews')} />}
             {tab === 'users' && <UserSettings meId={me.user.id} page={page} />}
             {tab === 'knowledge' && <KnowledgeSettings page={page} />}

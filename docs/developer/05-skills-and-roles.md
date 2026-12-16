@@ -27,7 +27,7 @@ Anthropic・Google などが公開したスキルや、誰かが GitHub に置�
 |---|---|---|
 | 前書き | `name`・`description`・`allowed-tools`・`license`・`metadata` など | 同じ（扱いは第4.0節） |
 | 本文 | 仕事のやり方 | 同じ。推論が読む業務の指示 |
-| 補助の資料 | `reference.md` など | 同じ（Markdown・テキストだけ） |
+| 補助の資料 | `references/`・`assets/` など | 同じ（文字のファイルなら場所と拡張子を問わない。画像などは持つが AI はまだ読まない） |
 | 動く場所 | 利用者の手元のパソコン | M2Office のワーカー（会社ごとに切り分けた場所） |
 | 道具 | `Bash`・`Read`・`Write`・`WebFetch` などの手元の道具 | M2Office の道具（第6章）と、コネクタの道具（第10章） |
 | プログラム（`scripts/`） | 動かす | **動かさない**（取り込むときに除く。不変則 I-7） |

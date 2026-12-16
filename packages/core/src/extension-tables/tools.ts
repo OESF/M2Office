@@ -92,19 +92,23 @@ async function use(ctx: ToolContext): Promise<{ tc: ExtensionTableToolContext; w
 /**
  * 1 つの拡張機能の表の道具を作る。
  *
- * @param extensionName 道具の説明に使う
+ * @param extensionName 知らせの題名などに使うクルーの名前（会社の呼び名があれば呼び名）
  * @param rules 拡張機能の決まり（足す・直すのあとに、変わったときの決まりを動かす）
  * @param data 拡張機能の基準のデータ（計算の項目の `lookup` に使う）
  * @param screens 画面の宣言（帳票の題名と項目・一覧の列。第50.19.9節）
+ * @param label 道具の説明に使うクルーの名前。呼び名があれば元の名前も並べる（第54.8.2節）。無ければ `extensionName`
  * @remarks
  * 危険度: 探すのは `read`。足す・直す・削除は `write-internal`（会社の中の表を変えるだけ。社外には何も出ない。削除は 30 日戻せる）。
  * 帳票は `write-internal`（PDF を会社のファイルに置くだけ。社外に送るのはメールの道具で、承認が要る）。
  */
-export function tableTools(extensionId: string, extensionName: string, tables: TableDeclaration[], rules?: RuleDeclaration[], data?: ReferenceData[], screens?: ScreenDeclaration[]): Tool[] {
+export function tableTools(
+  extensionId: string, extensionName: string, tables: TableDeclaration[], rules?: RuleDeclaration[], data?: ReferenceData[], screens?: ScreenDeclaration[],
+  label: string = extensionName,
+): Tool[] {
   const tools: Tool[] = [];
   for (const t of tables) {
     const ref: TableRef = { extensionId, extensionName, table: t, tables, ...(rules?.length ? { rules } : {}), ...(data?.length ? { data } : {}) };
-    const where = `クルー「${extensionName}」の表「${t.name}」`;
+    const where = `クルー「${label}」の表「${t.name}」`;
     // 計算の項目は入れられない（第50.19.7節）
     const fieldArgs = Object.fromEntries(t.fields.filter((f) => f.type !== 'formula').map((f) => [f.key, argOf(f)]));
     const groupable = t.fields.filter((f) => ['choice', 'person', 'bool', 'ref', 'date', 'datetime', 'text'].includes(f.type) && !f.multiple);

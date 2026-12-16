@@ -10,7 +10,7 @@
  * プログラム（`scripts/`、本文の `` !`コマンド` ``）は読み込まず、実行しない（不変則 I-7）。
  */
 
-import { RISK_ORDER, type AgentDefinition, type AgentStep, type ApprovalStep, type RiskLevel } from '@m2office/shared';
+import { RISK_ORDER, isSupportingPath, type AgentDefinition, type AgentStep, type ApprovalStep, type RiskLevel } from '@m2office/shared';
 import type { ToolRegistry } from '../tools/registry.js';
 import type { ExtensionFiles, ExtensionManifest } from './loader.js';
 import { inferRequires, parseRequires } from './requires.js';
@@ -68,8 +68,19 @@ const LIMITS_REVIEW = { maxSteps: 10, maxTokens: 900_000, timeoutSec: 1500 };
 /** 点検の観点のファイル（仕様書 第55.13.1節）。置いてあれば、作業の段を別の AI が点検する。作業の役には見せない。 */
 export const REVIEW_FILE = 'REVIEW.md';
 
-/** 補助のファイルとして持ち込めるもの（Markdown・テキスト）。 */
-const TEXT_FILE = /\.(md|markdown|txt)$/i;
+/**
+ * ファイルの中身を文字として読む。UTF-8 として読めないものと、NUL を含むもの（画像など）は `null`。
+ *
+ * @remarks 補助のファイルを拡張子で絞らず、文字として読めるかで決める（仕様書 第12.12.2節、Q-496）
+ */
+export function readCrewText(bytes: Uint8Array): string | null {
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return text.includes('\u0000') ? null : text;
+  } catch {
+    return null;
+  }
+}
 
 /** M2Office で使わないスキルの項目。取り込みの画面で知らせる（第12.12.2節）。 */
 const IGNORED_FIELDS: Record<string, string> = {
@@ -439,9 +450,11 @@ export function buildSkillPackage(files: ExtensionFiles, registry: ToolRegistry)
   if (!body) problems.push('ROLE.md に本文（業務の指示）がありません');
   for (const [k, why] of Object.entries(IGNORED_FIELDS)) if (k in fm) notices.push(`${k} は使いません（${why}）`);
 
-  // 持ち込むもの: SKILL.md・HELP.md・補助のファイル（Markdown・テキスト）・アイコン・評価のケース。ほかは除く
+  // 持ち込むもの: SKILL.md・HELP.md・宣言・アイコン・評価のケースと、それ以外の文字のファイル（補助のファイル）と文字でないファイル（持つだけ）。
+  // scripts/ の下と隠しファイルは除く（第12.12.2節・第12.12.6節、Q-496）
   const keep: ExtensionFiles = new Map();
   const dropped: string[] = [];
+  const held: string[] = [];
   const supporting: { path: string; text: string }[] = [];
   let help = '';
   let review = '';
@@ -459,15 +472,20 @@ export function buildSkillPackage(files: ExtensionFiles, registry: ToolRegistry)
     if (path === 'HELP.md') { keep.set(path, bytes); help = decode(bytes).trim(); continue; }
     // 点検の観点は補助のファイルにしない（作業の役が読めると、点検の役と同じ観点に寄せてしまう。第55.13.1節）
     if (path === REVIEW_FILE) { keep.set(path, bytes); review = decode(bytes).trim(); continue; }
-    if (TEXT_FILE.test(path) && !path.startsWith('scripts/')) {
+    if (isSupportingPath(path)) {
       keep.set(path, bytes);
-      supporting.push({ path, text: decode(bytes) });
+      const text = readCrewText(bytes);
+      if (text === null) held.push(path);
+      else supporting.push({ path, text });
       continue;
     }
     dropped.push(path);
   }
   if (dropped.length > 0) {
-    notices.push(`次のファイルは取り込みませんでした（プログラムは実行せず、画像などは持ち込みません）: ${dropped.join(', ')}。本文がこれらに頼る部分は動きません`);
+    notices.push(`次のファイルは取り込みませんでした（プログラムは M2Office の中で実行しません。隠しファイルも持ちません）: ${dropped.join(', ')}。本文がこれらに頼る部分は動きません`);
+  }
+  if (held.length > 0) {
+    notices.push(`次のファイルは持ちますが、AI はまだ読みません（画像など文字でないもの）: ${held.join(', ')}`);
   }
   const chars = supporting.reduce((n, r) => n + r.text.length, 0);
   if (chars > SKILL_FILES_MAX_CHARS) {

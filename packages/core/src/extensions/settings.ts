@@ -199,8 +199,10 @@ export class ExtensionSettings {
     const s = q.trim();
     if (list.length === 0) return { ok: false, reason: '会社ごとの設定を持つクルーは入っていません' };
     // ID・名前・ID の頭（skill. など）を除いたもの（SKILL.md の name）で探す
-    const exact = list.filter((e) => e.pkg.manifest.id === s || e.pkg.manifest.name === s || e.pkg.manifest.id.replace(/^[a-z]+\./, '') === s);
-    const found = exact.length > 0 ? exact : list.filter((e) => s && (e.pkg.manifest.name.includes(s) || s.includes(e.pkg.manifest.name)));
+    // 会社の呼び名と元の名前のどちらでも探せる（第54.8.2節）
+    const names = (e: ExtensionEntry) => [e.pkg.manifest.name, ...(e.originalName ? [e.originalName] : [])];
+    const exact = list.filter((e) => e.pkg.manifest.id === s || names(e).includes(s) || e.pkg.manifest.id.replace(/^[a-z]+\./, '') === s);
+    const found = exact.length > 0 ? exact : list.filter((e) => s && names(e).some((n) => n.includes(s) || s.includes(n)));
     if (found.length === 1) return { ok: true, e: found[0]! };
     if (!s && list.length === 1) return { ok: true, e: list[0]! };
     return { ok: false, reason: found.length === 0 ? 'クルーが見つかりません' : 'どのクルーか決められません', choices: list.map((e) => e.pkg.manifest.name) };

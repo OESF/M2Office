@@ -12,7 +12,7 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
-import { RISK_LEVELS, RISK_ORDER, type AgentDefinition, type EvalCase, type RiskLevel } from '@m2office/shared';
+import { RISK_LEVELS, RISK_ORDER, crewFileKind, type AgentDefinition, type EvalCase, type RiskLevel } from '@m2office/shared';
 import type { ToolRegistry } from '../tools/registry.js';
 import { validateDefinition } from '../engine/validate.js';
 import type { ExtensionRequires } from './requires.js';
@@ -120,9 +120,8 @@ export interface LoadOptions {
  * @remarks JSON の定義（`manifest.json`・`agents/*.json`）は第 0.131.0 版で廃止し、ここには入れない（第12.12.7節）。
  */
 const ALLOWED_FILES = [
-  // スキルの形式（第12.12節）。資料は Markdown・テキストだけ（プログラムの置き場所の scripts/ は除く）
+  // スキルの形式（第12.12節）。補助のファイルは下の isAllowedExtensionFile で、場所と拡張子によらず持つ（scripts/ と隠しファイルは除く。Q-496）
   /^(ROLE|SKILL)\.md$/,
-  /^(?!scripts\/)[^.][^]*\.(md|markdown|txt)$/i,
   /^connectors\/[^/]+\.json$/,
   /^evals\/[^/]+\.json$/,
   // 表と画面の宣言（第50.3節）。JSON の宣言。HTML の画面は views/ に置き、囲いの中だけで描く（下。不変則 I-7）
@@ -150,9 +149,14 @@ const ICON_MAX_BYTES = 256 * 1024;
 /** SKILL.md から M2Office が組み立てた中の形にだけ現れるファイル。書く人は入れない。 */
 const COMPILED_FILES = [/^manifest\.json$/, /^agents\/[^/]+\.json$/];
 
-/** 書く人がパッケージに入れてよいファイルか。 */
+/**
+ * 書く人がパッケージに入れてよいファイルか。
+ *
+ * @remarks 宣言の決まった場所のファイルと、それ以外の補助のファイル（`references/`・`assets/` など。スキルと同じく場所と名前を決め打ちしない。
+ * 仕様書 第12.12.2節、Q-496）。`scripts/` の下と隠しファイルは入れない（不変則 I-7）
+ */
 export function isAllowedExtensionFile(path: string): boolean {
-  return ALLOWED_FILES.some((re) => re.test(path));
+  return ALLOWED_FILES.some((re) => re.test(path)) || crewFileKind(path).kind !== 'blocked';
 }
 
 /** 組み立てた中の形として持ってよいファイルか（書く人が入れてよいものと、組み立てで作るもの）。 */

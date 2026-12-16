@@ -12,14 +12,13 @@
  */
 
 import { copyText } from './clipboard.js';
-import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { adminPath } from './route.js';
 import { JinglePlayer } from './signage-audio.js';
-import { api, ApiError, describeError, type AccessOptions, type CommunityExtensionView, type ExtCompanySettings, type ExtensionTemplateView, type ExtensionView, type HrProposalField, type ScopeValue, type TemplateShareDraftView } from './api.js';
+import { api, ApiError, describeError, type AccessOptions, type CommunityExtensionView, type CrewFilesView, type ExtCompanySettings, type ExtensionTemplateView, type ExtensionView, type HrProposalField, type ScopeValue, type TemplateShareDraftView } from './api.js';
 import {
   INVENTORY_FEATURES, SIGNAGE_DEFAULT_COLOR, SIGNAGE_JINGLES, type HrSettings, type InventoryBookingSource, type InventoryFeature, type InventorySettings,
-  type SignageSettings, type SignageSound, COLUMN_INDUSTRIES, COLUMN_RULE_SET_LABELS, COLUMN_PLAN_FREQUENCY_LABELS, type ColumnPlanFrequency, type ColumnBgmTrack, type WebColumnSettings, COMPETITORS_AUTO_RANGE, COMPETITORS_NOTIFY_MAX, COMPETITOR_WATCH_LABELS, competitorAutoMax, competitorWatch, competitorsMax, type CompetitorSettings, type AnnouncementSettings, type ContractSettings, type SalesDocsSettings, type MemberSettings, type WebReviewSettings, type WebReviewCandidates, type WebReviewStatus,
-} from '@m2office/shared';
+  type SignageSettings, type SignageSound, COLUMN_INDUSTRIES, COLUMN_RULE_SET_LABELS, COLUMN_PLAN_FREQUENCY_LABELS, type ColumnPlanFrequency, type ColumnBgmTrack, type WebColumnSettings, COMPETITORS_AUTO_RANGE, COMPETITORS_NOTIFY_MAX, COMPETITOR_WATCH_LABELS, competitorAutoMax, competitorWatch, competitorsMax, type CompetitorSettings, type AnnouncementSettings, type ContractSettings, type SalesDocsSettings, type MemberSettings, type WebReviewSettings, type WebReviewCandidates, type WebReviewStatus, crewFileKind, crewFileStarter, type CrewStarterContext } from '@m2office/shared';
 import { HelpTip, Markdown } from './help.js';
 import { Icon } from './nav.js';
 import { ScopeEditor, ScopeField, useAccessOptions } from './Scope.js';
@@ -46,9 +45,16 @@ function nounOf(x: { origin: ExtensionView['origin'] }): string {
  * @param kind `crew` はクルーの画面、`builtin` は拡張機能の画面
  * @param focus 詳細を開いて見せるものの ID（「接続 › コネクタ」から移ったとき。仕様書 第6.6.3.0節）
  * @param onOtherKind 開くよう頼まれたもの（`?focus=…`）がもう一方の画面のものだったときに呼ぶ
+ *
+ * @remarks
+ * クルーの画面は「導入済み」と「追加」の 2 つの小分けに分ける。同意と編集の画面は、押したもののすぐ下に開く（ページを飛ばさない）
  */
-export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind }: {
+export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, page = 'installed', onPage }: {
   kind?: 'crew' | 'builtin'; focus?: string | null; onOtherKind?: () => void;
+  /** クルーの画面の小分け（`installed` 導入済み・`add` 追加。第6.6.5節） */
+  page?: string;
+  /** 小分けを移る（追加し終えたら「導入済み」へ） */
+  onPage?: (page: 'installed' | 'add') => void;
 } = {}) {
   const crewPage = kind === 'crew';
   const [items, setItems] = useState<ExtensionView[] | null>(null);
@@ -60,11 +66,16 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind }: 
   // コミュニティの配布元（第54.7.2節）。秘書の案内から開いたとき（?community=…）は、配布元から追加を開いてその行へ送る
   const [community, setCommunity] = useState<{ enabled: boolean; items: CommunityExtensionView[]; error?: string } | null>(null);
   const [communityFocus] = useState<string | null>(() => new URLSearchParams(location.search).get('community'));
-  const [adding, setAdding] = useState(() => !!new URLSearchParams(location.search).get('community'));
+  // 「追加」の小分けを開いているか（第6.6.5節）。クルーの画面だけが小分けを持つ
+  const adding = crewPage && page === 'add';
+  // 入れたばかりのクルー。「導入済み」でカードを開いて見せる
+  const [opened, setOpened] = useState<string | null>(null);
   const [canShare, setCanShare] = useState(false);
   const [url, setUrl] = useState('');
   // ひな形として出す形の下書き（管理者が見て承認する。第50.19.10節）
   const [sharing, setSharing] = useState<string | null>(() => new URLSearchParams(location.search).get('share'));
+  // 画面で直しているクルー（第54.8.2節「編集」）
+  const [editing, setEditing] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const access = useAccessOptions();
 
@@ -114,8 +125,9 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind }: 
       const res = await api.admin.importExtension(file);
       notes = res.notices ?? [];
       if (res.item) {
-        setAdding(false);
-        setConsenting(res.item.installed && !res.item.needsReconsent ? null : res.item.id);
+        if (res.item.installed && !res.item.needsReconsent) setOpened(res.item.id);
+        else setConsenting(res.item.id);
+        onPage?.('installed');
       }
     }, done);
     if (notes.length > 0) setNotice({ kind: 'ok', text: done, problems: notes });
@@ -132,8 +144,9 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind }: 
       notes = res.notices ?? [];
       setUrl('');
       if (res.item) {
-        setAdding(false);
-        setConsenting(res.item.installed && !res.item.needsReconsent ? null : res.item.id);
+        if (res.item.installed && !res.item.needsReconsent) setOpened(res.item.id);
+        else setConsenting(res.item.id);
+        onPage?.('installed');
       }
     }, done);
     if (notes.length > 0) setNotice({ kind: 'ok', text: done, problems: notes });
@@ -148,8 +161,9 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind }: 
       notes = res.notices ?? [];
       setCommunity(null);
       if (res.item) {
-        setAdding(false);
-        setConsenting(res.item.installed && !res.item.needsReconsent ? null : res.item.id);
+        if (res.item.installed && !res.item.needsReconsent) setOpened(res.item.id);
+        else setConsenting(res.item.id);
+        onPage?.('installed');
       }
     }, done);
     if (notes.length > 0) setNotice({ kind: 'ok', text: done, problems: notes });
@@ -234,6 +248,33 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind }: 
     </div>
   );
 
+  // 同意の画面は、押したもののすぐ下に開く（ページを飛ばさない）。この小分けに無いものだけ上に出す（知らせから開いたときなど）
+  const consentPanel = consentItem && (
+    <InlinePanel key={`consent-${consentItem.id}`}>
+      <Consent
+        item={consentItem} busy={busy} options={access.options}
+        onCancel={() => setConsenting(null)}
+        onAgree={(scope) => void act(async () => {
+          await api.admin.installExtension(consentItem.id, scope);
+          setConsenting(null);
+          setOpened(consentItem.id);
+          if (adding) onPage?.('installed');
+        }, `「${consentItem.name}」を迎えました。左のメニューに業務が加わります`)}
+      />
+    </InlinePanel>
+  );
+  const consentHere = !!consentItem && (adding
+    ? available.some((x) => x.id === consentItem.id)
+    : waiting.some((x) => x.id === consentItem.id) || installed.some((x) => x.id === consentItem.id));
+  const noticeBox = notice && (
+    <div className={notice.kind === 'ok' ? 'ok-msg' : 'error'}>
+      {notice.text}
+      {notice.problems && notice.problems.length > 0 && (
+        <ul className="small">{notice.problems.map((p) => <li key={p}>{p}</li>)}</ul>
+      )}
+    </div>
+  );
+
   return (
     <div
       className={dragging ? 'ext-page dragging' : 'ext-page'}
@@ -243,178 +284,199 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind }: 
     >
       <div className="ext-head">
         <h1>
-          クルー{' '}
+          {adding ? 'クルーを追加' : 'クルー'}{' '}
           <HelpTip article="admin-crews">
             業務を受け持つクルーを迎えます。秘書に頼んで作る・ひな形をコピーする・コミュニティやファイルや GitHub から取り込む、のどれでも迎えられます。
             クルーの力の定義はロール（ROLE.md）です。運営が組み込んだ機能は、左の「拡張機能」で入り切りします。
           </HelpTip>
         </h1>
         <div className="row">
-          <button className="btn ghost" onClick={() => { setAdding(!adding); setConsenting(null); }}>配布元から追加</button>
-          <button className="btn" onClick={() => fileInput.current?.click()}>ファイルから追加</button>
+          {adding
+            ? <button className="btn" onClick={() => fileInput.current?.click()}>ファイルから追加</button>
+            : <button className="btn ghost" onClick={() => onPage?.('add')}>追加</button>}
           <input
             ref={fileInput} type="file" accept=".m2ext,.zip,.skill,.md" hidden
             onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void importFile(f); }}
           />
         </div>
       </div>
-      <p className="muted small">ROLE.md・SKILL.md・.zip・.m2ext はドラッグでも追加できます</p>
-      <BuildBox />
 
-      {notice && (
-        <div className={notice.kind === 'ok' ? 'ok-msg' : 'error'}>
-          {notice.text}
-          {notice.problems && notice.problems.length > 0 && (
-            <ul className="small">{notice.problems.map((p) => <li key={p}>{p}</li>)}</ul>
-          )}
-        </div>
-      )}
+      {noticeBox}
+      {consentItem && !consentHere && consentPanel}
 
-      {sharing && !consentItem && (
-        <ShareReview
-          draftId={sharing} busy={busy}
-          onClose={() => { setSharing(null); history.replaceState(null, '', location.pathname); }}
-          onSubmit={() => void act(async () => {
-            await api.admin.submitTemplateShare(sharing);
-            setSharing(null);
-            history.replaceState(null, '', location.pathname);
-          }, '運営へ出しました。受けるか断るかが決まったら知らせが届きます')}
-          onCancel={() => void act(async () => {
-            await api.admin.cancelTemplateShare(sharing);
-            setSharing(null);
-            history.replaceState(null, '', location.pathname);
-          }, '出すのを取りやめました')}
-        />
-      )}
-
-      {consentItem && (
-        <Consent
-          item={consentItem} busy={busy} options={access.options}
-          onCancel={() => setConsenting(null)}
-          onAgree={(scope) => void act(async () => {
-            await api.admin.installExtension(consentItem.id, scope);
-            setConsenting(null);
-          }, `「${consentItem.name}」を迎えました。左のメニューに業務が加わります`)}
-        />
-      )}
-
-      {adding && !consentItem && (
-        <section className="ext-add">
-          <h2>配布元から追加</h2>
-          {available.length === 0 && (templates?.length ?? 0) === 0 && <p className="muted">追加できるクルーはありません。</p>}
-          <div className="ext-grid">
-            {available.map((x) => (
-              <div className="card ext-card" key={x.id}>
-                <Title item={x} />
-                <p className="small">{x.description}</p>
-                <button className="btn small" onClick={() => setConsenting(x.id)}>内容を確認して導入する</button>
-              </div>
-            ))}
-          </div>
-          {/* 公式のひな形（第50.19.10節）。直さずに写して入れる。直したいことは写したあと秘書に頼む */}
-          {templates && templates.length > 0 && (
-            <>
-              <h3>ひな形</h3>
-              <div className="ext-grid">
-                {templates.map((t) => (
-                  <div className="card ext-card" key={t.id}>
-                    <div className="ext-title">
-                      <div className="ext-icon blank">{t.name.slice(0, 1)}</div>
-                      <div>
-                        <div><strong>{t.name}</strong> <span className="muted small">{t.version}</span> <span className="badge">ひな形</span></div>
-                        <div className="muted small">表: {t.tables.join('・')}</div>
-                      </div>
-                    </div>
-                    <p className="small">{t.description}</p>
-                    <button className="btn small" disabled={busy} onClick={() => void act(async () => {
-                      const r = await api.admin.copyExtensionTemplate(t.id);
-                      setAdding(false);
-                      if (r.pending.length > 0) setConsenting(r.extensionId);
-                    }, `ひな形の「${t.name}」を入れました。左の「業務」の並びから開けます`)}>写して入れる</button>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-          {/* コミュニティの配布元（第54.7.2節）。誰でも出せて、運営は中身を確かめていない。使わない M2Office では出さない */}
-          {community?.enabled && (
-            <>
-              <h3>コミュニティ</h3>
-              {community.error && <p className="error small">{community.error}</p>}
-              {!community.error && community.items.length === 0 && <p className="muted small">まだありません</p>}
-              <div className="ext-grid">
-                {community.items.map((x) => (
-                  <div className={`card ext-card${x.id === communityFocus ? ' focused' : ''}`} key={x.id} id={`community-${x.id}`}>
-                    <div className="ext-title">
-                      <div className="ext-icon blank">{x.name.slice(0, 1)}</div>
-                      <div>
-                        <div><strong>{x.name}</strong> <span className="muted small">{x.version}</span> <span className="badge warn">コミュニティ（未審査）</span></div>
-                        <div className="muted small">作った人: {x.author || '（書かれていません）'}・ライセンス: {x.license}</div>
-                      </div>
-                    </div>
+      {/* 追加（第6.6.5節）: 作ってもらう・公式・ひな形・コミュニティ・GitHub・ファイル */}
+      {adding && (
+        <>
+          <p className="muted small">ROLE.md・SKILL.md・.zip・.m2ext はドラッグでも追加できます</p>
+          <BuildBox />
+          <section className="ext-add">
+            <h2>公式</h2>
+            {available.length === 0 && <p className="muted small">いま入れられる公式のクルーはありません</p>}
+            <div className="ext-grid">
+              {available.map((x) => (
+                <Fragment key={x.id}>
+                  <div className="card ext-card">
+                    <Title item={x} />
                     <p className="small">{x.description}</p>
-                    {x.installed && !x.newer ? <span className="muted small">入れています</span> : (
-                      <button className="btn small" disabled={busy} onClick={() => void importCommunity(x)}>
-                        {x.newer ? `${x.version} にする` : '取り込んで内容を確認する'}
-                      </button>
-                    )}
+                    <button className="btn small" disabled={consenting === x.id} onClick={() => setConsenting(x.id)}>内容を確認して導入する</button>
                   </div>
+                  {consenting === x.id && <div className="ext-grid-full">{consentPanel}</div>}
+                </Fragment>
+              ))}
+            </div>
+            {/* 公式のひな形（第50.19.10節）。直さずに写して入れる。直したいことは写したあと秘書に頼む */}
+            {templates && templates.length > 0 && (
+              <>
+                <h2>ひな形</h2>
+                <div className="ext-grid">
+                  {templates.map((t) => (
+                    <div className="card ext-card" key={t.id}>
+                      <div className="ext-title">
+                        <div className="ext-icon blank">{t.name.slice(0, 1)}</div>
+                        <div>
+                          <div><strong>{t.name}</strong> <span className="muted small">{t.version}</span> <span className="badge">ひな形</span></div>
+                          <div className="muted small">表: {t.tables.join('・')}</div>
+                        </div>
+                      </div>
+                      <p className="small">{t.description}</p>
+                      <button className="btn small" disabled={busy} onClick={() => void act(async () => {
+                        const r = await api.admin.copyExtensionTemplate(t.id);
+                        if (r.pending.length > 0) setConsenting(r.extensionId);
+                        else setOpened(r.extensionId);
+                        onPage?.('installed');
+                      }, `ひな形の「${t.name}」を入れました。左の「業務」の並びから開けます`)}>写して入れる</button>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+            {/* コミュニティの配布元（第54.7.2節）。誰でも出せて、運営は中身を確かめていない。使わない M2Office では出さない */}
+            {community?.enabled && (
+              <>
+                <h2>コミュニティ</h2>
+                {community.error && <p className="error small">{community.error}</p>}
+                {!community.error && community.items.length === 0 && <p className="muted small">まだありません</p>}
+                <div className="ext-grid">
+                  {community.items.map((x) => (
+                    <div className={`card ext-card${x.id === communityFocus ? ' focused' : ''}`} key={x.id} id={`community-${x.id}`}>
+                      <div className="ext-title">
+                        <div className="ext-icon blank">{x.name.slice(0, 1)}</div>
+                        <div>
+                          <div><strong>{x.name}</strong> <span className="muted small">{x.version}</span> <span className="badge warn">コミュニティ（未審査）</span></div>
+                          <div className="muted small">作った人: {x.author || '（書かれていません）'}・ライセンス: {x.license}</div>
+                        </div>
+                      </div>
+                      <p className="small">{x.description}</p>
+                      {x.installed && !x.newer ? <span className="muted small">入れています</span> : (
+                        <button className="btn small" disabled={busy} onClick={() => void importCommunity(x)}>
+                          {x.newer ? `${x.version} にする` : '取り込んで内容を確認する'}
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+            {/* GitHub の公開のスキルのフォルダ（第50.19.10節 M4-2）。そのままでは働かないところは AI が当て直す */}
+            <h2>GitHub から</h2>
+            <div className="row wrap">
+              <input
+                type="url" value={url} onChange={(e) => setUrl(e.target.value)} aria-label="スキルのフォルダの URL"
+                placeholder="https://github.com/…/tree/main/skills/…" style={{ flex: 1, minWidth: '16em' }}
+                onKeyDown={(e) => { if (e.key === 'Enter') void importUrl(); }}
+              />
+              <button className="btn small" disabled={busy || !url.trim()} onClick={() => void importUrl()}>取り込む</button>
+            </div>
+          </section>
+        </>
+      )}
+
+      {/* 導入済み（第6.6.5節）: 確かめて入れるもの・入れたクルー */}
+      {!adding && (
+        <>
+          {sharing && (
+            <ShareReview
+              draftId={sharing} busy={busy}
+              onClose={() => { setSharing(null); history.replaceState(null, '', location.pathname); }}
+              onSubmit={() => void act(async () => {
+                await api.admin.submitTemplateShare(sharing);
+                setSharing(null);
+                history.replaceState(null, '', location.pathname);
+              }, '運営へ出しました。受けるか断るかが決まったら知らせが届きます')}
+              onCancel={() => void act(async () => {
+                await api.admin.cancelTemplateShare(sharing);
+                setSharing(null);
+                history.replaceState(null, '', location.pathname);
+              }, '出すのを取りやめました')}
+            />
+          )}
+
+          {waiting.length > 0 && (
+            <section className="ext-add">
+              <h2>確かめて入れるもの</h2>
+              <div className="ext-grid">
+                {waiting.map((x) => (
+                  <Fragment key={x.id}>
+                    <div className="card ext-card">
+                      <Title item={x} />
+                      <p className="small">{x.description}</p>
+                      <button className="btn small" disabled={consenting === x.id} onClick={() => setConsenting(x.id)}>使う道具を見て入れる</button>
+                    </div>
+                    {consenting === x.id && <div className="ext-grid-full">{consentPanel}</div>}
+                  </Fragment>
                 ))}
               </div>
-            </>
+            </section>
           )}
-          {/* GitHub の公開のスキルのフォルダ（第50.19.10節 M4-2）。そのままでは働かないところは AI が当て直す */}
-          <h3>GitHub から</h3>
-          <div className="row wrap">
-            <input
-              type="url" value={url} onChange={(e) => setUrl(e.target.value)} aria-label="スキルのフォルダの URL"
-              placeholder="https://github.com/…/tree/main/skills/…" style={{ flex: 1, minWidth: '16em' }}
-              onKeyDown={(e) => { if (e.key === 'Enter') void importUrl(); }}
+
+          <h2>導入済み</h2>
+          {installed.length === 0 && (
+            <p className="muted">まだありません。<button className="link" onClick={() => onPage?.('add')}>追加</button>から迎えます</p>
+          )}
+          {installed.map((x) => (
+            <InstalledCard
+              key={x.id} item={x} busy={busy} focused={x.id === focus || x.id === opened}
+              options={access.options} onChanged={() => void Promise.all([load(), access.reload()])}
+              onShare={x.built && canShare ? () => prepareShare(x) : null}
+              onEdit={x.editable ? () => { setEditing(editing === x.id ? null : x.id); setConsenting(null); } : null}
+              onToggle={(on) => void act(
+                () => api.admin.setExtensionEnabled(x.id, on),
+                on ? `「${x.name}」を有効にしました` : `「${x.name}」を無効にしました。業務はメニューから消えます`,
+              )}
+              onReconsent={() => { setConsenting(x.id); setEditing(null); }}
+              onDelete={() => {
+                const extra = x.origin === 'private' ? '取り込んだファイルも消えます。' : '';
+                if (confirm(`「${x.name}」を削除しますか。業務は使えなくなります（実行の記録は残ります）。${extra}`)) {
+                  void act(() => api.admin.uninstallExtension(x.id), `「${x.name}」を削除しました`);
+                }
+              }}
+              panel={
+                consenting === x.id ? consentPanel
+                  : editing === x.id ? (
+                    <CrewEditor
+                      id={x.id}
+                      onClose={() => setEditing(null)}
+                      onSaved={(text, notes) => {
+                        setEditing(null);
+                        setNotice({ kind: 'ok', text, problems: notes });
+                        void Promise.all([load(), access.reload()]);
+                      }}
+                    />
+                  ) : null
+              }
             />
-            <button className="btn small" disabled={busy || !url.trim()} onClick={() => void importUrl()}>取り込む</button>
-          </div>
-        </section>
+          ))}
+        </>
       )}
-
-      {waiting.length > 0 && !consentItem && (
-        <section className="ext-add">
-          <h2>確かめて入れるもの</h2>
-          <div className="ext-grid">
-            {waiting.map((x) => (
-              <div className="card ext-card" key={x.id}>
-                <Title item={x} />
-                <p className="small">{x.description}</p>
-                <button className="btn small" onClick={() => setConsenting(x.id)}>使う道具を見て入れる</button>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      <h2>導入済み</h2>
-      {installed.length === 0 && (
-        <p className="muted">まだありません</p>
-      )}
-      {installed.map((x) => (
-        <InstalledCard
-          key={x.id} item={x} busy={busy} focused={x.id === focus}
-          options={access.options} onChanged={() => void Promise.all([load(), access.reload()])}
-          onShare={x.built && canShare ? () => prepareShare(x) : null}
-          onToggle={(on) => void act(
-            () => api.admin.setExtensionEnabled(x.id, on),
-            on ? `「${x.name}」を有効にしました` : `「${x.name}」を無効にしました。業務はメニューから消えます`,
-          )}
-          onReconsent={() => setConsenting(x.id)}
-          onDelete={() => {
-            const extra = x.origin === 'private' ? '取り込んだファイルも消えます。' : '';
-            if (confirm(`「${x.name}」を削除しますか。業務は使えなくなります（実行の記録は残ります）。${extra}`)) {
-              void act(() => api.admin.uninstallExtension(x.id), `「${x.name}」を削除しました`);
-            }
-          }}
-        />
-      ))}
     </div>
   );
+}
+
+/** 押したもののすぐ下に開く画面（同意・編集）。開いたら、その画面が見える位置まで送る（ページを飛ばさない）。 */
+function InlinePanel({ children }: { children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => { box.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, []);
+  return <div ref={box} className="ext-inline">{children}</div>;
 }
 
 /** クルーの出どころ（公式・自社・コミュニティ）の印（第12.1.2節）。 */
@@ -505,10 +567,14 @@ function BuildBox() {
  * どのカードも、閉じているときは同じ形（アイコン・名前・提供者・スイッチ）で並べる。名前の行を押すと開き、
  * 利用できる人・拡張ごとの設定・業務と説明・削除が出る。同意のやり直しが要るときは、閉じていても出す（使えないため）。
  */
-function InstalledCard({ item: x, busy, focused = false, options, onChanged, onToggle, onReconsent, onDelete, onShare = null }: {
+function InstalledCard({ item: x, busy, focused = false, options, onChanged, onToggle, onReconsent, onDelete, onShare = null, onEdit = null, panel = null }: {
   item: ExtensionView; busy: boolean;
+  /** カードのすぐ下に開く画面（同意・編集）。あるあいだはカードを開いておく */
+  panel?: ReactNode;
   /** ひな形として出す（AI が作ったもので、クラウド版のときだけ。第50.19.10節） */
   onShare?: (() => void) | null;
+  /** 画面で直す（自社のクルー。第54.8.2節） */
+  onEdit?: (() => void) | null;
   /** 詳細を開いた状態で出し、画面の中へ送る（「接続 › コネクタ」から移ったとき） */
   focused?: boolean;
   options: AccessOptions | null;
@@ -552,7 +618,9 @@ function InstalledCard({ item: x, busy, focused = false, options, onChanged, onT
           <button className="btn small" onClick={onReconsent}>内容を確認して同意する</button>
         </p>
       )}
-      {open && <div className="ext-body">
+      {(open || !!panel) && <div className="ext-body">
+      {/* 会社の呼び名（第54.8.2節）。働きとは別に、名前だけを変える */}
+      {x.renamable && <CrewName item={x} onChanged={onChanged} />}
       {/* 人事・給与は利用範囲ではなく人事区画で決まる（仕様書 第30.2節）。区画の画面で人を足す */}
       {options && !x.hr && (
         <div className="small">利用できる人: <ScopeField target={x.id} options={options} onSaved={onChanged} /></div>
@@ -626,6 +694,7 @@ function InstalledCard({ item: x, busy, focused = false, options, onChanged, onT
       {/* 内蔵の拡張は削除しない。スイッチで切る（データは消えない。第12.13節） */}
       {x.origin !== 'builtin' && (
         <div className="row small ext-foot">
+          {onEdit && <button className="link" disabled={busy} onClick={onEdit}>編集</button>}
           {/* 自社専用のものはファイルに書き出せる（記録は入らない。第50.19.10節） */}
           {x.origin === 'private' && <a className="link" href={`/v1/extension-apps/${encodeURIComponent(x.id)}/export`} download>ファイルに書き出す</a>}
           {onShare && <button className="link" disabled={busy} onClick={onShare}>ひな形として出す</button>}
@@ -633,7 +702,228 @@ function InstalledCard({ item: x, busy, focused = false, options, onChanged, onT
         </div>
       )}
       </div>}
+      {panel}
     </div>
+  );
+}
+
+/**
+ * クルーの名前を会社の呼び名に変える（仕様書 第54.8.2節「名前を変える」）。クルーのファイルと働きには触らず、版も上げない。
+ *
+ * @remarks 呼び名があるときは元の名前も出す（ひな形の写しで、写しの行が元の名前を示しているときは出さない）
+ */
+function CrewName({ item: x, onChanged }: { item: ExtensionView; onChanged: () => void }) {
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState(x.name);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const save = async (next: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.admin.renameExtension(x.id, next);
+      setEditing(false);
+      onChanged();
+    } catch (e) {
+      setError(describeError(e, '名前を変えられませんでした'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const original = x.originalName && x.originalName !== x.copiedFrom?.name ? x.originalName : null;
+  if (!editing) {
+    return (
+      <div className="row wrap small">
+        {original && <span className="muted">元の名前: {original}</span>}
+        <button className="link" onClick={() => { setName(x.name); setEditing(true); }}>名前を変える</button>
+      </div>
+    );
+  }
+  return (
+    <div className="small">
+      <form className="row wrap" onSubmit={(e) => { e.preventDefault(); void save(name); }}>
+        <input value={name} maxLength={60} autoFocus aria-label="新しい名前" onChange={(e) => setName(e.target.value)} />
+        <button className="btn small" disabled={busy || !name.trim() || name.trim() === x.name}>保存</button>
+        {x.originalName && <button type="button" className="btn ghost small" disabled={busy} onClick={() => void save('')}>元の名前に戻す</button>}
+        <button type="button" className="btn ghost small" disabled={busy} onClick={() => { setEditing(false); setError(null); }}>キャンセル</button>
+      </form>
+      {error && <p className="error small">{error}</p>}
+    </div>
+  );
+}
+
+/**
+ * 自社のクルーのファイルを画面で直し、新しい版として入れる（仕様書 第54.8.2節「編集」「ファイルを足す・消す」）。
+ *
+ * @remarks
+ * 確かめ・同意・記録の移し方は取り込みと同じ道を通る。開いたときの版を覚えておき、保存のときにいまの版と違えば断られる
+ * （秘書やほかの人が先に直していたら上書きしない）。文でないファイル（画像など）は直せない。
+ * 足すパスは自由で、宣言の場所なら宣言（書き始めの中身付き）、ほかは AI が参照する資料になる。どちらになるかを出す
+ */
+function CrewEditor({ id, onClose, onSaved }: { id: string; onClose: () => void; onSaved: (text: string, notes: string[]) => void }) {
+  const [data, setData] = useState<CrewFilesView | null>(null);
+  const [current, setCurrent] = useState<string | null>(null);
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  // 足したファイル（パス → 中身）と、消すファイル
+  const [added, setAdded] = useState<Record<string, string>>({});
+  const [removed, setRemoved] = useState<string[]>([]);
+  const [newPath, setNewPath] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<{ text: string; problems: string[] } | null>(null);
+  const [checked, setChecked] = useState<{ version: string; removed: string[] } | null>(null);
+  // カードのすぐ下に開くので、読み込んで背が伸びたら、見える位置まで送る
+  const box = useRef<HTMLElement>(null);
+  useEffect(() => { box.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, [id, !!data]);
+  useEffect(() => {
+    void api.extensionApps.files(id).then((d) => {
+      setData(d);
+      setCurrent(d.files.find((f) => f.text !== null)?.path ?? null);
+    }).catch((e) => setError({ text: describeError(e, 'ファイルを読めませんでした'), problems: [] }));
+  }, [id]);
+  if (!data) {
+    return (
+      <section ref={box} className="consent crew-editor">
+        {error ? <p className="error">{error.text}</p> : <p className="muted">読み込んでいます…</p>}
+        <button className="btn ghost small" onClick={onClose}>閉じる</button>
+      </section>
+    );
+  }
+  const original = (path: string) => data.files.find((f) => f.path === path)?.text ?? '';
+  const changed = Object.fromEntries(Object.entries(edits).filter(([p, t]) => !(p in added) && t !== original(p) && !removed.includes(p)));
+  const payload = { ...changed, ...Object.fromEntries(Object.keys(added).map((p) => [p, edits[p] ?? added[p]!])) };
+  const dirty = Object.keys(payload).length + removed.length > 0;
+  const paths = [...data.files.map((f) => f.path), ...Object.keys(added)];
+  const textOf = (path: string): string | null => (path in added ? edits[path] ?? added[path]! : data.files.find((f) => f.path === path)?.text ?? null);
+  const touch = () => setChecked(null);
+
+  // 書き始めの中身に使う、いまの表と業務（直しかけの中身を読む）
+  const starterContext = (): CrewStarterContext => {
+    const tables: CrewStarterContext['tables'] = [];
+    for (const p of paths) {
+      const m = /^tables\/([^/]+)\.json$/.exec(p);
+      if (!m || removed.includes(p)) continue;
+      try {
+        const t = JSON.parse(textOf(p) ?? '') as { fields?: { key?: string }[] };
+        tables.push({ key: m[1]!, fields: (t.fields ?? []).map((f) => f.key ?? '').filter(Boolean) });
+      } catch { /* 読めない表は使わない */ }
+    }
+    const agent = /^name:\s*["']?([^"'\n]+)/m.exec(textOf('ROLE.md') ?? '')?.[1]?.trim() ?? '';
+    return { tables, agent };
+  };
+  const newKind = newPath?.trim() ? crewFileKind(newPath.trim()) : null;
+  const newProblem = !newPath?.trim() ? '' : newKind?.kind === 'blocked' ? newKind.label
+    : newKind?.kind === 'role' ? 'ロールはすでにあります' : paths.includes(newPath.trim()) ? '同じパスのファイルがあります' : '';
+  const add = () => {
+    const path = newPath?.trim() ?? '';
+    if (!path || newProblem) return;
+    if (removed.includes(path)) setRemoved(removed.filter((p) => p !== path));
+    setAdded({ ...added, [path]: crewFileStarter(path, starterContext()) });
+    setCurrent(path);
+    setNewPath(null);
+    touch();
+  };
+  const remove = (path: string) => {
+    if (path in added) {
+      const { [path]: _gone, ...rest } = added;
+      setAdded(rest);
+    } else {
+      setRemoved([...removed, path]);
+    }
+    setCurrent(null);
+    touch();
+  };
+
+  const run = async (check: boolean) => {
+    setBusy(true);
+    setError(null);
+    try {
+      if (check) {
+        const r = await api.extensionApps.checkFiles(id, data.version, payload, removed);
+        setChecked({ version: r.version, removed: r.removed });
+      } else {
+        const r = await api.extensionApps.saveFiles(id, data.version, payload, removed);
+        onSaved(r.summary, [...r.changes, ...(r.pending.length > 0 ? [`社外へ送る道具（${r.pending.join('・')}）を使うので、使う道具を見て入れてください`] : [])]);
+      }
+    } catch (e) {
+      setChecked(null);
+      setError({ text: describeError(e, check ? '確かめられませんでした' : '保存できませんでした'), problems: e instanceof ApiError ? e.problems : [] });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const close = () => {
+    if (!dirty || confirm('直した中身を保存せずに閉じますか')) onClose();
+  };
+  const text = current && !removed.includes(current) ? textOf(current) : null;
+  const kind = current ? crewFileKind(current) : null;
+  return (
+    <section ref={box} className="consent crew-editor">
+      <h2>編集: {data.name} <span className="muted small">{data.version}</span></h2>
+      <div className="crew-editor-body">
+        <div className="crew-editor-side">
+          <ul className="crew-editor-files">
+            {paths.map((path) => {
+              const gone = removed.includes(path);
+              const mark = path in added ? ' ＋' : changed[path] !== undefined ? ' ●' : '';
+              return (
+                <li key={path} className={gone ? 'removed' : undefined}>
+                  <button
+                    type="button" className={path === current ? 'link on' : 'link'} disabled={gone || textOf(path) === null}
+                    onClick={() => setCurrent(path)}
+                  >{path}{mark}</button>
+                  {gone && <>{' '}<button type="button" className="link small" onClick={() => { setRemoved(removed.filter((p) => p !== path)); touch(); }}>元に戻す</button></>}
+                </li>
+              );
+            })}
+          </ul>
+          {newPath === null ? (
+            <button type="button" className="link small" disabled={busy} onClick={() => setNewPath('')}>ファイルを足す</button>
+          ) : (
+            <form className="crew-editor-add small" onSubmit={(e) => { e.preventDefault(); add(); }}>
+              <input
+                value={newPath} autoFocus aria-label="足すファイルのパス" placeholder="references/手順.md"
+                onChange={(e) => setNewPath(e.target.value)}
+              />
+              {newKind && <span className={newProblem ? 'error' : 'muted'}>{newProblem || newKind.label}</span>}
+              <span className="row">
+                <button className="btn small" disabled={!newPath.trim() || !!newProblem}>足す</button>
+                <button type="button" className="btn ghost small" onClick={() => setNewPath(null)}>キャンセル</button>
+              </span>
+            </form>
+          )}
+        </div>
+        {current && text !== null ? (
+          <div className="crew-editor-main">
+            <div className="row small">
+              <span className="muted">{kind?.label}</span>
+              {kind?.kind !== 'role' && <button type="button" className="link danger" disabled={busy} onClick={() => remove(current)}>削除</button>}
+            </div>
+            <textarea
+              className="crew-editor-text" spellCheck={false} aria-label={current}
+              value={text}
+              onChange={(e) => { setEdits({ ...edits, [current]: e.target.value }); touch(); }}
+            />
+          </div>
+        ) : <p className="muted">直すファイルを選んでください</p>}
+      </div>
+      {checked && (
+        <div className="ok-msg small">
+          確かめを通りました。保存すると版 {checked.version} になります。
+          {checked.removed.length > 0 && <>消えるもの（30 日のうちは戻せます）:<ul>{checked.removed.map((r) => <li key={r}>{r}</li>)}</ul></>}
+        </div>
+      )}
+      {error && (
+        <div className="error small">
+          {error.text}
+          {error.problems.length > 0 && <ul>{error.problems.map((p) => <li key={p}>{p}</li>)}</ul>}
+        </div>
+      )}
+      <div className="row">
+        <button className="btn ghost" disabled={busy || !dirty} onClick={() => void run(true)}>確かめる</button>
+        <button className="btn" disabled={busy || !dirty} onClick={() => void run(false)}>{busy ? '入れています…' : '保存して入れる'}</button>
+        <button className="btn ghost" disabled={busy} onClick={close}>閉じる</button>
+      </div>
+    </section>
   );
 }
 

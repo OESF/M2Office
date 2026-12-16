@@ -1303,6 +1303,12 @@ export interface ExtensionView {
   scope: ScopeValue;
   /** 公式のスキルかひな形の写しなら、元の名前・写したときの版・いまの元の版（仕様書 第50.19.5節・第50.19.10節）。 */
   copiedFrom?: { id: string; name: string; version: string; latest: string | null; kind?: 'official' | 'template' };
+  /** 会社の呼び名があるときの、クルーのファイルの名前（呼び名は `name`。仕様書 第54.8.2節）。 */
+  originalName?: string | null;
+  /** 名前を変えられる（入れたクルー。仕様書 第54.8.2節）。 */
+  renamable?: boolean;
+  /** 画面で直せる（自社のクルー。コミュニティのものは除く。仕様書 第54.8.2節）。 */
+  editable?: boolean;
   /** この会社で AI が作ったもの（ひな形として出せる。仕様書 第50.19.10節）。 */
   built?: boolean;
   /** 使っていないので左のメニューから外している（仕様書 第50.19.6節）。 */
@@ -1652,6 +1658,14 @@ export interface AuditRowView {
 
 /** 会社の接続（仕様書 第12.11.0節）を指す道。 */
 const mcpPath = (id: string) => `/admin/connections/mcp/${encodeURIComponent(id)}`;
+
+/** 画面で直すクルーのファイル（仕様書 第54.8.2節）。文でないファイルは `text: null`。 */
+export interface CrewFilesView {
+  extensionId: string;
+  name: string;
+  version: string;
+  files: { path: string; text: string | null; size: number }[];
+}
 
 /** 会社の接続 1 つ（仕様書 第12.11.0節、ADR-0037）。 */
 export interface McpConnectionView {
@@ -2234,6 +2248,14 @@ export const api = {
     calcCheck: (ext: string, calc: string, body: { version: string; hash: string; passed: boolean; failures: ExtCalcFailure[] }) =>
       call<{ recorded: boolean; revising?: boolean }>(`/extension-apps/${encodeURIComponent(ext)}/calcs/${encodeURIComponent(calc)}/checks`, { method: 'POST', body: JSON.stringify(body) }),
     rollback: (ext: string, version: string) => call<{ ok: true; version: string; summary: string; changes: string[] }>(`/extension-apps/${encodeURIComponent(ext)}/rollback`, { method: 'POST', body: JSON.stringify({ version }) }),
+    /** 画面で直すために、自社のクルーのいまの版のファイルを読む（仕様書 第54.8.2節）。 */
+    files: (ext: string) => call<CrewFilesView>(`/extension-apps/${encodeURIComponent(ext)}/files`),
+    /** 確かめだけ（入れない）。消える表・項目と、値のある記録の件数を返す。 */
+    checkFiles: (ext: string, base: string, files: Record<string, string>, remove: string[]) =>
+      call<{ ok: true; check: true; version: string; removed: string[]; changedFiles: string[]; addedFiles: string[]; removedFiles: string[] }>(`/extension-apps/${encodeURIComponent(ext)}/files`, { method: 'PUT', body: JSON.stringify({ base, files, remove, check: true }) }),
+    /** 直した・足したファイルと消すファイルを、新しい版として入れる。開いたときの版と違えば 409。 */
+    saveFiles: (ext: string, base: string, files: Record<string, string>, remove: string[]) =>
+      call<{ ok: true; version: string; summary: string; changes: string[]; pending: string[] }>(`/extension-apps/${encodeURIComponent(ext)}/files`, { method: 'PUT', body: JSON.stringify({ base, files, remove }) }),
     records: (ext: string, table: string, q: { q?: string; filters?: Record<string, unknown>; sort?: string; dir?: 'asc' | 'desc'; offset?: number; limit?: number; sums?: string[]; deleted?: boolean }) => {
       const p = new URLSearchParams();
       if (q.q) p.set('q', q.q);
@@ -3692,6 +3714,9 @@ export const api = {
     removeSignageScreen: (id: string) => call<{ ok: true }>(`/admin/extensions/signage/screens/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     setExtensionEnabled: (id: string, enabled: boolean) =>
       call(`/admin/extensions/${encodeURIComponent(id)}/enabled`, { method: 'PUT', body: JSON.stringify({ enabled }) }),
+    /** 入れたクルーの名前を会社の呼び名に変える（空で元の名前に戻す。仕様書 第54.8.2節）。 */
+    renameExtension: (id: string, name: string) =>
+      call<{ ok: true; name: string; originalName: string; previous: string }>(`/admin/extensions/${encodeURIComponent(id)}/name`, { method: 'PUT', body: JSON.stringify({ name }) }),
     /** 会社の接続（コネクタ。仕様書 第12.11.0節）。 */
     mcpConnections: () => call<{ items: McpConnectionView[]; risks: { value: string; text: string }[]; roles?: { value: string; text: string }[]; presets: ConnectionPresetView[]; localPolicy: boolean }>('/admin/connections/mcp'),
     /**

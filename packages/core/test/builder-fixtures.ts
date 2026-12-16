@@ -71,6 +71,7 @@ export function setup(official: ExtensionPackage[] = [], extra: { templates?: Ex
     },
     listInstalledExtensions: async () => records_,
     setExtensionEnabled: async (_t: string, id: string, on: boolean) => { const x = records_.find((r) => r.extensionId === id); if (x) x.enabled = on; return !!x; },
+    setExtensionDisplayName: async (_t: string, id: string, name: string | null) => { const x = records_.find((r) => r.extensionId === id); if (x) x.displayName = name; return !!x; },
     listUsers: async () => [
       { id: 'u-admin', tenantId: 't1', email: 'a@x.example', displayName: '管理者', roles: ['admin'], status: 'active' },
       { id: 'u-admin2', tenantId: 't1', email: 'b@x.example', displayName: '副管理者', roles: ['admin'], status: 'active' },
@@ -87,6 +88,12 @@ export function setup(official: ExtensionPackage[] = [], extra: { templates?: Ex
     saveTenantSettings: async (_t: string, section: keyof TenantSettings, v: unknown) => { settings = { ...settings, [section]: v }; },
   };
   const templates = extra.templates ?? [];
+  // 会社の呼び名を、本物の置き場の組み立て（ExtensionHub.forTenant）と同じに付ける（第54.8.2節）
+  const aliased = <T extends { pkg: ExtensionPackage; installed: InstalledExtension | null }>(e: T): T & { originalName?: string } => {
+    const alias = e.installed?.displayName?.trim();
+    return alias && alias !== e.pkg.manifest.name
+      ? { ...e, pkg: { ...e.pkg, manifest: { ...e.pkg.manifest, name: alias } }, originalName: e.pkg.manifest.name } : e;
+  };
   const hub = {
     templatePackages: () => templates,
     validateImport: async (_t: string, files: Map<string, Uint8Array>) => loadExtensionFiles(files, registry, {}),
@@ -94,11 +101,11 @@ export function setup(official: ExtensionPackage[] = [], extra: { templates?: Ex
       registry,
       isAvailable: () => true,
       entries: [
-        ...official.map((pkg) => ({ pkg, origin: 'official' as const, installed: records_.find((r) => r.extensionId === pkg.manifest.id) ?? null, needsReconsent: false, active: true })),
+        ...official.map((pkg) => aliased({ pkg, origin: 'official' as const, installed: records_.find((r) => r.extensionId === pkg.manifest.id) ?? null, needsReconsent: false, active: true })),
         // 自社専用のものは、入っていて有効なときだけ使える（入れずに保存しただけのものは使えない）
         ...privates.map((p) => {
           const rec = records_.find((r) => r.extensionId === p.extensionId) ?? null;
-          return { pkg: loadExtensionFiles(decodeFiles(p.files), registry, {}).pkg!, origin: 'private' as const, installed: rec, needsReconsent: false, active: !!rec?.enabled };
+          return aliased({ pkg: loadExtensionFiles(decodeFiles(p.files), registry, {}).pkg!, origin: 'private' as const, installed: rec, needsReconsent: false, active: !!rec?.enabled });
         }),
       ],
     }),

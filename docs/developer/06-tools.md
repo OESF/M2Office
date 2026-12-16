@@ -174,6 +174,7 @@
 | `extensions.build` | write-internal | — | 頼みから、表で記録を管理するクルー（台帳・受付簿・チェックリストなど）を作って入れます。社外へ送る道具を使うものは、管理者が確かめてから使えます |
 | `extensions.create_call_url` | write-internal | — | 外からの呼び出しの URL を作ります（管理者だけ）。外のシステムの Webhook の送り先に貼って使います |
 | `extensions.import_url` | write-internal | — | 管理者が渡した GitHub の公開のスキルのフォルダを取り込み、M2Office の道具に当て直します。入れるのは管理者が中身を見てからです |
+| `extensions.rename` | write-internal | — | 入れたクルーの名前を、会社の呼び名に変えます（管理者だけ。働きは変わりません） |
 | `extensions.rename_mail_window` | write-internal | — | メールの窓口のアドレスの名前を変えます（管理者だけ） |
 | `extensions.renew_call_url` | write-internal | — | 外からの呼び出しの URL を作り直します（管理者だけ。前の URL は使えなくなります） |
 | `extensions.renew_form_key` | write-internal | — | Web のフォームの URL を作り直します（管理者だけ。前の URL は使えなくなります） |
@@ -407,6 +408,7 @@
 | `extensions.build` | `request`（必須）: 本人の頼み（何を管理したいか）。要約しない、`fresh`: 似たものを探さずに新しく作る（本人が新しく作ってと言ったときだけ） |
 | `extensions.create_call_url` | `window`（必須）: URL を作る入口（入口の名前かクルーの名前） |
 | `extensions.import_url` | `url`（必須）: 管理者が渡した GitHub のフォルダの URL |
+| `extensions.rename` | `crew`（必須）: 名前を変えるクルー（いまの名前・元の名前・ID）、`name`（必須）: 新しい名前。空なら元の名前に戻す |
 | `extensions.rename_mail_window` | `window`（必須）: 変える窓口（いまの名前か、窓口・クルーの名前）、`address`（必須）: 新しい名前（例: seikyu） |
 | `extensions.renew_call_url` | `window`（必須）: 作り直す入口（入口の名前かクルーの名前） |
 | `extensions.renew_form_key` | `window`（必須）: 作り直すフォーム（フォームの名前かクルーの名前） |

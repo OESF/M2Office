@@ -29,7 +29,7 @@ JSON で書く定義（`manifest.json`＋`agents/*.json`）は**第 0.131.0 版�
 | `license`・`compatibility`・`metadata` | 保つ。`metadata.version`・`metadata.author` はクルーの版と提供者 |
 | `connectors/*.json` | 外部のサービス（MCP サーバ）をつなぐコネクタの宣言。ROLE.md と同じフォルダに置き、そのツールを `allowed-tools` に `<コネクタの ID>.<ツール>` で書く（第10章） |
 | `allowed-tools` の `<接続の ID>.<ツール>`（同梱しない） | 会社がすでに登録した接続（MCP）のツールを使う。その会社に接続が無ければ、業務は使えない（第10.2節） |
-| 補助のファイル（`reference.md`・`examples.md` など） | スキルと同じく、本文から参照したものを推論が必要なときに読む（ツール `skill.read` が自動で付く）。Markdown・テキストのみ |
+| 補助のファイル（`reference.md`・`examples.md` など） | スキルと同じく、本文から参照したものを推論が必要なときに読む（ツール `skill.read` が自動で付く）。文字のファイルなら場所と拡張子を問わない（`references/`・`assets/` など） |
 | `scripts/`・`` !`コマンド` ``・`${CLAUDE_SKILL_DIR}` | 動かさない。ファイルは除き、コマンドは消して知らせる |
 
 ### M2Office で足すもの

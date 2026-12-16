@@ -12,7 +12,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_TENANT_SETTINGS, routeText } from '@m2office/shared';
 import {
-  BUILTIN_TOOLS, SKILL_FOLDER_ENTRY, ToolRegistry, buildAgentHelp, loadExtension, loadExtensionFiles, parseSkill, parseInputs,
+  BUILTIN_TOOLS, SKILL_FOLDER_ENTRY, isAllowedExtensionFile, ToolRegistry, buildAgentHelp, loadExtension, loadExtensionFiles, parseSkill, parseInputs,
   substituteArguments, unpackExtension, type ExtensionFiles,
 } from '../src/index.js';
 
@@ -168,19 +168,34 @@ test('HELP.md を業務の説明の本文にし、ツールの説明と組み立
   assert.deepEqual(view.flow, []);
 });
 
-test('プログラムと画像は取り込まず、本文のコマンドは消して知らせる。補助のファイルは持ち込む', () => {
-  const res = load({
+test('プログラムは取り込まず、本文のコマンドは消して知らせる。文字のファイルは場所と拡張子によらず補助のファイルにし、画像は持つだけ（Q-496）', () => {
+  const files = new Map(Object.entries({
     'SKILL.md': SKILL.replace('$ARGUMENTS', '$ARGUMENTS\n\n!`git diff HEAD`'),
-    'scripts/extract.py': 'print(1)', 'assets/logo.png': 'x', 'reference.md': '交通費は…',
-  });
+    'scripts/extract.py': 'print(1)', 'reference.md': '交通費は…',
+    'assets/見積のひな形.md': '# 見積\n', 'assets/rates.json': '{"東京":1200}', 'references/codes.csv': 'code,name\n1,交通費\n',
+  }).map(([k, v]) => [k, enc(v)]));
+  files.set('assets/logo.png', new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]));
+  const res = loadExtensionFiles(files, registry);
   assert.deepEqual(res.problems, []);
   const notes = res.notices!.join('\n');
   assert.match(notes, /コマンド（!`…`）1 か所は実行しません/);
-  assert.match(notes, /scripts\/extract\.py, assets\/logo\.png/);
-  assert.deepEqual([...res.keep!.keys()].sort(), ['ROLE.md', 'reference.md']);
+  assert.match(notes, /取り込みませんでした（プログラムは M2Office の中で実行しません。隠しファイルも持ちません）: scripts\/extract\.py。/);
+  assert.match(notes, /持ちますが、AI はまだ読みません（画像など文字でないもの）: assets\/logo\.png/);
+  assert.deepEqual([...res.keep!.keys()].sort(), ['ROLE.md', 'assets/logo.png', 'assets/rates.json', 'assets/見積のひな形.md', 'reference.md', 'references/codes.csv']);
   const def = res.pkg!.agents[0]!;
   assert.doesNotMatch((def.steps[0] as { instruction: string }).instruction, /git diff/);
-  assert.deepEqual(def.skill?.files.map((f) => f.path), ['reference.md']);
+  assert.deepEqual(def.skill?.files.map((f) => f.path).sort(), ['assets/rates.json', 'assets/見積のひな形.md', 'reference.md', 'references/codes.csv']);
+  assert.match((def.steps[0] as { instruction: string }).instruction, /補助のファイル.*assets\/rates\.json/, 'AI に一覧を渡す');
+});
+
+test('書き出しにも、補助のファイルと画像をそのまま入れる。scripts/ と隠しファイルは入れない（Q-496）', () => {
+  assert.equal(isAllowedExtensionFile('assets/logo.png'), true);
+  assert.equal(isAllowedExtensionFile('references/手順.md'), true);
+  assert.equal(isAllowedExtensionFile('assets/rates.json'), true);
+  assert.equal(isAllowedExtensionFile('scripts/run.py'), false);
+  assert.equal(isAllowedExtensionFile('.env'), false);
+  assert.equal(isAllowedExtensionFile('assets/.hidden'), false);
+  assert.equal(isAllowedExtensionFile('manifest.json'), false, '組み立てで作るものは書く人が入れない');
 });
 
 test('name を省けばフォルダの名前。description を省けば本文の最初の行', async () => {

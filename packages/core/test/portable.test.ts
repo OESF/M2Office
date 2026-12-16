@@ -60,19 +60,29 @@ test('.m2ext に作って展開すると、元のディレクトリと同じ拡�
   assert.match(pkg!.icon ?? '', /^data:image\/png;base64,/);
 });
 
-test('プログラムなど、入れてよいファイル以外は持ち込まず、そのことを知らせる（不変則 I-7、第12.12.6節）', () => {
-  const res = loadExtensionFiles(edited(HELLO, { 'tools/run.js': enc('console.log(1)') }), registry);
+test('scripts/ の下のプログラムは持ち込まず、そのことを知らせる。ほかの文字のファイルは AI が読む資料として持つだけで動かさない（不変則 I-7、第12.12.6節、Q-496）', () => {
+  const res = loadExtensionFiles(edited(HELLO, { 'scripts/run.js': enc('console.log(1)'), 'tools/run.js': enc('console.log(1)') }), registry);
   assert.deepEqual(res.problems, []);
-  assert.ok(!res.keep?.has('tools/run.js'), 'プログラムは取り込まない');
-  assert.ok((res.notices ?? []).some((x) => x.includes('tools/run.js')), (res.notices ?? []).join('\n'));
+  assert.ok(!res.keep?.has('scripts/run.js'), 'scripts/ の下は取り込まない');
+  assert.ok((res.notices ?? []).some((x) => x.includes('scripts/run.js')), (res.notices ?? []).join('\n'));
+  assert.ok(res.keep?.has('tools/run.js'), 'scripts/ の外の文字のファイルは資料として持つ');
+  const def = res.pkg!.agents[0]!;
+  assert.deepEqual(def.skill?.files.map((f) => f.path), ['tools/run.js'], 'AI が読むだけ');
+  assert.ok(!res.pkg!.calcs?.length && !res.pkg!.views?.length, '計算や画面としては動かさない');
 });
 
-test('ファイルを作るときは、入れてよいファイル以外を入れない', async () => {
+test('ファイルを作るときは、scripts/ の下・隠しファイル・組み立てで作るものを入れない。HELP.md と資料は入れる', async () => {
   const files = readExtensionDir(HELLO);
-  files.set('build.sh', enc('rm -rf /'));
+  files.set('scripts/build.sh', enc('rm -rf /'));
+  files.set('.env', enc('X=1'));
+  files.set('manifest.json', enc('{}'));
+  files.set('HELP.md', enc('説明'));
+  files.set('assets/memo.txt', enc('メモ'));
   const { data, skipped } = await packExtension(files);
-  assert.deepEqual(skipped, ['build.sh']);
-  assert.ok(!(await unpackExtension(data)).files.has('build.sh'));
+  assert.deepEqual(skipped.sort(), ['.env', 'manifest.json', 'scripts/build.sh']);
+  const back = (await unpackExtension(data)).files;
+  assert.ok(!back.has('scripts/build.sh'));
+  assert.ok(back.has('HELP.md') && back.has('assets/memo.txt'));
 });
 
 test('フォルダごと圧縮した ZIP も取り込める。OS が作るファイルは無視する', async () => {
