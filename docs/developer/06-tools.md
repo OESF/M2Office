@@ -181,6 +181,7 @@
 | `extensions.restore` | write-internal | — | 使っていないのでメニューから外したクルーを、左のメニューに戻します |
 | `extensions.revise` | write-internal | — | 作ったクルーや自社のクルーを、頼みに合わせて直します（項目を足す・名前を変える・表を足すなど）。前の版に戻せます |
 | `extensions.rollback` | write-internal | — | 作ったクルーを前の版に戻します（戻した中身で新しい版を作ります） |
+| `extensions.set_icon` | write-internal | — | 入れたクルーのアイコンを変えます（管理者だけ。働きは変わりません） |
 | `extensions.set_settings` | write-internal | — | クルーの会社ごとの設定を入れる・直します（管理者と、そのクルーを入れた人） |
 | `extensions.share` | write-internal | — | 作ったクルーを、会社の全員が使えるようにします（管理者だけ） |
 | `extensions.share_template` | write-internal | — | 会社で AI が作ったクルーから、会社の情報を除いた「出す形」を作ります。運営へ出すのは、管理者が中身を見て承認したときだけです |
@@ -415,6 +416,7 @@
 | `extensions.restore` | `extension`（必須）: 戻すクルーの ID か名前 |
 | `extensions.revise` | `extension`（必須）: 直すクルーの ID か名前、`request`（必須）: 直したいこと（例: 返す予定日を足して） |
 | `extensions.rollback` | `extension`（必須）: クルーの ID か名前、`version`: 戻す版（例: 1.0.0）。省けば 1 つ前 |
+| `extensions.set_icon` | `crew`（必須）: アイコンを変えるクルー（いまの名前・元の名前・ID）、`icon`（必須）: 線のアイコンの名前。空ならクルーのファイルのアイコンに戻す |
 | `extensions.set_settings` | `extension`（必須）: 設定するクルーの名前、`values`（必須）: 項目の名前か key → 値（文字か数） |
 | `extensions.share` | `extension`（必須）: クルーの ID か名前、`to`（必須）: 使える人（all・me） |
 | `extensions.share_template` | `extension`（必須）: ひな形として出すクルーの ID か名前 |

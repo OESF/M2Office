@@ -72,6 +72,7 @@ export function setup(official: ExtensionPackage[] = [], extra: { templates?: Ex
     listInstalledExtensions: async () => records_,
     setExtensionEnabled: async (_t: string, id: string, on: boolean) => { const x = records_.find((r) => r.extensionId === id); if (x) x.enabled = on; return !!x; },
     setExtensionDisplayName: async (_t: string, id: string, name: string | null) => { const x = records_.find((r) => r.extensionId === id); if (x) x.displayName = name; return !!x; },
+    setExtensionIconName: async (_t: string, id: string, icon: string | null) => { const x = records_.find((r) => r.extensionId === id); if (x) x.iconName = icon; return !!x; },
     listUsers: async () => [
       { id: 'u-admin', tenantId: 't1', email: 'a@x.example', displayName: '管理者', roles: ['admin'], status: 'active' },
       { id: 'u-admin2', tenantId: 't1', email: 'b@x.example', displayName: '副管理者', roles: ['admin'], status: 'active' },
@@ -88,11 +89,12 @@ export function setup(official: ExtensionPackage[] = [], extra: { templates?: Ex
     saveTenantSettings: async (_t: string, section: keyof TenantSettings, v: unknown) => { settings = { ...settings, [section]: v }; },
   };
   const templates = extra.templates ?? [];
-  // 会社の呼び名を、本物の置き場の組み立て（ExtensionHub.forTenant）と同じに付ける（第54.8.2節）
-  const aliased = <T extends { pkg: ExtensionPackage; installed: InstalledExtension | null }>(e: T): T & { originalName?: string } => {
+  // 会社の呼び名と会社のアイコンを、本物の置き場の組み立て（ExtensionHub.forTenant）と同じに付ける（第54.8.2節・第54.8.3節）
+  const aliased = <T extends { pkg: ExtensionPackage; installed: InstalledExtension | null }>(e: T): T & { originalName?: string; companyIcon?: string } => {
     const alias = e.installed?.displayName?.trim();
+    const icon = e.installed?.iconName ? { companyIcon: e.installed.iconName } : {};
     return alias && alias !== e.pkg.manifest.name
-      ? { ...e, pkg: { ...e.pkg, manifest: { ...e.pkg.manifest, name: alias } }, originalName: e.pkg.manifest.name } : e;
+      ? { ...e, ...icon, pkg: { ...e.pkg, manifest: { ...e.pkg.manifest, name: alias } }, originalName: e.pkg.manifest.name } : { ...e, ...icon };
   };
   const hub = {
     templatePackages: () => templates,

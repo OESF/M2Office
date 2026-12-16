@@ -119,6 +119,8 @@ export function extensionsRoute(deps: AppDeps) {
         },
       } : {}),
       origin: e.origin,
+      // 会社で選んだアイコン（第54.8.3節）。クルーのファイルの画像（icon.png）より先に出す
+      ...(e.companyIcon ? { icon: null, iconName: e.companyIcon } : {}),
       // 会社の呼び名があるときの元の名前（第54.8.2節）。呼び名は name に入っている
       originalName: e.originalName ?? null,
       // 名前を変えられる（入れたクルー。内蔵の拡張は除く）・画面で直せる（自社のクルー。コミュニティは除く）

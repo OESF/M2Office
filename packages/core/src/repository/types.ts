@@ -567,6 +567,8 @@ export interface Repository {
   setExtensionEnabled(tenantId: string, extensionId: string, enabled: boolean): Promise<boolean>;
   /** 入れたクルーの会社の呼び名を変える（`null` で元の名前に戻す。第54.8.2節）。導入していなければ `false`。 */
   setExtensionDisplayName(tenantId: string, extensionId: string, name: string | null): Promise<boolean>;
+  /** 入れたクルーの会社のアイコン（線のアイコンの名前）を変える（`null` でクルーのファイルのアイコンに戻す。第54.8.3節）。導入していなければ `false`。 */
+  setExtensionIconName(tenantId: string, extensionId: string, icon: string | null): Promise<boolean>;
   /** ファイルから取り込んだ拡張機能（自社専用。第12.10.3節）。 */
   listPrivateExtensions(tenantId: string): Promise<PrivateExtension[]>;
   /** 取り込んだ拡張機能を保存する。同じ ID があれば置き換える。 */
@@ -1349,6 +1351,8 @@ export interface InstalledExtension {
   enabled: boolean;
   /** 会社の呼び名（第54.8.2節）。無ければ、クルーのファイルの名前を出す。 */
   displayName?: string | null;
+  /** 会社のアイコン（線のアイコンの名前。第54.8.3節）。無ければ、クルーのファイルのアイコンを出す。 */
+  iconName?: string | null;
 }
 
 /** ファイルから取り込んだ拡張機能（自社専用）。 */

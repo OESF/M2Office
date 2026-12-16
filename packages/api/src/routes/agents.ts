@@ -85,9 +85,10 @@ export function agentsRoute(deps: AppDeps) {
       needsConnection: unconnected.filter((x) => a.tools.some((n) => n.startsWith(`${x.id}.`))).map((x) => ({ id: x.id, name: x.name })),
       /** 拡張機能の業務エージェントなら、その提供者。公式なら `null`。 */
       extension: (() => {
-        const ext = view.entryOf(a.id)?.pkg;
-        // icon はクルーの線のアイコンの名前（第54.8.3節）。左のメニューの業務に出す
-        return ext ? { id: ext.manifest.id, name: ext.manifest.name, publisher: ext.manifest.publisher.name, icon: deps.hub.iconNameOf(ext) } : null;
+        const entry = view.entryOf(a.id);
+        const ext = entry?.pkg;
+        // icon はクルーの線のアイコンの名前（第54.8.3節）。会社で選んだものを先に、左のメニューの業務に出す
+        return ext ? { id: ext.manifest.id, name: ext.manifest.name, publisher: ext.manifest.publisher.name, icon: entry.companyIcon ?? deps.hub.iconNameOf(ext) } : null;
       })(),
     }));
     return c.json({ agents });

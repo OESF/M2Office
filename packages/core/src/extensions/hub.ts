@@ -11,7 +11,7 @@
 
 import { missingSettings } from './settings.js';
 import { toRoleFiles } from './skill.js';
-import { RISK_ORDER, SITE_UPDATES_EXTENSION_ID, type AgentDefinition, type RiskLevel, type TenantSettings } from '@m2office/shared';
+import { RISK_ORDER, SITE_UPDATES_EXTENSION_ID, isCrewIcon, type AgentDefinition, type RiskLevel, type TenantSettings } from '@m2office/shared';
 import type { InstalledExtension, PrivateExtensionSource, Repository, TenantConnection } from '../repository/types.js';
 import type { ToolRegistry } from '../tools/registry.js';
 import type { McpClient, McpToolInfo } from '../connectors/mcp.js';
@@ -115,6 +115,12 @@ export interface ExtensionEntry {
    * クルーのファイルに書き戻すとき（直す・写す・ひな形として出す）は {@link withOriginalName} で元の名前に戻す
    */
   originalName?: string;
+  /**
+   * 会社で選んだアイコン（線のアイコンの名前。第54.8.3節）。頼まれて変えたものと、アイコンの無いクルーに AI が選んだもの。
+   *
+   * @remarks クルーのファイルのアイコン（`icon.png`・`m2office-icon`）より先に出す。クルーのファイルには書かない
+   */
+  companyIcon?: string;
 }
 
 /**
@@ -309,6 +315,7 @@ export class ExtensionHub {
       return {
         pkg, origin, installed: rec, needsReconsent, unmet, active: rec !== null && rec.enabled && !needsReconsent && unmet.length === 0,
         ...(community ? { community } : {}), ...(alias ? { originalName: filed.manifest.name } : {}),
+        ...(isCrewIcon(rec?.iconName) ? { companyIcon: rec.iconName } : {}),
       };
     });
     // 内蔵の拡張（名刺管理・在庫管理・人事・給与・サイネージ。第12.13節）。導入の手順は無く、会社の設定の入り切りだけで決まる

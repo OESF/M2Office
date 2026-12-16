@@ -1308,6 +1308,12 @@ async function patrolOnce(): Promise<void> {
           const made = await withAiUsage({ purpose: 'worker:extension-prepare' }, () => extensionLifecycle.prepare(tenantId, new Date()));
           if (made.length > 0) log.info('繰り返しに気づいて拡張機能を用意しました', { tenantId, count: made.length });
         }
+        // アイコンの無い入れたクルーに、AI がアイコンを選ぶ（第54.8.3節）。推論が使えない会社では選ばない
+        const llm = await ai.llmFor(tenantId).catch(() => null);
+        if (llm && llm.name !== 'stub' && llm.name !== 'unconfigured') {
+          const picked = await withAiUsage({ purpose: 'worker:crew-icons' }, () => extensionBuilder.pickIcons(tenantId, llm));
+          if (picked > 0) log.info('アイコンの無いクルーにアイコンを選びました', { tenantId, count: picked });
+        }
       } catch (err) {
         log.warn('拡張機能の使い捨てと定着の見回りで例外が発生しました', { tenantId, err });
       }

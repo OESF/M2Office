@@ -1,6 +1,6 @@
 /**
  * @file 拡張機能を作る業務のツール（`extensions.build`・`extensions.revise`・`extensions.list_own`・`extensions.share`・`extensions.rollback`・
- * `extensions.rename`・`extensions.restore`・`extensions.export`・`extensions.share_template`・`extensions.import_url`・`extensions.mail_windows`・`extensions.rename_mail_window`・Chat の窓口・Web のフォーム・外からの呼び出しの道具。仕様書 第50.8節・第50.9節・第50.19.6節・第50.19.10節、ADR-0154、Q-393・Q-416・Q-418）。
+ * `extensions.rename`・`extensions.set_icon`・`extensions.restore`・`extensions.export`・`extensions.share_template`・`extensions.import_url`・`extensions.mail_windows`・`extensions.rename_mail_window`・Chat の窓口・Web のフォーム・外からの呼び出しの道具。仕様書 第50.8節・第50.9節・第50.19.6節・第50.19.10節、ADR-0154、Q-393・Q-416・Q-418）。
  *
  * 秘書に「機材の貸し出しを管理したい」と頼むと、業務「拡張機能を作る」がこのツールを呼ぶ。
  * 作った拡張機能の道具は、その拡張機能の表の道具と、M2Office が決めた一覧から選んだ道具だけ（第50.19.5節、Q-405）。
@@ -208,6 +208,32 @@ export const extensionsRename: Tool = {
     const b = ctx.extensionBuilder;
     if (!b) return UNAVAILABLE;
     return b.builder.rename(ctx.tenantId, await b.actor(), str(args['crew']), typeof args['name'] === 'string' ? args['name'] : '');
+  },
+};
+
+/**
+ * 入れたクルーのアイコンを、会社で選んだものに変える（第54.8.3節、Q-497）。
+ *
+ * @remarks 危険度: `write-internal`（会社の中の見た目だけ。クルーのファイルと働きには触らない）。変えるのは管理者だけ
+ */
+export const extensionsSetIcon: Tool = {
+  name: 'extensions.set_icon',
+  risk: 'write-internal',
+  activityLabel: 'クルーのアイコンを変えています',
+  helpText: '入れたクルーのアイコンを変えます（管理者だけ。働きは変わりません）',
+  description: '入れたクルー（crew はいまの名前・元の名前・ID のどれか）のアイコンを icon に変える。icon は線のアイコンの名前（tool・car・box・calendar など）。'
+    + '頼みの言葉（「車」「工具」など）に合う名前を選ぶ。空にするとクルーのファイルのアイコンに戻る。ok が false なら reason と choices を伝える',
+  args: {
+    properties: {
+      crew: { type: 'string', description: 'アイコンを変えるクルー（いまの名前・元の名前・ID）' },
+      icon: { type: 'string', description: '線のアイコンの名前。空ならクルーのファイルのアイコンに戻す' },
+    },
+    required: ['crew', 'icon'],
+  },
+  async invoke(args, ctx) {
+    const b = ctx.extensionBuilder;
+    if (!b) return UNAVAILABLE;
+    return b.builder.setIcon(ctx.tenantId, await b.actor(), str(args['crew']), typeof args['icon'] === 'string' ? args['icon'] : '');
   },
 };
 
@@ -783,7 +809,7 @@ export const extensionsSearchCommunity: Tool = {
 
 /** 拡張機能を作る業務のツール。 */
 export const EXTENSION_BUILDER_TOOLS: Tool[] = [
-  extensionsBuild, extensionsRevise, extensionsListOwn, extensionsShare, extensionsRollback, extensionsRename, extensionsRestore,
+  extensionsBuild, extensionsRevise, extensionsListOwn, extensionsShare, extensionsRollback, extensionsRename, extensionsSetIcon, extensionsRestore,
   extensionsExport, extensionsShareTemplate, extensionsImportUrl, extensionsMailWindows, extensionsRenameMailWindow,
   extensionsChatWindows, extensionsBindChatWindow, extensionsUnbindChatWindow,
   extensionsFormWindows, extensionsPublishForm, extensionsStopForm, extensionsRenewFormKey,

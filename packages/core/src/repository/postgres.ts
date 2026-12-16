@@ -2358,7 +2358,7 @@ export class PostgresRepository implements Repository {
     return this.q<InstalledExtension>(tenantId,
       `select tenant_id as "tenantId", extension_id as "extensionId", version,
               consented_permissions as "consentedPermissions", installed_by as "installedBy",
-              installed_at as "installedAt", enabled, display_name as "displayName"
+              installed_at as "installedAt", enabled, display_name as "displayName", icon_name as "iconName"
          from tenant_extensions where tenant_id = $1 order by installed_at`,
       [tenantId]);
   }
@@ -2772,6 +2772,13 @@ export class PostgresRepository implements Repository {
     const rows = await this.q<{ extension_id: string }>(tenantId,
       `update tenant_extensions set display_name = $3 where tenant_id = $1 and extension_id = $2 returning extension_id`,
       [tenantId, extensionId, name]);
+    return rows.length > 0;
+  }
+
+  async setExtensionIconName(tenantId: string, extensionId: string, icon: string | null): Promise<boolean> {
+    const rows = await this.q<{ extension_id: string }>(tenantId,
+      `update tenant_extensions set icon_name = $3 where tenant_id = $1 and extension_id = $2 returning extension_id`,
+      [tenantId, extensionId, icon]);
     return rows.length > 0;
   }
 

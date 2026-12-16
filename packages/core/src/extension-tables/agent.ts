@@ -10,7 +10,7 @@ import type { AgentDefinition } from '@m2office/shared';
 export const EXTENSION_BUILDER_AGENT_ID = 'extension-builder';
 
 const TOOLS = [
-  'extensions.list_own', 'extensions.build', 'extensions.revise', 'extensions.share', 'extensions.rollback', 'extensions.rename', 'extensions.restore',
+  'extensions.list_own', 'extensions.build', 'extensions.revise', 'extensions.share', 'extensions.rollback', 'extensions.rename', 'extensions.set_icon', 'extensions.restore',
   'extensions.export', 'extensions.share_template', 'extensions.import_url', 'extensions.mail_windows', 'extensions.rename_mail_window',
   'extensions.chat_windows', 'extensions.bind_chat_window', 'extensions.unbind_chat_window',
   'extensions.form_windows', 'extensions.publish_form', 'extensions.stop_form', 'extensions.renew_form_key',
@@ -67,6 +67,7 @@ export const EXTENSION_BUILDER_AGENT: AgentDefinition = {
         'すでにあるクルー（自社のクルー・公式のクルー）に表や台帳を足す頼みは、extensions.list_own でそのクルーを確かめてから extensions.revise（公式のクルーは自社の写しになる）。',
         '「会社の全員に使わせて」は extensions.share の to "all"。「前の版に戻して」は extensions.rollback。「〇〇を戻して」「〇〇をメニューに出して」は extensions.restore。',
         'クルーそのものの名前を変える頼み（「〇〇の名前を△△にして」「〇〇を△△と呼びたい」「名前を元に戻して」）は extensions.rename（管理者だけ。働きは変えない。元に戻すときは name を空にする）。表・項目・選択肢の名前を変える頼みは extensions.revise。',
+        'クルーのアイコンを変える頼み（「〇〇のアイコンを車にして」「アイコンを元に戻して」）は extensions.set_icon（管理者だけ。頼みの言葉に合う名前を選ぶ。元に戻すときは icon を空にする）。',
         '「〇〇をファイルにして」「〇〇を書き出して」は extensions.export。「〇〇をほかの会社にも使ってもらいたい」「ひな形として出して」は extensions.share_template（まだ送らない。管理者が中身を見て承認すると運営へ届く）。',
         '本人が GitHub のスキルのフォルダの URL を渡して「入れて」「取り込んで」と頼んだときは extensions.import_url。URL は本人が渡したものだけを使い、自分で探さない。',
         '「メールの窓口はどこ？」「窓口のアドレスを教えて」は extensions.mail_windows。「〇〇の窓口の名前を△△に変えて」は extensions.rename_mail_window（管理者だけ）。',
@@ -93,6 +94,7 @@ export const EXTENSION_BUILDER_AGENT: AgentDefinition = {
         'reused が use なら、新しく作らずに前からあるものを使うことを、名前と [開く](path) で伝える。revise なら、前からあるものを直したことを伝える。',
         '戻した（extensions.restore）ときは、名前と [開く](path) を伝える。',
         '名前を変えた（extensions.rename）ときは、新しい名前（name）と元の名前（originalName）を伝え、働きと記録はそのままだと一言添える。',
+        'アイコンを変えた（extensions.set_icon）ときは、クルーの名前と、働きは変わらないことを一言で伝える。',
         'template があれば「ひな形の〇〇をもとに作りました」と添える。',
         '書き出した（extensions.export）ときは [ファイルにする](path) を添え、記録（表のデータ）は入らないと一言伝える。',
         'ひな形として出す形を作った（extensions.share_template）ときは、除いたもの（removed）と直したもの（changed）を短く伝え、[中身を見て出す](path) を添える。まだ送っていないことと、管理者が承認すると運営へ届くことを伝える。',
