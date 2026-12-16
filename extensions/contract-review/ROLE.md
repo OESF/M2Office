@@ -7,7 +7,8 @@ allowed-tools: file.read_text file.compare pdf.extract knowledge.search docx.ren
 effort: xhigh
 metadata:
   author: M2Office
-  version: "1.5.0"
+  version: "1.6.0"
+  m2office-icon: scale
   m2office-id: jp.m2office.legal.contract-review
   m2office-private: "true"
   m2office-inputs: |

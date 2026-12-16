@@ -5,7 +5,8 @@ license: Apache-2.0
 allowed-tools: [parts-catalog.search_parts, parts-catalog.get_stock]
 metadata:
   m2office-id: jp.example.parts-lookup
-  version: 1.0.0
+  version: 1.1.0
+  m2office-icon: inventory
   author: "M2Office の見本"
   m2office-examples: |
     - M3 のねじの在庫は？

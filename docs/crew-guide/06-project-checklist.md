@@ -4,7 +4,7 @@
 
 | 項目 | 内容 |
 |---|---|
-| ひな形の ID | `template.project-checklist`（版 1.0.1） |
+| ひな形の ID | `template.project-checklist`（版 1.1.0） |
 | 置き場 | [`extensions/templates/project-checklist/`](../../extensions/templates/project-checklist/) |
 | 表 | 案件（`projects`）・やること（`tasks`。案件を参照する） |
 | 決まり | やることの期限の知らせ（`due-soon`。期限の前日） |
@@ -67,9 +67,10 @@ description: "案件ごとにやることを並べ、済んだもの・残って
 allowed-tools: [x.template.project-checklist.projects.search, x.template.project-checklist.projects.create, x.template.project-checklist.projects.update, x.template.project-checklist.projects.delete, x.template.project-checklist.projects.print, x.template.project-checklist.tasks.search, x.template.project-checklist.tasks.create, x.template.project-checklist.tasks.update, x.template.project-checklist.tasks.delete, x.template.project-checklist.tasks.print]
 metadata:
   m2office-id: template.project-checklist
-  version: 1.0.1
+  version: 1.1.0
   author: "M2Office のひな形"
   m2office-built: "true"
+  m2office-icon: clipboard
   m2office-examples: |
     - 〇〇邸の工事の案件を作って
     - 〇〇邸のやることに、見積を送る（金曜まで）を足して
@@ -389,6 +390,7 @@ A. 期限の順に並べるのが確かです。期限を決めない順番な�
 
 | 版 | 日付 | 区分 | 内容 |
 |---|---|---|---|
+| 1.1.0 | 2026-12-16 | 追加 | ロールの前書きに `m2office-icon: clipboard` を足した。カードと左のメニューに線のアイコンが出る。前の版から写したクルーも、元のひな形のアイコンを借りて出す（M2Office v0.54.0 から） |
 | 1.0.1 | 2026-12-15 | 修正 | `rules/due-soon.json` に `if`（`status` が「済み」でない）を足した。済んだやることにも知らせが出ていた（M2Office v0.53.0 から） |
 | 1.0.1 | 2026-12-15 | 変更 | 知らせの文を「{案件}の「{やること}」の期限は明日です」にした。別の案件の同じやることが見分けられなかった |
 | 1.0.1 | 2026-12-15 | 追加 | ROLE.md に「やることを探すときは案件で絞る」の 1 行 |

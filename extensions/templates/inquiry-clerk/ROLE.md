@@ -4,9 +4,10 @@ description: "社外の人から窓口に届いた問い合わせのメールに
 allowed-tools: [inquiries.reply_draft, inquiries.reply_send]
 metadata:
   m2office-id: template.inquiry-clerk
-  version: 1.0.1
+  version: 1.1.0
   author: "M2Office のひな形"
   m2office-built: "true"
+  m2office-icon: mail
 ---
 # 問い合わせの窓口係
 

@@ -40,12 +40,64 @@ JSON で書く定義（`manifest.json`＋`agents/*.json`）は**第 0.131.0 版�
 | `metadata.m2office-id` | 他の会社に配るときの ID（逆ドメイン名）。無ければ `skill.<name>`（自社） |
 | `metadata.m2office-inputs` | 欄に型・任意の印・例を付けたいとき。1 行に 1 つ `欄の名前: 型 @属性(…)`（下の「入力の欄の書き方」） |
 | `metadata.m2office-examples` | 業務の説明に実行例のボタンを出したいとき（1 行に 1 つ） |
+| `metadata.m2office-icon` | 管理者ページのクルーのカードと、左のメニューの業務に出すアイコン。画面の線のアイコンの名前を 1 つ書く（下の「アイコンの名前」）。`icon.png` があればそちらを先に出す。秘書が作るクルーには AI が選んで書く（仕様書 第54.8.3節） |
 | `metadata.m2office-approver` | 社外に出すものを依頼した本人以外が承認するとき（`承認者`・`管理者`） |
 | `metadata.m2office-private` | 結果を秘書の記憶に入れたくないとき（契約書など機密の業務）。`"true"` と書くと、秘書はその結果から学ばない |
 | `metadata.m2office-external-ai` | ローカルの方針（ローカル AI を既定にする会社）でも、外部の AI（Gemini）を使ってよい業務にしたいとき。`"true"`。会社のデータを読むツール（`web.research`・`document.create` 以外）やファイルの欄を持つと効かず、ローカル AI で動く（仕様書 第16.3.7.1節） |
 | `metadata.m2office-requires` | 道具から分からない拡張機能・会社の接続を前提にするとき（お知らせを LINE にも出すなど）。拡張機能の ID（`site-updates`・`announcements` など）と接続の種類（`wordpress`・`line`）を、カンマか空白で区切って並べる。業務の道具から分かるもの（`site_updates.*` → `site-updates` と `wordpress` など）は M2Office が足すので書かなくてよい。会社に無ければ導入できず、入れた後に無くなれば使えない（仕様書 第54.4.6節） |
 | `metadata.m2office-reads` | `allowed-tools` に書いた会社の接続の道具（`<接続の ID>.<ツール>`）のうち、読むだけとして使うもの（空白で区切る）。書けば承認の段を置かずに作業の段で使う。会社でその道具の危険度が「読む」でなければ、この業務は使えない。書かなければ、接続の道具は送るものとして承認の段の後にも置く（仕様書 第54.4.7節） |
 | `metadata.m2office-built`・`metadata.m2office-copied-from` | 書かない。M2Office が付ける印（AI が作ったクルー・公式のクルーの写しの元。仕様書 第50.19.5節） |
+
+### アイコンの名前（`m2office-icon`）
+
+画面の線のアイコンのうち、クルーに選べるのは次の 40 個です（一覧の正は `packages/shared/src/text/crew-icons.ts` の `CREW_ICONS`）。管理者ページのカードでは、内蔵の拡張機能の絵と同じ 2 色（線と薄い塗り）で描きます。左のメニューでは、ほかの業務と同じく文字の色の線で描きます。
+
+| 名前 | 表すもの |
+|---|---|
+| `mail` | メール・問い合わせ |
+| `calendar` | 予定・予約 |
+| `tasks` | やること |
+| `chat` | 会話・連絡 |
+| `phone` | 電話・受付 |
+| `drive` | ファイル・保管 |
+| `folder` | フォルダ・書類の整理 |
+| `doc` | 文書・書類 |
+| `sheet` | 表・台帳 |
+| `slides` | スライド・発表 |
+| `form` | フォーム・申し込み |
+| `clipboard` | チェックリスト・点検 |
+| `check` | 確認・完了 |
+| `approvals` | 承認・決裁 |
+| `report` | 報告・集計 |
+| `dashboard` | 数字・状況 |
+| `research` | 調べもの |
+| `knowledge` | 知識・資料 |
+| `book` | 本・手順書・研修 |
+| `learn` | 学び・資格 |
+| `meeting` | 会議 |
+| `user` | 人・担当者 |
+| `users` | 人々・会員・チーム |
+| `company` | 会社・取引先 |
+| `cards` | 名刺・連絡先 |
+| `place` | 場所・訪問先 |
+| `car` | 車・移動 |
+| `box` | 箱・備品・物品 |
+| `inventory` | 在庫 |
+| `cart` | 買い物・注文 |
+| `tool` | 工具・修理 |
+| `key` | 鍵・貸し出し |
+| `camera` | 写真・撮影 |
+| `video` | 動画 |
+| `signage` | 掲示・画面 |
+| `notifications` | お知らせ |
+| `schedules` | 定時・繰り返し |
+| `history` | 記録・履歴 |
+| `scale` | 法務・契約 |
+| `sample` | 見本・試し |
+
+- 知らない名前を書くと、取り込みと確かめで知らせ、名前の頭の 1 文字を出します
+- 別の絵にしたいときは、これまでどおり `icon.png`（256×256 の PNG）を置きます
+- 公式のひな形から写したクルーは、自分のアイコンが無ければ、元のひな形のアイコンを出します
 
 ### 入力の欄の書き方（`m2office-inputs`）
 

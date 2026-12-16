@@ -68,6 +68,8 @@ export function extensionsRoute(deps: AppDeps) {
       description: pkg.manifest.description ?? '',
       publisher: operatorName && pkg.manifest.publisher.name === 'M2Office' ? { ...pkg.manifest.publisher, name: operatorName } : pkg.manifest.publisher,
       icon: pkg.icon,
+      // 線のアイコンの名前（第54.8.3節）。icon.png が無いときに出す。写しは元のひな形のものを借りる
+      iconName: deps.hub.iconNameOf(pkg),
       readme: pkg.readme,
       counts: { agents: pkg.agents.length, connectors: pkg.connectors.length, tools: connectorTools.length },
       agents: pkg.agents.map((a) => ({ id: a.id, name: a.name, summary: a.help?.summary ?? a.description })),

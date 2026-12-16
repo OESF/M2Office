@@ -1232,7 +1232,7 @@ export interface AgentSummary {
   hasApproval: boolean;
   stepCount: number;
   /** 拡張機能の業務エージェントなら、その拡張機能と提供者。公式なら `null`。 */
-  extension: { id: string; name: string; publisher: string } | null;
+  extension: { id: string; name: string; publisher: string; icon?: string | null } | null;
   /** メニューに出すか（スキルの user-invocable。仕様書 第12.12.2節）。`false` なら秘書が取り次いだときだけ使う。 */
   menu?: boolean;
   /** 定時実行に登録できるか（仕様書 第6.1.7節）。 */
@@ -1260,6 +1260,8 @@ export interface CommunityExtensionView {
 
 export interface ExtensionTemplateView {
   id: string; name: string; description: string; version: string; tables: string[];
+  /** 線のアイコンの名前（仕様書 第54.8.3節） */
+  iconName?: string | null;
 }
 
 /** ひな形として出す形の下書き（管理者が承認の前に見る。仕様書 第50.19.10節）。 */
@@ -1276,6 +1278,8 @@ export interface ExtensionView {
   id: string; name: string; version: string; description: string;
   publisher: { name: string; verified?: boolean };
   icon: string | null;
+  /** 線のアイコンの名前（`icon.png` が無いときに出す。仕様書 第54.8.3節） */
+  iconName?: string | null;
   readme: string | null;
   counts: { agents: number; connectors: number; tools: number };
   agents: { id: string; name: string; summary: string }[];

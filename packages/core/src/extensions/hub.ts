@@ -241,6 +241,23 @@ export class ExtensionHub {
     return this.deps.templates ?? [];
   }
 
+  /**
+   * クルーのアイコンの名前（画面の線のアイコン。仕様書 第54.8.3節）。
+   *
+   * @remarks
+   * ロールの `m2office-icon` を先に、無ければ写しの元（公式のひな形・公式のクルー）のものを借りる。
+   * ひな形の版が上がっても写したクルーは変えないが（第50.19.10節）、アイコンは見た目だけなので元のものを出す。
+   * `icon.png` を持つクルーは、画面がそちらを先に出す
+   * @returns 名前。どれも無ければ `null`（画面は名前の頭の 1 文字を出す）
+   */
+  iconNameOf(pkg: ExtensionPackage): string | null {
+    if (pkg.manifest.icon_name) return pkg.manifest.icon_name;
+    const from = pkg.manifest.copied_from?.id;
+    if (!from) return null;
+    const upstream = [...this.templatePackages(), ...this.officialPackages()].find((p) => p.manifest.id === from);
+    return upstream?.manifest.icon_name ?? null;
+  }
+
   /** 公式の業務エージェントと、公式の配布元の拡張機能の業務エージェント（見本の応答を引くなどに使う）。 */
   officialAgents(): AgentDefinition[] {
     return [...this.deps.official, ...this.deps.packages.flatMap((p) => p.agents)];

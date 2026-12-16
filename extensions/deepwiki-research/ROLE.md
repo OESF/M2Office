@@ -5,7 +5,8 @@ when_to_use: 「〇〇（owner/repo）のリポジトリは何をするものか
 allowed-tools: deepwiki.ask_wiki_question deepwiki.read_wiki_structure document.create
 metadata:
   author: M2Office
-  version: "2.0.0"
+  version: "2.1.0"
+  m2office-icon: research
   m2office-id: jp.m2office.samples.deepwiki-research
   m2office-inputs: |
     リポジトリ: text

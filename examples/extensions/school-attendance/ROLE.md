@@ -5,7 +5,8 @@ license: Apache-2.0
 allowed-tools: [x.jp.example.school-attendance.students.search, x.jp.example.school-attendance.students.create, x.jp.example.school-attendance.students.update, x.jp.example.school-attendance.students.delete, x.jp.example.school-attendance.students.print, x.jp.example.school-attendance.attendance.search, x.jp.example.school-attendance.attendance.create, x.jp.example.school-attendance.attendance.update, x.jp.example.school-attendance.attendance.delete, x.jp.example.school-attendance.attendance.print]
 metadata:
   m2office-id: jp.example.school-attendance
-  version: 1.0.0
+  version: 1.1.0
+  m2office-icon: learn
   author: "M2Office の見本"
   m2office-examples: |
     - 今日の欠席は？

@@ -291,3 +291,14 @@ test('学ばない業務の印・推論の強さの上限・ファイルの欄�
   assert.equal(plain.limits.maxTokens, 100_000);
   assert.equal(fileInputKey(plain), null);
 });
+
+test('クルーのアイコン（m2office-icon）は選べる名前だけを使い、知らない名前は知らせて使わない（第54.8.3節）', () => {
+  const role = (icon: string) => SKILL.replace('  version: "1.2.0"', `  version: "1.2.0"\n  m2office-icon: ${icon}`);
+  const ok = load({ 'SKILL.md': role('tool') });
+  assert.equal(ok.pkg!.manifest.icon_name, 'tool');
+  const bad = load({ 'SKILL.md': role('rocket') });
+  assert.ok(bad.pkg, JSON.stringify(bad.problems));
+  assert.equal(bad.pkg!.manifest.icon_name, undefined);
+  assert.ok(bad.notices.some((n) => n.includes('m2office-icon の「rocket」')), JSON.stringify(bad.notices));
+  assert.equal(load({ 'SKILL.md': SKILL }).pkg!.manifest.icon_name, undefined);
+});

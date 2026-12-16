@@ -4,9 +4,10 @@ description: "案件ごとにやることを並べ、済んだもの・残って
 allowed-tools: [x.template.project-checklist.projects.search, x.template.project-checklist.projects.create, x.template.project-checklist.projects.update, x.template.project-checklist.projects.delete, x.template.project-checklist.projects.print, x.template.project-checklist.tasks.search, x.template.project-checklist.tasks.create, x.template.project-checklist.tasks.update, x.template.project-checklist.tasks.delete, x.template.project-checklist.tasks.print]
 metadata:
   m2office-id: template.project-checklist
-  version: 1.0.1
+  version: 1.1.0
   author: "M2Office のひな形"
   m2office-built: "true"
+  m2office-icon: clipboard
   m2office-examples: |
     - 〇〇邸の工事の案件を作って
     - 〇〇邸のやることに、見積を送る（金曜まで）を足して

@@ -5,7 +5,8 @@ license: Apache-2.0
 allowed-tools: [x.jp.example.reservation-desk.reservations.search, x.jp.example.reservation-desk.reservations.create, x.jp.example.reservation-desk.reservations.update]
 metadata:
   m2office-id: jp.example.reservation-desk
-  version: 1.0.0
+  version: 1.1.0
+  m2office-icon: calendar
   author: "M2Office の見本"
   m2office-examples: |
     - 明日の 14 時に山田様（2 名）の見学の予約を入れて

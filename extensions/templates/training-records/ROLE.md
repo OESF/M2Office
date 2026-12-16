@@ -4,9 +4,10 @@ description: "社員が受けた研修と持っている資格を記録し、研
 allowed-tools: [x.template.training-records.trainings.search, x.template.training-records.trainings.create, x.template.training-records.trainings.update, x.template.training-records.trainings.delete, x.template.training-records.trainings.print, x.template.training-records.licenses.search, x.template.training-records.licenses.create, x.template.training-records.licenses.update, x.template.training-records.licenses.delete, x.template.training-records.licenses.print]
 metadata:
   m2office-id: template.training-records
-  version: 1.0.1
+  version: 1.1.0
   author: "M2Office のひな形"
   m2office-built: "true"
+  m2office-icon: learn
   m2office-examples: |
     - 佐藤さんが救命講習を受けた
     - 田中さんの第二種電気工事士の資格を足して。期限は無し

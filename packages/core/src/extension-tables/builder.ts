@@ -21,7 +21,7 @@
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import type { InstalledExtension } from '../repository/types.js';
-import { canUseAgent, crewFileKind, type RiskLevel, type TenantSettings } from '@m2office/shared';
+import { canUseAgent, crewFileKind, crewIconChoices, isCrewIcon, type RiskLevel, type TenantSettings } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
 import type { PrivateExtensionSource, Repository } from '../repository/types.js';
 import type { ExtensionEntry, ExtensionHub } from '../extensions/hub.js';
@@ -67,6 +67,8 @@ export interface ExtensionDraft {
   help: string;
   /** 頼み方の例。 */
   examples: string[];
+  /** クルーのアイコンの名前（第54.8.3節。`CREW_ICONS` から）。無ければ頭の 1 文字になる。 */
+  icon?: string;
   tables: (Omit<TableDeclaration, 'fields'> & { fields: FieldDeclaration[] })[];
   screens?: { table: string; list?: ListScreen; fields?: string[]; mobile?: object }[];
   /** 決まり（第50.6節）。`key` はファイルの名前になる。表と項目は名前で書いてよい（確かめで鍵に直す）。 */
@@ -293,6 +295,7 @@ function draftPrompt(
     '{"name": "英小文字とハイフンの名前（例: equipment-lending）", "title": "日本語の名前（例: 機材の貸し出し）",',
     ' "description": "何をするか・どんな頼みで使うか（1〜2 文）", "instructions": "業務の指示（Markdown。表をどう使って頼みに応えるか）",',
     ' "help": "利用者向けの説明（Markdown。何ができるか・頼み方の例）", "examples": ["頼み方の例", "…"],',
+    ` "icon": "クルーのアイコン（記録するもの・業務にいちばん近いものを次から 1 つ。頼みで変えるよう言われなければ、前の版のものを変えない: ${crewIconChoices()}）",`,
     ' "tables": [{"key": "英小文字と下線", "name": "表の名前", "scope": "shared か mine か people", "title": "見出しにする項目の key", "fields": [項目]}],',
     ' "screens": [{"table": "表の key", "list": {"columns": ["key"], "sort": {"field": "key", "dir": "asc か desc"}, "filters": ["key"], "sums": ["key"]}, "mobile": スマホのページ}],',
     ' "rules": [決まり],',
@@ -417,6 +420,7 @@ export function parseExtensionDraft(text: string): ExtensionDraft | null {
       title: str(o['title']).slice(0, 40), description: str(o['description']).slice(0, 400),
       instructions: str(o['instructions']).slice(0, 8000), help: str(o['help']).slice(0, 8000),
       examples: Array.isArray(o['examples']) ? (o['examples'] as unknown[]).map(str).filter(Boolean).slice(0, 6) : [],
+      ...(isCrewIcon(str(o['icon'])) ? { icon: str(o['icon']) } : {}),
       tables: (o['tables'] as ExtensionDraft['tables']).filter((t) => t && typeof t === 'object'),
       ...(Array.isArray(o['screens']) ? { screens: o['screens'] as ExtensionDraft['screens'] } : {}),
       ...(Array.isArray(o['rules']) ? { rules: (o['rules'] as unknown[]).filter((r): r is Record<string, unknown> => !!r && typeof r === 'object' && !Array.isArray(r)) } : {}),
@@ -548,6 +552,7 @@ export function draftToFiles(d: ExtensionDraft, extensionId: string, version: st
     `  ${BUILT_MARK}: "true"`,
     ...(meta.copiedFrom ? [`  m2office-copied-from: ${yaml(meta.copiedFrom)}`] : []),
     ...(reads.length > 0 ? [`  m2office-reads: ${yaml(reads.join(' '))}`] : []),
+    ...(d.icon && isCrewIcon(d.icon) ? [`  m2office-icon: ${d.icon}`] : []),
     ...(d.examples.length > 0 ? ['  m2office-examples: |', ...d.examples.map((e) => `    - ${e.replace(/\n/g, ' ')}`)] : []),
     '---',
     `# ${d.title || d.name}`,
@@ -655,6 +660,7 @@ export function draftFromPackage(pkg: ExtensionPackage, files: ExtensionFiles): 
     name: pkg.manifest.id.replace(/^skill\./, ''), title: pkg.manifest.name, description: pkg.manifest.description ?? '',
     instructions: body, help: dec('HELP.md'),
     examples: (def?.help?.examples ?? []).map((e) => Object.values(e.input ?? {}).find((v): v is string => typeof v === 'string') ?? '').filter(Boolean),
+    ...(pkg.manifest.icon_name ? { icon: pkg.manifest.icon_name } : {}),
     tables: structuredClone(pkg.tables ?? []), screens: structuredClone(pkg.screens ?? []),
     // 決まりは書いたままの形（名前で書いた項目を残す）で見せる
     ...((pkg.rules?.length ?? 0) > 0 ? { rules: rawRules(files) } : {}),
@@ -1688,6 +1694,8 @@ export class ExtensionBuilder {
         if (prev?.calcs && draft.calcs === undefined) draft.calcs = prev.calcs;
         if (prev?.views && draft.views === undefined) draft.views = prev.views;
         if (prev?.settings && draft.settings === undefined) draft.settings = prev.settings;
+        // アイコンは、推論が書かなければ前の版のまま（第54.8.3節）
+        if (prev?.icon && draft.icon === undefined) draft.icon = prev.icon;
         // 道具は一覧の中のものだけ（一覧に無い名前は捨てる。第50.19.5節、Q-405）
         const picked = pickBuilderTools(draft.tools, registry, usable);
         // 先回りで作るものは、社外へ送る道具を使わない（Q-408）

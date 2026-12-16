@@ -4,7 +4,7 @@
 
 | 項目 | 内容 |
 |---|---|
-| ひな形の ID | `template.equipment-lending`（版 1.0.1） |
+| ひな形の ID | `template.equipment-lending`（版 1.1.0） |
 | 置き場 | [`extensions/templates/equipment-lending/`](../../extensions/templates/equipment-lending/) |
 | 表 | 機材・備品（`items`）・貸し出し（`loans`） |
 | 決まり | 返す予定日の前日の知らせ（`due-soon`） |
@@ -67,9 +67,10 @@ description: "会社の機材や備品の貸し出しを記録し、誰が何を
 allowed-tools: [x.template.equipment-lending.items.search, x.template.equipment-lending.items.create, x.template.equipment-lending.items.update, x.template.equipment-lending.items.delete, x.template.equipment-lending.items.print, x.template.equipment-lending.loans.search, x.template.equipment-lending.loans.create, x.template.equipment-lending.loans.update, x.template.equipment-lending.loans.delete, x.template.equipment-lending.loans.print]
 metadata:
   m2office-id: template.equipment-lending
-  version: 1.0.1
+  version: 1.1.0
   author: "M2Office のひな形"
   m2office-built: "true"
+  m2office-icon: box
   m2office-examples: |
     - プロジェクターを田中さんに金曜まで貸した
     - プロジェクターが返ってきた
@@ -293,7 +294,8 @@ metadata:
   version: 1.0.0
   author: "自社"
   m2office-built: "true"
-  m2office-copied-from: "template.equipment-lending@1.0.1"
+  m2office-copied-from: "template.equipment-lending@1.1.0"
+  m2office-icon: box
 ```
 
 道具の名前も、クルーの ID に合わせて `x.skill.…` に変わります。写したクルーの版は 1.0.0 から始まり、写したもとのひな形の版は `m2office-copied-from` に残ります。
@@ -536,6 +538,7 @@ A. 貸し出しの記録の状態の 1 つです。ひな形の指示の文は�
 
 | 版 | 日付 | 区分 | 内容 |
 |---|---|---|---|
+| 1.1.0 | 2026-12-16 | 追加 | ロールの前書きに `m2office-icon: box` を足した。カードと左のメニューに線のアイコンが出る。前の版から写したクルーも、元のひな形のアイコンを借りて出す（M2Office v0.54.0 から） |
 | 1.0.1 | 2026-12-15 | 修正 | `rules/due-soon.json` に `if`（`status` が「貸し出し中」）を足した。返却済みの貸し出しにも前日の知らせが出ていた（M2Office v0.53.0 から） |
 | 1.0.0 | 2026-12-14 | ― | 最初の版（M2Office v0.50.0 から） |
 

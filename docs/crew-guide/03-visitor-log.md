@@ -4,7 +4,7 @@
 
 | 項目 | 内容 |
 |---|---|
-| ひな形の ID | `template.visitor-log`（版 1.0.1） |
+| ひな形の ID | `template.visitor-log`（版 1.1.0） |
 | 置き場 | [`extensions/templates/visitor-log/`](../../extensions/templates/visitor-log/) |
 | 表 | 受付（`entries`） |
 | 決まり | 受けた日時を入れる（`stamp-time`）・担当への知らせ（`tell-owner`・`tell-owner-person`）。どれも記録が足されたときに動く |
@@ -67,9 +67,10 @@ description: "来客と電話の受付を記録し、誰に何の用件があっ
 allowed-tools: [x.template.visitor-log.entries.search, x.template.visitor-log.entries.create, x.template.visitor-log.entries.update, x.template.visitor-log.entries.delete, x.template.visitor-log.entries.print]
 metadata:
   m2office-id: template.visitor-log
-  version: 1.0.1
+  version: 1.1.0
   author: "M2Office のひな形"
   m2office-built: "true"
+  m2office-icon: phone
   m2office-examples: |
     - 〇〇社の山田様から佐藤さんあてに電話。折り返しがほしいそう
     - 10 時に△△社の方が来社
@@ -436,6 +437,7 @@ A. 管理者ページ「クルー」の「利用できる人」で、グルー�
 
 | 版 | 日付 | 区分 | 内容 |
 |---|---|---|---|
+| 1.1.0 | 2026-12-16 | 追加 | ロールの前書きに `m2office-icon: phone` を足した。カードと左のメニューに線のアイコンが出る。前の版から写したクルーも、元のひな形のアイコンを借りて出す（M2Office v0.54.0 から） |
 | 1.0.1 | 2026-12-15 | 追加 | `rules/stamp-time.json`（記録が足されたとき、`at` が空なら `$now` を入れる）。日時を言わない頼みで、日時が空のまま残っていた（M2Office v0.53.0 から） |
 | 1.0.1 | 2026-12-15 | 追加 | ROLE.md に「日時は、頼みに時刻が書かれていたときだけ入れる」の 1 行 |
 | 1.0.1 | 2026-12-15 | 修正 | `rules/tell-owner.json` に `if`（`company` が `filled`）を足した。相手の会社が空のとき、知らせに「（（なし））」と出ていた |

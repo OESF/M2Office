@@ -86,7 +86,8 @@ export function agentsRoute(deps: AppDeps) {
       /** 拡張機能の業務エージェントなら、その提供者。公式なら `null`。 */
       extension: (() => {
         const ext = view.entryOf(a.id)?.pkg;
-        return ext ? { id: ext.manifest.id, name: ext.manifest.name, publisher: ext.manifest.publisher.name } : null;
+        // icon はクルーの線のアイコンの名前（第54.8.3節）。左のメニューの業務に出す
+        return ext ? { id: ext.manifest.id, name: ext.manifest.name, publisher: ext.manifest.publisher.name, icon: deps.hub.iconNameOf(ext) } : null;
       })(),
     }));
     return c.json({ agents });

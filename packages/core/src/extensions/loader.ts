@@ -64,6 +64,12 @@ export interface ExtensionManifest {
    * @remarks 会社で満たせなければ、導入とスイッチを断り、入れた後なら業務を使えないものにする
    */
   requires?: ExtensionRequires;
+  /**
+   * クルーのアイコンの名前（`metadata.m2office-icon`。画面の線のアイコン。仕様書 第54.8.3節）。
+   *
+   * @remarks `icon.png` があればそちらを先に出す。選べる名前は `CREW_ICONS`（`@m2office/shared`）
+   */
+  icon_name?: string;
 }
 
 /** 拡張機能を構成するファイル。キーはパッケージの中のパス（`/` 区切り）。 */

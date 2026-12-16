@@ -4,9 +4,10 @@ description: "来客と電話の受付を記録し、誰に何の用件があっ
 allowed-tools: [x.template.visitor-log.entries.search, x.template.visitor-log.entries.create, x.template.visitor-log.entries.update, x.template.visitor-log.entries.delete, x.template.visitor-log.entries.print]
 metadata:
   m2office-id: template.visitor-log
-  version: 1.0.1
+  version: 1.1.0
   author: "M2Office のひな形"
   m2office-built: "true"
+  m2office-icon: phone
   m2office-examples: |
     - 〇〇社の山田様から佐藤さんあてに電話。折り返しがほしいそう
     - 10 時に△△社の方が来社

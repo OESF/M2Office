@@ -4,9 +4,10 @@ description: "お客さまからの修理や持ち込みの受付を記録し、
 allowed-tools: [x.template.repair-intake.tickets.search, x.template.repair-intake.tickets.create, x.template.repair-intake.tickets.update, x.template.repair-intake.tickets.delete, x.template.repair-intake.tickets.print]
 metadata:
   m2office-id: template.repair-intake
-  version: 1.0.1
+  version: 1.1.0
   author: "M2Office のひな形"
   m2office-built: "true"
+  m2office-icon: tool
   m2office-examples: |
     - 鈴木様の時計を電池交換で預かった。来週水曜に渡す
     - 鈴木様の時計の修理が終わった

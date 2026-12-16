@@ -6,7 +6,8 @@ argument-hint: ローカルで動く LLM の最近の製品動向を 8 ページ
 allowed-tools: web.research slides.template slides.create
 metadata:
   author: M2Office
-  version: "2.1.2"
+  version: "2.2.0"
+  m2office-icon: slides
   m2office-id: jp.m2office.samples.research-slides
   m2office-examples: |
     ローカルで動く LLM の最近の製品動向を 8 ページで

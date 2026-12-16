@@ -172,10 +172,10 @@ test('公式のスキル: 自社専用の写しを作って足し、元を切る
   assert.ok(s.installed.includes(`skill.hello-own@${done.version}`), '元が入っていたので、写しはそのまま入れる');
   const files = filesOf(s, 'skill.hello-own');
   const text = dec(files.get('ROLE.md'));
-  assert.match(text, /m2office-copied-from: "jp\.m2office\.samples\.hello-world@2\.1\.0"/);
+  assert.match(text, /m2office-copied-from: "jp\.m2office\.samples\.hello-world@2\.2\.0"/);
   assert.ok(text.includes('次のあいさつに、英語で 1 行だけ返事をする。'));
   assert.equal((JSON.parse(dec([...files].find(([k]) => k.startsWith('evals/'))![1])) as { agent: string }).agent, 'hello-own');
-  assert.deepEqual(loadExtensionFiles(files, registry, {}).pkg?.manifest.copied_from, { id: 'jp.m2office.samples.hello-world', version: '2.1.0' });
+  assert.deepEqual(loadExtensionFiles(files, registry, {}).pkg?.manifest.copied_from, { id: 'jp.m2office.samples.hello-world', version: '2.2.0' });
 
   // 2 度目は写しを直す（新しい写しを作らない）
   const again = await s.builder.revise('t1', admin, official.manifest.id, '項目を足して', fakeLlm([JSON.stringify(AUGMENT)]));
@@ -184,13 +184,13 @@ test('公式のスキル: 自社専用の写しを作って足し、元を切る
   assert.equal(s.privates.length, 1);
 
   // 公式の版が上がった後に写しを直すと、公式の新しい中身に写し直し、表・決まり・表の使い方は残す
-  official.manifest.version = '2.2.0';
+  official.manifest.version = '2.3.0';
   const rebased = await s.builder.revise('t1', admin, 'skill.hello-own', '公式の新しい版に合わせて', fakeLlm([JSON.stringify(AUGMENT)]));
   assert.ok(rebased.ok, JSON.stringify(rebased));
-  assert.ok(rebased.changes[0]!.includes('公式の版 2.2.0 の中身に写し直しました'));
+  assert.ok(rebased.changes[0]!.includes('公式の版 2.3.0 の中身に写し直しました'));
   const after = filesOf(s, 'skill.hello-own');
   const t2 = dec(after.get('ROLE.md'));
-  assert.match(t2, /m2office-copied-from: "jp\.m2office\.samples\.hello-world@2\.2\.0"/);
+  assert.match(t2, /m2office-copied-from: "jp\.m2office\.samples\.hello-world@2\.3\.0"/);
   assert.equal(tablesSectionOf(t2), AUGMENT.usage);
   assert.ok(after.has('tables/contracts.json'));
   assert.equal(rebased.name, 'あいさつ（サンプル）（自社）');

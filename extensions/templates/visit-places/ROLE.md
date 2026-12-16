@@ -4,9 +4,10 @@ description: "訪問する先（お客さま・現場・取引先など）の住
 allowed-tools: [x.template.visit-places.places.search, x.template.visit-places.places.create, x.template.visit-places.places.update, x.template.visit-places.places.delete, x.template.visit-places.places.print, x.template.visit-places.visits.search, x.template.visit-places.visits.create, x.template.visit-places.visits.update, x.template.visit-places.visits.delete, x.template.visit-places.visits.print]
 metadata:
   m2office-id: template.visit-places
-  version: 1.0.1
+  version: 1.1.0
   author: "M2Office のひな形"
   m2office-built: "true"
+  m2office-icon: place
   m2office-examples: |
     - 訪問先に〇〇様を足して。住所は△△市□□町 1-2-3
     - 〇〇様を訪問した。次は来月 10 日

@@ -5,7 +5,8 @@ license: Apache-2.0
 allowed-tools: [calendar.list, tasks.list]
 metadata:
   m2office-id: jp.example.entrance-time
-  version: 1.0.0
+  version: 1.1.0
+  m2office-icon: schedules
   author: "M2Office の見本"
   m2office-examples: |
     - 今日の予定と期限の ToDo をまとめて

@@ -5,7 +5,8 @@ license: Apache-2.0
 allowed-tools: [x.jp.example.entrance-call.orders.search, x.jp.example.entrance-call.orders.create, x.jp.example.entrance-call.orders.update]
 metadata:
   m2office-id: jp.example.entrance-call
-  version: 1.0.0
+  version: 1.1.0
+  m2office-icon: cart
   author: "M2Office の見本"
   m2office-examples: |
     - 今日の注文は？

@@ -6,7 +6,8 @@ arguments: [あいさつ]
 allowed-tools: ""
 metadata:
   author: M2Office
-  version: "2.1.0"
+  version: "2.2.0"
+  m2office-icon: sample
   m2office-id: jp.m2office.samples.hello-world
   m2office-examples: |
     こんにちは

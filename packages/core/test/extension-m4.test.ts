@@ -9,8 +9,9 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import {
   adaptSignals, leftoverProblems, licenseAllowsAdaptation, loadExtensionFiles, loadTemplates, parseGithubFolderUrl, parseSkill, parseTemplatePick,
-  readExtensionDir, templateUpdate, type ExtensionFiles, type ExtensionPackage,
+  ExtensionHub, readExtensionDir, templateSummaries, templateUpdate, type ExtensionFiles, type ExtensionPackage,
 } from '../src/index.js';
+import { isCrewIcon } from '@m2office/shared';
 import { DRAFT, fakeLlm, registry, setup } from './builder-fixtures.js';
 
 const root = join(import.meta.dirname, '..', '..', '..', 'extensions');
@@ -62,7 +63,9 @@ test('ひな形が合えば、直さずに写す（推論は 1 回。写しの�
   assert.ok(r.changes.some((c) => c.includes('ひな形の「機材・備品の貸し出し」をもとに')));
   const files = new Map(Object.entries(t.privates[0]!.files).map(([k, v]) => [k, Buffer.from(v, 'base64')])) as ExtensionFiles;
   const meta = parseSkill(dec(files.get('ROLE.md'))).frontmatter['metadata'] as Record<string, string>;
-  assert.equal(meta['m2office-copied-from'], 'template.equipment-lending@1.0.1');
+  assert.equal(meta['m2office-copied-from'], 'template.equipment-lending@1.1.0');
+  // ひな形のアイコンも写る（第54.8.3節）
+  assert.equal(meta['m2office-icon'], 'box');
   assert.equal(meta['m2office-built'], 'true');
   assert.equal(meta['m2office-id'], 'skill.equipment-lending');
   // 決まりと評価のケースも写る
@@ -81,7 +84,7 @@ test('ひな形を頼みに合わせて直すときは、写しの元を残し�
   assert.equal(r.extensionId, 'skill.equipment-lending');
   assert.equal(r.scope, 'me');
   const skill = Buffer.from(t.privates[0]!.files['ROLE.md']!, 'base64').toString('utf8');
-  assert.match(skill, /m2office-copied-from: "template\.equipment-lending@1\.0\.1"/);
+  assert.match(skill, /m2office-copied-from: "template\.equipment-lending@1\.1\.0"/);
 });
 
 test('新しく作ってと言われたら、ひな形を見せない', async () => {
@@ -113,12 +116,12 @@ test('ひな形の版が上がると、写しは変えずに新しい版があ�
   const t = setup([], { templates });
   await t.builder.copyTemplate('t1', ADMIN, 'template.visitor-log');
   let own = await t.builder.listOwn('t1', ADMIN);
-  assert.deepEqual(own.find((e) => e.id === 'skill.visitor-log')!.template, { name: '来客と電話の受付簿', version: '1.0.1', latest: null });
+  assert.deepEqual(own.find((e) => e.id === 'skill.visitor-log')!.template, { name: '来客と電話の受付簿', version: '1.1.0', latest: null });
   const i = templates.findIndex((p) => p.manifest.id === 'template.visitor-log');
-  templates[i] = bumped(templates[i]!, '1.1.0');
+  templates[i] = bumped(templates[i]!, '1.2.0');
   own = await t.builder.listOwn('t1', ADMIN);
-  assert.equal(own.find((e) => e.id === 'skill.visitor-log')!.template!.latest, '1.1.0');
-  assert.equal(templateUpdate({ id: 'template.visitor-log', version: '1.0.1' }, templates), '1.1.0');
+  assert.equal(own.find((e) => e.id === 'skill.visitor-log')!.template!.latest, '1.2.0');
+  assert.equal(templateUpdate({ id: 'template.visitor-log', version: '1.1.0' }, templates), '1.2.0');
   // 写したものは変わらない
   assert.equal(own.find((e) => e.id === 'skill.visitor-log')!.version, '1.0.0');
 });
@@ -128,17 +131,19 @@ test('直す頼みのとき、ひな形の新しい版があれば見せて、�
   const t = setup([], { templates });
   await t.builder.copyTemplate('t1', ADMIN, 'template.equipment-lending');
   const i = templates.findIndex((p) => p.manifest.id === 'template.equipment-lending');
-  templates[i] = bumped(templates[i]!, '1.1.0');
+  templates[i] = bumped(templates[i]!, '1.2.0');
   const seen: string[] = [];
   const llm = fakeLlm([JSON.stringify({ ...DRAFT, name: 'equipment-lending', summary: '置き場所の選択肢を足しました' })]);
   const orig = llm.complete.bind(llm);
   llm.complete = async (req: { messages: { content: string }[] }) => { seen.push(...req.messages.map((m) => m.content)); return orig(req as never); };
   const r = await t.builder.revise('t1', ADMIN, 'skill.equipment-lending', '置き場所を選べるようにして', llm as never);
   assert.ok(r.ok, JSON.stringify(r));
-  assert.ok(seen.some((c) => c.includes('新しい版 1.1.0')));
-  assert.ok(r.changes.some((c) => c.includes('新しい版 1.1.0 を見ながら')));
+  assert.ok(seen.some((c) => c.includes('新しい版 1.2.0')));
+  assert.ok(r.changes.some((c) => c.includes('新しい版 1.2.0 を見ながら')));
   const skill = Buffer.from(t.privates.find((p) => p.extensionId === 'skill.equipment-lending')!.files['ROLE.md']!, 'base64').toString('utf8');
-  assert.match(skill, /m2office-copied-from: "template\.equipment-lending@1\.1\.0"/);
+  assert.match(skill, /m2office-copied-from: "template\.equipment-lending@1\.2\.0"/);
+  // 推論がアイコンを書かなければ、前の版のアイコンのまま（第54.8.3節）
+  assert.match(skill, /m2office-icon: box/);
 });
 
 test('書き出せるのは直せる人だけ。書き出したことを監査ログに残す', async () => {
@@ -340,4 +345,19 @@ test('ひな形のファイルは作る係が作る形と同じ（読み直す�
     assert.deepEqual(again.pkg!.triggers ?? [], p.triggers ?? [], '入口も読み直して同じ');
     assert.match(dec(files.get('ROLE.md')), /author: "M2Office のひな形"/);
   }
+});
+
+test('公式とひな形はアイコンの名前を持ち、アイコンの無い写しは元のひな形のものを借りる（第54.8.3節）', () => {
+  const templates = officialTemplates();
+  assert.ok(templates.length > 0 && templates.every((p) => isCrewIcon(p.manifest.icon_name)), templates.map((p) => `${p.manifest.id}:${p.manifest.icon_name}`).join(' '));
+  assert.deepEqual(templateSummaries(templates).find((x) => x.id === 'template.visitor-log')?.iconName, 'phone');
+  const hub = { templatePackages: () => templates, officialPackages: () => [] as ExtensionPackage[] };
+  const iconOf = (m: Partial<ExtensionPackage['manifest']>) =>
+    ExtensionHub.prototype.iconNameOf.call(hub as never, { ...templates[0]!, manifest: { ...templates[0]!.manifest, icon_name: undefined, copied_from: undefined, ...m } });
+  // 前の版から写したもの（アイコンを持たない）は、元のひな形のアイコンを出す
+  assert.equal(iconOf({ copied_from: { id: 'template.visitor-log', version: '1.0.1' } }), 'phone');
+  // 自分のアイコンがあればそちら
+  assert.equal(iconOf({ icon_name: 'car', copied_from: { id: 'template.visitor-log', version: '1.0.1' } }), 'car');
+  // 写しでなく、アイコンも無ければ頭の 1 文字（null）
+  assert.equal(iconOf({}), null);
 });

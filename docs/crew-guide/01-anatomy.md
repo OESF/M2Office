@@ -8,7 +8,7 @@
 
 | 書くもの | 形 | 何を決めるか |
 |---|---|---|
-| ロール（`ROLE.md`） | Markdown（前書きは YAML） | クルーの名前・説明・使える道具と、**AI への指示の文** |
+| ロール（`ROLE.md`） | Markdown（前書きは YAML） | クルーの名前・説明・使える道具・アイコン（`metadata.m2office-icon`。[開発者マニュアル 第4章](../developer/04-agent-definition.md)）と、**AI への指示の文** |
 | 表（`tables/<表>.json`） | JSON | 記録の項目と型・必須・選択肢・見える範囲 |
 | 決まり（`rules/<鍵>.json`） | JSON | 日が来た・記録が変わった・時刻が来たら、知らせる・値を変える・業務を始める |
 | 入口（`triggers/<鍵>.json`） | JSON | メール・Chat・時刻・フォームなど、頼みの入り口 |

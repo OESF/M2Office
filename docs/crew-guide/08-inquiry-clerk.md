@@ -9,7 +9,7 @@
 
 | 項目 | 内容 |
 |---|---|
-| ひな形の ID | `template.inquiry-clerk`（版 1.0.1） |
+| ひな形の ID | `template.inquiry-clerk`（版 1.1.0） |
 | 置き場 | [`extensions/templates/inquiry-clerk/`](../../extensions/templates/inquiry-clerk/) |
 | 表 | 無し |
 | 入口 | お問い合わせの窓口（メール。`toiawase`。社外の人も受ける） |
@@ -118,9 +118,10 @@ description: "社外の人から窓口に届いた問い合わせのメールに
 allowed-tools: [inquiries.reply_draft, inquiries.reply_send]
 metadata:
   m2office-id: template.inquiry-clerk
-  version: 1.0.1
+  version: 1.1.0
   author: "M2Office のひな形"
   m2office-built: "true"
+  m2office-icon: mail
 ---
 # 問い合わせの窓口係
 
@@ -201,7 +202,7 @@ metadata:
 ROLE.md には、段（ステップ）を書いていません。それでも `ext:validate` は、この業務を 3 ステップと数えます。
 
 ```
-✓ 問い合わせの窓口係（template.inquiry-clerk 1.0.1）
+✓ 問い合わせの窓口係（template.inquiry-clerk 1.1.0）
     業務 template.inquiry-clerk:inquiry-clerk: 3 ステップ、ツール inquiries.reply_draft=write-internal, inquiries.reply_send=external-send
 ```
 
@@ -343,6 +344,7 @@ A. 会社がもう持っている記録（名刺・販売の書類・返事を�
 
 | 版 | 日付 | 区分 | 内容 |
 |---|---|---|---|
+| 1.1.0 | 2026-12-16 | 追加 | ロールの前書きに `m2office-icon: mail` を足した。カードと左のメニューに線のアイコンが出る。前の版から写したクルーも、元のひな形のアイコンを借りて出す（M2Office v0.54.0 から） |
 | 1.0.1 | 2026-12-15 | 変更 | `allowed-tools` から `sales.orders`・`contracts.find` を外し、それを使う指示の 1 行を外した。要るものが、問い合わせの記録・契約書の管理・販売の書類の 3 つから、問い合わせの記録だけになった（8.7 節）（M2Office v0.53.0 から） |
 | 1.0.0 | 2026-12-14 | ― | 最初の版（M2Office v0.50.0 から） |
 

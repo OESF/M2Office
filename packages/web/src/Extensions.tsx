@@ -19,7 +19,7 @@ import { JinglePlayer } from './signage-audio.js';
 import { api, ApiError, describeError, type AccessOptions, type CommunityExtensionView, type CrewFilesView, type ExtCompanySettings, type ExtensionTemplateView, type ExtensionView, type HrProposalField, type ScopeValue, type TemplateShareDraftView } from './api.js';
 import {
   INVENTORY_FEATURES, SIGNAGE_DEFAULT_COLOR, SIGNAGE_JINGLES, type HrSettings, type InventoryBookingSource, type InventoryFeature, type InventorySettings,
-  type SignageSettings, type SignageSound, COLUMN_INDUSTRIES, COLUMN_RULE_SET_LABELS, COLUMN_PLAN_FREQUENCY_LABELS, type ColumnPlanFrequency, type ColumnBgmTrack, type WebColumnSettings, COMPETITORS_AUTO_RANGE, COMPETITORS_NOTIFY_MAX, COMPETITOR_WATCH_LABELS, competitorAutoMax, competitorWatch, competitorsMax, type CompetitorSettings, type AnnouncementSettings, type ContractSettings, type SalesDocsSettings, type MemberSettings, type WebReviewSettings, type WebReviewCandidates, type WebReviewStatus, crewFileKind, crewFileStarter, type CrewStarterContext } from '@m2office/shared';
+  type SignageSettings, type SignageSound, COLUMN_INDUSTRIES, COLUMN_RULE_SET_LABELS, COLUMN_PLAN_FREQUENCY_LABELS, type ColumnPlanFrequency, type ColumnBgmTrack, type WebColumnSettings, COMPETITORS_AUTO_RANGE, COMPETITORS_NOTIFY_MAX, COMPETITOR_WATCH_LABELS, competitorAutoMax, competitorWatch, competitorsMax, type CompetitorSettings, type AnnouncementSettings, type ContractSettings, type SalesDocsSettings, type MemberSettings, type WebReviewSettings, type WebReviewCandidates, type WebReviewStatus, crewFileKind, crewFileStarter, isCrewIcon, type CrewStarterContext } from '@m2office/shared';
 import { HelpTip, Markdown } from './help.js';
 import { Icon } from './nav.js';
 import { ScopeEditor, ScopeField, useAccessOptions } from './Scope.js';
@@ -333,7 +333,7 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, pa
                   {templates.map((t) => (
                     <div className="card ext-card" key={t.id}>
                       <div className="ext-title">
-                        <div className="ext-icon blank">{t.name.slice(0, 1)}</div>
+                        <CrewIcon name={t.name} iconName={t.iconName} />
                         <div>
                           <div><strong>{t.name}</strong> <span className="muted small">{t.version}</span> <span className="badge">ひな形</span></div>
                           <div className="muted small">表: {t.tables.join('・')}</div>
@@ -489,6 +489,15 @@ function InlinePanel({ children }: { children: ReactNode }) {
   return <div ref={box} className="ext-inline">{children}</div>;
 }
 
+/**
+ * クルーのアイコン（仕様書 第54.8.3節）。画像（`icon.png`）→ 線のアイコン（`m2office-icon`）→ 名前の頭の 1 文字の順に出す。
+ */
+function CrewIcon({ name, image = null, iconName = null }: { name: string; image?: string | null; iconName?: string | null }) {
+  if (image) return <img src={image} alt="" className="ext-icon" />;
+  if (isCrewIcon(iconName)) return <div className="ext-icon crew-line"><Icon name={iconName} /></div>;
+  return <div className="ext-icon blank">{name.slice(0, 1)}</div>;
+}
+
 /** クルーの出どころ（公式・自社・コミュニティ）の印（第12.1.2節）。 */
 function OriginBadge({ item: x }: { item: ExtensionView }) {
   // 運営が組み込んだ拡張機能は印を持たない（第12.1.2節）
@@ -519,7 +528,7 @@ function Title({ item: x, badge = true }: { item: ExtensionView; badge?: boolean
   ].filter(Boolean);
   return (
     <div className="ext-title">
-      {x.icon ? <img src={x.icon} alt="" className="ext-icon" /> : <div className="ext-icon blank">{x.name.slice(0, 1)}</div>}
+      <CrewIcon name={x.name} image={x.icon} iconName={x.iconName} />
       <div>
         <div>
           <strong>{x.name}</strong> <span className="muted small">{x.version}</span>

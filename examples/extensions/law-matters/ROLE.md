@@ -5,7 +5,8 @@ license: Apache-2.0
 allowed-tools: [x.jp.example.law-matters.matters.search, x.jp.example.law-matters.matters.create, x.jp.example.law-matters.matters.update, x.jp.example.law-matters.matters.delete, x.jp.example.law-matters.matters.print, x.jp.example.law-matters.deadlines.search, x.jp.example.law-matters.deadlines.create, x.jp.example.law-matters.deadlines.update, x.jp.example.law-matters.deadlines.delete, x.jp.example.law-matters.deadlines.print]
 metadata:
   m2office-id: jp.example.law-matters
-  version: 1.0.0
+  version: 1.1.0
+  m2office-icon: scale
   author: "M2Office の見本"
   m2office-examples: |
     - 山田様の貸金返還の案件を足して。担当は私

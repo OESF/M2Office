@@ -11,7 +11,7 @@ import { KnowledgeQa } from './knowledge-qa.js';
 import { SalesDocs } from './SalesDocs.js';
 import { QUOTE_AGENT_ID, QuoteList } from './quotes.js';
 import { DOCUMENT_AGENT_ID, SHEET_AGENT_ID, SLIDES_AGENT_ID, SlideDeckList } from './slide-decks.js';
-import { LIBRARY_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, CARDS_EXTENSION_ID, HR_EXTENSION_ID, INVENTORY_EXTENSION_ID, SIGNAGE_EXTENSION_ID, WEB_COLUMNS_EXTENSION_ID, INQUIRIES_EXTENSION_ID, COMPETITORS_EXTENSION_ID, ANNOUNCEMENTS_EXTENSION_ID, CONTRACTS_EXTENSION_ID, SALES_DOCS_EXTENSION_ID, RESERVATIONS_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, DECISIONS_EXTENSION_ID, MEMBERS_EXTENSION_ID, PRINT_DESIGNS_EXTENSION_ID, WEB_REVIEW_EXTENSION_ID, SECRETARY_FILES_MAX, SECRETARY_MESSAGE_MAX, MAIL_MENU_ID, readingSideOf, showsCaptions, type Notification, type UserSettings } from '@m2office/shared';
+import { LIBRARY_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, CARDS_EXTENSION_ID, HR_EXTENSION_ID, INVENTORY_EXTENSION_ID, SIGNAGE_EXTENSION_ID, WEB_COLUMNS_EXTENSION_ID, INQUIRIES_EXTENSION_ID, COMPETITORS_EXTENSION_ID, ANNOUNCEMENTS_EXTENSION_ID, CONTRACTS_EXTENSION_ID, SALES_DOCS_EXTENSION_ID, RESERVATIONS_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, DECISIONS_EXTENSION_ID, MEMBERS_EXTENSION_ID, PRINT_DESIGNS_EXTENSION_ID, WEB_REVIEW_EXTENSION_ID, SECRETARY_FILES_MAX, SECRETARY_MESSAGE_MAX, MAIL_MENU_ID, isCrewIcon, readingSideOf, showsCaptions, type Notification, type UserSettings } from '@m2office/shared';
 import {
   addCategory, assignCategory, checkCategoryName, groupMenu, removeCategory, swapCategories, togglePinned, type MenuSection,
 } from './menu.js';
@@ -490,7 +490,8 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
   // 表を持つ拡張機能の業務は、拡張機能の画面として 1 つだけ出す（同じものが 2 つ並ばないように）
   const extAppIds = new Set(extApps.map((x) => x.id));
   const agentItems: MenuItem[] = agents.filter((a) => a.menu !== false && !(a.extension && extAppIds.has(a.extension.id)))
-    .map((a) => ({ id: a.id, name: a.name, description: a.description, icon: agentIcon(a.category), agent: a }));
+    // クルーの業務は、クルーの線のアイコン（第54.8.3節）。無ければ分類から決める
+    .map((a) => ({ id: a.id, name: a.name, description: a.description, icon: isCrewIcon(a.extension?.icon) ? a.extension.icon : agentIcon(a.category), agent: a }));
   // メールの画面（仕様書 第9.5.1.1節「画面」）。業務の並びの項目として、議事録の作成の次に置く（はじめからピン止め）
   const mailAt = agentItems.findIndex((a) => a.id === 'minutes') + 1;
   agentItems.splice(mailAt, 0, { id: MAIL_MENU_ID, name: 'メール', description: '返事が要るもの・対応が要るもの・返事待ちを並べ、ここから返事を送る', icon: 'mail', agent: null });

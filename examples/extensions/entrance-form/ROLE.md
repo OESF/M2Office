@@ -5,7 +5,8 @@ license: Apache-2.0
 allowed-tools: [inquiries.reply_draft]
 metadata:
   m2office-id: jp.example.entrance-form
-  version: 1.0.0
+  version: 1.1.0
+  m2office-icon: form
   author: "M2Office の見本"
   m2office-examples: |
     - 届いた資料請求に返事の下書きを作って

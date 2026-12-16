@@ -39,7 +39,7 @@ function app() {
     extensionUsage: { tidied: async () => new Map() },
     opsSide: { operatorProfile: async () => null },
     ai: { deployment: () => 'cloud' },
-    hub: { templatePackages: () => [] },
+    hub: { templatePackages: () => [], iconNameOf: () => null },
   };
   const a = new Hono<AppEnv>();
   a.use('*', async (c, next) => {

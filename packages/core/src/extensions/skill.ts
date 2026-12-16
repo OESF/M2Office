@@ -10,7 +10,7 @@
  * プログラム（`scripts/`、本文の `` !`コマンド` ``）は読み込まず、実行しない（不変則 I-7）。
  */
 
-import { RISK_ORDER, isSupportingPath, type AgentDefinition, type AgentStep, type ApprovalStep, type RiskLevel } from '@m2office/shared';
+import { RISK_ORDER, isCrewIcon, isSupportingPath, type AgentDefinition, type AgentStep, type ApprovalStep, type RiskLevel } from '@m2office/shared';
 import type { ToolRegistry } from '../tools/registry.js';
 import type { ExtensionFiles, ExtensionManifest } from './loader.js';
 import { inferRequires, parseRequires } from './requires.js';
@@ -565,6 +565,9 @@ export function buildSkillPackage(files: ExtensionFiles, registry: ToolRegistry)
     notices.push(`m2office-requires の ${declaredRequires.unknown.join('・')} は、この M2Office に無い業務・接続です。このままでは入れられません`);
   }
   const requires = inferRequires(tools, declaredRequires);
+  // クルーのアイコン（第54.8.3節）。知らない名前は使わず、頭の 1 文字のままにする
+  const iconName = meta['m2office-icon']?.trim() ?? '';
+  if (iconName && !isCrewIcon(iconName)) notices.push(`m2office-icon の「${iconName}」は M2Office のアイコンに無いため使いません（選べる名前は開発者マニュアル 第4章）`);
   const manifest: ExtensionManifest = {
     id: extensionId,
     name: def.name,
@@ -579,6 +582,7 @@ export function buildSkillPackage(files: ExtensionFiles, registry: ToolRegistry)
     },
     ...copiedFrom(meta['m2office-copied-from']),
     ...(requires ? { requires } : {}),
+    ...(isCrewIcon(iconName) ? { icon_name: iconName } : {}),
   };
   const out: ExtensionFiles = new Map();
   const encode = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));

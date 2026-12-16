@@ -36,6 +36,8 @@ export interface TemplateSummary {
   description: string;
   /** 表の名前。 */
   tables: string[];
+  /** 線のアイコンの名前（第54.8.3節）。 */
+  iconName: string | null;
 }
 
 /** ひな形の要約（多くて 50。第50.19.10節）。 */
@@ -43,6 +45,7 @@ export function templateSummaries(pkgs: readonly ExtensionPackage[]): TemplateSu
   return pkgs.slice(0, TEMPLATE_CANDIDATES).map((p) => ({
     id: p.manifest.id, name: p.manifest.name, version: p.manifest.version, description: p.manifest.description ?? '',
     tables: (p.tables ?? []).map((t) => t.name),
+    iconName: p.manifest.icon_name ?? null,
   }));
 }
 

@@ -5,7 +5,8 @@ license: Apache-2.0
 allowed-tools: [x.jp.example.craft-orders.orders.search, x.jp.example.craft-orders.orders.create, x.jp.example.craft-orders.orders.update, x.jp.example.craft-orders.orders.delete, x.jp.example.craft-orders.orders.print]
 metadata:
   m2office-id: jp.example.craft-orders
-  version: 1.0.0
+  version: 1.1.0
+  m2office-icon: tool
   author: "M2Office の見本"
   m2office-examples: |
     - 鈴木様から革の名刺入れを 2 つ注文

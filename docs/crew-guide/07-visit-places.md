@@ -4,7 +4,7 @@
 
 | 項目 | 内容 |
 |---|---|
-| ひな形の ID | `template.visit-places`（版 1.0.1） |
+| ひな形の ID | `template.visit-places`（版 1.1.0） |
 | 置き場 | [`extensions/templates/visit-places/`](../../extensions/templates/visit-places/) |
 | 表 | 訪問先（`places`）・訪問（`visits`。訪問先を参照する） |
 | 決まり | 無し |
@@ -80,9 +80,10 @@ description: "訪問する先（お客さま・現場・取引先など）の住
 allowed-tools: [x.template.visit-places.places.search, x.template.visit-places.places.create, x.template.visit-places.places.update, x.template.visit-places.places.delete, x.template.visit-places.places.print, x.template.visit-places.visits.search, x.template.visit-places.visits.create, x.template.visit-places.visits.update, x.template.visit-places.visits.delete, x.template.visit-places.visits.print]
 metadata:
   m2office-id: template.visit-places
-  version: 1.0.1
+  version: 1.1.0
   author: "M2Office のひな形"
   m2office-built: "true"
+  m2office-icon: place
   m2office-examples: |
     - 訪問先に〇〇様を足して。住所は△△市□□町 1-2-3
     - 〇〇様を訪問した。次は来月 10 日
@@ -330,6 +331,7 @@ A. 変わりません。2 つの表の値は別々に持っています。
 
 | 版 | 日付 | 区分 | 内容 |
 |---|---|---|---|
+| 1.1.0 | 2026-12-16 | 追加 | ロールの前書きに `m2office-icon: place` を足した。カードと左のメニューに線のアイコンが出る。前の版から写したクルーも、元のひな形のアイコンを借りて出す（M2Office v0.54.0 から） |
 | 1.0.1 | 2026-12-15 | 修正 | 「次に訪ねる日」（`next`）を、訪問（`visits`）から訪問先（`places`）に移した。訪問ごとに持つと、古い訪問の予定が「今週の予定」の検索に当たっていた（M2Office v0.53.0 から） |
 | 1.0.1 | 2026-12-15 | 変更 | ROLE.md の 3 行を、訪問先の予定を直して探す形にした（7.4 節） |
 | 1.0.1 | 2026-12-15 | 変更 | 訪問の訪ねた日（`visited_on`）に `default: "today"` |

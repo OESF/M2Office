@@ -4,7 +4,7 @@
 
 | 項目 | 内容 |
 |---|---|
-| ひな形の ID | `template.training-records`（版 1.0.1） |
+| ひな形の ID | `template.training-records`（版 1.1.0） |
 | 置き場 | [`extensions/templates/training-records/`](../../extensions/templates/training-records/) |
 | 表 | 研修（`trainings`）・資格（`licenses`） |
 | 決まり | 資格の期限の知らせ（`expiring`。有効期限の 60 日前） |
@@ -68,9 +68,10 @@ description: "社員が受けた研修と持っている資格を記録し、研
 allowed-tools: [x.template.training-records.trainings.search, x.template.training-records.trainings.create, x.template.training-records.trainings.update, x.template.training-records.trainings.delete, x.template.training-records.trainings.print, x.template.training-records.licenses.search, x.template.training-records.licenses.create, x.template.training-records.licenses.update, x.template.training-records.licenses.delete, x.template.training-records.licenses.print]
 metadata:
   m2office-id: template.training-records
-  version: 1.0.1
+  version: 1.1.0
   author: "M2Office のひな形"
   m2office-built: "true"
+  m2office-icon: learn
   m2office-examples: |
     - 佐藤さんが救命講習を受けた
     - 田中さんの第二種電気工事士の資格を足して。期限は無し
@@ -398,6 +399,7 @@ A. 日数を変えた日付の決まりを、1 つずつ置きます。決まり
 
 | 版 | 日付 | 区分 | 内容 |
 |---|---|---|---|
+| 1.1.0 | 2026-12-16 | 追加 | ロールの前書きに `m2office-icon: learn` を足した。カードと左のメニューに線のアイコンが出る。前の版から写したクルーも、元のひな形のアイコンを借りて出す（M2Office v0.54.0 から） |
 | 1.0.1 | 2026-12-15 | 修正 | `tables/trainings.json` の時間（`hours`）に `"decimals": 1`。1.5 時間が 2 時間として保存されていた（M2Office v0.53.0 から） |
 | 1.0.1 | 2026-12-15 | 変更 | `description` の「まだ受けていない研修」を「研修の時間の合計」に替えた。受けるべき研修の一覧が無く、答えられないため |
 | 1.0.1 | 2026-12-15 | 追加 | ROLE.md に「今年の研修の時間は？」に答える 1 行（受けた日で絞り、受けた人ごとに合計する） |

@@ -14,7 +14,7 @@ AI の道具のために書かれたスキル（`SKILL.md`）は、GitHub など
 |---|---|
 | 題材 | Anthropic が公開しているスキル集 [anthropics/skills](https://github.com/anthropics/skills) の [`internal-comms`](https://github.com/anthropics/skills/tree/b9e19e6f44773509fbdd7001d77ff41a49a486c1/skills/internal-comms)（コミット `b9e19e6`） |
 | 題材のライセンス | Apache-2.0（フォルダの `LICENSE.txt`） |
-| できあがるクルー | チームの週報（3P）。`jp.example.team-3p`（版 1.0.0） |
+| できあがるクルー | チームの週報（3P）。`jp.example.team-3p`（版 1.1.0） |
 | 見本の置き場 | [`examples/public-skill-to-crew/team-3p`](../../examples/public-skill-to-crew/team-3p/) |
 | 書き方の決まり | [開発者マニュアル 第5章「一般のスキルとロール」](../developer/05-skills-and-roles.md) |
 
@@ -143,7 +143,8 @@ license: Apache-2.0
 allowed-tools: [calendar.list, tasks.list, gmail.search, x.jp.example.team-3p.updates.search, x.jp.example.team-3p.updates.create, chat.post]
 metadata:
   m2office-id: jp.example.team-3p
-  version: 1.0.0
+  version: 1.1.0
+  m2office-icon: report
   author: "自社"
   m2office-examples: |
     - 今週の週報を書いて
@@ -482,6 +483,7 @@ A. 手元の道具を使うスキルで、ライセンスが改変を認める�
 
 | 版 | 日付 | 区分 | 内容 |
 |---|---|---|---|
+| 1.1.0 | 2026-12-16 | 追加 | ロールの前書きに `m2office-icon: report` を足した。カードと左のメニューに線のアイコンが出る（M2Office v0.54.0 から） |
 | 1.0.0 | 2026-12-16 | ― | 最初の版 |
 
 見本のクルー（`examples/public-skill-to-crew/team-3p`）の版です。写して使っているクルーは、見本の版が上がっても変わりません。合わせるときは、書き出して直し、入れ直します（第 1 章 1.6・1.7 節）。

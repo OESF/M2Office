@@ -6,7 +6,8 @@ allowed-tools: [drive.search, drive.read, docs.create, tasks.create]
 metadata:
   m2office-id: jp.example.meeting-minutes
   author: "M2Office の見本（一般のスキルから移したもの）"
-  version: 2.0.0
+  version: 2.1.0
+  m2office-icon: meeting
   m2office-examples: |
     - 今日の定例の書き起こしを議事録にして
     - 「12 月 14 日 営業会議」の文字起こしから議事録を作って

@@ -4,7 +4,7 @@
 
 | 項目 | 内容 |
 |---|---|
-| ひな形の ID | `template.repair-intake`（版 1.0.1） |
+| ひな形の ID | `template.repair-intake`（版 1.1.0） |
 | 置き場 | [`extensions/templates/repair-intake/`](../../extensions/templates/repair-intake/) |
 | 表 | 受付（`tickets`） |
 | 決まり | 渡す予定日の前日の知らせ（`due-soon`。日付）・渡した日を入れる（`stamp-handed`。状態が変わったとき） |
@@ -68,9 +68,10 @@ description: "お客さまからの修理や持ち込みの受付を記録し、
 allowed-tools: [x.template.repair-intake.tickets.search, x.template.repair-intake.tickets.create, x.template.repair-intake.tickets.update, x.template.repair-intake.tickets.delete, x.template.repair-intake.tickets.print]
 metadata:
   m2office-id: template.repair-intake
-  version: 1.0.1
+  version: 1.1.0
   author: "M2Office のひな形"
   m2office-built: "true"
+  m2office-icon: tool
   m2office-examples: |
     - 鈴木様の時計を電池交換で預かった。来週水曜に渡す
     - 鈴木様の時計の修理が終わった
@@ -427,6 +428,7 @@ A. 状態の選択肢の順がそのまま列の順です。`choices` を並べ�
 
 | 版 | 日付 | 区分 | 内容 |
 |---|---|---|---|
+| 1.1.0 | 2026-12-16 | 追加 | ロールの前書きに `m2office-icon: tool` を足した。カードと左のメニューに線のアイコンが出る。前の版から写したクルーも、元のひな形のアイコンを借りて出す（M2Office v0.54.0 から） |
 | 1.0.1 | 2026-12-15 | 修正 | `rules/due-soon.json` に `if`（`status` が「お渡し済み」でない）を足した。渡し済みの受付にも前日の知らせが出ていた（M2Office v0.53.0 から） |
 | 1.0.1 | 2026-12-15 | 追加 | `rules/stamp-handed.json`（状態が「お渡し済み」に変わったとき、`handed_on` が空なら `$today` を入れる）。かんばん・スマホのボタンで渡したとき、渡した日が空のまま残っていた |
 | 1.0.1 | 2026-12-15 | 変更 | `tables/tickets.json` の受けた日（`received_on`）に `default: "today"` |

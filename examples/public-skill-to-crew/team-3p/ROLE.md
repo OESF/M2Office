@@ -5,7 +5,8 @@ license: Apache-2.0
 allowed-tools: [calendar.list, tasks.list, gmail.search, x.jp.example.team-3p.updates.search, x.jp.example.team-3p.updates.create, chat.post]
 metadata:
   m2office-id: jp.example.team-3p
-  version: 1.0.0
+  version: 1.1.0
+  m2office-icon: report
   author: "自社"
   m2office-examples: |
     - 今週の週報を書いて

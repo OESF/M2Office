@@ -11,7 +11,7 @@ M2Office は、MCP の**道具を使う側**（クライアント）です。外
 
 | 項目 | 内容 |
 |---|---|
-| 見本のクルー | [`examples/extensions/parts-lookup`](../../examples/extensions/parts-lookup/)（`jp.example.parts-lookup`、版 1.0.0） |
+| 見本のクルー | [`examples/extensions/parts-lookup`](../../examples/extensions/parts-lookup/)（`jp.example.parts-lookup`、版 1.1.0） |
 | 見本の MCP サーバー | [`examples/mcp-servers/parts-catalog`](../../examples/mcp-servers/parts-catalog/)（Node.js だけで書いた 139 行） |
 | 書き方の決まり | [開発者マニュアル 第10章「コネクタの作り方」](../developer/10-connectors.md) |
 
@@ -212,7 +212,8 @@ license: Apache-2.0
 allowed-tools: [parts-catalog.search_parts, parts-catalog.get_stock]
 metadata:
   m2office-id: jp.example.parts-lookup
-  version: 1.0.0
+  version: 1.1.0
+  m2office-icon: inventory
   author: "M2Office の見本"
   m2office-examples: |
     - M3 のねじの在庫は？
@@ -434,6 +435,7 @@ A. 認証の要らない接続では、誰でも同じです。`oauth` の接続
 
 | 版 | 日付 | 区分 | 内容 |
 |---|---|---|---|
+| 1.1.0 | 2026-12-16 | 追加 | ロールの前書きに `m2office-icon: inventory` を足した。カードと左のメニューに線のアイコンが出る（M2Office v0.54.0 から） |
 | 1.0.0 | 2026-12-14 | ― | 最初の版（M2Office v0.50.0 から） |
 
 見本のクルー（`examples/extensions/parts-lookup`）の版です。クルーを入れるときに引数の定義を写すしくみ（10.6 節）は、M2Office の側の変更で、仕様書 第 0.690.0 版からです。見本のファイルは変わっていません。
