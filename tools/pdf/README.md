@@ -30,7 +30,10 @@ python3 tools/pdf/build.py specification.md /tmp/specification.html
 
 ```bash
 npm run docs:manual-pdf    # → docs/developer/developer-manual.pdf
+npm run docs:crew-guide-pdf   # → docs/crew-guide/crew-guide.pdf（クルー開発ガイド）
 ```
+
+ほかのマニュアルも同じ道具で作ります（名前は `build_manual.py` の先頭の説明）。
 
 Markdown は章ごとに分けたまま保守し、配布と通読のときだけ 1 本にまとめます。
 `build_manual.py` が次を行ってから `build.py` と Chrome で PDF にします。
@@ -42,7 +45,7 @@ Markdown は章ごとに分けたまま保守し、配布と通読のときだ�
 | リンク | 章どうしのリンクは PDF の中のリンクに、リポジトリのファイルへのリンクはパスの表記に直す |
 | コード | はみ出す行を折り返す（仕様書は図の桁を保つため折り返さない） |
 
-生成された `developer-manual.pdf` も版管理の対象外です。
+生成された `developer-manual.pdf`・`crew-guide.pdf` も版管理の対象外です。
 
 ## ファイル
 

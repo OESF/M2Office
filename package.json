@@ -34,6 +34,7 @@
     "ext:try": "node --import tsx scripts/try-extension.mjs",
     "ext:pack": "node --import tsx scripts/pack-extension.mjs",
     "docs:manual-pdf": "python3 tools/pdf/build_manual.py",
+    "docs:crew-guide-pdf": "python3 tools/pdf/build_manual.py crew-guide",
     "docs:hr-manual-pdf": "python3 tools/pdf/build_manual.py hr-payroll",
     "docs:inventory-manual-pdf": "python3 tools/pdf/build_manual.py inventory",
     "docs:hr-review-pdf": "python3 tools/pdf/build_manual.py hr-review",
