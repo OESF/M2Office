@@ -27,5 +27,6 @@ export * from './templates.js';
 export * from './template-share.js';
 export * from './adapt.js';
 export * from './builder.js';
+export * from './community-submission.js';
 export * from './builder-tools.js';
 export * from './agent.js';

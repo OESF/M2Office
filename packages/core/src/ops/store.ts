@@ -274,10 +274,12 @@ export interface OpsSignupSettings {
   count?: number;
 }
 
-/** ひな形の受け付けの 1 件（仕様書 第50.19.10節 会社が出す）。出した会社は持たない。 */
+/** 出されたクルーの受け付けの 1 件（仕様書 第54.7.3節・第50.19.10節 会社が出す）。出した会社は持たない。 */
 export interface ExtensionTemplateSubmission {
   id: string;
-  /** ひな形の名前（`template.{name}`） */
+  /** submit（出したもの）・withdraw（コミュニティに載せたものの取り下げの頼み。summary に理由） */
+  kind: 'submit' | 'withdraw';
+  /** 出す形の名前（英小文字とハイフン） */
   name: string;
   title: string;
   summary: string;
@@ -286,11 +288,18 @@ export interface ExtensionTemplateSubmission {
   changed: string[];
   /** 中のファイルのパス */
   files: string[];
+  /** 作った人として載せる名前（承認の画面で入れたもの。空なら既定の名前） */
+  author: string | null;
+  /** 会社の側の AI の点検で気になったこと */
+  review: string[];
   submittedAt: string;
   state: 'pending' | 'accepted' | 'rejected';
   reason: string | null;
   decidedBy: string | null;
   decidedAt: string | null;
+  /** 受けたときの置き場と、置いた名前（リポジトリのフォルダの名前） */
+  destination: 'community' | 'template' | null;
+  publishedName: string | null;
 }
 
 /** 会社をまたいだ数（仕様書 第50.19.10節、Q-417）。数だけ。 */
@@ -986,29 +995,33 @@ export class OpsStore {
    * @remarks 出した会社の名前と ID は返さない（運営は、届いたもののほかは見られない）
    */
   async listExtensionTemplates(): Promise<ExtensionTemplateSubmission[]> {
-    const { rows } = await this.pool.query('select * from ops.list_extension_templates()');
+    const { rows } = await this.pool.query('select * from ops.list_crew_submissions()');
     return rows.map((r) => ({
-      id: r.id, name: r.name, title: r.title, summary: r.summary, removed: r.removed ?? [], changed: r.changed ?? [], files: r.files ?? [],
+      id: r.id, kind: r.kind === 'withdraw' ? 'withdraw' : 'submit', name: r.name, title: r.title, summary: r.summary, removed: r.removed ?? [], changed: r.changed ?? [],
+      files: r.files ?? [], author: r.author ?? null, review: r.review ?? [],
       submittedAt: iso(r.submitted_at) ?? '', state: r.state, reason: r.reason ?? null, decidedBy: r.decided_by ?? null, decidedAt: iso(r.decided_at),
+      destination: r.destination ?? null, publishedName: r.published_name ?? null,
     }));
   }
 
-  /** ひな形の受け付けの 1 件の中身（ファイルはパス → base64）。無ければ `null`。 */
-  async extensionTemplateFiles(id: string): Promise<{ name: string; title: string; files: Record<string, string> } | null> {
-    const { rows } = await this.pool.query('select * from ops.get_extension_template($1)', [id]);
+  /** 出されたクルーの 1 件の中身（ファイルはパス → base64）。無ければ `null`。 */
+  async extensionTemplateFiles(id: string): Promise<{ name: string; title: string; files: Record<string, string>; kind: 'submit' | 'withdraw'; publishedName: string | null } | null> {
+    const { rows } = await this.pool.query('select * from ops.get_crew_submission($1)', [id]);
     const r = rows[0];
-    return r ? { name: r.name, title: r.title, files: r.files ?? {} } : null;
+    return r ? { name: r.name, title: r.title, files: r.files ?? {}, kind: r.kind === 'withdraw' ? 'withdraw' : 'submit', publishedName: r.published_name ?? null } : null;
   }
 
   /**
-   * ひな形の受け付けを受ける・断る。出した会社の管理者に知らせる（断るときは理由を添える）。
+   * 出されたクルーを受ける・断る（取り下げの頼みなら、下げる・下げない）。出した会社の管理者に知らせる（断るときは理由を添える）。
    *
-   * @throws {OpsRuleError} `not_found`・`reason_required`・`already_decided`
+   * @param destination 出したものを受けるときの置き場（コミュニティか公式のひな形か）
+   * @param name 置く名前（リポジトリのフォルダの名前）。省けば届いた名前
+   * @throws {OpsRuleError} `not_found`・`reason_required`・`already_decided`・`destination_required`・`invalid_name`
    */
-  async decideExtensionTemplate(id: string, decision: 'accepted' | 'rejected', reason: string, operatorId: string): Promise<void> {
-    await this.pool.query('select ops.decide_extension_template($1, $2, $3, $4)', [id, decision, reason, operatorId]).catch((err: unknown) => {
+  async decideExtensionTemplate(id: string, decision: 'accepted' | 'rejected', reason: string, operatorId: string, destination: 'community' | 'template' | null = null, name: string | null = null): Promise<void> {
+    await this.pool.query('select ops.decide_crew_submission($1, $2, $3, $4, $5, $6)', [id, decision, reason, operatorId, destination, name]).catch((err: unknown) => {
       const msg = (err as Error).message;
-      if (['not_found', 'reason_required', 'already_decided', 'invalid_decision'].includes(msg)) throw new OpsRuleError(msg);
+      if (['not_found', 'reason_required', 'already_decided', 'invalid_decision', 'destination_required', 'invalid_name'].includes(msg)) throw new OpsRuleError(msg);
       throw err;
     });
   }

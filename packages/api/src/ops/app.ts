@@ -14,7 +14,7 @@ import { runtimeEnvironment, sampleDays, inferenceText, localLlmFromEnv, deploym
   OPS_PASSKEY_MAX, parseLogFilter, logExportZip, SYSTEM_LOG_PAGE, SYSTEM_LOG_EXPORT_MAX, SYSTEM_LOG_KEEP_DAYS, appPath, loadOpsManual, searchOpsManual, readOpsManualImage,
   checkGeminiText, defaultGeminiModels, jstMonth, readCloudBackupRun, readRestorePoints, cloudBackupView, readEdgeStatus, edgeStatusView, opsHealth, type CheckResult, type SecretBox,
   checkNewDemo, demoSubdomain, demoWelcomeText, hashMachinePassword, newGuestLoginId, newGuestPassword, DEMO_COMPANY_NAME, DEMO_EXTEND_MAX_DAYS, DEMO_MAX_DAYS,
-  type SystemLogLine, packExtension,
+  type SystemLogLine, packExtension, ToolRegistry, BUILTIN_TOOLS, checkCrewSubmission, crewFlagLines,
   type Logger, type Operator, type OperatorRole, type OpsAction, type OpsSession, type OpsStore,
 } from '@m2office/core';
 import { TAX_CATEGORY_LABELS, TAX_RATE_TABLE, checkTaxTable, type TaxCategory, type TaxRateEntry } from '@m2office/shared';
@@ -406,44 +406,62 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
   // 道具の足りなさ（仕様書 第54.4.8節「磨き方」）。種類と道具ごとの回数と会社の数だけで、会社の名前は返さない
   app.get('/v1/ops/tool-gaps', async (c) => c.json({ rows: await store.toolGaps() }));
 
-  // ---- ひな形（仕様書 第50.19.10節、Q-416・Q-417）。クラウド版だけ ----
-  // 受け付け（出した会社は出さない）と、会社をまたいだ数（数だけ）
+  // ---- 出されたクルー（仕様書 第54.7.3節・第50.19.10節、Q-416・Q-417・Q-498）。クラウド版だけ ----
+  // 受け付け（出した会社は出さない）と、会社をまたいだ数（数だけ）。確かめ待ちのものには、形の確かめとインジェクションの印を添える
+  const crewTools = new ToolRegistry();
+  for (const t of BUILTIN_TOOLS) crewTools.register(t);
+  const communityRepo = (process.env['M2O_COMMUNITY_CATALOG'] ?? '').replace(/\/+$/, '');
   app.get('/v1/ops/templates', async (c) => {
     const [items, stats] = await Promise.all([store.listExtensionTemplates(), store.extensionStats()]);
-    return c.json({ items, stats });
+    const checked = await Promise.all(items.map(async (t) => {
+      if (t.kind !== 'submit' || t.state !== 'pending') return t;
+      const got = await store.extensionTemplateFiles(t.id);
+      if (!got) return t;
+      const files = new Map(Object.entries(got.files).map(([k, v]) => [k, new Uint8Array(Buffer.from(v, 'base64'))]));
+      const r = checkCrewSubmission(files, crewTools, { ...(communityRepo ? { allowUrl: (u: string) => u.startsWith(communityRepo) } : {}) });
+      return { ...t, problems: r.problems, flags: crewFlagLines(r.flags), crewId: r.pkg?.manifest.id ?? null };
+    }));
+    return c.json({ items: checked, stats });
   });
 
-  // 届いたひな形をファイル（.m2ext）で受け取る。確かめて、受けるならリポジトリの extensions/templates/ に置く
+  // 届いたクルーをファイル（.m2ext。中身は ZIP）で受け取る。コミュニティなら `npm run crews:add` で置き、公式のひな形なら extensions/templates/ に置く
   app.get('/v1/ops/templates/:id/download', async (c) => {
     const t = await store.extensionTemplateFiles(c.req.param('id'));
-    if (!t) return c.json({ error: '見つかりません' }, 404);
+    if (!t || t.kind !== 'submit') return c.json({ error: '見つかりません' }, 404);
     const files = new Map(Object.entries(t.files).map(([k, v]) => [k, new Uint8Array(Buffer.from(v, 'base64'))]));
     const { data } = await packExtension(files);
     await store.audit(c.get('operator').id, 'template.download', 'template', c.req.param('id'), { name: t.name });
     return new Response(data as unknown as ArrayBuffer, {
       headers: {
         'content-type': 'application/zip', 'cache-control': 'no-store',
-        'content-disposition': `attachment; filename="${t.name.replace(/[^a-z0-9-]/g, '') || 'template'}.m2ext"`,
+        'content-disposition': `attachment; filename="${(t.publishedName ?? t.name).replace(/[^a-z0-9-]/g, '') || 'crew'}.m2ext"`,
       },
     });
   });
 
-  // 受ける・断る（運営管理者だけ。断るときは理由が要る。出した会社の管理者に知らせる）
+  // 受ける・断る（運営管理者だけ。断るときは理由が要る。出した会社の管理者に知らせる）。
+  // 出したものを受けるときは置き場（community・template）と、置く名前（省けば届いた名前）を決める。取り下げの頼みは、受けると下げる
   app.post('/v1/ops/templates/:id/decide', async (c) => {
     if (!can(c, 'template.manage')) return denied(c);
-    const b = await c.req.json<{ decision?: unknown; reason?: unknown }>().catch(() => ({} as { decision?: unknown; reason?: unknown }));
+    const b = await c.req.json<{ decision?: unknown; reason?: unknown; destination?: unknown; name?: unknown }>().catch(() => ({} as Record<string, unknown>));
     if (b.decision !== 'accepted' && b.decision !== 'rejected') return c.json({ error: 'decision に accepted か rejected を指定してください' }, 400);
     const reason = typeof b.reason === 'string' ? b.reason.trim().slice(0, 2000) : '';
+    const destination = b.destination === 'community' || b.destination === 'template' ? b.destination : null;
+    const name = typeof b.name === 'string' && b.name.trim() ? b.name.trim().toLowerCase() : null;
     try {
-      await store.decideExtensionTemplate(c.req.param('id'), b.decision, reason, c.get('operator').id);
+      await store.decideExtensionTemplate(c.req.param('id'), b.decision, reason, c.get('operator').id, destination, name);
     } catch (err) {
       if (err instanceof OpsRuleError) {
-        const text = err.code === 'reason_required' ? '断る理由を書いてください' : err.code === 'already_decided' ? 'すでに決めています' : '見つかりません';
-        return c.json({ error: text }, err.code === 'not_found' ? 404 : 409);
+        const text = err.code === 'reason_required' ? '断る理由を書いてください' : err.code === 'already_decided' ? 'すでに決めています'
+          : err.code === 'destination_required' ? 'コミュニティに載せるか、公式のひな形にするかを選んでください'
+            : err.code === 'invalid_name' ? '名前は英小文字・数字・ハイフンで書いてください' : '見つかりません';
+        return c.json({ error: text }, err.code === 'not_found' ? 404 : err.code === 'destination_required' || err.code === 'invalid_name' ? 400 : 409);
       }
       throw err;
     }
-    await store.audit(c.get('operator').id, `template.${b.decision === 'accepted' ? 'accept' : 'reject'}`, 'template', c.req.param('id'), reason ? { reason } : {});
+    await store.audit(c.get('operator').id, `template.${b.decision === 'accepted' ? 'accept' : 'reject'}`, 'template', c.req.param('id'), {
+      ...(reason ? { reason } : {}), ...(destination ? { destination } : {}), ...(name ? { name } : {}),
+    });
     return c.json({ ok: true });
   });
 

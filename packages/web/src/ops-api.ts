@@ -70,11 +70,18 @@ export interface OperatorView {
   passkeyCount?: number;
 }
 
-/** ひな形の受け付けの 1 件（仕様書 第50.19.10節 会社が出す）。出した会社は持たない。 */
+/** 出されたクルーの受け付けの 1 件（仕様書 第54.7.3節・第50.19.10節 会社が出す）。出した会社は持たない。 */
 export interface OpsTemplateSubmission {
   id: string; name: string; title: string; summary: string;
+  /** submit（出したもの）・withdraw（取り下げの頼み。summary に理由） */
+  kind: 'submit' | 'withdraw';
   removed: string[]; changed: string[]; files: string[];
+  /** 作った人として載せる名前（空なら既定の名前）と、会社の側の AI の点検で気になったこと */
+  author: string | null; review: string[];
   submittedAt: string; state: 'pending' | 'accepted' | 'rejected'; reason: string | null; decidedBy: string | null; decidedAt: string | null;
+  destination: 'community' | 'template' | null; publishedName: string | null;
+  /** 確かめ待ちのものだけ: 載せられない問題・インジェクションの印・クルーの ID */
+  problems?: string[]; flags?: string[]; crewId?: string | null;
 }
 
 /** 会社をまたいだ数（仕様書 第50.19.10節、Q-417）。 */
@@ -349,11 +356,11 @@ export const opsApi = {
   learning: () => call<{ rows: { tenantId: string; person: string; week: string; kind: string; count: number }[] }>('/learning'),
   /** 道具の足りなさ（仕様書 第54.4.8節。直近 90 日の、種類と道具ごとの回数と会社の数。会社の名前は出さない）。 */
   toolGaps: () => call<{ rows: { kind: string; tool: string; count: number; tenants: number; lastDay: string }[] }>('/tool-gaps'),
-  /** ひな形の受け付けと、会社をまたいだ数（仕様書 第50.19.10節。数だけで、出した会社は出さない）。 */
+  /** 出されたクルーの受け付けと、会社をまたいだ数（仕様書 第54.7.3節・第50.19.10節。数だけで、出した会社は出さない）。 */
   templates: () => call<{ items: OpsTemplateSubmission[]; stats: OpsExtensionStats }>('/templates'),
-  /** ひな形の受け付けを受ける・断る（運営管理者だけ。断るときは理由が要る）。 */
-  decideTemplate: (id: string, decision: 'accepted' | 'rejected', reason: string) =>
-    call<{ ok: true }>(`/templates/${encodeURIComponent(id)}/decide`, send('POST', { decision, reason })),
+  /** 出されたクルーを受ける・断る（運営管理者だけ。断るときは理由が要る。受けるときは置き場と名前）。 */
+  decideTemplate: (id: string, decision: 'accepted' | 'rejected', reason: string, destination: 'community' | 'template' | null = null, name = '') =>
+    call<{ ok: true }>(`/templates/${encodeURIComponent(id)}/decide`, send('POST', { decision, reason, destination, name })),
   createTenant: (b: { subdomain: string; name: string; domain: string; admin: string; status: 'trial' | 'active' }) =>
     call<{ id: string; loginUrl: string; welcome: string }>('/tenants', send('POST', b)),
   setTenantStatus: (id: string, status: 'trial' | 'active') => call<{ ok: true }>(`/tenants/${encodeURIComponent(id)}/status`, send('PUT', { status })),

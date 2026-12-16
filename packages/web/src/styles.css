@@ -1059,7 +1059,7 @@ tr.muted td { color: var(--muted); }
 .ext-body { border-top: 1px solid var(--line); margin-top: calc(10px * var(--space-scale)); padding-top: calc(10px * var(--space-scale)); display: grid; gap: calc(8px * var(--space-scale)); }
 .ext-body .ext-details { border-top: 0; margin-top: 0; padding-top: 0; }
 .ext-foot { justify-content: flex-end; }
-/* ひな形として出す中身（第50.19.10節） */
+/* コミュニティに出す中身（第54.7.3節） */
 /* 押したもののすぐ下に開く同意・編集の画面（第6.6.5節）。格子の中では行の幅いっぱいに広げる */
 .ext-grid-full { grid-column: 1 / -1; min-width: 0; }
 .ext-inline { min-width: 0; }
@@ -1080,7 +1080,6 @@ tr.muted td { color: var(--muted); }
 .ext-share-file { max-height: 16em; overflow: auto; white-space: pre-wrap; background: var(--surface-2, var(--accent-soft)); padding: 8px; border-radius: 6px; }
 .ext-title { display: flex; align-items: center; gap: calc(10px * var(--space-scale)); }
 .ext-icon { width: 36px; height: 36px; border-radius: 8px; flex: none; }
-.ext-icon.blank { display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); font-weight: bold; }
 /* クルーの線のアイコン（第54.8.3節）。内蔵の拡張機能の絵（public/extensions/*.png）と同じ 2 色（線と薄い塗り）で描き、並びをそろえる */
 .ext-icon.crew-line { display: grid; place-items: center; }
 .ext-icon.crew-line .icon { width: 36px; height: 36px; stroke: #1f8a86; fill: #d3efee; stroke-width: 1.6; }

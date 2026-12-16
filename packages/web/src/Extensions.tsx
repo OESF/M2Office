@@ -19,7 +19,7 @@ import { JinglePlayer } from './signage-audio.js';
 import { api, ApiError, describeError, type AccessOptions, type CommunityExtensionView, type CrewFilesView, type ExtCompanySettings, type ExtensionTemplateView, type ExtensionView, type HrProposalField, type ScopeValue, type TemplateShareDraftView } from './api.js';
 import {
   INVENTORY_FEATURES, SIGNAGE_DEFAULT_COLOR, SIGNAGE_JINGLES, type HrSettings, type InventoryBookingSource, type InventoryFeature, type InventorySettings,
-  type SignageSettings, type SignageSound, COLUMN_INDUSTRIES, COLUMN_RULE_SET_LABELS, COLUMN_PLAN_FREQUENCY_LABELS, type ColumnPlanFrequency, type ColumnBgmTrack, type WebColumnSettings, COMPETITORS_AUTO_RANGE, COMPETITORS_NOTIFY_MAX, COMPETITOR_WATCH_LABELS, competitorAutoMax, competitorWatch, competitorsMax, type CompetitorSettings, type AnnouncementSettings, type ContractSettings, type SalesDocsSettings, type MemberSettings, type WebReviewSettings, type WebReviewCandidates, type WebReviewStatus, crewFileKind, crewFileStarter, isCrewIcon, type CrewStarterContext } from '@m2office/shared';
+  type SignageSettings, type SignageSound, COLUMN_INDUSTRIES, COLUMN_RULE_SET_LABELS, COLUMN_PLAN_FREQUENCY_LABELS, type ColumnPlanFrequency, type ColumnBgmTrack, type WebColumnSettings, COMPETITORS_AUTO_RANGE, COMPETITORS_NOTIFY_MAX, COMPETITOR_WATCH_LABELS, competitorAutoMax, competitorWatch, competitorsMax, type CompetitorSettings, type AnnouncementSettings, type ContractSettings, type SalesDocsSettings, type MemberSettings, type WebReviewSettings, type WebReviewCandidates, type WebReviewStatus, crewFileKind, crewFileStarter, guessCrewIcon, isCrewIcon, type CrewStarterContext } from '@m2office/shared';
 import { HelpTip, Markdown } from './help.js';
 import { Icon } from './nav.js';
 import { ScopeEditor, ScopeField, useAccessOptions } from './Scope.js';
@@ -73,8 +73,10 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, pa
   const [opened, setOpened] = useState<string | null>(null);
   const [canShare, setCanShare] = useState(false);
   const [url, setUrl] = useState('');
-  // ひな形として出す形の下書き（管理者が見て承認する。第50.19.10節）
+  // コミュニティに出す形の下書き（管理者が見て承認する。第54.7.3節）
   const [sharing, setSharing] = useState<string | null>(() => new URLSearchParams(location.search).get('share'));
+  // ファイルから取り込んだ自社のクルーを出す前の、「自分たちで書いたもの」かの確かめ（第54.7.3節）
+  const [askOwn, setAskOwn] = useState<ExtensionView | null>(null);
   // 画面で直しているクルー（第54.8.2節「編集」）
   const [editing, setEditing] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -170,11 +172,18 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, pa
     if (notes.length > 0) setNotice({ kind: 'ok', text: done, problems: notes });
   };
 
-  /** ひな形として出す形を作る（まだ送らない）。できたら中身を見せる。 */
-  const prepareShare = (x: ExtensionView) => void act(async () => {
-    const r = await api.admin.prepareTemplateShare(x.id);
-    setSharing(r.draftId);
-  }, `「${x.name}」から、会社の情報を除いた出す形を作りました。中身を確かめてください`);
+  /**
+   * コミュニティに出す形を作る（まだ送らない）。できたら中身を見せる。
+   * ファイルから取り込んだ自社のクルーは、先に「自分たちで書いたもの」かを確かめる（第54.7.3節）
+   */
+  const prepareShare = (x: ExtensionView, ownWork = false) => {
+    if (!x.built && !ownWork) { setAskOwn(x); return; }
+    setAskOwn(null);
+    void act(async () => {
+      const r = await api.admin.prepareTemplateShare(x.id, ownWork);
+      setSharing(r.draftId);
+    }, `「${x.name}」から、コミュニティに出す形を作りました。中身を確かめてください`);
+  };
 
   const onDrop = (e: DragEvent) => {
     e.preventDefault();
@@ -333,7 +342,7 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, pa
                   {templates.map((t) => (
                     <div className="card ext-card" key={t.id}>
                       <div className="ext-title">
-                        <CrewIcon name={t.name} iconName={t.iconName} />
+                        <CrewIcon name={t.name} description={t.description} iconName={t.iconName} />
                         <div>
                           <div><strong>{t.name}</strong> <span className="muted small">{t.version}</span> <span className="badge">ひな形</span></div>
                           <div className="muted small">表: {t.tables.join('・')}</div>
@@ -351,7 +360,7 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, pa
                 </div>
               </>
             )}
-            {/* コミュニティの配布元（第54.7.2節）。誰でも出せて、運営は中身を確かめていない。使わない M2Office では出さない */}
+            {/* コミュニティの配布元（第54.7.2節）。誰でも出せて、運営が読んでから載せる（動きは保証しない。第54.7.3節）。使わない M2Office では出さない */}
             {community?.enabled && (
               <>
                 <h2>コミュニティ</h2>
@@ -361,9 +370,9 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, pa
                   {community.items.map((x) => (
                     <div className={`card ext-card${x.id === communityFocus ? ' focused' : ''}`} key={x.id} id={`community-${x.id}`}>
                       <div className="ext-title">
-                        <div className="ext-icon blank">{x.name.slice(0, 1)}</div>
+                        <CrewIcon name={x.name} description={x.description} iconName={x.iconName} />
                         <div>
-                          <div><strong>{x.name}</strong> <span className="muted small">{x.version}</span> <span className="badge warn">コミュニティ（未審査）</span></div>
+                          <div><strong>{x.name}</strong> <span className="muted small">{x.version}</span> <span className="badge warn">コミュニティ</span></div>
                           <div className="muted small">作った人: {x.author || '（書かれていません）'}・ライセンス: {x.license}</div>
                         </div>
                       </div>
@@ -395,15 +404,25 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, pa
       {/* 導入済み（第6.6.5節）: 未導入のもの・入れたクルー */}
       {!adding && (
         <>
+          {askOwn && (
+            <section className="card consent">
+              <h2>コミュニティに出す: {askOwn.name}</h2>
+              <p className="small">ファイルから取り込んだクルーです。出せるのは、自分たちで書いたもので、公開してよいものだけです。</p>
+              <div className="row">
+                <button className="btn" disabled={busy} onClick={() => prepareShare(askOwn, true)}>自分たちで書いたもの。出す形を作る</button>
+                <button className="btn ghost" disabled={busy} onClick={() => setAskOwn(null)}>キャンセル</button>
+              </div>
+            </section>
+          )}
           {sharing && (
             <ShareReview
               draftId={sharing} busy={busy}
               onClose={() => { setSharing(null); history.replaceState(null, '', location.pathname); }}
-              onSubmit={() => void act(async () => {
-                await api.admin.submitTemplateShare(sharing);
+              onSubmit={(author) => void act(async () => {
+                await api.admin.submitTemplateShare(sharing, author);
                 setSharing(null);
                 history.replaceState(null, '', location.pathname);
-              }, '運営へ出しました。受けるか断るかが決まったら知らせが届きます')}
+              }, '運営へ出しました。運営が確かめて、載せるか断るかが決まったら知らせが届きます')}
               onCancel={() => void act(async () => {
                 await api.admin.cancelTemplateShare(sharing);
                 setSharing(null);
@@ -447,7 +466,7 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, pa
             <InstalledCard
               key={x.id} item={x} busy={busy} focused={x.id === focus || x.id === opened}
               options={access.options} onChanged={() => void Promise.all([load(), access.reload()])}
-              onShare={x.built && canShare ? () => prepareShare(x) : null}
+              onShare={canShare && shareable(x) ? () => prepareShare(x) : null}
               onEdit={x.editable ? () => { setEditing(editing === x.id ? null : x.id); setConsenting(null); } : null}
               onToggle={(on) => void act(
                 () => api.admin.setExtensionEnabled(x.id, on),
@@ -490,12 +509,13 @@ function InlinePanel({ children }: { children: ReactNode }) {
 }
 
 /**
- * クルーのアイコン（仕様書 第54.8.3節）。画像（`icon.png`）→ 線のアイコン（`m2office-icon`）→ 名前の頭の 1 文字の順に出す。
+ * クルーのアイコン（仕様書 第54.8.3節）。画像（`icon.png`）→ 線のアイコン（`m2office-icon`・会社のアイコン）→ 名前と説明から決まりで選んだ線のアイコンの順に出す。
+ *
+ * @remarks 見回りで会社のアイコンを持てない未導入のクルーや、見回りの前のクルーでも、頭の 1 文字にしない
  */
-function CrewIcon({ name, image = null, iconName = null }: { name: string; image?: string | null; iconName?: string | null }) {
+function CrewIcon({ name, description = '', image = null, iconName = null }: { name: string; description?: string; image?: string | null; iconName?: string | null }) {
   if (image) return <img src={image} alt="" className="ext-icon" />;
-  if (isCrewIcon(iconName)) return <div className="ext-icon crew-line"><Icon name={iconName} /></div>;
-  return <div className="ext-icon blank">{name.slice(0, 1)}</div>;
+  return <div className="ext-icon crew-line"><Icon name={isCrewIcon(iconName) ? iconName : guessCrewIcon(name, description)} /></div>;
 }
 
 /** クルーの出どころ（公式・自社・コミュニティ）の印（第12.1.2節）。 */
@@ -505,14 +525,24 @@ function OriginBadge({ item: x }: { item: ExtensionView }) {
   return <span className={x.origin === 'private' ? 'badge warn' : 'badge'}>{x.originText}</span>;
 }
 
-/** コミュニティの配布元から入れたものの、作った人・ライセンス・運営が中身を確かめていないこと（第54.7.2節）。 */
+/** コミュニティの配布元から入れたものの、作った人・ライセンス・動きを保証しないこと（第54.7.2節・第54.7.3節）。 */
 function CommunityNote({ item: x }: { item: ExtensionView }) {
   if (!x.community) return null;
   return (
     <p className="warn-msg small">
-      コミュニティのクルーです。運営は中身を確かめていません。作った人: {x.community.author || '（書かれていません）'}・ライセンス: {x.community.license}
+      コミュニティのクルーです。運営は載せる前に読みますが、動きは保証しません。作った人: {x.community.author || '（書かれていません）'}・ライセンス: {x.community.license}
     </p>
   );
+}
+
+/**
+ * コミュニティに出せるクルーか（第54.7.3節「出せるもの」）。自社で作ったものだけ。
+ *
+ * @remarks コミュニティから入れたもの・公式のクルーの写しは、ほかの人が書いたものなので出せない。
+ * GitHub から取り込んだものは、出す形を作るときにサーバーが断る
+ */
+function shareable(x: ExtensionView): boolean {
+  return x.origin === 'private' && !x.community && x.copiedFrom?.kind !== 'official' && !(x.copiedFrom && !x.built);
 }
 
 /**
@@ -528,7 +558,7 @@ function Title({ item: x, badge = true }: { item: ExtensionView; badge?: boolean
   ].filter(Boolean);
   return (
     <div className="ext-title">
-      <CrewIcon name={x.name} image={x.icon} iconName={x.iconName} />
+      <CrewIcon name={x.name} description={x.description ?? ''} image={x.icon} iconName={x.iconName} />
       <div>
         <div>
           <strong>{x.name}</strong> <span className="muted small">{x.version}</span>
@@ -590,7 +620,7 @@ function InstalledCard({ item: x, busy, focused = false, options, onChanged, onT
   item: ExtensionView; busy: boolean;
   /** カードのすぐ下に開く画面（同意・編集）。あるあいだはカードを開いておく */
   panel?: ReactNode;
-  /** ひな形として出す（AI が作ったもので、クラウド版のときだけ。第50.19.10節） */
+  /** コミュニティに出す（自社で作ったもので、クラウド版のときだけ。第54.7.3節） */
   onShare?: (() => void) | null;
   /** 画面で直す（自社のクルー。第54.8.2節） */
   onEdit?: (() => void) | null;
@@ -716,7 +746,7 @@ function InstalledCard({ item: x, busy, focused = false, options, onChanged, onT
           {onEdit && <button className="link" disabled={busy} onClick={onEdit}>編集</button>}
           {/* 自社専用のものはファイルに書き出せる（記録は入らない。第50.19.10節） */}
           {x.origin === 'private' && <a className="link" href={`/v1/extension-apps/${encodeURIComponent(x.id)}/export`} download>ファイルに書き出す</a>}
-          {onShare && <button className="link" disabled={busy} onClick={onShare}>ひな形として出す</button>}
+          {onShare && <button className="link" disabled={busy} onClick={onShare}>コミュニティに出す</button>}
           <button className="link danger" disabled={busy} onClick={onDelete}>削除</button>
         </div>
       )}
@@ -945,12 +975,15 @@ function CrewEditor({ id, onClose, onSaved }: { id: string; onClose: () => void;
 }
 
 /**
- * ひな形として出す形を見て、出すかを決める（仕様書 第50.19.10節 会社が出す 3）。社外に出るものなので、管理者がここで「出す」を押すことが承認になる。
+ * コミュニティに出す形を見て、出すかを決める（仕様書 第54.7.3節・第50.19.10節 会社が出す 3）。社外に出るものなので、管理者がここで「出す」を押すことが承認になる。
+ *
+ * @remarks 作った人の名前は、入れたときだけ載る（空なら既定の名前）。会社の名前を出すかは管理者が決める
  */
 function ShareReview({ draftId, busy, onSubmit, onCancel, onClose }: {
-  draftId: string; busy: boolean; onSubmit: () => void; onCancel: () => void; onClose: () => void;
+  draftId: string; busy: boolean; onSubmit: (author: string) => void; onCancel: () => void; onClose: () => void;
 }) {
   const [d, setD] = useState<TemplateShareDraftView | null>(null);
+  const [author, setAuthor] = useState('');
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     void api.admin.templateShareDraft(draftId).then(setD).catch((e) => setError(describeError(e, '出す形を読めませんでした')));
@@ -959,7 +992,7 @@ function ShareReview({ draftId, busy, onSubmit, onCancel, onClose }: {
   if (!d) return <p className="muted">読み込んでいます…</p>;
   return (
     <section className="card consent">
-      <h2>ひな形として出す: {d.title}</h2>
+      <h2>コミュニティに出す: {d.title}</h2>
       {d.summary && <p className="small">{d.summary}</p>}
       <h3>除いたもの</h3>
       {d.removed.length === 0 ? <p className="muted small">ありません</p> : <ul className="small">{d.removed.map((r) => <li key={r}>{r}</li>)}</ul>}
@@ -975,12 +1008,23 @@ function ShareReview({ draftId, busy, onSubmit, onCancel, onClose }: {
         {d.tables.map((t) => <pre key={t.path} className="ext-share-file">{`${t.path}\n${t.text}`}</pre>)}
         {d.help && <pre className="ext-share-file">{d.help}</pre>}
       </details>
+      {d.review.length > 0 && (
+        <>
+          <h3>AI の点検で気になったこと</h3>
+          <ul className="small">{d.review.map((r) => <li key={r}>{r}</li>)}</ul>
+        </>
+      )}
+      <label className="small">
+        作った人として載せる名前
+        <input value={author} onChange={(e) => setAuthor(e.target.value)} placeholder={d.defaultAuthor} maxLength={60} />
+      </label>
       <p className="warn-msg small">
-        出したものは、運営が確かめたうえで、Apache License 2.0 でリポジトリに公開され、ほかの会社が使うひな形になることがあります。
-        記録（表のデータ）は入りません。会社の名前は出しません。
+        運営が確かめたうえで、Apache License 2.0 で公開のリポジトリ（コミュニティ）に載り、誰でも読めて写せます。
+        あとから取り下げを頼めます。記録（表のデータ）は入りません。会社の名前は、作った人に入れたときだけ出ます。
+        {d.ownWork && ' 自分たちで書いたもので、公開してよいものだけを出してください。'}
       </p>
       <div className="row">
-        <button className="btn" disabled={busy} onClick={onSubmit}>運営へ出す</button>
+        <button className="btn" disabled={busy} onClick={() => onSubmit(author)}>運営へ出す</button>
         <button className="btn ghost" disabled={busy} onClick={onCancel}>出さない</button>
       </div>
     </section>

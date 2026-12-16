@@ -1244,7 +1244,7 @@ export interface AgentSummary {
 /** 導入できる拡張機能（仕様書 第12.9.3節）。 */
 /** 拡張機能 1 つ分の表示（仕様書 第12.10.5節）。 */
 /** 公式のひな形（仕様書 第50.19.10節）。 */
-/** コミュニティの配布元の目録の 1 件（仕様書 第54.7.2節）。運営が中身を確かめていない（未審査）。 */
+/** コミュニティの配布元の目録の 1 件（仕様書 第54.7.2節）。運営は載せる前に読むが、動きは保証しない（第54.7.3節）。 */
 export interface CommunityExtensionView {
   id: string;
   name: string;
@@ -1252,6 +1252,8 @@ export interface CommunityExtensionView {
   author: string;
   license: string;
   version: string;
+  /** アイコンの名前（目録に書かれたもの。第54.8.3節）。無ければ `null`。 */
+  iconName: string | null;
   /** 入れている版。入れていなければ `null`。 */
   installed: string | null;
   /** 目録に新しい版がある。 */
@@ -1264,11 +1266,17 @@ export interface ExtensionTemplateView {
   iconName?: string | null;
 }
 
-/** ひな形として出す形の下書き（管理者が承認の前に見る。仕様書 第50.19.10節）。 */
+/** コミュニティに出す形の下書き（管理者が承認の前に見る。仕様書 第54.7.3節・第50.19.10節）。 */
 export interface TemplateShareDraftView {
   id: string; extensionId: string; name: string; title: string; summary: string;
   /** AI が除いたもの・直したもの */
   removed: string[]; changed: string[];
+  /** AI の点検で気になったこと（運営にも届く） */
+  review: string[];
+  /** ファイルから取り込んだ自社のクルーを、管理者が「自分たちで書いたもの」と確かめて出すものか */
+  ownWork: boolean;
+  /** 作った人を入れなかったときに載せる名前 */
+  defaultAuthor: string;
   files: string[];
   skill: string; help: string;
   tables: { path: string; text: string }[];
@@ -1319,7 +1327,7 @@ export interface ExtensionView {
   tidied?: boolean;
   /** 会社ごとの設定の項目を持つ（仕様書 第54.7.1節）。中身は `admin.extensionCompanySettings` で読む。 */
   hasSettings?: boolean;
-  /** コミュニティの配布元から入れたもの（仕様書 第54.7.2節）。運営が中身を確かめていない。 */
+  /** コミュニティの配布元から入れたもの（仕様書 第54.7.2節）。運営は載せる前に読むが、動きは保証しない。 */
   community?: { id: string; version: string; author: string; license: string; commit: string };
   /** 名刺管理の会社の設定（取り込んだ名刺の既定の範囲。仕様書 第27.7節）。名刺管理のときだけある。 */
   cards?: { defaultScope: ContactScope; mailSignature: boolean; bulkMailAdminApproval: boolean; optOuts: number };
@@ -3541,14 +3549,14 @@ export const api = {
     /** GitHub の公開のスキルのフォルダから取り込む（仕様書 第50.19.10節 M4-2）。 */
     importExtensionUrl: (url: string) =>
       call<{ ok: true; item: ExtensionView | null; notices?: string[] }>('/admin/extensions/import-url', { method: 'POST', body: JSON.stringify({ url }) }),
-    /** ひな形として出す形を作る（まだ送らない。クラウド版だけ）。 */
-    prepareTemplateShare: (id: string) =>
-      call<{ ok: true; draftId: string }>(`/admin/extensions/${encodeURIComponent(id)}/share-template`, { method: 'POST', body: '{}' }),
+    /** コミュニティに出す形を作る（まだ送らない。クラウド版だけ）。`ownWork` はファイルから取り込んだ自社のクルーを「自分たちで書いた」と確かめたとき。 */
+    prepareTemplateShare: (id: string, ownWork = false) =>
+      call<{ ok: true; draftId: string }>(`/admin/extensions/${encodeURIComponent(id)}/share-template`, { method: 'POST', body: JSON.stringify({ ownWork }) }),
     /** 出す形の下書き（承認の前に見る）。 */
     templateShareDraft: (draftId: string) => call<TemplateShareDraftView>(`/admin/extensions/share-drafts/${encodeURIComponent(draftId)}`),
-    /** 管理者の承認として、出す形を運営へ出す。 */
-    submitTemplateShare: (draftId: string) =>
-      call<{ ok: true; submission: string; title: string }>(`/admin/extensions/share-drafts/${encodeURIComponent(draftId)}/submit`, { method: 'POST', body: JSON.stringify({ approve: true }) }),
+    /** 管理者の承認として、出す形を運営へ出す。`author` は作った人として載せる名前（空なら既定の名前）。 */
+    submitTemplateShare: (draftId: string, author = '') =>
+      call<{ ok: true; submission: string; title: string; author: string }>(`/admin/extensions/share-drafts/${encodeURIComponent(draftId)}/submit`, { method: 'POST', body: JSON.stringify({ approve: true, author }) }),
     /** 出す形の下書きを取りやめる。 */
     cancelTemplateShare: (draftId: string) => call(`/admin/extensions/share-drafts/${encodeURIComponent(draftId)}`, { method: 'DELETE' }),
     installExtension: (id: string, scope: ScopeValue = 'all') =>

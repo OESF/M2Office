@@ -1,6 +1,6 @@
 /**
  * @file 拡張機能を作る業務のツール（`extensions.build`・`extensions.revise`・`extensions.list_own`・`extensions.share`・`extensions.rollback`・
- * `extensions.rename`・`extensions.set_icon`・`extensions.restore`・`extensions.export`・`extensions.share_template`・`extensions.import_url`・`extensions.mail_windows`・`extensions.rename_mail_window`・Chat の窓口・Web のフォーム・外からの呼び出しの道具。仕様書 第50.8節・第50.9節・第50.19.6節・第50.19.10節、ADR-0154、Q-393・Q-416・Q-418）。
+ * `extensions.rename`・`extensions.set_icon`・`extensions.restore`・`extensions.export`・`extensions.share_template`・`extensions.withdraw_community`・`extensions.import_url`・`extensions.mail_windows`・`extensions.rename_mail_window`・Chat の窓口・Web のフォーム・外からの呼び出しの道具。仕様書 第50.8節・第50.9節・第50.19.6節・第50.19.10節、ADR-0154、Q-393・Q-416・Q-418）。
  *
  * 秘書に「機材の貸し出しを管理したい」と頼むと、業務「拡張機能を作る」がこのツールを呼ぶ。
  * 作った拡張機能の道具は、その拡張機能の表の道具と、M2Office が決めた一覧から選んだ道具だけ（第50.19.5節、Q-405）。
@@ -283,20 +283,28 @@ export const extensionsExport: Tool = {
 };
 
 /**
- * 会社で作った拡張機能を、ほかの会社が使うひな形として出す形を作る（第50.19.10節 会社が出す、Q-416）。クラウド版だけ。
+ * 会社で作ったクルーを、コミュニティに出す形を作る（第54.7.3節・第50.19.10節 会社が出す、Q-416・Q-498）。クラウド版だけ。
  *
  * @remarks
  * 危険度: `write-internal`。会社の情報を除いた「出す形」の下書きを会社の中に置くだけで、まだ送らない。
- * 送る（運営へ出す）のは、管理者が管理者ページで中身と除いたものを見て承認したときだけ（社外に出るもの。第9.4.0節）
+ * 送る（運営へ出す）のは、管理者が管理者ページで中身と除いたものを見て承認したときだけ（社外に出るもの。第9.4.0節）。
+ * 運営が受け付けで確かめ、コミュニティに載せるか公式のひな形にするかを決める
  */
 export const extensionsShareTemplate: Tool = {
   name: 'extensions.share_template',
   risk: 'write-internal',
-  activityLabel: 'ひな形として出す形を作っています',
-  helpText: '会社で AI が作ったクルーから、会社の情報を除いた「出す形」を作ります。運営へ出すのは、管理者が中身を見て承認したときだけです',
-  description: 'クルー（extension は ID か名前）から、会社の名前・人・連絡先を除いた、ひな形として出す形を作る。まだ送らない。'
-    + 'title と removed（除いたもの）・changed（直したもの）を短く伝え、[中身を見て出す](path) を添えて、管理者が中身を見て承認すると運営へ届くと伝える。ok が false なら reason を伝える',
-  args: { properties: { extension: { type: 'string', description: 'ひな形として出すクルーの ID か名前' } }, required: ['extension'] },
+  activityLabel: 'コミュニティに出す形を作っています',
+  helpText: '会社で作ったクルーから、会社の情報を除いた「出す形」を作ります。運営へ出すのは、管理者が中身を見て承認したときだけです',
+  description: 'クルー（extension は ID か名前）から、会社の名前・人・連絡先を除いた、コミュニティに出す形を作る。まだ送らない。'
+    + 'title と removed（除いたもの）・changed（直したもの）を短く伝え、[中身を見て出す](path) を添えて、管理者が中身を見て承認すると運営へ届くと伝える。'
+    + 'needsOwnWork が true なら、自分たちで書いたもので公開してよいかを管理者に聞き、そうなら own_work を true にして呼び直す。ok が false なら reason を伝える',
+  args: {
+    properties: {
+      extension: { type: 'string', description: 'コミュニティに出すクルーの ID か名前' },
+      own_work: { type: 'boolean', description: 'ファイルから取り込んだクルーを、管理者が「自分たちで書いたもので、公開してよい」と答えたとき true' },
+    },
+    required: ['extension'],
+  },
   async invoke(args, ctx) {
     const b = ctx.extensionBuilder;
     if (!b) return UNAVAILABLE;
@@ -304,7 +312,35 @@ export const extensionsShareTemplate: Tool = {
     const { hit, own } = await pick(b, ctx, who, str(args['extension']));
     if (!hit) return { ok: false, reason: 'クルーが見つかりません', choices: own.map((e) => e.name) };
     await ctx.progress?.('会社の情報を除いています');
-    return b.builder.prepareShare(ctx.tenantId, who, hit.id, b.llm);
+    return b.builder.prepareShare(ctx.tenantId, who, hit.id, b.llm, { ownWork: args['own_work'] === true });
+  },
+};
+
+/**
+ * コミュニティに載せたクルーの取り下げを、運営に頼む（第54.7.3節「取り下げ」、Q-498）。クラウド版だけ。管理者だけ。
+ *
+ * @remarks
+ * 危険度: `external-send`（運営へ頼みを出す。承認を通る）。会社のクルーは変わらない。
+ * 運営が目録から下げると、入れている会社では使えなくなり、管理者に理由が届く
+ */
+export const extensionsWithdrawCommunity: Tool = {
+  name: 'extensions.withdraw_community',
+  risk: 'external-send',
+  activityLabel: 'コミュニティからの取り下げを頼んでいます',
+  helpText: 'コミュニティに載せたクルーの取り下げを、運営に頼みます（管理者だけ。会社のクルーは変わりません）',
+  description: 'コミュニティに載せたクルー（crew は ID か名前）の取り下げを、reason（理由）を添えて運営に頼む。理由は入れている会社の管理者にも届く。'
+    + '運営が決めたら知らせが届くと伝える。ok が false なら reason を伝える',
+  args: {
+    properties: {
+      crew: { type: 'string', description: '取り下げるクルーの ID か名前' },
+      reason: { type: 'string', description: '取り下げる理由' },
+    },
+    required: ['crew', 'reason'],
+  },
+  async invoke(args, ctx) {
+    const b = ctx.extensionBuilder;
+    if (!b) return UNAVAILABLE;
+    return b.builder.withdrawShare(ctx.tenantId, await b.actor(), str(args['crew']), str(args['reason']));
   },
 };
 
@@ -778,16 +814,16 @@ export interface CommunityToolContext {
 /**
  * コミュニティの配布元で拡張機能を探す。入れるのは管理者ページ（作った人・ライセンス・使う道具を見て同意する）。
  *
- * @remarks 危険度: `read`。GitHub の目録を読むだけで、会社のことは何も送らない。運営が中身を確かめていない（未審査の）ものを並べる
+ * @remarks 危険度: `read`。GitHub の目録を読むだけで、会社のことは何も送らない。運営は載せる前に読むが、動きは保証しない（第54.7.3節）
  */
 export const extensionsSearchCommunity: Tool = {
   name: 'extensions.search_community',
   risk: 'read',
   activityLabel: 'コミュニティのクルーを探しています',
-  helpText: 'コミュニティの配布元（誰でも出せる、運営が中身を確かめていないクルー）で探します',
+  helpText: 'コミュニティの配布元（誰でも出せて、運営が読んでから載せたクルー）で探します',
   description: 'query（探す言葉。短い言葉を空白で区切る。空なら新しいものから）に合う、コミュニティのクルーを返す。items は name・description・author・license・version・'
     + 'installed（入れている版。無ければ null）・newer（新しい版がある）・path（管理者ページの行）。'
-    + 'コミュニティのものは運営が中身を確かめていない（未審査）ことを一言添え、入れるときは管理者が [管理者ページで見る](path) から、作った人・ライセンス・使う道具を見て入れると伝える。自分では入れない。'
+    + 'コミュニティのものは運営が読んでから載せたが、動きは保証しないことを一言添え、入れるときは管理者が [管理者ページで見る](path) から、作った人・ライセンス・使う道具を見て入れると伝える。自分では入れない。'
     + 'enabled が false なら、この M2Office ではコミュニティの配布元を使っていないと伝える。会社で作りたいものなら、クルーを作る頼みもできると添える',
   args: { properties: { query: { type: 'string', description: '探す言葉（例: 来客 受付）' } } },
   async invoke(args, ctx) {
@@ -810,7 +846,7 @@ export const extensionsSearchCommunity: Tool = {
 /** 拡張機能を作る業務のツール。 */
 export const EXTENSION_BUILDER_TOOLS: Tool[] = [
   extensionsBuild, extensionsRevise, extensionsListOwn, extensionsShare, extensionsRollback, extensionsRename, extensionsSetIcon, extensionsRestore,
-  extensionsExport, extensionsShareTemplate, extensionsImportUrl, extensionsMailWindows, extensionsRenameMailWindow,
+  extensionsExport, extensionsShareTemplate, extensionsWithdrawCommunity, extensionsImportUrl, extensionsMailWindows, extensionsRenameMailWindow,
   extensionsChatWindows, extensionsBindChatWindow, extensionsUnbindChatWindow,
   extensionsFormWindows, extensionsPublishForm, extensionsStopForm, extensionsRenewFormKey,
   extensionsCallWindows, extensionsCreateCallUrl, extensionsRenewCallUrl, extensionsStopCallUrl,

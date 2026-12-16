@@ -74,6 +74,12 @@ const quoted = (v: string) => JSON.stringify(v);
  */
 export function editSkillFrontmatter(text: string, edit: {
   name?: string; version?: string; id?: string; copiedFrom?: string; adaptedFrom?: string; tools?: string[]; forceTools?: boolean;
+  /** 作った人（`metadata.author`。コミュニティに出すときに承認の画面で入れた名前。第54.7.3節） */
+  author?: string;
+  /** アイコンの名前（`metadata.m2office-icon`。第54.8.3節） */
+  icon?: string;
+  /** ライセンス（`license`。コミュニティに出すときは Apache-2.0。第54.7.3節） */
+  license?: string;
 }): string {
   const { lines, body } = split(text);
   if (edit.name !== undefined) setTop(lines, 'name', edit.name);
@@ -83,6 +89,9 @@ export function editSkillFrontmatter(text: string, edit: {
   if (edit.copiedFrom !== undefined) setMeta(lines, 'm2office-copied-from', quoted(edit.copiedFrom));
   // 一般のスキルを当て直した印（`{元の名前}@{元の版か指紋}`。第50.19.10節、Q-418）
   if (edit.adaptedFrom !== undefined) setMeta(lines, 'm2office-adapted-from', quoted(edit.adaptedFrom));
+  if (edit.author !== undefined) setMeta(lines, 'author', quoted(edit.author));
+  if (edit.icon !== undefined) setMeta(lines, 'm2office-icon', edit.icon);
+  if (edit.license !== undefined) setTop(lines, 'license', edit.license);
   return join(lines, body);
 }
 

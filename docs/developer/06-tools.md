@@ -60,7 +60,7 @@
 | `extensions.form_windows` | read | — | 会社の Web のフォーム（クルーが持つ、サイトに貼るフォーム）と公開の状態を見ます |
 | `extensions.list_own` | read | — | あなたが直せる、作ったクルー・自社のクルーと版を見ます |
 | `extensions.mail_windows` | read | — | 会社のメールの窓口（seikyu@ など、メールを送ると業務が動くアドレス）を見ます |
-| `extensions.search_community` | read | — | コミュニティの配布元（誰でも出せる、運営が中身を確かめていないクルー）で探します |
+| `extensions.search_community` | read | — | コミュニティの配布元（誰でも出せて、運営が読んでから載せたクルー）で探します |
 | `extensions.settings` | read | — | クルーの会社ごとの設定（担当の人・知らせるグループ・フォルダなど）と、まだ入っていない項目を見ます |
 | `file.compare` | read | — | 前の版と新しい版の文書を条項ごとに比べ、変わったところを挙げます |
 | `file.read_text` | read | — | 渡されたファイル（PDF・Word・Excel・CSV・画像・録音）から文字を読み取ります。録音は文字に起こします |
@@ -184,7 +184,7 @@
 | `extensions.set_icon` | write-internal | — | 入れたクルーのアイコンを変えます（管理者だけ。働きは変わりません） |
 | `extensions.set_settings` | write-internal | — | クルーの会社ごとの設定を入れる・直します（管理者と、そのクルーを入れた人） |
 | `extensions.share` | write-internal | — | 作ったクルーを、会社の全員が使えるようにします（管理者だけ） |
-| `extensions.share_template` | write-internal | — | 会社で AI が作ったクルーから、会社の情報を除いた「出す形」を作ります。運営へ出すのは、管理者が中身を見て承認したときだけです |
+| `extensions.share_template` | write-internal | — | 会社で作ったクルーから、会社の情報を除いた「出す形」を作ります。運営へ出すのは、管理者が中身を見て承認したときだけです |
 | `extensions.stop_call_url` | write-internal | — | 外からの呼び出しの URL を消して止めます（管理者だけ） |
 | `extensions.stop_form` | write-internal | — | 公開している Web のフォームを止めます（管理者だけ） |
 | `extensions.unbind_chat_window` | write-internal | — | Chat の窓口の、スペースへの結びつけを外します（管理者だけ） |
@@ -242,6 +242,7 @@
 | `deliveries.send` | external-send | — | 外部のアプリから届いた配信の依頼を、承認の後に会社の窓口のアカウントから送ります |
 | `drive.share` | external-send | `drive.file`（機密でない） | M2Office で作ったファイルを、指定した人と共有します。社外の人との共有は、承認のあとに行います。リンクで誰にでも公開することはしません |
 | `extensions.publish_form` | external-send | — | クルーの Web のフォームを、承認のあとに公開します（管理者だけ）。止めたフォームの再開もこれです |
+| `extensions.withdraw_community` | external-send | — | コミュニティに載せたクルーの取り下げを、運営に頼みます（管理者だけ。会社のクルーは変わりません） |
 | `gmail.send` | external-send | `gmail.send`（機密） | メールを送ります。必ず承認のあとに行います |
 | `inquiries.reply_send` | external-send | — | 承認された問い合わせの返事を、会社の窓口のアカウントから送ります |
 | `mail.bulk_send` | external-send | `gmail.send`（機密） | 承認されたまとめてのメールを、あなたの Gmail から 1 人に 1 通ずつ送ります |
@@ -419,7 +420,7 @@
 | `extensions.set_icon` | `crew`（必須）: アイコンを変えるクルー（いまの名前・元の名前・ID）、`icon`（必須）: 線のアイコンの名前。空ならクルーのファイルのアイコンに戻す |
 | `extensions.set_settings` | `extension`（必須）: 設定するクルーの名前、`values`（必須）: 項目の名前か key → 値（文字か数） |
 | `extensions.share` | `extension`（必須）: クルーの ID か名前、`to`（必須）: 使える人（all・me） |
-| `extensions.share_template` | `extension`（必須）: ひな形として出すクルーの ID か名前 |
+| `extensions.share_template` | `extension`（必須）: コミュニティに出すクルーの ID か名前、`own_work`: ファイルから取り込んだクルーを、管理者が「自分たちで書いたもので、公開してよい」と答えたとき true |
 | `extensions.stop_call_url` | `window`（必須）: 止める入口（入口の名前かクルーの名前） |
 | `extensions.stop_form` | `window`（必須）: 止めるフォーム（フォームの名前かクルーの名前） |
 | `extensions.unbind_chat_window` | `window`（必須）: 外す窓口（窓口の名前かクルーの名前） |
@@ -477,6 +478,7 @@
 | `deliveries.send` | `deliveryId`（必須）: 配信の ID |
 | `drive.share` | `fileId`（必須）: ファイルの ID、`emails`（必須）: 共有する相手のメールアドレス、`role`: 役割（reader・commenter・writer） |
 | `extensions.publish_form` | `window`（必須）: 公開するフォーム（フォームの名前かクルーの名前） |
+| `extensions.withdraw_community` | `crew`（必須）: 取り下げるクルーの ID か名前、`reason`（必須）: 取り下げる理由 |
 | `gmail.send` | `to`（必須）: 宛先のメールアドレス、`cc`: CC（任意）、`subject`（必須）: 件名、`body`（必須）: 本文、`replyTo`: 返信するメールの ID（任意）、`attachments`: 添えるファイルの ID（この実行で作ったものか、依頼した本人のもの。5 つ・合わせて 10 MB まで） |
 | `inquiries.reply_send` | `replyId`（必須）: 返事の ID（inquiries.reply_draft の結果の replyId） |
 | `mail.bulk_send` | `bulkMailId`（必須）: まとめてのメールの ID |

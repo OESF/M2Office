@@ -9,7 +9,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_TENANT_SETTINGS, type InstalledExtension } from '@m2office/shared';
+import { DEFAULT_TENANT_SETTINGS, guessCrewIcon, type InstalledExtension } from '@m2office/shared';
 import {
   ExtensionHub, OFFICIAL_AGENTS, consentSnapshot, draftToFiles, loadExtensionFiles, parseIconPicks, type ExtensionDraft, type Repository,
 } from '../src/index.js';
@@ -70,11 +70,19 @@ test('AI が選ぶ: アイコンの無いクルーにだけ付け、選べない
   assert.equal(s.installedRecords[0]!.iconName, 'box');
 });
 
-test('AI が選ぶ: 一覧に無い名前や読めない答えでは付けない', async () => {
-  const { s, id } = await made();
-  assert.equal(await s.builder.pickIcons('t1', fakeLlm([JSON.stringify({ [id]: 'rocket' })])), 0);
-  assert.equal(await s.builder.pickIcons('t1', fakeLlm(['わかりません'])), 0);
-  assert.equal(s.installedRecords[0]!.iconName, undefined);
+test('AI が選ぶ: 一覧に無い名前や読めない答え、推論が使えない会社では、名前と説明から決まりで選ぶ', async () => {
+  for (const llm of [fakeLlm([JSON.stringify({ x: 'rocket' })]), fakeLlm(['わかりません']), null]) {
+    const { s } = await made();
+    assert.equal(await s.builder.pickIcons('t1', llm), 1);
+    assert.equal(s.installedRecords[0]!.iconName, 'box', '「機材の貸し出し」は備品の箱');
+  }
+});
+
+test('決まりで選ぶ: 名前の言葉を重く見て、合うものが無ければ見本のアイコン', () => {
+  assert.equal(guessCrewIcon('部品の在庫'), 'inventory');
+  assert.equal(guessCrewIcon('法律事務所の案件と期日'), 'scale');
+  assert.equal(guessCrewIcon('問い合わせの窓口係', 'メールで届いた問い合わせに答える'), 'mail');
+  assert.equal(guessCrewIcon('ふしぎな係'), 'sample');
 });
 
 test('AI の答えを読む: JSON の前後の文を許し、文字列でない値は捨てる', () => {

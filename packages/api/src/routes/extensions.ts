@@ -3,7 +3,7 @@
  *
  * M4（仕様書 第50.19.10節）: 公式のひな形の一覧と写す（`GET /templates`・`POST /templates/{ID}/copy`）、
  * GitHub の公開のスキルのフォルダからの取り込み（`POST /import-url`）と当て直し、
- * ひな形として出す形を作る（`POST /{ID}/share-template`）・見る（`GET /share-drafts/{ID}`）・承認して出す（`POST /share-drafts/{ID}/submit`）・取りやめる（`DELETE /share-drafts/{ID}`）。
+ * コミュニティに出す形を作る（`POST /{ID}/share-template`）・見る（`GET /share-drafts/{ID}`）・承認して出す（`POST /share-drafts/{ID}/submit`）・取りやめる（`DELETE /share-drafts/{ID}`）。
  *
  * 導入の前に必要な権限を構成要素ごとに平易な言葉で示し、管理者の同意を得て、同意した権限を記録する（不変則 I-8）。
  * スイッチの切り替えに同意のやり直しは要らない。ただし権限が増えた版では再同意を求める。
@@ -127,7 +127,7 @@ export function extensionsRoute(deps: AppDeps) {
       renamable: e.installed !== null && e.origin !== 'builtin',
       editable: e.origin === 'private' && !e.community,
       // クルーの出どころの印（仕様書 第12.1.2節）。運営が組み込んだ拡張機能は印を出さない
-      originText: e.origin === 'official' ? '公式' : e.origin === 'builtin' ? '' : e.community ? 'コミュニティ（未審査）' : '自社',
+      originText: e.origin === 'official' ? '公式' : e.origin === 'builtin' ? '' : e.community ? 'コミュニティ' : '自社',
       // コミュニティの配布元から入れたもの（第54.7.2節）。目録の新しい版は「配布元から追加」の一覧で見る
       ...(e.community ? { community: { id: e.community.id, version: e.community.version, author: e.community.author, license: e.community.license, commit: e.community.commit } } : {}),
       installed: e.installed ? { version: e.installed.version, installedAt: e.installed.installedAt } : null,
@@ -1134,7 +1134,7 @@ export function extensionsRoute(deps: AppDeps) {
   }
 
   /**
-   * コミュニティの配布元の目録（第54.7.2節）。入れている版と、新しい版があるかを添える。運営が中身を確かめていない（未審査）。
+   * コミュニティの配布元の目録（第54.7.2節）。入れている版と、新しい版があるかを添える。運営は載せる前に読むが、動きは保証しない（第54.7.3節）。
    */
   app.get('/community', async (c) => {
     const { tenant } = c.get('ctx');
@@ -1145,7 +1145,7 @@ export function extensionsRoute(deps: AppDeps) {
     return c.json({
       enabled: true, url: deps.communityCatalog.url,
       items: r.catalog.entries.map((e) => ({
-        id: e.id, name: e.name, description: e.description, author: e.author, license: e.license, version: e.version,
+        id: e.id, name: e.name, description: e.description, author: e.author, license: e.license, version: e.version, iconName: e.icon ?? null,
         installed: installed.get(e.id) ?? null, newer: installed.has(e.id) && installed.get(e.id) !== e.version,
       })),
     });
@@ -1185,16 +1185,18 @@ export function extensionsRoute(deps: AppDeps) {
   });
 
   /**
-   * ひな形として出す形を作る（第50.19.10節 会社が出す 1〜2、Q-416）。クラウド版だけ。まだ送らない。
+   * コミュニティに出す形を作る（第54.7.3節・第50.19.10節 会社が出す 1〜2、Q-416・Q-498）。クラウド版だけ。まだ送らない。
    *
-   * @remarks 送るのは、管理者が中身と除いたものを見て `POST /share-drafts/{ID}/submit` で承認したときだけ
+   * @remarks 本文の `ownWork: true` は、ファイルから取り込んだクルーを管理者が「自分たちで書いたもので、公開してよい」と確かめたこと。
+   * 送るのは、管理者が中身と除いたものを見て `POST /share-drafts/{ID}/submit` で承認したときだけ
    */
   app.post('/:id/share-template', async (c) => {
     const { tenant, user } = c.get('ctx');
+    const body = await c.req.json<{ ownWork?: unknown }>().catch(() => ({} as { ownWork?: unknown }));
     const llm = await deps.ai.llmFor(tenant.id).catch(() => undefined);
     if (!llm) return c.json({ error: 'AI が使えないので、出す形を作れません' }, 409);
-    const r = await deps.extensionBuilder.prepareShare(tenant.id, { userId: user.id, admin: true }, c.req.param('id'), llm);
-    return r.ok ? c.json(r) : c.json({ error: r.reason, problems: r.problems }, 400);
+    const r = await deps.extensionBuilder.prepareShare(tenant.id, { userId: user.id, admin: true }, c.req.param('id'), llm, { ownWork: body.ownWork === true });
+    return r.ok ? c.json(r) : c.json({ error: r.reason, problems: r.problems, needsOwnWork: r.needsOwnWork ?? false }, 400);
   });
 
   /** 出す形の下書き（承認する前に見る）。 */
@@ -1211,9 +1213,11 @@ export function extensionsRoute(deps: AppDeps) {
    */
   app.post('/share-drafts/:id/submit', async (c) => {
     const { tenant, user } = c.get('ctx');
-    const body = await c.req.json<{ approve?: unknown }>().catch(() => ({} as { approve?: unknown }));
+    const body = await c.req.json<{ approve?: unknown; author?: unknown }>().catch(() => ({} as { approve?: unknown; author?: unknown }));
     if (body.approve !== true) return c.json({ error: '中身と除いたものを確かめて、承認してから出してください' }, 400);
-    const r = await deps.extensionBuilder.submitShare(tenant.id, { userId: user.id, admin: true }, c.req.param('id'));
+    const r = await deps.extensionBuilder.submitShare(tenant.id, { userId: user.id, admin: true }, c.req.param('id'), {
+      ...(typeof body.author === 'string' ? { author: body.author } : {}),
+    });
     return r.ok ? c.json(r) : c.json({ error: r.reason }, 400);
   });
 

@@ -13,7 +13,7 @@ import { NavItem, SideNavLayout, ThemeToggle, type IconName } from './nav.js';
 import { useTheme, type ThemeChoice } from './theme.js';
 import {
   opsApi, OpsApiError, setOpsSignedOutHandler, TENANTS_CSV_URL, type OpsSignupSettingsView, type OperatorProfileView, type OpsAiSettingsView, type TaxRateRow, type OperatorRole, type OperatorView, type OpsAuditRow, type OpsMe,
-  type CloudBackupViewRow, type EdgeStatusViewRow, type IncidentRow, type ProxyGrantRow, type ServerStatusView, type StatusRequestRow, type TenantDetailView, type TenantRow,
+  type CloudBackupViewRow, type EdgeStatusViewRow, type IncidentRow, type ProxyGrantRow, type ServerStatusView, type StatusRequestRow, type TenantDetailView, type TenantRow, type OpsTemplateSubmission,
 } from './ops-api.js';
 import { BackButton } from './back-button.js';
 import { RuntimeCard } from './runtime-card.js';
@@ -151,8 +151,8 @@ const PAGES: { id: OpsPage; label: string; icon: IconName }[] = [
   { id: 'law', label: '法令の表', icon: 'doc' },
   // 秘書の学びのベータテスト（第11.13.7節）。本人が共有を頼んだ人の週ごとの数だけ
   { id: 'learning', label: '秘書の学び', icon: 'agent' },
-  // 会社が出したひな形の受け付けと、会社をまたいだ数（第50.19.10節）
-  { id: 'templates', label: 'ひな形', icon: 'extensions' },
+  // 会社が出したクルーの受け付けと、会社をまたいだ数（第54.7.3節・第50.19.10節）
+  { id: 'templates', label: '出されたクルー', icon: 'extensions' },
   // 拡張機能が使えなかった道具・足りなかった道具の数（第54.4.8節）。次に作る道具を決める材料
   { id: 'tool-gaps', label: '道具の足りなさ', icon: 'connectors' },
   { id: 'settings', label: '設定', icon: 'settings' },
@@ -678,55 +678,81 @@ function ToolGaps() {
 }
 
 /**
- * ひな形（仕様書 第50.19.10節、Q-416・Q-417）。会社が出したひな形の受け付けと、会社をまたいだ数。
+ * 出されたクルー（仕様書 第54.7.3節・第50.19.10節、Q-416・Q-417・Q-498）。会社が出したクルーの受け付けと、会社をまたいだ数。
  *
- * @remarks 出した会社の名前は出さない。届いたものはファイルで受け取って確かめ、受けるならリポジトリの `extensions/templates/` に置く。
+ * @remarks 出した会社の名前は出さない。確かめ待ちのものには、形の確かめ・インジェクションの印・会社の側の AI の点検を並べる。
+ * コミュニティに載せるときは、ファイルで受け取り `npm run crews:add` で置いて push する。公式のひな形にするときは `extensions/templates/` に置く。
  * 受ける・断るは運営管理者だけ。断るときの理由は、出した会社の管理者に届く
  */
 function Templates({ me }: { me: OpsMe }) {
   const [data, setData] = useState<Awaited<ReturnType<typeof opsApi.templates>> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reasons, setReasons] = useState<Record<string, string>>({});
+  const [names, setNames] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const load = () => opsApi.templates().then(setData).catch((e) => setError(errText(e, '読み込めませんでした')));
   useEffect(() => { void load(); }, []);
-  const decide = (id: string, decision: 'accepted' | 'rejected') => {
+  const decide = (id: string, decision: 'accepted' | 'rejected', destination: 'community' | 'template' | null = null) => {
     setBusy(true);
     setError(null);
-    opsApi.decideTemplate(id, decision, reasons[id] ?? '').then(load).catch((e) => setError(errText(e, '決められませんでした'))).finally(() => setBusy(false));
+    opsApi.decideTemplate(id, decision, reasons[id] ?? '', destination, names[id] ?? '').then(load).catch((e) => setError(errText(e, '決められませんでした'))).finally(() => setBusy(false));
   };
   const pct = (n: number, d: number) => (d > 0 ? `${Math.round((n / d) * 1000) / 10}%` : '—');
   const s = data?.stats;
+  const stateText = (t: OpsTemplateSubmission) => t.state === 'pending' ? '確かめ待ち'
+    : t.kind === 'withdraw' ? (t.state === 'accepted' ? '下げた' : '下げなかった')
+      : t.state === 'rejected' ? '断った' : t.destination === 'community' ? `コミュニティに載せた（${t.publishedName ?? t.name}）` : '公式のひな形にした';
   return (
     <>
-      <OpsTitle title="ひな形" help={{ chapter: '20-templates', text: '会社が出したひな形を確かめ、ひな形がどれだけ使われているかを数で見ます。' }} />
+      <OpsTitle title="出されたクルー" help={{ chapter: '20-templates', text: '会社が出したクルーを確かめてコミュニティに載せ、ひな形がどれだけ使われているかを数で見ます。' }} />
       {error && <p className="error">{error}</p>}
       {!data && !error && <p className="muted">読み込んでいます…</p>}
       {data && (
         <>
-          <OpsSubTitle title="受け付け" help={{ chapter: '20-templates', text: '会社の管理者が承認して出したひな形です。確かめて、受けるか断るかを決めます。' }} />
+          <OpsSubTitle title="受け付け" help={{ chapter: '20-templates', text: '会社の管理者が承認して出したクルーと、載せたものの取り下げの頼みです。読んで、載せるか断るかを決めます。' }} />
           {data.items.length === 0 && <p className="muted">届いたものはありません</p>}
           {data.items.map((t) => (
             <div className="card" key={t.id}>
               <div className="row wrap">
-                <strong>{t.title}</strong> <span className="muted small">template.{t.name}</span>
-                <span className={t.state === 'pending' ? 'badge warn' : 'badge'}>{t.state === 'pending' ? '確かめ待ち' : t.state === 'accepted' ? '受けた' : '断った'}</span>
+                <strong>{t.title}</strong> <span className="muted small">{t.crewId ?? t.name}</span>
+                {t.kind === 'withdraw' && <span className="badge warn">取り下げの頼み</span>}
+                <span className={t.state === 'pending' ? 'badge warn' : 'badge'}>{stateText(t)}</span>
                 <span className="muted small">{t.submittedAt.slice(0, 10)}</span>
               </div>
-              {t.summary && <p className="small">{t.summary}</p>}
-              {t.removed.length > 0 && <p className="small muted">会社の側で除いたもの: {t.removed.join('・')}</p>}
-              {t.changed.length > 0 && <p className="small muted">直したもの: {t.changed.join('・')}</p>}
-              <p className="small muted">ファイル: {t.files.join('・')}</p>
+              {t.kind === 'withdraw' ? <p className="small">理由: {t.summary}</p> : t.summary && <p className="small">{t.summary}</p>}
+              {t.kind === 'submit' && (
+                <>
+                  <p className="small muted">作った人: {t.author ?? '（既定の名前）'}</p>
+                  {(t.problems ?? []).length > 0 && <div className="error small">載せられない問題: <ul>{t.problems!.map((p) => <li key={p}>{p}</li>)}</ul></div>}
+                  {(t.flags ?? []).length > 0 && <div className="warn-msg small">インジェクションの印（読んで確かめる）: <ul>{t.flags!.map((f) => <li key={f}>{f}</li>)}</ul></div>}
+                  {t.review.length > 0 && <div className="warn-msg small">AI の点検で気になったこと: <ul>{t.review.map((r) => <li key={r}>{r}</li>)}</ul></div>}
+                  {t.removed.length > 0 && <p className="small muted">会社の側で除いたもの: {t.removed.join('・')}</p>}
+                  {t.changed.length > 0 && <p className="small muted">直したもの: {t.changed.join('・')}</p>}
+                  <p className="small muted">ファイル: {t.files.join('・')}</p>
+                </>
+              )}
               <div className="row wrap">
-                <a className="btn ghost small" href={`/v1/ops/templates/${encodeURIComponent(t.id)}/download`} download>ファイルで受け取る</a>
+                {t.kind === 'submit' && <a className="btn ghost small" href={`/v1/ops/templates/${encodeURIComponent(t.id)}/download`} download>ファイルで受け取る</a>}
+                {t.state === 'pending' && me.can['template.manage'] && t.kind === 'submit' && (
+                  <>
+                    <input
+                      value={names[t.id] ?? ''} onChange={(e) => setNames({ ...names, [t.id]: e.target.value })}
+                      placeholder={t.name} aria-label="置く名前" style={{ width: '12em' }}
+                    />
+                    <button className="btn small" disabled={busy || (t.problems ?? []).length > 0} onClick={() => decide(t.id, 'accepted', 'community')}>コミュニティに載せる</button>
+                    <button className="btn ghost small" disabled={busy || (t.problems ?? []).length > 0} onClick={() => decide(t.id, 'accepted', 'template')}>公式のひな形にする</button>
+                  </>
+                )}
+                {t.state === 'pending' && me.can['template.manage'] && t.kind === 'withdraw' && (
+                  <button className="btn small" disabled={busy} onClick={() => decide(t.id, 'accepted')}>下げる</button>
+                )}
                 {t.state === 'pending' && me.can['template.manage'] && (
                   <>
-                    <button className="btn small" disabled={busy} onClick={() => decide(t.id, 'accepted')}>受ける</button>
                     <input
                       value={reasons[t.id] ?? ''} onChange={(e) => setReasons({ ...reasons, [t.id]: e.target.value })}
                       placeholder="断る理由（出した会社に届きます）" aria-label="断る理由" style={{ flex: 1, minWidth: '14em' }}
                     />
-                    <button className="btn ghost small" disabled={busy || !(reasons[t.id] ?? '').trim()} onClick={() => decide(t.id, 'rejected')}>断る</button>
+                    <button className="btn ghost small" disabled={busy || !(reasons[t.id] ?? '').trim()} onClick={() => decide(t.id, 'rejected')}>{t.kind === 'withdraw' ? '下げない' : '断る'}</button>
                   </>
                 )}
                 {t.state === 'rejected' && t.reason && <span className="small muted">理由: {t.reason}</span>}

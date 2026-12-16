@@ -534,7 +534,7 @@ export function buildDeps(): AppDeps {
     ...(geocoderFromUrl(process.env['GEOCODER_URL']) ? { geocoder: geocoderFromUrl(process.env['GEOCODER_URL'])! } : {}),
   });
   const extensionVersions = new PostgresExtensionVersionStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office');
-  // 拡張機能を作る（第50.8節）。業務「拡張機能を作る」が使う。ひな形として出す形の下書きと受け付けへの口（第50.19.10節。クラウド版だけ）
+  // 拡張機能を作る（第50.8節）。業務「拡張機能を作る」が使う。コミュニティに出す形の下書きと受け付けへの口（第54.7.3節・第50.19.10節。クラウド版だけ）
   const extensionBuilder = new ExtensionBuilder({
     hub, repo, records: extensionRecords, versions: extensionVersions, usage: extensionUsage, deployment: deploymentFromEnv(process.env),
     shares: new PostgresTemplateShareStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),

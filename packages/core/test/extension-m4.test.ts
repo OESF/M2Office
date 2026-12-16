@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
-  adaptSignals, leftoverProblems, licenseAllowsAdaptation, loadExtensionFiles, loadTemplates, parseGithubFolderUrl, parseSkill, parseTemplatePick,
+  adaptSignals, decodeFiles, leftoverProblems, licenseAllowsAdaptation, loadExtensionFiles, loadTemplates, parseGithubFolderUrl, parseSkill, parseTemplatePick,
   ExtensionHub, readExtensionDir, templateSummaries, templateUpdate, type ExtensionFiles, type ExtensionPackage,
 } from '../src/index.js';
 import { isCrewIcon } from '@m2office/shared';
@@ -176,7 +176,7 @@ test('会社の情報が残っていれば機械でも見つける（*.example �
   assert.ok(!p.some((x) => x.includes('ひかり工房') || x.includes('hikari.test')));
 });
 
-test('ひな形として出す: AI が会社の情報を除き、管理者が承認したときだけ運営の受け付けに置く', async () => {
+test('コミュニティに出す: AI が会社の情報を除いて点検し、管理者が承認したときだけ運営の受け付けに置く', async () => {
   const t = setup();
   const built = await t.builder.build('t1', ADMIN, '機材の貸し出しを管理したい', fakeLlm([JSON.stringify({ ...DRAFT, help: 'ひかり工房の機材の台帳です。' })]));
   assert.ok(built.ok);
@@ -185,25 +185,34 @@ test('ひな形として出す: AI が会社の情報を除き、管理者が承
   // 1 回目の答えに会社の名前が残っていれば、直させる
   const dirty = { ...DRAFT, help: 'ひかり工房の機材の台帳です。', removed: [] };
   const clean = { ...DRAFT, help: '会社の機材の台帳です。', removed: ['会社の名前を「会社」に置き換えた'], changed: ['頼み方の例の人を一般の例に直した'], examples: ['プロジェクターを貸した'] };
-  const llm = fakeLlm([JSON.stringify(dirty), JSON.stringify(clean)]);
+  const llm = fakeLlm([JSON.stringify(dirty), JSON.stringify(clean), JSON.stringify({ concerns: ['HELP.md に外の URL があります'] })]);
   const r = await t.builder.prepareShare('t1', ADMIN, built.extensionId, llm);
   assert.ok(r.ok, JSON.stringify(r));
-  assert.equal(llm.calls, 2);
+  assert.equal(llm.calls, 3, '除く推論 2 回と、インジェクションの点検 1 回');
   assert.deepEqual(r.removed, ['会社の名前を「会社」に置き換えた']);
+  assert.deepEqual(r.review, ['HELP.md に外の URL があります']);
   assert.equal(t.shares.submitted.length, 0, '承認の前は送らない');
   const draft = await t.builder.shareDraft('t1', ADMIN, r.draftId);
   assert.ok(draft);
-  assert.match(draft.skill, /m2office-id: template\.equipment-lending/);
-  assert.match(draft.skill, /author: "M2Office のひな形"/);
+  assert.match(draft.skill, /m2office-id: community\.equipment-lending/);
+  assert.match(draft.skill, /author: "M2Office の利用者"/);
   assert.doesNotMatch(draft.help, /ひかり工房/);
-  const sent = await t.builder.submitShare('t1', ADMIN, r.draftId);
+  assert.equal(draft.ownWork, false);
+  // 作った人の名前は承認の画面で入れたものを載せる
+  const sent = await t.builder.submitShare('t1', ADMIN, r.draftId, { author: '  機材 <係> ' });
   assert.ok(sent.ok);
+  assert.equal(sent.author, '機材 係');
   assert.equal(t.shares.submitted.length, 1);
+  assert.equal(t.shares.submitted[0]!.author, '機材 係');
+  const sentRole = new TextDecoder().decode(decodeFiles(t.shares.submitted[0]!.files).get('ROLE.md'));
+  assert.match(sentRole, /author: "機材 係"/);
+  assert.match(sentRole, /^license: Apache-2.0$/m, '承認の画面に出したライセンスで載る');
+  assert.deepEqual(t.shares.submitted[0]!.review, ['HELP.md に外の URL があります']);
   assert.equal(t.shares.drafts.length, 0);
   assert.ok(t.audits.includes('extension.share_template'));
 });
 
-test('ひな形として出せないもの: ローカルの形・AI が作っていないもの', async () => {
+test('コミュニティに出す: ローカルの形は断り、ファイルから取り込んだものは「自分たちで書いた」と確かめてから出す', async () => {
   const onsite = setup([], { deployment: 'onsite' });
   const built = await onsite.builder.build('t1', ADMIN, '機材の貸し出しを管理したい', fakeLlm([JSON.stringify(DRAFT)]));
   assert.ok(built.ok);
@@ -217,7 +226,36 @@ test('ひな形として出せないもの: ローカルの形・AI が作って
   assert.ok(imported.ok);
   const r2 = await t.builder.prepareShare('t1', ADMIN, imported.extensionId, fakeLlm([]));
   assert.equal(r2.ok, false);
-  assert.match(r2.ok ? '' : r2.reason, /AI が作ったクルーだけ/);
+  assert.equal(r2.ok ? false : r2.needsOwnWork, true);
+  const own = await t.builder.prepareShare('t1', ADMIN, imported.extensionId, fakeLlm([JSON.stringify({ concerns: [] })]), { ownWork: true });
+  assert.ok(own.ok, JSON.stringify(own));
+  assert.deepEqual(own.review, []);
+  const d = await t.builder.shareDraft('t1', ADMIN, own.draftId);
+  assert.equal(d?.ownWork, true);
+
+  // 会社の情報が残っていれば、書き直さずに断る（「編集」で直してもらう）
+  const leaky = '---\nname: notes2\ndescription: メモを書く\n---\n# メモ\n\nひかり工房のメモを書く。';
+  const imported2 = await t.builder.importPackage('t1', ADMIN, new Map([['SKILL.md', enc(leaky)]]), leaky.length, { kind: 'file' });
+  assert.ok(imported2.ok);
+  const r3 = await t.builder.prepareShare('t1', ADMIN, imported2.extensionId, fakeLlm([]), { ownWork: true });
+  assert.equal(r3.ok, false);
+  assert.ok(!r3.ok && r3.problems?.some((x) => x.includes('会社の名前')));
+});
+
+test('コミュニティから下げる: 載せたものだけを、理由を添えて運営に頼む', async () => {
+  const t = setup();
+  const built = await t.builder.build('t1', ADMIN, '機材の貸し出しを管理したい', fakeLlm([JSON.stringify(DRAFT)]));
+  assert.ok(built.ok);
+  assert.equal((await t.builder.withdrawShare('t1', SATO, '機材の貸し出し', '古くなった')).ok, false, '管理者だけ');
+  assert.equal((await t.builder.withdrawShare('t1', ADMIN, '機材の貸し出し', ' ')).ok, false, '理由が要る');
+  const no = await t.builder.withdrawShare('t1', ADMIN, '機材の貸し出し', '古くなった');
+  assert.ok(!no.ok && no.reason.includes('載っていません'));
+  t.shares.published.add(built.extensionId);
+  const r = await t.builder.withdrawShare('t1', ADMIN, '機材の貸し出し', '古くなった');
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.deepEqual(t.shares.withdrawals, [{ extensionId: built.extensionId, reason: '古くなった', by: ADMIN.userId }]);
+  const again = await t.builder.withdrawShare('t1', ADMIN, '機材の貸し出し', '古くなった');
+  assert.ok(!again.ok && again.reason.includes('もう頼んであります'));
 });
 
 test('GitHub のフォルダの URL は、公開のリポジトリの tree の形だけを受け付ける', () => {
