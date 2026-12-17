@@ -104,4 +104,32 @@ test('チャットのタブの口: 問い合わせの記録を使える人だけ
   assert.equal(r.status, 200);
   assert.deepEqual(await r.json(), { started: false, status: 'draft', items: [], next: null });
   assert.equal((await appFor(true).request('/chat/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA')).status, 404);
+  assert.equal((await appFor(false).request('/chat/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/inquiry', { method: 'POST' })).status, 403, '利用範囲の外の人は残せない');
+});
+
+test('チャットのタブの口: 会話を問い合わせとして残す（押した人で作り、2 度目は前の問い合わせ）', async () => {
+  const store = new MemorySiteChatStore();
+  const made: string[] = [];
+  const siteChat = new SiteChatService({
+    store, repo: { getTenantSettings: async () => DEFAULT_TENANT_SETTINGS, appendAudit: async () => undefined } as never, llm: () => null,
+    toInquiry: async (_t, userId) => { made.push(userId); return { id: 'inq-1' }; },
+  });
+  const id = 'B'.repeat(32);
+  await store.openConversation({ id, tenantId: T, pagePath: '/', termsVersion: 1, consentedAt: '2026-12-15T00:00:00.000Z', trial: false, startedAt: '2026-12-15T00:00:00.000Z', lastAt: '2026-12-15T00:00:00.000Z', inquiryId: null });
+  await store.addTurn({ id: 't1', tenantId: T, conversationId: id, seq: 1, question: '営業時間は？', answer: '10 時からです。', qaIds: [], links: [], answered: true, resolved: null, masked: false, trial: false, createdAt: '2026-12-15T00:01:00.000Z' });
+  const app = new Hono<AppEnv>();
+  app.use('*', async (c, next) => {
+    c.set('ctx', { tenant: { id: T }, user: { id: 'u1', tenantId: T, roles: ['member'], status: 'active' } } as never);
+    await next();
+  });
+  app.route('/', inquiriesRoute({ siteChat, inquiries: { service: {}, access: async () => ({ enabled: true }) } } as never));
+  const first = await app.request(`/chat/${id}/inquiry`, { method: 'POST' });
+  assert.equal(first.status, 201);
+  assert.deepEqual(await first.json(), { inquiryId: 'inq-1', created: true });
+  const again = await app.request(`/chat/${id}/inquiry`, { method: 'POST' });
+  assert.equal(again.status, 200);
+  assert.deepEqual(await again.json(), { inquiryId: 'inq-1', created: false });
+  assert.deepEqual(made, ['u1']);
+  const missing = await app.request(`/chat/${'C'.repeat(32)}/inquiry`, { method: 'POST' });
+  assert.equal(missing.status, 400);
 });

@@ -173,3 +173,14 @@ export const DEFAULT_SITE_CHAT_CONFIG: SiteChatConfig = {
 export function siteChatIcon(config: Pick<SiteChatConfig, 'icon'>): 'logo' | 'chat' {
   return config.icon === 'chat' ? 'chat' : 'logo';
 }
+
+/**
+ * 答えられた割合と解決した割合（百分率の整数。第51.13.1節「週の数」）。
+ *
+ * @remarks 答えられた割合は「答えられた質問 ÷ 質問」。解決した割合は「解決した ÷（解決した ＋ 解決しない）」で、押されていない質問は数えない。
+ * 割る数が 0 なら null（「0 %」と出さない）。管理の画面と秘書の道具で同じ数え方にするため、ここにまとめる
+ */
+export function siteChatRates(s: { questions: number; answered: number; resolved: number; unresolved: number }): { answeredRate: number | null; resolvedRate: number | null } {
+  const pct = (n: number, d: number) => (d > 0 ? Math.round((n / d) * 100) : null);
+  return { answeredRate: pct(s.answered, s.questions), resolvedRate: pct(s.resolved, s.resolved + s.unresolved) };
+}

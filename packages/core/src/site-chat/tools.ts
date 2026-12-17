@@ -9,7 +9,7 @@
  * 秘書が足した QA は、足した文をそのまま返事に出してから使う（本人が見たものとして扱う。第51.3.4節）。
  */
 
-import { SITE_CHAT_DAILY_MAX, siteChatIcon } from '@m2office/shared';
+import { SITE_CHAT_DAILY_MAX, siteChatIcon, siteChatRates } from '@m2office/shared';
 import type { Tool, ToolContext } from '../tools/registry.js';
 import { common, rArr, rBool, rNum, rObj, rStr } from '../tools/returns.js';
 import type { SiteChatActor, SiteChatService } from './service.js';
@@ -45,7 +45,7 @@ export const siteChatQuestions: Tool = {
   risk: 'read',
   activityLabel: 'サイトのチャットの質問を調べています',
   helpText: '会社のサイトのチャットに来た質問を、期間で読みます（多かった質問・答えられなかった質問）。お客様の名前などは伏せた形です',
-  description: 'サイトのチャットに来た質問を読む。days は最近何日か（既定 7。「今週」なら 7、「今月」なら 31）。数（質問・答えられた・解決した・解決しない）と、質問（伏せた形。新しいものから 300 件まで）を返す。'
+  description: 'サイトのチャットに来た質問を読む。days は最近何日か（既定 7。「今週」なら 7、「今月」なら 31）。数（会話・質問・答えられた・解決した・解決しない）と割合（答えられた割合・解決した割合。プログラムで数えたもの。そのまま使う）と、質問（伏せた形。新しいものから 300 件まで）を返す。'
     + '「多かった質問」は質問の意味でまとめて数える。onlyUnanswered を true にすると、答えられなかった質問だけを返す（数は全体のまま）',
   args: {
     properties: {
@@ -59,7 +59,10 @@ export const siteChatQuestions: Tool = {
       ...common('untrusted', 'more'),
       since: rStr('期間の初め（ISO 8601）'),
       total: rNum('質問の数（管理者の試しを除く）'),
+      conversations: rNum('質問のあった会話の数'),
       answered: rNum('答えられた数'),
+      answeredRate: rNum('答えられた割合（百分率。質問が無ければ null）', { nullable: true }),
+      resolvedRate: rNum('解決した割合（百分率。「解決した」と「解決しない」を押した数のうち。押されていなければ null）', { nullable: true }),
       resolved: rNum('お客様が「解決した」を押した数'),
       unresolved: rNum('お客様が「解決しない」を押した数'),
       questions: rArr(rObj({
@@ -80,7 +83,8 @@ export const siteChatQuestions: Tool = {
     const r = await service.questions(ctx.tenantId, new Date(until.getTime() - days * 86_400_000), until);
     const questions = args['onlyUnanswered'] === true ? r.questions.filter((q) => !q.answered) : r.questions;
     return {
-      available: true, untrusted: true, more: r.truncated, since: r.since, total: r.total, answered: r.answered, resolved: r.resolved, unresolved: r.unresolved,
+      available: true, untrusted: true, more: r.truncated, since: r.since, total: r.total, conversations: r.conversations, answered: r.answered,
+      resolved: r.resolved, unresolved: r.unresolved, ...siteChatRates({ questions: r.total, answered: r.answered, resolved: r.resolved, unresolved: r.unresolved }),
       questions, path: SITE_CHAT_HISTORY_PATH,
     };
   },

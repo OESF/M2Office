@@ -3585,3 +3585,6 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 /* ロゴのボタン（会社のサイトでの出方と同じく、白い丸に主の色の縁） */
 .site-chat-fab.logo { display: flex; align-items: center; justify-content: center; box-sizing: border-box; overflow: hidden; background: #fff; border: 2px solid; }
 .site-chat-fab.logo img { width: 32px; height: 32px; object-fit: contain; }
+.site-chat-week { width: auto; }
+.site-chat-week td, .site-chat-week th { text-align: right; white-space: nowrap; }
+.site-chat-week th[scope="row"], .site-chat-week thead th:first-child { text-align: left; }

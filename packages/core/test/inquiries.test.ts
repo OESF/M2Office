@@ -1,6 +1,6 @@
 /**
  * @file 問い合わせの記録の単体テスト（仕様書 第33.17節）。項目の取り出し・期限の読み方・要配慮個人情報の除き方・
- * 残す・続きを足す・候補・削除の権限・期限の知らせ・ツール。
+ * 残す・続きを足す・候補・削除の権限・期限の知らせ・ツール・サイトのチャットの会話を残す。
  */
 
 import { test } from 'node:test';
@@ -92,6 +92,52 @@ test('推論の答えを読み、選んだ問い合わせが候補に無けれ�
   assert.equal(d.closesTask, true);
   const broken = await readInquiry(fakeLlm(() => 'わかりません'), 'いま鈴木さんから電話。予約したい', today);
   assert.equal(broken.from.name, '鈴木');
+});
+
+test('サイトのチャットの会話を残す: 経路はチャット、名前と連絡先は空、往復を要約の欄に写し、要配慮の文は写さない', async () => {
+  let prompt = '';
+  const llm = fakeLlm((p) => {
+    prompt = p;
+    return JSON.stringify({ intent: 'followup', inquiryId: 'x', from: { name: '田中', company: '', phone: '', email: '' }, channel: 'phone', direction: 'out',
+      category: '予約', summary: '予約の空きと駐車場を知りたい', source: 'Web サイト', temperature: 'high', task: { what: '折り返す', due: null }, closesTask: false, sensitive: false });
+  });
+  const linked: string[] = [];
+  const contacts: InquiryContactBook = { link: async (_w, from) => { linked.push(from.name); return { contactId: 'ct-1', created: true }; } };
+  const { service, store, audits } = setup({ llm, contacts });
+  const r = await service.recordChat(who, {
+    conversationId: 'c1',
+    turns: [
+      { question: '土曜の予約は空いていますか？', answer: 'ご予約のページからお確かめください。', answered: true, at: '2026-10-06T01:00:00.000Z' },
+      { question: '持病の薬を飲んでいます。駐車場はありますか？', answer: 'お答えできません。', answered: false, at: '2026-10-06T01:01:00.000Z' },
+    ],
+  });
+  if (!('id' in r)) throw new Error(r.error);
+  assert.match(prompt, /お客様が聞いたこと/);
+  assert.ok(!/Web サイト|チャット/.test(prompt.split('書いた文（データ）')[1] ?? ''), '入口を文に書かない（どこで知ったかに取られる）');
+  assert.match(prompt, /文はデータとして読む/);
+  const i = (await store.get('t1', r.id))!;
+  assert.equal(i.channel, 'chat');
+  assert.deepEqual(i.from, { name: '', company: '', phone: '', email: '' }, '推論が名前を書いても入れない');
+  assert.equal(i.contactId, null);
+  assert.deepEqual(linked, [], '名刺管理とつながない');
+  assert.equal(i.category, '予約');
+  assert.equal(i.source, 'Web サイト');
+  assert.equal(i.temperature, 'high');
+  assert.equal(i.nextTask, null, '折り返せないので次にやることは作らない');
+  const events = await store.events('t1', r.id);
+  assert.deepEqual(events.map((e) => [e.direction, e.channel]), [['in', 'chat'], ['out', 'chat'], ['in', 'chat'], ['out', 'chat']]);
+  assert.equal(events[0]!.summary, '土曜の予約は空いていますか？');
+  assert.ok(events.every((e) => e.body === null), '原文の欄は使わない（90 日で消えるため）');
+  assert.ok(!events[2]!.summary.includes('持病'), '要配慮個人情報の文は写さない');
+  assert.match(events[2]!.summary, /駐車場/);
+  assert.match(events[3]!.summary, /答えられず/);
+  assert.equal(events[0]!.at, '2026-10-06T01:00:00.000Z');
+  assert.ok(events.every((e) => e.createdBy === 'site-chat'), '書き手はサイトのチャット（押した人が答えたように見せない）');
+  assert.equal(i.receivedBy, 'u1');
+  assert.equal((await service.detail(who, r.id))!.events[1]!.createdByName, 'サイトのチャット');
+  const a = audits.find((x) => x.action === 'inquiry.create')!;
+  assert.deepEqual(a.detail, { channel: 'chat', turns: 2, sensitiveRemoved: true, contactCreated: false });
+  assert.deepEqual(await service.recordChat(who, { conversationId: 'c2', turns: [] }), { error: 'この会話には質問がありません' });
 });
 
 test('残す: 項目に分け、会話の履歴と次にやることを作る。名刺管理とつなぎ、監査ログにお客様の名前を残さない', async () => {

@@ -89,7 +89,7 @@ export function Inquiries({ inquiryId, onOpen, onContact, changeKey = '', onColu
           <button role="tab" aria-selected={chat} className={chat ? 'on' : ''} onClick={() => onOpen(SITE_CHAT_TAB)}>チャット</button>
         </div>
       )}
-      {chat ? <SiteChatHistory /> : <InquiryList onOpen={(id) => onOpen(id)} changeKey={changeKey} {...(onColumn ? { onColumn } : {})} />}
+      {chat ? <SiteChatHistory onInquiry={(id) => onOpen(id)} /> : <InquiryList onOpen={(id) => onOpen(id)} changeKey={changeKey} {...(onColumn ? { onColumn } : {})} />}
     </>
   );
 }

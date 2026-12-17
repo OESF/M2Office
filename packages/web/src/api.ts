@@ -690,8 +690,8 @@ export interface SiteChatAdminView {
   state: SiteChatState;
   /** 始めるのに足りないもの（無ければ空）。 */
   missing: string[];
-  /** 今週の質問の数（試しを除く）。 */
-  week: number;
+  /** 今週と先週の数（試しを除く。週は月曜から）。 */
+  week: { thisWeek: SiteChatPeriodStats; lastWeek: SiteChatPeriodStats };
   /** 会社情報の基本の情報（チャットに使うものを選ぶ）。 */
   facts: { name: string; address: string; phone: string; website: string; businessDays: number[]; holidaysClosed: boolean };
   qa: SiteChatQa[];
@@ -702,9 +702,12 @@ export interface SiteChatAdminView {
   companyLogo: string | null;
 }
 
-/** サイトのチャットの履歴の 1 行（会話 1 つ）。 */
+/** サイトのチャットの期間の数（第51.13.1節「週の数」）。 */
+export interface SiteChatPeriodStats { conversations: number; questions: number; answered: number; resolved: number; unresolved: number }
+
+/** サイトのチャットの履歴の 1 行（会話 1 つ）。`inquiryId` は、この会話から作った問い合わせ。 */
 export interface SiteChatHistoryItem {
-  id: string; pagePath: string; trial: boolean; startedAt: string; lastAt: string;
+  id: string; pagePath: string; trial: boolean; startedAt: string; lastAt: string; inquiryId: string | null;
   turns: number; firstQuestion: string; unanswered: number; resolved: number; unresolved: number;
 }
 
@@ -718,7 +721,7 @@ export interface SiteChatHistoryView {
 
 /** サイトのチャットの会話 1 つ（伏せた形）。 */
 export interface SiteChatConversationView {
-  conversation: { id: string; pagePath: string; termsVersion: number; trial: boolean; startedAt: string; lastAt: string };
+  conversation: { id: string; pagePath: string; termsVersion: number; trial: boolean; startedAt: string; lastAt: string; inquiryId: string | null };
   turns: { id: string; seq: number; question: string; answer: string; links: SiteChatShownLinkView[]; answered: boolean; resolved: boolean | null; masked: boolean; qaQuestions: string[]; createdAt: string }[];
 }
 
@@ -2152,6 +2155,8 @@ export const api = {
     },
     /** サイトのチャットの会話 1 つ（伏せた形）。 */
     chatConversation: (id: string) => call<SiteChatConversationView>(`/inquiries/chat/${encodeURIComponent(id)}`),
+    /** サイトのチャットの会話を問い合わせとして残す（第51.13.1節）。同じ会話は 1 件だけ（2 度目は前の問い合わせ）。 */
+    chatToInquiry: (id: string) => call<{ inquiryId: string; created: boolean }>(`/inquiries/chat/${encodeURIComponent(id)}/inquiry`, { method: 'POST' }),
     /** 一覧と、絞り込みの選択肢（分類と担当。第33.21節）。`assignee` は `me` か利用者の ID。 */
     list: (q: { status?: 'open' | 'all'; q?: string; contactId?: string; channel?: string; category?: string; assignee?: string; offset?: number } = {}) => {
       const p = new URLSearchParams();

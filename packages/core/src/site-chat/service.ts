@@ -23,7 +23,7 @@ import {
 import { draftTitleAndGreeting, mapQaHeaders, sampleQuestions } from './assist.js';
 import { siteChatPalette, type SiteChatPalette } from './look.js';
 import { maskPersonal } from './mask.js';
-import type { SiteChatConversation, SiteChatConversationSummary, SiteChatHistoryFilter, SiteChatKeyed, SiteChatStore, SiteChatTurn } from './store.js';
+import type { SiteChatConversation, SiteChatConversationSummary, SiteChatHistoryFilter, SiteChatKeyed, SiteChatPeriodStats, SiteChatStore, SiteChatTurn } from './store.js';
 
 /** 公開の鍵の形（32 字）。 */
 export const SITE_CHAT_PUBLIC_KEY = /^[A-Za-z0-9_-]{32}$/;
@@ -53,7 +53,26 @@ export interface SiteChatServiceDeps {
   design?(tenantId: string): Promise<CompanyDesignTokens | null>;
   /** 会社のロゴ（PNG・JPEG。第6.6.1節）。無ければ `null`。無い依存なら、ボタンはいつも吹き出し。 */
   logo?(tenantId: string): Promise<SiteChatLogo | null>;
+  /**
+   * 会話を問い合わせの記録に残す（第51.13.1節）。無い依存なら、問い合わせとして残せない。
+   *
+   * @returns 作った問い合わせの ID。作れなければ理由
+   */
+  toInquiry?(tenantId: string, userId: string, chat: SiteChatForInquiry): Promise<{ id: string } | { error: string }>;
   logger?: Logger;
+}
+
+/** 問い合わせの記録に渡す会話（伏せた形。誰かは持たない）。 */
+export interface SiteChatForInquiry {
+  conversationId: string;
+  startedAt: string;
+  turns: { question: string; answer: string; answered: boolean; at: string }[];
+}
+
+/** 今週と先週の数（第51.13.1節「週の数」）。週は月曜から（日本時間）。 */
+export interface SiteChatWeekStats {
+  thisWeek: SiteChatPeriodStats;
+  lastWeek: SiteChatPeriodStats;
 }
 
 /**
@@ -133,6 +152,8 @@ export interface SiteChatQuestions {
   until: string;
   /** 質問の数（試しを除く）。 */
   total: number;
+  /** 質問のあった会話の数。 */
+  conversations: number;
   answered: number;
   /** 「解決した」「解決しない」の数。 */
   resolved: number;
@@ -150,8 +171,8 @@ export interface SiteChatOverview {
   state: SiteChatState;
   /** 始めるのに足りないもの（無ければ空）。 */
   missing: string[];
-  /** 今週（月曜から。日本時間）の質問の数（試しを除く）。 */
-  week: number;
+  /** 今週と先週の数（試しを除く）。 */
+  week: SiteChatWeekStats;
   /** 会社情報（第6.6.1節）の基本の情報。チャットに使うものを選ぶ。 */
   facts: SiteChatCompanyFacts;
 }
@@ -586,7 +607,7 @@ export class SiteChatService {
     const at = now.toISOString();
     const path = String(pagePath).replace(/[?#].*$/, '').slice(0, 300);
     const c: SiteChatConversation = {
-      id: randomBytes(24).toString('base64url'), tenantId, pagePath: path.startsWith('/') ? path : '', termsVersion, consentedAt: at, trial, startedAt: at, lastAt: at,
+      id: randomBytes(24).toString('base64url'), tenantId, pagePath: path.startsWith('/') ? path : '', termsVersion, consentedAt: at, trial, startedAt: at, lastAt: at, inquiryId: null,
     };
     await this.deps.store.openConversation(c);
     return c.id;
@@ -665,12 +686,54 @@ export class SiteChatService {
     return this.deps.store.setResolved(r.s.tenantId, conversationId, String(turnId).slice(0, 64), resolved === true);
   }
 
-  /** 管理の画面に出すもの（状態・足りないもの・今週の数・会社の基本の情報）。 */
+  /** 管理の画面に出すもの（状態・足りないもの・今週と先週の数・会社の基本の情報）。 */
   async overview(tenantId: string, now: Date = new Date()): Promise<SiteChatOverview> {
-    const [state, missing, week, facts] = await Promise.all([
-      this.state(tenantId), this.missing(tenantId), this.deps.store.countTurnsSince(tenantId, weekStartJst(now)), this.companyFacts(tenantId),
-    ]);
+    const [state, missing, week, facts] = await Promise.all([this.state(tenantId), this.missing(tenantId), this.weekStats(tenantId, now), this.companyFacts(tenantId)]);
     return { state, missing, week, facts };
+  }
+
+  /**
+   * 今週と先週の数（第51.13.1節「週の数」）。数はプログラムで数え、推論に数えさせない。
+   *
+   * @remarks 今週は月曜の 0 時（日本時間）から `now` まで。先週は、その前の 7 日
+   */
+  async weekStats(tenantId: string, now: Date = new Date()): Promise<SiteChatWeekStats> {
+    const start = weekStartJst(now);
+    const prev = new Date(Date.parse(start) - 7 * 86_400_000).toISOString();
+    const [thisWeek, lastWeek] = await Promise.all([
+      this.deps.store.stats(tenantId, start, new Date(now.getTime() + 1).toISOString()), this.deps.store.stats(tenantId, prev, start),
+    ]);
+    return { thisWeek, lastWeek };
+  }
+
+  /**
+   * 会話を問い合わせとして残す（第51.13.1節。Q-501・Q-502）。押した人が頼んだときだけ動く（自動では入れない。Q-421）。
+   *
+   * @remarks 見られるかどうか（問い合わせの記録の利用範囲）は呼ぶ側が確かめる。同じ会話は 1 件の問い合わせにしかしない
+   * （2 度目は前に作った問い合わせを返す）。試しの会話は残さない
+   * @returns 問い合わせの ID と、新しく作ったか
+   */
+  async saveAsInquiry(tenantId: string, userId: string, conversationId: string): Promise<{ ok: true; inquiryId: string; created: boolean } | SiteChatFailure> {
+    if (!this.deps.toInquiry) return { ok: false, reason: '問い合わせの記録を使えません' };
+    if (!SITE_CHAT_CONVERSATION_ID.test(conversationId)) return { ok: false, reason: '会話が見つかりません' };
+    const c = await this.deps.store.conversation(tenantId, conversationId);
+    if (!c) return { ok: false, reason: '会話が見つかりません' };
+    if (c.inquiryId) return { ok: true, inquiryId: c.inquiryId, created: false };
+    if (c.trial) return { ok: false, reason: '試しの会話は問い合わせにしません' };
+    const turns = await this.deps.store.turns(tenantId, conversationId);
+    if (turns.length === 0) return { ok: false, reason: 'この会話には質問がありません' };
+    const r = await this.deps.toInquiry(tenantId, userId, {
+      conversationId, startedAt: c.startedAt,
+      turns: turns.map((t) => ({ question: t.question, answer: t.answer, answered: t.answered, at: t.createdAt })),
+    });
+    if ('error' in r) return { ok: false, reason: r.error };
+    if (!(await this.deps.store.linkInquiry(tenantId, conversationId, r.id))) {
+      // ほぼ同時に 2 度押されたときは、先に結んだほうを返す（後に作ったものは、そのまま問い合わせに残る）
+      const again = await this.deps.store.conversation(tenantId, conversationId);
+      if (again?.inquiryId) return { ok: true, inquiryId: again.inquiryId, created: false };
+    }
+    await this.audit(tenantId, userId, 'site_chat.to_inquiry', { inquiryId: r.id, turns: turns.length });
+    return { ok: true, inquiryId: r.id, created: true };
   }
 
   /**
@@ -792,7 +855,7 @@ export class SiteChatService {
   async questions(tenantId: string, since: Date, until: Date): Promise<SiteChatQuestions> {
     const rows = await this.deps.store.turnsBetween(tenantId, since.toISOString(), until.toISOString(), 5000);
     return {
-      since: since.toISOString(), until: until.toISOString(), total: rows.length,
+      since: since.toISOString(), until: until.toISOString(), total: rows.length, conversations: new Set(rows.map((t) => t.conversationId)).size,
       answered: rows.filter((t) => t.answered).length,
       resolved: rows.filter((t) => t.resolved === true).length, unresolved: rows.filter((t) => t.resolved === false).length,
       // 新しいものを残す

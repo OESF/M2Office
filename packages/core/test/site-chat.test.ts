@@ -12,19 +12,19 @@
  * - 見た目は会社の見た目を使い、チャットだけの上書きを重ね、文字が読める色に寄せる。暗い表示の組も作る
  * - 枠のページと貼るスクリプトは値を逃がし、登録したドメインの中でだけ枠を開ける
  * - よくある QA を表から取り込む（見出しは決まった言い方か推論で読む。同じ質問は答えを直す）
- * - 始める前の見本の答え・名前とあいさつの下書き（確かめるまで使わない）・見た目の見本・今週の数
- * - 履歴の一覧（新しい順・絞り込み・続き）と会話の中身、期間の質問の数
+ * - 始める前の見本の答え・名前とあいさつの下書き（確かめるまで使わない）・見た目の見本・今週と先週の数と割合
+ * - 履歴の一覧（新しい順・絞り込み・続き）と会話の中身、期間の質問の数、問い合わせとして残す（同じ会話は 1 件だけ・試しは残さない）
  * - 秘書の道具（質問を読むのは問い合わせの記録を使える人、QA を足す・止める・設定は管理者だけ）
  */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_TENANT_SETTINGS, SITE_CHAT_TURNS_MAX, type TenantSettings } from '@m2office/shared';
+import { DEFAULT_TENANT_SETTINGS, SITE_CHAT_TURNS_MAX, siteChatRates, type TenantSettings } from '@m2office/shared';
 import {
   MemorySiteChatStore, SITE_CHAT_BUSY, SITE_CHAT_CLOSED, SITE_CHAT_UNAVAILABLE, SiteChatRateLimiter, SiteChatService,
   cleanAnswer, cleanDomains, cleanLinks, cleanTerms, maskFound, maskPersonal, materialText,
   SITE_CHAT_APP_SCRIPT, contrast, renderSiteChatPreview, SITE_CHAT_TOOLS, INQUIRY_AGENTS, INQUIRIES_PACKAGE, renderSiteChatPage, siteChatFrameAncestors, siteChatPalette, siteChatTermsHtml, siteChatWidgetScript,
-  type LlmProvider, type LlmRequest, type SiteChatLogo, type ToolContext,
+  type LlmProvider, type LlmRequest, type SiteChatForInquiry, type SiteChatLogo, type SiteChatServiceDeps, type ToolContext,
 } from '../src/index.js';
 import { SITE_CHAT_DEFAULT_TERMS, type CompanyDesignTokens } from '@m2office/shared';
 
@@ -45,7 +45,7 @@ function fakeLlm(answer: (req: LlmRequest) => Record<string, unknown> | string, 
   } as LlmProvider & { calls: LlmRequest[] };
 }
 
-function setup(opts: { llm?: LlmProvider | null; inquiries?: boolean; tenantStatus?: string; logo?: SiteChatLogo | null } = {}) {
+function setup(opts: { llm?: LlmProvider | null; inquiries?: boolean; tenantStatus?: string; logo?: SiteChatLogo | null; toInquiry?: SiteChatServiceDeps['toInquiry'] } = {}) {
   const store = new MemorySiteChatStore();
   const notes: { userId: string; title: string }[] = [];
   const audits: string[] = [];
@@ -63,7 +63,9 @@ function setup(opts: { llm?: LlmProvider | null; inquiries?: boolean; tenantStat
     appendAudit: async (a: { action: string }) => { audits.push(a.action); },
   };
   const llm = opts.llm === undefined ? fakeLlm(() => ({ answer: '平日の 10 時から 18 時まで営業しています。', answered: true, qaIds: [], linkIds: [], personal: [] })) : opts.llm;
-  const service = new SiteChatService({ store, repo: repo as never, llm: () => llm, ...(opts.logo !== undefined ? { logo: async () => opts.logo ?? null } : {}) });
+  const service = new SiteChatService({
+    store, repo: repo as never, llm: () => llm, ...(opts.logo !== undefined ? { logo: async () => opts.logo ?? null } : {}), ...(opts.toInquiry ? { toInquiry: opts.toInquiry } : {}),
+  });
   return { store, service, notes, audits, llm, settings };
 }
 
@@ -517,7 +519,7 @@ test('始める前の見本の答えは試しとして作り（数に入れな�
   assert.equal(r.samples.length, 3);
   assert.equal(r.samples[0]!.text, '平日の 10 時から 18 時です。');
   assert.ok(store.turnRows.every((t) => t.trial));
-  assert.equal((await service.overview(T)).week, 0);
+  assert.equal((await service.overview(T)).week.thisWeek.questions, 0);
   assert.equal((await service.samples(T, member)).ok, false);
   assert.equal((await setup({ llm: null }).service.samples(T, admin)).ok, false);
 });
@@ -551,7 +553,8 @@ test('今週の数は月曜から数え、試しを除く。電話の案内は�
   await service.ask(key, o.conversationId, '質問', true, now);
   await service.trial(T, admin, null, '試し');
   const v = await service.overview(T, now);
-  assert.equal(v.week, 1);
+  assert.equal(v.week.thisWeek.questions, 1);
+  assert.equal(v.week.thisWeek.conversations, 1);
   assert.equal(v.facts.name, '見本商店');
   assert.ok(SITE_CHAT_APP_SCRIPT.includes('tel:'));
 });
@@ -600,7 +603,7 @@ test('履歴は最後のやり取りの新しい順に並べ、答えられな�
   assert.equal(await service.conversationDetail('t-other', b), null);
 
   const q = await service.questions(T, new Date('2026-12-14T00:00:00Z'), new Date('2026-12-17T00:00:00Z'));
-  assert.deepEqual([q.total, q.answered, q.resolved, q.unresolved, q.truncated], [4, 2, 0, 1, false]);
+  assert.deepEqual([q.total, q.conversations, q.answered, q.resolved, q.unresolved, q.truncated], [4, 3, 2, 0, 1, false]);
   assert.match(q.questions[0]!.question, /^営業時間は/);
 });
 
@@ -627,6 +630,70 @@ function toolCtx(service: SiteChatService, opts: { access?: boolean; admin?: boo
 
 const tool = (name: string) => SITE_CHAT_TOOLS.find((t) => t.name === name)!;
 
+test('週の数: 今週は月曜から、先週はその前の 7 日。割合はプログラムで数え、押されていなければ出さない', async () => {
+  let answered = true;
+  const llm = fakeLlm(() => ({ language: '日本語', answer: answered ? '平日の 10 時からです。' : 'お答えできません。', answered, qaIds: [], linkIds: [], personal: [] }));
+  const { service } = setup({ llm });
+  const key = await ready(service);
+  // 2026-12-14 は月曜。12-13（日）までは先週
+  await talk(service, key, ['先週の質問'], new Date('2026-12-08T01:00:00Z'));
+  const a = await talk(service, key, ['営業時間は？', '駐車場は？'], new Date('2026-12-14T00:30:00Z'));
+  answered = false;
+  await talk(service, key, ['見積もりは？'], new Date('2026-12-16T01:00:00Z'));
+  await talk(service, key, ['先々週'], new Date('2026-12-01T01:00:00Z'));
+  await service.trial(T, admin, null, '試し', new Date('2026-12-16T02:00:00Z'));
+  const d = await service.conversationDetail(T, a);
+  assert.ok(await service.feedback(key, a, d!.turns[0]!.id, true));
+  assert.ok(await service.feedback(key, a, d!.turns[1]!.id, false));
+  const w = await service.weekStats(T, new Date('2026-12-17T03:00:00Z'));
+  assert.deepEqual(w.thisWeek, { conversations: 2, questions: 3, answered: 2, resolved: 1, unresolved: 1 });
+  assert.deepEqual(w.lastWeek, { conversations: 1, questions: 1, answered: 1, resolved: 0, unresolved: 0 });
+  assert.deepEqual(siteChatRates(w.thisWeek), { answeredRate: 67, resolvedRate: 50 });
+  assert.deepEqual(siteChatRates(w.lastWeek), { answeredRate: 100, resolvedRate: null });
+  assert.deepEqual(siteChatRates({ questions: 0, answered: 0, resolved: 0, unresolved: 0 }), { answeredRate: null, resolvedRate: null });
+});
+
+test('問い合わせとして残す: 伏せた形の往復を渡し、同じ会話は 1 件だけ。試しの会話と、つながない会社では残さない', async () => {
+  const calls: SiteChatForInquiry[] = [];
+  const { service, audits } = setup({
+    toInquiry: async (tenantId, userId, chat) => {
+      assert.equal(tenantId, T);
+      assert.equal(userId, 'u-staff');
+      calls.push(chat);
+      return { id: `inq-${calls.length}` };
+    },
+  });
+  const key = await ready(service);
+  const c = await talk(service, key, ['営業時間は？', '電話 090-1111-2222 に下さい'], new Date('2026-12-15T01:00:00Z'));
+  const r = await service.saveAsInquiry(T, 'u-staff', c);
+  assert.deepEqual(r, { ok: true, inquiryId: 'inq-1', created: true });
+  assert.equal(calls[0]!.turns.length, 2);
+  assert.match(calls[0]!.turns[1]!.question, /［電話番号］/, '伏せた形を渡す');
+  assert.ok(!JSON.stringify(calls[0]).includes('090-1111-2222'));
+  assert.ok(audits.includes('site_chat.to_inquiry'));
+  assert.deepEqual(await service.saveAsInquiry(T, 'u-staff', c), { ok: true, inquiryId: 'inq-1', created: false }, '2 度目は前の問い合わせ');
+  assert.equal(calls.length, 1);
+  assert.equal((await service.history(T)).items.find((x) => x.id === c)!.inquiryId, 'inq-1');
+  assert.equal((await service.conversationDetail(T, c))!.conversation.inquiryId, 'inq-1');
+
+  const t = await service.trial(T, admin, null, '試しの質問');
+  const tried = await service.saveAsInquiry(T, 'u-staff', t.conversationId!);
+  assert.equal(tried.ok, false);
+  assert.equal((await service.saveAsInquiry(T, 'u-staff', 'nope')).ok, false);
+  assert.equal((await service.saveAsInquiry('t-other', 'u-staff', c)).ok, false, 'ほかの会社の会話は見えない');
+
+  const failing = setup({ toInquiry: async () => ({ error: '作れませんでした' }) });
+  const k2 = await ready(failing.service);
+  const c2 = await talk(failing.service, k2, ['駐車場は？'], new Date());
+  assert.deepEqual(await failing.service.saveAsInquiry(T, 'u-staff', c2), { ok: false, reason: '作れませんでした' });
+  assert.equal((await failing.service.conversationDetail(T, c2))!.conversation.inquiryId, null, '作れなければ結ばない');
+
+  const none = setup();
+  const k3 = await ready(none.service);
+  const c3 = await talk(none.service, k3, ['駐車場は？'], new Date());
+  assert.equal((await none.service.saveAsInquiry(T, 'u-staff', c3)).ok, false);
+});
+
 test('秘書の道具: 質問を読むのは問い合わせの記録を使える人だけ。数はそのまま返し、お客様の文に印を付ける', async () => {
   const { service } = setup();
   const key = await ready(service);
@@ -635,6 +702,9 @@ test('秘書の道具: 質問を読むのは問い合わせの記録を使える
   assert.equal(r['available'], true);
   assert.equal(r['untrusted'], true);
   assert.equal(r['total'], 2);
+  assert.equal(r['conversations'], 1);
+  assert.equal(r['answeredRate'], 100);
+  assert.equal(r['resolvedRate'], null, '押されていなければ割合を出さない');
   assert.equal(r['path'], '/inquiries/chat');
   assert.equal((await tool('site_chat.questions').invoke({}, toolCtx(service, { access: false })) as { available: boolean }).available, false);
   assert.equal((await tool('site_chat.questions').invoke({}, { ...toolCtx(service), siteChat: undefined } as ToolContext) as { available: boolean }).available, false);

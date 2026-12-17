@@ -730,6 +730,8 @@ export function buildDeps(): AppDeps {
       if (!id || !meta || (meta.kind !== 'png' && meta.kind !== 'jpeg')) return null;
       return { fileId: id, type: meta.kind === 'png' ? 'image/png' : 'image/jpeg', read: async () => (await files.get(tenantId, id)) ?? null };
     },
+    // 履歴の会話を問い合わせとして残す（第51.13.1節）。押せる人（問い合わせの記録の利用範囲）は口の側で確かめる
+    toInquiry: (tenantId, userId, chat) => inquiries.service.recordChat({ tenantId, userId }, chat),
   });
   // 外からの呼び出しの入口（第54.5.6節）。外のシステムの Webhook で、入れた人の権限で拡張機能の業務を始める
   const callEntrance = new CallEntrance({

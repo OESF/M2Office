@@ -6,8 +6,8 @@
  */
 
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { SITE_CHAT_DAILY_MAX, SITE_CHAT_DEFAULT_TERMS, SITE_CHAT_DOMAINS_MAX, SITE_CHAT_LINKS_MAX, siteChatIcon, type SiteChatAiField, type SiteChatConfig, type SiteChatLink, type SiteChatQa } from '@m2office/shared';
-import { api, describeError, type SiteChatAdminView, type SiteChatSampleView, type SiteChatShownLinkView } from './api.js';
+import { SITE_CHAT_DAILY_MAX, SITE_CHAT_DEFAULT_TERMS, SITE_CHAT_DOMAINS_MAX, SITE_CHAT_LINKS_MAX, siteChatIcon, siteChatRates, type SiteChatAiField, type SiteChatConfig, type SiteChatLink, type SiteChatQa } from '@m2office/shared';
+import { api, describeError, type SiteChatAdminView, type SiteChatPeriodStats, type SiteChatSampleView, type SiteChatShownLinkView } from './api.js';
 import { HelpTip } from './help.js';
 
 type Part = 'status' | 'material' | 'links' | 'qa' | 'terms' | 'look' | 'place';
@@ -93,6 +93,32 @@ interface PartProps {
   act: (key: string, fn: () => Promise<unknown>, done?: string) => Promise<boolean>;
 }
 
+/**
+ * 今週と先週の数（第51.13.1節「週の数」）。割合は {@link siteChatRates} で、サーバーと同じ数え方にする。
+ * 解決した割合には、押された数を添える（押した人が少ないと割合が揺れるため）。
+ */
+function WeekTable({ week }: { week: SiteChatAdminView['week'] }) {
+  const pct = (v: number | null) => (v === null ? '—' : `${v} %`);
+  const row = (label: string, s: SiteChatPeriodStats) => {
+    const r = siteChatRates(s);
+    return (
+      <tr>
+        <th scope="row">{label}</th>
+        <td>{s.conversations}</td>
+        <td>{s.questions}</td>
+        <td>{pct(r.answeredRate)}</td>
+        <td>{pct(r.resolvedRate)}{s.resolved + s.unresolved > 0 && <span className="muted">（{s.resolved + s.unresolved} 件のうち）</span>}</td>
+      </tr>
+    );
+  };
+  return (
+    <div className="table-scroll"><table className="table small site-chat-week">
+      <thead><tr><th /><th>会話</th><th>質問</th><th>答えられた</th><th>解決した</th></tr></thead>
+      <tbody>{row('今週', week.thisWeek)}{row('先週', week.lastWeek)}</tbody>
+    </table></div>
+  );
+}
+
 /** 状態: 始める・止める・見本の答え・確かめる AI の文・試し・前の版。 */
 function StatusPart({ view, busy, act, onGo }: PartProps & { onGo: (p: Part) => void }) {
   const { state, missing } = view;
@@ -101,9 +127,8 @@ function StatusPart({ view, busy, act, onGo }: PartProps & { onGo: (p: Part) => 
   const aiQa = view.qa.filter((q) => q.origin === 'ai' && !q.checked).length;
   return (
     <div className="site-chat-part">
-      <p className="small muted">
-        第 {state.version} 版{state.status !== 'draft' ? `・今週の質問 ${view.week} 件` : ''}・よくある QA {view.qa.length} 組
-      </p>
+      <p className="small muted">第 {state.version} 版・よくある QA {view.qa.length} 組</p>
+      {state.status !== 'draft' && <WeekTable week={view.week} />}
       {missing.length > 0 && (
         <div className="warn-msg small">
           <strong>始めるのに足りないもの</strong>

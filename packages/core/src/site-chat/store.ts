@@ -27,6 +27,22 @@ export interface SiteChatConversation {
   trial: boolean;
   startedAt: string;
   lastAt: string;
+  /** この会話から作った問い合わせ（第51.13.1節）。作っていなければ null。 */
+  inquiryId: string | null;
+}
+
+/** 期間の数（試しを除く。第51.13.1節「週の数」）。 */
+export interface SiteChatPeriodStats {
+  /** 質問のあった会話の数。 */
+  conversations: number;
+  /** 質問の数。 */
+  questions: number;
+  /** 答えられた質問の数。 */
+  answered: number;
+  /** 「解決した」を押した数。 */
+  resolved: number;
+  /** 「解決しない」を押した数。 */
+  unresolved: number;
 }
 
 /** 往復 1 つ（伏せた形）。 */
@@ -86,6 +102,14 @@ export interface SiteChatStore {
   setResolved(tenantId: string, conversationId: string, turnId: string, resolved: boolean): Promise<boolean>;
   /** その日時からの往復の数（試しを除く）。 */
   countTurnsSince(tenantId: string, since: string): Promise<number>;
+  /** 期間（`since` 以上 `until` 未満）の数（試しを除く）。 */
+  stats(tenantId: string, since: string, until: string): Promise<SiteChatPeriodStats>;
+  /**
+   * 会話に、作った問い合わせを結ぶ。まだ結んでいないときだけ結ぶ（同じ会話は 1 件の問い合わせにしかしない）。
+   *
+   * @returns 結んだか（すでに結んであれば偽）
+   */
+  linkInquiry(tenantId: string, conversationId: string, inquiryId: string): Promise<boolean>;
   /**
    * 履歴の一覧（最後のやり取りの新しい順）。`before` より前（最後のやり取り）だけを返す。
    * 絞り込むときは試しを除く。往復の無い会話（規約に同意しただけ）は出さない。
@@ -184,6 +208,21 @@ export class MemorySiteChatStore implements SiteChatStore {
     return this.turnRows.filter((t) => t.tenantId === tenantId && !t.trial && t.createdAt >= since).length;
   }
 
+  async stats(tenantId: string, since: string, until: string): Promise<SiteChatPeriodStats> {
+    const rows = this.turnRows.filter((t) => t.tenantId === tenantId && !t.trial && t.createdAt >= since && t.createdAt < until);
+    return {
+      conversations: new Set(rows.map((t) => t.conversationId)).size, questions: rows.length, answered: rows.filter((t) => t.answered).length,
+      resolved: rows.filter((t) => t.resolved === true).length, unresolved: rows.filter((t) => t.resolved === false).length,
+    };
+  }
+
+  async linkInquiry(tenantId: string, conversationId: string, inquiryId: string): Promise<boolean> {
+    const c = this.conversations.find((x) => x.tenantId === tenantId && x.id === conversationId);
+    if (!c || c.inquiryId) return false;
+    c.inquiryId = inquiryId;
+    return true;
+  }
+
   async listConversations(tenantId: string, opts: { filter: SiteChatHistoryFilter; before?: string; limit: number }): Promise<SiteChatConversationSummary[]> {
     const out: SiteChatConversationSummary[] = [];
     const list = this.conversations.filter((c) => c.tenantId === tenantId && (!opts.before || c.lastAt < opts.before)).sort((a, b) => b.lastAt.localeCompare(a.lastAt) || b.id.localeCompare(a.id));
@@ -226,6 +265,7 @@ interface QaRow { id: string; question: string; answer: string; origin: SiteChat
 
 interface ConversationRow {
   id: string; tenant_id: string; page_path: string; terms_version: number; consented_at: Date | string; trial: boolean; started_at: Date | string; last_at: Date | string;
+  inquiry_id: string | null;
 }
 
 interface TurnRow {
@@ -343,7 +383,7 @@ export class PostgresSiteChatStore implements SiteChatStore {
     const r = rows[0];
     return r ? {
       id: r.id, tenantId: r.tenant_id, pagePath: r.page_path, termsVersion: r.terms_version, consentedAt: iso(r.consented_at), trial: r.trial,
-      startedAt: iso(r.started_at), lastAt: iso(r.last_at),
+      startedAt: iso(r.started_at), lastAt: iso(r.last_at), inquiryId: r.inquiry_id ?? null,
     } : null;
   }
 
@@ -382,7 +422,7 @@ export class PostgresSiteChatStore implements SiteChatStore {
       [tenantId, opts.before ?? null, opts.limit]);
     return rows.map((r) => ({
       id: r.id, tenantId: r.tenant_id, pagePath: r.page_path, termsVersion: r.terms_version, consentedAt: iso(r.consented_at), trial: r.trial,
-      startedAt: iso(r.started_at), lastAt: iso(r.last_at), turns: Number(r.turns), firstQuestion: r.first_question,
+      startedAt: iso(r.started_at), lastAt: iso(r.last_at), inquiryId: r.inquiry_id ?? null, turns: Number(r.turns), firstQuestion: r.first_question,
       unanswered: Number(r.unanswered), resolved: Number(r.resolved), unresolved: Number(r.unresolved),
     }));
   }
@@ -401,6 +441,24 @@ export class PostgresSiteChatStore implements SiteChatStore {
   async countTurnsSince(tenantId: string, since: string): Promise<number> {
     const { rows } = await this.q<{ n: string }>(tenantId, `select count(*) as n from site_chat_turns where tenant_id = $1 and not trial and created_at >= $2`, [tenantId, since]);
     return Number(rows[0]?.n ?? 0);
+  }
+
+  async stats(tenantId: string, since: string, until: string): Promise<SiteChatPeriodStats> {
+    const { rows } = await this.q<{ conversations: string; questions: string; answered: string; resolved: string; unresolved: string }>(tenantId,
+      `select count(distinct conversation_id) as conversations, count(*) as questions, count(*) filter (where answered) as answered,
+              count(*) filter (where resolved = true) as resolved, count(*) filter (where resolved = false) as unresolved
+         from site_chat_turns where tenant_id = $1 and not trial and created_at >= $2 and created_at < $3`, [tenantId, since, until]);
+    const r = rows[0];
+    return {
+      conversations: Number(r?.conversations ?? 0), questions: Number(r?.questions ?? 0), answered: Number(r?.answered ?? 0),
+      resolved: Number(r?.resolved ?? 0), unresolved: Number(r?.unresolved ?? 0),
+    };
+  }
+
+  async linkInquiry(tenantId: string, conversationId: string, inquiryId: string): Promise<boolean> {
+    const { count } = await this.q(tenantId,
+      `update site_chat_conversations set inquiry_id = $3 where tenant_id = $1 and id = $2 and inquiry_id is null`, [tenantId, conversationId, inquiryId]);
+    return count > 0;
   }
 
   async purge(tenantId: string, before: string, currentVersion: number): Promise<number> {

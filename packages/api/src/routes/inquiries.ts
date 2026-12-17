@@ -1,6 +1,6 @@
 /**
  * @file 問い合わせの記録（内蔵の拡張）の API。一覧・残す（1 行の欄）・1 件・続きを足す・別の問い合わせに分ける・直す・次にやること・削除・
- * 窓口のアカウントのメール（問い合わせでないもの・戻す・メールを開く）・返事（下書き・直す・承認へ進む）・月の振り返り・サイトのチャットの履歴（第51.7.2節）。
+ * 窓口のアカウントのメール（問い合わせでないもの・戻す・メールを開く）・返事（下書き・直す・承認へ進む）・月の振り返り・サイトのチャットの履歴と、会話を問い合わせとして残す口（第51.7.2節・第51.13.1節）。
  *
  * 会社が問い合わせの記録を切っているときと、利用範囲の外の人には、どの口も使わせない。問い合わせは会社で共有する。
  *
@@ -62,6 +62,16 @@ export function inquiriesRoute(deps: AppDeps) {
   app.get('/chat/:id', async (c) => {
     const d = await deps.siteChat.conversationDetail(c.get('ctx').tenant.id, c.req.param('id'));
     return d ? c.json(d) : c.json({ error: '会話が見つかりません' }, 404);
+  });
+
+  /**
+   * サイトのチャットの会話を、経路「チャット」の問い合わせとして残す（第51.13.1節。Q-501・Q-502）。押せるのは問い合わせの記録を使える人。
+   * 同じ会話は 1 件の問い合わせにしかしない（2 度目は前に作った問い合わせを返す。`created` が偽）。
+   */
+  app.post('/chat/:id/inquiry', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const r = await deps.siteChat.saveAsInquiry(tenant.id, user.id, c.req.param('id'));
+    return r.ok ? c.json({ inquiryId: r.inquiryId, created: r.created }, r.created ? 201 : 200) : c.json({ error: r.reason }, 400);
   });
 
   /** 残した結果を画面に返す形。 */

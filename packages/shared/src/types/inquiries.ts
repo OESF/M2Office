@@ -10,12 +10,12 @@
 /** 問い合わせの記録の拡張の ID（内蔵の拡張。第12.13節）。 */
 export const INQUIRIES_EXTENSION_ID = 'inquiries';
 
-/** 届いた入口（第33.3節）。 */
-export type InquiryChannel = 'phone' | 'mail' | 'form' | 'line' | 'visit' | 'other';
+/** 届いた入口（第33.3節）。`chat` はサイトのチャットの会話を残したもの（第51.13.1節）。 */
+export type InquiryChannel = 'phone' | 'mail' | 'form' | 'line' | 'visit' | 'chat' | 'other';
 
 /** 入口の呼び方。 */
 export const INQUIRY_CHANNEL_LABELS: Record<InquiryChannel, string> = {
-  phone: '電話', mail: 'メール', form: 'Web のフォーム', line: 'LINE', visit: '来店', other: 'そのほか',
+  phone: '電話', mail: 'メール', form: 'Web のフォーム', line: 'LINE', visit: '来店', chat: 'チャット', other: 'そのほか',
 };
 
 /** 問い合わせの状態。 */

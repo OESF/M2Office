@@ -39,6 +39,8 @@ const hookHash = (key: string) => createHash('sha256').update(key).digest('hex')
 
 /** 窓口のアカウントが残した記録の名前（利用者ではない）。受けた人・残した人の欄に入る。 */
 export const MAILBOX_ACTOR = 'mailbox';
+/** サイトのチャットから写した会話の履歴の書き手（第51.13.1節）。 */
+export const SITE_CHAT_ACTOR = 'site-chat';
 /** はじめてつないだとき、さかのぼって読む日数。 */
 const MAIL_BACKFILL_DAYS = 3;
 /** 読んだ位置から、念のため重ねて読む時間（届くのが遅れたメールを落とさない）。 */
@@ -104,7 +106,7 @@ export type RecordResult =
 /** 書いた文の長さの上限。 */
 export const INQUIRY_TEXT_MAX = 4000;
 
-const CHANNELS: InquiryChannel[] = ['phone', 'mail', 'form', 'line', 'visit', 'other'];
+const CHANNELS: InquiryChannel[] = ['phone', 'mail', 'form', 'line', 'visit', 'chat', 'other'];
 const TEMPS: InquiryTemperature[] = ['high', 'normal', 'low'];
 const STATUSES: InquiryStatus[] = ['open', 'done', 'dropped'];
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -172,6 +174,7 @@ export class InquiryService {
     const m = new Map((await this.deps.repo.listUsers(tenantId)).map((u) => [u.id, u.displayName || u.email]));
     m.set(MAILBOX_ACTOR, '窓口のアカウント');
     m.set(LINE_ACTOR, 'LINE 公式アカウント');
+    m.set(SITE_CHAT_ACTOR, 'サイトのチャット');
     return m;
   }
 
@@ -259,6 +262,48 @@ export class InquiryService {
       kind: 'created', inquiry: this.named(inquiry, names), task: task ? { ...task, assigneeName: names.get(task.assignee) ?? '' } : null,
       closedTask: null, sensitive, contactCreated: !!linked?.created,
     };
+  }
+
+  /**
+   * サイトのチャットの会話を、経路「チャット」の問い合わせとして残す（第51.13.1節。Q-501）。
+   *
+   * @remarks 会話は個人の情報を伏せた形で、誰かは分からない（名前・連絡先は空のまま。名刺管理ともつながない）。
+   * 用件・分類・温度感・どこで知ったかは、いつもの残し方と同じく AI が付ける（どこで知ったかは、質問に出たときだけ）。
+   * 質問と答えは 1 往復ずつ会話の履歴に写す（書き手は {@link SITE_CHAT_ACTOR}。受けた人は押した人）。
+   * 写すのは要約の欄（原文の欄は 90 日で消えるため。第33.12節）で、要配慮個人情報を含む文は除く。
+   * 次にやることは作らない（連絡先が無く、折り返せないため）。呼ぶ側（サイトのチャット）が同じ会話を 2 度残さないようにする
+   * @returns 作った問い合わせの ID
+   */
+  async recordChat(who: InquiryViewer, chat: { conversationId: string; turns: { question: string; answer: string; answered: boolean; at: string }[] }): Promise<{ id: string } | { error: string }> {
+    const turns = chat.turns.slice(0, 50);
+    if (turns.length === 0) return { error: 'この会話には質問がありません' };
+    const { store } = this.deps;
+    const llm = await this.deps.llmFor(who.tenantId).catch(() => null);
+    // 入口（サイト・チャット）を文に書くと「どこで知ったか」に取られるので書かない。どこで知ったかは、お客様が質問で言ったときだけ
+    const text = ['お客様が聞いたこと:', ...turns.map((t) => `- ${t.question.slice(0, 400)}`)].join('\n');
+    const draft = await readInquiry(llm, text, { date: await this.today(who) }, []);
+    const sensitive = draft.sensitive || turns.some((t) => hasSensitive(t.question));
+    const summary = draft.summary || stripSensitive(turns[0]!.question).text.slice(0, 200) || '（用件は記録していません）';
+    const id = await store.create(who.tenantId, {
+      from: { name: '', company: '', phone: '', email: '' }, contactId: null, channel: 'chat', category: draft.category, summary,
+      source: draft.source || INQUIRY_SOURCE_UNKNOWN, temperature: draft.temperature, receivedBy: who.userId, createdBy: who.userId,
+    });
+    const kept = (t: string, removedNote: string) => {
+      const r = stripSensitive(t);
+      return (r.text || removedNote).slice(0, 400);
+    };
+    for (const t of turns) {
+      await store.addEvent(who.tenantId, id, {
+        direction: 'in', channel: 'chat', summary: kept(t.question, '（要配慮の情報を含むため、質問は写していません）'), body: null, createdBy: SITE_CHAT_ACTOR, at: t.at,
+      });
+      await store.addEvent(who.tenantId, id, {
+        direction: 'out', channel: 'chat', summary: t.answered ? kept(t.answer, '（答えは写していません）') : `（答えられず、案内のページへつなぎました）${kept(t.answer, '')}`.slice(0, 400),
+        body: null, createdBy: SITE_CHAT_ACTOR, at: t.at,
+      });
+    }
+    // 監査ログには、用件を残さない（経路と往復の数と、要配慮の情報を除いたかだけ）
+    await this.audit(who, 'inquiry.create', id, { channel: 'chat', turns: turns.length, sensitiveRemoved: sensitive, contactCreated: false });
+    return { id };
   }
 
   /** 前の問い合わせに続きを足す。 */

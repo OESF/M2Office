@@ -3,6 +3,7 @@
  *
  * 答えられなかったもの・「解決しない」のものだけに絞れる。会話を開くと、伏せた形の往復と、使った QA・出した案内を出す。
  * 質問はお客様の言葉であり、そのまま文字として出す（リンクやボタンにしない）。
+ * 会話は「問い合わせとして残す」で経路「チャット」の問い合わせにできる（第51.13.1節。自動では入れない）。
  */
 
 import { useCallback, useEffect, useState } from 'react';
@@ -36,8 +37,12 @@ export function useSiteChatStarted(): boolean {
   return started;
 }
 
-/** チャットのタブ。 */
-export function SiteChatHistory() {
+/**
+ * チャットのタブ。
+ *
+ * @param onInquiry 問い合わせを開く（会話から作った問い合わせ）
+ */
+export function SiteChatHistory({ onInquiry }: { onInquiry: (inquiryId: string) => void }) {
   const [filter, setFilter] = useState<Filter>('all');
   const [page, setPage] = useState<SiteChatHistoryView | null>(null);
   const [items, setItems] = useState<SiteChatHistoryItem[]>([]);
@@ -54,7 +59,7 @@ export function SiteChatHistory() {
   }, [filter]);
   useEffect(() => { setOpen(null); load(null); }, [load]);
 
-  if (open) return <Conversation id={open} onBack={() => setOpen(null)} />;
+  if (open) return <Conversation id={open} onBack={() => { setOpen(null); load(null); }} onInquiry={onInquiry} />;
   return (
     <div className="site-chat-history">
       <div className="row inquiries-filter">
@@ -80,7 +85,8 @@ export function SiteChatHistory() {
                 <td className="small">
                   {c.unanswered > 0 && <span className="badge warn">答えられなかった {c.unanswered}</span>}{' '}
                   {c.unresolved > 0 && <span className="badge danger">解決しない {c.unresolved}</span>}{' '}
-                  {c.resolved > 0 && <span className="badge">解決した {c.resolved}</span>}
+                  {c.resolved > 0 && <span className="badge">解決した {c.resolved}</span>}{' '}
+                  {c.inquiryId && <span className="badge">問い合わせ</span>}
                 </td>
                 <td className="small muted">{c.pagePath || '—'}</td>
               </tr>
@@ -94,15 +100,29 @@ export function SiteChatHistory() {
 }
 
 /** 会話 1 つ。 */
-function Conversation({ id, onBack }: { id: string; onBack: () => void }) {
+function Conversation({ id, onBack, onInquiry }: { id: string; onBack: () => void; onInquiry: (inquiryId: string) => void }) {
   const [d, setD] = useState<SiteChatConversationView | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   useEffect(() => {
     api.inquiries.chatConversation(id).then(setD).catch((e) => setError(describeError(e, '読めませんでした')));
   }, [id]);
+  const save = () => {
+    setSaving(true);
+    api.inquiries.chatToInquiry(id)
+      .then((r) => onInquiry(r.inquiryId))
+      .catch((e) => { setError(describeError(e, '問い合わせにできませんでした')); setSaving(false); });
+  };
+  const inquiryId = d?.conversation.inquiryId ?? null;
   return (
     <div className="site-chat-history">
-      <div className="row"><button className="btn ghost small" onClick={onBack}>一覧に戻る</button></div>
+      <div className="row">
+        <button className="btn ghost small" onClick={onBack}>一覧に戻る</button>
+        {inquiryId && <button className="btn small" onClick={() => onInquiry(inquiryId)}>問い合わせを開く</button>}
+        {d && !inquiryId && !d.conversation.trial && d.turns.length > 0 && (
+          <button className="btn small" disabled={saving} onClick={save}>{saving ? '残しています…' : '問い合わせとして残す'}</button>
+        )}
+      </div>
       {error && <p className="error">{error}</p>}
       {d && (
         <>
