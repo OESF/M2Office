@@ -10,7 +10,7 @@
 import {
   createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode,
 } from 'react';
-import { parseInline, parseMarkdown, type MdList } from './markdown.js';
+import { isAppPath, parseInline, parseMarkdown, type MdList } from './markdown.js';
 import { api, describeError, type AgentHelpView, type HelpArticleMeta, type HelpScope } from './api.js';
 import { AGENT_GROUP_LABELS } from '@m2office/shared';
 import { Icon } from './nav.js';
@@ -499,9 +499,12 @@ export const MdAppLinkContext = createContext<((path: string) => boolean) | null
 /** 画面の中の場所へのリンク。同じタブで開く。新しいタブで開く操作（Ctrl・Cmd・中ボタン）はブラウザーに任せる。 */
 function MdAppLink({ text, href }: { text: string; href: string }) {
   const open = useContext(MdAppLinkContext);
-  // 開発で会社を選ぶ `?tenant=` だけを保つ（アドレスのほかの部分は持ち込まない）
-  const tenant = new URLSearchParams(location.search).get('tenant');
-  const url = tenant ? `${href}${href.includes('?') ? '&' : '?'}tenant=${encodeURIComponent(tenant)}` : href;
+  // 画面の中の道だけをリンクにする（読み取りの段でも確かめているが、ここでも確かめる）
+  if (!isAppPath(href)) return <>{text}</>;
+  // 開発で会社を選ぶ `?tenant=` だけを、形を確かめてから保つ（アドレスのほかの部分は持ち込まない）
+  const given = new URLSearchParams(location.search).get('tenant') ?? '';
+  const tenant = /^[a-z0-9-]{1,63}$/.test(given) ? given : null;
+  const url = tenant ? `${href}?tenant=${tenant}` : href;
   return (
     <a className="link" href={url} onClick={(e) => {
       if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;

@@ -308,7 +308,7 @@ function dropTermsBlocks(html: string): string {
 
 /** 規約の文から HTML を除き、見出し・段落・太字・箇条書き・リンクの形だけを残す（第51.4節）。 */
 export function cleanTerms(input: string): string {
-  return dropTermsBlocks(input.slice(0, 40_000))
+  const shaped = dropTermsBlocks(input.slice(0, 40_000))
     .replace(/<h([1-6])[^>]*>([\s\S]*?)<\/h\1>/gi, (_m, n: string, t: string) => `\n${'#'.repeat(Math.max(2, Number(n)))} ${t}\n`)
     .replace(/<(strong|b)>([\s\S]*?)<\/\1>/gi, '**$2**')
     .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, '\n- $1')
@@ -316,11 +316,12 @@ export function cleanTerms(input: string): string {
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/p>/gi, '\n\n')
     .replace(/<[^>]+>/g, '')
-    .replace(/[<>]/g, '')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
     .slice(0, 20_000);
+  // 最後に山かっこを 1 字ずつ消す（取り除いたあとに組み上がったタグも残さない）
+  return shaped.replace(/[<>]/g, '');
 }
 
 /** 案内する URL を確かめて整える。 */
