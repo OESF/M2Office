@@ -961,6 +961,8 @@ test('規約の取り除き: 入れ子や閉じていないスクリプトも残
   assert.equal(cleanTerms('残す<style>a{}'), '残す');
   assert.equal(cleanTerms('<scriptx>名前の似た要素</scriptx>は中身を残す'), '名前の似た要素は中身を残す');
   assert.ok(!cleanTerms('<<script>script>alert(1)<</script>/script>').includes('<'));
+  assert.equal(cleanTerms('3 日 < 7 日 で <b>返す</b>'), '3 日  7 日 で **返す**', '閉じていない山かっこはその 1 字だけを消す');
+  assert.equal(cleanTerms('<p>段落</p><div class="x">中</div>'), '段落\n\n中');
 });
 
 test('長い入力でも、伏せ方・答えの整え・規約・ドメイン・ページの道はすぐに終わる', () => {

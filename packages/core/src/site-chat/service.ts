@@ -306,6 +306,27 @@ function dropTermsBlocks(html: string): string {
   return out;
 }
 
+/**
+ * タグを前から 1 字ずつ読んで取り除く。閉じていない `<` と、対になっていない `>` は、その 1 字だけを消す。
+ *
+ * @remarks 正規表現で取り除くと、取り除いたあとにタグが組み上がることがあるため、山かっこを 1 つも残さない形で読む
+ */
+function stripTags(html: string): string {
+  let out = '';
+  let gt = html.indexOf('>');
+  let i = 0;
+  while (i < html.length) {
+    const ch = html.charAt(i);
+    if (ch === '>') { i += 1; continue; }
+    if (ch !== '<') { out += ch; i += 1; continue; }
+    if (gt !== -1 && gt < i) gt = html.indexOf('>', i);
+    const lt = html.indexOf('<', i + 1);
+    if (gt !== -1 && (lt === -1 || gt < lt)) { i = gt + 1; continue; }
+    i += 1;
+  }
+  return out;
+}
+
 /** 規約の文から HTML を除き、見出し・段落・太字・箇条書き・リンクの形だけを残す（第51.4節）。 */
 export function cleanTerms(input: string): string {
   const shaped = dropTermsBlocks(input.slice(0, 40_000))
@@ -314,14 +335,12 @@ export function cleanTerms(input: string): string {
     .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, '\n- $1')
     .replace(/<a [^>]*href="(https:\/\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi, '[$2]($1)')
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/p>/gi, '\n\n')
-    .replace(/<[^>]+>/g, '')
+    .replace(/<\/p>/gi, '\n\n');
+  return stripTags(shaped)
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
     .slice(0, 20_000);
-  // 最後に山かっこを 1 字ずつ消す（取り除いたあとに組み上がったタグも残さない）
-  return shaped.replace(/[<>]/g, '');
 }
 
 /** 案内する URL を確かめて整える。 */
