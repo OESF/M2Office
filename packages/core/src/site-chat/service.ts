@@ -279,10 +279,36 @@ export class SiteChatRateLimiter {
   }
 }
 
+/** 中身ごと捨てる HTML の要素（規約の文。第51.4節）。 */
+const TERMS_DROP_BLOCKS = ['script', 'style', 'iframe', 'object', 'embed'] as const;
+
+/**
+ * スクリプトなどの要素を、中身ごと前から順に取り除く。閉じていなければ、そこから後を捨てる。
+ *
+ * @remarks 正規表現の後戻りで遅くならないよう、1 度読んだ所へは戻らない
+ */
+function dropTermsBlocks(html: string): string {
+  let out = '';
+  let i = 0;
+  while (i < html.length) {
+    const open = html.indexOf('<', i);
+    if (open < 0) { out += html.slice(i); break; }
+    const name = TERMS_DROP_BLOCKS.find((b) => html.slice(open + 1, open + 1 + b.length).toLowerCase() === b && !/[A-Za-z0-9]/.test(html.charAt(open + 1 + b.length)));
+    if (!name) { out += html.slice(i, open + 1); i = open + 1; continue; }
+    out += html.slice(i, open);
+    const closing = new RegExp(`</${name}`, 'gi');
+    closing.lastIndex = open;
+    const close = closing.exec(html);
+    if (!close) break;
+    const end = html.indexOf('>', close.index);
+    i = end < 0 ? html.length : end + 1;
+  }
+  return out;
+}
+
 /** 規約の文から HTML を除き、見出し・段落・太字・箇条書き・リンクの形だけを残す（第51.4節）。 */
 export function cleanTerms(input: string): string {
-  return input
-    .replace(/<(script|style|iframe|object|embed)[\s\S]*?<\/\1\s*>/gi, '')
+  return dropTermsBlocks(input.slice(0, 40_000))
     .replace(/<h([1-6])[^>]*>([\s\S]*?)<\/h\1>/gi, (_m, n: string, t: string) => `\n${'#'.repeat(Math.max(2, Number(n)))} ${t}\n`)
     .replace(/<(strong|b)>([\s\S]*?)<\/\1>/gi, '**$2**')
     .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, '\n- $1')
@@ -290,6 +316,7 @@ export function cleanTerms(input: string): string {
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/p>/gi, '\n\n')
     .replace(/<[^>]+>/g, '')
+    .replace(/[<>]/g, '')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
@@ -319,7 +346,7 @@ export function cleanLinks(input: readonly Partial<SiteChatLink>[]): { ok: true;
 export function cleanDomains(input: readonly string[]): { ok: true; domains: string[] } | SiteChatFailure {
   const out: string[] = [];
   for (const raw of input) {
-    const host = String(raw).trim().toLowerCase().replace(/^https?:\/\//, '').replace(/[/?#].*$/, '').replace(/:\d+$/, '');
+    const host = String(raw).trim().toLowerCase().replace(/^https?:\/\//, '').split(/[/?#]/, 1)[0]!.replace(/:\d+$/, '');
     if (!host) continue;
     if (!HOST.test(host)) return { ok: false, reason: `「${raw}」はドメインの形ではありません（例: www.example.jp）` };
     if (!out.includes(host)) out.push(host);
@@ -656,7 +683,7 @@ export class SiteChatService {
 
   private async openConversation(tenantId: string, termsVersion: number, pagePath: string, trial: boolean, now: Date): Promise<string> {
     const at = now.toISOString();
-    const path = String(pagePath).replace(/[?#].*$/, '').slice(0, 300);
+    const path = String(pagePath).slice(0, 2_000).split(/[?#]/, 1)[0]!.slice(0, 300);
     const c: SiteChatConversation = {
       id: randomBytes(24).toString('base64url'), tenantId, pagePath: path.startsWith('/') ? path : '', termsVersion, consentedAt: at, trial, startedAt: at, lastAt: at, inquiryId: null,
     };

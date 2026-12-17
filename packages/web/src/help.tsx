@@ -499,8 +499,9 @@ export const MdAppLinkContext = createContext<((path: string) => boolean) | null
 /** 画面の中の場所へのリンク。同じタブで開く。新しいタブで開く操作（Ctrl・Cmd・中ボタン）はブラウザーに任せる。 */
 function MdAppLink({ text, href }: { text: string; href: string }) {
   const open = useContext(MdAppLinkContext);
-  // 開発で会社を選ぶ `?tenant=` などの問い合わせの部分は保つ
-  const url = `${href}${location.search}`;
+  // 開発で会社を選ぶ `?tenant=` だけを保つ（アドレスのほかの部分は持ち込まない）
+  const tenant = new URLSearchParams(location.search).get('tenant');
+  const url = tenant ? `${href}${href.includes('?') ? '&' : '?'}tenant=${encodeURIComponent(tenant)}` : href;
   return (
     <a className="link" href={url} onClick={(e) => {
       if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;

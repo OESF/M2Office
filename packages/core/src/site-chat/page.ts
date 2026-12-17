@@ -49,11 +49,11 @@ export function siteChatTermsHtml(terms: string): string {
   };
   for (const raw of terms.split(/\r?\n/)) {
     const line = raw.trim();
-    const h = /^(#{1,6})\s+(.*)$/.exec(line);
+    const h = /^(#{1,6})\s(.*)$/.exec(line);
     if (!line) { flush(); continue; }
-    if (h) { flush(); out.push(h[1]!.length <= 2 ? `<h2>${inline(h[2]!)}</h2>` : `<h3>${inline(h[2]!)}</h3>`); continue; }
-    const li = /^[-*]\s+(.*)$/.exec(line);
-    if (li) { if (para.length) { const p = para; para = []; out.push(`<p>${p.map(inline).join('<br>')}</p>`); } list.push(li[1]!); continue; }
+    if (h) { flush(); out.push(h[1]!.length <= 2 ? `<h2>${inline(h[2]!.trim())}</h2>` : `<h3>${inline(h[2]!.trim())}</h3>`); continue; }
+    const li = /^[-*]\s(.*)$/.exec(line);
+    if (li) { if (para.length) { const p = para; para = []; out.push(`<p>${p.map(inline).join('<br>')}</p>`); } list.push(li[1]!.trim()); continue; }
     if (list.length) flush();
     para.push(line);
   }

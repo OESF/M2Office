@@ -138,7 +138,7 @@ function allowedUrls(m: SiteChatMaterial): Set<string> {
  * 答えの文を確かめる。案内する URL と承認した情報に書かれた URL のほかのリンクを消し、表の行を除き、長すぎれば切る。
  */
 export function cleanAnswer(text: string, allowed: ReadonlySet<string>): string {
-  let out = text.replace(/\[([^\]]*)\]\(([^)]*)\)/g, (_m, label: string, url: string) => (allowed.has(url) ? `${label}（${url}）` : label));
+  let out = text.replace(/\[([^\]\n]{0,300})\]\(([^)\s]{0,2000})\)/g, (_m, label: string, url: string) => (allowed.has(url) ? `${label}（${url}）` : label));
   out = out.replace(/(?:https?:\/\/|www\.)[^\s)）」"'<>]+/g, (u) => (allowed.has(u) ? u : ''));
   out = out.split('\n').filter((line) => !/^\s*\|.*\|\s*$/.test(line)).join('\n');
   out = out.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();

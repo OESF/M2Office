@@ -782,8 +782,8 @@ test('案内の文の下書き: 空なら AI の文として入れ（確かめ�
   assert.equal(r.current, '');
   assert.ok(r.state.config.unchecked.includes('guide'));
   assert.equal(r.state.config.guide, r.draft);
-  assert.ok(!fetcher.requested.includes('https://shop.example/private/staff'), 'robots.txt で断られたページは読まない');
-  assert.ok(!fetcher.requested.some((u) => u.startsWith('https://evil.example')), '推論が作った URL は読まない');
+  assert.ok(!new Set(fetcher.requested).has('https://shop.example/private/staff'), 'robots.txt で断られたページは読まない');
+  assert.ok(!fetcher.requested.some((u) => new URL(u).hostname === 'evil.example'), '推論が作った URL は読まない');
   assert.ok(audits.includes('site_chat.draft_guide'));
 });
 
@@ -953,4 +953,29 @@ test('サイトを読む口: 見本の会社は見本のサイト、本物の会
   assert.ok(a.fetcher instanceof HttpPageFetcher);
   assert.equal(a.fetcher, b.fetcher);
   assert.equal(a.robots, b.robots, 'robots.txt の控えを共有する');
+});
+
+test('規約の取り除き: 入れ子や閉じていないスクリプトも残さず、山かっこも残さない', () => {
+  assert.equal(cleanTerms('前<scr<script>x</script>ipt>alert(1)</script>後'), '前alert(1)後', '組み上がったタグも残らない（文字だけが残る）');
+  assert.equal(cleanTerms('本文<SCRIPT type="x">a<b</SCRIPT >続き'), '本文続き');
+  assert.equal(cleanTerms('残す<style>a{}'), '残す');
+  assert.equal(cleanTerms('<scriptx>名前の似た要素</scriptx>は中身を残す'), '名前の似た要素は中身を残す');
+  assert.ok(!cleanTerms('<<script>script>alert(1)<</script>/script>').includes('<'));
+});
+
+test('長い入力でも、伏せ方・答えの整え・規約・ドメイン・ページの道はすぐに終わる', () => {
+  const started = Date.now();
+  maskPersonal('%'.repeat(400));
+  cleanAnswer('[\\'.repeat(20_000), new Set());
+  cleanTerms(`<style${'<embed'.repeat(5_000)}`);
+  siteChatTermsHtml(`# ${' '.repeat(20_000)} `);
+  siteChatTermsHtml(`* ${' '.repeat(20_000)} `);
+  assert.deepEqual(cleanDomains([`shop.example${'#'.repeat(20_000)}\n`]), { ok: true, domains: ['shop.example'] });
+  assert.ok(Date.now() - started < 1_000, `${Date.now() - started} ms`);
+  assert.equal(maskPersonal('連絡は a.b+c@shop.example へ').text.includes('@'), false);
+});
+
+test('答えの整え: 許したリンクだけを残す（上限を付けた形でも前と同じ）', () => {
+  const allowed = new Set(['https://shop.example/access']);
+  assert.equal(cleanAnswer('[地図](https://shop.example/access) と [外](https://evil.example/x)', allowed), '地図（https://shop.example/access） と 外');
 });
