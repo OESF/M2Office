@@ -90,6 +90,9 @@ export const siteChatQuestions: Tool = {
   },
 };
 
+/** 答えの案に書き足すところが残っているときに添える文。道具の中の名前を秘書が返事に書かないよう、人に読める文で返す。 */
+const BLANK_REMARK = '答えに書き足すところがあります';
+
 /**
  * 確かめていない QA の案を読む（第51.13.1節。管理者だけ）。履歴から作った案には、聞かれた数と、書き足すところが残っているかを添える。
  *
@@ -101,7 +104,7 @@ export const siteChatQaDrafts: Tool = {
   activityLabel: 'サイトのチャットの QA の案を読んでいます',
   helpText: 'サイトのチャットのよくある QA の、まだ確かめていない AI の案を並べます（管理者だけ）',
   description: 'サイトのチャットのよくある QA の、確かめていない AI の案を読む（管理者だけ）。asked は履歴でその話題が聞かれた数（数えたもの。そのまま使う）。'
-    + 'blank が true の案は、答えに書き足すところが残っている。直すときは site_chat.add_qa に同じ質問と、依頼者が言った答えを渡す',
+    + 'remark がある案は、答えに書き足すところが残っている（remark の文をそのまま添える）。直すときは site_chat.add_qa に同じ質問と、依頼者が言った答えを渡す',
   args: { properties: {} },
   /** 返すもの（仕様書 第54.4.2節）。 */
   returns: {
@@ -111,7 +114,7 @@ export const siteChatQaDrafts: Tool = {
         question: rStr('質問（AI がお客様の質問からまとめたもの）', { external: true, label: true }),
         answer: rStr('答えの案（承認した情報から AI が書いたもの）'),
         asked: rNum('履歴でその話題が聞かれた数（履歴から作った案だけ）', { nullable: true }),
-        blank: rBool('答えに書き足すところが残っているか'),
+        remark: rStr('答えに書き足すところが残っていれば、そのことを伝える文（無ければ null）', { nullable: true }),
       }, '案 1 つ'), '確かめていない案（古い順）'),
       path: rStr('管理の画面の場所'),
     },
@@ -120,7 +123,7 @@ export const siteChatQaDrafts: Tool = {
     const service = await siteChatOf(ctx);
     if (!service) return UNAVAILABLE;
     if (!(await actorOf(ctx)).admin) return NOT_ADMIN;
-    const drafts = (await service.qaDrafts(ctx.tenantId)).map((q) => ({ question: q.question, answer: q.answer, asked: q.asked ?? null, blank: siteChatAnswerHasBlank(q.answer) }));
+    const drafts = (await service.qaDrafts(ctx.tenantId)).map((q) => ({ question: q.question, answer: q.answer, asked: q.asked ?? null, remark: siteChatAnswerHasBlank(q.answer) ? BLANK_REMARK : null }));
     return { available: true, untrusted: true, drafts, path: SITE_CHAT_ADMIN_PATH };
   },
 };

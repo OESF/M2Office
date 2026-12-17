@@ -13,7 +13,7 @@ import {
   assertDatabaseConfigured, PlatformAiSource, PostgresPlatformAiSettingsReader, envTenantCapJpy, InventoryMarketService, PostgresMarketStore, competitorPriceFacts, type CompetitorPriceFact,
   HelpFeedback, PostgresHelpFeedbackStore, PostgresHelpNoteStore, noteText, type HelpNoteStore,
   PostgresRepository, ToolRegistry, BUILTIN_TOOLS, GoogleDataRetention, GoogleRevocation, agentUsesGoogle,
-  MailEntrance, PostgresMailEntranceStore, scheduleChecks, CounterpartService, PostgresCounterpartStore, ChatEntrance, PostgresChatEntranceStore, FormEntrance, PostgresFormEntranceStore, SiteChatService, PostgresSiteChatStore, type SiteChatForInquiry, RobotsCache, MockPageFetcher, MOCK_SITES, CallEntrance, PostgresCallEntranceStore, ExtensionSettings, CommunityCatalog,
+  MailEntrance, PostgresMailEntranceStore, scheduleChecks, CounterpartService, PostgresCounterpartStore, ChatEntrance, PostgresChatEntranceStore, FormEntrance, PostgresFormEntranceStore, SiteChatService, PostgresSiteChatStore, type SiteChatForInquiry, siteChatReaderFrom, CallEntrance, PostgresCallEntranceStore, ExtensionSettings, CommunityCatalog,
   RunEngine, Secretary, OFFICIAL_AGENTS, buildConnector, LocalFileStore,
   createLoggerFromEnv, HelpCatalog, BufferedHealthSink, PostgresHealthStore, installHealthSink, BufferedGoogleUsageSink, PostgresGoogleUsageStore, installGoogleUsageSink, type GoogleUsageStore, installPoolLogger, keepAliveOnTransientErrors, workerDown, PostgresApiGapStore, installApiGapSink, createPool, OpsAppSide, ProxyAccessStore, type HealthStore, parseArticle, parseManual, ExtensionHub, HttpMcpClient, loadExtensions, loadTemplates, PostgresTemplateShareStore,
   TenantAiResolver, platformAi, platformKeyAllowed, secretBoxFromEnv, enqueueJob, LOOKUP_AGENT_ID, deploymentFromEnv, localLlmFromEnv,
@@ -723,8 +723,6 @@ export function buildDeps(): AppDeps {
   };
   // サイトのチャット（第51章）。見た目は会社の見た目（第46章）を使う
   // 会社のサイトを読む口（案内の文の下書き。第51.13.1節）。本物の口と robots.txt の覚えはプロセスで 1 つ。見本の会社は外に出ない見本の口
-  const siteChatHttp = new HttpPageFetcher(crawlerUserAgent(appVersion(), process.env['CRAWLER_CONTACT_URL']), 1_000);
-  const siteChatRobots = new RobotsCache(siteChatHttp);
   const siteChat: SiteChatService = new SiteChatService({
     store: new PostgresSiteChatStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
     repo, llm: (tenantId) => ai.llmFor(tenantId), design: async (tenantId) => (await companyDesign.current(tenantId))?.tokens ?? null, logger: log,
@@ -737,11 +735,9 @@ export function buildDeps(): AppDeps {
     },
     // 履歴の会話を問い合わせとして残す（第51.13.1節）。押せる人（問い合わせの記録の利用範囲）は口の側で確かめる
     toInquiry: (tenantId: string, userId: string, chat: SiteChatForInquiry): Promise<{ id: string } | { error: string }> => inquiries.service.recordChat({ tenantId, userId }, chat),
-    siteReader: (tenantId: string) => {
-      if (connector.sourceFor(tenantId) !== 'mock') return { fetcher: siteChatHttp, robots: siteChatRobots };
-      const fetcher = new MockPageFetcher(MOCK_SITES);
-      return { fetcher, robots: new RobotsCache(fetcher) };
-    },
+    siteReader: siteChatReaderFrom({
+      userAgent: crawlerUserAgent(appVersion(), process.env['CRAWLER_CONTACT_URL']), isMock: (tenantId) => connector.sourceFor(tenantId) === 'mock',
+    }),
   });
   // 外からの呼び出しの入口（第54.5.6節）。外のシステムの Webhook で、入れた人の権限で拡張機能の業務を始める
   const callEntrance = new CallEntrance({

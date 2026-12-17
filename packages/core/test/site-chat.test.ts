@@ -24,7 +24,7 @@ import assert from 'node:assert/strict';
 import { DEFAULT_TENANT_SETTINGS, SITE_CHAT_ANSWER_BLANK, SITE_CHAT_TURNS_MAX, siteChatRates, type TenantSettings } from '@m2office/shared';
 import {
   MemorySiteChatStore, SITE_CHAT_BUSY, SITE_CHAT_CLOSED, SITE_CHAT_UNAVAILABLE, SiteChatRateLimiter, SiteChatService,
-  cleanAnswer, cleanDomains, cleanLinks, cleanTerms, draftQaFromQuestions, dropEmptySections, maskFound, maskPersonal, materialText, MockPageFetcher, RobotsCache, pickGuidePages, type MockSite,
+  cleanAnswer, cleanDomains, cleanLinks, cleanTerms, draftQaFromQuestions, dropEmptySections, maskFound, maskPersonal, materialText, MockPageFetcher, HttpPageFetcher, RobotsCache, pickGuidePages, siteChatReaderFrom, type MockSite,
   SITE_CHAT_APP_SCRIPT, contrast, renderSiteChatPreview, SITE_CHAT_TOOLS, INQUIRY_AGENTS, INQUIRIES_PACKAGE, renderSiteChatPage, siteChatFrameAncestors, siteChatPalette, siteChatTermsHtml, siteChatWidgetScript,
   type LlmProvider, type LlmRequest, type SiteChatForInquiry, type SiteChatLogo, type SiteChatServiceDeps, type ToolContext,
 } from '../src/index.js';
@@ -728,9 +728,9 @@ test('秘書の道具: QA の案を読むのは管理者だけ。聞かれた数
   const { service } = setup();
   await service.addQa(T, admin, { question: '駐車場は？', answer: `駐車場は${SITE_CHAT_ANSWER_BLANK}`, origin: 'ai' });
   await service.addQa(T, admin, { question: '人の QA', answer: 'はい' });
-  const r = await tool('site_chat.qa_drafts').invoke({}, toolCtx(service)) as { available: boolean; drafts: { question: string; blank: boolean; asked: number | null }[] };
+  const r = await tool('site_chat.qa_drafts').invoke({}, toolCtx(service)) as { available: boolean; drafts: { question: string; remark: string | null; asked: number | null }[] };
   assert.equal(r.available, true);
-  assert.deepEqual(r.drafts, [{ question: '駐車場は？', answer: `駐車場は${SITE_CHAT_ANSWER_BLANK}`, asked: null, blank: true }]);
+  assert.deepEqual(r.drafts, [{ question: '駐車場は？', answer: `駐車場は${SITE_CHAT_ANSWER_BLANK}`, asked: null, remark: '答えに書き足すところがあります' }]);
   assert.equal((await tool('site_chat.qa_drafts').invoke({}, toolCtx(service, { admin: false })) as { available: boolean }).available, false);
 });
 
@@ -940,4 +940,17 @@ test('サイトのチャットの付属の業務は道具をすべて使え、�
   assert.deepEqual([...agent.tools].sort(), SITE_CHAT_TOOLS.map((t) => t.name).sort());
   for (const name of agent.tools) assert.ok(INQUIRIES_PACKAGE.manifest.permissions.tools.includes(name), name);
   assert.ok(SITE_CHAT_TOOLS.every((t) => t.risk === 'read' || t.risk === 'write-internal'));
+});
+
+test('サイトを読む口: 見本の会社は見本のサイト、本物の会社は 1 つの HTTP の口を共有する（API とワーカーで同じ組み立て）', async () => {
+  const read = siteChatReaderFrom({ userAgent: 'M2Office-test', isMock: (t) => t === 't-mock' });
+  const mock = read('t-mock');
+  assert.ok(mock.fetcher instanceof MockPageFetcher);
+  const top = await mock.fetcher.get('https://www.alpha.example.jp/', 'html');
+  assert.ok(top && top.status === 200, '見本の自社のサイトが読める');
+  const a = read('t-real');
+  const b = read('t-real');
+  assert.ok(a.fetcher instanceof HttpPageFetcher);
+  assert.equal(a.fetcher, b.fetcher);
+  assert.equal(a.robots, b.robots, 'robots.txt の控えを共有する');
 });
