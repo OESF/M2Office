@@ -13,6 +13,8 @@
  * - 枠のページと貼るスクリプトは値を逃がし、登録したドメインの中でだけ枠を開ける
  * - よくある QA を表から取り込む（見出しは決まった言い方か推論で読む。同じ質問は答えを直す）
  * - 始める前の見本の答え・名前とあいさつの下書き（確かめるまで使わない）・見た目の見本・今週の数
+ * - 履歴の一覧（新しい順・絞り込み・続き）と会話の中身、期間の質問の数
+ * - 秘書の道具（質問を読むのは問い合わせの記録を使える人、QA を足す・止める・設定は管理者だけ）
  */
 
 import { test } from 'node:test';
@@ -21,8 +23,8 @@ import { DEFAULT_TENANT_SETTINGS, SITE_CHAT_TURNS_MAX, type TenantSettings } fro
 import {
   MemorySiteChatStore, SITE_CHAT_BUSY, SITE_CHAT_CLOSED, SITE_CHAT_UNAVAILABLE, SiteChatRateLimiter, SiteChatService,
   cleanAnswer, cleanDomains, cleanLinks, cleanTerms, maskFound, maskPersonal, materialText,
-  SITE_CHAT_APP_SCRIPT, contrast, renderSiteChatPreview, renderSiteChatPage, siteChatFrameAncestors, siteChatPalette, siteChatTermsHtml, siteChatWidgetScript,
-  type LlmProvider, type LlmRequest,
+  SITE_CHAT_APP_SCRIPT, contrast, renderSiteChatPreview, SITE_CHAT_TOOLS, INQUIRY_AGENTS, INQUIRIES_PACKAGE, renderSiteChatPage, siteChatFrameAncestors, siteChatPalette, siteChatTermsHtml, siteChatWidgetScript,
+  type LlmProvider, type LlmRequest, type ToolContext,
 } from '../src/index.js';
 import { SITE_CHAT_DEFAULT_TERMS, type CompanyDesignTokens } from '@m2office/shared';
 
@@ -519,4 +521,123 @@ test('今週の数は月曜から数え、試しを除く。電話の案内は�
   assert.equal(v.week, 1);
   assert.equal(v.facts.name, '見本商店');
   assert.ok(SITE_CHAT_APP_SCRIPT.includes('tel:'));
+});
+
+/** 会話を 1 つ開いて質問を重ねる（公開の口）。 */
+async function talk(service: SiteChatService, key: string, questions: string[], at: Date): Promise<string> {
+  const o = await service.open(key, { termsVersion: 1, pagePath: '/access' }, at);
+  if (o.kind !== 'ok') throw new Error('open');
+  for (const q of questions) await service.ask(key, o.conversationId, q, true, at);
+  return o.conversationId;
+}
+
+test('履歴は最後のやり取りの新しい順に並べ、答えられなかった・解決しないで絞り（試しを除く）、続きを読める', async () => {
+  let answered = true;
+  const llm = fakeLlm(() => ({ language: '日本語', answer: answered ? '平日の 10 時からです。' : 'お答えできません。', answered, qaIds: [], linkIds: [], personal: [] }));
+  const { service } = setup({ llm });
+  const key = await ready(service);
+  const a = await talk(service, key, ['営業時間は？'], new Date('2026-12-14T01:00:00Z'));
+  answered = false;
+  const b = await talk(service, key, ['見積もりはいくら？', '電話 090-1111-2222 に下さい'], new Date('2026-12-15T01:00:00Z'));
+  answered = true;
+  const c = await talk(service, key, ['駐車場は？'], new Date('2026-12-16T01:00:00Z'));
+  const turnsOfC = await service.conversationDetail(T, c);
+  assert.ok(await service.feedback(key, c, turnsOfC!.turns[0]!.id, false));
+  await service.trial(T, admin, null, '試しの質問');
+  await service.open(key, { termsVersion: 1 });
+
+  const all = await service.history(T);
+  assert.equal(all.items.length, 4, '往復の無い会話は出さない');
+  assert.equal(all.items[0]!.trial, true);
+  assert.deepEqual(all.items.slice(1).map((x) => x.id), [c, b, a]);
+  assert.equal(all.items[2]!.unanswered, 2);
+  assert.match(all.items[2]!.firstQuestion, /^見積もりはいくら/);
+  assert.deepEqual((await service.history(T, { filter: 'unanswered' })).items.map((x) => x.id), [b]);
+  assert.deepEqual((await service.history(T, { filter: 'unresolved' })).items.map((x) => x.id), [c]);
+  const first = await service.history(T, { limit: 2 });
+  assert.equal(first.items.length, 2);
+  const rest = await service.history(T, { limit: 2, before: first.next });
+  assert.deepEqual(rest.items.map((x) => x.id), [b, a]);
+  assert.equal(rest.next, null);
+
+  const d = await service.conversationDetail(T, b);
+  assert.equal(d!.turns.length, 2);
+  assert.match(d!.turns[1]!.question, /［電話番号］/);
+  assert.equal(await service.conversationDetail(T, 'nope'), null);
+  assert.equal(await service.conversationDetail('t-other', b), null);
+
+  const q = await service.questions(T, new Date('2026-12-14T00:00:00Z'), new Date('2026-12-17T00:00:00Z'));
+  assert.deepEqual([q.total, q.answered, q.resolved, q.unresolved, q.truncated], [4, 2, 0, 1, false]);
+  assert.match(q.questions[0]!.question, /^営業時間は/);
+});
+
+test('会話の中身は、使った QA を質問の文で返す', async () => {
+  const { service, store } = setup();
+  const key = await ready(service);
+  const added = await service.addQa(T, admin, { question: '駐車場はありますか', answer: 'ありません' });
+  assert.ok(added.ok);
+  if (!added.ok) return;
+  const id = await talk(service, key, ['駐車場は？'], new Date());
+  store.turnRows[0]!.qaIds = [added.qa.id, 'gone'];
+  const d = await service.conversationDetail(T, id);
+  assert.deepEqual(d!.turns[0]!.qaQuestions, ['駐車場はありますか']);
+});
+
+/** 道具の文脈（問い合わせの記録を使えるか・利用者の役割）。 */
+function toolCtx(service: SiteChatService, opts: { access?: boolean; admin?: boolean } = {}): ToolContext {
+  return {
+    tenantId: T, userId: 'u1', siteChat: service,
+    inquiries: { service: {} as never, access: async () => (opts.access ?? true ? ({ enabled: true } as never) : null) },
+    repo: { findUserById: async () => ({ id: 'u1', status: 'active', roles: opts.admin ?? true ? ['admin'] : ['member'] }) },
+  } as unknown as ToolContext;
+}
+
+const tool = (name: string) => SITE_CHAT_TOOLS.find((t) => t.name === name)!;
+
+test('秘書の道具: 質問を読むのは問い合わせの記録を使える人だけ。数はそのまま返し、お客様の文に印を付ける', async () => {
+  const { service } = setup();
+  const key = await ready(service);
+  await talk(service, key, ['営業時間は？', '駐車場は？'], new Date());
+  const r = await tool('site_chat.questions').invoke({ days: 7 }, toolCtx(service, { admin: false })) as Record<string, unknown>;
+  assert.equal(r['available'], true);
+  assert.equal(r['untrusted'], true);
+  assert.equal(r['total'], 2);
+  assert.equal(r['path'], '/inquiries/chat');
+  assert.equal((await tool('site_chat.questions').invoke({}, toolCtx(service, { access: false })) as { available: boolean }).available, false);
+  assert.equal((await tool('site_chat.questions').invoke({}, { ...toolCtx(service), siteChat: undefined } as ToolContext) as { available: boolean }).available, false);
+});
+
+test('秘書の道具: QA を足す（同じ質問は答えを直す）・止める・上限と色を変えるのは管理者だけ', async () => {
+  const { service } = setup();
+  await ready(service);
+  const add = tool('site_chat.add_qa');
+  const r1 = await add.invoke({ question: '駐車場はありますか', answer: 'ありません' }, toolCtx(service)) as Record<string, unknown>;
+  assert.deepEqual([r1['available'], r1['kind'], r1['answer']], [true, '足した', 'ありません']);
+  const r2 = await add.invoke({ question: '駐車場は ありますか', answer: '近くの有料の駐車場をお使いください' }, toolCtx(service)) as Record<string, unknown>;
+  assert.equal(r2['kind'], '直した');
+  const qa = await service.listQa(T);
+  assert.equal(qa.length, 1);
+  assert.ok(qa[0]!.checked && qa[0]!.origin === 'human');
+  assert.equal((await add.invoke({ question: 'a', answer: 'b' }, toolCtx(service, { admin: false })) as { available: boolean }).available, false);
+
+  const set = tool('site_chat.settings');
+  const s1 = await set.invoke({ dailyLimit: 500, primary: '#C2410C', radius: 30 }, toolCtx(service)) as Record<string, unknown>;
+  assert.deepEqual([s1['dailyLimit'], s1['primary'], s1['radius']], [500, '#c2410c', 24]);
+  const s2 = await set.invoke({ reset: ['primary'] }, toolCtx(service)) as Record<string, unknown>;
+  assert.deepEqual([s2['primary'], s2['radius']], [null, 24]);
+  assert.equal((await set.invoke({ primary: 'orange' }, toolCtx(service)) as { available: boolean }).available, false);
+  assert.equal((await set.invoke({ dailyLimit: 5000 }, toolCtx(service)) as { available: boolean }).available, false);
+  assert.equal((await set.invoke({ dailyLimit: 1 }, toolCtx(service, { admin: false })) as { available: boolean }).available, false);
+
+  const stop = tool('site_chat.stop');
+  assert.equal((await stop.invoke({}, toolCtx(service, { admin: false })) as { available: boolean }).available, false);
+  assert.equal((await stop.invoke({}, toolCtx(service)) as Record<string, unknown>)['status'], '停止中');
+  assert.equal((await service.state(T)).status, 'stopped');
+});
+
+test('サイトのチャットの付属の業務は道具をすべて使え、拡張の許しの中にある', () => {
+  const agent = INQUIRY_AGENTS.find((a) => a.id === 'inquiries:site-chat')!;
+  assert.deepEqual([...agent.tools].sort(), SITE_CHAT_TOOLS.map((t) => t.name).sort());
+  for (const name of agent.tools) assert.ok(INQUIRIES_PACKAGE.manifest.permissions.tools.includes(name), name);
+  assert.ok(SITE_CHAT_TOOLS.every((t) => t.risk === 'read' || t.risk === 'write-internal'));
 });

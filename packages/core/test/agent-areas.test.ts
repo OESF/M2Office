@@ -28,7 +28,7 @@ test('分野: 1 つの囲みに業務を詰め込みすぎない（内蔵の拡�
 });
 
 test('分野: 拡張機能はその ID で、公式の業務は分野で決まる。どこにも入らなければ null', () => {
-  assert.deepEqual(agentAreaOf('sample', 'inquiries'), { id: 'area:customers', name: '問い合わせと会員' });
+  assert.deepEqual(agentAreaOf('sample', 'inquiries'), { id: 'area:customers', name: '問い合わせの記録' });
   assert.deepEqual(agentAreaOf('sample', 'print-designs'), { id: 'area:promotion', name: 'お知らせと販促' });
   assert.deepEqual(agentAreaOf('sample', 'jp.m2office.legal.contract-review'), { id: 'area:admin', name: '契約と総務' });
   assert.deepEqual(agentAreaOf('briefing', null), { id: 'area:briefing', name: 'ブリーフ' });

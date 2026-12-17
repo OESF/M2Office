@@ -1099,7 +1099,7 @@ export function buildDeps(): AppDeps {
   };
   const engine = new RunEngine({
     reportExport: reportExports,
-    repo, llm, registry, connector, files, logger: log, research, cards, notices, memos, extensionTables, extensionBuilder, mailEntrance, chatEntrance, formEntrance, callEntrance, extensionSettings, communityCatalog, counterparts, inventory, columns, inquiries, competitors, announcements, webReview, contracts, salesDocs, subsidies, decisions, members, printDesigns, library, reservations, siteUpdates, companyDesign,
+    repo, llm, registry, connector, files, logger: log, research, cards, notices, memos, extensionTables, extensionBuilder, mailEntrance, chatEntrance, formEntrance, callEntrance, extensionSettings, communityCatalog, counterparts, inventory, columns, inquiries, competitors, announcements, webReview, contracts, salesDocs, subsidies, decisions, members, printDesigns, library, reservations, siteUpdates, companyDesign, siteChat,
     mail: { store: mailStore },
     deliveries: { service: deliveries }, slideDecks, slideThemes,
     taxTable: () => taxSide.taxRates(),

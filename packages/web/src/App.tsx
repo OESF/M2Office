@@ -42,6 +42,7 @@ import { Cards } from './Cards.js';
 import { Inventory } from './Inventory.js';
 import { Columns } from './Columns.js';
 import { Inquiries } from './Inquiries.js';
+import { SITE_CHAT_TAB } from './SiteChatHistory.js';
 import { Competitors } from './Competitors.js';
 import { Announcements } from './Announcements.js';
 import { CONTRACT_REVIEW_AGENT_ID, ContractFromReview, Contracts } from './Contracts.js';
@@ -1231,7 +1232,8 @@ function screenOf(v: View): SecretaryScreen {
       case 'cards': return v.contactId ? { kind: 'contact', id: v.contactId } : null;
       case 'inventory': return v.itemId ? { kind: 'inventory', id: v.itemId } : null;
       case 'columns': return v.columnId ? { kind: 'column', id: v.columnId } : null;
-      case 'inquiries': return v.inquiryId ? { kind: 'inquiry', id: v.inquiryId } : null;
+      // チャットのタブ（/inquiries/chat）は問い合わせ 1 件ではない
+      case 'inquiries': return v.inquiryId && v.inquiryId !== SITE_CHAT_TAB ? { kind: 'inquiry', id: v.inquiryId } : null;
       case 'announcements': return v.announcementId ? { kind: 'announcement', id: v.announcementId } : null;
       case 'contracts': return v.contractId ? { kind: 'contract', id: v.contractId } : null;
       case 'sales': return v.itemId ? { kind: 'sales', id: v.itemId } : null;

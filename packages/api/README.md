@@ -330,6 +330,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `POST /v1/columns/:id/photos` | 写真を入れ、そのコラムのカバーにする（本文は写真の中身。JPEG・PNG、10 MB まで。会社の写真の置き場にも入る） |
 | `POST /v1/columns/:id/submit` | 承認へ進める（業務「コラムを WordPress に入れる」を始め、管理者か承認者の承認を待つ。版の指紋を残す。入力にカバーのファイルを含め、承認する人がその画像を見られるようにする。入れられない理由があれば 400） |
 | `GET` ／ `POST /v1/inquiries` | 問い合わせの記録（仕様書 第33.17節）: 一覧（`status`: open・done・dropped・all、`q`、`contactId`、`channel`・`category`・`assignee`（`me` か利用者の ID）。答えに絞り込みの選択肢 `facets`）／ 1 行の文から残す（`text`。新しければ 201、前の問い合わせの続きなら 200、どの続きか決まらなければ `ambiguous` と候補）。使えない会社と利用範囲の外の人には、`/v1/inquiries` のどの口も 403 |
+| `GET /v1/inquiries/chat` ／ `GET /v1/inquiries/chat/:id` | サイトのチャットの履歴（第51.7.2節。問い合わせの記録を使える人だけ）: 会話の一覧（最後のやり取りの新しい順・50 件ずつ。`filter`: all・unanswered（答えられなかった）・unresolved（解決しない）、`before`: 続き。`started` はチャットを一度でも始めたか）／ 会話 1 つ（伏せた形の往復と、使った QA の質問・出した案内） |
 | `GET` ／ `PATCH` ／ `DELETE /v1/inquiries/:id` | 1 件と会話の履歴と次にやること ／ 項目を直す（`from`・`channel`・`category`・`summary`・`source`・`temperature`・`status`）／ 削除（残した本人と管理者だけ） |
 | `POST /v1/inquiries/:id/events` ／ `/tasks` | その問い合わせに続きを足す（`text`）／ 次にやることを足す（`what`・`due`・`assignee`） |
 | `POST /v1/inquiries/events/:eventId/split` | 会話の履歴 1 つを、別の問い合わせに分ける（その履歴から生まれた次にやることも移す。最初の履歴は 400） |

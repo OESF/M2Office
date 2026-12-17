@@ -23,7 +23,7 @@ import {
 import { draftTitleAndGreeting, mapQaHeaders, sampleQuestions } from './assist.js';
 import { siteChatPalette, type SiteChatPalette } from './look.js';
 import { maskPersonal } from './mask.js';
-import type { SiteChatConversation, SiteChatKeyed, SiteChatStore } from './store.js';
+import type { SiteChatConversation, SiteChatConversationSummary, SiteChatHistoryFilter, SiteChatKeyed, SiteChatStore, SiteChatTurn } from './store.js';
 
 /** 公開の鍵の形（32 字）。 */
 export const SITE_CHAT_PUBLIC_KEY = /^[A-Za-z0-9_-]{32}$/;
@@ -102,6 +102,37 @@ export type SiteChatAskResult =
   | { kind: 'answer'; turnId: string; text: string; links: SiteChatShownLink[]; answered: boolean; remaining: number };
 
 /** 管理の画面に出すもの。 */
+/** 履歴の一覧（第51.7.2節）。`next` は続きを読むときに `before` に渡す（無ければ null）。 */
+export interface SiteChatHistoryPage {
+  items: SiteChatConversationSummary[];
+  next: string | null;
+}
+
+/** 会話 1 つの中身（伏せた形。使った QA は質問の文で返す）。 */
+export interface SiteChatConversationDetail {
+  conversation: SiteChatConversation;
+  turns: (SiteChatTurn & { qaQuestions: string[] })[];
+}
+
+/** 期間の質問（秘書が「今週のチャットで多かった質問は？」に答えるため。第51.7.2節）。 */
+export interface SiteChatQuestions {
+  since: string;
+  until: string;
+  /** 質問の数（試しを除く）。 */
+  total: number;
+  answered: number;
+  /** 「解決した」「解決しない」の数。 */
+  resolved: number;
+  unresolved: number;
+  /** 質問（伏せた形。古い順。{@link SITE_CHAT_QUESTIONS_MAX} 件まで）。 */
+  questions: { question: string; answered: boolean; resolved: boolean | null; at: string }[];
+  /** 数が多く、質問を一部しか返していないか。 */
+  truncated: boolean;
+}
+
+/** 期間の質問を返す数の上限。 */
+export const SITE_CHAT_QUESTIONS_MAX = 300;
+
 export interface SiteChatOverview {
   state: SiteChatState;
   /** 始めるのに足りないもの（無ければ空）。 */
@@ -690,6 +721,44 @@ export class SiteChatService {
     if (look?.radius !== undefined) config.look.radius = look.radius === null || !Number.isFinite(Number(look.radius)) ? null : Math.max(0, Math.min(24, Math.round(Number(look.radius))));
     const view = await this.publicView({ ...s, config });
     return { ...view, title: config.title, greeting: config.greeting, closed: false };
+  }
+
+  /**
+   * 履歴の一覧（第51.7.2節）。最後のやり取りの新しい順。
+   *
+   * @remarks 見られるかどうか（問い合わせの記録の利用範囲）は呼ぶ側が確かめる
+   */
+  async history(tenantId: string, opts: { filter?: SiteChatHistoryFilter; before?: string | null; limit?: number } = {}): Promise<SiteChatHistoryPage> {
+    const limit = Math.max(1, Math.min(100, Math.floor(opts.limit ?? 50)));
+    const before = opts.before && !Number.isNaN(Date.parse(opts.before)) ? new Date(opts.before).toISOString() : undefined;
+    const filter: SiteChatHistoryFilter = opts.filter === 'unanswered' || opts.filter === 'unresolved' ? opts.filter : 'all';
+    const items = await this.deps.store.listConversations(tenantId, { filter, limit: limit + 1, ...(before ? { before } : {}) });
+    const more = items.length > limit;
+    const page = items.slice(0, limit);
+    return { items: page, next: more ? page[page.length - 1]!.lastAt : null };
+  }
+
+  /** 会話 1 つの中身。無ければ null。 */
+  async conversationDetail(tenantId: string, id: string): Promise<SiteChatConversationDetail | null> {
+    if (!SITE_CHAT_CONVERSATION_ID.test(id)) return null;
+    const conversation = await this.deps.store.conversation(tenantId, id);
+    if (!conversation) return null;
+    const [turns, qa] = await Promise.all([this.deps.store.turns(tenantId, id), this.deps.store.listQa(tenantId)]);
+    const byId = new Map(qa.map((q) => [q.id, q.question]));
+    return { conversation, turns: turns.map((t) => ({ ...t, qaQuestions: t.qaIds.map((q) => byId.get(q)).filter((q): q is string => !!q) })) };
+  }
+
+  /** 期間の質問と数（試しを除く。秘書の道具が使う）。 */
+  async questions(tenantId: string, since: Date, until: Date): Promise<SiteChatQuestions> {
+    const rows = await this.deps.store.turnsBetween(tenantId, since.toISOString(), until.toISOString(), 5000);
+    return {
+      since: since.toISOString(), until: until.toISOString(), total: rows.length,
+      answered: rows.filter((t) => t.answered).length,
+      resolved: rows.filter((t) => t.resolved === true).length, unresolved: rows.filter((t) => t.resolved === false).length,
+      // 新しいものを残す
+      questions: rows.slice(-SITE_CHAT_QUESTIONS_MAX).map((t) => ({ question: t.question, answered: t.answered, resolved: t.resolved, at: t.createdAt })),
+      truncated: rows.length > SITE_CHAT_QUESTIONS_MAX,
+    };
   }
 
   /** 1 年を過ぎた会話と前の版を消す（ワーカーの見回り）。消した会話の数。 */

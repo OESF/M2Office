@@ -18,6 +18,7 @@ import type { InventoryToolContext } from '../inventory/tools.js';
 import type { HrToolContext } from '../hr/tools.js';
 import type { ColumnToolContext } from '../columns/tools.js';
 import type { InquiryToolContext } from '../inquiries/tools.js';
+import type { SiteChatService } from '../site-chat/service.js';
 import type { CompetitorToolContext } from '../competitors/tools.js';
 import type { AnnouncementToolContext } from '../announcements/tools.js';
 import type { SiteUpdateToolContext } from '../site-updates/tools.js';
@@ -189,6 +190,12 @@ export interface ToolContext {
   columns?: ColumnToolContext;
   /** 問い合わせの記録（内蔵の拡張。仕様書 第33章）。使えるかどうか（会社の入り切り・利用範囲）は、ツールが呼ぶたびに確かめる。 */
   inquiries?: InquiryToolContext;
+  /**
+   * サイトのチャット（仕様書 第51章）。使えるかどうか（問い合わせの記録の入り切り・利用範囲）は、ツールが `inquiries.access()` で呼ぶたびに確かめる。
+   *
+   * @remarks 無ければサイトのチャットのツールは「使えない」と返す
+   */
+  siteChat?: SiteChatService;
   /** 競合の分析（内蔵の拡張。仕様書 第36章）。使えるかどうか（会社の入り切り・利用範囲）は、ツールが呼ぶたびに確かめる。 */
   competitors?: CompetitorToolContext;
   /** お知らせの作成（内蔵の拡張。仕様書 第35章）。使えるかどうかは、ツールが呼ぶたびに確かめる。 */

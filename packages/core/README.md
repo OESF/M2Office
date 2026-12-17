@@ -149,15 +149,16 @@ src/inquiries/   問い合わせの記録（内蔵の拡張。第33章の段 1�
                  次にやること・削除・絞り込み・本人から求められたときのまとめての削除）、名刺管理とのつなぎ（contacts.ts）、見張り（watch.ts。期限と手つかずの知らせ・原文を 90 日で消す）、
                  窓口のアカウント（mailbox.ts。Gmail API と見本の箱）、メールの見分け（mail.ts）、月の振り返り（review.ts）、
                  LINE 公式アカウント（line.ts。署名の確かめ・Messaging API と見本の口・メッセージの読み方）、
-                 ツール（tools.ts。inquiries.record・list・reply_draft・reply_send・brief・review・faq）、付属の業務（agents.ts。残す・調べる・返事の下書き・返事を送る）、
+                 ツール（tools.ts。inquiries.record・list・reply_draft・reply_send・brief・review・faq）、付属の業務（agents.ts。残す・調べる・返事の下書き・返事を送る・サイトのチャット）、
                  ほかの拡張へのつなぎ（links.ts。Webの分析の月の便りに並べる月の件数。件数だけ）。送った返事から会社の知識にする（service.ts の learnFromReply。第33.20節）
 src/site-chat/   サイトの問い合わせの窓口（AI のチャット。第51章の段 1）。個人の情報を伏せる（mask.ts。決まった形を機械で・推論が見つけたものを）、
                  1 回の答え（answer.ts。承認した情報だけを推論に渡し、リンクと長さを確かめる・答えられないときの案内）、
-                 置き場（store.ts。設定と版・よくある QA・伏せた形の会話。PostgreSQL とメモリ）、
-                 設定と承認と会話（service.ts。管理者だけが直す・AI の文は確かめるまで使わない・始める・止める・鍵の作り直し・発信元と 1 日の上限・試し・1 年で消す）、
+                 置き場（store.ts。設定と版・よくある QA・伏せた形の会話と履歴の一覧。PostgreSQL とメモリ）、
+                 設定と承認と会話（service.ts。管理者だけが直す・AI の文は確かめるまで使わない・始める・止める・鍵の作り直し・発信元と 1 日の上限・試し・1 年で消す・履歴と期間の質問）、
                  見た目の色（look.ts。会社の見た目とチャットだけの上書きから、明るい表示と暗い表示の色の組。文字が読める差に寄せる）、
                  公開のページ（page.ts。貼る 1 行の widget.js・ポップアップのページ・動きのスクリプト・規約の HTML・枠を開けるサイト・管理画面の見た目の見本）、
-                 管理の手伝い（assist.ts。QA の表の見出しを当てはめる・見本の質問・名前とあいさつの下書き）
+                 管理の手伝い（assist.ts。QA の表の見出しを当てはめる・見本の質問・名前とあいさつの下書き）、
+                 ツール（tools.ts。site_chat.questions・add_qa・stop・settings。問い合わせの記録の利用範囲で使え、直すのは管理者だけ）
 src/competitors/ 競合の分析（内蔵の拡張。第36章の段 1〜3）。公開のページを読む口（fetcher.ts。つなぐ瞬間に社内のアドレスを断る・見本の口）、
                  robots.txt（robots.ts。RFC 9309・24 時間覚える）、HTML の読み方（html.ts）、Places API（places.ts。見本の地図）、
                  推論（analyze.ts。自社の像・商圏・候補の確かめ・読むページ・事実・レポート）、1 サイトを読む（reader.ts）、

@@ -6,9 +6,11 @@
  * 項目ごとの入力の欄は並べない。説明文は常には出さない（原則 u11）。結果の知らせは押したボタンの横に出す（原則 u12）。
  * 秘書が問い合わせを残し終えたら読み直す（`changeKey`）。「更新」でも読み直せる（ページを読み直すと秘書との会話が切れるため）。
  * 段 2（第33.18節）: 窓口のアカウントのメールのうち問い合わせでないもの（戻せる）・月の振り返り・メールを開く・返事（下書き・承認へ進む）。
+ * サイトのチャットを始めた会社には「チャット」のタブ（`/inquiries/chat`。第51.7.2節）を出す。
  */
 
 import { useCallback, useEffect, useState } from 'react';
+import { SITE_CHAT_TAB, SiteChatHistory, useSiteChatStarted } from './SiteChatHistory.js';
 import { Busy } from './components.js';
 import {
   INQUIRY_CHANNEL_LABELS, INQUIRY_REPLY_STATUS_LABELS, INQUIRY_STATUS_LABELS, INQUIRY_TEMPERATURE_LABELS,
@@ -73,9 +75,23 @@ export function Inquiries({ inquiryId, onOpen, onContact, changeKey = '', onColu
   /** 秘書が問い合わせを残し終えるたびに変わる値。変わったら読み直す。 */
   changeKey?: string;
 }) {
-  return inquiryId
-    ? <InquiryView key={inquiryId} id={inquiryId} onBack={() => onOpen(null)} onContact={onContact} onOpen={(id) => onOpen(id)} changeKey={changeKey} admin={admin} members={members} {...(onMember ? { onMember } : {})} />
-    : <InquiryList onOpen={(id) => onOpen(id)} changeKey={changeKey} {...(onColumn ? { onColumn } : {})} />;
+  // サイトのチャットを始めた会社には「チャット」のタブを出す（第51.7.2節）
+  const chatStarted = useSiteChatStarted();
+  if (inquiryId && inquiryId !== SITE_CHAT_TAB) {
+    return <InquiryView key={inquiryId} id={inquiryId} onBack={() => onOpen(null)} onContact={onContact} onOpen={(id) => onOpen(id)} changeKey={changeKey} admin={admin} members={members} {...(onMember ? { onMember } : {})} />;
+  }
+  const chat = inquiryId === SITE_CHAT_TAB;
+  return (
+    <>
+      {(chatStarted || chat) && (
+        <div className="segmented inquiries-tabs" role="tablist" aria-label="問い合わせの記録">
+          <button role="tab" aria-selected={!chat} className={chat ? '' : 'on'} onClick={() => onOpen(null)}>問い合わせ</button>
+          <button role="tab" aria-selected={chat} className={chat ? 'on' : ''} onClick={() => onOpen(SITE_CHAT_TAB)}>チャット</button>
+        </div>
+      )}
+      {chat ? <SiteChatHistory /> : <InquiryList onOpen={(id) => onOpen(id)} changeKey={changeKey} {...(onColumn ? { onColumn } : {})} />}
+    </>
+  );
 }
 
 /** 1 行の欄と一覧。 */

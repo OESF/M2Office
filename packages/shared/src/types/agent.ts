@@ -374,7 +374,9 @@ export const AGENT_AREAS: readonly AgentArea[] = [
   { id: 'documents', name: '資料の作成', categories: ['document'], extensions: [] },
   { id: 'research', name: '調べもの', categories: ['knowledge'], extensions: [LIBRARY_EXTENSION_ID] },
   { id: 'cards', name: '名刺管理', categories: [], extensions: [CARDS_EXTENSION_ID] },
-  { id: 'customers', name: '問い合わせと会員', categories: [], extensions: [INQUIRIES_EXTENSION_ID, MEMBERS_EXTENSION_ID] },
+  // 第 0.702.0 版で、サイトのチャットの業務が増えて 6 業務を超えたため、会員とポイントを分けた
+  { id: 'customers', name: '問い合わせの記録', categories: [], extensions: [INQUIRIES_EXTENSION_ID] },
+  { id: 'members', name: '会員とポイント', categories: [], extensions: [MEMBERS_EXTENSION_ID] },
   { id: 'columns', name: 'コラムの作成', categories: [], extensions: [WEB_COLUMNS_EXTENSION_ID] },
   { id: 'promotion', name: 'お知らせと販促', categories: [], extensions: [ANNOUNCEMENTS_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, PRINT_DESIGNS_EXTENSION_ID, SIGNAGE_EXTENSION_ID] },
   { id: 'market', name: 'Webと競合の分析', categories: [], extensions: [WEB_REVIEW_EXTENSION_ID, COMPETITORS_EXTENSION_ID] },

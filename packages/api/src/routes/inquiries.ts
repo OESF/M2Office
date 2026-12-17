@@ -1,6 +1,6 @@
 /**
  * @file 問い合わせの記録（内蔵の拡張）の API。一覧・残す（1 行の欄）・1 件・続きを足す・別の問い合わせに分ける・直す・次にやること・削除・
- * 窓口のアカウントのメール（問い合わせでないもの・戻す・メールを開く）・返事（下書き・直す・承認へ進む）・月の振り返り。
+ * 窓口のアカウントのメール（問い合わせでないもの・戻す・メールを開く）・返事（下書き・直す・承認へ進む）・月の振り返り・サイトのチャットの履歴（第51.7.2節）。
  *
  * 会社が問い合わせの記録を切っているときと、利用範囲の外の人には、どの口も使わせない。問い合わせは会社で共有する。
  *
@@ -40,6 +40,28 @@ export function inquiriesRoute(deps: AppDeps) {
       return c.json({ error: '問い合わせの記録は使えません（会社で切っているか、利用範囲の外です）' }, 403);
     }
     await next();
+  });
+
+  /**
+   * サイトのチャットの履歴（第51.7.2節）。`filter`: all・unanswered（答えられなかった）・unresolved（「解決しない」）。`before`: 続きを読むとき。
+   * `started` は、チャットを一度でも始めたか（画面のタブを出すかに使う）。
+   */
+  app.get('/chat', async (c) => {
+    const { tenant } = c.get('ctx');
+    const filter = c.req.query('filter');
+    const [state, page] = await Promise.all([
+      deps.siteChat.state(tenant.id),
+      deps.siteChat.history(tenant.id, {
+        filter: filter === 'unanswered' || filter === 'unresolved' ? filter : 'all', before: c.req.query('before') ?? null,
+      }),
+    ]);
+    return c.json({ started: state.startedAt !== null, status: state.status, ...page });
+  });
+
+  /** サイトのチャットの会話 1 つ（伏せた形）。 */
+  app.get('/chat/:id', async (c) => {
+    const d = await deps.siteChat.conversationDetail(c.get('ctx').tenant.id, c.req.param('id'));
+    return d ? c.json(d) : c.json({ error: '会話が見つかりません' }, 404);
   });
 
   /** 残した結果を画面に返す形。 */

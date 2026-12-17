@@ -700,6 +700,26 @@ export interface SiteChatAdminView {
   companyPrimary: string;
 }
 
+/** サイトのチャットの履歴の 1 行（会話 1 つ）。 */
+export interface SiteChatHistoryItem {
+  id: string; pagePath: string; trial: boolean; startedAt: string; lastAt: string;
+  turns: number; firstQuestion: string; unanswered: number; resolved: number; unresolved: number;
+}
+
+/** サイトのチャットの履歴（第51.7.2節）。 */
+export interface SiteChatHistoryView {
+  started: boolean;
+  status: SiteChatState['status'];
+  items: SiteChatHistoryItem[];
+  next: string | null;
+}
+
+/** サイトのチャットの会話 1 つ（伏せた形）。 */
+export interface SiteChatConversationView {
+  conversation: { id: string; pagePath: string; termsVersion: number; trial: boolean; startedAt: string; lastAt: string };
+  turns: { id: string; seq: number; question: string; answer: string; links: SiteChatShownLinkView[]; answered: boolean; resolved: boolean | null; masked: boolean; qaQuestions: string[]; createdAt: string }[];
+}
+
 /** サイトのチャットの答え（見本・試し）に添える案内。 */
 export interface SiteChatShownLinkView { label: string; url: string }
 
@@ -2122,6 +2142,14 @@ export const api = {
   /** 在庫管理（内蔵の拡張。仕様書 第29章）。 */
   /** 問い合わせの記録（内蔵の拡張。仕様書 第33章）。 */
   inquiries: {
+    /** サイトのチャットの履歴（第51.7.2節）。`started` はチャットを一度でも始めたか。 */
+    chat: (filter: 'all' | 'unanswered' | 'unresolved' = 'all', before: string | null = null) => {
+      const p = new URLSearchParams({ filter });
+      if (before) p.set('before', before);
+      return call<SiteChatHistoryView>(`/inquiries/chat?${p}`);
+    },
+    /** サイトのチャットの会話 1 つ（伏せた形）。 */
+    chatConversation: (id: string) => call<SiteChatConversationView>(`/inquiries/chat/${encodeURIComponent(id)}`),
     /** 一覧と、絞り込みの選択肢（分類と担当。第33.21節）。`assignee` は `me` か利用者の ID。 */
     list: (q: { status?: 'open' | 'all'; q?: string; contactId?: string; channel?: string; category?: string; assignee?: string; offset?: number } = {}) => {
       const p = new URLSearchParams();

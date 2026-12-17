@@ -71,6 +71,7 @@ import type { InventoryBookings } from '../inventory/bookings.js';
 import type { InventoryMarketService } from '../inventory/market.js';
 import type { ColumnService } from '../columns/service.js';
 import type { InquiryService } from '../inquiries/service.js';
+import type { SiteChatService } from '../site-chat/service.js';
 import type { CompetitorService } from '../competitors/service.js';
 import type { AnnouncementService } from '../announcements/service.js';
 import type { ContractService } from '../contracts/service.js';
@@ -321,6 +322,8 @@ export interface RunEngineDeps {
   };
   /** 会社の見た目（仕様書 第46章）。ツールに渡す。 */
   companyDesign?: CompanyDesignService;
+  /** サイトのチャット（仕様書 第51章）。ツールが問い合わせの記録の利用範囲を確かめてから使う。 */
+  siteChat?: SiteChatService;
   /** 画面の報告の書き出し（仕様書 第52章）。ツールに渡す。 */
   reportExport?: ReportExportToolContext;
   /** メールの片付け（仕様書 第9.5.1.1節）。メールの返事を送る業務と朝のブリーフのツールに渡す。 */
@@ -1852,6 +1855,7 @@ export class RunEngine {
       } : {}),
       // サイトの更新（第45章）
       ...(this.deps.companyDesign ? { companyDesign: this.deps.companyDesign } : {}),
+      ...(this.deps.siteChat ? { siteChat: this.deps.siteChat } : {}),
       ...(this.deps.reportExport ? { reportExport: this.deps.reportExport } : {}),
       ...(this.deps.siteUpdates ? {
         siteUpdates: { service: this.deps.siteUpdates.service, access: () => this.deps.siteUpdates!.access(run.tenantId, requestedBy) },

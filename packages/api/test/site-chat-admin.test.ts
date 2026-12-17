@@ -4,6 +4,7 @@
  * - 管理者だけが使える
  * - 設定を直す・AI の文を確かめる・始める・QA の取り込み（CSV）・見た目の見本（スクリプトを持たず、M2Office の画面の中でだけ開ける）
  * - 失敗は `{ error }` と 400
+ * - 問い合わせの記録の「チャット」のタブの口は、問い合わせの記録を使える人だけ（第51.7.2節）
  */
 
 import { test } from 'node:test';
@@ -13,6 +14,7 @@ import { MemorySiteChatStore, SiteChatService } from '@m2office/core';
 import { DEFAULT_TENANT_SETTINGS } from '@m2office/shared';
 import type { AppEnv } from '../src/middleware/tenant.js';
 import { siteChatAdminRoute } from '../src/routes/site-chat-admin.js';
+import { inquiriesRoute } from '../src/routes/inquiries.js';
 
 const T = 't1';
 
@@ -84,4 +86,22 @@ test('よくある QA を CSV から取り込み、見た目の見本はスク�
   const html = await p.text();
   assert.ok(html.includes('#d9480f') && !html.includes('<script'));
   assert.equal((await app.request('/samples', { method: 'POST' })).status, 400);
+});
+
+test('チャットのタブの口: 問い合わせの記録を使える人だけが、履歴と会話の中身を読める', async () => {
+  const siteChat = new SiteChatService({ store: new MemorySiteChatStore(), repo: { getTenantSettings: async () => DEFAULT_TENANT_SETTINGS } as never, llm: () => null });
+  const appFor = (allowed: boolean) => {
+    const app = new Hono<AppEnv>();
+    app.use('*', async (c, next) => {
+      c.set('ctx', { tenant: { id: T }, user: { id: 'u1', tenantId: T, roles: ['member'], status: 'active' } } as never);
+      await next();
+    });
+    app.route('/', inquiriesRoute({ siteChat, inquiries: { service: {}, access: async () => (allowed ? { enabled: true } : null) } } as never));
+    return app;
+  };
+  assert.equal((await appFor(false).request('/chat')).status, 403);
+  const r = await appFor(true).request('/chat?filter=unanswered');
+  assert.equal(r.status, 200);
+  assert.deepEqual(await r.json(), { started: false, status: 'draft', items: [], next: null });
+  assert.equal((await appFor(true).request('/chat/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA')).status, 404);
 });

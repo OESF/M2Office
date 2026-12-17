@@ -626,6 +626,7 @@ const engine = new RunEngine({
   announcements: { service: announcements, access: announcementsAccess(repo) },
   siteUpdates: { service: siteUpdates, access: siteUpdatesAccess(repo) },
   companyDesign,
+  siteChat,
   reportExport: { service: reportExports, catalog: exportCatalog(reportExportSources) },
   webReview: { service: webReview, access: webReviewAccess(repo) },
   contracts: { service: contracts, access: contractsAccess(repo) },

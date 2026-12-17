@@ -48,6 +48,23 @@ export interface SiteChatTurn {
   createdAt: string;
 }
 
+/** 履歴の一覧の絞り込み（第51.7.2節）。`unanswered` は答えられなかった往復のある会話、`unresolved` は「解決しない」のある会話。 */
+export type SiteChatHistoryFilter = 'all' | 'unanswered' | 'unresolved';
+
+/** 履歴の一覧の 1 行（会話 1 つ）。 */
+export interface SiteChatConversationSummary extends SiteChatConversation {
+  /** 往復の数。 */
+  turns: number;
+  /** 最初の質問（伏せた形）。 */
+  firstQuestion: string;
+  /** 答えられなかった往復の数。 */
+  unanswered: number;
+  /** 「解決した」の数。 */
+  resolved: number;
+  /** 「解決しない」の数。 */
+  unresolved: number;
+}
+
 /** サイトのチャットの置き場。 */
 export interface SiteChatStore {
   get(tenantId: string): Promise<SiteChatKeyed | null>;
@@ -69,6 +86,13 @@ export interface SiteChatStore {
   setResolved(tenantId: string, conversationId: string, turnId: string, resolved: boolean): Promise<boolean>;
   /** その日時からの往復の数（試しを除く）。 */
   countTurnsSince(tenantId: string, since: string): Promise<number>;
+  /**
+   * 履歴の一覧（最後のやり取りの新しい順）。`before` より前（最後のやり取り）だけを返す。
+   * 絞り込むときは試しを除く。往復の無い会話（規約に同意しただけ）は出さない。
+   */
+  listConversations(tenantId: string, opts: { filter: SiteChatHistoryFilter; before?: string; limit: number }): Promise<SiteChatConversationSummary[]>;
+  /** 期間の往復（試しを除く。古い順。`limit` 件まで）。 */
+  turnsBetween(tenantId: string, since: string, until: string, limit: number): Promise<SiteChatTurn[]>;
   /** 最後のやり取りがその日時より前の会話と、その日時より前の版（いまの版を除く）を消す。消した会話の数。 */
   purge(tenantId: string, before: string, currentVersion: number): Promise<number>;
   close(): Promise<void>;
@@ -158,6 +182,28 @@ export class MemorySiteChatStore implements SiteChatStore {
 
   async countTurnsSince(tenantId: string, since: string): Promise<number> {
     return this.turnRows.filter((t) => t.tenantId === tenantId && !t.trial && t.createdAt >= since).length;
+  }
+
+  async listConversations(tenantId: string, opts: { filter: SiteChatHistoryFilter; before?: string; limit: number }): Promise<SiteChatConversationSummary[]> {
+    const out: SiteChatConversationSummary[] = [];
+    const list = this.conversations.filter((c) => c.tenantId === tenantId && (!opts.before || c.lastAt < opts.before)).sort((a, b) => b.lastAt.localeCompare(a.lastAt) || b.id.localeCompare(a.id));
+    for (const c of list) {
+      const ts = this.turnRows.filter((t) => t.tenantId === tenantId && t.conversationId === c.id).sort((a, b) => a.seq - b.seq);
+      if (!ts.length) continue;
+      const s: SiteChatConversationSummary = {
+        ...copy(c), turns: ts.length, firstQuestion: ts[0]!.question, unanswered: ts.filter((t) => !t.answered).length,
+        resolved: ts.filter((t) => t.resolved === true).length, unresolved: ts.filter((t) => t.resolved === false).length,
+      };
+      if (opts.filter !== 'all' && (c.trial || (opts.filter === 'unanswered' ? s.unanswered === 0 : s.unresolved === 0))) continue;
+      out.push(s);
+      if (out.length >= opts.limit) break;
+    }
+    return out;
+  }
+
+  async turnsBetween(tenantId: string, since: string, until: string, limit: number): Promise<SiteChatTurn[]> {
+    return this.turnRows.filter((t) => t.tenantId === tenantId && !t.trial && t.createdAt >= since && t.createdAt < until)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(0, limit).map(copy);
   }
 
   async purge(tenantId: string, before: string, currentVersion: number): Promise<number> {
@@ -310,12 +356,41 @@ export class PostgresSiteChatStore implements SiteChatStore {
       [t.id, t.tenantId, t.conversationId, t.seq, t.question, t.answer, t.qaIds, JSON.stringify(t.links), t.answered, t.resolved, t.masked, t.trial, t.createdAt]);
   }
 
-  async turns(tenantId: string, conversationId: string): Promise<SiteChatTurn[]> {
-    const { rows } = await this.q<TurnRow>(tenantId, `select * from site_chat_turns where tenant_id = $1 and conversation_id = $2 order by seq`, [tenantId, conversationId]);
-    return rows.map((r) => ({
+  private static turn(r: TurnRow): SiteChatTurn {
+    return {
       id: r.id, tenantId: r.tenant_id, conversationId: r.conversation_id, seq: r.seq, question: r.question, answer: r.answer, qaIds: r.qa_ids, links: r.links,
       answered: r.answered, resolved: r.resolved, masked: r.masked, trial: r.trial, createdAt: iso(r.created_at),
+    };
+  }
+
+  async turns(tenantId: string, conversationId: string): Promise<SiteChatTurn[]> {
+    const { rows } = await this.q<TurnRow>(tenantId, `select * from site_chat_turns where tenant_id = $1 and conversation_id = $2 order by seq`, [tenantId, conversationId]);
+    return rows.map(PostgresSiteChatStore.turn);
+  }
+
+  async listConversations(tenantId: string, opts: { filter: SiteChatHistoryFilter; before?: string; limit: number }): Promise<SiteChatConversationSummary[]> {
+    const having = opts.filter === 'unanswered' ? 'and not c.trial and count(*) filter (where not t.answered) > 0'
+      : opts.filter === 'unresolved' ? 'and not c.trial and count(*) filter (where t.resolved = false) > 0' : '';
+    const { rows } = await this.q<ConversationRow & { turns: string; first_question: string; unanswered: string; resolved: string; unresolved: string }>(tenantId,
+      `select c.*, count(*) as turns, (array_agg(t.question order by t.seq))[1] as first_question,
+              count(*) filter (where not t.answered) as unanswered, count(*) filter (where t.resolved = true) as resolved,
+              count(*) filter (where t.resolved = false) as unresolved
+         from site_chat_conversations c join site_chat_turns t on t.tenant_id = c.tenant_id and t.conversation_id = c.id
+        where c.tenant_id = $1 and ($2::timestamptz is null or c.last_at < $2)
+        group by c.id having true ${having}
+        order by c.last_at desc, c.id desc limit $3`,
+      [tenantId, opts.before ?? null, opts.limit]);
+    return rows.map((r) => ({
+      id: r.id, tenantId: r.tenant_id, pagePath: r.page_path, termsVersion: r.terms_version, consentedAt: iso(r.consented_at), trial: r.trial,
+      startedAt: iso(r.started_at), lastAt: iso(r.last_at), turns: Number(r.turns), firstQuestion: r.first_question,
+      unanswered: Number(r.unanswered), resolved: Number(r.resolved), unresolved: Number(r.unresolved),
     }));
+  }
+
+  async turnsBetween(tenantId: string, since: string, until: string, limit: number): Promise<SiteChatTurn[]> {
+    const { rows } = await this.q<TurnRow>(tenantId,
+      `select * from site_chat_turns where tenant_id = $1 and not trial and created_at >= $2 and created_at < $3 order by created_at limit $4`, [tenantId, since, until, limit]);
+    return rows.map(PostgresSiteChatStore.turn);
   }
 
   async setResolved(tenantId: string, conversationId: string, turnId: string, resolved: boolean): Promise<boolean> {

@@ -82,8 +82,9 @@ agent01.png ～ agent80.png
 | 58 | 会社の見た目（`company-design`） | 公式のカタログ |
 | 59 | 拡張機能を作る（`extension-builder`） | 公式のカタログ |
 | 60 | 報告の書き出し（`report-export`） | 公式のカタログ |
+| 61 | サイトのチャット（`inquiries:site-chat`） | 問い合わせの記録 |
 
-**未使用: 61〜80**
+**未使用: 62〜80**
 
 ### 業務を足すとき
 

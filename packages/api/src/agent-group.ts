@@ -21,7 +21,7 @@ export function agentGroup(view: TenantExtensions, def: AgentDefinition): { id: 
 }
 
 /**
- * ダッシュボードの「業務の状態」の囲み（第6.7.4.2.1節、ADR-0075）。仕事の分野（メール・予定と会議・問い合わせと会員など）でまとめる。
+ * ダッシュボードの「業務の状態」の囲み（第6.7.4.2.1節、ADR-0075）。仕事の分野（メール・予定と会議・問い合わせの記録など）でまとめる。
  * 取り込んだスキルは名前と説明から「調べもの」「資料の作成」に入れ、どれでもなければ {@link agentGroup} のまとまり（その拡張機能）にする。
  *
  * @returns `area:<分野>` か {@link agentGroup} の ID と、名前
