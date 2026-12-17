@@ -3555,6 +3555,11 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .site-chat-part .row input.grow { flex: 2; }
 .site-chat-ai ul, .site-chat-part .warn-msg ul { margin: 4px 0 0; padding-left: 1.2em; }
 .site-chat-samples { display: grid; gap: 8px; }
+.site-chat-guide-draft { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; }
+.site-chat-guide-draft ul { margin: 4px 0 0; padding-left: 1.2em; overflow-wrap: anywhere; }
+.site-chat-compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px; }
+.site-chat-compare > div { min-width: 0; }
+.site-chat-compare pre { margin: 4px 0 0; padding: 8px; max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; border: 1px solid var(--line); border-radius: 4px; background: var(--input-bg); }
 .site-chat-sample, .site-chat-qa, .site-chat-qa-new, .site-chat-link { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; }
 .site-chat-q { font-weight: 600; }
 .inquiries-tabs { margin-bottom: calc(10px * var(--space-scale)); }

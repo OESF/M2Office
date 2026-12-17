@@ -730,6 +730,8 @@ export interface SiteChatShownLinkView { label: string; url: string }
 
 /** 始める前の見本の答え。 */
 export interface SiteChatSampleView { question: string; text: string; links: SiteChatShownLinkView[]; answered: boolean }
+/** 会社のサイトから下書きした案内の文（仕様書 第51.13.1節）。`saved` が false なら、前の文のまま。 */
+export interface SiteChatGuideDraftView { draft: string; sources: string[]; current: string; saved: boolean; read: number; failed: number }
 
 /** 試しの質問の結果。 */
 export type SiteChatTrialResult =
@@ -2819,6 +2821,8 @@ export const api = {
     check: (field: SiteChatAiField) => call<{ state: SiteChatState }>('/admin/site-chat/check', { method: 'POST', body: JSON.stringify({ field }) }),
     rollback: (version: number) => call<{ state: SiteChatState }>('/admin/site-chat/rollback', { method: 'POST', body: JSON.stringify({ version }) }),
     draft: () => call<{ state: SiteChatState }>('/admin/site-chat/draft', { method: 'POST' }),
+    /** 会社のサイトから案内の文を下書きする（前が空なら入れる。あれば前と後を返す）。 */
+    draftGuide: () => call<SiteChatGuideDraftView>('/admin/site-chat/draft-guide', { method: 'POST' }),
     samples: () => call<{ samples: SiteChatSampleView[] }>('/admin/site-chat/samples', { method: 'POST' }),
     trial: (question: string, conversationId: string | null) =>
       call<SiteChatTrialResult>('/admin/site-chat/trial', { method: 'POST', body: JSON.stringify({ question, conversationId }) }),

@@ -73,6 +73,13 @@ test('設定を直して始める。足りなければ 400 で理由を返す', 
   assert.match((await bad.json() as { error: string }).error, /ドメイン/);
 });
 
+test('案内の文をサイトから下書きする口: 管理者だけ。作れなければ 400 で理由を返す', async () => {
+  assert.equal((await appAs(['member']).request('/draft-guide', { method: 'POST' })).status, 403);
+  const r = await appAs(['admin']).request('/draft-guide', { method: 'POST' });
+  assert.equal(r.status, 400);
+  assert.match((await r.json() as { error: string }).error, /AI が使えない/);
+});
+
 test('よくある QA を CSV から取り込み、見た目の見本はスクリプトを持たない', async () => {
   const app = appAs(['admin']);
   const form = new FormData();

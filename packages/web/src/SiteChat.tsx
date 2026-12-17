@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { SITE_CHAT_DAILY_MAX, SITE_CHAT_DEFAULT_TERMS, SITE_CHAT_DOMAINS_MAX, SITE_CHAT_LINKS_MAX, siteChatAnswerHasBlank, siteChatIcon, siteChatRates, type SiteChatAiField, type SiteChatConfig, type SiteChatLink, type SiteChatQa } from '@m2office/shared';
-import { api, describeError, type SiteChatAdminView, type SiteChatPeriodStats, type SiteChatSampleView, type SiteChatShownLinkView } from './api.js';
+import { api, describeError, type SiteChatAdminView, type SiteChatGuideDraftView, type SiteChatPeriodStats, type SiteChatSampleView, type SiteChatShownLinkView } from './api.js';
 import { HelpTip } from './help.js';
 
 type Part = 'status' | 'material' | 'links' | 'qa' | 'terms' | 'look' | 'place';
@@ -258,6 +258,8 @@ function MaterialPart({ view, busy, act }: PartProps) {
   const [company, setCompany] = useState(c.company);
   const [guide, setGuide] = useState(c.guide);
   const [avoid, setAvoid] = useState(c.avoid);
+  // サイトから下書きした案内の文（第51.13.1節）。前の文があれば、前と後を並べて「使う」を待つ
+  const [drafted, setDrafted] = useState<SiteChatGuideDraftView | null>(null);
   useEffect(() => { setCompany(c.company); setGuide(c.guide); setAvoid(c.avoid); }, [c]);
   const f = view.facts;
   const days = f.businessDays.length ? `${f.businessDays.map((d) => DAY[d]).join('・')}${f.holidaysClosed ? '（祝日は休み）' : ''}` : '';
@@ -284,6 +286,31 @@ function MaterialPart({ view, busy, act }: PartProps) {
         <label htmlFor="site-chat-guide">案内の文</label>
         <AiMark field="guide" config={c} busy={busy} act={act} />
         <textarea id="site-chat-guide" rows={10} value={guide} maxLength={20000} placeholder="サービスの一覧・料金の目安・アクセス・注意など" onChange={(e) => setGuide(e.target.value)} />
+        <div className="row">
+          <button className="btn small" disabled={!!busy} onClick={() => void act('guide-draft', async () => setDrafted(await api.siteChat.draftGuide()))}>
+            {busy === 'guide-draft' ? 'サイトを読んでいます…' : 'サイトから下書きする'}
+          </button>
+        </div>
+        {drafted && (
+          <div className="card site-chat-guide-draft">
+            {!drafted.saved && (
+              <div className="site-chat-compare">
+                <div><div className="muted small">いまの文</div><pre>{drafted.current}</pre></div>
+                <div><div className="muted small">サイトからの下書き</div><pre>{drafted.draft}</pre></div>
+              </div>
+            )}
+            <div className="muted small">
+              読んだページ{drafted.failed > 0 ? `（読めなかったページ ${drafted.failed}）` : ''}:
+              <ul>{drafted.sources.map((u) => <li key={u}><a href={u} target="_blank" rel="noreferrer noopener">{u}</a></li>)}</ul>
+            </div>
+            <div className="row">
+              {!drafted.saved && (
+                <button className="btn small primary" disabled={!!busy} onClick={() => void act('guide-use', () => api.siteChat.save({ guide: drafted.draft }, ['guide']), '下書きに入れ替えました').then((ok) => { if (ok) setDrafted(null); })}>使う</button>
+              )}
+              <button className="btn small" onClick={() => setDrafted(null)}>{drafted.saved ? '閉じる' : '使わない'}</button>
+            </div>
+          </div>
+        )}
       </div>
       <div className="field">
         <label htmlFor="site-chat-avoid">答えない話題</label>

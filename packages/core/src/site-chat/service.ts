@@ -20,7 +20,10 @@ import { withAiUsage } from '../usage/ai-usage.js';
 import {
   SITE_CHAT_PERSONAL_NOTE, SITE_CHAT_UNAVAILABLE, answerSiteChat, canAnswer, fallbackLinks, materialText, type SiteChatCompanyFacts, type SiteChatShownLink,
 } from './answer.js';
-import { draftQaFromQuestions, draftTitleAndGreeting, mapQaHeaders, sampleQuestions } from './assist.js';
+import { readSite } from '../competitors/reader.js';
+import type { PageFetcher } from '../competitors/fetcher.js';
+import type { RobotsCache } from '../competitors/robots.js';
+import { draftGuideFromPages, draftQaFromQuestions, draftTitleAndGreeting, mapQaHeaders, pickGuidePages, sampleQuestions } from './assist.js';
 import { siteChatPalette, type SiteChatPalette } from './look.js';
 import { maskPersonal } from './mask.js';
 import type { SiteChatConversation, SiteChatConversationSummary, SiteChatHistoryFilter, SiteChatKeyed, SiteChatPeriodStats, SiteChatStore, SiteChatTurn } from './store.js';
@@ -76,7 +79,29 @@ export interface SiteChatServiceDeps {
    * @returns 作った問い合わせの ID。作れなければ理由
    */
   toInquiry?(tenantId: string, userId: string, chat: SiteChatForInquiry): Promise<{ id: string } | { error: string }>;
+  /**
+   * 会社のサイトの公開のページを読む口（競合の分析と同じ口。robots.txt を守り、社内のアドレスを断る。第51.13.1節）。
+   * 外を読めない会社（見本の会社）では見本の口、無い依存か `null` なら、案内の文をサイトから下書きできない。
+   */
+  siteReader?(tenantId: string): { fetcher: PageFetcher; robots: RobotsCache; sleep?: (ms: number) => Promise<void> } | null;
   logger?: Logger;
+}
+
+/** 案内の文をサイトから下書きした結果（第51.13.1節）。 */
+export interface SiteChatGuideResult {
+  ok: true;
+  /** 下書き */
+  draft: string;
+  /** 下書きに使ったページの URL */
+  sources: string[];
+  /** 下書きの前の案内の文（空なら、下書きをそのまま入れた） */
+  current: string;
+  /** 下書きを案内の文に入れたか（前が空のときだけ入れる。前があれば、管理者が「使う」を押して入れる） */
+  saved: boolean;
+  state: SiteChatState;
+  /** 読めたページ・読めなかったページの数 */
+  read: number;
+  failed: number;
 }
 
 /** 問い合わせの記録に渡す会話（伏せた形。誰かは持たない）。 */
@@ -836,6 +861,37 @@ export class SiteChatService {
     const d = await withAiUsage({ userId: actor.userId, purpose: PURPOSE }, () => draftTitleAndGreeting(llm, company.name, materialText({ config: s.config, company, qa })));
     if (!d) return { ok: false, reason: '下書きを作れませんでした。もう一度お試しください' };
     return this.saveConfig(tenantId, actor, d, ['title', 'greeting'], now);
+  }
+
+  /**
+   * 会社のサイトの公開のページから、案内の文を下書きする（管理者だけ。頼まれたときだけ。第51.13.1節）。
+   *
+   * @remarks 会社情報の Web サイトのトップから、同じサイトのページを 10 ページまで読む（robots.txt を守る。サイトには何も書き込まない）。
+   * 案内の文が空なら、下書きを AI の文（確かめるまで使わない）として入れる。すでにあれば入れずに前と後を返し、
+   * 管理者が「使う」を押したとき（{@link saveConfig} に `ai: ['guide']`）に入れ替える。読んだページの文字は残さない
+   * @param opts.replace 前の案内の文があっても入れ替える（秘書に「置き換えて」と頼まれたとき）
+   */
+  async draftGuide(tenantId: string, actor: SiteChatActor, opts: { replace?: boolean } = {}, now: Date = new Date()): Promise<SiteChatGuideResult | SiteChatFailure> {
+    if (!actor.admin) return { ok: false, reason: 'サイトのチャットの設定を直せるのは管理者だけです' };
+    const [s, company, llm] = await Promise.all([this.keyed(tenantId), this.companyFacts(tenantId), Promise.resolve(this.deps.llm(tenantId)).catch(() => null)]);
+    if (!canAnswer(llm)) return { ok: false, reason: 'AI が使えないため、下書きを作れません（管理者ページの「接続」で Gemini をつなぎます）' };
+    if (!company.website) return { ok: false, reason: '会社情報に Web サイトが入っていません（管理者ページの「会社情報」で入れます）' };
+    const reader = this.deps.siteReader?.(tenantId) ?? null;
+    if (!reader) return { ok: false, reason: 'このサーバーからは、会社のサイトを読めません' };
+    const reading = await withAiUsage({ userId: actor.userId, purpose: PURPOSE }, () => readSite({ ...reader, llm, pick: (l, links) => pickGuidePages(l, links) }, company.website));
+    await this.audit(tenantId, actor.userId, 'site_chat.draft_guide', { read: reading.read, failed: reading.failed });
+    if (reading.read === 0) return { ok: false, reason: reading.note || '会社のサイトを読めませんでした' };
+    const d = await withAiUsage({ userId: actor.userId, purpose: PURPOSE }, () => draftGuideFromPages(llm, company.name, reading.pages.map((p) => ({ url: p.url, title: p.title, text: p.text }))));
+    if (!d) return { ok: false, reason: '下書きを作れませんでした。もう一度お試しください' };
+    const current = s.config.guide.trim();
+    const base = { draft: d.guide, sources: d.sources, current: s.config.guide, read: reading.read, failed: reading.failed };
+    if (current && !opts.replace) {
+      const { ipSecret: _s, ...state } = s;
+      return { ok: true, ...base, saved: false, state };
+    }
+    const saved = await this.saveConfig(tenantId, actor, { guide: d.guide }, ['guide'], now);
+    if (!saved.ok) return saved;
+    return { ok: true, ...base, saved: true, state: saved.state };
   }
 
   /**

@@ -28,6 +28,11 @@ export interface ReaderDeps {
   llm: LlmProvider | null;
   /** 待つ（自動テストでは待たない） */
   sleep?: (ms: number) => Promise<void>;
+  /**
+   * トップのリンクから読むページを選ぶ。無ければ競合の分析の選び方（{@link pickPages}）。
+   * サイトのチャットの案内の文（第51.13.1節）は、営業時間・アクセス・料金などを選ぶ別の選び方を渡す
+   */
+  pick?: (llm: LlmProvider | null, links: { url: string; label: string }[]) => Promise<string[]>;
 }
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -59,7 +64,7 @@ export async function readSite(deps: ReaderDeps, url: string, maxPages = COMPETI
   const pages = [top];
   let failed = 0;
   if (maxPages > 1) {
-    const targets = (await pickPages(deps.llm, top.links)).slice(0, maxPages - 1);
+    const targets = (await (deps.pick ?? pickPages)(deps.llm, top.links)).slice(0, maxPages - 1);
     for (const target of targets) {
       if (!(await deps.robots.allows(target))) continue;
       // 1 社は 1 本ずつ、ページの間を空ける（相手のサイトに負荷をかけない）

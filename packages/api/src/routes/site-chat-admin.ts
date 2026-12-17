@@ -2,6 +2,7 @@
  * @file サイトのチャットの管理（`/v1/admin/site-chat`。仕様書 第51.3節・第51.10節）。管理者だけ。
  *
  * 状態・設定と版・AI の文の確かめ・よくある QA（足す・直す・確かめる・削除・取り込み）・見本の答え・名前とあいさつの下書き・
+ * 会社のサイトからの案内の文の下書き・
  * 見た目の見本・始める・止める・鍵の作り直し・試し。
  */
 
@@ -78,6 +79,15 @@ export function siteChatAdminRoute(deps: Pick<AppDeps, 'siteChat'>) {
   app.post('/draft', async (c) => {
     const { tenantId, actor } = who(c);
     return reply(c, await s.draftTexts(tenantId, actor));
+  });
+
+  /**
+   * 会社のサイトの公開のページから案内の文を下書きする（第51.13.1節）。案内の文が空なら入れ、あれば前と後を返す
+   * （入れ替えるのは `PUT /config` に `ai: ['guide']`）。サイトを 10 ページまで読むので、少し時間がかかる。
+   */
+  app.post('/draft-guide', async (c) => {
+    const { tenantId, actor } = who(c);
+    return reply(c, await s.draftGuide(tenantId, actor));
   });
 
   /** 始める前の見本の答え（試しとして答える）。 */

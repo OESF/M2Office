@@ -16,6 +16,7 @@
  * - 履歴の一覧（新しい順・絞り込み・続き）と会話の中身、期間の質問の数、問い合わせとして残す（同じ会話は 1 件だけ・試しは残さない）
  * - 秘書の道具（質問を読むのは問い合わせの記録を使える人、QA を足す・止める・設定は管理者だけ）
  * - 履歴から QA の案を作る（数はプログラムで・2 回以上・空けたところは確かめられない・消した話題は 90 日作らない・週に 1 回）
+ * - 会社のサイトから案内の文を下書きする（robots.txt を守る・前が空なら入れ、あれば前と後を返す・確かめるまで使わない）
  */
 
 import { test } from 'node:test';
@@ -23,7 +24,7 @@ import assert from 'node:assert/strict';
 import { DEFAULT_TENANT_SETTINGS, SITE_CHAT_ANSWER_BLANK, SITE_CHAT_TURNS_MAX, siteChatRates, type TenantSettings } from '@m2office/shared';
 import {
   MemorySiteChatStore, SITE_CHAT_BUSY, SITE_CHAT_CLOSED, SITE_CHAT_UNAVAILABLE, SiteChatRateLimiter, SiteChatService,
-  cleanAnswer, cleanDomains, cleanLinks, cleanTerms, draftQaFromQuestions, maskFound, maskPersonal, materialText,
+  cleanAnswer, cleanDomains, cleanLinks, cleanTerms, draftQaFromQuestions, dropEmptySections, maskFound, maskPersonal, materialText, MockPageFetcher, RobotsCache, pickGuidePages, type MockSite,
   SITE_CHAT_APP_SCRIPT, contrast, renderSiteChatPreview, SITE_CHAT_TOOLS, INQUIRY_AGENTS, INQUIRIES_PACKAGE, renderSiteChatPage, siteChatFrameAncestors, siteChatPalette, siteChatTermsHtml, siteChatWidgetScript,
   type LlmProvider, type LlmRequest, type SiteChatForInquiry, type SiteChatLogo, type SiteChatServiceDeps, type ToolContext,
 } from '../src/index.js';
@@ -46,7 +47,7 @@ function fakeLlm(answer: (req: LlmRequest) => Record<string, unknown> | string, 
   } as LlmProvider & { calls: LlmRequest[] };
 }
 
-function setup(opts: { llm?: LlmProvider | null; inquiries?: boolean; tenantStatus?: string; logo?: SiteChatLogo | null; toInquiry?: SiteChatServiceDeps['toInquiry'] } = {}) {
+function setup(opts: { llm?: LlmProvider | null; inquiries?: boolean; tenantStatus?: string; logo?: SiteChatLogo | null; toInquiry?: SiteChatServiceDeps['toInquiry']; siteReader?: SiteChatServiceDeps['siteReader'] } = {}) {
   const store = new MemorySiteChatStore();
   const notes: { userId: string; title: string }[] = [];
   const audits: string[] = [];
@@ -68,6 +69,7 @@ function setup(opts: { llm?: LlmProvider | null; inquiries?: boolean; tenantStat
   const llm = opts.llm === undefined ? fakeLlm(() => ({ answer: '平日の 10 時から 18 時まで営業しています。', answered: true, qaIds: [], linkIds: [], personal: [] })) : opts.llm;
   const service = new SiteChatService({
     store, repo: repo as never, llm: () => llm, ...(opts.logo !== undefined ? { logo: async () => opts.logo ?? null } : {}), ...(opts.toInquiry ? { toInquiry: opts.toInquiry } : {}),
+    ...(opts.siteReader ? { siteReader: opts.siteReader } : {}),
   });
   return { store, service, notes, audits, auditRows, llm, settings };
 }
@@ -730,6 +732,96 @@ test('秘書の道具: QA の案を読むのは管理者だけ。聞かれた数
   assert.equal(r.available, true);
   assert.deepEqual(r.drafts, [{ question: '駐車場は？', answer: `駐車場は${SITE_CHAT_ANSWER_BLANK}`, asked: null, blank: true }]);
   assert.equal((await tool('site_chat.qa_drafts').invoke({}, toolCtx(service, { admin: false })) as { available: boolean }).available, false);
+});
+
+/** 見本の会社のサイト（トップ・料金・アクセス・問い合わせ・robots.txt で断るページ）。 */
+const SHOP_SITE: MockSite = {
+  'https://shop.example/robots.txt': { contentType: 'text/plain', body: 'User-agent: *\nDisallow: /private/\n' },
+  'https://shop.example/': { body: '<html><head><title>見本商店</title></head><body><nav><a href="/price">料金</a> <a href="/access">アクセス</a> <a href="/contact">お問い合わせ</a> <a href="/private/staff">スタッフ専用</a></nav><h1>見本商店</h1><p>文具の店です。</p></body></html>' },
+  'https://shop.example/price': { body: '<html><head><title>料金</title></head><body><p>名入れ 1 本 300 円</p></body></html>' },
+  'https://shop.example/access': { body: '<html><head><title>アクセス</title></head><body><p>駅から徒歩 5 分。駐車場はありません。</p></body></html>' },
+  'https://shop.example/private/staff': { body: '<html><body>社内の情報</body></html>' },
+};
+
+/** 見本のサイトを読む口と、推論の見本（ページを選ぶ・下書きする）。 */
+function guideSetup(guide = '') {
+  const fetcher = new MockPageFetcher(SHOP_SITE);
+  const llm = fakeLlm((req) => {
+    const text = JSON.stringify(req.messages);
+    if (text.includes('トップのリンク')) return { urls: ['https://shop.example/price', 'https://shop.example/access', 'https://shop.example/private/staff', 'https://evil.example/x'] };
+    return { guide: '■ 料金\n名入れは 1 本 300 円です。\n■ アクセス\n駅から徒歩 5 分です。駐車場はありません。', used: [2, 3, 9] };
+  });
+  const ctx = setup({ llm, siteReader: () => ({ fetcher, robots: new RobotsCache(fetcher) }) });
+  return { ...ctx, fetcher, guide };
+}
+
+test('案内の文の下書き: 読むページはトップにあったリンクだけ。問い合わせやログインは選ばず、推論が使えなければ手がかりで選ぶ', async () => {
+  const links = [
+    { url: 'https://shop.example/price', label: '料金' }, { url: 'https://shop.example/contact', label: 'お問い合わせ' },
+    { url: 'https://shop.example/news/1', label: '新商品のお知らせ' }, { url: 'https://shop.example/access', label: 'アクセス' },
+  ];
+  const llm = fakeLlm(() => ({ urls: ['https://shop.example/contact', 'https://shop.example/access', 'https://other.example/'] }));
+  assert.deepEqual(await pickGuidePages(llm, links), ['https://shop.example/access']);
+  assert.ok(!JSON.stringify(llm.calls[0]!.messages).includes('/contact'), '問い合わせのフォームは候補に入れない');
+  assert.deepEqual(await pickGuidePages(null, links), ['https://shop.example/price', 'https://shop.example/access']);
+});
+
+test('案内の文の下書き: 中身が「記載なし」だけの項目は、見出しごと除く', () => {
+  const text = '■ 料金の目安\nA4 コピー用紙 500 枚 480 円\n\n■ アクセスや駐車場\n（ページに記載なし）\n\n■ 予約の方法\n\n■ 注意\n- 記載がありません\n\n■ 営業時間\n平日 9 時から 18 時。情報なしの日は休み';
+  assert.equal(dropEmptySections(text), '■ 料金の目安\nA4 コピー用紙 500 枚 480 円\n\n■ 営業時間\n平日 9 時から 18 時。情報なしの日は休み');
+  assert.equal(dropEmptySections('見出しの無い文'), '見出しの無い文');
+});
+
+test('案内の文の下書き: 空なら AI の文として入れ（確かめるまで使わない）、robots.txt を守り、使ったページを添える', async () => {
+  const { service, fetcher, audits } = guideSetup();
+  const r = await service.draftGuide(T, admin);
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  assert.equal(r.saved, true);
+  assert.match(r.draft, /名入れは 1 本 300 円/);
+  assert.deepEqual(r.sources, ['https://shop.example/price', 'https://shop.example/access'], '番号から URL に直し、範囲の外の番号は捨てる');
+  assert.equal(r.current, '');
+  assert.ok(r.state.config.unchecked.includes('guide'));
+  assert.equal(r.state.config.guide, r.draft);
+  assert.ok(!fetcher.requested.includes('https://shop.example/private/staff'), 'robots.txt で断られたページは読まない');
+  assert.ok(!fetcher.requested.some((u) => u.startsWith('https://evil.example')), '推論が作った URL は読まない');
+  assert.ok(audits.includes('site_chat.draft_guide'));
+});
+
+test('案内の文の下書き: 前の文があれば入れずに前と後を返し、置き換えを頼まれたときだけ入れる', async () => {
+  const { service } = guideSetup();
+  assert.ok((await service.saveConfig(T, admin, { guide: '人が書いた案内' })).ok);
+  const r = await service.draftGuide(T, admin);
+  assert.ok(r.ok && !r.saved);
+  assert.equal(r.current, '人が書いた案内');
+  assert.equal((await service.state(T)).config.guide, '人が書いた案内', '前の文は残す');
+  assert.ok(!(await service.state(T)).config.unchecked.includes('guide'));
+  const replaced = await service.draftGuide(T, admin, { replace: true });
+  assert.ok(replaced.ok && replaced.saved);
+  assert.equal(replaced.current, '人が書いた案内');
+  assert.ok(replaced.state.config.unchecked.includes('guide'));
+});
+
+test('案内の文の下書き: 管理者だけ。サイトが無い・読む口が無い・推論が使えない会社では作らない', async () => {
+  const { service, settings } = guideSetup();
+  assert.equal((await service.draftGuide(T, member)).ok, false);
+  settings.company.website = '';
+  const noSite = await service.draftGuide(T, admin);
+  assert.ok(!noSite.ok && /Web サイト/.test(noSite.reason));
+  assert.equal((await setup().service.draftGuide(T, admin)).ok, false, '読む口が無い');
+  const fetcher = new MockPageFetcher(SHOP_SITE);
+  assert.equal((await setup({ llm: null, siteReader: () => ({ fetcher, robots: new RobotsCache(fetcher) }) }).service.draftGuide(T, admin)).ok, false);
+  assert.deepEqual(fetcher.requested, [], '推論が使えなければ読みにも行かない');
+});
+
+test('秘書の道具: 案内の文の下書きは管理者だけ。前の文があれば前と後を返す', async () => {
+  const { service } = guideSetup();
+  assert.equal((await tool('site_chat.draft_guide').invoke({}, toolCtx(service, { admin: false })) as { available: boolean }).available, false);
+  await service.saveConfig(T, admin, { guide: '人が書いた案内' });
+  const r = await tool('site_chat.draft_guide').invoke({}, toolCtx(service)) as { available: boolean; saved: boolean; current: string; draft: string; untrusted: boolean };
+  assert.equal(r.available, true);
+  assert.equal(r.saved, false);
+  assert.equal(r.current, '人が書いた案内');
+  assert.equal(r.untrusted, true);
 });
 
 test('週の数: 今週は月曜から、先週はその前の 7 日。割合はプログラムで数え、押されていなければ出さない', async () => {

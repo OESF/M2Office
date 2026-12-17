@@ -175,6 +175,52 @@ export const siteChatAddQa: Tool = {
 };
 
 /**
+ * 会社のサイトの公開のページから、チャットの案内の文を下書きする（第51.13.1節。管理者だけ）。下書きは確かめるまで答えに使わない。
+ *
+ * @remarks 危険度 `write-internal`。会社のサイトの公開のページを読み（robots.txt を守る。サイトには何も書き込まない）、
+ * 会社のチャットの設定に AI の文として書くだけで、お客様には何も送らない。前の案内の文は、replace が無ければ残す
+ */
+export const siteChatDraftGuide: Tool = {
+  name: 'site_chat.draft_guide',
+  risk: 'write-internal',
+  activityLabel: '会社のサイトを読んで、チャットの案内の文を下書きしています',
+  helpText: '会社のサイトの公開のページを読んで、サイトのチャットの案内の文を下書きします（管理者だけ）。下書きは確かめるまで答えに使いません',
+  description: '会社情報の Web サイトの公開のページを 10 ページまで読み、サイトのチャットの案内の文を下書きする（管理者だけ。少し時間がかかる）。'
+    + '案内の文が空なら下書きを入れる（saved が true）。すでにあれば入れずに、前（current）と後（draft）を返す。'
+    + 'replace は、依頼者が前の文を下書きに置き換えると言ったときだけ true にする（読み直して下書きし直す）。下書きは確かめるまで答えに使わない',
+  args: {
+    properties: {
+      replace: { type: 'boolean', description: '前の案内の文があっても置き換える（依頼者が置き換えると言ったときだけ）' },
+    },
+  },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      ...common('untrusted'),
+      saved: rBool('下書きを案内の文に入れたか（false なら前の文のまま）'),
+      draft: rStr('下書き（会社のサイトのページから AI が書いたもの）', { external: true }),
+      current: rStr('前の案内の文（空なら無かった）'),
+      sources: rArr(rStr('読んだページの URL', { external: true }), '下書きに使ったページ'),
+      read: rNum('読めたページの数'),
+      failed: rNum('読めなかったページの数'),
+      path: rStr('管理の画面の場所（確かめる所）'),
+    },
+  },
+  async invoke(args, ctx) {
+    const service = await siteChatOf(ctx);
+    if (!service) return UNAVAILABLE;
+    const actor = await actorOf(ctx);
+    if (!actor.admin) return NOT_ADMIN;
+    const r = await service.draftGuide(ctx.tenantId, actor, { replace: args['replace'] === true });
+    if (!r.ok) return { available: false, reason: r.reason };
+    return {
+      available: true, untrusted: true, saved: r.saved, draft: r.draft, current: r.current,
+      sources: r.sources, read: r.read, failed: r.failed, path: SITE_CHAT_ADMIN_PATH,
+    };
+  },
+};
+
+/**
  * サイトのチャットを止める（第51.3.4節。管理者だけ）。止めると、サイトのボタンは案内する URL だけを出す。
  *
  * @remarks 危険度 `write-internal`。会社のチャットの設定を変えるだけで、お客様には何も送らない
@@ -261,4 +307,4 @@ export const siteChatSettings: Tool = {
 };
 
 /** サイトのチャットのツール。 */
-export const SITE_CHAT_TOOLS: Tool[] = [siteChatQuestions, siteChatQaDrafts, siteChatAddQa, siteChatStop, siteChatSettings];
+export const SITE_CHAT_TOOLS: Tool[] = [siteChatQuestions, siteChatQaDrafts, siteChatAddQa, siteChatDraftGuide, siteChatStop, siteChatSettings];
