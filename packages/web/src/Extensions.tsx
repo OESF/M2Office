@@ -21,6 +21,7 @@ import {
   type SignageSettings, type SignageSound, COLUMN_INDUSTRIES, COLUMN_RULE_SET_LABELS, COLUMN_PLAN_FREQUENCY_LABELS, type ColumnPlanFrequency, type ColumnBgmTrack, type WebColumnSettings, COMPETITORS_AUTO_RANGE, COMPETITORS_NOTIFY_MAX, COMPETITOR_WATCH_LABELS, competitorAutoMax, competitorWatch, competitorsMax, type CompetitorSettings, type AnnouncementSettings, type ContractSettings, type SalesDocsSettings, type MemberSettings, type WebReviewSettings, type WebReviewCandidates, type WebReviewStatus, crewFileKind, crewFileStarter, guessCrewIcon, isCrewIcon, type CrewStarterContext } from '@m2office/shared';
 import { HelpTip, Markdown } from './help.js';
 import { Icon } from './nav.js';
+import { SITE_CHAT_STATUS_LABEL } from './SiteChat.js';
 import { ScopeEditor, ScopeField, useAccessOptions } from './Scope.js';
 
 /** 画面の下に出す知らせ。 */
@@ -727,9 +728,7 @@ function InstalledCard({ item: x, busy, focused = false, options, onChanged, onT
           <ConnectorStatus label="窓口のメール" page="mailbox" connected={x.inquiries.mailbox?.email ?? null} />
           <ConnectorStatus label="LINE 公式アカウント" page="line" connected={x.inquiries.line ? x.inquiries.line.botName : null} />
           {/* サイトのチャット（仕様書 第51.10節）。問い合わせの記録を使う会社だけに出す */}
-          <div className="row wrap">
-            <a href={adminPath('extensions', 'site-chat')} onClick={(e) => { e.preventDefault(); history.pushState(null, '', adminPath('extensions', 'site-chat')); window.dispatchEvent(new PopStateEvent('popstate')); }}>サイトのチャット</a>
-          </div>
+          <SiteChatEntry />
         </div>
       )}
       {x.competitors && on && <CompetitorMapKeyFields settings={x.competitors} busy={busy} onChanged={onChanged} />}
@@ -1391,6 +1390,29 @@ function ConnectorLink({ page, children }: { page: 'wordpress' | 'line' | 'mailb
   const href = adminPath('connectors', page);
   return (
     <a href={href} onClick={(e) => { e.preventDefault(); history.pushState(null, '', href); window.dispatchEvent(new PopStateEvent('popstate')); }}>{children}</a>
+  );
+}
+
+/**
+ * サイトのチャットの入口（仕様書 第51.10節）。問い合わせの記録の設定の中に、独立した機能として目に付くボタンと今の状態を出す。
+ *
+ * @remarks 状態が読めなければ、ボタンだけを出す
+ */
+function SiteChatEntry() {
+  const [status, setStatus] = useState<keyof typeof SITE_CHAT_STATUS_LABEL | null>(null);
+  useEffect(() => {
+    let alive = true;
+    api.siteChat.get().then((v) => { if (alive) setStatus(v.state.status); }).catch(() => undefined);
+    return () => { alive = false; };
+  }, []);
+  const href = adminPath('extensions', 'site-chat');
+  return (
+    <div className="site-chat-entry">
+      <a className="btn" href={href} onClick={(e) => { e.preventDefault(); history.pushState(null, '', href); window.dispatchEvent(new PopStateEvent('popstate')); }}>
+        <Icon name="chat" /> サイトのチャット
+      </a>
+      {status && <span className={`badge${status === 'live' ? '' : ' warn'}`}>{SITE_CHAT_STATUS_LABEL[status]}</span>}
+    </div>
   );
 }
 

@@ -3593,3 +3593,8 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .site-chat-week { width: auto; }
 .site-chat-week td, .site-chat-week th { text-align: right; white-space: nowrap; }
 .site-chat-week th[scope="row"], .site-chat-week thead th:first-child { text-align: left; }
+
+/* 拡張機能の問い合わせの記録の中の、サイトのチャットの入口（仕様書 第51.10節） */
+.site-chat-entry { display: flex; align-items: center; gap: calc(8px * var(--space-scale)); flex-wrap: wrap; margin-top: calc(6px * var(--space-scale)); }
+.site-chat-entry .btn { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
+.site-chat-entry .btn .icon { width: 16px; height: 16px; }

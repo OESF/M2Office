@@ -1070,7 +1070,7 @@ export class SiteChatService {
     const title = `サイトのチャットの QA の案が ${made.length} 件あります`;
     const body = [
       ...made.map((q) => `・${q.question.slice(0, 60)}（${q.asked ?? 0} 回）`),
-      '管理者ページの「拡張機能」→「サイトのチャット」の「よくある QA」で、答えを直して確かめてください。確かめるまで、お客様への答えには使いません。',
+      '管理者ページの「拡張機能」→「問い合わせの記録」→「サイトのチャット」の「よくある QA」で、答えを直して確かめてください。確かめるまで、お客様への答えには使いません。',
     ].join('\n').slice(0, 600);
     const admins = (await this.deps.repo.listUsers(tenantId)).filter((u) => u.roles.includes('admin') && u.status === 'active');
     for (const a of admins) {

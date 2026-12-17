@@ -1,5 +1,5 @@
 /**
- * @file 管理者ページの「拡張機能 › サイトのチャット」（仕様書 第51.10節）。
+ * @file 管理者ページの「拡張機能 › 問い合わせの記録 › サイトのチャット」（仕様書 第51.10節）。
  *
  * 状態（始める・止める・見本の答え・試し・前の版）・答えに使う情報・案内する URL・よくある QA・規約・見た目・置き方を、小分けに割って出す。
  * 1 つの小分けに保存は 1 つだけ（第6.6.0節）。説明文は常に出さない（原則 u11）。AI が書いた文は、確かめるまで印を付けて出す（第51.3.4節）。
@@ -22,7 +22,8 @@ const PARTS: { id: Part; label: string }[] = [
   { id: 'place', label: '置き方' },
 ];
 
-const STATUS_LABEL = { draft: '始める前', live: '稼働中', stopped: '停止中' } as const;
+/** 状態の言葉（この画面と、拡張機能の問い合わせの記録の入口で使う）。 */
+export const SITE_CHAT_STATUS_LABEL = { draft: '始める前', live: '稼働中', stopped: '停止中' } as const;
 const AI_LABEL: Record<SiteChatAiField, string> = { guide: '案内の文', title: '名前', greeting: '最初のあいさつ' };
 const DAY = ['日', '月', '火', '水', '木', '金', '土'];
 
@@ -64,7 +65,7 @@ export function SiteChatSettings({ onBack }: { onBack: () => void }) {
     <div className="site-chat">
       <h1>
         <button className="link" onClick={onBack}>拡張機能</button>{' › '}サイトのチャット{' '}
-        <span className={`badge${state.status === 'live' ? '' : ' warn'}`}>{STATUS_LABEL[state.status]}</span>{' '}
+        <span className={`badge${state.status === 'live' ? '' : ' warn'}`}>{SITE_CHAT_STATUS_LABEL[state.status]}</span>{' '}
         <HelpTip article="admin-site-chat">会社のサイトに置くチャットです。ここで登録した情報だけを使って AI が答えます。</HelpTip>
       </h1>
       <div className="segmented site-chat-parts" role="tablist" aria-label="サイトのチャットの設定">
