@@ -229,6 +229,7 @@ export * from './security/index.js';
 export * from './deliveries/index.js';
 export * from './columns/index.js';
 export * from './inquiries/index.js';
+export * from './site-chat/index.js';
 export * from './competitors/index.js';
 export * from './announcements/index.js';
 export * from './contracts/index.js';

@@ -25,6 +25,7 @@ export * from './types/hr.js';
 export * from './types/signage.js';
 export * from './types/web-columns.js';
 export * from './types/inquiries.js';
+export * from './types/site-chat.js';
 export * from './types/competitors.js';
 export * from './types/announcements.js';
 export * from './types/contracts.js';
