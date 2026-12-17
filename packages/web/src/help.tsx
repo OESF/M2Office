@@ -491,6 +491,25 @@ function MdRef({ text, href }: { text: string; href: string }) {
 }
 
 /**
+ * 画面の中の場所へのリンク（`/inquiries/…`。仕様書 第6.2.2.1節）を、ページを読み直さずに開く口。
+ * ワークスペース（App）が与える。開けない場所なら false を返し、ふつうにページを移る。
+ */
+export const MdAppLinkContext = createContext<((path: string) => boolean) | null>(null);
+
+/** 画面の中の場所へのリンク。同じタブで開く。新しいタブで開く操作（Ctrl・Cmd・中ボタン）はブラウザーに任せる。 */
+function MdAppLink({ text, href }: { text: string; href: string }) {
+  const open = useContext(MdAppLinkContext);
+  // 開発で会社を選ぶ `?tenant=` などの問い合わせの部分は保つ
+  const url = `${href}${location.search}`;
+  return (
+    <a className="link" href={url} onClick={(e) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+      if (open?.(href)) e.preventDefault();
+    }}>{text}</a>
+  );
+}
+
+/**
  * 本文の中の、同じ置き場の図（`images/名前.svg`）の URL を返す口。
  * 与えた画面（運営者のヘルプ。仕様書 第23.8.16節「図」）でだけ図を出し、ほかの画面では書いたままの行を文字で出す。
  */
@@ -511,6 +530,7 @@ function inline(s: string): ReactNode {
       case 'code': return <code key={i} className="md-code">{n.text}</code>;
       case 'link': return <a key={i} className="link" href={n.href} target="_blank" rel="noreferrer noopener">{n.text}</a>;
       case 'ref': return <MdRef key={i} text={n.text} href={n.href} />;
+      case 'app': return <MdAppLink key={i} text={n.text} href={n.href} />;
       default: return <Fragment key={i}>{n.text}</Fragment>;
     }
   });

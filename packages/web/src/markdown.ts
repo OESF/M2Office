@@ -39,6 +39,8 @@ export type MdInline =
   | { kind: 'strong'; text: string }
   | { kind: 'code'; text: string }
   | { kind: 'link'; text: string; href: string }
+  /** 画面の中の場所（`/inquiries/…` など）。同じタブで開く（仕様書 第6.2.2.1節） */
+  | { kind: 'app'; text: string; href: string }
   /** 同じ置き場の Markdown のファイル（`05-suspension.md`）への参照。押して開けるかは、表示する画面が決める（運営者のヘルプの章。仕様書 第23.8.16節） */
   | { kind: 'ref'; text: string; href: string };
 
@@ -176,10 +178,23 @@ export function parseMarkdown(text: string, opts: { lineBreaks?: boolean } = {})
 }
 
 /**
+ * 画面の中の場所（`/` で始まる相対の場所）として押せるようにしてよいか（仕様書 第6.2.2.1節）。
+ *
+ * @remarks
+ * `//` で始まるもの（ほかのサイト）と、`?`・`#` を含むものは許さない。外から取った文の中のリンクが、
+ * 画面を開いたときの動きを変えられないようにするため（不変則 I-6）。画面は開いただけでは何も書き込まない
+ *
+ * @param href リンクの行き先
+ */
+export function isAppPath(href: string): boolean {
+  return /^\/(?!\/)[\w\-.~%/]*$/.test(href);
+}
+
+/**
  * 行の中の書式（コード・リンク・太字）を読む。
  *
  * @remarks
- * コードの中は書式を解釈しない。リンクは `http(s)://` と `mailto:` だけを押せるようにし、
+ * コードの中は書式を解釈しない。リンクは `http(s)://` と `mailto:` と、画面の中の場所（{@link isAppPath}。`app`）を押せるようにし、
  * リポジトリの中のファイルへの相対のリンクは、画面からは開けないため文字だけを出す。
  * ただし同じ置き場の Markdown のファイル（`05-suspension.md`）への参照は `ref` として返す（開けるかは表示する画面が決める）。
  */
@@ -195,6 +210,7 @@ export function parseInline(s: string): MdInline[] {
     else if (m[2] !== undefined) {
       const href = m[3]!;
       out.push(/^(https?:\/\/|mailto:)/i.test(href) ? { kind: 'link', text: m[2], href }
+        : isAppPath(href) ? { kind: 'app', text: m[2], href }
         : /^[\w-]+\.md$/.test(href) ? { kind: 'ref', text: m[2], href } : { kind: 'text', text: m[2] });
     } else if (m[4] !== undefined) out.push({ kind: 'strong', text: m[4] });
     else {

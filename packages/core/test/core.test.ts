@@ -672,6 +672,9 @@ test('承認の画面に出す推論の文から、内部の ID を取り除く�
     'リンク: https://docs.google.com/document/d/1fj5sWy8MjTdmlfBlz4F3ZFB50Wr7md_3Z7ReppMYPbY/edit',
     '実行 は終わりました。extraordinarily_long_identifier_name は語なので残す。',
   ].join('\n'));
+  // 画面の中の場所へのリンクの行き先の ID は残す（押して開けるように。第6.2.2.1節）。文の中の ID は消す
+  assert.equal(hideInternalIds('[問い合わせを開く](/inquiries/ce89528a-39bb-43ed-9016-5477965234ba) ce89528a-39bb-43ed-9016-5477965234ba'),
+    '[問い合わせを開く](/inquiries/ce89528a-39bb-43ed-9016-5477965234ba) ');
 
   // 推論が ID を書いても、承認の画面には出ない。推論への指示にも「ID を書かない」を入れる
   const ctx = setup(AG02_MINUTES, { name: 'noop', args: {} });

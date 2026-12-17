@@ -22,7 +22,7 @@ import {
   type AgentSummary, type ExtApp, type ApprovalView, type Lookup, type Me, type RunDetail, type SecretaryHome, type SecretaryReply, type SecretaryScreen,
 } from './api.js';
 import { BriefScreen } from './Briefs.js';
-import { AgentHelpTip, HelpCenter, HelpRating, HelpTip, Markdown, PageTitle, Tour, openHelp, useOpenHelp } from './help.js';
+import { AgentHelpTip, HelpCenter, HelpRating, HelpTip, Markdown, MdAppLinkContext, PageTitle, Tour, openHelp, useOpenHelp } from './help.js';
 import { ViewTitle } from './back-button.js';
 import { applyTextSize } from './text-size.js';
 import { AppLauncher, AppVersionBadge } from './launcher.js';
@@ -463,6 +463,15 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
     setPendingAgent(null);
   }, [pendingAgent, agentsLoaded, agents]);
 
+  // 答えの中の画面の場所へのリンク（仕様書 第6.2.2.1節）。ワークスペースの画面なら、読み直さずに「進む」と同じ道で開く。
+  // 管理者ページなど、ワークスペースの外の場所は false を返し、ふつうにページを移る
+  const openAppPath = useCallback((path: string) => {
+    if (parseRoute(path).kind === 'unknown') return false;
+    window.history.pushState(null, '', `${path}${location.search}`);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    return true;
+  }, []);
+
   // ブラウザの「戻る」「進む」（仕様書 第6.1.6節）
   const agentsRef = useRef(agents);
   agentsRef.current = agents;
@@ -649,6 +658,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
   const isAdmin = me.user.roles.includes('admin');
 
   return (
+    <MdAppLinkContext.Provider value={openAppPath}>
     <div className="app">
       <header className="topbar">
         {/* 会社のロゴがあれば、プロダクトの名前の代わりに出す（仕様書 第6.6.1節）。押すと最初の画面に戻る（第6.1節） */}
@@ -1125,6 +1135,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
       </SideNavLayout>
       {showTour && <Tour onDone={finishTour} />}
     </div>
+    </MdAppLinkContext.Provider>
   );
 }
 

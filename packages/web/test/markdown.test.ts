@@ -6,7 +6,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseInline, parseMarkdown } from '../src/markdown.js';
+import { isAppPath, parseInline, parseMarkdown } from '../src/markdown.js';
 import { timeGreeting } from '../src/greeting.js';
 import { citedSources, plainText } from '../src/sources.js';
 
@@ -70,6 +70,20 @@ test('行の中のコード・リンク・太字を読み、相対のリンク�
   assert.ok(!parseInline('[危ない](javascript:alert(1))').some((n) => n.kind === 'link'), 'http(s) 以外は押せるリンクにしない');
   // 同じ置き場の Markdown のファイルへの参照は ref（運営者のヘルプの章。開けるかは表示する画面が決める）
   assert.deepEqual(parseInline('[第 5 章](05-suspension.md)'), [{ kind: 'ref', text: '第 5 章', href: '05-suspension.md' }]);
+});
+
+test('画面の中の場所へのリンクは押せるようにし、ほかのサイト・問い合わせの部分・スクリプトは文字のまま（仕様書 第6.2.2.1節）', () => {
+  assert.deepEqual(parseInline('[問い合わせを開く](/inquiries/abc-1) と [管理の画面](/admin/extensions/site-chat)'), [
+    { kind: 'app', text: '問い合わせを開く', href: '/inquiries/abc-1' },
+    { kind: 'text', text: ' と ' },
+    { kind: 'app', text: '管理の画面', href: '/admin/extensions/site-chat' },
+  ]);
+  for (const href of ['/inquiries', '/', '/runs/r-1', '/help/admin-site-chat']) assert.ok(isAppPath(href), href);
+  // ほかのサイト（//）・問い合わせの部分（?）・#・バックスラッシュ・相対の上の階層・スクリプトは押せるようにしない
+  for (const href of ['//evil.example/x', '/inquiries?delete=1', '/runs#x', '/\\evil.example', '../docs/07.md', 'javascript:alert(1)', 'inquiries']) {
+    assert.ok(!isAppPath(href), href);
+    assert.ok(!parseInline(`[x](${href})`).some((n) => n.kind === 'app' || n.kind === 'link'), href);
+  }
 });
 
 test('業務の答えの書き方を読む（仕様書 第6.2.2節）', () => {

@@ -232,7 +232,7 @@ src/input-history.ts   秘書の入力欄で、前に送った依頼を ↑↓ �
 src/Pager.tsx          一覧のページ送り（「‹ 前ページ」「次ページ ›」と件数）と、ページを読む usePaged。増え続ける一覧は件数で切らずにページで送る（第6.8節 原則 u14）
 src/voice.ts        音声の対話（マイクの取り込み・再生・中継との WebSocket。秘書のキャンバスに出す答えの受け取り）と、声を試した音の再生
 src/keys.ts         キーボードの割り当て（表・修飾キーの出し分け・登録。第6.11節）
-src/markdown.ts     ヘルプと説明の Markdown の描画（M2Office のファイルの画像 `/v1/files/{ID}/view` だけは 1 行の画像として出す。承認の画面のカバー画像）
+src/markdown.ts     ヘルプと説明の Markdown の描画（押せるリンクは http(s)・mailto と画面の中の場所（/ で始まる。? と # を含まない）だけ。仕様書 第6.2.2.1節。M2Office のファイルの画像 `/v1/files/{ID}/view` だけは 1 行の画像として出す。承認の画面のカバー画像）
 src/styles.css      3 ペインの配置
 ```
 

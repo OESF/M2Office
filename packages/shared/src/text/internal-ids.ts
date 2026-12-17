@@ -18,12 +18,12 @@ const LONG_ID = /(?<![A-Za-z0-9_\-/=])[A-Za-z0-9_-]{25,}(?![A-Za-z0-9_\-])/g;
  *
  * @remarks
  * 推論には ID を書かないよう指示しているが、それでも書くことがある（2026-09-25 に承認の画面で成果物の ID が出た）。
- * **URL の中は触らない**（文書のリンクは押せるように残す）。ID を取り除いて空になった箇条書きと、
+ * **URL と、画面の中の場所へのリンクの行き先（`](/inquiries/…)`）は触らない**（押せるように残す。第6.2.2.1節）。ID を取り除いて空になった箇条書きと、
  * 「ID:」だけが残った括弧も消す。
  */
 export function hideInternalIds(text: string): string {
-  const cleaned = text.split(/(https?:\/\/[^\s)）]+)/).map((part, i) => {
-    if (i % 2 === 1) return part; // URL
+  const cleaned = text.split(/(https?:\/\/[^\s)）]+|\]\(\/(?!\/)[^\s)]*\))/).map((part, i) => {
+    if (i % 2 === 1) return part; // URL か、画面の中の場所へのリンクの行き先
     return part
       .replace(/`([^`]*)`/g, (m, inner: string) => (IS_UUID.test(inner) || isLongId(inner) ? '' : m))
       .replace(UUID, '')
