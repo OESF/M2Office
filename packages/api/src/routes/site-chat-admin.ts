@@ -38,12 +38,14 @@ export function siteChatAdminRoute(deps: Pick<AppDeps, 'siteChat'>) {
   /** 状態・足りないもの・今週の数・会社の基本の情報・よくある QA・前の版。 */
   app.get('/', async (c) => {
     const { tenantId } = who(c);
-    const [overview, qa, versions, preview] = await Promise.all([s.overview(tenantId), s.listQa(tenantId), s.versions(tenantId), s.preview(tenantId)]);
+    const [overview, qa, versions, preview, logo] = await Promise.all([s.overview(tenantId), s.listQa(tenantId), s.versions(tenantId), s.preview(tenantId), s.logoVersion(tenantId)]);
     return c.json({
       ...overview, qa,
       versions: versions.map((v) => ({ version: v.version, savedAt: v.savedAt, savedBy: v.savedBy })),
       // 会社の見た目から作った色（見本の閉じたボタンに使う）
       companyPrimary: preview.palette.light.primary,
+      // 会社のロゴ（見本のボタンに使う。無ければ null。第51.8.1節）
+      companyLogo: logo ? `/v1/me/company-logo?v=${encodeURIComponent(logo)}` : null,
     });
   });
 

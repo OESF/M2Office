@@ -9,7 +9,7 @@
  * 秘書が足した QA は、足した文をそのまま返事に出してから使う（本人が見たものとして扱う。第51.3.4節）。
  */
 
-import { SITE_CHAT_DAILY_MAX } from '@m2office/shared';
+import { SITE_CHAT_DAILY_MAX, siteChatIcon } from '@m2office/shared';
 import type { Tool, ToolContext } from '../tools/registry.js';
 import { common, rArr, rBool, rNum, rObj, rStr } from '../tools/returns.js';
 import type { SiteChatActor, SiteChatService } from './service.js';
@@ -161,7 +161,7 @@ export const siteChatStop: Tool = {
 };
 
 /**
- * 1 日の質問の上限・チャットだけの色・角の丸みを変える（第51.9節・第51.8.1節。管理者だけ）。
+ * 1 日の質問の上限・チャットだけの色・角の丸み・ボタンのアイコンを変える（第51.9節・第51.8.1節。管理者だけ）。
  *
  * @remarks 危険度 `write-internal`。会社のチャットの設定を変えるだけで、お客様には何も送らない
  */
@@ -169,14 +169,15 @@ export const siteChatSettings: Tool = {
   name: 'site_chat.settings',
   risk: 'write-internal',
   activityLabel: 'サイトのチャットの設定を変えています',
-  helpText: 'サイトのチャットの 1 日の上限・ボタンや帯の色・角の丸みを変えます（管理者だけ）。色を会社の見た目に戻すこともできます',
+  helpText: 'サイトのチャットの 1 日の上限・ボタンや帯の色・角の丸み・ボタンのアイコン（ロゴか吹き出し）を変えます（管理者だけ）。色を会社の見た目に戻すこともできます',
   description: 'サイトのチャットの設定を変える（管理者だけ）。dailyLimit は 1 日の質問の上限（0〜3000）。primary はチャットだけの色（#rrggbb。「会社の見た目に戻して」なら reset に "primary"）。'
-    + 'radius は角の丸み（0〜24。戻すなら reset に "radius"）。言われたものだけを渡す。色の名前（「目立つ橙」）は、文字が読める濃さの #rrggbb にして渡す',
+    + 'radius は角の丸み（0〜24。戻すなら reset に "radius"）。icon はボタンのアイコン（logo=会社のロゴ・chat=吹き出し）。言われたものだけを渡す。色の名前（「目立つ橙」）は、文字が読める濃さの #rrggbb にして渡す',
   args: {
     properties: {
       dailyLimit: { type: 'number', description: '1 日の質問の上限（0〜3000）' },
       primary: { type: 'string', description: 'チャットだけの色（#rrggbb）' },
       radius: { type: 'number', description: '角の丸み（0〜24）' },
+      icon: { type: 'string', description: 'ボタンのアイコン（logo=会社のロゴ・chat=吹き出し）', enum: ['logo', 'chat'] },
       reset: { type: 'array', description: '会社の見た目に戻すもの', items: { type: 'string', description: '戻すもの', enum: ['primary', 'radius'] } },
     },
   },
@@ -187,6 +188,7 @@ export const siteChatSettings: Tool = {
       dailyLimit: rNum('1 日の質問の上限'),
       primary: rStr('チャットだけの色（会社の見た目のままなら null）', { nullable: true }),
       radius: rNum('角の丸み（会社の見た目のままなら null）', { nullable: true }),
+      icon: rStr('ボタンのアイコン（logo=会社のロゴ。ロゴが無ければ吹き出しで出る・chat=吹き出し）', { enum: ['logo', 'chat'] }),
       path: rStr('管理の画面の場所（見た目の見本がある所）'),
     },
   },
@@ -207,6 +209,7 @@ export const siteChatSettings: Tool = {
     if (reset.includes('radius')) look.radius = null;
     else if (typeof args['radius'] === 'number') look.radius = Math.max(0, Math.min(24, Math.round(args['radius'])));
     const patch: Parameters<SiteChatService['saveConfig']>[2] = { look };
+    if (args['icon'] === 'logo' || args['icon'] === 'chat') patch.icon = args['icon'];
     if (typeof args['dailyLimit'] === 'number') {
       if (args['dailyLimit'] < 0 || args['dailyLimit'] > SITE_CHAT_DAILY_MAX) return { available: false, reason: `1 日の上限は 0〜${SITE_CHAT_DAILY_MAX} 回です` };
       patch.dailyLimit = Math.floor(args['dailyLimit']);
@@ -214,7 +217,7 @@ export const siteChatSettings: Tool = {
     const r = await service.saveConfig(ctx.tenantId, actor, patch);
     if (!r.ok) return { available: false, reason: r.reason };
     const c = r.state.config;
-    return { available: true, dailyLimit: c.dailyLimit, primary: c.look.primary, radius: c.look.radius, path: SITE_CHAT_ADMIN_PATH };
+    return { available: true, dailyLimit: c.dailyLimit, primary: c.look.primary, radius: c.look.radius, icon: siteChatIcon(c), path: SITE_CHAT_ADMIN_PATH };
   },
 };
 

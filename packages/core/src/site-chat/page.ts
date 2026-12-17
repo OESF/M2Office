@@ -145,12 +145,14 @@ export function siteChatFrameAncestors(domains: readonly string[]): string {
  * 会社のサイトに貼るスクリプト（`widget.js`）。鍵ごとに、ボタンの色・位置・名前を入れて返す。
  *
  * @remarks 会社のサイトの CSP が `style` の属性を許さなくても動くよう、見た目は CSSOM（`element.style`）で当てる。
- * 同じページに 2 回貼られても、ボタンは 1 つだけにする。M2Office の場所は、このスクリプトを読んだ URL から決める
+ * 同じページに 2 回貼られても、ボタンは 1 つだけにする。M2Office の場所は、このスクリプトを読んだ URL から決める。
+ * ボタンのアイコンは、ロゴを使うときは M2Office の同じ場所のロゴ（`…/icon`）を白い丸に出し、読めなければ吹き出しに戻す（第51.8.1節）
  */
 export function siteChatWidgetScript(key: string, view: SiteChatPublicView): string {
   const cfg = {
     key, title: siteChatTitle(view), side: view.position === 'left' ? 'left' : 'right',
     primary: view.palette.light.primary, onPrimary: view.palette.light.onPrimary, radius: view.palette.radius,
+    icon: view.icon ? `/v1/public/site-chat/${encodeURIComponent(key)}/icon?v=${encodeURIComponent(view.icon)}` : '',
   };
   return `/* M2Office のサイトのチャット */\n(function(){var cfg=${scriptJson(cfg)};${WIDGET_BODY}})();\n`;
 }
@@ -170,9 +172,11 @@ css(frame,{border:'0',width:'100%',height:'100%',display:'block'});panel.appendC
 if(panel){panel.style.display=v?'block':'none';layout();}if(v&&frame)frame.focus();}
 function start(){btn=d.createElement('button');btn.type='button';btn.setAttribute('aria-label',cfg.title);btn.setAttribute('aria-expanded','false');
 var b={position:'fixed',bottom:'20px',width:'56px',height:'56px',borderRadius:'50%',border:'0',padding:'0',margin:'0',cursor:'pointer',zIndex:'2147483000',
-display:'flex',alignItems:'center',justifyContent:'center',background:cfg.primary,color:cfg.onPrimary,boxShadow:'0 4px 14px rgba(0,0,0,.25)'};b[cfg.side]='20px';css(btn,b);
-var ns='http://www.w3.org/2000/svg',svg=d.createElementNS(ns,'svg'),p=d.createElementNS(ns,'path');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('width','28');svg.setAttribute('height','28');svg.setAttribute('aria-hidden','true');
-p.setAttribute('d','M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9l-5 4v-4H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z');p.setAttribute('fill','currentColor');svg.appendChild(p);btn.appendChild(svg);
+display:'flex',alignItems:'center',justifyContent:'center',background:cfg.primary,color:cfg.onPrimary,boxShadow:'0 4px 14px rgba(0,0,0,.25)',boxSizing:'border-box',overflow:'hidden'};b[cfg.side]='20px';css(btn,b);
+function glyph(){css(btn,{background:cfg.primary,border:'0'});var ns='http://www.w3.org/2000/svg',svg=d.createElementNS(ns,'svg'),p=d.createElementNS(ns,'path');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('width','28');svg.setAttribute('height','28');svg.setAttribute('aria-hidden','true');
+p.setAttribute('d','M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9l-5 4v-4H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z');p.setAttribute('fill','currentColor');svg.appendChild(p);btn.appendChild(svg);}
+if(cfg.icon){var im=d.createElement('img');im.alt='';im.setAttribute('aria-hidden','true');css(btn,{background:'#fff',border:'2px solid '+cfg.primary});
+css(im,{width:'38px',height:'38px',objectFit:'contain',display:'block',pointerEvents:'none'});im.addEventListener('error',function(){if(im.parentNode)btn.removeChild(im);glyph();});im.src=origin+cfg.icon;btn.appendChild(im);}else glyph();
 btn.addEventListener('click',function(){show(!open);});d.body.appendChild(btn);
 window.addEventListener('message',function(e){if(e.origin===origin&&frame&&e.source===frame.contentWindow&&e.data&&e.data.m2oSiteChat==='close'){show(false);btn.focus();}});
 d.addEventListener('keydown',function(e){if(open&&e.key==='Escape'){show(false);btn.focus();}});

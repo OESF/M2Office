@@ -698,6 +698,8 @@ export interface SiteChatAdminView {
   versions: { version: number; savedAt: string; savedBy: string }[];
   /** 色を決めていないときのボタンの色（会社の見た目から作る）。 */
   companyPrimary: string;
+  /** 会社のロゴ（見本のボタンに出す）。PNG・JPEG のロゴが無ければ `null`。 */
+  companyLogo: string | null;
 }
 
 /** サイトのチャットの履歴の 1 行（会話 1 つ）。 */

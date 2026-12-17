@@ -6,7 +6,7 @@
  */
 
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { SITE_CHAT_DAILY_MAX, SITE_CHAT_DEFAULT_TERMS, SITE_CHAT_DOMAINS_MAX, SITE_CHAT_LINKS_MAX, type SiteChatAiField, type SiteChatConfig, type SiteChatLink, type SiteChatQa } from '@m2office/shared';
+import { SITE_CHAT_DAILY_MAX, SITE_CHAT_DEFAULT_TERMS, SITE_CHAT_DOMAINS_MAX, SITE_CHAT_LINKS_MAX, siteChatIcon, type SiteChatAiField, type SiteChatConfig, type SiteChatLink, type SiteChatQa } from '@m2office/shared';
 import { api, describeError, type SiteChatAdminView, type SiteChatSampleView, type SiteChatShownLinkView } from './api.js';
 import { HelpTip } from './help.js';
 
@@ -402,17 +402,22 @@ function TermsPart({ view, busy, act }: PartProps) {
   );
 }
 
-/** 見た目: 名前・あいさつ・位置・色・角の丸み・見本。 */
+/** 見た目: 名前・あいさつ・位置・アイコン・色・角の丸み・見本。 */
 function LookPart({ view, busy, act }: PartProps) {
   const c = view.state.config;
   const version = view.state.version;
   const [title, setTitle] = useState(c.title);
   const [greeting, setGreeting] = useState(c.greeting);
   const [position, setPosition] = useState(c.position);
+  const [icon, setIcon] = useState(siteChatIcon(c));
   const [primary, setPrimary] = useState<string | null>(c.look.primary);
   const [radius, setRadius] = useState<number | null>(c.look.radius);
-  useEffect(() => { setTitle(c.title); setGreeting(c.greeting); setPosition(c.position); setPrimary(c.look.primary); setRadius(c.look.radius); }, [c]);
-  const changed = title !== c.title || greeting !== c.greeting || position !== c.position || primary !== c.look.primary || radius !== c.look.radius;
+  useEffect(() => { setTitle(c.title); setGreeting(c.greeting); setPosition(c.position); setIcon(siteChatIcon(c)); setPrimary(c.look.primary); setRadius(c.look.radius); }, [c]);
+  const changed = title !== c.title || greeting !== c.greeting || position !== c.position || icon !== siteChatIcon(c) || primary !== c.look.primary || radius !== c.look.radius;
+  // ロゴを使うのは、ロゴがあるときだけ（無ければ吹き出しで出る。選んだ値はロゴのまま残し、ロゴを入れればロゴになる）
+  const logo = icon === 'logo' ? view.companyLogo : null;
+  const shown = view.companyLogo ? icon : 'chat';
+  const fabColor = primary ?? view.companyPrimary;
   const src = api.siteChat.previewUrl(primary, radius);
   // 保存した名前とあいさつは見本に出る（保存する前の文は、保存してから見本に出す）
   const [frame, setFrame] = useState(src);
@@ -444,6 +449,17 @@ function LookPart({ view, busy, act }: PartProps) {
           </div>
         </div>
         <div className="field">
+          <label>ボタンのアイコン</label>
+          <div className="segmented small" role="group" aria-label="ボタンのアイコン">
+            {(['logo', 'chat'] as const).map((p) => (
+              <button key={p} className={shown === p ? 'on' : ''} aria-pressed={shown === p} onClick={() => setIcon(p)}
+                disabled={!view.companyLogo} title={!view.companyLogo ? '会社のロゴがありません（会社情報で入れると選べます）' : undefined}>
+                {p === 'logo' ? 'ロゴ' : '吹き出し'}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="field">
           <label htmlFor="site-chat-color">色</label>
           <div className="row">
             <input id="site-chat-color" type="color" value={primary ?? view.companyPrimary} onChange={(e) => setPrimary(e.target.value)} />
@@ -457,12 +473,18 @@ function LookPart({ view, busy, act }: PartProps) {
             {radius !== null ? <button className="link" onClick={() => setRadius(null)}>会社の見た目に戻す</button> : <span className="small muted">会社の見た目</span>}
           </div>
         </div>
-        <SaveRow id="look" busy={busy} disabled={!changed} onSave={() => void act('look', () => api.siteChat.save({ title, greeting, position, look: { primary, radius } }), '保存しました')} />
+        <SaveRow id="look" busy={busy} disabled={!changed} onSave={() => void act('look', () => api.siteChat.save({ title, greeting, position, icon, look: { primary, radius } }), '保存しました')} />
       </div>
       <div className="site-chat-previews" aria-label="見た目の見本">
         <div className="site-chat-preview pc">
           <iframe key={version} title="パソコンの見本" src={frame} />
-          <span className="site-chat-fab" style={{ background: primary ?? view.companyPrimary, [position]: 0 }} aria-hidden="true" />
+          <span className={`site-chat-fab${logo ? ' logo' : ''}`} style={logo ? { borderColor: fabColor, [position]: 0 } : { background: fabColor, [position]: 0 }} aria-hidden="true">
+            {logo ? <img src={logo} alt="" /> : (
+              <svg viewBox="0 0 24 24" width="24" height="24" style={{ color: 'var(--site-chat-on-primary, #fff)' }}>
+                <path d="M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9l-5 4v-4H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" fill="currentColor" />
+              </svg>
+            )}
+          </span>
         </div>
         <div className="site-chat-preview phone"><iframe key={version} title="スマホの見本" src={frame} /></div>
       </div>

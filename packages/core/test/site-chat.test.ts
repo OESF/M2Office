@@ -24,7 +24,7 @@ import {
   MemorySiteChatStore, SITE_CHAT_BUSY, SITE_CHAT_CLOSED, SITE_CHAT_UNAVAILABLE, SiteChatRateLimiter, SiteChatService,
   cleanAnswer, cleanDomains, cleanLinks, cleanTerms, maskFound, maskPersonal, materialText,
   SITE_CHAT_APP_SCRIPT, contrast, renderSiteChatPreview, SITE_CHAT_TOOLS, INQUIRY_AGENTS, INQUIRIES_PACKAGE, renderSiteChatPage, siteChatFrameAncestors, siteChatPalette, siteChatTermsHtml, siteChatWidgetScript,
-  type LlmProvider, type LlmRequest, type ToolContext,
+  type LlmProvider, type LlmRequest, type SiteChatLogo, type ToolContext,
 } from '../src/index.js';
 import { SITE_CHAT_DEFAULT_TERMS, type CompanyDesignTokens } from '@m2office/shared';
 
@@ -45,7 +45,7 @@ function fakeLlm(answer: (req: LlmRequest) => Record<string, unknown> | string, 
   } as LlmProvider & { calls: LlmRequest[] };
 }
 
-function setup(opts: { llm?: LlmProvider | null; inquiries?: boolean; tenantStatus?: string } = {}) {
+function setup(opts: { llm?: LlmProvider | null; inquiries?: boolean; tenantStatus?: string; logo?: SiteChatLogo | null } = {}) {
   const store = new MemorySiteChatStore();
   const notes: { userId: string; title: string }[] = [];
   const audits: string[] = [];
@@ -63,7 +63,7 @@ function setup(opts: { llm?: LlmProvider | null; inquiries?: boolean; tenantStat
     appendAudit: async (a: { action: string }) => { audits.push(a.action); },
   };
   const llm = opts.llm === undefined ? fakeLlm(() => ({ answer: '平日の 10 時から 18 時まで営業しています。', answered: true, qaIds: [], linkIds: [], personal: [] })) : opts.llm;
-  const service = new SiteChatService({ store, repo: repo as never, llm: () => llm });
+  const service = new SiteChatService({ store, repo: repo as never, llm: () => llm, ...(opts.logo !== undefined ? { logo: async () => opts.logo ?? null } : {}) });
   return { store, service, notes, audits, llm, settings };
 }
 
@@ -431,6 +431,39 @@ test('貼るスクリプトと動きのスクリプトは JavaScript として�
   assert.ok(!widget.includes('</script>'));
 });
 
+test('ボタンのアイコン: 既定は会社のロゴ（ファイル ID は出さない）。吹き出しを選ぶ・ロゴが無い・前の版の設定（icon が無い）も扱う', async () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+  const { service, store } = setup({ logo: { fileId: 'file-logo-1', type: 'image/png', read: async () => png } });
+  const key = await ready(service);
+  const view = (await service.view(key))!;
+  assert.ok(view.icon && !view.icon.includes('file-logo-1'), 'ロゴの版は混ぜた印にする');
+  const widget = siteChatWidgetScript(key, view);
+  assert.doesNotThrow(() => new Function(widget));
+  assert.ok(widget.includes(`/v1/public/site-chat/${key}/icon?v=${view.icon}`));
+  assert.deepEqual(await service.publicIcon(key), { type: 'image/png', bytes: png });
+  assert.equal(await service.publicIcon('x'.repeat(32)), null, '知らない鍵');
+  assert.equal(await service.logoVersion(T), view.icon);
+
+  // 吹き出しを選ぶと、ロゴを出さない
+  assert.ok((await service.saveConfig(T, admin, { icon: 'chat' })).ok);
+  const chat = (await service.view(key))!;
+  assert.equal(chat.icon, null);
+  assert.ok(!siteChatWidgetScript(key, chat).includes('/icon?v='));
+  assert.equal(await service.publicIcon(key), null);
+
+  // 前の版の設定（icon が無い）は、ロゴとして扱う
+  const s = (await store.get(T))!;
+  const { icon: _drop, ...old } = s.config;
+  await store.save({ ...s, config: old as typeof s.config });
+  assert.ok((await service.view(key))!.icon);
+
+  // ロゴが無ければ吹き出し
+  const none = setup({ logo: null });
+  const k2 = await ready(none.service);
+  assert.equal((await none.service.view(k2))!.icon, null);
+  assert.equal(await none.service.publicIcon(k2), null);
+});
+
 test('答えは質問の言葉で書かせる（言葉を先に決めさせ、材料が日本語でも訳させる）', async () => {
   const llm = fakeLlm(() => ({ language: 'English', answer: 'We are open on weekdays.', answered: true, qaIds: [], linkIds: [], personal: [] }));
   const { service } = setup({ llm });
@@ -624,7 +657,10 @@ test('秘書の道具: QA を足す（同じ質問は答えを直す）・止め
   const s1 = await set.invoke({ dailyLimit: 500, primary: '#C2410C', radius: 30 }, toolCtx(service)) as Record<string, unknown>;
   assert.deepEqual([s1['dailyLimit'], s1['primary'], s1['radius']], [500, '#c2410c', 24]);
   const s2 = await set.invoke({ reset: ['primary'] }, toolCtx(service)) as Record<string, unknown>;
-  assert.deepEqual([s2['primary'], s2['radius']], [null, 24]);
+  assert.deepEqual([s2['primary'], s2['radius'], s2['icon']], [null, 24, 'logo']);
+  const s3 = await set.invoke({ icon: 'chat' }, toolCtx(service)) as Record<string, unknown>;
+  assert.equal(s3['icon'], 'chat');
+  assert.equal((await service.state(T)).config.icon, 'chat');
   assert.equal((await set.invoke({ primary: 'orange' }, toolCtx(service)) as { available: boolean }).available, false);
   assert.equal((await set.invoke({ dailyLimit: 5000 }, toolCtx(service)) as { available: boolean }).available, false);
   assert.equal((await set.invoke({ dailyLimit: 1 }, toolCtx(service, { admin: false })) as { available: boolean }).available, false);

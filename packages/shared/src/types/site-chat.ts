@@ -79,6 +79,11 @@ export interface SiteChatConfig {
   greeting: string;
   /** ボタンの位置。 */
   position: 'right' | 'left';
+  /**
+   * ボタンのアイコン（第51.8.1節）。`logo` は会社のロゴ（PNG・JPEG。無ければ吹き出し）、`chat` は吹き出し。
+   * 第 0.704.0 版より前に保存した設定には無い（無ければ `logo`。{@link siteChatIcon}）
+   */
+  icon?: 'logo' | 'chat';
   look: SiteChatLook;
   /** 置いてよいサイトのドメイン（例: `www.example.jp`）。 */
   domains: string[];
@@ -157,8 +162,14 @@ export const DEFAULT_SITE_CHAT_CONFIG: SiteChatConfig = {
   title: '',
   greeting: '',
   position: 'right',
+  icon: 'logo',
   look: { primary: null, radius: null },
   domains: [],
   dailyLimit: SITE_CHAT_DAILY_DEFAULT,
   unchecked: [],
 };
+
+/** ボタンのアイコン（保存した設定に無ければ既定のロゴ。第51.8.1節）。 */
+export function siteChatIcon(config: Pick<SiteChatConfig, 'icon'>): 'logo' | 'chat' {
+  return config.icon === 'chat' ? 'chat' : 'logo';
+}

@@ -10,7 +10,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
   DEFAULT_SITE_CHAT_CONFIG, SITE_CHAT_DAILY_MAX, SITE_CHAT_DOMAINS_MAX, SITE_CHAT_KEEP_DAYS, SITE_CHAT_LINKS_MAX, SITE_CHAT_PER_HOUR, SITE_CHAT_QA_MAX,
-  SITE_CHAT_QUESTION_MAX, SITE_CHAT_TURNS_MAX,
+  SITE_CHAT_QUESTION_MAX, SITE_CHAT_TURNS_MAX, siteChatIcon,
   type CompanyDesignTokens, type SiteChatAiField, type SiteChatConfig, type SiteChatLink, type SiteChatLook, type SiteChatQa, type SiteChatState, type SiteChatVersion,
 } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
@@ -51,6 +51,8 @@ export interface SiteChatServiceDeps {
   llm(tenantId: string): LlmProvider | null | Promise<LlmProvider | null>;
   /** 会社の見た目（第46章）。まだ無ければ `null`。無い依存なら M2Office の既定の色を使う。 */
   design?(tenantId: string): Promise<CompanyDesignTokens | null>;
+  /** 会社のロゴ（PNG・JPEG。第6.6.1節）。無ければ `null`。無い依存なら、ボタンはいつも吹き出し。 */
+  logo?(tenantId: string): Promise<SiteChatLogo | null>;
   logger?: Logger;
 }
 
@@ -61,6 +63,15 @@ export interface SiteChatServiceDeps {
  * 秘密を公開の口に出さないため、関数の形で受ける
  */
 export type SiteChatGate = boolean | ((ipSecret: string) => boolean);
+
+/** 会社のロゴ（ボタンのアイコンに使う。第51.8.1節）。 */
+export interface SiteChatLogo {
+  /** ロゴのファイル ID（替えると変わる。公開の口には混ぜた印にして出す）。 */
+  fileId: string;
+  type: 'image/png' | 'image/jpeg';
+  /** 中身を読む。読めなければ `null`。 */
+  read(): Promise<Uint8Array | null>;
+}
 
 /** 失敗の結果。 */
 export type SiteChatFailure = { ok: false; reason: string };
@@ -74,6 +85,8 @@ export interface SiteChatPublicView {
   termsVersion: number;
   position: SiteChatConfig['position'];
   look: SiteChatConfig['look'];
+  /** ボタンのロゴの版（ロゴを使うときだけ。`null` なら吹き出し。第51.8.1節）。ファイル ID は出さず、混ぜた印にする。 */
+  icon: string | null;
   /** 会社の見た目と上書きから決めた色（第51.8.1節）。 */
   palette: SiteChatPalette;
   /** 動いていない（止めた・問い合わせの記録を切った）。 */
@@ -299,6 +312,7 @@ export class SiteChatService {
     if (patch.title !== undefined) next.title = String(patch.title).trim().slice(0, 40);
     if (patch.greeting !== undefined) next.greeting = String(patch.greeting).trim().slice(0, 300);
     if (patch.position) next.position = patch.position === 'left' ? 'left' : 'right';
+    if (patch.icon) next.icon = patch.icon === 'chat' ? 'chat' : 'logo';
     if (patch.look) {
       const primary = patch.look.primary === undefined ? next.look.primary : patch.look.primary;
       if (primary !== null && !COLOR.test(String(primary).toLowerCase())) return { ok: false, reason: '色は #rrggbb の形で書きます' };
@@ -493,17 +507,43 @@ export class SiteChatService {
 
   /** お客様の画面に出すもの。 */
   private async publicView(s: SiteChatKeyed): Promise<SiteChatPublicView> {
-    const [facts, design] = await Promise.all([
+    const [facts, design, logo] = await Promise.all([
       this.companyFacts(s.tenantId),
       this.deps.design ? this.deps.design(s.tenantId).catch(() => null) : Promise.resolve(null),
+      siteChatIcon(s.config) === 'logo' ? this.logoVersion(s.tenantId) : Promise.resolve(null),
     ]);
     const c = s.config;
     return {
+      icon: logo,
       company: facts.name, title: c.unchecked.includes('title') ? '' : c.title, greeting: c.unchecked.includes('greeting') ? '' : c.greeting,
       terms: c.terms, termsVersion: c.termsVersion, position: c.position, look: c.look, palette: siteChatPalette(design, c.look),
       closed: s.status !== 'live' || !await this.inquiriesOn(s.tenantId),
       links: c.links.map((l) => ({ label: l.label, url: l.url })), domains: c.domains,
     };
+  }
+
+  /**
+   * 会社のロゴの版（ファイル ID を混ぜた印。管理の画面の見本と、公開の口の URL に使う）。ロゴが無ければ `null`。
+   *
+   * @param tenantId 会社
+   */
+  async logoVersion(tenantId: string): Promise<string | null> {
+    const logo = this.deps.logo ? await this.deps.logo(tenantId).catch(() => null) : null;
+    return logo ? createHash('sha256').update(`site-chat-logo\u0000${logo.fileId}`).digest('base64url').slice(0, 16) : null;
+  }
+
+  /**
+   * ボタンのロゴ（公開の口 `GET …/icon`。第51.8.1節）。
+   *
+   * @remarks 鍵が違う・始めていない・会社を止めた・アイコンを吹き出しにした・ロゴが無いものは、区別せずに `null`
+   * @param publicKey 公開の鍵
+   */
+  async publicIcon(publicKey: string): Promise<{ type: SiteChatLogo['type']; bytes: Uint8Array } | null> {
+    const r = await this.resolveKey(publicKey);
+    if (!r?.view.icon || !this.deps.logo) return null;
+    const logo = await this.deps.logo(r.s.tenantId).catch(() => null);
+    const bytes = logo ? await logo.read().catch(() => null) : null;
+    return logo && bytes ? { type: logo.type, bytes } : null;
   }
 
   /** 鍵から会社のチャットを引く。鍵が違う・始めていない・会社を止めたものは `null`。 */

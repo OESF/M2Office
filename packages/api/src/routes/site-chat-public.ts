@@ -47,7 +47,7 @@ async function body(c: Context): Promise<Record<string, unknown> | Response> {
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 
 /**
- * 貼るスクリプト（`GET /v1/public/site-chat/:key/widget.js`）・枠のページ（`GET /:key/`）・動きのスクリプト（`GET /app.js`）と、
+ * 貼るスクリプト（`GET /v1/public/site-chat/:key/widget.js`）・枠のページ（`GET /:key/`）・動きのスクリプト（`GET /app.js`）・ボタンのロゴ（`GET /:key/icon`）と、
  * 会話を始める（`POST /:key/open`）・質問する（`POST /:key/ask`）・「解決した」を残す（`POST /:key/feedback`）口。
  *
  * @remarks 質問などは `application/json` だけを受ける（ほかのサイトのフォームから直接送らせない）。{@link SITE_CHAT_BODY_MAX} を超えるものは 413。
@@ -83,6 +83,28 @@ export function siteChatPublicRoute(deps: Deps) {
       deps.log.warn('サイトのチャットのスクリプトを出せませんでした', { error: String(err) });
       c.header('Cache-Control', 'no-store');
       return c.body('/* */\n', 500);
+    }
+  });
+
+  // ボタンのロゴ（第51.8.1節）。会社のサイトのページから読まれる。PNG・JPEG だけで、中のスクリプトは動かさない
+  app.get('/:key/icon', async (c) => {
+    common(c);
+    c.header('Cross-Origin-Resource-Policy', 'cross-origin');
+    c.header('Content-Security-Policy', "default-src 'none'; sandbox");
+    try {
+      const icon = await deps.siteChat.publicIcon(c.req.param('key'));
+      if (!icon) {
+        c.header('Cache-Control', 'no-store');
+        return c.body(null, 404);
+      }
+      // ロゴを替えると URL の v= が変わる
+      c.header('Cache-Control', 'public, max-age=86400');
+      c.header('Content-Type', icon.type);
+      return c.body(Buffer.from(icon.bytes));
+    } catch (err) {
+      deps.log.warn('サイトのチャットのロゴを出せませんでした', { error: String(err) });
+      c.header('Cache-Control', 'no-store');
+      return c.body(null, 500);
     }
   });
 

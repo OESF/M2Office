@@ -3,6 +3,7 @@
  *
  * - 枠のページは、スクリプトを同じ場所のものだけにし、登録したドメインの中でだけ開ける（見出し）
  * - 貼るスクリプトは会社のサイトから読める。知らない鍵は 404
+ * - ボタンのロゴは PNG・JPEG を会社のサイトから読める形で返し、中のスクリプトは動かさない
  * - 質問などは JSON だけを受け、大きすぎるものは 413。発信元の回数は会社ごとの秘密で数える
  */
 
@@ -13,7 +14,7 @@ import { SITE_CHAT_BODY_MAX, siteChatPublicRoute } from '../src/routes/site-chat
 
 const KEY = 'k'.repeat(32);
 const view: SiteChatPublicView = {
-  company: '見本商店', title: '', greeting: 'こんにちは', terms: '## 規約', termsVersion: 2, position: 'right', look: { primary: null, radius: null },
+  company: '見本商店', title: '', greeting: 'こんにちは', terms: '## 規約', termsVersion: 2, position: 'right', icon: null, look: { primary: null, radius: null },
   palette: siteChatPalette(null, { primary: null, radius: null }), closed: false,
   links: [{ label: 'お問い合わせ', url: 'https://shop.example/contact' }], domains: ['shop.example'],
 };
@@ -24,6 +25,7 @@ function app() {
     log: { warn: () => undefined },
     siteChat: {
       view: async (key: string) => (key === KEY ? view : null),
+      publicIcon: async (key: string) => (key === KEY ? { type: 'image/png', bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47]) } : null),
       open: async (key: string, input: { termsVersion: number; pagePath?: string; allowed?: (s: string) => boolean }) => {
         calls.push({ kind: 'open', args: [key, input.termsVersion, input.pagePath] });
         if (key !== KEY) return { kind: 'not_found' };
@@ -43,6 +45,21 @@ function app() {
   };
   return { route: siteChatPublicRoute(deps as never), calls };
 }
+
+test('ボタンのロゴは、会社のサイトから読め、中のスクリプトは動かさない。無い・知らない鍵は 404（第51.8.1節）', async () => {
+  const { route } = app();
+  const res = await route.request(`/${KEY}/icon?v=abc`);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-type'), 'image/png');
+  assert.equal(res.headers.get('cross-origin-resource-policy'), 'cross-origin');
+  assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+  assert.match(res.headers.get('content-security-policy') ?? '', /default-src 'none'; sandbox/);
+  assert.match(res.headers.get('cache-control') ?? '', /max-age=86400/);
+  assert.deepEqual([...new Uint8Array(await res.arrayBuffer())], [0x89, 0x50, 0x4e, 0x47]);
+  const missing = await route.request(`/${'x'.repeat(32)}/icon`);
+  assert.equal(missing.status, 404);
+  assert.equal(missing.headers.get('cache-control'), 'no-store');
+});
 
 const json = (body: unknown, address = '192.0.2.10') => ({
   method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': address }, body: typeof body === 'string' ? body : JSON.stringify(body),

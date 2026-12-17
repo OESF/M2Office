@@ -723,6 +723,13 @@ export function buildDeps(): AppDeps {
   const siteChat = new SiteChatService({
     store: new PostgresSiteChatStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
     repo, llm: (tenantId) => ai.llmFor(tenantId), design: async (tenantId) => (await companyDesign.current(tenantId))?.tokens ?? null, logger: log,
+    // ボタンのアイコンに使う会社のロゴ（PNG・JPEG だけ。画面の左上のロゴと同じもの。第51.8.1節）
+    logo: async (tenantId) => {
+      const id = (await repo.getTenantSettings(tenantId)).company.logoFileId;
+      const meta = id ? await repo.getFile(tenantId, id) : null;
+      if (!id || !meta || (meta.kind !== 'png' && meta.kind !== 'jpeg')) return null;
+      return { fileId: id, type: meta.kind === 'png' ? 'image/png' : 'image/jpeg', read: async () => (await files.get(tenantId, id)) ?? null };
+    },
   });
   // 外からの呼び出しの入口（第54.5.6節）。外のシステムの Webhook で、入れた人の権限で拡張機能の業務を始める
   const callEntrance = new CallEntrance({
