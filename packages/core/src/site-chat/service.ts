@@ -11,15 +11,16 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
   DEFAULT_SITE_CHAT_CONFIG, SITE_CHAT_DAILY_MAX, SITE_CHAT_DOMAINS_MAX, SITE_CHAT_KEEP_DAYS, SITE_CHAT_LINKS_MAX, SITE_CHAT_PER_HOUR, SITE_CHAT_QA_MAX,
   SITE_CHAT_QUESTION_MAX, SITE_CHAT_TURNS_MAX,
-  type CompanyDesignTokens, type SiteChatAiField, type SiteChatConfig, type SiteChatLink, type SiteChatQa, type SiteChatState, type SiteChatVersion,
+  type CompanyDesignTokens, type SiteChatAiField, type SiteChatConfig, type SiteChatLink, type SiteChatLook, type SiteChatQa, type SiteChatState, type SiteChatVersion,
 } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
 import type { Logger } from '../log/logger.js';
 import type { Repository } from '../repository/types.js';
 import { withAiUsage } from '../usage/ai-usage.js';
 import {
-  SITE_CHAT_PERSONAL_NOTE, SITE_CHAT_UNAVAILABLE, answerSiteChat, fallbackLinks, type SiteChatCompanyFacts, type SiteChatShownLink,
+  SITE_CHAT_PERSONAL_NOTE, SITE_CHAT_UNAVAILABLE, answerSiteChat, canAnswer, fallbackLinks, materialText, type SiteChatCompanyFacts, type SiteChatShownLink,
 } from './answer.js';
+import { draftTitleAndGreeting, mapQaHeaders, sampleQuestions } from './assist.js';
 import { siteChatPalette, type SiteChatPalette } from './look.js';
 import { maskPersonal } from './mask.js';
 import type { SiteChatConversation, SiteChatKeyed, SiteChatStore } from './store.js';
@@ -99,6 +100,44 @@ export type SiteChatAskResult =
   | { kind: 'busy'; text: string; links: SiteChatShownLink[] }
   | { kind: 'ended'; text: string; links: SiteChatShownLink[] }
   | { kind: 'answer'; turnId: string; text: string; links: SiteChatShownLink[]; answered: boolean; remaining: number };
+
+/** 管理の画面に出すもの。 */
+export interface SiteChatOverview {
+  state: SiteChatState;
+  /** 始めるのに足りないもの（無ければ空）。 */
+  missing: string[];
+  /** 今週（月曜から。日本時間）の質問の数（試しを除く）。 */
+  week: number;
+  /** 会社情報（第6.6.1節）の基本の情報。チャットに使うものを選ぶ。 */
+  facts: SiteChatCompanyFacts;
+}
+
+/** よくある QA の取り込みの結果。 */
+export interface SiteChatQaImport {
+  added: number;
+  updated: number;
+  /** 取り込まなかった行（行の番号は表の 1 行目を 1 とする）。 */
+  skipped: { row: number; reason: string }[];
+  /** 当てた見出し（見つからなければ空文字）。 */
+  headers: { question: string; answer: string };
+}
+
+/** 始める前に見せる見本の答え 1 つ。 */
+export interface SiteChatSample {
+  question: string;
+  text: string;
+  links: SiteChatShownLink[];
+  answered: boolean;
+}
+
+/** 取り込める行の数の上限（QA の上限と同じ）。 */
+const IMPORT_ROWS_MAX = SITE_CHAT_QA_MAX;
+
+const weekStartJst = (now: Date): string => {
+  const jst = new Date(now.getTime() + 9 * 3_600_000);
+  const back = (jst.getUTCDay() + 6) % 7;
+  return new Date(Date.UTC(jst.getUTCFullYear(), jst.getUTCMonth(), jst.getUTCDate() - back) - 9 * 3_600_000).toISOString();
+};
 
 const dayStartJst = (now: Date): string => {
   const jst = new Date(now.getTime() + 9 * 3_600_000);
@@ -553,6 +592,104 @@ export class SiteChatService {
     const r = await this.resolveKey(publicKey);
     if (!r || !SITE_CHAT_CONVERSATION_ID.test(conversationId)) return false;
     return this.deps.store.setResolved(r.s.tenantId, conversationId, String(turnId).slice(0, 64), resolved === true);
+  }
+
+  /** 管理の画面に出すもの（状態・足りないもの・今週の数・会社の基本の情報）。 */
+  async overview(tenantId: string, now: Date = new Date()): Promise<SiteChatOverview> {
+    const [state, missing, week, facts] = await Promise.all([
+      this.state(tenantId), this.missing(tenantId), this.deps.store.countTurnsSince(tenantId, weekStartJst(now)), this.companyFacts(tenantId),
+    ]);
+    return { state, missing, week, facts };
+  }
+
+  /**
+   * よくある QA を表（CSV・Excel を読んだもの）から取り込む（管理者だけ。第51.3.3節）。1 行目を見出しとして読む。
+   *
+   * @remarks 見出しは決まった言い方で読み、読めなければ推論で読む（人に対応表を作らせない）。同じ質問があれば答えを直す。
+   * 人が取り込んだものは、登録を承認とみなす（第51.3.4節）
+   */
+  async importQa(tenantId: string, actor: SiteChatActor, rows: readonly (readonly (string | number | boolean | null)[])[], now: Date = new Date()): Promise<{ ok: true; result: SiteChatQaImport } | SiteChatFailure> {
+    if (!actor.admin) return { ok: false, reason: 'よくある QA を取り込めるのは管理者だけです' };
+    const headers = (rows[0] ?? []).map((h) => String(h ?? '').trim());
+    const llm = await Promise.resolve(this.deps.llm(tenantId)).catch(() => null);
+    const col = await withAiUsage({ userId: actor.userId, purpose: PURPOSE }, () => mapQaHeaders(headers, llm));
+    if (col.question < 0 || col.answer < 0) return { ok: false, reason: '質問の列と答えの列が見つかりませんでした。1 行目に見出しを書いてください' };
+    const at = now.toISOString();
+    const all = await this.deps.store.listQa(tenantId);
+    const norm = (t: string) => t.normalize('NFKC').replace(/\s/g, '');
+    const result: SiteChatQaImport = { added: 0, updated: 0, skipped: [], headers: { question: headers[col.question] ?? '', answer: headers[col.answer] ?? '' } };
+    const body = rows.slice(1, IMPORT_ROWS_MAX + 1);
+    for (let i = 0; i < body.length; i++) {
+      const row = body[i]!;
+      const question = String(row[col.question] ?? '').trim().slice(0, 500);
+      const answer = String(row[col.answer] ?? '').trim().slice(0, 2_000);
+      if (!question && !answer) continue;
+      if (!question || !answer) { result.skipped.push({ row: i + 2, reason: '質問か答えが空です' }); continue; }
+      const same = all.find((q) => norm(q.question) === norm(question));
+      if (same) {
+        if (same.answer === answer && same.checked) continue;
+        const qa: SiteChatQa = { ...same, answer, checked: true, updatedAt: at };
+        await this.deps.store.saveQa(tenantId, qa);
+        Object.assign(same, qa);
+        result.updated++;
+        continue;
+      }
+      if (all.length >= SITE_CHAT_QA_MAX) { result.skipped.push({ row: i + 2, reason: `よくある QA は ${SITE_CHAT_QA_MAX} 組までです` }); continue; }
+      const qa: SiteChatQa = { id: randomUUID(), question, answer, origin: 'human', checked: true, createdAt: at, updatedAt: at };
+      await this.deps.store.saveQa(tenantId, qa);
+      all.push(qa);
+      result.added++;
+    }
+    if (rows.length - 1 > IMPORT_ROWS_MAX) result.skipped.push({ row: IMPORT_ROWS_MAX + 2, reason: `${IMPORT_ROWS_MAX} 行を超えた分は取り込んでいません` });
+    await this.audit(tenantId, actor.userId, 'site_chat.qa_import', { added: result.added, updated: result.updated, skipped: result.skipped.length });
+    return { ok: true, result };
+  }
+
+  /**
+   * 始める前に見せる見本の答え（管理者だけ。第51.3.4節）。よく来そうな質問を作り、試しとして答える（数に入れない）。
+   *
+   * @returns 推論が使えなければ失敗（推測の見本を出さない）
+   */
+  async samples(tenantId: string, actor: SiteChatActor, now: Date = new Date()): Promise<{ ok: true; samples: SiteChatSample[] } | SiteChatFailure> {
+    if (!actor.admin) return { ok: false, reason: '見本を作れるのは管理者だけです' };
+    const s = await this.keyed(tenantId);
+    const [company, qa, llm] = await Promise.all([this.companyFacts(tenantId), this.deps.store.listQa(tenantId), Promise.resolve(this.deps.llm(tenantId)).catch(() => null)]);
+    if (!canAnswer(llm)) return { ok: false, reason: 'AI が使えないため、見本を作れません（管理者ページの「接続」で Gemini をつなぎます）' };
+    const questions = await withAiUsage({ userId: actor.userId, purpose: PURPOSE }, () => sampleQuestions(llm, materialText({ config: s.config, company, qa })));
+    if (questions.length === 0) return { ok: false, reason: '見本の質問を作れませんでした。もう一度お試しください' };
+    const out: SiteChatSample[] = [];
+    for (const question of questions) {
+      const r = await this.trial(tenantId, actor, null, question, now);
+      if (r.kind === 'answer') out.push({ question, text: r.text, links: r.links, answered: r.answered });
+    }
+    return { ok: true, samples: out };
+  }
+
+  /**
+   * チャットの名前と最初のあいさつを AI が下書きする（管理者だけ。第51.8.1節）。社外に出る文なので、確かめるまで使わない。
+   */
+  async draftTexts(tenantId: string, actor: SiteChatActor, now: Date = new Date()): Promise<{ ok: true; state: SiteChatState } | SiteChatFailure> {
+    if (!actor.admin) return { ok: false, reason: 'サイトのチャットの設定を直せるのは管理者だけです' };
+    const s = await this.keyed(tenantId);
+    const [company, qa, llm] = await Promise.all([this.companyFacts(tenantId), this.deps.store.listQa(tenantId), Promise.resolve(this.deps.llm(tenantId)).catch(() => null)]);
+    if (!canAnswer(llm)) return { ok: false, reason: 'AI が使えないため、下書きを作れません（管理者ページの「接続」で Gemini をつなぎます）' };
+    const d = await withAiUsage({ userId: actor.userId, purpose: PURPOSE }, () => draftTitleAndGreeting(llm, company.name, materialText({ config: s.config, company, qa })));
+    if (!d) return { ok: false, reason: '下書きを作れませんでした。もう一度お試しください' };
+    return this.saveConfig(tenantId, actor, d, ['title', 'greeting'], now);
+  }
+
+  /**
+   * 管理画面の見た目の見本に出すもの（第51.8.1節）。確かめていない名前とあいさつも、そのまま出す。
+   *
+   * @param look 保存する前の上書き（色を選んでいる途中の見本）
+   */
+  async preview(tenantId: string, look?: Partial<SiteChatLook>): Promise<SiteChatPublicView> {
+    const s = await this.keyed(tenantId);
+    const config = structuredClone(s.config);
+    if (look?.primary !== undefined) config.look.primary = look.primary !== null && COLOR.test(String(look.primary).toLowerCase()) ? String(look.primary).toLowerCase() : null;
+    if (look?.radius !== undefined) config.look.radius = look.radius === null || !Number.isFinite(Number(look.radius)) ? null : Math.max(0, Math.min(24, Math.round(Number(look.radius))));
+    const view = await this.publicView({ ...s, config });
+    return { ...view, title: config.title, greeting: config.greeting, closed: false };
   }
 
   /** 1 年を過ぎた会話と前の版を消す（ワーカーの見回り）。消した会話の数。 */

@@ -8,6 +8,7 @@
  */
 
 import type { CompanyDesignView, MailOverview, MailThreadDetail, SiteEditView, SlideDesign } from '@m2office/shared';
+import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from '@m2office/shared';
 import type { ExportExternalView, ExportOptionsView, ExportRequest, ExportResultView, ExportSourceKind } from '@m2office/shared';
 import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint, NodeSecurityNotice, DeliveryView, DataRecipient, InventoryMarketCheck, InventoryUsageRow, InventoryWeeklyUsage, CardCorners, CardEnglish, LibraryFacets, LibraryItem, LibraryGraph, LibraryItemPage, LibraryItemView, LibraryMailState, LibraryProgress, LibraryShareScope, PrintDesign, PrintDesignDetailView, PrintKind, PrintSize, PrintState,
   Approval, Artifact, Brief, InventoryOrder, Notification, Run, RunStep, Schedule, ScheduleRule, Tenant,
@@ -684,6 +685,35 @@ export interface WorkSystemsView {
 }
 
 /** 従業員の取り込みの結果（仕様書 第30.5節）。 */
+/** サイトのチャットの管理の画面に出すもの（仕様書 第51.10節）。 */
+export interface SiteChatAdminView {
+  state: SiteChatState;
+  /** 始めるのに足りないもの（無ければ空）。 */
+  missing: string[];
+  /** 今週の質問の数（試しを除く）。 */
+  week: number;
+  /** 会社情報の基本の情報（チャットに使うものを選ぶ）。 */
+  facts: { name: string; address: string; phone: string; website: string; businessDays: number[]; holidaysClosed: boolean };
+  qa: SiteChatQa[];
+  versions: { version: number; savedAt: string; savedBy: string }[];
+  /** 色を決めていないときのボタンの色（会社の見た目から作る）。 */
+  companyPrimary: string;
+}
+
+/** サイトのチャットの答え（見本・試し）に添える案内。 */
+export interface SiteChatShownLinkView { label: string; url: string }
+
+/** 始める前の見本の答え。 */
+export interface SiteChatSampleView { question: string; text: string; links: SiteChatShownLinkView[]; answered: boolean }
+
+/** 試しの質問の結果。 */
+export type SiteChatTrialResult =
+  | { kind: 'answer'; turnId: string; text: string; links: SiteChatShownLinkView[]; answered: boolean; remaining: number; conversationId?: string }
+  | { kind: 'busy' | 'closed' | 'ended'; text: string; links: SiteChatShownLinkView[]; conversationId?: string };
+
+/** よくある QA の取り込みの結果。 */
+export interface SiteChatQaImportView { added: number; updated: number; skipped: { row: number; reason: string }[]; headers: { question: string; answer: string } }
+
 export interface HrImportResult {
   created: number;
   updated: number;
@@ -2743,6 +2773,42 @@ export const api = {
       const blob = await fetchBlob('/admin/company-design/export');
       if (!blob) throw new ApiError('書き出せませんでした', 404);
       saveBlob(blob, 'DESIGN.md');
+    },
+  },
+  /** サイトのチャット（仕様書 第51章。管理者だけ）。 */
+  siteChat: {
+    get: () => call<SiteChatAdminView>('/admin/site-chat'),
+    /** 設定を直す（直す欄だけ。`ai` は AI が書いた欄）。 */
+    save: (config: Partial<SiteChatConfig>, ai: SiteChatAiField[] = []) =>
+      call<{ state: SiteChatState }>('/admin/site-chat/config', { method: 'PUT', body: JSON.stringify({ config, ai }) }),
+    check: (field: SiteChatAiField) => call<{ state: SiteChatState }>('/admin/site-chat/check', { method: 'POST', body: JSON.stringify({ field }) }),
+    rollback: (version: number) => call<{ state: SiteChatState }>('/admin/site-chat/rollback', { method: 'POST', body: JSON.stringify({ version }) }),
+    draft: () => call<{ state: SiteChatState }>('/admin/site-chat/draft', { method: 'POST' }),
+    samples: () => call<{ samples: SiteChatSampleView[] }>('/admin/site-chat/samples', { method: 'POST' }),
+    trial: (question: string, conversationId: string | null) =>
+      call<SiteChatTrialResult>('/admin/site-chat/trial', { method: 'POST', body: JSON.stringify({ question, conversationId }) }),
+    start: () => call<{ state: SiteChatState; resumed: boolean }>('/admin/site-chat/start', { method: 'POST' }),
+    stop: () => call<{ state: SiteChatState }>('/admin/site-chat/stop', { method: 'POST' }),
+    renewKey: () => call<{ state: SiteChatState }>('/admin/site-chat/renew-key', { method: 'POST' }),
+    /** 見た目の見本のページの URL（保存する前の色を試せる）。 */
+    previewUrl: (primary: string | null, radius: number | null) =>
+      `/v1/admin/site-chat/preview?primary=${encodeURIComponent(primary ?? '')}&radius=${radius ?? ''}`,
+    addQa: (question: string, answer: string) => call<{ qa: SiteChatQa }>('/admin/site-chat/qa', { method: 'POST', body: JSON.stringify({ question, answer }) }),
+    updateQa: (id: string, patch: { question?: string; answer?: string }) =>
+      call<{ qa: SiteChatQa }>(`/admin/site-chat/qa/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(patch) }),
+    checkQa: (id: string) => call<{ qa: SiteChatQa }>(`/admin/site-chat/qa/${encodeURIComponent(id)}/check`, { method: 'POST' }),
+    removeQa: (id: string) => call<{ ok: true }>(`/admin/site-chat/qa/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    /** CSV・Excel からよくある QA を取り込む。列の見出しは AI が読む（仕様書 第51.3.3節）。 */
+    importQa: async (file: File): Promise<{ result: SiteChatQaImportView }> => {
+      const form = new FormData();
+      form.append('file', file);
+      const res = await fetch('/v1/admin/site-chat/qa/import', {
+        method: 'POST', credentials: 'same-origin', body: form,
+        headers: { ...(devTenant ? { 'x-tenant': devTenant } : {}), ...(csrfToken ? { 'x-csrf-token': csrfToken } : {}) },
+      });
+      const body = await res.json().catch(() => ({ error: '通信に失敗しました' }));
+      if (!res.ok) throw new ApiError(body.error ?? `エラー (${res.status})`, res.status, false);
+      return body as { result: SiteChatQaImportView };
     },
   },
   /** サイネージ（仕様書 第31章）。 */

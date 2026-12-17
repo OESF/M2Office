@@ -1,0 +1,87 @@
+/**
+ * @file サイトのチャットの管理の口の単体テスト（仕様書 第51.10節）。
+ *
+ * - 管理者だけが使える
+ * - 設定を直す・AI の文を確かめる・始める・QA の取り込み（CSV）・見た目の見本（スクリプトを持たず、M2Office の画面の中でだけ開ける）
+ * - 失敗は `{ error }` と 400
+ */
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Hono } from 'hono';
+import { MemorySiteChatStore, SiteChatService } from '@m2office/core';
+import { DEFAULT_TENANT_SETTINGS } from '@m2office/shared';
+import type { AppEnv } from '../src/middleware/tenant.js';
+import { siteChatAdminRoute } from '../src/routes/site-chat-admin.js';
+
+const T = 't1';
+
+function appAs(roles: string[]) {
+  const settings = { ...structuredClone(DEFAULT_TENANT_SETTINGS), inquiries: { ...DEFAULT_TENANT_SETTINGS.inquiries, enabled: true } };
+  const repo = {
+    findTenantById: async () => ({ id: T, subdomain: 'a', name: '見本商店', status: 'active' }),
+    getTenantSettings: async () => settings,
+    listUsers: async () => [],
+    listNotifications: async () => [],
+    createNotification: async () => undefined,
+    appendAudit: async () => undefined,
+  };
+  const siteChat = new SiteChatService({ store: new MemorySiteChatStore(), repo: repo as never, llm: () => null });
+  const app = new Hono<AppEnv>();
+  app.use('*', async (c, next) => {
+    c.set('ctx', { tenant: { id: T }, user: { id: 'u1', tenantId: T, roles, status: 'active' } } as never);
+    await next();
+  });
+  app.route('/', siteChatAdminRoute({ siteChat }));
+  return app;
+}
+
+const json = (method: string, body: unknown) => ({ method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+test('管理者だけが使える', async () => {
+  assert.equal((await appAs(['member']).request('/')).status, 403);
+  const r = await appAs(['admin']).request('/');
+  assert.equal(r.status, 200);
+  const v = await r.json() as { state: { status: string }; missing: string[]; qa: unknown[] };
+  assert.equal(v.state.status, 'draft');
+  assert.ok(v.missing.length > 0);
+});
+
+test('設定を直して始める。足りなければ 400 で理由を返す', async () => {
+  const app = appAs(['admin']);
+  assert.equal((await app.request('/start', { method: 'POST' })).status, 400);
+  const saved = await app.request('/config', json('PUT', {
+    config: {
+      guide: '営業時間は平日の 10 時から 18 時です。',
+      links: [{ label: 'お問い合わせ', url: 'https://shop.example/contact', fallback: true }],
+      domains: ['shop.example'],
+    },
+    ai: ['guide', 'nope'],
+  }));
+  assert.equal(saved.status, 200);
+  const state = (await saved.json() as { state: { config: { unchecked: string[] } } }).state;
+  assert.deepEqual(state.config.unchecked, ['guide']);
+  assert.equal((await app.request('/start', { method: 'POST' })).status, 400);
+  assert.equal((await app.request('/check', json('POST', { field: 'guide' }))).status, 200);
+  const started = await app.request('/start', { method: 'POST' });
+  assert.equal(started.status, 200);
+  assert.match((await started.json() as { state: { publicKey: string } }).state.publicKey, /^[A-Za-z0-9_-]{32}$/);
+  const bad = await app.request('/config', json('PUT', { config: { domains: ['not a domain'] } }));
+  assert.equal(bad.status, 400);
+  assert.match((await bad.json() as { error: string }).error, /ドメイン/);
+});
+
+test('よくある QA を CSV から取り込み、見た目の見本はスクリプトを持たない', async () => {
+  const app = appAs(['admin']);
+  const form = new FormData();
+  form.append('file', new File(['質問,答え\n駐車場はありますか,ありません\n'], 'qa.csv', { type: 'text/csv' }));
+  const r = await app.request('/qa/import', { method: 'POST', body: form });
+  assert.equal(r.status, 200);
+  assert.equal((await r.json() as { result: { added: number } }).result.added, 1);
+  const p = await app.request('/preview?primary=%23d9480f&radius=4');
+  assert.equal(p.status, 200);
+  assert.match(p.headers.get('content-security-policy') ?? '', /frame-ancestors 'self'/);
+  const html = await p.text();
+  assert.ok(html.includes('#d9480f') && !html.includes('<script'));
+  assert.equal((await app.request('/samples', { method: 'POST' })).status, 400);
+});

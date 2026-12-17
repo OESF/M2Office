@@ -68,6 +68,7 @@ import { columnsPublicRoute } from './routes/columns-public.js';
 import { inventoryPublicRoute } from './routes/inventory-public.js';
 import { formsPublicRoute } from './routes/forms-public.js';
 import { siteChatPublicRoute } from './routes/site-chat-public.js';
+import { siteChatAdminRoute } from './routes/site-chat-admin.js';
 import { callHooksRoute } from './routes/call-hooks.js';
 import { slideImagesPublicRoute } from './routes/slide-images.js';
 import { slideDecksRoute } from './routes/slide-decks.js';
@@ -378,6 +379,8 @@ app.route('/v1/exports', exportsRoute(deps));
 app.route('/v1/extension-apps', extensionAppsRoute(deps));
 // 会社の見た目（第46章。管理者だけ）
 app.route('/v1/admin/company-design', companyDesignRoute(deps));
+// サイトのチャットの管理（第51.10節。管理者だけ）
+app.route('/v1/admin/site-chat', siteChatAdminRoute(deps));
 app.route('/v1/admin/dashboard', dashboardRoute(deps));
 // 効果の欄と効果のレポート（第6.7.13節。管理者だけ）
 app.route('/v1/admin/effect', effectRoute(deps));

@@ -11,6 +11,8 @@
  * - 発信元の回数は会社ごとの秘密で数え、秘密は公開の口に出さない。会話を始める回数も数える
  * - 見た目は会社の見た目を使い、チャットだけの上書きを重ね、文字が読める色に寄せる。暗い表示の組も作る
  * - 枠のページと貼るスクリプトは値を逃がし、登録したドメインの中でだけ枠を開ける
+ * - よくある QA を表から取り込む（見出しは決まった言い方か推論で読む。同じ質問は答えを直す）
+ * - 始める前の見本の答え・名前とあいさつの下書き（確かめるまで使わない）・見た目の見本・今週の数
  */
 
 import { test } from 'node:test';
@@ -19,7 +21,7 @@ import { DEFAULT_TENANT_SETTINGS, SITE_CHAT_TURNS_MAX, type TenantSettings } fro
 import {
   MemorySiteChatStore, SITE_CHAT_BUSY, SITE_CHAT_CLOSED, SITE_CHAT_UNAVAILABLE, SiteChatRateLimiter, SiteChatService,
   cleanAnswer, cleanDomains, cleanLinks, cleanTerms, maskFound, maskPersonal, materialText,
-  SITE_CHAT_APP_SCRIPT, contrast, renderSiteChatPage, siteChatFrameAncestors, siteChatPalette, siteChatTermsHtml, siteChatWidgetScript,
+  SITE_CHAT_APP_SCRIPT, contrast, renderSiteChatPreview, renderSiteChatPage, siteChatFrameAncestors, siteChatPalette, siteChatTermsHtml, siteChatWidgetScript,
   type LlmProvider, type LlmRequest,
 } from '../src/index.js';
 import { SITE_CHAT_DEFAULT_TERMS, type CompanyDesignTokens } from '@m2office/shared';
@@ -439,4 +441,82 @@ test('答えは質問の言葉で書かせる（言葉を先に決めさせ、�
   const schema = req.responseSchema!.schema as { required: string[] };
   assert.equal(schema.required[0], 'language');
   assert.match(String(req.messages[0]!.content), /英語なら英語/);
+});
+
+test('よくある QA を表から取り込む: 見出しは決まった言い方か推論で読み、同じ質問は答えを直す。管理者だけ', async () => {
+  const llm = fakeLlm(() => ({ question: 1, answer: 2 }));
+  const { service } = setup({ llm });
+  assert.ok((await service.addQa(T, admin, { question: '駐車場はありますか', answer: '古い答え' })).ok);
+  const r = await service.importQa(T, admin, [
+    ['ご質問', '回答'],
+    ['駐車場はありますか', 'ありません。近くの有料の駐車場をお使いください。'],
+    ['予約は要りますか', '予約なしでもご来店いただけます。'],
+    ['答えの無い質問', ''],
+    ['', ''],
+  ]);
+  assert.ok(r.ok);
+  if (!r.ok) return;
+  assert.deepEqual([r.result.added, r.result.updated, r.result.skipped.map((x) => x.row)], [1, 1, [4]]);
+  assert.deepEqual(r.result.headers, { question: 'ご質問', answer: '回答' });
+  assert.equal(llm.calls.length, 0);
+  const qa = await service.listQa(T);
+  assert.equal(qa.length, 2);
+  assert.ok(qa.every((q) => q.origin === 'human' && q.checked));
+  const guessed = await service.importQa(T, admin, [['番号', 'お客様の声', '店の返事'], [1, '営業時間は', '10 時からです']]);
+  assert.ok(guessed.ok && guessed.result.added === 1 && guessed.result.headers.question === 'お客様の声');
+  assert.equal(llm.calls.length, 1);
+  assert.equal((await service.importQa(T, member, [['質問', '答え'], ['a', 'b']])).ok, false);
+  const none = setup({ llm: null });
+  assert.equal((await none.service.importQa(T, admin, [['列 1', '列 2'], ['a', 'b']])).ok, false);
+});
+
+test('始める前の見本の答えは試しとして作り（数に入れない）、推論が使えなければ作らない', async () => {
+  const llm = fakeLlm((req) => (req.responseSchema?.name === 'site_chat_samples'
+    ? { questions: ['営業時間は？', '駐車場は？', '見積もりは？'] }
+    : { language: '日本語', answer: '平日の 10 時から 18 時です。', answered: true, qaIds: [], linkIds: [], personal: [] }));
+  const { service, store } = setup({ llm });
+  await ready(service);
+  const r = await service.samples(T, admin);
+  assert.ok(r.ok);
+  if (!r.ok) return;
+  assert.equal(r.samples.length, 3);
+  assert.equal(r.samples[0]!.text, '平日の 10 時から 18 時です。');
+  assert.ok(store.turnRows.every((t) => t.trial));
+  assert.equal((await service.overview(T)).week, 0);
+  assert.equal((await service.samples(T, member)).ok, false);
+  assert.equal((await setup({ llm: null }).service.samples(T, admin)).ok, false);
+});
+
+test('名前とあいさつの下書きは確かめるまでお客様に出さず、見た目の見本には出す。見本は保存の前の色を試せる', async () => {
+  const llm = fakeLlm(() => ({ title: '見本商店の案内係', greeting: '営業時間やアクセスをお答えします。' }));
+  const { service } = setup({ llm });
+  const key = await ready(service);
+  const d = await service.draftTexts(T, admin);
+  assert.ok(d.ok);
+  if (!d.ok) return;
+  assert.deepEqual(d.state.config.unchecked.sort(), ['greeting', 'title']);
+  assert.equal((await service.view(key))!.title, '');
+  const p = await service.preview(T, { primary: '#d9480f', radius: 4 });
+  assert.equal(p.title, '見本商店の案内係');
+  assert.equal(p.palette.light.primary, '#d9480f');
+  assert.equal(p.palette.radius, 4);
+  assert.equal((await service.preview(T, { primary: 'red;' })).look.primary, null);
+  const html = renderSiteChatPreview(p);
+  assert.ok(html.includes('見本商店の案内係') && !html.includes('<script'));
+  assert.ok((await service.checkAiText(T, admin, 'title')).ok);
+  assert.equal((await service.view(key))!.title, '見本商店の案内係');
+});
+
+test('今週の数は月曜から数え、試しを除く。電話の案内はリンクにする', async () => {
+  const { service } = setup();
+  const key = await ready(service);
+  const o = await service.open(key, { termsVersion: 1 });
+  if (o.kind !== 'ok') throw new Error('open');
+  const now = new Date();
+  await service.ask(key, o.conversationId, '質問', true, now);
+  await service.trial(T, admin, null, '試し');
+  const v = await service.overview(T, now);
+  assert.equal(v.week, 1);
+  assert.equal(v.facts.name, '見本商店');
+  assert.ok(SITE_CHAT_APP_SCRIPT.includes('tel:'));
 });

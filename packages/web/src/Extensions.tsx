@@ -726,6 +726,10 @@ function InstalledCard({ item: x, busy, focused = false, options, onChanged, onT
         <div className="small ext-inventory">
           <ConnectorStatus label="窓口のメール" page="mailbox" connected={x.inquiries.mailbox?.email ?? null} />
           <ConnectorStatus label="LINE 公式アカウント" page="line" connected={x.inquiries.line ? x.inquiries.line.botName : null} />
+          {/* サイトのチャット（仕様書 第51.10節）。問い合わせの記録を使う会社だけに出す */}
+          <div className="row wrap">
+            <a href={adminPath('extensions', 'site-chat')} onClick={(e) => { e.preventDefault(); history.pushState(null, '', adminPath('extensions', 'site-chat')); window.dispatchEvent(new PopStateEvent('popstate')); }}>サイトのチャット</a>
+          </div>
         </div>
       )}
       {x.competitors && on && <CompetitorMapKeyFields settings={x.competitors} busy={busy} onChanged={onChanged} />}

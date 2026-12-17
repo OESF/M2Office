@@ -16,6 +16,7 @@ import { Checklist, Dashboard } from './Dashboard.js';
 import { ConnectorList } from './ConnectorList.js';
 import { adminPath, parseAdminRoute, syncUrl } from './route.js';
 import { ExtensionSettings } from './Extensions.js';
+import { SiteChatSettings } from './SiteChat.js';
 import { Connections } from './Connections.js';
 import { ExternalApps } from './ExternalApps.js';
 import { DataRecipients } from './DataRecipients.js';
@@ -150,6 +151,8 @@ function adminFromUrl(): { tab: Tab; page: string; article: string | null } {
   const t = TABS.find((x) => x.id === r.tab);
   if (!t) return { tab: 'dashboard', page: '', article: null };
   if (t.id === 'help') return { tab: 'help', page: '', article: r.page };
+  // サイトのチャット（仕様書 第51.10節）は、拡張機能の中の 1 画面（/admin/extensions/site-chat）
+  if (t.id === 'extensions' && r.page === 'site-chat') return { tab: 'extensions', page: 'site-chat', article: null };
   const ok = (t.pages ?? []).some((p) => p.id === r.page);
   return { tab: t.id, page: ok ? r.page! : firstPage(t.id), article: null };
 }
@@ -315,7 +318,9 @@ export function Admin({ me, onLogout }: { me: Me; onLogout: () => void }) {
             {tab === 'company' && <CompanySettings page={page} />}
             {tab === 'agents' && <AgentSettings page={page} />}
             {tab === 'crews' && <ExtensionSettings kind="crew" focus={extFocus} onOtherKind={() => setTab('extensions')} page={page} onPage={setPage} />}
-            {tab === 'extensions' && <ExtensionSettings kind="builtin" focus={extFocus} onOtherKind={() => setTab('crews')} />}
+            {tab === 'extensions' && (page === 'site-chat'
+              ? <SiteChatSettings onBack={() => setPage('')} />
+              : <ExtensionSettings kind="builtin" focus={extFocus} onOtherKind={() => setTab('crews')} />)}
             {tab === 'users' && <UserSettings meId={me.user.id} page={page} />}
             {tab === 'knowledge' && <KnowledgeSettings page={page} />}
             {tab === 'audit' && <Audit />}

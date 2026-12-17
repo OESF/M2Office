@@ -109,6 +109,22 @@ export function renderSiteChatPage(key: string, view: SiteChatPublicView): strin
     + `<script type="application/json" id="d">${scriptJson(data)}</script><script src="${SITE_CHAT_PUBLIC_PATH}/app.js"></script></body></html>`;
 }
 
+/**
+ * 管理画面の見た目の見本（第51.8.1節）。スクリプトを持たず、見本のやり取りを 1 往復だけ並べる。
+ *
+ * @param sample 見本の質問と答え（省けば決まった見本）
+ */
+export function renderSiteChatPreview(view: SiteChatPublicView, sample: { question: string; answer: string } = { question: '営業時間を教えてください', answer: '平日の 10 時から 18 時までです。' }): string {
+  const title = siteChatTitle(view);
+  const link = view.links[0];
+  return `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">`
+    + `<meta name="robots" content="noindex"><title>${esc(title)}</title><style>${style(view.palette)}</style></head><body>`
+    + `<header><h1>${esc(title)}</h1><button type="button" class="x" tabindex="-1" aria-hidden="true">×</button></header>`
+    + `<main>${view.greeting ? `<div class="b ai">${esc(view.greeting)}</div>` : ''}<div class="b me">${esc(sample.question)}</div>`
+    + `<div class="b ai">${esc(sample.answer)}${link ? `<div class="links"><a>${esc(link.label)}</a></div>` : ''}<div class="fb"><button type="button" tabindex="-1">解決した</button><button type="button" tabindex="-1">解決しない</button></div></div></main>`
+    + `<form><textarea rows="1" disabled placeholder="質問を書いてください"></textarea><button type="button" disabled>送信</button></form></body></html>`;
+}
+
 /** 鍵が違う・会社を止めたときのページ（区別を出さない）。 */
 export function renderSiteChatMissing(): string {
   return '<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">'
@@ -182,7 +198,7 @@ var state=load()||{id:'',items:[],ended:false};
 if(window.parent===window)closeBtn.hidden=true;
 closeBtn.addEventListener('click',function(){window.parent.postMessage({m2oSiteChat:'close'},'*');});
 function text(el,s){var parts=String(s).split(/(https:\/\/[^\s<>"'\u3000-\u303f\uff08-\uff09]+)/);for(var i=0;i<parts.length;i++){if(i%2){var a=document.createElement('a');a.href=parts[i];a.target='_blank';a.rel='noopener noreferrer';a.textContent=parts[i];el.appendChild(a);}else if(parts[i])el.appendChild(document.createTextNode(parts[i]));}}
-function links(el,list){if(!list||!list.length)return;var w=document.createElement('div');w.className='links';list.forEach(function(l){if(!/^https:\/\//.test(l.url))return;var a=document.createElement('a');a.href=l.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=l.label||l.url;w.appendChild(a);});el.appendChild(w);}
+function links(el,list){if(!list||!list.length)return;var w=document.createElement('div');w.className='links';list.forEach(function(l){var tel=/^tel:\+?[0-9]+$/.test(l.url);if(!tel&&!/^https:\/\//.test(l.url))return;var a=document.createElement('a');a.href=l.url;if(!tel){a.target='_blank';a.rel='noopener noreferrer';}a.textContent=l.label||l.url;w.appendChild(a);});el.appendChild(w);}
 function feedback(el,item){if(!item.turnId||item.done)return;var w=document.createElement('div');w.className='fb';
 [['解決した',true],['解決しない',false]].forEach(function(x){var b=document.createElement('button');b.type='button';b.textContent=x[0];b.addEventListener('click',function(){item.done=true;save();
 w.textContent='お知らせいただき、ありがとうございます。';post('feedback',{conversationId:state.id,turnId:item.turnId,resolved:x[1]}).catch(function(){});});w.appendChild(b);});el.appendChild(w);}
