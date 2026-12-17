@@ -9,7 +9,7 @@
  * 秘書が足した QA は、足した文をそのまま返事に出してから使う（本人が見たものとして扱う。第51.3.4節）。
  */
 
-import { SITE_CHAT_DAILY_MAX, siteChatIcon, siteChatRates } from '@m2office/shared';
+import { SITE_CHAT_DAILY_MAX, siteChatAnswerHasBlank, siteChatIcon, siteChatRates } from '@m2office/shared';
 import type { Tool, ToolContext } from '../tools/registry.js';
 import { common, rArr, rBool, rNum, rObj, rStr } from '../tools/returns.js';
 import type { SiteChatActor, SiteChatService } from './service.js';
@@ -91,6 +91,41 @@ export const siteChatQuestions: Tool = {
 };
 
 /**
+ * 確かめていない QA の案を読む（第51.13.1節。管理者だけ）。履歴から作った案には、聞かれた数と、書き足すところが残っているかを添える。
+ *
+ * @remarks 危険度 `read`
+ */
+export const siteChatQaDrafts: Tool = {
+  name: 'site_chat.qa_drafts',
+  risk: 'read',
+  activityLabel: 'サイトのチャットの QA の案を読んでいます',
+  helpText: 'サイトのチャットのよくある QA の、まだ確かめていない AI の案を並べます（管理者だけ）',
+  description: 'サイトのチャットのよくある QA の、確かめていない AI の案を読む（管理者だけ）。asked は履歴でその話題が聞かれた数（数えたもの。そのまま使う）。'
+    + 'blank が true の案は、答えに書き足すところが残っている。直すときは site_chat.add_qa に同じ質問と、依頼者が言った答えを渡す',
+  args: { properties: {} },
+  /** 返すもの（仕様書 第54.4.2節）。 */
+  returns: {
+    properties: {
+      ...common('untrusted'),
+      drafts: rArr(rObj({
+        question: rStr('質問（AI がお客様の質問からまとめたもの）', { external: true, label: true }),
+        answer: rStr('答えの案（承認した情報から AI が書いたもの）'),
+        asked: rNum('履歴でその話題が聞かれた数（履歴から作った案だけ）', { nullable: true }),
+        blank: rBool('答えに書き足すところが残っているか'),
+      }, '案 1 つ'), '確かめていない案（古い順）'),
+      path: rStr('管理の画面の場所'),
+    },
+  },
+  async invoke(_args, ctx) {
+    const service = await siteChatOf(ctx);
+    if (!service) return UNAVAILABLE;
+    if (!(await actorOf(ctx)).admin) return NOT_ADMIN;
+    const drafts = (await service.qaDrafts(ctx.tenantId)).map((q) => ({ question: q.question, answer: q.answer, asked: q.asked ?? null, blank: siteChatAnswerHasBlank(q.answer) }));
+    return { available: true, untrusted: true, drafts, path: SITE_CHAT_ADMIN_PATH };
+  },
+};
+
+/**
  * よくある QA を足す（第51.10節。管理者だけ）。足した文を返すので、秘書はそれをそのまま返事に出す（第51.3.4節）。
  *
  * @remarks 危険度 `write-internal`。会社のチャットの設定に書くだけで、お客様には何も送らない。答えに使われるのは、お客様が質問したとき
@@ -101,7 +136,7 @@ export const siteChatAddQa: Tool = {
   activityLabel: 'サイトのチャットのよくある QA を足しています',
   helpText: 'サイトのチャットのよくある QA に、質問と答えを足します（管理者だけ）。足した文はそのまま返事に出します',
   description: 'サイトのチャットのよくある QA に、質問と答えの組を足す（管理者だけ）。答えは依頼者が言ったことだけで書き、言っていないこと（金額・日付・条件）を足さない。'
-    + '同じ質問があれば、その答えを直す。足した質問と答えを、そのまま返事に出す',
+    + '同じ質問があれば、その答えを直す（AI の案も、直すと確かめたことになる。依頼者が案をそのまま使うと言ったら、案の質問と答えをそのまま渡す）。足した質問と答えを、そのまま返事に出す',
   args: {
     properties: {
       question: { type: 'string', description: 'お客様が聞きそうな質問（「駐車場はありますか」）' },
@@ -226,4 +261,4 @@ export const siteChatSettings: Tool = {
 };
 
 /** サイトのチャットのツール。 */
-export const SITE_CHAT_TOOLS: Tool[] = [siteChatQuestions, siteChatAddQa, siteChatStop, siteChatSettings];
+export const SITE_CHAT_TOOLS: Tool[] = [siteChatQuestions, siteChatQaDrafts, siteChatAddQa, siteChatStop, siteChatSettings];

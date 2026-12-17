@@ -351,8 +351,8 @@ export const inquiriesFaq: Tool = {
   name: 'inquiries.faq',
   risk: 'read',
   activityLabel: 'よくある質問を調べています',
-  helpText: '最近の問い合わせから、何度も聞かれている話題を挙げます（コラムのテーマ案にできます）',
-  description: '最近（days 日。既定 90 日）の問い合わせから、何度も聞かれている話題を件数つきで 5 つまで返す。人や会社の名前は返さない',
+  helpText: '最近の問い合わせとサイトのチャットの質問から、何度も聞かれている話題を挙げます（コラムのテーマ案にできます）',
+  description: '最近（days 日。既定 90 日）の問い合わせとサイトのチャットの質問から、何度も聞かれている話題を件数つきで 5 つまで返す。件数は数えたもので、問い合わせとチャットに分けてある（そのまま使う）。人や会社の名前は返さない',
   args: { properties: { days: { type: 'number', description: 'さかのぼる日数' } } },
   /** 返すもの（仕様書 第54.4.2節）。 */
   returns: {
@@ -360,7 +360,9 @@ export const inquiriesFaq: Tool = {
       days: rNum('さかのぼった日数'),
       topics: rArr(rObj({
         topic: rStr('話題（お客様の用件から AI がまとめた短い言葉。人や会社の名前は入れない）', { external: true, label: true }),
-        count: rNum('聞かれた件数'),
+        count: rNum('聞かれた件数（問い合わせとチャットの合計）'),
+        inquiries: rNum('そのうち問い合わせの件数'),
+        chat: rNum('そのうちサイトのチャットの質問の件数'),
       }, '話題 1 つ'), '何度も聞かれている話題（多い順。5 つまで。2 件に満たなければ空）'),
     },
   },

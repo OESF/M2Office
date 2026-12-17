@@ -10,7 +10,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
   DEFAULT_SITE_CHAT_CONFIG, SITE_CHAT_DAILY_MAX, SITE_CHAT_DOMAINS_MAX, SITE_CHAT_KEEP_DAYS, SITE_CHAT_LINKS_MAX, SITE_CHAT_PER_HOUR, SITE_CHAT_QA_MAX,
-  SITE_CHAT_QUESTION_MAX, SITE_CHAT_TURNS_MAX, siteChatIcon,
+  SITE_CHAT_QUESTION_MAX, SITE_CHAT_TURNS_MAX, siteChatAnswerHasBlank, siteChatIcon, SITE_CHAT_ANSWER_BLANK,
   type CompanyDesignTokens, type SiteChatAiField, type SiteChatConfig, type SiteChatLink, type SiteChatLook, type SiteChatQa, type SiteChatState, type SiteChatVersion,
 } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
@@ -20,7 +20,7 @@ import { withAiUsage } from '../usage/ai-usage.js';
 import {
   SITE_CHAT_PERSONAL_NOTE, SITE_CHAT_UNAVAILABLE, answerSiteChat, canAnswer, fallbackLinks, materialText, type SiteChatCompanyFacts, type SiteChatShownLink,
 } from './answer.js';
-import { draftTitleAndGreeting, mapQaHeaders, sampleQuestions } from './assist.js';
+import { draftQaFromQuestions, draftTitleAndGreeting, mapQaHeaders, sampleQuestions } from './assist.js';
 import { siteChatPalette, type SiteChatPalette } from './look.js';
 import { maskPersonal } from './mask.js';
 import type { SiteChatConversation, SiteChatConversationSummary, SiteChatHistoryFilter, SiteChatKeyed, SiteChatPeriodStats, SiteChatStore, SiteChatTurn } from './store.js';
@@ -40,13 +40,30 @@ const NEAR_LIMIT = 0.8;
 /** AI の利用の記録の用途。 */
 const PURPOSE = 'site-chat';
 
+/** 履歴から作る QA の案の決まり（第51.13.1節。Q-499）。 */
+export const SITE_CHAT_QA_DRAFT = {
+  /** さかのぼる日数（過去 4 週）。 */
+  days: 28,
+  /** 1 回に作る案の数の上限。 */
+  max: 5,
+  /** 管理者が消した話題を案にしない日数。 */
+  dismissDays: 90,
+  /** 推論に渡す質問の数の上限（新しいものから）。 */
+  questions: 300,
+  /** 月曜の何時（日本時間）を過ぎたら作るか。 */
+  hour: 8,
+} as const;
+
+/** 履歴から QA の案を作ったことを残す監査ログの名前（週に 1 回かを見るのにも使う）。 */
+const QA_DRAFTS_ACTION = 'site_chat.qa_drafts';
+
 /** 操作する人。 */
 export interface SiteChatActor { userId: string; admin: boolean }
 
 /** サイトのチャットの依存。 */
 export interface SiteChatServiceDeps {
   store: SiteChatStore;
-  repo: Pick<Repository, 'findTenantById' | 'getTenantSettings' | 'listUsers' | 'listNotifications' | 'createNotification' | 'appendAudit'>;
+  repo: Pick<Repository, 'findTenantById' | 'getTenantSettings' | 'listUsers' | 'listNotifications' | 'createNotification' | 'appendAudit' | 'listAuditSince'>;
   /** 会社の推論（利用の記録つき）。使えなければ `null`。 */
   llm(tenantId: string): LlmProvider | null | Promise<LlmProvider | null>;
   /** 会社の見た目（第46章）。まだ無ければ `null`。無い依存なら M2Office の既定の色を使う。 */
@@ -426,6 +443,7 @@ export class SiteChatService {
     const question = input.question === undefined ? cur.question : String(input.question).trim().slice(0, 500);
     const answer = input.answer === undefined ? cur.answer : String(input.answer).trim().slice(0, 2_000);
     if (!question || !answer) return { ok: false, reason: '質問と答えの両方を書いてください' };
+    if (siteChatAnswerHasBlank(answer)) return { ok: false, reason: `答えの「${SITE_CHAT_ANSWER_BLANK}」を書き直してください` };
     const qa: SiteChatQa = { ...cur, question, answer, checked: true, updatedAt: now.toISOString() };
     await this.deps.store.saveQa(tenantId, qa);
     await this.audit(tenantId, actor.userId, 'site_chat.qa_update', { qaId: id });
@@ -437,16 +455,24 @@ export class SiteChatService {
     if (!actor.admin) return { ok: false, reason: 'AI の案を確かめられるのは管理者だけです' };
     const cur = (await this.deps.store.listQa(tenantId)).find((q) => q.id === id);
     if (!cur) return { ok: false, reason: 'その QA は見つかりません' };
+    // 書いていなかったところが残る案は、確かめられない（空けたまま答えに出さない。第51.13.1節）
+    if (siteChatAnswerHasBlank(cur.answer)) return { ok: false, reason: `答えの「${SITE_CHAT_ANSWER_BLANK}」を書き直してから確かめてください` };
     const qa: SiteChatQa = { ...cur, checked: true, updatedAt: now.toISOString() };
     await this.deps.store.saveQa(tenantId, qa);
     await this.audit(tenantId, actor.userId, 'site_chat.qa_check', { qaId: id });
     return { ok: true, qa };
   }
 
-  /** よくある QA を削除する（管理者だけ）。 */
-  async removeQa(tenantId: string, actor: SiteChatActor, id: string): Promise<{ ok: true } | SiteChatFailure> {
+  /**
+   * よくある QA を削除する（管理者だけ）。
+   *
+   * @remarks 確かめていない AI の案を消したら、その話題を覚えて 90 日は案にしない（第51.13.1節）
+   */
+  async removeQa(tenantId: string, actor: SiteChatActor, id: string, now: Date = new Date()): Promise<{ ok: true } | SiteChatFailure> {
     if (!actor.admin) return { ok: false, reason: 'よくある QA を削除できるのは管理者だけです' };
-    if (!await this.deps.store.removeQa(tenantId, id)) return { ok: false, reason: 'その QA は見つかりません' };
+    const cur = (await this.deps.store.listQa(tenantId)).find((q) => q.id === id);
+    if (!cur || !await this.deps.store.removeQa(tenantId, id)) return { ok: false, reason: 'その QA は見つかりません' };
+    if (cur.origin === 'ai' && !cur.checked) await this.deps.store.dismiss(tenantId, cur.question, now.toISOString());
     await this.audit(tenantId, actor.userId, 'site_chat.qa_remove', { qaId: id });
     return { ok: true };
   }
@@ -868,10 +894,88 @@ export class SiteChatService {
   async purge(tenantId: string, now: Date = new Date()): Promise<number> {
     const s = await this.deps.store.get(tenantId);
     if (!s) return 0;
+    await this.deps.store.purgeDismissed(tenantId, new Date(now.getTime() - SITE_CHAT_QA_DRAFT.dismissDays * 86_400_000).toISOString());
     return this.deps.store.purge(tenantId, new Date(now.getTime() - SITE_CHAT_KEEP_DAYS * 86_400_000).toISOString(), s.version);
   }
 
   /** 会社ごとの上限の 8 割に近づいたら、管理者にその日に 1 回知らせる。 */
+  /**
+   * 履歴から QA の案を作る番か（週に 1 回、月曜の 8 時（日本時間）を過ぎてから。ワーカーが見る）。
+   *
+   * @remarks 前に作った日時は監査ログで見る（作れる案が無かった週も残すので、同じ週に 2 度は作らない）
+   */
+  async qaDraftsDue(tenantId: string, now: Date = new Date()): Promise<boolean> {
+    const s = await this.deps.store.get(tenantId);
+    if (!s || s.status !== 'live') return false;
+    const mondayStart = Date.parse(weekStartJst(now)) + SITE_CHAT_QA_DRAFT.hour * 3_600_000;
+    if (now.getTime() < mondayStart) return false;
+    const last = (await this.deps.repo.listAuditSince(tenantId, [QA_DRAFTS_ACTION], 1))[0];
+    return !last || Date.parse(last.occurredAt) < mondayStart;
+  }
+
+  /**
+   * 履歴から QA の案を作り、できた週だけ管理者に知らせる（第51.13.1節。Q-499・Q-500）。
+   *
+   * @remarks 材料は過去 4 週の、答えられなかった質問と「解決しない」の質問（伏せた形・試しを除く）。2 回以上聞かれた話題だけを
+   * 1 回 5 件まで、確かめていない AI の案として足す（確かめるまで答えに使わない）。いまの QA・案と、管理者が消した話題（90 日）は作らない。
+   * チャットが動いていない・問い合わせの記録を切っている・推論が使えない会社では作らない
+   * @returns 足した案の数
+   */
+  async draftQaFromHistory(tenantId: string, now: Date = new Date()): Promise<number> {
+    const s = await this.deps.store.get(tenantId);
+    if (!s || s.status !== 'live' || !await this.inquiriesOn(tenantId)) return 0;
+    const llm = await Promise.resolve(this.deps.llm(tenantId)).catch(() => null);
+    if (!canAnswer(llm)) return 0;
+    const at = now.toISOString();
+    const since = new Date(now.getTime() - SITE_CHAT_QA_DRAFT.days * 86_400_000).toISOString();
+    const rows = await this.deps.store.turnsBetween(tenantId, since, new Date(now.getTime() + 1).toISOString(), 5000);
+    const questions = rows.filter((t) => !t.answered || t.resolved === false).map((t) => t.question).slice(-SITE_CHAT_QA_DRAFT.questions);
+    const [qa, dismissed, company] = await Promise.all([
+      this.deps.store.listQa(tenantId), this.deps.store.dismissed(tenantId, new Date(now.getTime() - SITE_CHAT_QA_DRAFT.dismissDays * 86_400_000).toISOString()),
+      this.companyFacts(tenantId),
+    ]);
+    const room = Math.min(SITE_CHAT_QA_DRAFT.max, SITE_CHAT_QA_MAX - qa.length);
+    const drafts = questions.length >= 2 && room > 0
+      ? await withAiUsage({ purpose: PURPOSE }, () => draftQaFromQuestions(llm, materialText({ config: s.config, company, qa }), questions, [...qa.map((q) => q.question), ...dismissed], room))
+      : [];
+    const key = (v: string) => v.normalize('NFKC').replace(/\s+/g, '');
+    const taken = new Set([...qa.map((q) => key(q.question)), ...dismissed.map(key)]);
+    const made: SiteChatQa[] = [];
+    for (const d of drafts) {
+      if (taken.has(key(d.question))) continue;
+      taken.add(key(d.question));
+      const q: SiteChatQa = { id: randomUUID(), question: d.question, answer: d.answer, origin: 'ai', checked: false, asked: d.asked, createdAt: at, updatedAt: at };
+      await this.deps.store.saveQa(tenantId, q);
+      made.push(q);
+    }
+    if (made.length > 0) await this.tellQaDrafts(tenantId, made, now);
+    // 質問の文は残さない（数だけ）
+    await this.deps.repo.appendAudit({
+      id: randomUUID(), tenantId, actorType: 'system', actorId: 'site-chat', action: QA_DRAFTS_ACTION, targetType: 'site_chat', targetId: tenantId,
+      detail: { questions: questions.length, made: made.length }, occurredAt: at,
+    }).catch(() => undefined);
+    return made.length;
+  }
+
+  /** 確かめていない AI の QA の案（秘書の道具が使う。古い順）。 */
+  async qaDrafts(tenantId: string): Promise<SiteChatQa[]> {
+    return (await this.deps.store.listQa(tenantId)).filter((q) => q.origin === 'ai' && !q.checked);
+  }
+
+  /** 案ができたことを管理者に知らせる（M2Office の知らせを 1 件。第51.13.1節・Q-500）。 */
+  private async tellQaDrafts(tenantId: string, made: readonly SiteChatQa[], now: Date): Promise<void> {
+    const title = `サイトのチャットの QA の案が ${made.length} 件あります`;
+    const body = [
+      ...made.map((q) => `・${q.question.slice(0, 60)}（${q.asked ?? 0} 回）`),
+      '管理者ページの「拡張機能」→「サイトのチャット」の「よくある QA」で、答えを直して確かめてください。確かめるまで、お客様への答えには使いません。',
+    ].join('\n').slice(0, 600);
+    const admins = (await this.deps.repo.listUsers(tenantId)).filter((u) => u.roles.includes('admin') && u.status === 'active');
+    for (const a of admins) {
+      await this.deps.repo.createNotification({ id: randomUUID(), tenantId, userId: a.id, kind: 'extension', title, body, runId: null, readAt: null, createdAt: now.toISOString() })
+        .catch((err: unknown) => this.deps.logger?.warn('QA の案の知らせを作れませんでした', { tenantId, error: String(err) }));
+    }
+  }
+
   private async tellNearLimit(s: SiteChatKeyed, now: Date): Promise<void> {
     const day = new Date(now.getTime() + 9 * 3_600_000).toISOString().slice(0, 10);
     const title = `サイトのチャットが今日の上限に近づいています（${day}）`;

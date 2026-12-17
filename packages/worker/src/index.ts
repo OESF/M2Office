@@ -476,10 +476,10 @@ const formEntrance = new FormEntrance({
   repo, entries: async (tenantId) => (await hub.forTenant(tenantId)).entries, checks: scheduleChecks({ repo, hub, connector }),
   appUrl: async (tenantId) => appUrl((await repo.findTenantById(tenantId))?.subdomain ?? ''), logger: log,
 });
-// サイトのチャット（第51章）。ワーカーは 1 年を過ぎた会話と前の版を消すだけ（答えるのは API の公開の口）
+// サイトのチャット（第51章）。ワーカーは 1 年を過ぎた会話と前の版を消し、週に 1 回履歴から QA の案を作る（答えるのは API の公開の口）
 const siteChat = new SiteChatService({
   store: new PostgresSiteChatStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
-  repo, llm: () => null, logger: log,
+  repo, llm: (tenantId) => ai.llmFor(tenantId), logger: log,
 });
 // 拡張機能の会社ごとの設定（第54.7.1節）。業務に値を渡し、設定の道具に使う。必須が空の拡張機能を管理者に知らせる
 const extensionSettings = new ExtensionSettings({ repo, entries: async (tenantId) => (await hub.forTenant(tenantId)).entries });
@@ -502,6 +502,8 @@ const inquiries = new InquiryService({
   // 外部のアプリからの配信の停止の返信と送れなかった知らせは、問い合わせにしない（第13.4.4節）
   skipMail: (tenantId, m, address) => deliveries.mailKind(tenantId, m, address),
   entrance: mailEntrance,
+  // よくある質問の材料に、サイトのチャットの質問を足す（第51.13.1節）
+  chatQuestions: async (tenantId, since) => (await siteChat.questions(tenantId, new Date(since), new Date())).questions.map((q) => q.question),
 });
 const inquiryWatch = new InquiryWatch({ store: inquiryStore, repo, logger: log });
 // 競合の分析（内蔵の拡張。仕様書 第36章）。受け付けた探す・読む作業を 1 つずつ行う（相手のサイトは間を空けて 1 本ずつ読む）
@@ -1953,6 +1955,15 @@ async function patrolOnce(): Promise<void> {
         }
       } catch (err) {
         log.warn('答えられなかった問いの見直しに失敗しました', { tenantId, err });
+      }
+      // サイトのチャットの QA の案（第51.13.1節）。週に 1 回、月曜の 8 時を過ぎてから、答えられなかった質問から作って管理者に知らせる
+      try {
+        if (await siteChat.qaDraftsDue(tenantId, new Date())) {
+          const n = await withAiUsage({ purpose: 'worker:site-chat' }, () => siteChat.draftQaFromHistory(tenantId, new Date()));
+          if (n > 0) log.info('サイトのチャットの QA の案を作りました', { tenantId, count: n });
+        }
+      } catch (err) {
+        log.warn('サイトのチャットの QA の案を作れませんでした', { tenantId, err });
       }
     }
     try {

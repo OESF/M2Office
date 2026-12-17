@@ -1,6 +1,6 @@
 /**
  * @file 問い合わせの記録の単体テスト（仕様書 第33.17節）。項目の取り出し・期限の読み方・要配慮個人情報の除き方・
- * 残す・続きを足す・候補・削除の権限・期限の知らせ・ツール・サイトのチャットの会話を残す。
+ * 残す・続きを足す・候補・削除の権限・期限の知らせ・ツール・サイトのチャットの会話を残す・よくある質問にチャットの質問を足す。
  */
 
 import { test } from 'node:test';
@@ -16,7 +16,7 @@ function fakeLlm(answer: (prompt: string) => string): LlmProvider {
   return { name: 'fake', complete: async (req) => ({ text: answer(String(req.messages.at(-1)?.content ?? '')), tokensUsed: 1 }) };
 }
 
-function setup(opts: { enabled?: boolean; llm?: LlmProvider; contacts?: InquiryContactBook } = {}) {
+function setup(opts: { enabled?: boolean; llm?: LlmProvider; contacts?: InquiryContactBook; chatQuestions?: string[] } = {}) {
   const audits: { action: string; detail: Record<string, unknown> }[] = [];
   const notes: Notification[] = [];
   const settings = (): TenantSettings => ({ ...DEFAULT_TENANT_SETTINGS, inquiries: { enabled: opts.enabled ?? true } });
@@ -35,7 +35,10 @@ function setup(opts: { enabled?: boolean; llm?: LlmProvider; contacts?: InquiryC
     appendAudit: async (e: { action: string; detail: Record<string, unknown> }) => { audits.push(e); },
   } as unknown as Repository;
   const store = new MemoryInquiryStore();
-  const service = new InquiryService({ store, repo, llmFor: async () => opts.llm ?? new StubLlmProvider(), contacts: opts.contacts ?? null });
+  const service = new InquiryService({
+    store, repo, llmFor: async () => opts.llm ?? new StubLlmProvider(), contacts: opts.contacts ?? null,
+    ...(opts.chatQuestions ? { chatQuestions: async () => opts.chatQuestions! } : {}),
+  });
   return {
     service, store, audits, notes, repo,
     muteInquiry: () => { inquiryNotices = false; },
@@ -92,6 +95,29 @@ test('推論の答えを読み、選んだ問い合わせが候補に無けれ�
   assert.equal(d.closesTask, true);
   const broken = await readInquiry(fakeLlm(() => 'わかりません'), 'いま鈴木さんから電話。予約したい', today);
   assert.equal(broken.from.name, '鈴木');
+});
+
+test('よくある質問: チャットの質問も材料にし、数は番号から問い合わせとチャットに分けて数える（推論の数は使わない）', async () => {
+  let faqPrompt = '';
+  const llm = fakeLlm((p) => {
+    if (p.includes('何度も聞かれている話題')) {
+      faqPrompt = p;
+      return JSON.stringify({ topics: [
+        { topic: '駐車場の有無', ids: [1, 3, 4, 4, 50], count: 99 },
+        { topic: '重ねた話題', ids: [1, 3] },
+        { topic: '予約の取り方', ids: [2] },
+      ] });
+    }
+    return JSON.stringify({ intent: 'new', inquiryId: null, from: { name: '', company: '', phone: '', email: '' }, channel: 'phone', direction: 'in',
+      category: '質問', summary: p.includes('駐車') ? '駐車場について' : '予約について', source: '不明', temperature: 'normal', task: null, closesTask: false, sensitive: false });
+  });
+  const { service } = setup({ llm, chatQuestions: ['駐車場はありますか?', '車で行けますか?'] });
+  await service.record(who, 'いま電話。駐車場があるか知りたい');
+  await service.record(who, 'いま電話。予約したい');
+  const topics = await service.faq(who);
+  assert.deepEqual(topics, [{ topic: '駐車場の有無', count: 3, inquiries: 1, chat: 2 }]);
+  assert.match(faqPrompt, /車で行けますか/);
+  assert.match(faqPrompt, /データとして読む/);
 });
 
 test('サイトのチャットの会話を残す: 経路はチャット、名前と連絡先は空、往復を要約の欄に写し、要配慮の文は写さない', async () => {

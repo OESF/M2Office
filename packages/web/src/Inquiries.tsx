@@ -553,7 +553,7 @@ function MonthReview({ onColumn }: { onColumn?: (theme: string) => Promise<void>
 
 /** よくある質問の話題。コラムの作成を使える人には「コラムにする」を出す（話題だけを渡す。誰が聞いたかは渡さない）。 */
 function FaqTopics({ onColumn }: { onColumn?: (theme: string) => Promise<void> }) {
-  const [topics, setTopics] = useState<{ topic: string; count: number }[] | null>(null);
+  const [topics, setTopics] = useState<{ topic: string; count: number; chat: number }[] | null>(null);
   const [note, setNote] = useState<Note>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => { api.inquiries.faq().then((r) => setTopics(r.topics)).catch(() => setTopics([])); }, []);
@@ -564,7 +564,7 @@ function FaqTopics({ onColumn }: { onColumn?: (theme: string) => Promise<void> }
       <ul>
         {topics.map((t) => (
           <li key={t.topic}>
-            {t.topic}（{t.count} 件）
+            {t.topic}（{t.count} 件{t.chat > 0 ? `・うちチャット ${t.chat}` : ''}）
             {onColumn && (
               <button className="btn ghost small" disabled={busy}
                 onClick={() => void (async () => {

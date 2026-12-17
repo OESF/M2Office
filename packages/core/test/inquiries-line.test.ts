@@ -159,7 +159,7 @@ test('よくある質問: 2 件以上の話題を、誰が聞いたかを入れ�
   await service.record(member, 'いま佐藤さんから電話。見積もりがほしいとのこと');
   await service.record(member, 'いま鈴木さんから電話。予約をしたい');
   const topics = await service.faq(member);
-  assert.deepEqual(topics, [{ topic: '見積もり', count: 2 }]);
+  assert.deepEqual(topics, [{ topic: '見積もり', count: 2, inquiries: 2, chat: 0 }]);
   assert.ok(!JSON.stringify(topics).match(/田中|佐藤/));
 });
 

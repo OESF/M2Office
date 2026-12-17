@@ -6,7 +6,7 @@
  */
 
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { SITE_CHAT_DAILY_MAX, SITE_CHAT_DEFAULT_TERMS, SITE_CHAT_DOMAINS_MAX, SITE_CHAT_LINKS_MAX, siteChatIcon, siteChatRates, type SiteChatAiField, type SiteChatConfig, type SiteChatLink, type SiteChatQa } from '@m2office/shared';
+import { SITE_CHAT_DAILY_MAX, SITE_CHAT_DEFAULT_TERMS, SITE_CHAT_DOMAINS_MAX, SITE_CHAT_LINKS_MAX, siteChatAnswerHasBlank, siteChatIcon, siteChatRates, type SiteChatAiField, type SiteChatConfig, type SiteChatLink, type SiteChatQa } from '@m2office/shared';
 import { api, describeError, type SiteChatAdminView, type SiteChatPeriodStats, type SiteChatSampleView, type SiteChatShownLinkView } from './api.js';
 import { HelpTip } from './help.js';
 
@@ -379,10 +379,13 @@ function QaPart({ view, busy, act }: PartProps) {
                 {q.origin === 'ai' && !q.checked && (
                   <>
                     <span className="badge warn">AI の案・確かめるまで使いません</span>
-                    <button className="btn small" disabled={!!busy} onClick={() => void act('qa-check', () => api.siteChat.checkQa(q.id), '確かめました')}>確かめた</button>
+                    {q.asked != null && <span className="badge">聞かれた {q.asked} 回</span>}
+                    {siteChatAnswerHasBlank(q.answer)
+                      ? <button className="btn small" onClick={() => setEditing(q.id)}>答えを書く</button>
+                      : <button className="btn small" disabled={!!busy} onClick={() => void act('qa-check', () => api.siteChat.checkQa(q.id), '確かめました')}>確かめた</button>}
                   </>
                 )}
-                <button className="link" onClick={() => setEditing(q.id)}>編集</button>
+                {!(q.origin === 'ai' && !q.checked && siteChatAnswerHasBlank(q.answer)) && <button className="link" onClick={() => setEditing(q.id)}>編集</button>}
                 <button className="link danger" disabled={!!busy} onClick={() => { if (confirm('この QA を削除しますか。')) void act('qa-remove', () => api.siteChat.removeQa(q.id), '削除しました'); }}>削除</button>
               </div>
             </div>

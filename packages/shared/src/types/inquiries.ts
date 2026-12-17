@@ -163,10 +163,15 @@ export interface InquiryLine {
   connectedAt: string;
 }
 
-/** よくある質問の話題（第33.9節。誰が聞いたかは持たない）。 */
+/** よくある質問の話題（第33.9節。誰が聞いたかは持たない）。数はプログラムが数える。 */
 export interface InquiryFaqTopic {
   topic: string;
+  /** 聞かれた数（問い合わせとチャットの合計）。 */
   count: number;
+  /** そのうち問い合わせの数。 */
+  inquiries: number;
+  /** そのうちサイトのチャットの質問の数（第51.13.1節）。 */
+  chat: number;
 }
 
 /** 月の振り返りの数（第33.9節。数はプログラムが数える）。 */

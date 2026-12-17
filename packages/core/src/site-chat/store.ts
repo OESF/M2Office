@@ -110,6 +110,10 @@ export interface SiteChatStore {
    * @returns 結んだか（すでに結んであれば偽）
    */
   linkInquiry(tenantId: string, conversationId: string, inquiryId: string): Promise<boolean>;
+  /** 管理者が消した AI の案の話題を覚える（同じ話題を 90 日は案にしない。第51.13.1節）。 */
+  dismiss(tenantId: string, topic: string, at: string): Promise<void>;
+  /** その日時より後に消した話題。 */
+  dismissed(tenantId: string, since: string): Promise<string[]>;
   /**
    * 履歴の一覧（最後のやり取りの新しい順）。`before` より前（最後のやり取り）だけを返す。
    * 絞り込むときは試しを除く。往復の無い会話（規約に同意しただけ）は出さない。
@@ -119,6 +123,8 @@ export interface SiteChatStore {
   turnsBetween(tenantId: string, since: string, until: string, limit: number): Promise<SiteChatTurn[]>;
   /** 最後のやり取りがその日時より前の会話と、その日時より前の版（いまの版を除く）を消す。消した会話の数。 */
   purge(tenantId: string, before: string, currentVersion: number): Promise<number>;
+  /** その日時より前に消した話題を忘れる。 */
+  purgeDismissed(tenantId: string, before: string): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -223,6 +229,18 @@ export class MemorySiteChatStore implements SiteChatStore {
     return true;
   }
 
+  readonly dismissedRows: { tenantId: string; topic: string; at: string }[] = [];
+
+  async dismiss(tenantId: string, topic: string, at: string): Promise<void> {
+    const i = this.dismissedRows.findIndex((d) => d.tenantId === tenantId && d.topic === topic);
+    if (i >= 0) this.dismissedRows.splice(i, 1);
+    this.dismissedRows.push({ tenantId, topic, at });
+  }
+
+  async dismissed(tenantId: string, since: string): Promise<string[]> {
+    return this.dismissedRows.filter((d) => d.tenantId === tenantId && d.at > since).map((d) => d.topic);
+  }
+
   async listConversations(tenantId: string, opts: { filter: SiteChatHistoryFilter; before?: string; limit: number }): Promise<SiteChatConversationSummary[]> {
     const out: SiteChatConversationSummary[] = [];
     const list = this.conversations.filter((c) => c.tenantId === tenantId && (!opts.before || c.lastAt < opts.before)).sort((a, b) => b.lastAt.localeCompare(a.lastAt) || b.id.localeCompare(a.id));
@@ -253,6 +271,10 @@ export class MemorySiteChatStore implements SiteChatStore {
     return gone.size;
   }
 
+  async purgeDismissed(tenantId: string, before: string): Promise<void> {
+    this.dismissedRows.splice(0, this.dismissedRows.length, ...this.dismissedRows.filter((d) => !(d.tenantId === tenantId && d.at < before)));
+  }
+
   async close(): Promise<void> {}
 }
 
@@ -261,7 +283,7 @@ interface StateRow {
   started_by: string | null; started_at: Date | string | null; updated_at: Date | string;
 }
 
-interface QaRow { id: string; question: string; answer: string; origin: SiteChatQa['origin']; checked: boolean; created_at: Date | string; updated_at: Date | string }
+interface QaRow { id: string; question: string; answer: string; origin: SiteChatQa['origin']; checked: boolean; asked: number | null; created_at: Date | string; updated_at: Date | string }
 
 interface ConversationRow {
   id: string; tenant_id: string; page_path: string; terms_version: number; consented_at: Date | string; trial: boolean; started_at: Date | string; last_at: Date | string;
@@ -356,15 +378,18 @@ export class PostgresSiteChatStore implements SiteChatStore {
 
   async listQa(tenantId: string): Promise<SiteChatQa[]> {
     const { rows } = await this.q<QaRow>(tenantId, `select * from site_chat_qa where tenant_id = $1 order by created_at, id`, [tenantId]);
-    return rows.map((r) => ({ id: r.id, question: r.question, answer: r.answer, origin: r.origin, checked: r.checked, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at) }));
+    return rows.map((r) => ({
+      id: r.id, question: r.question, answer: r.answer, origin: r.origin, checked: r.checked, asked: r.asked ?? null, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at),
+    }));
   }
 
   async saveQa(tenantId: string, qa: SiteChatQa): Promise<void> {
     await this.q(tenantId,
-      `insert into site_chat_qa (id, tenant_id, question, answer, origin, checked, created_at, updated_at) values ($1, $2, $3, $4, $5, $6, $7, $8)
-       on conflict (id) do update set question = excluded.question, answer = excluded.answer, origin = excluded.origin, checked = excluded.checked, updated_at = excluded.updated_at
+      `insert into site_chat_qa (id, tenant_id, question, answer, origin, checked, asked, created_at, updated_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       on conflict (id) do update set question = excluded.question, answer = excluded.answer, origin = excluded.origin, checked = excluded.checked,
+         asked = excluded.asked, updated_at = excluded.updated_at
        where site_chat_qa.tenant_id = excluded.tenant_id`,
-      [qa.id, tenantId, qa.question, qa.answer, qa.origin, qa.checked, qa.createdAt, qa.updatedAt]);
+      [qa.id, tenantId, qa.question, qa.answer, qa.origin, qa.checked, qa.asked ?? null, qa.createdAt, qa.updatedAt]);
   }
 
   async removeQa(tenantId: string, id: string): Promise<boolean> {
@@ -453,6 +478,22 @@ export class PostgresSiteChatStore implements SiteChatStore {
       conversations: Number(r?.conversations ?? 0), questions: Number(r?.questions ?? 0), answered: Number(r?.answered ?? 0),
       resolved: Number(r?.resolved ?? 0), unresolved: Number(r?.unresolved ?? 0),
     };
+  }
+
+  async dismiss(tenantId: string, topic: string, at: string): Promise<void> {
+    await this.q(tenantId,
+      `insert into site_chat_dismissed (tenant_id, topic, dismissed_at) values ($1, $2, $3) on conflict (tenant_id, topic) do update set dismissed_at = excluded.dismissed_at`,
+      [tenantId, topic.slice(0, 500), at]);
+  }
+
+  async dismissed(tenantId: string, since: string): Promise<string[]> {
+    const { rows } = await this.q<{ topic: string }>(tenantId,
+      `select topic from site_chat_dismissed where tenant_id = $1 and dismissed_at > $2 order by dismissed_at desc limit 200`, [tenantId, since]);
+    return rows.map((r) => r.topic);
+  }
+
+  async purgeDismissed(tenantId: string, before: string): Promise<void> {
+    await this.q(tenantId, `delete from site_chat_dismissed where tenant_id = $1 and dismissed_at < $2`, [tenantId, before]);
   }
 
   async linkInquiry(tenantId: string, conversationId: string, inquiryId: string): Promise<boolean> {

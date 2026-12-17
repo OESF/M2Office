@@ -129,8 +129,21 @@ export interface SiteChatQa {
   origin: 'human' | 'ai';
   /** AI の案を人が確かめたか（人が書いたものは常に真）。確かめるまで答えに使わない。 */
   checked: boolean;
+  /** 履歴から作った案なら、その話題が聞かれた数（プログラムが数えたもの。第51.13.1節）。ほかは null。 */
+  asked?: number | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/**
+ * 履歴から作った QA の案で、承認した情報に書いていなかったところに入れる言葉（第51.13.1節）。
+ * これが残っている答えは、確かめられない（書き足してから確かめる）。
+ */
+export const SITE_CHAT_ANSWER_BLANK = '（答えを書いてください）';
+
+/** 答えに、書き足すところ（{@link SITE_CHAT_ANSWER_BLANK}）が残っているか。 */
+export function siteChatAnswerHasBlank(answer: string): boolean {
+  return answer.includes(SITE_CHAT_ANSWER_BLANK);
 }
 
 /** 既定の規約（第51.4節の見本。業種を問わない形）。 */

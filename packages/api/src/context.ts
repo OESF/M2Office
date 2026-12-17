@@ -13,7 +13,7 @@ import {
   assertDatabaseConfigured, PlatformAiSource, PostgresPlatformAiSettingsReader, envTenantCapJpy, InventoryMarketService, PostgresMarketStore, competitorPriceFacts, type CompetitorPriceFact,
   HelpFeedback, PostgresHelpFeedbackStore, PostgresHelpNoteStore, noteText, type HelpNoteStore,
   PostgresRepository, ToolRegistry, BUILTIN_TOOLS, GoogleDataRetention, GoogleRevocation, agentUsesGoogle,
-  MailEntrance, PostgresMailEntranceStore, scheduleChecks, CounterpartService, PostgresCounterpartStore, ChatEntrance, PostgresChatEntranceStore, FormEntrance, PostgresFormEntranceStore, SiteChatService, PostgresSiteChatStore, CallEntrance, PostgresCallEntranceStore, ExtensionSettings, CommunityCatalog,
+  MailEntrance, PostgresMailEntranceStore, scheduleChecks, CounterpartService, PostgresCounterpartStore, ChatEntrance, PostgresChatEntranceStore, FormEntrance, PostgresFormEntranceStore, SiteChatService, PostgresSiteChatStore, type SiteChatForInquiry, CallEntrance, PostgresCallEntranceStore, ExtensionSettings, CommunityCatalog,
   RunEngine, Secretary, OFFICIAL_AGENTS, buildConnector, LocalFileStore,
   createLoggerFromEnv, HelpCatalog, BufferedHealthSink, PostgresHealthStore, installHealthSink, BufferedGoogleUsageSink, PostgresGoogleUsageStore, installGoogleUsageSink, type GoogleUsageStore, installPoolLogger, keepAliveOnTransientErrors, workerDown, PostgresApiGapStore, installApiGapSink, createPool, OpsAppSide, ProxyAccessStore, type HealthStore, parseArticle, parseManual, ExtensionHub, HttpMcpClient, loadExtensions, loadTemplates, PostgresTemplateShareStore,
   TenantAiResolver, platformAi, platformKeyAllowed, secretBoxFromEnv, enqueueJob, LOOKUP_AGENT_ID, deploymentFromEnv, localLlmFromEnv,
@@ -716,11 +716,13 @@ export function buildDeps(): AppDeps {
       // 外部のアプリからの配信の停止の返信と送れなかった知らせは、問い合わせにしない（第13.4.4節）
       skipMail: (tenantId, m, address) => deliveries.mailKind(tenantId, m, address),
       entrance: mailEntrance,
+      // よくある質問の材料に、サイトのチャットの質問を足す（第51.13.1節。下で作るサイトのチャットを、呼ばれたときに使う）
+      chatQuestions: async (tenantId: string, since: string): Promise<string[]> => (await siteChat.questions(tenantId, new Date(since), new Date())).questions.map((q: { question: string }) => q.question),
     }),
     access: inquiriesAccess(repo),
   };
   // サイトのチャット（第51章）。見た目は会社の見た目（第46章）を使う
-  const siteChat = new SiteChatService({
+  const siteChat: SiteChatService = new SiteChatService({
     store: new PostgresSiteChatStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
     repo, llm: (tenantId) => ai.llmFor(tenantId), design: async (tenantId) => (await companyDesign.current(tenantId))?.tokens ?? null, logger: log,
     // ボタンのアイコンに使う会社のロゴ（PNG・JPEG だけ。画面の左上のロゴと同じもの。第51.8.1節）
@@ -731,7 +733,7 @@ export function buildDeps(): AppDeps {
       return { fileId: id, type: meta.kind === 'png' ? 'image/png' : 'image/jpeg', read: async () => (await files.get(tenantId, id)) ?? null };
     },
     // 履歴の会話を問い合わせとして残す（第51.13.1節）。押せる人（問い合わせの記録の利用範囲）は口の側で確かめる
-    toInquiry: (tenantId, userId, chat) => inquiries.service.recordChat({ tenantId, userId }, chat),
+    toInquiry: (tenantId: string, userId: string, chat: SiteChatForInquiry): Promise<{ id: string } | { error: string }> => inquiries.service.recordChat({ tenantId, userId }, chat),
   });
   // 外からの呼び出しの入口（第54.5.6節）。外のシステムの Webhook で、入れた人の権限で拡張機能の業務を始める
   const callEntrance = new CallEntrance({

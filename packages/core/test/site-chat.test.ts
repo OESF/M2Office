@@ -15,14 +15,15 @@
  * - 始める前の見本の答え・名前とあいさつの下書き（確かめるまで使わない）・見た目の見本・今週と先週の数と割合
  * - 履歴の一覧（新しい順・絞り込み・続き）と会話の中身、期間の質問の数、問い合わせとして残す（同じ会話は 1 件だけ・試しは残さない）
  * - 秘書の道具（質問を読むのは問い合わせの記録を使える人、QA を足す・止める・設定は管理者だけ）
+ * - 履歴から QA の案を作る（数はプログラムで・2 回以上・空けたところは確かめられない・消した話題は 90 日作らない・週に 1 回）
  */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_TENANT_SETTINGS, SITE_CHAT_TURNS_MAX, siteChatRates, type TenantSettings } from '@m2office/shared';
+import { DEFAULT_TENANT_SETTINGS, SITE_CHAT_ANSWER_BLANK, SITE_CHAT_TURNS_MAX, siteChatRates, type TenantSettings } from '@m2office/shared';
 import {
   MemorySiteChatStore, SITE_CHAT_BUSY, SITE_CHAT_CLOSED, SITE_CHAT_UNAVAILABLE, SiteChatRateLimiter, SiteChatService,
-  cleanAnswer, cleanDomains, cleanLinks, cleanTerms, maskFound, maskPersonal, materialText,
+  cleanAnswer, cleanDomains, cleanLinks, cleanTerms, draftQaFromQuestions, maskFound, maskPersonal, materialText,
   SITE_CHAT_APP_SCRIPT, contrast, renderSiteChatPreview, SITE_CHAT_TOOLS, INQUIRY_AGENTS, INQUIRIES_PACKAGE, renderSiteChatPage, siteChatFrameAncestors, siteChatPalette, siteChatTermsHtml, siteChatWidgetScript,
   type LlmProvider, type LlmRequest, type SiteChatForInquiry, type SiteChatLogo, type SiteChatServiceDeps, type ToolContext,
 } from '../src/index.js';
@@ -49,6 +50,7 @@ function setup(opts: { llm?: LlmProvider | null; inquiries?: boolean; tenantStat
   const store = new MemorySiteChatStore();
   const notes: { userId: string; title: string }[] = [];
   const audits: string[] = [];
+  const auditRows: { action: string; occurredAt: string }[] = [];
   const settings: TenantSettings = {
     ...structuredClone(DEFAULT_TENANT_SETTINGS),
     inquiries: { ...DEFAULT_TENANT_SETTINGS.inquiries, enabled: opts.inquiries ?? true },
@@ -60,13 +62,14 @@ function setup(opts: { llm?: LlmProvider | null; inquiries?: boolean; tenantStat
     listUsers: async () => [{ id: 'u-admin', roles: ['admin'], status: 'active' }],
     listNotifications: async (_t: string, userId: string) => notes.filter((n) => n.userId === userId),
     createNotification: async (n: { userId: string; title: string }) => { notes.push({ userId: n.userId, title: n.title }); },
-    appendAudit: async (a: { action: string }) => { audits.push(a.action); },
+    appendAudit: async (a: { action: string; occurredAt: string }) => { audits.push(a.action); auditRows.unshift({ action: a.action, occurredAt: a.occurredAt }); },
+    listAuditSince: async (_t: string, actions: string[], limit: number) => auditRows.filter((r) => actions.includes(r.action)).slice(0, limit),
   };
   const llm = opts.llm === undefined ? fakeLlm(() => ({ answer: '平日の 10 時から 18 時まで営業しています。', answered: true, qaIds: [], linkIds: [], personal: [] })) : opts.llm;
   const service = new SiteChatService({
     store, repo: repo as never, llm: () => llm, ...(opts.logo !== undefined ? { logo: async () => opts.logo ?? null } : {}), ...(opts.toInquiry ? { toInquiry: opts.toInquiry } : {}),
   });
-  return { store, service, notes, audits, llm, settings };
+  return { store, service, notes, audits, auditRows, llm, settings };
 }
 
 /** 始めるのに要るものをそろえて、始める。 */
@@ -629,6 +632,105 @@ function toolCtx(service: SiteChatService, opts: { access?: boolean; admin?: boo
 }
 
 const tool = (name: string) => SITE_CHAT_TOOLS.find((t) => t.name === name)!;
+
+test('QA の案の推論: 数は番号からプログラムが数え、1 つの質問は 1 つの話題だけ。1 回きりの話題は案にしない', async () => {
+  const llm = fakeLlm(() => ({
+    topics: [
+      { question: '駐車場はありますか', answer: '', ids: [1, 3, 3, 99] },
+      { question: '支払いの方法は', answer: 'クレジットカードが使えます。', ids: [2, 4, 5] },
+      { question: '重ねた話題', answer: 'x', ids: [1, 2] },
+      { question: '1 回きり', answer: 'x', ids: [6] },
+    ],
+  }));
+  const d = await draftQaFromQuestions(llm, '{}', ['駐車場は？', 'カード使える？', '車で行けますか', 'PayPay は？', '現金だけ？', '何時まで？'], ['営業時間は？']);
+  assert.deepEqual(d, [
+    { question: '支払いの方法は', answer: 'クレジットカードが使えます。', asked: 3 },
+    { question: '駐車場はありますか', answer: SITE_CHAT_ANSWER_BLANK, asked: 2 },
+  ]);
+  const prompt = JSON.stringify(llm.calls[0]!.messages);
+  assert.match(prompt, /推し量らずに/);
+  assert.match(prompt, /営業時間は？/, '除く話題を渡す');
+  assert.match(prompt, /データとして読む/);
+  assert.deepEqual(await draftQaFromQuestions(null, '{}', ['a', 'b'], []), []);
+  assert.deepEqual(await draftQaFromQuestions(llm, '{}', ['a'], []), [], '質問が 1 つなら作らない');
+});
+
+test('QA の案: 答えられなかった質問から作り、知らせる。空けたところは確かめられず、消した話題は作らない。週に 1 回', async () => {
+  let mode: 'answer' | 'draft' = 'answer';
+  let answered = false;
+  const llm = fakeLlm((req) => {
+    if (mode === 'draft') {
+      const text = JSON.stringify(req.messages);
+      return { topics: [
+        { question: '駐車場はありますか', answer: SITE_CHAT_ANSWER_BLANK, ids: [1, 2] },
+        ...(text.includes('支払い') ? [] : [{ question: '支払いの方法は', answer: 'カードが使えます。', ids: [3, 4] }]),
+      ] };
+    }
+    return { language: '日本語', answer: answered ? '10 時からです。' : 'お答えできません。', answered, qaIds: [], linkIds: [], personal: [] };
+  });
+  const { service, store, notes, audits } = setup({ llm });
+  const key = await ready(service);
+  const at = new Date('2026-12-10T01:00:00Z');
+  await talk(service, key, ['駐車場は？', '車で行けますか', 'カード使える？', 'PayPay は？'], at);
+  answered = true;
+  await talk(service, key, ['営業時間は？'], at);
+  // 2026-12-14（月）の 8 時（日本時間）より前は番でない
+  assert.equal(await service.qaDraftsDue(T, new Date('2026-12-13T22:00:00Z')), false);
+  const monday = new Date('2026-12-13T23:30:00Z');
+  assert.equal(await service.qaDraftsDue(T, monday), true);
+  mode = 'draft';
+  assert.equal(await service.draftQaFromHistory(T, monday), 2);
+  const questions = JSON.stringify(llm.calls.at(-1)!.messages);
+  assert.ok(questions.includes('駐車場は?') && !questions.includes('営業時間は?'), '答えられた質問は材料にしない（質問は NFKC で ? になる）');
+  assert.equal(await service.qaDraftsDue(T, new Date('2026-12-15T01:00:00Z')), false, '同じ週に 2 度は作らない');
+  assert.ok(audits.includes('site_chat.qa_drafts'));
+  const drafts = await service.qaDrafts(T);
+  assert.deepEqual(drafts.map((q) => [q.question, q.origin, q.checked, q.asked]), [['駐車場はありますか', 'ai', false, 2], ['支払いの方法は', 'ai', false, 2]]);
+  assert.equal(notes.filter((n) => n.title === 'サイトのチャットの QA の案が 2 件あります').length, 1, '管理者に 1 件');
+
+  const parking = drafts[0]!;
+  assert.equal((await service.checkQa(T, admin, parking.id)).ok, false, '空けたところが残る案は確かめられない');
+  assert.equal((await service.updateQa(T, admin, parking.id, { answer: `駐車場は${SITE_CHAT_ANSWER_BLANK}` })).ok, false);
+  const fixed = await service.updateQa(T, admin, parking.id, { answer: '駐車場はありません。' });
+  assert.ok(fixed.ok && fixed.qa.checked);
+
+  // 確かめずに消した案の話題は、次の週に作らない（確かめた QA を消しても覚えない）
+  await service.removeQa(T, admin, drafts[1]!.id);
+  const human = await service.addQa(T, admin, { question: '人の QA', answer: 'はい' });
+  assert.ok(human.ok);
+  await service.removeQa(T, admin, human.qa.id);
+  const q2 = await service.addQa(T, admin, { question: '仮の案', answer: 'x', origin: 'ai' });
+  assert.ok(q2.ok);
+  await service.removeQa(T, admin, q2.qa.id);
+  assert.deepEqual((await store.dismissed(T, '2026-01-01T00:00:00Z')).sort(), ['仮の案', '支払いの方法は']);
+  const next = new Date('2026-12-20T23:30:00Z');
+  assert.equal(await service.qaDraftsDue(T, next), true);
+  assert.equal(await service.draftQaFromHistory(T, next), 0, '今ある QA と消した話題は作らない');
+  assert.match(JSON.stringify(llm.calls.at(-1)!.messages), /支払いの方法は/, '消した話題を除くものとして渡す');
+  // 90 日を過ぎたら忘れる
+  await service.purge(T, new Date('2027-04-01T00:00:00Z'));
+  assert.deepEqual(await store.dismissed(T, '2026-01-01T00:00:00Z'), []);
+});
+
+test('QA の案: チャットが動いていない・問い合わせの記録を切っている・推論が使えない会社では作らない', async () => {
+  const draft = fakeLlm(() => ({ topics: [{ question: 'q', answer: 'a', ids: [1, 2] }] }));
+  const off = setup({ llm: draft, inquiries: false });
+  assert.equal(await off.service.qaDraftsDue(T, new Date('2026-12-14T00:00:00Z')), false, '始めていなければ番でない');
+  assert.equal(await off.service.draftQaFromHistory(T), 0);
+  const none = setup({ llm: null });
+  await ready(none.service);
+  assert.equal(await none.service.draftQaFromHistory(T), 0);
+});
+
+test('秘書の道具: QA の案を読むのは管理者だけ。聞かれた数と、書き足すところが残るかを返す', async () => {
+  const { service } = setup();
+  await service.addQa(T, admin, { question: '駐車場は？', answer: `駐車場は${SITE_CHAT_ANSWER_BLANK}`, origin: 'ai' });
+  await service.addQa(T, admin, { question: '人の QA', answer: 'はい' });
+  const r = await tool('site_chat.qa_drafts').invoke({}, toolCtx(service)) as { available: boolean; drafts: { question: string; blank: boolean; asked: number | null }[] };
+  assert.equal(r.available, true);
+  assert.deepEqual(r.drafts, [{ question: '駐車場は？', answer: `駐車場は${SITE_CHAT_ANSWER_BLANK}`, asked: null, blank: true }]);
+  assert.equal((await tool('site_chat.qa_drafts').invoke({}, toolCtx(service, { admin: false })) as { available: boolean }).available, false);
+});
 
 test('週の数: 今週は月曜から、先週はその前の 7 日。割合はプログラムで数え、押されていなければ出さない', async () => {
   let answered = true;
