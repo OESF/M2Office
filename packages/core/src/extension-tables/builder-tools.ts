@@ -294,9 +294,9 @@ export const extensionsShareTemplate: Tool = {
   name: 'extensions.share_template',
   risk: 'write-internal',
   activityLabel: 'コミュニティに公開する形を作っています',
-  helpText: '会社で作ったクルーから、会社の情報を除いた「出す形」を作ります。運営へ出すのは、管理者が中身を見て承認したときだけです',
+  helpText: '会社で作ったクルーから、会社の情報を除いた「公開する形」を作ります。公開を申し込むのは、管理者が中身を見て承認したときだけです',
   description: 'クルー（extension は ID か名前）から、会社の名前・人・連絡先を除いた、コミュニティに公開する形を作る。まだ送らない。'
-    + 'title と removed（除いたもの）・changed（直したもの）を短く伝え、[中身を見て出す](path) を添えて、管理者が中身を見て承認すると運営へ届くと伝える。'
+    + 'title と removed（除いたもの）・changed（直したもの）を短く伝え、[中身を見て公開を申し込む](path) を添えて、管理者が中身を見て承認すると公開の申し込みが運営へ届くと伝える。'
     + 'needsOwnWork が true なら、自分たちで書いたもので公開してよいかを管理者に聞き、そうなら own_work を true にして呼び直す。ok が false なら reason を伝える',
   args: {
     properties: {

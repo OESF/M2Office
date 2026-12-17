@@ -1203,7 +1203,7 @@ export function extensionsRoute(deps: AppDeps) {
     const { tenant, user } = c.get('ctx');
     const body = await c.req.json<{ ownWork?: unknown }>().catch(() => ({} as { ownWork?: unknown }));
     const llm = await deps.ai.llmFor(tenant.id).catch(() => undefined);
-    if (!llm) return c.json({ error: 'AI が使えないので、出す形を作れません' }, 409);
+    if (!llm) return c.json({ error: 'AI が使えないので、公開する形を作れません' }, 409);
     const r = await deps.extensionBuilder.prepareShare(tenant.id, { userId: user.id, admin: true }, c.req.param('id'), llm, { ownWork: body.ownWork === true });
     return r.ok ? c.json(r) : c.json({ error: r.reason, problems: r.problems, needsOwnWork: r.needsOwnWork ?? false }, 400);
   });
@@ -1212,7 +1212,7 @@ export function extensionsRoute(deps: AppDeps) {
   app.get('/share-drafts/:id', async (c) => {
     const { tenant, user } = c.get('ctx');
     const d = await deps.extensionBuilder.shareDraft(tenant.id, { userId: user.id, admin: true }, c.req.param('id'));
-    return d ? c.json(d) : c.json({ error: '出す形が見つかりません（7 日を過ぎたものは消えます）' }, 404);
+    return d ? c.json(d) : c.json({ error: '公開する形が見つかりません（7 日を過ぎたものは消えます）' }, 404);
   });
 
   /**

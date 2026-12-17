@@ -184,7 +184,7 @@
 | `extensions.set_icon` | write-internal | — | 入れたクルーのアイコンを変えます（管理者だけ。働きは変わりません） |
 | `extensions.set_settings` | write-internal | — | クルーの会社ごとの設定を入れる・直します（管理者と、そのクルーを入れた人） |
 | `extensions.share` | write-internal | — | 作ったクルーを、会社の全員が使えるようにします（管理者だけ） |
-| `extensions.share_template` | write-internal | — | 会社で作ったクルーから、会社の情報を除いた「出す形」を作ります。運営へ出すのは、管理者が中身を見て承認したときだけです |
+| `extensions.share_template` | write-internal | — | 会社で作ったクルーから、会社の情報を除いた「公開する形」を作ります。公開を申し込むのは、管理者が中身を見て承認したときだけです |
 | `extensions.stop_call_url` | write-internal | — | 外からの呼び出しの URL を消して止めます（管理者だけ） |
 | `extensions.stop_form` | write-internal | — | 公開している Web のフォームを止めます（管理者だけ） |
 | `extensions.unbind_chat_window` | write-internal | — | Chat の窓口の、スペースへの結びつけを外します（管理者だけ） |

@@ -1104,7 +1104,7 @@ export class ExtensionBuilder {
     if (!who.admin) return { ok: false, reason: 'コミュニティに公開するかを決めるのは管理者です' };
     if (!this.deps.shares) return { ok: false, reason: 'コミュニティに公開する準備がありません' };
     const draft = await this.deps.shares.getDraft(tenantId, draftId);
-    if (!draft) return { ok: false, reason: '出す形が見つかりません（7 日を過ぎたものは消えます）。もう一度作ってください' };
+    if (!draft) return { ok: false, reason: '公開する形が見つかりません（7 日を過ぎたものは消えます）。もう一度作ってください' };
     const author = shareAuthor(opts.author);
     const files = decodeFiles(draft.files);
     // 承認の画面に出したとおり、Apache License 2.0 で載る（第54.7.3節）

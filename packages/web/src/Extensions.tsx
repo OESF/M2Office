@@ -997,7 +997,7 @@ function ShareReview({ draftId, busy, onSubmit, onCancel, onClose }: {
   const [author, setAuthor] = useState('');
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    void api.admin.templateShareDraft(draftId).then(setD).catch((e) => setError(describeError(e, '出す形を読めませんでした')));
+    void api.admin.templateShareDraft(draftId).then(setD).catch((e) => setError(describeError(e, '公開する形を読めませんでした')));
   }, [draftId]);
   if (error) return <section className="card consent"><p className="error">{error}</p><button className="btn ghost small" onClick={onClose}>閉じる</button></section>;
   if (!d) return <p className="muted">読み込んでいます…</p>;
