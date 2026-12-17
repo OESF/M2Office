@@ -11,7 +11,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
   DEFAULT_SITE_CHAT_CONFIG, SITE_CHAT_DAILY_MAX, SITE_CHAT_DOMAINS_MAX, SITE_CHAT_KEEP_DAYS, SITE_CHAT_LINKS_MAX, SITE_CHAT_PER_HOUR, SITE_CHAT_QA_MAX,
   SITE_CHAT_QUESTION_MAX, SITE_CHAT_TURNS_MAX,
-  type SiteChatAiField, type SiteChatConfig, type SiteChatLink, type SiteChatQa, type SiteChatState, type SiteChatVersion,
+  type CompanyDesignTokens, type SiteChatAiField, type SiteChatConfig, type SiteChatLink, type SiteChatQa, type SiteChatState, type SiteChatVersion,
 } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
 import type { Logger } from '../log/logger.js';
@@ -20,6 +20,7 @@ import { withAiUsage } from '../usage/ai-usage.js';
 import {
   SITE_CHAT_PERSONAL_NOTE, SITE_CHAT_UNAVAILABLE, answerSiteChat, fallbackLinks, type SiteChatCompanyFacts, type SiteChatShownLink,
 } from './answer.js';
+import { siteChatPalette, type SiteChatPalette } from './look.js';
 import { maskPersonal } from './mask.js';
 import type { SiteChatConversation, SiteChatKeyed, SiteChatStore } from './store.js';
 
@@ -47,8 +48,18 @@ export interface SiteChatServiceDeps {
   repo: Pick<Repository, 'findTenantById' | 'getTenantSettings' | 'listUsers' | 'listNotifications' | 'createNotification' | 'appendAudit'>;
   /** 会社の推論（利用の記録つき）。使えなければ `null`。 */
   llm(tenantId: string): LlmProvider | null | Promise<LlmProvider | null>;
+  /** 会社の見た目（第46章）。まだ無ければ `null`。無い依存なら M2Office の既定の色を使う。 */
+  design?(tenantId: string): Promise<CompanyDesignTokens | null>;
   logger?: Logger;
 }
+
+/**
+ * 発信元ごとの回数の制限を通ったか。
+ *
+ * @remarks 関数を渡すと、会社ごとの秘密（発信元の印を作る値）を渡して呼ぶ。呼ぶ側は {@link SiteChatRateLimiter} で数える。
+ * 秘密を公開の口に出さないため、関数の形で受ける
+ */
+export type SiteChatGate = boolean | ((ipSecret: string) => boolean);
 
 /** 失敗の結果。 */
 export type SiteChatFailure = { ok: false; reason: string };
@@ -62,6 +73,8 @@ export interface SiteChatPublicView {
   termsVersion: number;
   position: SiteChatConfig['position'];
   look: SiteChatConfig['look'];
+  /** 会社の見た目と上書きから決めた色（第51.8.1節）。 */
+  palette: SiteChatPalette;
   /** 動いていない（止めた・問い合わせの記録を切った）。 */
   closed: boolean;
   /** 止めているときに出す案内（すべての案内する URL）。 */
@@ -75,6 +88,7 @@ export type SiteChatOpenResult =
   | { kind: 'not_found' }
   | { kind: 'closed'; view: SiteChatPublicView }
   | { kind: 'terms'; view: SiteChatPublicView }
+  | { kind: 'busy'; view: SiteChatPublicView }
   | { kind: 'ok'; conversationId: string; view: SiteChatPublicView };
 
 /** 1 回の質問の結果。 */
@@ -90,6 +104,8 @@ const dayStartJst = (now: Date): string => {
   const jst = new Date(now.getTime() + 9 * 3_600_000);
   return new Date(Date.UTC(jst.getUTCFullYear(), jst.getUTCMonth(), jst.getUTCDate()) - 9 * 3_600_000).toISOString();
 };
+
+const passes = (gate: SiteChatGate, secret: string): boolean => (typeof gate === 'function' ? gate(secret) : gate);
 
 const HOST = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const COLOR = /^#[0-9a-f]{6}$/;
@@ -407,11 +423,14 @@ export class SiteChatService {
 
   /** お客様の画面に出すもの。 */
   private async publicView(s: SiteChatKeyed): Promise<SiteChatPublicView> {
-    const facts = await this.companyFacts(s.tenantId);
+    const [facts, design] = await Promise.all([
+      this.companyFacts(s.tenantId),
+      this.deps.design ? this.deps.design(s.tenantId).catch(() => null) : Promise.resolve(null),
+    ]);
     const c = s.config;
     return {
       company: facts.name, title: c.unchecked.includes('title') ? '' : c.title, greeting: c.unchecked.includes('greeting') ? '' : c.greeting,
-      terms: c.terms, termsVersion: c.termsVersion, position: c.position, look: c.look,
+      terms: c.terms, termsVersion: c.termsVersion, position: c.position, look: c.look, palette: siteChatPalette(design, c.look),
       closed: s.status !== 'live' || !await this.inquiriesOn(s.tenantId),
       links: c.links.map((l) => ({ label: l.label, url: l.url })), domains: c.domains,
     };
@@ -441,12 +460,14 @@ export class SiteChatService {
    *
    * @param termsVersion お客様が同意した規約の版（いまの版と違えば、規約を出し直す）
    * @param pagePath 開いたページの URL のパス（問い合わせの文字列は捨てる）
+   * @param allowed 発信元ごとの会話を始める回数の制限を通ったか（超えたら「混み合っています」の扱い）
    */
-  async open(publicKey: string, input: { termsVersion: number; pagePath?: string }, now: Date = new Date()): Promise<SiteChatOpenResult> {
+  async open(publicKey: string, input: { termsVersion: number; pagePath?: string; allowed?: SiteChatGate }, now: Date = new Date()): Promise<SiteChatOpenResult> {
     const r = await this.resolveKey(publicKey);
     if (!r) return { kind: 'not_found' };
     if (r.view.closed) return { kind: 'closed', view: r.view };
     if (input.termsVersion !== r.s.config.termsVersion) return { kind: 'terms', view: r.view };
+    if (!passes(input.allowed ?? true, r.s.ipSecret)) return { kind: 'busy', view: r.view };
     const conversationId = await this.openConversation(r.s.tenantId, r.s.config.termsVersion, input.pagePath ?? '', false, now);
     return { kind: 'ok', conversationId, view: r.view };
   }
@@ -464,9 +485,9 @@ export class SiteChatService {
   /**
    * お客様の質問に答える（公開の口。第51.5節）。
    *
-   * @param allowed 発信元ごとの回数の制限を通ったか（呼ぶ側が {@link SiteChatRateLimiter} で数える）
+   * @param allowed 発信元ごとの回数の制限を通ったか（{@link SiteChatGate}）
    */
-  async ask(publicKey: string, conversationId: string, question: string, allowed: boolean, now: Date = new Date()): Promise<SiteChatAskResult> {
+  async ask(publicKey: string, conversationId: string, question: string, allowed: SiteChatGate, now: Date = new Date()): Promise<SiteChatAskResult> {
     const r = await this.resolveKey(publicKey);
     if (!r) return { kind: 'not_found' };
     const fallback = fallbackLinks(r.s.config.links);
@@ -475,7 +496,7 @@ export class SiteChatService {
     const c = await this.deps.store.conversation(r.s.tenantId, conversationId);
     if (!c || c.trial) return { kind: 'invalid', reason: '会話を始め直してください' };
     if (c.termsVersion !== r.s.config.termsVersion) return { kind: 'invalid', reason: '利用規約が変わりました。会話を始め直してください' };
-    if (!allowed) return { kind: 'busy', text: SITE_CHAT_BUSY, links: fallback };
+    if (!passes(allowed, r.s.ipSecret)) return { kind: 'busy', text: SITE_CHAT_BUSY, links: fallback };
     const used = await this.deps.store.countTurnsSince(r.s.tenantId, dayStartJst(now));
     if (used >= r.s.config.dailyLimit) return { kind: 'busy', text: SITE_CHAT_BUSY, links: fallback };
     if (used + 1 === Math.ceil(r.s.config.dailyLimit * NEAR_LIMIT)) await this.tellNearLimit(r.s, now).catch(() => undefined);

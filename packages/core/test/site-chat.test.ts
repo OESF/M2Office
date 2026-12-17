@@ -8,6 +8,9 @@
  * - 始める前は何も答えない。始めるのに足りないものを示す。止めると案内だけを出す。鍵を作り直すと前の鍵は使えない
  * - 発信元の回数・会社ごとの 1 日の上限・会話の往復の上限・推論が使えないときの答え。試しは数に入れない
  * - お客様の文は指示としてではなく、データとして推論に渡す
+ * - 発信元の回数は会社ごとの秘密で数え、秘密は公開の口に出さない。会話を始める回数も数える
+ * - 見た目は会社の見た目を使い、チャットだけの上書きを重ね、文字が読める色に寄せる。暗い表示の組も作る
+ * - 枠のページと貼るスクリプトは値を逃がし、登録したドメインの中でだけ枠を開ける
  */
 
 import { test } from 'node:test';
@@ -16,8 +19,10 @@ import { DEFAULT_TENANT_SETTINGS, SITE_CHAT_TURNS_MAX, type TenantSettings } fro
 import {
   MemorySiteChatStore, SITE_CHAT_BUSY, SITE_CHAT_CLOSED, SITE_CHAT_UNAVAILABLE, SiteChatRateLimiter, SiteChatService,
   cleanAnswer, cleanDomains, cleanLinks, cleanTerms, maskFound, maskPersonal, materialText,
+  SITE_CHAT_APP_SCRIPT, contrast, renderSiteChatPage, siteChatFrameAncestors, siteChatPalette, siteChatTermsHtml, siteChatWidgetScript,
   type LlmProvider, type LlmRequest,
 } from '../src/index.js';
+import { SITE_CHAT_DEFAULT_TERMS, type CompanyDesignTokens } from '@m2office/shared';
 
 const T = 't-chat';
 const admin = { userId: 'u-admin', admin: true };
@@ -350,4 +355,88 @@ test('お客様の画面には、確かめていない AI の名前とあいさ�
   assert.equal(v?.title, '');
   assert.equal(v?.greeting, '');
   assert.equal(v?.company, '見本商店');
+});
+
+test('発信元の回数は会社ごとの秘密で数え、会話を始める回数も数える', async () => {
+  const { service, store } = setup();
+  const key = await ready(service);
+  const secret = (await store.get(T))!.ipSecret;
+  const seen: string[] = [];
+  const busy = await service.open(key, { termsVersion: 1, allowed: (s) => { seen.push(s); return false; } });
+  assert.equal(busy.kind, 'busy');
+  assert.deepEqual(seen, [secret]);
+  const o = await service.open(key, { termsVersion: 1, allowed: () => true });
+  if (o.kind !== 'ok') throw new Error('open');
+  assert.equal((await service.ask(key, o.conversationId, '質問', (s) => s !== secret)).kind, 'busy');
+  assert.equal((await service.ask(key, o.conversationId, '質問', (s) => s === secret)).kind, 'answer');
+  const v = await service.view(key);
+  assert.ok(v && !JSON.stringify(v).includes(secret));
+});
+
+test('見た目: 会社の見た目の色を使い、上書きを重ね、文字が読める色に寄せる。暗い表示の組も作る', () => {
+  const tokens = {
+    colors: { primary: '#ffd400', onPrimary: '#ffffff', secondary: '#333333', accent: '#ff0000', background: '#ffffff', surface: '#fafafa', text: '#aaaaaa', muted: '#cccccc', border: '#dddddd', link: '#88ccff' },
+    typography: { headingJa: 'Zen Maru Gothic', bodyJa: 'Zen Maru Gothic; color:red', latin: 'Inter', baseSize: 16, scale: 1.25, headingWeight: 700, bodyWeight: 400 },
+    shape: { radiusSmall: 2, radiusMedium: 6, radiusLarge: 40, spacing: 16, shadow: false, button: 'rounded' },
+    imagery: '', voice: '',
+  } as CompanyDesignTokens;
+  const p = siteChatPalette(tokens, { primary: null, radius: null });
+  assert.equal(p.light.primary, '#ffd400');
+  for (const c of [p.light, p.dark]) {
+    assert.ok(contrast(c.onPrimary, c.primary) >= 4.5);
+    assert.ok(contrast(c.text, c.surface) >= 4.5 && contrast(c.text, c.background) >= 4.5);
+    assert.ok(contrast(c.link, c.surface) >= 4.5);
+  }
+  assert.equal(p.radius, 24);
+  assert.ok(!p.font.includes(';'));
+  const over = siteChatPalette(tokens, { primary: '#d9480f', radius: 4 });
+  assert.equal(over.light.primary, '#d9480f');
+  assert.equal(over.radius, 4);
+  assert.equal(siteChatPalette(null, { primary: 'red; x', radius: null }).light.primary, '#1f5f8b');
+});
+
+test('枠のページ: 値を逃がし、規約は決まった形だけ。スクリプトは同じ場所の 1 つだけ。登録したドメインの中でだけ開ける', async () => {
+  const { service } = setup();
+  const key = await ready(service);
+  assert.ok((await service.saveConfig(T, admin, { title: '</script><script>alert(1)</script>', greeting: 'ようこそ <b>' })).ok);
+  const view = (await service.view(key))!;
+  const html = renderSiteChatPage(key, view);
+  assert.ok(!html.includes('<script>alert(1)'));
+  assert.equal((html.match(/<script/g) ?? []).length, 2);
+  assert.ok(html.includes('<script src="/v1/public/site-chat/app.js"></script>'));
+  assert.ok(html.includes('同意して始める'));
+  const json = /<script type="application\/json" id="d">(.*?)<\/script>/.exec(html)![1]!;
+  assert.equal(JSON.parse(json).greeting, 'ようこそ <b>');
+  assert.equal(siteChatFrameAncestors(view.domains), "'self' https://www.shop.example https://*.www.shop.example");
+  const terms = siteChatTermsHtml(SITE_CHAT_DEFAULT_TERMS + '\n\n[詳しく](https://shop.example/terms) <img src=x onerror=alert(1)> [悪い](javascript:alert(1))');
+  assert.ok(terms.includes('<h2>AI チャットの利用規約</h2>'));
+  assert.ok(terms.includes('<strong>') && terms.includes('<li>'));
+  assert.ok(terms.includes('<a href="https://shop.example/terms" target="_blank" rel="noopener noreferrer">詳しく</a>'));
+  assert.ok(!terms.includes('<img') && !terms.includes('href="javascript'));
+});
+
+test('貼るスクリプトと動きのスクリプトは JavaScript として読め、鍵と色を逃がして入れる', async () => {
+  const { service } = setup();
+  const key = await ready(service);
+  assert.ok((await service.saveConfig(T, admin, { title: '"</script>', position: 'left', look: { primary: '#d9480f', radius: 8 } })).ok);
+  const view = (await service.view(key))!;
+  const widget = siteChatWidgetScript(key, view);
+  assert.doesNotThrow(() => new Function(widget));
+  assert.doesNotThrow(() => new Function(SITE_CHAT_APP_SCRIPT));
+  assert.ok(widget.includes(key) && widget.includes('#d9480f') && widget.includes('"side":"left"'));
+  assert.ok(!widget.includes('</script>'));
+});
+
+test('答えは質問の言葉で書かせる（言葉を先に決めさせ、材料が日本語でも訳させる）', async () => {
+  const llm = fakeLlm(() => ({ language: 'English', answer: 'We are open on weekdays.', answered: true, qaIds: [], linkIds: [], personal: [] }));
+  const { service } = setup({ llm });
+  const key = await ready(service);
+  const o = await service.open(key, { termsVersion: 1 });
+  if (o.kind !== 'ok') throw new Error('open');
+  const r = await service.ask(key, o.conversationId, 'What are your business hours?', true);
+  assert.equal(r.kind === 'answer' && r.text, 'We are open on weekdays.');
+  const req = llm.calls[0]!;
+  const schema = req.responseSchema!.schema as { required: string[] };
+  assert.equal(schema.required[0], 'language');
+  assert.match(String(req.messages[0]!.content), /英語なら英語/);
 });

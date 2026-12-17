@@ -6,3 +6,5 @@ export * from './mask.js';
 export * from './answer.js';
 export * from './store.js';
 export * from './service.js';
+export * from './look.js';
+export * from './page.js';

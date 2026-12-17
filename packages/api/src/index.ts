@@ -67,6 +67,7 @@ import { unsubscribeRoute } from './routes/unsubscribe.js';
 import { columnsPublicRoute } from './routes/columns-public.js';
 import { inventoryPublicRoute } from './routes/inventory-public.js';
 import { formsPublicRoute } from './routes/forms-public.js';
+import { siteChatPublicRoute } from './routes/site-chat-public.js';
 import { callHooksRoute } from './routes/call-hooks.js';
 import { slideImagesPublicRoute } from './routes/slide-images.js';
 import { slideDecksRoute } from './routes/slide-decks.js';
@@ -170,6 +171,8 @@ app.route('/v1/public/inventory', inventoryPublicRoute(deps));
 app.route('/v1/public/columns', columnsPublicRoute(deps));
 // 拡張機能の Web のフォーム（第54.5.5節）。会社のサイトに貼られ、ログインの無い人が開いて送る。在庫の公開と同じく、会社の判定とログインより前に置く
 app.route('/v1/public/forms', formsPublicRoute(deps));
+// サイトのチャット（第51.8節）。会社のサイトに貼られ、ログインの無いお客様が質問する。Web のフォームと同じく、会社の判定とログインより前に置く
+app.route('/v1/public/site-chat', siteChatPublicRoute(deps));
 // スライドの画像の使い捨ての道（第9.4.2節「段 2」）。Google スライドが画像を貼るときに 1 度だけ読む
 app.route('/v1/public/slide-images', slideImagesPublicRoute(deps));
 // LINE 公式アカウントの受け口（仕様書 第33.19節）。会社の判定とログインより前に置く

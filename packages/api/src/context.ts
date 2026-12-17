@@ -13,7 +13,7 @@ import {
   assertDatabaseConfigured, PlatformAiSource, PostgresPlatformAiSettingsReader, envTenantCapJpy, InventoryMarketService, PostgresMarketStore, competitorPriceFacts, type CompetitorPriceFact,
   HelpFeedback, PostgresHelpFeedbackStore, PostgresHelpNoteStore, noteText, type HelpNoteStore,
   PostgresRepository, ToolRegistry, BUILTIN_TOOLS, GoogleDataRetention, GoogleRevocation, agentUsesGoogle,
-  MailEntrance, PostgresMailEntranceStore, scheduleChecks, CounterpartService, PostgresCounterpartStore, ChatEntrance, PostgresChatEntranceStore, FormEntrance, PostgresFormEntranceStore, CallEntrance, PostgresCallEntranceStore, ExtensionSettings, CommunityCatalog,
+  MailEntrance, PostgresMailEntranceStore, scheduleChecks, CounterpartService, PostgresCounterpartStore, ChatEntrance, PostgresChatEntranceStore, FormEntrance, PostgresFormEntranceStore, SiteChatService, PostgresSiteChatStore, CallEntrance, PostgresCallEntranceStore, ExtensionSettings, CommunityCatalog,
   RunEngine, Secretary, OFFICIAL_AGENTS, buildConnector, LocalFileStore,
   createLoggerFromEnv, HelpCatalog, BufferedHealthSink, PostgresHealthStore, installHealthSink, BufferedGoogleUsageSink, PostgresGoogleUsageStore, installGoogleUsageSink, type GoogleUsageStore, installPoolLogger, keepAliveOnTransientErrors, workerDown, PostgresApiGapStore, installApiGapSink, createPool, OpsAppSide, ProxyAccessStore, type HealthStore, parseArticle, parseManual, ExtensionHub, HttpMcpClient, loadExtensions, loadTemplates, PostgresTemplateShareStore,
   TenantAiResolver, platformAi, platformKeyAllowed, secretBoxFromEnv, enqueueJob, LOOKUP_AGENT_ID, deploymentFromEnv, localLlmFromEnv,
@@ -189,6 +189,8 @@ export interface AppDeps {
   chatEntrance: ChatEntrance;
   /** Web のフォームの入口（第54.5.5節）。公開のページで受け、拡張機能の業務を始める。 */
   formEntrance: FormEntrance;
+  /** サイトのチャット（第51章）。会社のサイトのお客様の質問に、承認した情報だけで答える。 */
+  siteChat: SiteChatService;
   /** 外からの呼び出しの入口（第54.5.6節）。入口ごとの URL で受け、拡張機能の業務を始める。 */
   callEntrance: CallEntrance;
   /** 拡張機能の会社ごとの設定（第54.7.1節）。管理者ページの画面と秘書の道具で入れ、業務に渡す。 */
@@ -717,6 +719,11 @@ export function buildDeps(): AppDeps {
     }),
     access: inquiriesAccess(repo),
   };
+  // サイトのチャット（第51章）。見た目は会社の見た目（第46章）を使う
+  const siteChat = new SiteChatService({
+    store: new PostgresSiteChatStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
+    repo, llm: (tenantId) => ai.llmFor(tenantId), design: async (tenantId) => (await companyDesign.current(tenantId))?.tokens ?? null, logger: log,
+  });
   // 外からの呼び出しの入口（第54.5.6節）。外のシステムの Webhook で、入れた人の権限で拡張機能の業務を始める
   const callEntrance = new CallEntrance({
     store: new PostgresCallEntranceStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
@@ -1357,6 +1364,7 @@ export function buildDeps(): AppDeps {
     extensionCalcChecks,
     chatEntrance,
     formEntrance,
+    siteChat,
     callEntrance,
     extensionSettings,
     communityCatalog,

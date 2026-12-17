@@ -43,7 +43,7 @@
 		}
 		format filter {
 			request>uri multi_regexp {
-				regexp ^(/v1/(?:hooks/[a-z-]+|member-card|unsubscribe|public/inventory|public/columns|public/forms))/[^/?]+ ${1}/***
+				regexp ^(/v1/(?:hooks/[a-z-]+|member-card|unsubscribe|public/inventory|public/columns|public/forms|public/site-chat))/[^/?]+ ${1}/***
 				regexp \?.*$ ?***
 			}
 		}
