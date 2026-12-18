@@ -2588,7 +2588,7 @@ export const api = {
       call<{ checkin: ReceptionCheckinView }>(`/reception/checkins/${encodeURIComponent(id)}/respond`, { method: 'POST', body: JSON.stringify(input) }),
     saveSettings: (input: {
       fallbackUserIds?: string[]; guidance?: Partial<ReceptionSettings['guidance']>; retentionDays?: number;
-      voice?: string; speakingStyle?: string; dailyVoiceLimit?: number;
+      voice?: string; speakingStyle?: string; dailyVoiceLimit?: number; persona?: string;
     }) => call<{ settings: ReceptionSettings }>('/reception/settings', { method: 'PUT', body: JSON.stringify(input) }),
     /** 受付の端末（第56.4節。管理者と受付の担当）。 */
     devices: () => call<{ devices: ReceptionDevice[] }>('/reception/devices'),

@@ -11,7 +11,7 @@
 import type { IncomingMessage, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer, type WebSocket as NodeWebSocket } from 'ws';
-import { RECEPTION_LIMITS, VOICE_CHOICES, type ReceptionTranscriptLine } from '@m2office/shared';
+import { RECEPTIONIST_PRESETS, RECEPTION_LIMITS, VOICE_CHOICES, type ReceptionTranscriptLine } from '@m2office/shared';
 import {
   AiLimitError, AiNotConfiguredError, AiPolicyBlockedError, withAiUsage, type KioskDevice, type VoiceEvent, type VoiceSession, type VoiceTool,
 } from '@m2office/core';
@@ -260,7 +260,8 @@ async function start(deps: AppDeps, ws: NodeWebSocket, tenantId: string, device:
   try {
     session = await provider.open({
       speak: true,
-      voice: VOICE_CHOICES.some((v) => v.name === reception.voice) ? reception.voice : '',
+      // 会社が声を選んでいなければ、人物に合う既定の声（第56.10節）
+      voice: VOICE_CHOICES.some((v) => v.name === reception.voice) ? reception.voice : RECEPTIONIST_PRESETS.find((p) => p.id === reception.persona)?.voice ?? '',
       instructions: instructions({
         company: settings.company.shortName || settings.company.legalName || '会社', style: reception.speakingStyle,
         waiting: reception.guidance.waiting, directions: reception.guidance.directions, fallback: reception.guidance.fallback,

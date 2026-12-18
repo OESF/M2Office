@@ -9,11 +9,12 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  RECEPTION_LIMITS, RECEPTION_OUTCOME_LABELS, RECEPTION_PURPOSE_LABELS, RECEPTION_RESPONSE_LABELS, RECEPTION_SOURCE_LABELS, VOICE_CHOICES,
+  RECEPTION_LIMITS, RECEPTION_OUTCOME_LABELS, RECEPTION_PURPOSE_LABELS, RECEPTION_RESPONSE_LABELS, RECEPTION_SOURCE_LABELS, RECEPTIONIST_PRESETS, VOICE_CHOICES,
   type ReceptionCheckinView, type ReceptionDevice, type ReceptionPurpose, type ReceptionResponseKind, type ReceptionSettings, type ReceptionVisitView,
 } from '@m2office/shared';
 import { api, describeError } from './api.js';
 import { PAGE_SIZE, Pager } from './Pager.js';
+import { ReceptionistSample, usePhotoAvailable } from './Receptionist.js';
 
 const JST = 9 * 3_600_000;
 /** 日本時間の日付（YYYY-MM-DD）。 */
@@ -338,11 +339,12 @@ function Settings({ overview, onSaved }: { overview: Overview; onSaved: () => vo
   const [voice, setVoice] = useState(s.voice);
   const [style, setStyle] = useState(s.speakingStyle);
   const [limit, setLimit] = useState(String(s.dailyVoiceLimit));
+  const [persona, setPersona] = useState(s.persona);
   const [note, setNote] = useState<Note>(null);
   const save = async () => {
     try {
       await api.reception.saveSettings({
-        fallbackUserIds: fallback, guidance, retentionDays: Number(days), voice, speakingStyle: style, dailyVoiceLimit: Number(limit),
+        fallbackUserIds: fallback, guidance, retentionDays: Number(days), voice, speakingStyle: style, dailyVoiceLimit: Number(limit), persona,
       });
       setNote({ kind: 'ok', text: '保存しました。' });
       onSaved();
@@ -358,9 +360,15 @@ function Settings({ overview, onSaved }: { overview: Overview; onSaved: () => vo
       <label>お待ちいただく場所<input value={guidance.waiting} maxLength={RECEPTION_LIMITS.guidanceChars} placeholder="1 階のロビー" onChange={(e) => setGuidance({ ...guidance, waiting: e.target.value })} /></label>
       <label>会議室への道順<textarea rows={2} value={guidance.directions} maxLength={RECEPTION_LIMITS.guidanceChars} onChange={(e) => setGuidance({ ...guidance, directions: e.target.value })} /></label>
       <label>担当が応じないとき<textarea rows={2} value={guidance.fallback} maxLength={RECEPTION_LIMITS.guidanceChars} onChange={(e) => setGuidance({ ...guidance, fallback: e.target.value })} /></label>
+      <div className="rcp-field">
+        <span>受付係</span>
+        <div className="rcp-personas">
+          {RECEPTIONIST_PRESETS.map((p) => <PersonaChoice key={p.id} id={p.id} label={p.label} on={persona === p.id} onPick={() => setPersona(p.id)} />)}
+        </div>
+      </div>
       <label>受付係の声
         <select value={voice} onChange={(e) => setVoice(e.target.value)}>
-          <option value="">既定</option>
+          <option value="">既定（{RECEPTIONIST_PRESETS.find((p) => p.id === persona)?.voice ?? ''}）</option>
           {VOICE_CHOICES.map((v) => <option key={v.name} value={v.name}>{v.name}（{v.note}）</option>)}
         </select>
       </label>
@@ -370,6 +378,19 @@ function Settings({ overview, onSaved }: { overview: Overview; onSaved: () => vo
       <NoteText note={note} />
       <div className="row"><button className="btn" onClick={() => void save()}>保存</button></div>
     </div>
+  );
+}
+
+/** 受付係の人物の見本。写真の人物は、絵が置いてあるときだけ出す（第56.10節）。 */
+function PersonaChoice({ id, label, on, onPick }: { id: string; label: string; on: boolean; onPick: () => void }) {
+  const photo = usePhotoAvailable(id);
+  const kind = RECEPTIONIST_PRESETS.find((p) => p.id === id)?.kind;
+  if (kind === 'photo' && !photo && !on) return null;
+  return (
+    <button type="button" className={`rcp-persona${on ? ' on' : ''}`} aria-pressed={on} onClick={onPick}>
+      <ReceptionistSample persona={id} />
+      <span>{label}</span>
+    </button>
   );
 }
 

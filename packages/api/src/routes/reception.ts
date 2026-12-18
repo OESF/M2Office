@@ -179,7 +179,7 @@ export function receptionRoute(deps: AppDeps) {
     const b = await body(c);
     const r = await service.updateSettings(who(c), {
       fallbackUserIds: b['fallbackUserIds'], guidance: b['guidance'], retentionDays: b['retentionDays'],
-      voice: b['voice'], speakingStyle: b['speakingStyle'], dailyVoiceLimit: b['dailyVoiceLimit'],
+      voice: b['voice'], speakingStyle: b['speakingStyle'], dailyVoiceLimit: b['dailyVoiceLimit'], persona: b['persona'],
     });
     if ('error' in r) return c.json(r, r.error.includes('だけです') ? 403 : 400);
     return c.json(r);

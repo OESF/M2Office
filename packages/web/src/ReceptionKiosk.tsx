@@ -2,6 +2,7 @@
  * @file 受付の端末の画面（`/reception/kiosk`。仕様書 第56.4節・第56.6節・第56.7節）。会社の入口のタブレットかパソコンで開いたままにする。ログインを使わない。
  *
  * - 登録の前は 6 桁の番号と QR を出し、受付の担当がスマホで読むか番号を入れて登録する（サイネージと同じ）。登録の後は端末の鍵で名乗る
+ * - 受付係の絵を出し、待つ間は瞬きと小さな揺れ、話す間は声に合わせて口の形を差し替える（第56.10節）
  * - 待つ間は会社の名前を出す。カメラで人の気配に気づくか、言葉のボタンが押されたら、声の受付を始める。QR が見えたら、そのまま知らせる
  * - **カメラの映像は端末の中だけで使う。** 画像を送らず、残さず、顔で人を見分けない（第56.12節）
  * - 受付係の言葉と聞き取った言葉は、大きな字で出す（字幕）。「担当者を呼ぶ」は、声で話せない人のため
@@ -12,6 +13,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReceptionKioskState } from '@m2office/shared';
 import { WORKLET, toPcm16 } from './voice.js';
+import { Receptionist } from './Receptionist.js';
 
 const devTenant = new URLSearchParams(location.search).get('tenant');
 const KEY = 'm2o.receptionKiosk.key';
@@ -126,6 +128,9 @@ export function ReceptionKiosk() {
   const [heard, setHeard] = useState('');
   const [reply, setReply] = useState('');
   const [voiceOff, setVoiceOff] = useState<string | null>(null);
+  /** 受付係の声の分析の口（口の形を決める）。カメラとマイクを開いたときに作る */
+  const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
   const onKey = useCallback((k: string) => { saveKey(k); setKey(k); }, []);
 
   const video = useRef<HTMLVideoElement>(null);
@@ -256,7 +261,8 @@ export function ReceptionKiosk() {
         buffer.copyToChannel(samples, 0);
         const source = out.createBufferSource();
         source.buffer = buffer;
-        source.connect(out.destination);
+        // 声は分析の口を通して鳴らす（口の形を決めるため）
+        source.connect(analyserRef.current ?? out.destination);
         const p = playing.current;
         p.at = Math.max(p.at, out.currentTime);
         source.start(p.at);
@@ -334,6 +340,12 @@ export function ReceptionKiosk() {
       return;
     }
     output.current = new AudioContext({ sampleRate: OUTPUT_HZ });
+    const a = output.current.createAnalyser();
+    a.fftSize = 1024;
+    a.smoothingTimeConstant = 0.5;
+    a.connect(output.current.destination);
+    analyserRef.current = a;
+    setAnalyser(a);
     setStarted(true);
   }, []);
 
@@ -395,12 +407,13 @@ export function ReceptionKiosk() {
     );
   }
   return (
-    <div className={`rk is-${phase.kind}`}>
+    <div className={`rk is-${phase.kind}`} style={state?.colors ? { background: state.colors.background, color: state.colors.text } : undefined}>
       <video ref={video} className="rk-camera" muted playsInline aria-hidden="true" />
+      <span className="rk-ai">AI の受付</span>
       <div className="rk-company">{state?.companyName}</div>
+      <Receptionist persona={state?.persona ?? 'illust-a'} analyser={analyser} colors={state?.colors ?? null} />
       {phase.kind === 'idle' && (
         <>
-          <p className="rk-sub">AI の受付</p>
           {voiceOff ? <p className="rk-caption">QR をカメラに向けるか、「担当者を呼ぶ」を押してください</p> : (
             <div className="rk-langs">
               {LANGUAGES.map(([code, label]) => <button key={code} className="rk-lang" onClick={() => startTalk({ language: code })}>{label}</button>)}

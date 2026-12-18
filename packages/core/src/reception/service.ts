@@ -10,7 +10,7 @@
 
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import {
-  RECEPTION_EXTENSION_ID, RECEPTION_LIMITS, RECEPTION_CODE_PATTERN, VOICE_CHOICES, canUseAgent, receptionCheckinPath,
+  RECEPTION_EXTENSION_ID, RECEPTION_LIMITS, RECEPTION_CODE_PATTERN, VOICE_CHOICES, RECEPTIONIST_PRESETS, canUseAgent, receptionCheckinPath,
   type ReceptionCheckin, type ReceptionCheckinView, type ReceptionOutcome, type ReceptionPurpose, type ReceptionResponseKind,
   type ReceptionSettings, type ReceptionVisit, type ReceptionVisitSource, type ReceptionVisitView, type User,
 } from '@m2office/shared';
@@ -545,7 +545,7 @@ export class ReceptionService {
 
   /** 代わりの人・案内・記録を残す日数を変える（管理者と受付の担当）。 */
   async updateSettings(who: ReceptionActor, input: {
-    fallbackUserIds?: unknown; guidance?: unknown; retentionDays?: unknown; voice?: unknown; speakingStyle?: unknown; dailyVoiceLimit?: unknown;
+    fallbackUserIds?: unknown; guidance?: unknown; retentionDays?: unknown; voice?: unknown; speakingStyle?: unknown; dailyVoiceLimit?: unknown; persona?: unknown;
   }): Promise<{ error: string } | { settings: ReceptionSettings }> {
     if (!(await this.access(who.tenantId, who.userId)) || !(await this.isDesk(who.tenantId, who.userId))) {
       return { error: '受付の設定を変えられるのは、管理者と受付の担当だけです' };
@@ -583,13 +583,18 @@ export class ReceptionService {
       if (!Number.isFinite(n) || n < 0 || n > RECEPTION_LIMITS.dailyVoiceMax) return { error: `1 日に声で受ける回数は 0〜${RECEPTION_LIMITS.dailyVoiceMax} 回で入れてください` };
       next.dailyVoiceLimit = n;
     }
+    if (input.persona !== undefined) {
+      // 用意した人物だけを選べる（任意の絵の URL を出させない。第56.10節）
+      if (typeof input.persona !== 'string' || !RECEPTIONIST_PRESETS.some((p) => p.id === input.persona)) return { error: 'その受付係は選べません' };
+      next.persona = input.persona;
+    }
     await repo.saveTenantSettings(who.tenantId, 'reception', next, who.userId);
     await repo.appendAudit({
       id: randomUUID(), tenantId: who.tenantId, actorType: 'user', actorId: who.userId, action: 'reception.settings',
       targetType: 'tenant', targetId: who.tenantId,
       detail: {
         fallback: next.fallbackUserIds.length, retentionDays: next.retentionDays, guidance: Object.values(next.guidance).filter(Boolean).length,
-        voice: next.voice || null, dailyVoiceLimit: next.dailyVoiceLimit,
+        voice: next.voice || null, dailyVoiceLimit: next.dailyVoiceLimit, persona: next.persona,
       },
       occurredAt: this.now().toISOString(),
     });

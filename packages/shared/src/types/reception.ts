@@ -33,6 +33,8 @@ export interface ReceptionSettings {
   speakingStyle: string;
   /** 1 日に声で受付をする回数の上限（0〜1,000。既定 200。超えたら QR とタッチの呼び出しだけ。第56.18節） */
   dailyVoiceLimit: number;
+  /** 受付係の人物（{@link RECEPTIONIST_PRESETS} の ID。第56.10節） */
+  persona: string;
 }
 
 /** 受付の会社の設定の既定。 */
@@ -44,7 +46,33 @@ export const DEFAULT_RECEPTION_SETTINGS: ReceptionSettings = {
   voice: '',
   speakingStyle: '',
   dailyVoiceLimit: 200,
+  persona: 'illust-a',
 };
+
+/**
+ * 受付係の人物（第56.10節）。どれも**実在しない人物**。
+ *
+ * - `illustration` は画面が線と面で描く（絵のファイルが要らない。服と背景は会社の見た目の色）
+ * - `photo` は写真のような実在しない人物の絵。`packages/web/public/receptionists/<id>/` に、ふだんの顔・瞬き・口の形（あ・い・う・え・お）の 7 枚の JPEG を置く
+ *   （置き方はそこの README）。**置いていない人物は画面に出さない。** 絵はリポジトリの持ち主が用意して置き、権利の確かめられない絵は置かない
+ *
+ * `voice` は人物に合う既定の声（会社が声を選んでいなければ使う）。
+ */
+export const RECEPTIONIST_PRESETS: { id: string; label: string; kind: 'illustration' | 'photo'; voice: string }[] = [
+  { id: 'illust-a', label: 'イラスト（女性）', kind: 'illustration', voice: 'Aoede' },
+  { id: 'illust-b', label: 'イラスト（男性）', kind: 'illustration', voice: 'Charon' },
+  { id: 'photo1', label: '写真（女性）', kind: 'photo', voice: 'Kore' },
+  { id: 'photo2', label: '写真（男性）', kind: 'photo', voice: 'Orus' },
+  { id: 'photo3', label: '写真（女性・2）', kind: 'photo', voice: 'Leda' },
+  { id: 'photo4', label: '写真（女性・3）', kind: 'photo', voice: 'Callirrhoe' },
+  { id: 'photo5', label: '写真（女性・4）', kind: 'photo', voice: 'Autonoe' },
+];
+
+/** 写真のような受付係の絵の名前（ふだん・瞬き・口の形）。 */
+export const RECEPTIONIST_FRAMES = ['base', 'blink', 'a', 'i', 'u', 'e', 'o'] as const;
+
+/** 受付係の口の形（閉じ・あ・い・う・え・お）。 */
+export type ReceptionistMouth = 'closed' | 'a' | 'i' | 'u' | 'e' | 'o';
 
 /** 受付の決まり（第56.5節・第56.6節・第56.9節・第56.18節）。 */
 export const RECEPTION_LIMITS = {
@@ -217,6 +245,10 @@ export interface ReceptionKioskState {
   fallback: string;
   /** 声で受付ができるか。できなければ、その理由（QR とタッチの呼び出しだけで受ける） */
   voice: { available: true } | { available: false; reason: string };
+  /** 受付係の人物（{@link RECEPTIONIST_PRESETS} の ID） */
+  persona: string;
+  /** 会社の見た目の色（服と背景に使う。会社の見た目が無ければ null。第46章） */
+  colors: { primary: string; onPrimary: string; background: string; surface: string; text: string } | null;
 }
 
 /** 画面に出す来訪の予定（相手の名前と、来たかを添える）。 */

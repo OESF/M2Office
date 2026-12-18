@@ -41,6 +41,18 @@ export async function kioskVoice(deps: AppDeps, tenantId: string): Promise<Recep
 }
 
 /**
+ * 受付係の服と背景の色（会社の見た目。第46章・第56.10節）。会社の見た目を作っていなければ null（端末の既定の色）。
+ *
+ * @remarks 端末から読まれるたびに会社の見た目を作らない（`current` は読むだけ）
+ */
+export async function kioskColors(deps: AppDeps, tenantId: string): Promise<ReceptionKioskState['colors']> {
+  const design = await deps.companyDesign.current(tenantId).catch(() => null);
+  if (!design) return null;
+  const c = design.tokens.colors;
+  return { primary: c.primary, onPrimary: c.onPrimary, background: c.background, surface: c.surface, text: c.text };
+}
+
+/**
  * 受付の端末の API（`/v1/reception-kiosk`）。
  *
  * @remarks テナント境界: 会社はアドレスで決まり、端末の鍵はその会社の中でだけ引く（不変則 I-2）
@@ -99,6 +111,8 @@ export function receptionKioskRoute(deps: AppDeps) {
       companyName: settings.company.shortName || settings.company.legalName || tenant.name,
       fallback: settings.reception.guidance.fallback,
       voice: await kioskVoice(deps, tenant.id),
+      persona: settings.reception.persona,
+      colors: await kioskColors(deps, tenant.id),
     };
     return c.json(state);
   });
