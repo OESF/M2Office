@@ -77,7 +77,7 @@ export function buildDataRecipients(f: DataRecipientFacts): DataRecipient[] {
     {
       // 声の受付の推論（第56.12節）。ログインの無い来訪者の声を渡すので、秘書の推論とは分けて出す
       id: 'reception', name: 'Google（Gemini API）', purpose: `受付（会社の入口の端末で、来訪のお客様を声で迎える${f.receptionBadge ? '。社員証で打刻した従業員に声をかける' : ''}）`,
-      data: `${f.receptionVoice || !f.receptionBadge ? '来訪者の声と、受付に要る手がかり（社内の人の名前と読み・今日の来訪の予定の会社と名前・会社が登録した案内・会社情報の公開の項目・サイトのチャットで社外向けに承認した案内・その時の様子）。' : ''}${f.receptionBadge ? '社員証を発行した従業員の呼び名（ふりがなの姓。受付係の声を作るため）と、その日の一声を作るための様子（日付・天気。名前は渡さない）。' : ''}カメラの映像は渡さない。${f.ai.geminiSource === 'tenant'
+      data: `${f.receptionVoice || !f.receptionBadge ? '来訪者の声と、受付に要る手がかり（社内の人の名前と読み・今日の来訪の予定の会社と名前・会社が登録した案内・会社情報の公開の項目・サイトのチャットで社外向けに承認した案内・その時の様子）。' : ''}${f.receptionBadge ? '社員証を発行した従業員の呼び名（台帳の呼び名か、ふりがなの姓。受付係の声を作るため。フルネームは渡さない）と、その日の一声を作るための様子（日付・天気。名前は渡さない）。' : ''}カメラの映像は渡さない。${f.ai.geminiSource === 'tenant'
         ? '扱いは自社と Google の契約による'
         : 'M2Office は学習に使わせない（第11.9.3節）'}`,
       location: '国外を含む（Google の設備）', contract: f.ai.geminiSource === 'tenant' ? 'company' : 'operator', active: cloudAi && (!!f.receptionVoice || !!f.receptionBadge),

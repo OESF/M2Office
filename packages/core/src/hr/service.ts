@@ -28,6 +28,21 @@ export const HR_IMPORT_MAX_ROWS = 1000;
 /** 取り込みで手続きを作る範囲（日）。これより前の入社・退職の手続きは作らない（もう済んでいるため）。 */
 export const HR_IMPORT_PROCEDURE_DAYS = 60;
 
+/** 呼び名の長さの上限（第30.6.4節）。 */
+export const HR_CALL_NAME_MAX = 20;
+
+/**
+ * 呼び名（愛称）を整える。前後の空白・改行・制御文字・かっこと引用符を除き、20 文字までにする。
+ * 敬称は足さない（書いたとおりに呼ぶ。ADR-0174）。
+ *
+ * @param raw 画面や本人から受けた値
+ * @returns 整えた呼び名（空なら呼び名なし）
+ */
+export function cleanCallName(raw: unknown): string {
+  return [...String(raw ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/[()（）「」『』【】\[\]{}<>〈〉《》"'“”‘’`]/g, '').replace(/\s+/g, ' ').trim()]
+    .slice(0, HR_CALL_NAME_MAX).join('').trim();
+}
+
 /** 従業員を作る・直すときの入力。 */
 export interface EmployeeInput {
   code?: string;
@@ -45,6 +60,8 @@ export interface EmployeeInput {
   title?: string;
   userId?: string | null;
   note?: string;
+  /** 呼び名（愛称。第30.6.4節）。 */
+  callName?: string;
 }
 
 /** 雇用条件を足すときの入力。 */
@@ -324,6 +341,7 @@ export class HrService {
     if (input.kana !== undefined) next.kana = text(input.kana, 100);
     for (const k of ['address', 'phone', 'email', 'department', 'title'] as const) if (input[k] !== undefined) next[k] = text(input[k], 300);
     if (input.note !== undefined) next.note = text(input.note, 2000);
+    if (input.callName !== undefined) next.callName = cleanCallName(input.callName);
     if (input.gender !== undefined) {
       if (!['', 'male', 'female', 'other'].includes(input.gender)) return { error: '性別の値が違います' };
       next.gender = input.gender;

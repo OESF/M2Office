@@ -6,7 +6,7 @@ export { HR_PACKAGE, HR_EXTENSION_VERSION } from './package.js';
 export { PostgresHrStore, type HrStore, type HrPhoto, type EmployeeRecord, type TermsRecord } from './store.js';
 export { matchText as matchPhotoText, parseNameTag, photoMime, HR_PHOTO_MAX_BYTES } from './photos.js';
 export {
-  HrService, hrAccess, ensureHrCompartment, jstToday, toHrDate, toFlag, HR_IMPORT_FIELDS, HR_IMPORT_MAX_ROWS, HR_IMPORT_PROCEDURE_DAYS,
+  HrService, hrAccess, ensureHrCompartment, jstToday, toHrDate, toFlag, HR_IMPORT_FIELDS, HR_IMPORT_MAX_ROWS, HR_IMPORT_PROCEDURE_DAYS, cleanCallName, HR_CALL_NAME_MAX,
   type HrServiceDeps, type EmployeeInput, type TermsInput, type HrImportResult, type HrImportField,
 } from './service.js';
 export {
@@ -67,7 +67,7 @@ export {
   type HrTerminal, type TerminalStore, type TerminalServiceDeps,
 } from './terminal.js';
 export {
-  BadgeService, PostgresBadgeStore, MemoryBadgeStore, renderBadgeCards, badgePunchKind, badgeGreeting, badgePunchIssues, familyName, BADGE_REPEAT_MS, BADGE_CANCEL_MS,
+  BadgeService, PostgresBadgeStore, MemoryBadgeStore, renderBadgeCards, badgePunchKind, badgeGreeting, badgeCallName, badgePunchIssues, familyName, BADGE_REPEAT_MS, BADGE_CANCEL_MS,
   greetingSlot, greetingDay, greetingPrompt, cleanGreetingLines, GREETING_SLOTS, GREETING_SCHEMA,
   type BadgeStore, type BadgeServiceDeps, type GreetingSlot, type GreetingLines,
 } from './badges.js';

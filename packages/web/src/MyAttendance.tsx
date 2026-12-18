@@ -59,7 +59,7 @@ export function MyAttendance() {
 
       <MyShifts />
       {(v.pinAllowed || v.badge?.pin) && <PunchPin />}
-      {v.badge?.issued && <MyBadge />}
+      {v.badge?.issued && <MyBadge callName={v.badge.callName ?? ''} fallback={v.badge.defaultCallName ?? ''} />}
       <MyPayslips />
       <MyYearEnd />
 
@@ -308,9 +308,18 @@ function MyYearEnd() {
  * 共有の端末で、名前と番号で打刻するときの 4 桁の番号（仕様書 第30.6.3節）。会社が許したときだけ出す。
  */
 /** 自分の社員証の QR（受付の端末のカメラに見せる。第30.6.4節）。 */
-function MyBadge() {
+/**
+ * 自分の社員証（QR を出す）と、受付係に呼ばれる名前（呼び名・愛称。仕様書 第30.6.4節）。
+ */
+function MyBadge({ callName, fallback }: { callName: string; fallback: string }) {
   const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [name, setName] = useState(callName);
+  const [saved, setSaved] = useState(callName);
+  const [msg, setMsg] = useState<string | null>(null);
+  const saveName = () => void api.myHr.setCallName(name)
+    .then((r) => { setName(r.callName); setSaved(r.callName); setMsg('決めました'); setError(null); })
+    .catch((e) => setError(describeError(e, '呼び名を決められませんでした')));
   useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
   const toggle = async () => {
     if (url) { setUrl(null); return; }
@@ -324,6 +333,12 @@ function MyBadge() {
       <div className="row wrap">
         <span className="grow">社員証</span>
         <button className="btn ghost small" aria-pressed={url !== null} onClick={() => void toggle()}>{url ? '閉じる' : 'QR を出す'}</button>
+      </div>
+      <div className="row wrap small">
+        <span className="grow">呼び名</span>
+        <input className="short" maxLength={20} placeholder={fallback} value={name} onChange={(e) => { setName(e.target.value); setMsg(null); }} aria-label="受付係に呼ばれる名前" />
+        <button className="btn small" disabled={name.trim() === saved} onClick={saveName}>決める</button>
+        {msg && <span className="ok-msg">{msg}</span>}
       </div>
       {url && <img className="myhr-badge-qr" src={url} alt="社員証の QR" width={220} height={220} />}
       {error && <p className="error">{error}</p>}

@@ -678,7 +678,7 @@ export interface MyHrView {
   /** 共有の端末で、名前と番号で打刻できる会社か（仕様書 第30.6.3節）。 */
   pinAllowed?: boolean;
   /** 受付の端末で社員証を見せて打刻できる会社なら、自分の社員証があるかと番号が要るか（仕様書 第30.6.4節）。 */
-  badge?: { issued: boolean; pin: boolean } | null;
+  badge?: { issued: boolean; pin: boolean; callName?: string; defaultCallName?: string } | null;
 }
 
 /** 1 年単位の変形労働時間制・フレックスタイム制・共有の端末の会社の決まりと、登録した端末（仕様書 第30.6.3節）。 */
@@ -3382,6 +3382,8 @@ export const api = {
     terminal: (t: string) => call<{ terminal: { name: string }; state: MyHrView['state'] }>(`/me/hr/terminal?t=${encodeURIComponent(t)}`),
     /** 共有の端末で、名前と番号で打刻するときの番号を決める（4 桁）。 */
     setPin: (pin: string) => call<{ ok: true }>('/me/hr/pin', { method: 'PUT', body: JSON.stringify({ pin }) }),
+    /** 受付係に呼ばれる名前（呼び名・愛称）を決める（仕様書 第30.6.4節）。空なら名字に「さん」。 */
+    setCallName: (callName: string) => call<{ callName: string }>('/me/hr/call-name', { method: 'PUT', body: JSON.stringify({ callName }) }),
     /** 自分の社員証の QR（SVG）。発行されていなければ null。 */
     badgeQr: () => fetchBlob('/me/hr/badge.svg'),
     fixDay: (date: string, fix: DayFixInput) => call<{ day: AttDay }>(`/me/hr/days/${date}`, { method: 'PUT', body: JSON.stringify(fix) }),

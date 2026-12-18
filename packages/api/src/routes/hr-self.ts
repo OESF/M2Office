@@ -7,7 +7,7 @@
 
 import { Hono } from 'hono';
 import QRCode from 'qrcode';
-import { jstDate, detectKind, MAX_FILE_BYTES, MIME, type DayFix } from '@m2office/core';
+import { jstDate, detectKind, MAX_FILE_BYTES, MIME, badgeCallName, type DayFix } from '@m2office/core';
 import type { AttPunchKind, HrEmployee } from '@m2office/shared';
 import type { AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
@@ -49,7 +49,7 @@ export function hrSelfRoute(deps: AppDeps) {
       pinAllowed: settings.terminal.pinAllowed,
       // 受付の端末で社員証を見せて打刻できる会社か・自分の社員証があるか・番号も要るか（第30.6.4節）
       badge: settings.enabled && settings.terminal.badgeAllowed
-        ? { issued: !!(await deps.hr.badges.qrText(tenant.id, employee.id)), pin: settings.terminal.badgePin } : null,
+        ? { issued: !!(await deps.hr.badges.qrText(tenant.id, employee.id)), pin: settings.terminal.badgePin, callName: employee.callName ?? '', defaultCallName: badgeCallName({ name: employee.name }) } : null,
     });
   });
 
@@ -93,6 +93,16 @@ export function hrSelfRoute(deps: AppDeps) {
     const b = await c.req.json<{ pin?: unknown }>().catch(() => ({} as { pin?: unknown }));
     const r = await deps.hr.terminals.setPin(tenant.id, c.get('employee').id, b.pin);
     return 'error' in r ? c.json(r, 400) : c.json(r);
+  });
+
+  /** 受付係に呼ばれる名前（呼び名・愛称）を決める。空にすると、名字に「さん」で呼ぶ（第30.6.4節、ADR-0174）。 */
+  app.put('/call-name', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const b = await c.req.json<{ callName?: unknown }>().catch(() => ({} as { callName?: unknown }));
+    const res = await deps.hr.service.update(tenant.id, user.id, c.get('employee').id, { callName: String(b.callName ?? '') });
+    if ('error' in res) return c.json(res, 400);
+    void deps.hr.badges.prepareName(tenant.id, res.employee).catch(() => undefined);
+    return c.json({ callName: res.employee.callName ?? '' });
   });
 
   /** 1 日の打刻を直す（締めた期間は直せない）。 */

@@ -57,18 +57,18 @@ interface EmployeeRow {
   id: string; code: string; name: string; kana: string; birth_date: unknown; gender: HrEmployee['gender']; address: string;
   phone: string; email: string; hired_on: unknown; left_on: unknown; leave_reason: string; employment: HrEmployee['employment'];
   category: HrEmployee['category']; department: string; title: string; user_id: string | null; status: HrEmployee['status'];
-  note: string; updated_at: unknown; photo_at: unknown;
+  note: string; updated_at: unknown; photo_at: unknown; call_name: string | null;
 }
 
 const EMPLOYEE_SELECT = `select id, code, name, kana, birth_date::text, gender, address, phone, email, hired_on::text, left_on::text,
-  leave_reason, employment, category, department, title, user_id, status, note, updated_at,
+  leave_reason, employment, category, department, title, user_id, status, note, updated_at, call_name,
   (select p.updated_at from hr_employee_photos p where p.employee_id = hr_employees.id) as photo_at from hr_employees`;
 
 const toEmployee = (r: EmployeeRow): HrEmployee => ({
   id: r.id, code: r.code, name: r.name, kana: r.kana, birthDate: day(r.birth_date), gender: r.gender, address: r.address,
   phone: r.phone, email: r.email, hiredOn: day(r.hired_on), leftOn: day(r.left_on), leaveReason: r.leave_reason,
   employment: r.employment, category: r.category, department: r.department, title: r.title, userId: r.user_id,
-  status: r.status, note: r.note, updatedAt: iso(r.updated_at), photoAt: r.photo_at ? iso(r.photo_at) : null,
+  status: r.status, note: r.note, callName: r.call_name ?? '', updatedAt: iso(r.updated_at), photoAt: r.photo_at ? iso(r.photo_at) : null,
 });
 
 interface TermsRow {
@@ -152,19 +152,19 @@ export class PostgresHrStore implements HrStore {
 
   private values(tenantId: string, e: EmployeeRecord, by: string): unknown[] {
     return [e.id, tenantId, e.code, e.name, e.kana, e.birthDate, e.gender, e.address, e.phone, e.email, e.hiredOn, e.leftOn,
-      e.leaveReason, e.employment, e.category, e.department, e.title, e.userId, e.status, e.note, by];
+      e.leaveReason, e.employment, e.category, e.department, e.title, e.userId, e.status, e.note, by, e.callName ?? ''];
   }
 
   async insertEmployee(tenantId: string, e: EmployeeRecord, by: string): Promise<void> {
     await this.q(tenantId, `insert into hr_employees (id, tenant_id, code, name, kana, birth_date, gender, address, phone, email,
-      hired_on, left_on, leave_reason, employment, category, department, title, user_id, status, note, updated_by)
-      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`, this.values(tenantId, e, by));
+      hired_on, left_on, leave_reason, employment, category, department, title, user_id, status, note, updated_by, call_name)
+      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`, this.values(tenantId, e, by));
   }
 
   async updateEmployee(tenantId: string, e: EmployeeRecord, by: string): Promise<void> {
     await this.q(tenantId, `update hr_employees set code=$3, name=$4, kana=$5, birth_date=$6, gender=$7, address=$8, phone=$9, email=$10,
       hired_on=$11, left_on=$12, leave_reason=$13, employment=$14, category=$15, department=$16, title=$17, user_id=$18, status=$19,
-      note=$20, updated_by=$21, updated_at=now() where id=$1 and tenant_id=$2`, this.values(tenantId, e, by));
+      note=$20, updated_by=$21, call_name=$22, updated_at=now() where id=$1 and tenant_id=$2`, this.values(tenantId, e, by));
   }
 
   async addTerms(tenantId: string, t: TermsRecord): Promise<void> {

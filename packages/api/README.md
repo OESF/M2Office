@@ -249,7 +249,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `GET /v1/inventory/export` | 品目と数を書き出す（`format=csv` か `xlsx`。監査ログに残す） |
 | `GET /v1/hr/employees` | 人事・給与（第30章）: 従業員の一覧（いまの雇用条件の要点・済んでいない手続きの数）と、済んでいない手続き・会社の設定。**会社で入れていて人事区画 `hr` に入っている人だけ**。それ以外は `/v1/hr` のどの口も 403。一覧を開いたことも監査ログに残す |
 | `GET /v1/hr/employees/:id` | 1 人の台帳（雇用条件の履歴・手続き）。見たことを監査ログに残す（第30.21節） |
-| `POST /v1/hr/employees` ／ `PUT /v1/hr/employees/:id` | 従業員を作る（最初の雇用条件 `terms` と入社の手続きを作る）／ 台帳の基本の項目を直す（入社日を変えたら入社の手続きの期限を直す）。社員番号は会社の中で重ならない |
+| `POST /v1/hr/employees` ／ `PUT /v1/hr/employees/:id` | 従業員を作る（最初の雇用条件 `terms` と入社の手続きを作る）／ 台帳の基本の項目を直す（入社日を変えたら入社の手続きの期限を直す）。社員番号は会社の中で重ならない。呼び名（`callName`）を変えたら、社員証のある人の名前の声を作り直す |
 | `POST /v1/hr/employees/:id/terms` | 雇用条件を足す（`effectiveOn` 必須。前の条件を引き継ぎ、送った項目だけを変える履歴。`schedule`: fixed・shift で働き方） |
 | `PUT /v1/hr/employees/:id/photo` ／ `DELETE /v1/hr/employees/:id/photo` | 顔写真を入れる（`file`。JPEG か PNG・1 MB まで。前の写真は残さない）／ 外す（第30.5.4節、ADR-0055） |
 | `POST /v1/hr/photos/import` | 顔写真をまとめて取り込むときの 1 枚（`file`）。ファイル名（社員番号・氏名・ふりがな）か写真の中の名札で人に当てる。当てられなければ 422 と理由 |
@@ -293,6 +293,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `POST /v1/me/hr/punch` ／ `PUT /v1/me/hr/days/:date` | 本人が打刻する（`kind`: in・out・break_start・break_end。できない打刻は 409。共有の端末の QR を読んだときは `terminal` に QR の印。期限切れは 410）／ 1 日を直す（人事区画の人に知らせる。締めた期間は 400） |
 | `GET /v1/me/hr/terminal` ／ `PUT /v1/me/hr/pin` | 本人: 読んだ QR（`t`）の端末の名前と打刻の状態 ／ 共有の端末で名前と番号で打つときの 4 桁の番号を決める（仕様書 第30.6.3節） |
 | `GET /v1/me/hr/badge.svg` | 本人: 自分の社員証の QR（会社が許していないか、発行されていなければ 404。仕様書 第30.6.4節） |
+| `PUT /v1/me/hr/call-name` | 本人: 受付係に呼ばれる名前（呼び名・愛称。`callName`。空なら名字に「さん」）を決める。社員証があれば名前の声を作り直す（仕様書 第30.6.4節、ADR-0174） |
 | `POST /v1/me/hr/leave` ／ `DELETE /v1/me/hr/leave/:id` | 本人が有給を取る（`date`・`days`: 1 か 0.5。承認の段は挟まず、人事区画の人に知らせる）／ 取り消す |
 | `GET /v1/me/hr/payslips` ／ `GET .../payslips/:id` ／ `GET .../payslips/:id/pdf` | 本人の確定した給与明細（**同意が無ければ出さない**）／ 1 つと前の回からの差の説明 ／ PDF |
 | `PUT /v1/me/hr/payslip-consent` | 明細を画面で受け取る同意（`consent`: true・false。いつでも取り消せる） |
@@ -408,7 +409,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `POST` ／ `GET /v1/reception/checkins` ／ `GET /v1/reception/checkins/:id` ／ `POST /v1/reception/checkins/:id/respond` ／ `PUT /v1/reception/settings` | 来たことを知らせる（`visitId`、または約束の無い来訪の来訪者と `hostUserIds`。分からなければ代わりの人へ）／来訪の記録（`q`・`from`・`to`・`limit`・`offset`。受付の会話は載せない）／1 件（受付の会話を含む。知らせを受けた人は利用範囲の外でも開ける）／返事（`kind`: coming・wait・room・proxy・decline、`minutes`・`note`）／代わりの人・案内・記録を残す日数・受付係の人物（`persona`。用意した人物だけ）・声（`voice`）・話し方（`speakingStyle`）・1 日の声の受付の回数（`dailyVoiceLimit`。0〜1,000）（管理者と代わりの人） |
 | `GET` ／ `POST /v1/reception/devices` ／ `PATCH` ／ `DELETE /v1/reception/devices/:id` ／ `GET /v1/reception/devices/kiosk-qr.svg` | 受付の端末（第56.4節。管理者と代わりの人）: 一覧（名前・接続中か）／番号（`code`）と名前（`name`）で登録（5 台まで。監査ログ `reception.device_add`）／名前（`name`）か役割（`role`: `visitor`・`attendance`・`both`。人事が社員証の打刻を許していなければ 409。監査ログ `reception.device_role`）を変える／削除（鍵はその場で効かなくなる。監査ログ `reception.device_remove`）／端末で開く受付のページの QR。一覧は `badgeAllowed`（出退勤にも使えるか）を添える |
 | `POST /v1/reception-kiosk/pairings` ／ `GET /v1/reception-kiosk/pairings/qr.svg` ／ `POST /v1/reception-kiosk/pairings/poll` ／ `GET /v1/reception-kiosk/state` ／ `POST /v1/reception-kiosk/heartbeat` ／ `POST /v1/reception-kiosk/pass` ／ `POST /v1/reception-kiosk/call` ／ `GET /v1/reception-kiosk/checkins/:id` | **ログインなし**。受付の端末（第56.4節・第56.6節・第56.7節）。会社はアドレス、端末は端末の鍵（`Authorization: Bearer`）で決まる。登録の番号（同じ接続元から 1 時間に 20 回）・登録の QR（`/reception/settings?pair=番号`）・登録されたか（鍵を 1 度だけ返す）／端末の名前・会社の名前・止まったときの案内・声の受付が使えるか・受付係の人物・会社の見た目の色／生きている知らせ／カメラが読んだ QR で受け付ける（違う QR か番号が 1 分に 10 回を超えたら 10 分止めて 429）／「担当者を呼ぶ」（代わりの人へ）／この端末の受付の返事（相手の呼び名・結果・返事の文だけ）。受付を切った会社は 404。`/state` は端末の役割（`role`）も返し、出退勤だけの端末は `/pass` と声の受付を断る |
-| `POST /v1/reception-kiosk/badge` ／ `POST /v1/reception-kiosk/badge/cancel` ／ `GET /v1/reception-kiosk/badge/voices/:key` | **ログインなし**。社員証の QR での打刻（仕様書 第56.27節）。QR の中身（`text`）と、会社が求めるときは 4 桁の番号（`pin`）で打刻し、呼び名・打刻の種類と時刻・その日の一声の文（`line`）・続けて流す声の鍵（`voices`。名前の声と一声の声。第56.28節）だけを返す（10 分のうちに続けて見せたら打たずに `repeat`、番号が要れば `pin`）。知らない社員証は来訪の QR と同じく試しすぎに数える ／ 打った端末から 30 秒のうちの取り消し ／ 受付係の声（WAV） |
+| `POST /v1/reception-kiosk/badge` ／ `POST /v1/reception-kiosk/badge/cancel` ／ `GET /v1/reception-kiosk/badge/voices/:key` | **ログインなし**。社員証の QR での打刻（仕様書 第56.27節）。QR の中身（`text`）と、会社が求めるときは 4 桁の番号（`pin`）で打刻し、呼び名（`name`。台帳の呼び名を書いたとおりに。無ければ「〇〇さん」）・打刻の種類と時刻・その日の一声の文（`line`）・続けて流す声の鍵（`voices`。名前の声と一声の声。第56.28節）だけを返す（10 分のうちに続けて見せたら打たずに `repeat`、番号が要れば `pin`）。知らない社員証は来訪の QR と同じく試しすぎに数える ／ 打った端末から 30 秒のうちの取り消し ／ 受付係の声（WAV） |
 | `GET /v1/reception-invite/:token` ／ `GET /v1/reception-invite/:token/qr.svg` | 来訪者が QR のアドレス（`/r/{印}`）を開いたページの中身（ログインなし。来訪の日時・来訪者の呼び方・会社の名前だけ。効かない印は 404）と QR の画像。記録の道では印を伏せる |
 | `GET` ／ `POST /v1/print-designs` ／ `GET` ／ `PATCH` ／ `DELETE /v1/print-designs/:id` | 販促物の作成（仕様書 第41章）: 一覧（掲示の状態つき）／ 作る（`request`・`kind`・`size`・`photoFileId`。3 案）／ 1 つと版 ／ 題名・掲示の期間・置き場所 ／ 削除（作った人と管理者） |
 | `POST /v1/print-designs/:id/choose` ／ `revise` ／ `remake` ／ `removed`、`PATCH /v1/print-designs/:id/copy` | 案を選ぶ・前の版に戻す（`versionId`）／ 会話で直す（`instruction`・`photoFileId`）／ 作り直す（新しい物）／ 外した ／ 文面を直す（新しい版） |

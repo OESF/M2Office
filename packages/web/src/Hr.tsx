@@ -708,7 +708,7 @@ function EmployeeList({ onOpen }: { onOpen: (id: string) => void }) {
   const words = q.trim().toLowerCase();
   const shown = data.employees
     .filter((e) => showLeft || e.status !== 'left')
-    .filter((e) => !words || [e.name, e.kana, e.code, e.department].some((v) => v.toLowerCase().includes(words)));
+    .filter((e) => !words || [e.name, e.kana, e.callName ?? '', e.code, e.department].some((v) => v.toLowerCase().includes(words)));
   const importFile = async (f: File) => {
     try {
       setImported(await api.hr.importFile(f));
@@ -1000,7 +1000,7 @@ function EmployeeDetail({ id, onBack }: { id: string; onBack: () => void }) {
       <BadgeBox employeeId={id} active={d.employee.status === 'active'} onError={setError} />
       <div className="card hr-panel">
         <div className="row wrap">
-          {text('name', '氏名')}{text('kana', 'ふりがな')}{text('code', '社員番号')}
+          {text('name', '氏名')}{text('kana', 'ふりがな')}{text('callName', '呼び名')}{text('code', '社員番号')}
           <label className="small">生年月日 <input type="date" value={draft.birthDate ?? ''} onChange={(e) => set({ birthDate: e.target.value || null })} /></label>
           <select value={draft.gender ?? ''} onChange={(e) => set({ gender: e.target.value as HrEmployee['gender'] })} aria-label="性別">
             <option value="">性別</option><option value="male">男</option><option value="female">女</option><option value="other">その他</option>
@@ -1028,7 +1028,7 @@ function EmployeeDetail({ id, onBack }: { id: string; onBack: () => void }) {
           <button className="btn small" onClick={() => act(() => api.hr.update(id, {
             name: draft.name, kana: draft.kana, code: draft.code, birthDate: draft.birthDate, gender: draft.gender, hiredOn: draft.hiredOn,
             employment: draft.employment, category: draft.category, department: draft.department, title: draft.title,
-            address: draft.address, phone: draft.phone, email: draft.email, note: draft.note, userId: draft.userId ?? null,
+            address: draft.address, phone: draft.phone, email: draft.email, note: draft.note, userId: draft.userId ?? null, callName: draft.callName ?? '',
           }), '保存できませんでした', () => setSaved(true))}>保存</button>
           {saved && <span className="small muted">保存しました</span>}
         </div>

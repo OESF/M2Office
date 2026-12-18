@@ -209,6 +209,17 @@ export function familyName(name: string): string {
   return name.trim().split(/[\s\u3000]+/)[0] ?? '';
 }
 
+/**
+ * 受付の端末で呼ぶ名前（画面に出す。第30.6.4節、ADR-0174）。台帳の呼び名を書いたとおりに使い、無ければ氏名の姓に「さん」を付ける。
+ * フルネームは出さない。
+ *
+ * @param e 従業員
+ * @returns 敬称まで入った呼び名（「はなちゃん」「山田さん」）
+ */
+export function badgeCallName(e: Pick<HrEmployee, 'name' | 'callName'>): string {
+  return e.callName?.trim() || `${familyName(e.name)}さん`;
+}
+
 /** 端末で見せる打刻の種類（打刻の状態から決める。Q-522）。 */
 export function badgePunchKind(state: 'off' | 'working' | 'break'): AttPunchKind {
   return state === 'off' ? 'in' : state === 'break' ? 'break_end' : 'out';
@@ -447,7 +458,7 @@ export class BadgeService {
     const employeeId = TOKEN.test(token) ? await this.deps.store.badgeByHash(tenantId, hash(token)) : null;
     const e = employeeId ? await this.deps.hrStore.getEmployee(tenantId, employeeId) : null;
     if (!e || !this.active(e)) return { error: 'この社員証は使えません', status: 404, unknown: true };
-    const call = familyName(e.name);
+    const call = badgeCallName(e);
     if (allowed.badgePin) {
       if (pin === undefined || pin === null || pin === '') return { status: 'pin', name: call };
       const ok = await this.deps.terminals.checkPin(tenantId, e, pin);
@@ -495,9 +506,24 @@ export class BadgeService {
     return this.deps.voiceOf(tenantId).catch(() => null);
   }
 
-  /** 名前の声の文（呼び名の読みで作る。読み違えないため）。 */
+  /** 名前の声の文（呼び名を書いたとおりに。無ければ、読み違えないよう、ふりがなの姓で作る）。 */
   private static nameText(e: HrEmployee): string {
-    return `${familyName(e.kana) || familyName(e.name)}さん、`;
+    const own = e.callName?.trim();
+    return `${own || `${familyName(e.kana) || familyName(e.name)}さん`}、`;
+  }
+
+  /**
+   * 呼び名を変えたときに、名前の声を作り直しておく（社員証を発行している人だけ。次の打刻で名前の声が抜けないように）。
+   *
+   * @remarks 危険度: write-internal（会社の AI で読み上げの声を作って持つ。渡すのは呼び名だけ）
+   */
+  async prepareName(tenantId: string, e: HrEmployee): Promise<void> {
+    if (!(await this.allowed(tenantId)) || !(await this.qrText(tenantId, e.id))) return;
+    const voice = await this.voiceName(tenantId);
+    if (!voice) return;
+    const text = BadgeService.nameText(e);
+    const key = BadgeService.key(voice, text);
+    if (!(await this.deps.store.hasVoice(tenantId, key))) await this.make(tenantId, voice, text, e.id, key);
   }
 
   /**

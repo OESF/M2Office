@@ -124,6 +124,7 @@ export const HR_BADGE_PREFIX = 'M2O-B1:';
 
 /**
  * 社員証を見せた打刻の結果（受付の端末に返すもの。勤怠や給与は入れない。第56.27節）。
+ * `name` は呼び名（台帳の呼び名を書いたとおりに。無ければ「〇〇さん」。敬称まで入っているので、画面はそのまま出す。第30.6.4節）。
  * `line` は画面に出す一声、`voices` は続けて流す声の鍵（名前の声と一声の声。第56.28節）。
  */
 export type BadgePunchResult =
@@ -302,6 +303,8 @@ export interface HrEmployee {
   userId: string | null;
   status: 'active' | 'left';
   note: string;
+  /** 呼び名（愛称。受付係が社員証の打刻のときに書いたとおりに呼ぶ。空なら、ふりがなの姓に「さん」。第30.6.4節、ADR-0174）。 */
+  callName?: string;
   updatedAt: string;
   /** 顔写真を入れた日時（無ければ `null`。取り込み直すと変わるので、画面は写真の URL に添えて古い写真を見せないようにする）。 */
   photoAt?: string | null;

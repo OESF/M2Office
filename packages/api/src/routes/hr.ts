@@ -62,7 +62,10 @@ export function hrRoute(deps: AppDeps) {
     const { tenant, user } = c.get('ctx');
     const body = await c.req.json<EmployeeInput>().catch(() => ({}) as EmployeeInput);
     const res = await service.update(tenant.id, user.id, c.req.param('id'), body);
-    return 'error' in res ? c.json(res, 400) : c.json(res);
+    if ('error' in res) return c.json(res, 400);
+    // 呼び名を変えたら、受付係の名前の声を作り直しておく（第30.6.4節）
+    if (body.callName !== undefined) void deps.hr.badges.prepareName(tenant.id, res.employee).catch(() => undefined);
+    return c.json(res);
   });
 
   /** 雇用条件を足す（履歴）。 */

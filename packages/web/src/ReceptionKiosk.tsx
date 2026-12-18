@@ -601,7 +601,7 @@ export function ReceptionKiosk() {
       {phase.kind === 'result' && <p className="rk-caption is-reply" role="status">{phase.text}</p>}
       {phase.kind === 'punch' && (
         <div className="rk-punch" role="status">
-          <p className="rk-punch-name">{phase.name}さん</p>
+          <p className="rk-punch-name">{phase.name}</p>
           <p className="rk-punch-kind">{phase.label}<span>{phase.time}</span></p>
           {phase.note && <p className="rk-punch-note">{phase.note}</p>}
           {canCancel && phase.punchId && <button className="rk-punch-cancel" onClick={() => void cancelPunch(phase.punchId!)}>取り消す</button>}
@@ -609,7 +609,7 @@ export function ReceptionKiosk() {
       )}
       {phase.kind === 'pin' && (
         <div className="rk-pin">
-          <p className="rk-punch-name">{phase.name ? `${phase.name}さん` : ''}</p>
+          <p className="rk-punch-name">{phase.name}</p>
           <p className="rk-pin-dots" aria-label={`${phase.digits.length} 桁を入れました`}>{'●'.repeat(phase.digits.length)}{'○'.repeat(4 - phase.digits.length)}</p>
           {phase.error && <p className="rk-error" role="alert">{phase.error}</p>}
           <div className="rk-pin-keys">
