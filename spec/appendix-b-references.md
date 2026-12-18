@@ -183,3 +183,15 @@ iPhone で撮った名刺の写真を渡すと、読み取って Excel に追記
 | 総務省「クラウドサービス提供における情報セキュリティ対策ガイドライン」 | 第 3 版（2021 年 9 月） | https://www.soumu.go.jp/main_content/000771515.pdf |
 | 総務省・経済産業省「AI事業者ガイドライン」本編 | 第 1.2 版（2026 年 3 月 31 日） | https://www.meti.go.jp/shingikai/mono_info_service/ai_shakai_jisso/pdf/20260331_1.pdf |
 | 同 別添（付属資料） | 第 1.2 版（2026 年 3 月 31 日） | https://www.soumu.go.jp/main_content/001064286.pdf |
+
+### B.9 来訪の受付のサービス（第 0.710.0 版）
+
+第56章（AI の受付）を考えるときに見た、来訪の受付を売るサービスと技術の資料。機能の比べと、M2Office が踏み込むところを決めるために使った。中身は各社の案内であり、数字の裏付けは確かめていない。
+
+| 資料 | 見たこと | 所在 |
+|---|---|---|
+| RECEPTIONIST（国内の受付のサービス） | タブレットの受付・事前の予定と 6 桁の受付の番号と QR・Slack や Teams など 10 を超えるチャットへの知らせ | https://www.aspicjapan.org/asu/service/15855 |
+| 受付のサービスの比べ（BOXIL） | 国内の受付のサービスの機能と価格。担当者が不在のときの代わりの知らせの大切さ | https://boxil.jp/mag/a2956/ |
+| Envoy（海外の受付のサービス） | 事前の登録・カレンダーからの招待・メールで送る QR・メールやプッシュでの知らせ・入館証の印刷・来訪を断る人の一覧 | https://envoy.com/features/visitor-pre-registration |
+| AI の受付（アバター）の解説 | タブレットやサイネージに人物を出し、声で応対する受付の仕組みと使われる場所 | https://crystal-method.com/blog/ai-avatar-unmanned-reception/ |
+| Gemini API のエフェメラル トークン | 端末が Gemini Live に直につなぐための短い時間だけ効く鍵（Q-510 の案 B） | https://ai.google.dev/gemini-api/docs/live-api/ephemeral-tokens |
