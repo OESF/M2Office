@@ -115,6 +115,8 @@ export function receptionKioskRoute(deps: AppDeps) {
       persona: receptionistOf(settings.reception.persona).id,
       colors: await kioskColors(deps, tenant.id),
     };
+    // 出退勤に使う端末は 1 分ごとに読みに来る。その日の一声が無ければ裏で作り始める（第56.28節）
+    if (state.role !== 'visitor') void deps.hr.badges.prepareDay(tenant.id).catch(() => undefined);
     return c.json(state);
   });
 

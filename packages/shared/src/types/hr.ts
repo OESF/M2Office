@@ -122,10 +122,13 @@ export interface HrTerminalSettings {
 /** 社員証の QR の中身の頭（来訪者の QR と分ける。第56.27節）。 */
 export const HR_BADGE_PREFIX = 'M2O-B1:';
 
-/** 社員証を見せた打刻の結果（受付の端末に返すもの。勤怠や給与は入れない。第56.27節）。 */
+/**
+ * 社員証を見せた打刻の結果（受付の端末に返すもの。勤怠や給与は入れない。第56.27節）。
+ * `line` は画面に出す一声、`voices` は続けて流す声の鍵（名前の声と一声の声。第56.28節）。
+ */
 export type BadgePunchResult =
-  | { status: 'punched'; punchId: string; name: string; label: string; at: string; voice: string | null }
-  | { status: 'repeat'; name: string; label: string; at: string; voice: string | null }
+  | { status: 'punched'; punchId: string; name: string; label: string; at: string; line: string; voices: string[] }
+  | { status: 'repeat'; name: string; label: string; at: string; line: string; voices: string[] }
   | { status: 'pin'; name: string };
 
 /** 勤務の型（早番・遅番など）。 */

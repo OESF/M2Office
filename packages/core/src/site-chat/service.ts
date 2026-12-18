@@ -18,7 +18,7 @@ import type { Logger } from '../log/logger.js';
 import type { Repository } from '../repository/types.js';
 import { withAiUsage } from '../usage/ai-usage.js';
 import {
-  SITE_CHAT_PERSONAL_NOTE, SITE_CHAT_UNAVAILABLE, answerSiteChat, canAnswer, fallbackLinks, materialText, type SiteChatCompanyFacts, type SiteChatShownLink,
+  SITE_CHAT_PERSONAL_NOTE, SITE_CHAT_UNAVAILABLE, answerSiteChat, canAnswer, fallbackLinks, materialText, usableQa, type SiteChatCompanyFacts, type SiteChatShownLink,
 } from './answer.js';
 import { readSite } from '../competitors/reader.js';
 import type { PageFetcher } from '../competitors/fetcher.js';
@@ -485,6 +485,28 @@ export class SiteChatService {
   }
 
   /** よくある QA（足した順）。 */
+  /**
+   * AI の受付の受付係（第56.29節）に渡す、社外向けに承認した案内（会社の案内・答えない話題・案内の名前・よくある QA）。
+   * チャットを動かしている会社だけ。確かめていない AI の文は入れない（第51.3.4節）。
+   *
+   * @remarks 危険度: read
+   * @returns 受付係への文（6,000 字まで）。無ければ空
+   */
+  async approvedForReception(tenantId: string): Promise<string> {
+    const s = await this.deps.store.get(tenantId);
+    if (!s || s.status !== 'live') return '';
+    const c = s.config;
+    const lines: string[] = [];
+    const guide = c.unchecked.includes('guide') ? '' : c.guide.trim();
+    if (guide) lines.push(`会社の案内:\n${guide}`);
+    if (c.avoid.trim()) lines.push(`答えない話題: ${c.avoid.trim()}`);
+    if (c.links.length) lines.push(`案内できるページ（名前だけ。URL は読み上げない）: ${c.links.map((l) => l.label).join('、')}`);
+    const qa = usableQa(await this.deps.store.listQa(tenantId));
+    if (qa.length) lines.push(`よくある質問:\n${qa.map((q) => `Q: ${q.question}\nA: ${q.answer}`).join('\n')}`);
+    const text = lines.join('\n\n');
+    return [...text].length > 6000 ? `${[...text].slice(0, 6000).join('')}…` : text;
+  }
+
   async listQa(tenantId: string): Promise<SiteChatQa[]> {
     return this.deps.store.listQa(tenantId);
   }

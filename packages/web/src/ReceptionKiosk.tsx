@@ -353,21 +353,29 @@ export function ReceptionKiosk() {
     qrNoteTimer.current = window.setTimeout(() => setQrNote(null), 5000);
   }, []);
 
-  /** 受付係の声を鳴らす（口が動くよう、分析の口を通す）。無ければ短い音だけ。 */
-  const say = useCallback(async (voice: string | null) => {
+  /** 受付係の声を続けて鳴らす（名前の声と一声の声。口が動くよう、分析の口を通す）。無ければ短い音だけ。 */
+  const say = useCallback(async (voices: string[]) => {
     const out = output.current;
     if (!out) return;
-    if (!voice) { chime(out); return; }
+    if (!voices.length) { chime(out); return; }
     try {
-      const r = await kioskFetch(`/badge/voices/${voice}`, {}, key);
-      if (!r.ok) { chime(out); return; }
-      const buffer = await out.decodeAudioData(await r.arrayBuffer());
+      const buffers = await Promise.all(voices.map(async (v) => {
+        const r = await kioskFetch(`/badge/voices/${v}`, {}, key);
+        return r.ok ? out.decodeAudioData(await r.arrayBuffer()) : null;
+      }));
+      const ready = buffers.filter((b): b is AudioBuffer => !!b);
+      if (!ready.length) { chime(out); return; }
       hush();
-      const source = out.createBufferSource();
-      source.buffer = buffer;
-      source.connect(analyserRef.current ?? out.destination);
-      source.start();
-      playing.current = { at: out.currentTime + buffer.duration, sources: [source] };
+      let at = out.currentTime + 0.05;
+      const sources = ready.map((buffer) => {
+        const source = out.createBufferSource();
+        source.buffer = buffer;
+        source.connect(analyserRef.current ?? out.destination);
+        source.start(at);
+        at += buffer.duration;
+        return source;
+      });
+      playing.current = { at, sources };
     } catch {
       chime(out);
     }
@@ -376,7 +384,7 @@ export function ReceptionKiosk() {
   /** 社員証の打刻を出す（5 秒。「取り消す」は 10 秒）。 */
   const showPunch = useCallback((r: Extract<BadgePunchResult, { status: 'punched' | 'repeat' }>) => {
     const time = new Date(r.at).toLocaleTimeString('ja-JP', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Tokyo' });
-    setPhase({ kind: 'punch', name: r.name, label: r.label, time, punchId: r.status === 'punched' ? r.punchId : null, note: r.status === 'repeat' ? 'さきほど記録しました' : '' });
+    setPhase({ kind: 'punch', name: r.name, label: r.label, time, punchId: r.status === 'punched' ? r.punchId : null, note: r.line });
     setCanCancel(r.status === 'punched');
     // 打刻した人が立ったままでも、続けて声の受付を始めない
     coolUntil.current = Date.now() + COOLDOWN_MS;
@@ -384,7 +392,7 @@ export function ReceptionKiosk() {
     cancelTimer.current = window.setTimeout(() => setCanCancel(false), CANCEL_MS);
     clearTimeout(resultTimer.current);
     resultTimer.current = window.setTimeout(() => setPhase({ kind: 'idle' }), r.status === 'punched' ? CANCEL_MS : PUNCH_MS);
-    void say(r.voice);
+    void say(r.voices);
   }, [say]);
 
   /** 社員証の QR で打刻する（会社が求めれば番号も）。 */

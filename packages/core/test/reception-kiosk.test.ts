@@ -1,5 +1,6 @@
 /**
- * @file 受付の端末（登録・鍵・つながらない知らせ・試しすぎの止め・1 日の声の回数）と、端末からの受付（QR と番号・声の受付係の道具・会話を残す）の確かめ（仕様書 第56.4節・第56.6節〜第56.8節・第56.11節）。
+ * @file 受付の端末（登録・鍵・つながらない知らせ・試しすぎの止め・1 日の声の回数）と、端末からの受付（QR と番号・声の受付係の道具・会話を残す・
+ * 受付係に渡す会社の情報とお客様のこと）の確かめ（仕様書 第56.4節・第56.6節〜第56.8節・第56.11節・第56.28節・第56.29節）。
  */
 
 import { test } from 'node:test';
@@ -8,7 +9,7 @@ import pg from 'pg';
 import { DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, type Notification, type TenantSettings } from '@m2office/shared';
 import {
   MemoryDeviceStore, MemoryReceptionStore, PostgresDeviceStore, ReceptionDevices, ReceptionKiosk, ReceptionService, SecretBox,
-  receptionNameMatches, tokenFromQr, type Repository,
+  receptionMoment, receptionNameMatches, tokenFromQr, type Repository,
 } from '../src/index.js';
 
 /** 2026-12-21（月）10:00（日本時間） */
@@ -16,11 +17,11 @@ const NOW = new Date('2026-12-21T01:00:00Z');
 const at = (date: string, hhmm: string) => `${date}T${hhmm}:00+09:00`;
 const SECRET = 'a'.repeat(40);
 
-function setup(opts: { enabled?: boolean; fallback?: string[] } = {}) {
+function setup(opts: { enabled?: boolean; fallback?: string[]; extra?: Partial<ConstructorParameters<typeof ReceptionKiosk>[0]> } = {}) {
   let clock = NOW;
   let settings: TenantSettings = {
     ...DEFAULT_TENANT_SETTINGS,
-    company: { ...DEFAULT_TENANT_SETTINGS.company, legalName: '株式会社アルファ' },
+    company: { ...DEFAULT_TENANT_SETTINGS.company, legalName: '株式会社アルファ', address: '東京都千代田区千代田1-1', phone: '03-0000-0000' },
     reception: { ...DEFAULT_TENANT_SETTINGS.reception, enabled: opts.enabled ?? true, fallbackUserIds: opts.fallback ?? [] },
   };
   const users = [
@@ -54,7 +55,7 @@ function setup(opts: { enabled?: boolean; fallback?: string[] } = {}) {
   });
   const deviceStore = new MemoryDeviceStore();
   const devices = new ReceptionDevices({ store: deviceStore, repo, reception, now });
-  const kiosk = new ReceptionKiosk({ reception, devices, store, repo, now });
+  const kiosk = new ReceptionKiosk({ reception, devices, store, repo, now, ...opts.extra });
   return {
     reception, devices, kiosk, store, deviceStore, notes, audits,
     setClock: (d: Date) => { clock = d; }, setSettings: (f: (s: TenantSettings) => TenantSettings) => { settings = f(settings); },
@@ -206,6 +207,35 @@ test('声の受付係の道具: 予定を名前と相手で探し、社内の人
   const wrongDay = await s.kiosk.notify('t1', device, { visitRef: other.visit.id });
   assert.ok('checkinId' in wrongDay);
   assert.equal((await s.store.getCheckin('t1', wrongDay.checkinId))!.visitId, null, '今日でない予定は指せない');
+});
+
+test('受付係に渡すもの: 会社の公開の項目・社外向けに承認した案内・その時の様子。お客様が前にも来たかと所在地の都道府県', async () => {
+  const s = setup({
+    extra: {
+      momentOf: async () => receptionMoment(NOW, { area: '東京地方', text: '雨', rain: 80 }, DEFAULT_TENANT_SETTINGS.company),
+      approvedOf: async () => 'よくある質問:\nQ: 駐車場はありますか\nA: ございません',
+      addressOf: async () => '〒530-0001 大阪府大阪市北区梅田1-1',
+    },
+  });
+  const { device } = await register(s);
+  const b = await s.kiosk.briefing('t1');
+  assert.ok(b.company.includes('所在地: 東京都千代田区千代田1-1'));
+  assert.ok(b.company.some((x) => x.startsWith('営業する曜日: 月・火・水・木・金')));
+  assert.match(b.moment, /東京地方の今日の天気: 雨/);
+  assert.match(b.approved, /駐車場/);
+  assert.equal(JSON.stringify(b).includes('佐藤'), false, '社内の人の名前は入れない');
+
+  // 前の日に約束なしで来た方が、今日は約束をして来た
+  s.setClock(new Date('2026-12-18T01:00:00Z'));
+  assert.ok('checkinId' in await s.kiosk.notify('t1', device, { company: 'ベータ商事', name: '山田 太郎', purpose: 'noAppointment' }));
+  s.setClock(NOW);
+  await s.reception.addVisit(u1, { startAt: at('2026-12-21', '14:00'), visitorCompany: '株式会社ベータ商事', visitorName: '山田 太郎', visitorEmail: 'yamada@beta.example.jp' });
+  const found = await s.kiosk.findVisit('t1', device, { company: 'ベータ商事', name: '山田', host: '佐藤' });
+  assert.ok('status' in found && found.status === 'found');
+  assert.equal(found.about, '以前にもお越しの方。お客様の会社の所在地（名刺から）: 大阪府（当社は東京都）');
+  await s.reception.addVisit(u1, { startAt: at('2026-12-21', '15:00'), visitorCompany: 'ガンマ', visitorName: '高橋 一' });
+  const first = await s.kiosk.findVisit('t1', device, { name: '高橋' });
+  assert.ok('status' in first && first.status === 'found' && first.about.startsWith('記録の上では初めてのご来訪'));
 });
 
 test('名前の比べ方: 敬称・会社の種類・空白・カタカナとひらがなの違いを除く', () => {

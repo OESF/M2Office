@@ -8,3 +8,5 @@ export * from './devices.js';
 export * from './kiosk.js';
 export * from './tools.js';
 export * from './agents.js';
+export * from './moment.js';
+export * from './weather.js';

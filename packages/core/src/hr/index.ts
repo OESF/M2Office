@@ -68,5 +68,6 @@ export {
 } from './terminal.js';
 export {
   BadgeService, PostgresBadgeStore, MemoryBadgeStore, renderBadgeCards, badgePunchKind, badgeGreeting, badgePunchIssues, familyName, BADGE_REPEAT_MS, BADGE_CANCEL_MS,
-  type BadgeStore, type BadgeServiceDeps,
+  greetingSlot, greetingDay, greetingPrompt, cleanGreetingLines, GREETING_SLOTS, GREETING_SCHEMA,
+  type BadgeStore, type BadgeServiceDeps, type GreetingSlot, type GreetingLines,
 } from './badges.js';

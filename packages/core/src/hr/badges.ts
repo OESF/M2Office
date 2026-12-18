@@ -25,6 +25,7 @@ import type { HrStore } from './store.js';
 import type { AttendanceService } from './attendance-service.js';
 import type { AttendanceStore } from './attendance-store.js';
 import type { TerminalService } from './terminal.js';
+import { receptionMomentText, type ReceptionMoment } from '../reception/moment.js';
 import { PUNCH_LABELS } from './terminal.js';
 import { jstToday } from './service.js';
 
@@ -49,8 +50,15 @@ export interface BadgeStore {
   listBadges(tenantId: string): Promise<{ employeeId: string; issuedAt: string }[]>;
   hasVoice(tenantId: string, key: string): Promise<boolean>;
   getVoice(tenantId: string, key: string): Promise<Uint8Array | null>;
-  putVoice(tenantId: string, key: string, employeeId: string | null, wav: Uint8Array): Promise<void>;
+  /** 声を持つ。`day` はその日の一声の声に付ける日付（第56.28節）。 */
+  putVoice(tenantId: string, key: string, employeeId: string | null, wav: Uint8Array, day?: string): Promise<void>;
   deleteVoices(tenantId: string, employeeId: string): Promise<void>;
+  /** その日の一声（場面 → 文の並び）。 */
+  getGreetings(tenantId: string, day: string): Promise<GreetingLines | null>;
+  /** その日の一声を持つ（前の日までの一声は消す）。 */
+  saveGreetings(tenantId: string, day: string, lines: GreetingLines): Promise<void>;
+  /** 前の日までの一声の声を消す。 */
+  dropDailyVoices(tenantId: string, day: string): Promise<void>;
   close?(): Promise<void>;
 }
 
@@ -122,20 +130,36 @@ export class PostgresBadgeStore implements BadgeStore {
     return rows[0] ? new Uint8Array(rows[0].wav) : null;
   }
 
-  async putVoice(tenantId: string, key: string, employeeId: string | null, wav: Uint8Array): Promise<void> {
-    await this.q(tenantId, `insert into hr_badge_voices (tenant_id, key, employee_id, wav) values ($1,$2,$3,$4)
-      on conflict (tenant_id, key) do update set wav = excluded.wav, created_at = now()`, [tenantId, key, employeeId, Buffer.from(wav)]);
+  async putVoice(tenantId: string, key: string, employeeId: string | null, wav: Uint8Array, day?: string): Promise<void> {
+    await this.q(tenantId, `insert into hr_badge_voices (tenant_id, key, employee_id, wav, day) values ($1,$2,$3,$4,$5)
+      on conflict (tenant_id, key) do update set wav = excluded.wav, day = excluded.day, created_at = now()`, [tenantId, key, employeeId, Buffer.from(wav), day ?? null]);
   }
 
   async deleteVoices(tenantId: string, employeeId: string): Promise<void> {
     await this.q(tenantId, `delete from hr_badge_voices where tenant_id = $1 and employee_id = $2`, [tenantId, employeeId]);
+  }
+
+  async getGreetings(tenantId: string, day: string): Promise<GreetingLines | null> {
+    const rows = await this.q<{ lines: GreetingLines }>(tenantId, `select lines from hr_daily_greetings where tenant_id = $1 and day = $2`, [tenantId, day]);
+    return rows[0]?.lines ?? null;
+  }
+
+  async saveGreetings(tenantId: string, day: string, lines: GreetingLines): Promise<void> {
+    await this.q(tenantId, `insert into hr_daily_greetings (tenant_id, day, lines) values ($1,$2,$3)
+      on conflict (tenant_id, day) do update set lines = excluded.lines, made_at = now()`, [tenantId, day, JSON.stringify(lines)],
+    [[`delete from hr_daily_greetings where tenant_id = $1 and day < $2`, [tenantId, day]]]);
+  }
+
+  async dropDailyVoices(tenantId: string, day: string): Promise<void> {
+    await this.q(tenantId, `delete from hr_badge_voices where tenant_id = $1 and day < $2`, [tenantId, day]);
   }
 }
 
 /** メモリの社員証の置き場（テスト用）。 */
 export class MemoryBadgeStore implements BadgeStore {
   readonly badges: { tenantId: string; id: string; employeeId: string; tokenHash: string; tokenEnc: string; status: 'active' | 'revoked'; issuedAt: string }[] = [];
-  readonly voices = new Map<string, { employeeId: string | null; wav: Uint8Array }>();
+  readonly voices = new Map<string, { employeeId: string | null; wav: Uint8Array; day?: string }>();
+  readonly greetings = new Map<string, GreetingLines>();
 
   async activeBadge(tenantId: string, employeeId: string) {
     const b = this.badges.find((x) => x.tenantId === tenantId && x.employeeId === employeeId && x.status === 'active');
@@ -162,11 +186,21 @@ export class MemoryBadgeStore implements BadgeStore {
   async getVoice(tenantId: string, key: string) {
     return this.voices.get(`${tenantId}|${key}`)?.wav ?? null;
   }
-  async putVoice(tenantId: string, key: string, employeeId: string | null, wav: Uint8Array) {
-    this.voices.set(`${tenantId}|${key}`, { employeeId, wav });
+  async putVoice(tenantId: string, key: string, employeeId: string | null, wav: Uint8Array, day?: string) {
+    this.voices.set(`${tenantId}|${key}`, { employeeId, wav, ...(day ? { day } : {}) });
   }
   async deleteVoices(tenantId: string, employeeId: string) {
     for (const [k, v] of this.voices) if (k.startsWith(`${tenantId}|`) && v.employeeId === employeeId) this.voices.delete(k);
+  }
+  async getGreetings(tenantId: string, day: string) {
+    return this.greetings.get(`${tenantId}|${day}`) ?? null;
+  }
+  async saveGreetings(tenantId: string, day: string, lines: GreetingLines) {
+    for (const k of this.greetings.keys()) if (k.startsWith(`${tenantId}|`) && k.slice(tenantId.length + 1) < day) this.greetings.delete(k);
+    this.greetings.set(`${tenantId}|${day}`, lines);
+  }
+  async dropDailyVoices(tenantId: string, day: string) {
+    for (const [k, v] of this.voices) if (k.startsWith(`${tenantId}|`) && v.day && v.day < day) this.voices.delete(k);
   }
 }
 
@@ -180,13 +214,97 @@ export function badgePunchKind(state: 'off' | 'working' | 'break'): AttPunchKind
   return state === 'off' ? 'in' : state === 'break' ? 'break_end' : 'out';
 }
 
-/** 受付係が話す文（呼び名が空なら名前を入れない）。 */
+/** 受付係が話す決まった文（呼び名が空なら名前を入れない）。その日の一声ができる前と、作れない会社で使う。 */
 export function badgeGreeting(kind: AttPunchKind, call: string, repeat = false): string {
   if (repeat) return `さきほど${PUNCH_LABELS[kind]}を記録しました。`;
   const who = call ? `${call}さん、` : '';
   return kind === 'in' ? `${who}おはようございます。今日もよろしくお願いします。`
     : kind === 'out' ? `${who}お疲れさまでした。`
       : `${who}おかえりなさい。`;
+}
+
+// ---- その日の一声（第56.28節） --------------------------------------------------------------
+
+/** 一声の場面。 */
+export type GreetingSlot = 'in_early' | 'in_morning' | 'in_day' | 'in_night' | 'out_day' | 'out_evening' | 'out_late' | 'break_end';
+
+/** 場面ごとの一声の文の並び。 */
+export type GreetingLines = Partial<Record<GreetingSlot, string[]>>;
+
+/** 場面の説明（一声を作る推論に渡す）。 */
+export const GREETING_SLOTS: Record<GreetingSlot, string> = {
+  in_early: '早朝（5〜7 時）の出勤',
+  in_morning: '朝（7〜11 時）の出勤',
+  in_day: '昼（11〜17 時）の出勤（遅番など）',
+  in_night: '夕方から夜（17 時から）の出勤（夜勤など）',
+  out_day: '昼から夕方の前（17 時まで）の退勤（早番・半日など）',
+  out_evening: '夕方（17〜20 時）の退勤',
+  out_late: '夜遅く（20 時から）の退勤',
+  break_end: '休憩から戻ったとき',
+};
+
+/** 1 つの一声の長さの上限（字）。 */
+const GREETING_MAX = 45;
+
+/** 打刻の種類と時（日本の時刻）から、一声の場面を決める。 */
+export function greetingSlot(kind: AttPunchKind, hour: number): GreetingSlot {
+  if (kind === 'in') return hour >= 5 && hour < 7 ? 'in_early' : hour >= 7 && hour < 11 ? 'in_morning' : hour >= 11 && hour < 17 ? 'in_day' : 'in_night';
+  if (kind === 'out') return hour >= 5 && hour < 17 ? 'out_day' : hour >= 17 && hour < 20 ? 'out_evening' : 'out_late';
+  return 'break_end';
+}
+
+/** 一声の日付（日本の時刻で、朝 4 時に切り替える。夜遅くの退勤は前の日の一声を使う）。 */
+export function greetingDay(now: Date): string {
+  return new Date(now.getTime() + 9 * 3_600_000 - 4 * 3_600_000).toISOString().slice(0, 10);
+}
+
+/** 一声を作る推論への指示と、渡す様子。名前や個人の情報は入れない。 */
+export function greetingPrompt(m: ReceptionMoment): { system: string; user: string } {
+  return {
+    system: [
+      'あなたは会社の受付係です。社員が受付の端末で社員証をかざして出勤・退勤したときに、同じ会社の仲間として一声かけます。',
+      '今日一日に使う一声を、場面ごとに 2 つずつ作ります。',
+      '決まり:',
+      `- 声に出す 1〜2 文で、${GREETING_MAX} 字まで。「〇〇さん、」の後に続けて自然な言い方にする（名前は書かない）。`,
+      '- 場面に合う挨拶（出勤なら時間帯に合う挨拶、退勤ならねぎらい、休憩の終わりなら「おかえりなさい」など）に、様子（天気・季節・曜日・休み・時間帯）に合う一言を添える。例:「雨の中の出勤、ご苦労さまです。」「遅くまでお疲れさまでした。ゆっくり休んでくださいね。」',
+      '- 同じ場面の 2 つは違う言い方にする。毎回天気に触れなくてよい。',
+      '- 一人ひとりのこと（遅刻・残業・休み・体調・誕生日・家族・仕事の中身）には触れない。だれが聞いても困らないことだけにする。',
+      '- 様子に書いていないことを推測で言わない。天気が「分からない」ときは、天気・日差し・晴れ・雨・雪・風には触れない（季節の寒さ・暑さはよい）。',
+      '- 丁寧だが堅すぎない、仲間への言葉。絵文字・記号・かっこは使わない。',
+      '答えは JSON だけ。',
+    ].join('\n'),
+    user: `今日の様子:\n${receptionMomentText(m, false)}\n\n場面:\n${Object.entries(GREETING_SLOTS).map(([k, v]) => `- ${k}: ${v}`).join('\n')}`,
+  };
+}
+
+/** 一声の答えの形（JSON Schema）。 */
+export const GREETING_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  properties: Object.fromEntries(Object.keys(GREETING_SLOTS).map((k) => [k, { type: 'array', items: { type: 'string' } }])),
+  required: Object.keys(GREETING_SLOTS),
+};
+
+/** 推論の答えから、使える一声だけを取り出す（形の崩れ・長すぎ・名前の入れ忘れの印を除く）。 */
+export function cleanGreetingLines(raw: unknown): GreetingLines {
+  const out: GreetingLines = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const slot of Object.keys(GREETING_SLOTS) as GreetingSlot[]) {
+    const list = (raw as Record<string, unknown>)[slot];
+    if (!Array.isArray(list)) continue;
+    const ok = list
+      .filter((x): x is string => typeof x === 'string')
+      .map((x) => x.replace(/\s+/g, ' ').trim())
+      .filter((x) => x && [...x].length <= GREETING_MAX && !/[〇○]|さん、|[{}<>「」()（）]/.test(x))
+      .slice(0, 3);
+    if (ok.length) out[slot] = ok;
+  }
+  return out;
+}
+
+/** JSON の答えを読む（前後のかこみを許す）。読めなければ `null`。 */
+function parseJson(text: string): unknown {
+  const s = text.replace(/^```(?:json)?\s*|\s*```$/g, '').trim();
+  try { return JSON.parse(s); } catch { return null; }
 }
 
 /**
@@ -224,6 +342,10 @@ export interface BadgeServiceDeps {
   voiceOf?(tenantId: string): Promise<string | null>;
   /** 文を読み上げる（24 kHz の WAV）。作れなければ `null`。 */
   speak?(tenantId: string, voice: string, text: string): Promise<Uint8Array | null>;
+  /** その時の様子（第56.28節）。無ければ一声は決まった文だけ。 */
+  momentOf?(tenantId: string): Promise<ReceptionMoment>;
+  /** 一声を作る推論（答えの JSON の文字列）。作れなければ `null`。 */
+  write?(tenantId: string, system: string, user: string, schema: Record<string, unknown>): Promise<string | null>;
   /** 顔写真（カードに載せる）。 */
   photoOf?(tenantId: string, employeeId: string): Promise<{ bytes: Uint8Array; mime: string } | null>;
   now?(): Date;
@@ -237,6 +359,10 @@ export class BadgeService {
   private readonly recent = new Map<string, { tenantId: string; employeeId: string; deviceId: string; at: number }>();
   /** 作っている声（同じ声を重ねて作らない）。 */
   private readonly making = new Set<string>();
+  /** その日の一声の用意（会社ごとに、日付・試した時刻・できたか）。 */
+  private readonly days = new Map<string, { day: string; at: number; done: boolean; running: boolean }>();
+  /** 同じ場面の一声の順番（続けて打刻した人に、もう 1 つの一声を使う）。 */
+  private readonly turns = new Map<string, number>();
 
   constructor(readonly deps: BadgeServiceDeps) {}
 
@@ -330,14 +456,18 @@ export class BadgeService {
     const now = this.now().getTime();
     const last = await this.deps.punches.lastPunch(tenantId, e.id);
     if (last && now - Date.parse(last.at) < BADGE_REPEAT_MS) {
-      return { status: 'repeat', name: call, label: PUNCH_LABELS[last.kind], at: last.at, voice: await this.voiceKey(tenantId, null, last.kind, true) };
+      const line = badgeGreeting(last.kind, '', true);
+      const voice = await this.voiceName(tenantId);
+      const key = voice ? await this.clip(tenantId, voice, line, null) : null;
+      return { status: 'repeat', name: call, label: PUNCH_LABELS[last.kind], at: last.at, line, voices: key ? [key] : [] };
     }
     const kind = badgePunchKind((await this.deps.attendance.state(tenantId, e.id)).state);
     const r = await this.deps.attendance.punch(tenantId, `reception:${device.id}`, e, kind, 'reception', device.id);
     if ('error' in r) return { error: r.error, status: 409 };
     for (const [id, v] of this.recent) if (now - v.at > 60_000) this.recent.delete(id);
     this.recent.set(r.punch.id, { tenantId, employeeId: e.id, deviceId: device.id, at: now });
-    return { status: 'punched', punchId: r.punch.id, name: call, label: PUNCH_LABELS[kind], at: r.punch.at, voice: await this.voiceKey(tenantId, e, kind) };
+    const said = await this.greetingFor(tenantId, e, kind);
+    return { status: 'punched', punchId: r.punch.id, name: call, label: PUNCH_LABELS[kind], at: r.punch.at, ...said };
   }
 
   /**
@@ -359,12 +489,82 @@ export class BadgeService {
     return hash(`${voice}|${text}`).slice(0, 40);
   }
 
-  /** 端末で鳴らす声の鍵。名前を入れた声、無ければ名前の無い声。まだ無ければ裏で作り、`null`。 */
-  private async voiceKey(tenantId: string, e: HrEmployee | null, kind: AttPunchKind, repeat = false): Promise<string | null> {
-    const voice = this.deps.voiceOf ? await this.deps.voiceOf(tenantId).catch(() => null) : null;
-    if (!voice || !this.deps.speak) return null;
-    const named = e ? await this.clip(tenantId, voice, badgeGreeting(kind, familyName(e.kana) || familyName(e.name)), e.id) : null;
-    return named ?? this.clip(tenantId, voice, badgeGreeting(kind, '', repeat), null);
+  /** 受付係の声の名前。読み上げを使えなければ `null`。 */
+  private async voiceName(tenantId: string): Promise<string | null> {
+    if (!this.deps.voiceOf || !this.deps.speak) return null;
+    return this.deps.voiceOf(tenantId).catch(() => null);
+  }
+
+  /** 名前の声の文（呼び名の読みで作る。読み違えないため）。 */
+  private static nameText(e: HrEmployee): string {
+    return `${familyName(e.kana) || familyName(e.name)}さん、`;
+  }
+
+  /**
+   * 打刻した人にかける一声と、続けて流す声（名前の声と一声の声）。
+   * その日の一声の声ができていなければ、決まった文にする（画面の文と声を食い違わせない）。
+   */
+  private async greetingFor(tenantId: string, e: HrEmployee, kind: AttPunchKind): Promise<{ line: string; voices: string[] }> {
+    void this.prepareDay(tenantId).catch(() => undefined);
+    const now = this.now();
+    const day = greetingDay(now);
+    const slot = greetingSlot(kind, new Date(now.getTime() + 9 * 3_600_000).getUTCHours());
+    const list = (await this.deps.store.getGreetings(tenantId, day).catch(() => null))?.[slot] ?? [];
+    const turn = `${tenantId}|${day}|${slot}`;
+    const n = this.turns.get(turn) ?? 0;
+    const picked = list.length ? list[n % list.length]! : null;
+    if (picked) this.turns.set(turn, n + 1);
+    const voice = await this.voiceName(tenantId);
+    if (!voice) return { line: picked ?? badgeGreeting(kind, ''), voices: [] };
+    const pickedKey = picked && (await this.deps.store.hasVoice(tenantId, BadgeService.key(voice, picked))) ? BadgeService.key(voice, picked) : null;
+    const line = pickedKey ? picked! : badgeGreeting(kind, '');
+    const lineKey = pickedKey ?? (await this.clip(tenantId, voice, line, null));
+    const nameKey = await this.clip(tenantId, voice, BadgeService.nameText(e), e.id);
+    return { line, voices: [nameKey, lineKey].filter((k): k is string => !!k) };
+  }
+
+  /**
+   * その日の一声を用意する（無ければ推論で作り、声にして持つ。第56.28節）。出退勤に使う端末が設定を読みに来たときと、打刻のときに呼ぶ。
+   * 作れなかったときは 30 分あけて試し直す（推論の費用を重ねない）。
+   *
+   * @remarks 危険度: write-internal（会社の AI で文と声を作って持つ。推論に渡すのはその時の様子だけで、名前は渡さない）
+   */
+  async prepareDay(tenantId: string): Promise<void> {
+    const now = this.now().getTime();
+    const day = greetingDay(this.now());
+    const s = this.days.get(tenantId);
+    if (s && s.day === day && (s.done || s.running || now - s.at < 30 * 60_000)) return;
+    if (!(await this.allowed(tenantId))) return;
+    const state = { day, at: now, done: false, running: true };
+    this.days.set(tenantId, state);
+    try {
+      let lines = await this.deps.store.getGreetings(tenantId, day);
+      if (!lines && this.deps.momentOf && this.deps.write) {
+        const p = greetingPrompt(await this.deps.momentOf(tenantId));
+        const text = await this.deps.write(tenantId, p.system, p.user, GREETING_SCHEMA).catch(() => null);
+        const clean = text ? cleanGreetingLines(parseJson(text)) : {};
+        if (Object.keys(clean).length) {
+          await this.deps.store.saveGreetings(tenantId, day, clean);
+          lines = clean;
+        }
+      }
+      if (!lines) return;
+      const voice = await this.voiceName(tenantId);
+      let missing = 0;
+      if (voice) {
+        for (const text of Object.values(lines).flat()) {
+          const key = BadgeService.key(voice, text);
+          if (await this.deps.store.hasVoice(tenantId, key)) continue;
+          await this.make(tenantId, voice, text, null, key, day);
+          if (!(await this.deps.store.hasVoice(tenantId, key))) missing += 1;
+        }
+        await this.deps.store.dropDailyVoices(tenantId, day);
+      }
+      state.done = missing === 0;
+    } finally {
+      state.running = false;
+      state.at = this.now().getTime();
+    }
   }
 
   /** 声があれば鍵を返す。無ければ裏で作り始めて `null`。 */
@@ -375,29 +575,29 @@ export class BadgeService {
     return null;
   }
 
-  private async make(tenantId: string, voice: string, text: string, employeeId: string | null, key: string): Promise<void> {
+  private async make(tenantId: string, voice: string, text: string, employeeId: string | null, key: string, day?: string): Promise<void> {
     const id = `${tenantId}|${key}`;
     if (this.making.has(id) || !this.deps.speak) return;
     this.making.add(id);
     try {
       const wav = await this.deps.speak(tenantId, voice, text).catch(() => null);
-      if (wav) await this.deps.store.putVoice(tenantId, key, employeeId, wav);
+      if (wav) await this.deps.store.putVoice(tenantId, key, employeeId, wav, day);
     } finally {
       this.making.delete(id);
     }
   }
 
-  /** 発行したときに、その人の 3 つの声と、名前の無い声を作っておく。 */
+  /** 発行したときに、その人の名前の声と、名前の無い決まった声を作っておく（一声は 1 日ごとに作る）。 */
   async prepareVoices(tenantId: string, e: HrEmployee): Promise<void> {
-    const voice = this.deps.voiceOf ? await this.deps.voiceOf(tenantId).catch(() => null) : null;
-    if (!voice || !this.deps.speak) return;
-    const call = familyName(e.kana) || familyName(e.name);
-    for (const kind of ['in', 'out', 'break_end'] as const) {
-      for (const [text, who] of [[badgeGreeting(kind, call), e.id], [badgeGreeting(kind, ''), null], [badgeGreeting(kind, '', true), null]] as const) {
-        const key = BadgeService.key(voice, text);
-        if (!(await this.deps.store.hasVoice(tenantId, key))) await this.make(tenantId, voice, text, who, key);
-      }
+    const voice = await this.voiceName(tenantId);
+    if (!voice) return;
+    const texts: [string, string | null][] = [[BadgeService.nameText(e), e.id]];
+    for (const kind of ['in', 'out', 'break_end'] as const) texts.push([badgeGreeting(kind, ''), null], [badgeGreeting(kind, '', true), null]);
+    for (const [text, who] of texts) {
+      const key = BadgeService.key(voice, text);
+      if (!(await this.deps.store.hasVoice(tenantId, key))) await this.make(tenantId, voice, text, who, key);
     }
+    void this.prepareDay(tenantId).catch(() => undefined);
   }
 
   /** 端末で鳴らす声（鍵から）。 */

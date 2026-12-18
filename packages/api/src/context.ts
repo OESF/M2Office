@@ -25,7 +25,7 @@ import {
   PostgresDemoStore, demoSubdomain, isDemoTenantId, seedDemoCompany, BUILTIN_EXTENSIONS, type DemoStore,
   type FileStore, type TenantExtensions, type HelpArticle, type ManualMeta, type LlmProvider, type Logger, type Repository, type WorkspaceConnector, aiUsageMeterFromEnv, setEnqueueAiGuard, appPath,
   siteHandOff, userSites, outputSiteOf, siteChildFinished,
-  ReceptionService, PostgresReceptionStore, receptionCardOf, receptionPlacesOf, ReceptionDevices, PostgresDeviceStore, ReceptionKiosk,
+  ReceptionService, PostgresReceptionStore, receptionCardOf, receptionAddressOf, receptionPlacesOf, ReceptionDevices, PostgresDeviceStore, ReceptionKiosk, JmaWeather, receptionMoment,
 } from '@m2office/core';
 import {
   ReportExportService, PostgresReportExportStore, exportSources, exportCatalog, plainTableContent, exportRows, serviceReport, monthRange,
@@ -910,7 +910,21 @@ export function buildDeps(): AppDeps {
   const receptionDevices = new ReceptionDevices({
     store: new PostgresDeviceStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'), repo, reception,
   });
-  const receptionKiosk = { devices: receptionDevices, kiosk: new ReceptionKiosk({ reception, devices: receptionDevices, store: receptionStore, repo }) };
+  // 受付係の一声に使うその時の様子（第56.28節）。天気は気象庁の公開の予報（見本の会社では外に読みに行かない）
+  const jma = new JmaWeather();
+  const receptionMomentOf = async (tenantId: string) => {
+    const company = (await repo.getTenantSettings(tenantId)).company;
+    const weather = noOutside(tenantId) ? null : await jma.today(company.address ?? '');
+    return receptionMoment(new Date(), weather, company);
+  };
+  const receptionKiosk = {
+    devices: receptionDevices,
+    kiosk: new ReceptionKiosk({
+      reception, devices: receptionDevices, store: receptionStore, repo, momentOf: receptionMomentOf,
+      // 受付係が持つ会社の情報（第56.29節）。社外向けに承認した案内だけで、社内の知識は渡さない
+      addressOf: receptionAddressOf(contactStore, cardsAccess(repo)), approvedOf: (tenantId) => siteChat.approvedForReception(tenantId),
+    }),
+  };
   // 補助金・助成金の案内（内蔵の拡張。仕様書 第39章）。国は jGrants の公開の API、自治体と助成金は Web の調べもの。見本の会社では外に読みに行かない
   const jgrants = new JGrantsApi();
   const mockJGrants = new MockJGrants();
@@ -1340,12 +1354,22 @@ export function buildDeps(): AppDeps {
       const r = (await repo.getTenantSettings(tenantId)).reception;
       return VOICE_CHOICES.some((v) => v.name === r.voice) ? r.voice : receptionistOf(r.persona).voice;
     },
-    speak: async (tenantId, voice, text) => {
+    speak: (tenantId, voice, text) => withAiUsage({ userId: null, purpose: 'reception' }, async () => {
       const llm = await ai.llmFor(tenantId);
       if (!llm.generateSpeech) return null;
       const out = await llm.generateSpeech({ model: process.env['MODEL_TTS']?.trim() || COLUMN_NARRATION_TTS_MODEL, text, voice });
       return out && out.durationMs > 0 ? out.wav : null;
-    },
+    }),
+    // その日の一声（第56.28節）。推論に渡すのはその時の様子だけで、名前は渡さない
+    momentOf: receptionMomentOf,
+    write: (tenantId, system, user, schema) => withAiUsage({ userId: null, purpose: 'reception' }, async () => {
+      const llm = await ai.llmFor(tenantId);
+      const res = await llm.complete({
+        tier: 'fast', maxOutputTokens: 2000, responseSchema: { name: 'reception_greetings', schema },
+        messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+      });
+      return res.text;
+    }),
     photoOf: (tenantId, employeeId) => hrService.photo(tenantId, employeeId),
   });
   return {

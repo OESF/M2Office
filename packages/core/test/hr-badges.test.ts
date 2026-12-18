@@ -2,14 +2,16 @@
  * @file 社員証の QR での打刻の単体テスト（仕様書 第30.6.4節・第56.27節、ADR-0172）。
  *
  * 発行と作り直し（前の社員証が使えなくなる）、打刻の種類の決め方、続けて見せたとき、番号を求める会社、取り消し、
- * 退職した人と知らない社員証、受付係の声（名前の入った声・名前の無い声）、打刻のおかしさ、カードの PDF を確かめる。
+ * 退職した人と知らない社員証、受付係の声（名前の声とその日の一声・決まった文）、その日の一声の作り方（第56.28節）、
+ * 打刻のおかしさ、カードの PDF を確かめる。
  */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_TENANT_SETTINGS, HR_BADGE_PREFIX, type AttPunch, type AttPunchKind, type HrEmployee } from '@m2office/shared';
 import {
-  BadgeService, MemoryBadgeStore, badgeGreeting, badgePunchIssues, badgePunchKind, familyName, type BadgeServiceDeps, type Repository,
+  BadgeService, MemoryBadgeStore, badgeGreeting, badgePunchIssues, badgePunchKind, cleanGreetingLines, familyName, greetingDay, greetingPrompt, greetingSlot,
+  receptionMoment, type BadgeServiceDeps, type Repository,
 } from '../src/index.js';
 
 const emp = (id: string, over: Partial<HrEmployee> = {}): HrEmployee => ({
@@ -19,7 +21,7 @@ const emp = (id: string, over: Partial<HrEmployee> = {}): HrEmployee => ({
 } as HrEmployee);
 
 /** 打刻と状態の取り替え（24 時間の決まりは本物と同じ）。 */
-function setup(opts: { pin?: boolean; voice?: boolean; employees?: HrEmployee[] } = {}) {
+function setup(opts: { pin?: boolean; voice?: boolean; employees?: HrEmployee[]; write?: (system: string, user: string) => Promise<string | null> } = {}) {
   let now = Date.parse('2026-12-18T00:02:00Z'); // 9:02
   const punches: (AttPunch & { replaced?: boolean })[] = [];
   const employees = opts.employees ?? [emp('e1')];
@@ -58,6 +60,10 @@ function setup(opts: { pin?: boolean; voice?: boolean; employees?: HrEmployee[] 
     terminals: { checkPin: async (_t: string, _e: HrEmployee, pin: unknown) => (pin === '4826' ? { ok: true as const } : { error: '番号が違います', status: 401 }) },
     box: { encrypt: (s: string) => `enc:${s}`, decrypt: (s: string) => s.slice(4) },
     ...(opts.voice ? { voiceOf: async () => 'Kore', speak: async (_t: string, _v: string, text: string) => { spoken.push(text); return new Uint8Array([1, 2, 3]); } } : {}),
+    ...(opts.write ? {
+      write: async (_t: string, system: string, user: string) => opts.write!(system, user),
+      momentOf: async () => receptionMoment(new Date(now), { area: '東京地方', text: '雨', rain: 80 }, settings.company),
+    } : {}),
     now: () => new Date(now),
   };
   const svc = new BadgeService(deps);
@@ -108,7 +114,7 @@ test('打刻: 出勤 → 10 分のうちは打たない → 退勤。端末と�
   const out = await svc.punchByBadge('t1', device, qr);
   assert.equal((out as { label: string }).label, '退勤');
   // 勤怠や給与は返さない（H-3）
-  assert.deepEqual(Object.keys(out).sort(), ['at', 'label', 'name', 'punchId', 'status', 'voice']);
+  assert.deepEqual(Object.keys(out).sort(), ['at', 'label', 'line', 'name', 'punchId', 'status', 'voices']);
 });
 
 test('取り消し: 打った端末から 30 秒のうちだけ。取り消すと次はまた出勤になる', async () => {
@@ -160,24 +166,92 @@ test('まとめて発行: 在籍していて社員証の無い人だけ', async 
   assert.deepEqual((await svc.list('t1')).map((b) => b.employeeId).sort(), ['e1', 'e2']);
 });
 
-test('受付係の声: 発行のときに作って持ち、打刻では名前の入った声の鍵を返す。無ければ名前の無い声', async () => {
+test('受付係の声: 発行のときに名前の声と決まった声を作り、打刻では名前の声に続けて一声を流す', async () => {
   const { svc, spoken, store, advance } = setup({ voice: true });
   await svc.issue('t1', 'u1', 'e1');
   await svc.prepareVoices('t1', emp('e1'));
-  assert.ok(spoken.includes('やまださん、おはようございます。今日もよろしくお願いします。'), '呼び名はふりがなで読む');
+  assert.ok(spoken.includes('やまださん、'), '呼び名はふりがなで読む');
   assert.ok(spoken.includes('お疲れさまでした。'));
   const qr = (await svc.qrText('t1', 'e1'))!;
-  const r = await svc.punchByBadge('t1', device, qr) as { voice: string };
-  assert.match(r.voice, /^[0-9a-f]{40}$/);
-  assert.deepEqual(await svc.voice('t1', r.voice), new Uint8Array([1, 2, 3]));
-  // 名前の入った声が無ければ、名前の無い声に代わる（名前の入った声は裏で作り直す）
+  // 一声を作れない会社では、決まった文を画面と声の両方に使う
+  const r = await svc.punchByBadge('t1', device, qr) as { voices: string[]; line: string };
+  assert.equal(r.line, badgeGreeting('in', ''));
+  assert.equal(r.voices.length, 2);
+  for (const v of r.voices) assert.match(v, /^[0-9a-f]{40}$/);
+  assert.deepEqual(await svc.voice('t1', r.voices[0]!), new Uint8Array([1, 2, 3]));
+  // 名前の声が無ければ、一声だけを流す（名前の声は裏で作り直す）
   await store.deleteVoices('t1', 'e1');
   advance(8 * 3_600_000);
-  const out = await svc.punchByBadge('t1', device, qr) as { voice: string; label: string };
+  const out = await svc.punchByBadge('t1', device, qr) as { voices: string[]; label: string };
   assert.equal(out.label, '退勤');
-  assert.match(out.voice, /^[0-9a-f]{40}$/);
-  assert.equal([...store.voices.values()].find((v) => v.employeeId === null && v.wav.length) !== undefined, true);
+  assert.equal(out.voices.length, 1);
   assert.equal(await svc.voice('t1', '../x'), null, '鍵の形でなければ読まない');
+});
+
+test('その日の一声: 様子だけを渡して 1 日 1 回作り、声にして持つ。続けて打刻した人には、もう 1 つの一声', async () => {
+  let asked = 0;
+  let given = '';
+  const lines = {
+    in_early: ['朝早くからご苦労さまです。'], in_morning: ['おはようございます。雨の中の出勤、ご苦労さまです。', 'おはようございます。足元に気をつけてくださいね。'],
+    in_day: ['お疲れさまです。'], in_night: ['お疲れさまです。今夜もよろしくお願いします。'], out_day: ['お疲れさまでした。'],
+    out_evening: ['お疲れさまでした。帰りも雨なので気をつけて。'], out_late: ['遅くまでお疲れさまでした。ゆっくり休んでくださいね。'], break_end: ['おかえりなさい。'],
+  };
+  const { svc, spoken, store } = setup({
+    voice: true, employees: [emp('e1'), emp('e2', { name: '佐藤 一郎', kana: 'さとう いちろう' })],
+    write: async (_s, user) => { asked += 1; given = user; return JSON.stringify(lines); },
+  });
+  await svc.prepareDay('t1');
+  await svc.prepareDay('t1');
+  assert.equal(asked, 1, '1 日 1 回だけ作る');
+  assert.match(given, /雨/);
+  assert.doesNotMatch(given, /山田|佐藤|やまだ/, '名前は推論に渡さない');
+  assert.ok(spoken.includes('遅くまでお疲れさまでした。ゆっくり休んでくださいね。'), '一声は前もって声にする');
+  assert.ok([...store.voices.values()].some((v) => v.day === '2026-12-18'));
+  await svc.issue('t1', 'u1', 'e1');
+  await svc.issue('t1', 'u1', 'e2');
+  const a = await svc.punchByBadge('t1', device, (await svc.qrText('t1', 'e1'))!) as { line: string; voices: string[] };
+  const b = await svc.punchByBadge('t1', device, (await svc.qrText('t1', 'e2'))!) as { line: string; voices: string[] };
+  assert.equal(a.line, lines.in_morning[0]);
+  assert.equal(b.line, lines.in_morning[1], '続けて打刻した人には違う一声');
+  assert.equal(a.voices.length, 2);
+});
+
+test('その日の一声: 場面と日付の決め方、答えの確かめ、推論への指示', () => {
+  assert.equal(greetingSlot('in', 6), 'in_early');
+  assert.equal(greetingSlot('in', 9), 'in_morning');
+  assert.equal(greetingSlot('in', 13), 'in_day');
+  assert.equal(greetingSlot('in', 21), 'in_night');
+  assert.equal(greetingSlot('out', 16), 'out_day');
+  assert.equal(greetingSlot('out', 18), 'out_evening');
+  assert.equal(greetingSlot('out', 23), 'out_late');
+  assert.equal(greetingSlot('out', 2), 'out_late');
+  assert.equal(greetingSlot('break_end', 12), 'break_end');
+  // 朝 4 時で切り替える（夜中の 2 時の退勤は前の日の一声）
+  assert.equal(greetingDay(new Date('2026-12-18T17:00:00Z')), '2026-12-18');
+  assert.equal(greetingDay(new Date('2026-12-18T19:30:00Z')), '2026-12-19');
+  const clean = cleanGreetingLines({
+    in_morning: ['おはようございます。', '〇〇さん、おはようございます。', 'あ'.repeat(60), 3],
+    out_late: 'お疲れさまでした', unknown: ['x'],
+  });
+  assert.deepEqual(clean, { in_morning: ['おはようございます。'] });
+  assert.deepEqual(cleanGreetingLines('壊れた答え'), {});
+  const p = greetingPrompt(receptionMoment(new Date('2026-12-18T00:00:00Z'), null, { businessDays: [1, 2, 3, 4, 5], holidaysClosed: true }));
+  assert.match(p.system, /一人ひとりのこと/);
+  assert.match(p.user, /天気: 分からない/);
+  assert.match(p.user, /明日は休み/);
+});
+
+test('その日の一声: 推論が使えない・答えが壊れていれば決まった文。30 分は試し直さない', async () => {
+  let asked = 0;
+  const { svc, advance } = setup({ voice: true, write: async () => { asked += 1; return '壊れた答え'; } });
+  await svc.issue('t1', 'u1', 'e1');
+  const r = await svc.punchByBadge('t1', device, (await svc.qrText('t1', 'e1'))!) as { line: string };
+  assert.equal(r.line, badgeGreeting('in', ''));
+  await svc.prepareDay('t1');
+  assert.equal(asked, 1);
+  advance(31 * 60_000);
+  await svc.prepareDay('t1');
+  assert.equal(asked, 2);
 });
 
 test('打刻のおかしさ: 休みの日・深夜・同じ 10 分にスマホと端末の両方', () => {

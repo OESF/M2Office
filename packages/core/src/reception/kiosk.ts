@@ -15,6 +15,8 @@ import type { Repository } from '../repository/types.js';
 import type { ReceptionStore, StoredVisit } from './store.js';
 import { RECEPTION_TOKEN_PATTERN, receptionDayOf, receptionDayRange, receptionTimeLabel, responseText, visitorLabel, type ReceptionService } from './service.js';
 import type { KioskDevice, ReceptionDevices } from './devices.js';
+import { receptionMomentText, type ReceptionMoment } from './moment.js';
+import { prefectureOf } from '../subsidies/jgrants.js';
 
 /** 受付の端末の処理に要るもの。 */
 export interface ReceptionKioskDeps {
@@ -22,7 +24,23 @@ export interface ReceptionKioskDeps {
   devices: ReceptionDevices;
   store: ReceptionStore;
   repo: Repository;
+  /** その時の様子（第56.28節）。 */
+  momentOf?(tenantId: string): Promise<ReceptionMoment>;
+  /** 来訪者の会社の所在地（会社で共有の名刺の住所）。分からなければ `null`。 */
+  addressOf?(tenantId: string, visit: StoredVisit): Promise<string | null>;
+  /** 社外向けに承認した案内（サイトのチャットの会社の案内・QA・答えない話題。第56.29節）。無ければ空。 */
+  approvedOf?(tenantId: string): Promise<string>;
   now?(): Date;
+}
+
+/** 受付係に渡す、会社の情報とその時の様子（第56.28節・第56.29節）。話してはいけない情報は入れない。 */
+export interface KioskBriefing {
+  /** その時の様子の文 */
+  moment: string;
+  /** 会社の公開の項目（名前・所在地・電話・Web サイト・営業日） */
+  company: string[];
+  /** 社外向けに承認した案内（無ければ空） */
+  approved: string;
 }
 
 /** 端末に返す、受付の結果（来訪者に見せてよいことだけ）。 */
@@ -41,7 +59,7 @@ export interface KioskCheckinView {
 
 /** 予定を探した結果（声の受付係の道具）。 */
 export type FindVisitResult =
-  | { status: 'found'; visit_ref: string; visitor: string; host: string; time: string; instruction: string; party_size: number }
+  | { status: 'found'; visit_ref: string; visitor: string; host: string; time: string; instruction: string; party_size: number; about: string }
   | { status: 'many'; ask: string }
   | { status: 'none' };
 
@@ -125,6 +143,58 @@ export class ReceptionKiosk {
     return { staff, visitors: [...new Set(visitors)] };
   }
 
+  /**
+   * 受付係に渡す、会社の情報とその時の様子（第56.28節・第56.29節）。
+   *
+   * @remarks 話してはいけない情報（社内の人・規程・記録）は入れない。入れなければ、お客様に誘導されても話せない
+   */
+  async briefing(tenantId: string): Promise<KioskBriefing> {
+    const [tenant, settings] = await Promise.all([this.deps.repo.findTenantById(tenantId), this.deps.repo.getTenantSettings(tenantId)]);
+    const c = settings.company;
+    const days = Array.isArray(c.businessDays) && c.businessDays.length ? c.businessDays : [1, 2, 3, 4, 5];
+    const company = [
+      `名前: ${c.shortName || c.legalName || tenant?.name || ''}`,
+      c.address ? `所在地: ${c.address}` : '',
+      c.phone ? `代表の電話: ${c.phone}` : '',
+      c.website ? `Web サイト: ${c.website}` : '',
+      `営業する曜日: ${[...days].sort().map((d) => '日月火水木金土'[d]).join('・')}${c.holidaysClosed ? '（祝日は休み）' : ''}`,
+    ].filter((x) => x && !x.endsWith(': '));
+    const [moment, approved] = await Promise.all([
+      this.deps.momentOf ? this.deps.momentOf(tenantId).then((m) => receptionMomentText(m)).catch(() => '') : Promise.resolve(''),
+      this.deps.approvedOf ? this.deps.approvedOf(tenantId).catch(() => '') : Promise.resolve(''),
+    ]);
+    return { moment, company, approved };
+  }
+
+  /**
+   * 来訪者について、一声に使えること（前にも来られたか・会社の所在地の都道府県。第56.28節）。
+   *
+   * @returns 受付係への手がかりの文。分からなければ空
+   */
+  async visitorFacts(tenantId: string, v: StoredVisit): Promise<string> {
+    const out: string[] = [];
+    if (v.visitorName || v.visitorCompany) {
+      const before = await this.deps.store.listCheckins(tenantId, { q: v.visitorName || v.visitorCompany, to: receptionDayRange(receptionDayOf(this.now())).from, limit: 50 });
+      const same = before.filter((c) => receptionNameMatches(c.visitorName, v.visitorName) && (!v.visitorCompany || receptionNameMatches(c.visitorCompany, v.visitorCompany)));
+      out.push(same.length ? '以前にもお越しの方' : '記録の上では初めてのご来訪');
+    }
+    const address = this.deps.addressOf ? await this.deps.addressOf(tenantId, v).catch(() => null) : null;
+    const from = address ? prefectureOf(address) : '';
+    if (from) {
+      const here = prefectureOf((await this.deps.repo.getTenantSettings(tenantId)).company.address ?? '');
+      out.push(`お客様の会社の所在地（名刺から）: ${from}${here ? `（当社は${here}）` : ''}`);
+    }
+    return out.join('。');
+  }
+
+  /** QR で受けた来訪者について、一声に使えること（{@link visitorFacts}）。端末には返さない。 */
+  async checkinFacts(tenantId: string, checkinId: string, device: KioskDevice): Promise<string> {
+    const c = await this.deps.store.getCheckin(tenantId, checkinId);
+    if (!c || c.deviceId !== device.id || !c.visitId) return '';
+    const v = await this.deps.store.getVisit(tenantId, c.visitId);
+    return v ? this.visitorFacts(tenantId, v) : '';
+  }
+
   /** 端末から見える、受付の結果。 */
   async view(tenantId: string, id: string, device: KioskDevice): Promise<KioskCheckinView | null> {
     const c = await this.deps.store.getCheckin(tenantId, id);
@@ -180,10 +250,11 @@ export class ReceptionKiosk {
   async findVisit(tenantId: string, device: KioskDevice, q: { company?: string; name?: string; host?: string; code?: string }): Promise<FindVisitResult | { error: string }> {
     const code = (q.code ?? '').normalize('NFKC').replace(/\D/g, '');
     const names = new Map((await this.deps.repo.listUsers(tenantId)).map((u) => [u.id, u.displayName]));
-    const found = (v: StoredVisit): FindVisitResult => ({
+    const found = async (v: StoredVisit): Promise<FindVisitResult> => ({
       status: 'found', visit_ref: v.id, visitor: visitorLabel(v.visitorCompany, v.visitorName),
       host: v.hostUserIds.map((h) => this.callName(names.get(h) ?? '')).filter(Boolean).join('・'),
       time: receptionTimeLabel(v.startAt), instruction: v.instruction, party_size: v.partySize,
+      about: await this.visitorFacts(tenantId, v).catch(() => ''),
     });
     if (code) {
       if (this.deps.devices.locked(device)) return { error: 'しばらく受付の番号を使えません。お名前で伺ってください' };

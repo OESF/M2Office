@@ -756,6 +756,26 @@ export function receptionCardOf(
 }
 
 /**
+ * 来訪者の会社の所在地を、会社で共有の名刺から引く口（第56.28節。受付係の一声に都道府県だけを使う）。
+ * 来訪の相手の人が名刺管理を使えるときだけ、その人から見える会社で共有の名刺を引く。
+ *
+ * @param access 名刺管理を使えるか（`cardsAccess(repo)`）
+ */
+export function receptionAddressOf(
+  store: Pick<ContactStore, 'findByEmails'>, access: (tenantId: string, userId: string) => Promise<unknown>,
+): (tenantId: string, visit: StoredVisit) => Promise<string | null> {
+  return async (tenantId, visit) => {
+    if (!visit.visitorEmail) return null;
+    for (const userId of visit.hostUserIds.slice(0, 3)) {
+      if (!(await access(tenantId, userId))) continue;
+      const hit = (await store.findByEmails({ tenantId, userId }, 'company', [visit.visitorEmail]))[0];
+      if (hit?.address) return hit.address;
+    }
+    return null;
+  };
+}
+
+/**
  * 来訪を受ける場所の名前（予約の会議室・会社の住所・会社の名前）を引く口。カレンダーの予定の場所が会社の中かを見る（第56.5節）。
  */
 export function receptionPlacesOf(repo: Pick<Repository, 'getTenantSettings'>, rooms?: Pick<ReservationStore, 'listItems'>): NonNullable<ReceptionServiceDeps['placesOf']> {
