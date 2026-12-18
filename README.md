@@ -83,7 +83,7 @@ npm run dev
 | [クルー開発ガイド](docs/crew-guide/README.md) | クルーを作る開発者・SIer | 公式のひな形を 1 つずつ読み解く教科書 |
 | [運営者マニュアル](docs/ops-manual/README.md) | サービスを運営する人 | マスター管理画面の使い方と、VPS への入れ方 |
 | [ヘルプの記事](docs/help/) | 利用者 | 画面のヘルプセンターに出る記事 |
-| [人事・給与](docs/manual/hr-payroll/README.md)・[在庫管理](docs/manual/inventory/README.md) | 担当者 | 業務のユーザーマニュアル |
+| [人事・給与](docs/manual/hr-payroll/README.md)・[在庫管理](docs/manual/inventory/README.md)・[サイトのチャット](docs/manual/site-chat/README.md) | 担当者 | 業務のユーザーマニュアル |
 | [仕様書](specification.md)（[spec/](spec/)） | 設計する人 | システムの仕様の全体（設計の正） |
 | [開発規約](docs/coding-standards.md)・[リリース規定](docs/release-process.md) | 開発する人 | コードの書き方と、版の上げ方 |
 | [設計判断の記録](docs/adr/) | 設計する人 | なぜそう決めたか |

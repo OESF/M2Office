@@ -38,6 +38,7 @@
     "docs:crew-guide-pdf": "python3 tools/pdf/build_manual.py crew-guide",
     "docs:hr-manual-pdf": "python3 tools/pdf/build_manual.py hr-payroll",
     "docs:inventory-manual-pdf": "python3 tools/pdf/build_manual.py inventory",
+    "docs:site-chat-manual-pdf": "python3 tools/pdf/build_manual.py site-chat",
     "docs:hr-review-pdf": "python3 tools/pdf/build_manual.py hr-review",
     "docs:ops-manual-pdf": "python3 tools/pdf/build_manual.py ops",
     "docs:ops-recovery-pdf": "python3 tools/pdf/build_manual.py ops-recovery",

@@ -338,6 +338,7 @@ npm run publish:export -- ../m2office-export   # 履歴を含めたくない配�
 | [developer/](developer/README.md) | 開発者マニュアル（拡張機能・業務エージェント・コネクタの作り方） |
 | [manual/hr-payroll/](manual/hr-payroll/README.md) | 人事・給与のユーザーマニュアル（`npm run docs:hr-manual-pdf` で PDF） |
 | [manual/inventory/](manual/inventory/README.md) | 在庫管理のユーザーマニュアル（`npm run docs:inventory-manual-pdf` で PDF） |
+| [manual/site-chat/](manual/site-chat/README.md) | サイトのチャットのユーザーマニュアル（`npm run docs:site-chat-manual-pdf` で PDF） |
 | [ops-manual/](ops-manual/README.md) | マスター管理画面の運営者マニュアル（運営者向け。画面の「ヘルプ」にも出る。`npm run docs:ops-manual-pdf` で PDF） |
 | manual/*/manual.json | 業務のマニュアルをヘルプで章ごとに読むための名前と、どの内蔵の拡張のものか（仕様書 第6.10.7.3節。書き方は help/README.md） |
 | [LICENSE](../LICENSE)・[NOTICE](../NOTICE) | ライセンス（Apache License 2.0）と著作権の表示 |

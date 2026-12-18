@@ -23,6 +23,8 @@ docs/crew-guide/crew-guide.pdf
 docs/manual/hr-payroll/hr-payroll-manual.pdf
 # 在庫管理のユーザーマニュアルの PDF は docs/manual/inventory/*.md から作る（npm run docs:inventory-manual-pdf）
 docs/manual/inventory/inventory-manual.pdf
+# サイトのチャットのユーザーマニュアルの PDF は docs/manual/site-chat/*.md から作る（npm run docs:site-chat-manual-pdf）
+docs/manual/site-chat/site-chat-manual.pdf
 # 人事・給与の監修のお願いの PDF は docs/review/hr-payroll/*.md から作る（npm run docs:hr-review-pdf）
 docs/review/hr-payroll/hr-payroll-review.pdf
 # マスター管理画面の運営者マニュアルの PDF は docs/ops-manual/*.md から作る（npm run docs:ops-manual-pdf）
