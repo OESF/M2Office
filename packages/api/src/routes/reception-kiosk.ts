@@ -10,7 +10,7 @@
 import { Hono, type Context } from 'hono';
 import QRCode from 'qrcode';
 import { AiLimitError, AiNotConfiguredError, AiPolicyBlockedError, type KioskDevice } from '@m2office/core';
-import type { ReceptionKioskState } from '@m2office/shared';
+import { receptionistOf, type ReceptionKioskState } from '@m2office/shared';
 import type { AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
 import { tenantOrigin } from '../tenant-origin.js';
@@ -111,7 +111,7 @@ export function receptionKioskRoute(deps: AppDeps) {
       companyName: settings.company.shortName || settings.company.legalName || tenant.name,
       fallback: settings.reception.guidance.fallback,
       voice: await kioskVoice(deps, tenant.id),
-      persona: settings.reception.persona,
+      persona: receptionistOf(settings.reception.persona).id,
       colors: await kioskColors(deps, tenant.id),
     };
     return c.json(state);

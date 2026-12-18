@@ -46,33 +46,43 @@ export const DEFAULT_RECEPTION_SETTINGS: ReceptionSettings = {
   voice: '',
   speakingStyle: '',
   dailyVoiceLimit: 200,
-  persona: 'illust-a',
+  persona: 'photo1',
 };
 
 /**
- * 受付係の人物（第56.10節）。どれも**実在しない人物**。
+ * 受付係の人物（第56.10節）。どれも写真のような**実在しない人物**で、先頭が既定。
  *
- * - `illustration` は画面が線と面で描く（絵のファイルが要らない。服と背景は会社の見た目の色）
- * - `photo` は写真のような実在しない人物の絵。`packages/web/public/receptionists/<id>/` に、ふだんの顔・瞬き・口の形（あ・い・う・え・お）の 7 枚の JPEG を置く
- *   （置き方はそこの README）。**置いていない人物は画面に出さない。** 絵はリポジトリの持ち主が用意して置き、権利の確かめられない絵は置かない
+ * 絵は `packages/web/public/receptionists/<id>/` の、ふだんの顔・瞬き・口の形（あ・い・う・え・お）の 7 枚の JPEG
+ * （作り方はそこの README）。絵はリポジトリの持ち主が用意して置き、権利の確かめられない絵は置かない。
  *
  * `voice` は人物に合う既定の声（会社が声を選んでいなければ使う）。
  */
-export const RECEPTIONIST_PRESETS: { id: string; label: string; kind: 'illustration' | 'photo'; voice: string }[] = [
-  { id: 'illust-a', label: 'イラスト（女性）', kind: 'illustration', voice: 'Aoede' },
-  { id: 'illust-b', label: 'イラスト（男性）', kind: 'illustration', voice: 'Charon' },
-  { id: 'photo1', label: '写真（女性）', kind: 'photo', voice: 'Kore' },
-  { id: 'photo2', label: '写真（男性）', kind: 'photo', voice: 'Orus' },
-  { id: 'photo3', label: '写真（女性・2）', kind: 'photo', voice: 'Leda' },
-  { id: 'photo4', label: '写真（女性・3）', kind: 'photo', voice: 'Callirrhoe' },
-  { id: 'photo5', label: '写真（女性・4）', kind: 'photo', voice: 'Autonoe' },
+export const RECEPTIONIST_PRESETS: { id: string; label: string; voice: string }[] = [
+  { id: 'photo1', label: '女性 1', voice: 'Kore' },
+  { id: 'photo2', label: '男性 1', voice: 'Orus' },
+  { id: 'photo3', label: '女性 2', voice: 'Leda' },
+  { id: 'photo4', label: '女性 3', voice: 'Callirrhoe' },
+  { id: 'photo5', label: '女性 4', voice: 'Autonoe' },
 ];
 
-/** 写真のような受付係の絵の名前（ふだん・瞬き・口の形）。 */
-export const RECEPTIONIST_FRAMES = ['base', 'blink', 'a', 'i', 'u', 'e', 'o'] as const;
+/**
+ * 会社の設定の人物の ID から、受付係の人物を引く。
+ *
+ * @remarks 知らない ID（なくした人物を選んでいた会社など）は既定の人物（先頭）にする
+ */
+export function receptionistOf(id: string): (typeof RECEPTIONIST_PRESETS)[number] {
+  return RECEPTIONIST_PRESETS.find((p) => p.id === id) ?? RECEPTIONIST_PRESETS[0]!;
+}
 
-/** 受付係の口の形（閉じ・あ・い・う・え・お）。 */
-export type ReceptionistMouth = 'closed' | 'a' | 'i' | 'u' | 'e' | 'o';
+/**
+ * 写真のような受付係の絵の名前（第56.24節）。
+ *
+ * ふだん・瞬き、話す間に閉じた口（m）・少し開いた口（s）、小さく開いた あ・い・え・お（a1・i1・e1・o1）、大きく開いた あ・い・う・え・お。
+ */
+export const RECEPTIONIST_FRAMES = ['base', 'blink', 'm', 's', 'a1', 'i1', 'e1', 'o1', 'a', 'i', 'u', 'e', 'o'] as const;
+
+/** 受付係の口の形。`closed` は待つ間のほほえんだ口（ふだんの絵）、ほかは同じ名前の絵。 */
+export type ReceptionistMouth = 'closed' | Exclude<(typeof RECEPTIONIST_FRAMES)[number], 'base' | 'blink'>;
 
 /** 受付の決まり（第56.5節・第56.6節・第56.9節・第56.18節）。 */
 export const RECEPTION_LIMITS = {

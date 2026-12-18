@@ -3618,19 +3618,25 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .rk-notice { position: absolute; left: 0; right: 0; bottom: max(2vmin, env(safe-area-inset-bottom, 0px)); font-size: 2.2vmin; color: var(--muted); margin: 0; padding-inline: 20vmin; }
 .rk-error { font-size: 3vmin; color: var(--danger); }
 /* カメラの映像は出さない（端末の中で人の気配と QR を見るだけ） */
-.rk-camera { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+/* QR をかざす場所（カメラの小さな映像。鏡のように左右を返す。第56.25節） */
+.rk-qr-spot { position: absolute; right: max(3vmin, env(safe-area-inset-right, 0px)); top: max(3vmin, env(safe-area-inset-top, 0px)); display: flex; flex-direction: column; align-items: center; gap: 0.8vmin; width: 22vmin; }
+.rk-camera { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; transform: scaleX(-1); border-radius: 1.6vmin; border: 2px solid var(--accent); background: #000; }
+.rk-qr-hint { font-size: 1.9vmin; line-height: 1.4; text-align: center; color: var(--muted); }
 .rk.is-stopped .rk-caption { font-size: 4.6vmin; }
 /* 受付係（Receptionist。第56.10節）。待つ間は小さく揺らす。動きを減らす設定なら止める */
 .rk-person { width: min(46vmin, 360px); aspect-ratio: 5 / 6; max-width: 100%; border-radius: 24px; overflow: hidden; box-shadow: 0 6px 24px rgb(0 0 0 / 0.12); animation: rk-breathe 5s ease-in-out infinite; transform-origin: 50% 100%; }
 .rk-person.is-small { width: 120px; border-radius: 12px; box-shadow: none; animation: none; }
-.rk-person-svg { display: block; width: 100%; height: 100%; }
 .rk-person-photo { position: relative; width: 100%; height: 100%; }
-.rk-person-photo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }
-.rk-person-photo img.on { opacity: 1; }
+.rk-person-photo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 70ms linear; }
+.rk-person-photo img.is-base, .rk-person-photo img.on { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .rk-person-photo img { transition: none; } }
 @keyframes rk-breathe { 0%, 100% { transform: translateY(0) rotate(0deg); } 50% { transform: translateY(-0.6%) rotate(0.4deg); } }
 @media (prefers-reduced-motion: reduce) { .rk-person { animation: none; } }
 .rk-ai { position: absolute; left: max(3vmin, env(safe-area-inset-left, 0px)); top: max(3vmin, env(safe-area-inset-top, 0px)); font-size: 2.2vmin; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 0.4vmin 1.6vmin; }
 .rk.is-talking .rk-company, .rk.is-result .rk-company { font-size: 4.4vmin; }
+.rcp-kiosk-url { align-items: center; gap: 8px; }
+.rcp-kiosk-url code { overflow-wrap: anywhere; }
+.rcp-kiosk-qr { display: block; background: #fff; padding: 6px; border-radius: 8px; }
 .rcp-personas { display: flex; flex-wrap: wrap; gap: 8px; }
 .rcp-persona { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px; border: 2px solid var(--line); border-radius: 12px; background: var(--panel); cursor: pointer; font: inherit; font-size: 0.85rem; color: var(--ink); }
 .rcp-persona.on { border-color: var(--accent); }

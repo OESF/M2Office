@@ -194,6 +194,13 @@ export function receptionRoute(deps: AppDeps) {
     return c.json({ devices: list });
   });
 
+  /** 端末で開く受付のページ（`/reception/kiosk`）の QR（SVG）。端末のカメラで読めば、アドレスを打たずに開ける。 */
+  app.get('/devices/kiosk-qr.svg', async (c) => {
+    if (!(await deps.receptionKiosk.devices.list(who(c)))) return c.json({ error: '端末を見られるのは、管理者と受付の担当だけです' }, 403);
+    const svg = await qrSvg(`${origin(c)}/reception/kiosk`);
+    return c.body(svg, 200, { 'content-type': 'image/svg+xml', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+  });
+
   /** 端末を登録する（本文: 端末に出た番号 `code`・名前 `name`）。 */
   app.post('/devices', async (c) => {
     const b = await body(c);

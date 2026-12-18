@@ -9,12 +9,13 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  RECEPTION_LIMITS, RECEPTION_OUTCOME_LABELS, RECEPTION_PURPOSE_LABELS, RECEPTION_RESPONSE_LABELS, RECEPTION_SOURCE_LABELS, RECEPTIONIST_PRESETS, VOICE_CHOICES,
+  RECEPTION_LIMITS, RECEPTION_OUTCOME_LABELS, RECEPTION_PURPOSE_LABELS, RECEPTION_RESPONSE_LABELS, RECEPTION_SOURCE_LABELS, RECEPTIONIST_PRESETS, VOICE_CHOICES, receptionistOf,
   type ReceptionCheckinView, type ReceptionDevice, type ReceptionPurpose, type ReceptionResponseKind, type ReceptionSettings, type ReceptionVisitView,
 } from '@m2office/shared';
 import { api, describeError } from './api.js';
 import { PAGE_SIZE, Pager } from './Pager.js';
-import { ReceptionistSample, usePhotoAvailable } from './Receptionist.js';
+import { ReceptionistSample } from './Receptionist.js';
+import { copyText } from './clipboard.js';
 
 const JST = 9 * 3_600_000;
 /** 日本時間の日付（YYYY-MM-DD）。 */
@@ -339,7 +340,7 @@ function Settings({ overview, onSaved }: { overview: Overview; onSaved: () => vo
   const [voice, setVoice] = useState(s.voice);
   const [style, setStyle] = useState(s.speakingStyle);
   const [limit, setLimit] = useState(String(s.dailyVoiceLimit));
-  const [persona, setPersona] = useState(s.persona);
+  const [persona, setPersona] = useState(receptionistOf(s.persona).id);
   const [note, setNote] = useState<Note>(null);
   const save = async () => {
     try {
@@ -368,7 +369,7 @@ function Settings({ overview, onSaved }: { overview: Overview; onSaved: () => vo
       </div>
       <label>受付係の声
         <select value={voice} onChange={(e) => setVoice(e.target.value)}>
-          <option value="">既定（{RECEPTIONIST_PRESETS.find((p) => p.id === persona)?.voice ?? ''}）</option>
+          <option value="">既定（{receptionistOf(persona).voice}）</option>
           {VOICE_CHOICES.map((v) => <option key={v.name} value={v.name}>{v.name}（{v.note}）</option>)}
         </select>
       </label>
@@ -381,11 +382,8 @@ function Settings({ overview, onSaved }: { overview: Overview; onSaved: () => vo
   );
 }
 
-/** 受付係の人物の見本。写真の人物は、絵が置いてあるときだけ出す（第56.10節）。 */
+/** 受付係の人物の見本（第56.10節）。 */
 function PersonaChoice({ id, label, on, onPick }: { id: string; label: string; on: boolean; onPick: () => void }) {
-  const photo = usePhotoAvailable(id);
-  const kind = RECEPTIONIST_PRESETS.find((p) => p.id === id)?.kind;
-  if (kind === 'photo' && !photo && !on) return null;
   return (
     <button type="button" className={`rcp-persona${on ? ' on' : ''}`} aria-pressed={on} onClick={onPick}>
       <ReceptionistSample persona={id} />
@@ -394,13 +392,23 @@ function PersonaChoice({ id, label, on, onPick }: { id: string; label: string; o
   );
 }
 
-/** 受付の端末（登録・名前・削除・接続中か。第56.4節）。登録の QR から開いたときは番号を入れておく。 */
+/** 受付の端末（端末で開くアドレスと QR・登録・名前・削除・接続中か。第56.4節）。登録の QR から開いたときは番号を入れておく。 */
 function Devices() {
   const [list, setList] = useState<ReceptionDevice[] | null>(null);
   const [code, setCode] = useState(() => new URLSearchParams(location.search).get('pair')?.replace(/\D/g, '').slice(0, 6) ?? '');
   const [name, setName] = useState('');
   const [editing, setEditing] = useState<{ id: string; name: string } | null>(null);
   const [note, setNote] = useState<Note>(null);
+  const [qr, setQr] = useState<string | null>(null);
+  const kioskUrl = `${location.origin}/reception/kiosk`;
+  useEffect(() => () => { if (qr) URL.revokeObjectURL(qr); }, [qr]);
+  const toggleQr = async () => {
+    if (qr) { setQr(null); return; }
+    try {
+      const blob = await api.reception.kioskQr();
+      if (blob) setQr(URL.createObjectURL(blob)); else setNote({ kind: 'error', text: 'QR を出せませんでした' });
+    } catch (e) { setNote({ kind: 'error', text: describeError(e, 'QR を出せませんでした') }); }
+  };
   const load = useCallback(() => {
     api.reception.devices().then((r) => setList(r.devices)).catch((e) => setNote({ kind: 'error', text: describeError(e, '読めませんでした') }));
   }, []);
@@ -435,6 +443,13 @@ function Devices() {
   return (
     <div className="card rcp-form rcp-devices">
       <h3>受付の端末</h3>
+      <div className="row wrap rcp-kiosk-url">
+        <span className="small muted">端末で開くアドレス</span>
+        <code className="grow">{kioskUrl}</code>
+        <button className="btn ghost small" onClick={() => void copyText(kioskUrl).then((ok) => setNote(ok ? { kind: 'ok', text: 'アドレスをコピーしました' } : { kind: 'error', text: 'コピーできませんでした' }))}>コピー</button>
+        <button className="btn ghost small" aria-pressed={qr !== null} onClick={() => void toggleQr()}>QR</button>
+      </div>
+      {qr && <img className="rcp-kiosk-qr" src={qr} alt="端末で受付のページを開く QR" width={160} height={160} />}
       {list && list.length > 0 && (
         <ul className="rcp-device-list">
           {list.map((d) => (

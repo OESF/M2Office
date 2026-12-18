@@ -127,10 +127,11 @@ test('設定を変えられるのは受付の担当だけで、記録を残す�
 
 test('受付係の人物と声: 用意した人物だけを選べ、知らない声は入れない。1 日の声の回数は 0〜1,000', async () => {
   const s = setup();
-  assert.equal(s.settings().reception.persona, 'illust-a', '既定はイラストの人物');
+  assert.equal(s.settings().reception.persona, 'photo1', '既定は女性 1');
   assert.ok(!('error' in (await s.service.updateSettings(boss, { persona: 'photo1', voice: 'Kore', speakingStyle: '明るく' }))));
   assert.deepEqual([s.settings().reception.persona, s.settings().reception.voice, s.settings().reception.speakingStyle], ['photo1', 'Kore', '明るく']);
   assert.ok('error' in (await s.service.updateSettings(boss, { persona: 'https://evil.example/face.png' })), '任意の絵は出させない');
+  assert.ok('error' in (await s.service.updateSettings(boss, { persona: 'illust-a' })), 'なくしたイラストの人物は選べない');
   assert.ok('error' in (await s.service.updateSettings(boss, { voice: 'Nobody' })));
   assert.ok('error' in (await s.service.updateSettings(boss, { dailyVoiceLimit: 1001 })));
   assert.ok(!('error' in (await s.service.updateSettings(boss, { dailyVoiceLimit: 0 }))));

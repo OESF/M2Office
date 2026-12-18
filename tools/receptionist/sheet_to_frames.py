@@ -1,17 +1,21 @@
 # -*- coding: utf-8 -*-
-"""受付係の口の形のシートを、端末で差し替える 7 枚の絵にする（仕様書 第56.24節）。
+"""受付係の口の形のシートを、端末で差し替える絵にする（仕様書 第56.24節）。
 
-使い方: python3 tools/receptionist/sheet_to_frames.py <シートの画像> <出力のディレクトリ> [確かめ用の画像]
+使い方:
+  python3 tools/receptionist/sheet_to_frames.py <シートの画像> <出力のディレクトリ> [確かめ用の画像]
+  python3 tools/receptionist/sheet_to_frames.py --more <足すシートの画像> <人物のディレクトリ> [確かめ用の画像]
 
 シートは、1 人の 8 つの顔を横 4 マス × 縦 2 マスに並べた 1 枚（16:9。マスの間に細い白い線）。
-並びは左上から ふだん・瞬き・あ・い・う・え・お・ふだん（8 マス目は使わない）。
+- 1 枚目のシート: 左上から ふだん・瞬き・あ・い・う・え・お・ふだん（8 マス目は使わない）。7 枚を書く
+- 足すシート（`--more`）: ふだん・閉じ（む）・少し開き・小さな あ・お・え・い・ふだん。
+  いまの人物の `base.jpg` に、拡大縮小と位置を合わせ（OpenCV の ECC）、口元だけを重ねて 6 枚（m・s・a1・o1・e1・i1）を書く
 
 - マスの間の白い線を探して 8 マスに切り分け、2〜7 マス目をふだんの顔に位置を合わせる（目と口のあたりは比べない）
 - 生成した絵は、口の形のマスで目や眉まで少し変わる。そのまま差し替えると話すたびに目元が動くので、
   **ふだんの顔を土台にし、口の形の絵からは口元だけ、瞬きの絵からは目元だけを、境目をぼかし色を合わせて重ねる**
 - 5:6 に切り出し、500×600 の JPEG（base・blink・a・i・u・e・o）を書く
 
-要るもの: Pillow と NumPy。
+要るもの: Pillow と NumPy（`--more` は OpenCV も）。
 """
 import sys, pathlib
 import numpy as np
@@ -115,7 +119,69 @@ def paste(base, frame, m):
     return Image.fromarray((b * (1 - m[..., None]) + f * m[..., None]).round().astype(np.uint8))
 
 
+MORE_FRAMES = ['m', 's', 'a1', 'o1', 'e1', 'i1']
+
+
+def ecc_align(target, im, mask):
+    """im を target に、拡大縮小・回転・位置を合わせる（mask の所だけ比べる）。合わなければ止める。"""
+    import cv2
+    t = gray(target)
+    g = gray(im)
+    warp = np.eye(2, 3, dtype=np.float32)
+    crit = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 200, 1e-6)
+    try:
+        score, warp = cv2.findTransformECC(t, g, warp, cv2.MOTION_AFFINE, crit, (mask * 255).astype(np.uint8), 5)
+    except cv2.error as e:
+        raise SystemExit(f'位置を合わせられませんでした（{e}）')
+    out = cv2.warpAffine(np.asarray(im), warp, (t.shape[1], t.shape[0]), flags=cv2.INTER_CUBIC + cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
+    return Image.fromarray(out), score, warp
+
+
+def more(sheet_path, person_dir, debug):
+    """足すシートの口元だけを、いまの人物のふだんの顔に重ねる。"""
+    person = pathlib.Path(person_dir)
+    base = Image.open(person / 'base.jpg').convert('RGB')
+    w, h = base.size
+    cells = split(Image.open(sheet_path).convert('RGB'))
+    cw, ch = cells[0].size
+    crop = ((cw - CROP_W) // 2, (ch - CROP_H) // 2, (cw - CROP_W) // 2 + CROP_W, (ch - CROP_H) // 2 + CROP_H)
+    # 1 枚目と同じ切り出しで、だいたいの大きさにそろえてから、目と口のあたりを除いて合わせる
+    mask = np.ones((h, w), np.float32)
+    mask[int(h * .30):int(h * .70), int(w * .28):int(w * .72)] = 0
+    aligned = []
+    for i, c in enumerate(cells[:7], 1):
+        a, score, warp = ecc_align(base, c.crop(crop).resize((w, h), Image.LANCZOS), mask)
+        if score < 0.8:
+            raise SystemExit(f'マス {i} が、いまの顔と合いません（一致 {score:.2f}）。同じ人物・同じ構図のシートか確かめてください')
+        aligned.append(a)
+        print(f'マス {i}: 一致 {score:.3f}・倍率 {float(np.hypot(warp[0, 0], warp[1, 0])):.3f}・ずれ ({warp[0, 2]:.1f}, {warp[1, 2]:.1f})')
+    # 口元: 小さな口の形とふだんの違いがいちばん強い所（顔の真ん中の下）
+    dm = blur(sum(diff(aligned[0], f) for f in aligned[2:7]) / 5, 10)
+    mx, my = peak(dm, (w // 2 - 40, int(h * .55), w // 2 + 40, int(h * .80)))
+    mouth_box = (mx - 72, my - 46, mx + 72, my + 60)
+    mouth_m = ellipse_mask((w, h), [mouth_box], 10)
+    frames = [paste(base, f, mouth_m) for f in aligned[1:7]]
+    for name, im in zip(MORE_FRAMES, frames):
+        im.save(person / f'{name}.jpg', quality=88, optimize=True, progressive=True)
+    print(f'{person} に 6 枚を書きました（口元 {mouth_box}）')
+    if debug:
+        dbg = base.copy()
+        ImageDraw.Draw(dbg).ellipse(mouth_box, outline=(255, 0, 0), width=2)
+        names = ['base'] + MORE_FRAMES + ['a', 'i', 'u', 'e', 'o']
+        ims = [dbg] + frames + [Image.open(person / f'{n}.jpg').convert('RGB') for n in ['a', 'i', 'u', 'e', 'o']]
+        sheet_img = Image.new('RGB', (w * 6, h * 2), 'white')
+        for i, im in enumerate(ims):
+            sheet_img.paste(im, ((i % 6) * w, (i // 6) * h))
+            ImageDraw.Draw(sheet_img).text(((i % 6) * w + 8, (i // 6) * h + 8), names[i], fill=(255, 0, 0))
+        sheet_img.save(debug, quality=80)
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == '--more':
+        if len(sys.argv) < 4:
+            raise SystemExit(__doc__)
+        more(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else None)
+        return
     if len(sys.argv) < 3:
         raise SystemExit(__doc__)
     sheet = Image.open(sys.argv[1]).convert('RGB')

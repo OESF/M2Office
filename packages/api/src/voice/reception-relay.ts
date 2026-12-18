@@ -11,7 +11,7 @@
 import type { IncomingMessage, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer, type WebSocket as NodeWebSocket } from 'ws';
-import { RECEPTIONIST_PRESETS, RECEPTION_LIMITS, VOICE_CHOICES, type ReceptionTranscriptLine } from '@m2office/shared';
+import { RECEPTION_LIMITS, receptionistOf, VOICE_CHOICES, type ReceptionTranscriptLine } from '@m2office/shared';
 import {
   AiLimitError, AiNotConfiguredError, AiPolicyBlockedError, withAiUsage, type KioskDevice, type VoiceEvent, type VoiceSession, type VoiceTool,
 } from '@m2office/core';
@@ -115,7 +115,8 @@ function instructions(x: {
     x.style ? `話し方: ${x.style}` : '',
     x.language && x.language !== '日本語' ? `お客様は${x.language}を選びました。${x.language}で応対します。` : '日本語で迎え、お客様が別の言葉で話したら、その言葉で応対します。',
     // 受付の流れ（第56.7節）
-    '流れ: (1) 会社名とお名前、お約束の相手を伺う（受付の番号を言われたら番号で探す）。(2) 聞いた名前と相手を念のため言い直して確かめる。',
+    '流れ: (1) QR コードをお持ちなら、画面の上のカメラにかざすよう案内する。お持ちでなければ、会社名とお名前、お約束の相手を伺う（受付の番号を言われたら番号で探す）。(2) 聞いた名前と相手を念のため言い直して確かめる。',
+    'QR が読めたことは内部情報で届きます。届いたら notify は呼ばず、知らせた相手を伝えて (5) へ進みます。',
     '(3) find_visit で今日の予定を探す。見つかれば notify に visit_ref を渡して知らせる。',
     '見つからない・お約束が無いときは、会いたい人の名前を伺って find_person で探し、見つかればその person_ref で notify する（purpose は noAppointment）。',
     'find_person が many なら部署を伺い、もう一度探す。unclear・none、会いたい人が分からない、配達・郵便のときは、person_ref も visit_ref も渡さずに notify する（代わりの者に知らせる）。',
@@ -197,10 +198,25 @@ async function start(deps: AppDeps, ws: NodeWebSocket, tenantId: string, device:
       return;
     }
     try {
-      const m = JSON.parse(data.toString('utf8')) as { type?: string };
+      const m = JSON.parse(data.toString('utf8')) as { type?: string; id?: unknown };
       if (m.type === 'stop') ws.close();
+      // 話している間に QR が読めた（端末が /pass で知らせた受付の記録）。この受付の記録にし、受付係に伝える
+      if (m.type === 'checkin' && typeof m.id === 'string') void takeQrCheckin(m.id);
     } catch { /* 読めない知らせは無視する */ }
   });
+
+  /**
+   * 話している間に QR で受け付けた記録を、この受付の記録にする（第56.25節）。
+   * もう知らせてある受付なら何もしない（担当者に 2 度知らせない）。開く前なら、第一声で QR の受付として迎える。
+   */
+  const takeQrCheckin = async (id: string) => {
+    if (checkinId || !/^[A-Za-z0-9_-]{1,80}$/.test(id)) return;
+    const v = await kiosk.view(tenantId, id, device).catch(() => null);
+    if (!v || checkinId) return;
+    checkinId = id;
+    lastActivity = Date.now();
+    if (session) note(`お客様が QR コードをかざし、受付が済みました。${v.host || '担当の者'}に知らせました。notify は呼ばず、「ありがとうございます。${v.host || '担当の者'}にお知らせしました。少々お待ちください」のように伝えてください。${v.instruction ? `案内の指示: ${v.instruction}` : ''}`);
+  };
 
   const hints = await kiosk.hints(tenantId).catch(() => ({ staff: [], visitors: [] }));
   const tools: VoiceTool[] = [
@@ -261,7 +277,7 @@ async function start(deps: AppDeps, ws: NodeWebSocket, tenantId: string, device:
     session = await provider.open({
       speak: true,
       // 会社が声を選んでいなければ、人物に合う既定の声（第56.10節）
-      voice: VOICE_CHOICES.some((v) => v.name === reception.voice) ? reception.voice : RECEPTIONIST_PRESETS.find((p) => p.id === reception.persona)?.voice ?? '',
+      voice: VOICE_CHOICES.some((v) => v.name === reception.voice) ? reception.voice : receptionistOf(reception.persona).voice,
       instructions: instructions({
         company: settings.company.shortName || settings.company.legalName || '会社', style: reception.speakingStyle,
         waiting: reception.guidance.waiting, directions: reception.guidance.directions, fallback: reception.guidance.fallback,
@@ -315,7 +331,7 @@ async function start(deps: AppDeps, ws: NodeWebSocket, tenantId: string, device:
     const v = await kiosk.view(tenantId, checkinId, device);
     note(`お客様は QR で受付を済ませ、${v?.host || '担当の者'}に知らせました。「いらっしゃいませ。${v?.host || '担当の者'}にお知らせしました。少々お待ちください」のように迎えてください。${v?.instruction ? `案内の指示: ${v.instruction}` : ''}`);
   } else {
-    note('お客様が端末の前に来ました。「いらっしゃいませ」と迎え、会社名とお名前、お約束の相手を伺ってください。');
+    note('お客様が端末の前に来ました。「いらっしゃいませ」と迎え、「QR コードをお持ちでしたら、画面の上のカメラにかざしてください」と案内し、お持ちでなければ会社名とお名前、お約束の相手を伺ってください。短く話してください。');
   }
 
   // 担当者の返事・代わりの人への知らせ・応答なしを見に行き、話し終わりに伝えさせる（第56.9節）

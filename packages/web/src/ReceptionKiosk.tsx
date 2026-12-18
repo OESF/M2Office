@@ -4,6 +4,7 @@
  * - 登録の前は 6 桁の番号と QR を出し、受付の担当がスマホで読むか番号を入れて登録する（サイネージと同じ）。登録の後は端末の鍵で名乗る
  * - 受付係の絵を出し、待つ間は瞬きと小さな揺れ、話す間は声に合わせて口の形を差し替える（第56.10節）
  * - 待つ間は会社の名前を出す。カメラで人の気配に気づくか、言葉のボタンが押されたら、声の受付を始める。QR が見えたら、そのまま知らせる
+ * - QR をかざす場所が分かるよう、カメラの小さな映像（鏡のように左右を返す）を出す。読めたら短い音を鳴らす。話している間に読めても受け付ける（第56.25節）
  * - **カメラの映像は端末の中だけで使う。** 画像を送らず、残さず、顔で人を見分けない（第56.12節）
  * - 受付係の言葉と聞き取った言葉は、大きな字で出す（字幕）。「担当者を呼ぶ」は、声で話せない人のため
  * - サーバーにつながらないときは、会社が登録した「止まったときの案内」を出す
@@ -113,6 +114,27 @@ type Phase =
 interface Talk {
   ws: WebSocket;
   stop(): void;
+  /** もう担当者に知らせてあるか */
+  hasCheckin(): boolean;
+  /** 話している間に QR で受け付けた記録を、この受付の記録にする */
+  checkin(id: string): void;
+}
+
+/** QR が読めたときの短い音（受付係の声とは別に鳴らし、口は動かさない）。 */
+function chime(ctx: AudioContext | null): void {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  for (const [f, at] of [[880, 0], [1320, 0.12]] as const) {
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, t + at);
+    g.gain.exponentialRampToValueAtTime(0.2, t + at + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + at + 0.18);
+    o.connect(g).connect(ctx.destination);
+    o.start(t + at);
+    o.stop(t + at + 0.2);
+  }
 }
 
 /**
@@ -143,6 +165,9 @@ export function ReceptionKiosk() {
   const resultTimer = useRef<number | undefined>(undefined);
   const checkinPoll = useRef<number | undefined>(undefined);
   const lastQr = useRef<{ text: string; at: number }>({ text: '', at: 0 });
+  /** QR の読み取りの短い知らせ（カメラの映像の下に数秒出す） */
+  const [qrNote, setQrNote] = useState<string | null>(null);
+  const qrNoteTimer = useRef<number | undefined>(undefined);
 
   // 設定と生きている知らせ（1 分ごと）。つながらなければ、止まったときの案内を出す
   useEffect(() => {
@@ -291,27 +316,56 @@ export function ReceptionKiosk() {
       window.setTimeout(stop, Math.min(8000, left * 1000));
     });
     ws.addEventListener('error', () => stop());
-    talk.current = { ws, stop };
+    talk.current = {
+      ws, stop,
+      hasCheckin: () => checkinId !== null,
+      checkin: (id) => {
+        if (checkinId) return;
+        checkinId = id;
+        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'checkin', id }));
+        else ws.addEventListener('open', () => ws.send(JSON.stringify({ type: 'checkin', id })), { once: true });
+      },
+    };
   }, [key, hush, showResult]);
 
-  /** QR を読んだ。 */
+  /** QR の読み取りの短い知らせを出す。 */
+  const flashQr = useCallback((text: string) => {
+    setQrNote(text);
+    clearTimeout(qrNoteTimer.current);
+    qrNoteTimer.current = window.setTimeout(() => setQrNote(null), 5000);
+  }, []);
+
+  /**
+   * QR を読んだ。待つ間なら受け付けて声の受付を始め、話している間なら、その受付の記録にする（第56.25節）。
+   * もう担当者に知らせてある受付では読まない（2 度知らせない）。
+   */
   const onQr = useCallback(async (text: string) => {
     const now = Date.now();
-    if (busy.current || (lastQr.current.text === text && now - lastQr.current.at < 30_000)) return;
+    if (lastQr.current.text === text && now - lastQr.current.at < 30_000) return;
+    const during = talk.current;
+    if (during ? during.hasCheckin() : busy.current) return;
     lastQr.current = { text, at: now };
-    busy.current = true;
+    chime(output.current);
+    flashQr('QR コードを確認しています');
+    if (!during) busy.current = true;
     try {
       const r = await kioskFetch('/pass', { method: 'POST', body: JSON.stringify({ text }) }, key);
       const b = (await r.json().catch(() => ({}))) as { checkin?: { id: string; host: string }; error?: string };
-      busy.current = false;
-      if (!r.ok || !b.checkin) { showResult(r.status === 429 ? 'お手数ですが「担当者を呼ぶ」を押してください' : 'この QR は使えませんでした'); return; }
-      if (!voiceOff) startTalk({ checkinId: b.checkin.id });
+      if (!during) busy.current = false;
+      if (!r.ok || !b.checkin) {
+        const why = r.status === 429 ? 'お手数ですが「担当者を呼ぶ」を押してください' : 'この QR コードは使えませんでした';
+        if (during && talk.current === during) flashQr(why); else showResult(why);
+        return;
+      }
+      flashQr('QR コードを確認しました');
+      if (during && talk.current === during) during.checkin(b.checkin.id);
+      else if (!voiceOff) startTalk({ checkinId: b.checkin.id });
       else watchCheckin(b.checkin.id, b.checkin.host);
     } catch {
-      busy.current = false;
+      if (!during) busy.current = false;
       setOnline(false);
     }
-  }, [key, voiceOff, startTalk, watchCheckin, showResult]);
+  }, [key, voiceOff, startTalk, watchCheckin, showResult, flashQr]);
 
   /** タッチの「担当者を呼ぶ」。 */
   const call = useCallback(async () => {
@@ -408,13 +462,16 @@ export function ReceptionKiosk() {
   }
   return (
     <div className={`rk is-${phase.kind}`} style={state?.colors ? { background: state.colors.background, color: state.colors.text } : undefined}>
-      <video ref={video} className="rk-camera" muted playsInline aria-hidden="true" />
+      <div className="rk-qr-spot">
+        <video ref={video} className="rk-camera" muted playsInline aria-hidden="true" />
+        <span className="rk-qr-hint" role="status">{qrNote ?? 'QR コードは上のカメラにかざしてください'}</span>
+      </div>
       <span className="rk-ai">AI の受付</span>
       <div className="rk-company">{state?.companyName}</div>
-      <Receptionist persona={state?.persona ?? 'illust-a'} analyser={analyser} colors={state?.colors ?? null} />
+      <Receptionist persona={state?.persona ?? ''} analyser={analyser} />
       {phase.kind === 'idle' && (
         <>
-          {voiceOff ? <p className="rk-caption">QR をカメラに向けるか、「担当者を呼ぶ」を押してください</p> : (
+          {voiceOff ? <p className="rk-caption">「担当者を呼ぶ」を押してください</p> : (
             <div className="rk-langs">
               {LANGUAGES.map(([code, label]) => <button key={code} className="rk-lang" onClick={() => startTalk({ language: code })}>{label}</button>)}
             </div>

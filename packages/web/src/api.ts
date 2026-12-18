@@ -2592,6 +2592,7 @@ export const api = {
     }) => call<{ settings: ReceptionSettings }>('/reception/settings', { method: 'PUT', body: JSON.stringify(input) }),
     /** 受付の端末（第56.4節。管理者と受付の担当）。 */
     devices: () => call<{ devices: ReceptionDevice[] }>('/reception/devices'),
+    kioskQr: () => fetchBlob('/reception/devices/kiosk-qr.svg'),
     addDevice: (code: string, name: string) => call<{ device: ReceptionDevice }>('/reception/devices', { method: 'POST', body: JSON.stringify({ code, name }) }),
     renameDevice: (id: string, name: string) =>
       call<{ device: ReceptionDevice }>(`/reception/devices/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ name }) }),
