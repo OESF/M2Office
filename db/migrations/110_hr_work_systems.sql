@@ -8,7 +8,8 @@ alter table hr_terms add constraint hr_terms_schedule_check check (schedule in (
 
 -- どの端末で打ったか
 alter table att_punches drop constraint if exists att_punches_source_check;
-alter table att_punches add constraint att_punches_source_check check (source in ('screen', 'mobile', 'secretary', 'fix', 'import', 'terminal'));
+-- 移行 241 で 'reception' を足して付け直す（後の値の行があっても止まらないよう、ここでは not valid）
+alter table att_punches add constraint att_punches_source_check check (source in ('screen', 'mobile', 'secretary', 'fix', 'import', 'terminal')) not valid;
 alter table att_punches add column if not exists terminal_id text;
 
 -- 共有の端末

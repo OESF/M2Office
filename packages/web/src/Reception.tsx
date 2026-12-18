@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   RECEPTION_LIMITS, RECEPTION_OUTCOME_LABELS, RECEPTION_PURPOSE_LABELS, RECEPTION_RESPONSE_LABELS, RECEPTION_SOURCE_LABELS, RECEPTIONIST_PRESETS, VOICE_CHOICES, receptionistOf,
-  type ReceptionCheckinView, type ReceptionDevice, type ReceptionPurpose, type ReceptionResponseKind, type ReceptionSettings, type ReceptionVisitView,
+  RECEPTION_DEVICE_ROLE_LABELS, type ReceptionCheckinView, type ReceptionDevice, type ReceptionDeviceRole, type ReceptionPurpose, type ReceptionResponseKind, type ReceptionSettings, type ReceptionVisitView,
 } from '@m2office/shared';
 import { api, describeError } from './api.js';
 import { PAGE_SIZE, Pager } from './Pager.js';
@@ -395,6 +395,8 @@ function PersonaChoice({ id, label, on, onPick }: { id: string; label: string; o
 /** 受付の端末（端末で開くアドレスと QR・登録・名前・削除・接続中か。第56.4節）。登録の QR から開いたときは番号を入れておく。 */
 function Devices() {
   const [list, setList] = useState<ReceptionDevice[] | null>(null);
+  /** 人事が社員証の打刻を許していれば、端末を出退勤にも使える（第56.27節） */
+  const [badgeAllowed, setBadgeAllowed] = useState(false);
   const [code, setCode] = useState(() => new URLSearchParams(location.search).get('pair')?.replace(/\D/g, '').slice(0, 6) ?? '');
   const [name, setName] = useState('');
   const [editing, setEditing] = useState<{ id: string; name: string } | null>(null);
@@ -410,7 +412,7 @@ function Devices() {
     } catch (e) { setNote({ kind: 'error', text: describeError(e, 'QR を出せませんでした') }); }
   };
   const load = useCallback(() => {
-    api.reception.devices().then((r) => setList(r.devices)).catch((e) => setNote({ kind: 'error', text: describeError(e, '読めませんでした') }));
+    api.reception.devices().then((r) => { setList(r.devices); setBadgeAllowed(r.badgeAllowed); }).catch((e) => setNote({ kind: 'error', text: describeError(e, '読めませんでした') }));
   }, []);
   useEffect(() => {
     load();
@@ -432,6 +434,12 @@ function Devices() {
       setEditing(null);
       load();
     } catch (e) { setNote({ kind: 'error', text: describeError(e, '名前を変えられませんでした') }); }
+  };
+  const changeRole = async (d: ReceptionDevice, role: ReceptionDeviceRole) => {
+    try {
+      await api.reception.setDeviceRole(d.id, role);
+      load();
+    } catch (e) { setNote({ kind: 'error', text: describeError(e, '役割を変えられませんでした') }); }
   };
   const remove = async (d: ReceptionDevice) => {
     if (!window.confirm(`受付の端末「${d.name}」を削除しますか。`)) return;
@@ -463,6 +471,11 @@ function Devices() {
               ) : (
                 <>
                   <span className="grow">{d.name}</span>
+                  {(badgeAllowed || d.role !== 'visitor') && (
+                    <select value={badgeAllowed ? d.role : 'visitor'} disabled={!badgeAllowed} aria-label="端末の役割" onChange={(e) => void changeRole(d, e.target.value as ReceptionDeviceRole)}>
+                      {(Object.keys(RECEPTION_DEVICE_ROLE_LABELS) as ReceptionDeviceRole[]).map((r) => <option key={r} value={r}>{RECEPTION_DEVICE_ROLE_LABELS[r]}</option>)}
+                    </select>
+                  )}
                   <span className={`badge ${d.online ? 'ok' : 'warn'}`}>{d.online ? '接続中' : '未接続'}</span>
                   <button className="btn ghost" onClick={() => setEditing({ id: d.id, name: d.name })}>名前を変える</button>
                   <button className="btn danger" onClick={() => void remove(d)}>削除</button>

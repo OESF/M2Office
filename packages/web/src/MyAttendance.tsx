@@ -2,6 +2,7 @@
  * @file 本人の「給与・勤怠」の画面（仕様書 第30.25節）。打刻・シフトと休みの希望・期間の勤怠と直し・有給の残りと申請・給与明細（同意して受け取る）・年末調整の申告。
  *
  * 本人の分だけを扱う（API が確かめる）。スマホでも押しやすいよう、打刻のボタンを大きく上に置く。
+ * 社員証が発行されていれば、受付の端末に見せる QR を開ける（第30.6.4節）。
  * 説明文は常に出さない（原則 u11）。分からなければ秘書に聞く（「有給あと何日？」「出勤」も秘書に言える）。
  */
 
@@ -57,7 +58,8 @@ export function MyAttendance() {
       {error && <p className="error">{error}</p>}
 
       <MyShifts />
-      {v.pinAllowed && <PunchPin />}
+      {(v.pinAllowed || v.badge?.pin) && <PunchPin />}
+      {v.badge?.issued && <MyBadge />}
       <MyPayslips />
       <MyYearEnd />
 
@@ -305,6 +307,30 @@ function MyYearEnd() {
 /**
  * 共有の端末で、名前と番号で打刻するときの 4 桁の番号（仕様書 第30.6.3節）。会社が許したときだけ出す。
  */
+/** 自分の社員証の QR（受付の端末のカメラに見せる。第30.6.4節）。 */
+function MyBadge() {
+  const [url, setUrl] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
+  const toggle = async () => {
+    if (url) { setUrl(null); return; }
+    try {
+      const blob = await api.myHr.badgeQr();
+      if (blob) { setUrl(URL.createObjectURL(blob)); setError(null); } else setError('社員証の QR を出せませんでした');
+    } catch (e) { setError(describeError(e, '社員証の QR を出せませんでした')); }
+  };
+  return (
+    <div className="card myhr-badge">
+      <div className="row wrap">
+        <span className="grow">社員証</span>
+        <button className="btn ghost small" aria-pressed={url !== null} onClick={() => void toggle()}>{url ? '閉じる' : 'QR を出す'}</button>
+      </div>
+      {url && <img className="myhr-badge-qr" src={url} alt="社員証の QR" width={220} height={220} />}
+      {error && <p className="error">{error}</p>}
+    </div>
+  );
+}
+
 function PunchPin() {
   const [pin, setPin] = useState('');
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);

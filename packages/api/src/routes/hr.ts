@@ -724,6 +724,66 @@ export function hrRoute(deps: AppDeps) {
     return shiftResult(c, await shifts.saveWorkSystems(tenant.id, user.id, await c.req.json().catch(() => ({}))));
   });
 
+  // ---- 社員証の QR での打刻（第30.6.4節） ----
+
+  /** 会社が社員証の打刻を許しているか・番号も求めるか・社員証を発行した人の一覧（従業員の ID と発行の日時）。 */
+  app.get('/badges', async (c) => {
+    const { tenant } = c.get('ctx');
+    const allowed = await deps.hr.badges.allowed(tenant.id);
+    return c.json({ allowed: !!allowed, pin: !!allowed?.badgePin, badges: await deps.hr.badges.list(tenant.id) });
+  });
+
+  /** 社員証を発行する（作り直すと前の社員証は使えなくなる）。 */
+  app.post('/employees/:id/badge', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const r = await deps.hr.badges.issue(tenant.id, user.id, c.req.param('id'));
+    return 'error' in r ? c.json({ error: r.error }, r.status as 404) : c.json(r, 201);
+  });
+
+  /** 社員証を外す（その場で使えなくなる）。 */
+  app.delete('/employees/:id/badge', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    return (await deps.hr.badges.revoke(tenant.id, user.id, c.req.param('id'))) ? c.json({ ok: true }) : c.json({ error: '社員証はありません' }, 404);
+  });
+
+  /** 在籍していて社員証の無い人に、まとめて発行する。 */
+  app.post('/badges/issue-missing', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    return c.json({ issued: await deps.hr.badges.issueMissing(tenant.id, user.id) }, 201);
+  });
+
+  /** 社員証のカードの PDF（`ids`: 従業員の ID をカンマで。無ければ社員証のある全員。A4 に 10 枚）。 */
+  app.get('/badges/cards.pdf', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const ids = (c.req.query('ids') ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+    const all = ids.length ? ids : (await deps.hr.badges.list(tenant.id)).map((b) => b.employeeId);
+    const company = (await deps.repo.getTenantSettings(tenant.id)).company;
+    const pdf = await deps.hr.badges.cardsPdf(tenant.id, all, company.shortName || company.legalName);
+    if (!pdf) return c.json({ error: '社員証を発行した人がいません' }, 404);
+    await deps.repo.appendAudit({
+      id: crypto.randomUUID(), tenantId: tenant.id, actorType: 'user', actorId: user.id, action: 'hr.badge.cards_pdf',
+      targetType: 'hr', targetId: 'badges', detail: { count: all.length }, occurredAt: new Date().toISOString(),
+    });
+    c.header('Content-Type', 'application/pdf');
+    c.header('Content-Disposition', 'attachment; filename="badges.pdf"');
+    return c.body(pdf as unknown as ArrayBuffer);
+  });
+
+  /** 社員証の QR の後に入れる 4 桁の番号を、本人の前で決める（アカウントの無い人のため。第30.6.4節）。 */
+  app.put('/employees/:id/pin', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const e = await service.deps.store.getEmployee(tenant.id, c.req.param('id'));
+    if (!e) return c.json({ error: '従業員が見つかりません' }, 404);
+    const b = await c.req.json<{ pin?: unknown }>().catch(() => ({} as { pin?: unknown }));
+    const r = await deps.hr.terminals.setPin(tenant.id, e.id, b.pin);
+    if ('error' in r) return c.json(r, 400);
+    await deps.repo.appendAudit({
+      id: crypto.randomUUID(), tenantId: tenant.id, actorType: 'user', actorId: user.id, action: 'hr.terminal.pin_set_by_staff',
+      targetType: 'hr_employee', targetId: e.id, detail: {}, occurredAt: new Date().toISOString(),
+    });
+    return c.json(r);
+  });
+
   /** 端末に出た番号で、共有の端末を登録する。 */
   app.post('/terminals', async (c) => {
     const { tenant, user } = c.get('ctx');

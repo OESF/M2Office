@@ -248,8 +248,11 @@ export class ShiftService {
       if (flex.enabled && flex.months > 1 && !flex.startMonth) return { error: '清算期間が 1 か月を超えるときは、起算の月を入れてください' };
     }
     if (input.terminal?.pinAllowed !== undefined) terminal.pinAllowed = !!input.terminal.pinAllowed;
+    // 受付の端末で社員証を見せて打刻すること（第30.6.4節）
+    if (input.terminal?.badgeAllowed !== undefined) terminal.badgeAllowed = !!input.terminal.badgeAllowed;
+    if (input.terminal?.badgePin !== undefined) terminal.badgePin = !!input.terminal.badgePin;
     await this.deps.repo.saveTenantSettings(tenantId, 'hr', { ...all.hr, annual, flex, terminal }, userId);
-    await this.audit(tenantId, userId, 'hr.work_systems.settings', 'work-systems', { annual: annual.enabled, flex: flex.enabled, pinAllowed: terminal.pinAllowed });
+    await this.audit(tenantId, userId, 'hr.work_systems.settings', 'work-systems', { annual: annual.enabled, flex: flex.enabled, pinAllowed: terminal.pinAllowed, badgeAllowed: terminal.badgeAllowed, badgePin: terminal.badgePin });
     return { annual, flex, terminal };
   }
 

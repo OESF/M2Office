@@ -19,7 +19,7 @@ import {
   TenantAiResolver, platformAi, platformKeyAllowed, secretBoxFromEnv, enqueueJob, LOOKUP_AGENT_ID, deploymentFromEnv, localLlmFromEnv,
   defaultGeminiModels, ConnectionCredentials, type ConnectionAuthProvider,
   PostgresChatInboxStore, type ChatInboxStore,
-  CardService, PostgresContactStore, cardsAccess, type ContactStore, GoogleContactsService, TerminalService, PostgresTerminalStore, BulkMailService, PostgresBulkMailStore, NoticeService, PostgresNoticeStore, MemoService, PostgresMemoStore, ExtTableService, PostgresExtRecordStore, type ExtRecordStore, PostgresExtensionVersionStore, type ExtensionVersionStore, ExtensionBuilder, ExtRuleRunner, PostgresRuleFiringStore, PostgresExtensionUsageStore, type ExtensionUsageStore, PostgresExtCalcCheckStore, type ExtCalcCheckStore, geocoderFromUrl,
+  CardService, PostgresContactStore, cardsAccess, type ContactStore, GoogleContactsService, TerminalService, PostgresTerminalStore, BadgeService, PostgresBadgeStore, BulkMailService, PostgresBulkMailStore, NoticeService, PostgresNoticeStore, MemoService, PostgresMemoStore, ExtTableService, PostgresExtRecordStore, type ExtRecordStore, PostgresExtensionVersionStore, type ExtensionVersionStore, ExtensionBuilder, ExtRuleRunner, PostgresRuleFiringStore, PostgresExtensionUsageStore, type ExtensionUsageStore, PostgresExtCalcCheckStore, type ExtCalcCheckStore, geocoderFromUrl,
   InventoryService, InventoryWatch, InventoryBookings, InventoryPublisher, InventorySales, PostgresSalesStore, ExternalApps, PostgresAppStore, AppLinks, AppKnowledgeSearch, SecurityWatch, PostgresSecurityStore, googleLoginAccessFrom, PostgresRuntimeBeatStore, DeliveryService, PostgresDeliveryStore, DELIVERY_SEND, PostgresSlideImageHost, PostgresSlideDeckStore, SlideDeckService, PostgresSlideThemeStore, SlideThemeService, openMailbox, JanLookupService, PostgresInventoryStore, inventoryAccess, ColumnService, PostgresColumnStore, InquiryService, PostgresInquiryStore, inquiriesAccess, contactBookFrom, CompetitorService, PostgresCompetitorStore, competitorsAccess, crawlerUserAgent, isLocalPolicy, AnnouncementService, PostgresAnnouncementStore, announcementsAccess, ContractService, PostgresContractStore, contractsAccess, SalesDocService, PostgresSalesDocStore, salesDocsAccess, salesInventoryFrom, CONTRACT_REVIEW_AGENT_ID, ReservationService, PostgresReservationStore, reservationsAccess, SubsidyService, PostgresSubsidyStore, MockResearchProvider, subsidiesAccess, DecisionService, PostgresDecisionStore, decisionsAccess, MemberService, PostgresMemberStore, membersAccess, PrintDesignService, PostgresPrintDesignStore, printDesignsAccess, withAiUsage, MailService, MailWatch, PostgresMailStore, LibraryService, LibraryMailWatch, LibraryKeeper, PostgresLibraryStore, libraryAccess, libraryReaderFor, libraryContactOf, CanvaService, HttpCanvaApi, MockCanvaApi, PostgresCanvaConnectionStore, MEMBER_LINE_SEND, LineApiVerifier, MockLineVerifier, JGrantsApi, MockJGrants, signageForAnnouncements, ANNOUNCEMENT_PUBLISH, WEB_COLUMN_PLACE, announcementMailFrom, SiteUpdateService, CompanyDesignService, PostgresCompanyDesignStore, PostgresSiteEditStore, PostgresWordPressUserStore, siteUpdatesAccess, SITE_UPDATE_APPLY, WebReviewService, PostgresWebReviewStore, webReviewAccess, WEB_REVIEW_REQUEST, EffectService, PostgresEffectStore, KnowledgeGaps, PostgresKnowledgeGapStore, PostgresSystemLogStore, SystemLogSink, attachLogSink, webReviewColumnsFrom, inquiryCountsFrom, competitorLinksFrom, ColumnPlanner, columnMaterialsFrom, HttpPageFetcher, webColumnsAccess, ColumnSignageService, PostgresColumnSignageStore, signageForColumns, HrService, PostgresHrStore, hrAccess, SignageService, SignageInterrupts, PostgresSignageStore, signageAccess, applyStockChanges, AttendanceService, PostgresAttendanceStore, PayrollService, PostgresPayrollStore, LAW_BOOK, LaborCalendar, YearEndService, PostgresYeaStore, SocialInsuranceService, PostgresSocialStore, LaborInsuranceService, PostgresLaborStore, ShiftService, PostgresShiftStore, HrBooksExport,
   type SecretBox, type GeminiModels,
   PostgresDemoStore, demoSubdomain, isDemoTenantId, seedDemoCompany, BUILTIN_EXTENSIONS, type DemoStore,
@@ -35,6 +35,7 @@ import type { ExportSourceKind } from '@m2office/shared';
 /** 会社の画面の入口（書き出したファイルに入れる M2Office へのリンク。`APP_BASE_URL` の `{tenant}` をサブドメインに。ワーカーと同じ）。 */
 const tenantAppUrl = (subdomain: string): string =>
   (process.env['APP_BASE_URL'] ?? `http://{tenant}.${process.env['BASE_DOMAIN'] ?? 'lvh.me'}:${process.env['WEB_PORT'] ?? 3100}`).replace('{tenant}', subdomain);
+import { receptionistOf, VOICE_CHOICES, COLUMN_NARRATION_TTS_MODEL } from '@m2office/shared';
 import { canRunAgent, canUseAgent, siteScopeTarget, RISK_ORDER, type RiskLevel, type AgentDefinition, type ContactScope, type HrSettings, type InventorySettings, type SignageSettings, type WebColumnSettings, type InquirySettings, type CompetitorSettings, type AnnouncementSettings, type WebReviewSettings, type ContractSettings, type SalesDocsSettings, type TaxRateEntry, type ReservationSettings, type SubsidySettings, type DecisionSettings, type MemberSettings, type PrintDesignSettings, type LibrarySettings, type SiteUpdatesSettings, fileInputKey } from '@m2office/shared';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -369,6 +370,8 @@ export interface AppDeps {
     shifts: ShiftService;
     /** 共有の端末での打刻（第30.6.3節）。 */
     terminals: TerminalService;
+    /** 社員証の QR での打刻（受付の端末。第30.6.4節・第56.27節）。 */
+    badges: BadgeService;
     /** 帳簿をまとめて書き出す（解約のときに渡す。第30.17節・ADR-0054）。 */
     books: HrBooksExport;
     access(tenantId: string, userId: string): Promise<HrSettings | null>;
@@ -1322,6 +1325,29 @@ export function buildDeps(): AppDeps {
   });
   onGrantLost = (tenantId, userId, enc) => revocation.lostGrant(tenantId, userId, enc, new Date());
   const googleRedirect = process.env['GOOGLE_OAUTH_REDIRECT_URI'] ?? 'http://localhost:3100/v1/oauth/google/callback';
+  // 共有の端末での打刻（第30.6.3節）。QR の署名の鍵は、秘密の値の鍵から目的ごとに分けて作る（開発では固定の鍵）
+  const hrTerminals = new TerminalService({
+    store: new PostgresTerminalStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'), repo,
+    secret: createHash('sha256').update(`hr-terminal-qr|${process.env['M2OFFICE_SECRET_KEY'] ?? 'development-only'}`).digest('hex'),
+    alertStaff: (tenantId, title, body) => attendance.alertStaff(tenantId, title, body),
+  });
+  // 社員証の QR での打刻（第30.6.4節）。受付係の声は、受付で選んだ声で作って持つ（Q-525）。会社の AI で作れなければ声なし
+  const hrBadges = new BadgeService({
+    store: new PostgresBadgeStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
+    repo, hrStore: hrService.deps.store, attendance, punches: attendance.deps.store, terminals: hrTerminals, box,
+    // 作れるかは会社の AI（鍵と AI の方針）で決まる（llmFor が確かめる）
+    voiceOf: async (tenantId) => {
+      const r = (await repo.getTenantSettings(tenantId)).reception;
+      return VOICE_CHOICES.some((v) => v.name === r.voice) ? r.voice : receptionistOf(r.persona).voice;
+    },
+    speak: async (tenantId, voice, text) => {
+      const llm = await ai.llmFor(tenantId);
+      if (!llm.generateSpeech) return null;
+      const out = await llm.generateSpeech({ model: process.env['MODEL_TTS']?.trim() || COLUMN_NARRATION_TTS_MODEL, text, voice });
+      return out && out.durationMs > 0 ? out.wav : null;
+    },
+    photoOf: (tenantId, employeeId) => hrService.photo(tenantId, employeeId),
+  });
   return {
     proxy: new ProxyAccessStore(createPool(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office', { max: 2, name: 'proxy' })),
     opsSide,
@@ -1430,16 +1456,12 @@ export function buildDeps(): AppDeps {
     signage,
     // 人事・給与（第30章）。台帳は人事区画の人だけが扱い、勤怠と有給は本人も扱う
     hr: {
+      badges: hrBadges,
       service: hrService, attendance, access: hrAccess(repo),
       payroll, calendar: laborCalendar,
       social,
       shifts: new ShiftService({ store: shiftStore, hrStore: hrService.deps.store, repo }),
-      // QR の署名の鍵は、秘密の値の鍵から目的ごとに分けて作る（開発では固定の鍵）
-      terminals: new TerminalService({
-        store: new PostgresTerminalStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'), repo,
-        secret: createHash('sha256').update(`hr-terminal-qr|${process.env['M2OFFICE_SECRET_KEY'] ?? 'development-only'}`).digest('hex'),
-        alertStaff: (tenantId, title, body) => attendance.alertStaff(tenantId, title, body),
-      }),
+      terminals: hrTerminals,
       labor, yea,
       books: new HrBooksExport({ service: hrService, attendance, payroll, yea, social: social.deps.store, labor, repo }),
     },

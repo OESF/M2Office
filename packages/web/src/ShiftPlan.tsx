@@ -117,7 +117,9 @@ function WorkSystemsForm() {
         )}
       </div>
       <div className="row wrap small">
-        <label className="check"><input type="checkbox" checked={v.terminal.pinAllowed} onChange={(e) => setV({ ...v, terminal: { pinAllowed: e.target.checked } })} /> 打刻の端末で、名前と番号でも打てる</label>
+        <label className="check"><input type="checkbox" checked={v.terminal.pinAllowed} onChange={(e) => setV({ ...v, terminal: { ...v.terminal, pinAllowed: e.target.checked } })} /> 打刻の端末で、名前と番号でも打てる</label>
+        <label className="check"><input type="checkbox" checked={v.terminal.badgeAllowed} onChange={(e) => setV({ ...v, terminal: { ...v.terminal, badgeAllowed: e.target.checked } })} /> 受付の端末で、社員証の QR で打てる</label>
+        {v.terminal.badgeAllowed && <label className="check"><input type="checkbox" checked={v.terminal.badgePin} onChange={(e) => setV({ ...v, terminal: { ...v.terminal, badgePin: e.target.checked } })} /> 社員証の後に番号も入れる</label>}
         <button className="btn small" onClick={save}>保存</button>
       </div>
       <ul className="small">

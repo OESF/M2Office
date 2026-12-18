@@ -240,6 +240,8 @@ export interface ReceptionTranscriptLine {
 export interface ReceptionDevice {
   id: string;
   name: string;
+  /** 役割（来客・出退勤・両方。第56.27節） */
+  role: ReceptionDeviceRole;
   /** 最後に生きている知らせが届いた時刻 */
   lastSeenAt: string | null;
   /** いまつながっているか（最後の知らせから 2 分以内） */
@@ -247,9 +249,17 @@ export interface ReceptionDevice {
   registeredAt: string;
 }
 
+/** 受付の端末の役割（第56.27節）。`visitor` 来客・`attendance` 出退勤・`both` 両方。 */
+export type ReceptionDeviceRole = 'visitor' | 'attendance' | 'both';
+
+/** 端末の役割の呼び名。 */
+export const RECEPTION_DEVICE_ROLE_LABELS: Record<ReceptionDeviceRole, string> = { visitor: '来客', attendance: '出退勤', both: '両方' };
+
 /** 受付の端末が読む設定（端末の鍵で読めるのはこれだけ。第56.4節）。 */
 export interface ReceptionKioskState {
   deviceName: string;
+  /** いま効いている役割（人事が社員証の打刻を許していなければ、いつも来客。第56.27節） */
+  role: ReceptionDeviceRole;
   companyName: string;
   /** 止まったときの案内（内線の番号など） */
   fallback: string;

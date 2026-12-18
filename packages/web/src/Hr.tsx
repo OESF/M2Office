@@ -743,6 +743,10 @@ function EmployeeList({ onOpen }: { onOpen: (id: string) => void }) {
         <button className="btn ghost" disabled={!!photos && photos.done < photos.total} onClick={() => photoFiles.current?.click()}>顔写真の取り込み</button>
         <input ref={photoFiles} type="file" accept="image/*" multiple hidden onChange={(e) => { const fs = Array.from(e.target.files ?? []); e.target.value = ''; if (fs.length) void importPhotos(fs); }} />
         <button className="btn ghost" onClick={() => void api.hr.roster('xlsx').catch((e) => setError(describeError(e, 'ダウンロードできませんでした')))}>労働者名簿をダウンロード</button>
+        {data?.settings.terminal.badgeAllowed && (
+          // 在籍していて社員証の無い人に発行してから、全員のカードを出す（第30.6.4節）
+          <button className="btn ghost" onClick={() => void api.hr.issueMissingBadges().then(() => api.hr.badgeCards()).then(() => setError(null)).catch((e) => setError(describeError(e, '社員証のカードを作れませんでした')))}>社員証のカード</button>
+        )}
         <button className="btn ghost" disabled={exporting} onClick={() => {
           setExporting(true); setError(null); setBooksNote(null);
           void api.hr.books().then((n) => setBooksNote(`帳簿を ${n} ファイルにまとめてダウンロードしました`)).catch((e) => setError(describeError(e, 'ダウンロードできませんでした'))).finally(() => setExporting(false));
@@ -838,6 +842,40 @@ function PhotoBox({ employeeId, photoAt, onChanged, onError }: { employeeId: str
       </div>
       <input ref={pick} type="file" accept="image/*" hidden onChange={chosen} />
       <input ref={camera} type="file" accept="image/*" capture="user" hidden onChange={chosen} />
+    </div>
+  );
+}
+
+/** 社員証（受付の端末で見せて打刻する QR。第30.6.4節）。会社が許していなければ出さない。 */
+function BadgeBox({ employeeId, active, onError }: { employeeId: string; active: boolean; onError: (m: string | null) => void }) {
+  const [v, setV] = useState<{ pin: boolean; issuedAt: string | null } | null>(null);
+  const [pin, setPin] = useState('');
+  const [note, setNote] = useState<string | null>(null);
+  const load = useCallback(() => {
+    api.hr.badges().then((r) => setV(r.allowed ? { pin: r.pin, issuedAt: r.badges.find((b) => b.employeeId === employeeId)?.issuedAt ?? null } : null)).catch(() => setV(null));
+  }, [employeeId]);
+  useEffect(load, [load]);
+  if (!v || (!active && !v.issuedAt)) return null;
+  const run = (fn: () => Promise<unknown>, fail: string, done?: string) => void fn().then(() => { onError(null); setNote(done ?? null); load(); }).catch((e) => onError(describeError(e, fail)));
+  return (
+    <div className="card hr-panel row wrap hr-badge">
+      <strong>社員証</strong>
+      <span className="grow small muted">{v.issuedAt ? `${new Date(v.issuedAt).toLocaleDateString('ja-JP', { timeZone: 'Asia/Tokyo' })} に発行` : '未発行'}</span>
+      {v.issuedAt && <button className="btn ghost small" onClick={() => run(() => api.hr.badgeCards([employeeId]), 'カードを作れませんでした')}>カード</button>}
+      {active && (
+        <button className="btn ghost small" onClick={() => {
+          if (v.issuedAt && !window.confirm('作り直すと、いまの社員証は使えなくなります。作り直しますか。')) return;
+          run(() => api.hr.issueBadge(employeeId), '発行できませんでした', v.issuedAt ? '作り直しました。新しいカードを渡してください' : '発行しました');
+        }}>{v.issuedAt ? '作り直す' : '発行'}</button>
+      )}
+      {v.issuedAt && <button className="btn ghost small" onClick={() => run(() => api.hr.revokeBadge(employeeId), '外せませんでした')}>外す</button>}
+      {v.pin && v.issuedAt && (
+        <span className="row">
+          <input type="password" inputMode="numeric" maxLength={4} autoComplete="new-password" placeholder="番号" aria-label="打刻の 4 桁の番号" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))} />
+          <button className="btn ghost small" disabled={pin.length !== 4} onClick={() => run(() => api.hr.setEmployeePin(employeeId, pin).then(() => setPin('')), '番号を決められませんでした', '番号を決めました')}>番号を決める</button>
+        </span>
+      )}
+      {note && <span className="ok-msg small">{note}</span>}
     </div>
   );
 }
@@ -959,6 +997,7 @@ function EmployeeDetail({ id, onBack }: { id: string; onBack: () => void }) {
         <h2>{d.employee.name}{d.employee.leftOn ? <span className="small muted">（退職 {d.employee.leftOn}）</span> : null}</h2>
       </div>
       {error && <p className="error">{error}</p>}
+      <BadgeBox employeeId={id} active={d.employee.status === 'active'} onError={setError} />
       <div className="card hr-panel">
         <div className="row wrap">
           {text('name', '氏名')}{text('kana', 'ふりがな')}{text('code', '社員番号')}

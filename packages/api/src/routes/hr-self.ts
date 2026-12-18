@@ -6,6 +6,7 @@
  */
 
 import { Hono } from 'hono';
+import QRCode from 'qrcode';
 import { jstDate, detectKind, MAX_FILE_BYTES, MIME, type DayFix } from '@m2office/core';
 import type { AttPunchKind, HrEmployee } from '@m2office/shared';
 import type { AppDeps } from '../context.js';
@@ -46,6 +47,9 @@ export function hrSelfRoute(deps: AppDeps) {
       halfDay: settings.leave.halfDay, closed: !!closed,
       // 共有の端末で、名前と番号で打刻できる会社か（第30.6.3節）
       pinAllowed: settings.terminal.pinAllowed,
+      // 受付の端末で社員証を見せて打刻できる会社か・自分の社員証があるか・番号も要るか（第30.6.4節）
+      badge: settings.enabled && settings.terminal.badgeAllowed
+        ? { issued: !!(await deps.hr.badges.qrText(tenant.id, employee.id)), pin: settings.terminal.badgePin } : null,
     });
   });
 
@@ -71,6 +75,16 @@ export function hrSelfRoute(deps: AppDeps) {
     const terminal = await deps.hr.terminals.verifyToken(tenant.id, c.req.query('t'));
     if (!terminal) return c.json({ error: 'QR の期限が切れました。端末の QR を読み直してください' }, 410);
     return c.json({ terminal: { name: terminal.name }, state: await att.state(tenant.id, c.get('employee').id) });
+  });
+
+  /** 自分の社員証の QR（SVG。人事区画の人が発行していなければ 404。第30.6.4節）。 */
+  app.get('/badge.svg', async (c) => {
+    const { tenant } = c.get('ctx');
+    if (!(await deps.hr.badges.allowed(tenant.id))) return c.json({ error: '社員証の打刻は使っていません' }, 404);
+    const text = await deps.hr.badges.qrText(tenant.id, c.get('employee').id);
+    if (!text) return c.json({ error: '社員証はまだ発行されていません' }, 404);
+    const svg = await QRCode.toString(text, { type: 'svg', errorCorrectionLevel: 'M', margin: 2 });
+    return c.body(svg, 200, { 'content-type': 'image/svg+xml', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' });
   });
 
   /** 共有の端末で、名前と番号で打刻するときの番号を決める（4 桁。会社が許したときだけ使える）。 */

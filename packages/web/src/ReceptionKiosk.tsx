@@ -8,11 +8,13 @@
  * - **カメラの映像は端末の中だけで使う。** 画像を送らず、残さず、顔で人を見分けない（第56.12節）
  * - 受付係の言葉と聞き取った言葉は、大きな字で出す（字幕）。「担当者を呼ぶ」は、声で話せない人のため
  * - サーバーにつながらないときは、会社が登録した「止まったときの案内」を出す
+ * - 端末の役割が「出退勤」「両方」なら、社員証の QR（`M2O-B1:`）で打刻する。名前と種類と時刻を大きく出し、受付係が声をかける。
+ *   「取り消す」を 10 秒出す。「出退勤」だけの端末は、人の気配で声の受付を始めず、来訪者の QR も受けない（第56.27節）
  * 説明文は常に出さない（原則 u11）。カメラとマイクの掲示だけは、待つ間に小さく出す（第56.12節）。
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ReceptionKioskState } from '@m2office/shared';
+import { HR_BADGE_PREFIX, type BadgePunchResult, type ReceptionKioskState } from '@m2office/shared';
 import { WORKLET, toPcm16 } from './voice.js';
 import { Receptionist } from './Receptionist.js';
 
@@ -27,6 +29,11 @@ const COOLDOWN_MS = 20_000;
 /** 返事や結果を画面に出したままにする時間（ミリ秒）。 */
 const RESULT_MS = 45_000;
 const LANGUAGES = [['ja', '日本語'], ['en', 'English'], ['zh', '中文'], ['ko', '한국어']] as const;
+/** 打刻を画面に出す時間と、「取り消す」を出す時間（ミリ秒）。 */
+const PUNCH_MS = 5_000;
+const CANCEL_MS = 10_000;
+/** 番号の入力を待つ時間（ミリ秒）。 */
+const PIN_MS = 30_000;
 
 /** 端末の API を呼ぶ（ログインの Cookie を送らない）。 */
 async function kioskFetch(path: string, init: RequestInit = {}, key: string | null = null): Promise<Response> {
@@ -108,7 +115,11 @@ function Pairing({ onKey }: { onKey: (key: string) => void }) {
 type Phase =
   | { kind: 'idle' }
   | { kind: 'talking' }
-  | { kind: 'result'; text: string };
+  | { kind: 'result'; text: string }
+  /** 社員証で打刻した（`punchId` があれば取り消せる） */
+  | { kind: 'punch'; name: string; label: string; time: string; punchId: string | null; note: string }
+  /** 社員証の後に 4 桁の番号を入れる */
+  | { kind: 'pin'; name: string; text: string; digits: string; error: string };
 
 /** 声の受付の 1 回分。 */
 interface Talk {
@@ -168,6 +179,13 @@ export function ReceptionKiosk() {
   /** QR の読み取りの短い知らせ（カメラの映像の下に数秒出す） */
   const [qrNote, setQrNote] = useState<string | null>(null);
   const qrNoteTimer = useRef<number | undefined>(undefined);
+  /** 「取り消す」を出している間 */
+  const [canCancel, setCanCancel] = useState(false);
+  const cancelTimer = useRef<number | undefined>(undefined);
+  const role = state?.role ?? 'visitor';
+  /** いまの様子（気配の見張りから読む） */
+  const phaseRef = useRef<Phase['kind']>('idle');
+  phaseRef.current = phase.kind;
 
   // 設定と生きている知らせ（1 分ごと）。つながらなければ、止まったときの案内を出す
   useEffect(() => {
@@ -335,13 +353,101 @@ export function ReceptionKiosk() {
     qrNoteTimer.current = window.setTimeout(() => setQrNote(null), 5000);
   }, []);
 
+  /** 受付係の声を鳴らす（口が動くよう、分析の口を通す）。無ければ短い音だけ。 */
+  const say = useCallback(async (voice: string | null) => {
+    const out = output.current;
+    if (!out) return;
+    if (!voice) { chime(out); return; }
+    try {
+      const r = await kioskFetch(`/badge/voices/${voice}`, {}, key);
+      if (!r.ok) { chime(out); return; }
+      const buffer = await out.decodeAudioData(await r.arrayBuffer());
+      hush();
+      const source = out.createBufferSource();
+      source.buffer = buffer;
+      source.connect(analyserRef.current ?? out.destination);
+      source.start();
+      playing.current = { at: out.currentTime + buffer.duration, sources: [source] };
+    } catch {
+      chime(out);
+    }
+  }, [key, hush]);
+
+  /** 社員証の打刻を出す（5 秒。「取り消す」は 10 秒）。 */
+  const showPunch = useCallback((r: Extract<BadgePunchResult, { status: 'punched' | 'repeat' }>) => {
+    const time = new Date(r.at).toLocaleTimeString('ja-JP', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Tokyo' });
+    setPhase({ kind: 'punch', name: r.name, label: r.label, time, punchId: r.status === 'punched' ? r.punchId : null, note: r.status === 'repeat' ? 'さきほど記録しました' : '' });
+    setCanCancel(r.status === 'punched');
+    // 打刻した人が立ったままでも、続けて声の受付を始めない
+    coolUntil.current = Date.now() + COOLDOWN_MS;
+    clearTimeout(cancelTimer.current);
+    cancelTimer.current = window.setTimeout(() => setCanCancel(false), CANCEL_MS);
+    clearTimeout(resultTimer.current);
+    resultTimer.current = window.setTimeout(() => setPhase({ kind: 'idle' }), r.status === 'punched' ? CANCEL_MS : PUNCH_MS);
+    void say(r.voice);
+  }, [say]);
+
+  /** 社員証の QR で打刻する（会社が求めれば番号も）。 */
+  const badge = useCallback(async (text: string, pin?: string) => {
+    busy.current = true;
+    if (pin === undefined) { chime(output.current); flashQr('確認しています'); }
+    try {
+      const r = await kioskFetch('/badge', { method: 'POST', body: JSON.stringify({ text, ...(pin !== undefined ? { pin } : {}) }) }, key);
+      const b = (await r.json().catch(() => ({}))) as BadgePunchResult | { error?: string };
+      busy.current = false;
+      setQrNote(null);
+      if ('status' in b && b.status === 'pin') {
+        setPhase({ kind: 'pin', name: b.name, text, digits: '', error: '' });
+        clearTimeout(resultTimer.current);
+        resultTimer.current = window.setTimeout(() => setPhase({ kind: 'idle' }), PIN_MS);
+        return;
+      }
+      if ('status' in b) { showPunch(b); return; }
+      const why = (b as { error?: string }).error ?? '打刻できませんでした';
+      if (pin !== undefined && r.status === 401) { setPhase({ kind: 'pin', name: '', text, digits: '', error: why }); return; }
+      showResult(r.status === 429 ? 'しばらく QR を使えません。担当者に伝えてください' : why);
+    } catch {
+      busy.current = false;
+      setOnline(false);
+    }
+  }, [key, flashQr, showPunch, showResult]);
+
+  /** 打ったばかりの打刻を取り消す。 */
+  const cancelPunch = useCallback(async (punchId: string) => {
+    setCanCancel(false);
+    try {
+      const r = await kioskFetch('/badge/cancel', { method: 'POST', body: JSON.stringify({ punchId }) }, key);
+      showResult(r.ok ? '取り消しました' : '取り消せませんでした。担当者に伝えてください');
+    } catch {
+      setOnline(false);
+    }
+  }, [key, showResult]);
+
+  /** 番号の 1 文字を足す（4 桁で送る）。 */
+  const pinKey = useCallback((d: string) => {
+    if (phase.kind !== 'pin') return;
+    const digits = d === 'back' ? phase.digits.slice(0, -1) : (phase.digits + d).slice(0, 4);
+    setPhase({ ...phase, digits, error: '' });
+    if (digits.length === 4) void badge(phase.text, digits);
+  }, [phase, badge]);
+
   /**
    * QR を読んだ。待つ間なら受け付けて声の受付を始め、話している間なら、その受付の記録にする（第56.25節）。
    * もう担当者に知らせてある受付では読まない（2 度知らせない）。
    */
   const onQr = useCallback(async (text: string) => {
     const now = Date.now();
-    if (lastQr.current.text === text && now - lastQr.current.at < 30_000) return;
+    // 同じ QR は、カメラから 30 秒消えるまで読み直さない（置いたままの社員証で打刻が続かないよう、見えている間は延ばす）
+    if (lastQr.current.text === text && now - lastQr.current.at < 30_000) { lastQr.current.at = now; return; }
+    if (text.startsWith(HR_BADGE_PREFIX)) {
+      if (role === 'visitor') return;
+      if (talk.current) { flashQr('お話のあとで、もう一度かざしてください'); return; }
+      if (busy.current) return;
+      lastQr.current = { text, at: now };
+      void badge(text);
+      return;
+    }
+    if (role === 'attendance') { lastQr.current = { text, at: now }; flashQr('この端末は出退勤用です'); return; }
     const during = talk.current;
     if (during ? during.hasCheckin() : busy.current) return;
     lastQr.current = { text, at: now };
@@ -365,7 +471,7 @@ export function ReceptionKiosk() {
       if (!during) busy.current = false;
       setOnline(false);
     }
-  }, [key, voiceOff, startTalk, watchCheckin, showResult, flashQr]);
+  }, [key, role, voiceOff, startTalk, watchCheckin, showResult, flashQr, badge]);
 
   /** タッチの「担当者を呼ぶ」。 */
   const call = useCallback(async () => {
@@ -424,7 +530,7 @@ export function ReceptionKiosk() {
         for (let i = 0; i < cur.length; i += 4) diff += Math.abs(cur[i]! + cur[i + 1]! + cur[i + 2]! - prev[i]! - prev[i + 1]! - prev[i + 2]!) / 3;
         const moving = diff / (64 * 48) > 10;
         hits = moving ? hits + 1 : 0;
-        if (hits >= 2 && !busy.current && Date.now() > coolUntil.current && !voiceOff) startTalk();
+        if (hits >= 2 && !busy.current && Date.now() > coolUntil.current && !voiceOff && role !== 'attendance' && phaseRef.current !== 'punch' && phaseRef.current !== 'pin') startTalk();
         if (moving && talk.current) coolUntil.current = Date.now() + COOLDOWN_MS;
       }
       prev = cur;
@@ -439,7 +545,7 @@ export function ReceptionKiosk() {
       if (stopped) controls.stop();
     })().catch(() => undefined);
     return () => { stopped = true; clearInterval(timer); controls?.stop(); };
-  }, [started, voiceOff, startTalk, onQr]);
+  }, [started, voiceOff, role, startTalk, onQr]);
 
   if (!key) return <Pairing onKey={onKey} />;
   if (!online) {
@@ -464,12 +570,12 @@ export function ReceptionKiosk() {
     <div className={`rk is-${phase.kind}`} style={state?.colors ? { background: state.colors.background, color: state.colors.text } : undefined}>
       <div className="rk-qr-spot">
         <video ref={video} className="rk-camera" muted playsInline aria-hidden="true" />
-        <span className="rk-qr-hint" role="status">{qrNote ?? 'QR コードは上のカメラにかざしてください'}</span>
+        <span className="rk-qr-hint" role="status">{qrNote ?? (role === 'attendance' ? '社員証の QR コードをかざしてください' : 'QR コードは上のカメラにかざしてください')}</span>
       </div>
-      <span className="rk-ai">AI の受付</span>
+      <span className="rk-ai">{role === 'attendance' ? '出退勤' : 'AI の受付'}</span>
       <div className="rk-company">{state?.companyName}</div>
       <Receptionist persona={state?.persona ?? ''} analyser={analyser} />
-      {phase.kind === 'idle' && (
+      {phase.kind === 'idle' && role !== 'attendance' && (
         <>
           {voiceOff ? <p className="rk-caption">「担当者を呼ぶ」を押してください</p> : (
             <div className="rk-langs">
@@ -485,8 +591,30 @@ export function ReceptionKiosk() {
         </div>
       )}
       {phase.kind === 'result' && <p className="rk-caption is-reply" role="status">{phase.text}</p>}
+      {phase.kind === 'punch' && (
+        <div className="rk-punch" role="status">
+          <p className="rk-punch-name">{phase.name}さん</p>
+          <p className="rk-punch-kind">{phase.label}<span>{phase.time}</span></p>
+          {phase.note && <p className="rk-punch-note">{phase.note}</p>}
+          {canCancel && phase.punchId && <button className="rk-punch-cancel" onClick={() => void cancelPunch(phase.punchId!)}>取り消す</button>}
+        </div>
+      )}
+      {phase.kind === 'pin' && (
+        <div className="rk-pin">
+          <p className="rk-punch-name">{phase.name ? `${phase.name}さん` : ''}</p>
+          <p className="rk-pin-dots" aria-label={`${phase.digits.length} 桁を入れました`}>{'●'.repeat(phase.digits.length)}{'○'.repeat(4 - phase.digits.length)}</p>
+          {phase.error && <p className="rk-error" role="alert">{phase.error}</p>}
+          <div className="rk-pin-keys">
+            {['1', '2', '3', '4', '5', '6', '7', '8', '9', 'back', '0'].map((d) => (
+              <button key={d} className="rk-pin-key" onClick={() => pinKey(d)} aria-label={d === 'back' ? '1 文字消す' : d}>{d === 'back' ? '←' : d}</button>
+            ))}
+            <button className="rk-pin-key" onClick={() => setPhase({ kind: 'idle' })}>キャンセル</button>
+          </div>
+        </div>
+      )}
       <button className="rk-call" onClick={() => void call()}>担当者を呼ぶ</button>
-      {phase.kind === 'idle' && <p className="rk-notice">カメラとマイクを使い、AI が受付をします。来訪の記録を残します</p>}
+      {phase.kind === 'idle' && role !== 'attendance' && <p className="rk-notice">カメラとマイクを使い、AI が受付をします。来訪の記録を残します</p>}
+      {phase.kind === 'idle' && role === 'attendance' && <p className="rk-notice">カメラで社員証の QR コードを読みます。映像は残しません</p>}
     </div>
   );
 }

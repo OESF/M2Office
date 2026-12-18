@@ -1,6 +1,6 @@
 /**
  * @file AI の受付の端末（仕様書 第56.4節）。登録（端末に出した 6 桁の番号を、受付の担当が入れる）・端末の鍵・生きている知らせ・
- * つながらない端末の知らせ・違う QR と受付の番号を試しすぎた端末を止めること・1 日に声で受ける回数。
+ * つながらない端末の知らせ・違う QR と受付の番号を試しすぎた端末を止めること・1 日に声で受ける回数・端末の役割（来客・出退勤・両方。第56.27節）。
  *
  * - 端末の登録はサイネージと同じ形（第31.5.1節）。端末の鍵はハッシュだけを持つ
  * - 端末の鍵でできるのは、その端末の受付に要ることだけ。予定の一覧・社内の人の一覧・記録は読めない
@@ -11,7 +11,7 @@
 
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import pg from 'pg';
-import { RECEPTION_LIMITS, type ReceptionDevice } from '@m2office/shared';
+import { RECEPTION_LIMITS, type ReceptionDevice, type ReceptionDeviceRole } from '@m2office/shared';
 import { createPool } from '../repository/pool.js';
 import type { Repository } from '../repository/types.js';
 import { jstSlot, usualSlot } from '../signage/service.js';
@@ -32,6 +32,7 @@ export const RECEPTION_SECRET_FORMAT = /^[A-Za-z0-9_-]{32,64}$/;
 export interface StoredDevice {
   id: string;
   name: string;
+  role: ReceptionDeviceRole;
   lastSeenAt: string | null;
   offlineNotifiedAt: string | null;
   passWindowAt: string | null;
@@ -55,6 +56,7 @@ export interface DeviceStore {
   getDevice(tenantId: string, id: string): Promise<StoredDevice | null>;
   deviceByKey(tenantId: string, keyHash: string): Promise<StoredDevice | null>;
   renameDevice(tenantId: string, id: string, name: string): Promise<boolean>;
+  setDeviceRole(tenantId: string, id: string, role: ReceptionDeviceRole): Promise<boolean>;
   removeDevice(tenantId: string, id: string): Promise<boolean>;
   /** 生きている知らせ（最後の時刻を入れ、つながらない知らせを消す）。 */
   touchDevice(tenantId: string, id: string, now: Date): Promise<void>;
@@ -72,7 +74,7 @@ export interface DeviceStore {
 }
 
 interface DeviceRow {
-  id: string; name: string; last_seen_at: Date | string | null; offline_notified_at: Date | string | null;
+  id: string; name: string; role: ReceptionDeviceRole; last_seen_at: Date | string | null; offline_notified_at: Date | string | null;
   pass_window_at: Date | string | null; pass_failures: number; locked_until: Date | string | null; registered_at: Date | string;
 }
 
@@ -80,13 +82,13 @@ const isoOrNull = (d: Date | string | null): string | null => (d === null || d =
 
 function toDevice(r: DeviceRow): StoredDevice {
   return {
-    id: r.id, name: r.name, lastSeenAt: isoOrNull(r.last_seen_at), offlineNotifiedAt: isoOrNull(r.offline_notified_at),
+    id: r.id, name: r.name, role: r.role, lastSeenAt: isoOrNull(r.last_seen_at), offlineNotifiedAt: isoOrNull(r.offline_notified_at),
     passWindowAt: isoOrNull(r.pass_window_at), passFailures: r.pass_failures, lockedUntil: isoOrNull(r.locked_until),
     registeredAt: new Date(r.registered_at).toISOString(),
   };
 }
 
-const DEVICE_COLS = 'id, name, last_seen_at, offline_notified_at, pass_window_at, pass_failures, locked_until, registered_at';
+const DEVICE_COLS = 'id, name, role, last_seen_at, offline_notified_at, pass_window_at, pass_failures, locked_until, registered_at';
 
 /**
  * PostgreSQL の端末の置き場。
@@ -177,6 +179,10 @@ export class PostgresDeviceStore implements DeviceStore {
     return (await this.q<{ id: string }>(tenantId, `update reception_devices set name = $3 where tenant_id = $1 and id = $2 and status = 'active' returning id`, [tenantId, id, name])).length > 0;
   }
 
+  async setDeviceRole(tenantId: string, id: string, role: ReceptionDeviceRole): Promise<boolean> {
+    return (await this.q<{ id: string }>(tenantId, `update reception_devices set role = $3 where tenant_id = $1 and id = $2 and status = 'active' returning id`, [tenantId, id, role])).length > 0;
+  }
+
   async removeDevice(tenantId: string, id: string): Promise<boolean> {
     return (await this.q<{ id: string }>(tenantId,
       `update reception_devices set status = 'removed', key_hash = null, removed_at = now() where tenant_id = $1 and id = $2 and status = 'active' returning id`, [tenantId, id])).length > 0;
@@ -251,7 +257,7 @@ export class MemoryDeviceStore implements DeviceStore {
   }
   async createDevice(tenantId: string, d: { id: string; name: string }): Promise<void> {
     this.devices.set(d.id, {
-      tenantId, id: d.id, name: d.name, keyHash: null, status: 'active', lastSeenAt: null, offlineNotifiedAt: null,
+      tenantId, id: d.id, name: d.name, role: 'visitor', keyHash: null, status: 'active', lastSeenAt: null, offlineNotifiedAt: null,
       passWindowAt: null, passFailures: 0, lockedUntil: null, registeredAt: new Date().toISOString(),
     });
   }
@@ -281,6 +287,11 @@ export class MemoryDeviceStore implements DeviceStore {
   async renameDevice(tenantId: string, id: string, name: string): Promise<boolean> {
     const d = this.active(tenantId, id);
     if (d) d.name = name;
+    return !!d;
+  }
+  async setDeviceRole(tenantId: string, id: string, role: ReceptionDeviceRole): Promise<boolean> {
+    const d = this.active(tenantId, id);
+    if (d) d.role = role;
     return !!d;
   }
   async removeDevice(tenantId: string, id: string): Promise<boolean> {
@@ -350,7 +361,7 @@ export class ReceptionDevices {
   /** 画面に出す形。 */
   view(d: StoredDevice): ReceptionDevice {
     const online = !!d.lastSeenAt && this.now().getTime() - Date.parse(d.lastSeenAt) < RECEPTION_DEVICE_ONLINE_MS;
-    return { id: d.id, name: d.name, lastSeenAt: d.lastSeenAt, online, registeredAt: d.registeredAt };
+    return { id: d.id, name: d.name, role: d.role, lastSeenAt: d.lastSeenAt, online, registeredAt: d.registeredAt };
   }
 
   // ---- 登録（第56.4節） -----------------------------------------------------------------------
@@ -424,6 +435,31 @@ export class ReceptionDevices {
     if (!n) return { error: '名前を入れてください', status: 400 };
     if ((await this.deps.store.listDevices(who.tenantId)).some((d) => d.id !== id && d.name === n)) return { error: '同じ名前の端末があります', status: 409 };
     if (!(await this.deps.store.renameDevice(who.tenantId, id, n))) return { error: '端末が見つかりません', status: 404 };
+    return { device: this.view((await this.deps.store.getDevice(who.tenantId, id))!) };
+  }
+
+  /** 人事・給与が社員証の打刻を許しているか（許していなければ、端末はいつも来客として動く。第56.27節）。 */
+  async badgeAllowed(tenantId: string): Promise<boolean> {
+    const hr = (await this.deps.repo.getTenantSettings(tenantId)).hr;
+    return hr.enabled && hr.terminal.badgeAllowed;
+  }
+
+  /** いま効いている役割（社員証の打刻を許していなければ来客）。 */
+  async effectiveRole(tenantId: string, d: KioskDevice): Promise<ReceptionDeviceRole> {
+    return d.role !== 'visitor' && (await this.badgeAllowed(tenantId)) ? d.role : 'visitor';
+  }
+
+  /**
+   * 端末の役割を変える（受付の担当）。出退勤を受けるには、人事区画の人が社員証の打刻を許していること。
+   *
+   * @remarks 危険度: 低（端末が受けるものを変える。社外への送信もお金の確定も無い。ADR-0028）
+   */
+  async setRole(who: ReceptionActor, id: string, role: unknown): Promise<{ device: ReceptionDevice } | { error: string; status: number }> {
+    if (!(await this.desk(who))) return { error: '端末の役割を変えられるのは、管理者と受付の担当だけです', status: 403 };
+    if (role !== 'visitor' && role !== 'attendance' && role !== 'both') return { error: '役割が違います', status: 400 };
+    if (role !== 'visitor' && !(await this.badgeAllowed(who.tenantId))) return { error: '出退勤に使うには、人事・給与の担当者が「受付の端末で、社員証の QR で打てる」を入れてください', status: 409 };
+    if (!(await this.deps.store.setDeviceRole(who.tenantId, id, role))) return { error: '端末が見つかりません', status: 404 };
+    await this.audit(who, 'reception.device_role', id, { role });
     return { device: this.view((await this.deps.store.getDevice(who.tenantId, id))!) };
   }
 

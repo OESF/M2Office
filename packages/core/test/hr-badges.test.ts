@@ -1,0 +1,200 @@
+/**
+ * @file 社員証の QR での打刻の単体テスト（仕様書 第30.6.4節・第56.27節、ADR-0172）。
+ *
+ * 発行と作り直し（前の社員証が使えなくなる）、打刻の種類の決め方、続けて見せたとき、番号を求める会社、取り消し、
+ * 退職した人と知らない社員証、受付係の声（名前の入った声・名前の無い声）、打刻のおかしさ、カードの PDF を確かめる。
+ */
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { DEFAULT_TENANT_SETTINGS, HR_BADGE_PREFIX, type AttPunch, type AttPunchKind, type HrEmployee } from '@m2office/shared';
+import {
+  BadgeService, MemoryBadgeStore, badgeGreeting, badgePunchIssues, badgePunchKind, familyName, type BadgeServiceDeps, type Repository,
+} from '../src/index.js';
+
+const emp = (id: string, over: Partial<HrEmployee> = {}): HrEmployee => ({
+  id, code: id.toUpperCase(), name: '山田 花子', kana: 'やまだ はなこ', birthDate: null, gender: '', address: '', phone: '', email: '',
+  hiredOn: '2026-04-01', leftOn: null, leaveReason: '', employment: 'part', category: 'employee', department: '', title: '',
+  userId: null, status: 'active', note: '', updatedAt: '', ...over,
+} as HrEmployee);
+
+/** 打刻と状態の取り替え（24 時間の決まりは本物と同じ）。 */
+function setup(opts: { pin?: boolean; voice?: boolean; employees?: HrEmployee[] } = {}) {
+  let now = Date.parse('2026-12-18T00:02:00Z'); // 9:02
+  const punches: (AttPunch & { replaced?: boolean })[] = [];
+  const employees = opts.employees ?? [emp('e1')];
+  const audits: string[] = [];
+  const spoken: string[] = [];
+  const settings = structuredClone(DEFAULT_TENANT_SETTINGS);
+  settings.hr.enabled = true;
+  settings.hr.terminal.badgeAllowed = true;
+  settings.hr.terminal.badgePin = !!opts.pin;
+  const live = (id: string) => punches.filter((p) => p.employeeId === id && !p.replaced);
+  const state = async (_t: string, id: string) => {
+    const last = live(id).at(-1);
+    if (!last || last.kind === 'out' || now - Date.parse(last.at) > 24 * 3_600_000) return { state: 'off' as const, since: null };
+    return { state: last.kind === 'break_start' ? 'break' as const : 'working' as const, since: last.at };
+  };
+  const store = new MemoryBadgeStore();
+  const deps: BadgeServiceDeps = {
+    store,
+    repo: { getTenantSettings: async () => settings, appendAudit: async (e: { action: string }) => { audits.push(e.action); } } as unknown as Repository,
+    hrStore: {
+      getEmployee: async (_t: string, id: string) => employees.find((e) => e.id === id) ?? null,
+      listEmployees: async () => employees,
+    } as unknown as BadgeServiceDeps['hrStore'],
+    attendance: {
+      state,
+      punch: async (_t: string, _a: string, e: HrEmployee, kind: AttPunchKind, source: AttPunch['source'], terminalId: string | null) => {
+        const p: AttPunch = { id: `p${punches.length + 1}`, employeeId: e.id, kind, at: new Date(now).toISOString(), source, terminalId };
+        punches.push(p);
+        return { punch: p, state: await state('', e.id) };
+      },
+    } as unknown as BadgeServiceDeps['attendance'],
+    punches: {
+      lastPunch: async (_t: string, id: string) => live(id).at(-1) ?? null,
+      replacePunches: async (_t: string, _e: string, ids: string[]) => { let n = 0; for (const p of punches) if (ids.includes(p.id) && !p.replaced) { p.replaced = true; n++; } return n; },
+    } as unknown as BadgeServiceDeps['punches'],
+    terminals: { checkPin: async (_t: string, _e: HrEmployee, pin: unknown) => (pin === '4826' ? { ok: true as const } : { error: '番号が違います', status: 401 }) },
+    box: { encrypt: (s: string) => `enc:${s}`, decrypt: (s: string) => s.slice(4) },
+    ...(opts.voice ? { voiceOf: async () => 'Kore', speak: async (_t: string, _v: string, text: string) => { spoken.push(text); return new Uint8Array([1, 2, 3]); } } : {}),
+    now: () => new Date(now),
+  };
+  const svc = new BadgeService(deps);
+  return { svc, store, punches, audits, spoken, settings, advance: (ms: number) => { now += ms; } };
+}
+
+const device = { id: 'd1', name: '裏口' };
+
+test('打刻の種類: 出勤していなければ出勤、出勤中なら退勤、休憩中なら休憩終わり。呼び名は姓', () => {
+  assert.equal(badgePunchKind('off'), 'in');
+  assert.equal(badgePunchKind('working'), 'out');
+  assert.equal(badgePunchKind('break'), 'break_end');
+  assert.equal(familyName('山田 花子'), '山田');
+  assert.equal(familyName('山田　花子'), '山田');
+  assert.equal(badgeGreeting('in', 'やまだ'), 'やまださん、おはようございます。今日もよろしくお願いします。');
+  assert.equal(badgeGreeting('out', ''), 'お疲れさまでした。');
+  assert.equal(badgeGreeting('in', '', true), 'さきほど出勤を記録しました。');
+});
+
+test('発行と作り直し: 作り直すと前の社員証は使えない。QR は決まった頭と印だけ', async () => {
+  const { svc, audits } = setup();
+  assert.ok(!('error' in await svc.issue('t1', 'u1', 'e1')));
+  const first = (await svc.qrText('t1', 'e1'))!;
+  assert.ok(first.startsWith(HR_BADGE_PREFIX));
+  assert.equal(first.length, HR_BADGE_PREFIX.length + 32);
+  await svc.issue('t1', 'u1', 'e1');
+  const second = (await svc.qrText('t1', 'e1'))!;
+  assert.notEqual(first, second);
+  const old = await svc.punchByBadge('t1', device, first);
+  assert.ok('error' in old && old.unknown, '前の社員証は知らない社員証として扱う');
+  assert.equal((await svc.punchByBadge('t1', device, second) as { status: string }).status, 'punched');
+  assert.deepEqual(audits, ['hr.badge.issue', 'hr.badge.reissue']);
+  assert.equal((await svc.list('t1')).length, 1);
+});
+
+test('打刻: 出勤 → 10 分のうちは打たない → 退勤。端末と打ち方を残す', async () => {
+  const { svc, punches, advance } = setup();
+  await svc.issue('t1', 'u1', 'e1');
+  const qr = (await svc.qrText('t1', 'e1'))!;
+  const a = await svc.punchByBadge('t1', device, qr);
+  assert.deepEqual([(a as { status: string }).status, (a as { label: string }).label, (a as { name: string }).name], ['punched', '出勤', '山田']);
+  assert.deepEqual([punches[0]!.source, punches[0]!.terminalId], ['reception', 'd1']);
+  advance(5 * 60_000);
+  const again = await svc.punchByBadge('t1', device, qr);
+  assert.deepEqual([(again as { status: string }).status, (again as { label: string }).label], ['repeat', '出勤']);
+  assert.equal(punches.length, 1);
+  advance(8 * 3_600_000);
+  const out = await svc.punchByBadge('t1', device, qr);
+  assert.equal((out as { label: string }).label, '退勤');
+  // 勤怠や給与は返さない（H-3）
+  assert.deepEqual(Object.keys(out).sort(), ['at', 'label', 'name', 'punchId', 'status', 'voice']);
+});
+
+test('取り消し: 打った端末から 30 秒のうちだけ。取り消すと次はまた出勤になる', async () => {
+  const { svc, punches, advance, audits } = setup();
+  await svc.issue('t1', 'u1', 'e1');
+  const qr = (await svc.qrText('t1', 'e1'))!;
+  const a = await svc.punchByBadge('t1', device, qr) as { punchId: string };
+  assert.equal(await svc.cancel('t1', 'other', a.punchId), false, 'ほかの端末からは取り消せない');
+  assert.equal(await svc.cancel('t1', 'd1', a.punchId), true);
+  assert.equal(punches[0]!.replaced, true);
+  assert.ok(audits.includes('hr.badge.punch_cancel'));
+  advance(60_000);
+  const b = await svc.punchByBadge('t1', device, qr) as { punchId: string; label: string };
+  assert.equal(b.label, '出勤');
+  advance(31_000);
+  assert.equal(await svc.cancel('t1', 'd1', b.punchId), false, '30 秒を過ぎたら取り消せない');
+});
+
+test('番号を求める会社: QR だけなら番号を聞き、違う番号では打たない', async () => {
+  const { svc, punches } = setup({ pin: true });
+  await svc.issue('t1', 'u1', 'e1');
+  const qr = (await svc.qrText('t1', 'e1'))!;
+  assert.deepEqual(await svc.punchByBadge('t1', device, qr), { status: 'pin', name: '山田' });
+  assert.equal((await svc.punchByBadge('t1', device, qr, '0000') as { status: number }).status, 401);
+  assert.equal(punches.length, 0);
+  assert.equal((await svc.punchByBadge('t1', device, qr, '4826') as { status: string }).status, 'punched');
+});
+
+test('使えない社員証: 退職日の翌日から・外した社員証・知らない文字列・会社が許していないとき', async () => {
+  const left = emp('e2', { leftOn: '2026-12-17' });
+  const { svc, settings } = setup({ employees: [emp('e1'), left] });
+  await svc.issue('t1', 'u1', 'e1');
+  assert.equal((await svc.issue('t1', 'u1', 'e2') as { status: number }).status, 409, '退職した人には発行しない');
+  const qr = (await svc.qrText('t1', 'e1'))!;
+  assert.ok('unknown' in (await svc.punchByBadge('t1', device, `${HR_BADGE_PREFIX}xxxx`) as object));
+  assert.ok('unknown' in (await svc.punchByBadge('t1', device, 'https://example.jp/r/abc') as object));
+  settings.hr.terminal.badgeAllowed = false;
+  assert.equal((await svc.punchByBadge('t1', device, qr) as { status: number }).status, 403);
+  settings.hr.terminal.badgeAllowed = true;
+  assert.equal(await svc.revoke('t1', 'u1', 'e1'), true);
+  assert.ok('unknown' in (await svc.punchByBadge('t1', device, qr) as object));
+  assert.equal(await svc.qrText('t1', 'e1'), null);
+});
+
+test('まとめて発行: 在籍していて社員証の無い人だけ', async () => {
+  const { svc } = setup({ employees: [emp('e1'), emp('e2'), emp('e3', { status: 'left' })] });
+  await svc.issue('t1', 'u1', 'e1');
+  assert.equal(await svc.issueMissing('t1', 'u1'), 1);
+  assert.deepEqual((await svc.list('t1')).map((b) => b.employeeId).sort(), ['e1', 'e2']);
+});
+
+test('受付係の声: 発行のときに作って持ち、打刻では名前の入った声の鍵を返す。無ければ名前の無い声', async () => {
+  const { svc, spoken, store, advance } = setup({ voice: true });
+  await svc.issue('t1', 'u1', 'e1');
+  await svc.prepareVoices('t1', emp('e1'));
+  assert.ok(spoken.includes('やまださん、おはようございます。今日もよろしくお願いします。'), '呼び名はふりがなで読む');
+  assert.ok(spoken.includes('お疲れさまでした。'));
+  const qr = (await svc.qrText('t1', 'e1'))!;
+  const r = await svc.punchByBadge('t1', device, qr) as { voice: string };
+  assert.match(r.voice, /^[0-9a-f]{40}$/);
+  assert.deepEqual(await svc.voice('t1', r.voice), new Uint8Array([1, 2, 3]));
+  // 名前の入った声が無ければ、名前の無い声に代わる（名前の入った声は裏で作り直す）
+  await store.deleteVoices('t1', 'e1');
+  advance(8 * 3_600_000);
+  const out = await svc.punchByBadge('t1', device, qr) as { voice: string; label: string };
+  assert.equal(out.label, '退勤');
+  assert.match(out.voice, /^[0-9a-f]{40}$/);
+  assert.equal([...store.voices.values()].find((v) => v.employeeId === null && v.wav.length) !== undefined, true);
+  assert.equal(await svc.voice('t1', '../x'), null, '鍵の形でなければ読まない');
+});
+
+test('打刻のおかしさ: 休みの日・深夜・同じ 10 分にスマホと端末の両方', () => {
+  const at = (hm: string) => new Date(`2026-12-18T${hm}:00+09:00`).toISOString();
+  const badge = (hm: string): AttPunch => ({ id: hm, employeeId: 'e1', kind: 'in', at: at(hm), source: 'reception', terminalId: 'd1' });
+  const mobile = (hm: string): AttPunch => ({ id: `m${hm}`, employeeId: 'e1', kind: 'out', at: at(hm), source: 'mobile' });
+  assert.deepEqual(badgePunchIssues('workday', [badge('09:00')]), []);
+  assert.deepEqual(badgePunchIssues('workday', [mobile('09:00')]), [], '社員証の打刻が無ければ見ない');
+  assert.deepEqual(badgePunchIssues('dayoff', [badge('09:00')]), ['社員証の打刻が休みの日にあります']);
+  assert.deepEqual(badgePunchIssues('workday', [badge('23:10')]), ['社員証の打刻が深夜にあります']);
+  assert.deepEqual(badgePunchIssues('workday', [badge('09:00'), mobile('09:05')]), ['同じ 10 分にスマホなどと受付の端末の両方から打刻があります']);
+});
+
+test('カードの PDF: 社員証のある人だけを A4 に並べる', async () => {
+  const { svc } = setup({ employees: [emp('e1'), emp('e2')] });
+  assert.equal(await svc.cardsPdf('t1', ['e1'], '試験の会社'), null, '社員証が無ければ作らない');
+  await svc.issue('t1', 'u1', 'e1');
+  const pdf = (await svc.cardsPdf('t1', ['e1', 'e2'], '試験の会社'))!;
+  assert.equal(Buffer.from(pdf.slice(0, 5)).toString(), '%PDF-');
+});

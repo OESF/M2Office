@@ -21,6 +21,7 @@ import {
   DAILY_LIMIT, agreementAlerts, dayType, jstDate, jstTime, periodContaining, periodOf, periodTotals, scheduledMinutes, shiftDate, summarizeDay, variableCapMinutes, variableTotals, weekday,
 } from './attendance.js';
 import { addMonths, dueGrantDates, grantDays, leaveBalance } from './leave.js';
+import { badgePunchIssues } from './badges.js';
 
 /** 本人の打刻の状態。 */
 export type AttState = { state: 'off' | 'working' | 'break'; since: string | null };
@@ -224,6 +225,8 @@ export class AttendanceService {
       const day = summarizeDay(d, shifts.get(d) ?? [], byShift ? (work ? 'workday' : 'dayoff') : dayType(d, settings.work), sched, leave, first && d >= first ? today : '0000-00-00');
       if (byShift) { day.scheduledMinutes = work ? scheduledMinutes(sched) ?? 0 : 0; if (work) day.shiftName = names.get(s!.patternId!) ?? ''; }
       if (flexDay) { const core = coreTimeIssue(day, settings.flex); if (core) day.issues.push(core); }
+      // 社員証の打刻のおかしさ（休みの日・深夜・スマホなどとの重なり。第30.6.4節）
+      day.issues.push(...badgePunchIssues(day.type, shifts.get(d) ?? []));
       out.push(day);
     }
     // シフトの人が暦週の 7 日とも働いたら、その週の最後の日を法定休日の労働にする（週に 1 日の休日が取れなかったため）

@@ -191,7 +191,8 @@ export function receptionRoute(deps: AppDeps) {
   app.get('/devices', async (c) => {
     const list = await deps.receptionKiosk.devices.list(who(c));
     if (!list) return c.json({ error: '端末を見られるのは、管理者と受付の担当だけです' }, 403);
-    return c.json({ devices: list });
+    // 人事が社員証の打刻を許していれば、端末を出退勤にも使える（第56.27節）
+    return c.json({ devices: list, badgeAllowed: await deps.receptionKiosk.devices.badgeAllowed(c.get('ctx').tenant.id) });
   });
 
   /** 端末で開く受付のページ（`/reception/kiosk`）の QR（SVG）。端末のカメラで読めば、アドレスを打たずに開ける。 */
@@ -209,11 +210,17 @@ export function receptionRoute(deps: AppDeps) {
     return c.json(r, 201);
   });
 
-  /** 端末の名前を変える。 */
+  /** 端末の名前（`name`）か役割（`role`: 来客・出退勤・両方。第56.27節）を変える。 */
   app.patch('/devices/:id', async (c) => {
     const id = c.req.param('id');
     if (!ID.test(id)) return c.json({ error: '端末が見つかりません' }, 404);
-    const r = await deps.receptionKiosk.devices.rename(who(c), id, (await body(c))['name']);
+    const b = await body(c);
+    if (b['role'] !== undefined) {
+      const r = await deps.receptionKiosk.devices.setRole(who(c), id, b['role']);
+      if ('error' in r) return c.json({ error: r.error }, r.status as 400);
+      if (b['name'] === undefined) return c.json(r);
+    }
+    const r = await deps.receptionKiosk.devices.rename(who(c), id, b['name']);
     if ('error' in r) return c.json({ error: r.error }, r.status as 400);
     return c.json(r);
   });

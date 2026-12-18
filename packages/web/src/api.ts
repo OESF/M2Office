@@ -9,7 +9,7 @@
 
 import type { CompanyDesignView, MailOverview, MailThreadDetail, SiteEditView, SlideDesign } from '@m2office/shared';
 import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from '@m2office/shared';
-import type { ReceptionCheckinView, ReceptionDevice, ReceptionPurpose, ReceptionResponseKind, ReceptionSettings, ReceptionVisitView } from '@m2office/shared';
+import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, ReceptionPurpose, ReceptionResponseKind, ReceptionSettings, ReceptionVisitView } from '@m2office/shared';
 import type { ExportExternalView, ExportOptionsView, ExportRequest, ExportResultView, ExportSourceKind } from '@m2office/shared';
 import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint, NodeSecurityNotice, DeliveryView, DataRecipient, InventoryMarketCheck, InventoryUsageRow, InventoryWeeklyUsage, CardCorners, CardEnglish, LibraryFacets, LibraryItem, LibraryGraph, LibraryItemPage, LibraryItemView, LibraryMailState, LibraryProgress, LibraryShareScope, PrintDesign, PrintDesignDetailView, PrintKind, PrintSize, PrintState,
   Approval, Artifact, Brief, InventoryOrder, Notification, Run, RunStep, Schedule, ScheduleRule, Tenant,
@@ -677,6 +677,8 @@ export interface MyHrView {
   closed: boolean;
   /** 共有の端末で、名前と番号で打刻できる会社か（仕様書 第30.6.3節）。 */
   pinAllowed?: boolean;
+  /** 受付の端末で社員証を見せて打刻できる会社なら、自分の社員証があるかと番号が要るか（仕様書 第30.6.4節）。 */
+  badge?: { issued: boolean; pin: boolean } | null;
 }
 
 /** 1 年単位の変形労働時間制・フレックスタイム制・共有の端末の会社の決まりと、登録した端末（仕様書 第30.6.3節）。 */
@@ -2591,7 +2593,10 @@ export const api = {
       voice?: string; speakingStyle?: string; dailyVoiceLimit?: number; persona?: string;
     }) => call<{ settings: ReceptionSettings }>('/reception/settings', { method: 'PUT', body: JSON.stringify(input) }),
     /** 受付の端末（第56.4節。管理者と受付の担当）。 */
-    devices: () => call<{ devices: ReceptionDevice[] }>('/reception/devices'),
+    devices: () => call<{ devices: ReceptionDevice[]; badgeAllowed: boolean }>('/reception/devices'),
+    /** 端末の役割（来客・出退勤・両方。仕様書 第56.27節）。 */
+    setDeviceRole: (id: string, role: ReceptionDeviceRole) =>
+      call<{ device: ReceptionDevice }>(`/reception/devices/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ role }) }),
     kioskQr: () => fetchBlob('/reception/devices/kiosk-qr.svg'),
     addDevice: (code: string, name: string) => call<{ device: ReceptionDevice }>('/reception/devices', { method: 'POST', body: JSON.stringify({ code, name }) }),
     renameDevice: (id: string, name: string) =>
@@ -3172,6 +3177,21 @@ export const api = {
     },
     /** 顔写真を外す。 */
     deletePhoto: (id: string) => call<{ ok: true }>(`/hr/employees/${encodeURIComponent(id)}/photo`, { method: 'DELETE' }),
+    /** 社員証の QR での打刻（仕様書 第30.6.4節）。会社が許しているか・番号も求めるか・発行した人。 */
+    badges: () => call<{ allowed: boolean; pin: boolean; badges: { employeeId: string; issuedAt: string }[] }>('/hr/badges'),
+    /** 社員証を発行する（作り直すと前の社員証は使えなくなる）。 */
+    issueBadge: (id: string) => call<{ issuedAt: string }>(`/hr/employees/${encodeURIComponent(id)}/badge`, { method: 'POST' }),
+    revokeBadge: (id: string) => call<{ ok: true }>(`/hr/employees/${encodeURIComponent(id)}/badge`, { method: 'DELETE' }),
+    /** 在籍していて社員証の無い人に、まとめて発行する。 */
+    issueMissingBadges: () => call<{ issued: number }>('/hr/badges/issue-missing', { method: 'POST' }),
+    /** 社員証のカードの PDF をダウンロードする（A4 に 10 枚。`ids` が無ければ社員証のある全員）。 */
+    badgeCards: async (ids: string[] = []) => {
+      const blob = await fetchBlob(`/hr/badges/cards.pdf${ids.length ? `?ids=${ids.map(encodeURIComponent).join(',')}` : ''}`);
+      if (!blob) throw new ApiError('社員証のカードを作れませんでした', 404);
+      saveBlob(blob, '社員証.pdf');
+    },
+    /** 社員証の後に入れる 4 桁の番号を、本人の前で決める。 */
+    setEmployeePin: (id: string, pin: string) => call<{ ok: true }>(`/hr/employees/${encodeURIComponent(id)}/pin`, { method: 'PUT', body: JSON.stringify({ pin }) }),
     /** まとめて取り込むときの 1 枚。ファイル名か写真の中の名札で人に当てる（当てられなければ ApiError）。 */
     importPhoto: (name: string, photo: Blob) => {
       const form = new FormData();
@@ -3362,6 +3382,8 @@ export const api = {
     terminal: (t: string) => call<{ terminal: { name: string }; state: MyHrView['state'] }>(`/me/hr/terminal?t=${encodeURIComponent(t)}`),
     /** 共有の端末で、名前と番号で打刻するときの番号を決める（4 桁）。 */
     setPin: (pin: string) => call<{ ok: true }>('/me/hr/pin', { method: 'PUT', body: JSON.stringify({ pin }) }),
+    /** 自分の社員証の QR（SVG）。発行されていなければ null。 */
+    badgeQr: () => fetchBlob('/me/hr/badge.svg'),
     fixDay: (date: string, fix: DayFixInput) => call<{ day: AttDay }>(`/me/hr/days/${date}`, { method: 'PUT', body: JSON.stringify(fix) }),
     leave: (date: string, days: number) => call<{ remaining: number }>('/me/hr/leave', { method: 'POST', body: JSON.stringify({ date, days }) }),
     cancelLeave: (id: string) => call<{ ok: true }>(`/me/hr/leave/${encodeURIComponent(id)}`, { method: 'DELETE' }),

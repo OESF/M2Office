@@ -36,6 +36,8 @@ export const SEALED_COLUMNS = [
   // 受付の来訪の予定の QR の印と受付の番号（第56.6節。移行 239）
   { table: 'reception_visits', column: 'token_enc' },
   { table: 'reception_visits', column: 'code_enc' },
+  // 社員証の印（カードを出し直すため。第30.6.4節。移行 241）
+  { table: 'hr_badges', column: 'token_enc' },
 ];
 
 /** 設定の文字列を 32 バイトの鍵にする（box.ts と同じ）。 */

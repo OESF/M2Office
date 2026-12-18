@@ -1,6 +1,6 @@
 /**
  * @file 受付の端末の API（仕様書 第56.4節・第56.6節・第56.7節）。登録の番号と QR・登録されたかの問い合わせ・設定・生きている知らせ・
- * QR と受付の番号での受付・タッチの呼び出し・返事の受け取り。
+ * QR と受付の番号での受付・タッチの呼び出し・返事の受け取り・社員証の QR での打刻（第56.27節）。
  *
  * **ログインを使わない。** 会社はアドレスで決まり、端末は端末の鍵（`Authorization: Bearer`）で名乗る（サイネージと同じ。第31.5.1節）。
  * 鍵は URL に載せない。端末の鍵でできるのは、その端末の受付に要ることだけ。予定の一覧・社内の人の一覧・記録は読めない（第56.4節）。
@@ -108,6 +108,7 @@ export function receptionKioskRoute(deps: AppDeps) {
     const settings = await deps.repo.getTenantSettings(tenant.id);
     const state: ReceptionKioskState = {
       deviceName: c.get('device').name,
+      role: await devices.effectiveRole(tenant.id, c.get('device')),
       companyName: settings.company.shortName || settings.company.legalName || tenant.name,
       fallback: settings.reception.guidance.fallback,
       voice: await kioskVoice(deps, tenant.id),
@@ -125,10 +126,45 @@ export function receptionKioskRoute(deps: AppDeps) {
 
   /** カメラが読んだ QR で受け付ける（本文: QR の中身 `text`）。違う QR を試しすぎた端末は 10 分止める。 */
   app.post('/pass', async (c) => {
+    if ((await devices.effectiveRole(c.get('tenant').id, c.get('device'))) === 'attendance') return c.json({ error: 'この端末は出退勤だけに使っています' }, 403);
     const b = await c.req.json<{ text?: unknown }>().catch(() => ({} as { text?: unknown }));
     const r = await kiosk.pass(c.get('tenant').id, c.get('device'), b.text);
     if ('error' in r) return c.json(r, r.locked ? 429 : 404);
     return c.json(r, 201);
+  });
+
+  /**
+   * 社員証の QR で打刻する（本文: QR の中身 `text`、会社が求めるときは 4 桁の番号 `pin`）。第56.27節・第30.6.4節。
+   * 返すのは呼び名・打刻の種類と時刻・声の鍵だけ（勤怠や給与は返さない。H-3）。知らない社員証は、来訪の QR と同じく試しすぎに数える。
+   */
+  app.post('/badge', async (c) => {
+    const tenantId = c.get('tenant').id;
+    const device = c.get('device');
+    if ((await devices.effectiveRole(tenantId, device)) === 'visitor') return c.json({ error: 'この端末は出退勤に使っていません' }, 403);
+    const locked = devices.locked(device);
+    if (locked) return c.json({ error: 'しばらく QR を使えません', locked }, 429);
+    const b = await c.req.json<{ text?: unknown; pin?: unknown }>().catch(() => ({} as { text?: unknown; pin?: unknown }));
+    const r = await deps.hr.badges.punchByBadge(tenantId, device, b.text, b.pin);
+    if ('error' in r) {
+      if (r.unknown && (await devices.failedPass(tenantId, device))) return c.json({ error: 'しばらく QR を使えません', locked: 'now' }, 429);
+      return c.json({ error: r.error }, r.status as 404);
+    }
+    if (r.status !== 'pin') await devices.passOk(tenantId, device);
+    return c.json(r, r.status === 'punched' ? 201 : 200);
+  });
+
+  /** 打ったばかりの打刻を取り消す（打った端末から、30 秒のうち）。 */
+  app.post('/badge/cancel', async (c) => {
+    const b = await c.req.json<{ punchId?: unknown }>().catch(() => ({} as { punchId?: unknown }));
+    return (await deps.hr.badges.cancel(c.get('tenant').id, c.get('device').id, b.punchId))
+      ? c.json({ ok: true }) : c.json({ error: '取り消せませんでした。担当者に伝えてください' }, 409);
+  });
+
+  /** 打刻のときに受付係が話す声（WAV）。 */
+  app.get('/badge/voices/:key', async (c) => {
+    const wav = await deps.hr.badges.voice(c.get('tenant').id, c.req.param('key'));
+    if (!wav) return c.json({ error: '声がありません' }, 404);
+    return c.body(Buffer.from(wav) as unknown as ArrayBuffer, 200, { 'content-type': 'audio/wav', 'x-content-type-options': 'nosniff', 'cache-control': 'private, max-age=86400' });
   });
 
   /** タッチの「担当者を呼ぶ」（代わりの人に知らせる）。 */

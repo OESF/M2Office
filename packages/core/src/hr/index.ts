@@ -66,3 +66,7 @@ export {
   TerminalService, PostgresTerminalStore, hashPin, pinMatches, TERMINAL_QR_MS, PIN_MAX_FAILURES, PIN_LOCK_MS, TERMINAL_MAX, PUNCH_LABELS,
   type HrTerminal, type TerminalStore, type TerminalServiceDeps,
 } from './terminal.js';
+export {
+  BadgeService, PostgresBadgeStore, MemoryBadgeStore, renderBadgeCards, badgePunchKind, badgeGreeting, badgePunchIssues, familyName, BADGE_REPEAT_MS, BADGE_CANCEL_MS,
+  type BadgeStore, type BadgeServiceDeps,
+} from './badges.js';

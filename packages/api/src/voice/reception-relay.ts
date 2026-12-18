@@ -96,6 +96,12 @@ function waitForAuth(deps: AppDeps, ws: NodeWebSocket, tenantId: string): void {
         ws.close();
         return;
       }
+      // 出退勤だけの端末では、来客の声の受付をしない（第56.27節）
+      if ((await deps.receptionKiosk.devices.effectiveRole(tenantId, device)) === 'attendance') {
+        ws.send(JSON.stringify({ type: 'error', code: 'role', message: 'この端末は出退勤だけに使っています' }));
+        ws.close();
+        return;
+      }
       await start(deps, ws, tenantId, device, msg!, early);
     })().catch((err) => {
       deps.log.warn('声の受付を始められませんでした', { tenantId, err });

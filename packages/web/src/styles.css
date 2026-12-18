@@ -1856,6 +1856,9 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .hr-head { gap: calc(12px * var(--space-scale)); align-items: center; margin-bottom: calc(8px * var(--space-scale)); }
 .hr-head h2 { margin: 0; }
 .hr-photo { display: flex; gap: 8px; align-items: center; }
+.hr-badge { gap: 8px; align-items: center; }
+.hr-badge input { width: 6em; }
+.myhr-badge-qr { display: block; margin: 8px auto 0; background: #fff; padding: 8px; border-radius: 8px; max-width: 100%; height: auto; }
 .hr-photo-actions { display: flex; flex-direction: column; gap: 2px; }
 .hr-allowances { width: auto; margin: 6px 0; }
 .hr-allowances th, .hr-allowances td { padding: 3px 10px; }
@@ -3613,6 +3616,17 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .rk-lang { font-size: 3.6vmin; padding: 1.6vmin 5vmin; background: var(--panel); color: var(--ink); }
 .rk-call { position: absolute; right: max(3vmin, env(safe-area-inset-right, 0px)); bottom: max(3vmin, env(safe-area-inset-bottom, 0px)); font-size: 3vmin; padding: 1.4vmin 4vmin; background: var(--panel); color: var(--accent); }
 .rk-captions { display: flex; flex-direction: column; gap: 3vmin; max-width: 88vw; }
+/* 社員証の打刻（第56.27節）。名前と種類と時刻を大きく出す */
+.rk-punch, .rk-pin { display: flex; flex-direction: column; align-items: center; gap: 1.6vmin; }
+.rk-punch-name { font-size: 6.4vmin; font-weight: 700; margin: 0; }
+.rk-punch-kind { font-size: 8vmin; font-weight: 700; margin: 0; color: var(--accent); display: flex; gap: 3vmin; align-items: baseline; }
+.rk-punch-kind span { font-size: 6vmin; font-variant-numeric: tabular-nums; }
+.rk-punch-note { font-size: 3.6vmin; margin: 0; }
+.rk-punch-cancel { font: inherit; font-size: 3.2vmin; padding: 1.2vmin 5vmin; border-radius: 999px; border: 2px solid var(--muted); background: var(--panel); color: var(--ink); cursor: pointer; }
+.rk-pin-dots { font-size: 6vmin; letter-spacing: 2vmin; margin: 0; }
+.rk-pin-keys { display: grid; grid-template-columns: repeat(3, 13vmin); gap: 1.6vmin; }
+.rk-pin-key { font: inherit; font-size: 4.4vmin; height: 11vmin; border-radius: 2vmin; border: 2px solid var(--accent); background: var(--panel); color: var(--ink); cursor: pointer; }
+.rk-pin-key:last-child { grid-column: span 3; font-size: 3.2vmin; height: 8vmin; border-color: var(--muted); }
 .rk-caption { font-size: 5.2vmin; line-height: 1.5; margin: 0; max-width: 88vw; text-wrap: balance; }
 .rk-caption.is-heard { color: var(--muted); font-size: 4.2vmin; }
 .rk-notice { position: absolute; left: 0; right: 0; bottom: max(2vmin, env(safe-area-inset-bottom, 0px)); font-size: 2.2vmin; color: var(--muted); margin: 0; padding-inline: 20vmin; }

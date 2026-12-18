@@ -113,7 +113,20 @@ export interface HrFlexSettings {
 export interface HrTerminalSettings {
   /** スマホを持たない人のために、名前を選んで 4 桁の番号で打刻することを許すか。 */
   pinAllowed: boolean;
+  /** 受付の端末で、社員証の QR を見せて打刻することを許すか（第30.6.4節）。 */
+  badgeAllowed: boolean;
+  /** 社員証の QR の後に、4 桁の番号も入れさせるか（第30.6.4節・Q-524）。 */
+  badgePin: boolean;
 }
+
+/** 社員証の QR の中身の頭（来訪者の QR と分ける。第56.27節）。 */
+export const HR_BADGE_PREFIX = 'M2O-B1:';
+
+/** 社員証を見せた打刻の結果（受付の端末に返すもの。勤怠や給与は入れない。第56.27節）。 */
+export type BadgePunchResult =
+  | { status: 'punched'; punchId: string; name: string; label: string; at: string; voice: string | null }
+  | { status: 'repeat'; name: string; label: string; at: string; voice: string | null }
+  | { status: 'pin'; name: string };
 
 /** 勤務の型（早番・遅番など）。 */
 export interface HrShiftPattern {
@@ -261,7 +274,7 @@ export const DEFAULT_HR_SETTINGS: HrSettings = {
   shift: { variable: false, special44: false, patterns: [], needs: [] },
   annual: { enabled: false, start: '', months: 12, busy: [] },
   flex: { enabled: false, months: 1, startMonth: '', core: null, shortfall: 'carry' },
-  terminal: { pinAllowed: false },
+  terminal: { pinAllowed: false, badgeAllowed: false, badgePin: false },
 };
 
 /** 従業員（人事の台帳。第30.5節）。 */
@@ -368,8 +381,8 @@ export interface AttPunch {
   employeeId: string;
   kind: AttPunchKind;
   at: string;
-  source: 'screen' | 'mobile' | 'secretary' | 'fix' | 'import' | 'terminal';
-  /** 共有の端末で打ったとき、その端末（第30.6.3節）。 */
+  source: 'screen' | 'mobile' | 'secretary' | 'fix' | 'import' | 'terminal' | 'reception';
+  /** 共有の端末（第30.6.3節）か受付の端末（第30.6.4節）で打ったとき、その端末。 */
   terminalId?: string | null;
 }
 
