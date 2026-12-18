@@ -82,6 +82,7 @@ import type { MemberService } from '../members/service.js';
 import type { DeliveryService } from '../deliveries/service.js';
 import type { PrintDesignService } from '../print-designs/service.js';
 import type { LibraryService } from '../library/service.js';
+import type { ReceptionService } from '../reception/service.js';
 import type { SiteUpdateService } from '../site-updates/service.js';
 import type { CompanyDesignService } from '../design/service.js';
 import type { ReportExportToolContext } from '../exports/tools.js';
@@ -316,6 +317,8 @@ export interface RunEngineDeps {
     access(tenantId: string, userId: string): Promise<LibrarySettings | null>;
   };
   /** サイトの更新（内蔵の拡張。仕様書 第45章）。ツールに渡す。 */
+  /** AI の受付（内蔵の拡張。仕様書 第56章）。ツールに渡す。使えるかどうかは処理が確かめる。 */
+  reception?: { service: ReceptionService };
   siteUpdates?: {
     service: SiteUpdateService;
     access(tenantId: string, userId: string): Promise<SiteUpdatesSettings | null>;
@@ -1857,6 +1860,7 @@ export class RunEngine {
       ...(this.deps.companyDesign ? { companyDesign: this.deps.companyDesign } : {}),
       ...(this.deps.siteChat ? { siteChat: this.deps.siteChat } : {}),
       ...(this.deps.reportExport ? { reportExport: this.deps.reportExport } : {}),
+      ...(this.deps.reception ? { reception: { service: this.deps.reception.service } } : {}),
       ...(this.deps.siteUpdates ? {
         siteUpdates: { service: this.deps.siteUpdates.service, access: () => this.deps.siteUpdates!.access(run.tenantId, requestedBy) },
       } : {}),

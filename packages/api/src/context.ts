@@ -25,6 +25,7 @@ import {
   PostgresDemoStore, demoSubdomain, isDemoTenantId, seedDemoCompany, BUILTIN_EXTENSIONS, type DemoStore,
   type FileStore, type TenantExtensions, type HelpArticle, type ManualMeta, type LlmProvider, type Logger, type Repository, type WorkspaceConnector, aiUsageMeterFromEnv, setEnqueueAiGuard, appPath,
   siteHandOff, userSites, outputSiteOf, siteChildFinished,
+  ReceptionService, PostgresReceptionStore, receptionCardOf, receptionPlacesOf,
 } from '@m2office/core';
 import {
   ReportExportService, PostgresReportExportStore, exportSources, exportCatalog, plainTableContent, exportRows, serviceReport, monthRange,
@@ -288,6 +289,11 @@ export interface AppDeps {
     service: SalesDocService;
     access(tenantId: string, userId: string): Promise<SalesDocsSettings | null>;
   };
+  /**
+   * AI の受付（内蔵の拡張。仕様書 第56章）。来訪の予定と記録、担当者への知らせと返事。
+   * 代わりの人への知らせ・カレンダーの予定から作る候補・古い記録の片付けはワーカーが行う。
+   */
+  reception: ReceptionService;
   /** 会議室・社用車・備品の予約（内蔵の拡張。仕様書 第37章）。予約した人の Google カレンダーにも予定を入れる。 */
   reservations: {
     service: ReservationService;
@@ -880,13 +886,21 @@ export function buildDeps(): AppDeps {
     access: salesDocsAccess(repo),
   };
   // 会議室・社用車・備品の予約（内蔵の拡張。仕様書 第37章）。予定は予約した人のカレンダーにいまの権限で入れる
+  const reservationStore = new PostgresReservationStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office');
   const reservations = {
     service: new ReservationService({
-      store: new PostgresReservationStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
+      store: reservationStore,
       repo, calendar: connector.calendar, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log,
     }),
     access: reservationsAccess(repo),
   };
+  // AI の受付（内蔵の拡張。仕様書 第56章）。QR の印と受付の番号は暗号にして持つ（第56.6節）
+  const reception = new ReceptionService({
+    store: new PostgresReceptionStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
+    repo, box, calendar: connector.calendar, cardOf: receptionCardOf(contactStore, cardsAccess(repo)),
+    placesOf: receptionPlacesOf(repo, reservationStore),
+    originOf: async (tenantId) => tenantAppUrl((await repo.findTenantById(tenantId))?.subdomain ?? ''), logger: log,
+  });
   // 補助金・助成金の案内（内蔵の拡張。仕様書 第39章）。国は jGrants の公開の API、自治体と助成金は Web の調べもの。見本の会社では外に読みに行かない
   const jgrants = new JGrantsApi();
   const mockJGrants = new MockJGrants();
@@ -1114,7 +1128,7 @@ export function buildDeps(): AppDeps {
   };
   const engine = new RunEngine({
     reportExport: reportExports,
-    repo, llm, registry, connector, files, logger: log, research, cards, notices, memos, extensionTables, extensionBuilder, mailEntrance, chatEntrance, formEntrance, callEntrance, extensionSettings, communityCatalog, counterparts, inventory, columns, inquiries, competitors, announcements, webReview, contracts, salesDocs, subsidies, decisions, members, printDesigns, library, reservations, siteUpdates, companyDesign, siteChat,
+    repo, llm, registry, connector, files, logger: log, research, cards, notices, memos, extensionTables, extensionBuilder, mailEntrance, chatEntrance, formEntrance, callEntrance, extensionSettings, communityCatalog, counterparts, inventory, columns, inquiries, competitors, announcements, webReview, contracts, salesDocs, subsidies, decisions, members, printDesigns, library, reservations, siteUpdates, companyDesign, siteChat, reception: { service: reception },
     mail: { store: mailStore },
     deliveries: { service: deliveries }, slideDecks, slideThemes,
     taxTable: () => taxSide.taxRates(),
@@ -1395,6 +1409,7 @@ export function buildDeps(): AppDeps {
     salesDocs,
     taxRates: () => taxSide.taxRates(),
     reservations,
+    reception,
     subsidies,
     decisions,
     members,

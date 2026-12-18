@@ -33,6 +33,9 @@ export const SEALED_COLUMNS = [
   { table: 'delivery_stops', column: 'email_enc' },
   // サイトの更新の、本人の WordPress のアプリケーションパスワード（第45.16節。移行 199）
   { table: 'user_wordpress_connections', column: 'secret_enc' },
+  // 受付の来訪の予定の QR の印と受付の番号（第56.6節。移行 239）
+  { table: 'reception_visits', column: 'token_enc' },
+  { table: 'reception_visits', column: 'code_enc' },
 ];
 
 /** 設定の文字列を 32 バイトの鍵にする（box.ts と同じ）。 */

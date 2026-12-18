@@ -54,6 +54,7 @@ import { membersRoute } from './routes/members.js';
 import { memberCardRoute } from './routes/member-card.js';
 import { printDesignsRoute } from './routes/print-designs.js';
 import { libraryRoute } from './routes/library.js';
+import { receptionRoute, receptionInviteRoute } from './routes/reception.js';
 import { webReviewRoute } from './routes/web-review.js';
 import { inventoryHooksRoute } from './routes/inventory-hooks.js';
 import { signageRoute } from './routes/signage.js';
@@ -206,8 +207,10 @@ app.route('/v1/signage-play', signagePlayRoute(deps, SERVER_VERSION));
 app.route('/v1/hr-terminal', hrTerminalRoute(deps));
 // 会員証のページと LINE の入口（第40.5節）。お客様がログインなしに開く。会社はアドレスで決まり、会員は鍵つきの URL で決まる
 app.route('/v1/member-card', memberCardRoute(deps));
+// 受付の QR のアドレスを来訪者がスマホで開いたページ（第56.6節）。ログインなし。会社はアドレスで決まり、予定は鍵つきの URL で決まる
+app.route('/v1/reception-invite', receptionInviteRoute(deps));
 app.use('/v1/*', async (c, next) =>
-  c.req.path.startsWith('/v1/auth/') || c.req.path.startsWith('/v1/signage-play/') || c.req.path.startsWith('/v1/member-card/') || c.req.path.startsWith('/v1/hr-terminal/')
+  c.req.path.startsWith('/v1/auth/') || c.req.path.startsWith('/v1/signage-play/') || c.req.path.startsWith('/v1/member-card/') || c.req.path.startsWith('/v1/hr-terminal/') || c.req.path.startsWith('/v1/reception-invite/')
     ? next() : authenticate(deps)(c, next));
 // 体験用の会社で止める操作（第23.3.2節「ゲストのロール」）
 app.use('/v1/*', demoRestrictions());
@@ -309,6 +312,8 @@ app.get('/v1/me', async (c) => {
     library: !!(await deps.library.access(ctx.tenant.id, ctx.user.id)),
     // サイトの更新を使えるか（会社の入り切りと利用範囲。仕様書 第45章）
     siteUpdates: !!(await deps.siteUpdates.access(ctx.tenant.id, ctx.user.id)),
+    // AI の受付を使えるか（会社の入り切りと利用範囲。仕様書 第56章）
+    reception: !!(await deps.reception.access(ctx.tenant.id, ctx.user.id)),
     // 秘書に Google ドライブのファイルを渡せるか（会社のファイル選びの API キーと本人の Google の接続。第10.10.8節）
     driveFiles: await driveFilesFor(deps).available({ tenantId: ctx.tenant.id, userId: ctx.user.id }).catch(() => false),
     // 人事・給与の担当者の画面を使えるか（会社の入り切りと人事区画。仕様書 第30.2節）
@@ -368,6 +373,7 @@ app.route('/v1/decisions', decisionsRoute(deps));
 app.route('/v1/members', membersRoute(deps));
 app.route('/v1/print-designs', printDesignsRoute(deps));
 app.route('/v1/library', libraryRoute(deps));
+app.route('/v1/reception', receptionRoute(deps));
 app.route('/v1/web-review', webReviewRoute(deps));
 app.route('/v1/signage', signageRoute(deps));
 app.route('/v1/hr', hrRoute(deps));

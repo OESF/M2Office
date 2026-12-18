@@ -119,6 +119,7 @@ export function Settings({ me, agents, onChanged, section, photo, onPhoto }: {
       ['announcement', 'お知らせの作成', '出せなかった出し先', !!(me.announcements)],
       ['webReview', 'Webの分析', '月の便り', !!(me.webReview)],
       ['reservation', '予約', '管理者が変えた・取り消した、予約できるものを止めた', !!(me.reservations)],
+      ['reception', '受付', '来訪者が来た・返事が無い', !!(me.reception)],
       ['subsidy', '補助金・助成金', '月の案内・「気になる」の締め切り', !!(me.subsidies)],
       ['decision', '意思決定支援', '討論が終わった', !!(me.decisions)],
       ['member', '会員', '週の見立て・LINE の知らせの結果', !!(me.members)],

@@ -43,6 +43,7 @@ export const NOTIFICATION_KIND_LABELS: Record<string, string> = {
   subsidy: '補助金・助成金',
   decision: '意思決定支援',
   member: '会員',
+  reception: '受付',
   print: '販促物の作成',
   usage: 'AI の利用',
   usageSelf: 'AI の利用',
@@ -165,19 +166,71 @@ export class NotificationDelivery {
   }
 
   /** 1 人分の、まだ届けていない通知を届ける（1 件ならそのまま、2 件以上なら 1 通にまとめる）。 */
-  private async deliver(tenant: Tenant, list: Notification[], now: Date): Promise<{ sent: number; held: number }> {
+  private async deliver(tenant: Tenant, all: Notification[], now: Date): Promise<{ sent: number; held: number }> {
     const { repo } = this.deps;
     const at = now.toISOString();
+    let list = all;
     const userId = list[0]!.userId;
-    const doneAll = async (items: Notification[], note: string) => {
-      for (const n of items) await repo.markNotificationDelivered(tenant.id, n.id, at, note);
-    };
     const user = await repo.findUserById(tenant.id, userId);
     if (!user || user.status !== 'active') {
-      await doneAll(list, '届け先の利用者が使えません');
+      for (const n of list) await repo.markNotificationDelivered(tenant.id, n.id, at, '届け先の利用者が使えません');
       return { sent: 0, held: 0 };
     }
     const settings = await repo.getUserSettings(tenant.id, userId);
+    // 受付の知らせ（第56.9節）は、来訪者が待っているので、控える時にも、まとめずに 1 件ずつすぐ送る。
+    // 本人が Chat を入れていなくても送る（本人が種類ごとに切っていなければ）
+    const urgentOff = new Set(settings.notifications.chatOff ?? []);
+    const urgent = list.filter((n) => n.kind === URGENT_KIND && !urgentOff.has(n.kind));
+    let urgentSent = 0;
+    let urgentHeld = 0;
+    for (const n of urgent) {
+      const r = await this.deliverUrgent(tenant, user, n, now, settings.notifications.channels.chat === true);
+      urgentSent += r.sent;
+      urgentHeld += r.held;
+    }
+    list = list.filter((n) => !urgent.includes(n));
+    if (list.length === 0) return { sent: urgentSent, held: urgentHeld };
+    const rest = await this.deliverRest(tenant, user, settings, list, now);
+    return { sent: urgentSent + rest.sent, held: urgentHeld + rest.held };
+  }
+
+  /**
+   * 受付の知らせを 1 件、Chat に送る（第56.9節）。送れなければ、10 分は次の見回りでもう一度試す（本人が Chat を入れていなければ 1 回だけ）。
+   */
+  private async deliverUrgent(tenant: Tenant, user: { id: string; email: string }, n: Notification, now: Date, chatOn: boolean): Promise<{ sent: number; held: number }> {
+    const { repo } = this.deps;
+    const at = now.toISOString();
+    const envelope = {
+      tenantId: tenant.id, userId: user.id, email: user.email, kindLabel: NOTIFICATION_KIND_LABELS[n.kind] ?? 'お知らせ', title: n.title,
+      link: `${this.deps.linkFor(tenant).replace(/\/+$/, '')}${notificationPath(n)}`,
+    };
+    try {
+      await this.deps.sender.chat(envelope);
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      // 来訪者を待たせる知らせは、遅れて届いても役に立たない。長く試し直さない
+      const giveUp = !chatOn || Date.parse(n.createdAt) + URGENT_GIVE_UP_MINUTES * 60_000 <= now.getTime();
+      if (chatOn) this.log.warn('受付の知らせを Chat に送れませんでした', { tenantId: tenant.id, userId: user.id, err });
+      await repo.markNotificationDelivered(tenant.id, n.id, giveUp ? at : null, `送れませんでした: ${reason}`);
+      return { sent: 0, held: giveUp ? 0 : 1 };
+    }
+    await repo.markNotificationDelivered(tenant.id, n.id, at, 'chat');
+    await repo.appendAudit({
+      id: randomUUID(), tenantId: tenant.id, actorType: 'system', actorId: 'notifier',
+      action: 'notification.deliver', targetType: 'notification', targetId: n.id,
+      detail: { channels: ['chat'], kind: n.kind, source: this.deps.sender.sourceFor?.(tenant.id) ?? this.deps.sender.source }, occurredAt: at,
+    });
+    return { sent: 1, held: 0 };
+  }
+
+  /** 受付の知らせのほかを届ける（1 件ならそのまま、2 件以上なら 1 通にまとめる）。 */
+  private async deliverRest(tenant: Tenant, user: { id: string; email: string }, settings: UserSettings, list: Notification[], now: Date): Promise<{ sent: number; held: number }> {
+    const { repo } = this.deps;
+    const at = now.toISOString();
+    const userId = user.id;
+    const doneAll = async (items: Notification[], note: string) => {
+      for (const n of items) await repo.markNotificationDelivered(tenant.id, n.id, at, note);
+    };
     const channels = channelsOf(settings);
     if (channels.length === 0) {
       // 画面内だけで受け取る人。見回りの対象から外す
@@ -244,6 +297,12 @@ export class NotificationDelivery {
 
 /** 控える時にも Chat に送る種類（本人が時刻を決めたメモの知らせ。第10.17.3節、Q-401）。 */
 export const QUIET_EXEMPT_KIND = 'memo';
+
+/** 控える時にも、本人が Chat を入れていなくても、まとめずにすぐ Chat に送る種類（受付の知らせ。第56.9節）。 */
+export const URGENT_KIND = 'reception';
+
+/** 受付の知らせを送り直すのをあきらめるまで（分）。 */
+const URGENT_GIVE_UP_MINUTES = 10;
 
 /** まとめた 1 通の題名（「承認依頼 2 件・業務の完了 3 件」）。多い種類から並べる。 */
 export function bundleTitle(list: Notification[], label: (n: Notification) => string): string {

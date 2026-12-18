@@ -39,6 +39,8 @@ export type Route =
   | { kind: 'sales'; itemId: string | null }
   /** 会議室・社用車・備品の予約（仕様書 第37章）。 */
   | { kind: 'reservations' }
+  /** AI の受付（仕様書 第56章）。`tab` は記録（records）・設定（settings）。`checkinId` があれば返事の画面。 */
+  | { kind: 'reception'; tab: 'records' | 'settings' | null; checkinId: string | null }
   /** 補助金・助成金の案内（仕様書 第39章）。 */
   | { kind: 'subsidies' }
   | { kind: 'siteUpdates' }
@@ -83,6 +85,11 @@ export function parseRoute(pathname: string): Route {
     if (!ext || more.length > 0 || (table !== undefined && !id(table)) || (recordId !== undefined && !id(recordId))) return { kind: 'unknown' };
     return { kind: 'extApp', extensionId: ext, table: table ?? null, recordId: recordId ?? null };
   }
+  // 受付の返事の画面（知らせのリンク。`/reception/checkins/{記録}`）
+  if (head === 'reception' && second === 'checkins') {
+    const c = id(rest[0]);
+    return c && rest.length === 1 ? { kind: 'reception', tab: null, checkinId: c } : { kind: 'unknown' };
+  }
   if (rest.length > 0) return { kind: 'unknown' };
   switch (head) {
     case undefined: return { kind: 'home' };
@@ -102,6 +109,8 @@ export function parseRoute(pathname: string): Route {
     case 'sales': return second === undefined ? { kind: 'sales', itemId: null } : id(second) ? { kind: 'sales', itemId: id(second) } : { kind: 'unknown' };
     case 'reservations': return second === undefined ? { kind: 'reservations' } : { kind: 'unknown' };
     case 'subsidies': return second === undefined ? { kind: 'subsidies' } : { kind: 'unknown' };
+    case 'reception': return second === undefined ? { kind: 'reception', tab: null, checkinId: null }
+      : second === 'records' || second === 'settings' ? { kind: 'reception', tab: second, checkinId: null } : { kind: 'unknown' };
     case 'site-updates': return second === undefined ? { kind: 'siteUpdates' } : { kind: 'unknown' };
     case 'decisions': return second === undefined ? { kind: 'decisions', decisionId: null } : id(second) ? { kind: 'decisions', decisionId: id(second) } : { kind: 'unknown' };
     case 'members': return second === undefined ? { kind: 'members', memberId: null } : id(second) ? { kind: 'members', memberId: id(second) } : { kind: 'unknown' };
@@ -136,6 +145,7 @@ export function routePath(route: Route): string {
     case 'sales': return route.itemId ? `/sales/${enc(route.itemId)}` : '/sales';
     case 'reservations': return '/reservations';
     case 'subsidies': return '/subsidies';
+    case 'reception': return route.checkinId ? `/reception/checkins/${enc(route.checkinId)}` : route.tab ? `/reception/${route.tab}` : '/reception';
     case 'siteUpdates': return '/site-updates';
     case 'decisions': return route.decisionId ? `/decisions/${enc(route.decisionId)}` : '/decisions';
     case 'members': return route.memberId ? `/members/${enc(route.memberId)}` : '/members';

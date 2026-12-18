@@ -9,6 +9,7 @@
 
 import type { CompanyDesignView, MailOverview, MailThreadDetail, SiteEditView, SlideDesign } from '@m2office/shared';
 import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from '@m2office/shared';
+import type { ReceptionCheckinView, ReceptionPurpose, ReceptionResponseKind, ReceptionSettings, ReceptionVisitView } from '@m2office/shared';
 import type { ExportExternalView, ExportOptionsView, ExportRequest, ExportResultView, ExportSourceKind } from '@m2office/shared';
 import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint, NodeSecurityNotice, DeliveryView, DataRecipient, InventoryMarketCheck, InventoryUsageRow, InventoryWeeklyUsage, CardCorners, CardEnglish, LibraryFacets, LibraryItem, LibraryGraph, LibraryItemPage, LibraryItemView, LibraryMailState, LibraryProgress, LibraryShareScope, PrintDesign, PrintDesignDetailView, PrintKind, PrintSize, PrintState,
   Approval, Artifact, Brief, InventoryOrder, Notification, Run, RunStep, Schedule, ScheduleRule, Tenant,
@@ -633,6 +634,8 @@ export interface Me {
   library?: boolean;
   /** サイトの更新を使えるか（第45章）。 */
   siteUpdates?: boolean;
+  /** AI の受付を使えるか（会社の入り切りと利用範囲。第56章）。 */
+  reception?: boolean;
   /** 秘書に Google ドライブのファイルを渡せるか（第10.10.8節）。 */
   driveFiles?: boolean;
   /** 本人の「給与・勤怠」を使えるか（台帳に結び付いているか。仕様書 第30.25節）。 */
@@ -2561,6 +2564,32 @@ export const api = {
     /** 本人が確かめた宛先・CC・本文で送る（業務「メールの返事を送る」を始める）。 */
     send: (id: string, m: { to: string[]; cc: string[]; body: string }) => call<{ runId: string }>(`/mail/threads/${encodeURIComponent(id)}/send`, { method: 'POST', body: JSON.stringify(m) }),
     gmailDraft: (id: string) => call<{ draftId: string; url: string }>(`/mail/threads/${encodeURIComponent(id)}/gmail-draft`, { method: 'POST', body: '{}' }),
+  },
+  /** AI の受付（仕様書 第56章）。 */
+  reception: {
+    /** 本人が受付の担当か・設定（担当だけ）・選べる社内の人・代わりの人。 */
+    overview: () => call<{ desk: boolean; settings: ReceptionSettings | null; people: { id: string; name: string }[]; fallback: { id: string; name: string }[]; me: string }>('/reception'),
+    /** 期間の来訪の予定（既定は今日）。 */
+    visits: (from?: string, to?: string) => call<{ visits: ReceptionVisitView[] }>(`/reception/visits${from && to ? `?${new URLSearchParams({ from, to })}` : ''}`),
+    addVisit: (input: Record<string, unknown>) => call<{ visit: ReceptionVisitView }>('/reception/visits', { method: 'POST', body: JSON.stringify(input) }),
+    updateVisit: (id: string, input: Record<string, unknown>) =>
+      call<{ visit: ReceptionVisitView }>(`/reception/visits/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(input) }),
+    removeVisit: (id: string) => call<{ ok: true }>(`/reception/visits/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    /** QR のアドレスと受付の番号。 */
+    invite: (id: string) => call<{ visit: ReceptionVisitView; url: string; code: string }>(`/reception/visits/${encodeURIComponent(id)}/invite`),
+    /** QR の画像（SVG）。 */
+    qr: (id: string) => fetchBlob(`/reception/visits/${encodeURIComponent(id)}/qr.svg`),
+    /** 来たことを知らせる（予定なら `visitId`、約束の無い来訪なら来訪者と会いたい人）。 */
+    checkIn: (input: { visitId?: string; visitorCompany?: string; visitorName?: string; partySize?: number; hostUserIds?: string[]; purpose?: ReceptionPurpose; summary?: string }) =>
+      call<{ checkin: ReceptionCheckinView; notified: string[] }>('/reception/checkins', { method: 'POST', body: JSON.stringify(input) }),
+    checkins: (q: Record<string, string> = {}) => call<{ checkins: ReceptionCheckinView[]; total: number }>(`/reception/checkins?${new URLSearchParams(q)}`),
+    checkin: (id: string) => call<{ checkin: ReceptionCheckinView }>(`/reception/checkins/${encodeURIComponent(id)}`),
+    respond: (id: string, input: { kind: ReceptionResponseKind; minutes?: number; note?: string }) =>
+      call<{ checkin: ReceptionCheckinView }>(`/reception/checkins/${encodeURIComponent(id)}/respond`, { method: 'POST', body: JSON.stringify(input) }),
+    saveSettings: (input: { fallbackUserIds?: string[]; guidance?: Partial<ReceptionSettings['guidance']>; retentionDays?: number }) =>
+      call<{ settings: ReceptionSettings }>('/reception/settings', { method: 'PUT', body: JSON.stringify(input) }),
+    /** QR のアドレスをスマホで開いたページ（ログインなし）。 */
+    invitePage: (token: string) => call<{ startAt: string; visitorLabel: string; companyName: string }>(`/reception-invite/${encodeURIComponent(token)}`),
   },
   /** 資料（仕様書 第44章）。 */
   library: {

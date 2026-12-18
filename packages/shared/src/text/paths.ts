@@ -49,6 +49,11 @@ export function notificationPath(n: { kind: string; runId: string | null; body?:
   if (n.kind === 'print') return '/print-designs';
   // 資料の古い版の知らせ（第44.8節）
   if (n.kind === 'library') return '/library';
+  // 受付の知らせ（第56.9節）は、本文に添えた来訪の記録（返事の画面）を開く
+  if (n.kind === 'reception') {
+    const m = /\]\((\/reception\/checkins\/[A-Za-z0-9_-]{1,80})\)/.exec(n.body ?? '');
+    return m ? m[1]! : '/reception';
+  }
   // 急ぎのメールの知らせ（第9.5.1.1節）。メールの画面を開く
   if (n.kind === 'mail') return '/mail';
   // 秘書のメモの知らせ（第10.17.3節）。メモのページを開く（済み・あとでを押せる）

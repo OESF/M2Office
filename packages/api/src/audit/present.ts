@@ -265,6 +265,8 @@ const ACTION_LABELS: Record<string, string> = {
   'connection.wordpress_user': '自分の WordPress の利用者をつないだ',
   'connection.wordpress_user_delete': '自分の WordPress の利用者の接続を外した',
   // 契約の管理（仕様書 第38章。相手の名前と契約の中身は記録に残さない）
+  // AI の受付（仕様書 第56章。来訪者の名前は記録に残さない）
+  'reception.settings': '受付の代わりの人・案内・記録を残す日数を変えた',
   'library.import': '資料を入れた',
   'library.update': '資料の題名などを直した',
   'library.reread': '資料を読み直した',

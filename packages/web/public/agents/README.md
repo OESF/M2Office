@@ -83,8 +83,10 @@ agent01.png ～ agent80.png
 | 59 | 拡張機能を作る（`extension-builder`） | 公式のカタログ |
 | 60 | 報告の書き出し（`report-export`） | 公式のカタログ |
 | 61 | サイトのチャット（`inquiries:site-chat`） | 問い合わせの記録 |
+| 62 | 受付の予定（`reception:desk`） | 受付 |
+| 63 | 受付の招待（`reception:invite`） | 受付 |
 
-**未使用: 62〜80**
+**未使用: 64〜80**
 
 ### 業務を足すとき
 

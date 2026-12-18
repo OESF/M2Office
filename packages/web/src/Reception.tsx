@@ -1,0 +1,431 @@
+/**
+ * @file AI の受付の画面（仕様書 第56.15節）。来訪の予定（日ごと。入れる・直す・消す・QR を見る・来たことを知らせる）・
+ * 約束の無い来訪を知らせる・来訪の記録（探す）・設定（受付の担当だけ。代わりの人・案内・記録を残す日数）。
+ * 知らせから開く返事の画面（`/reception/checkins/:id`。スマホで押しやすい大きなボタン）と、
+ * 来訪者が QR のアドレスをスマホで開いたページ（`/r/:token`。ログインなし）もここに置く。
+ *
+ * 説明文は常に出さない（原則 u11）。分からなければ秘書に聞けばよい。
+ */
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  RECEPTION_LIMITS, RECEPTION_OUTCOME_LABELS, RECEPTION_PURPOSE_LABELS, RECEPTION_RESPONSE_LABELS, RECEPTION_SOURCE_LABELS,
+  type ReceptionCheckinView, type ReceptionPurpose, type ReceptionResponseKind, type ReceptionSettings, type ReceptionVisitView,
+} from '@m2office/shared';
+import { api, describeError } from './api.js';
+import { PAGE_SIZE, Pager } from './Pager.js';
+
+const JST = 9 * 3_600_000;
+/** 日本時間の日付（YYYY-MM-DD）。 */
+const dayOf = (d: string | number | Date) => new Date(new Date(d).getTime() + JST).toISOString().slice(0, 10);
+/** 日本時間の時刻（HH:MM）。 */
+const timeOf = (iso: string) => new Date(Date.parse(iso) + JST).toISOString().slice(11, 16);
+const shift = (date: string, n: number) => new Date(Date.parse(`${date}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+const WEEK = '日月火水木金土';
+const dayLabel = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}（${WEEK[new Date(`${date}T00:00:00Z`).getUTCDay()]}）`;
+const whenLabel = (iso: string) => `${dayLabel(dayOf(iso))} ${timeOf(iso)}`;
+const visitorOf = (company: string, name: string) => [company, name ? `${name} 様` : ''].filter(Boolean).join(' ') || 'お客様';
+
+type Note = { kind: 'ok' | 'error'; text: string } | null;
+function NoteText({ note }: { note: Note }) {
+  return note ? <p className={`rcp-note is-${note.kind}`} role={note.kind === 'error' ? 'alert' : 'status'}>{note.text}</p> : null;
+}
+
+type Person = { id: string; name: string };
+type Overview = { desk: boolean; settings: ReceptionSettings | null; people: Person[]; fallback: Person[]; me: string };
+
+/** 受付の画面。 */
+export function Reception({ tab, onTab, onOpenCheckin, changeKey }: {
+  tab: string | null;
+  onTab: (tab: string | null) => void;
+  onOpenCheckin: (id: string) => void;
+  /** 秘書が受付を扱い終えるたびに変わる値。変わったら読み直す。 */
+  changeKey: string;
+}) {
+  const [overview, setOverview] = useState<Overview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(() => {
+    api.reception.overview().then((r) => { setOverview(r); setError(null); }).catch((e) => setError(describeError(e, '読めませんでした')));
+  }, []);
+  useEffect(load, [load]);
+
+  if (error) return <p className="error">{error}</p>;
+  if (!overview) return <p className="muted">読み込み中…</p>;
+  const current = tab === 'records' || (tab === 'settings' && overview.desk) ? tab : 'visits';
+  return (
+    <div className="rcp">
+      <div className="rcp-tabs" role="tablist">
+        <button role="tab" aria-selected={current === 'visits'} className={current === 'visits' ? 'on' : ''} onClick={() => onTab(null)}>来訪の予定</button>
+        <button role="tab" aria-selected={current === 'records'} className={current === 'records' ? 'on' : ''} onClick={() => onTab('records')}>来訪の記録</button>
+        {overview.desk && <button role="tab" aria-selected={current === 'settings'} className={current === 'settings' ? 'on' : ''} onClick={() => onTab('settings')}>設定</button>}
+      </div>
+      {current === 'visits' && <Visits overview={overview} changeKey={changeKey} onOpenCheckin={onOpenCheckin} />}
+      {current === 'records' && <Records onOpen={onOpenCheckin} changeKey={changeKey} />}
+      {current === 'settings' && overview.settings && <Settings overview={overview} onSaved={load} />}
+    </div>
+  );
+}
+
+/** 予定の欄の値。 */
+interface Draft {
+  id: string | null; date: string; time: string; visitorCompany: string; visitorName: string; visitorEmail: string;
+  partySize: string; hostUserIds: string[]; instruction: string;
+}
+
+/** 来訪の予定（日ごと）と、約束の無い来訪を知らせる欄。 */
+function Visits({ overview, changeKey, onOpenCheckin }: { overview: Overview; changeKey: string; onOpenCheckin: (id: string) => void }) {
+  const [date, setDate] = useState(() => dayOf(new Date()));
+  const [visits, setVisits] = useState<ReceptionVisitView[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<Note>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [qr, setQr] = useState<string | null>(null);
+  const [walkIn, setWalkIn] = useState(false);
+
+  const load = useCallback(() => {
+    api.reception.visits(new Date(`${date}T00:00:00+09:00`).toISOString(), new Date(`${shift(date, 1)}T00:00:00+09:00`).toISOString())
+      .then((r) => { setVisits(r.visits); setError(null); })
+      .catch((e) => setError(describeError(e, '読めませんでした')));
+  }, [date]);
+  useEffect(load, [load]);
+  useEffect(() => { if (changeKey) load(); }, [changeKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const blank = (): Draft => ({ id: null, date, time: '10:00', visitorCompany: '', visitorName: '', visitorEmail: '', partySize: '1', hostUserIds: [overview.me], instruction: '' });
+  const edit = (v: ReceptionVisitView): Draft => ({
+    id: v.id, date: dayOf(v.startAt), time: timeOf(v.startAt), visitorCompany: v.visitorCompany, visitorName: v.visitorName, visitorEmail: v.visitorEmail,
+    partySize: String(v.partySize), hostUserIds: v.hostUserIds, instruction: v.instruction,
+  });
+  const arrived = async (v: ReceptionVisitView) => {
+    try {
+      const r = await api.reception.checkIn({ visitId: v.id });
+      setNote({ kind: 'ok', text: r.notified.length > 0 ? `${v.hostNames.join('・')}に知らせました。` : '知らせを切っている人だけでした。' });
+      load();
+    } catch (e) { setNote({ kind: 'error', text: describeError(e, '知らせられませんでした') }); }
+  };
+  const remove = async (v: ReceptionVisitView) => {
+    try { await api.reception.removeVisit(v.id); setNote({ kind: 'ok', text: '予定を削除しました。' }); load(); } catch (e) { setNote({ kind: 'error', text: describeError(e, '削除できませんでした') }); }
+  };
+
+  return (
+    <div className="rcp-visits">
+      <div className="row wrap rcp-bar">
+        <button className="btn ghost small" aria-label="前の日" onClick={() => setDate(shift(date, -1))}>‹</button>
+        <input type="date" value={date} aria-label="日付" onChange={(e) => e.target.value && setDate(e.target.value)} />
+        <button className="btn ghost small" aria-label="次の日" onClick={() => setDate(shift(date, 1))}>›</button>
+        <button className="btn ghost small" onClick={() => setDate(dayOf(new Date()))}>今日</button>
+        <span className="grow" />
+        <button className="btn small" onClick={() => { setWalkIn(false); setDraft(blank()); }}>予定を入れる</button>
+        <button className="btn ghost small" onClick={() => { setDraft(null); setWalkIn(!walkIn); }}>約束の無い来訪を知らせる</button>
+      </div>
+      <NoteText note={note} />
+      {draft && <VisitForm draft={draft} people={overview.people} onCancel={() => setDraft(null)} onSaved={(text) => { setDraft(null); setNote({ kind: 'ok', text }); load(); }} />}
+      {walkIn && <WalkInForm people={overview.people} onCancel={() => setWalkIn(false)} onDone={(text, id) => { setWalkIn(false); setNote({ kind: 'ok', text }); if (id) onOpenCheckin(id); }} />}
+      {error && <p className="error">{error}</p>}
+      {visits && visits.length === 0 && <p className="muted">{dayLabel(date)}の来訪の予定はありません。</p>}
+      {visits && visits.length > 0 && (
+        <ul className="rcp-list">
+          {visits.map((v) => (
+            <li key={v.id} className={`rcp-visit is-${v.status}`}>
+              <div className="rcp-time">{timeOf(v.startAt)}</div>
+              <div className="rcp-main">
+                <div className="rcp-who">{visitorOf(v.visitorCompany, v.visitorName)}{v.partySize > 1 && <span className="muted">（{v.partySize} 人）</span>}</div>
+                <div className="small muted">
+                  {v.hostNames.join('・')}
+                  {v.instruction && <> ・ {v.instruction}</>}
+                  {v.source === 'calendar' && <> ・ {RECEPTION_SOURCE_LABELS.calendar}{v.note && `「${v.note}」`}</>}
+                </div>
+              </div>
+              <div className="rcp-state">
+                {v.checkinId && v.outcome
+                  ? <button className="link" onClick={() => onOpenCheckin(v.checkinId!)}>{RECEPTION_OUTCOME_LABELS[v.outcome]}</button>
+                  : v.status === 'arrived' ? <span className="badge">来た</span> : <span className="small muted">番号 {v.code}</span>}
+              </div>
+              <div className="rcp-actions row wrap">
+                {v.status === 'expected' && <button className="btn small" onClick={() => void arrived(v)}>来たことを知らせる</button>}
+                <button className="btn ghost small" onClick={() => setQr(qr === v.id ? null : v.id)}>QR</button>
+                <button className="btn ghost small" onClick={() => { setWalkIn(false); setDraft(edit(v)); }}>直す</button>
+                <button className="btn ghost small" onClick={() => void remove(v)}>削除</button>
+              </div>
+              {qr === v.id && <InviteQr visitId={v.id} />}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** 予定の QR と受付の番号（来訪者に見せる・招待のメールに貼る）。 */
+function InviteQr({ visitId }: { visitId: string }) {
+  const [data, setData] = useState<{ url: string; code: string; img: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    let img = '';
+    Promise.all([api.reception.invite(visitId), api.reception.qr(visitId)])
+      .then(([r, blob]) => {
+        img = blob ? URL.createObjectURL(blob) : '';
+        setData({ url: r.url, code: r.code, img });
+      })
+      .catch((e) => setError(describeError(e, 'QR を読めませんでした')));
+    return () => { if (img) URL.revokeObjectURL(img); };
+  }, [visitId]);
+  if (error) return <p className="error">{error}</p>;
+  if (!data) return <p className="muted">読み込み中…</p>;
+  const copy = () => {
+    navigator.clipboard.writeText(data.url).then(() => setCopied(true)).catch(() => setCopied(false));
+  };
+  return (
+    <div className="rcp-qr">
+      {data.img && <img src={data.img} alt="受付の QR" width={160} height={160} />}
+      <div>
+        <div className="rcp-code" aria-label="受付の番号">{data.code}</div>
+        <div className="row wrap">
+          <input readOnly value={data.url} aria-label="QR のアドレス" onFocus={(e) => e.target.select()} />
+          <button className="btn ghost small" onClick={copy}>{copied ? 'コピーしました' : 'コピー'}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** 相手（社内の人）を選ぶ欄。 */
+function HostPicker({ people, value, onChange, max = RECEPTION_LIMITS.hostMax }: { people: Person[]; value: string[]; onChange: (ids: string[]) => void; max?: number }) {
+  const rest = people.filter((p) => !value.includes(p.id));
+  return (
+    <div className="rcp-hosts row wrap">
+      {value.map((id) => (
+        <span key={id} className="chip">
+          {people.find((p) => p.id === id)?.name ?? id}
+          <button className="link" aria-label="外す" onClick={() => onChange(value.filter((x) => x !== id))}>×</button>
+        </span>
+      ))}
+      {value.length < max && rest.length > 0 && (
+        <select value="" aria-label="相手を足す" onChange={(e) => e.target.value && onChange([...value, e.target.value])}>
+          <option value="">足す…</option>
+          {rest.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>
+      )}
+    </div>
+  );
+}
+
+/** 予定を入れる・直す欄。 */
+function VisitForm({ draft, people, onCancel, onSaved }: { draft: Draft; people: Person[]; onCancel: () => void; onSaved: (text: string) => void }) {
+  const [v, setV] = useState(draft);
+  const [note, setNote] = useState<Note>(null);
+  useEffect(() => setV(draft), [draft]);
+  const set = (p: Partial<Draft>) => setV({ ...v, ...p });
+  const save = async () => {
+    const input = {
+      startAt: new Date(`${v.date}T${v.time}:00+09:00`).toISOString(), visitorCompany: v.visitorCompany, visitorName: v.visitorName,
+      visitorEmail: v.visitorEmail, partySize: Number(v.partySize) || 1, hostUserIds: v.hostUserIds, instruction: v.instruction,
+    };
+    try {
+      if (v.id) await api.reception.updateVisit(v.id, input);
+      else await api.reception.addVisit(input);
+      onSaved(v.id ? '予定を直しました。' : '予定を入れました。');
+    } catch (e) { setNote({ kind: 'error', text: describeError(e, '保存できませんでした') }); }
+  };
+  return (
+    <div className="card rcp-form">
+      <div className="rcp-grid">
+        <label>日付<input type="date" value={v.date} onChange={(e) => set({ date: e.target.value })} /></label>
+        <label>時刻<input type="time" value={v.time} step={300} onChange={(e) => set({ time: e.target.value })} /></label>
+        <label>人数<input type="number" min={1} max={RECEPTION_LIMITS.partyMax} value={v.partySize} onChange={(e) => set({ partySize: e.target.value })} /></label>
+        <label>会社<input value={v.visitorCompany} maxLength={RECEPTION_LIMITS.companyChars} onChange={(e) => set({ visitorCompany: e.target.value })} /></label>
+        <label>名前<input value={v.visitorName} maxLength={RECEPTION_LIMITS.nameChars} onChange={(e) => set({ visitorName: e.target.value })} /></label>
+        <label>メールアドレス<input type="email" value={v.visitorEmail} maxLength={RECEPTION_LIMITS.emailChars} onChange={(e) => set({ visitorEmail: e.target.value })} /></label>
+      </div>
+      <div className="rcp-field"><span>相手</span><HostPicker people={people} value={v.hostUserIds} onChange={(ids) => set({ hostUserIds: ids })} /></div>
+      <label>案内<input value={v.instruction} maxLength={RECEPTION_LIMITS.instructionChars} placeholder="会議室 A に案内" onChange={(e) => set({ instruction: e.target.value })} /></label>
+      <NoteText note={note} />
+      <div className="row">
+        <button className="btn" disabled={v.hostUserIds.length === 0 || (!v.visitorCompany.trim() && !v.visitorName.trim())} onClick={() => void save()}>保存</button>
+        <button className="btn ghost" onClick={onCancel}>キャンセル</button>
+      </div>
+    </div>
+  );
+}
+
+/** 約束の無い来訪を知らせる欄（会いたい人が分からなければ、代わりの人に知らせる）。 */
+function WalkInForm({ people, onCancel, onDone }: { people: Person[]; onCancel: () => void; onDone: (text: string, checkinId: string | null) => void }) {
+  const [v, setV] = useState({ visitorCompany: '', visitorName: '', hostUserIds: [] as string[], purpose: 'noAppointment' as ReceptionPurpose, summary: '' });
+  const [note, setNote] = useState<Note>(null);
+  const send = async () => {
+    try {
+      const r = await api.reception.checkIn(v);
+      onDone(v.hostUserIds.length > 0 ? '知らせました。' : '代わりの人に知らせました。', r.checkin.id);
+    } catch (e) { setNote({ kind: 'error', text: describeError(e, '知らせられませんでした') }); }
+  };
+  return (
+    <div className="card rcp-form">
+      <div className="rcp-grid">
+        <label>会社<input value={v.visitorCompany} maxLength={RECEPTION_LIMITS.companyChars} onChange={(e) => setV({ ...v, visitorCompany: e.target.value })} /></label>
+        <label>名前<input value={v.visitorName} maxLength={RECEPTION_LIMITS.nameChars} onChange={(e) => setV({ ...v, visitorName: e.target.value })} /></label>
+        <label>用件
+          <select value={v.purpose} onChange={(e) => setV({ ...v, purpose: e.target.value as ReceptionPurpose })}>
+            {(['noAppointment', 'delivery', 'other'] as const).map((p) => <option key={p} value={p}>{RECEPTION_PURPOSE_LABELS[p]}</option>)}
+          </select>
+        </label>
+      </div>
+      <div className="rcp-field"><span>会いたい人</span><HostPicker people={people} value={v.hostUserIds} onChange={(ids) => setV({ ...v, hostUserIds: ids })} /></div>
+      <label>ひとこと<input value={v.summary} maxLength={RECEPTION_LIMITS.summaryChars} onChange={(e) => setV({ ...v, summary: e.target.value })} /></label>
+      <NoteText note={note} />
+      <div className="row">
+        <button className="btn" disabled={!v.visitorCompany.trim() && !v.visitorName.trim()} onClick={() => void send()}>知らせる</button>
+        <button className="btn ghost" onClick={onCancel}>キャンセル</button>
+      </div>
+    </div>
+  );
+}
+
+/** 来訪の記録（新しい順。会社・名前・用件で探す）。 */
+function Records({ onOpen, changeKey }: { onOpen: (id: string) => void; changeKey: string }) {
+  const [q, setQ] = useState('');
+  const [page, setPage] = useState(0);
+  const [data, setData] = useState<{ checkins: ReceptionCheckinView[]; total: number } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    const t = setTimeout(() => {
+      api.reception.checkins({ ...(q.trim() ? { q: q.trim() } : {}), limit: String(PAGE_SIZE), offset: String(page * PAGE_SIZE) })
+        .then((r) => { setData(r); setError(null); })
+        .catch((e) => setError(describeError(e, '読めませんでした')));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [q, page, changeKey]);
+  return (
+    <div className="rcp-records">
+      <div className="row wrap rcp-bar">
+        <input type="search" value={q} placeholder="会社・名前・用件で探す" aria-label="探す" onChange={(e) => { setQ(e.target.value); setPage(0); }} />
+      </div>
+      {error && <p className="error">{error}</p>}
+      {data && data.checkins.length === 0 && <p className="muted">{q.trim() ? '当たる記録はありません。' : 'まだ記録がありません。'}</p>}
+      {data && data.checkins.length > 0 && (
+        <>
+          <Pager page={page} total={data.total} onPage={setPage} />
+          <div className="table-scroll"><table className="table rcp-table">
+            <thead><tr><th>来た日時</th><th>来訪者</th><th>相手</th><th>用件</th><th>結果</th></tr></thead>
+            <tbody>
+              {data.checkins.map((c) => (
+                <tr key={c.id}>
+                  <td className="nowrap">{whenLabel(c.arrivedAt)}</td>
+                  <td><button className="link" onClick={() => onOpen(c.id)}>{visitorOf(c.visitorCompany, c.visitorName)}</button></td>
+                  <td>{c.hostNames.join('・') || '—'}</td>
+                  <td>{RECEPTION_PURPOSE_LABELS[c.purpose]}{c.summary && <div className="small muted">{c.summary}</div>}</td>
+                  <td><span className={`badge rcp-outcome is-${c.outcome}`}>{RECEPTION_OUTCOME_LABELS[c.outcome]}</span></td>
+                </tr>
+              ))}
+            </tbody>
+          </table></div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** 設定（受付の担当だけ）。代わりの人・案内・記録を残す日数。 */
+function Settings({ overview, onSaved }: { overview: Overview; onSaved: () => void }) {
+  const s = overview.settings!;
+  const [fallback, setFallback] = useState<string[]>(s.fallbackUserIds);
+  const [guidance, setGuidance] = useState(s.guidance);
+  const [days, setDays] = useState(String(s.retentionDays));
+  const [note, setNote] = useState<Note>(null);
+  const save = async () => {
+    try {
+      await api.reception.saveSettings({ fallbackUserIds: fallback, guidance, retentionDays: Number(days) });
+      setNote({ kind: 'ok', text: '保存しました。' });
+      onSaved();
+    } catch (e) { setNote({ kind: 'error', text: describeError(e, '保存できませんでした') }); }
+  };
+  return (
+    <div className="card rcp-form">
+      <div className="rcp-field">
+        <span>代わりの人</span>
+        <HostPicker people={overview.people} value={fallback} onChange={setFallback} />
+        {fallback.length === 0 && <span className="small muted">{overview.fallback.map((p) => p.name).join('・')}（管理者）</span>}
+      </div>
+      <label>お待ちいただく場所<input value={guidance.waiting} maxLength={RECEPTION_LIMITS.guidanceChars} placeholder="1 階のロビー" onChange={(e) => setGuidance({ ...guidance, waiting: e.target.value })} /></label>
+      <label>会議室への道順<textarea rows={2} value={guidance.directions} maxLength={RECEPTION_LIMITS.guidanceChars} onChange={(e) => setGuidance({ ...guidance, directions: e.target.value })} /></label>
+      <label>担当が応じないとき<textarea rows={2} value={guidance.fallback} maxLength={RECEPTION_LIMITS.guidanceChars} onChange={(e) => setGuidance({ ...guidance, fallback: e.target.value })} /></label>
+      <label>記録を残す日数<input type="number" min={RECEPTION_LIMITS.retentionMinDays} max={RECEPTION_LIMITS.retentionMaxDays} value={days} onChange={(e) => setDays(e.target.value)} /></label>
+      <NoteText note={note} />
+      <div className="row"><button className="btn" onClick={() => void save()}>保存</button></div>
+    </div>
+  );
+}
+
+const RESPONSES: ReceptionResponseKind[] = ['coming', 'wait', 'room', 'proxy', 'decline'];
+
+/** 返事の画面（知らせから開く。第56.9節）。1 回押せばよく、押し直せば置き換える。 */
+export function ReceptionReply({ id }: { id: string }) {
+  const [c, setC] = useState<ReceptionCheckinView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [minutes, setMinutes] = useState(5);
+  const [say, setSay] = useState('');
+  const [note, setNote] = useState<Note>(null);
+  useEffect(() => {
+    api.reception.checkin(id).then((r) => { setC(r.checkin); setSay(r.checkin.response?.note ?? ''); setError(null); })
+      .catch((e) => setError(describeError(e, '読めませんでした')));
+  }, [id]);
+  const answer = async (kind: ReceptionResponseKind) => {
+    try {
+      const r = await api.reception.respond(id, { kind, ...(kind === 'wait' ? { minutes } : {}), note: say });
+      setC(r.checkin);
+      setNote({ kind: 'ok', text: `「${RECEPTION_RESPONSE_LABELS[kind]}」と返しました。` });
+    } catch (e) { setNote({ kind: 'error', text: describeError(e, '返せませんでした') }); }
+  };
+  const waited = useMemo(() => (c ? Math.max(0, Math.round((Date.now() - Date.parse(c.arrivedAt)) / 60_000)) : 0), [c]);
+  if (error) return <p className="error">{error}</p>;
+  if (!c) return <p className="muted">読み込み中…</p>;
+  return (
+    <div className="rcp-reply">
+      <div className="card">
+        <div className="rcp-reply-who">{visitorOf(c.visitorCompany, c.visitorName)}{c.partySize > 1 && <span className="muted">（{c.partySize} 人）</span>}</div>
+        <div className="muted">
+          {whenLabel(c.arrivedAt)}（{waited} 分前）・{c.visitStartAt ? `${timeOf(c.visitStartAt)} のお約束` : RECEPTION_PURPOSE_LABELS[c.purpose]}
+        </div>
+        {c.summary && <p>{c.summary}</p>}
+        {c.instruction && <p className="small">案内: {c.instruction}</p>}
+        <p className="small muted">相手: {c.hostNames.join('・') || '—'}</p>
+        <p><span className={`badge rcp-outcome is-${c.outcome}`}>{RECEPTION_OUTCOME_LABELS[c.outcome]}</span>
+          {c.response && c.responderName && <span className="small muted"> {c.responderName}: {RECEPTION_RESPONSE_LABELS[c.response.kind]}{c.response.minutes ? `（${c.response.minutes} 分）` : ''}{c.response.note ? `「${c.response.note}」` : ''}</span>}
+        </p>
+      </div>
+      <label>ひとこと<input value={say} maxLength={RECEPTION_LIMITS.summaryChars} onChange={(e) => setSay(e.target.value)} /></label>
+      <div className="rcp-answers">
+        {RESPONSES.map((k) => (
+          <div key={k} className="rcp-answer">
+            <button className={k === 'coming' ? 'btn' : 'btn ghost'} aria-pressed={c.response?.kind === k} onClick={() => void answer(k)}>{RECEPTION_RESPONSE_LABELS[k]}</button>
+            {k === 'wait' && (
+              <select value={minutes} aria-label="待ってもらう分" onChange={(e) => setMinutes(Number(e.target.value))}>
+                {[3, 5, 10, 15, 30].map((m) => <option key={m} value={m}>{m} 分</option>)}
+              </select>
+            )}
+          </div>
+        ))}
+      </div>
+      <NoteText note={note} />
+    </div>
+  );
+}
+
+/** 来訪者が QR のアドレスをスマホで開いたページ（ログインなし。第56.6節）。受付の端末のカメラにかざす QR を大きく出す。 */
+export function ReceptionInvite({ token }: { token: string }) {
+  const [page, setPage] = useState<{ startAt: string; visitorLabel: string; companyName: string } | null>(null);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    api.reception.invitePage(token).then(setPage).catch(() => setError(true));
+  }, [token]);
+  if (error) return <main className="rcp-invite"><p>この QR は使えません。</p></main>;
+  if (!page) return <main className="rcp-invite"><p className="muted">読み込み中…</p></main>;
+  return (
+    <main className="rcp-invite">
+      {page.companyName && <h1>{page.companyName}</h1>}
+      <p>{page.visitorLabel}</p>
+      <p className="rcp-invite-when">{whenLabel(page.startAt)}</p>
+      <img src={`/v1/reception-invite/${encodeURIComponent(token)}/qr.svg`} alt="受付の QR" width={260} height={260} />
+      <p className="muted">受付の端末のカメラにかざしてください</p>
+    </main>
+  );
+}

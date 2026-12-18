@@ -1,0 +1,217 @@
+/**
+ * @file AI の受付（内蔵の拡張）の API（仕様書 第56.16節）。来訪の予定・QR・来たことを知らせる・返事・来訪の記録・設定。
+ *
+ * - 予定と記録は、本人が相手か入れた予定・記録だけ。受付の担当（管理者と代わりの人）は全員分（処理が絞る）
+ * - 返事の画面（`/checkins/:id`）は、知らせを受けた人なら利用範囲の外でも開ける（処理が確かめる）
+ * - QR の画像は会社の画面のアドレス（`/r/{印}`）を入れる。名前や日時は入れない（第56.6節）
+ *
+ * ログインの無い口（QR のアドレスをスマホで開いたページ）は {@link receptionInviteRoute}。
+ */
+
+import { Hono, type Context } from 'hono';
+import QRCode from 'qrcode';
+import type { CheckinInput } from '@m2office/core';
+import { RECEPTION_EXTENSION_ID, type ReceptionPurpose } from '@m2office/shared';
+import type { AppDeps } from '../context.js';
+import type { AppEnv } from '../middleware/tenant.js';
+import { tenantOrigin } from '../tenant-origin.js';
+
+const ID = /^[A-Za-z0-9_-]{1,80}$/;
+/** 一度に読む予定の期間の長さ */
+const RANGE_MAX_MS = 32 * 86_400_000;
+const UNAVAILABLE = '受付は使えません（会社で切っているか、利用範囲の外です）';
+
+/** QR の SVG（会社の画面の `/r/{印}`）。 */
+async function qrSvg(url: string): Promise<string> {
+  return QRCode.toString(url, { type: 'svg', errorCorrectionLevel: 'M', margin: 2 });
+}
+
+/**
+ * 受付の API（ログインの後）。
+ *
+ * @remarks 監査ログは、設定の変更を処理（ReceptionService）が残す。来訪の予定と記録は利用者の業務のデータであり、一件ずつは残さない
+ */
+export function receptionRoute(deps: AppDeps) {
+  const app = new Hono<AppEnv>();
+  const service = deps.reception;
+  const who = (c: Context<AppEnv>) => {
+    const { tenant, user } = c.get('ctx');
+    return { tenantId: tenant.id, userId: user.id };
+  };
+  const body = (c: Context<AppEnv>) => c.req.json<Record<string, unknown>>().catch(() => ({} as Record<string, unknown>));
+  const origin = (c: Context<AppEnv>) => tenantOrigin(c.req.header('origin'), c.req.header('host'));
+
+  // 返事の画面と返事の口は、知らせを受けた人なら開ける（処理が確かめる）。ほかの口は、受付を使える人だけ
+  app.use('*', async (c, next) => {
+    if (/^\/v1\/reception\/checkins\/[^/]+(\/respond)?$/.test(c.req.path) && c.req.method !== 'DELETE') return next();
+    const { tenant, user } = c.get('ctx');
+    if (!(await service.access(tenant.id, user.id))) return c.json({ error: UNAVAILABLE }, 403);
+    await next();
+  });
+
+  /** 本人が受付の担当か・設定（担当だけ）・選べる社内の人。画面の初めに読む。 */
+  app.get('/', async (c) => {
+    const w = who(c);
+    const desk = await service.isDesk(w.tenantId, w.userId);
+    const settings = desk ? (await deps.repo.getTenantSettings(w.tenantId)).reception : null;
+    const people = (await deps.repo.listUsers(w.tenantId)).filter((u) => u.status === 'active').map((u) => ({ id: u.id, name: u.displayName }));
+    const fallback = (await service.deskUsers(w.tenantId)).map((u) => ({ id: u.id, name: u.displayName }));
+    return c.json({ desk, settings, people, fallback, me: w.userId, extensionId: RECEPTION_EXTENSION_ID });
+  });
+
+  /** 期間の来訪の予定（`from`・`to` は ISO。既定は今日）。 */
+  app.get('/visits', async (c) => {
+    const from = c.req.query('from');
+    const to = c.req.query('to');
+    let range: { from: string; to: string } | undefined;
+    if (from || to) {
+      const f = Date.parse(from ?? '');
+      const t = Date.parse(to ?? '');
+      if (!Number.isFinite(f) || !Number.isFinite(t) || t <= f || t - f > RANGE_MAX_MS) return c.json({ error: '期間が正しくありません' }, 400);
+      range = { from: new Date(f).toISOString(), to: new Date(t).toISOString() };
+    }
+    const visits = await service.visits(who(c), range);
+    if (!visits) return c.json({ error: UNAVAILABLE }, 403);
+    return c.json({ visits });
+  });
+
+  /** 予定を入れる（相手を言わなければ本人）。 */
+  app.post('/visits', async (c) => {
+    const r = await service.addVisit(who(c), await body(c), 'screen');
+    if ('error' in r) return c.json(r, 400);
+    return c.json(r, 201);
+  });
+
+  /** 予定を直す。 */
+  app.patch('/visits/:id', async (c) => {
+    const id = c.req.param('id');
+    if (!ID.test(id)) return c.json({ error: '来訪の予定が見つかりません' }, 404);
+    const r = await service.updateVisit(who(c), id, await body(c));
+    if ('error' in r) return c.json(r, r.error === '来訪の予定が見つかりません' ? 404 : 400);
+    return c.json(r);
+  });
+
+  /** 予定を消す（来ていた記録は残る）。 */
+  app.delete('/visits/:id', async (c) => {
+    const id = c.req.param('id');
+    const problem = ID.test(id) ? await service.removeVisit(who(c), id) : '来訪の予定が見つかりません';
+    if (problem) return c.json({ error: problem }, 404);
+    return c.json({ ok: true });
+  });
+
+  /** 予定の QR のアドレスと受付の番号（招待のメールに添える・画面で見せる）。 */
+  app.get('/visits/:id/invite', async (c) => {
+    const id = c.req.param('id');
+    const r = ID.test(id) ? await service.invite(who(c), id) : null;
+    if (!r) return c.json({ error: '来訪の予定が見つかりません' }, 404);
+    c.header('Cache-Control', 'no-store');
+    return c.json({ visit: r.visit, url: await service.inviteLink(who(c).tenantId, r.token, origin(c)), code: r.visit.code });
+  });
+
+  /** 予定の QR の画像（SVG）。 */
+  app.get('/visits/:id/qr.svg', async (c) => {
+    const id = c.req.param('id');
+    const r = ID.test(id) ? await service.invite(who(c), id) : null;
+    if (!r) return c.json({ error: '来訪の予定が見つかりません' }, 404);
+    const svg = await qrSvg(await service.inviteLink(who(c).tenantId, r.token, origin(c)));
+    return c.body(svg, 200, { 'content-type': 'image/svg+xml', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+  });
+
+  /**
+   * 来たことを知らせる（受付の担当や、来訪者に気づいた人が画面から。第56.7節）。
+   * 予定なら `visitId`、約束の無い来訪なら来訪者と会いたい人（`hostUserIds`。分からなければ空で代わりの人へ）。
+   */
+  app.post('/checkins', async (c) => {
+    const b = await body(c);
+    const purposes: ReceptionPurpose[] = ['appointment', 'noAppointment', 'delivery', 'other'];
+    const input: CheckinInput = {
+      via: 'staff', actorUserId: who(c).userId,
+      ...(typeof b['visitId'] === 'string' && ID.test(b['visitId']) ? { visitId: b['visitId'] } : {}),
+      ...(typeof b['code'] === 'string' ? { code: b['code'].trim() } : {}),
+      visitorCompany: typeof b['visitorCompany'] === 'string' ? b['visitorCompany'] : '',
+      visitorName: typeof b['visitorName'] === 'string' ? b['visitorName'] : '',
+      partySize: Number(b['partySize']) || undefined,
+      hostUserIds: Array.isArray(b['hostUserIds']) ? b['hostUserIds'].map(String) : [],
+      purpose: purposes.find((p) => p === b['purpose']) ?? 'noAppointment',
+      summary: typeof b['summary'] === 'string' ? b['summary'] : '',
+    };
+    if (!input.visitId && !input.code && !input.visitorCompany && !input.visitorName) return c.json({ error: '来訪者の会社か名前を入れてください' }, 400);
+    const r = await service.checkIn(who(c).tenantId, input);
+    if ('error' in r) return c.json(r, 400);
+    return c.json(r, 201);
+  });
+
+  /** 来訪の記録（新しい順）。`q` は会社・名前・用件、`from`・`to` は ISO。 */
+  app.get('/checkins', async (c) => {
+    const from = c.req.query('from');
+    const to = c.req.query('to');
+    const r = await service.checkins(who(c), {
+      q: c.req.query('q')?.slice(0, 100) || undefined,
+      from: from && Number.isFinite(Date.parse(from)) ? new Date(from).toISOString() : undefined,
+      to: to && Number.isFinite(Date.parse(to)) ? new Date(to).toISOString() : undefined,
+      limit: Math.max(1, Math.min(200, Number(c.req.query('limit')) || 50)),
+      offset: Math.max(0, Number(c.req.query('offset')) || 0),
+    });
+    if (!r) return c.json({ error: UNAVAILABLE }, 403);
+    return c.json(r);
+  });
+
+  /** 1 件の記録（返事の画面）。 */
+  app.get('/checkins/:id', async (c) => {
+    const id = c.req.param('id');
+    const r = ID.test(id) ? await service.checkin(who(c), id) : null;
+    if (!r) return c.json({ error: '来訪の記録が見つかりません' }, 404);
+    return c.json({ checkin: r });
+  });
+
+  /** 返事（すぐ行く・待ってもらう・会議室へ・代わりの人・会えない）。 */
+  app.post('/checkins/:id/respond', async (c) => {
+    const id = c.req.param('id');
+    if (!ID.test(id)) return c.json({ error: '来訪の記録が見つかりません' }, 404);
+    const r = await service.respond(who(c), id, await body(c));
+    if ('error' in r) return c.json(r, r.error === '来訪の記録が見つかりません' ? 404 : 400);
+    return c.json(r);
+  });
+
+  /** 代わりの人・案内・記録を残す日数（管理者と受付の担当）。 */
+  app.put('/settings', async (c) => {
+    const b = await body(c);
+    const r = await service.updateSettings(who(c), { fallbackUserIds: b['fallbackUserIds'], guidance: b['guidance'], retentionDays: b['retentionDays'] });
+    if ('error' in r) return c.json(r, r.error.includes('だけです') ? 403 : 400);
+    return c.json(r);
+  });
+
+  return app;
+}
+
+/**
+ * QR のアドレス（`/r/{印}`）をスマホで開いたときのページが読む口（ログインなし。第56.6節）。
+ * 出すのは来訪の日時と、来訪者の呼び方・会社の名前だけ。効かない印は、会社の有無を示さないよう同じ 404 にする。
+ */
+export function receptionInviteRoute(deps: AppDeps) {
+  const app = new Hono<AppEnv>();
+  const headers = (c: { header: (k: string, v: string) => void }) => {
+    c.header('Cache-Control', 'no-store');
+    c.header('X-Content-Type-Options', 'nosniff');
+    c.header('Referrer-Policy', 'no-referrer');
+    c.header('X-Robots-Tag', 'noindex');
+  };
+
+  app.get('/:token', async (c) => {
+    headers(c);
+    const r = await deps.reception.invitePage(c.get('tenant').id, c.req.param('token'));
+    if (!r) return c.json({ error: 'この QR は使えません' }, 404);
+    return c.json(r);
+  });
+
+  app.get('/:token/qr.svg', async (c) => {
+    headers(c);
+    const token = c.req.param('token');
+    const tenantId = c.get('tenant').id;
+    if (!(await deps.reception.invitePage(tenantId, token))) return c.json({ error: 'この QR は使えません' }, 404);
+    const svg = await qrSvg(await deps.reception.inviteLink(tenantId, token, tenantOrigin(c.req.header('origin'), c.req.header('host'))));
+    return c.body(svg, 200, { 'content-type': 'image/svg+xml' });
+  });
+
+  return app;
+}

@@ -3598,3 +3598,50 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .site-chat-entry { display: flex; align-items: center; gap: calc(8px * var(--space-scale)); flex-wrap: wrap; margin-top: calc(6px * var(--space-scale)); }
 .site-chat-entry .btn { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
 .site-chat-entry .btn .icon { width: 16px; height: 16px; }
+
+/* AI の受付（仕様書 第56.15節）。予定・記録・設定・返事の画面・来訪者が開く QR のページ */
+.rcp { display: flex; flex-direction: column; gap: calc(12px * var(--space-scale)); }
+.rcp-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 2px solid var(--line); }
+.rcp-tabs button { white-space: nowrap; border: 1px solid var(--line); border-bottom: none; background: var(--subtle-bg); color: var(--muted); border-radius: 8px 8px 0 0; padding: calc(6px * var(--space-scale)) calc(16px * var(--space-scale)); cursor: pointer; margin-bottom: -2px; }
+.rcp-tabs button.on { background: var(--panel); color: var(--accent); font-weight: 600; border-color: var(--accent); border-bottom: 2px solid var(--panel); }
+.rcp-bar { align-items: center; gap: calc(6px * var(--space-scale)); }
+.rcp-bar .grow { flex: 1; }
+.rcp-bar input[type="search"] { flex: 1 1 16em; min-width: 0; }
+.rcp-note.is-ok { color: var(--ok); }
+.rcp-note.is-error { color: var(--danger); }
+.rcp-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: calc(6px * var(--space-scale)); }
+.rcp-visit { display: grid; grid-template-columns: 4.5em minmax(0, 1fr) auto; grid-template-areas: "time main state" "time actions actions" "qr qr qr"; gap: 4px calc(10px * var(--space-scale)); align-items: center; border: 1px solid var(--line); border-radius: 10px; padding: calc(8px * var(--space-scale)) calc(12px * var(--space-scale)); background: var(--panel); }
+.rcp-visit.is-arrived { border-color: var(--ok); }
+.rcp-time { grid-area: time; font-size: calc(18px * var(--font-scale)); font-weight: 600; font-variant-numeric: tabular-nums; align-self: start; }
+.rcp-main { grid-area: main; min-width: 0; }
+.rcp-who { font-weight: 600; overflow-wrap: anywhere; }
+.rcp-state { grid-area: state; text-align: right; }
+.rcp-actions { grid-area: actions; gap: 4px; }
+.rcp-qr { grid-area: qr; display: flex; flex-wrap: wrap; gap: calc(12px * var(--space-scale)); align-items: center; padding-top: 6px; border-top: 1px dashed var(--line); }
+.rcp-qr img { background: #fff; border-radius: 6px; }
+.rcp-qr input { flex: 1 1 18em; min-width: 0; }
+.rcp-code { font-size: calc(28px * var(--font-scale)); font-weight: 700; letter-spacing: 0.15em; font-variant-numeric: tabular-nums; }
+.rcp-form { display: flex; flex-direction: column; gap: calc(8px * var(--space-scale)); }
+.rcp-form label { display: flex; flex-direction: column; gap: 2px; }
+.rcp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(12em, 1fr)); gap: calc(8px * var(--space-scale)); }
+.rcp-field { display: flex; flex-direction: column; gap: 4px; }
+.rcp-hosts { gap: 4px; align-items: center; }
+.rcp-hosts .chip { display: inline-flex; gap: 4px; align-items: center; color: var(--ink); }
+.rcp-outcome.is-pending, .rcp-outcome.is-waiting { background: var(--warn-soft); color: var(--warn); }
+.rcp-outcome.is-noResponse, .rcp-outcome.is-declined { background: var(--danger-soft); color: var(--danger); }
+.rcp-outcome.is-handled { background: var(--ok-soft); color: var(--ok); }
+.rcp-reply { display: flex; flex-direction: column; gap: calc(10px * var(--space-scale)); max-width: 36em; }
+.rcp-reply-who { font-size: calc(20px * var(--font-scale)); font-weight: 700; overflow-wrap: anywhere; }
+.rcp-reply label { display: flex; flex-direction: column; gap: 2px; }
+.rcp-answers { display: flex; flex-direction: column; gap: calc(8px * var(--space-scale)); }
+.rcp-answer { display: flex; gap: 8px; align-items: stretch; }
+.rcp-answer .btn { flex: 1; min-height: 48px; font-size: calc(16px * var(--font-scale)); }
+.rcp-answer .btn[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--accent); }
+.rcp-invite { max-width: 28em; margin: 0 auto; padding: 32px max(16px, env(safe-area-inset-left, 0px)) 32px max(16px, env(safe-area-inset-right, 0px)); text-align: center; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.rcp-invite h1 { font-size: calc(20px * var(--font-scale)); margin: 0; }
+.rcp-invite-when { font-size: calc(22px * var(--font-scale)); font-weight: 700; margin: 4px 0 12px; }
+.rcp-invite img { max-width: 100%; height: auto; background: #fff; padding: 8px; border-radius: 8px; }
+@media (max-width: 680px) {
+  .rcp-visit { grid-template-columns: 3.8em minmax(0, 1fr); grid-template-areas: "time main" "state state" "actions actions" "qr qr"; }
+  .rcp-state { text-align: left; }
+}

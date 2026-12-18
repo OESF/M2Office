@@ -108,6 +108,10 @@ src/site-updates/ サイトの更新（内蔵の拡張。第45章の段 1〜段 
                  新しい記事と固定ページ・公開の状態・前の版・アイキャッチ（actions.ts。段 2a）、サイトのカテゴリーとタグ（terms.ts。作る・名前を変える・付ける・外す・元に戻す、「カテゴリー」の見分け）、記事の中の画像の差し替えと代わりの文（images.ts。段 2a）、コメント（comments.ts。段 2b）、メニュー・ナビゲーション・サイトのタイトル（menus.ts。段 2c）、
                  プラグイン・テーマ・本体の状態とサイトヘルス（health.ts。段 3）、会社の見た目をブロックのテーマの全体のスタイルに入れる（global-styles.ts。第46章）、
                  ツール（tools.ts。site_updates.propose・actions・terms・term_list・comment_list・comments・menus・health・design・revert・list・apply）、付属の業務「サイトの直し案」「サイトに入れる」（agents.ts）
+src/reception/   AI の受付（内蔵の拡張。第56章の段 1 の前半）。来訪の予定と記録の置き場（store.ts。QR の印と受付の番号は SecretBox で暗号にし、
+                 印はハッシュで引く）、来訪の予定・QR と受付の番号（当日だけ）・来たことを知らせる・返事・2 分で代わりの人と 5 分で応答なしの見回り・
+                 カレンダーの社外の人との対面の予定から作る候補（同じ会議の相手をまとめる）・記録を残す日数（service.ts）、
+                 ツール（tools.ts。reception.add_visit・update_visit・visits・invite・records・set_fallback）、付属の業務「受付の予定」「受付の招待」（agents.ts）
 src/design/      会社の見た目（第46章）。値の形と明るさの差の確かめ（tokens.ts）、DESIGN.md の読み書き（designmd.ts）、見本の画像（preview.ts）、置き場（store.ts。company_designs）、
                  会社のサイトの見た目の手がかり（site-signals.ts）、クラシックのテーマに貼る CSS（site-css.ts）、挿絵の雰囲気と文の調子の頼み（hints.ts）、作る・取り込む・直す・戻す・書き出す（service.ts）、ツール（tools.ts）、業務「会社の見た目」（agents.ts）
 src/print-designs/ 販促物の作成（内蔵の拡張。第41章の段 1）。型 12 種と組み版（templates.ts。mm の SVG・塗り足し・配色 3 通り・字の大きさを枠に合わせる）、
