@@ -46,13 +46,14 @@ test('セキュリティの修正の下限: 版は数として比べ、下限よ
   assert.equal(compareNodeVersions('v24.22.1', '24.22.1'), 0);
   assert.ok(compareNodeVersions('v24.22.10', 'v24.22.9')! > 0);
   assert.equal(compareNodeVersions('v24.22.1-rc.1', 'v24.22.1'), null, '読めない版は比べない');
-  assert.deepEqual(NODE_RELEASE_LINES.map((x) => [x.major, x.secure]), [[20, null], [22, 'v22.24.0'], [24, 'v24.24.0'], [25, null], [26, 'v26.15.0'], [27, null]], 'M2Medical と同じ値（2026-12-09 の発表）');
+  assert.deepEqual(NODE_RELEASE_LINES.map((x) => [x.major, x.secure]), [[20, null], [22, 'v22.24.0'], [24, 'v24.24.0'], [25, null], [26, 'v26.15.1'], [27, null]], 'M2Medical と同じ値（2026-12-17 の発表）');
   const old = nodeSupport('v24.9.0', '2026-10-23');
   assert.deepEqual([old.secure, old.insecure], ['v24.24.0', true]);
   assert.equal(nodeSupport('v24.24.0', '2026-12-09').insecure, false, '下限と同じ版は直してある');
   assert.equal(nodeSupport('v24.22.3', '2026-12-09').insecure, true, '2026-11-11 の修正だけでは足りない');
   assert.equal(nodeSupport('v22.23.3', '2026-10-23').insecure, true);
-  assert.equal(nodeSupport('v26.15.0', '2026-12-09').insecure, false);
+  assert.equal(nodeSupport('v26.15.1', '2026-12-17').insecure, false);
+  assert.equal(nodeSupport('v26.15.0', '2026-12-17').insecure, true, '2026-12-17 の JSON.parse の修正が無い');
   assert.equal(nodeSupport('v26.14.0', '2026-12-09').insecure, true);
   assert.equal(nodeSupport('v20.19.0', '2026-10-23').insecure, false, 'サポートの終わった系は下限を持たない（サポートの終わりで知らせる）');
   assert.equal(nodeSupport('壊れた値', '2026-10-23').insecure, false);

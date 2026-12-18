@@ -1,6 +1,6 @@
 {
   "name": "@m2office/api",
-  "version": "0.55.4",
+  "version": "0.56.0",
   "private": true,
   "type": "module",
   "description": "公開 API。画面も外部アプリも同じ API を経由する",

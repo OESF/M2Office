@@ -349,7 +349,10 @@ export class ReceptionService {
    */
   async inviteLink(tenantId: string, token: string, origin?: string): Promise<string> {
     const base = origin ?? (await this.deps.originOf?.(tenantId).catch(() => '')) ?? '';
-    return `${base.replace(/\/+$/, '')}/r/${token}`;
+    // 末尾の / を除く（正規表現は使わない。/ が多い値で遅くならないよう）
+    let end = base.length;
+    while (end > 0 && base[end - 1] === '/') end -= 1;
+    return `${base.slice(0, end)}/r/${token}`;
   }
 
   /**

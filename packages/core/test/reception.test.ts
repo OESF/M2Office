@@ -83,6 +83,8 @@ test('予定を入れると、相手は本人になり、6 桁の受付の番号
   assert.ok(inv);
   assert.equal(stored.tokenHash.length, 64, '印はハッシュで引く');
   assert.equal(await s.service.inviteLink('t1', inv.token), `https://a.example.jp/r/${inv.token}`);
+  assert.equal(await s.service.inviteLink('t1', inv.token, 'https://b.example.jp///'), `https://b.example.jp/r/${inv.token}`, '末尾の / は除く');
+  assert.equal(await s.service.inviteLink('t1', inv.token, '/'.repeat(50_000)), `/r/${inv.token}`, '/ が多くても止まらない');
 });
 
 test('来訪者の会社か名前が無い・日時が無い・知らない相手の予定は断る', async () => {
