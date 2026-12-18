@@ -2,7 +2,8 @@
  * @file データの渡し先（委託先）の一覧（仕様書 第16.11.3節 G-3）の単体テスト。
  *
  * インフラ事業者が未設定なら推測で埋めず「設定していない」と出すこと、ローカルの形では社外の置き場を出さないこと、
- * 外部の AI に渡さない決まりでは推論の渡し先を「使っていない」にすること、会社が登録したコネクタを並べることを確かめる。
+ * 外部の AI に渡さない決まりでは推論の渡し先を「使っていない」にすること、会社が登録したコネクタを並べること、
+ * サイトのチャットの推論を分けて出すことを確かめる。
  */
 
 import { test } from 'node:test';
@@ -53,4 +54,18 @@ test('宣言で作る拡張機能の地図: 地図の絵は場所の項目を使
   assert.match(m.get('address-registry')!.data, /渡さない/);
   assert.equal(byId({ ...base, maps: { used: true, geocoder: false } }).get('address-registry')!.active, false);
   assert.equal(byId({ ...base, deployment: 'onsite', maps: { used: true, geocoder: true } }).get('address-registry')!.contract, 'machine');
+});
+
+test('サイトのチャットの推論: 稼働中で問い合わせの記録を使い、外部の AI を使うときだけ使っている。伏せた質問を渡し、IP アドレスは渡さない', () => {
+  assert.equal(byId(base).get('site-chat')!.active, false, '動いていなければ使っていない');
+  const on = { ...base, extensions: { ...base.extensions, inquiries: true }, siteChat: true };
+  const row = byId(on).get('site-chat')!;
+  assert.equal(row.active, true);
+  assert.match(row.purpose, /サイトのチャット/);
+  assert.match(row.data, /伏せた形/);
+  assert.match(row.data, /IP アドレスは渡さない/);
+  assert.equal(row.contract, 'operator');
+  assert.equal(byId({ ...on, ai: { policy: 'cloud', geminiSource: 'tenant', localConfigured: false } }).get('site-chat')!.contract, 'company', '自社の鍵なら会社の契約');
+  assert.equal(byId({ ...on, extensions: base.extensions }).get('site-chat')!.active, false, '問い合わせの記録を止めていれば使っていない');
+  assert.equal(byId({ ...on, deployment: 'onsite', ai: { policy: 'local-only', geminiSource: 'platform', localConfigured: true } }).get('site-chat')!.active, false, '外部の AI に渡さない決まり');
 });

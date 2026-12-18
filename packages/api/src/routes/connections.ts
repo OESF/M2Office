@@ -195,9 +195,11 @@ export function connectionsRoute(deps: AppDeps) {
   app.get('/recipients', async (c) => {
     const { tenant } = c.get('ctx');
     const kinds = ['google_oauth', 'google_chat_app', 'line', 'inquiry_mailbox', 'wordpress', 'places', 'web_review'] as const;
-    const [settings, resolved, policy, view, creds] = await Promise.all([
+    const [settings, resolved, policy, view, creds, siteChat] = await Promise.all([
       deps.repo.getTenantSettings(tenant.id), deps.ai.geminiFor(tenant.id), deps.ai.policyFor(tenant.id), deps.tenantView(tenant.id),
       Promise.all(kinds.map(async (k) => ((await deps.repo.getTenantCredential(tenant.id, k)) ? k : null))),
+      // サイトのチャットが稼働中か（第51.6節）。読めなければ動いていないとみなす
+      deps.siteChat.state(tenant.id).then((s) => s.status === 'live', () => false),
     ]);
     const env = (k: string) => process.env[k]?.trim() || null;
     const items = buildDataRecipients({
@@ -216,6 +218,7 @@ export function connectionsRoute(deps: AppDeps) {
         used: view.entries.some((e) => e.active && (e.pkg.tables ?? []).some((t) => t.fields.some((x) => x.type === 'location'))),
         geocoder: !!env('GEOCODER_URL'),
       },
+      siteChat,
     });
     return c.json({ items });
   });

@@ -28,6 +28,8 @@ export interface DataRecipientFacts {
    * `geocoder` は住所から位置を引く道具（`GEOCODER_URL`）を置いているか。省けばどちらも使っていない。
    */
   maps?: { used: boolean; geocoder: boolean };
+  /** サイトのチャット（第51章）が稼働中か。省けば動いていない。 */
+  siteChat?: boolean;
 }
 
 const UNSET = '（運営が設定していません）';
@@ -60,6 +62,14 @@ export function buildDataRecipients(f: DataRecipientFacts): DataRecipient[] {
     { id: 'google-chat-app', name: 'Google Chat（会社の Chat アプリ）', purpose: '通知を本人に届ける', data: '通知の題と本文', location: '会社の Google の契約による', contract: 'company', active: f.credentials.has('google_chat_app') },
     { id: 'line', name: 'LINE（会社の LINE 公式アカウント）', purpose: '問い合わせの受け付けと返事', data: '問い合わせのやり取り', location: 'LINE の設備', contract: 'company', active: f.extensions.inquiries && f.credentials.has('line') },
     { id: 'mailbox', name: '窓口のメール（会社の Gmail）', purpose: '問い合わせのメールの受け付けと返事', data: '問い合わせのメールのやり取り', location: '会社の Google の契約による', contract: 'company', active: f.extensions.inquiries && f.credentials.has('inquiry_mailbox') },
+    {
+      // サイトのチャットの推論（第51.6節）。秘書と業務の推論とは渡すものが違う（ログインの無いお客様の質問）ので、分けて出す
+      id: 'site-chat', name: 'Google（Gemini API）', purpose: 'サイトのチャット（会社の Web サイトで、お客様の質問に答える）',
+      data: `お客様の質問（電話番号・メールアドレス・名前などを伏せた形）と、チャットの答えに使う情報（会社の案内・案内する URL・よくある QA）。お客様の IP アドレスは渡さない。${f.ai.geminiSource === 'tenant'
+        ? '扱いは自社と Google の契約による'
+        : 'M2Office は学習に使わせない（第11.9.3節）'}`,
+      location: '国外を含む（Google の設備）', contract: f.ai.geminiSource === 'tenant' ? 'company' : 'operator', active: cloudAi && f.extensions.inquiries && !!f.siteChat,
+    },
     { id: 'wordpress', name: '会社の WordPress', purpose: 'コラムの公開・サイトのページの直し', data: 'コラムの本文と画像・直したページの本文', location: '会社の Web サイトの置き場', contract: 'company', active: (f.extensions.columns || f.extensions.siteUpdates) && f.credentials.has('wordpress') },
     { id: 'wordpress-org', name: 'WordPress.org', purpose: 'サイトのプラグイン・テーマ・本体に新しい版があるかを調べる', data: 'プラグインとテーマの名前（サイトの名前や URL は渡さない）', location: '国外を含む（WordPress.org の設備）', contract: 'operator', active: f.extensions.siteUpdates && f.credentials.has('wordpress') },
     { id: 'places', name: 'Google（地図の API）', purpose: '競合の見つけと見回り', data: '会社の地域と、競合の名前（個人の情報は渡さない）', location: '国外を含む（Google の設備）', contract: 'company', active: f.extensions.competitors && f.credentials.has('places') },
