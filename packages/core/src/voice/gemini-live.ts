@@ -160,6 +160,7 @@ export class GeminiLiveProvider implements VoiceProvider {
           emit({ type: 'audio', pcm: new Uint8Array(Buffer.from(part.inlineData.data, 'base64')) });
         }
       }
+      if (content.interrupted) emit({ type: 'interrupted' });
       if (content.turnComplete) emit({ type: 'turn-end' });
     });
     ws.addEventListener('close', (ev) => {

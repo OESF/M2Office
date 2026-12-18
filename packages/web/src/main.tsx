@@ -20,6 +20,7 @@ import { MobileMemo } from './MobileMemo.js';
 import { MobilePunch } from './MobilePunch.js';
 import { HrTerminal } from './HrTerminal.js';
 import { ReceptionInvite } from './Reception.js';
+import { ReceptionKiosk } from './ReceptionKiosk.js';
 import { SignagePair } from './SignagePair.js';
 import { MobileSignage } from './MobileSignage.js';
 import { api, ApiError, setUnauthorizedHandler, type Me } from './api.js';
@@ -162,6 +163,8 @@ createRoot(root).render(location.hostname.startsWith('ops.')
   ? <Suspense fallback={null}><SignagePlayer /></Suspense>
   // 共有の端末の打刻の画面（仕様書 第30.6.3節）。端末で開いたままにするため、ログインを通さない
   : location.pathname.startsWith('/hr/terminal') ? <HrTerminal />
+  // 受付の端末の画面（仕様書 第56.4節）。入口の端末で開いたままにするため、ログインを通さない
+  : location.pathname === '/reception/kiosk' ? <ReceptionKiosk />
   // 来訪者が受付の QR のアドレスをスマホで開いたページ（仕様書 第56.6節）。ログインを通さない
   : /^\/r\/[A-Za-z0-9_-]{32}$/.test(location.pathname) ? <StrictMode><ReceptionInvite token={location.pathname.slice(3)} /></StrictMode>
   // 機械の管理者の画面（仕様書 第8.6.3節）。会社の利用者のログイン（/v1/me）を通さない

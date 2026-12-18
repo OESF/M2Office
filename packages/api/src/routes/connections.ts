@@ -219,6 +219,7 @@ export function connectionsRoute(deps: AppDeps) {
         geocoder: !!env('GEOCODER_URL'),
       },
       siteChat,
+      receptionVoice: settings.reception.enabled && settings.reception.dailyVoiceLimit > 0,
     });
     return c.json({ items });
   });

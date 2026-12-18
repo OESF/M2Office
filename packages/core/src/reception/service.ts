@@ -10,7 +10,7 @@
 
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import {
-  RECEPTION_EXTENSION_ID, RECEPTION_LIMITS, RECEPTION_CODE_PATTERN, canUseAgent, receptionCheckinPath,
+  RECEPTION_EXTENSION_ID, RECEPTION_LIMITS, RECEPTION_CODE_PATTERN, VOICE_CHOICES, canUseAgent, receptionCheckinPath,
   type ReceptionCheckin, type ReceptionCheckinView, type ReceptionOutcome, type ReceptionPurpose, type ReceptionResponseKind,
   type ReceptionSettings, type ReceptionVisit, type ReceptionVisitSource, type ReceptionVisitView, type User,
 } from '@m2office/shared';
@@ -70,6 +70,8 @@ export interface VisitInput {
 /** 受付をするときの値（受付係の端末・受付の担当の画面から）。 */
 export interface CheckinInput {
   via: 'kiosk' | 'staff';
+  /** 受けた受付の端末（端末から受けたとき） */
+  deviceId?: string;
   /** 受付の担当が画面で受けたときの人 */
   actorUserId?: string;
   /** 予定として迎える（QR の印・受付の番号・予定の ID のどれか） */
@@ -417,7 +419,7 @@ export class ReceptionService {
       visitorName: str(input.visitorName, RECEPTION_LIMITS.nameChars) || visit?.visitorName || '',
       partySize: Number.isInteger(input.partySize) && input.partySize! >= 1 ? Math.min(input.partySize!, RECEPTION_LIMITS.partyMax) : visit?.partySize ?? 1,
       hostUserIds: hosts, purpose, summary: str(input.summary, RECEPTION_LIMITS.summaryChars), via: input.via, outcome: 'pending', response: null,
-      notifiedUserIds: [], escalatedAt: null, createdBy: input.actorUserId ?? null,
+      notifiedUserIds: [], escalatedAt: null, createdBy: input.actorUserId ?? null, deviceId: input.deviceId ?? null, transcript: null,
     };
     // 相手が分からない・約束の無い配達などは、代わりの人に知らせる（第56.8節）
     const targets = hosts.length > 0 ? hosts : (await this.deskUsers(tenantId)).map((u) => u.id);
@@ -542,7 +544,9 @@ export class ReceptionService {
   // ---- 設定（第56.15節） ----------------------------------------------------------------------
 
   /** 代わりの人・案内・記録を残す日数を変える（管理者と受付の担当）。 */
-  async updateSettings(who: ReceptionActor, input: { fallbackUserIds?: unknown; guidance?: unknown; retentionDays?: unknown }): Promise<{ error: string } | { settings: ReceptionSettings }> {
+  async updateSettings(who: ReceptionActor, input: {
+    fallbackUserIds?: unknown; guidance?: unknown; retentionDays?: unknown; voice?: unknown; speakingStyle?: unknown; dailyVoiceLimit?: unknown;
+  }): Promise<{ error: string } | { settings: ReceptionSettings }> {
     if (!(await this.access(who.tenantId, who.userId)) || !(await this.isDesk(who.tenantId, who.userId))) {
       return { error: '受付の設定を変えられるのは、管理者と受付の担当だけです' };
     }
@@ -565,11 +569,28 @@ export class ReceptionService {
       }
       next.retentionDays = d;
     }
+    if (input.voice !== undefined) {
+      // 知らない声の名前は入れない（空なら既定の声。第56.10節）
+      const v = typeof input.voice === 'string' ? input.voice.trim() : '';
+      if (v && !VOICE_CHOICES.some((c) => c.name === v)) return { error: 'その声は選べません' };
+      next.voice = v;
+    }
+    if (input.speakingStyle !== undefined) {
+      next.speakingStyle = typeof input.speakingStyle === 'string' ? input.speakingStyle.trim().slice(0, RECEPTION_LIMITS.styleChars) : '';
+    }
+    if (input.dailyVoiceLimit !== undefined) {
+      const n = Math.round(Number(input.dailyVoiceLimit));
+      if (!Number.isFinite(n) || n < 0 || n > RECEPTION_LIMITS.dailyVoiceMax) return { error: `1 日に声で受ける回数は 0〜${RECEPTION_LIMITS.dailyVoiceMax} 回で入れてください` };
+      next.dailyVoiceLimit = n;
+    }
     await repo.saveTenantSettings(who.tenantId, 'reception', next, who.userId);
     await repo.appendAudit({
       id: randomUUID(), tenantId: who.tenantId, actorType: 'user', actorId: who.userId, action: 'reception.settings',
       targetType: 'tenant', targetId: who.tenantId,
-      detail: { fallback: next.fallbackUserIds.length, retentionDays: next.retentionDays, guidance: Object.values(next.guidance).filter(Boolean).length },
+      detail: {
+        fallback: next.fallbackUserIds.length, retentionDays: next.retentionDays, guidance: Object.values(next.guidance).filter(Boolean).length,
+        voice: next.voice || null, dailyVoiceLimit: next.dailyVoiceLimit,
+      },
       occurredAt: this.now().toISOString(),
     });
     return { settings: next };
@@ -611,7 +632,9 @@ export class ReceptionService {
    */
   async purge(tenantId: string, now: Date = this.now()): Promise<number> {
     const days = (await this.deps.repo.getTenantSettings(tenantId)).reception.retentionDays || 365;
-    return this.deps.store.purge(tenantId, new Date(now.getTime() - days * DAY).toISOString());
+    // 聞き取った文と受付係の言葉は 30 日で消す（Q-513）
+    const cleared = await this.deps.store.clearTranscripts(tenantId, new Date(now.getTime() - RECEPTION_LIMITS.transcriptDays * DAY).toISOString());
+    return cleared + await this.deps.store.purge(tenantId, new Date(now.getTime() - days * DAY).toISOString());
   }
 
   /**

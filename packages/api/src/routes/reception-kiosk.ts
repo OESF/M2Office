@@ -1,0 +1,136 @@
+/**
+ * @file 受付の端末の API（仕様書 第56.4節・第56.6節・第56.7節）。登録の番号と QR・登録されたかの問い合わせ・設定・生きている知らせ・
+ * QR と受付の番号での受付・タッチの呼び出し・返事の受け取り。
+ *
+ * **ログインを使わない。** 会社はアドレスで決まり、端末は端末の鍵（`Authorization: Bearer`）で名乗る（サイネージと同じ。第31.5.1節）。
+ * 鍵は URL に載せない。端末の鍵でできるのは、その端末の受付に要ることだけ。予定の一覧・社内の人の一覧・記録は読めない（第56.4節）。
+ * 受付を切った会社は 404。
+ */
+
+import { Hono, type Context } from 'hono';
+import QRCode from 'qrcode';
+import { AiLimitError, AiNotConfiguredError, AiPolicyBlockedError, type KioskDevice } from '@m2office/core';
+import type { ReceptionKioskState } from '@m2office/shared';
+import type { AppDeps } from '../context.js';
+import type { AppEnv } from '../middleware/tenant.js';
+import { tenantOrigin } from '../tenant-origin.js';
+import { clientAddress } from '../client-address.js';
+
+/** 登録の番号を作れる回数（同じ接続元から 1 時間に）。 */
+const PAIRING_PER_HOUR = 20;
+const ID = /^[A-Za-z0-9_-]{1,80}$/;
+
+type Env = AppEnv & { Variables: { device: KioskDevice } };
+
+/**
+ * 声の受付が使えるか（会社の推論の鍵と AI の方針。第56.11節）。使えなければ理由。
+ *
+ * @remarks 外部の AI に渡さない決まりの会社は、QR・受付の番号とタッチの呼び出しだけで受ける（Q-517）
+ */
+export async function kioskVoice(deps: AppDeps, tenantId: string): Promise<ReceptionKioskState['voice']> {
+  if ((await deps.repo.getTenantSettings(tenantId)).reception.dailyVoiceLimit <= 0) return { available: false, reason: '声の受付は使わない設定です' };
+  try {
+    await deps.ai.voiceFor(tenantId);
+    return { available: true };
+  } catch (err) {
+    return {
+      available: false,
+      reason: err instanceof AiNotConfiguredError || err instanceof AiPolicyBlockedError || err instanceof AiLimitError ? err.message : '声の受付を始められません',
+    };
+  }
+}
+
+/**
+ * 受付の端末の API（`/v1/reception-kiosk`）。
+ *
+ * @remarks テナント境界: 会社はアドレスで決まり、端末の鍵はその会社の中でだけ引く（不変則 I-2）
+ */
+export function receptionKioskRoute(deps: AppDeps) {
+  const app = new Hono<Env>();
+  const { devices, kiosk } = deps.receptionKiosk;
+  const pairingHits = new Map<string, number[]>();
+  const bearer = (c: Context<Env>) => /^Bearer\s+(\S+)$/.exec(c.req.header('authorization') ?? '')?.[1] ?? null;
+
+  // 登録の前の口（番号・QR・問い合わせ）は受付を入れた会社だけ。ほかの口は端末の鍵で名乗る
+  app.use('*', async (c, next) => {
+    const tenant = c.get('tenant');
+    c.header('Cache-Control', 'no-store');
+    if (!(await devices.enabled(tenant.id))) return c.json({ error: '受付を使っていません' }, 404);
+    if (c.req.path.includes('/pairings')) return next();
+    const device = await devices.byKey(tenant.id, bearer(c));
+    if (!device) return c.json({ error: '端末の鍵が効きません' }, 401);
+    c.set('device', device);
+    await next();
+  });
+
+  /** 登録の番号を作る（本文: 登録の合言葉 `secret`）。 */
+  app.post('/pairings', async (c) => {
+    const who = clientAddress(c);
+    const now = Date.now();
+    const hits = (pairingHits.get(who) ?? []).filter((t) => now - t < 3_600_000);
+    if (hits.length >= PAIRING_PER_HOUR) return c.json({ error: '登録の番号を作りすぎました。しばらく待ってからお試しください' }, 429);
+    pairingHits.set(who, [...hits, now]);
+    const b = await c.req.json<{ secret?: unknown }>().catch(() => ({} as { secret?: unknown }));
+    const r = await devices.createPairing(c.get('tenant').id, b.secret);
+    return 'error' in r ? c.json(r, 400) : c.json(r, 201);
+  });
+
+  /** 登録の QR（番号の入った、受付の設定のページの URL だけを描く）。 */
+  app.get('/pairings/qr.svg', async (c) => {
+    const code = c.req.query('code') ?? '';
+    if (!/^\d{6}$/.test(code)) return c.json({ error: '番号が違います' }, 400);
+    const url = `${tenantOrigin(c.req.header('origin'), c.req.header('host'))}/reception/settings?pair=${code}`;
+    const svg = await QRCode.toString(url, { type: 'svg', errorCorrectionLevel: 'M', margin: 2 });
+    return c.body(svg, 200, { 'content-type': 'image/svg+xml', 'x-content-type-options': 'nosniff' });
+  });
+
+  /** 登録されたか（本文: 登録の合言葉 `secret`）。登録されていれば端末の鍵を 1 度だけ返す。 */
+  app.post('/pairings/poll', async (c) => {
+    const b = await c.req.json<{ secret?: unknown }>().catch(() => ({} as { secret?: unknown }));
+    return c.json(await devices.pollPairing(c.get('tenant').id, b.secret));
+  });
+
+  /** 端末の設定（端末の名前・会社の名前・止まったときの案内・声の受付が使えるか）。 */
+  app.get('/state', async (c) => {
+    const tenant = c.get('tenant');
+    const settings = await deps.repo.getTenantSettings(tenant.id);
+    const state: ReceptionKioskState = {
+      deviceName: c.get('device').name,
+      companyName: settings.company.shortName || settings.company.legalName || tenant.name,
+      fallback: settings.reception.guidance.fallback,
+      voice: await kioskVoice(deps, tenant.id),
+    };
+    return c.json(state);
+  });
+
+  /** 生きている知らせ（1 分ごと）。 */
+  app.post('/heartbeat', async (c) => {
+    await devices.heartbeat(c.get('tenant').id, c.get('device'));
+    return c.json({ serverTime: new Date().toISOString() });
+  });
+
+  /** カメラが読んだ QR で受け付ける（本文: QR の中身 `text`）。違う QR を試しすぎた端末は 10 分止める。 */
+  app.post('/pass', async (c) => {
+    const b = await c.req.json<{ text?: unknown }>().catch(() => ({} as { text?: unknown }));
+    const r = await kiosk.pass(c.get('tenant').id, c.get('device'), b.text);
+    if ('error' in r) return c.json(r, r.locked ? 429 : 404);
+    return c.json(r, 201);
+  });
+
+  /** タッチの「担当者を呼ぶ」（代わりの人に知らせる）。 */
+  app.post('/call', async (c) => {
+    const r = await kiosk.call(c.get('tenant').id, c.get('device'));
+    if ('error' in r) return c.json(r, 400);
+    return c.json(r, 201);
+  });
+
+  /** この端末で受けた受付の、返事（来訪者に見せてよいことだけ）。 */
+  app.get('/checkins/:id', async (c) => {
+    const id = c.req.param('id');
+    const r = ID.test(id) ? await kiosk.view(c.get('tenant').id, id, c.get('device')) : null;
+    if (!r) return c.json({ error: '受付が見つかりません' }, 404);
+    return c.json({ checkin: r });
+  });
+
+  return app;
+}

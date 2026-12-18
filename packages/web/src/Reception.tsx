@@ -9,8 +9,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  RECEPTION_LIMITS, RECEPTION_OUTCOME_LABELS, RECEPTION_PURPOSE_LABELS, RECEPTION_RESPONSE_LABELS, RECEPTION_SOURCE_LABELS,
-  type ReceptionCheckinView, type ReceptionPurpose, type ReceptionResponseKind, type ReceptionSettings, type ReceptionVisitView,
+  RECEPTION_LIMITS, RECEPTION_OUTCOME_LABELS, RECEPTION_PURPOSE_LABELS, RECEPTION_RESPONSE_LABELS, RECEPTION_SOURCE_LABELS, VOICE_CHOICES,
+  type ReceptionCheckinView, type ReceptionDevice, type ReceptionPurpose, type ReceptionResponseKind, type ReceptionSettings, type ReceptionVisitView,
 } from '@m2office/shared';
 import { api, describeError } from './api.js';
 import { PAGE_SIZE, Pager } from './Pager.js';
@@ -61,7 +61,12 @@ export function Reception({ tab, onTab, onOpenCheckin, changeKey }: {
       </div>
       {current === 'visits' && <Visits overview={overview} changeKey={changeKey} onOpenCheckin={onOpenCheckin} />}
       {current === 'records' && <Records onOpen={onOpenCheckin} changeKey={changeKey} />}
-      {current === 'settings' && overview.settings && <Settings overview={overview} onSaved={load} />}
+      {current === 'settings' && overview.settings && (
+        <>
+          <Devices />
+          <Settings overview={overview} onSaved={load} />
+        </>
+      )}
     </div>
   );
 }
@@ -330,10 +335,15 @@ function Settings({ overview, onSaved }: { overview: Overview; onSaved: () => vo
   const [fallback, setFallback] = useState<string[]>(s.fallbackUserIds);
   const [guidance, setGuidance] = useState(s.guidance);
   const [days, setDays] = useState(String(s.retentionDays));
+  const [voice, setVoice] = useState(s.voice);
+  const [style, setStyle] = useState(s.speakingStyle);
+  const [limit, setLimit] = useState(String(s.dailyVoiceLimit));
   const [note, setNote] = useState<Note>(null);
   const save = async () => {
     try {
-      await api.reception.saveSettings({ fallbackUserIds: fallback, guidance, retentionDays: Number(days) });
+      await api.reception.saveSettings({
+        fallbackUserIds: fallback, guidance, retentionDays: Number(days), voice, speakingStyle: style, dailyVoiceLimit: Number(limit),
+      });
       setNote({ kind: 'ok', text: '保存しました。' });
       onSaved();
     } catch (e) { setNote({ kind: 'error', text: describeError(e, '保存できませんでした') }); }
@@ -348,9 +358,92 @@ function Settings({ overview, onSaved }: { overview: Overview; onSaved: () => vo
       <label>お待ちいただく場所<input value={guidance.waiting} maxLength={RECEPTION_LIMITS.guidanceChars} placeholder="1 階のロビー" onChange={(e) => setGuidance({ ...guidance, waiting: e.target.value })} /></label>
       <label>会議室への道順<textarea rows={2} value={guidance.directions} maxLength={RECEPTION_LIMITS.guidanceChars} onChange={(e) => setGuidance({ ...guidance, directions: e.target.value })} /></label>
       <label>担当が応じないとき<textarea rows={2} value={guidance.fallback} maxLength={RECEPTION_LIMITS.guidanceChars} onChange={(e) => setGuidance({ ...guidance, fallback: e.target.value })} /></label>
+      <label>受付係の声
+        <select value={voice} onChange={(e) => setVoice(e.target.value)}>
+          <option value="">既定</option>
+          {VOICE_CHOICES.map((v) => <option key={v.name} value={v.name}>{v.name}（{v.note}）</option>)}
+        </select>
+      </label>
+      <label>話し方<input value={style} maxLength={RECEPTION_LIMITS.styleChars} placeholder="明るく、ゆっくり" onChange={(e) => setStyle(e.target.value)} /></label>
+      <label>声で受ける回数（1 日）<input type="number" min={0} max={RECEPTION_LIMITS.dailyVoiceMax} value={limit} onChange={(e) => setLimit(e.target.value)} /></label>
       <label>記録を残す日数<input type="number" min={RECEPTION_LIMITS.retentionMinDays} max={RECEPTION_LIMITS.retentionMaxDays} value={days} onChange={(e) => setDays(e.target.value)} /></label>
       <NoteText note={note} />
       <div className="row"><button className="btn" onClick={() => void save()}>保存</button></div>
+    </div>
+  );
+}
+
+/** 受付の端末（登録・名前・削除・接続中か。第56.4節）。登録の QR から開いたときは番号を入れておく。 */
+function Devices() {
+  const [list, setList] = useState<ReceptionDevice[] | null>(null);
+  const [code, setCode] = useState(() => new URLSearchParams(location.search).get('pair')?.replace(/\D/g, '').slice(0, 6) ?? '');
+  const [name, setName] = useState('');
+  const [editing, setEditing] = useState<{ id: string; name: string } | null>(null);
+  const [note, setNote] = useState<Note>(null);
+  const load = useCallback(() => {
+    api.reception.devices().then((r) => setList(r.devices)).catch((e) => setNote({ kind: 'error', text: describeError(e, '読めませんでした') }));
+  }, []);
+  useEffect(() => {
+    load();
+    const t = window.setInterval(load, 30_000);
+    return () => clearInterval(t);
+  }, [load]);
+  const add = async () => {
+    try {
+      const r = await api.reception.addDevice(code, name);
+      setNote({ kind: 'ok', text: `「${r.device.name}」を登録しました。` });
+      setCode(''); setName('');
+      load();
+    } catch (e) { setNote({ kind: 'error', text: describeError(e, '登録できませんでした') }); }
+  };
+  const rename = async () => {
+    if (!editing) return;
+    try {
+      await api.reception.renameDevice(editing.id, editing.name);
+      setEditing(null);
+      load();
+    } catch (e) { setNote({ kind: 'error', text: describeError(e, '名前を変えられませんでした') }); }
+  };
+  const remove = async (d: ReceptionDevice) => {
+    if (!window.confirm(`受付の端末「${d.name}」を削除しますか。`)) return;
+    try {
+      await api.reception.removeDevice(d.id);
+      load();
+    } catch (e) { setNote({ kind: 'error', text: describeError(e, '削除できませんでした') }); }
+  };
+  return (
+    <div className="card rcp-form rcp-devices">
+      <h3>受付の端末</h3>
+      {list && list.length > 0 && (
+        <ul className="rcp-device-list">
+          {list.map((d) => (
+            <li key={d.id} className="row wrap">
+              {editing?.id === d.id ? (
+                <>
+                  <input value={editing.name} maxLength={RECEPTION_LIMITS.deviceNameChars} aria-label="端末の名前" onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
+                  <button className="btn" onClick={() => void rename()}>保存</button>
+                  <button className="btn ghost" onClick={() => setEditing(null)}>キャンセル</button>
+                </>
+              ) : (
+                <>
+                  <span className="grow">{d.name}</span>
+                  <span className={`badge ${d.online ? 'ok' : 'warn'}`}>{d.online ? '接続中' : '未接続'}</span>
+                  <button className="btn ghost" onClick={() => setEditing({ id: d.id, name: d.name })}>名前を変える</button>
+                  <button className="btn danger" onClick={() => void remove(d)}>削除</button>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {list && list.length < RECEPTION_LIMITS.deviceMax && (
+        <div className="row wrap rcp-bar">
+          <input value={code} inputMode="numeric" maxLength={6} placeholder="端末の番号（6 桁）" aria-label="端末の番号" onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} />
+          <input value={name} maxLength={RECEPTION_LIMITS.deviceNameChars} placeholder="1 階の入口" aria-label="端末の名前" onChange={(e) => setName(e.target.value)} />
+          <button className="btn" disabled={code.length !== 6} onClick={() => void add()}>登録</button>
+        </div>
+      )}
+      <NoteText note={note} />
     </div>
   );
 }
@@ -406,6 +499,12 @@ export function ReceptionReply({ id }: { id: string }) {
         ))}
       </div>
       <NoteText note={note} />
+      {c.transcript && c.transcript.length > 0 && (
+        <details className="rcp-transcript">
+          <summary>受付の会話</summary>
+          {c.transcript.map((l, k) => <p key={k} className={`is-${l.who}`}><span className="muted">{l.who === 'visitor' ? '来訪者' : '受付係'}</span> {l.text}</p>)}
+        </details>
+      )}
     </div>
   );
 }

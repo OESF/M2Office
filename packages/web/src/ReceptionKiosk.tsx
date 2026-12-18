@@ -1,0 +1,422 @@
+/**
+ * @file 受付の端末の画面（`/reception/kiosk`。仕様書 第56.4節・第56.6節・第56.7節）。会社の入口のタブレットかパソコンで開いたままにする。ログインを使わない。
+ *
+ * - 登録の前は 6 桁の番号と QR を出し、受付の担当がスマホで読むか番号を入れて登録する（サイネージと同じ）。登録の後は端末の鍵で名乗る
+ * - 待つ間は会社の名前を出す。カメラで人の気配に気づくか、言葉のボタンが押されたら、声の受付を始める。QR が見えたら、そのまま知らせる
+ * - **カメラの映像は端末の中だけで使う。** 画像を送らず、残さず、顔で人を見分けない（第56.12節）
+ * - 受付係の言葉と聞き取った言葉は、大きな字で出す（字幕）。「担当者を呼ぶ」は、声で話せない人のため
+ * - サーバーにつながらないときは、会社が登録した「止まったときの案内」を出す
+ * 説明文は常に出さない（原則 u11）。カメラとマイクの掲示だけは、待つ間に小さく出す（第56.12節）。
+ */
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { ReceptionKioskState } from '@m2office/shared';
+import { WORKLET, toPcm16 } from './voice.js';
+
+const devTenant = new URLSearchParams(location.search).get('tenant');
+const KEY = 'm2o.receptionKiosk.key';
+const STATE_KEY = 'm2o.receptionKiosk.state';
+/** 送りと受けの標本化周波数（サーバーと合わせる）。 */
+const INPUT_HZ = 16_000;
+const OUTPUT_HZ = 24_000;
+/** 声の受付を終えてから、次の気配で始めるまでの間（ミリ秒）。立ったままの人に、続けて話しかけない */
+const COOLDOWN_MS = 20_000;
+/** 返事や結果を画面に出したままにする時間（ミリ秒）。 */
+const RESULT_MS = 45_000;
+const LANGUAGES = [['ja', '日本語'], ['en', 'English'], ['zh', '中文'], ['ko', '한국어']] as const;
+
+/** 端末の API を呼ぶ（ログインの Cookie を送らない）。 */
+async function kioskFetch(path: string, init: RequestInit = {}, key: string | null = null): Promise<Response> {
+  return fetch(`/v1/reception-kiosk${path}`, {
+    ...init,
+    credentials: 'omit',
+    headers: {
+      ...(init.body ? { 'content-type': 'application/json' } : {}),
+      ...(devTenant ? { 'x-tenant': devTenant } : {}),
+      ...(key ? { authorization: `Bearer ${key}` } : {}),
+    },
+  });
+}
+
+/** 登録の合言葉（端末だけが知る乱数）。 */
+function newSecret(): string {
+  const b = new Uint8Array(24);
+  crypto.getRandomValues(b);
+  return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+const readKey = (): string | null => { try { return localStorage.getItem(KEY); } catch { return null; } };
+const saveKey = (k: string | null) => { try { if (k) localStorage.setItem(KEY, k); else localStorage.removeItem(KEY); } catch { /* 覚えられなくても動く */ } };
+/** 止まったときの案内を出すため、最後に読めた設定を覚えておく。 */
+const readState = (): ReceptionKioskState | null => { try { return JSON.parse(localStorage.getItem(STATE_KEY) ?? 'null') as ReceptionKioskState | null; } catch { return null; } };
+const saveState = (s: ReceptionKioskState) => { try { localStorage.setItem(STATE_KEY, JSON.stringify(s)); } catch { /* 覚えられなくても動く */ } };
+
+/** 登録を待つ（番号と QR を出し、登録されたら鍵を受け取る）。 */
+function Pairing({ onKey }: { onKey: (key: string) => void }) {
+  const [code, setCode] = useState<string | null>(null);
+  const [qr, setQr] = useState<string | null>(null);
+  const [off, setOff] = useState(false);
+  const [round, setRound] = useState(0);
+  useEffect(() => {
+    let stop = false;
+    let timer: number | undefined;
+    let url: string | null = null;
+    const secret = newSecret();
+    const retry = (ms: number) => { if (!stop) timer = window.setTimeout(() => setRound((r) => r + 1), ms); };
+    void (async () => {
+      try {
+        const r = await kioskFetch('/pairings', { method: 'POST', body: JSON.stringify({ secret }) });
+        if (r.status === 404) { setOff(true); retry(5 * 60_000); return; }
+        if (!r.ok) { retry(30_000); return; }
+        const got = (await r.json()) as { code: string };
+        if (stop) return;
+        setOff(false);
+        setCode(got.code);
+        const svg = await kioskFetch(`/pairings/qr.svg?code=${got.code}`);
+        if (svg.ok && !stop) { url = URL.createObjectURL(await svg.blob()); setQr(url); }
+        const poll = async () => {
+          if (stop) return;
+          try {
+            const p = await kioskFetch('/pairings/poll', { method: 'POST', body: JSON.stringify({ secret }) });
+            const b = (await p.json()) as { status: string; key?: string };
+            if (b.status === 'registered' && b.key) { onKey(b.key); return; }
+            if (b.status === 'expired') { setRound((x) => x + 1); return; }
+          } catch { /* つながらない間は尋ね続ける */ }
+          timer = window.setTimeout(() => void poll(), 4000);
+        };
+        timer = window.setTimeout(() => void poll(), 4000);
+      } catch {
+        retry(10_000);
+      }
+    })();
+    return () => { stop = true; if (timer) clearTimeout(timer); if (url) URL.revokeObjectURL(url); };
+  }, [round, onKey]);
+  if (off) return <div className="rk"><p className="rk-sub">受付を使っていません</p></div>;
+  return (
+    <div className="rk">
+      <p className="rk-sub">受付の端末の登録の番号</p>
+      <div className="rk-code">{code ? `${code.slice(0, 3)} ${code.slice(3)}` : '…'}</div>
+      {qr && <img className="rk-qr" src={qr} alt="登録の QR" />}
+    </div>
+  );
+}
+
+/** 画面に出す受付の様子。 */
+type Phase =
+  | { kind: 'idle' }
+  | { kind: 'talking' }
+  | { kind: 'result'; text: string };
+
+/** 声の受付の 1 回分。 */
+interface Talk {
+  ws: WebSocket;
+  stop(): void;
+}
+
+/**
+ * 受付の端末の画面（`/reception/kiosk`）。
+ */
+export function ReceptionKiosk() {
+  const [key, setKey] = useState<string | null>(readKey);
+  const [state, setState] = useState<ReceptionKioskState | null>(readState);
+  const [online, setOnline] = useState(true);
+  const [started, setStarted] = useState(false);
+  const [startError, setStartError] = useState<string | null>(null);
+  const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
+  const [heard, setHeard] = useState('');
+  const [reply, setReply] = useState('');
+  const [voiceOff, setVoiceOff] = useState<string | null>(null);
+  const onKey = useCallback((k: string) => { saveKey(k); setKey(k); }, []);
+
+  const video = useRef<HTMLVideoElement>(null);
+  const media = useRef<MediaStream | null>(null);
+  const talk = useRef<Talk | null>(null);
+  const busy = useRef(false);
+  const coolUntil = useRef(0);
+  const output = useRef<AudioContext | null>(null);
+  const playing = useRef<{ at: number; sources: AudioBufferSourceNode[] }>({ at: 0, sources: [] });
+  const resultTimer = useRef<number | undefined>(undefined);
+  const checkinPoll = useRef<number | undefined>(undefined);
+  const lastQr = useRef<{ text: string; at: number }>({ text: '', at: 0 });
+
+  // 設定と生きている知らせ（1 分ごと）。つながらなければ、止まったときの案内を出す
+  useEffect(() => {
+    if (!key) return;
+    let stop = false;
+    const tick = async () => {
+      try {
+        const s = await kioskFetch('/state', {}, key);
+        if (s.status === 401) { saveKey(null); setKey(null); return; }
+        if (s.status === 404) { setOnline(false); return; }
+        if (s.ok && !stop) {
+          const next = (await s.json()) as ReceptionKioskState;
+          setState(next);
+          saveState(next);
+          setVoiceOff(next.voice.available ? null : next.voice.reason);
+        }
+        const h = await kioskFetch('/heartbeat', { method: 'POST' }, key);
+        if (!stop) setOnline(h.ok);
+      } catch {
+        if (!stop) setOnline(false);
+      }
+    };
+    void tick();
+    const timer = window.setInterval(() => void tick(), 60_000);
+    return () => { stop = true; clearInterval(timer); };
+  }, [key]);
+
+  // 画面を消さない（端末が許せば）
+  useEffect(() => {
+    if (!started) return;
+    let lock: { release(): Promise<void> } | null = null;
+    const ask = async () => {
+      try { lock = await (navigator as Navigator & { wakeLock?: { request(t: 'screen'): Promise<{ release(): Promise<void> }> } }).wakeLock?.request('screen') ?? null; } catch { /* 許されなくても動く */ }
+    };
+    void ask();
+    const again = () => { if (document.visibilityState === 'visible') void ask(); };
+    document.addEventListener('visibilitychange', again);
+    return () => { document.removeEventListener('visibilitychange', again); void lock?.release().catch(() => undefined); };
+  }, [started]);
+
+  /** 結果を出し、しばらくしたら待つ画面に戻る。 */
+  const showResult = useCallback((text: string) => {
+    setPhase({ kind: 'result', text });
+    clearTimeout(resultTimer.current);
+    resultTimer.current = window.setTimeout(() => { setPhase({ kind: 'idle' }); setHeard(''); setReply(''); }, RESULT_MS);
+  }, []);
+
+  /** 声で話さないときに、担当者の返事を見に行く。 */
+  const watchCheckin = useCallback((id: string, host: string) => {
+    clearInterval(checkinPoll.current);
+    const started = Date.now();
+    checkinPoll.current = window.setInterval(() => {
+      if (Date.now() - started > 10 * 60_000) { clearInterval(checkinPoll.current); return; }
+      void kioskFetch(`/checkins/${encodeURIComponent(id)}`, {}, key).then(async (r) => {
+        if (!r.ok) return;
+        const { checkin } = (await r.json()) as { checkin: { message: string; outcome: string } };
+        if (checkin.message) { clearInterval(checkinPoll.current); showResult(checkin.message); }
+        else if (checkin.outcome === 'noResponse') { clearInterval(checkinPoll.current); showResult('担当の者が参ります。おかけになってお待ちください'); }
+      }).catch(() => undefined);
+    }, 3000);
+    showResult(`${host || '担当の者'}にお知らせしました。少々お待ちください`);
+  }, [key, showResult]);
+
+  /** 鳴らしている受付係の声を止める（お客様が話し始めたとき）。 */
+  const hush = useCallback(() => {
+    for (const s of playing.current.sources) { try { s.stop(); } catch { /* 鳴り終わっている */ } }
+    playing.current = { at: 0, sources: [] };
+  }, []);
+
+  /** 声の受付を始める。 */
+  const startTalk = useCallback((opts: { language?: string; checkinId?: string } = {}) => {
+    if (!key || busy.current || !media.current) return;
+    busy.current = true;
+    clearTimeout(resultTimer.current);
+    clearInterval(checkinPoll.current);
+    setHeard('');
+    setReply('');
+    setPhase({ kind: 'talking' });
+    const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/v1/reception-kiosk/voice`);
+    ws.binaryType = 'arraybuffer';
+    const input = new AudioContext({ sampleRate: INPUT_HZ });
+    output.current ??= new AudioContext({ sampleRate: OUTPUT_HZ });
+    void output.current.resume();
+    let checkinId = opts.checkinId ?? null;
+    let lastMessage = '';
+    let ended = false;
+    const stop = () => {
+      if (ended) return;
+      ended = true;
+      try { ws.close(); } catch { /* すでに閉じている */ }
+      void input.close();
+      talk.current = null;
+      busy.current = false;
+      coolUntil.current = Date.now() + COOLDOWN_MS;
+      if (lastMessage) showResult(lastMessage);
+      else if (checkinId) showResult('担当の者が参ります。おかけになってお待ちください');
+      else { setPhase({ kind: 'idle' }); setHeard(''); setReply(''); }
+    };
+    ws.addEventListener('open', async () => {
+      ws.send(JSON.stringify({ type: 'auth', key, checkinId: opts.checkinId, language: opts.language }));
+      await input.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' })));
+      const node = new AudioWorkletNode(input, 'm2o-mic', { processorOptions: { frames: INPUT_HZ / 10 } });
+      node.port.onmessage = (ev: MessageEvent<Float32Array>) => { if (ws.readyState === WebSocket.OPEN) ws.send(toPcm16(ev.data)); };
+      input.createMediaStreamSource(new MediaStream(media.current!.getAudioTracks())).connect(node);
+      const silent = input.createGain();
+      silent.gain.value = 0;
+      node.connect(silent).connect(input.destination);
+    });
+    ws.addEventListener('message', (ev) => {
+      if (ev.data instanceof ArrayBuffer) {
+        const out = output.current!;
+        const view = new DataView(ev.data);
+        const samples = new Float32Array(new ArrayBuffer(Math.floor(ev.data.byteLength / 2) * 4));
+        for (let i = 0; i < samples.length; i++) samples[i] = view.getInt16(i * 2, true) / 0x8000;
+        const buffer = out.createBuffer(1, samples.length, OUTPUT_HZ);
+        buffer.copyToChannel(samples, 0);
+        const source = out.createBufferSource();
+        source.buffer = buffer;
+        source.connect(out.destination);
+        const p = playing.current;
+        p.at = Math.max(p.at, out.currentTime);
+        source.start(p.at);
+        p.at += buffer.duration;
+        p.sources.push(source);
+        source.onended = () => { p.sources = p.sources.filter((s) => s !== source); };
+        return;
+      }
+      try {
+        const m = JSON.parse(String(ev.data)) as { type: string; text?: string; id?: string; message?: string; code?: string };
+        if (m.type === 'heard' && m.text) { const t = m.text; setHeard((h) => (h.length > 200 ? '' : h) + t); }
+        if (m.type === 'reply' && m.text) { const t = m.text; setHeard(''); setReply((r) => (r.length > 300 ? '' : r) + t); }
+        if (m.type === 'turn-end') setReply((r) => r);
+        if (m.type === 'interrupted') { hush(); setReply(''); }
+        if (m.type === 'checkin' && m.id) checkinId = m.id;
+        if (m.type === 'response' && m.message) lastMessage = m.message;
+        if (m.type === 'error') {
+          if (m.code === 'limit' || m.code === 'ai') setVoiceOff(m.message ?? '声の受付を使えません');
+          stop();
+        }
+      } catch { /* 読めない知らせは無視する */ }
+    });
+    ws.addEventListener('close', () => {
+      // 最後の声を鳴らし終えてから戻す
+      const left = output.current ? Math.max(0, playing.current.at - output.current.currentTime) : 0;
+      window.setTimeout(stop, Math.min(8000, left * 1000));
+    });
+    ws.addEventListener('error', () => stop());
+    talk.current = { ws, stop };
+  }, [key, hush, showResult]);
+
+  /** QR を読んだ。 */
+  const onQr = useCallback(async (text: string) => {
+    const now = Date.now();
+    if (busy.current || (lastQr.current.text === text && now - lastQr.current.at < 30_000)) return;
+    lastQr.current = { text, at: now };
+    busy.current = true;
+    try {
+      const r = await kioskFetch('/pass', { method: 'POST', body: JSON.stringify({ text }) }, key);
+      const b = (await r.json().catch(() => ({}))) as { checkin?: { id: string; host: string }; error?: string };
+      busy.current = false;
+      if (!r.ok || !b.checkin) { showResult(r.status === 429 ? 'お手数ですが「担当者を呼ぶ」を押してください' : 'この QR は使えませんでした'); return; }
+      if (!voiceOff) startTalk({ checkinId: b.checkin.id });
+      else watchCheckin(b.checkin.id, b.checkin.host);
+    } catch {
+      busy.current = false;
+      setOnline(false);
+    }
+  }, [key, voiceOff, startTalk, watchCheckin, showResult]);
+
+  /** タッチの「担当者を呼ぶ」。 */
+  const call = useCallback(async () => {
+    talk.current?.stop();
+    try {
+      const r = await kioskFetch('/call', { method: 'POST' }, key);
+      const b = (await r.json().catch(() => ({}))) as { checkin?: { id: string; host: string } };
+      if (r.ok && b.checkin) watchCheckin(b.checkin.id, '担当の者');
+      else showResult(state?.fallback || 'しばらくお待ちください');
+    } catch {
+      setOnline(false);
+    }
+  }, [key, state, watchCheckin, showResult]);
+
+  // カメラとマイクを開く（最初の 1 回だけ、置いた人がボタンを押す。ブラウザが操作なしに音を鳴らさせないため）
+  const start = useCallback(async () => {
+    setStartError(null);
+    if (!navigator.mediaDevices?.getUserMedia) { setStartError('このブラウザではカメラとマイクを使えません（https で開いてください）'); return; }
+    try {
+      media.current = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+    } catch (err) {
+      setStartError(`カメラとマイクを使えませんでした（${err instanceof Error ? err.name : '理由不明'}）`);
+      return;
+    }
+    output.current = new AudioContext({ sampleRate: OUTPUT_HZ });
+    setStarted(true);
+  }, []);
+
+  // 人の気配（前の画と今の画の違い）と QR を、端末の中だけで見る
+  useEffect(() => {
+    if (!started || !video.current || !media.current) return;
+    const v = video.current;
+    v.srcObject = media.current;
+    void v.play().catch(() => undefined);
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 48;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+    let prev: Uint8ClampedArray | null = null;
+    let hits = 0;
+    const timer = window.setInterval(() => {
+      if (v.readyState < 2) return;
+      ctx.drawImage(v, 0, 0, 64, 48);
+      const cur = ctx.getImageData(0, 0, 64, 48).data;
+      if (prev) {
+        let diff = 0;
+        for (let i = 0; i < cur.length; i += 4) diff += Math.abs(cur[i]! + cur[i + 1]! + cur[i + 2]! - prev[i]! - prev[i + 1]! - prev[i + 2]!) / 3;
+        const moving = diff / (64 * 48) > 10;
+        hits = moving ? hits + 1 : 0;
+        if (hits >= 2 && !busy.current && Date.now() > coolUntil.current && !voiceOff) startTalk();
+        if (moving && talk.current) coolUntil.current = Date.now() + COOLDOWN_MS;
+      }
+      prev = cur;
+    }, 400);
+    let controls: { stop(): void } | null = null;
+    let stopped = false;
+    void (async () => {
+      const [{ BrowserQRCodeReader }] = await Promise.all([import('@zxing/browser')]);
+      if (stopped) return;
+      const reader = new BrowserQRCodeReader(undefined, { delayBetweenScanAttempts: 300 });
+      controls = await reader.decodeFromVideoElement(v, (result) => { if (result) void onQr(result.getText()); });
+      if (stopped) controls.stop();
+    })().catch(() => undefined);
+    return () => { stopped = true; clearInterval(timer); controls?.stop(); };
+  }, [started, voiceOff, startTalk, onQr]);
+
+  if (!key) return <Pairing onKey={onKey} />;
+  if (!online) {
+    return (
+      <div className="rk is-stopped">
+        <div className="rk-company">{state?.companyName ?? ''}</div>
+        <p className="rk-caption">{state?.fallback || 'お手数ですが、近くの者にお声がけください'}</p>
+      </div>
+    );
+  }
+  if (!started) {
+    return (
+      <div className="rk">
+        <div className="rk-company">{state?.companyName ?? '…'}</div>
+        <p className="rk-sub">{state?.deviceName}</p>
+        <button className="rk-big" onClick={() => void start()}>受付を始める</button>
+        {startError && <p className="rk-error" role="alert">{startError}</p>}
+      </div>
+    );
+  }
+  return (
+    <div className={`rk is-${phase.kind}`}>
+      <video ref={video} className="rk-camera" muted playsInline aria-hidden="true" />
+      <div className="rk-company">{state?.companyName}</div>
+      {phase.kind === 'idle' && (
+        <>
+          <p className="rk-sub">AI の受付</p>
+          {voiceOff ? <p className="rk-caption">QR をカメラに向けるか、「担当者を呼ぶ」を押してください</p> : (
+            <div className="rk-langs">
+              {LANGUAGES.map(([code, label]) => <button key={code} className="rk-lang" onClick={() => startTalk({ language: code })}>{label}</button>)}
+            </div>
+          )}
+        </>
+      )}
+      {phase.kind === 'talking' && (
+        <div className="rk-captions" aria-live="polite">
+          {reply && <p className="rk-caption is-reply">{reply}</p>}
+          {heard && <p className="rk-caption is-heard">{heard}</p>}
+        </div>
+      )}
+      {phase.kind === 'result' && <p className="rk-caption is-reply" role="status">{phase.text}</p>}
+      <button className="rk-call" onClick={() => void call()}>担当者を呼ぶ</button>
+      {phase.kind === 'idle' && <p className="rk-notice">カメラとマイクを使い、AI が受付をします。来訪の記録を残します</p>}
+    </div>
+  );
+}

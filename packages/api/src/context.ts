@@ -25,7 +25,7 @@ import {
   PostgresDemoStore, demoSubdomain, isDemoTenantId, seedDemoCompany, BUILTIN_EXTENSIONS, type DemoStore,
   type FileStore, type TenantExtensions, type HelpArticle, type ManualMeta, type LlmProvider, type Logger, type Repository, type WorkspaceConnector, aiUsageMeterFromEnv, setEnqueueAiGuard, appPath,
   siteHandOff, userSites, outputSiteOf, siteChildFinished,
-  ReceptionService, PostgresReceptionStore, receptionCardOf, receptionPlacesOf,
+  ReceptionService, PostgresReceptionStore, receptionCardOf, receptionPlacesOf, ReceptionDevices, PostgresDeviceStore, ReceptionKiosk,
 } from '@m2office/core';
 import {
   ReportExportService, PostgresReportExportStore, exportSources, exportCatalog, plainTableContent, exportRows, serviceReport, monthRange,
@@ -294,6 +294,8 @@ export interface AppDeps {
    * 代わりの人への知らせ・カレンダーの予定から作る候補・古い記録の片付けはワーカーが行う。
    */
   reception: ReceptionService;
+  /** 受付の端末（登録・鍵・生きている知らせ。第56.4節）と、端末からの受付（QR・番号・タッチの呼び出し・声の受付係の道具。第56.7節）。 */
+  receptionKiosk: { devices: ReceptionDevices; kiosk: ReceptionKiosk };
   /** 会議室・社用車・備品の予約（内蔵の拡張。仕様書 第37章）。予約した人の Google カレンダーにも予定を入れる。 */
   reservations: {
     service: ReservationService;
@@ -895,12 +897,17 @@ export function buildDeps(): AppDeps {
     access: reservationsAccess(repo),
   };
   // AI の受付（内蔵の拡張。仕様書 第56章）。QR の印と受付の番号は暗号にして持つ（第56.6節）
+  const receptionStore = new PostgresReceptionStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office');
   const reception = new ReceptionService({
-    store: new PostgresReceptionStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
+    store: receptionStore,
     repo, box, calendar: connector.calendar, cardOf: receptionCardOf(contactStore, cardsAccess(repo)),
     placesOf: receptionPlacesOf(repo, reservationStore),
     originOf: async (tenantId) => tenantAppUrl((await repo.findTenantById(tenantId))?.subdomain ?? ''), logger: log,
   });
+  const receptionDevices = new ReceptionDevices({
+    store: new PostgresDeviceStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'), repo, reception,
+  });
+  const receptionKiosk = { devices: receptionDevices, kiosk: new ReceptionKiosk({ reception, devices: receptionDevices, store: receptionStore, repo }) };
   // 補助金・助成金の案内（内蔵の拡張。仕様書 第39章）。国は jGrants の公開の API、自治体と助成金は Web の調べもの。見本の会社では外に読みに行かない
   const jgrants = new JGrantsApi();
   const mockJGrants = new MockJGrants();
@@ -1410,6 +1417,7 @@ export function buildDeps(): AppDeps {
     taxRates: () => taxSide.taxRates(),
     reservations,
     reception,
+    receptionKiosk,
     subsidies,
     decisions,
     members,

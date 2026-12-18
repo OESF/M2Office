@@ -3601,6 +3601,25 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 
 /* AI の受付（仕様書 第56.15節）。予定・記録・設定・返事の画面・来訪者が開く QR のページ */
 .rcp { display: flex; flex-direction: column; gap: calc(12px * var(--space-scale)); }
+/* 受付の端末の画面（ReceptionKiosk。第56.4節）。離れて立っても読める大きな字 */
+.rk { min-height: 100vh; box-sizing: border-box; padding: 4vmin max(16px, env(safe-area-inset-right, 0px)) 4vmin max(16px, env(safe-area-inset-left, 0px)); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4vmin; background: var(--bg); color: var(--ink); text-align: center; position: relative; overflow: hidden; }
+.rk-company { font-size: 7vmin; font-weight: 700; letter-spacing: 0.04em; }
+.rk-sub { font-size: 3.4vmin; color: var(--muted); margin: 0; }
+.rk-code { font-size: 14vmin; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: 0.08em; }
+.rk-qr { width: min(36vmin, 280px); height: min(36vmin, 280px); background: #fff; border-radius: 12px; padding: 8px; }
+.rk-big, .rk-lang, .rk-call { font: inherit; cursor: pointer; border-radius: 999px; border: 2px solid var(--accent); }
+.rk-big { font-size: 4.4vmin; padding: 2vmin 7vmin; background: var(--accent); color: var(--on-accent); }
+.rk-langs { display: flex; flex-wrap: wrap; justify-content: center; gap: 2vmin; }
+.rk-lang { font-size: 3.6vmin; padding: 1.6vmin 5vmin; background: var(--panel); color: var(--ink); }
+.rk-call { position: absolute; right: max(3vmin, env(safe-area-inset-right, 0px)); bottom: max(3vmin, env(safe-area-inset-bottom, 0px)); font-size: 3vmin; padding: 1.4vmin 4vmin; background: var(--panel); color: var(--accent); }
+.rk-captions { display: flex; flex-direction: column; gap: 3vmin; max-width: 88vw; }
+.rk-caption { font-size: 5.2vmin; line-height: 1.5; margin: 0; max-width: 88vw; text-wrap: balance; }
+.rk-caption.is-heard { color: var(--muted); font-size: 4.2vmin; }
+.rk-notice { position: absolute; left: 0; right: 0; bottom: max(2vmin, env(safe-area-inset-bottom, 0px)); font-size: 2.2vmin; color: var(--muted); margin: 0; padding-inline: 20vmin; }
+.rk-error { font-size: 3vmin; color: var(--danger); }
+/* カメラの映像は出さない（端末の中で人の気配と QR を見るだけ） */
+.rk-camera { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.rk.is-stopped .rk-caption { font-size: 4.6vmin; }
 .rcp-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 2px solid var(--line); }
 .rcp-tabs button { white-space: nowrap; border: 1px solid var(--line); border-bottom: none; background: var(--subtle-bg); color: var(--muted); border-radius: 8px 8px 0 0; padding: calc(6px * var(--space-scale)) calc(16px * var(--space-scale)); cursor: pointer; margin-bottom: -2px; }
 .rcp-tabs button.on { background: var(--panel); color: var(--accent); font-weight: 600; border-color: var(--accent); border-bottom: 2px solid var(--panel); }
@@ -3645,3 +3664,9 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
   .rcp-visit { grid-template-columns: 3.8em minmax(0, 1fr); grid-template-areas: "time main" "state state" "actions actions" "qr qr"; }
   .rcp-state { text-align: left; }
 }
+.rcp-devices h3 { margin: 0; font-size: 1rem; }
+.rcp-device-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: calc(6px * var(--space-scale)); }
+.rcp-device-list li { align-items: center; gap: calc(6px * var(--space-scale)); }
+.rcp-device-list .grow { flex: 1; min-width: 0; }
+.rcp-transcript p { margin: 4px 0; }
+.rcp-transcript .muted { margin-right: 6px; }

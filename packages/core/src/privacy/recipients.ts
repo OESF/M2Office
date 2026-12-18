@@ -30,6 +30,8 @@ export interface DataRecipientFacts {
   maps?: { used: boolean; geocoder: boolean };
   /** サイトのチャット（第51章）が稼働中か。省けば動いていない。 */
   siteChat?: boolean;
+  /** AI の受付（第56章）で声の受付を使うか（受付を入れていて、1 日の回数が 0 でない）。省けば使っていない。 */
+  receptionVoice?: boolean;
 }
 
 const UNSET = '（運営が設定していません）';
@@ -69,6 +71,14 @@ export function buildDataRecipients(f: DataRecipientFacts): DataRecipient[] {
         ? '扱いは自社と Google の契約による'
         : 'M2Office は学習に使わせない（第11.9.3節）'}`,
       location: '国外を含む（Google の設備）', contract: f.ai.geminiSource === 'tenant' ? 'company' : 'operator', active: cloudAi && f.extensions.inquiries && !!f.siteChat,
+    },
+    {
+      // 声の受付の推論（第56.12節）。ログインの無い来訪者の声を渡すので、秘書の推論とは分けて出す
+      id: 'reception', name: 'Google（Gemini API）', purpose: '受付（会社の入口の端末で、来訪のお客様を声で迎える）',
+      data: `来訪者の声と、受付に要る手がかり（社内の人の名前と読み・今日の来訪の予定の会社と名前・会社が登録した案内）。カメラの映像は渡さない。${f.ai.geminiSource === 'tenant'
+        ? '扱いは自社と Google の契約による'
+        : 'M2Office は学習に使わせない（第11.9.3節）'}`,
+      location: '国外を含む（Google の設備）', contract: f.ai.geminiSource === 'tenant' ? 'company' : 'operator', active: cloudAi && !!f.receptionVoice,
     },
     { id: 'wordpress', name: '会社の WordPress', purpose: 'コラムの公開・サイトのページの直し', data: 'コラムの本文と画像・直したページの本文', location: '会社の Web サイトの置き場', contract: 'company', active: (f.extensions.columns || f.extensions.siteUpdates) && f.credentials.has('wordpress') },
     { id: 'wordpress-org', name: 'WordPress.org', purpose: 'サイトのプラグイン・テーマ・本体に新しい版があるかを調べる', data: 'プラグインとテーマの名前（サイトの名前や URL は渡さない）', location: '国外を含む（WordPress.org の設備）', contract: 'operator', active: f.extensions.siteUpdates && f.credentials.has('wordpress') },

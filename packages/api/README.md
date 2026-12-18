@@ -46,6 +46,8 @@ Cookie は `HttpOnly`・`SameSite=Lax` で、`Domain` 属性を付けません�
 `/v1/secretary/voice` は WebSocket で、ブラウザと音声の提供者のあいだを中継します（仕様書 第10.5.5節、ADR-0018）。
 Hono の外側（Node のサーバーの `upgrade`）で受け、ログイン状態の Cookie（動作確認では開発用ヘッダー）で相手を確かめます。
 停止中の会社では開けません。送りは 16 kHz、受けは 24 kHz の PCM で、**音はどこにも書き出しません**。
+
+`/v1/reception-kiosk/voice` は受付の端末の声の受付の中継です（仕様書 第56.11節）。ログインを使わず、つないだ直後の最初の知らせ `{type:'auth', key, checkinId?, language?}` の端末の鍵で名乗ります（鍵を URL に載せない）。受付係に渡す道具は `find_visit`・`find_person`・`notify`・`end_reception` だけで、結果は最小限です。担当者の返事はサーバーが 3 秒ごとに見に行き、受付係の話し終わりに伝えさせます。1 人の受付は 3 分まで、来訪者が 30 秒話さなければ終えます（知らせて返事を待つ間は切らない）。1 日の回数（会社の設定）を超えたら開きません。聞き取った文と受付係の言葉は来訪の記録に付けて 30 日残します
 終わったときに、聞こえた文字と応答を会話ログへ 1 往復として残します。
 
 音声の相手にはツールを 2 つ渡します（仕様書 第10.5.7節）。`handle_request` は本人の依頼を**画面の入力と同じ取次**（`Secretary.respond`）に渡し、
@@ -401,7 +403,9 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `PUT /v1/library/:id/share` ／ `POST /v1/library/:id/knowledge` ／ `GET /v1/library/groups` ／ `GET /v1/library/graph` ／ `GET /v1/library/:id/graph` | 資料の社内の共有とつながり（第44.8節・第44.17節）: 共有の範囲を変える（`scope`: `self`・`group`・`company`、`groupIds`、`again`。グループは会社のドメインの人だけ。機微なものは 409 で `held`。共有した先の人数 `people` を返す）／ 会社の知識にする（持ち主だけ）／ 選べるグループ ／ つながりの画面（本人の資料の、絞り込んだ範囲の新しい順に 2,000 件まで。2 件以上に付いたタグの点〈`kind: tag`〉と、タグと資料を結ぶ線〈`hub: true`〉を含む。`q` は絞り込まず `matched` で返す）／ ローカルグラフ（その資料のまわり 2 歩先まで。本人の資料だけ）。`GET /v1/library/:id` は持ち主に関連する資料（`related`）を返す。目録（OKF）の書き出しは常に行い、入り切りの口は無い。**共有・会社の知識は持ち主だけ**。共有された人は `GET /v1/library` と `GET /v1/library/:id` で見るだけ（`mine: false`・`ownerName`） |
 | `GET /v1/library/drive-picker` ／ `POST /v1/library/from-drive` ／ `GET` ／ `PATCH` ／ `DELETE /v1/library/:id` ／ `POST /v1/library/:id/reread` ／ `POST /v1/library/:id/opened` | Google のファイル選びの材料 ／ 選んだファイルを載せる（`fileId`。動かさない）／ 1 件（入口の記録つき）／ 題名・種類・取引先・タグ（`tags`。並びか「、」で区切った文字）・日付を直す ／ 削除（M2Office が置いたファイルはごみ箱へ）／ もう一度読む ／ 「開く」で実際の資料を開いた（確かめた記録 `viewedAt`。本人の資料でなければ `recorded: false`。第44.16.1節）。**どの口も本人の資料だけ**（管理者にも見せない） |
 | `GET /v1/reception` ／ `GET` ／ `POST /v1/reception/visits` ／ `PATCH` ／ `DELETE /v1/reception/visits/:id` ／ `GET /v1/reception/visits/:id/invite` ／ `GET /v1/reception/visits/:id/qr.svg` | AI の受付（仕様書 第56章）: 本人が受付の担当か・設定・選べる社内の人／期間の来訪の予定（`from`・`to`。既定は今日。本人が相手か入れた予定、受付の担当は全員分）／予定を入れる・直す・削除する（カレンダーから作った予定は取り消しの印を付けて残す）／QR のアドレスと受付の番号／QR の画像 |
-| `POST` ／ `GET /v1/reception/checkins` ／ `GET /v1/reception/checkins/:id` ／ `POST /v1/reception/checkins/:id/respond` ／ `PUT /v1/reception/settings` | 来たことを知らせる（`visitId`、または約束の無い来訪の来訪者と `hostUserIds`。分からなければ代わりの人へ）／来訪の記録（`q`・`from`・`to`・`limit`・`offset`）／1 件（知らせを受けた人は利用範囲の外でも開ける）／返事（`kind`: coming・wait・room・proxy・decline、`minutes`・`note`）／代わりの人・案内・記録を残す日数（管理者と代わりの人） |
+| `POST` ／ `GET /v1/reception/checkins` ／ `GET /v1/reception/checkins/:id` ／ `POST /v1/reception/checkins/:id/respond` ／ `PUT /v1/reception/settings` | 来たことを知らせる（`visitId`、または約束の無い来訪の来訪者と `hostUserIds`。分からなければ代わりの人へ）／来訪の記録（`q`・`from`・`to`・`limit`・`offset`。受付の会話は載せない）／1 件（受付の会話を含む。知らせを受けた人は利用範囲の外でも開ける）／返事（`kind`: coming・wait・room・proxy・decline、`minutes`・`note`）／代わりの人・案内・記録を残す日数・受付係の声（`voice`）・話し方（`speakingStyle`）・1 日の声の受付の回数（`dailyVoiceLimit`。0〜1,000）（管理者と代わりの人） |
+| `GET` ／ `POST /v1/reception/devices` ／ `PATCH` ／ `DELETE /v1/reception/devices/:id` | 受付の端末（第56.4節。管理者と代わりの人）: 一覧（名前・接続中か）／番号（`code`）と名前（`name`）で登録（5 台まで。監査ログ `reception.device_add`）／名前を変える／削除（鍵はその場で効かなくなる。監査ログ `reception.device_remove`） |
+| `POST /v1/reception-kiosk/pairings` ／ `GET /v1/reception-kiosk/pairings/qr.svg` ／ `POST /v1/reception-kiosk/pairings/poll` ／ `GET /v1/reception-kiosk/state` ／ `POST /v1/reception-kiosk/heartbeat` ／ `POST /v1/reception-kiosk/pass` ／ `POST /v1/reception-kiosk/call` ／ `GET /v1/reception-kiosk/checkins/:id` | **ログインなし**。受付の端末（第56.4節・第56.6節・第56.7節）。会社はアドレス、端末は端末の鍵（`Authorization: Bearer`）で決まる。登録の番号（同じ接続元から 1 時間に 20 回）・登録の QR（`/reception/settings?pair=番号`）・登録されたか（鍵を 1 度だけ返す）／端末の名前・会社の名前・止まったときの案内・声の受付が使えるか／生きている知らせ／カメラが読んだ QR で受け付ける（違う QR か番号が 1 分に 10 回を超えたら 10 分止めて 429）／「担当者を呼ぶ」（代わりの人へ）／この端末の受付の返事（相手の呼び名・結果・返事の文だけ）。受付を切った会社は 404 |
 | `GET /v1/reception-invite/:token` ／ `GET /v1/reception-invite/:token/qr.svg` | 来訪者が QR のアドレス（`/r/{印}`）を開いたページの中身（ログインなし。来訪の日時・来訪者の呼び方・会社の名前だけ。効かない印は 404）と QR の画像。記録の道では印を伏せる |
 | `GET` ／ `POST /v1/print-designs` ／ `GET` ／ `PATCH` ／ `DELETE /v1/print-designs/:id` | 販促物の作成（仕様書 第41章）: 一覧（掲示の状態つき）／ 作る（`request`・`kind`・`size`・`photoFileId`。3 案）／ 1 つと版 ／ 題名・掲示の期間・置き場所 ／ 削除（作った人と管理者） |
 | `POST /v1/print-designs/:id/choose` ／ `revise` ／ `remake` ／ `removed`、`PATCH /v1/print-designs/:id/copy` | 案を選ぶ・前の版に戻す（`versionId`）／ 会話で直す（`instruction`・`photoFileId`）／ 作り直す（新しい物）／ 外した ／ 文面を直す（新しい版） |
@@ -676,7 +680,7 @@ src/routes/           エンドポイント
 src/paging.ts         一覧の口のページ（1 ページの件数と offset の読み方。増え続ける一覧は件数で切らずにページで送る。仕様書 第6.8節 原則 u14）
 src/secretary/        秘書の調べものと秘書が頼んだ業務の状態、朝のブリーフの自動の用意
 src/chat/             Chat で秘書に頼む橋渡し（bridge.ts。送った人の秘書に渡し、答えと後ろへ回した依頼の結果を Chat に返す）と、Pub/Sub から取りに行く見回り（pubsub.ts）。仕様書 第10.16.3節
-src/voice/            音声の中継（Gemini Live）、秘書の名乗りの指示、声を試す
+src/voice/            音声の中継（Gemini Live）、秘書の名乗りの指示、声を試す、受付の端末の声の受付の中継（reception-relay.ts）
 src/audit/            監査ログの見せ方（人の名前・業務の言葉・CSV。仕様書 第6.6.8.1節）
 src/debug/            デバッグモードの記録（メモリーだけ・本人の分だけ）と、秘書の振り分けの 1 行（仕様書 第20.4.1節）
 src/ops/              マスター管理画面の API（別のプロセス。仕様書 第23.8.15節）。下の「マスター管理画面の API」

@@ -69,3 +69,14 @@ test('サイトのチャットの推論: 稼働中で問い合わせの記録を
   assert.equal(byId({ ...on, extensions: base.extensions }).get('site-chat')!.active, false, '問い合わせの記録を止めていれば使っていない');
   assert.equal(byId({ ...on, deployment: 'onsite', ai: { policy: 'local-only', geminiSource: 'platform', localConfigured: true } }).get('site-chat')!.active, false, '外部の AI に渡さない決まり');
 });
+
+test('受付の推論: 声の受付を使い、外部の AI を使うときだけ使っている。来訪者の声を渡し、カメラの映像は渡さない', () => {
+  assert.equal(byId(base).get('reception')!.active, false, '使っていなければ出さない');
+  const on = { ...base, receptionVoice: true };
+  const row = byId(on).get('reception')!;
+  assert.equal(row.active, true);
+  assert.match(row.purpose, /受付/);
+  assert.match(row.data, /来訪者の声/);
+  assert.match(row.data, /カメラの映像は渡さない/);
+  assert.equal(byId({ ...on, deployment: 'onsite', ai: { policy: 'local-only', geminiSource: 'platform', localConfigured: true } }).get('reception')!.active, false, '外部の AI に渡さない決まり');
+});

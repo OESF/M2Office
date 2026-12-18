@@ -8,7 +8,7 @@
 
 import pg from 'pg';
 import { createPool } from '../repository/pool.js';
-import type { ReceptionCheckin, ReceptionOutcome, ReceptionPurpose, ReceptionResponse, ReceptionVisit, ReceptionVisitSource } from '@m2office/shared';
+import type { ReceptionCheckin, ReceptionOutcome, ReceptionPurpose, ReceptionResponse, ReceptionTranscriptLine, ReceptionVisit, ReceptionVisitSource } from '@m2office/shared';
 
 /** 置き場に持つ来訪の予定（受付の番号の代わりに、暗号にした印と番号を持つ）。 */
 export interface StoredVisit extends Omit<ReceptionVisit, 'code'> {
@@ -23,7 +23,7 @@ export type VisitPatch = Partial<Pick<StoredVisit,
 
 /** 直せる記録の項目。 */
 export type CheckinPatch = Partial<Pick<ReceptionCheckin,
-  'outcome' | 'response' | 'notifiedUserIds' | 'escalatedAt' | 'summary' | 'hostUserIds'>>;
+  'outcome' | 'response' | 'notifiedUserIds' | 'escalatedAt' | 'summary' | 'hostUserIds' | 'transcript'>>;
 
 /** 記録の探し方。 */
 export interface CheckinQuery {
@@ -63,6 +63,8 @@ export interface ReceptionStore {
   checkinsForVisits(tenantId: string, visitIds: string[]): Promise<ReceptionCheckin[]>;
   /** `before` より前の記録と予定を消す。消した数。 */
   purge(tenantId: string, before: string): Promise<number>;
+  /** `before` より前に来た記録の、聞き取った文と受付係の言葉を消す（Q-513）。消した数。 */
+  clearTranscripts(tenantId: string, before: string): Promise<number>;
 }
 
 interface VisitRow {
@@ -76,6 +78,7 @@ interface CheckinRow {
   id: string; visit_id: string | null; arrived_at: Date | string; visitor_company: string; visitor_name: string; party_size: number;
   host_user_ids: string[]; purpose: ReceptionPurpose; summary: string; via: 'kiosk' | 'staff'; outcome: ReceptionOutcome;
   response: ReceptionResponse | null; notified_user_ids: string[]; escalated_at: Date | string | null; created_by: string | null;
+  device_id: string | null; transcript: ReceptionTranscriptLine[] | null;
 }
 
 /**
@@ -102,6 +105,7 @@ function toCheckin(r: CheckinRow): ReceptionCheckin {
     id: r.id, visitId: r.visit_id, arrivedAt: iso(r.arrived_at), visitorCompany: r.visitor_company, visitorName: r.visitor_name,
     partySize: r.party_size, hostUserIds: r.host_user_ids, purpose: r.purpose, summary: r.summary, via: r.via, outcome: r.outcome,
     response: r.response, notifiedUserIds: r.notified_user_ids, escalatedAt: iso(r.escalated_at), createdBy: r.created_by,
+    deviceId: r.device_id ?? null, transcript: r.transcript ?? null,
   };
 }
 
@@ -113,7 +117,7 @@ const VISIT_COLUMNS: Record<keyof VisitPatch, string> = {
 
 /** 記録の列と値の対応（直すとき）。 */
 const CHECKIN_COLUMNS: Record<keyof CheckinPatch, string> = {
-  outcome: 'outcome', response: 'response', notifiedUserIds: 'notified_user_ids', escalatedAt: 'escalated_at', summary: 'summary', hostUserIds: 'host_user_ids',
+  outcome: 'outcome', response: 'response', notifiedUserIds: 'notified_user_ids', escalatedAt: 'escalated_at', summary: 'summary', hostUserIds: 'host_user_ids', transcript: 'transcript',
 };
 
 /** 記録の探し方を、条件の文と値にする（`$1` は会社）。 */
@@ -231,10 +235,11 @@ export class PostgresReceptionStore implements ReceptionStore {
   async createCheckin(tenantId: string, c: ReceptionCheckin): Promise<void> {
     await this.q(tenantId,
       `insert into reception_checkins (id, tenant_id, visit_id, arrived_at, visitor_company, visitor_name, party_size, host_user_ids, purpose, summary,
-         via, outcome, response, notified_user_ids, escalated_at, created_by)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+         via, outcome, response, notified_user_ids, escalated_at, created_by, device_id, transcript)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
       [c.id, tenantId, c.visitId, c.arrivedAt, c.visitorCompany, c.visitorName, c.partySize, c.hostUserIds, c.purpose, c.summary,
-        c.via, c.outcome, c.response ? JSON.stringify(c.response) : null, c.notifiedUserIds, c.escalatedAt, c.createdBy]);
+        c.via, c.outcome, c.response ? JSON.stringify(c.response) : null, c.notifiedUserIds, c.escalatedAt, c.createdBy,
+        c.deviceId, c.transcript ? JSON.stringify(c.transcript) : null]);
   }
 
   async getCheckin(tenantId: string, id: string): Promise<ReceptionCheckin | null> {
@@ -247,7 +252,7 @@ export class PostgresReceptionStore implements ReceptionStore {
     const params: unknown[] = [tenantId, id];
     for (const [k, v] of Object.entries(patch) as [keyof CheckinPatch, unknown][]) {
       if (v === undefined) continue;
-      params.push(k === 'response' && v ? JSON.stringify(v) : v);
+      params.push((k === 'response' || k === 'transcript') && v ? JSON.stringify(v) : v);
       sets.push(`${CHECKIN_COLUMNS[k]} = $${params.length}`);
     }
     if (sets.length === 0) return;
@@ -292,6 +297,12 @@ export class PostgresReceptionStore implements ReceptionStore {
     const a = await this.q<{ id: string }>(tenantId, `delete from reception_checkins where tenant_id = $1 and arrived_at < $2 returning id`, [tenantId, before]);
     const b = await this.q<{ id: string }>(tenantId, `delete from reception_visits where tenant_id = $1 and start_at < $2 returning id`, [tenantId, before]);
     return a.length + b.length;
+  }
+
+  async clearTranscripts(tenantId: string, before: string): Promise<number> {
+    const rows = await this.q<{ id: string }>(tenantId,
+      `update reception_checkins set transcript = null where tenant_id = $1 and arrived_at < $2 and transcript is not null returning id`, [tenantId, before]);
+    return rows.length;
   }
 }
 
@@ -424,6 +435,12 @@ export class MemoryReceptionStore implements ReceptionStore {
     let n = 0;
     for (const c of this.checkinsOf(tenantId)) if (c.arrivedAt < before) { this.checkins.delete(c.id); n++; }
     for (const v of this.visitsOf(tenantId)) if (v.startAt < before) { this.visits.delete(v.id); n++; }
+    return n;
+  }
+
+  async clearTranscripts(tenantId: string, before: string): Promise<number> {
+    let n = 0;
+    for (const c of this.checkinsOf(tenantId)) if (c.arrivedAt < before && c.transcript) { c.transcript = null; n++; }
     return n;
   }
 }

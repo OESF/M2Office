@@ -153,7 +153,8 @@ export function receptionRoute(deps: AppDeps) {
       offset: Math.max(0, Number(c.req.query('offset')) || 0),
     });
     if (!r) return c.json({ error: UNAVAILABLE }, 403);
-    return c.json(r);
+    // 一覧には聞き取った文を載せない（1 件の記録で見る）
+    return c.json({ ...r, checkins: r.checkins.map((x) => ({ ...x, transcript: null })) });
   });
 
   /** 1 件の記録（返事の画面）。 */
@@ -176,9 +177,45 @@ export function receptionRoute(deps: AppDeps) {
   /** 代わりの人・案内・記録を残す日数（管理者と受付の担当）。 */
   app.put('/settings', async (c) => {
     const b = await body(c);
-    const r = await service.updateSettings(who(c), { fallbackUserIds: b['fallbackUserIds'], guidance: b['guidance'], retentionDays: b['retentionDays'] });
+    const r = await service.updateSettings(who(c), {
+      fallbackUserIds: b['fallbackUserIds'], guidance: b['guidance'], retentionDays: b['retentionDays'],
+      voice: b['voice'], speakingStyle: b['speakingStyle'], dailyVoiceLimit: b['dailyVoiceLimit'],
+    });
     if ('error' in r) return c.json(r, r.error.includes('だけです') ? 403 : 400);
     return c.json(r);
+  });
+
+  // ---- 受付の端末（第56.4節。管理者と受付の担当） ----
+
+  /** 端末の一覧（名前・接続中か）。 */
+  app.get('/devices', async (c) => {
+    const list = await deps.receptionKiosk.devices.list(who(c));
+    if (!list) return c.json({ error: '端末を見られるのは、管理者と受付の担当だけです' }, 403);
+    return c.json({ devices: list });
+  });
+
+  /** 端末を登録する（本文: 端末に出た番号 `code`・名前 `name`）。 */
+  app.post('/devices', async (c) => {
+    const b = await body(c);
+    const r = await deps.receptionKiosk.devices.claim(who(c), b['code'], b['name']);
+    if ('error' in r) return c.json({ error: r.error }, r.status as 400);
+    return c.json(r, 201);
+  });
+
+  /** 端末の名前を変える。 */
+  app.patch('/devices/:id', async (c) => {
+    const id = c.req.param('id');
+    if (!ID.test(id)) return c.json({ error: '端末が見つかりません' }, 404);
+    const r = await deps.receptionKiosk.devices.rename(who(c), id, (await body(c))['name']);
+    if ('error' in r) return c.json({ error: r.error }, r.status as 400);
+    return c.json(r);
+  });
+
+  /** 端末を削除する（鍵はその場で効かなくなる）。 */
+  app.delete('/devices/:id', async (c) => {
+    const id = c.req.param('id');
+    if (!ID.test(id) || !(await deps.receptionKiosk.devices.remove(who(c), id))) return c.json({ error: '端末が見つかりません' }, 404);
+    return c.json({ ok: true });
   });
 
   return app;

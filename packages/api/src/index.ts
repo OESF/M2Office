@@ -18,6 +18,7 @@ import { buildDeps, companyView, fileStorageDir } from './context.js';
 import { authenticate, demoRestrictions, resolveTenant, type AppEnv } from './middleware/tenant.js';
 import { demoLoginRoute, demoSignupRoute, demoTermsRoute, demoView } from './demo.js';
 import { attachVoiceRelay } from './voice/relay.js';
+import { attachReceptionRelay } from './voice/reception-relay.js';
 import { onUnexpectedError, requestLogger } from './middleware/logging.js';
 import { agentsRoute } from './routes/agents.js';
 import { jobsRoute } from './routes/jobs.js';
@@ -55,6 +56,7 @@ import { memberCardRoute } from './routes/member-card.js';
 import { printDesignsRoute } from './routes/print-designs.js';
 import { libraryRoute } from './routes/library.js';
 import { receptionRoute, receptionInviteRoute } from './routes/reception.js';
+import { receptionKioskRoute } from './routes/reception-kiosk.js';
 import { webReviewRoute } from './routes/web-review.js';
 import { inventoryHooksRoute } from './routes/inventory-hooks.js';
 import { signageRoute } from './routes/signage.js';
@@ -209,8 +211,10 @@ app.route('/v1/hr-terminal', hrTerminalRoute(deps));
 app.route('/v1/member-card', memberCardRoute(deps));
 // 受付の QR のアドレスを来訪者がスマホで開いたページ（第56.6節）。ログインなし。会社はアドレスで決まり、予定は鍵つきの URL で決まる
 app.route('/v1/reception-invite', receptionInviteRoute(deps));
+// 受付の端末（第56.4節）。ログインを使わず、端末の鍵で名乗る（サイネージの再生と同じ）
+app.route('/v1/reception-kiosk', receptionKioskRoute(deps));
 app.use('/v1/*', async (c, next) =>
-  c.req.path.startsWith('/v1/auth/') || c.req.path.startsWith('/v1/signage-play/') || c.req.path.startsWith('/v1/member-card/') || c.req.path.startsWith('/v1/hr-terminal/') || c.req.path.startsWith('/v1/reception-invite/')
+  c.req.path.startsWith('/v1/auth/') || c.req.path.startsWith('/v1/signage-play/') || c.req.path.startsWith('/v1/member-card/') || c.req.path.startsWith('/v1/hr-terminal/') || c.req.path.startsWith('/v1/reception-invite/') || c.req.path.startsWith('/v1/reception-kiosk/')
     ? next() : authenticate(deps)(c, next));
 // 体験用の会社で止める操作（第23.3.2節「ゲストのロール」）
 app.use('/v1/*', demoRestrictions());
@@ -439,3 +443,5 @@ setInterval(() => void chatPubSub.sweep().catch((err) => deps.log.warn('Pub/Sub 
 
 // 音声の対話の中継（仕様書 第10.5.5節）。WebSocket は Hono の外側で受ける
 attachVoiceRelay(deps, server as unknown as HttpServer);
+// 声の受付の中継（第56.11節）。端末の鍵で名乗る
+attachReceptionRelay(deps, server as unknown as HttpServer);

@@ -27,6 +27,12 @@ export interface ReceptionSettings {
   guidance: ReceptionGuidance;
   /** 来訪の記録を残す日数（90〜1,095。既定 365。Q-513） */
   retentionDays: number;
+  /** 受付係の声（音声の会話の仕組みの声の名前。空なら既定。第56.10節） */
+  voice: string;
+  /** 話し方の一言（「明るく」「落ち着いて」など。第56.10節） */
+  speakingStyle: string;
+  /** 1 日に声で受付をする回数の上限（0〜1,000。既定 200。超えたら QR とタッチの呼び出しだけ。第56.18節） */
+  dailyVoiceLimit: number;
 }
 
 /** 受付の会社の設定の既定。 */
@@ -35,6 +41,9 @@ export const DEFAULT_RECEPTION_SETTINGS: ReceptionSettings = {
   fallbackUserIds: [],
   guidance: { waiting: '', directions: '', fallback: '' },
   retentionDays: 365,
+  voice: '',
+  speakingStyle: '',
+  dailyVoiceLimit: 200,
 };
 
 /** 受付の決まり（第56.5節・第56.6節・第56.9節・第56.18節）。 */
@@ -62,6 +71,25 @@ export const RECEPTION_LIMITS = {
   guidanceChars: 300,
   /** 1 日に入れられる予定の数（会社ごと） */
   visitsPerDay: 300,
+  /** 1 社の受付の端末の数（第56.4節） */
+  deviceMax: 5,
+  deviceNameChars: 20,
+  styleChars: 60,
+  /** 1 日に声で受付をする回数の上限の幅（第56.18節） */
+  dailyVoiceMax: 1000,
+  /** 1 人の受付の長さ（秒。第56.7節） */
+  sessionSeconds: 180,
+  /** 来訪者が話さなくなってから待つ状態に戻るまで（秒。第56.7節） */
+  idleSeconds: 30,
+  /** 聞き取った文と受付係の言葉を残す日数（Q-513） */
+  transcriptDays: 30,
+  /** 1 人の受付で残す言葉の数 */
+  transcriptLines: 200,
+  /** 端末から違う QR・番号を試せる回数（1 分に）と、超えたら止める時間（分。第56.6節） */
+  passFailuresPerMinute: 10,
+  passLockMinutes: 10,
+  /** 端末がつながらないと知らせるまで（分。第56.4節） */
+  offlineMinutes: 5,
 } as const;
 
 /** 来訪の予定の元（第56.5節）。 */
@@ -158,6 +186,37 @@ export interface ReceptionCheckin {
   /** 代わりの人にも知らせた時刻 */
   escalatedAt: string | null;
   createdBy: string | null;
+  /** 受けた受付の端末（端末から受けたとき） */
+  deviceId: string | null;
+  /** 聞き取った文と受付係の言葉（声で受けたとき。30 日で消す。Q-513） */
+  transcript: ReceptionTranscriptLine[] | null;
+}
+
+/** 受付の会話の 1 行。 */
+export interface ReceptionTranscriptLine {
+  who: 'visitor' | 'receptionist';
+  text: string;
+}
+
+/** 受付の端末（第56.4節）。 */
+export interface ReceptionDevice {
+  id: string;
+  name: string;
+  /** 最後に生きている知らせが届いた時刻 */
+  lastSeenAt: string | null;
+  /** いまつながっているか（最後の知らせから 2 分以内） */
+  online: boolean;
+  registeredAt: string;
+}
+
+/** 受付の端末が読む設定（端末の鍵で読めるのはこれだけ。第56.4節）。 */
+export interface ReceptionKioskState {
+  deviceName: string;
+  companyName: string;
+  /** 止まったときの案内（内線の番号など） */
+  fallback: string;
+  /** 声で受付ができるか。できなければ、その理由（QR とタッチの呼び出しだけで受ける） */
+  voice: { available: true } | { available: false; reason: string };
 }
 
 /** 画面に出す来訪の予定（相手の名前と、来たかを添える）。 */

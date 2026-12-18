@@ -356,12 +356,12 @@ const dbReady = await (async () => {
     await c.connect();
     await c.query(`select set_config('app.tenant_id', 't-alpha', false)`);
     await c.query('select visitor_email from reception_visits limit 1');
-    await c.query('select 1 from reception_checkins limit 1');
+    await c.query('select device_id, transcript from reception_checkins limit 1');
     return true;
   } catch { return false; } finally { await c.end().catch(() => undefined); }
 })();
 
-test('置き場（PostgreSQL）: 予定と記録を読み書きし、カレンダーの予定を 1 つにまとめ、ほかの会社からは見えない', { skip: dbReady ? false : '開発のデータベース（移行 239 まで）が動いていません' }, async () => {
+test('置き場（PostgreSQL）: 予定と記録を読み書きし、カレンダーの予定を 1 つにまとめ、ほかの会社からは見えない', { skip: dbReady ? false : '開発のデータベース（移行 240 まで）が動いていません' }, async () => {
   const repo = new PostgresRepository(APP);
   const store = new PostgresReceptionStore(APP);
   const tenant = 't-alpha';
@@ -395,13 +395,15 @@ test('置き場（PostgreSQL）: 予定と記録を読み書きし、カレン�
     const checkin = {
       id: `${tag}-c1`, visitId: `${tag}-v1`, arrivedAt: '2030-01-07T05:01:00.000Z', visitorCompany: 'ベータ商事', visitorName: '山田 100%', partySize: 2,
       hostUserIds: ['u-host'], purpose: 'appointment' as const, summary: '打ち合わせ', via: 'kiosk' as const, outcome: 'pending' as const, response: null,
-      notifiedUserIds: ['u-host'], escalatedAt: null, createdBy: null,
+      notifiedUserIds: ['u-host'], escalatedAt: null, createdBy: null, deviceId: null, transcript: null,
     };
     await store.createCheckin(tenant, checkin);
     assert.ok((await store.openCheckins(tenant)).some((c) => c.id === `${tag}-c1`));
     await store.updateCheckin(tenant, `${tag}-c1`, { outcome: 'handled', response: { kind: 'coming', minutes: null, note: '', by: 'u-host', at: '2030-01-07T05:02:00.000Z' } });
     const c1 = (await store.getCheckin(tenant, `${tag}-c1`))!;
     assert.deepEqual([c1.outcome, c1.response?.kind, c1.arrivedAt], ['handled', 'coming', '2030-01-07T05:01:00.000Z']);
+    await store.updateCheckin(tenant, `${tag}-c1`, { transcript: [{ who: 'visitor', text: 'こんにちは' }] });
+    assert.deepEqual((await store.getCheckin(tenant, `${tag}-c1`))!.transcript, [{ who: 'visitor', text: 'こんにちは' }], '受付の会話を残す');
     const q = { from: range.from, to: range.to, q: '100%', userId: 'u-host' };
     assert.deepEqual((await store.listCheckins(tenant, q)).map((c) => c.id), [`${tag}-c1`], '% は文字として探す');
     assert.equal(await store.countCheckins(tenant, { ...q, userId: 'u-other' }), 0);

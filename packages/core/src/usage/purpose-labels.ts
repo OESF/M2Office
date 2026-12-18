@@ -10,7 +10,7 @@ import { agentDisplayName } from '@m2office/shared';
 const PURPOSE_LABELS: Record<string, string> = {
   secretary: '秘書', voice: '音声の秘書', other: 'そのほか', worker: '自動の処理', transcribe: '録音の文字起こし',
   'api:columns': 'コラムの作成', 'api:print-designs': '販促物の作成', 'api:library': 'ナレッジの整理', 'api:site-updates': 'サイトの更新', 'api:competitors': '競合の分析', 'api:cards': '名刺管理',
-  'api:inventory': '在庫管理', 'api:signage': 'サイネージ', 'api:announcements': 'お知らせの作成', 'api:inquiries': '問い合わせの記録', 'site-chat': 'サイトのチャット',
+  'api:inventory': '在庫管理', 'api:signage': 'サイネージ', 'api:announcements': 'お知らせの作成', 'api:inquiries': '問い合わせの記録', 'site-chat': 'サイトのチャット', reception: '受付（声の受付）',
   'api:web-review': 'Webの分析', 'api:contracts': '契約書の管理', 'api:subsidies': '補助金・助成金', 'api:decisions': '意思決定支援', 'api:members': '会員とポイント',
   'api:hr': '人事・給与', 'api:reservations': '予約', 'api:knowledge': '知識', 'api:files': 'ファイル', 'api:me': '個人設定', 'api:admin': '管理者ページ',
   'api:effect': '効果のレポート',
