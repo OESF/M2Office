@@ -231,6 +231,7 @@ export * from './columns/index.js';
 export * from './inquiries/index.js';
 export * from './site-chat/index.js';
 export * from './competitors/index.js';
+export * from './law-watch/index.js';
 export * from './announcements/index.js';
 export * from './contracts/index.js';
 export * from './sales-docs/index.js';

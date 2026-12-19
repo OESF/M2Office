@@ -15,9 +15,11 @@ import { runtimeEnvironment, sampleDays, inferenceText, localLlmFromEnv, deploym
   checkGeminiText, defaultGeminiModels, geminiKeyProblem, jstMonth, readCloudBackupRun, readRestorePoints, cloudBackupView, readEdgeStatus, edgeStatusView, opsHealth, type CheckResult, type SecretBox,
   checkNewDemo, demoSubdomain, demoWelcomeText, hashMachinePassword, newGuestLoginId, newGuestPassword, DEMO_COMPANY_NAME, DEMO_EXTEND_MAX_DAYS, DEMO_MAX_DAYS,
   type SystemLogLine, packExtension, ToolRegistry, BUILTIN_TOOLS, checkCrewSubmission, crewFlagLines,
+  lastLawSlot, type LawWatch, type LawWatchStore,
   type Logger, type Operator, type OperatorRole, type OpsAction, type OpsSession, type OpsStore,
 } from '@m2office/core';
-import { TAX_CATEGORY_LABELS, TAX_RATE_TABLE, checkTaxTable, type TaxCategory, type TaxRateEntry } from '@m2office/shared';
+import { TAX_CATEGORY_LABELS, TAX_RATE_TABLE, checkLawTaxRows, checkTaxTable, type TaxCategory, type TaxRateEntry } from '@m2office/shared';
+import { opsLawTables } from './law-watch.js';
 import { ChallengeStore, fromB64, realWebAuthn, toB64, type WebAuthnFns } from './passkey.js';
 import { HandoffStore } from '../auth/handoff.js';
 import { OAuthStateStore } from '../auth/oauth-state.js';
@@ -65,6 +67,8 @@ export interface OpsDeps {
   restorePointsFile?: string | null;
   /** 入口の守りと VPN の様子のファイル（`m2office-edge-status` が書く。第23.8.7節「ネットワークの様子」）。省けば「ネットワーク」の表を出さない */
   edgeStatusFile?: string | null;
+  /** 制度の見張り（第59章）。省けば見張りの口は 503 を返す */
+  lawWatch?: { watch: LawWatch; store: LawWatchStore; scheduled: boolean };
 }
 
 type OpsEnv = { Variables: { operator: Operator; session: OpsSession } };
@@ -705,9 +709,14 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
   app.put('/v1/ops/tax-rates', async (c) => {
     if (!can(c, 'settings.manage')) return denied(c);
     const b = await c.req.json<{ rows?: unknown }>().catch(() => ({} as { rows?: unknown }));
-    if (!Array.isArray(b.rows) || b.rows.length === 0 || b.rows.length > 50) return c.json({ error: '税率の行を渡してください' }, 400);
+    const r = await saveTaxTable(b.rows, c.get('operator').id);
+    return 'error' in r ? c.json(r, 400) : c.json({ ...(await taxRows()), notified: r.notified });
+  });
+  /** 税率の表を確かめて保存し、確定した行を会社の管理者に知らせる（画面の保存と、見張りの「表に入れる」の両方が使う）。 */
+  const saveTaxTable = async (input: unknown, by: string): Promise<{ error: string } | { notified: number }> => {
+    if (!Array.isArray(input) || input.length === 0 || input.length > 50) return { error: '税率の行を渡してください' };
     const DAY = /^\d{4}-\d{2}-\d{2}$/;
-    const rows = b.rows.map((x, i) => {
+    const rows = input.map((x, i) => {
       const o = (x ?? {}) as Record<string, unknown>;
       const t = (k: string, max: number) => (typeof o[k] === 'string' ? (o[k] as string).trim().slice(0, max) : '');
       const to = t('to', 10);
@@ -718,18 +727,17 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
       };
     });
     const problem = checkTaxTable(rows as TaxRateEntry[]);
-    if (problem) return c.json({ error: problem }, 400);
+    if (problem) return { error: problem };
     // 前の表（運営の表が無ければ同梱の表）と比べ、直した行と足した行には出典と確認した日を求める
     const before = (await taxRows()).rows;
     const key = (r: TaxRateEntry) => `${r.category}|${r.rate}|${r.from}|${r.to ?? ''}|${!!r.planned}`;
     const changed = rows.filter((r) => { const p = before.find((x) => x.id === r.id); return !p || key(p) !== key(r as TaxRateEntry); });
     const noSource = changed.find((r) => !/^https:\/\//.test(r.sourceUrl) || !r.checkedOn);
-    if (noSource) return c.json({ error: `${TAX_CATEGORY_LABELS[noSource.category]}（${noSource.from}〜）の出典の URL（https://）と確認した日を入れてください` }, 400);
-    const op = c.get('operator');
-    await store.saveTaxRates(rows, op.id);
+    if (noSource) return { error: `${TAX_CATEGORY_LABELS[noSource.category]}（${noSource.from}〜）の出典の URL（https://）と確認した日を入れてください` };
+    await store.saveTaxRates(rows, by);
     const confirmed = rows.filter((r) => !r.planned && before.some((p) => p.id === r.id && p.planned));
     const withdrawn = before.filter((p) => p.planned && !rows.some((r) => r.id === p.id));
-    await store.audit(op.id, 'law.tax_rates', 'law', 'tax_rates', {
+    await store.audit(by, 'law.tax_rates', 'law', 'tax_rates', {
       changed: changed.map((r) => ({ category: r.category, rate: r.rate, from: r.from, to: r.to ?? null, planned: r.planned, source: r.sourceUrl })),
       confirmed: confirmed.length, withdrawn: withdrawn.length,
     });
@@ -739,7 +747,75 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
       const what = r.category === 'food' ? '食料品' : TAX_CATEGORY_LABELS[r.category];
       notified += await store.taxRateNotice(`${what}の消費税率が ${r.rate}% に確定しました`, `${span}、${what}の消費税率は ${r.rate}% になります。その日より後の書類は、新しい税率で作ります（発行した書類は変わりません）。`).catch(() => 0);
     }
-    return c.json({ ...(await taxRows()), notified });
+    return { notified };
+  };
+
+  // 制度の見張り（第59章）。見るのは運営者なら誰でも。動かす・処理するのは運営管理者
+  const jstToday = () => new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
+  const noWatch = (c: Context<OpsEnv>) => c.json({ error: '制度の見張りは使えません' }, 503);
+  app.get('/v1/ops/law-watch', async (c) => {
+    const w = deps.lawWatch;
+    if (!w) return noWatch(c);
+    const table = (await taxRows()).rows;
+    const [changes, sources, tables, lastRun] = await Promise.all([w.store.changes(), w.watch.sourceStates(), opsLawTables(store, jstToday()), w.store.lastRun()]);
+    return c.json({
+      changes: changes.map((x) => ({ ...x, taxCheck: checkLawTaxRows(x.taxRows, table) })), sources, tables, lastRun,
+      scheduled: w.scheduled, running: !!lastRun && !lastRun.finishedAt && Date.now() - Date.parse(lastRun.startedAt) < 2 * 3_600_000, lastSlot: lastLawSlot(new Date()).toISOString(),
+    });
+  });
+  app.post('/v1/ops/law-watch/run', async (c) => {
+    if (!can(c, 'settings.manage')) return denied(c);
+    const w = deps.lawWatch;
+    if (!w) return noWatch(c);
+    const op = c.get('operator');
+    if (!(await w.watch.start(op.id))) return c.json({ error: 'いま見回っています。終わるまで 10 分ほどお待ちください' }, 409);
+    await store.audit(op.id, 'law.watch_run', 'law', 'watch');
+    return c.json({ ok: true }, 202);
+  });
+  /** 見つけた変更を処理する。`done` 対応した・`ignored` 関係なし（わけが要る）・`open` 戻す。 */
+  app.post('/v1/ops/law-watch/changes/:id/status', async (c) => {
+    if (!can(c, 'settings.manage')) return denied(c);
+    const w = deps.lawWatch;
+    if (!w) return noWatch(c);
+    const b = await c.req.json<{ status?: unknown; note?: unknown }>().catch(() => ({} as { status?: unknown; note?: unknown }));
+    const status = (['done', 'ignored', 'open'] as const).find((s) => s === b.status);
+    if (!status) return c.json({ error: '状態を選んでください' }, 400);
+    const note = typeof b.note === 'string' ? b.note.trim().slice(0, 300) : '';
+    if (status === 'ignored' && !note) return c.json({ error: '関係なしとしたわけを書いてください' }, 400);
+    const op = c.get('operator');
+    if (!(await w.store.setStatus(c.req.param('id'), status, note, op.displayName || op.email))) return c.json({ error: '見つかりません' }, 404);
+    await store.audit(op.id, 'law.watch_change', 'law', c.req.param('id'), { status, note });
+    return c.json({ ok: true });
+  });
+  /**
+   * 消費税の税率の案を、税率の表に入れる。公式のページと見比べた印（`checked`）が要る。
+   * 公布されていないもの（案・成立）と段階の分からないものは「予定」で入れる（計算には使わない）。
+   */
+  app.post('/v1/ops/law-watch/changes/:id/reflect', async (c) => {
+    if (!can(c, 'settings.manage')) return denied(c);
+    const w = deps.lawWatch;
+    if (!w) return noWatch(c);
+    const b = await c.req.json<{ checked?: unknown }>().catch(() => ({} as { checked?: unknown }));
+    if (b.checked !== true) return c.json({ error: '公式のページを開いて、数と日付を見比べてください' }, 400);
+    const change = await w.store.change(c.req.param('id'));
+    if (!change) return c.json({ error: '見つかりません' }, 404);
+    const before = (await taxRows()).rows;
+    const checks = checkLawTaxRows(change.taxRows, before).filter((x) => x.state !== 'done');
+    if (checks.length === 0) return c.json({ error: '表に入れる行がありません（もう入っています）' }, 400);
+    const planned = change.stage === 'plan' || change.stage === 'passed' || change.stage === null;
+    const source = { sourceUrl: change.url, checkedOn: jstToday() };
+    const same = (r: TaxRateEntry) => checks.find((x) => x.row.category === r.category && x.row.rate === r.rate && x.row.from === r.from && (x.row.to ?? '') === (r.to ?? ''));
+    const rows = [
+      ...before.map((r) => (same(r) ? { ...r, planned, ...source } : r)),
+      ...checks.filter((x) => x.state === 'new').map((x, i) => ({ id: `w-${Date.now().toString(36)}-${i}`, ...x.row, planned, ...source })),
+    ];
+    const op = c.get('operator');
+    const r = await saveTaxTable(rows, op.id);
+    if ('error' in r) return c.json(r, 400);
+    // 予定で入れたものは、確定するまで未処理のまま残す
+    if (!planned) await w.store.setStatus(change.id, 'done', '税率の表に入れた', op.displayName || op.email);
+    await store.audit(op.id, 'law.watch_reflect', 'law', change.id, { rows: checks.map((x) => x.row), planned, source: change.url });
+    return c.json({ ok: true, planned, notified: r.notified });
   });
 
   // 運営の AI の設定（第23.8.14節「マスター管理画面の設定を広げる」）。鍵は書くだけで返さない。試して通らなければ保存しない

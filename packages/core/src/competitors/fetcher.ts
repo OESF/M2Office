@@ -27,9 +27,9 @@ export interface PageFetcher {
   /**
    * ページを読む。届かなければ例外（{@link FetchError}）。
    *
-   * @param accept 受け取る種類（`html` は HTML と文字、`text` は文字だけ。robots.txt は `text`）
+   * @param accept 受け取る種類（`html` は HTML と文字、`text` は文字だけ。robots.txt は `text`。`data` は JSON と XML（法令の API と新着の RSS））
    */
-  get(url: string, accept: 'html' | 'text'): Promise<FetchedPage>;
+  get(url: string, accept: 'html' | 'text' | 'data'): Promise<FetchedPage>;
   /** ページの間を空ける時間（ミリ秒）。見本の口は 0。 */
   readonly delayMs: number;
 }
@@ -119,7 +119,7 @@ export class HttpPageFetcher implements PageFetcher {
     this.delayMs = delayMs;
   }
 
-  async get(url: string, accept: 'html' | 'text'): Promise<FetchedPage> {
+  async get(url: string, accept: 'html' | 'text' | 'data'): Promise<FetchedPage> {
     let current = url;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
       const checked = checkUrl(current);
@@ -134,13 +134,13 @@ export class HttpPageFetcher implements PageFetcher {
     throw new FetchError('転送が多すぎます');
   }
 
-  private once(u: URL, accept: 'html' | 'text'): Promise<{ status: number; contentType: string; text: string; location: string | null }> {
+  private once(u: URL, accept: 'html' | 'text' | 'data'): Promise<{ status: number; contentType: string; text: string; location: string | null }> {
     return new Promise((resolve, reject) => {
       const req = (u.protocol === 'https:' ? httpsRequest : httpRequest)(u, {
         method: 'GET', lookup: guardedLookup, timeout: TIMEOUT_MS,
         headers: {
           'user-agent': this.userAgent,
-          accept: accept === 'html' ? 'text/html,application/xhtml+xml;q=0.9,text/plain;q=0.5' : 'text/plain',
+          accept: accept === 'html' ? 'text/html,application/xhtml+xml;q=0.9,text/plain;q=0.5' : accept === 'data' ? 'application/json,application/xml,text/xml;q=0.9' : 'text/plain',
           'accept-encoding': 'gzip, deflate, br',
           'accept-language': 'ja,en;q=0.5',
         },
@@ -152,10 +152,10 @@ export class HttpPageFetcher implements PageFetcher {
           res.resume();
           return resolve({ status, contentType, text: '', location });
         }
-        const okType = accept === 'html' ? /text\/html|application\/xhtml|text\/plain/i.test(contentType) || !contentType : /text\/plain/i.test(contentType) || !contentType;
+        const okType = accept === 'data' ? /json|xml/i.test(contentType) : accept === 'html' ? /text\/html|application\/xhtml|text\/plain/i.test(contentType) || !contentType : /text\/plain/i.test(contentType) || !contentType;
         if (!okType) {
           res.resume();
-          return reject(new FetchError('HTML のページではありません'));
+          return reject(new FetchError(accept === 'data' ? 'データの形ではありません' : 'HTML のページではありません'));
         }
         const enc = String(res.headers['content-encoding'] ?? '').toLowerCase();
         const stream = enc === 'gzip' ? res.pipe(createGunzip()) : enc === 'br' ? res.pipe(createBrotliDecompress()) : enc === 'deflate' ? res.pipe(createInflate()) : res;
@@ -183,7 +183,7 @@ export class HttpPageFetcher implements PageFetcher {
 /** 文字の符号を見て読む（UTF-8 のほか、日本のサイトに多い Shift_JIS と EUC-JP）。 */
 function decode(buf: Buffer, contentType: string): string {
   const head = buf.subarray(0, 2048).toString('latin1');
-  const charset = (/charset=["']?([\w-]+)/i.exec(contentType)?.[1] ?? /<meta[^>]+charset=["']?([\w-]+)/i.exec(head)?.[1] ?? 'utf-8').toLowerCase();
+  const charset = (/charset=["']?([\w-]+)/i.exec(contentType)?.[1] ?? /<meta[^>]+charset=["']?([\w-]+)/i.exec(head)?.[1] ?? /^\s*<\?xml[^>]{0,200}?encoding=["']([\w-]+)/i.exec(head)?.[1] ?? 'utf-8').toLowerCase();
   const label = /shift[_-]?jis|sjis|x-sjis|windows-31j|cp932/.test(charset) ? 'shift_jis' : /euc-jp/.test(charset) ? 'euc-jp' : 'utf-8';
   try {
     return new TextDecoder(label).decode(buf);

@@ -85,7 +85,11 @@ export function robotsAllows(rules: RobotsRules, path: string): boolean {
 export class RobotsCache {
   private readonly cache = new Map<string, { at: number; rules: RobotsRules }>();
 
-  constructor(private readonly fetcher: PageFetcher, private readonly now: () => number = Date.now) {}
+  /**
+   * @param opts.htmlMeansNone robots.txt の住所が画面の HTML を返すサイトを「robots.txt が無い」とみなす（RFC 9309 では、読める規則が無ければ禁じられていない）。
+   *   公式の機関だけを見る制度の見張りが使う（e-Gov 法令検索がこの形。仕様書 第59.3節）。ほかでは、読まない側に倒す
+   */
+  constructor(private readonly fetcher: PageFetcher, private readonly now: () => number = Date.now, private readonly opts: { htmlMeansNone?: boolean } = {}) {}
 
   /** その URL を読んでよいか。 */
   async allows(url: string): Promise<boolean> {
@@ -99,10 +103,10 @@ export class RobotsCache {
     if (hit && this.now() - hit.at < CACHE_MS) return hit.rules;
     let rules: RobotsRules;
     try {
-      const res = await this.fetcher.get(`${origin}/robots.txt`, 'text');
+      const res = await this.fetcher.get(`${origin}/robots.txt`, this.opts.htmlMeansNone ? 'html' : 'text');
       if (res.status >= 500) rules = { disallowAll: true, rules: [] };
       else if (res.status >= 400) rules = { disallowAll: false, rules: [] };
-      else if (res.status >= 200 && res.status < 300) rules = parseRobots(res.text);
+      else if (res.status >= 200 && res.status < 300) rules = /html/i.test(res.contentType) && this.opts.htmlMeansNone ? { disallowAll: false, rules: [] } : parseRobots(res.text);
       else rules = { disallowAll: true, rules: [] };
     } catch (err) {
       // 届かない・転送が多すぎるなどは、読まない側に倒す（RFC 9309 の「届かない」）

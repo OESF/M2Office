@@ -22,6 +22,7 @@ import { DemoDefaultsCard, OpsDemos } from './ops-demos.js';
 import { openHelp, useOpenHelp } from './help.js';
 import { HealthNotes, HealthPanel, healthAnchor, type HealthViewRow } from './health-panel.js';
 import { EdgeTrend } from './edge-trend.js';
+import { LawWatchCard } from './ops-law-watch.js';
 
 const STATUS_LABEL: Record<TenantRow['status'], string> = { trial: '試用', active: '稼働中', suspended: '停止', locked: '緊急停止', cancelled: '解約済み' };
 const ROLE_LABEL: Record<OperatorRole, string> = { admin: '運営管理者', support: 'サポート', monitor: '監視' };
@@ -39,6 +40,7 @@ const ACTION_LABEL: Record<string, string> = {
   'tenant.suspend_requested': '停止の申請', 'tenant.suspend_scheduled': '停止の予告', 'tenant.suspend': '停止した', 'tenant.lock': '緊急停止した',
   'tenant.lock_confirmed': '緊急停止の確認', 'tenant.resume_requested': '再開の申請', 'tenant.resume': '再開した',
   'proxy.request': '代理アクセスを申請した', 'proxy.open': '代理アクセスで開いた', 'proxy.end': '代理アクセスを終えた',
+  'law.watch_run': '制度の見張りを動かした', 'law.watch_change': '制度の変更を処理した', 'law.watch_reflect': '制度の変更を税率の表に入れた',
   'incident.open': '障害の知らせを出した', 'incident.update': '障害の経過を知らせた', 'incident.close': '障害の終わりを知らせた',
 };
 const IMPACT_LABEL: Record<IncidentRow['impact'], string> = { down: '障害（止まった）', degraded: '一部の不具合', maintenance: '計画停止' };
@@ -174,8 +176,8 @@ function usePlatformAiAlert(): string | null {
         const used = s.month.usedJpy;
         const yen = (v: number) => `${v.toLocaleString('ja-JP')} 円`;
         setText(!cap || used < cap * 0.8 ? null : used >= cap
-          ? `体験版の鍵の今月の AI の費用が全体の上限に達し、体験版の AI を止めています（${yen(used)} ／ ${yen(cap)}）`
-          : `体験版の鍵の今月の AI の費用が全体の上限の 8 割を超えました（${yen(used)} ／ ${yen(cap)}）`);
+          ? `運営の鍵の今月の AI の費用が全体の上限に達し、体験版の AI を止めています（${yen(used)} ／ ${yen(cap)}）`
+          : `運営の鍵の今月の AI の費用が全体の上限の 8 割を超えました（${yen(used)} ／ ${yen(cap)}）`);
       }).catch(() => setText(null));
     };
     load();
@@ -1193,8 +1195,9 @@ function LawTables({ me }: { me: OpsMe }) {
   };
   return (
     <>
-      <OpsTitle title="法令の表" help={{ chapter: '15-law-tables', text: '全社に効く消費税の税率の表を直します。' }} />
+      <OpsTitle title="法令の表" help={{ chapter: '15-law-tables', text: '制度の変更を公式の発表から見つけ、全社に効く消費税の税率の表を直します。' }} />
       {error && <p className="error">{error}</p>}
+      <LawWatchCard edit={edit} onReflected={() => void load()} />
       {rows && (
         <div className="card">
           <h3>消費税の税率</h3>
@@ -1286,8 +1289,8 @@ function OperatorProfileCard({ me }: { me: OpsMe }) {
 
 /**
  * 運営の AI（仕様書 第23.8.14節「マスター管理画面の設定を広げる」）。運営の鍵は書くだけで、画面には末尾の 4 文字しか出さない。
- * 第 0.609.0 版で、運営の鍵は体験版だけが使うので、画面では「体験版の鍵」と呼ぶ（第23.4.5節、ADR-0151）。
- * 保存の前に Gemini に試し、通らなければ保存しない。体験版の会社ごとの月の上限の既定と、体験版の鍵の全体の月の上限。
+ * 運営の鍵を使うのは、体験版（第23.4.5節、ADR-0151）と制度の見張り（第59章、ADR-0178）だけ。会社の AI には使わない。
+ * 保存の前に Gemini に試し、通らなければ保存しない。体験版の会社ごとの月の上限の既定と、運営の鍵の全体の月の上限。
  */
 function AiSettingsCard({ me }: { me: OpsMe }) {
   const [s, setS] = useState<OpsAiSettingsView | null>(null);
@@ -1320,10 +1323,10 @@ function AiSettingsCard({ me }: { me: OpsMe }) {
       {s && (
         <>
           <dl className="kv">
-            <dt>体験版の鍵（Gemini）</dt>
+            <dt>運営の鍵（Gemini）</dt>
             <dd>{s.key.source === 'none' ? <span className="badge warn">{keyText}</span> : keyText}
               {s.key.problem && <p className="error small">{s.key.problem}</p>}</dd>
-            <dt>今月の体験版の鍵の費用（{s.month.month}）</dt>
+            <dt>今月の運営の鍵の費用（{s.month.month}）</dt>
             <dd>{yenText(used)}{s.platformCapJpy ? ` ／ 全体の上限 ${yenText(s.platformCapJpy)}（${pct}%）` : ''}
               {pct !== null && pct >= 100 ? <span className="badge danger">上限に達しています</span> : pct !== null && pct >= 80 ? <span className="badge warn">8 割を超えました</span> : null}</dd>
           </dl>
@@ -1336,7 +1339,7 @@ function AiSettingsCard({ me }: { me: OpsMe }) {
             }, 'つながりませんでした')}>保存してある鍵を試す</button>
             {edit && s.key.source === 'screen' && (
               <button className="btn danger small" disabled={busy} onClick={() => {
-                if (!confirm('画面で入れた体験版の鍵を削除しますか？（配備の設定の鍵があれば、それに戻ります）')) return;
+                if (!confirm('画面で入れた運営の鍵を削除しますか？（配備の設定の鍵があれば、それに戻ります）')) return;
                 void run(async () => { await opsApi.deleteAiKey(); return '削除しました'; }, '削除できませんでした');
               }}>画面の鍵を削除</button>
             )}
@@ -1347,7 +1350,7 @@ function AiSettingsCard({ me }: { me: OpsMe }) {
                 <div className="field span-8">
                   <label>{s.key.source === 'screen' ? '新しい鍵に入れ替える' : '鍵を入れる'}</label>
                   <div className="row">
-                    <input type="password" aria-label="体験版の鍵" autoComplete="off" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} style={{ flex: 1 }} />
+                    <input type="password" aria-label="運営の鍵" autoComplete="off" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} style={{ flex: 1 }} />
                     <button className="btn small" disabled={busy || !key.trim()} onClick={() => void run(async () => {
                       const r = await opsApi.setAiKey(key.trim()); setKey('');
                       return `試して通ったので保存しました（${r.ms} ms）。1 分以内にすべての処理で替わります`;
@@ -1362,8 +1365,8 @@ function AiSettingsCard({ me }: { me: OpsMe }) {
                     onChange={(e) => setCaps({ ...caps, tenant: e.target.value })} />
                 </div>
                 <div className="field span-4">
-                  <label>体験版の鍵の全体の月の上限（円）</label>
-                  <input type="number" aria-label="体験版の鍵の全体の月の上限（円）" min={1} step={1} className="num-input" value={caps.platform} placeholder="上限なし" onChange={(e) => setCaps({ ...caps, platform: e.target.value })} />
+                  <label>運営の鍵の全体の月の上限（円）</label>
+                  <input type="number" aria-label="運営の鍵の全体の月の上限（円）" min={1} step={1} className="num-input" value={caps.platform} placeholder="上限なし" onChange={(e) => setCaps({ ...caps, platform: e.target.value })} />
                 </div>
                 <div className="field span-12">
                   <button className="btn small" disabled={busy} onClick={() => void run(async () => {

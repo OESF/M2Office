@@ -7,10 +7,11 @@
 
 import { serve } from '@hono/node-server';
 import { join } from 'node:path';
-import { attachLogSink, createLoggerFromEnv, createPool, envTenantCapJpy, HEALTH_ALERT_INTERVAL_MS, HealthAlerter, installPoolLogger, machineDir, OpsStore, parseOpsDomains, postHealthAlert, secretBoxFromEnv, SystemLogSink } from '@m2office/core';
+import { attachLogSink, createLoggerFromEnv, createPool, envTenantCapJpy, HEALTH_ALERT_INTERVAL_MS, HealthAlerter, installPoolLogger, machineDir, OpsStore, parseOpsDomains, postHealthAlert, PostgresLawWatchStore, secretBoxFromEnv, SystemLogSink } from '@m2office/core';
 import { loadAuthConfig } from '../auth/config.js';
 import { opsApp, opsServerReader, type OpsConfig } from './app.js';
 import { listenHost } from '../listen.js';
+import { LAW_WATCH_INTERVAL_MS, lawWatchScheduled, notifyLawWatch, opsLawWatch } from './law-watch.js';
 
 const log = createLoggerFromEnv('ops');
 installPoolLogger(log.child({ component: 'db' }));
@@ -37,7 +38,8 @@ const config: OpsConfig = {
   sessionTtlHours: Number(env['OPS_SESSION_TTL_HOURS'] ?? 12),
 };
 
-const store = new OpsStore(createPool(dbUrl, { max: 5, name: 'ops' }));
+const pool = createPool(dbUrl, { max: 5, name: 'ops' });
+const store = new OpsStore(pool);
 // 運営のプロセスのシステムログも、データベースに書く（仕様書 第16.10.1節）
 attachLogSink(new SystemLogSink(store.query).start().accept);
 // 運営の AI の設定（第23.8.14節）。鍵はアプリと同じ暗号の鍵で暗号化する。本番で暗号の鍵が無ければ起動しない（secretBoxFromEnv）
@@ -48,11 +50,24 @@ const cloudBackupFile = join(machineDir(env), 'cloud-backup.json');
 const restorePointsFile = join(machineDir(env), 'restore-points.json');
 // 入口の守りと VPN の様子（第23.8.7節「ネットワークの様子」）。root で動く m2office-edge-status が書く
 const edgeStatusFile = join(machineDir(env), 'edge-status.json');
-const app = opsApp({ store, config, log, cloudBackupFile, restorePointsFile, edgeStatusFile, platformAi: { box, env: { key: env['GEMINI_API_KEY']?.trim() || null, tenantCapJpy: envTenantCapJpy(env) } } });
+// 制度の見張り（第59章）。見回りの後に、運営者の受け口へ知らせる（受け口が無ければ画面だけ）
+const alertWebhook = env['M2O_OPS_ALERT_WEBHOOK']?.trim() || null;
+const lawStore = new PostgresLawWatchStore(pool);
+const lawWatch = opsLawWatch({ store, lawStore, box, env, log: log.child({ component: 'law-watch' }) });
+const afterLawRun = async () => {
+  if (!alertWebhook) return;
+  await notifyLawWatch(lawWatch, lawStore, store, (t) => postHealthAlert(alertWebhook, `*${t.title}*\n${t.body}`))
+    .catch((err) => log.warn('制度の見張りの知らせを送れませんでした（次の見回りの後に送り直します）', { error: err instanceof Error ? err.message : String(err) }));
+};
+if (lawWatchScheduled(env)) {
+  const tick = () => void lawWatch.runIfDue().then((ran) => (ran ? afterLawRun() : undefined)).catch((err) => log.warn('制度の見回りで例外が発生しました', { err }));
+  setInterval(tick, LAW_WATCH_INTERVAL_MS).unref();
+  setTimeout(tick, 120_000).unref();
+}
+const app = opsApp({ store, config, log, lawWatch: { watch: lawWatch, store: lawStore, scheduled: lawWatchScheduled(env) }, cloudBackupFile, restorePointsFile, edgeStatusFile, platformAi: { box, env: { key: env['GEMINI_API_KEY']?.trim() || null, tenantCapJpy: envTenantCapJpy(env) } } });
 
 // 警戒のときの知らせ（第23.8.7節「警戒のときの知らせ」）。運営者が setup.sh で入れた Google Chat か Slack の受け口へ、5 分ごとの判断で送る。
 // 受け口が無ければ送らない（画面の帯だけ）。受け口の URL は秘密の設定なので、記録には出さない
-const alertWebhook = env['M2O_OPS_ALERT_WEBHOOK']?.trim() || null;
 if (alertWebhook) {
   const reader = opsServerReader({ store, cloudBackupFile, restorePointsFile, edgeStatusFile });
   const alerter = new HealthAlerter((t) => postHealthAlert(alertWebhook, `*${t.title}*\n${t.body}`), 'マスター管理画面の「稼働状況」');

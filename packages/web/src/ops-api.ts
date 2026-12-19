@@ -2,7 +2,7 @@
  * @file マスター管理画面（仕様書 第23.8.15節）が呼ぶ運営の API（`/v1/ops`）。顧客の API（`api.ts`）とは別の口と別のログイン状態を使う。
  */
 
-import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint } from '@m2office/shared';
+import type { LawRun, LawSourceState, LawTableState, LawTaxRowCheck, LawWatchChange, RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint } from '@m2office/shared';
 import { logQuery, type EvidenceView, type SystemLogDigestView, type SystemLogPage, type SystemLogQuery } from './api.js';
 import type { HealthViewRow } from './health-panel.js';
 
@@ -256,6 +256,17 @@ export interface OpsAiSettingsView {
 
 export interface OperatorProfileView { nameJa: string; nameEn: string; postalCode: string; address: string; web: string; contact: string }
 
+/** 制度の見張りの様子（仕様書 第59章）。 */
+export interface LawWatchView {
+  changes: (LawWatchChange & { taxCheck: LawTaxRowCheck[] })[];
+  sources: LawSourceState[];
+  tables: LawTableState[];
+  lastRun: LawRun | null;
+  /** 定時の見回りが動くか（開発では止めてある）。 */
+  scheduled: boolean;
+  running: boolean;
+}
+
 /** 運営の税率の表の 1 行（仕様書 第15.1.1.1節）。 */
 export interface TaxRateRow {
   id: string;
@@ -386,6 +397,12 @@ export const opsApi = {
   /** 消費税の税率の表（法令の表の 1 つ。第15.1.1.1節）。`bundled` は運営がまだ直していないこと。`drafts` は全社の書類の下書きの数。 */
   taxRates: () => call<{ rows: TaxRateRow[]; bundled: boolean; drafts: number }>('/tax-rates'),
   saveTaxRates: (rows: Partial<TaxRateRow>[]) => call<{ rows: TaxRateRow[]; bundled: boolean; notified: number }>('/tax-rates', send('PUT', { rows })),
+  /** 制度の見張り（仕様書 第59章）。 */
+  lawWatch: () => call<LawWatchView>('/law-watch'),
+  runLawWatch: () => call<{ ok: true }>('/law-watch/run', send('POST', {})),
+  setLawChange: (id: string, status: LawWatchChange['status'], note = '') => call<{ ok: true }>(`/law-watch/changes/${encodeURIComponent(id)}/status`, send('POST', { status, note })),
+  /** 税率の案を表に入れる。`checked` は公式のページと見比べた印。 */
+  reflectLawChange: (id: string) => call<{ ok: true; planned: boolean; notified: number }>(`/law-watch/changes/${encodeURIComponent(id)}/reflect`, send('POST', { checked: true })),
   /** 運営の AI の設定（仕様書 第23.8.14節「マスター管理画面の設定を広げる」）。鍵の値は返らない。 */
   aiSettings: () => call<OpsAiSettingsView>('/settings/ai'),
   setAiKey: (apiKey: string) => call<{ ok: true; ms: number }>('/settings/ai/key', send('PUT', { apiKey })),

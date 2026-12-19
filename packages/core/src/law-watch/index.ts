@@ -1,0 +1,10 @@
+/**
+ * @file 制度の見張り（仕様書 第59章、ADR-0178）のまとめ。見る先・読み方・読み分け・表の更新待ち・置き場・見回りを出す。
+ */
+
+export * from './sources.js';
+export * from './feeds.js';
+export * from './read.js';
+export * from './tables.js';
+export * from './store.js';
+export * from './service.js';

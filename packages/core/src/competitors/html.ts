@@ -188,6 +188,76 @@ export function readHtml(html: string, url: string): PageContent {
   return { url, title, description, headings, text, links, hash: pageHash(text) };
 }
 
+/** ページの 1 行（お知らせの 1 件・段落・表の 1 行）。 */
+export interface PageLine {
+  text: string;
+  /** その行の最初のリンク（ほかのサイトや PDF も含む。無ければ `null`）。 */
+  url: string | null;
+}
+
+/** 行を分ける要素。表のマス（td・th）は分けず、空白でつなぐ。 */
+const LINE_TAGS = new Set(['p', 'div', 'li', 'dt', 'dd', 'tr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'br', 'ul', 'ol', 'dl', 'table', 'section', 'article', 'main', 'body', 'aside', 'form']);
+/** 中身ごと飛ばす要素（どのページにも同じものが出る案内）。閉じが無ければ飛ばさない。 */
+const CHROME_TAGS = new Set(['nav', 'header', 'footer', 'head']);
+
+/**
+ * HTML を行に分けて読む（制度の見張り。仕様書 第59.3節）。前に見た行と比べ、変わった行だけを取り出すため。
+ *
+ * @param url そのページの URL（リンクを絶対の URL にするため）
+ * @remarks 日付だけの行は、次の行の頭に付ける（日付と題名を別の要素に分けるお知らせが多いため）。1 行は 500 字、全体は 3,000 行まで
+ */
+export function pageLines(html: string, url: string): PageLine[] {
+  const base = new URL(url);
+  const src = stripHidden(html);
+  const tags = scanTags(src);
+  // 飛ばす要素の閉じの位置を、後ろから 1 回なめて対にする
+  const closeAt = new Map<number, number>();
+  const waiting = new Map<string, number[]>();
+  for (let i = 0; i < tags.length; i += 1) {
+    const t = tags[i]!;
+    if (!CHROME_TAGS.has(t.name)) continue;
+    const list = waiting.get(t.name) ?? [];
+    if (!t.close) list.push(i);
+    else { const open = list.pop(); if (open !== undefined) closeAt.set(open, i); }
+    waiting.set(t.name, list);
+  }
+  const out: PageLine[] = [];
+  let buf: string[] = [];
+  let link: string | null = null;
+  let date: string | null = null;
+  let pos = 0;
+  const flush = () => {
+    const text = clean(buf.join('')).slice(0, 500);
+    const href = link;
+    buf = [];
+    link = null;
+    if (!text || out.length >= 3_000) return;
+    if (!href && text.length <= 24 && /^[\d０-９年月日/.\-（）()月火水木金土日令和平成元\s]+$/.test(text) && /[\d０-９]/.test(text)) { date = text; return; }
+    out.push({ text: date ? `${date} ${text}` : text, url: href });
+    date = null;
+  };
+  for (let i = 0; i < tags.length; i += 1) {
+    const t = tags[i]!;
+    buf.push(src.slice(pos, t.start), ' ');
+    pos = t.end;
+    const skipTo = t.close ? undefined : closeAt.get(i);
+    if (skipTo !== undefined) { flush(); i = skipTo; pos = tags[skipTo]!.end; continue; }
+    if (LINE_TAGS.has(t.name)) flush();
+    if (t.name === 'a' && !t.close && !link) {
+      const href = attr(t.attrs, 'href');
+      if (href && !href.startsWith('#')) {
+        try {
+          const u = new URL(decodeEntities(href.trim()), base);
+          if (/^https?:$/.test(u.protocol)) { u.hash = ''; link = u.toString(); }
+        } catch { /* 読めない住所はリンクなしにする */ }
+      }
+    }
+  }
+  buf.push(src.slice(pos));
+  flush();
+  return out;
+}
+
 /** ページの印（余白と数字以外の揺れを詰めた文字の指紋）。 */
 export function pageHash(text: string): string {
   return createHash('sha256').update(text.replace(/\s+/g, ' ').trim()).digest('hex').slice(0, 32);
