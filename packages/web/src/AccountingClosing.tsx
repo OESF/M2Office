@@ -15,7 +15,8 @@ import { ExpenseNoteText, yen, type ExpenseNote } from './ExpenseForm.js';
 
 const STATE: Record<BkClosingStep['state'], string> = { todo: 'まだ', posted: '仕訳を入れました', stale: '数字が変わりました', confirmed: '確かめました', none: '該当なし' };
 const ended = (s: BkClosingStep) => s.state === 'posted' || s.state === 'confirmed' || s.state === 'none';
-const toYen = (s: string): number | null => { const n = Number(s.replace(/[,，円\s]/g, '')); return s.trim() === '' || !Number.isFinite(n) ? null : Math.round(n); };
+/** 入れた字を円の整数にする。空か読めなければ `null`。 */
+export const toYen = (s: string): number | null => { const n = Number(s.replace(/[,，円\s]/g, '').replace(/^[△▲−ー]/, '-')); return s.trim() === '' || !Number.isFinite(n) ? null : Math.round(n); };
 
 /** 額の欄。入れ終わったとき（欄を離れるか Enter）に残す。 */
 export function YenInput({ label, value, onSave, hint }: { label: string; value: number | null; onSave: (n: number | null) => void; hint?: string }) {

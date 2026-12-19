@@ -44,8 +44,8 @@ export const CORPORATE_TAX_RATES: CorporateTaxRates[] = [
 ];
 
 /** 均等割の標準の年額（都道府県＋市町村）。資本金等の額と、市町村の中の従業者の数で決まる。対象は資本金等 1 億円まで。 */
-export function perCapitaLevy(capital: number, employees: number): number | null {
-  if (capital <= 10_000_000) return 20_000 + (employees > 50 ? 120_000 : 50_000);
-  if (capital <= 100_000_000) return 50_000 + (employees > 50 ? 150_000 : 130_000);
+export function perCapitaLevy(capital: number, employees: number): { prefecture: number; city: number } | null {
+  if (capital <= 10_000_000) return { prefecture: 20_000, city: employees > 50 ? 120_000 : 50_000 };
+  if (capital <= 100_000_000) return { prefecture: 50_000, city: employees > 50 ? 150_000 : 130_000 };
   return null;
 }

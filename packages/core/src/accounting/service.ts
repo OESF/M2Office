@@ -33,6 +33,8 @@ import { accountOf, monthRange, monthResults, monthsBetween, trialBalance, whatI
 import { buildStatements } from './statements.js';
 import { checkMonth, recurringOut } from './checks.js';
 import { AccountingClosing, type ClosingDeps } from './closing-service.js';
+import type { ReturnDeps } from './returns/common.js';
+import { CorporateReturns } from './returns/corporate-service.js';
 import { AccountingReturns } from './returns/service.js';
 import { buildExport, type ExportInput } from './export.js';
 import { ledgerRows } from './ledger.js';
@@ -138,6 +140,7 @@ export class AccountingService {
   readonly closing: AccountingClosing;
   /** 申告（第58.19節）。 */
   readonly returns: AccountingReturns;
+  readonly corporate: CorporateReturns;
   private readonly log: Logger;
   private readonly now: () => Date;
   /** 同じ会社の取り込みを、1 つずつにする。 */
@@ -152,13 +155,15 @@ export class AccountingService {
       store: deps.store, llmFor: deps.llmFor, stockValue: deps.stockValue, now: this.now, log: this.log, open, record,
       books: async (c, to) => ({ accounts: c.accounts, totals: await deps.store.monthTotals(c.tenantId, bkMonthEnd(to)), settings: { ...c.settings, fiscalStartMonth: c.fiscalStartMonth } }),
     });
-    this.returns = new AccountingReturns({
-      store: deps.store, closing: this.closing, now: this.now, open, record,
+    const returnDeps: ReturnDeps = {
+      store: deps.store, closing: this.closing, now: this.now, open, record, cashAccounts: (c) => this.cashAccounts(c),
       company: async (tenantId) => {
         const c = (await deps.repo.getTenantSettings(tenantId)).company;
         return { taxOffice: '', etaxId: '', corporateNumber: c.invoiceRegistrationNumber.replace(/\D/g, ''), name: c.legalName || c.shortName, nameKana: '', postalCode: c.postalCode, address: c.address, phone: c.phone, representative: '', representativeKana: '', refund: null };
       },
-    });
+    };
+    this.returns = new AccountingReturns(returnDeps);
+    this.corporate = new CorporateReturns(returnDeps);
   }
 
   private today(): string { return new Date(this.now().getTime() + JST).toISOString().slice(0, 10); }
@@ -1227,7 +1232,7 @@ export class AccountingService {
 
   // ---- 帳簿を見る ------------------------------------------------------------------------------
 
-  private cashAccounts(c: Ctx): Set<string> { return new Set([accountOf(c.accounts, 'cash'), ...c.banks.filter((b) => b.kind === 'bank').map((b) => b.accountId)]); }
+  private cashAccounts(c: Pick<Ctx, 'accounts' | 'banks'>): Set<string> { return new Set([accountOf(c.accounts, 'cash'), ...c.banks.filter((b) => b.kind === 'bank').map((b) => b.accountId)]); }
 
   /** 年度の、月ごとの損益と月末の残り（見られる人だけ）。 */
   async results(who: BkUser, month?: string): Promise<Fail | { from: string; to: string; start: string; results: BkMonthResult[] }> {
@@ -1403,8 +1408,8 @@ export class AccountingService {
     const years: string[] = [];
     for (let y = bkFiscalYear(c.start, c.fiscalStartMonth).to; y <= bkFiscalYear(to, c.fiscalStartMonth).to; y = bkShiftMonth(y, 12)) years.push(y);
     const list = await Promise.all(years.map(async (y) => ({ to: y, answers: await this.deps.store.getClosing(c.tenantId, y) })));
-    const returns = await Promise.all(years.map(async (y) => ({ to: y, answers: await this.deps.store.getReturn(c.tenantId, y) })));
-    return { filer: await this.deps.store.getFiler(c.tenantId), returns: returns.flatMap((x) => (x.answers ? [{ to: x.to, answers: x.answers }] : [])), assets: await this.deps.store.listAssets(c.tenantId), answers: list.flatMap((x) => (x.answers ? [{ to: x.to, answers: x.answers }] : [])) };
+    const returns = async <K extends 'consumption' | 'corporate'>(kind: K) => (await Promise.all(years.map(async (y) => ({ to: y, answers: await this.deps.store.getReturn(c.tenantId, y, kind) })))).flatMap((x) => (x.answers ? [{ to: x.to, answers: x.answers }] : []));
+    return { filer: await this.deps.store.getFiler(c.tenantId), returns: { consumption: await returns('consumption'), corporate: await returns('corporate') }, assets: await this.deps.store.listAssets(c.tenantId), answers: list.flatMap((x) => (x.answers ? [{ to: x.to, answers: x.answers }] : [])) };
   }
 
   /** 帳簿を書き出す（経理の担当だけ）。M2Office はどこにも送らない。 */
@@ -1472,10 +1477,14 @@ export class AccountingService {
       await this.notify(tenantId, (await this.officers(tenantId)).map((u) => u.id), `${monthText(c.open)}の帳簿を、まだ締めていません`, '明細を入れて、点検を見てください。[帳簿を開く](/accounting/close)');
       notified = true;
     }
-    const soon = jst.getUTCHours() >= 9 ? await this.returns.reminder(c) : null;
-    if (soon) {
-      const [, m, d] = soon.due.split('-').map(Number);
-      await this.notify(tenantId, (await this.officers(tenantId)).map((u) => u.id), `消費税の申告と納付の期限は ${m} 月 ${d} 日です`, `${monthText(soon.to)}に終わった年度の申告書を、まだ出していません。[申告を開く](/accounting/return)`);
+    // 消費税と法人税は期限が同じことが多いので、同じ日に分かったものは 1 通で知らせる
+    const soon = new Map<string, { to: string; due: string; names: string[] }>();
+    for (const [name, r] of jst.getUTCHours() >= 9 ? [['法人税', await this.corporate.reminder(c)], ['消費税', await this.returns.reminder(c)]] as const : []) {
+      if (r) soon.set(`${r.to} ${r.due}`, { ...r, names: [...(soon.get(`${r.to} ${r.due}`)?.names ?? []), name] });
+    }
+    for (const r of soon.values()) {
+      const [, m, d] = r.due.split('-').map(Number);
+      await this.notify(tenantId, (await this.officers(tenantId)).map((u) => u.id), `${r.names.join('と')}の申告の期限は ${m} 月 ${d} 日です`, `${monthText(r.to)}に終わった年度の申告書を、まだ出していません。納付も要ります。[申告を開く](/accounting/return)`);
       notified = true;
     }
     const month = c.periods.at(-1)?.month;

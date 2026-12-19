@@ -4,6 +4,7 @@
  * **額は決まった計算だけが作る。** AI が受け持つのは、資産の種類（耐用年数の一覧のどれか）を選ぶことだけ。
  */
 
+import type { BkLevies } from './accounting-corporate.js';
 import { BK_LIMITS } from './accounting.js';
 
 /** 資産の種類。既定の科目の ID と同じ（`land` は償却しない）。 */
@@ -196,6 +197,8 @@ export interface BkTaxEstimate {
   income: number;
   lines: BkTaxLine[];
   total: number;
+  /** 税の種類ごとの年の額（中間を引く前）。地方税の率を直した会社は、都道府県と市区町村を分けられないので、合計を `city` に入れる */
+  levies: BkLevies;
   /** 計算できないわけ */
   stop: string;
   notes: string[];

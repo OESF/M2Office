@@ -15,8 +15,8 @@ const num = (n: number): string => (n < 0 ? `△${Math.abs(n).toLocaleString('ja
 const day = (d: string): string => `${Number(d.slice(0, 4))} 年 ${Number(d.slice(5, 7))} 月 ${Number(d.slice(8, 10))} 日`;
 const BLANK = '（　　　　）';
 
-/** 個別注記表の文。会社の帳簿から分かることだけを書き、分からないところは空けておく。 */
-export function notesText(v: BkClosingView, b: Books): string[] {
+/** 個別注記表の文。会社の帳簿と `known`（法人税の申告の答えから分かること）から分かることだけを書き、分からないところは空けておく。 */
+export function notesText(v: BkClosingView, b: Books, known: { shares: number | null; dividend: number } | null = null): string[] {
   const used = [...new Set(v.assets.filter((a) => a.year.amount > 0).map((a) => a.method))];
   const stock = v.steps.find((s) => s.kind === 'inventory')?.state !== 'none';
   const name = (id: string) => b.accounts.find((a) => a.id === id)?.name ?? id;
@@ -30,7 +30,7 @@ export function notesText(v: BkClosingView, b: Books): string[] {
     `　(${stock ? 3 : 2}) 消費税等の会計処理　${b.settings.taxpayer === 'exempt' ? '免税事業者のため、税込の額で計上しています' : isExcluded(b.settings) ? '税抜の方式によっています' : '税込の方式によっています'}`, '',
     '2. 貸借対照表に関する注記',
     ...(total.size > 0 ? [...total].map(([id, n]) => `　有形固定資産の減価償却累計額（${name(id)}）　${num(n)} 円`) : ['　有形固定資産の減価償却累計額　なし']), '',
-    '3. 株主資本等変動計算書に関する注記', `　(1) 年度の終わりの発行済株式の数　${BLANK} 株`, `　(2) 年度の中に行った剰余金の配当　${BLANK}`, '',
+    '3. 株主資本等変動計算書に関する注記', `　(1) 年度の終わりの発行済株式の数　${known?.shares ? known.shares.toLocaleString('ja-JP') : BLANK} 株`, `　(2) 年度の中に行った剰余金の配当　${known ? known.dividend > 0 ? `${num(known.dividend)} 円` : 'なし' : BLANK}`, '',
     '4. そのほかの注記', `　${BLANK}`,
   ];
 }

@@ -5,7 +5,7 @@
  * 端数の切り捨て（課税標準は千円未満、税額は百円未満）は、申告書の記載の決まりに合わせる。
  */
 
-import type { BkClosingAnswers, BkTaxEstimate, BkTaxLine } from '@m2office/shared';
+import { BK_NO_LEVIES, type BkClosingAnswers, type BkTaxEstimate, type BkTaxLine } from '@m2office/shared';
 import { CORPORATE_TAX_RATES, perCapitaLevy, type CorporateTaxRates } from './law/corporate-tax.js';
 
 const down = (n: number, unit: number): number => Math.floor(Math.max(0, n) / unit) * unit;
@@ -45,20 +45,51 @@ export interface EstimateInput {
   officerExcess: number;
   entertainmentOver: number;
   answers: Pick<BkClosingAnswers, 'fines' | 'businessTaxPaid' | 'carriedLoss' | 'capital' | 'employees' | 'local'>;
+  /** 「申告」の画面の答えから分かること（第58.19.3節）。無ければ、決算の答えだけで見込む */
+  more?: EstimateMore;
+}
+
+/** 申告の答えのうち、税額に関わるもの。 */
+export interface EstimateMore {
+  adjustments: { label: string; amount: number }[];
+  /** 寄附金の損金にならない額（寄附の前の所得から計算する） */
+  donationOver: (incomeBefore: number) => number;
+  /** 利息から引かれた所得税 */
+  withheldTax: number;
+  carriedLoss: number | null;
+  businessTaxPaid: number | null;
+  /** 東京 23 区だけの会社（住民税は都に 1 つで納める） */
+  tokyo: boolean;
+}
+
+/** 所得（千円未満切り捨て）にかかる、国の 3 つの税。 */
+export function nationalTaxes(income: number, months: number, r: CorporateTaxRates): { low: number; rest: number; lowTax: number; restTax: number; corporate: number; base: number; local: number; deduction: number; defenseBase: number; defense: number } {
+  const part = (yen: number) => Math.floor((yen * months) / 12);
+  const low = Math.min(income, down(part(r.lowLimit), 1000));
+  const rest = income - low;
+  const [lowTax, restTax] = [pct(low, r.low), pct(rest, r.high)];
+  const corporate = lowTax + restTax;
+  const base = down(corporate, 1000);
+  const deduction = r.defense ? part(r.defense.deduction) : 0;
+  const defenseBase = r.defense ? down(corporate - deduction, 1000) : 0;
+  return { low, rest, lowTax, restTax, corporate, base, local: pct(base, r.local), deduction, defenseBase, defense: r.defense ? pct(defenseBase, r.defense.rate) : 0 };
 }
 
 /** 法人税・地方法人税・防衛特別法人税・事業税・特別法人事業税・住民税の見込みを出す。 */
 export function estimateTax(i: EstimateInput): BkTaxEstimate {
-  const { answers: a } = i;
+  const { answers: a, more } = i;
+  const businessPaid = more?.businessTaxPaid ?? a.businessTaxPaid;
   const adjustments = [
     { label: '役員の報酬のうち損金にならない額', amount: i.officerExcess }, { label: '交際費の上限を超えた額', amount: i.entertainmentOver }, { label: '罰金・延滞税など', amount: a.fines },
-    { label: 'この年度に納めた事業税', amount: -a.businessTaxPaid },
+    { label: 'この年度に納めた事業税', amount: -businessPaid }, ...(more?.adjustments ?? []),
   ].filter((x) => x.amount !== 0);
-  const before = i.pretax + adjustments.reduce((n, x) => n + x.amount, 0);
-  const used = Math.min(a.carriedLoss, Math.max(0, before));
+  const sum = () => i.pretax + adjustments.reduce((n, x) => n + x.amount, 0);
+  if (more) adjustments.push(...[{ label: '寄附金のうち損金にならない額', amount: more.donationOver(sum()) }, { label: '利息から引かれた所得税', amount: more.withheldTax }].filter((x) => x.amount !== 0));
+  const before = sum();
+  const used = Math.min(more?.carriedLoss ?? a.carriedLoss, Math.max(0, before));
   if (used > 0) adjustments.push({ label: '繰り越した欠損金', amount: -used });
   const income = down(before - used, 1000);
-  const base = { pretax: i.pretax, adjustments, income, lines: [] as BkTaxLine[], total: 0, notes: [] as string[] };
+  const base = { pretax: i.pretax, adjustments, income, lines: [] as BkTaxLine[], total: 0, levies: { ...BK_NO_LEVIES }, notes: [] as string[] };
   const stop = (text: string): BkTaxEstimate => ({ ...base, stop: text });
   const r = corporateRates(i.startDay);
   if (!r) return stop(`${i.startDay.slice(0, 4)} 年 ${Number(i.startDay.slice(5, 7))} 月に始まる年度の税率の表が、まだ M2Office にありません。更新を待ってください`);
@@ -70,39 +101,43 @@ export function estimateTax(i: EstimateInput): BkTaxEstimate {
   const lines: BkTaxLine[] = [];
   const add = (label: string, b: number, rate: number, amount: number) => { if (amount > 0 || label === '均等割') lines.push({ label, base: b, rate: rate ? `${rate}%` : '', amount }); return amount; };
 
-  const low = Math.min(income, down(part(r.lowLimit), 1000));
-  const corporate = pct(low, r.low) + pct(income - low, r.high);
-  add(`法人税（年 ${r.lowLimit / 10_000} 万円まで）`, low, r.low, pct(low, r.low));
-  add('法人税（それを超えた分）', income - low, r.high, pct(income - low, r.high));
-  const corporateDue = down(corporate, 100);
-  const taxBase = down(corporate, 1000);
-  const local = add('地方法人税', taxBase, r.local, down(pct(taxBase, r.local), 100));
-  const defenseBase = r.defense ? down(corporate - part(r.defense.deduction), 1000) : 0;
-  const defense = r.defense ? add('防衛特別法人税', defenseBase, r.defense.rate, down(pct(defenseBase, r.defense.rate), 100)) : 0;
+  const t = nationalTaxes(income, i.months, r);
+  const taxBase = t.base;
+  add(`法人税（年 ${r.lowLimit / 10_000} 万円まで）`, t.low, r.low, t.lowTax);
+  add('法人税（それを超えた分）', t.rest, r.high, t.restTax);
+  const credit = Math.min(more?.withheldTax ?? 0, t.corporate);
+  if (credit > 0) lines.push({ label: '利息から引かれた所得税の分', base: 0, rate: '', amount: -credit });
+  const corporateDue = down(t.corporate - credit, 100);
+  const local = add('地方法人税', taxBase, r.local, down(t.local, 100));
+  const defense = r.defense ? add('防衛特別法人税', t.defenseBase, r.defense.rate, down(t.defense, 100)) : 0;
 
   const [first, second] = [down(part(4_000_000), 1000), down(part(8_000_000), 1000)];
   const tiers = [Math.min(income, first), Math.max(0, Math.min(income, second) - first), Math.max(0, income - second)] as const;
   const names = ['年 400 万円まで', '年 400 万円を超え 800 万円まで', '年 800 万円を超えた分'];
-  const business = (rates: readonly number[]) => tiers.map((t, n) => down(pct(t, rates[n]!), 100));
+  const business = (rates: readonly number[]) => tiers.map((x, n) => down(pct(x, rates[n]!), 100));
   const standard = business(r.business);
   const actual = business(a.local.business ?? r.business);
-  tiers.forEach((t, n) => add(`事業税（${names[n]}）`, t, (a.local.business ?? r.business)[n]!, actual[n]!));
+  tiers.forEach((x, n) => add(`事業税（${names[n]}）`, x, (a.local.business ?? r.business)[n]!, actual[n]!));
   const standardTotal = standard.reduce((n, x) => n + x, 0);
   const special = add('特別法人事業税', standardTotal, r.specialBusiness, down(pct(standardTotal, r.specialBusiness), 100));
 
   const both = r.inhabitants.prefecture + r.inhabitants.city;
-  const inhabitants = a.local.inhabitants === null
-    ? add('法人税割（都道府県）', taxBase, r.inhabitants.prefecture, down(pct(taxBase, r.inhabitants.prefecture), 100)) + add('法人税割（市区町村）', taxBase, r.inhabitants.city, down(pct(taxBase, r.inhabitants.city), 100))
-    : add('法人税割', taxBase, a.local.inhabitants, down(pct(taxBase, a.local.inhabitants), 100));
-  const levy = a.local.perCapita ?? perCapitaLevy(a.capital, a.employees)!;
-  const perCapita = add('均等割', 0, 0, down(part(levy), 100));
+  const merged = a.local.inhabitants !== null || more?.tokyo === true;
+  const split = merged ? [0, add('法人税割', taxBase, a.local.inhabitants ?? both, down(pct(taxBase, a.local.inhabitants ?? both), 100))] as const
+    : [add('法人税割（都道府県）', taxBase, r.inhabitants.prefecture, down(pct(taxBase, r.inhabitants.prefecture), 100)), add('法人税割（市区町村）', taxBase, r.inhabitants.city, down(pct(taxBase, r.inhabitants.city), 100))] as const;
+  const head = perCapitaLevy(a.capital, a.employees)!;
+  const levy = a.local.perCapita !== null ? [0, down(part(a.local.perCapita), 100)] as const : [down(part(head.prefecture), 100), down(part(head.city), 100)] as const;
+  add('均等割', 0, 0, levy[0] + levy[1]);
 
-  const total = corporateDue + local + defense + actual.reduce((n, x) => n + x, 0) + special + inhabitants + perCapita;
+  const levies = { corporate: corporateDue + local + defense, prefecture: split[0] + levy[0], city: split[1] + levy[1], business: actual.reduce((n, x) => n + x, 0) + special };
+  // 23 区だけの会社は都に、率を直した会社は合計だけが分かる
+  if (more?.tokyo) { levies.prefecture += levies.city; levies.city = 0; } else if (merged || a.local.perCapita !== null) { levies.city += levies.prefecture; levies.prefecture = 0; }
+  const total = levies.corporate + levies.prefecture + levies.city + levies.business;
   const notes = [
-    '寄附金の限度・税額控除・特別償却・留保金課税・受取配当は、入っていません',
+    more ? '税額控除・特別償却・留保金課税・受取配当は、入っていません' : '寄附金の限度・税額控除・特別償却・留保金課税・受取配当は、入っていません',
     ...(a.local.business === null || a.local.inhabitants === null || a.local.perCapita === null ? [`地方税は標準の率（法人税割は合わせて ${both}%）と均等割です。会社の所在地の率が違えば、直してください`] : []),
     '繰り越した欠損金を使えるのは、赤字の年度に青色申告をして、その後も毎年申告を出している会社だけです',
     ...(before < 0 ? [`所得は ${Math.abs(before).toLocaleString('ja-JP')} 円の赤字です。青色申告なら、次の年度から 10 年、欠損金として繰り越せます`] : []),
   ];
-  return { ...base, lines, total, stop: '', notes };
+  return { ...base, lines, total, levies, stop: '', notes };
 }

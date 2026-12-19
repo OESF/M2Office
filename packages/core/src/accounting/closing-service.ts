@@ -9,7 +9,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   BK_ASSET_KIND_LABELS, BK_BAD_DEBT_LABELS, BK_CLOSING_KINDS, BK_CLOSING_LABELS, BK_CLOSING_LIMITS, BK_DEP_LABELS, BK_LIMITS, DEFAULT_BK_ACCOUNTS, DEFAULT_CLOSING_ANSWERS, bkFiscalYear, bkMonthEnd, bkShiftMonth,
-  type AccountingSettings, type BkAccount, type BkAsset, type BkAssetGuess, type BkAssetKind, type BkAssetOption, type BkBadDebtWay, type BkClosingAnswers, type BkClosingKind, type BkClosingStep, type BkClosingView, type BkDepMethod,
+  type AccountingSettings, type BkAccount, type BkAsset, type BkBankAccount, type BkAssetGuess, type BkAssetKind, type BkAssetOption, type BkBadDebtWay, type BkClosingAnswers, type BkClosingKind, type BkClosingStep, type BkClosingView, type BkDepMethod,
   type BkEntry, type BkInterim, type BkPeriod, type TaxRateEntry,
 } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
@@ -21,6 +21,7 @@ import { accountOf, bookLines, isExcluded, trialBalance, type Books } from './ca
 import { CLOSING_ACCOUNTS, accrualDrafts, assetDrafts, badDebtDrafts, consumptionDrafts, corporateDrafts, costOf, inventoryDrafts, prepaidDrafts } from './closing.js';
 import { USEFUL_LIVES } from './law/useful-life.js';
 import { consumptionFromBooks, consumptionResult } from './returns/books.js';
+import { corpAnswers, donationsOf, estimateMore, type CorpAnswered } from './returns/corporate-books.js';
 import type { Draft, OpenItem } from './posting.js';
 import { AccountingRefused, type AccountingStore } from './store.js';
 import { entertainmentOver, estimateTax, officerExcess } from './tax-estimate.js';
@@ -35,6 +36,7 @@ export interface ClosingBooks {
   fiscalStartMonth: number;
   accounts: BkAccount[];
   periods: BkPeriod[];
+  banks: BkBankAccount[];
   start: string;
   /** 次に締める月 */
   open: string;
@@ -103,8 +105,22 @@ export function mergeAnswers(cur: BkClosingAnswers, patch: Record<string, unknow
   return next;
 }
 
+/** 法人税などの科目の、年度の中の動き（申告書の納税充当金の計算に使う。第58.19.3節）。 */
+export interface CorporateLedger {
+  /** 未払法人税等の、始めの残り・納付で減った額・足した額 */
+  reserve: { open: number; paid: number; added: number };
+  /** 「法人税、住民税及び事業税」のうち、決算の計上と中間の納付のほか（前の年度の税金・引かれた所得税・延滞税など） */
+  other: number;
+  /** 中間の納付が、いま「法人税、住民税及び事業税」に入っている額 */
+  interim: number;
+  /** 前の年度の税金を、未払ではなく、納めたときの費用にした会社か */
+  paidAsCost: boolean;
+  /** 未収入金の始めの残り（戻る税金が入っているはず） */
+  receivable: number;
+}
+
 /** 作った決算の中身（画面に出すものと、入れる仕訳の案）。 */
-export interface ClosingBuilt { view: BkClosingView; drafts: Map<BkClosingKind, Draft[]>; posted: BkEntry[]; books: ClosingBooks; /** 年度の仕訳（始めの残高を除く） */ entries: BkEntry[]; /** 年度の月の数 */ months: number }
+export interface ClosingBuilt { view: BkClosingView; drafts: Map<BkClosingKind, Draft[]>; posted: BkEntry[]; books: ClosingBooks; /** 年度の仕訳（始めの残高を除く） */ entries: BkEntry[]; /** 年度の月の数 */ months: number; /** 帳簿の合計（決算書を作るもと）と、年度の中で帳簿のある始めの月 */ ledger: Books; began: string; /** 法人税などの科目の動き */ corporate: CorporateLedger; /** 「申告」の法人税の答え */ answered: CorpAnswered }
 
 /**
  * 決算の処理。
@@ -281,10 +297,26 @@ export class AccountingClosing {
 
     // ---- 法人税など ----
     const pretax = trial.rows.reduce((n, r) => n + (r.section === 'sales' || r.section === 'other-income' || r.section === 'special-income' ? r.closing - r.opening : r.section === 'cogs' || r.section === 'sga' || r.section === 'other-expense' || r.section === 'special-loss' ? r.opening - r.closing : 0), 0);
-    const tax = estimateTax({ startDay: `${months < 12 ? c.start : from}-01`, months, pretax, officerExcess: answers.officerExcess ?? officer.excess, entertainmentOver: entertainment.over, answers });
+    const payable = std('corporate-tax-payable');
+    const side = (kind: 'debit' | 'credit') => inYear.flatMap((e) => e.lines).filter((l) => l.accountId === payable && l.side === kind).reduce((n, l) => n + l.amount, 0);
+    const taxCost = new Set(c.accounts.filter((a) => a.section === 'corporate-tax').map((a) => a.id));
+    const interimIn = answers.interimCorporate && taxCost.has(answers.interimCorporate.accountId) ? answers.interimCorporate.amount : 0;
+    const openOf = (id: string) => trial.rows.find((r) => r.accountId === id)?.opening ?? 0;
+    const reserve = { open: openOf(payable), paid: side('debit'), added: side('credit') };
+    const corp = await corpAnswers(store, c.tenantId, to, partial && answers.founded);
+    // 寄附の一覧に答えるまでは、「寄附金」の科目の仕訳を使う
+    if (corp.answers.donations.length === 0) corp.answers.donations = donationsOf(c.accounts, inYear);
+    const unpaid = corp.answers.opening ? Object.values(corp.answers.opening.unpaid).reduce((n, x) => n + x, 0) : 0;
+    const corporate: CorporateLedger = {
+      reserve, interim: interimIn, receivable: openOf(std('other-receivable')), paidAsCost: unpaid > 0 && reserve.open === 0 && reserve.paid === 0,
+      other: [...taxCost].reduce((n, id) => n + without(id, 'corporate'), 0) - interimIn,
+    };
+    // 「申告」に答えがあれば、申告書と同じ所得で見込む
+    const more = corp.saved || corp.carried ? estimateMore(corp.answers, corporate, `${months < 12 ? c.start : from}-01`, months, ['capital', 'capital-surplus'].reduce((n, id) => n + closingOf(std(id)), 0)) : undefined;
+    const tax = estimateTax({ startDay: `${months < 12 ? c.start : from}-01`, months, pretax, officerExcess: answers.officerExcess ?? officer.excess, entertainmentOver: entertainment.over, answers, ...(more ? { more } : {}) });
     if (mid && !tax.stop) tax.stop = mid;
-    if (tax.stop) stops.set('corporate', tax.stop); else drafts.set('corporate', corporateDrafts(to, tax.total, answers.interimCorporate));
-    notes.set('corporate', ['申告の額ではなく、見込みです']);
+    if (tax.stop) stops.set('corporate', tax.stop); else drafts.set('corporate', corporateDrafts(to, tax.levies, answers.interimCorporate, corp.saved ? corp.answers.interim : null));
+    notes.set('corporate', [more ? '「申告」の画面の申告書と、同じ所得で計算しています' : '申告の額ではなく、見込みです。「申告」の「法人税」に答えると、申告書と同じ額になります']);
 
     const steps = BK_CLOSING_KINDS.map((kind): BkClosingStep => {
       const want = this.toCompany(c, drafts.get(kind) ?? []);
@@ -306,7 +338,7 @@ export class AccountingClosing {
       from, to, years: y.all, locked, partial, why: locked ? 'この年度は閉じてあります' : to >= c.open ? `${monthText(c.open)}から ${monthText(to)}までを締めると、決算の仕訳を入れられます` : '', steps, answers, assets, assetGaps, candidates,
       specialLeft: Math.max(0, specialCap - specialUsed), inventory: { before, stock }, accrualRows, prepaidRows, receivables, officer, entertainment, consumption: { received, paid, due }, tax, lives: USEFUL_LIVES,
     };
-    return { view, drafts, posted, books: c, entries: inYear, months };
+    return { view, drafts, posted, books: c, entries: inYear, months, ledger: books, began, corporate, answered: corp };
   }
 
   /** 決算の画面に出すもの（経理の担当だけ）。 */

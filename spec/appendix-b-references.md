@@ -233,7 +233,7 @@ iPhone で撮った名刺の写真を渡すと、読み取って Excel に追記
 | 国税庁の新着のお知らせ・厚生労働省の新着（RSS） | 見張りの見る先として、機械で読めること | https://www.nta.go.jp/information/news/index.htm |
 | 弥生会計のサポート（税区分の一覧） | 弥生会計に渡す仕訳の税区分の名前（第58.17節） | https://support.yayoi-kk.co.jp/subcontents.html?page_id=18111 |
 
-### B.12 会計と申告の資料（第 0.735.0 版。決算の分は第 0.736.0 版、消費税の申告の分は第 0.737.0 版）
+### B.12 会計と申告の資料（第 0.735.0 版。決算の分は第 0.736.0 版、消費税の申告の分は第 0.737.0 版、法人税の申告の分は第 0.738.0 版）
 
 2026-12-19 に原文を読んだもの。
 
@@ -260,8 +260,9 @@ iPhone で撮った名刺の写真を渡すと、読み取って Excel に追記
 | 減価償却資産の耐用年数等に関する省令（e-Gov） | 別表の耐用年数・償却率・保証率 | https://laws.e-gov.go.jp/law/340M50000040015 |
 | 地方税法（e-Gov） | 法人住民税と法人事業税の標準税率・均等割（51 条・52 条・72 条の 24 の 7・312 条・314 条の 4） | https://laws.e-gov.go.jp/law/325AC0000000226 |
 | 特別法人事業税及び特別法人事業譲与税に関する法律（e-Gov） | 税率（7 条） | https://laws.e-gov.go.jp/law/431AC0000000004 |
-| e-Tax 仕様書一括ダウンロード（2026-12-20 に取得） | 手続き `RSH0020`・`RSH0040` の帳票と欄・XML の決まり・税務署の番号 | https://www.e-tax.nta.go.jp/shiyo/ksk2/download/e-taxall.CAB |
+| e-Tax 仕様書一括ダウンロード（2026-12-20 に取得） | 手続き `RSH0020`・`RSH0040`・`RHO0012` の帳票と欄・XML の決まり・税務署の番号・決算書の CSV の形と標準の勘定科目の名前 | https://www.e-tax.nta.go.jp/shiyo/ksk2/download/e-taxall.CAB |
 | 国税庁 法人用 消費税及び地方消費税の申告書（一般用）の書き方 | 計算の順と設例（自動テストに使う） | https://www.nta.go.jp/publication/pamph/shohi/kaisei/yoshiki/pdf/202411_01.pdf |
 | 国税庁 法人用 消費税及び地方消費税の申告書（簡易課税用）の書き方 | 事業の種類と特例・設例（自動テストに使う） | https://www.nta.go.jp/publication/pamph/shohi/kaisei/yoshiki/pdf/202411_02.pdf |
+| 国税庁 適用額明細書の記載の手引（令和 8 年。2026-12-20 に確認） | 業種の番号と、特例の区分番号 | https://www.nta.go.jp/publication/pamph/hojin/tekiyougaku/r08.htm |
 
 検索の結果だけで、原文を開いて確かめていないもの: 法人の代表者がマイナンバーカードで署名できること、PCdesk（DL 版）がほかのソフトの XML を取り込めること、グレーゾーン解消制度に AI の税務相談の先例が無いこと。段 3 を作る前に確かめる。

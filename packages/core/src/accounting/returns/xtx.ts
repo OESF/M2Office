@@ -2,10 +2,11 @@
  * @file e-Tax に読み込む申告のデータ（`.xtx`。仕様書 第58.19.2節）を作る。
  *
  * 国税庁が公開している仕様（手続・帳票の版、欄のタグ、並び）に合わせて XML を組み立てる。**署名は付けない。** 会社の代表者が e-Tax のソフトに読み込んで、署名して送る。
- * 様式の形は、欄の番号を使った短い書き方（`タグ=欄`・`タグ(中身)`・`タグ=@会社の情報`・`タグ=#区分`）で持つ。値の無い欄は書かない。
+ * 様式の形は、`etax.ts` の短い書き方で持つ（`タグ=#区分` は、はい・いいえなどの区分）。
  */
 
 import type { BkFiler } from '@m2office/shared';
+import { aboutFiler, day, own, wrapReturn, writeForms } from './etax.js';
 import type { Boxes } from './consumption.js';
 
 /** 申告のデータの材料。 */
@@ -78,54 +79,10 @@ SHB067/1.0(
   SHB067-2(DVE00000(DVE00010(${abc('5-3', '20', 'DVE00020 DVE00030 DVE00040')}) DVE00050(DVE00060(DVE00070=#kind75 ${abc('5-3', '21', 'DVE00080 DVE00090 DVE00100')})
     DVE00110(${Array.from({ length: 15 }, (_, i) => `DVE${t5(120 + 40 * i)}(${abc('5-3', String(22 + i), [10, 20, 30].map((x) => `DVE${t5(120 + 40 * i + x)}`).join(' '))})`).join(' ')})) DVE00720(${abc('5-3', '37', 'DVE00730 DVE00740 DVE00750')}))))`;
 
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const el = (tag: string, body: string, attrs = '') => `<${tag}${attrs}>${body}</${tag}>`;
-const gen = (tag: string, v: string | number) => el(`gen:${tag}`, esc(String(v)));
-/** 手続と区分だけは、共通の型ではなく消費税の様式の名前で書く（国税庁のスキーマの決まり）。 */
-const own = (tag: string, v: string | number) => el(tag, esc(String(v)));
 const RATE_NAME = ['', '90％', '80％', '70％', '60％', '50％', '40％'];
-
-/** 日付を、元号の年月日にする（令和だけ）。 */
-const day = (s: string): string => { const [y, m, d] = s.split('-').map(Number) as [number, number, number]; return gen('era', 5) + gen('yy', y - 2018) + gen('mm', m) + gen('dd', d); };
-
-/** 電話番号を 3 つに分ける。区切りが無ければ、終わりの 4 桁ずつで分ける。 */
-export function splitPhone(s: string): [string, string, string] | null {
-  const t = s.normalize('NFKC').replace(/[^\d-]/g, '').split('-').filter(Boolean);
-  const d = t.join('');
-  if (t.length === 3 && t[0]!.length <= 6 && t[1]!.length <= 4 && t[2]!.length <= 4) return [t[0]!, t[1]!, t[2]!];
-  return d.length === 10 || d.length === 11 ? [d.slice(0, d.length - 8), d.slice(-8, -4), d.slice(-4)] : null;
-}
-
-/** 申告のデータに書ける文字にする（半角のカナは全角に、改行は空白に）。 */
-export const formText = (s: string): string => s.replace(/[ｦ-ﾟ]+/g, (x) => x.normalize('NFKC')).replace(/[\s\u0000-\u001f\u007f]+/g, ' ').trim();
-
-/** 申告のデータに書けない字（人の名前などの、めったに使わない漢字や絵文字）。 */
-export const badLetters = (s: string): string[] => [...new Set([...formText(s)].filter((c) => c.length > 1 || /[\ue000-\uf8ff\ufe00-\ufe0f]/.test(c)))];
-
-/** 会社の情報（IT 部）。帳票は、ここの項目を番号で指す。 */
-function about(i: XtxInput): Map<string, string> {
-  const f = i.filer;
-  const phone = splitPhone(f.phone);
-  const zip = f.postalCode.replace(/\D/g, '');
-  const form = CT_FORMS[i.rule];
-  const r = f.refund;
-  const account = !r ? '' : r.kind === 'post' ? gen('kigobango1', r.symbol) + gen('kigobango2', r.number)
-    : `<gen:kinyukikan_NM kinyukikan_KB="${r.bankKind}">${esc(formText(r.bank))}</gen:kinyukikan_NM><gen:shiten_NM shiten_KB="${r.branchKind}">${esc(formText(r.branch))}</gen:shiten_NM>${gen('yokin', r.deposit)}${gen('koza', r.number)}`;
-  const list: [string, string][] = [
-    ['ZEIMUSHO', gen('zeimusho_CD', f.taxOffice) + gen('zeimusho_NM', i.officeName)], ['NOZEISHA_ID', f.etaxId],
-    ['NOZEISHA_BANGO', f.corporateNumber ? gen('hojinbango', f.corporateNumber) : ''], ['NOZEISHA_NM_KN', esc(formText(f.nameKana))], ['NOZEISHA_NM', esc(formText(f.name))],
-    ['NOZEISHA_ZIP', zip.length === 7 ? gen('zip1', zip.slice(0, 3)) + gen('zip2', zip.slice(3)) : ''], ['NOZEISHA_ADR', esc(formText(f.address))],
-    ['NOZEISHA_TEL', phone ? phone.map((p, n) => gen(`tel${n + 1}`, p)).join('') : ''], ['KANPU_KINYUKIKAN', i.refund ? account : ''],
-    ['DAIHYO_NM_KN', esc(formText(f.representativeKana))], ['DAIHYO_NM', esc(formText(f.representative))],
-    ['TETSUZUKI', own('procedure_CD', form.procedure) + own('procedure_NM', form.name)], ['KAZEI_KIKAN_FROM', day(i.from)], ['KAZEI_KIKAN_TO', day(i.to)], ['SHINKOKU_KBN', own('kubun_CD', 1) + own('kubun_NM', '確定')],
-  ];
-  // 利用者識別番号は、空でも項目が要る
-  return new Map(list.filter(([k, v]) => v !== '' || k === 'NOZEISHA_ID'));
-}
 
 /** e-Tax に読み込むデータを作る。 */
 export function buildXtx(i: XtxInput): string {
-  const it = about(i);
   const { boxes } = i;
   const form = CT_FORMS[i.rule];
   const thousand = (n: number | undefined) => (n === undefined ? undefined : Math.round(n / 1000));
@@ -151,39 +108,9 @@ export function buildXtx(i: XtxInput): string {
     const k = boxes[`5-3:${name}`];
     return k ? own('kubun_CD', k) + own('kubun_NM', RATE_NAME[k]!) : undefined;
   };
-  /** 短い書き方を読みながら、値のある欄だけを書く。 */
-  const write = (text: string): string => {
-    const tokens = text.match(/[^\s()]+|[()]/g)!;
-    let at = 0;
-    const list = (): string => {
-      let out = '';
-      while (at < tokens.length && tokens[at] !== ')') {
-        const t = tokens[at++]!;
-        const eq = t.indexOf('=');
-        if (eq > 0) {
-          const [tag, ref] = [t.slice(0, eq), t.slice(eq + 1)];
-          if (ref.startsWith('@')) { if (it.has(ref.slice(1))) out += `<${tag} IDREF="${ref.slice(1)}"/>`; continue; }
-          const v = ref.startsWith('#') ? flag(ref.slice(1)) : value(ref);
-          if (v !== undefined) out += el(tag, v);
-          continue;
-        }
-        at += 1;
-        const body = list();
-        at += 1;
-        const [tag, version] = t.split('/') as [string, string?];
-        if (version) out += el(tag, body, ` VR="${version}" id="${tag}-1" page="1" sakuseiDay="${i.today}" sakuseiNM="${esc(formText(i.filer.name))}" softNM="M2Office"`);
-        else if (body) out += el(tag, body);
-      }
-      return out;
-    };
-    return list();
-  };
-  const forms = write(i.rule === 'simple' ? SIMPLE : GENERAL);
-  const ids = [...forms.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]!);
-  const ref = (id: string) => `<rdf:description about="#${id}"/>`;
-  const catalog = `<CATALOG id="CATALOG"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:description id="REPORT"><SEND_DATA/><IT_SEC>${ref('IT')}</IT_SEC><FORM_SEC><rdf:Seq>${ids.map((id) => `<rdf:li>${ref(id)}</rdf:li>`).join('')}</rdf:Seq></FORM_SEC><TENPU_SEC/><XBRL_SEC/><XBRL2_1_SEC/><SOFUSHO_SEC/><ATTACH_SEC/><CSV_SEC/></rdf:description></rdf:RDF></CATALOG>`;
-  const head = `<IT VR="1.5" id="IT">${[...it].map(([k, v]) => el(k, v, ` ID="${k}"`)).join('')}</IT>`;
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<DATA xmlns="http://xml.e-tax.nta.go.jp/XSD/shohi" xmlns:gen="http://xml.e-tax.nta.go.jp/XSD/general" id="DATA"><${form.procedure} VR="${form.version}" id="${form.procedure}">${catalog}<CONTENTS id="CONTENTS">${head}${forms}</CONTENTS></${form.procedure}></DATA>\n`;
+  const it = aboutFiler(i.filer, i.officeName, i.refund, form, [['KAZEI_KIKAN_FROM', day(i.from)], ['KAZEI_KIKAN_TO', day(i.to)], ['SHINKOKU_KBN', own('kubun_CD', 1) + own('kubun_NM', '確定')]]);
+  const forms = writeForms(i.rule === 'simple' ? SIMPLE : GENERAL, { it, today: i.today, name: i.filer.name, value: (ref) => (ref.startsWith('#') ? flag(ref.slice(1)) : value(ref)) });
+  return wrapReturn('shohi', form, it, forms);
 }
 
 /** 納める欄と戻る欄は、どちらかだけを書く（当てはまらないほうは空ける）。 */

@@ -165,6 +165,13 @@ export function accountingRoute(deps: AppDeps) {
   /** 申告のファイルを作る（本文 `{ year, format }`）。M2Office はどこにも送らない。 */
   app.post('/return/file', async (c) => { const b = await body(c); return fileOut(c, await service.returns.download(who(c), b['year'], b['format'])); });
 
+  // 法人税。形は消費税と同じ（会社の情報は `/filer` を共に使う）
+  app.get('/return/corporate', async (c) => send(c, await service.corporate.view(who(c), c.req.query('year'))));
+  app.put('/return/corporate', async (c) => { const b = await body(c); return send(c, await service.corporate.answer(who(c), b['year'], b['answers'])); });
+  app.post('/return/corporate/filed', async (c) => { const b = await body(c); return send(c, await service.corporate.file(who(c), b['year'], b['on'] ?? null)); });
+  /** 法人税の申告のファイルを作る（本文 `{ year, format }`。`csv` は決算書）。M2Office はどこにも送らない。 */
+  app.post('/return/corporate/file', async (c) => { const b = await body(c); return fileOut(c, await service.corporate.download(who(c), b['year'], b['format'])); });
+
   // ---- 帳簿 ----------------------------------------------------------------------------------------
 
   app.get('/results', async (c) => send(c, await service.results(who(c), c.req.query('month'))));

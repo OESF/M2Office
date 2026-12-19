@@ -3818,6 +3818,7 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .bk-sheet .bk-l1 { padding-left: 1.2em; font-weight: 600; }
 .bk-sheet .bk-l2 { padding-left: 2.2em; font-weight: 400; white-space: normal; }
 .bk-return th[scope="row"] { white-space: normal; min-width: 14em; font-weight: 500; font-size: inherit; color: var(--ink); }
+.bk-return .num { min-width: 5.5em; }
 .bk-return th[scope="row"] .small { display: block; font-weight: 400; }
 .bk-near { background: var(--warn-soft); border-radius: 8px; padding: calc(8px * var(--space-scale)) calc(12px * var(--space-scale)); display: flex; flex-direction: column; gap: 6px; }
 .bk-open { list-style: none; max-height: 16em; overflow-y: auto; }
@@ -3842,6 +3843,9 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .bk-state.is-stale { color: var(--warn); font-weight: 600; }
 /* 狭い画面で、言葉の列がつぶれて行が高くならないようにする */
 .bk-words { min-width: 11em; }
+.exp-grid .exp-check { flex-direction: row; gap: 6px; }
+.exp-grid .exp-check input { width: auto; }
+.bk-closing > .segmented { align-self: flex-start; }
 .bk-closing .bk-detail { border-top: 1px solid var(--line); }
 .bk-closing .bk-detail .exp-list { gap: calc(8px * var(--space-scale)); }
 .bk-closing .exp-check { align-items: flex-start; }

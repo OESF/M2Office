@@ -7,72 +7,17 @@
  */
 
 import {
-  BK_CT_SPECIALS, DEFAULT_CT_ANSWERS, bkMonthEnd, bkShiftMonth, type AccountingSettings, type BkCtAnswers, type BkCtSpecial, type BkFiler, type BkRefundAccount, type BkReturnView,
+  BK_CT_SPECIALS, DEFAULT_CT_ANSWERS, bkMonthEnd, bkShiftMonth, type AccountingSettings, type BkCtAnswers, type BkCtSpecial, type BkFiler, type BkReturnView,
 } from '@m2office/shared';
-import type { AccountingClosing, ClosingBooks, ClosingBuilt } from '../closing-service.js';
+import type { ClosingBooks, ClosingBuilt } from '../closing-service.js';
 import { TAX_OFFICES } from '../law/tax-offices.js';
-import type { AccountingStore } from '../store.js';
 import { consumptionFromBooks, consumptionResult, returnDue, splitInterim, taxableSales, type CtBooks } from './books.js';
 import { twentyPercent, type CtResult } from './consumption.js';
 import { returnPdf } from './pdf.js';
-import { badLetters, buildXtx, splitPhone } from './xtx.js';
+import { filerGaps, isDay, lastEndedYear, mergeFiler, obj, returnToday, savedFiler, type Fail, type ReturnDeps, type Who } from './common.js';
+import { buildXtx } from './xtx.js';
 
-type Who = { tenantId: string; userId: string };
-type Fail = { error: string };
-
-/** `AccountingService` から借りる処理。 */
-export interface ReturnDeps {
-  store: AccountingStore;
-  closing: AccountingClosing;
-  open: (who: Who) => Promise<ClosingBooks | Fail>;
-  /** 会社の情報から作った、申告書に書く会社の情報の初めの値 */
-  company: (tenantId: string) => Promise<BkFiler>;
-  record: (who: Who, action: string, detail: Record<string, unknown>) => Promise<void>;
-  now: () => Date;
-}
-
-const JST = 9 * 3_600_000;
-const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {});
-const str = (v: unknown, max: number): string => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
-const digits = (v: unknown, max: number): string => str(v, 60).normalize('NFKC').replace(/\D/g, '').slice(0, max);
-const isDay = (s: unknown): s is string => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) === s;
 const yen = (n: number) => `${n.toLocaleString('ja-JP')} 円`;
-
-/** 会社の情報を、読める形だけ受け取って重ねる。 */
-export function mergeFiler(cur: BkFiler, p: Record<string, unknown>): BkFiler {
-  const next = { ...cur };
-  for (const [k, max] of [['name', 30], ['nameKana', 60], ['address', 100], ['phone', 20], ['representative', 30], ['representativeKana', 60], ['postalCode', 8]] as const) if (Object.hasOwn(p, k)) next[k] = str(p[k], max);
-  if (Object.hasOwn(p, 'taxOffice')) next.taxOffice = TAX_OFFICES.find((x) => x.code === p['taxOffice'])?.code ?? '';
-  if (Object.hasOwn(p, 'etaxId')) next.etaxId = digits(p['etaxId'], 16);
-  if (Object.hasOwn(p, 'corporateNumber')) next.corporateNumber = digits(p['corporateNumber'], 13);
-  if (Object.hasOwn(p, 'refund')) {
-    const r = obj(p['refund']);
-    const one = <T extends number>(v: unknown, max: T): number => { const n = Number(v); return Number.isInteger(n) && n >= 1 && n <= max ? n : 1; };
-    next.refund = p['refund'] === null ? null : {
-      kind: r['kind'] === 'post' ? 'post' : 'bank', bank: str(r['bank'], 30), bankKind: one(r['bankKind'], 5) as BkRefundAccount['bankKind'], branch: str(r['branch'], 30), branchKind: one(r['branchKind'], 5) as BkRefundAccount['branchKind'],
-      deposit: one(r['deposit'], 2) as BkRefundAccount['deposit'], number: digits(r['number'], r['kind'] === 'post' ? 8 : 7), symbol: digits(r['symbol'], 5),
-    };
-  }
-  return next;
-}
-
-/** 申告書に書くのに、足りない会社の情報。 */
-export function filerGaps(f: BkFiler, refund: boolean): string[] {
-  const out: string[] = [];
-  if (!f.taxOffice) out.push('税務署');
-  if (f.etaxId.length !== 16) out.push('利用者識別番号（16 桁）');
-  if (f.corporateNumber.length !== 13) out.push('法人番号（13 桁）');
-  if (!f.name) out.push('会社の名前');
-  if (f.postalCode.replace(/\D/g, '').length !== 7) out.push('郵便番号');
-  if (!f.address) out.push('会社の所在地');
-  if (!splitPhone(f.phone)) out.push('電話番号');
-  if (!f.representative) out.push('代表者の名前');
-  const r = f.refund;
-  if (refund && !(r && r.number && (r.kind === 'post' ? r.symbol.length === 5 : r.bank && r.branch))) out.push('還付を受ける口座');
-  const odd = badLetters([f.name, f.nameKana, f.address, f.representative, f.representativeKana, r?.bank ?? '', r?.branch ?? ''].join(''));
-  if (odd.length > 0) out.push(`申告のデータに書けない字（${odd.join('')}）の置き換え`);
-  return out;
-}
 
 /** 会社の答えを、読める形だけ受け取って重ねる。 */
 export function mergeCt(cur: BkCtAnswers, p: Record<string, unknown>): BkCtAnswers {
@@ -96,17 +41,11 @@ interface Made { view: BkReturnView; result: CtResult | null; books: CtBooks; st
 export class AccountingReturns {
   constructor(private readonly deps: ReturnDeps) {}
 
-  private today(): string { return new Date(this.deps.now().getTime() + JST).toISOString().slice(0, 10); }
-
-  private async filer(tenantId: string): Promise<BkFiler> {
-    return { ...(await this.deps.company(tenantId)), ...((await this.deps.store.getFiler(tenantId)) ?? {}) };
-  }
-
   private async answers(tenantId: string, to: string): Promise<BkCtAnswers> {
-    const saved = await this.deps.store.getReturn(tenantId, to);
+    const saved = await this.deps.store.getReturn(tenantId, to, 'consumption');
     if (saved) return { ...structuredClone(DEFAULT_CT_ANSWERS), ...saved };
     // 期限を延ばす届出は、取り下げるまで続く
-    return { ...structuredClone(DEFAULT_CT_ANSWERS), extended: (await this.deps.store.getReturn(tenantId, bkShiftMonth(to, -12)))?.extended === true };
+    return { ...structuredClone(DEFAULT_CT_ANSWERS), extended: (await this.deps.store.getReturn(tenantId, bkShiftMonth(to, -12), 'consumption'))?.extended === true };
   }
 
   /** 2 つ前の年度の課税売上高。その年度の初めから帳簿があるときだけ。 */
@@ -124,7 +63,7 @@ export class AccountingReturns {
     const { view: closing, books: c } = b;
     const { from, to } = closing;
     const s: AccountingSettings = c.settings;
-    const [answers, filer, baseFromBooks] = await Promise.all([this.answers(c.tenantId, to), this.filer(c.tenantId), this.baseFromBooks(c, to)]);
+    const [answers, filer, baseFromBooks] = await Promise.all([this.answers(c.tenantId, to), savedFiler(this.deps, c.tenantId), this.baseFromBooks(c, to)]);
     const founded = closing.partial && closing.answers.founded;
     const start = founded ? c.start : from;
     const baseSales = answers.noBase ? 0 : answers.baseSales ?? baseFromBooks;
@@ -142,7 +81,7 @@ export class AccountingReturns {
     const left = closing.steps.filter((x) => x.kind !== 'corporate' && (x.state === 'todo' || x.state === 'stale'));
     const startDay = founded ? answers.foundedOn ?? '' : `${from}-01`;
     const todo = !result ? [] : [
-      ...(to >= this.today().slice(0, 7) ? ['この年度は、まだ終わっていません'] : to >= c.open && !closing.locked ? ['年度の終わりの月まで、締めてください'] : []),
+      ...(to >= returnToday(this.deps).slice(0, 7) ? ['この年度は、まだ終わっていません'] : to >= c.open && !closing.locked ? ['年度の終わりの月まで、締めてください'] : []),
       ...(left.length > 0 ? [`決算の残りの項目（${left.length} つ）を終えてください`] : []),
       ...(founded && !(startDay.slice(0, 7) === c.start) ? ['設立の日を入れてください'] : []),
       ...(baseSales === null ? ['2 つ前の年度の課税売上高を入れてください'] : []),
@@ -177,7 +116,7 @@ export class AccountingReturns {
     if ('error' in c) return c;
     const m = await this.make(c, yearTo);
     if (yearTo !== m.view.to) return { error: '年度を選んでください' };
-    await this.deps.store.saveReturn(who.tenantId, m.view.to, mergeCt(m.view.answers, obj(patch)), who.userId);
+    await this.deps.store.saveReturn(who.tenantId, m.view.to, 'consumption', mergeCt(m.view.answers, obj(patch)), who.userId);
     await this.deps.record(who, 'return', { year: m.view.to, ...obj(patch) });
     return { return: (await this.make(c, yearTo)).view };
   }
@@ -188,10 +127,10 @@ export class AccountingReturns {
     if ('error' in c) return c;
     const m = await this.make(c, yearTo);
     if (yearTo !== m.view.to) return { error: '年度を選んでください' };
-    if (on !== null && (!isDay(on) || on > this.today() || on <= bkMonthEnd(m.view.to))) return { error: '出した日を、正しく入れてください' };
+    if (on !== null && (!isDay(on) || on > returnToday(this.deps) || on <= bkMonthEnd(m.view.to))) return { error: '出した日を、正しく入れてください' };
     if (on !== null && !m.result) return { error: m.view.stop || 'この年度の申告書は、まだ作れません' };
     const boxes = Object.fromEntries(Object.entries(m.result?.boxes ?? {}).filter(([k]) => /^h/.test(k) && k !== 'h:base'));
-    await this.deps.store.saveReturn(who.tenantId, m.view.to, { ...m.view.answers, filed: on === null ? null : { on: String(on), boxes } }, who.userId);
+    await this.deps.store.saveReturn(who.tenantId, m.view.to, 'consumption', { ...m.view.answers, filed: on === null ? null : { on: String(on), boxes } }, who.userId);
     await this.deps.record(who, 'return', { year: m.view.to, filed: on });
     return { return: (await this.make(c, yearTo)).view };
   }
@@ -200,7 +139,7 @@ export class AccountingReturns {
   async saveFiler(who: Who, patch: unknown): Promise<Fail | { filer: BkFiler }> {
     const c = await this.deps.open(who);
     if ('error' in c) return c;
-    const filer = mergeFiler(await this.filer(who.tenantId), obj(patch));
+    const filer = mergeFiler(await savedFiler(this.deps, who.tenantId), obj(patch));
     await this.deps.store.saveFiler(who.tenantId, filer, who.userId);
     await this.deps.record(who, 'filer', { fields: Object.keys(obj(patch)).slice(0, 20) });
     return { filer };
@@ -220,7 +159,7 @@ export class AccountingReturns {
     await this.deps.record(who, 'export', { format: `return-${format}`, from: view.from, to: view.to });
     if (format === 'pdf') return { name: `${base}_控え.pdf`, mime: 'application/pdf', bytes: await returnPdf(view, c.accounts, this.deps.now()), notes: [] };
     const xtx = buildXtx({
-      rule: view.rule, filer: view.filer, officeName: TAX_OFFICES.find((x) => x.code === view.filer.taxOffice)!.name, from: m.startDay, to: bkMonthEnd(view.to), today: this.today(), boxes: m.result.boxes, refund: m.result.total.sum < 0,
+      rule: view.rule, filer: view.filer, officeName: TAX_OFFICES.find((x) => x.code === view.filer.taxOffice)!.name, from: m.startDay, to: bkMonthEnd(view.to), today: returnToday(this.deps), boxes: m.result.boxes, refund: m.result.total.sum < 0,
     });
     return { name: `${base}.xtx`, mime: 'application/xml', bytes: new TextEncoder().encode(xtx), notes: view.notes };
   }
@@ -232,22 +171,14 @@ export class AccountingReturns {
    */
   async reminder(c: ClosingBooks): Promise<{ to: string; due: string } | null> {
     if (c.settings.taxpayer !== 'taxable') return null;
-    const today = this.today();
-    for (let to = this.lastYear(c); to >= c.start && to >= bkShiftMonth(today.slice(0, 7), -5); to = bkShiftMonth(to, -12)) {
+    const today = returnToday(this.deps);
+    for (let to = lastEndedYear(this.deps, c.fiscalStartMonth); to >= c.start && to >= bkShiftMonth(today.slice(0, 7), -5); to = bkShiftMonth(to, -12)) {
       const a = await this.answers(c.tenantId, to);
       const due = returnDue(to, a.extended);
       const days = Math.round((Date.parse(`${due}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
       if (a.filed || days < 0 || days > 31) continue;
-      if (await this.deps.store.claimReturn(c.tenantId, to, days > 14 ? 1 : 2)) return { to, due };
+      if (await this.deps.store.claimReturn(c.tenantId, to, 'consumption', days > 14 ? 1 : 2)) return { to, due };
     }
     return null;
-  }
-
-  /** もう終わった、いちばん新しい年度の終わりの月。 */
-  private lastYear(c: ClosingBooks): string {
-    const now = this.today().slice(0, 7);
-    let to = bkShiftMonth(`${now.slice(0, 4)}-${String(c.fiscalStartMonth).padStart(2, '0')}`, -1);
-    while (to >= now) to = bkShiftMonth(to, -12);
-    return to;
   }
 }

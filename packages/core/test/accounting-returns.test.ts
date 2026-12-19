@@ -181,7 +181,7 @@ test('申告: 期限の 1 か月前と 2 週間前に 1 回ずつ知らせる。
   const c = await company({ now: '2026-04-20T01:00:00Z' });
   const at = async (now: string) => { c.clock.now = now; const n = c.sent.length; await c.service.tick('t1').catch(() => undefined); return c.sent.slice(n).filter((x) => x.includes('消費税')); };
   assert.deepEqual(await at('2026-04-20T01:00:00Z'), []);
-  assert.deepEqual(await at('2026-05-04T01:00:00Z'), ['消費税の申告と納付の期限は 6 月 1 日です']);
+  assert.deepEqual(await at('2026-05-04T01:00:00Z'), ['法人税と消費税の申告の期限は 6 月 1 日です']);
   assert.deepEqual(await at('2026-05-05T01:00:00Z'), []);
   assert.equal((await at('2026-05-20T01:00:00Z')).length, 1);
   assert.deepEqual(await at('2026-05-21T01:00:00Z'), []);
@@ -206,11 +206,11 @@ test('置き場（PostgreSQL）: 会社の情報と申告の答えを残し、�
   try {
     for (const t of [a, b]) await owner.query('INSERT INTO tenants (id, name, subdomain) VALUES ($1, $1, $1)', [t]);
     const c = await company({ store, tenant: a });
-    assert.deepEqual([await store.claimReturn(a, TO, 1), await store.claimReturn(a, TO, 1), await store.claimReturn(a, TO, 2), await store.getReturn(a, TO)], [true, false, true, null], '知らせただけでは、答えにならない');
+    assert.deepEqual([await store.claimReturn(a, TO, 'consumption', 1), await store.claimReturn(a, TO, 'consumption', 1), await store.claimReturn(a, TO, 'consumption', 2), await store.getReturn(a, TO, 'consumption')], [true, false, true, null], '知らせただけでは、答えにならない');
     ok(await c.service.returns.saveFiler(c.me, FILER));
     const v = ok(await c.service.returns.answer(c.me, TO, { baseSales: 20_000_000, checked: true })).return;
     assert.deepEqual([v.total!.sum, v.answers.baseSales, v.filer.taxOffice], [750_000, 20_000_000, '01101'], '輸出の区分の行も残せる');
-    assert.deepEqual([await store.claimReturn(a, TO, 2), await store.getFiler(b), await store.getReturn(b, TO)], [false, null, null]);
+    assert.deepEqual([await store.claimReturn(a, TO, 'consumption', 2), await store.getFiler(b), await store.getReturn(b, TO, 'consumption')], [false, null, null]);
   } finally {
     for (const t of [a, b]) await owner.query('DELETE FROM tenants WHERE id = $1', [t]);
     await owner.end();

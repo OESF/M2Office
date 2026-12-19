@@ -1,0 +1,157 @@
+/**
+ * @file 会計の「申告」（仕様書 第58.19節）の、消費税と法人税で同じ部品。年度の選択・ファイルを作って出した日を残す欄・会社の情報・申告書の欄。
+ */
+
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { bkBoxNo, bkShiftMonth, type BkFiler, type BkRefundAccount, type BkReturnSheet } from '@m2office/shared';
+import type { AccountingTab } from './Accounting.js';
+import { monthText } from './AccountingEntry.js';
+import { api, describeError } from './api.js';
+import { today, yen, type ExpenseNote } from './ExpenseForm.js';
+
+const num = (n: number | string | null | undefined) => (n === null || n === undefined ? '' : typeof n === 'string' ? n : n.toLocaleString('ja-JP'));
+const dayText = (d: string) => `${Number(d.slice(0, 4))} 年 ${Number(d.slice(5, 7))} 月 ${Number(d.slice(8))} 日`;
+
+/** 2 つの申告の、同じ形のところ。 */
+interface Filed { to: string; years: string[]; due: string; todo: string[]; notes: string[]; stop: string; changed: boolean; answers: { filed: { on: string } | null }; filer: BkFiler; filerGaps: string[]; offices: { code: string; name: string }[] }
+
+/** 申告の読み込みと、残した後の読み直し。 */
+export function useReturn<V extends Filed>(fetch: (year?: string) => Promise<{ return: V }>, changeKey: string) {
+  const [v, setV] = useState<V | null>(null);
+  const [year, setYear] = useState<string | undefined>();
+  const [note, setNote] = useState<ExpenseNote>(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback((y?: string) => fetch(y).then((r) => { setV(r.return); setYear(r.return.to); }).catch((e) => setNote({ kind: 'error', text: describeError(e, '読めませんでした') })), [fetch]);
+  useEffect(() => { void load(year); }, [load, year, changeKey]);
+  /** 直して読み直す。文を返せば、その文を出す。 */
+  const run = async (fn: () => Promise<{ return: V } | string | void>): Promise<boolean> => {
+    setBusy(true);
+    try { const r = await fn(); if (r && typeof r === 'object') setV(r.return); else await load(year); setNote(typeof r === 'string' ? { kind: 'ok', text: r } : null); return true; } catch (e) { setNote({ kind: 'error', text: describeError(e, 'うまくいきませんでした') }); return false; } finally { setBusy(false); }
+  };
+  return { v, setYear, note, busy, run };
+}
+
+/** 年度の選択と期限。 */
+export function YearBar({ v, onYear, due }: { v: Filed; onYear: (y: string) => void; due: boolean }) {
+  const late = due && !v.stop && !v.answers.filed && today() > v.due;
+  return (
+    <div className="row wrap exp-bar">
+      <label>年度<select value={v.to} onChange={(e) => onYear(e.target.value)}>{v.years.map((y) => <option key={y} value={y}>{monthText(bkShiftMonth(y, -11))} から {monthText(y)}</option>)}</select></label>
+      {due && <span className={late ? 'exp-warn small' : 'muted small'}>{v.answers.filed ? `${dayText(v.answers.filed.on)}に出しました` : `期限は ${dayText(v.due)}${late ? ' でした。早めに出してください' : ''}`}</span>}
+    </div>
+  );
+}
+
+/** 納める額と、残っていることと、ファイル。 */
+export function FileCard<F extends string>({ v, title, sum, children, formats, first, blocked, busy, write, onFiled, onTab }: {
+  v: Filed; title: string; sum: number; children: ReactNode; formats: Record<F, string>; first: F; blocked: (f: F) => boolean; busy: boolean; write: (f: F) => void; onFiled: (on: string | null) => void; onTab: (t: AccountingTab) => void;
+}) {
+  const [on, setOn] = useState(today());
+  return (
+    <section className="card exp-form">
+      <h3>{title}　{sum >= 0 ? `納める額 ${yen(sum)}` : `戻る額 ${yen(-sum)}`}</h3>
+      {children}
+      {v.todo.length > 0 && <ul className="bk-checks" aria-label="残っていること">{v.todo.map((x) => <li key={x} className="is-warn">{x}</li>)}</ul>}
+      {v.notes.map((n) => <p key={n} className="small">{n}</p>)}
+      <div className="row wrap">
+        {(Object.entries(formats) as [F, string][]).map(([f, label]) => <button key={f} className={f === first ? 'btn small' : 'btn ghost small'} disabled={busy || blocked(f)} onClick={() => write(f)}>{label}</button>)}
+        {v.todo.some((x) => x.startsWith('決算')) && <button className="btn ghost small" onClick={() => onTab('closing')}>決算を開く</button>}
+      </div>
+      {v.todo.length === 0 && (v.answers.filed
+        ? <div className="row"><button className="link small" disabled={busy} onClick={() => onFiled(null)}>出した日を消す</button></div>
+        : <div className="row wrap exp-bar"><label>e-Tax で出した日<input type="date" value={on} max={today()} onChange={(e) => setOn(e.target.value)} /></label><button className="btn ghost small" disabled={busy || !on} onClick={() => onFiled(on)}>出したことを残す</button></div>)}
+    </section>
+  );
+}
+
+/** 申告書に書く会社の情報（消費税と法人税で同じもの）。 */
+export function FilerSection({ v, busy, run }: { v: Filed; busy: boolean; run: (fn: () => Promise<string>) => Promise<boolean> }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <section className="exp-month">
+      <div className="row wrap exp-bar"><h3>申告書に書く会社の情報</h3><span className="grow" />{!open && <button className="btn ghost small" onClick={() => setOpen(true)}>{v.filerGaps.length > 0 ? '入れる' : '直す'}</button>}</div>
+      {open ? <FilerForm v={v} busy={busy} onSave={(f) => void run(async () => { await api.accounting.saveFiler(f); setOpen(false); return '保存しました。'; })} onCancel={() => setOpen(false)} />
+        : <p className="small">{v.filer.name || '（名前なし）'}　{v.offices.find((x) => x.code === v.filer.taxOffice)?.name ?? '税務署は未定'}{v.filer.taxOffice && '税務署'}　{v.filer.representative}</p>}
+    </section>
+  );
+}
+
+/** 申告書の欄と、計算のわけ。 */
+export function SheetList({ sheets, strong, extra }: { sheets: BkReturnSheet[]; strong?: string; extra?: { title: string; body: ReactNode } }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const item = (id: string, title: string, body: () => ReactNode) => (
+    <li key={id} className="exp-item">
+      <button className="bk-step" aria-expanded={open === id} onClick={() => setOpen(open === id ? null : id)}><span className="exp-name">{title}</span></button>
+      {open === id && <div className="bk-detail exp-outside">{body()}</div>}
+    </li>
+  );
+  return (
+    <section className="exp-month">
+      <h3>申告書の欄</h3>
+      <ul className="exp-list">
+        {sheets.map((s) => item(s.id, s.title, () => {
+          const heads = s.cols ?? (s.split ? ['軽減 6.24%', '標準 7.8%', '合計'] : ['額']);
+          return (
+            <div className="table-scroll"><table className="table bk-table bk-return" aria-label={s.title}>
+              <thead><tr><th>欄</th>{heads.map((h) => <th key={h} className="num">{h}</th>)}</tr></thead>
+              <tbody>{s.rows.map((r, i) => (
+                <tr key={`${r.no}-${i}`} className={strong && r.no === strong && !s.split ? 'is-strong' : ''}>
+                  <th scope="row">{strong ? bkBoxNo(r.no) : r.no} {r.label}<span className="muted small">{r.how}</span></th>
+                  {heads.map((h, k) => <td key={h} className="num">{r.cells ? num(r.cells[k]) : s.split && k < 2 ? num(k === 0 ? r.a : r.b) : k < heads.length - 1 ? '' : r.text && r.c === 0 ? r.text : num(r.c)}</td>)}
+                </tr>
+              ))}</tbody>
+            </table></div>
+          );
+        }))}
+        {extra && item('extra', extra.title, () => extra.body)}
+      </ul>
+    </section>
+  );
+}
+
+const BLANK: BkRefundAccount = { kind: 'bank', bank: '', bankKind: 1, branch: '', branchKind: 2, deposit: 1, number: '', symbol: '' };
+
+/** 申告書に書く会社の情報を入れる欄。暗証番号は聞かない。 */
+function FilerForm({ v, busy, onSave, onCancel }: { v: Filed; busy: boolean; onSave: (f: Partial<BkFiler>) => void; onCancel: () => void }) {
+  const [f, setF] = useState(v.filer);
+  const [office, setOffice] = useState(v.offices.find((x) => x.code === v.filer.taxOffice)?.name ?? '');
+  const text = (k: 'name' | 'nameKana' | 'postalCode' | 'address' | 'phone' | 'representative' | 'representativeKana' | 'corporateNumber' | 'etaxId', label: string, max: number, o: { wide?: boolean; digits?: boolean } = {}) => (
+    <label className={o.wide ? 'exp-wide' : ''}>{label}<input value={f[k]} maxLength={max} inputMode={o.digits ? 'numeric' : undefined} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></label>
+  );
+  const r = f.refund;
+  const setR = (p: Partial<BkRefundAccount>) => setF({ ...f, refund: { ...(r ?? BLANK), ...p } });
+  const found = v.offices.filter((x) => x.name === office.trim().replace(/税務署$/, ''));
+  return (
+    <form className="card exp-form" onSubmit={(e) => { e.preventDefault(); onSave({ ...f, taxOffice: found[0]?.code ?? '' }); }}>
+      <div className="exp-grid">
+        <label>税務署<input list="bk-offices" value={office} placeholder="麹町" onChange={(e) => setOffice(e.target.value)} aria-invalid={!!office && found.length === 0} /><datalist id="bk-offices">{v.offices.map((x) => <option key={x.code} value={x.name} />)}</datalist>{office && found.length === 0 && <span className="exp-warn small">一覧にある名前を選んでください</span>}</label>
+        {text('etaxId', 'e-Tax の利用者識別番号（16 桁）', 19, { digits: true })}
+        {text('corporateNumber', '法人番号（13 桁）', 13, { digits: true })}
+        {text('name', '会社の名前', 30)}
+        {text('nameKana', '会社の名前のフリガナ', 60)}
+        {text('postalCode', '郵便番号', 8)}
+        {text('address', '会社の所在地', 100, { wide: true })}
+        {text('phone', '電話番号', 20)}
+        {text('representative', '代表者の名前', 30)}
+        {text('representativeKana', '代表者のフリガナ', 60)}
+      </div>
+      <label className="exp-check"><input type="checkbox" checked={!!r} onChange={(e) => setF({ ...f, refund: e.target.checked ? BLANK : null })} />税金が戻るときに受け取る口座を入れる</label>
+      {r && (
+        <div className="exp-grid">
+          <label>受け取り方<select value={r.kind} onChange={(e) => setR({ kind: e.target.value === 'post' ? 'post' : 'bank', number: '', symbol: '' })}><option value="bank">銀行など</option><option value="post">ゆうちょ銀行</option></select></label>
+          {r.kind === 'post' ? <><label>記号（5 桁）<input inputMode="numeric" value={r.symbol} maxLength={5} onChange={(e) => setR({ symbol: e.target.value })} /></label><label>番号（8 桁まで）<input inputMode="numeric" value={r.number} maxLength={8} onChange={(e) => setR({ number: e.target.value })} /></label></> : (
+            <>
+              <label>金融機関の名前<input value={r.bank} maxLength={30} onChange={(e) => setR({ bank: e.target.value })} /></label>
+              <label>その種類<select value={r.bankKind} onChange={(e) => setR({ bankKind: Number(e.target.value) as BkRefundAccount['bankKind'] })}>{['銀行', '金庫', '組合', '農協', '漁協'].map((x, n) => <option key={x} value={n + 1}>{x}</option>)}</select></label>
+              <label>店の名前<input value={r.branch} maxLength={30} onChange={(e) => setR({ branch: e.target.value })} /></label>
+              <label>店の種類<select value={r.branchKind} onChange={(e) => setR({ branchKind: Number(e.target.value) as BkRefundAccount['branchKind'] })}>{['本店', '支店', '本所', '支所', '出張所'].map((x, n) => <option key={x} value={n + 1}>{x}</option>)}</select></label>
+              <label>預金の種類<select value={r.deposit} onChange={(e) => setR({ deposit: Number(e.target.value) as 1 | 2 })}><option value={1}>普通</option><option value={2}>当座</option></select></label>
+              <label>口座の番号<input inputMode="numeric" value={r.number} maxLength={7} onChange={(e) => setR({ number: e.target.value })} /></label>
+            </>
+          )}
+        </div>
+      )}
+      <div className="row"><button className="btn small" disabled={busy || (!!office && found.length === 0)}>保存</button><button type="button" className="btn ghost small" onClick={onCancel}>キャンセル</button></div>
+    </form>
+  );
+}

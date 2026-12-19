@@ -1,5 +1,5 @@
 /**
- * @file 申告（仕様書 第58.19節）の型。いまは消費税と地方消費税の確定申告だけ。
+ * @file 申告（仕様書 第58.19節）の型。消費税と地方消費税の確定申告と、どの申告書でも使う形。法人税は `accounting-corporate.ts`。
  *
  * 申告書の欄は「付表と欄の番号」で呼ぶ（`1-3` の `5-1` の A 欄など）。番号は、国税庁の申告書の丸囲みの数字と同じ。
  */
@@ -83,6 +83,8 @@ export interface BkReturnRow {
   text?: string;
   /** どう計算したか */
   how: string;
+  /** 列の多い様式（{@link BkReturnSheet.cols} のあるもの）の、列ごとの値 */
+  cells?: (number | string | null)[];
 }
 
 /** 申告書の 1 枚。 */
@@ -91,6 +93,8 @@ export interface BkReturnSheet {
   title: string;
   /** 税率ごとの 3 つの列があるか */
   split: boolean;
+  /** 列の多い様式の、列の名前 */
+  cols?: string[];
   rows: BkReturnRow[];
 }
 

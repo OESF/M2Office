@@ -6,15 +6,15 @@
  */
 
 import {
-  BK_NO_TAX, bkMonthEnd, bkShiftMonth, taxRateOn,
-  type AccountingSettings, type BkAccount, type BkAsset, type BkAssetYear, type BkClosingAnswers, type BkEntry, type BkInterim, type BkLine, type BkTax, type TaxRateEntry,
+  BK_NO_LEVIES, BK_NO_TAX, bkMonthEnd, bkShiftMonth, taxRateOn,
+  type AccountingSettings, type BkAccount, type BkAsset, type BkAssetYear, type BkClosingAnswers, type BkCorpInterim, type BkEntry, type BkInterim, type BkLevies, type BkLine, type BkTax, type TaxRateEntry,
 } from '@m2office/shared';
 import { accountOf, deductibleTax, isExcluded, taxIncluded } from './calc.js';
 import { line, type Draft, type OpenItem } from './posting.js';
 
 /** 決算で使う科目（標準の一覧の ID）。会社の一覧に無ければ、入れる前に足す。 */
 export const CLOSING_ACCOUNTS = ['land', 'building', 'building-fixture', 'structure', 'machinery', 'vehicle', 'equipment', 'software', 'inventory', 'opening-stock', 'closing-stock', 'prepaid', 'other-receivable', 'depreciation', 'bad-debt',
-  'asset-sale-gain', 'asset-sale-loss', 'asset-retire-loss', 'taxes', 'misc-income', 'misc-loss', 'corporate-tax', 'corporate-tax-payable', 'consumption-tax-payable'] as const;
+  'donation', 'asset-sale-gain', 'asset-sale-loss', 'asset-retire-loss', 'taxes', 'misc-income', 'misc-loss', 'corporate-tax', 'corporate-tax-payable', 'consumption-tax-payable'] as const;
 
 type Settings = Pick<AccountingSettings, 'taxpayer' | 'taxMethod'>;
 
@@ -168,6 +168,14 @@ export function consumptionDrafts(to: string, i: { received: number; paid: numbe
   ]));
 }
 
-/** 法人税などの計上。 */
-export const corporateDrafts = (to: string, total: number, interim: BkInterim | null): Draft[] =>
-  closingDraft(to, 'corporate', '法人税などの計上', merge([...line('debit', 'corporate-tax', total), ...settle(total, interim, 'corporate-tax-payable')]));
+/**
+ * 法人税などの計上。中間に納めた額の内訳が分かれば、税の種類ごとに、足りない分を未払に、納めすぎた分を未収に立てる（種類の違う税どうしは、差し引いて納められない）。
+ */
+export function corporateDrafts(to: string, levies: BkLevies, interim: BkInterim | null, split: BkCorpInterim | null): Draft[] {
+  const total = levies.corporate + levies.prefecture + levies.city + levies.business;
+  const paid = split && { corporate: split.national + split.local + split.defense, prefecture: split.prefecture, city: split.city, business: split.business };
+  const keys = Object.keys(BK_NO_LEVIES) as (keyof BkLevies)[];
+  const rest = !paid || keys.reduce((n, k) => n + paid[k], 0) !== (interim?.amount ?? 0) ? settle(total, interim, 'corporate-tax-payable')
+    : [...interimLines(interim), ...line('credit', 'corporate-tax-payable', keys.reduce((n, k) => n + Math.max(0, levies[k] - paid[k]), 0)), ...line('debit', 'other-receivable', keys.reduce((n, k) => n + Math.max(0, paid[k] - levies[k]), 0))];
+  return closingDraft(to, 'corporate', '法人税などの計上', merge([...line('debit', 'corporate-tax', total), ...rest]));
+}

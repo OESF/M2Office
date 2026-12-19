@@ -78,9 +78,14 @@ function oneYear(a: BkAsset, p: Progress, months: number, yearTo: string): { amo
  * @param to 年度の終わりの月
  * @param startMonth 会社の年度の始まりの月
  */
-export function assetYear(a: BkAsset, to: string, startMonth: number): BkAssetYear {
+export const assetYear = (a: BkAsset, to: string, startMonth: number): BkAssetYear => walk(a, to, startMonth).year;
+
+/** その年度の償却に使った改定取得価額（別表十六(二)の 29）。改定償却率を使っていなければ `null`。 */
+export const assetRevised = (a: BkAsset, to: string, startMonth: number): number | null => walk(a, to, startMonth).revised;
+
+function walk(a: BkAsset, to: string, startMonth: number): { year: BkAssetYear; revised: number | null } {
   const from = bkShiftMonth(to, -11);
-  const none = (how: string): BkAssetYear => ({ opening: 0, added: 0, amount: 0, removed: 0, closing: 0, months: 0, how });
+  const none = (how: string) => ({ year: { opening: 0, added: 0, amount: 0, removed: 0, closing: 0, months: 0, how }, revised: null });
   const service = monthOf(a.serviceOn);
   const off = a.disposal ? monthOf(a.disposal.on) : null;
   const bought = monthOf(a.acquiredOn);
@@ -108,11 +113,11 @@ export function assetYear(a: BkAsset, to: string, startMonth: number): BkAssetYe
     else y = oneYear(a, p, months, year.to);
     const removed = off !== null && off >= year.from && off <= year.to && a.method !== 'lump3' ? p.book - y.amount : 0;
     const closing = p.book - y.amount - removed;
-    if (year.to === to) return { opening: added > 0 ? 0 : p.book, added, amount: y.amount, removed, closing, months: a.method === 'lump3' ? 12 : months, how: y.how };
+    if (year.to === to) return { year: { opening: added > 0 ? 0 : p.book, added, amount: y.amount, removed, closing, months: a.method === 'lump3' ? 12 : months, how: y.how }, revised: y.revised };
     p = { book: closing, revised: y.revised };
     if (closing === 0 && a.method !== 'manual') { if (year.to < to) return none('償却が終わった'); }
   }
-  return { ...none(from), opening: p.book, closing: p.book, how: '' };
+  return { year: { ...none(from).year, opening: p.book, closing: p.book, how: '' }, revised: null };
 }
 
 /** 引き継いだ資産が、その年度より前に改定償却率へ替わっていれば、そのときの価額（買ったときからの計算で求める）。 */

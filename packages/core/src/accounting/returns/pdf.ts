@@ -1,11 +1,11 @@
 /**
  * @file 申告書の控え（PDF）。欄ごとの額と計算のわけ、帳簿のどの科目から来たかを並べる（仕様書 第58.19.2節）。
  *
- * 税務署の様式ではないので、提出には使えない。
+ * 税務署の様式ではないので、提出には使えない。法人税の控えには、別表ごとの額と、地方税の見込みの額を並べる。
  */
 
 import { PDFDocument } from 'pdf-lib';
-import { bkBoxNo, type BkAccount, type BkReturnView } from '@m2office/shared';
+import { BK_LEVY_LABELS, bkBoxNo, type BkAccount, type BkCorpView, type BkLevies, type BkReturnView } from '@m2office/shared';
 import { embedJapaneseFonts } from '../../files/pdf-render.js';
 import { TablePdf } from '../export.js';
 
@@ -35,5 +35,33 @@ export async function returnPdf(v: BkReturnView, accounts: BkAccount[], now: Dat
   doc.start('帳簿から集めた額', sub);
   doc.table('帳簿から集めた額', sub, ['', '科目', '税率', '税込の額', '行の数'], v.sources.map((s) => ({ cells: [s.label, names.get(s.accountId) ?? '', s.rate ? `${s.rate}%` : '', num(s.amount), String(s.count)] })), [150, 173, 50, 100, 50], 2, 8);
   if (v.notes.length > 0) doc.text('帳簿から集めた額', sub, ['', ...v.notes.map((n) => `・${n}`)], 8.5);
+  return pdf.save();
+}
+
+/** 法人税の申告書の控えの PDF を作る。別表は列が多いので、横向きの紙にする。 */
+export async function corporatePdf(v: BkCorpView, now: Date): Promise<Uint8Array> {
+  const pdf = await PDFDocument.create();
+  const { font, fit } = await embedJapaneseFonts(pdf);
+  const { font: bold } = await embedJapaneseFonts(pdf, 'bold');
+  const made = new Date(now.getTime() + 9 * 3_600_000).toISOString().slice(0, 10);
+  const doc = new TablePdf(pdf, font, bold, fit, [842, 595], `申告書の控えです。この紙は提出に使えません。${made} に M2Office で作成`);
+  const sub = `${v.filer.name ? `${v.filer.name}　` : ''}${v.from} から ${v.to} まで　単位: 円`;
+  const title = `法人税・地方法人税・防衛特別法人税の確定申告書${v.todo.length > 0 ? '（作りかけ）' : ''}`;
+  doc.start(title, sub);
+  const t = v.total;
+  const rows = [...(t ? [['法人税', t.corporate], ['地方法人税', t.local], ['防衛特別法人税', t.defense], ['国に納める額の合計（△は戻る額）', t.sum]] as [string, number][] : []), ...(v.levies ? (['prefecture', 'city', 'business'] as (keyof BkLevies)[]).map((k): [string, number] => [`${BK_LEVY_LABELS[k]}（年の額。申告は eLTAX）`, v.levies![k]]) : [])];
+  doc.table(title, sub, ['', '額'], rows.map(([a, n]) => ({ cells: [a, num(n)] })), [450, 140], 1, 10);
+  if (v.todo.length > 0) doc.text(title, sub, ['', 'まだ終わっていないこと', ...v.todo.map((x) => `・${x}`)], 9);
+  if (v.notes.length > 0) doc.text(title, sub, ['', ...v.notes.map((n) => `・${n}`)], 8.5);
+  const width = 770;
+  const cell = (x: number | string | null): string => (typeof x === 'number' || x === null ? num(x) : plain(x));
+  for (const s of v.sheets) {
+    doc.start(s.title, sub);
+    const cols = s.cols ?? ['額'];
+    const each = Math.min(110, Math.floor((width - 200) / cols.length));
+    doc.table(s.title, sub, ['', '欄', ...cols], s.rows.map((r) => ({ cells: [r.no, r.label, ...(r.cells ? cols.map((_, i) => cell(r.cells![i] ?? null)) : [...cols.slice(1).map(() => ''), r.text && r.c === 0 ? r.text : num(r.c)])] })), [40, width - 40 - each * cols.length, ...cols.map(() => each)], 2, cols.length > 5 ? 7.5 : 8.5);
+    const how = s.rows.filter((r) => r.how).map((r) => `${r.no ? `${r.no} ` : ''}${r.label}${r.text ? `（${r.text}）` : ''}: ${plain(r.how)}`);
+    if (how.length > 0) doc.text(s.title, sub, ['', '計算のしかた', ...how], 7.5);
+  }
   return pdf.save();
 }
