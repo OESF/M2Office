@@ -27,6 +27,8 @@ import { afterLabel, parseHeader, parseSpeech, splitReport } from '../src/decisi
 import { libraryOkfTag } from '../src/library/okf.js';
 import { extractHtml, htmlToText, sanitizeMailHtml } from '../src/connectors/google/mime.js';
 import { mailCommand } from '../src/mail/secretary.js';
+import { checkRules } from '../src/expenses/rules.js';
+import type { ExpenseRule } from '@m2office/shared';
 import { parseInbound } from '../src/mail/triage.js';
 import { parseCategoryActions } from '../src/mail/categories.js';
 import { addressOf } from '../src/mail/watch.js';
@@ -178,11 +180,16 @@ test('メールの画面への頼みの見分けは、上限いっぱいのい�
   }
 });
 
+/** 1 人あたりの上限の決まり（人数を相手の欄から読む）。 */
+const PER_PERSON: ExpenseRule = { kind: 'max', per: 'person', amount: 5000, categoryIds: [], condition: '', quote: '', source: '' } as unknown as ExpenseRule;
+
 test('推論の答えから JSON を取り出す処理と、差出人の <> を読む処理は、{ や < が長く続いてもすぐ終わる（CodeQL の js/polynomial-redos）', () => {
   const big = 2 * 1024 * 1024;
   for (const [name, f] of [
     ['振り分けの答え', () => parseInbound('{'.repeat(big), 1)], ['カテゴリーの頼みの答え', () => parseCategoryActions('{'.repeat(big), new Set())],
     ['差出人', () => addressOf('<='.repeat(big / 2))],
+    ['経費の相手の人数', () => checkRules({ amount: 9, date: null, categoryId: 'meal', attendees: '9'.repeat(big), receipt: null }, [PER_PERSON], '2026-12-19')],
+    ['経費の相手の人数（空白）', () => checkRules({ amount: 9, date: null, categoryId: 'meal', attendees: `1${' '.repeat(big)}`, receipt: null }, [PER_PERSON], '2026-12-19')],
   ] as const) {
     const took = ms(f);
     assert.ok(took < 1_000, `${name}（${Math.round(took)} ms）`);

@@ -168,7 +168,7 @@ export function checkRules(i: Pick<ExpenseItem, 'amount' | 'date' | 'categoryId'
     } else if (i.amount !== null && i.amount > 0) {
       if (r.kind === 'max') {
         // 人数は「2 名」「3人」を足し合わせる。分からなければ 1 人として比べ、そのことを書く
-        const people = r.per === 'person' ? [...i.attendees.normalize('NFKC').matchAll(/(\d+)\s*[名人]/g)].reduce((n, m) => n + Number(m[1]), 0) : 0;
+        const people = r.per === 'person' ? [...i.attendees.normalize('NFKC').matchAll(/(?<!\d)(\d{1,4})\s{0,3}[名人]/g)].reduce((n, m) => n + Number(m[1]), 0) : 0;
         if (i.amount > r.amount! * Math.max(1, people)) {
           text = `上限（${PER[r.per]}${yen(r.amount!)}${people > 1 ? `・${people} 人` : ''}）を超えています`
             + (r.per === 'night' ? '。1 泊の額かを確かめてください' : r.per === 'person' && people === 0 ? '。人数が分からないので、1 人として比べました' : '');
