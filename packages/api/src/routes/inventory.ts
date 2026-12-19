@@ -14,7 +14,7 @@ import {
   readSheet, renderSheet, renderShelfLabels, saveFile, detectKind, enqueueJob, toInstant, IMPORT_MAX_ROWS, INVENTORY_ORDER, MAX_FILE_BYTES, MIME,
   MOBILE_INVENTORY_PATH, createOrderSheet, orderQuantityText, ITEM_IMAGE_LIMITS, type ItemInput, type MoveInput, type PublicationView,
 } from '@m2office/core';
-import { INVENTORY_ITEM_KINDS, INVENTORY_PUBLICATION_MAX, inventoryRuleOf, withoutPurchase, type InventoryItem, type InventoryItemKind, type InventoryMoveKind, type InventoryOutPurpose, type InventoryPublicationScope, type InventoryPublicField } from '@m2office/shared';
+import { INVENTORY_ITEM_KINDS, INVENTORY_PUBLICATION_MAX, INVENTORY_TAX_CATEGORIES, inventoryRuleOf, withoutPurchase, type InventoryItem, type InventoryItemKind, type InventoryMoveKind, type InventoryOutPurpose, type InventoryPublicationScope, type InventoryPublicField, type InventoryTaxCategory } from '@m2office/shared';
 import type { AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
 import { PAGE, offsetOf } from '../paging.js';
@@ -54,7 +54,9 @@ function itemInput(body: Record<string, unknown>): ItemInput {
   if (typeof body['purchaseTaxIncluded'] === 'boolean') out.purchaseTaxIncluded = body['purchaseTaxIncluded'];
   // 区分と消費税率（第29.6.1節）。知らない値は捨てる
   if (INVENTORY_ITEM_KINDS.some((k) => k.id === body['kind'])) out.kind = body['kind'] as InventoryItemKind;
-  if (body['taxRate'] === 8 || body['taxRate'] === 10) out.taxRate = body['taxRate'];
+  if (INVENTORY_TAX_CATEGORIES.some((k) => k.id === body['taxCategory'])) out.taxCategory = body['taxCategory'] as InventoryTaxCategory;
+  // 税率の数で送る前の形（開いたままの古い画面など）も、区分に直して受け取る
+  else if (body['taxRate'] === 8 || body['taxRate'] === 10) out.taxCategory = body['taxRate'] === 8 ? 'food' : 'standard';
   if (body['supplierId'] === null || typeof body['supplierId'] === 'string') out.supplierId = (body['supplierId'] as string | null) || null;
   if (Array.isArray(body['codes'])) out.codes = body['codes'].filter((c): c is string => typeof c === 'string').slice(0, 20);
   return out;
@@ -106,7 +108,7 @@ export function inventoryRoute(deps: AppDeps) {
   /** 品目の一覧と、場所・会社の設定（第29.6節）。 */
   app.get('/', async (c) => {
     const { tenant } = c.get('ctx');
-    const [items, locations, settings, forecast, company, todayOut] = await Promise.all([
+    const [items, locations, settings, forecast, company, todayOut, taxReview] = await Promise.all([
       service.list(tenant.id, { q: (c.req.query('q') ?? '').slice(0, 100), includeStopped: c.req.query('stopped') === '1' }),
       service.locations(tenant.id),
       service.settings(tenant.id),
@@ -115,13 +117,15 @@ export function inventoryRoute(deps: AppDeps) {
       deps.repo.getTenantSettings(tenant.id).then((s) => s.company),
       // 在庫のサマリーの「本日の出庫」（第29.11節）
       service.todayOutCount(tenant.id).catch(() => 0),
+      // 税率が変わる日の前後に、税込の販売価格を見直す品目（第15.1.1.2節）
+      service.taxReview(tenant.id).catch(() => null),
     ]);
     return c.json({
       items, locations, settings: { features: settings.features, lowDefault: settings.lowDefault }, admin: isAdmin(c),
       runningOut: forecast.filter((r) => r.runningOut).map((r) => r.itemId),
       // 販売品の在庫額の端数の扱い（会社情報の「端数の扱い」。第29.6.1節）
       taxRounding: company.taxRounding,
-      todayOut,
+      todayOut, taxReview,
       // JAN から商品名を引くのに Yahoo!ショッピングを使うか（使うなら画面の下にクレジットを出す。第29.11.3節）
       yahooCredit: await deps.inventory.jan.yahooEnabledFor(tenant.id),
     });

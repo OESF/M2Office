@@ -6,20 +6,37 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  DEFAULT_TENANT_SETTINGS, TAX_RATE_TABLE, guessTaxCategory, plannedTaxNote, taxBreakdown, taxCategoryOf, taxLegend, taxRateOn, type TenantSettings,
+  DEFAULT_TENANT_SETTINGS, TAX_RATE_TABLE, guessTaxCategory, isTaxRateOn, taxChangeNear, taxRatesUntil, type TaxRateEntry, plannedTaxNote, taxBreakdown, taxCategoryOf, taxLegend, taxRateOn, type TenantSettings,
 } from '@m2office/shared';
 import { MemoryFileStore, MemorySalesDocStore, SalesDocService, quoteTotals, type Repository } from '../src/index.js';
 
-test('税率の表: 予定の変更（食料品の 1%）は確定するまで使わず、知らせだけを返す', () => {
+/** 食料品の 1% がまだ予定だった表（予定の扱いと、今日の日付に左右されない確かめに使う）。 */
+const PLANNED: TaxRateEntry[] = TAX_RATE_TABLE.map((e) => (e.rate === 1 ? { ...e, planned: true, note: '食料品の税率は 2027 年 4 月から 1% になる予定です' } : e));
+
+test('同梱の表: 食料品は 2027-04-01〜2029-03-31 だけ 1%。前からの契約の分と新聞は 8% のまま', () => {
+  assert.deepEqual(['2027-03-31', '2027-04-01', '2029-03-31', '2029-04-01'].map((d) => taxRateOn('food', d)), [8, 1, 1, 8]);
+  assert.equal(taxRateOn('food-kept', '2027-05-01'), 8);
+  assert.equal(taxRateOn('news', '2027-05-01'), 8);
+  assert.equal(taxRateOn('standard', '2027-05-01'), 10);
+  assert.deepEqual(taxRatesUntil('2026-12-19'), [10, 8, 0]);
+  assert.deepEqual(taxRatesUntil('2027-04-01'), [10, 8, 1, 0]);
+  assert.deepEqual([isTaxRateOn(1, '2027-03-31'), isTaxRateOn(1, '2027-04-01'), isTaxRateOn(8, '2027-04-01'), isTaxRateOn(1, '2029-04-01')], [false, true, true, false]);
+  assert.equal(taxChangeNear('food', '2027-01-30'), null);
+  assert.deepEqual(taxChangeNear('food', '2027-01-31'), { on: '2027-04-01', before: 8, after: 1 });
+  assert.equal(taxChangeNear('standard', '2027-03-31'), null);
+});
+
+test('税率の表: 予定の変更は確定するまで使わず、知らせだけを返す', () => {
   assert.equal(taxRateOn('standard', '2026-10-26'), 10);
   assert.equal(taxRateOn('food', '2026-10-26'), 8);
-  assert.equal(taxRateOn('food', '2027-05-01'), 8, '成立前は 8% のまま');
-  assert.match(plannedTaxNote('food', '2027-05-01') ?? '', /1% になる予定/);
-  assert.equal(plannedTaxNote('food', '2026-10-26'), null);
-  assert.equal(plannedTaxNote('news', '2027-05-01'), null, '新聞は 8% のまま');
+  assert.equal(taxRateOn('food', '2027-05-01', PLANNED), 8, '成立前は 8% のまま');
+  assert.match(plannedTaxNote('food', '2027-05-01', PLANNED) ?? '', /1% になる予定/);
+  assert.equal(plannedTaxNote('food', '2027-05-01'), null, '確定したら知らせない');
+  assert.equal(plannedTaxNote('food', '2026-10-26', PLANNED), null);
+  assert.equal(plannedTaxNote('news', '2027-05-01', PLANNED), null, '新聞は 8% のまま');
   assert.equal(taxRateOn('exempt', '2027-05-01'), 0);
   // 成立して予定を外したら、その期間は 1%、終われば 8% に戻る
-  const enacted = TAX_RATE_TABLE.map((e) => ({ ...e, planned: false }));
+  const enacted = PLANNED.map((e) => ({ ...e, planned: false }));
   assert.equal(taxRateOn('food', '2027-04-01', enacted), 1);
   assert.equal(taxRateOn('food', '2029-03-31', enacted), 1);
   assert.equal(taxRateOn('food', '2029-04-01', enacted), 8);
@@ -69,7 +86,7 @@ function setup() {
     replaceFileMeta: async () => undefined, deleteFile: async () => undefined, listQuotes: async () => [], createArtifact: async () => undefined,
   } as unknown as Repository;
   const store = new MemorySalesDocStore();
-  return { store, service: new SalesDocService({ store, repo, files: new MemoryFileStore(), llmFor: async () => null }), who: { tenantId: 't1', userId: 'u1' } };
+  return { store, service: new SalesDocService({ store, repo, files: new MemoryFileStore(), llmFor: async () => null, taxTable: async () => PLANNED }), who: { tenantId: 't1', userId: 'u1' } };
 }
 
 test('書類: 区分の無い品目は品名から決めて判断を示し、対象外は消費税をかけない。前の同じ品目の区分を使う', async () => {
@@ -116,14 +133,14 @@ test('運営の表: 無ければ同梱の表。確かめは区分・税率・日
 
 test('運営が予定を確定にした表で計算し、下書きは発行の日の税率で計算し直す（第15.1.1.1節）', async () => {
   const { service, who, store } = setup();
-  let table = TAX_RATE_TABLE;
+  let table = PLANNED;
   service.deps.taxTable = async () => table;
   const r = await service.createDocument(who, { kind: 'invoice', party: { name: '株式会社見本商事' }, items: [{ name: '食パン', code: '', quantity: 10, unit: '斤', unitPrice: 300, taxRate: 10, taxCategory: 'food' }] }, null);
   assert.ok(!('error' in r));
   assert.equal(r.doc.items[0]!.taxRate, 8);
   // 下書きを 2027-04-01 より前に作ったことにし、運営が 1% を確定したあと、その期間に発行する
   await store.updateDoc('t1', r.doc.id, { issuedOn: '2027-03-30' });
-  table = TAX_RATE_TABLE.map((e) => ({ ...e, planned: false }));
+  table = TAX_RATE_TABLE;
   const { taxRateOn: rateOn } = await import('@m2office/shared');
   const today = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
   const issued = await service.issue(who, r.doc.id);
@@ -131,9 +148,26 @@ test('運営が予定を確定にした表で計算し、下書きは発行の�
   // 発行の日（今日）の税率で計算し直す（今日が 1% の期間でなければ 8% のまま）
   assert.equal(issued.items[0]!.taxRate, rateOn('food', today, table));
   // 書類の詳細は、運営の表の予定の知らせを返す
-  table = TAX_RATE_TABLE;
+  table = PLANNED;
   const later = await service.createDocument(who, { kind: 'delivery', party: { name: '株式会社見本商事' }, items: [{ name: '食パン', code: '', quantity: 1, unit: '斤', unitPrice: 300, taxRate: 10, taxCategory: 'food' }] }, null);
   assert.ok(!('error' in later));
   await store.updateDoc('t1', later.doc.id, { issuedOn: '2027-05-01' });
   assert.ok((await service.get(who, later.doc.id))!.taxNotes.some((n) => n.includes('1% になる予定')));
+});
+
+test('税率が下がった後の飲食料品: 取引先ごとに 1 度だけ、前からの契約で 8% のままかを尋ね、答えを次からも使う（第15.1.1.2節）', async () => {
+  const { service, who } = setup();
+  // 今日がもう 1% の期間だとみなす表
+  service.deps.taxTable = async () => [...TAX_RATE_TABLE.filter((e) => e.rate !== 1), { category: 'food', rate: 1, from: '2026-01-01', to: '2099-12-31' }];
+  const bread = (more: Record<string, unknown> = {}) => ({ name: '食パン', code: '', quantity: 10, unit: '斤', unitPrice: 300, taxRate: 10, ...more });
+  const make = async (name: string, more: Record<string, unknown> = {}) => {
+    const r = await service.createDocument(who, { kind: 'invoice', party: { name }, items: [bread(more)] } as never, null);
+    assert.ok(!('error' in r));
+    return { rate: r.doc.items[0]!.taxRate, asked: [...r.notes, ...r.warnings].some((n) => /8% のまま/.test(n)) };
+  };
+  assert.deepEqual(await make('株式会社見本商事'), { rate: 1, asked: true });
+  assert.deepEqual(await make('株式会社見本商事'), { rate: 1, asked: false }, '2 度は尋ねない');
+  assert.deepEqual(await make('例示食品株式会社', { taxCategory: 'food-kept' }), { rate: 8, asked: false });
+  assert.deepEqual(await make('例示食品株式会社'), { rate: 8, asked: false }, '答えを覚えている');
+  assert.deepEqual((await service.suggestions(who)).items.map((i) => i.taxCategory), ['food'], '取引先を決めない候補には、契約の扱いを持ち込まない');
 });

@@ -560,13 +560,15 @@ export function buildDeps(): AppDeps {
     service: extensionTables, firings: new PostgresRuleFiringStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'), hub, repo, logger: log,
     start: async (p) => (await enqueueJob(repo, { ...p, origin: 'rule', actor: { type: 'system', id: 'extension-rule' } })).runId,
   }).attach();
+  // 消費税の税率の表（運営がマスター管理画面で直したもの。第15.1.1.1節。在庫・販売の書類・経費が同じ表を見る）
+  const taxSide = new OpsAppSide(createPool(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office', { max: 1, name: 'tax' }));
   // 在庫管理（内蔵の拡張。仕様書 第29章）。在庫は会社で共有する
   // 数が変わったら見張りが見直す（第29.14節）。見張りは処理を使うため、後から結び付ける
   let inventoryWatch: InventoryWatch | null = null;
   // 在庫が変わったら Web への公開を作り直す（第29.12.1節）。公開は処理を使うため、後から結び付ける
   let inventoryPublisher: InventoryPublisher | null = null;
   const inventoryService = new InventoryService({
-    store: new PostgresInventoryStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
+    store: new PostgresInventoryStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office', () => taxSide.taxRates()),
     repo, llm: (tenantId) => ai.llmFor(tenantId),
     onChanged: async (tenantId, itemIds) => inventoryWatch?.afterMoves(tenantId, itemIds),
     onPublicChange: (tenantId) => inventoryPublisher?.changed(tenantId),
@@ -877,8 +879,6 @@ export function buildDeps(): AppDeps {
     }),
     access: contractsAccess(repo),
   };
-  // 消費税の税率の表（運営がマスター管理画面で直したもの。第15.1.1.1節）
-  const taxSide = new OpsAppSide(createPool(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office', { max: 1, name: 'tax' }));
   // 販売の書類と受注（内蔵の拡張。仕様書 第42章）。金額は決まった計算。発行は本人の判断（画面の「発行」か、業務の承認の後）
   const salesDocs = {
     service: new SalesDocService({
@@ -916,6 +916,7 @@ export function buildDeps(): AppDeps {
     // 紙の原本を捨てられるスキャナ保存はクラウド版だけ（第57.9.1節、Q-536）
     scanAvailable: deploymentFromEnv(process.env) === 'cloud',
     isBusinessDay: businessDayChecker({ repo, closedOn: (tenantId, day) => announcementStore.closedOn(tenantId, day) }),
+    taxTable: () => taxSide.taxRates(),
     repo, files, people: expensePeopleFrom(hrService.deps.store, repo), payroll: expensePayrollFrom(payrollStore, repo), llmFor: (tenantId) => ai.llmFor(tenantId), logger: log,
     researchFor: async (tenantId) => (noOutside(tenantId) ? null : ai.researchFor(tenantId)),
   });

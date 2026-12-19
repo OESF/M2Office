@@ -31,10 +31,28 @@ export function invoiceTreatment(i: ExpenseItem, s: ExpensesSettings): InvoiceTr
   return { kind: 'none' };
 }
 
+/** 税率ごとの額が分かれているか（領収書から読めたか）。分かれていなければ {@link taxLinesOf} は全額を 10% とみなす。 */
+export const hasTaxLines = (i: ExpenseItem): boolean => i.taxLines.length > 0 && i.taxLines.reduce((n, l) => n + l.amount, 0) === (i.amount ?? 0);
+
+/**
+ * 会計システムの形の、税率の書き方。**各社が公式に示したものだけ**を入れる。
+ *
+ * @remarks 食料品の 1%（2027-04-01〜）は、2026-12-19 の時点でどちらの会社も書き方を示していない（弥生は 2027 年 3 月までに順次対応の予定）。
+ * 推測の名前で渡すと、取り込みで 10% や 5% になるおそれがあるため、分かるまで入れない（{@link accountingGap}）
+ */
+const RATE_NAMES: Record<'yayoi' | 'moneyforward', Record<number, string>> = {
+  yayoi: { 10: '10%', 8: '軽減8%' },
+  moneyforward: { 10: '課税仕入 10%', 8: '課税仕入 (軽)8%' },
+};
+
+/** この会計システムの形では書けない税率を含む経費か（含めば、その経費は書き出しに入れない。第15.1.1.2節）。 */
+export const accountingGap = (i: ExpenseItem, format: 'yayoi' | 'moneyforward'): boolean =>
+  taxLinesOf(i).some((l) => l.rate !== 0 && l.amount !== 0 && !(l.rate in RATE_NAMES[format]));
+
 /** 税率ごとの額。分かれていなければ、全額を 10% とみなす。 */
 export function taxLinesOf(i: ExpenseItem): ExpenseTaxLine[] {
   const total = i.amount ?? 0;
-  return i.taxLines.length > 0 && i.taxLines.reduce((n, l) => n + l.amount, 0) === total ? i.taxLines : [{ rate: 10, amount: total }];
+  return hasTaxLines(i) ? i.taxLines : [{ rate: 10, amount: total }];
 }
 
 const categoryOf = (i: ExpenseItem, s: ExpensesSettings) => s.categories.find((c) => c.id === i.categoryId) ?? { label: 'その他', account: '雑費' };
@@ -68,7 +86,7 @@ function entries(items: ExpenseItem[], s: ExpensesSettings) {
 /** 弥生会計の税区分。 */
 function yayoiTax(rate: number, t: InvoiceTreatment): string {
   if (rate === 0) return '対象外';
-  return `課対仕入内${rate === 8 ? '軽減8%' : '10%'}${t.kind === 'qualified' ? '適格' : t.kind === 'transitional' ? `区分${t.percent}%` : '控不'}`;
+  return `課対仕入内${RATE_NAMES.yayoi[rate]}${t.kind === 'qualified' ? '適格' : t.kind === 'transitional' ? `区分${t.percent}%` : '控不'}`;
 }
 
 /**
@@ -94,7 +112,7 @@ const MF_HEAD = ['取引No', '取引日', '借方勘定科目', '借方補助科
 export function moneyForwardCsv(items: ExpenseItem[], s: ExpensesSettings): string {
   const rows = entries(items, s).map((e, n) => {
     const invoice = e.rate === 0 ? '' : e.treatment.kind === 'qualified' ? '適格' : e.treatment.kind === 'transitional' ? `${e.treatment.percent}％控除` : '控除なし';
-    const expense = [e.account, '', '', '', e.rate === 0 ? '対象外' : e.rate === 8 ? '課税仕入 (軽)8%' : '課税仕入 10%', invoice, e.amount, ''];
+    const expense = [e.account, '', '', '', e.rate === 0 ? '対象外' : RATE_NAMES.moneyforward[e.rate]!, invoice, e.amount, ''];
     const credit = [s.creditAccount, '', '', '', '対象外', '', e.amount, ''];
     const [debit, other] = e.reversed ? [credit, expense] : [expense, credit];
     return [n + 1, (e.item.date ?? '').replace(/-/g, '/'), ...debit, ...other, memo(e.item, s, 200), '', '', '', '', '', '', '', ''];
@@ -103,7 +121,7 @@ export function moneyForwardCsv(items: ExpenseItem[], s: ExpensesSettings): stri
 }
 
 /** 汎用の一覧の見出し。 */
-export const EXPENSE_LIST_COLUMNS = ['番号', '日付', '名前', '費目', '勘定科目', '支払先', '区間', '金額', '10%対象(税込)', '8%対象(税込)', '対象外', '登録番号', '税の扱い', '相手と人数', '摘要', '額の出どころ', '状態', '確定日', '領収書のファイル'];
+export const EXPENSE_LIST_COLUMNS = ['番号', '日付', '名前', '費目', '勘定科目', '支払先', '区間', '金額', '10%対象(税込)', '8%対象(税込)', '1%対象(税込)', '対象外', '登録番号', '税の扱い', '相手と人数', '摘要', '額の出どころ', '状態', '確定日', '領収書のファイル'];
 
 /** 汎用の一覧の行。 */
 export function listRows(items: ExpenseItem[], s: ExpensesSettings, label: { status: (i: ExpenseItem) => string; source: (i: ExpenseItem) => string }): (string | number)[][] {
@@ -111,7 +129,7 @@ export function listRows(items: ExpenseItem[], s: ExpensesSettings, label: { sta
     const lines = taxLinesOf(i);
     const at = (rate: number) => lines.find((l) => l.rate === rate)?.amount ?? '';
     const t = invoiceTreatment(i, s);
-    return [expenseNumber(i.id), i.date ?? '', i.person.name, categoryOf(i, s).label, categoryOf(i, s).account, i.payee, routeText(i), i.amount ?? '', at(10), at(8), at(0), i.invoiceNumber,
+    return [expenseNumber(i.id), i.date ?? '', i.person.name, categoryOf(i, s).label, categoryOf(i, s).account, i.payee, routeText(i), i.amount ?? '', at(10), at(8), at(1), at(0), i.invoiceNumber,
       t.kind === 'qualified' ? t.reason || '適格請求書' : t.kind === 'transitional' ? `登録番号なし（${t.percent}%控除）` : '登録番号なし（控除なし）',
       i.attendees, i.note, label.source(i), label.status(i), i.confirmedAt ? new Date(Date.parse(i.confirmedAt) + 9 * 3_600_000).toISOString().slice(0, 10) : '',
       i.receipt ? receiptFileName(i) : ''];

@@ -14,7 +14,7 @@ import JSZip from 'jszip';
 import {
   DEFAULT_EXPENSE_CATEGORIES, EXPENSES_EXTENSION_ID, EXPENSE_FARE_SOURCE_LABELS, EXPENSE_LIMITS, EXPENSE_STATUS_LABELS, canUseAgent, expenseMapUrl, expenseRouteAmount,
   type ExpenseCategory, type ExpenseCheckNote, type ExpenseExportFormat, type ExpenseFareResult, type ExpenseFareSource, type ExpenseFlagKind, type ExpenseItem, type ExpenseOutsidePerson, type ExpensePass, type ExpensePerson,
-  type ExpenseReceipt, type ExpenseRoute, type ExpenseRulesView, type ExpenseStatus, type ExpensesSettings, type User,
+  effectiveTaxTable, expenseNumber, type ExpenseReceipt, type ExpenseRoute, type ExpenseRulesView, type ExpenseStatus, type ExpensesSettings, type TaxRateEntry, type User,
 } from '@m2office/shared';
 import type { FileStore } from '../files/store.js';
 import { renderSheet } from '../files/sheet.js';
@@ -24,7 +24,7 @@ import type { LlmProvider } from '../llm/provider.js';
 import { silentLogger, type Logger } from '../log/logger.js';
 import type { Repository } from '../repository/types.js';
 import type { ResearchProvider } from '../research/provider.js';
-import { EVENT_COLUMNS, EXPENSE_LIST_COLUMNS, RECEIPT_RECORD_COLUMNS, encodeShiftJis, eventRow, listRows, moneyForwardCsv, receiptFileName, receiptRecordRow, totalsByPerson, yayoiCsv } from './export.js';
+import { accountingGap, hasTaxLines, EVENT_COLUMNS, EXPENSE_LIST_COLUMNS, RECEIPT_RECORD_COLUMNS, encodeShiftJis, eventRow, listRows, moneyForwardCsv, receiptFileName, receiptRecordRow, totalsByPerson, yayoiCsv } from './export.js';
 import { lookupFare, routeKeyOf, type FareProvider } from './fare.js';
 import { invoiceNumberOf, readReceipt, stripPhotoInfo, type ReceiptReading } from './receipt.js';
 import { checkPasses, passStations } from './passes.js';
@@ -71,6 +71,8 @@ export interface ExpenseServiceDeps {
   researchFor: (tenantId: string) => Promise<ResearchProvider | null>;
   /** 会社が契約した運賃のサービス（第57.6.3節）。段 1 では、つないだサービスはまだ無い */
   fareProviderFor?: (tenantId: string) => Promise<FareProvider | null>;
+  /** 消費税の税率の表（法令の表。第15.1.1.1節）。渡さなければ同梱の表 */
+  taxTable?: () => Promise<TaxRateEntry[]>;
   /** 給与の予定（第57.8.0節）。渡さなければ、すべて一覧で支払う */
   payroll?: ExpensePayrollPort;
   /** スキャナ保存を使える配備か（クラウド版だけ。第57.9.1節）。渡さなければ使えない */
@@ -493,7 +495,8 @@ export class ExpenseService {
 
     let read: ReceiptReading;
     try {
-      read = await readReceipt(await this.deps.llmFor(a.tenantId), bytes, MIME[file.kind], s.categories);
+      const table = await (this.deps.taxTable?.() ?? Promise.resolve(null)).catch(() => null);
+      read = await readReceipt(await this.deps.llmFor(a.tenantId), bytes, MIME[file.kind], s.categories, effectiveTaxTable(table));
     } catch (err) {
       this.log.warn('領収書を読み取れませんでした', { tenantId: a.tenantId, err });
       read = { kind: 'unavailable', reason: '領収書を読み取れませんでした。画像は残したので、手で入れてください' };
@@ -840,8 +843,9 @@ export class ExpenseService {
    * 確定した経費（精算済みを含む）を、会計に渡す形で書き出す。会計の形のときは、渡した印を付ける。
    *
    * @param input.again 渡したものも含める
+   * @returns `notes` は、渡す前に確かめてほしいこと（会計の形で書けない税率の経費は入れず、渡した印も付けない。税率を読めず 10% とみなしたものは数を示す）
    */
-  async exportFile(who: ExpenseUser, input: { format?: unknown; from?: unknown; to?: unknown; again?: unknown }): Promise<Fail | { name: string; mime: string; bytes: Uint8Array; count: number }> {
+  async exportFile(who: ExpenseUser, input: { format?: unknown; from?: unknown; to?: unknown; again?: unknown }): Promise<Fail | { name: string; mime: string; bytes: Uint8Array; count: number; notes?: string[] }> {
     if (!(await this.isOfficer(who))) return { error: OFFICER_ONLY };
     const s = (await this.deps.repo.getTenantSettings(who.tenantId)).expenses;
     const format = String(input.format) as ExpenseExportFormat;
@@ -849,11 +853,19 @@ export class ExpenseService {
     if (!isDay(from) || !isDay(to) || from > to) return { error: '期間を正しく入れてください' };
     if (format === 'archive') return this.archive(who, s, from, to);
     const accounting = format === 'yayoi' || format === 'moneyforward';
-    const items = (await this.deps.store.listItems(who.tenantId, {
+    const found = (await this.deps.store.listItems(who.tenantId, {
       statuses: ['confirmed', 'paid'], from, to, limit: EXPENSE_LIMITS.exportMax + 1, ...(accounting && input.again !== true ? { notExported: true } : {}),
     })).reverse();
-    if (items.length === 0) return { error: accounting && input.again !== true ? 'この期間に、まだ渡していない確定した経費がありません' : 'この期間に、確定した経費がありません' };
-    if (items.length > EXPENSE_LIMITS.exportMax) return { error: `一度に書き出せるのは ${EXPENSE_LIMITS.exportMax.toLocaleString('ja-JP')} 件までです。期間を短くしてください` };
+    if (found.length === 0) return { error: accounting && input.again !== true ? 'この期間に、まだ渡していない確定した経費がありません' : 'この期間に、確定した経費がありません' };
+    if (found.length > EXPENSE_LIMITS.exportMax) return { error: `一度に書き出せるのは ${EXPENSE_LIMITS.exportMax.toLocaleString('ja-JP')} 件までです。期間を短くしてください` };
+    // 会計の形で書けない税率（食料品の 1%。各社が名前を示すまで）の経費は入れず、渡した印も付けない
+    const held = format === 'yayoi' || format === 'moneyforward' ? found.filter((i) => accountingGap(i, format)) : [];
+    const items = held.length > 0 ? found.filter((i) => !held.includes(i)) : found;
+    const gapRates = [...new Set(held.flatMap((i) => i.taxLines.map((l) => l.rate)).filter((r) => r !== 10 && r !== 8 && r !== 0))].map((r) => `${r}%`).join('・');
+    const heldText = `${gapRates} の税率を含む ${held.length} 件は、会計ソフトの税区分の名前がまだ発表されていないため入れていません（${held.slice(0, 5).map((i) => expenseNumber(i.id)).join('・')}${held.length > 5 ? ' ほか' : ''}）。会計ソフトに手で入れるか、M2Office の更新を待ってください`;
+    if (items.length === 0) return { error: heldText };
+    const guessed = accounting ? items.filter((i) => i.receipt && !hasTaxLines(i)).length : 0;
+    const notes = [...(held.length > 0 ? [heldText] : []), ...(guessed > 0 ? [`領収書から税率を読めなかった ${guessed} 件は、全額を 10% として入れました。食べ物などが混ざっていれば、会計ソフトで直してください`] : [])];
     const period = `${from.replace(/-/g, '')}-${to.replace(/-/g, '')}`;
     const rows = listRows(items, s, { status: (i) => EXPENSE_STATUS_LABELS[i.status], source: (i) => EXPENSE_FARE_SOURCE_LABELS[i.amountSource] });
     let out: { name: string; mime: string; bytes: Uint8Array };
@@ -888,7 +900,7 @@ export class ExpenseService {
       await this.deps.store.addEvents(who.tenantId, items.map((i) => this.event(who, i.id, 'export', { format })));
     }
     await this.audit(who, 'expenses.export', format, { from, to, count: items.length });
-    return { ...out, count: items.length };
+    return { ...out, count: items.length, notes };
   }
 
   /**

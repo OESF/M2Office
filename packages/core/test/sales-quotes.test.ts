@@ -8,7 +8,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_TENANT_SETTINGS, salesQuoteState, type TenantSettings } from '@m2office/shared';
+import { DEFAULT_TENANT_SETTINGS, TAX_RATE_TABLE, salesQuoteState, type TenantSettings } from '@m2office/shared';
 import {
   MemoryFileStore, MemorySalesDocStore, QUOTE_TOOLS, SalesDocService, discountLines, partyFromTo, quoteDiff, salesToday,
   type Repository, type SalesInventory, type SalesStockItem, type ToolContext,
@@ -51,7 +51,9 @@ function setup(opts: { stock?: SalesStockItem[] } = {}) {
     undo: async () => undefined,
   } : undefined;
   const store = new MemorySalesDocStore();
-  const service = new SalesDocService({ store, repo, files: new MemoryFileStore(), llmFor: async () => null, ...(inventory ? { inventory } : {}) });
+  const service = new SalesDocService({ store, repo, files: new MemoryFileStore(), llmFor: async () => null,
+    // 今日の日付で結果が変わらないよう、期間の決まった税率（食料品の 1%）を除いた表で確かめる
+    taxTable: async () => TAX_RATE_TABLE.filter((e) => !e.to), ...(inventory ? { inventory } : {}) });
   const who = { tenantId: 't1', userId: 'u1' };
   const ctx = (runId = 'run-1'): ToolContext => ({
     tenantId: 't1', userId: 'u1', runId, compartment: null, repo, files: new MemoryFileStore(),
@@ -227,10 +229,10 @@ test('受注の進み具合と次の一手: 口頭の発注は見積「—」、
 
 test('在庫の販売品: 単価が無ければ税込の販売価格を税抜に直して使い、品番と税の区分を入れる。足りなければ知らせ、候補に出す', async () => {
   const stock: SalesStockItem[] = [
-    { id: 'it-1', name: '焙煎コーヒー豆', sku: 'CF-200', unit: '袋', available: 3, sale: true, price: 1080, priceTaxIncluded: true, taxRate: 8 },
-    { id: 'it-2', name: 'ドリッパー', sku: 'DR-1', unit: '個', available: 50, sale: true, price: 2000, priceTaxIncluded: false, taxRate: 10 },
-    { id: 'it-3', name: '梱包材', sku: 'PK', unit: '枚', available: 999, sale: false, price: 10, priceTaxIncluded: false, taxRate: 10 },
-    { id: 'it-4', name: 'ペーパーフィルター', sku: 'PF-100', unit: '箱', available: 20, sale: true, price: 550, priceTaxIncluded: true, taxRate: 10 },
+    { id: 'it-1', name: '焙煎コーヒー豆', sku: 'CF-200', unit: '袋', available: 3, sale: true, price: 1080, priceTaxIncluded: true, taxRate: 8, taxCategory: 'food' },
+    { id: 'it-2', name: 'ドリッパー', sku: 'DR-1', unit: '個', available: 50, sale: true, price: 2000, priceTaxIncluded: false, taxRate: 10, taxCategory: 'standard' },
+    { id: 'it-3', name: '梱包材', sku: 'PK', unit: '枚', available: 999, sale: false, price: 10, priceTaxIncluded: false, taxRate: 10, taxCategory: 'standard' },
+    { id: 'it-4', name: 'ペーパーフィルター', sku: 'PF-100', unit: '箱', available: 20, sale: true, price: 550, priceTaxIncluded: true, taxRate: 10, taxCategory: 'standard' },
   ];
   const { service, who } = setup({ stock });
   const r = await service.createQuote(who, { to: '見本商事', items: [item('焙煎コーヒー豆', 5, null), item('ドリッパー', 2, 1800), item('梱包材', 1, null)] }, null);

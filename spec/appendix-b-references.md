@@ -218,3 +218,16 @@ iPhone で撮った名刺の写真を渡すと、読み取って Excel に追記
 | 弥生会計のサポート | 弥生インポート形式の 25 項目・税区分・マイナスの額を取り込めないこと | https://support.yayoi-kk.co.jp/subcontents.html?page_id=18545 |
 | マネーフォワード クラウド会計のサポート | 仕訳帳のインポートの 27 列 | https://biz.moneyforward.com/support/account/guide/import-books/ib01.html |
 | 国税庁 No.2508 | 出張などの旅費のうち、通常必要なものは給与として課税されない | https://www.nta.go.jp/taxes/shiraberu/taxanswer/gensen/2508.htm |
+
+### B.11 帳簿づけと制度の見張りの資料（第 0.731.0 版）
+
+2026-12-19 に原文を読んだもの。
+
+| 資料 | 使ったところ | URL |
+|---|---|---|
+| 国税庁 飲食料品に係る２年間の消費税率引下げに関するＱ＆Ａ（令和 8 年 12 月改訂） | 1% の期間と対象、8% のまま続く取引、請求書の書き方、免税事業者などからの仕入れの割合 | https://www.nta.go.jp/taxes/shiraberu/zeimokubetsu/shohi/keigenzeiritsu/pdf/0026008-127_qa.pdf |
+| e-Gov 法令 API（令和 8 年法律第 102 号） | 公布の日、法令の版の印で変化に気づけること | https://laws.e-gov.go.jp/api/2/swagger-ui |
+| 国税庁 税理士制度のＱ＆Ａ | 税理士の仕事の範囲、無償でも当たること（問2-1・問2-2） | https://www.nta.go.jp/taxes/zeirishi/zeirishiseido/qa/pdf/all.pdf |
+| 国税庁 No.5930 | 帳簿と書類を残す年数（7 年・10 年） | https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5930.htm |
+| 国税庁 電子帳簿の案内（令和 3 年 11 月） | 電子のまま残す最低限の決まりと、優良な電子帳簿の決まりの違い | https://www.nta.go.jp/publication/pamph/sonota/0018004-061_01.pdf |
+| 国税庁の新着のお知らせ・厚生労働省の新着（RSS） | 見張りの見る先として、機械で読めること | https://www.nta.go.jp/information/news/index.htm |

@@ -155,15 +155,20 @@ test('消費税の税率の表: はじめは同梱の表。直す・確定には
   const { store, audits, notices, taxRows } = fakeStore();
   const app = opsApp({ store, config, log });
   const admin = await login(app, 'admin@ops.example');
-  const got = await app.request('/v1/ops/tax-rates', { headers: { ...OPS, cookie: admin.cookie } });
-  const first = await got.json() as { rows: { id: string; category: string; rate: number; from: string; to?: string; planned?: boolean; sourceUrl: string; checkedOn: string | null }[]; bundled: boolean; drafts: number };
-  assert.equal(first.bundled, true);
-  assert.equal(first.drafts, 3);
-  assert.ok(first.rows.some((r) => r.category === 'food' && r.rate === 1 && r.planned));
+  const read = async () => await (await app.request('/v1/ops/tax-rates', { headers: { ...OPS, cookie: admin.cookie } })).json() as { rows: { id: string; category: string; rate: number; from: string; to?: string; planned?: boolean; sourceUrl: string; checkedOn: string | null }[]; bundled: boolean; drafts: number };
+  const bundled = await read();
+  assert.equal(bundled.bundled, true);
+  assert.equal(bundled.drafts, 3);
+  assert.ok(bundled.rows.some((r) => r.category === 'food' && r.rate === 1 && !r.planned), '同梱の食料品の 1% は確定している');
   const put = (who: { cookie: string; csrfToken: string }, rows: unknown) => app.request('/v1/ops/tax-rates', {
     method: 'PUT', headers: { ...OPS, cookie: who.cookie, 'x-csrf-token': who.csrfToken, 'content-type': 'application/json' }, body: JSON.stringify({ rows }),
   });
-  const confirmed = first.rows.map((r) => (r.planned ? { ...r, planned: false } : r));
+  // まだ成立していない変更を、予定の行として足す
+  const source = { sourceUrl: 'https://www.mof.go.jp/', checkedOn: '2026-12-15' };
+  assert.equal((await put(admin, [...bundled.rows.filter((r) => r.rate !== 1), { id: 'new', category: 'food', rate: 1, from: '2027-04-01', to: '2029-03-31', planned: true, ...source }])).status, 200);
+  assert.equal(notices.length, 0, '予定のうちは知らせない');
+  const first = await read();
+  const confirmed = first.rows.map((r) => (r.planned ? { ...r, planned: false, sourceUrl: '', checkedOn: null } : r));
   assert.equal((await put(admin, confirmed)).status, 400, '出典が無ければ確定できない');
   const withSource = first.rows.map((r) => (r.planned ? { ...r, planned: false, sourceUrl: 'https://www.mof.go.jp/', checkedOn: '2026-12-15' } : r));
   const mon = await login(app, 'mon@ops.example');

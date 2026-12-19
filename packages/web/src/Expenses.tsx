@@ -222,7 +222,7 @@ function Export() {
   const accounting = v.format === 'yayoi' || v.format === 'moneyforward';
   const run = async () => {
     setBusy(true);
-    try { const name = await api.expenses.exportFile(v); setNote({ kind: 'ok', text: `「${name}」を書き出しました。${accounting ? '科目と税区分は、取り込む前に会計のシステムで確かめてください。' : ''}` }); } catch (e) { setNote({ kind: 'error', text: describeError(e, '書き出せませんでした') }); } finally { setBusy(false); }
+    try { const { name, notes } = await api.expenses.exportFile(v); setNote({ kind: 'ok', text: `「${name}」を書き出しました。${accounting ? '科目と税区分は、取り込む前に会計のシステムで確かめてください。' : ''}${notes.map((n) => `${n}。`).join('')}` }); } catch (e) { setNote({ kind: 'error', text: describeError(e, '書き出せませんでした') }); } finally { setBusy(false); }
   };
   return (
     <form className="card exp-form" onSubmit={(e) => { e.preventDefault(); void run(); }}>

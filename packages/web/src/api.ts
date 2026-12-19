@@ -15,7 +15,7 @@ import type { ExportExternalView, ExportOptionsView, ExportRequest, ExportResult
 import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint, NodeSecurityNotice, DeliveryView, DataRecipient, InventoryMarketCheck, InventoryUsageRow, InventoryWeeklyUsage, CardCorners, CardEnglish, LibraryFacets, LibraryItem, LibraryGraph, LibraryItemPage, LibraryItemView, LibraryMailState, LibraryProgress, LibraryShareScope, PrintDesign, PrintDesignDetailView, PrintKind, PrintSize, PrintState,
   Approval, Artifact, Brief, InventoryOrder, Notification, Run, RunStep, Schedule, ScheduleRule, Tenant,
   TenantSettings, User, UserSettings, CardFields, Contact, ContactChange, ContactScope,
-  InventoryItem, InventoryItemKind, InventoryItemView, InventoryLocation, InventoryMove, InventoryMoveKind, InventoryOutPurpose, InventorySettings, InventoryStockRow,
+  InventoryItem, InventoryItemKind, InventoryItemView, InventoryLocation, InventoryMove, InventoryMoveKind, InventoryOutPurpose, InventorySettings, InventoryStockRow, InventoryTaxReview,
   HrEmployee, HrEmployeeView, HrSettings, HrTask, HrTerms,
   AttClose, AttDay, AttPeriod, AttPunchKind, AttTotals, LeaveBalance, LeaveGrant, LeaveTake,
   HrFamilyMember, HrPayrollProfile, HrStandardPay, PayRun, PaySlip, PayCheck, HrNoticeSettings, HrDeadline, PayAdjustment, BonusPlan,
@@ -778,6 +778,8 @@ export interface InventoryList {
   taxRounding: 'floor' | 'round' | 'ceil';
   /** 今日の出庫（使用）の記録の数（在庫のサマリー）。 */
   todayOut: number;
+  /** 税率が変わる日の前後に、税込の販売価格を見直す品目（仕様書 第15.1.1.2節）。無ければ `null`。 */
+  taxReview: InventoryTaxReview | null;
   /** JAN から商品名を引くのに Yahoo!ショッピングを使うか（使うなら画面の下にクレジットを出す。第29.11.3節）。 */
   yahooCredit?: boolean;
 }
@@ -2599,7 +2601,7 @@ export const api = {
     unconfirm: (ids: string[]) => call<{ count: number }>('/expenses/review/unconfirm', { method: 'POST', body: JSON.stringify({ ids }) }),
     paid: (ids: string[]) => call<{ count: number }>('/expenses/review/paid', { method: 'POST', body: JSON.stringify({ ids }) }),
     giveBack: (ids: string[], reason: string) => call<{ count: number }>('/expenses/review/return', { method: 'POST', body: JSON.stringify({ ids, reason }) }),
-    /** 会計への書き出し。保存したファイルの名前を返す。 */
+    /** 会計への書き出し。保存したファイルの名前と、渡す前に確かめてほしいことを返す。 */
     exportFile: async (input: { format: string; from: string; to: string; again: boolean }) => {
       const res = await fetch('/v1/expenses/export', {
         method: 'POST', credentials: 'same-origin', body: JSON.stringify(input),
@@ -2609,7 +2611,8 @@ export const api = {
       const named = /filename\*=UTF-8''([^;]+)/i.exec(res.headers.get('content-disposition') ?? '')?.[1];
       const name = named ? decodeURIComponent(named) : '経費';
       saveBlob(await res.blob(), name);
-      return name;
+      const notes = decodeURIComponent(res.headers.get('x-export-notes') ?? '').split('\n').filter(Boolean);
+      return { name, notes };
     },
     saveSettings: (input: Record<string, unknown>) => call<{ settings: ExpensesSettings }>('/expenses/settings', { method: 'PUT', body: JSON.stringify(input) }),
   },

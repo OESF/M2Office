@@ -218,7 +218,7 @@ export const salesCreateDocument: Tool = {
   helpText: '注文書・納品書・請求書・領収書を PDF で作ります。注文書・請求書・領収書は下書きで、あなたの確認の後に発行します。社外へは送りません',
   description: [
     '書類を作る。kind は purchase_order（注文書）・delivery（納品書）・invoice（請求書）・receipt（領収書）・acknowledgement（注文請書。受けた注文の写しを相手に送る書類。orderNumber から作る）。',
-    '品目（items）は { name, code, quantity, unit, unitPrice, taxCategory, discount } の配列。**金額・消費税・合計を自分で計算しない**（ツールが計算する）。単価が分からなければ unitPrice を空にする。taxCategory は消費税の区分で、standard（標準 10%）・food（飲食料品。軽減税率）・news（定期購読の新聞。軽減税率）・exempt（対象外: 対価の無い会費・寄付・印紙・切手など）。酒類・外食・ケータリングは standard。税率の数は渡さない（取引の日の税率をツールが当てる）。分からなければ空にする（ツールが品名から決める）。',
+    '品目（items）は { name, code, quantity, unit, unitPrice, taxCategory, discount } の配列。**金額・消費税・合計を自分で計算しない**（ツールが計算する）。単価が分からなければ unitPrice を空にする。taxCategory は消費税の区分で、standard（標準 10%）・food（飲食料品。軽減税率）・news（定期購読の新聞。軽減税率）・exempt（対象外: 対価の無い会費・寄付・印紙・切手など）・food-kept（前からの定期供給契約か通信販売で、8% のままの飲食料品。依頼に「8% のまま」「前からの契約」とあるときだけ）。酒類・外食・ケータリングは standard。税率の数は渡さない（取引の日の税率をツールが当てる）。分からなければ空にする（ツールが品名から決める）。',
     '受注から作るときは orderNumber（S-… か sales.orders の結果の orderId）。請求書で納品書をまとめるときは deliveryNumbers（D-… か sales.documents の結果の documentId の配列）か、取引先の未請求の納品書をまとめるなら collectFor に取引先の名前。',
     '領収書は invoiceNumber（I-… か sales.documents の結果の documentId）。一部の入金なら amount に受け取った額（税込）。下書きを直すときは documentId にその書類（sales.documents の結果の documentId か番号）を渡し、直す項目だけを渡す。',
     '受注がいくつも当たれば、作らずに candidates（id・label）を返すので、選んだ id を orderNumber に入れて呼び直す。',
@@ -570,7 +570,7 @@ export const salesRecordOrder: Tool = {
   args: {
     properties: {
       party: { type: 'string', description: '取引先の名前' }, person: { type: 'string', description: '先方の担当者（任意）' },
-      items: { type: 'array', description: '品目 { name, quantity, unit, unitPrice, taxCategory } の配列（taxCategory は standard・food・news・exempt。分からなければ空）' },
+      items: { type: 'array', description: '品目 { name, quantity, unit, unitPrice, taxCategory } の配列（taxCategory は standard・food・news・exempt・food-kept（前からの契約で 8% のままの飲食料品）。分からなければ空）' },
       dueOn: { type: 'string', description: '納期（YYYY-MM-DD）' }, orderedOn: { type: 'string', description: '注文日（無ければ今日）' },
       customerRef: { type: 'string', description: '相手の注文番号（任意）' }, deliverTo: { type: 'string', description: '納品先（任意）' },
       terms: { type: 'string', description: '支払い条件（任意）' }, notes: { type: 'string', description: '備考（任意）' },

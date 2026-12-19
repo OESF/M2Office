@@ -15,7 +15,7 @@ import { pickDiscontinued } from '../src/inventory/market.js';
 
 const settings: InventorySettings = { ...DEFAULT_TENANT_SETTINGS.inventory, enabled: true };
 const view = (o: Partial<InventoryItemView>): InventoryItemView => ({
-  id: 'x', name: '乳液', publicName: '', sku: '', category: '', kind: 'sale', taxRate: 10, unit: '本', packUnit: '', packSize: null, price: 1000,
+  id: 'x', name: '乳液', publicName: '', sku: '', category: '', kind: 'sale', taxCategory: 'standard', taxRate: 10, unit: '本', packUnit: '', packSize: null, price: 1000,
   priceTaxIncluded: true, employeePrice: null, photoFileId: null, lowThreshold: 3, supplierId: null, leadDays: 7, note: '', status: 'active',
   codes: [], updatedAt: '', onHand: 10, reserved: 0, expired: 0, available: 10, low: false, nearestExpiry: null, ...o,
 });

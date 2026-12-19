@@ -11,7 +11,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { discontinuedText, INVENTORY_ITEM_KINDS, inventoryCostValue, inventoryKindLabel, inventoryMargin, inventoryPurposeLabel, inventorySaleValue, type InventoryDiscontinued, type InventoryItem, type InventoryOutPurpose, type InventoryItemKind, type InventoryItemView, type InventoryLocation, type InventoryMove, type InventoryMoveKind, type InventorySupplier } from '@m2office/shared';
+import { discontinuedText, INVENTORY_ITEM_KINDS, INVENTORY_TAX_CATEGORIES, inventoryCostValue, inventoryKindLabel, inventoryMargin, inventoryPurposeLabel, inventorySaleValue, type InventoryDiscontinued, type InventoryItem, type InventoryOutPurpose, type InventoryItemKind, type InventoryItemView, type InventoryLocation, type InventoryMove, type InventoryMoveKind, type InventorySupplier, type InventoryTaxCategory, type InventoryTaxReview } from '@m2office/shared';
 import { InventoryPhoto } from './InventoryPhoto.js';
 import { canOpen, fromLocalInput, lifeDraftOf, lifeHoursOf, openedBreakdown, openedExpired, openedUntil, toLocalInput } from './inventory-opened.js';
 import { api, describeError, type InventoryDetail, type InventoryList } from './api.js';
@@ -190,10 +190,10 @@ function Marks({ item, compact = false }: { item: InventoryItemView; compact?: b
 interface ListFilter {
   kind: InventoryItemKind | '';
   category: string;
-  state: '' | 'out' | 'order' | 'low' | 'runningOut' | 'expiring' | 'expired';
+  state: '' | 'out' | 'order' | 'low' | 'runningOut' | 'expiring' | 'expired' | 'taxReview';
 }
 const FILTER_KEY = 'm2o.inventory.filter';
-const STATE_LABEL: Record<Exclude<ListFilter['state'], ''>, string> = { out: '在庫切れ', order: '要発注', low: '残りわずか', runningOut: '無くなる見込み', expiring: '期限が近い（30 日）', expired: '期限切れ' };
+const STATE_LABEL: Record<Exclude<ListFilter['state'], ''>, string> = { out: '在庫切れ', order: '要発注', low: '残りわずか', runningOut: '無くなる見込み', expiring: '期限が近い（30 日）', expired: '期限切れ', taxReview: '税込の価格を見直す' };
 
 /** 覚えておいた絞り込みを読む（読めなければ絞らない）。 */
 function loadFilter(): ListFilter {
@@ -206,7 +206,7 @@ function loadFilter(): ListFilter {
 }
 
 /** 品目が絞り込みに当たるか。 */
-function matchesFilter(i: InventoryItemView, f: ListFilter, runningOut: Set<string>, today: string, soon: string): boolean {
+function matchesFilter(i: InventoryItemView, f: ListFilter, runningOut: Set<string>, today: string, soon: string, review: InventoryTaxReview | null): boolean {
   if (f.kind && i.kind !== f.kind) return false;
   if (f.category && (i.category || '（分類なし）') !== f.category) return false;
   if (f.state === 'out') return isOut(i);
@@ -215,6 +215,8 @@ function matchesFilter(i: InventoryItemView, f: ListFilter, runningOut: Set<stri
   if (f.state === 'runningOut') return runningOut.has(i.id);
   if (f.state === 'expiring') return !!i.nearestExpiry && i.nearestExpiry >= today && i.nearestExpiry <= soon;
   if (f.state === 'expired') return i.expired > 0;
+  // 見直す時期が過ぎたら、覚えていた絞り込みは効かせない
+  if (f.state === 'taxReview') return !review || review.items.some((x) => x.id === i.id);
   return true;
 }
 
@@ -234,7 +236,7 @@ const EXTRA_COLUMNS: { label: string; num?: boolean; adminOnly?: boolean; cell: 
   { label: 'メーカー', cell: (i) => i.maker },
   { label: '単位', cell: (i) => (i.packUnit && i.packSize ? `${i.unit}（1 ${i.packUnit} = ${i.packSize} ${i.unit}）` : i.unit) },
   { label: '販売価格', num: true, cell: (i) => (i.price === null ? '' : `${yenText(i.price)}（${i.priceTaxIncluded ? '税込' : '税抜'}）`) },
-  { label: '消費税率', num: true, cell: (i) => (i.kind === 'sale' ? `${i.taxRate}%` : '') },
+  { label: '消費税率', num: true, cell: (i) => (i.kind === 'sale' ? `${i.taxRate}%${i.taxCategory === 'standard' ? '' : i.taxCategory === 'news' ? '（新聞）' : '（軽減）'}` : '') },
   { label: '社員価格', num: true, cell: (i) => (i.employeePrice === null ? '' : yenText(i.employeePrice)) },
   {
     label: '在庫額（税込）', num: true,
@@ -313,7 +315,7 @@ function ListView({ onOpen, onStocktake }: { onOpen: (id: string, note?: string 
     const today = jst.toISOString().slice(0, 10);
     const soon = new Date(jst.getTime() + 30 * 86_400_000).toISOString().slice(0, 10);
     const out = new Set(list.runningOut ?? []);
-    return list.items.filter((i) => matchesFilter(i, filter, out, today, soon));
+    return list.items.filter((i) => matchesFilter(i, filter, out, today, soon, list.taxReview ?? null));
   }, [list, filter]);
   const saleValue = useMemo(() => (list ? inventorySaleValue(shown, list.taxRounding ?? 'floor') : null), [list, shown]);
   const extraColumns = EXTRA_COLUMNS.filter((c) => !c.adminOnly || list?.admin);
@@ -495,6 +497,10 @@ function ListView({ onOpen, onStocktake }: { onOpen: (id: string, note?: string 
           active={summaryActive} onOrders={() => toggle('orders')}
           onFilter={(f) => setFilter(f === null ? { kind: '', category: '', state: '' } : f === 'sale' ? { kind: 'sale', category: '', state: '' } : { kind: '', category: '', state: f })} />
       )}
+      {/* 税率が変わる前後だけ出す。税込の販売価格は自動で変えないため（第15.1.1.2節） */}
+      {!working && list?.taxReview && filter.state !== 'taxReview' && (
+        <p className="small">{Number(list.taxReview.on.slice(5, 7))} 月 {Number(list.taxReview.on.slice(8))} 日から消費税率が {list.taxReview.before}% → {list.taxReview.after}% です。税込の価格を見直してください <button className="link-btn small" onClick={() => setFilter({ kind: '', category: '', state: 'taxReview' })}>{list.taxReview.items.length} 件を見る</button></p>
+      )}
       {working && <BackButton label="品目の一覧" onClick={closeWork} />}
       {panel === 'places' && list && <Places locations={list.locations} admin={list.admin} onChanged={load} />}
       {panel === 'orders' && <OrderPanel onOpenItem={(id) => onOpen(id)} />}
@@ -531,7 +537,7 @@ function ListView({ onOpen, onStocktake }: { onOpen: (id: string, note?: string 
           </select>
           <select value={filter.state} onChange={(e) => setFilter({ ...filter, state: e.target.value as ListFilter['state'] })} aria-label="状態で絞る">
             <option value="">すべての状態</option>
-            {(Object.keys(STATE_LABEL) as Exclude<ListFilter['state'], ''>[]).map((k) => <option key={k} value={k}>{STATE_LABEL[k]}</option>)}
+            {(Object.keys(STATE_LABEL) as Exclude<ListFilter['state'], ''>[]).filter((k) => k !== 'taxReview' || list.taxReview).map((k) => <option key={k} value={k}>{STATE_LABEL[k]}</option>)}
           </select>
           {(filter.kind || filter.category || filter.state) && <button className="link-btn small" onClick={() => setFilter({ kind: '', category: '', state: '' })}>絞り込みを外す</button>}
           {/* 絞り込んだ販売品の在庫額（売価で見た目安。在庫の評価ではない。第29.6.1節）。絞り込んでいないときはサマリーのカードに出る */}
@@ -1048,7 +1054,7 @@ function ItemFields({ item, unitsOn, lotsOn = false, suppliers, onSaved, admin =
   const save = async (extraCode?: string) => {
     try {
       await api.inventory.update(item.id, {
-        name: draft.name, publicName: draft.publicName, sku: draft.sku, maker: draft.maker, category: draft.category, kind: draft.kind, taxRate: draft.taxRate, unit: draft.unit, note: draft.note,
+        name: draft.name, publicName: draft.publicName, sku: draft.sku, maker: draft.maker, category: draft.category, kind: draft.kind, taxCategory: draft.taxCategory, unit: draft.unit, note: draft.note,
         packUnit: draft.packUnit, packSize: numOrNull(draft.packSize), price: numOrNull(draft.price), employeePrice: numOrNull(draft.employeePrice), lowThreshold: numOrNull(draft.lowThreshold),
         // 仕入価格は利用範囲の管理者だけが送る（第29.6.2節）
         ...(admin ? { purchasePrice: numOrNull(draft.purchasePrice), purchaseTaxIncluded: draft.purchaseTaxIncluded } : {}),
@@ -1101,12 +1107,12 @@ function ItemFields({ item, unitsOn, lotsOn = false, suppliers, onSaved, admin =
         </dd>
         {draft.kind === 'sale' && (
           <>
-            <dt>消費税率</dt>
+            <dt>消費税</dt>
             <dd>
-              <select value={draft.taxRate} onChange={(e) => setDraft({ ...draft, taxRate: Number(e.target.value) === 8 ? 8 : 10 })} aria-label="消費税率">
-                <option value={10}>10%</option>
-                <option value={8}>8%（軽減税率）</option>
+              <select value={draft.taxCategory} onChange={(e) => setDraft({ ...draft, taxCategory: e.target.value as InventoryTaxCategory })} aria-label="消費税の区分">
+                {INVENTORY_TAX_CATEGORIES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
               </select>
+              {draft.taxCategory === item.taxCategory && <span className="small muted"> いま {item.taxRate}%</span>}
             </dd>
           </>
         )}
@@ -1173,7 +1179,7 @@ function ItemFields({ item, unitsOn, lotsOn = false, suppliers, onSaved, admin =
 function toDraft(i: InventoryItem) {
   const s = (n: number | null) => (n === null ? '' : String(n));
   return {
-    name: i.name, publicName: i.publicName, sku: i.sku, maker: i.maker, category: i.category, kind: i.kind, taxRate: i.taxRate as 10 | 8, unit: i.unit, packUnit: i.packUnit,
+    name: i.name, publicName: i.publicName, sku: i.sku, maker: i.maker, category: i.category, kind: i.kind, taxCategory: i.taxCategory, unit: i.unit, packUnit: i.packUnit,
     packSize: s(i.packSize), price: s(i.price), employeePrice: s(i.employeePrice), lowThreshold: s(i.lowThreshold), note: i.note,
     purchasePrice: s(i.purchasePrice ?? null), purchaseTaxIncluded: !!i.purchaseTaxIncluded,
     supplierId: i.supplierId ?? '', leadDays: s(i.leadDays),

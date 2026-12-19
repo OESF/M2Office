@@ -152,13 +152,18 @@ export class InventoryWatch {
       .map((e) => e.opened
         ? `${r.name}（開封品${e.lot ? ` ${e.lot}` : ''}）: ${qty(r, e.qty)}が${e.days === 0 ? '今日' : '明日'} ${at(e.expiresAt)} に期限`
         : `${r.name}${e.lot ? `（ロット ${e.lot}）` : ''}: ${qty(r, e.qty)}が${e.days === 0 ? '今日' : ` ${e.days} 日後`}に期限`));
-    if (short.length === 0 && expiring.length === 0 && overdue.length === 0 && unknownMenus.length === 0 && unmatched.count === 0 && lateLines.length === 0) return 0;
+    // 税率が変わる 30 日前・7 日前・当日に、税込の販売価格の見直しを知らせる（第15.1.1.2節）
+    const review = await this.deps.service.taxReview(tenantId, dateIn('Asia/Tokyo', now));
+    const reviewDays = review ? Math.round((Date.parse(review.on) - Date.parse(dateIn('Asia/Tokyo', now))) / 86_400_000) : null;
+    const taxLines = review && [30, 7, 0].includes(reviewDays!) ? review : null;
+    if (!taxLines && short.length === 0 && expiring.length === 0 && overdue.length === 0 && unknownMenus.length === 0 && unmatched.count === 0 && lateLines.length === 0) return 0;
     const day = dateIn('Asia/Tokyo', now);
     const title = `在庫の見張り（${day.slice(5).replace('-', '/')}）`;
     // 見出しごとに段落を分け、1 行に 1 つの箇条書きにする（お知らせの画面は Markdown の箇条書きを出す）。20 件を超えた分は数だけを書く
     const section = (head: string, items: string[], total = items.length) =>
       [`**${head}**`, ...items.map((l) => `- ${l}`), ...(total > items.length ? [`- ほか ${total - items.length} 件`] : [])].join('\n');
     const body = [
+      ...(taxLines ? [section(`${Number(taxLines.on.slice(5, 7))} 月 ${Number(taxLines.on.slice(8))} 日から消費税率が ${taxLines.before}% → ${taxLines.after}% になります。税込で入れた販売価格は自動で変わらないので、見直してください（${taxLines.items.length} 件）`, taxLines.items.slice(0, 20).map((i) => i.name), taxLines.items.length)] : []),
       ...(short.length ? [[`**足りなくなりそうなもの**`, ...short.slice(0, 20).flatMap((r) => [`- ${statusLine(r)}`, ...(proposalLine(r) ? [`  - ${proposalLine(r)}`] : [])]),
         ...(short.length > 20 ? [`- ほか ${short.length - 20} 件`] : [])].join('\n')] : []),
       ...(lateLines.length ? [section('届いていない発注（届いたら入庫、やめたなら在庫管理の「発注の案」の入荷待ちで取り消し）', lateLines, late.length)] : []),

@@ -139,9 +139,9 @@ export interface ExpenseRoute {
   distanceKm: number | null;
 }
 
-/** 税率ごとの額（税込）。 */
+/** 税率ごとの額（税込）。税率は法令の表（第15.1.1.1節）にあるもの。0 は対象外。 */
 export interface ExpenseTaxLine {
-  rate: 10 | 8 | 0;
+  rate: number;
   amount: number;
 }
 

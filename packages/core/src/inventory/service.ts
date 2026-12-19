@@ -8,7 +8,7 @@
 
 import { randomBytes, randomUUID } from 'node:crypto';
 import {
-  canUseAgent, defaultOutPurpose, INVENTORY_EXTENSION_ID, INVENTORY_ITEM_KINDS, INVENTORY_OUT_PURPOSES, inventoryKindLabel, inventoryPurposeLabel, type InventoryItemKind, type InventoryTaxRate, type InventoryUsageRow, type InventoryWeeklyUsage,
+  canUseAgent, defaultOutPurpose, INVENTORY_EXTENSION_ID, INVENTORY_ITEM_KINDS, INVENTORY_OUT_PURPOSES, inventoryKindLabel, inventoryPurposeLabel, inventoryTaxReview, type InventoryItemKind, type InventoryTaxCategory, type InventoryTaxReview, type InventoryUsageRow, type InventoryWeeklyUsage,
   type AuditEvent, type InventoryCount, type InventoryCountRow, type InventoryCountScope, type InventoryCountView,
   type InventoryItem, type InventoryItemView, type InventoryLocation, type InventoryMove,
   type InventoryDiscontinued, type InventoryMoveKind, type InventoryOrder, type InventoryOutPurpose, type InventorySettings, type InventoryStockRow, type InventorySupplier,
@@ -46,7 +46,7 @@ export interface ItemInput {
   /** 区分（第29.6.1節）。作るときに省けば、販売価格があれば販売品、無ければ消耗品。 */
   kind?: InventoryItemKind;
   /** 消費税率（販売品だけが使う。10 か 8）。 */
-  taxRate?: InventoryTaxRate;
+  taxCategory?: InventoryTaxCategory;
   unit?: string;
   packUnit?: string;
   packSize?: number | null;
@@ -222,11 +222,12 @@ export function kindOf(v: string): InventoryItemKind {
   return 'other';
 }
 
-/** 取り込みの消費税率の値（10・8・「8%」「軽減」）。読めなければ `null`。 */
-export function taxRateOf(v: string): InventoryTaxRate | null {
+/** 取り込みの消費税率の値（10・8・1・「8%」「軽減」「新聞」）を区分にする。読めなければ `null`。 */
+export function taxCategoryOfText(v: string): InventoryTaxCategory | null {
   const s = v.normalize('NFKC');
-  if (/軽減|\b8\b|8\s*%|0?\.08/.test(s)) return 8;
-  if (/\b10\b|10\s*%|0?\.1\b|標準/.test(s)) return 10;
+  if (/新聞/.test(s)) return 'news';
+  if (/軽減|飲食料品|食品|(^|[^\d.])0*[81](\.0+)?\s*(%|$)|(^|\D)0?\.0[81]/.test(s)) return 'food';
+  if (/\b10\b|10\s*%|0?\.1\b|標準/.test(s)) return 'standard';
   return null;
 }
 
@@ -359,6 +360,15 @@ export class InventoryService {
       ? items.filter((i) => [i.name, i.publicName, i.sku, i.maker ?? '', i.category, ...i.codes].some((v) => v.normalize('NFKC').toLowerCase().includes(q)))
       : items;
     return this.views(tenantId, hit, settings, opts.today);
+  }
+
+  /**
+   * 税率が変わる日の前後に、税込の販売価格を見直す品目（第15.1.1.2節）。無ければ `null`。
+   *
+   * @param today 日本時間の今日（試すときに渡す）
+   */
+  async taxReview(tenantId: string, today = dateIn('Asia/Tokyo')): Promise<InventoryTaxReview | null> {
+    return inventoryTaxReview(await this.deps.store.listItems(tenantId), today, await this.deps.store.taxTable());
   }
 
   /** 品目 1 件の詳しい姿。 */
@@ -539,7 +549,7 @@ export class InventoryService {
       // 区分は 5 つに固定（第29.6.1節）。作るときに省けば、販売価格があれば販売品、無ければ消耗品
       kind: input.kind && INVENTORY_ITEM_KINDS.some((k) => k.id === input.kind) ? input.kind
         : prev?.kind ?? ((input.price ?? null) !== null ? 'sale' : 'supply'),
-      taxRate: input.taxRate === 8 || input.taxRate === 10 ? input.taxRate : prev?.taxRate ?? 10,
+      taxCategory: input.taxCategory ?? prev?.taxCategory ?? 'standard',
       unit,
       packUnit: input.packUnit !== undefined ? trimTo(input.packUnit, 20) : prev?.packUnit ?? '',
       packSize: num(input.packSize, prev?.packSize ?? null),
@@ -1703,7 +1713,7 @@ export class InventoryService {
         ...(text('maker') !== undefined ? { maker: text('maker') } : {}),
         ...(text('category') !== undefined ? { category: text('category') } : {}),
         ...(text('kind') ? { kind: kindOf(text('kind')!) } : {}),
-        ...(text('taxRate') && taxRateOf(text('taxRate')!) ? { taxRate: taxRateOf(text('taxRate')!)! } : {}),
+        ...(text('taxRate') && taxCategoryOfText(text('taxRate')!) ? { taxCategory: taxCategoryOfText(text('taxRate')!)! } : {}),
         ...(text('unit') ? { unit: text('unit') } : {}),
         ...(text('packUnit') !== undefined ? { packUnit: text('packUnit') } : {}),
         ...(numOf('packSize') !== undefined ? { packSize: numOf('packSize') } : {}),
@@ -1810,7 +1820,7 @@ export class InventoryService {
     const rows: (string | number | null)[][] = [];
     for (const i of items) {
       const mine = stock.filter((s) => s.itemId === i.id);
-      const head = [i.name, i.publicName, i.sku, i.codes.join(' '), i.maker, i.category, inventoryKindLabel(i.kind), i.unit, i.packUnit, i.packSize, i.price, i.employeePrice, i.kind === 'sale' ? `${i.taxRate}%` : '',
+      const head = [i.name, i.publicName, i.sku, i.codes.join(' '), i.maker, i.category, inventoryKindLabel(i.kind), i.unit, i.packUnit, i.packSize, i.price, i.employeePrice, i.kind === 'sale' ? `${i.taxRate}%${i.taxCategory === 'food' ? '（軽減）' : i.taxCategory === 'news' ? '（新聞）' : ''}` : '',
         // 仕入価格は利用範囲の管理者の書き出しだけに出す（第29.6.2節）
         ...(opts.withPurchase ? [i.purchasePrice ?? null, i.purchasePrice === null || i.purchasePrice === undefined ? '' : i.purchaseTaxIncluded ? '税込' : '税抜'] : [])];
       const tail = [i.available, i.lowThreshold, i.status === 'active' ? '使う' : '止めた'];

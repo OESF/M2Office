@@ -482,7 +482,7 @@
 | `reception.update_visit` | `id`（必須）: 予定の ID、`startAt`: 新しい日時（ISO 8601）、`visitorCompany`: 来訪者の会社、`visitorName`: 来訪者の名前、`visitorEmail`: 来訪者のメールアドレス、`partySize`: 人数、`hosts`: 相手（社内の人の名前。置き換わる）、`instruction`: 案内の指示（空にすると消す）、`remove`: 予定を消す |
 | `sales.cancel` | `number`（必須）: 書類の番号、`reason`（必須）: 取り消しの理由 |
 | `sales.import_order` | `fileId`: 注文書のファイルの ID、`quoteNumber`: 受注にする見積書。見積番号（Q-…）か見積書の ID（quote.search の結果の quoteId）、`quoteParty`: この取引先のいちばん新しい提出済みの見積書から受注にする |
-| `sales.record_order` | `party`（必須）: 取引先の名前、`person`: 先方の担当者（任意）、`items`（必須）: 品目 { name, quantity, unit, unitPrice, taxCategory } の配列（taxCategory は standard・food・news・exempt。分からなければ空）、`dueOn`: 納期（YYYY-MM-DD）、`orderedOn`: 注文日（無ければ今日）、`customerRef`: 相手の注文番号（任意）、`deliverTo`: 納品先（任意）、`terms`: 支払い条件（任意）、`notes`: 備考（任意） |
+| `sales.record_order` | `party`（必須）: 取引先の名前、`person`: 先方の担当者（任意）、`items`（必須）: 品目 { name, quantity, unit, unitPrice, taxCategory } の配列（taxCategory は standard・food・news・exempt・food-kept（前からの契約で 8% のままの飲食料品）。分からなければ空）、`dueOn`: 納期（YYYY-MM-DD）、`orderedOn`: 注文日（無ければ今日）、`customerRef`: 相手の注文番号（任意）、`deliverTo`: 納品先（任意）、`terms`: 支払い条件（任意）、`notes`: 備考（任意） |
 | `sales.remember_party` | `name`（必須）: 取引先の名前、`paymentTerms`（必須）: 支払い条件 |
 | `sales.update_order` | `number`（必須）: 直す受注。受注番号（S-…）・相手の注文番号か、受注の ID（sales.orders の結果の orderId）、`dueOn`: 納期、`orderedOn`: 注文日、`customerRef`: 相手の注文番号、`deliverTo`: 納品先、`terms`: 支払い条件、`items`: 品目（すべて置き換える）、`cancelReason`: 取り消すときの理由 |
 | `sheets.append` | `spreadsheetId`（必須）: スプレッドシートの ID、`rows`（必須）: 足す行の配列（各行は値の配列） |

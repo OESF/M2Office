@@ -8,14 +8,18 @@
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { createPool } from '../repository/pool.js';
+import { effectiveTaxTable, taxRateOn } from '@m2office/shared';
 import type {
   InventoryBooking, InventoryBookingMapping, InventoryBookingSource, InventoryBookingStatus, InventoryCount, InventoryItem, InventoryItemKind, InventoryWeeklyUsage,
   InventoryLocation, InventoryMove, InventoryMoveKind, InventoryPublicationScope, InventoryPublicSnapshot, InventoryReservationLine,
-  InventoryDiscontinued, InventoryOrder, InventoryOutPurpose, InventorySupplier,
+  InventoryDiscontinued, InventoryOrder, InventoryOutPurpose, InventorySupplier, InventoryTaxCategory, TaxRateEntry,
 } from '@m2office/shared';
 
 /** 置き場に渡す品目（バーコードは別に持つ）。 */
-export type ItemRecord = Omit<InventoryItem, 'codes' | 'updatedAt'> & { updatedAt?: string };
+export type ItemRecord = Omit<InventoryItem, 'codes' | 'updatedAt' | 'taxRate'> & { updatedAt?: string };
+
+/** 日本時間の今日（税率を引く日）。 */
+const jstToday = (): string => new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
 
 /** 足す入出庫の記録。`delta` は使う単位の増減（移動は正の量）。 */
 export interface NewMove {
@@ -192,6 +196,8 @@ export interface OrderRecord {
 export type BookingSourceRecord = InventoryBookingSource & { hookHash: string; createdBy: string };
 
 export interface InventoryStore {
+  /** 消費税の税率の表（法令の表。第15.1.1.1節）。品目の税率は、区分とこの表と今日の日付から引く。 */
+  taxTable(): Promise<TaxRateEntry[]>;
   /** 品目の一覧。削除した品目（第29.6.3節）は出さない。 */
   listItems(tenantId: string, opts?: { includeStopped?: boolean }): Promise<InventoryItem[]>;
   /** 品目を 1 つ。削除した品目は `null`。 */
@@ -348,7 +354,7 @@ function day(v: unknown): string | null {
 }
 
 interface ItemRow {
-  id: string; name: string; public_name: string; sku: string; maker?: string | null; category: string; kind?: InventoryItemKind | null; tax_rate?: number | null; unit: string; pack_unit: string;
+  id: string; name: string; public_name: string; sku: string; maker?: string | null; category: string; kind?: InventoryItemKind | null; tax_category?: InventoryTaxCategory | null; unit: string; pack_unit: string;
   pack_size: unknown; price: unknown; price_tax_included: boolean; employee_price: unknown; purchase_price?: unknown; purchase_tax_included?: boolean | null; photo_file_id: string | null; low_threshold: unknown;
   supplier_id: string | null; lead_days: number | null; open_life_hours?: number | null; note: string; status: 'active' | 'stopped'; updated_at: unknown;
   codes: string[] | null;
@@ -359,9 +365,10 @@ interface ItemRow {
 /** 発注の一覧と数で同じにする絞り込み（`o` は発注の表）。 */
 const ordersFilterOf = (q: { open?: boolean }): string => (q.open ? `and o.status in ('pending', 'ordered', 'partial')` : '');
 
-function toItem(r: ItemRow): InventoryItem {
+function toItem(r: ItemRow, table: TaxRateEntry[]): InventoryItem {
+  const taxCategory = r.tax_category ?? 'standard';
   return {
-    id: r.id, name: r.name, publicName: r.public_name, sku: r.sku, maker: r.maker ?? '', category: r.category, kind: r.kind ?? 'supply', taxRate: Number(r.tax_rate) === 8 ? 8 : 10,
+    id: r.id, name: r.name, publicName: r.public_name, sku: r.sku, maker: r.maker ?? '', category: r.category, kind: r.kind ?? 'supply', taxCategory, taxRate: taxRateOn(taxCategory, jstToday(), table),
     unit: r.unit, packUnit: r.pack_unit,
     packSize: numOrNull(r.pack_size), price: numOrNull(r.price), priceTaxIncluded: r.price_tax_included, employeePrice: numOrNull(r.employee_price),
     purchasePrice: numOrNull(r.purchase_price), purchaseTaxIncluded: !!r.purchase_tax_included,
@@ -457,8 +464,13 @@ function toLot(r: LotRow): LotRecord {
 export class PostgresInventoryStore implements InventoryStore {
   private readonly pool: pg.Pool;
 
-  constructor(connectionString: string) {
+  /** @param rates 消費税の税率の表（法令の表。第15.1.1.1節）。渡さなければ同梱の表 */
+  constructor(connectionString: string, private readonly rates?: () => Promise<TaxRateEntry[]>) {
     this.pool = createPool(connectionString, { max: 4, name: 'inventory' });
+  }
+
+  async taxTable(): Promise<TaxRateEntry[]> {
+    return this.rates ? this.rates().catch(() => effectiveTaxTable(null)) : effectiveTaxTable(null);
   }
 
   async close(): Promise<void> {
@@ -489,12 +501,13 @@ export class PostgresInventoryStore implements InventoryStore {
   async listItems(tenantId: string, opts: { includeStopped?: boolean } = {}): Promise<InventoryItem[]> {
     const rows = await this.q<ItemRow>(tenantId,
       `${ITEM_SELECT} where i.tenant_id = $1 and i.deleted_at is null ${opts.includeStopped ? '' : `and i.status = 'active'`} order by i.category, i.name`, [tenantId]);
-    return rows.map(toItem);
+    const table = await this.taxTable();
+    return rows.map((r) => toItem(r, table));
   }
 
   async getItem(tenantId: string, id: string): Promise<InventoryItem | null> {
     const rows = await this.q<ItemRow>(tenantId, `${ITEM_SELECT} where i.tenant_id = $1 and i.id = $2 and i.deleted_at is null`, [tenantId, id]);
-    return rows[0] ? toItem(rows[0]) : null;
+    return rows[0] ? toItem(rows[0], await this.taxTable()) : null;
   }
 
   async itemHasRecords(tenantId: string, itemId: string): Promise<boolean> {
@@ -580,18 +593,20 @@ export class PostgresInventoryStore implements InventoryStore {
     await this.q(tenantId,
       `insert into inventory_items (id, tenant_id, name, public_name, sku, category, unit, pack_unit, pack_size, price,
          price_tax_included, photo_file_id, low_threshold, supplier_id, lead_days, note, status, created_by, created_at, updated_by, updated_at,
-         employee_price, kind, tax_rate, purchase_price, purchase_tax_included, maker, open_life_hours)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$18,$19,$20,$21,$22,$23,$24,$25,$26)
+         employee_price, kind, tax_rate, purchase_price, purchase_tax_included, maker, open_life_hours, tax_category)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)
        on conflict (id) do update set name = excluded.name, public_name = excluded.public_name, sku = excluded.sku,
          category = excluded.category, unit = excluded.unit, pack_unit = excluded.pack_unit, pack_size = excluded.pack_size,
          price = excluded.price, price_tax_included = excluded.price_tax_included, employee_price = excluded.employee_price, photo_file_id = excluded.photo_file_id,
          low_threshold = excluded.low_threshold, supplier_id = excluded.supplier_id, lead_days = excluded.lead_days,
          note = excluded.note, status = excluded.status, updated_by = excluded.updated_by, updated_at = excluded.updated_at,
          kind = excluded.kind, tax_rate = excluded.tax_rate, purchase_price = excluded.purchase_price, purchase_tax_included = excluded.purchase_tax_included,
-         maker = excluded.maker, open_life_hours = excluded.open_life_hours
+         maker = excluded.maker, open_life_hours = excluded.open_life_hours, tax_category = excluded.tax_category
        where inventory_items.tenant_id = excluded.tenant_id`,
       [i.id, tenantId, i.name, i.publicName, i.sku, i.category, i.unit, i.packUnit, i.packSize, i.price, i.priceTaxIncluded,
-        i.photoFileId, i.lowThreshold, i.supplierId, i.leadDays, i.note, i.status, userId, at, i.employeePrice, i.kind, i.taxRate, i.purchasePrice ?? null, !!i.purchaseTaxIncluded, i.maker ?? '', i.openLifeHours ?? null]);
+        i.photoFileId, i.lowThreshold, i.supplierId, i.leadDays, i.note, i.status, userId, at, i.employeePrice, i.kind,
+        // 前の版に戻せるよう、前の版が読む税率の列も入れておく（移行 247）
+        i.taxCategory === 'standard' ? 10 : 8, i.purchasePrice ?? null, !!i.purchaseTaxIncluded, i.maker ?? '', i.openLifeHours ?? null, i.taxCategory]);
   }
 
   async addCode(tenantId: string, itemId: string, value: string, kind: string): Promise<boolean> {
@@ -610,7 +625,7 @@ export class PostgresInventoryStore implements InventoryStore {
     const rows = await this.q<ItemRow>(tenantId,
       `${ITEM_SELECT} where i.tenant_id = $1 and (i.id in (select item_id from inventory_codes where tenant_id = $1 and value = $2)
          or (i.sku <> '' and i.sku = $2)) and i.deleted_at is null order by i.status limit 1`, [tenantId, value]);
-    return rows[0] ? toItem(rows[0]) : null;
+    return rows[0] ? toItem(rows[0], await this.taxTable()) : null;
   }
 
   async listSuppliers(tenantId: string): Promise<InventorySupplier[]> {
@@ -1136,10 +1151,16 @@ export class MemoryInventoryStore implements InventoryStore {
   readonly moves: (NewMove & { tenantId: string })[] = [];
   readonly stock = new Map<string, { tenantId: string; itemId: string; locationId: string; lotId: string | null; qty: number }>();
   readonly held = new Map<string, number>();
+  /** 消費税の税率の表（試すときに差し替える）。 */
+  rates: TaxRateEntry[] = effectiveTaxTable(null);
+
+  async taxTable(): Promise<TaxRateEntry[]> {
+    return this.rates;
+  }
 
   private withCodes(i: InventoryItem & { tenantId: string }): InventoryItem {
     const { tenantId, ...rest } = i;
-    return { ...rest, codes: [...this.codes].filter(([, v]) => v.tenantId === tenantId && v.itemId === i.id).map(([k]) => k.split('\u0000')[1]!) };
+    return { ...rest, taxRate: taxRateOn(i.taxCategory, jstToday(), this.rates), codes: [...this.codes].filter(([, v]) => v.tenantId === tenantId && v.itemId === i.id).map(([k]) => k.split('\u0000')[1]!) };
   }
 
   async listItems(tenantId: string, opts: { includeStopped?: boolean } = {}): Promise<InventoryItem[]> {
@@ -1183,7 +1204,7 @@ export class MemoryInventoryStore implements InventoryStore {
   async saveItem(tenantId: string, item: ItemRecord, _userId: string, at: string): Promise<void> {
     const prev = this.items.get(item.id);
     if (prev && prev.tenantId !== tenantId) return;
-    this.items.set(item.id, { ...item, codes: [], updatedAt: at, tenantId, forecast: prev?.forecast ?? null, deletedAt: prev?.deletedAt ?? null });
+    this.items.set(item.id, { ...item, taxRate: 0, codes: [], updatedAt: at, tenantId, forecast: prev?.forecast ?? null, deletedAt: prev?.deletedAt ?? null });
   }
 
   async weeklyUsage(tenantId: string, itemId: string, since: string): Promise<InventoryWeeklyUsage[]> {

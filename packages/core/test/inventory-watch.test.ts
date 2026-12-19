@@ -37,9 +37,10 @@ function setup(features: Partial<InventorySettings['features']> = {}) {
     listNotifications: async (_t: string, u: string) => notifications.filter((n) => n.userId === u),
     createNotification: async (n: Notification) => { notifications.push(n); },
   } as unknown as Repository;
-  const service = new InventoryService({ store: new MemoryInventoryStore(), repo });
+  const store = new MemoryInventoryStore();
+  const service = new InventoryService({ store, repo });
   const watch = new InventoryWatch({ repo, service });
-  return { service, watch, notifications, prefs };
+  return { service, store, watch, notifications, prefs };
 }
 
 test('見張り: 残りわずかになった品目を、最近記録した人にその場で知らせる。同じ日に二度は知らせない', async () => {
@@ -136,4 +137,15 @@ test('発注の下書き: 送る段は承認の後ろに置き、承認の前の
   assert.ok(send.type === 'agent' && send.tools?.join() === 'gmail.send' && send.required?.includes('gmail.send'));
   const compose = INVENTORY_ORDER.steps[0]!;
   assert.ok(compose.type === 'agent' && !(compose.tools ?? []).includes('gmail.send'), '作る段では送れない');
+});
+
+test('見張り: 消費税率が変わる 30 日前・7 日前・当日に、税込の販売価格の見直しを知らせる（第15.1.1.2節）', async () => {
+  const { service, store, watch, notifications } = setup();
+  const made = await service.createItem('t1', 'u-admin', { name: 'クッキー', kind: 'sale', price: 1080, taxCategory: 'food' }, 100);
+  assert.ok('item' in made);
+  // 税率が変わる日より前に価格を入れた品目とする
+  store.items.get(made.item.id)!.updatedAt = '2026-12-01T00:00:00.000Z';
+  const on = (day: string) => watch.daily('t1', new Date(`${day}T00:00:00Z`));
+  assert.deepEqual([await on('2027-03-01'), await on('2027-03-02'), await on('2027-03-03'), await on('2027-03-25'), await on('2027-04-01'), await on('2027-04-02')], [0, 1, 0, 1, 1, 0]);
+  assert.match(notifications[0]!.body, /4 月 1 日から消費税率が 8% → 1% になります。.*見直してください（1 件）\*\*\n- クッキー/);
 });

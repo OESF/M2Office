@@ -12,7 +12,7 @@ import JSZip from 'jszip';
 import { DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, type ExpenseItem, type Notification, type TenantSettings } from '@m2office/shared';
 import {
   BUILTIN_TOOLS, EXPENSES_PACKAGE, ExpenseService, MemoryExpenseStore, MockFareProvider, PostgresExpenseStore, PostgresRepository, encodeShiftJis, expenseReceiptKey, invoiceTreatment,
-  lookupFare, moneyForwardCsv, parseFareText, parseReceipt, routeKeyOf, stripPhotoInfo, yayoiCsv,
+  accountingGap, lookupFare, moneyForwardCsv, parseFareText, parseReceipt, receiptPrompt, routeKeyOf, stripPhotoInfo, yayoiCsv,
   type ExpenseUser, type FareProvider, type LedgerPerson, type Repository, type ToolContext,
 } from '../src/index.js';
 
@@ -320,6 +320,34 @@ test('弥生会計の形: 25 項目・見出しなし・税率ごとに 1 行・
   assert.equal(rows[0]![16], '消耗品 ガンマ文具 佐藤 花子 会議用 急ぎ 改行 Eabcdef12');
   assert.deepEqual([rows[0]![19], rows[0]![24]], ['0', 'no']);
   assert.deepEqual([rows[2]![4], rows[2]![8], rows[2]![10], rows[2]![13], rows[2]![15]], ['未払金', '500', '消耗品費', '課対仕入内10%区分70%', '']);
+});
+
+test('食料品の 1%: 領収書の日に効いている税率だけを読み、税率の名前が分かるまで会計の形に入れない（第15.1.1.2節）', async () => {
+  const read = (more: Record<string, unknown>) => parseReceipt(JSON.stringify({ kind: 'receipt', total: 1320, ...more }), []) as { taxLines: unknown[] };
+  assert.deepEqual(read({ date: '2027-04-02', tax10: 1219, tax1: 101 }).taxLines, [{ rate: 10, amount: 1219 }, { rate: 1, amount: 101 }]);
+  assert.deepEqual(read({ date: '2027-03-31', tax10: 1219, tax1: 101 }).taxLines, [], 'まだ 1% の無い日');
+  assert.deepEqual(read({ date: '2029-04-01', tax1: 1320 }).taxLines, [], '8% に戻った後');
+  assert.ok(!receiptPrompt([], [10, 8, 0]).includes('tax1"') && receiptPrompt([], [10, 8, 1, 0]).includes('"tax1": 軽減税率 1%'));
+  const one = item({ taxLines: [{ rate: 1, amount: 1320 }] });
+  assert.deepEqual([accountingGap(one, 'yayoi'), accountingGap(one, 'moneyforward'), accountingGap(item(), 'yayoi')], [true, true, false]);
+
+  const s = setup({ read: { kind: 'receipt', date: '2026-12-18', payee: 'ガンマ文具', total: 1320, tax10: 1100, tax8: 220 } });
+  const ids: string[] = [];
+  for (let n = 0; n < 3; n++) {
+    const a = ok(await s.service.addReceipt(who('u1'), { bytes: new Uint8Array([...JPEG, n]), kind: 'jpeg' })).item;
+    if (n < 2) await s.store.updateItem('t1', { ...(await s.store.getItem('t1', a.id))!, taxLines: n === 0 ? [{ rate: 1, amount: 1320 }] : [] }, null);
+    await s.service.submit(who('u1'), [a.id]);
+    ids.push(a.id);
+  }
+  ok(await s.service.confirm(who('boss'), ids));
+  const out = ok(await s.service.exportFile(who('boss'), { format: 'yayoi', from: '2026-12-01', to: '2026-12-31' }));
+  assert.equal(out.count, 2);
+  assert.equal(out.notes!.length, 2);
+  assert.match(out.notes![0]!, /1% の税率を含む 1 件は.*入れていません/);
+  assert.match(out.notes![1]!, /税率を読めなかった 1 件は、全額を 10%/);
+  assert.equal((await s.store.getItem('t1', ids[0]!))!.exportedAt, null, '渡した印を付けない');
+  assert.match((await s.service.exportFile(who('boss'), { format: 'yayoi', from: '2026-12-01', to: '2026-12-31' }) as { error: string }).error, /まだ発表されていない/);
+  assert.equal(ok(await s.service.exportFile(who('boss'), { format: 'csv', from: '2026-12-01', to: '2026-12-31' })).count, 3, '汎用の一覧には入れる');
 });
 
 test('マネーフォワードの形: 見出しと 27 列・税額は空・インボイスの扱い', () => {

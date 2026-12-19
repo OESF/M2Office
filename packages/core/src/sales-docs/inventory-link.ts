@@ -18,7 +18,7 @@ export function salesInventoryFrom(service: InventoryService, access: (tenantId:
     access,
     items: async (tenantId) => (await service.list(tenantId)).map((i) => ({
       id: i.id, name: i.name, sku: i.sku, unit: i.unit, available: i.available,
-      sale: i.kind === 'sale', price: i.price, priceTaxIncluded: i.priceTaxIncluded, taxRate: i.taxRate,
+      sale: i.kind === 'sale', price: i.price, priceTaxIncluded: i.priceTaxIncluded, taxRate: i.taxRate, taxCategory: i.taxCategory,
     })),
     hold: async (tenantId, userId, r) => {
       const id = `rs-${randomUUID()}`;

@@ -259,7 +259,8 @@ export const quoteCreate: Tool = {
     for (const it of items) {
       if (!it.taxCategory) {
         const before = past.flatMap((q) => q.items).find((p) => quoteItemKey(p.name) === quoteItemKey(it.name));
-        if (before) it.taxCategory = taxCategoryOf(before);
+        // 見積もるのは新しい取引なので、前からの契約で元の税率のまま（food-kept）は引き継がない
+        if (before) it.taxCategory = taxCategoryOf(before) === 'food-kept' ? 'food' : taxCategoryOf(before);
         else {
           const g = guessTaxCategory(it.name);
           it.taxCategory = g.category;

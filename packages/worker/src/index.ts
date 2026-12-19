@@ -215,12 +215,15 @@ const extensionLifecycle = new ExtensionLifecycle({
 });
 const EXTENSION_LIFECYCLE_INTERVAL_MS = Number(process.env['EXTENSION_LIFECYCLE_INTERVAL_MS'] ?? 3_600_000);
 let lastExtensionLifecycle = 0;
+// 消費税の税率の表（運営がマスター管理画面で直したもの。第15.1.1.1節）。ローカルの形でも、その機械の表を読む
+const taxSide = new OpsAppSide(createPool(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office', { max: 1, name: 'tax' }));
+const taxTable = () => taxSide.taxRates();
 // 在庫管理（内蔵の拡張。仕様書 第29章）。秘書から頼まれた入出庫の記録（第29.15節）が使う
 let inventoryWatch: InventoryWatch | null = null;
 // 秘書から頼まれた記録のあとも、Web への公開を作り直す（第29.12.1節）
 let inventoryPublisher: InventoryPublisher | null = null;
 const inventory = new InventoryService({
-  store: new PostgresInventoryStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
+  store: new PostgresInventoryStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office', () => taxSide.taxRates()),
   repo, llm: (tenantId) => ai.llmFor(tenantId),
   // 秘書から頼まれた記録のあとも、見張りが見直す（第29.14節）
   onChanged: async (tenantId, itemIds) => inventoryWatch?.afterMoves(tenantId, itemIds),
@@ -333,9 +336,6 @@ const evidence = new EvidenceBuilder({
   machineLogDir: deploymentFromEnv(process.env) === 'onsite' ? process.env['M2O_LOG_DIR']?.trim() || null : null,
 });
 // 販売の書類と受注（第42章）。業務から書類を作り・発行し（承認の後）、注文書を受注にする
-// 消費税の税率の表（運営がマスター管理画面で直したもの。第15.1.1.1節）。ローカルの形でも、その機械の表を読む
-const taxSide = new OpsAppSide(createPool(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office', { max: 1, name: 'tax' }));
-const taxTable = () => taxSide.taxRates();
 const salesDocs = new SalesDocService({
   store: new PostgresSalesDocStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
   repo, files, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log, taxTable,
@@ -385,6 +385,7 @@ const expenses = new ExpenseService({
   // 紙の原本を捨てられるスキャナ保存はクラウド版だけ（第57.9.1節、Q-536）
   scanAvailable: deploymentFromEnv(process.env) === 'cloud',
   isBusinessDay: businessDayChecker({ repo, closedOn: (tenantId, day) => announcementStore.closedOn(tenantId, day) }),
+  taxTable,
   repo, files, people: expensePeopleFrom(hrStore, repo), llmFor: (tenantId) => ai.llmFor(tenantId), logger: log,
   researchFor: async (tenantId) => (noOutside(tenantId) ? null : ai.researchFor(tenantId)),
 });

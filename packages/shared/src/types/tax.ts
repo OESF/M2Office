@@ -5,12 +5,16 @@
  * まだ成立していない変更は「予定」として表に持ち、M2Office の更新で確定にするまで今の税率で計算する。
  */
 
-/** 消費税の区分。`exempt` は消費税のかからないもの（不課税と非課税をまとめる）。 */
-export type TaxCategory = 'standard' | 'food' | 'news' | 'exempt';
+/**
+ * 消費税の区分。`exempt` は消費税のかからないもの（不課税と非課税をまとめる）。
+ *
+ * `food-kept` は、税率が変わる前からの定期供給契約・通信販売で、元の税率のままの飲食料品（第15.1.1.2節）。品目だけが持ち、税率の表には行を作らない
+ */
+export type TaxCategory = 'standard' | 'food' | 'food-kept' | 'news' | 'exempt';
 
 /** 区分の呼び方。 */
 export const TAX_CATEGORY_LABELS: Record<TaxCategory, string> = {
-  standard: '標準', food: '軽減（飲食料品）', news: '軽減（新聞）', exempt: '対象外',
+  standard: '標準', food: '軽減（飲食料品）', 'food-kept': '軽減（飲食料品・前からの契約）', news: '軽減（新聞）', exempt: '対象外',
 };
 
 /** 税率の表の 1 行。日付は `YYYY-MM-DD`（両端を含む）。 */
@@ -28,15 +32,12 @@ export interface TaxRateEntry {
 /**
  * 税率の表（第15.1.1節）。制度が変わったら M2Office の更新で直す。
  *
- * @remarks 食料品の 1%（2027-04-01〜2029-03-31）は、2026-10-26 時点で法案の段階のため `planned`。成立したら `planned` を外す
+ * @remarks 食料品の 1%（2027-04-01〜2029-03-31）は、令和 8 年法律第 102 号（2026-12-18 公布）による
  */
 export const TAX_RATE_TABLE: TaxRateEntry[] = [
   { category: 'standard', rate: 10, from: '2019-10-01' },
   { category: 'food', rate: 8, from: '2019-10-01' },
-  {
-    category: 'food', rate: 1, from: '2027-04-01', to: '2029-03-31', planned: true,
-    note: '食料品の税率は 2027 年 4 月から 1% になる予定です（法律の成立を待っています）',
-  },
+  { category: 'food', rate: 1, from: '2027-04-01', to: '2029-03-31' },
   { category: 'news', rate: 8, from: '2019-10-01' },
   { category: 'exempt', rate: 0, from: '2019-10-01' },
 ];
@@ -48,8 +49,8 @@ export function effectiveTaxTable(opsRows: TaxRateEntry[] | null | undefined): T
   return opsRows && opsRows.length > 0 ? opsRows : TAX_RATE_TABLE;
 }
 
-/** 区分の一覧（並べる順）。 */
-export const TAX_CATEGORIES = Object.keys(TAX_CATEGORY_LABELS) as TaxCategory[];
+/** 税率の表に行を持つ区分（並べる順）。 */
+export const TAX_CATEGORIES: TaxCategory[] = ['standard', 'food', 'news', 'exempt'];
 
 /**
  * 運営者が直した税率の表を確かめる（第15.1.1.1節）。
@@ -77,6 +78,8 @@ export function checkTaxTable(rows: TaxRateEntry[]): string | null {
  * @param day 取引の日（`YYYY-MM-DD`）
  */
 export function taxRateOn(category: TaxCategory, day: string, table: TaxRateEntry[] = TAX_RATE_TABLE): number {
+  // 前からの契約の飲食料品は、期間の決まった税率（1%）を当てず、終わりの無い行の税率のまま
+  if (category === 'food-kept') return taxRateOn('food', day, table.filter((e) => !e.to));
   const hit = table.filter((e) => e.category === category && !e.planned && e.from <= day && (!e.to || day <= e.to))
     .sort((a, b) => b.from.localeCompare(a.from))[0];
   return hit?.rate ?? (category === 'exempt' ? 0 : category === 'standard' ? 10 : 8);
@@ -95,6 +98,35 @@ export function plannedTaxNote(category: TaxCategory, day: string, table: TaxRat
 export function taxCategoryOf(item: { taxCategory?: TaxCategory | null; taxRate?: number | null }): TaxCategory {
   if (item.taxCategory && item.taxCategory in TAX_CATEGORY_LABELS) return item.taxCategory;
   return item.taxRate === 8 || item.taxRate === 1 ? 'food' : item.taxRate === 0 ? 'exempt' : 'standard';
+}
+
+/**
+ * その日までに使われた税率（確定した行だけ。高い順）。領収書を読み取るときに、どの税率の額を探すかに使う。
+ */
+export function taxRatesUntil(day: string, table: TaxRateEntry[] = TAX_RATE_TABLE): number[] {
+  return [...new Set(table.filter((e) => !e.planned && e.from <= day).map((e) => e.rate))].sort((a, b) => b - a);
+}
+
+/** その日に効いている税率か（確定した行だけ）。日付と合わない税率の読み取りを見分けるために使う。 */
+export function isTaxRateOn(rate: number, day: string, table: TaxRateEntry[] = TAX_RATE_TABLE): boolean {
+  return [...TAX_CATEGORIES, 'food-kept' as const].some((c) => taxRateOn(c, day, table) === rate);
+}
+
+/**
+ * 区分の税率が変わる日のうち、その日に近いもの（前 30 日から先 60 日まで）。税込の価格の見直しを知らせるために使う。
+ *
+ * @returns 変わる日と、前と後の税率。無ければ `null`
+ */
+export function taxChangeNear(category: TaxCategory, day: string, table: TaxRateEntry[] = TAX_RATE_TABLE): { on: string; before: number; after: number } | null {
+  const shift = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+  const [from, until] = [shift(day, -30), shift(day, 60)];
+  const days = table.filter((e) => e.category === category && !e.planned).flatMap((e) => [e.from, ...(e.to ? [shift(e.to, 1)] : [])]);
+  for (const on of [...new Set(days)].sort()) {
+    if (on < from || on > until) continue;
+    const [before, after] = [taxRateOn(category, shift(on, -1), table), taxRateOn(category, on, table)];
+    if (before !== after) return { on, before, after };
+  }
+  return null;
 }
 
 /** 帳票と画面の税率の呼び方（「10% 対象」「対象外」）。 */

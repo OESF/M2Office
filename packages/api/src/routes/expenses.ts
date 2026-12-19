@@ -195,7 +195,9 @@ export function expensesRoute(deps: AppDeps) {
     const r = await service.exportFile(who(c), await body(c));
     if ('error' in r) return c.json(r, 400);
     return new Response(Buffer.from(r.bytes), {
-      headers: { 'content-type': r.mime, 'cache-control': 'no-store', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(r.name)}` },
+      headers: { 'content-type': r.mime, 'cache-control': 'no-store', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(r.name)}`,
+        // 渡す前に確かめてほしいこと（画面が書き出しの結果に並べる）
+        ...(r.notes?.length ? { 'x-export-notes': encodeURIComponent(r.notes.join('\n')) } : {}) },
     });
   });
 

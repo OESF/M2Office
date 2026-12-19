@@ -80,8 +80,9 @@ export interface SalesStockItem {
   price?: number | null;
   /** 販売価格が税込か */
   priceTaxIncluded?: boolean;
-  /** 消費税率（10 か 8） */
+  /** 今日の消費税率と、消費税の区分 */
   taxRate?: number;
+  taxCategory?: TaxCategory;
 }
 
 /** メールから取り込むもの（第42.13.1節）。 */
@@ -352,7 +353,28 @@ export class SalesDocService {
       const p = plannedTaxNote(it.taxCategory, day, table);
       if (p) planned.add(p);
     }
+    const keep = await this.keptQuestion(who, partyName, items.filter((i) => !fixed.has(i)), day, table);
+    if (keep) planned.add(keep);
     return { judged, planned: [...planned] };
+  }
+
+  /**
+   * 税率の下がった飲食料品について、前からの契約で元の税率のまま（{@link TaxCategory} の `food-kept`）のものが無いかを尋ねる言葉（第15.1.1.2節）。
+   *
+   * @returns 尋ねることが無ければ `null`。同じ取引先には 1 度だけ尋ねる（その取引先の書類か受注に、新しい税率か元の税率のままの飲食料品があれば尋ねない）
+   */
+  private async keptQuestion(who: SalesViewer, partyName: string, items: SalesItem[], day: string, table: TaxRateEntry[]): Promise<string | null> {
+    const [now, kept] = [taxRateOn('food', day, table), taxRateOn('food-kept', day, table)];
+    if (now === kept) return null;
+    const names = [...new Set(items.filter((i) => i.taxCategory === 'food').map((i) => i.name))];
+    if (names.length === 0 || items.some((i) => i.taxCategory === 'food-kept')) return null;
+    if (partyName) {
+      const k = partyKey(await this.officialParty(who, partyName));
+      const [orders, docs] = await Promise.all([this.deps.store.listOrders(who.tenantId, { limit: 500 }), this.deps.store.listDocs(who.tenantId, { limit: 500 })]);
+      const past = [...orders, ...docs].filter((x) => partyKey(x.party.name) === k).flatMap((x) => x.items);
+      if (past.some((i) => i.taxCategory === 'food-kept' || (taxCategoryOf(i) === 'food' && i.taxRate === now))) return null;
+    }
+    return `${names.slice(0, 5).join('、')}${names.length > 5 ? 'ほか' : ''} は ${now}% で計算しました。前からの定期の供給か通信販売で ${kept}% のままのものがあれば、「〇〇は ${kept}% のまま」と伝えてください`;
   }
 
   /** 税率の表（運営が直したもの。無ければ同梱の表）。 */
@@ -405,7 +427,7 @@ export class SalesDocService {
       it.inventoryItemId = hit.id;
       if (!it.code && hit.sku) it.code = hit.sku;
       if (!it.unit && hit.unit) it.unit = hit.unit;
-      if (!it.taxCategory && hit.taxRate) it.taxCategory = hit.taxRate === 8 ? 'food' : 'standard';
+      if (!it.taxCategory && hit.taxCategory) it.taxCategory = hit.taxCategory;
       if (it.unitPrice === null && hit.price !== null && hit.price !== undefined) {
         // 税込の販売価格は税抜に直す（円未満は四捨五入。決まった計算）
         it.unitPrice = hit.priceTaxIncluded ? Math.round((hit.price * 100) / (100 + (hit.taxRate ?? 10))) : hit.price;
@@ -1198,7 +1220,9 @@ export class SalesDocService {
       const key = itemKey(i);
       const cur = counted.get(key);
       if (cur) { cur.count++; if (cur.unitPrice === null) cur.unitPrice = i.unitPrice; continue; }
-      counted.set(key, { name: i.name, code: i.code, unit: i.unit, unitPrice: i.unitPrice, taxCategory: taxCategoryOf(i), count: 1 });
+      // 元の税率のままかは取引先との契約で決まるので、取引先を決めずに出す候補には持ち込まない
+      const category = taxCategoryOf(i);
+      counted.set(key, { name: i.name, code: i.code, unit: i.unit, unitPrice: i.unitPrice, taxCategory: !k && category === 'food-kept' ? 'food' : category, count: 1 });
     }
     // 在庫管理の販売品も候補に出す（販売価格を税抜にしたものと単位つき。第42.14.3節）
     const sale = opts.ordered ? [] : await this.saleItems(who);

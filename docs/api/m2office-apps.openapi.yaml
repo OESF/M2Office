@@ -1240,7 +1240,8 @@ components:
       properties:
         amount: { type: integer, description: 円 }
         taxIncluded: { type: boolean, description: true なら税込 }
-        taxRate: { type: integer, enum: [10, 8], description: 消費税率（%）。8 は軽減税率。品目の区分が販売品でなければ既定の 10 }
+        taxRate: { type: number, description: '今日の消費税率（%）。10・8 のほか、食料品は 2027-04-01 から 2029-03-31 まで 1。日付で変わるので、値を決め打ちしない' }
+        taxCategory: { type: string, enum: [standard, food, news], description: 消費税の区分。standard は標準、food は軽減（飲食料品）、news は軽減（新聞の定期購読） }
     SaleEvent:
       type: object
       required: [eventId, saleId, status, occurredAt]

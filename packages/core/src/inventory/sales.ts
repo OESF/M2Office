@@ -14,7 +14,7 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import type pg from 'pg';
-import { inventoryRuleOf, type InventoryCatalogScope, type InventoryItemView, type InventorySaleUnmatched } from '@m2office/shared';
+import { inventoryRuleOf, type InventoryCatalogScope, type InventoryItemView, type InventorySaleUnmatched, type InventoryTaxCategory } from '@m2office/shared';
 import { createPool } from '../repository/pool.js';
 import type { Repository } from '../repository/types.js';
 import { dateIn } from '../cards/service.js';
@@ -384,8 +384,8 @@ export interface SalesItem {
   unit: string;
   status: 'in_stock' | 'low' | 'out';
   available?: number;
-  /** 販売価格（`taxRate` は販売品の消費税率。第29.6.1節）。 */
-  price?: { amount: number; taxIncluded: boolean; taxRate: 10 | 8 } | null;
+  /** 販売価格（`taxRate` は今日の消費税率。法令の表から引くので、日付で変わる。第29.6.1節）。 */
+  price?: { amount: number; taxIncluded: boolean; taxRate: number; taxCategory: InventoryTaxCategory } | null;
   employeePrice?: number | null;
   active: true;
   updatedAt: string;
@@ -611,7 +611,7 @@ export class InventorySales {
       id: v.id, name: v.name, publicName: v.publicName.trim() || null, code: v.sku.trim() || null, barcodes: [...v.codes], category: v.category.trim() || null,
       unit: v.unit, status: v.available <= 0 ? 'out' : v.low ? 'low' : 'in_stock',
       ...(scope.showCount ? { available: Math.max(0, v.available) } : {}),
-      ...(scope.price ? { price: v.price === null ? null : { amount: Math.round(v.price), taxIncluded: v.priceTaxIncluded, taxRate: v.taxRate } } : {}),
+      ...(scope.price ? { price: v.price === null ? null : { amount: Math.round(v.price), taxIncluded: v.priceTaxIncluded, taxRate: v.taxRate, taxCategory: v.taxCategory } } : {}),
       ...(scope.employeePrice ? { employeePrice: v.employeePrice === null ? null : Math.round(v.employeePrice) } : {}),
       active: true, updatedAt,
     };

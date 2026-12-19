@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   SALES_DOC_KIND_LABELS, SALES_DOC_STATUS_LABELS, SALES_ORDER_STATUS_LABELS, TAX_CATEGORY_LABELS,
-  guessTaxCategory, salesQuoteLabel, taxCategoryOf, taxRateLabel,
+  guessTaxCategory, salesQuoteLabel, taxCategoryOf, taxRateLabel, taxRateOn,
   type TaxCategory, type SalesDocKind, type SalesDocStatus, type SalesDocument, type SalesOrder, type SalesOrderStatus, type SalesSuggestions,
 } from '@m2office/shared';
 import { api, describeError, type SalesDocDetail } from './api.js';
@@ -275,7 +275,7 @@ function ManualOrderForm({ onDone }: { onDone: (orderId: string) => void }) {
           <label>単位<input className="unit-input" value={l.unit} maxLength={10} onChange={(e) => setLine(i, { unit: e.target.value })} /></label>
           <label>単価<input type="number" min={0} className="num-input" value={l.unitPrice} onChange={(e) => setLine(i, { unitPrice: e.target.value })} /></label>
           <label>税<select value={l.taxCategory} onChange={(e) => setLine(i, { taxCategory: e.target.value as TaxCategory, picked: true })}>
-            {(Object.keys(TAX_CATEGORY_LABELS) as TaxCategory[]).map((c) => <option key={c} value={c}>{TAX_CATEGORY_LABELS[c]}</option>)}
+            {(Object.keys(TAX_CATEGORY_LABELS) as TaxCategory[]).filter((c) => c !== 'food-kept' || l.taxCategory === c || taxRateOn('food', today()) !== taxRateOn('food-kept', today())).map((c) => <option key={c} value={c}>{TAX_CATEGORY_LABELS[c]}</option>)}
           </select></label>
           {lines.length > 1 && <button className="btn ghost small" aria-label="この品目を外す" onClick={() => setLines(lines.filter((_, k) => k !== i))}>×</button>}
         </div>

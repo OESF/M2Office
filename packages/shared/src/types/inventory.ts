@@ -5,6 +5,8 @@
  * 人の情報を持たない（第29.17節）。
  */
 
+import { taxChangeNear, type TaxCategory, type TaxRateEntry } from './tax.js';
+
 /** 在庫管理の拡張の ID（内蔵の拡張。第12.13節）。 */
 export const INVENTORY_EXTENSION_ID = 'inventory';
 
@@ -151,8 +153,15 @@ export const INVENTORY_ITEM_KINDS: { id: InventoryItemKind; label: string }[] = 
 /** 区分の呼び方を引く。 */
 export const inventoryKindLabel = (k: InventoryItemKind): string => INVENTORY_ITEM_KINDS.find((x) => x.id === k)?.label ?? 'その他';
 
-/** 販売品の消費税率（%）。10 か 8（軽減税率）。 */
-export type InventoryTaxRate = 10 | 8;
+/** 品目の消費税の区分（第29.6.1節）。税率の数は持たず、法令の表と今日の日付から引く（第15.1.1.2節）。 */
+export type InventoryTaxCategory = Extract<TaxCategory, 'standard' | 'food' | 'news'>;
+
+/** 区分の呼び方（並びは画面の並び）。 */
+export const INVENTORY_TAX_CATEGORIES: { id: InventoryTaxCategory; label: string }[] = [
+  { id: 'standard', label: '標準' },
+  { id: 'food', label: '軽減（飲食料品）' },
+  { id: 'news', label: '軽減（新聞の定期購読）' },
+];
 
 /** 品目（第29.6節）。 */
 export interface InventoryItem {
@@ -167,8 +176,10 @@ export interface InventoryItem {
   category: string;
   /** 区分（販売品・消耗品・原材料・備品・その他。第29.6.1節）。分類とは別に持つ。 */
   kind: InventoryItemKind;
-  /** 消費税率（販売品だけが使う。第29.6.1節）。 */
-  taxRate: InventoryTaxRate;
+  /** 消費税の区分（販売品だけが使う。第29.6.1節）。 */
+  taxCategory: InventoryTaxCategory;
+  /** 今日の消費税率（%）。区分と法令の表から引いたもので、保存はしない。 */
+  taxRate: number;
   /** いちばん小さい使う単位（例: 個・回）。在庫はこの単位で持つ。 */
   unit: string;
   /** 仕入れの単位（例: 箱）。単位の換算を使わないなら空。 */
@@ -629,6 +640,31 @@ export function inventorySaleValue(items: InventoryItemView[], rounding: 'floor'
     }
   }
   return { withTax, withoutTax, counted, noPrice };
+}
+
+/** 税率が変わる前後に、税込の販売価格を見直す品目（第15.1.1.2節）。 */
+export interface InventoryTaxReview {
+  /** 税率が変わる日（`YYYY-MM-DD`）。 */
+  on: string;
+  before: number;
+  after: number;
+  items: { id: string; name: string }[];
+}
+
+/**
+ * 税率が変わる日の前後に、税込の販売価格を見直す品目を選ぶ。税込の価格は、税率が変わっても自動では変えないため。
+ *
+ * @returns 変わる日が近くないか、当たる品目が無ければ `null`
+ * @remarks 変わった日より後に直した品目は、見直したものとして数えない
+ */
+export function inventoryTaxReview(
+  items: Pick<InventoryItem, 'id' | 'name' | 'kind' | 'status' | 'price' | 'priceTaxIncluded' | 'taxCategory' | 'updatedAt'>[], day: string, table: TaxRateEntry[],
+): InventoryTaxReview | null {
+  const change = INVENTORY_TAX_CATEGORIES.map((c) => ({ id: c.id, c: taxChangeNear(c.id, day, table) })).find((x) => x.c);
+  if (!change?.c) return null;
+  const since = new Date(`${change.c.on}T00:00:00+09:00`).toISOString();
+  const hit = items.filter((i) => i.kind === 'sale' && i.status === 'active' && i.price !== null && i.priceTaxIncluded && i.taxCategory === change.id && i.updatedAt < since);
+  return hit.length > 0 ? { ...change.c, items: hit.map((i) => ({ id: i.id, name: i.name })) } : null;
 }
 
 /** 品目ごとの減り具合と次の見込み（第29.14.1節、Q-243）。 */
