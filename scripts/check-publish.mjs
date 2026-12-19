@@ -67,6 +67,8 @@ if (existsSync(denyPath)) {
 
 const SECRET = [
   [/AIza[0-9A-Za-z_-]{35}/, 'Google の API キーらしい文字列'],
+  // Google AI Studio が 2026-05-28 から出す形
+  [/\bAQ\.[0-9A-Za-z_-]{30,}/, 'Google の API キーらしい文字列（AQ. の形）'],
   [/\bsk-[A-Za-z0-9]{20,}/, 'API キーらしい文字列'],
   [/xox[abpr]-[0-9A-Za-z-]{10,}/, 'Slack のトークンらしい文字列'],
   [/-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----/, '秘密鍵'],
