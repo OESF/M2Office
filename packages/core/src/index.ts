@@ -245,6 +245,7 @@ export * from './site-updates/index.js';
 export * from './reception/index.js';
 export * from './weather/index.js';
 export * from './expenses/index.js';
+export * from './bookkeeping/index.js';
 export * from './design/index.js';
 export * from './mail/index.js';
 export * from './members/index.js';

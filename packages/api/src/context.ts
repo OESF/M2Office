@@ -22,10 +22,10 @@ import {
   CardService, PostgresContactStore, cardsAccess, type ContactStore, GoogleContactsService, TerminalService, PostgresTerminalStore, BadgeService, PostgresBadgeStore, BulkMailService, PostgresBulkMailStore, NoticeService, PostgresNoticeStore, MemoService, PostgresMemoStore, ExtTableService, PostgresExtRecordStore, type ExtRecordStore, PostgresExtensionVersionStore, type ExtensionVersionStore, ExtensionBuilder, ExtRuleRunner, PostgresRuleFiringStore, PostgresExtensionUsageStore, type ExtensionUsageStore, PostgresExtCalcCheckStore, type ExtCalcCheckStore, geocoderFromUrl,
   InventoryService, InventoryWatch, InventoryBookings, InventoryPublisher, InventorySales, PostgresSalesStore, ExternalApps, PostgresAppStore, AppLinks, AppKnowledgeSearch, SecurityWatch, PostgresSecurityStore, googleLoginAccessFrom, PostgresRuntimeBeatStore, DeliveryService, PostgresDeliveryStore, DELIVERY_SEND, PostgresSlideImageHost, PostgresSlideDeckStore, SlideDeckService, PostgresSlideThemeStore, SlideThemeService, openMailbox, JanLookupService, PostgresInventoryStore, inventoryAccess, ColumnService, PostgresColumnStore, InquiryService, PostgresInquiryStore, inquiriesAccess, contactBookFrom, CompetitorService, PostgresCompetitorStore, competitorsAccess, crawlerUserAgent, isLocalPolicy, AnnouncementService, PostgresAnnouncementStore, announcementsAccess, ContractService, PostgresContractStore, contractsAccess, SalesDocService, PostgresSalesDocStore, salesDocsAccess, salesInventoryFrom, CONTRACT_REVIEW_AGENT_ID, ReservationService, PostgresReservationStore, reservationsAccess, SubsidyService, PostgresSubsidyStore, MockResearchProvider, subsidiesAccess, DecisionService, PostgresDecisionStore, decisionsAccess, MemberService, PostgresMemberStore, membersAccess, PrintDesignService, PostgresPrintDesignStore, printDesignsAccess, withAiUsage, MailService, MailWatch, PostgresMailStore, LibraryService, LibraryMailWatch, LibraryKeeper, PostgresLibraryStore, libraryAccess, libraryReaderFor, libraryContactOf, CanvaService, HttpCanvaApi, MockCanvaApi, PostgresCanvaConnectionStore, MEMBER_LINE_SEND, LineApiVerifier, MockLineVerifier, JGrantsApi, MockJGrants, signageForAnnouncements, ANNOUNCEMENT_PUBLISH, WEB_COLUMN_PLACE, announcementMailFrom, SiteUpdateService, CompanyDesignService, PostgresCompanyDesignStore, PostgresSiteEditStore, PostgresWordPressUserStore, siteUpdatesAccess, SITE_UPDATE_APPLY, WebReviewService, PostgresWebReviewStore, webReviewAccess, WEB_REVIEW_REQUEST, EffectService, PostgresEffectStore, KnowledgeGaps, PostgresKnowledgeGapStore, PostgresSystemLogStore, SystemLogSink, attachLogSink, webReviewColumnsFrom, inquiryCountsFrom, competitorLinksFrom, ColumnPlanner, columnMaterialsFrom, HttpPageFetcher, webColumnsAccess, ColumnSignageService, PostgresColumnSignageStore, signageForColumns, HrService, PostgresHrStore, hrAccess, SignageService, SignageInterrupts, PostgresSignageStore, signageAccess, applyStockChanges, AttendanceService, PostgresAttendanceStore, PayrollService, PostgresPayrollStore, LAW_BOOK, LaborCalendar, YearEndService, PostgresYeaStore, SocialInsuranceService, PostgresSocialStore, LaborInsuranceService, PostgresLaborStore, ShiftService, PostgresShiftStore, HrBooksExport,
   type SecretBox, type GeminiModels,
-  PostgresDemoStore, demoSubdomain, isDemoTenantId, seedDemoCompany, BUILTIN_EXTENSIONS, type DemoStore,
+  PostgresDemoStore, demoSubdomain, isDemoTenantId, seedDemoCompany, BUILTIN_EXTENSIONS, trialExtensionOpen, type DemoStore,
   type FileStore, type TenantExtensions, type HelpArticle, type ManualMeta, type LlmProvider, type Logger, type Repository, type WorkspaceConnector, aiUsageMeterFromEnv, setEnqueueAiGuard, appPath,
   siteHandOff, userSites, outputSiteOf, siteChildFinished,
-  ExpenseService, PostgresExpenseStore, expensePeopleFrom, expensePayrollFrom,
+  ExpenseService, PostgresExpenseStore, expensePeopleFrom, expensePayrollFrom, BookkeepingService, PostgresBookkeepingStore,
   ReceptionService, PostgresReceptionStore, receptionCardOf, receptionAddressOf, receptionPlacesOf, ReceptionDevices, PostgresDeviceStore, ReceptionKiosk, JmaWeather, receptionMoment,
 } from '@m2office/core';
 import {
@@ -298,6 +298,8 @@ export interface AppDeps {
   reception: ReceptionService;
   /** 経費の精算（内蔵の拡張。仕様書 第57章）。経費・領収書・運賃の調べ・確かめと確定・会計への書き出し・アカウントの無い人のスマホの登録。 */
   expenses: ExpenseService;
+  /** 帳簿づけ（内蔵の拡張。仕様書 第58章）。明細と記録の取り込み・仕訳・月の締め・経営の相談・税理士に渡すファイル。 */
+  bookkeeping: BookkeepingService;
   /** 受付の端末（登録・鍵・生きている知らせ。第56.4節）と、端末からの受付（QR・番号・タッチの呼び出し・声の受付係の道具。第56.7節）。 */
   receptionKiosk: { devices: ReceptionDevices; kiosk: ReceptionKiosk };
   /** 会議室・社用車・備品の予約（内蔵の拡張。仕様書 第37章）。予約した人の Google カレンダーにも予定を入れる。 */
@@ -920,6 +922,12 @@ export function buildDeps(): AppDeps {
     repo, files, people: expensePeopleFrom(hrService.deps.store, repo), payroll: expensePayrollFrom(payrollStore, repo), llmFor: (tenantId) => ai.llmFor(tenantId), logger: log,
     researchFor: async (tenantId) => (noOutside(tenantId) ? null : ai.researchFor(tenantId)),
   });
+  // 帳簿づけ（内蔵の拡張。仕様書 第58章）。請求書・経費・給与の記録は、読むだけで書き換えない
+  const bookkeeping = new BookkeepingService({
+    store: new PostgresBookkeepingStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
+    repo, files, expenses: expenses.deps.store, payroll: payrollStore, employees: hrService.deps.store, sales: salesDocs.service.deps.store,
+    llmFor: (tenantId) => ai.llmFor(tenantId), taxTable: () => taxSide.taxRates(), logger: log,
+  });
   const receptionDevices = new ReceptionDevices({
     store: new PostgresDeviceStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'), repo, reception,
   });
@@ -1484,6 +1492,7 @@ export function buildDeps(): AppDeps {
     reception,
     receptionKiosk,
     expenses,
+    bookkeeping,
     subsidies,
     decisions,
     members,
@@ -1531,6 +1540,10 @@ export function buildHub(repo: Repository, registry: ToolRegistry, log: Logger, 
   return new ExtensionHub({
     repo, registry, official: OFFICIAL_AGENTS, packages, templates: templates.packages, mcp: new HttpMcpClient(), logger: log,
     ...(connectionAuth ? { connectionAuth } : {}),
+    trialOpen: async (tenantId) => {
+      const tenant = isDemoTenantId(tenantId) ? null : await repo.findTenantById(tenantId);
+      return tenant !== null && trialExtensionOpen(process.env['M2O_TRIAL_COMPANIES'], process.env['NODE_ENV'] === 'production', tenant.subdomain);
+    },
   });
 }
 

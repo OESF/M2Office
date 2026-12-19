@@ -31,6 +31,7 @@ const KIND_WORDS: [RegExp, string][] = [
   [/予約/, 'reservation'],
   [/受付|来客|来訪/, 'reception'],
   [/経費/, 'expense'],
+  [/帳簿|月の締め/, 'bookkeeping'],
   [/契約/, 'contract'],
   [/問い合わせ/, 'inquiry'],
   [/会員/, 'member'],

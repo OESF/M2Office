@@ -23,6 +23,7 @@ import { type BookingSourceRecord,
   builtinSection, decodeFiles, isBuiltExtension, isDemoTenantId, unpackExtension, EXTENSION_FILE_MAX_BYTES, type AdaptSignals, type ExtensionFiles,
   detectKind, MAX_FILE_BYTES, LAW_BOOK, itemRule, createPkce, buildGoogleAuthUrl, revokeGoogleToken, MAILBOX_SCOPES, type ExtensionEntry, type ExtensionPackage, type TenantExtensions,
   fetchGithubFolder, parseGithubFolderUrl, tableTools,
+  backupConfigFromEnv, deploymentFromEnv,
 } from '@m2office/core';
 import { siteOptions, type AppDeps } from '../context.js';
 import { tenantOrigin } from '../tenant-origin.js';
@@ -1368,13 +1369,19 @@ export function extensionsRoute(deps: AppDeps) {
   app.put('/:id/enabled', async (c) => {
     const { tenant, user } = c.get('ctx');
     const id = c.req.param('id');
-    const body = await c.req.json<{ enabled?: unknown }>().catch(() => ({ enabled: undefined }));
+    const body = await c.req.json<{ enabled?: unknown; confirmed?: unknown }>().catch((): { enabled?: unknown; confirmed?: unknown } => ({}));
     if (typeof body.enabled !== 'boolean') return c.json({ error: 'enabled に true か false を指定してください' }, 400);
     const entry = find(await deps.tenantView(tenant.id), id);
     if (!entry?.installed) return c.json({ error: '導入されていません' }, 404);
     // 内蔵の拡張は会社の設定で入り切りする。切ってもデータは消さない（第12.13節）
     const section = entry.origin === 'builtin' ? builtinSection(id) : null;
     if (section) {
+      if (section === 'bookkeeping') {
+        // 帳簿は法定の年数を残すものなので、控えを取っていないローカルの形では入れられない（第58.11節）
+        if (body.enabled && deploymentFromEnv(process.env) === 'onsite' && !backupConfigFromEnv(process.env)) return c.json({ error: '帳簿づけを入れる前に、バックアップを設定してください（帳簿と書類は、法律で 7 年から 10 年残すことになっています）' }, 409);
+        const warning = body.enabled || body.confirmed === true ? '' : await deps.bookkeeping.leaveWarning(tenant.id);
+        if (warning) return c.json({ error: warning, confirm: true }, 409);
+      }
       await setBuiltinEnabled(deps, tenant.id, user.id, id, section, body.enabled);
       return c.json({ ok: true, enabled: body.enabled });
     }

@@ -1,0 +1,644 @@
+/**
+ * @file 帳簿づけの置き場（仕様書 第58.14節）。PostgreSQL（行単位の制限つき）と、テスト用のメモリ。
+ *
+ * 借方と貸方が合うこと・締めた月を変えられないことは、データベースの引き金でも止める（移行 249）。仕訳は消さず、取り消しの印を付ける。
+ * 見せる範囲は、この置き場ではなく処理（`service.ts`）で絞る。
+ */
+
+import { randomUUID } from 'node:crypto';
+import pg from 'pg';
+import type { BkAccount, BkAdvice, BkBankAccount, BkBankRow, BkCsvLayout, BkEntry, BkLine, BkNote, BkPeriod, BkRule, BkSource, BkTax, BkVoucher } from '@m2office/shared';
+import { createPool } from '../repository/pool.js';
+import { isBalanced, totalsOf, type MonthTotal } from './calc.js';
+import type { Draft, OpenItem } from './posting.js';
+
+/** 締めた月を変えようとした、などのデータベースの断り。 */
+export class BookkeepingRefused extends Error {}
+
+/** 操作の記録。 */
+export interface BkEvent {
+  entryId: string;
+  action: string;
+  actorId: string;
+  detail: Record<string, unknown>;
+  at: string;
+}
+
+/** 仕訳の探し方。 */
+export interface EntryQuery {
+  from?: string;
+  to?: string;
+  accountId?: string;
+  source?: BkSource;
+  /** 見てほしいもの（AI が決めた・分からない・額が大きい）で、まだ見ていないものだけ */
+  toReview?: { large: number };
+  q?: string;
+  withVoided?: boolean;
+  ids?: string[];
+  limit?: number;
+  offset?: number;
+  /** 古い順（既定は新しい順） */
+  asc?: boolean;
+}
+
+/** 会社ごとの様子。 */
+export interface BkState {
+  syncedAt: string | null;
+  syncError: string;
+  archivedAt: string | null;
+  reminded: string;
+}
+
+/** 入れた明細のファイル。 */
+export interface BkBankFile {
+  id: string;
+  bankAccountId: string;
+  name: string;
+  sha256: string;
+  firstOn: string;
+  lastOn: string;
+  rowCount: number;
+  importedBy: string;
+  importedAt: string;
+}
+
+/** 帳簿の置き場。 */
+export interface BookkeepingStore {
+  listAccounts(tenantId: string): Promise<BkAccount[]>;
+  saveAccounts(tenantId: string, accounts: BkAccount[]): Promise<void>;
+
+  /** 仕訳を入れる（行の合計が合わなければ例外）。同じもとの記録の仕訳があれば、入れずに `null`。 */
+  addEntry(tenantId: string, d: Draft, by: string, bankRowIds?: string[]): Promise<BkEntry | null>;
+  getEntry(tenantId: string, id: string): Promise<BkEntry | null>;
+  listEntries(tenantId: string, q: EntryQuery): Promise<BkEntry[]>;
+  countEntries(tenantId: string, q: EntryQuery): Promise<number>;
+  /** 中身を書き換える（締めた月なら {@link BookkeepingRefused}）。 */
+  updateEntry(tenantId: string, e: BkEntry): Promise<void>;
+  voidEntry(tenantId: string, id: string, at: string): Promise<void>;
+  markReviewed(tenantId: string, ids: string[], by: string, at: string): Promise<void>;
+  setVoucher(tenantId: string, entryId: string, voucherId: string): Promise<void>;
+  monthTotals(tenantId: string, to?: string): Promise<MonthTotal[]>;
+  openItems(tenantId: string): Promise<OpenItem[]>;
+
+  listBankAccounts(tenantId: string): Promise<BkBankAccount[]>;
+  saveBankAccount(tenantId: string, b: BkBankAccount): Promise<void>;
+  setLayout(tenantId: string, id: string, layout: BkCsvLayout): Promise<void>;
+  /** 明細を入れる。もうある行は入れない。新しく入った行を返す。 */
+  addBankRows(tenantId: string, file: BkBankFile, rows: (Omit<BkBankRow, 'entryId'> & { key: string })[]): Promise<BkBankRow[]>;
+  listBankFiles(tenantId: string): Promise<BkBankFile[]>;
+  /** 明細の行（古い順）。 */
+  listBankRows(tenantId: string, q: { bankAccountId?: string; from?: string; to?: string; withoutEntry?: boolean; entryIds?: string[] }): Promise<BkBankRow[]>;
+  /** 明細の行を、別の仕訳につなぐ（取り消した仕訳から外すときは `null`）。 */
+  linkRows(tenantId: string, rowIds: string[], entryId: string | null): Promise<void>;
+
+  addVoucher(tenantId: string, v: BkVoucher): Promise<void>;
+  getVoucher(tenantId: string, id: string): Promise<BkVoucher | null>;
+  voucherBySha(tenantId: string, sha256: string): Promise<BkVoucher | null>;
+  /** 証憑を引く。`null` ならすべて。 */
+  listVouchers(tenantId: string, ids: string[] | null): Promise<BkVoucher[]>;
+  /** まだどの仕訳にも付いていない証憑（読めなかったものなど）。 */
+  looseVouchers(tenantId: string): Promise<BkVoucher[]>;
+  updateVoucher(tenantId: string, v: BkVoucher): Promise<void>;
+
+  listRules(tenantId: string): Promise<BkRule[]>;
+  saveRule(tenantId: string, r: Omit<BkRule, 'id' | 'updatedAt'>, by: string): Promise<void>;
+  deleteRule(tenantId: string, id: string): Promise<boolean>;
+
+  listPeriods(tenantId: string): Promise<BkPeriod[]>;
+  /** 点検のときから変わっていなければ締める。変わっていたら false。 */
+  closeMonth(tenantId: string, p: BkPeriod, fingerprint: string): Promise<boolean>;
+  reopenMonth(tenantId: string, month: string): Promise<boolean>;
+  lockMonths(tenantId: string, months: string[], by: string, at: string): Promise<void>;
+  /** その月の仕訳の印（件数・額・最後に変えた日時）。 */
+  fingerprint(tenantId: string, month: string): Promise<string>;
+
+  addEvents(tenantId: string, events: BkEvent[]): Promise<void>;
+  listEvents(tenantId: string, entryId?: string): Promise<BkEvent[]>;
+
+  getAdvice(tenantId: string, month: string): Promise<BkAdvice | null>;
+  saveAdvice(tenantId: string, a: BkAdvice): Promise<void>;
+  listNotes(tenantId: string): Promise<BkNote[]>;
+  addNote(tenantId: string, n: BkNote): Promise<void>;
+  deleteNote(tenantId: string, id: string): Promise<boolean>;
+
+  getState(tenantId: string): Promise<BkState>;
+  setState(tenantId: string, patch: Partial<BkState>): Promise<void>;
+  /** その知らせを、まだなら自分が送ると決める（何度呼んでも、true は 1 回だけ）。 */
+  claimReminder(tenantId: string, key: string): Promise<boolean>;
+}
+
+const iso = (d: Date | string | null): string | null => (d === null || d === undefined ? null : new Date(d).toISOString());
+
+interface EntryRow {
+  id: string; no: number; entry_on: string; party: string; memo: string; source: BkSource; source_id: string; decided: BkEntry['decided']; reason: string; adjusting: boolean; voucher_id: string | null;
+  reviewed_at: Date | null; voided_at: Date | null; created_by: string; created_at: Date; updated_at: Date;
+  lines: { side: BkLine['side']; account: string; amount: number; kind: BkTax['kind']; rate: number; deduct: number; verified: boolean; tax: number; ref: string }[] | null;
+}
+
+const toEntry = (r: EntryRow): BkEntry => ({
+  id: r.id, no: r.no, date: r.entry_on, party: r.party, memo: r.memo, source: r.source, sourceId: r.source_id, decided: r.decided, reason: r.reason, adjusting: r.adjusting, voucherId: r.voucher_id,
+  reviewedAt: iso(r.reviewed_at), voidedAt: iso(r.voided_at), createdBy: r.created_by, createdAt: iso(r.created_at)!, updatedAt: iso(r.updated_at)!,
+  lines: (r.lines ?? []).map((l) => ({ side: l.side, accountId: l.account, amount: Number(l.amount), tax: { kind: l.kind, rate: Number(l.rate), deduct: l.deduct, verified: l.verified }, taxAmount: Number(l.tax), ref: l.ref })),
+});
+
+const ENTRY_SELECT = `select e.id, e.no, to_char(e.entry_on, 'YYYY-MM-DD') as entry_on, e.party, e.memo, e.source, e.source_id, e.decided, e.reason, e.adjusting, e.voucher_id, e.reviewed_at, e.voided_at,
+    e.created_by, e.created_at, e.updated_at,
+    (select jsonb_agg(jsonb_build_object('side', l.side, 'account', l.account_id, 'amount', l.amount, 'kind', l.tax_kind, 'rate', l.tax_rate, 'deduct', l.tax_deduct, 'verified', l.tax_verified,
+       'tax', l.tax_amount, 'ref', l.ref) order by l.seq) from bk_lines l where l.tenant_id = e.tenant_id and l.entry_id = e.id) as lines
+  from bk_entries e`;
+
+/** 見てほしいもの（第58.7節）: AI が決めた・分からない・手と始めの残高のほかで額の大きいもの。 */
+const needsReview = (e: Pick<BkEntry, 'decided' | 'source' | 'reviewedAt' | 'lines'>, large: number): boolean =>
+  !e.reviewedAt && (e.decided === 'ai' || e.decided === 'unknown' || ((e.source === 'bank' || e.source === 'voucher') && e.decided !== 'user' && e.lines.some((l) => l.amount >= large)));
+
+function where(q: EntryQuery, p: unknown[]): string {
+  const c = ['e.tenant_id = $1'];
+  const add = (sql: (n: string) => string, v: unknown) => { p.push(v); c.push(sql(`$${p.length}`)); };
+  if (!q.withVoided) c.push('e.voided_at is null');
+  if (q.from) add((n) => `e.entry_on >= ${n}`, q.from);
+  if (q.to) add((n) => `e.entry_on <= ${n}`, q.to);
+  if (q.source) add((n) => `e.source = ${n}`, q.source);
+  if (q.ids) add((n) => `e.id = any(${n})`, q.ids);
+  if (q.accountId) add((n) => `exists (select 1 from bk_lines l where l.tenant_id = e.tenant_id and l.entry_id = e.id and l.account_id = ${n})`, q.accountId);
+  if (q.toReview) add((n) => `e.reviewed_at is null and (e.decided in ('ai', 'unknown') or (e.source in ('bank', 'voucher') and e.decided <> 'user'
+    and exists (select 1 from bk_lines l where l.tenant_id = e.tenant_id and l.entry_id = e.id and l.amount >= ${n})))`, q.toReview.large);
+  if (q.q) {
+    const no = /^b?(\d{1,9})$/i.exec(q.q.trim());
+    p.push(`%${q.q.trim().replace(/[\\%_]/g, '\\$&')}%`);
+    const like = `$${p.length}`;
+    let sql = `e.party ilike ${like} or e.memo ilike ${like}`;
+    if (no) { p.push(Number(no[1])); sql += ` or e.no = $${p.length} or exists (select 1 from bk_lines l where l.tenant_id = e.tenant_id and l.entry_id = e.id and l.amount = $${p.length})`; }
+    c.push(`(${sql})`);
+  }
+  return c.join(' and ');
+}
+
+type Q = <R extends pg.QueryResultRow>(text: string, params?: unknown[]) => Promise<R[]>;
+
+interface VoucherRow {
+  id: string; kind: BkVoucher['kind']; bytes: number; sha256: string; name: string; issued_on: string | null; party: string; amount: number | null; tax_lines: BkVoucher['taxLines']; invoice_number: string; note: string;
+  uploaded_by: string; uploaded_at: Date;
+}
+const VOUCHER_SELECT = `select id, kind, bytes, sha256, name, to_char(issued_on, 'YYYY-MM-DD') as issued_on, party, amount::float8 as amount, tax_lines, invoice_number, note, uploaded_by, uploaded_at from bk_vouchers`;
+const toVoucher = (r: VoucherRow): BkVoucher => ({
+  id: r.id, kind: r.kind, bytes: r.bytes, sha256: r.sha256, name: r.name, date: r.issued_on, party: r.party, amount: r.amount, taxLines: r.tax_lines ?? [], invoiceNumber: r.invoice_number, note: r.note,
+  uploadedBy: r.uploaded_by, uploadedAt: iso(r.uploaded_at)!,
+});
+
+interface BankRowRow { id: string; bank_account_id: string; file_id: string; row_on: string; ord: number; description: string; amount: number; balance: number | null; entry_id: string | null }
+const ROW_SELECT = `select id, bank_account_id, file_id, to_char(row_on, 'YYYY-MM-DD') as row_on, ord::float8 as ord, description, amount::float8 as amount, balance::float8 as balance, entry_id from bk_bank_rows`;
+const toRow = (r: BankRowRow): BkBankRow => ({ id: r.id, bankAccountId: r.bank_account_id, fileId: r.file_id, date: r.row_on, ord: r.ord, description: r.description, amount: r.amount, balance: r.balance, entryId: r.entry_id });
+
+/**
+ * PostgreSQL の帳簿の置き場。
+ *
+ * @remarks テナント境界: 問い合わせのたびに会社を `app.tenant_id` に入れ、行単位の制限で絞る（不変則 I-2）
+ */
+export class PostgresBookkeepingStore implements BookkeepingStore {
+  private readonly pool: pg.Pool;
+
+  constructor(connectionString: string) {
+    this.pool = createPool(connectionString, { max: 4, name: 'bookkeeping' });
+  }
+
+  /** 接続を閉じる（テスト用）。 */
+  async close(): Promise<void> { await this.pool.end(); }
+
+  private async tx<T>(tenantId: string, fn: (q: Q) => Promise<T>): Promise<T> {
+    const c = await this.pool.connect();
+    try {
+      await c.query('begin');
+      await c.query(`select set_config('app.tenant_id', $1, true)`, [tenantId]);
+      const out = await fn(async <R extends pg.QueryResultRow>(text: string, params: unknown[] = []) => (await c.query<R>(text, params)).rows);
+      await c.query('commit');
+      return out;
+    } catch (err) {
+      await c.query('rollback').catch(() => undefined);
+      throw refusal(err);
+    } finally {
+      c.release();
+    }
+  }
+
+  private q<R extends pg.QueryResultRow>(tenantId: string, text: string, params: unknown[] = []): Promise<R[]> {
+    return this.tx(tenantId, (q) => q<R>(text, params));
+  }
+
+  async listAccounts(tenantId: string): Promise<BkAccount[]> {
+    return (await this.q<BkAccount & pg.QueryResultRow>(tenantId, 'select id, name, section, role, tax, variable, active, sort from bk_accounts where tenant_id = $1 order by sort, id', [tenantId]))
+      .map((a) => ({ id: a.id, name: a.name, section: a.section, role: a.role, tax: a.tax, variable: a.variable, active: a.active, sort: a.sort }));
+  }
+
+  async saveAccounts(tenantId: string, accounts: BkAccount[]): Promise<void> {
+    await this.tx(tenantId, async (q) => {
+      for (const a of accounts) {
+        await q(`insert into bk_accounts (tenant_id, id, name, section, role, tax, variable, active, sort) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+          on conflict (tenant_id, id) do update set name = $3, section = $4, tax = $6, variable = $7, active = $8, sort = $9`, [tenantId, a.id, a.name, a.section, a.role, a.tax, a.variable, a.active, a.sort]);
+      }
+    });
+  }
+
+  private async putLines(q: Q, tenantId: string, entryId: string, lines: BkLine[]): Promise<void> {
+    await q(`insert into bk_lines (tenant_id, entry_id, seq, side, account_id, amount, tax_kind, tax_rate, tax_deduct, tax_verified, tax_amount, ref)
+      select $1, $2, (x.ord)::int, x.v->>'side', x.v->>'accountId', (x.v->>'amount')::bigint, x.v->'tax'->>'kind', (x.v->'tax'->>'rate')::numeric, (x.v->'tax'->>'deduct')::int,
+        (x.v->'tax'->>'verified')::boolean, (x.v->>'taxAmount')::bigint, x.v->>'ref' from jsonb_array_elements($3::jsonb) with ordinality as x(v, ord)`, [tenantId, entryId, JSON.stringify(lines)]);
+  }
+
+  async addEntry(tenantId: string, d: Draft, by: string, bankRowIds: string[] = []): Promise<BkEntry | null> {
+    if (!isBalanced(d.lines)) throw new BookkeepingRefused('借方と貸方の合計が合いません');
+    const id = randomUUID();
+    const done = await this.tx(tenantId, async (q) => {
+      // 通し番号の行を先に取り、同じ会社の書き込みを 1 つずつにする（同じもとの記録を、2 か所から同時に入れないため）
+      const [n] = await q<{ last_no: number }>(`insert into bk_state (tenant_id, last_no) values ($1, 1) on conflict (tenant_id) do update set last_no = bk_state.last_no + 1 returning last_no`, [tenantId]);
+      if (d.sourceId && (await q(`select 1 from bk_entries where tenant_id = $1 and source = $2 and source_id = $3 and voided_at is null`, [tenantId, d.source, d.sourceId])).length > 0) return false;
+      if (bankRowIds.length > 0 && (await q(`select 1 from bk_bank_rows where tenant_id = $1 and id = any($2) and entry_id is not null`, [tenantId, bankRowIds])).length > 0) return false;
+      await q(`insert into bk_entries (tenant_id, id, no, entry_on, party, memo, source, source_id, decided, reason, adjusting, voucher_id, created_by)
+        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+      [tenantId, id, n!.last_no, d.date, d.party, d.memo, d.source, d.sourceId, d.decided, d.reason.slice(0, 200), d.adjusting ?? false, d.voucherId ?? null, by]);
+      await this.putLines(q, tenantId, id, d.lines);
+      if (bankRowIds.length > 0) await q(`update bk_bank_rows set entry_id = $3 where tenant_id = $1 and id = any($2)`, [tenantId, bankRowIds, id]);
+      return true;
+    });
+    return done ? this.getEntry(tenantId, id) : null;
+  }
+
+  async getEntry(tenantId: string, id: string): Promise<BkEntry | null> {
+    const rows = await this.q<EntryRow>(tenantId, `${ENTRY_SELECT} where e.tenant_id = $1 and e.id = $2`, [tenantId, id]);
+    return rows[0] ? toEntry(rows[0]) : null;
+  }
+
+  async listEntries(tenantId: string, q: EntryQuery): Promise<BkEntry[]> {
+    const p: unknown[] = [tenantId];
+    const w = where(q, p);
+    p.push(q.limit ?? 1_000_000, q.offset ?? 0);
+    const dir = q.asc ? 'asc' : 'desc';
+    return (await this.q<EntryRow>(tenantId, `${ENTRY_SELECT} where ${w} order by e.entry_on ${dir}, e.no ${dir} limit $${p.length - 1} offset $${p.length}`, p)).map(toEntry);
+  }
+
+  async countEntries(tenantId: string, q: EntryQuery): Promise<number> {
+    const p: unknown[] = [tenantId];
+    return Number((await this.q<{ n: string }>(tenantId, `select count(*) as n from bk_entries e where ${where(q, p)}`, p))[0]?.n ?? 0);
+  }
+
+  async updateEntry(tenantId: string, e: BkEntry): Promise<void> {
+    if (!isBalanced(e.lines)) throw new BookkeepingRefused('借方と貸方の合計が合いません');
+    await this.tx(tenantId, async (q) => {
+      const rows = await q(`update bk_entries set entry_on = $3, party = $4, memo = $5, decided = $6, reason = $7, updated_at = now() where tenant_id = $1 and id = $2 and voided_at is null returning id`,
+        [tenantId, e.id, e.date, e.party, e.memo, e.decided, e.reason.slice(0, 200)]);
+      if (rows.length === 0) throw new BookkeepingRefused('仕訳が見つかりません');
+      await q('delete from bk_lines where tenant_id = $1 and entry_id = $2', [tenantId, e.id]);
+      await this.putLines(q, tenantId, e.id, e.lines);
+    });
+  }
+
+  async voidEntry(tenantId: string, id: string, at: string): Promise<void> {
+    await this.tx(tenantId, async (q) => {
+      await q('update bk_entries set voided_at = $3, updated_at = $3 where tenant_id = $1 and id = $2 and voided_at is null', [tenantId, id, at]);
+      await q('update bk_bank_rows set entry_id = null where tenant_id = $1 and entry_id = $2', [tenantId, id]);
+    });
+  }
+
+  async markReviewed(tenantId: string, ids: string[], by: string, at: string): Promise<void> {
+    await this.q(tenantId, 'update bk_entries set reviewed_at = $4, reviewed_by = $3 where tenant_id = $1 and id = any($2) and reviewed_at is null', [tenantId, ids, by, at]);
+  }
+
+  async setVoucher(tenantId: string, entryId: string, voucherId: string): Promise<void> {
+    await this.q(tenantId, 'update bk_entries set voucher_id = $3 where tenant_id = $1 and id = $2', [tenantId, entryId, voucherId]);
+  }
+
+  async monthTotals(tenantId: string, to?: string): Promise<MonthTotal[]> {
+    const rows = await this.q<{ month: string; adjusting: boolean; account_id: string; side: 'debit' | 'credit'; amount: number; paid: number; received: number }>(tenantId,
+      `select to_char(e.entry_on, 'YYYY-MM') as month, e.adjusting, l.account_id, l.side, sum(l.amount)::float8 as amount,
+         sum(case when l.tax_kind = 'purchase' then l.tax_amount * l.tax_deduct / 100 else 0 end)::float8 as paid, sum(case when l.tax_kind = 'sales' then l.tax_amount else 0 end)::float8 as received
+       from bk_lines l join bk_entries e on e.tenant_id = l.tenant_id and e.id = l.entry_id
+       where l.tenant_id = $1 and e.voided_at is null and ($2::date is null or e.entry_on <= $2::date) group by 1, 2, 3, 4`, [tenantId, to ?? null]);
+    return rows.map((r) => ({ month: r.month, adjusting: r.adjusting, accountId: r.account_id, side: r.side, amount: r.amount, taxPaid: r.paid, taxReceived: r.received }));
+  }
+
+  async openItems(tenantId: string): Promise<OpenItem[]> {
+    return this.q<OpenItem & pg.QueryResultRow>(tenantId,
+      `select l.ref, l.account_id as "accountId", sum(case l.side when 'debit' then l.amount else -l.amount end)::float8 as amount,
+         (array_agg(e.party order by e.entry_on, e.no))[1] as party, to_char(min(e.entry_on), 'YYYY-MM-DD') as date
+       from bk_lines l join bk_entries e on e.tenant_id = l.tenant_id and e.id = l.entry_id
+       where l.tenant_id = $1 and l.ref <> '' and e.voided_at is null group by l.ref, l.account_id having sum(case l.side when 'debit' then l.amount else -l.amount end) <> 0 order by 5, 1`, [tenantId]);
+  }
+
+  async listBankAccounts(tenantId: string): Promise<BkBankAccount[]> {
+    return (await this.q<{ id: string; kind: 'bank' | 'card'; name: string; last4: string; account_id: string; layout: BkCsvLayout | null; created_at: Date }>(tenantId,
+      'select * from bk_bank_accounts where tenant_id = $1 order by created_at, id', [tenantId]))
+      .map((r) => ({ id: r.id, kind: r.kind, name: r.name, last4: r.last4, accountId: r.account_id, layout: r.layout, createdAt: iso(r.created_at)! }));
+  }
+
+  async saveBankAccount(tenantId: string, b: BkBankAccount): Promise<void> {
+    await this.q(tenantId, `insert into bk_bank_accounts (tenant_id, id, kind, name, last4, account_id, layout, created_at) values ($1, $2, $3, $4, $5, $6, $7, $8)
+      on conflict (tenant_id, id) do update set name = $4, last4 = $5`, [tenantId, b.id, b.kind, b.name, b.last4, b.accountId, b.layout ? JSON.stringify(b.layout) : null, b.createdAt]);
+  }
+
+  async setLayout(tenantId: string, id: string, layout: BkCsvLayout): Promise<void> {
+    await this.q(tenantId, 'update bk_bank_accounts set layout = $3 where tenant_id = $1 and id = $2', [tenantId, id, JSON.stringify(layout)]);
+  }
+
+  async addBankRows(tenantId: string, f: BkBankFile, rows: (Omit<BkBankRow, 'entryId'> & { key: string })[]): Promise<BkBankRow[]> {
+    return this.tx(tenantId, async (q) => {
+      await q(`insert into bk_bank_files (tenant_id, id, bank_account_id, name, sha256, first_on, last_on, row_count, imported_by, imported_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        [tenantId, f.id, f.bankAccountId, f.name, f.sha256, f.firstOn, f.lastOn, f.rowCount, f.importedBy, f.importedAt]);
+      const ids = (await q<{ id: string }>(`insert into bk_bank_rows (tenant_id, id, bank_account_id, file_id, row_on, ord, description, amount, balance, row_key)
+        select $1, x.id, $2, $3, x.date::date, x.ord, x.description, x.amount, x.balance, x.key
+        from jsonb_to_recordset($4::jsonb) as x(id text, date text, ord bigint, description text, amount bigint, balance bigint, key text)
+        on conflict (tenant_id, bank_account_id, row_key) do nothing returning id`, [tenantId, f.bankAccountId, f.id, JSON.stringify(rows)])).map((r) => r.id);
+      return (await q<BankRowRow>(`${ROW_SELECT} where tenant_id = $1 and id = any($2) order by row_on, ord`, [tenantId, ids])).map(toRow);
+    });
+  }
+
+  async listBankFiles(tenantId: string): Promise<BkBankFile[]> {
+    return (await this.q<{ id: string; bank_account_id: string; name: string; sha256: string; first_on: string; last_on: string; row_count: number; imported_by: string; imported_at: Date }>(tenantId,
+      `select id, bank_account_id, name, sha256, to_char(first_on, 'YYYY-MM-DD') as first_on, to_char(last_on, 'YYYY-MM-DD') as last_on, row_count, imported_by, imported_at from bk_bank_files where tenant_id = $1 order by imported_at desc`, [tenantId]))
+      .map((r) => ({ id: r.id, bankAccountId: r.bank_account_id, name: r.name, sha256: r.sha256, firstOn: r.first_on, lastOn: r.last_on, rowCount: r.row_count, importedBy: r.imported_by, importedAt: iso(r.imported_at)! }));
+  }
+
+  async listBankRows(tenantId: string, q: { bankAccountId?: string; from?: string; to?: string; withoutEntry?: boolean; entryIds?: string[] }): Promise<BkBankRow[]> {
+    return (await this.q<BankRowRow>(tenantId, `${ROW_SELECT} where tenant_id = $1 and ($2::text is null or bank_account_id = $2) and ($3::date is null or row_on >= $3::date) and ($4::date is null or row_on <= $4::date)
+      and (not $5::boolean or entry_id is null) and ($6::text[] is null or entry_id = any($6)) order by row_on, ord`,
+    [tenantId, q.bankAccountId ?? null, q.from ?? null, q.to ?? null, q.withoutEntry ?? false, q.entryIds ?? null])).map(toRow);
+  }
+
+  async linkRows(tenantId: string, rowIds: string[], entryId: string | null): Promise<void> {
+    await this.q(tenantId, 'update bk_bank_rows set entry_id = $3 where tenant_id = $1 and id = any($2)', [tenantId, rowIds, entryId]);
+  }
+
+  async addVoucher(tenantId: string, v: BkVoucher): Promise<void> {
+    await this.q(tenantId, `insert into bk_vouchers (tenant_id, id, kind, bytes, sha256, name, issued_on, party, amount, tax_lines, invoice_number, note, uploaded_by, uploaded_at)
+      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+    [tenantId, v.id, v.kind, v.bytes, v.sha256, v.name, v.date, v.party, v.amount, JSON.stringify(v.taxLines), v.invoiceNumber, v.note, v.uploadedBy, v.uploadedAt]);
+  }
+
+  async getVoucher(tenantId: string, id: string): Promise<BkVoucher | null> {
+    const r = await this.q<VoucherRow>(tenantId, `${VOUCHER_SELECT} where tenant_id = $1 and id = $2`, [tenantId, id]);
+    return r[0] ? toVoucher(r[0]) : null;
+  }
+
+  async voucherBySha(tenantId: string, sha256: string): Promise<BkVoucher | null> {
+    const r = await this.q<VoucherRow>(tenantId, `${VOUCHER_SELECT} where tenant_id = $1 and sha256 = $2 order by uploaded_at limit 1`, [tenantId, sha256]);
+    return r[0] ? toVoucher(r[0]) : null;
+  }
+
+  async listVouchers(tenantId: string, ids: string[] | null): Promise<BkVoucher[]> {
+    return (await this.q<VoucherRow>(tenantId, `${VOUCHER_SELECT} where tenant_id = $1 and ($2::text[] is null or id = any($2)) order by uploaded_at`, [tenantId, ids])).map(toVoucher);
+  }
+
+  async looseVouchers(tenantId: string): Promise<BkVoucher[]> {
+    return (await this.q<VoucherRow>(tenantId, `${VOUCHER_SELECT} v where tenant_id = $1
+      and not exists (select 1 from bk_entries e where e.tenant_id = v.tenant_id and e.voucher_id = v.id and e.voided_at is null) order by uploaded_at desc`, [tenantId])).map(toVoucher);
+  }
+
+  async updateVoucher(tenantId: string, v: BkVoucher): Promise<void> {
+    await this.q(tenantId, 'update bk_vouchers set issued_on = $3, party = $4, amount = $5, tax_lines = $6, invoice_number = $7, note = $8 where tenant_id = $1 and id = $2',
+      [tenantId, v.id, v.date, v.party, v.amount, JSON.stringify(v.taxLines), v.invoiceNumber, v.note]);
+  }
+
+  async listRules(tenantId: string): Promise<BkRule[]> {
+    return (await this.q<{ id: string; key: string; direction: 'in' | 'out'; account_id: string; party: string; tax_default: BkRule['taxDefault']; qualified: boolean | null; updated_at: Date }>(tenantId,
+      'select * from bk_rules where tenant_id = $1 order by updated_at desc, id', [tenantId]))
+      .map((r) => ({ id: r.id, key: r.key, direction: r.direction, accountId: r.account_id, party: r.party, taxDefault: r.tax_default, qualified: r.qualified, updatedAt: iso(r.updated_at)! }));
+  }
+
+  async saveRule(tenantId: string, r: Omit<BkRule, 'id' | 'updatedAt'>, by: string): Promise<void> {
+    await this.q(tenantId, `insert into bk_rules (tenant_id, id, key, direction, account_id, party, tax_default, qualified, updated_by) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      on conflict (tenant_id, key, direction) do update set account_id = $5, party = $6, tax_default = $7, qualified = coalesce($8, bk_rules.qualified), updated_by = $9, updated_at = now()`,
+    [tenantId, randomUUID(), r.key, r.direction, r.accountId, r.party, r.taxDefault, r.qualified, by]);
+  }
+
+  async deleteRule(tenantId: string, id: string): Promise<boolean> {
+    return (await this.q(tenantId, 'delete from bk_rules where tenant_id = $1 and id = $2 returning id', [tenantId, id])).length > 0;
+  }
+
+  async listPeriods(tenantId: string): Promise<BkPeriod[]> {
+    return (await this.q<{ month: string; status: BkPeriod['status']; closed_by: string; closed_at: Date }>(tenantId, 'select * from bk_periods where tenant_id = $1 order by month', [tenantId]))
+      .map((r) => ({ month: r.month, status: r.status, closedBy: r.closed_by, closedAt: iso(r.closed_at)! }));
+  }
+
+  private async print(q: Q, tenantId: string, month: string): Promise<string> {
+    const [r] = await q<{ n: string; s: string; u: string | null }>(`select count(distinct e.id) as n, coalesce(sum(l.amount), 0) as s, max(e.updated_at)::text as u
+      from bk_entries e left join bk_lines l on l.tenant_id = e.tenant_id and l.entry_id = e.id and e.voided_at is null where e.tenant_id = $1 and to_char(e.entry_on, 'YYYY-MM') = $2`, [tenantId, month]);
+    return `${r!.n}|${r!.s}|${r!.u ?? ''}`;
+  }
+
+  fingerprint(tenantId: string, month: string): Promise<string> { return this.tx(tenantId, (q) => this.print(q, tenantId, month)); }
+
+  async closeMonth(tenantId: string, p: BkPeriod, fingerprint: string): Promise<boolean> {
+    return this.tx(tenantId, async (q) => {
+      // 仕訳の書き込みの印（m2o_bk_guard）と入れ違いにならないよう、その月を 1 人だけのものにする
+      await q(`select pg_advisory_xact_lock(hashtextextended($1 || ':bk:' || $2, 0))`, [tenantId, p.month]);
+      if ((await this.print(q, tenantId, p.month)) !== fingerprint) return false;
+      return (await q(`insert into bk_periods (tenant_id, month, status, closed_by, closed_at) values ($1, $2, 'closed', $3, $4) on conflict do nothing returning month`, [tenantId, p.month, p.closedBy, p.closedAt])).length > 0;
+    });
+  }
+
+  async reopenMonth(tenantId: string, month: string): Promise<boolean> {
+    return (await this.q(tenantId, `delete from bk_periods where tenant_id = $1 and month = $2 and status = 'closed' returning month`, [tenantId, month])).length > 0;
+  }
+
+  async lockMonths(tenantId: string, months: string[], by: string, at: string): Promise<void> {
+    await this.q(tenantId, `update bk_periods set status = 'locked', closed_by = $3, closed_at = $4 where tenant_id = $1 and month = any($2)`, [tenantId, months, by, at]);
+  }
+
+  async addEvents(tenantId: string, events: BkEvent[]): Promise<void> {
+    if (events.length === 0) return;
+    await this.q(tenantId, `insert into bk_events (tenant_id, entry_id, action, actor_id, detail, at) select $1, x."entryId", x.action, x."actorId", x.detail, x.at
+      from jsonb_to_recordset($2::jsonb) as x("entryId" text, action text, "actorId" text, detail jsonb, at timestamptz)`, [tenantId, JSON.stringify(events)]);
+  }
+
+  async listEvents(tenantId: string, entryId?: string): Promise<BkEvent[]> {
+    return (await this.q<{ entry_id: string; action: string; actor_id: string; detail: Record<string, unknown>; at: Date }>(tenantId,
+      'select entry_id, action, actor_id, detail, at from bk_events where tenant_id = $1 and ($2::text is null or entry_id = $2) order by id', [tenantId, entryId ?? null]))
+      .map((r) => ({ entryId: r.entry_id, action: r.action, actorId: r.actor_id, detail: r.detail, at: iso(r.at)! }));
+  }
+
+  async getAdvice(tenantId: string, month: string): Promise<BkAdvice | null> {
+    return (await this.q<{ data: BkAdvice }>(tenantId, 'select data from bk_advice where tenant_id = $1 and month = $2', [tenantId, month]))[0]?.data ?? null;
+  }
+
+  async saveAdvice(tenantId: string, a: BkAdvice): Promise<void> {
+    await this.q(tenantId, `insert into bk_advice (tenant_id, month, data, made_at) values ($1, $2, $3, $4) on conflict (tenant_id, month) do update set data = $3, made_at = $4`, [tenantId, a.month, JSON.stringify(a), a.madeAt]);
+  }
+
+  async listNotes(tenantId: string): Promise<BkNote[]> {
+    return (await this.q<{ id: string; text: string; created_by: string; created_at: Date }>(tenantId, 'select id, text, created_by, created_at from bk_notes where tenant_id = $1 order by created_at desc', [tenantId]))
+      .map((r) => ({ id: r.id, text: r.text, createdBy: r.created_by, createdAt: iso(r.created_at)! }));
+  }
+
+  async addNote(tenantId: string, n: BkNote): Promise<void> {
+    await this.q(tenantId, 'insert into bk_notes (tenant_id, id, text, created_by, created_at) values ($1, $2, $3, $4, $5)', [tenantId, n.id, n.text, n.createdBy, n.createdAt]);
+  }
+
+  async deleteNote(tenantId: string, id: string): Promise<boolean> {
+    return (await this.q(tenantId, 'delete from bk_notes where tenant_id = $1 and id = $2 returning id', [tenantId, id])).length > 0;
+  }
+
+  async getState(tenantId: string): Promise<BkState> {
+    const [r] = await this.q<{ synced_at: Date | null; sync_error: string; archived_at: Date | null; reminded: string }>(tenantId, 'select synced_at, sync_error, archived_at, reminded from bk_state where tenant_id = $1', [tenantId]);
+    return { syncedAt: iso(r?.synced_at ?? null), syncError: r?.sync_error ?? '', archivedAt: iso(r?.archived_at ?? null), reminded: r?.reminded ?? '' };
+  }
+
+  async setState(tenantId: string, p: Partial<BkState>): Promise<void> {
+    await this.q(tenantId, `insert into bk_state (tenant_id, synced_at, sync_error, archived_at) values ($1, $2, coalesce($3, ''), $4)
+      on conflict (tenant_id) do update set synced_at = coalesce($2, bk_state.synced_at), sync_error = coalesce($3, bk_state.sync_error), archived_at = coalesce($4, bk_state.archived_at)`,
+    [tenantId, p.syncedAt ?? null, p.syncError ?? null, p.archivedAt ?? null]);
+  }
+
+  async claimReminder(tenantId: string, key: string): Promise<boolean> {
+    return (await this.q(tenantId, `insert into bk_state (tenant_id, reminded) values ($1, $2) on conflict (tenant_id) do update set reminded = $2 where bk_state.reminded < $2 returning tenant_id`, [tenantId, key])).length > 0;
+  }
+}
+
+/** データベースの断り（移行 249 の引き金）を、使う人に見せられる言葉にする。 */
+function refusal(err: unknown): unknown {
+  const m = err instanceof Error ? err.message : '';
+  if (m.includes('m2o_bk_closed:opening')) return new BookkeepingRefused('締めた月があるため、始めの残高は変えられません');
+  const closed = /m2o_bk_closed:(\d{4})-(\d{2})/.exec(m);
+  if (closed) return new BookkeepingRefused(`${closed[1]} 年 ${Number(closed[2])} 月は締めてあるので変えられません。開いている月に、直しの仕訳を足してください`);
+  return m.includes('m2o_bk_unbalanced') ? new BookkeepingRefused('借方と貸方の合計が合いません') : err;
+}
+
+interface MemoryBooks {
+  accounts: BkAccount[]; entries: BkEntry[]; banks: BkBankAccount[]; files: BkBankFile[]; rows: (BkBankRow & { key: string })[]; vouchers: BkVoucher[]; rules: BkRule[]; periods: BkPeriod[];
+  events: BkEvent[]; advice: Map<string, BkAdvice>; notes: BkNote[]; state: BkState; lastNo: number;
+}
+
+/** テスト用の帳簿の置き場（メモリ）。締めた月を守る決まりも、データベースの引き金と同じに働く。 */
+export class MemoryBookkeepingStore implements BookkeepingStore {
+  private readonly all = new Map<string, MemoryBooks>();
+
+  private of(t: string): MemoryBooks {
+    const b = this.all.get(t) ?? {
+      accounts: [], entries: [], banks: [], files: [], rows: [], vouchers: [], rules: [], periods: [], events: [], advice: new Map(), notes: [],
+      state: { syncedAt: null, syncError: '', archivedAt: null, reminded: '' }, lastNo: 0,
+    };
+    this.all.set(t, b);
+    return b;
+  }
+
+  private guard(t: string, e: Pick<BkEntry, 'date' | 'adjusting' | 'source'>): void {
+    const { periods } = this.of(t);
+    const st = periods.find((p) => p.month === e.date.slice(0, 7))?.status;
+    if (st === 'locked' || (st === 'closed' && !e.adjusting)) throw refusal(new Error(`m2o_bk_closed:${e.date.slice(0, 7)}`));
+    if (e.source === 'opening' && periods.length > 0) throw refusal(new Error('m2o_bk_closed:opening'));
+  }
+
+  private match(q: EntryQuery): (e: BkEntry) => boolean {
+    return (e) => (q.withVoided || !e.voidedAt) && (!q.from || e.date >= q.from) && (!q.to || e.date <= q.to) && (!q.source || e.source === q.source) && (!q.ids || q.ids.includes(e.id))
+      && (!q.accountId || e.lines.some((l) => l.accountId === q.accountId)) && (!q.toReview || needsReview(e, q.toReview.large)) && (!q.q || `${e.party} ${e.memo}`.includes(q.q));
+  }
+
+  async listAccounts(t: string) { return structuredClone(this.of(t).accounts).sort((a, b) => a.sort - b.sort); }
+  async saveAccounts(t: string, list: BkAccount[]) { const b = this.of(t); for (const a of list) { const i = b.accounts.findIndex((x) => x.id === a.id); if (i >= 0) b.accounts[i] = { ...a, role: b.accounts[i]!.role }; else b.accounts.push({ ...a }); } }
+
+  async addEntry(t: string, d: Draft, by: string, bankRowIds: string[] = []) {
+    const b = this.of(t);
+    if (!isBalanced(d.lines)) throw new BookkeepingRefused('借方と貸方の合計が合いません');
+    this.guard(t, { ...d, adjusting: d.adjusting ?? false });
+    if (d.sourceId && b.entries.some((e) => !e.voidedAt && e.source === d.source && e.sourceId === d.sourceId)) return null;
+    if (b.rows.some((r) => bankRowIds.includes(r.id) && r.entryId)) return null;
+    const at = new Date().toISOString();
+    const e: BkEntry = {
+      id: randomUUID(), no: (b.lastNo += 1), date: d.date, party: d.party, memo: d.memo, source: d.source, sourceId: d.sourceId, decided: d.decided, reason: d.reason, adjusting: d.adjusting ?? false,
+      voucherId: d.voucherId ?? null, reviewedAt: null, lines: structuredClone(d.lines), voidedAt: null, createdBy: by, createdAt: at, updatedAt: at,
+    };
+    b.entries.push(e);
+    for (const r of b.rows) if (bankRowIds.includes(r.id)) r.entryId = e.id;
+    return structuredClone(e);
+  }
+  async getEntry(t: string, id: string) { return structuredClone(this.of(t).entries.find((e) => e.id === id) ?? null); }
+  async listEntries(t: string, q: EntryQuery) {
+    const s = q.asc ? 1 : -1;
+    return structuredClone(this.of(t).entries.filter(this.match(q)).sort((a, b) => s * (a.date.localeCompare(b.date) || a.no - b.no)).slice(q.offset ?? 0, (q.offset ?? 0) + (q.limit ?? 1_000_000)));
+  }
+  async countEntries(t: string, q: EntryQuery) { return this.of(t).entries.filter(this.match(q)).length; }
+  async updateEntry(t: string, e: BkEntry) {
+    const b = this.of(t);
+    const i = b.entries.findIndex((x) => x.id === e.id && !x.voidedAt);
+    if (i < 0) throw new BookkeepingRefused('仕訳が見つかりません');
+    if (!isBalanced(e.lines)) throw new BookkeepingRefused('借方と貸方の合計が合いません');
+    this.guard(t, b.entries[i]!);
+    this.guard(t, e);
+    b.entries[i] = { ...structuredClone(e), updatedAt: new Date().toISOString() };
+  }
+  async voidEntry(t: string, id: string, at: string) {
+    const b = this.of(t);
+    const e = b.entries.find((x) => x.id === id);
+    if (!e || e.voidedAt) return;
+    this.guard(t, e);
+    e.voidedAt = at;
+    for (const r of b.rows) if (r.entryId === id) r.entryId = null;
+  }
+  async markReviewed(t: string, ids: string[], _by: string, at: string) { for (const e of this.of(t).entries) if (ids.includes(e.id)) e.reviewedAt ??= at; }
+  async setVoucher(t: string, entryId: string, voucherId: string) { const e = this.of(t).entries.find((x) => x.id === entryId); if (e) e.voucherId = voucherId; }
+  async monthTotals(t: string, to?: string) { return totalsOf(this.of(t).entries.filter((e) => !to || e.date <= to)); }
+  async openItems(t: string) {
+    const map = new Map<string, OpenItem>();
+    for (const e of [...this.of(t).entries].filter((x) => !x.voidedAt).sort((a, b) => a.date.localeCompare(b.date) || a.no - b.no)) {
+      for (const l of e.lines.filter((x) => x.ref)) {
+        const k = `${l.ref}|${l.accountId}`;
+        const o = map.get(k) ?? { ref: l.ref, accountId: l.accountId, amount: 0, party: e.party, date: e.date };
+        o.amount += l.side === 'debit' ? l.amount : -l.amount;
+        map.set(k, o);
+      }
+    }
+    return [...map.values()].filter((o) => o.amount !== 0);
+  }
+
+  async listBankAccounts(t: string) { return structuredClone(this.of(t).banks); }
+  async saveBankAccount(t: string, x: BkBankAccount) { const b = this.of(t); const cur = b.banks.find((y) => y.id === x.id); if (cur) Object.assign(cur, { name: x.name, last4: x.last4 }); else b.banks.push({ ...x }); }
+  async setLayout(t: string, id: string, layout: BkCsvLayout) { const x = this.of(t).banks.find((y) => y.id === id); if (x) x.layout = layout; }
+  async addBankRows(t: string, f: BkBankFile, rows: (Omit<BkBankRow, 'entryId'> & { key: string })[]) {
+    const b = this.of(t);
+    b.files.unshift(f);
+    const fresh = rows.filter((r) => !b.rows.some((x) => x.bankAccountId === f.bankAccountId && x.key === r.key)).map((r) => ({ ...r, entryId: null }));
+    b.rows.push(...fresh);
+    return fresh.map(({ key: _k, ...r }) => ({ ...r }));
+  }
+  async listBankFiles(t: string) { return structuredClone(this.of(t).files); }
+  async listBankRows(t: string, q: { bankAccountId?: string; from?: string; to?: string; withoutEntry?: boolean; entryIds?: string[] }) {
+    return this.of(t).rows.filter((r) => (!q.bankAccountId || r.bankAccountId === q.bankAccountId) && (!q.from || r.date >= q.from) && (!q.to || r.date <= q.to) && (!q.withoutEntry || !r.entryId) && (!q.entryIds || (!!r.entryId && q.entryIds.includes(r.entryId))))
+      .sort((a, b) => a.date.localeCompare(b.date) || a.ord - b.ord).map(({ key: _k, ...r }) => ({ ...r }));
+  }
+  async linkRows(t: string, ids: string[], entryId: string | null) { for (const r of this.of(t).rows) if (ids.includes(r.id)) r.entryId = entryId; }
+
+  async addVoucher(t: string, v: BkVoucher) { this.of(t).vouchers.push({ ...v }); }
+  async getVoucher(t: string, id: string) { return structuredClone(this.of(t).vouchers.find((v) => v.id === id) ?? null); }
+  async voucherBySha(t: string, sha: string) { return structuredClone(this.of(t).vouchers.find((v) => v.sha256 === sha) ?? null); }
+  async listVouchers(t: string, ids: string[] | null) { return structuredClone(this.of(t).vouchers.filter((v) => !ids || ids.includes(v.id))); }
+  async looseVouchers(t: string) { const b = this.of(t); return structuredClone(b.vouchers.filter((v) => !b.entries.some((e) => !e.voidedAt && e.voucherId === v.id))); }
+  async updateVoucher(t: string, v: BkVoucher) { const x = this.of(t).vouchers.find((y) => y.id === v.id); if (x) Object.assign(x, v); }
+
+  async listRules(t: string) { return structuredClone(this.of(t).rules); }
+  async saveRule(t: string, r: Omit<BkRule, 'id' | 'updatedAt'>) {
+    const b = this.of(t);
+    const cur = b.rules.find((x) => x.key === r.key && x.direction === r.direction);
+    const updatedAt = new Date().toISOString();
+    if (cur) Object.assign(cur, r, { qualified: r.qualified ?? cur.qualified, updatedAt }); else b.rules.push({ ...r, id: randomUUID(), updatedAt });
+  }
+  async deleteRule(t: string, id: string) { const b = this.of(t); const n = b.rules.length; b.rules = b.rules.filter((r) => r.id !== id); return b.rules.length < n; }
+
+  async listPeriods(t: string) { return structuredClone(this.of(t).periods).sort((a, b) => a.month.localeCompare(b.month)); }
+  async fingerprint(t: string, month: string) { const l = this.of(t).entries.filter((e) => e.date.startsWith(month)); return JSON.stringify(l.map((e) => [e.id, e.updatedAt, e.voidedAt])); }
+  async closeMonth(t: string, p: BkPeriod, print: string) {
+    const b = this.of(t);
+    if ((await this.fingerprint(t, p.month)) !== print || b.periods.some((x) => x.month === p.month)) return false;
+    b.periods.push({ ...p });
+    return true;
+  }
+  async reopenMonth(t: string, month: string) { const b = this.of(t); const n = b.periods.length; b.periods = b.periods.filter((p) => !(p.month === month && p.status === 'closed')); return b.periods.length < n; }
+  async lockMonths(t: string, months: string[], by: string, at: string) { for (const p of this.of(t).periods) if (months.includes(p.month)) Object.assign(p, { status: 'locked', closedBy: by, closedAt: at }); }
+
+  async addEvents(t: string, e: BkEvent[]) { this.of(t).events.push(...structuredClone(e)); }
+  async listEvents(t: string, entryId?: string) { return structuredClone(this.of(t).events.filter((e) => entryId === undefined || e.entryId === entryId)); }
+  async getAdvice(t: string, month: string) { return structuredClone(this.of(t).advice.get(month) ?? null); }
+  async saveAdvice(t: string, a: BkAdvice) { this.of(t).advice.set(a.month, structuredClone(a)); }
+  async listNotes(t: string) { return structuredClone(this.of(t).notes); }
+  async addNote(t: string, n: BkNote) { this.of(t).notes.unshift({ ...n }); }
+  async deleteNote(t: string, id: string) { const b = this.of(t); const n = b.notes.length; b.notes = b.notes.filter((x) => x.id !== id); return b.notes.length < n; }
+  async getState(t: string) { return { ...this.of(t).state }; }
+  async setState(t: string, p: Partial<BkState>) { Object.assign(this.of(t).state, p); }
+  async claimReminder(t: string, key: string) { const s = this.of(t).state; if (s.reminded >= key) return false; s.reminded = key; return true; }
+}

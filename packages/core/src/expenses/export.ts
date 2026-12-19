@@ -5,7 +5,7 @@
  * 項目の並びと書き方は、各社の公式の説明による（付録 B.10）。額は決まった計算で出し、推論に計算させない。
  */
 
-import { EXPENSE_ACTION_LABELS, expenseNumber, type ExpenseItem, type ExpenseReceipt, type ExpensesSettings, type ExpenseTaxLine } from '@m2office/shared';
+import { EXPENSE_ACTION_LABELS, SMALL_AMOUNT_RULE_UNTIL, expenseNumber, purchaseDeduction, type ExpenseItem, type ExpenseReceipt, type ExpensesSettings, type ExpenseTaxLine } from '@m2office/shared';
 import type { ExpenseEvent, ExpenseReceiptRecord } from './store.js';
 
 /** 仕入税額控除の扱い（第57.8.1節「税区分」）。 */
@@ -23,12 +23,9 @@ export function invoiceTreatment(i: ExpenseItem, s: ExpensesSettings): InvoiceTr
   if (i.invoiceNumber) return { kind: 'qualified', reason: '' };
   if (kind === 'transport' && i.route?.mode === 'transit' && amount < 30_000) return { kind: 'qualified', reason: '3万円未満の公共交通の料金' };
   if (kind === 'transport' || kind === 'lodging') return { kind: 'qualified', reason: '出張旅費等' };
-  if (s.smallAmountRule && amount < 10_000 && date <= '2029-09-30') return { kind: 'qualified', reason: '少額特例' };
-  if (date <= '2026-09-30') return { kind: 'transitional', percent: 80 };
-  if (date <= '2028-09-30') return { kind: 'transitional', percent: 70 };
-  if (date <= '2030-09-30') return { kind: 'transitional', percent: 50 };
-  if (date <= '2031-09-30') return { kind: 'transitional', percent: 30 };
-  return { kind: 'none' };
+  if (s.smallAmountRule && amount < 10_000 && date <= SMALL_AMOUNT_RULE_UNTIL) return { kind: 'qualified', reason: '少額特例' };
+  const percent = purchaseDeduction(date, false);
+  return percent === 0 || percent === 100 ? { kind: 'none' } : { kind: 'transitional', percent };
 }
 
 /** 税率ごとの額が分かれているか（領収書から読めたか）。分かれていなければ {@link taxLinesOf} は全額を 10% とみなす。 */

@@ -7,7 +7,9 @@
  * @see 仕様書 第20.7節 認証の実装方針
  */
 
-import type { CompanyDesignView, MailOverview, MailThreadDetail, SiteEditView, SlideDesign } from '@m2office/shared';
+import type { CompanyDesignView, MailOverview, MailThreadDetail, SiteEditView, SlideDesign,
+  BkAccount, BkAdvice, BkBankAccount, BkBankRow, BkCheck, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkSection, BkTrial, BkVoucher, BkWhatIf, BkWhatIfResult, BookkeepingSettings,
+} from '@m2office/shared';
 import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from '@m2office/shared';
 import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, ReceptionPurpose, ReceptionResponseKind, ReceptionSettings, ReceptionVisitView } from '@m2office/shared';
 import type { ExpenseCategory, ExpenseFareResult, ExpenseItem, ExpenseOutsidePerson, ExpensePass, ExpensePerson, ExpenseRulesView, ExpensesSettings } from '@m2office/shared';
@@ -531,6 +533,53 @@ export class ApiError extends Error {
   }
 }
 
+/** 会計への書き出しを保存する。保存したファイルの名前と、渡す前に確かめてほしいことを返す。 */
+async function saveExport(path: string, input: object, fallback: string): Promise<{ name: string; notes: string[] }> {
+  const res = await fetch(path, {
+    method: 'POST', credentials: 'same-origin', body: JSON.stringify(input),
+    headers: { 'content-type': 'application/json', ...(devTenant ? { 'x-tenant': devTenant } : {}), ...(csrfToken ? { 'x-csrf-token': csrfToken } : {}) },
+  });
+  if (!res.ok) throw new ApiError((await res.json().catch(() => ({}))).error ?? '書き出せませんでした', res.status, false, res.headers.get('x-request-id'));
+  const named = /filename\*=UTF-8''([^;]+)/i.exec(res.headers.get('content-disposition') ?? '')?.[1];
+  const name = named ? decodeURIComponent(named) : fallback;
+  saveBlob(await res.blob(), name);
+  return { name, notes: decodeURIComponent(res.headers.get('x-export-notes') ?? '').split('\n').filter(Boolean) };
+}
+
+/** 帳簿の画面の初めに読むもの（第58章）。 */
+export interface BookkeepingOverview {
+  roles: { officer: boolean; viewer: boolean; admin: boolean; hr: boolean };
+  settings: BookkeepingSettings;
+  fiscalStartMonth: number;
+  ready: boolean;
+  hasOpening: boolean;
+  /** 次に締める月 */
+  open: string | null;
+  periods: BkPeriod[];
+  accounts: BkAccount[];
+  banks: (BkBankAccount & { from: string | null; to: string | null; balance: number | null })[];
+  toReview: number;
+  loose: number;
+  syncedAt: string | null;
+  syncError: string;
+  officers: { id: string; name: string }[];
+  users: { id: string; name: string }[];
+  aiReady: boolean;
+}
+
+/** 仕訳 1 つと、直すときに使うもの（第58.6節）。 */
+export interface BookkeepingEntryDetail {
+  entry: BkEntry;
+  rows: BkBankRow[];
+  voucher: BkVoucher | null;
+  events: { label: string; by: string; at: string }[];
+  /** つなげる相手（請求書・書類・立替え・給与） */
+  open: { ref: string; accountId: string; amount: number; party: string; date: string }[];
+  /** 同じ支払いかもしれない明細の仕訳 */
+  near: BkEntry[];
+  editable: boolean;
+}
+
 /**
  * エラーを画面に出す文にする。要求の ID があれば問い合わせ番号として添える。
  *
@@ -639,6 +688,8 @@ export interface Me {
   reception?: boolean;
   /** 経費の精算を使えるか（会社の入り切りと利用範囲。第57章）。 */
   expenses?: boolean;
+  /** 帳簿づけでできること（経理の担当・見るだけ・担当を決める管理者・給与をつなぐ人事の担当。第58.13節）。どれも無ければ `null`。 */
+  bookkeeping?: { officer: boolean; viewer: boolean; admin: boolean; hr: boolean } | null;
   /** 秘書に Google ドライブのファイルを渡せるか（第10.10.8節）。 */
   driveFiles?: boolean;
   /** 本人の「給与・勤怠」を使えるか（台帳に結び付いているか。仕様書 第30.25節）。 */
@@ -2602,19 +2653,47 @@ export const api = {
     paid: (ids: string[]) => call<{ count: number }>('/expenses/review/paid', { method: 'POST', body: JSON.stringify({ ids }) }),
     giveBack: (ids: string[], reason: string) => call<{ count: number }>('/expenses/review/return', { method: 'POST', body: JSON.stringify({ ids, reason }) }),
     /** 会計への書き出し。保存したファイルの名前と、渡す前に確かめてほしいことを返す。 */
-    exportFile: async (input: { format: string; from: string; to: string; again: boolean }) => {
-      const res = await fetch('/v1/expenses/export', {
-        method: 'POST', credentials: 'same-origin', body: JSON.stringify(input),
-        headers: { 'content-type': 'application/json', ...(devTenant ? { 'x-tenant': devTenant } : {}), ...(csrfToken ? { 'x-csrf-token': csrfToken } : {}) },
-      });
-      if (!res.ok) throw new ApiError((await res.json().catch(() => ({}))).error ?? '書き出せませんでした', res.status, false, res.headers.get('x-request-id'));
-      const named = /filename\*=UTF-8''([^;]+)/i.exec(res.headers.get('content-disposition') ?? '')?.[1];
-      const name = named ? decodeURIComponent(named) : '経費';
-      saveBlob(await res.blob(), name);
-      const notes = decodeURIComponent(res.headers.get('x-export-notes') ?? '').split('\n').filter(Boolean);
-      return { name, notes };
-    },
+    exportFile: (input: { format: string; from: string; to: string; again: boolean }) => saveExport('/v1/expenses/export', input, '経費'),
     saveSettings: (input: Record<string, unknown>) => call<{ settings: ExpensesSettings }>('/expenses/settings', { method: 'PUT', body: JSON.stringify(input) }),
+  },
+  /** 帳簿づけ（仕様書 第58章）。 */
+  bookkeeping: {
+    overview: () => call<BookkeepingOverview>('/bookkeeping'),
+    saveSettings: (input: Record<string, unknown>) => call<{ settings: BookkeepingSettings }>('/bookkeeping/settings', { method: 'PUT', body: JSON.stringify(input) }),
+    setPayroll: (linked: boolean, confirmed = false) => call<{ linked?: boolean; confirm?: string }>('/bookkeeping/payroll', { method: 'PUT', body: JSON.stringify({ linked, confirmed }) }),
+    sync: () => call<{ added: number; message: string }>('/bookkeeping/sync', { method: 'POST', body: '{}' }),
+    saveAccount: (input: Record<string, unknown>) => call<{ accounts: BkAccount[] }>('/bookkeeping/accounts', { method: 'PUT', body: JSON.stringify(input) }),
+    rules: () => call<{ rules: BkRule[] }>('/bookkeeping/rules'),
+    deleteRule: (id: string) => call<{ ok: boolean }>(`/bookkeeping/rules/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    opening: () => call<{ date: string; rows: { accountId: string; amount: number }[] }>('/bookkeeping/opening'),
+    saveOpening: (rows: Record<string, unknown>[]) => call<{ ok: true }>('/bookkeeping/opening', { method: 'PUT', body: JSON.stringify({ rows }) }),
+    readOpening: (file: Blob) => call<{ rows: { accountId: string | null; name: string; section: BkSection; amount: number }[]; gap: number }>('/bookkeeping/opening/read', { method: 'POST', body: file, headers: { 'content-type': 'application/octet-stream' } }),
+    saveBank: (input: Record<string, unknown>) => call<{ bank: BkBankAccount }>('/bookkeeping/banks', { method: 'PUT', body: JSON.stringify(input) }),
+    statement: (id: string, file: File) => call<{ added: number; same: number; from: string; to: string; posted: number; message: string }>(`/bookkeeping/banks/${encodeURIComponent(id)}/statement?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file, headers: { 'content-type': 'application/octet-stream' } }),
+    entries: (q: Record<string, string>) => call<{ entries: BkEntry[]; total: number }>(`/bookkeeping/entries?${new URLSearchParams(q)}`),
+    entry: (id: string) => call<BookkeepingEntryDetail>(`/bookkeeping/entries/${encodeURIComponent(id)}`),
+    addEntry: (input: Record<string, unknown>) => call<{ entry: BkEntry }>('/bookkeeping/entries', { method: 'POST', body: JSON.stringify(input) }),
+    updateEntry: (id: string, input: Record<string, unknown>) => call<{ entry: BkEntry }>(`/bookkeeping/entries/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(input) }),
+    voidEntry: (id: string) => call<{ ok: true }>(`/bookkeeping/entries/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    review: (ids: string[]) => call<{ count: number }>('/bookkeeping/entries/review', { method: 'POST', body: JSON.stringify({ ids }) }),
+    vouchers: () => call<{ vouchers: BkVoucher[] }>('/bookkeeping/vouchers'),
+    addVoucher: (file: File) => call<{ voucher: BkVoucher; entry: BkEntry | null; message: string }>(`/bookkeeping/vouchers?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file, headers: { 'content-type': file.type || 'application/octet-stream' } }),
+    fillVoucher: (id: string, input: Record<string, unknown>) => call<{ entry: BkEntry | null; message: string }>(`/bookkeeping/vouchers/${encodeURIComponent(id)}/entry`, { method: 'POST', body: JSON.stringify(input) }),
+    attach: (voucherId: string, entryId: string) => call<{ entry: BkEntry }>(`/bookkeeping/vouchers/${encodeURIComponent(voucherId)}/attach`, { method: 'POST', body: JSON.stringify({ entryId }) }),
+    checks: (month?: string) => call<{ month: string; checks: BkCheck[]; canClose: boolean; why: string }>(`/bookkeeping/checks${month ? `?month=${month}` : ''}`),
+    close: (month: string) => call<{ month: string; next: string }>('/bookkeeping/close', { method: 'POST', body: JSON.stringify({ month }) }),
+    reopen: (month: string, reason: string) => call<{ month: string }>('/bookkeeping/reopen', { method: 'POST', body: JSON.stringify({ month, reason }) }),
+    lock: (month: string, matched: boolean) => call<{ from: string; to: string }>('/bookkeeping/lock', { method: 'POST', body: JSON.stringify({ month, matched }) }),
+    results: (month?: string) => call<{ from: string; to: string; start: string; results: BkMonthResult[] }>(`/bookkeeping/results${month ? `?month=${month}` : ''}`),
+    trial: (from: string, to: string) => call<{ trial: BkTrial; closed: boolean }>(`/bookkeeping/trial?from=${from}&to=${to}`),
+    ledger: (account: string, from: string, to: string) => call<{ account: BkAccount; opening: number; rows: { id: string; no: number; date: string; party: string; memo: string; other: string; debit: number; credit: number; balance: number }[] }>(`/bookkeeping/ledger?${new URLSearchParams({ account, from, to })}`),
+    advice: (fresh = false) => call<{ advice: BkAdvice }>(`/bookkeeping/advice${fresh ? '?fresh=1' : ''}`),
+    consult: (question: string) => call<{ advice: BkAdvice }>('/bookkeeping/consult', { method: 'POST', body: JSON.stringify({ question }) }),
+    whatIf: (input: { question?: string; params?: BkWhatIf }) => call<{ params: BkWhatIf; conditions: string; result: BkWhatIfResult; text: string; month: string; closed: boolean }>('/bookkeeping/what-if', { method: 'POST', body: JSON.stringify(input) }),
+    notes: () => call<{ notes: BkNote[] }>('/bookkeeping/notes'),
+    addNote: (text: string) => call<{ note: BkNote }>('/bookkeeping/notes', { method: 'POST', body: JSON.stringify({ text }) }),
+    deleteNote: (id: string) => call<{ ok: boolean }>(`/bookkeeping/notes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    exportFile: (input: { format: BkExportFormat; from: string; to: string }) => saveExport('/v1/bookkeeping/export', input, '帳簿'),
   },
   /** AI の受付（仕様書 第56章）。 */
   reception: {
@@ -3944,8 +4023,15 @@ export const api = {
     deleteColumnBgm: (id: string) => call<{ ok: true }>(`/admin/extensions/web-columns/bgm/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     /** サイネージの画面を外す（管理者だけ。確認を挟まない）。 */
     removeSignageScreen: (id: string) => call<{ ok: true }>(`/admin/extensions/signage/screens/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-    setExtensionEnabled: (id: string, enabled: boolean) =>
-      call(`/admin/extensions/${encodeURIComponent(id)}/enabled`, { method: 'PUT', body: JSON.stringify({ enabled }) }),
+    /** スイッチを変える。切る前に確かめることがある拡張機能（持ち出していない帳簿など）では、確かめてからもう一度送る。 */
+    setExtensionEnabled: async (id: string, enabled: boolean) => {
+      const send = (confirmed: boolean) => call(`/admin/extensions/${encodeURIComponent(id)}/enabled`, { method: 'PUT', body: JSON.stringify({ enabled, ...(confirmed ? { confirmed } : {}) }) });
+      try { return await send(false); } catch (e) {
+        if (!(e instanceof ApiError) || e.body['confirm'] !== true) throw e;
+        if (!confirm(`${e.message}\n\nこのまま切りますか？`)) throw new Error('切るのをやめました');
+        return send(true);
+      }
+    },
     /** 入れたクルーの名前を会社の呼び名に変える（空で元の名前に戻す。仕様書 第54.8.2節）。 */
     renameExtension: (id: string, name: string) =>
       call<{ ok: true; name: string; originalName: string; previous: string }>(`/admin/extensions/${encodeURIComponent(id)}/name`, { method: 'PUT', body: JSON.stringify({ name }) }),

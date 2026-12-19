@@ -1,0 +1,156 @@
+/**
+ * @file 帳簿づけ（内蔵の拡張）の API（仕様書 第58章）。口座と明細・受け取った書類・仕訳・点検と月の締め・帳簿・経営の相談・税理士に渡すファイル・設定。
+ *
+ * - 見られるのは経理の担当と、担当が許した人だけ。だれが何をできるかは、処理（BookkeepingService）が口ごとに確かめる（第58.13節）
+ * - **月の締め・開け直し・年度を閉じるのは、この画面の口からだけ**行える。秘書と業務のツールは持たない（第58.8節）
+ * - 銀行のログインの情報を受け取る口は持たない（第58.5節）
+ */
+
+import { Hono, type Context } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import { BK_ACTION_LABELS, BK_LIMITS, bkMonthEnd, type BkSource } from '@m2office/shared';
+import type { AppDeps } from '../context.js';
+import type { AppEnv } from '../middleware/tenant.js';
+import { receiptKind, receiptResponse } from './expenses.js';
+
+const ID = /^[A-Za-z0-9-]{1,80}$/;
+const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+const UNAVAILABLE = '帳簿づけは使えません（会社で切っているか、帳簿を見られる人ではありません）';
+const PAGE = 100;
+const fileLimit = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({ error: `ファイルが大きすぎます（${Math.round(maxSize / 1024 / 1024)} MB まで）` }, 413) });
+const nameOf = (v: string | undefined) => { try { return decodeURIComponent(v ?? '').slice(0, 200); } catch { return ''; } };
+/** 表計算のファイルの種類。Excel は ZIP の印で見分け、ほかは CSV として読む。 */
+const sheetKind = (b: Uint8Array): 'csv' | 'xlsx' => (b[0] === 0x50 && b[1] === 0x4b ? 'xlsx' : 'csv');
+
+/**
+ * 帳簿づけの API（ログインの後）。
+ *
+ * @remarks 締め・開け直し・書き出し・設定は、処理が監査ログに残す
+ */
+export function bookkeepingRoute(deps: AppDeps) {
+  const app = new Hono<AppEnv>();
+  const service = deps.bookkeeping;
+  const who = (c: Context<AppEnv>) => {
+    const { tenant, user } = c.get('ctx');
+    return { tenantId: tenant.id, userId: user.id };
+  };
+  const body = (c: Context<AppEnv>) => c.req.json<Record<string, unknown>>().then((b) => (b && typeof b === 'object' ? b : {})).catch(() => ({} as Record<string, unknown>));
+  const send = (c: Context<AppEnv>, r: object, ok: 200 | 201 = 200) => {
+    if (!('error' in r)) return c.json(r, ok);
+    const e = String(r.error);
+    return c.json(r, e.endsWith('見つかりません') ? 404 : e.includes('だけができます') || e.startsWith('帳簿を見られるのは') ? 403 : 400);
+  };
+  const bytesOf = async (c: Context<AppEnv>) => new Uint8Array(await c.req.arrayBuffer());
+
+  app.use('*', async (c, next) => {
+    if (!(await service.roles(who(c)))) return c.json({ error: UNAVAILABLE }, 403);
+    c.header('Cache-Control', 'no-store');
+    await next();
+  });
+
+  /** 画面の初めに読むもの（できること・設定・科目・口座・次に締める月）。 */
+  app.get('/', async (c) => send(c, await service.overview(who(c))));
+  app.put('/settings', async (c) => send(c, await service.updateSettings(who(c), await body(c))));
+  /** 給与の合計をつなぐ・外す（人事の担当だけ。本文 `{ linked, confirmed }`）。 */
+  app.put('/payroll', async (c) => send(c, await service.setPayroll(who(c), await body(c))));
+  app.post('/sync', async (c) => send(c, await service.refresh(who(c))));
+
+  // ---- 科目・覚え・始めの残高 -------------------------------------------------------------------------
+
+  app.put('/accounts', async (c) => send(c, await service.saveAccount(who(c), await body(c))));
+  app.get('/rules', async (c) => c.json({ rules: await service.rules(who(c)) }));
+  app.delete('/rules/:id', async (c) => send(c, ID.test(c.req.param('id')) ? await service.deleteRule(who(c), c.req.param('id')) : { error: '覚えが見つかりません' }));
+  app.get('/opening', async (c) => send(c, await service.opening(who(c))));
+  app.put('/opening', async (c) => send(c, await service.saveOpening(who(c), (await body(c))['rows'])));
+  /** 決算書か試算表から、始めの残高の案を読む（本文はファイルの中身）。 */
+  app.post('/opening/read', fileLimit(BK_LIMITS.voucherBytes), async (c) => {
+    const bytes = await bytesOf(c);
+    return send(c, await service.readOpening(who(c), { bytes, kind: receiptKind(bytes) ?? sheetKind(bytes) }));
+  });
+
+  // ---- 口座と明細 ----------------------------------------------------------------------------------
+
+  app.put('/banks', async (c) => send(c, await service.saveBank(who(c), await body(c))));
+  /** 明細のファイル（CSV か Excel）を入れる（本文はファイルの中身。`name` にファイルの名前）。 */
+  app.post('/banks/:id/statement', fileLimit(BK_LIMITS.fileBytes), async (c) => {
+    if (!ID.test(c.req.param('id'))) return c.json({ error: '口座が見つかりません' }, 404);
+    const bytes = await bytesOf(c);
+    return send(c, await service.importStatement(who(c), c.req.param('id'), { bytes, kind: sheetKind(bytes), name: nameOf(c.req.query('name')) }), 201);
+  });
+
+  // ---- 仕訳 ----------------------------------------------------------------------------------------
+
+  app.get('/entries', async (c) => {
+    const q = (k: string) => c.req.query(k);
+    const month = q('month') ?? '';
+    return send(c, await service.entries(who(c), {
+      ...(MONTH.test(month) ? { from: `${month}-01`, to: bkMonthEnd(month) } : {}), ...(q('q')?.trim() ? { q: q('q')!.trim().slice(0, 80) } : {}), ...(q('source') ? { source: q('source') as BkSource } : {}),
+      ...(q('account') && ID.test(q('account')!) ? { accountId: q('account')! } : {}), ...(q('review') === '1' ? { toReview: { large: BK_LIMITS.large } } : {}),
+      limit: PAGE, offset: Math.max(0, Math.round(Number(q('offset')) || 0)),
+    }));
+  });
+  app.post('/entries', async (c) => send(c, await service.addEntry(who(c), await body(c)), 201));
+  app.post('/entries/review', async (c) => { const ids = (await body(c))['ids']; return send(c, await service.review(who(c), (Array.isArray(ids) ? ids : []).map(String).filter((x) => ID.test(x)))); });
+  app.get('/entries/:id', async (c) => {
+    const r = ID.test(c.req.param('id')) ? await service.entry(who(c), c.req.param('id')) : { error: '仕訳が見つかりません' };
+    return send(c, 'error' in r ? r : { ...r, events: r.events.map((e) => ({ label: BK_ACTION_LABELS[e.action] ?? e.action, by: e.by, at: e.at })) });
+  });
+  app.patch('/entries/:id', async (c) => send(c, ID.test(c.req.param('id')) ? await service.update(who(c), c.req.param('id'), await body(c)) : { error: '仕訳が見つかりません' }));
+  app.delete('/entries/:id', async (c) => send(c, ID.test(c.req.param('id')) ? await service.voidEntry(who(c), c.req.param('id'), c.req.query('reason')) : { error: '仕訳が見つかりません' }));
+  app.get('/open-items', async (c) => send(c, await service.openItems(who(c))));
+
+  // ---- 受け取った請求書と領収書 -------------------------------------------------------------------------
+
+  app.get('/vouchers', async (c) => c.json({ vouchers: await service.looseVouchers(who(c)) }));
+  app.post('/vouchers', fileLimit(BK_LIMITS.voucherBytes), async (c) => {
+    const bytes = await bytesOf(c);
+    const kind = receiptKind(bytes);
+    if (!kind) return c.json({ error: '画像（JPEG・PNG・WebP）か PDF を選んでください' }, 415);
+    return send(c, await service.addVoucher(who(c), { bytes, kind, name: nameOf(c.req.query('name')) }), 201);
+  });
+  app.get('/vouchers/:id', async (c) => {
+    const f = ID.test(c.req.param('id')) ? await service.voucherFile(who(c), c.req.param('id')) : null;
+    return f ? receiptResponse(f) : c.json({ error: '書類が見つかりません' }, 404);
+  });
+  app.post('/vouchers/:id/entry', async (c) => send(c, ID.test(c.req.param('id')) ? await service.fillVoucher(who(c), c.req.param('id'), await body(c)) : { error: '書類が見つかりません' }));
+  app.post('/vouchers/:id/attach', async (c) => {
+    const entryId = String((await body(c))['entryId'] ?? '');
+    return send(c, ID.test(c.req.param('id')) && ID.test(entryId) ? await service.attach(who(c), c.req.param('id'), entryId) : { error: '仕訳が見つかりません' });
+  });
+
+  // ---- 点検と締め -----------------------------------------------------------------------------------
+
+  app.get('/checks', async (c) => send(c, await service.checks(who(c), c.req.query('month'))));
+  app.post('/close', async (c) => send(c, await service.close(who(c), String((await body(c))['month'] ?? ''))));
+  app.post('/reopen', async (c) => { const b = await body(c); return send(c, await service.reopen(who(c), String(b['month'] ?? ''), b['reason'])); });
+  app.post('/lock', async (c) => { const b = await body(c); return send(c, await service.lockYear(who(c), String(b['month'] ?? ''), b['matched'] === true)); });
+
+  // ---- 帳簿 ----------------------------------------------------------------------------------------
+
+  app.get('/results', async (c) => send(c, await service.results(who(c), c.req.query('month'))));
+  app.get('/trial', async (c) => send(c, await service.trial(who(c), c.req.query('from') ?? '', c.req.query('to') ?? '', c.req.query('adjusting') !== '0')));
+  app.get('/ledger', async (c) => send(c, await service.ledger(who(c), c.req.query('account') ?? '', c.req.query('from') ?? '', c.req.query('to') ?? '')));
+
+  // ---- 経営の相談 -----------------------------------------------------------------------------------
+
+  app.get('/advice', async (c) => send(c, await service.reading(who(c), c.req.query('fresh') === '1')));
+  app.post('/consult', async (c) => send(c, await service.consult(who(c), (await body(c))['question'])));
+  app.post('/what-if', async (c) => send(c, await service.whatIf(who(c), await body(c))));
+  app.get('/notes', async (c) => c.json({ notes: await service.notes(who(c)) }));
+  app.post('/notes', async (c) => send(c, await service.addNote(who(c), (await body(c))['text']), 201));
+  app.delete('/notes/:id', async (c) => send(c, ID.test(c.req.param('id')) ? await service.deleteNote(who(c), c.req.param('id')) : { ok: false }));
+
+  /** 税理士に渡すファイル（本文 `{ format, from, to }`）。操作の記録を残すので POST にする。 */
+  app.post('/export', async (c) => {
+    const r = await service.exportFile(who(c), await body(c));
+    if ('error' in r) return send(c, r);
+    return new Response(Buffer.from(r.bytes), {
+      headers: {
+        'content-type': r.mime, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(r.name)}`,
+        ...(r.notes.length > 0 ? { 'x-export-notes': encodeURIComponent(r.notes.join('\n')) } : {}),
+      },
+    });
+  });
+
+  return app;
+}

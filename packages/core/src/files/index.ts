@@ -7,7 +7,7 @@
 export { LocalFileStore, MemoryFileStore, fileReader, type FileStore } from './store.js';
 export { detectKind, MIME, MAX_FILE_BYTES, MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS, AUDIO_KINDS, isAudioKind, isAudioName, type FileKind } from './formats.js';
 export { saveFile, loadFile } from './service.js';
-export { readSheet, renderSheet, parseCsv, decodeText, csvSafeText, csvText, type SheetData } from './sheet.js';
+export { readSheet, renderSheet, renderWorkbook, parseCsv, decodeText, csvSafeText, csvText, type SheetData } from './sheet.js';
 export { extractPdfText, normalizeRadicals, type PdfText } from './pdf.js';
 export { renderDocx, extractDocxText, type DocBlock } from './docx.js';
 export { extractPptxText, zipExpandedBytes } from './pptx.js';

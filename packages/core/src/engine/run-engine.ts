@@ -85,6 +85,7 @@ import type { PrintDesignService } from '../print-designs/service.js';
 import type { LibraryService } from '../library/service.js';
 import type { ReceptionService } from '../reception/service.js';
 import type { ExpenseService } from '../expenses/service.js';
+import type { BookkeepingService } from '../bookkeeping/service.js';
 import type { SiteUpdateService } from '../site-updates/service.js';
 import type { CompanyDesignService } from '../design/service.js';
 import type { ReportExportToolContext } from '../exports/tools.js';
@@ -323,6 +324,8 @@ export interface RunEngineDeps {
   reception?: { service: ReceptionService };
   /** 経費の精算（内蔵の拡張。仕様書 第57章）。ツールに渡す。使えるかどうかは処理が確かめる。 */
   expenses?: { service: ExpenseService };
+  /** 帳簿づけ（内蔵の拡張。仕様書 第58章）。ツールに渡す。使えるか・見られる人かは処理が確かめる。 */
+  bookkeeping?: { service: BookkeepingService };
   siteUpdates?: {
     service: SiteUpdateService;
     access(tenantId: string, userId: string): Promise<SiteUpdatesSettings | null>;
@@ -1869,6 +1872,7 @@ export class RunEngine {
       ...(this.deps.reportExport ? { reportExport: this.deps.reportExport } : {}),
       ...(this.deps.reception ? { reception: { service: this.deps.reception.service } } : {}),
       ...(this.deps.expenses ? { expenses: { service: this.deps.expenses.service } } : {}),
+      ...(this.deps.bookkeeping ? { bookkeeping: { service: this.deps.bookkeeping.service } } : {}),
       ...(this.deps.siteUpdates ? {
         siteUpdates: { service: this.deps.siteUpdates.service, access: () => this.deps.siteUpdates!.access(run.tenantId, requestedBy) },
       } : {}),

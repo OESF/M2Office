@@ -185,3 +185,21 @@ export function taxLegend(rates: number[]): string | null {
   const parts = [...(reduced.length ? [`${reduced.join('')}は軽減税率の対象`] : []), ...(rates.includes(0) ? ['（対象外）は消費税のかからないもの'] : [])];
   return parts.length ? `${parts.join('、')}です` : null;
 }
+
+/**
+ * 仕入れの消費税を控除できる割合（登録番号の無い相手には、取引の日で変わる経過措置。第57.8.1節・第58.6.1節）。
+ *
+ * @param day 取引の日（`YYYY-MM-DD`）
+ * @param qualified 登録番号があるか、帳簿だけで足りる決まりに当たるか
+ * @returns 100（適格）・80・70・50・30・0（控除なし）
+ */
+export function purchaseDeduction(day: string, qualified: boolean): 100 | 80 | 70 | 50 | 30 | 0 {
+  if (qualified) return 100;
+  if (day <= '2026-09-30') return 80;
+  if (day <= '2028-09-30') return 70;
+  if (day <= '2030-09-30') return 50;
+  return day <= '2031-09-30' ? 30 : 0;
+}
+
+/** 少額特例（1 万円未満は帳簿だけで控除できる）の終わりの日。 */
+export const SMALL_AMOUNT_RULE_UNTIL = '2029-09-30';

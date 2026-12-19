@@ -1,0 +1,450 @@
+/**
+ * @file 帳簿づけ（内蔵の拡張。仕様書 第58章、ADR-0177）の型と決まり。
+ *
+ * 会社の日々の取引を仕訳にし、月ごとに締めて顧問の税理士に渡す。**額と合計は決まった計算だけが作り、AI は科目と税区分の案を選ぶだけ**である。
+ * 締めは人が押す（お金の確定）。決算の判断と申告は扱わない。
+ */
+
+/** 帳簿づけの拡張機能の ID。 */
+export const BOOKKEEPING_EXTENSION_ID = 'bookkeeping';
+
+/** 科目の置き場所（貸借対照表と損益計算書の区分）。並びの順に出す。 */
+export type BkSection = 'current-asset' | 'fixed-asset' | 'current-liability' | 'fixed-liability' | 'equity'
+  | 'sales' | 'cogs' | 'sga' | 'other-income' | 'other-expense' | 'special-income' | 'special-loss' | 'corporate-tax';
+
+/** 区分の呼び方。 */
+export const BK_SECTION_LABELS: Record<BkSection, string> = {
+  'current-asset': '流動資産', 'fixed-asset': '固定資産', 'current-liability': '流動負債', 'fixed-liability': '固定負債', equity: '純資産',
+  sales: '売上高', cogs: '売上原価', sga: '販売費及び一般管理費', 'other-income': '営業外収益', 'other-expense': '営業外費用',
+  'special-income': '特別利益', 'special-loss': '特別損失', 'corporate-tax': '法人税等',
+};
+
+/** 区分の並び。 */
+export const BK_SECTIONS = Object.keys(BK_SECTION_LABELS) as BkSection[];
+
+/** 貸借対照表の区分か（違えば損益計算書）。 */
+export const bkIsBalance = (s: BkSection): boolean => ['current-asset', 'fixed-asset', 'current-liability', 'fixed-liability', 'equity'].includes(s);
+
+/** 残高が借方に立つ区分か（資産と費用）。 */
+export const bkIsDebit = (s: BkSection): boolean => ['current-asset', 'fixed-asset', 'cogs', 'sga', 'other-expense', 'special-loss', 'corporate-tax'].includes(s);
+
+/** プログラムが決まった使い方をする科目の役。会社の一覧に 1 つずつ要る。 */
+export type BkRole = 'cash' | 'receivable' | 'payable' | 'accrued' | 'salary-payable' | 'withheld' | 'suspense-paid' | 'suspense-received'
+  | 'tax-paid' | 'tax-received' | 'retained' | 'sales' | 'salary' | 'bonus' | 'officer-pay' | 'welfare' | 'misc';
+
+/** 役の呼び方（科目の一覧で「M2Office が使う科目」と示す）。 */
+export const BK_ROLE_LABELS: Record<BkRole, string> = {
+  cash: '現金', receivable: '請求書の売掛', payable: '仕入の買掛', accrued: 'まだ払っていない経費', 'salary-payable': 'まだ払っていない給与', withheld: '給与から預かったもの',
+  'suspense-paid': '分からない出金', 'suspense-received': '分からない入金', 'tax-paid': '支払った消費税（税抜のとき）', 'tax-received': '受け取った消費税（税抜のとき）',
+  retained: '前の年度までの利益', sales: '請求書の売上', salary: '給与', bonus: '賞与', 'officer-pay': '役員報酬', welfare: '会社が払う社会保険料', misc: '当てはまる科目の無い経費',
+};
+
+/** 仕訳の行に付ける消費税の扱い。税率の数は法令の表（第15.1.1節）から引いて入れる。 */
+export interface BkTax {
+  /** `none` は消費税に関わらない。`sales-exempt` は非課税の売上 */
+  kind: 'none' | 'sales' | 'sales-exempt' | 'purchase';
+  rate: number;
+  /** 仕入れで控除できる割合（%）。100 は適格、0 は控除なし。仕入れのほかは 0 */
+  deduct: number;
+  /** 登録番号か、帳簿だけで足りる決まりで、控除の割合を確かめたか（仕入れだけ） */
+  verified: boolean;
+}
+
+/** 消費税に関わらない行。 */
+export const BK_NO_TAX: BkTax = { kind: 'none', rate: 0, deduct: 0, verified: true };
+
+/** 科目の既定の消費税の区分（支払いと売上の税率を、取引の日から引くために使う）。 */
+export type BkTaxDefault = 'none' | 'standard' | 'food' | 'news' | 'exempt';
+
+/** 科目。 */
+export interface BkAccount {
+  id: string;
+  name: string;
+  section: BkSection;
+  role: BkRole | null;
+  tax: BkTaxDefault;
+  /** 売上と一緒に動く費用か（損益分岐の計算に使う。費用だけ） */
+  variable: boolean;
+  active: boolean;
+  sort: number;
+}
+
+const A = (id: string, name: string, section: BkSection, role: BkRole | null = null, tax: BkTaxDefault = 'none', variable = false): Omit<BkAccount, 'active' | 'sort'> => ({ id, name, section, role, tax, variable });
+
+/** 中小企業の標準の科目（第58.12節）。会社が名前を直し、足し、使わなくできる。 */
+export const DEFAULT_BK_ACCOUNTS: BkAccount[] = [
+  A('cash', '現金', 'current-asset', 'cash'), A('receivable', '売掛金', 'current-asset', 'receivable'), A('inventory', '商品', 'current-asset'),
+  A('advance-paid', '前払金', 'current-asset'), A('prepaid', '前払費用', 'current-asset'), A('advance-for-others', '立替金', 'current-asset'), A('suspense-paid', '仮払金', 'current-asset', 'suspense-paid'),
+  A('loan-receivable', '貸付金', 'current-asset'), A('tax-paid', '仮払消費税等', 'current-asset', 'tax-paid'),
+  A('building', '建物', 'fixed-asset', null, 'standard'), A('vehicle', '車両運搬具', 'fixed-asset', null, 'standard'), A('equipment', '工具器具備品', 'fixed-asset', null, 'standard'), A('software', 'ソフトウェア', 'fixed-asset', null, 'standard'), A('deposit', '敷金・保証金', 'fixed-asset'),
+  A('payable', '買掛金', 'current-liability', 'payable'), A('short-loan', '短期借入金', 'current-liability'), A('accrued', '未払金', 'current-liability', 'accrued'), A('salary-payable', '未払費用', 'current-liability', 'salary-payable'),
+  A('corporate-tax-payable', '未払法人税等', 'current-liability'), A('consumption-tax-payable', '未払消費税等', 'current-liability'), A('advance-received', '前受金', 'current-liability'), A('withheld', '預り金', 'current-liability', 'withheld'),
+  A('suspense-received', '仮受金', 'current-liability', 'suspense-received'), A('tax-received', '仮受消費税等', 'current-liability', 'tax-received'),
+  A('long-loan', '長期借入金', 'fixed-liability'), A('officer-loan', '役員借入金', 'fixed-liability'),
+  A('capital', '資本金', 'equity'), A('capital-surplus', '資本剰余金', 'equity'), A('retained', '繰越利益剰余金', 'equity', 'retained'),
+  A('sales', '売上高', 'sales', 'sales', 'standard'),
+  A('purchase', '仕入高', 'cogs', null, 'standard', true), A('outsourcing', '外注費', 'cogs', null, 'standard', true),
+  A('officer-pay', '役員報酬', 'sga', 'officer-pay'), A('salary', '給料手当', 'sga', 'salary'), A('bonus', '賞与', 'sga', 'bonus'), A('welfare', '法定福利費', 'sga', 'welfare'), A('benefits', '福利厚生費', 'sga', null, 'standard'),
+  A('travel', '旅費交通費', 'sga', null, 'standard'), A('communication', '通信費', 'sga', null, 'standard'), A('shipping', '荷造運賃', 'sga', null, 'standard', true), A('entertainment', '交際費', 'sga', null, 'standard'),
+  A('meeting', '会議費', 'sga', null, 'standard'), A('supplies', '消耗品費', 'sga', null, 'standard'), A('utilities', '水道光熱費', 'sga', null, 'standard'), A('rent', '地代家賃', 'sga', null, 'standard'), A('lease', 'リース料', 'sga', null, 'standard'),
+  A('advertising', '広告宣伝費', 'sga', null, 'standard'), A('fee', '支払手数料', 'sga', null, 'standard'), A('professional', '支払報酬', 'sga', null, 'standard'), A('insurance', '保険料', 'sga'), A('repair', '修繕費', 'sga', null, 'standard'),
+  A('taxes', '租税公課', 'sga'), A('books', '新聞図書費', 'sga', null, 'standard'), A('training', '研修費', 'sga', null, 'standard'), A('membership', '諸会費', 'sga'), A('depreciation', '減価償却費', 'sga'), A('misc', '雑費', 'sga', 'misc', 'standard'),
+  A('interest-income', '受取利息', 'other-income'), A('misc-income', '雑収入', 'other-income', null, 'standard'), A('interest-expense', '支払利息', 'other-expense'), A('misc-loss', '雑損失', 'other-expense'),
+  A('special-income', '特別利益', 'special-income'), A('special-loss', '特別損失', 'special-loss'), A('corporate-tax', '法人税、住民税及び事業税', 'corporate-tax'),
+].map((a, i) => ({ ...a, active: true, sort: (i + 1) * 10 }));
+
+/** 帳簿づけの会社の設定。既定は切り。 */
+export interface BookkeepingSettings {
+  enabled: boolean;
+  /** 経理の担当。空なら会社の管理者 */
+  officerUserIds: string[];
+  /** 担当が許した人（帳簿と経営の相談を見るだけ。Q-558） */
+  viewerUserIds: string[];
+  /** 帳簿を付け始める月（`YYYY-MM`）。決めるまで仕訳を作らない。年度の始まりの月は、会社の情報の「年度の始まり」を使う */
+  startMonth: string | null;
+  /** 顧問の税理士に確かめて入れる（第58.6.1節）。分からなければ `null` */
+  taxpayer: 'taxable' | 'exempt' | null;
+  taxRule: 'general' | 'simple' | null;
+  /** 税込で記帳するか、税抜で記帳するか。`null` なら税込のまま出す */
+  taxMethod: 'included' | 'excluded' | null;
+  /** 給与の合計をつなぐか。人事の担当だけが入れられる（第58.5節、Q-545） */
+  payroll: { linked: boolean; by: string | null; at: string | null };
+}
+
+/** 帳簿づけの会社の設定の既定。 */
+export const DEFAULT_BOOKKEEPING_SETTINGS: BookkeepingSettings = {
+  enabled: false, officerUserIds: [], viewerUserIds: [], startMonth: null, taxpayer: null, taxRule: null, taxMethod: null,
+  payroll: { linked: false, by: null, at: null },
+};
+
+/** 帳簿づけの決まり。 */
+export const BK_LIMITS = {
+  /** 1 行の額（円） */
+  amountMax: 100_000_000_000,
+  memoChars: 200,
+  partyChars: 80,
+  reasonChars: 200,
+  linesMax: 60,
+  accountsMax: 200,
+  bankAccountsMax: 20,
+  /** 明細のファイル 1 つの大きさと行の数 */
+  fileBytes: 5 * 1024 * 1024,
+  rowsPerFile: 5000,
+  /** 証憑 1 枚の大きさ */
+  voucherBytes: 10 * 1024 * 1024,
+  /** 締める前に見てもらう額（円） */
+  large: 100_000,
+  /** 口座の間の動き・明細と証憑を、同じ取引とみなす日の差 */
+  transferDays: 3,
+  voucherDays: 60,
+  notesMax: 50,
+  noteChars: 300,
+  /** 帳簿と書類を残す年数（年度の終わりから。第58.11節） */
+  keepYears: 11,
+} as const;
+
+/** 仕訳のもと。`tax-adviser` は税理士の決算の仕訳を手で入れたもの。 */
+export type BkSource = 'opening' | 'invoice' | 'expense' | 'payroll' | 'bank' | 'voucher' | 'manual' | 'tax-adviser';
+
+/** もとの呼び方。 */
+export const BK_SOURCE_LABELS: Record<BkSource, string> = {
+  opening: '始めの残高', invoice: '請求書', expense: '経費の精算', payroll: '給与', bank: '明細', voucher: '受け取った書類', manual: '手で入れた', 'tax-adviser': '税理士の仕訳',
+};
+
+/** 科目の決め方（第58.6節の 4 つの順）。 */
+export type BkDecided = 'record' | 'rule' | 'ai' | 'user' | 'unknown';
+
+/** 決め方の呼び方。 */
+export const BK_DECIDED_LABELS: Record<BkDecided, string> = { record: '記録と対応', rule: '前と同じ', ai: 'AI の案', user: '人が決めた', unknown: '分からない' };
+
+/** 仕訳の行。額は税込の円の整数で、いつも正。 */
+export interface BkLine {
+  side: 'debit' | 'credit';
+  accountId: string;
+  amount: number;
+  tax: BkTax;
+  /** 額に含まれる消費税（円）。消費税に関わらない行は 0 */
+  taxAmount: number;
+  /** 消し込みの相手（`invoice:ID` など）。売掛・買掛・未払の残りを、もとの書類ごとに追うための印。無ければ空 */
+  ref: string;
+}
+
+/** 仕訳 1 つ。 */
+export interface BkEntry {
+  id: string;
+  /** 会社の中の通し番号。証憑のファイルの名前と、税理士に渡す仕訳に付ける */
+  no: number;
+  date: string;
+  party: string;
+  memo: string;
+  source: BkSource;
+  /** もとの記録の ID（手で入れたものは空） */
+  sourceId: string;
+  decided: BkDecided;
+  /** 決めたわけ（AI の言葉・覚えの言葉） */
+  reason: string;
+  /** 決算の仕訳（その年度の締めた最後の月に入れる） */
+  adjusting: boolean;
+  /** 付いている証憑 */
+  voucherId: string | null;
+  /** 担当が見たか */
+  reviewedAt: string | null;
+  lines: BkLine[];
+  /** 取り消した日時（行は残し、合計に入れない） */
+  voidedAt: string | null;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** 銀行・カードの口座。 */
+export interface BkBankAccount {
+  id: string;
+  kind: 'bank' | 'card';
+  name: string;
+  /** 口座番号の下 4 桁だけ */
+  last4: string;
+  /** 帳簿の科目 */
+  accountId: string;
+  /** 覚えた列の並び。まだ入れていなければ `null` */
+  layout: BkCsvLayout | null;
+  createdAt: string;
+}
+
+/** 明細の CSV の列の並び（番号は 0 から）。 */
+export interface BkCsvLayout {
+  /** 中身の始まる行 */
+  firstRow: number;
+  /** 日付の列（1 つか、年・月・日の 3 つ） */
+  date: number[];
+  description: number[];
+  /** 入金と出金の列。1 つの列に符号で入るときは `amount` */
+  deposit: number | null;
+  withdrawal: number | null;
+  amount: number | null;
+  balance: number | null;
+}
+
+/** 明細の行。額は、口座にとっての増減（出金とカードの利用はマイナス）。 */
+export interface BkBankRow {
+  id: string;
+  bankAccountId: string;
+  fileId: string;
+  date: string;
+  /** 同じ日の中の順 */
+  ord: number;
+  description: string;
+  amount: number;
+  balance: number | null;
+  /** 入れた仕訳 */
+  entryId: string | null;
+}
+
+/** 受け取った請求書・領収書（証憑）。 */
+export interface BkVoucher {
+  id: string;
+  kind: 'png' | 'jpeg' | 'webp' | 'pdf';
+  bytes: number;
+  sha256: string;
+  name: string;
+  date: string | null;
+  party: string;
+  amount: number | null;
+  taxLines: { rate: number; amount: number }[];
+  invoiceNumber: string;
+  /** 読めなかった・迷ったこと */
+  note: string;
+  uploadedBy: string;
+  uploadedAt: string;
+}
+
+/** 会社の覚え（相手の言葉と科目）。 */
+export interface BkRule {
+  id: string;
+  /** そろえた相手の言葉 */
+  key: string;
+  direction: 'in' | 'out';
+  accountId: string;
+  party: string;
+  taxDefault: BkTaxDefault;
+  /** 登録番号のある相手か。分からなければ `null` */
+  qualified: boolean | null;
+  updatedAt: string;
+}
+
+/** 月の状態。行が無い月は開いている。 */
+export interface BkPeriod {
+  /** `YYYY-MM` */
+  month: string;
+  status: 'closed' | 'locked';
+  closedBy: string;
+  closedAt: string;
+}
+
+/** 点検の 1 つ。`stop` があると締められない。 */
+export interface BkCheck {
+  kind: 'opening' | 'bank-balance' | 'statement-gap' | 'statement-missing' | 'suspense' | 'review' | 'duplicate' | 'missing' | 'unusual' | 'tax' | 'unbilled' | 'unlinked' | 'tax-settings' | 'failed';
+  level: 'stop' | 'warn';
+  text: string;
+  entryIds: string[];
+}
+
+/** 科目ごとの残高の 1 行（試算表）。 */
+export interface BkTrialRow {
+  accountId: string;
+  name: string;
+  section: BkSection;
+  /** 前からの残高・期間の借方・期間の貸方・終わりの残高（どれも、その区分の立つ側を正とする） */
+  opening: number;
+  debit: number;
+  credit: number;
+  closing: number;
+}
+
+/** 試算表。 */
+export interface BkTrial {
+  from: string;
+  to: string;
+  rows: BkTrialRow[];
+  /** 借方と貸方の合計（必ず同じ） */
+  debit: number;
+  credit: number;
+  /** 期間の利益（法人税等を引いた後） */
+  profit: number;
+}
+
+/** 月の損益の 1 列。 */
+export interface BkMonthResult {
+  month: string;
+  closed: boolean;
+  sales: number;
+  cogs: number;
+  gross: number;
+  sga: number;
+  operating: number;
+  ordinary: number;
+  profit: number;
+  /** 現金と預金の月末の残り */
+  cash: number;
+  receivable: number;
+  /** 買掛・未払 */
+  payable: number;
+}
+
+/** 会社の帳簿と会計ソフトへの書き出しの形（第58.9節）。 */
+export type BkExportFormat = 'yayoi' | 'moneyforward' | 'xlsx' | 'pdf' | 'zip' | 'archive';
+
+/** 書き出しの形の名前。 */
+export const BK_EXPORT_LABELS: Record<BkExportFormat, string> = {
+  zip: '税理士に渡すまとめ（ZIP。仕訳・帳簿・証憑・確かめてほしいこと）', yayoi: '仕訳: 弥生会計の形（freee会計でも取り込めます）', moneyforward: '仕訳: マネーフォワード クラウド会計の形',
+  xlsx: '帳簿（Excel。仕訳帳・総勘定元帳・試算表・出納帳）', pdf: '試算表と月の推移（PDF）', archive: '帳簿の持ち出し（ZIP。はじめからすべて・操作の記録も）',
+};
+
+/** 「もしも」の条件（第58.8.1節）。言葉から AI が読み取り、計算は決まったプログラムが行う。どれも月あたり。 */
+export interface BkWhatIf {
+  /** 値段の変わる割合（%） */
+  pricePct: number;
+  /** 売る数の変わる割合（%） */
+  volumePct: number;
+  /** 売上と一緒に動く費用の変わる割合（%。仕入れの値上げなど） */
+  variablePct: number;
+  /** 増える固定の費用（円。減るならマイナス） */
+  fixedYen: number;
+  /** 増える人の給与の合計（円。会社が払う社会保険料は、帳簿の割合で足す） */
+  hireYen: number;
+  /** 一度だけの支払い（円） */
+  onceYen: number;
+}
+
+/** 何も変えない条件。 */
+export const BK_WHAT_IF_NONE: BkWhatIf = { pricePct: 0, volumePct: 0, variablePct: 0, fixedYen: 0, hireYen: 0, onceYen: 0 };
+
+/** 「もしも」の答え（月の平均との比べ）。 */
+export interface BkWhatIfResult {
+  /** もとにした月の数 */
+  months: number;
+  before: { sales: number; variable: number; fixed: number; profit: number };
+  after: { sales: number; variable: number; fixed: number; profit: number };
+  /** 月の利益の差 */
+  diff: number;
+  /** いまの手元のお金と、条件のあとに何か月もつか（減らないなら `null`） */
+  cash: number;
+  cashMonths: number | null;
+  notes: string[];
+}
+
+/** 経営の相談の材料の 1 つ（決まったプログラムが計算した数字）。 */
+export interface BkFact {
+  id: string;
+  angle: string;
+  text: string;
+}
+
+/** 打ち手の案。 */
+export interface BkAdviceAction {
+  title: string;
+  body: string;
+  good: string;
+  risk: string;
+  /** 効きそうな額の試算（決まったプログラムが計算した文）。試算できなければ空 */
+  effect: string;
+  /** うまくいったかの確かめ方 */
+  check: string;
+}
+
+/** 今月の読み・相談の答え。 */
+export interface BkAdvice {
+  /** 読んだ月（`YYYY-MM`） */
+  month: string;
+  /** 相談で聞かれたこと（今月の読みでは空） */
+  question: string;
+  changes: { title: string; body: string }[];
+  actions: BkAdviceAction[];
+  /** 経営者に聞きたいこと */
+  questions: string[];
+  /** 税理士への質問（税の話が混ざったとき。第58.10節） */
+  taxQuestions: string[];
+  facts: BkFact[];
+  /** 材料と合わず、出さなかった文の数 */
+  dropped: number;
+  /** 締めた月を読んだか */
+  closed: boolean;
+  madeAt: string;
+}
+
+/** 会社の事情の覚え（相談で聞いたこと）。 */
+export interface BkNote {
+  id: string;
+  text: string;
+  createdBy: string;
+  createdAt: string;
+}
+
+/** 仕訳の番号の書き方（表計算で数に化けないよう B を付ける）。 */
+export const bkEntryNumber = (no: number): string => `B${String(no).padStart(5, '0')}`;
+
+/** 月をずらす（`YYYY-MM`）。 */
+export function bkShiftMonth(month: string, n: number): string {
+  const [y, m] = month.split('-').map(Number) as [number, number];
+  const t = y * 12 + (m - 1) + n;
+  return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`;
+}
+
+/** 月の終わりの日（`YYYY-MM-DD`）。 */
+export function bkMonthEnd(month: string): string {
+  const [y, m] = month.split('-').map(Number) as [number, number];
+  return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+}
+
+/** その月の入る年度の、始めの月と終わりの月。 */
+export function bkFiscalYear(month: string, startMonth: number): { from: string; to: string } {
+  const [y, m] = month.split('-').map(Number) as [number, number];
+  const from = `${m >= startMonth ? y : y - 1}-${String(startMonth).padStart(2, '0')}`;
+  return { from, to: bkShiftMonth(from, 11) };
+}
+
+/** 操作の記録の名前。 */
+export const BK_ACTION_LABELS: Record<string, string> = {
+  create: '入れた', update: '直した', void: '取り消した', review: '確かめた', attach: '証憑を付けた', close: '月を締めた', reopen: '月を開け直した', lock: '年度を閉じた',
+  opening: '始めの残高を入れた', import: '明細を入れた', export: '書き出した', account: '科目を変えた', bank: '口座を変えた', rule: '覚えを変えた', settings: '設定を変えた',
+};

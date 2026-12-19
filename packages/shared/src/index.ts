@@ -40,6 +40,7 @@ export * from './types/print-designs.js';
 export * from './types/library.js';
 export * from './types/reception.js';
 export * from './types/expenses.js';
+export * from './types/bookkeeping.js';
 export * from './types/site-updates.js';
 export * from './types/company-design.js';
 export * from './types/members.js';

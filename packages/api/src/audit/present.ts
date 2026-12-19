@@ -267,6 +267,14 @@ const ACTION_LABELS: Record<string, string> = {
   // 契約の管理（仕様書 第38章。相手の名前と契約の中身は記録に残さない）
   // AI の受付（仕様書 第56章。来訪者の名前は記録に残さない）
   'reception.settings': '受付の代わりの人・案内・記録を残す日数を変えた',
+  // 帳簿づけ（仕様書 第58章。相手と額は記録に残さない）
+  'bookkeeping.close': '帳簿の月を締めた',
+  'bookkeeping.reopen': '帳簿の月を開け直した',
+  'bookkeeping.lock': '帳簿の年度を閉じた',
+  'bookkeeping.export': '帳簿を書き出した',
+  'bookkeeping.settings': '帳簿づけの設定を変えた',
+  'bookkeeping.payroll_on': '給与の合計を帳簿につないだ',
+  'bookkeeping.payroll_off': '給与の合計を帳簿から外した',
   // 経費の精算（仕様書 第57章。支払先と額は記録に残さない）
   'expenses.confirm': '経費を確定した',
   'expenses.unconfirm': '経費の確定を取り消した',

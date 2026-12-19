@@ -379,7 +379,9 @@ test('書き出し: 確定したものだけ・二度渡さない・担当だけ
   const list = await zip.file(names[0]!)!.async('string');
   assert.ok(list.includes(names[1]!.slice(4)) && !list.includes('確定しない店'));
   assert.equal((await s.store.getItem('t1', a.id))!.exportedAt, null, '汎用の一覧では印を付けない');
+  await s.repo.saveTenantSettings('t1', 'bookkeeping', { ...DEFAULT_TENANT_SETTINGS.bookkeeping, enabled: true, startMonth: range.from.slice(0, 7) } as never, 'boss');
   const y = ok(await s.service.exportFile(who('boss'), { ...range, format: 'yayoi' }));
+  assert.match((y as { notes?: string[] }).notes!.join(), /帳簿にも入っています/);
   assert.deepEqual([y.name, y.count], ['経費_弥生_20261201-20261231.csv', 1]);
   assert.match(new TextDecoder('shift_jis').decode(y.bytes), /ガンマ\/文具/);
   assert.ok('error' in await s.service.exportFile(who('boss'), { ...range, format: 'moneyforward' }), '渡したものは出さない');

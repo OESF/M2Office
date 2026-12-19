@@ -120,6 +120,7 @@ export function Settings({ me, agents, onChanged, section, photo, onPhoto }: {
       ['webReview', 'Webの分析', '月の便り', !!(me.webReview)],
       ['reservation', '予約', '管理者が変えた・取り消した、予約できるものを止めた', !!(me.reservations)],
       ['reception', '受付', '来訪者が来た・返事が無い', !!(me.reception)],
+      ['bookkeeping', '帳簿づけ', '締めていない月がある・締めた月の数字を読んだ', !!(me.bookkeeping?.officer || me.bookkeeping?.viewer)],
       ['expense', '経費の精算', '経費が出た・確定した・差し戻された', !!(me.expenses)],
       ['subsidy', '補助金・助成金', '月の案内・「気になる」の締め切り', !!(me.subsidies)],
       ['decision', '意思決定支援', '討論が終わった', !!(me.decisions)],

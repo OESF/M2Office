@@ -4,7 +4,7 @@
  * 見本の中身はこのファイルで持つ。実在の会社や人の名前を使わず、会社名には「見本」を入れ、アドレスは `.example` のドメインにする。
  * 予定・メール・タスク・チャットは見本の接続口（ADR-0003）が出すので、ここでは入れない。
  * 入れるのは、会社情報・社内規程・名刺（会社で共有）・在庫の品目・見積と受注。各業務のいつもの口を通して入れる（表に直接は書かない）。
- * 拡張機能はすべて入れた状態にする（第 0.519.0 版。同梱の接続を持つものは、体験用の会社では会社の接続を作れないため除く）。
+ * 拡張機能はすべて入れた状態にする（第 0.519.0 版。試しの段階のものと、同梱の接続を持つものは、体験用の会社では会社の接続を作れないため除く）。
  */
 
 import type { CompanyInfo, SalesItem, TenantOnboarding } from '@m2office/shared';
@@ -154,8 +154,8 @@ export async function seedDemoCompany(deps: DemoSeedDeps, tenantId: string, user
   await step('company', () => deps.saveSettings(tenantId, 'company', { ...s.company, ...DEMO_COMPANY }, userId));
   // はじめの案内（業務の見直し・従業員への案内）は済んだことにする。招待はできないため
   await step('onboarding', () => deps.saveSettings(tenantId, 'onboarding', { ...s.onboarding, agentsReviewedAt: now, employeesNotifiedAt: now }, userId));
-  // 拡張機能はすべて入れる。在庫の品目・見積を入れる前に入れておく（第 0.519.0 版）
-  for (const { section } of BUILTIN_EXTENSIONS) await step(`extension:${section}`, () => deps.enableBuiltin(tenantId, userId, section));
+  // 拡張機能は、試しの段階のものを除いてすべて入れる。在庫の品目・見積を入れる前に入れておく（第 0.519.0 版）
+  for (const { section } of BUILTIN_EXTENSIONS.filter((b) => !b.trial)) await step(`extension:${section}`, () => deps.enableBuiltin(tenantId, userId, section));
   for (const pkg of demoOfficialPackages(deps.officialPackages())) await step(`extension:${pkg.manifest.id}`, () => deps.installOfficial(tenantId, userId, pkg));
   for (const r of DEMO_RULES) await step('rules', () => deps.saveRule(tenantId, userId, r));
   await step('cards', () => deps.importCards(tenantId, userId, DEMO_CARDS.map((r) => [...r])));

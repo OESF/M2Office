@@ -161,9 +161,9 @@ export function unverifiedParts(source: string, c: Pick<LawWatchChange, 'what' |
   if (days.some((d) => !dates.has(d))) out.push('日付');
   // 「1％」のほか、法令の「百分の一」「100分の1」の書き方も見る
   const hasRate = (n: string) => new RegExp(`(?<![\\d.])${n.replace('.', '\\.')}(?:%|パーセント)`).test(text) || new RegExp(`100分の${n.replace('.', '\\.')}(?![\\d.])`).test(text);
-  const rates = [...plainText(c.what).matchAll(/(\d+(?:\.\d+)?)(?:%|パーセント)/g)].map((m) => m[1]!).concat(c.taxRows.map((r) => String(r.rate)));
+  const rates = [...plainText(c.what).matchAll(/(?<![\d.])(\d{1,6}(?:\.\d{1,6})?)(?:%|パーセント)/g)].map((m) => m[1]!).concat(c.taxRows.map((r) => String(r.rate)));
   if (rates.some((n) => !hasRate(n))) out.push('率');
-  const yen = [...plainText(c.what).matchAll(/([\d,]+万?)円/g)].map((m) => m[1]!.replace(/,/g, ''));
+  const yen = [...plainText(c.what).matchAll(/(?<![\d,])([\d,]{1,24}万?)円/g)].map((m) => m[1]!.replace(/,/g, ''));
   const bare = text.replace(/,/g, '');
   if (yen.some((n) => !new RegExp(`(?<!\\d)${n}円`).test(bare))) out.push('金額');
   return out;

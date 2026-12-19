@@ -78,6 +78,19 @@ export async function renderSheet(
   return new Uint8Array(await wb.xlsx.writeBuffer());
 }
 
+/** いくつかの表を、1 つの Excel にまとめる（1 つの表が 1 枚のシート）。 */
+export async function renderWorkbook(sheets: { title: string; columns: string[]; rows: (string | number | boolean | null)[][] }[]): Promise<Uint8Array> {
+  const wb = new ExcelJS.Workbook();
+  for (const s of sheets) {
+    const ws = wb.addWorksheet(s.title.slice(0, 31));
+    ws.addRow(s.columns).font = { bold: true };
+    for (const r of s.rows) ws.addRow(r);
+    ws.columns.forEach((c, i) => { c.width = 16; if (s.rows.some((r) => typeof r[i] === 'number')) c.numFmt = '#,##0'; });
+    ws.views = [{ state: 'frozen', ySplit: 1 }];
+  }
+  return new Uint8Array(await wb.xlsx.writeBuffer());
+}
+
 /** UTF-8 として読めなければ Shift_JIS として読む。先頭の BOM は取り除く。 */
 export function decodeText(bytes: Uint8Array): { text: string; encoding: 'utf-8' | 'shift_jis' } {
   try {
