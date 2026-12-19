@@ -93,7 +93,11 @@ const waiting = new Map();
 const listeners = new Map();
 ws.onmessage = (e) => {
   const m = JSON.parse(e.data);
-  if (m.id) { const w = waiting.get(m.id); waiting.delete(m.id); if (m.error) w.reject(new Error(m.error.message)); else w.resolve(m.result); } else listeners.get(`${m.sessionId}:${m.method}`)?.(m.params);
+  if (m.id) { const w = waiting.get(m.id); waiting.delete(m.id); if (m.error) w.reject(new Error(m.error.message)); else w.resolve(m.result); return; }
+  // 受け取るのは、止めた要求の知らせだけ（ほかの知らせは捨てる）
+  if (m.method !== 'Fetch.requestPaused') return;
+  const onPaused = listeners.get(m.sessionId);
+  if (typeof onPaused === 'function') onPaused(m.params);
 };
 const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => { const id = ++seq; waiting.set(id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })); });
 
@@ -105,7 +109,7 @@ async function shot({ url = `${BASE}/expense-entry`, width, scale = 2, mobile = 
   await cdp('Page.enable');
   await cdp('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: scale, mobile });
   await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
-  listeners.set(`${sessionId}:Fetch.requestPaused`, ({ requestId, request }) => {
+  listeners.set(sessionId, ({ requestId, request }) => {
     const r = answer(new URL(request.url).pathname + new URL(request.url).search, request.method, scene);
     void cdp('Fetch.fulfillRequest', { requestId, responseCode: r.status ?? 200, responseHeaders: [{ name: 'content-type', value: r.type }], body: Buffer.from(r.body).toString('base64') });
   });
