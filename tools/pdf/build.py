@@ -137,7 +137,7 @@ if meta.get('wrap_code') == 'true':
 
 # 配る紙（leaflet）は 1 章だけの手引き。表紙と目次を付けず、題を 1 ページめの上に置き、字を大きくする（慣れない人が手に持って読む）
 if meta.get('leaflet') == 'true':
-    CSS += """body { font-size: 11pt; } table { font-size: 10pt; } td:first-child { min-width: 5em; } h2 { display: none; } h3 { font-size: 14pt; } h4 { font-size: 11.5pt; }
+    CSS += """body { font-size: 11pt; } table { font-size: 10pt; } td:first-child { min-width: 7em; } h2 { display: none; } h3 { font-size: 14pt; } h4 { font-size: 11.5pt; }
 .leaflet h1 { font-size: 24pt; margin: 0 0 4px; } .leaflet p { color: #555; margin: 0 0 14px; padding-bottom: 10px; border-bottom: 2.5px solid #0f766e; }
 """
     front = f'<header class="leaflet"><h1>{html.escape(title)}</h1><p>{html.escape(subtitle)}（{html.escape(updated)}）</p></header>'
