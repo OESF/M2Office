@@ -208,6 +208,10 @@ iPhone で撮った名刺の写真を渡すと、読み取って Excel に追記
 | 駅すぱあと API のプラン | 無料・買い切り・スタンダードの違い、90 日の評価版 | https://api-info.ekispert.com/plan/ |
 | NAVITIME API | 運賃・IC・定期の控除、契約の窓口ごとの価格 | https://api-sdk.navitime.co.jp/api/specs/description/about_navitime_api.html |
 | 国税庁 スキャナ保存の一問一答（令和 8 年 7 月） | 入力の期限・解像度・原本を捨てられる条件・残す年数 | https://www.nta.go.jp/law/joho-zeikaishaku/sonota/jirei/r0807scan/index.htm |
+| 駅すぱあと API の利用規約 | 出力の二次利用・AI の機能拡張への利用・時刻の情報の再利用の禁止（第 27 条） | https://docs.ekispert.com/v1/WebService_TOS.pdf |
+| 駅すぱあと for web の利用規約 | ほかのサイトやアプリの中に表示することの禁止、複製・転記・二次利用の禁止（第 6 条） | https://roote.ekispert.net/help/terms |
+| NAVITIME の利用規約 | データの取得・抽出・二次利用と、その方法を勧めることの禁止（第 2 条） | https://legal.navitime.co.jp/terms/service/top |
+| Google Maps Platform のサービスごとの規約 | Routes API でためておけるもの（緯度・経度と場所の ID だけ） | https://cloud.google.com/maps-platform/terms/maps-service-terms |
 | 国税庁 電子取引の一問一答（令和 8 年 7 月） | 電子で受け取った領収書の残し方、従業員の立替え | https://www.nta.go.jp/law/joho-zeikaishaku/sonota/jirei/r0807denshi/index.htm |
 | 国税庁 No.6496 | 帳簿だけで仕入税額控除が認められる取引（3 万円未満の公共交通・出張旅費など） | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shohi/6496.htm |
 | 国税庁 No.6498 | 適格請求書等保存方式（免税の事業者などからの仕入れの経過措置の割合） | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shohi/6498.htm |
