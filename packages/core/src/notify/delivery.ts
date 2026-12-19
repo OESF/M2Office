@@ -44,6 +44,7 @@ export const NOTIFICATION_KIND_LABELS: Record<string, string> = {
   decision: '意思決定支援',
   member: '会員',
   reception: '受付',
+  expense: '経費の精算',
   print: '販促物の作成',
   usage: 'AI の利用',
   usageSelf: 'AI の利用',

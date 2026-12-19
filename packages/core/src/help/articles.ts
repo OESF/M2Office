@@ -175,7 +175,12 @@ export class HelpCatalog {
     // 使える業務を渡されないとき（秘書の答えの材料）は、マニュアルの章だけを出さない
     const usable = ctx.extensions ? new Set(ctx.extensions) : null;
     const shown = (a: HelpArticle) => (usable ? !a.extension || usable.has(a.extension) : a.category !== 'manual');
-    return [...this.official, ...agentArticles].filter((a) => allowed.has(a.audience) && shown(a) && inScope(a, scope));
+    const off = new Set(ctx.withoutExtensions ?? []);
+    const hidden = this.official.filter((a) => a.extension && off.has(a.extension) && a.category !== 'manual').map((a) => a.title);
+    return [...this.official, ...agentArticles]
+      .filter((a) => allowed.has(a.audience) && shown(a) && !(a.extension && off.has(a.extension)) && inScope(a, scope))
+      // 頼み方の例のように業務ごとの小見出しを持つ記事からも、使っていない業務の部分を除く
+      .map((a) => (hidden.some((t) => a.body.includes(`### ${t}\n`)) ? { ...a, body: withoutSections(a.body, hidden) } : a));
   }
 
   /**
@@ -236,6 +241,15 @@ export class HelpCatalog {
   }
 }
 
+/** 本文から、題名の一致する `###` の小見出しの部分を除く。 */
+function withoutSections(body: string, titles: readonly string[]): string {
+  let skip = false;
+  return body.split('\n').filter((line) => {
+    if (/^#{1,3} /.test(line)) skip = line.startsWith('### ') && titles.includes(line.slice(4).trim());
+    return !skip;
+  }).join('\n');
+}
+
 /** 記事を出し分けるための、要求ごとの文脈。 */
 export interface HelpContext {
   roles: readonly string[];
@@ -252,6 +266,11 @@ export interface HelpContext {
    * 省略時は、マニュアルの章だけを出さない（秘書の答えの材料。第6.10.7.3節）。
    */
   extensions?: readonly string[];
+  /**
+   * 会社で切っている内蔵の拡張の ID。その記事と、ほかの記事の中のその業務の部分を、秘書の答えの材料にしない
+   * （経費の精算を使っていない会社で「経費はどう申請する？」に、使えない画面の使い方を答えないため。第6.10.6節）。
+   */
+  withoutExtensions?: readonly string[];
   /**
    * 業務のまとまり（ダッシュボードと同じ。第6.7.4.2.1節）。`ext:<拡張機能の ID>` は拡張機能、`cat:<分野>` は公式の業務の分野、
    * `agent:<ID>` は業務 1 つだけ。省略時は、業務の記事をまとめない。

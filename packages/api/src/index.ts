@@ -56,6 +56,8 @@ import { memberCardRoute } from './routes/member-card.js';
 import { printDesignsRoute } from './routes/print-designs.js';
 import { libraryRoute } from './routes/library.js';
 import { receptionRoute, receptionInviteRoute } from './routes/reception.js';
+import { expensesRoute } from './routes/expenses.js';
+import { expenseEntryRoute } from './routes/expense-entry.js';
 import { receptionKioskRoute } from './routes/reception-kiosk.js';
 import { webReviewRoute } from './routes/web-review.js';
 import { inventoryHooksRoute } from './routes/inventory-hooks.js';
@@ -213,8 +215,10 @@ app.route('/v1/member-card', memberCardRoute(deps));
 app.route('/v1/reception-invite', receptionInviteRoute(deps));
 // 受付の端末（第56.4節）。ログインを使わず、端末の鍵で名乗る（サイネージの再生と同じ）
 app.route('/v1/reception-kiosk', receptionKioskRoute(deps));
+// アカウントの無い人が、自分のスマホで経費を入れるページ（第57.3.1節）。ログインなし。本人は、登録の QR で受け取った鍵（クッキー）で名乗る
+app.route('/v1/expense-entry', expenseEntryRoute(deps));
 app.use('/v1/*', async (c, next) =>
-  c.req.path.startsWith('/v1/auth/') || c.req.path.startsWith('/v1/signage-play/') || c.req.path.startsWith('/v1/member-card/') || c.req.path.startsWith('/v1/hr-terminal/') || c.req.path.startsWith('/v1/reception-invite/') || c.req.path.startsWith('/v1/reception-kiosk/')
+  c.req.path.startsWith('/v1/auth/') || c.req.path.startsWith('/v1/signage-play/') || c.req.path.startsWith('/v1/member-card/') || c.req.path.startsWith('/v1/hr-terminal/') || c.req.path.startsWith('/v1/reception-invite/') || c.req.path.startsWith('/v1/reception-kiosk/') || c.req.path === '/v1/expense-entry' || c.req.path.startsWith('/v1/expense-entry/')
     ? next() : authenticate(deps)(c, next));
 // 体験用の会社で止める操作（第23.3.2節「ゲストのロール」）
 app.use('/v1/*', demoRestrictions());
@@ -318,6 +322,8 @@ app.get('/v1/me', async (c) => {
     siteUpdates: !!(await deps.siteUpdates.access(ctx.tenant.id, ctx.user.id)),
     // AI の受付を使えるか（会社の入り切りと利用範囲。仕様書 第56章）
     reception: !!(await deps.reception.access(ctx.tenant.id, ctx.user.id)),
+    // 経費の精算を使えるか（会社の入り切りと利用範囲。仕様書 第57章）
+    expenses: !!(await deps.expenses.access(ctx.tenant.id, ctx.user.id)),
     // 秘書に Google ドライブのファイルを渡せるか（会社のファイル選びの API キーと本人の Google の接続。第10.10.8節）
     driveFiles: await driveFilesFor(deps).available({ tenantId: ctx.tenant.id, userId: ctx.user.id }).catch(() => false),
     // 人事・給与の担当者の画面を使えるか（会社の入り切りと人事区画。仕様書 第30.2節）
@@ -378,6 +384,7 @@ app.route('/v1/members', membersRoute(deps));
 app.route('/v1/print-designs', printDesignsRoute(deps));
 app.route('/v1/library', libraryRoute(deps));
 app.route('/v1/reception', receptionRoute(deps));
+app.route('/v1/expenses', expensesRoute(deps));
 app.route('/v1/web-review', webReviewRoute(deps));
 app.route('/v1/signage', signageRoute(deps));
 app.route('/v1/hr', hrRoute(deps));

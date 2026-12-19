@@ -38,6 +38,7 @@ import { MEMBERS_PACKAGE } from '../members/agents.js';
 import { PRINT_DESIGNS_PACKAGE } from '../print-designs/agents.js';
 import { LIBRARY_PACKAGE } from '../library/agents.js';
 import { RECEPTION_PACKAGE } from '../reception/agents.js';
+import { EXPENSES_PACKAGE } from '../expenses/agents.js';
 import { SITE_UPDATES_PACKAGE } from '../site-updates/agents.js';
 import { tableTools } from '../extension-tables/tools.js';
 
@@ -66,10 +67,16 @@ export const BUILTIN_EXTENSIONS: { pkg: ExtensionPackage; section: BuiltinSectio
   { pkg: LIBRARY_PACKAGE, section: 'library' },
   { pkg: SITE_UPDATES_PACKAGE, section: 'siteUpdates' },
   { pkg: RECEPTION_PACKAGE, section: 'reception' },
+  { pkg: EXPENSES_PACKAGE, section: 'expenses' },
 ];
 
+/** その会社で切っている内蔵の拡張の ID。 */
+export function disabledBuiltinIds(settings: TenantSettings): string[] {
+  return BUILTIN_EXTENSIONS.filter((b) => settings[b.section].enabled === false).map((b) => b.pkg.manifest.id);
+}
+
 /** 内蔵の拡張の入り切りを持つ会社の設定の区分。 */
-export type BuiltinSection = 'cards' | 'inventory' | 'hr' | 'signage' | 'webColumns' | 'inquiries' | 'competitors' | 'announcements' | 'webReview' | 'contracts' | 'salesDocs' | 'reservations' | 'subsidies' | 'decisions' | 'members' | 'printDesigns' | 'library' | 'siteUpdates' | 'reception';
+export type BuiltinSection = 'cards' | 'inventory' | 'hr' | 'signage' | 'webColumns' | 'inquiries' | 'competitors' | 'announcements' | 'webReview' | 'contracts' | 'salesDocs' | 'reservations' | 'subsidies' | 'decisions' | 'members' | 'printDesigns' | 'library' | 'siteUpdates' | 'reception' | 'expenses';
 
 /** 内蔵の拡張なら、入り切りを持つ会社の設定の区分を返す。 */
 export function builtinSection(extensionId: string): BuiltinSection | null {

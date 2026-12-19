@@ -145,9 +145,12 @@ test('使い方の質問には、その記事を最初に返す（公式の記�
 test('社内規程の質問や、ヘルプに無いことには、関係のない記事を返さない', () => {
   const catalog = officialCatalog();
   // 有給の日数は「給与・勤怠」の記事（第30.7.1節）が答えるため、会社の規程だけで決まる休暇（慶弔休暇）で確かめる
-  for (const q of ['育休はいつまで取れますか？どうすればいい？', '慶弔休暇は何日もらえますか', '経費はどう申請する？', '宇宙旅行の予約方法は？']) {
+  for (const q of ['育休はいつまで取れますか？どうすればいい？', '慶弔休暇は何日もらえますか', '宇宙旅行の予約方法は？']) {
     assert.deepEqual(catalog.search(q, ctx(['member'])).map((h) => h.article.id), [], q);
   }
+  // 経費の精算を使っている会社では使い方を答え、使っていない会社では、使えない画面の使い方を答えない（会社の規程に任せる）
+  assert.equal(catalog.search('経費はどう申請する？', ctx(['member']))[0]?.article.id, 'start-expenses');
+  assert.deepEqual(catalog.search('経費はどう申請する？', { ...ctx(['member']), withoutExtensions: ['expenses'] }).map((h) => h.article.id), []);
 });
 
 test('長い言葉に含まれる短い言葉は、長い言葉とまとめて 1 つに数える', () => {

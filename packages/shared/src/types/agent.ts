@@ -19,6 +19,7 @@ import { MEMBERS_EXTENSION_ID } from './members.js';
 import { PRINT_DESIGNS_EXTENSION_ID } from './print-designs.js';
 import { RESERVATIONS_EXTENSION_ID } from './reservations.js';
 import { RECEPTION_EXTENSION_ID } from './reception.js';
+import { EXPENSES_EXTENSION_ID } from './expenses.js';
 import { SIGNAGE_EXTENSION_ID } from './signage.js';
 import { SUBSIDIES_EXTENSION_ID } from './subsidies.js';
 import { DECISIONS_EXTENSION_ID } from './decisions.js';
@@ -386,6 +387,8 @@ export const AGENT_AREAS: readonly AgentArea[] = [
     // 契約書チェックは公式の拡張機能（jp.m2office.legal.contract-review）
     extensions: [CONTRACTS_EXTENSION_ID, 'jp.m2office.legal.contract-review', RESERVATIONS_EXTENSION_ID, RECEPTION_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, DECISIONS_EXTENSION_ID],
   },
+  // 「契約と総務」が 6 業務になっているため、経費は分けて置く
+  { id: 'expenses', name: '経費の精算', categories: [], extensions: [EXPENSES_EXTENSION_ID] },
   { id: 'sales', name: '販売の書類と受注', categories: [], extensions: [SALES_DOCS_EXTENSION_ID] },
   { id: 'inventory', name: '在庫管理', categories: [], extensions: [INVENTORY_EXTENSION_ID] },
   { id: 'hr', name: '人事・給与', categories: [], extensions: [HR_EXTENSION_ID] },

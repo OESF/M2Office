@@ -41,6 +41,7 @@ export type Route =
   | { kind: 'reservations' }
   /** AI の受付（仕様書 第56章）。`tab` は記録（records）・設定（settings）。`checkinId` があれば返事の画面。 */
   | { kind: 'reception'; tab: 'records' | 'settings' | null; checkinId: string | null }
+  | { kind: 'expenses'; tab: 'review' | 'people' | 'export' | 'settings' | null }
   /** 補助金・助成金の案内（仕様書 第39章）。 */
   | { kind: 'subsidies' }
   | { kind: 'siteUpdates' }
@@ -111,6 +112,8 @@ export function parseRoute(pathname: string): Route {
     case 'subsidies': return second === undefined ? { kind: 'subsidies' } : { kind: 'unknown' };
     case 'reception': return second === undefined ? { kind: 'reception', tab: null, checkinId: null }
       : second === 'records' || second === 'settings' ? { kind: 'reception', tab: second, checkinId: null } : { kind: 'unknown' };
+    case 'expenses': return second === undefined ? { kind: 'expenses', tab: null }
+      : second === 'review' || second === 'people' || second === 'export' || second === 'settings' ? { kind: 'expenses', tab: second } : { kind: 'unknown' };
     case 'site-updates': return second === undefined ? { kind: 'siteUpdates' } : { kind: 'unknown' };
     case 'decisions': return second === undefined ? { kind: 'decisions', decisionId: null } : id(second) ? { kind: 'decisions', decisionId: id(second) } : { kind: 'unknown' };
     case 'members': return second === undefined ? { kind: 'members', memberId: null } : id(second) ? { kind: 'members', memberId: id(second) } : { kind: 'unknown' };
@@ -145,6 +148,7 @@ export function routePath(route: Route): string {
     case 'sales': return route.itemId ? `/sales/${enc(route.itemId)}` : '/sales';
     case 'reservations': return '/reservations';
     case 'subsidies': return '/subsidies';
+    case 'expenses': return route.tab ? `/expenses/${route.tab}` : '/expenses';
     case 'reception': return route.checkinId ? `/reception/checkins/${enc(route.checkinId)}` : route.tab ? `/reception/${route.tab}` : '/reception';
     case 'siteUpdates': return '/site-updates';
     case 'decisions': return route.decisionId ? `/decisions/${enc(route.decisionId)}` : '/decisions';

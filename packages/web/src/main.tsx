@@ -21,6 +21,7 @@ import { MobilePunch } from './MobilePunch.js';
 import { HrTerminal } from './HrTerminal.js';
 import { ReceptionInvite } from './Reception.js';
 import { ReceptionKiosk } from './ReceptionKiosk.js';
+import { ExpenseEntry } from './ExpenseEntry.js';
 import { SignagePair } from './SignagePair.js';
 import { MobileSignage } from './MobileSignage.js';
 import { api, ApiError, setUnauthorizedHandler, type Me } from './api.js';
@@ -167,6 +168,8 @@ createRoot(root).render(location.hostname.startsWith('ops.')
   : location.pathname === '/reception/kiosk' ? <ReceptionKiosk />
   // 来訪者が受付の QR のアドレスをスマホで開いたページ（仕様書 第56.6節）。ログインを通さない
   : /^\/r\/[A-Za-z0-9_-]{32}$/.test(location.pathname) ? <StrictMode><ReceptionInvite token={location.pathname.slice(3)} /></StrictMode>
+  // アカウントの無い人が、自分のスマホで経費を入れるページ（仕様書 第57.3.1節）。ログインを通さない
+  : location.pathname === '/expense-entry' ? <StrictMode><ExpenseEntry /></StrictMode>
   // 機械の管理者の画面（仕様書 第8.6.3節）。会社の利用者のログイン（/v1/me）を通さない
   : location.pathname === '/machine' || location.pathname.startsWith('/machine/') ? <StrictMode><Suspense fallback={null}><MachineAdminRoot /></Suspense><TableColumns /></StrictMode>
   : (

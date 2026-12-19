@@ -85,8 +85,9 @@ agent01.png ～ agent80.png
 | 61 | サイトのチャット（`inquiries:site-chat`） | 問い合わせの記録 |
 | 62 | 受付の予定（`reception:desk`） | 受付 |
 | 63 | 受付の招待（`reception:invite`） | 受付 |
+| 64 | 経費の受付（`expenses:desk`） | 経費の精算 |
 
-**未使用: 64〜80**
+**未使用: 65〜80**
 
 ### 業務を足すとき
 

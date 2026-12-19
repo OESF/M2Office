@@ -10,6 +10,7 @@
 import type { CompanyDesignView, MailOverview, MailThreadDetail, SiteEditView, SlideDesign } from '@m2office/shared';
 import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from '@m2office/shared';
 import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, ReceptionPurpose, ReceptionResponseKind, ReceptionSettings, ReceptionVisitView } from '@m2office/shared';
+import type { ExpenseCategory, ExpenseFareResult, ExpenseItem, ExpenseOutsidePerson, ExpensePerson, ExpensesSettings } from '@m2office/shared';
 import type { ExportExternalView, ExportOptionsView, ExportRequest, ExportResultView, ExportSourceKind } from '@m2office/shared';
 import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint, NodeSecurityNotice, DeliveryView, DataRecipient, InventoryMarketCheck, InventoryUsageRow, InventoryWeeklyUsage, CardCorners, CardEnglish, LibraryFacets, LibraryItem, LibraryGraph, LibraryItemPage, LibraryItemView, LibraryMailState, LibraryProgress, LibraryShareScope, PrintDesign, PrintDesignDetailView, PrintKind, PrintSize, PrintState,
   Approval, Artifact, Brief, InventoryOrder, Notification, Run, RunStep, Schedule, ScheduleRule, Tenant,
@@ -636,6 +637,8 @@ export interface Me {
   siteUpdates?: boolean;
   /** AI の受付を使えるか（会社の入り切りと利用範囲。第56章）。 */
   reception?: boolean;
+  /** 経費の精算を使えるか（会社の入り切りと利用範囲。第57章）。 */
+  expenses?: boolean;
   /** 秘書に Google ドライブのファイルを渡せるか（第10.10.8節）。 */
   driveFiles?: boolean;
   /** 本人の「給与・勤怠」を使えるか（台帳に結び付いているか。仕様書 第30.25節）。 */
@@ -2566,6 +2569,47 @@ export const api = {
     /** 本人が確かめた宛先・CC・本文で送る（業務「メールの返事を送る」を始める）。 */
     send: (id: string, m: { to: string[]; cc: string[]; body: string }) => call<{ runId: string }>(`/mail/threads/${encodeURIComponent(id)}/send`, { method: 'POST', body: JSON.stringify(m) }),
     gmailDraft: (id: string) => call<{ draftId: string; url: string }>(`/mail/threads/${encodeURIComponent(id)}/gmail-draft`, { method: 'POST', body: '{}' }),
+  },
+  /** 経費の精算（仕様書 第57章）。 */
+  expenses: {
+    /** 費目・経費の担当か・代わりに入れられる人。設定と利用者の一覧は、担当と管理者だけに返る。 */
+    overview: () => call<{
+      officer: boolean; admin: boolean; me: string; people: ExpensePerson[] | null; categories: ExpenseCategory[]; carRate: number;
+      settings?: ExpensesSettings; officers?: { id: string; name: string }[]; users?: { id: string; name: string }[];
+    }>('/expenses'),
+    items: (offset = 0) => call<{ items: ExpenseItem[]; total: number }>(`/expenses/items?offset=${offset}`),
+    add: (input: Record<string, unknown>) => call<{ item: ExpenseItem }>('/expenses/items', { method: 'POST', body: JSON.stringify(input) }),
+    update: (id: string, input: Record<string, unknown>) => call<{ item: ExpenseItem }>(`/expenses/items/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(input) }),
+    remove: (id: string) => call<{ removed: 'deleted' | 'withdrawn' }>(`/expenses/items/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    history: (id: string) => call<{ events: { action: string; by: string; at: string }[] }>(`/expenses/items/${encodeURIComponent(id)}/history`),
+    submit: (ids: string[]) => call<{ submitted: number; left: { id: string; reason: string }[] }>('/expenses/submit', { method: 'POST', body: JSON.stringify({ ids }) }),
+    /** 領収書の中身をそのまま送る。`itemId` を省くと 1 枚が 1 件の下書きになる。 */
+    receipt: (file: Blob, o: { itemId?: string; person?: ExpensePerson } = {}) => {
+      const q = new URLSearchParams({ ...(o.itemId ? { item: o.itemId } : {}), ...(o.person ? { personKind: o.person.kind, personId: o.person.id } : {}) });
+      return call<{ item: ExpenseItem; message: string }>(`/expenses/receipts?${q}`, { method: 'POST', body: file, headers: { 'content-type': file.type || 'application/octet-stream' } });
+    },
+    fare: (q: { from: string; to: string; via: string; date: string; fresh?: boolean }) => call<ExpenseFareResult>('/expenses/fare', { method: 'POST', body: JSON.stringify(q) }),
+    outside: () => call<{ people: ExpenseOutsidePerson[] }>('/expenses/outside'),
+    allow: (id: string) => call<{ name: string; qr: string }>(`/expenses/outside/${encodeURIComponent(id)}/allow`, { method: 'POST', body: '{}' }),
+    revoke: (id: string) => call<{ count: number }>(`/expenses/outside/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    review: (q: Record<string, string>) => call<{ items: ExpenseItem[]; total: number }>(`/expenses/review?${new URLSearchParams(q)}`),
+    confirm: (ids: string[]) => call<{ confirmed: number; skipped: string }>('/expenses/review/confirm', { method: 'POST', body: JSON.stringify({ ids }) }),
+    unconfirm: (ids: string[]) => call<{ count: number }>('/expenses/review/unconfirm', { method: 'POST', body: JSON.stringify({ ids }) }),
+    paid: (ids: string[]) => call<{ count: number }>('/expenses/review/paid', { method: 'POST', body: JSON.stringify({ ids }) }),
+    giveBack: (ids: string[], reason: string) => call<{ count: number }>('/expenses/review/return', { method: 'POST', body: JSON.stringify({ ids, reason }) }),
+    /** 会計への書き出し。保存したファイルの名前を返す。 */
+    exportFile: async (input: { format: string; from: string; to: string; again: boolean }) => {
+      const res = await fetch('/v1/expenses/export', {
+        method: 'POST', credentials: 'same-origin', body: JSON.stringify(input),
+        headers: { 'content-type': 'application/json', ...(devTenant ? { 'x-tenant': devTenant } : {}), ...(csrfToken ? { 'x-csrf-token': csrfToken } : {}) },
+      });
+      if (!res.ok) throw new ApiError((await res.json().catch(() => ({}))).error ?? '書き出せませんでした', res.status, false, res.headers.get('x-request-id'));
+      const named = /filename\*=UTF-8''([^;]+)/i.exec(res.headers.get('content-disposition') ?? '')?.[1];
+      const name = named ? decodeURIComponent(named) : '経費';
+      saveBlob(await res.blob(), name);
+      return name;
+    },
+    saveSettings: (input: Record<string, unknown>) => call<{ settings: ExpensesSettings }>('/expenses/settings', { method: 'PUT', body: JSON.stringify(input) }),
   },
   /** AI の受付（仕様書 第56章）。 */
   reception: {

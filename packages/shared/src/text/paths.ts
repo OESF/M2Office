@@ -54,6 +54,8 @@ export function notificationPath(n: { kind: string; runId: string | null; body?:
     const m = /\]\((\/reception\/checkins\/[A-Za-z0-9_-]{1,80})\)/.exec(n.body ?? '');
     return m ? m[1]! : '/reception';
   }
+  // 経費の知らせ（第57.7節・第57.3.1節）は、本文に添えた画面（確かめる・アカウントの無い人・自分の経費）を開く
+  if (n.kind === 'expense') return /\]\((\/expenses(?:\/(?:review|people))?)\)/.exec(n.body ?? '')?.[1] ?? '/expenses';
   // 急ぎのメールの知らせ（第9.5.1.1節）。メールの画面を開く
   if (n.kind === 'mail') return '/mail';
   // 秘書のメモの知らせ（第10.17.3節）。メモのページを開く（済み・あとでを押せる）

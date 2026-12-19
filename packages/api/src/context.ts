@@ -25,6 +25,7 @@ import {
   PostgresDemoStore, demoSubdomain, isDemoTenantId, seedDemoCompany, BUILTIN_EXTENSIONS, type DemoStore,
   type FileStore, type TenantExtensions, type HelpArticle, type ManualMeta, type LlmProvider, type Logger, type Repository, type WorkspaceConnector, aiUsageMeterFromEnv, setEnqueueAiGuard, appPath,
   siteHandOff, userSites, outputSiteOf, siteChildFinished,
+  ExpenseService, PostgresExpenseStore, expensePeopleFrom,
   ReceptionService, PostgresReceptionStore, receptionCardOf, receptionAddressOf, receptionPlacesOf, ReceptionDevices, PostgresDeviceStore, ReceptionKiosk, JmaWeather, receptionMoment,
 } from '@m2office/core';
 import {
@@ -295,6 +296,8 @@ export interface AppDeps {
    * 代わりの人への知らせ・カレンダーの予定から作る候補・古い記録の片付けはワーカーが行う。
    */
   reception: ReceptionService;
+  /** 経費の精算（内蔵の拡張。仕様書 第57章）。経費・領収書・運賃の調べ・確かめと確定・会計への書き出し・アカウントの無い人のスマホの登録。 */
+  expenses: ExpenseService;
   /** 受付の端末（登録・鍵・生きている知らせ。第56.4節）と、端末からの受付（QR・番号・タッチの呼び出し・声の受付係の道具。第56.7節）。 */
   receptionKiosk: { devices: ReceptionDevices; kiosk: ReceptionKiosk };
   /** 会議室・社用車・備品の予約（内蔵の拡張。仕様書 第37章）。予約した人の Google カレンダーにも予定を入れる。 */
@@ -907,6 +910,12 @@ export function buildDeps(): AppDeps {
     placesOf: receptionPlacesOf(repo, reservationStore),
     originOf: async (tenantId) => tenantAppUrl((await repo.findTenantById(tenantId))?.subdomain ?? ''), logger: log,
   });
+  // 経費の精算（内蔵の拡張。仕様書 第57章）。人事の台帳からは名前と結び付けだけを引く（第57.10節）。見本の会社では Web の調べものを使わない
+  const expenses = new ExpenseService({
+    store: new PostgresExpenseStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
+    repo, files, people: expensePeopleFrom(hrService.deps.store, repo), llmFor: (tenantId) => ai.llmFor(tenantId), logger: log,
+    researchFor: async (tenantId) => (noOutside(tenantId) ? null : ai.researchFor(tenantId)),
+  });
   const receptionDevices = new ReceptionDevices({
     store: new PostgresDeviceStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'), repo, reception,
   });
@@ -1152,7 +1161,7 @@ export function buildDeps(): AppDeps {
   };
   const engine = new RunEngine({
     reportExport: reportExports,
-    repo, llm, registry, connector, files, logger: log, research, cards, notices, memos, extensionTables, extensionBuilder, mailEntrance, chatEntrance, formEntrance, callEntrance, extensionSettings, communityCatalog, counterparts, inventory, columns, inquiries, competitors, announcements, webReview, contracts, salesDocs, subsidies, decisions, members, printDesigns, library, reservations, siteUpdates, companyDesign, siteChat, reception: { service: reception },
+    repo, llm, registry, connector, files, logger: log, research, cards, notices, memos, extensionTables, extensionBuilder, mailEntrance, chatEntrance, formEntrance, callEntrance, extensionSettings, communityCatalog, counterparts, inventory, columns, inquiries, competitors, announcements, webReview, contracts, salesDocs, subsidies, decisions, members, printDesigns, library, reservations, siteUpdates, companyDesign, siteChat, reception: { service: reception }, expenses: { service: expenses },
     mail: { store: mailStore },
     deliveries: { service: deliveries }, slideDecks, slideThemes,
     taxTable: () => taxSide.taxRates(),
@@ -1468,6 +1477,7 @@ export function buildDeps(): AppDeps {
     reservations,
     reception,
     receptionKiosk,
+    expenses,
     subsidies,
     decisions,
     members,

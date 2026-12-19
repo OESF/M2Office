@@ -60,6 +60,7 @@ import { delegateContext, loadWorkingMemory, routeSituation, screenMention, type
 import { APPROVAL_STOP, APPROVAL_TALK_HOURS, correctedRequest, isApprovalCorrection, type ApprovalTalkDeps, type PendingTalkApproval } from './approval-talk.js';
 import { answeredSite, isRestSiteAgent, isSiteAgent, namedSite, siteAskText, siteKeyOfAgent, type SiteOption } from './site-choice.js';
 import { definitionReviewed, reviewEstimateMinutes } from '../engine/review.js';
+import { disabledBuiltinIds } from '../extensions/hub.js';
 
 /** 秘書がどの層で応答したか。計測と表示に使う（仕様書 第10.9.1節）。 */
 export type ResponseLayer = 'direct' | 'light' | 'full';
@@ -1289,6 +1290,7 @@ export class Secretary {
     const agents = this.deps.agentsFor ? await this.deps.agentsFor(tenantId, userId) : this.deps.agents;
     const ctx = {
       roles: user?.roles ?? [], disabledAgents: settings.agents.disabled, automation: settings.automation, agents,
+      withoutExtensions: disabledBuiltinIds(settings),
     };
     const hits = help.search(message, ctx, 3);
     // 区画の外として検索する。区画内の文書を使い方の答えに混ぜない。「社内の規程では」と示すため、社内規程だけを探す（第11.11.1節）

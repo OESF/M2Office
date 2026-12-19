@@ -195,3 +195,22 @@ iPhone で撮った名刺の写真を渡すと、読み取って Excel に追記
 | Envoy（海外の受付のサービス） | 事前の登録・カレンダーからの招待・メールで送る QR・メールやプッシュでの知らせ・入館証の印刷・来訪を断る人の一覧 | https://envoy.com/features/visitor-pre-registration |
 | AI の受付（アバター）の解説 | タブレットやサイネージに人物を出し、声で応対する受付の仕組みと使われる場所 | https://crystal-method.com/blog/ai-avatar-unmanned-reception/ |
 | Gemini API のエフェメラル トークン | 端末が Gemini Live に直につなぐための短い時間だけ効く鍵（Q-510 の案 B） | https://ai.google.dev/gemini-api/docs/live-api/ephemeral-tokens |
+
+### B.10 経費の精算と運賃の資料（第 0.723.0 版）
+
+第57章（経費の精算）を考えるときに、2026-12-19 に見た資料。価格と決まりは変わるので、実装の前に見直す。
+
+| 資料 | 見たこと | 所在 |
+|---|---|---|
+| Google Maps Platform の Q&A | Routes API の公共交通の経路は、日本の事業者を除く | https://developers.google.com/maps/faq |
+| Google Maps の URL | 鍵なしで、起点と終点を入れた乗換の画面を開ける | https://developers.google.com/maps/documentation/urls/get-started |
+| Google Maps Platform の価格 | 経路の計算（Essentials）は月 1 万回まで無料、その先は 1,000 回 5 ドル | https://developers.google.com/maps/billing-and-pricing/pricing |
+| 駅すぱあと API のプラン | 無料・買い切り・スタンダードの違い、90 日の評価版 | https://api-info.ekispert.com/plan/ |
+| NAVITIME API | 運賃・IC・定期の控除、契約の窓口ごとの価格 | https://api-sdk.navitime.co.jp/api/specs/description/about_navitime_api.html |
+| 国税庁 スキャナ保存の一問一答（令和 8 年 7 月） | 入力の期限・解像度・原本を捨てられる条件・残す年数 | https://www.nta.go.jp/law/joho-zeikaishaku/sonota/jirei/r0807scan/index.htm |
+| 国税庁 電子取引の一問一答（令和 8 年 7 月） | 電子で受け取った領収書の残し方、従業員の立替え | https://www.nta.go.jp/law/joho-zeikaishaku/sonota/jirei/r0807denshi/index.htm |
+| 国税庁 No.6496 | 帳簿だけで仕入税額控除が認められる取引（3 万円未満の公共交通・出張旅費など） | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shohi/6496.htm |
+| 国税庁 No.6498 | 適格請求書等保存方式（免税の事業者などからの仕入れの経過措置の割合） | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shohi/6498.htm |
+| 弥生会計のサポート | 弥生インポート形式の 25 項目・税区分・マイナスの額を取り込めないこと | https://support.yayoi-kk.co.jp/subcontents.html?page_id=18545 |
+| マネーフォワード クラウド会計のサポート | 仕訳帳のインポートの 27 列 | https://biz.moneyforward.com/support/account/guide/import-books/ib01.html |
+| 国税庁 No.2508 | 出張などの旅費のうち、通常必要なものは給与として課税されない | https://www.nta.go.jp/taxes/shiraberu/taxanswer/gensen/2508.htm |

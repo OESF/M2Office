@@ -267,6 +267,15 @@ const ACTION_LABELS: Record<string, string> = {
   // 契約の管理（仕様書 第38章。相手の名前と契約の中身は記録に残さない）
   // AI の受付（仕様書 第56章。来訪者の名前は記録に残さない）
   'reception.settings': '受付の代わりの人・案内・記録を残す日数を変えた',
+  // 経費の精算（仕様書 第57章。支払先と額は記録に残さない）
+  'expenses.confirm': '経費を確定した',
+  'expenses.unconfirm': '経費の確定を取り消した',
+  'expenses.return': '経費を差し戻した',
+  'expenses.paid': '経費を精算済みにした',
+  'expenses.export': '経費を書き出した',
+  'expenses.settings': '経費の精算の設定を変えた',
+  'expenses.allow_phone': 'アカウントの無い人の経費の入力を許した',
+  'expenses.revoke_phone': 'アカウントの無い人の経費の入力を取り消した',
   'library.import': '資料を入れた',
   'library.update': '資料の題名などを直した',
   'library.reread': '資料を読み直した',

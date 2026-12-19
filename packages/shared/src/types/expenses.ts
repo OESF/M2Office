@@ -1,0 +1,229 @@
+/**
+ * @file 経費の精算（内蔵の拡張。仕様書 第57章）の型と決まり。
+ *
+ * 従業員が立て替えたお金を 1 件ずつ持つ。立て替えた人は、アカウントを持つ人（`user`）か、人事の台帳にいる人（`employee`）。
+ * 人が決めるのは、経費の担当の確定だけである（第57.2節）。振込と会計への直接の書き込みは行わない。
+ */
+
+/** 経費の精算の拡張機能の ID。 */
+export const EXPENSES_EXTENSION_ID = 'expenses';
+
+/** 費目の性質。`transport` は区間の欄を、`meal` は相手と人数の欄を出す。 */
+export type ExpenseCategoryKind = 'transport' | 'lodging' | 'meal' | 'goods' | 'other';
+
+/** 費目（会社が変えられる。第57.5節・第57.8.1節）。 */
+export interface ExpenseCategory {
+  id: string;
+  label: string;
+  /** 会計に渡すときの借方の勘定科目 */
+  account: string;
+  kind: ExpenseCategoryKind;
+}
+
+/** 既定の費目。 */
+export const DEFAULT_EXPENSE_CATEGORIES: ExpenseCategory[] = [
+  { id: 'transport', label: '交通費', account: '旅費交通費', kind: 'transport' },
+  { id: 'lodging', label: '宿泊', account: '旅費交通費', kind: 'lodging' },
+  { id: 'meeting', label: '会議・飲食', account: '会議費', kind: 'meal' },
+  { id: 'entertainment', label: '接待', account: '交際費', kind: 'meal' },
+  { id: 'supplies', label: '消耗品', account: '消耗品費', kind: 'goods' },
+  { id: 'communication', label: '通信・送料', account: '通信費', kind: 'other' },
+  { id: 'other', label: 'その他', account: '雑費', kind: 'other' },
+];
+
+/** 経費の精算の会社の設定。既定は切り。 */
+export interface ExpensesSettings {
+  enabled: boolean;
+  /** 経費の担当（確かめて確定する人）。空なら会社の管理者（Q-530） */
+  officerUserIds: string[];
+  categories: ExpenseCategory[];
+  /** 会計に渡すときの貸方の勘定科目 */
+  creditAccount: string;
+  /** 1 万円未満の少額特例を使う会社か（帳簿だけで仕入税額控除ができる。第57.8.1節） */
+  smallAmountRule: boolean;
+  /** 車の 1 km あたりの額（円）。0 なら距離から計算しない */
+  carRate: number;
+}
+
+/** 経費の精算の会社の設定の既定。 */
+export const DEFAULT_EXPENSES_SETTINGS: ExpensesSettings = {
+  enabled: false, officerUserIds: [], categories: DEFAULT_EXPENSE_CATEGORIES, creditAccount: '未払金', smallAmountRule: false, carRate: 0,
+};
+
+/** 経費の決まり。 */
+export const EXPENSE_LIMITS = {
+  amountMax: 10_000_000,
+  payeeChars: 80,
+  noteChars: 200,
+  placeChars: 40,
+  attendeesChars: 100,
+  reasonChars: 200,
+  categoryMax: 20,
+  accountChars: 24,
+  /** 領収書 1 枚の大きさ（バイト） */
+  receiptBytes: 10 * 1024 * 1024,
+  /** 画面が送る領収書の長い辺（画素）。A4 を 200 dpi で読める大きさより大きい（第57.9節） */
+  receiptLongSide: 4096,
+  /** 登録の QR が使える日数 */
+  inviteDays: 7,
+  /** 使わなければスマホの登録が切れる日数 */
+  phoneIdleDays: 90,
+  /** 退職日から入れられる日数（Q-534） */
+  afterLeavingDays: 30,
+  /** アカウントの無い人が 1 日に入れられる件数 */
+  perPersonDaily: 50,
+  /** アカウントの無い人の読み取りと運賃の調べ（1 時間に） */
+  phoneAiPerHour: 60,
+  /** この日数より前の経費に「日付が古い」の印を付ける */
+  oldDays: 93,
+  /** 確定したものを残す年数・出していない下書きを残す日数（第57.9節） */
+  keepYears: 10,
+  draftKeepDays: 365,
+  /** 一度に書き出せる件数・領収書のまとめに入れられる大きさ（バイト） */
+  exportMax: 5000,
+  zipBytes: 300 * 1024 * 1024,
+} as const;
+
+/** 経費の状態。`withdrawn` は、一度出したものの取り下げ。 */
+export type ExpenseStatus = 'draft' | 'submitted' | 'returned' | 'confirmed' | 'paid' | 'withdrawn';
+
+/** 状態の名前。 */
+export const EXPENSE_STATUS_LABELS: Record<ExpenseStatus, string> = {
+  draft: '下書き', submitted: '確認待ち', returned: '差し戻し', confirmed: '確定', paid: '精算済み', withdrawn: '取り下げ',
+};
+
+/** 額の出どころ（第57.6.1節）。 */
+export type ExpenseFareSource = 'provider' | 'history' | 'ai' | 'manual' | 'receipt' | 'distance';
+
+/** 出どころの名前。 */
+export const EXPENSE_FARE_SOURCE_LABELS: Record<ExpenseFareSource, string> = {
+  provider: '運賃のサービス', history: '前と同じ', ai: '目安（AI の調べ）', manual: '本人の入力', receipt: '領収書', distance: '距離から計算',
+};
+
+/** 交通費の区間。 */
+export interface ExpenseRoute {
+  from: string;
+  to: string;
+  via: string;
+  roundTrip: boolean;
+  mode: 'transit' | 'car';
+  /** 片道の運賃（円）。分からなければ `null` */
+  oneWay: number | null;
+  /** 車の距離（km。片道） */
+  distanceKm: number | null;
+}
+
+/** 税率ごとの額（税込）。 */
+export interface ExpenseTaxLine {
+  rate: 10 | 8 | 0;
+  amount: number;
+}
+
+/** 点検の印（決まったプログラムが付ける。第57.5節・第57.6.4節）。 */
+export type ExpenseFlagKind = 'same-receipt' | 'duplicate' | 'same-route' | 'no-receipt' | 'amount-differs' | 'estimate' | 'old' | 'negative';
+
+/** 印の名前。 */
+export const EXPENSE_FLAG_LABELS: Record<ExpenseFlagKind, string> = {
+  'same-receipt': '同じ領収書の申請があります', duplicate: '日付・支払先・額が同じ申請があります', 'same-route': '同じ日に同じ区間の申請があります',
+  'no-receipt': '領収書がありません', 'amount-differs': '額が領収書の読み取りと違います', estimate: '運賃は目安です', old: '日付が 3 か月より前です', negative: 'マイナスの額です',
+};
+
+/** 立て替えた人。 */
+export interface ExpensePerson {
+  kind: 'user' | 'employee';
+  id: string;
+  name: string;
+}
+
+/** 経費 1 件。 */
+export interface ExpenseItem {
+  id: string;
+  person: ExpensePerson;
+  /** 入れた人（本人か、代わりに入れた社員）。`self` は本人のスマホ */
+  enteredBy: { kind: 'user' | 'self'; id: string; name: string };
+  date: string | null;
+  categoryId: string;
+  amount: number | null;
+  payee: string;
+  note: string;
+  /** 相手と人数（飲食・接待） */
+  attendees: string;
+  /** 適格請求書発行事業者の登録番号（`T` と 13 桁）。無ければ空 */
+  invoiceNumber: string;
+  taxLines: ExpenseTaxLine[];
+  route: ExpenseRoute | null;
+  amountSource: ExpenseFareSource;
+  /** 出どころの補い（前に使った日・出典の URL など） */
+  sourceNote: string;
+  status: ExpenseStatus;
+  returnReason: string;
+  flags: ExpenseFlagKind[];
+  receipt: ExpenseReceipt | null;
+  submittedAt: string | null;
+  confirmedAt: string | null;
+  confirmedBy: string | null;
+  paidAt: string | null;
+  /** 会計の形で書き出した日時 */
+  exportedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** 領収書の画像（第57.9節）。 */
+export interface ExpenseReceipt {
+  id: string;
+  kind: 'png' | 'jpeg' | 'webp' | 'pdf';
+  bytes: number;
+  sha256: string;
+  /** 読み取れた額。読めなければ `null` */
+  readAmount: number | null;
+  uploadedAt: string;
+}
+
+/** アカウントの無い人と、スマホの登録の様子。 */
+export interface ExpenseOutsidePerson {
+  employeeId: string;
+  name: string;
+  /** 同じ名前の人を見分ける社員番号（同じ名前が無ければ空） */
+  code: string;
+  phone: 'none' | 'invited' | 'registered';
+  registeredAt: string | null;
+  lastUsedAt: string | null;
+}
+
+/** 運賃を調べた結果（画面に返す形）。 */
+export interface ExpenseFareResult {
+  /** 見つかった額。無ければ `null`（本人が入れる） */
+  oneWay: number | null;
+  source: ExpenseFareSource;
+  note: string;
+  /** Google マップで同じ区間を開くリンク */
+  mapUrl: string;
+  /** うまくいかなかったことの知らせ */
+  message: string;
+}
+
+/** 会計への書き出しの形（第57.8.1節）。 */
+export type ExpenseExportFormat = 'yayoi' | 'moneyforward' | 'csv' | 'xlsx' | 'zip' | 'totals';
+
+/** 書き出しの形の名前。 */
+export const EXPENSE_EXPORT_LABELS: Record<ExpenseExportFormat, string> = {
+  yayoi: '弥生会計の形（freee会計でも取り込めます）', moneyforward: 'マネーフォワード クラウド会計の形', csv: '汎用の一覧（CSV）', xlsx: '汎用の一覧（Excel）',
+  zip: '一覧と領収書のまとめ（ZIP）', totals: '人ごとの合計（Excel）',
+};
+
+/**
+ * Google マップの乗換（車なら道順）の画面を、起点と終点を入れて開くリンク（鍵は要らない。第57.6.2節）。
+ *
+ * @example expenseMapUrl({ from: '新宿駅', to: '横浜駅', mode: 'transit' })
+ */
+export function expenseMapUrl(r: { from: string; to: string; mode: 'transit' | 'car' }): string {
+  const q = new URLSearchParams({ api: '1', origin: r.from, destination: r.to, travelmode: r.mode === 'car' ? 'driving' : 'transit' });
+  return `https://www.google.com/maps/dir/?${q}`;
+}
+
+/** 区間から額を出す（片道の運賃か、距離と 1 km あたりの額）。出せなければ `null`。 */
+export function expenseRouteAmount(r: ExpenseRoute, carRate: number): number | null {
+  const oneWay = r.mode === 'car' ? (r.distanceKm !== null && carRate > 0 ? r.distanceKm * carRate : null) : r.oneWay;
+  return oneWay === null ? null : Math.round(oneWay * (r.roundTrip ? 2 : 1));
+}

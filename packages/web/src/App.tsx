@@ -11,7 +11,7 @@ import { KnowledgeQa } from './knowledge-qa.js';
 import { SalesDocs } from './SalesDocs.js';
 import { QUOTE_AGENT_ID, QuoteList } from './quotes.js';
 import { DOCUMENT_AGENT_ID, SHEET_AGENT_ID, SLIDES_AGENT_ID, SlideDeckList } from './slide-decks.js';
-import { LIBRARY_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, CARDS_EXTENSION_ID, HR_EXTENSION_ID, INVENTORY_EXTENSION_ID, SIGNAGE_EXTENSION_ID, WEB_COLUMNS_EXTENSION_ID, INQUIRIES_EXTENSION_ID, COMPETITORS_EXTENSION_ID, ANNOUNCEMENTS_EXTENSION_ID, CONTRACTS_EXTENSION_ID, SALES_DOCS_EXTENSION_ID, RESERVATIONS_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, DECISIONS_EXTENSION_ID, MEMBERS_EXTENSION_ID, PRINT_DESIGNS_EXTENSION_ID, WEB_REVIEW_EXTENSION_ID, RECEPTION_EXTENSION_ID, SECRETARY_FILES_MAX, SECRETARY_MESSAGE_MAX, MAIL_MENU_ID, isCrewIcon, readingSideOf, showsCaptions, type Notification, type UserSettings } from '@m2office/shared';
+import { LIBRARY_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, CARDS_EXTENSION_ID, HR_EXTENSION_ID, INVENTORY_EXTENSION_ID, SIGNAGE_EXTENSION_ID, WEB_COLUMNS_EXTENSION_ID, INQUIRIES_EXTENSION_ID, COMPETITORS_EXTENSION_ID, ANNOUNCEMENTS_EXTENSION_ID, CONTRACTS_EXTENSION_ID, SALES_DOCS_EXTENSION_ID, RESERVATIONS_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, DECISIONS_EXTENSION_ID, MEMBERS_EXTENSION_ID, PRINT_DESIGNS_EXTENSION_ID, WEB_REVIEW_EXTENSION_ID, RECEPTION_EXTENSION_ID, EXPENSES_EXTENSION_ID, SECRETARY_FILES_MAX, SECRETARY_MESSAGE_MAX, MAIL_MENU_ID, isCrewIcon, readingSideOf, showsCaptions, type Notification, type UserSettings } from '@m2office/shared';
 import {
   addCategory, assignCategory, checkCategoryName, groupMenu, removeCategory, swapCategories, togglePinned, type MenuSection,
 } from './menu.js';
@@ -48,6 +48,7 @@ import { Announcements } from './Announcements.js';
 import { CONTRACT_REVIEW_AGENT_ID, ContractFromReview, Contracts } from './Contracts.js';
 import { Reservations } from './Reservations.js';
 import { Reception, ReceptionReply } from './Reception.js';
+import { Expenses } from './Expenses.js';
 import { Subsidies } from './Subsidies.js';
 import { SiteUpdates } from './SiteUpdates.js';
 import { Decisions } from './Decisions.js';
@@ -145,6 +146,7 @@ type View =
   | { kind: 'reservations' }
   | { kind: 'subsidies' }
   | { kind: 'reception'; tab: 'records' | 'settings' | null; checkinId: string | null }
+  | { kind: 'expenses'; tab: 'review' | 'people' | 'export' | 'settings' | null }
   | { kind: 'siteUpdates' }
   | { kind: 'decisions'; decisionId: string | null }
   | { kind: 'members'; memberId: string | null }
@@ -177,6 +179,7 @@ function viewPath(v: View): string {
     case 'printDesigns': return routePath({ kind: 'printDesigns', designId: v.designId });
     case 'webReview': return routePath({ kind: 'webReview', month: v.month });
     case 'decisions': return routePath({ kind: 'decisions', decisionId: v.decisionId });
+    case 'expenses': return routePath({ kind: 'expenses', tab: v.tab });
     case 'reception': return routePath({ kind: 'reception', tab: v.tab, checkinId: v.checkinId });
     case 'help': return routePath({ kind: 'help', articleId: v.articleId });
     case 'extApp': return routePath({ kind: 'extApp', extensionId: v.extensionId, table: v.table, recordId: v.recordId });
@@ -210,6 +213,7 @@ function viewOf(r: Route): View | null {
     case 'printDesigns': return { kind: 'printDesigns', designId: r.designId };
     case 'webReview': return { kind: 'webReview', month: r.month };
     case 'decisions': return { kind: 'decisions', decisionId: r.decisionId };
+    case 'expenses': return { kind: 'expenses', tab: r.tab };
     case 'reception': return { kind: 'reception', tab: r.tab, checkinId: r.checkinId };
     case 'help': return { kind: 'help', articleId: r.articleId };
     case 'extApp': return { kind: 'extApp', extensionId: r.extensionId, table: r.table, recordId: r.recordId };
@@ -404,6 +408,8 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
   const reservationChangeKey = result?.id ?? '';
   // 秘書が受付の予定を扱ったら、受付の画面を読み直す（秘書が答えるたびと、受付の業務が終わるたび）
   const receptionChangeKey = `${result?.id ?? ''}|${history.filter((h) => h.job?.agentId?.startsWith('reception:') && ['completed', 'failed'].includes(h.run.status)).map((h) => h.run.id).join(',')}`;
+  // 秘書が経費を入れた・出したら、経費の画面を読み直す
+  const expenseChangeKey = `${result?.id ?? ''}|${history.filter((h) => h.job?.agentId?.startsWith('expenses:') && ['completed', 'failed'].includes(h.run.status)).map((h) => h.run.id).join(',')}`;
   // 秘書が補助金・助成金を調べ終えた・状態を変えたら、補助金・助成金の画面を読み直す
   const decisionChangeKey = history.filter((h) => h.job?.agentId === 'decisions:consult' && ['completed', 'failed'].includes(h.run.status)).map((h) => `${h.run.id}:${h.run.status}`).join(',');
   const siteUpdateChangeKey = history.filter((h) => h.job?.agentId?.startsWith('site-updates:') && ['completed', 'failed', 'awaiting_approval'].includes(h.run.status)).map((h) => `${h.run.id}:${h.run.status}`).join(',');
@@ -529,6 +535,8 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
     ...(me.reservations ? [{ id: RESERVATIONS_EXTENSION_ID, name: '予約', description: '会議室・社用車・備品を予約する', icon: 'calendar' as IconName, agent: null }] : []),
     // AI の受付（仕様書 第56章）。会社で入れていて利用範囲の人にだけ出す
     ...(me.reception ? [{ id: RECEPTION_EXTENSION_ID, name: '受付', description: '来訪者を AI が迎え、担当者にすぐ知らせる。来訪の予定と記録', icon: 'users' as IconName, agent: null }] : []),
+    // 経費の精算（仕様書 第57章）。会社で入れていて利用範囲の人にだけ出す
+    ...(me.expenses ? [{ id: EXPENSES_EXTENSION_ID, name: '経費の精算', description: '立替えを領収書の写真や駅の名前から入れ、確かめて、会計のシステムに渡す', icon: 'sheet' as IconName, agent: null }] : []),
     // 補助金・助成金の案内（仕様書 第39章）。会社で入れていて利用範囲の人にだけ出す
     // 会員とポイント（仕様書 第40章）。会社で入れていて利用範囲の人にだけ出す
     ...(me.members ? [{ id: MEMBERS_EXTENSION_ID, name: '会員', description: 'お客様を会員にし、来店と購入でポイントを貯めて特典と交換する', icon: 'users' as IconName, agent: null }] : []),
@@ -577,6 +585,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
                   : m.id === SALES_DOCS_EXTENSION_ID ? setView({ kind: 'sales', itemId: null })
                   : m.id === RESERVATIONS_EXTENSION_ID ? setView({ kind: 'reservations' })
                   : m.id === RECEPTION_EXTENSION_ID ? setView({ kind: 'reception', tab: null, checkinId: null })
+                  : m.id === EXPENSES_EXTENSION_ID ? setView({ kind: 'expenses', tab: null })
                   : m.id === SUBSIDIES_EXTENSION_ID ? setView({ kind: 'subsidies' })
                   : m.id === SITE_UPDATES_EXTENSION_ID ? setView({ kind: 'siteUpdates' })
                   : m.id === DECISIONS_EXTENSION_ID ? setView({ kind: 'decisions', decisionId: null })
@@ -589,7 +598,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
     : m.id === MAIL_MENU_ID ? view.kind === 'mail'
     : m.id === INVENTORY_EXTENSION_ID ? view.kind === 'inventory' : m.id === HR_EXTENSION_ID ? view.kind === 'hr'
       : m.id === SIGNAGE_EXTENSION_ID ? view.kind === 'signage' : m.id === WEB_COLUMNS_EXTENSION_ID ? view.kind === 'columns'
-        : m.id === INQUIRIES_EXTENSION_ID ? view.kind === 'inquiries' : m.id === COMPETITORS_EXTENSION_ID ? view.kind === 'competitors' : m.id === ANNOUNCEMENTS_EXTENSION_ID ? view.kind === 'announcements' : m.id === CONTRACTS_EXTENSION_ID ? view.kind === 'contracts' : m.id === SALES_DOCS_EXTENSION_ID ? view.kind === 'sales' : m.id === RESERVATIONS_EXTENSION_ID ? view.kind === 'reservations' : m.id === RECEPTION_EXTENSION_ID ? view.kind === 'reception' : m.id === SUBSIDIES_EXTENSION_ID ? view.kind === 'subsidies' : m.id === SITE_UPDATES_EXTENSION_ID ? view.kind === 'siteUpdates' : m.id === DECISIONS_EXTENSION_ID ? view.kind === 'decisions' : m.id === MEMBERS_EXTENSION_ID ? view.kind === 'members' : m.id === PRINT_DESIGNS_EXTENSION_ID ? view.kind === 'printDesigns' : m.id === LIBRARY_EXTENSION_ID ? view.kind === 'library' : m.id === WEB_REVIEW_EXTENSION_ID ? view.kind === 'webReview' : view.kind === 'cards');
+        : m.id === INQUIRIES_EXTENSION_ID ? view.kind === 'inquiries' : m.id === COMPETITORS_EXTENSION_ID ? view.kind === 'competitors' : m.id === ANNOUNCEMENTS_EXTENSION_ID ? view.kind === 'announcements' : m.id === CONTRACTS_EXTENSION_ID ? view.kind === 'contracts' : m.id === SALES_DOCS_EXTENSION_ID ? view.kind === 'sales' : m.id === RESERVATIONS_EXTENSION_ID ? view.kind === 'reservations' : m.id === RECEPTION_EXTENSION_ID ? view.kind === 'reception' : m.id === EXPENSES_EXTENSION_ID ? view.kind === 'expenses' : m.id === SUBSIDIES_EXTENSION_ID ? view.kind === 'subsidies' : m.id === SITE_UPDATES_EXTENSION_ID ? view.kind === 'siteUpdates' : m.id === DECISIONS_EXTENSION_ID ? view.kind === 'decisions' : m.id === MEMBERS_EXTENSION_ID ? view.kind === 'members' : m.id === PRINT_DESIGNS_EXTENSION_ID ? view.kind === 'printDesigns' : m.id === LIBRARY_EXTENSION_ID ? view.kind === 'library' : m.id === WEB_REVIEW_EXTENSION_ID ? view.kind === 'webReview' : view.kind === 'cards');
   // ピン止めとカテゴリーは個人設定（メニュー）に保存し、端末をまたいで同じにする。保存に失敗したら読み直す
   const saveMenu = (saved: UserSettings['menu']) => {
     setMenu(saved);
@@ -1016,6 +1025,12 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
                 onOpenCheckin={(checkinId) => setView({ kind: 'reception', tab: null, checkinId })} />
             </>
           ))}
+          {view.kind === 'expenses' && (
+            <>
+              <ViewTitle>経費の精算 <HelpTip article="start-expenses">領収書を撮るか、駅の名前を入れると下書きになります。「まとめて出す」を押すと、経費の担当が確かめます。秘書に「昨日の新宿から横浜の往復を経費に入れて」とも頼めます。</HelpTip></ViewTitle>
+              <Expenses tab={view.tab} changeKey={expenseChangeKey} onTab={(tab) => setView({ kind: 'expenses', tab })} />
+            </>
+          )}
           {view.kind === 'reservations' && (
             <>
               <ViewTitle>予約 <HelpTip article="start-reservations">会議室・社用車・備品を予約します。同じものの同じ時間は取れません。秘書に「明日 10 時から 1 時間、会議室を取って」と頼めます。</HelpTip></ViewTitle>
@@ -1302,6 +1317,7 @@ const VIEW_LABELS: Record<string, string> = {
   sales: '受注と販売の書類',
   reservations: '予約',
   reception: '受付',
+  expenses: '経費の精算',
   subsidies: '補助金・助成金',
   siteUpdates: 'サイトの更新',
   decisions: '意思決定支援',
