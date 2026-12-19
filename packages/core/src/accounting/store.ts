@@ -7,7 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
-import type { BkAccount, BkAdvice, BkBankAccount, BkBankRow, BkCsvLayout, BkEntry, BkLine, BkNote, BkPeriod, BkRule, BkSource, BkTax, BkVoucher } from '@m2office/shared';
+import type { BkAccount, BkAdvice, BkAsset, BkBankAccount, BkClosingAnswers, BkBankRow, BkCsvLayout, BkEntry, BkLine, BkNote, BkPeriod, BkRule, BkSource, BkTax, BkVoucher } from '@m2office/shared';
 import { createPool } from '../repository/pool.js';
 import { isBalanced, totalsOf, type MonthTotal } from './calc.js';
 import type { Draft, OpenItem } from './posting.js';
@@ -125,6 +125,14 @@ export interface AccountingStore {
   setState(tenantId: string, patch: Partial<BkState>): Promise<void>;
   /** その知らせを、まだなら自分が送ると決める（何度呼んでも、true は 1 回だけ）。 */
   claimReminder(tenantId: string, key: string): Promise<boolean>;
+
+  /** 固定資産の台帳（買った日の順）。 */
+  listAssets(tenantId: string): Promise<BkAsset[]>;
+  saveAsset(tenantId: string, a: BkAsset, by: string): Promise<void>;
+  deleteAsset(tenantId: string, id: string): Promise<boolean>;
+  /** 年度（終わりの月）の、決算の答え。まだ無ければ `null`。 */
+  getClosing(tenantId: string, yearTo: string): Promise<Partial<BkClosingAnswers> | null>;
+  saveClosing(tenantId: string, yearTo: string, answers: BkClosingAnswers, by: string): Promise<void>;
 }
 
 const iso = (d: Date | string | null): string | null => (d === null || d === undefined ? null : new Date(d).toISOString());
@@ -489,7 +497,43 @@ export class PostgresAccountingStore implements AccountingStore {
   async claimReminder(tenantId: string, key: string): Promise<boolean> {
     return (await this.q(tenantId, `insert into bk_state (tenant_id, reminded) values ($1, $2) on conflict (tenant_id) do update set reminded = $2 where bk_state.reminded < $2 returning tenant_id`, [tenantId, key])).length > 0;
   }
+
+  async listAssets(tenantId: string): Promise<BkAsset[]> {
+    return (await this.q<AssetRow>(tenantId, `select *, to_char(acquired_on, 'YYYY-MM-DD') as acquired, to_char(service_on, 'YYYY-MM-DD') as service, cost::float8 as cost_yen, opening_book::float8 as opening_yen
+      from bk_assets where tenant_id = $1 order by acquired_on, created_at, id`, [tenantId])).map(toAsset);
+  }
+
+  async saveAsset(tenantId: string, a: BkAsset, by: string): Promise<void> {
+    await this.q(tenantId, `insert into bk_assets (tenant_id, id, name, kind, account_id, entry_id, booked_account_id, acquired_on, service_on, cost, method, legal_years, life_years, life_code, used_months, opening_month, opening_book, manual, disposal, note, created_by, created_at, updated_at)
+      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+      on conflict (tenant_id, id) do update set name = $3, kind = $4, account_id = $5, entry_id = $6, booked_account_id = $7, acquired_on = $8, service_on = $9, cost = $10, method = $11, legal_years = $12, life_years = $13,
+        life_code = $14, used_months = $15, opening_month = $16, opening_book = $17, manual = $18, disposal = $19, note = $20, updated_at = $23`,
+    [tenantId, a.id, a.name, a.kind, a.accountId, a.entryId, a.bookedAccountId, a.acquiredOn, a.serviceOn, a.cost, a.method, a.legalYears, a.lifeYears, a.lifeCode, a.usedMonths, a.openingMonth, a.openingBook, JSON.stringify(a.manual),
+      a.disposal ? JSON.stringify(a.disposal) : null, a.note, by, a.createdAt, a.updatedAt]);
+  }
+
+  async deleteAsset(tenantId: string, id: string): Promise<boolean> {
+    return (await this.q(tenantId, 'delete from bk_assets where tenant_id = $1 and id = $2 returning id', [tenantId, id])).length > 0;
+  }
+
+  async getClosing(tenantId: string, yearTo: string): Promise<Partial<BkClosingAnswers> | null> {
+    return (await this.q<{ answers: Partial<BkClosingAnswers> }>(tenantId, 'select answers from bk_closings where tenant_id = $1 and year_to = $2', [tenantId, yearTo]))[0]?.answers ?? null;
+  }
+
+  async saveClosing(tenantId: string, yearTo: string, answers: BkClosingAnswers, by: string): Promise<void> {
+    await this.q(tenantId, `insert into bk_closings (tenant_id, year_to, answers, updated_by) values ($1, $2, $3, $4)
+      on conflict (tenant_id, year_to) do update set answers = $3, updated_by = $4, updated_at = now()`, [tenantId, yearTo, JSON.stringify(answers), by]);
+  }
 }
+
+interface AssetRow {
+  id: string; name: string; kind: BkAsset['kind']; account_id: string; entry_id: string | null; booked_account_id: string | null; acquired: string; service: string; cost_yen: number; method: BkAsset['method']; legal_years: number | null;
+  life_years: number | null; life_code: string; used_months: number | null; opening_month: string | null; opening_yen: number | null; manual: Record<string, number>; disposal: BkAsset['disposal']; note: string; created_at: Date; updated_at: Date;
+}
+const toAsset = (r: AssetRow): BkAsset => ({
+  id: r.id, name: r.name, kind: r.kind, accountId: r.account_id, entryId: r.entry_id, bookedAccountId: r.booked_account_id, acquiredOn: r.acquired, serviceOn: r.service, cost: r.cost_yen, method: r.method, legalYears: r.legal_years,
+  lifeYears: r.life_years, lifeCode: r.life_code, usedMonths: r.used_months, openingMonth: r.opening_month, openingBook: r.opening_yen, manual: r.manual ?? {}, disposal: r.disposal, note: r.note, createdAt: iso(r.created_at)!, updatedAt: iso(r.updated_at)!,
+});
 
 /** データベースの断り（移行 249 の引き金）を、使う人に見せられる言葉にする。 */
 function refusal(err: unknown): unknown {
@@ -503,6 +547,7 @@ function refusal(err: unknown): unknown {
 interface MemoryBooks {
   accounts: BkAccount[]; entries: BkEntry[]; banks: BkBankAccount[]; files: BkBankFile[]; rows: (BkBankRow & { key: string })[]; vouchers: BkVoucher[]; rules: BkRule[]; periods: BkPeriod[];
   events: BkEvent[]; advice: Map<string, BkAdvice>; notes: BkNote[]; state: BkState; lastNo: number;
+  assets: BkAsset[]; closings: Map<string, BkClosingAnswers>;
 }
 
 /** テスト用の帳簿の置き場（メモリ）。締めた月を守る決まりも、データベースの引き金と同じに働く。 */
@@ -512,7 +557,7 @@ export class MemoryAccountingStore implements AccountingStore {
   private of(t: string): MemoryBooks {
     const b = this.all.get(t) ?? {
       accounts: [], entries: [], banks: [], files: [], rows: [], vouchers: [], rules: [], periods: [], events: [], advice: new Map(), notes: [],
-      state: { syncedAt: null, syncError: '', archivedAt: null, reminded: '' }, lastNo: 0,
+      state: { syncedAt: null, syncError: '', archivedAt: null, reminded: '' }, lastNo: 0, assets: [], closings: new Map(),
     };
     this.all.set(t, b);
     return b;
@@ -641,4 +686,10 @@ export class MemoryAccountingStore implements AccountingStore {
   async getState(t: string) { return { ...this.of(t).state }; }
   async setState(t: string, p: Partial<BkState>) { Object.assign(this.of(t).state, p); }
   async claimReminder(t: string, key: string) { const s = this.of(t).state; if (s.reminded >= key) return false; s.reminded = key; return true; }
+
+  async listAssets(t: string) { return structuredClone(this.of(t).assets).sort((a, b) => a.acquiredOn.localeCompare(b.acquiredOn) || a.createdAt.localeCompare(b.createdAt)); }
+  async saveAsset(t: string, a: BkAsset) { const b = this.of(t); b.assets = [...b.assets.filter((x) => x.id !== a.id), structuredClone(a)]; }
+  async deleteAsset(t: string, id: string) { const b = this.of(t); const n = b.assets.length; b.assets = b.assets.filter((x) => x.id !== id); return b.assets.length < n; }
+  async getClosing(t: string, yearTo: string) { return structuredClone(this.of(t).closings.get(yearTo) ?? null); }
+  async saveClosing(t: string, yearTo: string, a: BkClosingAnswers) { this.of(t).closings.set(yearTo, structuredClone(a)); }
 }

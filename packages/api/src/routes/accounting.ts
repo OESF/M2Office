@@ -1,8 +1,8 @@
 /**
- * @file 会計（内蔵の拡張）の API（仕様書 第58章）。口座と明細・受け取った書類・仕訳・点検と月の締め・帳簿・経営の相談・帳簿の書き出し・設定。
+ * @file 会計（内蔵の拡張）の API（仕様書 第58章）。口座と明細・受け取った書類・仕訳・点検と月の締め・決算・帳簿・経営の相談・帳簿の書き出し・設定。
  *
  * - 見られるのは経理の担当と、担当が許した人だけ。だれが何をできるかは、処理（AccountingService）が口ごとに確かめる（第58.13節）
- * - **月の締め・開け直し・年度を閉じるのは、この画面の口からだけ**行える。秘書と業務のツールは持たない（第58.8節）
+ * - **月の締め・開け直し・年度を閉じるのは、この画面の口からだけ**行える。秘書と業務のツールは持たない（第58.8節）。決算の仕訳も同じ（第58.18節）
  * - 銀行のログインの情報を受け取る口は持たない（第58.5節）
  */
 
@@ -126,6 +126,21 @@ export function accountingRoute(deps: AppDeps) {
   app.post('/close', async (c) => send(c, await service.close(who(c), String((await body(c))['month'] ?? ''))));
   app.post('/reopen', async (c) => { const b = await body(c); return send(c, await service.reopen(who(c), String(b['month'] ?? ''), b['reason'])); });
   app.post('/lock', async (c) => { const b = await body(c); return send(c, await service.lockYear(who(c), String(b['month'] ?? ''), b['matched'] === true)); });
+
+  // ---- 決算（第58.18節） ----------------------------------------------------------------------------
+
+  app.get('/closing', async (c) => send(c, await service.closing.view(who(c), c.req.query('year'))));
+  /** 会社の答えを残す（本文 `{ year, answers }`）。仕訳は入れない。 */
+  app.put('/closing', async (c) => { const b = await body(c); return send(c, await service.closing.answer(who(c), b['year'], b['answers'])); });
+  /** 項目を進める（本文 `{ year, kind, action }`。`post` は決算の仕訳を入れる）。 */
+  app.post('/closing', async (c) => { const b = await body(c); return send(c, await service.closing.act(who(c), b['year'], b['kind'], b['action'])); });
+  /** 固定資産の台帳に入れる・直す。 */
+  app.put('/assets', async (c) => send(c, await service.closing.saveAsset(who(c), await body(c))));
+  app.delete('/assets/:id', async (c) => send(c, ID.test(c.req.param('id')) ? await service.closing.removeAsset(who(c), c.req.param('id')) : { error: '資産が見つかりません' }));
+  /** 選べる処理と、その年度に費用になる額（本文 `{ year, asset }`）。 */
+  app.post('/assets/options', async (c) => { const b = await body(c); return send(c, await service.closing.preview(who(c), b['year'], b['asset'])); });
+  /** 資産の種類を AI に選ばせる（本文 `{ entryId, text }`）。 */
+  app.post('/assets/kind', async (c) => send(c, await service.closing.guess(who(c), await body(c))));
 
   // ---- 帳簿 ----------------------------------------------------------------------------------------
 

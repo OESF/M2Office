@@ -8,7 +8,7 @@
  */
 
 import type { CompanyDesignView, MailOverview, MailThreadDetail, SiteEditView, SlideDesign,
-  BkAccount, BkAdvice, BkBankAccount, BkBankRow, BkCheck, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkSlipDraft, BkStatements, BkSection, BkTrial, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings,
+  BkAccount, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkSlipDraft, BkStatements, BkSection, BkTrial, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings,
 } from '@m2office/shared';
 import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from '@m2office/shared';
 import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, ReceptionPurpose, ReceptionResponseKind, ReceptionSettings, ReceptionVisitView } from '@m2office/shared';
@@ -2685,6 +2685,14 @@ export const api = {
     close: (month: string) => call<{ month: string; next: string }>('/accounting/close', { method: 'POST', body: JSON.stringify({ month }) }),
     reopen: (month: string, reason: string) => call<{ month: string }>('/accounting/reopen', { method: 'POST', body: JSON.stringify({ month, reason }) }),
     lock: (month: string, matched: boolean) => call<{ from: string; to: string }>('/accounting/lock', { method: 'POST', body: JSON.stringify({ month, matched }) }),
+    /** 決算（第58.18節）。年度は終わりの月で指す。 */
+    closing: (year?: string) => call<{ closing: BkClosingView }>(`/accounting/closing${year ? `?year=${year}` : ''}`),
+    answerClosing: (year: string, answers: Partial<BkClosingAnswers>) => call<{ closing: BkClosingView }>('/accounting/closing', { method: 'PUT', body: JSON.stringify({ year, answers }) }),
+    actClosing: (year: string, kind: BkClosingKind, action: 'post' | 'none' | 'confirm' | 'undo') => call<{ closing: BkClosingView }>('/accounting/closing', { method: 'POST', body: JSON.stringify({ year, kind, action }) }),
+    saveAsset: (input: Record<string, unknown>) => call<{ asset: BkAsset }>('/accounting/assets', { method: 'PUT', body: JSON.stringify(input) }),
+    removeAsset: (id: string) => call<{ ok: true }>(`/accounting/assets/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    assetOptions: (year: string, asset: Record<string, unknown>) => call<{ options: BkAssetOption[]; asset: BkAsset; problem: string }>('/accounting/assets/options', { method: 'POST', body: JSON.stringify({ year, asset }) }),
+    guessAsset: (input: Record<string, unknown>) => call<{ guess: BkAssetGuess }>('/accounting/assets/kind', { method: 'POST', body: JSON.stringify(input) }),
     results: (month?: string) => call<{ from: string; to: string; start: string; results: BkMonthResult[] }>(`/accounting/results${month ? `?month=${month}` : ''}`),
     trial: (from: string, to: string) => call<{ trial: BkTrial; closed: boolean }>(`/accounting/trial?from=${from}&to=${to}`),
     statements: (from: string, to: string) => call<{ statements: BkStatements }>(`/accounting/statements?from=${from}&to=${to}`),

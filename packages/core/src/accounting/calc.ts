@@ -231,7 +231,7 @@ export function dailyBalance(entries: Pick<BkEntry, 'date' | 'lines' | 'voidedAt
 export const monthRange = (month: string): { from: string; to: string } => ({ from: `${month}-01`, to: bkMonthEnd(month) });
 
 /** 帳簿に載せる行。税抜で記帳する会社では、消費税の分を仮払消費税等・仮受消費税等の行に分ける。 */
-export function bookLines(lines: BkLine[], s: Books['settings'], accounts: BkAccount[]): { side: BkLine['side']; accountId: string; amount: number; line: BkLine }[] {
+export function bookLines(lines: BkLine[], s: Pick<Books['settings'], 'taxpayer' | 'taxMethod'>, accounts: BkAccount[]): { side: BkLine['side']; accountId: string; amount: number; line: BkLine }[] {
   const ex = isExcluded(s);
   return lines.flatMap((l) => {
     const tax = !ex ? 0 : l.tax.kind === 'purchase' ? deductibleTax(l.taxAmount, l.tax.deduct) : l.tax.kind === 'sales' ? l.taxAmount : 0;

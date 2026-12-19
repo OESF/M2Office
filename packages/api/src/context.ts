@@ -25,7 +25,7 @@ import {
   PostgresDemoStore, demoSubdomain, isDemoTenantId, seedDemoCompany, BUILTIN_EXTENSIONS, trialExtensionOpen, type DemoStore,
   type FileStore, type TenantExtensions, type HelpArticle, type ManualMeta, type LlmProvider, type Logger, type Repository, type WorkspaceConnector, aiUsageMeterFromEnv, setEnqueueAiGuard, appPath,
   siteHandOff, userSites, outputSiteOf, siteChildFinished,
-  ExpenseService, PostgresExpenseStore, expensePeopleFrom, expensePayrollFrom, AccountingService, PostgresAccountingStore,
+  ExpenseService, PostgresExpenseStore, expensePeopleFrom, expensePayrollFrom, AccountingService, PostgresAccountingStore, stockValueFrom,
   ReceptionService, PostgresReceptionStore, receptionCardOf, receptionAddressOf, receptionPlacesOf, ReceptionDevices, PostgresDeviceStore, ReceptionKiosk, JmaWeather, receptionMoment,
 } from '@m2office/core';
 import {
@@ -569,8 +569,9 @@ export function buildDeps(): AppDeps {
   let inventoryWatch: InventoryWatch | null = null;
   // 在庫が変わったら Web への公開を作り直す（第29.12.1節）。公開は処理を使うため、後から結び付ける
   let inventoryPublisher: InventoryPublisher | null = null;
+  const inventoryStore = new PostgresInventoryStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office', () => taxSide.taxRates());
   const inventoryService = new InventoryService({
-    store: new PostgresInventoryStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office', () => taxSide.taxRates()),
+    store: inventoryStore,
     repo, llm: (tenantId) => ai.llmFor(tenantId),
     onChanged: async (tenantId, itemIds) => inventoryWatch?.afterMoves(tenantId, itemIds),
     onPublicChange: (tenantId) => inventoryPublisher?.changed(tenantId),
@@ -926,7 +927,7 @@ export function buildDeps(): AppDeps {
   const accounting = new AccountingService({
     store: new PostgresAccountingStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
     repo, files, expenses: expenses.deps.store, payroll: payrollStore, employees: hrService.deps.store, sales: salesDocs.service.deps.store,
-    llmFor: (tenantId) => ai.llmFor(tenantId), taxTable: () => taxSide.taxRates(), logger: log,
+    llmFor: (tenantId) => ai.llmFor(tenantId), taxTable: () => taxSide.taxRates(), stockValue: stockValueFrom(inventoryStore, repo), logger: log,
   });
   const receptionDevices = new ReceptionDevices({
     store: new PostgresDeviceStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'), repo, reception,

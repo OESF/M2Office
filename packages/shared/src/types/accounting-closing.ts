@@ -1,0 +1,239 @@
+/**
+ * @file 決算（仕様書 第58.18節）の型と決まり。固定資産の台帳・減価償却の方法・決算の 9 つの項目・税額の見込み。
+ *
+ * **額は決まった計算だけが作る。** AI が受け持つのは、資産の種類（耐用年数の一覧のどれか）を選ぶことだけ。
+ */
+
+import { BK_LIMITS } from './accounting.js';
+
+/** 資産の種類。既定の科目の ID と同じ（`land` は償却しない）。 */
+export type BkAssetKind = 'building' | 'building-fixture' | 'structure' | 'machinery' | 'vehicle' | 'equipment' | 'software' | 'land';
+
+/** 資産の種類の呼び方。 */
+export const BK_ASSET_KIND_LABELS: Record<BkAssetKind, string> = {
+  building: '建物', 'building-fixture': '建物附属設備（電気・給排水・空調など）', structure: '構築物（舗装・看板塔など）', machinery: '機械装置', vehicle: '車両運搬具', equipment: '工具器具備品', software: 'ソフトウェア', land: '土地',
+};
+
+/** 償却の方法。`expense` は 10 万円未満、`lump3` は一括償却資産、`special` は少額の特例、`manual` は年度ごとに手で入れる。 */
+export type BkDepMethod = 'straight' | 'declining' | 'lump3' | 'special' | 'expense' | 'manual' | 'none';
+
+/** 償却の方法の呼び方。 */
+export const BK_DEP_LABELS: Record<BkDepMethod, string> = {
+  straight: '定額法', declining: '定率法', lump3: '3 年で均等（一括償却資産）', special: '全額をその年度の費用に（少額の特例）', expense: '全額をその年度の費用に（10 万円未満）', manual: '手で入れる', none: '償却しない',
+};
+
+/** 固定資産の 1 つ。 */
+export interface BkAsset {
+  id: string;
+  name: string;
+  kind: BkAssetKind;
+  /** 資産の科目 */
+  accountId: string;
+  /** 買ったときの仕訳と、そのとき入った科目（帳簿から拾ったものだけ） */
+  entryId: string | null;
+  bookedAccountId: string | null;
+  acquiredOn: string;
+  /** 使い始めた日 */
+  serviceOn: string;
+  /** 取得価額（円。会社の記帳の仕方に合わせた額） */
+  cost: number;
+  method: BkDepMethod;
+  /** 法定の耐用年数 */
+  legalYears: number | null;
+  /** 計算に使う耐用年数（中古は、簡便法で出した年数）。償却しないものと手で入れるものは `null` */
+  lifeYears: number | null;
+  /** 耐用年数の一覧の番号。手で入れた年数なら空 */
+  lifeCode: string;
+  /** 中古で買ったときの、それまでに経過した月数。新品は `null` */
+  usedMonths: number | null;
+  /** 前の帳簿から引き継いだとき: その年度の始まりの月と、そのときの帳簿の価額 */
+  openingMonth: string | null;
+  openingBook: number | null;
+  /** 手で入れた年度ごとの償却費（鍵は年度の終わりの月） */
+  manual: Record<string, number>;
+  /** 除却か売却。`amount` は売った額（税込）、`accountId` はその入金がいま入っている科目 */
+  disposal: { on: string; kind: 'scrap' | 'sale'; amount: number; accountId: string | null } | null;
+  note: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** 年度の償却の計算。 */
+export interface BkAssetYear {
+  /** 始めの帳簿の価額（年度の中で買ったものは 0） */
+  opening: number;
+  /** 年度の中で増えた額（買った額） */
+  added: number;
+  /** 償却費 */
+  amount: number;
+  /** 除却と売却で減った帳簿の価額 */
+  removed: number;
+  closing: number;
+  /** 償却した月の数 */
+  months: number;
+  /** どう計算したか */
+  how: string;
+}
+
+/** 選べる処理の 1 つ（第58.18.1節）。 */
+export interface BkAssetOption {
+  method: BkDepMethod;
+  label: string;
+  /** その年度に費用になる額 */
+  thisYear: number;
+  note: string;
+}
+
+/** 帳簿から拾った、資産かもしれない買い物。 */
+export interface BkAssetCandidate {
+  entryId: string;
+  no: number;
+  accountId: string;
+  date: string;
+  party: string;
+  memo: string;
+  cost: number;
+}
+
+/** 決算の項目（第58.18節の 9 つ）。並びの順に出す。 */
+export type BkClosingKind = 'assets' | 'inventory' | 'accruals' | 'prepaids' | 'bad-debts' | 'officer' | 'entertainment' | 'consumption' | 'corporate';
+
+/** 項目の呼び方。 */
+export const BK_CLOSING_LABELS: Record<BkClosingKind, string> = {
+  assets: '固定資産と減価償却', inventory: '棚卸', accruals: 'まだ払っていない費用', prepaids: '先に払った費用', 'bad-debts': '回収できない売掛金', officer: '役員の報酬', entertainment: '交際費', consumption: '消費税', corporate: '法人税など',
+};
+
+/** 項目の並び。 */
+export const BK_CLOSING_KINDS = Object.keys(BK_CLOSING_LABELS) as BkClosingKind[];
+
+/** 貸倒れのわけ（No.5320）。 */
+export type BkBadDebtWay = 'waived' | 'uncollectible' | 'stopped';
+
+/** 貸倒れのわけの呼び方と、要る書類。 */
+export const BK_BAD_DEBT_LABELS: Record<BkBadDebtWay, { label: string; papers: string }> = {
+  waived: { label: '法律の決まりか、書面で免除した', papers: '裁判所などの決定の写しか、免除を伝えた書面（届いた日の分かるもの）の控え' },
+  uncollectible: { label: '相手の様子から、全額を回収できない', papers: '相手の財産の様子を調べた記録（登記・訪ねた記録・倒産の知らせ）。担保があれば、処分した後でないと使えない' },
+  stopped: { label: '取引を止めて 1 年以上たった（1 円を残す）', papers: '最後の取引と入金の日・請求した記録。続けて取引していた相手の売掛金だけ' },
+};
+
+/** 中間に納めた額と、それがいま入っている科目。 */
+export interface BkInterim { amount: number; accountId: string }
+
+/** 年度の、会社の答え。額はすべて円の 0 以上の整数。 */
+export interface BkClosingAnswers {
+  /** 付け始めた月に設立した会社か（年度が 12 か月に満たない） */
+  founded: boolean;
+  /** 年度末の在庫の額 */
+  inventory: number | null;
+  /** 翌年度に払った、この年度の費用（仕訳の行ごと） */
+  accruals: { entryId: string; accountId: string; amount: number }[];
+  /** 期間のある費用（月は `YYYY-MM`） */
+  prepaids: { entryId: string; accountId: string; from: string; to: string }[];
+  badDebts: { ref: string; way: BkBadDebtWay }[];
+  /** 役員の報酬のうち、損金にならない額。会社が決めるまで `null`（計算した候補を使う） */
+  officerExcess: number | null;
+  /** 交際費のうち、1 人 1 万円以下の飲食費 */
+  smallDining: number;
+  /** 罰金・延滞税など、損金にならないもの */
+  fines: number;
+  /** この年度に納めた事業税と特別法人事業税 */
+  businessTaxPaid: number;
+  /** 繰り越した欠損金 */
+  carriedLoss: number;
+  interimConsumption: BkInterim | null;
+  interimCorporate: BkInterim | null;
+  /** 簡易課税のみなし仕入率（%） */
+  simpleRate: number | null;
+  /** 資本金等の額・従業員の数 */
+  capital: number | null;
+  employees: number | null;
+  /** 会社の所在地の率（標準と違うときだけ）。%、均等割は年額 */
+  local: { business: [number, number, number] | null; inhabitants: number | null; perCapita: number | null };
+  /** 資産ではないと外した仕訳 */
+  notAssets: string[];
+  /** 該当なし・確かめた、と答えた項目 */
+  skipped: BkClosingKind[];
+  confirmed: BkClosingKind[];
+}
+
+/** 答えの既定。 */
+export const DEFAULT_CLOSING_ANSWERS: BkClosingAnswers = {
+  founded: false, inventory: null, accruals: [], prepaids: [], badDebts: [], officerExcess: null, smallDining: 0, fines: 0, businessTaxPaid: 0, carriedLoss: 0, interimConsumption: null, interimCorporate: null, simpleRate: null,
+  capital: null, employees: null, local: { business: null, inhabitants: null, perCapita: null }, notAssets: [], skipped: [], confirmed: [],
+};
+
+/** 決算の項目の様子。 */
+export interface BkClosingStep {
+  kind: BkClosingKind;
+  /** `stale` は、入れた後に元の数字が変わった */
+  state: 'todo' | 'posted' | 'stale' | 'confirmed' | 'none';
+  /** 入れる仕訳の案（借方と貸方の額は同じ）。仕訳の無い項目は空 */
+  lines: { side: 'debit' | 'credit'; accountId: string; amount: number }[];
+  /** 計算できないわけ。空でなければ入れられない */
+  stop: string;
+  notes: string[];
+  /** 入れた仕訳 */
+  entryIds: string[];
+}
+
+/** 税額の見込みの 1 行。 */
+export interface BkTaxLine { label: string; base: number; rate: string; amount: number }
+
+/** 法人の税額の見込み（第58.18.4節）。 */
+export interface BkTaxEstimate {
+  /** 税引前の利益 */
+  pretax: number;
+  /** 足す額と引く額 */
+  adjustments: { label: string; amount: number }[];
+  /** 所得（千円未満切り捨て） */
+  income: number;
+  lines: BkTaxLine[];
+  total: number;
+  /** 計算できないわけ */
+  stop: string;
+  notes: string[];
+}
+
+/** 決算の画面に出すもの。 */
+export interface BkClosingView {
+  from: string;
+  to: string;
+  /** 選べる年度（終わりの月） */
+  years: string[];
+  locked: boolean;
+  /** 帳簿を年度の途中から付け始めたか */
+  partial: boolean;
+  /** 仕訳を入れられないわけ（まだ締めていない、など） */
+  why: string;
+  steps: BkClosingStep[];
+  answers: BkClosingAnswers;
+  assets: (BkAsset & { year: BkAssetYear })[];
+  /** 台帳の帳簿の価額と、帳簿の残りが違う科目 */
+  assetGaps: { accountId: string; register: number; books: number }[];
+  candidates: BkAssetCandidate[];
+  /** 少額の特例の、この年度の残りの枠 */
+  specialLeft: number;
+  inventory: { before: number; stock: { value: number; missing: number } | null };
+  accrualRows: { entryId: string; accountId: string; date: string; party: string; memo: string; amount: number; likely: boolean }[];
+  prepaidRows: { entryId: string; accountId: string; date: string; party: string; memo: string; amount: number }[];
+  receivables: { ref: string; party: string; date: string; amount: number; months: number }[];
+  officer: { months: { month: string; amount: number }[]; excess: number };
+  entertainment: { total: number; limit: number; over: number };
+  consumption: { received: number; paid: number; due: number };
+  tax: BkTaxEstimate;
+  /** 耐用年数の一覧 */
+  lives: { code: string; kind: BkAssetKind; label: string; years: number }[];
+}
+
+/** AI が選んだ資産の種類（第58.18.1節）。分からなければ `code` が空。 */
+export interface BkAssetGuess { name: string; kind: BkAssetKind; code: string; note: string }
+
+/** 決算の決まり。 */
+export const BK_CLOSING_LIMITS = {
+  /** 帳簿から拾う買い物の額（円） */
+  asset: BK_LIMITS.large,
+  assetsMax: 2000,
+  rowsMax: 100,
+  /** 売掛金が古いとみなす月の数 */
+  oldMonths: 6,
+} as const;

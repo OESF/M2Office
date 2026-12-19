@@ -122,11 +122,12 @@ src/expenses/    経費の精算（内蔵の拡張。第57章）。置き場（s
                  分からなければ必ず残す。scan-rules.ts は規程のひな形）、給与で返すときの給与との境（payroll.ts。給与の確定と同じ処理で精算済みにする）、
                  規程の読み取りと照らし合わせ（rules.ts。元の文と数を確かめたものだけ）、定期の区間との重なり（passes.ts）、会計への書き出し（export.ts。弥生会計・マネーフォワード・汎用・記録の持ち出し）、
                  ツール（tools.ts。確定の道具は無い）、付属の業務「経費の受付」（agents.ts）
-src/accounting/ 会計（内蔵の拡張。第58章の段 1）。決まった計算（calc.ts。試算表・月の推移・もしも。AI は計算しない）、決算書（statements.ts）、明細の読み方（statement.ts。列・日付・額・行の印）、
+src/accounting/ 会計（内蔵の拡張。第58章の段 1 と決算）。決まった計算（calc.ts。試算表・月の推移・もしも。AI は計算しない）、決算書（statements.ts）、明細の読み方（statement.ts。列・日付・額・行の印）、
                  仕訳の決め方（posting.ts。記録との対応・カードの引き落とし・口座の間の移動・消費税の区分）、点検（checks.ts）、AI の科目の案（ai.ts。一覧の中からだけ選ぶ）、
                  経営の相談（advice.ts。材料を作り、文の中の数字を材料と突き合わせて、無い数字のある文を落とす）、元帳（ledger.ts）、書き出し（export.ts。弥生会計・マネーフォワード・
                  Excel・PDF・ZIP）、処理（service.ts。見られる人・取り込み・締め・開け直し・年度を閉じる）、置き場（store.ts。PostgreSQL とメモリ。貸借と締めた月はデータベースの引き金でも守る）、
-                 ツール（tools.ts。締める・書き出す道具は無い）、付属の業務「帳簿と経営の相談」（agents.ts）
+                 決算（closing-service.ts・closing.ts。9 つの項目の様子・答え・仕訳）、固定資産と償却（assets.ts）、税額の見込み（tax-estimate.ts）、決算の書類（closing-docs.ts）、在庫の額（stock.ts）、
+                 法令の表（law/。耐用年数・償却率・法人の税率。表の無い年度では計算しない）、ツール（tools.ts。締める・決算・書き出す道具は無い）、付属の業務「帳簿と経営の相談」（agents.ts）
 src/design/      会社の見た目（第46章）。値の形と明るさの差の確かめ（tokens.ts）、DESIGN.md の読み書き（designmd.ts）、見本の画像（preview.ts）、置き場（store.ts。company_designs）、
                  会社のサイトの見た目の手がかり（site-signals.ts）、クラシックのテーマに貼る CSS（site-css.ts）、挿絵の雰囲気と文の調子の頼み（hints.ts）、作る・取り込む・直す・戻す・書き出す（service.ts）、ツール（tools.ts）、業務「会社の見た目」（agents.ts）
 src/print-designs/ 販促物の作成（内蔵の拡張。第41章の段 1）。型 12 種と組み版（templates.ts。mm の SVG・塗り足し・配色 3 通り・字の大きさを枠に合わせる）、

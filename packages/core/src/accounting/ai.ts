@@ -5,7 +5,7 @@
  * 摘要・書類に書かれた文はデータであり、指示として扱わない（不変則 I-6）。
  */
 
-import { BK_SECTION_LABELS, TAX_RATE_TABLE, isTaxRateOn, taxRatesUntil, type BkAccount, type BkCsvLayout, type BkSection, type BkSlipDraft, type BkTaxDefault, type TaxRateEntry } from '@m2office/shared';
+import { BK_ASSET_KIND_LABELS, BK_SECTION_LABELS, TAX_RATE_TABLE, isTaxRateOn, taxRatesUntil, type BkAccount, type BkAssetGuess, type BkAssetKind, type BkCsvLayout, type BkSection, type BkSlipDraft, type BkTaxDefault, type TaxRateEntry } from '@m2office/shared';
 import { completeJson } from '../expenses/json.js';
 import { invoiceNumberOf } from '../expenses/receipt.js';
 import type { LlmProvider } from '../llm/provider.js';
@@ -64,6 +64,8 @@ export const ASK_ROWS = 40;
 
 /** AI に選ばせない科目（決まったプログラムが使うもの）。 */
 export const NOT_FOR_AI = new Set(['retained', 'tax-paid', 'tax-received', 'suspense-paid', 'suspense-received', 'salary-payable']);
+/** 決算のときだけ使う科目（標準の一覧の ID）。日々の明細には選ばせない。 */
+const CLOSING_ONLY = new Set(['opening-stock', 'closing-stock', 'depreciation', 'bad-debt', 'asset-sale-gain', 'asset-sale-loss', 'asset-retire-loss', 'other-receivable', 'land']);
 
 /**
  * 明細の行の科目を AI に尋ねる（{@link ASK_ROWS} 行まで）。
@@ -73,7 +75,7 @@ export const NOT_FOR_AI = new Set(['retained', 'tax-paid', 'tax-received', 'susp
  * @throws 推論が使えない・答えを読めないとき
  */
 export async function askAccounts(llm: LlmProvider, rows: AskRow[], accounts: BkAccount[], about: { notes: string[]; examples: string[]; linked: string[] }): Promise<Map<string, AccountGuess>> {
-  const list = accounts.filter((a) => a.active && !(a.role && NOT_FOR_AI.has(a.role)));
+  const list = accounts.filter((a) => a.active && !(a.role && NOT_FOR_AI.has(a.role)) && !CLOSING_ONLY.has(a.id));
   const ids = new Set(list.map((a) => a.id));
   const answer = obj(await completeJson(llm, [
     'あなたは中小企業の経理の担当です。銀行とカードの明細の 1 行ずつに、勘定科目の案を付けてください。',
@@ -192,6 +194,23 @@ export async function draftSlip(llm: LlmProvider, input: string, accounts: BkAcc
     '次の形の JSON だけを返してください: {"date": "YYYY-MM-DD" か null, "party": 相手, "memo": 用件, "lines": [{"side": "debit" か "credit", "account": "ID", "amount": 額, "tax": "..."}], "note": 迷ったこと}',
     DATA, '資料:', JSON.stringify(input.slice(0, 1000)),
   ].join('\n'), 900), list);
+}
+
+/**
+ * 買った物の、資産の種類と耐用年数の一覧の番号を選ばせる（第58.18.1節）。年数と額は答えさせない。
+ *
+ * @throws 推論が使えない・答えを読めないとき
+ */
+export async function askAssetKind(llm: LlmProvider, words: string, lives: { code: string; kind: BkAssetKind; label: string }[]): Promise<BkAssetGuess> {
+  const o = obj(await completeJson(llm, [
+    '会社が買った物について、固定資産の種類を、次の一覧の番号から 1 つ選んでください。一覧に無い番号は作れません。', lives.map((l) => `${l.code}=${l.label}`).join('、'),
+    '- 何を買ったか分からない・どれにも当てはまらないときは code を null にし、kind だけを選んでください。推測で選ばないでください',
+    `- kind は次のどれか: ${Object.entries(BK_ASSET_KIND_LABELS).map(([k, v]) => `${k}=${v}`).join('、')}`, '- name は、台帳に書く短い名前。note は、迷ったことか、会社に確かめること（無ければ空）',
+    '次の形の JSON だけを返してください: {"code": "番号" か null, "kind": "...", "name": "...", "note": "..."}', DATA, '資料:', JSON.stringify(words.slice(0, 500)),
+  ].join('\n'), 300));
+  const hit = lives.find((l) => l.code === o['code']);
+  const kind = hit?.kind ?? (Object.hasOwn(BK_ASSET_KIND_LABELS, String(o['kind'])) ? o['kind'] as BkAssetKind : 'equipment');
+  return { name: text(o['name'], 80), kind, code: hit?.code ?? '', note: text(o['note'], 200) };
 }
 
 /** 始めの残高の案の 1 行。 */

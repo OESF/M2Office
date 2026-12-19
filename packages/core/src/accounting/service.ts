@@ -32,6 +32,7 @@ import { askAdvice, askWhatIf, buildFacts, parseWhatIf, salesMaterial, shapeOf, 
 import { accountOf, monthRange, monthResults, monthsBetween, trialBalance, whatIf, type Books } from './calc.js';
 import { buildStatements } from './statements.js';
 import { checkMonth, recurringOut } from './checks.js';
+import { AccountingClosing, type ClosingDeps } from './closing-service.js';
 import { buildExport, type ExportInput } from './export.js';
 import { ledgerRows } from './ledger.js';
 import { accountLines, expenseDraft, invoiceDrafts, line, matchBank, matchedLines, payrollDraft, payrollTotals, personRef, taxFor, taxedLine, type BankMatch, type Draft, type OpenItem } from './posting.js';
@@ -49,6 +50,8 @@ export interface AccountingServiceDeps {
   sales: Pick<SalesDocStore, 'listDocs' | 'listOrders'>;
   llmFor: (tenantId: string) => Promise<LlmProvider>;
   taxTable?: () => Promise<TaxRateEntry[]>;
+  /** 在庫管理から、その日の終わりの在庫の額を出す口（決算の棚卸の目安。`stockValueFrom`） */
+  stockValue?: ClosingDeps['stockValue'];
   logger?: Logger;
   now?: () => Date;
 }
@@ -130,6 +133,8 @@ export function diffLines(want: BkLine[], have: BkLine[]): BkLine[] {
  * @remarks テナント境界: すべての読み書きは会社の ID で絞る（不変則 I-2）。明細・証憑の文はデータとして扱う（不変則 I-6）
  */
 export class AccountingService {
+  /** 決算（第58.18節）。 */
+  readonly closing: AccountingClosing;
   private readonly log: Logger;
   private readonly now: () => Date;
   /** 同じ会社の取り込みを、1 つずつにする。 */
@@ -138,6 +143,12 @@ export class AccountingService {
   constructor(readonly deps: AccountingServiceDeps) {
     this.log = deps.logger ?? silentLogger;
     this.now = deps.now ?? (() => new Date());
+    this.closing = new AccountingClosing({
+      store: deps.store, llmFor: deps.llmFor, stockValue: deps.stockValue, now: this.now, log: this.log,
+      open: async (who) => ((await this.isOfficer(who)) ? (await this.load(who.tenantId)) ?? { error: NO_START } : { error: OFFICER_ONLY }),
+      books: async (c, to) => ({ accounts: c.accounts, totals: await deps.store.monthTotals(c.tenantId, bkMonthEnd(to)), settings: { ...c.settings, fiscalStartMonth: c.fiscalStartMonth } }),
+      record: async (who, action, detail) => { await this.event(who, action, '', detail); await this.audit(who, action, String(detail['year'] ?? detail['id'] ?? ''), detail); },
+    });
   }
 
   private today(): string { return new Date(this.now().getTime() + JST).toISOString().slice(0, 10); }
@@ -1195,6 +1206,8 @@ export class AccountingService {
     const fy = bkFiscalYear(month, c.fiscalStartMonth);
     const months = monthsBetween(fy.from < c.start ? c.start : fy.from, fy.to);
     if (fy.to >= c.open) return { error: `${monthText(fy.to)}まで締めてから、年度を閉じてください` };
+    const left = await this.closing.left(c, fy.to);
+    if (left.length > 0) return { error: `「決算」に、まだ終わっていない項目があります（${left.join('・')}）。当てはまるものが無ければ「該当なし」を押してください` };
     if (!matched) return { error: '決算書の数字を確かめてください' };
     await this.deps.store.lockMonths(who.tenantId, months, who.userId, this.now().toISOString());
     await this.event(who, 'lock', '', { from: fy.from, to: fy.to });
@@ -1375,6 +1388,14 @@ export class AccountingService {
 
   // ---- 書き出し（第58.9節） ------------------------------------------------------------------------
 
+  /** 持ち出しに入れる、固定資産の台帳と、付け始めてからの年度ごとの決算の答え。 */
+  private async closingRecords(c: Ctx, to: string): Promise<Pick<ExportInput, 'assets' | 'answers'>> {
+    const years: string[] = [];
+    for (let y = bkFiscalYear(c.start, c.fiscalStartMonth).to; y <= bkFiscalYear(to, c.fiscalStartMonth).to; y = bkShiftMonth(y, 12)) years.push(y);
+    const list = await Promise.all(years.map(async (y) => ({ to: y, answers: await this.deps.store.getClosing(c.tenantId, y) })));
+    return { assets: await this.deps.store.listAssets(c.tenantId), answers: list.flatMap((x) => (x.answers ? [{ to: x.to, answers: x.answers }] : [])) };
+  }
+
   /** 帳簿を書き出す（経理の担当だけ）。M2Office はどこにも送らない。 */
   async exportFile(who: BkUser, input: { format?: unknown; from?: unknown; to?: unknown }): Promise<Fail | { name: string; mime: string; bytes: Uint8Array; notes: string[] }> {
     if (!(await this.isOfficer(who))) return { error: OFFICER_ONLY };
@@ -1384,10 +1405,15 @@ export class AccountingService {
     const format = String(input.format) as BkExportFormat;
     const archive = format === 'archive';
     const last = (await store.listEntries(who.tenantId, { limit: 1 }))[0]?.date.slice(0, 7) ?? c.open;
-    const [from, to] = archive ? [c.start, last > c.open ? last : c.open] : [str(input.from, 7), str(input.to, 7)];
+    const yearly = format === 'closing' || format === 'minutes';
+    let [from, to] = archive ? [c.start, last > c.open ? last : c.open] : [str(input.from, 7), str(input.to, 7)];
     if (!isMonth(from) || !isMonth(to) || from > to) return { error: '期間を正しく選んでください' };
+    // 決算の書類は、選んだ期間の終わりが入る年度の全体で作る
+    if (yearly) ({ from, to } = bkFiscalYear(to, c.fiscalStartMonth));
+    const closing = yearly ? await this.closing.view(who, to) : null;
+    if (closing && ('error' in closing || closing.closing.to !== to)) return { error: 'この年度の決算の書類は、まだ作れません' };
     const first = from < c.start ? c.start : from;
-    const entries = await store.listEntries(who.tenantId, { from: first === c.start ? undefined : `${first}-01`, to: bkMonthEnd(to), asc: true, withVoided: archive } as EntryQuery);
+    const entries = await store.listEntries(who.tenantId, { from: first === c.start || yearly ? undefined : `${first}-01`, to: bkMonthEnd(to), asc: true, withVoided: archive } as EntryQuery);
     if (entries.filter((e) => e.source !== 'opening' && !e.voidedAt).length === 0) return { error: 'この期間に、仕訳がありません' };
     const zip = archive || format === 'zip';
     const ids = new Set(entries.flatMap((e) => (e.voucherId ? [e.voucherId] : [])));
@@ -1400,6 +1426,8 @@ export class AccountingService {
       results: monthResults(await this.books(c, to), monthsBetween(first, to), new Set(c.periods.map((p) => p.month)), this.cashAccounts(c)), statements: await this.statementsOf(c, first, to), vouchers,
       fileOf: (v) => files.get(who.tenantId, accountingVoucherKey(v.id)), questions, taxQuestions: (await store.getAdvice(who.tenantId, to))?.taxQuestions ?? [],
       events: archive ? (await store.listEvents(who.tenantId)).map((e) => ({ ...e, by: e.actorId === 'system' ? 'M2Office' : users.get(e.actorId) ?? e.actorId })) : [], periods: c.periods, rules: archive ? await store.listRules(who.tenantId) : [], now: this.now(),
+      ...(archive ? await this.closingRecords(c, to) : {}),
+      ...(closing && 'closing' in closing ? { closing: { view: closing.closing, cashIds: this.cashAccounts(c) } } : {}),
     };
     const out = await buildExport(job);
     if ('error' in out) return out;

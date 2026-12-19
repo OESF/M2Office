@@ -233,7 +233,7 @@ iPhone で撮った名刺の写真を渡すと、読み取って Excel に追記
 | 国税庁の新着のお知らせ・厚生労働省の新着（RSS） | 見張りの見る先として、機械で読めること | https://www.nta.go.jp/information/news/index.htm |
 | 弥生会計のサポート（税区分の一覧） | 弥生会計に渡す仕訳の税区分の名前（第58.17節） | https://support.yayoi-kk.co.jp/subcontents.html?page_id=18111 |
 
-### B.12 会計と申告の資料（第 0.735.0 版）
+### B.12 会計と申告の資料（第 0.735.0 版。決算の分は第 0.736.0 版）
 
 2026-12-19 に原文を読んだもの。
 
@@ -245,5 +245,20 @@ iPhone で撮った名刺の写真を渡すと、読み取って Excel に追記
 | e-Tax ソフトウェア開発業者の方へ・仕様書一覧 | 仕様の公開・帳票間連動仕様書・XML の決まり・試し送信 | https://www.e-tax.nta.go.jp/shiyo/index.htm |
 | e-Tax ソフト（WEB 版）のよくある質問 | ほかのソフトが作った `.xtx` を読み込んで送れること | https://www.e-tax.nta.go.jp/toiawase/qa/e-taxweb/49.htm |
 | デジタル庁 AI・デジタル改革推進会議 決定文書（2026-12-07） | 人だけを前提とした規制と AI の境の、基本的な考え方 | https://www.digital.go.jp/councils/ai_digital |
+| 国税庁 No.2106 定額法と定率法による減価償却 | 計算例（自動テストに使う）・償却の順 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/2106.htm |
+| 国税庁 No.5403 少額の減価償却資産 | 10 万円・20 万円の境目と、税抜か税込か | https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5403.htm |
+| 国税庁 No.5404 中古資産の耐用年数 | 簡便法と計算例 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5404.htm |
+| 国税庁 No.5408 少額減価償却資産の特例 | 40 万円未満・年 300 万円・従業員 400 人・期限 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5408.htm |
+| 国税庁 No.5409 減価償却資産の償却方法の選定 | 届出が無いときの方法 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5409.htm |
+| 国税庁 No.5410 定率法の償却 | 計算例（自動テストに使う） | https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5410.htm |
+| 国税庁 No.5211 役員に対する給与 | 毎月同じ額の条件と、変えてよいわけ | https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5211.htm |
+| 国税庁 No.5265 交際費等の範囲と損金不算入額の計算 | 年 800 万円・1 人 1 万円以下の飲食 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5265.htm |
+| 国税庁 No.5320 貸倒損失として処理できる場合 | 3 つの場合と要る書類 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5320.htm |
+| 国税庁 No.5380 短期前払費用 | 1 年以内の前払い | https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5380.htm |
+| 国税庁 No.5759 法人税の税率 | 税率と期限 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5759.htm |
+| 国税庁 No.6367 貸倒れに係る税額の調整（2026-12-20 に確認） | 貸倒れのときの消費税 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shohi/6367.htm |
+| 減価償却資産の耐用年数等に関する省令（e-Gov） | 別表の耐用年数・償却率・保証率 | https://laws.e-gov.go.jp/law/340M50000040015 |
+| 地方税法（e-Gov） | 法人住民税と法人事業税の標準税率・均等割（51 条・52 条・72 条の 24 の 7・312 条・314 条の 4） | https://laws.e-gov.go.jp/law/325AC0000000226 |
+| 特別法人事業税及び特別法人事業譲与税に関する法律（e-Gov） | 税率（7 条） | https://laws.e-gov.go.jp/law/431AC0000000004 |
 
 検索の結果だけで、原文を開いて確かめていないもの: 法人の代表者がマイナンバーカードで署名できること、PCdesk（DL 版）がほかのソフトの XML を取り込めること、グレーゾーン解消制度に AI の税務相談の先例が無いこと。段 3 を作る前に確かめる。

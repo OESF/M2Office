@@ -75,22 +75,24 @@ const A = (id: string, name: string, section: BkSection, role: BkRole | null = n
 export const DEFAULT_BK_ACCOUNTS: BkAccount[] = [
   A('cash', '現金', 'current-asset', 'cash'), A('receivable', '売掛金', 'current-asset', 'receivable'), A('inventory', '商品', 'current-asset'),
   A('advance-paid', '前払金', 'current-asset'), A('prepaid', '前払費用', 'current-asset'), A('advance-for-others', '立替金', 'current-asset'), A('suspense-paid', '仮払金', 'current-asset', 'suspense-paid'),
-  A('loan-receivable', '貸付金', 'current-asset'), A('tax-paid', '仮払消費税等', 'current-asset', 'tax-paid'),
-  A('building', '建物', 'fixed-asset', null, 'standard'), A('vehicle', '車両運搬具', 'fixed-asset', null, 'standard'), A('equipment', '工具器具備品', 'fixed-asset', null, 'standard'), A('software', 'ソフトウェア', 'fixed-asset', null, 'standard'), A('deposit', '敷金・保証金', 'fixed-asset'),
+  A('loan-receivable', '貸付金', 'current-asset'), A('other-receivable', '未収入金', 'current-asset'), A('tax-paid', '仮払消費税等', 'current-asset', 'tax-paid'),
+  A('land', '土地', 'fixed-asset'), A('building', '建物', 'fixed-asset', null, 'standard'), A('building-fixture', '建物附属設備', 'fixed-asset', null, 'standard'), A('structure', '構築物', 'fixed-asset', null, 'standard'),
+  A('machinery', '機械装置', 'fixed-asset', null, 'standard'), A('vehicle', '車両運搬具', 'fixed-asset', null, 'standard'), A('equipment', '工具器具備品', 'fixed-asset', null, 'standard'), A('software', 'ソフトウェア', 'fixed-asset', null, 'standard'), A('deposit', '敷金・保証金', 'fixed-asset'),
   A('payable', '買掛金', 'current-liability', 'payable'), A('short-loan', '短期借入金', 'current-liability'), A('accrued', '未払金', 'current-liability', 'accrued'), A('salary-payable', '未払費用', 'current-liability', 'salary-payable'),
   A('corporate-tax-payable', '未払法人税等', 'current-liability'), A('consumption-tax-payable', '未払消費税等', 'current-liability'), A('advance-received', '前受金', 'current-liability'), A('withheld', '預り金', 'current-liability', 'withheld'),
   A('suspense-received', '仮受金', 'current-liability', 'suspense-received'), A('tax-received', '仮受消費税等', 'current-liability', 'tax-received'),
   A('long-loan', '長期借入金', 'fixed-liability'), A('officer-loan', '役員借入金', 'fixed-liability'),
   A('capital', '資本金', 'equity'), A('capital-surplus', '資本剰余金', 'equity'), A('retained', '繰越利益剰余金', 'equity', 'retained'),
   A('sales', '売上高', 'sales', 'sales', 'standard'),
-  A('purchase', '仕入高', 'cogs', null, 'standard', true), A('outsourcing', '外注費', 'cogs', null, 'standard', true),
+  A('opening-stock', '期首商品棚卸高', 'cogs', null, 'none', true), A('purchase', '仕入高', 'cogs', null, 'standard', true), A('outsourcing', '外注費', 'cogs', null, 'standard', true), A('closing-stock', '期末商品棚卸高', 'cogs', null, 'none', true),
   A('officer-pay', '役員報酬', 'sga', 'officer-pay'), A('salary', '給料手当', 'sga', 'salary'), A('bonus', '賞与', 'sga', 'bonus'), A('welfare', '法定福利費', 'sga', 'welfare'), A('benefits', '福利厚生費', 'sga', null, 'standard'),
   A('travel', '旅費交通費', 'sga', null, 'standard'), A('communication', '通信費', 'sga', null, 'standard'), A('shipping', '荷造運賃', 'sga', null, 'standard', true), A('entertainment', '交際費', 'sga', null, 'standard'),
   A('meeting', '会議費', 'sga', null, 'standard'), A('supplies', '消耗品費', 'sga', null, 'standard'), A('utilities', '水道光熱費', 'sga', null, 'standard'), A('rent', '地代家賃', 'sga', null, 'standard'), A('lease', 'リース料', 'sga', null, 'standard'),
   A('advertising', '広告宣伝費', 'sga', null, 'standard'), A('fee', '支払手数料', 'sga', null, 'standard'), A('professional', '支払報酬', 'sga', null, 'standard'), A('insurance', '保険料', 'sga'), A('repair', '修繕費', 'sga', null, 'standard'),
-  A('taxes', '租税公課', 'sga'), A('books', '新聞図書費', 'sga', null, 'standard'), A('training', '研修費', 'sga', null, 'standard'), A('membership', '諸会費', 'sga'), A('depreciation', '減価償却費', 'sga'), A('misc', '雑費', 'sga', 'misc', 'standard'),
+  A('taxes', '租税公課', 'sga'), A('books', '新聞図書費', 'sga', null, 'standard'), A('training', '研修費', 'sga', null, 'standard'), A('membership', '諸会費', 'sga'), A('depreciation', '減価償却費', 'sga'), A('bad-debt', '貸倒損失', 'sga'), A('misc', '雑費', 'sga', 'misc', 'standard'),
   A('interest-income', '受取利息', 'other-income'), A('misc-income', '雑収入', 'other-income', null, 'standard'), A('interest-expense', '支払利息', 'other-expense'), A('misc-loss', '雑損失', 'other-expense'),
-  A('special-income', '特別利益', 'special-income'), A('special-loss', '特別損失', 'special-loss'), A('corporate-tax', '法人税、住民税及び事業税', 'corporate-tax'),
+  A('asset-sale-gain', '固定資産売却益', 'special-income', null, 'standard'), A('special-income', '特別利益', 'special-income'),
+  A('asset-sale-loss', '固定資産売却損', 'special-loss'), A('asset-retire-loss', '固定資産除却損', 'special-loss'), A('special-loss', '特別損失', 'special-loss'), A('corporate-tax', '法人税、住民税及び事業税', 'corporate-tax'),
 ].map((a, i) => ({ ...a, active: true, sort: (i + 1) * 10 }));
 
 /** 会計の会社の設定。既定は切り。 */
@@ -374,11 +376,11 @@ export interface BkSlipDraft {
 }
 
 /** 会社の帳簿と会計ソフトへの書き出しの形（第58.9節）。 */
-export type BkExportFormat = 'statements' | 'yayoi' | 'moneyforward' | 'xlsx' | 'pdf' | 'zip' | 'archive';
+export type BkExportFormat = 'statements' | 'closing' | 'minutes' | 'yayoi' | 'moneyforward' | 'xlsx' | 'pdf' | 'zip' | 'archive';
 
 /** 書き出しの形の名前。 */
 export const BK_EXPORT_LABELS: Record<BkExportFormat, string> = {
-  statements: '決算書（PDF。貸借対照表・損益計算書・株主資本等変動計算書・キャッシュフロー計算書）', zip: '帳簿と書類のまとめ（ZIP。決算書・帳簿・仕訳・書類・見直しておくこと）', yayoi: '仕訳: 弥生会計の形（freee会計でも取り込めます）', moneyforward: '仕訳: マネーフォワード クラウド会計の形',
+  statements: '決算書（PDF。貸借対照表・損益計算書・株主資本等変動計算書・キャッシュフロー計算書）', closing: '決算の書類（PDF。決算書・注記・固定資産の台帳・科目の内訳・税額の見込み）', minutes: '株主総会の議事録の下書き（Word）', zip: '帳簿と書類のまとめ（ZIP。決算書・帳簿・仕訳・書類・見直しておくこと）', yayoi: '仕訳: 弥生会計の形（freee会計でも取り込めます）', moneyforward: '仕訳: マネーフォワード クラウド会計の形',
   xlsx: '帳簿（Excel。仕訳帳・総勘定元帳・試算表・出納帳）', pdf: '試算表と月の推移（PDF）', archive: '帳簿の持ち出し（ZIP。はじめからすべて・操作の記録も）',
 };
 
@@ -489,4 +491,5 @@ export function bkFiscalYear(month: string, startMonth: number): { from: string;
 export const BK_ACTION_LABELS: Record<string, string> = {
   create: '入れた', update: '直した', void: '取り消した', review: '確かめた', attach: '証憑を付けた', close: '月を締めた', reopen: '月を開け直した', lock: '年度を閉じた',
   opening: '始めの残高を入れた', import: '明細を入れた', export: '書き出した', account: '科目を変えた', bank: '口座を変えた', rule: '覚えを変えた', settings: '設定を変えた',
+  asset: '固定資産の台帳を変えた', closing: '決算の答えを変えた',
 };

@@ -32,6 +32,9 @@ export function flowOf(a: BkAccount): Flow {
 /** 減価償却費の科目か（お金の出ない費用として足し戻す）。 */
 const isDepreciation = (a: BkAccount): boolean => a.id === 'depreciation' || /償却/.test(a.name);
 
+/** 固定資産を手放した利益と損の科目か（お金の動きは、投資活動に入れる）。 */
+const isAssetSale = (a: BkAccount): boolean => /^asset-(sale|retire)-/.test(a.id) || /固定資産(売却|除却)/.test(a.name);
+
 /**
  * 決算書を作る。
  *
@@ -107,22 +110,22 @@ export function buildStatements(b: Books, from: string, to: string, cashIds: Rea
   }
   const f = (k: Flow) => flows.get(k) ?? 0;
   const dep = rows.filter((r) => !bkIsBalance(r.section) && isDepreciation(r.a)).reduce((n, r) => n + moved(r), 0);
-  const work = pretax + dep + f('receivable') + f('inventory') + f('payable') + f('consumption') + f('other');
+  const sold = rows.filter((r) => !bkIsBalance(r.section) && isAssetSale(r.a)).reduce((n, r) => n + (r.section === 'special-income' || r.section === 'other-income' ? moved(r) : -moved(r)), 0);
+  const work = pretax + dep - sold + f('receivable') + f('inventory') + f('payable') + f('consumption') + f('other');
   const paidTax = f('tax') - tax!.total;
   const operatingCash = work + paidTax;
-  const investing = f('fixed') - dep + f('lend');
+  const investing = f('fixed') - dep + sold + f('lend');
   const financing = f('loan') + f('officer') + f('capital') + f('retained');
   const change = operatingCash + investing + financing;
   const [cashOpening, cashClosing] = [cash.reduce((n, r) => n + r.opening, 0), sum(cash)];
   if (change !== cashClosing - cashOpening) problems.push('キャッシュフロー計算書の増減が、現金と預金の増減と合いません');
   const some = (label: string, n: number) => (n === 0 ? [] : [line(label, n, 2)]);
   const cashflow = [
-    line('営業活動', null, 0, true), line('税引前当期純利益', pretax, 2), ...some('減価償却費', dep), ...some('売上債権の増減', f('receivable')), ...some('棚卸資産の増減', f('inventory')), ...some('仕入債務の増減', f('payable')),
+    line('営業活動', null, 0, true), line('税引前当期純利益', pretax, 2), ...some('減価償却費', dep), ...some('固定資産の売却と除却の損益', -sold), ...some('売上債権の増減', f('receivable')), ...some('棚卸資産の増減', f('inventory')), ...some('仕入債務の増減', f('payable')),
     ...some('消費税の増減', f('consumption')), ...some('その他の資産と負債の増減', f('other')), ...some('法人税等の支払', paidTax), line('営業活動によるキャッシュフロー', operatingCash, 1, true),
-    line('投資活動', null, 0, true), ...some('固定資産の取得と売却', f('fixed') - dep), ...some('貸付と回収', f('lend')), line('投資活動によるキャッシュフロー', investing, 1, true),
+    line('投資活動', null, 0, true), ...some('固定資産の取得と売却', f('fixed') - dep + sold), ...some('貸付と回収', f('lend')), line('投資活動によるキャッシュフロー', investing, 1, true),
     line('財務活動', null, 0, true), ...some('借入と返済', f('loan')), ...some('役員からの借入と返済', f('officer')), ...some('増資など', f('capital')), ...some('配当など', f('retained')), line('財務活動によるキャッシュフロー', financing, 1, true),
     line('現金及び預金の増減', change, 0, true), line('始めの残高', cashOpening, 1), line('終わりの残高', cashClosing, 0, true),
   ];
-  const notes = si!.total !== 0 || sl!.total !== 0 ? ['固定資産を売った利益や損は、キャッシュフロー計算書では営業活動に入っています'] : [];
-  return { from, to, balance, income, equity: equityMoves, cashflow, net, problems, notes };
+  return { from, to, balance, income, equity: equityMoves, cashflow, net, problems, notes: [] };
 }

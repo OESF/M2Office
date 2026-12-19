@@ -3834,6 +3834,16 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .bk-action dd { margin: 0; overflow-wrap: anywhere; }
 .bk-whatif form, .bk-result { margin-top: calc(10px * var(--space-scale)); display: flex; gap: calc(8px * var(--space-scale)); }
 .bk-result { flex-direction: column; }
+.bk-step { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; padding: calc(11px * var(--space-scale)) calc(12px * var(--space-scale)); }
+.bk-state { flex: none; font-size: calc(13px * var(--font-scale)); color: var(--muted); }
+.bk-state.is-posted, .bk-state.is-confirmed { color: var(--ok); }
+.bk-state.is-stale { color: var(--warn); font-weight: 600; }
+/* 狭い画面で、言葉の列がつぶれて行が高くならないようにする */
+.bk-words { min-width: 11em; }
+.bk-closing .bk-detail { border-top: 1px solid var(--line); }
+.bk-closing .bk-detail .exp-list { gap: calc(8px * var(--space-scale)); }
+.bk-closing .exp-check { align-items: flex-start; }
+.bk-options { border: 1px solid var(--line); border-radius: 8px; margin: 0; padding: calc(8px * var(--space-scale)) calc(12px * var(--space-scale)); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .bk-memo, .bk .exp-bar input.grow { flex: 1 1 16em; min-width: 0; }
 @container (max-width: 520px) {
   .bk-action dl > div { grid-template-columns: minmax(0, 1fr); gap: 0; }

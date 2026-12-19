@@ -22,6 +22,7 @@ test('ワークスペースの画面と URL は行き来できる', () => {
     ['/inventory/3c982953-a432-4011-bc8b-469c0f991e15', { kind: 'inventory', itemId: '3c982953-a432-4011-bc8b-469c0f991e15' }],
     ['/accounting', { kind: 'accounting', tab: null }],
     ['/accounting/close', { kind: 'accounting', tab: 'close' }],
+    ['/accounting/closing', { kind: 'accounting', tab: 'closing' }],
     ['/accounting/slip', { kind: 'accounting', tab: 'slip' }],
     ['/accounting/advice', { kind: 'accounting', tab: 'advice' }],
     ['/expenses', { kind: 'expenses', tab: null }],

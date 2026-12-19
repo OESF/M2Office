@@ -425,7 +425,9 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `GET` ／ `POST /v1/accounting/entries` ／ `GET` ／ `PATCH` ／ `DELETE …/entries/:id` ／ `POST …/entries/draft` ／ `POST …/entries/review` ／ `GET …/open-items` ／ `GET …/rules` ／ `DELETE …/rules/:id` | 仕訳: 探す・手で入れる・1 件と記録・直す・取り消す（わけが要る）・言葉から伝票の下書きを作る（`text`。帳簿には入れない）・見たことにする ／ 入金とつなげる請求書 ／ 会社の覚え。締めた月のものは変えられない |
 | `GET` ／ `POST /v1/accounting/vouchers` ／ `GET …/:id` ／ `POST …/:id/entry` ／ `attach` | 受け取った請求書と領収書: 仕訳の無いもの・画像か PDF をそのまま送る（10 MB まで）・画像・読めなかった項目を入れて仕訳にする・仕訳に付ける |
 | `GET /v1/accounting/checks` ／ `POST …/close` ／ `reopen` ／ `lock` | 締める前の点検 ／ 月を締める ／ 最後に締めた月を開け直す（わけが要る）／ 年度を閉じる。担当だけ。秘書と業務からは呼べない |
-| `GET /v1/accounting/results` ／ `statements` ／ `trial` ／ `ledger` ／ `POST …/export` | 月の推移 ／ 決算書（`from`・`to` の月。貸借対照表・損益計算書・株主資本等変動計算書・キャッシュフロー計算書）／ 試算表 ／ 元帳（担当だけ）／ 帳簿の書き出し（`format`: statements・zip・yayoi・moneyforward・xlsx・pdf・archive。担当だけ） |
+| `GET` ／ `PUT` ／ `POST /v1/accounting/closing` | 決算（仕様書 第58.18節。担当だけ。秘書と業務からは呼べない）: 年度の 9 つの項目の様子（`year` は年度の終わりの月）／ 会社の答えを残す（`answers`。仕訳は入らない）／ 項目を進める（`kind` と `action`: post・none・confirm・undo） |
+| `PUT /v1/accounting/assets` ／ `DELETE …/assets/:id` ／ `POST …/assets/options` ／ `kind` | 固定資産の台帳: 入れる・直す ／ 外す ／ 選べる処理と、その年度に費用になる額（台帳には入れない）／ 買った物の種類を AI に選ばせる（`entryId` か `text`） |
+| `GET /v1/accounting/results` ／ `statements` ／ `trial` ／ `ledger` ／ `POST …/export` | 月の推移 ／ 決算書（`from`・`to` の月。貸借対照表・損益計算書・株主資本等変動計算書・キャッシュフロー計算書）／ 試算表 ／ 元帳（担当だけ）／ 帳簿の書き出し（`format`: statements・closing（決算の書類）・minutes（株主総会の議事録の下書き）・zip・yayoi・moneyforward・xlsx・pdf・archive。担当だけ） |
 | `GET /v1/accounting/advice` ／ `POST …/consult` ／ `what-if` ／ `GET` ／ `POST …/notes` ／ `DELETE …/notes/:id` | 経営の相談: 月の読み（`fresh=1` で作り直す）／ 相談（`question`）／ もしも（`question` か `params`）／ 会社の事情 |
 | `GET` ／ `POST /v1/print-designs` ／ `GET` ／ `PATCH` ／ `DELETE /v1/print-designs/:id` | 販促物の作成（仕様書 第41章）: 一覧（掲示の状態つき）／ 作る（`request`・`kind`・`size`・`photoFileId`。3 案）／ 1 つと版 ／ 題名・掲示の期間・置き場所 ／ 削除（作った人と管理者） |
 | `POST /v1/print-designs/:id/choose` ／ `revise` ／ `remake` ／ `removed`、`PATCH /v1/print-designs/:id/copy` | 案を選ぶ・前の版に戻す（`versionId`）／ 会話で直す（`instruction`・`photoFileId`）／ 作り直す（新しい物）／ 外した ／ 文面を直す（新しい版） |
