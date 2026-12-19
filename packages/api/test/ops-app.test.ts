@@ -355,7 +355,12 @@ test('運営の AI の設定: 鍵は試して通ったときだけ暗号化し�
   const bad = await call(admin, 'PUT', '/key', { apiKey: 'AIzaScreenKey000000000BAD' });
   assert.equal(bad.status, 400);
   assert.equal(saved.enc, null, '試して通らなければ保存しない');
-  assert.equal((await call(admin, 'PUT', '/key', { apiKey: 'short' })).status, 400, '形の違う鍵は試さずに断る');
+  const before = checked.length;
+  assert.equal((await call(admin, 'PUT', '/key', { apiKey: 'short' })).status, 400);
+  const twice = await call(admin, 'PUT', '/key', { apiKey: 'AQ.ScreenKey000000001GOOD'.repeat(2) });
+  assert.match((await twice.json() as { error: string }).error, /2 回つながって/);
+  assert.equal(checked.length, before, '貼り間違いは試さずに断る');
+  assert.equal((await call(admin, 'PUT', '/key', { apiKey: 'AQ.ScreenKey00000000.GOOD' })).status, 200, '「.」を含む新しい形の鍵も受け付ける');
   assert.equal((await call(admin, 'PUT', '/key', { apiKey: 'AIzaScreenKey00000000GOOD' })).status, 200);
   assert.equal(saved.enc, 'enc:AIzaScreenKey00000000GOOD', '暗号化して保存する');
   const text = await (await call(admin, 'GET', '')).text();
@@ -363,7 +368,8 @@ test('運営の AI の設定: 鍵は試して通ったときだけ暗号化し�
   view = JSON.parse(text);
   assert.deepEqual([view.key.source, view.key.tail], ['screen', 'GOOD']);
   // いま効いている鍵で試す（運営者なら誰でも）
-  const tested = await (await call(mon, 'POST', '/test')).json() as { ok: boolean; source: string };
+  const tested = await (await call(mon, 'POST', '/test')).json() as { ok: boolean; source: string; tail: string };
+  assert.equal(tested.tail, 'GOOD', 'どの鍵を試したかを末尾で返す');
   assert.deepEqual([tested.ok, tested.source, checked.at(-1)], [true, 'screen', 'AIzaScreenKey00000000GOOD']);
   // 上限
   assert.equal((await call(admin, 'PUT', '/limits', { tenantCapJpy: 5000, platformCapJpy: -1 })).status, 400);

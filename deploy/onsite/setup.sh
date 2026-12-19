@@ -32,17 +32,14 @@ info() { printf '  %s\n' "$*"; }
 warn() { printf '  \033[33m注意:\033[0m %s\n' "$*"; }
 die() { printf '\n\033[31mエラー:\033[0m %s\n' "$*" >&2; exit 1; }
 
-# 答えを尋ねる。ask 変数名 "問い" 既定 [secret]
+# 画面に出さない値（鍵・シークレット・合言葉）は ask_secret で尋ねる
+. "$SCRIPT_DIR/../shared/ask-secret.sh"
+
+# 答えを尋ねる。ask 変数名 "問い" 既定
 ask() {
-  local name=$1 question=$2 def=${3:-} secret=${4:-} reply
-  if [ -n "$secret" ]; then
-    local shown=''; [ -n "$def" ] && shown='（入っています。変えないなら Enter）'
-    printf '  %s%s: ' "$question" "$shown"
-    IFS= read -rs reply; printf '\n'
-  else
-    printf '  %s [%s]: ' "$question" "$def"
-    IFS= read -r reply
-  fi
+  local name=$1 question=$2 def=${3:-} reply
+  printf '  %s [%s]: ' "$question" "$def"
+  IFS= read -r reply
   [ -z "$reply" ] && reply=$def
   printf -v "$name" '%s' "$reply"
 }
@@ -138,7 +135,7 @@ ask TLS_MODE '形（name か ip）' "${TLS_MODE:-name}"
 [ "$TLS_MODE" = ip ] && [ -n "$OTHER_SITES" ] && die "同じサーバーにほかの製品（${OTHER_SITES}）があるときは、ip の形は使えません。name の形にしてください"
 if [ "$TLS_MODE" = name ]; then
   ask DNS_PROVIDER 'DNS の事業者（caddy-dns の名前。例 cloudflare・route53・gandi）' "${DNS_PROVIDER:-cloudflare}"
-  ask DNS_TOKEN 'DNS の事業者の API の鍵' "$(env_value DNS_TOKEN_SAVED)" secret
+  ask_secret DNS_TOKEN 'DNS の事業者の API の鍵' "$(env_value DNS_TOKEN_SAVED)"
   ask ACME_EMAIL '証明書の連絡先のメールアドレス' "${ACME_EMAIL:-$ADMIN_EMAIL}"
 else
   DNS_PROVIDER=''; DNS_TOKEN=''
@@ -162,13 +159,13 @@ if [ -n "$BACKUP_DIR" ]; then
       s3:https://*)
         ask OFFSITE_REGION '地域（要る置き場だけ。例 ap-northeast-1。要らなければ空）' "$(env_value M2O_OFFSITE_REGION)"
         ask OFFSITE_ACCESS_KEY_ID '置き場のアクセスキー ID' "$(env_value M2O_OFFSITE_ACCESS_KEY_ID)"
-        ask OFFSITE_SECRET_ACCESS_KEY '置き場のシークレットアクセスキー' "$(env_value M2O_OFFSITE_SECRET_ACCESS_KEY)" secret
+        ask_secret OFFSITE_SECRET_ACCESS_KEY '置き場のシークレットアクセスキー' "$(env_value M2O_OFFSITE_SECRET_ACCESS_KEY)"
         [ -n "$OFFSITE_ACCESS_KEY_ID" ] && [ -n "$OFFSITE_SECRET_ACCESS_KEY" ] || die '置き場の鍵が要ります'
         OFFSITE_REST_USER=''; OFFSITE_REST_PASSWORD=''; OFFSITE_CACERT='' ;;
       rest:https://*)
         info 'NAS の rest-server は --append-only で動かしてください。このサーバーは古いバックアップを消しません（間引くのは NAS の上で）'
         ask OFFSITE_REST_USER 'rest-server の利用者' "$(env_value M2O_OFFSITE_REST_USER)"
-        ask OFFSITE_REST_PASSWORD 'rest-server の合言葉' "$(env_value M2O_OFFSITE_REST_PASSWORD)" secret
+        ask_secret OFFSITE_REST_PASSWORD 'rest-server の合言葉' "$(env_value M2O_OFFSITE_REST_PASSWORD)"
         [ -n "$OFFSITE_REST_USER" ] && [ -n "$OFFSITE_REST_PASSWORD" ] || die 'rest-server の利用者と合言葉が要ります'
         ask OFFSITE_CACERT 'NAS が自分で作った証明書のファイル（公的な証明書なら空）' "$(env_value M2O_OFFSITE_CACERT)"
         [ -z "$OFFSITE_CACERT" ] || [ -f "$OFFSITE_CACERT" ] || die "証明書のファイルがありません: $OFFSITE_CACERT"
@@ -191,12 +188,12 @@ if [ -n "$LOCAL_LLM_URL" ]; then
 else
   LOCAL_LLM_MODEL=''; LOCAL_LLM_EMBED_MODEL=''
 fi
-ask GEMINI_API_KEY 'Gemini の鍵（外部の AI を使う会社だけ。後から管理者ページでも入れられる）' "$(env_value GEMINI_API_KEY)" secret
+ask_secret GEMINI_API_KEY 'Gemini の鍵（外部の AI を使う会社だけ。後から管理者ページでも入れられる）' "$(env_value GEMINI_API_KEY)" gemini
 
 say '5. Google のログイン（会社の OAuth クライアント。後から管理者ページの「接続」でも入れられる）'
 info "戻り先: https://$HOST/v1/oauth/google/login-callback と https://$HOST/v1/oauth/google/callback"
 ask GOOGLE_LOGIN_CLIENT_ID 'クライアント ID（後で入れるなら空）' "$(env_value GOOGLE_LOGIN_CLIENT_ID)"
-ask GOOGLE_LOGIN_CLIENT_SECRET 'クライアントのシークレット' "$(env_value GOOGLE_LOGIN_CLIENT_SECRET)" secret
+ask_secret GOOGLE_LOGIN_CLIENT_SECRET 'クライアントのシークレット' "$(env_value GOOGLE_LOGIN_CLIENT_SECRET)"
 
 say '6. 更新（仕様書 第8.6.4節）'
 info '署名つきのリリースのタグを夜に見に行き、あれば入れます。署名を確かめる鍵（allowed_signers）が要ります'

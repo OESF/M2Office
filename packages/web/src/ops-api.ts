@@ -243,8 +243,8 @@ export interface CloudBackupViewRow {
 
 /** 運営の AI の設定（鍵の値は持たない）。 */
 export interface OpsAiSettingsView {
-  /** いま効いている鍵: 画面で入れたもの・配備の設定のもの・無し。`tail` は末尾 4 文字。 */
-  key: { source: 'screen' | 'env' | 'none'; tail: string | null; setAt: string | null; setBy: string | null };
+  /** いま効いている鍵: 画面で入れたもの・配備の設定のもの・無し。`tail` は末尾 4 文字。`problem` は貼り間違いの言葉（無ければ null）。 */
+  key: { source: 'screen' | 'env' | 'none'; tail: string | null; setAt: string | null; setBy: string | null; problem: string | null };
   /** 会社ごとの上限の既定（円）。画面で決めていなければ `null`（配備の設定の `envTenantCapJpy` が効く）。 */
   tenantCapJpy: number | null;
   /** 運営の鍵の全体の月の上限（円）。 */
@@ -390,7 +390,7 @@ export const opsApi = {
   aiSettings: () => call<OpsAiSettingsView>('/settings/ai'),
   setAiKey: (apiKey: string) => call<{ ok: true; ms: number }>('/settings/ai/key', send('PUT', { apiKey })),
   deleteAiKey: () => call<{ ok: true }>('/settings/ai/key', send('DELETE')),
-  testAiKey: () => call<{ ok: boolean; ms: number; error?: string; source?: 'screen' | 'env' }>('/settings/ai/test', send('POST', {})),
+  testAiKey: () => call<{ ok: boolean; ms: number; error?: string; source?: 'screen' | 'env'; tail?: string }>('/settings/ai/test', send('POST', {})),
   setAiLimits: (b: { tenantCapJpy: number | null; platformCapJpy: number | null }) => call<{ ok: true }>('/settings/ai/limits', send('PUT', b)),
   /** 体験版（仕様書 第23.3.2節）。パスワードは出したときに 1 度だけ返る。 */
   demos: () => call<DemoList>('/demos'),

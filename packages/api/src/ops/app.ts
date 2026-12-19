@@ -12,7 +12,7 @@ import { runtimeEnvironment, sampleDays, inferenceText, localLlmFromEnv, deploym
   buildGoogleLoginUrl, createPkce, exchangeGoogleLoginCode, googleUserInfo, checkNewTenant, operatorCan, opsDomainAllowed, opsSharedDomain, OPERATOR_ROLES,
   tenantErrorText, welcomeText, tenantsCsv, statusNoticeText, SUSPEND_REASONS, LOCK_REASONS, OpsRuleError,
   OPS_PASSKEY_MAX, parseLogFilter, logExportZip, SYSTEM_LOG_PAGE, SYSTEM_LOG_EXPORT_MAX, SYSTEM_LOG_KEEP_DAYS, appPath, loadOpsManual, searchOpsManual, readOpsManualImage,
-  checkGeminiText, defaultGeminiModels, jstMonth, readCloudBackupRun, readRestorePoints, cloudBackupView, readEdgeStatus, edgeStatusView, opsHealth, type CheckResult, type SecretBox,
+  checkGeminiText, defaultGeminiModels, geminiKeyProblem, jstMonth, readCloudBackupRun, readRestorePoints, cloudBackupView, readEdgeStatus, edgeStatusView, opsHealth, type CheckResult, type SecretBox,
   checkNewDemo, demoSubdomain, demoWelcomeText, hashMachinePassword, newGuestLoginId, newGuestPassword, DEMO_COMPANY_NAME, DEMO_EXTEND_MAX_DAYS, DEMO_MAX_DAYS,
   type SystemLogLine, packExtension, ToolRegistry, BUILTIN_TOOLS, checkCrewSubmission, crewFlagLines,
   type Logger, type Operator, type OperatorRole, type OpsAction, type OpsSession, type OpsStore,
@@ -750,7 +750,9 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
     const { month, start } = jstMonth(new Date());
     const [s, used] = await Promise.all([store.platformAiSettings(), store.platformAiTotal(start).catch(() => 0)]);
     return c.json({
-      key: { source: s.keySet ? 'screen' : aiDeps.env.key ? 'env' : 'none', tail: s.keySet ? s.keyTail : aiDeps.env.key ? aiDeps.env.key.slice(-4) : null, setAt: s.keySetAt, setBy: s.keySetBy },
+      key: { source: s.keySet ? 'screen' : aiDeps.env.key ? 'env' : 'none', tail: s.keySet ? s.keyTail : aiDeps.env.key ? aiDeps.env.key.slice(-4) : null, setAt: s.keySetAt, setBy: s.keySetBy,
+        // 配備の設定の鍵は試さずに入るので、つながった鍵などの貼り間違いをここで見せる
+        problem: !s.keySet && aiDeps.env.key ? geminiKeyProblem(aiDeps.env.key) : null },
       tenantCapJpy: s.tenantCapJpy, platformCapJpy: s.platformCapJpy, envTenantCapJpy: aiDeps.env.tenantCapJpy,
       month: { month, usedJpy: Math.round(used) },
     });
@@ -760,12 +762,13 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
     if (!aiDeps) return c.json({ error: 'AI の設定は使えません（暗号の鍵の設定がありません）' }, 503);
     const b = await c.req.json<{ apiKey?: string }>().catch(() => ({} as { apiKey?: string }));
     const apiKey = (b.apiKey ?? '').trim();
-    if (!/^[A-Za-z0-9_-]{20,200}$/.test(apiKey)) return c.json({ error: '鍵の形が違います（Google AI Studio で出した API の鍵を入れてください）' }, 400);
+    const problem = geminiKeyProblem(apiKey);
+    if (problem) return c.json({ error: problem }, 400);
     const r = await checkKey(apiKey);
     const op = c.get('operator');
     if (!r.ok) {
       await store.audit(op.id, 'settings.ai_key_rejected', 'settings', 'ai', { tail: apiKey.slice(-4) });
-      return c.json({ error: `この鍵では Gemini に問い合わせられませんでした（${r.error}）。保存していません` }, 400);
+      return c.json({ error: `入れた鍵（末尾 ${apiKey.slice(-4)}）は保存していません。${r.error}` }, 400);
     }
     await store.setPlatformAiKey(aiDeps.box.encrypt(apiKey), apiKey.slice(-4), op.id);
     await store.audit(op.id, 'settings.ai_key', 'settings', 'ai', { tail: apiKey.slice(-4) });
@@ -787,9 +790,10 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
       try { key = aiDeps.box.decrypt(enc); } catch { return c.json({ ok: false, ms: 0, error: '画面で入れた鍵を復号できませんでした（暗号の鍵が違います）' }); }
     }
     if (!key) return c.json({ ok: false, ms: 0, error: '運営の鍵が入っていません' });
-    const r = await checkKey(key);
+    const problem = geminiKeyProblem(key);
+    const r = problem ? { ok: false as const, ms: 0, error: problem } : await checkKey(key);
     await store.audit(c.get('operator').id, 'settings.ai_test', 'settings', 'ai', { ok: r.ok });
-    return c.json({ ...r, source: enc ? 'screen' : 'env' });
+    return c.json({ ...r, source: enc ? 'screen' : 'env', tail: key.slice(-4) });
   });
   app.put('/v1/ops/settings/ai/limits', async (c) => {
     if (!can(c, 'settings.manage')) return denied(c);

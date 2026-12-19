@@ -111,7 +111,7 @@ export { fetchGooglePhoto, isGooglePhotoUrl, MAX_PHOTO_BYTES } from './google/ph
 export {
   TenantAiResolver, platformAi, platformKeyAllowed, type GeminiModels, type GeminiSettingsMeta, type ResolvedGemini, type TenantAiResolverDeps,
 } from './secrets/tenant-ai.js';
-export { checkGeminiText, checkGeminiLive, type CheckResult } from './secrets/gemini-check.js';
+export { checkGeminiText, checkGeminiLive, geminiKeyProblem, type CheckResult } from './secrets/gemini-check.js';
 export {
   PlatformAiSource, PostgresPlatformAiSettingsReader, envTenantCapJpy,
   type PlatformAiSettings, type PlatformAiSettingsReader, type PlatformAiBase,

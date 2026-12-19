@@ -1321,7 +1321,8 @@ function AiSettingsCard({ me }: { me: OpsMe }) {
         <>
           <dl className="kv">
             <dt>体験版の鍵（Gemini）</dt>
-            <dd>{s.key.source === 'none' ? <span className="badge warn">{keyText}</span> : keyText}</dd>
+            <dd>{s.key.source === 'none' ? <span className="badge warn">{keyText}</span> : keyText}
+              {s.key.problem && <p className="error small">{s.key.problem}</p>}</dd>
             <dt>今月の体験版の鍵の費用（{s.month.month}）</dt>
             <dd>{yenText(used)}{s.platformCapJpy ? ` ／ 全体の上限 ${yenText(s.platformCapJpy)}（${pct}%）` : ''}
               {pct !== null && pct >= 100 ? <span className="badge danger">上限に達しています</span> : pct !== null && pct >= 80 ? <span className="badge warn">8 割を超えました</span> : null}</dd>
@@ -1329,9 +1330,10 @@ function AiSettingsCard({ me }: { me: OpsMe }) {
           <div className="row wrap">
             <button className="btn ghost small" disabled={busy || s.key.source === 'none'} onClick={() => void run(async () => {
               const r = await opsApi.testAiKey();
-              if (!r.ok) throw new OpsApiError(r.error ?? 'つながりませんでした', 0);
-              return `つながりました（${r.ms} ms）`;
-            }, 'つながりませんでした')}>つながるか試す</button>
+              const which = r.tail ? `${r.source === 'screen' ? '画面で入れた鍵' : '配備の設定の鍵'}（末尾 ${r.tail}）` : '保存してある鍵';
+              if (!r.ok) throw new OpsApiError(`${which}ではつながりませんでした。${r.error ?? ''}`, 0);
+              return `${which}でつながりました（${r.ms} ms）`;
+            }, 'つながりませんでした')}>保存してある鍵を試す</button>
             {edit && s.key.source === 'screen' && (
               <button className="btn danger small" disabled={busy} onClick={() => {
                 if (!confirm('画面で入れた体験版の鍵を削除しますか？（配備の設定の鍵があれば、それに戻ります）')) return;

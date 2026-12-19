@@ -21,6 +21,7 @@ git clone --branch <リリースのタグ> https://github.com/OESF/M2Office.git 
 ```
 
 - `setup.sh` は `sudo` を付けずに、自分の名前の利用者で走らせる。要るところだけ `sudo` を使う。
+- 鍵とシークレットは、貼っても画面に何も出ない。1 回だけ貼って Enter を押すと、受け取った字数が出る（`deploy/shared/ask-secret.sh`）。
 - 取ってくるのは**リリースのタグ**（`v` で始まる版）。開発中の枝は入れない（スクリプトが確かめる）。
 - 何度走らせてもよい。答えは `/etc/m2office/setup.conf` に残り、次の既定になる。秘密の値とデータベースは作り直さない。
 

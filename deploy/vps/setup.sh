@@ -51,17 +51,14 @@ info() { printf '  %s\n' "$*"; }
 warn() { printf '  \033[33m注意:\033[0m %s\n' "$*"; }
 die() { printf '\n\033[31mエラー:\033[0m %s\n' "$*" >&2; exit 1; }
 
-# 答えを尋ねる。ask 変数名 "問い" 既定 [secret]。Enter は既定のまま、「-」は空にする（入れた答えを外すため）
+# 画面に出さない値（鍵・シークレット）は ask_secret で尋ねる
+. "$SCRIPT_DIR/../shared/ask-secret.sh"
+
+# 答えを尋ねる。ask 変数名 "問い" 既定。Enter は既定のまま、「-」は空にする（入れた答えを外すため）
 ask() {
-  local name=$1 question=$2 def=${3:-} secret=${4:-} reply
-  if [ -n "$secret" ]; then
-    local shown=''; [ -n "$def" ] && shown='（入っています。変えないなら Enter）'
-    printf '  %s%s: ' "$question" "$shown"
-    IFS= read -rs reply; printf '\n'
-  else
-    printf '  %s [%s]: ' "$question" "$def"
-    IFS= read -r reply
-  fi
+  local name=$1 question=$2 def=${3:-} reply
+  printf '  %s [%s]: ' "$question" "$def"
+  IFS= read -r reply
   [ -z "$reply" ] && reply=$def
   [ "$reply" = - ] && reply=''
   printf -v "$name" '%s' "$reply"
@@ -171,14 +168,14 @@ if [ -n "$BACKUP_GCS_BUCKET" ]; then
   ask BACKUP_GCS_KEY_SOURCE "バックアップ用のサービスアカウントの鍵（JSON）を VPS に置いた場所${key_def}" ''
 fi
 GEMINI_API_KEY=$(env_value GEMINI_API_KEY)
-ask GEMINI_API_KEY 'Gemini の API の鍵（後でもよい。マスター管理画面でも入れられる）' "$GEMINI_API_KEY" secret
+ask_secret GEMINI_API_KEY 'Gemini の API の鍵（後でもよい。マスター管理画面でも入れられる）' "$GEMINI_API_KEY" gemini
 GOOGLE_LOGIN_CLIENT_ID=$(env_value GOOGLE_LOGIN_CLIENT_ID)
 ask GOOGLE_LOGIN_CLIENT_ID 'Google のログインの OAuth クライアントの ID（後でもよい）' "$GOOGLE_LOGIN_CLIENT_ID"
 GOOGLE_LOGIN_CLIENT_SECRET=$(env_value GOOGLE_LOGIN_CLIENT_SECRET)
-ask GOOGLE_LOGIN_CLIENT_SECRET 'そのシークレット' "$GOOGLE_LOGIN_CLIENT_SECRET" secret
+ask_secret GOOGLE_LOGIN_CLIENT_SECRET 'Google のログインの OAuth クライアントのシークレット' "$GOOGLE_LOGIN_CLIENT_SECRET"
 # 警戒のときの知らせの受け口（仕様書 第23.8.7節「警戒のときの知らせ」）。URL に鍵が入るので、秘密として尋ね、画面に出さない
 M2O_OPS_ALERT_WEBHOOK=$(env_value M2O_OPS_ALERT_WEBHOOK)
-ask M2O_OPS_ALERT_WEBHOOK '警戒を知らせる Google Chat か Slack の受け口（Webhook の URL。使わないなら空のまま。外すなら -）' "$M2O_OPS_ALERT_WEBHOOK" secret
+ask_secret M2O_OPS_ALERT_WEBHOOK '警戒を知らせる Google Chat か Slack の受け口（Webhook の URL。使わないなら空のまま。外すなら -）' "$M2O_OPS_ALERT_WEBHOOK"
 [ -z "$M2O_OPS_ALERT_WEBHOOK" ] || [[ "$M2O_OPS_ALERT_WEBHOOK" =~ ^https://[^[:space:]]+$ ]] || die '警戒を知らせる受け口は https:// で始まる URL にしてください'
 [[ "$BASE_DOMAIN" =~ ^[a-z0-9.-]+\.[a-z]+$ ]] || die "ドメインの形が違います: $BASE_DOMAIN"
 [[ "$ACME_EMAIL" == *@* ]] || die '証明書の連絡先のメールアドレスを入れてください'
