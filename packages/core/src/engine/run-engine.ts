@@ -32,6 +32,7 @@ import { validateToolArgs, type PreparedCall, type Tool, type ToolContext, type 
 import { ConnectorUnavailableError, type WorkspaceConnector } from '../connectors/types.js';
 import type { FileStore } from '../files/store.js';
 import type { ResearchProvider } from '../research/provider.js';
+import type { JmaWeather } from '../weather/jma.js';
 import { silentLogger, type Logger } from '../log/logger.js';
 import { checkToolReturns } from '../tools/returns.js';
 import { toolGaps, type ToolGapKind } from '../tools/gaps.js';
@@ -341,6 +342,8 @@ export interface RunEngineDeps {
   };
   /** その日がお知らせで出した休業の期間に入るか（予定の候補で休業日を避ける。第35.7節）。 */
   closedOn?(tenantId: string, day: string): Promise<boolean>;
+  /** 天気の予報（気象庁。第9.5.5.1.3節）。ブリーフのツールに渡す */
+  weather?: Pick<JmaWeather, 'place' | 'days'>;
   /** 消費税の税率の表（運営が直したもの。第15.1.1.1節）。ツールに渡す */
   taxTable?(): Promise<TaxRateEntry[]>;
   /** Webの分析（内蔵の拡張。仕様書 第34章）。ツールに渡す。 */
@@ -1772,6 +1775,7 @@ export class RunEngine {
       compartment: def.compartment, repo, connector, files, research,
       // お知らせで出した休業の期間（予定の候補で休業日を避ける。第35.7節）
       ...(this.deps.closedOn ? { closedOn: (day: string) => this.deps.closedOn!(run.tenantId, day) } : {}),
+      ...(this.deps.weather ? { weather: this.deps.weather } : {}),
       ...(this.deps.taxTable ? { taxTable: this.deps.taxTable } : {}),
       approvalsAhead, allowedTools: def.tools, ...(origin ? { extensionOrigin: origin } : {}), isGoogleTool: (name) => !!registry.get(name)?.google,
       // 画像から文字を読む手段。推論が持っていなければ渡さない（第9.4.1節、Q-56）

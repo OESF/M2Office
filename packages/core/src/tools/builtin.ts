@@ -22,6 +22,7 @@ import { GOOGLE_TOOLS } from './google.js';
 import { PROFILE_TOOLS } from './profile.js';
 import { CARD_TOOLS } from '../cards/tools.js';
 import { BRIEF_TOOLS } from '../brief/tools.js';
+import { WEATHER_TOOLS } from '../weather/tools.js';
 import { NOTICE_TOOLS } from '../notices/tools.js';
 import { MEMO_TOOLS } from '../memos/tools.js';
 import { EXTENSION_BUILDER_TOOLS } from '../extension-tables/builder-tools.js';
@@ -230,6 +231,8 @@ export const BUILTIN_TOOLS: Tool[] = [
   ...CARD_TOOLS,
   // 朝のブリーフの中身と社内のお知らせ（第9.5.5.1.1節・第10.15節）
   ...BRIEF_TOOLS,
+  // ブリーフの天気（会社・自宅・出張先。第9.5.5.1.3節）
+  ...WEATHER_TOOLS,
   ...NOTICE_TOOLS,
   ...MEMO_TOOLS,
   // 拡張機能を作る（第50.8節）

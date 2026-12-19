@@ -4,6 +4,7 @@
  * @see 仕様書 第9.4節 ツールと承認の対応
  */
 
+import type { JmaWeather } from '../weather/jma.js';
 import type { SlideDeckService } from '../slides/decks.js';
 import type { SlideThemeService } from '../slides/themes.js';
 import type { RiskLevel, TaxRateEntry } from '@m2office/shared';
@@ -55,6 +56,8 @@ export interface ToolContext {
    * お知らせの作成を使っていない環境では無い
    */
   closedOn?(day: string): Promise<boolean>;
+  /** 天気の予報（気象庁。ブリーフの `weather.forecast`。第9.5.5.1.3節）。無ければ「準備がありません」と返す */
+  weather?: Pick<JmaWeather, 'place' | 'days'>;
   /** 消費税の税率の表（運営がマスター管理画面で直したもの。無ければ同梱の表。仕様書 第15.1.1.1節）。見積書が使う */
   taxTable?(): Promise<TaxRateEntry[]>;
   repo: Repository;

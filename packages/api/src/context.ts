@@ -1163,6 +1163,7 @@ export function buildDeps(): AppDeps {
     catalog: exportCatalog(exportSourceDeps),
   };
   const engine = new RunEngine({
+    weather: jma,
     reportExport: reportExports,
     repo, llm, registry, connector, files, logger: log, research, cards, notices, memos, extensionTables, extensionBuilder, mailEntrance, chatEntrance, formEntrance, callEntrance, extensionSettings, communityCatalog, counterparts, inventory, columns, inquiries, competitors, announcements, webReview, contracts, salesDocs, subsidies, decisions, members, printDesigns, library, reservations, siteUpdates, companyDesign, siteChat, reception: { service: reception }, expenses: { service: expenses },
     mail: { store: mailStore },

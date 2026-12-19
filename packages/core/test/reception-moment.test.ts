@@ -49,10 +49,10 @@ test('その時の様子: 時間帯・季節・休み（会社の営業日で決
 });
 
 test('予報の区域: 住所の市区町村から決める。大きな市・郡も合わせ、無ければ都道府県', () => {
-  assert.deepEqual(jmaPlaceOf(TABLE, '〒100-0001 東京都千代田区千代田1-1'), { office: '130000', class10: '130010' });
-  assert.deepEqual(jmaPlaceOf(TABLE, '神奈川県横浜市港北区日吉'), { office: '140000', class10: '140010' });
-  assert.deepEqual(jmaPlaceOf(TABLE, '北海道虻田郡ニセコ町'), { office: '016000', class10: '016030' });
-  assert.deepEqual(jmaPlaceOf(TABLE, '東京都八王子市'), { office: '130000', class10: '' });
+  assert.deepEqual(jmaPlaceOf(TABLE, '〒100-0001 東京都千代田区千代田1-1'), { office: '130000', class10: '130010', city: '千代田区', area: '東京地方' });
+  assert.deepEqual(jmaPlaceOf(TABLE, '神奈川県横浜市港北区日吉'), { office: '140000', class10: '140010', city: '横浜市', area: '神奈川県東部' });
+  assert.deepEqual(jmaPlaceOf(TABLE, '北海道虻田郡ニセコ町'), { office: '016000', class10: '016030', city: 'ニセコ町', area: '北海道後志地方' });
+  assert.deepEqual(jmaPlaceOf(TABLE, '東京都八王子市'), { office: '130000', class10: '', city: '', area: '東京都' });
   assert.equal(jmaPlaceOf(TABLE, '住所の分からない文'), null);
 });
 

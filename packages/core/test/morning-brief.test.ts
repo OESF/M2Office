@@ -54,7 +54,9 @@ test('朝のブリーフ: 公式の業務で、読むだけのツールだけを
   assert.ok(MORNING_BRIEF.tools.includes('web.research') && MORNING_BRIEF.tools.includes('profile.read'));
   const [collect, outside] = MORNING_BRIEF.steps;
   assert.ok(collect?.type === 'agent' && collect.tools?.includes('profile.read') && !collect.tools.includes('web.research'), '本人の情報を読んでから調べる');
-  assert.ok(outside?.type === 'agent' && /天気/.test(outside.instruction) && /ニュース/.test(outside.instruction) && /市区町村の名前だけ/.test(outside.instruction));
+  assert.ok(outside?.type === 'agent' && /ニュース/.test(outside.instruction));
+  // 天気は気象庁の予報で読み、検索しない。出張先は推測しない（第9.5.5.1.3節）
+  assert.ok(outside?.type === 'agent' && outside.required?.includes('weather.forecast') && /天気を web\.research で調べない/.test(outside.instruction) && /推測しない/.test(outside.instruction));
   assert.ok(!MORNING_BRIEF.steps.some((s) => s.type === 'approval'), '承認は無い');
   assert.ok(OFFICIAL_AGENTS.find((a) => a.id === 'secretary-lookup')!.tools.includes('profile.read'), '調べものも出発地を読める');
 });
@@ -78,9 +80,9 @@ test('週次ブリーフ: 読むだけで、配信のツールを使わない。
   const [collect, outside, events, write] = AG05_WEEKLY_BRIEF.steps;
   assert.ok(collect?.type === 'agent' && collect.required?.includes('brief.settings') && collect.required.includes('notices.list'));
   assert.ok(collect?.type === 'agent' && !collect.tools?.includes('web.research'), '本人の情報を読んでから調べる');
-  assert.ok(outside?.type === 'agent' && /週間天気予報/.test(outside.instruction) && /前週比/.test(outside.instruction));
+  assert.ok(outside?.type === 'agent' && outside.required?.includes('weather.forecast') && /range week/.test(outside.instruction) && /前週比/.test(outside.instruction));
   assert.ok(events?.type === 'agent' && events.required?.includes('web.research') && /展示会/.test(events.instruction), 'イベントは段を分けて必ず調べる');
-  assert.ok(outside?.type === 'agent' && /weeklyOmit/.test(outside.instruction) && /市区町村の名前だけ/.test(outside.instruction));
+  assert.ok(outside?.type === 'agent' && /weeklyOmit/.test(outside.instruction) && /天気を web\.research で調べない/.test(outside.instruction));
   assert.ok(write?.type === 'agent' && /曜日ごと/.test(write.instruction) && /日付と出典/.test(write.instruction), 'Web の数字には日付と出典');
   assert.ok(!AG05_WEEKLY_BRIEF.steps.some((s) => s.type === 'approval'), '承認は無い');
 });

@@ -83,10 +83,9 @@ export function buildDataRecipients(f: DataRecipientFacts): DataRecipient[] {
       location: '国外を含む（Google の設備）', contract: f.ai.geminiSource === 'tenant' ? 'company' : 'operator', active: cloudAi && (!!f.receptionVoice || !!f.receptionBadge),
     },
     {
-      // 受付係の一声に使う天気（第56.28節）。会社の住所から決めた予報の区域の番号だけを送る
-      id: 'jma', name: '気象庁（天気予報）', purpose: '受付係が、会社の地域の今日の天気に合う一声をかける',
-      data: '予報の区域の番号だけ（会社の住所や名前、人の情報は渡さない）', location: '日本（気象庁の設備）', contract: 'operator',
-      active: !!f.receptionVoice || !!f.receptionBadge,
+      // ブリーフの天気（第9.5.5.1.3節）と、受付係の一声に使う天気（第56.28節）。予報の区域の番号だけを送る。ブリーフは全員に届くので、いつも使う渡し先
+      id: 'jma', name: '気象庁（天気予報）', purpose: 'ブリーフで会社・自宅・出張先の天気を伝える。受付係が、会社の地域の今日の天気に合う一声をかける',
+      data: '予報の区域の番号だけ（住所や名前、予定の中身、人の情報は渡さない）', location: '日本（気象庁の設備）', contract: 'operator', active: true,
     },
     { id: 'wordpress', name: '会社の WordPress', purpose: 'コラムの公開・サイトのページの直し', data: 'コラムの本文と画像・直したページの本文', location: '会社の Web サイトの置き場', contract: 'company', active: (f.extensions.columns || f.extensions.siteUpdates) && f.credentials.has('wordpress') },
     { id: 'wordpress-org', name: 'WordPress.org', purpose: 'サイトのプラグイン・テーマ・本体に新しい版があるかを調べる', data: 'プラグインとテーマの名前（サイトの名前や URL は渡さない）', location: '国外を含む（WordPress.org の設備）', contract: 'operator', active: f.extensions.siteUpdates && f.credentials.has('wordpress') },
