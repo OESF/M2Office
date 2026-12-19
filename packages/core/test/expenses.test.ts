@@ -262,7 +262,7 @@ test('アカウントの無い人は、代わりに入れるか、本人のス�
   const own = ok(await s.service.add(a, { ...lunch, person: { kind: 'user', id: 'boss' } })).item;
   assert.deepEqual([own.person.id, own.enteredBy.kind], ['e1', 'self'], '本人の分しか入れられない');
   assert.equal(ok(await s.service.submit(a, [own.id])).submitted, 1);
-  assert.equal(Object.keys((await s.service.phoneHome(a))!).sort().join(), 'carRate,categories,companyName,name');
+  assert.equal(Object.keys((await s.service.phoneHome(a))!).sort().join(), 'carRate,categories,closing,companyName,name,passes');
   assert.ok(!JSON.stringify(await s.service.phoneHome(a)).includes('会議費'), '勘定科目は渡さない');
 
   assert.deepEqual((await s.service.outsidePeople(who('u1')))!.map((p) => [p.employeeId, p.phone]), [['e1', 'registered'], ['e2', 'none']]);
@@ -295,7 +295,7 @@ test('スマホの登録: QR は 7 日、使わなければ 90 日で切れ、�
 const item = (more: Partial<ExpenseItem> = {}): ExpenseItem => ({
   id: 'abcdef12-0000', person: { kind: 'user', id: 'u1', name: '佐藤 花子' }, enteredBy: { kind: 'user', id: 'u1', name: '' }, date: '2026-12-18', categoryId: 'supplies', amount: 1320, payee: 'ガンマ文具',
   note: '', attendees: '', invoiceNumber: 'T1234567890123', taxLines: [{ rate: 10, amount: 1100 }, { rate: 8, amount: 220 }], route: null, amountSource: 'receipt', sourceNote: '', status: 'confirmed', returnReason: '',
-  flags: [], receipt: null, submittedAt: null, confirmedAt: null, confirmedBy: null, paidAt: null, exportedAt: null, createdAt: '', updatedAt: '', ...more,
+  flags: [], checks: [], receipt: null, submittedAt: null, confirmedAt: null, confirmedBy: null, paidAt: null, payMonth: null, exportedAt: null, createdAt: '', updatedAt: '', ...more,
 });
 
 test('税の扱い: 登録番号・公共交通・出張旅費等・少額特例は適格、ほかは取引の日の経過措置の割合', () => {
@@ -407,10 +407,10 @@ test('秘書のツール: 区間から運賃を調べて入れる・確定のツ
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
 const dbReady = await (async () => {
   const c = new pg.Client({ connectionString: APP, connectionTimeoutMillis: 1500 });
-  try { await c.connect(); await c.query(`select set_config('app.tenant_id', 't-alpha', false)`); await c.query('select exported_at from exp_items limit 1'); return true; } catch { return false; } finally { await c.end().catch(() => undefined); }
+  try { await c.connect(); await c.query(`select set_config('app.tenant_id', 't-alpha', false)`); await c.query('select pay_month from exp_items limit 1'); return true; } catch { return false; } finally { await c.end().catch(() => undefined); }
 })();
 
-test('置き場（PostgreSQL）: 読み書き・探す・状態を進める・重なり・領収書・スマホ・消す。ほかの会社からは見えない', { skip: dbReady ? false : '開発のデータベース（移行 244 まで）が動いていません' }, async () => {
+test('置き場（PostgreSQL）: 読み書き・探す・状態を進める・重なり・領収書・スマホ・消す。ほかの会社からは見えない', { skip: dbReady ? false : '開発のデータベース（移行 245 まで）が動いていません' }, async () => {
   const repo = new PostgresRepository(APP);
   const store = new PostgresExpenseStore(APP);
   const t = 't-alpha';

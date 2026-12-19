@@ -80,8 +80,9 @@ export function expensesRoute(deps: AppDeps) {
     const [officer, admin, people] = [await service.isOfficer(w), await service.isAdmin(w), await service.people(w)];
     return c.json({
       officer, admin, people, me: w.userId, categories: settings.categories, carRate: settings.carRate,
+      closing: await service.closing(w.tenantId), passes: (await service.passes(w)) ?? [],
       ...(officer || admin ? {
-        settings, officers: (await service.officers(w.tenantId)).map((u) => ({ id: u.id, name: u.displayName })),
+        settings, rules: await service.rules(w), payroll: (await service.payoutOf(w.tenantId, []))?.label ?? null, officers: (await service.officers(w.tenantId)).map((u) => ({ id: u.id, name: u.displayName })),
         users: (await deps.repo.listUsers(w.tenantId)).filter((u) => u.status === 'active').map((u) => ({ id: u.id, name: u.displayName })),
       } : {}),
     });
@@ -138,6 +139,9 @@ export function expensesRoute(deps: AppDeps) {
   /** 区間の運賃を調べる（本文 `{ from, to, via, date, fresh }`）。 */
   app.post('/fare', async (c) => send(c, await service.fare(who(c), await body(c))));
 
+  /** 本人の定期の区間を入れ替える（本文 `{ passes }`。第57.6.4節）。 */
+  app.put('/passes', async (c) => send(c, await service.savePasses(who(c), (await body(c))['passes'])));
+
   // ---- アカウントの無い人（第57.3.1節） ---------------------------------------------------------------
 
   app.get('/outside', async (c) => c.json({ people: (await service.outsidePeople(who(c))) ?? [] }));
@@ -171,7 +175,7 @@ export function expensesRoute(deps: AppDeps) {
       ...(q('q')?.trim() ? { q: q('q')!.trim().slice(0, 80) } : {}), ...(personId && (kind === 'user' || kind === 'employee') ? { person: { kind, id: personId } } : {}),
       limit: 500, offset: Math.max(0, numberOf(q('offset')) ?? 0),
     });
-    return r ? c.json(r) : c.json({ error: '経費の担当だけが開けます' }, 403);
+    return r ? c.json({ ...r, payroll: await service.payoutOf(who(c).tenantId, r.items) }) : c.json({ error: '経費の担当だけが開けます' }, 403);
   });
 
   app.post('/review/confirm', async (c) => send(c, await service.confirm(who(c), idsOf((await body(c))['ids']))));
@@ -189,6 +193,14 @@ export function expensesRoute(deps: AppDeps) {
     return new Response(Buffer.from(r.bytes), {
       headers: { 'content-type': r.mime, 'cache-control': 'no-store', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(r.name)}` },
     });
+  });
+
+  /** 規程から決まりを読み直す（経費の担当と管理者。第57.5.1節）。 */
+  app.post('/rules/refresh', async (c) => {
+    const w = who(c);
+    if (!(await service.rules(w))) return c.json({ error: '経費の担当だけが読み直せます' }, 403);
+    await service.refreshRules(w.tenantId, true);
+    return c.json(await service.rules(w));
   });
 
   app.put('/settings', async (c) => send(c, await service.updateSettings(who(c), await body(c))));

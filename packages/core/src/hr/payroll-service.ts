@@ -26,8 +26,7 @@ import type { HrStore } from './store.js';
 import type { PayrollStore } from './payroll-store.js';
 import type { AttendanceService } from './attendance-service.js';
 import { termsOn } from './attendance-service.js';
-import { periodOf } from './attendance.js';
-import { dayOfMonth } from './procedures.js';
+import { paySchedule, type ExpenseDue } from '../expenses/payroll.js';
 import { calcSlip, carryMonth, shiftMonth } from './payroll.js';
 import { Law } from './law/lookup.js';
 import type { LawBook } from './law/types.js';
@@ -45,6 +44,8 @@ export interface PayrollServiceDeps {
   allowUnverified?: boolean;
   /** 社会保険の知らせ（随時改定・加入の判定。第30.12.1節）。月の給与の点検に足す。 */
   socialHints?: (tenantId: string) => Promise<PayCheck[]>;
+  /** 給与で返す、確定した経費（人ごとの合計。第57.8.0節）。月の給与の計算のたびに引く。 */
+  expenses?: (tenantId: string) => Promise<ExpenseDue[]>;
 }
 
 /** 本人に見せる明細の一覧の 1 つ。 */
@@ -193,18 +194,16 @@ export class PayrollService {
   /** 支給月の支払日と、勤怠の期間（その月に支払日が来る締めの期間）。 */
   async schedule(tenantId: string, payMonth: string): Promise<{ payDate: string; period: { start: string; end: string; label: string } }> {
     const s = (await this.deps.repo.getTenantSettings(tenantId)).hr;
-    const [y, m] = payMonth.split('-').map(Number) as [number, number];
-    const payDate = dayOfMonth(y, m - 1, s.pay.payDay);
-    const period = periodOf(s.pay.payMonth === 'next' ? shiftMonth(payMonth, -1) : payMonth, s.pay.closingDay);
-    return { payDate, period };
+    return paySchedule(s.pay, payMonth);
   }
 
   /**
    * 支給月の全員分を計算する（残さない）。月の給与の下書きと試しの計算が使う。
    *
    * @param totalsOf 勤怠の集計を差し替える（試しの計算）。無ければ締めの期間の勤怠を使う
+   * @param expenses 給与で返す経費（人ごと）
    */
-  private async compute(tenantId: string, payMonth: string, runId: string, totalsOf?: (e: HrEmployee, days: import('@m2office/shared').AttDay[], terms: HrTerms | null) => AttTotals | null) {
+  private async compute(tenantId: string, payMonth: string, runId: string, totalsOf?: (e: HrEmployee, days: import('@m2office/shared').AttDay[], terms: HrTerms | null) => AttTotals | null, expenses: ExpenseDue[] = []) {
     const settings = (await this.deps.repo.getTenantSettings(tenantId)).hr;
     const { payDate, period } = await this.schedule(tenantId, payMonth);
     const premiumMonth = settings.payroll.collect === 'next' ? shiftMonth(payMonth, -1) : payMonth;
@@ -228,12 +227,13 @@ export class PayrollService {
         totals = t;
       }
       const std = stdAll.filter((x) => x.employeeId === e.id && x.fromMonth <= premiumMonth).sort((a, b) => b.fromMonth.localeCompare(a.fromMonth))[0]?.amount ?? null;
+      const due = expenses.find((x) => x.employeeId === e.id);
       const r = calcSlip({
         employee: e, terms, profile: profiles.find((p) => p.employeeId === e.id) ?? null, standardPay: std, totals, days: got.days, settings,
-        payMonth, payDate, periodEnd: period.end, law: this.law, adjustments: totalsOf ? [] : adjustments.filter((a) => a.employeeId === e.id),
+        payMonth, payDate, periodEnd: period.end, law: this.law, adjustments: totalsOf ? [] : [...adjustments.filter((a) => a.employeeId === e.id), ...(due && due.amount !== 0 ? [expenseAdjustment(due, payMonth)] : [])],
       });
       for (const t of r.tables) law[t.version] = { version: t.version, source: t.source, reviewed: t.review.status === 'verified' };
-      slips.push({ id: randomUUID(), runId, employeeId: e.id, employeeName: e.name, gross: r.gross, deductions: r.deductions, net: r.net, lines: r.lines, warnings: r.warnings, attendance: totals, meta: r.meta });
+      slips.push({ id: randomUUID(), runId, employeeId: e.id, employeeName: e.name, gross: r.gross, deductions: r.deductions, net: r.net, lines: r.lines, warnings: r.warnings, attendance: totals, meta: { ...r.meta, ...(due ? { expenses: { ids: due.ids, amount: due.amount } } : {}) } });
     }
     return { settings, payDate, period, premiumMonth, employees, profiles, slips, law, termsBy };
   }
@@ -248,7 +248,8 @@ export class PayrollService {
     const done = (await this.deps.store.listRuns(tenantId)).find((r) => r.kind === 'monthly' && r.payMonth === payMonth && (r.status === 'confirmed' || r.status === 'paid'));
     if (done) return { error: `${payMonthLabel(payMonth)}の給与は確定しています。確定した給与は計算し直せません` };
     const runId = randomUUID();
-    const c = await this.compute(tenantId, payMonth, runId);
+    const due = (await this.deps.expenses?.(tenantId)) ?? [];
+    const c = await this.compute(tenantId, payMonth, runId, undefined, due);
     const closed = !!(await this.deps.attendance.isClosed(tenantId, c.period.end));
     const unverified = Object.values(c.law).some((l) => !l.reviewed);
     const runWarnings: string[] = [];
@@ -267,6 +268,8 @@ export class PayrollService {
     const inRun = new Set(c.slips.map((s) => s.employeeId));
     const hints = this.deps.socialHints ? await this.deps.socialHints(tenantId).catch(() => [] as PayCheck[]) : [];
     checks.push(...hints.filter((h) => h.employeeId && inRun.has(h.employeeId)));
+    const left = due.filter((d) => !inRun.has(d.employeeId)).length;
+    if (left > 0) checks.push({ level: 'check', code: 'expenses-left', text: `確定した経費のある ${left} 人が、この月の給与の対象に入っていません。経費は「経費の精算」に残ります` });
     const run: PayRun = {
       id: runId, kind: 'monthly', payMonth, payDate: c.payDate, periodStart: c.period.start, periodEnd: c.period.end, status: 'draft', law: c.law, warnings: runWarnings,
       calculatedAt: new Date().toISOString(), checks,
@@ -293,7 +296,9 @@ export class PayrollService {
     const blockers = this.blockers(run);
     if (blockers.length) return { error: '点検で止まっているものがあるため、確定できません', blockers };
     const unverified = Object.values(run.law).some((l) => !l.reviewed);
-    const done = await this.deps.store.confirmRun(tenantId, runId, userId, unverified);
+    const expenses = run.kind === 'monthly' ? (await this.deps.store.listSlips(tenantId, runId)).flatMap((s) => (s.meta?.expenses ? [s.meta.expenses] : [])) : [];
+    const done = await this.deps.store.confirmRun(tenantId, runId, userId, unverified, expenses);
+    if (done === 'expenses-changed') return { error: '計算したあとで、給与で返す経費が変わりました（確定の取り消しか、先の支払い）。計算し直してください' };
     if (!done) return { error: 'この回は確定できません（すでに確定したか、計算し直されました）' };
     // 明細を本人に出す（画面で受け取る同意のある人だけ。無い人は PDF で渡す）
     const [slips, profiles] = await Promise.all([this.deps.store.listSlips(tenantId, runId), this.deps.store.listProfiles(tenantId)]);
@@ -694,7 +699,9 @@ export class PayrollService {
     if (!YMD.test(payDate)) return { error: '差額を払う日を YYYY-MM-DD で入れてください' };
     if (await this.confirmedRun(tenantId, 'correction', original.payMonth)) return { error: 'この月の訂正の回は確定しています。さらに直すときは、次の月の調整の行を使ってください' };
     const newId = randomUUID();
-    const [before, c] = await Promise.all([this.deps.store.listSlips(tenantId, runId), this.compute(tenantId, original.payMonth, newId)]);
+    const before = await this.deps.store.listSlips(tenantId, runId);
+    // 元の回で返した経費は、同じ額のまま足して比べる（訂正の回で経費の差額を出さない）
+    const c = await this.compute(tenantId, original.payMonth, newId, undefined, before.flatMap((s) => (s.meta?.expenses ? [{ employeeId: s.employeeId, ...s.meta.expenses }] : [])));
     const ids = [...new Set([...before.map((s) => s.employeeId), ...c.slips.map((s) => s.employeeId)])];
     const slips: PaySlip[] = [];
     for (const id of ids) {
@@ -761,6 +768,14 @@ export class PayrollService {
     };
     await this.deps.repo.appendAudit(ev);
   }
+}
+
+/** 給与で返す経費を、調整の行の形にする。所得税・雇用保険・社会保険の報酬に入れない（第57.8.0節）。 */
+function expenseAdjustment(due: ExpenseDue, payMonth: string): PayAdjustment {
+  return {
+    id: 'expenses', employeeId: due.employeeId, kind: 'monthly', payMonth, label: '立替えの精算', direction: due.amount > 0 ? 'pay' : 'deduct', amount: Math.abs(due.amount),
+    taxable: false, insurable: false, reason: `経費 ${due.ids.length} 件`, source: 'expenses',
+  };
 }
 
 /** 明細から、社会保険料等を引いた後の額（控えが無い古い明細は、所得税の行の根拠から読む）。 */

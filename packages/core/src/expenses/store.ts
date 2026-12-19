@@ -7,7 +7,7 @@
  */
 
 import pg from 'pg';
-import type { ExpenseFareSource, ExpenseFlagKind, ExpenseItem, ExpenseReceipt, ExpenseRoute, ExpenseStatus, ExpenseTaxLine } from '@m2office/shared';
+import type { ExpenseCheckNote, ExpenseFareSource, ExpenseFlagKind, ExpenseItem, ExpensePass, ExpenseReceipt, ExpenseRoute, ExpenseRule, ExpenseStatus, ExpenseTaxLine } from '@m2office/shared';
 import { createPool } from '../repository/pool.js';
 
 /** スマホの登録（第57.3.1節）。 */
@@ -61,6 +61,15 @@ export interface ExpenseTransition {
   reason?: string;
 }
 
+/** 会社ごとの経費の控え（規程から読み取った決まり）。 */
+export interface ExpenseRulesState {
+  rules: ExpenseRule[];
+  /** 読んだ規程の節のハッシュ。変わったら読み直す */
+  hash: string | null;
+  readAt: string | null;
+  error: string;
+}
+
 /** 経費の置き場。 */
 export interface ExpenseStore {
   createItem(tenantId: string, item: ExpenseItem, routeKey: string | null): Promise<void>;
@@ -73,7 +82,7 @@ export interface ExpenseStore {
   countItems(tenantId: string, q: ExpenseQuery): Promise<number>;
   /** `from` の状態にあるものだけを進める。進めた ID を返す。 */
   transition(tenantId: string, ids: string[], from: ExpenseStatus[], t: ExpenseTransition): Promise<string[]>;
-  setFlags(tenantId: string, id: string, flags: ExpenseFlagKind[]): Promise<void>;
+  setFlags(tenantId: string, id: string, flags: ExpenseFlagKind[], checks: ExpenseCheckNote[]): Promise<void>;
   markExported(tenantId: string, ids: string[], at: string): Promise<void>;
   /** 重なる経費の印（同じ領収書・同じ日付と支払先と額・同じ人の同じ日の同じ向きの区間）。 */
   duplicates(tenantId: string, item: ExpenseItem, routeKey: string | null): Promise<ExpenseFlagKind[]>;
@@ -98,6 +107,17 @@ export interface ExpenseStore {
   /** 切れていない登録（新しい順）。 */
   listPhones(tenantId: string): Promise<ExpensePhone[]>;
 
+  /** 人の定期の区間。 */
+  getPasses(tenantId: string, person: { kind: 'user' | 'employee'; id: string }): Promise<ExpensePass[]>;
+  savePasses(tenantId: string, person: { kind: 'user' | 'employee'; id: string }, passes: ExpensePass[]): Promise<void>;
+  /** 働いている人（`keep` の「種類:ID」）のほかの定期の区間を消す。 */
+  prunePasses(tenantId: string, keep: string[]): Promise<number>;
+  /** 規程から読み取った決まり。 */
+  getRules(tenantId: string): Promise<ExpenseRulesState>;
+  saveRules(tenantId: string, s: ExpenseRulesState): Promise<void>;
+  /** その締め日の知らせを、まだなら自分が送ると決める（何度呼んでも、true は 1 回だけ）。 */
+  claimReminder(tenantId: string, closing: string): Promise<boolean>;
+
   /** 残す期間を過ぎたものを引く（下書きは最後に触った日時、ほかは日付）。 */
   expired(tenantId: string, before: { draft: string; done: string }): Promise<string[]>;
   /** 期間を過ぎたものを消す。 */
@@ -113,7 +133,7 @@ interface ItemRow {
   id: string; person_kind: 'user' | 'employee'; person_id: string; person_name: string; entered_kind: 'user' | 'self'; entered_by: string; entered_name: string;
   spent_on: string | null; category_id: string; amount: number | null; payee: string; note: string; attendees: string; invoice_number: string;
   tax_lines: ExpenseTaxLine[]; route: ExpenseRoute | null; amount_source: ExpenseFareSource; source_note: string; status: ExpenseStatus; return_reason: string;
-  flags: ExpenseFlagKind[]; submitted_at: Date | string | null; confirmed_at: Date | string | null; confirmed_by: string | null; paid_at: Date | string | null;
+  flags: ExpenseFlagKind[]; checks: ExpenseCheckNote[]; pay_month: string | null; submitted_at: Date | string | null; confirmed_at: Date | string | null; confirmed_by: string | null; paid_at: Date | string | null;
   exported_at: Date | string | null; created_at: Date | string; updated_at: Date | string;
   r_id: string | null; r_kind: ExpenseReceipt['kind'] | null; r_bytes: number | null; r_sha: string | null; r_read: number | null; r_at: Date | string | null;
 }
@@ -125,7 +145,7 @@ function toItem(r: ItemRow): ExpenseItem {
     id: r.id, person: { kind: r.person_kind, id: r.person_id, name: r.person_name }, enteredBy: { kind: r.entered_kind, id: r.entered_by, name: r.entered_name },
     date: r.spent_on, categoryId: r.category_id, amount: r.amount, payee: r.payee, note: r.note, attendees: r.attendees, invoiceNumber: r.invoice_number,
     taxLines: r.tax_lines ?? [], route: r.route, amountSource: r.amount_source, sourceNote: r.source_note, status: r.status, returnReason: r.return_reason,
-    flags: r.flags, receipt: r.r_id ? { id: r.r_id, kind: r.r_kind!, bytes: r.r_bytes!, sha256: r.r_sha!, readAmount: r.r_read, uploadedAt: iso(r.r_at)! } : null,
+    flags: r.flags, checks: r.checks ?? [], payMonth: r.pay_month, receipt: r.r_id ? { id: r.r_id, kind: r.r_kind!, bytes: r.r_bytes!, sha256: r.r_sha!, readAmount: r.r_read, uploadedAt: iso(r.r_at)! } : null,
     submittedAt: iso(r.submitted_at), confirmedAt: iso(r.confirmed_at), confirmedBy: r.confirmed_by, paidAt: iso(r.paid_at), exportedAt: iso(r.exported_at),
     createdAt: iso(r.created_at)!, updatedAt: iso(r.updated_at)!,
   };
@@ -207,11 +227,11 @@ export class PostgresExpenseStore implements ExpenseStore {
   async createItem(tenantId: string, i: ExpenseItem, routeKey: string | null): Promise<void> {
     await this.q(tenantId,
       `insert into exp_items (id, tenant_id, person_kind, person_id, person_name, entered_kind, entered_by, entered_name, spent_on, category_id, amount, payee, note,
-         attendees, invoice_number, tax_lines, route, route_key, amount_source, source_note, status, flags, created_at, updated_at)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)`,
+         attendees, invoice_number, tax_lines, route, route_key, amount_source, source_note, status, flags, created_at, updated_at, checks)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)`,
       [i.id, tenantId, i.person.kind, i.person.id, i.person.name, i.enteredBy.kind, i.enteredBy.id, i.enteredBy.name, i.date, i.categoryId, i.amount, i.payee, i.note,
         i.attendees, i.invoiceNumber, JSON.stringify(i.taxLines), i.route ? JSON.stringify(i.route) : null, routeKey, i.amountSource, i.sourceNote, i.status, i.flags,
-        i.createdAt, i.updatedAt]);
+        i.createdAt, i.updatedAt, JSON.stringify(i.checks)]);
   }
 
   async getItem(tenantId: string, id: string): Promise<ExpenseItem | null> {
@@ -222,10 +242,10 @@ export class PostgresExpenseStore implements ExpenseStore {
   async updateItem(tenantId: string, i: ExpenseItem, routeKey: string | null): Promise<boolean> {
     const rows = await this.q(tenantId,
       `update exp_items set spent_on = $3, category_id = $4, amount = $5, payee = $6, note = $7, attendees = $8, invoice_number = $9, tax_lines = $10, route = $11,
-         route_key = $12, amount_source = $13, source_note = $14, flags = $15, updated_at = $16
+         route_key = $12, amount_source = $13, source_note = $14, flags = $15, updated_at = $16, checks = $18
        where tenant_id = $1 and id = $2 and status = any($17) returning id`,
       [tenantId, i.id, i.date, i.categoryId, i.amount, i.payee, i.note, i.attendees, i.invoiceNumber, JSON.stringify(i.taxLines), i.route ? JSON.stringify(i.route) : null,
-        routeKey, i.amountSource, i.sourceNote, i.flags, i.updatedAt, EDITABLE]);
+        routeKey, i.amountSource, i.sourceNote, i.flags, i.updatedAt, EDITABLE, JSON.stringify(i.checks)]);
     return rows.length > 0;
   }
 
@@ -262,8 +282,8 @@ export class PostgresExpenseStore implements ExpenseStore {
     return rows.map((r) => r.id);
   }
 
-  async setFlags(tenantId: string, id: string, flags: ExpenseFlagKind[]): Promise<void> {
-    await this.q(tenantId, `update exp_items set flags = $3 where tenant_id = $1 and id = $2`, [tenantId, id, flags]);
+  async setFlags(tenantId: string, id: string, flags: ExpenseFlagKind[], checks: ExpenseCheckNote[]): Promise<void> {
+    await this.q(tenantId, `update exp_items set flags = $3, checks = $4 where tenant_id = $1 and id = $2`, [tenantId, id, flags, JSON.stringify(checks)]);
   }
 
   async markExported(tenantId: string, ids: string[], at: string): Promise<void> {
@@ -360,6 +380,35 @@ export class PostgresExpenseStore implements ExpenseStore {
     return (await this.q<PhoneRow>(tenantId, `select * from exp_phones where tenant_id = $1 and revoked_at is null order by issued_at desc`, [tenantId])).map(toPhone);
   }
 
+  async getPasses(tenantId: string, p: { kind: 'user' | 'employee'; id: string }): Promise<ExpensePass[]> {
+    return (await this.q<{ passes: ExpensePass[] }>(tenantId, `select passes from exp_passes where tenant_id = $1 and person_kind = $2 and person_id = $3`, [tenantId, p.kind, p.id]))[0]?.passes ?? [];
+  }
+
+  async savePasses(tenantId: string, p: { kind: 'user' | 'employee'; id: string }, passes: ExpensePass[]): Promise<void> {
+    await this.q(tenantId, `insert into exp_passes (tenant_id, person_kind, person_id, passes) values ($1, $2, $3, $4)
+      on conflict (tenant_id, person_kind, person_id) do update set passes = excluded.passes, updated_at = now()`, [tenantId, p.kind, p.id, JSON.stringify(passes)]);
+  }
+
+  async prunePasses(tenantId: string, keep: string[]): Promise<number> {
+    return (await this.q(tenantId, `delete from exp_passes where tenant_id = $1 and not (person_kind || ':' || person_id = any($2)) returning person_id`, [tenantId, keep])).length;
+  }
+
+  async getRules(tenantId: string): Promise<ExpenseRulesState> {
+    const r = (await this.q<{ rules: ExpenseRule[]; rules_hash: string | null; rules_read_at: Date | string | null; rules_error: string }>(tenantId, `select * from exp_state where tenant_id = $1`, [tenantId]))[0];
+    return { rules: r?.rules ?? [], hash: r?.rules_hash ?? null, readAt: iso(r?.rules_read_at ?? null), error: r?.rules_error ?? '' };
+  }
+
+  async saveRules(tenantId: string, s: ExpenseRulesState): Promise<void> {
+    await this.q(tenantId, `insert into exp_state (tenant_id, rules, rules_hash, rules_read_at, rules_error) values ($1, $2, $3, $4, $5)
+      on conflict (tenant_id) do update set rules = excluded.rules, rules_hash = excluded.rules_hash, rules_read_at = excluded.rules_read_at, rules_error = excluded.rules_error`,
+    [tenantId, JSON.stringify(s.rules), s.hash, s.readAt, s.error]);
+  }
+
+  async claimReminder(tenantId: string, closing: string): Promise<boolean> {
+    return (await this.q(tenantId, `insert into exp_state (tenant_id, reminded_close) values ($1, $2::date)
+      on conflict (tenant_id) do update set reminded_close = excluded.reminded_close where exp_state.reminded_close is distinct from excluded.reminded_close returning tenant_id`, [tenantId, closing])).length > 0;
+  }
+
   async expired(tenantId: string, before: { draft: string; done: string }): Promise<string[]> {
     return (await this.q<{ id: string }>(tenantId,
       `select id from exp_items where tenant_id = $1 and ((status = 'draft' and submitted_at is null and updated_at < $2) or (updated_at < $3)) limit 500`,
@@ -383,6 +432,9 @@ export class MemoryExpenseStore implements ExpenseStore {
   readonly receipts: (ExpenseReceipt & { tenantId: string; itemId: string; replacedAt: string | null })[] = [];
   readonly events: (ExpenseEvent & { tenantId: string })[] = [];
   readonly phones: (ExpensePhone & { tenantId: string })[] = [];
+  readonly passes = new Map<string, ExpensePass[]>();
+  readonly rules = new Map<string, ExpenseRulesState>();
+  readonly reminded = new Map<string, string>();
 
   private view(i: ExpenseItem & { tenantId: string; routeKey: string | null }): ExpenseItem {
     const { tenantId, routeKey: _r, ...rest } = structuredClone(i);
@@ -436,7 +488,7 @@ export class MemoryExpenseStore implements ExpenseStore {
     }
     return done;
   }
-  async setFlags(tenantId: string, id: string, flags: ExpenseFlagKind[]) { const i = this.raw(tenantId, id); if (i) i.flags = flags; }
+  async setFlags(tenantId: string, id: string, flags: ExpenseFlagKind[], checks: ExpenseCheckNote[]) { const i = this.raw(tenantId, id); if (i) Object.assign(i, { flags, checks }); }
   async markExported(tenantId: string, ids: string[], at: string) { for (const id of ids) { const i = this.raw(tenantId, id); if (i) i.exportedAt = at; } }
   async duplicates(tenantId: string, item: ExpenseItem, routeKey: string | null) {
     const others = [...this.items.values()].filter((o) => o.tenantId === tenantId && o.id !== item.id && o.status !== 'withdrawn');
@@ -475,6 +527,20 @@ export class MemoryExpenseStore implements ExpenseStore {
     return hit.length;
   }
   async listPhones(tenantId: string) { return this.phones.filter((p) => p.tenantId === tenantId && !p.revokedAt).sort((a, b) => b.issuedAt.localeCompare(a.issuedAt)); }
+  async getPasses(tenantId: string, p: { kind: string; id: string }) { return this.passes.get(`${tenantId}|${p.kind}:${p.id}`) ?? []; }
+  async savePasses(tenantId: string, p: { kind: string; id: string }, passes: ExpensePass[]) { this.passes.set(`${tenantId}|${p.kind}:${p.id}`, passes); }
+  async prunePasses(tenantId: string, keep: string[]) {
+    const gone = [...this.passes.keys()].filter((k) => k.startsWith(`${tenantId}|`) && !keep.includes(k.slice(tenantId.length + 1)));
+    for (const k of gone) this.passes.delete(k);
+    return gone.length;
+  }
+  async getRules(tenantId: string) { return this.rules.get(tenantId) ?? { rules: [], hash: null, readAt: null, error: '' }; }
+  async saveRules(tenantId: string, s: ExpenseRulesState) { this.rules.set(tenantId, s); }
+  async claimReminder(tenantId: string, closing: string) {
+    if (this.reminded.get(tenantId) === closing) return false;
+    this.reminded.set(tenantId, closing);
+    return true;
+  }
   async expired(tenantId: string, before: { draft: string; done: string }) {
     return [...this.items.values()].filter((i) => i.tenantId === tenantId && ((i.status === 'draft' && !i.submittedAt && i.updatedAt < before.draft) || i.updatedAt < before.done)).map((i) => i.id);
   }

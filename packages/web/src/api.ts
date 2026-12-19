@@ -10,7 +10,7 @@
 import type { CompanyDesignView, MailOverview, MailThreadDetail, SiteEditView, SlideDesign } from '@m2office/shared';
 import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from '@m2office/shared';
 import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, ReceptionPurpose, ReceptionResponseKind, ReceptionSettings, ReceptionVisitView } from '@m2office/shared';
-import type { ExpenseCategory, ExpenseFareResult, ExpenseItem, ExpenseOutsidePerson, ExpensePerson, ExpensesSettings } from '@m2office/shared';
+import type { ExpenseCategory, ExpenseFareResult, ExpenseItem, ExpenseOutsidePerson, ExpensePass, ExpensePerson, ExpenseRulesView, ExpensesSettings } from '@m2office/shared';
 import type { ExportExternalView, ExportOptionsView, ExportRequest, ExportResultView, ExportSourceKind } from '@m2office/shared';
 import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint, NodeSecurityNotice, DeliveryView, DataRecipient, InventoryMarketCheck, InventoryUsageRow, InventoryWeeklyUsage, CardCorners, CardEnglish, LibraryFacets, LibraryItem, LibraryGraph, LibraryItemPage, LibraryItemView, LibraryMailState, LibraryProgress, LibraryShareScope, PrintDesign, PrintDesignDetailView, PrintKind, PrintSize, PrintState,
   Approval, Artifact, Brief, InventoryOrder, Notification, Run, RunStep, Schedule, ScheduleRule, Tenant,
@@ -2574,8 +2574,8 @@ export const api = {
   expenses: {
     /** 費目・経費の担当か・代わりに入れられる人。設定と利用者の一覧は、担当と管理者だけに返る。 */
     overview: () => call<{
-      officer: boolean; admin: boolean; me: string; people: ExpensePerson[] | null; categories: ExpenseCategory[]; carRate: number;
-      settings?: ExpensesSettings; officers?: { id: string; name: string }[]; users?: { id: string; name: string }[];
+      officer: boolean; admin: boolean; me: string; people: ExpensePerson[] | null; categories: ExpenseCategory[]; carRate: number; closing: string; passes: ExpensePass[];
+      settings?: ExpensesSettings; rules?: ExpenseRulesView | null; payroll?: string | null; officers?: { id: string; name: string }[]; users?: { id: string; name: string }[];
     }>('/expenses'),
     items: (offset = 0) => call<{ items: ExpenseItem[]; total: number }>(`/expenses/items?offset=${offset}`),
     add: (input: Record<string, unknown>) => call<{ item: ExpenseItem }>('/expenses/items', { method: 'POST', body: JSON.stringify(input) }),
@@ -2589,10 +2589,12 @@ export const api = {
       return call<{ item: ExpenseItem; message: string }>(`/expenses/receipts?${q}`, { method: 'POST', body: file, headers: { 'content-type': file.type || 'application/octet-stream' } });
     },
     fare: (q: { from: string; to: string; via: string; date: string; fresh?: boolean }) => call<ExpenseFareResult>('/expenses/fare', { method: 'POST', body: JSON.stringify(q) }),
+    savePasses: (passes: ExpensePass[]) => call<{ passes: ExpensePass[]; message: string }>('/expenses/passes', { method: 'PUT', body: JSON.stringify({ passes }) }),
+    refreshRules: () => call<ExpenseRulesView>('/expenses/rules/refresh', { method: 'POST', body: '{}' }),
     outside: () => call<{ people: ExpenseOutsidePerson[] }>('/expenses/outside'),
     allow: (id: string) => call<{ name: string; qr: string }>(`/expenses/outside/${encodeURIComponent(id)}/allow`, { method: 'POST', body: '{}' }),
     revoke: (id: string) => call<{ count: number }>(`/expenses/outside/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-    review: (q: Record<string, string>) => call<{ items: ExpenseItem[]; total: number }>(`/expenses/review?${new URLSearchParams(q)}`),
+    review: (q: Record<string, string>) => call<{ items: ExpenseItem[]; total: number; payroll: { label: string; ids: string[] } | null }>(`/expenses/review?${new URLSearchParams(q)}`),
     confirm: (ids: string[]) => call<{ confirmed: number; skipped: string }>('/expenses/review/confirm', { method: 'POST', body: JSON.stringify({ ids }) }),
     unconfirm: (ids: string[]) => call<{ count: number }>('/expenses/review/unconfirm', { method: 'POST', body: JSON.stringify({ ids }) }),
     paid: (ids: string[]) => call<{ count: number }>('/expenses/review/paid', { method: 'POST', body: JSON.stringify({ ids }) }),

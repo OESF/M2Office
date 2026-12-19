@@ -61,11 +61,12 @@ export class MockFareProvider implements FareProvider {
   }
 }
 
-const place = (s: string) => s.normalize('NFKC').replace(/[\s　]+/g, '').replace(/(駅|停留所|バス停)$/, '').toLowerCase();
+/** 駅や停留所の名前を、比べるための形にそろえる（「新宿駅」と「新宿」は同じ）。 */
+export const placeKey = (s: string) => s.normalize('NFKC').replace(/[\s　]+/g, '').replace(/(駅|停留所|バス停)$/, '').toLowerCase();
 
 /** 同じ区間を探す鍵。向きは問わない（「新宿駅 → 横浜」と「横浜 → 新宿」は同じ）。どちらかが空なら `null`。 */
 export function routeKeyOf(from: string, to: string, mode: 'transit' | 'car' = 'transit'): string | null {
-  const [a, b] = [place(from), place(to)].sort();
+  const [a, b] = [placeKey(from), placeKey(to)].sort();
   return a && b ? `${mode}:${a}|${b}` : null;
 }
 

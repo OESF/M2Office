@@ -25,7 +25,7 @@ import {
   PostgresDemoStore, demoSubdomain, isDemoTenantId, seedDemoCompany, BUILTIN_EXTENSIONS, type DemoStore,
   type FileStore, type TenantExtensions, type HelpArticle, type ManualMeta, type LlmProvider, type Logger, type Repository, type WorkspaceConnector, aiUsageMeterFromEnv, setEnqueueAiGuard, appPath,
   siteHandOff, userSites, outputSiteOf, siteChildFinished,
-  ExpenseService, PostgresExpenseStore, expensePeopleFrom,
+  ExpenseService, PostgresExpenseStore, expensePeopleFrom, expensePayrollFrom,
   ReceptionService, PostgresReceptionStore, receptionCardOf, receptionAddressOf, receptionPlacesOf, ReceptionDevices, PostgresDeviceStore, ReceptionKiosk, JmaWeather, receptionMoment,
 } from '@m2office/core';
 import {
@@ -913,7 +913,7 @@ export function buildDeps(): AppDeps {
   // 経費の精算（内蔵の拡張。仕様書 第57章）。人事の台帳からは名前と結び付けだけを引く（第57.10節）。見本の会社では Web の調べものを使わない
   const expenses = new ExpenseService({
     store: new PostgresExpenseStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
-    repo, files, people: expensePeopleFrom(hrService.deps.store, repo), llmFor: (tenantId) => ai.llmFor(tenantId), logger: log,
+    repo, files, people: expensePeopleFrom(hrService.deps.store, repo), payroll: expensePayrollFrom(payrollStore, repo), llmFor: (tenantId) => ai.llmFor(tenantId), logger: log,
     researchFor: async (tenantId) => (noOutside(tenantId) ? null : ai.researchFor(tenantId)),
   });
   const receptionDevices = new ReceptionDevices({
@@ -1197,6 +1197,7 @@ export function buildDeps(): AppDeps {
     store: payrollStore,
     hrStore: hrService.deps.store, attendance, repo, law: LAW_BOOK, llm: (tenantId) => ai.llmFor(tenantId), allowUnverified: debug !== null,
     socialHints: (tenantId) => social.hints(tenantId),
+    expenses: (tenantId) => expenses.duePayroll(tenantId),
   });
   const manuals = loadManuals(manualDir(), log);
   const apiDocs = loadApiDocs(apiDocsDir(), log);

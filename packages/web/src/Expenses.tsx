@@ -20,6 +20,7 @@ type Overview = Awaited<ReturnType<typeof api.expenses.overview>>;
 const client: ExpenseClient = {
   list: (offset) => api.expenses.items(offset), add: (i) => api.expenses.add(i), update: (id, i) => api.expenses.update(id, i), remove: (id) => api.expenses.remove(id),
   submit: (ids) => api.expenses.submit(ids), receipt: (f, o) => api.expenses.receipt(f, o), receiptUrl: (id) => `/v1/expenses/receipts/${encodeURIComponent(id)}`, fare: (q) => api.expenses.fare(q),
+  savePasses: (passes) => api.expenses.savePasses(passes),
 };
 
 /** 経費の精算の画面。 */
@@ -40,7 +41,7 @@ export function Expenses({ tab, onTab, changeKey }: { tab: ExpenseTab | null; on
       <div className="rcp-tabs" role="tablist">
         {tabs.map(([t, label]) => <button key={label} role="tab" aria-selected={current === t} className={current === t ? 'on' : ''} onClick={() => onTab(t)}>{label}</button>)}
       </div>
-      {current === null && <ExpenseBoard client={client} categories={o.categories} carRate={o.carRate} people={o.people ?? []} me={o.me} changeKey={changeKey} />}
+      {current === null && <ExpenseBoard client={client} categories={o.categories} carRate={o.carRate} closing={o.closing} passes={o.passes} people={o.people ?? []} me={o.me} changeKey={changeKey} />}
       {current === 'review' && <Review categories={o.categories} />}
       {current === 'people' && <Outside changeKey={changeKey} />}
       {current === 'export' && <Export />}
@@ -63,7 +64,7 @@ const SEARCH_ALL: ExpenseStatus[] = ['submitted', 'returned', 'confirmed', 'paid
 function Review({ categories }: { categories: ExpenseCategory[] }) {
   const [status, setStatus] = useState<ExpenseStatus | ''>('submitted');
   const [f, setF] = useState({ q: '', from: '', to: '', min: '', max: '' });
-  const [data, setData] = useState<{ items: ExpenseItem[]; total: number } | null>(null);
+  const [data, setData] = useState<Awaited<ReturnType<typeof api.expenses.review>> | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<string | null>(null);
   const [note, setNote] = useState<ExpenseNote>(null);
@@ -127,6 +128,7 @@ function Review({ categories }: { categories: ExpenseCategory[] }) {
           <section key={`${g.person.kind}:${g.person.id}`} className="exp-month">
             <div className="row wrap exp-bar exp-group">
               <h3>{g.person.name} <span className="muted small">{g.items.length} 件・{yen(sum(g.items))}</span></h3>
+              {status === 'confirmed' && data?.payroll && <span className="badge">{data.payroll.ids.includes(g.items[0]!.id) ? `${data.payroll.label}で返す` : '一覧で支払う'}</span>}
               {g.items.length > clean.length && <span className="badge exp-flagged">気になるところ {g.items.length - clean.length} 件</span>}
               <span className="grow" />
               {actions.length > 0 && clean.length > 0 && <button className="btn ghost small" onClick={() => toggle(clean.map((i) => i.id), true)}>{clean.length === g.items.length ? 'すべて選ぶ' : `気になるところの無い ${clean.length} 件を選ぶ`}</button>}
@@ -140,7 +142,7 @@ function Review({ categories }: { categories: ExpenseCategory[] }) {
                       <span className="exp-day">{shortDay(i.date)}</span>
                       <span className="exp-what"><span className="exp-name">{whatOf(i)}</span><span className="small muted">{[categories.find((c) => c.id === i.categoryId)?.label, i.note].filter(Boolean).join('・')}</span></span>
                       <span className="exp-amount">{yen(i.amount ?? 0)}</span>
-                      <span className={`badge exp-status is-${i.status}`}>{i.flags.length > 0 ? `気になるところ ${i.flags.length}` : EXPENSE_STATUS_LABELS[i.status]}</span>
+                      <span className={`badge exp-status is-${i.status}`}>{i.flags.length > 0 ? `気になるところ ${i.flags.filter((f) => f !== 'rule' && f !== 'pass').length + i.checks.length}` : EXPENSE_STATUS_LABELS[i.status]}</span>
                     </button>
                   </div>
                   {open === i.id && <div className="exp-detail"><ExpenseFacts item={i} receiptUrl={client.receiptUrl} /><History id={i.id} /></div>}
@@ -155,7 +157,7 @@ function Review({ categories }: { categories: ExpenseCategory[] }) {
 }
 
 const HISTORY_LABELS: Record<string, string> = {
-  create: '入れた', update: '直した', receipt: '領収書を付けた', submit: '出した', withdraw: '取り下げた', confirm: '確定した', unconfirm: '確定を取り消した', return: '差し戻した', paid: '精算済みにした', export: '会計に渡した',
+  create: '入れた', update: '直した', receipt: '領収書を付けた', submit: '出した', withdraw: '取り下げた', confirm: '確定した', unconfirm: '確定を取り消した', return: '差し戻した', paid: '精算済みにした', payroll: '給与で返した', export: '会計に渡した',
 };
 
 /** 経費 1 件の操作の記録。 */
@@ -244,11 +246,13 @@ const KIND_LABELS: Record<ExpenseCategory['kind'], string> = { transport: '区�
 /** 会社の設定（経費の担当・費目と勘定科目・貸方・少額特例・車の額）。 */
 function Settings({ o, settings, onSaved }: { o: Overview; settings: ExpensesSettings; onSaved: () => void }) {
   const [v, setV] = useState(() => ({ ...settings, carRate: String(settings.carRate) }));
+  const [rules, setRules] = useState(o.rules ?? null);
+  const [reading, setReading] = useState(false);
   const [note, setNote] = useState<ExpenseNote>(null);
   const setCategory = (n: number, p: Partial<ExpenseCategory>) => setV({ ...v, categories: v.categories.map((c, k) => (k === n ? { ...c, ...p } : c)) });
   const save = async () => {
     try {
-      await api.expenses.saveSettings({ categories: v.categories, creditAccount: v.creditAccount, smallAmountRule: v.smallAmountRule, carRate: Number(v.carRate) || 0, ...(o.admin ? { officerUserIds: v.officerUserIds } : {}) });
+      await api.expenses.saveSettings({ categories: v.categories, creditAccount: v.creditAccount, smallAmountRule: v.smallAmountRule, carRate: Number(v.carRate) || 0, payout: v.payout, closingDay: v.closingDay, ...(o.admin ? { officerUserIds: v.officerUserIds } : {}) });
       setNote({ kind: 'ok', text: '保存しました。' });
       onSaved();
     } catch (e) { setNote({ kind: 'error', text: describeError(e, '保存できませんでした') }); }
@@ -278,10 +282,23 @@ function Settings({ o, settings, onSaved }: { o: Overview; settings: ExpensesSet
       </table></div>
       {v.categories.length < EXPENSE_LIMITS.categoryMax && <div className="row"><button type="button" className="btn ghost small" onClick={() => setV({ ...v, categories: [...v.categories, { id: '', label: '', account: '', kind: 'other' }] })}>費目を足す</button></div>}
       <div className="exp-grid">
+        <label>返し方<select value={v.payout} onChange={(e) => setV({ ...v, payout: e.target.value === 'list' ? 'list' : 'payroll' })}><option value="payroll">給与に足す</option><option value="list">一覧で支払う</option></select>
+          {settings.payout === 'payroll' && <span className="muted small">{o.payroll ? `次は ${o.payroll}` : 'M2Office で月の給与を確定するまでは、一覧で支払います'}</span>}
+        </label>
+        <label>締め日<select value={v.closingDay ?? ''} onChange={(e) => setV({ ...v, closingDay: e.target.value ? Number(e.target.value) : null })}><option value="">給与の締め日（無ければ月末）</option>{Array.from({ length: 31 }, (_, n) => <option key={n} value={n + 1}>{n === 30 ? '月末' : `${n + 1} 日`}</option>)}</select></label>
         <label>貸方の勘定科目<input value={v.creditAccount} maxLength={EXPENSE_LIMITS.accountChars} onChange={(e) => setV({ ...v, creditAccount: e.target.value })} /></label>
         <label>車の 1 km あたりの額（円。0 なら計算しない）<input inputMode="decimal" value={v.carRate} onChange={(e) => setV({ ...v, carRate: e.target.value })} /></label>
       </div>
       <label className="exp-check"><input type="checkbox" checked={v.smallAmountRule} onChange={(e) => setV({ ...v, smallAmountRule: e.target.checked })} />1 万円未満の少額特例を使う（基準の期間の売上が 1 億円以下などの会社。2029 年 9 月 30 日まで）</label>
+      {rules && (
+        <details className="exp-rules">
+          <summary>規程から読み取った決まり <span className="muted small">{rules.rules.length} 件</span></summary>
+          {rules.error && <p className="exp-warn small">{rules.error}</p>}
+          {rules.rules.length === 0 && !rules.error && <p className="muted small">{rules.readAt ? '知識の社内規程に、経費の決まりは見つかりませんでした。' : 'まだ読んでいません。'}</p>}
+          <ul>{rules.rules.map((r, n) => <li key={n}>{r.text}<q className="small">{r.quote}</q><cite className="small">{r.source}</cite></li>)}</ul>
+          <button type="button" className="btn ghost small" disabled={reading} onClick={() => { setReading(true); api.expenses.refreshRules().then(setRules).catch((e) => setNote({ kind: 'error', text: describeError(e, '読み直せませんでした') })).finally(() => setReading(false)); }}>{reading ? '読んでいます…' : '読み直す'}</button>
+        </details>
+      )}
       <ExpenseNoteText note={note} />
       <div className="row"><button className="btn">保存</button></div>
     </form>

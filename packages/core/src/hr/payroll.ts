@@ -48,7 +48,7 @@ export interface SlipResult {
 /** 調整の行を明細の行にし、所得税と雇用保険の対象から外す額を返す（第30.10.4節）。 */
 export function adjustmentLines(adjustments: PayAdjustment[]): { pays: PayLine[]; deducts: PayLine[]; notTaxable: number; notInsurable: number } {
   const yen = (n: number) => `${n.toLocaleString('ja-JP')} 円`;
-  const basis = (a: PayAdjustment) => ({ 調整: a.source === 'correction' ? '訂正の回の差額' : '担当者が足した行', ...(a.reason ? { 理由: a.reason } : {}), 所得税: a.taxable ? '対象' : '対象外', 雇用保険: a.insurable ? '賃金に入れる' : '入れない', 額: yen(a.amount) });
+  const basis = (a: PayAdjustment) => ({ 調整: a.source === 'correction' ? '訂正の回の差額' : a.source === 'expenses' ? '経費の精算から' : '担当者が足した行', ...(a.reason ? { 理由: a.reason } : {}), 所得税: a.taxable ? '対象' : '対象外', 雇用保険: a.insurable ? '賃金に入れる' : '入れない', 額: yen(a.amount) });
   const pays = adjustments.filter((a) => a.direction === 'pay').map((a): PayLine => ({ code: `adjust:${a.id}`, label: a.label, amount: a.amount, kind: 'pay', basis: basis(a) }));
   const deducts = adjustments.filter((a) => a.direction === 'deduct').map((a): PayLine => ({ code: `adjust:${a.id}`, label: a.label, amount: a.amount, kind: 'deduct', basis: basis(a) }));
   // 支給の調整で対象外のものは対象から外し、控除の調整で対象のもの（過払いの戻しなど）は対象から引く

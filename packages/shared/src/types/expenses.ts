@@ -43,11 +43,16 @@ export interface ExpensesSettings {
   smallAmountRule: boolean;
   /** 車の 1 km あたりの額（円）。0 なら距離から計算しない */
   carRate: number;
+  /** 返し方。`payroll` でも、給与を M2Office で確定していない会社と、次の給与の対象にならない人は一覧で支払う（第57.8.0節） */
+  payout: 'payroll' | 'list';
+  /** 締め日（31 は月末）。`null` なら、人事・給与を使う会社は給与の締め日、ほかは月末 */
+  closingDay: number | null;
 }
 
 /** 経費の精算の会社の設定の既定。 */
 export const DEFAULT_EXPENSES_SETTINGS: ExpensesSettings = {
   enabled: false, officerUserIds: [], categories: DEFAULT_EXPENSE_CATEGORIES, creditAccount: '未払金', smallAmountRule: false, carRate: 0,
+  payout: 'payroll', closingDay: null,
 };
 
 /** 経費の決まり。 */
@@ -82,6 +87,11 @@ export const EXPENSE_LIMITS = {
   /** 一度に書き出せる件数・領収書のまとめに入れられる大きさ（バイト） */
   exportMax: 5000,
   zipBytes: 300 * 1024 * 1024,
+  /** 締め日の何日前から知らせるか */
+  remindDays: 3,
+  /** 1 人が入れられる定期の数・1 つの定期の駅の数 */
+  passes: 3,
+  passStations: 80,
 } as const;
 
 /** 経費の状態。`withdrawn` は、一度出したものの取り下げ。 */
@@ -120,13 +130,62 @@ export interface ExpenseTaxLine {
 }
 
 /** 点検の印（決まったプログラムが付ける。第57.5節・第57.6.4節）。 */
-export type ExpenseFlagKind = 'same-receipt' | 'duplicate' | 'same-route' | 'no-receipt' | 'amount-differs' | 'estimate' | 'old' | 'negative';
+export type ExpenseFlagKind = 'same-receipt' | 'duplicate' | 'same-route' | 'no-receipt' | 'amount-differs' | 'estimate' | 'old' | 'negative' | 'rule' | 'pass';
 
 /** 印の名前。 */
 export const EXPENSE_FLAG_LABELS: Record<ExpenseFlagKind, string> = {
   'same-receipt': '同じ領収書の申請があります', duplicate: '日付・支払先・額が同じ申請があります', 'same-route': '同じ日に同じ区間の申請があります',
   'no-receipt': '領収書がありません', 'amount-differs': '額が領収書の読み取りと違います', estimate: '運賃は目安です', old: '日付が 3 か月より前です', negative: 'マイナスの額です',
+  rule: '会社の規程に合わないところがあります', pass: '定期の区間と重なっています',
 };
+
+/** 規程・定期の区間と合わない所（第57.5.1節・第57.6.4節）。 */
+export interface ExpenseCheckNote {
+  kind: 'rule' | 'pass';
+  text: string;
+  /** 根拠の文（規程の文をそのまま。定期なら空） */
+  quote: string;
+  /** 規程の名前と条（定期なら空） */
+  source: string;
+}
+
+/** 規程から読み取った経費の決まり（第57.5.1節）。 */
+export interface ExpenseRule {
+  kind: 'max' | 'deadline' | 'receipt' | 'approval';
+  /** 当てはまる費目。空ならすべて */
+  categoryIds: string[];
+  amount: number | null;
+  /** 領収書・承認の決まりで、ちょうどの額を含まない（「1 万円を超える場合」） */
+  over: boolean;
+  per: 'item' | 'person' | 'night';
+  days: number | null;
+  months: number | null;
+  /** 翌月の何日までか（28 以上は月末） */
+  nextMonthDay: number | null;
+  /** 役職・地域などの条件。プログラムでは確かめられないので、言葉のまま見せる */
+  condition: string;
+  quote: string;
+  source: string;
+}
+
+/** 規程から読み取った決まりの様子（経費の担当の設定に出す）。 */
+export interface ExpenseRulesView {
+  rules: { text: string; quote: string; source: string }[];
+  readAt: string | null;
+  /** 最後の読み取りがうまくいかなかったわけ */
+  error: string;
+}
+
+/** 定期の区間（第57.6.4節）。 */
+export interface ExpensePass {
+  from: string;
+  to: string;
+  via: string;
+  /** 起点から終点までの駅（推論が並べ、本人が直せる） */
+  stations: string[];
+  /** 期限（YYYY-MM-DD）。無ければ `null` */
+  until: string | null;
+}
 
 /** 立て替えた人。 */
 export interface ExpensePerson {
@@ -158,11 +217,15 @@ export interface ExpenseItem {
   status: ExpenseStatus;
   returnReason: string;
   flags: ExpenseFlagKind[];
+  /** 規程・定期の区間と合わない所 */
+  checks: ExpenseCheckNote[];
   receipt: ExpenseReceipt | null;
   submittedAt: string | null;
   confirmedAt: string | null;
   confirmedBy: string | null;
   paidAt: string | null;
+  /** 給与で返したときの支給月（YYYY-MM）。一覧で支払ったら `null` */
+  payMonth: string | null;
   /** 会計の形で書き出した日時 */
   exportedAt: string | null;
   createdAt: string;

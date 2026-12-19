@@ -3756,6 +3756,13 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .exp-facts dd { margin: 0; overflow-wrap: anywhere; }
 .exp-facts p { margin: 0; }
 .exp-flags { margin: 0; padding: calc(6px * var(--space-scale)) calc(10px * var(--space-scale)) calc(6px * var(--space-scale)) 1.8em; background: var(--warn-soft); color: var(--warn); border-radius: 6px; }
+.exp-flags q, .exp-rules q { display: block; color: var(--muted); overflow-wrap: anywhere; }
+.exp-flags cite, .exp-rules cite { display: block; color: var(--muted); font-style: normal; }
+.exp-passes, .exp-rules { border: 1px solid var(--line); border-radius: 8px; padding: calc(8px * var(--space-scale)) calc(12px * var(--space-scale)); }
+.exp-passes summary, .exp-rules summary { cursor: pointer; }
+.exp-passes form { display: flex; flex-direction: column; gap: calc(10px * var(--space-scale)); margin-top: calc(8px * var(--space-scale)); }
+.exp-passes fieldset { margin: 0; min-width: 0; padding: 0 0 calc(10px * var(--space-scale)); border: 0; border-bottom: 1px dashed var(--line); }
+.exp-rules ul { margin: calc(8px * var(--space-scale)) 0; padding-left: 1.4em; display: flex; flex-direction: column; gap: 6px; }
 .exp-receipt { display: inline-block; max-width: 100%; align-self: flex-start; }
 .exp-receipt img { display: block; max-width: min(100%, 360px); max-height: 420px; object-fit: contain; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
 .exp-history summary { cursor: pointer; color: var(--muted); font-size: calc(13px * var(--font-scale)); }

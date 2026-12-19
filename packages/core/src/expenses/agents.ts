@@ -8,7 +8,7 @@ import { EXPENSES_EXTENSION_ID, type AgentDefinition } from '@m2office/shared';
 import type { ExtensionPackage } from '../extensions/loader.js';
 
 /** 内蔵の拡張の版。付属の業務やツールが変わったら上げる。 */
-export const EXPENSES_EXTENSION_VERSION = '1.0.0';
+export const EXPENSES_EXTENSION_VERSION = '1.1.0';
 
 const DESK_TOOLS = ['expenses.add', 'expenses.add_receipt', 'expenses.list', 'expenses.submit'];
 

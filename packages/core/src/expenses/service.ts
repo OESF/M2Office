@@ -1,6 +1,6 @@
 /**
  * @file 経費の精算の処理（仕様書 第57章）。経費を入れる・直す・出す、領収書の保管と読み取り、運賃の調べ、確かめと確定、書き出し、
- * アカウントの無い人のスマホの登録。
+ * アカウントの無い人のスマホの登録、給与で返す額（第57.8.0節）、締め日の知らせ、規程との照らし合わせ、定期の区間。
  *
  * 守ること:
  * - **確定できるのは経費の担当だけ**で、自分の分は確定できない（会社に担当が 1 人しかいないときを除く。第57.7節）。AI は確定しない
@@ -13,11 +13,12 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import JSZip from 'jszip';
 import {
   DEFAULT_EXPENSE_CATEGORIES, EXPENSES_EXTENSION_ID, EXPENSE_FARE_SOURCE_LABELS, EXPENSE_LIMITS, EXPENSE_STATUS_LABELS, canUseAgent, expenseMapUrl, expenseRouteAmount,
-  type ExpenseCategory, type ExpenseExportFormat, type ExpenseFareResult, type ExpenseFareSource, type ExpenseFlagKind, type ExpenseItem, type ExpenseOutsidePerson, type ExpensePerson,
-  type ExpenseReceipt, type ExpenseRoute, type ExpenseStatus, type ExpensesSettings, type User,
+  type ExpenseCategory, type ExpenseCheckNote, type ExpenseExportFormat, type ExpenseFareResult, type ExpenseFareSource, type ExpenseFlagKind, type ExpenseItem, type ExpenseOutsidePerson, type ExpensePass, type ExpensePerson,
+  type ExpenseReceipt, type ExpenseRoute, type ExpenseRulesView, type ExpenseStatus, type ExpensesSettings, type User,
 } from '@m2office/shared';
 import type { FileStore } from '../files/store.js';
 import { renderSheet } from '../files/sheet.js';
+import { periodContaining } from '../hr/attendance.js';
 import type { HrStore } from '../hr/store.js';
 import type { LlmProvider } from '../llm/provider.js';
 import { silentLogger, type Logger } from '../log/logger.js';
@@ -26,6 +27,9 @@ import type { ResearchProvider } from '../research/provider.js';
 import { EXPENSE_LIST_COLUMNS, encodeShiftJis, listRows, moneyForwardCsv, receiptFileName, totalsByPerson, yayoiCsv } from './export.js';
 import { lookupFare, routeKeyOf, type FareProvider } from './fare.js';
 import { invoiceNumberOf, readReceipt, stripPhotoInfo, type ReceiptReading } from './receipt.js';
+import { checkPasses, passStations } from './passes.js';
+import type { ExpenseDue, ExpensePayrollPort, NextPayroll } from './payroll.js';
+import { EXPENSE_RULE_QUERIES, checkRules, expenseRuleText, readExpenseRules, type RuleSection } from './rules.js';
 import { EDITABLE, type ExpenseEvent, type ExpenseQuery, type ExpenseStore } from './store.js';
 
 /** 台帳から渡してもらう人（これより多くは受け取らない）。 */
@@ -66,6 +70,8 @@ export interface ExpenseServiceDeps {
   researchFor: (tenantId: string) => Promise<ResearchProvider | null>;
   /** 会社が契約した運賃のサービス（第57.6.3節）。段 1 では、つないだサービスはまだ無い */
   fareProviderFor?: (tenantId: string) => Promise<FareProvider | null>;
+  /** 給与の予定（第57.8.0節）。渡さなければ、すべて一覧で支払う */
+  payroll?: ExpensePayrollPort;
   logger?: Logger;
   now?: () => Date;
 }
@@ -295,8 +301,8 @@ export class ExpenseService {
     return { amountSource: 'manual', sourceNote: '' };
   }
 
-  /** 点検の印を付ける（第57.5節・第57.6.4節）。決まった規則だけで決める。 */
-  private async flagsOf(tenantId: string, i: ExpenseItem, s: ExpensesSettings): Promise<ExpenseFlagKind[]> {
+  /** 点検の印と、規程・定期の区間と合わない所（第57.5節・第57.5.1節・第57.6.4節）。決まった規則だけで決め、推論は呼ばない。 */
+  private async inspect(tenantId: string, i: ExpenseItem, s: ExpensesSettings): Promise<{ flags: ExpenseFlagKind[]; checks: ExpenseCheckNote[] }> {
     const flags = await this.deps.store.duplicates(tenantId, i, this.key(i));
     const transport = s.categories.find((c) => c.id === i.categoryId)?.kind === 'transport';
     if (!i.receipt && !(transport && i.route)) flags.push('no-receipt');
@@ -304,7 +310,12 @@ export class ExpenseService {
     if (i.amountSource === 'ai') flags.push('estimate');
     if (i.date && addDays(i.date, EXPENSE_LIMITS.oldDays) < this.today()) flags.push('old');
     if (i.amount !== null && i.amount < 0) flags.push('negative');
-    return flags;
+    const checks = [
+      ...checkRules(i, (await this.deps.store.getRules(tenantId)).rules, this.today()),
+      ...(i.route ? checkPasses(i.route, i.date, await this.deps.store.getPasses(tenantId, i.person)) : []),
+    ].slice(0, 10);
+    for (const kind of ['rule', 'pass'] as const) if (checks.some((c) => c.kind === kind)) flags.push(kind);
+    return { flags, checks };
   }
 
   private key(i: ExpenseItem): string | null { return i.route ? routeKeyOf(i.route.from, i.route.to, i.route.mode) : null; }
@@ -315,8 +326,8 @@ export class ExpenseService {
       : { kind: 'user' as const, id: a.userId, name: (await this.deps.repo.findUserById(a.tenantId, a.userId))?.displayName ?? '' };
     return {
       id: randomUUID(), person, enteredBy: by, date: null, categoryId: s.categories[0]!.id, amount: null, payee: '', note: '', attendees: '', invoiceNumber: '',
-      taxLines: [], route: null, amountSource: 'manual', sourceNote: '', status: 'draft', returnReason: '', flags: [], receipt: null,
-      submittedAt: null, confirmedAt: null, confirmedBy: null, paidAt: null, exportedAt: null, createdAt: at, updatedAt: at,
+      taxLines: [], route: null, amountSource: 'manual', sourceNote: '', status: 'draft', returnReason: '', flags: [], checks: [], receipt: null,
+      submittedAt: null, confirmedAt: null, confirmedBy: null, paidAt: null, payMonth: null, exportedAt: null, createdAt: at, updatedAt: at,
     };
   }
 
@@ -340,7 +351,7 @@ export class ExpenseService {
     if ('error' in person) return person;
     const i = this.apply(await this.blank(a, person, s), input, s, a);
     if ('error' in i) return i;
-    i.flags = await this.flagsOf(a.tenantId, i, s);
+    Object.assign(i, await this.inspect(a.tenantId, i, s));
     await this.deps.store.createItem(a.tenantId, i, this.key(i));
     await this.deps.store.addEvents(a.tenantId, [this.event(a, i.id, 'create')]);
     return { item: i };
@@ -355,7 +366,7 @@ export class ExpenseService {
     const i = this.apply(cur, input, s, a);
     if ('error' in i) return i;
     i.updatedAt = this.now().toISOString();
-    i.flags = await this.flagsOf(a.tenantId, i, s);
+    Object.assign(i, await this.inspect(a.tenantId, i, s));
     if (!(await this.deps.store.updateItem(a.tenantId, i, this.key(i)))) return { error: 'ほかの操作で状態が変わりました。読み直してください' };
     const changed = (['date', 'categoryId', 'amount', 'payee', 'note', 'attendees', 'invoiceNumber', 'route', 'amountSource'] as const)
       .filter((k) => JSON.stringify(cur[k]) !== JSON.stringify(i[k]));
@@ -386,15 +397,16 @@ export class ExpenseService {
   async submit(a: ExpenseActor, ids: string[]): Promise<Fail | { submitted: number; left: { id: string; reason: string }[] }> {
     const s = await this.settings(a);
     if (!s) return { error: UNAVAILABLE };
+    await this.refreshRules(a.tenantId);
     const ready: ExpenseItem[] = [];
     const left: { id: string; reason: string }[] = [];
     for (const id of [...new Set(ids)].slice(0, 500)) {
       const i = await this.own(a, id);
       if (!i || !EDITABLE.includes(i.status)) continue;
-      const flags = await this.flagsOf(a.tenantId, i, s);
+      const { flags, checks } = await this.inspect(a.tenantId, i, s);
       const reason = !i.date ? '日付がありません' : i.amount === null ? '額がありません' : flags.includes('no-receipt') && !i.note ? '領収書が無いので、理由を摘要に書いてください' : '';
       if (reason) { left.push({ id, reason }); continue; }
-      await this.deps.store.setFlags(a.tenantId, id, flags);
+      await this.deps.store.setFlags(a.tenantId, id, flags, checks);
       ready.push(i);
     }
     const done = await this.deps.store.transition(a.tenantId, ready.map((i) => i.id), EDITABLE, { status: 'submitted', at: this.now().toISOString() });
@@ -447,7 +459,7 @@ export class ExpenseService {
     receipt.readAmount = read.kind === 'receipt' ? read.amount : read.kind === 'route' ? read.fare : null;
     next.receipt = receipt;
     next.updatedAt = receipt.uploadedAt;
-    next.flags = await this.flagsOf(a.tenantId, next, s);
+    Object.assign(next, await this.inspect(a.tenantId, next, s));
     const { store } = this.deps;
     if (fresh) await store.createItem(a.tenantId, next, this.key(next));
     else if (!(await store.updateItem(a.tenantId, next, this.key(next)))) {
@@ -544,7 +556,9 @@ export class ExpenseService {
     const own = items.filter((i) => selves.some((p) => p.kind === i.person.kind && p.id === i.person.id));
     const ok = others ? items.filter((i) => !own.includes(i)) : items;
     const done = await this.move(who, ok.map((i) => i.id), ['submitted'], 'confirmed', 'confirm', !others && own.length > 0 ? { selfConfirmed: true } : {});
-    await this.tellPeople(who, items.filter((i) => done.includes(i.id)), '経費が確定しました', () => '');
+    const confirmed = items.filter((i) => done.includes(i.id));
+    const pay = await this.payoutPlan(who.tenantId);
+    await this.tellPeople(who, confirmed, '経費が確定しました', (list) => (pay && list.some((i) => pay.employeeOf(i.person)) ? `${payText(pay.next)}で返します` : ''));
     return { confirmed: done.length, skipped: others && own.length > 0 ? `あなたの経費 ${own.length} 件は、自分では確定できません。ほかの担当に頼んでください。担当が 1 人なら、管理者が「設定」で担当を足せます` : '' };
   }
 
@@ -592,7 +606,7 @@ export class ExpenseService {
   }
 
   /** 立て替えた人（アカウントが無ければ、代わりに入れた人）に、まとめて 1 通で知らせる。 */
-  private async tellPeople(who: ExpenseUser, items: ExpenseItem[], title: string, extra: () => string): Promise<void> {
+  private async tellPeople(who: ExpenseUser, items: ExpenseItem[], title: string, extra: (list: ExpenseItem[]) => string): Promise<void> {
     const ledger = new Map((await this.deps.people.list(who.tenantId)).map((p) => [p.id, p.userId]));
     const groups = new Map<string, ExpenseItem[]>();
     for (const i of items) {
@@ -601,7 +615,7 @@ export class ExpenseService {
     }
     for (const [userId, list] of groups) {
       const total = list.reduce((n, i) => n + (i.amount ?? 0), 0);
-      await this.notify(who.tenantId, [userId], `${title}（${list.length} 件）`, [`合計 ${total.toLocaleString('ja-JP')} 円。[経費を開く](/expenses)`, extra()].filter(Boolean).join('\n'));
+      await this.notify(who.tenantId, [userId], `${title}（${list.length} 件）`, [`合計 ${total.toLocaleString('ja-JP')} 円。[経費を開く](/expenses)`, extra(list)].filter(Boolean).join('\n'));
     }
   }
 
@@ -609,6 +623,161 @@ export class ExpenseService {
     await this.deps.repo.appendAudit({
       id: randomUUID(), tenantId: who.tenantId, actorType: 'user', actorId: who.userId, action, targetType: 'expense', targetId, detail, occurredAt: this.now().toISOString(),
     });
+  }
+
+  // ---- 給与で返す（第57.8.0節） --------------------------------------------------------------------
+
+  /** 次の給与と、その給与で返す相手かを引く口。給与で返さない会社では `null`。 */
+  private async payoutPlan(tenantId: string): Promise<{ next: NextPayroll; employeeOf: (p: ExpensePerson) => string | null } | null> {
+    const settings = (await this.deps.repo.getTenantSettings(tenantId)).expenses;
+    const next = settings.enabled && settings.payout === 'payroll' ? (await this.deps.payroll?.next(tenantId)) ?? null : null;
+    if (!next) return null;
+    const ledger = (await this.deps.people.list(tenantId)).filter((p) => !p.leftOn || p.leftOn >= next.start);
+    const emails = new Map((await this.deps.repo.listUsers(tenantId)).map((u) => [u.id, u.email.trim().toLowerCase()]));
+    return {
+      next,
+      employeeOf: (p) => {
+        if (p.kind === 'employee') return ledger.some((e) => e.id === p.id) ? p.id : null;
+        const email = emails.get(p.id);
+        const hits = ledger.filter((e) => e.userId === p.id || (!e.userId && !!email && e.email.trim().toLowerCase() === email));
+        // 2 人に当たるときは、どちらの給与か決められないので一覧で支払う
+        return hits.length === 1 ? hits[0]!.id : null;
+      },
+    };
+  }
+
+  /** 給与で返す、確定した経費を人ごとに合計する。給与の計算のたびに呼ばれる。渡すのは人・額・経費の番号だけ。 */
+  async duePayroll(tenantId: string): Promise<ExpenseDue[]> {
+    const pay = await this.payoutPlan(tenantId);
+    if (!pay) return [];
+    const out = new Map<string, ExpenseDue>();
+    for (const i of await this.deps.store.listItems(tenantId, { statuses: ['confirmed'], limit: EXPENSE_LIMITS.exportMax })) {
+      const employeeId = pay.employeeOf(i.person);
+      if (!employeeId || i.amount === null) continue;
+      const d = out.get(employeeId) ?? { employeeId, amount: 0, ids: [] };
+      d.amount += i.amount;
+      d.ids.push(i.id);
+      out.set(employeeId, d);
+    }
+    return [...out.values()];
+  }
+
+  /** 確かめる画面に出す返し方。給与で返す経費の ID と、その給与の言葉。給与で返さない会社では `null`。 */
+  async payoutOf(tenantId: string, items: ExpenseItem[]): Promise<{ label: string; ids: string[] } | null> {
+    const pay = await this.payoutPlan(tenantId);
+    return pay ? { label: payText(pay.next), ids: items.filter((i) => pay.employeeOf(i.person)).map((i) => i.id) } : null;
+  }
+
+  // ---- 締め日（第57.4節） ------------------------------------------------------------------------
+
+  /** 次の締め日。 */
+  async closing(tenantId: string): Promise<string> {
+    const { expenses, hr } = await this.deps.repo.getTenantSettings(tenantId);
+    return periodContaining(this.today(), expenses.closingDay ?? (hr.enabled ? hr.pay.closingDay : 31)).end;
+  }
+
+  /** 締め日が近づいたら、出していない経費がある人に 1 回だけ知らせる。ワーカーが 1 時間ごとに呼び、朝 9 時から送る。 */
+  async remind(tenantId: string): Promise<number> {
+    if (!(await this.deps.repo.getTenantSettings(tenantId)).expenses.enabled) return 0;
+    const closing = await this.closing(tenantId);
+    if (new Date(this.now().getTime() + JST).getUTCHours() < 9 || this.today() < addDays(closing, -EXPENSE_LIMITS.remindDays)) return 0;
+    if (!(await this.deps.store.claimReminder(tenantId, closing))) return 0;
+    const ledger = new Map((await this.deps.people.list(tenantId)).map((p) => [p.id, p.userId]));
+    const byUser = new Map<string, ExpenseItem[]>();
+    for (const i of await this.deps.store.listItems(tenantId, { statuses: EDITABLE, limit: EXPENSE_LIMITS.exportMax })) {
+      const to = i.enteredBy.kind === 'user' ? i.enteredBy.id : ledger.get(i.person.id);
+      if (to) byUser.set(to, [...(byUser.get(to) ?? []), i]);
+    }
+    let sent = 0;
+    for (const [userId, list] of byUser) {
+      if (!(await this.access(tenantId, userId))) continue;
+      await this.notify(tenantId, [userId], `まだ出していない経費が ${list.length} 件あります（締め日は ${Number(closing.slice(5, 7))} 月 ${Number(closing.slice(8))} 日）`, '[経費を開く](/expenses)');
+      sent++;
+    }
+    return sent;
+  }
+
+  // ---- 規程（第57.5.1節） ------------------------------------------------------------------------
+
+  /** 経費に関わる社内規程の節（区画の無いものだけ）。 */
+  private async ruleSections(tenantId: string): Promise<RuleSection[]> {
+    const out = new Map<string, RuleSection>();
+    for (const q of EXPENSE_RULE_QUERIES) {
+      const { hits } = await this.deps.repo.searchKnowledge(tenantId, q, null, [], { categories: ['rule'], touch: false });
+      for (const h of hits) if (!h.oldVersion) out.set(`${h.id}|${h.citation}`, { citation: h.citation, body: h.body.slice(0, 2500) });
+    }
+    return [...out.values()].sort((a, b) => a.citation.localeCompare(b.citation)).slice(0, 12);
+  }
+
+  /**
+   * 規程が前に読んだときから変わっていれば、決まりを読み直す。変わっていなければ推論は呼ばない。
+   *
+   * @param force 変わっていなくても読み直す
+   * @remarks 読めなくても経費は出せる。前の決まりを残し、うまくいかなかったことを控える
+   */
+  async refreshRules(tenantId: string, force = false): Promise<void> {
+    const { store, repo } = this.deps;
+    try {
+      const { categories } = (await repo.getTenantSettings(tenantId)).expenses;
+      const sections = await this.ruleSections(tenantId);
+      const hash = sha(JSON.stringify([sections, categories.map((c) => [c.id, c.label])]));
+      const cur = await store.getRules(tenantId);
+      if (!force && cur.hash === hash) return;
+      const at = this.now().toISOString();
+      try {
+        await store.saveRules(tenantId, { rules: await readExpenseRules(await this.deps.llmFor(tenantId), sections, categories), hash, readAt: at, error: '' });
+      } catch (err) {
+        this.log.warn('経費の規程を読み取れませんでした', { tenantId, err });
+        // ハッシュは書かない（次に経費を出すときに、もう一度読む）
+        await store.saveRules(tenantId, { ...cur, error: '規程を読み取れませんでした。前に読めた決まりで照らし合わせています' });
+      }
+    } catch (err) {
+      this.log.warn('経費の規程を探せませんでした', { tenantId, err });
+    }
+  }
+
+  /** 規程から読み取った決まり（経費の担当と管理者だけ）。 */
+  async rules(who: ExpenseUser): Promise<ExpenseRulesView | null> {
+    if (!(await this.isOfficer(who)) && !(await this.isAdmin(who))) return null;
+    const { categories } = (await this.deps.repo.getTenantSettings(who.tenantId)).expenses;
+    const s = await this.deps.store.getRules(who.tenantId);
+    return { rules: s.rules.map((r) => ({ text: expenseRuleText(r, categories), quote: r.quote, source: r.source })), readAt: s.readAt, error: s.error };
+  }
+
+  // ---- 定期の区間（第57.6.4節） -------------------------------------------------------------------
+
+  private self(a: ExpenseActor): { kind: 'user' | 'employee'; id: string } {
+    return isPhone(a) ? { kind: 'employee', id: a.employeeId } : { kind: 'user', id: a.userId };
+  }
+
+  /** 本人の定期の区間。 */
+  async passes(a: ExpenseActor): Promise<ExpensePass[] | null> {
+    return (await this.settings(a)) ? this.deps.store.getPasses(a.tenantId, this.self(a)) : null;
+  }
+
+  /** 本人の定期の区間を入れ替える。区間が変わって駅の並びが無いものは、推論に並べてもらう。 */
+  async savePasses(a: ExpenseActor, input: unknown): Promise<Fail | { passes: ExpensePass[]; message: string }> {
+    if (!(await this.settings(a))) return { error: UNAVAILABLE };
+    if (!Array.isArray(input) || input.length > EXPENSE_LIMITS.passes) return { error: `定期は ${EXPENSE_LIMITS.passes} つまで入れられます` };
+    const passes: ExpensePass[] = [];
+    let message = '';
+    for (const v of input) {
+      const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
+      const [from, to, via, until] = [str(o['from'], EXPENSE_LIMITS.placeChars), str(o['to'], EXPENSE_LIMITS.placeChars), str(o['via'], EXPENSE_LIMITS.placeChars), str(o['until'], 10)];
+      if (!from || !to) return { error: '定期の起点と終点を入れてください' };
+      if (until && !isDay(until)) return { error: '定期の期限を正しく入れてください' };
+      const p: ExpensePass = {
+        from, to, via, until: until || null,
+        stations: (Array.isArray(o['stations']) ? o['stations'] : []).map((x) => str(x, EXPENSE_LIMITS.placeChars)).filter(Boolean).slice(0, EXPENSE_LIMITS.passStations),
+      };
+      if (p.stations.length === 0) {
+        p.stations = await this.deps.llmFor(a.tenantId).then((llm) => passStations(llm, p)).catch((err: unknown) => { this.log.warn('定期の駅を並べられませんでした', { tenantId: a.tenantId, err }); return []; });
+        if (p.stations.length === 0) message = '間の駅が分かりませんでした。間の駅を入れると、途中の駅との重なりも示せます';
+      }
+      passes.push(p);
+    }
+    await this.deps.store.savePasses(a.tenantId, this.self(a), passes);
+    return { passes, message };
   }
 
   // ---- 会計への書き出し（第57.8.1節） -----------------------------------------------------------------
@@ -638,8 +807,11 @@ export class ExpenseService {
     else if (format === 'csv') out = { name: `経費_${period}.csv`, mime: 'text/csv; charset=utf-8', bytes: await renderSheet('経費', EXPENSE_LIST_COLUMNS, rows, 'csv') };
     else if (format === 'xlsx') out = { name: `経費_${period}.xlsx`, mime: XLSX, bytes: await renderSheet('経費', EXPENSE_LIST_COLUMNS, rows, 'xlsx') };
     else if (format === 'totals') {
-      const totals = totalsByPerson(items.filter((i) => i.status === 'confirmed'));
-      if (totals.length === 0) return { error: 'この期間に、これから払う経費がありません（すべて精算済みです）' };
+      // 給与で返す人は入れない（一覧で払うと二重になる）
+      const pay = await this.payoutPlan(who.tenantId);
+      const open = items.filter((i) => i.status === 'confirmed');
+      const totals = totalsByPerson(open.filter((i) => !pay?.employeeOf(i.person)));
+      if (totals.length === 0) return { error: open.length > 0 && pay ? `この期間に、一覧で支払う経費がありません（${open.length} 件は${payText(pay.next)}で返します）` : 'この期間に、これから払う経費がありません（すべて精算済みです）' };
       out = { name: `経費_人ごとの合計_${period}.xlsx`, mime: XLSX, bytes: await renderSheet('人ごとの合計', ['名前', '件数', '合計'], [...totals.map((t) => [t.name, t.count, t.total]), ['合計', totals.reduce((n, t) => n + t.count, 0), totals.reduce((n, t) => n + t.total, 0)]], 'xlsx') };
     } else if (format === 'zip') {
       if (items.reduce((n, i) => n + (i.receipt?.bytes ?? 0), 0) > EXPENSE_LIMITS.zipBytes) return { error: '領収書が多すぎます。期間を短くしてください' };
@@ -728,10 +900,11 @@ export class ExpenseService {
   }
 
   /** スマホのページの初めに出すもの（名前・費目・1 km の額）。会社の設定のほかの値は渡さない。 */
-  async phoneHome(a: ExpensePhoneActor): Promise<{ name: string; companyName: string; categories: Omit<ExpenseCategory, 'account'>[]; carRate: number } | null> {
+  async phoneHome(a: ExpensePhoneActor): Promise<{ closing: string; passes: ExpensePass[]; name: string; companyName: string; categories: Omit<ExpenseCategory, 'account'>[]; carRate: number } | null> {
     const settings = await this.deps.repo.getTenantSettings(a.tenantId);
     if (!settings.expenses.enabled) return null;
     return {
+      closing: await this.closing(a.tenantId), passes: await this.deps.store.getPasses(a.tenantId, this.self(a)),
       name: a.name, companyName: settings.company.shortName || settings.company.legalName, carRate: settings.expenses.carRate,
       categories: settings.expenses.categories.map(({ id, label, kind }) => ({ id, label, kind })),
     };
@@ -772,6 +945,12 @@ export class ExpenseService {
       if (!Number.isFinite(n) || n < 0 || n > 500) return { error: '1 km あたりの額は 0〜500 円で入れてください' };
       next.carRate = Math.round(n * 10) / 10;
     }
+    if (input['payout'] !== undefined) next.payout = input['payout'] === 'list' ? 'list' : 'payroll';
+    if (input['closingDay'] !== undefined) {
+      const n = input['closingDay'] === null ? null : Number(input['closingDay']);
+      if (n !== null && (!Number.isInteger(n) || n < 1 || n > 31)) return { error: '締め日は 1〜31 日で入れてください' };
+      next.closingDay = n;
+    }
     await repo.saveTenantSettings(who.tenantId, 'expenses', next, who.userId);
     await this.audit(who, 'expenses.settings', 'expenses', { keys: Object.keys(input).filter((k) => k in next) });
     return { settings: next };
@@ -792,6 +971,10 @@ export class ExpenseService {
     const before = { draft: new Date(now.getTime() - EXPENSE_LIMITS.draftKeepDays * DAY).toISOString(), done: done.toISOString() };
     // 使えなくなった登録は、どの入力にも要らない。使わないで切れる日数の 2 倍を過ぎたら消す
     await store.purgePhones(tenantId, new Date(now.getTime() - 2 * EXPENSE_LIMITS.phoneIdleDays * DAY).toISOString());
+    // 働いていない人の定期の区間も要らない
+    await store.prunePasses(tenantId, [
+      ...(await this.deps.repo.listUsers(tenantId)).filter((u) => u.status === 'active').map((u) => `user:${u.id}`), ...(await this.ledger(tenantId)).map((p) => `employee:${p.id}`),
+    ]);
     let total = 0;
     for (;;) {
       const ids = await store.expired(tenantId, before);
@@ -809,6 +992,9 @@ export class ExpenseService {
 
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const MIME: Record<ExpenseReceipt['kind'], string> = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp', pdf: 'application/pdf' };
+
+/** 「1 月の給与（2027-01-25 払い）」。 */
+const payText = (n: NextPayroll) => `${Number(n.payMonth.slice(5))} 月の給与（${n.payDate} 払い）`;
 
 /** 同じ名前の人がいるときだけ、社員番号を添える。 */
 function labelOf(p: LedgerPerson, all: LedgerPerson[]): string {

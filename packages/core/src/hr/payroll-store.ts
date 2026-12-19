@@ -7,6 +7,7 @@
  */
 
 import pg from 'pg';
+import { settleExpensesInRun } from '../expenses/payroll.js';
 import { createPool } from '../repository/pool.js';
 import type { BonusPlan, HrFamilyMember, HrPayrollProfile, HrStandardPay, PayAdjustment, PayRun, PaySlip } from '@m2office/shared';
 
@@ -44,8 +45,13 @@ export interface PayrollStore {
   listRuns(tenantId: string): Promise<PayRun[]>;
   getRun(tenantId: string, id: string): Promise<PayRun | null>;
   listSlips(tenantId: string, runId: string): Promise<PaySlip[]>;
-  /** 下書きを確定する（下書きのときだけ。確定した回を返す）。 */
-  confirmRun(tenantId: string, id: string, by: string, unverified: boolean): Promise<PayRun | null>;
+  /**
+   * 下書きを確定する（下書きのときだけ。確定した回を返す）。
+   *
+   * @param expenses 明細で返す経費（第57.8.0節）。確定と同じ処理で精算済みにする
+   * @returns 経費が計算のときから変わっていれば、何も変えずに `expenses-changed`
+   */
+  confirmRun(tenantId: string, id: string, by: string, unverified: boolean, expenses?: { ids: string[]; amount: number }[]): Promise<PayRun | 'expenses-changed' | null>;
   /** 管理者に確定を頼んだ日時を残す。 */
   markConfirmRequested(tenantId: string, id: string): Promise<void>;
   /** 振込データを作ったことを残す。 */
@@ -227,10 +233,22 @@ export class PostgresPayrollStore implements PayrollStore {
     return rows.map(toSlip);
   }
 
-  async confirmRun(tenantId: string, id: string, by: string, unverified: boolean): Promise<PayRun | null> {
-    const rows = await this.q<RunRow>(tenantId, `update pay_runs set status = 'confirmed', confirmed_by = $3, confirmed_at = now(), confirmed_unverified = $4
-      where tenant_id = $1 and id = $2 and status = 'draft' and kind <> 'trial' returning ${RUN_COLS}`, [tenantId, id, by, unverified]);
-    return rows[0] ? toRun(rows[0]) : null;
+  async confirmRun(tenantId: string, id: string, by: string, unverified: boolean, expenses: { ids: string[]; amount: number }[] = []): Promise<PayRun | 'expenses-changed' | null> {
+    const changed = new Error('expenses-changed');
+    try {
+      return await this.tx(tenantId, async (c) => {
+        const row = (await c.query<RunRow>(`update pay_runs set status = 'confirmed', confirmed_by = $3, confirmed_at = now(), confirmed_unverified = $4
+          where tenant_id = $1 and id = $2 and status = 'draft' and kind <> 'trial' returning ${RUN_COLS}`, [tenantId, id, by, unverified])).rows[0];
+        if (!row) return null;
+        const run = toRun(row);
+        // 給与の確定と経費の精算済みは、両方できるか、どちらもしないかのどちらか（二重払いと払い漏れを防ぐ）
+        if (expenses.length > 0 && !(await settleExpensesInRun(c, tenantId, run, by, expenses))) throw changed;
+        return run;
+      });
+    } catch (err) {
+      if (err === changed) return 'expenses-changed';
+      throw err;
+    }
   }
 
   async markConfirmRequested(tenantId: string, id: string): Promise<void> {

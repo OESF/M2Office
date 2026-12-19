@@ -103,6 +103,14 @@ export function expenseEntryRoute(deps: AppDeps) {
     return send(c, await withAiUsage({ userId: null, purpose: 'expense-entry' }, () => service.fare(a, input)));
   });
 
+  /** 本人の定期の区間を入れ替える（本文 `{ passes }`）。間の駅を推論に並べてもらうので、回数を読み取りと合わせて数える。 */
+  app.put('/passes', async (c) => {
+    const a = c.get('actor');
+    if (!aiUse.allow(a.phoneId, 'ai')) return c.json({ error: '短い時間に送りすぎました。しばらく待ってからお試しください' }, 429);
+    const input = (await body(c))['passes'];
+    return send(c, await withAiUsage({ userId: null, purpose: 'expense-entry' }, () => service.savePasses(a, input)));
+  });
+
   /** このスマホでの入力をやめる（クッキーを消す）。 */
   app.post('/leave', (c) => { deleteCookie(c, COOKIE, { path: PATH }); return c.json({ ok: true }); });
 

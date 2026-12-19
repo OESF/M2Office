@@ -21,6 +21,7 @@ function entryApp() {
       phoneActor: async (_t: string, key: string) => (key === KEY ? { tenantId: 't1', phoneId: 'p1', employeeId: 'e1', name: '田中 実' } : null),
       phoneHome: async () => ({ name: '田中 実', companyName: 'アルファ', categories: [], carRate: 0 }),
       myItems: async () => ({ items: [], total: 0 }),
+      savePasses: async (a: { employeeId: string }, p: unknown) => (Array.isArray(p) ? { passes: [a.employeeId, p.length], message: '' } : { error: 'x' }),
       add: async (a: unknown, b: unknown) => { calls.push([a, b]); return { item: { id: 'x' } }; },
       addReceipt: async (_a: unknown, f: { kind: string }) => ({ item: { id: f.kind }, message: '' }),
       receiptFile: async (_a: unknown, id: string) => (id === 'r1' ? { bytes: Uint8Array.from([1]), kind: 'jpeg' } : null),
@@ -72,4 +73,12 @@ test('領収書は中身で種類を見分け、画像と PDF のほかは断る
   assert.equal((await call('GET', '/receipts/r2', { key: KEY })).status, 404);
   assert.equal(receiptKind(new TextEncoder().encode('%PDF-1.7')), 'pdf');
   assert.equal(receiptKind(new TextEncoder().encode('RIFF1234WEBPVP8 ')), 'webp');
+});
+
+test('定期の区間は、この端末の本人のものとして入れ替える', async () => {
+  const { call } = entryApp();
+  const r = await call('PUT', '/passes', { key: KEY, body: JSON.stringify({ passes: [{}], employeeId: 'e2' }) });
+  assert.deepEqual([r.status, (await r.json() as { passes: unknown }).passes], [200, ['e1', 1]]);
+  assert.equal((await call('PUT', '/passes', { key: KEY, body: '{}' })).status, 400);
+  assert.equal((await call('PUT', '/passes', { key: KEY, mark: false, body: '{"passes":[]}' })).status, 403);
 });

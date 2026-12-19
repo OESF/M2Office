@@ -601,7 +601,9 @@ export interface PaySlip {
   /** 勤怠の期間の集計（賃金台帳に使う）。 */
   attendance?: Partial<AttTotals>;
   /** 計算の控え（社会保険料等を引いた後の額・標準賞与額・課税の支給額・社会保険料等・所得税。賞与と年末調整に使う）。 */
-  meta?: { taxable?: number; stdBonusHealth?: number; stdBonusPension?: number; taxablePay?: number; social?: number; tax?: number; yea?: YeaResult; baseDays?: number };
+  meta?: { taxable?: number; stdBonusHealth?: number; stdBonusPension?: number; taxablePay?: number; social?: number; tax?: number; yea?: YeaResult; baseDays?: number;
+    /** この明細で返す経費（第57.8.0節）。給与の確定と同じ処理で、額が合うことを確かめて精算済みにする */
+    expenses?: { ids: string[]; amount: number } };
 }
 
 /** 障害者の区分（年末調整。第30.15.1節）。 */
@@ -699,7 +701,8 @@ export interface PayAdjustment {
   /** 雇用保険の賃金に入れるか。 */
   insurable: boolean;
   reason: string;
-  source: 'manual' | 'correction' | 'yea';
+  /** `expenses` は計算のときに作る行で、置き場には残らない（第57.8.0節）。 */
+  source: 'manual' | 'correction' | 'yea' | 'expenses';
 }
 
 /** 賞与の回の入力（第30.11.1節）。 */

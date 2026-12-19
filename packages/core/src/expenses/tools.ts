@@ -44,8 +44,8 @@ async function personOf(ctx: ToolContext, name: string): Promise<{ person?: Expe
 
 const itemOut = (i: ExpenseItem, labels: Map<string, string>) => ({
   id: i.id, date: i.date ?? '', person: i.person.name, category: labels.get(i.categoryId) ?? '', what: [routeText(i), i.payee].filter(Boolean).join(' '),
-  amount: i.amount, source: EXPENSE_FARE_SOURCE_LABELS[i.amountSource], status: EXPENSE_STATUS_LABELS[i.status], returnReason: i.returnReason,
-  flags: i.flags.map((f) => EXPENSE_FLAG_LABELS[f]),
+  amount: i.amount, source: EXPENSE_FARE_SOURCE_LABELS[i.amountSource], status: i.payMonth ? `${EXPENSE_STATUS_LABELS[i.status]}（${i.payMonth} の給与）` : EXPENSE_STATUS_LABELS[i.status], returnReason: i.returnReason,
+  flags: [...i.flags.filter((f) => f !== 'rule' && f !== 'pass').map((f) => EXPENSE_FLAG_LABELS[f]), ...i.checks.map((c) => (c.source ? `${c.text}（${c.source}）` : c.text))],
 });
 
 const ITEM_OUT = rObj({

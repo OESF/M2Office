@@ -915,6 +915,9 @@ let lastReceptionPurge = 0;
 /** 残す期間を過ぎた経費と領収書を消す間隔（1 日。第57.9節）。 */
 const EXPENSE_PURGE_INTERVAL_MS = 86_400_000;
 let lastExpensePurge = 0;
+/** 締め日が近い、出していない経費の知らせを見る間隔（送るのは締め日ごとに 1 回）。 */
+const EXPENSE_REMIND_INTERVAL_MS = 3_600_000;
+let lastExpenseRemind = 0;
 /** 受付の端末の見回り（第56.4節。5 分つながらなければ知らせるので、1 分ごとに見る）。 */
 const RECEPTION_DEVICE_INTERVAL_MS = 60_000;
 let lastReceptionDevices = 0;
@@ -1877,9 +1880,24 @@ async function patrolOnce(): Promise<void> {
     for (const id of await repo.listTenantIds().catch(() => [] as string[])) {
       try {
         const n = await expenses.purge(id);
+        // 規程が変わっていれば、経費の決まりを読み直す（第57.5.1節）
+        if ((await repo.getTenantSettings(id)).expenses.enabled) await withAiUsage({ purpose: 'worker:expenses' }, () => expenses.refreshRules(id));
         if (n > 0) log.info('残す期間を過ぎた経費と領収書を消しました', { tenantId: id, purged: n });
       } catch (err) {
         log.warn('残す期間を過ぎた経費を消せませんでした', { tenantId: id, err });
+      }
+    }
+  }
+
+  // 締め日が近い、出していない経費の知らせ（第57.4節）
+  if (Date.now() - lastExpenseRemind >= EXPENSE_REMIND_INTERVAL_MS) {
+    lastExpenseRemind = Date.now();
+    for (const id of await repo.listTenantIds().catch(() => [] as string[])) {
+      try {
+        const n = await expenses.remind(id);
+        if (n > 0) log.info('出していない経費があることを知らせました', { tenantId: id, people: n });
+      } catch (err) {
+        log.warn('出していない経費を知らせられませんでした', { tenantId: id, err });
       }
     }
   }

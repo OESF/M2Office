@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   EXPENSE_FARE_SOURCE_LABELS, EXPENSE_FLAG_LABELS, EXPENSE_LIMITS, EXPENSE_STATUS_LABELS, expenseMapUrl, expenseRouteAmount,
-  type ExpenseCategory, type ExpenseFareResult, type ExpenseItem, type ExpensePerson, type ExpenseStatus,
+  type ExpenseCategory, type ExpenseFareResult, type ExpenseItem, type ExpensePass, type ExpensePerson, type ExpenseStatus,
 } from '@m2office/shared';
 import { shrinkPhoto } from './photo.js';
 
@@ -21,6 +21,7 @@ export interface ExpenseClient {
   submit(ids: string[]): Promise<{ submitted: number; left: { id: string; reason: string }[] }>;
   receipt(file: Blob, opts: { itemId?: string; person?: ExpensePerson }): Promise<{ item: ExpenseItem; message: string }>;
   receiptUrl(id: string): string;
+  savePasses(passes: ExpensePass[]): Promise<{ passes: ExpensePass[]; message: string }>;
   fare(q: { from: string; to: string; via: string; date: string; fresh?: boolean }): Promise<ExpenseFareResult>;
 }
 
@@ -51,10 +52,14 @@ async function prepare(file: File): Promise<Blob> {
 }
 
 /** 経費の一覧と入力。 */
-export function ExpenseBoard({ client, categories, carRate, people = [], me, changeKey = '' }: {
+export function ExpenseBoard({ client, categories, carRate, closing, passes, people = [], me, changeKey = '' }: {
   client: ExpenseClient;
   categories: ExpenseCategoryView[];
   carRate: number;
+  /** 次の締め日（YYYY-MM-DD） */
+  closing: string;
+  /** 本人の定期の区間 */
+  passes: ExpensePass[];
   /** 代わりに入れられる人。空なら本人だけ */
   people?: ExpensePerson[];
   /** 本人の利用者 ID（代わりに入れたものに名前を添えるため） */
@@ -150,7 +155,7 @@ export function ExpenseBoard({ client, categories, carRate, people = [], me, cha
       )}
       {ready.length > 0 && (
         <div className="exp-submit">
-          <span>まだ出していない経費 <strong>{ready.length} 件・{yen(ready.reduce((n, i) => n + i.amount!, 0))}</strong>{waiting.length > ready.length && <span className="muted small">（ほかに、日付か額の無いもの {waiting.length - ready.length} 件）</span>}</span>
+          <span>まだ出していない経費 <strong>{ready.length} 件・{yen(ready.reduce((n, i) => n + i.amount!, 0))}</strong>{waiting.length > ready.length && <span className="muted small">（ほかに、日付か額の無いもの {waiting.length - ready.length} 件）</span>} <span className="muted small">締め日 {shortDay(closing)}</span></span>
           <button className="btn" disabled={!!busy} onClick={() => void submit()}>まとめて出す</button>
         </div>
       )}
@@ -186,7 +191,52 @@ export function ExpenseBoard({ client, categories, carRate, people = [], me, cha
         </section>
       ))}
       {items && total > items.length && <button className="btn ghost" onClick={() => void more()}>さらに読む（あと {total - items.length} 件）</button>}
+      <Passes client={client} initial={passes} />
     </div>
+  );
+}
+
+type PassDraft = { from: string; to: string; via: string; until: string; stations: string };
+const draftOf = (p: ExpensePass): PassDraft => ({ ...p, until: p.until ?? '', stations: p.stations.join('、') });
+
+/** 本人の定期の区間。間の駅は空のまま保存すると AI が並べ、直せる（第57.6.4節）。 */
+function Passes({ client, initial }: { client: ExpenseClient; initial: ExpensePass[] }) {
+  const [saved, setSaved] = useState(initial);
+  const [list, setList] = useState<PassDraft[]>(() => initial.map(draftOf));
+  const [note, setNote] = useState<ExpenseNote>(null);
+  const [busy, setBusy] = useState(false);
+  // 区間を変えたら、前の区間の駅の並びは使わない
+  const set = (n: number, p: Partial<PassDraft>) => setList((l) => l.map((x, k) => (k === n ? { ...x, ...('from' in p || 'to' in p || 'via' in p ? { stations: '' } : {}), ...p } : x)));
+  const save = async (next: PassDraft[]) => {
+    setBusy(true);
+    try {
+      const r = await client.savePasses(next.map((p) => ({ from: p.from, to: p.to, via: p.via, until: p.until || null, stations: p.stations.split(/[、,\s]+/).filter(Boolean) })));
+      setSaved(r.passes);
+      setList(r.passes.map(draftOf));
+      setNote({ kind: 'ok', text: r.message || '保存しました。' });
+    } catch (e) { setNote({ kind: 'error', text: errorText(e, '保存できませんでした') }); } finally { setBusy(false); }
+  };
+  return (
+    <details className="exp-passes">
+      <summary>定期の区間{saved.length > 0 && <span className="muted small"> {saved.map((p) => `${p.from}〜${p.to}`).join('・')}</span>}</summary>
+      <form onSubmit={(e) => { e.preventDefault(); void save(list); }}>
+        {list.map((p, n) => (
+          <fieldset key={n} className="exp-grid" disabled={busy}>
+            <label>起点<input value={p.from} maxLength={EXPENSE_LIMITS.placeChars} onChange={(e) => set(n, { from: e.target.value })} /></label>
+            <label>終点<input value={p.to} maxLength={EXPENSE_LIMITS.placeChars} onChange={(e) => set(n, { to: e.target.value })} /></label>
+            <label>経由（あれば）<input value={p.via} maxLength={EXPENSE_LIMITS.placeChars} onChange={(e) => set(n, { via: e.target.value })} /></label>
+            <label>期限（あれば）<input type="date" value={p.until} onChange={(e) => set(n, { until: e.target.value })} /></label>
+            <label className="exp-wide">間の駅<input value={p.stations} placeholder="空なら AI が並べます" onChange={(e) => set(n, { stations: e.target.value })} /></label>
+            <div><button type="button" className="btn ghost small" onClick={() => void save(list.filter((_, k) => k !== n).filter((x) => x.from.trim() && x.to.trim()))}>削除</button></div>
+          </fieldset>
+        ))}
+        <ExpenseNoteText note={note} />
+        <div className="row wrap exp-bar">
+          {list.length < EXPENSE_LIMITS.passes && <button type="button" className="btn ghost small" disabled={busy} onClick={() => setList([...list, { from: '', to: '', via: '', until: '', stations: '' }])}>定期を足す</button>}
+          {list.length > 0 && <button className="btn small" disabled={busy}>{busy ? '保存しています…' : '保存'}</button>}
+        </div>
+      </form>
+    </details>
   );
 }
 
@@ -196,6 +246,7 @@ export function ExpenseFacts({ item: i, receiptUrl }: { item: ExpenseItem; recei
     ['支払先', i.payee], ['区間', i.route ? `${whatOf(i)}${i.route.via ? `・${i.route.via}経由` : ''}${i.route.mode === 'car' ? `・車 ${i.route.distanceKm ?? '？'} km` : ''}` : ''],
     ['額の出どころ', `${EXPENSE_FARE_SOURCE_LABELS[i.amountSource]}${i.sourceNote ? `（${i.sourceNote}）` : ''}`], ['税率ごと', i.taxLines.map((l) => `${l.rate ? `${l.rate}%` : '対象外'} ${yen(l.amount)}`).join('・')],
     ['登録番号', i.invoiceNumber], ['相手と人数', i.attendees], ['摘要', i.note], ['入れた人', i.enteredBy.name && i.enteredBy.name !== i.person.name ? i.enteredBy.name : ''],
+    ['返し方', i.payMonth ? `${Number(i.payMonth.slice(0, 4))} 年 ${Number(i.payMonth.slice(5))} 月の給与` : ''],
   ];
   return (
     <div className="exp-facts">
@@ -207,9 +258,15 @@ export function ExpenseFacts({ item: i, receiptUrl }: { item: ExpenseItem; recei
   );
 }
 
-/** 点検の印。 */
+/** 点検の印。規程と定期の区間は、合わない所の言葉と根拠の文を出す。 */
 export function ExpenseFlags({ item }: { item: ExpenseItem }) {
-  return item.flags.length > 0 ? <ul className="exp-flags">{item.flags.map((f) => <li key={f}>{EXPENSE_FLAG_LABELS[f]}</li>)}</ul> : null;
+  if (item.flags.length === 0) return null;
+  return (
+    <ul className="exp-flags">
+      {item.flags.filter((f) => f !== 'rule' && f !== 'pass').map((f) => <li key={f}>{EXPENSE_FLAG_LABELS[f]}</li>)}
+      {item.checks.map((c, n) => <li key={n}>{c.text}{c.quote && <q className="small">{c.quote}</q>}{c.source && <cite className="small">{c.source}</cite>}</li>)}
+    </ul>
+  );
 }
 
 /** 領収書の画像（押すと大きく開く）。PDF はリンクにする。 */
