@@ -100,7 +100,7 @@ export interface ManualMeta {
  *
  * @param id マニュアルの名前（フォルダーの名前）
  * @param files `README.md` と、番号で始まる章のファイル（`01-….md`）。ほかのファイルは読まない
- * @remarks 章の題は最初の `#` の見出しから取り、本文からは除く。章の順は番号の順（README は 0）。ファイルの読み込みは呼び出し側（API）が行う
+ * @remarks 章の題は最初の `#` の見出しから取り、本文からは除く。図の行（`![説明](images/…)`）も除く。画面の見本で、ヘルプは本物の画面の横で読むため（PDF とサイトには出す）。章の順は番号の順（README は 0）。ファイルの読み込みは呼び出し側（API）が行う
  */
 export function parseManual(id: string, meta: ManualMeta, files: { name: string; text: string }[]): HelpArticle[] {
   const out: HelpArticle[] = [];
@@ -112,7 +112,7 @@ export function parseManual(id: string, meta: ManualMeta, files: { name: string;
     const at = lines.findIndex((l) => /^#\s+/.test(l));
     const heading = at >= 0 ? lines[at]!.replace(/^#\s+/, '').trim() : '';
     const title = order === 0 ? 'はじめに' : heading || f.name;
-    const body = (at >= 0 ? [...lines.slice(0, at), ...lines.slice(at + 1)] : lines).join('\n').trim();
+    const body = (at >= 0 ? [...lines.slice(0, at), ...lines.slice(at + 1)] : lines).filter((l) => !/^!\[[^\]]*\]\(images\/[^)\s]+\)$/.test(l.trim())).join('\n').replace(/\n{3,}/g, '\n\n').trim();
     out.push({
       id: `manual-${id}-${String(order).padStart(2, '0')}`, title, audience: 'all', category: 'manual', related: [], body,
       source: 'manual', business: id, extension: meta.extension, order,

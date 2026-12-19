@@ -76,13 +76,17 @@ PDF を作るだけなら、上の「使い方」の 2 つのコマンドで足�
 図を直すときは、罫線素片以外に幅の曖昧な文字（`●` `○` `□` `→` `…` など）を使わないでください。
 PDF の書体では全角で描かれ、桁がずれます。
 
-## ユーザーマニュアル（人事・給与・在庫管理・サイトのチャット）を 1 冊の PDF にする
+## ユーザーマニュアル（人事・給与・在庫管理・サイトのチャット・経費の精算）を 1 冊の PDF にする
 
 ```bash
 npm run docs:hr-manual-pdf          # → docs/manual/hr-payroll/hr-payroll-manual.pdf
 npm run docs:inventory-manual-pdf   # → docs/manual/inventory/inventory-manual.pdf
 npm run docs:site-chat-manual-pdf   # → docs/manual/site-chat/site-chat-manual.pdf
+npm run docs:expenses-manual-pdf    # → docs/manual/expenses/expenses-manual.pdf と、アカウントの無い人に配る expenses-phone.pdf
 ```
 
-`build_manual.py` の最初の引数でマニュアルを選びます（`developer`・`hr-payroll`・`inventory`・`site-chat`）。つなぎ方は開発者マニュアルと同じで、
+`build_manual.py` の最初の引数でマニュアルを選びます（`developer`・`hr-payroll`・`inventory`・`site-chat`・`expenses`・`expenses-phone`）。つなぎ方は開発者マニュアルと同じで、
 `docs/manual/<名前>/` の README（「はじめに」）と `01-`〜`10-` の章を番号順につなぎます。印刷ではチェックリストの `[ ]` を `□` にします。
+
+経費の精算の画面の見本（`docs/manual/expenses/images/`）は、本物の画面に架空のデータを渡して撮ったものです。画面の形や文言を変えたら `npm run docs:expenses-shots` で撮り直します
+（使い方は [tools/manual-shots/expenses.mjs](../manual-shots/expenses.mjs) の先頭）。

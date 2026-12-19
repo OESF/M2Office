@@ -4,8 +4,9 @@
 Markdown は章ごとに分けたまま保守し、配布と通読のときだけ 1 本にまとめる。
 
 使い方: python3 tools/pdf/build_manual.py [マニュアルの名前] [出力の PDF] [--owner=作成の法人 --company=会社名 --contact=担当者 --to=宛先 --release=v0.50.0]
-  マニュアルの名前: developer（既定。docs/developer/）・crew-guide（クルー開発ガイド。docs/crew-guide/）・getting-started（管理者のはじめかた。docs/getting-started/）・getting-started-user（利用者のはじめかた。docs/getting-started-user/）・hr-payroll（docs/manual/hr-payroll/）・inventory（docs/manual/inventory/）・site-chat（docs/manual/site-chat/）・ops（運営者。docs/ops-manual/）・
+  マニュアルの名前: developer（既定。docs/developer/）・crew-guide（クルー開発ガイド。docs/crew-guide/）・getting-started（管理者のはじめかた。docs/getting-started/）・getting-started-user（利用者のはじめかた。docs/getting-started-user/）・hr-payroll（docs/manual/hr-payroll/）・inventory（docs/manual/inventory/）・site-chat（docs/manual/site-chat/）・expenses（経費の精算。docs/manual/expenses/）・ops（運営者。docs/ops-manual/）・
     ops-recovery（運営者マニュアルのうち全体の構成・バックアップと復旧の章と、新しい VPS を用意して入れる章だけ。サーバーが止まったときに読む印刷用）・
+    expenses-phone（経費の精算のうち、アカウントの無い人に配る章だけ）・
     hr-review（人事・給与の監修のお願い。docs/review/hr-payroll/）
   既定の出力先は各マニュアルのディレクトリの PDF（版管理の対象外）
   --release を付けると、表紙の版に M2Office のリリースの版も出す（紹介のサイトのドキュメントで、タグから作るとき。仕様書 第23.3.1.1節）
@@ -40,6 +41,17 @@ MANUALS = {
     'site-chat': {
         'dir': os.path.join(ROOT, 'docs', 'manual', 'site-chat'), 'pdf': 'site-chat-manual.pdf',
         'title': 'M2Office サイトのチャット ユーザーマニュアル', 'subtitle': '置き方・育て方・困ったとき',
+    },
+    # 従業員の経費の精算（仕様書 第57章）。立て替えた人・手伝う社員・経費の担当が、自分の章だけを読む
+    'expenses': {
+        'dir': os.path.join(ROOT, 'docs', 'manual', 'expenses'), 'pdf': 'expenses-manual.pdf',
+        'title': 'M2Office 経費の精算 ユーザーマニュアル', 'subtitle': '領収書を撮って出す・確かめる・会計に渡す',
+    },
+    # アカウントの無い人（パート・アルバイトなど）はヘルプを読めないため、その人の章だけを配る（第57.3.1節）。1 章だけなので、表紙・目次・章の番号を付けず、字を大きくする
+    'expenses-phone': {
+        'dir': os.path.join(ROOT, 'docs', 'manual', 'expenses'), 'pdf': 'expenses-phone.pdf',
+        'title': 'スマホで経費を入れる', 'subtitle': 'M2Office のアカウントが無い方へ',
+        'chapters': ['04-phone.md'], 'intro': False, 'numbers': False, 'leaflet': True,
     },
     # 運営者向け。会社の利用者のヘルプ（docs/manual/）には入れない
     'ops': {
@@ -113,6 +125,8 @@ def convert(name, text, first_heading):
         m = re.match(r'^(#{1,5})\s+(.*)$', line)
         if m:
             level, title = len(m.group(1)), m.group(2)
+            if not MANUAL.get('numbers', True):
+                title = re.sub(r'^(第 \d+ 章|\d+\.\d+) ', '', title)
             if level == 1 and not done_first:
                 done_first = True
                 out.append(f'## {first_heading or title} {{#{anchor[name]}}}')
@@ -178,6 +192,7 @@ def main():
         f"owner_label: {MANUAL.get('owner_label', '作成')}",
         f'contact: {contact}',
         'wrap_code: true',
+        f"leaflet: {'true' if MANUAL.get('leaflet') else 'false'}",
         '---',
         f"# {MANUAL['title']}",  # build.py が表紙に回して本文から除く
         '',

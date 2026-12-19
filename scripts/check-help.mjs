@@ -111,7 +111,15 @@ for (const d of readdirSync(manualDir, { withFileTypes: true }).filter((d) => d.
   if (!meta.title || !meta.extension) problems.push(`docs/manual/${d.name}/manual.json: title と extension が要ります`);
   for (const f of readdirSync(join(manualDir, d.name)).filter((f) => /^\d{2}-.+\.md$/.test(f))) {
     chapters++;
-    if (!/^# \S/m.test(readFileSync(join(manualDir, d.name, f), 'utf8'))) problems.push(`docs/manual/${d.name}/${f}: 章の題（# の見出し）がありません`);
+    const text = readFileSync(join(manualDir, d.name, f), 'utf8');
+    if (!/^# \S/m.test(text)) problems.push(`docs/manual/${d.name}/${f}: 章の題（# の見出し）がありません`);
+    // 画面の見本の図（PDF とサイトに出す。ヘルプには出さない）。1 行に 1 枚だけ書き、実在し、説明があること
+    for (const m of text.matchAll(/^(.*)!\[([^\]]*)\]\(([^)]+)\)(.*)$/gm)) {
+      const at = `docs/manual/${d.name}/${f}`;
+      if (m[1] || m[4] || !/^images\/[a-z0-9][a-z0-9-]{0,63}\.(png|svg)$/.test(m[3])) problems.push(`${at}: 図は 1 行に 1 枚だけ、images/ の中の PNG か SVG を指します: ${m[3]}`);
+      else if (!existsSync(join(manualDir, d.name, m[3]))) problems.push(`${at}: 図 ${m[3]} が見つかりません`);
+      if (!m[2].trim()) problems.push(`${at}: 図の説明（代わりの文字）がありません`);
+    }
   }
 }
 

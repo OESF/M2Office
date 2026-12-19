@@ -6,7 +6,7 @@
  * - apple-touch-icon.png（180×180。iPhone の「ホーム画面に追加」）
  * - icon-192.png・icon-512.png（Android のホーム画面。manifest.webmanifest から指す）
  * - icon-maskable-512.png（丸く切り抜かれても欠けないよう、絵を中央の 8 割に縮め、周りを元の画像の四隅の色で埋めたもの）
- * - スマホのページ（在庫・会員・打刻・サイネージ）ごとの apple-touch-icon-{ページ}.png・icon-{ページ}-192/512.png・icon-{ページ}-maskable-512.png
+ * - スマホのページ（在庫・会員・打刻・サイネージ・経費など）ごとの apple-touch-icon-{ページ}.png・icon-{ページ}-192/512.png・icon-{ページ}-maskable-512.png
  *   （共通のアイコンの右上に、ページごとの色と絵の印を重ねたもの。ホーム画面で見分けるため）
  *
  * 使い方: node scripts/build-icons.mjs
@@ -110,6 +110,8 @@ const PAGE_BADGES = {
   punch: { art: '<circle cx="50" cy="50" r="42" fill="#7A45D0" stroke="#fff" stroke-width="5"/><path d="M50 26 L50 52 L68 63" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>' },
   // メモ: マイク（地の緑に埋もれないよう、濃い緑。第10.17.7節）
   memo: { art: outlined('M22 44 C22 64 34 74 50 74 C66 74 78 64 78 44 M50 74 L50 91 M34 91 L66 91', '#0B7A43') + '<rect x="34" y="6" width="32" height="56" rx="16" fill="#0B7A43" stroke="#fff" stroke-width="5"/>' },
+  // 経費の入力: 領収書（赤紫。下の端はぎざぎざ。円の印）
+  expense: { art: '<path d="M18 6 L82 6 L82 94 L71 84 L60.5 94 L50 84 L39.5 94 L29 84 L18 94 Z" fill="#B3256E" stroke="#fff" stroke-width="5" stroke-linejoin="round"/><path d="M36 20 L50 40 L64 20 M50 40 L50 68 M36 45 L64 45 M36 57 L64 57" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>' },
   // 宣言で作る拡張機能のスマホのページ: 台帳（紺の表。拡張機能ごとに作り分けない。第50.5.1節）
   ext: { art: '<rect x="8" y="10" width="84" height="80" rx="9" fill="#1E3A8A" stroke="#fff" stroke-width="5"/><path d="M8 34 L92 34 M8 56 L92 56 M36 34 L36 90" stroke="#fff" stroke-width="6"/>' },
   // サイネージ: 画面（赤）

@@ -1,7 +1,7 @@
 /**
  * @file スマホのページをホーム画面に置いたときの起動先・名前・アイコンを、いま開いているページに合わせる（仕様書 第6.1.1.3節）。
  *
- * 共通の manifest は起動先がトップのため、スマホのページ（在庫・会員・打刻・サイネージ・メモ）を開いている間は、
+ * 共通の manifest は起動先がトップのため、スマホのページ（在庫・会員・打刻・サイネージ・メモ・経費の入力）を開いている間は、
  * そのページの manifest・iPhone のアイコン・ホーム画面の短い名前に差し替える。
  * 読み込んだときだけでなく、画面の中で URL を書き換えたとき（ログインの後に元のページへ戻すときなど）にも合わせ直す。
  * 宣言で作る拡張機能のスマホのページ（`/m/x/{拡張機能}`。第50.5.1節）は、拡張機能ごとの manifest を API が作る
@@ -15,6 +15,7 @@ export const HOME_SCREEN_PAGES = {
   punch: '打刻',
   signage: 'サイネージ',
   memo: 'メモ',
+  expense: '経費',
 } as const;
 
 /** ホーム画面に置けるスマホのページの名前。 */
@@ -59,11 +60,13 @@ export function setHomeScreenName(name: string | null): void {
  *
  * @example homeScreenPageOf('/m/memo') // → 'memo'
  * @example homeScreenPageOf('/m/signage/pair') // → null（1 回きりの組み合わせの操作）
+ * @example homeScreenPageOf('/expense-entry') // → 'expense'（アカウントの無い人の経費の入力のページ。第57.3.1節）
  */
 export function homeScreenPageOf(pathname: string): HomeScreenPage | null {
+  if (/^\/expense-entry\/?$/.test(pathname)) return 'expense';
   const m = /^\/m\/([a-z]+)\/?$/.exec(pathname);
   const page = m?.[1];
-  return page && Object.hasOwn(HOME_SCREEN_PAGES, page) ? (page as HomeScreenPage) : null;
+  return page && page !== 'expense' && Object.hasOwn(HOME_SCREEN_PAGES, page) ? (page as HomeScreenPage) : null;
 }
 
 /** `rel` の `link` を探し、無ければ作る。 */

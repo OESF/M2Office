@@ -179,7 +179,7 @@ test('更新情報は、使い方の質問で案内の記事に勝たない（�
 
 test('業務のマニュアル: README と番号の章を順に記事にし、章の題を最初の見出しから取る（第6.10.7.3節）', () => {
   const chapters = parseManual('inventory', { title: '在庫管理', extension: 'inventory' }, [
-    { name: '02-items.md', text: '# 第 2 章 品目と場所\n\n## 品目を足す\n本文' },
+    { name: '02-items.md', text: '# 第 2 章 品目と場所\n\n## 品目を足す\n本文\n\n![品目の画面の見本](images/items.png)\n\n次の文' },
     { name: 'README.md', text: '# 在庫管理 ユーザーマニュアル\n\nこの手引きは…' },
     { name: '01-setup.md', text: '# 第 1 章 導入\n本文' },
     { name: 'manual.json', text: '{}' },
@@ -188,6 +188,7 @@ test('業務のマニュアル: README と番号の章を順に記事にし、�
     ['manual-inventory-00', 'はじめに'], ['manual-inventory-01', '第 1 章 導入'], ['manual-inventory-02', '第 2 章 品目と場所'],
   ]);
   assert.ok(!chapters[2]!.body.startsWith('# '), '章の題の見出しは本文から除く');
+  assert.ok(chapters[2]!.body.endsWith('本文\n\n次の文'), '画面の見本の図は、ヘルプには出さない');
   assert.ok(chapters.every((c) => c.category === 'manual' && c.business === 'inventory' && c.extension === 'inventory'));
 });
 

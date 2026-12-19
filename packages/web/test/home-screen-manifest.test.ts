@@ -50,12 +50,14 @@ function fakeDocument() {
   return { doc, href, title };
 }
 
-test('スマホのページは、在庫・会員・打刻・サイネージ・メモの 5 つ。ページの下の道は含めない', () => {
-  assert.deepEqual(pages().sort(), ['inventory', 'members', 'memo', 'punch', 'signage']);
+test('スマホのページは、在庫・会員・打刻・サイネージ・メモ・経費の入力の 6 つ。ページの下の道は含めない', () => {
+  assert.deepEqual(pages().sort(), ['expense', 'inventory', 'members', 'memo', 'punch', 'signage']);
   assert.equal(homeScreenPageOf('/m/inventory'), 'inventory');
   assert.equal(homeScreenPageOf('/m/memo/'), 'memo');
   assert.equal(homeScreenPageOf('/m/signage/pair'), null, '組み合わせは 1 回きりの操作なので置かない');
   assert.equal(homeScreenPageOf('/m/unknown'), null);
+  assert.equal(homeScreenPageOf('/expense-entry'), 'expense', 'アカウントの無い人が置いても、会社のログインの画面を開かない');
+  assert.equal(homeScreenPageOf('/m/expense'), null, 'この道のページは無い');
   assert.equal(homeScreenPageOf('/'), null);
 });
 
@@ -134,8 +136,9 @@ test('ページごとの manifest があり、起動先がそのページで、�
     const file = join(webDir, 'public', `manifest-${page}.webmanifest`);
     assert.ok(existsSync(file), `manifest-${page}.webmanifest がある`);
     const m = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
-    assert.equal(m.start_url, `/m/${page}`);
-    assert.equal(m.id, `/m/${page}`);
+    const path = page === 'expense' ? '/expense-entry' : `/m/${page}`;
+    assert.equal(m.start_url, path);
+    assert.equal(m.id, path);
     assert.equal(m.display, 'browser', 'ブラウザーの形のまま開く（第6.1.1.3節）');
     assert.ok(typeof m.short_name === 'string' && m.short_name.length > 0);
     // アイコンはページごとの印つきのもの（共通のアイコンのままだと、ホーム画面で見分けられない）
