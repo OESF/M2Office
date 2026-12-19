@@ -3817,6 +3817,8 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .bk-sheet .bk-l0 { padding-left: 4px; }
 .bk-sheet .bk-l1 { padding-left: 1.2em; font-weight: 600; }
 .bk-sheet .bk-l2 { padding-left: 2.2em; font-weight: 400; white-space: normal; }
+.bk-return th[scope="row"] { white-space: normal; min-width: 14em; font-weight: 500; font-size: inherit; color: var(--ink); }
+.bk-return th[scope="row"] .small { display: block; font-weight: 400; }
 .bk-near { background: var(--warn-soft); border-radius: 8px; padding: calc(8px * var(--space-scale)) calc(12px * var(--space-scale)); display: flex; flex-direction: column; gap: 6px; }
 .bk-open { list-style: none; max-height: 16em; overflow-y: auto; }
 .exp-rules .bk-open { padding-left: 0; }

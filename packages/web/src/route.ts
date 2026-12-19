@@ -42,7 +42,7 @@ export type Route =
   /** AI の受付（仕様書 第56章）。`tab` は記録（records）・設定（settings）。`checkinId` があれば返事の画面。 */
   | { kind: 'reception'; tab: 'records' | 'settings' | null; checkinId: string | null }
   | { kind: 'expenses'; tab: 'review' | 'people' | 'export' | 'settings' | null }
-  | { kind: 'accounting'; tab: 'slip' | 'review' | 'close' | 'closing' | 'books' | 'advice' | 'export' | 'settings' | null }
+  | { kind: 'accounting'; tab: 'slip' | 'review' | 'close' | 'closing' | 'return' | 'books' | 'advice' | 'export' | 'settings' | null }
   /** 補助金・助成金の案内（仕様書 第39章）。 */
   | { kind: 'subsidies' }
   | { kind: 'siteUpdates' }
@@ -114,7 +114,7 @@ export function parseRoute(pathname: string): Route {
     case 'reception': return second === undefined ? { kind: 'reception', tab: null, checkinId: null }
       : second === 'records' || second === 'settings' ? { kind: 'reception', tab: second, checkinId: null } : { kind: 'unknown' };
     case 'accounting': return second === undefined ? { kind: 'accounting', tab: null }
-      : second === 'slip' || second === 'review' || second === 'close' || second === 'closing' || second === 'books' || second === 'advice' || second === 'export' || second === 'settings' ? { kind: 'accounting', tab: second } : { kind: 'unknown' };
+      : second === 'slip' || second === 'review' || second === 'close' || second === 'closing' || second === 'return' || second === 'books' || second === 'advice' || second === 'export' || second === 'settings' ? { kind: 'accounting', tab: second } : { kind: 'unknown' };
     case 'expenses': return second === undefined ? { kind: 'expenses', tab: null }
       : second === 'review' || second === 'people' || second === 'export' || second === 'settings' ? { kind: 'expenses', tab: second } : { kind: 'unknown' };
     case 'site-updates': return second === undefined ? { kind: 'siteUpdates' } : { kind: 'unknown' };

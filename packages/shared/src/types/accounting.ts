@@ -41,8 +41,8 @@ export const BK_ROLE_LABELS: Record<BkRole, string> = {
 
 /** 仕訳の行に付ける消費税の扱い。税率の数は法令の表（第15.1.1節）から引いて入れる。 */
 export interface BkTax {
-  /** `none` は消費税に関わらない。`sales-exempt` は非課税の売上 */
-  kind: 'none' | 'sales' | 'sales-exempt' | 'purchase';
+  /** `none` は消費税に関わらない。`sales-exempt` は非課税の売上、`sales-export` は輸出などの免税の売上 */
+  kind: 'none' | 'sales' | 'sales-exempt' | 'sales-export' | 'purchase';
   rate: number;
   /** 仕入れで控除できる割合（%）。100 は適格、0 は控除なし。仕入れのほかは 0 */
   deduct: number;
@@ -54,7 +54,7 @@ export interface BkTax {
 export const BK_NO_TAX: BkTax = { kind: 'none', rate: 0, deduct: 0, verified: true };
 
 /** 科目の既定の消費税の区分（支払いと売上の税率を、取引の日から引くために使う）。 */
-export type BkTaxDefault = 'none' | 'standard' | 'food' | 'news' | 'exempt';
+export type BkTaxDefault = 'none' | 'standard' | 'food' | 'news' | 'exempt' | 'export';
 
 /** 科目。 */
 export interface BkAccount {
@@ -491,5 +491,5 @@ export function bkFiscalYear(month: string, startMonth: number): { from: string;
 export const BK_ACTION_LABELS: Record<string, string> = {
   create: '入れた', update: '直した', void: '取り消した', review: '確かめた', attach: '証憑を付けた', close: '月を締めた', reopen: '月を開け直した', lock: '年度を閉じた',
   opening: '始めの残高を入れた', import: '明細を入れた', export: '書き出した', account: '科目を変えた', bank: '口座を変えた', rule: '覚えを変えた', settings: '設定を変えた',
-  asset: '固定資産の台帳を変えた', closing: '決算の答えを変えた',
+  asset: '固定資産の台帳を変えた', closing: '決算の答えを変えた', return: '申告の答えを変えた', filer: '申告書に書く会社の情報を変えた',
 };

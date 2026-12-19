@@ -1,5 +1,5 @@
 /**
- * @file 会計（内蔵の拡張）の API（仕様書 第58章）。口座と明細・受け取った書類・仕訳・点検と月の締め・決算・帳簿・経営の相談・帳簿の書き出し・設定。
+ * @file 会計（内蔵の拡張）の API（仕様書 第58章）。口座と明細・受け取った書類・仕訳・点検と月の締め・決算・申告・帳簿・経営の相談・帳簿の書き出し・設定。
  *
  * - 見られるのは経理の担当と、担当が許した人だけ。だれが何をできるかは、処理（AccountingService）が口ごとに確かめる（第58.13節）
  * - **月の締め・開け直し・年度を閉じるのは、この画面の口からだけ**行える。秘書と業務のツールは持たない（第58.8節）。決算の仕訳も同じ（第58.18節）
@@ -19,6 +19,17 @@ const UNAVAILABLE = '会計は使えません（会社で切っているか、�
 const PAGE = 100;
 const fileLimit = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({ error: `ファイルが大きすぎます（${Math.round(maxSize / 1024 / 1024)} MB まで）` }, 413) });
 const nameOf = (v: string | undefined) => { try { return decodeURIComponent(v ?? '').slice(0, 200); } catch { return ''; } };
+/** 作ったファイルを返す。ファイルと一緒に伝えることは、見出しに入れる。 */
+function fileOut(c: Context<AppEnv>, r: { error: string } | { name: string; mime: string; bytes: Uint8Array; notes: string[] }): Response {
+  if ('error' in r) return c.json(r, r.error.includes('だけができます') || r.error.startsWith('帳簿を見られるのは') ? 403 : 400);
+  return new Response(Buffer.from(r.bytes), {
+    headers: {
+      'content-type': r.mime, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(r.name)}`,
+      ...(r.notes.length > 0 ? { 'x-export-notes': encodeURIComponent(r.notes.join('\n')) } : {}),
+    },
+  });
+}
+
 /** 表計算のファイルの種類。Excel は ZIP の印で見分け、ほかは CSV として読む。 */
 const sheetKind = (b: Uint8Array): 'csv' | 'xlsx' => (b[0] === 0x50 && b[1] === 0x4b ? 'xlsx' : 'csv');
 
@@ -142,6 +153,18 @@ export function accountingRoute(deps: AppDeps) {
   /** 資産の種類を AI に選ばせる（本文 `{ entryId, text }`）。 */
   app.post('/assets/kind', async (c) => send(c, await service.closing.guess(who(c), await body(c))));
 
+  // ---- 申告（第58.19節） ----------------------------------------------------------------------------
+
+  app.get('/return', async (c) => send(c, await service.returns.view(who(c), c.req.query('year'))));
+  /** 会社の答えを残す（本文 `{ year, answers }`）。 */
+  app.put('/return', async (c) => { const b = await body(c); return send(c, await service.returns.answer(who(c), b['year'], b['answers'])); });
+  /** 申告書に書く会社の情報を変える（変える項目だけ）。 */
+  app.put('/filer', async (c) => send(c, await service.returns.saveFiler(who(c), await body(c))));
+  /** 出した日を残す（本文 `{ year, on }`。`on` が `null` なら取り消す）。 */
+  app.post('/return/filed', async (c) => { const b = await body(c); return send(c, await service.returns.file(who(c), b['year'], b['on'] ?? null)); });
+  /** 申告のファイルを作る（本文 `{ year, format }`）。M2Office はどこにも送らない。 */
+  app.post('/return/file', async (c) => { const b = await body(c); return fileOut(c, await service.returns.download(who(c), b['year'], b['format'])); });
+
   // ---- 帳簿 ----------------------------------------------------------------------------------------
 
   app.get('/results', async (c) => send(c, await service.results(who(c), c.req.query('month'))));
@@ -159,16 +182,7 @@ export function accountingRoute(deps: AppDeps) {
   app.delete('/notes/:id', async (c) => send(c, ID.test(c.req.param('id')) ? await service.deleteNote(who(c), c.req.param('id')) : { ok: false }));
 
   /** 帳簿の書き出し（本文 `{ format, from, to }`）。操作の記録を残すので POST にする。 */
-  app.post('/export', async (c) => {
-    const r = await service.exportFile(who(c), await body(c));
-    if ('error' in r) return send(c, r);
-    return new Response(Buffer.from(r.bytes), {
-      headers: {
-        'content-type': r.mime, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(r.name)}`,
-        ...(r.notes.length > 0 ? { 'x-export-notes': encodeURIComponent(r.notes.join('\n')) } : {}),
-      },
-    });
-  });
+  app.post('/export', async (c) => fileOut(c, await service.exportFile(who(c), await body(c))));
 
   return app;
 }

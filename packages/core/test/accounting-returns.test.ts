@@ -1,0 +1,218 @@
+/**
+ * @file 消費税の申告（仕様書 第58.19.1節）の単体テスト。国税庁の「申告書の書き方」（法人用。一般用と簡易課税用）の設例と、欄ごとに 1 円まで突き合わせる。
+ */
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import pg from 'pg';
+import { DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, bkShiftMonth } from '@m2office/shared';
+import { AccountingService, MemoryAccountingStore, PostgresAccountingStore, type AccountingStore, type Repository } from '../src/index.js';
+import { TAX_OFFICES } from '../src/accounting/law/tax-offices.js';
+import { returnDue, splitInterim } from '../src/accounting/returns/books.js';
+import { ZERO, consumptionReturn, type CtInput } from '../src/accounting/returns/consumption.js';
+
+const p = (a: number, b: number) => ({ a, b });
+const blank: CtInput = { rule: 'general', sales: ZERO, returns: ZERO, badDebts: ZERO, exportSales: 0, exemptSales: 0, purchases: ZERO, purchaseReturns: ZERO, transitional: [], kinds: [], interim: { national: 0, local: 0 }, baseSales: null };
+/** 一般用の書き方の設例（12 月決算。2026 年の年度）。 */
+const GENERAL: CtInput = {
+  ...blank, sales: p(203_878_000, 135_400_000), returns: p(4_521_120, 4_400_005), badDebts: p(0, 1_230_000), exportSales: 11_000_000, exemptSales: 7_000_000,
+  purchases: p(98_628_000, 72_730_000), purchaseReturns: p(6_410_000, 3_700_000),
+  transitional: [{ percent: 80, amount: p(19_000_000, 21_000_000), returns: p(1_560_000, 3_200_000) }, { percent: 70, amount: p(2_000_000, 2_000_000), returns: ZERO }],
+  interim: { national: 5_460_300, local: 1_540_000 }, baseSales: 350_000_000,
+};
+/** 簡易課税用の書き方の設例（小売業と飲食店）。 */
+const SIMPLE: CtInput = {
+  ...blank, rule: 'simple', sales: p(19_192_000, 11_516_000), returns: p(1_250_000, 756_000), badDebts: p(0, 560_000), exportSales: 1_100_000,
+  kinds: [{ kind: 4, sales: p(0, 3_804_000), returns: p(0, 300_000) }, { kind: 2, sales: p(19_192_000, 7_712_000), returns: p(1_250_000, 456_000) }],
+};
+
+/** 付表の行を `[A, B, C]`（1 つの額の行は `C`）で取り出して比べる。 */
+function check(input: CtInput, want: Record<string, [number, number, number] | number>) {
+  const { boxes } = consumptionReturn(input);
+  for (const [k, w] of Object.entries(want)) assert.deepEqual(typeof w === 'number' ? boxes[`${k}C`] : [boxes[`${k}A`], boxes[`${k}B`], boxes[`${k}C`]], w, k);
+}
+
+test('消費税（原則）: 国税庁の書き方の設例と、すべての欄が 1 円まで同じ', () => {
+  check(GENERAL, {
+    '1-3:1-1': [188_775_925, 123_090_909, 311_866_834], '1-3:1': [188_775_000, 123_090_000, 311_865_000], '1-3:2': [11_779_560, 9_601_020, 21_380_580],
+    '2-3:1': [184_589_703, 119_090_905, 303_680_608], '2-3:4': 314_680_608, '2-3:7': 321_680_608, '2-3:9': [92_218_000, 69_030_000, 161_248_000], '2-3:10': [5_328_151, 4_894_855, 10_223_006],
+    '2-3:11': [19_440_000, 19_800_000, 39_240_000], '2-3:12': [887_003, 1_109_016, 1_996_019], '2-3:17': [6_215_154, 6_003_871, 12_219_025], '2-3:26': [6_215_154, 6_003_871, 12_219_025],
+    '1-3:5': [261_220, 312_000, 573_220], '1-3:6': [0, 87_218, 87_218], '1-3:7': [6_476_374, 6_403_089, 12_879_463], '1-3:9': 8_501_100, '1-3:11': 8_501_100, '1-3:13': 2_397_700,
+    'h1:11': 3_040_800, 'h1:22': 857_700, 'h1:26': 3_898_500, 'h2:7': 311_866_834, 'h2:20': 8_501_100,
+  });
+  const r = consumptionReturn(GENERAL);
+  assert.equal(r.sheets.find((s) => s.id === '2-3')!.rows.find((x) => x.no === '8')!.text, '97.82%');
+  assert.deepEqual([r.year, r.total], [10_898_800, { national: 3_040_800, local: 857_700, sum: 3_898_500 }]);
+});
+
+test('消費税（簡易）: 国税庁の書き方の設例と、すべての欄が 1 円まで同じ。いちばん多い控除を選ぶ', () => {
+  check(SIMPLE, {
+    '4-3:1-1': [17_770_370, 10_469_090, 28_239_460], '4-3:1': [17_770_000, 10_469_000, 28_239_000], '4-3:2': [1_108_848, 816_582, 1_925_430], '4-3:5': [72_222, 53_607, 125_829],
+    '5-3:4': [1_036_626, 762_975, 1_799_601], '5-3:6': [16_612_963, 9_781_818, 26_394_781], '5-3:8': [16_612_963, 6_596_364, 23_209_327], '5-3:10': [0, 3_185_454, 3_185_454],
+    '5-3:13': [1_036_649, 762_982, 1_799_631], '5-3:15': [1_036_649, 514_516, 1_551_165], '5-3:17': [0, 248_466, 248_466], '5-3:20': [829_300, 560_685, 1_389_985],
+    '5-3:21': [829_300, 610_380, 1_439_680], '5-3:28': [829_300, 560_685, 1_389_985], '5-3:37': [829_300, 610_380, 1_439_680],
+    '4-3:6': [0, 39_709, 39_709], '4-3:7': [901_522, 703_696, 1_605_218], '4-3:9': 320_200, '4-3:13': 90_300, 'h1:15': 27_494_781,
+  });
+  const r = consumptionReturn(SIMPLE);
+  assert.equal(r.sheets.find((s) => s.id === '5-3')!.rows.find((x) => x.no === '8')!.text, '87.9%');
+});
+
+test('消費税: 戻る申告・中間の納めすぎ・75% 以上の 2 つの事業でも、欄のつじつまが合う', () => {
+  const back = consumptionReturn({ ...GENERAL, purchases: p(500_000_000, 72_730_000) });
+  const at = (k: string) => back.boxes[`${k}C`]!;
+  assert.equal(at('1-3:8'), at('1-3:7') - at('1-3:2'), '還付は、端数を切り捨てない');
+  assert.equal(at('1-3:12'), Number((BigInt(at('1-3:8')) * 22n) / 78n));
+  assert.equal(back.total.sum, -(at('1-3:8') + at('1-3:12') + 5_460_300 + 1_540_000));
+  assert.equal(back.boxes['h2:20C'], -at('1-3:8'), '第二表の ⑳ は、戻るときマイナス');
+  // 第一種 40%・第五種 45%・第六種 15% → どの 1 種も 75% に満たず、一と五だけが 2 種で 75% 以上
+  const two = consumptionReturn({ ...blank, rule: 'simple', sales: p(0, 11_000_000), kinds: [{ kind: 1, sales: p(0, 4_400_000), returns: ZERO }, { kind: 5, sales: p(0, 4_950_000), returns: ZERO }, { kind: 6, sales: p(0, 1_650_000), returns: ZERO }] });
+  assert.deepEqual(two.sheets.find((s) => s.id === '5-3')!.rows.map((r) => r.no).filter((n) => Number(n) >= 20), ['20', '25', '37']);
+  // 原則: 312,000×90% + 351,000×50% + 117,000×40% = 503,100。特例: 312,000×90% + 残り 468,000×50% = 514,800
+  assert.deepEqual([two.boxes['5-3:20C'], two.boxes['5-3:25C'], two.boxes['5-3:37C']], [503_100, 514_800, 514_800]);
+  assert.equal(consumptionReturn({ ...blank, rule: 'simple', sales: p(0, 11_000_000), kinds: [{ kind: 5, sales: p(0, 11_000_000), returns: ZERO }] }).boxes['5-3:5C'], 390_000);
+});
+
+test('中間に納めた額は、国と地方に分ける。期限は休みの日なら次の日に延びる', () => {
+  assert.deepEqual([splitInterim(0), splitInterim(641_000), splitInterim(641_000, 141_000), splitInterim(641_050), splitInterim(100, 200)], [{ national: 0, local: 0 }, { national: 500_000, local: 141_000 }, { national: 500_000, local: 141_000 }, null, null]);
+  assert.deepEqual([returnDue('2026-03', false), returnDue('2025-12', false), returnDue('2026-10', false), returnDue('2026-03', true)], ['2026-06-01', '2026-03-02', '2027-01-04', '2026-06-30']);
+});
+
+const FILER = { taxOffice: '01101', etaxId: '1234 5678 9012 3456', corporateNumber: '1234567890123', name: '株式会社青葉商店', postalCode: '100-0001', address: '東京都千代田区 1-1 <A> & B', phone: '03-0000-0000', representative: '青葉　太郎' };
+const TO = '2026-03';
+const ok = <T extends object>(v: T | { error: string }): T => { assert.ok(!('error' in v), JSON.stringify(v)); return v as T; };
+
+/** 2025 年 4 月からの 1 年の帳簿を持つ会社。 */
+async function company(o: { settings?: object; store?: AccountingStore; tenant?: string; now?: string } = {}) {
+  const store = o.store ?? new MemoryAccountingStore();
+  const t = o.tenant ?? 't1';
+  const settings = {
+    ...DEFAULT_TENANT_SETTINGS, company: { ...DEFAULT_TENANT_SETTINGS.company, legalName: '株式会社青葉商店', fiscalYearStartMonth: 4, invoiceRegistrationNumber: 'T1234567890123' },
+    accounting: { ...DEFAULT_TENANT_SETTINGS.accounting, enabled: true, officerUserIds: ['acc'], viewerUserIds: ['ceo'], startMonth: '2025-04', taxpayer: 'taxable' as const, taxRule: 'general' as const, taxMethod: 'excluded' as const, ...o.settings },
+  };
+  const users = ['acc', 'ceo'].map((id) => ({ id, displayName: id, roles: ['member'], status: 'active' }));
+  const sent: string[] = [];
+  const audits: object[] = [];
+  const clock = { now: o.now ?? '2026-05-04T01:00:00Z' };
+  const repo = {
+    listUsers: async () => users, findUserById: async (_t: string, id: string) => users.find((u) => u.id === id) ?? null, getTenantSettings: async () => settings, listUserGroupIds: async () => [], getUserSettings: async () => DEFAULT_USER_SETTINGS,
+    appendAudit: async (a: object) => { audits.push(a); }, createNotification: async (n: { title: string }) => { sent.push(n.title); }, listUserCompartments: async () => [], listCompartments: async () => [],
+  } as unknown as Repository;
+  const service = new AccountingService({
+    store, repo, now: () => new Date(clock.now), files: {} as never, expenses: { listItems: async () => [] } as never, payroll: {} as never, employees: {} as never, sales: { listDocs: async () => [], listOrders: async () => [] },
+    llmFor: async () => { throw new Error('申告に AI は使わない'); },
+  });
+  const me = { tenantId: t, userId: 'acc' };
+  const add = async (date: string, accountId: string, amount: number, over: object = {}) => ok(await service.addEntry(me, { date, direction: 'out', accountId, amount, tax: 'standard', ...over })).entry;
+  await add('2025-05-10', 'sales', 11_000_000, { direction: 'in' });
+  await add('2025-06-10', 'sales', 2_160_000, { direction: 'in', tax: 'food' });
+  await add('2025-07-10', 'sales', 300_000, { direction: 'in', tax: 'export' });
+  await add('2025-08-10', 'interest-income', 1_000, { direction: 'in', tax: 'none' });
+  await add('2025-09-10', 'purchase', 4_400_000, { qualified: true });
+  await add('2025-10-10', 'supplies', 110_000, { qualified: false, party: '登録の無い店' });
+  await add('2025-11-10', 'fee', 22_000);
+  const finish = async () => {
+    for (let m = '2025-04'; m <= TO; m = bkShiftMonth(m, 1)) assert.ok(await store.closeMonth(t, { month: m, status: 'closed', closedBy: 'acc', closedAt: '2026-05-01T00:00:00Z' }, await store.fingerprint(t, m)));
+    for (const k of ['assets', 'inventory', 'accruals', 'prepaids', 'bad-debts', 'officer', 'entertainment'] as const) ok(await service.closing.act(me, TO, k, 'none'));
+    ok(await service.closing.act(me, TO, 'consumption', 'post'));
+  };
+  return { service, store, me, add, finish, sent, audits, clock };
+}
+
+test('申告: 帳簿から集めた額で申告書を作り、残りを終えると e-Tax のファイルになる。見られるのは担当だけ', async () => {
+  const c = await company();
+  const r = c.service.returns;
+  assert.ok('error' in await r.view({ tenantId: 't1', userId: 'ceo' }), '帳簿を見られる人でも、申告は見られない');
+  let v = ok(await r.view(c.me)).return;
+  // 国: 10,000,000×7.8% + 2,000,000×6.24% = 904,800。控除: 312,000 + 1,560 + 110,000×7.8/110×80% = 6,240 → 585,000。地方 165,000
+  assert.deepEqual([v.to, v.due, v.total], [TO, '2026-06-01', { national: 585_000, local: 165_000, sum: 750_000 }]);
+  assert.deepEqual(v.sources.map((s) => [s.label, s.accountId, s.rate, s.amount]), [
+    ['課税売上', 'sales', 10, 11_000_000], ['課税売上', 'sales', 8, 2_160_000], ['輸出などの免税の売上', 'sales', 0, 300_000], ['非課税の売上', 'interest-income', 0, 1_000],
+    ['控除できる仕入れ', 'purchase', 10, 4_400_000], ['控除できる仕入れ', 'fee', 10, 22_000], ['80% を控除できる仕入れ', 'supplies', 10, 110_000],
+  ]);
+  assert.match(v.notes.join(), /登録番号を確かめていない仕入れが 1 件/);
+  assert.equal(v.filer.corporateNumber, '1234567890123', '登録番号から法人番号を出す');
+  assert.ok(v.todo.length >= 4);
+  assert.ok('error' in await r.download(c.me, TO, 'xtx'), '残りがあるうちは、出すためのファイルを作らない');
+
+  ok(await r.saveFiler(c.me, { ...FILER, 知らない欄: 'x' }));
+  ok(await r.answer(c.me, TO, { baseSales: 20_000_000, checked: true }));
+  await c.finish();
+  v = ok(await r.view(c.me)).return;
+  assert.deepEqual([v.todo, v.filerGaps], [[], []]);
+  const closing = ok(await c.service.closing.view(c.me)).closing;
+  assert.equal(closing.consumption.due, v.total!.sum, '決算の計上と、申告書の額が同じになる');
+  const file = ok(await r.download(c.me, TO, 'xtx'));
+  const xml = new TextDecoder().decode(file.bytes);
+  for (const x of ['<RSH0020 VR="26.0.0" id="RSH0020">', '<SHA010 VR="11.0" id="SHA010-1"', '<SHB017 VR="2.0"', '<SHB033 VR="2.0"', '<AAJ00100>585000</AAJ00100>', '<AAK00130>750000</AAK00130>', '<gen:zeimusho_CD>01101</gen:zeimusho_CD><gen:zeimusho_NM>麹町</gen:zeimusho_NM>',
+    '<NOZEISHA_ID ID="NOZEISHA_ID">1234567890123456</NOZEISHA_ID>', '1-1 &lt;A&gt; &amp; B', '<AAM00030>20000</AAM00030>', '<DTD00000>99.99</DTD00000>', '<gen:era>5</gen:era><gen:yy>7</gen:yy><gen:mm>4</gen:mm>']) assert.ok(xml.includes(x), x);
+  assert.ok(!xml.includes('Signature') && !xml.includes('<AAJ00090>'), '署名は付けない。当てはまらない欄は空ける');
+  assert.equal(new TextDecoder().decode(ok(await r.download(c.me, TO, 'pdf')).bytes.slice(0, 5)), '%PDF-');
+
+  assert.ok('error' in await r.file(c.me, TO, '2026-03-31'), '年度の終わる前の日は入れられない');
+  assert.equal(ok(await r.file(c.me, TO, '2026-05-04')).return.changed, false);
+  ok(await c.service.closing.act(c.me, TO, 'consumption', 'undo'));
+  ok(await c.service.reopen(c.me, TO, '直し') as object);
+  await c.add('2026-03-30', 'sales', 110_000, { direction: 'in' });
+  assert.equal(ok(await r.view(c.me)).return.changed, true, '出した後に数字が変わったら知らせる');
+  assert.ok(!JSON.stringify(c.audits).includes('1234567890123456'), '操作の記録に、会社の番号を残さない');
+});
+
+test('申告: 対応していない形では、額を出さずにわけを言う', async () => {
+  const stop = async (settings: object, fn: (c: Awaited<ReturnType<typeof company>>) => Promise<unknown> = async () => undefined) => { const c = await company({ settings }); await fn(c); const v = ok(await c.service.returns.view(c.me)).return; assert.equal(v.stop !== '', v.total === null); return v; };
+  assert.match((await stop({}, (c) => c.add('2025-12-01', 'sales', 1_000_000, { direction: 'in', tax: 'exempt' }))).stop, /5% を超える/);
+  assert.match((await stop({}, (c) => c.add('2025-12-01', 'sales', 600_000_000, { direction: 'in' }))).stop, /5 億円/);
+  assert.match((await stop({}, (c) => c.service.returns.answer(c.me, TO, { specials: ['import', '知らない'], checked: true }))).stop, /税関/);
+  assert.match((await stop({ taxRule: 'simple' })).stop, /事業の種類/);
+  assert.match((await stop({ taxRule: 'simple' }, async (c) => { await c.service.closing.answer(c.me, TO, { simpleRate: 80 }); await c.service.returns.answer(c.me, TO, { baseSales: 60_000_000 }); })).stop, /5,000 万円/);
+  const exempt = await stop({ taxpayer: 'exempt', taxRule: null }).catch(() => null);
+  assert.equal(exempt, null, '免税の会社は、止まるわけも額も無い');
+  const simple = await company({ settings: { taxRule: 'simple' } });
+  ok(await simple.service.closing.answer(simple.me, TO, { simpleRate: 80 }));
+  const all = ok(await simple.service.returns.view(simple.me)).return;
+  assert.deepEqual([all.stop, all.sheets.map((s) => s.id), all.kinds], ['', ['h1', 'h2', '4-3', '5-3'], [{ accountId: 'sales', kind: 2 }]]);
+  // 免税の売上が無ければ、2 つ前の年度が 1,000 万円以下のとき、2 割の特例の額を並べる
+  ok(await simple.service.closing.answer(simple.me, TO, { simpleRate: 50 }));
+  ok(await simple.service.returns.answer(simple.me, TO, { baseSales: 5_000_000 }));
+  assert.match(ok(await simple.service.returns.view(simple.me)).return.notes.join(), /2 割の特例/);
+});
+
+test('申告: 期限の 1 か月前と 2 週間前に 1 回ずつ知らせる。出した後は知らせない', async () => {
+  const c = await company({ now: '2026-04-20T01:00:00Z' });
+  const at = async (now: string) => { c.clock.now = now; const n = c.sent.length; await c.service.tick('t1').catch(() => undefined); return c.sent.slice(n).filter((x) => x.includes('消費税')); };
+  assert.deepEqual(await at('2026-04-20T01:00:00Z'), []);
+  assert.deepEqual(await at('2026-05-04T01:00:00Z'), ['消費税の申告と納付の期限は 6 月 1 日です']);
+  assert.deepEqual(await at('2026-05-05T01:00:00Z'), []);
+  assert.equal((await at('2026-05-20T01:00:00Z')).length, 1);
+  assert.deepEqual(await at('2026-05-21T01:00:00Z'), []);
+});
+
+test('税務署の一覧: 番号が重ならず、名前から 1 つに決まる', () => {
+  assert.deepEqual([TAX_OFFICES.length, new Set(TAX_OFFICES.map((x) => x.code)).size, new Set(TAX_OFFICES.map((x) => x.name)).size], [524, 524, 524]);
+  assert.ok(TAX_OFFICES.every((x) => /^\d{5}$/.test(x.code) && x.name));
+});
+
+const OWNER = process.env['DATABASE_OWNER_URL'] ?? 'postgres://m2office:m2office@localhost:3105/m2office';
+const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
+const dbReady = await (async () => {
+  const pool = new pg.Pool({ connectionString: OWNER, max: 1, connectionTimeoutMillis: 10_000 });
+  try { return (await pool.query("select to_regclass('bk_returns') as t")).rows[0].t !== null; } catch { return false; } finally { await pool.end(); }
+})();
+
+test('置き場（PostgreSQL）: 会社の情報と申告の答えを残し、ほかの会社からは見えない。知らせは段ごとに 1 回', { skip: dbReady ? false : '開発のデータベース（移行 252 まで）が動いていません' }, async () => {
+  const owner = new pg.Pool({ connectionString: OWNER, max: 2 });
+  const [a, b] = [`t-bkr-${randomUUID().slice(0, 8)}`, `t-bkr-${randomUUID().slice(0, 8)}`];
+  const store = new PostgresAccountingStore(APP);
+  try {
+    for (const t of [a, b]) await owner.query('INSERT INTO tenants (id, name, subdomain) VALUES ($1, $1, $1)', [t]);
+    const c = await company({ store, tenant: a });
+    assert.deepEqual([await store.claimReturn(a, TO, 1), await store.claimReturn(a, TO, 1), await store.claimReturn(a, TO, 2), await store.getReturn(a, TO)], [true, false, true, null], '知らせただけでは、答えにならない');
+    ok(await c.service.returns.saveFiler(c.me, FILER));
+    const v = ok(await c.service.returns.answer(c.me, TO, { baseSales: 20_000_000, checked: true })).return;
+    assert.deepEqual([v.total!.sum, v.answers.baseSales, v.filer.taxOffice], [750_000, 20_000_000, '01101'], '輸出の区分の行も残せる');
+    assert.deepEqual([await store.claimReturn(a, TO, 2), await store.getFiler(b), await store.getReturn(b, TO)], [false, null, null]);
+  } finally {
+    for (const t of [a, b]) await owner.query('DELETE FROM tenants WHERE id = $1', [t]);
+    await owner.end();
+  }
+});

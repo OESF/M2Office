@@ -23,6 +23,7 @@ test('ワークスペースの画面と URL は行き来できる', () => {
     ['/accounting', { kind: 'accounting', tab: null }],
     ['/accounting/close', { kind: 'accounting', tab: 'close' }],
     ['/accounting/closing', { kind: 'accounting', tab: 'closing' }],
+    ['/accounting/return', { kind: 'accounting', tab: 'return' }],
     ['/accounting/slip', { kind: 'accounting', tab: 'slip' }],
     ['/accounting/advice', { kind: 'accounting', tab: 'advice' }],
     ['/expenses', { kind: 'expenses', tab: null }],

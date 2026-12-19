@@ -50,7 +50,7 @@ export function purchaseTax(date: string, rate: number, qualified: boolean | nul
 export function taxFor(account: Pick<BkAccount, 'section'>, tax: BkTaxDefault, date: string, table: TaxRateEntry[], qualified: boolean | null): BkTax {
   if (tax === 'none') return BK_NO_TAX;
   const income = account.section === 'sales' || account.section === 'other-income' || account.section === 'special-income';
-  if (tax === 'exempt') return income ? { kind: 'sales-exempt', rate: 0, deduct: 0, verified: true } : BK_NO_TAX;
+  if (tax === 'exempt' || tax === 'export') return income ? { kind: tax === 'export' ? 'sales-export' : 'sales-exempt', rate: 0, deduct: 0, verified: true } : BK_NO_TAX;
   const rate = taxRateOn(tax, date, table);
   return income ? { kind: 'sales', rate, deduct: 0, verified: true } : purchaseTax(date, rate, qualified);
 }

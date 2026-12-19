@@ -8,7 +8,7 @@
  */
 
 import type { CompanyDesignView, MailOverview, MailThreadDetail, SiteEditView, SlideDesign,
-  BkAccount, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkSlipDraft, BkStatements, BkSection, BkTrial, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings,
+  BkAccount, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkCtAnswers, BkFiler, BkReturnFormat, BkReturnView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkSlipDraft, BkStatements, BkSection, BkTrial, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings,
 } from '@m2office/shared';
 import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from '@m2office/shared';
 import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, ReceptionPurpose, ReceptionResponseKind, ReceptionSettings, ReceptionVisitView } from '@m2office/shared';
@@ -2689,6 +2689,12 @@ export const api = {
     closing: (year?: string) => call<{ closing: BkClosingView }>(`/accounting/closing${year ? `?year=${year}` : ''}`),
     answerClosing: (year: string, answers: Partial<BkClosingAnswers>) => call<{ closing: BkClosingView }>('/accounting/closing', { method: 'PUT', body: JSON.stringify({ year, answers }) }),
     actClosing: (year: string, kind: BkClosingKind, action: 'post' | 'none' | 'confirm' | 'undo') => call<{ closing: BkClosingView }>('/accounting/closing', { method: 'POST', body: JSON.stringify({ year, kind, action }) }),
+    /** 申告（第58.19節）。年度は終わりの月で指す。 */
+    taxReturn: (year?: string) => call<{ return: BkReturnView }>(`/accounting/return${year ? `?year=${year}` : ''}`),
+    answerReturn: (year: string, answers: Partial<BkCtAnswers>) => call<{ return: BkReturnView }>('/accounting/return', { method: 'PUT', body: JSON.stringify({ year, answers }) }),
+    saveFiler: (input: Partial<BkFiler>) => call<{ filer: BkFiler }>('/accounting/filer', { method: 'PUT', body: JSON.stringify(input) }),
+    fileReturn: (year: string, on: string | null) => call<{ return: BkReturnView }>('/accounting/return/filed', { method: 'POST', body: JSON.stringify({ year, on }) }),
+    returnFile: (year: string, format: BkReturnFormat) => saveExport('/v1/accounting/return/file', { year, format }, '申告'),
     saveAsset: (input: Record<string, unknown>) => call<{ asset: BkAsset }>('/accounting/assets', { method: 'PUT', body: JSON.stringify(input) }),
     removeAsset: (id: string) => call<{ ok: true }>(`/accounting/assets/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     assetOptions: (year: string, asset: Record<string, unknown>) => call<{ options: BkAssetOption[]; asset: BkAsset; problem: string }>('/accounting/assets/options', { method: 'POST', body: JSON.stringify({ year, asset }) }),

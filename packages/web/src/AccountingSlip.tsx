@@ -81,7 +81,7 @@ export function AccountingSlip({ o, changeKey, onChanged }: { o: AccountingOverv
   };
   const copy = (e: BkEntry) => {
     setKind(e.adjusting ? 'closing' : 'transfer'); setHead((h) => ({ ...h, party: e.party, memo: e.memo }));
-    const taxOf = (l: BkEntry['lines'][number]): BkTaxDefault => (l.tax.kind === 'none' ? 'none' : l.tax.kind === 'sales-exempt' ? 'exempt' : l.tax.rate === 10 ? 'standard' : o.accounts.find((a) => a.id === l.accountId)?.tax === 'news' ? 'news' : 'food');
+    const taxOf = (l: BkEntry['lines'][number]): BkTaxDefault => (l.tax.kind === 'none' ? 'none' : l.tax.kind === 'sales-exempt' ? 'exempt' : l.tax.kind === 'sales-export' ? 'export' : l.tax.rate === 10 ? 'standard' : o.accounts.find((a) => a.id === l.accountId)?.tax === 'news' ? 'news' : 'food');
     fill(e.lines.map((l) => ({ side: l.side, accountId: l.accountId, amount: l.amount, tax: taxOf(l) })));
     setNote({ kind: 'ok', text: `伝票 ${bkEntryNumber(e.no)} をコピーしました。日付と額を確かめてください。` }); first.current?.focus();
   };

@@ -426,6 +426,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `GET` ／ `POST /v1/accounting/vouchers` ／ `GET …/:id` ／ `POST …/:id/entry` ／ `attach` | 受け取った請求書と領収書: 仕訳の無いもの・画像か PDF をそのまま送る（10 MB まで）・画像・読めなかった項目を入れて仕訳にする・仕訳に付ける |
 | `GET /v1/accounting/checks` ／ `POST …/close` ／ `reopen` ／ `lock` | 締める前の点検 ／ 月を締める ／ 最後に締めた月を開け直す（わけが要る）／ 年度を閉じる。担当だけ。秘書と業務からは呼べない |
 | `GET` ／ `PUT` ／ `POST /v1/accounting/closing` | 決算（仕様書 第58.18節。担当だけ。秘書と業務からは呼べない）: 年度の 9 つの項目の様子（`year` は年度の終わりの月）／ 会社の答えを残す（`answers`。仕訳は入らない）／ 項目を進める（`kind` と `action`: post・none・confirm・undo） |
+| `GET` ／ `PUT /v1/accounting/return` ／ `PUT …/filer` ／ `POST …/return/filed` ／ `POST …/return/file` | 消費税の申告（仕様書 第58.19節。担当だけ。秘書と業務からは呼べない）: 欄ごとの額・残っていること・期限（`year` は年度の終わりの月）／ 会社の答えを残す（`answers`）／ 申告書に書く会社の情報（`filer`）／ 出した日を残す（`on`。`null` で取り消す）／ ファイルを作る（`format`: xtx（e-Tax に読み込む。署名なし）・pdf（控え））。どこにも送らない |
 | `PUT /v1/accounting/assets` ／ `DELETE …/assets/:id` ／ `POST …/assets/options` ／ `kind` | 固定資産の台帳: 入れる・直す ／ 外す ／ 選べる処理と、その年度に費用になる額（台帳には入れない）／ 買った物の種類を AI に選ばせる（`entryId` か `text`） |
 | `GET /v1/accounting/results` ／ `statements` ／ `trial` ／ `ledger` ／ `POST …/export` | 月の推移 ／ 決算書（`from`・`to` の月。貸借対照表・損益計算書・株主資本等変動計算書・キャッシュフロー計算書）／ 試算表 ／ 元帳（担当だけ）／ 帳簿の書き出し（`format`: statements・closing（決算の書類）・minutes（株主総会の議事録の下書き）・zip・yayoi・moneyforward・xlsx・pdf・archive。担当だけ） |
 | `GET /v1/accounting/advice` ／ `POST …/consult` ／ `what-if` ／ `GET` ／ `POST …/notes` ／ `DELETE …/notes/:id` | 経営の相談: 月の読み（`fresh=1` で作り直す）／ 相談（`question`）／ もしも（`question` か `params`）／ 会社の事情 |

@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
-  BK_ASSET_KIND_LABELS, BK_BAD_DEBT_LABELS, BK_CLOSING_LABELS, BK_DEP_LABELS, bkMonthEnd, bkShiftMonth,
+  BK_ASSET_KIND_LABELS, BK_BAD_DEBT_LABELS, BK_CLOSING_LABELS, BK_DEP_LABELS, BK_SIMPLE_KINDS, bkMonthEnd, bkShiftMonth,
   type BkAccount, type BkAsset, type BkAssetKind, type BkAssetOption, type BkBadDebtWay, type BkClosingAnswers, type BkClosingKind, type BkClosingStep, type BkClosingView, type BkDepMethod, type BkInterim,
 } from '@m2office/shared';
 import { api, describeError, type AccountingOverview } from './api.js';
@@ -18,7 +18,7 @@ const ended = (s: BkClosingStep) => s.state === 'posted' || s.state === 'confirm
 const toYen = (s: string): number | null => { const n = Number(s.replace(/[,，円\s]/g, '')); return s.trim() === '' || !Number.isFinite(n) ? null : Math.round(n); };
 
 /** 額の欄。入れ終わったとき（欄を離れるか Enter）に残す。 */
-function YenInput({ label, value, onSave, hint }: { label: string; value: number | null; onSave: (n: number | null) => void; hint?: string }) {
+export function YenInput({ label, value, onSave, hint }: { label: string; value: number | null; onSave: (n: number | null) => void; hint?: string }) {
   const shown = value === null ? '' : value.toLocaleString('ja-JP');
   const [text, setText] = useState(shown);
   useEffect(() => setText(shown), [shown]);
@@ -310,7 +310,6 @@ function Interim({ value, accounts, onSave }: { value: BkInterim | null; account
   return <><YenInput label="年度の中で、中間に納めた額（円）" value={d.amount} onSave={(amount) => set({ ...d, amount })} />{!!d.amount && <label>その額が、いま入っている科目<AccountSelect accounts={accounts} value={d.accountId} onChange={(accountId) => set({ ...d, accountId })} />{!d.accountId && <span className="exp-warn small">選ぶと、納めた額を差し引きます</span>}</label>}</>;
 }
 
-const SIMPLE = [[90, '卸売業'], [80, '小売業・農林漁業（飲食料品）'], [70, '製造業・建設業・農林漁業'], [60, '飲食店・そのほか'], [50, 'サービス業・運輸・通信・金融・保険'], [40, '不動産業']] as const;
 
 function Consumption({ v, accounts, save, simple, exempt }: Body & { simple: boolean; exempt: boolean }) {
   if (exempt) return null;
@@ -319,7 +318,7 @@ function Consumption({ v, accounts, save, simple, exempt }: Body & { simple: boo
     <>
       <p className="small">受け取った消費税 {yen(c.received)}　払った消費税 {yen(c.paid)}　<b>{c.due >= 0 ? `納める額 ${yen(c.due)}` : `戻る額 ${yen(-c.due)}`}</b></p>
       <div className="exp-grid">
-        {simple && <label>事業の種類<select value={v.answers.simpleRate ?? ''} onChange={(e) => save({ simpleRate: e.target.value ? Number(e.target.value) : null })}><option value="">選んでください</option>{SIMPLE.map(([r, l]) => <option key={r} value={r}>{l}（{r}%）</option>)}</select></label>}
+        {simple && <label>事業の種類<select value={v.answers.simpleRate ?? ''} onChange={(e) => save({ simpleRate: e.target.value ? Number(e.target.value) : null })}><option value="">選んでください</option>{BK_SIMPLE_KINDS.map((k) => <option key={k.kind} value={k.rate}>{k.label}（{k.rate}%）</option>)}</select></label>}
         <Interim value={v.answers.interimConsumption} accounts={accounts} onSave={(interimConsumption) => save({ interimConsumption })} />
       </div>
       <Founded v={v} save={save} />

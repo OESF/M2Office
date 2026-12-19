@@ -7,7 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
-import type { BkAccount, BkAdvice, BkAsset, BkBankAccount, BkClosingAnswers, BkBankRow, BkCsvLayout, BkEntry, BkLine, BkNote, BkPeriod, BkRule, BkSource, BkTax, BkVoucher } from '@m2office/shared';
+import type { BkAccount, BkAdvice, BkAsset, BkBankAccount, BkClosingAnswers, BkCtAnswers, BkFiler, BkBankRow, BkCsvLayout, BkEntry, BkLine, BkNote, BkPeriod, BkRule, BkSource, BkTax, BkVoucher } from '@m2office/shared';
 import { createPool } from '../repository/pool.js';
 import { isBalanced, totalsOf, type MonthTotal } from './calc.js';
 import type { Draft, OpenItem } from './posting.js';
@@ -133,6 +133,15 @@ export interface AccountingStore {
   /** 年度（終わりの月）の、決算の答え。まだ無ければ `null`。 */
   getClosing(tenantId: string, yearTo: string): Promise<Partial<BkClosingAnswers> | null>;
   saveClosing(tenantId: string, yearTo: string, answers: BkClosingAnswers, by: string): Promise<void>;
+
+  /** 申告書に書く会社の情報。まだ無ければ `null`。 */
+  getFiler(tenantId: string): Promise<Partial<BkFiler> | null>;
+  saveFiler(tenantId: string, filer: BkFiler, by: string): Promise<void>;
+  /** 年度（終わりの月）の、消費税の申告の答え。まだ無ければ `null`。 */
+  getReturn(tenantId: string, yearTo: string): Promise<Partial<BkCtAnswers> | null>;
+  saveReturn(tenantId: string, yearTo: string, answers: BkCtAnswers, by: string): Promise<void>;
+  /** 申告の期限の知らせを、まだなら自分が送ると決める（段ごとに、true は 1 回だけ）。 */
+  claimReturn(tenantId: string, yearTo: string, stage: number): Promise<boolean>;
 }
 
 const iso = (d: Date | string | null): string | null => (d === null || d === undefined ? null : new Date(d).toISOString());
@@ -524,6 +533,30 @@ export class PostgresAccountingStore implements AccountingStore {
     await this.q(tenantId, `insert into bk_closings (tenant_id, year_to, answers, updated_by) values ($1, $2, $3, $4)
       on conflict (tenant_id, year_to) do update set answers = $3, updated_by = $4, updated_at = now()`, [tenantId, yearTo, JSON.stringify(answers), by]);
   }
+
+  async getFiler(tenantId: string): Promise<Partial<BkFiler> | null> {
+    return (await this.q<{ profile: Partial<BkFiler> }>(tenantId, 'select profile from bk_filers where tenant_id = $1', [tenantId]))[0]?.profile ?? null;
+  }
+
+  async saveFiler(tenantId: string, filer: BkFiler, by: string): Promise<void> {
+    await this.q(tenantId, `insert into bk_filers (tenant_id, profile, updated_by) values ($1, $2, $3)
+      on conflict (tenant_id) do update set profile = $2, updated_by = $3, updated_at = now()`, [tenantId, JSON.stringify(filer), by]);
+  }
+
+  async getReturn(tenantId: string, yearTo: string): Promise<Partial<BkCtAnswers> | null> {
+    const a = (await this.q<{ answers: Partial<BkCtAnswers> }>(tenantId, `select answers from bk_returns where tenant_id = $1 and year_to = $2 and kind = 'consumption'`, [tenantId, yearTo]))[0]?.answers;
+    return a && Object.keys(a).length > 0 ? a : null;
+  }
+
+  async saveReturn(tenantId: string, yearTo: string, answers: BkCtAnswers, by: string): Promise<void> {
+    await this.q(tenantId, `insert into bk_returns (tenant_id, year_to, kind, answers, updated_by) values ($1, $2, 'consumption', $3, $4)
+      on conflict (tenant_id, year_to, kind) do update set answers = $3, updated_by = $4, updated_at = now()`, [tenantId, yearTo, JSON.stringify(answers), by]);
+  }
+
+  async claimReturn(tenantId: string, yearTo: string, stage: number): Promise<boolean> {
+    return (await this.q(tenantId, `insert into bk_returns (tenant_id, year_to, kind, reminded) values ($1, $2, 'consumption', $3)
+      on conflict (tenant_id, year_to, kind) do update set reminded = $3 where bk_returns.reminded < $3 returning tenant_id`, [tenantId, yearTo, stage])).length > 0;
+  }
 }
 
 interface AssetRow {
@@ -547,7 +580,7 @@ function refusal(err: unknown): unknown {
 interface MemoryBooks {
   accounts: BkAccount[]; entries: BkEntry[]; banks: BkBankAccount[]; files: BkBankFile[]; rows: (BkBankRow & { key: string })[]; vouchers: BkVoucher[]; rules: BkRule[]; periods: BkPeriod[];
   events: BkEvent[]; advice: Map<string, BkAdvice>; notes: BkNote[]; state: BkState; lastNo: number;
-  assets: BkAsset[]; closings: Map<string, BkClosingAnswers>;
+  assets: BkAsset[]; closings: Map<string, BkClosingAnswers>; filer: BkFiler | null; returns: Map<string, BkCtAnswers>; returnReminded: Map<string, number>;
 }
 
 /** テスト用の帳簿の置き場（メモリ）。締めた月を守る決まりも、データベースの引き金と同じに働く。 */
@@ -557,7 +590,7 @@ export class MemoryAccountingStore implements AccountingStore {
   private of(t: string): MemoryBooks {
     const b = this.all.get(t) ?? {
       accounts: [], entries: [], banks: [], files: [], rows: [], vouchers: [], rules: [], periods: [], events: [], advice: new Map(), notes: [],
-      state: { syncedAt: null, syncError: '', archivedAt: null, reminded: '' }, lastNo: 0, assets: [], closings: new Map(),
+      state: { syncedAt: null, syncError: '', archivedAt: null, reminded: '' }, lastNo: 0, assets: [], closings: new Map(), filer: null, returns: new Map(), returnReminded: new Map(),
     };
     this.all.set(t, b);
     return b;
@@ -692,4 +725,9 @@ export class MemoryAccountingStore implements AccountingStore {
   async deleteAsset(t: string, id: string) { const b = this.of(t); const n = b.assets.length; b.assets = b.assets.filter((x) => x.id !== id); return b.assets.length < n; }
   async getClosing(t: string, yearTo: string) { return structuredClone(this.of(t).closings.get(yearTo) ?? null); }
   async saveClosing(t: string, yearTo: string, a: BkClosingAnswers) { this.of(t).closings.set(yearTo, structuredClone(a)); }
+  async getFiler(t: string) { return structuredClone(this.of(t).filer); }
+  async saveFiler(t: string, f: BkFiler) { this.of(t).filer = structuredClone(f); }
+  async getReturn(t: string, yearTo: string) { return structuredClone(this.of(t).returns.get(yearTo) ?? null); }
+  async saveReturn(t: string, yearTo: string, a: BkCtAnswers) { this.of(t).returns.set(yearTo, structuredClone(a)); }
+  async claimReturn(t: string, yearTo: string, stage: number) { const m = this.of(t).returnReminded; if ((m.get(yearTo) ?? 0) >= stage) return false; m.set(yearTo, stage); return true; }
 }

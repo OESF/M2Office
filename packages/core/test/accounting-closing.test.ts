@@ -199,20 +199,20 @@ test('決算: 9 つの項目を入れると、決算書の左右が合い、年�
     ['2027-04-01', false, ['credit:communication:11000', 'debit:accrued:11000']], ['2027-04-01', false, ['credit:prepaid:60000', 'debit:insurance:60000']],
   ], '翌年度の始めに戻す');
 
-  // 役員の報酬は最後の月だけ 20 万円多い。消費税は 仮受 1,000,000 −（30,000 + 3,000 + 1,000）= 966,000
+  // 役員の報酬は最後の月だけ 20 万円多い。消費税は申告書と同じ計算: 国 787,800 − 26,520 − 7,800 → 753,400、地方 212,400。仮受と仮払の差 966,000 との 200 は雑収入
   assert.equal(v.officer.excess, 200_000);
   await act(y, 'officer', 'confirm');
   await act(y, 'entertainment', 'none');
   v = await act(y, 'consumption');
-  assert.deepEqual([v.consumption, brief(v, 'consumption').sort()], [{ received: 1_000_000, paid: 34_000, due: 966_000 }, ['+tax-received:1000000', '-consumption-tax-payable:966000', '-tax-paid:34000']]);
+  assert.deepEqual([v.consumption, brief(v, 'consumption').sort()], [{ received: 1_000_000, paid: 34_000, due: 965_800 }, ['+tax-received:1000000', '-consumption-tax-payable:965800', '-misc-income:200', '-tax-paid:34000']]);
 
-  // 売上 10,100,000 + 期末の棚卸 400,000 − 償却 125,000 − 保険 60,000 − 役員 3,800,000 − 通信 40,000 − 貸倒 100,000 = 6,375,000。これに 200,000 を足す
+  // 売上 10,100,000 + 期末の棚卸 400,000 − 償却 125,000 − 保険 60,000 − 役員 3,800,000 − 通信 40,000 − 貸倒 100,000 + 消費税の差 200 = 6,375,200。これに 200,000 を足す
   assert.match(step(v, 'corporate').stop, /資本金/);
   assert.match((await c.act(acc, TO, 'corporate', 'post') as { error: string }).error, /資本金/);
   ok(await c.answer(acc, TO, { capital: 5_000_000, employees: 2 }));
   assert.match((await y.service.lockYear(acc, TO, true) as { error: string }).error, /法人税など/);
   v = await act(y, 'corporate');
-  assert.deepEqual([v.tax.pretax, v.tax.income], [6_375_000, 6_575_000]);
+  assert.deepEqual([v.tax.pretax, v.tax.income], [6_375_200, 6_575_000]);
   assert.deepEqual(brief(v, 'corporate'), [`+corporate-tax:${v.tax.total}`, `-corporate-tax-payable:${v.tax.total}`]);
   assert.ok(v.steps.every((x) => ['posted', 'confirmed', 'none'].includes(x.state)), JSON.stringify(v.steps.map((x) => [x.kind, x.state])));
 
@@ -221,7 +221,7 @@ test('決算: 9 つの項目を入れると、決算書の左右が合い、年�
   const inner = partyRows(await y.store.listEntries('t1', { to: '2027-03-31' }), books, TO, new Set(['cash']));
   assert.deepEqual(inner.filter((r) => !r.strong).map((r) => r.cells[0]).sort(), ['商品', '前払費用', '未払金', '未払法人税等', '未払消費税等'].sort(), '0 円の科目と、仮払・仮受の消費税は出さない');
   const s = ok(await y.service.statements(acc, '2026-04', TO)).statements;
-  assert.deepEqual([s.problems, s.net], [[], 6_375_000 - v.tax.total]);
+  assert.deepEqual([s.problems, s.net], [[], 6_375_200 - v.tax.total]);
   const pdf = ok(await y.service.exportFile(acc, { format: 'closing', from: '2026-04', to: TO }));
   assert.equal(new TextDecoder().decode(pdf.bytes.slice(0, 5)), '%PDF-');
   const doc = ok(await y.service.exportFile(acc, { format: 'minutes', from: TO, to: TO }));
@@ -261,7 +261,7 @@ test('決算: 税込の会社の消費税は租税公課に入れる。簡易課
   await y.close('2026-04', TO);
   ok(await y.service.closing.answer(acc, TO, { interimConsumption: { amount: 1_000_000, accountId: 'taxes' } }));
   let v = await act(y, 'consumption');
-  assert.deepEqual([v.consumption.due, brief(v, 'consumption').sort()], [977_000, ['+other-receivable:23000', '-taxes:23000']], '中間で納めすぎた分は、未収に立てる');
+  assert.deepEqual([v.consumption.due, brief(v, 'consumption').sort()], [976_900, ['+other-receivable:23100', '-taxes:23100']], '中間で納めすぎた分は、未収に立てる');
   const simple = await year({ settings: { taxRule: 'simple' } });
   await simple.close('2026-04', TO);
   assert.match(step(ok(await simple.service.closing.view(acc)).closing, 'consumption').stop, /みなし仕入率/);
@@ -304,7 +304,7 @@ test('AI は資産の種類だけを選ぶ。一覧に無い番号は使わず�
 const OWNER = process.env['DATABASE_OWNER_URL'] ?? 'postgres://m2office:m2office@localhost:3105/m2office';
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
 const dbReady = await (async () => {
-  const p = new pg.Pool({ connectionString: OWNER, max: 1, connectionTimeoutMillis: 1500 });
+  const p = new pg.Pool({ connectionString: OWNER, max: 1, connectionTimeoutMillis: 10_000 });
   try { return (await p.query("select to_regclass('bk_closings') as t")).rows[0].t !== null; } catch { return false; } finally { await p.end(); }
 })();
 

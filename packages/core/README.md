@@ -126,6 +126,7 @@ src/accounting/ 会計（内蔵の拡張。第58章の段 1 と決算）。決�
                  仕訳の決め方（posting.ts。記録との対応・カードの引き落とし・口座の間の移動・消費税の区分）、点検（checks.ts）、AI の科目の案（ai.ts。一覧の中からだけ選ぶ）、
                  経営の相談（advice.ts。材料を作り、文の中の数字を材料と突き合わせて、無い数字のある文を落とす）、元帳（ledger.ts）、書き出し（export.ts。弥生会計・マネーフォワード・
                  Excel・PDF・ZIP）、処理（service.ts。見られる人・取り込み・締め・開け直し・年度を閉じる）、置き場（store.ts。PostgreSQL とメモリ。貸借と締めた月はデータベースの引き金でも守る）、
+                 申告（returns/。消費税の欄の計算 consumption.ts・帳簿から集める books.ts・e-Tax に読み込むデータ xtx.ts・控え pdf.ts・処理 service.ts。様式の版と対象の期間は xtx.ts と books.ts）、税務署の一覧（law/tax-offices.ts）、
                  決算（closing-service.ts・closing.ts。9 つの項目の様子・答え・仕訳）、固定資産と償却（assets.ts）、税額の見込み（tax-estimate.ts）、決算の書類（closing-docs.ts）、在庫の額（stock.ts）、
                  法令の表（law/。耐用年数・償却率・法人の税率。表の無い年度では計算しない）、ツール（tools.ts。締める・決算・書き出す道具は無い）、付属の業務「帳簿と経営の相談」（agents.ts）
 src/design/      会社の見た目（第46章）。値の形と明るさの差の確かめ（tokens.ts）、DESIGN.md の読み書き（designmd.ts）、見本の画像（preview.ts）、置き場（store.ts。company_designs）、

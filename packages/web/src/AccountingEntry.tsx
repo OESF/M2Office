@@ -14,7 +14,7 @@ export const monthText = (m: string): string => `${m.slice(0, 4)} 年 ${Number(m
 export const entryAmount = (e: BkEntry): number => e.lines.filter((l) => l.side === 'debit').reduce((n, l) => n + l.amount, 0);
 
 /** 消費税の選び方。 */
-export const TAX_CHOICES: [BkTaxDefault, string][] = [['standard', '標準の税率'], ['food', '食べ物・飲み物'], ['news', '新聞'], ['exempt', '非課税'], ['none', 'かからない']];
+export const TAX_CHOICES: [BkTaxDefault, string][] = [['standard', '標準の税率'], ['food', '食べ物・飲み物'], ['news', '新聞'], ['exempt', '非課税'], ['export', '輸出（免税）'], ['none', 'かからない']];
 
 /** 科目を区分ごとに並べた選び口。 */
 export function AccountSelect({ accounts, value, onChange, label = '科目' }: { accounts: BkAccount[]; value: string; onChange: (id: string) => void; label?: string }) {
@@ -29,7 +29,7 @@ export function AccountSelect({ accounts, value, onChange, label = '科目' }: {
   );
 }
 
-const taxText = (l: BkLine): string => (l.tax.kind === 'none' ? '' : l.tax.kind === 'sales-exempt' ? '非課税' : `${l.tax.rate}%（うち消費税 ${yen(l.taxAmount)}）${l.tax.kind === 'purchase' && l.tax.deduct < 100 ? `・控除 ${l.tax.deduct}%` : ''}${l.tax.kind === 'purchase' && !l.tax.verified ? '・登録番号は未確認' : ''}`);
+const taxText = (l: BkLine): string => (l.tax.kind === 'none' ? '' : l.tax.kind === 'sales-exempt' ? '非課税' : l.tax.kind === 'sales-export' ? '輸出（免税）' : `${l.tax.rate}%（うち消費税 ${yen(l.taxAmount)}）${l.tax.kind === 'purchase' && l.tax.deduct < 100 ? `・控除 ${l.tax.deduct}%` : ''}${l.tax.kind === 'purchase' && !l.tax.verified ? '・登録番号は未確認' : ''}`);
 
 /** 仕訳の一覧の 1 行。押すと中身が開く。 */
 export function EntryItem({ entry, accounts, onChanged, actions }: { entry: BkEntry; accounts: BkAccount[]; onChanged: () => void; actions?: React.ReactNode }) {

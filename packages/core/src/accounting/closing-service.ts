@@ -20,6 +20,7 @@ import { SPECIAL_YEAR_LIMIT, assetOptions, assetProblem, assetYear, statutoryMet
 import { accountOf, bookLines, isExcluded, trialBalance, type Books } from './calc.js';
 import { CLOSING_ACCOUNTS, accrualDrafts, assetDrafts, badDebtDrafts, consumptionDrafts, corporateDrafts, costOf, inventoryDrafts, prepaidDrafts } from './closing.js';
 import { USEFUL_LIVES } from './law/useful-life.js';
+import { consumptionFromBooks, consumptionResult } from './returns/books.js';
 import type { Draft, OpenItem } from './posting.js';
 import { AccountingRefused, type AccountingStore } from './store.js';
 import { entertainmentOver, estimateTax, officerExcess } from './tax-estimate.js';
@@ -77,11 +78,12 @@ export function mergeAnswers(cur: BkClosingAnswers, patch: Record<string, unknow
   const next = structuredClone(cur);
   const has = (k: keyof BkClosingAnswers) => Object.hasOwn(patch, k);
   const account = (v: unknown) => accounts.find((a) => a.id === v)?.id ?? null;
-  const interim = (v: unknown): BkInterim | null => { const x = obj(v); const amount = yenOf(x['amount']); const id = account(x['accountId']); return amount && id ? { amount, accountId: id } : null; };
+  const interim = (v: unknown): BkInterim | null => { const x = obj(v); const amount = yenOf(x['amount']); const id = account(x['accountId']); const local = yenOf(x['local']); return amount && id ? { amount, accountId: id, ...(local !== null ? { local: Math.min(local, amount) } : {}) } : null; };
   for (const k of ['inventory', 'officerExcess', 'capital', 'employees'] as const) if (has(k)) next[k] = yenOf(patch[k]);
   for (const k of ['smallDining', 'fines', 'businessTaxPaid', 'carriedLoss'] as const) if (has(k)) next[k] = yenOf(patch[k]) ?? 0;
   if (has('founded')) next.founded = patch['founded'] === true;
   if (has('simpleRate')) next.simpleRate = SIMPLE_RATES.find((r) => r === Number(patch['simpleRate'])) ?? null;
+  if (has('simpleKinds')) next.simpleKinds = Object.fromEntries(Object.entries(obj(patch['simpleKinds'])).filter(([k, v]) => account(k) && Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= 6).map(([k, v]) => [k, Number(v)]));
   if (has('interimConsumption')) next.interimConsumption = interim(patch['interimConsumption']);
   if (has('interimCorporate')) next.interimCorporate = interim(patch['interimCorporate']);
   if (has('accruals')) next.accruals = list(patch['accruals']).flatMap((x) => { const id = account(x['accountId']); const amount = yenOf(x['amount']); return id && amount && str(x['entryId'], 80) ? [{ entryId: str(x['entryId'], 80), accountId: id, amount }] : []; });
@@ -102,7 +104,7 @@ export function mergeAnswers(cur: BkClosingAnswers, patch: Record<string, unknow
 }
 
 /** 作った決算の中身（画面に出すものと、入れる仕訳の案）。 */
-interface Built { view: BkClosingView; drafts: Map<BkClosingKind, Draft[]>; posted: BkEntry[]; books: ClosingBooks }
+export interface ClosingBuilt { view: BkClosingView; drafts: Map<BkClosingKind, Draft[]>; posted: BkEntry[]; books: ClosingBooks; /** 年度の仕訳（始めの残高を除く） */ entries: BkEntry[]; /** 年度の月の数 */ months: number }
 
 /**
  * 決算の処理。
@@ -128,7 +130,7 @@ export class AccountingClosing {
     if (saved) return { ...structuredClone(DEFAULT_CLOSING_ANSWERS), ...saved };
     // 資本金・従業員の数・地方税の率・みなし仕入率は、前の年度の答えから始める
     const prev = await this.deps.store.getClosing(tenantId, bkShiftMonth(to, -12));
-    return { ...structuredClone(DEFAULT_CLOSING_ANSWERS), ...(prev ? { capital: prev.capital ?? null, employees: prev.employees ?? null, local: prev.local ?? DEFAULT_CLOSING_ANSWERS.local, simpleRate: prev.simpleRate ?? null } : {}) };
+    return { ...structuredClone(DEFAULT_CLOSING_ANSWERS), ...(prev ? { capital: prev.capital ?? null, employees: prev.employees ?? null, local: prev.local ?? DEFAULT_CLOSING_ANSWERS.local, simpleRate: prev.simpleRate ?? null, simpleKinds: prev.simpleKinds ?? {} } : {}) };
   }
 
   /** 決算に使う科目が会社の一覧に無ければ、標準の一覧から足す（同じ名前の科目があれば足さない）。 */
@@ -146,7 +148,8 @@ export class AccountingClosing {
     return map.size === 0 ? drafts : drafts.map((d) => ({ ...d, lines: d.lines.map((l) => ({ ...l, accountId: map.get(l.accountId) ?? l.accountId })) }));
   }
 
-  private async build(first: ClosingBooks, yearTo: unknown): Promise<Built> {
+  /** 年度の決算の中身を作る（申告の処理からも使う。権限は、呼ぶ側が先に確かめる）。 */
+  async build(first: ClosingBooks, yearTo: unknown): Promise<ClosingBuilt> {
     const { store } = this.deps;
     const c = await this.ensureAccounts(first);
     const y = this.years(c);
@@ -263,21 +266,18 @@ export class AccountingClosing {
     const receivedId = accountOf(c.accounts, 'tax-received');
     const received = excluded ? closingOf(receivedId) + of('consumption').reduce((n, e) => n + (net(e.lines).get(receivedId) ?? 0), 0) : taxRows.reduce((n, t) => n + sign(t.side) * t.taxReceived, 0);
     const paid = excluded ? without(accountOf(c.accounts, 'tax-paid'), 'consumption') : taxRows.reduce((n, t) => n - sign(t.side) * t.taxPaid, 0);
-    const inYearLines = inYear.flatMap((e) => e.lines);
-    const salesOf = (kind: 'sales' | 'sales-exempt') => inYearLines.filter((l) => l.tax.kind === kind).reduce((n, l) => n + sign(l.side) * (l.amount - l.taxAmount), 0);
-    const [taxableSales, exemptSales] = [salesOf('sales'), salesOf('sales-exempt')];
+    // 計上する額は、申告書と同じ計算で出す（第58.19.1節）
+    const ct = consumptionFromBooks({ from: months < 12 ? c.start : from, to, months, entries: inYear, accounts: c.accounts, settings: s, answers, baseSales: null });
+    const result = s.taxpayer === 'taxable' && s.taxRule ? consumptionResult(ct) : null;
     const raw = s.taxRule === 'simple' ? Math.floor((received * (100 - (answers.simpleRate ?? 0))) / 100) : received - paid;
-    const due = raw > 0 ? Math.floor(raw / 100) * 100 : raw;
+    const due = result?.year ?? (raw > 0 ? Math.floor(raw / 100) * 100 : raw);
     const mid = partial && !answers.founded ? `${monthText(c.start)}から付け始めたため、それより前の分が入っていません。前の帳簿と合わせて計算し、伝票で入れてください。この月に設立した会社なら、「この月に設立した」を選んでください` : '';
     const noConsumption = s.taxpayer === null ? '「設定」で、消費税の課税か免税かを選んでください'
       : s.taxpayer === 'exempt' ? '' : s.taxRule === null ? '「設定」で、消費税の計算（原則か簡易か）を選んでください'
-        : mid ? mid : s.taxRule === 'simple' && answers.simpleRate === null ? '事業の種類（みなし仕入率）を選んでください'
-          : s.taxRule === 'simple' && to >= '2027-04' && inYearLines.some((l) => l.tax.kind === 'sales' && l.tax.rate === 1) ? '2027 年 4 月からの飲食料品には、簡易課税の特例の計算があります。M2Office は、まだ対応していません'
-            : s.taxRule === 'general' && exemptSales > 0 && exemptSales * 20 > taxableSales + exemptSales ? '非課税の売上が 5% を超えるため、控除の計算がこのままでは使えません'
-              : s.taxRule === 'general' && (taxableSales * 12) / months > 500_000_000 ? '課税売上が 5 億円を超えるため、控除の計算がこのままでは使えません' : '';
+        : mid || ct.stop || (!result && s.taxRule === 'simple' ? ct.form : '');
     if (noConsumption) stops.set('consumption', noConsumption);
     else if (s.taxpayer === 'taxable') drafts.set('consumption', consumptionDrafts(to, { received, paid, due, interim: answers.interimConsumption }, s, c.accounts));
-    notes.set('consumption', s.taxpayer === 'exempt' ? ['免税の会社なので、計上するものはありません'] : ['2 割などの特例は入っていません。申告書の計算とは、数百円ずれることがあります']);
+    notes.set('consumption', s.taxpayer === 'exempt' ? ['免税の会社なので、計上するものはありません'] : [result ? '「申告」の画面の申告書と、同じ計算です。2 割などの特例は入っていません' : '申告書の様式がまだ無い期間なので、預かった消費税と払った消費税の差です。申告書の計算とは、ずれることがあります', ...ct.notes]);
 
     // ---- 法人税など ----
     const pretax = trial.rows.reduce((n, r) => n + (r.section === 'sales' || r.section === 'other-income' || r.section === 'special-income' ? r.closing - r.opening : r.section === 'cogs' || r.section === 'sga' || r.section === 'other-expense' || r.section === 'special-loss' ? r.opening - r.closing : 0), 0);
@@ -306,7 +306,7 @@ export class AccountingClosing {
       from, to, years: y.all, locked, partial, why: locked ? 'この年度は閉じてあります' : to >= c.open ? `${monthText(c.open)}から ${monthText(to)}までを締めると、決算の仕訳を入れられます` : '', steps, answers, assets, assetGaps, candidates,
       specialLeft: Math.max(0, specialCap - specialUsed), inventory: { before, stock }, accrualRows, prepaidRows, receivables, officer, entertainment, consumption: { received, paid, due }, tax, lives: USEFUL_LIVES,
     };
-    return { view, drafts, posted, books: c };
+    return { view, drafts, posted, books: c, entries: inYear, months };
   }
 
   /** 決算の画面に出すもの（経理の担当だけ）。 */

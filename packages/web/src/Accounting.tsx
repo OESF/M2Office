@@ -1,5 +1,5 @@
 /**
- * @file 会計の画面（仕様書 第58章）。入ったお金と出たお金・伝票入力・見てほしいもの・月の締め・決算・帳簿・経営の相談・書き出し・設定。
+ * @file 会計の画面（仕様書 第58章）。入ったお金と出たお金・伝票入力・見てほしいもの・月の締め・決算・申告・帳簿・経営の相談・書き出し・設定。
  *
  * 月を締めるのは、経理の担当がこの画面で押したときだけ（お金の確定。第9.4.0節）。説明文は常に出さない（原則 u11）。
  */
@@ -9,13 +9,14 @@ import { BK_EXPORT_LABELS, BK_LIMITS, bkFiscalYear, bkShiftMonth, type BkAccount
 import { api, describeError, type AccountingOverview } from './api.js';
 import { AccountingAdvice, AccountingBooks } from './AccountingBooks.js';
 import { AccountingClosing } from './AccountingClosing.js';
+import { AccountingReturn } from './AccountingReturn.js';
 import { AccountSelect, EntryItem, monthText, TAX_CHOICES } from './AccountingEntry.js';
 import { AccountingSettingsForm } from './AccountingSettings.js';
 import { AccountingSlip } from './AccountingSlip.js';
 import { ExpenseNoteText, today, yen, type ExpenseNote } from './ExpenseForm.js';
 
 /** 帳簿の画面のタブ。 */
-export type AccountingTab = 'slip' | 'review' | 'close' | 'closing' | 'books' | 'advice' | 'export' | 'settings';
+export type AccountingTab = 'slip' | 'review' | 'close' | 'closing' | 'return' | 'books' | 'advice' | 'export' | 'settings';
 
 /** 会計の画面。 */
 export function Accounting({ tab, onTab, changeKey }: { tab: AccountingTab | null; onTab: (tab: AccountingTab | null) => void; changeKey: string }) {
@@ -29,7 +30,7 @@ export function Accounting({ tab, onTab, changeKey }: { tab: AccountingTab | nul
   const see = o.ready && (officer || viewer);
   const work = o.ready && officer;
   const tabs: [AccountingTab | null, string][] = [
-    ...(work ? [[null, '入ったお金・出たお金'], ['slip', '伝票入力'], ['review', `見てほしいもの${o.toReview + o.loose > 0 ? `（${o.toReview + o.loose}）` : ''}`], ['close', '月の締め'], ['closing', '決算']] as [AccountingTab | null, string][] : []),
+    ...(work ? [[null, '入ったお金・出たお金'], ['slip', '伝票入力'], ['review', `見てほしいもの${o.toReview + o.loose > 0 ? `（${o.toReview + o.loose}）` : ''}`], ['close', '月の締め'], ['closing', '決算'], ['return', '申告']] as [AccountingTab | null, string][] : []),
     ...(see ? [['books', '帳簿'], ['advice', '経営の相談']] as [AccountingTab, string][] : []),
     ...(work ? [['export', '書き出し']] as [AccountingTab, string][] : []),
     ...(officer || o.roles.admin || o.roles.hr ? [['settings', '設定']] as [AccountingTab, string][] : []),
@@ -49,6 +50,7 @@ export function Accounting({ tab, onTab, changeKey }: { tab: AccountingTab | nul
       {current === 'review' && <Review o={o} changeKey={key} onChanged={load} />}
       {current === 'close' && <Close o={o} onChanged={load} onTab={onTab} />}
       {current === 'closing' && <AccountingClosing o={o} changeKey={key} onChanged={load} />}
+      {current === 'return' && <AccountingReturn o={o} changeKey={key} onTab={onTab} />}
       {current === 'books' && <AccountingBooks o={o} changeKey={key} onChanged={load} />}
       {current === 'advice' && <AccountingAdvice />}
       {current === 'export' && <Export o={o} />}

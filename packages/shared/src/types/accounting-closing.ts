@@ -117,7 +117,12 @@ export const BK_BAD_DEBT_LABELS: Record<BkBadDebtWay, { label: string; papers: s
 };
 
 /** 中間に納めた額と、それがいま入っている科目。 */
-export interface BkInterim { amount: number; accountId: string }
+export interface BkInterim {
+  amount: number;
+  accountId: string;
+  /** そのうち地方消費税の額（消費税だけ。申告書では分けて書く） */
+  local?: number;
+}
 
 /** 年度の、会社の答え。額はすべて円の 0 以上の整数。 */
 export interface BkClosingAnswers {
@@ -144,6 +149,8 @@ export interface BkClosingAnswers {
   interimCorporate: BkInterim | null;
   /** 簡易課税のみなし仕入率（%） */
   simpleRate: number | null;
+  /** 簡易課税で、`simpleRate` と違う事業の科目（科目の ID → 事業の種類 1〜6） */
+  simpleKinds: Record<string, number>;
   /** 資本金等の額・従業員の数 */
   capital: number | null;
   employees: number | null;
@@ -158,7 +165,7 @@ export interface BkClosingAnswers {
 
 /** 答えの既定。 */
 export const DEFAULT_CLOSING_ANSWERS: BkClosingAnswers = {
-  founded: false, inventory: null, accruals: [], prepaids: [], badDebts: [], officerExcess: null, smallDining: 0, fines: 0, businessTaxPaid: 0, carriedLoss: 0, interimConsumption: null, interimCorporate: null, simpleRate: null,
+  founded: false, inventory: null, accruals: [], prepaids: [], badDebts: [], officerExcess: null, smallDining: 0, fines: 0, businessTaxPaid: 0, carriedLoss: 0, interimConsumption: null, interimCorporate: null, simpleRate: null, simpleKinds: {},
   capital: null, employees: null, local: { business: null, inhabitants: null, perCapita: null }, notAssets: [], skipped: [], confirmed: [],
 };
 
