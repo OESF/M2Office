@@ -28,7 +28,7 @@ docs/manual/site-chat/site-chat-manual.pdf
 # 経費の精算のユーザーマニュアルの PDF は docs/manual/expenses/*.md から作る（npm run docs:expenses-manual-pdf。2 つめはアカウントの無い人に配る章だけ）
 docs/manual/expenses/expenses-manual.pdf
 docs/manual/expenses/expenses-phone.pdf
-# 人事・給与の監修のお願いの PDF は docs/review/hr-payroll/*.md から作る（npm run docs:hr-review-pdf）
+# 人事・給与の計算の根拠の資料の PDF は docs/review/hr-payroll/*.md から作る（npm run docs:hr-review-pdf）
 docs/review/hr-payroll/hr-payroll-review.pdf
 # マスター管理画面の運営者マニュアルの PDF は docs/ops-manual/*.md から作る（npm run docs:ops-manual-pdf）
 docs/ops-manual/ops-manual.pdf

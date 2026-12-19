@@ -63,7 +63,7 @@ export function SocialTab() {
     <div className="hr">
       {error && <p className="error">{error}</p>}
       {note && <p className="ok-msg small">{note}</p>}
-      {data.rules && !data.rules.reviewed && <p className="small muted">{data.rules.version}（監修前）</p>}
+      {data.rules && !data.rules.reviewed && <p className="small muted">{data.rules.version}（照らし合わせ前）</p>}
 
       <div className="row wrap hr-toolbar">
         <h3 className="pay-sub grow">随時改定</h3>

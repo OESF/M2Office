@@ -40,7 +40,7 @@ export interface PayrollServiceDeps {
   law: LawBook;
   /** 会社の推論（住民税の通知書の読み取り・試しの計算の見出し）。 */
   llm?: (tenantId: string) => Promise<LlmProvider>;
-  /** 監修前の表でも確定できるか（デバッグモードのときだけ `true`。ADR-0053）。 */
+  /** 照らし合わせ前の表でも確定できるか（デバッグモードのときだけ `true`。ADR-0053）。 */
   allowUnverified?: boolean;
   /** 社会保険の知らせ（随時改定・加入の判定。第30.12.1節）。月の給与の点検に足す。 */
   socialHints?: (tenantId: string) => Promise<PayCheck[]>;
@@ -254,7 +254,7 @@ export class PayrollService {
     const unverified = Object.values(c.law).some((l) => !l.reviewed);
     const runWarnings: string[] = [];
     if (!closed) runWarnings.push(`勤怠（${c.period.label}）が締まっていません。いまの勤怠で計算しました`);
-    if (unverified) runWarnings.push(this.deps.allowUnverified ? '法令の表が監修前です。開発の環境のため確定できますが、本番では確定できません' : '法令の表が監修前です。この回は確定に使えません');
+    if (unverified) runWarnings.push(this.deps.allowUnverified ? '法令の表が照らし合わせ前です。開発の環境のため確定できますが、本番では確定できません' : '法令の表が照らし合わせ前です。この回は確定に使えません');
     const [previous, family] = await Promise.all([
       this.deps.store.previousConfirmed(tenantId, 'monthly', payMonth),
       Promise.all(c.employees.map(async (e) => [e.id, await this.deps.store.listFamily(tenantId, e.id)] as const)),
@@ -262,7 +262,7 @@ export class PayrollService {
     const checks = reviewRun({
       payMonth, premiumMonth: c.premiumMonth, slips: c.slips, previous: new Map(previous.map((x) => [x.employeeId, x])),
       employees: new Map(c.employees.map((e) => [e.id, e])), profiles: new Map(c.profiles.map((p) => [p.employeeId, p])), family: new Map(family), terms: c.termsBy,
-      attendanceClosed: closed, periodLabel: c.period.label, unverified,
+      attendanceClosed: closed, periodLabel: c.period.label, periodEnd: c.period.end, unverified,
     });
     // 社会保険の知らせは、この回に入っている人の分だけ足す（取れなくても計算は止めない）
     const inRun = new Set(c.slips.map((s) => s.employeeId));
@@ -279,7 +279,7 @@ export class PayrollService {
     return { run, slips: c.slips };
   }
 
-  /** 確定を止めているもの（開発の環境では、監修前の表を除く）。 */
+  /** 確定を止めているもの（開発の環境では、照らし合わせ前の表を除く）。 */
   blockers(run: PayRun): PayCheck[] {
     return run.checks.filter((x) => x.level === 'stop' && !(x.code === 'unverified' && this.deps.allowUnverified));
   }
@@ -658,7 +658,7 @@ export class PayrollService {
     const checks = reviewOther({ slips, employees: new Map(employees.map((e) => [e.id, e])), profiles: new Map(profiles.map((p) => [p.employeeId, p])), unverified });
     const run: PayRun = {
       id: runId, kind: 'bonus', payMonth, payDate: plan.payDate, periodStart: plan.payDate, periodEnd: plan.payDate, status: 'draft', law,
-      warnings: unverified ? [this.deps.allowUnverified ? '法令の表が監修前です。開発の環境のため確定できますが、本番では確定できません' : '法令の表が監修前です。この回は確定に使えません'] : [],
+      warnings: unverified ? [this.deps.allowUnverified ? '法令の表が照らし合わせ前です。開発の環境のため確定できますが、本番では確定できません' : '法令の表が照らし合わせ前です。この回は確定に使えません'] : [],
       calculatedAt: new Date().toISOString(), checks,
     };
     await this.deps.store.replaceDraft(tenantId, { ...run, calculatedBy: userId }, slips);
@@ -713,7 +713,7 @@ export class PayrollService {
       const deductions = (b?.deductions ?? 0) - (a?.deductions ?? 0);
       slips.push({
         id: randomUUID(), runId: newId, employeeId: id, employeeName: b?.employeeName ?? a?.employeeName ?? '', gross, deductions, net: gross - deductions, lines,
-        warnings: (b?.warnings ?? []).filter((w) => !w.startsWith('法令の表が監修前')),
+        warnings: (b?.warnings ?? []).filter((w) => !w.startsWith('法令の表が照らし合わせ前')),
         // 年末調整で足し合わせるため、課税の支給額・社会保険料等・所得税の差を控える
         meta: { taxablePay: metaOf(b).taxablePay - metaOf(a).taxablePay, social: metaOf(b).social - metaOf(a).social, tax: metaOf(b).tax - metaOf(a).tax },
       });
@@ -726,7 +726,7 @@ export class PayrollService {
     }
     const run: PayRun = {
       id: newId, kind: 'correction', payMonth: original.payMonth, payDate, periodStart: original.periodStart, periodEnd: original.periodEnd, status: 'draft', law: c.law,
-      warnings: unverified ? ['法令の表が監修前です'] : [], calculatedAt: new Date().toISOString(), checks, sourceRunId: original.id,
+      warnings: unverified ? ['法令の表が照らし合わせ前です'] : [], calculatedAt: new Date().toISOString(), checks, sourceRunId: original.id,
     };
     await this.deps.store.replaceDraft(tenantId, { ...run, calculatedBy: userId }, slips);
     await this.audit(tenantId, userId, 'hr.payroll.correction', runId, { payMonth: original.payMonth, employees: slips.length });

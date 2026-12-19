@@ -4,14 +4,14 @@
  * 締めを止めるのは、明細の残高と帳簿の残高が合わないときだけである（`stop`）。ほかは、見てもらうために示す（`warn`）。
  */
 
-import { BK_LIMITS, BK_SOURCE_LABELS, bkEntryNumber, bkMonthEnd, bkShiftMonth, type BkAccount, type BkBankAccount, type BkBankRow, type BkCheck, type BkEntry, type BookkeepingSettings } from '@m2office/shared';
+import { BK_LIMITS, BK_SOURCE_LABELS, bkEntryNumber, bkMonthEnd, bkShiftMonth, type BkAccount, type BkBankAccount, type BkBankRow, type BkCheck, type BkEntry, type AccountingSettings } from '@m2office/shared';
 import { accountOf, dailyBalance } from './calc.js';
 import { balanceGaps, partyKey } from './statement.js';
 
 /** 点検の材料。 */
 export interface CheckInput {
   month: string;
-  settings: BookkeepingSettings;
+  settings: AccountingSettings;
   accounts: BkAccount[];
   /** この月と、前の 3 か月の仕訳（取り消したものを除く） */
   entries: BkEntry[];
@@ -97,7 +97,7 @@ export function checkMonth(i: CheckInput): BkCheck[] {
   const [paidId, receivedId] = [accountOf(i.accounts, 'suspense-paid'), accountOf(i.accounts, 'suspense-received')];
   if (i.suspense.paid !== 0 || i.suspense.received !== 0) {
     const list = here.filter((e) => e.lines.some((l) => l.accountId === paidId || l.accountId === receivedId));
-    add('suspense', 'warn', `何のお金か決まっていないものが残っています（出金 ${yen(i.suspense.paid)}・入金 ${yen(i.suspense.received)}）。残したまま締めると、税理士に渡す「確かめてほしいこと」に載ります`, list);
+    add('suspense', 'warn', `何のお金か決まっていないものが残っています（出金 ${yen(i.suspense.paid)}・入金 ${yen(i.suspense.received)}）。残したまま締められますが、年度を閉じる前に決めてください`, list);
   }
   const review = here.filter((e) => !e.reviewedAt && (e.decided === 'ai' || e.decided === 'unknown' || ((e.source === 'bank' || e.source === 'voucher') && e.decided !== 'user' && e.lines.some((l) => l.amount >= BK_LIMITS.large))));
   if (review.length > 0) add('review', 'warn', `まだ見ていないものが ${review.length} 件あります（AI が科目を決めたもの・${yen(BK_LIMITS.large)}以上のもの）`, review);
@@ -118,7 +118,7 @@ export function checkMonth(i: CheckInput): BkCheck[] {
     else if (Math.abs(now.amount - mid) >= 10_000 && (now.amount > mid * 2 || now.amount < mid / 2)) add('unusual', 'warn', `「${p.name}」は ${yen(now.amount)}で、いつも（${yen(mid)}ほど）と大きく違います`, [now.entry]);
   }
 
-  if (i.settings.taxpayer === null) add('tax-settings', 'warn', '消費税の扱い（課税か免税か）が決まっていません。顧問の税理士に確かめて、設定に入れてください。それまで消費税の集計は出しません');
+  if (i.settings.taxpayer === null) add('tax-settings', 'warn', '消費税の扱い（課税か免税か）が決まっていません。インボイスの登録をしている会社と、前の年度に消費税を申告した会社は課税です。「設定」で選んでください。それまで消費税の集計は出しません');
   if (i.settings.taxpayer === 'taxable' && i.settings.taxRule !== 'simple') {
     const list = here.filter((e) => e.lines.some((l) => l.tax.kind === 'purchase' && !l.tax.verified));
     if (list.length > 0) add('tax', 'warn', `相手に登録番号があるか分からない支払いが ${list.length} 件あります。いまは、登録番号があるものとして扱っています`, list);

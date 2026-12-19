@@ -39,7 +39,7 @@ export interface SlipResult {
   net: number;
   lines: PayLine[];
   warnings: string[];
-  /** 使った法令の表（版と監修の状態）。 */
+  /** 使った法令の表（版と照らし合わせの状態）。 */
   tables: LawMeta[];
   /** 計算の控え（社会保険料等を引いた後の額・課税の支給額・社会保険料等・所得税。賞与と年末調整に使う）。 */
   meta: { taxable?: number; stdBonusHealth?: number; stdBonusPension?: number; taxablePay?: number; social?: number; tax?: number; baseDays?: number };
@@ -334,7 +334,7 @@ export function calcSlip(input: SlipInput): SlipResult {
   for (const x of stale) warnings.push(`${x.label}が ${Number(x.expectedFrom.slice(0, 4))} 年 ${Number(x.expectedFrom.slice(5, 7))} 月からの表に更新されていません（前の表で計算しました）`);
 
   const deductions = lines.filter((l) => l.kind === 'deduct').reduce((s, l) => s + l.amount, 0);
-  for (const m of tables.values()) if (m.review.status !== 'verified') { warnings.push('法令の表が監修前です（確定には使えません）'); break; }
+  for (const m of tables.values()) if (m.review.status !== 'verified') { warnings.push('法令の表が照らし合わせ前です（確定には使えません）'); break; }
   const tax = lines.find((l) => l.code === 'income-tax')?.amount ?? 0;
   return { gross, deductions, net: gross - deductions, lines, warnings, tables: [...tables.values()], meta: {
     taxable: Math.max(0, taxable), taxablePay: gross - taxFreeCommute - taxFreeItems - adj.notTaxable, social: social + employment, tax, baseDays: baseDaysOf(t, input),

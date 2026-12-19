@@ -1,10 +1,10 @@
 /**
- * @file 帳簿づけのツール（仕様書 第58.11節）。秘書と、帳簿の付属の業務が使う。
+ * @file 会計のツール（仕様書 第58.11節）。秘書と、帳簿の付属の業務が使う。
  *
  * - 数字を調べる・書類を入れる・現金の出し入れを入れる・経営の相談・「もしも」の計算・事情を覚える
  * - **締める・開け直す・年度を閉じる・書き出すツールは持たない。** 月の締めはお金の確定なので、人が画面で押す（第58.8節・第9.4.0節）
  *
- * 会社が帳簿づけを切っているとき・利用範囲の外の人・帳簿を見られない人には「使えない」と返す（処理が呼ぶたびに確かめる）。
+ * 会社が会計を切っているとき・利用範囲の外の人・帳簿を見られない人には「使えない」と返す（処理が呼ぶたびに確かめる）。
  * 明細と書類の言葉は社外の人の言葉なので、結果に `untrusted` を付ける（不変則 I-6）。
  */
 
@@ -12,17 +12,17 @@ import { BK_DECIDED_LABELS, BK_SECTION_LABELS, bkEntryNumber, type BkEntry, type
 import { loadFile } from '../files/service.js';
 import type { Tool, ToolContext } from '../tools/registry.js';
 import { common, opt, rArr, rNum, rObj, rStr } from '../tools/returns.js';
-import type { BookkeepingService } from './service.js';
+import type { AccountingService } from './service.js';
 
-/** ツールに渡す帳簿づけの文脈。 */
-export interface BookkeepingToolContext {
-  service: BookkeepingService;
+/** ツールに渡す会計の文脈。 */
+export interface AccountingToolContext {
+  service: AccountingService;
 }
 
 /** 帳簿の画面の場所（秘書の答えに添える）。 */
-export const BOOKKEEPING_PATH = '/bookkeeping';
+export const ACCOUNTING_PATH = '/accounting';
 
-const UNAVAILABLE = { available: false, reason: '帳簿づけは使えません（会社で切っているか、帳簿を見られる人ではありません）' };
+const UNAVAILABLE = { available: false, reason: '会計は使えません（会社で切っているか、帳簿を見られる人ではありません）' };
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 const who = (ctx: ToolContext) => ({ tenantId: ctx.tenantId, userId: ctx.userId });
 const norm = (s: string) => s.normalize('NFKC').replace(/\s/g, '').toLowerCase();
@@ -32,7 +32,7 @@ const ENTRY_OUT = rObj({
 }, '仕訳 1 件');
 
 async function entryOut(ctx: ToolContext, list: BkEntry[]) {
-  const o = await ctx.bookkeeping!.service.overview(who(ctx));
+  const o = await ctx.accounting!.service.overview(who(ctx));
   const names = new Map('error' in o ? [] : o.accounts.map((a) => [a.id, a.name]));
   return list.map((e) => ({
     number: bkEntryNumber(e.no), date: e.date, what: [e.party, e.memo].filter(Boolean).join(' '), account: [...new Set(e.lines.map((l) => names.get(l.accountId) ?? ''))].filter(Boolean).join('／'),
@@ -45,8 +45,8 @@ async function entryOut(ctx: ToolContext, list: BkEntry[]) {
  *
  * @remarks 危険度 `read`。額と合計はプログラムが計算する。仕訳の一覧は経理の担当だけに返す
  */
-export const bookkeepingNumbers: Tool = {
-  name: 'bookkeeping.numbers',
+export const accountingNumbers: Tool = {
+  name: 'accounting.numbers',
   risk: 'read',
   activityLabel: '帳簿の数字を調べています',
   helpText: '帳簿の数字（月ごとの売上・利益・現金、科目ごとの額、仕訳）を調べます',
@@ -63,14 +63,14 @@ export const bookkeepingNumbers: Tool = {
     entries: opt(rArr(ENTRY_OUT, '当たった仕訳（新しい順に 20 件まで）')), path: opt(rStr('帳簿の画面の場所')),
   } },
   async invoke(args, ctx) {
-    const service = ctx.bookkeeping?.service;
+    const service = ctx.accounting?.service;
     if (!service || !(await service.canView(who(ctx)))) return UNAVAILABLE;
     const now = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 7);
     const month = /^\d{4}-\d{2}$/.test(str(args['month'])) ? str(args['month']) : now;
     const r = await service.results(who(ctx), month);
     if ('error' in r) return { available: false, reason: r.error };
     const out: Record<string, unknown> = {
-      available: true, untrusted: true, path: `${BOOKKEEPING_PATH}/books`,
+      available: true, untrusted: true, path: `${ACCOUNTING_PATH}/books`,
       months: r.results.map(({ month: m, closed, sales, gross, operating, profit, cash, receivable, payable }) => ({ month: m, closed, sales, gross, operating, profit, cash, receivable, payable })),
     };
     const name = norm(str(args['account']));
@@ -93,8 +93,8 @@ export const bookkeepingNumbers: Tool = {
  *
  * @remarks 危険度 `write-internal`。社内の記録で、締めるまで画面で直せる
  */
-export const bookkeepingAddVoucher: Tool = {
-  name: 'bookkeeping.add_voucher',
+export const accountingAddVoucher: Tool = {
+  name: 'accounting.add_voucher',
   risk: 'write-internal',
   activityLabel: '書類を読み取って帳簿に入れています',
   helpText: '受け取った請求書や領収書を保管し、読み取って帳簿に入れます（経理の担当だけ）',
@@ -102,14 +102,14 @@ export const bookkeepingAddVoucher: Tool = {
   args: { properties: { fileId: { type: 'string', description: '請求書か領収書のファイル ID' } }, required: ['fileId'] },
   returns: { properties: { ...common('available', 'reason', 'note', 'untrusted'), entry: opt(ENTRY_OUT), path: opt(rStr('帳簿の画面の場所')) } },
   async invoke(args, ctx) {
-    const service = ctx.bookkeeping?.service;
+    const service = ctx.accounting?.service;
     if (!service || !(await service.roles(who(ctx)))?.officer) return UNAVAILABLE;
     const f = await loadFile(ctx.repo, ctx.files, ctx.tenantId, str(args['fileId']), { id: ctx.userId, roles: [] });
     if (!f) return { available: false, reason: 'ファイルが見つかりません' };
     if (!['png', 'jpeg', 'webp', 'pdf'].includes(f.meta.kind)) return { available: false, reason: '書類の画像（JPEG・PNG・WebP）か PDF ではありません' };
     const r = await service.addVoucher(who(ctx), { bytes: f.bytes, kind: f.meta.kind as BkVoucher['kind'], name: f.meta.name });
     if ('error' in r) return { available: false, reason: r.error };
-    return { available: true, untrusted: true, ...(r.entry ? { entry: (await entryOut(ctx, [r.entry]))[0] } : {}), ...(r.message ? { note: r.message } : {}), path: `${BOOKKEEPING_PATH}/review` };
+    return { available: true, untrusted: true, ...(r.entry ? { entry: (await entryOut(ctx, [r.entry]))[0] } : {}), ...(r.message ? { note: r.message } : {}), path: `${ACCOUNTING_PATH}/review` };
   },
 };
 
@@ -118,8 +118,8 @@ export const bookkeepingAddVoucher: Tool = {
  *
  * @remarks 危険度 `write-internal`
  */
-export const bookkeepingAddCash: Tool = {
-  name: 'bookkeeping.add_cash',
+export const accountingAddCash: Tool = {
+  name: 'accounting.add_cash',
   risk: 'write-internal',
   activityLabel: '現金の出し入れを帳簿に入れています',
   helpText: '現金の出し入れを帳簿に入れます（経理の担当だけ）',
@@ -130,7 +130,7 @@ export const bookkeepingAddCash: Tool = {
   }, required: ['date', 'direction', 'account', 'amount'] },
   returns: { properties: { ...common('available', 'reason', 'candidates'), entry: opt(ENTRY_OUT), path: opt(rStr('帳簿の画面の場所')) } },
   async invoke(args, ctx) {
-    const service = ctx.bookkeeping?.service;
+    const service = ctx.accounting?.service;
     if (!service || !(await service.roles(who(ctx)))?.officer) return UNAVAILABLE;
     const o = await service.overview(who(ctx));
     if ('error' in o) return { available: false, reason: o.error };
@@ -139,7 +139,7 @@ export const bookkeepingAddCash: Tool = {
     const a = list.find((x) => norm(x.name) === name) ?? (name.length >= 2 && list.filter((x) => norm(x.name).includes(name)).length === 1 ? list.find((x) => norm(x.name).includes(name)) : undefined);
     if (!a) return { available: false, reason: `「${str(args['account'])}」という科目が見つかりません`, candidates: list.map((x) => ({ id: x.id, label: x.name })) };
     const r = await service.addEntry(who(ctx), { date: args['date'], direction: args['direction'], accountId: a.id, amount: args['amount'], tax: a.tax, party: args['party'], memo: args['memo'] });
-    return 'error' in r ? { available: false, reason: r.error } : { available: true, entry: (await entryOut(ctx, [r.entry]))[0], path: `${BOOKKEEPING_PATH}/books` };
+    return 'error' in r ? { available: false, reason: r.error } : { available: true, entry: (await entryOut(ctx, [r.entry]))[0], path: `${ACCOUNTING_PATH}/books` };
   },
 };
 
@@ -148,29 +148,29 @@ export const bookkeepingAddCash: Tool = {
  *
  * @remarks 危険度 `read`。数字はプログラムが計算したものだけを使う。答えは提案で、選ぶのは経営者
  */
-export const bookkeepingAdvise: Tool = {
-  name: 'bookkeeping.advise',
+export const accountingAdvise: Tool = {
+  name: 'accounting.advise',
   risk: 'read',
   activityLabel: '帳簿の数字から考えています',
   helpText: '帳簿の数字を読み、変わったこと・先のこと・打ち手の案を出します',
   description: '会社の数字の読みと、経営の相談への答えを返す。question（相談したいこと。「人を 1 人増やしたい」「利益が減ったのはなぜ」）を渡すと、それに答える。省くと、最後に締めた月の読みを返す。'
-    + '**返った数字と試算をそのまま伝え、新しい数字を作らない。** questions は AI から経営者への質問なので、答えてもらったら bookkeeping.remember で覚える',
+    + '**返った数字と試算をそのまま伝え、新しい数字を作らない。** questions は AI から経営者への質問なので、答えてもらったら accounting.remember で覚える',
   args: { properties: { question: { type: 'string', description: '相談したいこと（省けば今月の読み）' } } },
   returns: { properties: {
     ...common('available', 'reason', 'untrusted'), month: opt(rStr('読んだ月')), closed: opt({ type: 'boolean', description: 'その月を締めてあるか（false なら数字は変わりうる）' }),
     changes: opt(rArr(rObj({ title: rStr('見出し'), body: rStr('中身') }, '読み取ったこと'), '変わったことと、先のこと')),
     actions: opt(rArr(rObj({ title: rStr('打ち手'), body: rStr('中身'), good: rStr('よいところ'), risk: rStr('気をつけること'), effect: rStr('効きそうな額の試算（計算できないものは空）'), check: rStr('うまくいったかの確かめ方') }, '打ち手の案'), '打ち手の案')),
-    questions: opt(rArr(rStr('質問'), '経営者への質問')), taxQuestions: opt(rArr(rStr('質問'), '税理士に聞くこと')), path: opt(rStr('画面の場所')),
+    questions: opt(rArr(rStr('質問'), '経営者への質問')), taxQuestions: opt(rArr(rStr('質問'), '税金のことで確かめること')), path: opt(rStr('画面の場所')),
   } },
   async invoke(args, ctx) {
-    const service = ctx.bookkeeping?.service;
+    const service = ctx.accounting?.service;
     if (!service || !(await service.canView(who(ctx)))) return UNAVAILABLE;
     const q = str(args['question']);
     const r = q ? await service.consult(who(ctx), q) : await service.reading(who(ctx));
     if ('error' in r) return { available: false, reason: r.error };
     const a = r.advice;
     return {
-      available: true, untrusted: true, month: a.month, closed: a.closed, changes: a.changes, actions: a.actions, questions: a.questions, taxQuestions: a.taxQuestions, path: `${BOOKKEEPING_PATH}/advice`,
+      available: true, untrusted: true, month: a.month, closed: a.closed, changes: a.changes, actions: a.actions, questions: a.questions, taxQuestions: a.taxQuestions, path: `${ACCOUNTING_PATH}/advice`,
     };
   },
 };
@@ -180,8 +180,8 @@ export const bookkeepingAdvise: Tool = {
  *
  * @remarks 危険度 `read`。条件の読み取りだけを AI が行い、計算はプログラムが行う
  */
-export const bookkeepingWhatIf: Tool = {
-  name: 'bookkeeping.what_if',
+export const accountingWhatIf: Tool = {
+  name: 'accounting.what_if',
   risk: 'read',
   activityLabel: '「もしも」を計算しています',
   helpText: '「単価を上げたら」「人を増やしたら」の利益と現金を計算します',
@@ -189,10 +189,10 @@ export const bookkeepingWhatIf: Tool = {
   args: { properties: { question: { type: 'string', description: '条件の言葉' } }, required: ['question'] },
   returns: { properties: { ...common('available', 'reason'), conditions: opt(rStr('読み取った条件')), text: opt(rStr('計算の答え')), month: opt(rStr('もとにした月')), path: opt(rStr('画面の場所')) } },
   async invoke(args, ctx) {
-    const service = ctx.bookkeeping?.service;
+    const service = ctx.accounting?.service;
     if (!service || !(await service.canView(who(ctx)))) return UNAVAILABLE;
     const r = await service.whatIf(who(ctx), { question: args['question'] });
-    return 'error' in r ? { available: false, reason: r.error } : { available: true, conditions: r.conditions, text: r.text, month: r.month, path: `${BOOKKEEPING_PATH}/advice` };
+    return 'error' in r ? { available: false, reason: r.error } : { available: true, conditions: r.conditions, text: r.text, month: r.month, path: `${ACCOUNTING_PATH}/advice` };
   },
 };
 
@@ -201,8 +201,8 @@ export const bookkeepingWhatIf: Tool = {
  *
  * @remarks 危険度 `write-internal`
  */
-export const bookkeepingRemember: Tool = {
-  name: 'bookkeeping.remember',
+export const accountingRemember: Tool = {
+  name: 'accounting.remember',
   risk: 'write-internal',
   activityLabel: '会社の事情を覚えています',
   helpText: '「来年移転する」など、経営の相談で使う会社の事情を覚えます',
@@ -210,12 +210,12 @@ export const bookkeepingRemember: Tool = {
   args: { properties: { text: { type: 'string', description: '覚えること（1 文）' } }, required: ['text'] },
   returns: { properties: { ...common('available', 'reason'), saved: opt(rStr('覚えた文')) } },
   async invoke(args, ctx) {
-    const service = ctx.bookkeeping?.service;
+    const service = ctx.accounting?.service;
     if (!service) return UNAVAILABLE;
     const r = await service.addNote(who(ctx), args['text']);
     return 'error' in r ? { available: false, reason: r.error } : { available: true, saved: r.note.text };
   },
 };
 
-/** 帳簿づけのツール。 */
-export const BOOKKEEPING_TOOLS: Tool[] = [bookkeepingNumbers, bookkeepingAddVoucher, bookkeepingAddCash, bookkeepingAdvise, bookkeepingWhatIf, bookkeepingRemember];
+/** 会計のツール。 */
+export const ACCOUNTING_TOOLS: Tool[] = [accountingNumbers, accountingAddVoucher, accountingAddCash, accountingAdvise, accountingWhatIf, accountingRemember];

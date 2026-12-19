@@ -1,5 +1,5 @@
 /**
- * @file 帳簿づけの置き場（仕様書 第58.14節）。PostgreSQL（行単位の制限つき）と、テスト用のメモリ。
+ * @file 会計の置き場（仕様書 第58.14節）。PostgreSQL（行単位の制限つき）と、テスト用のメモリ。
  *
  * 借方と貸方が合うこと・締めた月を変えられないことは、データベースの引き金でも止める（移行 249）。仕訳は消さず、取り消しの印を付ける。
  * 見せる範囲は、この置き場ではなく処理（`service.ts`）で絞る。
@@ -13,7 +13,7 @@ import { isBalanced, totalsOf, type MonthTotal } from './calc.js';
 import type { Draft, OpenItem } from './posting.js';
 
 /** 締めた月を変えようとした、などのデータベースの断り。 */
-export class BookkeepingRefused extends Error {}
+export class AccountingRefused extends Error {}
 
 /** 操作の記録。 */
 export interface BkEvent {
@@ -63,7 +63,7 @@ export interface BkBankFile {
 }
 
 /** 帳簿の置き場。 */
-export interface BookkeepingStore {
+export interface AccountingStore {
   listAccounts(tenantId: string): Promise<BkAccount[]>;
   saveAccounts(tenantId: string, accounts: BkAccount[]): Promise<void>;
 
@@ -72,7 +72,7 @@ export interface BookkeepingStore {
   getEntry(tenantId: string, id: string): Promise<BkEntry | null>;
   listEntries(tenantId: string, q: EntryQuery): Promise<BkEntry[]>;
   countEntries(tenantId: string, q: EntryQuery): Promise<number>;
-  /** 中身を書き換える（締めた月なら {@link BookkeepingRefused}）。 */
+  /** 中身を書き換える（締めた月なら {@link AccountingRefused}）。 */
   updateEntry(tenantId: string, e: BkEntry): Promise<void>;
   voidEntry(tenantId: string, id: string, at: string): Promise<void>;
   markReviewed(tenantId: string, ids: string[], by: string, at: string): Promise<void>;
@@ -194,11 +194,11 @@ const toRow = (r: BankRowRow): BkBankRow => ({ id: r.id, bankAccountId: r.bank_a
  *
  * @remarks テナント境界: 問い合わせのたびに会社を `app.tenant_id` に入れ、行単位の制限で絞る（不変則 I-2）
  */
-export class PostgresBookkeepingStore implements BookkeepingStore {
+export class PostgresAccountingStore implements AccountingStore {
   private readonly pool: pg.Pool;
 
   constructor(connectionString: string) {
-    this.pool = createPool(connectionString, { max: 4, name: 'bookkeeping' });
+    this.pool = createPool(connectionString, { max: 4, name: 'accounting' });
   }
 
   /** 接続を閉じる（テスト用）。 */
@@ -245,7 +245,7 @@ export class PostgresBookkeepingStore implements BookkeepingStore {
   }
 
   async addEntry(tenantId: string, d: Draft, by: string, bankRowIds: string[] = []): Promise<BkEntry | null> {
-    if (!isBalanced(d.lines)) throw new BookkeepingRefused('借方と貸方の合計が合いません');
+    if (!isBalanced(d.lines)) throw new AccountingRefused('借方と貸方の合計が合いません');
     const id = randomUUID();
     const done = await this.tx(tenantId, async (q) => {
       // 通し番号の行を先に取り、同じ会社の書き込みを 1 つずつにする（同じもとの記録を、2 か所から同時に入れないため）
@@ -281,11 +281,11 @@ export class PostgresBookkeepingStore implements BookkeepingStore {
   }
 
   async updateEntry(tenantId: string, e: BkEntry): Promise<void> {
-    if (!isBalanced(e.lines)) throw new BookkeepingRefused('借方と貸方の合計が合いません');
+    if (!isBalanced(e.lines)) throw new AccountingRefused('借方と貸方の合計が合いません');
     await this.tx(tenantId, async (q) => {
       const rows = await q(`update bk_entries set entry_on = $3, party = $4, memo = $5, decided = $6, reason = $7, updated_at = now() where tenant_id = $1 and id = $2 and voided_at is null returning id`,
         [tenantId, e.id, e.date, e.party, e.memo, e.decided, e.reason.slice(0, 200)]);
-      if (rows.length === 0) throw new BookkeepingRefused('仕訳が見つかりません');
+      if (rows.length === 0) throw new AccountingRefused('仕訳が見つかりません');
       await q('delete from bk_lines where tenant_id = $1 and entry_id = $2', [tenantId, e.id]);
       await this.putLines(q, tenantId, e.id, e.lines);
     });
@@ -494,10 +494,10 @@ export class PostgresBookkeepingStore implements BookkeepingStore {
 /** データベースの断り（移行 249 の引き金）を、使う人に見せられる言葉にする。 */
 function refusal(err: unknown): unknown {
   const m = err instanceof Error ? err.message : '';
-  if (m.includes('m2o_bk_closed:opening')) return new BookkeepingRefused('締めた月があるため、始めの残高は変えられません');
+  if (m.includes('m2o_bk_closed:opening')) return new AccountingRefused('締めた月があるため、始めの残高は変えられません');
   const closed = /m2o_bk_closed:(\d{4})-(\d{2})/.exec(m);
-  if (closed) return new BookkeepingRefused(`${closed[1]} 年 ${Number(closed[2])} 月は締めてあるので変えられません。開いている月に、直しの仕訳を足してください`);
-  return m.includes('m2o_bk_unbalanced') ? new BookkeepingRefused('借方と貸方の合計が合いません') : err;
+  if (closed) return new AccountingRefused(`${closed[1]} 年 ${Number(closed[2])} 月は締めてあるので変えられません。開いている月に、直しの仕訳を足してください`);
+  return m.includes('m2o_bk_unbalanced') ? new AccountingRefused('借方と貸方の合計が合いません') : err;
 }
 
 interface MemoryBooks {
@@ -506,7 +506,7 @@ interface MemoryBooks {
 }
 
 /** テスト用の帳簿の置き場（メモリ）。締めた月を守る決まりも、データベースの引き金と同じに働く。 */
-export class MemoryBookkeepingStore implements BookkeepingStore {
+export class MemoryAccountingStore implements AccountingStore {
   private readonly all = new Map<string, MemoryBooks>();
 
   private of(t: string): MemoryBooks {
@@ -535,7 +535,7 @@ export class MemoryBookkeepingStore implements BookkeepingStore {
 
   async addEntry(t: string, d: Draft, by: string, bankRowIds: string[] = []) {
     const b = this.of(t);
-    if (!isBalanced(d.lines)) throw new BookkeepingRefused('借方と貸方の合計が合いません');
+    if (!isBalanced(d.lines)) throw new AccountingRefused('借方と貸方の合計が合いません');
     this.guard(t, { ...d, adjusting: d.adjusting ?? false });
     if (d.sourceId && b.entries.some((e) => !e.voidedAt && e.source === d.source && e.sourceId === d.sourceId)) return null;
     if (b.rows.some((r) => bankRowIds.includes(r.id) && r.entryId)) return null;
@@ -557,8 +557,8 @@ export class MemoryBookkeepingStore implements BookkeepingStore {
   async updateEntry(t: string, e: BkEntry) {
     const b = this.of(t);
     const i = b.entries.findIndex((x) => x.id === e.id && !x.voidedAt);
-    if (i < 0) throw new BookkeepingRefused('仕訳が見つかりません');
-    if (!isBalanced(e.lines)) throw new BookkeepingRefused('借方と貸方の合計が合いません');
+    if (i < 0) throw new AccountingRefused('仕訳が見つかりません');
+    if (!isBalanced(e.lines)) throw new AccountingRefused('借方と貸方の合計が合いません');
     this.guard(t, b.entries[i]!);
     this.guard(t, e);
     b.entries[i] = { ...structuredClone(e), updatedAt: new Date().toISOString() };

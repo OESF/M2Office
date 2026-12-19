@@ -232,3 +232,18 @@ iPhone で撮った名刺の写真を渡すと、読み取って Excel に追記
 | 国税庁 電子帳簿の案内（令和 3 年 11 月） | 電子のまま残す最低限の決まりと、優良な電子帳簿の決まりの違い | https://www.nta.go.jp/publication/pamph/sonota/0018004-061_01.pdf |
 | 国税庁の新着のお知らせ・厚生労働省の新着（RSS） | 見張りの見る先として、機械で読めること | https://www.nta.go.jp/information/news/index.htm |
 | 弥生会計のサポート（税区分の一覧） | 弥生会計に渡す仕訳の税区分の名前（第58.17節） | https://support.yayoi-kk.co.jp/subcontents.html?page_id=18111 |
+
+### B.12 会計と申告の資料（第 0.735.0 版）
+
+2026-12-19 に原文を読んだもの。
+
+| 資料 | 使ったところ | URL |
+|---|---|---|
+| 国税庁 税理士制度のＱ＆Ａ 6（問6-1・問6-3） | 税理士業務の範囲。申告書等の作成ソフトの開発・販売は当たらないこと | https://www.nta.go.jp/taxes/zeirishi/zeirishiseido/qa/06.htm |
+| 財務省 令和 7 事務年度 国税庁実績評価書 | 税理士が関わった割合（法人税 89.8%・所得税 20.3%） | https://www.mof.go.jp/about_mof/policy_evaluation/nta/fy2025/evaluation/202610ntahyoka_mokuhyo16.pdf |
+| 国税庁 法人税のあらましと申告の手引（令和 8 年） | 要る書類・別表の順・設例・期限 | https://www.nta.go.jp/publication/pamph/hojin/aramashi2026/pdf/01.pdf |
+| e-Tax ソフトウェア開発業者の方へ・仕様書一覧 | 仕様の公開・帳票間連動仕様書・XML の決まり・試し送信 | https://www.e-tax.nta.go.jp/shiyo/index.htm |
+| e-Tax ソフト（WEB 版）のよくある質問 | ほかのソフトが作った `.xtx` を読み込んで送れること | https://www.e-tax.nta.go.jp/toiawase/qa/e-taxweb/49.htm |
+| デジタル庁 AI・デジタル改革推進会議 決定文書（2026-12-07） | 人だけを前提とした規制と AI の境の、基本的な考え方 | https://www.digital.go.jp/councils/ai_digital |
+
+検索の結果だけで、原文を開いて確かめていないもの: 法人の代表者がマイナンバーカードで署名できること、PCdesk（DL 版）がほかのソフトの XML を取り込めること、グレーゾーン解消制度に AI の税務相談の先例が無いこと。段 3 を作る前に確かめる。

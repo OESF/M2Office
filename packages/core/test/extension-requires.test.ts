@@ -254,12 +254,12 @@ test('試しの段階の拡張機能は、運営が決めた会社の一覧に�
   let enabled = false;
   const repo = {
     listInstalledExtensions: async () => [], listDisabledConnectorTools: async () => [], listPrivateExtensions: async () => [],
-    getTenantSettings: async () => ({ ...DEFAULT_TENANT_SETTINGS, bookkeeping: { ...DEFAULT_TENANT_SETTINGS.bookkeeping, enabled } }),
+    getTenantSettings: async () => ({ ...DEFAULT_TENANT_SETTINGS, accounting: { ...DEFAULT_TENANT_SETTINGS.accounting, enabled } }),
     listConnections: async () => [], saveConnection: async () => undefined,
   } as unknown as Repository;
   const shown = async (open?: (t: string) => Promise<boolean>) => {
     const hub = new ExtensionHub({ repo, registry, official: OFFICIAL_AGENTS, packages: [], ...(open ? { trialOpen: open } : {}) });
-    return (await hub.forTenant('a')).entries.some((e) => e.pkg.manifest.id === 'bookkeeping');
+    return (await hub.forTenant('a')).entries.some((e) => e.pkg.manifest.id === 'accounting');
   };
   assert.equal(await shown(), false, '判定が無ければ出さない');
   assert.equal(await shown(async (t) => t === 'b'), false);

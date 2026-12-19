@@ -1,5 +1,5 @@
 /**
- * @file 帳簿づけの段 1 の単体テスト（仕様書 第58章）。見られる人・明細の取り込みと重なり・仕訳の決め方の順・記録との二重計上を防ぐ・
+ * @file 会計の段 1 の単体テスト（仕様書 第58章）。見られる人・明細の取り込みと重なり・仕訳の決め方の順・記録との二重計上を防ぐ・
  * 締めた月を変えない・点検・経営の相談の数字の裏付け・会計ソフトの形・秘書のツール・PostgreSQL の置き場。
  */
 
@@ -9,12 +9,14 @@ import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import JSZip from 'jszip';
 import { HR_COMPARTMENT, DEFAULT_BK_ACCOUNTS, DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, bkFiscalYear, bkMonthEnd, type BkEntry, type BkLine, type Notification, type TenantSettings } from '@m2office/shared';
-import { BOOKKEEPING_PACKAGE, BUILTIN_TOOLS, BookkeepingService, MemoryBookkeepingStore, PostgresBookkeepingStore, diffLines, type BkUser, type BookkeepingStore, type Repository, type StoredDoc, type ToolContext } from '../src/index.js';
-import { keepGrounded, numbersIn, parseWhatIf } from '../src/bookkeeping/advice.js';
-import { taxIncluded, trialBalance, totalsOf, whatIf } from '../src/bookkeeping/calc.js';
-import { pairLines, voucherFileName, yayoiJournal, moneyForwardJournal, exportGap } from '../src/bookkeeping/export.js';
-import { matchBank, line, payrollDraft, payrollTotals, purchaseTax, taxedLine, type OpenItem } from '../src/bookkeeping/posting.js';
-import { detectLayout, parseAmount, parseDate, partyKey, readStatement, sameParty } from '../src/bookkeeping/statement.js';
+import { ACCOUNTING_PACKAGE, BUILTIN_TOOLS, AccountingService, MemoryAccountingStore, PostgresAccountingStore, diffLines, type BkUser, type AccountingStore, type Repository, type StoredDoc, type ToolContext } from '../src/index.js';
+import { keepGrounded, numbersIn, parseWhatIf } from '../src/accounting/advice.js';
+import { taxIncluded, trialBalance, totalsOf, whatIf } from '../src/accounting/calc.js';
+import { pairLines, voucherFileName, yayoiJournal, moneyForwardJournal, exportGap } from '../src/accounting/export.js';
+import { buildStatements } from '../src/accounting/statements.js';
+import { parseSlip } from '../src/accounting/ai.js';
+import { matchBank, line, payrollDraft, payrollTotals, purchaseTax, taxedLine, type OpenItem } from '../src/accounting/posting.js';
+import { detectLayout, parseAmount, parseDate, partyKey, readStatement, sameParty } from '../src/accounting/statement.js';
 
 /** 2026-12-03（木）10:00（日本時間） */
 const NOW = new Date('2026-12-03T01:00:00Z');
@@ -30,11 +32,11 @@ const invoice = (id: string, over: Partial<StoredDoc> = {}): StoredDoc => ({
   items: [], taxLines: [{ rate: 10, base: 100_000, tax: 10_000 }], subtotal: 100_000, total: 110_000, deliveryIds: [], invoiceId: null, createdAt: '2026-11-10T00:00:00Z', updatedAt: '2026-11-10T00:00:00Z', ...over,
 } as unknown as StoredDoc);
 
-function setup(o: { guess?: (text: string) => Guess; start?: string | null; settings?: Partial<TenantSettings['bookkeeping']>; ai?: boolean; store?: BookkeepingStore; tenant?: string; hr?: boolean } = {}) {
+function setup(o: { guess?: (text: string) => Guess; start?: string | null; settings?: Partial<TenantSettings['accounting']>; ai?: boolean; store?: AccountingStore; tenant?: string; hr?: boolean } = {}) {
   let clock = NOW;
   let settings: TenantSettings = {
     ...DEFAULT_TENANT_SETTINGS, hr: { ...DEFAULT_TENANT_SETTINGS.hr, enabled: o.hr === true }, company: { ...DEFAULT_TENANT_SETTINGS.company, fiscalYearStartMonth: 4 },
-    bookkeeping: { ...DEFAULT_TENANT_SETTINGS.bookkeeping, enabled: true, officerUserIds: ['acc'], viewerUserIds: ['ceo'], startMonth: o.start === undefined ? '2026-11' : o.start, taxpayer: 'taxable', taxRule: 'general', taxMethod: 'included', ...o.settings },
+    accounting: { ...DEFAULT_TENANT_SETTINGS.accounting, enabled: true, officerUserIds: ['acc'], viewerUserIds: ['ceo'], startMonth: o.start === undefined ? '2026-11' : o.start, taxpayer: 'taxable', taxRule: 'general', taxMethod: 'included', ...o.settings },
   };
   const users = ['acc', 'ceo', 'boss', 'staff', 'hr'].map((id) => ({ id, email: `${id}@alpha.example.jp`, displayName: id, roles: id === 'boss' ? ['admin'] : ['member'], status: 'active' }));
   const notes: Notification[] = [];
@@ -48,7 +50,7 @@ function setup(o: { guess?: (text: string) => Guess; start?: string | null; sett
     saveTenantSettings: async (_t: string, s: keyof TenantSettings, v: unknown) => { settings = { ...settings, [s]: v }; }, listUserGroupIds: async () => [], getUserSettings: async () => DEFAULT_USER_SETTINGS,
     createNotification: async (n: Notification) => { notes.push(n); }, appendAudit: async (e: { action: string }) => { audits.push(e.action); }, listUserCompartments: async (_t: string, id: string) => (id === 'hr' ? [HR_COMPARTMENT] : []), listCompartments: async () => [], isCompartmentMember: async (_t: string, _c: string, id: string) => id === 'hr',
   } as unknown as Repository;
-  const store = o.store ?? new MemoryBookkeepingStore();
+  const store = o.store ?? new MemoryAccountingStore();
   const complete = async (r: unknown) => {
     const text = (r as { messages: { content: string }[] }).messages[0]!.content;
     prompts.push(text);
@@ -59,7 +61,7 @@ function setup(o: { guess?: (text: string) => Guess; start?: string | null; sett
     return { text: JSON.stringify(data.answer), tokensUsed: 1 };
   };
   const llm = o.ai === false ? { name: 'unconfigured' } : { name: 'test', complete, extractFromImage: async () => ({ text: JSON.stringify(data.read), tokensUsed: 1 }) };
-  const service = new BookkeepingService({
+  const service = new AccountingService({
     store, repo, now: () => clock, files: { put: async (t: string, k: string, b: Uint8Array) => { files.set(`${t}/${k}`, b); }, get: async (t: string, k: string) => files.get(`${t}/${k}`) ?? null, remove: async () => undefined },
     expenses: { listItems: async () => data.expenses } as never, payroll: { listRuns: async () => data.runs, listSlips: async () => data.slips } as never, employees: { listEmployees: async () => [{ id: 'e0', category: 'officer', status: 'active' }, { id: 'e1', category: 'regular', status: 'active' }] } as never,
     sales: { listDocs: async () => docs, listOrders: async () => [] }, llmFor: async () => llm as never,
@@ -101,7 +103,7 @@ test('帳簿を見られるのは担当と許した人だけ。管理者でも�
   assert.ok('error' in await s.service.results(who('boss')));
   assert.ok('error' in await s.service.updateSettings(who('boss'), { viewerUserIds: ['boss'] }));
   ok(await s.service.updateSettings(who('boss'), { officerUserIds: ['acc', 'boss'] }));
-  assert.deepEqual(s.notes.map((n) => [n.userId, n.kind]), [['acc', 'bookkeeping']]);
+  assert.deepEqual(s.notes.map((n) => [n.userId, n.kind]), [['acc', 'accounting']]);
   assert.ok('error' in await s.service.setPayroll(who('acc'), { linked: true, confirmed: true }), '給与をつなげるのは人事の担当だけ');
 });
 
@@ -183,12 +185,12 @@ test('残高が合わないと締められない。合えば締められ、締�
   assert.equal(stop.canClose, false);
   assert.ok(stop.checks.some((x) => x.level === 'stop'), '始めの残高が無いので、明細の残高と合わない');
   assert.ok('error' in await s.service.saveOpening(who('acc'), [{ accountId: bank.accountId, amount: 500000 }]), '左右が合わなければ入れない');
-  ok(await s.service.saveOpening(who('acc'), [{ accountId: bank.accountId, amount: 500000 }, { accountId: 'capital', amount: 400000 }, { name: '顧問の税理士の科目', section: 'equity', amount: 100000 }]));
+  ok(await s.service.saveOpening(who('acc'), [{ accountId: bank.accountId, amount: 500000 }, { accountId: 'capital', amount: 400000 }, { name: '会社が足した科目', section: 'equity', amount: 100000 }]));
   const c = ok(await s.service.checks(who('acc')));
   assert.deepEqual(c.checks.filter((x) => x.level === 'stop'), []);
   assert.ok('error' in await s.service.close(who('acc'), '2026-12'), '順番に締める');
   assert.deepEqual(ok(await s.service.close(who('acc'), '2026-11')), { month: '2026-11', next: '2026-12' });
-  assert.ok(s.audits.includes('bookkeeping.close'));
+  assert.ok(s.audits.includes('accounting.close'));
   const sale = (await live(s)).find((e) => e.source === 'invoice')!;
   assert.ok('error' in await s.service.update(who('acc'), sale.id, { accountId: 'misc-income' }));
   assert.ok('error' in await s.service.addEntry(who('acc'), { date: '2026-11-30', direction: 'out', accountId: 'supplies', amount: 100 }));
@@ -205,7 +207,7 @@ test('残高が合わないと締められない。合えば締められ、締�
   // 開け直すには理由が要り、記録に残る
   assert.ok('error' in await s.service.reopen(who('acc'), '2026-11', ' '));
   ok(await s.service.reopen(who('acc'), '2026-11', '領収書が出てきた'));
-  assert.ok(s.audits.includes('bookkeeping.reopen'));
+  assert.ok(s.audits.includes('accounting.reopen'));
 });
 
 test('開いている月の請求書を直すと、仕訳もそのまま直る。付け始める前の請求書は売上にせず、入金だけをつなぐ', async () => {
@@ -293,7 +295,7 @@ test('経営の相談の文は、材料に無い数字を含む文を落とす',
   assert.equal(keepGrounded('あと 3 か月もちます。', allowed).dropped, 1);
 });
 
-test('経営の相談: 締めた月を読み、見られる人だけに返す。税の判断は税理士への質問に回す', async () => {
+test('経営の相談: 締めた月を読み、見られる人だけに返す。税理士に頼むことは勧めない', async () => {
   const s = setup();
   s.docs.push(invoice('a'));
   ok(await s.service.refresh(who('acc')));
@@ -301,6 +303,7 @@ test('経営の相談: 締めた月を読み、見られる人だけに返す。
   const a = ok(await s.service.consult(who('ceo'), '利益はどう？')).advice;
   assert.equal(a.closed, false);
   assert.ok(a.facts.length > 0);
+  assert.match(s.prompts.at(-1)!, /税理士や会計士に頼むこと・聞くことは勧めない/);
   assert.ok('error' in await s.service.consult(who('boss'), '利益はどう？'));
   ok(await s.service.addNote(who('ceo'), '6 月は展示会がある'));
   assert.equal((await s.service.notes(who('acc'))).length, 1);
@@ -324,7 +327,7 @@ test('会計ソフトの形: 弥生は 25 項目・マネーフォワードは 2
   assert.deepEqual(diffLines(e.lines, e.lines), []);
 });
 
-test('税理士に渡すまとめ: 仕訳・帳簿・書類・確かめてほしいことが入り、書類の名前に仕訳の番号が付く。始めの残高は仕訳の CSV に入れない', async () => {
+test('書き出しのまとめ: 決算書・仕訳・帳簿・書類・見直しておくことが入り、書類の名前に仕訳の番号が付く。始めの残高は仕訳の CSV に入れない', async () => {
   const s = setup();
   s.data.read = { kind: 'receipt', date: '2026-11-15', payee: 'ガンマ', total: 220000, tax10: 220000, account: 'supplies', tax: 'standard', what: '机', paidBy: 'cash' };
   ok(await s.service.saveOpening(who('acc'), [{ accountId: 'cash', amount: 300000 }, { accountId: 'capital', amount: 300000 }]));
@@ -333,7 +336,7 @@ test('税理士に渡すまとめ: 仕訳・帳簿・書類・確かめてほし
   const zip = await JSZip.loadAsync(r.bytes);
   const names = Object.keys(zip.files);
   assert.ok(names.some((n) => /^書類\/B0000\d_2026-11-15_ガンマ_220000円_/.test(n)), names.join());
-  const ask = await zip.file('確かめてほしいこと.txt')!.async('string');
+  const ask = await zip.file('見直しておくこと.txt')!.async('string');
   assert.match(ask, /100,000 円以上の買い物/);
   const journal = new TextDecoder('shift_jis').decode(await zip.file(names.find((n) => n.includes('弥生'))!)!.async('uint8array'));
   assert.equal(journal.trimEnd().split('\r\n').length, 1);
@@ -353,7 +356,7 @@ test('5 日を過ぎても前の月を締めていなければ、月に 1 回だ
   s.setClock('2026-12-05T01:00:00Z');
   assert.equal((await s.service.tick('t1')).notified, true);
   assert.equal((await s.service.tick('t1')).notified, false);
-  assert.deepEqual(s.notes.map((n) => [n.userId, n.body.includes('(/bookkeeping/close)')]), [['acc', true]]);
+  assert.deepEqual(s.notes.map((n) => [n.userId, n.body.includes('(/accounting/close)')]), [['acc', true]]);
   ok(await s.service.close(who('acc'), '2026-11'));
   s.data.answer = { changes: [], actions: [], questions: [], taxQuestions: [] };
   assert.equal((await s.service.tick('t1')).read, true);
@@ -363,16 +366,16 @@ test('5 日を過ぎても前の月を締めていなければ、月に 1 回だ
 
 test('秘書のツールは、締める・書き出すものを持たず、見られない人には数字を返さない', async () => {
   const s = setup();
-  const tools = BUILTIN_TOOLS.filter((t) => t.name.startsWith('bookkeeping.'));
-  assert.deepEqual(tools.map((t) => t.name).sort(), [...BOOKKEEPING_PACKAGE.manifest.permissions.tools!].sort());
+  const tools = BUILTIN_TOOLS.filter((t) => t.name.startsWith('accounting.'));
+  assert.deepEqual(tools.map((t) => t.name).sort(), [...ACCOUNTING_PACKAGE.manifest.permissions.tools!].sort());
   assert.ok(!tools.some((t) => /close|lock|export|reopen/.test(t.name)));
-  const call = async (name: string, userId: string, args: object) => await tools.find((t) => t.name === name)!.invoke(args as never, { tenantId: 't1', userId, bookkeeping: { service: s.service } } as unknown as ToolContext) as Record<string, unknown>;
-  assert.equal((await call('bookkeeping.add_cash', 'ceo', { date: '2026-11-02', direction: 'out', account: '消耗品費', amount: 550 }))['available'], false);
-  const r = await call('bookkeeping.add_cash', 'acc', { date: '2026-11-02', direction: 'out', account: '消耗品費', amount: 550 });
+  const call = async (name: string, userId: string, args: object) => await tools.find((t) => t.name === name)!.invoke(args as never, { tenantId: 't1', userId, accounting: { service: s.service } } as unknown as ToolContext) as Record<string, unknown>;
+  assert.equal((await call('accounting.add_cash', 'ceo', { date: '2026-11-02', direction: 'out', account: '消耗品費', amount: 550 }))['available'], false);
+  const r = await call('accounting.add_cash', 'acc', { date: '2026-11-02', direction: 'out', account: '消耗品費', amount: 550 });
   assert.equal(r['available'], true, JSON.stringify(r));
-  const n = await call('bookkeeping.numbers', 'ceo', { month: '2026-11', account: '消耗品' });
+  const n = await call('accounting.numbers', 'ceo', { month: '2026-11', account: '消耗品' });
   assert.equal((n['accounts'] as { amount: number }[])[0]!.amount, 550);
-  assert.equal((await call('bookkeeping.numbers', 'boss', {}))['available'], false);
+  assert.equal((await call('accounting.numbers', 'boss', {}))['available'], false);
 });
 
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
@@ -385,7 +388,7 @@ const dbReady = await (async () => {
 test('置き場（PostgreSQL）: 入れる・直す・締める・締めた月の引き金・合計・消し込み。ほかの会社からは見えない', { skip: dbReady ? false : '開発のデータベース（移行 249 まで）が動いていません' }, async () => {
   const owner = new pg.Pool({ connectionString: OWNER, max: 2 });
   const [a, b] = [`t-bk-${randomUUID().slice(0, 8)}`, `t-bk-${randomUUID().slice(0, 8)}`];
-  const store = new PostgresBookkeepingStore(APP);
+  const store = new PostgresAccountingStore(APP);
   try {
     for (const t of [a, b]) await owner.query('INSERT INTO tenants (id, name, subdomain) VALUES ($1, $1, $1)', [t]);
     await store.saveAccounts(a, DEFAULT_BK_ACCOUNTS);
@@ -440,9 +443,51 @@ test('給与をつなげるのは人事の担当だけ。人数が少ない会�
   const asked = ok(await s.service.setPayroll(who('hr'), { linked: true })) as { confirm: string };
   assert.match(asked.confirm, /合計だけ/);
   assert.match(asked.confirm, /従業員が 2 人/);
-  assert.equal(s.settings().bookkeeping.payroll.linked, false, '確かめる前は変わらない');
+  assert.equal(s.settings().accounting.payroll.linked, false, '確かめる前は変わらない');
   assert.deepEqual(await s.service.setPayroll(who('hr'), { linked: true, confirmed: true }), { linked: true });
-  assert.equal(s.settings().bookkeeping.payroll.by, 'hr');
+  assert.equal(s.settings().accounting.payroll.by, 'hr');
   assert.deepEqual(await s.service.setPayroll(who('hr'), { linked: false }), { linked: false });
   assert.equal((await setup({ hr: false }).service.roles(who('hr')))?.hr ?? false, false, '人事・給与を使わない会社では、人事の担当はいない');
+});
+
+const entryOf = (date: string, lines: BkEntry['lines'], over: Partial<BkEntry> = {}): BkEntry => ({ id: date, no: 1, date, party: '', memo: '', source: 'manual', sourceId: '', decided: 'user', reason: '', adjusting: false, voucherId: null, reviewedAt: null, lines, voidedAt: null, createdBy: 'a', createdAt: '', updatedAt: '', ...over });
+const pair = (d: string, c: string, n: number) => [...line('debit', d, n), ...line('credit', c, n)];
+
+test('決算書: 貸借対照表の左右・損益・お金の増減が、年度をまたいでも帳簿と合う', () => {
+  const entries = [
+    entryOf('2026-03-31', [...line('debit', 'cash', 1_000_000), ...line('debit', 'equipment', 300_000), ...line('credit', 'capital', 500_000), ...line('credit', 'retained', 800_000)], { source: 'opening' }),
+    entryOf('2026-05-10', pair('receivable', 'sales', 400_000)), entryOf('2026-06-30', pair('cash', 'receivable', 150_000)), entryOf('2026-07-01', pair('purchase', 'payable', 120_000)),
+    entryOf('2026-07-15', pair('equipment', 'cash', 200_000)), entryOf('2026-08-01', pair('cash', 'long-loan', 300_000)), entryOf('2027-03-31', pair('depreciation', 'equipment', 90_000), { adjusting: true }),
+    entryOf('2027-03-31', pair('corporate-tax', 'corporate-tax-payable', 50_000), { adjusting: true }), entryOf('2027-05-31', pair('corporate-tax-payable', 'cash', 50_000)), entryOf('2027-06-01', pair('retained', 'cash', 30_000)),
+  ];
+  const books = { accounts: DEFAULT_BK_ACCOUNTS, totals: totalsOf(entries), settings: { taxpayer: 'exempt' as const, taxMethod: null, fiscalStartMonth: 4 } };
+  const at = (l: { label: string; amount: number | null }[], name: string) => l.find((x) => x.label === name)?.amount;
+  const y = buildStatements(books, '2026-04', '2027-03', new Set(['cash']));
+  assert.deepEqual(y.problems, []);
+  assert.deepEqual([y.net, at(y.balance.assets, '資産 合計'), at(y.balance.liabilities, '負債と純資産 合計'), at(y.balance.liabilities, '繰越利益剰余金')], [140_000, 1_910_000, 1_910_000, 940_000]);
+  assert.deepEqual(['営業活動によるキャッシュフロー', '投資活動によるキャッシュフロー', '財務活動によるキャッシュフロー', '現金及び預金の増減', '終わりの残高'].map((n) => at(y.cashflow, n)), [150_000, -200_000, 300_000, 250_000, 1_250_000]);
+  const next = buildStatements(books, '2027-04', '2027-06', new Set(['cash']));
+  assert.deepEqual(next.problems, []);
+  assert.deepEqual([next.net, at(next.cashflow, '法人税等の支払'), at(next.cashflow, '配当など'), next.equity.at(-1)!.opening, next.equity.at(-1)!.closing], [0, -50_000, -30_000, 940_000, 910_000]);
+  for (const m of ['2026-05', '2026-07', '2026-08', '2027-03']) assert.deepEqual(buildStatements(books, m, m, new Set(['cash'])).problems, [], m);
+});
+
+test('伝票: 下書きは一覧の科目と読める額だけを使い、帳簿には入らない。決算の仕訳は年度の末日に入る。見るだけの人は入れられない', async () => {
+  const s = setup();
+  s.data.answer = { date: '2026-11-04', party: '郵便局', memo: '切手', lines: [{ side: 'debit', account: 'communication', amount: '1,680', tax: 'standard' }, { side: 'credit', account: 'cash', amount: 1680, tax: 'none' }, { side: 'credit', account: 'nothing', amount: 5 }], note: '' };
+  const { draft } = ok(await s.service.draftSlip(who('acc'), '切手を 1,680 円、現金で買った'));
+  assert.deepEqual([draft.date, draft.lines.map((l) => [l.side, l.accountId, l.amount, l.tax])], ['2026-11-04', [['debit', 'communication', 1680, 'standard'], ['credit', 'cash', 1680, 'none']]]);
+  assert.match(draft.note, /入れていません/);
+  assert.equal((await live(s)).length, 0);
+  assert.ok('error' in await s.service.draftSlip(who('ceo'), '切手'));
+  assert.match(parseSlip({ lines: [{ side: 'debit', account: 'cash', amount: 100 }] }, DEFAULT_BK_ACCOUNTS).note, /合っていません/);
+  ok(await s.service.addEntry(who('acc'), { date: '2026-11-04', party: '郵便局', memo: '切手', lines: draft.lines }));
+  const c = ok(await s.service.addEntry(who('acc'), { date: '2026-11-04', adjusting: true, lines: [{ side: 'debit', accountId: 'depreciation', amount: 1000 }, { side: 'credit', accountId: 'equipment', amount: 1000 }] })).entry;
+  assert.deepEqual([c.date, c.source, c.adjusting], ['2027-03-31', 'closing', true]);
+  assert.ok('error' in await s.service.addEntry(who('acc'), { date: '2026-11-04', lines: [{ side: 'debit', accountId: 'cash', amount: 10 }, { side: 'credit', accountId: 'sales', amount: 11 }] }));
+  const st = ok(await s.service.statements(who('ceo'), '2026-04', '2026-11')).statements;
+  assert.deepEqual([st.from, st.closed, st.locked, st.net, st.problems], ['2026-11', false, false, -1680, []]);
+  assert.ok('error' in await s.service.statements(who('boss'), '2026-11', '2026-11'));
+  const pdf = ok(await s.service.exportFile(who('acc'), { format: 'statements', from: '2026-11', to: '2026-11' }));
+  assert.equal(new TextDecoder().decode(pdf.bytes.slice(0, 5)), '%PDF-');
 });

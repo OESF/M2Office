@@ -33,7 +33,7 @@ const profile = (over: Partial<HrPayrollProfile> = {}): HrPayrollProfile => ({
 
 const base = () => ({
   payMonth: '2026-10', premiumMonth: '2026-09', slips: [slip()], previous: new Map<string, PaySlip>(), employees: new Map([['e1', employee()]]),
-  profiles: new Map([['e1', profile()]]), family: new Map(), terms: new Map<string, HrTerms[]>(), attendanceClosed: true, periodLabel: '2026 年 9 月分', unverified: false,
+  profiles: new Map([['e1', profile()]]), family: new Map(), terms: new Map<string, HrTerms[]>(), attendanceClosed: true, periodLabel: '2026 年 9 月分', periodEnd: '2026-09-30', unverified: false,
 });
 
 test('全銀: 名前を半角のカナに直し、小さいカナは大きく、使えない字を返す', () => {
@@ -74,7 +74,7 @@ test('全銀: 番号の桁が違う・名義に漢字がある振込は作らず
   assert.equal(new TextDecoder('shift_jis').decode(ok.bytes).split('\r\n')[1]!.slice(5, 20), ' '.repeat(15), '銀行名は空');
 });
 
-test('点検: 勤怠が締まっていない・監修前・マイナスは止め、振込先と同意の無い人は確かめる', () => {
+test('点検: 勤怠が締まっていない・照らし合わせ前・マイナスは止め、振込先と同意の無い人は確かめる', () => {
   const checks = reviewRun({
     ...base(), attendanceClosed: false, unverified: true, slips: [slip({ net: -100 })],
     profiles: new Map([['e1', profile({ bank: {}, payslipConsentAt: null })]]),
@@ -83,6 +83,13 @@ test('点検: 勤怠が締まっていない・監修前・マイナスは止め
   assert.deepEqual(codes('stop'), ['negative', 'not-closed', 'unverified']);
   assert.deepEqual(codes('check'), ['no-bank', 'no-consent']);
   assert.equal(reviewRun(base()).length, 0, '揃っていれば何も出さない');
+});
+
+test('点検: 公式の計算例と突き合わせていない働き方の人がいる回は止める', () => {
+  const t = (schedule: HrTerms['schedule']) => ({ ...base(), terms: new Map([['e1', [{ id: 't1', employeeId: 'e1', effectiveOn: '2020-04-01', schedule } as HrTerms]]]) });
+  assert.deepEqual(reviewRun(t('flex')).map((c) => [c.level, c.code, c.employeeId]), [['stop', 'unverified', 'e1']]);
+  assert.equal(reviewRun(t('annual'))[0]!.code, 'unverified');
+  assert.equal(reviewRun(t('shift')).length, 0, '1 か月単位は厚生労働省の計算例と突き合わせてある');
 });
 
 test('点検: 前の確定した回との差（1 割以上かつ 5,000 円以上）を、変わった行とともに示す', () => {

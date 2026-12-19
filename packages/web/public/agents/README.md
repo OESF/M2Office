@@ -86,7 +86,7 @@ agent01.png ～ agent80.png
 | 62 | 受付の予定（`reception:desk`） | 受付 |
 | 63 | 受付の招待（`reception:invite`） | 受付 |
 | 64 | 経費の受付（`expenses:desk`） | 経費の精算 |
-| 65 | 帳簿と経営の相談（`bookkeeping:desk`） | 帳簿づけ |
+| 65 | 帳簿と経営の相談（`accounting:desk`） | 会計 |
 
 **未使用: 66〜80**
 

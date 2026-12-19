@@ -1,5 +1,5 @@
 /**
- * @file 帳簿づけの処理（仕様書 第58章）。記録と明細の取り込み・仕訳の直し・証憑・点検・月の締め・経営の相談・書き出し。
+ * @file 会計の処理（仕様書 第58章）。記録と明細の取り込み・仕訳の直し・証憑・点検・月の締め・経営の相談・書き出し。
  *
  * 守ること:
  * - **締めるのは経理の担当だけ**で、人が画面で押す（お金の確定。第58.8節）。秘書と業務のツールは持たない
@@ -11,9 +11,9 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  BK_LIMITS, BK_NO_TAX, BOOKKEEPING_EXTENSION_ID, DEFAULT_BK_ACCOUNTS, EXPENSE_LIMITS, bkEntryNumber, bkFiscalYear, bkIsDebit, bkMonthEnd, bkShiftMonth, canUseAgent, effectiveTaxTable,
-  type BkAccount, type BkAdvice, type BkBankAccount, type BkBankRow, type BkCheck, type BkEntry, type BkExportFormat, type BkLine, type BkMonthResult, type BkNote, type BkPeriod, type BkRule, type BkSection,
-  BK_SECTION_LABELS, type BkSource, type BkTaxDefault, type BkTrial, type BkVoucher, type BkWhatIf, type BkWhatIfResult, type BookkeepingSettings, type TaxRateEntry, type User,
+  BK_LIMITS, BK_NO_TAX, ACCOUNTING_EXTENSION_ID, DEFAULT_BK_ACCOUNTS, EXPENSE_LIMITS, bkEntryNumber, bkFiscalYear, bkIsDebit, bkMonthEnd, bkShiftMonth, canUseAgent, effectiveTaxTable,
+  type BkAccount, type BkAdvice, type BkBankAccount, type BkBankRow, type BkCheck, type BkEntry, type BkExportFormat, type BkLine, type BkMonthResult, type BkNote, type BkPeriod, type BkRule, type BkSection, type BkSlipDraft, type BkStatements,
+  BK_SECTION_LABELS, type BkSource, type BkTaxDefault, type BkTrial, type BkVoucher, type BkWhatIf, type BkWhatIfResult, type AccountingSettings, type TaxRateEntry, type User,
 } from '@m2office/shared';
 import { stripPhotoInfo } from '../expenses/receipt.js';
 import type { ExpenseStore } from '../expenses/store.js';
@@ -27,19 +27,20 @@ import { aiAvailable } from '../llm/unconfigured.js';
 import { silentLogger, type Logger } from '../log/logger.js';
 import type { Repository } from '../repository/types.js';
 import { SALES_LIST_MAX, type SalesDocStore, type StoredDoc } from '../sales-docs/store.js';
-import { askAccounts, askLayout, ASK_ROWS, readOpening, readVoucher, type AccountGuess, type VoucherReading } from './ai.js';
+import { askAccounts, askLayout, ASK_ROWS, draftSlip, readOpening, readVoucher, type AccountGuess, type VoucherReading } from './ai.js';
 import { askAdvice, askWhatIf, buildFacts, parseWhatIf, salesMaterial, shapeOf, whatIfAnswer, whatIfText } from './advice.js';
 import { accountOf, monthRange, monthResults, monthsBetween, trialBalance, whatIf, type Books } from './calc.js';
+import { buildStatements } from './statements.js';
 import { checkMonth, recurringOut } from './checks.js';
 import { buildExport, type ExportInput } from './export.js';
 import { ledgerRows } from './ledger.js';
 import { accountLines, expenseDraft, invoiceDrafts, line, matchBank, matchedLines, payrollDraft, payrollTotals, personRef, taxFor, taxedLine, type BankMatch, type Draft, type OpenItem } from './posting.js';
 import { detectLayout, layoutWorks, partyKey, readStatement, sameParty } from './statement.js';
-import { BookkeepingRefused, type BookkeepingStore, type EntryQuery } from './store.js';
+import { AccountingRefused, type AccountingStore, type EntryQuery } from './store.js';
 
 /** 処理の部品。 */
-export interface BookkeepingServiceDeps {
-  store: BookkeepingStore;
+export interface AccountingServiceDeps {
+  store: AccountingStore;
   repo: Repository;
   files: FileStore;
   expenses: Pick<ExpenseStore, 'listItems'>;
@@ -62,7 +63,7 @@ export interface BkRoles { officer: boolean; viewer: boolean; admin: boolean; hr
 /** 帳簿の様子（1 回の処理の間に使う）。 */
 interface Ctx {
   tenantId: string;
-  settings: BookkeepingSettings;
+  settings: AccountingSettings;
   fiscalStartMonth: number;
   companyName: string;
   accounts: BkAccount[];
@@ -78,7 +79,7 @@ interface Ctx {
 
 const JST = 9 * 3_600_000;
 const DAY = 86_400_000;
-const UNAVAILABLE = '帳簿づけは使えません（会社で切っているか、利用範囲の外です）';
+const UNAVAILABLE = '会計は使えません（会社で切っているか、利用範囲の外です）';
 const OFFICER_ONLY = '経理の担当だけができます';
 const VIEW_ONLY = '帳簿を見られるのは、経理の担当と、担当が許した人だけです';
 const NO_START = '先に「設定」で、帳簿を付け始める月を決めてください';
@@ -97,7 +98,7 @@ const monthText = (m: string) => `${m.slice(0, 4)} 年 ${Number(m.slice(5))} 月
 const TAXES: BkTaxDefault[] = ['none', 'standard', 'food', 'news', 'exempt'];
 const VOUCHER_MIME: Record<BkVoucher['kind'], string> = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp', pdf: 'application/pdf' };
 /** 証憑のファイルの置き場の鍵。 */
-export const bookkeepingVoucherKey = (id: string) => `bookkeeping-voucher-${id}`;
+export const accountingVoucherKey = (id: string) => `accounting-voucher-${id}`;
 
 /** 消し込みの印ごとの、差し引きの額。 */
 function refNets(lines: BkLine[]): Map<string, number> {
@@ -124,17 +125,17 @@ export function diffLines(want: BkLine[], have: BkLine[]): BkLine[] {
 }
 
 /**
- * 帳簿づけの処理。
+ * 会計の処理。
  *
  * @remarks テナント境界: すべての読み書きは会社の ID で絞る（不変則 I-2）。明細・証憑の文はデータとして扱う（不変則 I-6）
  */
-export class BookkeepingService {
+export class AccountingService {
   private readonly log: Logger;
   private readonly now: () => Date;
   /** 同じ会社の取り込みを、1 つずつにする。 */
   private readonly running = new Map<string, Promise<{ added: number; message: string }>>();
 
-  constructor(readonly deps: BookkeepingServiceDeps) {
+  constructor(readonly deps: AccountingServiceDeps) {
     this.log = deps.logger ?? silentLogger;
     this.now = deps.now ?? (() => new Date());
   }
@@ -143,17 +144,17 @@ export class BookkeepingService {
 
   // ---- 使えるか・だれが見られるか（第58.13節） -------------------------------------------------------
 
-  /** その人が帳簿づけの利用範囲の中か（会社で入れていて）。使えれば会社の設定。 */
-  async access(tenantId: string, userId: string): Promise<BookkeepingSettings | null> {
+  /** その人が会計の利用範囲の中か（会社で入れていて）。使えれば会社の設定。 */
+  async access(tenantId: string, userId: string): Promise<AccountingSettings | null> {
     const settings = await this.deps.repo.getTenantSettings(tenantId);
-    if (!settings.bookkeeping.enabled) return null;
+    if (!settings.accounting.enabled) return null;
     const groups = await this.deps.repo.listUserGroupIds(tenantId, userId);
-    return canUseAgent(settings.access, BOOKKEEPING_EXTENSION_ID, userId, groups) ? settings.bookkeeping : null;
+    return canUseAgent(settings.access, ACCOUNTING_EXTENSION_ID, userId, groups) ? settings.accounting : null;
   }
 
   /** 経理の担当（決めていなければ会社の管理者）。止めた人は除く。 */
   async officers(tenantId: string): Promise<User[]> {
-    const s = (await this.deps.repo.getTenantSettings(tenantId)).bookkeeping;
+    const s = (await this.deps.repo.getTenantSettings(tenantId)).accounting;
     const users = (await this.deps.repo.listUsers(tenantId)).filter((u) => u.status === 'active');
     const chosen = users.filter((u) => s.officerUserIds.includes(u.id));
     return chosen.length > 0 ? chosen : users.filter((u) => u.roles.includes('admin'));
@@ -178,7 +179,7 @@ export class BookkeepingService {
   private async load(tenantId: string): Promise<Ctx | null> {
     const { store, repo } = this.deps;
     const t = await repo.getTenantSettings(tenantId);
-    const s = t.bookkeeping;
+    const s = t.accounting;
     if (!s.enabled || !s.startMonth) return null;
     const [accounts, periods, banks, table] = await Promise.all([this.accountsOf(tenantId), store.listPeriods(tenantId), store.listBankAccounts(tenantId), (this.deps.taxTable?.() ?? Promise.resolve(null)).catch(() => null)]);
     let open = s.startMonth;
@@ -211,7 +212,7 @@ export class BookkeepingService {
   }
 
   private async audit(who: BkUser, action: string, targetId: string, detail: Record<string, unknown> = {}): Promise<void> {
-    await this.deps.repo.appendAudit({ id: randomUUID(), tenantId: who.tenantId, actorType: 'user', actorId: who.userId, action: `bookkeeping.${action}`, targetType: 'bookkeeping', targetId, detail, occurredAt: this.now().toISOString() });
+    await this.deps.repo.appendAudit({ id: randomUUID(), tenantId: who.tenantId, actorType: 'user', actorId: who.userId, action: `accounting.${action}`, targetType: 'accounting', targetId, detail, occurredAt: this.now().toISOString() });
   }
 
   private async notify(tenantId: string, userIds: string[], title: string, body: string): Promise<void> {
@@ -220,15 +221,15 @@ export class BookkeepingService {
       const user = await repo.findUserById(tenantId, userId);
       if (!user || user.status !== 'active') continue;
       const prefs = await repo.getUserSettings(tenantId, userId).catch(() => null);
-      if (prefs?.notifications.kinds.bookkeeping === false) continue;
-      await repo.createNotification({ id: randomUUID(), tenantId, userId, kind: 'bookkeeping', title: title.slice(0, 120), body: body.slice(0, 400), runId: null, readAt: null, createdAt: this.now().toISOString() });
+      if (prefs?.notifications.kinds.accounting === false) continue;
+      await repo.createNotification({ id: randomUUID(), tenantId, userId, kind: 'accounting', title: title.slice(0, 120), body: body.slice(0, 400), runId: null, readAt: null, createdAt: this.now().toISOString() });
     }
   }
 
   /** データベースの断り（締めた月など）を、画面に返す言葉にする。 */
   private async guarded<T extends object>(fn: () => Promise<T | Fail>): Promise<T | Fail> {
     try { return await fn(); } catch (err) {
-      if (err instanceof BookkeepingRefused) return { error: err.message };
+      if (err instanceof AccountingRefused) return { error: err.message };
       throw err;
     }
   }
@@ -565,21 +566,21 @@ export class BookkeepingService {
   }
 
   /**
-   * 手で仕訳を入れる（現金の出し入れ・税理士の決算の仕訳など）。
+   * 手で仕訳を入れる（伝票・現金の出し入れ・決算の仕訳）。
    *
    * @param input `direction`・`amount`・`accountId`・`tax` だけなら現金の出し入れ。`lines` があれば、その行のとおり。
-   * `adviser` は税理士の決算の仕訳（日付は年度の終わり。締めた月にも、年度を閉じるまで入れられる）
+   * `adjusting` は決算の仕訳（日付は年度の終わり。締めた月にも、年度を閉じるまで入れられる）
    */
   async addEntry(who: BkUser, input: Record<string, unknown>): Promise<Fail | { entry: BkEntry }> {
     if (!(await this.isOfficer(who))) return { error: OFFICER_ONLY };
     const c = await this.load(who.tenantId);
     if (!c) return { error: NO_START };
-    const adviser = input['adviser'] === true;
+    const adjusting = input['adjusting'] === true;
     let date = str(input['date'], 10);
     if (!isDay(date)) return { error: '日付を正しく入れてください' };
-    if (adviser) date = bkMonthEnd(bkFiscalYear(date.slice(0, 7), c.fiscalStartMonth).to);
+    if (adjusting) date = bkMonthEnd(bkFiscalYear(date.slice(0, 7), c.fiscalStartMonth).to);
     if (date < c.startDay) return { error: `帳簿を付け始めた ${monthText(c.start)}より前の日付は入れられません` };
-    if (!adviser && date > this.today()) return { error: '先の日付は入れられません' };
+    if (!adjusting && date > this.today()) return { error: '先の日付は入れられません' };
     let lines: BkLine[] | Fail;
     if (input['lines'] !== undefined) lines = this.parseLines(c, input['lines'], date);
     else {
@@ -591,12 +592,30 @@ export class BookkeepingService {
     if ('error' in lines) return lines;
     return this.guarded(async () => {
       const entry = await this.deps.store.addEntry(who.tenantId, {
-        date, party: str(input['party'], BK_LIMITS.partyChars), memo: str(input['memo'], BK_LIMITS.memoChars), source: adviser ? 'tax-adviser' : 'manual', sourceId: '', decided: 'user', reason: '', adjusting: adviser, lines,
+        date, party: str(input['party'], BK_LIMITS.partyChars), memo: str(input['memo'], BK_LIMITS.memoChars), source: adjusting ? 'closing' : 'manual', sourceId: '', decided: 'user', reason: '', adjusting, lines,
       }, who.userId);
       if (!entry) return { error: '入れられませんでした。もう一度試してください' };
       await this.event(who, 'create', entry.id, { lines });
       return { entry };
     });
+  }
+
+  /** 言葉から伝票の下書きを作る（経理の担当だけ）。帳簿には入れない。 */
+  async draftSlip(who: BkUser, input: unknown): Promise<Fail | { draft: BkSlipDraft }> {
+    if (!(await this.isOfficer(who))) return { error: OFFICER_ONLY };
+    const words = str(input, 1000);
+    if (!words) return { error: '入れたい取引を、言葉で書いてください' };
+    const c = await this.load(who.tenantId);
+    if (!c) return { error: NO_START };
+    try {
+      const llm = await this.deps.llmFor(who.tenantId);
+      if (!aiAvailable(llm)) return { error: 'AI につながっていないため、下書きを作れません' };
+      const draft = await draftSlip(llm, words, c.accounts, this.today());
+      return draft.lines.length > 0 ? { draft } : { error: draft.note || '伝票にできませんでした。額と用件を書いてください' };
+    } catch (err) {
+      this.log.warn('伝票の下書きを作れませんでした', { tenantId: who.tenantId, err });
+      return { error: '下書きを作れませんでした。もう一度試してください' };
+    }
   }
 
   /**
@@ -682,7 +701,7 @@ export class BookkeepingService {
     if (!(await this.isOfficer(who))) return { error: OFFICER_ONLY };
     const cur = await this.deps.store.getEntry(who.tenantId, id);
     if (!cur || cur.voidedAt) return { error: NOT_FOUND };
-    if (!['manual', 'voucher', 'tax-adviser'].includes(cur.source)) return { error: 'もとの記録のある仕訳は、ここでは取り消せません。科目を直すか、もとの記録を取り消してください' };
+    if (!['manual', 'voucher', 'closing'].includes(cur.source)) return { error: 'もとの記録のある仕訳は、ここでは取り消せません。科目を直すか、もとの記録を取り消してください' };
     return this.guarded(async () => {
       await this.deps.store.voidEntry(who.tenantId, id, this.now().toISOString());
       await this.event(who, 'void', id, { reason: str(reason, 200) });
@@ -812,7 +831,7 @@ export class BookkeepingService {
     const voucher: BkVoucher = {
       id: randomUUID(), kind: file.kind, bytes: bytes.length, sha256, name: str(file.name, 200), date: read.date, party: read.party, amount: read.amount, taxLines: read.taxLines, invoiceNumber: read.invoiceNumber, note, uploadedBy: who.userId, uploadedAt: this.now().toISOString(),
     };
-    await this.deps.files.put(who.tenantId, bookkeepingVoucherKey(voucher.id), bytes);
+    await this.deps.files.put(who.tenantId, accountingVoucherKey(voucher.id), bytes);
     await store.addVoucher(who.tenantId, voucher);
     if (note) return { voucher, entry: null, message: `${note}。書類は残したので、日付と額を入れてください` };
     return this.guarded(async () => {
@@ -912,7 +931,7 @@ export class BookkeepingService {
   /** 証憑の中身（経理の担当だけ）。 */
   async voucherFile(who: BkUser, id: string): Promise<{ bytes: Uint8Array; kind: BkVoucher['kind'] } | null> {
     const v = (await this.isOfficer(who)) ? await this.deps.store.getVoucher(who.tenantId, id) : null;
-    const bytes = v && await this.deps.files.get(who.tenantId, bookkeepingVoucherKey(id));
+    const bytes = v && await this.deps.files.get(who.tenantId, accountingVoucherKey(id));
     return v && bytes ? { bytes, kind: v.kind } : null;
   }
 
@@ -1026,12 +1045,12 @@ export class BookkeepingService {
   }
 
   /** 会社の設定を変える。経理の担当の人は管理者か担当、見るだけの人とほかは担当だけが変えられる。 */
-  async updateSettings(who: BkUser, input: Record<string, unknown>): Promise<Fail | { settings: BookkeepingSettings }> {
+  async updateSettings(who: BkUser, input: Record<string, unknown>): Promise<Fail | { settings: AccountingSettings }> {
     const roles = await this.roles(who);
     if (!roles) return { error: UNAVAILABLE };
     const { repo, store } = this.deps;
-    const cur = (await repo.getTenantSettings(who.tenantId)).bookkeeping;
-    const next: BookkeepingSettings = { ...cur };
+    const cur = (await repo.getTenantSettings(who.tenantId)).accounting;
+    const next: AccountingSettings = { ...cur };
     const keys = ['startMonth', 'taxpayer', 'taxRule', 'taxMethod', 'viewerUserIds'].filter((k) => input[k] !== undefined);
     if (keys.length > 0 && !roles.officer) return { error: OFFICER_ONLY };
     const active = new Set((await repo.listUsers(who.tenantId)).filter((u) => u.status === 'active').map((u) => u.id));
@@ -1042,7 +1061,7 @@ export class BookkeepingService {
       next.officerUserIds = ids(input['officerUserIds']);
       // 管理者が自分を担当に足すこともできるので、いまの担当に必ず知らせる
       const me = await repo.findUserById(who.tenantId, who.userId);
-      if (JSON.stringify(next.officerUserIds) !== JSON.stringify(cur.officerUserIds)) await this.notify(who.tenantId, before.map((u) => u.id).filter((id) => id !== who.userId), '帳簿づけの経理の担当が変わりました', `${me?.displayName ?? ''}さんが変えました。[帳簿を開く](/bookkeeping)`);
+      if (JSON.stringify(next.officerUserIds) !== JSON.stringify(cur.officerUserIds)) await this.notify(who.tenantId, before.map((u) => u.id).filter((id) => id !== who.userId), '会計の経理の担当が変わりました', `${me?.displayName ?? ''}さんが変えました。[帳簿を開く](/accounting)`);
     }
     if (input['viewerUserIds'] !== undefined) next.viewerUserIds = ids(input['viewerUserIds']);
     const periods = await store.listPeriods(who.tenantId);
@@ -1061,9 +1080,9 @@ export class BookkeepingService {
     if (fy && cur.taxpayer !== null && (next.taxpayer !== cur.taxpayer || (next.taxMethod !== cur.taxMethod && cur.taxMethod !== null)) && fy.status !== 'locked') {
       return { error: '締めた月のある年度の途中では、課税か免税かと、税込か税抜かを変えられません（前の月の損益が変わるため）。年度を閉じてから変えてください' };
     }
-    await repo.saveTenantSettings(who.tenantId, 'bookkeeping', next, who.userId);
+    await repo.saveTenantSettings(who.tenantId, 'accounting', next, who.userId);
     await this.event(who, 'settings', '', { keys: Object.keys(input).filter((k) => k in next) });
-    await this.audit(who, 'settings', 'bookkeeping', { keys: Object.keys(input).filter((k) => k in next) });
+    await this.audit(who, 'settings', 'accounting', { keys: Object.keys(input).filter((k) => k in next) });
     if (next.startMonth && next.startMonth !== cur.startMonth) await this.moveStart(who, next.startMonth);
     return { settings: next };
   }
@@ -1085,7 +1104,7 @@ export class BookkeepingService {
   async setPayroll(who: BkUser, input: { linked?: unknown; confirmed?: unknown }): Promise<Fail | { linked: boolean } | { confirm: string }> {
     if (!(await this.roles(who))?.hr) return { error: '給与をつなげるのは、人事の担当だけです' };
     const { repo } = this.deps;
-    const cur = (await repo.getTenantSettings(who.tenantId)).bookkeeping;
+    const cur = (await repo.getTenantSettings(who.tenantId)).accounting;
     const linked = input.linked === true;
     if (linked && input.confirmed !== true) {
       const people = (await this.deps.employees.listEmployees(who.tenantId)).filter((e) => e.status === 'active').length;
@@ -1093,9 +1112,9 @@ export class BookkeepingService {
       return { confirm: `帳簿に渡すのは、給与・賞与・預かった税金と保険料の会社の合計だけです。名前と 1 人ずつの額は渡しません。見られるのは経理の担当（${readers}）と、担当が許した人です。`
         + `${people <= 2 ? `**従業員が ${people} 人なので、合計から個人の額が分かります。**本人に伝えてから、つないでください。` : ''}` };
     }
-    await repo.saveTenantSettings(who.tenantId, 'bookkeeping', { ...cur, payroll: linked ? { linked: true, by: who.userId, at: this.now().toISOString() } : { linked: false, by: null, at: null } }, who.userId);
+    await repo.saveTenantSettings(who.tenantId, 'accounting', { ...cur, payroll: linked ? { linked: true, by: who.userId, at: this.now().toISOString() } : { linked: false, by: null, at: null } }, who.userId);
     await this.event(who, 'settings', '', { payroll: linked });
-    await this.audit(who, linked ? 'payroll_on' : 'payroll_off', 'bookkeeping');
+    await this.audit(who, linked ? 'payroll_on' : 'payroll_off', 'accounting');
     if (linked) void this.sync(who.tenantId).catch((err: unknown) => this.log.warn('給与を帳簿に入れられませんでした', { tenantId: who.tenantId, err }));
     return { linked };
   }
@@ -1167,7 +1186,7 @@ export class BookkeepingService {
     return { month };
   }
 
-  /** 年度を閉じる。すべての月を締め、税理士の決算の仕訳を入れて、決算書と合うことを人が確かめてから呼ぶ。 */
+  /** 年度を閉じる。すべての月を締め、決算の仕訳を入れて、決算書を人が確かめてから呼ぶ。 */
   async lockYear(who: BkUser, month: string, matched: boolean): Promise<Fail | { from: string; to: string }> {
     if (!(await this.isOfficer(who))) return { error: OFFICER_ONLY };
     const c = await this.load(who.tenantId);
@@ -1176,7 +1195,7 @@ export class BookkeepingService {
     const fy = bkFiscalYear(month, c.fiscalStartMonth);
     const months = monthsBetween(fy.from < c.start ? c.start : fy.from, fy.to);
     if (fy.to >= c.open) return { error: `${monthText(fy.to)}まで締めてから、年度を閉じてください` };
-    if (!matched) return { error: '決算書の数字と合うことを確かめてください' };
+    if (!matched) return { error: '決算書の数字を確かめてください' };
     await this.deps.store.lockMonths(who.tenantId, months, who.userId, this.now().toISOString());
     await this.event(who, 'lock', '', { from: fy.from, to: fy.to });
     await this.audit(who, 'lock', fy.to);
@@ -1207,6 +1226,22 @@ export class BookkeepingService {
     return { trial: trialBalance(await this.books(c, to), from < c.start ? c.start : from, to, withAdjusting), closed: to < c.open };
   }
 
+  /** 決算書（見られる人だけ）。1 つの年度の中の期間で作る。 */
+  async statements(who: BkUser, from: string, to: string): Promise<Fail | { statements: BkStatements }> {
+    if (!(await this.canView(who))) return { error: VIEW_ONLY };
+    const c = await this.load(who.tenantId);
+    if (!c) return { error: NO_START };
+    if (!isMonth(from) || !isMonth(to) || from > to) return { error: '期間を正しく選んでください' };
+    return { statements: await this.statementsOf(c, from, to) };
+  }
+
+  private async statementsOf(c: Ctx, from: string, to: string): Promise<BkStatements> {
+    const year = bkFiscalYear(to, c.fiscalStartMonth).from;
+    const first = [from, year, c.start].sort().at(-1)!;
+    const s = buildStatements(await this.books(c, to), first > to ? to : first, to, this.cashAccounts(c));
+    return { ...s, company: c.companyName, closed: to < c.open, locked: c.periods.some((p) => p.month === to && p.status === 'locked') };
+  }
+
   /** 1 つの科目の元帳（経理の担当だけ）。税抜で記帳する会社では、消費税を分けた額で出す。 */
   async ledger(who: BkUser, accountId: string, from: string, to: string): Promise<Fail | { account: BkAccount; opening: number; rows: { id: string; no: number; date: string; party: string; memo: string; other: string; debit: number; credit: number; balance: number }[] }> {
     if (!(await this.isOfficer(who))) return { error: OFFICER_ONLY };
@@ -1219,7 +1254,7 @@ export class BookkeepingService {
 
   /** 画面の初めに出す様子。 */
   async overview(who: BkUser): Promise<Fail | {
-    roles: BkRoles; settings: BookkeepingSettings; fiscalStartMonth: number; ready: boolean; hasOpening: boolean; open: string | null; periods: BkPeriod[]; accounts: BkAccount[];
+    roles: BkRoles; settings: AccountingSettings; fiscalStartMonth: number; ready: boolean; hasOpening: boolean; open: string | null; periods: BkPeriod[]; accounts: BkAccount[];
     banks: (BkBankAccount & { from: string | null; to: string | null; balance: number | null })[]; toReview: number; loose: number; syncedAt: string | null; syncError: string; officers: { id: string; name: string }[]; users: { id: string; name: string }[]; aiReady: boolean;
   }> {
     const roles = await this.roles(who);
@@ -1234,7 +1269,7 @@ export class BookkeepingService {
       o ? store.countEntries(who.tenantId, { toReview: { large: BK_LIMITS.large } }) : 0, o ? store.looseVouchers(who.tenantId).then((l) => l.length) : 0, this.deps.llmFor(who.tenantId).catch(() => null),
     ]);
     return {
-      roles, settings: tenant.bookkeeping, fiscalStartMonth: tenant.company.fiscalYearStartMonth, ready: !!c, hasOpening: opening > 0, open: c?.open ?? null, periods: c?.periods ?? [], accounts, toReview, loose,
+      roles, settings: tenant.accounting, fiscalStartMonth: tenant.company.fiscalYearStartMonth, ready: !!c, hasOpening: opening > 0, open: c?.open ?? null, periods: c?.periods ?? [], accounts, toReview, loose,
       banks: await Promise.all(banks.map(async (b) => { const rows = await store.listBankRows(who.tenantId, { bankAccountId: b.id }); return { ...b, from: rows[0]?.date ?? null, to: rows.at(-1)?.date ?? null, balance: rows.at(-1)?.balance ?? null }; })),
       syncedAt: state.syncedAt, syncError: o ? state.syncError : '', officers: (await this.officers(who.tenantId)).map((u) => ({ id: u.id, name: u.displayName })), users, aiReady: !!llm && aiAvailable(llm),
     };
@@ -1340,7 +1375,7 @@ export class BookkeepingService {
 
   // ---- 書き出し（第58.9節） ------------------------------------------------------------------------
 
-  /** 税理士に渡すファイルを作る（経理の担当だけ）。送るのは人が行う。 */
+  /** 帳簿を書き出す（経理の担当だけ）。M2Office はどこにも送らない。 */
   async exportFile(who: BkUser, input: { format?: unknown; from?: unknown; to?: unknown }): Promise<Fail | { name: string; mime: string; bytes: Uint8Array; notes: string[] }> {
     if (!(await this.isOfficer(who))) return { error: OFFICER_ONLY };
     const { store, files, repo } = this.deps;
@@ -1362,8 +1397,8 @@ export class BookkeepingService {
     const users = new Map((await repo.listUsers(who.tenantId)).map((u) => [u.id, u.displayName]));
     const job: ExportInput = {
       format, from: first, to, closed: to < c.open, company: c.companyName, books: await this.books(c, to), entries, banks: c.banks, bankRows: zip ? await store.listBankRows(who.tenantId, { from: `${first}-01`, to: bkMonthEnd(to) }) : [],
-      results: monthResults(await this.books(c, to), monthsBetween(first, to), new Set(c.periods.map((p) => p.month)), this.cashAccounts(c)), vouchers,
-      fileOf: (v) => files.get(who.tenantId, bookkeepingVoucherKey(v.id)), questions, taxQuestions: (await store.getAdvice(who.tenantId, to))?.taxQuestions ?? [],
+      results: monthResults(await this.books(c, to), monthsBetween(first, to), new Set(c.periods.map((p) => p.month)), this.cashAccounts(c)), statements: await this.statementsOf(c, first, to), vouchers,
+      fileOf: (v) => files.get(who.tenantId, accountingVoucherKey(v.id)), questions, taxQuestions: (await store.getAdvice(who.tenantId, to))?.taxQuestions ?? [],
       events: archive ? (await store.listEvents(who.tenantId)).map((e) => ({ ...e, by: e.actorId === 'system' ? 'M2Office' : users.get(e.actorId) ?? e.actorId })) : [], periods: c.periods, rules: archive ? await store.listRules(who.tenantId) : [], now: this.now(),
     };
     const out = await buildExport(job);
@@ -1374,14 +1409,14 @@ export class BookkeepingService {
     return out;
   }
 
-  /** 帳簿づけを切る前・やめる前に知らせること。持ち出していない仕訳が無ければ空。 */
+  /** 会計を切る前・やめる前に知らせること。持ち出していない仕訳が無ければ空。 */
   async leaveWarning(tenantId: string): Promise<string> {
     const { store } = this.deps;
     const last = (await store.listEntries(tenantId, { limit: 1 }))[0];
     if (!last) return '';
     const at = (await store.getState(tenantId)).archivedAt;
     const changed = at ? (await store.listEntries(tenantId, {})).some((e) => e.updatedAt > at) : true;
-    return changed ? '帳簿と書類を、まだ持ち出していません（最後に持ち出してから変わっています）。会社の帳簿と書類は、法律で 7 年から 10 年残すことになっています。「税理士に渡す」の「帳簿の持ち出し」で、先に保管してください' : '';
+    return changed ? '帳簿と書類を、まだ持ち出していません（最後に持ち出してから変わっています）。会社の帳簿と書類は、法律で 7 年から 10 年残すことになっています。「書き出し」の「帳簿の持ち出し」で、先に保管してください' : '';
   }
 
   // ---- 定期の処理（ワーカー） ----------------------------------------------------------------------
@@ -1395,7 +1430,7 @@ export class BookkeepingService {
     const last = bkShiftMonth(this.today().slice(0, 7), -1);
     let notified = false;
     if (jst.getUTCHours() >= 9 && jst.getUTCDate() >= 5 && c.open <= last && (await this.deps.store.claimReminder(tenantId, last))) {
-      await this.notify(tenantId, (await this.officers(tenantId)).map((u) => u.id), `${monthText(c.open)}の帳簿を、まだ締めていません`, '明細を入れて、点検を見てください。[帳簿を開く](/bookkeeping/close)');
+      await this.notify(tenantId, (await this.officers(tenantId)).map((u) => u.id), `${monthText(c.open)}の帳簿を、まだ締めていません`, '明細を入れて、点検を見てください。[帳簿を開く](/accounting/close)');
       notified = true;
     }
     const month = c.periods.at(-1)?.month;
@@ -1405,7 +1440,7 @@ export class BookkeepingService {
         await this.deps.store.saveAdvice(tenantId, await this.advise(c, ''));
         read = true;
         const { viewerUserIds } = c.settings;
-        await this.notify(tenantId, [...(await this.officers(tenantId)).map((u) => u.id), ...viewerUserIds], `${monthText(month)}の数字を読みました`, '変わったことと、打ち手の案をまとめました。[経営の相談を開く](/bookkeeping/advice)');
+        await this.notify(tenantId, [...(await this.officers(tenantId)).map((u) => u.id), ...viewerUserIds], `${monthText(month)}の数字を読みました`, '変わったことと、打ち手の案をまとめました。[経営の相談を開く](/accounting/advice)');
       } catch (err) { this.log.warn('締めた月の数字を読めませんでした', { tenantId, err }); }
     }
     return { added, notified, read };

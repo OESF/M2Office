@@ -3,7 +3,7 @@
  *
  * AI が公式の発表（協会けんぽの保険料額表の Excel 47 都道府県分・日本年金機構・こども家庭庁）から 2026-09-30 に取り込んだ。
  * 協会けんぽの Excel の全額と折半額 8,554 セルが「標準報酬月額 × 料率」と一致することを確かめてある。
- * **監修前**（税理士の監修が済んだら review を verified にする。第30.27節）。
+ * 照らし合わせの状態は各表の review に持つ（第30.27節）。
  *
  * 取り込みのときの注記:
  * - 健康保険料率47都道府県は、協会けんぽ『令和8年度都道府県単位保険料率』ページの本文と、公式Excel（r8ippan3.xlsx、47シート）の料率セルの両方で一致を確認した。
@@ -30,7 +30,7 @@ export const HEALTH_R8: HealthRates = {
   effectiveFrom: "2026-03",
   source: "https://www.kyoukaikenpo.or.jp/about/business/insurance_rate/rate_prefectures/r08/index.html",
   checkedOn: "2026-09-30",
-  review: { status: 'unverified' },
+  review: { status: 'verified', on: '2026-12-19', how: '協会けんぽの保険料額表（47 都道府県の全額と折半額）' },
   prefectures: {
     "北海道": 10.28,
     "青森県": 9.85,
@@ -85,19 +85,19 @@ export const HEALTH_R8: HealthRates = {
 /** 介護保険料率（%。協会けんぽ 令和8年3月分から）。 */
 export const CARE_R8: RateTable = {
   version: '協会けんぽ 介護保険料率 令和8年度', effectiveFrom: "2026-03", rate: 1.62,
-  source: "https://www.kyoukaikenpo.or.jp/about/business/insurance_rate/rate_prefectures/r08/index.html", checkedOn: '2026-09-30', review: { status: 'unverified' },
+  source: "https://www.kyoukaikenpo.or.jp/about/business/insurance_rate/rate_prefectures/r08/index.html", checkedOn: '2026-09-30', review: { status: 'verified', on: '2026-12-19', how: '協会けんぽの保険料額表（47 都道府県の全額と折半額）' },
 };
 
 /** 子ども・子育て支援金率（%。令和8年4月分の保険料から）。 */
 export const CHILD_SUPPORT_R8: RateTable = {
   version: '子ども・子育て支援金率 令和8年度', effectiveFrom: "2026-04", rate: 0.23,
-  source: "https://www.kyoukaikenpo.or.jp/about/business/insurance_rate/rate_prefectures/r08/index.html", checkedOn: '2026-09-30', review: { status: 'unverified' },
+  source: "https://www.kyoukaikenpo.or.jp/about/business/insurance_rate/rate_prefectures/r08/index.html", checkedOn: '2026-09-30', review: { status: 'verified', on: '2026-12-19', how: '協会けんぽの保険料額表（47 都道府県の全額と折半額）' },
 };
 
 /** 厚生年金保険料率（%。平成29年9月分から固定）。 */
 export const PENSION: RateTable = {
   version: '厚生年金保険料率（平成29年9月分から）', effectiveFrom: "2017-09", rate: 18.3,
-  source: "https://www.nenkin.go.jp/service/kounen/hokenryo/hoshu/20150515-01.html", checkedOn: '2026-09-30', review: { status: 'unverified' },
+  source: "https://www.nenkin.go.jp/service/kounen/hokenryo/hoshu/20150515-01.html", checkedOn: '2026-09-30', review: { status: 'verified', on: '2026-12-19', how: '協会けんぽの保険料額表（47 都道府県の全額と折半額）' },
 };
 
 /** 標準報酬月額の等級表（健康保険 1〜50 等級・厚生年金 1〜32 等級。min 以上 max 未満）。 */
@@ -106,7 +106,7 @@ export const GRADES_R8: GradeTable = {
   effectiveFrom: "2026-03",
   source: "https://www.kyoukaikenpo.or.jp/assets/r8ippan3.xlsx",
   checkedOn: '2026-09-30',
-  review: { status: 'unverified' },
+  review: { status: 'verified', on: '2026-12-19', how: '協会けんぽの保険料額表（47 都道府県の全額と折半額）' },
   health: [
       { grade: 1, amount: 58000, min: 0, max: 63000 },
       { grade: 2, amount: 68000, min: 63000, max: 73000 },

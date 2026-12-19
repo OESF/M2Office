@@ -30,7 +30,7 @@ export interface YearEndServiceDeps {
   repo: Repository;
   law: LawBook;
   llm?: (tenantId: string) => Promise<LlmProvider>;
-  /** 監修前の表でも確定できるか（デバッグモードだけ。ADR-0053）。 */
+  /** 照らし合わせ前の表でも確定できるか（デバッグモードだけ。ADR-0053）。 */
   allowUnverified?: boolean;
 }
 
@@ -245,7 +245,7 @@ export class YearEndService {
     const slips: PaySlip[] = [];
     const checks: PayCheck[] = [];
     if (!totals.decemberConfirmed) checks.push({ level: 'stop', code: 'december', text: `${year} 年 12 月に支払う給与が確定していません。12 月の給与（と賞与）を確定してから計算し直してください` });
-    if (rules.review.status !== 'verified') checks.push({ level: 'stop', code: 'unverified', text: '年末調整の法令の表が監修前です。監修が済むまで確定できません' });
+    if (rules.review.status !== 'verified') checks.push({ level: 'stop', code: 'unverified', text: '年末調整の法令の表が、公式の計算例と照らし合わせる前です。新しい表が入るまで確定できません' });
     for (const e of employees) {
       const t = totals.byEmployee.get(e.id);
       if (!t) continue;
@@ -269,7 +269,7 @@ export class YearEndService {
     const law: PayRun['law'] = { [rules.version]: { version: rules.version, source: rules.source, reviewed: rules.review.status === 'verified' } };
     const run: PayRun = {
       id: runId, kind: 'yea', payMonth: `${year}-12`, payDate, periodStart: `${year}-01-01`, periodEnd: `${year}-12-31`, status: 'draft', law,
-      warnings: rules.review.status !== 'verified' && this.deps.allowUnverified ? ['年末調整の法令の表が監修前です。開発の環境のため確定できますが、本番では確定できません'] : [],
+      warnings: rules.review.status !== 'verified' && this.deps.allowUnverified ? ['年末調整の法令の表が照らし合わせ前です。開発の環境のため確定できますが、本番では確定できません'] : [],
       calculatedAt: new Date().toISOString(), checks,
     };
     await this.deps.payrollStore.replaceDraft(tenantId, { ...run, calculatedBy: userId }, slips);

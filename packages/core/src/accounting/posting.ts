@@ -102,7 +102,7 @@ export function invoiceDrafts(doc: StoredDoc, deliveries: StoredDoc[], accounts:
     const exempt = taxable && m.lines.some((l) => l.rate === 0 && l.base !== 0);
     return [{
       date: m.date, party: clip(doc.party.name, 80), memo: clip(`請求書 ${doc.number ?? ''}${doc.version > 1 ? `（第 ${doc.version} 版）` : ''} ${doc.subject}`, 200),
-      source: 'invoice', sourceId: `${doc.id}#${m.date.slice(0, 7)}`, decided: 'record', reason: exempt ? '消費税のかからない売上があります（非課税か不課税かは税理士に確かめてください）' : '', lines,
+      source: 'invoice', sourceId: `${doc.id}#${m.date.slice(0, 7)}`, decided: 'record', reason: exempt ? '消費税のかからない売上があります（非課税なら、科目の消費税を「非課税」に直してください）' : '', lines,
     }];
   });
 }

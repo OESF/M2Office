@@ -1376,10 +1376,10 @@ export function extensionsRoute(deps: AppDeps) {
     // 内蔵の拡張は会社の設定で入り切りする。切ってもデータは消さない（第12.13節）
     const section = entry.origin === 'builtin' ? builtinSection(id) : null;
     if (section) {
-      if (section === 'bookkeeping') {
+      if (section === 'accounting') {
         // 帳簿は法定の年数を残すものなので、控えを取っていないローカルの形では入れられない（第58.11節）
-        if (body.enabled && deploymentFromEnv(process.env) === 'onsite' && !backupConfigFromEnv(process.env)) return c.json({ error: '帳簿づけを入れる前に、バックアップを設定してください（帳簿と書類は、法律で 7 年から 10 年残すことになっています）' }, 409);
-        const warning = body.enabled || body.confirmed === true ? '' : await deps.bookkeeping.leaveWarning(tenant.id);
+        if (body.enabled && deploymentFromEnv(process.env) === 'onsite' && !backupConfigFromEnv(process.env)) return c.json({ error: '会計を入れる前に、バックアップを設定してください（帳簿と書類は、法律で 7 年から 10 年残すことになっています）' }, 409);
+        const warning = body.enabled || body.confirmed === true ? '' : await deps.accounting.leaveWarning(tenant.id);
         if (warning) return c.json({ error: warning, confirm: true }, 409);
       }
       await setBuiltinEnabled(deps, tenant.id, user.id, id, section, body.enabled);

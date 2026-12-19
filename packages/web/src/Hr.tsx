@@ -337,7 +337,7 @@ function RunPanel({ data, busy, act, setNote, onOpen, month, recalc, at, onChang
     <>
       <p className="small muted">
         {KIND_NAME[r.kind]}{r.kind !== 'monthly' && `（支払日 ${r.payDate}）`}・{confirmed ? `確定（${at(r.confirmedAt)}）` : `下書き（${at(r.calculatedAt)} に計算）`}
-        {r.confirmedUnverified && <span className="badge warn">監修前の表で確定（開発）</span>}
+        {r.confirmedUnverified && <span className="badge warn">照らし合わせ前の表で確定（開発）</span>}
         {r.transferAt && `・振込データ ${at(r.transferAt)}`}
         {!confirmed && r.confirmRequestedAt && `・確定を頼みました（${at(r.confirmRequestedAt)}）`}
       </p>

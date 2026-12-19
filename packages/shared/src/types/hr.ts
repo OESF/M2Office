@@ -751,7 +751,7 @@ export interface PayRun {
   periodStart: string;
   periodEnd: string;
   status: 'draft' | 'checked' | 'confirmed' | 'paid';
-  /** 使った法令の表の版と監修の状態。 */
+  /** 使った法令の表の版と照らし合わせの状態。 */
   law: Record<string, { version: string; source: string; reviewed: boolean }>;
   warnings: string[];
   calculatedAt: string;
@@ -759,7 +759,7 @@ export interface PayRun {
   checks: PayCheck[];
   confirmedAt?: string | null;
   confirmedBy?: string | null;
-  /** 監修前の表で確定した（開発の環境だけ）。 */
+  /** 照らし合わせ前の表で確定した（開発の環境だけ）。 */
   confirmedUnverified?: boolean;
   confirmRequestedAt?: string | null;
   transferAt?: string | null;

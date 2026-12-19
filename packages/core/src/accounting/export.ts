@@ -1,6 +1,6 @@
 /**
- * @file 税理士に渡すファイルを作る（仕様書 第58.9節）。仕訳（弥生会計・マネーフォワード クラウド会計の形）・帳簿（Excel）・試算表（PDF）・
- * 証憑と「確かめてほしいこと」を付けたまとめ（ZIP）・はじめからの持ち出し（ZIP）。
+ * @file 帳簿の書き出し（仕様書 第58.9節）。決算書（PDF）・仕訳（弥生会計・マネーフォワード クラウド会計の形）・帳簿（Excel）・試算表（PDF）・
+ * 証憑と「見直しておくこと」を付けたまとめ（ZIP）・はじめからの持ち出し（ZIP）。
  *
  * 項目の並びと税区分の名前は、各社の公式の説明による（付録 B.11）。**名前が発表されていない税率は、推測の名前で渡さず、入れなかったことを知らせる。**
  */
@@ -9,7 +9,7 @@ import JSZip from 'jszip';
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import {
   BK_ACTION_LABELS, BK_DECIDED_LABELS, BK_LIMITS, BK_SECTION_LABELS, BK_SOURCE_LABELS, bkEntryNumber, bkIsBalance, bkIsDebit,
-  type BkAccount, type BkBankAccount, type BkBankRow, type BkEntry, type BkExportFormat, type BkLine, type BkMonthResult, type BkPeriod, type BkRule, type BkTrial, type BkVoucher,
+  type BkAccount, type BkBankAccount, type BkBankRow, type BkEntry, type BkExportFormat, type BkLine, type BkMonthResult, type BkPeriod, type BkRule, type BkStatementLine, type BkStatements, type BkTrial, type BkVoucher,
 } from '@m2office/shared';
 import { encodeShiftJis } from '../expenses/export.js';
 import { embedJapaneseFonts } from '../files/pdf-render.js';
@@ -32,6 +32,7 @@ export interface ExportInput {
   banks: BkBankAccount[];
   bankRows: BkBankRow[];
   results: BkMonthResult[];
+  statements: BkStatements;
   vouchers: BkVoucher[];
   fileOf: (v: BkVoucher) => Promise<Uint8Array | null>;
   /** 月ごとの点検で見つかったこと */
@@ -145,7 +146,12 @@ async function workbook(i: ExportInput, files: Map<string, string>): Promise<Uin
     return [[a.name, '', '', '', '前からの残高', '', '', '', l.opening] as Row, ...l.rows.map((r): Row => [a.name, r.date, bkEntryNumber(r.no), r.party, r.memo, r.other, r.debit || '', r.credit || '', r.balance])];
   });
   const LEDGER = ['科目', '日付', '番号', '相手', '摘要', '相手の科目', '借方', '貸方', '残高'];
+  const s = i.statements;
   return renderWorkbook([
+    { title: '貸借対照表', columns: ['科目', '額'], rows: statementRows([...s.balance.assets, ...s.balance.liabilities]) },
+    { title: '損益計算書', columns: ['科目', '額'], rows: statementRows(s.income) },
+    { title: '株主資本等変動計算書', columns: EQUITY_COLUMNS, rows: s.equity.map((e) => [e.name, e.opening, e.profit, e.other, e.closing]) },
+    { title: 'キャッシュフロー計算書', columns: ['', '額'], rows: statementRows(s.cashflow) },
     { title: '試算表', columns: TRIAL_COLUMNS, rows: trialRows(trial) },
     { title: '月の推移', columns: ['', ...i.results.map((r) => `${r.month}${r.closed ? '' : '（締め前）'}`), '合計'], rows: resultRows(i.results) },
     { title: '仕訳帳', columns: JOURNAL_COLUMNS.slice(0, -1), rows: journalRows(live, accounts, files).map((r) => r.slice(0, -1)) },
@@ -233,8 +239,33 @@ export async function trialPdf(i: Pick<ExportInput, 'books' | 'from' | 'to' | 'r
   return pdf.save();
 }
 
-/** 「確かめてほしいこと」の文。 */
-export function questionsText(i: Pick<ExportInput, 'books' | 'entries' | 'questions' | 'taxQuestions' | 'company' | 'from' | 'to' | 'closed'>): string {
+/** 決算書の行を、表の行にする（字下げは全角の空白）。 */
+const statementRows = (list: BkStatementLine[]): Row[] => list.map((l) => [`${'　'.repeat(l.level)}${l.label}`, l.amount ?? '']);
+const EQUITY_COLUMNS = ['', '始めの残高', '当期純利益', 'そのほかの動き', '終わりの残高'];
+
+/** 決算書の PDF（貸借対照表・損益計算書・株主資本等変動計算書・キャッシュフロー計算書）。 */
+export async function statementsPdf(s: BkStatements, excluded: boolean, now: Date): Promise<Uint8Array> {
+  const pdf = await PDFDocument.create();
+  const { font, fit } = await embedJapaneseFonts(pdf);
+  const { font: bold } = await embedJapaneseFonts(pdf, 'bold');
+  const num = (n: number | null) => (n === null ? '' : n < 0 ? `△${Math.abs(n).toLocaleString('ja-JP')}` : n.toLocaleString('ja-JP'));
+  const state = s.locked ? '' : s.closed ? '（決算の前）' : '（締める前の月を含みます）';
+  const foot = `${s.locked ? '' : '年度を閉じる前の数字です。'}${excluded ? '税抜' : '税込'}で記帳。${[...s.problems, ...s.notes].map((p) => `${p}。`).join('')}${jst(now.toISOString()).slice(0, 10)} に M2Office で作成`;
+  const period = `${s.company ? `${s.company}　` : ''}${monthText(s.from)} から ${monthText(s.to)}${state}　単位: 円`;
+  const doc = new TablePdf(pdf, font, bold, fit, [595, 842], foot);
+  const rows = (list: BkStatementLine[]) => list.map((l) => ({ cells: [`${'　'.repeat(l.level)}${l.label}`, num(l.amount)], strong: l.strong, band: l.strong && l.level === 0 && l.amount !== null }));
+  const page = (title: string, sub: string, head: string[], body: Parameters<TablePdf['table']>[3], widths: number[]) => { doc.start(title, sub); doc.table(title, sub, head, body, widths, 1, 9); };
+  const at = `${s.company ? `${s.company}　` : ''}${monthText(s.to)}末${state}　単位: 円`;
+  page('貸借対照表', at, ['資産の部', '額'], rows(s.balance.assets), [383, 140]);
+  page('貸借対照表', at, ['負債と純資産の部', '額'], rows(s.balance.liabilities), [383, 140]);
+  page('損益計算書', period, ['', '額'], rows(s.income), [383, 140]);
+  page('株主資本等変動計算書', period, EQUITY_COLUMNS, s.equity.map((e) => ({ cells: [e.name, num(e.opening), num(e.profit), num(e.other), num(e.closing)] })), [143, 95, 95, 95, 95]);
+  page('キャッシュフロー計算書（間接法）', period, ['', '額'], rows(s.cashflow), [383, 140]);
+  return pdf.save();
+}
+
+/** 「見直しておくこと」の文。 */
+export function questionsText(i: Pick<ExportInput, 'books' | 'entries' | 'statements' | 'questions' | 'taxQuestions' | 'company' | 'from' | 'to' | 'closed'>): string {
   const { accounts } = i.books;
   const byId = new Map(accounts.map((a) => [a.id, a]));
   const live = i.entries.filter((e) => !e.voidedAt && e.source !== 'opening');
@@ -245,17 +276,17 @@ export function questionsText(i: Pick<ExportInput, 'books' | 'entries' | 'questi
   // 資産にするかどうかで迷うのは、物と修理・ソフトウェアの買い物
   const goods = (l: BkLine) => l.side === 'debit' && l.amount >= BK_LIMITS.large && (['supplies', 'repair', 'misc', 'books', 'advertising'].includes(l.accountId) || byId.get(l.accountId)?.section === 'fixed-asset');
   return [
-    `${i.company} 帳簿の確かめてほしいこと`, `${monthText(i.from)} から ${monthText(i.to)}${i.closed ? '' : '（まだ締めていない月を含みます）'}`,
+    `${i.company} 帳簿で見直しておくこと`, `${monthText(i.from)} から ${monthText(i.to)}${i.closed ? '' : '（まだ締めていない月を含みます）'}`,
     '番号（B00001 など）は、仕訳の摘要の終わりと、書類のファイルの名前に付けた番号と同じです。', '',
-    ...(i.taxQuestions.length > 0 ? ['■ 税の質問', ...i.taxQuestions.map((q) => `- ${q}`), ''] : []),
-    ...(i.books.settings.taxpayer === null ? ['■ 会社の設定', '- 消費税の扱い（課税か免税か・原則か簡易か・税込か税抜か）が決まっていません。教えてください', ''] : []),
+    ...(i.taxQuestions.length > 0 ? ['■ 税金のことで確かめること', ...i.taxQuestions.map((q) => `- ${q}`), ''] : []),
+    ...(i.books.settings.taxpayer === null ? ['■ 会社の設定', '- 消費税の扱い（課税か免税か・原則か簡易か・税込か税抜か）が決まっていません。「設定」で選んでください', ''] : []),
     ...part('何のお金か決まっていないもの（仮払金・仮受金）', live.filter(uses(...suspense))),
     ...part('AI が科目を決め、まだ人が見ていないもの', live.filter((e) => e.decided === 'ai' && !e.reviewedAt)),
     ...part(`${yen(BK_LIMITS.large)}以上の買い物（資産にするかどうか）`, live.filter((e) => e.lines.some(goods))),
     ...part('役員や会社の貸し借り', live.filter(uses('officer-loan', 'loan-receivable'))),
     ...part('消費税のかからない売上（非課税か不課税か）', live.filter((e) => e.source === 'invoice' && e.lines.some((l) => l.accountId === accountOf(accounts, 'sales') && l.tax.kind === 'none'))),
     ...(i.questions.length > 0 ? ['■ 月ごとの点検で見つかったこと', ...i.questions.map((q) => `- ${monthText(q.month)}: ${q.text}`), ''] : []),
-    '減価償却・棚卸の評価・税金の計上などの決算の仕訳は入っていません。',
+    ...(i.statements.locked ? [] : ['年度を閉じる前の数字です。減価償却・棚卸・税金などの決算の仕訳が、まだ入っていないことがあります。']),
   ].join('\r\n');
 }
 
@@ -273,8 +304,8 @@ export async function buildExport(i: ExportInput): Promise<Out | { error: string
   const period = `${i.from.replace('-', '')}-${i.to.replace('-', '')}`;
   const { settings } = i.books;
   const exempt = settings.taxpayer === 'exempt';
-  // 始めの残高と税理士の決算の仕訳は、会計ソフトの側にあるので渡さない（二重になるため）
-  const live = i.entries.filter((e) => !e.voidedAt && e.source !== 'opening' && e.source !== 'tax-adviser');
+  // 始めの残高は、会計ソフトの側にあるので渡さない（二重になるため）
+  const live = i.entries.filter((e) => !e.voidedAt && e.source !== 'opening');
   const journal = (format: 'yayoi' | 'moneyforward'): { bytes: Uint8Array; notes: string[] } => {
     const held = live.filter((e) => exportGap(e, format, exempt));
     const list = live.filter((e) => !held.includes(e));
@@ -283,12 +314,13 @@ export async function buildExport(i: ExportInput): Promise<Out | { error: string
     ];
     return { bytes: encodeShiftJis(format === 'yayoi' ? yayoiJournal(list, i.books) : moneyForwardJournal(list, i.books)), notes };
   };
-  const common = ['科目の名前が会計ソフトと違うと取り込めません。税理士に、科目の名前をそろえてもらってください', ...(i.closed ? [] : ['まだ締めていない月が入っています。数字は変わることがあります'])];
+  const common = ['科目の名前が会計ソフトと違うと取り込めません。会計ソフトの科目の名前に、そろえてください', ...(i.closed ? [] : ['まだ締めていない月が入っています。数字は変わることがあります'])];
   if (i.format === 'yayoi' || i.format === 'moneyforward') {
     const j = journal(i.format);
     return { name: `仕訳_${i.format === 'yayoi' ? '弥生' : 'マネーフォワード'}_${period}.csv`, mime: 'text/csv; charset=Shift_JIS', bytes: j.bytes, notes: [...j.notes, ...common] };
   }
   if (i.format === 'xlsx') return { name: `帳簿_${period}.xlsx`, mime: XLSX, bytes: await workbook(i, new Map()), notes: common.slice(1) };
+  if (i.format === 'statements') return { name: `決算書_${period}.pdf`, mime: 'application/pdf', bytes: await statementsPdf(i.statements, isExcluded(settings), i.now), notes: [...i.statements.problems, ...common.slice(1)] };
   if (i.format === 'pdf') return { name: `試算表_${period}.pdf`, mime: 'application/pdf', bytes: await trialPdf(i), notes: common.slice(1) };
   if (i.format !== 'zip' && i.format !== 'archive') return { error: '書き出しの形を選んでください' };
 
@@ -304,6 +336,7 @@ export async function buildExport(i: ExportInput): Promise<Out | { error: string
   if (lost.length > 0) zip.file('見つからなかった書類.txt', lost.join('\r\n'));
   zip.file(`帳簿_${period}.xlsx`, await workbook(i, names));
   zip.file(`試算表_${period}.pdf`, await trialPdf(i));
+  zip.file(`決算書_${period}.pdf`, await statementsPdf(i.statements, isExcluded(settings), i.now));
   const [y, m] = [journal('yayoi'), journal('moneyforward')];
   zip.file(`仕訳_弥生_${period}.csv`, y.bytes);
   zip.file(`仕訳_マネーフォワード_${period}.csv`, m.bytes);
@@ -312,7 +345,7 @@ export async function buildExport(i: ExportInput): Promise<Out | { error: string
   zip.file(`明細_${period}.csv`, await renderSheet('明細', ['口座', '日付', '摘要', '増減', '残高', '仕訳の番号'], i.bankRows.map((r) => [banks.get(r.bankAccountId) ?? '', r.date, r.description, r.amount, r.balance ?? '', r.entryId ? entryNo.get(r.entryId) ?? '' : '']), 'csv'));
   const notes = [...y.notes, ...m.notes, ...common];
   if (i.format === 'zip') {
-    zip.file('確かめてほしいこと.txt', `\ufeff${questionsText(i)}${notes.length > 0 ? `\r\n\r\n■ ファイルについて\r\n${notes.map((n) => `- ${n}`).join('\r\n')}` : ''}`);
+    zip.file('見直しておくこと.txt', `\ufeff${questionsText(i)}${notes.length > 0 ? `\r\n\r\n■ ファイルについて\r\n${notes.map((n) => `- ${n}`).join('\r\n')}` : ''}`);
     return { name: `帳簿のまとめ_${period}.zip`, mime: 'application/zip', bytes: await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }), notes };
   }
   zip.file('仕訳のすべて.csv', await renderSheet('仕訳', JOURNAL_COLUMNS, journalRows(i.entries, i.books.accounts, names), 'csv'));

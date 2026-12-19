@@ -303,7 +303,7 @@ function Settings({ o, settings, onSaved }: { o: Overview; settings: ExpensesSet
   );
 }
 
-const SCAN_MARKS = { rule: '規程のひな形を直して、会社の規程にした', readable: '試験の用紙を撮り、4 ポイントの字が読めた', advisor: '税理士か税務署に確かめた' } as const;
+const SCAN_MARKS = { rule: '規程のひな形を直して、会社の規程にした', readable: '試験の用紙を撮り、4 ポイントの字が読めた', advisor: '税務署に確かめた' } as const;
 
 /** 紙の原本を捨てられるスキャナ保存を使い始める・やめる（管理者だけ。第57.9.1節）。 */
 function Scan({ scan, admin, onSaved }: { scan: ExpensesSettings['scan']; admin: boolean; onSaved: () => void }) {
@@ -321,7 +321,7 @@ function Scan({ scan, admin, onSaved }: { scan: ExpensesSettings['scan']; admin:
   };
   return (
     <fieldset className="exp-scan">
-      <legend>紙を捨てられるスキャナ保存 <HelpTip article="admin-expenses-scan">決まりを満たした領収書は、紙の原本を捨てられるようにします。法律の決まりを満たしているかは、会社と税理士が判断します。</HelpTip></legend>
+      <legend>紙を捨てられるスキャナ保存 <HelpTip article="admin-expenses-scan">決まりを満たした領収書は、紙の原本を捨てられるようにします。法律の決まりを満たしているかは、会社が判断します。</HelpTip></legend>
       {scan.enabled ? (
         <>
           <p className="small">{scan.since ? new Date(scan.since).toLocaleDateString('ja-JP', { timeZone: 'Asia/Tokyo' }) : ''} から使っています。</p>

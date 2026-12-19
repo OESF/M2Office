@@ -1,7 +1,7 @@
 /**
- * @file 帳簿づけ（内蔵の拡張）の API（仕様書 第58章）。口座と明細・受け取った書類・仕訳・点検と月の締め・帳簿・経営の相談・税理士に渡すファイル・設定。
+ * @file 会計（内蔵の拡張）の API（仕様書 第58章）。口座と明細・受け取った書類・仕訳・点検と月の締め・帳簿・経営の相談・帳簿の書き出し・設定。
  *
- * - 見られるのは経理の担当と、担当が許した人だけ。だれが何をできるかは、処理（BookkeepingService）が口ごとに確かめる（第58.13節）
+ * - 見られるのは経理の担当と、担当が許した人だけ。だれが何をできるかは、処理（AccountingService）が口ごとに確かめる（第58.13節）
  * - **月の締め・開け直し・年度を閉じるのは、この画面の口からだけ**行える。秘書と業務のツールは持たない（第58.8節）
  * - 銀行のログインの情報を受け取る口は持たない（第58.5節）
  */
@@ -15,7 +15,7 @@ import { receiptKind, receiptResponse } from './expenses.js';
 
 const ID = /^[A-Za-z0-9-]{1,80}$/;
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
-const UNAVAILABLE = '帳簿づけは使えません（会社で切っているか、帳簿を見られる人ではありません）';
+const UNAVAILABLE = '会計は使えません（会社で切っているか、帳簿を見られる人ではありません）';
 const PAGE = 100;
 const fileLimit = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({ error: `ファイルが大きすぎます（${Math.round(maxSize / 1024 / 1024)} MB まで）` }, 413) });
 const nameOf = (v: string | undefined) => { try { return decodeURIComponent(v ?? '').slice(0, 200); } catch { return ''; } };
@@ -23,13 +23,13 @@ const nameOf = (v: string | undefined) => { try { return decodeURIComponent(v ??
 const sheetKind = (b: Uint8Array): 'csv' | 'xlsx' => (b[0] === 0x50 && b[1] === 0x4b ? 'xlsx' : 'csv');
 
 /**
- * 帳簿づけの API（ログインの後）。
+ * 会計の API（ログインの後）。
  *
  * @remarks 締め・開け直し・書き出し・設定は、処理が監査ログに残す
  */
-export function bookkeepingRoute(deps: AppDeps) {
+export function accountingRoute(deps: AppDeps) {
   const app = new Hono<AppEnv>();
-  const service = deps.bookkeeping;
+  const service = deps.accounting;
   const who = (c: Context<AppEnv>) => {
     const { tenant, user } = c.get('ctx');
     return { tenantId: tenant.id, userId: user.id };
@@ -90,6 +90,8 @@ export function bookkeepingRoute(deps: AppDeps) {
     }));
   });
   app.post('/entries', async (c) => send(c, await service.addEntry(who(c), await body(c)), 201));
+  /** 言葉から伝票の下書きを作る（帳簿には入れない）。 */
+  app.post('/entries/draft', async (c) => send(c, await service.draftSlip(who(c), (await body(c))['text'])));
   app.post('/entries/review', async (c) => { const ids = (await body(c))['ids']; return send(c, await service.review(who(c), (Array.isArray(ids) ? ids : []).map(String).filter((x) => ID.test(x)))); });
   app.get('/entries/:id', async (c) => {
     const r = ID.test(c.req.param('id')) ? await service.entry(who(c), c.req.param('id')) : { error: '仕訳が見つかりません' };
@@ -129,6 +131,7 @@ export function bookkeepingRoute(deps: AppDeps) {
 
   app.get('/results', async (c) => send(c, await service.results(who(c), c.req.query('month'))));
   app.get('/trial', async (c) => send(c, await service.trial(who(c), c.req.query('from') ?? '', c.req.query('to') ?? '', c.req.query('adjusting') !== '0')));
+  app.get('/statements', async (c) => send(c, await service.statements(who(c), c.req.query('from') ?? '', c.req.query('to') ?? '')));
   app.get('/ledger', async (c) => send(c, await service.ledger(who(c), c.req.query('account') ?? '', c.req.query('from') ?? '', c.req.query('to') ?? '')));
 
   // ---- 経営の相談 -----------------------------------------------------------------------------------
@@ -140,7 +143,7 @@ export function bookkeepingRoute(deps: AppDeps) {
   app.post('/notes', async (c) => send(c, await service.addNote(who(c), (await body(c))['text']), 201));
   app.delete('/notes/:id', async (c) => send(c, ID.test(c.req.param('id')) ? await service.deleteNote(who(c), c.req.param('id')) : { ok: false }));
 
-  /** 税理士に渡すファイル（本文 `{ format, from, to }`）。操作の記録を残すので POST にする。 */
+  /** 帳簿の書き出し（本文 `{ format, from, to }`）。操作の記録を残すので POST にする。 */
   app.post('/export', async (c) => {
     const r = await service.exportFile(who(c), await body(c));
     if ('error' in r) return send(c, r);

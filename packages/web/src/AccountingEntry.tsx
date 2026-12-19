@@ -4,7 +4,7 @@
 
 import { useEffect, useState } from 'react';
 import { BK_DECIDED_LABELS, BK_LIMITS, BK_SECTIONS, BK_SECTION_LABELS, BK_SOURCE_LABELS, bkEntryNumber, type BkAccount, type BkEntry, type BkLine, type BkTaxDefault } from '@m2office/shared';
-import { api, describeError, type BookkeepingEntryDetail } from './api.js';
+import { api, describeError, type AccountingEntryDetail } from './api.js';
 import { ExpenseNoteText, shortDay, yen, type ExpenseNote } from './ExpenseForm.js';
 
 /** 月の書き方。 */
@@ -57,13 +57,13 @@ export function EntryItem({ entry, accounts, onChanged, actions }: { entry: BkEn
 
 /** 仕訳の中身と、直す欄。 */
 export function EntryDetail({ id, accounts, onChanged }: { id: string; accounts: BkAccount[]; onChanged: () => void }) {
-  const [d, setD] = useState<BookkeepingEntryDetail | null>(null);
+  const [d, setD] = useState<AccountingEntryDetail | null>(null);
   const [note, setNote] = useState<ExpenseNote>(null);
   const [busy, setBusy] = useState(false);
   const [v, setV] = useState({ accountId: '', tax: '' as BkTaxDefault | '', qualified: '' as '' | 'yes' | 'no', party: '', remember: true });
   const [refs, setRefs] = useState<string[]>([]);
   const [fee, setFee] = useState(false);
-  const load = () => api.bookkeeping.entry(id).then((r) => { setD(r); setV((x) => ({ ...x, party: r.entry.party })); }).catch((e) => setNote({ kind: 'error', text: describeError(e, '読めませんでした') }));
+  const load = () => api.accounting.entry(id).then((r) => { setD(r); setV((x) => ({ ...x, party: r.entry.party })); }).catch((e) => setNote({ kind: 'error', text: describeError(e, '読めませんでした') }));
   useEffect(() => { void load(); }, [id]);
   if (!d) return <div className="exp-detail"><ExpenseNoteText note={note} />{!note && <p className="muted">読み込み中…</p>}</div>;
   const { entry, rows } = d;
@@ -75,7 +75,7 @@ export function EntryDetail({ id, accounts, onChanged }: { id: string; accounts:
   const pick = (accountId: string) => setV({ ...v, accountId, tax: accounts.find((a) => a.id === accountId)?.tax ?? 'none' });
   const picked = d.open.filter((o) => refs.includes(o.ref)).reduce((n, o) => n + o.amount, 0);
   const gap = picked - (rows[0]?.amount ?? 0);
-  const manual = ['manual', 'voucher', 'tax-adviser'].includes(entry.source);
+  const manual = ['manual', 'voucher', 'closing'].includes(entry.source);
   // 分からない入金は、請求書につなぐのがいちばん多い。先に開いて出す
   const unsure = entry.decided === 'unknown';
   const link = d.editable && d.open.length > 0 && (
@@ -86,7 +86,7 @@ export function EntryDetail({ id, accounts, onChanged }: { id: string; accounts:
         </ul>
         {refs.length > 0 && gap !== 0 && <p className="small exp-warn">明細の額と {yen(Math.abs(gap))} 違います。</p>}
         {refs.length > 0 && gap > 0 && gap <= 2000 && rows[0]!.amount > 0 && <label className="exp-check"><input type="checkbox" checked={fee} onChange={(e) => setFee(e.target.checked)} />足りない {yen(gap)} は、引かれた振込の手数料</label>}
-        <div className="row"><button className="btn small" disabled={busy || refs.length === 0} onClick={() => void run(() => api.bookkeeping.updateEntry(id, { refs, fee }), 'つなぎました。')}>つなぐ</button></div>
+        <div className="row"><button className="btn small" disabled={busy || refs.length === 0} onClick={() => void run(() => api.accounting.updateEntry(id, { refs, fee }), 'つなぎました。')}>つなぐ</button></div>
       </details>
     );
   return (
@@ -97,17 +97,17 @@ export function EntryDetail({ id, accounts, onChanged }: { id: string; accounts:
       </table></div>
       <p className="small muted">{bkEntryNumber(entry.no)}・{BK_SOURCE_LABELS[entry.source]}{entry.reason ? `・${entry.reason}` : ''}</p>
       {rows.map((r) => <p key={r.id} className="small">明細: {r.date} {r.description} {r.amount > 0 ? '入金' : '出金'} {yen(Math.abs(r.amount))}</p>)}
-      {d.voucher && <p className="small"><a href={`/v1/bookkeeping/vouchers/${encodeURIComponent(d.voucher.id)}`} target="_blank" rel="noreferrer">書類を開く</a>{d.voucher.invoiceNumber ? `（登録番号 ${d.voucher.invoiceNumber}）` : ''}</p>}
+      {d.voucher && <p className="small"><a href={`/v1/accounting/vouchers/${encodeURIComponent(d.voucher.id)}`} target="_blank" rel="noreferrer">書類を開く</a>{d.voucher.invoiceNumber ? `（登録番号 ${d.voucher.invoiceNumber}）` : ''}</p>}
       <ExpenseNoteText note={note} />
       {d.near.length > 0 && (
         <div className="bk-near">
           <p className="small">同じ額の明細があります。同じ支払いなら、つないでください。</p>
-          {d.near.map((n) => <div key={n.id} className="row wrap exp-bar"><span className="small">{n.date} {n.memo}</span><button className="btn ghost small" disabled={busy} onClick={() => void run(() => api.bookkeeping.attach(entry.voucherId!, n.id), 'つなぎました。')}>この明細とつなぐ</button></div>)}
+          {d.near.map((n) => <div key={n.id} className="row wrap exp-bar"><span className="small">{n.date} {n.memo}</span><button className="btn ghost small" disabled={busy} onClick={() => void run(() => api.accounting.attach(entry.voucherId!, n.id), 'つなぎました。')}>この明細とつなぐ</button></div>)}
         </div>
       )}
       {unsure && link}
       {d.editable && entry.source !== 'opening' && entry.source !== 'payroll' && (
-        <form className="exp-form bk-edit" onSubmit={(e) => { e.preventDefault(); void run(() => api.bookkeeping.updateEntry(id, { accountId: v.accountId, tax: v.tax || 'none', party: v.party, remember: v.remember, ...(v.qualified ? { qualified: v.qualified === 'yes' } : {}) }), '直しました。'); }}>
+        <form className="exp-form bk-edit" onSubmit={(e) => { e.preventDefault(); void run(() => api.accounting.updateEntry(id, { accountId: v.accountId, tax: v.tax || 'none', party: v.party, remember: v.remember, ...(v.qualified ? { qualified: v.qualified === 'yes' } : {}) }), '直しました。'); }}>
           <div className="exp-grid">
             <label>科目を替える<AccountSelect accounts={accounts} value={v.accountId} onChange={pick} /></label>
             <label>消費税<select value={v.tax} onChange={(e) => setV({ ...v, tax: e.target.value as BkTaxDefault })}><option value="">—</option>{TAX_CHOICES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
@@ -115,7 +115,7 @@ export function EntryDetail({ id, accounts, onChanged }: { id: string; accounts:
             <label>相手<input value={v.party} maxLength={BK_LIMITS.partyChars} onChange={(e) => setV({ ...v, party: e.target.value })} /></label>
           </div>
           {entry.source === 'bank' && <label className="exp-check"><input type="checkbox" checked={v.remember} onChange={(e) => setV({ ...v, remember: e.target.checked })} />次から同じ相手に使う</label>}
-          <div className="row"><button className="btn small" disabled={busy || !v.accountId}>直す</button>{manual && <button type="button" className="btn ghost small" disabled={busy} onClick={() => void run(() => api.bookkeeping.voidEntry(id), '取り消しました。')}>仕訳を取り消す</button>}</div>
+          <div className="row"><button className="btn small" disabled={busy || !v.accountId}>直す</button>{manual && <button type="button" className="btn ghost small" disabled={busy} onClick={() => void run(() => api.accounting.voidEntry(id), '取り消しました。')}>仕訳を取り消す</button>}</div>
         </form>
       )}
       {!unsure && link}

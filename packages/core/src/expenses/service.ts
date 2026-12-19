@@ -847,7 +847,7 @@ export class ExpenseService {
    */
   async exportFile(who: ExpenseUser, input: { format?: unknown; from?: unknown; to?: unknown; again?: unknown }): Promise<Fail | { name: string; mime: string; bytes: Uint8Array; count: number; notes?: string[] }> {
     if (!(await this.isOfficer(who))) return { error: OFFICER_ONLY };
-    const { expenses: s, bookkeeping } = await this.deps.repo.getTenantSettings(who.tenantId);
+    const { expenses: s, accounting: books } = await this.deps.repo.getTenantSettings(who.tenantId);
     const format = String(input.format) as ExpenseExportFormat;
     const [from, to] = [str(input.from, 10), str(input.to, 10)];
     if (!isDay(from) || !isDay(to) || from > to) return { error: '期間を正しく入れてください' };
@@ -865,8 +865,8 @@ export class ExpenseService {
     const heldText = `${gapRates} の税率を含む ${held.length} 件は、会計ソフトの税区分の名前がまだ発表されていないため入れていません（${held.slice(0, 5).map((i) => expenseNumber(i.id)).join('・')}${held.length > 5 ? ' ほか' : ''}）。会計ソフトに手で入れるか、M2Office の更新を待ってください`;
     if (items.length === 0) return { error: heldText };
     const guessed = accounting ? items.filter((i) => i.receipt && !hasTaxLines(i)).length : 0;
-    // 帳簿づけを使っている会社では、同じ経費が帳簿のファイルにも入る（第58.10節。二重に取り込まないため）
-    const inBooks = accounting && bookkeeping.enabled && bookkeeping.startMonth !== null && to.slice(0, 7) >= bookkeeping.startMonth;
+    // 会計を使っている会社では、同じ経費が帳簿のファイルにも入る（第58.10節。二重に取り込まないため）
+    const inBooks = accounting && books.enabled && books.startMonth !== null && to.slice(0, 7) >= books.startMonth;
     const notes = [...(inBooks ? ['この期間の経費は、帳簿にも入っています。会計ソフトには、帳簿から書き出したファイルとどちらか 1 つだけを取り込んでください'] : []), ...(held.length > 0 ? [heldText] : []), ...(guessed > 0 ? [`領収書から税率を読めなかった ${guessed} 件は、全額を 10% として入れました。食べ物などが混ざっていれば、会計ソフトで直してください`] : [])];
     const period = `${from.replace(/-/g, '')}-${to.replace(/-/g, '')}`;
     const rows = listRows(items, s, { status: (i) => EXPENSE_STATUS_LABELS[i.status], source: (i) => EXPENSE_FARE_SOURCE_LABELS[i.amountSource] });

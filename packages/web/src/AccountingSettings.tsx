@@ -1,17 +1,17 @@
 /**
- * @file 帳簿づけの設定の画面（仕様書 第58.12節・第58.13節）。付け始める月と消費税・始めの残高・科目・覚え・見られる人・給与をつなぐ。
+ * @file 会計の設定の画面（仕様書 第58.12節・第58.13節）。付け始める月と消費税・始めの残高・科目・覚え・見られる人・給与をつなぐ。
  *
  * 経理の担当でない管理者には「経理の担当」だけ、人事の担当には「給与をつなぐ」だけを出す。
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { BK_ROLE_LABELS, BK_SECTIONS, BK_SECTION_LABELS, bkIsBalance, bkIsDebit, type BkAccount, type BkRule, type BkSection, type BkTaxDefault, type BookkeepingSettings } from '@m2office/shared';
-import { api, describeError, type BookkeepingOverview } from './api.js';
-import { TAX_CHOICES } from './BookkeepingEntry.js';
+import { BK_ROLE_LABELS, BK_SECTIONS, BK_SECTION_LABELS, bkIsBalance, bkIsDebit, type BkAccount, type BkRule, type BkSection, type BkTaxDefault, type AccountingSettings } from '@m2office/shared';
+import { api, describeError, type AccountingOverview } from './api.js';
+import { TAX_CHOICES } from './AccountingEntry.js';
 import { ExpenseNoteText, today, yen, type ExpenseNote } from './ExpenseForm.js';
 
 /** 設定の画面。 */
-export function BookkeepingSettingsForm({ o, onSaved }: { o: BookkeepingOverview; onSaved: () => void }) {
+export function AccountingSettingsForm({ o, onSaved }: { o: AccountingOverview; onSaved: () => void }) {
   const { officer, admin, hr } = o.roles;
   return (
     <div className="exp-review">
@@ -27,13 +27,13 @@ export function BookkeepingSettingsForm({ o, onSaved }: { o: BookkeepingOverview
 }
 
 /** 付け始める月と消費税。 */
-function Basics({ o, onSaved }: { o: BookkeepingOverview; onSaved: () => void }) {
+function Basics({ o, onSaved }: { o: AccountingOverview; onSaved: () => void }) {
   const s = o.settings;
   const [v, setV] = useState({ startMonth: s.startMonth ?? '', taxpayer: s.taxpayer ?? '', taxRule: s.taxRule ?? '', taxMethod: s.taxMethod ?? '' });
   const [note, setNote] = useState<ExpenseNote>(null);
   const save = async () => {
     try {
-      await api.bookkeeping.saveSettings({ ...(v.startMonth ? { startMonth: v.startMonth } : {}), taxpayer: v.taxpayer || null, taxRule: v.taxRule || null, taxMethod: v.taxMethod || null });
+      await api.accounting.saveSettings({ ...(v.startMonth ? { startMonth: v.startMonth } : {}), taxpayer: v.taxpayer || null, taxRule: v.taxRule || null, taxMethod: v.taxMethod || null });
       setNote({ kind: 'ok', text: '保存しました。' }); onSaved();
     } catch (e) { setNote({ kind: 'error', text: describeError(e, '保存できませんでした') }); }
   };
@@ -41,10 +41,10 @@ function Basics({ o, onSaved }: { o: BookkeepingOverview; onSaved: () => void })
   return (
     <form className="card exp-form" onSubmit={(e) => { e.preventDefault(); void save(); }}>
       <h3>始め方</h3>
-      {!o.ready && <p className="small">顧問の税理士がいる会社のための帳簿です。決算と申告の判断は、会社と税理士が行います。税理士がいない会社、外貨・工事の原価・部門ごとの計算が要る会社には、市販の会計ソフトをお勧めします。はじめの 3 か月は、いまの会計と並べて付けて、数字が合うことを確かめてください。</p>}
+      {!o.ready && <p className="small">中小の法人のための会計です。外貨・工事の原価・部門ごとの計算と、税金の申告書の作成には、まだ対応していません。はじめの 3 か月は、いまの会計と並べて付けて、数字が合うことを確かめてください。</p>}
       <div className="exp-grid">
         <label>付け始める月<input type="month" value={v.startMonth} max={today().slice(0, 7)} disabled={o.periods.length > 0} onChange={set('startMonth')} /><span className="muted small">年度の始めの月（{o.fiscalStartMonth} 月）からがおすすめです</span></label>
-        <label>消費税<select value={v.taxpayer} onChange={set('taxpayer')}><option value="">分からない（税理士に確かめる）</option><option value="taxable">納めている（課税事業者）</option><option value="exempt">納めていない（免税事業者）</option></select></label>
+        <label>消費税<select value={v.taxpayer} onChange={set('taxpayer')}><option value="">分からない</option><option value="taxable">納めている（課税事業者）</option><option value="exempt">納めていない（免税事業者）</option></select></label>
         {v.taxpayer !== 'exempt' && <label>計算のしかた<select value={v.taxRule} onChange={set('taxRule')}><option value="">分からない</option><option value="general">原則</option><option value="simple">簡易課税か、2 割などの特例</option></select></label>}
         {v.taxpayer !== 'exempt' && <label>帳簿の書き方<select value={v.taxMethod} onChange={set('taxMethod')}><option value="">分からない（税込で出します）</option><option value="included">税込</option><option value="excluded">税抜</option></select></label>}
       </div>
@@ -58,7 +58,7 @@ type Row = { accountId: string; name: string; section: BkSection; amount: string
 const toNumber = (s: string) => { const t = s.normalize('NFKC').replace(/[,\s円]/g, '').replace(/^[△▲]/, '-'); return /^-?\d+$/.test(t) ? Number(t) : 0; };
 
 /** 始めの残高（決算書か試算表から読むか、手で入れる）。 */
-function Opening({ o, onSaved }: { o: BookkeepingOverview; onSaved: () => void }) {
+function Opening({ o, onSaved }: { o: AccountingOverview; onSaved: () => void }) {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [date, setDate] = useState('');
   const [note, setNote] = useState<ExpenseNote>(null);
@@ -69,11 +69,11 @@ function Opening({ o, onSaved }: { o: BookkeepingOverview; onSaved: () => void }
     return [...o.accounts.filter((a) => a.active && (bkIsBalance(a.section) || by.has(a.id))).map((a) => ({ accountId: a.id, name: a.name, section: a.section, amount: by.get(a.id) ? String(by.get(a.id)) : '' })),
       ...list.filter((r) => !r.accountId).map((r) => ({ accountId: '', name: r.name ?? '', section: r.section ?? 'current-asset' as BkSection, amount: String(r.amount) }))];
   }, [o.accounts]);
-  const open = async () => { try { const r = await api.bookkeeping.opening(); setDate(r.date); setRows(base(r.rows)); } catch (e) { setNote({ kind: 'error', text: describeError(e, '読めませんでした') }); } };
+  const open = async () => { try { const r = await api.accounting.opening(); setDate(r.date); setRows(base(r.rows)); } catch (e) { setNote({ kind: 'error', text: describeError(e, '読めませんでした') }); } };
   const read = async (f: File) => {
     setBusy(true); setNote(null);
     try {
-      const [r, cur] = await Promise.all([api.bookkeeping.readOpening(f), api.bookkeeping.opening()]);
+      const [r, cur] = await Promise.all([api.accounting.readOpening(f), api.accounting.opening()]);
       setDate(cur.date); setRows(base(r.rows));
       setNote({ kind: r.gap === 0 ? 'ok' : 'error', text: r.gap === 0 ? '読み取りました。決算書と同じか、確かめてから保存してください。' : `読み取りましたが、左右の合計が ${yen(Math.abs(r.gap))} 合いません。決算書と見比べて直してください。` });
     } catch (e) { setNote({ kind: 'error', text: describeError(e, '読み取れませんでした') }); } finally { setBusy(false); }
@@ -82,7 +82,7 @@ function Opening({ o, onSaved }: { o: BookkeepingOverview; onSaved: () => void }
     if (!rows) return;
     setBusy(true);
     try {
-      await api.bookkeeping.saveOpening(rows.map((r) => ({ accountId: r.accountId, name: r.name, section: r.section, amount: toNumber(r.amount) })));
+      await api.accounting.saveOpening(rows.map((r) => ({ accountId: r.accountId, name: r.name, section: r.section, amount: toNumber(r.amount) })));
       setNote({ kind: 'ok', text: '始めの残高を保存しました。' }); setRows(null); onSaved();
     } catch (e) { setNote({ kind: 'error', text: describeError(e, '保存できませんでした') }); } finally { setBusy(false); }
   };
@@ -121,9 +121,9 @@ function Opening({ o, onSaved }: { o: BookkeepingOverview; onSaved: () => void }
 }
 
 /** 経理の担当と、見るだけの人。 */
-function People({ o, onSaved }: { o: BookkeepingOverview; onSaved: () => void }) {
+function People({ o, onSaved }: { o: AccountingOverview; onSaved: () => void }) {
   const [note, setNote] = useState<ExpenseNote>(null);
-  const save = async (p: Partial<Pick<BookkeepingSettings, 'officerUserIds' | 'viewerUserIds'>>) => { try { await api.bookkeeping.saveSettings(p); setNote(null); onSaved(); } catch (e) { setNote({ kind: 'error', text: describeError(e, '保存できませんでした') }); } };
+  const save = async (p: Partial<Pick<AccountingSettings, 'officerUserIds' | 'viewerUserIds'>>) => { try { await api.accounting.saveSettings(p); setNote(null); onSaved(); } catch (e) { setNote({ kind: 'error', text: describeError(e, '保存できませんでした') }); } };
   const list = (label: string, key: 'officerUserIds' | 'viewerUserIds', empty: string) => {
     const ids = o.settings[key];
     return (
@@ -147,12 +147,12 @@ function People({ o, onSaved }: { o: BookkeepingOverview; onSaved: () => void })
 }
 
 /** 給与の合計をつなぐ（人事の担当だけ）。 */
-function Payroll({ o, onSaved }: { o: BookkeepingOverview; onSaved: () => void }) {
+function Payroll({ o, onSaved }: { o: AccountingOverview; onSaved: () => void }) {
   const [ask, setAsk] = useState('');
   const [note, setNote] = useState<ExpenseNote>(null);
   const run = async (linked: boolean, confirmed: boolean) => {
     try {
-      const r = await api.bookkeeping.setPayroll(linked, confirmed);
+      const r = await api.accounting.setPayroll(linked, confirmed);
       if (r.confirm) { setAsk(r.confirm.replace(/\*\*/g, '')); return; }
       setAsk(''); setNote({ kind: 'ok', text: linked ? 'つなぎました。確定した給与の合計が、帳簿に入ります。' : '外しました。これからの給与は、帳簿に入りません。' }); onSaved();
     } catch (e) { setNote({ kind: 'error', text: describeError(e, '変えられませんでした') }); }
@@ -172,10 +172,10 @@ function Payroll({ o, onSaved }: { o: BookkeepingOverview; onSaved: () => void }
 }
 
 /** 科目の一覧。 */
-function Accounts({ o, onSaved }: { o: BookkeepingOverview; onSaved: () => void }) {
+function Accounts({ o, onSaved }: { o: AccountingOverview; onSaved: () => void }) {
   const [note, setNote] = useState<ExpenseNote>(null);
   const [add, setAdd] = useState({ name: '', section: 'sga' as BkSection });
-  const save = async (input: Record<string, unknown>, text: string) => { try { await api.bookkeeping.saveAccount(input); setNote({ kind: 'ok', text }); onSaved(); return true; } catch (e) { setNote({ kind: 'error', text: describeError(e, '保存できませんでした') }); return false; } };
+  const save = async (input: Record<string, unknown>, text: string) => { try { await api.accounting.saveAccount(input); setNote({ kind: 'ok', text }); onSaved(); return true; } catch (e) { setNote({ kind: 'error', text: describeError(e, '保存できませんでした') }); return false; } };
   const cost = (a: BkAccount) => a.section === 'cogs' || a.section === 'sga';
   return (
     <details className="exp-rules">
@@ -205,14 +205,14 @@ function Accounts({ o, onSaved }: { o: BookkeepingOverview; onSaved: () => void 
 /** 会社の覚え（相手と科目）。 */
 function Rules({ accounts }: { accounts: BkAccount[] }) {
   const [list, setList] = useState<BkRule[] | null>(null);
-  const load = () => api.bookkeeping.rules().then((r) => setList(r.rules)).catch(() => setList([]));
+  const load = () => api.accounting.rules().then((r) => setList(r.rules)).catch(() => setList([]));
   const names = new Map(accounts.map((a) => [a.id, a.name]));
   useEffect(() => setList(null), [accounts]);
   return (
     <details className="exp-rules" onToggle={(e) => { if (e.currentTarget.open && !list) void load(); }}>
       <summary>覚え（相手ごとの科目）</summary>
       {list?.length === 0 && <p className="muted small">まだありません。科目を直すか「これでよい」を押すと、覚えます。</p>}
-      <ul className="bk-checks">{(list ?? []).map((r) => <li key={r.id}>{r.party || r.key}（{r.direction === 'in' ? '入金' : '出金'}）→ {names.get(r.accountId) ?? ''} <button className="link small" onClick={() => void api.bookkeeping.deleteRule(r.id).then(load)}>削除</button></li>)}</ul>
+      <ul className="bk-checks">{(list ?? []).map((r) => <li key={r.id}>{r.party || r.key}（{r.direction === 'in' ? '入金' : '出金'}）→ {names.get(r.accountId) ?? ''} <button className="link small" onClick={() => void api.accounting.deleteRule(r.id).then(load)}>削除</button></li>)}</ul>
     </details>
   );
 }

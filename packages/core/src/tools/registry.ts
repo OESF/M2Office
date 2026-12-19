@@ -35,7 +35,7 @@ import type { PrintDesignToolContext } from '../print-designs/tools.js';
 import type { LibraryToolContext } from '../library/tools.js';
 import type { ReceptionToolContext } from '../reception/tools.js';
 import type { ExpenseToolContext } from '../expenses/tools.js';
-import type { BookkeepingToolContext } from '../bookkeeping/tools.js';
+import type { AccountingToolContext } from '../accounting/tools.js';
 import type { MailToolContext } from '../mail/tools.js';
 import type { ReservationService } from '../reservations/service.js';
 import type { ReservationSettings } from '@m2office/shared';
@@ -228,8 +228,8 @@ export interface ToolContext {
   reception?: ReceptionToolContext;
   /** 経費の精算（内蔵の拡張。仕様書 第57章）。使えるかどうかは、処理が呼ぶたびに確かめる。 */
   expenses?: ExpenseToolContext;
-  /** 帳簿づけ（内蔵の拡張。仕様書 第58章）。使えるか・見られる人かは、処理が呼ぶたびに確かめる。 */
-  bookkeeping?: BookkeepingToolContext;
+  /** 会計（内蔵の拡張。仕様書 第58章）。使えるか・見られる人かは、処理が呼ぶたびに確かめる。 */
+  accounting?: AccountingToolContext;
   /** サイトの更新（内蔵の拡張。仕様書 第45章）。使えるかどうかは、ツールが呼ぶたびに確かめる。 */
   siteUpdates?: SiteUpdateToolContext;
   /** 会社の見た目（仕様書 第46章）。変えられるのは管理者だけ（サービスが確かめる）。無ければ「使えない」と返す。 */

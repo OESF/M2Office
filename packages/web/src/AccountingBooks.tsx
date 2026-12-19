@@ -1,25 +1,25 @@
 /**
- * @file 帳簿と経営の相談の画面（仕様書 第58.8.1節・第58.9節）。月の推移・試算表・仕訳帳・元帳と、今月の読み・相談・「もしも」の計算。
+ * @file 帳簿と経営の相談の画面（仕様書 第58.8.1節・第58.9節）。月の推移・決算書・試算表・仕訳帳・元帳と、今月の読み・相談・「もしも」の計算。
  *
  * 数字はサーバーの決まったプログラムが計算したものを、そのまま出す。画面では足し引きしない。
  */
 
 import { Fragment, useCallback, useEffect, useState } from 'react';
-import { BK_LIMITS, BK_SECTION_LABELS, BK_WHAT_IF_NONE, bkEntryNumber, bkFiscalYear, bkShiftMonth, type BkAdvice, type BkEntry, type BkMonthResult, type BkNote, type BkTrial, type BkWhatIf } from '@m2office/shared';
-import { api, describeError, type BookkeepingOverview } from './api.js';
-import { AccountSelect, EntryItem, monthText } from './BookkeepingEntry.js';
+import { BK_LIMITS, BK_SECTION_LABELS, BK_WHAT_IF_NONE, bkEntryNumber, bkFiscalYear, bkShiftMonth, type BkAdvice, type BkEntry, type BkMonthResult, type BkNote, type BkStatementLine, type BkStatements, type BkTrial, type BkWhatIf } from '@m2office/shared';
+import { api, describeError, type AccountingOverview } from './api.js';
+import { AccountSelect, EntryItem, monthText } from './AccountingEntry.js';
 import { ExpenseNoteText, today, yen, type ExpenseNote } from './ExpenseForm.js';
 
 const num = (n: number): string => (n < 0 ? `△${Math.abs(n).toLocaleString('ja-JP')}` : n.toLocaleString('ja-JP'));
-type View = 'months' | 'trial' | 'journal' | 'ledger';
+type View = 'months' | 'statements' | 'trial' | 'journal' | 'ledger';
 const LINES: [keyof BkMonthResult, string, boolean][] = [['sales', '売上高', true], ['cogs', '売上原価', false], ['gross', '粗利', true], ['sga', '販売費と管理費', false], ['operating', '営業の利益', true], ['ordinary', '経常の利益', false], ['profit', '利益（決算の前）', true],
   ['cash', '月末の現金と預金', false], ['receivable', '月末の売掛', false], ['payable', '月末の買掛と未払', false]];
 
-/** 帳簿を見る画面。見るだけの人には、月の推移と試算表だけを出す。 */
-export function BookkeepingBooks({ o, changeKey, onChanged }: { o: BookkeepingOverview; changeKey: string; onChanged: () => void }) {
+/** 帳簿を見る画面。見るだけの人には、月の推移・決算書・試算表だけを出す。 */
+export function AccountingBooks({ o, changeKey, onChanged }: { o: AccountingOverview; changeKey: string; onChanged: () => void }) {
   const [view, setView] = useState<View>('months');
   const [month, setMonth] = useState(() => (o.periods.at(-1)?.month ?? o.open ?? today().slice(0, 7)));
-  const views: [View, string][] = [['months', '月の推移'], ['trial', '試算表'], ...(o.roles.officer ? [['journal', '仕訳帳'], ['ledger', '元帳']] as [View, string][] : [])];
+  const views: [View, string][] = [['months', '月の推移'], ['statements', '決算書'], ['trial', '試算表'], ...(o.roles.officer ? [['journal', '仕訳帳'], ['ledger', '元帳']] as [View, string][] : [])];
   return (
     <div className="exp-review">
       <div className="row wrap exp-bar">
@@ -28,6 +28,7 @@ export function BookkeepingBooks({ o, changeKey, onChanged }: { o: BookkeepingOv
         <input type="month" aria-label="月" value={month} min={o.settings.startMonth ?? undefined} max={today().slice(0, 7)} onChange={(e) => e.target.value && setMonth(e.target.value)} />
       </div>
       {view === 'months' && <Months month={month} changeKey={changeKey} />}
+      {view === 'statements' && <Statements o={o} month={month} changeKey={changeKey} />}
       {view === 'trial' && <Trial o={o} month={month} changeKey={changeKey} />}
       {view === 'journal' && <Journal o={o} month={month} changeKey={changeKey} onChanged={onChanged} />}
       {view === 'ledger' && <Ledger o={o} month={month} changeKey={changeKey} />}
@@ -38,7 +39,7 @@ export function BookkeepingBooks({ o, changeKey, onChanged }: { o: BookkeepingOv
 function Months({ month, changeKey }: { month: string; changeKey: string }) {
   const [d, setD] = useState<{ from: string; to: string; results: BkMonthResult[] } | null>(null);
   const [error, setError] = useState('');
-  useEffect(() => { api.bookkeeping.results(month).then((r) => { setD(r); setError(''); }).catch((e) => setError(describeError(e, '読めませんでした'))); }, [month, changeKey]);
+  useEffect(() => { api.accounting.results(month).then((r) => { setD(r); setError(''); }).catch((e) => setError(describeError(e, '読めませんでした'))); }, [month, changeKey]);
   if (error) return <p className="error">{error}</p>;
   if (!d) return <p className="muted">読み込み中…</p>;
   if (d.results.length === 0) return <p className="muted">この年度の数字は、まだありません。</p>;
@@ -46,18 +47,18 @@ function Months({ month, changeKey }: { month: string; changeKey: string }) {
     <>
       <p className="muted small">{monthText(d.from)} から {monthText(d.to)} の年度。単位は円。決算の前の数字です。</p>
       <div className="table-scroll"><table className="table bk-table">
-        <thead><tr><th /> {d.results.map((r) => <th key={r.month} className="num">{Number(r.month.slice(5))} 月{!r.closed && <span className="muted small">（締め前）</span>}</th>)}</tr></thead>
+        <thead><tr><th />{d.results.map((r) => <th key={r.month} className="num">{Number(r.month.slice(5))} 月{!r.closed && <span className="muted small">（締め前）</span>}</th>)}</tr></thead>
         <tbody>{LINES.map(([k, label, strong]) => <tr key={k} className={strong ? 'is-strong' : ''}><th scope="row">{label}</th>{d.results.map((r) => <td key={r.month} className="num">{num(r[k] as number)}</td>)}</tr>)}</tbody>
       </table></div>
     </>
   );
 }
 
-function Trial({ o, month, changeKey }: { o: BookkeepingOverview; month: string; changeKey: string }) {
+function Trial({ o, month, changeKey }: { o: AccountingOverview; month: string; changeKey: string }) {
   const [whole, setWhole] = useState(true);
   const [d, setD] = useState<{ trial: BkTrial; closed: boolean } | null>(null);
   const [error, setError] = useState('');
-  useEffect(() => { api.bookkeeping.trial(whole ? bkFiscalYear(month, o.fiscalStartMonth).from : month, month).then((r) => { setD(r); setError(''); }).catch((e) => setError(describeError(e, '読めませんでした'))); }, [month, whole, changeKey, o.fiscalStartMonth]);
+  useEffect(() => { api.accounting.trial(whole ? bkFiscalYear(month, o.fiscalStartMonth).from : month, month).then((r) => { setD(r); setError(''); }).catch((e) => setError(describeError(e, '読めませんでした'))); }, [month, whole, changeKey, o.fiscalStartMonth]);
   if (error) return <p className="error">{error}</p>;
   if (!d) return <p className="muted">読み込み中…</p>;
   const t = d.trial;
@@ -85,18 +86,17 @@ function Trial({ o, month, changeKey }: { o: BookkeepingOverview; month: string;
   );
 }
 
-function Journal({ o, month, changeKey, onChanged }: { o: BookkeepingOverview; month: string; changeKey: string; onChanged: () => void }) {
+function Journal({ o, month, changeKey, onChanged }: { o: AccountingOverview; month: string; changeKey: string; onChanged: () => void }) {
   const [q, setQ] = useState('');
   const [all, setAll] = useState(false);
   const [d, setD] = useState<{ entries: BkEntry[]; total: number } | null>(null);
   const [note, setNote] = useState<ExpenseNote>(null);
-  const [adding, setAdding] = useState(false);
-  const load = useCallback(() => api.bookkeeping.entries({ ...(all ? {} : { month }), ...(q.trim() ? { q } : {}) }).then(setD).catch((e) => setNote({ kind: 'error', text: describeError(e, '読めませんでした') })), [month, q, all]);
+  const load = useCallback(() => api.accounting.entries({ ...(all ? {} : { month }), ...(q.trim() ? { q } : {}) }).then(setD).catch((e) => setNote({ kind: 'error', text: describeError(e, '読めませんでした') })), [month, q, all]);
   useEffect(() => { const t = setTimeout(() => void load(), 250); return () => clearTimeout(t); }, [load, changeKey]);
   const changed = () => { void load(); onChanged(); };
   const more = async () => {
     if (!d) return;
-    const r = await api.bookkeeping.entries({ ...(all ? {} : { month }), ...(q.trim() ? { q } : {}), offset: String(d.entries.length) });
+    const r = await api.accounting.entries({ ...(all ? {} : { month }), ...(q.trim() ? { q } : {}), offset: String(d.entries.length) });
     setD({ total: r.total, entries: [...d.entries, ...r.entries] });
   };
   return (
@@ -104,9 +104,7 @@ function Journal({ o, month, changeKey, onChanged }: { o: BookkeepingOverview; m
       <div className="row wrap exp-bar">
         <input type="search" value={q} placeholder="相手・摘要で探す" aria-label="探す" onChange={(e) => setQ(e.target.value)} />
         <label className="exp-check small"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />すべての月</label>
-        {!adding && <button className="btn ghost small" onClick={() => setAdding(true)}>仕訳を入れる</button>}
       </div>
-      {adding && <NewEntry o={o} onClose={() => setAdding(false)} onSaved={(n) => { setAdding(false); setNote({ kind: 'ok', text: `仕訳 ${bkEntryNumber(n)} を入れました。` }); changed(); }} />}
       <ExpenseNoteText note={note} />
       {d && d.total === 0 && <p className="muted">仕訳はありません。</p>}
       <ul className="exp-list">{(d?.entries ?? []).map((e) => <EntryItem key={e.id} entry={e} accounts={o.accounts} onChanged={changed} />)}</ul>
@@ -115,47 +113,53 @@ function Journal({ o, month, changeKey, onChanged }: { o: BookkeepingOverview; m
   );
 }
 
-/** 借方と貸方の行で仕訳を入れる（税理士の決算の仕訳もここから）。 */
-function NewEntry({ o, onClose, onSaved }: { o: BookkeepingOverview; onClose: () => void; onSaved: (no: number) => void }) {
-  type Row = { side: 'debit' | 'credit'; accountId: string; amount: string };
-  const [v, setV] = useState({ date: today(), party: '', memo: '', adviser: false });
-  const [rows, setRows] = useState<Row[]>([{ side: 'debit', accountId: '', amount: '' }, { side: 'credit', accountId: '', amount: '' }]);
-  const [note, setNote] = useState<ExpenseNote>(null);
-  const set = (n: number, p: Partial<Row>) => setRows(rows.map((r, k) => (k === n ? { ...r, ...p } : r)));
-  const save = async () => {
-    try {
-      const lines = rows.filter((r) => r.accountId && r.amount).map((r) => ({ side: r.side, accountId: r.accountId, amount: Number(r.amount.replace(/[,，]/g, '')), tax: v.adviser ? 'none' : o.accounts.find((a) => a.id === r.accountId)?.tax ?? 'none' }));
-      onSaved((await api.bookkeeping.addEntry({ ...v, lines })).entry.no);
-    } catch (e) { setNote({ kind: 'error', text: describeError(e, '入れられませんでした') }); }
-  };
+/** 決算書の 1 枚。 */
+function Sheet({ title, lines }: { title: string; lines: BkStatementLine[] }) {
   return (
-    <form className="card exp-form" onSubmit={(e) => { e.preventDefault(); void save(); }}>
-      <label className="exp-check"><input type="checkbox" checked={v.adviser} onChange={(e) => setV({ ...v, adviser: e.target.checked })} />税理士の決算の仕訳（日付の入る年度の最後の日に入れます。締めた後でも入れられます）</label>
-      <div className="exp-grid">
-        <label>日付<input type="date" value={v.date} onChange={(e) => setV({ ...v, date: e.target.value })} /></label>
-        <label>相手<input value={v.party} maxLength={BK_LIMITS.partyChars} onChange={(e) => setV({ ...v, party: e.target.value })} /></label>
-        <label>摘要<input value={v.memo} maxLength={BK_LIMITS.memoChars} onChange={(e) => setV({ ...v, memo: e.target.value })} /></label>
-      </div>
-      {rows.map((r, n) => (
-        <div key={n} className="row wrap exp-bar">
-          <select value={r.side} aria-label="借方か貸方か" onChange={(e) => set(n, { side: e.target.value as Row['side'] })}><option value="debit">借方</option><option value="credit">貸方</option></select>
-          <AccountSelect accounts={o.accounts} value={r.accountId} onChange={(accountId) => set(n, { accountId })} />
-          <input inputMode="numeric" value={r.amount} placeholder="円" aria-label="額" onChange={(e) => set(n, { amount: e.target.value })} />
-          {rows.length > 2 && <button type="button" className="btn ghost small" onClick={() => setRows(rows.filter((_, k) => k !== n))}>削除</button>}
-        </div>
-      ))}
-      <ExpenseNoteText note={note} />
-      <div className="row"><button type="button" className="btn ghost small" onClick={() => setRows([...rows, { side: 'debit', accountId: '', amount: '' }])}>行を足す</button><button className="btn small">入れる</button><button type="button" className="btn ghost small" onClick={onClose}>キャンセル</button></div>
-    </form>
+    <section>
+      <h3>{title}</h3>
+      <div className="table-scroll"><table className="table bk-table bk-sheet"><tbody>
+        {lines.map((l, n) => <tr key={n} className={l.amount === null ? 'is-section' : l.strong ? 'is-strong' : ''}><th scope="row" className={`bk-l${l.level}`} colSpan={l.amount === null ? 2 : 1}>{l.label}</th>{l.amount !== null && <td className="num">{num(l.amount)}</td>}</tr>)}
+      </tbody></table></div>
+    </section>
   );
 }
 
-function Ledger({ o, month, changeKey }: { o: BookkeepingOverview; month: string; changeKey: string }) {
+/** 決算書（貸借対照表・損益計算書・株主資本等変動計算書・キャッシュフロー計算書）。月でも年度でも出せる。 */
+function Statements({ o, month, changeKey }: { o: AccountingOverview; month: string; changeKey: string }) {
+  const [whole, setWhole] = useState(true);
+  const [s, setS] = useState<BkStatements | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => { api.accounting.statements(whole ? bkFiscalYear(month, o.fiscalStartMonth).from : month, month).then((r) => { setS(r.statements); setError(''); }).catch((e) => setError(describeError(e, '読めませんでした'))); }, [month, whole, changeKey, o.fiscalStartMonth]);
+  if (error) return <p className="error">{error}</p>;
+  if (!s) return <p className="muted">読み込み中…</p>;
+  return (
+    <>
+      <div className="row wrap exp-bar">
+        <span className="muted small">{monthText(s.from)}{s.from === s.to ? '' : ` から ${monthText(s.to)}`}{s.locked ? '' : s.closed ? '（決算の前）' : '（締める前の月を含みます）'}。単位は円</span>
+        <span className="grow" />
+        <label className="exp-check small"><input type="checkbox" checked={whole} onChange={(e) => setWhole(e.target.checked)} />年度の始めから</label>
+      </div>
+      {s.problems.map((p) => <p key={p} className="error">{p}。</p>)}
+      <div className="bk-sheets"><Sheet title="貸借対照表" lines={s.balance.assets} /><Sheet title="負債と純資産" lines={s.balance.liabilities} /><Sheet title="損益計算書" lines={s.income} /><Sheet title="キャッシュフロー計算書" lines={s.cashflow} /></div>
+      <section>
+        <h3>株主資本等変動計算書</h3>
+        <div className="table-scroll"><table className="table bk-table">
+          <thead><tr><th /><th className="num">始めの残高</th><th className="num">当期純利益</th><th className="num">そのほかの動き</th><th className="num">終わりの残高</th></tr></thead>
+          <tbody>{s.equity.map((e) => <tr key={e.name}><th scope="row">{e.name}</th>{[e.opening, e.profit, e.other, e.closing].map((n, k) => <td key={k} className="num">{num(n)}</td>)}</tr>)}</tbody>
+        </table></div>
+      </section>
+      {s.notes.map((n) => <p key={n} className="muted small">{n}。</p>)}
+    </>
+  );
+}
+
+function Ledger({ o, month, changeKey }: { o: AccountingOverview; month: string; changeKey: string }) {
   const [id, setId] = useState(o.banks[0]?.accountId ?? o.accounts[0]?.id ?? '');
   const [from, setFrom] = useState(month);
-  const [d, setD] = useState<Awaited<ReturnType<typeof api.bookkeeping.ledger>> | null>(null);
+  const [d, setD] = useState<Awaited<ReturnType<typeof api.accounting.ledger>> | null>(null);
   const [error, setError] = useState('');
-  useEffect(() => { if (from > month) setFrom(month); else if (id) api.bookkeeping.ledger(id, from, month).then((r) => { setD(r); setError(''); }).catch((e) => setError(describeError(e, '読めませんでした'))); }, [id, from, month, changeKey]);
+  useEffect(() => { if (from > month) setFrom(month); else if (id) api.accounting.ledger(id, from, month).then((r) => { setD(r); setError(''); }).catch((e) => setError(describeError(e, '読めませんでした'))); }, [id, from, month, changeKey]);
   return (
     <>
       <div className="row wrap exp-bar"><AccountSelect accounts={o.accounts} value={id} onChange={setId} /><button className="btn ghost small" onClick={() => setFrom(bkShiftMonth(from, -1))}>前の月も出す</button></div>
@@ -195,7 +199,7 @@ function AdviceView({ a, onAnswer }: { a: BkAdvice; onAnswer: (question: string)
         </section>
       )}
       {a.questions.length > 0 && <section><h3>教えてください</h3><ul className="bk-asks">{a.questions.map((q, n) => <li key={n}>{q} <button className="btn ghost small" onClick={() => onAnswer(q)}>答える</button></li>)}</ul></section>}
-      {a.taxQuestions.length > 0 && <section><h3>税理士に聞くこと</h3><ul>{a.taxQuestions.map((q, n) => <li key={n}>{q}</li>)}</ul></section>}
+      {a.taxQuestions.length > 0 && <section><h3>税金のことで確かめること</h3><ul>{a.taxQuestions.map((q, n) => <li key={n}>{q}</li>)}</ul><p className="muted small">国税庁のサイトか、税務署の電話相談で確かめられます。</p></section>}
       <details className="exp-rules"><summary>もとにした数字</summary><ul>{a.facts.map((f) => <li key={f.id}>{f.text}</li>)}</ul></details>
       <p className="muted small">{monthText(a.month)}までの帳簿から{a.closed ? '' : '（まだ締めていない月です。数字は変わることがあります）'}。選ぶのは経営者です。{a.dropped > 0 ? `数字の根拠を確かめられなかった文を ${a.dropped} つ、出していません。` : ''}</p>
     </div>
@@ -203,7 +207,7 @@ function AdviceView({ a, onAnswer }: { a: BkAdvice; onAnswer: (question: string)
 }
 
 /** 経営の相談（今月の読み・相談・もしも・会社の事情）。 */
-export function BookkeepingAdvice() {
+export function AccountingAdvice() {
   const [reading, setReading] = useState<BkAdvice | null>(null);
   const [answer, setAnswer] = useState<BkAdvice | null>(null);
   const [notes, setNotes] = useState<BkNote[]>([]);
@@ -216,13 +220,13 @@ export function BookkeepingAdvice() {
     try { await fn(); } catch (e) { setNote({ kind: 'error', text: describeError(e, 'うまくいきませんでした') }); } finally { setBusy(''); }
   }, []);
   useEffect(() => {
-    api.bookkeeping.notes().then((r) => setNotes(r.notes)).catch(() => undefined);
-    void run('reading', async () => setReading((await api.bookkeeping.advice()).advice));
+    api.accounting.notes().then((r) => setNotes(r.notes)).catch(() => undefined);
+    void run('reading', async () => setReading((await api.accounting.advice()).advice));
   }, [run]);
-  const remember = (text: string) => run('note', async () => { const r = await api.bookkeeping.addNote(text); setNotes((l) => [r.note, ...l]); setMemo(''); });
+  const remember = (text: string) => run('note', async () => { const r = await api.accounting.addNote(text); setNotes((l) => [r.note, ...l]); setMemo(''); });
   return (
     <div className="exp-review">
-      <form className="row wrap exp-bar" onSubmit={(e) => { e.preventDefault(); void run('ask', async () => setAnswer((await api.bookkeeping.consult(q)).advice)); }}>
+      <form className="row wrap exp-bar" onSubmit={(e) => { e.preventDefault(); void run('ask', async () => setAnswer((await api.accounting.consult(q)).advice)); }}>
         <input type="search" value={q} maxLength={1000} placeholder="人を 1 人増やしてだいじょうぶ？／なぜ利益が減った？" aria-label="相談したいこと" onChange={(e) => setQ(e.target.value)} />
         <button className="btn" disabled={!!busy || !q.trim()}>{busy === 'ask' ? '考えています…' : '相談する'}</button>
       </form>
@@ -230,7 +234,7 @@ export function BookkeepingAdvice() {
       {answer && <div className="card"><AdviceView a={answer} onAnswer={(x) => setMemo(`${x} → `)} /></div>}
       <WhatIf />
       <section className="card">
-        <div className="row wrap exp-bar"><h3>{reading ? `${monthText(reading.month)}の読み` : '今月の読み'}</h3><span className="grow" /><button className="btn ghost small" disabled={!!busy} onClick={() => void run('reading', async () => setReading((await api.bookkeeping.advice(true)).advice))}>読み直す</button></div>
+        <div className="row wrap exp-bar"><h3>{reading ? `${monthText(reading.month)}の読み` : '今月の読み'}</h3><span className="grow" /><button className="btn ghost small" disabled={!!busy} onClick={() => void run('reading', async () => setReading((await api.accounting.advice(true)).advice))}>読み直す</button></div>
         {busy === 'reading' && <p className="muted">数字を読んでいます…</p>}
         {reading && busy !== 'reading' && <AdviceView a={reading} onAnswer={(x) => setMemo(`${x} → `)} />}
       </section>
@@ -240,7 +244,7 @@ export function BookkeepingAdvice() {
           <input type="text" className="grow bk-memo" value={memo} maxLength={BK_LIMITS.noteChars} placeholder="6 月は毎年、展示会の費用がかかる" aria-label="覚えること" onChange={(e) => setMemo(e.target.value)} />
           <button className="btn ghost small" disabled={!!busy || !memo.trim()}>覚える</button>
         </form>
-        <ul className="bk-checks">{notes.map((n) => <li key={n.id}>{n.text} <button className="link small" onClick={() => void run('note', async () => { await api.bookkeeping.deleteNote(n.id); setNotes((l) => l.filter((x) => x.id !== n.id)); })}>削除</button></li>)}</ul>
+        <ul className="bk-checks">{notes.map((n) => <li key={n.id}>{n.text} <button className="link small" onClick={() => void run('note', async () => { await api.accounting.deleteNote(n.id); setNotes((l) => l.filter((x) => x.id !== n.id)); })}>削除</button></li>)}</ul>
       </section>
     </div>
   );
@@ -252,12 +256,12 @@ const FIELDS: [keyof BkWhatIf, string, string][] = [['pricePct', '値段', '%'],
 function WhatIf() {
   const [q, setQ] = useState('');
   const [w, setW] = useState<Record<keyof BkWhatIf, string>>(() => Object.fromEntries(FIELDS.map(([k]) => [k, ''])) as Record<keyof BkWhatIf, string>);
-  const [r, setR] = useState<Awaited<ReturnType<typeof api.bookkeeping.whatIf>> | null>(null);
+  const [r, setR] = useState<Awaited<ReturnType<typeof api.accounting.whatIf>> | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<ExpenseNote>(null);
   const run = async (input: { question?: string; params?: BkWhatIf }) => {
     setBusy(true); setNote(null);
-    try { const x = await api.bookkeeping.whatIf(input); setR(x); setW(Object.fromEntries(FIELDS.map(([k]) => [k, x.params[k] ? String(x.params[k]) : ''])) as Record<keyof BkWhatIf, string>); } catch (e) { setR(null); setNote({ kind: 'error', text: describeError(e, '計算できませんでした') }); } finally { setBusy(false); }
+    try { const x = await api.accounting.whatIf(input); setR(x); setW(Object.fromEntries(FIELDS.map(([k]) => [k, x.params[k] ? String(x.params[k]) : ''])) as Record<keyof BkWhatIf, string>); } catch (e) { setR(null); setNote({ kind: 'error', text: describeError(e, '計算できませんでした') }); } finally { setBusy(false); }
   };
   const numeric = () => ({ ...BK_WHAT_IF_NONE, ...Object.fromEntries(FIELDS.map(([k]) => [k, Number(w[k].normalize('NFKC').replace(/,/g, '')) || 0])) }) as BkWhatIf;
   return (

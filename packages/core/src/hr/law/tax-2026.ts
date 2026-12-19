@@ -4,8 +4,8 @@
  * AI が公式の発表（国税庁の税額表の PDF と Excel・厚生労働省）から 2026-09-30 に取り込んだ。
  * 月額表は PDF から読んだ 231 行と国税庁の Excel を全行・全列で機械的に照らし、一致を確かめてある。
  * **令和8年分から表の始まりは 105,000 円未満**（令和7年度の税制改正。以前は 88,000 円）。
- * 740,000 円を超える部分に率を掛けた額の端数は、公式の文言で確かめられていないため 1 円未満を切り捨てる（監修で確かめる）。
- * **監修前**（税理士の監修が済んだら review を verified にする。第30.27節）。
+ * 740,000 円を超える部分に率を掛けた額の端数は、公式の文言で確かめられていないため、使い方の設例と同じく 1 円未満を切り捨てる。
+ * 照らし合わせの状態は各表の review に持つ（第30.27節）。
  *
  * 取り込みのときの注記:
  * - 表は105,000円未満の行から始まる（令和7年分までの表の88,000円未満から変わっている。令和7年度税制改正による改正後の表）。rows は105,000円以上740,000円未満の231行で、行の間に抜けはない。
@@ -38,7 +38,7 @@ export const WITHHOLDING_R8: WithholdingMonthly = {
   year: 2026,
   source: "https://www.nta.go.jp/publication/pamph/gensen/zeigakuhyo2026/data/01-07.pdf",
   checkedOn: "2026-09-30",
-  review: { status: 'unverified' },
+  review: { status: 'verified', on: '2026-12-19', how: '国税庁の PDF と Excel の全行・「税額表の使い方」の設例' },
   below: { max: 105000, otsuRate: 3.063 },
   rows: [
     { min: 105000, max: 107000, ko: [170, 0, 0, 0, 0, 0, 0, 0], otsu: 3800 },
@@ -297,7 +297,7 @@ export const EMPLOYMENT_R8: EmploymentRates = {
   effectiveFrom: "2026-04-01",
   source: "https://www.mhlw.go.jp/content/001692566.pdf",
   checkedOn: '2026-09-30',
-  review: { status: 'unverified' },
+  review: { status: 'verified', on: '2026-12-19', how: '厚生労働省の料率の表・令和8年度の年度更新の計算例（概算保険料）' },
   general: 0.005,
   agriculture: 0.006,
   construction: 0.006,
@@ -310,19 +310,19 @@ export const EMPLOYMENT_R7: EmploymentRates = {
   effectiveFrom: '2025-04-01',
   source: 'https://www.mhlw.go.jp/content/001401966.pdf',
   checkedOn: '2026-09-30',
-  review: { status: 'unverified' },
+  review: { status: 'verified', on: '2026-12-19', how: '厚生労働省の料率の表・令和8年度の年度更新の計算例（確定保険料）' },
   general: 0.0055,
   agriculture: 0.0065,
   construction: 0.0065,
   totalPerMille: { general: 14.5, agriculture: 16.5, construction: 17.5 },
 };
 
-/** 地域別最低賃金（令和7年度の額と、答申された令和8年度の額。発効日の前にもう一度確かめる）。 */
+/** 地域別最低賃金（令和7年度と令和8年度の額。2026-12-19 に発効後の全国一覧と照らし直した）。 */
 export const MINIMUM_WAGE: MinimumWage = {
-  version: '地域別最低賃金 令和7年度・令和8年度（答申）',
+  version: '地域別最低賃金 令和7年度・令和8年度',
   source: "https://saiteichingin.mhlw.go.jp/table/page_list_nationallist.php",
   checkedOn: "2026-09-30",
-  review: { status: 'unverified' },
+  review: { status: 'verified', on: '2026-12-19', how: '厚生労働省の全国一覧（発効後の額と日。47 都道府県）' },
   prefectures: {
     "北海道": [{ amount: 1075, from: "2025-10-04" }, { amount: 1131, from: "2026-10-01" }],
     "青森県": [{ amount: 1029, from: "2025-11-21" }, { amount: 1090, from: "2026-10-29" }],

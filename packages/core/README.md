@@ -122,7 +122,7 @@ src/expenses/    経費の精算（内蔵の拡張。第57章）。置き場（s
                  分からなければ必ず残す。scan-rules.ts は規程のひな形）、給与で返すときの給与との境（payroll.ts。給与の確定と同じ処理で精算済みにする）、
                  規程の読み取りと照らし合わせ（rules.ts。元の文と数を確かめたものだけ）、定期の区間との重なり（passes.ts）、会計への書き出し（export.ts。弥生会計・マネーフォワード・汎用・記録の持ち出し）、
                  ツール（tools.ts。確定の道具は無い）、付属の業務「経費の受付」（agents.ts）
-src/bookkeeping/ 帳簿づけ（内蔵の拡張。第58章の段 1）。決まった計算（calc.ts。試算表・月の推移・もしも。AI は計算しない）、明細の読み方（statement.ts。列・日付・額・行の印）、
+src/accounting/ 会計（内蔵の拡張。第58章の段 1）。決まった計算（calc.ts。試算表・月の推移・もしも。AI は計算しない）、決算書（statements.ts）、明細の読み方（statement.ts。列・日付・額・行の印）、
                  仕訳の決め方（posting.ts。記録との対応・カードの引き落とし・口座の間の移動・消費税の区分）、点検（checks.ts）、AI の科目の案（ai.ts。一覧の中からだけ選ぶ）、
                  経営の相談（advice.ts。材料を作り、文の中の数字を材料と突き合わせて、無い数字のある文を落とす）、元帳（ledger.ts）、書き出し（export.ts。弥生会計・マネーフォワード・
                  Excel・PDF・ZIP）、処理（service.ts。見られる人・取り込み・締め・開け直し・年度を閉じる）、置き場（store.ts。PostgreSQL とメモリ。貸借と締めた月はデータベースの引き金でも守る）、
@@ -218,7 +218,7 @@ src/hr/          人事・給与（内蔵の拡張。第30章）。段 1: 置き
                  打刻・直し・締め・出勤簿・申請・管理簿・知らせ（attendance-service.ts）、置き場（attendance-store.ts）。
                  段 3: 月の給与の計算（payroll.ts。割増・欠勤控除・社会保険料・支援金・雇用保険料・所得税・住民税と行ごとの根拠）、
                  給与の情報・標準報酬月額・家族・下書きの回（payroll-service.ts・payroll-store.ts）、
-                 法令の表（law/。公式の発表から取り込んだデータのファイルと出典・監修の状態、使う日で引く Law）。
+                 法令の表（law/。公式の発表から取り込んだデータのファイルと出典・照らし合わせの状態、使う日で引く Law）。
                  段 4: 回の点検（payroll-review.ts）・確定と明細の配布と振込データと賃金台帳（payroll-service.ts）・
                  全銀協の形式（zengin.ts）・明細の PDF（payslip-pdf.ts）・住民税の決定通知書の読み取り（resident-notice.ts）・
                  試しの計算（payroll-trial.ts）。

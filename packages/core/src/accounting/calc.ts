@@ -7,7 +7,7 @@
 
 import {
   BK_SECTIONS, BK_WHAT_IF_NONE, bkFiscalYear, bkIsBalance, bkIsDebit, bkMonthEnd, bkShiftMonth,
-  type BkAccount, type BkEntry, type BkLine, type BkMonthResult, type BkRole, type BkTrial, type BkTrialRow, type BkWhatIf, type BkWhatIfResult, type BookkeepingSettings,
+  type BkAccount, type BkEntry, type BkLine, type BkMonthResult, type BkRole, type BkTrial, type BkTrialRow, type BkWhatIf, type BkWhatIfResult, type AccountingSettings,
 } from '@m2office/shared';
 
 /** 月・科目・側ごとの合計（置き場が足し算して返す）。 */
@@ -54,14 +54,14 @@ export function totalsOf(entries: BkEntry[]): MonthTotal[] {
 }
 
 /** 税抜で記帳する会社か（免税の会社は税込だけ）。 */
-export const isExcluded = (s: Pick<BookkeepingSettings, 'taxpayer' | 'taxMethod'>): boolean => s.taxpayer === 'taxable' && s.taxMethod === 'excluded';
+export const isExcluded = (s: Pick<AccountingSettings, 'taxpayer' | 'taxMethod'>): boolean => s.taxpayer === 'taxable' && s.taxMethod === 'excluded';
 
 /** 計算に要るもの。 */
 export interface Books {
   accounts: BkAccount[];
   totals: MonthTotal[];
   /** 消費税の扱いと、会社の年度の始まりの月 */
-  settings: Pick<BookkeepingSettings, 'taxpayer' | 'taxMethod'> & { fiscalStartMonth: number };
+  settings: Pick<AccountingSettings, 'taxpayer' | 'taxMethod'> & { fiscalStartMonth: number };
 }
 
 /** 役から科目の ID を引く。 */

@@ -9,7 +9,7 @@
  *   清算期間の実際の時間が総枠（40 時間 × 暦日数 ÷ 7）を超えた分が時間外。清算期間が 1 か月を超えるときは、各月で週の平均が 50 時間を超えた分をその月の時間外にし、
  *   残りを最後の月に清算する。足りない時間は、会社の決まりで次の清算期間に繰り越すか、給与から差し引く。
  *
- * **社会保険労務士の監修の前**（第30.27節）。確定はデバッグモードだけ（ADR-0053）。
+ * **公式の数字の例とは、まだ突き合わせていない**（第30.27節）。対象の人がいる回は、確定をデバッグモードだけにする（payroll-review.ts）。
  */
 
 import type { AttDay, AttFlexStatus, AttPeriod, AttTotals, HrAnnualSettings, HrFlexSettings, HrShift } from '@m2office/shared';

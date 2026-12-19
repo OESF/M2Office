@@ -7,6 +7,7 @@
 
 import type { HrEmployee, HrFamilyMember, HrPayrollProfile, HrTerms, PayCheck, PaySlip } from '@m2office/shared';
 import { reachMonth, shiftMonth } from './payroll.js';
+import { termsOn } from './attendance-service.js';
 
 /** 点検に要るもの。 */
 export interface ReviewInput {
@@ -22,7 +23,9 @@ export interface ReviewInput {
   terms: Map<string, HrTerms[]>;
   attendanceClosed: boolean;
   periodLabel: string;
-  /** 監修前の表を使ったか。 */
+  /** 締めの期間の終わり（YYYY-MM-DD。このときの働き方を見る）。 */
+  periodEnd: string;
+  /** 照らし合わせ前の表を使ったか。 */
   unverified: boolean;
 }
 
@@ -65,7 +68,10 @@ export function reviewRun(input: ReviewInput): PayCheck[] {
   const stops: PayCheck[] = [];
   const checks: PayCheck[] = [];
   if (!input.attendanceClosed) stops.push({ level: 'stop', code: 'not-closed', text: `勤怠（${input.periodLabel}）が締まっていません。締めてから計算し直してください` });
-  if (input.unverified) stops.push({ level: 'stop', code: 'unverified', text: '法令の表が監修前です。監修が済むまで確定できません' });
+  if (input.unverified) stops.push({ level: 'stop', code: 'unverified', text: '法令の表が、公式の計算例と照らし合わせる前です。新しい表が入るまで確定できません' });
+  // 公式の数字の例とまだ突き合わせていない働き方。対象の人がいる回だけ止める（第30.27節）
+  const unchecked = input.slips.filter((s) => ['annual', 'flex'].includes(termsOn(input.terms.get(s.employeeId) ?? [], input.periodEnd)?.schedule ?? ''));
+  for (const s of unchecked) stops.push({ level: 'stop', code: 'unverified', text: '1 年単位の変形労働時間制とフレックスタイム制の時間外の計算は、公式の計算例との照らし合わせが済んでいないため、確定できません', employeeId: s.employeeId, employeeName: s.employeeName ?? '' });
   const monthPrev = shiftMonth(input.premiumMonth, -1);
   const year = Number(input.payMonth.slice(0, 4));
   for (const s of input.slips) {
@@ -74,7 +80,7 @@ export function reviewRun(input: ReviewInput): PayCheck[] {
     const p = input.profiles.get(s.employeeId);
     if (s.net < 0) stops.push({ level: 'stop', code: 'negative', text: `差引支給がマイナスです（${yen(s.net)}）`, ...who });
     for (const w of s.warnings) {
-      if (w.startsWith('法令の表が監修前')) continue;
+      if (w.startsWith('法令の表が照らし合わせ前')) continue;
       if (w.startsWith('雇用条件に賃金の額がありません')) stops.push({ level: 'stop', code: 'no-wage', text: w, ...who });
       else if (MISSING_TABLE.test(w)) stops.push({ level: 'stop', code: 'missing-table', text: w, ...who });
       else checks.push({ level: 'check', code: /最低賃金/.test(w) ? 'min-wage' : /欠勤/.test(w) ? 'absence' : /標準報酬月額が未登録/.test(w) ? 'std-missing' : /表に更新されていません/.test(w) ? 'stale-table' : 'note', text: w, ...who });
@@ -118,14 +124,14 @@ export function reviewRun(input: ReviewInput): PayCheck[] {
 export function reviewOther(input: { slips: PaySlip[]; employees: Map<string, HrEmployee>; profiles: Map<string, HrPayrollProfile>; unverified: boolean }): PayCheck[] {
   const stops: PayCheck[] = [];
   const checks: PayCheck[] = [];
-  if (input.unverified) stops.push({ level: 'stop', code: 'unverified', text: '法令の表が監修前です。監修が済むまで確定できません' });
+  if (input.unverified) stops.push({ level: 'stop', code: 'unverified', text: '法令の表が、公式の計算例と照らし合わせる前です。新しい表が入るまで確定できません' });
   for (const s of input.slips) {
     const who = { employeeId: s.employeeId, employeeName: s.employeeName ?? '' };
     const e = input.employees.get(s.employeeId);
     const p = input.profiles.get(s.employeeId);
     if (s.net < 0 && !s.lines.some((l) => l.basis['訂正前'] !== undefined)) stops.push({ level: 'stop', code: 'negative', text: `差引支給がマイナスです（${s.net.toLocaleString('ja-JP')} 円）`, ...who });
     for (const w of s.warnings) {
-      if (w.startsWith('法令の表が監修前')) continue;
+      if (w.startsWith('法令の表が照らし合わせ前')) continue;
       if (MISSING_TABLE.test(w)) stops.push({ level: 'stop', code: 'missing-table', text: w, ...who });
       else checks.push({ level: 'check', code: /月額表で所得税/.test(w) ? 'bonus-special' : 'note', text: w, ...who });
     }

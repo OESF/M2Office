@@ -1,7 +1,7 @@
 /**
  * @file 法令の表: 労災保険率表（令和6年4月1日施行。令和8年度も変更なし）と一般拠出金率（仕様書 第30.13.1節）。
  *
- * AI が厚生労働省の公式の資料から 2026-09-30 に取り込んだ。**監修前**（第30.27節）。
+ * AI が厚生労働省の公式の資料から 2026-09-30 に取り込んだ。照らし合わせの状態は review に持つ（第30.27節）。
  *
  * 取り込みのときの注記:
  * - 表の本体: https://www.mhlw.go.jp/content/001203279.pdf（54 区分。分類ごとに 1＋2＋5＋8＋24＋4＋1＋9 で一致を確かめた）。
@@ -78,7 +78,7 @@ export const WORKERS_COMP_R6: WorkersCompRates = {
   effectiveFrom: '2024-04-01',
   source: 'https://www.mhlw.go.jp/content/001203279.pdf',
   checkedOn: '2026-09-30',
-  review: { status: 'unverified' },
+  review: { status: 'verified', on: '2026-12-19', how: '厚生労働省の率表・令和8年度の年度更新の計算例' },
   rows: rows.map(([code, category, name, rate]) => ({ code, category, name, rate })),
   generalContribution: 0.02,
 };

@@ -3805,6 +3805,18 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .bk .is-section th { background: var(--subtle-bg); color: var(--muted); font-size: calc(12px * var(--font-scale)); text-align: left; }
 .bk-table th[scope="row"] { text-align: left; white-space: nowrap; }
 .bk-table input { box-sizing: border-box; width: 100%; min-width: 8em; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; background: var(--panel); color: inherit; font: inherit; }
+.bk-slip td { padding:  3px 3px; }
+.bk-table.bk-slip input { min-width: 5.5em; }
+.bk-slip select { box-sizing: border-box; width: 100%; min-width: 5.5em; max-width: 14em; }
+.bk-slip select[aria-label*="科目"] { min-width: 8em; }
+.bk-slip .link { white-space: nowrap; }
+.bk-slip input[aria-invalid="true"] { border-color: var(--danger); }
+.bk-sheets { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr)); gap: calc(16px * var(--space-scale)); align-items: start; }
+.bk-sheets section { min-width: 0; }
+.bk-sheet { width: 100%; }
+.bk-sheet .bk-l0 { padding-left: 4px; }
+.bk-sheet .bk-l1 { padding-left: 1.2em; font-weight: 600; }
+.bk-sheet .bk-l2 { padding-left: 2.2em; font-weight: 400; white-space: normal; }
 .bk-near { background: var(--warn-soft); border-radius: 8px; padding: calc(8px * var(--space-scale)) calc(12px * var(--space-scale)); display: flex; flex-direction: column; gap: 6px; }
 .bk-open { list-style: none; max-height: 16em; overflow-y: auto; }
 .exp-rules .bk-open { padding-left: 0; }

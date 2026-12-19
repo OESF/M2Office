@@ -1,36 +1,37 @@
 /**
- * @file 帳簿づけの画面（仕様書 第58章）。入ったお金と出たお金・見てほしいもの・月の締め・帳簿・経営の相談・税理士に渡す・設定。
+ * @file 会計の画面（仕様書 第58章）。入ったお金と出たお金・伝票入力・見てほしいもの・月の締め・帳簿・経営の相談・書き出し・設定。
  *
  * 月を締めるのは、経理の担当がこの画面で押したときだけ（お金の確定。第9.4.0節）。説明文は常に出さない（原則 u11）。
  */
 
 import { useCallback, useEffect, useState } from 'react';
 import { BK_EXPORT_LABELS, BK_LIMITS, bkFiscalYear, bkShiftMonth, type BkAccount, type BkCheck, type BkEntry, type BkExportFormat, type BkTaxDefault, type BkVoucher } from '@m2office/shared';
-import { api, describeError, type BookkeepingOverview } from './api.js';
-import { BookkeepingAdvice, BookkeepingBooks } from './BookkeepingBooks.js';
-import { AccountSelect, EntryItem, monthText, TAX_CHOICES } from './BookkeepingEntry.js';
-import { BookkeepingSettingsForm } from './BookkeepingSettings.js';
+import { api, describeError, type AccountingOverview } from './api.js';
+import { AccountingAdvice, AccountingBooks } from './AccountingBooks.js';
+import { AccountSelect, EntryItem, monthText, TAX_CHOICES } from './AccountingEntry.js';
+import { AccountingSettingsForm } from './AccountingSettings.js';
+import { AccountingSlip } from './AccountingSlip.js';
 import { ExpenseNoteText, today, yen, type ExpenseNote } from './ExpenseForm.js';
 
 /** 帳簿の画面のタブ。 */
-export type BookkeepingTab = 'review' | 'close' | 'books' | 'advice' | 'export' | 'settings';
+export type AccountingTab = 'slip' | 'review' | 'close' | 'books' | 'advice' | 'export' | 'settings';
 
-/** 帳簿づけの画面。 */
-export function Bookkeeping({ tab, onTab, changeKey }: { tab: BookkeepingTab | null; onTab: (tab: BookkeepingTab | null) => void; changeKey: string }) {
-  const [o, setO] = useState<BookkeepingOverview | null>(null);
+/** 会計の画面。 */
+export function Accounting({ tab, onTab, changeKey }: { tab: AccountingTab | null; onTab: (tab: AccountingTab | null) => void; changeKey: string }) {
+  const [o, setO] = useState<AccountingOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const load = useCallback(() => api.bookkeeping.overview().then((r) => { setO(r); setError(null); }).catch((e) => setError(describeError(e, '読めませんでした'))), []);
+  const load = useCallback(() => api.accounting.overview().then((r) => { setO(r); setError(null); }).catch((e) => setError(describeError(e, '読めませんでした'))), []);
   useEffect(() => { void load(); }, [load, changeKey]);
   if (error && !o) return <p className="error">{error}</p>;
   if (!o) return <p className="muted">読み込み中…</p>;
   const { officer, viewer } = o.roles;
   const see = o.ready && (officer || viewer);
   const work = o.ready && officer;
-  const tabs: [BookkeepingTab | null, string][] = [
-    ...(work ? [[null, '入ったお金・出たお金'], ['review', `見てほしいもの${o.toReview + o.loose > 0 ? `（${o.toReview + o.loose}）` : ''}`], ['close', '月の締め']] as [BookkeepingTab | null, string][] : []),
-    ...(see ? [['books', '帳簿'], ['advice', '経営の相談']] as [BookkeepingTab, string][] : []),
-    ...(work ? [['export', '税理士に渡す']] as [BookkeepingTab, string][] : []),
-    ...(officer || o.roles.admin || o.roles.hr ? [['settings', '設定']] as [BookkeepingTab, string][] : []),
+  const tabs: [AccountingTab | null, string][] = [
+    ...(work ? [[null, '入ったお金・出たお金'], ['slip', '伝票入力'], ['review', `見てほしいもの${o.toReview + o.loose > 0 ? `（${o.toReview + o.loose}）` : ''}`], ['close', '月の締め']] as [AccountingTab | null, string][] : []),
+    ...(see ? [['books', '帳簿'], ['advice', '経営の相談']] as [AccountingTab, string][] : []),
+    ...(work ? [['export', '書き出し']] as [AccountingTab, string][] : []),
+    ...(officer || o.roles.admin || o.roles.hr ? [['settings', '設定']] as [AccountingTab, string][] : []),
   ];
   if (tabs.length === 0) return <p className="muted">帳簿は、まだ始まっていません。経理の担当（{o.officers.map((u) => u.name).join('・')}）が、付け始める月を決めると見られます。</p>;
   const current = (tabs.some(([t]) => t === tab) ? tab : tabs[0]![0]);
@@ -43,12 +44,13 @@ export function Bookkeeping({ tab, onTab, changeKey }: { tab: BookkeepingTab | n
       {o.syncError && <p className="exp-warn small">{o.syncError}</p>}
       {officer && o.ready && !o.aiReady && <p className="exp-warn small">AI につながっていないため、科目を自動で決められません。分からないものは「見てほしいもの」に残ります。</p>}
       {current === null && <Money o={o} onChanged={load} />}
+      {current === 'slip' && <AccountingSlip o={o} changeKey={key} onChanged={load} />}
       {current === 'review' && <Review o={o} changeKey={key} onChanged={load} />}
       {current === 'close' && <Close o={o} onChanged={load} onTab={onTab} />}
-      {current === 'books' && <BookkeepingBooks o={o} changeKey={key} onChanged={load} />}
-      {current === 'advice' && <BookkeepingAdvice />}
+      {current === 'books' && <AccountingBooks o={o} changeKey={key} onChanged={load} />}
+      {current === 'advice' && <AccountingAdvice />}
       {current === 'export' && <Export o={o} />}
-      {current === 'settings' && <BookkeepingSettingsForm o={o} onSaved={load} />}
+      {current === 'settings' && <AccountingSettingsForm o={o} onSaved={load} />}
     </div>
   );
 }
@@ -59,7 +61,7 @@ function Pick({ label, accept, multiple, busy, onFiles }: { label: string; accep
 }
 
 /** 明細・書類・現金を入れる画面。 */
-function Money({ o, onChanged }: { o: BookkeepingOverview; onChanged: () => void }) {
+function Money({ o, onChanged }: { o: AccountingOverview; onChanged: () => void }) {
   const [note, setNote] = useState<ExpenseNote>(null);
   const [busy, setBusy] = useState('');
   const [bank, setBank] = useState<{ id?: string; kind: 'bank' | 'card'; name: string; last4: string } | null>(null);
@@ -69,13 +71,13 @@ function Money({ o, onChanged }: { o: BookkeepingOverview; onChanged: () => void
   };
   const statement = (id: string, files: File[]) => run(id, async () => {
     const out: string[] = [];
-    for (const f of files) { const r = await api.bookkeeping.statement(id, f); out.push(`${r.from} から ${r.to} の ${r.added} 行を入れました${r.same > 0 ? `（${r.same} 行は、もう入っていました）` : ''}。${r.message ? `${r.message}。` : ''}`); }
+    for (const f of files) { const r = await api.accounting.statement(id, f); out.push(`${r.from} から ${r.to} の ${r.added} 行を入れました${r.same > 0 ? `（${r.same} 行は、もう入っていました）` : ''}。${r.message ? `${r.message}。` : ''}`); }
     return out.join(' ');
   });
   const vouchers = (files: File[]) => run('voucher', async () => {
     const out: string[] = [];
     for (const f of files) {
-      try { const r = await api.bookkeeping.addVoucher(f); out.push(`${files.length > 1 ? `${f.name}: ` : ''}${r.entry ? `${r.entry.party || '相手なし'} ${yen(r.voucher.amount ?? 0)}を入れました。` : ''}${r.message ? `${r.message}。` : ''}`); } catch (e) { out.push(`${f.name}: ${describeError(e, '入れられませんでした')}。`); }
+      try { const r = await api.accounting.addVoucher(f); out.push(`${files.length > 1 ? `${f.name}: ` : ''}${r.entry ? `${r.entry.party || '相手なし'} ${yen(r.voucher.amount ?? 0)}を入れました。` : ''}${r.message ? `${r.message}。` : ''}`); } catch (e) { out.push(`${f.name}: ${describeError(e, '入れられませんでした')}。`); }
     }
     return out.join(' ');
   });
@@ -98,7 +100,7 @@ function Money({ o, onChanged }: { o: BookkeepingOverview; onChanged: () => void
         </ul>
         {!bank && o.banks.length < BK_LIMITS.bankAccountsMax && <div className="row"><button className="btn ghost small" onClick={() => setBank({ kind: 'bank', name: '', last4: '' })}>口座かカードを足す</button></div>}
         {bank && (
-          <form className="card exp-form" onSubmit={(e) => { e.preventDefault(); void run('bank', async () => { await api.bookkeeping.saveBank(bank); setBank(null); return '保存しました。'; }); }}>
+          <form className="card exp-form" onSubmit={(e) => { e.preventDefault(); void run('bank', async () => { await api.accounting.saveBank(bank); setBank(null); return '保存しました。'; }); }}>
             <div className="exp-grid">
               <label>種類<select value={bank.kind} disabled={!!bank.id} onChange={(e) => setBank({ ...bank, kind: e.target.value === 'card' ? 'card' : 'bank' })}><option value="bank">銀行の口座</option><option value="card">クレジットカード</option></select></label>
               <label>名前<input autoFocus value={bank.name} maxLength={30} placeholder="○○銀行 本店" onChange={(e) => setBank({ ...bank, name: e.target.value })} /></label>
@@ -114,7 +116,7 @@ function Money({ o, onChanged }: { o: BookkeepingOverview; onChanged: () => void
       </section>
       <Cash accounts={o.accounts.filter((a) => a.active)} onSaved={(t) => { setNote({ kind: 'ok', text: t }); onChanged(); }} />
       <div className="row wrap exp-bar">
-        <button className="btn ghost small" disabled={!!busy} onClick={() => void run('sync', async () => { const r = await api.bookkeeping.sync(); return `${r.added} 件を取り込みました。${r.message}`; })}>{busy === 'sync' ? '取り込んでいます…' : '請求書・経費・給与を取り込む'}</button>
+        <button className="btn ghost small" disabled={!!busy} onClick={() => void run('sync', async () => { const r = await api.accounting.sync(); return `${r.added} 件を取り込みました。${r.message}`; })}>{busy === 'sync' ? '取り込んでいます…' : '請求書・経費・給与を取り込む'}</button>
         {o.syncedAt && <span className="muted small">最後に取り込んだのは {new Date(o.syncedAt).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', dateStyle: 'short', timeStyle: 'short' })}</span>}
       </div>
     </div>
@@ -128,7 +130,7 @@ function Cash({ accounts, onSaved }: { accounts: BkAccount[]; onSaved: (text: st
   const [note, setNote] = useState<ExpenseNote>(null);
   const save = async () => {
     if (!v) return;
-    try { await api.bookkeeping.addEntry({ ...v, amount: Number(v.amount.replace(/[,，]/g, '')) }); setV(null); setNote(null); onSaved('現金の出し入れを入れました。'); } catch (e) { setNote({ kind: 'error', text: describeError(e, '入れられませんでした') }); }
+    try { await api.accounting.addEntry({ ...v, amount: Number(v.amount.replace(/[,，]/g, '')) }); setV(null); setNote(null); onSaved('現金の出し入れを入れました。'); } catch (e) { setNote({ kind: 'error', text: describeError(e, '入れられませんでした') }); }
   };
   return (
     <section className="exp-month">
@@ -154,17 +156,17 @@ function Cash({ accounts, onSaved }: { accounts: BkAccount[]; onSaved: (text: st
 }
 
 /** 見てほしいもの（AI が決めた・分からない・額が大きい・読めなかった書類）。 */
-function Review({ o, changeKey, onChanged }: { o: BookkeepingOverview; changeKey: string; onChanged: () => void }) {
+function Review({ o, changeKey, onChanged }: { o: AccountingOverview; changeKey: string; onChanged: () => void }) {
   const [data, setData] = useState<{ entries: BkEntry[]; total: number } | null>(null);
   const [loose, setLoose] = useState<BkVoucher[]>([]);
   const [note, setNote] = useState<ExpenseNote>(null);
   const load = useCallback(async () => {
-    try { const [e, v] = await Promise.all([api.bookkeeping.entries({ review: '1' }), api.bookkeeping.vouchers()]); setData(e); setLoose(v.vouchers); } catch (e) { setNote({ kind: 'error', text: describeError(e, '読めませんでした') }); }
+    try { const [e, v] = await Promise.all([api.accounting.entries({ review: '1' }), api.accounting.vouchers()]); setData(e); setLoose(v.vouchers); } catch (e) { setNote({ kind: 'error', text: describeError(e, '読めませんでした') }); }
   }, []);
   useEffect(() => { void load(); }, [load, changeKey]);
   const changed = () => { void load(); onChanged(); };
   const ok = async (ids: string[]) => {
-    try { const r = await api.bookkeeping.review(ids); setNote({ kind: 'ok', text: `${r.count} 件を確かめました。同じ相手には、次から同じ科目を使います。` }); changed(); } catch (e) { setNote({ kind: 'error', text: describeError(e, 'うまくいきませんでした') }); }
+    try { const r = await api.accounting.review(ids); setNote({ kind: 'ok', text: `${r.count} 件を確かめました。同じ相手には、次から同じ科目を使います。` }); changed(); } catch (e) { setNote({ kind: 'error', text: describeError(e, 'うまくいきませんでした') }); }
   };
   if (!data) return <><ExpenseNoteText note={note} />{!note && <p className="muted">読み込み中…</p>}</>;
   const sure = data.entries.filter((e) => e.decided !== 'unknown');
@@ -184,11 +186,11 @@ function LooseVoucher({ voucher: d, accounts, onSaved }: { voucher: BkVoucher; a
   const [v, setV] = useState({ date: d.date ?? '', amount: d.amount === null ? '' : String(d.amount), party: d.party, accountId: '', tax: 'standard' as BkTaxDefault, cash: false });
   const [note, setNote] = useState<ExpenseNote>(null);
   const save = async () => {
-    try { const r = await api.bookkeeping.fillVoucher(d.id, { ...v, amount: Number(v.amount.replace(/[,，]/g, '')) }); onSaved(r.message || '書類を帳簿に入れました。'); } catch (e) { setNote({ kind: 'error', text: describeError(e, '入れられませんでした') }); }
+    try { const r = await api.accounting.fillVoucher(d.id, { ...v, amount: Number(v.amount.replace(/[,，]/g, '')) }); onSaved(r.message || '書類を帳簿に入れました。'); } catch (e) { setNote({ kind: 'error', text: describeError(e, '入れられませんでした') }); }
   };
   return (
     <form className="card exp-form" onSubmit={(e) => { e.preventDefault(); void save(); }}>
-      <p className="small"><a href={`/v1/bookkeeping/vouchers/${encodeURIComponent(d.id)}`} target="_blank" rel="noreferrer">{d.name || '書類を開く'}</a> <span className="exp-warn">{d.note || 'まだ帳簿に入っていません'}</span></p>
+      <p className="small"><a href={`/v1/accounting/vouchers/${encodeURIComponent(d.id)}`} target="_blank" rel="noreferrer">{d.name || '書類を開く'}</a> <span className="exp-warn">{d.note || 'まだ帳簿に入っていません'}</span></p>
       <div className="exp-grid">
         <label>日付<input type="date" value={v.date} max={today()} onChange={(e) => setV({ ...v, date: e.target.value })} /></label>
         <label>額（税込の円）<input inputMode="numeric" value={v.amount} onChange={(e) => setV({ ...v, amount: e.target.value })} /></label>
@@ -204,13 +206,13 @@ function LooseVoucher({ voucher: d, accounts, onSaved }: { voucher: BkVoucher; a
 }
 
 /** 点検して月を締める画面。 */
-function Close({ o, onChanged, onTab }: { o: BookkeepingOverview; onChanged: () => void; onTab: (t: BookkeepingTab) => void }) {
+function Close({ o, onChanged, onTab }: { o: AccountingOverview; onChanged: () => void; onTab: (t: AccountingTab) => void }) {
   const [d, setD] = useState<{ month: string; checks: BkCheck[]; canClose: boolean; why: string } | null>(null);
   const [note, setNote] = useState<ExpenseNote>(null);
   const [busy, setBusy] = useState(false);
   const [reason, setReason] = useState<string | null>(null);
   const [matched, setMatched] = useState(false);
-  const load = useCallback(() => api.bookkeeping.checks().then(setD).catch((e) => setNote({ kind: 'error', text: describeError(e, '点検できませんでした') })), []);
+  const load = useCallback(() => api.accounting.checks().then(setD).catch((e) => setNote({ kind: 'error', text: describeError(e, '点検できませんでした') })), []);
   useEffect(() => { void load(); }, [load, o.syncedAt, o.open, o.toReview]);
   const run = async (fn: () => Promise<string>) => {
     setBusy(true);
@@ -229,7 +231,7 @@ function Close({ o, onChanged, onTab }: { o: BookkeepingOverview; onChanged: () 
           <ul className="bk-checks">{d.checks.map((x, n) => <li key={n} className={`is-${x.level}`}>{x.text}</li>)}</ul>
           {d.checks.some((x) => x.kind === 'review' || x.kind === 'suspense') && <div className="row"><button className="btn ghost small" onClick={() => onTab('review')}>見てほしいものを開く</button></div>}
           {d.why && <p className="muted small">{d.why}</p>}
-          <div className="row"><button className="btn" disabled={busy || !d.canClose} onClick={() => void run(async () => { const r = await api.bookkeeping.close(d.month); return `${monthText(r.month)}を締めました。数字の読みは、まもなく「経営の相談」に出ます。`; })}>{busy ? '確かめています…' : `${monthText(d.month)}を締める`}</button></div>
+          <div className="row"><button className="btn" disabled={busy || !d.canClose} onClick={() => void run(async () => { const r = await api.accounting.close(d.month); return `${monthText(r.month)}を締めました。数字の読みは、まもなく「経営の相談」に出ます。`; })}>{busy ? '確かめています…' : `${monthText(d.month)}を締める`}</button></div>
         </section>
       )}
       {last && (
@@ -238,16 +240,16 @@ function Close({ o, onChanged, onTab }: { o: BookkeepingOverview; onChanged: () 
           <ul className="bk-checks">{[...o.periods].reverse().slice(0, 12).map((p) => <li key={p.month}>{monthText(p.month)} <span className="muted small">{p.status === 'locked' ? '年度を閉じました' : '締めました'}（{new Date(p.closedAt).toLocaleDateString('ja-JP', { timeZone: 'Asia/Tokyo' })}）</span></li>)}</ul>
           {last.status === 'closed' && reason === null && <div className="row"><button className="btn ghost small" onClick={() => setReason('')}>{monthText(last.month)}を開け直す</button></div>}
           {reason !== null && (
-            <form className="row wrap exp-bar" onSubmit={(e) => { e.preventDefault(); void run(async () => `${monthText((await api.bookkeeping.reopen(last.month, reason)).month)}を開け直しました。`); }}>
+            <form className="row wrap exp-bar" onSubmit={(e) => { e.preventDefault(); void run(async () => `${monthText((await api.accounting.reopen(last.month, reason)).month)}を開け直しました。`); }}>
               <input autoFocus value={reason} maxLength={200} placeholder="開け直す理由" aria-label="開け直す理由" className="grow" onChange={(e) => setReason(e.target.value)} />
               <button className="btn small" disabled={busy || !reason.trim()}>開け直す</button><button type="button" className="btn ghost small" onClick={() => setReason(null)}>キャンセル</button>
             </form>
           )}
           {year && year.to === last.month && (
             <div className="exp-scan">
-              <p className="small">{monthText(year.from)} から {monthText(year.to)} の年度は、すべて締めました。税理士の決算の仕訳は「帳簿」の「仕訳を入れる」で入れ、決算書と合ったら年度を閉じます。閉じた年度は開け直せません。</p>
-              <label className="exp-check"><input type="checkbox" checked={matched} onChange={(e) => setMatched(e.target.checked)} />決算書の数字と合うことを確かめた</label>
-              <div className="row"><button className="btn ghost small" disabled={busy || !matched} onClick={() => void run(async () => { await api.bookkeeping.lock(year.to, matched); return '年度を閉じました。'; })}>年度を閉じる</button></div>
+              <p className="small">{monthText(year.from)} から {monthText(year.to)} の年度は、すべて締めました。決算の仕訳は「伝票入力」で入れ、「帳簿」の「決算書」を見て、よければ年度を閉じます。閉じた年度は開け直せません。</p>
+              <label className="exp-check"><input type="checkbox" checked={matched} onChange={(e) => setMatched(e.target.checked)} />決算書の数字を確かめた</label>
+              <div className="row"><button className="btn ghost small" disabled={busy || !matched} onClick={() => void run(async () => { await api.accounting.lock(year.to, matched); return '年度を閉じました。'; })}>年度を閉じる</button></div>
             </div>
           )}
         </section>
@@ -256,15 +258,15 @@ function Close({ o, onChanged, onTab }: { o: BookkeepingOverview; onChanged: () 
   );
 }
 
-/** 税理士に渡すファイルを作る画面。 */
-function Export({ o }: { o: BookkeepingOverview }) {
+/** 帳簿の書き出しを作る画面。 */
+function Export({ o }: { o: AccountingOverview }) {
   const last = o.periods.at(-1)?.month ?? o.open ?? today().slice(0, 7);
-  const [v, setV] = useState({ format: 'zip' as BkExportFormat, from: last, to: last });
+  const [v, setV] = useState({ format: 'statements' as BkExportFormat, from: bkFiscalYear(last, o.fiscalStartMonth).from < (o.settings.startMonth ?? last) ? o.settings.startMonth ?? last : bkFiscalYear(last, o.fiscalStartMonth).from, to: last });
   const [note, setNote] = useState<ExpenseNote>(null);
   const [busy, setBusy] = useState(false);
   const run = async () => {
     setBusy(true);
-    try { const { name, notes } = await api.bookkeeping.exportFile(v); setNote({ kind: 'ok', text: `「${name}」を書き出しました。${notes.map((n) => `${n}。`).join('')}` }); } catch (e) { setNote({ kind: 'error', text: describeError(e, '書き出せませんでした') }); } finally { setBusy(false); }
+    try { const { name, notes } = await api.accounting.exportFile(v); setNote({ kind: 'ok', text: `「${name}」を書き出しました。${notes.map((n) => `${n}。`).join('')}` }); } catch (e) { setNote({ kind: 'error', text: describeError(e, '書き出せませんでした') }); } finally { setBusy(false); }
   };
   const now = today().slice(0, 7);
   return (

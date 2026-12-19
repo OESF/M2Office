@@ -7,7 +7,7 @@ Markdown は章ごとに分けたまま保守し、配布と通読のときだ�
   マニュアルの名前: developer（既定。docs/developer/）・crew-guide（クルー開発ガイド。docs/crew-guide/）・getting-started（管理者のはじめかた。docs/getting-started/）・getting-started-user（利用者のはじめかた。docs/getting-started-user/）・hr-payroll（docs/manual/hr-payroll/）・inventory（docs/manual/inventory/）・site-chat（docs/manual/site-chat/）・expenses（経費の精算。docs/manual/expenses/）・ops（運営者。docs/ops-manual/）・
     ops-recovery（運営者マニュアルのうち全体の構成・バックアップと復旧の章と、新しい VPS を用意して入れる章だけ。サーバーが止まったときに読む印刷用）・
     expenses-phone（経費の精算のうち、アカウントの無い人に配る章だけ）・
-    hr-review（人事・給与の監修のお願い。docs/review/hr-payroll/）
+    hr-review（人事・給与の計算の根拠の資料。docs/review/hr-payroll/）
   既定の出力先は各マニュアルのディレクトリの PDF（版管理の対象外）
   --release を付けると、表紙の版に M2Office のリリースの版も出す（紹介のサイトのドキュメントで、タグから作るとき。仕様書 第23.3.1.1節）
   前との互換のため、最初の引数が .pdf で終われば開発者マニュアルの出力先とみなす
@@ -82,7 +82,7 @@ MANUALS = {
     # 利用する会社が顧問の税理士事務所に出す資料。会社名・担当者・宛先は作るときに入れる（入れなければ書き込む空欄）
     'hr-review': {
         'dir': os.path.join(ROOT, 'docs', 'review', 'hr-payroll'), 'pdf': 'hr-payroll-review.pdf',
-        'title': 'M2Office 人事・給与 監修のお願い', 'subtitle': '計算の決まり・法令の表・確かめていただきたい点',
+        'title': 'M2Office 人事・給与 計算の根拠', 'subtitle': '計算の決まり・法令の表・確かめていただきたい点',
         'owner_label': '差出人', 'fill': True,
     },
 }

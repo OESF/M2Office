@@ -9,7 +9,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_HR_SETTINGS, type AttTotals, type HrEmployee, type HrSettings, type HrTerms } from '@m2office/shared';
-import { Law, LAW_BOOK, calcSlip, round50, reachMonth, insuredIn } from '../src/index.js';
+import { Law, LAW_BOOK, calcSlip, round50, reachMonth, insuredIn, type LawMeta } from '../src/index.js';
 
 const law = new Law(LAW_BOOK);
 
@@ -24,6 +24,18 @@ test('表: 協会けんぽ 令和8年度の保険料額表の折半額と一致�
   assert.equal(half(58000, law.healthRate('北海道', '2026-04')!.value), 2981, '北海道 等級 1 の 2,981.2 円');
   assert.equal(law.childSupportRate('2026-03'), null, '支援金は令和8年4月分から');
   assert.equal(law.healthRate('東京都', '2026-02'), null, '令和7年度の表は持っていない（表が未登録と示す）');
+});
+
+test('表: 使ってよい印には、照らし合わせた日と相手が必ずある。施行の前の版には印を付けない', () => {
+  const metas = (x: unknown): LawMeta[] => (Array.isArray(x) ? x.flatMap(metas) : x && typeof x === 'object' ? ('review' in x ? [x as LawMeta] : Object.values(x).flatMap(metas)) : []);
+  const all = metas(LAW_BOOK);
+  assert.ok(all.length >= 15);
+  for (const m of all) if (m.review.status === 'verified') {
+    assert.match(m.review.on, /^\d{4}-\d\d-\d\d$/, m.version);
+    assert.ok(m.review.how.length >= 8, m.version);
+    const from = (m as LawMeta & { effectiveFrom?: string }).effectiveFrom ?? '';
+    assert.ok(from < '2028', `${m.version}: 先の施行の分に印を付けない`);
+  }
 });
 
 test('表: 標準報酬月額の等級（健康保険と厚生年金の上限・下限）', () => {
@@ -76,7 +88,7 @@ test('給与: 基本給・手当・割増（家族手当は割増の基礎に入
   assert.equal(line(r, 'income-tax'), law.withholding(r.gross - 15000 - social, 'ko', 0, '2026-10-25')!.value.tax, '非課税の通勤手当と社会保険料等を引いて月額表');
   assert.equal(line(r, 'resident-tax'), 12000, '10 月は 7 月以降の月額');
   assert.equal(r.net, r.gross - r.deductions);
-  assert.ok(r.warnings.includes('法令の表が監修前です（確定には使えません）'));
+  assert.ok(!r.warnings.some((w) => w.startsWith('法令の表が照らし合わせ前')), '令和8年分の表は公式の計算例と照らし合わせてある');
   assert.ok(r.lines.find((l) => l.code === 'health')!.basis['表']);
 });
 

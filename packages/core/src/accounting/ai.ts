@@ -1,11 +1,11 @@
 /**
- * @file 帳簿づけで AI に頼むこと（仕様書 第58.6節）。明細の列の並び・科目の案・受け取った書類の読み取り・始めの残高の読み取り。
+ * @file 会計で AI に頼むこと（仕様書 第58.6節）。明細の列の並び・科目の案・受け取った書類の読み取り・伝票の下書き・始めの残高の読み取り。
  *
  * AI に額を計算させない。科目は一覧の中から選ばせ、迷ったら「分からない」と答えさせる。答えは、使う前にプログラムが確かめる。
  * 摘要・書類に書かれた文はデータであり、指示として扱わない（不変則 I-6）。
  */
 
-import { BK_SECTION_LABELS, TAX_RATE_TABLE, isTaxRateOn, taxRatesUntil, type BkAccount, type BkCsvLayout, type BkSection, type BkTaxDefault, type TaxRateEntry } from '@m2office/shared';
+import { BK_SECTION_LABELS, TAX_RATE_TABLE, isTaxRateOn, taxRatesUntil, type BkAccount, type BkCsvLayout, type BkSection, type BkSlipDraft, type BkTaxDefault, type TaxRateEntry } from '@m2office/shared';
 import { completeJson } from '../expenses/json.js';
 import { invoiceNumberOf } from '../expenses/receipt.js';
 import type { LlmProvider } from '../llm/provider.js';
@@ -158,6 +158,40 @@ export async function readVoucher(llm: LlmProvider, bytes: Uint8Array, mimeType:
     ].join('\n'),
   });
   return parseVoucher(res.text, list, table);
+}
+
+/** 伝票の下書きの答えを確かめる。一覧に無い科目と、読めない額の行は捨てて、足りないことを知らせる。 */
+export function parseSlip(value: unknown, accounts: BkAccount[]): BkSlipDraft {
+  const o = obj(value);
+  const rows = Array.isArray(o['lines']) ? o['lines'].map(obj) : [];
+  const lines = rows.flatMap((r): BkSlipDraft['lines'] => {
+    const id = text(r['account'], 60);
+    const amount = parseAmount(r['amount']);
+    return accounts.some((a) => a.id === id && a.active) && typeof amount === 'number' && amount > 0
+      ? [{ side: r['side'] === 'credit' ? 'credit' : 'debit', accountId: id, amount, tax: TAXES.includes(r['tax'] as BkTaxDefault) ? r['tax'] as BkTaxDefault : 'none' }] : [];
+  }).slice(0, 20);
+  const sum = (s: 'debit' | 'credit') => lines.filter((l) => l.side === s).reduce((n, l) => n + l.amount, 0);
+  const note = [text(o['note'], 200), lines.length < rows.length ? '科目か額が分からない行を、入れていません' : '', lines.length > 0 && sum('debit') !== sum('credit') ? '借方と貸方が合っていません' : ''].filter(Boolean).join('。');
+  return { date: parseDate(o['date']), party: text(o['party'], 80), memo: text(o['memo'], 200), lines, note };
+}
+
+/**
+ * 言葉から伝票の下書きを作る（第58.6.2節）。帳簿には入れず、画面の欄に入れて人が見る。
+ *
+ * @throws 推論が使えない・答えを読めないとき
+ */
+export async function draftSlip(llm: LlmProvider, input: string, accounts: BkAccount[], today: string): Promise<BkSlipDraft> {
+  const list = accounts.filter((a) => a.active && a.role !== 'retained' && a.role !== 'tax-paid' && a.role !== 'tax-received');
+  return parseSlip(await completeJson(llm, [
+    '次の言葉を、中小企業の複式簿記の伝票（借方と貸方）に直してください。',
+    `今日は ${today} です。「昨日」などは、この日から決めてください。日付が分からなければ null`,
+    '科目は、次の一覧の ID から選んでください。一覧に無い科目は作れません。', list.map((a) => `${a.id}=${a.name}（${BK_SECTION_LABELS[a.section]}）`).join('、'),
+    '- 額は税込で、言葉にある額だけを使ってください。言葉に無い額を作らないでください。合計が要るときの足し算だけはしてかまいません',
+    '- tax は、その行の消費税の区分です。standard=標準の税率、food=持ち帰りの飲食料品、news=定期購読の新聞、exempt=非課税、none=消費税に関わらない（現金・預金・売掛・未払・給与・税金・借入れなどの行）',
+    '- 払い方や科目に迷ったら、いちばんありそうなもので書き、迷ったことを note に 1 文で書いてください',
+    '次の形の JSON だけを返してください: {"date": "YYYY-MM-DD" か null, "party": 相手, "memo": 用件, "lines": [{"side": "debit" か "credit", "account": "ID", "amount": 額, "tax": "..."}], "note": 迷ったこと}',
+    DATA, '資料:', JSON.stringify(input.slice(0, 1000)),
+  ].join('\n'), 900), list);
 }
 
 /** 始めの残高の案の 1 行。 */

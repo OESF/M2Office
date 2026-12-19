@@ -39,7 +39,7 @@ import { PRINT_DESIGNS_PACKAGE } from '../print-designs/agents.js';
 import { LIBRARY_PACKAGE } from '../library/agents.js';
 import { RECEPTION_PACKAGE } from '../reception/agents.js';
 import { EXPENSES_PACKAGE } from '../expenses/agents.js';
-import { BOOKKEEPING_PACKAGE } from '../bookkeeping/agents.js';
+import { ACCOUNTING_PACKAGE } from '../accounting/agents.js';
 import { SITE_UPDATES_PACKAGE } from '../site-updates/agents.js';
 import { tableTools } from '../extension-tables/tools.js';
 
@@ -70,7 +70,7 @@ export const BUILTIN_EXTENSIONS: { pkg: ExtensionPackage; section: BuiltinSectio
   { pkg: RECEPTION_PACKAGE, section: 'reception' },
   { pkg: EXPENSES_PACKAGE, section: 'expenses' },
   // 公開の条件（第58.15節）がそろうまでは、試しの段階
-  { pkg: BOOKKEEPING_PACKAGE, section: 'bookkeeping', trial: true },
+  { pkg: ACCOUNTING_PACKAGE, section: 'accounting', trial: true },
 ];
 
 /**
@@ -92,7 +92,7 @@ export function disabledBuiltinIds(settings: TenantSettings): string[] {
 }
 
 /** 内蔵の拡張の入り切りを持つ会社の設定の区分。 */
-export type BuiltinSection = 'cards' | 'inventory' | 'hr' | 'signage' | 'webColumns' | 'inquiries' | 'competitors' | 'announcements' | 'webReview' | 'contracts' | 'salesDocs' | 'reservations' | 'subsidies' | 'decisions' | 'members' | 'printDesigns' | 'library' | 'siteUpdates' | 'reception' | 'expenses' | 'bookkeeping';
+export type BuiltinSection = 'cards' | 'inventory' | 'hr' | 'signage' | 'webColumns' | 'inquiries' | 'competitors' | 'announcements' | 'webReview' | 'contracts' | 'salesDocs' | 'reservations' | 'subsidies' | 'decisions' | 'members' | 'printDesigns' | 'library' | 'siteUpdates' | 'reception' | 'expenses' | 'accounting';
 
 /** 内蔵の拡張なら、入り切りを持つ会社の設定の区分を返す。 */
 export function builtinSection(extensionId: string): BuiltinSection | null {

@@ -8,7 +8,7 @@
 
 import { Hono } from 'hono';
 import { noteText, queryEmbedder, suggestHelpNote, type HelpContext, type HelpScope } from '@m2office/core';
-import { LIBRARY_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, RECEPTION_EXTENSION_ID, EXPENSES_EXTENSION_ID, BOOKKEEPING_EXTENSION_ID, CARDS_EXTENSION_ID, HR_EXTENSION_ID, INVENTORY_EXTENSION_ID, SIGNAGE_EXTENSION_ID, WEB_COLUMNS_EXTENSION_ID, INQUIRIES_EXTENSION_ID, COMPETITORS_EXTENSION_ID, ANNOUNCEMENTS_EXTENSION_ID, WEB_REVIEW_EXTENSION_ID, CONTRACTS_EXTENSION_ID, SALES_DOCS_EXTENSION_ID, RESERVATIONS_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, DECISIONS_EXTENSION_ID, MEMBERS_EXTENSION_ID, PRINT_DESIGNS_EXTENSION_ID } from '@m2office/shared';
+import { LIBRARY_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, RECEPTION_EXTENSION_ID, EXPENSES_EXTENSION_ID, ACCOUNTING_EXTENSION_ID, CARDS_EXTENSION_ID, HR_EXTENSION_ID, INVENTORY_EXTENSION_ID, SIGNAGE_EXTENSION_ID, WEB_COLUMNS_EXTENSION_ID, INQUIRIES_EXTENSION_ID, COMPETITORS_EXTENSION_ID, ANNOUNCEMENTS_EXTENSION_ID, WEB_REVIEW_EXTENSION_ID, CONTRACTS_EXTENSION_ID, SALES_DOCS_EXTENSION_ID, RESERVATIONS_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, DECISIONS_EXTENSION_ID, MEMBERS_EXTENSION_ID, PRINT_DESIGNS_EXTENSION_ID } from '@m2office/shared';
 import type { AppDeps } from '../context.js';
 import { API_DOCS_CSP, apiDocsPage } from '../api-docs-page.js';
 import { agentGroup } from '../agent-group.js';
@@ -19,7 +19,7 @@ export function helpRoute(deps: AppDeps) {
 
   /** 要求ごとの出し分けの文脈（役割・無効にした業務・自動化ポリシー・使える内蔵の拡張）。 */
   async function contextOf(tenantId: string, userId: string, roles: readonly string[]): Promise<HelpContext> {
-    const [settings, view, agents, cards, inventory, hr, signage, hrSelf, columns, inquiries, competitors, announcements, webReview, contracts, reservations, subsidies, members, printDesigns, salesDocs, decisions, library, siteUpdates, reception, expenses, bookkeeping] = await Promise.all([
+    const [settings, view, agents, cards, inventory, hr, signage, hrSelf, columns, inquiries, competitors, announcements, webReview, contracts, reservations, subsidies, members, printDesigns, salesDocs, decisions, library, siteUpdates, reception, expenses, accounting] = await Promise.all([
       deps.repo.getTenantSettings(tenantId), deps.tenantView(tenantId), deps.agentsFor(tenantId, userId),
       deps.cards.access(tenantId, userId), deps.inventory.access(tenantId, userId), deps.hr.access(tenantId, userId), deps.signage.access(tenantId, userId),
       deps.hr.attendance.selfEmployee(tenantId, userId), deps.columns.access(tenantId, userId), deps.inquiries.access(tenantId, userId), deps.competitors.access(tenantId, userId), deps.announcements.access(tenantId, userId), deps.webReview.access(tenantId, userId),
@@ -27,7 +27,7 @@ export function helpRoute(deps: AppDeps) {
       deps.salesDocs.access(tenantId, userId), deps.decisions.access(tenantId, userId), deps.library.access(tenantId, userId), deps.siteUpdates.access(tenantId, userId),
       deps.reception.access(tenantId, userId),
       deps.expenses.access(tenantId, userId),
-      deps.bookkeeping.roles({ tenantId, userId }),
+      deps.accounting.roles({ tenantId, userId }),
     ]);
     return {
       roles, disabledAgents: settings.agents.disabled, automation: settings.automation,
@@ -39,7 +39,7 @@ export function helpRoute(deps: AppDeps) {
         const def = agents.find((a) => a.id === agentId);
         return def ? agentGroup(view, def) : { id: `agent:${agentId}`, name: agentId };
       },
-      extensions: [cards ? CARDS_EXTENSION_ID : '', inventory ? INVENTORY_EXTENSION_ID : '', hr ? HR_EXTENSION_ID : '', signage ? SIGNAGE_EXTENSION_ID : '', columns ? WEB_COLUMNS_EXTENSION_ID : '', inquiries ? INQUIRIES_EXTENSION_ID : '', competitors ? COMPETITORS_EXTENSION_ID : '', announcements ? ANNOUNCEMENTS_EXTENSION_ID : '', webReview ? WEB_REVIEW_EXTENSION_ID : '', contracts ? CONTRACTS_EXTENSION_ID : '', salesDocs ? SALES_DOCS_EXTENSION_ID : '', reservations ? RESERVATIONS_EXTENSION_ID : '', subsidies ? SUBSIDIES_EXTENSION_ID : '', decisions ? DECISIONS_EXTENSION_ID : '', members ? MEMBERS_EXTENSION_ID : '', printDesigns ? PRINT_DESIGNS_EXTENSION_ID : '', library ? LIBRARY_EXTENSION_ID : '', siteUpdates ? SITE_UPDATES_EXTENSION_ID : '', reception ? RECEPTION_EXTENSION_ID : '', expenses ? EXPENSES_EXTENSION_ID : '', bookkeeping ? BOOKKEEPING_EXTENSION_ID : '', hrSelf ? 'hr-self' : ''].filter(Boolean),
+      extensions: [cards ? CARDS_EXTENSION_ID : '', inventory ? INVENTORY_EXTENSION_ID : '', hr ? HR_EXTENSION_ID : '', signage ? SIGNAGE_EXTENSION_ID : '', columns ? WEB_COLUMNS_EXTENSION_ID : '', inquiries ? INQUIRIES_EXTENSION_ID : '', competitors ? COMPETITORS_EXTENSION_ID : '', announcements ? ANNOUNCEMENTS_EXTENSION_ID : '', webReview ? WEB_REVIEW_EXTENSION_ID : '', contracts ? CONTRACTS_EXTENSION_ID : '', salesDocs ? SALES_DOCS_EXTENSION_ID : '', reservations ? RESERVATIONS_EXTENSION_ID : '', subsidies ? SUBSIDIES_EXTENSION_ID : '', decisions ? DECISIONS_EXTENSION_ID : '', members ? MEMBERS_EXTENSION_ID : '', printDesigns ? PRINT_DESIGNS_EXTENSION_ID : '', library ? LIBRARY_EXTENSION_ID : '', siteUpdates ? SITE_UPDATES_EXTENSION_ID : '', reception ? RECEPTION_EXTENSION_ID : '', expenses ? EXPENSES_EXTENSION_ID : '', accounting ? ACCOUNTING_EXTENSION_ID : '', hrSelf ? 'hr-self' : ''].filter(Boolean),
     };
   }
 

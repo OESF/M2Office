@@ -25,7 +25,7 @@ import { DEFAULT_PRINT_DESIGN_SETTINGS, type PrintDesignSettings } from './print
 import { DEFAULT_LIBRARY_SETTINGS, type LibrarySettings } from './library.js';
 import { DEFAULT_RECEPTION_SETTINGS, type ReceptionSettings } from './reception.js';
 import { DEFAULT_EXPENSES_SETTINGS, type ExpensesSettings } from './expenses.js';
-import { DEFAULT_BOOKKEEPING_SETTINGS, type BookkeepingSettings } from './bookkeeping.js';
+import { DEFAULT_ACCOUNTING_SETTINGS, type AccountingSettings } from './accounting.js';
 import { DEFAULT_SITE_UPDATES_SETTINGS, type SiteUpdatesSettings } from './site-updates.js';
 import { DEFAULT_WEB_REVIEW_SETTINGS, type WebReviewSettings } from './web-review.js';
 
@@ -345,8 +345,8 @@ export interface TenantSettings {
   reception: ReceptionSettings;
   /** 経費の精算（内蔵の拡張。仕様書 第57章）。既定は切り。 */
   expenses: ExpensesSettings;
-  /** 帳簿づけ（内蔵の拡張。仕様書 第58章）。既定は切り。 */
-  bookkeeping: BookkeepingSettings;
+  /** 会計（内蔵の拡張。仕様書 第58章）。既定は切り。 */
+  accounting: AccountingSettings;
   /** 会社の AI の方針（第16.3.7.1節、ADR-0059）。 */
   aiPolicy: AiPolicySettings;
   /** AI の利用の上限（第6.6.2節、ADR-0079）。 */
@@ -447,7 +447,7 @@ export const DEFAULT_TENANT_SETTINGS: TenantSettings = {
   siteUpdates: DEFAULT_SITE_UPDATES_SETTINGS,
   reception: DEFAULT_RECEPTION_SETTINGS,
   expenses: DEFAULT_EXPENSES_SETTINGS,
-  bookkeeping: DEFAULT_BOOKKEEPING_SETTINGS,
+  accounting: DEFAULT_ACCOUNTING_SETTINGS,
   aiPolicy: { mode: 'cloud' },
   aiLimits: { monthlyJpy: null, perUserShare: DEFAULT_AI_PER_USER_SHARE },
   extensionSettings: {},
@@ -541,7 +541,7 @@ export interface UserSettings {
   };
   notifications: {
     /** 受け取る種類（第6.5.5節）。`false` にしたものは届けない。 */
-    kinds: Record<'brief' | 'run' | 'approval' | 'failure' | 'inventory' | 'attendance' | 'signage' | 'inquiry' | 'competitor' | 'announcement' | 'webReview' | 'column' | 'contract' | 'reservation' | 'subsidy' | 'decision' | 'member' | 'print' | 'library' | 'mail' | 'extension' | 'reception' | 'expense' | 'bookkeeping', boolean>;
+    kinds: Record<'brief' | 'run' | 'approval' | 'failure' | 'inventory' | 'attendance' | 'signage' | 'inquiry' | 'competitor' | 'announcement' | 'webReview' | 'column' | 'contract' | 'reservation' | 'subsidy' | 'decision' | 'member' | 'print' | 'library' | 'mail' | 'extension' | 'reception' | 'expense' | 'accounting', boolean>;
     /**
      * Chat に送らない時間帯（例: 21:00〜7:00。第6.5.5節・第10.16.5節）。`null` は時間で控えない（いつでも送る）。
      *
@@ -791,7 +791,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   profile: { furigana: '', title: '', timezone: 'Asia/Tokyo', home: '', workplace: '' },
   secretary: { name: '', callMe: '', style: 'polite', proactivity: 'normal', speak: true, captions: true, voice: '', voiceStyle: '', avatar: '' },
   notifications: {
-    kinds: { brief: true, run: true, approval: true, failure: true, inventory: true, attendance: true, signage: true, inquiry: true, competitor: true, announcement: true, webReview: true, column: true, contract: true, reservation: true, subsidy: true, decision: true, member: true, print: true, library: true, mail: true, extension: true, reception: true, expense: true, bookkeeping: true },
+    kinds: { brief: true, run: true, approval: true, failure: true, inventory: true, attendance: true, signage: true, inquiry: true, competitor: true, announcement: true, webReview: true, column: true, contract: true, reservation: true, subsidy: true, decision: true, member: true, print: true, library: true, mail: true, extension: true, reception: true, expense: true, accounting: true },
     quietHours: DEFAULT_QUIET_HOURS,
     quietDaysOff: true,
     chatOff: [],

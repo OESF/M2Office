@@ -26,7 +26,7 @@ export const LAW_STAGE_LABELS: Record<LawStage, string> = { plan: '案', passed:
 
 /** M2Office のどこに関わるか。 */
 export const LAW_AREA_LABELS = {
-  sales: '見積書・販売の書類', inventory: '在庫', expenses: '経費の精算', bookkeeping: '帳簿づけ',
+  sales: '見積書・販売の書類', inventory: '在庫', expenses: '経費の精算', accounting: '会計',
   payroll: '給与', social: '社会保険', yearend: '年末調整', labor: '勤怠・労務', other: 'そのほか',
 } as const;
 

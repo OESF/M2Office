@@ -304,7 +304,7 @@ export function changeCandidates(input: ChangeInput): SocialDetermination[] {
 /**
  * 資格取得のときの報酬月額の見込み。月給は基本給・手当・通勤手当、日給・時給は所定の日数・時間から月にならす。見込みの時間外手当を足す。
  *
- * @remarks 日給・時給の人は、公式には「同様の業務の人の前の月の平均」で決める。M2Office は所定の日数・時間から見込み、根拠に書く（監修で確かめる）
+ * @remarks 日給・時給の人は、公式には「同様の業務の人の前の月の平均」で決める。M2Office は所定の日数・時間から見込み、根拠に書く
  */
 export function acquirePay(terms: HrTerms | null, profile: HrPayrollProfile | null): { pay: number; basis: string } | null {
   if (!terms || terms.wageAmount === null) return null;

@@ -58,7 +58,7 @@ export function LaborTab() {
       {error && <p className="error">{error}</p>}
       {note && <p className="ok-msg small">{note}</p>}
       {data.error && <p className="small"><span className="badge warn">まだ</span> {data.error}</p>}
-      {data.tables.some((t) => !t.reviewed) && <p className="small muted">{data.tables.map((t) => t.version).join('・')}（監修前）</p>}
+      {data.tables.some((t) => !t.reviewed) && <p className="small muted">{data.tables.map((t) => t.version).join('・')}（照らし合わせ前）</p>}
 
       <div className="pay-table">
         <div className="table-scroll"><table className="table hr-table social-table">

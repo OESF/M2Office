@@ -1,12 +1,12 @@
 /**
- * @file 帳簿づけ（内蔵の拡張。仕様書 第58章、ADR-0177）の型と決まり。
+ * @file 会計（内蔵の拡張。仕様書 第58章、ADR-0177）の型と決まり。
  *
- * 会社の日々の取引を仕訳にし、月ごとに締めて顧問の税理士に渡す。**額と合計は決まった計算だけが作り、AI は科目と税区分の案を選ぶだけ**である。
- * 締めは人が押す（お金の確定）。決算の判断と申告は扱わない。
+ * 会社の日々の取引を仕訳にし、月ごとに締め、決算書を作る。会社が自分で終えるための会計で、税理士を前提にしない（ADR-0179）。
+ * **額と合計は決まった計算だけが作り、AI は科目と税区分の案を選ぶだけ**である。締めは人が押す（お金の確定）。
  */
 
-/** 帳簿づけの拡張機能の ID。 */
-export const BOOKKEEPING_EXTENSION_ID = 'bookkeeping';
+/** 会計の拡張機能の ID。 */
+export const ACCOUNTING_EXTENSION_ID = 'accounting';
 
 /** 科目の置き場所（貸借対照表と損益計算書の区分）。並びの順に出す。 */
 export type BkSection = 'current-asset' | 'fixed-asset' | 'current-liability' | 'fixed-liability' | 'equity'
@@ -93,8 +93,8 @@ export const DEFAULT_BK_ACCOUNTS: BkAccount[] = [
   A('special-income', '特別利益', 'special-income'), A('special-loss', '特別損失', 'special-loss'), A('corporate-tax', '法人税、住民税及び事業税', 'corporate-tax'),
 ].map((a, i) => ({ ...a, active: true, sort: (i + 1) * 10 }));
 
-/** 帳簿づけの会社の設定。既定は切り。 */
-export interface BookkeepingSettings {
+/** 会計の会社の設定。既定は切り。 */
+export interface AccountingSettings {
   enabled: boolean;
   /** 経理の担当。空なら会社の管理者 */
   officerUserIds: string[];
@@ -102,7 +102,7 @@ export interface BookkeepingSettings {
   viewerUserIds: string[];
   /** 帳簿を付け始める月（`YYYY-MM`）。決めるまで仕訳を作らない。年度の始まりの月は、会社の情報の「年度の始まり」を使う */
   startMonth: string | null;
-  /** 顧問の税理士に確かめて入れる（第58.6.1節）。分からなければ `null` */
+  /** 課税か免税か（第58.6.1節）。分からなければ `null` で、消費税の集計を出さない */
   taxpayer: 'taxable' | 'exempt' | null;
   taxRule: 'general' | 'simple' | null;
   /** 税込で記帳するか、税抜で記帳するか。`null` なら税込のまま出す */
@@ -111,13 +111,13 @@ export interface BookkeepingSettings {
   payroll: { linked: boolean; by: string | null; at: string | null };
 }
 
-/** 帳簿づけの会社の設定の既定。 */
-export const DEFAULT_BOOKKEEPING_SETTINGS: BookkeepingSettings = {
+/** 会計の会社の設定の既定。 */
+export const DEFAULT_ACCOUNTING_SETTINGS: AccountingSettings = {
   enabled: false, officerUserIds: [], viewerUserIds: [], startMonth: null, taxpayer: null, taxRule: null, taxMethod: null,
   payroll: { linked: false, by: null, at: null },
 };
 
-/** 帳簿づけの決まり。 */
+/** 会計の決まり。 */
 export const BK_LIMITS = {
   /** 1 行の額（円） */
   amountMax: 100_000_000_000,
@@ -143,12 +143,12 @@ export const BK_LIMITS = {
   keepYears: 11,
 } as const;
 
-/** 仕訳のもと。`tax-adviser` は税理士の決算の仕訳を手で入れたもの。 */
-export type BkSource = 'opening' | 'invoice' | 'expense' | 'payroll' | 'bank' | 'voucher' | 'manual' | 'tax-adviser';
+/** 仕訳のもと。`closing` は決算の仕訳。 */
+export type BkSource = 'opening' | 'invoice' | 'expense' | 'payroll' | 'bank' | 'voucher' | 'manual' | 'closing';
 
 /** もとの呼び方。 */
 export const BK_SOURCE_LABELS: Record<BkSource, string> = {
-  opening: '始めの残高', invoice: '請求書', expense: '経費の精算', payroll: '給与', bank: '明細', voucher: '受け取った書類', manual: '手で入れた', 'tax-adviser': '税理士の仕訳',
+  opening: '始めの残高', invoice: '請求書', expense: '経費の精算', payroll: '給与', bank: '明細', voucher: '受け取った書類', manual: '手で入れた', closing: '決算の仕訳',
 };
 
 /** 科目の決め方（第58.6節の 4 つの順）。 */
@@ -172,7 +172,7 @@ export interface BkLine {
 /** 仕訳 1 つ。 */
 export interface BkEntry {
   id: string;
-  /** 会社の中の通し番号。証憑のファイルの名前と、税理士に渡す仕訳に付ける */
+  /** 会社の中の通し番号。証憑のファイルの名前と、書き出す仕訳に付ける */
   no: number;
   date: string;
   party: string;
@@ -331,12 +331,54 @@ export interface BkMonthResult {
   payable: number;
 }
 
+/** 決算書の 1 行。`level` は字下げで、0 は見出しと合計。`amount` が `null` なら見出しだけ。 */
+export interface BkStatementLine {
+  label: string;
+  amount: number | null;
+  level: 0 | 1 | 2;
+  strong: boolean;
+}
+
+/** 決算書（第58.8.2節）。月・年度の途中・年度のどれでも作れる。 */
+export interface BkStatements {
+  company: string;
+  from: string;
+  to: string;
+  /** 終わりの月まで締めてあるか */
+  closed: boolean;
+  /** 年度を閉じてあるか（決算が終わった数字か） */
+  locked: boolean;
+  /** 貸借対照表（終わりの月の末の残り） */
+  balance: { assets: BkStatementLine[]; liabilities: BkStatementLine[] };
+  /** 損益計算書（期間の動き） */
+  income: BkStatementLine[];
+  /** 株主資本等変動計算書 */
+  equity: { name: string; opening: number; profit: number; other: number; closing: number }[];
+  /** キャッシュフロー計算書（間接法） */
+  cashflow: BkStatementLine[];
+  /** 当期純利益 */
+  net: number;
+  /** 合わない合計（あってはならない。あれば画面と書き出しで知らせる） */
+  problems: string[];
+  notes: string[];
+}
+
+/** 伝票の下書き（言葉から AI が作る。人が見て入れるまで、帳簿には入らない）。 */
+export interface BkSlipDraft {
+  date: string | null;
+  party: string;
+  memo: string;
+  lines: { side: 'debit' | 'credit'; accountId: string; amount: number; tax: BkTaxDefault }[];
+  /** 迷ったこと・足りないこと */
+  note: string;
+}
+
 /** 会社の帳簿と会計ソフトへの書き出しの形（第58.9節）。 */
-export type BkExportFormat = 'yayoi' | 'moneyforward' | 'xlsx' | 'pdf' | 'zip' | 'archive';
+export type BkExportFormat = 'statements' | 'yayoi' | 'moneyforward' | 'xlsx' | 'pdf' | 'zip' | 'archive';
 
 /** 書き出しの形の名前。 */
 export const BK_EXPORT_LABELS: Record<BkExportFormat, string> = {
-  zip: '税理士に渡すまとめ（ZIP。仕訳・帳簿・証憑・確かめてほしいこと）', yayoi: '仕訳: 弥生会計の形（freee会計でも取り込めます）', moneyforward: '仕訳: マネーフォワード クラウド会計の形',
+  statements: '決算書（PDF。貸借対照表・損益計算書・株主資本等変動計算書・キャッシュフロー計算書）', zip: '帳簿と書類のまとめ（ZIP。決算書・帳簿・仕訳・書類・見直しておくこと）', yayoi: '仕訳: 弥生会計の形（freee会計でも取り込めます）', moneyforward: '仕訳: マネーフォワード クラウド会計の形',
   xlsx: '帳簿（Excel。仕訳帳・総勘定元帳・試算表・出納帳）', pdf: '試算表と月の推移（PDF）', archive: '帳簿の持ち出し（ZIP。はじめからすべて・操作の記録も）',
 };
 
@@ -402,7 +444,7 @@ export interface BkAdvice {
   actions: BkAdviceAction[];
   /** 経営者に聞きたいこと */
   questions: string[];
-  /** 税理士への質問（税の話が混ざったとき。第58.10節） */
+  /** 税金のことで、会社が公式の情報で確かめること（税の話が混ざったとき。第58.10節） */
   taxQuestions: string[];
   facts: BkFact[];
   /** 材料と合わず、出さなかった文の数 */

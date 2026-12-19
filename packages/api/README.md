@@ -272,7 +272,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `GET /v1/hr/payroll/adjustments` ／ `POST .../adjustments` ／ `DELETE .../adjustments/:id` | 調整の行（第30.10.4節。`kind`: monthly・bonus、`month`）／ 足す（`employeeId`・`label`・`direction`・`amount`・`taxable`・`insurable`・`reason`。確定した月は 400）／ 外す |
 | `GET /v1/hr/payroll/bonus` ／ `PUT .../bonus` ／ `POST .../bonus/calculate` | 賞与の回の入力と入れられる従業員（`month`。前の賞与の額を既定に）／ 入力を残す（`payDate`・`longPeriod`・`amounts`）／ 賞与を計算して下書きにする（第30.11.1節） |
 | `GET /v1/hr/payroll/runs/:id/bonus-report` ／ `POST .../runs/:id/correction` | 賞与支払届の下書き（確定した賞与の回。`format`）／ 確定した月の給与の訂正の回を作る（`payDate`。差が無ければ 400） |
-| `POST /v1/hr/payroll/runs/:id/confirm` ／ `POST .../request` | 段 4（第30.10.3節）: 確定する（**管理者だけ**。押すことを承認とする。危険度 financial。点検で止まっていれば 400。監修前の表はデバッグモードのときだけ確定でき、回に残す。ADR-0053。確定すると同意した本人に明細を知らせる）／ 管理者に確定を頼む |
+| `POST /v1/hr/payroll/runs/:id/confirm` ／ `POST .../request` | 段 4（第30.10.3節）: 確定する（**管理者だけ**。押すことを承認とする。危険度 financial。点検で止まっていれば 400。照らし合わせ前の表はデバッグモードのときだけ確定でき、回に残す。ADR-0053。確定すると同意した本人に明細を知らせる）／ 管理者に確定を頼む |
 | `POST /v1/hr/payroll/runs/:id/transfer` | 振込データ（全銀協の形式・シフト JIS・120 バイトの固定長）を作る。確定した回から**管理者だけ**。作れなければ 400 と `problems`。`X-Transfer-Count`・`X-Transfer-Excluded`（振込先の無い人） |
 | `GET /v1/hr/payroll/slips/:id/pdf` ／ `GET /v1/hr/payroll/ledger` | 明細の PDF ／ 賃金台帳（`year`・`format`: csv・xlsx。確定した月の給与と法定の記載事項） |
 | `POST /v1/hr/payroll/resident-tax/read` ／ `POST /v1/hr/payroll/trials` | 住民税の決定通知書（`file`: PDF・写真）を AI で読み、氏名で当てて給与の情報に入れる（6 月分 ＋ 月額 × 11 ≠ 年税額は入れない。読めなければ 422）／ 試しの計算（`month`・`file`: 今の方法の給与の表。人ごと・項目ごとの差を `run.compare` に返す） |
@@ -420,13 +420,13 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `GET /v1/expenses/outside` ／ `POST …/:id/allow` ／ `DELETE …/:id` | アカウントの無い人の一覧 ／ 本人の入力を許す（1 回だけ使える QR の SVG）／ 取り消す |
 | `GET /v1/expenses/review` ／ `POST /v1/expenses/review/confirm` ／ `return` ／ `unconfirm` ／ `paid` ／ `POST /v1/expenses/export` | 経費の担当だけ。探す（`payroll`: 次の給与の言葉と、給与で返す経費の ID）／ 確定（人だけ。自分の分は断る）／ 差し戻す（理由が要る）／ 確定を取り消す ／ 精算済みにする ／ 会計への書き出し（`format`: yayoi・moneyforward・csv・xlsx・zip・totals・archive（撮り直しの前と取り下げを含む、画像と記録の持ち出し。期間は入れた日）） |
 | `POST /v1/expense-entry/register` ／ `GET /v1/expense-entry` ／ `/items`・`/submit`・`/receipts`・`/fare`・`/passes`・`/leave` | **ログインなし**。アカウントの無い人のスマホのページ（`/expense-entry`。第57.3.1節）。QR の印を 1 回だけ鍵に替え、スクリプトから読めないクッキーに置く。見えるのは登録のあとに入った自分の経費だけ。書き込みには `x-m2o-expense` の見出しが要る |
-| `GET /v1/bookkeeping` ／ `PUT /v1/bookkeeping/settings` ／ `payroll` ／ `accounts` ／ `POST /v1/bookkeeping/sync` | 帳簿づけ（仕様書 第58章。経理の担当と、担当が許した人だけ）: できること・科目・口座・次に締める月 ／ 設定（担当でない管理者は担当だけを替えられる）／ 給与の合計をつなぐ（人事の担当だけ。`confirmed` が無ければ確かめる文を返す）／ 科目 ／ 請求書・経費・給与を今すぐ取り込む |
-| `GET` ／ `PUT /v1/bookkeeping/opening` ／ `POST …/opening/read` ／ `PUT /v1/bookkeeping/banks` ／ `POST …/banks/:id/statement` | 始めの残高（読む・入れる・決算書か試算表から読み取る）／ 口座とカード ／ 明細の CSV か Excel をそのまま送る（5 MB まで。同じ行は 1 度だけ入る） |
-| `GET` ／ `POST /v1/bookkeeping/entries` ／ `GET` ／ `PATCH` ／ `DELETE …/entries/:id` ／ `POST …/entries/review` ／ `GET …/open-items` ／ `GET …/rules` ／ `DELETE …/rules/:id` | 仕訳: 探す・手で入れる・1 件と記録・直す・取り消す（わけが要る）・見たことにする ／ 入金とつなげる請求書 ／ 会社の覚え。締めた月のものは変えられない |
-| `GET` ／ `POST /v1/bookkeeping/vouchers` ／ `GET …/:id` ／ `POST …/:id/entry` ／ `attach` | 受け取った請求書と領収書: 仕訳の無いもの・画像か PDF をそのまま送る（10 MB まで）・画像・読めなかった項目を入れて仕訳にする・仕訳に付ける |
-| `GET /v1/bookkeeping/checks` ／ `POST …/close` ／ `reopen` ／ `lock` | 締める前の点検 ／ 月を締める ／ 最後に締めた月を開け直す（わけが要る）／ 年度を閉じる。担当だけ。秘書と業務からは呼べない |
-| `GET /v1/bookkeeping/results` ／ `trial` ／ `ledger` ／ `POST …/export` | 月の推移 ／ 試算表 ／ 元帳（担当だけ）／ 税理士に渡すファイル（`format`: zip・yayoi・moneyforward・xlsx・pdf・archive。担当だけ） |
-| `GET /v1/bookkeeping/advice` ／ `POST …/consult` ／ `what-if` ／ `GET` ／ `POST …/notes` ／ `DELETE …/notes/:id` | 経営の相談: 月の読み（`fresh=1` で作り直す）／ 相談（`question`）／ もしも（`question` か `params`）／ 会社の事情 |
+| `GET /v1/accounting` ／ `PUT /v1/accounting/settings` ／ `payroll` ／ `accounts` ／ `POST /v1/accounting/sync` | 会計（仕様書 第58章。経理の担当と、担当が許した人だけ）: できること・科目・口座・次に締める月 ／ 設定（担当でない管理者は担当だけを替えられる）／ 給与の合計をつなぐ（人事の担当だけ。`confirmed` が無ければ確かめる文を返す）／ 科目 ／ 請求書・経費・給与を今すぐ取り込む |
+| `GET` ／ `PUT /v1/accounting/opening` ／ `POST …/opening/read` ／ `PUT /v1/accounting/banks` ／ `POST …/banks/:id/statement` | 始めの残高（読む・入れる・決算書か試算表から読み取る）／ 口座とカード ／ 明細の CSV か Excel をそのまま送る（5 MB まで。同じ行は 1 度だけ入る） |
+| `GET` ／ `POST /v1/accounting/entries` ／ `GET` ／ `PATCH` ／ `DELETE …/entries/:id` ／ `POST …/entries/draft` ／ `POST …/entries/review` ／ `GET …/open-items` ／ `GET …/rules` ／ `DELETE …/rules/:id` | 仕訳: 探す・手で入れる・1 件と記録・直す・取り消す（わけが要る）・言葉から伝票の下書きを作る（`text`。帳簿には入れない）・見たことにする ／ 入金とつなげる請求書 ／ 会社の覚え。締めた月のものは変えられない |
+| `GET` ／ `POST /v1/accounting/vouchers` ／ `GET …/:id` ／ `POST …/:id/entry` ／ `attach` | 受け取った請求書と領収書: 仕訳の無いもの・画像か PDF をそのまま送る（10 MB まで）・画像・読めなかった項目を入れて仕訳にする・仕訳に付ける |
+| `GET /v1/accounting/checks` ／ `POST …/close` ／ `reopen` ／ `lock` | 締める前の点検 ／ 月を締める ／ 最後に締めた月を開け直す（わけが要る）／ 年度を閉じる。担当だけ。秘書と業務からは呼べない |
+| `GET /v1/accounting/results` ／ `statements` ／ `trial` ／ `ledger` ／ `POST …/export` | 月の推移 ／ 決算書（`from`・`to` の月。貸借対照表・損益計算書・株主資本等変動計算書・キャッシュフロー計算書）／ 試算表 ／ 元帳（担当だけ）／ 帳簿の書き出し（`format`: statements・zip・yayoi・moneyforward・xlsx・pdf・archive。担当だけ） |
+| `GET /v1/accounting/advice` ／ `POST …/consult` ／ `what-if` ／ `GET` ／ `POST …/notes` ／ `DELETE …/notes/:id` | 経営の相談: 月の読み（`fresh=1` で作り直す）／ 相談（`question`）／ もしも（`question` か `params`）／ 会社の事情 |
 | `GET` ／ `POST /v1/print-designs` ／ `GET` ／ `PATCH` ／ `DELETE /v1/print-designs/:id` | 販促物の作成（仕様書 第41章）: 一覧（掲示の状態つき）／ 作る（`request`・`kind`・`size`・`photoFileId`。3 案）／ 1 つと版 ／ 題名・掲示の期間・置き場所 ／ 削除（作った人と管理者） |
 | `POST /v1/print-designs/:id/choose` ／ `revise` ／ `remake` ／ `removed`、`PATCH /v1/print-designs/:id/copy` | 案を選ぶ・前の版に戻す（`versionId`）／ 会話で直す（`instruction`・`photoFileId`）／ 作り直す（新しい物）／ 外した ／ 文面を直す（新しい版） |
 | `GET /v1/print-designs/drive-picker` | 「ドライブから」の選ぶ画面の材料（`drive.file` だけに絞ったトークン・API キー・プロジェクトの番号。見本の会社は見本の写真の一覧。第41.19.2節）。作る・直すは `driveFileId` で選んだ写真を渡す |
