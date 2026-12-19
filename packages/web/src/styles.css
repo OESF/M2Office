@@ -3607,6 +3607,8 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 /* 受付の端末の画面（ReceptionKiosk。第56.4節）。離れて立っても読める大きな字 */
 .rk { min-height: 100vh; box-sizing: border-box; padding: 4vmin max(16px, env(safe-area-inset-right, 0px)) 4vmin max(16px, env(safe-area-inset-left, 0px)); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3vmin; background: var(--bg); color: var(--ink); text-align: center; position: relative; overflow: hidden; }
 .rk-company { font-size: 7vmin; font-weight: 700; letter-spacing: 0.04em; }
+/* ロゴは白い紙に載せる前提で作られることが多いので、暗い背景でも見えるように白い地を敷く */
+.rk-logo { display: block; box-sizing: border-box; max-height: 16vmin; max-width: 70vw; object-fit: contain; background: #fff; padding: 1.6vmin 2.4vmin; border-radius: 1.6vmin; }
 .rk-sub { font-size: 3.4vmin; color: var(--muted); margin: 0; }
 .rk-code { font-size: 14vmin; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: 0.08em; }
 .rk-qr { width: min(36vmin, 280px); height: min(36vmin, 280px); background: #fff; border-radius: 12px; padding: 8px; }
@@ -3648,6 +3650,7 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 @media (prefers-reduced-motion: reduce) { .rk-person { animation: none; } }
 .rk-ai { position: absolute; left: max(3vmin, env(safe-area-inset-left, 0px)); top: max(3vmin, env(safe-area-inset-top, 0px)); font-size: 2.2vmin; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 0.4vmin 1.6vmin; }
 .rk.is-talking .rk-company, .rk.is-result .rk-company { font-size: 4.4vmin; }
+.rk.is-talking .rk-logo, .rk.is-result .rk-logo { max-height: 10vmin; }
 .rcp-kiosk-url { align-items: center; gap: 8px; }
 .rcp-kiosk-url code { overflow-wrap: anywhere; }
 .rcp-kiosk-qr { display: block; background: #fff; padding: 6px; border-radius: 8px; }

@@ -149,11 +149,42 @@ function chime(ctx: AudioContext | null): void {
 }
 
 /**
+ * 会社のロゴを端末の鍵で読み、画面で使える URL にする（第56.10節）。ロゴが無い・読めなければ null。
+ * `version` はロゴを替えると変わる印なので、変わったときだけ読み直す。
+ */
+function useKioskLogo(key: string | null, version: string | null): string | null {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!key || !version) { setUrl(null); return; }
+    let made: string | null = null;
+    let stopped = false;
+    void kioskFetch('/logo', {}, key).then(async (r) => {
+      if (!r.ok || stopped) return;
+      made = URL.createObjectURL(await r.blob());
+      if (stopped) URL.revokeObjectURL(made); else setUrl(made);
+    }).catch(() => undefined);
+    return () => { stopped = true; if (made) URL.revokeObjectURL(made); };
+  }, [key, version]);
+  return url;
+}
+
+/**
+ * 会社の名前の場所。ロゴがあればロゴ（代わりの文字は正式名称）、無ければ正式名称を文字で出す（第56.10節）。
+ */
+function CompanyMark({ name, logo, placeholder = '' }: { name: string | undefined; logo: string | null; placeholder?: string }) {
+  const [broken, setBroken] = useState(false);
+  useEffect(() => setBroken(false), [logo]);
+  if (logo && !broken) return <div className="rk-company"><img className="rk-logo" src={logo} alt={name ?? ''} onError={() => setBroken(true)} /></div>;
+  return <div className="rk-company">{name ?? placeholder}</div>;
+}
+
+/**
  * 受付の端末の画面（`/reception/kiosk`）。
  */
 export function ReceptionKiosk() {
   const [key, setKey] = useState<string | null>(readKey);
   const [state, setState] = useState<ReceptionKioskState | null>(readState);
+  const logo = useKioskLogo(key, state?.logo ?? null);
   const [online, setOnline] = useState(true);
   const [started, setStarted] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
@@ -559,7 +590,7 @@ export function ReceptionKiosk() {
   if (!online) {
     return (
       <div className="rk is-stopped">
-        <div className="rk-company">{state?.companyName ?? ''}</div>
+        <CompanyMark name={state?.companyName} logo={logo} />
         <p className="rk-caption">{state?.fallback || 'お手数ですが、近くの者にお声がけください'}</p>
       </div>
     );
@@ -567,7 +598,7 @@ export function ReceptionKiosk() {
   if (!started) {
     return (
       <div className="rk">
-        <div className="rk-company">{state?.companyName ?? '…'}</div>
+        <CompanyMark name={state?.companyName} logo={logo} placeholder="…" />
         <p className="rk-sub">{state?.deviceName}</p>
         <button className="rk-big" onClick={() => void start()}>受付を始める</button>
         {startError && <p className="rk-error" role="alert">{startError}</p>}
@@ -581,7 +612,7 @@ export function ReceptionKiosk() {
         <span className="rk-qr-hint" role="status">{qrNote ?? (role === 'attendance' ? '社員証の QR コードをかざしてください' : 'QR コードは上のカメラにかざしてください')}</span>
       </div>
       <span className="rk-ai">{role === 'attendance' ? '出退勤' : 'AI の受付'}</span>
-      <div className="rk-company">{state?.companyName}</div>
+      <CompanyMark name={state?.companyName} logo={logo} />
       <Receptionist persona={state?.persona ?? ''} analyser={analyser} />
       {phase.kind === 'idle' && role !== 'attendance' && (
         <>

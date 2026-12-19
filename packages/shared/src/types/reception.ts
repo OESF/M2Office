@@ -260,7 +260,10 @@ export interface ReceptionKioskState {
   deviceName: string;
   /** いま効いている役割（人事が社員証の打刻を許していなければ、いつも来客。第56.27節） */
   role: ReceptionDeviceRole;
+  /** 会社情報の正式名称（無ければ略称、それも無ければ会社の登録の名前。第56.10節） */
   companyName: string;
+  /** 会社のロゴがあれば、ロゴを替えると変わる印（`GET /v1/reception-kiosk/logo` で読む）。無ければ null */
+  logo: string | null;
   /** 止まったときの案内（内線の番号など） */
   fallback: string;
   /** 声で受付ができるか。できなければ、その理由（QR とタッチの呼び出しだけで受ける） */

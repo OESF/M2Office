@@ -7,6 +7,7 @@
  * 受付を切った会社は 404。
  */
 
+import { createHash } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import QRCode from 'qrcode';
 import { AiLimitError, AiNotConfiguredError, AiPolicyBlockedError, type KioskDevice } from '@m2office/core';
@@ -50,6 +51,16 @@ export async function kioskColors(deps: AppDeps, tenantId: string): Promise<Rece
   if (!design) return null;
   const c = design.tokens.colors;
   return { primary: c.primary, onPrimary: c.onPrimary, background: c.background, surface: c.surface, text: c.text };
+}
+
+/**
+ * 端末に出す会社のロゴ（会社情報のロゴ。画面の左上と同じ PNG・JPEG だけ。第56.10節）。無ければ null。
+ */
+async function kioskLogo(deps: AppDeps, tenantId: string): Promise<{ fileId: string; type: 'image/png' | 'image/jpeg' } | null> {
+  const id = (await deps.repo.getTenantSettings(tenantId)).company.logoFileId;
+  const meta = id ? await deps.repo.getFile(tenantId, id).catch(() => null) : null;
+  if (!id || !meta || (meta.kind !== 'png' && meta.kind !== 'jpeg')) return null;
+  return { fileId: id, type: meta.kind === 'png' ? 'image/png' : 'image/jpeg' };
 }
 
 /**
@@ -109,7 +120,9 @@ export function receptionKioskRoute(deps: AppDeps) {
     const state: ReceptionKioskState = {
       deviceName: c.get('device').name,
       role: await devices.effectiveRole(tenant.id, c.get('device')),
-      companyName: settings.company.shortName || settings.company.legalName || tenant.name,
+      // 受付は会社の顔なので、正式名称を先に出す（第56.10節）
+      companyName: settings.company.legalName || settings.company.shortName || tenant.name,
+      logo: await kioskLogo(deps, tenant.id).then((l) => (l ? createHash('sha256').update(`kiosk-logo\u0000${l.fileId}`).digest('base64url').slice(0, 16) : null)),
       fallback: settings.reception.guidance.fallback,
       voice: await kioskVoice(deps, tenant.id),
       persona: receptionistOf(settings.reception.persona).id,
@@ -118,6 +131,17 @@ export function receptionKioskRoute(deps: AppDeps) {
     // 出退勤に使う端末は 1 分ごとに読みに来る。その日の一声が無ければ裏で作り始める（第56.28節）
     if (state.role !== 'visitor') void deps.hr.badges.prepareDay(tenant.id).catch(() => undefined);
     return c.json(state);
+  });
+
+  /** 会社のロゴ（端末の画面の上に出す。無ければ 404。第56.10節）。 */
+  app.get('/logo', async (c) => {
+    const tenantId = c.get('tenant').id;
+    const logo = await kioskLogo(deps, tenantId);
+    const bytes = logo ? await deps.files.get(tenantId, logo.fileId) : null;
+    if (!logo || !bytes) return c.json({ error: 'ロゴはありません' }, 404);
+    return new Response(Buffer.from(bytes), {
+      headers: { 'content-type': logo.type, 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox", 'cache-control': 'private, max-age=86400' },
+    });
   });
 
   /** 生きている知らせ（1 分ごと）。 */
