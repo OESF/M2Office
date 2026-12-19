@@ -24,12 +24,13 @@ import type { LlmProvider } from '../llm/provider.js';
 import { silentLogger, type Logger } from '../log/logger.js';
 import type { Repository } from '../repository/types.js';
 import type { ResearchProvider } from '../research/provider.js';
-import { EXPENSE_LIST_COLUMNS, encodeShiftJis, listRows, moneyForwardCsv, receiptFileName, totalsByPerson, yayoiCsv } from './export.js';
+import { EVENT_COLUMNS, EXPENSE_LIST_COLUMNS, RECEIPT_RECORD_COLUMNS, encodeShiftJis, eventRow, listRows, moneyForwardCsv, receiptFileName, receiptRecordRow, totalsByPerson, yayoiCsv } from './export.js';
 import { lookupFare, routeKeyOf, type FareProvider } from './fare.js';
 import { invoiceNumberOf, readReceipt, stripPhotoInfo, type ReceiptReading } from './receipt.js';
 import { checkPasses, passStations } from './passes.js';
 import type { ExpenseDue, ExpensePayrollPort, NextPayroll } from './payroll.js';
 import { EXPENSE_RULE_QUERIES, checkRules, expenseRuleText, readExpenseRules, type RuleSection } from './rules.js';
+import { enoughPixels, paperVerdict, receiptPixels, scanMarksMissing, scanSince } from './scan.js';
 import { EDITABLE, type ExpenseEvent, type ExpenseQuery, type ExpenseStore } from './store.js';
 
 /** 台帳から渡してもらう人（これより多くは受け取らない）。 */
@@ -72,6 +73,10 @@ export interface ExpenseServiceDeps {
   fareProviderFor?: (tenantId: string) => Promise<FareProvider | null>;
   /** 給与の予定（第57.8.0節）。渡さなければ、すべて一覧で支払う */
   payroll?: ExpensePayrollPort;
+  /** スキャナ保存を使える配備か（クラウド版だけ。第57.9.1節）。渡さなければ使えない */
+  scanAvailable?: boolean;
+  /** その日が会社の営業日か（スキャナ保存の期限に使う）。渡さなければ、スキャナ保存の期限に営業日を足さない */
+  isBusinessDay?: (tenantId: string, day: string) => Promise<boolean>;
   logger?: Logger;
   now?: () => Date;
 }
@@ -294,10 +299,13 @@ export class ExpenseService {
    * 確かめられなければ本人の入力とする。
    */
   private sourceOf(tenantId: string, base: ExpenseItem, i: ExpenseItem, claimed: unknown, s: ExpensesSettings): Pick<ExpenseItem, 'amountSource' | 'sourceNote'> {
-    if (claimed === base.amountSource && this.key(base) === this.key(i) && base.route?.oneWay === i.route?.oneWay) return { amountSource: base.amountSource, sourceNote: base.sourceNote };
+    if (claimed === base.amountSource && this.key(base) === this.key(i) && base.route?.oneWay === i.route?.oneWay && base.route?.distanceKm === i.route?.distanceKm) return { amountSource: base.amountSource, sourceNote: base.sourceNote };
     const found = i.route?.oneWay != null ? this.found.get(`${tenantId}|${this.key(i)}|${i.route.oneWay}|${String(claimed)}`) : undefined;
     if (found) return { amountSource: found.source, sourceNote: found.note };
-    if (claimed === 'distance' && i.route?.mode === 'car' && i.route.distanceKm !== null && s.carRate > 0) return { amountSource: 'distance', sourceNote: `1 km ${s.carRate} 円` };
+    if (claimed === 'distance' && i.route?.mode === 'car' && i.route.distanceKm !== null && s.carRate > 0) {
+      const past = this.found.get(`${tenantId}|${this.key(i)}|${i.route.distanceKm} km|distance`);
+      return { amountSource: 'distance', sourceNote: `1 km ${s.carRate} 円${past ? `・${past.note}` : ''}` };
+    }
     return { amountSource: 'manual', sourceNote: '' };
   }
 
@@ -376,25 +384,37 @@ export class ExpenseService {
     return { item: i };
   }
 
-  /** 出していない下書きは削除し、一度出したものは取り下げにする（記録を残すため。第57.4節）。 */
+  /** スキャナ保存がいま働いているか（第57.9.1節）。画面が、紙の言葉と見比べの印を出すかに使う。 */
+  scanning(s: ExpensesSettings): boolean { return scanSince(s, this.deps.scanAvailable === true) !== null; }
+
+  /** スキャナ保存を使える配備か。 */
+  get scanAvailable(): boolean { return this.deps.scanAvailable === true; }
+
+  /** 出していない下書きは削除し、一度出したものは取り下げにする（記録を残すため。第57.4節）。スキャナ保存を使う会社では、画像の付いた下書きも取り下げにして残す。 */
   async remove(a: ExpenseActor, id: string): Promise<Fail | { removed: 'deleted' | 'withdrawn' }> {
     const cur = await this.own(a, id);
     if (!cur) return { error: NOT_FOUND };
     const { store, files } = this.deps;
-    if (cur.status === 'draft' && !cur.submittedAt) {
-      const receipts = await store.receiptIds(a.tenantId, id);
+    const receipts = cur.status === 'draft' && !cur.submittedAt ? await store.receiptIds(a.tenantId, id) : [];
+    const keep = receipts.length > 0 && this.scanning((await this.deps.repo.getTenantSettings(a.tenantId)).expenses);
+    if (cur.status === 'draft' && !cur.submittedAt && !keep) {
       if (!(await store.deleteDraft(a.tenantId, id))) return { error: 'ほかの操作で状態が変わりました。読み直してください' };
       for (const r of receipts) await files.remove(a.tenantId, expenseReceiptKey(r));
       return { removed: 'deleted' };
     }
-    const done = await store.transition(a.tenantId, [id], ['submitted', 'returned'], { status: 'withdrawn', at: this.now().toISOString() });
+    const done = await store.transition(a.tenantId, [id], ['submitted', 'returned', ...(keep ? ['draft' as const] : [])], { status: 'withdrawn', at: this.now().toISOString() });
     if (done.length === 0) return { error: `${EXPENSE_STATUS_LABELS[cur.status]}の経費は取り下げられません` };
     await store.addEvents(a.tenantId, [this.event(a, id, 'withdraw')]);
     return { removed: 'withdrawn' };
   }
 
-  /** 下書きと差し戻しの経費を出す。日付か額の無いものは残す。経費の担当に知らせる。 */
-  async submit(a: ExpenseActor, ids: string[]): Promise<Fail | { submitted: number; left: { id: string; reason: string }[] }> {
+  /**
+   * 下書きと差し戻しの経費を出す。日付か額の無いものは残す。経費の担当に知らせる。
+   *
+   * @param opts.matched 紙を持っている人が「紙と同じに写っています」と確かめたか（スキャナ保存を使う会社。第57.9.1節）。確かめなくても出せて、紙を残すことになる
+   * @returns `paper` は、スキャナ保存を使う会社だけ。出した領収書ごとに、紙を捨ててよいか
+   */
+  async submit(a: ExpenseActor, ids: string[], opts: { matched?: boolean } = {}): Promise<Fail | { submitted: number; left: { id: string; reason: string }[]; paper?: { id: string; discard: boolean; reason: string }[] }> {
     const s = await this.settings(a);
     if (!s) return { error: UNAVAILABLE };
     await this.refreshRules(a.tenantId);
@@ -417,7 +437,30 @@ export class ExpenseService {
       await this.notify(a.tenantId, (await this.officers(a.tenantId)).map((u) => u.id).filter((id) => isPhone(a) || id !== a.userId),
         `${names.slice(0, 2).join('さん、')}さん${names.length > 2 ? 'ほか' : ''}の経費 ${done.length} 件が出ました`, `合計 ${total.toLocaleString('ja-JP')} 円。[確かめる](/expenses/review)`);
     }
-    return { submitted: done.length, left };
+    const paper = await this.judgePaper(a, s, ready.filter((i) => done.includes(i.id)), opts.matched === true);
+    return { submitted: done.length, left, ...(paper ? { paper } : {}) };
+  }
+
+  /** 出した領収書の、紙の原本を捨ててよいかを決めて記録する。スキャナ保存を使わない会社では `null`。 */
+  private async judgePaper(a: ExpenseActor, s: ExpensesSettings, items: ExpenseItem[], matched: boolean): Promise<{ id: string; discard: boolean; reason: string }[] | null> {
+    const since = scanSince(s, this.deps.scanAvailable === true);
+    if (!since) return null;
+    const out: { id: string; discard: boolean; reason: string }[] = [];
+    const days = new Map<string, Promise<boolean>>();
+    const isBusinessDay = (day: string) => {
+      const hit = days.get(day) ?? (this.deps.isBusinessDay?.(a.tenantId, day) ?? Promise.resolve(false));
+      days.set(day, hit);
+      return hit;
+    };
+    for (const i of items) {
+      const r = i.receipt;
+      if (!r) continue;
+      const v = await paperVerdict(r, { date: i.date, matched: matched || r.matchedAt !== null, since, isBusinessDay });
+      await this.deps.store.setPaper(a.tenantId, r.id, { paper: v.paper, reason: v.reason, matched: matched && r.matchedAt === null ? { at: this.now().toISOString(), by: isPhone(a) ? a.phoneId : a.userId } : null });
+      await this.deps.store.addEvents(a.tenantId, [this.event(a, i.id, 'paper', { receiptId: r.id, sha256: r.sha256, matched: matched || r.matchedAt !== null, paper: v.paper, reason: v.reason })]);
+      out.push({ id: i.id, discard: v.paper === 'discard', reason: v.reason });
+    }
+    return out;
   }
 
   // ---- 領収書（第57.5節・第57.9節） -----------------------------------------------------------------
@@ -445,7 +488,7 @@ export class ExpenseService {
       item = { ...(await this.blank(a, person, s)), categoryId: (s.categories.find((c) => c.kind === 'other') ?? s.categories[0]!).id, amountSource: 'receipt' };
     }
     const bytes = file.kind === 'jpeg' ? stripPhotoInfo(file.bytes) : file.bytes;
-    const receipt: ExpenseReceipt = { id: randomUUID(), kind: file.kind, bytes: bytes.length, sha256: sha(bytes), readAmount: null, uploadedAt: this.now().toISOString() };
+    const receipt: ExpenseReceipt = { id: randomUUID(), kind: file.kind, bytes: bytes.length, sha256: sha(bytes), readAmount: null, uploadedAt: this.now().toISOString(), ...receiptPixels(bytes), matchedAt: null, paper: null, paperReason: '' };
     await this.deps.files.put(a.tenantId, expenseReceiptKey(receipt.id), bytes);
 
     let read: ReceiptReading;
@@ -471,7 +514,9 @@ export class ExpenseService {
     const missing = [next.date ? '' : '日付', next.amount === null ? '額' : ''].filter(Boolean);
     const message = read.kind === 'unavailable' ? read.reason : read.kind === 'none' ? '領収書と分かりませんでした。画像は残したので、手で入れてください'
       : missing.length > 0 ? `${missing.join('と')}を読めませんでした。入れてください` : '';
-    return { item: next, message };
+    // 細かさが足りないものは、その場で撮り直せるように伝える
+    const small = this.scanning(s) && receipt.kind !== 'pdf' && !enoughPixels(receipt) ? '画像が小さいので、このままだと紙も残すことになります。近づいて撮り直せます' : '';
+    return { item: next, message: [message, small].filter(Boolean).join('。') };
   }
 
   /** 読み取った値を、空いている欄に入れる（本人が入れた値は書き換えない）。 */
@@ -509,21 +554,30 @@ export class ExpenseService {
 
   // ---- 運賃（第57.6節） ---------------------------------------------------------------------------
 
-  /** 区間の片道の運賃を調べる。分からなければ額は `null`。 */
-  async fare(a: ExpenseActor, input: { from?: unknown; to?: unknown; via?: unknown; date?: unknown; fresh?: unknown }): Promise<Fail | ExpenseFareResult> {
+  /** 区間の片道の運賃を調べる。分からなければ額は `null`。車（`mode: 'car'`）なら、会社で前に確定した同じ区間の距離を返す（推論は呼ばない。第57.6.2節）。 */
+  async fare(a: ExpenseActor, input: { mode?: unknown; from?: unknown; to?: unknown; via?: unknown; date?: unknown; fresh?: unknown }): Promise<Fail | ExpenseFareResult> {
     if (!(await this.settings(a))) return { error: UNAVAILABLE };
     const clean = (v: unknown) => str(v, EXPENSE_LIMITS.placeChars).replace(/[「」]/g, '');
     const [from, to, via] = [clean(input.from), clean(input.to), clean(input.via)];
     if (!from || !to) return { error: '起点と終点を入れてください' };
+    if (input.mode === 'car') {
+      const key = routeKeyOf(from, to, 'car');
+      const past = key ? await this.deps.store.lastDistance(a.tenantId, key) : null;
+      const note = past ? `距離は ${past.date} の経費と同じ` : '';
+      if (past) this.remember(`${a.tenantId}|${key}|${past.distanceKm} km|distance`, { source: 'distance', note });
+      return { oneWay: null, distanceKm: past?.distanceKm ?? null, source: past ? 'history' : 'manual', note, mapUrl: expenseMapUrl({ from, to, mode: 'car' }), message: past ? '' : '前に使った同じ区間が無いので、Google マップで距離を見て入れてください' };
+    }
     const provider = await this.deps.fareProviderFor?.(a.tenantId).catch(() => null);
     const research = await this.deps.researchFor(a.tenantId).catch(() => null);
     const r = await lookupFare({ provider: provider ?? null, history: (k) => this.deps.store.lastFare(a.tenantId, k), research },
       { from, to, via, date: str(input.date, 10) }, { fresh: input.fresh === true });
-    if (r.oneWay !== null) {
-      if (this.found.size >= 5000) this.found.delete(this.found.keys().next().value!);
-      this.found.set(`${a.tenantId}|${routeKeyOf(from, to)}|${r.oneWay}|${r.source}`, { source: r.source, note: r.note });
-    }
+    if (r.oneWay !== null) this.remember(`${a.tenantId}|${routeKeyOf(from, to)}|${r.oneWay}|${r.source}`, { source: r.source, note: r.note });
     return r;
+  }
+
+  private remember(key: string, v: { source: ExpenseFareSource; note: string }): void {
+    if (this.found.size >= 5000) this.found.delete(this.found.keys().next().value!);
+    this.found.set(key, v);
   }
 
   // ---- 確かめと確定（第57.7節） ---------------------------------------------------------------------
@@ -793,6 +847,7 @@ export class ExpenseService {
     const format = String(input.format) as ExpenseExportFormat;
     const [from, to] = [str(input.from, 10), str(input.to, 10)];
     if (!isDay(from) || !isDay(to) || from > to) return { error: '期間を正しく入れてください' };
+    if (format === 'archive') return this.archive(who, s, from, to);
     const accounting = format === 'yayoi' || format === 'moneyforward';
     const items = (await this.deps.store.listItems(who.tenantId, {
       statuses: ['confirmed', 'paid'], from, to, limit: EXPENSE_LIMITS.exportMax + 1, ...(accounting && input.again !== true ? { notExported: true } : {}),
@@ -834,6 +889,49 @@ export class ExpenseService {
     }
     await this.audit(who, 'expenses.export', format, { from, to, count: items.length });
     return { ...out, count: items.length };
+  }
+
+  /**
+   * 領収書の画像と、入れた日時・ハッシュ・直しの記録・見比べた記録を、まとめて 1 つの ZIP にする（会社が M2Office をやめるとき。第57.9.1節）。
+   *
+   * @remarks 期間は経費を**入れた日**で数える（日付の無い、取り下げたものも漏らさないため）。出していない下書きは本人のものなので入れない
+   */
+  private async archive(who: ExpenseUser, s: ExpensesSettings, from: string, to: string): Promise<Fail | { name: string; mime: string; bytes: Uint8Array; count: number }> {
+    const { store, files, repo } = this.deps;
+    const midnight = (d: string) => new Date(`${d}T00:00:00+09:00`).toISOString();
+    const items = (await store.listItems(who.tenantId, {
+      statuses: ['submitted', 'returned', 'confirmed', 'paid', 'withdrawn'], createdSince: midnight(from), createdBefore: midnight(addDays(to, 1)), limit: EXPENSE_LIMITS.exportMax + 1,
+    })).reverse();
+    if (items.length === 0) return { error: 'この期間に入れた経費がありません' };
+    if (items.length > EXPENSE_LIMITS.exportMax) return { error: `一度に書き出せるのは ${EXPENSE_LIMITS.exportMax.toLocaleString('ja-JP')} 件までです。期間を短くしてください` };
+    const ids = items.map((i) => i.id);
+    const [records, events, users] = await Promise.all([store.receiptRecords(who.tenantId, ids), store.listEventsOf(who.tenantId, ids), repo.listUsers(who.tenantId)]);
+    if (records.reduce((n, r) => n + r.bytes, 0) > EXPENSE_LIMITS.zipBytes) return { error: '領収書が多すぎます。期間を短くしてください' };
+    const names = new Map(users.map((u) => [u.id, u.displayName]));
+    const byId = new Map(items.map((i) => [i.id, i]));
+    // 名簿に無い番号は、アカウントの無い本人のスマホの登録
+    const nameOf = (itemId: string) => (id: string) => names.get(id) ?? `${byId.get(itemId)!.person.name}（本人のスマホ）`;
+    const zip = new JSZip();
+    const lost: string[] = [];
+    const rows: (string | number)[][] = [];
+    const seen = new Map<string, number>();
+    for (const r of records) {
+      const n = (seen.get(r.itemId) ?? 0) + 1;
+      seen.set(r.itemId, n);
+      const name = receiptFileName(byId.get(r.itemId)!, r).replace(/(\.[a-z]+)$/, n > 1 ? `_${n}$1` : '$1');
+      const bytes = await files.get(who.tenantId, expenseReceiptKey(r.id));
+      if (bytes) zip.file(`領収書/${name}`, bytes); else lost.push(name);
+      rows.push(receiptRecordRow(r, name, nameOf(r.itemId)));
+    }
+    const list = listRows(items, s, { status: (i) => EXPENSE_STATUS_LABELS[i.status], source: (i) => EXPENSE_FARE_SOURCE_LABELS[i.amountSource] });
+    // 一覧の最後の列（領収書のファイル）は、撮り直しがあれば最後のものの名前にする
+    for (const [n, i] of items.entries()) { const k = seen.get(i.id) ?? 0; if (k > 1) list[n]!.splice(-1, 1, receiptFileName(i).replace(/(\.[a-z]+)$/, `_${k}$1`)); }
+    zip.file('経費.csv', await renderSheet('経費', EXPENSE_LIST_COLUMNS, list, 'csv'));
+    zip.file('領収書の記録.csv', await renderSheet('領収書の記録', RECEIPT_RECORD_COLUMNS, rows, 'csv'));
+    zip.file('操作の記録.csv', await renderSheet('操作の記録', EVENT_COLUMNS, events.map((e) => eventRow(e, e.actorKind === 'system' ? 'M2Office' : nameOf(e.itemId)(e.actorId))), 'csv'));
+    if (lost.length > 0) zip.file('見つからなかった領収書.txt', lost.join('\r\n'));
+    await this.audit(who, 'expenses.export', 'archive', { from, to, count: items.length, receipts: records.length });
+    return { name: `経費の記録_${from.replace(/-/g, '')}-${to.replace(/-/g, '')}.zip`, mime: 'application/zip', bytes: await zip.generateAsync({ type: 'uint8array' }), count: items.length };
   }
 
   // ---- アカウントの無い人のスマホ（第57.3.1節） ---------------------------------------------------------
@@ -900,11 +998,11 @@ export class ExpenseService {
   }
 
   /** スマホのページの初めに出すもの（名前・費目・1 km の額）。会社の設定のほかの値は渡さない。 */
-  async phoneHome(a: ExpensePhoneActor): Promise<{ closing: string; passes: ExpensePass[]; name: string; companyName: string; categories: Omit<ExpenseCategory, 'account'>[]; carRate: number } | null> {
+  async phoneHome(a: ExpensePhoneActor): Promise<{ scan: boolean; closing: string; passes: ExpensePass[]; name: string; companyName: string; categories: Omit<ExpenseCategory, 'account'>[]; carRate: number } | null> {
     const settings = await this.deps.repo.getTenantSettings(a.tenantId);
     if (!settings.expenses.enabled) return null;
     return {
-      closing: await this.closing(a.tenantId), passes: await this.deps.store.getPasses(a.tenantId, this.self(a)),
+      scan: this.scanning(settings.expenses), closing: await this.closing(a.tenantId), passes: await this.deps.store.getPasses(a.tenantId, this.self(a)),
       name: a.name, companyName: settings.company.shortName || settings.company.legalName, carRate: settings.expenses.carRate,
       categories: settings.expenses.categories.map(({ id, label, kind }) => ({ id, label, kind })),
     };
@@ -951,6 +1049,18 @@ export class ExpenseService {
       if (n !== null && (!Number.isInteger(n) || n < 1 || n > 31)) return { error: '締め日は 1〜31 日で入れてください' };
       next.closingDay = n;
     }
+    if (input['scan'] !== undefined) {
+      const o = (input['scan'] && typeof input['scan'] === 'object' ? input['scan'] : {}) as Record<string, unknown>;
+      if (!(await this.isAdmin(who))) return { error: 'スキャナ保存を使うかを決められるのは、管理者だけです' };
+      if (o['enabled'] === true && !this.scanAvailable) return { error: 'スキャナ保存は、クラウド版だけで使えます。紙の原本を残してください' };
+      const missing = o['enabled'] === true && !next.scan.enabled ? scanMarksMissing(o['marks']) : '';
+      if (missing) return { error: missing };
+      // 使っている間に同じものが届いても、使い始めた日時は動かさない
+      if ((o['enabled'] === true) !== next.scan.enabled) {
+        next.scan = o['enabled'] === true ? { enabled: true, since: this.now().toISOString(), by: who.userId } : { enabled: false, since: null, by: null };
+        await this.audit(who, next.scan.enabled ? 'expenses.scan_on' : 'expenses.scan_off', 'expenses', next.scan.enabled ? { marks: ['rule', 'readable', 'advisor'] } : {});
+      }
+    }
     await repo.saveTenantSettings(who.tenantId, 'expenses', next, who.userId);
     await this.audit(who, 'expenses.settings', 'expenses', { keys: Object.keys(input).filter((k) => k in next) });
     return { settings: next };
@@ -968,7 +1078,7 @@ export class ExpenseService {
     const now = this.now();
     const done = new Date(now);
     done.setUTCFullYear(done.getUTCFullYear() - EXPENSE_LIMITS.keepYears);
-    const before = { draft: new Date(now.getTime() - EXPENSE_LIMITS.draftKeepDays * DAY).toISOString(), done: done.toISOString() };
+    const before = { draft: new Date(now.getTime() - EXPENSE_LIMITS.draftKeepDays * DAY).toISOString(), done: done.toISOString(), keepPhotos: this.scanning((await this.deps.repo.getTenantSettings(tenantId)).expenses) };
     // 使えなくなった登録は、どの入力にも要らない。使わないで切れる日数の 2 倍を過ぎたら消す
     await store.purgePhones(tenantId, new Date(now.getTime() - 2 * EXPENSE_LIMITS.phoneIdleDays * DAY).toISOString());
     // 働いていない人の定期の区間も要らない

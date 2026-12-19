@@ -2574,21 +2574,21 @@ export const api = {
   expenses: {
     /** 費目・経費の担当か・代わりに入れられる人。設定と利用者の一覧は、担当と管理者だけに返る。 */
     overview: () => call<{
-      officer: boolean; admin: boolean; me: string; people: ExpensePerson[] | null; categories: ExpenseCategory[]; carRate: number; closing: string; passes: ExpensePass[];
-      settings?: ExpensesSettings; rules?: ExpenseRulesView | null; payroll?: string | null; officers?: { id: string; name: string }[]; users?: { id: string; name: string }[];
+      officer: boolean; admin: boolean; me: string; people: ExpensePerson[] | null; categories: ExpenseCategory[]; carRate: number; scan: boolean; closing: string; passes: ExpensePass[];
+      settings?: ExpensesSettings; scanAvailable?: boolean; rules?: ExpenseRulesView | null; payroll?: string | null; officers?: { id: string; name: string }[]; users?: { id: string; name: string }[];
     }>('/expenses'),
     items: (offset = 0) => call<{ items: ExpenseItem[]; total: number }>(`/expenses/items?offset=${offset}`),
     add: (input: Record<string, unknown>) => call<{ item: ExpenseItem }>('/expenses/items', { method: 'POST', body: JSON.stringify(input) }),
     update: (id: string, input: Record<string, unknown>) => call<{ item: ExpenseItem }>(`/expenses/items/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(input) }),
     remove: (id: string) => call<{ removed: 'deleted' | 'withdrawn' }>(`/expenses/items/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     history: (id: string) => call<{ events: { action: string; by: string; at: string }[] }>(`/expenses/items/${encodeURIComponent(id)}/history`),
-    submit: (ids: string[]) => call<{ submitted: number; left: { id: string; reason: string }[] }>('/expenses/submit', { method: 'POST', body: JSON.stringify({ ids }) }),
+    submit: (ids: string[], matched: boolean) => call<{ submitted: number; left: { id: string; reason: string }[]; paper?: { id: string; discard: boolean; reason: string }[] }>('/expenses/submit', { method: 'POST', body: JSON.stringify({ ids, matched }) }),
     /** 領収書の中身をそのまま送る。`itemId` を省くと 1 枚が 1 件の下書きになる。 */
     receipt: (file: Blob, o: { itemId?: string; person?: ExpensePerson } = {}) => {
       const q = new URLSearchParams({ ...(o.itemId ? { item: o.itemId } : {}), ...(o.person ? { personKind: o.person.kind, personId: o.person.id } : {}) });
       return call<{ item: ExpenseItem; message: string }>(`/expenses/receipts?${q}`, { method: 'POST', body: file, headers: { 'content-type': file.type || 'application/octet-stream' } });
     },
-    fare: (q: { from: string; to: string; via: string; date: string; fresh?: boolean }) => call<ExpenseFareResult>('/expenses/fare', { method: 'POST', body: JSON.stringify(q) }),
+    fare: (q: { mode: 'transit' | 'car'; from: string; to: string; via: string; date: string; fresh?: boolean }) => call<ExpenseFareResult>('/expenses/fare', { method: 'POST', body: JSON.stringify(q) }),
     savePasses: (passes: ExpensePass[]) => call<{ passes: ExpensePass[]; message: string }>('/expenses/passes', { method: 'PUT', body: JSON.stringify({ passes }) }),
     refreshRules: () => call<ExpenseRulesView>('/expenses/rules/refresh', { method: 'POST', body: '{}' }),
     outside: () => call<{ people: ExpenseOutsidePerson[] }>('/expenses/outside'),

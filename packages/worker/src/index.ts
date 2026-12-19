@@ -382,6 +382,9 @@ const reception = new ReceptionService({
 // 経費の精算（第57章）。秘書から入れる経費と、残す期間を過ぎた経費と領収書の片付け
 const expenses = new ExpenseService({
   store: new PostgresExpenseStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
+  // 紙の原本を捨てられるスキャナ保存はクラウド版だけ（第57.9.1節、Q-536）
+  scanAvailable: deploymentFromEnv(process.env) === 'cloud',
+  isBusinessDay: businessDayChecker({ repo, closedOn: (tenantId, day) => announcementStore.closedOn(tenantId, day) }),
   repo, files, people: expensePeopleFrom(hrStore, repo), llmFor: (tenantId) => ai.llmFor(tenantId), logger: log,
   researchFor: async (tenantId) => (noOutside(tenantId) ? null : ai.researchFor(tenantId)),
 });

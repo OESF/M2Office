@@ -7,6 +7,8 @@ export * from './receipt.js';
 export * from './fare.js';
 export * from './export.js';
 export * from './rules.js';
+export * from './scan.js';
+export * from './scan-rules.js';
 export * from './passes.js';
 export * from './payroll.js';
 export * from './service.js';

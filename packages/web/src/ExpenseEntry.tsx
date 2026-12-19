@@ -23,7 +23,7 @@ const id = encodeURIComponent;
 const client: ExpenseClient = {
   list: (offset) => (offset > 0 ? Promise.resolve({ items: [], total: 0 }) : call<{ items: ExpenseItem[]; total: number }>('').then((r) => ({ items: r.items, total: r.items.length }))),
   add: (i) => call('/items', 'POST', JSON.stringify(i)), update: (x, i) => call(`/items/${id(x)}`, 'PATCH', JSON.stringify(i)), remove: (x) => call(`/items/${id(x)}`, 'DELETE'),
-  submit: (ids) => call('/submit', 'POST', JSON.stringify({ ids })), receipt: (f, o) => call(`/receipts${o.itemId ? `?item=${id(o.itemId)}` : ''}`, 'POST', f),
+  submit: (ids, matched) => call('/submit', 'POST', JSON.stringify({ ids, matched })), receipt: (f, o) => call(`/receipts${o.itemId ? `?item=${id(o.itemId)}` : ''}`, 'POST', f),
   receiptUrl: (x) => `/v1/expense-entry/receipts/${id(x)}`, fare: (q) => call('/fare', 'POST', JSON.stringify(q)),
   savePasses: (passes) => call('/passes', 'PUT', JSON.stringify({ passes })),
 };
@@ -33,7 +33,7 @@ let registering: Promise<unknown> | null = null;
 
 /** アカウントの無い人の経費の入力のページ。 */
 export function ExpenseEntry() {
-  const [home, setHome] = useState<{ name: string; companyName: string; categories: ExpenseCategoryView[]; carRate: number; closing: string; passes: ExpensePass[] } | null>(null);
+  const [home, setHome] = useState<{ name: string; companyName: string; categories: ExpenseCategoryView[]; carRate: number; scan: boolean; closing: string; passes: ExpensePass[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const open = useCallback(async () => {
     const token = location.hash.slice(1);
@@ -53,7 +53,7 @@ export function ExpenseEntry() {
   return (
     <main className="exp-entry">
       <header>{home.companyName && <p className="muted small">{home.companyName}</p>}<h1>{home.name}さんの経費</h1></header>
-      <ExpenseBoard client={client} categories={home.categories} carRate={home.carRate} closing={home.closing} passes={home.passes} />
+      <ExpenseBoard client={client} categories={home.categories} carRate={home.carRate} scan={home.scan} closing={home.closing} passes={home.passes} />
     </main>
   );
 }

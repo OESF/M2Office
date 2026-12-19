@@ -428,7 +428,7 @@
 | `decisions.start` | `topic`（必須）: お題（経営者の言葉）、`turns`: ターン数（1〜30。既定 10）、`crossCheck`: 突き合わせるか、`fileId`: 材料にする添付のファイルの ID |
 | `docs.share` | `draftId`（必須）: 文書の ID（docs.draft の draftId か docs.list の id）、`sharing`（必須）: 「会社で共有」か「自分だけ」 |
 | `drive.share_company` | `fileId`（必須）: ファイルの ID（docs.create の結果の file.id） |
-| `expenses.add` | `date`（必須）: 日付（YYYY-MM-DD）、`category`: 費目の名前、`payee`: 支払先、`amount`: 額（税込の円）。言われていなければ省く、`note`: 摘要（用件など）、`attendees`: 相手と人数（飲食・接待のとき）、`from`: 起点の駅・停留所、`to`: 終点の駅・停留所、`via`: 経由（あれば）、`roundTrip`: 往復か、`person`: 立て替えた人の名前（本人なら省く） |
+| `expenses.add` | `date`（必須）: 日付（YYYY-MM-DD）、`category`: 費目の名前、`payee`: 支払先、`amount`: 額（税込の円）。言われていなければ省く、`note`: 摘要（用件など）、`attendees`: 相手と人数（飲食・接待のとき）、`from`: 起点の駅・停留所、`to`: 終点の駅・停留所、`via`: 経由（あれば）、`roundTrip`: 往復か、`byCar`: 車で行ったか（電車・バスなら省く）、`distanceKm`: 車の片道の距離（km）。言われていなければ省く、`person`: 立て替えた人の名前（本人なら省く） |
 | `expenses.add_receipt` | `fileId`（必須）: 領収書の画像か PDF のファイル ID、`person`: 立て替えた人の名前（本人なら省く） |
 | `expenses.submit` | `ids`（必須）: 出す経費の ID |
 | `extensions.bind_chat_window` | `window`（必須）: 結びつける窓口（窓口の名前かクルーの名前） |

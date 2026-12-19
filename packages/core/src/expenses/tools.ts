@@ -75,7 +75,7 @@ export const expensesAdd: Tool = {
   risk: 'write-internal',
   activityLabel: '経費を入れています',
   helpText: '立て替えた経費（日付・費目・支払先・額、または電車やバスの区間）を下書きに入れます',
-  description: '経費を 1 件、下書きに入れる。電車・バスは from と to（roundTrip は往復か）を渡し、依頼に額が無ければ amount を省く（運賃はこの道具が調べる。往復なら 2 倍にする）。'
+  description: '経費を 1 件、下書きに入れる。電車・バスは from と to（roundTrip は往復か）を渡し、依頼に額が無ければ amount を省く（運賃はこの道具が調べる。往復なら 2 倍にする）。車なら byCar を true にし、言われた片道の距離を distanceKm に渡す。'
     + '交通費のほかは payee（支払先）と amount（税込の額）。category は費目の名前（交通費・宿泊・会議・飲食・接待・消耗品・通信・送料など）。'
     + 'person は代わりに入れる相手の名前で、本人の経費なら省く。分からない額は渡さない（推測しない）',
   args: {
@@ -90,6 +90,8 @@ export const expensesAdd: Tool = {
       to: { type: 'string', description: '終点の駅・停留所' },
       via: { type: 'string', description: '経由（あれば）' },
       roundTrip: { type: 'boolean', description: '往復か' },
+      byCar: { type: 'boolean', description: '車で行ったか（電車・バスなら省く）' },
+      distanceKm: { type: 'number', description: '車の片道の距離（km）。言われていなければ省く' },
       person: { type: 'string', description: '立て替えた人の名前（本人なら省く）' },
     },
     required: ['date'],
@@ -115,9 +117,20 @@ export const expensesAdd: Tool = {
     const given = typeof args['amount'] === 'number' ? args['amount'] : null;
     if (route) {
       const roundTrip = args['roundTrip'] === true;
-      const r = { from, to, via: str(args['via']), roundTrip, mode: 'transit' as const };
+      const car = args['byCar'] === true;
+      const r = { from, to, via: str(args['via']), roundTrip, mode: car ? 'car' as const : 'transit' as const };
       mapUrl = service.mapUrl(r);
-      if (given !== null) input['route'] = r;
+      if (car) {
+        let km = typeof args['distanceKm'] === 'number' && args['distanceKm'] > 0 ? args['distanceKm'] : null;
+        if (km === null) {
+          const f = await service.fare(who(ctx), r);
+          if ('error' in f) return { available: false, reason: f.error };
+          km = f.distanceKm;
+          note = km === null ? '片道の距離が分かりませんでした。距離を入れると額を計算します' : f.note;
+        }
+        input['route'] = { ...r, distanceKm: km };
+        if (km !== null && given === null) input['amountSource'] = 'distance';
+      } else if (given !== null) input['route'] = r;
       else {
         const f = await service.fare(who(ctx), { ...r, date: args['date'] });
         if ('error' in f) return { available: false, reason: f.error };

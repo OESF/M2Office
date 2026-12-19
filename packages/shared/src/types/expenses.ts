@@ -47,12 +47,22 @@ export interface ExpensesSettings {
   payout: 'payroll' | 'list';
   /** 締め日（31 は月末）。`null` なら、人事・給与を使う会社は給与の締め日、ほかは月末 */
   closingDay: number | null;
+  scan: ExpenseScanSettings;
+}
+
+/** 紙の原本を捨てられるスキャナ保存（第57.9.1節）の設定。会社の管理者が、3 つを確かめて入れる。クラウド版だけで働く。 */
+export interface ExpenseScanSettings {
+  enabled: boolean;
+  /** 使い始めた日時。これより前の領収書には使わない */
+  since: string | null;
+  /** 使い始めた管理者の ID */
+  by: string | null;
 }
 
 /** 経費の精算の会社の設定の既定。 */
 export const DEFAULT_EXPENSES_SETTINGS: ExpensesSettings = {
   enabled: false, officerUserIds: [], categories: DEFAULT_EXPENSE_CATEGORIES, creditAccount: '未払金', smallAmountRule: false, carRate: 0,
-  payout: 'payroll', closingDay: null,
+  payout: 'payroll', closingDay: null, scan: { enabled: false, since: null, by: null },
 };
 
 /** 経費の決まり。 */
@@ -69,6 +79,12 @@ export const EXPENSE_LIMITS = {
   receiptBytes: 10 * 1024 * 1024,
   /** 画面が送る領収書の長い辺（画素）。A4 を 200 dpi で読める大きさより大きい（第57.9節） */
   receiptLongSide: 4096,
+  /** スキャナ保存で要る画像の細かさ（A4 を 200 dpi で読み取った画素の数。第57.9.1節） */
+  scanLongSide: 2338,
+  scanShortSide: 1654,
+  /** スキャナ保存で、領収書の日付から入れられる期限（か月と営業日。Q-538） */
+  scanMonths: 2,
+  scanBusinessDays: 7,
   /** 登録の QR が使える日数 */
   inviteDays: 7,
   /** 使わなければスマホの登録が切れる日数 */
@@ -241,6 +257,16 @@ export interface ExpenseReceipt {
   /** 読み取れた額。読めなければ `null` */
   readAmount: number | null;
   uploadedAt: string;
+  /** 画像の縦横と色つきか（中身から読む）。PDF や読めないものは `null` */
+  width: number | null;
+  height: number | null;
+  color: boolean | null;
+  /** 紙と同じに写っていると確かめた日時。確かめていなければ `null` */
+  matchedAt: string | null;
+  /** 紙の原本を捨ててよいか（第57.9.1節）。スキャナ保存を使わない会社と、まだ出していないものは `null` */
+  paper: 'discard' | 'keep' | null;
+  /** 紙も残すわけ */
+  paperReason: string;
 }
 
 /** アカウントの無い人と、スマホの登録の様子。 */
@@ -258,6 +284,8 @@ export interface ExpenseOutsidePerson {
 export interface ExpenseFareResult {
   /** 見つかった額。無ければ `null`（本人が入れる） */
   oneWay: number | null;
+  /** 車のとき、前と同じ区間の片道の距離（km）。無ければ `null` */
+  distanceKm: number | null;
   source: ExpenseFareSource;
   note: string;
   /** Google マップで同じ区間を開くリンク */
@@ -267,12 +295,13 @@ export interface ExpenseFareResult {
 }
 
 /** 会計への書き出しの形（第57.8.1節）。 */
-export type ExpenseExportFormat = 'yayoi' | 'moneyforward' | 'csv' | 'xlsx' | 'zip' | 'totals';
+export type ExpenseExportFormat = 'yayoi' | 'moneyforward' | 'csv' | 'xlsx' | 'zip' | 'totals' | 'archive';
 
 /** 書き出しの形の名前。 */
 export const EXPENSE_EXPORT_LABELS: Record<ExpenseExportFormat, string> = {
   yayoi: '弥生会計の形（freee会計でも取り込めます）', moneyforward: 'マネーフォワード クラウド会計の形', csv: '汎用の一覧（CSV）', xlsx: '汎用の一覧（Excel）',
   zip: '一覧と領収書のまとめ（ZIP）', totals: '人ごとの合計（Excel）',
+  archive: '領収書と記録の持ち出し（ZIP。取り下げと撮り直しの前も含む）',
 };
 
 /**
@@ -284,6 +313,21 @@ export function expenseMapUrl(r: { from: string; to: string; mode: 'transit' | '
   const q = new URLSearchParams({ api: '1', origin: r.from, destination: r.to, travelmode: r.mode === 'car' ? 'driving' : 'transit' });
   return `https://www.google.com/maps/dir/?${q}`;
 }
+
+/**
+ * 「駅すぱあと for web」の検索の画面（第57.6.3節）。人が自分で見て額を入れるためのリンクで、中身は読み取らない。
+ * 起点と終点を入れた状態では開けない（API でしか得られない駅の番号が要るため）。
+ */
+export const EKISPERT_WEB_URL = 'https://roote.ekispert.net/';
+
+/** 人が書き写せる短い経費の番号（ID の頭の 8 字。表計算で数に化けないよう E を付ける）。会計の摘要・一覧・領収書のファイルの名前に入れ、探せるようにする。 */
+export const expenseNumber = (id: string): string => `E${id.slice(0, 8)}`;
+
+/** 操作の記録の名前。 */
+export const EXPENSE_ACTION_LABELS: Record<string, string> = {
+  create: '入れた', update: '直した', receipt: '領収書を付けた', submit: '出した', paper: '紙と見比べた', withdraw: '取り下げた', confirm: '確定した', unconfirm: '確定を取り消した',
+  return: '差し戻した', paid: '精算済みにした', payroll: '給与で返した', export: '会計に渡した',
+};
 
 /** 区間から額を出す（片道の運賃か、距離と 1 km あたりの額）。出せなければ `null`。 */
 export function expenseRouteAmount(r: ExpenseRoute, carRate: number): number | null {

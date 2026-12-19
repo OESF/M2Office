@@ -5,11 +5,12 @@
  * どれでも分からなければ `null` を返し、本人が入れる。**額を推測で埋めない。**
  *
  * Google の Routes API は日本の公共交通に対応していない（公式の Q&A。第57.6.2節）ため、調べる先には使わず、
- * 人が確かめるためのリンク（`expenseMapUrl`）だけに使う。
+ * 人が確かめるためのリンク（`expenseMapUrl`）だけに使う。運賃のサービスとも API ではつながず、駅すぱあとの画面を開くリンク
+ * （`EKISPERT_WEB_URL`）で、人が見て入れる（Q-540）。
  *
- * ## 運賃のサービスを足すとき
+ * ## 運賃のサービスを足すとき（保存を認める契約を会社が持ったときだけ）
  *
- * 1. {@link FareProvider} を実装する（駅すぱあと・NAVITIME など。本物の鍵で答えを確かめてから足す）
+ * 1. {@link FareProvider} を実装する（本物の鍵で答えを確かめてから足す）。返した額は、その経費 1 件だけに残し、会社の覚えにも推論にも使わない
  * 2. 会社の鍵を置く種類を `CredentialKind` に足し、`providerFor` で会社の鍵から作って返す
  */
 
@@ -100,7 +101,7 @@ export async function lookupFare(deps: FareDeps, q: FareQuery, opts: { fresh?: b
       const a = await deps.provider.fare(q);
       const oneWay = a?.ic ?? a?.ticket ?? null;
       if (a && oneWay !== null) {
-        return { oneWay, source: 'provider', mapUrl, message: '', note: [deps.provider.name, a.route, a.ic !== null ? 'IC' : '切符', a.commuterDeducted ? '定期の区間を除く' : ''].filter(Boolean).join('・').slice(0, 400) };
+        return { oneWay, distanceKm: null, source: 'provider', mapUrl, message: '', note: [deps.provider.name, a.route, a.ic !== null ? 'IC' : '切符', a.commuterDeducted ? '定期の区間を除く' : ''].filter(Boolean).join('・').slice(0, 400) };
       }
     } catch {
       message = `${deps.provider.name}につながりませんでした。`;
@@ -108,7 +109,7 @@ export async function lookupFare(deps: FareDeps, q: FareQuery, opts: { fresh?: b
   }
   const key = routeKeyOf(q.from, q.to);
   const past = key && !opts.fresh ? await deps.history(key) : null;
-  if (past) return { oneWay: past.oneWay, source: 'history', note: `${past.date} の経費と同じ`, mapUrl, message };
+  if (past) return { oneWay: past.oneWay, distanceKm: null, source: 'history', note: `${past.date} の経費と同じ`, mapUrl, message };
   if (deps.research) {
     try {
       const r = await deps.research.research(`日本の電車・バスで「${q.from}」から「${q.to}」${q.via ? `（「${q.via}」経由）` : ''}まで、大人 1 人・片道の運賃（IC カードの運賃。無ければ切符の運賃）はいくらか`, {
@@ -117,11 +118,11 @@ export async function lookupFare(deps: FareDeps, q: FareQuery, opts: { fresh?: b
       const oneWay = r.source === 'mock' ? null : parseFareText(r.text);
       if (oneWay !== null) {
         const src = r.sources[0];
-        return { oneWay, source: 'ai', note: src ? `${src.title} ${src.url}`.slice(0, 400) : '出典なし', mapUrl, message };
+        return { oneWay, distanceKm: null, source: 'ai', note: src ? `${src.title} ${src.url}`.slice(0, 400) : '出典なし', mapUrl, message };
       }
     } catch {
       message += 'AI で調べられませんでした。';
     }
   }
-  return { oneWay: null, source: 'manual', note: '', mapUrl, message: `${message}運賃が分かりませんでした。Google マップで確かめて入れてください` };
+  return { oneWay: null, distanceKm: null, source: 'manual', note: '', mapUrl, message: `${message}運賃が分かりませんでした。Google マップか駅すぱあとで確かめて入れてください` };
 }

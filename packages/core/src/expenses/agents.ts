@@ -8,7 +8,7 @@ import { EXPENSES_EXTENSION_ID, type AgentDefinition } from '@m2office/shared';
 import type { ExtensionPackage } from '../extensions/loader.js';
 
 /** 内蔵の拡張の版。付属の業務やツールが変わったら上げる。 */
-export const EXPENSES_EXTENSION_VERSION = '1.1.0';
+export const EXPENSES_EXTENSION_VERSION = '1.2.0';
 
 const DESK_TOOLS = ['expenses.add', 'expenses.add_receipt', 'expenses.list', 'expenses.submit'];
 
@@ -16,7 +16,7 @@ const DESK_TOOLS = ['expenses.add', 'expenses.add_receipt', 'expenses.list', 'ex
 export const EXPENSES_DESK: AgentDefinition = {
   schemaVersion: 1,
   id: `${EXPENSES_EXTENSION_ID}:desk`,
-  version: 1,
+  version: 2,
   name: '経費の受付',
   category: 'sample',
   description: '立て替えた経費を、話した内容や領収書の写真から入れます',
@@ -46,6 +46,7 @@ export const EXPENSES_DESK: AgentDefinition = {
         '依頼（request）に合わせてツールを呼ぶ。日付は日本時間の今日から「昨日」「先週の金曜」を決めて YYYY-MM-DD にする。言われなければ今日。',
         '領収書のファイル（fileId）があれば、expenses.add_receipt を 1 回呼ぶ。画像を自分で読んで expenses.add に入れ直さない。',
         '電車・バスの経費は expenses.add に from と to を渡す。額が言われていなければ amount を渡さない（道具が調べる）。',
+        '車の経費は byCar を true にし、距離が言われていれば distanceKm に渡す。言われていなければ渡さない（前と同じ区間なら道具が入れる）。',
         '額が言われていない買い物・食事は、推測せず、入れる前に額を 1 度だけ聞き返す。',
         '「出して」「申請して」と言われたときだけ expenses.submit を呼ぶ。入れただけなら出さない。',
         '「経費はいくら」「差し戻しはある」「確かめ待ちは」は expenses.list。',

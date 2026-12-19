@@ -3748,6 +3748,12 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .exp-status.is-confirmed, .exp-status.is-paid { background: var(--ok-soft); color: var(--ok); }
 .exp-flagged { background: var(--warn-soft); color: var(--warn); }
 .exp-reason { margin: 0; padding: 0 calc(12px * var(--space-scale)) calc(8px * var(--space-scale)); color: var(--danger); }
+.exp-paper { margin: 0; padding: 0 calc(12px * var(--space-scale)) calc(8px * var(--space-scale)); }
+.exp-facts .exp-paper { padding: 0; }
+.exp-paper.is-discard { color: var(--ok); }
+.exp-paper.is-keep { color: var(--warn); }
+.exp-scan { margin: 0; min-width: 0; border: 1px solid var(--line); border-radius: 8px; padding: calc(8px * var(--space-scale)) calc(12px * var(--space-scale)); display: flex; flex-direction: column; gap: calc(8px * var(--space-scale)); }
+.exp-scan p { margin: 0; }
 .exp-detail { padding: calc(10px * var(--space-scale)) calc(14px * var(--space-scale)); border-top: 1px dashed var(--line); }
 .exp-facts { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
 .exp-facts dl { margin: 0; display: flex; flex-direction: column; gap: 4px; }

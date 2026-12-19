@@ -75,8 +75,8 @@ export function expenseEntryRoute(deps: AppDeps) {
   app.patch('/items/:id', async (c) => (EXPENSE_ID.test(c.req.param('id')) ? send(c, await service.update(c.get('actor'), c.req.param('id'), await body(c))) : c.json({ error: '経費が見つかりません' }, 404)));
   app.delete('/items/:id', async (c) => (EXPENSE_ID.test(c.req.param('id')) ? send(c, await service.remove(c.get('actor'), c.req.param('id'))) : c.json({ error: '経費が見つかりません' }, 404)));
   app.post('/submit', async (c) => {
-    const ids = (await body(c))['ids'];
-    return send(c, await service.submit(c.get('actor'), Array.isArray(ids) ? ids.map(String) : []));
+    const b = await body(c);
+    return send(c, await service.submit(c.get('actor'), Array.isArray(b['ids']) ? b['ids'].map(String) : [], { matched: b['matched'] === true }));
   });
 
   /** 領収書を保管して読み取る（本文は画像か PDF の中身）。 */

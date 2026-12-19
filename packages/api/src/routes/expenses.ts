@@ -12,6 +12,7 @@ import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import QRCode from 'qrcode';
 import { EXPENSE_LIMITS, EXPENSE_STATUS_LABELS, type ExpenseReceipt, type ExpenseStatus } from '@m2office/shared';
+import { scanRuleDocx } from '@m2office/core';
 import type { AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
 import { tenantOrigin } from '../tenant-origin.js';
@@ -80,9 +81,9 @@ export function expensesRoute(deps: AppDeps) {
     const [officer, admin, people] = [await service.isOfficer(w), await service.isAdmin(w), await service.people(w)];
     return c.json({
       officer, admin, people, me: w.userId, categories: settings.categories, carRate: settings.carRate,
-      closing: await service.closing(w.tenantId), passes: (await service.passes(w)) ?? [],
+      scan: service.scanning(settings), closing: await service.closing(w.tenantId), passes: (await service.passes(w)) ?? [],
       ...(officer || admin ? {
-        settings, rules: await service.rules(w), payroll: (await service.payoutOf(w.tenantId, []))?.label ?? null, officers: (await service.officers(w.tenantId)).map((u) => ({ id: u.id, name: u.displayName })),
+        settings, scanAvailable: service.scanAvailable, rules: await service.rules(w), payroll: (await service.payoutOf(w.tenantId, []))?.label ?? null, officers: (await service.officers(w.tenantId)).map((u) => ({ id: u.id, name: u.displayName })),
         users: (await deps.repo.listUsers(w.tenantId)).filter((u) => u.status === 'active').map((u) => ({ id: u.id, name: u.displayName })),
       } : {}),
     });
@@ -116,8 +117,11 @@ export function expensesRoute(deps: AppDeps) {
     return events ? c.json({ events }) : c.json({ error: '経費が見つかりません' }, 404);
   });
 
-  /** 経費を出す（本文 `{ ids }`）。 */
-  app.post('/submit', async (c) => send(c, await service.submit(who(c), idsOf((await body(c))['ids']))));
+  /** 経費を出す（本文 `{ ids, matched }`。`matched` は「紙と同じに写っています」と確かめたか）。 */
+  app.post('/submit', async (c) => {
+    const b = await body(c);
+    return send(c, await service.submit(who(c), idsOf(b['ids']), { matched: b['matched'] === true }));
+  });
 
   /** 領収書を保管して読み取る（本文は画像か PDF の中身。`item` に付ける経費、`personKind`・`personId` に立て替えた人）。 */
   app.post('/receipts', receiptLimit, async (c) => {
@@ -136,7 +140,7 @@ export function expensesRoute(deps: AppDeps) {
     return f ? receiptResponse(f) : c.json({ error: '領収書が見つかりません' }, 404);
   });
 
-  /** 区間の運賃を調べる（本文 `{ from, to, via, date, fresh }`）。 */
+  /** 区間の運賃を調べる（本文 `{ mode, from, to, via, date, fresh }`。`mode` が `car` なら、前と同じ区間の距離）。 */
   app.post('/fare', async (c) => send(c, await service.fare(who(c), await body(c))));
 
   /** 本人の定期の区間を入れ替える（本文 `{ passes }`。第57.6.4節）。 */
@@ -201,6 +205,19 @@ export function expensesRoute(deps: AppDeps) {
     if (!(await service.rules(w))) return c.json({ error: '経費の担当だけが読み直せます' }, 403);
     await service.refreshRules(w.tenantId, true);
     return c.json(await service.rules(w));
+  });
+
+  /** スキャナ保存の社内の規程のひな形（Word。経費の担当と管理者。第57.9.1節）。 */
+  app.get('/scan/rules.docx', async (c) => {
+    const w = who(c);
+    if (!(await service.isOfficer(w)) && !(await service.isAdmin(w))) return c.json({ error: '経費の担当だけが開けます' }, 403);
+    const { company } = await deps.repo.getTenantSettings(w.tenantId);
+    return new Response(Buffer.from(await scanRuleDocx(company.legalName || company.shortName || '')), {
+      headers: {
+        'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'cache-control': 'no-store',
+        'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent('紙の領収書のスキャナ保存に関する規程（ひな形）.docx')}`,
+      },
+    });
   });
 
   app.put('/settings', async (c) => send(c, await service.updateSettings(who(c), await body(c))));

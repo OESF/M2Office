@@ -262,7 +262,7 @@ test('アカウントの無い人は、代わりに入れるか、本人のス�
   const own = ok(await s.service.add(a, { ...lunch, person: { kind: 'user', id: 'boss' } })).item;
   assert.deepEqual([own.person.id, own.enteredBy.kind], ['e1', 'self'], '本人の分しか入れられない');
   assert.equal(ok(await s.service.submit(a, [own.id])).submitted, 1);
-  assert.equal(Object.keys((await s.service.phoneHome(a))!).sort().join(), 'carRate,categories,closing,companyName,name,passes');
+  assert.equal(Object.keys((await s.service.phoneHome(a))!).sort().join(), 'carRate,categories,closing,companyName,name,passes,scan');
   assert.ok(!JSON.stringify(await s.service.phoneHome(a)).includes('会議費'), '勘定科目は渡さない');
 
   assert.deepEqual((await s.service.outsidePeople(who('u1')))!.map((p) => [p.employeeId, p.phone]), [['e1', 'registered'], ['e2', 'none']]);
@@ -317,7 +317,7 @@ test('弥生会計の形: 25 項目・見出しなし・税率ごとに 1 行・
   assert.deepEqual(rows.map((r) => r.length), [25, 25, 25]);
   assert.deepEqual(rows[0]!.slice(0, 16), ['2000', '', '', '2026/12/18', '消耗品費', '', '', '課対仕入内10%適格', '1100', '100', '未払金', '', '', '対象外', '1100', '']);
   assert.deepEqual(rows[1]!.slice(7, 10), ['課対仕入内軽減8%適格', '220', '16']);
-  assert.equal(rows[0]![16], '消耗品 ガンマ文具 佐藤 花子 会議用 急ぎ 改行');
+  assert.equal(rows[0]![16], '消耗品 ガンマ文具 佐藤 花子 会議用 急ぎ 改行 Eabcdef12');
   assert.deepEqual([rows[0]![19], rows[0]![24]], ['0', 'no']);
   assert.deepEqual([rows[2]![4], rows[2]![8], rows[2]![10], rows[2]![13], rows[2]![15]], ['未払金', '500', '消耗品費', '課対仕入内10%区分70%', '']);
 });
@@ -347,7 +347,7 @@ test('書き出し: 確定したものだけ・二度渡さない・担当だけ
   assert.ok('error' in await s.service.exportFile(who('u1'), { ...range, format: 'csv' }));
   const zip = await JSZip.loadAsync(ok(await s.service.exportFile(who('boss'), { ...range, format: 'zip' })).bytes);
   const names = Object.keys(zip.files).filter((n) => !n.endsWith('/'));
-  assert.deepEqual(names, ['経費_20261201-20261231.csv', `領収書/2026-12-18_ガンマ_文具_1320円_${a.id.slice(0, 8)}.jpg`]);
+  assert.deepEqual(names, ['経費_20261201-20261231.csv', `領収書/2026-12-18_ガンマ_文具_1320円_E${a.id.slice(0, 8)}.jpg`]);
   const list = await zip.file(names[0]!)!.async('string');
   assert.ok(list.includes(names[1]!.slice(4)) && !list.includes('確定しない店'));
   assert.equal((await s.store.getItem('t1', a.id))!.exportedAt, null, '汎用の一覧では印を付けない');

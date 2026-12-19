@@ -7,11 +7,12 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  EXPENSE_EXPORT_LABELS, EXPENSE_LIMITS, EXPENSE_STATUS_LABELS, type ExpenseCategory, type ExpenseExportFormat, type ExpenseItem, type ExpenseOutsidePerson, type ExpensePerson,
+  EXPENSE_ACTION_LABELS, EXPENSE_EXPORT_LABELS, EXPENSE_LIMITS, EXPENSE_STATUS_LABELS, type ExpenseCategory, type ExpenseExportFormat, type ExpenseItem, type ExpenseOutsidePerson, type ExpensePerson,
   type ExpensesSettings, type ExpenseStatus,
 } from '@m2office/shared';
 import { api, describeError } from './api.js';
 import { ExpenseBoard, ExpenseFacts, ExpenseNoteText, shortDay, today, whatOf, yen, type ExpenseClient, type ExpenseNote } from './ExpenseForm.js';
+import { HelpTip } from './help.js';
 
 /** 経費の画面のタブ。 */
 export type ExpenseTab = 'review' | 'people' | 'export' | 'settings';
@@ -19,7 +20,7 @@ type Overview = Awaited<ReturnType<typeof api.expenses.overview>>;
 
 const client: ExpenseClient = {
   list: (offset) => api.expenses.items(offset), add: (i) => api.expenses.add(i), update: (id, i) => api.expenses.update(id, i), remove: (id) => api.expenses.remove(id),
-  submit: (ids) => api.expenses.submit(ids), receipt: (f, o) => api.expenses.receipt(f, o), receiptUrl: (id) => `/v1/expenses/receipts/${encodeURIComponent(id)}`, fare: (q) => api.expenses.fare(q),
+  submit: (ids, matched) => api.expenses.submit(ids, matched), receipt: (f, o) => api.expenses.receipt(f, o), receiptUrl: (id) => `/v1/expenses/receipts/${encodeURIComponent(id)}`, fare: (q) => api.expenses.fare(q),
   savePasses: (passes) => api.expenses.savePasses(passes),
 };
 
@@ -41,7 +42,7 @@ export function Expenses({ tab, onTab, changeKey }: { tab: ExpenseTab | null; on
       <div className="rcp-tabs" role="tablist">
         {tabs.map(([t, label]) => <button key={label} role="tab" aria-selected={current === t} className={current === t ? 'on' : ''} onClick={() => onTab(t)}>{label}</button>)}
       </div>
-      {current === null && <ExpenseBoard client={client} categories={o.categories} carRate={o.carRate} closing={o.closing} passes={o.passes} people={o.people ?? []} me={o.me} changeKey={changeKey} />}
+      {current === null && <ExpenseBoard client={client} categories={o.categories} carRate={o.carRate} scan={o.scan} closing={o.closing} passes={o.passes} people={o.people ?? []} me={o.me} changeKey={changeKey} />}
       {current === 'review' && <Review categories={o.categories} />}
       {current === 'people' && <Outside changeKey={changeKey} />}
       {current === 'export' && <Export />}
@@ -98,7 +99,7 @@ function Review({ categories }: { categories: ExpenseCategory[] }) {
           {SEARCH_ALL.map((s) => <option key={s} value={s}>{EXPENSE_STATUS_LABELS[s]}</option>)}
           <option value="">すべて</option>
         </select>
-        <input type="search" value={f.q} placeholder="名前・支払先・摘要で探す" aria-label="探す" onChange={(e) => setF({ ...f, q: e.target.value })} />
+        <input type="search" value={f.q} placeholder="名前・支払先・摘要・番号で探す" aria-label="探す" onChange={(e) => setF({ ...f, q: e.target.value })} />
         <span className="exp-range"><input type="date" value={f.from} aria-label="日付（から）" onChange={(e) => setF({ ...f, from: e.target.value })} />〜<input type="date" value={f.to} aria-label="日付（まで）" onChange={(e) => setF({ ...f, to: e.target.value })} /></span>
         <span className="exp-range"><input inputMode="numeric" value={f.min} placeholder="円" aria-label="額（から）" onChange={(e) => setF({ ...f, min: e.target.value })} />〜<input inputMode="numeric" value={f.max} placeholder="円" aria-label="額（まで）" onChange={(e) => setF({ ...f, max: e.target.value })} /></span>
       </div>
@@ -141,7 +142,7 @@ function Review({ categories }: { categories: ExpenseCategory[] }) {
                     <button className="exp-row" aria-expanded={open === i.id} onClick={() => setOpen(open === i.id ? null : i.id)}>
                       <span className="exp-day">{shortDay(i.date)}</span>
                       <span className="exp-what"><span className="exp-name">{whatOf(i)}</span><span className="small muted">{[categories.find((c) => c.id === i.categoryId)?.label, i.note].filter(Boolean).join('・')}</span></span>
-                      <span className="exp-amount">{yen(i.amount ?? 0)}</span>
+                      <span className="exp-amount">{i.amount === null ? '額なし' : yen(i.amount)}</span>
                       <span className={`badge exp-status is-${i.status}`}>{i.flags.length > 0 ? `気になるところ ${i.flags.filter((f) => f !== 'rule' && f !== 'pass').length + i.checks.length}` : EXPENSE_STATUS_LABELS[i.status]}</span>
                     </button>
                   </div>
@@ -156,17 +157,13 @@ function Review({ categories }: { categories: ExpenseCategory[] }) {
   );
 }
 
-const HISTORY_LABELS: Record<string, string> = {
-  create: '入れた', update: '直した', receipt: '領収書を付けた', submit: '出した', withdraw: '取り下げた', confirm: '確定した', unconfirm: '確定を取り消した', return: '差し戻した', paid: '精算済みにした', payroll: '給与で返した', export: '会計に渡した',
-};
-
 /** 経費 1 件の操作の記録。 */
 function History({ id }: { id: string }) {
   const [list, setList] = useState<{ action: string; by: string; at: string }[] | null>(null);
   return (
     <details className="exp-history" onToggle={(e) => { if (e.currentTarget.open && !list) api.expenses.history(id).then((r) => setList(r.events)).catch(() => setList([])); }}>
       <summary>操作の記録</summary>
-      {list ? <ul>{list.map((e, n) => <li key={n}>{new Date(e.at).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', dateStyle: 'short', timeStyle: 'short' })} {e.by} {HISTORY_LABELS[e.action] ?? e.action}</li>)}</ul> : <p className="muted small">読み込み中…</p>}
+      {list ? <ul>{list.map((e, n) => <li key={n}>{new Date(e.at).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', dateStyle: 'short', timeStyle: 'short' })} {e.by} {EXPENSE_ACTION_LABELS[e.action] ?? e.action}</li>)}</ul> : <p className="muted small">読み込み中…</p>}
     </details>
   );
 }
@@ -231,8 +228,8 @@ function Export() {
     <form className="card exp-form" onSubmit={(e) => { e.preventDefault(); void run(); }}>
       <div className="exp-grid">
         <label className="exp-wide">形<select value={v.format} onChange={(e) => setV({ ...v, format: e.target.value as ExpenseExportFormat })}>{(Object.entries(EXPENSE_EXPORT_LABELS) as [ExpenseExportFormat, string][]).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
-        <label>経費の日付（から）<input type="date" value={v.from} onChange={(e) => setV({ ...v, from: e.target.value })} /></label>
-        <label>経費の日付（まで）<input type="date" value={v.to} onChange={(e) => setV({ ...v, to: e.target.value })} /></label>
+        <label>{v.format === 'archive' ? '入れた日' : '経費の日付'}（から）<input type="date" value={v.from} onChange={(e) => setV({ ...v, from: e.target.value })} /></label>
+        <label>{v.format === 'archive' ? '入れた日' : '経費の日付'}（まで）<input type="date" value={v.to} onChange={(e) => setV({ ...v, to: e.target.value })} /></label>
       </div>
       {accounting && <label className="exp-check"><input type="checkbox" checked={v.again} onChange={(e) => setV({ ...v, again: e.target.checked })} />前に渡したものも含める</label>}
       <ExpenseNoteText note={note} />
@@ -301,6 +298,54 @@ function Settings({ o, settings, onSaved }: { o: Overview; settings: ExpensesSet
       )}
       <ExpenseNoteText note={note} />
       <div className="row"><button className="btn">保存</button></div>
+      {o.scanAvailable && <Scan scan={settings.scan} admin={o.admin} onSaved={onSaved} />}
     </form>
+  );
+}
+
+const SCAN_MARKS = { rule: '規程のひな形を直して、会社の規程にした', readable: '試験の用紙を撮り、4 ポイントの字が読めた', advisor: '税理士か税務署に確かめた' } as const;
+
+/** 紙の原本を捨てられるスキャナ保存を使い始める・やめる（管理者だけ。第57.9.1節）。 */
+function Scan({ scan, admin, onSaved }: { scan: ExpensesSettings['scan']; admin: boolean; onSaved: () => void }) {
+  const [marks, setMarks] = useState({ rule: false, readable: false, advisor: false });
+  const [stopping, setStopping] = useState(false);
+  const [note, setNote] = useState<ExpenseNote>(null);
+  const save = async (enabled: boolean) => {
+    try {
+      await api.expenses.saveSettings({ scan: { enabled, ...(enabled ? { marks } : {}) } });
+      setNote({ kind: 'ok', text: enabled ? '使い始めました。これから入れる領収書に使います。' : 'やめました。これから入れる領収書は、紙を残してください。' });
+      setStopping(false);
+      setMarks({ rule: false, readable: false, advisor: false });
+      onSaved();
+    } catch (e) { setNote({ kind: 'error', text: describeError(e, '変えられませんでした') }); }
+  };
+  return (
+    <fieldset className="exp-scan">
+      <legend>紙を捨てられるスキャナ保存 <HelpTip article="admin-expenses-scan">決まりを満たした領収書は、紙の原本を捨てられるようにします。法律の決まりを満たしているかは、会社と税理士が判断します。</HelpTip></legend>
+      {scan.enabled ? (
+        <>
+          <p className="small">{scan.since ? new Date(scan.since).toLocaleDateString('ja-JP', { timeZone: 'Asia/Tokyo' }) : ''} から使っています。</p>
+          {admin && !stopping && <div className="row"><button type="button" className="btn ghost small" onClick={() => setStopping(true)}>やめる</button></div>}
+          {stopping && (
+            <div className="row wrap exp-bar">
+              <span className="small">やめると、これから入れる領収書は紙を残すことになります。前に「紙は捨てられます」とした領収書は、画像で残し続けます。</span>
+              <button type="button" className="btn small" onClick={() => void save(false)}>やめる</button>
+              <button type="button" className="btn ghost small" onClick={() => setStopping(false)}>キャンセル</button>
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          <div className="row"><a className="link" href="/v1/expenses/scan/rules.docx">規程のひな形（Word）</a></div>
+          {admin ? (
+            <>
+              {(Object.entries(SCAN_MARKS) as [keyof typeof marks, string][]).map(([k, l]) => <label key={k} className="exp-check"><input type="checkbox" checked={marks[k]} onChange={(e) => setMarks({ ...marks, [k]: e.target.checked })} />{l}</label>)}
+              <div className="row"><button type="button" className="btn small" disabled={!Object.values(marks).every(Boolean)} onClick={() => void save(true)}>使い始める</button></div>
+            </>
+          ) : <p className="muted small">使い始められるのは、管理者だけです。</p>}
+        </>
+      )}
+      <ExpenseNoteText note={note} />
+    </fieldset>
   );
 }
