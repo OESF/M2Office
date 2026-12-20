@@ -12,6 +12,7 @@ import { CORPORATE_TAX_RATES } from '../law/corporate-tax.js';
 import { buildStatements } from '../statements.js';
 import type { AccountingStore } from '../store.js';
 import type { EstimateMore } from '../tax-estimate.js';
+import { usableWages, wageCredit, wageInput, wageStop, type WageInput } from '../wage-credit.js';
 import { assetForms } from './corporate-assets.js';
 import { donationLimit, usableLosses, type CorpInput } from './corporate.js';
 import { carryDetails } from './corporate-details.js';
@@ -32,23 +33,30 @@ export interface CorpAnswered { answers: BkCorpAnswers; saved: boolean; carried:
 /**
  * 会社の答えを読む。前の年度の申告を出してあれば、株主などの変わりにくい答えと、続きの額（未納の税金・欠損金）を引き継ぐ。
  */
-export async function corpAnswers(store: Pick<AccountingStore, 'getReturn'>, tenantId: string, to: string, founded: boolean): Promise<CorpAnswered> {
-  const [saved, prev] = await Promise.all([store.getReturn(tenantId, to, 'corporate'), store.getReturn(tenantId, bkShiftMonth(to, -12), 'corporate')]);
+export async function corpAnswers(store: Pick<AccountingStore, 'getReturn' | 'getOutlook'>, tenantId: string, to: string, founded: boolean, ended: boolean): Promise<CorpAnswered> {
+  const [plan, saved, prev] = await Promise.all([ended ? store.getOutlook(tenantId, to) : null, store.getReturn(tenantId, to, 'corporate'), store.getReturn(tenantId, bkShiftMonth(to, -12), 'corporate')]);
   const base = structuredClone(DEFAULT_CORP_ANSWERS);
   if (prev) {
     for (const k of ['blue', 'extended', 'business', 'industry', 'representativeAddress', 'totalShares', 'shareholders', 'tokyo'] as const) if (prev[k] !== undefined) (base as unknown as Record<string, unknown>)[k] = prev[k];
     if (prev.details) base.details = carryDetails(prev.details);
+    // 去年のこの年度の額は、今年の比べる額になる
+    if (prev.wages) base.wages = { ...base.wages, before: prev.wages.now, certified: prev.wages.certified };
     if (prev.overview) base.overview = carryOverview(prev.overview);
   }
   const answers = { ...base, ...(saved ?? {}) };
   const carried = answers.opening === null && !!prev?.filed;
   if (carried) { answers.opening = prev!.filed!.carry; if (answers.losses.length === 0) answers.losses = prev!.filed!.losses; }
+  if (!saved?.wages && prev?.filed?.wages) answers.wages = { ...answers.wages, carried: prev.filed.wages };
+  // 年度が終わったら、「年度の見込み」で選んだ賃上げの控除と共済を、答えの始めの値にする（条件の確かめは、会社が行う）
+  const chosen = (id: string) => plan?.answers.chosen?.find((x) => x.id === id);
+  if (!saved?.wages && chosen('wages')) answers.wages = { ...answers.wages, use: true };
+  if (!saved?.fund && chosen('fund')) answers.fund = { paid: chosen('fund')!.amount ?? 0, checked: false };
   if (founded) { answers.opening = { unpaid: { ...BK_NO_LEVIES }, refund: { ...BK_NO_LEVIES }, incomeTaxRefund: 0, items: [] }; answers.losses = []; }
   return { answers, saved: saved !== null, carried };
 }
 
 /** 決算の「法人税など」を、申告書と同じ所得で見込むための足し引き。 */
-export function estimateMore(a: BkCorpAnswers, l: CorporateLedger, startDay: string, months: number, capital: number): EstimateMore {
+export function estimateMore(a: BkCorpAnswers, l: CorporateLedger, startDay: string, months: number, capital: number, wages: WageInput | null): EstimateMore {
   const o = a.opening;
   const losses = usableLosses(a.losses, startDay);
   return {
@@ -61,9 +69,16 @@ export function estimateMore(a: BkCorpAnswers, l: CorporateLedger, startDay: str
       ...a.adjustments.map((x) => ({ label: x.label, amount: x.sign === 'add' ? x.amount : -x.amount })),
     ],
     // 費用にした会社では、前の年度の事業税はもう引いてある
+    ...(wages ? { credit: (corporate: number) => wageCredit(wages, corporate).total } : {}),
     donationOver: (before) => donationLimit(a.donations, before, capital, months).over,
     withheldTax: a.withheld.tax, carriedLoss: losses.length > 0 ? losses.reduce((n, x) => n + x.amount, 0) : null, businessTaxPaid: o ? (l.paidAsCost ? 0 : o.unpaid.business) + (a.interim?.business ?? 0) : null, tokyo: a.tokyo,
   };
+}
+
+/** 賃上げの控除の材料。使わず、繰り越した額も無ければ `null`。 */
+export function wagesOf(a: BkCorpAnswers, b: Pick<ClosingBuilt, 'wages' | 'months'>, start: string, to: string, founded: boolean): WageInput | null {
+  const i = wageInput(a.wages, b.wages, { from: start, to: bkMonthEnd(to), months: b.months, founded });
+  return a.wages.use || usableWages(a.wages.carried, start).length > 0 ? i : null;
 }
 
 /** 集めた材料。 */
@@ -157,6 +172,15 @@ export function corporateFromBooks(b: ClosingBuilt, a: BkCorpAnswers): CorpBooks
   else if (a.shareholders.some((h) => !h.name || !h.address || h.shares <= 0)) todo.push('株主の名前・住所・株数を入れてください');
   if (!a.business || !a.industry) todo.push('事業種目と業種を入れてください');
   if (!a.representativeAddress) todo.push('代表者の住所を入れてください');
+  const wages = wagesOf(a, b, start, to, founded);
+  if (wages && a.wages.use) {
+    const no = wageStop(wages);
+    if (b.wages.beforeMonths === 0 && a.wages.before.total === null) todo.push('賃上げの控除: 前の年度の従業員の給与の合計を入れてください（帳簿に 1 年分がそろっていません）');
+    else if (no) todo.push(`賃上げの控除: ${no}。「使う」を外してください`);
+    else if (wageCredit(wages, 1_000_000).limit === 0) notes.push('従業員の給与が前の年度より 1.5% 以上増えていないので、賃上げの控除は 0 円です');
+    if (!a.wages.checked) todo.push('賃上げの控除: 条件を確かめてください');
+  }
+  if (a.fund.paid > 0 && !a.fund.checked) todo.push('経営セーフティ共済: 入り直した契約ではないことを確かめてください');
   if (!a.decidedOn || a.decidedOn <= bkMonthEnd(to)) todo.push('決算を確定した日（株主総会の日）を入れてください');
 
   // ---- 法人税等の計上。まだ入れていなければ、入れたとみなして計算する ----
@@ -193,7 +217,7 @@ export function corporateFromBooks(b: ClosingBuilt, a: BkCorpAnswers): CorpBooks
     input: {
       from: start, to: bkMonthEnd(to), months, rates: rates!, net, dividend, sales: s.income.length > 0 ? salesOf(b) : 0, capital, surplus, legal, funds, retained: { open: retainedRow.opening, close: retainedRow.closing + (net - s.net) },
       reserve, interim: split ?? { national: 0, local: 0, defense: 0, prefecture: 0, city: 0, business: 0 }, levies: { prefecture: levies.prefecture, city: levies.city, business: levies.business }, opening: o, paidAsCost: l.paidAsCost,
-      officerExcess: closing.answers.officerExcess ?? closing.officer.excess, entertainment, late: a.late, fines: Math.max(0, fines), adjustments: a.adjustments, donations: a.donations, withheld: a.withheld, losses, totalShares: a.totalShares ?? 0, shareholders: a.shareholders, assets,
+      officerExcess: closing.answers.officerExcess ?? closing.officer.excess, entertainment, late: a.late, fines: Math.max(0, fines), adjustments: a.adjustments, donations: a.donations, withheld: a.withheld, losses, totalShares: a.totalShares ?? 0, shareholders: a.shareholders, assets, wages, employees: closing.answers.employees ?? 0, fund: a.fund.paid,
     },
   };
 }

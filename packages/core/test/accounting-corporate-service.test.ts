@@ -141,3 +141,24 @@ test('法人税の答えの受け取り: 読めない値を捨て、決まりの
   assert.deepEqual([a.blue, a.industry, a.totalShares, a.shareholders.length, a.shareholders[0], a.donations[0], a.losses], [null, '', null, 13, { name: 'あ い', address: '', group: 1, relation: '90', shares: 0, company: false }, { on: '', to: '', address: '', purpose: '', kind: 'other', amount: 0 }, []]);
   assert.deepEqual([a.adjustments, a.opening, a.withheld], [[{ label: 'a', amount: 0, sign: 'add', keep: false }], { unpaid: { ...NONE, corporate: 100 }, refund: NONE, incomeTaxRefund: 0, items: [{ label: '差', amount: -300 }] }, { income: 0, tax: 0 }]);
 });
+
+test('法人税の申告: 賃上げの控除と共済を入れても、決算と申告書の所得と税額が同じになり、余りを次の年度に引き継ぐ', async () => {
+  const c = await company({ opening: { 'corporate-tax-payable': 0, retained: 4_000_000 } });
+  ok(await c.service.returns.saveFiler(c.me, FILER));
+  await c.add('2026-03-10', 'salary', 10_000_000);
+  await c.add('2026-03-11', 'officer-pay', 2_000_000);
+  await c.add('2026-09-10', 'insurance', 2_400_000, { party: '共済' });
+  await c.answer({ ...ANSWERS, opening: { ...OPENING, unpaid: NONE }, donations: [], wages: { use: true, now: { total: null, relatives: 1_000_000, filled: 0, kept: 0 } }, fund: { paid: 2_400_000 } });
+  await c.finish();
+  const before = await c.view();
+  assert.deepEqual([before.books.wages, before.todo.filter((x) => /賃上げ|共済/.test(x)).length], [{ now: 10_000_000, before: 0, beforeMonths: 0 }, 3], '役員の報酬を除く。前の年度の額・条件・共済の確かめが残る');
+  await c.answer({ wages: { before: { total: 5_000_000 }, checked: true }, fund: { checked: true } });
+  const { v, closing } = await c.settle();
+  assert.deepEqual([v.wages!.pay, v.wages!.limit, v.wages!.used], [9_000_000, 1_200_000, v.wages!.cap], '家族の分を除いた 900 万円。増えた 400 万円の 30% だが、法人税額の 20% まで');
+  assert.equal(closing.tax.levies.corporate, v.total!.sum, '決算の国税と、申告書の納める額が同じ');
+  assert.ok(['6-6', '6-24', '6-24f', '10-8'].every((id) => v.sheets.some((s) => s.id === id)));
+  for (const format of ['xtx', 'pdf'] as const) ok(await c.service.corporate.download(c.me, TO, format));
+  ok(await c.service.corporate.file(c.me, TO, '2026-11-25'));
+  const next = await c.view('2027-09');
+  assert.deepEqual([next.answers.wages.carried, next.answers.wages.before.relatives, next.answers.wages.use], [[{ from: '2025-10-01', to: '2026-09-30', amount: 1_200_000 - v.wages!.cap }], 1_000_000, false]);
+});

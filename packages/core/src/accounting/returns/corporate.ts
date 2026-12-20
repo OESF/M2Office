@@ -6,9 +6,10 @@
  * 国税庁の「申告書の書き方」の設例と 1 円まで同じになることと、別表四と別表五(一)の検算が合うことを、単体テストで確かめる。
  */
 
-import { BK_NO_LEVIES, type BkCorpAnswers, type BkCorpInterim, type BkCorpOpening, type BkDonation, type BkLevies, type BkReturnRow, type BkReturnSheet, type BkShareholder } from '@m2office/shared';
+import { BK_NO_LEVIES, type BkCorpAnswers, type BkCorpInterim, type BkCorpOpening, type BkDonation, type BkLevies, type BkReturnRow, type BkReturnSheet, type BkShareholder, type BkWageCredit } from '@m2office/shared';
 import type { CorporateTaxRates } from '../law/corporate-tax.js';
 import { nationalTaxes } from '../tax-estimate.js';
+import { usableWages, wageCredit, type WageInput } from '../wage-credit.js';
 import type { AssetForms } from './corporate-assets.js';
 
 const down = (n: number, unit: number): number => Math.floor(Math.max(0, n) / unit) * unit;
@@ -61,6 +62,11 @@ export interface CorpInput {
   totalShares: number;
   shareholders: BkShareholder[];
   assets: AssetForms;
+  /** 賃上げの控除の材料。使わず、繰り越した額も無ければ `null` */
+  wages: WageInput | null;
+  employees: number;
+  /** 経営セーフティ共済の、費用にした掛金 */
+  fund: number;
 }
 
 /** 欄の値。 */
@@ -82,6 +88,8 @@ export interface CorpResult {
   items: ReserveRow[];
   lossRows: LossRow[];
   groups: BkShareholder[][];
+  /** 賃上げの控除。別表六(二十四)を付けるときだけ */
+  wage: BkWageCredit | null;
   /** 同族会社なら 2、非同族会社なら 3 */
   family: 2 | 3;
   /** 検算が合わないわけ。空なら合っている */
@@ -138,6 +146,84 @@ class Page {
   }
 }
 
+/** 共済の基金の、法律で決まっている名前（租税特別措置法 66 条の 11 の 1 項 2 号）。 */
+export const FUND = { owner: '独立行政法人中小企業基盤整備機構', name: '中小企業倒産防止共済' } as const;
+/** この日から始まる年度は、賃上げの控除の項の番号と、別表六(二十四)の書く欄が変わる。 */
+export const NEW_WAGE = '2026-04-01';
+
+/** 賃上げの控除の別表（六(六)・六(六)付表・六(二十四)・六(二十四)付表一）。 */
+function wageSheets(page: (id: string, title: string, cols?: string[]) => Page, i: CorpInput, w: BkWageCredit, gross: number, carried: BkCorpAnswers['losses']): void {
+  const { now, before } = i.wages!;
+  const same = before.months === i.months ? before : null;
+  const fit = (n: number) => (same ? n : Math.floor((n * i.months) / before.months));
+  const strict = fit(before.total - before.filled);
+  const all = page('6-6', '別表六(六)　法人税の額から控除される特別控除額');
+  all.put('1', '当期税額控除可能額', w.total, '7 の合計');
+  all.put('2', '調整前法人税額', gross, '別表一の 2');
+  all.put('4', '当期税額基準額', Math.floor((gross * 90) / 100), '2 × 90%');
+  all.put('5', '法人税額の特別控除額', w.total, '1 と 4 の少ないほう');
+  all.put('6', '調整前法人税額超過額', 0, '1 − 5');
+  if (w.carriedUsed > 0) all.put('18', '給与等の支給額が増加した場合　前期繰越分', w.carriedUsed, '別表六(二十四)の 50');
+  if (w.used > 0) all.put('19', '給与等の支給額が増加した場合　当期分', w.used, '別表六(二十四)の 45');
+  // 前の年度からの分を、古い順に使った額
+  let left = w.carriedUsed;
+  const rows = carried.map((x) => { const used = Math.min(left, x.amount); left -= used; return { ...x, used }; });
+  if (w.carriedUsed > 0) {
+    const part = page('6-6f', '別表六(六)付表　前期繰越分の明細', ['当期税額控除可能額']);
+    for (const r of rows.filter((x) => x.used > 0)) part.rows.push({ no: '', label: `${r.from} から ${r.to}`, a: null, b: null, c: null, how: '別表六(二十四)付表一の 26', cells: [r.used] });
+    part.put('sum', '計', w.carriedUsed, '縦の計');
+  }
+  const up = Math.max(0, now.total - now.filled - strict);
+  const six = page('6-24', '別表六(二十四)　給与等の支給額が増加した場合の特別控除');
+  six.put('1', '期末現在の資本金の額', i.capital.close, '貸借対照表');
+  six.put('2', '期末現在の常時使用する従業員の数', i.employees, '決算の「法人税など」の答え');
+  six.put('3', '適用可否', 1, '資本金 1 億円以下の中小企業者', '可');
+  six.put('4', '雇用者給与等支給額', w.pay, '付表一の 4');
+  six.put('5', '比較雇用者給与等支給額', w.base, '付表一の 11');
+  six.put('6', '雇用者給与等支給増加額', w.up, '4 − 5（マイナスなら 0）');
+  six.put('7', '雇用者給与等支給増加割合', w.ratio, '6 ÷ 5（小数 3 位まで）', w.ratio.toFixed(3));
+  six.put('8', '調整雇用者給与等支給額', now.total - now.filled, '付表一の 5');
+  six.put('9', '調整比較雇用者給与等支給額', strict, '付表一の 12');
+  six.put('10', '調整雇用者給与等支給増加額', up, '8 − 9（マイナスなら 0）');
+  six.put('20', '控除対象雇用者給与等支給増加額', Math.min(w.up, up), '6 と 10 の少ないほう');
+  six.put('22', '差引控除対象雇用者給与等支給増加額', Math.min(w.up, up), '20 と同じ（重なる控除は無い）');
+  const [high, sure, limit] = i.from < NEW_WAGE ? ['31', '33', '34'] : ['38', '39', '40'];
+  if (w.rate >= 30) six.put(high!, '7 が 2.5％以上', 0.15, '上乗せ 15%', '0.15');
+  if (w.rate > 0 && i.wages!.certified) six.put(sure!, 'くるみん・えるぼしなどの認定', 0.05, '上乗せ 5%', '0.05');
+  six.put(limit!, '中小企業者等税額控除限度額', w.limit, w.rate > 0 ? `22 × ${w.rate}%` : '7 が 1.5％に届かないので 0');
+  six.put('41', '調整前法人税額', gross, '別表一の 2');
+  six.put('42', '当期税額基準額', w.cap, '41 × 20%');
+  six.put('43', '当期税額控除可能額', w.used, `${limit} と 42 の少ないほう`);
+  six.put('45', '当期税額控除額', w.used, '43 と同じ');
+  const open = sum(rows.map((r) => r.amount));
+  six.put('46', '差引当期税額基準額残額', w.cap - w.used, '42 − 43');
+  six.put('47', '繰越税額控除限度超過額', open, '付表一の 25 の計');
+  six.put('48', '同上のうち当期繰越税額控除可能額', w.carriedUsed, w.up > 0 ? '46 と 47 の少ないほう' : '4 が 5 を超えないので 0');
+  six.put('50', '当期繰越税額控除額', w.carriedUsed, '48 と同じ');
+  six.put('51', '法人税額の特別控除額', w.total, '45 ＋ 50');
+  const f = page('6-24f', '別表六(二十四)付表一　給与等支給額と、繰り越す額');
+  f.put('1', '国内雇用者に対する給与等の支給額', now.total, '帳簿の給料と賞与（役員と役員の家族の分を除く）');
+  f.put('2', '1 の給与等に充てるため他の者から支払を受ける金額', now.filled, '「確かめること」の答え');
+  f.put('3', '2 のうち雇用安定助成金額', now.kept, '「確かめること」の答え');
+  f.put('4', '雇用者給与等支給額', w.pay, '1 − 2 ＋ 3');
+  f.put('5', '調整雇用者給与等支給額', now.total - now.filled, '1 − 2');
+  f.put('7', '前の年度の給与等の支給額', before.total, '帳簿か、前の年度の申告書の付表一の 1');
+  f.put('8', '前の年度の、他の者から支払を受ける金額', before.filled, '「確かめること」の答え');
+  f.put('9', '前の年度の、雇用安定助成金額', before.kept, '「確かめること」の答え');
+  f.put('11', '比較雇用者給与等支給額', w.base, same ? '7 − 8 ＋ 9' : `（7 − 8 ＋ 9）× ${i.months}/${before.months}`);
+  f.put('12', '調整比較雇用者給与等支給額', strict, same ? '7 − 8' : `（7 − 8）× ${i.months}/${before.months}`);
+  const nextOf = (from: string) => w.next.find((x) => x.from === from)?.amount ?? 0;
+  for (const r of rows) f.rows.push({ no: '', label: `${r.from} から ${r.to}（25・26・27）`, a: null, b: null, c: null, how: '古い順に引く', text: `${yen(r.amount)}／${yen(r.used)}／${yen(nextOf(r.from))}` });
+  f.put('25', '前期繰越額の計', open, '縦の計');
+  f.put('26', '当期控除可能額の計', w.carriedUsed, '縦の計');
+  const kept = sum(w.next.filter((x) => x.from !== i.from).map((x) => x.amount));
+  f.put('27', '翌期繰越額の計', kept, '25 − 26（今年で期限の切れる分を除く）');
+  f.put('25n', '当期分　限度額', w.limit, `別表六(二十四)の ${limit}`);
+  f.put('26n', '当期分　控除可能額', w.used, '別表六(二十四)の 43');
+  f.put('27n', '当期分　翌期繰越額', w.limit - w.used, '25 − 26');
+  f.put('27a', '翌期繰越額の合計', kept + w.limit - w.used, '縦の計');
+}
+
 /** 法人税の申告書を計算する。 */
 export function corporateReturn(i: CorpInput): CorpResult {
   const boxes: CorpBoxes = {};
@@ -183,7 +269,7 @@ export function corporateReturn(i: CorpInput): CorpResult {
     const lossRows = rows.map((x): LossRow => { const used = Math.min(x.amount, left); left -= used; const first = lossAge(x.from, i.from) === 'first'; return { from: x.from, to: x.to, left: x.amount, used, next: first ? 0 : x.amount - used, first }; });
     const used = sum(lossRows.map((x) => x.used));
     const income = beforeLoss - used;
-    const t = nationalTaxes(down(income, 1000), i.months, i.rates);
+    const t = nationalTaxes(down(income, 1000), i.months, i.rates, (gross) => (i.wages ? wageCredit(i.wages, gross).total : 0));
     const credit = Math.min(t.corporate, withheld);
     const due = { national: down(t.corporate - credit, 100), local: down(t.local, 100), defense: down(t.defense, 100) };
     return { lossRows, used, income, t, credit, due, corporate: due.national + due.local + due.defense };
@@ -210,8 +296,9 @@ export function corporateReturn(i: CorpInput): CorpResult {
   const one = page('1', '別表一　各事業年度の所得に係る申告書');
   const cover = (no: string, label: string, n: number, how: string) => one.put(no, label, n, how);
   cover('1', x.income >= 0 ? '所得金額' : '欠損金額', x.income, '別表四の 52 の①');
-  cover('2', '法人税額', t.corporate, '77 ＋ 79');
-  cover('9', '法人税額計', t.corporate, '2 と同じ（特別控除・留保金課税は無い）');
+  cover('2', '法人税額', t.gross, '77 ＋ 79');
+  if (t.special > 0) cover('3', '法人税額の特別控除額', t.special, '別表六(六)の 5');
+  cover('9', '法人税額計', t.corporate, t.special > 0 ? '2 − 3（留保金課税は無い）' : '2 と同じ（特別控除・留保金課税は無い）');
   cover('12', '控除税額', x.credit, '9 と 18 の少ないほう');
   cover('13', '差引所得に対する法人税額', due.national, '9 − 12（百円未満切り捨て）');
   cover('14', '中間申告分の法人税額', m.national, '「確かめること」の答え');
@@ -228,7 +315,7 @@ export function corporateReturn(i: CorpInput): CorpResult {
   const current = Math.max(0, -x.income);
   const lossNext = sum(x.lossRows.map((r) => r.next)) + current;
   cover('27', '翌期へ繰り越す欠損金額', lossNext, '別表七(一)の 5 の合計');
-  cover('28', '所得の金額に対する法人税額', t.corporate, '2 と同じ');
+  cover('28', '所得の金額に対する法人税額', t.corporate, t.special > 0 ? '2 − 3' : '2 と同じ');
   cover('30', '課税標準法人税額', t.base, '28（千円未満切り捨て）');
   cover('31', '地方法人税額', t.local, '82');
   cover('34', '所得地方法人税額', t.local, '31 と同じ');
@@ -240,7 +327,7 @@ export function corporateReturn(i: CorpInput): CorpResult {
   const d = i.rates.defense;
   const second = page('1-1', '別表一 次葉一　防衛特別法人税');
   if (d) {
-    second.put('45', '所得の金額に対する法人税額', t.corporate, '2 と同じ');
+    second.put('45', '所得の金額に対する法人税額', t.corporate, t.special > 0 ? '2 − 3' : '2 と同じ');
     second.put('47', '基礎控除額', t.deduction, `500 万円 × ${i.months}/12`);
     second.put('48', '基礎控除残額', Math.max(0, t.deduction - t.corporate), '47 − 45');
     second.put('49', '課税標準法人税額', t.defenseBase, '45 − 47（千円未満切り捨て）');
@@ -399,6 +486,10 @@ export function corporateReturn(i: CorpInput): CorpResult {
     six.cols('1', '預貯金の利子など', { a: w[0]!, b: withheld, c: withheld }, w, '「確かめること」の答え');
     six.cols('6', '計', { a: w[0]!, b: withheld, c: withheld }, w, '1 と同じ');
   }
+  const wage = i.wages ? wageCredit(i.wages, t.gross) : null;
+  const carriedWages = i.wages ? usableWages(i.wages.carried, i.from) : [];
+  const withWage = !!wage && !wage.stop && (wage.limit > 0 || carriedWages.length > 0);
+  if (withWage) wageSheets(page, i, wage, t.gross, carriedWages);
   if (x.lossRows.length > 0 || current > 0) {
     const seven = page('7-1', '別表七(一)　欠損金の損金算入等', ['3 控除未済欠損金額', '4 当期控除額', '5 翌期繰越額']);
     const basis = Math.max(0, s.beforeLoss);
@@ -409,6 +500,13 @@ export function corporateReturn(i: CorpInput): CorpResult {
     seven.cols('', '計', { a: t3, b: x.used, c: sum(x.lossRows.map((r) => r.next)) }, [t3, x.used, sum(x.lossRows.map((r) => r.next))], '縦の計', 'sum');
     seven.cols('', '当期分の青色欠損金額', { a: current, c: current }, [current, null, current], '別表四の 52 の①が赤字のとき', 'now');
     seven.cols('', '合計', { c: lossNext }, [null, null, lossNext], '翌期に繰り越す額', 'all');
+  }
+  if (i.fund > 0) {
+    const ten = page('10-8', '別表十(八)　特定の基金に対する負担金等の損金算入');
+    ten.put('23', '基金に係る法人名', 0, '法律で決まっている名前', FUND.owner);
+    ten.put('24', '基金の名称', 0, '同じ', FUND.name);
+    ten.put('26', '当期に支出した負担金等の額', i.fund, '「確かめること」の答え');
+    ten.put('27', '同上のうち損金の額に算入した金額', i.fund, '26 と同じ（払った年度の費用にした）');
   }
   const g = s.gift;
   if (g.total > 0) {
@@ -453,6 +551,9 @@ export function corporateReturn(i: CorpInput): CorpResult {
   const special = page('T', '適用額明細書');
   if (t.low > 0) special.put('00380', '中小企業者等の法人税率の特例（第 42 条の 3 の 2）', t.low, '次葉二の 74');
   if (i.assets.small > 0) special.put('00277', '少額減価償却資産の特例（第 67 条の 5）', i.assets.small, '別表十六(七)の 8');
+  if (withWage && wage.used > 0) special.put('00701', i.from < NEW_WAGE ? '賃上げの税額控除（旧第 42 条の 12 の 5 第 3 項）' : '賃上げの税額控除（第 42 条の 12 の 5 第 2 項）', wage.used, '別表六(二十四)の 45');
+  if (withWage && wage.carriedUsed > 0) special.put('00702', i.from < NEW_WAGE ? '賃上げの控除の繰り越し（旧第 42 条の 12 の 5 第 4 項）' : '賃上げの控除の繰り越し（第 42 条の 12 の 5 第 3 項）', wage.carriedUsed, '別表六(二十四)の 50');
+  if (i.fund > 0) special.put('00374', '経営セーフティ共済の掛金（第 66 条の 11 第 1 項）', i.fund, '別表十(八)の 27');
   const npo = Math.min(sum(i.donations.filter((e) => e.kind === 'npo').map((e) => e.amount)), g.specialOk);
   if (npo > 0) special.put('00394', '認定 NPO 法人等に対する寄附金の特例（第 66 条の 11 の 3）', sum(i.donations.filter((e) => e.kind === 'npo').map((e) => e.amount)), '別表十四(二)の 44 のうちの額');
   if (special.rows.length === 0) sheets.splice(sheets.findIndex((q) => q.id === 'T'), 1);
@@ -464,7 +565,7 @@ export function corporateReturn(i: CorpInput): CorpResult {
   if (i.reserve.paid !== fromReserve + b3) problems.push(`「未払法人税等」から納めた額（${yen(i.reserve.paid)} 円）と、前の年度のまだ納めていない税金（${yen(fromReserve + b3)} 円）が違います`);
   const corporate = { corporate: due.national - m.national - (withheld - x.credit), local: due.local - m.local, defense: due.defense - m.defense };
   return {
-    boxes, sheets, total: { ...corporate, sum: corporate.corporate + corporate.local + corporate.defense }, problem: problems.join('。'), adds, subs: s.subs, items, lossRows: x.lossRows, groups, family,
+    boxes, sheets, total: { ...corporate, sum: corporate.corporate + corporate.local + corporate.defense }, problem: problems.join('。'), adds, subs: s.subs, items, lossRows: x.lossRows, groups, family, wage: withWage ? wage : null,
     carry: { unpaid, refund, incomeTaxRefund: withheld - x.credit, items: items.filter((r) => r.d !== 0 && r.label !== '仮払税金' && !i.funds.some((f) => f.name === r.label)).map((r) => ({ label: r.label, amount: r.d })) },
     losses: [...x.lossRows.filter((r) => r.next > 0).map((r) => ({ from: r.from, to: r.to, amount: r.next })), ...(current > 0 ? [{ from: i.from, to: i.to, amount: current }] : [])],
   };

@@ -126,6 +126,7 @@ src/accounting/ 会計（内蔵の拡張。第58章の段 1 と決算）。決�
                  仕訳の決め方（posting.ts。記録との対応・カードの引き落とし・口座の間の移動・消費税の区分）、点検（checks.ts）、AI の科目の案（ai.ts。一覧の中からだけ選ぶ）、
                  経営の相談（advice.ts。材料を作り、文の中の数字を材料と突き合わせて、無い数字のある文を落とす）、元帳（ledger.ts）、書き出し（export.ts。弥生会計・マネーフォワード・
                  Excel・PDF・ZIP）、処理（service.ts。見られる人・取り込み・締め・開け直し・年度を閉じる）、置き場（store.ts。PostgreSQL とメモリ。貸借と締めた月はデータベースの引き金でも守る）、
+                 年度の見込み（残りの月の見積もり outlook.ts・特例の比べ measures.ts・賃上げの控除 wage-credit.ts・特例の率と期間の表 law/measures.ts・処理 outlook-service.ts）、
                  申告（returns/。消費税の欄の計算 consumption.ts・帳簿から集める books.ts・e-Tax に読み込むデータ xtx.ts・控え pdf.ts・処理 service.ts。様式の版と対象の期間は xtx.ts と books.ts。法人税は、別表の計算 corporate.ts・別表十六 corporate-assets.ts・帳簿から集める corporate-books.ts・申告のデータ corporate-xtx.ts と欄の対応 corporate-forms.ts・勘定科目内訳明細書 corporate-details.ts・法人事業概況説明書 corporate-overview.ts と、その 2 つを申告のデータにする corporate-attach.ts・決算書の CSV statements-csv.ts・処理 corporate-service.ts。両方で使うもの etax.ts・common.ts）、決算書の標準の科目の名前（law/etax-accounts.ts）、税務署の一覧（law/tax-offices.ts）、
                  決算（closing-service.ts・closing.ts。9 つの項目の様子・答え・仕訳）、固定資産と償却（assets.ts）、税額の見込み（tax-estimate.ts）、決算の書類（closing-docs.ts）、在庫の額（stock.ts）、
                  法令の表（law/。耐用年数・償却率・法人の税率。表の無い年度では計算しない）、ツール（tools.ts。締める・決算・書き出す道具は無い）、付属の業務「帳簿と経営の相談」（agents.ts）

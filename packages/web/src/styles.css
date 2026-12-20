@@ -3859,6 +3859,13 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .bk-closing .bk-detail { border-top: 1px solid var(--line); }
 .bk-closing .bk-detail .exp-list { gap: calc(8px * var(--space-scale)); }
 .bk-closing .exp-check { align-items: flex-start; }
+.bk-measure details > summary, details.exp-month > summary { cursor: pointer; }
+.bk-measure details .bk-checks { margin-top: 6px; }
+.bk-tag { flex: none; font-size: calc(12px * var(--font-scale)); border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; color: var(--muted); }
+.bk-effect { margin: 0; display: flex; flex-wrap: wrap; gap: calc(6px * var(--space-scale)) calc(24px * var(--space-scale)); }
+.bk-effect dt { font-size: calc(12px * var(--font-scale)); color: var(--muted); }
+.bk-effect dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.bk-effect .is-minus { color: var(--danger); }
 .bk-options { border: 1px solid var(--line); border-radius: 8px; margin: 0; padding: calc(8px * var(--space-scale)) calc(12px * var(--space-scale)); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .bk-memo, .bk .exp-bar input.grow { flex: 1 1 16em; min-width: 0; }
 @container (max-width: 520px) {

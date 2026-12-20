@@ -6,8 +6,8 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
-  BK_ASSET_KIND_LABELS, BK_BAD_DEBT_LABELS, BK_CLOSING_LABELS, BK_DEP_LABELS, BK_SIMPLE_KINDS, bkMonthEnd, bkShiftMonth,
-  type BkAccount, type BkAsset, type BkAssetKind, type BkAssetOption, type BkBadDebtWay, type BkClosingAnswers, type BkClosingKind, type BkClosingStep, type BkClosingView, type BkDepMethod, type BkInterim,
+  BK_ASSET_KIND_LABELS, BK_BAD_DEBT_LABELS, BK_CLOSING_LABELS, BK_DEP_LABELS, BK_MEASURES, BK_SIMPLE_KINDS, bkMonthEnd, bkShiftMonth,
+  type BkAccount, type BkAsset, type BkAssetKind, type BkAssetOption, type BkBadDebtWay, type BkClosingAnswers, type BkClosingKind, type BkClosingStep, type BkClosingView, type BkDepMethod, type BkInterim, type BkMeasureId,
 } from '@m2office/shared';
 import { api, describeError, type AccountingOverview } from './api.js';
 import { AccountSelect, monthText } from './AccountingEntry.js';
@@ -29,6 +29,19 @@ export function YenInput({ label, value, onSave, hint }: { label: string; value:
 
 type Save = (patch: Partial<BkClosingAnswers>) => void;
 interface Body { v: BkClosingView; accounts: BkAccount[]; save: Save; locked: boolean }
+
+/** 「年度の見込み」で選んだものの、決算での確かめと、残しておく書類（第58.21.5節）。 */
+const CHOSEN: Record<BkMeasureId, string> = {
+  wages: '「申告」の「法人税」の「賃上げの控除」で、役員の家族への給与と助成金を確かめます。給与の台帳と、認定があればその写しを残します',
+  invest: '買ったものを台帳に入れます。仕様の分かる書類と請求書を残します。この特例を入れた申告書は、まだ M2Office で作れません',
+  strengthen: '買ったものを台帳に入れます。計画の申請書と認定書の写しを、申告に付けます。この特例を入れた申告書は、まだ M2Office で作れません',
+  small: '台帳で「少額の特例」を選びます。年度のうちに使い始めたものだけです',
+  fund: '払った掛金が、費用の科目に入っているかを確かめます。「申告」の「法人税」の「経営セーフティ共済」に、払った額を入れます',
+  bonus: '「未払」で入れます。一人ずつに伝えた記録と、1 か月以内に全員に払った記録を残します',
+  prepay: '「前払」で分けずに、費用のままにします。年払いの契約書を残します',
+  consumption: '年度の終わりの日までに出した、届出書の写しを残します',
+  carryback: '申告と同じ日に、還付請求書を出します。還付請求書は、まだ M2Office で作れません',
+};
 
 /** 決算の画面。 */
 export function AccountingClosing({ o, changeKey, onChanged }: { o: AccountingOverview; changeKey: string; onChanged: () => void }) {
@@ -73,6 +86,7 @@ export function AccountingClosing({ o, changeKey, onChanged }: { o: AccountingOv
       </div>
       {v.why && !v.locked && <p className="exp-warn small">{v.why}</p>}
       <ExpenseNoteText note={note} />
+      {v.chosen.length > 0 && <section className="exp-month"><h3>「年度の見込み」で選んだもの</h3><ul className="bk-checks small">{v.chosen.map((x) => <li key={x.id}><strong>{BK_MEASURES[x.id]}{x.amount ? `（${yen(x.amount)}）` : ''}</strong>　{CHOSEN[x.id]}</li>)}</ul></section>}
       <ul className="exp-list">
         {v.steps.map((s) => (
           <li key={s.kind} className="exp-item">

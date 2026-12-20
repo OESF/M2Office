@@ -7,7 +7,7 @@
 
 import {
   BK_CORP_LIMITS, BK_CORP_SPECIALS, BK_DONATION_KINDS, BK_INDUSTRIES, BK_NO_LEVIES, BK_SHAREHOLDER_RELATIONS, bkMonthEnd, bkShiftMonth,
-  type BkCorpAnswers, type BkCorpSpecial, type BkCorpView, type BkDonation, type BkLevies,
+  type BkCorpAnswers, type BkCorpSpecial, type BkCorpView, type BkDonation, type BkLevies, type BkWageYear,
 } from '@m2office/shared';
 import type { ClosingBooks, ClosingBuilt } from '../closing-service.js';
 import { TAX_OFFICES } from '../law/tax-offices.js';
@@ -17,6 +17,7 @@ import { corporateDetails, mergeDetail, type DetailSource } from './corporate-de
 import { corporateOverview, mergeOverview, type OverviewResult } from './corporate-overview.js';
 import { buildCorporateXtx } from './corporate-xtx.js';
 import { corporateReturn, type CorpResult } from './corporate.js';
+import { wageCredit } from '../wage-credit.js';
 import { badLetters } from './etax.js';
 import { corporatePdf } from './pdf.js';
 import { filerGaps, isDay, lastEndedYear, obj, returnToday, savedFiler, str, type Fail, type ReturnDeps, type Who } from './common.js';
@@ -66,9 +67,21 @@ export function mergeCorp(cur: BkCorpAnswers, p: Record<string, unknown>): BkCor
     };
   }
   if (has('interim')) next.interim = p['interim'] === null ? null : pick(['national', 'local', 'defense', 'prefecture', 'city', 'business'], p['interim']);
+  if (has('wages')) {
+    const w = { ...cur.wages, ...obj(p['wages']) };
+    const n = Number(w.beforeMonths);
+    next.wages = {
+      use: w.use === true, now: wageYear(w.now), before: wageYear(w.before), beforeMonths: w.beforeMonths !== null && Number.isInteger(n) && n >= 1 && n <= 12 ? n : null, certified: w.certified === true, checked: w.checked === true,
+      carried: list(w.carried, BK_CORP_LIMITS.wageYears).map((x) => ({ from: dayOr(x['from']), to: dayOr(x['to']), amount: money(x['amount']) })).filter((x) => x.from && x.to > x.from),
+    };
+  }
+  if (has('fund')) { const f = { ...cur.fund, ...obj(p['fund']) }; next.fund = { paid: money(f.paid), checked: f.checked === true }; }
   if (has('adjustments')) next.adjustments = list(p['adjustments'], BK_CORP_LIMITS.adjustments).map((x) => ({ label: str(x['label'], 20), amount: money(x['amount']), sign: x['sign'] === 'sub' ? 'sub' as const : 'add' as const, keep: x['keep'] === true }));
   return next;
 }
+
+/** 賃上げの控除の、1 年度分の答え。 */
+const wageYear = (v: unknown): BkWageYear => { const o = obj(v); return { total: o['total'] === null || o['total'] === undefined || o['total'] === '' ? null : money(o['total']), ...pick(['relatives', 'filled', 'kept'], v) }; };
 
 /** 計算した中身。`bookTodo` は、決算書のファイルに要るものだけ。 */
 interface Made { view: BkCorpView; overview: OverviewResult; /** 従業員の給料と賞与・売上原価の賃金（会社の合計） */ people: { salaries: number; wages: number }; result: CorpResult | null; books: CorpBooks; built: ClosingBuilt; bookTodo: string[] }
@@ -115,8 +128,8 @@ export class CorporateReturns {
     const now = result && boxesOf(result);
     const view: BkCorpView = {
       from, to, years: closing.years, founded: closing.partial && closing.answers.founded, stop, todo: stop ? [] : todo, notes: stop ? [] : notes, due, sheets: stop ? [] : result!.sheets, details: stop ? [] : details.sheets, overview: overview.view, total: stop ? null : result!.total, levies: stop ? null : closing.tax.levies,
-      books: { interim: closing.answers.interimCorporate?.amount ?? 0, fines: closing.answers.fines, capital: books.capital, reserve: b.corporate.reserve.open, interest: books.interest, carriedLoss: closing.answers.carriedLoss, donations: books.donations },
-      carried: answered.carried, customLocal: books.customLocal, changed: !!answers.filed && !!now && Object.entries(answers.filed.boxes).some(([k, v]) => (now[k] ?? 0) !== v), answers, filer, filerGaps: gaps, offices: TAX_OFFICES,
+      books: { interim: closing.answers.interimCorporate?.amount ?? 0, fines: closing.answers.fines, capital: books.capital, reserve: b.corporate.reserve.open, interest: books.interest, carriedLoss: closing.answers.carriedLoss, donations: books.donations, wages: b.wages },
+      carried: answered.carried, customLocal: books.customLocal, changed: !!answers.filed && !!now && Object.entries(answers.filed.boxes).some(([k, v]) => (now[k] ?? 0) !== v), answers, wages: stop || !books.input?.wages ? null : wageCredit(books.input.wages, result!.boxes['1:2'] ?? 0), filer, filerGaps: gaps, offices: TAX_OFFICES,
     };
     return { view, overview, people: details.people, result: stop ? null : result, books, built: b, bookTodo: closing.steps.some((x) => x.kind === 'corporate' && x.entryIds.length === 0 && !closing.tax.stop) ? [...bookTodo, '決算の「法人税など」を入れてください'] : bookTodo };
   }
@@ -140,7 +153,12 @@ export class CorporateReturns {
     const o = await this.open(who, yearTo);
     if ('error' in o) return o;
     const { to, answers } = o.m.view;
-    await this.deps.store.saveReturn(who.tenantId, to, 'corporate', mergeCorp(answers, obj(patch)), who.userId);
+    const p = obj(patch);
+    const next: Partial<BkCorpAnswers> = mergeCorp(answers, p);
+    // まだ答えていない賃上げの控除と共済は残さない（前の年度からの引き継ぎと、「年度の見込み」で選んだものが、後から入るように）
+    const cur = await this.deps.store.getReturn(who.tenantId, to, 'corporate');
+    for (const k of ['wages', 'fund'] as const) if (!cur?.[k] && !Object.hasOwn(p, k)) delete next[k];
+    await this.deps.store.saveReturn(who.tenantId, to, 'corporate', next, who.userId);
     await this.deps.record(who, 'return', { year: to, tax: 'corporate', fields: Object.keys(obj(patch)).slice(0, 20) });
     return { return: (await this.make(o.c, yearTo)).view };
   }
@@ -153,7 +171,7 @@ export class CorporateReturns {
     if (on !== null && (!isDay(on) || on > returnToday(this.deps) || on <= bkMonthEnd(view.to))) return { error: '出した日を、正しく入れてください' };
     if (on !== null && !result) return { error: view.stop || 'この年度の申告書は、まだ作れません' };
     if (on !== null && view.todo.length > 0) return { error: view.todo.join('。') };
-    const filed = on === null ? null : { on: String(on), boxes: boxesOf(result!), carry: result!.carry, losses: result!.losses };
+    const filed = on === null ? null : { on: String(on), boxes: boxesOf(result!), carry: result!.carry, losses: result!.losses, wages: result!.wage?.next ?? [] };
     await this.deps.store.saveReturn(who.tenantId, view.to, 'corporate', { ...view.answers, filed }, who.userId);
     await this.deps.record(who, 'return', { year: view.to, tax: 'corporate', filed: on });
     return { return: (await this.make(o.c, yearTo)).view };
@@ -191,7 +209,7 @@ export class CorporateReturns {
 }
 
 /** 出したときに控える欄（別表一・次葉一と、所得）。 */
-const boxesOf = (r: CorpResult): Record<string, number> => Object.fromEntries(Object.entries(r.boxes).filter(([k]) => /^1(-1)?:/.test(k) || k === '4:52.a'));
+const boxesOf = (r: CorpResult): Record<string, number> => Object.fromEntries(Object.entries(r.boxes).filter(([k]) => /^(1(-1)?|6-24):/.test(k) || k === '4:52.a'));
 
 /** 決算の「法人税など」の計算と、申告書の計算が食い違っていれば、そのわけ。 */
 function differs(b: ClosingBuilt, r: CorpResult): string {

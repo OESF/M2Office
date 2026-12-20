@@ -210,6 +210,9 @@ test('置き場（PostgreSQL）: 会社の情報と申告の答えを残し、�
     ok(await c.service.returns.saveFiler(c.me, FILER));
     const v = ok(await c.service.returns.answer(c.me, TO, { baseSales: 20_000_000, checked: true })).return;
     assert.deepEqual([v.total!.sum, v.answers.baseSales, v.filer.taxOffice], [750_000, 20_000_000, '01101'], '輸出の区分の行も残せる');
+    assert.deepEqual([await store.claimOutlook(a, TO, 'three'), await store.claimOutlook(a, TO, 'three'), await store.claimOutlook(a, TO, 'last')], [true, false, true], '見込みの知らせは 1 度ずつ');
+    await store.saveOutlook(a, TO, { plans: [], chosen: [{ id: 'fund', amount: 1, done: false }], facts: {} }, 'acc');
+    assert.deepEqual([(await store.getOutlook(a, TO))?.notified, (await store.getOutlook(a, TO))?.answers.chosen?.[0]?.id, await store.getOutlook(b, TO)], [['three', 'last'], 'fund', null]);
     assert.deepEqual([await store.claimReturn(a, TO, 'consumption', 2), await store.getFiler(b), await store.getReturn(b, TO, 'consumption')], [false, null, null]);
   } finally {
     for (const t of [a, b]) await owner.query('DELETE FROM tenants WHERE id = $1', [t]);

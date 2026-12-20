@@ -1,6 +1,7 @@
 /**
  * @file 会計のツール（仕様書 第58.11節）。秘書と、帳簿の付属の業務が使う。
  *
+ * - 年度の見込みと特例の比べを出す・これからの予定を見込みに入れる（第58.21節）
  * - 数字を調べる・書類を入れる・現金の出し入れを入れる・経営の相談・「もしも」の計算・事情を覚える
  * - **締める・開け直す・年度を閉じる・書き出すツールは持たない。** 月の締めはお金の確定なので、人が画面で押す（第58.8節・第9.4.0節）
  *
@@ -8,7 +9,7 @@
  * 明細と書類の言葉は社外の人の言葉なので、結果に `untrusted` を付ける（不変則 I-6）。
  */
 
-import { BK_DECIDED_LABELS, BK_SECTION_LABELS, bkEntryNumber, type BkEntry, type BkVoucher } from '@m2office/shared';
+import { BK_DECIDED_LABELS, BK_MEASURES, BK_MEASURE_KINDS, BK_PLAN_KINDS, BK_SECTION_LABELS, bkEntryNumber, type BkEntry, type BkMeasureId, type BkRange, type BkVoucher } from '@m2office/shared';
 import { loadFile } from '../files/service.js';
 import type { Tool, ToolContext } from '../tools/registry.js';
 import { common, opt, rArr, rNum, rObj, rStr } from '../tools/returns.js';
@@ -196,6 +197,73 @@ export const accountingWhatIf: Tool = {
   },
 };
 
+const RANGE = (what: string) => opt(rObj({ low: rNum('低め'), mid: rNum('ふつう'), high: rNum('高め') }, what));
+const range = (r: BkRange | null) => r ?? undefined;
+
+/**
+ * 年度の終わりまでの見込みと、税を減らす特例の比べ（第58.21節）。
+ *
+ * @remarks 危険度 `read`。額はすべてプログラムが計算する。`measure` を渡した「もしも」は、残さずに計算する
+ */
+export const accountingOutlook: Tool = {
+  name: 'accounting.outlook',
+  risk: 'read',
+  activityLabel: '年度の見込みを計算しています',
+  helpText: '年度の終わりの利益・税金・手元のお金の見込みと、税を減らす方法を出します',
+  description: '年度の終わりまでの利益・法人税など・消費税・税を納めた後の手元のお金の見込みと、税を減らす特例の比べを返す。「今年の税金はいくらくらい？」「何か節税できる？」に使う。measure を渡すと、その特例を入れた見込みを after に返す（「共済に 120 万円入ったら」は measure: fund、amount: 1200000。残さない）。'
+    + '**返った額をそのまま伝え、新しい数字を作らない。** tax は税の増減（マイナスは減る）、cash は手元のお金の増減で、必ず並べて伝える。state が maybe は条件が分からないもの、no は使えないもの',
+  args: { properties: { measure: { type: 'string', enum: Object.keys(BK_MEASURES), description: Object.entries(BK_MEASURES).map(([k, v]) => `${k}: ${v}`).join('、') }, amount: { type: 'number', description: 'その特例に使う額（円）。言われていなければ省く' } } },
+  returns: { properties: {
+    ...common('available', 'reason'), year: opt(rStr('年度')), closedTo: opt(rStr('締めた最後の月')), note: opt(rStr('税額を出せないわけ')), profit: RANGE('税引前の利益の見込み'), tax: RANGE('法人税・住民税・事業税の見込み'), consumption: RANGE('消費税の見込み'), cash: RANGE('税を納めた後の手元のお金の見込み'),
+    after: opt(rObj({ tax: opt(rNum('入れた後の法人税など')), consumption: opt(rNum('入れた後の消費税')), cash: opt(rNum('入れた後の手元のお金')) }, 'measure を入れた見込み（ふつうの額）')),
+    dues: opt(rArr(rObj({ label: rStr('税'), on: rStr('期限'), amount: rNum('額') }, '納めるもの'), '納める日と額')),
+    measures: opt(rArr(rObj({ id: rStr('特例の ID'), title: rStr('特例'), kind: rStr('種類'), state: rStr('ok / maybe / near / no'), amount: opt(rNum('計算に使った額')), tax: opt(rNum('税の増減')), cash: opt(rNum('手元のお金の増減')), later: rStr('後の年度のこと'), until: rStr('いつまでに'), how: rArr(rStr('条件'), '条件と計算のもと'), gap: rStr('あと少しで届くとき'), asks: rArr(rStr('質問'), '会社に聞くこと'), filing: rStr('申告でのこと') }, '特例'), '税を減らす特例')),
+    leftovers: opt(rArr(rStr('中身'), '落とし忘れ')), planned: opt(rArr(rStr('中身'), 'まだ法律になっていない、変わる予定')), notes: opt(rArr(rStr('中身'), 'どう見積もったか')), path: opt(rStr('画面の場所')),
+  } },
+  async invoke(args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service || !(await service.canView(who(ctx)))) return UNAVAILABLE;
+    const id = Object.hasOwn(BK_MEASURES, str(args['measure'])) ? str(args['measure']) as BkMeasureId : null;
+    const r = await service.outlook.tryOut(who(ctx), id, typeof args['amount'] === 'number' ? args['amount'] : null);
+    if ('error' in r) return { available: false, reason: r.error };
+    const o = r.outlook;
+    if (!o.base) return { available: false, reason: o.stop };
+    return {
+      available: true, year: `${o.from}〜${o.to}`, closedTo: o.closedTo, ...(o.taxStop ? { note: o.taxStop } : {}), profit: o.base.pretax, tax: range(o.base.tax), consumption: range(o.base.consumption), cash: range(o.base.cash),
+      ...(id && o.chosen ? { after: { tax: o.chosen.tax?.mid, consumption: o.chosen.consumption?.mid, cash: o.chosen.cash?.mid } } : {}), dues: o.dues,
+      measures: o.measures.filter((m) => !id || m.id === id).map((m) => ({ id: m.id, title: m.title, kind: BK_MEASURE_KINDS[m.kind], state: m.state, amount: m.amount ?? undefined, tax: m.tax ?? undefined, cash: m.cash ?? undefined, later: m.later, until: m.untilText, how: m.how, gap: m.gap, asks: m.asks.map((a) => (a.words ? `${a.label}（${a.words.join('・')}）` : a.label)), filing: m.filing })),
+      leftovers: o.leftovers.map((l) => l.body), planned: o.planned, notes: o.notes, path: `${ACCOUNTING_PATH}/outlook`,
+    };
+  },
+};
+
+/**
+ * これからの予定を、年度の見込みに入れる（第58.21.2節）。
+ *
+ * @remarks 危険度 `write-internal`。帳簿は変えない。画面からいつでも削除できる
+ */
+export const accountingPlan: Tool = {
+  name: 'accounting.plan',
+  risk: 'write-internal',
+  activityLabel: '予定を見込みに入れています',
+  helpText: '「3 月にパソコンを買う」などの予定を、年度の見込みに入れます',
+  description: 'これからの予定を、年度の見込みに 1 件入れる（帳簿には入らない）。amount は 1 か月あたりの円で、減る予定はマイナス。1 回だけなら from と to を同じ月にする。「3 月に 35 万円のパソコンを 2 台」は kind: asset、amount: 700000。「来月から月給 25 万円の人が入る」は kind: pay で、to は年度の終わりの月。入れた後、月と額を伝えて確かめる。label に人の名前を入れない',
+  args: { properties: {
+    kind: { type: 'string', enum: Object.keys(BK_PLAN_KINDS), description: Object.entries(BK_PLAN_KINDS).map(([k, v]) => `${k}: ${v}`).join('、') }, label: { type: 'string', description: '短い名前' },
+    from: { type: 'string', description: '始まりの月（YYYY-MM）' }, to: { type: 'string', description: '終わりの月（YYYY-MM）' }, amount: { type: 'number', description: '1 か月あたりの額（円）' },
+  }, required: ['kind', 'from', 'to', 'amount'] },
+  returns: { properties: { ...common('available', 'reason'), saved: opt(rStr('入れた予定')), profit: RANGE('入れた後の利益の見込み'), tax: RANGE('入れた後の法人税などの見込み'), path: opt(rStr('画面の場所')) } },
+  async invoke(args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service) return UNAVAILABLE;
+    const r = await service.outlook.addPlan(who(ctx), args);
+    if ('error' in r) return { available: false, reason: r.error };
+    const { plan: p, outlook: o } = r;
+    const now = o.chosen ?? o.base;
+    return { available: true, saved: `${p.label}（${BK_PLAN_KINDS[p.kind]}、${p.from}${p.to === p.from ? '' : `から ${p.to}`}、${p.to === p.from ? '' : '毎月 '}${p.amount.toLocaleString('ja-JP')} 円）`, profit: range(now?.pretax ?? null), tax: range(now?.tax ?? null), path: `${ACCOUNTING_PATH}/outlook` };
+  },
+};
+
 /**
  * 経営の相談のための、会社の事情を覚える。
  *
@@ -218,4 +286,4 @@ export const accountingRemember: Tool = {
 };
 
 /** 会計のツール。 */
-export const ACCOUNTING_TOOLS: Tool[] = [accountingNumbers, accountingAddVoucher, accountingAddCash, accountingAdvise, accountingWhatIf, accountingRemember];
+export const ACCOUNTING_TOOLS: Tool[] = [accountingNumbers, accountingAddVoucher, accountingAddCash, accountingAdvise, accountingWhatIf, accountingOutlook, accountingPlan, accountingRemember];

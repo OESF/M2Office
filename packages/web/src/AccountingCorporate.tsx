@@ -171,6 +171,43 @@ function groupsOf(v: BkCorpView): Group[] {
         </Rows>
       ),
     },
+    {
+      id: 'wages', title: '賃上げの控除', state: v.wages && v.wages.total > 0 ? `${yen(v.wages.total)}を引きます` : asks('賃上げの控除') ? 'まだ' : a.wages.use ? '0 円' : '使わない', keys: ['wages'],
+      body: (d, put) => {
+        const w = d.wages;
+        const set = (p: Partial<typeof w>) => put({ wages: { ...w, ...p } });
+        const part = (k: 'now' | 'before', title: string, total: number) => (
+          <fieldset className="bk-options"><legend>{title}</legend><div className="exp-grid">
+            <Yen label={k === 'before' && books.wages.beforeMonths === 0 ? '従業員の給与と賞与（円。帳簿に 1 年分がありません）' : `従業員の給与と賞与（円。帳簿は ${yen(total)}）`} value={w[k].total ?? total} onChange={(n) => set({ [k]: { ...w[k], total: n === total ? null : n } })} />
+            <Yen label="うち、役員の家族など（円）" value={w[k].relatives} onChange={(relatives) => set({ [k]: { ...w[k], relatives } })} />
+            <Yen label="給与にあてる助成金など（円）" value={w[k].filled} onChange={(filled) => set({ [k]: { ...w[k], filled } })} />
+            <Yen label="うち、雇用調整助成金など（円）" value={w[k].kept} onChange={(kept) => set({ [k]: { ...w[k], kept } })} />
+          </div></fieldset>
+        );
+        return (
+          <>
+            <Check label="使う（従業員の給与の合計が、前の年度より 1.5% 以上増えた会社）" value={w.use} onChange={(use) => set({ use })} />
+            {w.use && <>{part('now', 'この年度', books.wages.now)}{part('before', '前の年度', books.wages.before)}</>}
+            {w.use && books.wages.beforeMonths === 0 && <div className="exp-grid"><Yen label="前の年度の月の数" value={w.beforeMonths ?? 12} onChange={(n) => set({ beforeMonths: n })} /></div>}
+            {w.use && <Check label="年度の終わりに、くるみん・えるぼし（2 段階目以上）などの認定がある" value={w.certified} onChange={(certified) => set({ certified })} />}
+            {w.use && <Check label="資本金 1 億円超などの大きな会社に、株の半分以上を持たれていない" value={w.checked} onChange={(checked) => set({ checked })} />}
+            <Rows name="引き切れなかった年度" rows={w.carried} max={BK_CORP_LIMITS.wageYears} blank={() => ({ from: '', to: '', amount: 0 })} onChange={(carried) => set({ carried })}>
+              {(r, one) => <><Day label="始まり" value={r.from} onChange={(from) => one({ from })} /><Day label="終わり" value={r.to} onChange={(to) => one({ to })} /><Yen label="翌期繰越額（円）" value={r.amount} onChange={(amount) => one({ amount })} /></>}
+            </Rows>
+            {v.wages && v.wages.next.length > 0 && <p className="small">次の年度に {yen(v.wages.next.reduce((n, x) => n + x.amount, 0))}を繰り越します。</p>}
+          </>
+        );
+      },
+    },
+    {
+      id: 'fund', title: '経営セーフティ共済', state: a.fund.paid > 0 ? (a.fund.checked ? yen(a.fund.paid) : 'まだ') : '無い', keys: ['fund'],
+      body: (d, put) => (
+        <>
+          <div className="exp-grid"><Yen label="この年度に払って、費用にした掛金（円）" value={d.fund.paid} onChange={(paid) => put({ fund: { ...d.fund, paid } })} /></div>
+          {d.fund.paid > 0 && <Check label="前に解約してから 2 年のうちに入り直した契約ではない" value={d.fund.checked} onChange={(checked) => put({ fund: { ...d.fund, checked } })} />}
+        </>
+      ),
+    },
     (books.fines > 0 || sum({ ...a.late }) > 0) && {
       id: 'late', title: `罰金・延滞税など ${yen(books.fines)}の内訳`, state: sum({ ...a.late }) > 0 ? yen(sum({ ...a.late })) : 'すべて罰金として計算', keys: ['late'],
       body: (d, put) => <div className="exp-grid">{(Object.entries(LATE) as [keyof typeof LATE, string][]).map(([k, label]) => <Yen key={k} label={`${label}（円）`} value={d.late[k]} onChange={(n) => put({ late: { ...d.late, [k]: n } })} />)}</div>,

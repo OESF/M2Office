@@ -9,7 +9,7 @@ import JSZip from 'jszip';
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import {
   BK_ACTION_LABELS, BK_DECIDED_LABELS, BK_DEP_LABELS, BK_LIMITS, BK_SECTION_LABELS, BK_SOURCE_LABELS, bkEntryNumber, bkIsBalance, bkIsDebit,
-  type BkAccount, type BkAsset, type BkBankAccount, type BkBankRow, type BkClosingAnswers, type BkClosingView, type BkCorpAnswers, type BkCtAnswers, type BkFiler, type BkEntry, type BkExportFormat, type BkLine, type BkMonthResult, type BkPeriod, type BkRule, type BkStatementLine, type BkStatements, type BkTrial, type BkVoucher,
+  type BkAccount, type BkAsset, type BkBankAccount, type BkBankRow, type BkClosingAnswers, type BkClosingView, type BkCorpAnswers, type BkCtAnswers, type BkFiler, type BkEntry, type BkExportFormat, type BkLine, type BkMonthResult, type BkOutlookSaved, type BkPeriod, type BkRule, type BkStatementLine, type BkStatements, type BkTrial, type BkVoucher,
 } from '@m2office/shared';
 import { encodeShiftJis } from '../expenses/export.js';
 import { renderDocx } from '../files/docx.js';
@@ -50,6 +50,8 @@ export interface ExportInput {
   answers?: { to: string; answers: Partial<BkClosingAnswers> }[];
   /** 申告書に書く会社の情報と、年度ごとの申告の答え（持ち出しだけ） */
   filer?: Partial<BkFiler> | null;
+  /** 「年度の見込み」の、年度ごとの会社の答え */
+  outlooks?: { to: string; answers: Partial<BkOutlookSaved> }[];
   returns?: { consumption: { to: string; answers: Partial<BkCtAnswers> }[]; corporate: { to: string; answers: Partial<BkCorpAnswers> }[] };
   now: Date;
 }
@@ -399,6 +401,7 @@ export async function buildExport(i: ExportInput): Promise<Out | { error: string
     (i.assets ?? []).map((a) => [a.name, name(a.accountId), a.acquiredOn, a.serviceOn, a.cost, BK_DEP_LABELS[a.method], a.legalYears ?? '', a.lifeYears ?? '', a.usedMonths ?? '', a.openingMonth ?? '', a.openingBook ?? '', Object.entries(a.manual).map(([k, v]) => `${k}: ${v}`).join(' / '),
       a.disposal ? `${a.disposal.on} ${a.disposal.kind === 'sale' ? '売却' : '除却'}` : '', a.disposal?.amount ?? '', a.entryId ? entryNo.get(a.entryId) ?? '' : '', a.note]), 'csv'));
   zip.file('決算の答え.json', JSON.stringify(i.answers ?? [], null, 2));
+  zip.file('年度の見込み.json', JSON.stringify(i.outlooks ?? [], null, 2));
   zip.file('申告.json', JSON.stringify({ filer: i.filer ?? null, consumption: i.returns?.consumption ?? [], corporate: i.returns?.corporate ?? [] }, null, 2));
   zip.file('覚え.csv', await renderSheet('覚え', ['相手の言葉', '向き', '相手', '科目'], i.rules.map((r) => [r.key, r.direction === 'in' ? '入金' : '出金', r.party, i.books.accounts.find((a) => a.id === r.accountId)?.name ?? '']), 'csv'));
   return { name: `帳簿の持ち出し_${period}.zip`, mime: 'application/zip', bytes: await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }), notes: [] };

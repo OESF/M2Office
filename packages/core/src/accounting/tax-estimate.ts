@@ -60,19 +60,28 @@ export interface EstimateMore {
   businessTaxPaid: number | null;
   /** 東京 23 区だけの会社（住民税は都に 1 つで納める） */
   tokyo: boolean;
+  /** 法人税額から引く控除（賃上げなど）。控除の前の法人税額から計算する */
+  credit?: (corporate: number) => number;
 }
 
-/** 所得（千円未満切り捨て）にかかる、国の 3 つの税。 */
-export function nationalTaxes(income: number, months: number, r: CorporateTaxRates): { low: number; rest: number; lowTax: number; restTax: number; corporate: number; base: number; local: number; deduction: number; defenseBase: number; defense: number } {
+/**
+ * 所得（千円未満切り捨て）にかかる、国の 3 つの税。
+ *
+ * @param credit 法人税額の特別控除額を、控除の前の法人税額から決める計算。**地方法人税と防衛特別法人税は、控除の後の法人税額にかかる**（地方法人税法 6 条・防衛財源確保法 10 条。賃上げの控除は、除く控除の一覧に無い）
+ * @returns `gross` は控除の前、`corporate` は後の法人税額
+ */
+export function nationalTaxes(income: number, months: number, r: CorporateTaxRates, credit: (corporate: number) => number = () => 0): { low: number; rest: number; lowTax: number; restTax: number; gross: number; special: number; corporate: number; base: number; local: number; deduction: number; defenseBase: number; defense: number } {
   const part = (yen: number) => Math.floor((yen * months) / 12);
   const low = Math.min(income, down(part(r.lowLimit), 1000));
   const rest = income - low;
   const [lowTax, restTax] = [pct(low, r.low), pct(rest, r.high)];
-  const corporate = lowTax + restTax;
+  const gross = lowTax + restTax;
+  const special = Math.min(gross, Math.max(0, credit(gross)));
+  const corporate = gross - special;
   const base = down(corporate, 1000);
   const deduction = r.defense ? part(r.defense.deduction) : 0;
   const defenseBase = r.defense ? down(corporate - deduction, 1000) : 0;
-  return { low, rest, lowTax, restTax, corporate, base, local: pct(base, r.local), deduction, defenseBase, defense: r.defense ? pct(defenseBase, r.defense.rate) : 0 };
+  return { low, rest, lowTax, restTax, gross, special, corporate, base, local: pct(base, r.local), deduction, defenseBase, defense: r.defense ? pct(defenseBase, r.defense.rate) : 0 };
 }
 
 /** 法人税・地方法人税・防衛特別法人税・事業税・特別法人事業税・住民税の見込みを出す。 */
@@ -101,10 +110,11 @@ export function estimateTax(i: EstimateInput): BkTaxEstimate {
   const lines: BkTaxLine[] = [];
   const add = (label: string, b: number, rate: number, amount: number) => { if (amount > 0 || label === '均等割') lines.push({ label, base: b, rate: rate ? `${rate}%` : '', amount }); return amount; };
 
-  const t = nationalTaxes(income, i.months, r);
+  const t = nationalTaxes(income, i.months, r, more?.credit);
   const taxBase = t.base;
   add(`法人税（年 ${r.lowLimit / 10_000} 万円まで）`, t.low, r.low, t.lowTax);
   add('法人税（それを超えた分）', t.rest, r.high, t.restTax);
+  if (t.special > 0) lines.push({ label: '税額控除（賃上げなど）', base: 0, rate: '', amount: -t.special });
   const credit = Math.min(more?.withheldTax ?? 0, t.corporate);
   if (credit > 0) lines.push({ label: '利息から引かれた所得税の分', base: 0, rate: '', amount: -credit });
   const corporateDue = down(t.corporate - credit, 100);
@@ -134,7 +144,7 @@ export function estimateTax(i: EstimateInput): BkTaxEstimate {
   if (more?.tokyo) { levies.prefecture += levies.city; levies.city = 0; } else if (merged || a.local.perCapita !== null) { levies.city += levies.prefecture; levies.prefecture = 0; }
   const total = levies.corporate + levies.prefecture + levies.city + levies.business;
   const notes = [
-    more ? '税額控除・特別償却・留保金課税・受取配当は、入っていません' : '寄附金の限度・税額控除・特別償却・留保金課税・受取配当は、入っていません',
+    more ? '設備や研究の税額控除・特別償却・留保金課税・受取配当は、入っていません' : '寄附金の限度・税額控除・特別償却・留保金課税・受取配当は、入っていません',
     ...(a.local.business === null || a.local.inhabitants === null || a.local.perCapita === null ? [`地方税は標準の率（法人税割は合わせて ${both}%）と均等割です。会社の所在地の率が違えば、直してください`] : []),
     '繰り越した欠損金を使えるのは、赤字の年度に青色申告をして、その後も毎年申告を出している会社だけです',
     ...(before < 0 ? [`所得は ${Math.abs(before).toLocaleString('ja-JP')} 円の赤字です。青色申告なら、次の年度から 10 年、欠損金として繰り越せます`] : []),

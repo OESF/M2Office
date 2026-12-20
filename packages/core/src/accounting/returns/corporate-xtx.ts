@@ -10,14 +10,15 @@ import { detailForms, overviewForm } from './corporate-attach.js';
 import type { OverviewResult } from './corporate-overview.js';
 import { CORPORATE_FORMS } from './corporate-forms.js';
 import type { AssetLine } from './corporate-assets.js';
-import type { CorpInput, CorpResult, Extra, ReserveRow } from './corporate.js';
+import { FUND, NEW_WAGE, type CorpInput, type CorpResult, type Extra, type ReserveRow } from './corporate.js';
+import { usableWages } from '../wage-credit.js';
 import { aboutFiler, day, esc, formText, own, wrapReturn, writeForms, yearMonth, type FormItem } from './etax.js';
 
 /** 手続（2026 年 4 月から後に終わる年度の版）。 */
 export const CORP_PROCEDURE = { procedure: 'RHO0012', version: '26.0.2', name: '内国法人の確定申告(青色)' } as const;
 
 /** 0 でも書く欄（合計と、次の計算のもと）。ほかの 0 は空ける。 */
-const ZERO_TOO = /^(1:(1|2|9|13|15|28|30|31|34|38|40)|1-1:(45|47|48|49|50|53|57|59|67|68)|1-2:(74|76|77|79|80|82)|4:(1|11|22|23|26|34|39|43|45|52)\.[ab]|5-1:(25|26|31|32|33|36)\.\w|5-2:(5|10|15|19)\.[126]|5-2b:\d+|7-1:(1|2|sum|all)\.\w|14-2:\d+|15:\d+|2:\d+)$/;
+const ZERO_TOO = /^(1:(1|2|9|13|15|28|30|31|34|38|40)|1-1:(45|47|48|49|50|53|57|59|67|68)|1-2:(74|76|77|79|80|82)|4:(1|11|22|23|26|34|39|43|45|52)\.[ab]|5-1:(25|26|31|32|33|36)\.\w|5-2:(5|10|15|19)\.[126]|5-2b:\d+|7-1:(1|2|sum|all)\.\w|14-2:\d+|15:\d+|2:\d+|6-6:[126]|6-24:(4|5|6|8|9|10|20|22|34|40|41|42|43|45|46|47|48|50|51)|6-24f:(1|4|5|7|11|12|25n|26n|27n|27a))$/;
 
 /** 申告のデータの材料。 */
 export interface CorpXtxInput { filer: BkFiler; officeName: string; today: string; answers: BkCorpAnswers; input: CorpInput; result: CorpResult; details: BkDetailSheet[]; overview: OverviewResult; people: { salaries: number; wages: number }; tax: { taxable: boolean; excluded: boolean } }
@@ -44,7 +45,10 @@ const asset = (x: AssetLine, short: boolean): FormItem => ({
 /** 適用額明細書の、条項の書き方。 */
 const LAWS: Record<string, FormItem> = {
   '00380': { article: '42', branch: '3の2', clause: '1', item: '1' }, '00277': { article: '67', branch: '5', clause: '1' }, '00394': { article: '66', branch: '11の3', clause: '2' },
+  '00701': { article: '42', branch: '12の5', clause: '2' }, '00702': { article: '42', branch: '12の5', clause: '3' }, '00374': { article: '66', branch: '11', clause: '1' },
 };
+/** 2026 年 3 月までに始まる年度の、賃上げの控除（改正の前の条文。項の番号が 1 つ大きい）。 */
+const OLD_LAWS: Record<string, FormItem> = { '00701': { law: '令和８年旧措置法', article: '42', branch: '12の5', clause: '3' }, '00702': { law: '令和８年旧措置法', article: '42', branch: '12の5', clause: '4' } };
 
 /** e-Tax に読み込むデータを作る。 */
 export function buildCorporateXtx(i: CorpXtxInput): string {
@@ -65,12 +69,30 @@ export function buildCorporateXtx(i: CorpXtxInput): string {
     'k:family': k(r.family === 2 ? 1 : 3), 'k:family2': k(r.family), 'x:sales': String(Math.ceil(Math.max(0, input.sales) / 1_000_000)), 'x:special': k(sheet('T') ? 1 : 2), 'x:dividend': num(a.dividend), 'x:months': String(input.months), 'x:lowMonths': String(input.months),
     'x:one': input.rates.defense ? k(1) : undefined, 'x:oneMonths': input.rates.defense ? String(input.months) : undefined, 'x:small': k(1), 'x:hundred': k(5), 'x:one1': '1', 'x:industry': a.industry, 'x:share': (boxes['2:3'] ?? 0).toFixed(1), 'x:prevFrom': hasPrev ? day(before(1)) : undefined, 'x:prevTo': hasPrev ? day(before(0)) : undefined, 'x:withheldName': boxes['5-2:28.2'] ? '源泉所得税' : undefined,
   };
+  const old = input.from < NEW_WAGE;
+  // 賃上げの控除。いちばん古い年度（この年度で期限が切れる）は、様式の別の行に書く
+  const w = sheet('6-24') ? r.wage : null;
+  let takeLeft = w?.carriedUsed ?? 0;
+  const carriedWages = (w ? usableWages(input.wages!.carried, input.from) : []).map((c) => { const used = Math.min(takeLeft, c.amount); takeLeft -= used; return { ...c, used, next: w!.next.find((n) => n.from === c.from)?.amount ?? 0 }; });
+  const ending = carriedWages.find((c) => c.from < before(4));
+  const wageLine = (c: typeof carriedWages[number]): FormItem => ({ from: day(c.from), to: day(c.to), amount: num(c.amount), used: num(c.used), next: num(c.next) });
+  if (w) {
+    const b = input.wages!.before;
+    const from = new Date(`${input.from}T00:00:00Z`);
+    Object.assign(named, {
+      'w:ratio': w.ratio.toFixed(3), 'w:high': w.rate >= 30 && !old ? k(1) : undefined, 'w:highOld': w.rate >= 30 && old ? k(1) : undefined, 'w:sure': w.rate > 0 && input.wages!.certified && !old ? k(1) : undefined, 'w:sureOld': w.rate > 0 && input.wages!.certified && old ? k(1) : undefined,
+      'w:prevFrom': day(new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth() - b.months, 1)).toISOString().slice(0, 10)), 'w:prevTo': day(before(0)), 'w:months': String(input.months), 'w:prevMonths': String(b.months), 'w:kind': k(old ? 1 : 2),
+    });
+  }
+  named['f:owner'] = FUND.owner;
+  named['f:name'] = FUND.name;
   const items = (p: string, o: FormItem | undefined) => { for (const [key, v] of Object.entries(o ?? {})) if (typeof v === 'string') named[`${p}:${key}`] = v; };
   items('add', r.adds[0] && extra(r.adds[0]));
   items('sub', r.subs[0] && extra(r.subs[0]));
   items('fund', fund && reserve(fund));
   items('h', first && { rank: '1', address: text(first.address, 60), name: text(first.name, 30), ...(first.company ? { company: num(first.shares) } : { shares: num(first.shares) }) });
   const loss = (x: typeof r.lossRows[number]): FormItem => ({ from: day(x.from), to: day(x.to), blue: k(1), no: k(2), left: num(x.left), used: num(x.used), next: num(x.next) });
+  items('wend', ending && wageLine(ending));
   items('loss', expiring && loss(expiring));
   items('pool', pool && { total: num(pool.total), months: String(pool.months), limit: num(pool.limit), booked: num(pool.booked), short: num(pool.short) });
   const gift = (d: BkDonation): FormItem => ({ on: day(d.on), to: text(d.to, 30), address: text(d.address, 60), purpose: text(d.purpose, 30), amount: num(d.amount) });
@@ -83,13 +105,15 @@ export function buildCorporateXtx(i: CorpXtxInput): string {
     lines1: chunk(input.assets.straight, 5).map((rows) => ({ rows: rows.map((x) => asset(x, short)) })), lines2: chunk(input.assets.declining, 5).map((rows) => ({ rows: rows.map((x) => asset(x, short)) })),
     smalls: smallPages.map((rows, n) => ({ rows: rows.map((x): FormItem => ({ type: text(x.type, 15), name: text(x.name, 15), service: yearMonth(x.serviceOn), cost: num(x.cost) })), total: n === smallPages.length - 1 ? num(input.assets.small) : undefined })),
     pools: input.assets.pools.filter((p) => !p.current).map((p) => ({ from: day(p.from.length === 7 ? `${p.from}-01` : p.from), to: day(lastDay(p.to)), total: num(p.total), months: String(p.months), limit: num(p.limit), booked: num(p.booked), short: num(p.short) })),
-    specials: (sheet('T')?.rows ?? []).map((x) => ({ ...LAWS[x.no], code: x.no, amount: num(x.c) })),
+    specials: (sheet('T')?.rows ?? []).map((x) => ({ ...(old ? OLD_LAWS[x.no] : undefined) ?? LAWS[x.no], code: x.no, amount: num(x.c) })),
   };
+  lists['wages'] = carriedWages.filter((c) => c !== ending).map(wageLine);
+  lists['wageUsed'] = carriedWages.filter((c) => c.used > 0).map(wageLine);
   const familyPay = (id: 'familySalary' | 'familyWages') => Number(a.overview.values[id] ?? 0);
   Object.assign(lists, detailForms(i.details, { ...i.people, familySalary: familyPay('familySalary'), familyWages: familyPay('familyWages') }), { 'D:OV': [overviewForm(i.overview, r.family === 2, i.tax)] });
   const value = (ref: string): string | undefined => {
     if (/^k:\d$/.test(ref)) return k(Number(ref.slice(2)));
-    if (/^(k|x|add|sub|fund|h|loss|pool):/.test(ref)) return named[ref];
+    if (/^(k|x|w|f|wend|add|sub|fund|h|loss|pool):/.test(ref)) return named[ref];
     const n = ref.startsWith('1-1:') && !input.rates.defense ? undefined : boxes[ref];
     return n === undefined || (n === 0 && !ZERO_TOO.test(ref)) ? undefined : String(n);
   };

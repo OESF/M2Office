@@ -33,6 +33,7 @@ import { accountOf, monthRange, monthResults, monthsBetween, trialBalance, whatI
 import { buildStatements } from './statements.js';
 import { checkMonth, recurringOut } from './checks.js';
 import { AccountingClosing, type ClosingDeps } from './closing-service.js';
+import { AccountingOutlook } from './outlook-service.js';
 import type { ReturnDeps } from './returns/common.js';
 import { CorporateReturns } from './returns/corporate-service.js';
 import { partyId } from './returns/corporate-details.js';
@@ -142,6 +143,8 @@ export class AccountingService {
   /** 申告（第58.19節）。 */
   readonly returns: AccountingReturns;
   readonly corporate: CorporateReturns;
+  /** 年度の見込みと、特例の比べ（第58.21節）。 */
+  readonly outlook: AccountingOutlook;
   private readonly log: Logger;
   private readonly now: () => Date;
   /** 同じ会社の取り込みを、1 つずつにする。 */
@@ -166,6 +169,10 @@ export class AccountingService {
     };
     this.returns = new AccountingReturns(returnDeps);
     this.corporate = new CorporateReturns(returnDeps);
+    this.outlook = new AccountingOutlook({
+      store: deps.store, closing: this.closing, now: this.now, llmFor: deps.llmFor, cashAccounts: (c) => this.cashAccounts(c),
+      open: async (who) => ((await this.canView(who)) ? (await this.load(who.tenantId)) ?? { error: NO_START } : { error: VIEW_ONLY }),
+    });
   }
 
   private today(): string { return new Date(this.now().getTime() + JST).toISOString().slice(0, 10); }
@@ -1354,7 +1361,9 @@ export class AccountingService {
     const { month, closed } = this.readMonth(c);
     const m = await this.material(c, month);
     if (m.facts.length === 0) throw new Error('材料がありません');
-    return askAdvice(await this.deps.llmFor(c.tenantId), { month, closed, facts: m.facts, shape: m.shape, cash: m.cash, notes: m.notes, business: c.companyName, question, now: this.now() });
+    const outlook = await this.outlook.facts(c).catch(() => []);
+    const facts = [...m.facts, ...outlook.map((f, n) => ({ id: `F${m.facts.length + n + 1}`, ...f }))];
+    return askAdvice(await this.deps.llmFor(c.tenantId), { month, closed, facts, shape: m.shape, cash: m.cash, notes: m.notes, business: c.companyName, question, now: this.now() });
   }
 
   /** 今月の読み。まだ無ければ作る（`fresh` なら作り直す）。 */
@@ -1428,12 +1437,13 @@ export class AccountingService {
   // ---- 書き出し（第58.9節） ------------------------------------------------------------------------
 
   /** 持ち出しに入れる、固定資産の台帳と、付け始めてからの年度ごとの決算と申告の答え。 */
-  private async closingRecords(c: Ctx, to: string): Promise<Pick<ExportInput, 'assets' | 'answers' | 'filer' | 'returns'>> {
+  private async closingRecords(c: Ctx, to: string): Promise<Pick<ExportInput, 'assets' | 'answers' | 'filer' | 'returns' | 'outlooks'>> {
     const years: string[] = [];
     for (let y = bkFiscalYear(c.start, c.fiscalStartMonth).to; y <= bkFiscalYear(to, c.fiscalStartMonth).to; y = bkShiftMonth(y, 12)) years.push(y);
     const list = await Promise.all(years.map(async (y) => ({ to: y, answers: await this.deps.store.getClosing(c.tenantId, y) })));
     const returns = async <K extends 'consumption' | 'corporate'>(kind: K) => (await Promise.all(years.map(async (y) => ({ to: y, answers: await this.deps.store.getReturn(c.tenantId, y, kind) })))).flatMap((x) => (x.answers ? [{ to: x.to, answers: x.answers }] : []));
-    return { filer: await this.deps.store.getFiler(c.tenantId), returns: { consumption: await returns('consumption'), corporate: await returns('corporate') }, assets: await this.deps.store.listAssets(c.tenantId), answers: list.flatMap((x) => (x.answers ? [{ to: x.to, answers: x.answers }] : [])) };
+    const outlooks = (await Promise.all(years.map(async (y) => ({ to: y, answers: (await this.deps.store.getOutlook(c.tenantId, y))?.answers })))).flatMap((x) => (x.answers && Object.keys(x.answers).length > 0 ? [{ to: x.to, answers: x.answers }] : []));
+    return { outlooks, filer: await this.deps.store.getFiler(c.tenantId), returns: { consumption: await returns('consumption'), corporate: await returns('corporate') }, assets: await this.deps.store.listAssets(c.tenantId), answers: list.flatMap((x) => (x.answers ? [{ to: x.to, answers: x.answers }] : [])) };
   }
 
   /** 帳簿を書き出す（経理の担当だけ）。M2Office はどこにも送らない。 */
@@ -1509,6 +1519,11 @@ export class AccountingService {
     for (const r of soon.values()) {
       const [, m, d] = r.due.split('-').map(Number);
       await this.notify(tenantId, (await this.officers(tenantId)).map((u) => u.id), `${r.names.join('と')}の申告の期限は ${m} 月 ${d} 日です`, `${monthText(r.to)}に終わった年度の申告書を、まだ出していません。納付も要ります。[申告を開く](/accounting/return)`);
+      notified = true;
+    }
+    const forecast = jst.getUTCHours() >= 9 ? await this.outlook.reminder(c).catch((err: unknown) => { this.log.warn('年度の見込みを作れませんでした', { tenantId, err }); return null; }) : null;
+    if (forecast) {
+      await this.notify(tenantId, [...new Set([...(await this.officers(tenantId)).map((u) => u.id), ...c.settings.viewerUserIds])], forecast.title, forecast.body);
       notified = true;
     }
     const month = c.periods.at(-1)?.month;

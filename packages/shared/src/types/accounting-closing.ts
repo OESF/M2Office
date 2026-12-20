@@ -5,6 +5,7 @@
  */
 
 import type { BkLevies } from './accounting-corporate.js';
+import type { BkChosen } from './accounting-outlook.js';
 import { BK_LIMITS } from './accounting.js';
 
 /** 資産の種類。既定の科目の ID と同じ（`land` は償却しない）。 */
@@ -231,6 +232,8 @@ export interface BkClosingView {
   entertainment: { total: number; limit: number; over: number };
   consumption: { received: number; paid: number; due: number };
   tax: BkTaxEstimate;
+  /** 「年度の見込み」で選んだ特例（第58.21.5節） */
+  chosen: BkChosen[];
   /** 耐用年数の一覧 */
   lives: { code: string; kind: BkAssetKind; label: string; years: number }[];
 }

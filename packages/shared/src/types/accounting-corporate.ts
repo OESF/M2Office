@@ -19,7 +19,7 @@ export const BK_NO_LEVIES: BkLevies = { corporate: 0, prefecture: 0, city: 0, bu
 /** 法人税の申告書の計算に、まだ対応していないもの。1 つでもあれば、申告書を作らない。 */
 export const BK_CORP_SPECIALS = {
   form: '株式会社・有限会社ではない（合同会社・医療法人・一般社団法人など）',
-  credit: '賃上げ・設備投資・研究などの、税額控除か特別償却を使う',
+  credit: '設備投資・研究・地域の雇用などの、税額控除か特別償却を使う（賃上げの控除は、下の欄で使えます）',
   dividend: '株の配当か、投資信託の分配金を受け取った',
   securities: '株・投資信託・暗号資産を持っているか、この年度に売った',
   foreign: '外国に税金を納めた。外貨の預金や債権がある。国外の関係会社と取引した',
@@ -71,6 +71,39 @@ export interface BkCorpOpening {
 /** 中間に納めた額の内訳。 */
 export interface BkCorpInterim { national: number; local: number; defense: number; prefecture: number; city: number; business: number }
 
+/** 賃上げの控除の、1 年度分の材料。`total` が `null` なら、帳簿の給料と賞与（役員の報酬を除く）を使う。 */
+export interface BkWageYear {
+  total: number | null;
+  /** 役員の家族など（特殊の関係のある人）への給与。`total` から引く */
+  relatives: number;
+  /** ほかから補ってもらった額（助成金・出向先の負担など）。このうち雇用調整助成金などの雇用を守る助成金は `kept` */
+  filled: number;
+  kept: number;
+}
+
+/** 賃上げの税額控除（租税特別措置法 42 条の 12 の 5 の 2 項・3 項。第58.21.6節）の答え。 */
+export interface BkCorpWages {
+  use: boolean;
+  now: BkWageYear;
+  before: BkWageYear;
+  /** 前の年度の月の数。帳簿から分からないときだけ入れる */
+  beforeMonths: number | null;
+  /** くるみん・えるぼし（2 段階目以上）などの認定がある */
+  certified: boolean;
+  /** 大きな会社に株を半分以上持たれておらず、条件に当てはまることを確かめた */
+  checked: boolean;
+  /** 前の年度までに引き切れなかった額（古い順） */
+  carried: { from: string; to: string; amount: number }[];
+}
+
+/** 経営セーフティ共済の掛金（同 66 条の 11。第58.21.6節）の答え。 */
+export interface BkCorpFund {
+  /** この年度に払って費用にした掛金 */
+  paid: number;
+  /** 前に解約してから 2 年のうちに入り直した契約の掛金ではないことを確かめた */
+  checked: boolean;
+}
+
 /** 法人税の申告の、会社の答え。 */
 export interface BkCorpAnswers {
   /** 青色申告の承認を受けているか。選ぶまで `null` */
@@ -108,19 +141,23 @@ export interface BkCorpAnswers {
   /** 勘定科目内訳明細書と法人事業概況説明書の答え（第58.19.3.1節） */
   details: BkCorpDetails;
   overview: BkCorpOverview;
+  /** 賃上げの税額控除と、経営セーフティ共済の掛金（第58.21.6節） */
+  wages: BkCorpWages;
+  fund: BkCorpFund;
   /** 出した日と、出したときの欄の値と、次の年度に引き継ぐもの */
-  filed: { on: string; boxes: Record<string, number>; carry: BkCorpOpening; losses: BkCorpAnswers['losses'] } | null;
+  filed: { on: string; boxes: Record<string, number>; carry: BkCorpOpening; losses: BkCorpAnswers['losses']; /** 賃上げの控除の、引き切れなかった額 */ wages?: BkCorpWages['carried'] } | null;
 }
 
 /** 法人税の申告の答えの既定。 */
 export const DEFAULT_CORP_ANSWERS: BkCorpAnswers = {
   blue: null, specials: [], checked: false, extended: false, business: '', industry: '', representativeAddress: '', decidedOn: null, foundedOn: null, totalShares: null, shareholders: [], dividend: 0, donations: [],
   withheld: { income: 0, tax: 0 }, late: { additional: 0, overdue: 0, localOverdue: 0, stamp: 0 }, losses: [], opening: null, interim: null, adjustments: [], tokyo: false, prefecture: null,
-  details: { parties: {}, fills: {}, rows: {} }, overview: { values: {}, months: {}, checked: false }, filed: null,
+  details: { parties: {}, fills: {}, rows: {} }, overview: { values: {}, months: {}, checked: false },
+  wages: { use: false, now: { total: null, relatives: 0, filled: 0, kept: 0 }, before: { total: null, relatives: 0, filled: 0, kept: 0 }, beforeMonths: null, certified: false, checked: false, carried: [] }, fund: { paid: 0, checked: false }, filed: null,
 };
 
 /** 決まり。株主と寄附の数は、申告書の 1 枚に入る数。 */
-export const BK_CORP_LIMITS = { shareholders: 13, donations: 20, items: 12, adjustments: 4, losses: 10 } as const;
+export const BK_CORP_LIMITS = { shareholders: 13, donations: 20, items: 12, adjustments: 4, losses: 10, wageYears: 5 } as const;
 
 /** 業種の番号（適用額明細書の記載の手引。2026-12-20 に確かめた）。 */
 export const BK_INDUSTRIES: Record<string, string> = {
@@ -136,6 +173,29 @@ export const BK_INDUSTRIES: Record<string, string> = {
   '84': '石炭鉱業', '85': '原油・天然ガス鉱業', '86': '非金属鉱業', '87': '銀行・信託業', '88': 'その他の金融業', '89': '証券・商品取引業', '90': '保険・保険サービス業', '91': '不動産業',
   '99': 'その他の産業（教育・分類できないもの）',
 };
+
+/** 賃上げの控除の計算の結果（別表六(二十四)の形）。 */
+export interface BkWageCredit {
+  /** 比べる給与: この年度・前の年度（月の数をそろえた後） */
+  pay: number;
+  base: number;
+  /** 増えた額と、その割合（小数 3 位まで。切り捨て） */
+  up: number;
+  ratio: number;
+  /** 掛ける率（%）。届かなければ 0 */
+  rate: number;
+  /** 引ける額の上限（率を掛けた額）と、法人税額の 20% */
+  limit: number;
+  cap: number;
+  /** この年度の分で引く額・繰り越した分で引く額・合計 */
+  used: number;
+  carriedUsed: number;
+  total: number;
+  /** 次の年度に繰り越す額 */
+  next: { from: string; to: string; amount: number }[];
+  /** 使えないわけ。空なら計算した */
+  stop: string;
+}
 
 /** 法人税の申告の画面に出すもの。 */
 export interface BkCorpView {
@@ -158,13 +218,15 @@ export interface BkCorpView {
   /** 地方税の額（中間を引く前。申告書は別） */
   levies: BkLevies | null;
   /** 帳簿から分かった額 */
-  books: { interim: number; fines: number; capital: number; reserve: number; interest: number; carriedLoss: number; /** 寄附金の科目の仕訳 */ donations: BkDonation[] };
+  books: { interim: number; fines: number; capital: number; reserve: number; interest: number; carriedLoss: number; /** 寄附金の科目の仕訳 */ donations: BkDonation[]; /** 従業員の給料と賞与の、この年度と前の年度の額（会社の合計） */ wages: { now: number; before: number; beforeMonths: number } };
   /** 前の年度の額を、前の年度の申告から写したか */
   carried: boolean;
   /** 地方税の率を直した会社か（都道府県の分を聞く） */
   customLocal: boolean;
   changed: boolean;
   answers: BkCorpAnswers;
+  /** 賃上げの控除の計算。使えない・使わないときは `null` */
+  wages: BkWageCredit | null;
   filer: BkFiler;
   filerGaps: string[];
   offices: { code: string; name: string }[];

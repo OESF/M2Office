@@ -56,7 +56,7 @@ export async function company(o: { opening?: Record<string, number>; sales?: num
     assert.ok(!v.notes.some((n) => n.includes('違います')), v.notes.join());
     return { v, closing, income };
   };
-  return { service, store, me, add, finish, view, answer, settle, sent, audits, clock };
+  return { service, store, settings, me, add, finish, view, answer, settle, sent, audits, clock };
 }
 
 export const NONE = { corporate: 0, prefecture: 0, city: 0, business: 0 };

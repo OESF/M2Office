@@ -138,6 +138,14 @@ export function accountingRoute(deps: AppDeps) {
   app.post('/reopen', async (c) => { const b = await body(c); return send(c, await service.reopen(who(c), String(b['month'] ?? ''), b['reason'])); });
   app.post('/lock', async (c) => { const b = await body(c); return send(c, await service.lockYear(who(c), String(b['month'] ?? ''), b['matched'] === true)); });
 
+  // ---- 年度の見込みと、特例の比べ（第58.21節） ------------------------------------------------------
+
+  app.get('/outlook', async (c) => send(c, await service.outlook.view(who(c), c.req.query('year'))));
+  /** 予定・選んだ特例・質問への答えを残す（本文 `{ year, answers: { plans?, chosen?, facts? } }`）。帳簿は変えない。 */
+  app.put('/outlook', async (c) => { const b = await body(c); return send(c, await service.outlook.save(who(c), b['year'], b['answers'])); });
+  /** 言葉から、予定の案を作る（本文 `{ text }`）。残さない。 */
+  app.post('/outlook/draft', async (c) => send(c, await service.outlook.draft(who(c), (await body(c))['text'])));
+
   // ---- 決算（第58.18節） ----------------------------------------------------------------------------
 
   app.get('/closing', async (c) => send(c, await service.closing.view(who(c), c.req.query('year'))));

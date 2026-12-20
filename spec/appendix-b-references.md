@@ -284,6 +284,11 @@ iPhone で撮った名刺の写真を渡すと、読み取って Excel に追記
 | 国税庁 No.6502 高額特定資産を取得した場合等 | 簡易課税を届け出られない期間 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shohi/6502.htm |
 | 中小機構 経営セーフティ共済（掛金・解約・加入資格） | 掛金の額と上限・前払い・解約手当金の率・要る明細書 | https://kyosai-web.smrj.go.jp/customer/tkyosai/installment/ |
 | 中小機構 税制の特例の変更のお知らせ（2024-08-23） | 解約して 2 年たたない再加入の掛金は、費用にならないこと | https://www.smrj.go.jp/kyosai/tkyosai/news/2024/aihbak0000001tdr.html |
+| 国税庁 法人税の申告書の様式と記載要領（令和 8 年） | 別表六(六)・六(二十四)・十(八) の欄と計算の順 | https://www.nta.go.jp/taxes/tetsuzuki/shinsei/annai/hojin/shinkoku/itiran2026/01.htm |
+| 地方法人税法（e-Gov） | 6 条（控除の後の法人税額がもとになること）・23 条（繰戻しで一緒に戻ること） | https://laws.e-gov.go.jp/law/426AC0000000011 |
+| 防衛力強化のための財源の確保に関する特別措置法（e-Gov） | 10 条（もとになる法人税額）・33 条（繰戻しの還付） | https://laws.e-gov.go.jp/law/505AC0000000069 |
+| 地方税法（e-Gov）附則 8 条 | 中小企業の税額控除が、法人税割にも及ぶこと | https://laws.e-gov.go.jp/law/325AC0000000226 |
+| 中小機構 経営セーフティ共済の特長 | 借りられる額（掛金の 10 倍・最高 8,000 万円・回収できない額まで）・12 か月未満の解約は戻らないこと | https://www.smrj.go.jp/kyosai/tkyosai/about/features/index.html |
 | 自由民主党 令和 9 年度税制改正大綱（2026-12-18） | 近く変わる予定（77〜87 ページ・94 ページ）。**法律になる前の案** | https://www.jimin.jp/news/policy/214884.html |
 
 検索の結果だけで、原文を開いて確かめていないもの: 法人の代表者がマイナンバーカードで署名できること、PCdesk（DL 版）がほかのソフトの XML を取り込めること、グレーゾーン解消制度に AI の税務相談の先例が無いこと。段 3 を作る前に確かめる。

@@ -18,6 +18,7 @@ const base: CorpInput = {
   reserve: { open: 0, paid: 0, added: 150_000 }, interim: noInterim, levies: { prefecture: 0, city: 0, business: 0 }, opening: noOpening, paidAsCost: false, officerExcess: 0, entertainment: [{ name: '交際費', amount: 500_000, small: 0 }],
   late: { additional: 0, overdue: 0, localOverdue: 0, stamp: 0 }, fines: 0, adjustments: [], donations: [{ on: '2026-10-01', to: '町内会', address: '', purpose: '', kind: 'other', amount: 50_000 }], withheld: { income: 0, tax: 0 },
   losses: [{ from: '2025-04-01', to: '2026-03-31', amount: 100_000 }], totalShares: 200, shareholders: [{ name: '株主 一郎', address: '東京都千代田区', group: 1, relation: '01', shares: 200, company: false }], assets: assetForms([asset({})], '2027-03', 4, 12),
+  wages: null, employees: 8, fund: 0,
 };
 
 test('国税庁の書き方の設例と、1 円まで同じになる', () => {
@@ -130,4 +131,19 @@ test('別表十六: 定額法・定率法・改定償却率・少額の特例を
   assert.equal(f.small, 350_000);
   const short = assetForms([asset({ name: '内装', kind: 'building-fixture', method: 'straight', lifeYears: 15, cost: 3_000_000, acquiredOn: '2026-07-01', serviceOn: '2026-07-01' })], '2027-03', 4, 9);
   assert.deepEqual([short.straight[0]!.rate, short.straight[0]!.limit, short.straight[0]!.amount], ['0.051', 153_000, 150_750], '9 か月の年度は、月割りした率の端数を切り上げる');
+});
+
+test('賃上げの控除と共済: 別表六(二十四)・付表一・六(六)・十(八)がつながり、地方法人税にも及ぶ', () => {
+  const pay = (total: number) => ({ total, filled: 0, kept: 0 });
+  const wages: CorpInput['wages'] = { from: '2026-04-01', to: '2027-03-31', months: 12, founded: false, use: true, now: pay(25_200_000), before: { ...pay(24_000_000), months: 12 }, certified: false, carried: [{ from: '2024-04-01', to: '2025-03-31', amount: 200_000 }] };
+  const plain = year({ pretax: 12_000_000 }).r;
+  const { r } = year({ pretax: 12_000_000, more: { wages, fund: 2_400_000 } });
+  const b = r.boxes;
+  assert.deepEqual([plain.problem, r.problem], ['', '']);
+  assert.deepEqual([b['6-24:7'], b['6-24:22'], b['6-24:40'], b['6-24:42'], b['6-24:45'], b['6-24:48'], b['6-24:51']], [0.05, 1_200_000, 360_000, Math.floor(b['1:2']! / 5), 360_000, Math.floor(b['1:2']! / 5) - 360_000, Math.floor(b['1:2']! / 5)]);
+  assert.deepEqual([b['6-6:5'], b['1:3'], b['1:9'], b['1:28']], [b['6-24:51'], b['6-24:51'], b['1:2']! - b['6-24:51']!, b['1:9']]);
+  assert.equal(b['1:31'], Math.floor(Math.floor(b['1:9']! / 1000) * 1000 * 0.103), '地方法人税は、控除の後の法人税額にかかる');
+  assert.deepEqual([b['10-8:26'], b['10-8:27'], r.wage!.next], [2_400_000, 2_400_000, [{ from: '2024-04-01', to: '2025-03-31', amount: 200_000 - b['6-24:48']! }]]);
+  assert.deepEqual(r.sheets.find((s) => s.id === 'T')!.rows.map((x) => x.no).filter((x) => /007|374/.test(x)), ['00701', '00702', '00374'], '適用額明細書');
+  assert.ok(!plain.sheets.some((s) => s.id.startsWith('6-')), '使わなければ付けない');
 });

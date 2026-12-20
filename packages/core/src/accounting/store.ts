@@ -7,7 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
-import type { BkAccount, BkAdvice, BkAsset, BkBankAccount, BkClosingAnswers, BkCorpAnswers, BkCtAnswers, BkFiler, BkBankRow, BkCsvLayout, BkEntry, BkLine, BkNote, BkPeriod, BkRule, BkSource, BkTax, BkVoucher } from '@m2office/shared';
+import type { BkAccount, BkAdvice, BkAsset, BkBankAccount, BkClosingAnswers, BkCorpAnswers, BkCtAnswers, BkFiler, BkBankRow, BkCsvLayout, BkEntry, BkLine, BkNote, BkOutlookSaved, BkPeriod, BkRule, BkSource, BkTax, BkVoucher } from '@m2office/shared';
 import { createPool } from '../repository/pool.js';
 import { isBalanced, totalsOf, type MonthTotal } from './calc.js';
 import type { Draft, OpenItem } from './posting.js';
@@ -139,9 +139,14 @@ export interface AccountingStore {
   saveFiler(tenantId: string, filer: BkFiler, by: string): Promise<void>;
   /** 年度（終わりの月）の、申告の答え。まだ無ければ `null`。 */
   getReturn<K extends ReturnKind>(tenantId: string, yearTo: string, kind: K): Promise<Partial<ReturnAnswers[K]> | null>;
-  saveReturn<K extends ReturnKind>(tenantId: string, yearTo: string, kind: K, answers: ReturnAnswers[K], by: string): Promise<void>;
+  saveReturn<K extends ReturnKind>(tenantId: string, yearTo: string, kind: K, answers: Partial<ReturnAnswers[K]>, by: string): Promise<void>;
   /** 申告の期限の知らせを、まだなら自分が送ると決める（段ごとに、true は 1 回だけ）。 */
   claimReturn(tenantId: string, yearTo: string, kind: ReturnKind, stage: number): Promise<boolean>;
+  /** 年度の見込みの、会社の答えと、知らせたもの（第58.21節） */
+  getOutlook(tenantId: string, yearTo: string): Promise<{ answers: Partial<BkOutlookSaved>; notified: string[] } | null>;
+  saveOutlook(tenantId: string, yearTo: string, answers: BkOutlookSaved, by: string): Promise<void>;
+  /** 見込みの知らせを、同じ年度と種類に 1 度だけにする */
+  claimOutlook(tenantId: string, yearTo: string, key: string): Promise<boolean>;
 }
 
 /** 申告書の種類と、その答え。 */
@@ -552,9 +557,23 @@ export class PostgresAccountingStore implements AccountingStore {
     return a && Object.keys(a).length > 0 ? a : null;
   }
 
-  async saveReturn<K extends ReturnKind>(tenantId: string, yearTo: string, kind: K, answers: ReturnAnswers[K], by: string): Promise<void> {
+  async saveReturn<K extends ReturnKind>(tenantId: string, yearTo: string, kind: K, answers: Partial<ReturnAnswers[K]>, by: string): Promise<void> {
     await this.q(tenantId, `insert into bk_returns (tenant_id, year_to, kind, answers, updated_by) values ($1, $2, $5, $3, $4)
       on conflict (tenant_id, year_to, kind) do update set answers = $3, updated_by = $4, updated_at = now()`, [tenantId, yearTo, JSON.stringify(answers), by, kind]);
+  }
+
+  async getOutlook(tenantId: string, yearTo: string): Promise<{ answers: Partial<BkOutlookSaved>; notified: string[] } | null> {
+    return (await this.q<{ answers: Partial<BkOutlookSaved>; notified: string[] }>(tenantId, 'select answers, notified from bk_outlooks where tenant_id = $1 and year_to = $2', [tenantId, yearTo]))[0] ?? null;
+  }
+
+  async saveOutlook(tenantId: string, yearTo: string, answers: BkOutlookSaved, by: string): Promise<void> {
+    await this.q(tenantId, `insert into bk_outlooks (tenant_id, year_to, answers, updated_by) values ($1, $2, $3, $4)
+      on conflict (tenant_id, year_to) do update set answers = $3, updated_by = $4, updated_at = now()`, [tenantId, yearTo, JSON.stringify(answers), by]);
+  }
+
+  async claimOutlook(tenantId: string, yearTo: string, key: string): Promise<boolean> {
+    return (await this.q(tenantId, `insert into bk_outlooks (tenant_id, year_to, notified) values ($1, $2, array[$3::text])
+      on conflict (tenant_id, year_to) do update set notified = bk_outlooks.notified || $3::text where not ($3::text = any(bk_outlooks.notified)) returning tenant_id`, [tenantId, yearTo, key])).length > 0;
   }
 
   async claimReturn(tenantId: string, yearTo: string, kind: ReturnKind, stage: number): Promise<boolean> {
@@ -584,7 +603,7 @@ function refusal(err: unknown): unknown {
 interface MemoryBooks {
   accounts: BkAccount[]; entries: BkEntry[]; banks: BkBankAccount[]; files: BkBankFile[]; rows: (BkBankRow & { key: string })[]; vouchers: BkVoucher[]; rules: BkRule[]; periods: BkPeriod[];
   events: BkEvent[]; advice: Map<string, BkAdvice>; notes: BkNote[]; state: BkState; lastNo: number;
-  assets: BkAsset[]; closings: Map<string, BkClosingAnswers>; filer: BkFiler | null; returns: Map<string, ReturnAnswers[ReturnKind]>; returnReminded: Map<string, number>;
+  assets: BkAsset[]; closings: Map<string, BkClosingAnswers>; filer: BkFiler | null; returns: Map<string, Partial<ReturnAnswers[ReturnKind]>>; returnReminded: Map<string, number>; outlooks: Map<string, { answers: Partial<BkOutlookSaved>; notified: string[] }>;
 }
 
 /** テスト用の帳簿の置き場（メモリ）。締めた月を守る決まりも、データベースの引き金と同じに働く。 */
@@ -594,7 +613,7 @@ export class MemoryAccountingStore implements AccountingStore {
   private of(t: string): MemoryBooks {
     const b = this.all.get(t) ?? {
       accounts: [], entries: [], banks: [], files: [], rows: [], vouchers: [], rules: [], periods: [], events: [], advice: new Map(), notes: [],
-      state: { syncedAt: null, syncError: '', archivedAt: null, reminded: '' }, lastNo: 0, assets: [], closings: new Map(), filer: null, returns: new Map(), returnReminded: new Map(),
+      state: { syncedAt: null, syncError: '', archivedAt: null, reminded: '' }, lastNo: 0, assets: [], closings: new Map(), filer: null, returns: new Map(), returnReminded: new Map(), outlooks: new Map(),
     };
     this.all.set(t, b);
     return b;
@@ -732,6 +751,9 @@ export class MemoryAccountingStore implements AccountingStore {
   async getFiler(t: string) { return structuredClone(this.of(t).filer); }
   async saveFiler(t: string, f: BkFiler) { this.of(t).filer = structuredClone(f); }
   async getReturn<K extends ReturnKind>(t: string, yearTo: string, kind: K) { return structuredClone((this.of(t).returns.get(`${kind}:${yearTo}`) ?? null) as ReturnAnswers[K] | null); }
-  async saveReturn<K extends ReturnKind>(t: string, yearTo: string, kind: K, a: ReturnAnswers[K]) { this.of(t).returns.set(`${kind}:${yearTo}`, structuredClone(a)); }
+  async saveReturn<K extends ReturnKind>(t: string, yearTo: string, kind: K, a: Partial<ReturnAnswers[K]>) { this.of(t).returns.set(`${kind}:${yearTo}`, structuredClone(a)); }
+  async getOutlook(t: string, yearTo: string) { return structuredClone(this.of(t).outlooks.get(yearTo) ?? null); }
+  async saveOutlook(t: string, yearTo: string, answers: BkOutlookSaved) { const m = this.of(t).outlooks; m.set(yearTo, { answers: structuredClone(answers), notified: m.get(yearTo)?.notified ?? [] }); }
+  async claimOutlook(t: string, yearTo: string, key: string) { const m = this.of(t).outlooks; const cur = m.get(yearTo) ?? { answers: {}, notified: [] }; if (cur.notified.includes(key)) return false; m.set(yearTo, { ...cur, notified: [...cur.notified, key] }); return true; }
   async claimReturn(t: string, yearTo: string, kind: ReturnKind, stage: number) { const m = this.of(t).returnReminded; const k = `${kind}:${yearTo}`; if ((m.get(k) ?? 0) >= stage) return false; m.set(k, stage); return true; }
 }
