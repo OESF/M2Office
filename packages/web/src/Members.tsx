@@ -14,6 +14,7 @@ import {
 import { api, describeError } from './api.js';
 import { BackButton } from './back-button.js';
 import { PAGE_SIZE, Pager } from './Pager.js';
+import { useBriefNote } from './save.js';
 
 const dayLabel = (iso: string | null) => (iso ? new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'numeric', day: 'numeric' }).format(new Date(iso)) : '—');
 /** 誕生日（MM-DD）を「3/14」に。 */
@@ -26,7 +27,8 @@ type Note = { kind: 'ok' | 'error'; text: string } | null;
 function RankBadge({ rank }: { rank: MemberRank }) {
   return rank === 'regular' ? null : <span className={`badge mbr-rank is-${rank}`}>{MEMBER_RANK_LABELS[rank]}</span>;
 }
-function NoteText({ note }: { note: Note }) {
+function NoteText({ note: given }: { note: Note }) {
+  const note = useBriefNote(given);
   return note ? <p className={`mbr-note is-${note.kind}`} role={note.kind === 'error' ? 'alert' : 'status'}>{note.text}</p> : null;
 }
 

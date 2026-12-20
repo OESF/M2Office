@@ -25,6 +25,7 @@ import { HelpCenter, PageTitle, useOpenHelp } from './help.js';
 import { Pager, usePaged } from './Pager.js';
 import { AppVersionBadge } from './launcher.js';
 import { Icon, NavHeading, NavItem, SideNavLayout, ThemeToggle, type IconName } from './nav.js';
+import { SaveButton } from './save.js';
 
 type Tab =
   | 'dashboard' | 'usage' | 'runs' | 'schedules' | 'company' | 'agents' | 'crews' | 'extensions' | 'users' | 'knowledge' | 'audit'
@@ -398,7 +399,6 @@ const yen = (v: number) => `${Math.round(v).toLocaleString('ja-JP')} 円`;
 function AiUsage() {
   const [data, setData] = useState<AiUsageView | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState<string | null>(null);
   const [limit, setLimit] = useState('');
   const [share, setShare] = useState(4);
   const load = useCallback(() => {
@@ -409,13 +409,8 @@ function AiUsage() {
     }).catch((e) => setError(describeError(e, '読み込めませんでした')));
   }, []);
   useEffect(load, [load]);
-  const save = () => {
-    setError(null);
-    setSaved(null);
-    api.admin.saveSettings('aiLimits', { monthlyJpy: limit.trim() === '' ? null : Number(limit), perUserShare: share / 10 })
-      .then(() => { setSaved('保存しました'); load(); })
-      .catch((e) => setError(describeError(e, '保存できませんでした')));
-  };
+  const save = () => api.admin.saveSettings('aiLimits', { monthlyJpy: limit.trim() === '' ? null : Number(limit), perUserShare: share / 10 })
+    .then(() => { setError(null); load(); });
   if (!data) return error ? <p className="error">{error}</p> : null;
   const ratio = data.monthlyJpy ? Math.min(1, data.usedJpy / data.monthlyJpy) : 0;
   return (
@@ -442,9 +437,9 @@ function AiUsage() {
             {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => <option key={n} value={n}>会社の上限の {n} 割</option>)}
           </select>
         </label>
-        <button className="btn" onClick={save}>保存</button>
+        <SaveButton value={{ limit: limit.trim(), share }} run={save}
+          saved={{ limit: data.settings.monthlyJpy === null ? '' : String(data.settings.monthlyJpy), share: Math.round(data.settings.perUserShare * 10) }} />
       </div>
-      {saved && <p className="ok-msg small">{saved}</p>}
       {error && <p className="error">{error}</p>}
       {data.byPurpose.length > 0 && (
         <div className="grid2">

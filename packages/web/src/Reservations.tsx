@@ -13,6 +13,7 @@ import { api, ApiError, describeError } from './api.js';
 import { SortableList } from './Sortable.js';
 import { PAGE_SIZE, Pager } from './Pager.js';
 import { ExportButton } from './ExportButton.js';
+import { useBriefNote } from './save.js';
 
 const JST = 9 * 3_600_000;
 const SLOT = 15;
@@ -37,7 +38,8 @@ const TIMES = Array.from({ length: 24 * 4 + 1 }, (_, i) => hhmmOf(i * SLOT));
 const CALENDAR_NOTE = { added: 'カレンダーにも入れました。', 'not-connected': 'Google につないでいないため、カレンダーには入れていません。', failed: 'カレンダーには入れられませんでした。' } as const;
 
 type Note = { kind: 'ok' | 'error'; text: string } | null;
-function NoteText({ note }: { note: Note }) {
+function NoteText({ note: given }: { note: Note }) {
+  const note = useBriefNote(given);
   return note ? <p className={`rsv-note is-${note.kind}`} role={note.kind === 'error' ? 'alert' : 'status'}>{note.text}</p> : null;
 }
 

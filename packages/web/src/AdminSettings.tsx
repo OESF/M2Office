@@ -7,14 +7,14 @@
  * @see 仕様書 第6.6節 管理者ページ
  */
 
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import type {
   AutomationPolicy, CompanyInfo, Role, SlideTemplate, TenantSettings, User, WritingStyle,
 } from '@m2office/shared';
 import { COMPANY_SLIDE_DESIGN_ID, SLIDE_DESIGNS, TAX_CATEGORY_LABELS, type SlideDesign, type TaxRateEntry } from '@m2office/shared';
 import { api, describeError, type ConsolidationView, type KnowledgeItemView, type KnowledgeSectionView, type KnowledgeVersionView } from './api.js';
 import { PageTitle, type PageHelp } from './help.js';
-import { SaveButton } from './save.js';
+import { SaveButton, useBriefNote } from './save.js';
 import { CompanyDesignSettings } from './CompanyDesign.js';
 import { CompartmentSettings, GroupSettings, ScopeField, useAccessOptions } from './Scope.js';
 import { SlideDesignPicker, useSlideThemes, DocTemplatePicker, DOC_STANDARD } from './slide-design-picker.js';
@@ -30,7 +30,9 @@ function useSettings() {
   const [error, setError] = useState<string | null>(null);
   const load = () => api.admin.settings().then(setData).catch((e) => setError(e.message));
   useEffect(() => { void load(); }, []);
-  return { data, error, reload: load };
+  // 保存できた分だけを差し替える。全部を読み直すと、ほかの小分けで直しかけた中身まで戻ってしまう
+  const keep = <K extends keyof TenantSettings>(k: K, v: TenantSettings[K]) => setData((cur) => cur && { ...cur, [k]: v });
+  return { data, error, reload: load, keep };
 }
 
 /** 保存ボタンの状態と結果の表示。 */
@@ -46,9 +48,11 @@ function useSaver() {
       setState({ busy: false, message: null, error: describeError(e, '保存できませんでした') });
     }
   };
+  const note = useMemo(() => (state.message ? { text: state.message } : null), [state]);
+  const shown = useBriefNote(note);
   const view = (
     <>
-      {state.message && <p className="ok-msg">{state.message}</p>}
+      {shown && <p className="ok-msg" role="status">{shown.text}</p>}
       {state.error && <p className="error">{state.error}</p>}
     </>
   );
@@ -110,11 +114,12 @@ function CompanyLogo({ fileId, onChange }: { fileId: string | null; onChange: (i
 }
 
 export function CompanySettings({ page }: { page: string }) {
-  const { data, error, reload } = useSettings();
+  const { data, error, reload, keep } = useSettings();
   const [company, setCompany] = useState<CompanyInfo | null>(null);
   const [style, setStyle] = useState<WritingStyle | null>(null);
   const saver = useSaver();
-  useEffect(() => { if (data) { setCompany(data.company); setStyle(data.writingStyle); } }, [data]);
+  useEffect(() => { if (data) setCompany(data.company); }, [data?.company]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (data) setStyle(data.writingStyle); }, [data?.writingStyle]); // eslint-disable-line react-hooks/exhaustive-deps
   if (error) return <p className="error">{error}</p>;
   if (!data || !company || !style) return <p className="muted">読み込み中…</p>;
   const c = (k: keyof CompanyInfo) => (v: string) => setCompany({ ...company, [k]: v });
@@ -190,8 +195,9 @@ export function CompanySettings({ page }: { page: string }) {
             const next = { ...company, logoFileId };
             setCompany(next);
             await api.admin.saveSettings('company', next);
+            keep('company', next);
           }} />
-        <SaveButton run={() => api.admin.saveSettings('company', company)} />
+        <SaveButton value={company} saved={data.company} run={() => api.admin.saveSettings('company', company).then(() => keep('company', company))} />
       </div>
       )}
 
@@ -245,7 +251,7 @@ export function CompanySettings({ page }: { page: string }) {
         </div>
         <Text label="その他の注意" value={style.notes} onChange={w('notes')} multiline
           placeholder={'例: 敬語は丁寧すぎない言い方にする。\n数字と英字は半角で書く。\n日付は「10月9日（木）」の形で書く。'} />
-        <SaveButton run={() => api.admin.saveSettings('writingStyle', style)} />
+        <SaveButton value={style} saved={data.writingStyle} run={() => api.admin.saveSettings('writingStyle', style).then(() => keep('writingStyle', style))} />
       </div>
       )}
       {page === 'design' && <CompanyDesignSettings />}
@@ -306,6 +312,9 @@ function TaxRateTable() {
   );
 }
 
+/** 印影の登録と削除はその場で保存されるので、「直したところ」の比べからは除く。 */
+const sealless = (v: TenantSettings['invoice']) => ({ ...v, sealFileId: undefined, sealKind: undefined });
+
 /**
  * 帳票の体裁（仕様書 第15.2.2節、Q-57）。請求書などの PDF に使う。
  *
@@ -314,6 +323,7 @@ function TaxRateTable() {
  * 差出人は会社情報から組み立てるため、ここでは指定しない。
  */
 function InvoiceStyleSettings({ initial, onSaved }: {
+  /** 保存されている体裁。 */
   initial: TenantSettings['invoice']; onSaved: () => void;
 }) {
   const [style, setStyle] = useState(initial);
@@ -353,7 +363,7 @@ function InvoiceStyleSettings({ initial, onSaved }: {
       <QuoteStyleSettings quote={style.quote} onChange={(quote) => set({ quote })} saver={saver} />
       <TaxRateTable />
       <div className="row">
-        <SaveButton run={async () => {
+        <SaveButton value={sealless(style)} saved={sealless(initial)} run={async () => {
           await api.admin.saveSettings('invoice', style);
           onSaved();
         }} />
@@ -560,7 +570,8 @@ function SlideTemplateSettings({ initial, initialDesign, initialDocTemplate, ini
           onClick={() => setItems([...items, { id: '', name: '', url: '', description: '', isDefault: items.length === 0 }])}>
           ＋ テンプレートを追加
         </button>
-        <SaveButton run={async () => {
+        <SaveButton value={{ items, design, docTemplate, sheetTemplate }}
+          saved={{ items: initial.map(toDraft), design: initialDesign, docTemplate: initialDocTemplate ?? DOC_STANDARD, sheetTemplate: initialSheetTemplate ?? DOC_STANDARD }} run={async () => {
           await api.admin.saveSettings('slides', {
             templates: items.map((t) => ({ id: t.id, name: t.name, presentationId: t.url, description: t.description, isDefault: t.isDefault })),
             defaultDesign: design ?? '',
@@ -577,17 +588,14 @@ function SlideTemplateSettings({ initial, initialDesign, initialDocTemplate, ini
 
 /** 業務の有効化と自動化ポリシー（第6.6.5節、第9.4節）。 */
 export function AgentSettings({ page }: { page: string }) {
-  const { data, error, reload } = useSettings();
+  const { data, error, reload, keep } = useSettings();
   const access = useAccessOptions();
   const [policy, setPolicy] = useState<AutomationPolicy | null>(null);
   const [minutes, setMinutes] = useState<Record<string, string>>({});
   const saver = useSaver();
-  useEffect(() => {
-    if (!data) return;
-    setPolicy(data.automation);
-    setMinutes(Object.fromEntries(data.catalog.map((a) =>
-      [a.id, String(data.effect.minutesPerRun[a.id] ?? a.defaultMinutes)])));
-  }, [data]);
+  const minutesOf = (d: Loaded) => Object.fromEntries(d.catalog.map((a) => [a.id, String(d.effect.minutesPerRun[a.id] ?? a.defaultMinutes)]));
+  useEffect(() => { if (data) setPolicy(data.automation); }, [data?.automation]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (data) setMinutes(minutesOf(data)); }, [data?.catalog, data?.effect]); // eslint-disable-line react-hooks/exhaustive-deps
   if (error) return <p className="error">{error}</p>;
   if (!data || !policy) return <p className="muted">読み込み中…</p>;
   const disabled = new Set(data.agents.disabled);
@@ -634,7 +642,7 @@ export function AgentSettings({ page }: { page: string }) {
           </tbody>
         </table>
         <p className="muted small">社外に出るものとお金の確定は、いつも人が判断します</p>
-        <SaveButton run={() => api.admin.saveSettings('automation', policy)} />
+        <SaveButton value={policy} saved={data.automation} run={() => api.admin.saveSettings('automation', policy).then(() => keep('automation', policy))} />
       </div>
       )}
 
@@ -700,12 +708,17 @@ export function AgentSettings({ page }: { page: string }) {
         </table>
         <p className="muted small">過去の推計は変わりません</p>
         <SaveButton
-          run={() => api.admin.saveSettings('effect', {
+          value={minutes} saved={minutesOf(data)}
+          run={async () => {
             // 公式の既定値と同じものは残さない（公式の既定値が変わったら、その値に付いていけるように）
-            minutesPerRun: Object.fromEntries(Object.entries(minutes)
-              .filter(([k, v]) => v !== '' && Number(v) !== data.catalog.find((a) => a.id === k)?.defaultMinutes)
-              .map(([k, v]) => [k, Number(v)])),
-          })} />
+            const effect = {
+              minutesPerRun: Object.fromEntries(Object.entries(minutes)
+                .filter(([k, v]) => v !== '' && Number(v) !== data.catalog.find((a) => a.id === k)?.defaultMinutes)
+                .map(([k, v]) => [k, Number(v)])),
+            };
+            await api.admin.saveSettings('effect', effect);
+            keep('effect', effect);
+          }} />
       </div>
       )}
     </>
@@ -902,6 +915,9 @@ function KnowledgeItems({ page }: { page: string }) {
   const [consolidated, setConsolidated] = useState<ConsolidationView | null>(null);
   const empty = { id: 'new', title: '', body: '', source: '', compartment: null as string | null, effectiveFrom: jstToday() };
   const [draft, setDraft] = useState(empty);
+  // 書き始めたときの中身（新しく書くなら空、直すなら登録されている中身）。直したところがあるかを比べる
+  const [origin, setOrigin] = useState(empty);
+  const begin = (d: typeof empty) => { setDraft(d); setOrigin(d); };
   // 開いている知識と、その節か版（第11.7.2節・第11.11.2節）
   const [open, setOpen] = useState<{ id: string; sections?: KnowledgeSectionView[]; versions?: KnowledgeVersionView[] } | null>(null);
   const [body, setBody] = useState<{ key: string; text: string } | null>(null);
@@ -909,7 +925,7 @@ function KnowledgeItems({ page }: { page: string }) {
   const [semantic, setSemantic] = useState<{ ready: number; total: number } | null>(null);
   const load = () => api.admin.knowledge().then((r) => { setItems(r.items); setCompartments(r.compartments); setConsolidated(r.consolidated); setSemantic(r.semantic); });
   useEffect(() => { void load(); }, []);
-  useEffect(() => { setDraft(empty); setOpen(null); }, [category]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { begin(empty); setOpen(null); }, [category]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const mine = items.filter((k) => (k.category ?? 'rule') === category);
   const active = mine.filter((k) => (k.status ?? 'active') === 'active');
@@ -969,12 +985,13 @@ function KnowledgeItems({ page }: { page: string }) {
           </div>
           <div className="row">
             <SaveButton
+              value={draft} saved={origin} disabled={!draft.title.trim() || !draft.body.trim()}
               run={async () => {
                 const saved = await api.admin.saveKnowledge(draft.id, {
                   title: draft.title, body: draft.body, source: draft.source, compartment: draft.compartment,
                   ...(isRule ? { effectiveFrom: draft.effectiveFrom } : {}),
                 });
-                setDraft(empty);
+                begin(empty);
                 await load();
                 setOpen({ id: saved.id, sections: saved.sections });
                 return saved;
@@ -983,7 +1000,7 @@ function KnowledgeItems({ page }: { page: string }) {
                 ? `第 ${r.version} 版を保存しました。施行日から切り替わります`
                 : `${r.version ? `第 ${r.version} 版を保存しました。` : '保存しました。'}本文を ${r.sections.length} の節に分けました`)}
             />
-            {draft.id !== 'new' && <button className="btn ghost" onClick={() => setDraft(empty)}>キャンセル</button>}
+            {draft.id !== 'new' && <button className="btn ghost" onClick={() => begin(empty)}>キャンセル</button>}
           </div>
         </div>
       )}
@@ -1021,7 +1038,7 @@ function KnowledgeItems({ page }: { page: string }) {
                   </td>
                 )}
                 <td className="num nowrap">
-                  <button className="btn ghost small" onClick={() => setDraft({ id: k.id, title: k.title, body: k.body, source: k.source, compartment: k.compartment, effectiveFrom: jstToday() })}>
+                  <button className="btn ghost small" onClick={() => begin({ id: k.id, title: k.title, body: k.body, source: k.source, compartment: k.compartment, effectiveFrom: jstToday() })}>
                     {isRule ? '改定' : '修正'}
                   </button>{' '}
                   {isRule && <><button className="btn ghost small" onClick={() => toggleVersions(k.id)}>版</button>{' '}</>}

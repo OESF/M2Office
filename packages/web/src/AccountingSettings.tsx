@@ -10,6 +10,7 @@ import { api, describeError, type AccountingOverview } from './api.js';
 import { Accounts } from './AccountingAccounts.js';
 import { monthText } from './AccountingEntry.js';
 import { ExpenseNoteText, today, yen, type ExpenseNote } from './ExpenseForm.js';
+import { SaveButton } from './save.js';
 
 /** 設定の画面。 */
 export function AccountingSettingsForm({ o, onSaved }: { o: AccountingOverview; onSaved: () => void }) {
@@ -31,16 +32,13 @@ export function AccountingSettingsForm({ o, onSaved }: { o: AccountingOverview; 
 function Basics({ o, onSaved }: { o: AccountingOverview; onSaved: () => void }) {
   const s = o.settings;
   const [v, setV] = useState({ startMonth: s.startMonth ?? '', taxpayer: s.taxpayer ?? '', taxRule: bkTaxRuleAt(s, today().slice(0, 7)) ?? '', taxMethod: s.taxMethod ?? '' });
-  const [note, setNote] = useState<ExpenseNote>(null);
   const save = async () => {
-    try {
-      await api.accounting.saveSettings({ ...(v.startMonth ? { startMonth: v.startMonth } : {}), taxpayer: v.taxpayer || null, taxRule: v.taxRule || null, taxMethod: v.taxMethod || null });
-      setNote({ kind: 'ok', text: '保存しました。' }); onSaved();
-    } catch (e) { setNote({ kind: 'error', text: describeError(e, '保存できませんでした') }); }
+    await api.accounting.saveSettings({ ...(v.startMonth ? { startMonth: v.startMonth } : {}), taxpayer: v.taxpayer || null, taxRule: v.taxRule || null, taxMethod: v.taxMethod || null });
+    onSaved();
   };
   const set = (k: keyof typeof v) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setV({ ...v, [k]: e.target.value });
   return (
-    <form className="card exp-form" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+    <form className="card exp-form" onSubmit={(e) => e.preventDefault()}>
       <h3>始め方</h3>
       {!o.ready && <p className="small">中小の法人のための会計です。外貨・工事の原価・部門ごとの計算には、まだ対応していません。はじめの 3 か月は、いまの会計と並べて付けて、数字が合うことを確かめてください。</p>}
       <div className="exp-grid">
@@ -49,8 +47,7 @@ function Basics({ o, onSaved }: { o: AccountingOverview; onSaved: () => void }) 
         {v.taxpayer !== 'exempt' && <label>計算のしかた<select value={v.taxRule} onChange={set('taxRule')}><option value="">分からない</option><option value="general">原則</option><option value="simple">簡易課税か、2 割などの特例</option></select>{s.taxRuleChanges.filter((x) => x.from > today().slice(0, 7)).map((x) => <span key={x.from} className="muted small">{monthText(x.from)}から{x.rule === 'simple' ? '簡易課税' : '原則'}（届け出たため）</span>)}</label>}
         {v.taxpayer !== 'exempt' && <label>帳簿の書き方<select value={v.taxMethod} onChange={set('taxMethod')}><option value="">分からない（税込で出します）</option><option value="included">税込</option><option value="excluded">税抜</option></select></label>}
       </div>
-      <ExpenseNoteText note={note} />
-      <div className="row"><button className="btn" disabled={!v.startMonth}>保存</button></div>
+      <div className="row"><SaveButton value={v} run={save} disabled={!v.startMonth} /></div>
     </form>
   );
 }

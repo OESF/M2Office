@@ -8,6 +8,7 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import type { EvidenceView, SystemLogDigestView, SystemLogLineView, SystemLogPage, SystemLogQuery } from './api.js';
 import { logSummary } from './log-summary.js';
+import { ResultNote } from './save.js';
 
 /** 読み書きの口。 */
 export interface LogSource {
@@ -251,7 +252,7 @@ function Evidence({ source }: { source: LogSource }) {
           </div>
         </div>
       )}
-      {note && <p className="ok-msg small">{note}</p>}
+      <ResultNote note={note} small />
       {error && <p className="error">{error}</p>}
       {items && items.length > 0 && (
         <div className="table-scroll"><table className="table">

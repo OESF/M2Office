@@ -11,6 +11,7 @@ import {
   type ExpenseCategory, type ExpenseFareResult, type ExpenseItem, type ExpensePass, type ExpensePerson, type ExpenseStatus,
 } from '@m2office/shared';
 import { shrinkPhoto } from './photo.js';
+import { SaveButton, useBriefNote } from './save.js';
 
 /** 経費の送り先（利用者の API か、スマホのページの API）。 */
 export interface ExpenseClient {
@@ -32,7 +33,8 @@ export type ExpenseCategoryView = Omit<ExpenseCategory, 'account'>;
 /** 画面の知らせ。 */
 export type ExpenseNote = { kind: 'ok' | 'error'; text: string } | null;
 /** 知らせの 1 行。 */
-export function ExpenseNoteText({ note }: { note: ExpenseNote }) {
+export function ExpenseNoteText({ note: given }: { note: ExpenseNote }) {
+  const note = useBriefNote(given);
   return note ? <p className={`exp-note is-${note.kind}`} role={note.kind === 'error' ? 'alert' : 'status'}>{note.text}</p> : null;
 }
 
@@ -230,19 +232,22 @@ function Passes({ client, initial }: { client: ExpenseClient; initial: ExpensePa
   const [busy, setBusy] = useState(false);
   // 区間を変えたら、前の区間の駅の並びは使わない
   const set = (n: number, p: Partial<PassDraft>) => setList((l) => l.map((x, k) => (k === n ? { ...x, ...('from' in p || 'to' in p || 'via' in p ? { stations: '' } : {}), ...p } : x)));
-  const save = async (next: PassDraft[]) => {
+  const send = async (next: PassDraft[]) => {
     setBusy(true);
     try {
       const r = await client.savePasses(next.map((p) => ({ from: p.from, to: p.to, via: p.via, until: p.until || null, stations: p.stations.split(/[、,\s]+/).filter(Boolean) })));
       setSaved(r.passes);
       setList(r.passes.map(draftOf));
-      setNote({ kind: 'ok', text: r.message || '保存しました。' });
-    } catch (e) { setNote({ kind: 'error', text: errorText(e, '保存できませんでした') }); } finally { setBusy(false); }
+      setNote(null);
+      return r.message;
+    } finally { setBusy(false); }
   };
+  const remove = (n: number) => send(list.filter((_, k) => k !== n).filter((x) => x.from.trim() && x.to.trim()))
+    .then((m) => setNote({ kind: 'ok', text: m || '削除しました' })).catch((e) => setNote({ kind: 'error', text: errorText(e, '削除できませんでした') }));
   return (
     <details className="exp-passes">
       <summary>定期の区間{saved.length > 0 && <span className="muted small"> {saved.map((p) => `${p.from}〜${p.to}`).join('・')}</span>}</summary>
-      <form onSubmit={(e) => { e.preventDefault(); void save(list); }}>
+      <form onSubmit={(e) => e.preventDefault()}>
         {list.map((p, n) => (
           <fieldset key={n} className="exp-grid" disabled={busy}>
             <label>起点<input value={p.from} maxLength={EXPENSE_LIMITS.placeChars} onChange={(e) => set(n, { from: e.target.value })} /></label>
@@ -250,13 +255,13 @@ function Passes({ client, initial }: { client: ExpenseClient; initial: ExpensePa
             <label>経由（あれば）<input value={p.via} maxLength={EXPENSE_LIMITS.placeChars} onChange={(e) => set(n, { via: e.target.value })} /></label>
             <label>期限（あれば）<input type="date" value={p.until} onChange={(e) => set(n, { until: e.target.value })} /></label>
             <label className="exp-wide">間の駅<input value={p.stations} placeholder="空なら AI が並べます" onChange={(e) => set(n, { stations: e.target.value })} /></label>
-            <div><button type="button" className="btn ghost small" onClick={() => void save(list.filter((_, k) => k !== n).filter((x) => x.from.trim() && x.to.trim()))}>削除</button></div>
+            <div><button type="button" className="btn ghost small" onClick={() => void remove(n)}>削除</button></div>
           </fieldset>
         ))}
         <ExpenseNoteText note={note} />
         <div className="row wrap exp-bar">
           {list.length < EXPENSE_LIMITS.passes && <button type="button" className="btn ghost small" disabled={busy} onClick={() => setList([...list, { from: '', to: '', via: '', until: '', stations: '' }])}>定期を足す</button>}
-          {list.length > 0 && <button className="btn small" disabled={busy}>{busy ? '保存しています…' : '保存'}</button>}
+          {list.length > 0 && <SaveButton className="btn small" value={list} saved={saved.map(draftOf)} disabled={busy} run={() => send(list)} done={(m) => m || '保存しました'} />}
         </div>
       </form>
     </details>

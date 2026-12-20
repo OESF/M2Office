@@ -11,6 +11,7 @@ import { SITE_EDIT_PAGE_RESULT_LABELS, SITE_EDIT_STATUS_LABELS, type SiteEditVie
 import { Busy } from './components.js';
 import { api, describeError } from './api.js';
 import { PAGE_SIZE, Pager } from './Pager.js';
+import { ResultNote } from './save.js';
 
 const timeLabel = (iso: string) => new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
 
@@ -196,7 +197,7 @@ export function SiteUpdates({ changeKey }: {
       {mcpSites.map((s) => <McpSiteCard key={s.id} site={s} />)}
       <div className="card">
         {!items && !error && <Busy>読み込んでいます…</Busy>}
-        {note && <p className="ok-msg small">{note}</p>}
+        <ResultNote note={note} small />
         {error && <p className="error small">{error}</p>}
         {items && items.length === 0 && <p className="muted">まだ直したページはありません</p>}
         {items && items.length > 0 && <Pager page={page} total={total} onPage={setPage} />}

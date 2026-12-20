@@ -20,6 +20,7 @@ import { api, describeError, type InquiryRecorded } from './api.js';
 import { PAGE_SIZE, Pager, usePaged } from './Pager.js';
 import { BackButton } from './back-button.js';
 import { ExportButton } from './ExportButton.js';
+import { SaveButton, useBriefNote } from './save.js';
 
 const when = (iso: string) => new Date(iso).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 const dayLabel = (d: string) => { const [, m, dd] = d.split('-'); return `${Number(m)}/${Number(dd)}`; };
@@ -32,7 +33,8 @@ const STATUS_BADGE: Record<InquiryStatus, string> = { open: 'badge warn', done: 
 
 /** 押したボタンの横に出す知らせ。`open` があれば、その問い合わせを開くリンクを添える。 */
 type Note = { kind: 'ok' | 'error'; text: string; open?: () => void } | null;
-function NoteText({ note }: { note: Note }) {
+function NoteText({ note: given }: { note: Note }) {
+  const note = useBriefNote(given);
   return note
     ? <span className={`inquiries-note is-${note.kind}`} role={note.kind === 'error' ? 'alert' : 'status'}>
       {note.text}{note.open && <> <button className="link small" onClick={note.open}>開く</button></>}
@@ -465,7 +467,8 @@ function Replies({ inquiryId, replies, onChanged }: { inquiryId: string; replies
           {draft.channel === 'mail' && <label>件名<input value={edit.subject} maxLength={200} onChange={(e) => setEdit({ ...edit, subject: e.target.value })} /></label>}
           <label>本文<textarea rows={10} value={edit.body} onChange={(e) => setEdit({ ...edit, body: e.target.value })} /></label>
           <div className="row">
-            <button className="btn ghost small" disabled={busy || !dirty} onClick={() => void run(() => api.inquiries.updateReply(draft.id, edit), '保存しました', '保存できませんでした')}>保存</button>
+            <SaveButton className="btn ghost small" value={edit} saved={{ to: draft.to, subject: draft.subject, body: draft.body }} disabled={busy}
+              run={() => api.inquiries.updateReply(draft.id, edit).then(() => { setNote(null); onChanged(); })} />
             <button className="btn small" disabled={busy}
               onClick={() => void run(async () => { if (dirty) await api.inquiries.updateReply(draft.id, edit); await api.inquiries.submitReply(draft.id); }, '承認へ進めました。承認されると送ります', '承認へ進められませんでした')}>承認へ進む</button>
             <button className="btn ghost small danger" disabled={busy} onClick={() => void run(() => api.inquiries.deleteReply(draft.id), '下書きを削除しました', '削除できませんでした')}>削除</button>

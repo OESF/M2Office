@@ -19,6 +19,7 @@ import { LaborTab } from './LaborInsurance.js';
 import { ShiftTab } from './ShiftPlan.js';
 import { BackButton } from './back-button.js';
 import { PAGE_SIZE, Pager } from './Pager.js';
+import { ResultNote, SaveButton } from './save.js';
 
 const label = <T extends string>(list: { id: T; label: string }[], id: T) => list.find((x) => x.id === id)?.label ?? id;
 /** 日本時間の今日（YYYY-MM-DD）。 */
@@ -245,7 +246,7 @@ function PayrollTab({ onOpen }: { onOpen: (id: string) => void }) {
       </div>
       {error && <p className="error">{error}</p>}
       {problems.length > 0 && <ul className="error small">{problems.map((p) => <li key={p}>{p}</li>)}</ul>}
-      {note && <p className="ok-msg small">{note}</p>}
+      <ResultNote note={note} small />
       {mode === 'bonus' && !confirmed && <BonusPlanEditor month={month} busy={busy} act={act} onCalculated={load} />}
       {main && <RunPanel data={main} {...panel} onChanged={load} />}
       {!main && info && mode === 'monthly' && <p className="muted small">まだ計算していません</p>}
@@ -475,7 +476,7 @@ function PayrollProfile({ employeeId }: { employeeId: string }) {
   }, [employeeId]);
   useEffect(load, [load]);
   if (!d || !p) return <p className="muted small">{error ?? '読み込んでいます…'}</p>;
-  const act = (fn: () => Promise<unknown>, fail: string, ok?: string) => void fn().then(() => { setError(null); setNote(ok ?? null); load(); }).catch((e) => setError(describeError(e, fail)));
+  const act = (fn: () => Promise<unknown>, fail: string, ok?: string) => { setNote(null); void fn().then(() => { setError(null); setNote(ok ?? null); load(); }).catch((e) => setError(describeError(e, fail))); };
   const rt = p.residentTax[0] ?? { fiscalYear: new Date().getFullYear(), municipality: '', june: 0, monthly: 0 };
   const setRt = (patch: Partial<typeof rt>) => setP({ ...p, residentTax: [{ ...rt, ...patch }, ...p.residentTax.slice(1)] });
   const num = (v: string) => (v === '' ? 0 : Number(v));
@@ -518,10 +519,10 @@ function PayrollProfile({ employeeId }: { employeeId: string }) {
         <label className="check small"><input type="checkbox" checked={!!p.insurance?.student} onChange={(e) => setP({ ...p, insurance: { ...p.insurance, student: e.target.checked } })} /> 学生</label>
       </div>
       <div className="row">
-        <button className="btn small" onClick={() => act(() => api.hr.payroll.saveProfile(employeeId, {
+        <SaveButton className="btn small" value={p} saved={d.profile} run={() => api.hr.payroll.saveProfile(employeeId, {
           taxColumn: p.taxColumn, dependents: p.dependents, residentTax: rt.municipality || rt.june || rt.monthly ? [rt, ...p.residentTax.slice(1)] : p.residentTax.slice(1), commute: p.commute, bank: p.bank,
           insurance: p.insurance ?? {},
-        }), '保存できませんでした', '保存しました')}>保存</button>
+        }).then(() => { setError(null); setNote(null); load(); })} />
         {note && <span className="small muted">{note}</span>}
       </div>
       {error && <p className="error small">{error}</p>}
@@ -753,7 +754,7 @@ function EmployeeList({ onOpen }: { onOpen: (id: string) => void }) {
         }}>{exporting ? 'まとめています…' : '帳簿をまとめてダウンロード'}</button>
       </div>
       {error && <p className="error">{error}</p>}
-      {booksNote && <p className="ok-msg small">{booksNote}</p>}
+      <ResultNote note={booksNote} small />
       {imported && (
         <div className="card hr-panel">
           <p>{imported.created} 人を足し、{imported.updated} 人を直しました{imported.skipped.length ? `。${imported.skipped.length} 行は取り込めませんでした` : ''}。</p>
@@ -856,7 +857,7 @@ function BadgeBox({ employeeId, active, onError }: { employeeId: string; active:
   }, [employeeId]);
   useEffect(load, [load]);
   if (!v || (!active && !v.issuedAt)) return null;
-  const run = (fn: () => Promise<unknown>, fail: string, done?: string) => void fn().then(() => { onError(null); setNote(done ?? null); load(); }).catch((e) => onError(describeError(e, fail)));
+  const run = (fn: () => Promise<unknown>, fail: string, done?: string) => { setNote(null); void fn().then(() => { onError(null); setNote(done ?? null); load(); }).catch((e) => onError(describeError(e, fail))); };
   return (
     <div className="card hr-panel row wrap hr-badge">
       <strong>社員証</strong>
@@ -875,7 +876,7 @@ function BadgeBox({ employeeId, active, onError }: { employeeId: string; active:
           <button className="btn ghost small" disabled={pin.length !== 4} onClick={() => run(() => api.hr.setEmployeePin(employeeId, pin).then(() => setPin('')), '番号を決められませんでした', '番号を決めました')}>番号を決める</button>
         </span>
       )}
-      {note && <span className="ok-msg small">{note}</span>}
+      <ResultNote note={note} small inline />
     </div>
   );
 }
@@ -975,7 +976,6 @@ function EmployeeDetail({ id, onBack }: { id: string; onBack: () => void }) {
   const [newTerms, setNewTerms] = useState<Partial<HrTerms> | null>(null);
   const [leave, setLeave] = useState<{ leftOn: string; reason: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
   const [users, setUsers] = useState<{ id: string; name: string; email: string }[]>([]);
   useEffect(() => { api.hr.users().then((r) => setUsers(r.users)).catch(() => setUsers([])); }, []);
   const load = useCallback(() => {
@@ -983,7 +983,7 @@ function EmployeeDetail({ id, onBack }: { id: string; onBack: () => void }) {
   }, [id]);
   useEffect(load, [load]);
   if (!d) return <p className="muted">{error ?? '読み込んでいます…'}</p>;
-  const set = (p: Partial<HrEmployee>) => { setDraft({ ...draft, ...p }); setSaved(false); };
+  const set = (p: Partial<HrEmployee>) => { setDraft({ ...draft, ...p }); };
   const act = (fn: () => Promise<unknown>, fail: string, after?: () => void) => void fn().then(() => { setError(null); after?.(); load(); }).catch((e) => setError(describeError(e, fail)));
   const text = (k: keyof HrEmployee, ph: string, cls = 'short') => (
     <input className={cls} placeholder={ph} aria-label={ph} value={String(draft[k] ?? '')} onChange={(e) => set({ [k]: e.target.value } as Partial<HrEmployee>)} />
@@ -1025,12 +1025,11 @@ function EmployeeDetail({ id, onBack }: { id: string; onBack: () => void }) {
           </select>
         </div>
         <div className="row">
-          <button className="btn small" onClick={() => act(() => api.hr.update(id, {
+          <SaveButton className="btn small" value={draft} saved={d.employee} run={() => api.hr.update(id, {
             name: draft.name, kana: draft.kana, code: draft.code, birthDate: draft.birthDate, gender: draft.gender, hiredOn: draft.hiredOn,
             employment: draft.employment, category: draft.category, department: draft.department, title: draft.title,
             address: draft.address, phone: draft.phone, email: draft.email, note: draft.note, userId: draft.userId ?? null, callName: draft.callName ?? '',
-          }), '保存できませんでした', () => setSaved(true))}>保存</button>
-          {saved && <span className="small muted">保存しました</span>}
+          }).then(() => { setError(null); load(); })} />
         </div>
       </div>
 
@@ -1178,7 +1177,7 @@ function RunPanelFor({ runId, onChanged }: { runId: string; onChanged: () => voi
   return (
     <>
       {error && <p className="error">{error}</p>}
-      {note && <p className="ok-msg small">{note}</p>}
+      <ResultNote note={note} small />
       <RunPanel data={data} busy={busy} act={act} setNote={setNote} onOpen={() => undefined} month={data.run.payMonth} recalc={async () => undefined} at={at} onChanged={() => { load(); onChanged(); }} />
     </>
   );

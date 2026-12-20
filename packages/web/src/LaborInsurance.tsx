@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { LaborInsuranceView, LaborLine, LaborSupplement } from '@m2office/shared';
 import { api, describeError } from './api.js';
+import { ResultNote, SaveButton } from './save.js';
 
 const yen = (n: number | null | undefined) => (n === null || n === undefined ? '' : n.toLocaleString('ja-JP'));
 const monthName = (key: string) => (key.length === 7 ? `${Number(key.slice(0, 4))}/${Number(key.slice(5, 7))}` : `賞与 ${Number(key.slice(5, 7))}/${Number(key.slice(8, 10))}`);
@@ -37,9 +38,8 @@ export function LaborTab() {
     setBusy(true); setError(null); setNote(null);
     void f().then(() => ok && setNote(ok)).catch((e) => setError(describeError(e, fail))).finally(() => setBusy(false));
   };
-  const save = () => act(async () => apply(await api.hr.payroll.laborSave(year, { supplements: edit, declaredEstimate: declared === '' ? null : num(declared) })), '保存できませんでした', '保存しました');
+  const save = async () => { setError(null); setNote(null); apply(await api.hr.payroll.laborSave(year, { supplements: edit, declaredEstimate: declared === '' ? null : num(declared) })); };
   const r = data.result;
-  const manualKeys = data.months.filter((m) => m.source !== 'm2office').map((m) => m.key);
   const cell = (key: string, k: keyof LaborSupplement) => (
     <input className="num-input" type="number" min={0} value={edit[key]?.[k] ?? ''} aria-label={`${monthName(key)} ${LABEL[k]}`}
       onChange={(e) => setEdit({ ...edit, [key]: { ...(edit[key] ?? EMPTY), [k]: num(e.target.value) } })} />
@@ -56,7 +56,7 @@ export function LaborTab() {
         {data.filedAt && <span className="small muted">下書き済み {data.filedAt.slice(5, 10).replace('-', '/')}</span>}
       </div>
       {error && <p className="error">{error}</p>}
-      {note && <p className="ok-msg small">{note}</p>}
+      <ResultNote note={note} small />
       {data.error && <p className="small"><span className="badge warn">まだ</span> {data.error}</p>}
       {data.tables.some((t) => !t.reviewed) && <p className="small muted">{data.tables.map((t) => t.version).join('・')}（照らし合わせ前）</p>}
 
@@ -85,7 +85,7 @@ export function LaborTab() {
       </div>
       <div className="row wrap hr-toolbar">
         <label className="small">前の年に申告した概算保険料 <input className="num-input" type="number" min={0} value={declared} onChange={(e) => setDeclared(e.target.value)} /> 円</label>
-        {(manualKeys.length > 0 || String(data.data.declaredEstimate ?? '') !== declared) && <button className="btn small" disabled={busy} onClick={save}>保存</button>}
+        <SaveButton className="btn small" value={{ edit, declared }} saved={{ edit: data.data.supplements, declared: String(data.data.declaredEstimate ?? '') }} disabled={busy} run={save} />
       </div>
 
       {r && (

@@ -17,6 +17,7 @@ import { api, describeError, type SalesDocDetail } from './api.js';
 import { BackButton } from './back-button.js';
 import { PAGE_SIZE, Pager } from './Pager.js';
 import { QuoteState, QuoteView } from './quotes.js';
+import { useBriefNote } from './save.js';
 
 /** 書類の種類ごとの業務（送る・直すを頼む先。見積書は見積書の部品が頼む）。 */
 const AGENT_OF: Record<Exclude<SalesDocKind, 'quote'>, string> = {
@@ -33,7 +34,8 @@ const DOC_BADGE: Record<SalesDocStatus, string> = { draft: 'badge warn', issued:
 const docNumber = (d: SalesDocument) => (d.kind === 'quote' ? salesQuoteLabel(d) : d.number ? `${d.number}${d.version > 1 ? `（訂正版 ${d.version}）` : ''}` : '下書き');
 
 type Note = { kind: 'ok' | 'error'; text: string } | null;
-function NoteText({ note }: { note: Note }) {
+function NoteText({ note: given }: { note: Note }) {
+  const note = useBriefNote(given);
   return note ? <span className={`contracts-note is-${note.kind}`} role={note.kind === 'error' ? 'alert' : 'status'}>{note.text}</span> : null;
 }
 

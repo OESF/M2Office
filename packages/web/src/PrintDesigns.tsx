@@ -16,6 +16,7 @@ import { api, describeError } from './api.js';
 import { pickDriveImage } from './google-picker.js';
 import { BackButton } from './back-button.js';
 import { PAGE_SIZE, Pager } from './Pager.js';
+import { useBriefNote } from './save.js';
 
 type Item = PrintDesign & { state: PrintState };
 type Filter = 'all' | PrintState;
@@ -26,7 +27,8 @@ const periodLabel = (d: Pick<PrintDesign, 'postFrom' | 'postTo'>) => (d.postFrom
 const timeLabel = (iso: string) => new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
 
 type Note = { kind: 'ok' | 'error'; text: string } | null;
-function NoteText({ note }: { note: Note }) {
+function NoteText({ note: given }: { note: Note }) {
+  const note = useBriefNote(given);
   return note ? <span className={`prd-note is-${note.kind}`} role={note.kind === 'error' ? 'alert' : 'status'}>{note.text}</span> : null;
 }
 

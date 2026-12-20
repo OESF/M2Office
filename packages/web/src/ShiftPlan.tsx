@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { HrShiftPattern, HrShiftSettings, ShiftBoard, ShiftView } from '@m2office/shared';
 import { api, describeError, type WorkSystemsView } from './api.js';
+import { ResultNote, SaveButton } from './save.js';
 
 const WEEK = ['日', '月', '火', '水', '木', '金', '土', '祝'];
 const wd = (d: string) => new Date(`${d}T00:00:00Z`).getUTCDay();
@@ -25,7 +26,6 @@ const shiftMonth = (ym: string, n: number) => {
 /** 勤務の型と要る人数と変形労働時間制の設定。 */
 function ShiftSettingsForm({ settings, onSaved }: { settings: HrShiftSettings; onSaved: () => void }) {
   const [s, setS] = useState(settings);
-  const [error, setError] = useState<string | null>(null);
   useEffect(() => setS(settings), [settings]);
   const setP = (i: number, patch: Partial<HrShiftPattern>) => setS({ ...s, patterns: s.patterns.map((p, k) => (k === i ? { ...p, ...patch } : p)) });
   const count = (day: number, patternId: string) => s.needs.find((n) => n.day === day && n.patternId === patternId)?.count ?? 0;
@@ -61,9 +61,8 @@ function ShiftSettingsForm({ settings, onSaved }: { settings: HrShiftSettings; o
       <div className="row wrap small">
         <label className="check"><input type="checkbox" checked={s.variable} onChange={(e) => setS({ ...s, variable: e.target.checked })} /> 1 か月単位の変形労働時間制</label>
         {s.variable && <label className="check"><input type="checkbox" checked={s.special44} onChange={(e) => setS({ ...s, special44: e.target.checked })} /> 週 44 時間の特例</label>}
-        <button className="btn small" onClick={() => void api.hr.payroll.shiftSettings(s).then(() => { setError(null); onSaved(); }).catch((e) => setError(describeError(e, '保存できませんでした')))}>保存</button>
+        <SaveButton className="btn small" value={s} saved={settings} run={() => api.hr.payroll.shiftSettings(s).then(onSaved)} />
       </div>
-      {error && <p className="error small">{error}</p>}
     </details>
   );
 }
@@ -73,14 +72,15 @@ function ShiftSettingsForm({ settings, onSaved }: { settings: HrShiftSettings; o
  */
 function WorkSystemsForm() {
   const [v, setV] = useState<WorkSystemsView | null>(null);
+  const [kept, setKept] = useState<WorkSystemsView | null>(null);
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const load = useCallback(() => { api.hr.payroll.workSystems().then(setV).catch((e) => setMsg({ ok: false, text: describeError(e, '読み込めませんでした') })); }, []);
+  const load = useCallback(() => { api.hr.payroll.workSystems().then((r) => { setV(r); setKept(r); }).catch((e) => setMsg({ ok: false, text: describeError(e, '読み込めませんでした') })); }, []);
   useEffect(load, [load]);
-  if (!v) return null;
-  const save = () => void api.hr.payroll.saveWorkSystems({ annual: v.annual, flex: v.flex, terminal: v.terminal })
-    .then(() => { setMsg({ ok: true, text: '保存しました' }); load(); }).catch((e) => setMsg({ ok: false, text: describeError(e, '保存できませんでした') }));
+  if (!v || !kept) return null;
+  // 端末の一覧は、登録と取り外しがその場で保存されるので含めない
+  const draft = ({ annual, flex, terminal }: WorkSystemsView) => ({ annual, flex, terminal });
   const a = v.annual;
   const f = v.flex;
   return (
@@ -120,7 +120,7 @@ function WorkSystemsForm() {
         <label className="check"><input type="checkbox" checked={v.terminal.pinAllowed} onChange={(e) => setV({ ...v, terminal: { ...v.terminal, pinAllowed: e.target.checked } })} /> 打刻の端末で、名前と番号でも打てる</label>
         <label className="check"><input type="checkbox" checked={v.terminal.badgeAllowed} onChange={(e) => setV({ ...v, terminal: { ...v.terminal, badgeAllowed: e.target.checked } })} /> 受付の端末で、社員証の QR で打てる</label>
         {v.terminal.badgeAllowed && <label className="check"><input type="checkbox" checked={v.terminal.badgePin} onChange={(e) => setV({ ...v, terminal: { ...v.terminal, badgePin: e.target.checked } })} /> 社員証の後に番号も入れる</label>}
-        <button className="btn small" onClick={save}>保存</button>
+        <SaveButton className="btn small" value={draft(v)} saved={draft(kept)} run={() => api.hr.payroll.saveWorkSystems(draft(v)).then(load)} />
       </div>
       <ul className="small">
         {v.terminals.map((t) => (
@@ -134,7 +134,7 @@ function WorkSystemsForm() {
         <button className="btn ghost small" disabled={!code.trim()} onClick={() => void api.hr.payroll.claimTerminal(code, name)
           .then(() => { setCode(''); setName(''); setMsg({ ok: true, text: '端末を登録しました' }); load(); }).catch((e) => setMsg({ ok: false, text: describeError(e, '登録できませんでした') }))}>端末を登録</button>
       </div>
-      {msg && <p className={msg.ok ? 'ok-msg small' : 'error small'}>{msg.text}</p>}
+      <ResultNote note={msg} small />
     </details>
   );
 }

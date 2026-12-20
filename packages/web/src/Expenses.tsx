@@ -13,6 +13,7 @@ import {
 import { api, describeError } from './api.js';
 import { ExpenseBoard, ExpenseFacts, ExpenseNoteText, shortDay, today, whatOf, yen, type ExpenseClient, type ExpenseNote } from './ExpenseForm.js';
 import { HelpTip } from './help.js';
+import { SaveButton } from './save.js';
 
 /** 経費の画面のタブ。 */
 export type ExpenseTab = 'review' | 'people' | 'export' | 'settings';
@@ -246,17 +247,16 @@ function Settings({ o, settings, onSaved }: { o: Overview; settings: ExpensesSet
   const [rules, setRules] = useState(o.rules ?? null);
   const [reading, setReading] = useState(false);
   const [note, setNote] = useState<ExpenseNote>(null);
+  // この欄の「保存」で送る中身（スキャナ保存の設定は、下の別の操作で保存する）
+  const draft = ({ scan: _scan, ...rest }: typeof v) => rest;
   const setCategory = (n: number, p: Partial<ExpenseCategory>) => setV({ ...v, categories: v.categories.map((c, k) => (k === n ? { ...c, ...p } : c)) });
   const save = async () => {
-    try {
-      await api.expenses.saveSettings({ categories: v.categories, creditAccount: v.creditAccount, smallAmountRule: v.smallAmountRule, carRate: Number(v.carRate) || 0, payout: v.payout, closingDay: v.closingDay, ...(o.admin ? { officerUserIds: v.officerUserIds } : {}) });
-      setNote({ kind: 'ok', text: '保存しました。' });
-      onSaved();
-    } catch (e) { setNote({ kind: 'error', text: describeError(e, '保存できませんでした') }); }
+    await api.expenses.saveSettings({ categories: v.categories, creditAccount: v.creditAccount, smallAmountRule: v.smallAmountRule, carRate: Number(v.carRate) || 0, payout: v.payout, closingDay: v.closingDay, ...(o.admin ? { officerUserIds: v.officerUserIds } : {}) });
+    onSaved();
   };
   const users = o.users ?? [];
   return (
-    <form className="card exp-form" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+    <form className="card exp-form" onSubmit={(e) => e.preventDefault()}>
       <div className="rcp-field"><span>経費の担当（確かめて確定する人）</span>
         <div className="rcp-hosts row wrap">
           {v.officerUserIds.map((id) => <span key={id} className="chip">{users.find((u) => u.id === id)?.name ?? id}{o.admin && <button type="button" className="link" aria-label="外す" onClick={() => setV({ ...v, officerUserIds: v.officerUserIds.filter((x) => x !== id) })}>×</button>}</span>)}
@@ -297,7 +297,7 @@ function Settings({ o, settings, onSaved }: { o: Overview; settings: ExpensesSet
         </details>
       )}
       <ExpenseNoteText note={note} />
-      <div className="row"><button className="btn">保存</button></div>
+      <div className="row"><SaveButton value={draft(v)} saved={draft({ ...settings, carRate: String(settings.carRate) })} run={save} /></div>
       {o.scanAvailable && <Scan scan={settings.scan} admin={o.admin} onSaved={onSaved} />}
     </form>
   );

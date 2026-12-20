@@ -17,6 +17,7 @@ import { PAGE_SIZE, Pager } from './Pager.js';
 import { copyText } from './clipboard.js';
 import { Markdown } from './help.js';
 import { BackButton } from './back-button.js';
+import { SaveButton, useBriefNote } from './save.js';
 
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
 const md = (d: string | null) => (d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}` : '');
@@ -26,7 +27,8 @@ const toLocal = (iso: string | null) => (iso ? new Date(new Date(iso).getTime() 
 const fromLocal = (v: string) => (v ? new Date(`${v}:00+09:00`).toISOString() : null);
 
 type Note = { kind: 'ok' | 'error'; text: string } | null;
-function NoteText({ note }: { note: Note }) {
+function NoteText({ note: given }: { note: Note }) {
+  const note = useBriefNote(given);
   return note ? <span className={`inquiries-note is-${note.kind}`} role={note.kind === 'error' ? 'alert' : 'status'}>{note.text}</span> : null;
 }
 
@@ -91,11 +93,16 @@ function List({ onOpen, changeKey }: { onOpen: (id: string) => void; changeKey: 
   );
 }
 
+/** 登録されているお知らせを、欄に入れる形にする。 */
+const editOf = (a: AnnouncementDetail['announcement']) => ({
+  title: a.title, startDate: a.startDate ?? '', endDate: a.endDate ?? '', publishAt: toLocal(a.publishAt), channels: a.channels, texts: a.texts, mailContactIds: a.mailContactIds,
+});
+
 /** 1 件。 */
 function Detail({ id, onBack, onApprovals, changeKey }: { id: string; onBack: () => void; onApprovals: () => void; changeKey: string }) {
   const [d, setD] = useState<AnnouncementDetail | null>(null);
   const [p, setP] = useState<AnnouncementPreview | null>(null);
-  const [edit, setEdit] = useState<{ title: string; startDate: string; endDate: string; publishAt: string; channels: AnnouncementChannel[]; texts: AnnouncementTexts; mailContactIds: string[] } | null>(null);
+  const [edit, setEdit] = useState<ReturnType<typeof editOf> | null>(null);
   const [recipients, setRecipients] = useState<AnnouncementRecipient[]>([]);
   const [tab, setTab] = useState<AnnouncementChannel>('web');
   const [busy, setBusy] = useState(false);
@@ -105,7 +112,7 @@ function Detail({ id, onBack, onApprovals, changeKey }: { id: string; onBack: ()
     api.announcements.get(id).then((r) => {
       setD(r);
       const a = r.announcement;
-      setEdit({ title: a.title, startDate: a.startDate ?? '', endDate: a.endDate ?? '', publishAt: toLocal(a.publishAt), channels: a.channels, texts: a.texts, mailContactIds: a.mailContactIds });
+      setEdit(editOf(a));
       if (a.mailContactIds.length) api.announcements.recipients(id).then((x) => setRecipients(x.recipients)).catch(() => setRecipients([]));
       if (a.channels.length && !a.channels.includes(tab)) setTab(a.channels[0]!);
       if (a.status === 'draft') api.announcements.preview(id).then(setP).catch(() => setP(null));
@@ -254,7 +261,7 @@ function Detail({ id, onBack, onApprovals, changeKey }: { id: string; onBack: ()
 
       {p && p.problems.length > 0 && <ul className="error small">{p.problems.map((x) => <li key={x}>{x}</li>)}</ul>}
       <div className="row wrap">
-        {editable && <button className="btn ghost" disabled={busy} onClick={() => run(save, '保存しました')}>保存</button>}
+        {editable && <SaveButton className="btn ghost" value={edit} saved={editOf(a)} disabled={busy} run={() => save().then(() => { setNote(null); load(); })} />}
         {editable && <button className="btn" disabled={busy || edit.channels.length === 0} onClick={() => run(async () => { await save(); await api.announcements.submit(id); onApprovals(); }, '承認へ進めました')}>承認へ進む</button>}
         {a.status === 'scheduled' && <button className="btn ghost" disabled={busy} onClick={() => { if (window.confirm('予約を取り消しますか。Web の予約公開の記事は、WordPress の側で消してください')) run(() => api.announcements.cancel(id), '取り消しました'); }}>予約を取り消す</button>}
         {(a.status === 'draft' || a.status === 'cancelled' || a.status === 'ended') && (

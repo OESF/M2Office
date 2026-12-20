@@ -17,7 +17,7 @@ import { statusLabel } from './components.js';
 import { Icon, SecretaryAvatar } from './nav.js';
 import { shrinkPhoto } from './photo.js';
 import { KEY_BINDINGS, isTouchOnly, keyLabel } from './keys.js';
-import { SaveButton } from './save.js';
+import { ResultNote, SaveButton } from './save.js';
 import { SortableList } from './Sortable.js';
 import { HelpTip, Markdown } from './help.js';
 import { profileSections } from './profile-sections.js';
@@ -80,6 +80,8 @@ export function Settings({ me, agents, onChanged, section, photo, onPhoto }: {
   onPhoto: (photo: { url: string | null; source: Me['photoSource'] }) => void;
 }) {
   const [s, setS] = useState<UserSettings | null>(null);
+  // 保存されている中身。区分を移っても下書き（s）は残るので、直したところがあるかはこれと比べる
+  const [kept, setKept] = useState<UserSettings | null>(null);
   const avatarInput = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(me.user.displayName);
   const [usage, setUsage] = useState<Awaited<ReturnType<typeof api.myUsage>> | null>(null);
@@ -88,12 +90,17 @@ export function Settings({ me, agents, onChanged, section, photo, onPhoto }: {
 
   const loadSessions = () => api.mySessions().then((r) => setSessions(r.items));
   useEffect(() => {
-    api.mySettings().then(setS).catch((e) => setMsg({ error: e.message }));
+    api.mySettings().then((r) => { setS(r); setKept(r); }).catch((e) => setMsg({ error: e.message }));
     api.myUsage().then(setUsage).catch(() => undefined);
     void loadSessions();
   }, []);
 
-  if (!s) return <p className="muted">読み込み中…</p>;
+  if (!s || !kept) return <p className="muted">読み込み中…</p>;
+  const save = async <K extends keyof UserSettings>(k: K, v: UserSettings[K]) => {
+    await api.saveMySettings(k, v);
+    setKept((cur) => cur && { ...cur, [k]: v });
+    onChanged();
+  };
   const set = <K extends keyof UserSettings>(k: K, v: Partial<UserSettings[K]>) =>
     setS({ ...s, [k]: { ...s[k], ...v } });
 
@@ -163,10 +170,9 @@ export function Settings({ me, agents, onChanged, section, photo, onPhoto }: {
         </div>
         <div className="field"><label>メールアドレス</label>
           <input value={me.user.email} disabled /><span className="muted small">Google 側で管理しているため変更できません</span></div>
-        <SaveButton run={async () => {
+        <SaveButton value={{ name, profile: s.profile }} saved={{ name: me.user.displayName, profile: kept.profile }} run={async () => {
           if (name !== me.user.displayName) await api.saveDisplayName(name);
-          await api.saveMySettings('profile', s.profile);
-          onChanged();
+          await save('profile', s.profile);
         }} />
       </div>
       </>}
@@ -260,7 +266,7 @@ export function Settings({ me, agents, onChanged, section, photo, onPhoto }: {
             画像を上げる（PNG か JPEG）
           </button>
         </div>
-        <SaveButton run={() => api.saveMySettings('secretary', s.secretary).then(onChanged)} />
+        <SaveButton value={s.secretary} saved={kept.secretary} run={() => save('secretary', s.secretary)} />
       </div>
       <BriefCard brief={s.brief} onSaved={(brief) => setS({ ...s, brief })} />
       </>
@@ -316,17 +322,17 @@ export function Settings({ me, agents, onChanged, section, photo, onPhoto }: {
         {s.notifications.channels.chat && <ChatKinds groups={notifyGroups} off={s.notifications.chatOff ?? []} received={s.notifications.kinds}
           onChange={(chatOff) => set('notifications', { chatOff })} />}
         <div style={{ marginTop: 'calc(12px * var(--space-scale))' }}>
-          <SaveButton run={() => api.saveMySettings('notifications', s.notifications).then(onChanged)} />
+          <SaveButton value={s.notifications} saved={kept.notifications} run={() => save('notifications', s.notifications)} />
         </div>
       </div>
       </>}
 
       {on('memory') && <>
-      <MemorySettings settings={s} onChange={(v) => set('memory', v)}
-        onSave={() => api.saveMySettings('memory', { ...s.memory }).then(onChanged)} />
+      <MemorySettings settings={s} saved={kept.memory} onChange={(v) => set('memory', v)}
+        onSave={() => save('memory', { ...s.memory })} />
 
-      <ConversationSettings settings={s} onChange={(v) => set('memory', v)}
-        onSave={() => api.saveMySettings('memory', { ...s.memory }).then(onChanged)} />
+      <ConversationSettings settings={s} saved={kept.memory} onChange={(v) => set('memory', v)}
+        onSave={() => save('memory', { ...s.memory })} />
       </>}
 
       {on('keys') && <KeyboardSettings />}
@@ -348,7 +354,8 @@ export function Settings({ me, agents, onChanged, section, photo, onPhoto }: {
             </label>
           )} />
         <div style={{ marginTop: 'calc(12px * var(--space-scale))' }}>
-          <SaveButton run={() => api.saveMySettings('menu', { ...s.menu, order: ordered.map((a) => a.id) }).then(onChanged)} />
+          <SaveButton value={{ ...s.menu, order: ordered.map((a) => a.id) }} saved={{ ...kept.menu, order: orderAgents(agents, kept.menu.order).map((a) => a.id) }}
+            run={() => save('menu', { ...s.menu, order: ordered.map((a) => a.id) })} />
         </div>
       </div>
       </>}
@@ -508,8 +515,10 @@ function KeyboardSettings() {
  *
  * @remarks 読めるのは本人だけである（不変則 I-10）。逐語は 4 週で消える。
  */
-function ConversationSettings({ settings, onChange, onSave }: {
+function ConversationSettings({ settings, saved, onChange, onSave }: {
   settings: UserSettings;
+  /** 保存されている中身。 */
+  saved: UserSettings['memory'];
   onChange: (v: UserSettings['memory']) => void;
   /** 保存の処理。終わるのを待って、結果をボタンの横に出す（第6.10.4.2節）。 */
   onSave: () => Promise<unknown>;
@@ -536,7 +545,7 @@ function ConversationSettings({ settings, onChange, onSave }: {
       {/* 切っているときだけ示す（仕様書 第10.7.4.1節、Q-366）。1 週間の記憶を作らない */}
       {!settings.memory.keepConversations && <p className="muted small">切っている間、秘書はその日のことしか覚えていられません</p>}
       <div className="row">
-        <SaveButton run={onSave} />
+        <SaveButton value={settings.memory} saved={saved} run={onSave} />
       </div>
 
       <div className="row">
@@ -627,8 +636,10 @@ const jstToday = () => new Date(Date.now() + 9 * 3_600_000).toISOString().slice(
  * 秘書は会話から自分で覚え、違っていれば本人が会話で指摘すると自分で直す（第11.5.2節・第11.5.3節、ADR-0028）。
  * ここで 1 件ずつ確かめる必要はない。確認を求める印は出さない。直す・消すは、画面でしたい人のために残す。
  */
-function MemorySettings({ settings, onChange, onSave }: {
+function MemorySettings({ settings, saved, onChange, onSave }: {
   settings: UserSettings;
+  /** 保存されている中身。 */
+  saved: UserSettings['memory'];
   onChange: (v: UserSettings['memory']) => void;
   /** 保存の処理。終わるのを待って、結果をボタンの横に出す（第6.10.4.2節）。 */
   onSave: () => Promise<unknown>;
@@ -688,7 +699,7 @@ function MemorySettings({ settings, onChange, onSave }: {
           onChange={(e) => onChange({ ...settings.memory, excludes: e.target.value.split('\n') })} />
       </div>
       <div className="row">
-        <SaveButton run={onSave} />
+        <SaveButton value={settings.memory} saved={saved} run={onSave} />
       </div>
 
       {cases.length > 0 && (
@@ -932,6 +943,7 @@ function AppLinkCards() {
   const load = () => api.myAppLinks().then((r) => setItems(r.items)).catch(() => setItems([]));
   useEffect(() => { void load(); }, []);
   const remove = async (b: AppBindingView) => {
+    setMsg(null);
     try {
       await api.deleteMyAppLink(b.id);
       setMsg(`${b.appName}との結び付きを削除しました`);
@@ -943,7 +955,7 @@ function AppLinkCards() {
   const at = (iso: string) => new Date(iso).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' });
   return (
     <>
-      {msg && <p className="ok-msg" role="status">{msg}</p>}
+      <ResultNote note={msg} />
       {items.map((b) => (
         <div key={b.id} className="card">
           <h3>{b.appName}</h3>
@@ -1000,7 +1012,7 @@ function ServicesSettings() {
   if (!items) return msg ? <p className={msg.ok ? 'ok-msg' : 'error'}>{msg.text}</p> : null;
   return (
     <>
-      {msg && <p className={msg.ok ? 'ok-msg' : 'error'}>{msg.text}</p>}
+      <ResultNote note={msg} />
       <CanvaCard onNone={() => setCanvaNone(true)} />
       <DefaultSiteCard />
       <WordPressUserCard onNone={() => setWordpressNone(true)} />
@@ -1113,7 +1125,7 @@ function WordPressUserCard({ onNone }: { onNone: () => void }) {
           <div className="row"><button className="btn" disabled={busy || !username.trim() || !password.trim()} onClick={() => void connect()}>{busy ? '確かめています…' : '接続'}</button></div>
         </div>
       )}
-      {msg && <p className={msg.ok ? 'ok-msg small' : 'error small'}>{msg.text}</p>}
+      <ResultNote note={msg} small />
     </div>
   );
 }
@@ -1159,7 +1171,7 @@ function CanvaCard({ onNone }: { onNone: () => void }) {
           ? <button className="btn danger" disabled={busy} onClick={() => void disconnect()}>切断</button>
           : <button className="btn" disabled={busy} onClick={() => void connect()}>接続する</button>}
       </div>
-      {msg && <p className={msg.ok ? 'ok-msg' : 'error'}>{msg.text}</p>}
+      <ResultNote note={msg} />
     </div>
   );
 }
@@ -1240,7 +1252,7 @@ function GoogleSettings() {
           </div>
         </>
       )}
-      {msg && <p className={msg.ok ? 'ok-msg' : 'error'}>{msg.text}</p>}
+      <ResultNote note={msg} />
     </div>
   );
 }

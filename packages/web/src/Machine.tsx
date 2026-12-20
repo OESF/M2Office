@@ -11,6 +11,7 @@ import { PageTitle, openHelp, type PageHelp } from './help.js';
 import { HealthNotes, HealthPanel, healthAnchor } from './health-panel.js';
 import { SystemLogs, type LogSource } from './SystemLogs.js';
 import { RuntimeCard } from './runtime-card.js';
+import { ResultNote } from './save.js';
 
 /** バイトを GB・MB で表す。 */
 const bytesText = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`);
@@ -86,7 +87,7 @@ export function MachinePanel({ fns, help }: { fns: MachineApi; help?: PageHelp }
                   {data.backup.offsite.configured && <><dt>別の置き場のバックアップの確認</dt><dd>{off?.check ? <>{state(off.check.ok, `${whenText(off.check.at)} 壊れていません`, `${whenText(off.check.at)} 確認に失敗`)} {off.check.error && <span className="small muted">{off.check.error}</span>}</> : <span className="muted">まだありません</span>}</dd></>}
                 </dl>
                 <button className="btn small" onClick={backup}>今すぐバックアップを取る</button>
-                {note && <p className="ok-msg small">{note}</p>}
+                <ResultNote note={note} small />
               </>
             )}
           </div>

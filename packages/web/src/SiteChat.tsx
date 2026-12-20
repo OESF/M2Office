@@ -5,10 +5,11 @@
  * 1 つの小分けに保存は 1 つだけ（第6.6.0節）。説明文は常に出さない（原則 u11）。AI が書いた文は、確かめるまで印を付けて出す（第51.3.4節）。
  */
 
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { SITE_CHAT_DAILY_MAX, SITE_CHAT_DEFAULT_TERMS, SITE_CHAT_DOMAINS_MAX, SITE_CHAT_LINKS_MAX, siteChatAnswerHasBlank, siteChatIcon, siteChatRates, type SiteChatAiField, type SiteChatConfig, type SiteChatLink, type SiteChatQa } from '@m2office/shared';
 import { api, describeError, type SiteChatAdminView, type SiteChatGuideDraftView, type SiteChatPeriodStats, type SiteChatSampleView, type SiteChatShownLinkView } from './api.js';
 import { HelpTip } from './help.js';
+import { ResultNote, SaveButton } from './save.js';
 
 type Part = 'status' | 'material' | 'links' | 'qa' | 'terms' | 'look' | 'place';
 
@@ -60,7 +61,14 @@ export function SiteChatSettings({ onBack }: { onBack: () => void }) {
 
   if (!view) return error ? <p className="error">{error}</p> : <p className="muted">読み込み中…</p>;
   const { state } = view;
-  const props = { view, busy, act };
+  /** 設定を保存して読み直す。結果は保存のボタンの横に出す（第6.10.4.2節）。 */
+  const save = async (input: Parameters<typeof api.siteChat.save>[0]) => {
+    setError(null);
+    setNotice(null);
+    await api.siteChat.save(input);
+    load();
+  };
+  const props = { view, busy, act, save };
   return (
     <div className="site-chat">
       <h1>
@@ -76,7 +84,7 @@ export function SiteChatSettings({ onBack }: { onBack: () => void }) {
         ))}
       </div>
       {error && <p className="error">{error}</p>}
-      {notice && <p className="ok-msg small">{notice}</p>}
+      <ResultNote note={notice} small />
       {part === 'status' && <StatusPart {...props} onGo={setPart} />}
       {part === 'material' && <MaterialPart {...props} />}
       {part === 'links' && <LinksPart {...props} />}
@@ -92,6 +100,7 @@ interface PartProps {
   view: SiteChatAdminView;
   busy: string | null;
   act: (key: string, fn: () => Promise<unknown>, done?: string) => Promise<boolean>;
+  save: (input: Parameters<typeof api.siteChat.save>[0]) => Promise<void>;
 }
 
 /**
@@ -254,7 +263,7 @@ function AiMark({ field, config, busy, act }: { field: SiteChatAiField; config: 
 }
 
 /** 答えに使う情報: 会社の基本の情報・案内の文・答えない話題。 */
-function MaterialPart({ view, busy, act }: PartProps) {
+function MaterialPart({ view, busy, act, save }: PartProps) {
   const c = view.state.config;
   const [company, setCompany] = useState(c.company);
   const [guide, setGuide] = useState(c.guide);
@@ -271,7 +280,6 @@ function MaterialPart({ view, busy, act }: PartProps) {
     { key: 'website', label: 'サイト', value: f.website },
     { key: 'businessDays', label: '営業日', value: days },
   ];
-  const changed = JSON.stringify(company) !== JSON.stringify(c.company) || guide !== c.guide || avoid !== c.avoid;
   return (
     <div className="site-chat-part">
       <div className="field">
@@ -317,28 +325,17 @@ function MaterialPart({ view, busy, act }: PartProps) {
         <label htmlFor="site-chat-avoid">答えない話題</label>
         <textarea id="site-chat-avoid" rows={3} value={avoid} maxLength={2000} placeholder="個別の見積・症状の相談" onChange={(e) => setAvoid(e.target.value)} />
       </div>
-      <SaveRow id="material" busy={busy} disabled={!changed} onSave={() => void act('material', () => api.siteChat.save({ company, guide, avoid }), '保存しました')} />
-    </div>
-  );
-}
-
-/** 保存のボタンの行。 */
-function SaveRow({ id, busy, disabled, onSave, children }: { id: string; busy: string | null; disabled: boolean; onSave: () => void; children?: ReactNode }) {
-  return (
-    <div className="row">
-      <button className="btn" disabled={!!busy || disabled} onClick={onSave}>{busy === id ? '保存しています…' : '保存'}</button>
-      {children}
+      <div className="row"><SaveButton value={{ company, guide, avoid }} saved={{ company: c.company, guide: c.guide, avoid: c.avoid }} disabled={!!busy} run={() => save({ company, guide, avoid })} /></div>
     </div>
   );
 }
 
 /** 案内する URL。 */
-function LinksPart({ view, busy, act }: PartProps) {
+function LinksPart({ view, busy, save }: PartProps) {
   const c = view.state.config;
   const [links, setLinks] = useState<SiteChatLink[]>(c.links);
   useEffect(() => setLinks(c.links), [c]);
   const set = (i: number, patch: Partial<SiteChatLink>) => setLinks(links.map((l, j) => (j === i ? { ...l, ...patch } : l)));
-  const changed = JSON.stringify(links) !== JSON.stringify(c.links);
   return (
     <div className="site-chat-part">
       {links.map((l, i) => (
@@ -360,7 +357,7 @@ function LinksPart({ view, busy, act }: PartProps) {
       {links.length < SITE_CHAT_LINKS_MAX && (
         <button className="btn small ghost" onClick={() => setLinks([...links, { id: '', label: '', url: '', when: '', fallback: links.length === 0 }])}>追加</button>
       )}
-      <SaveRow id="links" busy={busy} disabled={!changed} onSave={() => void act('links', () => api.siteChat.save({ links }), '保存しました')} />
+      <div className="row"><SaveButton value={links} saved={c.links} disabled={!!busy} run={() => save({ links })} /></div>
     </div>
   );
 }
@@ -440,7 +437,7 @@ function QaEdit({ qa, busy, act, onDone }: { qa: SiteChatQa; onDone: () => void 
 }
 
 /** 規約。 */
-function TermsPart({ view, busy, act }: PartProps) {
+function TermsPart({ view, busy, save }: PartProps) {
   const c = view.state.config;
   const [terms, setTerms] = useState(c.terms);
   useEffect(() => setTerms(c.terms), [c]);
@@ -451,15 +448,16 @@ function TermsPart({ view, busy, act }: PartProps) {
         <label htmlFor="site-chat-terms">利用規約</label>
         <textarea id="site-chat-terms" rows={16} value={terms} maxLength={20000} onChange={(e) => setTerms(e.target.value)} />
       </div>
-      <SaveRow id="terms" busy={busy} disabled={terms === c.terms} onSave={() => void act('terms', () => api.siteChat.save({ terms }), '保存しました。お客様には、次に開いたときに新しい規約を出します')}>
+      <div className="row">
+        <SaveButton value={terms} saved={c.terms} disabled={!!busy} run={() => save({ terms })} done="保存しました。お客様には、次に開いたときに新しい規約を出します" />
         {terms !== SITE_CHAT_DEFAULT_TERMS && <button className="btn ghost" onClick={() => setTerms(SITE_CHAT_DEFAULT_TERMS)}>見本を入れる</button>}
-      </SaveRow>
+      </div>
     </div>
   );
 }
 
 /** 見た目: 名前・あいさつ・位置・アイコン・色・角の丸み・見本。 */
-function LookPart({ view, busy, act }: PartProps) {
+function LookPart({ view, busy, act, save }: PartProps) {
   const c = view.state.config;
   const version = view.state.version;
   const [title, setTitle] = useState(c.title);
@@ -469,7 +467,7 @@ function LookPart({ view, busy, act }: PartProps) {
   const [primary, setPrimary] = useState<string | null>(c.look.primary);
   const [radius, setRadius] = useState<number | null>(c.look.radius);
   useEffect(() => { setTitle(c.title); setGreeting(c.greeting); setPosition(c.position); setIcon(siteChatIcon(c)); setPrimary(c.look.primary); setRadius(c.look.radius); }, [c]);
-  const changed = title !== c.title || greeting !== c.greeting || position !== c.position || icon !== siteChatIcon(c) || primary !== c.look.primary || radius !== c.look.radius;
+  const look = { title, greeting, position, icon, look: { primary, radius } };
   // ロゴを使うのは、ロゴがあるときだけ（無ければ吹き出しで出る。選んだ値はロゴのまま残し、ロゴを入れればロゴになる）
   const logo = icon === 'logo' ? view.companyLogo : null;
   const shown = view.companyLogo ? icon : 'chat';
@@ -529,7 +527,7 @@ function LookPart({ view, busy, act }: PartProps) {
             {radius !== null ? <button className="link" onClick={() => setRadius(null)}>会社の見た目に戻す</button> : <span className="small muted">会社の見た目</span>}
           </div>
         </div>
-        <SaveRow id="look" busy={busy} disabled={!changed} onSave={() => void act('look', () => api.siteChat.save({ title, greeting, position, icon, look: { primary, radius } }), '保存しました')} />
+        <div className="row"><SaveButton value={look} saved={{ title: c.title, greeting: c.greeting, position: c.position, icon: siteChatIcon(c), look: c.look }} disabled={!!busy} run={() => save(look)} /></div>
       </div>
       <div className="site-chat-previews" aria-label="見た目の見本">
         <div className="site-chat-preview pc">
@@ -549,7 +547,7 @@ function LookPart({ view, busy, act }: PartProps) {
 }
 
 /** 置き方: 置いてよいサイト・貼る 1 行・鍵の作り直し・1 日の上限。 */
-function PlacePart({ view, busy, act }: PartProps) {
+function PlacePart({ view, busy, act, save }: PartProps) {
   const c = view.state.config;
   const [domains, setDomains] = useState<string[]>(c.domains);
   const [limit, setLimit] = useState(String(c.dailyLimit));
@@ -559,7 +557,7 @@ function PlacePart({ view, busy, act }: PartProps) {
   const line = key ? `<script src="${location.origin}/v1/public/site-chat/${key}/widget.js" async></script>` : '';
   const shown = [...domains, ...Array(Math.max(0, SITE_CHAT_DOMAINS_MAX - domains.length)).fill('')].slice(0, SITE_CHAT_DOMAINS_MAX);
   const clean = shown.map((d) => d.trim()).filter(Boolean);
-  const changed = JSON.stringify(clean) !== JSON.stringify(c.domains) || Number(limit) !== c.dailyLimit;
+  const place = { domains: clean, dailyLimit: Number(limit) };
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(line);
@@ -581,7 +579,7 @@ function PlacePart({ view, busy, act }: PartProps) {
         <label htmlFor="site-chat-limit">1 日の質問の上限</label>
         <input id="site-chat-limit" type="number" min={0} max={SITE_CHAT_DAILY_MAX} value={limit} onChange={(e) => setLimit(e.target.value)} />
       </div>
-      <SaveRow id="place" busy={busy} disabled={!changed} onSave={() => void act('place', () => api.siteChat.save({ domains: clean, dailyLimit: Number(limit) }), '保存しました')} />
+      <div className="row"><SaveButton value={place} saved={{ domains: c.domains, dailyLimit: c.dailyLimit }} disabled={!!busy} run={() => save(place)} /></div>
       {key && (
         <div className="field">
           <label>サイトに貼る 1 行</label>

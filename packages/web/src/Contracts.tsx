@@ -14,6 +14,7 @@ import { api, describeError } from './api.js';
 import { BackButton } from './back-button.js';
 import { PAGE_SIZE, Pager } from './Pager.js';
 import { ExportButton } from './ExportButton.js';
+import { useBriefNote } from './save.js';
 
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const dayLabel = (d: string | null) => (d ? d.replace(/-/g, '/') : '');
@@ -36,7 +37,8 @@ function DueBadge({ day }: { day: string }) {
 }
 
 type Note = { kind: 'ok' | 'error'; text: string } | null;
-function NoteText({ note }: { note: Note }) {
+function NoteText({ note: given }: { note: Note }) {
+  const note = useBriefNote(given);
   return note ? <span className={`contracts-note is-${note.kind}`} role={note.kind === 'error' ? 'alert' : 'status'}>{note.text}</span> : null;
 }
 

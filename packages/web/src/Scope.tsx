@@ -10,6 +10,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { api, describeError, type AccessOptions, type CompartmentView, type GroupView, type ScopeValue } from './api.js';
+import { ResultNote } from './save.js';
 
 /** 利用範囲の画面の選択肢（グループ・利用者・現在の範囲）を読む。 */
 export function useAccessOptions() {
@@ -251,7 +252,7 @@ export function GroupSettings({ users, onChanged }: {
           setName('');
         }, `「${name.trim()}」を作りました`)}>グループを作る</button>
       </div>
-      {msg && <p className={msg.ok ? 'ok-msg' : 'error'}>{msg.text}</p>}
+      <ResultNote note={msg} />
     </div>
   );
 }
@@ -350,7 +351,7 @@ export function CompartmentSettings({ onChanged }: { onChanged?: () => void }) {
           setDraft({ name: '', description: '' });
         }, '区画を作りました')}>区画を作る</button>
       </div>
-      {msg && <p className={msg.ok ? 'ok-msg' : 'error'}>{msg.text}</p>}
+      <ResultNote note={msg} />
     </div>
   );
 }

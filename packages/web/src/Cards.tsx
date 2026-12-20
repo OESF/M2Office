@@ -17,6 +17,7 @@ import { cropCard, prepareCardPhoto } from './card-image.js';
 import { BackButton } from './back-button.js';
 import { PAGE_SIZE, Pager } from './Pager.js';
 import { ExportButton } from './ExportButton.js';
+import { ResultNote } from './save.js';
 
 /** 名刺の一覧の 1 ページの件数（API と同じ。画像を並べるので 100 件。第6.8節 原則 u14）。 */
 const CARD_PAGE = 100;
@@ -285,7 +286,7 @@ function CardListView({ onOpen, admin, onBulk }: { onOpen: (id: string) => void;
         </div>
       )}
       {message && <p className="error">{message}</p>}
-      {notice && <p className="ok-msg">{notice}</p>}
+      <ResultNote note={notice} />
       {list?.progress && (
         <div className="card-progress" role="status">
           <span>読み取っています {list.progress.finished} / {list.progress.total}</span>
@@ -563,7 +564,7 @@ function CardDetailView({ id, onBack, onOpen, mailer, onInquiry, onContract }: {
     <div className="cards card-detail">
       <BackButton label="名刺の一覧" onClick={onBack} />
       {message && <p className="error">{message}</p>}
-      {notice && <p className="ok-msg">{notice}</p>}
+      <ResultNote note={notice} />
       <div className="card-head">
         <div className="card-images">
           {latest?.hasFront && <CardImage cardId={latest.id} side="front" rotation={latest.frontRotation} corners={latest.frontCorners} kind={null} large />}

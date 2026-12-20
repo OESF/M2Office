@@ -23,6 +23,7 @@ import { openHelp, useOpenHelp } from './help.js';
 import { HealthNotes, HealthPanel, healthAnchor, type HealthViewRow } from './health-panel.js';
 import { EdgeTrend } from './edge-trend.js';
 import { LawWatchCard } from './ops-law-watch.js';
+import { ResultNote, SaveButton } from './save.js';
 
 const STATUS_LABEL: Record<TenantRow['status'], string> = { trial: '試用', active: '稼働中', suspended: '停止', locked: '緊急停止', cancelled: '解約済み' };
 const ROLE_LABEL: Record<OperatorRole, string> = { admin: '運営管理者', support: 'サポート', monitor: '監視' };
@@ -530,20 +531,16 @@ function OpsLogs({ me }: { me: OpsMe }) {
  */
 function OpsSignup({ me }: { me: OpsMe }) {
   const [settings, setSettings] = useState<OpsSignupSettingsView | null>(null);
+  const [kept, setKept] = useState<OpsSignupSettingsView | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [msg, setMsg] = useState<string | null>(null);
   const manage = !!me.can['settings.manage'];
   const fail = (e: unknown) => setError(e instanceof OpsApiError ? e.message : 'できませんでした');
-  useEffect(() => { void opsApi.signup().then((r) => setSettings(r.settings)).catch(fail); }, []);
-  const save = (v: OpsSignupSettingsView) => {
-    setError(null);
-    void opsApi.setSignup(v).then((r) => { setSettings(r.settings); setMsg('保存しました'); }).catch(fail);
-  };
+  const take = (r: { settings: OpsSignupSettingsView }) => { setSettings(r.settings); setKept(r.settings); };
+  useEffect(() => { void opsApi.signup().then(take).catch(fail); }, []);
   return (
     <>
       <OpsTitle title="申し込み" help={{ chapter: '19-signup', text: 'クラウド版の申し込みの受付と、受け付ける会社の数、利用規約を設定します。' }} />
       {error && <p className="error">{error}</p>}
-      {msg && <p className="ok-msg" role="status">{msg}</p>}
       {settings && (
         <div className="card">
           <p>いまの会社の数: {settings.count ?? 0}{settings.maxTenants > 0 ? ` / ${settings.maxTenants}` : '（上限なし）'}</p>
@@ -553,7 +550,7 @@ function OpsSignup({ me }: { me: OpsMe }) {
             <label className="field">利用規約の版<input disabled={!manage} value={settings.termsVersion} onChange={(e) => setSettings({ ...settings, termsVersion: e.target.value })} /></label>
           </div>
           <label className="field">利用規約の本文（Markdown。本文を変えたら版も変える）<textarea rows={14} disabled={!manage} value={settings.termsText} onChange={(e) => setSettings({ ...settings, termsText: e.target.value })} /></label>
-          {manage && <button className="btn" onClick={() => save(settings)}>保存</button>}
+          {manage && <SaveButton value={settings} saved={kept} run={() => opsApi.setSignup(settings).then(take)} />}
         </div>
       )}
     </>
@@ -1179,19 +1176,20 @@ function LawTables({ me }: { me: OpsMe }) {
   const [bundled, setBundled] = useState(false);
   const [drafts, setDrafts] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState<string | null>(null);
+  // 保存されている表。直したところがあるかを比べる
+  const [kept, setKept] = useState<TaxRateRow[] | null>(null);
   const edit = me.can['settings.manage'];
-  const load = () => opsApi.taxRates().then((r) => { setRows(r.rows); setBundled(r.bundled); setDrafts(r.drafts); }).catch((e) => setError(errText(e, '読み込めませんでした')));
+  const load = () => opsApi.taxRates().then((r) => { setRows(r.rows); setKept(r.rows); setBundled(r.bundled); setDrafts(r.drafts); }).catch((e) => setError(errText(e, '読み込めませんでした')));
   useEffect(() => { void load(); }, []);
   const set = (i: number, patch: Partial<TaxRateRow>) => setRows((cur) => cur && cur.map((r, k) => (k === i ? { ...r, ...patch } : r)));
   const today = new Date().toISOString().slice(0, 10);
-  const save = () => {
-    if (!rows) return;
+  const save = async () => {
+    if (!rows) return null;
     const changes = rows.map((r) => `${TAX_LABELS[r.category]} ${r.rate}%（${r.from}〜${r.to ?? ''}）${r.planned ? '予定' : '確定'}`).join('\n');
-    if (!window.confirm(`この表で保存します（全社に効きます）。\n\n${changes}\n\nいまの書類の下書き ${drafts} 件は、発行するときにこの表の税率で計算し直します。発行した書類は変わりません。`)) return;
-    setError(null); setSaved(null);
-    opsApi.saveTaxRates(rows).then((r) => { setRows(r.rows); setBundled(r.bundled); setSaved(r.notified ? `保存しました（${r.notified} 人の管理者に知らせました）` : '保存しました'); })
-      .catch((e) => setError(errText(e, '保存できませんでした')));
+    if (!window.confirm(`この表で保存します（全社に効きます）。\n\n${changes}\n\nいまの書類の下書き ${drafts} 件は、発行するときにこの表の税率で計算し直します。発行した書類は変わりません。`)) return null;
+    const r = await opsApi.saveTaxRates(rows);
+    setRows(r.rows); setKept(r.rows); setBundled(r.bundled);
+    return r;
   };
   return (
     <>
@@ -1226,8 +1224,9 @@ function LawTables({ me }: { me: OpsMe }) {
           {edit && (
             <div className="row wrap">
               <button className="btn ghost small" onClick={() => setRows([...rows, { id: '', category: 'food', rate: 0, from: today, planned: true, sourceUrl: '', checkedOn: today, updatedBy: '', updatedAt: '' }])}>行を足す</button>
-              <button className="btn small" onClick={save}>保存</button>
-              {saved && <span className="ok-msg small">{saved}</span>}
+              {/* 同梱の表は、直さずに「運営の表」として保存できる */}
+              <SaveButton className="btn small" value={rows} saved={kept} always={bundled} run={save}
+                done={(r) => (r === null ? '' : r.notified ? `保存しました（${r.notified} 人の管理者に知らせました）` : '保存しました')} />
             </div>
           )}
         </div>
@@ -1254,14 +1253,10 @@ function Settings({ me }: { me: OpsMe }) {
 function OperatorProfileCard({ me }: { me: OpsMe }) {
   const [p, setP] = useState<OperatorProfileView | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
+  const [kept, setKept] = useState<OperatorProfileView | null>(null);
   const edit = me.can['settings.manage'];
-  useEffect(() => { opsApi.operatorProfile().then((r) => setP(r.profile)).catch((e) => setError(errText(e, '読み込めませんでした'))); }, []);
-  const save = () => {
-    if (!p) return;
-    setError(null); setSaved(false);
-    opsApi.setOperatorProfile(p).then((r) => { setP(r.profile); setSaved(true); }).catch((e) => setError(errText(e, '保存できませんでした')));
-  };
+  const take = (r: { profile: OperatorProfileView }) => { setP(r.profile); setKept(r.profile); };
+  useEffect(() => { opsApi.operatorProfile().then(take).catch((e) => setError(errText(e, '読み込めませんでした'))); }, []);
   const field = (k: keyof OperatorProfileView, label: string, span: string) => (
     <div className={`field ${span}`}><label htmlFor={`op-${k}`}>{label}</label><input id={`op-${k}`} value={p?.[k] ?? ''} disabled={!edit} onChange={(e) => p && setP({ ...p, [k]: e.target.value })} /></div>
   );
@@ -1279,13 +1274,15 @@ function OperatorProfileCard({ me }: { me: OpsMe }) {
             {field('web', 'Web', 'span-6')}
             {field('contact', '問い合わせの窓口', 'span-6')}
           </div>
-          {edit && <button className="btn small" onClick={save}>保存</button>}
-          {saved && <p className="ok-msg small">保存しました</p>}
+          {edit && <SaveButton className="btn small" value={p} saved={kept} run={() => opsApi.setOperatorProfile(p).then(take)} />}
         </>
       )}
     </div>
   );
 }
+
+/** 保存されている月の上限を、欄に入れる形（文字）にする。 */
+const capsOf = (r: OpsAiSettingsView) => ({ tenant: r.tenantCapJpy?.toString() ?? '', platform: r.platformCapJpy?.toString() ?? '' });
 
 /**
  * 運営の AI（仕様書 第23.8.14節「マスター管理画面の設定を広げる」）。運営の鍵は書くだけで、画面には末尾の 4 文字しか出さない。
@@ -1301,7 +1298,7 @@ function AiSettingsCard({ me }: { me: OpsMe }) {
   const [caps, setCaps] = useState({ tenant: '', platform: '' });
   const edit = me.can['settings.manage'];
   const load = useCallback(() => {
-    opsApi.aiSettings().then((r) => { setS(r); setCaps({ tenant: r.tenantCapJpy?.toString() ?? '', platform: r.platformCapJpy?.toString() ?? '' }); })
+    opsApi.aiSettings().then((r) => { setS(r); setCaps(capsOf(r)); })
       .catch((e) => setError(errText(e, '読み込めませんでした')));
   }, []);
   useEffect(load, [load]);
@@ -1319,7 +1316,7 @@ function AiSettingsCard({ me }: { me: OpsMe }) {
     <div className="card">
       <h3>AI</h3>
       {error && <p className="error">{error}</p>}
-      {notice && <p className="ok-msg small">{notice}</p>}
+      <ResultNote note={notice} small />
       {s && (
         <>
           <dl className="kv">
@@ -1369,10 +1366,10 @@ function AiSettingsCard({ me }: { me: OpsMe }) {
                   <input type="number" aria-label="運営の鍵の全体の月の上限（円）" min={1} step={1} className="num-input" value={caps.platform} placeholder="上限なし" onChange={(e) => setCaps({ ...caps, platform: e.target.value })} />
                 </div>
                 <div className="field span-12">
-                  <button className="btn small" disabled={busy} onClick={() => void run(async () => {
+                  <SaveButton className="btn small" label="上限を保存" value={caps} saved={capsOf(s)} disabled={busy} run={async () => {
                     await opsApi.setAiLimits({ tenantCapJpy: caps.tenant.trim() ? Number(caps.tenant) : null, platformCapJpy: caps.platform.trim() ? Number(caps.platform) : null });
-                    return '保存しました';
-                  }, '保存できませんでした')}>上限を保存</button>
+                    load();
+                  }} />
                 </div>
               </div>
             </>

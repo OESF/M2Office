@@ -23,6 +23,7 @@ import { HelpTip, Markdown } from './help.js';
 import { Icon } from './nav.js';
 import { SITE_CHAT_STATUS_LABEL } from './SiteChat.js';
 import { ScopeEditor, ScopeField, useAccessOptions } from './Scope.js';
+import { SaveButton } from './save.js';
 
 /** 画面の下に出す知らせ。 */
 type Notice = { kind: 'ok' | 'error'; text: string; problems?: string[] } | null;
@@ -1541,12 +1542,12 @@ function CompanySettingsFields({ id, busy, onChanged }: { id: string; busy: bool
     return i.value === null ? '' : i.type === 'folder' ? (i.text ?? '') : String(i.value);
   };
   const changed = data.items.filter((i) => (draft[i.key] ?? '') !== original(i.key));
-  const save = () => {
+  const save = async () => {
     setSaving(true);
-    api.admin.setExtensionCompanySettings(id, Object.fromEntries(changed.map((i) => [i.key, draft[i.key] ?? ''])))
-      .then(() => { setError(null); load(); onChanged(); })
-      .catch((e) => setError(describeError(e, '保存できませんでした')))
-      .finally(() => setSaving(false));
+    try {
+      await api.admin.setExtensionCompanySettings(id, Object.fromEntries(changed.map((i) => [i.key, draft[i.key] ?? ''])));
+      setError(null); load(); onChanged();
+    } finally { setSaving(false); }
   };
   const set = (key: string, v: string) => setDraft({ ...draft, [key]: v });
   return (
@@ -1584,7 +1585,7 @@ function CompanySettingsFields({ id, busy, onChanged }: { id: string; busy: bool
           </label>
         );
       })}
-      {changed.length > 0 && <div className="row"><button className="btn small" disabled={busy || saving} onClick={save}>{saving ? '保存しています…' : '保存'}</button></div>}
+      <div className="row"><SaveButton className="btn small" value={draft} saved={Object.fromEntries(data.items.map((i) => [i.key, original(i.key)]))} disabled={busy} run={save} /></div>
       {error && <p className="error">{error}</p>}
     </div>
   );
@@ -1632,14 +1633,15 @@ function SalesDocsFields({ settings, busy, onChanged }: { settings: SalesDocsSet
 
 /** 会員とポイントの設定（仕様書 第40.4節）。来店のポイント・購入の率・有効期限と、LINE の会員証（LIFF）。 */
 function MemberFields({ settings, busy, onChanged }: { settings: MemberSettings; busy: boolean; onChanged: () => void }) {
-  const [v, setV] = useState({
+  const saved = {
     visitPoints: String(settings.visitPoints), yenPerPoint: String(settings.yenPerPoint), expiryDays: String(settings.expiryDays),
     liffId: settings.liffId, lineLoginChannelId: settings.lineLoginChannelId,
-  });
+  };
+  const [v, setV] = useState(saved);
   const [error, setError] = useState<string | null>(null);
   const save = () => api.members.saveSettings({
     visitPoints: Number(v.visitPoints), yenPerPoint: Number(v.yenPerPoint), expiryDays: Number(v.expiryDays), liffId: v.liffId.trim(), lineLoginChannelId: v.lineLoginChannelId.trim(),
-  }).then(() => { setError(null); onChanged(); }).catch((e) => setError(describeError(e, '保存できませんでした')));
+  }).then(() => { setError(null); onChanged(); });
   return (
     <div className="small ext-inventory">
       <div className="row wrap">
@@ -1650,7 +1652,7 @@ function MemberFields({ settings, busy, onChanged }: { settings: MemberSettings;
       <div className="row wrap">
         <label>LINE の LIFF ID <input value={v.liffId} placeholder="1234567890-AbCdEfGh" onChange={(e) => setV({ ...v, liffId: e.target.value })} /></label>
         <label>LINE ログインのチャネル ID <input value={v.lineLoginChannelId} inputMode="numeric" onChange={(e) => setV({ ...v, lineLoginChannelId: e.target.value })} /></label>
-        <button className="btn ghost small" disabled={busy} onClick={() => void save()}>保存</button>
+        <SaveButton className="btn ghost small" value={v} saved={saved} disabled={busy} run={save} />
       </div>
       <p className="muted">LIFF のエンドポイント URL: <code>{`${location.origin}/v1/member-card/line`}</code></p>
       <div className="row wrap">
@@ -1673,16 +1675,14 @@ function MemberFields({ settings, busy, onChanged }: { settings: MemberSettings;
 function SubsidyFields({ settings, busy, onChanged }: { settings: { interest: string; industry: string; profile: { industry: string } | null }; busy: boolean; onChanged: () => void }) {
   const [interest, setInterest] = useState(settings.interest);
   const [industry, setIndustry] = useState(settings.industry || settings.profile?.industry || '');
-  const [error, setError] = useState<string | null>(null);
-  const save = () => api.subsidies.saveSettings({ interest, industry }).then(() => { setError(null); onChanged(); }).catch((e) => setError(describeError(e, '保存できませんでした')));
+  const save = () => api.subsidies.saveSettings({ interest, industry }).then(onChanged);
   return (
     <div className="small ext-inventory">
       <div className="row wrap">
         <label>会社の関心 <input value={interest} maxLength={100} placeholder="IT の導入・人の採用など" onChange={(e) => setInterest(e.target.value)} /></label>
         <label>業種 <input value={industry} maxLength={60} placeholder="空なら AI がまとめます" onChange={(e) => setIndustry(e.target.value)} /></label>
-        <button className="btn ghost small" disabled={busy} onClick={() => void save()}>保存</button>
+        <SaveButton className="btn ghost small" value={{ interest, industry }} saved={{ interest: settings.interest, industry: settings.industry || settings.profile?.industry || '' }} disabled={busy} run={save} />
       </div>
-      {error && <p className="error">{error}</p>}
     </div>
   );
 }

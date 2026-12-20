@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { HR_FILING_LABELS, type SocialDetermination, type SocialEvent } from '@m2office/shared';
 import { api, describeError } from './api.js';
+import { ResultNote } from './save.js';
 
 type Overview = Awaited<ReturnType<typeof api.hr.payroll.social>>;
 
@@ -62,7 +63,7 @@ export function SocialTab() {
   return (
     <div className="hr">
       {error && <p className="error">{error}</p>}
-      {note && <p className="ok-msg small">{note}</p>}
+      <ResultNote note={note} small />
       {data.rules && !data.rules.reviewed && <p className="small muted">{data.rules.version}（照らし合わせ前）</p>}
 
       <div className="row wrap hr-toolbar">

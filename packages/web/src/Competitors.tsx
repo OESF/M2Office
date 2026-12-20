@@ -17,6 +17,7 @@ import { Markdown } from './help.js';
 import { Pager, usePaged } from './Pager.js';
 import { stripTableLinks } from './table-links.js';
 import { ExportButton } from './ExportButton.js';
+import { useBriefNote } from './save.js';
 
 /** 回の見出し（見回った日の回は「10 月 4 日」、年月の回は「2026 年 10 月」）。 */
 const periodLabel = (p: string) => (p.length === 10 ? `${Number(p.slice(5, 7))} 月 ${Number(p.slice(8, 10))} 日` : `${p.slice(0, 4)} 年 ${Number(p.slice(5, 7))} 月`);
@@ -25,7 +26,8 @@ const km = (m: number | null) => (m === null ? '—' : m < 1000 ? `${m} m` : `${
 
 /** 押したボタンの横に出す知らせ。 */
 type Note = { kind: 'ok' | 'error'; text: string } | null;
-function NoteText({ note }: { note: Note }) {
+function NoteText({ note: given }: { note: Note }) {
+  const note = useBriefNote(given);
   return note ? <span className={`inquiries-note is-${note.kind}`} role={note.kind === 'error' ? 'alert' : 'status'}>{note.text}</span> : null;
 }
 

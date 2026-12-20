@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { MEMO_RECORD_MAX_SEC } from '@m2office/shared';
 import { api, describeError, type MemoListView, type MemoView } from './api.js';
 import { MemoRecorder } from './memo-recorder.js';
+import { ResultNote } from './save.js';
 
 /** 残したことを一言で言う（「メモしました: 13:00 に資料の確認」）。 */
 function addedText(m: MemoView): string {
@@ -141,7 +142,7 @@ export function MobileMemo() {
         <input value={text} maxLength={500} placeholder="メモ" onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void addText(); }} />
         <button className="btn" disabled={busy || !text.trim()} onClick={() => void addText()}>残す</button>
       </div>
-      {message && <p className={message.ok ? 'ok-msg' : 'error'}>{message.text}</p>}
+      <ResultNote note={message} />
       {data && (
         <>
           {section('期限を過ぎたもの', data.overdue)}

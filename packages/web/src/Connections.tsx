@@ -17,7 +17,7 @@ import { GOOGLE_APIS, googleEnableApiUrl } from '@m2office/shared';
 import { HealthList } from './health.js';
 import { adminPath } from './route.js';
 import { PageTitle, type PageHelp } from './help.js';
-import { SaveButton } from './save.js';
+import { ResultNote, SaveButton } from './save.js';
 import { isServiceConnectionPage, ServiceConnection } from './ServiceConnections.js';
 
 const MODEL_LABELS: [string, string][] = [
@@ -130,7 +130,6 @@ function CheckClientButton({ onCheck, resetKey }: { onCheck: () => void; resetKe
  */
 function RetentionCard() {
   const [days, setDays] = useState<number | null>(null);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   useEffect(() => {
     api.admin.settings().then((s) => setDays(s.privacy.googleDataRetentionDays)).catch(() => setDays(null));
   }, []);
@@ -144,15 +143,7 @@ function RetentionCard() {
           {[7, 3, 1, 0].map((d) => <option key={d} value={d}>{d === 0 ? '業務が終わったらすぐ削除' : `${d} 日${d === 7 ? '（上限）' : ''}`}</option>)}
         </select>
       </div>
-      <div className="row">
-        <button className="btn" onClick={() => {
-          setMsg(null);
-          api.admin.saveSettings('privacy', { googleDataRetentionDays: days })
-            .then(() => setMsg({ ok: true, text: '保存しました' }))
-            .catch((e) => setMsg({ ok: false, text: describeError(e, '保存できませんでした') }));
-        }}>保存</button>
-      </div>
-      {msg && <p className={msg.ok ? 'ok-msg' : 'error'}>{msg.text}</p>}
+      <div className="row"><SaveButton value={days} run={() => api.admin.saveSettings('privacy', { googleDataRetentionDays: days })} /></div>
     </div>
   );
 }
@@ -197,6 +188,9 @@ function AiPolicyCard({ data, onSaved }: { data: ConnectionSettings['ai']; onSav
     </div>
   );
 }
+
+/** 空の欄を除く（空欄は「既定のモデル」で、入れていないのと同じ）。 */
+const filledOnly = (v: Record<string, string>) => Object.fromEntries(Object.entries(v).filter(([, x]) => x.trim() !== ''));
 
 /** Gemini（業務の推論・秘書・Web の調査・音声）。 */
 function GeminiCard({ data, onSaved }: { data: ConnectionSettings['gemini']; onSaved: () => void }) {
@@ -272,13 +266,15 @@ function GeminiCard({ data, onSaved }: { data: ConnectionSettings['gemini']; onS
           </div>
         </div>
         <div className="row">
-          <button className="btn" disabled={busy} onClick={() => void run(() => api.admin.saveGemini({ mode, apiKey: apiKey || undefined, models }), '保存しました')}>保存</button>
+          {/* 鍵の欄は保存すると空に戻るので、登録した時刻も比べに入れる */}
+          <SaveButton value={{ mode, apiKey, models: filledOnly(models), at: data.updatedAt }} saved={{ mode: data.mode, apiKey: '', models: filledOnly(data.models), at: data.updatedAt }} disabled={busy}
+            run={async () => { setMsg(null); await api.admin.saveGemini({ mode, apiKey: apiKey || undefined, models }); setApiKey(''); onSaved(); }} />
           {data.keyRegistered && (
             <button className="btn danger" disabled={busy} onClick={() => {
               if (confirm(data.platformAllowed ? '自社の鍵を削除しますか。削除すると運営一括に戻ります。' : '自社の鍵を削除しますか。削除すると、AI を使う秘書と業務が動かなくなります。')) void run(() => api.admin.deleteGeminiKey(), '鍵を削除しました');
             }}>鍵を削除</button>
           )}
-          {msg && <span className={msg.ok ? 'ok-msg small' : 'error-inline small'}>{msg.text}</span>}
+          <ResultNote note={msg} small inline />
         </div>
       </div>
     </>
@@ -323,25 +319,26 @@ function RequiredScopes({ scopes }: { scopes: ConnectionSettings['google']['requ
 export function PickerKey({ registered, onSaved }: { registered: boolean; onSaved: () => void }) {
   const [key, setKey] = useState('');
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const save = async (value: string) => {
+  const remove = async () => {
     setMsg(null);
     try {
-      await api.admin.saveGooglePickerKey(value);
+      await api.admin.saveGooglePickerKey('');
       setKey('');
-      setMsg({ ok: true, text: value ? '保存しました' : '削除しました' });
+      setMsg({ ok: true, text: '削除しました' });
       onSaved();
     } catch (e) {
-      setMsg({ ok: false, text: describeError(e, '保存できませんでした') });
+      setMsg({ ok: false, text: describeError(e, '削除できませんでした') });
     }
   };
   return (
     <div className="field">
       <div className="row">
         <input value={key} autoComplete="off" onChange={(e) => setKey(e.target.value)} placeholder={registered ? '●●●●●●●●（登録済み）' : 'AIza…'} />
-        <button className="btn ghost small" disabled={!key.trim()} onClick={() => void save(key.trim())}>保存</button>
-        {registered && <button className="link danger small" onClick={() => void save('')}>削除</button>}
+        <SaveButton className="btn ghost small" value={key.trim()} saved="" disabled={!key.trim()}
+          run={async () => { setMsg(null); await api.admin.saveGooglePickerKey(key.trim()); setKey(''); onSaved(); }} />
+        {registered && <button className="link danger small" onClick={() => void remove()}>削除</button>}
       </div>
-      {msg && <p className={msg.ok ? 'ok-msg small' : 'error small'}>{msg.text}</p>}
+      <ResultNote note={msg} small />
     </div>
   );
 }
@@ -388,7 +385,7 @@ export function ChatAppKey({ data, onSaved }: { data: { registered: boolean; cli
       </div>
       <input ref={file} type="file" accept=".json,application/json" hidden
         onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f && f.size < 20_000) void f.text().then(setKey); }} />
-      {msg && <p className={msg.ok ? 'ok-msg small' : 'error small'}>{msg.text}</p>}
+      <ResultNote note={msg} small />
       {data?.registered && <ChatAppInbound data={data} onSaved={onSaved} />}
     </div>
   );
@@ -426,7 +423,7 @@ function ChatAppInbound({ data, onSaved }: { data: { hook?: boolean; subscriptio
           保存
         </button>
       </div>
-      {msg && <p className={msg.ok ? 'ok-msg small' : 'error small'}>{msg.text}</p>}
+      <ResultNote note={msg} small />
     </div>
   );
 }
@@ -620,7 +617,9 @@ function GoogleCard({ data, page, onSaved }: {
         </div>
         <div className="row">
           {/* 保存の前に Google で組を確かめる。誤りなら API が断り、その理由をボタンの横に出す（仕様書 第14.3.3節） */}
+          {/* 保存するとシークレットの欄は空に戻る。登録した時刻も比べに入れ、空に戻っただけの欄を「直した」と数えない */}
           <SaveButton
+            value={{ clientId, secret, at: data.updatedAt }} saved={{ clientId: data.clientId ?? '', secret: '', at: data.updatedAt }}
             disabled={busy}
             resetKey={checks}
             run={async () => {
@@ -647,7 +646,7 @@ function GoogleCard({ data, page, onSaved }: {
             })()}>登録を削除</button>
           )}
         </div>
-        {msg && <p className={msg.ok ? 'ok-msg' : 'error'}>{msg.text}</p>}
+        <ResultNote note={msg} />
       </div>
 
       {/* 追加の機能。名前・使う機能・状態を 1 行に出し、押すと開いて設定する */}

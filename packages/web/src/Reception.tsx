@@ -17,6 +17,7 @@ import { PAGE_SIZE, Pager } from './Pager.js';
 import { ReceptionistSample } from './Receptionist.js';
 import { copyText } from './clipboard.js';
 import { VoiceTest } from './VoiceTest.js';
+import { SaveButton, useBriefNote } from './save.js';
 
 const JST = 9 * 3_600_000;
 /** 日本時間の日付（YYYY-MM-DD）。 */
@@ -30,7 +31,8 @@ const whenLabel = (iso: string) => `${dayLabel(dayOf(iso))} ${timeOf(iso)}`;
 const visitorOf = (company: string, name: string) => [company, name ? `${name} 様` : ''].filter(Boolean).join(' ') || 'お客様';
 
 type Note = { kind: 'ok' | 'error'; text: string } | null;
-function NoteText({ note }: { note: Note }) {
+function NoteText({ note: given }: { note: Note }) {
+  const note = useBriefNote(given);
   return note ? <p className={`rcp-note is-${note.kind}`} role={note.kind === 'error' ? 'alert' : 'status'}>{note.text}</p> : null;
 }
 
@@ -335,55 +337,50 @@ function Records({ onOpen, changeKey }: { onOpen: (id: string) => void; changeKe
 /** 設定（受付の担当だけ）。代わりの人・案内・記録を残す日数。 */
 function Settings({ overview, onSaved }: { overview: Overview; onSaved: () => void }) {
   const s = overview.settings!;
-  const [fallback, setFallback] = useState<string[]>(s.fallbackUserIds);
-  const [guidance, setGuidance] = useState(s.guidance);
-  const [days, setDays] = useState(String(s.retentionDays));
-  const [voice, setVoice] = useState(s.voice);
-  const [style, setStyle] = useState(s.speakingStyle);
-  const [limit, setLimit] = useState(String(s.dailyVoiceLimit));
-  const [persona, setPersona] = useState(receptionistOf(s.persona).id);
-  const [note, setNote] = useState<Note>(null);
+  // 保存されている中身を、欄に入れる形にしたもの（数は文字で持つ）。直したところがあるかを比べる
+  const saved = {
+    fallbackUserIds: s.fallbackUserIds, guidance: s.guidance, retentionDays: String(s.retentionDays), voice: s.voice, speakingStyle: s.speakingStyle,
+    dailyVoiceLimit: String(s.dailyVoiceLimit), persona: receptionistOf(s.persona).id,
+  };
+  const [v, setV] = useState(saved);
+  const set = (p: Partial<typeof v>) => setV({ ...v, ...p });
+  const { fallbackUserIds: fallback, guidance, persona, voice, speakingStyle } = v;
+  const setGuidance = (p: Partial<typeof guidance>) => set({ guidance: { ...guidance, ...p } });
   const save = async () => {
-    try {
-      await api.reception.saveSettings({
-        fallbackUserIds: fallback, guidance, retentionDays: Number(days), voice, speakingStyle: style, dailyVoiceLimit: Number(limit), persona,
-      });
-      setNote({ kind: 'ok', text: '保存しました。' });
-      onSaved();
-    } catch (e) { setNote({ kind: 'error', text: describeError(e, '保存できませんでした') }); }
+    await api.reception.saveSettings({ ...v, retentionDays: Number(v.retentionDays), dailyVoiceLimit: Number(v.dailyVoiceLimit) });
+    onSaved();
   };
   return (
     <div className="card rcp-form">
       <div className="rcp-field">
         <span>代わりの人</span>
-        <HostPicker people={overview.people} value={fallback} onChange={setFallback} />
+        <HostPicker people={overview.people} value={fallback} onChange={(x) => set({ fallbackUserIds: x })} />
         {fallback.length === 0 && <span className="small muted">{overview.fallback.map((p) => p.name).join('・')}（管理者）</span>}
       </div>
-      <label className="is-mid">お待ちいただく場所<input value={guidance.waiting} maxLength={RECEPTION_LIMITS.guidanceChars} placeholder="1 階のロビー" onChange={(e) => setGuidance({ ...guidance, waiting: e.target.value })} /></label>
-      <label>会議室への道順<textarea rows={2} value={guidance.directions} maxLength={RECEPTION_LIMITS.guidanceChars} onChange={(e) => setGuidance({ ...guidance, directions: e.target.value })} /></label>
-      <label>担当が応じないとき<textarea rows={2} value={guidance.fallback} maxLength={RECEPTION_LIMITS.guidanceChars} onChange={(e) => setGuidance({ ...guidance, fallback: e.target.value })} /></label>
+      <label className="is-mid">お待ちいただく場所<input value={guidance.waiting} maxLength={RECEPTION_LIMITS.guidanceChars} placeholder="1 階のロビー" onChange={(e) => setGuidance({ waiting: e.target.value })} /></label>
+      <label>会議室への道順<textarea rows={2} value={guidance.directions} maxLength={RECEPTION_LIMITS.guidanceChars} onChange={(e) => setGuidance({ directions: e.target.value })} /></label>
+      <label>担当が応じないとき<textarea rows={2} value={guidance.fallback} maxLength={RECEPTION_LIMITS.guidanceChars} onChange={(e) => setGuidance({ fallback: e.target.value })} /></label>
       <div className="rcp-field">
         <span>受付係</span>
         <div className="rcp-personas">
-          {RECEPTIONIST_PRESETS.map((p) => <PersonaChoice key={p.id} id={p.id} label={p.label} on={persona === p.id} onPick={() => setPersona(p.id)} />)}
+          {RECEPTIONIST_PRESETS.map((p) => <PersonaChoice key={p.id} id={p.id} label={p.label} on={persona === p.id} onPick={() => set({ persona: p.id })} />)}
         </div>
       </div>
       <div className="rcp-field">
         <label htmlFor="rcp-voice">受付係の声</label>
-        <VoiceTest run={() => api.reception.voiceTest({ voice, speakingStyle: style, persona })}>
-          <select id="rcp-voice" value={voice} onChange={(e) => setVoice(e.target.value)}>
+        <VoiceTest run={() => api.reception.voiceTest({ voice, speakingStyle, persona })}>
+          <select id="rcp-voice" value={voice} onChange={(e) => set({ voice: e.target.value })}>
             <option value="">既定（{receptionistOf(persona).voice}）</option>
-            {VOICE_CHOICES.map((v) => <option key={v.name} value={v.name}>{v.name}（{v.note}）</option>)}
+            {VOICE_CHOICES.map((c) => <option key={c.name} value={c.name}>{c.name}（{c.note}）</option>)}
           </select>
         </VoiceTest>
       </div>
-      <label className="is-mid">話し方<input value={style} maxLength={RECEPTION_LIMITS.styleChars} placeholder="明るく、ゆっくり" onChange={(e) => setStyle(e.target.value)} /></label>
+      <label className="is-mid">話し方<input value={speakingStyle} maxLength={RECEPTION_LIMITS.styleChars} placeholder="明るく、ゆっくり" onChange={(e) => set({ speakingStyle: e.target.value })} /></label>
       <div className="rcp-numbers">
-        <label>声で受ける回数（1 日）<span><input type="number" min={0} max={RECEPTION_LIMITS.dailyVoiceMax} value={limit} onChange={(e) => setLimit(e.target.value)} />回</span></label>
-        <label>記録を残す日数<span><input type="number" min={RECEPTION_LIMITS.retentionMinDays} max={RECEPTION_LIMITS.retentionMaxDays} value={days} onChange={(e) => setDays(e.target.value)} />日</span></label>
+        <label>声で受ける回数（1 日）<span><input type="number" min={0} max={RECEPTION_LIMITS.dailyVoiceMax} value={v.dailyVoiceLimit} onChange={(e) => set({ dailyVoiceLimit: e.target.value })} />回</span></label>
+        <label>記録を残す日数<span><input type="number" min={RECEPTION_LIMITS.retentionMinDays} max={RECEPTION_LIMITS.retentionMaxDays} value={v.retentionDays} onChange={(e) => set({ retentionDays: e.target.value })} />日</span></label>
       </div>
-      <NoteText note={note} />
-      <div className="row"><button className="btn" onClick={() => void save()}>保存</button></div>
+      <div className="row"><SaveButton value={v} saved={saved} run={save} /></div>
     </div>
   );
 }

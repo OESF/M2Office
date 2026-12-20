@@ -9,6 +9,7 @@ import { Fragment, useCallback, useEffect, useState, type ComponentType } from '
 import type { YeaDeclaration } from '@m2office/shared';
 import { api, describeError } from './api.js';
 import { YeaFields } from './YearEndForm.js';
+import { ResultNote } from './save.js';
 
 type Overview = Awaited<ReturnType<typeof api.hr.payroll.yea>>;
 
@@ -65,7 +66,7 @@ export function YearEndTab({ RunView }: { RunView: ComponentType<{ runId: string
         {!data.decemberConfirmed && <span className="muted">12 月の給与が確定すると、年末調整を確定できます</span>}
       </div>
       {error && <p className="error">{error}</p>}
-      {note && <p className="ok-msg small">{note}</p>}
+      <ResultNote note={note} small />
       <div className="table-scroll"><table className="table hr-table">
         <thead><tr><th>氏名</th><th>対象</th><th>申告</th><th>不備</th><th /></tr></thead>
         <tbody>

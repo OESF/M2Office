@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AttDay, AttPunchKind, YeaDeclaration } from '@m2office/shared';
 import { YeaFields, INSURANCE } from './YearEndForm.js';
 import { api, describeError, type MyHrView, type MySlipSummary, type YeaSelfView } from './api.js';
+import { ResultNote, SaveButton } from './save.js';
 
 const WEEK = '日月火水木金土';
 const hm = (m: number) => (m ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}` : '');
@@ -263,7 +264,7 @@ function MyYearEnd() {
   useEffect(load, [load]);
   if (year === null || !v || !d) return null;
   const set = (p: Partial<YeaDeclaration>) => setD({ ...d, ...p });
-  const save = (submit: boolean) => void api.myHr.saveYea(year, d, submit).then(() => { setMsg(submit ? '出しました。担当者が確かめます' : '保存しました'); load(); }).catch((e) => setError(describeError(e, '保存できませんでした')));
+  const submit = () => void api.myHr.saveYea(year, d, true).then(() => { setMsg('出しました。担当者が確かめます'); load(); }).catch((e) => setError(describeError(e, '出せませんでした')));
   const read = (f: File) => void api.myHr.readCertificate(f).then((r) => {
     if (r.status === 'insurance') {
       const ins = { ...d.insurance };
@@ -286,7 +287,7 @@ function MyYearEnd() {
       </div>
       {v.result && <p className="small">年末調整で{v.result.difference >= 0 ? ` ${v.result.difference.toLocaleString('ja-JP')} 円が戻ります` : ` ${(-v.result.difference).toLocaleString('ja-JP')} 円が不足し、1 月の給与で差し引きます`}（年税額 {v.result.annualTax.toLocaleString('ja-JP')} 円）。</p>}
       {error && <p className="error">{error}</p>}
-      {msg && <p className="ok-msg small">{msg}</p>}
+      <ResultNote note={msg} small />
       {open && v.target && (
         <fieldset disabled={!v.canEdit} className="yea-form">
           {v.problems.length > 0 && <ul className="error small">{v.problems.map((p) => <li key={p}>{p}</li>)}</ul>}
@@ -294,8 +295,8 @@ function MyYearEnd() {
           <input ref={cert} type="file" accept="image/*,application/pdf" capture="environment" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) read(f); }} />
           {v.canEdit && (
             <div className="row">
-              <button className="btn ghost small" onClick={() => save(false)}>保存</button>
-              <button className="btn small" onClick={() => save(true)}>出す</button>
+              <SaveButton className="btn ghost small" value={d} saved={v.declaration.data} run={() => api.myHr.saveYea(year, d, false).then(() => { setError(null); load(); })} />
+              <button className="btn small" onClick={submit}>出す</button>
             </div>
           )}
         </fieldset>
@@ -317,9 +318,12 @@ function MyBadge({ callName, fallback }: { callName: string; fallback: string })
   const [name, setName] = useState(callName);
   const [saved, setSaved] = useState(callName);
   const [msg, setMsg] = useState<string | null>(null);
-  const saveName = () => void api.myHr.setCallName(name)
-    .then((r) => { setName(r.callName); setSaved(r.callName); setMsg('決めました'); setError(null); })
-    .catch((e) => setError(describeError(e, '呼び名を決められませんでした')));
+  const saveName = () => {
+    setMsg(null);
+    void api.myHr.setCallName(name)
+      .then((r) => { setName(r.callName); setSaved(r.callName); setMsg('決めました'); setError(null); })
+      .catch((e) => setError(describeError(e, '呼び名を決められませんでした')));
+  };
   useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
   const toggle = async () => {
     if (url) { setUrl(null); return; }
@@ -338,7 +342,7 @@ function MyBadge({ callName, fallback }: { callName: string; fallback: string })
         <span className="grow">呼び名</span>
         <input className="short" maxLength={20} placeholder={fallback} value={name} onChange={(e) => { setName(e.target.value); setMsg(null); }} aria-label="受付係に呼ばれる名前" />
         <button className="btn small" disabled={name.trim() === saved} onClick={saveName}>決める</button>
-        {msg && <span className="ok-msg">{msg}</span>}
+        <ResultNote note={msg} inline />
       </div>
       {url && <img className="myhr-badge-qr" src={url} alt="社員証の QR" width={220} height={220} />}
       {error && <p className="error">{error}</p>}
@@ -355,7 +359,7 @@ function PunchPin() {
       <input type="password" inputMode="numeric" maxLength={4} autoComplete="new-password" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))} aria-label="4 桁の番号" />
       <button className="btn small" disabled={pin.length !== 4} onClick={() => void api.myHr.setPin(pin)
         .then(() => { setPin(''); setMsg({ ok: true, text: '番号を決めました' }); }).catch((e) => setMsg({ ok: false, text: describeError(e, '決められませんでした') }))}>決める</button>
-      {msg && <span className={msg.ok ? 'ok-msg' : 'error'}>{msg.text}</span>}
+      <ResultNote note={msg} inline />
     </div>
   );
 }

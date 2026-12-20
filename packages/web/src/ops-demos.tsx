@@ -11,6 +11,7 @@ import { BK_SAMPLE_SCENES } from '@m2office/shared';
 import { copyText } from './clipboard.js';
 import { OpsTitle } from './ops-help.js';
 import { opsApi, OpsApiError, type DemoDefaults, type DemoList, type DemoRow, type OpsMe } from './ops-api.js';
+import { SaveButton } from './save.js';
 
 const errText = (e: unknown, fallback: string) => (e instanceof OpsApiError || e instanceof Error ? e.message : fallback);
 const when = (iso: string | null) => {
@@ -159,21 +160,21 @@ export function OpsDemos({ me }: { me: OpsMe }) {
 export function DemoDefaultsCard({ me }: { me: OpsMe }) {
   type Form = { days: string; aiCapJpy: string; selfSignup: boolean; dailyLimit: string; monthlyAiCapJpy: string };
   const [f, setF] = useState<Form | null>(null);
-  const [msg, setMsg] = useState<string | null>(null);
+  const [kept, setKept] = useState<Form | null>(null);
   const [error, setError] = useState<string | null>(null);
   const manage = me.can['settings.manage'];
   const toForm = (d: DemoDefaults): Form => ({
     days: String(d.days), aiCapJpy: String(d.aiCapJpy), selfSignup: d.selfSignup, dailyLimit: String(d.dailyLimit), monthlyAiCapJpy: String(d.monthlyAiCapJpy),
   });
+  const take = (d: DemoDefaults) => { setF(toForm(d)); setKept(toForm(d)); };
   useEffect(() => {
-    opsApi.demos().then((r) => setF(toForm(r.defaults))).catch((e) => setError(errText(e, '読み込めませんでした')));
+    opsApi.demos().then((r) => take(r.defaults)).catch((e) => setError(errText(e, '読み込めませんでした')));
   }, []);
-  const save = () => {
+  const save = async () => {
     if (!f) return;
-    setMsg(null); setError(null);
-    opsApi.setDemoDefaults({
+    take(await opsApi.setDemoDefaults({
       days: Number(f.days), aiCapJpy: Number(f.aiCapJpy), selfSignup: f.selfSignup, dailyLimit: Number(f.dailyLimit), monthlyAiCapJpy: Number(f.monthlyAiCapJpy),
-    }).then((d) => { setF(toForm(d)); setMsg('保存しました'); }).catch((e) => setError(errText(e, '保存できませんでした')));
+    }));
   };
   return (
     <div className="card">
@@ -186,9 +187,8 @@ export function DemoDefaultsCard({ me }: { me: OpsMe }) {
           <div className="field span-3"><label htmlFor="demo-daily">申し込み画面から作成する 1 日の数</label><input id="demo-daily" type="number" min={0} value={f.dailyLimit} disabled={!manage} onChange={(e) => setF({ ...f, dailyLimit: e.target.value })} /></div>
           <div className="field span-3"><label htmlFor="demo-monthly">体験版全体の月の AI の上限（円）</label><input id="demo-monthly" type="number" min={0} value={f.monthlyAiCapJpy} disabled={!manage} onChange={(e) => setF({ ...f, monthlyAiCapJpy: e.target.value })} /></div>
         </div>
-        {manage && <button className="btn small" onClick={save}>保存</button>}
+        {manage && <SaveButton className="btn small" value={f} saved={kept} run={save} />}
       </>}
-      {msg && <p className="small">{msg}</p>}
       {error && <p className="error">{error}</p>}
     </div>
   );

@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { LAW_AREA_LABELS, LAW_KIND_LABELS, LAW_STAGE_LABELS, TAX_CATEGORY_LABELS } from '@m2office/shared';
 import { opsApi, type LawWatchView } from './ops-api.js';
+import { ResultNote } from './save.js';
 
 type Change = LawWatchView['changes'][number];
 
@@ -59,7 +60,7 @@ export function LawWatchCard({ edit, onReflected }: { edit: boolean; onReflected
         </span>
       </div>
       {error && <p className="error">{error}</p>}
-      {notice && <p className="ok-msg small">{notice}</p>}
+      <ResultNote note={notice} small />
 
       {stale.length > 0 && (
         <div>
