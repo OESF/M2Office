@@ -175,6 +175,15 @@ test('確かめ: ページに無い抜き書き・数字・税の減る額は出
   assert.equal(checkReading({ ...good, cases: [{ text: '事業のための支出', holds: 'unknown', matters: false }] }, [p], []).sure, true);
 });
 
+test('確かめ: 前提・これからすること・めったに無い例外は聞かずに答え、見せられない前提と、違うと言われた前提では言い切らない', () => {
+  const p = readTaxPage(page('No.1 見本', '<p>手話通訳の報酬は、翻訳や通訳の報酬にあたらず、源泉徴収の対象とはなりません。</p>'), RULE_QUOTES.cap.url, '');
+  const read = (c: object, denied: string[] = []) => checkReading({ answered: true, conclusion: '源泉徴収は要りません。', cases: [{ text: '払う相手は、日本に住んでいる', holds: 'unknown', ...c }], quotes: [{ page: 1, text: '手話通訳の報酬は、翻訳や通訳の報酬にあたらず、源泉徴収の対象とはなりません。' }] }, [p], [], denied);
+  for (const [treat, holds] of [['premise', 'assumed'], ['todo', 'todo'], ['rare', 'rare']] as const) assert.deepEqual([read({ treat }).sure, read({ treat }).cases[0]!.holds], [true, holds]);
+  for (const treat of ['ask', '', 'toString', undefined]) assert.deepEqual([read({ treat }).sure, read({ treat }).found], [false, true], `${treat}: 聞く`);
+  assert.equal(read({ treat: 'premise', text: '払う額は 777 円まで' }).sure, false, 'ページに無い数字で落とした前提は、見せられないので置かない');
+  assert.equal(read({ treat: 'premise' }, ['払う相手は、日本に住んでいる']).sure, false);
+});
+
 // ---- 会社の帳簿から、残すところまで ---------------------------------------------------------------
 
 /** 使う決まりの文がすべて載った、国税庁のページの見本。 */
@@ -304,6 +313,20 @@ test('同じことを扱った質疑応答事例があれば、一緒に読む�
   assert.deepEqual([s.answer.state, s.answer.conclusion, s.answer.asks], ['answer', '修繕費にできます。', []]);
   const e = await shop([wall, { cases: ['04/02'] }, { ...read, answered: false }], pages);
   assert.equal((await e.ask({ question: 'アパートの壁紙を 200 万円で張り替えた。修繕費でいい？' })).answer.state, 'ask', '事例で決まらなければ、聞く');
+});
+
+test('前提が違うと言われたら、前の答えを残して、新しく答え直す', async () => {
+  const quotes = [{ page: 1, text: RULE_QUOTES.cap.text }];
+  const premise = { text: '払う相手は、日本に住んでいる', holds: 'unknown', treat: 'premise' };
+  const c = await shop([{ kind: 'tax', topic: 'rule', values: {}, pages: [/(\d+)\.htm/.exec(RULE_QUOTES.cap.url)![1]], rest: 'x' }, { answered: true, conclusion: '引きません。', cases: [premise], quotes, more: [1] }, { answered: true, conclusion: '引きます。', cases: [{ ...premise, holds: 'no' }], quotes }]);
+  const a = await c.ask({ question: '手話通訳の人に払う。源泉徴収はいる？' });
+  assert.deepEqual([a.answer.state, a.answer.conclusion, a.answer.cases], ['answer', '引きません。', [{ text: premise.text, holds: 'assumed' }]]);
+  assert.ok('error' in await c.service.question(c.me, { id: a.id, wrong: ['聞かれていないこと'] }), '前の答えに無い前提は受け取らない');
+  const b = await c.ask({ id: a.id, wrong: [premise.text] });
+  assert.notEqual(b.id, a.id);
+  assert.deepEqual([b.answer.conclusion, b.facts.map((f) => [f.label, f.text])], ['引きます。', [[premise.text, '違う']]]);
+  assert.match(c.prompts.at(-1)!, /払う相手は、日本に住んでいる → 違う/);
+  assert.deepEqual(ok(await c.service.tax.list(c.me)).answers.map((r) => r.answer.conclusion), ['引きます。', '引きません。'], '前の答えも残る');
 });
 
 test('仕訳から聞くと、額と日が入り、もう費用に入っている分を 2 度引かない', async () => {

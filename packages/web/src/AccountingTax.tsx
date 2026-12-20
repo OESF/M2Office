@@ -11,19 +11,25 @@ import { yen } from './ExpenseForm.js';
 /** 仕訳から税の質問をするときに、相談の欄へ渡すもの。 */
 export interface TaxSeed { entryId: string; label: string }
 
-const HOLDS: Record<BkTaxCase['holds'], string> = { yes: '満たす', no: '満たさない', unknown: '分からない' };
+const HOLDS: Record<BkTaxCase['holds'], string> = { yes: '満たす', no: '満たさない', unknown: '分からない', assumed: '前提', todo: 'これからすること', rare: 'めったに無い例外' };
 const signed = (n: number | null): string => (n === null ? '—' : n === 0 ? '変わらない' : `${n > 0 ? '+' : '−'}${yen(Math.abs(n))}`);
 const day = (d: string): string => `${d.slice(0, 4)} 年 ${Number(d.slice(5, 7))} 月 ${Number(d.slice(8, 10))} 日`;
 
-/** 税の質問への答え。`onAnswer` を渡すと、聞かれたことに答える欄が出る。 */
-export function TaxAnswer({ r, busy, onAnswer, onSlip }: { r: BkTaxRecord; busy: boolean; onAnswer?: (answers: Record<string, string>) => void; onSlip?: (words: string) => void }) {
+/** 税の質問への答え。`onAnswer` を渡すと、聞かれたことに答える欄が、`onWrong` を渡すと、違う前提を直すボタンが出る。 */
+export function TaxAnswer({ r, busy, onAnswer, onWrong, onSlip }: { r: BkTaxRecord; busy: boolean; onAnswer?: (answers: Record<string, string>) => void; onWrong?: (premise: string) => void; onSlip?: (words: string) => void }) {
   const a = r.answer;
+  const premises = a.state === 'answer' ? a.cases.filter((c) => c.holds === 'assumed') : [];
   const money = a.options.some((o) => o.tax !== null || o.expense !== null);
   return (
     <div className="bk-advice bk-tax">
       <p className="bk-question">{r.question}</p>
       {a.conclusion && <p className="bk-conclusion">{a.conclusion}</p>}
       {r.facts.length > 0 && <p className="muted small">{r.facts.map((f) => `${f.label} → ${f.text}`).join('／')}</p>}
+      {premises.length > 0 && (
+        <section><h3>この答えの前提</h3>
+          <ul className="bk-premises">{premises.map((c) => <li key={c.text}><span>{c.text}</span>{onWrong && <button className="btn ghost small" disabled={busy} aria-label={`「${c.text}」は違う`} onClick={() => onWrong(c.text)}>違う</button>}</li>)}</ul>
+        </section>
+      )}
       {a.asks.length > 0 && onAnswer && <AskForm key={a.asks.map((q) => q.key + q.label).join()} asks={a.asks} busy={busy} onAnswer={onAnswer} />}
       {a.options.length > 0 && (
         <div className="table-scroll"><table className="table bk-table bk-return">

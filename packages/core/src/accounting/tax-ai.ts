@@ -4,7 +4,7 @@
  * **AI の覚えている税の知識は使わない。** 返った文は、抜き書き・額・率・日付を、読んだページと計算の結果に突き合わせ、合わない文を落とす。
  */
 
-import { BK_MEASURES, BK_TAX_LIMITS, BK_TAX_TOPICS, datesIn, type BkTaxAsk, type BkTaxCase, type BkTaxFact, type BkTaxTopic, type BkTaxWork } from '@m2office/shared';
+import { BK_MEASURES, BK_TAX_LIMITS, BK_TAX_TOPICS, datesIn, plainText, type BkTaxAsk, type BkTaxCase, type BkTaxFact, type BkTaxTopic, type BkTaxWork } from '@m2office/shared';
 import { completeJson } from '../expenses/json.js';
 import type { LlmProvider } from '../llm/provider.js';
 import { grounded, numbersIn } from './advice.js';
@@ -66,7 +66,7 @@ const kindPrompt = (question: string): string => [
   '会社の人の質問を分けてください。答えは書かないでください。', 'kind は次のどれか:',
   '- tax: 会社の税の決まり・処理・届出・印紙・源泉徴収の質問（「これは経費になる？」「印紙はいる？」「どちらの処理が得？」「いつまでに届け出る？」「給与として課税される？」）',
   '- advice: 経営の相談と、数字を知りたいだけの質問（「人を増やせる？」「利益が減ったのはなぜ」「今年の税金はいくら」「何か節税できる？」）',
-  '- outside: 会社の会計の対象でないもの。outside に personal（個人の所得税・相続・贈与）、local（地方税の決まり）、labor（社会保険・労務）、overseas（海外・合併や分割・グループの会社）、dispute（税務署との争い・調査で通るか）のどれかを入れる',
+  '- outside: 会社の会計の対象でないもの。outside に personal（個人の所得税・相続・贈与）、local（地方税の決まり）、labor（社会保険・労務）、overseas（海外・合併や分割・グループの会社）、dispute（税務署との争い・調査で通るか。**取引先がお金を払ってくれない・貸倒れにできるか、は tax**）のどれかを入れる',
   '- refuse: 事実に合わない処理の頼み（売上を抜く・無い経費を足す・日付や相手や金額を変える・私用の支払いを経費に見せる）。知らずに「経費になる？」と聞いているだけなら refuse ではなく tax',
   '次の形の JSON だけを返してください: {"kind":"tax","outside":null}', DATA, `質問: ${JSON.stringify(question)}`,
 ].join('\n');
@@ -140,20 +140,28 @@ export interface TaxReading {
   quotes: { url: string; text: string }[];
   /** もっと読みたいページ */
   more: string[];
-  /** 言い切ってよいか（結論の文が残り、抜き書きがあり、結論を分ける分からない条件が無い） */
+  /** 言い切ってよいか（結論の文が残り、抜き書きがあり、聞かないと決まらない条件が無い） */
   sure: boolean;
+  /** 読んだページに、答えのもとがあったか。あれば、足りないのは会社の事実なので、ページを読み足さない */
+  found: boolean;
   dropped: number;
 }
 
 /** 税や手元のお金が増減する額を言う文か（額は、決まった計算だけが作る）。 */
 const SAYS_EFFECT = /(税|手元|節税).{0,24}[\d,]+\s?(万|千|億)?円.{0,12}(減|増|浮|安|得|戻)/;
 
+/** 会社が「違う」と答えた前提の、事実としての答えの言葉。 */
+export const DENIED = '違う';
+/** 分からない条件を、聞かずに答えるときの扱い。AI の言葉から、画面の言葉へ。 */
+const WITHOUT_ASKING: Record<string, BkTaxCase['holds']> = { premise: 'assumed', todo: 'todo', rare: 'rare' };
+
 /**
  * 返った答えを、読んだページに突き合わせる。
  *
  * @param said 使ってよい数字のもと（質問・会社が答えたこと・会社の事実）
+ * @param denied 会社が「違う」と答えた前提。もう 1 度前提に置いた答えは、言い切らない
  */
-export function checkReading(answer: unknown, pages: TaxPage[], said: string[]): TaxReading {
+export function checkReading(answer: unknown, pages: TaxPage[], said: string[], denied: string[] = []): TaxReading {
   const o = obj(answer);
   let dropped = 0;
   const allowed = [...pages.map((p) => p.text), ...said].flatMap(numbersIn);
@@ -175,8 +183,12 @@ export function checkReading(answer: unknown, pages: TaxPage[], said: string[]):
   let open = false;
   const cases = arr(o['cases'], GUARD.items).map(obj).flatMap((c): BkTaxCase[] => {
     const text = clean(c['text']);
-    const holds = c['holds'] === 'yes' ? 'yes' : c['holds'] === 'no' ? 'no' : 'unknown';
-    if (holds === 'unknown' && c['matters'] !== false) open = true;
+    const matters = c['matters'] !== false;
+    const treat = str(c['treat'], 20);
+    let holds: BkTaxCase['holds'] = c['holds'] === 'yes' || c['holds'] === 'no' ? c['holds'] : matters && Object.hasOwn(WITHOUT_ASKING, treat) ? WITHOUT_ASKING[treat]! : 'unknown';
+    if (holds === 'assumed' && denied.some((d) => plainText(d) === plainText(text))) holds = 'unknown';
+    // 前提は、見せられるときだけ置ける（数字がページに無いなどで文を落としたら、黙って決めつけたことになる）
+    if (matters && (holds === 'unknown' || (holds === 'assumed' && !text))) open = true;
     return text ? [{ text, holds }] : [];
   });
   const asks = arr(o['asks'], BK_TAX_LIMITS.asks).map(obj).flatMap((a, n): BkTaxAsk[] => {
@@ -186,9 +198,10 @@ export function checkReading(answer: unknown, pages: TaxPage[], said: string[]):
   });
   const links = pages.flatMap((p) => p.links);
   const conclusion = clean(o['conclusion']);
+  const found = o['answered'] === true && !!conclusion && quotes.length > 0;
   return {
     conclusion, cases, asks, todo: arr(o['todo'], GUARD.items).map(clean).filter(Boolean), quotes, dropped,
-    more: arr(o['more'], 2).flatMap((n) => { const l = links[Number(n) - 1]; return l ? [l.url] : []; }), sure: o['answered'] === true && !!conclusion && quotes.length > 0 && !open,
+    more: arr(o['more'], 2).flatMap((n) => { const l = links[Number(n) - 1]; return l ? [l.url] : []; }), found, sure: found && !open,
   };
 }
 
@@ -199,25 +212,43 @@ export function checkReading(answer: unknown, pages: TaxPage[], said: string[]):
  * @param given 決まった計算がもう出した結論（あれば、残りの点だけを答えさせる）
  * @throws 推論が使えない・答えを読めないとき
  */
-export async function readTax(llm: LlmProvider, i: { question: string; today: string; pages: TaxPage[]; company: string[]; facts: BkTaxFact[]; given: string; last: boolean }): Promise<TaxReading> {
+export async function readTax(llm: LlmProvider, i: { question: string; today: string; pages: TaxPage[]; company: string[]; facts: BkTaxFact[]; given: string; /** 計算に要る事実。前提に置かせない */ needs: string[]; last: boolean }): Promise<TaxReading> {
   const links = i.pages.flatMap((p) => p.links);
   const said = [i.question, ...i.company, ...i.facts.map((f) => `${f.label} ${f.text}`)];
   return checkReading(await completeJson(llm, [
     'あなたは、会社の人の税の質問に、国税庁のページだけを根拠に答えます。', `今日は ${i.today} です。`,
     '守ること:',
     '- 下のページに書いてあることだけで答える。覚えている税の知識で補わない。ページに無ければ answered を false にする',
-    '- 条件を 1 つずつ cases に書き、会社に当てはめる: yes=満たす、no=満たさない、unknown=会社の事実から分からない。分からなくても結論が変わらない条件は matters を false にする',
-    `- 結論を分ける事実が分からなければ、asks に ${BK_TAX_LIMITS.asks} つまで質問を書く。帳簿から分かること・もう答えてもらったことは聞かない。選べるなら choices を 2〜5 つ付ける`,
-    '- 条件がすべてそろったら、conclusion で「費用にできます」のように言い切る。「一般には」「税理士に」と書かない。足りなければ、条件ごとの結論を書く',
+    '- 結論に関わる条件を 1 つずつ cases に書き、会社に当てはめる: yes=満たす、no=満たさない、unknown=会社の事実から分からない。質問に書いてあることは、そのまま信じて yes か no にする。分からなくても結論が変わらない条件は matters を false にする',
+    '- unknown の条件には、扱いを treat に書く。**聞くのは、答えによって結論が変わり、会社によってふつうに分かれることだけ**:',
+    '  - "premise": 質問の書き方から、そうだと読めること。違っていれば、ふつうは質問に書くはずのこと（払う相手は日本に住んでいる、もう使い始めている、従業員ではなく外の人、など）。「届け出た」「契約した」と書いてある手続きは、期限と決まりのとおりに済ませたもの、「○○代を渡した」は、かかった額を渡したものと読む。前提に置いて答える。text は、会社の人が読んで「違う」と言える短い文にする（例「手話通訳の人は、日本に住んでいる」）',
+    '  - "todo": これからすれば満たせること（帳簿で費用にする、書類に書いておく、期限までに出す、など）。todo にも、することとして書く',
+    '  - "rare": 当てはまる会社がめったに無い例外の道や、ほかの条件で結論がもう決まっていること。例外に当てはまらないものとして答える',
+    '  - "ask": そのほか。**額・割合・日数・人数・年数が決まりの線を越えるかが、質問からも会社の事実からも分からないときは、必ず ask にする**（従業員が払う割合、旅行の日数、勤めた年数など）。premise か ask か迷えば ask',
+    '- 言うまでもないことは cases に書かない: 隠したり偽ったりしていない、ふつうの額である、何年も前に決まりが変わった日より後のことである、など。premise は、本当に違うことがありそうなものだけにする',
+    ...(i.needs.length > 0 ? [`- 次のことは、ページの事例が質問と同じ物・同じ工事を扱っていて、それで決まるのでなければ、premise にせず必ず ask にする: ${i.needs.join('／')}`] : []),
+    `- treat が ask の条件があるときだけ、asks に ${BK_TAX_LIMITS.asks} つまで質問を書く。帳簿から分かること・もう答えてもらったことは聞かない。選べるなら choices を 2〜5 つ付ける`,
+    `- 「会社が答えたこと」で「${DENIED}」となっている文は、成り立たないものとして答え直す`,
+    '- ask の条件が無ければ、conclusion の 1 文目で「費用にできます」のように言い切る。「一般には」「税理士に」と書かない。premise と todo は別に見せるので、conclusion では繰り返さない。ask の条件があれば、条件ごとの結論を書く',
     '- 数字・率・日付は、ページか質問にあるものを、そのまま使う。計算しない。税がいくら減るか・増えるかは書かない',
     '- quotes には、根拠にした文を、ページの文のまま、途中を省かず 1 文で抜き書きする（1〜3 つ）。page はページの番号',
     '- todo には、残す書類・出す届出など、ページから言える「すること」を書く', ...(i.last ? [] : ['- 答えが別のページにありそうなら、more に「つながる先」の番号を 2 つまで書く']),
     '- 専門の言葉には、短い説明を添える。「損金」は「税の計算での費用」のように言い換える',
-    '次の形の JSON だけを返してください: {"answered":true,"conclusion":"","cases":[{"text":"","holds":"yes","matters":true}],"asks":[{"label":"","choices":[]}],"todo":[],"quotes":[{"page":1,"text":""}],"more":[]}', DATA,
+    '次の形の JSON だけを返してください: {"answered":true,"conclusion":"","cases":[{"text":"","holds":"unknown","treat":"premise","matters":true}],"asks":[{"label":"","choices":[]}],"todo":[],"quotes":[{"page":1,"text":""}],"more":[]}', DATA,
     i.given ? `決まった計算で、次の答えはもう出ています。これに触れず、残りの点だけに答えてください: ${i.given}` : '', `質問: ${JSON.stringify(i.question)}`, `会社の事実:\n${i.company.map((x) => `- ${x}`).join('\n')}`,
     i.facts.length > 0 ? `会社が答えたこと:\n${i.facts.map((f) => `- ${f.label} → ${f.text}`).join('\n')}` : '',
     ...i.pages.map((p, n) => `--- ページ ${n + 1}: ${p.title}（${p.asOf ? `${p.asOf} 現在の法令` : '法令の時点は書かれていない'}）\n${p.text}`), links.length > 0 && !i.last ? `つながる先:\n${links.map((l, n) => `${n + 1} ${l.title}`).join('\n')}` : '',
-  ].filter(Boolean).join('\n'), 'advanced'), i.pages, said);
+  ].filter(Boolean).join('\n'), 'advanced'), i.pages, said, i.facts.filter((f) => f.value === DENIED).map((f) => f.label));
+}
+
+/**
+ * 会社が「違う」と言った前提を、事実の形にする。
+ *
+ * @param v 前提の文の並び。前の答えで前提に置いたものだけを受け取る
+ */
+export function readDenied(v: unknown, cases: BkTaxCase[], from: number): BkTaxFact[] {
+  const said = arr(v, GUARD.items).map((x) => plainText(str(x, GUARD.chars)));
+  return cases.filter((c) => c.holds === 'assumed' && said.includes(plainText(c.text))).map((c, n) => ({ key: `premise${from + n + 1}`, label: c.text, value: DENIED, text: DENIED }));
 }
 
 /** 会社の答えを、事実の形にする。読めない答えは除く。 */

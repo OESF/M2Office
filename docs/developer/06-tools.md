@@ -291,7 +291,7 @@
 | `accounting.advise` | `question`: 相談したいこと（省けば今月の読み） |
 | `accounting.numbers` | `month`: 月（YYYY-MM）。省けば今月、`from`: 科目の額を足し始める月（YYYY-MM）。省けば month と同じ、`account`: 科目の名前（科目ごとの額が要るとき）、`search`: 相手や摘要の言葉（仕訳を探すとき） |
 | `accounting.outlook` | `measure`: wages: 賃上げの税額控除、invest: 設備の特例（中小企業投資促進税制）、strengthen: 設備の特例（経営強化税制）、small: 少額の資産を全額費用に、fund: 経営セーフティ共済、bonus: 決算の賞与、prepay: 1 年分の前払い、consumption: 消費税の計算方法、carryback: 赤字を前の年度に戻す（wages・invest・strengthen・small・fund・bonus・prepay・consumption・carryback）、`amount`: その特例に使う額（円）。言われていなければ省く |
-| `accounting.tax` | `question`: 税の質問（利用者の言葉のまま）、`id`: 続きを答えるときの、前の返事の id、`answers`: 続きの答え |
+| `accounting.tax` | `question`: 税の質問（利用者の言葉のまま）、`id`: 続きを答えるときの、前の返事の id、`answers`: 続きの答え、`wrong`: 利用者が違うと言った前提（cases の text のまま）。id と一緒に渡す |
 | `accounting.what_if` | `question`（必須）: 条件の言葉 |
 | `announcements.closures` | なし |
 | `announcements.list` | なし |

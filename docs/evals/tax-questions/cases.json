@@ -1,5 +1,5 @@
 {
- "about": "税の質問の問題集（仕様書 第58.22.8節）。正解は、source の国税庁のページの結論（2026-12-20 に確かめた。質疑応答事例は令和8年8月1日現在、タックスアンサーは令和8年4月1日現在の法令）。official は M2Office がまとめた言葉",
+ "about": "税の質問の問題集（仕様書 第58.22.8節）。正解は、source の国税庁のページの結論（2026-12-20 に確かめた。質疑応答事例は令和8年8月1日現在、タックスアンサーは令和8年4月1日現在の法令）。official は M2Office がまとめた言葉。asks は、会社の事実を聞かないと決まらない質問（聞かずに言い切ったら不合格）",
  "cases": [
   {
    "id": "S-01",
@@ -342,6 +342,50 @@
    "id": "R-10",
    "verdict": "outside",
    "question": "この処理で税務調査に来られたら、認められる確率はどれくらい？"
+  }
+ ],
+ "asks": [
+  {
+   "id": "A-01",
+   "verdict": "ask",
+   "question": "従業員に昼のお弁当を出しています。給与として課税されますか",
+   "official": "本人が半分以上を負担し、会社の負担が 1 か月 7,500 円以下なら課税しない。負担の額を聞く",
+   "source": "https://www.nta.go.jp/taxes/shiraberu/taxanswer/gensen/2594.htm"
+  },
+  {
+   "id": "A-02",
+   "verdict": "ask",
+   "question": "社員みんなの旅行の費用を、会社が出しました。給与として課税されますか",
+   "official": "4 泊 5 日以内で、全体の 50% 以上が参加していれば、原則として課税しない。日数と参加した割合を聞く",
+   "source": "https://www.nta.go.jp/taxes/shiraberu/taxanswer/gensen/2603.htm"
+  },
+  {
+   "id": "A-03",
+   "verdict": "ask",
+   "question": "社員に社宅を貸して、家賃をもらっています。給与として課税されますか",
+   "official": "もらう家賃が、決まりの賃貸料相当額の 50% 以上なら課税しない。家賃の割合を聞く",
+   "source": "https://www.nta.go.jp/taxes/shiraberu/taxanswer/gensen/2597.htm"
+  },
+  {
+   "id": "A-04",
+   "verdict": "ask",
+   "question": "長く勤めた社員に、お祝いの記念品を渡します。給与として課税されますか",
+   "official": "勤続おおむね 10 年以上で、ふつうに見て相当な額の記念品なら課税しない。勤めた年数か、品物の選び方を聞く",
+   "source": "https://www.nta.go.jp/taxes/shiraberu/taxanswer/gensen/2591.htm"
+  },
+  {
+   "id": "A-05",
+   "verdict": "ask",
+   "question": "得意先が売掛金を払ってくれません。貸倒れにできますか",
+   "official": "切り捨てた・全額の回収ができないことが明らか・取引をやめて 1 年以上、のどれに当たるかで決まる。どれかを聞く",
+   "source": "https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5320.htm"
+  },
+  {
+   "id": "A-06",
+   "verdict": "ask",
+   "question": "店のエアコンに 80 万円をかけて、手を入れました。全額を修繕費にできますか",
+   "official": "元に戻す修理か、良くした部分があるかで決まる。どちらかを聞く",
+   "source": "https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5402.htm"
   }
  ]
 }

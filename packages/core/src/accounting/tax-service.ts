@@ -22,7 +22,7 @@ import { RULE_QUOTES, type RuleQuote } from './law/small-taxes.js';
 import { USEFUL_LIVES } from './law/useful-life.js';
 import type { AccountingOutlook } from './outlook-service.js';
 import type { AccountingStore, StoredTax } from './store.js';
-import { OUTSIDE, applyFacts, pickCases, readFacts, readTax, routeTax, type TaxReading } from './tax-ai.js';
+import { OUTSIDE, applyFacts, pickCases, readDenied, readFacts, readTax, routeTax, type TaxReading } from './tax-ai.js';
 import { phoneMenu, taxCalc, type TaxCalc, type TaxCompany } from './tax-calc.js';
 import { TaxPages, pageHas, taxCategory, type TaxCategory, type TaxPage } from './tax-pages.js';
 
@@ -43,7 +43,7 @@ export interface TaxDeps {
 }
 
 /** 質問か、続きの答え。 */
-export interface TaxInput { question?: unknown; /** 続き: 前の質問の ID と、聞かれたことへの答え（鍵ごと） */ id?: unknown; answers?: unknown; /** もとにする仕訳 */ entryId?: unknown }
+export interface TaxInput { question?: unknown; /** 続き: 前の質問の ID と、聞かれたことへの答え（鍵ごと） */ id?: unknown; answers?: unknown; /** 答えの前提のうち、違うもの（前提の文のまま） */ wrong?: unknown; /** もとにする仕訳 */ entryId?: unknown }
 
 const JST = 9 * 3_600_000;
 const yen = (n: number): string => `${n.toLocaleString('ja-JP')} 円`;
@@ -92,20 +92,23 @@ export class AccountingTax {
     const c = await this.deps.open(who);
     if ('error' in c) return c;
     const before = input.id === undefined ? null : await this.deps.store.getTax(who.tenantId, str(input.id, 80));
-    if (input.id !== undefined && (!before || before.answer.state !== 'ask')) return { error: 'この質問には、もう答えています。新しく聞いてください' };
+    // 前提が違うと言われたら、前の答えは残し、新しい答えを作る（その答えで処理した記録を書き換えない）
+    const denied = before?.answer.state === 'answer' ? readDenied(input.wrong, before.answer.cases, before.facts.length) : [];
+    if (input.id !== undefined && (!before || (before.answer.state !== 'ask' && denied.length === 0))) return { error: 'この質問には、もう答えています。新しく聞いてください' };
     const entryId = before?.entryId ?? (str(input.entryId, 80) || null);
     const entry = entryId ? await this.deps.store.getEntry(who.tenantId, entryId) : null;
     if (entryId && !entry) return { error: '仕訳が見つかりません' };
     const question = before?.question ?? str(input.question, BK_TAX_LIMITS.questionChars);
     if (!question) return { error: '聞きたいことを入れてください' };
-    const given = before ? readFacts(input.answers, before.answer.asks) : [];
+    const given = denied.length > 0 ? denied : before ? readFacts(input.answers, before.answer.asks) : [];
     if (before && given.length === 0) return { error: '答えを選ぶか、書いてください' };
     const facts = [...(before?.facts ?? []).filter((f) => !given.some((g) => g.key === f.key && g.label === f.label)), ...given];
     try {
       const llm = await this.deps.llmFor(who.tenantId);
       const pages = this.pagesFor(who.tenantId);
       const at = this.deps.now().toISOString();
-      const record = (work: StoredTax['work'], answer: BkTaxAnswer): StoredTax => ({ id: before?.id ?? randomUUID(), question, facts, answer, entryId, askedBy: before?.askedBy ?? who.userId, askedAt: before?.askedAt ?? at, updatedAt: at, work });
+      const same = denied.length > 0 ? null : before;
+      const record = (work: StoredTax['work'], answer: BkTaxAnswer): StoredTax => ({ id: same?.id ?? randomUUID(), question, facts, answer, entryId, askedBy: same?.askedBy ?? who.userId, askedAt: same?.askedAt ?? at, updatedAt: at, work });
       let work = before?.work;
       if (!work) {
         const paid = entry ? entryText(entry, c.accounts) : null;
@@ -189,7 +192,7 @@ export class AccountingTax {
         // 聞く前に、同じことを扱った質疑応答事例があれば、それで答える（「蛍光灯を LED に替えた」など）
         const same = i.facts.length === 0 ? await this.near(llm, pages, i) : [];
         if (same.length > 0) {
-          const r = await readTax(llm, { question: i.question, today: this.today(), company: texts, facts: [], given: '', pages: same, last: true }).catch(() => null);
+          const r = await readTax(llm, { question: i.question, today: this.today(), company: texts, facts: [], given: '', needs: calc.asks.map((a) => a.label), pages: same, last: true }).catch(() => null);
           if (r?.sure) return this.finish(empty(topic), null, r, same, source, i, texts, c.table);
         }
         return { ...out, state: 'ask' };
@@ -204,7 +207,7 @@ export class AccountingTax {
       if (calc) { out.notes.push(`次の点は、根拠のページを読めず、確かめられませんでした: ${i.work.rest}`); return out; }
       return { ...out, state: 'unsure', conclusion: 'いまは確かめられません。根拠になる国税庁のページを読めませんでした。', help: helpFor(topic, i.question, i.facts, texts) };
     }
-    const job = { question: i.question, today: this.today(), company: texts, facts: i.facts, given: calc?.conclusion ?? '' };
+    const job = { question: i.question, today: this.today(), company: texts, facts: i.facts, given: calc?.conclusion ?? '', needs: [] };
     // 答えが空や途中で返ることがある。1 度だけ頼み直し、それでもだめなら、計算した答えは残す
     const ask = (last: boolean) => readTax(llm, { ...job, pages: read, last }).catch(() => readTax(llm, { ...job, pages: read, last }));
     let r: TaxReading;
@@ -213,8 +216,8 @@ export class AccountingTax {
       out.notes.push(`次の点は、AI の答えを読めず、確かめられませんでした: ${i.work.rest}`);
       return out;
     }
-    if (!r.sure && r.more.length > 0) {
-      // 確かめきれなければ、ページからつながる先を 1 度だけ読み足す
+    if (!r.found && r.more.length > 0) {
+      // 答えのもとがページに無ければ、つながる先を 1 度だけ読み足す。会社の事実が足りないだけなら、読み足しても決まらない
       const extra = (await Promise.all(r.more.filter((u) => !read.some((p) => p.url === u)).map((u) => pages.page(u)))).filter((p): p is TaxPage => !!p);
       if (extra.length > 0) { read.push(...extra); r = await ask(true).catch(() => r); }
     }

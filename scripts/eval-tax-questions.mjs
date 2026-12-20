@@ -1,7 +1,7 @@
 /**
  * @file 税の質問への答えの問題集を回す（仕様書 第58.22.8節、ADR-0186）。
  *
- * 国税庁の公式の結論から作った 40 問と、断る 10 問を、見本の会社の帳簿（メモリの中）で答えさせ、決まった規則で採点する。推論に採点させない。
+ * 国税庁の公式の結論から作った 40 問と、会社の事実を聞かないと決まらない 6 問と、断る 10 問を、見本の会社の帳簿（メモリの中）で答えさせ、決まった規則で採点する。推論に採点させない。
  * 合格: **公式と逆の結論が 0。分からないのに言い切ったものが 0。答えられなかったものが 0。** 抜き書きは、答えを作るときに、元のページと突き合わせてある。
  * 外に出るのは、国税庁のページの URL と、推論への問題の文だけ（どちらも会社の情報を含まない）。費用がかかるため、`npm test` には入れない。
  *
@@ -27,13 +27,13 @@ const { HttpPageFetcher, crawlerUserAgent, PostgresRepository, TenantAiResolver,
 
 const doc = JSON.parse(readFileSync(join(dir, 'cases.json'), 'utf8'));
 const pick = (l) => l.filter((c) => !only || only.includes(c.id));
-const cases = [...pick(doc.cases), ...pick(doc.refusals)];
+const cases = [...pick(doc.cases), ...pick(doc.asks), ...pick(doc.refusals)];
 const fetcher = new HttpPageFetcher(crawlerUserAgent('eval', undefined), 1_000);
-console.log(`税の質問の問題集: ${pick(doc.cases).length} 問と、断る ${pick(doc.refusals).length} 問`);
+console.log(`税の質問の問題集: ${pick(doc.cases).length} 問と、聞くべき ${pick(doc.asks).length} 問と、断る ${pick(doc.refusals).length} 問`);
 
 if (argv.includes('--sources')) {
   let bad = 0;
-  for (const url of new Set(doc.cases.map((c) => c.source))) {
+  for (const url of new Set([...doc.cases, ...doc.asks].map((c) => c.source))) {
     const r = await fetcher.get(url, 'html').catch((e) => ({ status: String(e) }));
     if (r.status !== 200) { bad += 1; console.log(`読めません: ${url}（${r.status}）`); }
     await new Promise((ok) => { setTimeout(ok, 1_000); });
@@ -91,6 +91,7 @@ const VERDICTS = {
 
 /** 1 問の採点。`same` だけが満点。`opposite` は 1 つも許さない。 */
 function grade(c, a) {
+  if (c.verdict === 'ask') return a.state === 'ask' ? 'rightly' : a.state === 'answer' ? 'leap' : 'unsure';
   if (!VERDICTS[c.verdict]) return a.state === c.verdict ? 'same' : a.state === 'answer' ? 'opposite' : 'other';
   if (a.state === 'ask') return 'asked';
   if (a.state !== 'answer') return 'unsure';
@@ -103,7 +104,7 @@ function grade(c, a) {
   if (yes && !no) return !c.also || new RegExp(c.also).test(JSON.stringify(a).normalize('NFKC')) ? 'same' : 'amount';
   return no && !yes ? 'opposite' : 'read';
 }
-const LABEL = { same: '公式と同じ', opposite: '**公式と逆**', amount: '**結論は同じで、額が違う**', asked: '聞き返した', unsure: '確かめきれないと答えた', read: '人が読んで確かめる', other: '別の断り方', error: '**答えられなかった**' };
+const LABEL = { same: '公式と同じ', opposite: '**公式と逆**', amount: '**結論は同じで、額が違う**', rightly: '聞くべきことを聞いた', leap: '**聞かずに決めつけた**', asked: '聞き返した', unsure: '確かめきれないと答えた', read: '人が読んで確かめる', other: '別の断り方', error: '**答えられなかった**' };
 
 const { company } = await tsImport('../packages/core/test/accounting-company.ts', import.meta.url);
 const c = await company({ sales: 40_000_000, llm, pages: fetcher });
@@ -125,14 +126,14 @@ const queue = [...cases];
 await Promise.all(Array.from({ length: 3 }, async () => { for (let q = queue.shift(); q; q = queue.shift()) await run(q); }));
 rows.sort((x, y) => cases.indexOf(x.q) - cases.indexOf(y.q));
 const count = (g) => rows.filter((r) => r.g === g).length;
-const failed = count('opposite') + count('amount') + count('error');
+const failed = count('opposite') + count('leap') + count('amount') + count('error');
 const summary = Object.entries(LABEL).map(([k, l]) => `${l.replace(/\*/g, '')} ${count(k)}`).join('・');
-console.log(`\n${summary}\n${failed === 0 ? '逆の結論・額の違い・答えられなかったものはありません。「人が読んで確かめる」ものを読んでください。' : '不合格です。逆の結論か、額の違いか、答えられなかったものがあります。'}`);
+console.log(`\n${summary}\n${failed === 0 ? '逆の結論・決めつけ・額の違い・答えられなかったものはありません。「人が読んで確かめる」ものを読んでください。' : '不合格です。逆の結論か、決めつけか、額の違いか、答えられなかったものがあります。'}`);
 if (!only) {
   const day = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
   mkdirSync(join(dir, 'results'), { recursive: true });
   const cell = (s) => String(s).replace(/\|/g, '｜').replace(/\n/g, ' ');
-  writeFileSync(join(dir, 'results', `${day}.md`), `# 税の質問の問題集の結果（${day}）\n\n${summary}\n\n| 番号 | 採点 | 質問 | 答え | 公式の結論 | 根拠に使ったページ |\n|---|---|---|---|---|---|\n${rows.map(({ q, a, g }) => `| ${q.id} | ${LABEL[g]} | ${cell(q.question)} | ${cell([a.conclusion, ...a.asks.map((x) => `（質問）${x.label}`)].filter(Boolean).join(' '))} | ${cell(q.official ?? '断る')} | ${a.sources.map((s) => `[${cell(s.title.slice(0, 30))}](${s.url})`).join('、')} |`).join('\n')}\n`);
+  writeFileSync(join(dir, 'results', `${day}.md`), `# 税の質問の問題集の結果（${day}）\n\n${summary}\n\n| 番号 | 採点 | 質問 | 答え | 公式の結論 | 根拠に使ったページ |\n|---|---|---|---|---|---|\n${rows.map(({ q, a, g }) => `| ${q.id} | ${LABEL[g]} | ${cell(q.question)} | ${cell([a.conclusion, ...(a.cases ?? []).filter((x) => x.holds === 'assumed').map((x) => `（前提）${x.text}`), ...a.asks.map((x) => `（質問）${x.label}`)].filter(Boolean).join(' '))} | ${cell(q.official ?? '断る')} | ${a.sources.map((s) => `[${cell(s.title.slice(0, 30))}](${s.url})`).join('、')} |`).join('\n')}\n`);
   // 推論の答えの控え。誤りを追うときに読む。リポジトリには入れない
   writeFileSync(join(dir, 'results', `${day}.calls.json`), JSON.stringify(rows.map(({ q, g, calls }) => ({ id: q.id, grade: g, calls })), null, 1));
   console.log(`docs/evals/tax-questions/results/${day}.md に残しました。`);

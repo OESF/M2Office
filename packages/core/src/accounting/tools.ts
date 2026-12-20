@@ -248,14 +248,15 @@ export const accountingTax: Tool = {
   activityLabel: '国税庁のページで確かめています',
   helpText: '「経費になる？」「印紙はいる？」などの税の質問に、国税庁のページと会社の帳簿を根拠に答えます',
   description: '会社の税の決まり・処理・届出・収入印紙・源泉徴収の質問に、国税庁のページを読んで、会社の帳簿に当てはめて答える。「店のエアコンを 45 万円で直した。経費になる？」「この契約書に印紙はいる？」に使う。question は、言われた言葉のまま（額・日・相手が個人か会社かを落とさない）。state が ask なら、asks の質問を利用者に聞き、'
-    + '答えをもらったら id と answers（「key=value」）で続ける。**conclusion と額をそのまま伝え、自分の知識で足したり変えたりしない。** unsure は確かめきれなかったもので、言い切らずに phone を伝える',
+    + '答えをもらったら id と answers（「key=value」）で続ける。**conclusion と額をそのまま伝え、自分の知識で足したり変えたりしない。** cases の holds が assumed のものは、答えの前提。結論のあとに「○○の前提です」と短く添え、違うと言われたら、id と wrong（前提の text のまま）で答え直す。 unsure は確かめきれなかったもので、言い切らずに phone を伝える',
   args: { properties: {
     question: { type: 'string', description: '税の質問（利用者の言葉のまま）' }, id: { type: 'string', description: '続きを答えるときの、前の返事の id' },
     answers: { type: 'array', description: '続きの答え', items: { type: 'string', description: '「key=value」の形。key は asks の key、value は利用者の答え（choices があれば、その値）。例: work=restore' } },
+    wrong: { type: 'array', description: '利用者が違うと言った前提（cases の text のまま）。id と一緒に渡す', items: { type: 'string', description: '前提の文' } },
   } },
   returns: { properties: {
     ...common('available', 'reason', 'untrusted'), id: opt(rStr('続きを答えるための ID')), state: opt(rStr('answer / ask / unsure / outside / refused')), conclusion: opt(rStr('結論')),
-    cases: opt(rArr(rObj({ text: rStr('条件'), holds: rStr('yes / no / unknown') }, '条件'), '条件と、会社への当てはめ')), figures: opt(rArr(rObj({ label: rStr('名前'), value: rStr('値') }, '値'), '計算に使った値')),
+    cases: opt(rArr(rObj({ text: rStr('条件'), holds: rStr('yes / no / unknown（分からない）/ assumed（前提に置いた）/ todo（これからすれば満たせる）/ rare（めったに無い例外）') }, '条件'), '条件と、会社への当てはめ')), figures: opt(rArr(rObj({ label: rStr('名前'), value: rStr('値') }, '値'), '計算に使った値')),
     options: opt(rArr(rObj({ label: rStr('処理'), expense: opt(rNum('今年の費用')), tax: opt(rNum('今年の税の増減')), cash: opt(rNum('手元のお金の増減')), later: rStr('来年度からのこと') }, '処理'), '選べる処理と、その違い')),
     asks: opt(rArr(rObj({ key: rStr('鍵'), label: rStr('質問'), choices: rArr(rStr('値: 言葉'), '選べる答え') }, '質問'), '利用者に聞くこと')), todo: opt(rArr(rStr('中身'), 'すること')), notes: opt(rArr(rStr('中身'), '添えること')), planned: opt(rArr(rStr('中身'), 'まだ法律になっていない予定')),
     sources: opt(rArr(rObj({ title: rStr('題名'), url: rStr('URL'), asOf: rStr('いつ現在の法令か') }, 'ページ'), '根拠のページ')), phone: opt(rStr('確かめる電話相談')), path: opt(rStr('画面の場所')),
@@ -264,7 +265,7 @@ export const accountingTax: Tool = {
     const service = ctx.accounting?.service;
     if (!service || !(await service.canView(who(ctx)))) return UNAVAILABLE;
     const answers = Array.isArray(args['answers']) ? Object.fromEntries(args['answers'].flatMap((a: unknown) => { const m = /^\s*(\w+)\s*[=:：＝]\s*(.+)$/s.exec(str(a)); return m ? [[m[1], m[2]]] : []; })) : {};
-    const r = await service.tax.ask(who(ctx), str(args['id']) ? { id: args['id'], answers } : { question: args['question'] });
+    const r = await service.tax.ask(who(ctx), str(args['id']) ? { id: args['id'], answers, wrong: args['wrong'] } : { question: args['question'] });
     if ('error' in r) return { available: false, reason: r.error };
     if ('advice' in r) return { available: false, reason: '税の決まりの質問ではありません。経営の相談は accounting.advise、税金の見込みは accounting.outlook で答えてください' };
     const a = r.tax.answer;

@@ -243,10 +243,10 @@ export function AccountingAdvice({ seed, onSeedEnd, onSlip }: { seed: TaxSeed | 
       {seed && <p className="small">{seed.label} について聞きます <button className="link small" onClick={onSeedEnd}>キャンセル</button></p>}
       <ExpenseNoteText note={note} />
       {answer && 'advice' in answer && <div className="card"><AdviceView a={answer.advice} onAnswer={(x) => setMemo(`${x} → `)} onAsk={question} /></div>}
-      {answer && 'tax' in answer && <div className="card"><TaxAnswer r={answer.tax} busy={!!busy} onAnswer={(answers) => void ask({ id: answer.tax.id, answers })} onSlip={onSlip} /></div>}
+      {answer && 'tax' in answer && <div className="card"><TaxAnswer r={answer.tax} busy={!!busy} onAnswer={(answers) => void ask({ id: answer.tax.id, answers })} onWrong={(premise) => void ask({ id: answer.tax.id, wrong: [premise] })} onSlip={onSlip} /></div>}
       {earlier.length > 0 && (
         <details className="exp-rules"><summary>これまでの税の質問（{earlier.length}）</summary>
-          {earlier.map((x) => <details key={x.id} className="bk-past"><summary>{x.question} <span className="small muted">{new Date(x.askedAt).toLocaleDateString('ja-JP', { timeZone: 'Asia/Tokyo' })}</span></summary><TaxAnswer r={x} busy={!!busy} onAnswer={(answers) => void ask({ id: x.id, answers })} onSlip={onSlip} /></details>)}
+          {earlier.map((x) => <details key={x.id} className="bk-past"><summary>{x.question} <span className="small muted">{new Date(x.askedAt).toLocaleDateString('ja-JP', { timeZone: 'Asia/Tokyo' })}</span></summary><TaxAnswer r={x} busy={!!busy} onAnswer={(answers) => void ask({ id: x.id, answers })} onWrong={(premise) => void ask({ id: x.id, wrong: [premise] })} onSlip={onSlip} /></details>)}
         </details>
       )}
       <WhatIf />

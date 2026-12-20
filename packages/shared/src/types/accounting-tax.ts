@@ -14,8 +14,13 @@ export type BkTaxTopic = keyof typeof BK_TAX_TOPICS;
 /** 答えの様子。`ask` は、結論を分ける事実が足りない。`unsure` は、公式のページで確かめきれなかった。 */
 export type BkTaxState = 'answer' | 'ask' | 'outside' | 'refused' | 'unsure';
 
-/** 条件を、会社に当てはめた結果。 */
-export interface BkTaxCase { text: string; holds: 'yes' | 'no' | 'unknown' }
+/**
+ * 条件を、会社に当てはめた結果。
+ *
+ * @remarks `assumed`・`todo`・`rare` は、会社の事実からは分からないが、聞かずに答えた条件（仕様書 第58.22.2節「聞くことの選び方」）。
+ * `assumed` は、ふつうはそうなので前提に置いたもの。**必ず答えと一緒に見せ、違えば答え直せるようにする。** `todo` はこれからすれば満たせること、`rare` はめったに無い例外
+ */
+export interface BkTaxCase { text: string; holds: 'yes' | 'no' | 'unknown' | 'assumed' | 'todo' | 'rare' }
 
 /** 選べる処理の 1 つ。額は、出せなければ `null`。 */
 export interface BkTaxOption {

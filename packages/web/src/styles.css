@@ -3870,6 +3870,10 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .bk-tax .bk-conclusion { font-size: calc(17px * var(--font-scale)); font-weight: 600; color: var(--ink); white-space: pre-line; }
 .bk-tax blockquote { margin: 6px 0 0; padding: 6px 12px; border-left: 3px solid var(--line); overflow-wrap: anywhere; white-space: pre-line; }
 .bk-tax fieldset legend { padding: 0 6px; }
+.bk-advice .bk-premises { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.bk-premises li { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.bk-premises li > span { min-width: 0; }
+.bk-premises li > .btn { flex: none; }
 .bk-source { margin-top: calc(10px * var(--space-scale)); }
 .bk-past { margin-top: calc(8px * var(--space-scale)); }
 .bk-past > summary { cursor: pointer; }

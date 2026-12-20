@@ -2713,7 +2713,7 @@ export const api = {
     statements: (from: string, to: string) => call<{ statements: BkStatements }>(`/accounting/statements?from=${from}&to=${to}`),
     ledger: (account: string, from: string, to: string) => call<{ account: BkAccount; opening: number; rows: { id: string; no: number; date: string; party: string; memo: string; other: string; debit: number; credit: number; balance: number }[] }>(`/accounting/ledger?${new URLSearchParams({ account, from, to })}`),
     advice: (fresh = false) => call<{ advice: BkAdvice }>(`/accounting/advice${fresh ? '?fresh=1' : ''}`),
-    consult: (input: { question: string; entryId?: string } | { id: string; answers: Record<string, string> }) => call<{ advice: BkAdvice } | { tax: BkTaxRecord }>('/accounting/consult', { method: 'POST', body: JSON.stringify(input) }),
+    consult: (input: { question: string; entryId?: string } | { id: string; answers: Record<string, string> } | { id: string; wrong: string[] }) => call<{ advice: BkAdvice } | { tax: BkTaxRecord }>('/accounting/consult', { method: 'POST', body: JSON.stringify(input) }),
     taxAnswers: () => call<{ answers: BkTaxRecord[] }>('/accounting/tax'),
     whatIf: (input: { question?: string; params?: BkWhatIf }) => call<{ params: BkWhatIf; conditions: string; result: BkWhatIfResult; text: string; month: string; closed: boolean }>('/accounting/what-if', { method: 'POST', body: JSON.stringify(input) }),
     notes: () => call<{ notes: BkNote[] }>('/accounting/notes'),
