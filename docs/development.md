@@ -345,6 +345,7 @@ npm run publish:export -- ../m2office-export   # 履歴を含めたくない配�
 | [manual/inventory/](manual/inventory/README.md) | 在庫管理のユーザーマニュアル（`npm run docs:inventory-manual-pdf` で PDF） |
 | [manual/site-chat/](manual/site-chat/README.md) | サイトのチャットのユーザーマニュアル（`npm run docs:site-chat-manual-pdf` で PDF） |
 | [manual/expenses/](manual/expenses/README.md) | 経費の精算のユーザーマニュアル（`npm run docs:expenses-manual-pdf` で PDF。アカウントの無い人に配る 1 章だけの PDF も作る。画面の見本は `npm run docs:expenses-shots`） |
+| [manual/accounting/](manual/accounting/README.md) | 会計のユーザーマニュアル（`npm run docs:accounting-manual-pdf` で PDF。画面の見本は `npm run docs:accounting-shots`） |
 | [ops-manual/](ops-manual/README.md) | マスター管理画面の運営者マニュアル（運営者向け。画面の「ヘルプ」にも出る。`npm run docs:ops-manual-pdf` で PDF） |
 | manual/*/manual.json | 業務のマニュアルをヘルプで章ごとに読むための名前と、どの内蔵の拡張のものか（仕様書 第6.10.7.3節。書き方は help/README.md） |
 | [LICENSE](../LICENSE)・[NOTICE](../NOTICE) | ライセンス（Apache License 2.0）と著作権の表示 |

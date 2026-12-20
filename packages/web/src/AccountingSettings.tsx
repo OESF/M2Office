@@ -141,7 +141,7 @@ function People({ o, onSaved }: { o: AccountingOverview; onSaved: () => void }) 
     <section className="card exp-form">
       <h3>見られる人</h3>
       {list('経理の担当（帳簿を付けて締める人）', 'officerUserIds', `会社の管理者（${o.officers.map((u) => u.name).join('・')}）`)}
-      {o.roles.officer && list('見るだけの人（月の推移・試算表・経営の相談）', 'viewerUserIds', 'いません')}
+      {o.roles.officer && list('見るだけの人（月の推移・決算書・試算表・年度の見込み・経営の相談）', 'viewerUserIds', 'いません')}
       <ExpenseNoteText note={note} />
     </section>
   );

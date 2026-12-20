@@ -544,7 +544,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
     // 会計（仕様書 第58章）。経理の担当と、担当が許した人、担当を決める管理者、給与をつなぐ人事の担当にだけ出す
     ...(me.accounting ? [{ id: ACCOUNTING_EXTENSION_ID, name: '会計', description: '明細・請求書・経費から帳簿を付け、月ごとに締めて、数字から経営を考える', icon: 'sheet' as IconName, agent: null }] : []),
     // 経費の精算（仕様書 第57章）。会社で入れていて利用範囲の人にだけ出す
-    ...(me.expenses ? [{ id: EXPENSES_EXTENSION_ID, name: '経費の精算', description: '立替えを領収書の写真や駅の名前から入れ、確かめて、会計のシステムに渡す', icon: 'sheet' as IconName, agent: null }] : []),
+    ...(me.expenses ? [{ id: EXPENSES_EXTENSION_ID, name: '経費の精算', description: '立替えを領収書の写真や駅の名前から入れ、確かめて、会計に渡す', icon: 'sheet' as IconName, agent: null }] : []),
     // 補助金・助成金の案内（仕様書 第39章）。会社で入れていて利用範囲の人にだけ出す
     // 会員とポイント（仕様書 第40章）。会社で入れていて利用範囲の人にだけ出す
     ...(me.members ? [{ id: MEMBERS_EXTENSION_ID, name: '会員', description: 'お客様を会員にし、来店と購入でポイントを貯めて特典と交換する', icon: 'users' as IconName, agent: null }] : []),

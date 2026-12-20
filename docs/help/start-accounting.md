@@ -4,13 +4,15 @@ title: 会計
 audience: all
 category: start
 related: [start-expenses, start-decisions, start-sales-docs, start-hr, admin-extensions, start-secretary-examples]
-business: expenses
+business: accounting
 extension: accounting
 ---
 銀行とカードの明細を入れると、会社の帳簿ができます。伝票も入れられます。月が終わったら締めると、貸借対照表・損益計算書・キャッシュフロー計算書などの決算書ができ、その数字で経営の相談もできます。年度の途中から、今年の利益と税金の見込みと、使える特例も見られます。年度の終わりには、減価償却や税金の見込みを計算して決算をまとめ、法人税と消費税の申告書を作れます。左のメニューの「会計」で使います。
 **帳簿を見られるのは、経理の担当と、担当が許した人だけです。** 会社の管理者でも、許されていなければ見られません。
 
 **会計は試しの段階です。** 会社で使えるようになっているときだけ、メニューに出ます。
+
+くわしい手順は、ヘルプの「会計」のユーザーマニュアルの章にあります。
 
 ## 向いている会社
 

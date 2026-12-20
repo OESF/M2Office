@@ -6,21 +6,13 @@
  *
  * 使い方: 画面の開発サーバーを動かしたまま `npm run docs:expenses-shots`
  *   SHOTS_URL で画面のアドレスを変えられる（既定 http://a.localhost:3104。`WEB_HTTPS=false WEB_PORT=3104 npm run dev -w packages/web`）
- *
- * @remarks Chrome を、毎回新しい空のプロフィールで動かす（ふだんの Chrome のログインは使わない）
  */
 
-import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { DEFAULT_EXPENSE_CATEGORIES, DEFAULT_EXPENSES_SETTINGS } from '../../packages/shared/src/index.ts';
+import { BASE, mount, openShots } from './shots.mjs';
 
 const QRCode = createRequire(new URL('../../packages/api/package.json', import.meta.url))('qrcode');
-const BASE = process.env.SHOTS_URL ?? 'http://a.localhost:3104';
-const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const OUT = new URL('../../docs/manual/expenses/images/', import.meta.url);
 
 // ---- 架空のデータ ----------------------------------------------------------------------------------
@@ -77,91 +69,13 @@ function answer(path, method, scene) {
   return { status: 404, ...json({ error: `見本の答えがありません: ${method} ${p}` }) };
 }
 
-// ---- Chrome を動かす ---------------------------------------------------------------------------------
+// ---- 撮る ---------------------------------------------------------------------------------------
 
-const profile = mkdtempSync(join(tmpdir(), 'm2o-shots-'));
-const chrome = spawn(CHROME, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run', '--lang=ja', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
-const wsUrl = await new Promise((resolve, reject) => {
-  let text = '';
-  chrome.stderr.on('data', (d) => { text += d; const m = /DevTools listening on (ws:\S+)/.exec(text); if (m) resolve(m[1]); });
-  chrome.on('exit', () => reject(new Error('Chrome が終わりました')));
-});
-const ws = new WebSocket(wsUrl);
-await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
-let seq = 0;
-const waiting = new Map();
-const listeners = new Map();
-ws.onmessage = (e) => {
-  const m = JSON.parse(e.data);
-  if (m.id) { const w = waiting.get(m.id); waiting.delete(m.id); if (m.error) w.reject(new Error(m.error.message)); else w.resolve(m.result); return; }
-  // 受け取るのは、止めた要求の知らせだけ（ほかの知らせは捨てる）
-  if (m.method !== 'Fetch.requestPaused') return;
-  const onPaused = listeners.get(m.sessionId);
-  if (typeof onPaused === 'function') onPaused(m.params);
-};
-const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => { const id = ++seq; waiting.set(id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })); });
-
-/** 新しいタブで開き、操作してから PNG を撮る。 */
-async function shot({ url = `${BASE}/expense-entry`, width, scale = 2, mobile = false, scene = {}, steps = [], maxHeight = 4000 }) {
-  const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
-  const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
-  const cdp = (method, params) => send(method, params, sessionId);
-  await cdp('Page.enable');
-  await cdp('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: scale, mobile });
-  await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
-  listeners.set(sessionId, ({ requestId, request }) => {
-    const r = answer(new URL(request.url).pathname + new URL(request.url).search, request.method, scene);
-    void cdp('Fetch.fulfillRequest', { requestId, responseCode: r.status ?? 200, responseHeaders: [{ name: 'content-type', value: r.type }], body: Buffer.from(r.body).toString('base64') });
-  });
-  await cdp('Fetch.enable', { patterns: [{ urlPattern: '*/v1/*' }] });
-  const run = async (expression) => {
-    const r = await cdp('Runtime.evaluate', { expression: `(async () => { ${HELPERS} ${expression} })()`, awaitPromise: true, returnByValue: true });
-    if (r.exceptionDetails) throw new Error(`${expression.slice(0, 80)}: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}`);
-    return r.result.value;
-  };
-  await cdp('Page.navigate', { url });
-  await sleep(2500);
-  for (const s of steps) { await run(s); await sleep(500); }
-  const height = Math.min(maxHeight, Math.ceil(await run('return (document.querySelector("[data-shot]") ?? document.querySelector("main") ?? document.body).getBoundingClientRect().bottom + 12')));
-  await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile });
-  await sleep(300);
-  const { data } = await cdp('Page.captureScreenshot', { format: 'png' });
-  await send('Target.closeTarget', { targetId });
-  return data;
-}
-
-/** 画面の中で使う小さな道具。押すもの・入れるものが無ければ止める（画面の文言が変わったことに気づくため）。 */
-const HELPERS = `
-const find = (text, sel = 'button, label, summary') => { const el = [...document.querySelectorAll(sel)].find((x) => x.textContent.trim().startsWith(text)); if (!el) throw new Error('見つかりません: ' + text); return el; };
-const click = (text, sel) => find(text, sel).click();
-const fill = (label, value) => { const el = find(label, 'label').querySelector('input, select'); Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, value); el.dispatchEvent(new Event(el.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true })); };
-`;
-/** ワークスペースの「経費の精算」の中身だけを、同じ見た目で出す。 */
-const office = (tab) => `
-const main = await (await fetch('/src/main.tsx')).text();
-const ReactDOM = (await import(main.match(/"([^"]*deps\\/react-dom_client[^"]*)"/)[1])).default;
-const React = (await import(main.match(/"([^"]*deps\\/react\\.js[^"]*)"/)[1])).default;
-const { Expenses } = await import('/src/Expenses.tsx');
-document.getElementById('root').remove();
-const box = document.createElement('div'); box.dataset.shot = '1'; box.style.padding = '20px 24px'; document.body.append(box);
-const h = document.createElement('h1'); h.textContent = '経費の精算'; h.style.cssText = 'font-size:18px;margin:0 0 12px'; box.append(h);
-const body = document.createElement('div'); box.append(body);
-ReactDOM.createRoot(body).render(React.createElement(Expenses, { tab: ${JSON.stringify(tab)}, changeKey: '', onTab: () => {} }));
-await new Promise((r) => setTimeout(r, 1200));`;
-
-/** 撮った画面を、番号と説明を添えて 1 枚の図に並べる。 */
-async function compose(name, parts, width) {
-  const html = `<meta charset="utf-8"><style>body{margin:0;background:#fff;font-family:"Hiragino Sans",sans-serif;color:#1c2733}main{display:flex;gap:28px;padding:4px;align-items:flex-start}
-figure{margin:0;flex:1;min-width:0}figcaption{font-size:17px;font-weight:700;margin:0 0 10px;min-height:${parts.length > 1 ? '3em' : '0'};line-height:1.5}img{display:block;width:100%;border:1px solid #b9c4cd;border-radius:10px}</style>
-<main>${parts.map((p) => `<figure>${p.caption ? `<figcaption>${p.caption}</figcaption>` : ''}<img src="data:image/png;base64,${p.data}"></figure>`).join('')}</main>`;
-  const file = join(profile, `${name}.html`);
-  writeFileSync(file, html);
-  const data = await shot({ url: `file://${file}`, width, scale: 1.6 });
-  writeFileSync(new URL(`${name}.png`, OUT), Buffer.from(data, 'base64'));
-  console.log(`${name}.png（${Math.round(Buffer.from(data, 'base64').length / 1024)} KB）`);
-}
-const phone = (o) => shot({ width: 390, mobile: true, ...o });
-const desk = (o) => shot({ width: 860, ...o });
+const { shot, compose, close } = await openShots(OUT);
+const office = (tab) => mount('経費の精算', '/src/Expenses.tsx', 'Expenses', tab);
+const view = ({ scene = {}, ...o }) => shot({ url: `${BASE}/expense-entry`, answer: (r) => answer(r.path, r.method, scene), ...o });
+const phone = (o) => view({ width: 390, mobile: true, ...o });
+const desk = (o) => view({ width: 860, ...o });
 const asPart = (list) => list.map((x) => self(x));
 
 try {
@@ -180,8 +94,5 @@ try {
   await compose('settings', [{ data: await desk({ steps: [office('settings')] }) }], 900);
   await compose('export', [{ data: await desk({ steps: [office('export')] }) }], 900);
 } finally {
-  ws.close();
-  chrome.kill();
-  await sleep(500);
-  rmSync(profile, { recursive: true, force: true });
+  await close();
 }
