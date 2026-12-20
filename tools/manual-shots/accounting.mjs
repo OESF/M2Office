@@ -10,7 +10,7 @@
 
 import { mkdirSync } from 'node:fs';
 import { sampleCompany } from './accounting-sample.mjs';
-import { BASE, mount, openShots } from './shots.mjs';
+import { BASE, js, mount, openShots } from './shots.mjs';
 
 const OUT = new URL('../../docs/manual/accounting/images/', import.meta.url);
 mkdirSync(OUT, { recursive: true });
@@ -21,11 +21,11 @@ const office = (tab) => mount('会計', '/src/Accounting.tsx', 'Accounting', tab
 /** 画面の中の操作。名前の付いた小さな道具は shots.mjs の HELPERS にある。 */
 const wait = (ms) => `await new Promise((r) => setTimeout(r, ${ms}));`;
 /** タブの並びを隠し、題に画面の名前を添える（図を小さくするため。タブの並びは、初めの図で見せる）。 */
-const bare = (name) => `document.querySelector('.rcp-tabs').style.display = 'none'; document.querySelector('[data-shot] h1').textContent = ${JSON.stringify(`会計 ＞ ${name}`)};`;
-const rowOf = (text) => `[...document.querySelectorAll('.exp-item')].find((x) => x.textContent.includes(${JSON.stringify(text)}))`;
+const bare = (name) => `document.querySelector('.rcp-tabs').style.display = 'none'; document.querySelector('[data-shot] h1').textContent = ${js(`会計 ＞ ${name}`)};`;
+const rowOf = (text) => `[...document.querySelectorAll('.exp-item')].find((x) => x.textContent.includes(${js(text)}))`;
 /** いらない部分を外す（`items` は、残すものを選ぶ式。`x` が 1 つずつ入る）。 */
-const keep = (selector, test) => `document.querySelectorAll(${JSON.stringify(selector)}).forEach((x) => { if (!(${test})) x.remove(); });`;
-const type = (selector, value) => `{ const el = document.querySelector(${JSON.stringify(selector)}); Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, ${JSON.stringify(value)}); el.dispatchEvent(new Event('input', { bubbles: true })); }`;
+const keep = (selector, test) => `document.querySelectorAll(${js(selector)}).forEach((x) => { if (!(${test})) x.remove(); });`;
+const type = (selector, value) => `{ const el = document.querySelector(${js(selector)}); Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, ${js(value)}); el.dispatchEvent(new Event('input', { bubbles: true })); }`;
 
 /** 図を 1 つ撮る。`tab` を開き、`steps` の操作をしてから撮る。 */
 async function take(name, company, tab, steps = [], { user, width = 900, maxHeight } = {}) {
@@ -55,15 +55,15 @@ const ONLY_WHAT_IF = keep('.exp-review > *', "x.matches('form, .bk-whatif')");
 /** 見込みの「落とし忘れ」から下を外す。 */
 const LATER_PARTS = "document.querySelectorAll('.exp-month').forEach((x) => { if (/^(落とし忘れ|期限|近く変わる|どう見積もった)/.test(x.textContent)) x.remove(); })";
 /** 申告の画面の、題で始まる部分だけを残す。 */
-const part = (...titles) => `{ const want = ${JSON.stringify(titles)}; document.querySelectorAll('[data-shot] h3').forEach((h) => { const box = h.closest('section, form.card'); if (box && !want.some((t) => h.textContent.startsWith(t))) box.remove(); }); }`;
-const openStep = (title) => `[...document.querySelectorAll('.bk-step')].find((x) => x.textContent.includes(${JSON.stringify(title)})).click()`;
+const part = (...titles) => `{ const want = ${js(titles)}; document.querySelectorAll('[data-shot] h3').forEach((h) => { const box = h.closest('section, form.card'); if (box && !want.some((t) => h.textContent.startsWith(t))) box.remove(); }); }`;
+const openStep = (title) => `[...document.querySelectorAll('.bk-step')].find((x) => x.textContent.includes(${js(title)})).click()`;
 /** 会計ソフトから書き出した科目の一覧の見本。 */
 const ACCOUNT_LIST = [
   '勘定科目,分類,税区分', '現金,流動資産,対象外', '普通預金,流動資産,対象外', '売掛金,流動資産,対象外', '商品,流動資産,対象外', '車両運搬具,固定資産,対象外', '買掛金,流動負債,対象外', '未払金,流動負債,対象外', '資本金,純資産,対象外',
   '売上高,売上高,課税売上10%', '仕入高,売上原価,課税仕入10%', '役員報酬,販売管理費,対象外', '給料手当,販売管理費,対象外', '旅費交通費,販売管理費,課税仕入10%', '通信費,販売管理費,課税仕入10%', '消耗品費,販売管理費,課税仕入10%', '地代家賃,販売管理費,課税仕入10%',
   '展示会費,販売管理費,課税仕入10%', 'ネットショップ手数料,販売管理費,課税仕入10%', '配達の外注費,販売管理費,課税仕入10%', '雑費,販売管理費,課税仕入10%',
 ].join('\n');
-const pickList = `{ const el = document.querySelector('input[aria-label="会計ソフトから書き出した科目の一覧"]'); const d = new DataTransfer(); d.items.add(new File([${JSON.stringify(ACCOUNT_LIST)}], '科目の一覧.csv', { type: 'text/csv' })); el.files = d.files; el.dispatchEvent(new Event('change', { bubbles: true })); }`;
+const pickList = `{ const el = document.querySelector('input[aria-label="会計ソフトから書き出した科目の一覧"]'); const d = new DataTransfer(); d.items.add(new File([${js(ACCOUNT_LIST)}], '科目の一覧.csv', { type: 'text/csv' })); el.files = d.files; el.dispatchEvent(new Event('change', { bubbles: true })); }`;
 
 try {
   const fresh = await sampleCompany('fresh');

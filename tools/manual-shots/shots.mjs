@@ -14,6 +14,12 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 /** 画面の開発サーバーのアドレス。 */
 export const BASE = process.env.SHOTS_URL ?? 'http://a.localhost:3104';
+
+/**
+ * 値を、画面で動かすコードの中に埋める文字にする。`JSON.stringify` だけでは残る、コードの区切りになりうる文字（`<`・`>`・`/`・行の区切り）も逃がす。
+ * 画面の操作の文を組み立てるときは、必ずこれを通す。
+ */
+export const js = (value) => JSON.stringify(value).replace(/[<>/\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 
 /** 画面の中で使う小さな道具。押すもの・入れるものが無ければ止める（画面の文言が変わったことに気づくため）。 */
@@ -33,14 +39,14 @@ export const mount = (title, file, name, tab, props = {}) => `
 const main = await (await fetch('/src/main.tsx')).text();
 const ReactDOM = (await import(main.match(/"([^"]*deps\\/react-dom_client[^"]*)"/)[1])).default;
 const React = (await import(main.match(/"([^"]*deps\\/react\\.js[^"]*)"/)[1])).default;
-const { ${name}: View } = await import(${JSON.stringify(file)});
+const { ${name}: View } = await import(${js(file)});
 document.getElementById('root').remove();
 const box = document.createElement('div'); box.dataset.shot = '1'; box.style.padding = '20px 24px'; document.body.append(box);
-const h = document.createElement('h1'); h.textContent = ${JSON.stringify(title)}; h.style.cssText = 'font-size:18px;margin:0 0 12px'; box.append(h);
+const h = document.createElement('h1'); h.textContent = ${js(title)}; h.style.cssText = 'font-size:18px;margin:0 0 12px'; box.append(h);
 const body = document.createElement('div'); box.append(body);
 const root = ReactDOM.createRoot(body);
-const render = (tab) => root.render(React.createElement(View, { changeKey: '', ...${JSON.stringify(props)}, tab, onTab: render }));
-render(${JSON.stringify(tab)});
+const render = (tab) => root.render(React.createElement(View, { changeKey: '', ...${js(props)}, tab, onTab: render }));
+render(${js(tab)});
 await new Promise((r) => setTimeout(r, 1200));`;
 
 /**
@@ -79,7 +85,7 @@ export async function openShots(out) {
     await cdp('Page.enable');
     await cdp('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: scale, mobile });
     await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
-    if (now) await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `{ const Real = Date, at = Real.parse(${JSON.stringify(now)}); window.Date = class extends Real { constructor(...a) { if (a.length > 0) super(...a); else super(at); } static now() { return at; } }; }` });
+    if (now) await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `{ const Real = Date, at = Real.parse(${js(now)}); window.Date = class extends Real { constructor(...a) { if (a.length > 0) super(...a); else super(at); } static now() { return at; } }; }` });
     listeners.set(sessionId, ({ requestId, request }) => {
       const url = new URL(request.url);
       void Promise.resolve(answer({ path: url.pathname + url.search, method: request.method, body: request.postData }))
