@@ -291,4 +291,17 @@ iPhone で撮った名刺の写真を渡すと、読み取って Excel に追記
 | 中小機構 経営セーフティ共済の特長 | 借りられる額（掛金の 10 倍・最高 8,000 万円・回収できない額まで）・12 か月未満の解約は戻らないこと | https://www.smrj.go.jp/kyosai/tkyosai/about/features/index.html |
 | 自由民主党 令和 9 年度税制改正大綱（2026-12-18） | 近く変わる予定（77〜87 ページ・94 ページ）。**法律になる前の案** | https://www.jimin.jp/news/policy/214884.html |
 
+税の質問への答え（第58.22節）のために、2026-12-20 に原文を読んだもの。
+
+| 資料 | 使ったところ | URL |
+|---|---|---|
+| 国税庁 タックスアンサー コード一覧 | 分類ごとのページの数・題名の一覧 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/code/index.htm |
+| 国税庁 利用規約・免責事項・著作権 | 公共データ利用規約（第1.0版）で使えること・出典と加工の書き方 | https://www.nta.go.jp/chuijiko/copy.htm |
+| 国税庁 No.5402 修繕費とならないものの判定 | 判定の順と境目（20 万円・3 年・60 万円・10%・30%） | https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5402.htm |
+| 国税庁 No.5261 交際費等と福利厚生費との区分 | 分ける条件 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5261.htm |
+| 国税庁 No.2792 源泉徴収が必要な報酬・料金等とは | 対象になる支払い | https://www.nta.go.jp/taxes/shiraberu/taxanswer/gensen/2792.htm |
+| 国税庁 No.7105 金銭又は有価証券の受取書、領収書 | 領収書の印紙の境目と額 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/inshi/7105.htm |
+| 国税庁 電話相談センター | 番号・時間・選ぶ番号 | https://www.nta.go.jp/taxes/shiraberu/sodan/denwa-sodan/index.htm |
+| 国税庁 税の相談 | 個別の取引の照会と、文書回答手続の窓口があること（手続きの条件は、作る前に読む） | https://www.nta.go.jp/taxes/shiraberu/sodan/index.htm |
+
 検索の結果だけで、原文を開いて確かめていないもの: 法人の代表者がマイナンバーカードで署名できること、PCdesk（DL 版）がほかのソフトの XML を取り込めること、グレーゾーン解消制度に AI の税務相談の先例が無いこと。段 3 を作る前に確かめる。
