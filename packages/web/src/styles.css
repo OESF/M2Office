@@ -1130,6 +1130,8 @@ button.link.danger { color: var(--danger); }
 .left .nav-icon { position: relative; display: inline-flex; color: var(--muted); }
 .left .item.active .nav-icon, .left .item:hover .nav-icon, .left .me-summary.active .nav-icon { color: var(--accent); }
 .left .nav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 狭い画面ではメニューが横に並び、幅は名前に合うので、折り返さない */
+@media (min-width: 681px) { .left .nav-label.whole { white-space: normal; word-break: keep-all; overflow-wrap: break-word; line-height: 1.35; } }
 .left .count { float: none; margin-left: auto; }
 .left .nav-dot { display: none; }
 /* 区分の小分け（仕様書 第6.6.0節）。1 つが 1 画面 */

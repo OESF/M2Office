@@ -128,7 +128,7 @@ test('見本の会社のデータを入れる。1 つの業務の失敗で止め
   const r = await seedDemoCompany(deps, 'd-x', 'u-g');
   assert.deepEqual(saved.sort(), ['company', 'onboarding']);
   // 内蔵の拡張機能はすべて入れる（第23.3.2節「拡張機能」）
-  assert.deepEqual(enabled, BUILTIN_EXTENSIONS.filter((b) => !b.trial).map((b) => b.section).filter((s) => s !== 'signage'));
+  assert.deepEqual(enabled, BUILTIN_EXTENSIONS.filter((b) => !b.beta).map((b) => b.section).filter((s) => s !== 'signage'));
   // 公式の拡張機能は、同梱の接続を持つものを除いて導入する
   assert.deepEqual(installed, ['jp.example.a', 'jp.example.b']);
   assert.equal(rules.length, DEMO_RULES.length);

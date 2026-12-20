@@ -50,7 +50,7 @@ MANUALS = {
     # 会計（仕様書 第58章）。経理の担当・社長・見るだけの人が、いまの時期に合う章だけを読む
     'accounting': {
         'dir': os.path.join(ROOT, 'docs', 'manual', 'accounting'), 'pdf': 'accounting-manual.pdf',
-        'title': 'M2Office 会計 ユーザーマニュアル', 'subtitle': '日々の帳簿から決算と申告まで',
+        'title': 'M2Office 会計 ユーザーマニュアル', 'subtitle': '会計は評価のためのベータ版です（正式版ではありません）',
     },
     # アカウントの無い人（パート・アルバイトなど）はヘルプを読めないため、その人の章だけを配る（第57.3.1節）。1 章だけなので、表紙・目次・章の番号を付けず、字を大きくする
     'expenses-phone': {

@@ -16,12 +16,12 @@ const OUT = new URL('../../docs/manual/accounting/images/', import.meta.url);
 mkdirSync(OUT, { recursive: true });
 const only = process.argv.slice(2);
 const { shot, compose, close } = await openShots(OUT);
-const office = (tab) => mount('会計', '/src/Accounting.tsx', 'Accounting', tab);
+const office = (tab) => mount('会計（ベータ版・評価用）', '/src/Accounting.tsx', 'Accounting', tab);
 
 /** 画面の中の操作。名前の付いた小さな道具は shots.mjs の HELPERS にある。 */
 const wait = (ms) => `await new Promise((r) => setTimeout(r, ${ms}));`;
-/** タブの並びを隠し、題に画面の名前を添える（図を小さくするため。タブの並びは、初めの図で見せる）。 */
-const bare = (name) => `document.querySelector('.rcp-tabs').style.display = 'none'; document.querySelector('[data-shot] h1').textContent = ${js(`会計 ＞ ${name}`)};`;
+/** タブの並びとベータ版の 1 行を隠し、題に画面の名前を添える（図を小さくするため。どちらも初めの図で見せ、ベータ版であることは題に残す）。 */
+const bare = (name) => `document.querySelectorAll('.rcp-tabs, .bk-beta').forEach((x) => { x.style.display = 'none'; }); document.querySelector('[data-shot] h1').textContent = ${js(`会計（ベータ版・評価用） ＞ ${name}`)};`;
 const rowOf = (text) => `[...document.querySelectorAll('.exp-item')].find((x) => x.textContent.includes(${js(text)}))`;
 /** いらない部分を外す（`items` は、残すものを選ぶ式。`x` が 1 つずつ入る）。 */
 const keep = (selector, test) => `document.querySelectorAll(${js(selector)}).forEach((x) => { if (!(${test})) x.remove(); });`;

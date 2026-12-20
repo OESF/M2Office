@@ -8,6 +8,15 @@
 /** 会計の拡張機能の ID。 */
 export const ACCOUNTING_EXTENSION_ID = 'accounting';
 
+/** メニュー・画面の題・拡張機能の一覧に出す名前。正式版にするまで、評価用だと分かる名前にする（第58.28節、ADR-0191）。 */
+export const ACCOUNTING_NAME = '会計（ベータ版・評価用）';
+
+/** 会計の画面の上に、どのタブでも出す 1 行（第58.28節）。 */
+export const ACCOUNTING_BETA_NOTE = 'ベータ版です。評価のために公開しています。本番の帳簿・決算・申告は、いまの方法で続けてください。';
+
+/** 会計から出る PDF のすべてのページに付ける印（第58.28節）。 */
+export const ACCOUNTING_BETA_MARK = 'ベータ版（評価用）';
+
 /** 科目の置き場所（貸借対照表と損益計算書の区分）。並びの順に出す。 */
 export type BkSection = 'current-asset' | 'fixed-asset' | 'current-liability' | 'fixed-liability' | 'equity'
   | 'sales' | 'cogs' | 'sga' | 'other-income' | 'other-expense' | 'special-income' | 'special-loss' | 'corporate-tax';

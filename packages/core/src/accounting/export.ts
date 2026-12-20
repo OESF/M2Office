@@ -8,7 +8,7 @@
 import JSZip from 'jszip';
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import {
-  BK_ACTION_LABELS, BK_DECIDED_LABELS, BK_DEP_LABELS, BK_LIMITS, BK_SECTION_LABELS, BK_SOURCE_LABELS, bkEntryNumber, bkIsBalance, bkIsDebit,
+  ACCOUNTING_BETA_MARK, ACCOUNTING_BETA_NOTE, BK_ACTION_LABELS, BK_DECIDED_LABELS, BK_DEP_LABELS, BK_LIMITS, BK_SECTION_LABELS, BK_SOURCE_LABELS, bkEntryNumber, bkIsBalance, bkIsDebit,
   type BkAccount, type BkAsset, type BkBankAccount, type BkBankRow, type BkClosingAnswers, type BkClosingView, type BkCorpAnswers, type BkCtAnswers, type BkFiler, type BkEntry, type BkExportFormat, type BkLine, type BkMonthResult, type BkOutlookSaved, type BkDeadlineSaved, type BkTaxRecord, type BkPeriod, type BkRule, type BkStatementLine, type BkStatements, type BkTrial, type BkVoucher,
 } from '@m2office/shared';
 import { encodeShiftJis } from '../expenses/export.js';
@@ -178,6 +178,7 @@ async function workbook(i: ExportInput, files: Map<string, string>): Promise<Uin
 
 const INK = rgb(0.1, 0.1, 0.12);
 const GREY = rgb(0.45, 0.45, 0.5);
+const MARK = rgb(0.75, 0.2, 0.1);
 
 /** 表を、ページをまたいで描く。 */
 export class TablePdf {
@@ -189,6 +190,8 @@ export class TablePdf {
     this.page = this.pdf.addPage(this.size);
     this.y = this.size[1] - 44;
     this.put(title, 36, 15, this.bold);
+    // 画面から離れた紙でも、評価用の数字だと分かるようにする（第58.28節）
+    this.put(ACCOUNTING_BETA_MARK, 0, 9, this.bold, MARK, this.size[0] - 36);
     this.y -= 16;
     this.put(sub, 36, 8.5, this.font, GREY);
     this.page.drawText(this.fit(this.foot), { x: 36, y: 22, size: 7.5, font: this.font, color: GREY });
@@ -313,6 +316,7 @@ export function questionsText(i: Pick<ExportInput, 'books' | 'entries' | 'statem
   const goods = (l: BkLine) => l.side === 'debit' && l.amount >= BK_LIMITS.large && (['supplies', 'repair', 'misc', 'books', 'advertising'].includes(l.accountId) || byId.get(l.accountId)?.section === 'fixed-asset');
   return [
     `${i.company} 帳簿で見直しておくこと`, `${monthText(i.from)} から ${monthText(i.to)}${i.closed ? '' : '（まだ締めていない月を含みます）'}`,
+    ACCOUNTING_BETA_NOTE,
     '番号（B00001 など）は、仕訳の摘要の終わりと、書類のファイルの名前に付けた番号と同じです。', '',
     ...(i.taxQuestions.length > 0 ? ['■ 税金のことで確かめること', ...i.taxQuestions.map((q) => `- ${q}`), ''] : []),
     ...(i.books.settings.taxpayer === null ? ['■ 会社の設定', '- 消費税の扱い（課税か免税か・原則か簡易か・税込か税抜か）が決まっていません。「設定」で選んでください', ''] : []),

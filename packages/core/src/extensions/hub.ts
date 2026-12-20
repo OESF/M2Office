@@ -48,7 +48,7 @@ import { tableTools } from '../extension-tables/tools.js';
  *
  * @remarks 名刺管理は既定で入、在庫管理と人事・給与とサイネージとコラムの作成と問い合わせの記録と競合の分析とお知らせの作成と Webの分析と契約の管理と販売の書類と受注と予約と補助金・助成金の案内と会員とポイントと資料とサイトの更新と受付は既定で切り（第45.2節・第27.2節・第29.2節・第30.2節・第31.2節・第32.18.1節・第33.2節・第34.2節・第35.2節・第36.2節）
  */
-export const BUILTIN_EXTENSIONS: { pkg: ExtensionPackage; section: BuiltinSection; /** 試しの段階。運営が決めた会社の一覧にだけ出す（{@link trialExtensionOpen}） */ trial?: true }[] = [
+export const BUILTIN_EXTENSIONS: { pkg: ExtensionPackage; section: BuiltinSection; /** 評価のためのベータ版。どの会社でも使えるが、体験版の会社にははじめから入れない（第58.28節） */ beta?: true }[] = [
   { pkg: CARDS_PACKAGE, section: 'cards' },
   { pkg: INVENTORY_PACKAGE, section: 'inventory' },
   { pkg: HR_PACKAGE, section: 'hr' },
@@ -69,22 +69,9 @@ export const BUILTIN_EXTENSIONS: { pkg: ExtensionPackage; section: BuiltinSectio
   { pkg: SITE_UPDATES_PACKAGE, section: 'siteUpdates' },
   { pkg: RECEPTION_PACKAGE, section: 'reception' },
   { pkg: EXPENSES_PACKAGE, section: 'expenses' },
-  // 公開の条件（第58.15節）がそろうまでは、試しの段階
-  { pkg: ACCOUNTING_PACKAGE, section: 'accounting', trial: true },
+  // 第58.15節の条件がそろうまでは、評価のためのベータ版
+  { pkg: ACCOUNTING_PACKAGE, section: 'accounting', beta: true },
 ];
-
-/**
- * 試しの段階の拡張機能を、その会社の一覧に出してよいか（仕様書 第58.15節）。
- *
- * @remarks 入れている会社には、この判定にかかわらず出す（途中で設定を外しても、切る手段と画面を失わせないため）
- * @param companies 環境変数 `M2O_TRIAL_COMPANIES`。会社のサブドメインをコンマで区切る。`*` はすべての会社
- * @param production 本番か。開発では、設定が無くてもすべての会社に出す
- */
-export function trialExtensionOpen(companies: string | undefined, production: boolean, subdomain: string): boolean {
-  const list = (companies ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
-  if (list.length === 0) return !production;
-  return list.includes('*') || list.includes(subdomain.toLowerCase());
-}
 
 /** その会社で切っている内蔵の拡張の ID。 */
 export function disabledBuiltinIds(settings: TenantSettings): string[] {
@@ -251,8 +238,6 @@ export interface ExtensionHubDeps {
    */
   connectionAuth?: ConnectionAuthProvider;
   logger?: Logger;
-  /** 試しの段階の拡張機能を、その会社の一覧に出してよいか。省けば出さない */
-  trialOpen?: (tenantId: string) => Promise<boolean>;
 }
 
 export class ExtensionHub {
@@ -346,9 +331,8 @@ export class ExtensionHub {
       };
     });
     // 内蔵の拡張（名刺管理・在庫管理・人事・給与・サイネージ。第12.13節）。導入の手順は無く、会社の設定の入り切りだけで決まる
-    for (const { pkg, section, trial } of BUILTIN_EXTENSIONS) {
+    for (const { pkg, section } of BUILTIN_EXTENSIONS) {
       const enabled = settings[section].enabled;
-      if (trial && !enabled && !(await this.deps.trialOpen?.(tenantId))) continue;
       entries.push({
         pkg, origin: 'builtin', needsReconsent: false, active: enabled, unmet: [],
         installed: {

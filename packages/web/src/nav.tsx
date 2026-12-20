@@ -245,12 +245,13 @@ export function NavHeading({ children }: { children: string }) {
  * @param count 件数（承認待ち・未読）。折りたたんだときはアイコンの右上に小さく出す
  * @param hint 押すキー（仕様書 第6.11.1節 k4）。**隠れたショートカットにしない**ため併記する
  * @param expanded 小分けを持つ区分のとき、開いているかどうか（第6.6.0節）。印を出す
+ * @param whole 長い名前を切らず、折り返して最後まで出す（ベータ版の印など、読み落とすと困る名前に使う。第58.28節）
  */
 export function NavItem({
-  icon, label, description, active, count, hint, expanded, onClick, className = 'item',
+  icon, label, description, active, count, hint, expanded, whole, onClick, className = 'item',
 }: {
   icon: IconName; label: string; description?: string; active?: boolean; count?: number; hint?: string;
-  expanded?: boolean;
+  expanded?: boolean; whole?: boolean;
   onClick: () => void; className?: string;
 }) {
   const collapsed = useContext(Collapsed);
@@ -266,7 +267,7 @@ export function NavItem({
         <Icon name={icon} />
         {count ? <span className="nav-dot">{count > 99 ? '99+' : count}</span> : null}
       </span>
-      <span className="nav-label">{label}</span>
+      <span className={`nav-label${whole ? ' whole' : ''}`}>{label}</span>
       {count ? <span className="count">{count}</span> : null}
       {!count && hint ? <kbd className="nav-key">{hint}</kbd> : null}
       {/* 小分けを持つ区分の、開いているかどうかの印（第6.6.0節） */}

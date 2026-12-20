@@ -1,11 +1,11 @@
 /**
  * @file 会計の画面（仕様書 第58章）。口座/カード/現金・伝票入力・確認待ち・月の締め・決算・申告・帳簿・年度の見込み・経営の相談・書き出し・設定。
  *
- * 月を締めるのは、経理の担当がこの画面で押したときだけ（お金の確定。第9.4.0節）。説明文は常に出さない（原則 u11）。
+ * 月を締めるのは、経理の担当がこの画面で押したときだけ（お金の確定。第9.4.0節）。説明文は常に出さない（原則 u11）が、ベータ版であることだけはどのタブでも出す（第58.28節）。
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { BK_EXPORT_LABELS, BK_LIMITS, bkFiscalYear, bkShiftMonth, type BkAccount, type BkCheck, type BkEntry, type BkExportFormat, type BkTaxDefault, type BkVoucher } from '@m2office/shared';
+import { ACCOUNTING_BETA_NOTE, BK_EXPORT_LABELS, BK_LIMITS, bkFiscalYear, bkShiftMonth, type BkAccount, type BkCheck, type BkEntry, type BkExportFormat, type BkTaxDefault, type BkVoucher } from '@m2office/shared';
 import { api, describeError, type AccountingOverview } from './api.js';
 import { AccountingAdvice, AccountingBooks } from './AccountingBooks.js';
 import { AccountingClosing } from './AccountingClosing.js';
@@ -49,6 +49,7 @@ export function Accounting({ tab, onTab, changeKey, onDebate }: {
   const key = `${changeKey}|${o.syncedAt ?? ''}`;
   return (
     <div className="exp bk">
+      <p className="exp-warn small bk-beta">{ACCOUNTING_BETA_NOTE}</p>
       <div className="rcp-tabs" role="tablist">
         {tabs.map(([t, label]) => <button key={t ?? 'money'} role="tab" aria-selected={current === t} className={current === t ? 'on' : ''} onClick={() => { setSeed(null); setWords(''); onTab(t); }}>{label}</button>)}
       </div>

@@ -11,7 +11,7 @@ import { KnowledgeQa } from './knowledge-qa.js';
 import { SalesDocs } from './SalesDocs.js';
 import { QUOTE_AGENT_ID, QuoteList } from './quotes.js';
 import { DOCUMENT_AGENT_ID, SHEET_AGENT_ID, SLIDES_AGENT_ID, SlideDeckList } from './slide-decks.js';
-import { LIBRARY_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, CARDS_EXTENSION_ID, HR_EXTENSION_ID, INVENTORY_EXTENSION_ID, SIGNAGE_EXTENSION_ID, WEB_COLUMNS_EXTENSION_ID, INQUIRIES_EXTENSION_ID, COMPETITORS_EXTENSION_ID, ANNOUNCEMENTS_EXTENSION_ID, CONTRACTS_EXTENSION_ID, SALES_DOCS_EXTENSION_ID, RESERVATIONS_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, DECISIONS_EXTENSION_ID, MEMBERS_EXTENSION_ID, PRINT_DESIGNS_EXTENSION_ID, WEB_REVIEW_EXTENSION_ID, RECEPTION_EXTENSION_ID, EXPENSES_EXTENSION_ID, ACCOUNTING_EXTENSION_ID, SECRETARY_FILES_MAX, SECRETARY_MESSAGE_MAX, MAIL_MENU_ID, isCrewIcon, readingSideOf, showsCaptions, type Notification, type UserSettings } from '@m2office/shared';
+import { LIBRARY_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, CARDS_EXTENSION_ID, HR_EXTENSION_ID, INVENTORY_EXTENSION_ID, SIGNAGE_EXTENSION_ID, WEB_COLUMNS_EXTENSION_ID, INQUIRIES_EXTENSION_ID, COMPETITORS_EXTENSION_ID, ANNOUNCEMENTS_EXTENSION_ID, CONTRACTS_EXTENSION_ID, SALES_DOCS_EXTENSION_ID, RESERVATIONS_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, DECISIONS_EXTENSION_ID, MEMBERS_EXTENSION_ID, PRINT_DESIGNS_EXTENSION_ID, WEB_REVIEW_EXTENSION_ID, RECEPTION_EXTENSION_ID, EXPENSES_EXTENSION_ID, ACCOUNTING_EXTENSION_ID, ACCOUNTING_NAME, SECRETARY_FILES_MAX, SECRETARY_MESSAGE_MAX, MAIL_MENU_ID, isCrewIcon, readingSideOf, showsCaptions, type Notification, type UserSettings } from '@m2office/shared';
 import {
   addCategory, assignCategory, checkCategoryName, groupMenu, removeCategory, swapCategories, togglePinned, type MenuSection,
 } from './menu.js';
@@ -542,7 +542,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
     // AI の受付（仕様書 第56章）。会社で入れていて利用範囲の人にだけ出す
     ...(me.reception ? [{ id: RECEPTION_EXTENSION_ID, name: '受付', description: '来訪者を AI が迎え、担当者にすぐ知らせる。来訪の予定と記録', icon: 'users' as IconName, agent: null }] : []),
     // 会計（仕様書 第58章）。経理の担当と、担当が許した人、担当を決める管理者、給与をつなぐ人事の担当にだけ出す
-    ...(me.accounting ? [{ id: ACCOUNTING_EXTENSION_ID, name: '会計', description: '明細・請求書・経費から帳簿を付け、月ごとに締めて、数字から経営を考える', icon: 'sheet' as IconName, agent: null }] : []),
+    ...(me.accounting ? [{ id: ACCOUNTING_EXTENSION_ID, name: ACCOUNTING_NAME, description: '明細・請求書・経費から帳簿を付け、月ごとに締めて、数字から経営を考える', icon: 'sheet' as IconName, agent: null }] : []),
     // 経費の精算（仕様書 第57章）。会社で入れていて利用範囲の人にだけ出す
     ...(me.expenses ? [{ id: EXPENSES_EXTENSION_ID, name: '経費の精算', description: '立替えを領収書の写真や駅の名前から入れ、確かめて、会計に渡す', icon: 'sheet' as IconName, agent: null }] : []),
     // 補助金・助成金の案内（仕様書 第39章）。会社で入れていて利用範囲の人にだけ出す
@@ -732,7 +732,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
             {topAgents.map((a, i) => (
               <MenuNavItem
                 key={a.id} menu={itemMenu(a.id, true)}
-                icon={a.icon} label={a.name} description={a.description}
+                icon={a.icon} label={a.name} description={a.description} whole={a.id === ACCOUNTING_EXTENSION_ID}
                 // メールは、返事が要るものの数を出す（第9.5.1.1節）
                 count={a.id === MAIL_MENU_ID ? mailCount : undefined}
                 active={isOpen(a)}
@@ -779,7 +779,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
                     return (
                       <MenuNavItem
                         key={a.id} menu={itemMenu(a.id, false)}
-                        icon={a.icon} label={a.name} description={a.description}
+                        icon={a.icon} label={a.name} description={a.description} whole={a.id === ACCOUNTING_EXTENSION_ID}
                         count={a.id === MAIL_MENU_ID ? mailCount : undefined}
                         active={isOpen(a)}
                         hint={n !== undefined && n < 9 ? keyLabel(`Mod+Shift+${n + 1}`) : ''}
@@ -1036,7 +1036,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
           ))}
           {view.kind === 'accounting' && (
             <>
-              <ViewTitle>会計 <HelpTip article="start-accounting">銀行とカードの明細、受け取った請求書を入れると、科目を決めて帳簿にします。月が終わったら点検して締めます。秘書に「先月の利益は？」「人を 1 人増やしてだいじょうぶ？」とも聞けます。</HelpTip></ViewTitle>
+              <ViewTitle>{ACCOUNTING_NAME} <HelpTip article="start-accounting">銀行とカードの明細、受け取った請求書を入れると、科目を決めて帳簿にします。月が終わったら点検して締めます。秘書に「先月の利益は？」「人を 1 人増やしてだいじょうぶ？」とも聞けます。</HelpTip></ViewTitle>
               <Accounting tab={view.tab} changeKey={accountingChangeKey} onTab={(tab) => setView({ kind: 'accounting', tab })} {...(me.decisions ? { onDebate: (decisionId: string) => setView({ kind: 'decisions', decisionId }) } : {})} />
             </>
           )}

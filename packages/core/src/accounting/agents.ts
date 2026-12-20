@@ -4,11 +4,11 @@
  * 「帳簿と経営の相談」は、秘書から頼まれて、数字を調べる・書類と現金を入れる・経営の相談に答える。**締めない・書き出さない**（第58.8節）。
  */
 
-import { ACCOUNTING_EXTENSION_ID, type AgentDefinition } from '@m2office/shared';
+import { ACCOUNTING_EXTENSION_ID, ACCOUNTING_NAME, type AgentDefinition } from '@m2office/shared';
 import type { ExtensionPackage } from '../extensions/loader.js';
 
 /** 内蔵の拡張の版。付属の業務やツールが変わったら上げる。 */
-export const ACCOUNTING_EXTENSION_VERSION = '1.3.0';
+export const ACCOUNTING_EXTENSION_VERSION = '1.4.0';
 
 const DESK_TOOLS = ['accounting.numbers', 'accounting.advise', 'accounting.what_if', 'accounting.outlook', 'accounting.tax', 'accounting.deadlines', 'accounting.filed', 'accounting.plan', 'accounting.remember', 'accounting.add_voucher', 'accounting.add_cash'];
 
@@ -73,6 +73,7 @@ export const ACCOUNTING_DESK: AgentDefinition = {
         '期限は、accounting.deadlines が返した by（この日までに）を先に書き、why と miss を添える。by と date が違えば、本当の期限も書く。過ぎているもの（late）を先頭に。accounting.filed のあとは、出すのは会社であることを短く添える。',
         '分からないこと・数字が無いことは、そのまま伝える。',
         '最後に [帳簿を開く](path) のリンクを添える（path があれば）。',
+        'その後に「会計はベータ版です。評価用の答えとして見てください。」と 1 行だけ添える。',
       ].join('\n'),
     },
   ],
@@ -88,7 +89,7 @@ export const ACCOUNTING_DESK: AgentDefinition = {
       { title: '税の質問', input: { request: '店のエアコンを 45 万円で直した。経費になる？' } },
       { title: '受け取った請求書を入れる', input: { request: 'この請求書を帳簿に入れて' } },
     ],
-    notes: ['月を締めるのは、経理の担当の人だけです', '経営の相談は提案です。税金の額は見込みで、申告の額ではありません', '税の質問の答えは、国税庁のページを根拠にします。確かめきれないときは、電話相談の番号を伝えます', '帳簿を見られるのは、経理の担当と、担当が許した人だけです'],
+    notes: ['会計は、評価のためのベータ版です。本番の帳簿・決算・申告は、いまの方法で続けてください', '月を締めるのは、経理の担当の人だけです', '経営の相談は提案です。税金の額は見込みで、申告の額ではありません', '税の質問の答えは、国税庁のページを根拠にします。確かめきれないときは、電話相談の番号を伝えます', '帳簿を見られるのは、経理の担当と、担当が許した人だけです'],
   },
   face: 65,
 };
@@ -100,9 +101,9 @@ export const ACCOUNTING_AGENTS: AgentDefinition[] = [ACCOUNTING_DESK];
 export const ACCOUNTING_PACKAGE: ExtensionPackage = {
   manifest: {
     id: ACCOUNTING_EXTENSION_ID,
-    name: '会計',
+    name: ACCOUNTING_NAME,
     version: ACCOUNTING_EXTENSION_VERSION,
-    description: '銀行とカードの明細・請求書・経費から帳簿を付け、数字を読んで経営の相談に答えます',
+    description: '帳簿を付けて経営の相談に答える、評価のためのベータ版です',
     publisher: { name: 'M2Office', verified: true },
     platform_schema: '>=1 <2',
     permissions: { tools: DESK_TOOLS, max_risk_level: 'write-internal' },

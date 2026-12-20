@@ -14,7 +14,7 @@ import { DEFAULT_TENANT_SETTINGS, type TenantSettings } from '@m2office/shared';
 import { DRAFT, fakeLlm, setup } from './builder-fixtures.js';
 import {
   BUILTIN_BUSINESS_IDS, BUILTIN_EXTENSIONS, BUILTIN_TOOLS, ExtensionHub, OFFICIAL_AGENTS, ToolRegistry,
-  trialExtensionOpen, builderCatalog, connectorTools, consentSnapshot, decodeFiles, encodeFiles, inferRequires, loadExtensionFiles, parseRequires, pickBuilderTools, unmetRequirements,
+  builderCatalog, connectorTools, consentSnapshot, decodeFiles, encodeFiles, inferRequires, loadExtensionFiles, parseRequires, pickBuilderTools, unmetRequirements,
   type ExtensionFiles, type InstalledExtension, type PrivateExtension, type Repository, type TenantConnection,
 } from '../src/index.js';
 import { draftToFiles } from '../src/extension-tables/builder.js';
@@ -242,28 +242,15 @@ test('作るときの一覧に会社の接続の読む道具を入れ、承認�
   assert.deepEqual(view.missingToolsOf(view.allAgents.find((a) => a.id === agent.id)!), ['acct.list_invoices']);
 });
 
-test('試しの段階の拡張機能は、運営が決めた会社の一覧にだけ出る。入れている会社には出し続ける', async () => {
-  assert.equal(trialExtensionOpen(undefined, true, 'acme'), false, '本番では、決めていなければ出さない');
-  assert.equal(trialExtensionOpen('', false, 'acme'), true, '開発では出す');
-  assert.equal(trialExtensionOpen(' Acme, other ', true, 'acme'), true);
-  assert.equal(trialExtensionOpen('other', true, 'acme'), false);
-  assert.equal(trialExtensionOpen('*', true, 'acme'), true);
-
-  const trial = BUILTIN_EXTENSIONS.filter((b) => b.trial);
-  assert.ok(trial.length > 0);
-  let enabled = false;
+test('会計は、評価のためのベータ版だと分かる名前で、どの会社の一覧にも出る（第58.28節）', async () => {
+  assert.deepEqual(BUILTIN_EXTENSIONS.filter((b) => b.beta).map((b) => b.section), ['accounting']);
   const repo = {
     listInstalledExtensions: async () => [], listDisabledConnectorTools: async () => [], listPrivateExtensions: async () => [],
-    getTenantSettings: async () => ({ ...DEFAULT_TENANT_SETTINGS, accounting: { ...DEFAULT_TENANT_SETTINGS.accounting, enabled } }),
-    listConnections: async () => [], saveConnection: async () => undefined,
+    getTenantSettings: async () => DEFAULT_TENANT_SETTINGS, listConnections: async () => [], saveConnection: async () => undefined,
   } as unknown as Repository;
-  const shown = async (open?: (t: string) => Promise<boolean>) => {
-    const hub = new ExtensionHub({ repo, registry, official: OFFICIAL_AGENTS, packages: [], ...(open ? { trialOpen: open } : {}) });
-    return (await hub.forTenant('a')).entries.some((e) => e.pkg.manifest.id === 'accounting');
-  };
-  assert.equal(await shown(), false, '判定が無ければ出さない');
-  assert.equal(await shown(async (t) => t === 'b'), false);
-  assert.equal(await shown(async (t) => t === 'a'), true);
-  enabled = true;
-  assert.equal(await shown(async () => false), true, '入れている会社には出し続ける');
+  const hub = new ExtensionHub({ repo, registry, official: OFFICIAL_AGENTS, packages: [] });
+  const entry = (await hub.forTenant('a')).entries.find((e) => e.pkg.manifest.id === 'accounting');
+  assert.equal(entry?.active, false, 'はじめは切れている');
+  assert.match(entry.pkg.manifest.name, /ベータ版・評価用/);
+  assert.match(entry.pkg.manifest.description ?? '', /ベータ版/);
 });
