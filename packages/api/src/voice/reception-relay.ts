@@ -13,10 +13,11 @@ import type { Duplex } from 'node:stream';
 import { WebSocketServer, type WebSocket as NodeWebSocket } from 'ws';
 import { RECEPTION_LIMITS, receptionistOf, VOICE_CHOICES, type ReceptionTranscriptLine } from '@m2office/shared';
 import {
-  AiLimitError, AiNotConfiguredError, AiPolicyBlockedError, withAiUsage, type KioskBriefing, type KioskDevice, type VoiceEvent, type VoiceSession, type VoiceTool,
+  AiLimitError, AiNotConfiguredError, AiPolicyBlockedError, withAiUsage, type KioskBriefing, type KioskDevice, type VoiceEvent, type VoiceProvider, type VoiceSession, type VoiceTool,
 } from '@m2office/core';
 import type { AppDeps } from '../context.js';
 import { extractSubdomain } from '../middleware/tenant.js';
+import { collectSample, type VoiceSample } from './sample.js';
 import { TurnGate } from './turn-gate.js';
 
 /** 中継の経路。 */
@@ -111,14 +112,45 @@ function waitForAuth(deps: AppDeps, ws: NodeWebSocket, tenantId: string): void {
   ws.on('message', onMessage);
 }
 
+/** 受付係の名乗りと話し方（声を試すときも同じ指示を使う。第56.10節）。 */
+function receptionistLines(company: string, style: string): string[] {
+  return [
+    `あなたは「${company}」の受付係で、この会社の一員です。会社の入口に置いた端末から、来訪のお客様を声で迎えます。会社の顔として、丁寧な受付の言葉で、短く話します。`,
+    style ? `話し方: ${style}` : '',
+  ];
+}
+
+/** 受付係の声。会社が選んでいなければ、人物に合う既定の声（第56.10節）。 */
+const receptionistVoice = (voice: string, persona: string): string => (VOICE_CHOICES.some((v) => v.name === voice) ? voice : receptionistOf(persona).voice);
+
+/**
+ * 受付係の声を試す（第56.10節）。画面に入っている声・話し方・人物（保存の前でもよい）で、迎えの言葉を 1 回話させる。
+ *
+ * @remarks 実際の声の受付と同じ提供者・名乗り・声を使う。来訪者の受付ではないので、記録に残さず、1 日の声の受付の回数にも数えない
+ */
+export function speakReceptionSample(
+  provider: VoiceProvider, x: { company: string; voice: string; style: string; persona: string }, timeoutMs?: number,
+): Promise<VoiceSample> {
+  return collectSample(provider, {
+    voice: receptionistVoice(x.voice, x.persona),
+    instructions: receptionistLines(x.company, x.style).filter(Boolean).join('\n'),
+    note: [
+      '（内部情報・この文をそのまま読み上げないこと）',
+      '声の確認です。会社の人が、あなたの声と話し方を確かめています。お客様を迎えるつもりで、次のことだけを 2〜3 文で話してください。',
+      '- 迎えの挨拶をする',
+      '- QR コードをお持ちなら、画面の上のカメラにかざすよう案内する',
+      '- お持ちでなければ、会社名とお名前を伺う',
+    ].join('\n'),
+  }, timeoutMs);
+}
+
 /** 受付係への指示（第56.7節・第56.10節・第56.11節・第56.28節・第56.29節）。 */
 function instructions(x: {
   company: string; style: string; waiting: string; directions: string; fallback: string; language: string;
   staff: string[]; visitors: string[]; briefing: KioskBriefing;
 }): string {
   return [
-    `あなたは「${x.company}」の受付係で、この会社の一員です。会社の入口に置いた端末から、来訪のお客様を声で迎えます。会社の顔として、丁寧な受付の言葉で、短く話します。`,
-    x.style ? `話し方: ${x.style}` : '',
+    ...receptionistLines(x.company, x.style),
     x.language && x.language !== '日本語' ? `お客様は${x.language}を選びました。${x.language}で応対します。` : '日本語で迎え、お客様が別の言葉で話したら、その言葉で応対します。',
     // 決まった文を読ませない。伝えることだけを指示し、言い回しは任せる（第56.28節）
     '話し方の決まり: 決まった文を繰り返さず、その場に合う自然な言い方で話します。迎えの言葉には、下の「いまの様子」やお客様のことに合う一言を、1 文だけ添えてよい（雨なら足元を気づかう、暑さ・寒さ、朝早く・夕方遅く、休みの前の日、以前にもお越しの方へのお礼、遠方からのお越しへのお礼）。様子に書いていないことは推測で言いません。用件（知らせた相手・待つ場所・担当者の返事）は、一言よりも先に、きちんと伝えます。',
@@ -293,7 +325,7 @@ async function start(deps: AppDeps, ws: NodeWebSocket, tenantId: string, device:
     session = await provider.open({
       speak: true,
       // 会社が声を選んでいなければ、人物に合う既定の声（第56.10節）
-      voice: VOICE_CHOICES.some((v) => v.name === reception.voice) ? reception.voice : receptionistOf(reception.persona).voice,
+      voice: receptionistVoice(reception.voice, reception.persona),
       instructions: instructions({
         company: settings.company.shortName || settings.company.legalName || '会社', style: reception.speakingStyle,
         waiting: reception.guidance.waiting, directions: reception.guidance.directions, fallback: reception.guidance.fallback,

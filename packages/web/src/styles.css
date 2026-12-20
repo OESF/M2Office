@@ -3667,6 +3667,10 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 /* 受付係（Receptionist。第56.10節）。待つ間は小さく揺らす。動きを減らす設定なら止める */
 .rk-person { width: min(46vmin, 360px); aspect-ratio: 5 / 6; max-width: 100%; border-radius: 24px; overflow: hidden; box-shadow: 0 6px 24px rgb(0 0 0 / 0.12); animation: rk-breathe 5s ease-in-out infinite; transform-origin: 50% 100%; }
 .rk-person.is-small { width: 120px; border-radius: 12px; box-shadow: none; animation: none; }
+/* 3D の受付係（第56.26節）。人物の体を自分で揺らすので、枠は動かさない */
+.rk-person.is-3d { animation: none; }
+.rk-person-3d { width: 100%; height: 100%; background: linear-gradient(#e6eef0, #d3dfe2); }
+.rk-person-3d canvas, .rk-person-3d img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .rk-person-photo { position: relative; width: 100%; height: 100%; }
 .rk-person-photo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 70ms linear; }
 .rk-person-photo img.is-base, .rk-person-photo img.on { opacity: 1; }
@@ -3702,8 +3706,17 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .rcp-qr img { background: #fff; border-radius: 6px; }
 .rcp-qr input { flex: 1 1 18em; min-width: 0; }
 .rcp-code { font-size: calc(28px * var(--font-scale)); font-weight: 700; letter-spacing: 0.15em; font-variant-numeric: tabular-nums; }
-.rcp-form { display: flex; flex-direction: column; gap: calc(8px * var(--space-scale)); }
-.rcp-form label { display: flex; flex-direction: column; gap: 2px; }
+.rcp-form { display: flex; flex-direction: column; gap: calc(12px * var(--space-scale)); }
+.rcp-form label { display: flex; flex-direction: column; gap: 4px; }
+.rcp-form input:not([type="checkbox"]), .rcp-form select, .rcp-form textarea { padding: calc(8px * var(--space-scale)) calc(10px * var(--space-scale)); border: 1px solid var(--line); border-radius: 4px; font: inherit; color: var(--ink); background: var(--input-bg); }
+/* 欄の幅は、入れるものの長さに合わせる（画面いっぱいに広げない） */
+.rcp-form > label { width: 100%; max-width: 40em; }
+.rcp-form > label.is-mid { max-width: 24em; }
+.rcp-form .voice-test { flex-wrap: wrap; }
+.rcp-form .voice-test-result { max-width: 40em; }
+.rcp-numbers { display: flex; flex-wrap: wrap; gap: calc(8px * var(--space-scale)) calc(24px * var(--space-scale)); }
+.rcp-numbers span { display: inline-flex; align-items: center; gap: 4px; }
+.rcp-numbers input { width: 6em; text-align: right; }
 .rcp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(12em, 1fr)); gap: calc(8px * var(--space-scale)); }
 .rcp-field { display: flex; flex-direction: column; gap: 4px; }
 .rcp-hosts { gap: 4px; align-items: center; }

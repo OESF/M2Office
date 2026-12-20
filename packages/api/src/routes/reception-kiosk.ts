@@ -144,9 +144,10 @@ export function receptionKioskRoute(deps: AppDeps) {
     });
   });
 
-  /** 生きている知らせ（1 分ごと）。 */
+  /** 生きている知らせ（1 分ごと。本文は省ける: 3D を描けず、写真の人物に切り替えているわけ `drawing`。第56.26節）。 */
   app.post('/heartbeat', async (c) => {
-    await devices.heartbeat(c.get('tenant').id, c.get('device'));
+    const body = (await c.req.json().catch(() => null)) as { drawing?: unknown } | null;
+    await devices.heartbeat(c.get('tenant').id, c.get('device'), body?.drawing);
     return c.json({ serverTime: new Date().toISOString() });
   });
 

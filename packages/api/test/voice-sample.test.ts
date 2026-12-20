@@ -4,14 +4,15 @@
  * 実際の音声の対話と同じ名乗りの指示と声で開くこと、挨拶だけを頼むこと、
  * 話し終わりで声と文字を集めて閉じること、声が返らなければ失敗にすることを確かめる。
  *
- * @see 仕様書 第10.5.8節 声を試す
+ * @see 仕様書 第10.5.8節 声を試す・第56.10節 受付係の見た目と声
  */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { VoiceProvider, VoiceSessionOptions } from '@m2office/core';
 import { personaLines, voiceNameOf, type VoicePersona } from '../src/voice/persona.js';
-import { sampleNote, speakSample } from '../src/voice/sample.js';
+import { speakReceptionSample } from '../src/voice/reception-relay.js';
+import { answerSample, sampleNote, speakSample } from '../src/voice/sample.js';
 
 const PERSONA: VoicePersona = {
   org: 'アルファ商事',
@@ -87,4 +88,30 @@ test('声も文字も返らずに終われば失敗にする。上限の時間�
   assert.equal(seen.closed, 1);
   const failing: VoiceProvider = { name: 'down', open: async () => { throw new Error('接続できません'); } };
   await assert.rejects(speakSample(failing, PERSONA, '', 50), /接続できません/);
+});
+
+test('受付係の声: 選んだ声と話し方で迎えの言葉を頼む。選んでいなければ人物に合う声にする', async () => {
+  const { provider, seen } = fakeProvider((o) => { o.onEvent({ type: 'reply', text: 'いらっしゃいませ。' }); o.onEvent({ type: 'audio', pcm: new Uint8Array([1, 0]) }); o.onEvent({ type: 'turn-end' }); });
+  const r = await speakReceptionSample(provider, { company: 'アルファ商事', voice: 'Puck', style: '明るく、ゆっくり', persona: 'photo2' });
+  assert.equal(r.text, 'いらっしゃいませ。');
+  assert.equal(seen.options?.voice, 'Puck');
+  assert.equal(seen.options?.tools, undefined, '来訪を探す・知らせる道具は渡さない');
+  assert.match(seen.options!.instructions, /「アルファ商事」の受付係/);
+  assert.match(seen.options!.instructions, /話し方: 明るく、ゆっくり/);
+  await speakReceptionSample(provider, { company: 'アルファ商事', voice: '', style: '', persona: 'photo2' });
+  assert.equal(seen.options?.voice, 'Orus');
+  assert.doesNotMatch(seen.options!.instructions, /話し方:/);
+});
+
+test('声を試す口: 同じ人が試している間は断り、話せなければ断りの文を返す', async () => {
+  const log = { warn() { /* 使わない */ } } as never;
+  const who = { tenantId: 't1', userId: 'u1' };
+  const { provider } = fakeProvider((o) => { o.onEvent({ type: 'audio', pcm: new Uint8Array([1, 0]) }); o.onEvent({ type: 'turn-end' }); });
+  const deps = { log, ai: { voiceFor: async () => provider } } as never;
+  const speak = (p: VoiceProvider) => speakSample(p, PERSONA, '', 50);
+  const [first, second] = await Promise.all([answerSample(deps, who, speak), answerSample(deps, who, speak)]);
+  assert.deepEqual([first.status, second.status], [200, 429]);
+  assert.equal('audio' in first.body && first.body.audio, 'AQA=');
+  const down = { log, ai: { voiceFor: async () => { throw new Error('つながらない'); } } } as never;
+  assert.equal((await answerSample(down, who, speak)).status, 502, '終わっていれば、また試せる');
 });

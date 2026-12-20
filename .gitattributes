@@ -5,3 +5,5 @@
 *.png binary
 *.pdf binary
 *.ico binary
+*.vrm binary
+*.jpg binary

@@ -11,7 +11,7 @@
 
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import pg from 'pg';
-import { RECEPTION_LIMITS, type ReceptionDevice, type ReceptionDeviceRole } from '@m2office/shared';
+import { RECEPTION_LIMITS, type ReceptionDevice, type ReceptionDeviceRole, type ReceptionDrawingIssue } from '@m2office/shared';
 import { createPool } from '../repository/pool.js';
 import type { Repository } from '../repository/types.js';
 import { jstSlot, usualSlot } from '../signage/service.js';
@@ -34,6 +34,8 @@ export interface StoredDevice {
   name: string;
   role: ReceptionDeviceRole;
   lastSeenAt: string | null;
+  /** 3D を描けず、写真の人物に切り替えているわけ（第56.26節） */
+  drawingIssue: ReceptionDrawingIssue | null;
   offlineNotifiedAt: string | null;
   passWindowAt: string | null;
   passFailures: number;
@@ -59,7 +61,7 @@ export interface DeviceStore {
   setDeviceRole(tenantId: string, id: string, role: ReceptionDeviceRole): Promise<boolean>;
   removeDevice(tenantId: string, id: string): Promise<boolean>;
   /** 生きている知らせ（最後の時刻を入れ、つながらない知らせを消す）。 */
-  touchDevice(tenantId: string, id: string, now: Date): Promise<void>;
+  touchDevice(tenantId: string, id: string, now: Date, drawingIssue?: ReceptionDrawingIssue | null): Promise<void>;
   setOfflineNotified(tenantId: string, id: string, now: Date): Promise<void>;
   /** 違う QR・番号の数と、止める時刻を入れる。 */
   setPassGuard(tenantId: string, id: string, g: { passWindowAt: string | null; passFailures: number; lockedUntil: string | null }): Promise<void>;
@@ -74,7 +76,7 @@ export interface DeviceStore {
 }
 
 interface DeviceRow {
-  id: string; name: string; role: ReceptionDeviceRole; last_seen_at: Date | string | null; offline_notified_at: Date | string | null;
+  id: string; name: string; role: ReceptionDeviceRole; last_seen_at: Date | string | null; drawing_issue: ReceptionDrawingIssue | null; offline_notified_at: Date | string | null;
   pass_window_at: Date | string | null; pass_failures: number; locked_until: Date | string | null; registered_at: Date | string;
 }
 
@@ -82,13 +84,13 @@ const isoOrNull = (d: Date | string | null): string | null => (d === null || d =
 
 function toDevice(r: DeviceRow): StoredDevice {
   return {
-    id: r.id, name: r.name, role: r.role, lastSeenAt: isoOrNull(r.last_seen_at), offlineNotifiedAt: isoOrNull(r.offline_notified_at),
+    id: r.id, name: r.name, role: r.role, lastSeenAt: isoOrNull(r.last_seen_at), drawingIssue: r.drawing_issue, offlineNotifiedAt: isoOrNull(r.offline_notified_at),
     passWindowAt: isoOrNull(r.pass_window_at), passFailures: r.pass_failures, lockedUntil: isoOrNull(r.locked_until),
     registeredAt: new Date(r.registered_at).toISOString(),
   };
 }
 
-const DEVICE_COLS = 'id, name, role, last_seen_at, offline_notified_at, pass_window_at, pass_failures, locked_until, registered_at';
+const DEVICE_COLS = 'id, name, role, last_seen_at, drawing_issue, offline_notified_at, pass_window_at, pass_failures, locked_until, registered_at';
 
 /**
  * PostgreSQL の端末の置き場。
@@ -188,8 +190,8 @@ export class PostgresDeviceStore implements DeviceStore {
       `update reception_devices set status = 'removed', key_hash = null, removed_at = now() where tenant_id = $1 and id = $2 and status = 'active' returning id`, [tenantId, id])).length > 0;
   }
 
-  async touchDevice(tenantId: string, id: string, now: Date): Promise<void> {
-    await this.q(tenantId, `update reception_devices set last_seen_at = $3, offline_notified_at = null where tenant_id = $1 and id = $2`, [tenantId, id, now.toISOString()]);
+  async touchDevice(tenantId: string, id: string, now: Date, drawingIssue: ReceptionDrawingIssue | null = null): Promise<void> {
+    await this.q(tenantId, `update reception_devices set last_seen_at = $3, drawing_issue = $4, offline_notified_at = null where tenant_id = $1 and id = $2`, [tenantId, id, now.toISOString(), drawingIssue]);
   }
 
   async setOfflineNotified(tenantId: string, id: string, now: Date): Promise<void> {
@@ -257,7 +259,7 @@ export class MemoryDeviceStore implements DeviceStore {
   }
   async createDevice(tenantId: string, d: { id: string; name: string }): Promise<void> {
     this.devices.set(d.id, {
-      tenantId, id: d.id, name: d.name, role: 'visitor', keyHash: null, status: 'active', lastSeenAt: null, offlineNotifiedAt: null,
+      tenantId, id: d.id, name: d.name, role: 'visitor', keyHash: null, status: 'active', lastSeenAt: null, drawingIssue: null, offlineNotifiedAt: null,
       passWindowAt: null, passFailures: 0, lockedUntil: null, registeredAt: new Date().toISOString(),
     });
   }
@@ -299,9 +301,9 @@ export class MemoryDeviceStore implements DeviceStore {
     if (d) { d.status = 'removed'; d.keyHash = null; }
     return !!d;
   }
-  async touchDevice(tenantId: string, id: string, now: Date): Promise<void> {
+  async touchDevice(tenantId: string, id: string, now: Date, drawingIssue: ReceptionDrawingIssue | null = null): Promise<void> {
     const d = this.active(tenantId, id);
-    if (d) { d.lastSeenAt = now.toISOString(); d.offlineNotifiedAt = null; }
+    if (d) { d.lastSeenAt = now.toISOString(); d.drawingIssue = drawingIssue; d.offlineNotifiedAt = null; }
   }
   async setOfflineNotified(tenantId: string, id: string, now: Date): Promise<void> {
     const d = this.active(tenantId, id);
@@ -361,7 +363,7 @@ export class ReceptionDevices {
   /** 画面に出す形。 */
   view(d: StoredDevice): ReceptionDevice {
     const online = !!d.lastSeenAt && this.now().getTime() - Date.parse(d.lastSeenAt) < RECEPTION_DEVICE_ONLINE_MS;
-    return { id: d.id, name: d.name, role: d.role, lastSeenAt: d.lastSeenAt, online, registeredAt: d.registeredAt };
+    return { id: d.id, name: d.name, role: d.role, lastSeenAt: d.lastSeenAt, online, drawingIssue: d.drawingIssue, registeredAt: d.registeredAt };
   }
 
   // ---- 登録（第56.4節） -----------------------------------------------------------------------
@@ -477,10 +479,14 @@ export class ReceptionDevices {
     return this.deps.store.deviceByKey(tenantId, hash(key));
   }
 
-  /** 生きている知らせ（端末から。1 分ごと）。ふだん動いている時間帯の印も付ける。 */
-  async heartbeat(tenantId: string, d: KioskDevice): Promise<void> {
+  /**
+   * 生きている知らせ（端末から。1 分ごと）。ふだん動いている時間帯の印も付ける。
+   *
+   * @param drawing 3D を描けず、写真の人物に切り替えているわけ（第56.26節）。決まった値のほかは無いものとして扱う
+   */
+  async heartbeat(tenantId: string, d: KioskDevice, drawing?: unknown): Promise<void> {
     const now = this.now();
-    await this.deps.store.touchDevice(tenantId, d.id, now);
+    await this.deps.store.touchDevice(tenantId, d.id, now, drawing === 'webgl' || drawing === 'model' || drawing === 'slow' ? drawing : null);
     const { day, slot } = jstSlot(now);
     await this.deps.store.markPresence(tenantId, d.id, day, slot);
   }

@@ -3,14 +3,15 @@
  *
  * 声の大きさと帯ごとの強さから口の開きと明るさを出し、あ・い・う・え・お を決めることを、作った音の分布で確かめる。
  * 開きの段（少し・小さく・大きく）で絵を選ぶことも確かめる。
- * あわせて、人物ごとに 13 枚の絵がそろっていること（欠けると、口を動かしたときに顔が消える）と、知らない人物を既定の人物にすることを確かめる。
+ * あわせて、写真の人物ごとに 13 枚の絵がそろっていること（欠けると、口を動かしたときに顔が消える）、3D の人物の重さ・表情・利用の許し（第56.26節）と、
+ * 知らない人物を既定の人物にすることを確かめる。
  */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, statSync } from 'node:fs';
-import { RECEPTIONIST_FRAMES, RECEPTIONIST_PRESETS, receptionistOf } from '@m2office/shared';
-import { VoiceNormalizer, mouthFromFeatures, mouthShape, voiceFeatures } from '../src/Receptionist.js';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { RECEPTIONIST_FALLBACK, RECEPTIONIST_FRAMES, RECEPTIONIST_PRESETS, receptionistOf } from '@m2office/shared';
+import { VoiceNormalizer, mouthFromFeatures, mouthShape, mouthWeights, voiceFeatures } from '../src/receptionist-voice.js';
 
 const RATE = 24_000;
 const BINS = 512;
@@ -61,8 +62,17 @@ test('声のふだん: 同じ声が続くとふだんに寄り、外れが小さ
   assert.ok(Math.abs(z.open) < Math.abs(first.open) / 10, `${first.open} → ${z.open}`);
 });
 
-test('受付係の人物は、どれも 13 枚の絵がそろい、1 枚 200 KB を超えない', () => {
-  for (const p of RECEPTIONIST_PRESETS) {
+test('3D の人物の口: 声が無ければ閉じ、開きと明るさに近い形がいちばん大きくなる', () => {
+  const top = (open: number, bright: number) => Object.entries(mouthWeights({ open, bright })).sort((a, b) => b[1] - a[1])[0]![0];
+  assert.deepEqual(Object.values(mouthWeights(null)), [0, 0, 0, 0, 0]);
+  assert.deepEqual([top(1, 0.2), top(0.5, 1.5), top(0.5, -1.1), top(-0.8, 1), top(-0.8, -0.7)], ['aa', 'ee', 'oh', 'ih', 'ou']);
+  const sum = (open: number) => Object.values(mouthWeights({ open, bright: 0 })).reduce((a, b) => a + b, 0);
+  assert.ok(sum(1) > sum(-1), '大きな声ほど大きく開く');
+  for (const open of [-9, 0, 9]) for (const bright of [-9, 0, 9]) for (const w of Object.values(mouthWeights({ open, bright }))) assert.ok(w >= 0 && w <= 1, `${open} ${bright} → ${w}`);
+});
+
+test('写真の受付係は、どれも 13 枚の絵がそろい、1 枚 200 KB を超えない', () => {
+  for (const p of RECEPTIONIST_PRESETS.filter((x) => x.kind === 'photo')) {
     const dir = new URL(`../public/receptionists/${p.id}/`, import.meta.url);
     for (const f of RECEPTIONIST_FRAMES) {
       const file = new URL(`${f}.jpg`, dir);
@@ -72,7 +82,28 @@ test('受付係の人物は、どれも 13 枚の絵がそろい、1 枚 200 KB 
   }
 });
 
-test('受付係の人物: 知らない ID（なくしたイラストの人物など）は既定の女性 1 にする', () => {
-  assert.equal(receptionistOf('illust-a').id, 'photo1');
+test('3D の受付係は、20 MB までの VRM 1.0 で、口と目の表情がそろい、配り直しと商用の利用が許され、連絡先が入っていない', () => {
+  for (const p of RECEPTIONIST_PRESETS.filter((x) => x.kind === 'vrm')) {
+    const dir = new URL(`../public/receptionists/${p.id}/`, import.meta.url);
+    assert.ok(statSync(new URL('poster.jpg', dir)).size <= 200_000, `${p.id}/poster.jpg が大きすぎる`);
+    const bytes = readFileSync(new URL('model.vrm', dir));
+    assert.ok(bytes.length <= 20_000_000, `${p.id}/model.vrm が大きすぎる`);
+    assert.equal(bytes.toString('latin1', 0, 4), 'glTF');
+    const gltf = JSON.parse(bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12))) as { extensions: { VRMC_vrm?: { meta: Record<string, unknown>; expressions: { preset: Record<string, unknown> } } } };
+    const vrm = gltf.extensions.VRMC_vrm;
+    assert.ok(vrm, 'VRM 1.0 でない');
+    for (const e of ['aa', 'ih', 'ou', 'ee', 'oh', 'blink', 'relaxed']) assert.ok(vrm.expressions.preset[e], `表情 ${e} が無い`);
+    assert.deepEqual(
+      [vrm.meta['avatarPermission'], vrm.meta['commercialUsage'], vrm.meta['allowRedistribution'], vrm.meta['modification']],
+      ['everyone', 'corporation', true, 'allowModificationRedistribution'],
+    );
+    assert.doesNotMatch(JSON.stringify(vrm.meta), /@/, '連絡先のメールアドレスが入っている');
+  }
+});
+
+test('受付係の人物: 既定は 3D の人物。知らない ID（なくしたイラストの人物など）も既定にする。代わりの人物は写真', () => {
+  assert.equal(RECEPTIONIST_PRESETS[0]!.kind, 'vrm');
+  assert.equal(receptionistOf('illust-a').id, RECEPTIONIST_PRESETS[0]!.id);
   assert.equal(receptionistOf('photo2').id, 'photo2');
+  assert.equal(receptionistOf(RECEPTIONIST_FALLBACK).kind, 'photo');
 });

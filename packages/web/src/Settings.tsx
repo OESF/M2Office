@@ -4,7 +4,7 @@
  * @see 仕様書 第6.5節 個人設定
  */
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AVATAR_PRESETS, TEXT_SIZES, TEXT_SIZE_STANDARD, BRIEF_SECTIONS, WEEKLY_SECTIONS, VOICE_CHOICES, VOICE_STYLE_MAX, showsCaptions, DEFAULT_QUIET_HOURS, type AppBindingView, type BriefSettings, type UserSettings } from '@m2office/shared';
 import {
   api, describeError, type MyConnectionView,
@@ -21,7 +21,7 @@ import { SaveButton } from './save.js';
 import { SortableList } from './Sortable.js';
 import { HelpTip, Markdown } from './help.js';
 import { profileSections } from './profile-sections.js';
-import { playSample } from './voice.js';
+import { VoiceTest } from './VoiceTest.js';
 import { openMailCategory } from './Mail.js';
 import { PAGE_SIZE, Pager, usePaged } from './Pager.js';
 
@@ -220,7 +220,7 @@ export function Settings({ me, agents, onChanged, section, photo, onPhoto }: {
         </div>
         {/* 話し方の指示は幅いっぱいに取り、書いたらすぐ横の「声を試す」で確かめられるようにする（第10.5.8節） */}
         <div className="field"><label>話し方の指示</label>
-          <VoiceTest secretary={s.secretary}>
+          <VoiceTest disabled={!s.secretary.speak} run={() => api.voiceTest(s.secretary)}>
             <input value={s.secretary.voiceStyle} disabled={!s.secretary.speak}
               placeholder="例: 関西弁で話して" maxLength={VOICE_STYLE_MAX}
               onChange={(e) => set('secretary', { voiceStyle: e.target.value.slice(0, VOICE_STYLE_MAX) })} />
@@ -1273,60 +1273,6 @@ function CardsGoogleAuto() {
       </label>
       {msg && <p className="error">{msg}</p>}
     </div>
-  );
-}
-
-/**
- * 声を試す（仕様書 第10.5.8節）。いま画面に入っている秘書の設定で、秘書に名乗りの挨拶を話させる。
- *
- * @remarks
- * 保存の前に試せる。試しても保存はしない。「声で答える」を切っている間は押せない（声を選ぶ欄と同じ）。
- * 話した文字も横に出す。音が聞こえない環境でも、設定が届いたかを確かめられるように。
- */
-function VoiceTest({ secretary, children }: {
-  secretary: UserSettings['secretary'];
-  /** ボタンの左に並べる入力欄（話し方の指示）。 */
-  children: ReactNode;
-}) {
-  const [state, setState] = useState<'idle' | 'preparing' | 'speaking'>('idle');
-  const [said, setSaid] = useState('');
-  const [notes, setNotes] = useState<string[]>([]);
-  const [error, setError] = useState('');
-
-  const run = async () => {
-    setState('preparing');
-    setSaid('');
-    setNotes([]);
-    setError('');
-    try {
-      const r = await api.voiceTest(secretary);
-      setSaid(r.text);
-      setNotes(r.notes);
-      setState('speaking');
-      if (r.audio) await playSample(r.audio, r.sampleRate);
-    } catch (err) {
-      setError(describeError(err, '声を試せませんでした'));
-    } finally {
-      setState('idle');
-    }
-  };
-
-  return (
-    <>
-      <div className="voice-test">
-        {children}
-        <button type="button" className="btn ghost" disabled={!secretary.speak || state !== 'idle'} onClick={() => void run()}>
-          {state === 'preparing' ? '準備しています…' : state === 'speaking' ? '話しています…' : '声を試す'}
-        </button>
-      </div>
-      {(said || notes.length > 0 || error) && (
-        <div className="voice-test-result">
-          {said && <span className="muted small">「{said}」</span>}
-          {notes.map((n) => <span key={n} className="muted small">{n}</span>)}
-          {error && <span className="error small">{error}</span>}
-        </div>
-      )}
-    </>
   );
 }
 

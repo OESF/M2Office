@@ -303,6 +303,8 @@ test('置き場（PostgreSQL）: 端末・番号・時間帯の印・声の回�
     assert.equal(await store.deviceByKey('t-beta', `${tag}-k`), null, 'ほかの会社からは見えない');
     await store.touchDevice(tenant, `${tag}-d`, new Date('2030-01-07T05:00:00Z'));
     assert.equal((await store.getDevice(tenant, `${tag}-d`))?.lastSeenAt, '2030-01-07T05:00:00.000Z');
+    await store.touchDevice(tenant, `${tag}-d`, new Date('2030-01-07T05:00:00Z'), 'slow');
+    assert.equal((await store.getDevice(tenant, `${tag}-d`))?.drawingIssue, 'slow');
     await store.markPresence(tenant, `${tag}-d`, day, 3);
     await store.markPresence(tenant, `${tag}-d`, day, 40);
     assert.deepEqual(await store.listPresence(tenant, `${tag}-d`, day), [{ day, slots: (1n << 3n) | (1n << 40n) }]);

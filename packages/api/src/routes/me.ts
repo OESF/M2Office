@@ -12,14 +12,14 @@ import {
   LIBRARY_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, RECEPTION_EXTENSION_ID, EXPENSES_EXTENSION_ID, ACCOUNTING_EXTENSION_ID, CARDS_EXTENSION_ID, HR_EXTENSION_ID, SIGNAGE_EXTENSION_ID, INVENTORY_EXTENSION_ID, WEB_COLUMNS_EXTENSION_ID, INQUIRIES_EXTENSION_ID, COMPETITORS_EXTENSION_ID, ANNOUNCEMENTS_EXTENSION_ID, WEB_REVIEW_EXTENSION_ID, CONTRACTS_EXTENSION_ID, RESERVATIONS_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, DECISIONS_EXTENSION_ID, MEMBERS_EXTENSION_ID, PRINT_DESIGNS_EXTENSION_ID, MENU_CATEGORY_MAX, MENU_CATEGORY_NAME_MAX,
   GOOGLE_APP_IDS, LAUNCHER_LABEL_MAX, LAUNCHER_LINK_MAX, checkLauncherUrl, type LauncherLink, isTextSize, DEFAULT_QUIET_HOURS,
 } from '@m2office/shared';
-import { AUDIO, AiNotConfiguredError, AiPolicyBlockedError, LEARNED_SOURCE, correctionProgress, cleanTopics, buildPresence, loadFile, refusalMessage, refuseToRemember, jstMonth, ensureChatDm, CHAT_DM_SETUP_SCOPE, NOTIFICATION_KIND_LABELS, photoMime, HR_PHOTO_MAX_BYTES } from '@m2office/core';
+import { LEARNED_SOURCE, correctionProgress, cleanTopics, buildPresence, loadFile, refusalMessage, refuseToRemember, jstMonth, ensureChatDm, CHAT_DM_SETUP_SCOPE, NOTIFICATION_KIND_LABELS, photoMime, HR_PHOTO_MAX_BYTES } from '@m2office/core';
 import { userSites, type AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
 import { PAGE, offsetOf } from '../paging.js';
 
 /** 業務の定義に無い、好みの持ち主の名前（メールの下書き・販促物。第11.13.7節）。 */
 const AGENT_LABEL: Record<string, string> = { mail: 'メールの返事の下書き', 'print-designs': '販促物の作成' };
-import { speakSample } from '../voice/sample.js';
+import { answerSample, speakSample } from '../voice/sample.js';
 import { voiceNameOf } from '../voice/persona.js';
 
 /**
@@ -217,9 +217,6 @@ export function meRoute(deps: AppDeps) {
     return c.json({ ok: true });
   });
 
-  /** 声を試している最中の人（`会社:利用者`）。押し直しで何本も開かない。 */
-  const sampling = new Set<string>();
-
   /**
    * 声を試す（仕様書 第10.5.8節）。画面に入っている秘書の設定（保存の前でもよい）で、秘書に名乗りの挨拶を話させる。
    *
@@ -234,35 +231,14 @@ export function meRoute(deps: AppDeps) {
     if ('error' in checked) return c.json({ error: checked.error }, 400);
     const prefs = checked.value as UserSettings['secretary'];
     if (!prefs.speak) return c.json({ error: '「声で答える」を切っているため、声を試せません' }, 400);
-    const key = `${tenant.id}:${user.id}`;
-    if (sampling.has(key)) return c.json({ error: 'いま話しています。終わってからお試しください' }, 429);
-    // 推論が使えない会社では試さない。音声の対話と同じ断りを返す（第10.5.4節）
-    let provider: Awaited<ReturnType<typeof deps.ai.voiceFor>>;
-    try {
-      provider = await deps.ai.voiceFor(tenant.id);
-    } catch (err) {
-      if (err instanceof AiNotConfiguredError || err instanceof AiPolicyBlockedError) return c.json({ error: err.message }, 409);
-      throw err;
-    }
-    // 会社の呼び方は略称（無ければ正式な会社名。仕様書 第6.6.1節）
-    const company = (await deps.repo.getTenantSettings(tenant.id).catch(() => null))?.company;
-    const org = company?.shortName?.trim() || company?.legalName?.trim() || '';
-    sampling.add(key);
-    try {
+    const r = await answerSample(deps, { tenantId: tenant.id, userId: user.id }, async (provider) => {
+      // 会社の呼び方は略称（無ければ正式な会社名。仕様書 第6.6.1節）
+      const company = (await deps.repo.getTenantSettings(tenant.id).catch(() => null))?.company;
+      const org = company?.shortName?.trim() || company?.legalName?.trim() || '';
       const timeZone = (await deps.repo.getUserSettings(tenant.id, user.id).catch(() => null))?.profile?.timezone;
-      const sample = await speakSample(provider, { org, displayName: user.displayName, secretary: prefs, timeZone }, voiceNameOf(prefs.voice));
-      return c.json({
-        text: sample.text,
-        audio: Buffer.from(sample.pcm).toString('base64'),
-        sampleRate: AUDIO.outputHz,
-        notes: sample.notes,
-      });
-    } catch (err) {
-      deps.log.warn('声を試せませんでした', { tenantId: tenant.id, userId: user.id, err });
-      return c.json({ error: '声を試せませんでした。しばらくしてからお試しください' }, 502);
-    } finally {
-      sampling.delete(key);
-    }
+      return speakSample(provider, { org, displayName: user.displayName, secretary: prefs, timeZone }, voiceNameOf(prefs.voice));
+    });
+    return c.json(r.body, r.status);
   });
 
   /** 表示名の変更。画面と成果物に出る名前（第6.5.1節）。 */

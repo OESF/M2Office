@@ -90,4 +90,4 @@ npm run dev
 
 ## ライセンス
 
-[Apache License 2.0](LICENSE) で公開しています。著作権の表示は [NOTICE](NOTICE) にあります。振る舞いの決まりは [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) です。
+[Apache License 2.0](LICENSE) で公開しています。著作権の表示と、対象にならないもの（3D の受付係のモデル）は [NOTICE](NOTICE) にあります。振る舞いの決まりは [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) です。

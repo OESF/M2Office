@@ -2763,6 +2763,9 @@ export const api = {
     /** 端末の役割（来客・出退勤・両方。仕様書 第56.27節）。 */
     setDeviceRole: (id: string, role: ReceptionDeviceRole) =>
       call<{ device: ReceptionDevice }>(`/reception/devices/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ role }) }),
+    /** 受付係の声を試す（第56.10節）。画面に入っている声・話し方・人物で、迎えの言葉を話させる（保存はしない）。 */
+    voiceTest: (input: { voice: string; speakingStyle: string; persona: string }) =>
+      call<{ text: string; audio: string; sampleRate: number; notes: string[] }>('/reception/voice-test', { method: 'POST', body: JSON.stringify(input) }),
     kioskQr: () => fetchBlob('/reception/devices/kiosk-qr.svg'),
     addDevice: (code: string, name: string) => call<{ device: ReceptionDevice }>('/reception/devices', { method: 'POST', body: JSON.stringify({ code, name }) }),
     renameDevice: (id: string, name: string) =>

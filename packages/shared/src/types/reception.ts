@@ -46,31 +46,50 @@ export const DEFAULT_RECEPTION_SETTINGS: ReceptionSettings = {
   voice: '',
   speakingStyle: '',
   dailyVoiceLimit: 200,
-  persona: 'photo1',
+  persona: 'vrm1',
 };
 
+/** 受付係の人物。`vrm` は 3D（第56.26節）、`photo` は写真のような絵（第56.24節）。 */
+export interface ReceptionistPreset {
+  id: string;
+  label: string;
+  kind: 'vrm' | 'photo';
+  /** 人物に合う既定の声（会社が声を選んでいなければ使う） */
+  voice: string;
+}
+
 /**
- * 受付係の人物（第56.10節）。どれも写真のような**実在しない人物**で、先頭が既定。
+ * 受付係の人物（第56.10節）。どれも**実在しない人物**で、先頭が既定。
  *
- * 絵は `packages/web/public/receptionists/<id>/` の、ふだんの顔・瞬き・口の形（あ・い・う・え・お）の 7 枚の JPEG
- * （作り方はそこの README）。絵はリポジトリの持ち主が用意して置き、権利の確かめられない絵は置かない。
- *
- * `voice` は人物に合う既定の声（会社が声を選んでいなければ使う）。
+ * 材料は `packages/web/public/receptionists/<id>/` に置く（3D は `model.vrm` と静止画 `poster.jpg`、写真は {@link RECEPTIONIST_FRAMES} の JPEG。
+ * 作り方はそこの README）。リポジトリの持ち主が用意して置き、権利の確かめられないものは置かない。
  */
-export const RECEPTIONIST_PRESETS: { id: string; label: string; voice: string }[] = [
-  { id: 'photo1', label: '女性 1', voice: 'Kore' },
-  { id: 'photo2', label: '男性 1', voice: 'Orus' },
-  { id: 'photo3', label: '女性 2', voice: 'Leda' },
-  { id: 'photo4', label: '女性 3', voice: 'Callirrhoe' },
-  { id: 'photo5', label: '女性 4', voice: 'Autonoe' },
+export const RECEPTIONIST_PRESETS: ReceptionistPreset[] = [
+  { id: 'vrm1', label: '女性（3D）', kind: 'vrm', voice: 'Leda' },
+  { id: 'photo1', label: '女性 1', kind: 'photo', voice: 'Kore' },
+  { id: 'photo2', label: '男性 1', kind: 'photo', voice: 'Orus' },
+  { id: 'photo3', label: '女性 2', kind: 'photo', voice: 'Leda' },
+  { id: 'photo4', label: '女性 3', kind: 'photo', voice: 'Callirrhoe' },
+  { id: 'photo5', label: '女性 4', kind: 'photo', voice: 'Autonoe' },
 ];
+
+/** 3D を描けない端末で、代わりに出す写真の人物（第56.26節）。 */
+export const RECEPTIONIST_FALLBACK = 'photo1';
+
+/** 3D を描けず、写真の人物に切り替えたわけ（第56.26節）。 */
+export type ReceptionDrawingIssue = 'webgl' | 'model' | 'slow';
+
+/** 切り替えたわけの呼び名（「受付の端末」に出す）。 */
+export const RECEPTION_DRAWING_ISSUE_LABELS: Record<ReceptionDrawingIssue, string> = {
+  webgl: '3D を描けない端末のため、写真の受付係を出しています', model: '3D のモデルを読めないため、写真の受付係を出しています', slow: '3D を描くのが遅いため、写真の受付係を出しています',
+};
 
 /**
  * 会社の設定の人物の ID から、受付係の人物を引く。
  *
  * @remarks 知らない ID（なくした人物を選んでいた会社など）は既定の人物（先頭）にする
  */
-export function receptionistOf(id: string): (typeof RECEPTIONIST_PRESETS)[number] {
+export function receptionistOf(id: string): ReceptionistPreset {
   return RECEPTIONIST_PRESETS.find((p) => p.id === id) ?? RECEPTIONIST_PRESETS[0]!;
 }
 
@@ -246,6 +265,8 @@ export interface ReceptionDevice {
   lastSeenAt: string | null;
   /** いまつながっているか（最後の知らせから 2 分以内） */
   online: boolean;
+  /** 3D を描けず、写真の人物に切り替えているわけ（第56.26節）。描けているか、写真の人物なら `null` */
+  drawingIssue: ReceptionDrawingIssue | null;
   registeredAt: string;
 }
 

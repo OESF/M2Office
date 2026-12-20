@@ -2,7 +2,7 @@
  * @file 受付の端末の画面（`/reception/kiosk`。仕様書 第56.4節・第56.6節・第56.7節）。会社の入口のタブレットかパソコンで開いたままにする。ログインを使わない。
  *
  * - 登録の前は 6 桁の番号と QR を出し、受付の担当がスマホで読むか番号を入れて登録する（サイネージと同じ）。登録の後は端末の鍵で名乗る
- * - 受付係の絵を出し、待つ間は瞬きと小さな揺れ、話す間は声に合わせて口の形を差し替える（第56.10節）
+ * - 受付係（3D か写真の人物）を出し、待つ間は瞬きと小さな揺れ、話す間は声に合わせて口を動かす（第56.10節）
  * - 待つ間は会社の名前を出す。カメラで人の気配に気づくか、言葉のボタンが押されたら、声の受付を始める。QR が見えたら、そのまま知らせる
  * - QR をかざす場所が分かるよう、カメラの小さな映像（鏡のように左右を返す）を出す。読めたら短い音を鳴らす。話している間に読めても受け付ける（第56.25節）
  * - **カメラの映像は端末の中だけで使う。** 画像を送らず、残さず、顔で人を見分けない（第56.12節）
@@ -14,7 +14,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { HR_BADGE_PREFIX, type BadgePunchResult, type ReceptionKioskState } from '@m2office/shared';
+import { HR_BADGE_PREFIX, receptionistOf, type BadgePunchResult, type ReceptionDrawingIssue, type ReceptionKioskState } from '@m2office/shared';
 import { WORKLET, toPcm16 } from './voice.js';
 import { Receptionist } from './Receptionist.js';
 
@@ -213,6 +213,8 @@ export function ReceptionKiosk() {
   /** 「取り消す」を出している間 */
   const [canCancel, setCanCancel] = useState(false);
   const cancelTimer = useRef<number | undefined>(undefined);
+  /** 3D を描けず、写真の受付係に切り替えたわけ（生きている知らせに付ける。第56.26節） */
+  const drawing = useRef<ReceptionDrawingIssue | null>(null);
   const role = state?.role ?? 'visitor';
   /** いまの様子（気配の見張りから読む） */
   const phaseRef = useRef<Phase['kind']>('idle');
@@ -232,8 +234,9 @@ export function ReceptionKiosk() {
           setState(next);
           saveState(next);
           setVoiceOff(next.voice.available ? null : next.voice.reason);
+          if (receptionistOf(next.persona).kind === 'photo') drawing.current = null;
         }
-        const h = await kioskFetch('/heartbeat', { method: 'POST' }, key);
+        const h = await kioskFetch('/heartbeat', { method: 'POST', body: JSON.stringify({ drawing: drawing.current }) }, key);
         if (!stop) setOnline(h.ok);
       } catch {
         if (!stop) setOnline(false);
@@ -613,7 +616,7 @@ export function ReceptionKiosk() {
       </div>
       <span className="rk-ai">{role === 'attendance' ? '出退勤' : 'AI の受付'}</span>
       <CompanyMark name={state?.companyName} logo={logo} />
-      <Receptionist persona={state?.persona ?? ''} analyser={analyser} />
+      <Receptionist persona={state?.persona ?? ''} analyser={analyser} active={phase.kind === 'talking' || phase.kind === 'result' || phase.kind === 'punch'} onIssue={(x) => { drawing.current = x; }} />
       {phase.kind === 'idle' && role !== 'attendance' && (
         <>
           {voiceOff ? <p className="rk-caption">「担当者を呼ぶ」を押してください</p> : (

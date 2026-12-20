@@ -11,10 +11,12 @@
 import { Hono, type Context } from 'hono';
 import QRCode from 'qrcode';
 import type { CheckinInput } from '@m2office/core';
-import { RECEPTION_EXTENSION_ID, type ReceptionPurpose } from '@m2office/shared';
+import { RECEPTION_EXTENSION_ID, RECEPTION_LIMITS, type ReceptionPurpose } from '@m2office/shared';
 import type { AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
 import { tenantOrigin } from '../tenant-origin.js';
+import { speakReceptionSample } from '../voice/reception-relay.js';
+import { answerSample } from '../voice/sample.js';
 
 const ID = /^[A-Za-z0-9_-]{1,80}$/;
 /** 一度に読む予定の期間の長さ */
@@ -183,6 +185,26 @@ export function receptionRoute(deps: AppDeps) {
     });
     if ('error' in r) return c.json(r, r.error.includes('だけです') ? 403 : 400);
     return c.json(r);
+  });
+
+  /**
+   * 受付係の声を試す（第56.10節。管理者と受付の担当）。本文の声・話し方・人物（保存の前でもよい）で、迎えの言葉を話させる。
+   *
+   * @remarks 設定は保存しない。声は鳴らすために返すだけで、残さない
+   */
+  app.post('/voice-test', async (c) => {
+    const w = who(c);
+    if (!(await service.isDesk(w.tenantId, w.userId))) return c.json({ error: '受付係の声を試せるのは、管理者と受付の担当だけです' }, 403);
+    const b = await body(c);
+    const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+    const r = await answerSample(deps, w, async (provider) => {
+      const { company } = await deps.repo.getTenantSettings(w.tenantId);
+      return speakReceptionSample(provider, {
+        company: company.shortName || company.legalName || '会社',
+        voice: text(b['voice']), persona: text(b['persona']), style: text(b['speakingStyle']).slice(0, RECEPTION_LIMITS.styleChars),
+      });
+    });
+    return c.json(r.body, r.status);
   });
 
   // ---- 受付の端末（第56.4節。管理者と受付の担当） ----

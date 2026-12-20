@@ -9,13 +9,14 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  RECEPTION_LIMITS, RECEPTION_OUTCOME_LABELS, RECEPTION_PURPOSE_LABELS, RECEPTION_RESPONSE_LABELS, RECEPTION_SOURCE_LABELS, RECEPTIONIST_PRESETS, VOICE_CHOICES, receptionistOf,
+  RECEPTION_DRAWING_ISSUE_LABELS, RECEPTION_LIMITS, RECEPTION_OUTCOME_LABELS, RECEPTION_PURPOSE_LABELS, RECEPTION_RESPONSE_LABELS, RECEPTION_SOURCE_LABELS, RECEPTIONIST_PRESETS, VOICE_CHOICES, receptionistOf,
   RECEPTION_DEVICE_ROLE_LABELS, type ReceptionCheckinView, type ReceptionDevice, type ReceptionDeviceRole, type ReceptionPurpose, type ReceptionResponseKind, type ReceptionSettings, type ReceptionVisitView,
 } from '@m2office/shared';
 import { api, describeError } from './api.js';
 import { PAGE_SIZE, Pager } from './Pager.js';
 import { ReceptionistSample } from './Receptionist.js';
 import { copyText } from './clipboard.js';
+import { VoiceTest } from './VoiceTest.js';
 
 const JST = 9 * 3_600_000;
 /** 日本時間の日付（YYYY-MM-DD）。 */
@@ -358,7 +359,7 @@ function Settings({ overview, onSaved }: { overview: Overview; onSaved: () => vo
         <HostPicker people={overview.people} value={fallback} onChange={setFallback} />
         {fallback.length === 0 && <span className="small muted">{overview.fallback.map((p) => p.name).join('・')}（管理者）</span>}
       </div>
-      <label>お待ちいただく場所<input value={guidance.waiting} maxLength={RECEPTION_LIMITS.guidanceChars} placeholder="1 階のロビー" onChange={(e) => setGuidance({ ...guidance, waiting: e.target.value })} /></label>
+      <label className="is-mid">お待ちいただく場所<input value={guidance.waiting} maxLength={RECEPTION_LIMITS.guidanceChars} placeholder="1 階のロビー" onChange={(e) => setGuidance({ ...guidance, waiting: e.target.value })} /></label>
       <label>会議室への道順<textarea rows={2} value={guidance.directions} maxLength={RECEPTION_LIMITS.guidanceChars} onChange={(e) => setGuidance({ ...guidance, directions: e.target.value })} /></label>
       <label>担当が応じないとき<textarea rows={2} value={guidance.fallback} maxLength={RECEPTION_LIMITS.guidanceChars} onChange={(e) => setGuidance({ ...guidance, fallback: e.target.value })} /></label>
       <div className="rcp-field">
@@ -367,15 +368,20 @@ function Settings({ overview, onSaved }: { overview: Overview; onSaved: () => vo
           {RECEPTIONIST_PRESETS.map((p) => <PersonaChoice key={p.id} id={p.id} label={p.label} on={persona === p.id} onPick={() => setPersona(p.id)} />)}
         </div>
       </div>
-      <label>受付係の声
-        <select value={voice} onChange={(e) => setVoice(e.target.value)}>
-          <option value="">既定（{receptionistOf(persona).voice}）</option>
-          {VOICE_CHOICES.map((v) => <option key={v.name} value={v.name}>{v.name}（{v.note}）</option>)}
-        </select>
-      </label>
-      <label>話し方<input value={style} maxLength={RECEPTION_LIMITS.styleChars} placeholder="明るく、ゆっくり" onChange={(e) => setStyle(e.target.value)} /></label>
-      <label>声で受ける回数（1 日）<input type="number" min={0} max={RECEPTION_LIMITS.dailyVoiceMax} value={limit} onChange={(e) => setLimit(e.target.value)} /></label>
-      <label>記録を残す日数<input type="number" min={RECEPTION_LIMITS.retentionMinDays} max={RECEPTION_LIMITS.retentionMaxDays} value={days} onChange={(e) => setDays(e.target.value)} /></label>
+      <div className="rcp-field">
+        <label htmlFor="rcp-voice">受付係の声</label>
+        <VoiceTest run={() => api.reception.voiceTest({ voice, speakingStyle: style, persona })}>
+          <select id="rcp-voice" value={voice} onChange={(e) => setVoice(e.target.value)}>
+            <option value="">既定（{receptionistOf(persona).voice}）</option>
+            {VOICE_CHOICES.map((v) => <option key={v.name} value={v.name}>{v.name}（{v.note}）</option>)}
+          </select>
+        </VoiceTest>
+      </div>
+      <label className="is-mid">話し方<input value={style} maxLength={RECEPTION_LIMITS.styleChars} placeholder="明るく、ゆっくり" onChange={(e) => setStyle(e.target.value)} /></label>
+      <div className="rcp-numbers">
+        <label>声で受ける回数（1 日）<span><input type="number" min={0} max={RECEPTION_LIMITS.dailyVoiceMax} value={limit} onChange={(e) => setLimit(e.target.value)} />回</span></label>
+        <label>記録を残す日数<span><input type="number" min={RECEPTION_LIMITS.retentionMinDays} max={RECEPTION_LIMITS.retentionMaxDays} value={days} onChange={(e) => setDays(e.target.value)} />日</span></label>
+      </div>
       <NoteText note={note} />
       <div className="row"><button className="btn" onClick={() => void save()}>保存</button></div>
     </div>
@@ -477,6 +483,7 @@ function Devices() {
                     </select>
                   )}
                   <span className={`badge ${d.online ? 'ok' : 'warn'}`}>{d.online ? '接続中' : '未接続'}</span>
+                  {d.drawingIssue && <span className="small muted">{RECEPTION_DRAWING_ISSUE_LABELS[d.drawingIssue]}</span>}
                   <button className="btn ghost" onClick={() => setEditing({ id: d.id, name: d.name })}>名前を変える</button>
                   <button className="btn danger" onClick={() => void remove(d)}>削除</button>
                 </>

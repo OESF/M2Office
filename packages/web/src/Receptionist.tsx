@@ -1,107 +1,21 @@
 /**
- * @file 受付係の見た目（仕様書 第56.10節の段 1）。人物の絵と口の形の差し替え・瞬き・小さな揺れ。
+ * @file 受付係の見た目（仕様書 第56.10節・第56.24節・第56.26節）。3D の人物と、写真のような人物。
  *
- * - 人物は写真のような実在しない人物。`/receptionists/<id>/` の 13 枚の JPEG（`RECEPTIONIST_FRAMES`）を重ねて差し替える
- * - 口の形は、端末で受付係の声の大きさと帯ごとの強さから決める（{@link voiceFeatures}・{@link mouthShape}）。重い計算はしない
- * - 母音は 5 つ、開きは 3 段（少し・小さく・大きく）。話す間の短い切れ目は閉じた口にし、絵は 0.07 秒で溶け合わせて替える（第56.24節）
+ * - どの人物も実在しない。材料は `/receptionists/<id>/` に置く
+ * - 3D の人物は、描く部品（three.js）を後から読み込み、口の形の重みをなめらかに寄せる（`receptionist-vrm.ts`）。描けない端末では写真の人物に切り替える
+ * - 写真の人物は、13 枚の JPEG（`RECEPTIONIST_FRAMES`）を重ねて差し替える。絵は 0.07 秒で溶け合わせて替える
+ * - 口の動きは、端末で受付係の声の大きさと帯ごとの強さから決める（`receptionist-voice.ts`）
  */
 
-import { useEffect, useState } from 'react';
-import { RECEPTIONIST_FRAMES, receptionistOf, type ReceptionistMouth } from '@m2office/shared';
+import { useEffect, useRef, useState } from 'react';
+import { RECEPTIONIST_FALLBACK, RECEPTIONIST_FRAMES, receptionistOf, type ReceptionDrawingIssue, type ReceptionistMouth } from '@m2office/shared';
+import { SAMPLE_MS, mouthShape, voiceReader } from './receptionist-voice.js';
+import type { VrmReceptionist } from './receptionist-vrm.js';
 
-/** 声として扱う大きさの下限（波の 2 乗平均の平方根）。これより小さければ口を閉じる。 */
-const VOICE_RMS = 0.02;
 /** 声が途切れてから、待つ間のほほえんだ口に戻すまで（ミリ秒）。それまでは話す間の閉じた口にする */
 const PAUSE_MS = 300;
-/** 口の形を見る間隔（ミリ秒）。1 秒に 25 回 */
-const SAMPLE_MS = 40;
-/** あ・え・お の小さく開いた口の絵。 */
-const SMALL = { a: 'a1', e: 'e1', o: 'o1' } as const;
-
-/** 周波数の帯（Hz）の強さの合計（`db` は dB）。 */
-function band(db: Float32Array, hzPerBin: number, from: number, to: number): number {
-  let sum = 0;
-  for (let i = Math.max(1, Math.round(from / hzPerBin)); i <= Math.min(db.length - 1, Math.round(to / hzPerBin)); i++) sum += 10 ** ((db[i] ?? -200) / 10);
-  return sum + 1e-12;
-}
-
-/** 声の 2 つの手がかり。どちらも対数で、大きいほどその性質が強い。 */
-export interface VoiceFeatures {
-  /** 口の開き。声の大きさと、600〜1,200 Hz の強さ（口を大きく開けると第 1 の共鳴が上がる） */
-  open: number;
-  /** 明るさ。1,800〜3,700 Hz の強さ（「い」「え」は高い音が強く、「う」「お」は弱い） */
-  bright: number;
-}
-
-/**
- * 声の音の高さの分布（dB）と大きさから、口の開きと明るさを出す。
- *
- * @param db 周波数ごとの強さ（`AnalyserNode.getFloatFrequencyData` の値）
- * @param sampleRate 標本化周波数
- * @param rms 波の 2 乗平均の平方根（声の大きさ）
- *
- * @remarks 共鳴の山の位置を読む方法は、女性の声の高い基本の音（200〜330 Hz）に引きずられて当たらないため、帯ごとの強さの比を使う
- */
-export function voiceFeatures(db: Float32Array, sampleRate: number, rms: number): VoiceFeatures {
-  const hz = sampleRate / 2 / db.length;
-  return {
-    open: Math.log10(Math.max(rms, 1e-6)) + 0.5 * Math.log10(band(db, hz, 600, 1200) / band(db, hz, 150, 600)),
-    bright: Math.log10(band(db, hz, 1800, 3700) / band(db, hz, 150, 1200)),
-  };
-}
-
-/**
- * 口の開きと明るさ（声のふだんからの外れ。標準偏差の何倍か）から、口の形を決める。
- *
- * @remarks 開いていれば「あ」（明るければ「え」、暗ければ「お」）、閉じ気味なら「い」（暗ければ「う」）。
- * 正確な音声の認識ではなく、口の形が声に合って見え、日本語のふつうの話しぶりで 5 つの形がほどよく出ればよい
- */
-export function mouthFromFeatures(z: VoiceFeatures): 'a' | 'i' | 'u' | 'e' | 'o' {
-  if (z.open > 0) return z.bright > 0.9 ? 'e' : z.bright < -0.4 ? 'o' : 'a';
-  return z.bright > 0.3 ? 'i' : 'u';
-}
-
-/**
- * 口の開きと明るさの外れから、開きの段まで含めた口の形を決める。
- *
- * @remarks 母音は {@link mouthFromFeatures} で決め、開きで絵を選ぶ。「あ・え・お」は大きく開いた時だけ大きな口、ふだんは小さな口。
- * 「い・う」は少し閉じ気味でも大きな口の絵（もともと開きが小さい）を使い、さらに閉じていれば少し開いた口にする。
- * とても閉じていれば、母音によらず少し開いた口にする
- */
-export function mouthShape(z: VoiceFeatures): Exclude<ReceptionistMouth, 'closed' | 'm'> {
-  if (z.open < -1.6) return 's';
-  const v = mouthFromFeatures(z);
-  if (v === 'a' || v === 'e' || v === 'o') return z.open > 0.9 ? v : SMALL[v];
-  if (z.open > -0.6) return v;
-  return v === 'i' ? 'i1' : 's';
-}
-
-/**
- * 声のふだん（移動平均と広がり）を覚え、手がかりをふだんからの外れにする。
- *
- * @remarks 声の人や録り方で値の幅が変わるので、決まった境目ではなく、その声のふだんと比べる。はじめの値は女性の声の実測のおおよそ
- */
-export class VoiceNormalizer {
-  private mean: VoiceFeatures = { open: -1.4, bright: -1.2 };
-  private variance: VoiceFeatures = { open: 0.42 ** 2, bright: 0.76 ** 2 };
-
-  /** @param rate 1 回ごとにふだんを寄せる割合（1 秒に 25 回なら 0.025 で約 2 秒） */
-  constructor(private readonly rate = 0.025) {}
-
-  /** 手がかりを覚え、ふだんからの外れを返す。 */
-  next(f: VoiceFeatures): VoiceFeatures {
-    const z = {
-      open: (f.open - this.mean.open) / Math.sqrt(this.variance.open),
-      bright: (f.bright - this.mean.bright) / Math.sqrt(this.variance.bright),
-    };
-    for (const k of ['open', 'bright'] as const) {
-      const d = f[k] - this.mean[k];
-      this.mean[k] += this.rate * d;
-      this.variance[k] = Math.max(1e-4, (1 - this.rate) * (this.variance[k] + this.rate * d * d));
-    }
-    return z;
-  }
-}
+/** 3D を描けなかった後、もう一度試すまで（ミリ秒）。一時の不調から、開いたままの端末が自分で戻れるように。遅い端末は、試すと重くなるので間を空ける */
+const RETRY_MS: Record<ReceptionDrawingIssue, number> = { webgl: 5 * 60_000, model: 5 * 60_000, slow: 60 * 60_000 };
 
 /**
  * 受付係の声から口の形を決め続ける。
@@ -116,23 +30,17 @@ export function useLipSync(analyser: AnalyserNode | null): ReceptionistMouth {
   const [mouth, setMouth] = useState<ReceptionistMouth>('closed');
   useEffect(() => {
     if (!analyser) return;
-    const freq = new Float32Array(analyser.frequencyBinCount);
-    const wave = new Float32Array(analyser.fftSize);
-    const norm = new VoiceNormalizer();
+    const read = voiceReader(analyser);
     let last: ReceptionistMouth = 'closed';
     let shown: ReceptionistMouth = 'closed';
     let voicedAt = 0;
     const timer = window.setInterval(() => {
-      analyser.getFloatFrequencyData(freq);
-      analyser.getFloatTimeDomainData(wave);
-      let sum = 0;
-      for (const x of wave) sum += x * x;
-      const rms = Math.sqrt(sum / wave.length);
+      const z = read();
       const now = Date.now();
       let next: ReceptionistMouth;
-      if (rms >= VOICE_RMS) {
+      if (z) {
         voicedAt = now;
-        next = mouthShape(norm.next(voiceFeatures(freq, analyser.context.sampleRate, rms)));
+        next = mouthShape(z);
       } else {
         next = now - voicedAt < PAUSE_MS ? 'm' : 'closed';
       }
@@ -162,12 +70,14 @@ function useBlink(): boolean {
 }
 
 /**
- * 人物の絵。すべての絵を先に読み込んで重ね、いまの絵だけを浮かせる。
+ * 写真の人物。すべての絵を先に読み込んで重ね、いまの絵だけを浮かせる。
  *
  * @remarks ふだんの絵はいつも下に見せておき、ほかの絵を短く溶け合わせて出し入れする。
  * どの絵も口元か目元のほかはふだんの絵と同じなので、溶け合わせる間に背景や顔が透けない
  */
-function Photo({ id, mouth, blink }: { id: string; mouth: ReceptionistMouth; blink: boolean }) {
+function Photo({ id, analyser }: { id: string; analyser: AnalyserNode | null }) {
+  const blink = useBlink();
+  const mouth = useLipSync(analyser);
   const frame = mouth !== 'closed' ? mouth : blink ? 'blink' : 'base';
   return (
     <div className="rk-person-photo" role="img" aria-label="受付係">
@@ -177,22 +87,69 @@ function Photo({ id, mouth, blink }: { id: string; mouth: ReceptionistMouth; bli
 }
 
 /**
- * 受付係（人物の絵・瞬き・口の形）。
+ * 3D の人物。モデルを読み終えるまでは、同じ構図の静止画を出しておく。
  *
- * @param persona 人物（`RECEPTIONIST_PRESETS` の ID。知らない ID は既定の人物）
- * @param analyser 受付係の声の分析の口（話していなければ null）
+ * @param active お客様に応じている間（始まったときにお辞儀をし、その間は少しほほえむ）
+ * @param onIssue 描けないとき（写真の人物に切り替える）。描けたら `null`
  */
-export function Receptionist({ persona, analyser, size }: { persona: string; analyser: AnalyserNode | null; size?: 'large' | 'small' }) {
-  const blink = useBlink();
-  const mouth = useLipSync(analyser);
+function Vrm({ id, analyser, active, onIssue }: { id: string; analyser: AnalyserNode | null; active: boolean; onIssue: (issue: ReceptionDrawingIssue | null) => void }) {
+  const host = useRef<HTMLDivElement>(null);
+  const [person, setPerson] = useState<VrmReceptionist | null>(null);
+  const report = useRef(onIssue);
+  report.current = onIssue;
+  useEffect(() => {
+    const stop = new AbortController();
+    let made: VrmReceptionist | null = null;
+    void (async () => {
+      const { mountVrm, DrawingError } = await import('./receptionist-vrm.js');
+      try {
+        made = await mountVrm(host.current!, `/receptionists/${id}/model.vrm`, { signal: stop.signal, onIssue: (x) => report.current(x) });
+        if (stop.signal.aborted) { made.dispose(); return; }
+        setPerson(made);
+        report.current(null);
+      } catch (err) {
+        if (!stop.signal.aborted) report.current(err instanceof DrawingError ? err.issue : 'model');
+      }
+    })().catch(() => { if (!stop.signal.aborted) report.current('model'); });
+    return () => { stop.abort(); made?.dispose(); setPerson(null); };
+  }, [id]);
+  useEffect(() => { person?.listen(analyser); }, [person, analyser]);
+  useEffect(() => { person?.attend(active); }, [person, active]);
   return (
-    <div className={`rk-person${size === 'small' ? ' is-small' : ''}${mouth !== 'closed' ? ' is-talking' : ''}`}>
-      <Photo id={receptionistOf(persona).id} mouth={mouth} blink={blink} />
+    <div className="rk-person-3d" ref={host} role="img" aria-label="受付係">
+      {!person && <img src={`/receptionists/${id}/poster.jpg`} alt="" />}
     </div>
   );
 }
 
-/** 設定の画面の見本（口は閉じ、瞬きだけ）。 */
+/**
+ * 受付係（瞬き・口の形。3D の人物は呼吸とお辞儀も）。
+ *
+ * @param persona 人物（`RECEPTIONIST_PRESETS` の ID。知らない ID は既定の人物）
+ * @param analyser 受付係の声の分析の口（話していなければ null）
+ * @param active お客様に応じている間
+ * @param onIssue 3D を描けず、写真の人物に切り替えたとき。描けたら `null`
+ */
+export function Receptionist({ persona, analyser, active = false, onIssue }: { persona: string; analyser: AnalyserNode | null; active?: boolean; onIssue?: (issue: ReceptionDrawingIssue | null) => void }) {
+  const p = receptionistOf(persona);
+  const [failed, setFailed] = useState<{ id: string; issue: ReceptionDrawingIssue } | null>(null);
+  useEffect(() => {
+    if (!failed) return;
+    const timer = window.setTimeout(() => setFailed(null), RETRY_MS[failed.issue]);
+    return () => clearTimeout(timer);
+  }, [failed]);
+  if (p.kind === 'vrm' && failed?.id !== p.id) {
+    return <div className="rk-person is-3d"><Vrm id={p.id} analyser={analyser} active={active} onIssue={(x) => { if (x) setFailed({ id: p.id, issue: x }); onIssue?.(x); }} /></div>;
+  }
+  return <div className="rk-person"><Photo id={p.kind === 'vrm' ? RECEPTIONIST_FALLBACK : p.id} analyser={analyser} /></div>;
+}
+
+/** 設定の画面の見本（口は閉じ、写真の人物は瞬きだけ。3D の人物は、重いモデルを読まずに静止画を出す）。 */
 export function ReceptionistSample({ persona }: { persona: string }) {
-  return <Receptionist persona={persona} analyser={null} size="small" />;
+  const p = receptionistOf(persona);
+  return (
+    <div className="rk-person is-small">
+      {p.kind === 'vrm' ? <div className="rk-person-3d"><img src={`/receptionists/${p.id}/poster.jpg`} alt="" /></div> : <Photo id={p.id} analyser={null} />}
+    </div>
+  );
 }
