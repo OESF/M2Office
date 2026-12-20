@@ -35,6 +35,7 @@ import { checkMonth, recurringOut } from './checks.js';
 import { AccountingClosing, type ClosingDeps } from './closing-service.js';
 import type { ReturnDeps } from './returns/common.js';
 import { CorporateReturns } from './returns/corporate-service.js';
+import { partyId } from './returns/corporate-details.js';
 import { AccountingReturns } from './returns/service.js';
 import { buildExport, type ExportInput } from './export.js';
 import { ledgerRows } from './ledger.js';
@@ -161,6 +162,7 @@ export class AccountingService {
         const c = (await deps.repo.getTenantSettings(tenantId)).company;
         return { taxOffice: '', etaxId: '', corporateNumber: c.invoiceRegistrationNumber.replace(/\D/g, ''), name: c.legalName || c.shortName, nameKana: '', postalCode: c.postalCode, address: c.address, phone: c.phone, representative: '', representativeKana: '', refund: null };
       },
+      parties: (tenantId) => this.knownParties(tenantId), headcounts: (tenantId) => this.headcounts(tenantId),
     };
     this.returns = new AccountingReturns(returnDeps);
     this.corporate = new CorporateReturns(returnDeps);
@@ -301,6 +303,28 @@ export class AccountingService {
   /** 発行した書類（置き換えられたものを除く）。 */
   private async docs(tenantId: string): Promise<StoredDoc[]> {
     return (await this.deps.sales.listDocs(tenantId, { status: 'issued', limit: SALES_LIST_MAX })).filter((d) => !d.superseded);
+  }
+
+  /** 相手の所在地（発行した書類の宛先）と、登録番号（受け取った書類）。新しいものを使う。 */
+  private async knownParties(tenantId: string): Promise<Map<string, { address?: string; number?: string }>> {
+    const map = new Map<string, { address?: string; number?: string }>();
+    const put = (name: string, v: { address?: string; number?: string }) => { const k = partyId(name); if (k) map.set(k, { ...v, ...(map.get(k) ?? {}) }); };
+    for (const d of (await this.docs(tenantId)).sort((x, y) => y.createdAt.localeCompare(x.createdAt))) if (d.party.address.trim()) put(d.party.name, { address: d.party.address.replace(/\s+/g, ' ').trim().slice(0, 100) });
+    for (const v of (await this.deps.store.listVouchers(tenantId, null)).sort((x, y) => y.uploadedAt.localeCompare(x.uploadedAt))) if (/^T\d{13}$/.test(v.invoiceNumber)) put(v.party, { number: v.invoiceNumber });
+    return map;
+  }
+
+  /** 仕訳の月ごとの、給与か賞与を払った人数。**人数だけ**を返し、だれに払ったかは出さない（第58.5節）。 */
+  private async headcounts(tenantId: string): Promise<Map<string, number>> {
+    if (!(await this.deps.repo.getTenantSettings(tenantId)).accounting.payroll.linked) return new Map();
+    const months = new Map<string, Set<string>>();
+    for (const r of (await this.deps.payroll.listRuns(tenantId)).filter((x) => x.kind !== 'trial' && x.kind !== 'yea' && (x.status === 'confirmed' || x.status === 'paid'))) {
+      const month = (r.kind === 'monthly' || r.kind === 'correction' ? r.periodEnd : r.payDate).slice(0, 7);
+      const people = months.get(month) ?? new Set<string>();
+      for (const s of await this.deps.payroll.listSlips(tenantId, r.id)) people.add(s.employeeId);
+      months.set(month, people);
+    }
+    return new Map([...months].map(([m, p]) => [m, p.size]));
   }
 
   private async syncInvoices(c: Ctx, early: OpenItem[]): Promise<number> {

@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { bkBoxNo, bkShiftMonth, type BkFiler, type BkRefundAccount, type BkReturnSheet } from '@m2office/shared';
 import type { AccountingTab } from './Accounting.js';
+import { toYen } from './AccountingClosing.js';
 import { monthText } from './AccountingEntry.js';
 import { api, describeError } from './api.js';
 import { today, yen, type ExpenseNote } from './ExpenseForm.js';
@@ -76,6 +77,56 @@ export function FilerSection({ v, busy, run }: { v: Filed; busy: boolean; run: (
   );
 }
 
+/** 額の欄（入れている間の字を持ち、離れたら整える）。 */
+export function Yen({ label, value, onChange, minus }: { label: string; value: number; onChange: (n: number) => void; minus?: boolean }) {
+  const shown = value === 0 ? '' : value.toLocaleString('ja-JP');
+  const [text, setText] = useState(shown);
+  useEffect(() => setText((cur) => ((toYen(cur) ?? 0) === value ? cur : shown)), [value, shown]);
+  return <label>{label}<input inputMode={minus ? 'text' : 'numeric'} value={text} placeholder="0" onChange={(e) => { setText(e.target.value); onChange(toYen(e.target.value) ?? 0); }} onBlur={() => setText(shown)} /></label>;
+}
+
+/** 1 行の文字の欄。 */
+export const Text = ({ label, value, max, wide, onChange }: { label: string; value: string; max: number; wide?: boolean; onChange: (s: string) => void }) => <label className={wide ? 'exp-wide' : ''}>{label}<input value={value} maxLength={max} onChange={(e) => onChange(e.target.value)} /></label>;
+/** 日付の欄。 */
+export const Day = ({ label, value, onChange }: { label: string; value: string | null; onChange: (s: string) => void }) => <label>{label}<input type="date" value={value ?? ''} onChange={(e) => onChange(e.target.value)} /></label>;
+/** 当てはまるかの欄。 */
+export const Check = ({ label, value, onChange }: { label: string; value: boolean; onChange: (b: boolean) => void }) => <label className="exp-check"><input type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} />{label}</label>;
+/** 1 つを選ぶ欄。 */
+export const Pick = ({ label, value, options, blank, onChange }: { label: string; value: string; options: Record<string, string>; blank?: string; onChange: (s: string) => void }) => (
+  <label>{label}<select value={value} onChange={(e) => onChange(e.target.value)}>{blank !== undefined && <option value="">{blank}</option>}{Object.entries(options).sort(([a], [b]) => a.localeCompare(b)).map(([k, x]) => <option key={k} value={k}>{x}</option>)}</select></label>
+);
+
+/** 行を足したり外したりする一覧。 */
+export function Rows<T>({ name, rows, max, blank, onChange, children }: { name: string; rows: T[]; max: number; blank: () => T; onChange: (rows: T[]) => void; children: (row: T, set: (p: Partial<T>) => void) => ReactNode }) {
+  return (
+    <>
+      {rows.map((r, i) => (
+        <fieldset key={i} className="bk-options"><legend>{name} {i + 1}</legend>
+          <div className="exp-grid">{children(r, (p) => onChange(rows.map((x, k) => (k === i ? { ...x, ...p } : x))))}</div>
+          <div className="row"><button type="button" className="link small" aria-label={`${name} ${i + 1} を外す`} onClick={() => onChange(rows.filter((_, k) => k !== i))}>外す</button></div>
+        </fieldset>
+      ))}
+      {rows.length < max && <div className="row"><button type="button" className="btn ghost small" onClick={() => onChange([...rows, blank()])}>{name}を足す</button></div>}
+    </>
+  );
+}
+
+/** 申告書の 1 つの様式の表。 */
+export function SheetTable({ s, strong }: { s: BkReturnSheet; strong?: string }) {
+  const heads = s.cols ?? (s.split ? ['軽減 6.24%', '標準 7.8%', '合計'] : ['額']);
+  return (
+    <div className="table-scroll"><table className="table bk-table bk-return" aria-label={s.title}>
+      <thead><tr><th>欄</th>{heads.map((h, k) => <th key={k} className="num">{h}</th>)}</tr></thead>
+      <tbody>{s.rows.map((r, i) => (
+        <tr key={`${r.no}-${i}`} className={strong && r.no === strong && !s.split ? 'is-strong' : ''}>
+          <th scope="row">{strong ? bkBoxNo(r.no) : r.no} {r.label}<span className="muted small">{r.how}</span></th>
+          {heads.map((_, k) => <td key={k} className="num">{r.cells ? num(r.cells[k]) : s.split && k < 2 ? num(k === 0 ? r.a : r.b) : k < heads.length - 1 ? '' : r.text && r.c === 0 ? r.text : num(r.c)}</td>)}
+        </tr>
+      ))}</tbody>
+    </table></div>
+  );
+}
+
 /** 申告書の欄と、計算のわけ。 */
 export function SheetList({ sheets, strong, extra }: { sheets: BkReturnSheet[]; strong?: string; extra?: { title: string; body: ReactNode } }) {
   const [open, setOpen] = useState<string | null>(null);
@@ -89,20 +140,7 @@ export function SheetList({ sheets, strong, extra }: { sheets: BkReturnSheet[]; 
     <section className="exp-month">
       <h3>申告書の欄</h3>
       <ul className="exp-list">
-        {sheets.map((s) => item(s.id, s.title, () => {
-          const heads = s.cols ?? (s.split ? ['軽減 6.24%', '標準 7.8%', '合計'] : ['額']);
-          return (
-            <div className="table-scroll"><table className="table bk-table bk-return" aria-label={s.title}>
-              <thead><tr><th>欄</th>{heads.map((h) => <th key={h} className="num">{h}</th>)}</tr></thead>
-              <tbody>{s.rows.map((r, i) => (
-                <tr key={`${r.no}-${i}`} className={strong && r.no === strong && !s.split ? 'is-strong' : ''}>
-                  <th scope="row">{strong ? bkBoxNo(r.no) : r.no} {r.label}<span className="muted small">{r.how}</span></th>
-                  {heads.map((h, k) => <td key={h} className="num">{r.cells ? num(r.cells[k]) : s.split && k < 2 ? num(k === 0 ? r.a : r.b) : k < heads.length - 1 ? '' : r.text && r.c === 0 ? r.text : num(r.c)}</td>)}
-                </tr>
-              ))}</tbody>
-            </table></div>
-          );
-        }))}
+        {sheets.map((s) => item(s.id, s.title, () => <SheetTable s={s} {...(strong ? { strong } : {})} />))}
         {extra && item('extra', extra.title, () => extra.body)}
       </ul>
     </section>

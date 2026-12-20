@@ -233,7 +233,7 @@ iPhone で撮った名刺の写真を渡すと、読み取って Excel に追記
 | 国税庁の新着のお知らせ・厚生労働省の新着（RSS） | 見張りの見る先として、機械で読めること | https://www.nta.go.jp/information/news/index.htm |
 | 弥生会計のサポート（税区分の一覧） | 弥生会計に渡す仕訳の税区分の名前（第58.17節） | https://support.yayoi-kk.co.jp/subcontents.html?page_id=18111 |
 
-### B.12 会計と申告の資料（第 0.735.0 版。決算の分は第 0.736.0 版、消費税の申告の分は第 0.737.0 版、法人税の申告の分は第 0.738.0 版）
+### B.12 会計と申告の資料（第 0.735.0 版。決算の分は第 0.736.0 版、消費税の申告の分は第 0.737.0 版、法人税の申告の分は第 0.738.0 版、内訳明細書と概況説明書の分は第 0.739.0 版）
 
 2026-12-19 に原文を読んだもの。
 
@@ -264,5 +264,6 @@ iPhone で撮った名刺の写真を渡すと、読み取って Excel に追記
 | 国税庁 法人用 消費税及び地方消費税の申告書（一般用）の書き方 | 計算の順と設例（自動テストに使う） | https://www.nta.go.jp/publication/pamph/shohi/kaisei/yoshiki/pdf/202411_01.pdf |
 | 国税庁 法人用 消費税及び地方消費税の申告書（簡易課税用）の書き方 | 事業の種類と特例・設例（自動テストに使う） | https://www.nta.go.jp/publication/pamph/shohi/kaisei/yoshiki/pdf/202411_02.pdf |
 | 国税庁 適用額明細書の記載の手引（令和 8 年。2026-12-20 に確認） | 業種の番号と、特例の区分番号 | https://www.nta.go.jp/publication/pamph/hojin/tekiyougaku/r08.htm |
+| 国税庁 法人事業概況説明書の書き方（2026-12-20 に確認） | 概況説明書の欄ごとの書き方 | https://www.nta.go.jp/taxes/tetsuzuki/shinsei/annai/hojin/shinkoku/pdf/0021004-100.pdf |
 
 検索の結果だけで、原文を開いて確かめていないもの: 法人の代表者がマイナンバーカードで署名できること、PCdesk（DL 版）がほかのソフトの XML を取り込めること、グレーゾーン解消制度に AI の税務相談の先例が無いこと。段 3 を作る前に確かめる。

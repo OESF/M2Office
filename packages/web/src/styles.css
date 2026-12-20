@@ -3786,8 +3786,8 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .exp-form { display: flex; flex-direction: column; gap: calc(10px * var(--space-scale)); margin-bottom: 0; }
 .exp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 13em), 1fr)); gap: calc(8px * var(--space-scale)); align-items: start; }
 .exp-grid label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.exp-grid input, .exp-grid select, .exp-categories input, .exp-categories select, .exp-bar select, .exp-bar input:not([type="checkbox"]):not([type="file"]) { box-sizing: border-box; border: 1px solid var(--line); border-radius: 6px; padding: calc(7px * var(--space-scale)) calc(9px * var(--space-scale)); background: var(--bg); color: var(--ink); font: inherit; }
-.exp-grid input, .exp-grid select { width: 100%; }
+.exp-grid input, .exp-grid select, .exp-grid textarea, .exp-categories input, .exp-categories select, .exp-bar select, .exp-bar input:not([type="checkbox"]):not([type="file"]) { box-sizing: border-box; border: 1px solid var(--line); border-radius: 6px; padding: calc(7px * var(--space-scale)) calc(9px * var(--space-scale)); background: var(--bg); color: var(--ink); font: inherit; }
+.exp-grid input, .exp-grid select, .exp-grid textarea { width: 100%; }
 .exp-wide { grid-column: 1 / -1; flex: 1 1 100%; }
 .exp-check { display: inline-flex; align-items: center; gap: 6px; }
 .exp-outside { padding: calc(8px * var(--space-scale)) calc(12px * var(--space-scale)); }

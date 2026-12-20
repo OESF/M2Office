@@ -4,6 +4,7 @@
  * 地方税（都道府県民税・市区町村民税・事業税）の額は、法人税の申告書の明細（別表五(二)）に書くために計算する。地方税の申告書は別（eLTAX）。
  */
 
+import type { BkCorpDetails, BkCorpOverview, BkDetailSheet, BkOverviewView } from './accounting-details.js';
 import type { BkFiler, BkReturnSheet } from './accounting-return.js';
 
 /** 税の種類ごとの額。法人税等は国の 3 つの税の合計、事業税には特別法人事業税を含む。 */
@@ -104,6 +105,9 @@ export interface BkCorpAnswers {
   tokyo: boolean;
   /** 地方税の率を直した会社の、住民税のうち都道府県の分 */
   prefecture: number | null;
+  /** 勘定科目内訳明細書と法人事業概況説明書の答え（第58.19.3.1節） */
+  details: BkCorpDetails;
+  overview: BkCorpOverview;
   /** 出した日と、出したときの欄の値と、次の年度に引き継ぐもの */
   filed: { on: string; boxes: Record<string, number>; carry: BkCorpOpening; losses: BkCorpAnswers['losses'] } | null;
 }
@@ -111,7 +115,8 @@ export interface BkCorpAnswers {
 /** 法人税の申告の答えの既定。 */
 export const DEFAULT_CORP_ANSWERS: BkCorpAnswers = {
   blue: null, specials: [], checked: false, extended: false, business: '', industry: '', representativeAddress: '', decidedOn: null, foundedOn: null, totalShares: null, shareholders: [], dividend: 0, donations: [],
-  withheld: { income: 0, tax: 0 }, late: { additional: 0, overdue: 0, localOverdue: 0, stamp: 0 }, losses: [], opening: null, interim: null, adjustments: [], tokyo: false, prefecture: null, filed: null,
+  withheld: { income: 0, tax: 0 }, late: { additional: 0, overdue: 0, localOverdue: 0, stamp: 0 }, losses: [], opening: null, interim: null, adjustments: [], tokyo: false, prefecture: null,
+  details: { parties: {}, fills: {}, rows: {} }, overview: { values: {}, months: {}, checked: false }, filed: null,
 };
 
 /** 決まり。株主と寄附の数は、申告書の 1 枚に入る数。 */
@@ -145,6 +150,9 @@ export interface BkCorpView {
   notes: string[];
   due: string;
   sheets: BkReturnSheet[];
+  /** 勘定科目内訳明細書（行があるものと、行を足せるもの）と、法人事業概況説明書 */
+  details: BkDetailSheet[];
+  overview: BkOverviewView;
   /** 納める額（マイナスは戻る額）。`sum` は国の 3 つの税の合計 */
   total: { corporate: number; local: number; defense: number; sum: number } | null;
   /** 地方税の額（中間を引く前。申告書は別） */

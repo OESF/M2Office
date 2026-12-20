@@ -2,10 +2,12 @@
  * @file 法人税の確定申告のデータ（`.xtx`）を作る（仕様書 第58.19.3節）。e-Tax のソフトに読み込み、会社の代表者が署名して送る。**署名は付けない。**
  *
  * 手続は「内国法人の確定申告（青色）」（RHO0012）。様式の形は `corporate-forms.ts`、値は `corporate.ts` の計算の結果。単体テストの設例を、国税庁のスキーマで確かめてある（2026-12-20）。
- * 貸借対照表などの決算書は、別のファイル（`statements-csv.ts`）で作り、e-Tax のソフトで足す。
+ * 勘定科目内訳明細書と法人事業概況説明書も、同じデータに入れる（`corporate-attach.ts`。第58.19.3.1節）。貸借対照表などの決算書は、別のファイル（`statements-csv.ts`）で作り、e-Tax のソフトで足す。
  */
 
-import type { BkCorpAnswers, BkDonation, BkFiler } from '@m2office/shared';
+import type { BkCorpAnswers, BkDetailSheet, BkDonation, BkFiler } from '@m2office/shared';
+import { detailForms, overviewForm } from './corporate-attach.js';
+import type { OverviewResult } from './corporate-overview.js';
 import { CORPORATE_FORMS } from './corporate-forms.js';
 import type { AssetLine } from './corporate-assets.js';
 import type { CorpInput, CorpResult, Extra, ReserveRow } from './corporate.js';
@@ -18,7 +20,7 @@ export const CORP_PROCEDURE = { procedure: 'RHO0012', version: '26.0.2', name: '
 const ZERO_TOO = /^(1:(1|2|9|13|15|28|30|31|34|38|40)|1-1:(45|47|48|49|50|53|57|59|67|68)|1-2:(74|76|77|79|80|82)|4:(1|11|22|23|26|34|39|43|45|52)\.[ab]|5-1:(25|26|31|32|33|36)\.\w|5-2:(5|10|15|19)\.[126]|5-2b:\d+|7-1:(1|2|sum|all)\.\w|14-2:\d+|15:\d+|2:\d+)$/;
 
 /** 申告のデータの材料。 */
-export interface CorpXtxInput { filer: BkFiler; officeName: string; today: string; answers: BkCorpAnswers; input: CorpInput; result: CorpResult }
+export interface CorpXtxInput { filer: BkFiler; officeName: string; today: string; answers: BkCorpAnswers; input: CorpInput; result: CorpResult; details: BkDetailSheet[]; overview: OverviewResult; people: { salaries: number; wages: number }; tax: { taxable: boolean; excluded: boolean } }
 
 const num = (n: number | null | undefined): string | undefined => (n ? String(n) : undefined);
 const text = (s: string, max: number): string | undefined => { const t = [...formText(s)].slice(0, max).join(''); return t ? esc(t) : undefined; };
@@ -83,6 +85,8 @@ export function buildCorporateXtx(i: CorpXtxInput): string {
     pools: input.assets.pools.filter((p) => !p.current).map((p) => ({ from: day(p.from.length === 7 ? `${p.from}-01` : p.from), to: day(lastDay(p.to)), total: num(p.total), months: String(p.months), limit: num(p.limit), booked: num(p.booked), short: num(p.short) })),
     specials: (sheet('T')?.rows ?? []).map((x) => ({ ...LAWS[x.no], code: x.no, amount: num(x.c) })),
   };
+  const familyPay = (id: 'familySalary' | 'familyWages') => Number(a.overview.values[id] ?? 0);
+  Object.assign(lists, detailForms(i.details, { ...i.people, familySalary: familyPay('familySalary'), familyWages: familyPay('familyWages') }), { 'D:OV': [overviewForm(i.overview, r.family === 2, i.tax)] });
   const value = (ref: string): string | undefined => {
     if (/^k:\d$/.test(ref)) return k(Number(ref.slice(2)));
     if (/^(k|x|add|sub|fund|h|loss|pool):/.test(ref)) return named[ref];
@@ -93,7 +97,7 @@ export function buildCorporateXtx(i: CorpXtxInput): string {
     ['SHIHON_KIN', String(input.capital.close)], ['JIGYO_NAIYO', text(a.business, 20) ?? ''], ['DAIHYO_ADR', text(a.representativeAddress, 60) ?? ''],
     ['JIGYO_NENDO_FROM', day(input.from)], ['JIGYO_NENDO_TO', day(input.to)], ['SHINKOKU_KBN', own('kubun_CD', 30) + own('kubun_NM', '確定/確定')],
   ]);
-  const forms = CORPORATE_FORMS.filter(([id]) => sheet(id)).map(([, t]) => t).join(' ');
+  const forms = CORPORATE_FORMS.filter(([id]) => (id.startsWith('D:') ? (lists[id] ?? []).length > 0 : sheet(id))).map(([, t]) => t).join(' ');
   return wrapReturn('hojin', CORP_PROCEDURE, it, writeForms(forms, { it, today: i.today, name: i.filer.name, value, list: (name) => lists[name] ?? [] }));
 }
 

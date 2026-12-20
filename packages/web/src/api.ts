@@ -2697,7 +2697,8 @@ export const api = {
     returnFile: (year: string, format: BkReturnFormat) => saveExport('/v1/accounting/return/file', { year, format }, '申告'),
     /** 法人税の申告（第58.19.3節）。 */
     corporateReturn: (year?: string) => call<{ return: BkCorpView }>(`/accounting/return/corporate${year ? `?year=${year}` : ''}`),
-    answerCorporate: (year: string, answers: Partial<BkCorpAnswers>) => call<{ return: BkCorpView }>('/accounting/return/corporate', { method: 'PUT', body: JSON.stringify({ year, answers }) }),
+    /** `detail` は内訳明細書の 1 つの表、`overview` は概況説明書の、直したところだけ */
+    answerCorporate: (year: string, answers: Partial<Omit<BkCorpAnswers, 'details' | 'overview'>> & { detail?: object; overview?: object }) => call<{ return: BkCorpView }>('/accounting/return/corporate', { method: 'PUT', body: JSON.stringify({ year, answers }) }),
     fileCorporate: (year: string, on: string | null) => call<{ return: BkCorpView }>('/accounting/return/corporate/filed', { method: 'POST', body: JSON.stringify({ year, on }) }),
     corporateFile: (year: string, format: BkCorpFormat) => saveExport('/v1/accounting/return/corporate/file', { year, format }, '申告'),
     saveAsset: (input: Record<string, unknown>) => call<{ asset: BkAsset }>('/accounting/assets', { method: 'PUT', body: JSON.stringify(input) }),

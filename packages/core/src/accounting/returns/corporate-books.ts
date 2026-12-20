@@ -14,6 +14,8 @@ import type { AccountingStore } from '../store.js';
 import type { EstimateMore } from '../tax-estimate.js';
 import { assetForms } from './corporate-assets.js';
 import { donationLimit, usableLosses, type CorpInput } from './corporate.js';
+import { carryDetails } from './corporate-details.js';
+import { carryOverview } from './corporate-overview.js';
 
 const yen = (n: number) => `${n.toLocaleString('ja-JP')} 円`;
 const total = (v: BkLevies): number => v.corporate + v.prefecture + v.city + v.business;
@@ -35,6 +37,8 @@ export async function corpAnswers(store: Pick<AccountingStore, 'getReturn'>, ten
   const base = structuredClone(DEFAULT_CORP_ANSWERS);
   if (prev) {
     for (const k of ['blue', 'extended', 'business', 'industry', 'representativeAddress', 'totalShares', 'shareholders', 'tokyo'] as const) if (prev[k] !== undefined) (base as unknown as Record<string, unknown>)[k] = prev[k];
+    if (prev.details) base.details = carryDetails(prev.details);
+    if (prev.overview) base.overview = carryOverview(prev.overview);
   }
   const answers = { ...base, ...(saved ?? {}) };
   const carried = answers.opening === null && !!prev?.filed;

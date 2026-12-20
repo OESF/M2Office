@@ -2,14 +2,14 @@
  * @file 会計の「申告」の法人税（仕様書 第58.19.3節）。帳簿から作った別表と税額を見て、帳簿だけでは分からないことに答え、e-Tax に読み込むファイルと決算書の CSV を作る画面。
  */
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   BK_CORP_FORMATS, BK_CORP_LIMITS, BK_CORP_SPECIALS, BK_DONATION_KINDS, BK_INDUSTRIES, BK_LEVY_LABELS, BK_NO_LEVIES, BK_SHAREHOLDER_RELATIONS,
   type BkCorpAnswers, type BkCorpFormat, type BkCorpOpening, type BkCorpSpecial, type BkCorpView, type BkDonation, type BkLevies,
 } from '@m2office/shared';
 import type { AccountingTab } from './Accounting.js';
-import { toYen } from './AccountingClosing.js';
-import { FileCard, FilerSection, SheetList, YearBar, useReturn } from './AccountingReturnParts.js';
+import { CorporateDetails, CorporateOverview } from './AccountingCorporateDetails.js';
+import { Check, Day, FileCard, FilerSection, Pick, Rows, SheetList, Text, Yen, YearBar, useReturn } from './AccountingReturnParts.js';
 import { api } from './api.js';
 import { ExpenseNoteText, yen } from './ExpenseForm.js';
 
@@ -41,38 +41,10 @@ export function AccountingCorporate({ changeKey, onTab }: { changeKey: string; o
         </FileCard>
       )}
       <Answers key={v.to} v={v} busy={busy} save={(p) => run(() => api.accounting.answerCorporate(v.to, p))} />
+      {v.details.length > 0 && <CorporateDetails key={`d${v.to}`} v={v} busy={busy} save={(detail) => run(() => api.accounting.answerCorporate(v.to, { detail }))} />}
+      {v.details.length > 0 && <CorporateOverview key={`o${v.to}`} v={v} busy={busy} save={(overview) => run(() => api.accounting.answerCorporate(v.to, { overview }))} />}
       <FilerSection v={v} busy={busy} run={run} />
       {v.sheets.length > 0 && <SheetList sheets={v.sheets} />}
-    </>
-  );
-}
-
-/** 額の欄（入れている間の字を持ち、離れたら整える）。 */
-function Yen({ label, value, onChange, minus }: { label: string; value: number; onChange: (n: number) => void; minus?: boolean }) {
-  const shown = value === 0 ? '' : value.toLocaleString('ja-JP');
-  const [text, setText] = useState(shown);
-  useEffect(() => setText((cur) => ((toYen(cur) ?? 0) === value ? cur : shown)), [value, shown]);
-  return <label>{label}<input inputMode={minus ? 'text' : 'numeric'} value={text} placeholder="0" onChange={(e) => { setText(e.target.value); onChange(toYen(e.target.value) ?? 0); }} onBlur={() => setText(shown)} /></label>;
-}
-
-const Text = ({ label, value, max, wide, onChange }: { label: string; value: string; max: number; wide?: boolean; onChange: (s: string) => void }) => <label className={wide ? 'exp-wide' : ''}>{label}<input value={value} maxLength={max} onChange={(e) => onChange(e.target.value)} /></label>;
-const Day = ({ label, value, onChange }: { label: string; value: string | null; onChange: (s: string) => void }) => <label>{label}<input type="date" value={value ?? ''} onChange={(e) => onChange(e.target.value)} /></label>;
-const Check = ({ label, value, onChange }: { label: string; value: boolean; onChange: (b: boolean) => void }) => <label className="exp-check"><input type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} />{label}</label>;
-const Pick = ({ label, value, options, blank, onChange }: { label: string; value: string; options: Record<string, string>; blank?: string; onChange: (s: string) => void }) => (
-  <label>{label}<select value={value} onChange={(e) => onChange(e.target.value)}>{blank !== undefined && <option value="">{blank}</option>}{Object.entries(options).sort(([a], [b]) => a.localeCompare(b)).map(([k, x]) => <option key={k} value={k}>{x}</option>)}</select></label>
-);
-
-/** 行を足したり外したりする一覧。 */
-function Rows<T>({ name, rows, max, blank, onChange, children }: { name: string; rows: T[]; max: number; blank: () => T; onChange: (rows: T[]) => void; children: (row: T, set: (p: Partial<T>) => void) => ReactNode }) {
-  return (
-    <>
-      {rows.map((r, i) => (
-        <fieldset key={i} className="bk-options"><legend>{name} {i + 1}</legend>
-          <div className="exp-grid">{children(r, (p) => onChange(rows.map((x, k) => (k === i ? { ...x, ...p } : x))))}</div>
-          <div className="row"><button type="button" className="link small" aria-label={`${name} ${i + 1} を外す`} onClick={() => onChange(rows.filter((_, k) => k !== i))}>外す</button></div>
-        </fieldset>
-      ))}
-      {rows.length < max && <div className="row"><button type="button" className="btn ghost small" onClick={() => onChange([...rows, blank()])}>{name}を足す</button></div>}
     </>
   );
 }

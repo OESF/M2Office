@@ -8,6 +8,8 @@ import { PDFDocument } from 'pdf-lib';
 import { BK_LEVY_LABELS, bkBoxNo, type BkAccount, type BkCorpView, type BkLevies, type BkReturnView } from '@m2office/shared';
 import { embedJapaneseFonts } from '../../files/pdf-render.js';
 import { TablePdf } from '../export.js';
+import { detailSheets } from './corporate-details.js';
+import { overviewSheets, type OverviewResult } from './corporate-overview.js';
 
 const num = (n: number | null): string => (n === null ? '' : n < 0 ? `△${Math.abs(n).toLocaleString('ja-JP')}` : n.toLocaleString('ja-JP'));
 
@@ -39,7 +41,7 @@ export async function returnPdf(v: BkReturnView, accounts: BkAccount[], now: Dat
 }
 
 /** 法人税の申告書の控えの PDF を作る。別表は列が多いので、横向きの紙にする。 */
-export async function corporatePdf(v: BkCorpView, now: Date): Promise<Uint8Array> {
+export async function corporatePdf(v: BkCorpView, overview: OverviewResult, now: Date): Promise<Uint8Array> {
   const pdf = await PDFDocument.create();
   const { font, fit } = await embedJapaneseFonts(pdf);
   const { font: bold } = await embedJapaneseFonts(pdf, 'bold');
@@ -55,13 +57,19 @@ export async function corporatePdf(v: BkCorpView, now: Date): Promise<Uint8Array
   if (v.notes.length > 0) doc.text(title, sub, ['', ...v.notes.map((n) => `・${n}`)], 8.5);
   const width = 770;
   const cell = (x: number | string | null): string => (typeof x === 'number' || x === null ? num(x) : plain(x));
-  for (const s of v.sheets) {
-    doc.start(s.title, sub);
+  for (const s of [...v.sheets, ...detailSheets(v.details), ...overviewSheets(overview)]) {
+    // 概況説明書は千円の額が混じるので、単位は題に書いてある
+    const under = s.id.startsWith('O:') ? sub.replace('　単位: 円', '') : sub;
+    doc.start(s.title, under);
     const cols = s.cols ?? ['額'];
-    const each = Math.min(110, Math.floor((width - 200) / cols.length));
-    doc.table(s.title, sub, ['', '欄', ...cols], s.rows.map((r) => ({ cells: [r.no, r.label, ...(r.cells ? cols.map((_, i) => cell(r.cells![i] ?? null)) : [...cols.slice(1).map(() => ''), r.text && r.c === 0 ? r.text : num(r.c)])] })), [40, width - 40 - each * cols.length, ...cols.map(() => each)], 2, cols.length > 5 ? 7.5 : 8.5);
+    const size = cols.length > 5 ? 7.5 : 8.5;
+    const each = s.id === 'O:3' ? 400 : Math.min(110, Math.floor((width - 200) / cols.length));
+    // 欄に入りきらない文は、表の下に全文を出す
+    const long = s.rows.flatMap((r) => cols.flatMap((c, i) => { const x = r.cells?.[i]; return typeof x === 'string' && font.widthOfTextAtSize(plain(x), size) > each - 8 ? [`${[r.no, r.label].filter(Boolean).join(' ')}（${c}）: ${plain(x)}`] : []; }));
+    doc.table(s.title, under, ['', '欄', ...cols], s.rows.map((r) => ({ cells: [r.no, r.label, ...(r.cells ? cols.map((_, i) => cell(r.cells![i] ?? null)) : [...cols.slice(1).map(() => ''), r.text && r.c === 0 ? r.text : num(r.c)])] })), [40, width - 40 - each * cols.length, ...cols.map(() => each)], 2, size);
+    if (long.length > 0) doc.text(s.title, under, ['', '欄に入りきらない文', ...long], 8.5);
     const how = s.rows.filter((r) => r.how).map((r) => `${r.no ? `${r.no} ` : ''}${r.label}${r.text ? `（${r.text}）` : ''}: ${plain(r.how)}`);
-    if (how.length > 0) doc.text(s.title, sub, ['', '計算のしかた', ...how], 7.5);
+    if (how.length > 0) doc.text(s.title, under, ['', '計算のしかた', ...how], 7.5);
   }
   return pdf.save();
 }

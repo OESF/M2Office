@@ -13,6 +13,8 @@ import type { ClosingBooks, ClosingBuilt } from '../closing-service.js';
 import { TAX_OFFICES } from '../law/tax-offices.js';
 import { returnDue } from './books.js';
 import { corporateFromBooks, type CorpBooks } from './corporate-books.js';
+import { corporateDetails, mergeDetail, type DetailSource } from './corporate-details.js';
+import { corporateOverview, mergeOverview, type OverviewResult } from './corporate-overview.js';
 import { buildCorporateXtx } from './corporate-xtx.js';
 import { corporateReturn, type CorpResult } from './corporate.js';
 import { badLetters } from './etax.js';
@@ -21,7 +23,7 @@ import { filerGaps, isDay, lastEndedYear, obj, returnToday, savedFiler, str, typ
 import { statementsCsv } from './statements-csv.js';
 
 /** 申告に要るが、M2Office が作らない書類。 */
-const ATTACH = 'e-Tax のソフトに読み込んだ後、決算書の CSV を足し、勘定科目内訳明細書と法人事業概況説明書を、ソフトの中で書いてください';
+const ATTACH = 'e-Tax のソフトに読み込んだ後、決算書の CSV を足してください。勘定科目内訳明細書と法人事業概況説明書は、このファイルに入っています';
 const LIMIT = 1_000_000_000_000;
 /** 円の額。読めなければ 0。`minus` のときだけマイナスも受け取る。 */
 const money = (v: unknown, minus = false): number => { const n = Number(v); return Number.isSafeInteger(n) && Math.abs(n) <= LIMIT && (minus || n >= 0) ? n : 0; };
@@ -30,7 +32,7 @@ const dayOr = (v: unknown): string => (isDay(v) ? v : '');
 const pick = <K extends string>(keys: readonly K[], v: unknown): Record<K, number> => { const o = obj(v); return Object.fromEntries(keys.map((k) => [k, money(o[k])])) as Record<K, number>; };
 const LEVY = Object.keys(BK_NO_LEVIES) as (keyof BkLevies)[];
 
-/** 会社の答えを、読める形だけ受け取って重ねる。 */
+/** 会社の答えを、読める形だけ受け取って重ねる。`detail` は内訳明細書の 1 つの表、`overview` は概況説明書。 */
 export function mergeCorp(cur: BkCorpAnswers, p: Record<string, unknown>): BkCorpAnswers {
   const next = structuredClone(cur);
   const has = (k: keyof BkCorpAnswers) => Object.hasOwn(p, k);
@@ -43,6 +45,8 @@ export function mergeCorp(cur: BkCorpAnswers, p: Record<string, unknown>): BkCor
   if (has('totalShares')) next.totalShares = money(p['totalShares']) || null;
   if (has('prefecture')) next.prefecture = p['prefecture'] === null || p['prefecture'] === '' ? null : money(p['prefecture']);
   if (has('dividend')) next.dividend = money(p['dividend']);
+  if (Object.hasOwn(p, 'detail')) next.details = mergeDetail(next.details, p['detail']);
+  if (has('overview')) next.overview = mergeOverview(next.overview, p['overview']);
   if (has('specials')) next.specials = (Array.isArray(p['specials']) ? p['specials'] : []).filter((x): x is BkCorpSpecial => Object.hasOwn(BK_CORP_SPECIALS, String(x)));
   if (next.specials.length > 0) next.checked = false;
   if (has('shareholders')) {
@@ -67,7 +71,7 @@ export function mergeCorp(cur: BkCorpAnswers, p: Record<string, unknown>): BkCor
 }
 
 /** 計算した中身。`bookTodo` は、決算書のファイルに要るものだけ。 */
-interface Made { view: BkCorpView; result: CorpResult | null; books: CorpBooks; built: ClosingBuilt; bookTodo: string[] }
+interface Made { view: BkCorpView; overview: OverviewResult; /** 従業員の給料と賞与・売上原価の賃金（会社の合計） */ people: { salaries: number; wages: number }; result: CorpResult | null; books: CorpBooks; built: ClosingBuilt; bookTodo: string[] }
 
 /**
  * 法人税の申告の処理。
@@ -86,28 +90,35 @@ export class CorporateReturns {
     const books = corporateFromBooks(b, answers);
     const result = books.input ? corporateReturn(books.input) : null;
     const due = returnDue(to, answers.extended);
+    const [entries, known, staff] = await Promise.all([this.deps.store.listEntries(c.tenantId, { to: bkMonthEnd(to), asc: true }), this.deps.parties(c.tenantId), this.deps.headcounts(c.tenantId)]);
+    const source: DetailSource = { b, entries, answers, filer, cash: this.deps.cashAccounts(c), known, staff };
+    const details = corporateDetails(source);
+    const overview = corporateOverview({ ...source, months: b.months, payrollLinked: c.settings.payroll.linked, dividendPaid: books.input?.dividend ?? 0 }, details.sheets);
     const gaps = filerGaps(filer, !!result && (result.total.corporate < 0 || result.total.local < 0 || result.total.defense < 0));
-    const odd = badLetters(JSON.stringify([answers.business, answers.representativeAddress, answers.shareholders, answers.donations, answers.adjustments, answers.opening?.items ?? [], closing.assets.map((x) => x.name)]));
+    const odd = badLetters(JSON.stringify([answers.business, answers.representativeAddress, answers.shareholders, answers.donations, answers.adjustments, answers.opening?.items ?? [], closing.assets.map((x) => x.name), details.sheets.map((x) => x.rows.map((r) => r.cells)), overview.values]));
     const left = closing.steps.filter((x) => x.kind !== 'corporate' && (x.state === 'todo' || x.state === 'stale'));
     const bookTodo = [
       ...(to >= returnToday(this.deps).slice(0, 7) ? ['この年度は、まだ終わっていません'] : to >= c.open && !closing.locked ? ['年度の終わりの月まで、締めてください'] : []),
       ...(left.length > 0 ? [`決算の残りの項目（${left.length} つ）を終えてください`] : []),
     ];
-    const todo = !result ? [] : [...bookTodo, ...books.todo, ...(gaps.length > 0 ? [`会社の情報に足りないところがあります（${gaps.join('、')}）`] : []), ...(odd.length > 0 ? [`申告のデータに書けない字（${odd.join('')}）を、別の字に替えてください`] : [])];
+    const todo = !result ? [] : [...bookTodo, ...books.todo, ...details.todo, ...(answers.overview.checked ? [] : ['法人事業概況説明書の中身を確かめてください']), ...(gaps.length > 0 ? [`会社の情報に足りないところがあります（${gaps.join('、')}）`] : []), ...(odd.length > 0 ? [`申告のデータに書けない字（${odd.join('')}）を、別の字に替えてください`] : [])];
     // 検算が合わないのは、たいてい答えがまだそろっていないため。そろってからも合わなければ、申告書を作らない
     const open = todo.length > 0;
     if (open && result?.problem) todo.push(result.problem);
     const stop = books.stop || (result && !open ? result.problem || differs(b, result) : '');
-    const notes = [...books.notes];
+    const notes = [...books.notes, ...details.notes];
+    const blank = details.sheets.reduce((n, x) => n + x.gaps, 0);
+    if (blank > 0) notes.push(`勘定科目内訳明細書に、空いている欄が ${blank} か所あります。空いたままでも申告のファイルは作れますが、分かるところは入れてください`);
+    if (overview.total.people > 0 && overview.view.months.some((m) => m.tax === null || m.staff === null) && Object.keys(answers.overview.months).length === 0) notes.push('概況説明書の「月ごとの源泉徴収税額と人数」が空いています。給与を払っていれば、入れてください');
     if (answers.extended) notes.push('申告の期限を延ばしていても、納める期限は年度の終わりから 2 か月です。過ぎた日の分の利子税がかかるので、先に見込みの額を納める会社が多くあります');
     if (answers.filed === null && answers.donations.length > 0 && answers.donations.every((x) => x.kind === 'other')) notes.push('寄附は、国・自治体・公益法人などへの分を選ぶと、損金にできる額が増えます');
     const now = result && boxesOf(result);
     const view: BkCorpView = {
-      from, to, years: closing.years, founded: closing.partial && closing.answers.founded, stop, todo: stop ? [] : todo, notes: stop ? [] : notes, due, sheets: stop ? [] : result!.sheets, total: stop ? null : result!.total, levies: stop ? null : closing.tax.levies,
+      from, to, years: closing.years, founded: closing.partial && closing.answers.founded, stop, todo: stop ? [] : todo, notes: stop ? [] : notes, due, sheets: stop ? [] : result!.sheets, details: stop ? [] : details.sheets, overview: overview.view, total: stop ? null : result!.total, levies: stop ? null : closing.tax.levies,
       books: { interim: closing.answers.interimCorporate?.amount ?? 0, fines: closing.answers.fines, capital: books.capital, reserve: b.corporate.reserve.open, interest: books.interest, carriedLoss: closing.answers.carriedLoss, donations: books.donations },
       carried: answered.carried, customLocal: books.customLocal, changed: !!answers.filed && !!now && Object.entries(answers.filed.boxes).some(([k, v]) => (now[k] ?? 0) !== v), answers, filer, filerGaps: gaps, offices: TAX_OFFICES,
     };
-    return { view, result: stop ? null : result, books, built: b, bookTodo: closing.steps.some((x) => x.kind === 'corporate' && x.entryIds.length === 0 && !closing.tax.stop) ? [...bookTodo, '決算の「法人税など」を入れてください'] : bookTodo };
+    return { view, overview, people: details.people, result: stop ? null : result, books, built: b, bookTodo: closing.steps.some((x) => x.kind === 'corporate' && x.entryIds.length === 0 && !closing.tax.stop) ? [...bookTodo, '決算の「法人税など」を入れてください'] : bookTodo };
   }
 
   /** 開いて、年度を確かめる。 */
@@ -152,7 +163,7 @@ export class CorporateReturns {
   async download(who: Who, yearTo: unknown, format: unknown): Promise<Fail | { name: string; mime: string; bytes: Uint8Array; notes: string[] }> {
     const o = await this.open(who, yearTo);
     if ('error' in o) return o;
-    const { view, result, books, built, bookTodo } = o.m;
+    const { view, result, books, built, bookTodo, overview } = o.m;
     if (format !== 'xtx' && format !== 'csv' && format !== 'pdf') return { error: 'ファイルの形を選んでください' };
     if (format === 'csv' && bookTodo.length > 0) return { error: bookTodo.join('。') };
     if (format !== 'csv' && !result) return { error: view.stop };
@@ -160,8 +171,8 @@ export class CorporateReturns {
     const base = `${view.from}から${view.to}`;
     await this.deps.record(who, 'export', { format: `corporate-${format}`, from: view.from, to: view.to });
     if (format === 'csv') return { name: `決算書_${base}.csv`, mime: 'text/csv', ...statementsCsv(built, view.filer.name, books.input?.from ?? `${view.from}-01`, this.deps.cashAccounts(built.books), view.answers.totalShares) };
-    if (format === 'pdf') return { name: `法人税の申告_${base}_控え.pdf`, mime: 'application/pdf', bytes: await corporatePdf(view, this.deps.now()), notes: [] };
-    const xtx = buildCorporateXtx({ filer: view.filer, officeName: TAX_OFFICES.find((x) => x.code === view.filer.taxOffice)!.name, today: returnToday(this.deps), answers: view.answers, input: books.input!, result: result! });
+    if (format === 'pdf') return { name: `法人税の申告_${base}_控え.pdf`, mime: 'application/pdf', bytes: await corporatePdf(view, overview, this.deps.now()), notes: [] };
+    const xtx = buildCorporateXtx({ filer: view.filer, officeName: TAX_OFFICES.find((x) => x.code === view.filer.taxOffice)!.name, today: returnToday(this.deps), answers: view.answers, input: books.input!, result: result!, details: view.details, overview, people: o.m.people, tax: { taxable: built.books.settings.taxpayer === 'taxable', excluded: built.books.settings.taxMethod === 'excluded' } });
     return { name: `法人税の申告_${base}.xtx`, mime: 'application/xml', bytes: new TextEncoder().encode(xtx), notes: [ATTACH, ...view.notes] };
   }
 

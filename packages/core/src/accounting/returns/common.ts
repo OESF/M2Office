@@ -22,6 +22,10 @@ export interface ReturnDeps {
   company: (tenantId: string) => Promise<BkFiler>;
   /** 現金と預金の科目 */
   cashAccounts: (c: ClosingBooks) => ReadonlySet<string>;
+  /** 請求書の宛先と、受け取った書類から分かった、相手の所在地と登録番号（第58.19.3.1節） */
+  parties: (tenantId: string) => Promise<Map<string, { address?: string; number?: string }>>;
+  /** 仕訳の月ごとの、給与を払った人数（会社の合計だけ。給与をつないでいなければ空） */
+  headcounts: (tenantId: string) => Promise<Map<string, number>>;
   record: (who: Who, action: string, detail: Record<string, unknown>) => Promise<void>;
   now: () => Date;
 }
