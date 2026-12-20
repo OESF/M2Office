@@ -82,7 +82,7 @@ export async function matchPhoto(fileName: string, bytes: Uint8Array, mime: stri
   const byFile = matchText(fileName, employees);
   if ('employee' in byFile) return { status: 'matched', employee: byFile.employee, by: 'file-name' };
   if (!llm || !aiAvailable(llm) || !llm.extractFromImage) return { status: 'unmatched', reason: `ファイル名で当てられません（${byFile.reason}）` };
-  const tag = parseNameTag((await llm.extractFromImage({ bytes, mimeType: mime, prompt: PROMPT, maxOutputTokens: 200 })).text);
+  const tag = parseNameTag((await llm.extractFromImage({ bytes, mimeType: mime, prompt: PROMPT })).text);
   if (!tag) return { status: 'unmatched', reason: `ファイル名で当てられず（${byFile.reason}）、写真にも名前が書かれていません` };
   const byTag = matchText(`${tag.code} ${tag.name}`, employees);
   return 'employee' in byTag ? { status: 'matched', employee: byTag.employee, by: 'name-tag' } : { status: 'unmatched', reason: `写真の名前「${tag.name || tag.code}」: ${byTag.reason}` };

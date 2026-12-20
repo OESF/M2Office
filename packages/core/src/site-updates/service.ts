@@ -643,7 +643,7 @@ export class SiteUpdateService {
     const list = hits.slice(0, 100).map((h) => ({ key: key(h.kind, h.id), title: h.title.slice(0, 80), link: h.link }));
     try {
       const res = await llm.complete({
-        tier: 'fast', maxOutputTokens: 400,
+        tier: 'fast',
         messages: [{
           role: 'user',
           content: [
@@ -677,7 +677,7 @@ export class SiteUpdateService {
     }));
     try {
       const res = await llm.complete({
-        tier: 'standard', maxOutputTokens: 4000,
+        tier: 'standard',
         messages: [{
           role: 'user',
           content: [
@@ -882,7 +882,7 @@ export class SiteUpdateService {
     const data = items.map((x) => ({ kind: x.kind, id: Number(x.id), title: x.title.slice(0, 100), status: x.status, date: x.date.slice(0, 16) }));
     try {
       const res = await llm.complete({
-        tier: 'standard', maxOutputTokens: 6000,
+        tier: 'standard',
         messages: [{
           role: 'user',
           content: [
@@ -992,7 +992,7 @@ export class SiteUpdateService {
   private async pickImage(llm: LlmProvider, which: string, images: PageImage[], title: string): Promise<number[] | { ask: string }> {
     try {
       const res = await llm.complete({
-        tier: 'fast', maxOutputTokens: 200,
+        tier: 'fast',
         messages: [{
           role: 'user',
           content: [
@@ -1102,7 +1102,7 @@ export class SiteUpdateService {
       `コメント（データ）: ${JSON.stringify(all.map((c) => ({ id: Number(c.id), status: c.status, author: c.author, post: c.postTitle.slice(0, 60), text: c.text.slice(0, 200), date: c.date.slice(0, 16) })))}`,
       `頼み（データ）: 「${o.req}」`,
       'JSON だけを返す: {"status":[{"id":1,"to":"approved"}],"reply":[{"id":1,"text":""}],"question":"","note":""}',
-    ], 3000);
+    ]);
     if (!answer) return { error: '頼みに合う直し案を作れませんでした。もう少しくわしく教えてください' };
     if (answer.question) return { ask: answer.question };
     const { actions, notes } = buildCommentActions(readCommentPlan(answer.v), all);
@@ -1147,7 +1147,7 @@ export class SiteUpdateService {
       `サイト（データ）: ${JSON.stringify(data)}`,
       `頼み（データ）: 「${o.req}」`,
       'JSON だけを返す: {"menu":[{"menu":"classic:1","change":"add","item":null,"label":"","page":null,"url":"","position":null}],"site":{"title":null,"description":null},"question":"","note":""}',
-    ], 3000);
+    ]);
     if (!answer) return { error: '頼みに合う直し案を作れませんでした。もう少しくわしく教えてください' };
     if (answer.question) return { ask: answer.question };
     const built = buildMenuActions(answer.v, { menus, items, navs: navList, settings: settings && !('error' in settings) ? settings : null, pages: pageList, canSettings: !!o.caps['manage_options'] });
@@ -1156,9 +1156,9 @@ export class SiteUpdateService {
   }
 
   /** 推論に JSON で答えさせる（読めなければ `null`）。 */
-  private async askJson(llm: LlmProvider, lines: string[], maxOutputTokens: number): Promise<{ v: Record<string, unknown>; question: string; note: string } | null> {
+  private async askJson(llm: LlmProvider, lines: string[]): Promise<{ v: Record<string, unknown>; question: string; note: string } | null> {
     try {
-      const res = await llm.complete({ tier: 'standard', maxOutputTokens, messages: [{ role: 'user', content: lines.filter(Boolean).join('\n') }] });
+      const res = await llm.complete({ tier: 'standard', messages: [{ role: 'user', content: lines.filter(Boolean).join('\n') }] });
       const v = json(res.text);
       if (!v) return null;
       return { v, question: typeof v['question'] === 'string' ? v['question'].trim().slice(0, 300) : '', note: typeof v['note'] === 'string' ? v['note'].trim().slice(0, 200) : '' };
@@ -1289,7 +1289,7 @@ export class SiteUpdateService {
   private async termWords(llm: LlmProvider, request: string): Promise<string[]> {
     try {
       const res = await llm.complete({
-        tier: 'fast', maxOutputTokens: 200,
+        tier: 'fast',
         messages: [{
           role: 'user',
           content: [
@@ -1335,7 +1335,7 @@ export class SiteUpdateService {
     };
     try {
       const res = await llm.complete({
-        tier: 'standard', maxOutputTokens: 2000,
+        tier: 'standard',
         messages: [{
           role: 'user',
           content: [

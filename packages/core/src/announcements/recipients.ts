@@ -97,7 +97,7 @@ export async function readCondition(llm: LlmProvider | null, request: string, to
   if (!text) return null;
   if (llm && aiAvailable(llm) && llm.name !== 'stub') {
     const res = await llm.complete({
-      tier: 'fast', maxOutputTokens: 400,
+      tier: 'fast',
       messages: [
         {
           role: 'system',

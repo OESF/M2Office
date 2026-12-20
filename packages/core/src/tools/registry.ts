@@ -114,6 +114,8 @@ export interface ToolContext {
    * 「読み取れなかった」と明示する。
    */
   ocr?: (req: { bytes: Uint8Array; mimeType: string }) => Promise<string>;
+  /** この業務の AI に 1 度に渡せる文字の量（第20.2.7節）。長い文書を部分に分けて返す道具が使う。無ければ、分ける大きさの既定。 */
+  materialChars?: number;
   /**
    * 録音を文字にする（仕様書 第9.4.5節、ADR-0097）。推論が録音を扱えなければ持たない（ローカル AI・鍵の無い会社）。
    *

@@ -349,7 +349,7 @@ export class LibraryThreadIntake {
       return { keep: true, title: subject.slice(0, LIBRARY_LIMITS.titleChars), counterparty: '', summary: libraryStripQuoted(messages[0]!.body).replace(/\s+/g, ' ').slice(0, LIBRARY_THREAD_LIMITS.summaryChars), keywords: [], tags: [] };
     }
     const res = await llm.complete({
-      tier: 'fast', maxOutputTokens: 1200,
+      tier: 'fast',
       messages: [
         { role: 'system', content: `今日は ${jstDay(this.now())}。\n${THREAD_RULES}` },
         { role: 'user', content: `件名（データ）: ${JSON.stringify(messages[0]!.subject)}\n${libraryKnownTagsHint(names)}やり取り（データ）:\n"""\n${libraryThreadText(messages)}\n"""` },

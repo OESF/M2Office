@@ -150,7 +150,6 @@ export async function readMemo(llm: LlmProvider | null, message: string, now: Da
   try {
     const res = await llm.complete({
       tier: 'fast',
-      maxOutputTokens: 300,
       messages: [
         { role: 'system', content: memoReadPrompt(now, timeZone) },
         { role: 'user', content: message },

@@ -207,7 +207,7 @@ export class AnnouncementService {
     const llm = await this.deps.llmFor(tenantId).catch(() => null);
     if (llm && llm.name !== 'stub' && llm.name !== 'unconfigured') {
       const res = await llm.complete({
-        tier: 'fast', maxOutputTokens: 100,
+        tier: 'fast',
         messages: [{
           role: 'user',
           content: [
@@ -459,7 +459,7 @@ export class AnnouncementService {
     if (instruction.trim() && llm && llm.name !== 'stub' && llm.name !== 'unconfigured') {
       try {
         const res = await llm.complete({
-          tier: 'standard', maxOutputTokens: 2000,
+          tier: 'standard',
           messages: [{
             role: 'user',
             content: [

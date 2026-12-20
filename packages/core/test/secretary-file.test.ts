@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   MemoryFileStore, OFFICIAL_AGENTS, Secretary, acceptsFile, fileToText, saveFile,
-  TEXT_LIMIT, type LlmProvider, type Repository,
+  TEXT_GUARD, type LlmProvider, type Repository,
 } from '../src/index.js';
 
 const SETTINGS = {
@@ -194,8 +194,8 @@ test('長すぎる中身は切り、切ったことを断る', async () => {
     getFile: async (_t: string, id: string) => saved.find((f) => f['id'] === id) ?? null,
     listApprovalsForFileInput: async () => [],
   } as unknown as Repository;
-  // 表は先頭 200 行までを読む。1 行を長くして、200 行で上限を確実に超えさせる
-  const long = 'あ'.repeat(150);
+  // 1 行を長くして、歯止めを確実に超えさせる
+  const long = 'あ'.repeat(3_000);
   const body = `品目,備考\n${`${long},${long}\n`.repeat(200)}`;
   const meta = await saveFile(repo, store, {
     tenantId: 't', ownerUserId: 'u1', name: '大きい.csv', kind: 'csv',
@@ -204,7 +204,7 @@ test('長すぎる中身は切り、切ったことを断る', async () => {
 
   const r = await fileToText(repo, store, 't', meta.id, 'u1');
   assert.equal(r.ok, true);
-  assert.equal(r.text.length, TEXT_LIMIT);
+  assert.equal(r.text.length, TEXT_GUARD);
   // 推測で埋めず、切ったことを正直に書く
-  assert.match(r.note ?? '', /先頭の 20,000 字だけを読みました/);
+  assert.match(r.note ?? '', /先頭の 1,000,000 字だけを読みました/);
 });

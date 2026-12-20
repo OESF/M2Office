@@ -24,7 +24,7 @@ import { loadInvoiceStyle } from '../files/invoice-style.js';
 import { QUOTE_VALID_DAYS, quoteItemKey } from '../tools/quote.js';
 import { silentLogger, type Logger } from '../log/logger.js';
 import { addDays, closingCutoff, closingDayFrom, docTotals, dueDateFrom, itemAmount, jstToday, yenText } from './calc.js';
-import { itemsFrom, readOrder } from './extract.js';
+import { ITEMS_GUARD, itemsFrom, readOrder } from './extract.js';
 import { docFileName, renderSalesDoc } from './render.js';
 import { SALES_LIST_MAX, partyKey, type DocPatch, type DocQuery, type NewDoc, type OrderQuery, type PartyMemo, type SalesDocStore, type StoredDoc, type StoredOrder } from './store.js';
 
@@ -205,6 +205,8 @@ export interface OrderDetail {
  * 取り込んだ結果。`linked` は、手で入れた受注に後から届いた注文書をつないだこと（第42.5.1.1節）。
  */
 export type ImportedOrder = { order: SalesOrder; duplicate: false } | { order: SalesOrder; duplicate: true; linked?: boolean } | { error: string };
+
+const TOO_MANY_ITEMS = `品目が多すぎます（1 つの書類は ${ITEMS_GUARD.toLocaleString('ja-JP')} 行まで）。書類を分けてください`;
 
 /** 手で入れる受注（電話などで受けた注文。第42.5.1.1節）。 */
 export interface ManualOrderInput {
@@ -838,8 +840,9 @@ export class SalesDocService {
    * @param runId 作った実行（業務から）
    */
   async createQuote(who: SalesViewer, input: QuoteInput, runId: string | null): Promise<CreatedQuote | { error: string }> {
-    const items = (input.items ?? []).slice(0, 50).map((i) => ({ ...i }));
+    const items = (input.items ?? []).map((i) => ({ ...i }));
     if (items.length === 0) return { error: '品目がありません' };
+    if (items.length > ITEMS_GUARD) return { error: TOO_MANY_ITEMS };
     const settings = await this.deps.repo.getTenantSettings(who.tenantId);
     const party: SalesParty = { ...emptyParty(), ...partyFromTo(input.to ?? ''), ...cleanParty(input.party) };
     const today = jstToday();
@@ -1106,6 +1109,7 @@ export class SalesDocService {
     /** 取り込んだメールの Message-ID（第42.13.1節） */
     mailMessageId?: string | null;
   }): Promise<ImportedOrder> {
+    if (r.items.length > ITEMS_GUARD) return { error: TOO_MANY_ITEMS };
     const { store } = this.deps;
     // 同じメール（何人も受け取ったもの）はもう取り込んでいれば、その受注を返す
     if (r.mailMessageId) {
@@ -1245,13 +1249,14 @@ export class SalesDocService {
   async recordOrder(who: SalesViewer, input: ManualOrderInput, source: 'manual' | 'secretary'): Promise<ImportedOrder> {
     const raw = str(input.party, 100);
     if (!raw) return { error: '取引先を入れてください' };
+    if ((input.items ?? []).length > ITEMS_GUARD) return { error: TOO_MANY_ITEMS };
     const name = await this.officialParty(who, raw);
     const guesses: string[] = [];
     const missing: string[] = [];
     const items: SalesItem[] = [];
     // 前の品目（「いつもの」と、空けた単位を埋めるため）
     const usual = (await this.suggestions(who, name, { ordered: true })).items;
-    for (const it of (input.items ?? []).slice(0, 50)) {
+    for (const it of input.items ?? []) {
       if (!str(it.name, 80)) continue;
       if (isUsualItem(it.name)) {
         const top = usual[0];
@@ -1527,7 +1532,7 @@ export class SalesDocService {
     const settings = await this.deps.repo.getTenantSettings(who.tenantId);
     const company = settings.company.legalName || settings.company.shortName || '';
     const llm = await this.deps.llmFor(who.tenantId).catch(() => null);
-    const r = await readOrder(llm, `${mail.subject}\n${mail.body}`.slice(0, 30_000), company, jstToday());
+    const r = await readOrder(llm, `${mail.subject}\n${mail.body}`, company, jstToday());
     if (r.items.length === 0) return { error: '品目が読み取れませんでした' };
     return this.saveOrder(who, { ...r, sourceFileId: null, source: 'mail', quoteNumber: null, mailMessageId: mail.messageId || null });
   }

@@ -181,7 +181,7 @@ export function parseReservation(message: string, today: string, names: readonly
 async function readByLlm(llm: LlmProvider, message: string, today: string, names: readonly string[]): Promise<Partial<{ date: string; start: string; end: string; people: number; purpose: string; extendMinutes: number }> | null> {
   try {
     const res = await llm.complete({
-      tier: 'fast', maxOutputTokens: 200,
+      tier: 'fast',
       messages: [
         {
           role: 'system',

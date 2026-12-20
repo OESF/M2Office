@@ -38,7 +38,6 @@ export interface LlmToolRequest {
   tier: ModelTier;
   messages: LlmChatMessage[];
   tools: LlmToolSpec[];
-  maxOutputTokens?: number;
 }
 
 /**

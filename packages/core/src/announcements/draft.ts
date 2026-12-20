@@ -197,7 +197,7 @@ export async function writeDraft(llm: LlmProvider | null, input: DraftInput): Pr
   if (!llm || llm.name === 'stub' || llm.name === 'unconfigured') return plain;
   try {
     const res = await llm.complete({
-      tier: 'standard', maxOutputTokens: 2000,
+      tier: 'standard',
       messages: [{
         role: 'user',
         content: [

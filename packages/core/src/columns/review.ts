@@ -7,6 +7,7 @@
  * 言葉の一覧は運営が持ち、会社に作らせない（ADR-0028）。どの決まりを当てるかは AI が選ぶ（rules.ts。第32.18.3節）。
  */
 
+import { material } from '../llm/material.js';
 import type { ColumnReviewItem, ColumnRuleSet } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
 
@@ -122,7 +123,7 @@ function reviewPrompt(body: string, rules: readonly ColumnRuleSet[]): string {
     '',
     '本文:',
     '"""',
-    body.slice(0, 12_000),
+    material(body),
     '"""',
   ].join('\n');
 }
@@ -135,7 +136,7 @@ function reviewPrompt(body: string, rules: readonly ColumnRuleSet[]): string {
 export async function aiReview(llm: LlmProvider | null, body: string, rules: readonly ColumnRuleSet[]): Promise<ColumnReviewItem[]> {
   if (!llm || llm.name === 'stub' || llm.name === 'unconfigured') return [];
   try {
-    const res = await llm.complete({ tier: 'standard', maxOutputTokens: 2000, messages: [{ role: 'user', content: reviewPrompt(body, rules) }] });
+    const res = await llm.complete({ tier: 'standard', messages: [{ role: 'user', content: reviewPrompt(body, rules) }] });
     const m = /\[[\s\S]*\]/.exec(res.text);
     if (!m) return [];
     const items = JSON.parse(m[0]) as Record<string, unknown>[];

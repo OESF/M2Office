@@ -761,7 +761,7 @@ export class ExpenseService {
     const out = new Map<string, RuleSection>();
     for (const q of EXPENSE_RULE_QUERIES) {
       const { hits } = await this.deps.repo.searchKnowledge(tenantId, q, null, [], { categories: ['rule'], touch: false });
-      for (const h of hits) if (!h.oldVersion) out.set(`${h.id}|${h.citation}`, { citation: h.citation, body: h.body.slice(0, 2500) });
+      for (const h of hits) if (!h.oldVersion) out.set(`${h.id}|${h.citation}`, { citation: h.citation, body: h.body });
     }
     return [...out.values()].sort((a, b) => a.citation.localeCompare(b.citation)).slice(0, 12);
   }

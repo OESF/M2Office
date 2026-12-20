@@ -63,7 +63,7 @@ export const AG04_KNOWLEDGE_QA: AgentDefinition = {
     '出典のない回答をしない',
     '規程に書かれていないことを推測で補わない',
   ],
-  limits: { maxSteps: 10, maxTokens: 50_000, timeoutSec: 120 },
+  limits: { maxSteps: 10, maxTokens: 1_000_000, timeoutSec: 120 },
   evals: [
     {
       name: '該当する規程がある場合',

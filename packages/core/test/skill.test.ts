@@ -278,7 +278,8 @@ test('学ばない業務の印・推論の強さの上限・ファイルの欄�
   const def = pkg!.agents[0]!;
   assert.equal(def.private, true, 'm2office-private で学ばない業務になる');
   assert.equal(def.tier, 'advanced');
-  assert.equal(def.limits.maxTokens, 300_000, '強さを上げたスキルは上限も大きい');
+  assert.equal(def.limits.timeoutSec, 600, '強さを上げたスキルは時間の上限も大きい');
+  assert.equal(def.limits.maxTokens, 1_000_000, '量は暴走を止めるためだけに置く（第20.2.7節）');
   const { fileInputKey } = await import('@m2office/shared');
   assert.equal(fileInputKey(def), '契約書', '「ファイル」と書いた欄が、渡されたファイルの入る欄');
   const props = (def.inputs as { properties: Record<string, { examples?: string[] }> }).properties;
@@ -288,7 +289,8 @@ test('学ばない業務の印・推論の強さの上限・ファイルの欄�
   assert.equal(acceptsFile(def), true, '秘書が契約書を渡せる');
   const plain = load({ 'SKILL.md': SKILL, 'reference.md': '区分' }).pkg!.agents[0]!;
   assert.equal(plain.private, undefined);
-  assert.equal(plain.limits.maxTokens, 100_000);
+  assert.equal(plain.limits.timeoutSec, 300);
+  assert.equal(plain.limits.maxTokens, 1_000_000);
   assert.equal(fileInputKey(plain), null);
 });
 

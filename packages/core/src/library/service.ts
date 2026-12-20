@@ -11,6 +11,8 @@
  * @see ADR-0125
  */
 
+import { material } from '../llm/material.js';
+import { KNOWLEDGE_MAX_CHARS } from '../knowledge/sections.js';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   canUseAgent, isRefusedLibraryName, librarySensitiveReason, LIBRARY_EXTENSION_ID, LIBRARY_LIMITS, libraryPath, libraryTitleOf, type Artifact, type LibraryFilter, type LibraryFormat, type LibraryItem,
@@ -47,7 +49,7 @@ const CLAIM_PER_TENANT = 3;
 /** もう入っている資料にタグを付け直すとき、1 回の推論にまとめる件数（第44.17.3節。Q-316）。 */
 export const LIBRARY_TAG_BATCH = 20;
 /** 受け持っている間、ほかのワーカーに渡さない時間。 */
-const CLAIM_LEASE_MS = 15 * 60 * 1000;
+const CLAIM_LEASE_MS = 60 * 60 * 1000;
 /** 失敗した後に待つ時間の始まり（回を重ねるごとに倍にする）。 */
 const RETRY_BASE_MS = 5 * 60 * 1000;
 /** 上限に当たった会社を、次に試すまで待つ時間（第44.11節）。 */
@@ -160,7 +162,7 @@ export const LIBRARY_KNOWLEDGE_SOURCE = '資料（本人が会社の知識にし
 /** 会社の知識の種類（週 1 回の整理でまとめない。第11.11.4節）。 */
 export const LIBRARY_KNOWLEDGE_KIND = 'library';
 /** 会社の知識にする本文の上限。 */
-const KNOWLEDGE_CHARS = 20_000;
+const KNOWLEDGE_CHARS = KNOWLEDGE_MAX_CHARS;
 /** 共有された資料の中身を読まない理由（第44.8節）。 */
 const SHARED_NOT_READ = '共有された資料の中身は読みません。題名と要約を参考にし、中身はリンクから開いて確かめてください';
 
@@ -948,7 +950,8 @@ export class LibraryService {
     const messages = await this.deps.mail.thread(who, row.threadId);
     if (messages.length === 0) return { error: 'メールが見つかりませんでした（Gmail で消された可能性があります）' };
     const text = libraryThreadText(messages);
-    return { item, text: text.slice(0, LIBRARY_LIMITS.answerChars), scope: messages.length > 1 ? `${messages.length} 通のやり取り（引用を除く）` : '' };
+    const cut = text.length > LIBRARY_LIMITS.answerChars ? `先頭 ${LIBRARY_LIMITS.answerChars.toLocaleString('ja-JP')} 字` : '';
+    return { item, text: text.slice(0, LIBRARY_LIMITS.answerChars), scope: [messages.length > 1 ? `${messages.length} 通のやり取り（引用を除く）` : '', cut].filter(Boolean).join('・') };
   }
 
   /** ドライブから読む。読めなければ様子と理由を返す。 */
@@ -1029,7 +1032,7 @@ export class LibraryService {
         n: n + 1, name: i.originalName, title: i.title, type: i.docType, party: i.counterparty, summary: i.summary.slice(0, 200), words: i.keywords.slice(0, 10),
       }));
       const res = await llm.complete({
-        tier: 'fast', maxOutputTokens: 2000,
+        tier: 'fast',
         messages: [
           { role: 'system', content: `今日は ${this.today()}。\n${RETAG_RULES}` },
           { role: 'user', content: `${libraryKnownTagsHint(names)}資料（データ）:\n"""\n${data.join('\n')}\n"""` },
@@ -1153,10 +1156,10 @@ export class LibraryService {
     if (!aiAvailable(llm)) return null;
     if (llm.name === 'stub') return fieldsByRule(item.originalName, text);
     const res = await llm.complete({
-      tier: 'fast', maxOutputTokens: 800,
+      tier: 'fast',
       messages: [
         { role: 'system', content: `社内の資料を探せるように整理します。今日は ${this.today()}。\n${ORGANIZE_RULES}` },
-        { role: 'user', content: `元のファイル名: ${JSON.stringify(item.originalName)}\n${hint}資料（データ）:\n"""\n${text.slice(0, LIBRARY_LIMITS.readChars)}\n"""` },
+        { role: 'user', content: `元のファイル名: ${JSON.stringify(item.originalName)}\n${hint}資料（データ）:\n"""\n${material(text, llm)}\n"""` },
       ],
     });
     const fields = parseReadingFields(res.text, this.today());
@@ -1169,7 +1172,7 @@ export class LibraryService {
     if (llm.name === 'stub') return fieldsByRule(item.originalName, '');
     if (!aiAvailable(llm) || !llm.extractFromImage) return null;
     const res: LlmResponse = await llm.extractFromImage({
-      bytes, mimeType, tier: 'fast', maxOutputTokens: 800,
+      bytes, mimeType, tier: 'fast',
       prompt: `社内の資料を探せるように整理します。今日は ${this.today()}。元のファイル名: ${JSON.stringify(item.originalName)}。書類なら中身を読み、写真なら何が写っているかを summary に書きます。\n${hint}${ORGANIZE_RULES}`,
     });
     const fields = parseReadingFields(res.text, this.today());

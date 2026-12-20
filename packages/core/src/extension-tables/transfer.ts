@@ -44,7 +44,7 @@ export async function mapColumns(ref: TableRef, headers: string[], llm?: LlmProv
   if (free.length === 0) return out;
   try {
     const res = await llm.complete({
-      tier: 'fast', maxOutputTokens: 400,
+      tier: 'fast',
       messages: [
         {
           role: 'system',

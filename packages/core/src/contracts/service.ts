@@ -167,7 +167,7 @@ export class ContractService {
       party: r.party, kind: r.kind, title: r.title, signedOn: r.signedOn, startOn: r.startOn, endOn: r.endOn, autoRenew: r.autoRenew,
       renewMonths: r.renewMonths, noticeRule: r.noticeRule, noticeDays: r.noticeDays, noticeDeadline: noticeDeadline(r.endOn, r.noticeDays),
       status: r.endOn && r.endOn < jstToday(new Date()) && !r.autoRenew ? 'ended' : 'active', ownerId: who.userId, driveFileId: null, driveFileName: '',
-      reviewRunId, previousId: amendment?.id ?? null, note: '', unknown: r.unknown, createdBy: who.userId,
+      reviewRunId, previousId: amendment?.id ?? null, note: r.note ?? '', unknown: r.unknown, createdBy: who.userId,
     });
     const fileNote = await this.placeFile(who, id, fileId);
     await this.audit(who, 'contract.create', id, { kind: r.kind, from: reviewRunId ? 'review' : 'file', unknown: r.unknown.length, placed: !fileNote });

@@ -99,7 +99,7 @@ export const AG07_QUOTE: AgentDefinition = {
     '承認の前に送らない',
     '値引き・利益の判断をしない',
   ],
-  limits: { maxSteps: 12, maxTokens: 80_000, timeoutSec: 300 },
+  limits: { maxSteps: 12, maxTokens: 1_000_000, timeoutSec: 300 },
   evals: [
     {
       name: '単価が書かれていない品目',

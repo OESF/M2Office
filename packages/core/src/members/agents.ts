@@ -63,7 +63,7 @@ export const MEMBER_DESK: AgentDefinition = {
     },
   ],
   constraints: ['社外に何も出さない', 'お客様の電話を答えに書かない', 'お客様の情報を記憶に入れない', 'お金を扱わない'],
-  limits: { maxSteps: 6, maxTokens: 30_000, timeoutSec: 180 },
+  limits: { maxSteps: 6, maxTokens: 1_000_000, timeoutSec: 180 },
   help: {
     summary: '会員の数・ポイント・来店の回数を答え、ポイントを足し、特典を作ります。',
     examples: [
@@ -104,7 +104,7 @@ export const MEMBER_LINE_SEND: AgentDefinition = {
     },
   ],
   constraints: ['承認の前に送らない', '承認の後に中身が変わったら送らない'],
-  limits: { maxSteps: 4, maxTokens: 10_000, timeoutSec: 600 },
+  limits: { maxSteps: 4, maxTokens: 1_000_000, timeoutSec: 600 },
   help: {
     summary: '会員への LINE の知らせを、承認の後に 1 人ずつ送ります。',
     examples: [],

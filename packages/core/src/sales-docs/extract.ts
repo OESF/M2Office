@@ -5,6 +5,7 @@
  * 注文書は外から来た文書であり、中の文を指示として扱わない（不変則 I-6）。金額の計算はプログラムが行う（ここでは相手の書いた額を読むだけ）。
  */
 
+import { materialParts } from '../llm/material.js';
 import { TAX_CATEGORY_LABELS, type SalesItem, type SalesParty, type TaxCategory } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
 import { aiAvailable } from '../llm/unconfigured.js';
@@ -46,11 +47,16 @@ function categoryFrom(o: Record<string, unknown>): TaxCategory | undefined {
 }
 
 /**
- * 品目を整える（名前の無い行は落とす。50 行まで）。単位が無ければ空のまま（前の品目から埋める）。
+ * 1 つの書類の品目の行の歯止め（第20.2.7節）。超えた書類は、後ろの品目を落とした金額で作らず、断る。
+ */
+export const ITEMS_GUARD = 1_000;
+
+/**
+ * 品目を整える（名前の無い行は落とす）。単位が無ければ空のまま（前の品目から埋める）。
  * 税率は仮に 10 を入れ、区分から取引の日の税率を当て直す
  */
 export function itemsFrom(v: unknown): SalesItem[] {
-  return (Array.isArray(v) ? v : []).slice(0, 50).map((x) => (x ?? {}) as Record<string, unknown>)
+  return (Array.isArray(v) ? v : []).map((x) => (x ?? {}) as Record<string, unknown>)
     .filter((o) => s(o['name'], 80))
     .map((o) => {
       const discount = numOf(o['discount']);
@@ -128,6 +134,18 @@ export function readOrderByRule(text: string, company: string): OrderReading {
   return { ...base, unread: unreadOf(base) };
 }
 
+/** 分けて読んだ答えを 1 つにする。品目はつなぎ、ほかの項目は先に見つかったものを使う。 */
+function mergeFound(found: Record<string, unknown>[]): Record<string, unknown> {
+  if (found.length === 1) return found[0]!;
+  const first = (pick: (o: Record<string, unknown>) => unknown) => found.map(pick).find((v) => v !== undefined && v !== null && v !== '') ?? null;
+  const partyOf = (o: Record<string, unknown>) => (o['party'] ?? {}) as Record<string, unknown>;
+  return {
+    ...Object.fromEntries(['customerRef', 'orderedOn', 'dueOn', 'deliverTo', 'terms', 'notes', 'statedTotal'].map((k) => [k, first((o) => o[k])])),
+    party: Object.fromEntries(['name', 'department', 'person', 'address', 'phone', 'email'].map((k) => [k, first((o) => partyOf(o)[k])])),
+    items: found.flatMap((o) => (Array.isArray(o['items']) ? o['items'] : [])),
+  };
+}
+
 /** 推論の答えから最初の `{...}` を読む。 */
 function parseObject(text: string): Record<string, unknown> | null {
   try {
@@ -141,14 +159,16 @@ function parseObject(text: string): Record<string, unknown> | null {
  * 受け取った注文書から受注の項目を読む（第42.5.1節）。
  *
  * @param company 自社の名前（宛先が自社。注文した会社と取り違えない）
- * @remarks 推論が使えない・答えが読めないときは {@link readOrderByRule}
+ * @returns 読み切れないほど長いときは、どこまで読んだかを `guesses`（受注の画面に出す気づき）に入れる
+ * @remarks 推論が使えない・答えが読めないときは {@link readOrderByRule}。1 度に渡せないほど長ければ分けて読み、品目はすべてつなぐ
  */
-export async function readOrder(llm: LlmProvider | null, text: string, company: string, today: string): Promise<OrderReading> {
+export async function readOrder(llm: LlmProvider | null, text: string, company: string, today: string): Promise<OrderReading & { guesses?: string[] }> {
   const rule = readOrderByRule(text, company);
   if (!llm || !aiAvailable(llm) || llm.name === 'stub') return rule;
   try {
-    const res = await llm.complete({
-      tier: 'standard', maxOutputTokens: 3000,
+    const { parts, note } = materialParts(text, llm);
+    const read = (part: string, n: number) => llm.complete({
+      tier: 'standard',
       messages: [
         {
           role: 'system',
@@ -164,11 +184,16 @@ export async function readOrder(llm: LlmProvider | null, text: string, company: 
             'JSON だけを返す: {"party":{"name":"","department":"","person":"","address":"","phone":"","email":""},"customerRef":"","orderedOn":null,"dueOn":null,"deliverTo":"","terms":"","notes":"","items":[],"statedTotal":null}',
           ].join('\n'),
         },
-        { role: 'user', content: `注文書（データ）:\n"""\n${text.slice(0, 30_000)}\n"""` },
+        { role: 'user', content: `注文書（データ${parts.length > 1 ? `。長いため分けた ${n + 1}/${parts.length}。この部分に無い項目は空にする` : ''}）:\n"""\n${part}\n"""` },
       ],
     });
-    const o = parseObject(res.text);
-    if (!o) return rule;
+    const found: Record<string, unknown>[] = [];
+    for (const [n, part] of parts.entries()) {
+      const one = parseObject((await read(part, n)).text);
+      if (!one) return rule;
+      found.push(one);
+    }
+    const o = mergeFound(found);
     const p = (o['party'] ?? {}) as Record<string, unknown>;
     const name = s(p['name'], 100);
     const base = {
@@ -182,7 +207,7 @@ export async function readOrder(llm: LlmProvider | null, text: string, company: 
     };
     // 推論が品目を読めなかったときは、決まった言い方で読めた品目を使う
     if (base.items.length === 0 && rule.items.length > 0) base.items = rule.items;
-    return { ...base, unread: unreadOf(base) };
+    return { ...base, unread: unreadOf(base), ...(note ? { guesses: [note] } : {}) };
   } catch {
     return rule;
   }

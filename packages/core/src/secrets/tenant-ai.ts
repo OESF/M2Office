@@ -22,6 +22,7 @@ import { AiNotConfiguredError, UnconfiguredLlmProvider, UnconfiguredResearchProv
 import { defaultGeminiModels } from '../llm/models.js';
 import type { Logger } from '../log/logger.js';
 import { observeLlm } from '../health/llm.js';
+import { settleLlm } from '../llm/settle.js';
 import type { AgentDefinition, AiPolicyMode, EvalCase } from '@m2office/shared';
 import { LocalLlmProvider, type LocalLlmConfig } from '../llm/local.js';
 import {
@@ -208,9 +209,9 @@ export class TenantAiResolver {
     return this.metered(tenantId, observeLlm(tenantId, await this.cloudLlm(tenantId)), false);
   }
 
-  /** AI の利用の記録と上限の包み（記録の仕組みが無ければそのまま）。 */
+  /** AI の利用の記録と上限の包み（記録の仕組みが無ければ記録しない）と、その外側に、切れた答えの扱い（第20.2.7節）。 */
   private metered(tenantId: string, llm: LlmProvider, local: boolean): LlmProvider {
-    return this.deps.meter ? meterLlm(tenantId, llm, this.deps.meter, local) : llm;
+    return settleLlm(this.deps.meter ? meterLlm(tenantId, llm, this.deps.meter, local) : llm);
   }
 
   /** AI の利用の記録と上限（無ければ `undefined`）。 */

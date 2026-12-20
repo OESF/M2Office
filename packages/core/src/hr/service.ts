@@ -633,7 +633,6 @@ export class HrService {
       const free = (Object.keys(HR_IMPORT_FIELDS) as HrImportField[]).filter((f) => !used.has(f));
       const res = await llm.complete({
         tier: 'fast',
-        maxOutputTokens: 400,
         messages: [
           {
             role: 'system',

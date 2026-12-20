@@ -11,6 +11,9 @@
  * @see 仕様書 第9.4.2節 調べてスライドにまとめる共通ツール
  */
 
+import { MATERIAL_CHARS } from '../llm/material.js';
+import { AI_WAIT_MS, aiWait } from '../llm/wait.js';
+
 /** 調べた結果。 */
 export interface ResearchResult {
   /** `gemini` は実際に調べた結果、`mock` は見本（実際には調べていない）。 */
@@ -38,7 +41,7 @@ const RESEARCH_INSTRUCTION = 'あなたはプレゼンテーション作成の�
   + '含めないでください。';
 
 /** 応答として推論に渡す量の上限（文字数）。 */
-const RESEARCH_TEXT_LIMIT = 8000;
+const RESEARCH_TEXT_LIMIT = MATERIAL_CHARS;
 
 /**
  * Gemini の Google 検索グラウンディングで調べる。
@@ -53,7 +56,7 @@ export class GeminiResearchProvider implements ResearchProvider {
     private readonly apiKey: string,
     private readonly model: string,
     private readonly baseUrl = 'https://generativelanguage.googleapis.com/v1beta',
-    private readonly timeoutMs = 120_000,
+    private readonly timeoutMs = AI_WAIT_MS,
   ) {}
 
   async research(topic: string, opts: { focus?: string } = {}): Promise<ResearchResult> {
@@ -67,7 +70,7 @@ export class GeminiResearchProvider implements ResearchProvider {
         // 温度などの抜き出しの指定は送らない（Gemini 3.6 Flash から効かず、これからのモデルではエラーになる。2026-10 の Google の知らせ）
         tools: [{ googleSearch: {} }],
       }),
-      signal: AbortSignal.timeout(this.timeoutMs),
+      ...aiWait(this.timeoutMs),
     });
     if (!res.ok) throw new Error(`調査の呼び出しに失敗しました（HTTP ${res.status}）`);
     const json = (await res.json()) as GeminiResponse;

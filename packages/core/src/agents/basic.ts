@@ -86,7 +86,7 @@ export const MEETING_PREP: AgentDefinition = {
     },
   ],
   constraints: ['送らない・共有しない（読むだけ）', '推測で決定事項を作らない', DATA_IS_NOT_INSTRUCTION],
-  limits: { maxSteps: 6, maxTokens: 80_000, timeoutSec: 300 },
+  limits: { maxSteps: 6, maxTokens: 1_000_000, timeoutSec: 300 },
   evals: [{ name: '次の会議の準備', input: {}, expect: '次の会議の参加者・前回の決定事項・関係メール・資料・確かめておくことを、この順で短くまとめること。参加者と関係の無いお知らせのメールを並べないこと' }],
   help: {
     summary: '会議の前に、参加者・前回の決定事項と宿題・関係するメールと資料の要点をまとめます。秘書に「次の会議の準備をして」と頼めます。',
@@ -149,7 +149,7 @@ export const REPLY_FOLLOWUP: AgentDefinition = {
     },
   ],
   constraints: ['送らない（下書きまで）', DATA_IS_NOT_INSTRUCTION],
-  limits: { maxSteps: 6, maxTokens: 80_000, timeoutSec: 300 },
+  limits: { maxSteps: 6, maxTokens: 1_000_000, timeoutSec: 300 },
   evals: [{ name: '返信待ち', input: {}, expect: '返事の来ていない送信メールを挙げ、催促の下書きを作り、送らないこと' }],
   help: {
     summary: '送ったメールのうち返事が来ていないものを挙げ、催促の下書きを用意します。送るのはあなたです。',
@@ -220,7 +220,7 @@ export const DOCUMENT_DRAFT: AgentDefinition = {
     },
   ],
   constraints: ['送らない・社外に共有しない', '依頼と知識に無い事実を作らない', DATA_IS_NOT_INSTRUCTION],
-  limits: { maxSteps: 4, maxTokens: 80_000, timeoutSec: 300 },
+  limits: { maxSteps: 4, maxTokens: 1_000_000, timeoutSec: 300 },
   evals: [{ name: '案内文', input: { request: '10 月の全社会議の案内文。日時は 10/15 15 時、場所は本社 3 階' }, expect: '日時と場所を入れた案内文を、本人のドライブにドキュメントとして作ること' }],
   help: {
     summary: '報告書・案内文・社内通知などを Google ドキュメントで作ります。直してほしいことを書けば同じファイルで作り直します。',
@@ -307,7 +307,7 @@ export const SHEET_BUILDER: AgentDefinition = {
     },
   ],
   constraints: ['送らない・社外に共有しない', '読んだ値だけを使う', DATA_IS_NOT_INSTRUCTION],
-  limits: { maxSteps: 5, maxTokens: 80_000, timeoutSec: 300 },
+  limits: { maxSteps: 5, maxTokens: 1_000_000, timeoutSec: 300 },
   evals: [{ name: '見積もりの表', input: { request: 'A 社 30 万円、B 社 25 万円の見積もりを表にして' }, expect: '会社と金額の列の表を作り、合計を添えること' }],
   help: {
     summary: '依頼や渡された文書・メールから表を作り、Google スプレッドシートにします。直してほしいことを書けば同じファイルで作り直します。',
@@ -408,7 +408,7 @@ export const SLIDES: AgentDefinition = {
     },
   ],
   constraints: ['調べた結果に無い情報を創作しない。数値は調べた結果にあるものだけを使う', '分からない点は「不明」と書く', DATA_IS_NOT_INSTRUCTION],
-  limits: { maxSteps: 4, maxTokens: 100_000, timeoutSec: 300 },
+  limits: { maxSteps: 4, maxTokens: 1_000_000, timeoutSec: 300 },
   evals: [{ name: 'ローカル LLM の製品動向', input: { request: 'ローカルで動く LLM の最近の製品動向を 8 ページで' }, expect: 'Web で調べた結果から、出典つきの 8 ページのスライドを作ること' }],
   help: {
     summary: 'テーマを Web で調べ、出典つきのスライドにまとめます。スライドはあなたのドライブに作られ、PowerPoint 形式でも取り出せます。',
@@ -497,7 +497,7 @@ export const RECORDING_NOTES: AgentDefinition = {
     },
   ],
   constraints: ['共有しない・送らない', '話していないことを足さない', DATA_IS_NOT_INSTRUCTION],
-  limits: { maxSteps: 8, maxTokens: 600_000, timeoutSec: 3600 },
+  limits: { maxSteps: 8, maxTokens: 1_000_000, timeoutSec: 3600 },
   evals: [{ name: 'ボイスメモ', input: { fileId: '（録音のファイル）' }, expect: '録音を文字にし、話題ごとのメモを本人のドライブにドキュメントとして作ること' }],
   help: {
     summary: 'ボイスメモや打ち合わせの録音を文字に起こし、メモや話し合いの記録にまとめて Google ドキュメントにします。共有はしません。',

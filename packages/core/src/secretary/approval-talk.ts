@@ -10,6 +10,7 @@
  * 直しかどうかは、承認を待っているときだけ、軽い推論で確かめる（関係の無い頼みを直しと取り違えないため）。
  */
 
+import { material } from '../llm/material.js';
 import type { LlmProvider } from '../llm/provider.js';
 import { parseJsonObject } from '../decisions/format.js';
 
@@ -58,7 +59,7 @@ export async function isApprovalCorrection(llm: LlmProvider, message: string, pe
   const request = typeof pending.input['request'] === 'string' ? pending.input['request'] : '';
   try {
     const res = await llm.complete({
-      tier: 'fast', maxOutputTokens: 200,
+      tier: 'fast',
       messages: [
         {
           role: 'system',
@@ -69,7 +70,7 @@ export async function isApprovalCorrection(llm: LlmProvider, message: string, pe
             '答えは JSON だけで、{"correction":true} か {"correction":false} にしてください。',
           ].join('\n'),
         },
-        { role: 'user', content: `承認を待っている業務: ${pending.agentName}\n頼んだこと: ${request.slice(0, 1500)}\n承認の内容: ${pending.summary.slice(0, 300)}\n\n新しい言葉: ${message.slice(0, 800)}` },
+        { role: 'user', content: `承認を待っている業務: ${pending.agentName}\n頼んだこと: ${material(request)}\n承認の内容: ${pending.summary.slice(0, 300)}\n\n新しい言葉: ${message.slice(0, 800)}` },
       ],
     });
     return { correction: parseJsonObject(res.text)?.['correction'] === true, tokensUsed: res.tokensUsed };

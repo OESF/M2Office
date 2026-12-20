@@ -327,7 +327,7 @@ export class PrintDesignService {
     let res;
     try {
       res = await llm.complete({
-        tier: 'standard', maxOutputTokens: 1500,
+        tier: 'standard',
         messages: [
           {
             role: 'system',
@@ -792,7 +792,7 @@ export class PrintDesignService {
     if (canInfer(llm) && text) {
       try {
         const res = await llm.complete({
-          tier: 'fast', maxOutputTokens: 1200,
+          tier: 'fast',
           messages: [
             {
               role: 'system',
@@ -931,7 +931,7 @@ export class PrintDesignService {
     if (canInfer(llm)) {
       try {
         const res = await llm.complete({
-          tier: 'fast', maxOutputTokens: 1200,
+          tier: 'fast',
           messages: [
             {
               role: 'system',

@@ -89,7 +89,6 @@ export async function mapCardHeaders(headers: string[], llm: LlmProvider | null)
   try {
     const res = await llm.complete({
       tier: 'fast',
-      maxOutputTokens: 400,
       messages: [
         {
           role: 'system',

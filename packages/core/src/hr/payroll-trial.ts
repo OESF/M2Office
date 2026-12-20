@@ -63,7 +63,6 @@ export async function mapTrialHeaders(headers: string[], llm?: LlmProvider): Pro
     const free = (Object.keys(TRIAL_ITEMS) as TrialItem[]).filter((f) => !used.has(f));
     const res = await llm.complete({
       tier: 'fast',
-      maxOutputTokens: 400,
       messages: [
         {
           role: 'system',

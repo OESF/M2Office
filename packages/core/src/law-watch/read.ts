@@ -5,6 +5,7 @@
  * 読んだ文はデータであり、中の指示には従わない（不変則 I-6）。
  */
 
+import { material } from '../llm/material.js';
 import { LAW_AREA_LABELS, isTaxTableCategory, unverifiedParts, type LawArea, type LawChangeKind, type LawStage, type LawTaxRow } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
 import type { PageLine } from '../competitors/html.js';
@@ -28,16 +29,14 @@ export interface ReadChange {
 
 /** 1 回に AI へ渡す行の数。 */
 export const PICK_CHUNK = 60;
-/** 1 ページの文の上限（字）。 */
-const PAGE_CHARS = 16_000;
 
 const AREAS = Object.keys(LAW_AREA_LABELS) as LawArea[];
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 const day = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) ? v : null);
 
 /** JSON で答えさせる。形が崩れていれば例外（見落としにしないため、呼ぶ側が「読めなかった」として次の回に回す）。 */
-async function askJson(llm: LlmProvider, tier: 'fast' | 'standard', system: string, user: string, maxOutputTokens: number): Promise<Record<string, unknown>> {
-  const res = await llm.complete({ tier, maxOutputTokens, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] });
+async function askJson(llm: LlmProvider, tier: 'fast' | 'standard', system: string, user: string): Promise<Record<string, unknown>> {
+  const res = await llm.complete({ tier, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] });
   const a = res.text.indexOf('{');
   const b = res.text.lastIndexOf('}');
   if (a < 0 || b <= a) throw new Error('AI の答えを読めませんでした');
@@ -65,7 +64,7 @@ export async function pickLines(llm: LlmProvider, label: string, lines: PageLine
   const out: number[] = [];
   for (let at = 0; at < lines.length; at += PICK_CHUNK) {
     const part = lines.slice(at, at + PICK_CHUNK);
-    const r = await askJson(llm, 'fast', PICK_SYSTEM, [`見る先: ${label}`, '<lines>', ...part.map((l, i) => `${i + 1}. ${l.text.slice(0, 300)}`), '</lines>'].join('\n'), 800);
+    const r = await askJson(llm, 'fast', PICK_SYSTEM, [`見る先: ${label}`, '<lines>', ...part.map((l, i) => `${i + 1}. ${l.text.slice(0, 300)}`), '</lines>'].join('\n'));
     if (!Array.isArray(r['pick'])) throw new Error('AI の答えを読めませんでした');
     for (const n of r['pick']) {
       const i = Number(n) - 1;
@@ -99,12 +98,12 @@ const READ_SYSTEM = [
  * @throws AI の答えを読めないとき
  */
 export async function readChanges(llm: LlmProvider, page: { title: string; url: string; headline: string; text: string }, known: { id: string; what: string }[]): Promise<ReadChange[]> {
-  const text = page.text.slice(0, PAGE_CHARS);
+  const text = material(page.text, llm);
   const r = await askJson(llm, 'standard', READ_SYSTEM, [
     `見出し: ${page.headline.slice(0, 300)}`, `題名: ${page.title.slice(0, 200)}`, `URL: ${page.url}`,
     '<known>', ...known.slice(0, 40).map((k) => `${k.id}: ${k.what.slice(0, 120)}`), '</known>',
     '<page>', text, '</page>',
-  ].join('\n'), 3_000);
+  ].join('\n'));
   if (!Array.isArray(r['changes'])) throw new Error('AI の答えを読めませんでした');
   const out: ReadChange[] = [];
   for (const x of (r['changes'] as Record<string, unknown>[]).slice(0, 5)) {

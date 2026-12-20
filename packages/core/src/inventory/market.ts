@@ -10,6 +10,7 @@
  * 結果は自社の仕入価格を含むため、在庫管理の利用範囲の管理者にだけ返す（API と秘書のツールが確かめる）。
  */
 
+import { material } from '../llm/material.js';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { canUseAgent, discontinuedText, INVENTORY_EXTENSION_ID, type InventoryDiscontinued, type InventoryItemView, type InventoryMarketCheck, type InventoryMarketSource } from '@m2office/shared';
@@ -151,12 +152,12 @@ export async function researchItemPrice(
     '各価格には、根拠の出典の番号（source）を必ず付けてください。',
     'メーカー・販売店・仕入先のページに、この商品の終売・販売終了・生産終了がはっきり書いてあるときだけ、discontinued に根拠の出典の番号（source）・状態（これからなら planned、すでに終わっていれば ended）・日付（YYYY-MM-DD。分からなければ空）・後継品の名前（無ければ空）を入れてください。書いていなければ null にしてください。推測で入れないでください。',
     'JSON だけで答える: {"offers": [{"source": 出典の番号, "shop": "店の名前", "price": 価格（円の数）, "taxIncluded": true か false}], "discontinued": null または {"source": 出典の番号, "status": "planned" か "ended", "date": "YYYY-MM-DD か空", "successor": "後継品の名前か空"}}',
-    `---- 調べた文 ----\n${r.text.slice(0, 6000)}`,
+    `---- 調べた文 ----\n${material(r.text)}`,
     `---- 出典 ----\n${refs.map((x, k) => `[${k + 1}] ${x.shop}${x.text ? `: ${x.text.slice(0, 200)}` : ''}`).join('\n')}`,
   ].join('\n');
   let parsed: { offers?: { source?: unknown; shop?: unknown; price?: unknown; taxIncluded?: unknown }[]; discontinued?: unknown };
   try {
-    const res = await llm.complete({ tier: 'fast', maxOutputTokens: 1500, messages: [{ role: 'user', content: prompt }] });
+    const res = await llm.complete({ tier: 'fast', messages: [{ role: 'user', content: prompt }] });
     parsed = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? '{}');
   } catch {
     return { status: 'none', sources: [] };
@@ -213,12 +214,12 @@ export async function researchItemPurchase(
     '各価格には、根拠の出典の番号（source）と、その価格で何個買えるか（pack。1 個の価格なら 1）を必ず付けてください。',
     'メーカー・販売店・仕入先のページに、この商品の終売・販売終了・生産終了がはっきり書いてあるときだけ、discontinued に根拠の出典の番号（source）・状態（これからなら planned、すでに終わっていれば ended）・日付（YYYY-MM-DD。分からなければ空）・後継品の名前（無ければ空）を入れてください。書いていなければ null にしてください。推測で入れないでください。',
     'JSON だけで答える: {"offers": [{"source": 出典の番号, "shop": "店の名前", "price": 価格（円の数）, "pack": 入り数, "taxIncluded": true か false}], "discontinued": null または {"source": 出典の番号, "status": "planned" か "ended", "date": "YYYY-MM-DD か空", "successor": "後継品の名前か空"}}',
-    `---- 調べた文 ----\n${r.text.slice(0, 6000)}`,
+    `---- 調べた文 ----\n${material(r.text)}`,
     `---- 出典 ----\n${refs.map((x, k) => `[${k + 1}] ${x.shop}`).join('\n')}`,
   ].join('\n');
   let parsed: { offers?: { source?: unknown; shop?: unknown; price?: unknown; pack?: unknown; taxIncluded?: unknown }[]; discontinued?: unknown };
   try {
-    const res = await llm.complete({ tier: 'fast', maxOutputTokens: 1500, messages: [{ role: 'user', content: prompt }] });
+    const res = await llm.complete({ tier: 'fast', messages: [{ role: 'user', content: prompt }] });
     parsed = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? '{}');
   } catch {
     return { status: 'none', sources: [] };

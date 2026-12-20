@@ -101,7 +101,7 @@ export function parseReceipt(answer: string, categories: ExpenseCategory[], tabl
  */
 export async function readReceipt(llm: LlmProvider, bytes: Uint8Array, mimeType: string, categories: ExpenseCategory[], table: TaxRateEntry[] = TAX_RATE_TABLE): Promise<ReceiptReading> {
   if (!aiAvailable(llm) || !llm.extractFromImage) return { kind: 'unavailable', reason: '領収書を読み取る AI が使えません。画像は残したので、手で入れてください' };
-  const res = await llm.extractFromImage({ bytes, mimeType, prompt: receiptPrompt(categories, taxRatesUntil(jstToday(), table)), maxOutputTokens: 2000 });
+  const res = await llm.extractFromImage({ bytes, mimeType, prompt: receiptPrompt(categories, taxRatesUntil(jstToday(), table)) });
   return parseReceipt(res.text, categories, table);
 }
 

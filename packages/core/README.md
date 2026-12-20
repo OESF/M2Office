@@ -292,6 +292,11 @@ test/            単体テスト（DB を使わない）
 
 ## 中心にあるもの
 
+### 上限の置き方（`llm/settle.ts`・`llm/wait.ts`・`llm/material.ts`）
+
+推論の頼みに、出力の上限は無い（仕様書 第20.2.7節、ADR-0187）。会社の推論は `settleLlm` を通り、書ける量の上限で切れた答えは、空なら `LlmCutOffError`、途中で切れた JSON なら 1 度だけ頼み直し、文章なら切れたことを添えて返す。
+AI への `fetch` には `aiWait()` を足す（10 分）。文書を渡すときは `material`（1 度の頼み）か `materialParts`（分けて終わりまで読む）を使う。決まった字数で切ると、`test/ai-limits.test.ts` が落ちる。
+
 ### 推論が使えない会社（`llm/unconfigured.ts`）
 
 **推論（Gemini）が使えない会社では、秘書も業務も動かしません**（仕様書 第20.2.4節、ADR-0030）。

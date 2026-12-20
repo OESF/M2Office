@@ -78,7 +78,7 @@ export async function writeEffectReport(llm: LlmProvider | null, f: EffectFigure
   };
   try {
     const res = await llm.complete({
-      tier: 'standard', maxOutputTokens: 1500,
+      tier: 'standard',
       messages: [{
         role: 'user',
         content: [

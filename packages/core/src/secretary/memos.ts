@@ -167,7 +167,6 @@ export async function answerMemo(
   if (!usable) return null;
   const res = await usable.complete({
     tier: 'fast',
-    maxOutputTokens: 300,
     messages: [{ role: 'system', content: memoUpdatePrompt(list, now, o.timeZone) }, { role: 'user', content: message }],
   });
   const read = parseMemoUpdate(res.text, list, o.timeZone);

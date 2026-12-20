@@ -1632,7 +1632,6 @@ export class InventoryService {
     try {
       const res = await llm.complete({
         tier: 'fast',
-        maxOutputTokens: 600,
         messages: [
           {
             role: 'system',
@@ -1777,7 +1776,6 @@ export class InventoryService {
       const free = (Object.keys(IMPORT_FIELDS) as ImportField[]).filter((f) => !used.has(f));
       const res = await llm.complete({
         tier: 'fast',
-        maxOutputTokens: 400,
         messages: [
           {
             role: 'system',

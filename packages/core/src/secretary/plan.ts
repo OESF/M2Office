@@ -8,6 +8,7 @@
  * @see ADR-0040
  */
 
+import { ANSWER_GUARD } from '../llm/material.js';
 import { randomUUID } from 'node:crypto';
 import { routeText, type AgentDefinition, type Job, type Run } from '@m2office/shared';
 import type { Plan, PlanStep, Repository } from '../repository/types.js';
@@ -24,8 +25,6 @@ export const PLAN_MAX_STEPS = 8;
 export const PLAN_MAX_PARALLEL = 3;
 /** 失敗した段を頼み直す回数（Q-92）。 */
 const PLAN_RETRIES = 1;
-/** 報告に渡す 1 段の答えの長さ（字）。 */
-const ANSWER_MAX = 2000;
 
 /** 終わった段の状態。 */
 const STEP_DONE = new Set<PlanStep['status']>(['completed', 'failed', 'skipped', 'cancelled']);
@@ -197,7 +196,6 @@ export class PlanRunner {
     const llm = await this.deps.llmFor(tenantId);
     const res = await llm.complete({
       tier: 'standard',
-      maxOutputTokens: 2000,
       messages: [
         { role: 'system', content: '日本語で考え、指定された JSON だけを出力します。' },
         { role: 'user', content: planningPrompt(plan.request, plan.context, agents) },
@@ -241,7 +239,7 @@ export class PlanRunner {
     if (run.status === 'completed') {
       const answer = answerOfSteps(await repo.listRunSteps(tenantId, run.id));
       const links = await this.artifactLinks(tenantId, run.id);
-      await repo.updatePlanStep({ ...step, status: 'completed', answer: [answer, ...links].filter(Boolean).join('\n').slice(0, ANSWER_MAX), updatedAt: at });
+      await repo.updatePlanStep({ ...step, status: 'completed', answer: [answer, ...links].filter(Boolean).join('\n').slice(0, ANSWER_GUARD), updatedAt: at });
     } else if (run.status === 'failed' && step.attempts <= PLAN_RETRIES) {
       // 1 回だけ頼み直す（Q-92）
       await repo.updatePlanStep({ ...step, status: 'pending', runId: null, note: run.failureReason ?? null, updatedAt: at });

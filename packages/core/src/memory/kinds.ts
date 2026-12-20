@@ -77,7 +77,7 @@ async function review(llm: LlmProvider, items: Item[]): Promise<{ tokensUsed: nu
     const chunk = items.slice(i, i + CHUNK);
     // 小さな分け分けの仕事。高速モデルで足りる（仕様書 第20.2.2節）
     const res = await llm.complete({
-      tier: 'fast', maxOutputTokens: 600,
+      tier: 'fast',
       messages: [
         { role: 'system', content: '日本語で答えます。指定された形式だけを出力します。' },
         { role: 'user', content: kindReviewPrompt(chunk) },

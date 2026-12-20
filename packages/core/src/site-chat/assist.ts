@@ -33,7 +33,7 @@ export async function mapQaHeaders(headers: readonly string[], llm: LlmProvider 
   if ((found.question >= 0 && found.answer >= 0) || !canAnswer(llm)) return found;
   try {
     const res = await llm.complete({
-      tier: 'fast', maxOutputTokens: 200,
+      tier: 'fast',
       messages: [
         {
           role: 'system',
@@ -67,7 +67,7 @@ export async function sampleQuestions(llm: LlmProvider | null, material: string,
   if (!canAnswer(llm)) return [];
   try {
     const res = await llm.complete({
-      tier: 'fast', maxOutputTokens: 600,
+      tier: 'fast',
       responseSchema: { name: 'site_chat_samples', schema: { type: 'object', properties: { questions: { type: 'array', items: { type: 'string' } } }, required: ['questions'] } },
       messages: [
         {
@@ -100,7 +100,7 @@ export async function draftTitleAndGreeting(llm: LlmProvider | null, company: st
   if (!canAnswer(llm)) return null;
   try {
     const res = await llm.complete({
-      tier: 'fast', maxOutputTokens: 400,
+      tier: 'fast',
       responseSchema: { name: 'site_chat_draft', schema: { type: 'object', properties: { title: { type: 'string' }, greeting: { type: 'string' } }, required: ['title', 'greeting'] } },
       messages: [
         {
@@ -147,7 +147,7 @@ export async function draftQaFromQuestions(
   if (!canAnswer(llm) || questions.length < 2 || max <= 0) return [];
   try {
     const res = await llm.complete({
-      tier: 'fast', maxOutputTokens: 2000,
+      tier: 'fast',
       responseSchema: {
         name: 'site_chat_qa_drafts',
         schema: {
@@ -227,7 +227,7 @@ export async function pickGuidePages(llm: LlmProvider | null, links: { url: stri
   if (!canAnswer(llm)) return byHint();
   try {
     const res = await llm.complete({
-      tier: 'fast', maxOutputTokens: 600,
+      tier: 'fast',
       responseSchema: { name: 'site_chat_pages', schema: { type: 'object', properties: { urls: { type: 'array', items: { type: 'string' } } }, required: ['urls'] } },
       messages: [{
         role: 'user',
@@ -308,7 +308,7 @@ export async function draftGuideFromPages(llm: LlmProvider | null, company: stri
   }
   try {
     const res = await llm.complete({
-      tier: 'standard', maxOutputTokens: 2_000,
+      tier: 'standard',
       responseSchema: { name: 'site_chat_guide', schema: { type: 'object', properties: { guide: { type: 'string' }, used: { type: 'array', items: { type: 'integer' } } }, required: ['guide', 'used'] } },
       messages: [
         {

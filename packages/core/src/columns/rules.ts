@@ -67,7 +67,7 @@ export async function inferRuleSets(llm: LlmProvider | null, c: RuleClues): Prom
   const guessed = new Set(guessRuleSets(c));
   if (llm && llm.name !== 'stub' && llm.name !== 'unconfigured') {
     try {
-      const res = await llm.complete({ tier: 'fast', maxOutputTokens: 100, messages: [{ role: 'user', content: rulesPrompt(c) }] });
+      const res = await llm.complete({ tier: 'fast', messages: [{ role: 'user', content: rulesPrompt(c) }] });
       const v = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? '{}') as { rules?: unknown };
       if (Array.isArray(v.rules)) for (const r of v.rules) if (ORDER.includes(r as ColumnRuleSet)) guessed.add(r as ColumnRuleSet);
     } catch {

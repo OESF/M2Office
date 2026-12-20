@@ -52,7 +52,6 @@ export async function judgeSamePerson(llm: LlmProvider, a: CardFields, b: CardFi
   try {
     const res = await llm.complete({
       tier: 'fast',
-      maxOutputTokens: 60,
       messages: [
         {
           role: 'system',

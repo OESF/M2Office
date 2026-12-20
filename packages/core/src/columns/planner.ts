@@ -108,7 +108,7 @@ export class ColumnPlanner {
       const r = await research.research(`${topics.join('・')}に関わる、この 1 か月ほどのニュースと制度の変更（${jstToday(now)} 時点）`, {
         focus: `${audience ? `${audience}に関わるもの。` : ''}公的な機関・業界団体の発表、制度・法令・料金・基準の改定、注意の呼びかけ。日付のあるものを先に。個人の事件や噂は除く`,
       });
-      const news = { text: r.text.slice(0, 4000), sources: r.sources.slice(0, 8) };
+      const news = { text: r.text, sources: r.sources.slice(0, 8) };
       this.newsCache.set(tenantId, { at: now.getTime(), news });
       return news;
     } catch (err) {

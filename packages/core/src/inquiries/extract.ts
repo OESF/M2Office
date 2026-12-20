@@ -205,7 +205,7 @@ export async function readInquiry(llm: LlmProvider | null, text: string, today: 
   const guess = guessInquiry(text, today, open);
   if (!llm || llm.name === 'stub' || llm.name === 'unconfigured') return guess;
   try {
-    const res = await llm.complete({ tier: 'fast', maxOutputTokens: 600, messages: [{ role: 'user', content: readPrompt(text, today, open.slice(0, 30)) }] });
+    const res = await llm.complete({ tier: 'fast', messages: [{ role: 'user', content: readPrompt(text, today, open.slice(0, 30)) }] });
     const v = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? 'null') as Record<string, unknown> | null;
     if (!v) return guess;
     const from = (v['from'] ?? {}) as Record<string, unknown>;

@@ -88,7 +88,7 @@ export async function readCard(
   if (!llm.extractFromImage) {
     return { reading: { kind: 'unavailable', reason: '名刺を読み取る準備ができていません（推論の接続が未設定です）' }, usage: null };
   }
-  const res = await llm.extractFromImage({ bytes, mimeType, prompt: CARD_PROMPT, maxOutputTokens: 8000 });
+  const res = await llm.extractFromImage({ bytes, mimeType, prompt: CARD_PROMPT });
   const reading = parseCardReading(res.text);
   if (reading.kind !== 'card') return { reading, usage: res };
   // 名刺の位置（四隅）と向きは、位置と向きだけを尋ねる別の問いで、高性能のモデルに答えさせる（第27.5節）。
@@ -139,7 +139,7 @@ export interface CardLocation {
  */
 async function locateCards(llm: LlmProvider, bytes: Uint8Array, mimeType: string): Promise<CardLocation[]> {
   if (!llm.extractFromImage) return [];
-  const res = await llm.extractFromImage({ bytes, mimeType, prompt: LOCATE_PROMPT, maxOutputTokens: 4000, tier: 'advanced' });
+  const res = await llm.extractFromImage({ bytes, mimeType, prompt: LOCATE_PROMPT, tier: 'advanced' });
   return parseLocations(res.text);
 }
 

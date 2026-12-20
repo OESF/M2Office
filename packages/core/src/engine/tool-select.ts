@@ -6,6 +6,7 @@
  * 選んだものだけを詳しく渡す。内蔵の道具は選ばずにすべて渡す（いまの業務の動きを変えない）。
  */
 
+import { material } from '../llm/material.js';
 import type { LlmProvider } from '../llm/provider.js';
 import type { Tool } from '../tools/registry.js';
 import { parseJsonObject } from '../decisions/format.js';
@@ -39,7 +40,7 @@ export async function selectConnectionTools(llm: LlmProvider, tools: Tool[], req
   const listing = external.map((t) => `${t.name}: ${t.description.replace(/\s+/g, ' ').slice(0, 140)}`).join('\n');
   try {
     const res = await llm.complete({
-      tier, maxOutputTokens: 800,
+      tier,
       messages: [
         {
           role: 'system',
@@ -51,7 +52,7 @@ export async function selectConnectionTools(llm: LlmProvider, tools: Tool[], req
             '答えは JSON だけで、{"tools":["道具の名前", …]} の形にしてください。',
           ].join('\n'),
         },
-        { role: 'user', content: `依頼:\n${request.slice(0, 6000)}\n\n道具の一覧:\n${listing}` },
+        { role: 'user', content: `依頼:\n${material(request, llm)}\n\n道具の一覧:\n${listing}` },
       ],
     });
     const names = new Set(((parseJsonObject(res.text)?.['tools'] as unknown[] | undefined) ?? []).filter((x): x is string => typeof x === 'string'));

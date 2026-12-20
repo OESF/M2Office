@@ -53,17 +53,17 @@ export const SKILL_READ_TOOL = 'skill.read';
 export const SKILL_FOLDER_ENTRY = '.skill-folder';
 
 /** 既定の上限（第12.12.5節）。 */
-const LIMITS = { maxSteps: 10, maxTokens: 100_000, timeoutSec: 300 };
+const LIMITS = { maxSteps: 10, maxTokens: 1_000_000, timeoutSec: 300 };
 /**
  * 推論の強さが `xhigh`・`max`（高性能のモデル）のスキルの上限（第12.12.5節、第 0.146.0 版）。
  *
  * @remarks 契約書チェックのように、長い文書をツールを呼ぶたびに読み直す業務のため。強さを上げた業務だけが使う
  */
-const LIMITS_ADVANCED = { maxSteps: 10, maxTokens: 300_000, timeoutSec: 600 };
+const LIMITS_ADVANCED = { maxSteps: 10, maxTokens: 1_000_000, timeoutSec: 600 };
 /**
- * 点検する業務（`REVIEW.md` を持つもの。仕様書 第55.13.7節、Q-485）の上限。高性能の業務の上限を、点検と直しの分だけ広げる（時間 2.5 倍・量 3 倍）。
+ * 点検する業務（`REVIEW.md` を持つもの。仕様書 第55.13.7節、Q-485）の上限。高性能の業務の上限を、点検と直しの分だけ広げる（時間 2.5 倍・量 3 倍。量は第20.2.7節）。
  */
-const LIMITS_REVIEW = { maxSteps: 10, maxTokens: 900_000, timeoutSec: 1500 };
+const LIMITS_REVIEW = { maxSteps: 10, maxTokens: 3_000_000, timeoutSec: 1500 };
 
 /** 点検の観点のファイル（仕様書 第55.13.1節）。置いてあれば、作業の段を別の AI が点検する。作業の役には見せない。 */
 export const REVIEW_FILE = 'REVIEW.md';

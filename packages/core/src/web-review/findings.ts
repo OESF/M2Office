@@ -269,7 +269,7 @@ export async function writeSuggestions(llm: LlmProvider | null, items: FindingDr
   if (!want.length || !llm || llm.name === 'stub' || llm.name === 'unconfigured') return out;
   try {
     const res = await llm.complete({
-      tier: 'standard', maxOutputTokens: 1500,
+      tier: 'standard',
       messages: [{
         role: 'user',
         content: [

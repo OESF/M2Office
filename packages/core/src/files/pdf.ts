@@ -18,18 +18,21 @@ export interface PdfText {
   textlessPages: number[];
 }
 
+/** 1 つの PDF で読むページの歯止め（第20.2.7節）。 */
+export const PDF_PAGES_GUARD = 1_000;
+
 /**
  * PDF から文字を取り出す。
  *
  * @param bytes PDF の中身
- * @param maxPages 読むページ数の上限
+ * @param maxPages 読むページ数の上限。既定は {@link PDF_PAGES_GUARD}。`pageCount` が `pages` より多ければ、読み切れていない
  *
  * @remarks
  * 文字情報を持たないページ（スキャンした証憑など）は空として返さず、
  * `textlessPages` に挙げる。OCR は未対応である（Q-56）。
  * 読めなかったことを「何も書いていない」と取り違えないため。
  */
-export async function extractPdfText(bytes: Uint8Array, maxPages = 50): Promise<PdfText> {
+export async function extractPdfText(bytes: Uint8Array, maxPages = PDF_PAGES_GUARD): Promise<PdfText> {
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
   const task = pdfjs.getDocument({
     data: new Uint8Array(bytes), // pdf.js は渡した配列を手放すため複製する

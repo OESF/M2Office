@@ -1419,7 +1419,7 @@ test('道具を選ぶ係には、頼みを先頭に渡す（長いこれまで�
   const { selectionRequest } = await import('../src/index.js');
   const text = selectionRequest('利用者の依頼に答えるため、必要なものを読む。'.repeat(80), { context: '## いまの状況\n- サイトのお知らせの話'.repeat(300), request: 'Slack の #general の最近のやり取りをまとめて' }, '');
   assert.ok(text.startsWith('頼み: Slack の #general の最近のやり取りをまとめて'), '頼みが先頭');
-  assert.ok(text.length < 6000, '選ぶ係が切る長さ（6,000 字）に収まる');
+  assert.match(text, /この段で行うこと:\n利用者の依頼に答えるため/, '長い話のあとの、段の指示も切らない（第20.2.7節）');
 });
 
 // ---- 1 本の会話の段（仕様書 第48章、ADR-0149） ----

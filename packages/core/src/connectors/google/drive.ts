@@ -122,7 +122,10 @@ export function googleDrive(ctx: Ctx): DriveConnector {
       if (f.mimeType === MIME.pdf) {
         const pdf = await extractPdfText(got.bytes);
         const text = pdf.pages.map((pg) => pg.text).join('\n\n').trim();
-        const note = pdf.textlessPages.length > 0 ? `\n\n（文字を取り出せなかったページ: ${pdf.textlessPages.join('・')}）` : '';
+        const note = [
+          pdf.textlessPages.length > 0 ? `\n\n（文字を取り出せなかったページ: ${pdf.textlessPages.join('・')}）` : '',
+          pdf.pageCount > pdf.pages.length ? `\n\n（先頭の ${pdf.pages.length} ページだけを読みました。全 ${pdf.pageCount} ページ）` : '',
+        ].join('');
         return { file, text: `${text}${note}` };
       }
       // 書き出しの先頭に付くことがある BOM は除く

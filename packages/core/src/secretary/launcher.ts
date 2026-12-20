@@ -70,7 +70,7 @@ export async function answerLauncher(deps: LauncherDeps, tenantId: string, userI
   let o: Record<string, unknown> | null = null;
   if (aiAvailable(deps.llm) && deps.llm.name !== 'stub') {
     const res = await deps.llm.complete({
-      tier: 'fast', maxOutputTokens: 400,
+      tier: 'fast',
       messages: [
         {
           role: 'system',

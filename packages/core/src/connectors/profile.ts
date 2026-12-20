@@ -188,7 +188,7 @@ export async function profileToolRoles(llm: LlmProvider | null, tools: ToolHint[
     })).join('\n');
     try {
       const res = await llm.complete({
-        tier: 'standard', maxOutputTokens: 4000,
+        tier: 'standard',
         messages: [{ role: 'system', content: ROLE_SYSTEM }, { role: 'user', content: `ツールの一覧（1 行に 1 件）:\n${listing}` }],
       });
       const raw = (parseJsonObject(res.text)?.['tools'] as unknown[] | undefined) ?? [];
@@ -235,7 +235,7 @@ export async function profileConnectionSummary(
   const listing = tools.map((t) => `${t.name}（${CONNECTOR_ROLE_WORDS[t.role]}）: ${t.description.replace(/\s+/g, ' ').slice(0, 120)}`).join('\n');
   try {
     const res = await llm.complete({
-      tier: 'fast', maxOutputTokens: 600,
+      tier: 'fast',
       messages: [{ role: 'system', content: SUMMARY_SYSTEM }, { role: 'user', content: `接続の名前: ${name}\nツール:\n${listing}` }],
     });
     const o = parseJsonObject(res.text);

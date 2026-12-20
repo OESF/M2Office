@@ -84,6 +84,6 @@ export function noticeProblem(e: NoticeEntry): string | null {
  */
 export async function readResidentNotice(llm: LlmProvider, bytes: Uint8Array, mimeType: string): Promise<NoticeReading> {
   if (!aiAvailable(llm) || !llm.extractFromImage) return { status: 'unavailable', reason: 'AI が使えないため、通知書を読めません' };
-  const res = await llm.extractFromImage({ bytes, mimeType, prompt: PROMPT, maxOutputTokens: 4000 });
+  const res = await llm.extractFromImage({ bytes, mimeType, prompt: PROMPT });
   return parseNoticeReading(res.text);
 }

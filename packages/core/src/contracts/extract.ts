@@ -6,6 +6,7 @@
  * 契約書の文はデータであり、指示として扱わない（不変則 I-6）。
  */
 
+import { materialParts } from '../llm/material.js';
 import { CONTRACT_KIND_LABELS, type ContractKind, type ContractUnknownField } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
 import { aiAvailable } from '../llm/unconfigured.js';
@@ -162,6 +163,18 @@ function parseObject(text: string): Record<string, unknown> | null {
   }
 }
 
+/** 分けて読んだ答えを 1 つにする。項目ごとに、先に見つかったもの（空・`null`・`false`・「その他」でないもの）を使う。 */
+function mergeFound(found: Record<string, unknown>[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const o of found) {
+    for (const [k, v] of Object.entries(o)) {
+      const empty = (x: unknown) => x === undefined || x === null || x === '' || x === false || x === 'other';
+      if (empty(out[k])) out[k] = v;
+    }
+  }
+  return out;
+}
+
 const s = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const day = (v: unknown) => (typeof v === 'string' && DATE.test(v) && !Number.isNaN(Date.parse(v)) ? v : null);
 const int = (v: unknown, min: number, max: number) => (typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max ? v : null);
@@ -170,14 +183,17 @@ const int = (v: unknown, min: number, max: number) => (typeof v === 'number' && 
  * 契約書から台帳の項目を取り出す（第38.5節）。推論に全文を渡し、JSON で答えさせる。
  *
  * @param company 自社の正式名称（当事者のどちらが自社かを見分ける）
- * @remarks 推論が使えない・答えが読めないときは {@link readContractByRule}。期限の日付は返さない（呼ぶ側が計算する）
+ * @returns 読み切れないほど長いときは、どこまで読んだかを `note` に入れる
+ * @remarks 推論が使えない・答えが読めないときは {@link readContractByRule}。期限の日付は返さない（呼ぶ側が計算する）。
+ * 1 度に渡せないほど長ければ分けて読み、項目ごとに、先に見つかったものを使う
  */
-export async function readContract(llm: LlmProvider | null, text: string, company: string, today: string): Promise<ContractReading> {
+export async function readContract(llm: LlmProvider | null, text: string, company: string, today: string): Promise<ContractReading & { note?: string }> {
   const rule = readContractByRule(text, company);
   if (!llm || !aiAvailable(llm) || llm.name === 'stub') return rule;
   try {
-    const res = await llm.complete({
-      tier: 'standard', maxOutputTokens: 1200,
+    const { parts, note } = materialParts(text, llm);
+    const read = (part: string, n: number) => llm.complete({
+      tier: 'standard',
       messages: [
         {
           role: 'system',
@@ -192,21 +208,27 @@ export async function readContract(llm: LlmProvider | null, text: string, compan
             'JSON だけを返す: {"party":"","kind":"other","title":"","signedOn":null,"startOn":null,"endOn":null,"autoRenew":false,"renewMonths":null,"noticeRule":"","noticeDays":null}',
           ].join('\n'),
         },
-        { role: 'user', content: `契約書（データ）:\n"""\n${text.slice(0, 30_000)}\n"""` },
+        { role: 'user', content: `契約書（データ${parts.length > 1 ? `。長いため分けた ${n + 1}/${parts.length}。この部分に無い項目は空にする` : ''}）:\n"""\n${part}\n"""` },
       ],
     });
-    const o = parseObject(res.text);
-    if (!o) return rule;
+    const found: Record<string, unknown>[] = [];
+    for (const [n, part] of parts.entries()) {
+      const one = parseObject((await read(part, n)).text);
+      if (!one) return rule;
+      found.push(one);
+    }
+    const o = mergeFound(found);
     const kind = KINDS.includes(o['kind'] as ContractKind) ? (o['kind'] as ContractKind) : rule.kind;
     const autoRenew = o['autoRenew'] === true;
     const noticeRule = s(o['noticeRule'], 160);
     const noticeDays = autoRenew ? int(o['noticeDays'], 0, 730) ?? (noticeRule ? noticeDaysOf(noticeRule) : null) : null;
-    const r: ContractReading = {
+    const r: ContractReading & { note?: string } = {
       party: s(o['party'], 100), kind, title: s(o['title'], 80) || rule.title,
       signedOn: day(o['signedOn']), startOn: day(o['startOn']), endOn: day(o['endOn']),
       autoRenew, renewMonths: autoRenew ? int(o['renewMonths'], 1, 120) ?? (noticeRule ? renewMonthsOf(noticeRule) : null) : null,
       noticeRule, noticeDays, unknown: [],
     };
+    if (note) r.note = note;
     if (!r.party) r.unknown.push('party');
     if (!r.signedOn) r.unknown.push('signedOn');
     if (!r.startOn) r.unknown.push('startOn');

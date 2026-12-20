@@ -11,7 +11,7 @@ export { readSheet, renderSheet, renderWorkbook, parseCsv, decodeText, csvSafeTe
 export { extractPdfText, normalizeRadicals, type PdfText } from './pdf.js';
 export { renderDocx, extractDocxText, type DocBlock } from './docx.js';
 export { extractPptxText, zipExpandedBytes } from './pptx.js';
-export { fileToText, TEXT_LIMIT, TRANSCRIPT_NOTE, type FileText, type OcrFn, type TranscribeFn } from './to-text.js';
+export { fileToText, TEXT_GUARD, TRANSCRIPT_NOTE, type FileText, type OcrFn, type TranscribeFn } from './to-text.js';
 export { transcribeRecording, TranscribeError, TRANSCRIBE_SEGMENT_SEC, clockOf, shiftTimes, speakersOf, type Transcript, type TranscribeDeps } from './transcribe.js';
 export { discardStaleRecordings, RECORDING_UNUSED_MS } from './recordings.js';
 export {

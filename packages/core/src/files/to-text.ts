@@ -17,22 +17,25 @@ import { loadFile } from './service.js';
 import { extractPdfText } from './pdf.js';
 import { extractDocxText } from './docx.js';
 import { readSheet } from './sheet.js';
-import { extractPages, OCR_MAX_PAGES } from './pdf-render.js';
+import { ocrPages } from './ocr-pages.js';
+import { readUpTo, splitText } from '../llm/material.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { MIME } from './formats.js';
 import { TranscribeError, clockOf } from './transcribe.js';
 
 /**
- * 推論へ渡す文字の上限。
- *
- * @remarks
- * 長い書類をそのまま渡すと、費用と遅延（3 秒の要件。第17章）に響く。
- * 超えた分は切り、切ったことを {@link FileText.note} で伝える。推測で埋めない。
+ * 1 つのファイルから取り出す文字の歯止め（第20.2.7節）。超えた分は切り、切ったことを {@link FileText.note} で伝える。
  */
-export const TEXT_LIMIT = 20000;
+export const TEXT_GUARD = 1_000_000;
 
-/** 表を文字にするときに読む行数の上限。 */
-const SHEET_ROWS = 200;
+/** 道具が 1 度に返す部分の大きさ（字）。ほとんどの契約書は 1 つに入る。続きは番号を変えて読む（第28.15節）。 */
+export const TEXT_PART = 100_000;
+
+/** その業務の AI に合わせた部分の大きさ（1 度に渡せる量が小さいローカル AI では、その量まで）。 */
+export const textPartOf = (materialChars?: number): number => Math.min(TEXT_PART, materialChars ?? TEXT_PART);
+
+/** 表を文字にするときに読む行数の歯止め。超えたら、読んだ行数を伝える。 */
+const SHEET_ROWS = 5_000;
 
 /** ファイルを文字にした結果。 */
 export interface FileText {
@@ -70,7 +73,7 @@ export const TRANSCRIPT_NOTE = '録音を AI が聞き取った文字起こし�
 export async function fileToText(
   repo: Repository, store: FileStore, tenantId: string, fileId: string, userId: string, ocr?: OcrFn, opts: { limit?: number; transcribe?: TranscribeFn } = {},
 ): Promise<FileText> {
-  const limit = opts.limit ?? TEXT_LIMIT;
+  const limit = opts.limit ?? TEXT_GUARD;
   const f = await loadFile(repo, store, tenantId, fileId, { id: userId, roles: [] });
   if (!f) return { ok: false, name: '', text: '', note: 'ファイルが見つかりません' };
   const name = f.meta.name;
@@ -154,54 +157,41 @@ async function replaceWithTranscript(
 async function pdfToText(bytes: Uint8Array, ocr?: OcrFn): Promise<{ text: string; note: string | null }> {
   const extracted = await extractPdfText(bytes);
   const text = extracted.pages.map((p) => p.text).join('\n\n');
+  const more = extracted.pageCount > extracted.pages.length ? `先頭の ${extracted.pages.length} ページだけを読みました（全 ${extracted.pageCount} ページ）` : '';
   const textless = extracted.textlessPages;
-  if (textless.length === 0) return { text, note: null };
+  if (textless.length === 0) return { text, note: more || null };
 
   if (!ocr) {
     return {
       text,
-      note: `文字を取り出せないページがあります（${textless.join('、')}）。読み取りの準備ができていません（推論の接続が未設定です）`,
+      note: [`文字を取り出せないページがあります（${textless.join('、')}）。読み取りの準備ができていません（推論の接続が未設定です）`, more].filter(Boolean).join('。'),
     };
   }
-  const part = await extractPages(bytes, textless);
-  if (!part) return { text, note: null };
-  const sent = textless.slice(0, OCR_MAX_PAGES);
-  const read = await ocr({ bytes: part, mimeType: 'application/pdf' });
+  const read = await ocrPages(bytes, textless, ocr);
+  if (!read) return { text, note: more || null };
   return {
     // 読み取った分は、取り出した文字とは分けて示す。確かな値として扱わせない
-    text: `${text}\n\n--- 読み取ったページ（${sent.join('、')}）---\n${read}`,
+    text: `${text}\n\n--- 読み取ったページ（${read.pages.join('、')}）---\n${read.text}`,
     note: [
       `文字を取り出せないページ（${textless.join('、')}）を読み取りました。読み取り結果であり、原本で確かめてください`,
-      textless.length > OCR_MAX_PAGES ? `読み取ったのは先頭の ${OCR_MAX_PAGES} ページです` : '',
+      read.pages.length < textless.length ? `読み取ったのは先頭の ${read.pages.length} ページです` : '', more,
     ].filter(Boolean).join('。'),
   };
 }
 
 /** 上限を超えた分を切り、切ったことを断る。 */
-function cut(name: string, r: { text: string; note: string | null }, limit = TEXT_LIMIT): FileText {
+function cut(name: string, r: { text: string; note: string | null }, limit = TEXT_GUARD): FileText {
   const text = r.text.trim();
   if (!text) {
     return { ok: false, name, text: '', note: r.note ?? 'このファイルから文字を取り出せませんでした' };
   }
   if (text.length <= limit) return { ok: true, name, text, note: r.note };
-  const cutNote = `長いため、先頭の ${limit.toLocaleString('ja-JP')} 字だけを読みました（全 ${text.length.toLocaleString('ja-JP')} 字）`;
+  const cutNote = readUpTo(limit, text.length);
   return { ok: true, name, text: text.slice(0, limit), note: [r.note, cutNote].filter(Boolean).join('。') };
 }
 
 /** 長い文書を、読む量ずつの部分に分ける（段落の切れ目で。第28.15節「長い契約書の 2 段の読み方」）。 */
-export function splitParts(text: string, size = TEXT_LIMIT): string[] {
-  if (text.length <= size) return [text];
-  const parts: string[] = [];
-  let rest = text;
-  while (rest.length > size) {
-    const cutAt = rest.lastIndexOf('\n', size);
-    const at = cutAt > size * 0.5 ? cutAt : size;
-    parts.push(rest.slice(0, at));
-    rest = rest.slice(at).replace(/^\n+/, '');
-  }
-  if (rest) parts.push(rest);
-  return parts;
-}
+export const splitParts = (text: string, size = TEXT_PART): string[] => splitText(text, size);
 
 /** 条の見出しの一覧（「第 5 条（損害賠償）」「Article 5」）と、その条のある部分の番号（1 から）。 */
 export function outlineOf(parts: string[]): { heading: string; part: number }[] {

@@ -7,7 +7,7 @@
 
 import { readFileSync } from 'node:fs';
 import {
-  appPath, crawlerUserAgent, defaultGeminiModels, HttpPageFetcher, jstMonth, LAW_BOOK, lawTableStates, LawWatch, lawWatchNotice, OpenAiCompatibleProvider,
+  appPath, crawlerUserAgent, defaultGeminiModels, HttpPageFetcher, jstMonth, LAW_BOOK, lawTableStates, LawWatch, lawWatchNotice, OpenAiCompatibleProvider, settleLlm,
   type LawWatchStore, type LlmProvider, type Logger, type OpsStore, type SecretBox,
 } from '@m2office/core';
 import { TAX_RATE_TABLE } from '@m2office/shared';
@@ -46,7 +46,7 @@ export function opsLawWatch(o: OpsLawWatchOptions): LawWatch {
     if (cap !== null && (await o.store.platformAiTotal(jstMonth(new Date()).start)) >= cap) return { reason: '運営の鍵の今月の上限に達したので、読み分けられません' };
     if (cached?.key !== key) {
       const m = defaultGeminiModels();
-      cached = { key, llm: new OpenAiCompatibleProvider(key, m, o.env['GEMINI_BASE_URL'] ?? 'https://generativelanguage.googleapis.com/v1beta/openai', 'gemini', o.log) };
+      cached = { key, llm: settleLlm(new OpenAiCompatibleProvider(key, m, o.env['GEMINI_BASE_URL'] ?? 'https://generativelanguage.googleapis.com/v1beta/openai', 'gemini', o.log)) };
     }
     return { llm: cached.llm };
   };

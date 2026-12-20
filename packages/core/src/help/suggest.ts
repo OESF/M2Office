@@ -50,7 +50,7 @@ export async function suggestHelpNote(
   let res;
   try {
     res = await llm.complete({
-      tier: 'standard', maxOutputTokens: 800,
+      tier: 'standard',
       messages: [
         {
           role: 'system',

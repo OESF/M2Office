@@ -125,7 +125,7 @@ export function secretaryRoute(deps: AppDeps) {
       try {
         const llm = await deps.ai.llmFor(tenantId);
         const res = await llm.complete({
-          tier: 'fast', maxOutputTokens: 400,
+          tier: 'fast',
           messages: homeBriefPrompt(personaLines({ org, displayName: ctx.user.displayName, secretary: s, timeZone: prefs.profile?.timezone }), facts, examples),
         });
         brief = parseHomeBrief(res.text);

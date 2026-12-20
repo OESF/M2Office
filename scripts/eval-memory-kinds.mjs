@@ -65,7 +65,7 @@ let correct = 0;
 let total = 0;
 for (const order of orders) {
   const res = await llm.complete({
-    tier: 'fast', maxOutputTokens: 600,
+    tier: 'fast',
     messages: [{ role: 'system', content: '日本語で答えます。指定された形式だけを出力します。' }, { role: 'user', content: kindReviewPrompt(order.map((c) => ({ text: c.text }))) }],
   });
   const hits = parseKindReview(res.text, order.length);

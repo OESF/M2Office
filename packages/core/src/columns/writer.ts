@@ -8,6 +8,7 @@
  * 推論の見本（開発の環境）では、見本であることを明示した下書きを返す。
  */
 
+import { material } from '../llm/material.js';
 import type { ColumnSource } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
 import type { ResearchProvider } from '../research/provider.js';
@@ -104,7 +105,7 @@ function composePrompt(b: ColumnBrief, research: string, sources: ColumnSource[]
     '',
     '調べた結果:',
     '"""',
-    research.slice(0, 8000),
+    material(research),
     '"""',
   ].filter((l) => l !== '').join('\n');
 }
@@ -141,7 +142,7 @@ export async function writeColumn(llm: LlmProvider, research: ResearchProvider, 
       : 'Web で調べられませんでした。時間をおいて書き直してください');
   }
   const sources = found.sources.slice(0, 12);
-  const res = await llm.complete({ tier: 'advanced', maxOutputTokens: 8000, messages: [{ role: 'user', content: composePrompt(b, found.text, sources) }] });
+  const res = await llm.complete({ tier: 'advanced', messages: [{ role: 'user', content: composePrompt(b, found.text, sources) }] });
   const draft = parseDraft(res.text, sources);
   if (!draft) throw new ColumnWriteError('下書きを組み立てられませんでした。書き直してください');
   return draft;
@@ -164,7 +165,7 @@ export async function rewriteColumn(llm: LlmProvider, current: { title: string; 
     `題名: ${current.title}`,
     '本文:', '"""', current.body, '"""',
   ].filter(Boolean).join('\n');
-  const res = await llm.complete({ tier: 'advanced', maxOutputTokens: 8000, messages: [{ role: 'user', content: prompt }] });
+  const res = await llm.complete({ tier: 'advanced', messages: [{ role: 'user', content: prompt }] });
   const m = /\{[\s\S]*\}/.exec(res.text);
   try {
     const v = m ? (JSON.parse(m[0]) as Record<string, unknown>) : null;

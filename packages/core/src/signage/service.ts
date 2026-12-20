@@ -513,11 +513,11 @@ export class SignageService {
       let text: string | null = null;
       if (a.kind === 'image') {
         if (!llm.extractFromImage) return null;
-        text = (await llm.extractFromImage({ bytes, mimeType: a.mime, prompt: `この画像は、店頭の画面に割り込みで出す案内です。${NAME_RULE}`, maxOutputTokens: 200, tier: 'fast' })).text;
+        text = (await llm.extractFromImage({ bytes, mimeType: a.mime, prompt: `この画像は、店頭の画面に割り込みで出す案内です。${NAME_RULE}`, tier: 'fast' })).text;
       } else {
         const seen = visibleText(new TextDecoder().decode(bytes));
         if (!seen) return null;
-        text = (await llm.complete({ tier: 'fast', maxOutputTokens: 200, messages: [
+        text = (await llm.complete({ tier: 'fast', messages: [
           { role: 'system', content: `渡す文は、店頭の画面に割り込みで出す案内の HTML から取り出した、見える文です。${NAME_RULE}` },
           { role: 'user', content: seen },
         ] })).text;

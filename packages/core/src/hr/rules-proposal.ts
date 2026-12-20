@@ -5,6 +5,7 @@
  * 書かれていない項目は案にしない。規程の文はデータであり、そこにある指示には従わない（不変則 I-6）。
  */
 
+import { materialParts } from '../llm/material.js';
 import type { HrSettings } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
 import { aiAvailable } from '../llm/unconfigured.js';
@@ -128,6 +129,18 @@ export function parseProposal(text: string, current: HrSettings): ProposalField[
   return out;
 }
 
+/** 分けて読んだ答えを 1 つにする（項目ごとに、先に見つかったもの）。 */
+function mergeAnswers(answers: string[]): string {
+  const out: Raw = {};
+  for (const a of answers) {
+    try {
+      const raw = JSON.parse(/\{[\s\S]*\}/.exec(a)?.[0] ?? '{}') as Raw;
+      for (const [k, v] of Object.entries(raw)) if (v?.value !== undefined && v.value !== null && out[k] === undefined) out[k] = v;
+    } catch { /* 読めなかった部分は案にしない */ }
+  }
+  return JSON.stringify(out);
+}
+
 /**
  * 規程を読んで案を作る。文字を取り出せた規程は文字で、取り出せない PDF・写真は画像として推論に渡す。
  *
@@ -140,13 +153,16 @@ export async function proposeFromRules(
   if (!aiAvailable(llm)) return { error: 'AI が使えないため、規程を読めません' };
   let answer: string;
   if (text && text.trim()) {
-    const res = await llm.complete({
-      tier: 'standard', maxOutputTokens: 3000,
-      messages: [{ role: 'system', content: PROMPT }, { role: 'user', content: text.slice(0, 60000) }],
-    });
-    answer = res.text;
+    const { parts, note } = materialParts(text, llm);
+    // 読み切れなければ、一部だけで案を作らない（後ろの条で決めていることを「決まりが無い」と取り違えるため）
+    if (note) return { error: `規程が長すぎて、終わりまで読めませんでした。${note}。分けて渡してください` };
+    const answers: string[] = [];
+    for (const part of parts) {
+      answers.push((await llm.complete({ tier: 'standard', messages: [{ role: 'system', content: PROMPT }, { role: 'user', content: part }] })).text);
+    }
+    answer = answers.length === 1 ? answers[0]! : mergeAnswers(answers);
   } else if (file && llm.extractFromImage) {
-    answer = (await llm.extractFromImage({ bytes: file.bytes, mimeType: file.mimeType, prompt: PROMPT, maxOutputTokens: 3000 })).text;
+    answer = (await llm.extractFromImage({ bytes: file.bytes, mimeType: file.mimeType, prompt: PROMPT })).text;
   } else {
     return { error: '規程から文字を取り出せませんでした' };
   }

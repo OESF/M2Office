@@ -6,6 +6,7 @@
 
 import { openAiToolBody, openAiToolCalls, type LlmToolCall, type LlmToolRequest } from './tools.js';
 import type { Logger } from '../log/logger.js';
+import { AI_WAIT_MS, aiWait } from './wait.js';
 import { EMBEDDING_DIMENSIONS, type LlmEmbedRequest, type LlmEmbedResponse, type LlmExtractRequest, type LlmTranscribeRequest, type LlmTranscribeResponse, type LlmImageGenerateRequest, type LlmProvider, type LlmRequest, type LlmResponse, type LlmSpeechRequest, type LlmTextSink, type LlmVideoRequest, type ModelTier } from './provider.js';
 import { pcmToWav, wavDurationMs } from '../media/wav.js';
 import { readChatStream } from './stream.js';
@@ -122,7 +123,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     /** 退避したことを残すロガー（仕様書 第20.2.5節）。無ければ残さない。 */
     private readonly log?: Pick<Logger, 'warn'>,
     /** 動画の作業を見に行く間隔と、待つ上限（ミリ秒。自動テストで短くする）。 */
-    private readonly video: { pollMs: number; timeoutMs: number } = { pollMs: 10_000, timeoutMs: 8 * 60_000 },
+    private readonly video: { pollMs: number; timeoutMs: number } = { pollMs: 10_000, timeoutMs: 30 * 60_000 },
     /** 埋め込みのモデル（仕様書 第11.7.6.1節）。 */
     private readonly embeddingModel: string = DEFAULT_EMBEDDING_MODEL,
   ) {
@@ -138,15 +139,17 @@ export class OpenAiCompatibleProvider implements LlmProvider {
    * @throws {LlmRequestError} 退避しない失敗か、すべてのモデルで失敗したとき（最後の失敗）
    * @remarks 同じ鍵・同じ窓口の中だけで呼び直す。ほかの鍵や社外の AI には切り替えない。ログには依頼の中身を残さない
    */
-  private async withFallback(tier: ModelTier, send: (model: string) => Promise<Response>, failure: string): Promise<{ res: Response; model: string }> {
+  private async withFallback(tier: ModelTier, send: (model: string, wait: RequestInit) => Promise<Response>, failure: string): Promise<{ res: Response; model: string }> {
     const candidates = modelCandidates(this.models, tier);
     let last: LlmRequestError | null = null;
+    const wait = aiWait();
     for (let i = 0; i < candidates.length; i++) {
       const model = candidates[i]!;
       let res: Response | null = null;
       try {
-        res = await send(model);
+        res = await send(model, wait);
       } catch (err) {
+        if (wait.signal.aborted) throw new LlmRequestError(`${failure}（${AI_WAIT_MS / 60_000} 分待っても返事がありませんでした）`, '');
         last = new LlmRequestError(`${failure}（届きませんでした）`, err instanceof Error ? err.message : String(err));
       }
       if (res?.ok) return { res, model };
@@ -166,13 +169,13 @@ export class OpenAiCompatibleProvider implements LlmProvider {
    * @remarks ログには理由とモデルだけを残す（依頼の中身は残さない。仕様書 第20.2.5節「記録」と同じ）
    */
   private noteFinish(reason: string | undefined, model: string): string | undefined {
-    if (reason && reason !== 'stop' && reason !== 'tool_calls') this.log?.warn('推論がふつうでない形で止まりました', { provider: this.name, model, finishReason: reason });
+    if (reason && !['stop', 'tool_calls', 'STOP'].includes(reason)) this.log?.warn('推論がふつうでない形で止まりました', { provider: this.name, model, finishReason: reason });
     return reason || undefined;
   }
 
   async complete(req: LlmRequest): Promise<LlmResponse> {
-    const { res, model } = await this.withFallback(req.tier, (m) => fetch(`${this.baseUrl}/chat/completions`, {
-      method: 'POST',
+    const { res, model } = await this.withFallback(req.tier, (m, wait) => fetch(`${this.baseUrl}/chat/completions`, {
+      ...wait, method: 'POST',
       headers: {
         'content-type': 'application/json',
         authorization: `Bearer ${this.apiKey}`,
@@ -180,7 +183,6 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       body: JSON.stringify({
         model: m,
         messages: req.messages,
-        max_tokens: req.maxOutputTokens,
         // 答えの形を渡されたら、構造化出力として求める（仕様書 第55.7節）
         ...(req.responseSchema ? { response_format: { type: 'json_schema', json_schema: { name: req.responseSchema.name, schema: req.responseSchema.schema } } } : {}),
       }),
@@ -209,10 +211,10 @@ export class OpenAiCompatibleProvider implements LlmProvider {
    */
   async completeTools(req: LlmToolRequest): Promise<LlmResponse & { toolCalls: LlmToolCall[] }> {
     const body = openAiToolBody(req);
-    const { res, model } = await this.withFallback(req.tier, (m) => fetch(`${this.baseUrl}/chat/completions`, {
-      method: 'POST',
+    const { res, model } = await this.withFallback(req.tier, (m, wait) => fetch(`${this.baseUrl}/chat/completions`, {
+      ...wait, method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${this.apiKey}` },
-      body: JSON.stringify({ model: m, messages: body.messages, tools: body.tools, max_tokens: req.maxOutputTokens }),
+      body: JSON.stringify({ model: m, messages: body.messages, tools: body.tools }),
     }), 'LLM 呼び出しに失敗しました');
     const json = (await res.json()) as {
       model?: string;
@@ -236,10 +238,10 @@ export class OpenAiCompatibleProvider implements LlmProvider {
    * 文を少しずつ受け取りながら推論する（仕様書 第43.11.2節）。退避は {@link complete} と同じく、応答が始まる前の失敗だけで行う。
    */
   async completeStream(req: LlmRequest, onText: LlmTextSink): Promise<LlmResponse> {
-    const { res, model } = await this.withFallback(req.tier, (m) => fetch(`${this.baseUrl}/chat/completions`, {
-      method: 'POST',
+    const { res, model } = await this.withFallback(req.tier, (m, wait) => fetch(`${this.baseUrl}/chat/completions`, {
+      ...wait, method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${this.apiKey}` },
-      body: JSON.stringify({ model: m, messages: req.messages, max_tokens: req.maxOutputTokens, stream: true, stream_options: { include_usage: true } }),
+      body: JSON.stringify({ model: m, messages: req.messages, stream: true, stream_options: { include_usage: true } }),
     }), 'LLM 呼び出しに失敗しました');
     return readChatStream(res, req.messages, model, onText);
   }
@@ -255,8 +257,8 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     // PDF は OpenAI 互換の `image_url` では送れない。Gemini の口へ、そのまま添えて送る
     if (req.mimeType === 'application/pdf') return this.readDocument(req);
     const dataUrl = `data:${req.mimeType};base64,${Buffer.from(req.bytes).toString('base64')}`;
-    const { res } = await this.withFallback('standard', (m) => fetch(`${this.baseUrl}/chat/completions`, {
-      method: 'POST',
+    const { res, model } = await this.withFallback('standard', (m, wait) => fetch(`${this.baseUrl}/chat/completions`, {
+      ...wait, method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${this.apiKey}` },
       body: JSON.stringify({
         model: m,
@@ -269,14 +271,14 @@ export class OpenAiCompatibleProvider implements LlmProvider {
             ],
           },
         ],
-        max_tokens: 2000,
       }),
     }), '画像の読み取りに失敗しました');
     const json = (await res.json()) as {
-      choices?: { message?: { content?: string } }[];
+      choices?: { message?: { content?: string }; finish_reason?: string }[];
       usage?: { total_tokens?: number };
     };
-    return { text: json.choices?.[0]?.message?.content ?? '', tokensUsed: json.usage?.total_tokens ?? 0 };
+    const finishReason = this.noteFinish(json.choices?.[0]?.finish_reason, model);
+    return { text: json.choices?.[0]?.message?.content ?? '', tokensUsed: json.usage?.total_tokens ?? 0, ...(finishReason ? { finishReason } : {}) };
   }
 
   /**
@@ -293,12 +295,11 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       const audio = uploaded
         ? { fileData: { mimeType, fileUri: uploaded.uri } }
         : { inlineData: { mimeType, data: Buffer.from(req.bytes).toString('base64') } };
-      const { res, model } = await this.withFallback('advanced', (m) => fetch(`${base}/models/${encodeURIComponent(m)}:generateContent`, {
-        method: 'POST',
+      const { res, model } = await this.withFallback('advanced', (m, wait) => fetch(`${base}/models/${encodeURIComponent(m)}:generateContent`, {
+        ...wait, method: 'POST',
         headers: { 'content-type': 'application/json', 'x-goog-api-key': this.apiKey },
         body: JSON.stringify({
           contents: [{ role: 'user', parts: [audio, { text: transcribePrompt(req) }] }],
-          generationConfig: { maxOutputTokens: 32_000 },
         }),
       }), '録音を文字にできませんでした');
       const json = (await res.json()) as {
@@ -325,6 +326,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
   private async uploadFile(base: string, bytes: Uint8Array, mimeType: string): Promise<{ name: string; uri: string }> {
     const root = base.replace(/\/v1beta\/?$/, '');
     const start = await fetch(`${root}/upload/v1beta/files`, {
+      ...aiWait(),
       method: 'POST',
       headers: {
         'x-goog-api-key': this.apiKey, 'content-type': 'application/json',
@@ -336,6 +338,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     const url = start.headers.get('x-goog-upload-url');
     if (!start.ok || !url) throw new LlmRequestError(`録音を推論に上げられませんでした (${start.status})`, await start.text().catch(() => ''));
     const up = await fetch(url, {
+      ...aiWait(),
       method: 'POST',
       headers: { 'X-Goog-Upload-Offset': '0', 'X-Goog-Upload-Command': 'upload, finalize' },
       body: bytes as unknown as BodyInit,
@@ -367,8 +370,8 @@ export class OpenAiCompatibleProvider implements LlmProvider {
   private async readDocument(req: { bytes: Uint8Array; mimeType: string }): Promise<LlmResponse> {
     // OpenAI 互換の窓口（`.../v1beta/openai`）から、Gemini の窓口（`.../v1beta`）へ読み替える
     const base = this.baseUrl.replace(/\/openai\/?$/, '');
-    const { res } = await this.withFallback('standard', (m) => fetch(`${base}/models/${encodeURIComponent(m)}:generateContent`, {
-      method: 'POST',
+    const { res, model } = await this.withFallback('standard', (m, wait) => fetch(`${base}/models/${encodeURIComponent(m)}:generateContent`, {
+      ...wait, method: 'POST',
       headers: { 'content-type': 'application/json', 'x-goog-api-key': this.apiKey },
       body: JSON.stringify({
         contents: [{
@@ -378,15 +381,15 @@ export class OpenAiCompatibleProvider implements LlmProvider {
             { inlineData: { mimeType: req.mimeType, data: Buffer.from(req.bytes).toString('base64') } },
           ],
         }],
-        generationConfig: { maxOutputTokens: 4000 },
       }),
     }), '文書の読み取りに失敗しました');
     const json = (await res.json()) as {
-      candidates?: { content?: { parts?: { text?: string }[] } }[];
+      candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[];
       usageMetadata?: { totalTokenCount?: number };
     };
     const text = (json.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? '').join('');
-    return { text, tokensUsed: json.usageMetadata?.totalTokenCount ?? 0 };
+    const finishReason = this.noteFinish(json.candidates?.[0]?.finishReason, model);
+    return { text, tokensUsed: json.usageMetadata?.totalTokenCount ?? 0, ...(finishReason ? { finishReason } : {}) };
   }
 
   /**
@@ -429,8 +432,8 @@ export class OpenAiCompatibleProvider implements LlmProvider {
    */
   async extractFromImage(req: LlmExtractRequest): Promise<LlmResponse> {
     const base = this.baseUrl.replace(/\/openai\/?$/, '');
-    const { res, model } = await this.withFallback(req.tier ?? 'standard', (m) => fetch(`${base}/models/${encodeURIComponent(m)}:generateContent`, {
-      method: 'POST',
+    const { res, model } = await this.withFallback(req.tier ?? 'standard', (m, wait) => fetch(`${base}/models/${encodeURIComponent(m)}:generateContent`, {
+      ...wait, method: 'POST',
       headers: { 'content-type': 'application/json', 'x-goog-api-key': this.apiKey },
       body: JSON.stringify({
         contents: [{
@@ -440,16 +443,18 @@ export class OpenAiCompatibleProvider implements LlmProvider {
             { inlineData: { mimeType: req.mimeType, data: Buffer.from(req.bytes).toString('base64') } },
           ],
         }],
-        generationConfig: { maxOutputTokens: req.maxOutputTokens ?? 2000, responseMimeType: 'application/json' },
+        generationConfig: { responseMimeType: 'application/json' },
       }),
     }), '画像の読み取りに失敗しました');
     const json = (await res.json()) as {
       modelVersion?: string;
-      candidates?: { content?: { parts?: { text?: string }[] } }[];
+      candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[];
       usageMetadata?: { totalTokenCount?: number; promptTokenCount?: number; candidatesTokenCount?: number };
     };
     const used = json.usageMetadata ?? {};
+    const finishReason = this.noteFinish(json.candidates?.[0]?.finishReason, json.modelVersion ?? model);
     return {
+      ...(finishReason ? { finishReason } : {}),
       text: (json.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? '').join(''),
       tokensUsed: used.totalTokenCount ?? 0,
       ...(used.promptTokenCount !== undefined ? { inputTokens: used.promptTokenCount } : {}),
@@ -467,6 +472,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
   async generateImage(req: LlmImageGenerateRequest): Promise<{ bytes: Uint8Array; mimeType: string } | null> {
     const base = this.baseUrl.replace(/\/openai\/?$/, '');
     const res = await fetch(`${base}/models/${encodeURIComponent(req.model)}:generateContent`, {
+      ...aiWait(),
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-goog-api-key': this.apiKey },
       body: JSON.stringify({
@@ -493,6 +499,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
   async generateSpeech(req: LlmSpeechRequest): Promise<{ wav: Uint8Array; durationMs: number } | null> {
     const base = this.baseUrl.replace(/\/openai\/?$/, '');
     const res = await fetch(`${base}/models/${encodeURIComponent(req.model)}:generateContent`, {
+      ...aiWait(),
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-goog-api-key': this.apiKey },
       body: JSON.stringify({
@@ -541,6 +548,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
   private async runVideo(base: string, model: string, instance: Record<string, unknown>, parameters: Record<string, unknown>): Promise<Uint8Array | null> {
     const headers = { 'content-type': 'application/json', 'x-goog-api-key': this.apiKey };
     const res = await fetch(`${base}/models/${encodeURIComponent(model)}:predictLongRunning`, {
+      ...aiWait(),
       method: 'POST', headers, body: JSON.stringify({ instances: [instance], parameters }),
     });
     if (!res.ok) {

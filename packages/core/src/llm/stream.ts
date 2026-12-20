@@ -8,7 +8,7 @@ import type { LlmMessage, LlmResponse, LlmTextSink } from './provider.js';
 /** 1 つの切れ端（`data:` の行の JSON）。 */
 interface ChatChunk {
   model?: string;
-  choices?: { delta?: { content?: string | null } }[];
+  choices?: { delta?: { content?: string | null }; finish_reason?: string | null }[];
   usage?: { total_tokens?: number; prompt_tokens?: number; completion_tokens?: number } | null;
 }
 
@@ -31,6 +31,7 @@ export async function readChatStream(res: Response, messages: LlmMessage[], fall
   let text = '';
   let model = fallbackModel;
   let usage: ChatChunk['usage'] = null;
+  let finishReason = '';
   const handle = (line: string) => {
     const t = line.trim();
     if (!t.startsWith('data:')) return;
@@ -40,6 +41,8 @@ export async function readChatStream(res: Response, messages: LlmMessage[], fall
     try { chunk = JSON.parse(data) as ChatChunk; } catch { return; }
     if (typeof chunk.model === 'string' && chunk.model) model = chunk.model;
     if (chunk.usage) usage = chunk.usage;
+    const stopped = chunk.choices?.[0]?.finish_reason;
+    if (stopped) finishReason = stopped;
     const piece = chunk.choices?.[0]?.delta?.content;
     if (typeof piece === 'string' && piece) {
       text += piece;
@@ -70,5 +73,5 @@ export async function readChatStream(res: Response, messages: LlmMessage[], fall
   const est = estimateTokens(messages, text);
   const input = used?.prompt_tokens ?? est.input;
   const output = used?.completion_tokens ?? est.output;
-  return { text, tokensUsed: used?.total_tokens ?? input + output, inputTokens: input, outputTokens: output, model };
+  return { text, tokensUsed: used?.total_tokens ?? input + output, inputTokens: input, outputTokens: output, model, ...(finishReason ? { finishReason } : {}) };
 }

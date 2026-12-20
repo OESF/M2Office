@@ -29,6 +29,9 @@ export {
 } from './llm/policy.js';
 export { OpenAiCompatibleProvider, LlmRequestError, DEFAULT_EMBEDDING_MODEL, transcribePrompt } from './llm/gemini.js';
 export type { GeminiModelMap } from './llm/gemini.js';
+export { AI_WAIT_MS, aiWait } from './llm/wait.js';
+export { MATERIAL_CHARS, MATERIAL_CHARS_LOCAL, material, materialParts } from './llm/material.js';
+export { CUT_NOTE, LlmCutOffError, settleLlm } from './llm/settle.js';
 
 export type {
   Repository, AgentEvent, Plan, PlanStep, DisabledConnectorTool, TenantConnection, KnowledgeHit, KnowledgeItem, KnowledgeSearchResult, KnowledgeSectionView, RunStatRow, InstalledExtension, PrivateExtension, PrivateExtensionSource, CompartmentAssignment,

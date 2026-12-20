@@ -64,7 +64,7 @@ export const SCHEDULING_CONFIRM: AgentDefinition = {
     },
   ],
   constraints: ['承認の前に招待を送らない', '相手が選んでいない日時で予定を作らない'],
-  limits: { maxSteps: 6, maxTokens: 20_000, timeoutSec: 120 },
+  limits: { maxSteps: 6, maxTokens: 1_000_000, timeoutSec: 120 },
   help: {
     summary: '社外の方が日程の候補から選んだあと、その日時で予定を作り、あなたの確認の後に招待します。',
     examples: [{ title: '返事で選ばれた日時で招待する（返事が届くと自動で始まります）', input: { requestId: '（日程調整の ID）', title: '見本商事様と打ち合わせ' } }],

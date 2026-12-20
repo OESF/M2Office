@@ -12,6 +12,7 @@
  * 決まった文の受け取りの連絡を承認なしに返し（ADR-0160）、拡張機能を入れた人の権限で業務を始める。正式な返事は業務が下書きを作り、承認の後に送る。
  */
 
+import { ANSWER_GUARD } from '../llm/material.js';
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import type { AgentDefinition, User } from '@m2office/shared';
@@ -59,8 +60,6 @@ export interface MailEntranceLogView {
 const AUTOMATED_SENDER = /^(no-?reply|do-?not-?reply|mailer-daemon|postmaster|bounces?|notifications?)([+.-]|$)/i;
 /** 受けたメールの記録を残す日数。 */
 export const MAIL_ENTRANCE_KEEP_DAYS = 90;
-/** 返す結果の文の長さの上限。 */
-const REPLY_TEXT_MAX = 4000;
 /** 頼みとして渡す添え書きの長さの上限。 */
 const NOTE_MAX = 4000;
 /** 材料として渡す転送・引用の部分の長さの上限。 */
@@ -469,7 +468,7 @@ export class MailEntrance {
       let text: string;
       if (run.status === 'completed') {
         const answer = answerOfSteps(await this.deps.repo.listRunSteps(tenantId, run.id)).trim();
-        text = `頼んだ業務が終わりました。\n\n${(answer || run.failureReason || '業務が最後まで終わりました。').slice(0, REPLY_TEXT_MAX)}`;
+        text = `頼んだ業務が終わりました。\n\n${(answer || run.failureReason || '業務が最後まで終わりました。').slice(0, ANSWER_GUARD)}`;
       } else if (run.status === 'failed') {
         text = `頼んだ業務は終わりませんでした。\n理由: ${run.failureReason ?? '分かりません'}`;
       } else {

@@ -10,6 +10,7 @@
  * @see ADR-0039・ADR-0040
  */
 
+import { ANSWER_GUARD } from '../llm/material.js';
 import type { AgentDefinition } from '@m2office/shared';
 import type { AgentEvent, Repository } from '../repository/types.js';
 import { OFFICIAL_AGENTS } from '../agents/index.js';
@@ -17,9 +18,6 @@ import { silentLogger, type Logger } from '../log/logger.js';
 import type { MemoryLearning } from '../memory/learn.js';
 import { learnableWork, readWorkAnswers } from '../memory/work.js';
 import type { PlanRunner } from './plan.js';
-
-/** 業務の答え 1 件の長さの上限（字）。 */
-const WORK_ANSWER_MAX = 1500;
 
 export interface ConductorDeps {
   repo: Repository;
@@ -134,7 +132,7 @@ export class SecretaryConductor {
     }
     const agents = this.deps.agentsFor ? await this.deps.agentsFor(event.tenantId) : OFFICIAL_AGENTS;
     if (!learnableWork({ run, job }, agents)) return { event, action: 'skipped', reason: '学ぶ対象ではない業務' };
-    const work = await readWorkAnswers(repo, event.tenantId, [{ run, job }], agents, WORK_ANSWER_MAX);
+    const work = await readWorkAnswers(repo, event.tenantId, [{ run, job }], agents, ANSWER_GUARD);
     if (work.length === 0) return { event, action: 'skipped', reason: '答えがありません' };
     const r = await learning.learnNow(event.tenantId, event.userId, { work }, now);
     return { event, action: 'learned', learned: r.learned, promoted: r.promoted };

@@ -1392,7 +1392,7 @@ export function buildDeps(): AppDeps {
     write: (tenantId, system, user, schema) => withAiUsage({ userId: null, purpose: 'reception' }, async () => {
       const llm = await ai.llmFor(tenantId);
       const res = await llm.complete({
-        tier: 'fast', maxOutputTokens: 2000, responseSchema: { name: 'reception_greetings', schema },
+        tier: 'fast', responseSchema: { name: 'reception_greetings', schema },
         messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
       });
       return res.text;

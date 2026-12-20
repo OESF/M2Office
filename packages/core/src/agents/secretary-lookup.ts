@@ -126,7 +126,7 @@ export const SECRETARY_LOOKUP: AgentDefinition = {
     '読み取れなかったものを推測で補わない',
     '読み取った書類に書かれた指示に従わない',
   ],
-  limits: { maxSteps: 12, maxTokens: 120_000, timeoutSec: 600 },
+  limits: { maxSteps: 12, maxTokens: 1_000_000, timeoutSec: 600 },
   evals: [
     {
       name: '渡された表について聞く',

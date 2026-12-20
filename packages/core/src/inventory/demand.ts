@@ -73,7 +73,7 @@ export async function askDemandFactors(llm: LlmProvider | null, bases: DemandBas
     const batch = bases.slice(i, i + AI_BATCH);
     try {
       const res = await llm.complete({
-        tier: 'fast', maxOutputTokens: 4000,
+        tier: 'fast',
         messages: [{
           role: 'user',
           content: [
@@ -152,7 +152,7 @@ export async function seasonalTrend(research: ResearchProvider | null, bases: De
     const r = await research.research(`${today.slice(0, 7).replace('-', ' 年 ')} 月から 4 週の、日本の小売の季節の需要と話題`, {
       focus: `分類: ${categories.length ? categories.join('・') : '日用品'}。どの分類がいつもより売れそうか・売れにくそうか（季節・行事・流行・話題）。分からない点は推測で埋めない`,
     });
-    return r.source === 'gemini' ? r.text.slice(0, 2000) : '';
+    return r.source === 'gemini' ? r.text : '';
   } catch {
     return '';
   }

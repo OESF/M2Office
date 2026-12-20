@@ -8,7 +8,7 @@
 import { LIBRARY_LIMITS, type LibraryFormat } from '@m2office/shared';
 import { extractDocxText } from '../files/docx.js';
 import { extractPdfText } from '../files/pdf.js';
-import { extractPages, OCR_MAX_PAGES } from '../files/pdf-render.js';
+import { ocrPages } from '../files/ocr-pages.js';
 import { extractPptxText, zipExpandedBytes } from '../files/pptx.js';
 import { decodeText, readSheet } from '../files/sheet.js';
 import type { OcrFn } from '../files/to-text.js';
@@ -90,12 +90,11 @@ async function readPdf(bytes: Uint8Array, ocr?: OcrFn): Promise<{ text: string; 
   const textless = pdf.textlessPages;
   if (textless.length === 0) return { text, scope, note: '' };
   if (!ocr) return { text, scope, note: '文字の無いページを読み取れませんでした' };
-  const part = await extractPages(bytes, textless);
-  if (!part) return { text, scope, note: '文字の無いページを読み取れませんでした' };
-  const read = await ocr({ bytes: part, mimeType: 'application/pdf' }).catch((err: unknown) => { throw new OcrCallError(err); });
+  const read = await ocrPages(bytes, textless, ocr).catch((err: unknown) => { throw new OcrCallError(err); });
+  if (!read) return { text, scope, note: '文字の無いページを読み取れませんでした' };
   return {
-    text: [text, read].filter((t) => t.trim()).join('\n\n'),
-    scope: textless.length > OCR_MAX_PAGES ? [...scope, `文字の無いページは先頭 ${OCR_MAX_PAGES} ページまで読み取り`] : scope,
+    text: [text, read.text].filter((t) => t.trim()).join('\n\n'),
+    scope: read.pages.length < textless.length ? [...scope, `文字の無いページは先頭 ${read.pages.length} ページまで読み取り`] : scope,
     note: '',
   };
 }

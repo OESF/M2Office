@@ -261,7 +261,7 @@ export class CaseNoteBuilder {
       label: cut(Object.values(job.input ?? {}).find((v): v is string => typeof v === 'string' && v.trim() !== '') ?? '', 40), status: run.status,
     })));
     const res = await llm.complete({
-      tier: 'advanced', maxOutputTokens: 6000,
+      tier: 'advanced',
       messages: [
         { role: 'system', content: '日本語で答えます。指定された形式だけを出力します。' },
         { role: 'user', content: casePrompt({

@@ -87,7 +87,6 @@ async function create(deps: Deps, tenantId: string, userId: string, message: str
   const today = todayIn(prefs.profile.timezone, now);
   const res = await deps.llm.complete({
     tier: 'fast',
-    maxOutputTokens: 1200,
     messages: [
       {
         role: 'system',
@@ -158,7 +157,6 @@ async function pick(llm: LlmProvider, message: string, candidates: { id: string;
   if (candidates.length === 0) return null;
   const res = await llm.complete({
     tier: 'fast',
-    maxOutputTokens: 200,
     messages: [
       {
         role: 'system',

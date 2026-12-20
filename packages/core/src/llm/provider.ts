@@ -24,11 +24,14 @@ export interface LlmMessage {
   content: string;
 }
 
+/**
+ * 推論への頼み。
+ *
+ * @remarks 出力の上限は、わざと持たない。考える量と答えの長さはモデルで変わり、上限に当たると答えが空や途中で返る。長さは頼み方で決める（仕様書 第20.2.7節、ADR-0187）
+ */
 export interface LlmRequest {
   tier: ModelTier;
   messages: LlmMessage[];
-  /** 生成の上限。実行の上限管理に使う（仕様書 第9.2節 limits）。 */
-  maxOutputTokens?: number;
   /**
    * 答えの形（JSON Schema）。渡すと、提供者の構造化出力の口で、この形の JSON だけを答えさせる。
    *
@@ -130,8 +133,6 @@ export interface LlmExtractRequest {
   mimeType: string;
   /** 何をどの形で取り出すかの指示。返す JSON の形もここに書く。 */
   prompt: string;
-  /** 出力の上限。 */
-  maxOutputTokens?: number;
   /** 使うモデルの区分。既定は標準。向きのように標準のモデルが取り違えるものは高性能にする（名刺。第27.5節）。 */
   tier?: ModelTier;
 }

@@ -274,7 +274,7 @@ test('前の段の結果: 上限を超えても各段の文を残し、後ろの
   const out = previousResults([
     { stepId: 'collect', kind: 'agent', output: { text: '予定は 2 件', tools: [{ name: 'calendar.list', result: huge }] } },
     { stepId: 'outside', kind: 'agent', output: { text: '経済・金融: 日経平均は最高値', tools: [{ name: 'web.research', result: huge }] } },
-  ]);
+  ], 16_000);
   assert.ok(out.length <= 17_000, '上限の近くに収める');
   assert.match(out, /予定は 2 件/);
   assert.match(out, /日経平均は最高値/, '後ろの段の文が届く（2026-09-28 に届かなかった）');

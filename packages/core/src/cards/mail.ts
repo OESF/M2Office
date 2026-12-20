@@ -7,6 +7,7 @@
  * @see 仕様書 第27.8節 画面（詳細の操作「メールを書く」）
  */
 
+import { ANSWER_GUARD } from '../llm/material.js';
 import type { Contact, WritingStyle } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
 
@@ -42,7 +43,6 @@ export async function draftThanksMail(llm: LlmProvider | null, input: ThanksMail
   try {
     const res = await llm.complete({
       tier: 'fast',
-      maxOutputTokens: 1200,
       messages: [
         {
           role: 'system',
@@ -75,7 +75,7 @@ export async function draftThanksMail(llm: LlmProvider | null, input: ThanksMail
     const m = res.text.match(/\{[\s\S]*\}/);
     const v = m ? JSON.parse(m[0]) as { subject?: unknown; body?: unknown } : {};
     if (typeof v.subject === 'string' && v.subject.trim() && typeof v.body === 'string' && v.body.trim()) {
-      return { subject: v.subject.trim().slice(0, 120), body: v.body.trim().slice(0, 4000) };
+      return { subject: v.subject.trim().slice(0, 120), body: v.body.trim().slice(0, ANSWER_GUARD) };
     }
   } catch {
     // 推論が使えないときは定型の文にする

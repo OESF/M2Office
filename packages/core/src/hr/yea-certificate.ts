@@ -68,6 +68,6 @@ export function parseCertificate(text: string): CertificateReading {
  */
 export async function readCertificate(llm: LlmProvider, bytes: Uint8Array, mimeType: string): Promise<CertificateReading> {
   if (!aiAvailable(llm) || !llm.extractFromImage) return { status: 'unreadable', reason: 'AI が使えないため、書類を読めません。額を手で入れてください' };
-  const res = await llm.extractFromImage({ bytes, mimeType, prompt: PROMPT, maxOutputTokens: 800 });
+  const res = await llm.extractFromImage({ bytes, mimeType, prompt: PROMPT });
   return parseCertificate(res.text);
 }

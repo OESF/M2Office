@@ -309,5 +309,5 @@ test('REVIEW.md があれば作業の段に観点を付け、補助のファイ�
   assert.equal(work.type === 'agent' ? work.review : '', '## 1. 条があるか');
   assert.ok(!def.tools.includes('skill.read'), '作業の役が点検の観点を読めない');
   assert.equal(def.limits.timeoutSec, 1500);
-  assert.equal(def.limits.maxTokens, 900_000);
+  assert.equal(def.limits.maxTokens, 3_000_000);
 });

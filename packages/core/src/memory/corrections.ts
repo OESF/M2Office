@@ -119,7 +119,7 @@ export async function learnFromCorrection(deps: CorrectionDeps, input: Correctio
   const llm = await deps.llmFor(input.tenantId).catch(() => null);
   if (!llm || !aiAvailable(llm)) return null;
   const res = await llm.complete({
-    tier: 'fast', maxOutputTokens: 200,
+    tier: 'fast',
     messages: [
       { role: 'system', content: RULE },
       { role: 'user', content: JSON.stringify({ 業務: input.agentName, 直し: correction.slice(0, 500), 直す前の結果の要点: (input.context ?? '').slice(0, 300) }) },

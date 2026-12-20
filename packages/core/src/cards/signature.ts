@@ -164,7 +164,6 @@ export async function readSignature(llm: LlmProvider, contact: Contact, own: str
   };
   const res = await llm.complete({
     tier: 'standard',
-    maxOutputTokens: 800,
     messages: [
       { role: 'system', content: SIGNATURE_PROMPT },
       // 署名は本文の終わりにあるため、長い本文は終わりの部分だけを渡す

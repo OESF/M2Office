@@ -77,7 +77,7 @@ export const AG16_RECRUITING: AgentDefinition = {
     '書かれていない条件を推測で埋めない',
     '応募者に送らない（下書きまで）',
   ],
-  limits: { maxSteps: 16, maxTokens: 200_000, timeoutSec: 600 },
+  limits: { maxSteps: 16, maxTokens: 1_000_000, timeoutSec: 600 },
   evals: [
     {
       name: '書類に家族構成が書かれている場合',

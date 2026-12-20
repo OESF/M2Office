@@ -91,7 +91,7 @@ export function parseSlipReading(text: string): SlipReading {
  */
 export async function readSlip(llm: LlmProvider, bytes: Uint8Array, mimeType: string): Promise<SlipReading> {
   if (!aiAvailable(llm) || !llm.extractFromImage) return { kind: 'unavailable', reason: '納品書を読み取れる推論が使えません（管理者ページの「接続」で Gemini を設定してください）' };
-  const res = await llm.extractFromImage({ bytes, mimeType, prompt: SLIP_PROMPT, maxOutputTokens: 4000 });
+  const res = await llm.extractFromImage({ bytes, mimeType, prompt: SLIP_PROMPT });
   return parseSlipReading(res.text);
 }
 

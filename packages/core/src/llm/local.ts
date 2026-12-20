@@ -11,6 +11,7 @@
 import { openAiToolBody, openAiToolCalls, type LlmToolCall, type LlmToolRequest } from './tools.js';
 import { EMBEDDING_DIMENSIONS, type LlmEmbedRequest, type LlmEmbedResponse, type LlmExtractRequest, type LlmImageRequest, type LlmProvider, type LlmRequest, type LlmResponse, type LlmTextSink, type ModelTier } from './provider.js';
 import { readChatStream } from './stream.js';
+import { AI_WAIT_MS, aiWait } from './wait.js';
 import { LlmRequestError } from './gemini.js';
 
 /** ローカル AI の設定。 */
@@ -40,7 +41,7 @@ export function localLlmFromEnv(env: Record<string, string | undefined>): LocalL
     baseUrl: baseUrl.replace(/\/+$/, ''),
     models: { fast: pick('fast'), standard: pick('standard'), advanced: pick('advanced'), review: pick('review') },
     ...(env['LOCAL_LLM_KEY'] ? { apiKey: env['LOCAL_LLM_KEY'] } : {}),
-    timeoutMs: Number(env['LOCAL_LLM_TIMEOUT_MS'] ?? 300_000),
+    timeoutMs: Number(env['LOCAL_LLM_TIMEOUT_MS'] ?? AI_WAIT_MS),
     ...(env['LOCAL_LLM_EMBED_MODEL']?.trim() ? { embedModel: env['LOCAL_LLM_EMBED_MODEL'].trim() } : {}),
   };
 }
@@ -73,7 +74,7 @@ export class LocalLlmProvider implements LlmProvider {
     try {
       res = await fetch(`${this.config.baseUrl}/embeddings`, {
         method: 'POST', headers: this.headers(), body: JSON.stringify({ model, input }),
-        signal: AbortSignal.timeout(this.config.timeoutMs ?? 300_000),
+        ...aiWait(this.config.timeoutMs),
       });
     } catch (err) {
       throw new LlmRequestError('ローカル AI に届きませんでした', err instanceof Error ? err.message : String(err));
@@ -90,7 +91,7 @@ export class LocalLlmProvider implements LlmProvider {
 
   async complete(req: LlmRequest): Promise<LlmResponse> {
     const model = this.config.models[req.tier];
-    const json = await this.post({ model, messages: req.messages, ...(req.maxOutputTokens ? { max_tokens: req.maxOutputTokens } : {}) });
+    const json = await this.post({ model, messages: req.messages });
     return this.toResponse(json, model);
   }
 
@@ -98,7 +99,7 @@ export class LocalLlmProvider implements LlmProvider {
   async completeTools(req: LlmToolRequest): Promise<LlmResponse & { toolCalls: LlmToolCall[] }> {
     const model = this.config.models[req.tier];
     const body = openAiToolBody(req);
-    const json = await this.post({ model, messages: body.messages, tools: body.tools, ...(req.maxOutputTokens ? { max_tokens: req.maxOutputTokens } : {}) });
+    const json = await this.post({ model, messages: body.messages, tools: body.tools });
     const choices = json['choices'] as { message?: { content?: string | null; tool_calls?: { id?: string; function?: { name?: string; arguments?: string }; extra_content?: unknown }[] } }[] | undefined;
     const out = openAiToolCalls(choices?.[0]?.message, req.tools.map((t) => t.name));
     return { ...this.toResponse(json, model), text: out.text, toolCalls: out.toolCalls };
@@ -107,7 +108,7 @@ export class LocalLlmProvider implements LlmProvider {
   /** 文を少しずつ受け取りながら推論する（OpenAI 互換の `stream`。仕様書 第43.11.2節）。 */
   async completeStream(req: LlmRequest, onText: LlmTextSink): Promise<LlmResponse> {
     const model = this.config.models[req.tier];
-    const res = await this.send({ model, messages: req.messages, stream: true, stream_options: { include_usage: true }, ...(req.maxOutputTokens ? { max_tokens: req.maxOutputTokens } : {}) });
+    const res = await this.send({ model, messages: req.messages, stream: true, stream_options: { include_usage: true } });
     return readChatStream(res, req.messages, model, onText);
   }
 
@@ -121,7 +122,6 @@ export class LocalLlmProvider implements LlmProvider {
         { type: 'text', text: '画像に書かれている文字を、書かれているとおりにすべて書き出してください。注釈や説明は付けないでください。' },
         { type: 'image_url', image_url: { url: dataUrl(req.bytes, req.mimeType) } },
       ] }],
-      max_tokens: 2000,
     });
     return this.toResponse(json, model);
   }
@@ -136,7 +136,6 @@ export class LocalLlmProvider implements LlmProvider {
         { type: 'text', text: `${req.prompt}\nJSON だけを返してください。` },
         { type: 'image_url', image_url: { url: dataUrl(req.bytes, req.mimeType) } },
       ] }],
-      max_tokens: req.maxOutputTokens ?? 2000,
     });
     return this.toResponse(json, model);
   }
@@ -170,7 +169,7 @@ export class LocalLlmProvider implements LlmProvider {
     try {
       res = await fetch(`${this.config.baseUrl}/chat/completions`, {
         method: 'POST', headers: this.headers(), body: JSON.stringify(body),
-        signal: AbortSignal.timeout(this.config.timeoutMs ?? 300_000),
+        ...aiWait(this.config.timeoutMs),
       });
     } catch (err) {
       throw new LlmRequestError('ローカル AI に届きませんでした', err instanceof Error ? err.message : String(err));
@@ -180,9 +179,11 @@ export class LocalLlmProvider implements LlmProvider {
   }
 
   private toResponse(json: Record<string, unknown>, model: string): LlmResponse {
-    const choices = json['choices'] as { message?: { content?: string } }[] | undefined;
+    const choices = json['choices'] as { message?: { content?: string }; finish_reason?: string }[] | undefined;
+    const finishReason = choices?.[0]?.finish_reason;
     const used = (json['usage'] ?? {}) as { total_tokens?: number; prompt_tokens?: number; completion_tokens?: number };
     return {
+      ...(finishReason ? { finishReason } : {}),
       text: choices?.[0]?.message?.content ?? '',
       tokensUsed: used.total_tokens ?? (used.prompt_tokens ?? 0) + (used.completion_tokens ?? 0),
       ...(used.prompt_tokens !== undefined ? { inputTokens: used.prompt_tokens } : {}),

@@ -7,6 +7,7 @@
  * 段の流れ（作業 → 点検 → 直し → 再点検）と記録は `run-engine.ts` が持ち、ここは推論への依頼・確かめ・文の組み立てだけを持つ。
  */
 
+import { material } from '../llm/material.js';
 import type { RunStep } from '@m2office/shared';
 import type { LlmProvider, LlmResponse } from '../llm/provider.js';
 import type { LlmChatMessage, LlmToolCall, LlmToolSpec } from '../llm/tools.js';
@@ -246,7 +247,7 @@ export async function runReview(
           // 渡していない道具は呼ばない（読むだけに限る）
           const result = names.has(c.name) ? await callTool(c) : { error: '点検の役は読むだけの道具しか使えません' };
           if (names.has(c.name)) { reads++; sources.push(sourceTextOf(result)); }
-          messages.push({ role: 'tool', toolCallId: c.id, content: JSON.stringify(result ?? null).slice(0, 60_000) });
+          messages.push({ role: 'tool', toolCallId: c.id, content: material(JSON.stringify(result ?? null), llm) });
         }
       }
     }

@@ -17,14 +17,12 @@ import { readSheet, renderSheet } from '../files/sheet.js';
 import { extractPdfText } from '../files/pdf.js';
 import { renderDocx, type DocBlock } from '../files/docx.js';
 import {
-  extractPages, missingCharacters, renderPdf, OCR_MAX_PAGES, REPLACEMENT,
+  missingCharacters, renderPdf, REPLACEMENT,
   type InvoiceDoc, type InvoiceRow, type InvoiceStyleInput,
 } from '../files/pdf-render.js';
 import { loadInvoiceStyle } from '../files/invoice-style.js';
-import { fileToText, outlineOf, splitParts } from '../files/to-text.js';
-
-/** 部分に分けて読むときに、文書から取り出す文字の上限（50 ページを十分に超える量。第28.15節）。 */
-const FULL_TEXT_LIMIT = 300_000;
+import { fileToText, outlineOf, splitParts, textPartOf } from '../files/to-text.js';
+import { ocrPages } from '../files/ocr-pages.js';
 import { compareTexts } from '../files/compare.js';
 import { redlineDocx, type RedlineEdit } from '../files/redline.js';
 import { PUBLISHED_FILE, common, opt, rArr, rBool, rNum, rObj, rStr } from './returns.js';
@@ -56,9 +54,9 @@ export const fileReadText: Tool = {
   returns: { properties: { ...common('untrusted', 'note'), file: rStr('ファイルの名前', { label: true }), text: rStr('中身の文（長いときはその部分）', { external: true }), part: opt(rNum('いまの部分の番号（1 から）')), parts: opt(rNum('部分の数')), outline: opt(rArr(rObj({ heading: rStr('見出し（条など）'), part: rNum('その見出しがある部分') }, '見出し'), '部分ごとの見出し')) } },
   async invoke(args, ctx) {
     // 読めるのは依頼者本人のファイルだけ（仕様書 第9.4.1節）。長い文書は部分に分けて返す（第28.15節）
-    const r = await fileToText(ctx.repo, ctx.files, ctx.tenantId, str(args['fileId']), ctx.userId, ctx.ocr, { limit: FULL_TEXT_LIMIT, ...(ctx.transcribe ? { transcribe: ctx.transcribe } : {}) });
+    const r = await fileToText(ctx.repo, ctx.files, ctx.tenantId, str(args['fileId']), ctx.userId, ctx.ocr, ctx.transcribe ? { transcribe: ctx.transcribe } : {});
     if (!r.ok) return { available: false, reason: r.note ?? 'ファイルを読めませんでした' };
-    const parts = splitParts(r.text);
+    const parts = splitParts(r.text, textPartOf(ctx.materialChars));
     // 知らせることが無ければ note を付けない（null は約束に無い。第54.4.2節）
     if (parts.length === 1) return { available: true, untrusted: true, file: r.name, text: r.text, ...(r.note ? { note: r.note } : {}) };
     const part = Math.min(parts.length, Math.max(1, Math.round(typeof args['part'] === 'number' ? args['part'] : 1)));
@@ -168,20 +166,18 @@ export const pdfExtract: Tool = {
         note: `文字を取り出せないページがあります（${pages.join('、')}）。画像の可能性がありますが、読み取りの準備ができていません（推論の接続が未設定です）`,
       };
     }
-    const part = await extractPages(f.bytes, pages);
-    if (!part) {
+    const read = await ocrPages(f.bytes, pages, ctx.ocr);
+    if (!read) {
       return { available: true, untrusted: true, file: f.meta.name, ...text, note: null };
     }
-    const sent = pages.slice(0, OCR_MAX_PAGES);
-    const read = await ctx.ocr({ bytes: part, mimeType: 'application/pdf' });
     return {
       available: true, untrusted: true, file: f.meta.name, ...text,
       // 読み取った文は、取り出した文字とは別に返す。確かな値として扱わせない
-      readPages: sent,
-      readText: read,
+      readPages: read.pages,
+      readText: read.text,
       note: [
         `文字を取り出せないページ（${pages.join('、')}）を読み取りました。読み取り結果であり、原本で確かめてください`,
-        pages.length > OCR_MAX_PAGES ? `読み取ったのは先頭の ${OCR_MAX_PAGES} ページ（${sent.join('、')}）です。残りは分けて読んでください` : '',
+        read.pages.length < pages.length ? `読み取ったのは先頭の ${read.pages.length} ページです` : '',
       ].filter(Boolean).join('。'),
     };
   },

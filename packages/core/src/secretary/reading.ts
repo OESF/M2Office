@@ -151,7 +151,6 @@ export async function readRequest(llm: LlmProvider, input: ReadingInput): Promis
   try {
     const res = await llm.complete({
       tier: 'fast',
-      maxOutputTokens: 200,
       messages: [
         { role: 'system', content: readingPrompt(input) },
         ...(input.situation ? [{ role: 'user' as const, content: `いまの状況:\n${input.situation}` }] : []),

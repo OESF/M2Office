@@ -159,7 +159,7 @@ export class DecisionEngine {
     let question = session.question;
     let viewpoints = session.viewpoints;
     if (!question) {
-      const res = await ctx.call('standard', [{ role: 'user', content: framingAsk(session.topic) }], 800);
+      const res = await ctx.call('standard', [{ role: 'user', content: framingAsk(session.topic) }]);
       const j = parseJsonObject(res.text) ?? {};
       question = s(j['question'], 200) || session.topic.slice(0, 200);
       viewpoints = (Array.isArray(j['viewpoints']) ? j['viewpoints'] : []).map((v) => s(v, 30)).filter(Boolean).slice(0, 6);
@@ -199,8 +199,8 @@ class RunContext {
   private get store(): DecisionStore { return this.deps.store; }
 
   /** 推論を呼び、費用を足す。 */
-  async call(tier: 'fast' | 'standard' | 'advanced', messages: { role: 'system' | 'user'; content: string }[], maxOutputTokens: number): Promise<LlmResponse> {
-    const res = await this.llm.complete({ tier, messages, maxOutputTokens });
+  async call(tier: 'fast' | 'standard' | 'advanced', messages: { role: 'system' | 'user'; content: string }[]): Promise<LlmResponse> {
+    const res = await this.llm.complete({ tier, messages });
     this.addCost(res);
     return res;
   }
@@ -406,7 +406,7 @@ class RunContext {
         if (!s || s.stopRequested || s.trashedAt) stopped = true;
       }).catch((err: unknown) => this.log.warn('書きかけの発言を残せませんでした', { err: err instanceof Error ? err.message : String(err) }));
     };
-    const res = await completeStreaming(this.llm, { tier, messages, maxOutputTokens: 2000 }, (chunk) => {
+    const res = await completeStreaming(this.llm, { tier, messages }, (chunk) => {
       if (stopped) return;
       text += chunk;
       if (Date.now() - last >= this.flushMs) { last = Date.now(); flush(); }
@@ -433,7 +433,7 @@ class RunContext {
     const res = await this.call('advanced', [
       { role: 'system', content: JUDGE_SYSTEM },
       { role: 'user', content: summaryAsk({ context, label, claims: mine, leans: [...lastLean.values()], final, ...(issue ? { issue } : {}) }) },
-    ], 3000);
+    ]);
     const j = parseJsonObject(res.text) ?? {};
     const pre = debatePrefix(debate);
     const full = (code: unknown) => {
@@ -504,7 +504,7 @@ class RunContext {
     const max = Math.min(DECISION_LIMITS.digIssuesMax, candidates.length, remaining);
     const viewpoints = debate === 1 ? session.viewpoints : [...session.viewpoints].reverse();
     const context = await this.contextFor(session, debate, viewpoints, null);
-    const res = await this.call('advanced', [{ role: 'system', content: JUDGE_SYSTEM }, { role: 'user', content: digAsk({ context, candidates, max }) }], 1000);
+    const res = await this.call('advanced', [{ role: 'system', content: JUDGE_SYSTEM }, { role: 'user', content: digAsk({ context, candidates, max }) }]);
     const j = parseJsonObject(res.text) ?? {};
     const picked = (Array.isArray(j['digs']) ? j['digs'] as Record<string, unknown>[] : [])
       .map((d) => ({ issue: s(d['issue'], 40), question: s(d['question'], 200) }))
@@ -528,7 +528,7 @@ class RunContext {
     if (!d.question) {
       // 人が選んだ論点は、決着させたい問いを判定の役が書く
       const context = await this.contextFor(session, debate, viewpoints, d.issue);
-      const res = await this.call('advanced', [{ role: 'system', content: JUDGE_SYSTEM }, { role: 'user', content: digAsk({ context, candidates: [d.issue], max: 1 }) }], 600);
+      const res = await this.call('advanced', [{ role: 'system', content: JUDGE_SYSTEM }, { role: 'user', content: digAsk({ context, candidates: [d.issue], max: 1 }) }]);
       const j = parseJsonObject(res.text) ?? {};
       const first = Array.isArray(j['digs']) ? (j['digs'] as Record<string, unknown>[])[0] : undefined;
       d = { ...d, question: s(first?.['question'], 200) || `論点「${d.issue}」はどちらが正しいか` };
@@ -572,7 +572,7 @@ class RunContext {
   /** 2 つの討論の突き合わせ（第43.6.4節）。 */
   async compare(session: StoredDecision): Promise<DecisionComparison> {
     const [one, two] = await Promise.all([this.debateDigest(1), this.debateDigest(2)]);
-    const res = await this.call('advanced', [{ role: 'system', content: JUDGE_SYSTEM }, { role: 'user', content: compareAsk({ question: session.question, one, two }) }], 2000);
+    const res = await this.call('advanced', [{ role: 'system', content: JUDGE_SYSTEM }, { role: 'user', content: compareAsk({ question: session.question, one, two }) }]);
     const j = parseJsonObject(res.text) ?? {};
     const comparison: DecisionComparison = {
       agreement: j['agreement'] === 'agree' ? 'agree' : 'split',

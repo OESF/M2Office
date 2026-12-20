@@ -366,7 +366,6 @@ export class Secretary {
     const today = new Intl.DateTimeFormat('sv-SE', { timeZone: prefs.profile.timezone || 'Asia/Tokyo' }).format(new Date());
     const res = await llm.complete({
       tier: 'fast',
-      maxOutputTokens: 300,
       messages: [
         {
           role: 'system',
@@ -1408,7 +1407,7 @@ export class Secretary {
       const llm = this.deps.llmFor ? await this.deps.llmFor(tenantId) : this.deps.llm;
       if (llm.name !== 'stub') {
         const r = await llm.complete({
-          tier: 'fast', maxOutputTokens: 400,
+          tier: 'fast',
           messages: [
             {
               role: 'system',
@@ -1475,7 +1474,6 @@ export class Secretary {
       const llm = this.deps.llmFor ? await this.deps.llmFor(tenantId) : this.deps.llm;
       const res = await llm.complete({
         tier: 'fast',
-        maxOutputTokens: 10,
         messages: [
           { role: 'system', content: '秘書が本人に出した問いと、本人の発言を見て、発言が問いへの答えなら「はい」、別の話なら「いいえ」とだけ返してください。' },
           { role: 'user', content: `問い: ${waiting.question}\n本人の発言: ${message}` },
@@ -1818,7 +1816,6 @@ export class Secretary {
       try {
         const res = await llm.complete({
           tier: 'standard',
-          maxOutputTokens: 4000,
           messages: [
             { role: 'system', content: MAIL_TRIAGE_RULE },
             { role: 'user', content: JSON.stringify(items.map((m, i) => ({ i, from: m.from, subject: m.subject, head: m.snippet.slice(0, 160) }))) },
@@ -2154,7 +2151,6 @@ export async function fillInputs(
   if (keys.length > 0 || compareKey || pickKey || eachKey) {
     const res = await llm.complete({
       tier: 'fast',
-      maxOutputTokens: 2000,
       messages: [
         {
           role: 'system',

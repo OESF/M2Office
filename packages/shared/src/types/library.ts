@@ -26,10 +26,10 @@ export const LIBRARY_LIMITS = {
   pdfPages: 50,
   /** これを超える件数をまとめて入れるときだけ、費用の目安を確かめる（第44.11節） */
   confirmCount: 500,
-  /** AI に渡す文字の上限 */
-  readChars: 30_000,
+  /** 読む文字の上限。読むページの上限（50 ページ）より先に当たらない大きさにする（第20.2.7節） */
+  readChars: 200_000,
   /** 秘書に返す中身の文字の上限 */
-  answerChars: 20_000,
+  answerChars: 200_000,
   titleChars: 120,
   typeChars: 40,
   counterpartyChars: 100,

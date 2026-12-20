@@ -151,7 +151,7 @@ const MEMO_MAX = 4000;
 /** 本文の長さの上限。 */
 const BODY_MAX = 40_000;
 /** 「書いています」のまま止まったとみなす時間（ミリ秒）。 */
-const WRITING_STUCK_MS = 15 * 60_000;
+const WRITING_STUCK_MS = 60 * 60_000;
 
 /** WordPress の鍵の置き場の種類。 */
 const WP_KIND = 'wordpress' as const;

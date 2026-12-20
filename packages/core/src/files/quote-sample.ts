@@ -5,6 +5,7 @@
  * 見本の差出人・宛先・金額・品目は写さない。見本のファイルは残さない（呼び出し側が保存しない）。
  */
 
+import { material } from '../llm/material.js';
 import { DEFAULT_QUOTE_STYLE, type QuoteStyle } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
 import { aiAvailable } from '../llm/unconfigured.js';
@@ -43,10 +44,10 @@ export async function readQuoteSample(
   let raw: string;
   try {
     if (text.trim().length > 50) {
-      raw = (await llm.complete({ tier: 'fast', maxOutputTokens: 1500, messages: [{ role: 'user', content: `${PROMPT}\n\n---- 見本 ----\n${text.slice(0, 20_000)}` }] })).text;
+      raw = (await llm.complete({ tier: 'fast', messages: [{ role: 'user', content: `${PROMPT}\n\n---- 見本 ----\n${material(text, llm)}` }] })).text;
     } else if (llm.extractFromImage) {
       const mimeType = { pdf: 'application/pdf', png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp' }[kind];
-      raw = (await llm.extractFromImage({ bytes, mimeType, prompt: PROMPT, maxOutputTokens: 1500 })).text;
+      raw = (await llm.extractFromImage({ bytes, mimeType, prompt: PROMPT })).text;
     } else {
       return { error: '画像を読める AI が使えないため、見本を読めません（文字の入った PDF なら読めます）' };
     }

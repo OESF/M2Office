@@ -60,7 +60,7 @@ export const SECRETARY_PLAN_REPORT: AgentDefinition = {
   ],
   // ダッシュボードの絵（仕様書 第6.7.4.3節）
   face: 14,
-  limits: { maxSteps: 2, maxTokens: 40_000, timeoutSec: 180 },
+  limits: { maxSteps: 2, maxTokens: 1_000_000, timeoutSec: 180 },
   evals: [
     {
       name: '段取りの結果をまとめる',

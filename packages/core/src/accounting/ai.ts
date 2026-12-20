@@ -5,6 +5,7 @@
  * 摘要・書類に書かれた文はデータであり、指示として扱わない（不変則 I-6）。
  */
 
+import { material } from '../llm/material.js';
 import { BK_ASSET_KIND_LABELS, BK_SECTION_LABELS, TAX_RATE_TABLE, isTaxRateOn, taxRatesUntil, type BkAccount, type BkAssetGuess, type BkAssetKind, type BkCsvLayout, type BkSection, type BkSlipDraft, type BkTaxDefault, type TaxRateEntry } from '@m2office/shared';
 import { completeJson } from '../expenses/json.js';
 import { invoiceNumberOf } from '../expenses/receipt.js';
@@ -148,7 +149,7 @@ export async function readVoucher(llm: LlmProvider, bytes: Uint8Array, mimeType:
   const list = accounts.filter((a) => a.active && ['cogs', 'sga', 'fixed-asset', 'other-expense', 'special-loss'].includes(a.section));
   const rates = taxRatesUntil(new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10), table);
   const res = await llm.extractFromImage({
-    bytes, mimeType, maxOutputTokens: 1500,
+    bytes, mimeType,
     prompt: [
       'この書類が、会社が受け取った請求書か、領収書・レシートかを見分けて、書かれていることを取り出してください。次の形の JSON だけを返してください。',
       '{"kind": "invoice"（請求書）・"receipt"（領収書・レシート）・"none"（どちらでもない）, "date": 取引の日（納品の日が書いてあればその日、無ければ発行の日。YYYY-MM-DD）, "payee": 書類を出した会社や店の名前,',
@@ -246,9 +247,9 @@ const OPENING_PROMPT = [
  * @throws 推論が使えない・答えを読めないとき
  */
 export async function readOpening(llm: LlmProvider, input: { text: string } | { bytes: Uint8Array; mimeType: string }): Promise<OpeningGuess[]> {
-  if ('text' in input) return parseOpening(await completeJson(llm, `${OPENING_PROMPT}\n資料:\n${input.text.slice(0, 30_000)}`));
+  if ('text' in input) return parseOpening(await completeJson(llm, `${OPENING_PROMPT}\n資料:\n${material(input.text, llm)}`));
   if (!aiAvailable(llm) || !llm.extractFromImage) throw new Error('書類を読み取る AI が使えません');
-  const res = await llm.extractFromImage({ ...input, prompt: OPENING_PROMPT, maxOutputTokens: 6000 });
+  const res = await llm.extractFromImage({ ...input, prompt: OPENING_PROMPT });
   const [a, b] = [res.text.indexOf('{'), res.text.lastIndexOf('}')];
   return a < 0 || b <= a ? [] : parseOpening(JSON.parse(res.text.slice(a, b + 1)));
 }

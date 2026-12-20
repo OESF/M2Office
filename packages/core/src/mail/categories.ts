@@ -121,7 +121,7 @@ export async function proposeCategories(llm: LlmProvider, samples: CategorySampl
     GUARD,
   ].join('\n');
   const list = JSON.stringify(samples.slice(0, 200).map((s) => ({ from: s.from, subject: s.subject, head: s.head.slice(0, 120) })));
-  const res = await llm.complete({ tier: 'fast', maxOutputTokens: 1200, messages: [{ role: 'system', content: rule }, { role: 'user', content: list }] });
+  const res = await llm.complete({ tier: 'fast', messages: [{ role: 'system', content: rule }, { role: 'user', content: list }] });
   const o = jsonOf(res.text);
   const raw = Array.isArray(o?.['categories']) ? o!['categories'] as unknown[] : [];
   const out: { name: string; note: string }[] = [];
@@ -145,7 +145,7 @@ export async function mergeCategories(llm: LlmProvider, categories: MailCategory
     '次の形の JSON だけを返す: {"merges": [{"from": "まとめて消す名前", "into": "残す名前"}]}。まとめるものが無ければ {"merges": []}',
   ].join('\n');
   const list = categories.map((c) => `- ${c.name}${c.note ? `（${c.note}）` : ''}`).join('\n');
-  const res = await llm.complete({ tier: 'fast', maxOutputTokens: 600, messages: [{ role: 'system', content: rule }, { role: 'user', content: list }] });
+  const res = await llm.complete({ tier: 'fast', messages: [{ role: 'system', content: rule }, { role: 'user', content: list }] });
   const o = jsonOf(res.text);
   const raw = Array.isArray(o?.['merges']) ? o!['merges'] as unknown[] : [];
   const merges: { from: string; into: string }[] = [];
@@ -219,7 +219,7 @@ export async function interpretCategoryRequest(llm: LlmProvider, request: string
     threads: ctx.threads.slice(0, 60).map((t) => ({ threadId: t.threadId, from: t.from, subject: t.subject, category: t.category })),
   });
   const res = await llm.complete({
-    tier: 'fast', maxOutputTokens: 800,
+    tier: 'fast',
     messages: [{ role: 'system', content: rule }, { role: 'user', content: `データ:\n${data}\n\n本人の頼み: ${request.slice(0, 400)}` }],
   });
   return { actions: parseCategoryActions(res.text, new Set(ctx.threads.map((t) => t.threadId))), tokensUsed: res.tokensUsed };

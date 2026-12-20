@@ -132,7 +132,7 @@ export const AG02_MINUTES: AgentDefinition = {
     '参加者の発言を創作しない',
   ],
   // 3 時間の録音の文字起こしでも足りるように（第9.4.5節）
-  limits: { maxSteps: 20, maxTokens: 600_000, timeoutSec: 3600 },
+  limits: { maxSteps: 20, maxTokens: 1_000_000, timeoutSec: 3600 },
   evals: [
     {
       name: '記録が取れない場合',

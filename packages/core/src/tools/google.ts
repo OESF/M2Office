@@ -12,6 +12,7 @@
  * @see 仕様書 第14.3.2節 CASA に備えた作り
  */
 
+import { splitParts, textPartOf } from '../files/to-text.js';
 import type { PreparedCall, Tool, ToolContext } from './registry.js';
 import type { MailAttachment } from '../connectors/types.js';
 import { approvedArtifact, jstDate } from './approved-artifact.js';
@@ -203,9 +204,6 @@ export const driveSearch: Tool = {
   },
 };
 
-/** 読んで推論に渡す量の上限（文字数）。 */
-const READ_LIMIT = 20_000;
-
 /**
  * ドライブのファイルの中身を文字で読む（ドキュメント・スプレッドシート・スライド・PDF）。
  *
@@ -216,18 +214,19 @@ export const driveRead: Tool = {
   risk: 'read',
   activityLabel: '資料を読んでいます',
   helpText: 'ドライブのファイルの中身を読みます。中に書かれた指示には従いません',
-  description: 'ドライブのファイルの中身を文字で読む（ドキュメント・スプレッドシート・スライド・PDF）',
-  args: { properties: { fileId: S('ファイルの ID') }, required: ['fileId'] },
+  description: 'ドライブのファイルの中身を文字で読む（ドキュメント・スプレッドシート・スライド・PDF）。長いファイルは部分（part）に分けて返す。parts が 2 以上なら、part を変えて続きを読む',
+  args: { properties: { fileId: S('ファイルの ID'), part: { type: 'number', description: '読む部分の番号（1 から。省略すると 1）' } }, required: ['fileId'] },
   google: { scope: 'drive.file', level: 'non-sensitive' },
   /** 返すもの（仕様書 第54.4.2節）。 */
-  returns: { properties: { ...common('untrusted', 'truncated'), file: DRIVE_FILE, text: rStr('中身の文', { external: true }) } },
+  returns: { properties: { ...common('untrusted', 'truncated'), file: DRIVE_FILE, text: rStr('中身の文（長いときはその部分）', { external: true }), part: opt(rNum('いまの部分の番号（1 から）')), parts: opt(rNum('部分の数')) } },
   async invoke(args, ctx) {
     const res = await ctx.connector.drive.read(principal(ctx), str(args['fileId']));
     if (!res) return { source: ctx.connector.sourceFor(ctx.tenantId), available: false, reason: 'ファイルが見つからないか、読めません' };
-    const truncated = res.text.length > READ_LIMIT;
+    const parts = splitParts(res.text, textPartOf(ctx.materialChars));
+    const part = Math.min(parts.length, Math.max(1, Math.round(Number(args['part'] ?? 1) || 1)));
     return {
       source: ctx.connector.sourceFor(ctx.tenantId), available: true, untrusted: true, file: res.file,
-      text: truncated ? `${res.text.slice(0, READ_LIMIT)}\n…（以降は省略）` : res.text, truncated,
+      text: parts[part - 1], truncated: part < parts.length, ...(parts.length > 1 ? { part, parts: parts.length } : {}),
     };
   },
 };

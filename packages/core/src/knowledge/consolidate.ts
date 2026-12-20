@@ -231,7 +231,7 @@ export class Consolidator {
     for (let i = 0; i < pairs.length; i += CONFLICT_CHUNK) {
       const chunk = pairs.slice(i, i + CONFLICT_CHUNK);
       const res = await llm.complete({
-        tier: 'standard', maxOutputTokens: 300,
+        tier: 'standard',
         messages: [
           { role: 'system', content: '日本語で答えます。指定された形式だけを出力します。' },
           { role: 'user', content: conflictPrompt(chunk.map((p) => ({ learned: p.item.body, rule: p.rule, citation: p.citation }))) },
@@ -288,7 +288,7 @@ export class Consolidator {
 
   private async plan(llm: LlmProvider, subject: string, items: { text: string; date: string }[]): Promise<ConsolidationPlan> {
     const res = await llm.complete({
-      tier: 'standard', maxOutputTokens: 2000,
+      tier: 'standard',
       messages: [
         { role: 'system', content: '日本語で答えます。指定された形式だけを出力します。' },
         { role: 'user', content: consolidationPrompt(subject, items) },

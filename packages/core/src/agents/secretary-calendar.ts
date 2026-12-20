@@ -78,7 +78,7 @@ export const SECRETARY_CALENDAR: AgentDefinition = {
     '依頼に書かれていない人を招待しない',
     '依頼に書かれていない予定を足さない',
   ],
-  limits: { maxSteps: 8, maxTokens: 60_000, timeoutSec: 300 },
+  limits: { maxSteps: 8, maxTokens: 1_000_000, timeoutSec: 300 },
   evals: [
     {
       name: '出張の行程を入れる',

@@ -159,7 +159,7 @@ export class ExtensionLifecycle {
             .filter((e) => e.active && (e.pkg.tables?.length ?? 0) > 0 && canUseAgent(settings.access, `${e.pkg.manifest.id}:tables`, u.id, groups))
             .map((e) => `- ${e.pkg.manifest.name}（表: ${(e.pkg.tables ?? []).map((t) => t.name).join('・')}）`);
           const res = await llm.complete({
-            tier: 'standard', maxOutputTokens: 600,
+            tier: 'standard',
             messages: [
               { role: 'system', content: preparePrompt() },
               { role: 'user', content: `この人が使えるクルー（データ）:\n${apps.join('\n') || '（なし）'}` },

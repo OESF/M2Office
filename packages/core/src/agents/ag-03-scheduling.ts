@@ -97,7 +97,7 @@ export const AG03_SCHEDULING: AgentDefinition = {
     '空いていない時間帯に予定を入れない',
     '承認前に招待を送らない',
   ],
-  limits: { maxSteps: 10, maxTokens: 50_000, timeoutSec: 300 },
+  limits: { maxSteps: 10, maxTokens: 1_000_000, timeoutSec: 300 },
   evals: [
     {
       name: '全員の空きが無い場合',

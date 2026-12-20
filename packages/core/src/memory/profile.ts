@@ -176,7 +176,7 @@ export class ProfileBuilder {
     const topics = (settings.brief?.topics ?? []).map((t) => t.label).filter(Boolean);
     // 記憶をまとめ直す大事な処理なので高性能のモデルを使う（標準のモデルでは数行しか書かなかった）。考える分も含めて余裕を持たせる
     const res = await llm.complete({
-      tier: 'advanced', maxOutputTokens: 6000,
+      tier: 'advanced',
       messages: [
         { role: 'system', content: '日本語で答えます。指定された形式だけを出力します。' },
         { role: 'user', content: profilePrompt({ memories: usable, digests, work, previous: profile?.body ?? '', cases, mail, topics }) },

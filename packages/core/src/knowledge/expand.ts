@@ -57,7 +57,6 @@ export async function expandQuery(llm: LlmProvider, query: string): Promise<stri
     const res = await Promise.race([
       llm.complete({
         tier: 'fast',
-        maxOutputTokens: 200,
         messages: [
           { role: 'system', content: '日本語で答えます。指定された形式だけを出力します。' },
           { role: 'user', content: expandPrompt(query, terms) },

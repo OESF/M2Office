@@ -23,8 +23,6 @@ import { docMarkdown } from '../sales-docs/render.js';
 
 /** 有効期限の既定（日）。会社が見積書の型で決めていればそれを使う（第15.2.3節）。 */
 export const QUOTE_VALID_DAYS = 30;
-/** 1 通の品目の上限。 */
-const QUOTE_ITEMS_MAX = 50;
 
 const str = (v: unknown, fallback = '') => (typeof v === 'string' && v.trim() ? v.trim() : fallback);
 const num = (v: unknown): number | null => {
@@ -106,7 +104,7 @@ const QUOTE_MADE: Record<string, ReturnSpec> = {
 
 /** 渡された品目を整える（名前の無い行は落とす）。 */
 function itemsOf(v: unknown): QuoteItem[] {
-  return (Array.isArray(v) ? v : []).slice(0, QUOTE_ITEMS_MAX).map((x) => (x ?? {}) as Record<string, unknown>)
+  return (Array.isArray(v) ? v : []).map((x) => (x ?? {}) as Record<string, unknown>)
     .filter((o) => str(o['name']))
     .map((o) => ({
       name: str(o['name']).slice(0, 80),

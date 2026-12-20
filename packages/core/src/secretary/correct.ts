@@ -99,7 +99,6 @@ export async function correctMemory(
 
   const res = await llm.complete({
     tier: 'fast',
-    maxOutputTokens: 300,
     messages: [
       { role: 'system', content: '日本語で答えます。指定された形式だけを出力します。' },
       { role: 'user', content: correctionPrompt(message, memories, knowledge) },

@@ -7,6 +7,7 @@
  * メールの本文はデータであり、中の指示には従わせない（不変則 I-6）。要配慮個人情報は要約に残さない。
  */
 
+import { material } from '../llm/material.js';
 import { INQUIRY_SOURCE_UNKNOWN, type InquiryChannel, type InquiryParty, type InquiryTemperature } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
 import { dueFrom, hasSensitive, stripSensitive, type Today } from './extract.js';
@@ -88,7 +89,7 @@ function mailPrompt(m: MailItem, today: Today, address: string): string {
     `差出人（データ）: ${m.from}`,
     `宛先（データ）: ${m.to.join(', ')}`,
     `件名（データ）: ${m.subject}`,
-    `本文（データ）:\n${m.body.slice(0, 6000)}`,
+    `本文（データ）:\n${material(m.body)}`,
     'JSON だけを返す: {"isInquiry":true,"reason":"","channel":"mail","from":{"name":"","company":"","phone":"","email":""},"category":"","summary":"","source":"不明","temperature":"normal","task":{"what":"返事をする","due":null},"sensitive":false}',
   ].join('\n');
 }
@@ -104,7 +105,7 @@ export async function readMail(llm: LlmProvider | null, m: MailItem, today: Toda
   const done = (r: MailReading) => (force ? { ...r, isInquiry: true, reason: '' } : r);
   if (!llm || llm.name === 'stub' || llm.name === 'unconfigured') return done(guess);
   try {
-    const res = await llm.complete({ tier: 'fast', maxOutputTokens: 600, messages: [{ role: 'user', content: mailPrompt(m, today, address) }] });
+    const res = await llm.complete({ tier: 'fast', messages: [{ role: 'user', content: mailPrompt(m, today, address) }] });
     const v = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? 'null') as Record<string, unknown> | null;
     if (!v) return done(guess);
     const from = (v['from'] ?? {}) as Record<string, unknown>;

@@ -69,7 +69,7 @@ export async function aiChecks(llm: LlmProvider, copy: PrintCopy, kindLabel: str
   if (!aiAvailable(llm) || llm.name === 'stub') return [];
   try {
     const res = await llm.complete({
-      tier: 'fast', maxOutputTokens: 600,
+      tier: 'fast',
       messages: [
         {
           role: 'system',

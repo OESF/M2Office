@@ -7,6 +7,7 @@
  * 消したものは再び覚えない。
  */
 
+import { material } from '../llm/material.js';
 import { randomUUID } from 'node:crypto';
 import { promotionTitle } from './promotion.js';
 import type { LlmProvider } from '../llm/provider.js';
@@ -21,9 +22,6 @@ const MAX_FACTS = 10;
 
 /** 対話から自分で覚えた記憶の、きっかけの印（`Memory.source`）。本人が消したら、同じ文は再び覚えない。 */
 export const LEARNED_SOURCE = 'learned';
-
-/** 推論に渡す会話の上限（字）。 */
-const CONTEXT_LIMIT = 12000;
 
 
 /** 日本時間の日付（`YYYY-MM-DD`）と、その日の範囲（UTC の ISO 文字列）。 */
@@ -74,14 +72,14 @@ export function parseLearning(text: string): { summary: string; facts: string[];
  * 要約は、逐語が 4 週で消えた後に「あれ、どうなった」に答える材料になる（第10.7.3節）。
  * 依頼したこと・決まったこと・やりかけのこと・約束と期限を落とさないよう求める
  */
-export function learningPrompt(conversations: Conversation[], work: WorkAnswer[] = [], current = ''): string {
+export function learningPrompt(conversations: Conversation[], work: WorkAnswer[] = [], current = '', llm?: Pick<LlmProvider, 'name'>): string {
   const talk = conversations.map((c) => `依頼: ${c.message}\n応答: ${c.reply}`);
   // 本人が秘書を通さずに使った業務の依頼と答え（ADR-0038）
   const done = work.map((w) => `業務: ${w.agentName}${w.label ? `「${w.label}」` : ''}\n答え: ${w.answer}`);
-  const body = [
+  const body = material([
     ...(talk.length ? ['## 秘書とのやり取り', ...talk] : []),
     ...(done.length ? ['## 本人が業務を使って得た答え', ...done] : []),
-  ].join('\n\n').slice(0, CONTEXT_LIMIT);
+  ].join('\n\n'), llm);
   return [
     '次は、ある従業員と、その人専属の秘書の今日の新しいやり取りか、その人が業務を使って得た答えです。秘書は、この人のことをずっと覚えておく必要があります。',
     '',
@@ -227,10 +225,9 @@ export class MemoryLearning {
     // 1 つの出来事ぶんの小さな仕事。高速モデルで足りる（仕様書 第20.2.2節）
     const res = await llm.complete({
       tier: 'fast',
-      maxOutputTokens: 1200,
       messages: [
         { role: 'system', content: '日本語で答えます。指定された形式だけを出力します。' },
-        { role: 'user', content: learningPrompt(conversations, work, current) },
+        { role: 'user', content: learningPrompt(conversations, work, current, llm) },
       ],
     });
     const { summary, facts, preferences } = parseLearning(res.text);
@@ -334,7 +331,6 @@ export class MemoryLearning {
     // 番号を選ぶだけの仕事。高速モデルで足りる（仕様書 第20.2.2節）
     const res = await llm.complete({
       tier: 'fast',
-      maxOutputTokens: 200,
       messages: [
         { role: 'system', content: '日本語で答えます。指定された形式だけを出力します。' },
         { role: 'user', content: promotionPrompt(memories, known) },

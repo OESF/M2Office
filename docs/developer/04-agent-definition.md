@@ -24,7 +24,7 @@ JSON で書く定義（`manifest.json`＋`agents/*.json`）は**第 0.131.0 版�
 | `disable-model-invocation: true` | 秘書は取り次がない。メニューからだけ使う |
 | `user-invocable: false` | メニューに出さない。秘書が取り次いだときだけ使う |
 | `allowed-tools` | **M2Office のツールの一覧**（第6章）。書いたツールしか使えない。書かなければ読むだけのツール（`knowledge.search`・`file.read_text`）、`""` ならツールなし。M2Office に無いツール（`Bash`・`Read` など）は無視して知らせる |
-| `effort` | `low` は高速のモデル、`medium`・`high` は標準、`xhigh`・`max` は高性能のモデル（上限もトークン 30 万・時間 10 分に広がる。長い文書を読む業務向け） |
+| `effort` | `low` は高速のモデル、`medium`・`high` は標準、`xhigh`・`max` は高性能のモデル（時間の上限も 10 分に広がる。長い文書を読む業務向け） |
 | `model`・`context`・`agent`・`background`・`disallowed-tools`・`hooks`・`paths`・`shell` | 使わない（知らせる） |
 | `license`・`compatibility`・`metadata` | 保つ。`metadata.version`・`metadata.author` はクルーの版と提供者 |
 | `connectors/*.json` | 外部のサービス（MCP サーバ）をつなぐコネクタの宣言。ROLE.md と同じフォルダに置き、そのツールを `allowed-tools` に `<コネクタの ID>.<ツール>` で書く（第10章） |

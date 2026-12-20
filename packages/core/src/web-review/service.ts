@@ -148,7 +148,7 @@ export async function writeReport(llm: LlmProvider | null, f: WebReviewFigures, 
   };
   try {
     const res = await llm.complete({
-      tier: 'standard', maxOutputTokens: 1500,
+      tier: 'standard',
       messages: [{
         role: 'user',
         content: [

@@ -101,7 +101,6 @@ export async function seedBriefTopics(
   try {
     const res = await llm.complete({
       tier: 'fast',
-      maxOutputTokens: 600,
       messages: [
         {
           role: 'system',
@@ -173,7 +172,6 @@ export async function answerBriefSettings(
   const current = prefs.brief;
   const res = await llm.complete({
     tier: 'fast',
-    maxOutputTokens: 600,
     messages: [
       {
         role: 'system',
