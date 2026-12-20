@@ -1006,8 +1006,8 @@ console.log('\n■ 21. 持ち運べる拡張機能（ファイルからの取り
   retired.status === 400 && retired.body.problems?.some((x) => x.includes('廃止しました') && x.includes('SKILL.md'))
     ? ok('JSON の定義の拡張機能は取り込めず、SKILL.md で書くよう伝える（400）') : ng(`取り込めてしまう（${retired.status}）`, JSON.stringify(retired.body));
 
-  const bad = await upload('a', await zipDir(DIR, { 'tools/run.js': 'console.log(1)' }));
-  bad.status === 200 && JSON.stringify(bad.body).includes('tools/run.js')
+  const bad = await upload('a', await zipDir(DIR, { 'scripts/run.js': 'console.log(1)' }));
+  bad.status === 200 && JSON.stringify(bad.body).includes('scripts/run.js')
     ? ok('プログラムは持ち込まず、そのことを知らせる（第12.12.6節）') : ng(`扱いが違う（${bad.status}）`, JSON.stringify(bad.body));
   await call('a', `/v1/admin/extensions/${EXT}`, { method: 'DELETE' });
 
@@ -4280,10 +4280,16 @@ console.log('\n■ 61. 人事・給与（内蔵の拡張。第30章、段 1: 台
   await owner.connect();
   const tag = `確認用人事${Date.now().toString(36)}`;
   const hrStartedAt = new Date().toISOString();
+  // 手で試した従業員が会社 a の台帳にいると、本人の結び付きと給与の点検に混ざる。確認の間だけ対象から外し、finally で元に戻す
+  const { rows: parked } = await owner.query(`select id, user_id, status, left_on::text as left_on from hr_employees where tenant_id = 't-alpha'`);
+  const unpark = async () => {
+    for (const r of parked) await owner.query(`update hr_employees set user_id = $2, status = $3, left_on = $4 where id = $1 and tenant_id = 't-alpha'`, [r.id, r.user_id, r.status, r.left_on]);
+  };
   const { rows: saved } = await owner.query(`select tenant_id, hr from tenant_settings where tenant_id in ('t-alpha', 't-beta')`);
   const { body: compsBefore } = await call('a', '/v1/admin/compartments');
   const hrComp = (compsBefore.items ?? []).find((c) => c.name === 'hr');
   try {
+    await owner.query(`update hr_employees set user_id = null, status = 'left', left_on = '2000-01-01' where tenant_id = 't-alpha' and id = any($1)`, [parked.map((r) => r.id)]);
     // 既定は切り（第30.2節）。切っている会社では担当者の API も使えない
     await call('b', '/v1/admin/extensions/hr/enabled', { method: 'PUT', body: JSON.stringify({ enabled: false }) });
     const offB = await call('b', '/v1/hr/employees');
@@ -4460,7 +4466,8 @@ console.log('\n■ 61. 人事・給与（内蔵の拡張。第30章、段 1: 台
     const amt = Object.fromEntries((slip?.lines ?? []).map((l) => [l.code, l.amount]));
     runByMember.status === 403 && calc.status === 201 && amt.base === 250000 && amt.health === 12805 && amt.pension === 23790 && amt.child === 299 && amt['income-tax'] !== undefined
       ? ok('月の給与を計算し、健康保険・厚生年金・子ども・子育て支援金を公式の表の額で引く（担当者だけ）') : ng('給与の計算が合わない', JSON.stringify({ member: runByMember.status, calc: calc.status, amt }));
-    (runBody.run?.warnings ?? []).some((w) => /監修前/.test(w)) ? ok('監修前の法令の表で計算した回は、確定に使えないと示す') : ng('監修前の知らせが無い', JSON.stringify(runBody.run?.warnings));
+    !(runBody.run?.warnings ?? []).some((w) => /照らし合わせ前/.test(w)) && !(runBody.run?.checks ?? []).some((x) => x.code === 'unverified')
+      ? ok('令和8年分の法令の表は公式の計算例との照らし合わせが済んでいて、確定の妨げにならない') : ng('法令の表が照らし合わせ前の扱いになる', JSON.stringify({ w: runBody.run?.warnings, c: runBody.run?.checks }));
     const again = await call('a', '/v1/hr/payroll/runs', { method: 'POST', body: JSON.stringify({ month: '2026-08' }) });
     const { body: runs } = await call('a', '/v1/hr/payroll/runs');
     const crossRun = await call('b', `/v1/hr/payroll/runs/${again.body?.run?.id}`);
@@ -4477,11 +4484,10 @@ console.log('\n■ 61. 人事・給与（内蔵の拡張。第30章、段 1: 台
     const calc2 = await call('a', '/v1/hr/payroll/runs', { method: 'POST', body: JSON.stringify({ month: '2026-08' }) });
     const run2 = calc2.body?.run?.id;
     const conf = await call('a', `/v1/hr/payroll/runs/${run2}/confirm`, { method: 'POST' });
-    const { body: meDebug } = await call('a', '/v1/me');
-    if (meDebug.debug) {
+    {
       const recalc = await call('a', '/v1/hr/payroll/runs', { method: 'POST', body: JSON.stringify({ month: '2026-08' }) });
-      conf.status === 200 && conf.body?.run?.status === 'confirmed' && conf.body.run.confirmedUnverified === true && recalc.status === 400
-        ? ok('開発の環境では監修前の表でも管理者が確定でき（「監修前の表で確定」と残す）、確定した月は計算し直せない') : ng('確定が合わない', JSON.stringify({ conf: conf.body, recalc: recalc.status }));
+      conf.status === 200 && conf.body?.run?.status === 'confirmed' && conf.body.run.confirmedUnverified !== true && recalc.status === 400
+        ? ok('照らし合わせの済んだ表で計算した回は管理者が確定でき、確定した月は計算し直せない') : ng('確定が合わない', JSON.stringify({ conf: conf.body, recalc: recalc.status }));
       // 確定した明細は、アプリの利用者からは書き換えられない（データベースの段）
       const app = new pg.Client({ connectionString: process.env.DATABASE_URL ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office' });
       await app.connect();
@@ -4646,9 +4652,6 @@ console.log('\n■ 61. 人事・給与（内蔵の拡張。第30章、段 1: 台
         && bookNames.includes('08_社会保険の届出の下書き.xlsx') && bookNames.includes('はじめにお読みください.txt')
         ? ok('帳簿は管理者が ZIP でまとめて書き出せ（労働者名簿・賃金台帳・出勤簿・有給の管理簿・源泉徴収票・届出の記録）、人事区画の外の人は書き出せない')
         : ng('帳簿のまとめての書き出しが合わない', JSON.stringify({ status: books.status, member: booksMember.status, names: bookNames.slice(0, 30) }).slice(0, 900));
-    } else {
-      conf.status === 400 && (conf.body?.blockers ?? []).some((x) => x.code === 'unverified')
-        ? ok('本番の環境では、監修前の法令の表で計算した回は確定できない') : ng('監修前でも確定できた', JSON.stringify(conf.body));
     }
 
     // 労働条件通知書（第30.5.3節）: 足りない事項を挙げ、書いた会社の定めを次からの既定にして PDF を出す
@@ -4775,6 +4778,7 @@ console.log('\n■ 61. 人事・給与（内蔵の拡張。第30章、段 1: 台
     await owner.query(`delete from notifications where tenant_id = 't-alpha' and title like '給与%' and created_at >= $1`, [hrStartedAt]);
     await owner.query(`delete from notifications where tenant_id = 't-alpha' and title like '賞与の明細%' and created_at >= $1`, [hrStartedAt]);
     await owner.query(`delete from hr_employees where name like '${tag}%'`);
+    await unpark();
     await owner.query(`delete from hr_terminals where tenant_id = 't-alpha' and registered_at >= $1`, [hrStartedAt]);
     await owner.query(`delete from notifications where tenant_id = 't-alpha' and title like '%打刻の番号%' and created_at >= $1`, [hrStartedAt]);
     for (const r of saved) await owner.query(`update tenant_settings set hr = $2 where tenant_id = $1`, [r.tenant_id, r.hr ? JSON.stringify(r.hr) : null]);
@@ -9049,7 +9053,7 @@ console.log('\n■ 135. 意思決定支援（入り切り・利用範囲は管�
     empty.status === 400 && long.status === 400 && strange.status === 404
       ? ok('お題が空・2,000 字を超える・自分のものでない添付は断る') : ng('始める前の確かめが違う', JSON.stringify({ empty: empty.status, long: long.status, file: strange.status }));
 
-    const made = await call('a', '/v1/decisions', { method: 'POST', body: JSON.stringify({ topic: TOPIC, turns: 99 }) });
+    const made = await call('a', '/v1/decisions', { method: 'POST', body: JSON.stringify({ topic: TOPIC, turns: 99, books: false }) });
     const id = made.body.id ?? '';
     // 討論はワーカーが進めるので、すぐ止める（見本の推論で討論を回さない）
     const stop = await call('a', `/v1/decisions/${id}/stop`, { method: 'POST', body: '{}' });
@@ -9083,6 +9087,16 @@ console.log('\n■ 135. 意思決定支援（入り切り・利用範囲は管�
     beforeShare.status === 404 && people.body.items?.some((u) => u.id === 'u-a-member') && !people.body.items?.some((u) => u.id === 'u-a-admin')
       && badShare.status === 400 && share.status === 200 && shared.status === 200 && shared.body.mine === false && sharedList.body.items?.some((x) => x.id === id)
       ? ok('共有した人だけが見られる（共有の前は 404。ほかの会社の人には共有できない）') : ng('共有の見え方が違う', JSON.stringify({ before: beforeShare.status, bad: badShare.status, share: share.status, shared: shared.status, mine: shared.body.mine }));
+    // 帳簿の数字を使う相談は、帳簿を見られない人には共有できない（第58.25節）。会計を使っている会社でだけ確かめられる
+    const { body: canBooks } = await call('a', '/v1/decisions/books');
+    if (canBooks.available) {
+      const withBooks = await call('a', '/v1/decisions', { method: 'POST', body: JSON.stringify({ topic: TOPIC, turns: 1 }) });
+      await call('a', `/v1/decisions/${withBooks.body.id}/stop`, { method: 'POST', body: '{}' });
+      const booksShare = await call('a', `/v1/decisions/${withBooks.body.id}/shares`, { method: 'PUT', body: JSON.stringify({ userIds: ['u-a-member'] }) });
+      const booksSeen = await call('a', `/v1/decisions/${withBooks.body.id}`, {}, 'member');
+      withBooks.status === 201 && booksShare.status === 403 && booksSeen.status === 404
+        ? ok('帳簿の数字を使う相談は、帳簿を見られない人には共有できず、見えない') : ng('帳簿の数字を使う相談を共有できた', JSON.stringify({ made: withBooks.status, share: booksShare.status, seen: booksSeen.status }));
+    } else console.log('  －  会社 a で会計を使っていないため、帳簿の数字を使う相談の共有は確かめていない');
     const memberStop = await call('a', `/v1/decisions/${id}/stop`, { method: 'POST', body: '{}' }, 'member');
     const memberSay = await call('a', `/v1/decisions/${id}/interject`, { method: 'POST', body: JSON.stringify({ text: 'x' }) }, 'member');
     const memberShare = await call('a', `/v1/decisions/${id}/shares`, { method: 'PUT', body: JSON.stringify({ userIds: [] }) }, 'member');
@@ -9791,7 +9805,7 @@ console.log('\n■ 143. 宣言で作る拡張機能の M1（公式のスキル�
       `  m2office-copied-from: "${OFFICIAL}@1.0.0"`, '---', '', '# 確認用: あいさつ（自社）', '', 'あいさつに返事をする。', ''].join('\n'));
     const imp = await call('a', '/v1/admin/extensions/import', { method: 'POST', body: await zip.generateAsync({ type: 'uint8array' }), headers: { 'content-type': 'application/octet-stream' } });
     const item = (await call('a', '/v1/admin/extensions')).body?.items?.find((x) => x.id === COPY);
-    imp.status === 200 && item?.copiedFrom?.id === OFFICIAL && item.copiedFrom.version === '1.0.0' && item.copiedFrom.latest === '2.1.0' && !item.installed
+    imp.status === 200 && item?.copiedFrom?.id === OFFICIAL && item.copiedFrom.version === '1.0.0' && item.copiedFrom.latest === before?.version && before.version !== '1.0.0' && !item.installed
       ? ok('公式のスキルの写しは、元の名前と、公式の版が上がったことを一覧に出す') : ng('写しの元が出ない', JSON.stringify(item?.copiedFrom ?? imp.body).slice(0, 300));
     const inst = await call('a', `/v1/admin/extensions/${COPY}/install`, { method: 'POST', body: JSON.stringify({ consent: true }) });
     const officialAfter = (await call('a', '/v1/admin/extensions')).body?.items?.find((x) => x.id === OFFICIAL);
