@@ -11,6 +11,7 @@ import { aiAvailable } from '../llm/unconfigured.js';
 import { fieldOf, type FieldDeclaration } from './declaration.js';
 import { locationText } from './location.js';
 import type { Actor, ExtTableService, RecordView, TableRef } from './service.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 一度に取り込める行の上限。 */
 export const TABLE_IMPORT_MAX_ROWS = 5_000;
@@ -58,8 +59,8 @@ export async function mapColumns(ref: TableRef, headers: string[], llm?: LlmProv
         { role: 'user', content: JSON.stringify(Object.fromEntries(unknown.map((u) => [String(u.i), u.h]))) },
       ],
     });
-    const m = res.text.match(/\{[\s\S]*\}/);
-    const parsed = m ? JSON.parse(m[0]) as Record<string, unknown> : {};
+    const m = jsonPart(res.text);
+    const parsed = m ? JSON.parse(m) as Record<string, unknown> : {};
     for (const u of unknown) {
       const key = parsed[String(u.i)];
       const f = typeof key === 'string' ? free.find((x) => x.key === key) : undefined;

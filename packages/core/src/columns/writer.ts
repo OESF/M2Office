@@ -13,6 +13,7 @@ import type { ColumnSource } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
 import type { ResearchProvider } from '../research/provider.js';
 import { AiPolicyBlockedError } from '../llm/policy.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 書くときの材料。 */
 export interface ColumnBrief {
@@ -57,10 +58,10 @@ const BODY_CHARS = '1,500〜3,000 字';
 
 /** 推論の答えから JSON を取り出し、形を整える。 */
 export function parseDraft(text: string, sources: ColumnSource[]): ColumnDraft | null {
-  const m = /\{[\s\S]*\}/.exec(text);
+  const m = jsonPart(text);
   if (!m) return null;
   try {
-    const v = JSON.parse(m[0]) as Record<string, unknown>;
+    const v = JSON.parse(m) as Record<string, unknown>;
     const s = (x: unknown) => (typeof x === 'string' ? x.trim() : '');
     const titles = (Array.isArray(v['titles']) ? v['titles'] : []).map(s).filter(Boolean).slice(0, 3);
     const body = s(v['body']);
@@ -166,9 +167,9 @@ export async function rewriteColumn(llm: LlmProvider, current: { title: string; 
     '本文:', '"""', current.body, '"""',
   ].filter(Boolean).join('\n');
   const res = await llm.complete({ tier: 'advanced', messages: [{ role: 'user', content: prompt }] });
-  const m = /\{[\s\S]*\}/.exec(res.text);
+  const m = jsonPart(res.text);
   try {
-    const v = m ? (JSON.parse(m[0]) as Record<string, unknown>) : null;
+    const v = m ? (JSON.parse(m) as Record<string, unknown>) : null;
     const body = typeof v?.['body'] === 'string' ? v['body'].trim() : '';
     if (!body) throw new Error('empty');
     return { body, description: typeof v?.['description'] === 'string' && v['description'].trim() ? v['description'].trim().slice(0, 200) : current.description };

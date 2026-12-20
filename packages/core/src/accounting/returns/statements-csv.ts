@@ -151,7 +151,7 @@ export function statementsCsv(b: ClosingBuilt, company: string, from: string, ca
 
   // ---- 損益計算書 ----
   const pl = new Form('PL');
-  const moved = (k: BkAccount['section']) => rows.filter((r) => r.section === k && r.closing !== r.opening).map((r) => ({ name: r.name, n: r.closing - r.opening, end: bkNamed(r.a, /期末.*(棚卸|たな卸)/) }));
+  const moved = (k: BkAccount['section']) => rows.filter((r) => r.section === k && r.closing !== r.opening).map((r) => ({ name: r.name, n: r.closing - r.opening, end: bkNamed(r.a, /期末/) && bkNamed(r.a, /棚卸|たな卸/) }));
   const add = (l: { n: number }[]) => l.reduce((n, x) => n + x.n, 0);
   const [sales, cogs, sga, oi, oe, si, sl, tax] = (['sales', 'cogs', 'sga', 'other-income', 'other-expense', 'special-income', 'special-loss', 'corporate-tax'] as const).map(moved) as [ReturnType<typeof moved>, ...ReturnType<typeof moved>[]] as ReturnType<typeof moved>[];
   pl.add(1, '売上高、タイトル項目');

@@ -22,6 +22,7 @@ import { renderDesignPreview } from './preview.js';
 import { readSiteSignals, type SiteDesignSignals } from './site-signals.js';
 import { siteCssFor, type SiteCss } from './site-css.js';
 import type { CompanyDesignStore } from './store.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 会社の見た目の依存。 */
 export interface CompanyDesignDeps {
@@ -55,8 +56,8 @@ const KEEP_COLORS = /色(も|は)?(その|元の)まま|色を変えない|配�
 /** 推論の答えから JSON を取り出す。 */
 function json(text: string): Record<string, unknown> | null {
   try {
-    const m = /\{[\s\S]*\}/.exec(text);
-    const v = m ? JSON.parse(m[0]) as unknown : null;
+    const m = jsonPart(text);
+    const v = m ? JSON.parse(m) as unknown : null;
     return v && typeof v === 'object' ? v as Record<string, unknown> : null;
   } catch {
     return null;

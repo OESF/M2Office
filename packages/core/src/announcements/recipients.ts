@@ -8,6 +8,7 @@
 import type { AnnouncementRecipient } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
 import { aiAvailable } from '../llm/unconfigured.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 宛先の条件（推論が頼みから作る）。 */
 export interface RecipientCondition {
@@ -81,7 +82,7 @@ export function conditionByRule(request: string): RecipientCondition | null {
 /** 推論の答えから最初の `{...}` を読む。 */
 function parseObject(text: string): Record<string, unknown> | null {
   try {
-    return JSON.parse(/\{[\s\S]*\}/.exec(text)?.[0] ?? 'null') as Record<string, unknown> | null;
+    return JSON.parse(jsonPart(text) ?? 'null') as Record<string, unknown> | null;
   } catch {
     return null;
   }

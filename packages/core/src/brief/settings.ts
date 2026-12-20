@@ -15,6 +15,7 @@ import type { Repository } from '../repository/types.js';
 import type { LlmProvider } from '../llm/provider.js';
 import { aiAvailable } from '../llm/unconfigured.js';
 import type { EvidenceItem } from '../secretary/catalog.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 分野の名前と調べる言葉の長さの上限。 */
 const LABEL_MAX = 30;
@@ -35,10 +36,10 @@ const BARE = /(天気予報|天気|ニュース|分野|イベント)(を|は|も
 
 /** 決まった言葉づかいでない入力から、最初の `{...}` を取り出して読む。 */
 function parseObject(text: string): Record<string, unknown> | null {
-  const m = text.match(/\{[\s\S]*\}/);
+  const m = jsonPart(text);
   if (!m) return null;
   try {
-    const v = JSON.parse(m[0]) as unknown;
+    const v = JSON.parse(m) as unknown;
     return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null;
   } catch {
     return null;

@@ -11,7 +11,7 @@ import { RULE_QUOTES, STAMP, STAMP_CUT, stampOf } from '../src/accounting/law/sm
 import { checkReading, readFacts, readValues } from '../src/accounting/tax-ai.js';
 import { completeJson } from '../src/expenses/json.js';
 import { taxCalc, withheld, type TaxCompany, type TaxValues } from '../src/accounting/tax-calc.js';
-import { TAX_INDEX_URL, isTaxUrl, readTaxPage } from '../src/accounting/tax-pages.js';
+import { TAX_INDEX_URL, isTaxUrl, readTaxIndex, readTaxPage } from '../src/accounting/tax-pages.js';
 import { company, ok } from './accounting-company.js';
 
 const CO: TaxCompany = {
@@ -339,13 +339,20 @@ test('仕訳から聞くと、額と日が入り、もう費用に入ってい�
   assert.match(c.prompts[0]!, /450,000 円/);
 });
 
+test('題名の一覧: 国税庁のサイトのページだけを入れ、先頭の文字が同じ別のサイトは入れない', () => {
+  const link = (host: string) => `<a href="https://${host}/taxes/shiraberu/taxanswer/hojin/5408.htm">No.5408 見本</a>`;
+  assert.equal(readTaxIndex(link('www.nta.go.jp')).length, 1);
+  for (const host of ['www.nta.go.jp.evil.example', 'www.nta.go.jp@evil.example', 'evil.example']) assert.deepEqual(readTaxIndex(link(host)), [], host);
+  assert.deepEqual(readTaxIndex('<a href="https://[壊れた">No.5408 見本</a>'), []);
+});
+
 test('秘書の道具: 質問と続きの答えを、同じ ID で受け取る', async () => {
   const c = await shop([REPAIR]);
   const tool = ACCOUNTING_TOOLS.find((t) => t.name === 'accounting.tax')!;
   const ctx = { tenantId: 't1', userId: 'acc', accounting: { service: c.service } } as never;
   const a = await tool.invoke({ question: Q }, ctx) as { id: string; state: string; asks: { key: string }[] };
   assert.deepEqual([a.state, a.asks[0]!.key], ['ask', 'work']);
-  const b = await tool.invoke({ id: a.id, answers: ['work=restore'] }, ctx) as { state: string; conclusion: string };
+  const b = await tool.invoke({ id: a.id, answers: [' work ： restore ', 'こわれた答え', 'empty='] }, ctx) as { state: string; conclusion: string };
   assert.equal(b.state, 'answer');
   assert.equal((await tool.invoke({ question: Q }, { ...(ctx as object), userId: 'x' } as never) as { available: boolean }).available, false);
 });

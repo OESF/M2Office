@@ -10,6 +10,7 @@
 import type { LlmProvider } from '../llm/provider.js';
 import { aiAvailable } from '../llm/unconfigured.js';
 import { HELP_NOTE_MAX } from './notes.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 補足を書く候補の記事。 */
 export interface NoteCandidate {
@@ -77,7 +78,7 @@ export async function suggestHelpNote(
     return null;
   }
   try {
-    const o = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? 'null') as { article?: unknown; note?: unknown; reason?: unknown } | null;
+    const o = JSON.parse(jsonPart(res.text) ?? 'null') as { article?: unknown; note?: unknown; reason?: unknown } | null;
     if (!o) return null;
     const n = /^A(\d+)$/.exec(typeof o.article === 'string' ? o.article.trim() : '');
     const picked = n ? list[Number(n[1]) - 1] : undefined;

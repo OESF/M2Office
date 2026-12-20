@@ -12,6 +12,7 @@ import { aiAvailable } from '../llm/unconfigured.js';
 import type { NoticeService } from '../notices/service.js';
 import { todayIn } from '../notices/service.js';
 import type { EvidenceItem } from './catalog.js';
+import { jsonPart } from '../llm/json.js';
 
 
 /** 秘書の答え。 */
@@ -30,10 +31,10 @@ type Deps = {
 
 /** 推論の答えから最初の `{...}` を読む。 */
 function parseObject(text: string): Record<string, unknown> | null {
-  const m = text.match(/\{[\s\S]*\}/);
+  const m = jsonPart(text);
   if (!m) return null;
   try {
-    const v = JSON.parse(m[0]) as unknown;
+    const v = JSON.parse(m) as unknown;
     return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null;
   } catch {
     return null;

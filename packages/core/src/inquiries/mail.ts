@@ -12,6 +12,7 @@ import { INQUIRY_SOURCE_UNKNOWN, type InquiryChannel, type InquiryParty, type In
 import type { LlmProvider } from '../llm/provider.js';
 import { dueFrom, hasSensitive, stripSensitive, type Today } from './extract.js';
 import type { MailItem } from './mailbox.js';
+import { jsonPart } from '../llm/json.js';
 
 /** メールを読んだ結果。 */
 export interface MailReading {
@@ -106,7 +107,7 @@ export async function readMail(llm: LlmProvider | null, m: MailItem, today: Toda
   if (!llm || llm.name === 'stub' || llm.name === 'unconfigured') return done(guess);
   try {
     const res = await llm.complete({ tier: 'fast', messages: [{ role: 'user', content: mailPrompt(m, today, address) }] });
-    const v = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? 'null') as Record<string, unknown> | null;
+    const v = JSON.parse(jsonPart(res.text) ?? 'null') as Record<string, unknown> | null;
     if (!v) return done(guess);
     const from = (v['from'] ?? {}) as Record<string, unknown>;
     const task = v['task'] as Record<string, unknown> | null;

@@ -13,6 +13,7 @@ import type { LlmProvider } from '../llm/provider.js';
 import type { CaseNote, Repository } from '../repository/types.js';
 import type { MailCategoryRow, MailStore, MailThreadRow } from '../mail/store.js';
 import { silentLogger, type Logger } from '../log/logger.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 案件ノートを作る時（日本時間）。 */
 export const CASE_NOTE_HOUR = 4;
@@ -125,10 +126,10 @@ export function casePrompt(input: {
  */
 export function parseCasePlan(text: string, openCount: number, mailCount = 0): CasePlan {
   const plan: CasePlan = { update: [], create: [] };
-  const m = /\{[\s\S]*\}/.exec(text);
+  const m = jsonPart(text);
   if (!m) return plan;
   let raw: { update?: unknown; create?: unknown };
-  try { raw = JSON.parse(m[0]) as typeof raw; } catch { return plan; }
+  try { raw = JSON.parse(m) as typeof raw; } catch { return plan; }
   const seen = new Set<number>();
   const linked = new Set<number>();
   const mailOf = (v: unknown): number | null => {

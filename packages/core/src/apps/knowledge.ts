@@ -18,6 +18,7 @@ import { queryEmbedder } from '../knowledge/embed.js';
 import { KNOWLEDGE_CATEGORY_LABEL, KNOWLEDGE_PRIORITY_NOTE } from '../knowledge/search.js';
 import { withAiUsage } from '../usage/ai-usage.js';
 import type { LinkingApp } from './links.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 質問の文の長さの上限。 */
 export const KNOWLEDGE_QUESTION_MAX = 200;
@@ -114,7 +115,7 @@ export class AppKnowledgeSearch {
         { role: 'user', content: `質問（データ）: ${question}` },
       ],
     });
-    const v = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? 'null') as { answered?: unknown; answer?: unknown; used?: unknown } | null;
+    const v = JSON.parse(jsonPart(res.text) ?? 'null') as { answered?: unknown; answer?: unknown; used?: unknown } | null;
     const text = typeof v?.answer === 'string' ? v.answer.trim().slice(0, ANSWER_GUARD) : '';
     if (!v || v.answered !== true || !text) return { out: { answered: false, answer: null, sources: [], reason: 'not_found' }, ids: [] };
     const used = Array.isArray(v.used) ? v.used.map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= top.length) : [];

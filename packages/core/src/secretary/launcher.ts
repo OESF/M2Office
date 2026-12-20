@@ -12,6 +12,7 @@ import type { Repository } from '../repository/types.js';
 import type { LlmProvider } from '../llm/provider.js';
 import { aiAvailable } from '../llm/unconfigured.js';
 import type { EvidenceItem } from './catalog.js';
+import { jsonPart } from '../llm/json.js';
 
 
 /** Google のサービスの呼び方（秘書の答えに使う）。 */
@@ -42,7 +43,7 @@ export interface LauncherDeps {
 /** 推論の答えから最初の `{...}` を読む。 */
 function parseObject(text: string): Record<string, unknown> | null {
   try {
-    return JSON.parse(/\{[\s\S]*\}/.exec(text)?.[0] ?? 'null') as Record<string, unknown> | null;
+    return JSON.parse(jsonPart(text) ?? 'null') as Record<string, unknown> | null;
   } catch {
     return null;
   }

@@ -14,6 +14,7 @@ import type { KnowledgeItem, Memory, Repository } from '../repository/types.js';
 import { promotionTitle } from '../memory/promotion.js';
 import { AUTO_PROMOTED_SOURCE } from '../memory/learn.js';
 import { MEMORY_MAX_CHARS, refuseToRemember } from '../secretary/memory.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 1 回に見る数（会社の知識・本人の記憶。第11.11.4節「量の見張り」）。残りは次の回。 */
 export const CONSOLIDATE_LIMITS = { knowledge: 500, memories: 300 } as const;
@@ -68,10 +69,10 @@ export function consolidationPrompt(subject: string, items: { text: string; date
  */
 export function parseConsolidation(text: string, n: number): ConsolidationPlan {
   const plan: ConsolidationPlan = { merges: [], stale: [] };
-  const m = /\{[\s\S]*\}/.exec(text);
+  const m = jsonPart(text);
   if (!m) return plan;
   let raw: unknown;
-  try { raw = JSON.parse(m[0]); } catch { return plan; }
+  try { raw = JSON.parse(m); } catch { return plan; }
   const obj = (raw && typeof raw === 'object' ? raw : {}) as { merge?: unknown; stale?: unknown };
   const used = new Set<number>();
   const valid = (x: unknown): x is number => Number.isInteger(x) && (x as number) >= 1 && (x as number) <= n;
@@ -104,10 +105,10 @@ export function conflictPrompt(pairs: { learned: string; rule: string; citation:
 
 /** 食い違いの答えを番号の一覧にする。 */
 export function parseConflicts(text: string, n: number): number[] {
-  const m = /\{[\s\S]*\}/.exec(text);
+  const m = jsonPart(text);
   if (!m) return [];
   try {
-    const list = (JSON.parse(m[0]) as { conflicts?: unknown }).conflicts;
+    const list = (JSON.parse(m) as { conflicts?: unknown }).conflicts;
     return [...new Set((Array.isArray(list) ? list : []).filter((x): x is number => Number.isInteger(x) && x >= 1 && x <= n))];
   } catch {
     return [];

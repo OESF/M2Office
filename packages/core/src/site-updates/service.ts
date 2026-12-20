@@ -41,6 +41,7 @@ import {
 import type { SiteEditStore, StoredSiteEdit, StoredSiteEditPage, StoredTermChange, WordPressUserStore } from './store.js';
 import { applyTermChanges, buildTermChanges, readTermPlan, revertTermChanges, termLine } from './terms.js';
 import { actionFiles, actionLine, actionPreview, applyActions, buildActions, eyecatchFor, imageAsk, readActionPlan, revertActions, type SiteImageBytes, type StoredSiteAction } from './actions.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 用意した画像（M2Office のファイルに持つもの）。 */
 type FileImage = Extract<SiteImageSource, { fileId: string }>;
@@ -348,7 +349,7 @@ const key = (kind: SiteContentKind, id: string) => `${kind}:${id}`;
 /** 推論の答えから JSON を取り出す。 */
 function json(text: string): Record<string, unknown> | null {
   try {
-    const v = JSON.parse(/\{[\s\S]*\}/.exec(text)?.[0] ?? 'null') as unknown;
+    const v = JSON.parse(jsonPart(text) ?? 'null') as unknown;
     return v && typeof v === 'object' ? v as Record<string, unknown> : null;
   } catch {
     return null;

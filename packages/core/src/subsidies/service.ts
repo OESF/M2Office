@@ -22,6 +22,7 @@ import { silentLogger, type Logger } from '../log/logger.js';
 import { noticeList } from '../notify/list.js';
 import { areaMatches, employeesBand, jgrantsUrl, prefectureOf, regionOf, type JGrantsItem, type SubsidySource } from './jgrants.js';
 import type { StoredSubsidy, SubsidyDraft, SubsidyStore } from './store.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 操作する人。 */
 export interface SubsidyViewer {
@@ -360,7 +361,7 @@ export class SubsidyService {
           { role: 'user', content: `所在地: ${profile.region}\n調べものの結果:\n"""\n${material(r.text, llm)}\n"""\n出典:\n${sources.map((x, n) => `S${n + 1}: ${x.title} ${x.url}`).join('\n') || '（なし）'}` },
         ],
       });
-      const o = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? 'null') as { items?: unknown } | null;
+      const o = JSON.parse(jsonPart(res.text) ?? 'null') as { items?: unknown } | null;
       const found: SubsidyContact[] = [];
       for (const it of (Array.isArray(o?.items) ? o!.items : []) as Record<string, unknown>[]) {
         const src = /^S(\d+)$/.exec(s(it['source'], 10));
@@ -429,7 +430,7 @@ export class SubsidyService {
     }
     let items: Record<string, unknown>[] = [];
     try {
-      const o = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? 'null') as { items?: unknown } | null;
+      const o = JSON.parse(jsonPart(res.text) ?? 'null') as { items?: unknown } | null;
       items = Array.isArray(o?.items) ? (o!.items as Record<string, unknown>[]) : [];
     } catch {
       return ruleJudge(jgrants, profile).map((j) => this.fromJGrants(j.item, j));

@@ -11,6 +11,7 @@ import { material } from '../llm/material.js';
 import type { LlmProvider } from '../llm/provider.js';
 import type { ResearchProvider } from '../research/provider.js';
 import { validGtin } from './gs1.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 引いた結果。見つからなければ `found: false` だけ。 */
 export interface JanLookup {
@@ -96,10 +97,10 @@ function extractPrompt(code: string, text: string, titles: string[]): string {
 
 /** 推論の答えから JSON を取り出す。 */
 function parseAnswer(text: string): { matched: boolean; name: string; maker: string; category: string } | null {
-  const m = /\{[\s\S]*\}/.exec(text);
+  const m = jsonPart(text);
   if (!m) return null;
   try {
-    const v = JSON.parse(m[0]) as Record<string, unknown>;
+    const v = JSON.parse(m) as Record<string, unknown>;
     const s = (k: string) => (typeof v[k] === 'string' ? (v[k] as string).replace(/\s+/g, ' ').trim() : '');
     return { matched: v['matched'] === true, name: s('name').slice(0, 200), maker: s('maker').slice(0, 100), category: s('category').slice(0, 50) };
   } catch {
@@ -226,8 +227,8 @@ export class JanLookupService {
         ...names.slice(0, 10).map((n, k) => `${k + 1}. ${n}`),
       ].join('\n') }],
     });
-    const m = /\{[\s\S]*\}/.exec(res.text);
-    const v = m ? JSON.parse(m[0]) as { name?: unknown } : {};
+    const m = jsonPart(res.text);
+    const v = m ? JSON.parse(m) as { name?: unknown } : {};
     return typeof v.name === 'string' ? v.name.replace(/\s+/g, ' ').trim().slice(0, 100) : '';
   }
 

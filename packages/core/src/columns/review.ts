@@ -10,6 +10,7 @@
 import { material } from '../llm/material.js';
 import type { ColumnReviewItem, ColumnRuleSet } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 言葉の決まり 1 つ。`pattern` に当たった箇所を指摘する。 */
 interface Rule {
@@ -137,9 +138,9 @@ export async function aiReview(llm: LlmProvider | null, body: string, rules: rea
   if (!llm || llm.name === 'stub' || llm.name === 'unconfigured') return [];
   try {
     const res = await llm.complete({ tier: 'standard', messages: [{ role: 'user', content: reviewPrompt(body, rules) }] });
-    const m = /\[[\s\S]*\]/.exec(res.text);
+    const m = jsonPart(res.text, '[');
     if (!m) return [];
-    const items = JSON.parse(m[0]) as Record<string, unknown>[];
+    const items = JSON.parse(m) as Record<string, unknown>[];
     const kinds = new Set(['expression', 'source', 'privacy', 'readability']);
     return items.slice(0, 8).flatMap((x) => {
       const quote = typeof x['quote'] === 'string' ? x['quote'].trim() : '';

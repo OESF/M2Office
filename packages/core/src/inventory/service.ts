@@ -25,6 +25,7 @@ import { daysBetween, effectiveLow, forecastItem, sortForecast, USAGE_DAYS, week
 import { closedReason } from '../scheduler/business-days.js';
 import { matchLine, readSlip, type SlipLine } from './slip.js';
 import { isExpired, jstDate, lotEndAt, openedExpiry, planOpenedOut } from './opened.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 場所が 1 つも無い会社に作る既定の場所の名前（第29.7節）。 */
 export const DEFAULT_WAREHOUSE = '倉庫';
@@ -1789,8 +1790,8 @@ export class InventoryService {
           { role: 'user', content: JSON.stringify(Object.fromEntries(unknown.map((m) => [String(m.i), m.header]))) },
         ],
       });
-      const m = res.text.match(/\{[\s\S]*\}/);
-      const parsed = m ? JSON.parse(m[0]) as Record<string, unknown> : {};
+      const m = jsonPart(res.text);
+      const parsed = m ? JSON.parse(m) as Record<string, unknown> : {};
       for (const u of unknown) {
         const f = parsed[String(u.i)];
         if (typeof f === 'string' && free.includes(f as ImportField) && !used.has(f as ImportField)) {

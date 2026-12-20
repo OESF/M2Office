@@ -38,6 +38,7 @@ import { imageModel } from '../llm/models.js';
 import { composeNarrated, ffmpegInfo, type FfmpegInfo, type NarratedInput } from '../media/compose.js';
 import { synthBgm } from '../media/bgm.js';
 import { samplesToWav } from '../media/wav.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 画面の向き。 */
 export type SignageSide = 'landscape' | 'portrait';
@@ -149,7 +150,7 @@ export async function planScenes(llm: LlmProvider | null, c: { title: string; de
         ].filter(Boolean).join('\n'),
       }],
     });
-    const v = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? 'null') as { scenes?: { caption?: unknown; picture?: unknown }[] } | null;
+    const v = JSON.parse(jsonPart(res.text) ?? 'null') as { scenes?: { caption?: unknown; picture?: unknown }[] } | null;
     const scenes = (v?.scenes ?? [])
       .map((x) => ({ caption: cleanCaption(typeof x.caption === 'string' ? x.caption : ''), picture: (typeof x.picture === 'string' ? x.picture : '').trim().slice(0, 80) }))
       .filter((x) => x.caption)
@@ -187,7 +188,7 @@ export async function narrationScript(llm: LlmProvider | null, c: { title: strin
         ].filter(Boolean).join('\n'),
       }],
     });
-    const v = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? 'null') as { narrations?: unknown } | null;
+    const v = JSON.parse(jsonPart(res.text) ?? 'null') as { narrations?: unknown } | null;
     const list = Array.isArray(v?.narrations) ? (v!.narrations as unknown[]).map((x) => (typeof x === 'string' ? x.trim().slice(0, 300) : '')) : [];
     if (list.length !== c.scenes.length || list.some((x) => !x)) return plain;
     return c.scenes.map((x, k) => ({ ...x, narration: list[k]! }));
@@ -247,7 +248,7 @@ export async function videoPrompts(llm: LlmProvider | null, a: { title: string; 
         ].join('\n'),
       }],
     });
-    const v = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? 'null') as { first?: unknown; extend?: unknown } | null;
+    const v = JSON.parse(jsonPart(res.text) ?? 'null') as { first?: unknown; extend?: unknown } | null;
     const first = typeof v?.first === 'string' ? v.first.trim().slice(0, 1200) : '';
     const extend = typeof v?.extend === 'string' ? v.extend.trim().slice(0, 1200) : '';
     // 作風と決まりが抜けていれば足す（推論の言い換えで落とさない）

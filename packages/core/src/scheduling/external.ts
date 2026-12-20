@@ -16,6 +16,7 @@ import type { PreparedCall, Tool, ToolContext } from '../tools/registry.js';
 import { common, opt, rArr, rBool, rNum, rStr } from '../tools/returns.js';
 import { enqueueJob } from '../engine/enqueue.js';
 import { AiLimitError } from '../usage/ai-usage.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 返事を待つ長さ（ミリ秒）。 */
 export const SCHEDULE_WAIT_MS = 7 * 86_400_000;
@@ -257,7 +258,7 @@ export async function readScheduleReply(llm: LlmProvider | null, candidates: Sch
         ].join('\n'),
       }],
     });
-    const v = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? 'null') as { choice?: unknown; note?: unknown } | null;
+    const v = JSON.parse(jsonPart(res.text) ?? 'null') as { choice?: unknown; note?: unknown } | null;
     if (!v) return guess;
     const n = typeof v.choice === 'number' ? v.choice : null;
     if (n !== null && n >= 1 && n <= candidates.length) return { choice: n - 1, note: null };

@@ -8,6 +8,7 @@
 import type { AttDay, AttTotals, PaySlip, PayTrialCompare, PayTrialRow } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
 import { aiAvailable } from '../llm/unconfigured.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 今の方法の表の項目。 */
 export const TRIAL_ITEMS = {
@@ -76,8 +77,8 @@ export async function mapTrialHeaders(headers: string[], llm?: LlmProvider): Pro
         { role: 'user', content: JSON.stringify(Object.fromEntries(unknown.map((m) => [String(m.i), m.header]))) },
       ],
     });
-    const m = res.text.match(/\{[\s\S]*\}/);
-    const parsed = m ? JSON.parse(m[0]) as Record<string, unknown> : {};
+    const m = jsonPart(res.text);
+    const parsed = m ? JSON.parse(m) as Record<string, unknown> : {};
     for (const u of unknown) {
       const f = parsed[String(u.i)];
       if (typeof f === 'string' && free.includes(f as TrialItem) && !used.has(f as TrialItem)) {

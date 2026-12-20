@@ -18,6 +18,7 @@ import { silentLogger, type Logger } from '../log/logger.js';
 import { answerOfSteps } from '../memory/work.js';
 import { CANCELLABLE, cancelRun } from '../engine/cancel.js';
 import { fillInputs } from './secretary.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 1 つの段取りの段の上限（Q-92）。 */
 export const PLAN_MAX_STEPS = 8;
@@ -150,7 +151,7 @@ export interface PlanDraft {
  * 推論の応答から段取りを取り出す。一覧に無い業務・後ろの段への依存・上限を超える段は落とす。
  */
 export function parsePlan(text: string, agents: AgentDefinition[]): PlanDraft {
-  const json = /\{[\s\S]*\}/.exec(text)?.[0];
+  const json = jsonPart(text);
   let raw: { steps?: unknown; cannot?: unknown } = {};
   try {
     raw = json ? JSON.parse(json) as typeof raw : {};

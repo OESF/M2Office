@@ -9,6 +9,7 @@
 import type { HrEmployee } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
 import { aiAvailable } from '../llm/unconfigured.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 顔写真の上限（画面で縮めてから送る）。 */
 export const HR_PHOTO_MAX_BYTES = 1024 * 1024;
@@ -61,10 +62,10 @@ const PROMPT = [
 
 /** 推論の答えから、名前と社員番号を取り出す。 */
 export function parseNameTag(text: string): { name: string; code: string } | null {
-  const m = text.match(/\{[\s\S]*\}/);
+  const m = jsonPart(text);
   if (!m) return null;
   try {
-    const o = JSON.parse(m[0]) as Record<string, unknown>;
+    const o = JSON.parse(m) as Record<string, unknown>;
     const s = (v: unknown) => (typeof v === 'string' && v.trim() && v.trim() !== 'null' ? v.trim().slice(0, 60) : '');
     const r = { name: s(o['name']), code: s(o['code']) };
     return r.name || r.code ? r : null;

@@ -13,6 +13,7 @@ import {
 import type { LlmProvider } from '../llm/provider.js';
 import { WebDataError, type WebData } from './data.js';
 import { jstToday } from './figures.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 見つけた直すべき所（置き場に入れる前の形）。 */
 export interface FindingDraft {
@@ -282,7 +283,7 @@ export async function writeSuggestions(llm: LlmProvider | null, items: FindingDr
         ].join('\n'),
       }],
     });
-    const v = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? 'null') as { items?: { key?: unknown; text?: unknown }[] } | null;
+    const v = JSON.parse(jsonPart(res.text) ?? 'null') as { items?: { key?: unknown; text?: unknown }[] } | null;
     for (const it of v?.items ?? []) {
       if (typeof it.key === 'string' && typeof it.text === 'string' && it.text.trim()) out.set(it.key, it.text.trim().slice(0, 600));
     }

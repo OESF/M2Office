@@ -10,6 +10,7 @@ import { DEFAULT_QUOTE_STYLE, type QuoteStyle } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
 import { aiAvailable } from '../llm/unconfigured.js';
 import { extractPdfText } from './pdf.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 見本として受け付ける形式。 */
 export type QuoteSampleKind = 'pdf' | 'png' | 'jpeg' | 'webp';
@@ -56,7 +57,7 @@ export async function readQuoteSample(
   }
   let o: Record<string, unknown>;
   try {
-    o = JSON.parse(/\{[\s\S]*\}/.exec(raw)?.[0] ?? '') as Record<string, unknown>;
+    o = JSON.parse(jsonPart(raw) ?? '') as Record<string, unknown>;
   } catch {
     return { error: '見本から書式を読み取れませんでした' };
   }

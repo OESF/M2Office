@@ -10,6 +10,7 @@ import {
 } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
 import type { PageContent } from './html.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 推論を使えるか（スタブと未設定は使わない）。 */
 export const canInfer = (llm: LlmProvider | null): llm is LlmProvider => !!llm && llm.name !== 'stub' && llm.name !== 'unconfigured';
@@ -18,8 +19,8 @@ export const canInfer = (llm: LlmProvider | null): llm is LlmProvider => !!llm &
 async function askJson<T>(llm: LlmProvider, lines: string[], tier: 'fast' | 'standard' = 'fast'): Promise<T | null> {
   try {
     const res = await llm.complete({ tier, messages: [{ role: 'user', content: lines.join('\n') }] });
-    const m = /\{[\s\S]*\}/.exec(res.text);
-    return m ? JSON.parse(m[0]) as T : null;
+    const m = jsonPart(res.text);
+    return m ? JSON.parse(m) as T : null;
   } catch {
     return null;
   }

@@ -53,6 +53,7 @@ import type { ExtRecordStore } from './store.js';
 import type { ExtensionVersionStore } from './versions.js';
 import type { ExtensionUsageStore } from './usage.js';
 import { searchTextOf, type Actor } from './service.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 推論が返す下書きの形。 */
 export interface ExtensionDraft {
@@ -2315,8 +2316,8 @@ async function chooseMoves(llm: LlmProvider | undefined, to: FieldDeclaration, v
         { role: 'user', content: JSON.stringify(values) },
       ],
     });
-    const m = res.text.match(/\{[\s\S]*\}/);
-    const parsed = m ? JSON.parse(m[0]) as Record<string, unknown> : {};
+    const m = jsonPart(res.text);
+    const parsed = m ? JSON.parse(m) as Record<string, unknown> : {};
     for (const v of values) {
       const c = parsed[v];
       if (typeof c === 'string' && (to.choices ?? []).includes(c)) out.set(v, c);

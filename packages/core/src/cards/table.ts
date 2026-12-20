@@ -10,6 +10,7 @@ import { EMPTY_CARD_FIELDS, type CardFields, type Contact, type ContactPhone, ty
 import type { LlmProvider } from '../llm/provider.js';
 import { aiAvailable } from '../llm/unconfigured.js';
 import { normalizePostal, parseEmails } from './read.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 表の 1 つの値。 */
 export type TableCell = string | number | boolean | null;
@@ -102,8 +103,8 @@ export async function mapCardHeaders(headers: string[], llm: LlmProvider | null)
         { role: 'user', content: JSON.stringify(Object.fromEntries(unknown.map(({ h, i }) => [String(i), h]))) },
       ],
     });
-    const m = /\{[\s\S]*\}/.exec(res.text);
-    const parsed = m ? (JSON.parse(m[0]) as Record<string, unknown>) : {};
+    const m = jsonPart(res.text);
+    const parsed = m ? (JSON.parse(m) as Record<string, unknown>) : {};
     for (const { i } of unknown) {
       const f = parsed[String(i)];
       if (typeof f !== 'string' || !(free as string[]).includes(f)) continue;

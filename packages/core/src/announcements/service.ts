@@ -31,6 +31,7 @@ import { designVoiceLine } from '../design/hints.js';
 import type { AnnouncementPatch, AnnouncementStore, StoredAnnouncement } from './store.js';
 import type { AnnouncementMail } from './mail.js';
 import { applyCondition, describeCondition, readCondition } from './recipients.js';
+import { jsonPart } from '../llm/json.js';
 
 /** サイネージの画面（サイネージ）とのつなぎ。 */
 export interface AnnouncementSignage {
@@ -470,7 +471,7 @@ export class AnnouncementService {
             ].join('\n'),
           }],
         });
-        const v = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? 'null') as { title?: string; body?: string; texts?: Partial<AnnouncementTexts> } | null;
+        const v = JSON.parse(jsonPart(res.text) ?? 'null') as { title?: string; body?: string; texts?: Partial<AnnouncementTexts> } | null;
         if (v?.title) patch.title = v.title;
         if (v?.body) patch.body = v.body;
         if (v?.texts) patch.texts = v.texts;

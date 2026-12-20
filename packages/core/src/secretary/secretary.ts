@@ -61,6 +61,7 @@ import { APPROVAL_STOP, APPROVAL_TALK_HOURS, correctedRequest, isApprovalCorrect
 import { answeredSite, isRestSiteAgent, isSiteAgent, namedSite, siteAskText, siteKeyOfAgent, type SiteOption } from './site-choice.js';
 import { definitionReviewed, reviewEstimateMinutes } from '../engine/review.js';
 import { disabledBuiltinIds } from '../extensions/hub.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 秘書がどの層で応答したか。計測と表示に使う（仕様書 第10.9.1節）。 */
 export type ResponseLayer = 'direct' | 'light' | 'full';
@@ -379,7 +380,7 @@ export class Secretary {
         { role: 'user', content: message },
       ],
     });
-    const json = /\{[\s\S]*\}/.exec(res.text)?.[0];
+    const json = jsonPart(res.text);
     const parsed = json ? (JSON.parse(json) as { todo?: unknown; due?: unknown }) : {};
     const title = typeof parsed.todo === 'string' ? parsed.todo.trim().slice(0, 60) : '';
     if (!title) return null;
@@ -1417,7 +1418,7 @@ export class Secretary {
           ],
         }).catch(() => null);
         try {
-          const o = JSON.parse(/\{[\s\S]*\}/.exec(r?.text ?? '')?.[0] ?? 'null') as { topic?: unknown; note?: unknown } | null;
+          const o = JSON.parse(jsonPart(r?.text ?? '') ?? 'null') as { topic?: unknown; note?: unknown } | null;
           if (!topic && typeof o?.topic === 'string') topic = o.topic.trim();
           if (!text && typeof o?.note === 'string') text = o.note.trim();
         } catch {
@@ -2172,7 +2173,7 @@ export async function fillInputs(
       ],
     });
     tokensUsed = res.tokensUsed;
-    const json = /\{[\s\S]*\}/.exec(res.text)?.[0];
+    const json = jsonPart(res.text);
     try {
       const parsed = json ? JSON.parse(json) as Record<string, unknown> : {};
       for (const k of keys) {

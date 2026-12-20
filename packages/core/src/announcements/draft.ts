@@ -7,6 +7,7 @@
 
 import { ANNOUNCEMENT_CHANNELS, ANNOUNCEMENT_LINE_MAX, ANNOUNCEMENT_SIGNAGE_NOTE, type AnnouncementChannel, type AnnouncementTexts } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 下書きの材料。 */
 export interface DraftInput {
@@ -215,7 +216,7 @@ export async function writeDraft(llm: LlmProvider | null, input: DraftInput): Pr
         ].filter(Boolean).join('\n'),
       }],
     });
-    const v = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? 'null') as Record<string, unknown> | null;
+    const v = JSON.parse(jsonPart(res.text) ?? 'null') as Record<string, unknown> | null;
     if (!v) return plain;
     const texts = (v['texts'] ?? {}) as Record<string, unknown>;
     const web = (texts['web'] ?? {}) as Record<string, unknown>;

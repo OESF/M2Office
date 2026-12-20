@@ -8,6 +8,7 @@
 
 import type { LlmProvider } from '../llm/provider.js';
 import { aiAvailable } from '../llm/unconfigured.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 通知書の 1 人分。 */
 export interface NoticeEntry {
@@ -45,11 +46,11 @@ const int = (v: unknown): number | null => {
 
 /** 推論の答えを通知書の読み取りにする。 */
 export function parseNoticeReading(text: string): NoticeReading {
-  const m = text.match(/\{[\s\S]*\}/);
+  const m = jsonPart(text);
   if (!m) return { status: 'not-notice' };
   let obj: Record<string, unknown>;
   try {
-    obj = JSON.parse(m[0]) as Record<string, unknown>;
+    obj = JSON.parse(m) as Record<string, unknown>;
   } catch {
     return { status: 'not-notice' };
   }

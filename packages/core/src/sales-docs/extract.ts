@@ -10,6 +10,7 @@ import { TAX_CATEGORY_LABELS, type SalesItem, type SalesParty, type TaxCategory 
 import type { LlmProvider } from '../llm/provider.js';
 import { aiAvailable } from '../llm/unconfigured.js';
 import { partyKey } from './store.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 注文書から読んだ項目。 */
 export interface OrderReading {
@@ -149,7 +150,7 @@ function mergeFound(found: Record<string, unknown>[]): Record<string, unknown> {
 /** 推論の答えから最初の `{...}` を読む。 */
 function parseObject(text: string): Record<string, unknown> | null {
   try {
-    return JSON.parse(/\{[\s\S]*\}/.exec(text)?.[0] ?? 'null') as Record<string, unknown> | null;
+    return JSON.parse(jsonPart(text) ?? 'null') as Record<string, unknown> | null;
   } catch {
     return null;
   }

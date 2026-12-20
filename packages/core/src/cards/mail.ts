@@ -10,6 +10,7 @@
 import { ANSWER_GUARD } from '../llm/material.js';
 import type { Contact, WritingStyle } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
+import { jsonPart } from '../llm/json.js';
 
 /** お礼のメールの材料。 */
 export interface ThanksMailInput {
@@ -72,8 +73,8 @@ export async function draftThanksMail(llm: LlmProvider | null, input: ThanksMail
         },
       ],
     });
-    const m = res.text.match(/\{[\s\S]*\}/);
-    const v = m ? JSON.parse(m[0]) as { subject?: unknown; body?: unknown } : {};
+    const m = jsonPart(res.text);
+    const v = m ? JSON.parse(m) as { subject?: unknown; body?: unknown } : {};
     if (typeof v.subject === 'string' && v.subject.trim() && typeof v.body === 'string' && v.body.trim()) {
       return { subject: v.subject.trim().slice(0, 120), body: v.body.trim().slice(0, ANSWER_GUARD) };
     }

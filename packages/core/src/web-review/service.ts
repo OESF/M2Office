@@ -25,6 +25,7 @@ import type { WebReviewColumns } from './columns.js';
 import type { InquiryCounts } from '../inquiries/links.js';
 import type { CompetitorLinks } from '../competitors/links.js';
 import { openMailbox } from '../inquiries/mailbox.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 処理に要るもの。 */
 export interface WebReviewServiceDeps {
@@ -164,7 +165,7 @@ export async function writeReport(llm: LlmProvider | null, f: WebReviewFigures, 
         ].join('\n'),
       }],
     });
-    const v = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? 'null') as Record<string, unknown> | null;
+    const v = JSON.parse(jsonPart(res.text) ?? 'null') as Record<string, unknown> | null;
     if (!v) return plain;
     const t = (x: unknown, max: number) => (typeof x === 'string' ? x.trim().slice(0, max) : '');
     const next = Array.isArray(v['next']) ? (v['next'] as unknown[]).map((x) => t(x, 200)).filter(Boolean).slice(0, 3) : [];

@@ -28,6 +28,7 @@ import type { InquiryPatch, InquiryQuery, InquiryStore, StoredReply } from './st
 import { MAILBOX_KIND, MailboxUnavailableError, openMailbox, type MailItem, type Mailbox, type MailboxDeps } from './mailbox.js';
 import { readMail, sentSummary, type MailReading } from './mail.js';
 import { LINE_KIND, LINE_THREAD_DAYS, LineApiClient, LineUnavailableError, MockLineClient, openLine, readLine, verifyLineSignature, type LineDeps } from './line.js';
+import { jsonPart } from '../llm/json.js';
 
 /** LINE 公式アカウントが残した記録の名前（利用者ではない）。 */
 
@@ -1243,7 +1244,7 @@ export class InquiryService {
         ].join('\n'),
       }],
     });
-    const v = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? 'null') as { knowledge?: unknown; title?: unknown; body?: unknown } | null;
+    const v = JSON.parse(jsonPart(res.text) ?? 'null') as { knowledge?: unknown; title?: unknown; body?: unknown } | null;
     if (!v || v.knowledge !== true) return null;
     const title = stripSensitive(typeof v.title === 'string' ? v.title.trim().slice(0, 30) : '').text;
     const body = stripSensitive(typeof v.body === 'string' ? v.body.trim().slice(0, 600) : '').text;
@@ -1513,7 +1514,7 @@ export class InquiryService {
           ].join('\n'),
         }],
       });
-      const v = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? '{}') as { topics?: { topic?: unknown; ids?: unknown }[] };
+      const v = JSON.parse(jsonPart(res.text) ?? '{}') as { topics?: { topic?: unknown; ids?: unknown }[] };
       const used = new Set<number>();
       const topics: InquiryFaqTopic[] = [];
       for (const t of v.topics ?? []) {

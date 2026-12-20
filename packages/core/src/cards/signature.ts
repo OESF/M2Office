@@ -20,6 +20,7 @@ import type { MailSummary, WorkspaceConnector } from '../connectors/types.js';
 import { silentLogger, type Logger } from '../log/logger.js';
 import { normalizePostal } from './read.js';
 import type { CardViewer, ContactPatch, ContactStore, SignatureState, SignatureTarget } from './store.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 同じ連絡先について推論を呼ぶ間隔（7 日に 1 度まで）。 */
 export const SIGNATURE_RECHECK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -126,11 +127,11 @@ export const SIGNATURE_PROMPT = [
 
 /** 推論の答えを読む。署名が無い・読めなければ `null`。 */
 export function parseSignature(text: string): SignatureReading | null {
-  const m = /\{[\s\S]*\}/.exec(text);
+  const m = jsonPart(text);
   if (!m) return null;
   let o: Record<string, unknown>;
   try {
-    o = JSON.parse(m[0]) as Record<string, unknown>;
+    o = JSON.parse(m) as Record<string, unknown>;
   } catch {
     return null;
   }

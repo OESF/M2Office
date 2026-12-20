@@ -10,6 +10,7 @@ import { materialParts } from '../llm/material.js';
 import { CONTRACT_KIND_LABELS, type ContractKind, type ContractUnknownField } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
 import { aiAvailable } from '../llm/unconfigured.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 契約書から取り出した項目。 */
 export interface ContractReading {
@@ -157,7 +158,7 @@ export function readContractByRule(text: string, company: string): ContractReadi
 /** 推論の答えから最初の `{...}` を読む。 */
 function parseObject(text: string): Record<string, unknown> | null {
   try {
-    return JSON.parse(/\{[\s\S]*\}/.exec(text)?.[0] ?? 'null') as Record<string, unknown> | null;
+    return JSON.parse(jsonPart(text) ?? 'null') as Record<string, unknown> | null;
   } catch {
     return null;
   }

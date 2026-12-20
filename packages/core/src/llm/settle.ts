@@ -21,13 +21,13 @@ export class LlmCutOffError extends Error {
 export const isCut = (res: { finishReason?: string }): boolean => res.finishReason === 'length' || res.finishReason === 'MAX_TOKENS';
 
 /** 答えの JSON の部分（```` ```json ```` の囲みを除く）。JSON で始まっていなければ `null`。 */
-function jsonPart(text: string): string | null {
+function wholeJson(text: string): string | null {
   const t = text.trim().replace(/^```[a-z]*\s*/i, '').replace(/\s*```$/, '');
   return /^[{[]/.test(t) ? t : null;
 }
 
 function broken(text: string): boolean {
-  const j = jsonPart(text);
+  const j = wholeJson(text);
   if (j === null) return false;
   try { JSON.parse(j); return false; } catch { return true; }
 }
@@ -43,7 +43,7 @@ export function settleLlm(inner: LlmProvider): LlmProvider {
     const first = await ask();
     if (!isCut(first)) return first;
     if (!first.text.trim()) throw new LlmCutOffError();
-    if (jsonPart(first.text) === null) return { ...first, text: first.text + CUT_NOTE };
+    if (wholeJson(first.text) === null) return { ...first, text: first.text + CUT_NOTE };
     if (!broken(first.text)) return first;
     const second = await ask();
     if (!second.text.trim() || (isCut(second) && broken(second.text))) throw new LlmCutOffError();

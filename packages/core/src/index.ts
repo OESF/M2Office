@@ -30,6 +30,7 @@ export {
 export { OpenAiCompatibleProvider, LlmRequestError, DEFAULT_EMBEDDING_MODEL, transcribePrompt } from './llm/gemini.js';
 export type { GeminiModelMap } from './llm/gemini.js';
 export { AI_WAIT_MS, aiWait } from './llm/wait.js';
+export { jsonPart } from './llm/json.js';
 export { MATERIAL_CHARS, MATERIAL_CHARS_LOCAL, material, materialParts } from './llm/material.js';
 export { CUT_NOTE, LlmCutOffError, settleLlm } from './llm/settle.js';
 

@@ -8,6 +8,7 @@
 import type { YeaDeclaration } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
 import { aiAvailable } from '../llm/unconfigured.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 読める保険料の種類（申告の欄の名前）。 */
 export type CertificateKind = keyof YeaDeclaration['insurance'];
@@ -40,11 +41,11 @@ const int = (v: unknown): number | null => {
 
 /** 推論の答えを読み取りの結果にする。 */
 export function parseCertificate(text: string): CertificateReading {
-  const m = text.match(/\{[\s\S]*\}/);
+  const m = jsonPart(text);
   if (!m) return { status: 'unreadable', reason: '控除証明書として読めませんでした' };
   let obj: Record<string, unknown>;
   try {
-    obj = JSON.parse(m[0]) as Record<string, unknown>;
+    obj = JSON.parse(m) as Record<string, unknown>;
   } catch {
     return { status: 'unreadable', reason: '控除証明書として読めませんでした' };
   }

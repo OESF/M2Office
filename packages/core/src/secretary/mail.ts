@@ -5,6 +5,8 @@
  * どの頼みがメールの確認かは、層 2 の読み取りが決める（言葉の一覧で決めない。第49.5節）。
  */
 
+import { jsonPart } from '../llm/json.js';
+
 /** 振り分けの 4 つ（第10.9.6節「メールの確認」）。並べる順。 */
 export const MAIL_GROUPS = [
   { id: 'reply', label: '返信が要る' },
@@ -48,10 +50,10 @@ export function senderName(from: string): string {
  */
 export function parseMailVerdicts(text: string, count: number): MailVerdict[] {
   const out: MailVerdict[] = Array.from({ length: count }, () => ({ group: 'read' as MailGroup, reason: '', due: '' }));
-  const m = text.match(/\{[\s\S]*\}/);
+  const m = jsonPart(text);
   if (!m) return out;
   try {
-    const o = JSON.parse(m[0]) as { items?: { i?: unknown; group?: unknown; reason?: unknown; due?: unknown }[] };
+    const o = JSON.parse(m) as { items?: { i?: unknown; group?: unknown; reason?: unknown; due?: unknown }[] };
     for (const x of o.items ?? []) {
       const i = Number(x.i);
       if (!Number.isInteger(i) || i < 0 || i >= count) continue;

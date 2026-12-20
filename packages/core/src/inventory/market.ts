@@ -19,6 +19,7 @@ import type { Repository } from '../repository/types.js';
 import type { LlmProvider } from '../llm/provider.js';
 import type { ResearchProvider } from '../research/provider.js';
 import type { InventoryService } from './service.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 中央値からこの割合（%）の内を相場並みとする。 */
 export const MARKET_FAIR_PCT = 10;
@@ -158,7 +159,7 @@ export async function researchItemPrice(
   let parsed: { offers?: { source?: unknown; shop?: unknown; price?: unknown; taxIncluded?: unknown }[]; discontinued?: unknown };
   try {
     const res = await llm.complete({ tier: 'fast', messages: [{ role: 'user', content: prompt }] });
-    parsed = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? '{}');
+    parsed = JSON.parse(jsonPart(res.text) ?? '{}');
   } catch {
     return { status: 'none', sources: [] };
   }
@@ -220,7 +221,7 @@ export async function researchItemPurchase(
   let parsed: { offers?: { source?: unknown; shop?: unknown; price?: unknown; pack?: unknown; taxIncluded?: unknown }[]; discontinued?: unknown };
   try {
     const res = await llm.complete({ tier: 'fast', messages: [{ role: 'user', content: prompt }] });
-    parsed = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? '{}');
+    parsed = JSON.parse(jsonPart(res.text) ?? '{}');
   } catch {
     return { status: 'none', sources: [] };
   }

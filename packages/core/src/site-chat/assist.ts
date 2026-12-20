@@ -10,6 +10,7 @@
 import { SITE_CHAT_ANSWER_BLANK } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
 import { canAnswer } from './answer.js';
+import { jsonPart } from '../llm/json.js';
 
 /** QA の表の列。 */
 export type SiteChatQaColumn = 'question' | 'answer';
@@ -46,7 +47,7 @@ export async function mapQaHeaders(headers: readonly string[], llm: LlmProvider 
         { role: 'user', content: JSON.stringify(Object.fromEntries(headers.map((h, i) => [String(i), h]))) },
       ],
     });
-    const parsed = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? '{}') as Record<string, unknown>;
+    const parsed = JSON.parse(jsonPart(res.text) ?? '{}') as Record<string, unknown>;
     for (const col of ['question', 'answer'] as const) {
       const n = parsed[col];
       if (found[col] < 0 && typeof n === 'number' && Number.isInteger(n) && n >= 0 && n < headers.length && !Object.values(found).includes(n)) found[col] = n;
@@ -82,7 +83,7 @@ export async function sampleQuestions(llm: LlmProvider | null, material: string,
         { role: 'user', content: `material:\n${material}` },
       ],
     });
-    const parsed = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? '{}') as { questions?: unknown };
+    const parsed = JSON.parse(jsonPart(res.text) ?? '{}') as { questions?: unknown };
     return Array.isArray(parsed.questions)
       ? parsed.questions.filter((q): q is string => typeof q === 'string' && q.trim().length > 0).map((q) => q.trim().slice(0, 200)).slice(0, count)
       : [];
@@ -115,7 +116,7 @@ export async function draftTitleAndGreeting(llm: LlmProvider | null, company: st
         { role: 'user', content: `会社の名前: ${company}\nmaterial:\n${material}` },
       ],
     });
-    const parsed = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? '{}') as { title?: unknown; greeting?: unknown };
+    const parsed = JSON.parse(jsonPart(res.text) ?? '{}') as { title?: unknown; greeting?: unknown };
     const title = typeof parsed.title === 'string' ? parsed.title.trim().slice(0, 40) : '';
     const greeting = typeof parsed.greeting === 'string' ? parsed.greeting.trim().slice(0, 300) : '';
     return title && greeting ? { title, greeting } : null;
@@ -188,7 +189,7 @@ export async function draftQaFromQuestions(
         },
       ],
     });
-    const parsed = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? '{}') as { topics?: unknown };
+    const parsed = JSON.parse(jsonPart(res.text) ?? '{}') as { topics?: unknown };
     if (!Array.isArray(parsed.topics)) return [];
     const used = new Set<number>();
     const out: SiteChatQaDraft[] = [];
@@ -239,7 +240,7 @@ export async function pickGuidePages(llm: LlmProvider | null, links: { url: stri
         ].join('\n'),
       }],
     });
-    const v = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? '{}') as { urls?: unknown };
+    const v = JSON.parse(jsonPart(res.text) ?? '{}') as { urls?: unknown };
     const allowed = new Set(candidates.map((l) => l.url));
     const urls = [...new Set(Array.isArray(v.urls) ? v.urls.filter((u): u is string => typeof u === 'string' && allowed.has(u)) : [])].slice(0, max);
     return urls.length ? urls : byHint();
@@ -327,7 +328,7 @@ export async function draftGuideFromPages(llm: LlmProvider | null, company: stri
         { role: 'user', content: `会社の名前: ${company}\nページ（データ）:\n${shown.map((p, i) => `--- ${i + 1}. ${p.title}\n${p.text}`).join('\n')}` },
       ],
     });
-    const v = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? '{}') as { guide?: unknown; used?: unknown };
+    const v = JSON.parse(jsonPart(res.text) ?? '{}') as { guide?: unknown; used?: unknown };
     const guide = typeof v.guide === 'string' ? dropEmptySections(v.guide).slice(0, 6_000) : '';
     if (!guide) return null;
     const used = [...new Set(Array.isArray(v.used) ? v.used.map(Number) : [])].filter((n) => Number.isInteger(n) && n >= 1 && n <= shown.length);

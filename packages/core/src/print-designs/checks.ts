@@ -7,6 +7,7 @@
 import type { PrintCheck, PrintCopy } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
 import { aiAvailable } from '../llm/unconfigured.js';
+import { jsonPart } from '../llm/json.js';
 
 const WEEK = ['日', '月', '火', '水', '木', '金', '土'];
 
@@ -84,7 +85,7 @@ export async function aiChecks(llm: LlmProvider, copy: PrintCopy, kindLabel: str
         { role: 'user', content: JSON.stringify({ 見出し: copy.headline, ひとこと: copy.sub, 本文: copy.body, 期間: copy.period, 値段: copy.price, 注意書き: copy.note, '1 枚ごと': copy.pieces }) },
       ],
     });
-    const o = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? 'null') as { items?: unknown } | null;
+    const o = JSON.parse(jsonPart(res.text) ?? 'null') as { items?: unknown } | null;
     return (Array.isArray(o?.items) ? o!.items as Record<string, unknown>[] : [])
       .filter((x) => (x['kind'] === 'typo' || x['kind'] === 'law') && typeof x['message'] === 'string' && x['message'].trim())
       .slice(0, 8)

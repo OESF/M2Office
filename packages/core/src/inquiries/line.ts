@@ -13,6 +13,7 @@ import type { LlmProvider } from '../llm/provider.js';
 import type { Repository } from '../repository/types.js';
 import type { SecretBox } from '../secrets/box.js';
 import { dueFrom, hasSensitive, stripSensitive, type Today } from './extract.js';
+import { jsonPart } from '../llm/json.js';
 
 /** LINE のチャネルの秘密の値の種類（会社の接続）。 */
 export const LINE_KIND = 'line' as const;
@@ -279,7 +280,7 @@ export async function readLine(llm: LlmProvider | null, text: string, today: Tod
         ].join('\n'),
       }],
     });
-    const v = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? 'null') as Record<string, unknown> | null;
+    const v = JSON.parse(jsonPart(res.text) ?? 'null') as Record<string, unknown> | null;
     if (!v) return guess;
     const task = (v['task'] ?? {}) as Record<string, unknown>;
     const summary = stripSensitive(s(v['summary'], 400));

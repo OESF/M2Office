@@ -22,6 +22,7 @@ import type { SecretBox } from '../secrets/box.js';
 import { silentLogger, type Logger } from '../log/logger.js';
 import type { CardViewer } from './store.js';
 import { openMailbox, type MailboxDeps } from '../inquiries/mailbox.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 1 回の配信の宛先の上限（初めの値）。 */
 export const BULK_MAX_RECIPIENTS = 100;
@@ -192,8 +193,8 @@ export async function judgeAdvertising(llm: LlmProvider | null, subject: string,
         { role: 'user', content: JSON.stringify({ subject, body: material(body, llm) }) },
       ],
     });
-    const m = /\{[\s\S]*\}/.exec(res.text);
-    const o = m ? (JSON.parse(m[0]) as Record<string, unknown>) : {};
+    const m = jsonPart(res.text);
+    const o = m ? (JSON.parse(m) as Record<string, unknown>) : {};
     return o['advertising'] !== false;
   } catch {
     return true;

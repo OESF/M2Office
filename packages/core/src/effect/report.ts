@@ -6,6 +6,7 @@
 
 import type { EffectFigures, EffectReport, EffectReportBody } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 分を「12.5 時間」の形にする。 */
 export const hoursText = (minutes: number) => `${(Math.round((minutes / 60) * 10) / 10).toLocaleString('ja-JP')} 時間`;
@@ -93,7 +94,7 @@ export async function writeEffectReport(llm: LlmProvider | null, f: EffectFigure
         ].join('\n'),
       }],
     });
-    const v = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? 'null') as Record<string, unknown> | null;
+    const v = JSON.parse(jsonPart(res.text) ?? 'null') as Record<string, unknown> | null;
     if (!v) return plain;
     const t = (x: unknown, max: number) => (typeof x === 'string' ? x.trim().slice(0, max) : '');
     const list = (x: unknown, n: number, max: number) => (Array.isArray(x) ? x.map((y) => t(y, max)).filter(Boolean).slice(0, n) : []);

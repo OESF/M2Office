@@ -11,6 +11,7 @@ import type { LlmProvider } from '../llm/provider.js';
 import type { ResearchProvider } from '../research/provider.js';
 import type { InventoryStore } from './store.js';
 import { WEEKDAY_WEEKS, weekdayWeights } from './forecast.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 倍率の幅。 */
 export const DEMAND_FACTOR_MIN = 0.5;
@@ -86,7 +87,7 @@ export async function askDemandFactors(llm: LlmProvider | null, bases: DemandBas
           ].join('\n'),
         }],
       });
-      const arr = JSON.parse(/\[[\s\S]*\]/.exec(res.text)?.[0] ?? '[]') as { id?: unknown; factor?: unknown; note?: unknown }[];
+      const arr = JSON.parse(jsonPart(res.text, '[') ?? '[]') as { id?: unknown; factor?: unknown; note?: unknown }[];
       for (const x of arr) {
         if (typeof x.id !== 'string' || !out.has(x.id) || typeof x.factor !== 'number' || !Number.isFinite(x.factor)) continue;
         out.set(x.id, { factor: round2(clamp(x.factor)), note: typeof x.note === 'string' ? x.note.trim().slice(0, 40) : '' });

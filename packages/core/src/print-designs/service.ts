@@ -31,6 +31,7 @@ import { renderSvgPng } from '../columns/cover.js';
 import { pagePng, previewPng, toCanvaPdf, toPdf } from './render.js';
 import { PRINT_DESIGN_LIST_ALL, type PrintDesignStore, type StoredDesign } from './store.js';
 import { imageModel } from '../llm/models.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 操作する人。 */
 export interface PrintViewer {
@@ -352,7 +353,7 @@ export class PrintDesignService {
       return fallback();
     }
     try {
-      const o = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? 'null') as Record<string, unknown> | null;
+      const o = JSON.parse(jsonPart(res.text) ?? 'null') as Record<string, unknown> | null;
       if (!o) return fallback();
       const kind = hint.kind ?? (Object.keys(PRINT_KIND_LABELS).includes(String(o['kind'])) && o['kind'] !== 'tags' ? o['kind'] as PrintKind : kind0);
       const sz = hint.size ?? (String(o['size']) as PrintSize);
@@ -809,7 +810,7 @@ export class PrintDesignService {
             { role: 'user', content: text },
           ],
         });
-        const o = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? 'null') as Record<string, unknown> | null;
+        const o = JSON.parse(jsonPart(res.text) ?? 'null') as Record<string, unknown> | null;
         if (o) {
           const copyPatch = (o['copy'] && typeof o['copy'] === 'object' ? o['copy'] : {}) as Record<string, unknown>;
           next = {
@@ -946,7 +947,7 @@ export class PrintDesignService {
             { role: 'user', content: text || '今年の日付で作り直して' },
           ],
         });
-        const o = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? 'null') as Record<string, unknown> | null;
+        const o = JSON.parse(jsonPart(res.text) ?? 'null') as Record<string, unknown> | null;
         if (o?.['copy'] && typeof o['copy'] === 'object') copy = cleanCopy(o['copy'] as Record<string, unknown>, v.copy);
         const date = (x: unknown) => { const y = s(x, 10); return DATE.test(y) ? y : null; };
         postFrom = date(o?.['postFrom']);

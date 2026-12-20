@@ -8,6 +8,7 @@
 
 import { columnIndustryName, type ColumnRuleSet } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 選ぶ材料。 */
 export interface RuleClues {
@@ -68,7 +69,7 @@ export async function inferRuleSets(llm: LlmProvider | null, c: RuleClues): Prom
   if (llm && llm.name !== 'stub' && llm.name !== 'unconfigured') {
     try {
       const res = await llm.complete({ tier: 'fast', messages: [{ role: 'user', content: rulesPrompt(c) }] });
-      const v = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? '{}') as { rules?: unknown };
+      const v = JSON.parse(jsonPart(res.text) ?? '{}') as { rules?: unknown };
       if (Array.isArray(v.rules)) for (const r of v.rules) if (ORDER.includes(r as ColumnRuleSet)) guessed.add(r as ColumnRuleSet);
     } catch {
       // 決まった言葉の選び方だけにする

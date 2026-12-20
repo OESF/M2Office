@@ -11,6 +11,7 @@ import type { LlmProvider } from '../llm/provider.js';
 import type { PageFetcher } from '../competitors/fetcher.js';
 import { RobotsCache } from '../competitors/robots.js';
 import { readHtml } from '../competitors/html.js';
+import { jsonPart } from '../llm/json.js';
 
 // ---- 予定表 ----------------------------------------------------------------------------------
 
@@ -120,7 +121,7 @@ export async function writeThemes(llm: LlmProvider | null, m: ThemeMaterials, ma
         ].filter(Boolean).join('\n'),
       }],
     });
-    const v = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? 'null') as { themes?: { theme?: unknown; why?: unknown; source?: unknown; ref?: unknown }[] } | null;
+    const v = JSON.parse(jsonPart(res.text) ?? 'null') as { themes?: { theme?: unknown; why?: unknown; source?: unknown; ref?: unknown }[] } | null;
     const sources: ColumnThemeSource[] = ['topic', 'season', 'search', 'competitor', 'question', 'news'];
     const list = (v?.themes ?? []).map((t): ThemeIdea => {
       const source = (sources.includes(t.source as ColumnThemeSource) ? t.source : 'topic') as ColumnThemeSource;

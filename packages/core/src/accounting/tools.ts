@@ -265,7 +265,7 @@ export const accountingTax: Tool = {
   async invoke(args, ctx) {
     const service = ctx.accounting?.service;
     if (!service || !(await service.canView(who(ctx)))) return UNAVAILABLE;
-    const answers = Array.isArray(args['answers']) ? Object.fromEntries(args['answers'].flatMap((a: unknown) => { const m = /^\s*(\w+)\s*[=:：＝]\s*(.+)$/s.exec(str(a)); return m ? [[m[1], m[2]]] : []; })) : {};
+    const answers = Array.isArray(args['answers']) ? Object.fromEntries(args['answers'].flatMap((a: unknown) => { const m = /^(\w{1,60})\s{0,9}[=:：＝]/.exec(str(a)); const v = m ? str(a).slice(m[0].length).trim() : ''; return m && v ? [[m[1], v]] : []; })) : {};
     const r = await service.tax.ask(who(ctx), str(args['id']) ? { id: args['id'], answers, wrong: args['wrong'] } : { question: args['question'] });
     if ('error' in r) return { available: false, reason: r.error };
     if ('advice' in r) return { available: false, reason: '税の決まりの質問ではありません。経営の相談は accounting.advise、税金の見込みは accounting.outlook で答えてください' };

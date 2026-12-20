@@ -11,6 +11,7 @@
 import type { CardFields, Contact, ContactScope } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
 import type { CardViewer, ContactStore } from './store.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 見分けの結果。 */
 export interface IdentityMatch {
@@ -65,9 +66,9 @@ export async function judgeSamePerson(llm: LlmProvider, a: CardFields, b: CardFi
         { role: 'user', content: `名刺 A: ${brief(a)}\n名刺 B: ${brief(b)}` },
       ],
     });
-    const m = res.text.match(/\{[\s\S]*\}/);
+    const m = jsonPart(res.text);
     if (!m) return false;
-    const v = JSON.parse(m[0]) as { same?: unknown; sure?: unknown };
+    const v = JSON.parse(m) as { same?: unknown; sure?: unknown };
     return v.same === true && v.sure === true;
   } catch {
     return false;

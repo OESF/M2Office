@@ -72,8 +72,9 @@ export function readTaxPage(html: string, url: string, readAt: string): TaxPage 
 export function readTaxIndex(html: string, url: string = TAX_INDEX_URL): TaxIndexRow[] {
   const seen = new Map<string, TaxIndexRow>();
   for (const l of pageLines(html, url)) {
-    if (!l.url?.startsWith(HOST)) continue;
-    const { pathname } = new URL(l.url);
+    if (!l.url || !URL.canParse(l.url)) continue;
+    const { origin, pathname } = new URL(l.url);
+    if (origin !== HOST) continue;
     const code = (COMPANY_PAGE.exec(pathname) ?? CASE_PAGE.exec(pathname))?.[2];
     if (code) seen.set(code, { code, title: l.text.replace(/^[\d\s-]+/, '').slice(0, 120), url: l.url });
   }

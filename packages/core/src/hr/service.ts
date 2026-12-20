@@ -22,6 +22,7 @@ import { aiAvailable } from '../llm/unconfigured.js';
 import type { EmployeeRecord, HrPhoto, HrStore } from './store.js';
 import { HR_PHOTO_MAX_BYTES, matchPhoto, photoMime } from './photos.js';
 import { hireProcedures, leaveProcedures, type ProcedureSubject } from './procedures.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 取り込める行の上限（想定は 100 人まで。第30.1.1節）。 */
 export const HR_IMPORT_MAX_ROWS = 1000;
@@ -646,8 +647,8 @@ export class HrService {
           { role: 'user', content: JSON.stringify(Object.fromEntries(unknown.map((m) => [String(m.i), m.header]))) },
         ],
       });
-      const m = res.text.match(/\{[\s\S]*\}/);
-      const parsed = m ? JSON.parse(m[0]) as Record<string, unknown> : {};
+      const m = jsonPart(res.text);
+      const parsed = m ? JSON.parse(m) as Record<string, unknown> : {};
       for (const u of unknown) {
         const f = parsed[String(u.i)];
         if (typeof f === 'string' && free.includes(f as HrImportField) && !used.has(f as HrImportField)) {

@@ -11,7 +11,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SECRETARY_COMMAND_CHARS, SECRETARY_MESSAGE_MAX, SECRETARY_MESSAGE_TOO_LONG } from '@m2office/shared';
-import { MockWorkspaceConnector, OFFICIAL_AGENTS, Secretary, UnconfiguredLlmProvider, commandText, type Repository } from '../src/index.js';
+import { MockWorkspaceConnector, OFFICIAL_AGENTS, Secretary, UnconfiguredLlmProvider, commandText, jsonPart, type Repository } from '../src/index.js';
 import { signageRequest } from '../src/secretary/signage.js';
 import { attendanceRequest } from '../src/secretary/attendance.js';
 import { partyFromText } from '../src/inquiries/line.js';
@@ -187,6 +187,7 @@ test('推論の答えから JSON を取り出す処理と、差出人の <> を�
   const big = 2 * 1024 * 1024;
   for (const [name, f] of [
     ['振り分けの答え', () => parseInbound('{'.repeat(big), 1)], ['カテゴリーの頼みの答え', () => parseCategoryActions('{'.repeat(big), new Set())],
+    ['AI の答えの JSON', () => jsonPart('{'.repeat(big))], ['AI の答えの JSON（並び）', () => jsonPart('['.repeat(big), '[')],
     ['差出人', () => addressOf('<='.repeat(big / 2))],
     ['経費の相手の人数', () => checkRules({ amount: 9, date: null, categoryId: 'meal', attendees: '9'.repeat(big), receipt: null }, [PER_PERSON], '2026-12-19')],
     ['経費の相手の人数（空白）', () => checkRules({ amount: 9, date: null, categoryId: 'meal', attendees: `1${' '.repeat(big)}`, receipt: null }, [PER_PERSON], '2026-12-19')],

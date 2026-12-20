@@ -13,6 +13,7 @@ import { aiAvailable } from '../llm/unconfigured.js';
 import { jstDate, shiftDate } from '../hr/attendance.js';
 import { parseLeaveDate } from './attendance.js';
 import { jstRange, kindOfName, type BookResult, type CalendarResult, type NoneFree, type ReservationService } from '../reservations/service.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 秘書が予約を使うのに要るもの。 */
 export interface ReservationSecretaryDeps {
@@ -197,7 +198,7 @@ async function readByLlm(llm: LlmProvider, message: string, today: string, names
         { role: 'user', content: message.slice(0, 500) },
       ],
     });
-    const o = JSON.parse(/\{[\s\S]*\}/.exec(res.text)?.[0] ?? 'null') as Record<string, unknown> | null;
+    const o = JSON.parse(jsonPart(res.text) ?? 'null') as Record<string, unknown> | null;
     if (!o) return null;
     const d = typeof o['date'] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(o['date']) ? o['date'] : undefined;
     const hm = (v: unknown) => (typeof v === 'string' && /^([01]\d|2[0-4]):[0-5]\d$/.test(v) ? v : undefined);

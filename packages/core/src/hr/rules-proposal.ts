@@ -10,6 +10,7 @@ import type { HrSettings } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
 import { aiAvailable } from '../llm/unconfigured.js';
 import { itemRule } from './payroll.js';
+import { jsonPart } from '../llm/json.js';
 
 /** 案の 1 項目。 */
 export interface ProposalField {
@@ -61,11 +62,11 @@ const yesNo = (b: boolean) => (b ? 'する' : 'しない');
  * @param current 今の会社の設定
  */
 export function parseProposal(text: string, current: HrSettings): ProposalField[] {
-  const m = text.match(/\{[\s\S]*\}/);
+  const m = jsonPart(text);
   if (!m) return [];
   let raw: Raw;
   try {
-    raw = JSON.parse(m[0]) as Raw;
+    raw = JSON.parse(m) as Raw;
   } catch {
     return [];
   }
@@ -134,7 +135,7 @@ function mergeAnswers(answers: string[]): string {
   const out: Raw = {};
   for (const a of answers) {
     try {
-      const raw = JSON.parse(/\{[\s\S]*\}/.exec(a)?.[0] ?? '{}') as Raw;
+      const raw = JSON.parse(jsonPart(a) ?? '{}') as Raw;
       for (const [k, v] of Object.entries(raw)) if (v?.value !== undefined && v.value !== null && out[k] === undefined) out[k] = v;
     } catch { /* 読めなかった部分は案にしない */ }
   }
