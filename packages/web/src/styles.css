@@ -3848,6 +3848,12 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .bk-whatif form, .bk-result { margin-top: calc(10px * var(--space-scale)); display: flex; gap: calc(8px * var(--space-scale)); }
 .bk-result { flex-direction: column; }
 .bk-step { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; padding: calc(11px * var(--space-scale)) calc(12px * var(--space-scale)); }
+/* 言葉の列に 16 文字ほどの幅を残し、足りなければ状態を下の行へ送る */
+.bk-deadline .bk-step { flex-wrap: wrap; }
+.bk-deadline .bk-step > span:first-child { flex: 1 1 16em; min-width: 0; overflow-wrap: anywhere; }
+.bk-deadline .bk-step .small { display: block; margin-top: 2px; }
+.bk-deadline .bk-effect dd { font-weight: 400; overflow-wrap: anywhere; }
+.bk-deadline .bk-inline { display: flex; flex-direction: row; align-items: center; gap: 8px; }
 .bk-state { flex: none; font-size: calc(13px * var(--font-scale)); color: var(--muted); }
 .bk-state.is-posted, .bk-state.is-confirmed { color: var(--ok); }
 .bk-state.is-stale { color: var(--warn); font-weight: 600; }

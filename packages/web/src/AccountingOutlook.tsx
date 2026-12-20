@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { BK_MEASURE_KINDS, BK_OUTLOOK_LIMITS, BK_PLAN_KINDS, bkShiftMonth, type BkMeasure, type BkMeasureAsk, type BkOutlookFacts, type BkOutlookSaved, type BkOutlookTotals, type BkOutlookView, type BkPlanDraft, type BkPlanKind, type BkRange } from '@m2office/shared';
 import type { AccountingTab } from './Accounting.js';
 import { monthText } from './AccountingEntry.js';
+import { AccountingDeadlines } from './AccountingDeadlines.js';
 import { Day, Pick, Yen } from './AccountingReturnParts.js';
 import { api, describeError } from './api.js';
 import { yen, ExpenseNoteText, type ExpenseNote } from './ExpenseForm.js';
@@ -63,6 +64,7 @@ export function AccountingOutlook({ changeKey, onTab }: { changeKey: string; onT
           <div className="row"><button className="btn ghost small" onClick={() => onTab('closing')}>決算を開く</button></div>
         </section>
       )}
+      <AccountingDeadlines changeKey={changeKey} onTab={onTab} managers />
       {v.planned.length > 0 && (
         <details className="exp-month"><summary className="small">近く変わる予定（まだ法律ではありません。計算には入れていません）</summary><ul className="bk-checks small">{v.planned.map((t) => <li key={t}>予定: {t}</li>)}</ul></details>
       )}

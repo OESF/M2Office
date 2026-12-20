@@ -8,7 +8,7 @@
 
 import { randomUUID } from 'node:crypto';
 import {
-  BK_ASSET_KIND_LABELS, BK_BAD_DEBT_LABELS, BK_CLOSING_KINDS, BK_CLOSING_LABELS, BK_CLOSING_LIMITS, BK_DEP_LABELS, BK_LIMITS, DEFAULT_BK_ACCOUNTS, DEFAULT_CLOSING_ANSWERS, bkFiscalYear, bkMonthEnd, bkShiftMonth,
+  BK_ASSET_KIND_LABELS, BK_BAD_DEBT_LABELS, BK_CLOSING_KINDS, BK_CLOSING_LABELS, BK_CLOSING_LIMITS, BK_DEP_LABELS, BK_LIMITS, DEFAULT_BK_ACCOUNTS, DEFAULT_CLOSING_ANSWERS, bkFiscalYear, bkMonthEnd, bkShiftMonth, bkTaxRuleAt,
   type AccountingSettings, type BkAccount, type BkAsset, type BkBankAccount, type BkAssetGuess, type BkAssetKind, type BkAssetOption, type BkBadDebtWay, type BkClosingAnswers, type BkClosingKind, type BkClosingStep, type BkClosingView, type BkDepMethod,
   type BkEntry, type BkInterim, type BkPeriod, type TaxRateEntry,
 } from '@m2office/shared';
@@ -170,10 +170,12 @@ export class AccountingClosing {
   /** 年度の決算の中身を作る（申告の処理からも使う。権限は、呼ぶ側が先に確かめる）。 */
   async build(first: ClosingBooks, yearTo: unknown): Promise<ClosingBuilt> {
     const { store } = this.deps;
-    const c = await this.ensureAccounts(first);
-    const y = this.years(c);
+    const own = await this.ensureAccounts(first);
+    const y = this.years(own);
     const to = isMonth(yearTo) && y.all.includes(yearTo) ? yearTo : y.first;
     const from = bkShiftMonth(to, -11);
+    // 消費税の計算のしかたは、届け出ると年度で変わる
+    const c: ClosingBooks = { ...own, settings: { ...own.settings, taxRule: bkTaxRuleAt(own.settings, from) } };
     const began = from < c.start ? c.start : from;
     const s = c.settings;
     const next = bkShiftMonth(to, 1);

@@ -349,3 +349,15 @@ test('秘書の道具: 質問と続きの答えを、同じ ID で受け取る',
   assert.equal(b.state, 'answer');
   assert.equal((await tool.invoke({ question: Q }, { ...(ctx as object), userId: 'x' } as never) as { available: boolean }).available, false);
 });
+
+test('届出の期限を聞くと知らせに入り、総会の日を答えると早くなる。「知らせない」で外れる', async () => {
+  const c = await shop([{ kind: 'tax', topic: 'filing', values: { filing: 'bonus' }, pages: [], rest: '' }]);
+  c.clock.now = '2026-12-20T01:00:00Z';
+  const first = (ok(await c.service.tax.ask(c.me, { question: '役員に賞与を出したい。届出はいつまで？' })) as { tax: BkTaxRecord }).tax;
+  assert.deepEqual([first.answer.state, first.answer.deadline?.date], ['ask', '2027-01-31'], '総会の日がまだでも、年度の始まりから 4 か月の日で入る');
+  const next = (ok(await c.service.tax.ask(c.me, { id: first.id, answers: { decidedOn: '2026-12-10' } })) as { tax: BkTaxRecord }).tax;
+  assert.deepEqual([next.id, next.answer.state, next.answer.deadline?.date], [first.id, 'answer', '2027-01-10']);
+  assert.equal((await c.store.listDeadlines('t1')).length, 1);
+  ok(await c.service.deadlines.unwatch(c.me, 'bonus:2027-09'));
+  assert.equal(ok(await c.service.tax.list(c.me)).answers[0]!.answer.deadline, null, '外した後は、知らせると書かない');
+});

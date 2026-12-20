@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
-  BK_ASSET_KIND_LABELS, BK_BAD_DEBT_LABELS, BK_CLOSING_LABELS, BK_DEP_LABELS, BK_MEASURES, BK_SIMPLE_KINDS, bkMonthEnd, bkShiftMonth,
+  BK_ASSET_KIND_LABELS, BK_BAD_DEBT_LABELS, BK_CLOSING_LABELS, BK_DEP_LABELS, BK_MEASURES, BK_SIMPLE_KINDS, bkMonthEnd, bkShiftMonth, bkTaxRuleAt,
   type BkAccount, type BkAsset, type BkAssetKind, type BkAssetOption, type BkBadDebtWay, type BkClosingAnswers, type BkClosingKind, type BkClosingStep, type BkClosingView, type BkDepMethod, type BkInterim, type BkMeasureId,
 } from '@m2office/shared';
 import { api, describeError, type AccountingOverview } from './api.js';
@@ -73,7 +73,7 @@ export function AccountingClosing({ o, changeKey, onChanged }: { o: AccountingOv
   const body: Body = { v, accounts: o.accounts, save, locked: v.locked };
   const bodies: Record<BkClosingKind, () => ReactNode> = {
     assets: () => <Assets {...body} onChanged={() => void load(year)} />, inventory: () => <Inventory {...body} />, accruals: () => <Accruals {...body} />, prepaids: () => <Prepaids {...body} />, 'bad-debts': () => <BadDebts {...body} />,
-    officer: () => <Officer {...body} />, entertainment: () => <Entertainment {...body} />, consumption: () => <Consumption {...body} simple={o.settings.taxRule === 'simple'} exempt={o.settings.taxpayer === 'exempt'} />, corporate: () => <Corporate {...body} />,
+    officer: () => <Officer {...body} />, entertainment: () => <Entertainment {...body} />, consumption: () => <Consumption {...body} simple={bkTaxRuleAt(o.settings, v.from) === 'simple'} exempt={o.settings.taxpayer === 'exempt'} />, corporate: () => <Corporate {...body} />,
   };
   return (
     <div className="exp-review bk-closing">

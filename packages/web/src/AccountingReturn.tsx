@@ -9,6 +9,7 @@ import { BK_CT_SPECIALS, BK_RETURN_FORMATS, BK_SIMPLE_KINDS, type BkAccount, typ
 import type { AccountingTab } from './Accounting.js';
 import { YenInput } from './AccountingClosing.js';
 import { AccountingCorporate } from './AccountingCorporate.js';
+import { AccountingDeadlines } from './AccountingDeadlines.js';
 import { FileCard, FilerSection, SheetList, YearBar, useReturn } from './AccountingReturnParts.js';
 import { api, type AccountingOverview } from './api.js';
 import { ExpenseNoteText, yen } from './ExpenseForm.js';
@@ -21,6 +22,7 @@ export function AccountingReturn({ o, changeKey, onTab }: { o: AccountingOvervie
   const key = `${changeKey}|${o.open}`;
   return (
     <div className="exp-review bk-closing">
+      <AccountingDeadlines changeKey={key} onTab={onTab} />
       <div className="segmented" role="group" aria-label="税の種類">{([['corporate', '法人税'], ['consumption', '消費税']] as const).map(([k, label]) => <button key={k} className={tax === k ? 'on' : ''} aria-pressed={tax === k} onClick={() => setTax(k)}>{label}</button>)}</div>
       {tax === 'corporate' ? <AccountingCorporate changeKey={key} onTab={onTab} /> : <Consumption o={o} changeKey={key} onTab={onTab} />}
     </div>

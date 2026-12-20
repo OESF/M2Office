@@ -4,6 +4,8 @@
  * **根拠は、質問のときに読んだ国税庁のページと、法令の表だけ。** 額はすべて決まった計算が作る。AI は、質問を分けることと、ページから条件を取り出すことだけを行う。
  */
 
+import type { BkWatched } from './accounting-deadlines.js';
+
 /** 質問の種類。`rule` は計算の付かない、決まりだけの質問。 */
 export const BK_TAX_TOPICS = {
   asset: '買った物の処理', repair: '直した費用', measure: '特例の比べ', entertainment: '食事代・贈り物', withholding: '報酬の源泉徴収', stamp: '収入印紙', officer: '役員の報酬', filing: '届出の期限', rule: '税の決まり',
@@ -77,6 +79,8 @@ export interface BkTaxAnswer {
   slip: string;
   /** 根拠を確かめられず、出さなかった文の数 */
   dropped: number;
+  /** この答えから、知らせに入れた期限（第58.23.3節） */
+  deadline?: BkWatched | null;
 }
 
 /** 答えを作るために、AI が質問から読み取ったもの（画面には出さない）。 */

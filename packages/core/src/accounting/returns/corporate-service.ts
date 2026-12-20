@@ -194,6 +194,22 @@ export class CorporateReturns {
     return { name: `法人税の申告_${base}.xtx`, mime: 'application/xml', bytes: new TextEncoder().encode(xtx), notes: [ATTACH, ...view.notes] };
   }
 
+  /** その年度の申告の期限と、出した日（第58.23節）。 */
+  async dueOf(tenantId: string, to: string): Promise<{ due: string; filed: string | null }> {
+    const a = await this.deps.store.getReturn(tenantId, to, 'corporate') ?? { extended: (await this.deps.store.getReturn(tenantId, bkShiftMonth(to, -12), 'corporate'))?.extended === true };
+    return { due: returnDue(to, a.extended === true), filed: a.filed?.on ?? null };
+  }
+
+  /** その年度の法人税額（別表一の差引所得に対する法人税額。地方法人税などを入れない）。出した申告書の額を先に使い、無ければ帳簿から計算する。分からなければ `null`。 */
+  async prior(c: ClosingBooks, to: string): Promise<{ value: number | null; filed: boolean }> {
+    const m = await this.make(c, to);
+    const filed = m.view.answers.filed?.boxes;
+    if (filed) return { value: filed['1:13'] ?? 0, filed: true };
+    if (m.result) return { value: m.result.boxes['1:13'] ?? null, filed: false };
+    const { tax, partial, answers } = m.built.view;
+    return { value: tax.stop || (partial && !answers.founded) ? null : tax.lines.filter((l) => l.label.startsWith('法人税（')).reduce((n, l) => n + l.amount, 0), filed: false };
+  }
+
   /** 期限が近い年度を探す（ワーカーから）。決まりは消費税と同じ。赤字でも申告は要るので、どの会社も対象にする。 */
   async reminder(c: ClosingBooks): Promise<{ to: string; due: string } | null> {
     const today = returnToday(this.deps);

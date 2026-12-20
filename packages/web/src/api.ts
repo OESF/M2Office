@@ -8,7 +8,7 @@
  */
 
 import type { CompanyDesignView, MailOverview, MailThreadDetail, SiteEditView, SlideDesign,
-  BkAccount, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkCorpAnswers, BkCorpFormat, BkCorpView, BkCtAnswers, BkOutlookView, BkPlanDraft, BkFiler, BkReturnFormat, BkReturnView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkSlipDraft, BkStatements, BkSection, BkTaxRecord, BkTrial, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings,
+  BkAccount, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkCorpAnswers, BkCorpFormat, BkCorpView, BkCtAnswers, BkDeadlineView, BkOutlookView, BkPlanDraft, BkFiler, BkReturnFormat, BkReturnView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkSlipDraft, BkStatements, BkSection, BkTaxRecord, BkTrial, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings,
 } from '@m2office/shared';
 import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from '@m2office/shared';
 import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, ReceptionPurpose, ReceptionResponseKind, ReceptionSettings, ReceptionVisitView } from '@m2office/shared';
@@ -2688,6 +2688,9 @@ export const api = {
     /** 決算（第58.18節）。年度は終わりの月で指す。 */
     outlook: (year?: string) => call<{ outlook: BkOutlookView }>(`/accounting/outlook${year ? `?year=${year}` : ''}`),
     saveOutlook: (year: string, answers: object) => call<{ outlook: BkOutlookView }>('/accounting/outlook', { method: 'PUT', body: JSON.stringify({ year, answers }) }),
+    deadlines: () => call<{ deadlines: BkDeadlineView }>('/accounting/deadlines'),
+    markDeadline: (key: string, action: 'done' | 'skip' | 'undo' | 'meeting' | 'prior', more: { on?: string | null; value?: number | null } = {}) => call<{ deadlines: BkDeadlineView }>('/accounting/deadlines', { method: 'PUT', body: JSON.stringify({ key, action, ...more }) }),
+    unwatchDeadline: (key: string) => call<{ left: boolean }>('/accounting/deadlines/unwatch', { method: 'POST', body: JSON.stringify({ key }) }),
     draftPlans: (text: string) => call<{ plans: BkPlanDraft[] }>('/accounting/outlook/draft', { method: 'POST', body: JSON.stringify({ text }) }),
     closing: (year?: string) => call<{ closing: BkClosingView }>(`/accounting/closing${year ? `?year=${year}` : ''}`),
     answerClosing: (year: string, answers: Partial<BkClosingAnswers>) => call<{ closing: BkClosingView }>('/accounting/closing', { method: 'PUT', body: JSON.stringify({ year, answers }) }),

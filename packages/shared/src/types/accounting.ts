@@ -95,6 +95,11 @@ export const DEFAULT_BK_ACCOUNTS: BkAccount[] = [
   A('asset-sale-loss', '固定資産売却損', 'special-loss'), A('asset-retire-loss', '固定資産除却損', 'special-loss'), A('special-loss', '特別損失', 'special-loss'), A('corporate-tax', '法人税、住民税及び事業税', 'corporate-tax'),
 ].map((a, i) => ({ ...a, active: true, sort: (i + 1) * 10 }));
 
+/** その月の、消費税の計算のしかた（第58.23.6節）。届け出て変えた会社では、年度で違う。 */
+export function bkTaxRuleAt(s: Pick<AccountingSettings, 'taxRule' | 'taxRuleChanges'>, month: string): AccountingSettings['taxRule'] {
+  return [...(s.taxRuleChanges ?? [])].sort((a, b) => a.from.localeCompare(b.from)).filter((x) => x.from <= month).at(-1)?.rule ?? s.taxRule;
+}
+
 /** 会計の会社の設定。既定は切り。 */
 export interface AccountingSettings {
   enabled: boolean;
@@ -107,6 +112,8 @@ export interface AccountingSettings {
   /** 課税か免税か（第58.6.1節）。分からなければ `null` で、消費税の集計を出さない */
   taxpayer: 'taxable' | 'exempt' | null;
   taxRule: 'general' | 'simple' | null;
+  /** 届け出て変えた、消費税の計算のしかた。`from` の月に始まる年度から変わる（前の年度の決算と申告は、前の計算のまま）。引くときは {@link bkTaxRuleAt} */
+  taxRuleChanges: { from: string; rule: 'general' | 'simple' }[];
   /** 税込で記帳するか、税抜で記帳するか。`null` なら税込のまま出す */
   taxMethod: 'included' | 'excluded' | null;
   /** 給与の合計をつなぐか。人事の担当だけが入れられる（第58.5節、Q-545） */
@@ -115,7 +122,7 @@ export interface AccountingSettings {
 
 /** 会計の会社の設定の既定。 */
 export const DEFAULT_ACCOUNTING_SETTINGS: AccountingSettings = {
-  enabled: false, officerUserIds: [], viewerUserIds: [], startMonth: null, taxpayer: null, taxRule: null, taxMethod: null,
+  enabled: false, officerUserIds: [], viewerUserIds: [], startMonth: null, taxpayer: null, taxRule: null, taxRuleChanges: [], taxMethod: null,
   payroll: { linked: false, by: null, at: null },
 };
 

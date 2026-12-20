@@ -38,12 +38,10 @@ export interface OutlookDeps {
 export interface OutlookNotice { title: string; body: string }
 
 const JST = 9 * 3_600_000;
-const DAY = 86_400_000;
 const isMonth = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(v);
 const list = (v: unknown, max: number): Record<string, unknown>[] => (Array.isArray(v) ? v.slice(0, max).map(obj) : []);
 const yen = (n: number): string => `${n.toLocaleString('ja-JP')} 円`;
 const man = (n: number): string => (Math.abs(n) >= 10_000 ? `${Math.round(n / 10_000).toLocaleString('ja-JP')} 万円` : yen(n));
-const dayText = (d: string): string => `${Number(d.slice(5, 7))} 月 ${Number(d.slice(8))} 日`;
 
 /** 予定の 1 件を確かめる。読めなければ `null`。額はマイナス（減る予定）も受け取る。 */
 export function readPlan(v: unknown): BkPlanDraft | null {
@@ -187,6 +185,12 @@ export class AccountingOutlook {
     return { built: b, measures: measure ? v.measures : [], taxStop, effect };
   }
 
+  /** 期限の見張り（第58.23節）に使う、特例の比べ。見込みを出せなければ空。 */
+  async forDeadlines(c: ClosingBooks, to: string): Promise<BkMeasure[]> {
+    const v = await this.make(c, to);
+    return v.to === to ? v.measures : [];
+  }
+
   /** 会社の言葉から、予定の案を作る。**残さない。会社が月と額を見てから、{@link save} で残す。** */
   async draft(who: Who, text: unknown): Promise<Fail | { plans: BkPlanDraft[] }> {
     const c = await this.deps.open(who);
@@ -223,24 +227,18 @@ export class AccountingOutlook {
   /**
    * 知らせるものがあれば返す（見回りから呼ぶ。第58.21.5節、Q-565）。同じものは 1 度だけ。
    *
-   * 残り 3 か月（前の月を締めた日。締めていなければ 15 日）・最後の月の 1 日・期限の日がある届出の 14 日前。
+   * 残り 3 か月（前の月を締めた日。締めていなければ 15 日）と、最後の月の 1 日。届出と特例の期限は、`deadline-service.ts` が知らせる。
    */
   async reminder(c: ClosingBooks): Promise<OutlookNotice | null> {
     const today = this.today();
     const month = today.slice(0, 7);
     const { to } = bkFiscalYear(month, c.fiscalStartMonth);
-    const end = bkMonthEnd(to);
-    const key = month === to ? (Date.parse(end) - Date.parse(today) <= 14 * DAY ? 'due' : 'last') : month >= bkShiftMonth(to, -2) && (c.open >= month || Number(today.slice(8)) >= 15) ? 'three' : '';
+    const key = month === to ? 'last' : month >= bkShiftMonth(to, -2) && (c.open >= month || Number(today.slice(8)) >= 15) ? 'three' : '';
     if (!key || (await this.deps.store.getOutlook(c.tenantId, to))?.notified.includes(key)) return null;
     const v = await this.make(c, to);
     if (!v.base || v.to !== to || !(await this.deps.store.claimOutlook(c.tenantId, to, key))) return null;
     const open = v.measures.filter((m) => m.state !== 'no' && !m.done);
     const link = '[年度の見込みを開く](/accounting/outlook)';
-    if (key === 'due') {
-      const filings = open.filter((m) => m.id === 'consumption' || m.chosen);
-      if (filings.length === 0) return null;
-      return { title: `${filings[0]!.title}の期限は ${dayText(filings[0]!.until)}です`, body: `${filings.slice(0, 2).map((m) => `${m.title}: ${m.untilText}`).join('\n')}\n${link}` };
-    }
     const now = v.chosen ?? v.base;
     const best = [...open].filter((m) => m.tax !== null && m.tax < 0 && !m.chosen).sort((x, y) => x.tax! - y.tax!)[0];
     const near = open.filter((m) => m.until >= today).sort((x, y) => x.until.localeCompare(y.until))[0];

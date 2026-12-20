@@ -7,7 +7,7 @@
  */
 
 import {
-  BK_CT_SPECIALS, DEFAULT_CT_ANSWERS, bkMonthEnd, bkShiftMonth, type AccountingSettings, type BkCtAnswers, type BkCtSpecial, type BkFiler, type BkReturnView,
+  BK_CT_SPECIALS, DEFAULT_CT_ANSWERS, bkMonthEnd, bkShiftMonth, bkTaxRuleAt, type AccountingSettings, type BkCtAnswers, type BkCtSpecial, type BkFiler, type BkReturnView,
 } from '@m2office/shared';
 import type { ClosingBooks, ClosingBuilt } from '../closing-service.js';
 import { TAX_OFFICES } from '../law/tax-offices.js';
@@ -162,6 +162,26 @@ export class AccountingReturns {
       rule: view.rule, filer: view.filer, officeName: TAX_OFFICES.find((x) => x.code === view.filer.taxOffice)!.name, from: m.startDay, to: bkMonthEnd(view.to), today: returnToday(this.deps), boxes: m.result.boxes, refund: m.result.total.sum < 0,
     });
     return { name: `${base}.xtx`, mime: 'application/xml', bytes: new TextEncoder().encode(xtx), notes: view.notes };
+  }
+
+  /** その年度の申告の期限と、出した日（第58.23節）。 */
+  async dueOf(tenantId: string, to: string): Promise<{ due: string; filed: string | null; extended: boolean }> {
+    const a = await this.answers(tenantId, to);
+    return { due: returnDue(to, a.extended), filed: a.filed?.on ?? null, extended: a.extended };
+  }
+
+  /** その年度の国の消費税額（中間の額を引く前）。出した申告書の額を先に使い、無ければ帳簿から計算する。分からなければ `null`。 */
+  async prior(c: ClosingBooks, to: string): Promise<{ value: number | null; filed: boolean }> {
+    if (bkTaxRuleAt(c.settings, to) === null && c.settings.taxpayer !== 'exempt') return { value: null, filed: false };
+    const m = await this.make(c, to);
+    const filed = m.view.answers.filed?.boxes['h1:9C'];
+    if (filed !== undefined) return { value: filed, filed: true };
+    if (m.view.exempt) return { value: 0, filed: false };
+    if (m.result) return { value: m.result.boxes['h1:9C'] ?? null, filed: false };
+    // 様式がまだ無い年度は、決算の消費税の額（国と地方の合計）から、国の分（7.8 ÷ 10 と 6.24 ÷ 8 は、どちらも 78%）を出す
+    const { view } = await this.deps.closing.build(c, to);
+    const step = view.steps.find((s) => s.kind === 'consumption');
+    return { value: step?.stop || (view.partial && !view.answers.founded) ? null : Math.max(0, Math.floor((view.consumption.due * 78) / 100)), filed: false };
   }
 
   /**

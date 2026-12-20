@@ -11,7 +11,7 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  BK_LIMITS, BK_NO_TAX, ACCOUNTING_EXTENSION_ID, DEFAULT_BK_ACCOUNTS, EXPENSE_LIMITS, bkEntryNumber, bkFiscalYear, bkIsDebit, bkMonthEnd, bkShiftMonth, canUseAgent, effectiveTaxTable,
+  BK_LIMITS, BK_NO_TAX, ACCOUNTING_EXTENSION_ID, DEFAULT_BK_ACCOUNTS, EXPENSE_LIMITS, bkEntryNumber, bkFiscalYear, bkIsDebit, bkMonthEnd, bkShiftMonth, bkTaxRuleAt, canUseAgent, effectiveTaxTable,
   type BkAccount, type BkAdvice, type BkBankAccount, type BkBankRow, type BkCheck, type BkEntry, type BkExportFormat, type BkLine, type BkMonthResult, type BkNote, type BkPeriod, type BkRule, type BkSection, type BkSlipDraft, type BkStatements,
   BK_SECTION_LABELS, type BkSource, type BkTaxDefault, type BkTaxRecord, type BkTrial, type BkVoucher, type BkWhatIf, type BkWhatIfResult, type AccountingSettings, type TaxRateEntry, type User,
 } from '@m2office/shared';
@@ -32,6 +32,7 @@ import { askAdvice, askWhatIf, buildFacts, parseWhatIf, salesMaterial, shapeOf, 
 import { accountOf, monthRange, monthResults, monthsBetween, trialBalance, whatIf, type Books } from './calc.js';
 import { buildStatements } from './statements.js';
 import { checkMonth, recurringOut } from './checks.js';
+import { AccountingDeadlines, type DeadlineNotice } from './deadline-service.js';
 import { AccountingClosing, type ClosingDeps } from './closing-service.js';
 import { AccountingOutlook } from './outlook-service.js';
 import { AccountingTax, type TaxInput } from './tax-service.js';
@@ -151,6 +152,8 @@ export class AccountingService {
   readonly outlook: AccountingOutlook;
   /** 税の質問への答え（第58.22節）。 */
   readonly tax: AccountingTax;
+  /** 届出と申告の期限（第58.23節）。 */
+  readonly deadlines: AccountingDeadlines;
   private readonly log: Logger;
   private readonly now: () => Date;
   /** 同じ会社の取り込みを、1 つずつにする。 */
@@ -179,8 +182,17 @@ export class AccountingService {
       store: deps.store, closing: this.closing, now: this.now, llmFor: deps.llmFor, cashAccounts: (c) => this.cashAccounts(c),
       open: async (who) => ((await this.canView(who)) ? (await this.load(who.tenantId)) ?? { error: NO_START } : { error: VIEW_ONLY }),
     });
+    this.deadlines = new AccountingDeadlines({
+      store: deps.store, closing: this.closing, outlook: this.outlook, returns: this.returns, corporate: this.corporate, now: this.now, log: this.log, record, isOfficer: (who) => this.isOfficer(who),
+      open: async (who) => ((await this.canView(who)) ? (await this.load(who.tenantId)) ?? { error: NO_START } : { error: VIEW_ONLY }),
+      changeRule: async (who, from, rule) => {
+        const cur = (await deps.repo.getTenantSettings(who.tenantId)).accounting;
+        const taxRuleChanges = [...(cur.taxRuleChanges ?? []).filter((x) => x.from !== from), ...(rule ? [{ from, rule }] : [])];
+        await deps.repo.saveTenantSettings(who.tenantId, 'accounting', { ...cur, taxRuleChanges }, who.userId);
+      },
+    });
     this.tax = new AccountingTax({
-      store: deps.store, outlook: this.outlook, now: this.now, log: this.log, llmFor: deps.llmFor, fetcherFor: deps.taxPagesFor ?? (() => null),
+      store: deps.store, outlook: this.outlook, deadlines: this.deadlines, now: this.now, log: this.log, llmFor: deps.llmFor, fetcherFor: deps.taxPagesFor ?? (() => null),
       open: async (who) => ((await this.canView(who)) ? (await this.load(who.tenantId)) ?? { error: NO_START } : { error: VIEW_ONLY }),
     });
   }
@@ -267,7 +279,7 @@ export class AccountingService {
       if (!user || user.status !== 'active') continue;
       const prefs = await repo.getUserSettings(tenantId, userId).catch(() => null);
       if (prefs?.notifications.kinds.accounting === false) continue;
-      await repo.createNotification({ id: randomUUID(), tenantId, userId, kind: 'accounting', title: title.slice(0, 120), body: body.slice(0, 400), runId: null, readAt: null, createdAt: this.now().toISOString() });
+      await repo.createNotification({ id: randomUUID(), tenantId, userId, kind: 'accounting', title: title.slice(0, 120), body: body.slice(0, 4_000), runId: null, readAt: null, createdAt: this.now().toISOString() });
     }
   }
 
@@ -1141,7 +1153,13 @@ export class AccountingService {
     }
     const pick = <T extends string>(v: unknown, list: readonly T[]): T | null => list.find((x) => x === v) ?? null;
     if (input['taxpayer'] !== undefined) next.taxpayer = pick(input['taxpayer'], ['taxable', 'exempt'] as const);
-    if (input['taxRule'] !== undefined) next.taxRule = pick(input['taxRule'], ['general', 'simple'] as const);
+    if (input['taxRule'] !== undefined) {
+      const rule = pick(input['taxRule'], ['general', 'simple'] as const);
+      // 届け出て年度から変わった会社では、いま効いている年度の分を直す（前の年度の計算は変えない）
+      const now = [...(cur.taxRuleChanges ?? [])].filter((x) => x.from <= this.today().slice(0, 7)).sort((a, b) => b.from.localeCompare(a.from))[0];
+      if (now && rule) next.taxRuleChanges = cur.taxRuleChanges.map((x) => (x.from === now.from ? { ...x, rule } : x));
+      else if (!now) next.taxRule = rule;
+    }
     if (input['taxMethod'] !== undefined) next.taxMethod = pick(input['taxMethod'], ['included', 'excluded'] as const);
     const fy = periods.at(-1);
     if (fy && cur.taxpayer !== null && (next.taxpayer !== cur.taxpayer || (next.taxMethod !== cur.taxMethod && cur.taxMethod !== null)) && fy.status !== 'locked') {
@@ -1207,7 +1225,7 @@ export class AccountingService {
     const unbilled = docs.filter((d) => d.kind === 'delivery' && !d.invoiceId && d.issuedOn.startsWith(month));
     const payrollUnlinked = !c.settings.payroll.linked && (await this.deps.payroll.listRuns(c.tenantId)).some((r) => (r.kind === 'monthly' || r.kind === 'bonus') && (r.status === 'confirmed' || r.status === 'paid') && (r.kind === 'monthly' ? r.periodEnd : r.payDate).startsWith(month));
     return checkMonth({
-      month, settings: c.settings, accounts: c.accounts, entries, hasOpening: opening > 0, banks, unposted: unposted.length, suspense: { paid: left('suspense-paid'), received: left('suspense-received') },
+      month, settings: { ...c.settings, taxRule: bkTaxRuleAt(c.settings, month) }, accounts: c.accounts, entries, hasOpening: opening > 0, banks, unposted: unposted.length, suspense: { paid: left('suspense-paid'), received: left('suspense-received') },
       unbilled: { count: unbilled.length, amount: unbilled.reduce((n, d) => n + d.subtotal, 0) }, payrollUnlinked, syncError: state.syncError,
     });
   }
@@ -1455,13 +1473,13 @@ export class AccountingService {
   // ---- 書き出し（第58.9節） ------------------------------------------------------------------------
 
   /** 持ち出しに入れる、固定資産の台帳と、付け始めてからの年度ごとの決算と申告の答え。 */
-  private async closingRecords(c: Ctx, to: string): Promise<Pick<ExportInput, 'assets' | 'answers' | 'filer' | 'returns' | 'outlooks' | 'taxAnswers'>> {
+  private async closingRecords(c: Ctx, to: string): Promise<Pick<ExportInput, 'assets' | 'answers' | 'filer' | 'returns' | 'outlooks' | 'taxAnswers' | 'deadlines'>> {
     const years: string[] = [];
     for (let y = bkFiscalYear(c.start, c.fiscalStartMonth).to; y <= bkFiscalYear(to, c.fiscalStartMonth).to; y = bkShiftMonth(y, 12)) years.push(y);
     const list = await Promise.all(years.map(async (y) => ({ to: y, answers: await this.deps.store.getClosing(c.tenantId, y) })));
     const returns = async <K extends 'consumption' | 'corporate'>(kind: K) => (await Promise.all(years.map(async (y) => ({ to: y, answers: await this.deps.store.getReturn(c.tenantId, y, kind) })))).flatMap((x) => (x.answers ? [{ to: x.to, answers: x.answers }] : []));
     const outlooks = (await Promise.all(years.map(async (y) => ({ to: y, answers: (await this.deps.store.getOutlook(c.tenantId, y))?.answers })))).flatMap((x) => (x.answers && Object.keys(x.answers).length > 0 ? [{ to: x.to, answers: x.answers }] : []));
-    return { outlooks, taxAnswers: (await this.deps.store.listTax(c.tenantId, 100_000)).reverse().map(({ work: _work, ...r }) => r), filer: await this.deps.store.getFiler(c.tenantId), returns: { consumption: await returns('consumption'), corporate: await returns('corporate') }, assets: await this.deps.store.listAssets(c.tenantId), answers: list.flatMap((x) => (x.answers ? [{ to: x.to, answers: x.answers }] : [])) };
+    return { outlooks, deadlines: (await this.deps.store.listDeadlines(c.tenantId)).map(({ key, data }) => ({ key, ...data })), taxAnswers: (await this.deps.store.listTax(c.tenantId, 100_000)).reverse().map(({ work: _work, ...r }) => r), filer: await this.deps.store.getFiler(c.tenantId), returns: { consumption: await returns('consumption'), corporate: await returns('corporate') }, assets: await this.deps.store.listAssets(c.tenantId), answers: list.flatMap((x) => (x.answers ? [{ to: x.to, answers: x.answers }] : [])) };
   }
 
   /** 帳簿を書き出す（経理の担当だけ）。M2Office はどこにも送らない。 */
@@ -1529,14 +1547,25 @@ export class AccountingService {
       await this.notify(tenantId, (await this.officers(tenantId)).map((u) => u.id), `${monthText(c.open)}の帳簿を、まだ締めていません`, '明細を入れて、点検を見てください。[帳簿を開く](/accounting/close)');
       notified = true;
     }
-    // 消費税と法人税は期限が同じことが多いので、同じ日に分かったものは 1 通で知らせる
+    // 同じ日に分かった期限は 1 通で知らせる。消費税と法人税の申告は期限が同じことが多いので、1 つの項目にまとめる
+    const near: DeadlineNotice[] = [];
     const soon = new Map<string, { to: string; due: string; names: string[] }>();
     for (const [name, r] of jst.getUTCHours() >= 9 ? [['法人税', await this.corporate.reminder(c)], ['消費税', await this.returns.reminder(c)]] as const : []) {
       if (r) soon.set(`${r.to} ${r.due}`, { ...r, names: [...(soon.get(`${r.to} ${r.due}`)?.names ?? []), name] });
     }
     for (const r of soon.values()) {
       const [, m, d] = r.due.split('-').map(Number);
-      await this.notify(tenantId, (await this.officers(tenantId)).map((u) => u.id), `${r.names.join('と')}の申告の期限は ${m} 月 ${d} 日です`, `${monthText(r.to)}に終わった年度の申告書を、まだ出していません。納付も要ります。[申告を開く](/accounting/return)`);
+      const name = `${r.names.join('と')}の申告`;
+      near.push({ title: `${name}の期限は ${m} 月 ${d} 日です`, line: `**${name}**: ${m} 月 ${d} 日まで。${monthText(r.to)}に終わった年度の申告書を、まだ出していません。納付も要ります`, managers: false });
+    }
+    if (jst.getUTCHours() >= 9) near.push(...await this.deadlines.notices(c).catch((err: unknown) => { this.log.warn('届出の期限を計算できませんでした', { tenantId, err }); return []; }));
+    if (near.length > 0) {
+      const officers = (await this.officers(tenantId)).map((u) => u.id);
+      const send = async (ids: string[], list: DeadlineNotice[], link: string) => {
+        if (ids.length > 0 && list.length > 0) await this.notify(tenantId, ids, list.length === 1 ? list[0]!.title : `期限の近いものが ${list.length} つあります`, `${list.map((x) => x.line).join('\n\n')}\n\n${link}`);
+      };
+      await send(officers, near, '[期限を開く](/accounting/return)');
+      await send(c.settings.viewerUserIds.filter((id) => !officers.includes(id)), near.filter((x) => x.managers), '[年度の見込みを開く](/accounting/outlook)');
       notified = true;
     }
     const forecast = jst.getUTCHours() >= 9 ? await this.outlook.reminder(c).catch((err: unknown) => { this.log.warn('年度の見込みを作れませんでした', { tenantId, err }); return null; }) : null;

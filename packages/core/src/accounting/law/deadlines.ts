@@ -1,0 +1,41 @@
+/**
+ * @file 法令の表: 届出と申告の期限と、要る会社の境目（仕様書 第58.23.2節、ADR-0189）。
+ *
+ * 2026-12-20 に、国税庁「法人税のあらましと申告の手引」（令和8年11月）・タックスアンサー No.6609・No.6629・No.5211、法人税法 71 条・73 条・122 条、国税通則法 10 条、
+ * 総務省「固定資産税の概要」、東京都主税局「令和9年度 固定資産税（償却資産）申告の手引き」で確かめた。
+ */
+
+import type { BkDeadlineKind } from '@m2office/shared';
+import { RULE_QUOTES } from './small-taxes.js';
+
+const NTA = 'https://www.nta.go.jp/taxes/';
+
+/** 法人税の中間申告: 前の年度の法人税額を 6 か月分にならした額が、これを超えると要る（法人税法 71 条）。 */
+export const CORPORATE_INTERIM = { months: 6, line: 100_000, /** 防衛特別法人税の中間申告が始まる年度 */ defenseFrom: '2027-04', checkedOn: '2026-12-20' } as const;
+
+/** 消費税の中間申告: 前の年度の国の消費税額（年の額にならしたもの）がこれを超えたときの、1 年の回数（No.6609）。多い順。 */
+export const CONSUMPTION_INTERIM = { steps: [[48_000_000, 11], [4_000_000, 3], [480_000, 1]], /** 食料品の税率が変わる期間の年度には、計算の特例がある */ foodFrom: '2027-04', foodTo: '2029-03', checkedOn: '2026-12-20' } as const;
+
+/** 償却資産の免税点（地方税法 351 条）。年度（申告する年）で変わる。 */
+export const PROPERTY_FREE = { before: 1_500_000, after: 1_800_000, from: 2027, checkedOn: '2026-12-20' } as const;
+
+/**
+ * 期限ごとの決まり。
+ *
+ * @remarks `rolls` は、土日・祝日・年末年始に当たると次の平日に延びるか。**元の文で確かめられたものだけ `true` にする。** 消費税の届出は延びないと No.6629 にある。
+ * ほかの届出は、国税通則法 10 条で延びるはずだが、届出ごとのページで確かめられていないので、延びないものとして早めに知らせる
+ */
+export const DEADLINE_RULES: Record<BkDeadlineKind, { duty: boolean; rolls: boolean; managers: boolean; miss: string; /** 過ぎたときに、次にすること。空なら、次の年度の期限を書く */ late: string; where: string; url: string }> = {
+  'corporate-return': { duty: true, rolls: true, managers: false, miss: '加算税と延滞税がかかります。2 年続けて遅れると、青色申告を取り消されることがあります', late: 'すぐに申告書を出して納めてください', where: 'e-Tax か、税務署', url: `${NTA}tetsuzuki/shinsei/annai/hojin/shinkoku/01.htm` },
+  'consumption-return': { duty: true, rolls: true, managers: false, miss: '加算税と延滞税がかかります', late: 'すぐに申告書を出して納めてください', where: 'e-Tax か、税務署', url: '' },
+  'corporate-interim': { duty: true, rolls: true, managers: false, miss: '前の年度の額で申告したことになり、納めるのが遅れた分の延滞税がかかります', late: '前の年度の額で、早めに納めてください。延滞税は、日がたつほど増えます', where: '税務署と、都道府県・市区町村（e-Tax・eLTAX）', url: 'https://www.nta.go.jp/publication/pamph/hojin/aramashi2026/pdf/01.pdf' },
+  'consumption-interim': { duty: true, rolls: true, managers: false, miss: '前の年度の額で申告したことになり、納めるのが遅れた分の延滞税がかかります', late: '前の年度の額で、早めに納めてください。延滞税は、日がたつほど増えます', where: 'e-Tax か、税務署', url: `${NTA}shiraberu/taxanswer/shohi/6609.htm` },
+  property: { duty: true, rolls: true, managers: false, miss: '市区町村が調べて、前の年の分までさかのぼって課税することがあります', late: '早めに出してください。遅れても受け付けられます', where: '資産のある市区町村（東京 23 区は都税事務所）か、eLTAX', url: 'https://www.soumu.go.jp/main_sosiki/jichi_zeisei/czaisei/czaisei_seido/149767_08.html' },
+  simple: { duty: false, rolls: false, managers: true, miss: '来年度は、原則の計算のままです', late: '', where: 'e-Tax か、税務署', url: RULE_QUOTES.simple.url },
+  'simple-off': { duty: false, rolls: false, managers: true, miss: '来年度も、簡易課税のままです。大きな買い物をしても、払った消費税を引けません', late: '', where: 'e-Tax か、税務署', url: RULE_QUOTES.simpleOff.url },
+  bonus: { duty: false, rolls: false, managers: true, miss: 'その賞与は、費用になりません', late: '', where: 'e-Tax か、税務署', url: RULE_QUOTES.bonusNotice.url },
+  blue: { duty: false, rolls: false, managers: false, miss: '来年度も白色申告のままで、赤字の繰り越しや少額の特例を使えません', late: '', where: 'e-Tax か、税務署', url: RULE_QUOTES.blue.url },
+  extend: { duty: false, rolls: false, managers: false, miss: 'この年度の申告の期限は延びません', late: '', where: 'e-Tax か、税務署。都道府県にも出します', url: RULE_QUOTES.extend.url },
+  officer: { duty: false, rolls: false, managers: true, miss: '次の年度まで、変えた分が費用になりません', late: '', where: '株主総会で決めて、議事録を残します。税務署への届出は要りません', url: RULE_QUOTES.bonusNotice.url },
+  measure: { duty: false, rolls: false, managers: true, miss: 'この年度には使えません', late: '', where: '', url: '' },
+};

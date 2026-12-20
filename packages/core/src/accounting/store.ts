@@ -8,13 +8,16 @@
 import type { TaxPage, TaxPageStore } from './tax-pages.js';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
-import type { BkAccount, BkAdvice, BkAsset, BkBankAccount, BkClosingAnswers, BkCorpAnswers, BkCtAnswers, BkFiler, BkBankRow, BkCsvLayout, BkEntry, BkLine, BkNote, BkOutlookSaved, BkPeriod, BkRule, BkSource, BkTax, BkTaxRecord, BkTaxWork, BkVoucher } from '@m2office/shared';
+import type { BkDeadlineSaved, BkAccount, BkAdvice, BkAsset, BkBankAccount, BkClosingAnswers, BkCorpAnswers, BkCtAnswers, BkFiler, BkBankRow, BkCsvLayout, BkEntry, BkLine, BkNote, BkOutlookSaved, BkPeriod, BkRule, BkSource, BkTax, BkTaxRecord, BkTaxWork, BkVoucher } from '@m2office/shared';
 import { createPool } from '../repository/pool.js';
 import { isBalanced, totalsOf, type MonthTotal } from './calc.js';
 import type { Draft, OpenItem } from './posting.js';
 
 /** 締めた月を変えようとした、などのデータベースの断り。 */
 export class AccountingRefused extends Error {}
+
+/** 期限の 1 つに残したもの。 */
+export interface StoredDeadline { key: string; data: Partial<BkDeadlineSaved>; notified: string[] }
 
 /** 操作の記録。 */
 export interface BkEvent {
@@ -148,6 +151,11 @@ export interface AccountingStore extends TaxPageStore {
   saveOutlook(tenantId: string, yearTo: string, answers: BkOutlookSaved, by: string): Promise<void>;
   /** 見込みの知らせを、同じ年度と種類に 1 度だけにする */
   claimOutlook(tenantId: string, yearTo: string, key: string): Promise<boolean>;
+  /** 期限に残したこと（第58.23.7節）と、知らせた段。日は残さない */
+  listDeadlines(tenantId: string): Promise<StoredDeadline[]>;
+  saveDeadline(tenantId: string, key: string, data: BkDeadlineSaved, by: string): Promise<void>;
+  /** その段を知らせたことにする。同じ段か、後の段をもう知らせていれば `false` */
+  claimDeadline(tenantId: string, key: string, stage: string): Promise<boolean>;
   /** 税の質問と答え（第58.22.7節）。新しい順 */
   listTax(tenantId: string, limit: number): Promise<StoredTax[]>;
   getTax(tenantId: string, id: string): Promise<StoredTax | null>;
@@ -585,6 +593,20 @@ export class PostgresAccountingStore implements AccountingStore {
       on conflict (tenant_id, year_to) do update set notified = bk_outlooks.notified || $3::text where not ($3::text = any(bk_outlooks.notified)) returning tenant_id`, [tenantId, yearTo, key])).length > 0;
   }
 
+  async listDeadlines(tenantId: string): Promise<StoredDeadline[]> {
+    return this.q<StoredDeadline>(tenantId, 'select key, data, notified from bk_deadlines where tenant_id = $1 order by key', [tenantId]);
+  }
+
+  async saveDeadline(tenantId: string, key: string, data: BkDeadlineSaved, by: string): Promise<void> {
+    await this.q(tenantId, `insert into bk_deadlines (tenant_id, key, data, updated_by) values ($1, $2, $3, $4)
+      on conflict (tenant_id, key) do update set data = $3, updated_by = $4, updated_at = now()`, [tenantId, key, JSON.stringify(data), by]);
+  }
+
+  async claimDeadline(tenantId: string, key: string, stage: string): Promise<boolean> {
+    return (await this.q(tenantId, `insert into bk_deadlines (tenant_id, key, notified) values ($1, $2, array[$3::text])
+      on conflict (tenant_id, key) do update set notified = bk_deadlines.notified || $3::text where not exists (select 1 from unnest(bk_deadlines.notified) x where x >= $3::text) returning tenant_id`, [tenantId, key, stage])).length > 0;
+  }
+
   async listTax(tenantId: string, limit: number): Promise<StoredTax[]> {
     return (await this.q<{ data: StoredTax }>(tenantId, 'select data from bk_tax_answers where tenant_id = $1 order by asked_at desc limit $2', [tenantId, limit])).map((r) => r.data);
   }
@@ -634,7 +656,7 @@ function refusal(err: unknown): unknown {
 interface MemoryBooks {
   accounts: BkAccount[]; entries: BkEntry[]; banks: BkBankAccount[]; files: BkBankFile[]; rows: (BkBankRow & { key: string })[]; vouchers: BkVoucher[]; rules: BkRule[]; periods: BkPeriod[];
   events: BkEvent[]; advice: Map<string, BkAdvice>; notes: BkNote[]; state: BkState; lastNo: number;
-  assets: BkAsset[]; closings: Map<string, BkClosingAnswers>; filer: BkFiler | null; returns: Map<string, Partial<ReturnAnswers[ReturnKind]>>; returnReminded: Map<string, number>; outlooks: Map<string, { answers: Partial<BkOutlookSaved>; notified: string[] }>; tax: StoredTax[];
+  assets: BkAsset[]; closings: Map<string, BkClosingAnswers>; filer: BkFiler | null; returns: Map<string, Partial<ReturnAnswers[ReturnKind]>>; returnReminded: Map<string, number>; outlooks: Map<string, { answers: Partial<BkOutlookSaved>; notified: string[] }>; tax: StoredTax[]; deadlines: Map<string, { data: Partial<BkDeadlineSaved>; notified: string[] }>;
 }
 
 /** テスト用の帳簿の置き場（メモリ）。締めた月を守る決まりも、データベースの引き金と同じに働く。 */
@@ -657,7 +679,7 @@ export class MemoryAccountingStore implements AccountingStore {
   private of(t: string): MemoryBooks {
     const b = this.all.get(t) ?? {
       accounts: [], entries: [], banks: [], files: [], rows: [], vouchers: [], rules: [], periods: [], events: [], advice: new Map(), notes: [],
-      state: { syncedAt: null, syncError: '', archivedAt: null, reminded: '' }, lastNo: 0, assets: [], closings: new Map(), filer: null, returns: new Map(), returnReminded: new Map(), outlooks: new Map(), tax: [],
+      state: { syncedAt: null, syncError: '', archivedAt: null, reminded: '' }, lastNo: 0, assets: [], closings: new Map(), filer: null, returns: new Map(), returnReminded: new Map(), outlooks: new Map(), tax: [], deadlines: new Map(),
     };
     this.all.set(t, b);
     return b;
@@ -799,5 +821,8 @@ export class MemoryAccountingStore implements AccountingStore {
   async getOutlook(t: string, yearTo: string) { return structuredClone(this.of(t).outlooks.get(yearTo) ?? null); }
   async saveOutlook(t: string, yearTo: string, answers: BkOutlookSaved) { const m = this.of(t).outlooks; m.set(yearTo, { answers: structuredClone(answers), notified: m.get(yearTo)?.notified ?? [] }); }
   async claimOutlook(t: string, yearTo: string, key: string) { const m = this.of(t).outlooks; const cur = m.get(yearTo) ?? { answers: {}, notified: [] }; if (cur.notified.includes(key)) return false; m.set(yearTo, { ...cur, notified: [...cur.notified, key] }); return true; }
+  async listDeadlines(t: string) { return structuredClone([...this.of(t).deadlines].map(([key, x]) => ({ key, ...x })).sort((a, b) => a.key.localeCompare(b.key))); }
+  async saveDeadline(t: string, key: string, data: BkDeadlineSaved) { const m = this.of(t).deadlines; m.set(key, { data: structuredClone(data), notified: m.get(key)?.notified ?? [] }); }
+  async claimDeadline(t: string, key: string, stage: string) { const m = this.of(t).deadlines; const cur = m.get(key) ?? { data: {}, notified: [] }; if (cur.notified.some((x) => x >= stage)) return false; m.set(key, { ...cur, notified: [...cur.notified, stage] }); return true; }
   async claimReturn(t: string, yearTo: string, kind: ReturnKind, stage: number) { const m = this.of(t).returnReminded; const k = `${kind}:${yearTo}`; if ((m.get(k) ?? 0) >= stage) return false; m.set(k, stage); return true; }
 }

@@ -9,7 +9,7 @@ import JSZip from 'jszip';
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import {
   BK_ACTION_LABELS, BK_DECIDED_LABELS, BK_DEP_LABELS, BK_LIMITS, BK_SECTION_LABELS, BK_SOURCE_LABELS, bkEntryNumber, bkIsBalance, bkIsDebit,
-  type BkAccount, type BkAsset, type BkBankAccount, type BkBankRow, type BkClosingAnswers, type BkClosingView, type BkCorpAnswers, type BkCtAnswers, type BkFiler, type BkEntry, type BkExportFormat, type BkLine, type BkMonthResult, type BkOutlookSaved, type BkTaxRecord, type BkPeriod, type BkRule, type BkStatementLine, type BkStatements, type BkTrial, type BkVoucher,
+  type BkAccount, type BkAsset, type BkBankAccount, type BkBankRow, type BkClosingAnswers, type BkClosingView, type BkCorpAnswers, type BkCtAnswers, type BkFiler, type BkEntry, type BkExportFormat, type BkLine, type BkMonthResult, type BkOutlookSaved, type BkDeadlineSaved, type BkTaxRecord, type BkPeriod, type BkRule, type BkStatementLine, type BkStatements, type BkTrial, type BkVoucher,
 } from '@m2office/shared';
 import { encodeShiftJis } from '../expenses/export.js';
 import { renderDocx } from '../files/docx.js';
@@ -54,6 +54,8 @@ export interface ExportInput {
   outlooks?: { to: string; answers: Partial<BkOutlookSaved> }[];
   /** 税の質問と答え（第58.22.7節） */
   taxAnswers?: BkTaxRecord[];
+  /** 届出と申告の期限に、会社が入れたこと（第58.23.7節） */
+  deadlines?: ({ key: string } & Partial<BkDeadlineSaved>)[];
   returns?: { consumption: { to: string; answers: Partial<BkCtAnswers> }[]; corporate: { to: string; answers: Partial<BkCorpAnswers> }[] };
   now: Date;
 }
@@ -404,6 +406,7 @@ export async function buildExport(i: ExportInput): Promise<Out | { error: string
       a.disposal ? `${a.disposal.on} ${a.disposal.kind === 'sale' ? '売却' : '除却'}` : '', a.disposal?.amount ?? '', a.entryId ? entryNo.get(a.entryId) ?? '' : '', a.note]), 'csv'));
   zip.file('決算の答え.json', JSON.stringify(i.answers ?? [], null, 2));
   zip.file('税の質問と答え.json', JSON.stringify(i.taxAnswers ?? [], null, 2));
+  zip.file('期限の記録.json', JSON.stringify(i.deadlines ?? [], null, 2));
   zip.file('年度の見込み.json', JSON.stringify(i.outlooks ?? [], null, 2));
   zip.file('申告.json', JSON.stringify({ filer: i.filer ?? null, consumption: i.returns?.consumption ?? [], corporate: i.returns?.corporate ?? [] }, null, 2));
   zip.file('覚え.csv', await renderSheet('覚え', ['相手の言葉', '向き', '相手', '科目'], i.rules.map((r) => [r.key, r.direction === 'in' ? '入金' : '出金', r.party, i.books.accounts.find((a) => a.id === r.accountId)?.name ?? '']), 'csv'));

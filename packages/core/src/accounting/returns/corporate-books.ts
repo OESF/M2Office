@@ -33,7 +33,7 @@ export interface CorpAnswered { answers: BkCorpAnswers; saved: boolean; carried:
 /**
  * 会社の答えを読む。前の年度の申告を出してあれば、株主などの変わりにくい答えと、続きの額（未納の税金・欠損金）を引き継ぐ。
  */
-export async function corpAnswers(store: Pick<AccountingStore, 'getReturn' | 'getOutlook'>, tenantId: string, to: string, founded: boolean, ended: boolean): Promise<CorpAnswered> {
+export async function corpAnswers(store: Pick<AccountingStore, 'getReturn' | 'getOutlook' | 'listDeadlines'>, tenantId: string, to: string, founded: boolean, ended: boolean): Promise<CorpAnswered> {
   const [plan, saved, prev] = await Promise.all([ended ? store.getOutlook(tenantId, to) : null, store.getReturn(tenantId, to, 'corporate'), store.getReturn(tenantId, bkShiftMonth(to, -12), 'corporate')]);
   const base = structuredClone(DEFAULT_CORP_ANSWERS);
   if (prev) {
@@ -43,6 +43,8 @@ export async function corpAnswers(store: Pick<AccountingStore, 'getReturn' | 'ge
     if (prev.wages) base.wages = { ...base.wages, before: prev.wages.now, certified: prev.wages.certified };
     if (prev.overview) base.overview = carryOverview(prev.overview);
   }
+  // 前の年度のうちに青色申告を申請したと入れてあれば、この年度から青色として扱う（第58.23.6節）
+  if (base.blue !== true && (await store.listDeadlines(tenantId)).some((x) => x.key === `blue:${bkShiftMonth(to, -12)}` && x.data.status === 'done')) base.blue = true;
   const answers = { ...base, ...(saved ?? {}) };
   const carried = answers.opening === null && !!prev?.filed;
   if (carried) { answers.opening = prev!.filed!.carry; if (answers.losses.length === 0) answers.losses = prev!.filed!.losses; }

@@ -5,9 +5,9 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { BK_ROLE_LABELS, BK_SECTIONS, BK_SECTION_LABELS, bkIsBalance, bkIsDebit, type BkAccount, type BkRule, type BkSection, type BkTaxDefault, type AccountingSettings } from '@m2office/shared';
+import { BK_ROLE_LABELS, BK_SECTIONS, BK_SECTION_LABELS, bkIsBalance, bkIsDebit, bkTaxRuleAt, type BkAccount, type BkRule, type BkSection, type BkTaxDefault, type AccountingSettings } from '@m2office/shared';
 import { api, describeError, type AccountingOverview } from './api.js';
-import { TAX_CHOICES } from './AccountingEntry.js';
+import { TAX_CHOICES, monthText } from './AccountingEntry.js';
 import { ExpenseNoteText, today, yen, type ExpenseNote } from './ExpenseForm.js';
 
 /** 設定の画面。 */
@@ -29,7 +29,7 @@ export function AccountingSettingsForm({ o, onSaved }: { o: AccountingOverview; 
 /** 付け始める月と消費税。 */
 function Basics({ o, onSaved }: { o: AccountingOverview; onSaved: () => void }) {
   const s = o.settings;
-  const [v, setV] = useState({ startMonth: s.startMonth ?? '', taxpayer: s.taxpayer ?? '', taxRule: s.taxRule ?? '', taxMethod: s.taxMethod ?? '' });
+  const [v, setV] = useState({ startMonth: s.startMonth ?? '', taxpayer: s.taxpayer ?? '', taxRule: bkTaxRuleAt(s, today().slice(0, 7)) ?? '', taxMethod: s.taxMethod ?? '' });
   const [note, setNote] = useState<ExpenseNote>(null);
   const save = async () => {
     try {
@@ -41,11 +41,11 @@ function Basics({ o, onSaved }: { o: AccountingOverview; onSaved: () => void }) 
   return (
     <form className="card exp-form" onSubmit={(e) => { e.preventDefault(); void save(); }}>
       <h3>始め方</h3>
-      {!o.ready && <p className="small">中小の法人のための会計です。外貨・工事の原価・部門ごとの計算と、税金の申告書の作成には、まだ対応していません。はじめの 3 か月は、いまの会計と並べて付けて、数字が合うことを確かめてください。</p>}
+      {!o.ready && <p className="small">中小の法人のための会計です。外貨・工事の原価・部門ごとの計算には、まだ対応していません。はじめの 3 か月は、いまの会計と並べて付けて、数字が合うことを確かめてください。</p>}
       <div className="exp-grid">
         <label>付け始める月<input type="month" value={v.startMonth} max={today().slice(0, 7)} disabled={o.periods.length > 0} onChange={set('startMonth')} /><span className="muted small">年度の始めの月（{o.fiscalStartMonth} 月）からがおすすめです</span></label>
         <label>消費税<select value={v.taxpayer} onChange={set('taxpayer')}><option value="">分からない</option><option value="taxable">納めている（課税事業者）</option><option value="exempt">納めていない（免税事業者）</option></select></label>
-        {v.taxpayer !== 'exempt' && <label>計算のしかた<select value={v.taxRule} onChange={set('taxRule')}><option value="">分からない</option><option value="general">原則</option><option value="simple">簡易課税か、2 割などの特例</option></select></label>}
+        {v.taxpayer !== 'exempt' && <label>計算のしかた<select value={v.taxRule} onChange={set('taxRule')}><option value="">分からない</option><option value="general">原則</option><option value="simple">簡易課税か、2 割などの特例</option></select>{s.taxRuleChanges.filter((x) => x.from > today().slice(0, 7)).map((x) => <span key={x.from} className="muted small">{monthText(x.from)}から{x.rule === 'simple' ? '簡易課税' : '原則'}（届け出たため）</span>)}</label>}
         {v.taxpayer !== 'exempt' && <label>帳簿の書き方<select value={v.taxMethod} onChange={set('taxMethod')}><option value="">分からない（税込で出します）</option><option value="included">税込</option><option value="excluded">税抜</option></select></label>}
       </div>
       <ExpenseNoteText note={note} />

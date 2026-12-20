@@ -9,7 +9,7 @@
 
 import { randomUUID } from 'node:crypto';
 import {
-  BK_TAX_LIMITS, BK_TAX_PHONE, plainText,
+  BK_TAX_LIMITS, BK_TAX_PHONE, bkTaxRuleAt, plainText,
   type BkAccount, type BkAssetKind, type BkEntry, type BkMeasureId, type BkTaxAnswer, type BkTaxFact, type BkTaxHelp, type BkTaxRecord, type BkTaxSource, type BkTaxTopic, type TaxRateEntry,
 } from '@m2office/shared';
 import type { PageFetcher } from '../competitors/fetcher.js';
@@ -20,6 +20,7 @@ import { isExcluded } from './calc.js';
 import type { ClosingBooks } from './closing-service.js';
 import { RULE_QUOTES, type RuleQuote } from './law/small-taxes.js';
 import { USEFUL_LIVES } from './law/useful-life.js';
+import type { AccountingDeadlines } from './deadline-service.js';
 import type { AccountingOutlook } from './outlook-service.js';
 import type { AccountingStore, StoredTax } from './store.js';
 import { OUTSIDE, applyFacts, pickCases, readDenied, readFacts, readTax, routeTax, type TaxReading } from './tax-ai.js';
@@ -33,6 +34,8 @@ type Who = { tenantId: string; userId: string };
 export interface TaxDeps {
   store: AccountingStore;
   outlook: AccountingOutlook;
+  /** 計算した届出の期限を、知らせに入れる（第58.23.3節） */
+  deadlines: AccountingDeadlines;
   /** 帳簿を見られる人なら帳簿の様子、そうでなければ断りの言葉 */
   open: (who: Who) => Promise<ClosingBooks | Fail>;
   llmFor: (tenantId: string) => Promise<LlmProvider>;
@@ -80,7 +83,11 @@ export class AccountingTax {
   /** 残した質問と答え（新しい順）。 */
   async list(who: Who): Promise<Fail | { answers: BkTaxRecord[] }> {
     const c = await this.deps.open(who);
-    return 'error' in c ? c : { answers: (await this.deps.store.listTax(who.tenantId, BK_TAX_LIMITS.list)).map(publicOf) };
+    if ('error' in c) return c;
+    const [list, deadlines] = await Promise.all([this.deps.store.listTax(who.tenantId, BK_TAX_LIMITS.list), this.deps.store.listDeadlines(who.tenantId)]);
+    // 「知らせない」にしたものや、答え直して外れたものは、知らせると書かない
+    const watched = new Set(deadlines.map((d) => d.data.watch?.tax));
+    return { answers: list.map(publicOf).map((r) => (r.answer.deadline && !watched.has(r.id) ? { ...r, answer: { ...r.answer, deadline: null } } : r)) };
   }
 
   /**
@@ -126,10 +133,13 @@ export class AccountingTax {
         work = route.kind === 'tax' ? route.work : { topic: 'rule', values: {}, pages: [], rest: '' };
         if (entry) work.values = { amount: entryAmount(entry), date: entry.date, taxIncluded: true, ...(work.values['thing'] || !entry.memo ? {} : { thing: entry.memo.slice(0, 60) }), ...work.values };
       }
-      const answer = await this.compose(c, llm, pages, { question, facts, work, entry });
+      const { watch, ...answer } = await this.compose(c, llm, pages, { question, facts, work, entry });
       const past = before ? null : await this.earlier(who.tenantId, question, facts, answer);
       if (past) answer.notes.push(past);
       const r = record(work, answer);
+      // 計算した届出の期限を知らせに入れる。前の答えから入れたものは外す
+      if (before) await this.deps.deadlines.forget(who, who.tenantId, before.id);
+      if (watch) answer.deadline = await this.deps.deadlines.watch(who, c, watch.kind, watch.meeting, r.id);
       if (!(await this.deps.store.saveTax(who.tenantId, r))) return { error: 'この質問には、もう答えています。新しく聞いてください' };
       return { tax: publicOf(r) };
     } catch (err) {
@@ -146,6 +156,7 @@ export class AccountingTax {
     const { built, measures, taxStop, effect } = await this.deps.outlook.forTax(c, topic === 'measure' && typeof id === 'string' ? { id: id as BkMeasureId, amount: typeof values['amount'] === 'number' ? values['amount'] : null } : null);
     const { view } = built;
     const s = c.settings;
+    const rule = bkTaxRuleAt(s, view.from);
     const thing = str(values['thing'], 60) || str(values['label'], 60);
     let asset: TaxCompany['asset'] = null;
     if ((topic === 'asset' || topic === 'repair') && thing) {
@@ -160,22 +171,23 @@ export class AccountingTax {
     return {
       values,
       company: {
-        today: this.today(), name: c.companyName, from: view.from, to: view.to, startMonth: c.fiscalStartMonth, excluded: isExcluded(s), taxable: s.taxpayer === 'taxable', general: s.taxRule === 'general', employees, specialLeft: view.specialLeft,
+        today: this.today(), name: c.companyName, from: view.from, to: view.to, startMonth: c.fiscalStartMonth, excluded: isExcluded(s), taxable: s.taxpayer === 'taxable', general: rule === 'general', employees, specialLeft: view.specialLeft,
         entertainment: view.entertainment, effect, taxStop, measures, asset, booked,
       },
       texts: [
         `いまの年度は ${view.from} から ${view.to} まで`, ...(capital !== null ? [`資本金などの額は ${yen(capital)}`] : []), ...(employees !== null ? [`従業員は ${employees} 人`] : []),
-        `消費税は${s.taxpayer === 'taxable' ? `納める会社で、${s.taxRule === 'simple' ? '簡易課税' : '本則課税'}。${isExcluded(s) ? '税抜' : '税込'}で記帳している` : s.taxpayer === 'exempt' ? '納めない会社（免税事業者）' : 'まだ決めていない'}`,
+        `消費税は${s.taxpayer === 'taxable' ? `納める会社で、${rule === 'simple' ? '簡易課税' : '本則課税'}。${isExcluded(s) ? '税抜' : '税込'}で記帳している` : s.taxpayer === 'exempt' ? '納めない会社（免税事業者）' : 'まだ決めていない'}`,
         ...(blue === null ? [] : [blue ? '青色申告をしている' : '青色申告をしていない']), `今年の交際費は、いままでに ${yen(view.entertainment.total)}`, ...(i.entry ? [`もとの支払いは ${entryText(i.entry, c.accounts)}`] : []),
       ],
     };
   }
 
-  private async compose(c: ClosingBooks, llm: LlmProvider, pages: TaxPages, i: { question: string; facts: BkTaxFact[]; work: StoredTax['work']; entry: BkEntry | null }): Promise<BkTaxAnswer> {
+  private async compose(c: ClosingBooks, llm: LlmProvider, pages: TaxPages, i: { question: string; facts: BkTaxFact[]; work: StoredTax['work']; entry: BkEntry | null }): Promise<BkTaxAnswer & { watch?: TaxCalc['deadline'] }> {
     const { topic } = i.work;
     const { values, company, texts } = await this.company(c, llm, i);
     const calc = taxCalc(topic, values, company);
-    const out = empty(topic);
+    const out: BkTaxAnswer & { watch?: TaxCalc['deadline'] } = empty(topic);
+    if (topic === 'filing' && !calc) out.notes.push('この届出の期限は、知らせに入りません。日を控えておいてください');
     const yearStart = `${company.from}-01`;
     const source = (p: TaxPage, quotes: string[]): BkTaxSource => ({ title: p.title, url: p.url, asOf: p.asOf, quotes, old: !!p.asOf && Date.parse(yearStart) - Date.parse(p.asOf) > 365 * 86_400_000 });
     if (calc) {
@@ -184,7 +196,7 @@ export class AccountingTax {
       if (held.changed) {
         return { ...out, state: 'unsure', conclusion: '国税庁のページの書き方が、M2Office の持っている決まりと違っています。決まりが変わったかもしれないため、額は出しません。下のページで確かめてください。', help: helpFor(topic, i.question, i.facts, texts) };
       }
-      Object.assign(out, pick(calc));
+      Object.assign(out, pick(calc), calc.deadline ? { watch: calc.deadline } : {});
       if (held.missing.length > 0) out.notes.push(`根拠のページを、いま読めませんでした。2026 年 12 月 20 日に確かめた決まりで計算しています（${held.missing.join('、')}）`);
       if (calc.options.some((o) => o.tax === null && o.expense !== null) && company.taxStop) out.notes.push(`税額の増減は出せません。${company.taxStop}`);
       else if (calc.options.some((o) => o.tax !== null)) out.notes.push('税の増減は、年度の終わりまでの見込みの利益で計算した、今年の分です');

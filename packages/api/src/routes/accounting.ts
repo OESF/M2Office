@@ -161,6 +161,14 @@ export function accountingRoute(deps: AppDeps) {
   /** 資産の種類を AI に選ばせる（本文 `{ entryId, text }`）。 */
   app.post('/assets/kind', async (c) => send(c, await service.closing.guess(who(c), await body(c))));
 
+  // ---- 届出と申告の期限（第58.23節） ---------------------------------------------------------------
+
+  app.get('/deadlines', async (c) => send(c, await service.deadlines.view(who(c))));
+  /** 出した・今年は出さない・取り消し・総会の日・前の年度の税額を残す（本文 `{ key, action, on?, value? }`）。M2Office は届出を出さない。 */
+  app.put('/deadlines', async (c) => send(c, await service.deadlines.mark(who(c), await body(c))));
+  /** 税の質問から知らせに入れたものを外す（本文 `{ key }`）。 */
+  app.post('/deadlines/unwatch', async (c) => send(c, await service.deadlines.unwatch(who(c), (await body(c))['key'])));
+
   // ---- 申告（第58.19節） ----------------------------------------------------------------------------
 
   app.get('/return', async (c) => send(c, await service.returns.view(who(c), c.req.query('year'))));

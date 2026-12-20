@@ -5,7 +5,8 @@
  */
 
 import { useState } from 'react';
-import type { BkTaxAsk, BkTaxCase, BkTaxRecord } from '@m2office/shared';
+import type { BkTaxAsk, BkTaxCase, BkTaxRecord, BkWatched } from '@m2office/shared';
+import { api, describeError } from './api.js';
 import { yen } from './ExpenseForm.js';
 
 /** 仕訳から税の質問をするときに、相談の欄へ渡すもの。 */
@@ -39,6 +40,7 @@ export function TaxAnswer({ r, busy, onAnswer, onWrong, onSlip }: { r: BkTaxReco
       )}
       {a.figures.length > 0 && <dl className="bk-effect">{a.figures.map((f) => <div key={f.label}><dt>{f.label}</dt><dd>{f.value}</dd></div>)}</dl>}
       {a.todo.length > 0 && <section><h3>すること</h3><ul>{a.todo.map((t) => <li key={t}>{t}</li>)}</ul></section>}
+      {a.deadline && <Watched key={a.deadline.key} d={a.deadline} />}
       {a.slip && onSlip && <div className="row"><button className="btn ghost small" onClick={() => onSlip(a.slip)}>伝票にする</button></div>}
       {a.planned.length > 0 && <ul className="small">{a.planned.map((t) => <li key={t}>{t}</li>)}</ul>}
       {(a.cases.length > 0 || a.notes.length > 0) && (
@@ -65,6 +67,15 @@ export function TaxAnswer({ r, busy, onAnswer, onWrong, onSlip }: { r: BkTaxReco
       {a.dropped > 0 && <p className="muted small">根拠を確かめられなかった文を {a.dropped} つ、出していません。</p>}
     </div>
   );
+}
+
+/** 知らせに入れた届出の期限と、外すボタン（第58.23.3節）。 */
+function Watched({ d }: { d: BkWatched }) {
+  const [text, setText] = useState('');
+  const off = async () => {
+    try { setText((await api.accounting.unwatchDeadline(d.key)).left ? '会社の答えから要ると分かる届出なので、引き続き知らせます。要らなければ、「申告」の「期限」で「今年は出さない」を選んでください。' : '知らせません。'); } catch (e) { setText(describeError(e, '外せませんでした')); }
+  };
+  return text ? <p className="small" role="status">{text}</p> : <p className="small">{d.title}の期限（{day(d.date)}）を、1 か月前と 2 週間前に知らせます <button className="link small" onClick={() => void off()}>知らせない</button></p>;
 }
 
 /** 足りない事実を答える欄。 */

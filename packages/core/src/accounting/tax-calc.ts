@@ -7,9 +7,10 @@
 
 import {
   BK_DEP_LABELS, BK_MEASURES, bkFiscalYear, bkMonthEnd, bkShiftMonth,
-  type BkAsset, type BkAssetKind, type BkDepMethod, type BkMeasure, type BkMeasureId, type BkTaxAsk, type BkTaxCase, type BkTaxHelp, type BkTaxOption, type BkTaxTopic,
+  type BkAsset, type BkAssetKind, type BkDepMethod, type BkMeasure, type BkMeasureId, type BkTaxAsk, type BkTaxCase, type BkTaxHelp, type BkTaxOption, type BkTaxTopic, type BkWatchKind,
 } from '@m2office/shared';
 import { assetOptions, assetYear, statutoryMethod } from './assets.js';
+import { bonusDue, eveOfNextYear } from './deadlines.js';
 import { PLANNED_CHANGES } from './law/measures.js';
 import { DINING_PER_PERSON, REPAIR, RULE_QUOTES, STAMP, STAMP_CUT, WITHHOLDING, stampOf, type RuleQuote } from './law/small-taxes.js';
 import { nextOpenDay } from './returns/books.js';
@@ -61,6 +62,8 @@ export interface TaxCalc {
   planned: string[];
   rules: RuleQuote[];
   slip: string;
+  /** 知らせに入れる届出（第58.23.3節）。日は期限の計算（`deadlines.ts`）と同じ */
+  deadline?: { kind: BkWatchKind; meeting: string | null };
 }
 
 const yen = (n: number): string => `${Math.round(n).toLocaleString('ja-JP')} 円`;
@@ -343,26 +346,23 @@ function officerCalc(v: TaxValues, c: TaxCompany): TaxCalc {
 function filingCalc(v: TaxValues, c: TaxCompany): TaxCalc {
   const kind = v['filing'];
   if (kind === undefined) return blank({ asks: ask('filing') });
-  const start = `${bkShiftMonth(c.to, 1)}-01`;
-  const eve = before(start);
-  const of = (conclusion: string, rule: RuleQuote, label: string, on: string, miss: string, more: string[] = []): TaxCalc => blank({ conclusion, rules: [rule], figures: on ? [{ label, value: day(on) }] : [], notes: [miss, ...more], todo: on ? [`${day(on)}までに出す（e-Tax か、税務署の窓口・郵送）`] : [] });
+  // 締めが遅れている会社でも、今日のある年度で答える
+  const { to } = bkFiscalYear(c.today.slice(0, 7), c.startMonth);
+  const start = `${bkShiftMonth(to, 1)}-01`;
+  const eve = eveOfNextYear(to);
+  const of = (conclusion: string, rule: RuleQuote, label: string, on: string, miss: string, more: string[] = [], meeting: string | null = null): TaxCalc => blank({ ...(on ? { deadline: { kind: kind as BkWatchKind, meeting } } : {}), conclusion, rules: [rule], figures: on ? [{ label, value: day(on) }] : [], notes: [miss, ...more], todo: on ? [`${day(on)}までに出す（e-Tax か、税務署の窓口・郵送）`] : [] });
   const weekend = '期限の日が土日や祝日でも、翌日には延びない届出です。早めに出してください';
   switch (kind) {
     case 'simple': return of(`来年度（${day(start)}から）簡易課税にするなら、${day(eve)}までに届け出ます。`, 'simple', '届出の期限', eve, '過ぎると、来年度は本則課税のままです', ['2 つ前の年度の課税売上高が 5,000 万円以下の会社だけです。選ぶと、ふつう 2 年は続けます', weekend]);
     case 'simple-off': return of(`来年度（${day(start)}から）簡易課税をやめるなら、${day(eve)}までに届け出ます。`, 'simpleOff', '届出の期限', eve, '過ぎると、来年度も簡易課税のままです。大きな買い物をしても、払った消費税を引けません', ['選んでから 2 年は、やめられません', weekend]);
     case 'blue': return of(`来年度（${day(start)}から）青色申告にするなら、${day(eve)}までに申請します。`, 'blue', '申請の期限', eve, '過ぎると、来年度は白色申告です。赤字の繰り越しや少額の特例などを使えません', ['設立した年度は、設立の日から 3 か月を過ぎた日と、年度の終わりの日の、早いほうの前の日までです']);
-    case 'extend': return of(`申告の期限を 1 か月延ばすなら、その年度の終わりの ${day(bkMonthEnd(c.to))}までに申請します。`, 'extend', '申請の期限', bkMonthEnd(c.to), '過ぎると、今年度の申告の期限は延びません', ['定款で、株主総会を年度の終わりから 3 か月以内に開くとしている会社などが対象です。納付の期限は延びません']);
+    case 'extend': return of(`申告の期限を 1 か月延ばすなら、その年度の終わりの ${day(eve)}までに申請します。`, 'extend', '申請の期限', eve, '過ぎると、今年度の申告の期限は延びません', ['定款で、株主総会を年度の終わりから 3 か月以内に開くとしている会社などが対象です。納付の期限は延びません']);
     case 'half': return of('源泉所得税を半年ごとに納める申請に、期限はありません。出した次の月に引いた分から、まとめて納められます。', 'half', '', '', '給与を払う人がいつも 10 人未満の会社だけです', ['出した月に引いた分は、ふだんどおり翌月 10 日までに納めます']);
     case 'bonus': {
-      const four = bkMonthEnd(bkShiftMonth(c.from, 3));
-      if (!isDay(v['decidedOn'])) return blank({ asks: [{ key: 'decidedOn', label: '役員の賞与を決めた（決める）株主総会の日はいつですか（例: 2027-05-25）', type: 'text', choices: [] }], rules: ['bonusNotice'], conclusion: '役員の賞与は、前もって額と日を届け出て、そのとおりに払うと費用にできます。期限は、株主総会で決めた日から 1 か月と、年度の始まりから 4 か月の、早いほうです。' });
+      if (!isDay(v['decidedOn'])) return blank({ asks: [{ key: 'decidedOn', label: '役員の賞与を決めた（決める）株主総会の日はいつですか（例: 2027-05-25）', type: 'text', choices: [] }], rules: ['bonusNotice'], deadline: { kind: 'bonus', meeting: null }, conclusion: '役員の賞与は、前もって額と日を届け出て、そのとおりに払うと費用にできます。期限は、株主総会で決めた日から 1 か月と、年度の始まりから 4 か月の、早いほうです。' });
       const d = v['decidedOn'];
-      const y = bkFiscalYear(d.slice(0, 7), c.startMonth);
-      const limit = y.from === c.from ? four : bkMonthEnd(bkShiftMonth(y.from, 3));
-      const m = new Date(Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)), Number(d.slice(8))));
-      const month = Number(m.toISOString().slice(5, 7)) === (Number(d.slice(5, 7)) % 12) + 1 ? m.toISOString().slice(0, 10) : bkMonthEnd(bkShiftMonth(d.slice(0, 7), 1));
-      const on = month < limit ? month : limit;
-      return of(`役員の賞与の届出は、${day(on)}までです。`, 'bonusNotice', '届出の期限', on, '届け出た額と日のとおりに払わないと、その賞与は費用になりません', [`決めた日から 1 か月は ${day(month)}、年度の始まりから 4 か月は ${day(limit)}です（申告の期限の延長を受けている会社は、4 か月が長くなります）`]);
+      const { on, month, four: limit } = bonusDue(bkFiscalYear(d.slice(0, 7), c.startMonth).to, d);
+      return of(`役員の賞与の届出は、${day(on)}までです。`, 'bonusNotice', '届出の期限', on, '届け出た額と日のとおりに払わないと、その賞与は費用になりません', [`決めた日から 1 か月は ${day(month!)}、年度の始まりから 4 か月は ${day(limit)}です（申告の期限の延長を受けている会社は、4 か月が長くなります）`, ...(on < c.today ? ['この期限は、もう過ぎています'] : [])], d);
     }
     default: return blank({});
   }

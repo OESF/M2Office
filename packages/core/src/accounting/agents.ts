@@ -8,9 +8,9 @@ import { ACCOUNTING_EXTENSION_ID, type AgentDefinition } from '@m2office/shared'
 import type { ExtensionPackage } from '../extensions/loader.js';
 
 /** 内蔵の拡張の版。付属の業務やツールが変わったら上げる。 */
-export const ACCOUNTING_EXTENSION_VERSION = '1.2.0';
+export const ACCOUNTING_EXTENSION_VERSION = '1.3.0';
 
-const DESK_TOOLS = ['accounting.numbers', 'accounting.advise', 'accounting.what_if', 'accounting.outlook', 'accounting.tax', 'accounting.plan', 'accounting.remember', 'accounting.add_voucher', 'accounting.add_cash'];
+const DESK_TOOLS = ['accounting.numbers', 'accounting.advise', 'accounting.what_if', 'accounting.outlook', 'accounting.tax', 'accounting.deadlines', 'accounting.filed', 'accounting.plan', 'accounting.remember', 'accounting.add_voucher', 'accounting.add_cash'];
 
 /** 付属の業務「帳簿と経営の相談」（秘書から）。 */
 export const ACCOUNTING_DESK: AgentDefinition = {
@@ -20,7 +20,7 @@ export const ACCOUNTING_DESK: AgentDefinition = {
   name: '帳簿と経営の相談',
   category: 'sample',
   description: '会社の帳簿の数字を調べ、経営の相談に答えます',
-  routeHint: '会社の売上・粗利・利益・現金・経費の科目の額を帳簿で調べる（「先月の利益は」「通信費はいくら使った」）、数字をもとにした経営の相談（「人を 1 人増やせる？」「なぜ利益が減った」「単価を 5% 上げたら」）、今年の税金の見込みと節税（「今年の税金はいくらくらい」「共済に入ったらどうなる」）、会社の税の決まりの質問（「修理代は経費になる？」「契約書に印紙はいる？」「デザイン料から源泉徴収する？」「届出はいつまで？」）、'
+  routeHint: '会社の売上・粗利・利益・現金・経費の科目の額を帳簿で調べる（「先月の利益は」「通信費はいくら使った」）、数字をもとにした経営の相談（「人を 1 人増やせる？」「なぜ利益が減った」「単価を 5% 上げたら」）、今年の税金の見込みと節税（「今年の税金はいくらくらい」「共済に入ったらどうなる」）、会社の税の決まりの質問（「修理代は経費になる？」「契約書に印紙はいる？」「デザイン料から源泉徴収する？」「届出はいつまで？」）、税の申告と届出の期限（「税金の期限は？」「簡易課税の届出、忘れないようにして」「届出を出しておいたよ」）、'
     + '会社が受け取った請求書・領収書を帳簿に入れる、現金の出し入れを入れる頼み。従業員の立替えの経費・取引先に出す請求書の作成は含めない',
   locale: 'ja-JP',
   compartment: null,
@@ -48,6 +48,7 @@ export const ACCOUNTING_DESK: AgentDefinition = {
         '「もし〜したら」は accounting.what_if に、条件を言葉のまま渡す。',
         '年度の終わりまでの利益・税金・手元のお金の見込みと、税を減らす方法は accounting.outlook。「共済に入ったら」のように 1 つの特例を聞かれたら measure と、言われた額を amount に渡す。',
         '会社の税の決まり・処理・届出・収入印紙・源泉徴収の質問は accounting.tax に、言葉のまま question で渡す。額・日・相手が個人か会社かを落とさない。「いくら節税できる」「今年の税金はいくら」は accounting.outlook のまま。',
+        '税の申告と届出の期限の一覧は accounting.deadlines。「忘れないようにして」「出しておいた」「今年は出さない」は accounting.filed。どの届出か分からなければ、1 度だけ聞き返す。',
         'これまでの会話で accounting.tax の質問に答えてもらったときは、前の返事の id が分かれば id と answers で続け、分からなければ、答えを足した 1 つの質問にして、もう一度 accounting.tax に渡す。',
         'これからの予定（「3 月に 35 万円のパソコンを 2 台買う」「来月 1 人辞める」）を見込みに入れる頼みは accounting.plan。月か額が言われていなければ、推測せず 1 度だけ聞き返す。',
         '書類のファイル（fileId）があれば accounting.add_voucher を 1 回呼ぶ。画像を自分で読んで入れ直さない。従業員の立替えの領収書なら、経費に入れるものだと伝える。',
@@ -69,6 +70,7 @@ export const ACCOUNTING_DESK: AgentDefinition = {
         '経営の相談は、ひとことの読み・理由・打ち手の案（試算と確かめ方を添える）・質問の順に、短く伝える。決めるのは経営者なので「〜するべき」と言い切らない。',
         '税金の額は、accounting.outlook が返したものだけを使い、見込みであることと幅（低めと高め）を添える。自分で税額を計算しない。税が減る話には、手元のお金の増減と、後の年度のこと（later）を必ず添える。state が maybe のものは「使える」と言わず、asks の質問を伝える。法律になっていない予定（planned）は「予定」と言う。確かめる先は国税庁のページか税務署の電話相談にし、税理士に頼むことは勧めない。',
         '税の決まりは、accounting.tax が返した conclusion・cases・options・todo だけで伝え、自分の知識で足さない。結論を先に書き、根拠のページ（sources の題名と URL・いつ現在の法令か）を添える。state が ask なら asks を 1 度に聞き、unsure なら確かめきれなかったことと phone を伝え、refused と outside は conclusion をそのまま伝える。処理が 2 つ以上あれば、税と手元のお金の違いを並べる。',
+        '期限は、accounting.deadlines が返した by（この日までに）を先に書き、why と miss を添える。by と date が違えば、本当の期限も書く。過ぎているもの（late）を先頭に。accounting.filed のあとは、出すのは会社であることを短く添える。',
         '分からないこと・数字が無いことは、そのまま伝える。',
         '最後に [帳簿を開く](path) のリンクを添える（path があれば）。',
       ].join('\n'),

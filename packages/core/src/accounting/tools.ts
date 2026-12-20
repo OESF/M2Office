@@ -1,6 +1,7 @@
 /**
  * @file 会計のツール（仕様書 第58.11節）。秘書と、帳簿の付属の業務が使う。
  *
+ * - 届出と申告の期限を調べる・届出を知らせに入れる・出したことにする（第58.23節）。**届出は出さない**
  * - 税の質問に答える（第58.22節）・年度の見込みと特例の比べを出す・これからの予定を見込みに入れる（第58.21節）
  * - 数字を調べる・書類を入れる・現金の出し入れを入れる・経営の相談・「もしも」の計算・事情を覚える
  * - **締める・開け直す・年度を閉じる・書き出すツールは持たない。** 月の締めはお金の確定なので、人が画面で押す（第58.8節・第9.4.0節）
@@ -9,7 +10,7 @@
  * 明細と書類の言葉は社外の人の言葉なので、結果に `untrusted` を付ける（不変則 I-6）。
  */
 
-import { BK_DECIDED_LABELS, BK_MEASURES, BK_MEASURE_KINDS, BK_PLAN_KINDS, BK_SECTION_LABELS, bkEntryNumber, type BkEntry, type BkMeasureId, type BkRange, type BkVoucher } from '@m2office/shared';
+import { BK_DEADLINE_KINDS, BK_DECIDED_LABELS, BK_MEASURES, BK_MEASURE_KINDS, BK_PLAN_KINDS, BK_SECTION_LABELS, bkEntryNumber, type BkEntry, type BkMeasureId, type BkRange, type BkVoucher } from '@m2office/shared';
 import { loadFile } from '../files/service.js';
 import type { Tool, ToolContext } from '../tools/registry.js';
 import { common, opt, rArr, rNum, rObj, rStr } from '../tools/returns.js';
@@ -305,6 +306,63 @@ export const accountingPlan: Tool = {
 };
 
 /**
+ * 届出と申告の期限を調べる（第58.23節）。
+ *
+ * @remarks 危険度 `read`。日は決まった計算だけが出す。見るだけの人には、経営の判断が要るものだけを返す
+ */
+export const accountingDeadlines: Tool = {
+  name: 'accounting.deadlines',
+  risk: 'read',
+  activityLabel: '届出と申告の期限を調べています',
+  helpText: '税金の申告・中間申告・届出の期限と、過ぎるとどうなるかを調べます',
+  description: '会社に要る、税の届出と申告の期限を、近い順に返す（「税金の期限は？」「今月出すものはある？」）。days は何日先までか（既定 90、最大 366）。late は過ぎて済んでいないもの。by が「この日までに」で、date が本当の期限。unsure があるものは、要るか確かめてもらう。**日付と額はそのまま使い、自分で計算しない。** ここに無い届出の期限は accounting.tax で聞く。朝のブリーフからは brief を true にする（経理の担当にだけ返る）',
+  args: { properties: { days: { type: 'number', description: '何日先までか（既定 90）' }, brief: { type: 'boolean', description: '朝のブリーフから呼ぶときだけ true' } } },
+  returns: { properties: {
+    ...common('available', 'reason'), note: opt(rStr('添えること')), path: opt(rStr('画面の場所')), questions: opt(rArr(rStr('中身'), '答えがあると見張れること')),
+    items: opt(rArr(rObj({ kind: rStr('種類（accounting.filed に渡す）'), title: rStr('名前'), by: rStr('この日までに'), date: rStr('本当の期限'), daysLeft: rNum('残りの日数（過ぎていればマイナス）'), state: rStr('open / late（過ぎている）/ done（出した）/ skip（出さない）'), why: opt(rStr('要る理由')), miss: opt(rStr('過ぎるとどうなるか')), where: opt(rStr('出す所')), unsure: opt(rStr('確かめること')), next: opt(rStr('過ぎたときに、次にすること')) }, '期限'), '期限')),
+  } },
+  async invoke(args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service) return UNAVAILABLE;
+    const r = await service.deadlines.view(who(ctx));
+    if ('error' in r) return { available: false, reason: r.error };
+    const brief = args['brief'] === true;
+    if (brief && !r.deadlines.officer) return UNAVAILABLE;
+    const days = Math.min(366, Math.max(1, Math.round(Number(args['days'] ?? 90)) || 90));
+    // ブリーフには帳簿の数字を混ぜない（第58.8.1節）ので、額の入る理由は渡さない。過ぎたものは 1 週間だけ伝える
+    const items = r.deadlines.items.filter((i) => i.left <= days && (!brief || ((i.state === 'open' || i.state === 'late') && i.left >= -7)));
+    return {
+      available: true, path: `${ACCOUNTING_PATH}/${r.deadlines.officer ? 'return' : 'outlook'}`, ...(items.length === 0 ? { note: `${days} 日以内の期限はありません` } : {}), ...(brief ? {} : { questions: r.deadlines.questions }),
+      items: items.map((i) => ({ kind: i.kind, title: i.title, by: i.by, date: i.date, daysLeft: i.left, state: i.state, ...(brief ? {} : { why: i.why, miss: i.miss, where: i.where }), ...(i.unsure ? { unsure: i.unsure } : {}), ...(i.next ? { next: i.next } : {}) })),
+    };
+  },
+};
+
+/**
+ * 届出を知らせに入れる・出したことにする（第58.23.3節）。
+ *
+ * @remarks 危険度 `write-internal`。届出は出さない（出すのは会社）。画面でいつでも取り消せる。「出した」は経理の担当だけ
+ */
+export const accountingFiled: Tool = {
+  name: 'accounting.filed',
+  risk: 'write-internal',
+  activityLabel: '届出の期限を覚えています',
+  helpText: '「簡易課税の届出を忘れないようにして」「出しておいたよ」を、期限の一覧に入れます',
+  description: '税の届出を、期限の知らせに入れる・出したことにする。「簡易課税の届出、忘れないようにして」は action: watch、「出しておいたよ」は done、「今年は出さない」は skip、「やっぱり出していない」は undo。kind は届出の種類（分からなければ accounting.deadlines で調べる）。on は、done なら出した日、役員の賞与の watch なら決めた総会の日。**M2Office は届出を出さない**ので、出すのは会社だと伝える。法人税と消費税の申告は、「申告」の画面で出した日を入れてもらう',
+  args: { properties: {
+    kind: { type: 'string', enum: Object.keys(BK_DEADLINE_KINDS), description: Object.entries(BK_DEADLINE_KINDS).map(([k, v]) => `${k}: ${v}`).join('、') },
+    action: { type: 'string', enum: ['watch', 'done', 'skip', 'undo'], description: 'watch: 知らせに入れる、done: 出した、skip: 今年は出さない、undo: 取り消す' }, on: { type: 'string', description: '日（YYYY-MM-DD）。done で省けば今日' },
+  }, required: ['kind', 'action'] },
+  returns: { properties: { ...common('available', 'reason'), title: opt(rStr('届出の名前')), date: opt(rStr('期限')), done: opt(rStr('したこと')), path: opt(rStr('画面の場所')) } },
+  async invoke(args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service) return UNAVAILABLE;
+    const r = await service.deadlines.tell(who(ctx), args['kind'], args['action'], args['on']);
+    return 'error' in r ? { available: false, reason: r.error } : { available: true, ...r, path: `${ACCOUNTING_PATH}/return` };
+  },
+};
+
+/**
  * 経営の相談のための、会社の事情を覚える。
  *
  * @remarks 危険度 `write-internal`
@@ -326,4 +384,4 @@ export const accountingRemember: Tool = {
 };
 
 /** 会計のツール。 */
-export const ACCOUNTING_TOOLS: Tool[] = [accountingNumbers, accountingAddVoucher, accountingAddCash, accountingAdvise, accountingWhatIf, accountingOutlook, accountingTax, accountingPlan, accountingRemember];
+export const ACCOUNTING_TOOLS: Tool[] = [accountingNumbers, accountingAddVoucher, accountingAddCash, accountingAdvise, accountingWhatIf, accountingOutlook, accountingTax, accountingDeadlines, accountingFiled, accountingPlan, accountingRemember];
