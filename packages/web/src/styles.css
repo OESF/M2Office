@@ -455,6 +455,16 @@ body.resizing { cursor: col-resize; user-select: none; }
 /* ファイルを秘書の帯へ持ってきている間（離すと秘書に渡す。帯の中だけ。第10.10.2節） */
 .secretary.is-dropping { background: var(--accent-soft); }
 .secretary-input.is-dropping { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft, transparent); }
+/*
+  狭い幅では、入力欄を 1 行ぶんの幅いっぱいに置き、ボタンを下の行に分ける。1 行に並べると、ボタンが幅を使い切って入力欄がつぶれる（第6.1.3節）。
+  間を詰めてアバターを少し小さくするのは、360px の端末でボタンを 1 行に収めるため
+*/
+@media (max-width: 680px) {
+  .secretary-main { flex-wrap: wrap; justify-content: flex-end; gap: calc(8px * var(--space-scale)) 2px; }
+  .secretary-input { flex: 1 0 100%; box-sizing: border-box; }
+  .secretary-avatar { width: 56px; height: 56px; }
+  .secretary-avatar .icon { width: 32px; height: 32px; }
+}
 
 /* 操作はアイコンにする。言葉は重ねたときに出す */
 .icon-btn {
