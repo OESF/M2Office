@@ -266,4 +266,24 @@ iPhone で撮った名刺の写真を渡すと、読み取って Excel に追記
 | 国税庁 適用額明細書の記載の手引（令和 8 年。2026-12-20 に確認） | 業種の番号と、特例の区分番号 | https://www.nta.go.jp/publication/pamph/hojin/tekiyougaku/r08.htm |
 | 国税庁 法人事業概況説明書の書き方（2026-12-20 に確認） | 概況説明書の欄ごとの書き方 | https://www.nta.go.jp/taxes/tetsuzuki/shinsei/annai/hojin/shinkoku/pdf/0021004-100.pdf |
 
+年度の見込みと特例の比べ（第58.21節）のために、2026-12-20 に原文を読んだもの。
+
+| 資料 | 使ったところ | URL |
+|---|---|---|
+| 国税庁 No.5927-2 中小企業者等の賃上げの税額控除 | 割合と率・20% の上限・5 年の繰り越し・設立した年度 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5927-2.htm |
+| 国税庁 令和 8 年度 法人税関係法令の改正の概要（賃上げ） | 教育訓練費の上乗せの廃止。ほかは続くこと | https://www.nta.go.jp/publication/pamph/hojin/kaisei_gaiyo2026/pdf/F.pdf |
+| 租税特別措置法（e-Gov） | 42 条の 12 の 5（賃上げの控除の率・上限・使えない年度） | https://laws.e-gov.go.jp/law/332AC0000000026 |
+| 国税庁 No.5433 中小企業投資促進税制 | 設備ごとの額・率・期限・使えない業種 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5433.htm |
+| 国税庁 No.5434 中小企業経営強化税制 | 設備ごとの額・率・要る認定・期限 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5434.htm |
+| 国税庁 No.5763 欠損金の繰戻しによる還付 | 条件と期限 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5763.htm |
+| 法人税法（e-Gov） | 80 条（繰戻しの還付の計算） | https://laws.e-gov.go.jp/law/340AC0000000034 |
+| 国税庁 No.5762 欠損金の繰越控除 | 10 年の繰り越し | https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5762.htm |
+| 国税庁 No.5350 使用人賞与の損金算入時期 | 未払の賞与の 3 つの条件 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5350.htm |
+| 国税庁 No.6505 簡易課税制度 | 5,000 万円・みなし仕入率・届出の期限・やめる届出 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shohi/6505.htm |
+| 国税庁 No.6629 消費税の各種届出書 | 届出ごとの期限 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shohi/6629.htm |
+| 国税庁 No.6502 高額特定資産を取得した場合等 | 簡易課税を届け出られない期間 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shohi/6502.htm |
+| 中小機構 経営セーフティ共済（掛金・解約・加入資格） | 掛金の額と上限・前払い・解約手当金の率・要る明細書 | https://kyosai-web.smrj.go.jp/customer/tkyosai/installment/ |
+| 中小機構 税制の特例の変更のお知らせ（2024-08-23） | 解約して 2 年たたない再加入の掛金は、費用にならないこと | https://www.smrj.go.jp/kyosai/tkyosai/news/2024/aihbak0000001tdr.html |
+| 自由民主党 令和 9 年度税制改正大綱（2026-12-18） | 近く変わる予定（77〜87 ページ・94 ページ）。**法律になる前の案** | https://www.jimin.jp/news/policy/214884.html |
+
 検索の結果だけで、原文を開いて確かめていないもの: 法人の代表者がマイナンバーカードで署名できること、PCdesk（DL 版）がほかのソフトの XML を取り込めること、グレーゾーン解消制度に AI の税務相談の先例が無いこと。段 3 を作る前に確かめる。
