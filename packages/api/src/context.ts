@@ -973,7 +973,7 @@ export function buildDeps(): AppDeps {
   const decisions = {
     service: new DecisionService({
       store: new PostgresDecisionStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
-      repo, files, logger: log, llmFor: (tenantId) => ai.llmFor(tenantId),
+      repo, files, logger: log, llmFor: (tenantId) => ai.llmFor(tenantId), books: accounting.decisionBooks,
     }),
     access: decisionsAccess(repo),
   };

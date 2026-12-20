@@ -7,7 +7,7 @@
 import { BK_MEASURES, BK_TAX_LIMITS, BK_TAX_TOPICS, datesIn, plainText, type BkTaxAsk, type BkTaxCase, type BkTaxFact, type BkTaxTopic, type BkTaxWork } from '@m2office/shared';
 import { completeJson } from '../expenses/json.js';
 import type { LlmProvider } from '../llm/provider.js';
-import { grounded, numbersIn } from './advice.js';
+import { grounded, numbersIn } from '../llm/grounding.js';
 import { TAX_ASKS, type TaxValues } from './tax-calc.js';
 import { pageHas, type TaxIndexRow, type TaxPage } from './tax-pages.js';
 

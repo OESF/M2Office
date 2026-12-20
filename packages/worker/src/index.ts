@@ -420,7 +420,7 @@ const subsidies = new SubsidyService({
 // 意思決定支援（第43章）。相談を受け持って討論を進める（裏で進め、見回りを待たせない）。推論は会社の AI の方針に従う
 const decisions = new DecisionService({
   store: new PostgresDecisionStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
-  repo, files, logger: log, llmFor: (tenantId) => ai.llmFor(tenantId),
+  repo, files, logger: log, llmFor: (tenantId) => ai.llmFor(tenantId), books: accounting.decisionBooks,
 });
 const decisionRunner = new DecisionRunner(decisions, repo, { maxConcurrent: Number(process.env['DECISIONS_MAX_CONCURRENT'] ?? 3), logger: log });
 // 資料（第44章）。ワーカーはドライブに置くことと、読んで整理することを裏で行う（見回りを待たせない）。会社の鍵の AI だけで読む（第44.11節）

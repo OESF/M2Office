@@ -6,7 +6,7 @@
  * - 減価償却などの決算の処理は、決算の画面と同じ計算（`closing-service.ts`）。税額は `tax-estimate.ts`。**すべての月を締めて決算を入れれば、決算の税額と 1 円まで同じになる**
  */
 
-import { bkIsBalance, bkIsDebit, bkShiftMonth, type BkAccount, type BkClosingKind, type BkOutlookTotals, type BkPlan, type BkRange, type BkTaxEstimate } from '@m2office/shared';
+import { bkActsAs, bkIs, bkIsBalance, bkIsDebit, bkNamed, bkShiftMonth, type BkAccount, type BkClosingKind, type BkOutlookTotals, type BkPlan, type BkRange, type BkTaxEstimate } from '@m2office/shared';
 import { bookLines, costShape, isExcluded, monthsBetween, resultByAccount, trialBalance } from './calc.js';
 import type { ClosingBuilt } from './closing-service.js';
 import { entertainmentOver, estimateTax, officerExcess } from './tax-estimate.js';
@@ -87,8 +87,8 @@ export function project(b: ClosingBuilt, closedTo: string, plans: BkPlan[], cash
   const of = (m: string) => { const r = cache.get(m) ?? resultByAccount(ledger, m, m); cache.set(m, r); return r; };
   const amount = (m: string, f: (a: BkAccount) => boolean) => sum(accounts.filter(f).map((a) => of(m).get(a.id) ?? 0));
   const isSales = (a: BkAccount) => a.section === 'sales';
-  const isDep = (a: BkAccount) => /減価償却/.test(a.name);
-  const isBonus = (a: BkAccount) => a.role === 'bonus';
+  const isDep = (a: BkAccount) => bkNamed(a, /減価償却/);
+  const isBonus = (a: BkAccount) => bkActsAs(a, 'bonus');
   const isCost = (a: BkAccount) => a.section === 'cogs' || a.section === 'sga';
   const isVariable = (a: BkAccount) => isCost(a) && a.variable;
   const isFixed = (a: BkAccount) => (isCost(a) && !a.variable && !isDep(a) && !isBonus(a)) || a.section === 'other-expense' || a.section === 'other-income';
@@ -162,7 +162,7 @@ export function project(b: ClosingBuilt, closedTo: string, plans: BkPlan[], cash
   // ---- 手元のお金 ----
   const trial = trialBalance(ledger, b.began, closedTo < view.to ? closedTo : view.to, false);
   const balance = (f: (name: string, id: string) => boolean) => sum(trial.rows.filter((r) => f(r.name, r.accountId)).map((r) => r.closing));
-  const loans = accounts.filter((a) => /借入/.test(a.name) && a.section.endsWith('liability')).map((a) => a.id);
+  const loans = accounts.filter((a) => bkNamed(a, /借入/) && a.section.endsWith('liability')).map((a) => a.id);
   const repaid = usual(last3.map((m) => sum(ledger.totals.filter((t) => t.month === m && loans.includes(t.accountId) && t.side === 'debit').map((t) => t.amount))));
   if (left.length > 0 && repaid > 0) notes.push(`借入の元金の返済は、毎月 ${repaid.toLocaleString('ja-JP')} 円を見込んでいます`);
   const owed = balance((n) => /未払法人税|未払消費税/.test(n));
@@ -174,7 +174,7 @@ export function project(b: ClosingBuilt, closedTo: string, plans: BkPlan[], cash
   const variablePay = leftSales.reduce((n, s) => n + (salesSum > 0 ? (s * sum(base.map((m) => amount(m, (a) => isVariable(a) && isWage(a))))) / salesSum : 0), 0);
   const wagesActual = sum(closed.map((m) => amount(m, isWage))) + (b.wages.now - sum(year.map((m) => amount(m, isWage))));
   const wages = wagesActual + Math.round(payLeft + variablePay) + planPay;
-  const isDining = (a: BkAccount) => a.id === 'entertainment' || /交際|接待/.test(a.name);
+  const isDining = (a: BkAccount) => bkIs(a, 'entertainment') || bkNamed(a, /交際|接待/);
   const entertainment = sum(closed.map((m) => amount(m, isDining))) + fixedRows.filter((x) => isDining(x.a)).reduce((n, x) => n - x.n, 0) * left.length;
   const entOver = left.length === 0 ? estimate.entertainmentOver : entertainmentOver(entertainment, answers.smallDining, estimate.startDay, b.months)?.over ?? 0;
   const payMonths = view.officer.months.filter((m) => m.month <= closedTo);

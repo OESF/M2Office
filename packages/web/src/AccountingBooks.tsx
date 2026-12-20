@@ -208,7 +208,11 @@ function AdviceView({ a, onAnswer, onAsk }: { a: BkAdvice; onAnswer: (question: 
 }
 
 /** 経営の相談（今月の読み・相談・税の質問・もしも・会社の事情）。 */
-export function AccountingAdvice({ seed, onSeedEnd, onSlip }: { seed: TaxSeed | null; onSeedEnd: () => void; onSlip?: (words: string) => void }) {
+export function AccountingAdvice({ seed, onSeedEnd, onSlip, onDebate }: {
+  seed: TaxSeed | null; onSeedEnd: () => void; onSlip?: (words: string) => void;
+  /** 意思決定支援を使えるときに、始めた相談を開く（第58.25.4節） */
+  onDebate?: (id: string) => void;
+}) {
   const [reading, setReading] = useState<BkAdvice | null>(null);
   const [answer, setAnswer] = useState<{ advice: BkAdvice } | { tax: BkTaxRecord } | null>(null);
   const [past, setPast] = useState<BkTaxRecord[]>([]);
@@ -242,7 +246,7 @@ export function AccountingAdvice({ seed, onSeedEnd, onSlip }: { seed: TaxSeed | 
       </form>
       {seed && <p className="small">{seed.label} について聞きます <button className="link small" onClick={onSeedEnd}>キャンセル</button></p>}
       <ExpenseNoteText note={note} />
-      {answer && 'advice' in answer && <div className="card"><AdviceView a={answer.advice} onAnswer={(x) => setMemo(`${x} → `)} onAsk={question} /></div>}
+      {answer && 'advice' in answer && <div className="card"><AdviceView a={answer.advice} onAnswer={(x) => setMemo(`${x} → `)} onAsk={question} />{onDebate && <button className="btn ghost small" disabled={!!busy} onClick={() => void run('debate', async () => onDebate((await api.decisions.start({ topic: answer.advice.question })).id))}>{busy === 'debate' ? '始めています…' : '討論にかける'}</button>}</div>}
       {answer && 'tax' in answer && <div className="card"><TaxAnswer r={answer.tax} busy={!!busy} onAnswer={(answers) => void ask({ id: answer.tax.id, answers })} onWrong={(premise) => void ask({ id: answer.tax.id, wrong: [premise] })} onSlip={onSlip} /></div>}
       {earlier.length > 0 && (
         <details className="exp-rules"><summary>これまでの税の質問（{earlier.length}）</summary>

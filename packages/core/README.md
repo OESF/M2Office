@@ -84,7 +84,7 @@ src/decisions/   意思決定支援（内蔵の拡張。第43章の段 1）。�
                  早めの終わり・深掘り・突き合わせ・報告。置き場から進み具合を作り直すので、止まったワーカーの続きから受け持てる）、
                  処理（service.ts。見せる範囲・割り込み・止める・続ける・掘り下げる・材料の追加・共有・ゴミ箱、材料集めの業務を動かして待つ、
                  ワーカーが裏で討論を進める DecisionRunner）、ツール（tools.ts。decisions.start・add_material・interject・find）、
-                 付属の業務「意思決定支援」「意思決定支援の材料集め」（agents.ts。人事・給与のツールは持たない）
+                 帳簿の数字の口と印（books.ts。会計の表は直接読まない）、付属の業務「意思決定支援」「意思決定支援の材料集め」（agents.ts。人事・給与のツールは持たない）
 src/members/     会員とポイント（内蔵の拡張。第40章の段 1・段 2）。置き場（store.ts。会員・追記のみのポイントの記録・特典。数は記録から求める）、
                  処理（service.ts。会員を作る・来店は 1 日 1 回・購入は率で換算して金額を残さない・特典・取り消し・調整・まとめる・削除・
                  有効期限の失効・LINE の ID トークンを確かめる口）、会員証（card.ts。紙のカードの PDF・QR・会員証のページと LINE の入口の HTML）、
@@ -124,9 +124,10 @@ src/expenses/    経費の精算（内蔵の拡張。第57章）。置き場（s
                  ツール（tools.ts。確定の道具は無い）、付属の業務「経費の受付」（agents.ts）
 src/accounting/ 会計（内蔵の拡張。第58章の段 1 と決算）。税の質問（tax-service.ts。計算は tax-calc.ts、国税庁のページの読み取りは tax-pages.ts、質問の仕分けと当てはめは tax-ai.ts。抜き書きが元のページに無い文は出さない）、決まった計算（calc.ts。試算表・月の推移・もしも。AI は計算しない）、決算書（statements.ts）、明細の読み方（statement.ts。列・日付・額・行の印）、
                  仕訳の決め方（posting.ts。記録との対応・カードの引き落とし・口座の間の移動・消費税の区分）、点検（checks.ts）、AI の科目の案（ai.ts。一覧の中からだけ選ぶ）、
-                 経営の相談（advice.ts。材料を作り、文の中の数字を材料と突き合わせて、無い数字のある文を落とす）、元帳（ledger.ts）、書き出し（export.ts。弥生会計・マネーフォワード・
+                 経営の相談（advice.ts。材料を作り、文の中の数字を材料と突き合わせて、無い数字のある文を落とす。突き合わせは ../llm/grounding.ts）、元帳（ledger.ts）、書き出し（export.ts。弥生会計・マネーフォワード・
                  Excel・PDF・ZIP）、処理（service.ts。見られる人・取り込み・締め・開け直し・年度を閉じる）、置き場（store.ts。PostgreSQL とメモリ。貸借と締めた月はデータベースの引き金でも守る）、
                  年度の見込み（残りの月の見積もり outlook.ts・特例の比べ measures.ts・賃上げの控除 wage-credit.ts・特例の率と期間の表 law/measures.ts・処理 outlook-service.ts）、
+                 科目の一覧の読み込み（読む・合わせる account-import.ts・入れる・元に戻す account-service.ts）、意思決定支援へ渡す材料（decision-material.ts。会社の数字・月ごとの推移・お題の「もしも」の表と損得の境目。取引先の名前を落とす）、
                  届出と申告の期限（日と要る会社の計算 deadlines.ts・決まりと境目の表 law/deadlines.ts・一覧と知らせ deadline-service.ts。日は保存せず、毎回計算する）、
                  申告（returns/。消費税の欄の計算 consumption.ts・帳簿から集める books.ts・e-Tax に読み込むデータ xtx.ts・控え pdf.ts・処理 service.ts。様式の版と対象の期間は xtx.ts と books.ts。法人税は、別表の計算 corporate.ts・別表十六 corporate-assets.ts・帳簿から集める corporate-books.ts・申告のデータ corporate-xtx.ts と欄の対応 corporate-forms.ts・勘定科目内訳明細書 corporate-details.ts・法人事業概況説明書 corporate-overview.ts と、その 2 つを申告のデータにする corporate-attach.ts・決算書の CSV statements-csv.ts・処理 corporate-service.ts。両方で使うもの etax.ts・common.ts）、決算書の標準の科目の名前（law/etax-accounts.ts）、税務署の一覧（law/tax-offices.ts）、
                  決算（closing-service.ts・closing.ts。9 つの項目の様子・答え・仕訳）、固定資産と償却（assets.ts）、税額の見込み（tax-estimate.ts）、決算の書類（closing-docs.ts）、在庫の額（stock.ts）、

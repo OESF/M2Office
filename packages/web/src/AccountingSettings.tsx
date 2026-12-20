@@ -7,7 +7,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { BK_ROLE_LABELS, BK_SECTIONS, BK_SECTION_LABELS, bkIsBalance, bkIsDebit, bkTaxRuleAt, type BkAccount, type BkRule, type BkSection, type BkTaxDefault, type AccountingSettings } from '@m2office/shared';
 import { api, describeError, type AccountingOverview } from './api.js';
-import { TAX_CHOICES, monthText } from './AccountingEntry.js';
+import { Accounts } from './AccountingAccounts.js';
+import { monthText } from './AccountingEntry.js';
 import { ExpenseNoteText, today, yen, type ExpenseNote } from './ExpenseForm.js';
 
 /** 設定の画面。 */
@@ -16,11 +17,11 @@ export function AccountingSettingsForm({ o, onSaved }: { o: AccountingOverview; 
   return (
     <div className="exp-review">
       {officer && <Basics o={o} onSaved={onSaved} />}
+      {officer && o.ready && <Accounts o={o} onSaved={onSaved} />}
       {officer && o.ready && <Opening o={o} onSaved={onSaved} />}
       {(officer || admin) && <People o={o} onSaved={onSaved} />}
       {hr && <Payroll o={o} onSaved={onSaved} />}
       {!hr && officer && <p className="muted small">給与: {o.settings.payroll.linked ? '会社の合計をつないでいます' : 'つないでいません（つなげるのは人事の担当だけです）'}</p>}
-      {officer && o.ready && <Accounts o={o} onSaved={onSaved} />}
       {officer && o.ready && <Rules accounts={o.accounts} />}
     </div>
   );
@@ -168,37 +169,6 @@ function Payroll({ o, onSaved }: { o: AccountingOverview; onSaved: () => void })
           : ask ? <><button className="btn small" onClick={() => void run(true, true)}>確かめたのでつなぐ</button><button className="btn ghost small" onClick={() => setAsk('')}>キャンセル</button></> : <button className="btn ghost small" onClick={() => void run(true, false)}>会社の合計をつなぐ</button>}
       </div>
     </section>
-  );
-}
-
-/** 科目の一覧。 */
-function Accounts({ o, onSaved }: { o: AccountingOverview; onSaved: () => void }) {
-  const [note, setNote] = useState<ExpenseNote>(null);
-  const [add, setAdd] = useState({ name: '', section: 'sga' as BkSection });
-  const save = async (input: Record<string, unknown>, text: string) => { try { await api.accounting.saveAccount(input); setNote({ kind: 'ok', text }); onSaved(); return true; } catch (e) { setNote({ kind: 'error', text: describeError(e, '保存できませんでした') }); return false; } };
-  const cost = (a: BkAccount) => a.section === 'cogs' || a.section === 'sga';
-  return (
-    <details className="exp-rules">
-      <summary>科目</summary>
-      <ExpenseNoteText note={note} />
-      <div className="table-scroll"><table className="table exp-categories">
-        <thead><tr><th>名前</th><th>区分</th><th>消費税</th><th>売上と一緒に動く</th><th>使う</th></tr></thead>
-        <tbody>{o.accounts.map((a) => (
-          <tr key={a.id}>
-            <td><input key={a.name} defaultValue={a.name} maxLength={40} aria-label="科目の名前" onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== a.name && void save({ id: a.id, name: e.target.value }, '名前を直しました。')} />{a.role && BK_ROLE_LABELS[a.role] !== a.name && <span className="muted small">{BK_ROLE_LABELS[a.role]}</span>}</td>
-            <td className="small bk-nowrap">{BK_SECTION_LABELS[a.section]}</td>
-            <td>{(!bkIsBalance(a.section) || a.section === 'fixed-asset') && <select value={a.tax} aria-label="消費税" onChange={(e) => void save({ id: a.id, tax: e.target.value }, '直しました。')}>{TAX_CHOICES.map(([k, l]) => <option key={k} value={k as BkTaxDefault}>{l}</option>)}</select>}</td>
-            <td>{cost(a) && <input type="checkbox" checked={a.variable} aria-label="売上と一緒に動く" onChange={(e) => void save({ id: a.id, variable: e.target.checked }, '直しました。')} />}</td>
-            <td><input type="checkbox" checked={a.active} disabled={!!a.role} aria-label="使う" onChange={(e) => void save({ id: a.id, active: e.target.checked }, '直しました。')} /></td>
-          </tr>
-        ))}</tbody>
-      </table></div>
-      <form className="row wrap exp-bar" onSubmit={(e) => { e.preventDefault(); void save(add, '科目を足しました。').then((ok) => ok && setAdd({ ...add, name: '' })); }}>
-        <input type="text" value={add.name} maxLength={40} placeholder="足す科目の名前" aria-label="足す科目の名前" onChange={(e) => setAdd({ ...add, name: e.target.value })} />
-        <select value={add.section} aria-label="足す科目の区分" onChange={(e) => setAdd({ ...add, section: e.target.value as BkSection })}>{BK_SECTIONS.map((s) => <option key={s} value={s}>{BK_SECTION_LABELS[s]}</option>)}</select>
-        <button className="btn ghost small" disabled={!add.name.trim()}>足す</button>
-      </form>
-    </details>
   );
 }
 

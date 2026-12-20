@@ -70,6 +70,10 @@ export interface BkBankFile {
 export interface AccountingStore extends TaxPageStore {
   listAccounts(tenantId: string): Promise<BkAccount[]>;
   saveAccounts(tenantId: string, accounts: BkAccount[]): Promise<void>;
+  /** 仕訳（取り消したものも）・口座・覚え・固定資産のどれかで使われている科目。 */
+  usedAccounts(tenantId: string): Promise<Set<string>>;
+  /** 科目を消す（使われていれば消さずに例外）。読み込みを元に戻すときだけ使う。 */
+  removeAccounts(tenantId: string, ids: string[]): Promise<void>;
 
   /** 仕訳を入れる（行の合計が合わなければ例外）。同じもとの記録の仕訳があれば、入れずに `null`。 */
   addEntry(tenantId: string, d: Draft, by: string, bankRowIds?: string[]): Promise<BkEntry | null>;
@@ -118,6 +122,8 @@ export interface AccountingStore extends TaxPageStore {
 
   addEvents(tenantId: string, events: BkEvent[]): Promise<void>;
   listEvents(tenantId: string, entryId?: string): Promise<BkEvent[]>;
+  /** その操作のうち、最後の記録。 */
+  latestEvent(tenantId: string, actions: string[]): Promise<BkEvent | null>;
 
   getAdvice(tenantId: string, month: string): Promise<BkAdvice | null>;
   saveAdvice(tenantId: string, a: BkAdvice): Promise<void>;
@@ -268,17 +274,26 @@ export class PostgresAccountingStore implements AccountingStore {
   }
 
   async listAccounts(tenantId: string): Promise<BkAccount[]> {
-    return (await this.q<BkAccount & pg.QueryResultRow>(tenantId, 'select id, name, section, role, tax, variable, active, sort from bk_accounts where tenant_id = $1 order by sort, id', [tenantId]))
-      .map((a) => ({ id: a.id, name: a.name, section: a.section, role: a.role, tax: a.tax, variable: a.variable, active: a.active, sort: a.sort }));
+    return (await this.q<BkAccount & pg.QueryResultRow>(tenantId, 'select id, name, section, role, tax, variable, active, sort, kin from bk_accounts where tenant_id = $1 order by sort, id', [tenantId]))
+      .map((a) => ({ id: a.id, name: a.name, section: a.section, role: a.role, tax: a.tax, variable: a.variable, active: a.active, sort: a.sort, ...(a.kin ? { kin: a.kin } : {}) }));
   }
 
   async saveAccounts(tenantId: string, accounts: BkAccount[]): Promise<void> {
     await this.tx(tenantId, async (q) => {
       for (const a of accounts) {
-        await q(`insert into bk_accounts (tenant_id, id, name, section, role, tax, variable, active, sort) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-          on conflict (tenant_id, id) do update set name = $3, section = $4, tax = $6, variable = $7, active = $8, sort = $9`, [tenantId, a.id, a.name, a.section, a.role, a.tax, a.variable, a.active, a.sort]);
+        await q(`insert into bk_accounts (tenant_id, id, name, section, role, tax, variable, active, sort, kin) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+          on conflict (tenant_id, id) do update set name = $3, section = $4, tax = $6, variable = $7, active = $8, sort = $9, kin = $10`, [tenantId, a.id, a.name, a.section, a.role, a.tax, a.variable, a.active, a.sort, a.kin ?? null]);
       }
     });
+  }
+
+  async usedAccounts(tenantId: string): Promise<Set<string>> {
+    return new Set((await this.q<{ id: string }>(tenantId, `select account_id as id from bk_lines where tenant_id = $1 union select account_id from bk_bank_accounts where tenant_id = $1
+      union select account_id from bk_rules where tenant_id = $1 union select account_id from bk_assets where tenant_id = $1`, [tenantId])).map((r) => r.id));
+  }
+
+  async removeAccounts(tenantId: string, ids: string[]): Promise<void> {
+    if (ids.length > 0) await this.q(tenantId, 'delete from bk_accounts where tenant_id = $1 and id = any($2)', [tenantId, ids]);
   }
 
   private async putLines(q: Q, tenantId: string, entryId: string, lines: BkLine[]): Promise<void> {
@@ -495,6 +510,12 @@ export class PostgresAccountingStore implements AccountingStore {
     return (await this.q<{ entry_id: string; action: string; actor_id: string; detail: Record<string, unknown>; at: Date }>(tenantId,
       'select entry_id, action, actor_id, detail, at from bk_events where tenant_id = $1 and ($2::text is null or entry_id = $2) order by id', [tenantId, entryId ?? null]))
       .map((r) => ({ entryId: r.entry_id, action: r.action, actorId: r.actor_id, detail: r.detail, at: iso(r.at)! }));
+  }
+
+  async latestEvent(tenantId: string, actions: string[]): Promise<BkEvent | null> {
+    const [r] = await this.q<{ entry_id: string; action: string; actor_id: string; detail: Record<string, unknown>; at: Date }>(tenantId,
+      'select entry_id, action, actor_id, detail, at from bk_events where tenant_id = $1 and action = any($2) order by id desc limit 1', [tenantId, actions]);
+    return r ? { entryId: r.entry_id, action: r.action, actorId: r.actor_id, detail: r.detail, at: iso(r.at)! } : null;
   }
 
   async getAdvice(tenantId: string, month: string): Promise<BkAdvice | null> {
@@ -798,6 +819,12 @@ export class MemoryAccountingStore implements AccountingStore {
   async reopenMonth(t: string, month: string) { const b = this.of(t); const n = b.periods.length; b.periods = b.periods.filter((p) => !(p.month === month && p.status === 'closed')); return b.periods.length < n; }
   async lockMonths(t: string, months: string[], by: string, at: string) { for (const p of this.of(t).periods) if (months.includes(p.month)) Object.assign(p, { status: 'locked', closedBy: by, closedAt: at }); }
 
+  async usedAccounts(t: string) {
+    const b = this.of(t);
+    return new Set([...b.entries.flatMap((e) => e.lines.map((l) => l.accountId)), ...b.banks.map((x) => x.accountId), ...b.rules.map((x) => x.accountId), ...(await this.listAssets(t)).map((x) => x.accountId)]);
+  }
+  async removeAccounts(t: string, ids: string[]) { const b = this.of(t); b.accounts = b.accounts.filter((a) => !ids.includes(a.id)); }
+  async latestEvent(t: string, actions: string[]) { return structuredClone(this.of(t).events.filter((e) => actions.includes(e.action)).at(-1) ?? null); }
   async addEvents(t: string, e: BkEvent[]) { this.of(t).events.push(...structuredClone(e)); }
   async listEvents(t: string, entryId?: string) { return structuredClone(this.of(t).events.filter((e) => entryId === undefined || e.entryId === entryId)); }
   async getAdvice(t: string, month: string) { return structuredClone(this.of(t).advice.get(month) ?? null); }

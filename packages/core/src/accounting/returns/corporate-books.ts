@@ -5,7 +5,7 @@
  */
 
 import {
-  BK_CORP_SPECIALS, BK_NO_LEVIES, DEFAULT_CORP_ANSWERS, bkMonthEnd, bkShiftMonth, type BkAccount, type BkCorpAnswers, type BkCorpOpening, type BkDonation, type BkEntry, type BkLevies,
+  BK_CORP_SPECIALS, BK_NO_LEVIES, DEFAULT_CORP_ANSWERS, bkMonthEnd, bkShiftMonth, bkNamed, bkIs, type BkAccount, type BkCorpAnswers, type BkCorpOpening, type BkDonation, type BkEntry, type BkLevies,
 } from '@m2office/shared';
 import type { ClosingBuilt, CorporateLedger } from '../closing-service.js';
 import { CORPORATE_TAX_RATES } from '../law/corporate-tax.js';
@@ -106,7 +106,7 @@ export function corporateFromBooks(b: ClosingBuilt, a: BkCorpAnswers): CorpBooks
   const founded = closing.partial && closing.answers.founded;
   const start = founded ? a.foundedOn ?? `${c.start}-01` : `${from}-01`;
   const s = buildStatements(ledger, began, to, new Set());
-  const byName = (re: RegExp, section?: string): BkAccount[] => c.accounts.filter((x) => re.test(x.name) && (!section || x.section === section));
+  const byName = (re: RegExp, section?: string): BkAccount[] => c.accounts.filter((x) => bkNamed(x, re) && (!section || x.section === section));
   const amountOf = (ids: BkAccount[]) => ids.map((x) => ({ account: x, amount: movement(b, x.id) })).filter((x) => x.amount !== 0);
   const todo: string[] = [];
   const notes: string[] = [];
@@ -206,7 +206,7 @@ export function corporateFromBooks(b: ClosingBuilt, a: BkCorpAnswers): CorpBooks
     if (asset !== back) todo.push(`戻る税金の額（${yen(back)}）が、決算で未収に立てた額（${yen(asset)}）と違います。決算の「法人税など」を入れ直してください`);
     else if (step.state === 'stale') notes.push('決算で計上した「法人税など」が、申告書の税額と違います。決算で入れ直すと、そろいます');
   }
-  const lines = amountOf(byName(/交際|接待/).concat(c.accounts.filter((x) => x.id === 'entertainment' && !/交際|接待/.test(x.name))));
+  const lines = amountOf(byName(/交際|接待/).concat(c.accounts.filter((x) => bkIs(x, 'entertainment') && !bkNamed(x, /交際|接待/))));
   let small = closing.answers.smallDining;
   const entertainment = lines.map((x) => { const part = Math.min(small, Math.max(0, x.amount)); small -= part; return { name: x.account.name, amount: x.amount, small: part }; });
 
@@ -235,6 +235,6 @@ const salesOf = (b: ClosingBuilt): number => b.books.accounts.filter((x) => x.se
 
 /** 「寄附金」の科目の仕訳を、寄附の一覧の形にする（区分は会社が選ぶ）。 */
 export function donationsOf(accounts: BkAccount[], entries: BkEntry[]): BkDonation[] {
-  const ids = new Set(accounts.filter((x) => x.id === 'donation' || /寄附|寄付/.test(x.name)).map((x) => x.id));
+  const ids = new Set(accounts.filter((x) => bkIs(x, 'donation') || bkNamed(x, /寄附|寄付/)).map((x) => x.id));
   return entries.filter((e) => !e.voidedAt).flatMap((e) => e.lines.filter((x) => ids.has(x.accountId)).map((x): BkDonation => ({ on: e.date, to: e.party, address: '', purpose: e.memo, kind: 'other', amount: x.side === 'debit' ? x.amount : -x.amount })));
 }

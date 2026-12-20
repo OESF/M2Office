@@ -7,7 +7,7 @@
  */
 
 import {
-  BK_DETAIL_TABLES, bkDetailTable, bkMonthEnd,
+  BK_DETAIL_TABLES, bkDetailTable, bkMonthEnd, bkNamed, bkIs, bkActsAs,
   type BkAccount, type BkCorpAnswers, type BkCorpDetails, type BkDetailCells, type BkDetailColumn, type BkDetailId, type BkDetailRow, type BkDetailSheet, type BkEntry, type BkFiler, type BkReturnSheet,
 } from '@m2office/shared';
 import { bookLines, trialBalance } from '../calc.js';
@@ -44,28 +44,28 @@ export const accountKinds = (accounts: BkAccount[]) => {
   const by = (f: (a: BkAccount) => boolean) => accounts.filter(f);
   const stockName = /商品|製品|仕掛|原材料|材料|貯蔵|棚卸|未成工事支出/;
   return {
-    notesIn: by((a) => asset(a) && /受取手形|電子記録債権/.test(a.name)),
-    trade: by((a) => asset(a) && (a.role === 'receivable' || /売掛|完成工事未収/.test(a.name))),
-    receivables: by((a) => asset(a) && (a.role === 'receivable' || /売掛|未収/.test(a.name))),
-    suspense: by((a) => asset(a) && /仮払金|前払金|前渡金|立替金/.test(a.name)),
-    loans: by((a) => asset(a) && /貸付/.test(a.name)),
-    stock: by((a) => asset(a) && stockName.test(a.name)),
-    securities: by((a) => asset(a) && /有価証券|出資金|投資/.test(a.name)),
-    land: by((a) => a.section === 'fixed-asset' && /土地|借地権/.test(a.name)),
-    notesOut: by((a) => debt(a) && /支払手形|電子記録債務/.test(a.name)),
-    payables: by((a) => debt(a) && (a.role === 'payable' || a.role === 'accrued' || a.role === 'salary-payable' || /買掛|未払/.test(a.name)) && !/法人税|消費税|配当|役員賞与/.test(a.name)),
-    dividendsDue: by((a) => debt(a) && /未払配当/.test(a.name)),
-    bonusesDue: by((a) => debt(a) && /未払役員賞与/.test(a.name)),
-    received: by((a) => debt(a) && /仮受金|前受|預り/.test(a.name)),
-    borrowings: by((a) => debt(a) && /借入/.test(a.name)),
-    officerPay: by((a) => a.role === 'officer-pay' || /役員報酬|役員賞与/.test(a.name) && a.section === 'sga'),
-    salaries: by((a) => a.section === 'sga' && (a.role === 'salary' || a.role === 'bonus' || /給料|給与|賞与|雑給|手当/.test(a.name)) && !/役員|退職/.test(a.name)),
-    wages: by((a) => a.section === 'cogs' && /賃金|労務費|給料|給与|賞与|雑給/.test(a.name) && !/退職|福利/.test(a.name)),
-    rents: by((a) => (a.section === 'sga' || a.section === 'cogs') && (a.id === 'rent' || /地代|家賃|賃借/.test(a.name))),
-    interestIn: by((a) => a.section === 'other-income' && /受取利息/.test(a.name)),
-    interestOut: by((a) => a.section === 'other-expense' && /支払利息|支払利子|割引料/.test(a.name)),
-    gains: by((a) => a.section === 'special-income' || (a.section === 'other-income' && !/受取利息|受取配当/.test(a.name))),
-    losses: by((a) => a.section === 'special-loss' || (a.section === 'other-expense' && !/支払利息|支払利子|割引料/.test(a.name)) || (a.section === 'sga' && /貸倒損失/.test(a.name))),
+    notesIn: by((a) => asset(a) && bkNamed(a, /受取手形|電子記録債権/)),
+    trade: by((a) => asset(a) && (bkActsAs(a, 'receivable') || bkNamed(a, /売掛|完成工事未収/))),
+    receivables: by((a) => asset(a) && (bkActsAs(a, 'receivable') || bkNamed(a, /売掛|未収/))),
+    suspense: by((a) => asset(a) && bkNamed(a, /仮払金|前払金|前渡金|立替金/)),
+    loans: by((a) => asset(a) && bkNamed(a, /貸付/)),
+    stock: by((a) => asset(a) && bkNamed(a, stockName)),
+    securities: by((a) => asset(a) && bkNamed(a, /有価証券|出資金|投資/)),
+    land: by((a) => a.section === 'fixed-asset' && bkNamed(a, /土地|借地権/)),
+    notesOut: by((a) => debt(a) && bkNamed(a, /支払手形|電子記録債務/)),
+    payables: by((a) => debt(a) && (bkActsAs(a, 'payable') || bkActsAs(a, 'accrued') || bkActsAs(a, 'salary-payable') || bkNamed(a, /買掛|未払/)) && !bkNamed(a, /法人税|消費税|配当|役員賞与/)),
+    dividendsDue: by((a) => debt(a) && bkNamed(a, /未払配当/)),
+    bonusesDue: by((a) => debt(a) && bkNamed(a, /未払役員賞与/)),
+    received: by((a) => debt(a) && bkNamed(a, /仮受金|前受|預り/)),
+    borrowings: by((a) => debt(a) && bkNamed(a, /借入/)),
+    officerPay: by((a) => bkActsAs(a, 'officer-pay') || bkNamed(a, /役員報酬|役員賞与/) && a.section === 'sga'),
+    salaries: by((a) => a.section === 'sga' && (bkActsAs(a, 'salary') || bkActsAs(a, 'bonus') || bkNamed(a, /給料|給与|賞与|雑給|手当/)) && !bkNamed(a, /役員|退職/)),
+    wages: by((a) => a.section === 'cogs' && bkNamed(a, /賃金|労務費|給料|給与|賞与|雑給/) && !bkNamed(a, /退職|福利/)),
+    rents: by((a) => (a.section === 'sga' || a.section === 'cogs') && (bkIs(a, 'rent') || bkNamed(a, /地代|家賃|賃借/))),
+    interestIn: by((a) => a.section === 'other-income' && bkNamed(a, /受取利息/)),
+    interestOut: by((a) => a.section === 'other-expense' && bkNamed(a, /支払利息|支払利子|割引料/)),
+    gains: by((a) => a.section === 'special-income' || (a.section === 'other-income' && !bkNamed(a, /受取利息|受取配当/))),
+    losses: by((a) => a.section === 'special-loss' || (a.section === 'other-expense' && !bkNamed(a, /支払利息|支払利子|割引料/)) || (a.section === 'sga' && bkNamed(a, /貸倒損失/))),
   };
 };
 
@@ -192,7 +192,7 @@ export function corporateDetails(s: DetailSource): { sheets: BkDetailSheet[]; to
     const by = new Map<string, PartySum>();
     for (const x of r.parties(accounts)) {
       // 役員借入金の相手が書かれていなければ、役員が 1 人の会社では代表者とみなす
-      const party = x.party || (id === 'borrowings' && /役員/.test(x.account.name) && (a.details.rows.officers ?? []).length === 0 ? filer.representative : '');
+      const party = x.party || (id === 'borrowings' && bkNamed(x.account, /役員/) && (a.details.rows.officers ?? []).length === 0 ? filer.representative : '');
       const c = by.get(partyId(party));
       by.set(partyId(party), c ? { ...c, amount: c.amount + x.amount } : { ...x, party });
     }
@@ -229,7 +229,7 @@ export function corporateDetails(s: DetailSource): { sheets: BkDetailSheet[]; to
   put('payables', listed('payables', r.parties(k.payables), { least: 500_000, five: true }));
   for (const id of ['dividendsDue', 'bonusesDue'] as const) put(id, k[id].filter((x) => r.closing([x]) !== 0).map((x) => row(id, x.id, '', { amount: r.closing([x]) })));
   const held = withheld(s, k.received);
-  const kindsOf = (e: BkEntry, ref: string): string => { const m = /^withheld:(\w+):/.exec(ref); return m ? { social: '社会保険料（従業員の分）', labor: '雇用保険料（従業員の分）', tax: '源泉所得税', resident: '住民税（従業員の分）', other: '給与からのほかの控除' }[m[1]!] ?? e.party : /源泉|所得税/.test(e.memo) && e.lines.some((l) => k.received.some((x) => x.id === l.accountId && /預り/.test(x.name))) ? '源泉所得税' : e.party; };
+  const kindsOf = (e: BkEntry, ref: string): string => { const m = /^withheld:(\w+):/.exec(ref); return m ? { social: '社会保険料（従業員の分）', labor: '雇用保険料（従業員の分）', tax: '源泉所得税', resident: '住民税（従業員の分）', other: '給与からのほかの控除' }[m[1]!] ?? e.party : /源泉|所得税/.test(e.memo) && e.lines.some((l) => k.received.some((x) => x.id === l.accountId && bkNamed(x, /預り/))) ? '源泉所得税' : e.party; };
   put('received', listed('received', r.parties(k.received, { who: kindsOf }), { least: 500_000, always: (x) => x.party === '源泉所得税' }));
   put('withheldTax', held.map((x) => row('withheldTax', `${x.month}|${x.kind}`, '', { month: x.month, kind: x.kind, amount: x.amount })));
   const paid = interest(k.interestOut);
@@ -306,7 +306,7 @@ function gapsOf(columns: BkDetailColumn[], r: BkDetailRow): number {
 
 /** 預かっている源泉所得税の、払った月ごとの残り。印の無い納付は、古い月から順に充てる。 */
 function withheld(s: DetailSource, accounts: BkAccount[]): { month: string; kind: string; amount: number }[] {
-  const ids = new Set(accounts.filter((a) => /預り/.test(a.name)).map((a) => a.id));
+  const ids = new Set(accounts.filter((a) => bkNamed(a, /預り/)).map((a) => a.id));
   const map = new Map<string, { month: string; kind: string; amount: number }>();
   let loose = 0;
   for (const e of s.entries) {

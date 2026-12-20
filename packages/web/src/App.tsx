@@ -1037,7 +1037,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
           {view.kind === 'accounting' && (
             <>
               <ViewTitle>会計 <HelpTip article="start-accounting">銀行とカードの明細、受け取った請求書を入れると、科目を決めて帳簿にします。月が終わったら点検して締めます。秘書に「先月の利益は？」「人を 1 人増やしてだいじょうぶ？」とも聞けます。</HelpTip></ViewTitle>
-              <Accounting tab={view.tab} changeKey={accountingChangeKey} onTab={(tab) => setView({ kind: 'accounting', tab })} />
+              <Accounting tab={view.tab} changeKey={accountingChangeKey} onTab={(tab) => setView({ kind: 'accounting', tab })} {...(me.decisions ? { onDebate: (decisionId: string) => setView({ kind: 'decisions', decisionId }) } : {})} />
             </>
           )}
           {view.kind === 'expenses' && (

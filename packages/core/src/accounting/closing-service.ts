@@ -8,7 +8,7 @@
 
 import { randomUUID } from 'node:crypto';
 import {
-  BK_ASSET_KIND_LABELS, BK_BAD_DEBT_LABELS, BK_CLOSING_KINDS, BK_CLOSING_LABELS, BK_CLOSING_LIMITS, BK_DEP_LABELS, BK_LIMITS, DEFAULT_BK_ACCOUNTS, DEFAULT_CLOSING_ANSWERS, bkFiscalYear, bkMonthEnd, bkShiftMonth, bkTaxRuleAt,
+  BK_ASSET_KIND_LABELS, BK_BAD_DEBT_LABELS, BK_CLOSING_KINDS, BK_CLOSING_LABELS, BK_CLOSING_LIMITS, BK_DEP_LABELS, BK_LIMITS, DEFAULT_BK_ACCOUNTS, DEFAULT_CLOSING_ANSWERS, bkFiscalYear, bkMonthEnd, bkShiftMonth, bkTaxRuleAt, bkNamed, bkIs,
   type AccountingSettings, type BkAccount, type BkAsset, type BkBankAccount, type BkAssetGuess, type BkAssetKind, type BkAssetOption, type BkBadDebtWay, type BkClosingAnswers, type BkClosingKind, type BkClosingStep, type BkClosingView, type BkDepMethod,
   type BkEntry, type BkInterim, type BkPeriod, type TaxRateEntry,
 } from '@m2office/shared';
@@ -76,7 +76,7 @@ const PERIOD_ACCOUNTS = ['insurance', 'rent', 'lease', 'fee', 'membership', 'com
 const GOODS = ['supplies', 'repair', 'misc', 'books', 'advertising', 'training', 'fee', 'benefits'];
 
 /** 台帳に載せる科目か（敷金・貸付・有価証券などは、償却しない）。 */
-const depreciable = (a: BkAccount): boolean => a.section === 'fixed-asset' && !/敷金|保証金|貸付|出資|株|証券|保険/.test(a.name);
+const depreciable = (a: BkAccount): boolean => a.section === 'fixed-asset' && !bkNamed(a, /敷金|保証金|貸付|出資|株|証券|保険/);
 
 /** 答えを確かめて、持っている答えに重ねる。知らない欄と、読めない値は使わない。 */
 export function mergeAnswers(cur: BkClosingAnswers, patch: Record<string, unknown>, accounts: BkAccount[]): BkClosingAnswers {
@@ -219,7 +219,7 @@ export class AccountingClosing {
       if (l.side !== 'debit' || !a) return false;
       return depreciable(a) || (GOODS.includes(a.id) && costOf(l, s) >= BK_CLOSING_LIMITS.asset);
     }).slice(0, 1).map((l) => ({ entryId: e.id, no: e.no, accountId: l.accountId, date: e.date, party: e.party, memo: e.memo, cost: costOf(l, s) }))).slice(0, BK_CLOSING_LIMITS.rowsMax);
-    const assetGaps = [...new Set([...assets.map((a) => a.accountId), ...c.accounts.filter((a) => depreciable(a) && !/土地/.test(a.name)).map((a) => a.id)])].map((accountId) => ({
+    const assetGaps = [...new Set([...assets.map((a) => a.accountId), ...c.accounts.filter((a) => depreciable(a) && !bkNamed(a, /土地/)).map((a) => a.id)])].map((accountId) => ({
       accountId, books: without(accountId, 'assets'),
       register: assets.filter((a) => a.accountId === accountId).reduce((n, a) => n + a.year.opening + (a.bookedAccountId && a.bookedAccountId !== accountId ? 0 : a.year.added), 0),
     })).filter((x) => x.books !== x.register);
@@ -274,7 +274,7 @@ export class AccountingClosing {
     for (const t of books.totals) if (t.accountId === pay && !t.adjusting && t.month >= began && t.month <= to) perMonth.set(t.month, (perMonth.get(t.month) ?? 0) + (t.side === 'debit' ? t.amount : -t.amount));
     const payMonths = Array.from({ length: months }, (_, i) => bkShiftMonth(to, i + 1 - months)).filter((m) => m >= began).map((month) => ({ month, amount: perMonth.get(month) ?? 0 }));
     const officer = { months: payMonths, excess: officerExcess(payMonths) };
-    const dining = c.accounts.filter((a) => a.id === 'entertainment' || /交際|接待/.test(a.name)).reduce((n, a) => n + closingOf(a.id), 0);
+    const dining = c.accounts.filter((a) => bkIs(a, 'entertainment') || bkNamed(a, /交際|接待/)).reduce((n, a) => n + closingOf(a.id), 0);
     const ent = entertainmentOver(dining, answers.smallDining, `${months < 12 ? c.start : from}-01`, months);
     const entertainment = { total: dining, limit: ent?.limit ?? 0, over: ent?.over ?? 0 };
     if (!ent) stops.set('entertainment', 'この年度の上限の表が、まだ M2Office にありません。更新を待ってください');

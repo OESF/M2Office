@@ -48,20 +48,28 @@ export function decisionsRoute(deps: AppDeps) {
 
   /** 相談を始める（討論はワーカーが進める）。 */
   app.post('/', async (c) => {
-    const body = await c.req.json<{ topic?: unknown; turns?: unknown; crossCheck?: unknown; fileIds?: unknown }>().catch(() => ({} as Record<string, unknown>));
+    const body = await c.req.json<{ topic?: unknown; turns?: unknown; crossCheck?: unknown; fileIds?: unknown; books?: unknown }>().catch(() => ({} as Record<string, unknown>));
     try {
       const s = await service.start(who(c), {
         topic: typeof body.topic === 'string' ? body.topic : '',
         ...(typeof body.turns === 'number' ? { turns: body.turns } : {}),
         crossCheck: body.crossCheck === true,
         fileIds: Array.isArray(body.fileIds) ? body.fileIds.filter((x): x is string => typeof x === 'string') : [],
+        ...(body.books === false ? { books: false } : {}),
       });
       return c.json({ id: s.id }, 201);
     } catch (err) { return fail(c, err); }
   });
 
-  /** 共有の相手に選べる人。 */
-  app.get('/people', async (c) => c.json({ items: await service.people(who(c)) }));
+  /** 帳簿の数字を使えるか（新しい相談に「帳簿の数字を使う」を出すか。仕様書 第58.25.4節）。 */
+  app.get('/books', async (c) => c.json({ available: await service.canUseBooks(who(c)) }));
+
+  /** 共有の相手に選べる人。`id` の相談が帳簿の数字を使っていれば、選べない人に `reason` を付ける。 */
+  app.get('/people', async (c) => {
+    const id = c.req.query('id');
+    if (id !== undefined && !ID.test(id)) return c.json({ error: '相談が見つかりません' }, 404);
+    try { return c.json({ items: await service.people(who(c), id) }); } catch (err) { return fail(c, err); }
+  });
 
   /** 相談の中身（全文・主張・優勢の推移・材料）。 */
   app.get('/:id', async (c) => {

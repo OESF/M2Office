@@ -98,12 +98,18 @@ export type DecisionLean = 'con' | 'pro' | 'even' | 'open';
 export const DECISION_LEAN_LABELS: Record<DecisionLean, string> = { con: '慎重が優勢', pro: '推進が優勢', even: '互角', open: '決着前' };
 
 /** 材料の種類。 */
-export type DecisionMaterialKind = 'attachment' | 'company' | 'knowledge' | 'data' | 'drive' | 'human';
+export type DecisionMaterialKind = 'attachment' | 'company' | 'knowledge' | 'data' | 'drive' | 'human' | 'books';
 
 /** 材料の種類の名前。 */
 export const DECISION_MATERIAL_KIND_LABELS: Record<DecisionMaterialKind, string> = {
-  attachment: '添付', company: '会社情報', knowledge: '会社の知識', data: '社内のデータ', drive: 'ドライブ', human: '経営者の発言',
+  attachment: '添付', company: '会社情報', knowledge: '会社の知識', data: '社内のデータ', drive: 'ドライブ', human: '経営者の発言', books: '会社の数字',
 };
+
+/**
+ * 帳簿の数字の扱い（第58.25節）。`asked` は使うと決めてまだ集めていない、`used` は使った。
+ * `off` でない相談は、帳簿を見られる人にだけ共有できる。
+ */
+export type DecisionBooksUse = 'off' | 'asked' | 'used';
 
 /** 材料の 1 つ（第43.5節）。 */
 export interface DecisionMaterial {
@@ -173,6 +179,8 @@ export interface DecisionClaim {
   refutedBy: string | null;
   /** 分かれ目か */
   pivot: boolean;
+  /** 会社の数字を根拠に挙げているのに、材料に無い数字があるか（第58.25.3節） */
+  unverified: boolean;
 }
 
 /** 論点の優勢の 1 つの区切り（第43.6.2節）。 */
@@ -219,7 +227,12 @@ export interface DecisionReport {
   /** 見立ての一言 */
   verdict: string;
   /** 見出しごとの本文（「見立て」「本当の争点」「議論の流れ」「分かれ目」「確かめていない前提」「第三の案」「進めるなら」「専門家に確かめること」） */
-  sections: { heading: string; body: string }[];
+  sections: {
+    heading: string;
+    body: string;
+    /** 会社の数字を使った相談で、材料に無い額のある文（第58.25.3節） */
+    unverified?: string[];
+  }[];
 }
 
 /** 報告の見出し（この順に書かせる）。 */
@@ -267,6 +280,8 @@ export interface DecisionSession {
   ai: 'local' | 'cloud' | null;
   /** AI の費用の目安（円。分からなければ `null`） */
   costJpy: number | null;
+  /** 帳簿の数字の扱い */
+  books: DecisionBooksUse;
   /** 共有した人 */
   sharedWith: string[];
   createdAt: string;
@@ -307,6 +322,15 @@ export interface DecisionStartInput {
   crossCheck?: boolean;
   /** 添付（上げたファイルの ID） */
   fileIds?: string[];
+  /** 帳簿の数字を使うか（省けば使う。始めた人が帳簿を見られないときは、使うと書いても使わない。第58.25.4節） */
+  books?: boolean;
+}
+
+/** 共有の相手に選べる人。`reason` があれば、その相談では選べない。 */
+export interface DecisionPerson {
+  id: string;
+  name: string;
+  reason?: string;
 }
 
 /** ターン数を、指定できる範囲に収める（既定 10）。 */

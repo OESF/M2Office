@@ -134,10 +134,10 @@ src/Contracts.tsx    契約の管理の画面（一覧（期限の近い順・�
 src/Reservations.tsx 予約の画面（日の表（縦に時刻・横に予約できるもの。押すかなぞって予約の欄を開く）・週の表・スマホは今日と明日を縦に・予約の欄（重なれば次に空く時間とほかのもので取る）・1 件（変える・取り消す・終わった）・自分の予約・予約できるもの（管理者。足す・直す・並べ替え・止める）。仕様書 第37.8節）
 src/Reception.tsx  受付の画面（来訪の予定（日ごと。入れる・直す・削除・QR と受付の番号・来たことを知らせる）・約束の無い来訪を知らせる・来訪の記録・設定（受付の端末と役割（来客・出退勤・両方）・代わりの人・案内・受付係の人物と声と話し方・1 日の声の受付の回数・記録を残す日数））、返事の画面（`/reception/checkins/:id`。受付の会話を含む）、来訪者が QR のアドレスを開いたページ（`/r/:token`。ログインなし。仕様書 第56章）
 src/Expenses.tsx   経費の精算の画面（自分の経費・確かめる（経費の担当）・アカウントの無い人（登録の QR）・会計に渡す・設定（スキャナ保存を含む）。仕様書 第57章）
-src/Accounting.tsx 会計の画面（口座/カード/現金・伝票入力・確認待ち・月の締め・決算・申告・書き出し。仕様書 第58章）。決算（AccountingClosing.tsx）、申告（AccountingReturn.tsx。法人税は AccountingCorporate.tsx、内訳明細書と概況説明書は AccountingCorporateDetails.tsx、共通の部品は AccountingReturnParts.tsx）、届出と申告の期限（AccountingDeadlines.tsx。「申告」と「年度の見込み」の両方で使う）、年度の見込み（AccountingOutlook.tsx）、伝票（AccountingSlip.tsx）、仕訳の 1 件と直し（AccountingEntry.tsx）、帳簿と経営の相談（AccountingBooks.tsx）、設定（AccountingSettings.tsx）
+src/Accounting.tsx 会計の画面（口座/カード/現金・伝票入力・確認待ち・月の締め・決算・申告・書き出し。仕様書 第58章）。決算（AccountingClosing.tsx）、申告（AccountingReturn.tsx。法人税は AccountingCorporate.tsx、内訳明細書と概況説明書は AccountingCorporateDetails.tsx、共通の部品は AccountingReturnParts.tsx）、届出と申告の期限（AccountingDeadlines.tsx。「申告」と「年度の見込み」の両方で使う）、年度の見込み（AccountingOutlook.tsx）、伝票（AccountingSlip.tsx）、仕訳の 1 件と直し（AccountingEntry.tsx）、帳簿と経営の相談（AccountingBooks.tsx）、設定（AccountingSettings.tsx。科目とその一覧の読み込みは AccountingAccounts.tsx）
 src/ExpenseForm.tsx 経費を入れる部品（領収書を撮る・交通費・手で入れる・一覧・まとめて出す（紙との見比べ）・定期の区間・駅すぱあとを開くリンク）。送り先を差し替えて、下のスマホのページと同じものを使う
 src/ExpenseEntry.tsx アカウントの無い人のスマホのページ（/expense-entry。ログインを使わない。QR の印はすぐアドレスから消す）
-src/Decisions.tsx 意思決定支援の画面（一覧・新しい相談（お題・添付・ターン数・突き合わせ）・相談の画面（判断の問い・材料・報告と論点の表・一言・止める・続ける・共有・削除）。討論の推移は論点の流れ（主張のつながりの入れ子）・発言の順（全文）・優勢の推移の表、突き合わせは討論 1・討論 2・突き合わせの表。動いている間は差分を SSE で受け取り、切れたら最後の番号からつなぎ直す。仕様書 第43.11節）
+src/Decisions.tsx 意思決定支援の画面（一覧・新しい相談（お題・添付・ターン数・突き合わせ・帳簿の数字を使う）・相談の画面（判断の問い・材料・報告と論点の表・一言・止める・続ける・共有・削除）。討論の推移は論点の流れ（主張のつながりの入れ子）・発言の順（全文）・優勢の推移の表、突き合わせは討論 1・討論 2・突き合わせの表。動いている間は差分を SSE で受け取り、切れたら最後の番号からつなぎ直す。仕様書 第43.11節）
 src/Subsidies.tsx 補助金・助成金の案内の画面（調べるのに使った会社のこと（管理者は業種と関心を直せる）・いま調べる（調べている間は読み直す）・候補（見立て・合う理由・確かめたい条件・上限額と補助率・締め切り・出典）・気になる／見送り／戻す・過ぎたもの・見送ったもの。仕様書 第39.9節）
 src/Members.tsx   会員とポイントの画面（一覧・探す・会員を作る・特典（管理者）／1 人のポイントの記録・取り消し・調整・呼び名と電話・会員証の QR と紙のカード・まとめる・削除。仕様書 第40.9節）
 src/ExtensionApps.tsx 宣言で作る拡張機能の画面（`/x/{拡張機能}/{表}/{記録}`。表の切り替え・一覧（探す・絞り込み・並べ替え・

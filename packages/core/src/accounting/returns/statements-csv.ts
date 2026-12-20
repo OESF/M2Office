@@ -4,7 +4,7 @@
  * 国税庁の「財務諸表 CSV ファイルのレコードの内容及び記録要領」の形（Shift_JIS・8 列）。会社の科目の名前が標準の科目にあれば標準の科目として、無ければ会社だけの科目（要素名・型・名前空間を付ける）として出す。
  */
 
-import { bkMonthEnd, type BkAccount } from '@m2office/shared';
+import { bkMonthEnd, bkNamed, bkStandard, type BkAccount } from '@m2office/shared';
 import { encodeShiftJis } from '../../expenses/export.js';
 import { trialBalance } from '../calc.js';
 import type { ClosingBuilt } from '../closing-service.js';
@@ -105,7 +105,7 @@ export function statementsCsv(b: ClosingBuilt, company: string, from: string, ca
   for (const r of current) bs.account(3, r.name, 'current', r.closing);
   bs.add(3, '流動資産合計', sum(current) + sum(cash));
   const kinds = new Map<EtaxSection, typeof fixed>();
-  for (const r of fixed) { const k = fixedKind(r.name); kinds.set(k, [...(kinds.get(k) ?? []), r]); }
+  for (const r of fixed) { const k = fixedKind(bkStandard(r.a.kin)?.name ?? r.name); kinds.set(k, [...(kinds.get(k) ?? []), r]); }
   const deferred = kinds.get('deferred') ?? [];
   if (fixed.length > deferred.length) {
     bs.add(2, '固定資産');
@@ -151,7 +151,7 @@ export function statementsCsv(b: ClosingBuilt, company: string, from: string, ca
 
   // ---- 損益計算書 ----
   const pl = new Form('PL');
-  const moved = (k: BkAccount['section']) => rows.filter((r) => r.section === k && r.closing !== r.opening).map((r) => ({ name: r.name, n: r.closing - r.opening }));
+  const moved = (k: BkAccount['section']) => rows.filter((r) => r.section === k && r.closing !== r.opening).map((r) => ({ name: r.name, n: r.closing - r.opening, end: bkNamed(r.a, /期末.*(棚卸|たな卸)/) }));
   const add = (l: { n: number }[]) => l.reduce((n, x) => n + x.n, 0);
   const [sales, cogs, sga, oi, oe, si, sl, tax] = (['sales', 'cogs', 'sga', 'other-income', 'other-expense', 'special-income', 'special-loss', 'corporate-tax'] as const).map(moved) as [ReturnType<typeof moved>, ...ReturnType<typeof moved>[]] as ReturnType<typeof moved>[];
   pl.add(1, '売上高、タイトル項目');
@@ -161,7 +161,7 @@ export function statementsCsv(b: ClosingBuilt, company: string, from: string, ca
   if (cogs!.length > 0) {
     pl.add(1, '売上原価、タイトル項目');
     // 期末の棚卸高は、引く額を正の数で書く
-    for (const x of cogs!) pl.account(2, x.name, 'cogs', /期末.*(棚卸|たな卸)/.test(x.name) ? -x.n : x.n);
+    for (const x of cogs!) pl.account(2, x.name, 'cogs', x.end ? -x.n : x.n);
     pl.add(2, '売上原価', add(cogs!));
   }
   const gross = add(sales!) - add(cogs!);

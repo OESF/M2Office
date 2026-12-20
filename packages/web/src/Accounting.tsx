@@ -21,7 +21,11 @@ import { ExpenseNoteText, today, yen, type ExpenseNote } from './ExpenseForm.js'
 export type AccountingTab = 'slip' | 'review' | 'close' | 'closing' | 'return' | 'books' | 'outlook' | 'advice' | 'export' | 'settings';
 
 /** 会計の画面。 */
-export function Accounting({ tab, onTab, changeKey }: { tab: AccountingTab | null; onTab: (tab: AccountingTab | null) => void; changeKey: string }) {
+export function Accounting({ tab, onTab, changeKey, onDebate }: {
+  tab: AccountingTab | null; onTab: (tab: AccountingTab | null) => void; changeKey: string;
+  /** 意思決定支援を使えるときに、「討論にかける」で始めた相談を開く */
+  onDebate?: (id: string) => void;
+}) {
   const [o, setO] = useState<AccountingOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
   // 仕訳から税の質問へ、税の答えから伝票へ渡すもの
@@ -58,7 +62,7 @@ export function Accounting({ tab, onTab, changeKey }: { tab: AccountingTab | nul
       {current === 'return' && <AccountingReturn o={o} changeKey={key} onTab={onTab} />}
       {current === 'books' && <AccountingBooks o={o} changeKey={key} onChanged={load} />}
       {current === 'outlook' && <AccountingOutlook changeKey={key} onTab={onTab} />}
-      {current === 'advice' && <AccountingAdvice key={seed?.entryId ?? ''} seed={seed} onSeedEnd={() => setSeed(null)} onSlip={work ? (w) => { setWords(w); onTab('slip'); } : undefined} />}
+      {current === 'advice' && <AccountingAdvice key={seed?.entryId ?? ''} seed={seed} onSeedEnd={() => setSeed(null)} onSlip={work ? (w) => { setWords(w); onTab('slip'); } : undefined} onDebate={onDebate} />}
       {current === 'export' && <Export o={o} />}
       {current === 'settings' && <AccountingSettingsForm o={o} onSaved={load} />}
     </div>

@@ -20,9 +20,10 @@ import { completeStreaming, type LlmProvider, type LlmResponse } from '../llm/pr
 import { costJpy } from '../llm/models.js';
 import { AiLimitError } from '../usage/ai-usage.js';
 import { silentLogger, type Logger } from '../log/logger.js';
+import { citesBooks, ungroundedSentences } from './books.js';
 import { materialNumbers, parseJsonObject, parseSpeech, splitReport, type ParsedClaim } from './format.js';
 import {
-  JUDGE_SYSTEM, compareAsk, debateContext, digAsk, framingAsk, materialsText, reportAsk, roleSystem, speechAsk, summaryAsk,
+  JUDGE_SYSTEM, UNVERIFIED, compareAsk, debateContext, digAsk, framingAsk, materialsText, reportAsk, roleSystem, speechAsk, summaryAsk,
 } from './prompts.js';
 import type { DecisionStore, StoredDecision } from './store.js';
 
@@ -378,6 +379,7 @@ class RunContext {
     }
     const byCode = new Map(allClaims.map((c) => [c.code, c]));
     const pre = debatePrefix(p.debate);
+    const { materials, allowed } = await this.numbersFor();
     const claims: DecisionClaim[] = parsed.claims.map((c: ParsedClaim) => {
       const target = c.target ? (c.target.startsWith('人') ? c.target : `${pre}${c.target}`) : null;
       // 返しの主張は、向けた主張の論点に属する（論点の流れの同じ列に並べるため）
@@ -385,11 +387,19 @@ class RunContext {
       return {
         code: `${pre}${c.code}`, debate: p.debate, turnId: row.id, role: p.role, issue, kind: c.kind, target, grounds: c.grounds,
         gist: c.gist, body: c.body, state: 'standing', stateReason: '', refutedBy: null, pivot: false,
+        // 会社の数字を根拠に挙げているのに、材料に無い数字がある（第58.25.3節）
+        unverified: citesBooks(c.grounds, materials) && ungroundedSentences(`${c.body}\n${c.gist}`, allowed).length > 0,
       };
     });
     await this.store.upsertClaims(this.tenantId, this.sessionId, claims);
     await this.store.setTurn(this.tenantId, row.id, { text, done: true, ...(rewritten ? { rewritten: true } : {}) });
     await this.flushCost();
+  }
+
+  /** 発言と報告の数字を突き合わせるもと（材料・お題・経営者の発言）。 */
+  private async numbersFor(): Promise<{ materials: DecisionMaterial[]; allowed: string[] }> {
+    const [materials, s] = await Promise.all([this.store.materials(this.tenantId, this.sessionId), this.store.get(this.tenantId, this.sessionId)]);
+    return { materials, allowed: [...materials.map((m) => `${m.title}\n${m.summary}`), s?.topic ?? '', s?.question ?? ''] };
   }
 
   /** 推論を少しずつ受け取り、0.5 秒ごとに置き場へ書き足す。止めるよう頼まれたら、そこまでを残して止める。 */
@@ -565,7 +575,7 @@ class RunContext {
     const lines = [end ? end.text : '（まとめがありません）', '', '論点ごとの優勢:'];
     for (const x of last.values()) lines.push(`- ${x.issue}: ${DECISION_LEAN_LABELS[x.lean]}${x.changedBy ? `（${x.changedBy} で変化）` : ''}`);
     lines.push('', '主な主張:');
-    for (const c of claims.filter((y) => y.debate === debate && y.state !== 'refuted').slice(0, 40)) lines.push(`- ${c.code}（${c.issue}）${c.gist}`);
+    for (const c of claims.filter((y) => y.debate === debate && y.state !== 'refuted').slice(0, 40)) lines.push(`- ${c.code}（${c.issue}）${c.gist}${c.unverified ? `（${UNVERIFIED}）` : ''}`);
     return lines.join('\n');
   }
 
@@ -612,10 +622,15 @@ class RunContext {
     const row = await this.store.createTurn(this.tenantId, this.sessionId, { debate: 0, turn: 0, stage: 'report', issue: null, role: 'judge' });
     const text = await this.stream(row.id, [
       { role: 'system', content: JUDGE_SYSTEM },
-      { role: 'user', content: reportAsk({ context, crossCheck: fresh.crossCheck, comparison: comparisonText }) },
+      { role: 'user', content: reportAsk({ context, crossCheck: fresh.crossCheck, comparison: comparisonText, books: fresh.books === 'used' }) },
     ], 'advanced');
     await this.store.setTurn(this.tenantId, row.id, { text, done: true });
-    const sections = splitReport(text);
+    // 会社の数字を使った相談では、報告の額も材料と突き合わせる（率と月数は、判定の役の案として書かせているので見ない）
+    const allowed = fresh.books === 'used' ? (await this.numbersFor()).allowed : null;
+    const sections = splitReport(text).map((x) => {
+      const unverified = allowed ? ungroundedSentences(x.body, allowed, true) : [];
+      return unverified.length ? { ...x, unverified } : x;
+    });
     const verdictBody = sections.find((x) => x.heading === '見立て')?.body ?? '';
     const verdict = verdictBody.split('\n').find((l) => l.trim())?.trim().replace(/^[-・*]\s*/, '').slice(0, 80) ?? '';
     const report: DecisionReport = { verdict: verdict || '（見立てを読み取れませんでした）', sections: sections.length ? sections : [{ heading: '報告', body: text.trim() }] };

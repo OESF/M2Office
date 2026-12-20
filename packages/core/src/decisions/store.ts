@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { createPool } from '../repository/pool.js';
 import type {
-  DecisionClaim, DecisionComparison, DecisionDig, DecisionEndReason, DecisionIssueState, DecisionMaterial, DecisionReport,
+  DecisionBooksUse, DecisionClaim, DecisionComparison, DecisionDig, DecisionEndReason, DecisionIssueState, DecisionMaterial, DecisionReport,
   DecisionSession, DecisionStage, DecisionStatus, DecisionStreamEvent, DecisionSummary, DecisionTurn, DecisionRole,
 } from '@m2office/shared';
 
@@ -32,7 +32,7 @@ export interface StoredDecision extends DecisionSession {
 /** 相談の書き換えられる欄。 */
 export type DecisionPatch = Partial<Pick<StoredDecision,
   'question' | 'viewpoints' | 'status' | 'endReason' | 'endNote' | 'progress' | 'missing' | 'digs' | 'comparison' | 'report' | 'ai' | 'costJpy' |
-  'pending' | 'stopRequested' | 'turns' | 'gatherRunId'>>;
+  'pending' | 'stopRequested' | 'turns' | 'gatherRunId' | 'books'>>;
 
 /** 新しい発言。 */
 export interface DecisionTurnDraft {
@@ -47,12 +47,13 @@ export interface DecisionTurnDraft {
 
 /** 置き場。 */
 export interface DecisionStore {
-  create(tenantId: string, d: { createdBy: string; topic: string; turns: number; crossCheck: boolean; fileIds: string[] }): Promise<StoredDecision>;
+  create(tenantId: string, d: { createdBy: string; topic: string; turns: number; crossCheck: boolean; fileIds: string[]; books: DecisionBooksUse }): Promise<StoredDecision>;
   get(tenantId: string, id: string): Promise<StoredDecision | null>;
-  /** 自分の相談と、共有された相談（ゴミ箱のものは除く）。新しい順。`page` で 1 ページ分だけ返す（既定は 200 件。仕様書 第6.8節 原則 u14）。 */
-  list(tenantId: string, userId: string, page?: { limit?: number; offset?: number }): Promise<DecisionSummary[]>;
+  /** 自分の相談と、共有された相談（ゴミ箱のものは除く）。新しい順。`page` で 1 ページ分だけ返す（既定は 200 件。仕様書 第6.8節 原則 u14）。
+   * `books` が偽なら、帳簿の数字を使った相談のうち、共有されただけのものを除く（第58.25.5節）。 */
+  list(tenantId: string, userId: string, page?: { limit?: number; offset?: number; books?: boolean }): Promise<DecisionSummary[]>;
   /** 一覧と同じ絞り込みでの数（ページを数える。仕様書 第6.8節 原則 u14）。 */
-  count(tenantId: string, userId: string): Promise<number>;
+  count(tenantId: string, userId: string, books?: boolean): Promise<number>;
   update(tenantId: string, id: string, patch: DecisionPatch): Promise<void>;
   /** 動かす必要のある相談（始める前・途中のもの）の ID。 */
   workList(tenantId: string): Promise<string[]>;
@@ -95,14 +96,14 @@ interface SessionRow {
   id: string; created_by: string; topic: string; question: string; viewpoints: unknown; turns: number; cross_check: boolean;
   status: DecisionStatus; end_reason: DecisionEndReason | null; end_note: string; progress: string; missing: unknown; digs: unknown;
   comparison: unknown; report: unknown; ai: 'local' | 'cloud' | null; cost_jpy: unknown; file_ids: string[] | null; gather_run_id: string | null; pending: unknown;
-  stop_requested: boolean; worker_at: unknown; created_at: unknown; updated_at: unknown; trashed_at: unknown; rev: unknown; shared?: string[] | null;
+  stop_requested: boolean; worker_at: unknown; created_at: unknown; updated_at: unknown; trashed_at: unknown; rev: unknown; books: DecisionBooksUse; shared?: string[] | null;
 }
 
 const toSession = (r: SessionRow): StoredDecision => ({
   id: r.id, createdBy: r.created_by, topic: r.topic, question: r.question, viewpoints: arr<string>(r.viewpoints), turns: r.turns,
   crossCheck: r.cross_check, status: r.status, endReason: r.end_reason, endNote: r.end_note, progress: r.progress, missing: arr<string>(r.missing),
   digs: arr<DecisionDig>(r.digs), comparison: (r.comparison as DecisionComparison | null) ?? null, report: (r.report as DecisionReport | null) ?? null,
-  ai: r.ai, costJpy: r.cost_jpy === null || r.cost_jpy === undefined ? null : Number(r.cost_jpy), sharedWith: r.shared ?? [],
+  ai: r.ai, costJpy: r.cost_jpy === null || r.cost_jpy === undefined ? null : Number(r.cost_jpy), books: r.books, sharedWith: r.shared ?? [],
   createdAt: iso(r.created_at), updatedAt: iso(r.updated_at), rev: num(r.rev),
   fileIds: r.file_ids ?? [], gatherRunId: r.gather_run_id, pending: (r.pending as DecisionPending | null) ?? null, stopRequested: r.stop_requested,
   workerAt: isoOrNull(r.worker_at), trashedAt: isoOrNull(r.trashed_at),
@@ -120,12 +121,12 @@ const toTurn = (r: TurnRow): DecisionTurn => ({
 
 interface ClaimRow {
   code: string; debate: number; turn_id: string; role: 'con' | 'pro' | 'human'; issue: string; kind: DecisionClaim['kind']; target: string | null;
-  grounds: unknown; gist: string; body: string; state: DecisionClaim['state']; state_reason: string; refuted_by: string | null; pivot: boolean;
+  grounds: unknown; gist: string; body: string; state: DecisionClaim['state']; state_reason: string; refuted_by: string | null; pivot: boolean; unverified: boolean;
 }
 
 const toClaim = (r: ClaimRow): DecisionClaim => ({
   code: r.code, debate: r.debate, turnId: r.turn_id, role: r.role, issue: r.issue, kind: r.kind, target: r.target, grounds: arr<string>(r.grounds),
-  gist: r.gist, body: r.body, state: r.state, stateReason: r.state_reason, refutedBy: r.refuted_by, pivot: r.pivot,
+  gist: r.gist, body: r.body, state: r.state, stateReason: r.state_reason, refutedBy: r.refuted_by, pivot: r.pivot, unverified: r.unverified,
 });
 
 interface IssueRow { debate: number; issue: string; at: string; label: string; lean: DecisionIssueState['lean']; changed_by: string | null; reason: string }
@@ -162,11 +163,11 @@ export class PostgresDecisionStore implements DecisionStore {
     }
   }
 
-  async create(tenantId: string, d: { createdBy: string; topic: string; turns: number; crossCheck: boolean; fileIds: string[] }): Promise<StoredDecision> {
+  async create(tenantId: string, d: { createdBy: string; topic: string; turns: number; crossCheck: boolean; fileIds: string[]; books: DecisionBooksUse }): Promise<StoredDecision> {
     const id = `dcs-${randomUUID()}`;
     await this.q(tenantId,
-      `insert into decision_sessions (id, tenant_id, created_by, topic, turns, cross_check, file_ids) values ($1, $2, $3, $4, $5, $6, $7)`,
-      [id, tenantId, d.createdBy, d.topic, d.turns, d.crossCheck, d.fileIds]);
+      `insert into decision_sessions (id, tenant_id, created_by, topic, turns, cross_check, file_ids, books) values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [id, tenantId, d.createdBy, d.topic, d.turns, d.crossCheck, d.fileIds, d.books]);
     return (await this.get(tenantId, id))!;
   }
 
@@ -175,20 +176,20 @@ export class PostgresDecisionStore implements DecisionStore {
     return rows[0] ? toSession(rows[0]) : null;
   }
 
-  /** 一覧と数で同じにする絞り込み（$1 は会社、$2 は見る人）。 */
+  /** 一覧と数で同じにする絞り込み（$1 は会社、$2 は見る人、$3 は帳簿を見られるか）。 */
   private static readonly LIST_WHERE = `s.tenant_id = $1 and s.trashed_at is null
-         and (s.created_by = $2 or exists (select 1 from decision_shares x where x.session_id = s.id and x.user_id = $2))`;
+         and (s.created_by = $2 or (($3 or s.books = 'off') and exists (select 1 from decision_shares x where x.session_id = s.id and x.user_id = $2)))`;
 
-  async list(tenantId: string, userId: string, page: { limit?: number; offset?: number } = {}): Promise<DecisionSummary[]> {
+  async list(tenantId: string, userId: string, page: { limit?: number; offset?: number; books?: boolean } = {}): Promise<DecisionSummary[]> {
     const rows = await this.q<SessionRow>(tenantId,
       `${SESSION_SELECT} where ${PostgresDecisionStore.LIST_WHERE}
-       order by s.updated_at desc, s.id desc limit $3 offset $4`,
-      [tenantId, userId, Math.min(Math.max(page.limit ?? 200, 1), 500), Math.max(0, Math.floor(page.offset ?? 0))]);
+       order by s.updated_at desc, s.id desc limit $4 offset $5`,
+      [tenantId, userId, page.books ?? true, Math.min(Math.max(page.limit ?? 200, 1), 500), Math.max(0, Math.floor(page.offset ?? 0))]);
     return rows.map(toSession).map((s) => summaryOf(s, userId));
   }
 
-  async count(tenantId: string, userId: string): Promise<number> {
-    const rows = await this.q<{ n: number }>(tenantId, `select count(*)::int as n from decision_sessions s where ${PostgresDecisionStore.LIST_WHERE}`, [tenantId, userId]);
+  async count(tenantId: string, userId: string, books = true): Promise<number> {
+    const rows = await this.q<{ n: number }>(tenantId, `select count(*)::int as n from decision_sessions s where ${PostgresDecisionStore.LIST_WHERE}`, [tenantId, userId, books]);
     return rows[0]?.n ?? 0;
   }
 
@@ -196,7 +197,7 @@ export class PostgresDecisionStore implements DecisionStore {
     const cols: Record<keyof DecisionPatch, string> = {
       question: 'question', viewpoints: 'viewpoints', status: 'status', endReason: 'end_reason', endNote: 'end_note', progress: 'progress',
       missing: 'missing', digs: 'digs', comparison: 'comparison', report: 'report', ai: 'ai', costJpy: 'cost_jpy', pending: 'pending',
-      stopRequested: 'stop_requested', turns: 'turns', gatherRunId: 'gather_run_id',
+      stopRequested: 'stop_requested', turns: 'turns', gatherRunId: 'gather_run_id', books: 'books',
     };
     const json = new Set(['viewpoints', 'missing', 'digs', 'comparison', 'report', 'pending']);
     const sets: string[] = [];
@@ -275,12 +276,12 @@ export class PostgresDecisionStore implements DecisionStore {
   async upsertClaims(tenantId: string, sessionId: string, claims: DecisionClaim[]): Promise<void> {
     for (const c of claims) {
       await this.q(tenantId,
-        `insert into decision_claims (tenant_id, session_id, code, debate, turn_id, role, issue, kind, target, grounds, gist, body, state, state_reason, refuted_by, pivot)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+        `insert into decision_claims (tenant_id, session_id, code, debate, turn_id, role, issue, kind, target, grounds, gist, body, state, state_reason, refuted_by, pivot, unverified)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
          on conflict (session_id, code) do update set issue = excluded.issue, kind = excluded.kind, target = excluded.target, grounds = excluded.grounds,
            gist = excluded.gist, body = excluded.body, state = excluded.state, state_reason = excluded.state_reason, refuted_by = excluded.refuted_by,
-           pivot = excluded.pivot, rev = nextval('decision_rev')`,
-        [tenantId, sessionId, c.code, c.debate, c.turnId, c.role, c.issue, c.kind, c.target, JSON.stringify(c.grounds), c.gist, c.body, c.state, c.stateReason, c.refutedBy, c.pivot]);
+           pivot = excluded.pivot, unverified = excluded.unverified, rev = nextval('decision_rev')`,
+        [tenantId, sessionId, c.code, c.debate, c.turnId, c.role, c.issue, c.kind, c.target, JSON.stringify(c.grounds), c.gist, c.body, c.state, c.stateReason, c.refutedBy, c.pivot, c.unverified]);
     }
   }
 
@@ -366,12 +367,12 @@ export class MemoryDecisionStore implements DecisionStore {
     return structuredClone({ ...rest, sharedWith: this.shares.filter((x) => x.sessionId === s.id).map((x) => x.userId).sort() });
   }
 
-  async create(tenantId: string, d: { createdBy: string; topic: string; turns: number; crossCheck: boolean; fileIds: string[] }): Promise<StoredDecision> {
+  async create(tenantId: string, d: { createdBy: string; topic: string; turns: number; crossCheck: boolean; fileIds: string[]; books: DecisionBooksUse }): Promise<StoredDecision> {
     const id = `dcs-${randomUUID()}`;
     const at = this.now();
     this.sessions.set(id, {
       tenantId, id, createdBy: d.createdBy, topic: d.topic, question: '', viewpoints: [], turns: d.turns, crossCheck: d.crossCheck, status: 'queued',
-      endReason: null, endNote: '', progress: '', missing: [], digs: [], comparison: null, report: null, ai: null, costJpy: null, sharedWith: [],
+      endReason: null, endNote: '', progress: '', missing: [], digs: [], comparison: null, report: null, ai: null, costJpy: null, books: d.books, sharedWith: [],
       createdAt: at, updatedAt: at, rev: this.next(), fileIds: [...d.fileIds], gatherRunId: null, pending: null, stopRequested: false, workerAt: null, trashedAt: null,
     });
     return this.view(this.sessions.get(id)!);
@@ -382,22 +383,22 @@ export class MemoryDecisionStore implements DecisionStore {
     return s && s.tenantId === tenantId ? this.view(s) : null;
   }
 
-  async list(tenantId: string, userId: string, page: { limit?: number; offset?: number } = {}): Promise<DecisionSummary[]> {
+  async list(tenantId: string, userId: string, page: { limit?: number; offset?: number; books?: boolean } = {}): Promise<DecisionSummary[]> {
     const offset = Math.max(0, Math.floor(page.offset ?? 0));
-    return this.visibleTo(tenantId, userId)
+    return this.visibleTo(tenantId, userId, page.books ?? true)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id))
       .slice(offset, offset + (page.limit ?? 200))
       .map((s) => summaryOf(this.view(s), userId));
   }
 
-  async count(tenantId: string, userId: string): Promise<number> {
-    return this.visibleTo(tenantId, userId).length;
+  async count(tenantId: string, userId: string, books = true): Promise<number> {
+    return this.visibleTo(tenantId, userId, books).length;
   }
 
   /** 一覧と数で同じにする絞り込み。 */
-  private visibleTo(tenantId: string, userId: string) {
+  private visibleTo(tenantId: string, userId: string, books: boolean) {
     return [...this.sessions.values()]
-      .filter((s) => s.tenantId === tenantId && !s.trashedAt && (s.createdBy === userId || this.shares.some((x) => x.sessionId === s.id && x.userId === userId)));
+      .filter((s) => s.tenantId === tenantId && !s.trashedAt && (s.createdBy === userId || ((books || s.books === 'off') && this.shares.some((x) => x.sessionId === s.id && x.userId === userId))));
   }
 
   async update(tenantId: string, id: string, patch: DecisionPatch): Promise<void> {

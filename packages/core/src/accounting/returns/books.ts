@@ -5,7 +5,7 @@
  * **まだ対応していない形を見つけたら、`stop` か `form` に理由を入れる。** 近い額を出して申告書にはしない。
  */
 
-import { bkMonthEnd, bkShiftMonth, type AccountingSettings, type BkAccount, type BkClosingAnswers, type BkEntry, type BkLine, type BkReturnSource } from '@m2office/shared';
+import { bkMonthEnd, bkShiftMonth, bkNamed, bkIs, type AccountingSettings, type BkAccount, type BkClosingAnswers, type BkEntry, type BkLine, type BkReturnSource } from '@m2office/shared';
 import { isJapaneseHoliday } from '../../hr/holidays.js';
 import { ZERO, consumptionReturn, part, type CtInput, type CtResult, type Pair } from './consumption.js';
 
@@ -45,7 +45,7 @@ export function splitInterim(total: number, local?: number): { national: number;
 }
 
 /** 受け取った利息の科目か（消費税の区分が無くても、非課税の売上に数える）。 */
-const interest = (a: BkAccount | undefined): boolean => a?.id === 'interest-income' || (a?.section === 'other-income' && /受取利息/.test(a.name));
+const interest = (a: BkAccount | undefined): boolean => (!!a && bkIs(a, 'interest-income')) || (a?.section === 'other-income' && bkNamed(a, /受取利息/));
 
 /** 帳簿から集める。 */
 export function consumptionFromBooks(i: {
@@ -78,7 +78,7 @@ export function consumptionFromBooks(i: {
       const n = l.side === 'credit' ? l.amount : -l.amount;
       if ((l.tax.kind === 'sales' || l.tax.kind === 'purchase') && l.tax.rate !== 8 && l.tax.rate !== 10) { odd.add(l.tax.rate); continue; }
       if (l.tax.kind === 'sales') {
-        if (l.accountId === 'bad-debt' || /貸倒/.test(a?.name ?? '')) { input.badDebts = add(input.badDebts, l.tax.rate, -n); note('貸倒れ', l, -n); continue; }
+        if (l.accountId === 'bad-debt' || (a && bkNamed(a, /貸倒/))) { input.badDebts = add(input.badDebts, l.tax.rate, -n); note('貸倒れ', l, -n); continue; }
         const back = n < 0 && RETURNED.test(a?.name ?? '');
         const kind = kindOf(a);
         const k = kinds.get(kind) ?? { sales: ZERO, returns: ZERO };

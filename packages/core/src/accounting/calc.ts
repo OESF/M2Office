@@ -6,7 +6,7 @@
  */
 
 import {
-  BK_SECTIONS, BK_WHAT_IF_NONE, bkFiscalYear, bkIsBalance, bkIsDebit, bkMonthEnd, bkShiftMonth,
+  BK_SECTIONS, BK_WHAT_IF_NONE, bkFiscalYear, bkIsBalance, bkIsDebit, bkMonthEnd, bkShiftMonth, bkActsAs,
   type BkAccount, type BkEntry, type BkLine, type BkMonthResult, type BkRole, type BkTrial, type BkTrialRow, type BkWhatIf, type BkWhatIfResult, type AccountingSettings,
 } from '@m2office/shared';
 
@@ -171,8 +171,8 @@ export function costShape(b: Books, from: string, to: string): CostShape {
   const sales = sum((a) => a.section === 'sales');
   const variable = sum((a) => (a.section === 'cogs' || a.section === 'sga') && a.variable);
   const fixed = sum((a) => (a.section === 'cogs' || a.section === 'sga') && !a.variable);
-  const pay = sum((a) => a.role === 'salary' || a.role === 'bonus' || a.role === 'officer-pay');
-  const welfare = sum((a) => a.role === 'welfare');
+  const pay = sum((a) => bkActsAs(a, 'salary') || bkActsAs(a, 'bonus') || bkActsAs(a, 'officer-pay'));
+  const welfare = sum((a) => bkActsAs(a, 'welfare'));
   return { months, sales: avg(sales), variable: avg(variable), fixed: avg(fixed), profit: avg(sales) - avg(variable) - avg(fixed), welfareRate: pay > 0 && welfare > 0 ? welfare / pay : null };
 }
 

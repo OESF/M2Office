@@ -13,7 +13,7 @@ import { DECISIONS_EXTENSION_ID, DECISION_LIMITS, type AgentDefinition } from '@
 import type { ExtensionPackage } from '../extensions/loader.js';
 
 /** 内蔵の拡張の版。付属の業務やツールが変わったら上げる。 */
-export const DECISIONS_EXTENSION_VERSION = '1.0.0';
+export const DECISIONS_EXTENSION_VERSION = '1.1.0';
 
 /** 材料集めで読むツール（会社のデータの読み出しだけ。人事・給与と、個人を返すものは入れない）。 */
 export const DECISION_GATHER_TOOLS = [
@@ -124,7 +124,7 @@ export const DECISION_CONSULT: AgentDefinition = {
       label: '相談を始める',
       instruction: [
         '依頼（request）に合わせてツールを呼ぶ。',
-        '新しいお題（「値上げを考えているけど討論して」「出店するか相談したい」「賛否を出して」）は decisions.start。topic には経営者の言葉をそのまま入れる（これまでの会話で分かることがあれば足す）。「15 ターンで」のように数があれば turns に、「突き合わせて」「2 回討論して」なら crossCheck を true に。ファイルが付いていれば fileId を入れる。',
+        '新しいお題（「値上げを考えているけど討論して」「出店するか相談したい」「賛否を出して」）は decisions.start。topic には経営者の言葉をそのまま入れる（これまでの会話で分かることがあれば足す）。「15 ターンで」のように数があれば turns に、「突き合わせて」「2 回討論して」なら crossCheck を true に。「帳簿は使わないで」と言われたら books を false に（ほかは省く。帳簿を見られる人なら自動で使う）。ファイルが付いていれば fileId を入れる。',
         '「この見積書も材料に足して」は decisions.add_material（fileId）。',
         '「さっきの相談、原価は上がっていないよ」のような事実の訂正は decisions.interject。',
         '「さっきの相談の結論は？」「やめる目安は？」は decisions.find。',
@@ -139,7 +139,7 @@ export const DECISION_CONSULT: AgentDefinition = {
       tools: [],
       label: '結果を伝える',
       instruction: [
-        '始めたときは「討論を始めました。終わったらお知らせします」と伝え、[意思決定支援を開く](/decisions) を付ける。判断の問いが返っていれば添える。',
+        '始めたときは「討論を始めました。終わったらお知らせします」と伝え、[意思決定支援を開く](/decisions) を付ける。判断の問いが返っていれば添える。books が true なら、会社の帳簿の数字も材料にすることを一言添える。',
         '報告を聞かれたときは、見立てと、聞かれた欄（やめる目安など）を報告のとおりに短く伝える。報告に無いことを足さない。',
         '決めるのは経営者であることを前提に話す。「進めるべきです」と言い切らない。',
         '使えないと返ったら、その理由をそのまま伝える。',
@@ -156,7 +156,7 @@ export const DECISION_CONSULT: AgentDefinition = {
       { title: '事実を直す', input: { request: 'さっきの相談、原価はここ 1 年上がっていないよ' } },
       { title: '結論を聞く', input: { request: 'さっきの相談のやめる目安は？' } },
     ],
-    notes: ['討論には数分かかります。画面では進むそばから見られます', '人事・給与の中身は材料にしません'],
+    notes: ['討論には数分かかります。画面では進むそばから見られます', '会計を使っている会社では、帳簿を見られる人が始めると、会社の数字も材料にします。「帳簿は使わないで」と言えば使いません', '人事・給与の中身は材料にしません'],
   },
   face: 52,
 };

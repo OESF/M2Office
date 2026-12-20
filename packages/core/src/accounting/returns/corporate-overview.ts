@@ -6,7 +6,7 @@
  */
 
 import {
-  BK_OVERVIEW_FIELDS, bkOverviewField, bkShiftMonth,
+  BK_OVERVIEW_FIELDS, bkOverviewField, bkShiftMonth, bkNamed, bkActsAs,
   type BkAccount, type BkCorpOverview, type BkDetailRow, type BkDetailSheet, type BkEntry, type BkOverviewField, type BkOverviewId, type BkOverviewView, type BkReturnSheet,
 } from '@m2office/shared';
 import { bookLines, trialBalance } from '../calc.js';
@@ -59,12 +59,12 @@ export function corporateOverview(s: DetailSource & { months: number; payrollLin
   const operating = sales - cogs - sga;
   const [special, loss] = [year(sec('special-income')), year(sec('special-loss'))];
   const pretax = operating + year(sec('other-income')) - year(sec('other-expense')) + special - loss;
-  const cogsOf = (re: RegExp, not = /^$/) => pick((x) => x.section === 'cogs' && re.test(x.name) && !not.test(x.name));
-  const sgaOf = (re: RegExp) => pick((x) => x.section === 'sga' && re.test(x.name));
-  const fixed = (re: RegExp) => closing(pick((x) => x.section === 'fixed-asset' && re.test(x.name)));
+  const cogsOf = (re: RegExp, not = /^$/) => pick((x) => x.section === 'cogs' && bkNamed(x, re) && !bkNamed(x, not));
+  const sgaOf = (re: RegExp) => pick((x) => x.section === 'sga' && bkNamed(x, re));
+  const fixed = (re: RegExp) => closing(pick((x) => x.section === 'fixed-asset' && bkNamed(x, re)));
   const [assets, debts] = [closing(sec('current-asset', 'fixed-asset')), closing(sec('current-liability', 'fixed-liability'))];
   const materials = cogsOf(/仕入|材料|燃料/, /棚卸|期首|期末/);
-  const outsource = pick((x) => (x.section === 'cogs' || x.section === 'sga') && /外注/.test(x.name));
+  const outsource = pick((x) => (x.section === 'cogs' || x.section === 'sga') && bkNamed(x, /外注/));
   const lenders = rows('borrowings');
   const personal = sum(lenders.filter((x) => x.party && !BANK.test(x.party)), (x) => Number(x.cells['amount'] ?? 0));
   const side = sum(['sideRate1', 'sideRate2', 'sideRate3'] as const, (f) => Number(a.overview.values[f] ?? 0));
@@ -72,10 +72,10 @@ export function corporateOverview(s: DetailSource & { months: number; payrollLin
   const ofBoss = (id: string, cell = 'amount') => (boss ? sum(rows(id).filter((x) => partyId(x.party) === boss), (x) => Number(x.cells[cell] ?? 0)) : 0);
   const president = rows('officers')[0];
   const raw: Record<string, number> = {
-    sales, side: side > 0 ? (sales * side) / 100 : 0, cogs, open: Math.abs(year(cogsOf(/期首/))), materials: year(materials), labor: year(k.wages), outsource: year(pick((x) => x.section === 'cogs' && /外注/.test(x.name))), close: Math.abs(year(cogsOf(/期末/))), cogsDep: year(cogsOf(/減価償却/)), cogsRent: year(cogsOf(/地代|家賃|賃借/)),
+    sales, side: side > 0 ? (sales * side) / 100 : 0, cogs, open: Math.abs(year(cogsOf(/期首/))), materials: year(materials), labor: year(k.wages), outsource: year(pick((x) => x.section === 'cogs' && bkNamed(x, /外注/))), close: Math.abs(year(cogsOf(/期末/))), cogsDep: year(cogsOf(/減価償却/)), cogsRent: year(cogsOf(/地代|家賃|賃借/)),
     gross: sales - cogs, officerPay: year(k.officerPay), salary: year(k.salaries), entertainment: year(sgaOf(/交際/)), dep: year(sgaOf(/減価償却/)), rent: year(sgaOf(/地代|家賃|賃借/)), operating, special, loss, pretax,
     assets, cash: closing(pick((x) => s.cash.has(x.id))), notesIn: closing(k.notesIn), trade: closing(k.trade), stock: closing(k.stock), loans: closing(k.loans), building: fixed(/建物/), machine: fixed(/機械/), vehicle: fixed(/車両|車輛|船舶/), land: closing(k.land),
-    debts, notesOut: closing(k.notesOut), payable: closing(pick((x) => x.role === 'payable' || (x.section === 'current-liability' && /買掛|工事未払/.test(x.name)))), personal, otherLoans: closing(k.borrowings) - personal, net: assets - debts,
+    debts, notesOut: closing(k.notesOut), payable: closing(pick((x) => bkActsAs(x, 'payable') || (x.section === 'current-liability' && bkNamed(x, /買掛|工事未払/)))), personal, otherLoans: closing(k.borrowings) - personal, net: assets - debts,
     toBossPay: president ? sum(['employee', 'fixed', 'notified', 'performance', 'other'], (c) => Number(president.cells[c] ?? 0)) : 0, toBossLoan: ofBoss('loans'), toBossSuspense: ofBoss('suspense'), toBossRent: ofBoss('rents'), toBossInterest: ofBoss('borrowings', 'interest'), fromBossLoan: ofBoss('borrowings'), fromBossReceived: ofBoss('received'),
   };
   const amounts = Object.fromEntries(Object.entries(raw).map(([key, n]) => [key, thousand(n)])) as Record<string, number>;

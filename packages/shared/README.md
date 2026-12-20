@@ -22,6 +22,7 @@ src/types/sales-docs.ts 販売の書類と受注（書類・受注・品目・�
 src/types/tax.ts      消費税の区分と日付で変わる税率（税率の表 TAX_RATE_TABLE・予定の変更・品名からの区分の推し量り・税率が変わる日・帳票の印と内訳。制度が変わったら更新で直す。仕様書 第15.1.1節）
 src/types/law-watch.ts 制度の見張りの型と言葉・文の中の日付の読み取り（西暦・和暦）・取り出した数と日付の元の文との突き合わせ（仕様書 第59章）
 src/types/accounting-return.ts 申告の型と言葉（申告書に書く会社の情報・会社の答え・申告書の欄・ファイルの形。仕様書 第58.19節）
+src/types/accounting-accounts.ts 科目の一覧の読み込みの型（読んだ行・合わせた案。仕様書 第58.24節）
 src/types/accounting-deadlines.ts 届出と申告の期限の型と上限（仕様書 第58.23節）
 src/types/accounting-outlook.ts 会計の年度の見込みと特例の比べの型と言葉（仕様書 第58.21節）
 src/types/accounting-corporate.ts 法人税の申告の型と言葉（会社の答え・対応していないもの・株主の続き柄・業種の番号。仕様書 第58.19.3節）

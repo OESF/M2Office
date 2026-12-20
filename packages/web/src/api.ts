@@ -8,7 +8,7 @@
  */
 
 import type { CompanyDesignView, MailOverview, MailThreadDetail, SiteEditView, SlideDesign,
-  BkAccount, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkCorpAnswers, BkCorpFormat, BkCorpView, BkCtAnswers, BkDeadlineView, BkOutlookView, BkPlanDraft, BkFiler, BkReturnFormat, BkReturnView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkSlipDraft, BkStatements, BkSection, BkTaxRecord, BkTrial, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings,
+  BkAccount, BkAccountFile, BkAccountItem, BkAccountPlan, BkListRow, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkCorpAnswers, BkCorpFormat, BkCorpView, BkCtAnswers, BkDeadlineView, BkOutlookView, BkPlanDraft, BkFiler, BkReturnFormat, BkReturnView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkSlipDraft, BkStatements, BkSection, BkTaxRecord, BkTrial, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings,
 } from '@m2office/shared';
 import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from '@m2office/shared';
 import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, ReceptionPurpose, ReceptionResponseKind, ReceptionSettings, ReceptionVisitView } from '@m2office/shared';
@@ -33,7 +33,7 @@ import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSam
   Contract, ContractSettings, SalesDocsSettings, SalesDocument, SalesOrder, SalesSuggestions, TaxRateEntry, ReservableItem, ReservableKind, Reservation, ReservationRule, ReservationSeries, Subsidy, SubsidyContact, SubsidyProfile, SubsidyStatus, Member, MemberPoint, MemberRank, MemberReward, MemberSettings, MemberAudience, MemberMessage,
   WebReviewCandidates, WebReviewReport, WebReviewReportBrief, WebReviewSettings, WebReviewStatus, WebReviewFinding, WebReviewFindingStatus, WebPageMetrics,
   EffectFigures, EffectPeriod, EffectReport, EffectReportBrief, SlideDeckFormat, SlideDeckKind, SlideDeckSharing, SlideDeckSummary, SlideThemeSummary,
-  DecisionDetail, DecisionMaterial, DecisionStreamEvent, DecisionSummary, TextSize,
+  DecisionDetail, DecisionMaterial, DecisionPerson, DecisionStreamEvent, DecisionSummary, TextSize,
 } from '@m2office/shared';
 import { debugMode, recordCall } from './debug.js';
 import type { HealthViewRow } from './health-panel.js';
@@ -2555,12 +2555,14 @@ export const api = {
     /** 自分の相談と、共有された相談。`offset` から 1 ページ分と、すべての数（第6.8節 原則 u14）。 */
     list: (offset = 0) => call<{ items: DecisionSummary[]; total: number }>(`/decisions${offset > 0 ? `?offset=${offset}` : ''}`),
     /** 相談を始める（討論はワーカーが進める）。添付は先に `uploadFile` で上げた ID。 */
-    start: (input: { topic: string; turns: number; crossCheck: boolean; fileIds: string[] }) =>
+    start: (input: { topic: string; turns?: number; crossCheck?: boolean; fileIds?: string[]; books?: boolean }) =>
       call<{ id: string }>('/decisions', { method: 'POST', body: JSON.stringify(input) }),
     /** 相談の中身（全文・主張・優勢の推移・材料）。 */
     get: (id: string) => call<DecisionDetail>(`/decisions/${encodeURIComponent(id)}`),
     /** 共有の相手に選べる人。 */
-    people: () => call<{ items: { id: string; name: string }[] }>('/decisions/people'),
+    people: (id: string) => call<{ items: DecisionPerson[] }>(`/decisions/people?id=${encodeURIComponent(id)}`),
+    /** 帳簿の数字を使えるか（第58.25.4節）。 */
+    books: () => call<{ available: boolean }>('/decisions/books'),
     interject: (id: string, text: string) => call<{ ok: true }>(`/decisions/${encodeURIComponent(id)}/interject`, { method: 'POST', body: JSON.stringify({ text }) }),
     stop: (id: string) => call<{ ok: true }>(`/decisions/${encodeURIComponent(id)}/stop`, { method: 'POST', body: '{}' }),
     continue: (id: string, turns: number) => call<{ ok: true }>(`/decisions/${encodeURIComponent(id)}/continue`, { method: 'POST', body: JSON.stringify({ turns }) }),
@@ -2663,6 +2665,11 @@ export const api = {
     setPayroll: (linked: boolean, confirmed = false) => call<{ linked?: boolean; confirm?: string }>('/accounting/payroll', { method: 'PUT', body: JSON.stringify({ linked, confirmed }) }),
     sync: () => call<{ added: number; message: string }>('/accounting/sync', { method: 'POST', body: '{}' }),
     saveAccount: (input: Record<string, unknown>) => call<{ accounts: BkAccount[] }>('/accounting/accounts', { method: 'PUT', body: JSON.stringify(input) }),
+    readAccounts: (file: Blob) => call<{ file: BkAccountFile }>('/accounting/accounts/read', { method: 'POST', body: file, headers: { 'content-type': 'application/octet-stream' } }),
+    planAccounts: (rows: BkListRow[], moved: string[] | null) => call<{ plan: BkAccountPlan }>('/accounting/accounts/plan', { method: 'POST', body: JSON.stringify({ rows, moved }) }),
+    accountsUndoable: () => call<{ at: string | null }>('/accounting/accounts/import'),
+    importAccounts: (items: BkAccountItem[], off: string[]) => call<{ changed: number; added: number }>('/accounting/accounts/import', { method: 'PUT', body: JSON.stringify({ items, off }) }),
+    undoAccounts: () => call<{ kept: string[] }>('/accounting/accounts/import', { method: 'DELETE' }),
     rules: () => call<{ rules: BkRule[] }>('/accounting/rules'),
     deleteRule: (id: string) => call<{ ok: boolean }>(`/accounting/rules/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     opening: () => call<{ date: string; rows: { accountId: string; amount: number }[] }>('/accounting/opening'),

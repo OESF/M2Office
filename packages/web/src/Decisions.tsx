@@ -12,7 +12,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import {
   DECISION_CLAIM_KIND_LABELS, DECISION_CLAIM_STATE_LABELS, DECISION_END_LABELS, DECISION_LEAN_LABELS, DECISION_LIMITS, DECISION_MATERIAL_KIND_LABELS,
   DECISION_ROLE_LABELS, DECISION_STATUS_LABELS,
-  type DecisionClaim, type DecisionDetail, type DecisionIssueState, type DecisionLean, type DecisionStreamEvent, type DecisionSummary, type DecisionTurn,
+  type DecisionClaim, type DecisionDetail, type DecisionPerson, type DecisionIssueState, type DecisionLean, type DecisionStreamEvent, type DecisionSummary, type DecisionTurn,
 } from '@m2office/shared';
 import { api, describeError } from './api.js';
 import { BackButton } from './back-button.js';
@@ -85,11 +85,15 @@ function StatusBadge({ status }: { status: DecisionSummary['status'] }) {
   return <span className={cls}>{DECISION_STATUS_LABELS[status]}</span>;
 }
 
-/** 新しい相談（お題・添付・ターン数・突き合わせ）。 */
+/** 新しい相談（お題・添付・ターン数・突き合わせ・帳簿の数字）。 */
 function NewDecision({ onStarted }: { onStarted: (id: string) => void }) {
   const [topic, setTopic] = useState('');
   const [turns, setTurns] = useState<number>(DECISION_LIMITS.turnsDefault);
   const [crossCheck, setCrossCheck] = useState(false);
+  // 帳簿を見られる人にだけ出す。既定は入り（第58.25.4節）
+  const [canBooks, setCanBooks] = useState(false);
+  const [books, setBooks] = useState(true);
+  useEffect(() => { api.decisions.books().then((r) => setCanBooks(r.available)).catch(() => setCanBooks(false)); }, []);
   const [files, setFiles] = useState<{ id: string; name: string }[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -109,7 +113,7 @@ function NewDecision({ onStarted }: { onStarted: (id: string) => void }) {
   const start = () => {
     setError(null);
     setBusy('始めています');
-    api.decisions.start({ topic, turns, crossCheck, fileIds: files.map((f) => f.id) })
+    api.decisions.start({ topic, turns, crossCheck, fileIds: files.map((f) => f.id), books })
       .then((r) => onStarted(r.id))
       .catch((e) => { setError(describeError(e, '始められませんでした')); setBusy(null); });
   };
@@ -135,6 +139,7 @@ function NewDecision({ onStarted }: { onStarted: (id: string) => void }) {
             onChange={(e) => setTurns(Math.min(DECISION_LIMITS.turnsMax, Math.max(DECISION_LIMITS.turnsMin, Math.round(Number(e.target.value) || DECISION_LIMITS.turnsDefault))))} />
         </label>
         <label className="small row"><input type="checkbox" checked={crossCheck} onChange={(e) => setCrossCheck(e.target.checked)} />突き合わせ</label>
+        {canBooks && <label className="small row"><input type="checkbox" checked={books} onChange={(e) => setBooks(e.target.checked)} />帳簿の数字を使う</label>}
         <button className="btn" disabled={!topic.trim() || !!busy} onClick={start}>{busy ? <Busy>{busy}</Busy> : '始める'}</button>
       </div>
       {error && <p className="error">{error}</p>}
@@ -264,7 +269,7 @@ function Materials({ data }: { data: DecisionDetail }) {
           <li key={m.no} id={`dcs-m-${m.no}`}>
             <span className="badge">材料 {m.no}</span> <span className="small muted">{DECISION_MATERIAL_KIND_LABELS[m.kind]}</span> {m.title}
             {!m.ok && <span className="badge warn">読めなかった</span>}
-            <p className="small dcs-pre">{m.summary}</p>
+            {m.kind === 'books' ? <div className="small dcs-books"><Markdown text={m.summary} lineBreaks /></div> : <p className="small dcs-pre">{m.summary}</p>}
           </li>
         ))}
       </ol>
@@ -284,6 +289,7 @@ function Report({ data, onFocus }: { data: DecisionDetail; onFocus: (code: strin
         <div key={sec.heading} className="dcs-report-sec">
           <h3>{sec.heading}</h3>
           <Markdown text={sec.body} lineBreaks />
+          {sec.unverified && <p className="small"><span className="badge warn">数字を確かめられません</span> {sec.unverified.join(' ／ ')}</p>}
           {sec.heading === '分かれ目' && pivots.length > 0 && (
             <div className="row wrap">{pivots.map((c) => <button key={c.code} className="link small" onClick={() => onFocus(c.code)}>{c.code} へ</button>)}</div>
           )}
@@ -364,20 +370,21 @@ function Controls({ data, running, act }: { data: DecisionDetail; running: boole
 
 /** 共有する人を選ぶ（見るだけ）。 */
 function SharePicker({ id, current, onDone, act }: { id: string; current: string[]; onDone: () => void; act: (p: Promise<unknown>, fail: string) => void }) {
-  const [people, setPeople] = useState<{ id: string; name: string }[] | null>(null);
+  const [people, setPeople] = useState<DecisionPerson[] | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set(current));
-  useEffect(() => { api.decisions.people().then((r) => setPeople(r.items)).catch(() => setPeople([])); }, []);
+  useEffect(() => { api.decisions.people(id).then((r) => setPeople(r.items)).catch(() => setPeople([])); }, [id]);
   if (!people) return <p className="muted small">読み込み中…</p>;
   return (
     <div className="dcs-share">
       <div className="row wrap">
-        {people.map((p) => (
+        {people.filter((p) => !p.reason).map((p) => (
           <label key={p.id} className="small row">
             <input type="checkbox" checked={picked.has(p.id)} onChange={(e) => setPicked((x) => { const n = new Set(x); if (e.target.checked) n.add(p.id); else n.delete(p.id); return n; })} />
             {p.name}
           </label>
         ))}
       </div>
+      {people.some((p) => p.reason) && <p className="small muted">選べない人: {people.filter((p) => p.reason).map((p) => p.name).join('、')}。帳簿の数字を使った相談は、帳簿を見られる人にだけ共有できます。</p>}
       <div className="row">
         <button className="btn small" onClick={() => { act(api.decisions.share(id, [...picked]), '共有を変えられませんでした'); onDone(); }}>保存</button>
         <button className="btn ghost small" onClick={onDone}>キャンセル</button>
@@ -502,6 +509,7 @@ function ClaimNode({ c, depth, chained, focus, digTurn, onOrder }: {
           {c.pivot && <span className="badge warn">分かれ目</span>}
           <span className="dcs-gist">{c.gist}</span>
           <Grounds grounds={c.grounds} />
+          {c.unverified && <span className="badge warn">数字を確かめられません</span>}
         </button>
         {c.state !== 'standing' && (
           <p className="small dcs-state">{DECISION_CLAIM_STATE_LABELS[c.state]}{c.refutedBy ? `（${c.refutedBy} で）` : ''}{c.stateReason ? ` — ${c.stateReason}` : ''}</p>
@@ -577,6 +585,7 @@ function Speech({ t, claims, replied, focused, onFocus }: { t: DecisionTurn; cla
                       <button className={`dcs-code ${SIDE[c.role]}`} onClick={() => onFocus(c.code)}>{c.code}</button>
                       <span className="small muted">{DECISION_CLAIM_KIND_LABELS[c.kind]}{c.target ? ` ↩ ${c.target} への${DECISION_CLAIM_KIND_LABELS[c.kind]}` : ''}・{c.issue}</span>
                       <Grounds grounds={c.grounds} />
+                      {c.unverified && <span className="badge warn">数字を確かめられません</span>}
                       {(replied.get(c.code) ?? 0) > 0 && <span className="small muted">返し {replied.get(c.code)} 件</span>}
                     </div>
                   )

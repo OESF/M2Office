@@ -449,7 +449,7 @@
 | `counterparts.correct` | `target`（必須）: メールアドレス・ドメイン・人の名前・会社の名前、`relation`: 種類（partner・customer・supplier・advisor・other）、`exclude`: 外すなら true、戻すなら false、`name`: 人の名前（新しく足すとき）、`company`: 会社の名前（新しく足すとき） |
 | `decisions.add_material` | `fileId`（必須）: ファイルの ID、`id`: 相談の ID（省略可） |
 | `decisions.interject` | `text`: 経営者の一言、`dig`: 掘り下げる論点の名前、`turns`: 掘り下げのターン数、`id`: 相談の ID（省略可） |
-| `decisions.start` | `topic`（必須）: お題（経営者の言葉）、`turns`: ターン数（1〜30。既定 10）、`crossCheck`: 突き合わせるか、`fileId`: 材料にする添付のファイルの ID |
+| `decisions.start` | `topic`（必須）: お題（経営者の言葉）、`turns`: ターン数（1〜30。既定 10）、`crossCheck`: 突き合わせるか、`fileId`: 材料にする添付のファイルの ID、`books`: 帳簿の数字を材料に使うか。「帳簿は使わないで」と言われたときだけ false |
 | `docs.share` | `draftId`（必須）: 文書の ID（docs.draft の draftId か docs.list の id）、`sharing`（必須）: 「会社で共有」か「自分だけ」 |
 | `drive.share_company` | `fileId`（必須）: ファイルの ID（docs.create の結果の file.id） |
 | `expenses.add` | `date`（必須）: 日付（YYYY-MM-DD）、`category`: 費目の名前、`payee`: 支払先、`amount`: 額（税込の円）。言われていなければ省く、`note`: 摘要（用件など）、`attendees`: 相手と人数（飲食・接待のとき）、`from`: 起点の駅・停留所、`to`: 終点の駅・停留所、`via`: 経由（あれば）、`roundTrip`: 往復か、`byCar`: 車で行ったか（電車・バスなら省く）、`distanceKm`: 車の片道の距離（km）。言われていなければ省く、`person`: 立て替えた人の名前（本人なら省く） |

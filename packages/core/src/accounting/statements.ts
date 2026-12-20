@@ -5,7 +5,7 @@
  * 一致しなければ {@link BkStatements.problems} に入れて、画面と書き出しで必ず知らせる。
  */
 
-import { bkIsBalance, type BkAccount, type BkStatementLine, type BkStatements } from '@m2office/shared';
+import { bkActsAs, bkIs, bkIsBalance, bkNamed, type BkAccount, type BkStatementLine, type BkStatements } from '@m2office/shared';
 import { accountOf, trialBalance, type Books } from './calc.js';
 
 const line = (label: string, amount: number | null, level: BkStatementLine['level'] = 1, strong = false): BkStatementLine => ({ label, amount: amount === 0 ? 0 : amount, level, strong });
@@ -17,23 +17,23 @@ type Flow = 'depreciation' | 'receivable' | 'inventory' | 'payable' | 'consumpti
 export function flowOf(a: BkAccount): Flow {
   if (a.role === 'retained') return 'retained';
   if (a.section === 'equity') return 'capital';
-  if (/貸付/.test(a.name)) return 'lend';
-  if (/借入|社債/.test(a.name)) return /役員/.test(a.name) ? 'officer' : 'loan';
+  if (bkNamed(a, /貸付/)) return 'lend';
+  if (bkNamed(a, /借入|社債/)) return bkNamed(a, /役員/) ? 'officer' : 'loan';
   if (a.section === 'fixed-asset') return 'fixed';
   if (a.section === 'fixed-liability') return 'loan';
-  if (a.id === 'corporate-tax-payable' || /未払法人税/.test(a.name)) return 'tax';
-  if (a.role === 'receivable' || /売掛|受取手形|契約資産/.test(a.name)) return 'receivable';
-  if (a.id === 'inventory' || /商品|製品|棚卸|材料|仕掛|貯蔵/.test(a.name)) return 'inventory';
-  if (a.role === 'payable' || /買掛|支払手形/.test(a.name)) return 'payable';
-  if (a.role === 'tax-paid' || a.role === 'tax-received' || /消費税/.test(a.name)) return 'consumption';
+  if (bkIs(a, 'corporate-tax-payable') || bkNamed(a, /未払法人税/)) return 'tax';
+  if (bkActsAs(a, 'receivable') || bkNamed(a, /売掛|受取手形|契約資産/)) return 'receivable';
+  if (bkIs(a, 'inventory') || bkNamed(a, /商品|製品|棚卸|材料|仕掛|貯蔵/)) return 'inventory';
+  if (bkActsAs(a, 'payable') || bkNamed(a, /買掛|支払手形/)) return 'payable';
+  if (a.role === 'tax-paid' || a.role === 'tax-received' || bkNamed(a, /消費税/)) return 'consumption';
   return 'other';
 }
 
 /** 減価償却費の科目か（お金の出ない費用として足し戻す）。 */
-const isDepreciation = (a: BkAccount): boolean => a.id === 'depreciation' || /償却/.test(a.name);
+const isDepreciation = (a: BkAccount): boolean => bkIs(a, 'depreciation') || bkNamed(a, /償却/);
 
 /** 固定資産を手放した利益と損の科目か（お金の動きは、投資活動に入れる）。 */
-const isAssetSale = (a: BkAccount): boolean => /^asset-(sale|retire)-/.test(a.id) || /固定資産(売却|除却)/.test(a.name);
+const isAssetSale = (a: BkAccount): boolean => /^asset-(sale|retire)-/.test(a.id) || bkNamed(a, /固定資産(売却|除却)/);
 
 /**
  * 決算書を作る。

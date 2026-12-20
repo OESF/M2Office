@@ -3175,6 +3175,9 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .dcs-pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .dcs-materials ol { padding-left: 1.2em; }
 .dcs-materials li p { margin: 2px 0 8px; }
+.dcs-books { margin: 2px 0 10px; min-width: 0; }
+.dcs-books :is(th, td) { white-space: nowrap; padding: 4px 8px; }
+.dcs-books td:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
 .dcs-report .dcs-verdict, .dcs-verdict { font-size: calc(16px * var(--font-scale)); font-weight: 600; margin: 0 0 8px; color: var(--ink); }
 .dcs-verdict.warn { color: var(--warn); }
 .dcs-report h3 { font-size: calc(14px * var(--font-scale)); margin: calc(10px * var(--space-scale)) 0 4px; color: var(--ink); }

@@ -5,7 +5,7 @@
  * 教育訓練費の上乗せ（2026-03-31 までに始まる年度だけ）と、前の年度が 6 か月に満たない会社の計算は、入れていない。
  */
 
-import type { BkAccount, BkCorpWages, BkWageCredit, BkWageYear } from '@m2office/shared';
+import { bkActsAs, bkNamed, type BkAccount, type BkCorpWages, type BkWageCredit, type BkWageYear } from '@m2office/shared';
 import { WAGE_CREDIT } from './law/measures.js';
 
 /** 控除の材料。 */
@@ -38,8 +38,8 @@ export const wageInput = (a: BkCorpWages, books: WageBooks, y: Pick<WageInput, '
 });
 
 /** 従業員の給料・賞与と、売上原価の賃金の科目（役員の報酬と退職金を除く）。 */
-export const isWage = (a: BkAccount): boolean => (a.section === 'sga' && (a.role === 'salary' || a.role === 'bonus' || /給料|給与|賞与|雑給|手当/.test(a.name)) && !/役員|退職/.test(a.name))
-  || (a.section === 'cogs' && /賃金|労務費|給料|給与|賞与|雑給/.test(a.name) && !/退職|福利/.test(a.name));
+export const isWage = (a: BkAccount): boolean => (a.section === 'sga' && (bkActsAs(a, 'salary') || bkActsAs(a, 'bonus') || bkNamed(a, /給料|給与|賞与|雑給|手当/)) && !bkNamed(a, /役員|退職/))
+  || (a.section === 'cogs' && bkNamed(a, /賃金|労務費|給料|給与|賞与|雑給/) && !bkNamed(a, /退職|福利/));
 
 /** 年度の始まりの、`n` 年前。 */
 const yearsBefore = (day: string, n: number): string => `${Number(day.slice(0, 4)) - n}${day.slice(4)}`;

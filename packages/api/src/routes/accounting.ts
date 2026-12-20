@@ -69,6 +69,15 @@ export function accountingRoute(deps: AppDeps) {
   // ---- 科目・覚え・始めの残高 -------------------------------------------------------------------------
 
   app.put('/accounts', async (c) => send(c, await service.saveAccount(who(c), await body(c))));
+  /** 科目の一覧か試算表を 1 つ読む（本文はファイルの中身。まだ何も変えない）。 */
+  app.post('/accounts/read', fileLimit(BK_LIMITS.voucherBytes), async (c) => {
+    const bytes = await bytesOf(c);
+    return send(c, await service.accounts.read(who(c), { bytes, kind: receiptKind(bytes) ?? sheetKind(bytes) }));
+  });
+  app.post('/accounts/plan', async (c) => send(c, await service.accounts.plan(who(c), await body(c))));
+  app.get('/accounts/import', async (c) => send(c, await service.accounts.undoable(who(c))));
+  app.put('/accounts/import', async (c) => send(c, await service.accounts.apply(who(c), await body(c))));
+  app.delete('/accounts/import', async (c) => send(c, await service.accounts.undo(who(c))));
   app.get('/rules', async (c) => c.json({ rules: await service.rules(who(c)) }));
   app.delete('/rules/:id', async (c) => send(c, ID.test(c.req.param('id')) ? await service.deleteRule(who(c), c.req.param('id')) : { error: '覚えが見つかりません' }));
   app.get('/opening', async (c) => send(c, await service.opening(who(c))));

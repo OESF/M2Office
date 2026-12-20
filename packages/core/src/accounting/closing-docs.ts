@@ -4,7 +4,7 @@
  * **分からないこと（株式の数・株主・日時・名前）は、推測で埋めずに空けておく。**
  */
 
-import { BK_DEP_LABELS, bkIsBalance, bkMonthEnd, type BkClosingView, type BkEntry, type BkStatements } from '@m2office/shared';
+import { BK_DEP_LABELS, bkIsBalance, bkMonthEnd, bkNamed, type BkClosingView, type BkEntry, type BkStatements } from '@m2office/shared';
 import type { DocBlock } from '../files/docx.js';
 import { bookLines, isExcluded, trialBalance, type Books } from './calc.js';
 
@@ -49,7 +49,7 @@ export function partyRows(entries: BkEntry[], b: Books, to: string, skip: Readon
       if (!a || !['current-asset', 'current-liability', 'fixed-liability'].includes(a.section) || skip.has(a.id)) continue;
       const m = sums.get(a.id) ?? new Map<string, number>();
       // 仮払・仮受の消費税は、相手ごとに分けても意味が無い。まとめて差し引きの残りだけを出す
-      const k = /^仮[払受]消費税/.test(a.name) ? '（消費税）' : (line.ref && owner.get(line.ref)) || e.party || '（相手の記録なし）';
+      const k = bkNamed(a, /^仮[払受]消費税/) ? '（消費税）' : (line.ref && owner.get(line.ref)) || e.party || '（相手の記録なし）';
       m.set(k, (m.get(k) ?? 0) + (l.side === 'debit' ? l.amount : -l.amount) * (a.section === 'current-asset' ? 1 : -1));
       sums.set(a.id, m);
     }
@@ -69,7 +69,7 @@ export function closingTables(v: BkClosingView, b: Books, entries: BkEntry[], ca
   const months = [...new Set(b.totals.filter((t) => t.month >= v.from && t.month <= v.to).map((t) => t.month))].sort();
   const byMonth = months.map((m) => {
     const of = (f: (a: NonNullable<ReturnType<typeof roles.get>>) => boolean, credit = false) => b.totals.filter((t) => t.month === m && !!roles.get(t.accountId) && f(roles.get(t.accountId)!)).reduce((n, t) => n + (((t.side === 'credit') === credit) ? 1 : -1) * (t.amount - (isExcluded(b.settings) ? t.taxPaid + t.taxReceived : 0)), 0);
-    return { m, n: [of((a) => a.section === 'sales', true), of((a) => a.section === 'cogs'), of((a) => /外注/.test(a.name)), of((a) => a.section === 'sga' && /給|賞与|報酬|法定福利|雑給/.test(a.name)), of((a) => a.section === 'sga')] };
+    return { m, n: [of((a) => a.section === 'sales', true), of((a) => a.section === 'cogs'), of((a) => bkNamed(a, /外注/)), of((a) => a.section === 'sga' && bkNamed(a, /給|賞与|報酬|法定福利|雑給/)), of((a) => a.section === 'sga')] };
   });
   const t = v.tax;
   return [

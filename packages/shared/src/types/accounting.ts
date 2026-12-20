@@ -67,6 +67,8 @@ export interface BkAccount {
   variable: boolean;
   active: boolean;
   sort: number;
+  /** 仲間の標準の科目の ID（第58.24節）。会社の名前の科目でも、決算と申告で交際費や地代家賃として見分けるために持つ。無ければ名前で見分ける */
+  kin?: string;
 }
 
 const A = (id: string, name: string, section: BkSection, role: BkRole | null = null, tax: BkTaxDefault = 'none', variable = false): Omit<BkAccount, 'active' | 'sort'> => ({ id, name, section, role, tax, variable });
@@ -94,6 +96,28 @@ export const DEFAULT_BK_ACCOUNTS: BkAccount[] = [
   A('asset-sale-gain', '固定資産売却益', 'special-income', null, 'standard'), A('special-income', '特別利益', 'special-income'),
   A('asset-sale-loss', '固定資産売却損', 'special-loss'), A('asset-retire-loss', '固定資産除却損', 'special-loss'), A('special-loss', '特別損失', 'special-loss'), A('corporate-tax', '法人税、住民税及び事業税', 'corporate-tax'),
 ].map((a, i) => ({ ...a, active: true, sort: (i + 1) * 10 }));
+
+const STANDARD = new Map(DEFAULT_BK_ACCOUNTS.map((a) => [a.id, a]));
+
+/** 標準の科目を ID で引く。 */
+export const bkStandard = (id: string | null | undefined): BkAccount | undefined => (id ? STANDARD.get(id) : undefined);
+
+/**
+ * 科目の名前が、その言葉に当たるか（仲間の標準の科目の名前でも見る。第58.24節）。
+ * 決算と申告で科目を名前から見分けるときは、`a.name` を直接見ずに、必ずこれを使う。
+ *
+ * @example bkNamed({ name: '営業会食費', kin: 'entertainment' }, /交際|接待/) // true
+ */
+export const bkNamed = (a: Pick<BkAccount, 'name' | 'kin'>, re: RegExp): boolean => {
+  const std = bkStandard(a.kin);
+  return re.test(a.name) || (!!std && re.test(std.name));
+};
+
+/** その標準の科目か、その仲間か。 */
+export const bkIs = (a: Pick<BkAccount, 'id' | 'kin'>, standardId: string): boolean => a.id === standardId || a.kin === standardId;
+
+/** その役の科目か、その仲間か（集計の見分けに使う。仕訳を入れる先は、役そのものを持つ 1 つだけ）。 */
+export const bkActsAs = (a: Pick<BkAccount, 'role' | 'kin'>, role: BkRole): boolean => a.role === role || bkStandard(a.kin)?.role === role;
 
 /** その月の、消費税の計算のしかた（第58.23.6節）。届け出て変えた会社では、年度で違う。 */
 export function bkTaxRuleAt(s: Pick<AccountingSettings, 'taxRule' | 'taxRuleChanges'>, month: string): AccountingSettings['taxRule'] {
@@ -134,7 +158,7 @@ export const BK_LIMITS = {
   partyChars: 80,
   reasonChars: 200,
   linesMax: 60,
-  accountsMax: 200,
+  accountsMax: 1000,
   bankAccountsMax: 20,
   /** 明細のファイル 1 つの大きさと行の数 */
   fileBytes: 5 * 1024 * 1024,
@@ -497,6 +521,6 @@ export function bkFiscalYear(month: string, startMonth: number): { from: string;
 /** 操作の記録の名前。 */
 export const BK_ACTION_LABELS: Record<string, string> = {
   create: '入れた', update: '直した', void: '取り消した', review: '確かめた', attach: '証憑を付けた', close: '月を締めた', reopen: '月を開け直した', lock: '年度を閉じた',
-  opening: '始めの残高を入れた', import: '明細を入れた', export: '書き出した', account: '科目を変えた', bank: '口座を変えた', rule: '覚えを変えた', settings: '設定を変えた',
+  opening: '始めの残高を入れた', import: '明細を入れた', export: '書き出した', account: '科目を変えた', 'accounts-import': '科目の一覧を読み込んだ', 'accounts-undo': '科目の読み込みを元に戻した', bank: '口座を変えた', rule: '覚えを変えた', settings: '設定を変えた',
   asset: '固定資産の台帳を変えた', closing: '決算の答えを変えた', return: '申告の答えを変えた', filer: '申告書に書く会社の情報を変えた',
 };

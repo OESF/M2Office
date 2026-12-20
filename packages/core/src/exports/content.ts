@@ -203,7 +203,7 @@ export function decisionReportContent(d: DecisionDetail, withDebate: boolean): E
   const lines = [
     `## 判断の問い`, '', s.question || s.topic, '',
     `## 見立て`, '', s.report.verdict || UNKNOWN, '',
-    ...s.report.sections.flatMap((x) => [`## ${x.heading}`, '', x.body, '']),
+    ...s.report.sections.flatMap((x) => [`## ${x.heading}`, '', x.body, '', ...(x.unverified?.length ? [`数字を確かめられません: ${x.unverified.join(' ／ ')}`, ''] : [])]),
   ];
   if (s.missing.length) lines.push('## 材料に無かったもの', '', ...s.missing.map((m) => `- ${m}`), '');
   if (d.materials.length) lines.push('## 材料', '', ...d.materials.map((m) => `- 材料 ${m.no}: ${m.title}（${m.source}）`), '');

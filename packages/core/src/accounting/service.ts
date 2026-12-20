@@ -11,7 +11,7 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  BK_LIMITS, BK_NO_TAX, ACCOUNTING_EXTENSION_ID, DEFAULT_BK_ACCOUNTS, EXPENSE_LIMITS, bkEntryNumber, bkFiscalYear, bkIsDebit, bkMonthEnd, bkShiftMonth, bkTaxRuleAt, canUseAgent, effectiveTaxTable,
+  BK_LIMITS, BK_NO_TAX, ACCOUNTING_EXTENSION_ID, DEFAULT_BK_ACCOUNTS, EXPENSE_LIMITS, bkEntryNumber, bkFiscalYear, bkIsDebit, bkMonthEnd, bkShiftMonth, bkTaxRuleAt, canUseAgent, effectiveTaxTable, bkActsAs, bkStandard,
   type BkAccount, type BkAdvice, type BkBankAccount, type BkBankRow, type BkCheck, type BkEntry, type BkExportFormat, type BkLine, type BkMonthResult, type BkNote, type BkPeriod, type BkRule, type BkSection, type BkSlipDraft, type BkStatements,
   BK_SECTION_LABELS, type BkSource, type BkTaxDefault, type BkTaxRecord, type BkTrial, type BkVoucher, type BkWhatIf, type BkWhatIfResult, type AccountingSettings, type TaxRateEntry, type User,
 } from '@m2office/shared';
@@ -32,6 +32,10 @@ import { askAdvice, askWhatIf, buildFacts, parseWhatIf, salesMaterial, shapeOf, 
 import { accountOf, monthRange, monthResults, monthsBetween, trialBalance, whatIf, type Books } from './calc.js';
 import { buildStatements } from './statements.js';
 import { checkMonth, recurringOut } from './checks.js';
+import { bkByName, accountKey } from './account-import.js';
+import { AccountingAccounts } from './account-service.js';
+import { decisionBooks } from './decision-material.js';
+import type { DecisionBooksPort } from '../decisions/books.js';
 import { AccountingDeadlines, type DeadlineNotice } from './deadline-service.js';
 import { AccountingClosing, type ClosingDeps } from './closing-service.js';
 import { AccountingOutlook } from './outlook-service.js';
@@ -154,6 +158,10 @@ export class AccountingService {
   readonly tax: AccountingTax;
   /** 届出と申告の期限（第58.23節）。 */
   readonly deadlines: AccountingDeadlines;
+  /** 科目の一覧の読み込み（第58.24節）。 */
+  readonly accounts: AccountingAccounts;
+  /** 意思決定支援へ会社の数字を渡す口（第58.25節） */
+  readonly decisionBooks: DecisionBooksPort;
   private readonly log: Logger;
   private readonly now: () => Date;
   /** 同じ会社の取り込みを、1 つずつにする。 */
@@ -190,6 +198,27 @@ export class AccountingService {
         const taxRuleChanges = [...(cur.taxRuleChanges ?? []).filter((x) => x.from !== from), ...(rule ? [{ from, rule }] : [])];
         await deps.repo.saveTenantSettings(who.tenantId, 'accounting', { ...cur, taxRuleChanges }, who.userId);
       },
+    });
+    this.decisionBooks = decisionBooks({
+      canView: (who) => this.canView(who), llmFor: deps.llmFor, log: this.log,
+      viewers: async (tenantId) => {
+        const { viewerUserIds } = (await deps.repo.getTenantSettings(tenantId)).accounting;
+        const ids = [...new Set([...(await this.officers(tenantId)).map((u) => u.id), ...viewerUserIds])];
+        const ok = await Promise.all(ids.map((userId) => this.canView({ tenantId, userId })));
+        return ids.filter((_, n) => ok[n]);
+      },
+      open: async (tenantId) => {
+        const c = await this.load(tenantId);
+        const r = c ? this.readMonth(c) : null;
+        if (!c || !r?.closed) return null;
+        const m = await this.material(c, r.month);
+        return { month: r.month, facts: m.facts, sales: m.input.material, results: m.input.results, shape: m.shape, cash: m.cash, outlook: (await this.outlook.facts(c).catch(() => [])).map((f) => f.text) };
+      },
+    });
+    this.accounts = new AccountingAccounts({
+      store: deps.store, llmFor: deps.llmFor, log: this.log,
+      open: async (who) => ((await this.isOfficer(who)) ? this.accountsOf(who.tenantId) : { error: OFFICER_ONLY }),
+      record: async (who, action, detail, counts) => { await this.event(who, action, '', detail); await this.audit(who, action, '', counts); },
     });
     this.tax = new AccountingTax({
       store: deps.store, outlook: this.outlook, deadlines: this.deadlines, now: this.now, log: this.log, llmFor: deps.llmFor, fetcherFor: deps.taxPagesFor ?? (() => null),
@@ -1043,8 +1072,14 @@ export class AccountingService {
       return { error: '資料を読み取れませんでした。残高を手で入れてください' };
     }
     if (list.length === 0) return { error: '資料から、科目と残高を読み取れませんでした。残高を手で入れてください' };
-    const name = (v: string) => v.normalize('NFKC').replace(/\s/g, '');
-    const rows = list.map((r) => ({ ...r, accountId: c.accounts.find((a) => name(a.name) === name(r.name))?.id ?? null }));
+    const same = list.map((r) => c.accounts.find((a) => accountKey(a.name) === accountKey(r.name))?.id ?? null);
+    // 「給与手当」のような別の呼び方は、標準の科目に合わせる（似た科目を 2 つ作らない。第58.24.1節）
+    const rows = list.map((r, i) => {
+      const std = same[i] ? undefined : bkByName(r.name);
+      const id = same[i] ?? (std && std.section === r.section && c.accounts.some((a) => a.id === std.id) && !same.includes(std.id) ? std.id : null);
+      if (id) same[i] = id;
+      return { ...r, accountId: id };
+    });
     return { rows, gap: rows.reduce((n, r) => n + (bkIsDebit(r.section) ? r.amount : -r.amount), 0) };
   }
 
@@ -1099,13 +1134,17 @@ export class AccountingService {
     if (list.some((a) => a.name === name && a.id !== cur?.id)) return { error: `「${name}」は、もうあります` };
     const tax = TAXES.find((t) => t === input['tax']) ?? cur?.tax ?? 'none';
     let next: BkAccount;
+    const kin = input['kin'] === undefined ? cur?.kin ?? null : AccountingAccounts.kinOf(cur?.section ?? input['section'] as BkSection, input['kin']);
+    if (kin === undefined) return { error: '仲間の科目を選び直してください' };
     if (cur) {
       if (input['active'] === false && (cur.role || (await this.deps.store.listBankAccounts(who.tenantId)).some((b) => b.accountId === cur.id))) return { error: 'M2Office が使う科目なので、止められません（名前は変えられます）' };
       next = { ...cur, name, tax, active: input['active'] === undefined ? cur.active : input['active'] === true, variable: input['variable'] === undefined ? cur.variable : input['variable'] === true && (cur.section === 'cogs' || cur.section === 'sga') };
+      if (!bkStandard(cur.id)) { if (kin) next.kin = kin; else delete next.kin; }
     } else {
       if (!Object.hasOwn(BK_SECTION_LABELS, String(input['section']))) return { error: '科目の区分を選んでください' };
       if (list.length >= BK_LIMITS.accountsMax) return { error: `科目は ${BK_LIMITS.accountsMax} までです` };
       next = this.newAccount(list, name, input['section'] as BkSection, tax, input['variable'] === true);
+      if (kin) next.kin = kin;
     }
     await this.deps.store.saveAccounts(who.tenantId, [next]);
     await this.event(who, 'account', '', { name, before: cur ?? null });
@@ -1291,7 +1330,7 @@ export class AccountingService {
 
   // ---- 帳簿を見る ------------------------------------------------------------------------------
 
-  private cashAccounts(c: Pick<Ctx, 'accounts' | 'banks'>): Set<string> { return new Set([accountOf(c.accounts, 'cash'), ...c.banks.filter((b) => b.kind === 'bank').map((b) => b.accountId)]); }
+  private cashAccounts(c: Pick<Ctx, 'accounts' | 'banks'>): Set<string> { return new Set([...c.accounts.filter((a) => bkActsAs(a, 'cash')).map((a) => a.id), ...c.banks.filter((b) => b.kind === 'bank').map((b) => b.accountId)]); }
 
   /** 年度の、月ごとの損益と月末の残り（見られる人だけ）。 */
   async results(who: BkUser, month?: string): Promise<Fail | { from: string; to: string; start: string; results: BkMonthResult[] }> {
