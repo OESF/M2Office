@@ -13,7 +13,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   BK_LIMITS, BK_NO_TAX, ACCOUNTING_EXTENSION_ID, DEFAULT_BK_ACCOUNTS, EXPENSE_LIMITS, bkEntryNumber, bkFiscalYear, bkIsDebit, bkMonthEnd, bkShiftMonth, canUseAgent, effectiveTaxTable,
   type BkAccount, type BkAdvice, type BkBankAccount, type BkBankRow, type BkCheck, type BkEntry, type BkExportFormat, type BkLine, type BkMonthResult, type BkNote, type BkPeriod, type BkRule, type BkSection, type BkSlipDraft, type BkStatements,
-  BK_SECTION_LABELS, type BkSource, type BkTaxDefault, type BkTrial, type BkVoucher, type BkWhatIf, type BkWhatIfResult, type AccountingSettings, type TaxRateEntry, type User,
+  BK_SECTION_LABELS, type BkSource, type BkTaxDefault, type BkTaxRecord, type BkTrial, type BkVoucher, type BkWhatIf, type BkWhatIfResult, type AccountingSettings, type TaxRateEntry, type User,
 } from '@m2office/shared';
 import { stripPhotoInfo } from '../expenses/receipt.js';
 import type { ExpenseStore } from '../expenses/store.js';
@@ -34,6 +34,8 @@ import { buildStatements } from './statements.js';
 import { checkMonth, recurringOut } from './checks.js';
 import { AccountingClosing, type ClosingDeps } from './closing-service.js';
 import { AccountingOutlook } from './outlook-service.js';
+import { AccountingTax, type TaxInput } from './tax-service.js';
+import type { PageFetcher } from '../competitors/fetcher.js';
 import type { ReturnDeps } from './returns/common.js';
 import { CorporateReturns } from './returns/corporate-service.js';
 import { partyId } from './returns/corporate-details.js';
@@ -57,6 +59,8 @@ export interface AccountingServiceDeps {
   taxTable?: () => Promise<TaxRateEntry[]>;
   /** 在庫管理から、その日の終わりの在庫の額を出す口（決算の棚卸の目安。`stockValueFrom`） */
   stockValue?: ClosingDeps['stockValue'];
+  /** 税の質問の根拠にする、国税庁のページを読む口（第58.22.4節）。外に読みに行かない会社では `null` */
+  taxPagesFor?: (tenantId: string) => PageFetcher | null;
   logger?: Logger;
   now?: () => Date;
 }
@@ -145,6 +149,8 @@ export class AccountingService {
   readonly corporate: CorporateReturns;
   /** 年度の見込みと、特例の比べ（第58.21節）。 */
   readonly outlook: AccountingOutlook;
+  /** 税の質問への答え（第58.22節）。 */
+  readonly tax: AccountingTax;
   private readonly log: Logger;
   private readonly now: () => Date;
   /** 同じ会社の取り込みを、1 つずつにする。 */
@@ -171,6 +177,10 @@ export class AccountingService {
     this.corporate = new CorporateReturns(returnDeps);
     this.outlook = new AccountingOutlook({
       store: deps.store, closing: this.closing, now: this.now, llmFor: deps.llmFor, cashAccounts: (c) => this.cashAccounts(c),
+      open: async (who) => ((await this.canView(who)) ? (await this.load(who.tenantId)) ?? { error: NO_START } : { error: VIEW_ONLY }),
+    });
+    this.tax = new AccountingTax({
+      store: deps.store, outlook: this.outlook, now: this.now, log: this.log, llmFor: deps.llmFor, fetcherFor: deps.taxPagesFor ?? (() => null),
       open: async (who) => ((await this.canView(who)) ? (await this.load(who.tenantId)) ?? { error: NO_START } : { error: VIEW_ONLY }),
     });
   }
@@ -766,7 +776,7 @@ export class AccountingService {
     });
   }
 
-  /** 「見てほしいもの」を確かめた。AI が決めたものは覚え、次から同じ相手に使う。 */
+  /** 「確認待ち」を確かめた。AI が決めたものは覚え、次から同じ相手に使う。 */
   async review(who: BkUser, ids: string[]): Promise<Fail | { count: number }> {
     if (!(await this.isOfficer(who))) return { error: OFFICER_ONLY };
     const { store } = this.deps;
@@ -1383,6 +1393,14 @@ export class AccountingService {
     }
   }
 
+  /**
+   * 「相談する」の欄（第58.22.6節）。税の質問なら根拠を付けて答え、そうでなければ経営の相談に答える。どちらかは AI が見分ける。
+   */
+  async question(who: BkUser, input: TaxInput): Promise<Fail | { advice: BkAdvice } | { tax: BkTaxRecord }> {
+    const r = await this.tax.ask(who, input);
+    return 'advice' in r ? this.consult(who, input.question) : r;
+  }
+
   /** 経営の相談に答える。答えは残さない（聞いた事情は {@link addNote} で覚える）。 */
   async consult(who: BkUser, question: unknown): Promise<Fail | { advice: BkAdvice }> {
     if (!(await this.canView(who))) return { error: VIEW_ONLY };
@@ -1437,13 +1455,13 @@ export class AccountingService {
   // ---- 書き出し（第58.9節） ------------------------------------------------------------------------
 
   /** 持ち出しに入れる、固定資産の台帳と、付け始めてからの年度ごとの決算と申告の答え。 */
-  private async closingRecords(c: Ctx, to: string): Promise<Pick<ExportInput, 'assets' | 'answers' | 'filer' | 'returns' | 'outlooks'>> {
+  private async closingRecords(c: Ctx, to: string): Promise<Pick<ExportInput, 'assets' | 'answers' | 'filer' | 'returns' | 'outlooks' | 'taxAnswers'>> {
     const years: string[] = [];
     for (let y = bkFiscalYear(c.start, c.fiscalStartMonth).to; y <= bkFiscalYear(to, c.fiscalStartMonth).to; y = bkShiftMonth(y, 12)) years.push(y);
     const list = await Promise.all(years.map(async (y) => ({ to: y, answers: await this.deps.store.getClosing(c.tenantId, y) })));
     const returns = async <K extends 'consumption' | 'corporate'>(kind: K) => (await Promise.all(years.map(async (y) => ({ to: y, answers: await this.deps.store.getReturn(c.tenantId, y, kind) })))).flatMap((x) => (x.answers ? [{ to: x.to, answers: x.answers }] : []));
     const outlooks = (await Promise.all(years.map(async (y) => ({ to: y, answers: (await this.deps.store.getOutlook(c.tenantId, y))?.answers })))).flatMap((x) => (x.answers && Object.keys(x.answers).length > 0 ? [{ to: x.to, answers: x.answers }] : []));
-    return { outlooks, filer: await this.deps.store.getFiler(c.tenantId), returns: { consumption: await returns('consumption'), corporate: await returns('corporate') }, assets: await this.deps.store.listAssets(c.tenantId), answers: list.flatMap((x) => (x.answers ? [{ to: x.to, answers: x.answers }] : [])) };
+    return { outlooks, taxAnswers: (await this.deps.store.listTax(c.tenantId, 100_000)).reverse().map(({ work: _work, ...r }) => r), filer: await this.deps.store.getFiler(c.tenantId), returns: { consumption: await returns('consumption'), corporate: await returns('corporate') }, assets: await this.deps.store.listAssets(c.tenantId), answers: list.flatMap((x) => (x.answers ? [{ to: x.to, answers: x.answers }] : [])) };
   }
 
   /** 帳簿を書き出す（経理の担当だけ）。M2Office はどこにも送らない。 */

@@ -190,7 +190,9 @@ export function accountingRoute(deps: AppDeps) {
   // ---- 経営の相談 -----------------------------------------------------------------------------------
 
   app.get('/advice', async (c) => send(c, await service.reading(who(c), c.req.query('fresh') === '1')));
-  app.post('/consult', async (c) => send(c, await service.consult(who(c), (await body(c))['question'])));
+  app.post('/consult', async (c) => send(c, await service.question(who(c), await body(c))));
+  // 税の質問への答え（第58.22節）。これまでの答えと、続きの答え・仕訳からの質問（経営の相談には回さない）
+  app.get('/tax', async (c) => send(c, await service.tax.list(who(c))));
   app.post('/what-if', async (c) => send(c, await service.whatIf(who(c), await body(c))));
   app.get('/notes', async (c) => c.json({ notes: await service.notes(who(c)) }));
   app.post('/notes', async (c) => send(c, await service.addNote(who(c), (await body(c))['text']), 201));

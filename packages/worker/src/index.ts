@@ -391,9 +391,12 @@ const expenses = new ExpenseService({
   researchFor: async (tenantId) => (noOutside(tenantId) ? null : ai.researchFor(tenantId)),
 });
 // 会計（第58章）。秘書からの調べもの・1 時間ごとの取り込み・締めの知らせ・締めた月の読み
+// 税の質問の根拠（第58.22.4節）。国税庁のページだけを読む。見本の会社では外に読みに行かない
+const nationalTaxPages = new HttpPageFetcher(crawlerUserAgent(appVersion(), process.env['CRAWLER_CONTACT_URL']), 1_000);
 const accounting = new AccountingService({
   store: new PostgresAccountingStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
   repo, files, expenses: expenses.deps.store, payroll: payrollStore, employees: hrStore, sales: salesDocs.deps.store, llmFor: (tenantId) => ai.llmFor(tenantId), taxTable, logger: log,
+  taxPagesFor: (tenantId) => (noOutside(tenantId) ? null : nationalTaxPages),
 });
 // 受付の端末（第56.4節）。つながらない端末の知らせと、古い登録の番号・印の片付け
 const receptionDevices = new ReceptionDevices({

@@ -120,7 +120,7 @@ export function verifiedRules(answer: unknown, sections: RuleSection[], categori
  */
 export async function readExpenseRules(llm: LlmProvider, sections: RuleSection[], categories: ExpenseCategory[]): Promise<ExpenseRule[]> {
   if (sections.length === 0) return [];
-  return verifiedRules(await completeJson(llm, prompt(sections, categories), 6000), sections, categories);
+  return verifiedRules(await completeJson(llm, prompt(sections, categories)), sections, categories);
 }
 
 const yen = (n: number) => `${n.toLocaleString('ja-JP')} 円`;

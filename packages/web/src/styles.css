@@ -3867,6 +3867,12 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .bk-effect dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
 .bk-effect .is-minus { color: var(--danger); }
 .bk-options { border: 1px solid var(--line); border-radius: 8px; margin: 0; padding: calc(8px * var(--space-scale)) calc(12px * var(--space-scale)); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.bk-tax .bk-conclusion { font-size: calc(17px * var(--font-scale)); font-weight: 600; color: var(--ink); white-space: pre-line; }
+.bk-tax blockquote { margin: 6px 0 0; padding: 6px 12px; border-left: 3px solid var(--line); overflow-wrap: anywhere; white-space: pre-line; }
+.bk-tax fieldset legend { padding: 0 6px; }
+.bk-source { margin-top: calc(10px * var(--space-scale)); }
+.bk-past { margin-top: calc(8px * var(--space-scale)); }
+.bk-past > summary { cursor: pointer; }
 .bk-memo, .bk .exp-bar input.grow { flex: 1 1 16em; min-width: 0; }
 @container (max-width: 520px) {
   .bk-action dl > div { grid-template-columns: minmax(0, 1fr); gap: 0; }

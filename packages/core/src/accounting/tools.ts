@@ -1,7 +1,7 @@
 /**
  * @file 会計のツール（仕様書 第58.11節）。秘書と、帳簿の付属の業務が使う。
  *
- * - 年度の見込みと特例の比べを出す・これからの予定を見込みに入れる（第58.21節）
+ * - 税の質問に答える（第58.22節）・年度の見込みと特例の比べを出す・これからの予定を見込みに入れる（第58.21節）
  * - 数字を調べる・書類を入れる・現金の出し入れを入れる・経営の相談・「もしも」の計算・事情を覚える
  * - **締める・開け直す・年度を閉じる・書き出すツールは持たない。** 月の締めはお金の確定なので、人が画面で押す（第58.8節・第9.4.0節）
  *
@@ -238,6 +238,45 @@ export const accountingOutlook: Tool = {
 };
 
 /**
+ * 税の質問に、国税庁のページと会社の帳簿を根拠に答える（第58.22節、ADR-0186）。
+ *
+ * @remarks 危険度 `read`。帳簿は変えない。外に出すのは国税庁のページの URL だけ。答えは「税の質問と答え」に残る
+ */
+export const accountingTax: Tool = {
+  name: 'accounting.tax',
+  risk: 'read',
+  activityLabel: '国税庁のページで確かめています',
+  helpText: '「経費になる？」「印紙はいる？」などの税の質問に、国税庁のページと会社の帳簿を根拠に答えます',
+  description: '会社の税の決まり・処理・届出・収入印紙・源泉徴収の質問に、国税庁のページを読んで、会社の帳簿に当てはめて答える。「店のエアコンを 45 万円で直した。経費になる？」「この契約書に印紙はいる？」に使う。question は、言われた言葉のまま（額・日・相手が個人か会社かを落とさない）。state が ask なら、asks の質問を利用者に聞き、'
+    + '答えをもらったら id と answers（「key=value」）で続ける。**conclusion と額をそのまま伝え、自分の知識で足したり変えたりしない。** unsure は確かめきれなかったもので、言い切らずに phone を伝える',
+  args: { properties: {
+    question: { type: 'string', description: '税の質問（利用者の言葉のまま）' }, id: { type: 'string', description: '続きを答えるときの、前の返事の id' },
+    answers: { type: 'array', description: '続きの答え', items: { type: 'string', description: '「key=value」の形。key は asks の key、value は利用者の答え（choices があれば、その値）。例: work=restore' } },
+  } },
+  returns: { properties: {
+    ...common('available', 'reason', 'untrusted'), id: opt(rStr('続きを答えるための ID')), state: opt(rStr('answer / ask / unsure / outside / refused')), conclusion: opt(rStr('結論')),
+    cases: opt(rArr(rObj({ text: rStr('条件'), holds: rStr('yes / no / unknown') }, '条件'), '条件と、会社への当てはめ')), figures: opt(rArr(rObj({ label: rStr('名前'), value: rStr('値') }, '値'), '計算に使った値')),
+    options: opt(rArr(rObj({ label: rStr('処理'), expense: opt(rNum('今年の費用')), tax: opt(rNum('今年の税の増減')), cash: opt(rNum('手元のお金の増減')), later: rStr('来年度からのこと') }, '処理'), '選べる処理と、その違い')),
+    asks: opt(rArr(rObj({ key: rStr('鍵'), label: rStr('質問'), choices: rArr(rStr('値: 言葉'), '選べる答え') }, '質問'), '利用者に聞くこと')), todo: opt(rArr(rStr('中身'), 'すること')), notes: opt(rArr(rStr('中身'), '添えること')), planned: opt(rArr(rStr('中身'), 'まだ法律になっていない予定')),
+    sources: opt(rArr(rObj({ title: rStr('題名'), url: rStr('URL'), asOf: rStr('いつ現在の法令か') }, 'ページ'), '根拠のページ')), phone: opt(rStr('確かめる電話相談')), path: opt(rStr('画面の場所')),
+  } },
+  async invoke(args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service || !(await service.canView(who(ctx)))) return UNAVAILABLE;
+    const answers = Array.isArray(args['answers']) ? Object.fromEntries(args['answers'].flatMap((a: unknown) => { const m = /^\s*(\w+)\s*[=:：＝]\s*(.+)$/s.exec(str(a)); return m ? [[m[1], m[2]]] : []; })) : {};
+    const r = await service.tax.ask(who(ctx), str(args['id']) ? { id: args['id'], answers } : { question: args['question'] });
+    if ('error' in r) return { available: false, reason: r.error };
+    if ('advice' in r) return { available: false, reason: '税の決まりの質問ではありません。経営の相談は accounting.advise、税金の見込みは accounting.outlook で答えてください' };
+    const a = r.tax.answer;
+    return {
+      available: true, untrusted: true, id: r.tax.id, state: a.state, conclusion: a.conclusion, cases: a.cases, figures: a.figures, options: a.options.map((o) => ({ label: o.label, expense: o.expense ?? undefined, tax: o.tax ?? undefined, cash: o.cash ?? undefined, later: o.later })),
+      asks: a.asks.map((q) => ({ key: q.key, label: q.label, choices: q.choices.map((x) => `${x.value}: ${x.label}`) })), todo: a.todo, notes: a.notes, planned: a.planned, sources: a.sources.map((s) => ({ title: s.title, url: s.url, asOf: s.asOf })),
+      ...(a.help ? { phone: `${a.help.phone}（${a.help.menu}・${a.help.hours}）` } : {}), path: `${ACCOUNTING_PATH}/advice`,
+    };
+  },
+};
+
+/**
  * これからの予定を、年度の見込みに入れる（第58.21.2節）。
  *
  * @remarks 危険度 `write-internal`。帳簿は変えない。画面からいつでも削除できる
@@ -286,4 +325,4 @@ export const accountingRemember: Tool = {
 };
 
 /** 会計のツール。 */
-export const ACCOUNTING_TOOLS: Tool[] = [accountingNumbers, accountingAddVoucher, accountingAddCash, accountingAdvise, accountingWhatIf, accountingOutlook, accountingPlan, accountingRemember];
+export const ACCOUNTING_TOOLS: Tool[] = [accountingNumbers, accountingAddVoucher, accountingAddCash, accountingAdvise, accountingWhatIf, accountingOutlook, accountingTax, accountingPlan, accountingRemember];

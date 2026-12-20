@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, bkShiftMonth, type BkCorpView } from '@m2office/shared';
-import { AccountingService, MemoryAccountingStore, type Repository } from '../src/index.js';
+import { AccountingService, MemoryAccountingStore, type LlmProvider, type PageFetcher, type Repository } from '../src/index.js';
 
 export const FILER = { taxOffice: '01101', etaxId: '1234567890123456', corporateNumber: '1234567890123', name: '株式会社青葉商店', nameKana: 'アオバショウテン', postalCode: '100-0001', address: '東京都千代田区千代田1-1', phone: '03-0000-0000', representative: '青葉　太郎', refund: { kind: 'bank', bank: '青葉', bankKind: 1, branch: '本店', branchKind: 1, deposit: 1, number: '1234567', symbol: '' } };
 export const TO = '2026-09';
@@ -14,7 +14,7 @@ export const ANSWERS = {
 export const ok = <T extends object>(v: T | { error: string }): T => { assert.ok(!('error' in v), JSON.stringify(v)); return v as T; };
 
 /** 10 月に始まる年度の会社。前の年度の税金（未払 20 万円）を持ち越し、商品を売る。 */
-export async function company(o: { opening?: Record<string, number>; sales?: number; payroll?: { runs: object[]; slips: Record<string, object[]> }; docs?: object[] } = {}) {
+export async function company(o: { opening?: Record<string, number>; sales?: number; payroll?: { runs: object[]; slips: Record<string, object[]> }; docs?: object[]; /** 税の質問のテストで使う AI と、国税庁のページ */ llm?: LlmProvider; pages?: PageFetcher } = {}) {
   const store = new MemoryAccountingStore();
   const settings = {
     ...DEFAULT_TENANT_SETTINGS, company: { ...DEFAULT_TENANT_SETTINGS.company, legalName: '株式会社青葉商店', fiscalYearStartMonth: 10 },
@@ -29,7 +29,7 @@ export async function company(o: { opening?: Record<string, number>; sales?: num
     appendAudit: async (a: object) => { audits.push(a); }, createNotification: async (n: { title: string }) => { sent.push(n.title); }, listUserCompartments: async () => [], listCompartments: async () => [],
   } as unknown as Repository;
   const service = new AccountingService({
-    store, repo, now: () => new Date(clock.now), files: {} as never, expenses: { listItems: async () => [] } as never, payroll: { listRuns: async () => o.payroll?.runs ?? [], listSlips: async (_t: string, id: string) => o.payroll?.slips[id] ?? [] } as never, employees: { listEmployees: async () => [] } as never, sales: { listDocs: async () => (o.docs ?? []) as never, listOrders: async () => [] }, llmFor: async () => { throw new Error('申告に AI は使わない'); },
+    store, repo, now: () => new Date(clock.now), files: {} as never, expenses: { listItems: async () => [] } as never, payroll: { listRuns: async () => o.payroll?.runs ?? [], listSlips: async (_t: string, id: string) => o.payroll?.slips[id] ?? [] } as never, employees: { listEmployees: async () => [] } as never, sales: { listDocs: async () => (o.docs ?? []) as never, listOrders: async () => [] }, llmFor: async () => { if (o.llm) return o.llm; throw new Error('申告に AI は使わない'); }, taxPagesFor: () => o.pages ?? null,
   });
   const me = { tenantId: 't1', userId: 'acc' };
   const add = async (date: string, accountId: string, amount: number, over: object = {}) => ok(await service.addEntry(me, { date, direction: 'out', accountId, amount, tax: 'none', ...over })).entry;

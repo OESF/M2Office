@@ -924,10 +924,13 @@ export function buildDeps(): AppDeps {
     researchFor: async (tenantId) => (noOutside(tenantId) ? null : ai.researchFor(tenantId)),
   });
   // 会計（内蔵の拡張。仕様書 第58章）。請求書・経費・給与の記録は、読むだけで書き換えない
+  const nationalTaxPages = new HttpPageFetcher(crawlerUserAgent(appVersion(), process.env['CRAWLER_CONTACT_URL']), 1_000);
   const accounting = new AccountingService({
     store: new PostgresAccountingStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
     repo, files, expenses: expenses.deps.store, payroll: payrollStore, employees: hrService.deps.store, sales: salesDocs.service.deps.store,
     llmFor: (tenantId) => ai.llmFor(tenantId), taxTable: () => taxSide.taxRates(), stockValue: stockValueFrom(inventoryStore, repo), logger: log,
+    // 税の質問の根拠（第58.22.4節）。国税庁のページだけを読む。見本の会社では外に読みに行かない
+    taxPagesFor: (tenantId) => (noOutside(tenantId) ? null : nationalTaxPages),
   });
   const receptionDevices = new ReceptionDevices({
     store: new PostgresDeviceStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'), repo, reception,

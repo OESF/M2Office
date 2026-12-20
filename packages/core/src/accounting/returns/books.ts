@@ -146,7 +146,12 @@ export const consumptionResult = (b: CtBooks): CtResult | null => (b.stop || b.f
 
 /** 申告と納付の期限。年度の終わりから 2 か月（延長の届出があれば 3 か月）で、休みの日なら次の日に延びる。 */
 export function returnDue(to: string, extended: boolean): string {
-  let d = bkMonthEnd(bkShiftMonth(to, extended ? 3 : 2));
+  return nextOpenDay(bkMonthEnd(bkShiftMonth(to, extended ? 3 : 2)));
+}
+
+/** その日が土日・祝日・年末年始（12 月 29 日〜1 月 3 日）なら、次の開いている日。 */
+export function nextOpenDay(day: string): string {
+  let d = day;
   const off = (s: string) => { const w = new Date(`${s}T00:00:00Z`).getUTCDay(); return w === 0 || w === 6 || isJapaneseHoliday(s) || /-(12-29|12-30|12-31|01-02|01-03)$/.test(s); };
   while (off(d)) d = new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
   return d;

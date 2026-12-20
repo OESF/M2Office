@@ -5,9 +5,10 @@
  * 見せる範囲は、この置き場ではなく処理（`service.ts`）で絞る。
  */
 
+import type { TaxPage, TaxPageStore } from './tax-pages.js';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
-import type { BkAccount, BkAdvice, BkAsset, BkBankAccount, BkClosingAnswers, BkCorpAnswers, BkCtAnswers, BkFiler, BkBankRow, BkCsvLayout, BkEntry, BkLine, BkNote, BkOutlookSaved, BkPeriod, BkRule, BkSource, BkTax, BkVoucher } from '@m2office/shared';
+import type { BkAccount, BkAdvice, BkAsset, BkBankAccount, BkClosingAnswers, BkCorpAnswers, BkCtAnswers, BkFiler, BkBankRow, BkCsvLayout, BkEntry, BkLine, BkNote, BkOutlookSaved, BkPeriod, BkRule, BkSource, BkTax, BkTaxRecord, BkTaxWork, BkVoucher } from '@m2office/shared';
 import { createPool } from '../repository/pool.js';
 import { isBalanced, totalsOf, type MonthTotal } from './calc.js';
 import type { Draft, OpenItem } from './posting.js';
@@ -30,7 +31,7 @@ export interface EntryQuery {
   to?: string;
   accountId?: string;
   source?: BkSource;
-  /** 見てほしいもの（AI が決めた・分からない・額が大きい）で、まだ見ていないものだけ */
+  /** 確認待ち（AI が決めた・分からない・額が大きい）で、まだ見ていないものだけ */
   toReview?: { large: number };
   q?: string;
   withVoided?: boolean;
@@ -63,7 +64,7 @@ export interface BkBankFile {
 }
 
 /** 帳簿の置き場。 */
-export interface AccountingStore {
+export interface AccountingStore extends TaxPageStore {
   listAccounts(tenantId: string): Promise<BkAccount[]>;
   saveAccounts(tenantId: string, accounts: BkAccount[]): Promise<void>;
 
@@ -147,7 +148,15 @@ export interface AccountingStore {
   saveOutlook(tenantId: string, yearTo: string, answers: BkOutlookSaved, by: string): Promise<void>;
   /** 見込みの知らせを、同じ年度と種類に 1 度だけにする */
   claimOutlook(tenantId: string, yearTo: string, key: string): Promise<boolean>;
+  /** 税の質問と答え（第58.22.7節）。新しい順 */
+  listTax(tenantId: string, limit: number): Promise<StoredTax[]>;
+  getTax(tenantId: string, id: string): Promise<StoredTax | null>;
+  /** 残す。答え終わったものは変えない（`false`） */
+  saveTax(tenantId: string, r: StoredTax): Promise<boolean>;
 }
+
+/** 残した質問と、続きを答えるために要る、読み取った値。 */
+export type StoredTax = BkTaxRecord & { work: BkTaxWork };
 
 /** 申告書の種類と、その答え。 */
 export interface ReturnAnswers { consumption: BkCtAnswers; corporate: BkCorpAnswers }
@@ -173,7 +182,7 @@ const ENTRY_SELECT = `select e.id, e.no, to_char(e.entry_on, 'YYYY-MM-DD') as en
        'tax', l.tax_amount, 'ref', l.ref) order by l.seq) from bk_lines l where l.tenant_id = e.tenant_id and l.entry_id = e.id) as lines
   from bk_entries e`;
 
-/** 見てほしいもの（第58.7節）: AI が決めた・分からない・手と始めの残高のほかで額の大きいもの。 */
+/** 確認待ち（第58.7節）: AI が決めた・分からない・手と始めの残高のほかで額の大きいもの。 */
 const needsReview = (e: Pick<BkEntry, 'decided' | 'source' | 'reviewedAt' | 'lines'>, large: number): boolean =>
   !e.reviewedAt && (e.decided === 'ai' || e.decided === 'unknown' || ((e.source === 'bank' || e.source === 'voucher') && e.decided !== 'user' && e.lines.some((l) => l.amount >= large)));
 
@@ -576,6 +585,28 @@ export class PostgresAccountingStore implements AccountingStore {
       on conflict (tenant_id, year_to) do update set notified = bk_outlooks.notified || $3::text where not ($3::text = any(bk_outlooks.notified)) returning tenant_id`, [tenantId, yearTo, key])).length > 0;
   }
 
+  async listTax(tenantId: string, limit: number): Promise<StoredTax[]> {
+    return (await this.q<{ data: StoredTax }>(tenantId, 'select data from bk_tax_answers where tenant_id = $1 order by asked_at desc limit $2', [tenantId, limit])).map((r) => r.data);
+  }
+
+  async getTax(tenantId: string, id: string): Promise<StoredTax | null> {
+    return (await this.q<{ data: StoredTax }>(tenantId, 'select data from bk_tax_answers where tenant_id = $1 and id = $2', [tenantId, id]))[0]?.data ?? null;
+  }
+
+  async saveTax(tenantId: string, r: StoredTax): Promise<boolean> {
+    return (await this.q(tenantId, `insert into bk_tax_answers (tenant_id, id, question, data, entry_id, open, asked_by, asked_at) values ($1, $2, $3, $4, $5, $6, $7, $8)
+      on conflict (tenant_id, id) do update set data = $4, open = $6, updated_at = now() where bk_tax_answers.open returning id`,
+    [tenantId, r.id, r.question, JSON.stringify(r), r.entryId, r.answer.state === 'ask', r.askedBy, r.askedAt])).length > 0;
+  }
+
+  async getTaxPage(url: string): Promise<TaxPage | null> {
+    return (await this.q<{ data: TaxPage }>('', 'select data from tax_pages where url = $1', [url]))[0]?.data ?? null;
+  }
+
+  async saveTaxPage(p: TaxPage): Promise<void> {
+    await this.q('', 'insert into tax_pages (url, data, read_at) values ($1, $2, $3) on conflict (url) do update set data = $2, read_at = $3', [p.url, JSON.stringify(p), p.readAt]);
+  }
+
   async claimReturn(tenantId: string, yearTo: string, kind: ReturnKind, stage: number): Promise<boolean> {
     return (await this.q(tenantId, `insert into bk_returns (tenant_id, year_to, kind, reminded) values ($1, $2, $4, $3)
       on conflict (tenant_id, year_to, kind) do update set reminded = $3 where bk_returns.reminded < $3 returning tenant_id`, [tenantId, yearTo, stage, kind])).length > 0;
@@ -603,17 +634,30 @@ function refusal(err: unknown): unknown {
 interface MemoryBooks {
   accounts: BkAccount[]; entries: BkEntry[]; banks: BkBankAccount[]; files: BkBankFile[]; rows: (BkBankRow & { key: string })[]; vouchers: BkVoucher[]; rules: BkRule[]; periods: BkPeriod[];
   events: BkEvent[]; advice: Map<string, BkAdvice>; notes: BkNote[]; state: BkState; lastNo: number;
-  assets: BkAsset[]; closings: Map<string, BkClosingAnswers>; filer: BkFiler | null; returns: Map<string, Partial<ReturnAnswers[ReturnKind]>>; returnReminded: Map<string, number>; outlooks: Map<string, { answers: Partial<BkOutlookSaved>; notified: string[] }>;
+  assets: BkAsset[]; closings: Map<string, BkClosingAnswers>; filer: BkFiler | null; returns: Map<string, Partial<ReturnAnswers[ReturnKind]>>; returnReminded: Map<string, number>; outlooks: Map<string, { answers: Partial<BkOutlookSaved>; notified: string[] }>; tax: StoredTax[];
 }
 
 /** テスト用の帳簿の置き場（メモリ）。締めた月を守る決まりも、データベースの引き金と同じに働く。 */
 export class MemoryAccountingStore implements AccountingStore {
   private readonly all = new Map<string, MemoryBooks>();
+  private readonly pages = new Map<string, TaxPage>();
+
+  async getTaxPage(url: string) { return structuredClone(this.pages.get(url) ?? null); }
+  async saveTaxPage(p: TaxPage) { this.pages.set(p.url, structuredClone(p)); }
+  async listTax(t: string, limit: number) { return structuredClone([...this.of(t).tax].reverse().slice(0, limit)); }
+  async getTax(t: string, id: string) { return structuredClone(this.of(t).tax.find((r) => r.id === id) ?? null); }
+  async saveTax(t: string, r: StoredTax) {
+    const list = this.of(t).tax;
+    const at = list.findIndex((x) => x.id === r.id);
+    if (at >= 0 && list[at]!.answer.state !== 'ask') return false;
+    if (at >= 0) list[at] = structuredClone(r); else list.push(structuredClone(r));
+    return true;
+  }
 
   private of(t: string): MemoryBooks {
     const b = this.all.get(t) ?? {
       accounts: [], entries: [], banks: [], files: [], rows: [], vouchers: [], rules: [], periods: [], events: [], advice: new Map(), notes: [],
-      state: { syncedAt: null, syncError: '', archivedAt: null, reminded: '' }, lastNo: 0, assets: [], closings: new Map(), filer: null, returns: new Map(), returnReminded: new Map(), outlooks: new Map(),
+      state: { syncedAt: null, syncError: '', archivedAt: null, reminded: '' }, lastNo: 0, assets: [], closings: new Map(), filer: null, returns: new Map(), returnReminded: new Map(), outlooks: new Map(), tax: [],
     };
     this.all.set(t, b);
     return b;

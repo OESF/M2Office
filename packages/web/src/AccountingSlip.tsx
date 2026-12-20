@@ -24,11 +24,11 @@ const amountOf = (s: string): number => { const t = s.normalize('NFKC').replace(
 const bad = (s: string): boolean => s.trim() !== '' && amountOf(s) === 0;
 
 /** 伝票を続けて入れる画面。 */
-export function AccountingSlip({ o, changeKey, onChanged }: { o: AccountingOverview; changeKey: string; onChanged: () => void }) {
+export function AccountingSlip({ o, changeKey, start = '', onChanged }: { o: AccountingOverview; changeKey: string; /** 税の質問の答えから来た、下書きの言葉 */ start?: string; onChanged: () => void }) {
   const [kind, setKind] = useState<Kind>('transfer');
   const [head, setHead] = useState({ date: today(), party: '', memo: '' });
   const [rows, setRows] = useState<Row[]>(blank);
-  const [words, setWords] = useState('');
+  const [words, setWords] = useState(start);
   const [busy, setBusy] = useState('');
   const [note, setNote] = useState<ExpenseNote>(null);
   const [recent, setRecent] = useState<BkEntry[]>([]);

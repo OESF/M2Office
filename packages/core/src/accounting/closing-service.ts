@@ -33,6 +33,8 @@ type Fail = { error: string };
 /** 帳簿の様子（`AccountingService` が読んで渡す）。 */
 export interface ClosingBooks {
   tenantId: string;
+  /** 会社の正式な名前 */
+  companyName: string;
   settings: AccountingSettings;
   fiscalStartMonth: number;
   accounts: BkAccount[];

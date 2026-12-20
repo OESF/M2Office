@@ -20,7 +20,7 @@ export interface PageContent {
   hash: string;
 }
 
-const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', yen: '¥', copy: '©' };
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', yen: '¥', copy: '©', hellip: '…', emsp: ' ', ensp: ' ', ndash: '–', mdash: '—', times: '×', middot: '·' };
 
 /** 文字参照をもとに戻す。 */
 export function decodeEntities(s: string): string {
@@ -204,9 +204,9 @@ const CHROME_TAGS = new Set(['nav', 'header', 'footer', 'head']);
  * HTML を行に分けて読む（制度の見張り。仕様書 第59.3節）。前に見た行と比べ、変わった行だけを取り出すため。
  *
  * @param url そのページの URL（リンクを絶対の URL にするため）
- * @remarks 日付だけの行は、次の行の頭に付ける（日付と題名を別の要素に分けるお知らせが多いため）。1 行は 500 字、全体は 3,000 行まで
+ * @remarks 日付だけの行は、次の行の頭に付ける（日付と題名を別の要素に分けるお知らせが多いため）。1 行は `max` 字、全体は 3,000 行まで
  */
-export function pageLines(html: string, url: string): PageLine[] {
+export function pageLines(html: string, url: string, max = 500): PageLine[] {
   const base = new URL(url);
   const src = stripHidden(html);
   const tags = scanTags(src);
@@ -227,7 +227,7 @@ export function pageLines(html: string, url: string): PageLine[] {
   let date: string | null = null;
   let pos = 0;
   const flush = () => {
-    const text = clean(buf.join('')).slice(0, 500);
+    const text = clean(buf.join('')).slice(0, max);
     const href = link;
     buf = [];
     link = null;

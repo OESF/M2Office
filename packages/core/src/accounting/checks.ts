@@ -76,7 +76,7 @@ export function checkMonth(i: CheckInput): BkCheck[] {
   const end = bkMonthEnd(i.month);
   const here = i.entries.filter((e) => e.date.startsWith(i.month) && e.source !== 'opening');
 
-  if (i.unposted > 0) add('failed', 'stop', `まだ仕訳になっていない明細が ${i.unposted} 行あります。「入ったお金・出たお金」の「請求書・経費・給与を取り込む」を押してください`);
+  if (i.unposted > 0) add('failed', 'stop', `まだ仕訳になっていない明細が ${i.unposted} 行あります。「口座/カード/現金」の「請求書・経費・給与を取り込む」を押してください`);
   if (i.syncError) add('failed', 'warn', i.syncError);
   if (!i.hasOpening) add('opening', 'warn', '始めの残高が入っていません。帳簿の残高は、付け始めてからの動きだけになっています');
 

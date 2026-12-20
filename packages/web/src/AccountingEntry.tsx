@@ -32,7 +32,7 @@ export function AccountSelect({ accounts, value, onChange, label = '科目' }: {
 const taxText = (l: BkLine): string => (l.tax.kind === 'none' ? '' : l.tax.kind === 'sales-exempt' ? '非課税' : l.tax.kind === 'sales-export' ? '輸出（免税）' : `${l.tax.rate}%（うち消費税 ${yen(l.taxAmount)}）${l.tax.kind === 'purchase' && l.tax.deduct < 100 ? `・控除 ${l.tax.deduct}%` : ''}${l.tax.kind === 'purchase' && !l.tax.verified ? '・登録番号は未確認' : ''}`);
 
 /** 仕訳の一覧の 1 行。押すと中身が開く。 */
-export function EntryItem({ entry, accounts, onChanged, actions }: { entry: BkEntry; accounts: BkAccount[]; onChanged: () => void; actions?: React.ReactNode }) {
+export function EntryItem({ entry, accounts, onChanged, actions, onTax }: { entry: BkEntry; accounts: BkAccount[]; onChanged: () => void; actions?: React.ReactNode; /** この支払いの税の扱いを聞く */ onTax?: () => void }) {
   const [open, setOpen] = useState(false);
   const names = new Map(accounts.map((a) => [a.id, a.name]));
   const side = (s: BkLine['side']) => [...new Set(entry.lines.filter((l) => l.side === s).map((l) => names.get(l.accountId) ?? ''))].join('・');
@@ -50,6 +50,7 @@ export function EntryItem({ entry, accounts, onChanged, actions }: { entry: BkEn
         </button>
         {actions}
       </div>
+      {open && onTax && <div className="row exp-detail"><button className="btn ghost small" onClick={onTax}>税の扱いを聞く</button></div>}
       {open && <EntryDetail id={entry.id} accounts={accounts} onChanged={onChanged} />}
     </li>
   );

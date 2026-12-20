@@ -58,3 +58,5 @@ M2Office_開発キックオフ.pptx
 
 # 開発用のファイルの置き場（FILE_STORAGE_DIR の既定）
 .data/
+# 税の質問の問題集の、推論の答えの控え
+docs/evals/tax-questions/results/*.calls.json

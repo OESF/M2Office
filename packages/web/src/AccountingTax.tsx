@@ -1,0 +1,76 @@
+/**
+ * @file 税の質問への答えの表示（仕様書 第58.22.6節、ADR-0186）。「経営の相談」の「相談する」欄から使う。
+ *
+ * 結論を 1 行目に出し、条件と根拠は開いて見る。額と文はサーバーが確かめたものを、そのまま出す。
+ */
+
+import { useState } from 'react';
+import type { BkTaxAsk, BkTaxCase, BkTaxRecord } from '@m2office/shared';
+import { yen } from './ExpenseForm.js';
+
+/** 仕訳から税の質問をするときに、相談の欄へ渡すもの。 */
+export interface TaxSeed { entryId: string; label: string }
+
+const HOLDS: Record<BkTaxCase['holds'], string> = { yes: '満たす', no: '満たさない', unknown: '分からない' };
+const signed = (n: number | null): string => (n === null ? '—' : n === 0 ? '変わらない' : `${n > 0 ? '+' : '−'}${yen(Math.abs(n))}`);
+const day = (d: string): string => `${d.slice(0, 4)} 年 ${Number(d.slice(5, 7))} 月 ${Number(d.slice(8, 10))} 日`;
+
+/** 税の質問への答え。`onAnswer` を渡すと、聞かれたことに答える欄が出る。 */
+export function TaxAnswer({ r, busy, onAnswer, onSlip }: { r: BkTaxRecord; busy: boolean; onAnswer?: (answers: Record<string, string>) => void; onSlip?: (words: string) => void }) {
+  const a = r.answer;
+  const money = a.options.some((o) => o.tax !== null || o.expense !== null);
+  return (
+    <div className="bk-advice bk-tax">
+      <p className="bk-question">{r.question}</p>
+      {a.conclusion && <p className="bk-conclusion">{a.conclusion}</p>}
+      {r.facts.length > 0 && <p className="muted small">{r.facts.map((f) => `${f.label} → ${f.text}`).join('／')}</p>}
+      {a.asks.length > 0 && onAnswer && <AskForm key={a.asks.map((q) => q.key + q.label).join()} asks={a.asks} busy={busy} onAnswer={onAnswer} />}
+      {a.options.length > 0 && (
+        <div className="table-scroll"><table className="table bk-table bk-return">
+          <thead><tr><th>{money ? '選べる処理' : '場合'}</th>{money && <th className="num">今年の費用</th>}{money && <th className="num">今年の法人税など</th>}<th className="num">手元のお金</th></tr></thead>
+          <tbody>{a.options.map((o) => <tr key={o.label} className={o.open ? '' : 'muted'}><th scope="row">{o.label}{o.later && <span className="small muted">{o.later}</span>}</th>{money && <td className="num">{o.expense === null ? '—' : yen(o.expense)}</td>}{money && <td className="num">{signed(o.tax)}</td>}<td className="num">{signed(o.cash)}</td></tr>)}</tbody>
+        </table></div>
+      )}
+      {a.figures.length > 0 && <dl className="bk-effect">{a.figures.map((f) => <div key={f.label}><dt>{f.label}</dt><dd>{f.value}</dd></div>)}</dl>}
+      {a.todo.length > 0 && <section><h3>すること</h3><ul>{a.todo.map((t) => <li key={t}>{t}</li>)}</ul></section>}
+      {a.slip && onSlip && <div className="row"><button className="btn ghost small" onClick={() => onSlip(a.slip)}>伝票にする</button></div>}
+      {a.planned.length > 0 && <ul className="small">{a.planned.map((t) => <li key={t}>{t}</li>)}</ul>}
+      {(a.cases.length > 0 || a.notes.length > 0) && (
+        <details className="exp-rules"><summary>条件と、計算のもと</summary><ul>{a.cases.map((c) => <li key={c.text}>{c.text} <span className="bk-tag">{HOLDS[c.holds]}</span></li>)}{a.notes.map((t) => <li key={t}>{t}</li>)}</ul></details>
+      )}
+      {a.sources.length > 0 && (
+        <details className="exp-rules"><summary>根拠（国税庁のページ {a.sources.length}）</summary>
+          {a.sources.map((s) => (
+            <div key={s.url} className="bk-source">
+              <p><a href={s.url} target="_blank" rel="noreferrer">{s.title}</a> <span className="small muted">{s.asOf ? `${day(s.asOf)}現在の法令${s.old ? '（古いかもしれません）' : ''}` : '法令の時点は、ページに書かれていません'}</span></p>
+              {s.quotes.map((q) => <blockquote key={q}>{q}</blockquote>)}
+            </div>
+          ))}
+          <p className="small muted">出典: 国税庁ホームページ。答えは M2Office がページをまとめ、会社の数字で計算したもので、国税庁の答えではありません。</p>
+        </details>
+      )}
+      {a.help && (
+        <section><h3>電話で確かめる</h3>
+          <p><a href={`tel:${a.help.phone.replace(/-/g, '')}`}>{a.help.phone}</a>（{a.help.menu}）<span className="small muted">　{a.help.hours}</span></p>
+          {a.help.script && <blockquote className="bk-script">{a.help.script}</blockquote>}
+          <p className="small"><a href={a.help.written} target="_blank" rel="noreferrer">税務署への相談のしかた</a></p>
+        </section>
+      )}
+      {a.dropped > 0 && <p className="muted small">根拠を確かめられなかった文を {a.dropped} つ、出していません。</p>}
+    </div>
+  );
+}
+
+/** 足りない事実を答える欄。 */
+function AskForm({ asks, busy, onAnswer }: { asks: BkTaxAsk[]; busy: boolean; onAnswer: (answers: Record<string, string>) => void }) {
+  const [v, setV] = useState<Record<string, string>>({});
+  const set = (key: string, value: string) => setV((x) => ({ ...x, [key]: value }));
+  return (
+    <form className="exp-form" onSubmit={(e) => { e.preventDefault(); onAnswer(v); }}>
+      {asks.map((a) => (a.type === 'choice'
+        ? <fieldset key={a.key} className="bk-options"><legend>{a.label}</legend>{a.choices.map((c) => <label key={c.value} className="exp-check"><input type="radio" name={a.key} checked={v[a.key] === c.value} onChange={() => set(a.key, c.value)} />{c.label}</label>)}</fieldset>
+        : <label key={a.key}>{a.label}<input inputMode={a.type === 'text' ? 'text' : 'numeric'} maxLength={300} value={v[a.key] ?? ''} onChange={(e) => set(a.key, e.target.value)} /></label>))}
+      <div className="row"><button className="btn small" disabled={busy || asks.some((a) => !v[a.key]?.trim())}>{busy ? '確かめています…' : '答える'}</button></div>
+    </form>
+  );
+}

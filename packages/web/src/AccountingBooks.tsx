@@ -1,13 +1,14 @@
 /**
- * @file 帳簿と経営の相談の画面（仕様書 第58.8.1節・第58.9節）。月の推移・決算書・試算表・仕訳帳・元帳と、今月の読み・相談・「もしも」の計算。
+ * @file 帳簿と経営の相談の画面（仕様書 第58.8.1節・第58.9節・第58.22.6節）。月の推移・決算書・試算表・仕訳帳・元帳と、今月の読み・相談・「もしも」の計算。
  *
  * 数字はサーバーの決まったプログラムが計算したものを、そのまま出す。画面では足し引きしない。
  */
 
 import { Fragment, useCallback, useEffect, useState } from 'react';
-import { BK_LIMITS, BK_SECTION_LABELS, BK_WHAT_IF_NONE, bkEntryNumber, bkFiscalYear, bkShiftMonth, type BkAdvice, type BkEntry, type BkMonthResult, type BkNote, type BkStatementLine, type BkStatements, type BkTrial, type BkWhatIf } from '@m2office/shared';
+import { BK_LIMITS, BK_SECTION_LABELS, BK_WHAT_IF_NONE, bkEntryNumber, bkFiscalYear, bkShiftMonth, type BkAdvice, type BkEntry, type BkMonthResult, type BkNote, type BkStatementLine, type BkStatements, type BkTaxRecord, type BkTrial, type BkWhatIf } from '@m2office/shared';
 import { api, describeError, type AccountingOverview } from './api.js';
 import { AccountSelect, EntryItem, monthText } from './AccountingEntry.js';
+import { TaxAnswer, type TaxSeed } from './AccountingTax.js';
 import { ExpenseNoteText, today, yen, type ExpenseNote } from './ExpenseForm.js';
 
 const num = (n: number): string => (n < 0 ? `△${Math.abs(n).toLocaleString('ja-JP')}` : n.toLocaleString('ja-JP'));
@@ -178,7 +179,7 @@ function Ledger({ o, month, changeKey }: { o: AccountingOverview; month: string;
 }
 
 /** 読みか相談の答え。 */
-function AdviceView({ a, onAnswer }: { a: BkAdvice; onAnswer: (question: string) => void }) {
+function AdviceView({ a, onAnswer, onAsk }: { a: BkAdvice; onAnswer: (question: string) => void; onAsk: (question: string) => void }) {
   return (
     <div className="bk-advice">
       {a.question && <p className="bk-question">{a.question}</p>}
@@ -199,19 +200,20 @@ function AdviceView({ a, onAnswer }: { a: BkAdvice; onAnswer: (question: string)
         </section>
       )}
       {a.questions.length > 0 && <section><h3>教えてください</h3><ul className="bk-asks">{a.questions.map((q, n) => <li key={n}>{q} <button className="btn ghost small" onClick={() => onAnswer(q)}>答える</button></li>)}</ul></section>}
-      {a.taxQuestions.length > 0 && <section><h3>税金のことで確かめること</h3><ul>{a.taxQuestions.map((q, n) => <li key={n}>{q}</li>)}</ul><p className="muted small">国税庁のサイトか、税務署の電話相談で確かめられます。</p></section>}
+      {a.taxQuestions.length > 0 && <section><h3>税金のことで確かめること</h3><ul>{a.taxQuestions.map((q, n) => <li key={n}>{q} <button className="btn ghost small" onClick={() => onAsk(q)}>聞く</button></li>)}</ul></section>}
       <details className="exp-rules"><summary>もとにした数字</summary><ul>{a.facts.map((f) => <li key={f.id}>{f.text}</li>)}</ul></details>
       <p className="muted small">{monthText(a.month)}までの帳簿から{a.closed ? '' : '（まだ締めていない月です。数字は変わることがあります）'}。選ぶのは経営者です。{a.dropped > 0 ? `数字の根拠を確かめられなかった文を ${a.dropped} つ、出していません。` : ''}</p>
     </div>
   );
 }
 
-/** 経営の相談（今月の読み・相談・もしも・会社の事情）。 */
-export function AccountingAdvice() {
+/** 経営の相談（今月の読み・相談・税の質問・もしも・会社の事情）。 */
+export function AccountingAdvice({ seed, onSeedEnd, onSlip }: { seed: TaxSeed | null; onSeedEnd: () => void; onSlip?: (words: string) => void }) {
   const [reading, setReading] = useState<BkAdvice | null>(null);
-  const [answer, setAnswer] = useState<BkAdvice | null>(null);
+  const [answer, setAnswer] = useState<{ advice: BkAdvice } | { tax: BkTaxRecord } | null>(null);
+  const [past, setPast] = useState<BkTaxRecord[]>([]);
   const [notes, setNotes] = useState<BkNote[]>([]);
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(seed ? 'この支払いは、どう処理すればいい？' : '');
   const [memo, setMemo] = useState('');
   const [busy, setBusy] = useState('reading');
   const [note, setNote] = useState<ExpenseNote>(null);
@@ -221,22 +223,37 @@ export function AccountingAdvice() {
   }, []);
   useEffect(() => {
     api.accounting.notes().then((r) => setNotes(r.notes)).catch(() => undefined);
+    api.accounting.taxAnswers().then((r) => setPast(r.answers)).catch(() => undefined);
     void run('reading', async () => setReading((await api.accounting.advice()).advice));
   }, [run]);
+  const ask = (input: Parameters<typeof api.accounting.consult>[0]) => run('ask', async () => {
+    const r = await api.accounting.consult(input);
+    setAnswer(r);
+    if ('tax' in r) setPast((l) => [r.tax, ...l.filter((x) => x.id !== r.tax.id)]);
+  });
+  const question = (text: string) => { setQ(text); window.scrollTo({ top: 0, behavior: 'smooth' }); void ask({ question: text }); };
+  const earlier = past.filter((x) => !(answer && 'tax' in answer && answer.tax.id === x.id));
   const remember = (text: string) => run('note', async () => { const r = await api.accounting.addNote(text); setNotes((l) => [r.note, ...l]); setMemo(''); });
   return (
     <div className="exp-review">
-      <form className="row wrap exp-bar" onSubmit={(e) => { e.preventDefault(); void run('ask', async () => setAnswer((await api.accounting.consult(q)).advice)); }}>
-        <input type="search" value={q} maxLength={1000} placeholder="人を 1 人増やしてだいじょうぶ？／なぜ利益が減った？" aria-label="相談したいこと" onChange={(e) => setQ(e.target.value)} />
+      <form className="row wrap exp-bar" onSubmit={(e) => { e.preventDefault(); void ask({ question: q, ...(seed ? { entryId: seed.entryId } : {}) }); }}>
+        <input type="search" value={q} maxLength={1000} placeholder="人を 1 人増やしてだいじょうぶ？／この修理代は経費になる？" aria-label="相談したいこと" onChange={(e) => setQ(e.target.value)} />
         <button className="btn" disabled={!!busy || !q.trim()}>{busy === 'ask' ? '考えています…' : '相談する'}</button>
       </form>
+      {seed && <p className="small">{seed.label} について聞きます <button className="link small" onClick={onSeedEnd}>キャンセル</button></p>}
       <ExpenseNoteText note={note} />
-      {answer && <div className="card"><AdviceView a={answer} onAnswer={(x) => setMemo(`${x} → `)} /></div>}
+      {answer && 'advice' in answer && <div className="card"><AdviceView a={answer.advice} onAnswer={(x) => setMemo(`${x} → `)} onAsk={question} /></div>}
+      {answer && 'tax' in answer && <div className="card"><TaxAnswer r={answer.tax} busy={!!busy} onAnswer={(answers) => void ask({ id: answer.tax.id, answers })} onSlip={onSlip} /></div>}
+      {earlier.length > 0 && (
+        <details className="exp-rules"><summary>これまでの税の質問（{earlier.length}）</summary>
+          {earlier.map((x) => <details key={x.id} className="bk-past"><summary>{x.question} <span className="small muted">{new Date(x.askedAt).toLocaleDateString('ja-JP', { timeZone: 'Asia/Tokyo' })}</span></summary><TaxAnswer r={x} busy={!!busy} onAnswer={(answers) => void ask({ id: x.id, answers })} onSlip={onSlip} /></details>)}
+        </details>
+      )}
       <WhatIf />
       <section className="card">
         <div className="row wrap exp-bar"><h3>{reading ? `${monthText(reading.month)}の読み` : '今月の読み'}</h3><span className="grow" /><button className="btn ghost small" disabled={!!busy} onClick={() => void run('reading', async () => setReading((await api.accounting.advice(true)).advice))}>読み直す</button></div>
         {busy === 'reading' && <p className="muted">数字を読んでいます…</p>}
-        {reading && busy !== 'reading' && <AdviceView a={reading} onAnswer={(x) => setMemo(`${x} → `)} />}
+        {reading && busy !== 'reading' && <AdviceView a={reading} onAnswer={(x) => setMemo(`${x} → `)} onAsk={question} />}
       </section>
       <section className="exp-month">
         <h3>会社の事情</h3>

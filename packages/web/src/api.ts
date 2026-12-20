@@ -8,7 +8,7 @@
  */
 
 import type { CompanyDesignView, MailOverview, MailThreadDetail, SiteEditView, SlideDesign,
-  BkAccount, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkCorpAnswers, BkCorpFormat, BkCorpView, BkCtAnswers, BkOutlookView, BkPlanDraft, BkFiler, BkReturnFormat, BkReturnView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkSlipDraft, BkStatements, BkSection, BkTrial, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings,
+  BkAccount, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkCorpAnswers, BkCorpFormat, BkCorpView, BkCtAnswers, BkOutlookView, BkPlanDraft, BkFiler, BkReturnFormat, BkReturnView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkSlipDraft, BkStatements, BkSection, BkTaxRecord, BkTrial, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings,
 } from '@m2office/shared';
 import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from '@m2office/shared';
 import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, ReceptionPurpose, ReceptionResponseKind, ReceptionSettings, ReceptionVisitView } from '@m2office/shared';
@@ -2713,7 +2713,8 @@ export const api = {
     statements: (from: string, to: string) => call<{ statements: BkStatements }>(`/accounting/statements?from=${from}&to=${to}`),
     ledger: (account: string, from: string, to: string) => call<{ account: BkAccount; opening: number; rows: { id: string; no: number; date: string; party: string; memo: string; other: string; debit: number; credit: number; balance: number }[] }>(`/accounting/ledger?${new URLSearchParams({ account, from, to })}`),
     advice: (fresh = false) => call<{ advice: BkAdvice }>(`/accounting/advice${fresh ? '?fresh=1' : ''}`),
-    consult: (question: string) => call<{ advice: BkAdvice }>('/accounting/consult', { method: 'POST', body: JSON.stringify({ question }) }),
+    consult: (input: { question: string; entryId?: string } | { id: string; answers: Record<string, string> }) => call<{ advice: BkAdvice } | { tax: BkTaxRecord }>('/accounting/consult', { method: 'POST', body: JSON.stringify(input) }),
+    taxAnswers: () => call<{ answers: BkTaxRecord[] }>('/accounting/tax'),
     whatIf: (input: { question?: string; params?: BkWhatIf }) => call<{ params: BkWhatIf; conditions: string; result: BkWhatIfResult; text: string; month: string; closed: boolean }>('/accounting/what-if', { method: 'POST', body: JSON.stringify(input) }),
     notes: () => call<{ notes: BkNote[] }>('/accounting/notes'),
     addNote: (text: string) => call<{ note: BkNote }>('/accounting/notes', { method: 'POST', body: JSON.stringify({ text }) }),

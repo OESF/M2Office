@@ -8,13 +8,14 @@ import { aiAvailable } from '../llm/unconfigured.js';
 /**
  * 1 回だけ頼み、答えの中の JSON を返す。
  *
+ * @remarks 出力の上限は渡さない。答える前に考える分も上限に入り、その量はモデルと質問で変わるため、細かい上限は答えを空にする（2026-12-20 に税の質問の問題集で確かめた）。暴走はモデルの上限と通信の待ち時間で止まる
  * @throws 推論が使えない・JSON が無い・壊れているとき
  */
-export async function completeJson(llm: LlmProvider, prompt: string, maxOutputTokens: number, tier: ModelTier = 'standard'): Promise<unknown> {
+export async function completeJson(llm: LlmProvider, prompt: string, tier: ModelTier = 'standard'): Promise<unknown> {
   if (!aiAvailable(llm)) throw new Error('AI が使えません');
-  const { text } = await llm.complete({ tier, messages: [{ role: 'user', content: prompt }], maxOutputTokens });
+  const { text, finishReason } = await llm.complete({ tier, messages: [{ role: 'user', content: prompt }] });
   const start = text.indexOf('{');
   const end = text.lastIndexOf('}');
-  if (start < 0 || end <= start) throw new Error('答えを読めませんでした');
+  if (start < 0 || end <= start) throw new Error(finishReason === 'length' ? '答えが上限で切れました' : '答えを読めませんでした');
   return JSON.parse(text.slice(start, end + 1)) as unknown;
 }

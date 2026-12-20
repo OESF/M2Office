@@ -1,5 +1,5 @@
 /**
- * @file 会計の画面（仕様書 第58章）。入ったお金と出たお金・伝票入力・見てほしいもの・月の締め・決算・申告・帳簿・年度の見込み・経営の相談・書き出し・設定。
+ * @file 会計の画面（仕様書 第58章）。口座/カード/現金・伝票入力・確認待ち・月の締め・決算・申告・帳簿・年度の見込み・経営の相談・書き出し・設定。
  *
  * 月を締めるのは、経理の担当がこの画面で押したときだけ（お金の確定。第9.4.0節）。説明文は常に出さない（原則 u11）。
  */
@@ -11,9 +11,10 @@ import { AccountingAdvice, AccountingBooks } from './AccountingBooks.js';
 import { AccountingClosing } from './AccountingClosing.js';
 import { AccountingOutlook } from './AccountingOutlook.js';
 import { AccountingReturn } from './AccountingReturn.js';
-import { AccountSelect, EntryItem, monthText, TAX_CHOICES } from './AccountingEntry.js';
+import { AccountSelect, entryAmount, EntryItem, monthText, TAX_CHOICES } from './AccountingEntry.js';
 import { AccountingSettingsForm } from './AccountingSettings.js';
 import { AccountingSlip } from './AccountingSlip.js';
+import type { TaxSeed } from './AccountingTax.js';
 import { ExpenseNoteText, today, yen, type ExpenseNote } from './ExpenseForm.js';
 
 /** 帳簿の画面のタブ。 */
@@ -23,6 +24,9 @@ export type AccountingTab = 'slip' | 'review' | 'close' | 'closing' | 'return' |
 export function Accounting({ tab, onTab, changeKey }: { tab: AccountingTab | null; onTab: (tab: AccountingTab | null) => void; changeKey: string }) {
   const [o, setO] = useState<AccountingOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // 仕訳から税の質問へ、税の答えから伝票へ渡すもの
+  const [seed, setSeed] = useState<TaxSeed | null>(null);
+  const [words, setWords] = useState('');
   const load = useCallback(() => api.accounting.overview().then((r) => { setO(r); setError(null); }).catch((e) => setError(describeError(e, '読めませんでした'))), []);
   useEffect(() => { void load(); }, [load, changeKey]);
   if (error && !o) return <p className="error">{error}</p>;
@@ -31,7 +35,7 @@ export function Accounting({ tab, onTab, changeKey }: { tab: AccountingTab | nul
   const see = o.ready && (officer || viewer);
   const work = o.ready && officer;
   const tabs: [AccountingTab | null, string][] = [
-    ...(work ? [[null, '入ったお金・出たお金'], ['slip', '伝票入力'], ['review', `見てほしいもの${o.toReview + o.loose > 0 ? `（${o.toReview + o.loose}）` : ''}`], ['close', '月の締め'], ['closing', '決算'], ['return', '申告']] as [AccountingTab | null, string][] : []),
+    ...(work ? [[null, '口座/カード/現金'], ['slip', '伝票入力'], ['review', `確認待ち${o.toReview + o.loose > 0 ? `（${o.toReview + o.loose}）` : ''}`], ['close', '月の締め'], ['closing', '決算'], ['return', '申告']] as [AccountingTab | null, string][] : []),
     ...(see ? [['books', '帳簿'], ['outlook', '年度の見込み'], ['advice', '経営の相談']] as [AccountingTab, string][] : []),
     ...(work ? [['export', '書き出し']] as [AccountingTab, string][] : []),
     ...(officer || o.roles.admin || o.roles.hr ? [['settings', '設定']] as [AccountingTab, string][] : []),
@@ -42,19 +46,19 @@ export function Accounting({ tab, onTab, changeKey }: { tab: AccountingTab | nul
   return (
     <div className="exp bk">
       <div className="rcp-tabs" role="tablist">
-        {tabs.map(([t, label]) => <button key={t ?? 'money'} role="tab" aria-selected={current === t} className={current === t ? 'on' : ''} onClick={() => onTab(t)}>{label}</button>)}
+        {tabs.map(([t, label]) => <button key={t ?? 'money'} role="tab" aria-selected={current === t} className={current === t ? 'on' : ''} onClick={() => { setSeed(null); setWords(''); onTab(t); }}>{label}</button>)}
       </div>
       {o.syncError && <p className="exp-warn small">{o.syncError}</p>}
-      {officer && o.ready && !o.aiReady && <p className="exp-warn small">AI につながっていないため、科目を自動で決められません。分からないものは「見てほしいもの」に残ります。</p>}
+      {officer && o.ready && !o.aiReady && <p className="exp-warn small">AI につながっていないため、科目を自動で決められません。分からないものは「確認待ち」に残ります。</p>}
       {current === null && <Money o={o} onChanged={load} />}
-      {current === 'slip' && <AccountingSlip o={o} changeKey={key} onChanged={load} />}
-      {current === 'review' && <Review o={o} changeKey={key} onChanged={load} />}
+      {current === 'slip' && <AccountingSlip o={o} changeKey={key} start={words} onChanged={load} />}
+      {current === 'review' && <Review o={o} changeKey={key} onChanged={load} onTax={(s) => { setSeed(s); onTab('advice'); }} />}
       {current === 'close' && <Close o={o} onChanged={load} onTab={onTab} />}
       {current === 'closing' && <AccountingClosing o={o} changeKey={key} onChanged={load} />}
       {current === 'return' && <AccountingReturn o={o} changeKey={key} onTab={onTab} />}
       {current === 'books' && <AccountingBooks o={o} changeKey={key} onChanged={load} />}
       {current === 'outlook' && <AccountingOutlook changeKey={key} onTab={onTab} />}
-      {current === 'advice' && <AccountingAdvice />}
+      {current === 'advice' && <AccountingAdvice key={seed?.entryId ?? ''} seed={seed} onSeedEnd={() => setSeed(null)} onSlip={work ? (w) => { setWords(w); onTab('slip'); } : undefined} />}
       {current === 'export' && <Export o={o} />}
       {current === 'settings' && <AccountingSettingsForm o={o} onSaved={load} />}
     </div>
@@ -161,8 +165,11 @@ function Cash({ accounts, onSaved }: { accounts: BkAccount[]; onSaved: (text: st
   );
 }
 
-/** 見てほしいもの（AI が決めた・分からない・額が大きい・読めなかった書類）。 */
-function Review({ o, changeKey, onChanged }: { o: AccountingOverview; changeKey: string; onChanged: () => void }) {
+/** 確認待ち（AI が決めた・分からない・額が大きい・読めなかった書類）。 */
+function Review({ o, changeKey, onChanged, onTax }: { o: AccountingOverview; changeKey: string; onChanged: () => void; onTax: (seed: TaxSeed) => void }) {
+  // 修理・報酬・食事代など、税の扱いに迷う大きさの費用の支払い
+  const spending = new Set(o.accounts.filter((a) => ['sga', 'cogs', 'other-expense'].includes(a.section) || a.role === 'suspense-paid').map((a) => a.id));
+  const taxable = (e: BkEntry) => entryAmount(e) >= 100_000 && e.lines.some((l) => l.side === 'debit' && spending.has(l.accountId));
   const [data, setData] = useState<{ entries: BkEntry[]; total: number } | null>(null);
   const [loose, setLoose] = useState<BkVoucher[]>([]);
   const [note, setNote] = useState<ExpenseNote>(null);
@@ -180,9 +187,9 @@ function Review({ o, changeKey, onChanged }: { o: AccountingOverview; changeKey:
     <div className="exp-review">
       <ExpenseNoteText note={note} />
       {loose.map((v) => <LooseVoucher key={v.id} voucher={v} accounts={o.accounts.filter((a) => a.active)} onSaved={(t) => { setNote({ kind: 'ok', text: t }); changed(); }} />)}
-      {data.total === 0 && loose.length === 0 && <p className="muted">見てほしいものはありません。</p>}
+      {data.total === 0 && loose.length === 0 && <p className="muted">確認待ちはありません。</p>}
       {sure.length > 1 && <div className="row wrap exp-bar"><span className="muted small">{data.total} 件</span><span className="grow" /><button className="btn ghost small" onClick={() => void ok(sure.map((e) => e.id))}>科目の決まっている {sure.length} 件は、これでよい</button></div>}
-      <ul className="exp-list">{data.entries.map((e) => <EntryItem key={e.id} entry={e} accounts={o.accounts} onChanged={changed} actions={e.decided !== 'unknown' && <button className="btn ghost small bk-ok" onClick={() => void ok([e.id])}>これでよい</button>} />)}</ul>
+      <ul className="exp-list">{data.entries.map((e) => <EntryItem key={e.id} entry={e} accounts={o.accounts} onChanged={changed} onTax={taxable(e) ? () => onTax({ entryId: e.id, label: `${monthText(e.date.slice(0, 7))}の ${[e.party, e.memo].filter((x, n, l) => x && l.indexOf(x) === n).join(' ')}` }) : undefined} actions={e.decided !== 'unknown' && <button className="btn ghost small bk-ok" onClick={() => void ok([e.id])}>これでよい</button>} />)}</ul>
     </div>
   );
 }
@@ -235,7 +242,7 @@ function Close({ o, onChanged, onTab }: { o: AccountingOverview; onChanged: () =
           <h3>{monthText(d.month)}</h3>
           {d.checks.length === 0 && <p className="exp-note is-ok">点検で気になるところはありません。</p>}
           <ul className="bk-checks">{d.checks.map((x, n) => <li key={n} className={`is-${x.level}`}>{x.text}</li>)}</ul>
-          {d.checks.some((x) => x.kind === 'review' || x.kind === 'suspense') && <div className="row"><button className="btn ghost small" onClick={() => onTab('review')}>見てほしいものを開く</button></div>}
+          {d.checks.some((x) => x.kind === 'review' || x.kind === 'suspense') && <div className="row"><button className="btn ghost small" onClick={() => onTab('review')}>確認待ちを開く</button></div>}
           {d.why && <p className="muted small">{d.why}</p>}
           <div className="row"><button className="btn" disabled={busy || !d.canClose} onClick={() => void run(async () => { const r = await api.accounting.close(d.month); return `${monthText(r.month)}を締めました。数字の読みは、まもなく「経営の相談」に出ます。`; })}>{busy ? '確かめています…' : `${monthText(d.month)}を締める`}</button></div>
         </section>

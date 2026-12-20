@@ -30,7 +30,7 @@ export async function askLayout(llm: LlmProvider, rows: unknown[][]): Promise<Bk
     '{"firstRow": 取引の中身が始まる行, "date": 日付の列の番号の並び（1 つか、年・月・日に分かれていれば 3 つ）, "description": 相手や摘要の列の番号の並び,',
     ' "deposit": 入金の列, "withdrawal": 出金の列, "amount": 入金と出金が 1 つの列にまとまっているときの列（カードなら利用金額の列）, "balance": 残高の列}',
     '無いものは null にしてください。', DATA, '資料:', sample,
-  ].join('\n'), 400));
+  ].join('\n')));
   const n = (v: unknown) => (Number.isInteger(v) ? v as number : null);
   const list = (v: unknown) => (Array.isArray(v) ? v : [v]).filter((x): x is number => Number.isInteger(x)).slice(0, 3);
   const l: BkCsvLayout = { firstRow: n(o['firstRow']) ?? 1, date: list(o['date']), description: list(o['description']), deposit: n(o['deposit']), withdrawal: n(o['withdrawal']), amount: n(o['amount']), balance: n(o['balance']) };
@@ -90,7 +90,7 @@ export async function askAccounts(llm: LlmProvider, rows: AskRow[], accounts: Bk
     about.notes.length ? `会社の事情: ${about.notes.join('。').slice(0, 600)}` : '', about.examples.length ? `前に人が決めたもの: ${about.examples.slice(0, 40).join('、')}` : '',
     '資料:',
     ...rows.map((r, i) => JSON.stringify({ n: i, date: r.date, kind: r.amount > 0 ? '入金' : '出金', yen: Math.abs(r.amount), text: r.description.slice(0, 120), ...(r.candidates.length ? { candidates: r.candidates.map((c, k) => `${k}: ${c.slice(0, 60)}`) } : {}) })),
-  ].filter(Boolean).join('\n'), 200 + rows.length * 120));
+  ].filter(Boolean).join('\n')));
   const out = new Map<string, AccountGuess>();
   for (const x of Array.isArray(answer['rows']) ? answer['rows'].map(obj) : []) {
     const row = Number.isInteger(x['n']) ? rows[x['n'] as number] : undefined;
@@ -193,7 +193,7 @@ export async function draftSlip(llm: LlmProvider, input: string, accounts: BkAcc
     '- 払い方や科目に迷ったら、いちばんありそうなもので書き、迷ったことを note に 1 文で書いてください',
     '次の形の JSON だけを返してください: {"date": "YYYY-MM-DD" か null, "party": 相手, "memo": 用件, "lines": [{"side": "debit" か "credit", "account": "ID", "amount": 額, "tax": "..."}], "note": 迷ったこと}',
     DATA, '資料:', JSON.stringify(input.slice(0, 1000)),
-  ].join('\n'), 900), list);
+  ].join('\n')), list);
 }
 
 /**
@@ -207,7 +207,7 @@ export async function askAssetKind(llm: LlmProvider, words: string, lives: { cod
     '- 何を買ったか分からない・どれにも当てはまらないときは code を null にし、kind だけを選んでください。推測で選ばないでください',
     `- kind は次のどれか: ${Object.entries(BK_ASSET_KIND_LABELS).map(([k, v]) => `${k}=${v}`).join('、')}`, '- name は、台帳に書く短い名前。note は、迷ったことか、会社に確かめること（無ければ空）',
     '次の形の JSON だけを返してください: {"code": "番号" か null, "kind": "...", "name": "...", "note": "..."}', DATA, '資料:', JSON.stringify(words.slice(0, 500)),
-  ].join('\n'), 300));
+  ].join('\n')));
   const hit = lives.find((l) => l.code === o['code']);
   const kind = hit?.kind ?? (Object.hasOwn(BK_ASSET_KIND_LABELS, String(o['kind'])) ? o['kind'] as BkAssetKind : 'equipment');
   return { name: text(o['name'], 80), kind, code: hit?.code ?? '', note: text(o['note'], 200) };
@@ -246,7 +246,7 @@ const OPENING_PROMPT = [
  * @throws 推論が使えない・答えを読めないとき
  */
 export async function readOpening(llm: LlmProvider, input: { text: string } | { bytes: Uint8Array; mimeType: string }): Promise<OpeningGuess[]> {
-  if ('text' in input) return parseOpening(await completeJson(llm, `${OPENING_PROMPT}\n資料:\n${input.text.slice(0, 30_000)}`, 6000));
+  if ('text' in input) return parseOpening(await completeJson(llm, `${OPENING_PROMPT}\n資料:\n${input.text.slice(0, 30_000)}`));
   if (!aiAvailable(llm) || !llm.extractFromImage) throw new Error('書類を読み取る AI が使えません');
   const res = await llm.extractFromImage({ ...input, prompt: OPENING_PROMPT, maxOutputTokens: 6000 });
   const [a, b] = [res.text.indexOf('{'), res.text.lastIndexOf('}')];

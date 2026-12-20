@@ -22,7 +22,7 @@ export async function passStations(llm: LlmProvider, p: Pick<ExpensePass, 'from'
     `日本の鉄道・バスの通勤定期で、「${clean(p.from)}」から${p.via ? `「${clean(p.via)}」を通って` : ''}「${clean(p.to)}」まで行くときに乗る路線を決め、路線ごとに、乗る駅から降りる駅までに通る駅だけを順に並べてください。`,
     '通らない駅（乗る駅より手前・降りる駅より先・ほかの路線の駅）は入れないでください。乗り換えの駅は、前の路線の最後と次の路線の最初の両方に入れてください。',
     '次の形の JSON だけを返してください: {"legs": [{"line": "路線の名前", "stations": ["乗る駅", "間の駅", …, "降りる駅"]}]}。確かでなければ {"legs": []} としてください。駅の名前に「駅」は付けないでください。',
-  ].join('\n'), 3000, 'advanced') as { legs?: unknown };
+  ].join('\n'), 'advanced') as { legs?: unknown };
   const legs = (Array.isArray(o.legs) ? o.legs : []).map((l: unknown) => ((l as { stations?: unknown } | null)?.stations)).map((l) => (Array.isArray(l) ? l.filter((s): s is string => typeof s === 'string').map((s) => s.trim().slice(0, EXPENSE_LIMITS.placeChars)).filter(Boolean) : []));
   const same = (a: string | undefined, b: string | undefined) => !!a && !!b && placeKey(a) === placeKey(b);
   const list = legs.flatMap((l, n) => (n > 0 ? l.slice(1) : l));

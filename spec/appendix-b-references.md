@@ -301,6 +301,25 @@ iPhone で撮った名刺の写真を渡すと、読み取って Excel に追記
 | 国税庁 No.5261 交際費等と福利厚生費との区分 | 分ける条件 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5261.htm |
 | 国税庁 No.2792 源泉徴収が必要な報酬・料金等とは | 対象になる支払い | https://www.nta.go.jp/taxes/shiraberu/taxanswer/gensen/2792.htm |
 | 国税庁 No.7105 金銭又は有価証券の受取書、領収書 | 領収書の印紙の境目と額 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/inshi/7105.htm |
+| 国税庁 No.2793 報酬・料金等の源泉徴収義務者 | 法人に払うときと、消費税を分けて書いたとき | https://www.nta.go.jp/taxes/shiraberu/taxanswer/gensen/2793.htm |
+| 国税庁 No.2795 原稿料や講演料等を支払ったとき | 率・100 万円の境目・旅費の扱い | https://www.nta.go.jp/taxes/shiraberu/taxanswer/gensen/2795.htm |
+| 国税庁 No.2798 弁護士や税理士等に支払う報酬・料金 | 率と 100 万円の境目 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/gensen/2798.htm |
+| 国税庁 No.2801 司法書士等に支払う報酬・料金 | 1 万円を引いてからの率 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/gensen/2801.htm |
+| 国税庁 No.2804 外交員等に支払う報酬・料金 | 月 12 万円を引いてからの率 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/gensen/2804.htm |
+| 国税庁 No.2505 源泉所得税及び復興特別所得税の納付期限と納期の特例 | 納める日と、特例の対象になる報酬 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/gensen/2505.htm |
+| 国税庁 No.5100 新設法人の届出書類 | 届出ごとの期限 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5100.htm |
+| 国税庁 No.5403 少額の減価償却資産になるかどうかの判定の例示 | 1 組で使う物の数え方 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5403.htm |
+| 国税庁 No.5408 中小企業者等の少額減価償却資産の取得価額の損金算入の特例 | 額・年の上限・従業員の数 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5408.htm |
+| 国税庁 No.7102 請負に関する契約書・No.7104 継続的取引の基本となる契約書 | 第 2 号文書と第 7 号文書になる条件 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/inshi/7102.htm |
+| 国税庁 No.7108 不動産の譲渡、建設工事の請負に関する契約書に係る印紙税の軽減措置 | 軽減した税額と期限 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/inshi/7108.htm |
+| 国税庁 No.7124 消費税額等が区分記載された契約書等の記載金額 | 消費税を除いて見る書類 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/inshi/7124.htm |
+| 国税庁 No.7140・No.7141 印紙税額の一覧表 | 書類ごとの税額 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/inshi/7140.htm |
+| 国税庁 質疑応答事例（法人税・消費税・源泉所得税・印紙税・法定調書） | 読み足す先と、評価の問題の正解 | https://www.nta.go.jp/law/shitsugi/01.htm |
+| 国税庁 質疑応答事例 法人税（役員の給与。増額の改定） | 上乗せした分だけが費用にならないこと | https://www.nta.go.jp/law/shitsugi/hojin/11/03.htm |
+| 国税庁 質疑応答事例 印紙税（クレジット販売・NPO 法人・法人組織の病院の受取書） | 領収書の印紙が要らない場合 | https://www.nta.go.jp/law/shitsugi/inshi/19/37.htm |
+| 国税庁 福岡国税局 文書回答事例（注文請書を電磁的記録で送る場合） | 電子で渡した書類に印紙が要らないこと | https://www.nta.go.jp/about/organization/fukuoka/bunshokaito/inshi_sonota/081024/02.htm |
+| 国税庁 青色申告書の承認の申請 | 期限 | https://www.nta.go.jp/taxes/tetsuzuki/shinsei/annai/hojin/annai/1554_14.htm |
+| 国税庁 源泉所得税の改正のあらまし（2027 年からの率） | 防衛特別所得税が始まっても、合わせた率は変わらないこと | https://www.nta.go.jp/publication/pamph/pdf/0026005-024_02.pdf |
 | 国税庁 電話相談センター | 番号・時間・選ぶ番号 | https://www.nta.go.jp/taxes/shiraberu/sodan/denwa-sodan/index.htm |
 | 国税庁 税の相談 | 個別の取引の照会と、文書回答手続の窓口があること（手続きの条件は、作る前に読む） | https://www.nta.go.jp/taxes/shiraberu/sodan/index.htm |
 
