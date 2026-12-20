@@ -6,6 +6,7 @@
  */
 
 import { randomBytes } from 'node:crypto';
+import { BK_SAMPLE_SCENES, type BkSampleScene } from '@m2office/shared';
 
 /** 体験の日数の既定（出してから 2 週間）。マスター管理画面の「設定」で変えられる。 */
 export const DEMO_DEFAULT_DAYS = 14;
@@ -130,6 +131,8 @@ export interface NewDemoInput {
   email: string;
   days: number;
   aiCapJpy: number;
+  /** 会計に入れる見本の帳簿の場面（第58.29節）。 */
+  scene: BkSampleScene;
 }
 
 /**
@@ -149,7 +152,9 @@ export function checkNewDemo(raw: Record<string, unknown>, defaults: { days: num
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, error: 'メールアドレスの形が違います' };
   if (!Number.isInteger(days) || days < 1 || days > DEMO_MAX_DAYS) return { ok: false, error: `日数は 1〜${DEMO_MAX_DAYS} 日で入れてください` };
   if (!Number.isInteger(aiCapJpy) || aiCapJpy < 1 || aiCapJpy > 100_000) return { ok: false, error: 'AI の上限は 1〜100,000 円で入れてください' };
-  return { ok: true, value: { company, contact, email, days, aiCapJpy } };
+  const scene = raw['scene'] === undefined || raw['scene'] === '' ? 'mid' : raw['scene'];
+  if (typeof scene !== 'string' || !Object.hasOwn(BK_SAMPLE_SCENES, scene)) return { ok: false, error: '見本の帳簿の場面が違います' };
+  return { ok: true, value: { company, contact, email, days, aiCapJpy, scene: scene as BkSampleScene } };
 }
 
 /**

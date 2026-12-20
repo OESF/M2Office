@@ -7,6 +7,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
+import { BK_SAMPLE_SCENES } from '@m2office/shared';
 import { copyText } from './clipboard.js';
 import { OpsTitle } from './ops-help.js';
 import { opsApi, OpsApiError, type DemoDefaults, type DemoList, type DemoRow, type OpsMe } from './ops-api.js';
@@ -51,13 +52,13 @@ function Issued({ title, loginId, password, url, welcome, onClose }: { title: st
 
 /** 体験版を作成する。 */
 function CreateDemo({ defaults, maxDays, onClose, onCreated }: { defaults: DemoList['defaults']; maxDays: number; onClose: () => void; onCreated: (r: { loginId: string; password: string; url: string; welcome: string }) => void }) {
-  const [f, setF] = useState({ company: '', contact: '', email: '', days: String(defaults.days), aiCapJpy: String(defaults.aiCapJpy) });
+  const [f, setF] = useState({ company: '', contact: '', email: '', days: String(defaults.days), aiCapJpy: String(defaults.aiCapJpy), scene: 'mid' });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   const submit = () => {
     setBusy(true); setError(null);
-    opsApi.createDemo({ company: f.company, contact: f.contact, email: f.email, days: Number(f.days), aiCapJpy: Number(f.aiCapJpy) })
+    opsApi.createDemo({ company: f.company, contact: f.contact, email: f.email, days: Number(f.days), aiCapJpy: Number(f.aiCapJpy), scene: f.scene })
       .then(onCreated).catch((e) => setError(errText(e, '作成できませんでした'))).finally(() => setBusy(false));
   };
   return (
@@ -68,6 +69,7 @@ function CreateDemo({ defaults, maxDays, onClose, onCreated }: { defaults: DemoL
       <div className="field"><label htmlFor="demo-email">案内を送るメールアドレス</label><input id="demo-email" type="email" value={f.email} onChange={set('email')} placeholder="name@example.co.jp" /></div>
       <div className="field"><label htmlFor="demo-days">日数</label><input id="demo-days" type="number" min={1} max={maxDays} value={f.days} onChange={set('days')} style={{ maxWidth: 120 }} /></div>
       <div className="field"><label htmlFor="demo-cap">AI の上限（円・期間を通して）</label><input id="demo-cap" type="number" min={1} value={f.aiCapJpy} onChange={set('aiCapJpy')} style={{ maxWidth: 160 }} /></div>
+      <div className="field"><label htmlFor="demo-scene">会計の見本の帳簿</label><select id="demo-scene" value={f.scene} onChange={set('scene')} style={{ maxWidth: 200 }}>{Object.entries(BK_SAMPLE_SCENES).map(([k, label]) => <option key={k} value={k}>{label}</option>)}</select></div>
       {error && <p className="error">{error}</p>}
       <button className="btn small" disabled={busy || !f.company.trim()} onClick={submit}>作成</button>{' '}
       <button className="btn ghost small" onClick={onClose}>キャンセル</button>

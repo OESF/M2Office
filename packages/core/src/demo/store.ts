@@ -6,6 +6,7 @@
  */
 
 import type pg from 'pg';
+import { BK_SAMPLE_SCENES, type BkSampleScene } from '@m2office/shared';
 import { createPool } from '../repository/pool.js';
 
 /** ログインのために引いたゲスト。 */
@@ -37,6 +38,8 @@ export interface DemoStore {
   /** 見本のデータを入れる番を取る。取れたら `true`。 */
   claimSeed(tenantId: string): Promise<boolean>;
   markSeeded(tenantId: string): Promise<void>;
+  /** 見本の帳簿の場面（運営が作成のときに選ぶ）。 */
+  booksScene(tenantId: string): Promise<BkSampleScene>;
   /** ログイン状態（Cookie のハッシュ）から体験用の会社を決める。使えなければ `null`。 */
   sessionTenant(sessionId: string): Promise<string | null>;
   /** 体験の様子。体験用の会社でなければ `null`。 */
@@ -96,6 +99,12 @@ export class PostgresDemoStore implements DemoStore {
 
   async markSeeded(tenantId: string): Promise<void> {
     await this.pool.query('select m2o_demo_mark_seeded($1)', [tenantId]);
+  }
+
+  async booksScene(tenantId: string): Promise<BkSampleScene> {
+    const { rows } = await this.pool.query('select m2o_demo_scene($1) as s', [tenantId]);
+    const s = String(rows[0]?.s ?? '');
+    return s in BK_SAMPLE_SCENES ? s as BkSampleScene : 'mid';
   }
 
   async sessionTenant(sessionId: string): Promise<string | null> {
@@ -159,6 +168,7 @@ export class MemoryDemoStore implements DemoStore {
     this.seeding.add(tenantId);
     return true;
   }
+  async booksScene(): Promise<BkSampleScene> { return 'mid'; }
   async markSeeded(tenantId: string) { const g = [...this.guests.values()].find((x) => x.tenantId === tenantId); if (g) g.seeded = true; }
   async sessionTenant(sessionId: string) {
     const g = [...this.guests.values()].find((x) => x.sessions.has(sessionId));

@@ -411,7 +411,7 @@ export const opsApi = {
   setAiLimits: (b: { tenantCapJpy: number | null; platformCapJpy: number | null }) => call<{ ok: true }>('/settings/ai/limits', send('PUT', b)),
   /** 体験版（仕様書 第23.3.2節）。パスワードは出したときに 1 度だけ返る。 */
   demos: () => call<DemoList>('/demos'),
-  createDemo: (b: { company: string; contact: string; email: string; days: number; aiCapJpy: number }) =>
+  createDemo: (b: { company: string; contact: string; email: string; days: number; aiCapJpy: number; scene: string }) =>
     call<{ id: string; loginId: string; password: string; url: string; expiresAt: string; welcome: string }>('/demos', send('POST', b)),
   extendDemo: (id: string, days: number) => call<{ expiresAt: string }>(`/demos/${encodeURIComponent(id)}/extend`, send('POST', { days })),
   resetDemoPassword: (id: string) => call<{ password: string }>(`/demos/${encodeURIComponent(id)}/password`, send('POST')),

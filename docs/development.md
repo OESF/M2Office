@@ -40,6 +40,24 @@ npm run db:reset    # DB を起動し、スキーマ適用と初期データ投�
 node scripts/seed-hr-sample.mjs --tenant <サブドメイン> --user <その会社の管理者のメールアドレス>
 ```
 
+会計を試すときは、架空の会社の 1 年分の帳簿を入れられます（仕様書 第58.29節）。**デバッグのためのもので、本番では動きません。**帳簿が空の会社にだけ入り、見本の印がある帳簿だけを消せます。
+
+```bash
+npm run sample:books -- add --tenant <サブドメイン> --user <経理の担当にする人のメールアドレス> --scene mid
+npm run sample:books -- status --tenant <サブドメイン>
+npm run sample:books -- remove --tenant <サブドメイン>
+npm run sample:books -- files --out <フォルダ>    # 読み込みを試す、見本の銀行とカードの明細
+```
+
+| 場面（`--scene`） | 帳簿の状態 |
+|---|---|
+| `mid`（既定） | 年度の途中。確認待ちが残っている |
+| `start` | 始めの残高と口座だけ |
+| `year-end` | 年度が終わり、決算はこれから |
+| `return` | 決算を終え、申告書を作れる |
+
+不具合の報告に「版 1・年度の途中・2026-12-20」のように書いてあれば、`--scene mid --date 2026-12-20` で同じ帳簿になります。お客様や仲間に試してもらうときは、体験版を使います（[運営者マニュアル 第 16 章](ops-manual/16-demo.md)）。
+
 ## 起動
 
 ```bash

@@ -170,7 +170,7 @@ export interface DecisionMaterialDeps {
   viewers(tenantId: string): Promise<string[]>;
   canView(who: { tenantId: string; userId: string }): Promise<boolean>;
   /** 締めた最後の月までの数字。会計を使っていない・締めた月が無ければ `null`。 */
-  open(tenantId: string): Promise<{ month: string; facts: BkFact[]; sales: SalesMaterial | null; results: BkMonthResult[]; shape: CostShape; cash: number; outlook: string[] } | null>;
+  open(tenantId: string): Promise<{ month: string; facts: BkFact[]; sales: SalesMaterial | null; results: BkMonthResult[]; shape: CostShape; cash: number; outlook: string[]; /** 見本の帳簿の数字か（第58.29節） */ sample?: boolean } | null>;
   llmFor(tenantId: string): Promise<LlmProvider>;
   log: Logger;
 }
@@ -199,8 +199,8 @@ export function decisionBooks(deps: DecisionMaterialDeps): DecisionBooksPort {
       const calc = await topicOf(who.tenantId, o, topic, said);
       return {
         materials: [
-          { title: `会社の数字（${monthText(o.month)}まで。決算の前の数字）`, summary: withoutParties(o.facts, o.sales).map((t) => `- ${t}`).join('\n') },
-          { title: `月ごとの推移（${monthText(o.month)}まで。決算の前の数字）`, summary: monthTable(o.results) },
+          { title: `${o.sample ? '【見本の帳簿】' : ''}会社の数字（${monthText(o.month)}まで。決算の前の数字）`, summary: withoutParties(o.facts, o.sales).map((t) => `- ${t}`).join('\n') },
+          { title: `${o.sample ? '【見本の帳簿】' : ''}月ごとの推移（${monthText(o.month)}まで。決算の前の数字）`, summary: monthTable(o.results) },
           ...(o.outlook.length > 0 ? [{ title: '年度の見込み', summary: o.outlook.map((t) => `- ${t}`).join('\n') }] : []),
           ...calc.materials,
         ],

@@ -908,7 +908,8 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
       const loginId = newGuestLoginId();
       try {
         const d = await store.createDemo({ loginId, passwordHash, company: v.company, contact: v.contact, email: v.email, days: v.days, aiCapJpy: v.aiCapJpy, companyName: DEMO_COMPANY_NAME }, op.id);
-        await store.audit(op.id, 'demo.create', 'demo', d.id, { loginId, days: v.days, aiCapJpy: v.aiCapJpy });
+        if (v.scene !== 'mid') await store.setDemoScene(d.id, v.scene);
+        await store.audit(op.id, 'demo.create', 'demo', d.id, { loginId, days: v.days, aiCapJpy: v.aiCapJpy, scene: v.scene });
         return c.json({
           id: d.id, loginId, password, url, expiresAt: d.expiresAt,
           welcome: demoWelcomeText({ company: v.company, contact: v.contact, url, loginId, password, expiresAt: d.expiresAt }),

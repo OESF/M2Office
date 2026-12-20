@@ -67,14 +67,17 @@ test('データベースの仕掛けが断った理由を読む', () => {
 test('体験を出す入力: 会社名は要る。日数と AI の上限は省けば既定', () => {
   const d = { days: 14, aiCapJpy: 1000 };
   const ok = checkNewDemo({ company: ' 株式会社見本 ', contact: '山田', email: 'Taro@Example.co.jp' }, d);
-  assert.deepEqual(ok, { ok: true, value: { company: '株式会社見本', contact: '山田', email: 'taro@example.co.jp', days: 14, aiCapJpy: 1000 } });
+  assert.deepEqual(ok, { ok: true, value: { company: '株式会社見本', contact: '山田', email: 'taro@example.co.jp', days: 14, aiCapJpy: 1000, scene: 'mid' } });
   assert.equal(checkNewDemo({ company: '' }, d).ok, false);
   assert.equal(checkNewDemo({ company: 'x', email: 'no-at' }, d).ok, false);
   assert.equal(checkNewDemo({ company: 'x', days: 0 }, d).ok, false);
   assert.equal(checkNewDemo({ company: 'x', days: 61 }, d).ok, false);
   assert.equal(checkNewDemo({ company: 'x', days: 1.5 }, d).ok, false);
   assert.equal(checkNewDemo({ company: 'x', aiCapJpy: 0 }, d).ok, false);
-  assert.deepEqual(checkNewDemo({ company: 'x', days: '7', aiCapJpy: '500' }, d), { ok: true, value: { company: 'x', contact: '', email: '', days: 7, aiCapJpy: 500 } });
+  assert.deepEqual(checkNewDemo({ company: 'x', days: '7', aiCapJpy: '500' }, d), { ok: true, value: { company: 'x', contact: '', email: '', days: 7, aiCapJpy: 500, scene: 'mid' } });
+  // 会計の見本の帳簿の場面（第58.29節）
+  assert.equal(checkNewDemo({ company: 'x', scene: 'return' }, d).ok, true);
+  assert.equal(checkNewDemo({ company: 'x', scene: 'toString' }, d).ok, false);
 });
 
 test('案内の文に入口・ID・パスワード・日本時間の期限が入る', () => {
@@ -105,6 +108,7 @@ test('見本の会社のデータを入れる。1 つの業務の失敗で止め
   const enabled: string[] = [];
   const installed: string[] = [];
   const pkg = (id: string, connectors = 0) => ({ manifest: { id }, connectors: Array.from({ length: connectors }, () => ({})) }) as unknown as ExtensionPackage;
+  const books: string[] = [];
   const deps: DemoSeedDeps = {
     settings: async () => ({ company: DEFAULT_TENANT_SETTINGS.company, onboarding: DEFAULT_TENANT_SETTINGS.onboarding }),
     saveSettings: async (_t: string, section: string, value: unknown) => {
@@ -124,8 +128,11 @@ test('見本の会社のデータを入れる。1 つの業務の失敗で止め
     importCards: async (_t, _u, rows) => { cards = rows.length - 1; },
     createItem: async (_t, _u, i) => { if (i.sku === 'GRS-500') throw new Error('x'); items.push(i.sku); },
     createQuote: async (_t, _u, q) => { quotes.push(q.to); },
+    addBooks: async (_t, by) => { books.push(by); },
   };
   const r = await seedDemoCompany(deps, 'd-x', 'u-g');
+  // 会計は、見本の帳簿と一緒に入れる（第58.29節）
+  assert.deepEqual(books, ['u-g']);
   assert.deepEqual(saved.sort(), ['company', 'onboarding']);
   // 内蔵の拡張機能はすべて入れる（第23.3.2節「拡張機能」）
   assert.deepEqual(enabled, BUILTIN_EXTENSIONS.filter((b) => !b.beta).map((b) => b.section).filter((s) => s !== 'signage'));

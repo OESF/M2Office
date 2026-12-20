@@ -36,6 +36,12 @@ body:
     id: expected
     attributes:
       label: 期待したこと
+  - type: input
+    id: accounting
+    attributes:
+      label: 会計の不具合のとき
+      description: 体験版でも起きるか。起きたら、会計の画面の上に出る「見本の帳簿」の版・場面・日付。会社の数字は書かないでください
+      placeholder: 体験版でも起きる。版 1・年度の途中・2026-12-20
   - type: checkboxes
     id: privacy
     attributes:

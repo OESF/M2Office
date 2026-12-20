@@ -4,7 +4,8 @@
  * 見本の中身はこのファイルで持つ。実在の会社や人の名前を使わず、会社名には「見本」を入れ、アドレスは `.example` のドメインにする。
  * 予定・メール・タスク・チャットは見本の接続口（ADR-0003）が出すので、ここでは入れない。
  * 入れるのは、会社情報・社内規程・名刺（会社で共有）・在庫の品目・見積と受注。各業務のいつもの口を通して入れる（表に直接は書かない）。
- * 拡張機能はすべて入れた状態にする（第 0.519.0 版。ベータ版のものと、同梱の接続を持つものは、体験用の会社では会社の接続を作れないため除く）。
+ * 拡張機能はすべて入れた状態にする（第 0.519.0 版）。同梱の接続を持つものは、体験用の会社では会社の接続を作れないため除く。
+ * 会計（ベータ版）は、見本の帳簿と一緒に入れる（第58.29節。帳簿を作るのは `accounting/sample.ts`）。
  */
 
 import type { CompanyInfo, SalesItem, TenantOnboarding } from '@m2office/shared';
@@ -128,6 +129,8 @@ export interface DemoSeedDeps {
   createItem(tenantId: string, userId: string, item: (typeof DEMO_ITEMS)[number]): Promise<void>;
   /** 見積を作る。受注にするなら、見積から受注を作る。 */
   createQuote(tenantId: string, userId: string, quote: (typeof DEMO_QUOTES)[number]): Promise<void>;
+  /** 会計を入れ、見本の帳簿を入れる。場面は運営が作成のときに選ぶ。 */
+  addBooks(tenantId: string, userId: string): Promise<void>;
 }
 
 /**
@@ -161,5 +164,6 @@ export async function seedDemoCompany(deps: DemoSeedDeps, tenantId: string, user
   await step('cards', () => deps.importCards(tenantId, userId, DEMO_CARDS.map((r) => [...r])));
   for (const i of DEMO_ITEMS) await step('inventory-items', () => deps.createItem(tenantId, userId, i));
   for (const q of DEMO_QUOTES) await step('quotes', () => deps.createQuote(tenantId, userId, q));
+  await step('books', () => deps.addBooks(tenantId, userId));
   return { failed: [...new Set(failed)] };
 }

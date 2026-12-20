@@ -8,7 +8,7 @@
 import type { EvidencePackage, SystemLogDigest, SystemLogFilter, SystemLogLine } from '../log/store.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type pg from 'pg';
-import type { RuntimeBeat, RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint, TaxRateEntry } from '@m2office/shared';
+import type { BkSampleScene, RuntimeBeat, RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint, TaxRateEntry } from '@m2office/shared';
 import { beatFromRow, databaseFromRow, DATABASE_USAGE_SQL, netTotalFromRow, samplePointFromRow } from '../machine/runtime.js';
 import type { NewTenantInput, OperatorRole } from './rules.js';
 import type { IncidentImpact, ServiceIncident } from './incidents.js';
@@ -789,6 +789,12 @@ export class OpsStore {
     const { rows } = await this.pool.query('select * from ops.create_demo($1,$2,$3,$4,$5,$6,$7,$8,$9)',
       [p.loginId, p.passwordHash, p.company, p.contact, p.email, p.days, p.aiCapJpy, p.companyName, operatorId]).catch(rethrow);
     return { id: rows[0].guest_id, tenantId: rows[0].tenant_id, expiresAt: iso(rows[0].expires_at)! };
+  }
+
+  /** 体験版に入れる見本の帳簿の場面を決める（第58.29節）。最初のログインの前だけ。 */
+  async setDemoScene(id: string, scene: BkSampleScene): Promise<boolean> {
+    const { rows } = await this.pool.query('select ops.set_demo_scene($1,$2) as ok', [id, scene]);
+    return !!rows[0]?.ok;
   }
 
   /** 期限を延ばす（1 回に 7 日まで）。新しい期限を返す。 */

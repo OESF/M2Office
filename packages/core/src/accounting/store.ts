@@ -8,7 +8,8 @@
 import type { TaxPage, TaxPageStore } from './tax-pages.js';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
-import type { BkDeadlineSaved, BkAccount, BkAdvice, BkAsset, BkBankAccount, BkClosingAnswers, BkCorpAnswers, BkCtAnswers, BkFiler, BkBankRow, BkCsvLayout, BkEntry, BkLine, BkNote, BkOutlookSaved, BkPeriod, BkRule, BkSource, BkTax, BkTaxRecord, BkTaxWork, BkVoucher } from '@m2office/shared';
+import type { BkSampleMark, BkDeadlineSaved, BkAccount, BkAdvice, BkAsset, BkBankAccount, BkClosingAnswers, BkCorpAnswers, BkCtAnswers, BkFiler, BkBankRow, BkCsvLayout, BkEntry, BkLine, BkNote, BkOutlookSaved, BkPeriod, BkRule, BkSource, BkTax, BkTaxRecord, BkTaxWork, BkVoucher } from '@m2office/shared';
+import { insertSampleBooks, type SampleBefore } from './sample-store.js';
 import { createPool } from '../repository/pool.js';
 import { isBalanced, totalsOf, type MonthTotal } from './calc.js';
 import type { Draft, OpenItem } from './posting.js';
@@ -51,6 +52,8 @@ export interface BkState {
   syncError: string;
   archivedAt: string | null;
   reminded: string;
+  /** 見本の帳簿の印（第58.29節）。本物の帳簿では `null` */
+  sample: BkSampleMark | null;
 }
 
 /** 入れた明細のファイル。 */
@@ -252,6 +255,16 @@ export class PostgresAccountingStore implements AccountingStore {
 
   /** 接続を閉じる（テスト用）。 */
   async close(): Promise<void> { await this.pool.end(); }
+
+  /**
+   * 見本の帳簿を入れる（第58.29節）。
+   *
+   * @remarks アプリのロールでは、体験用の会社にしか入らない（それ以外は、データベースの引き金が断る）
+   */
+  async insertSample(tenantId: string, books: MemoryBooks, mark: BkSampleMark, before: SampleBefore): Promise<void> {
+    const c = await this.pool.connect();
+    try { await insertSampleBooks(c, tenantId, books, mark, before); } finally { c.release(); }
+  }
 
   private async tx<T>(tenantId: string, fn: (q: Q) => Promise<T>): Promise<T> {
     const c = await this.pool.connect();
@@ -540,8 +553,9 @@ export class PostgresAccountingStore implements AccountingStore {
   }
 
   async getState(tenantId: string): Promise<BkState> {
-    const [r] = await this.q<{ synced_at: Date | null; sync_error: string; archived_at: Date | null; reminded: string }>(tenantId, 'select synced_at, sync_error, archived_at, reminded from bk_state where tenant_id = $1', [tenantId]);
-    return { syncedAt: iso(r?.synced_at ?? null), syncError: r?.sync_error ?? '', archivedAt: iso(r?.archived_at ?? null), reminded: r?.reminded ?? '' };
+    const [r] = await this.q<{ synced_at: Date | null; sync_error: string; archived_at: Date | null; reminded: string; sample: BkSampleMark | null }>(tenantId, 'select synced_at, sync_error, archived_at, reminded, sample from bk_state where tenant_id = $1', [tenantId]);
+    return { syncedAt: iso(r?.synced_at ?? null), syncError: r?.sync_error ?? '', archivedAt: iso(r?.archived_at ?? null), reminded: r?.reminded ?? '',
+      sample: r?.sample ? { version: r.sample.version, scene: r.sample.scene, date: r.sample.date, by: r.sample.by } : null };
   }
 
   async setState(tenantId: string, p: Partial<BkState>): Promise<void> {
@@ -674,7 +688,8 @@ function refusal(err: unknown): unknown {
   return m.includes('m2o_bk_unbalanced') ? new AccountingRefused('借方と貸方の合計が合いません') : err;
 }
 
-interface MemoryBooks {
+/** メモリーの帳簿の中身。見本の帳簿（`sample.ts`）は、これをデータベースに写す。 */
+export interface MemoryBooks {
   accounts: BkAccount[]; entries: BkEntry[]; banks: BkBankAccount[]; files: BkBankFile[]; rows: (BkBankRow & { key: string })[]; vouchers: BkVoucher[]; rules: BkRule[]; periods: BkPeriod[];
   events: BkEvent[]; advice: Map<string, BkAdvice>; notes: BkNote[]; state: BkState; lastNo: number;
   assets: BkAsset[]; closings: Map<string, BkClosingAnswers>; filer: BkFiler | null; returns: Map<string, Partial<ReturnAnswers[ReturnKind]>>; returnReminded: Map<string, number>; outlooks: Map<string, { answers: Partial<BkOutlookSaved>; notified: string[] }>; tax: StoredTax[]; deadlines: Map<string, { data: Partial<BkDeadlineSaved>; notified: string[] }>;
@@ -684,6 +699,9 @@ interface MemoryBooks {
 export class MemoryAccountingStore implements AccountingStore {
   private readonly all = new Map<string, MemoryBooks>();
   private readonly pages = new Map<string, TaxPage>();
+
+  /** 帳簿の中身をまるごと写す。 */
+  dump(t: string): MemoryBooks { return structuredClone(this.of(t)); }
 
   async getTaxPage(url: string) { return structuredClone(this.pages.get(url) ?? null); }
   async saveTaxPage(p: TaxPage) { this.pages.set(p.url, structuredClone(p)); }
@@ -700,7 +718,7 @@ export class MemoryAccountingStore implements AccountingStore {
   private of(t: string): MemoryBooks {
     const b = this.all.get(t) ?? {
       accounts: [], entries: [], banks: [], files: [], rows: [], vouchers: [], rules: [], periods: [], events: [], advice: new Map(), notes: [],
-      state: { syncedAt: null, syncError: '', archivedAt: null, reminded: '' }, lastNo: 0, assets: [], closings: new Map(), filer: null, returns: new Map(), returnReminded: new Map(), outlooks: new Map(), tax: [], deadlines: new Map(),
+      state: { syncedAt: null, syncError: '', archivedAt: null, reminded: '', sample: null }, lastNo: 0, assets: [], closings: new Map(), filer: null, returns: new Map(), returnReminded: new Map(), outlooks: new Map(), tax: [], deadlines: new Map(),
     };
     this.all.set(t, b);
     return b;

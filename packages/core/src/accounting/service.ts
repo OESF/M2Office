@@ -11,10 +11,11 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  BK_LIMITS, BK_NO_TAX, ACCOUNTING_EXTENSION_ID, DEFAULT_BK_ACCOUNTS, EXPENSE_LIMITS, bkEntryNumber, bkFiscalYear, bkIsDebit, bkMonthEnd, bkShiftMonth, bkTaxRuleAt, canUseAgent, effectiveTaxTable, bkActsAs, bkStandard,
+  BK_LIMITS, BK_NO_TAX, BK_SAMPLE_SOURCE, bkSampleNote, type BkSampleMark, ACCOUNTING_EXTENSION_ID, DEFAULT_BK_ACCOUNTS, EXPENSE_LIMITS, bkEntryNumber, bkFiscalYear, bkIsDebit, bkMonthEnd, bkShiftMonth, bkTaxRuleAt, canUseAgent, effectiveTaxTable, bkActsAs, bkStandard,
   type BkAccount, type BkAdvice, type BkBankAccount, type BkBankRow, type BkCheck, type BkEntry, type BkExportFormat, type BkLine, type BkMonthResult, type BkNote, type BkPeriod, type BkRule, type BkSection, type BkSlipDraft, type BkStatements,
   BK_SECTION_LABELS, type BkSource, type BkTaxDefault, type BkTaxRecord, type BkTrial, type BkVoucher, type BkWhatIf, type BkWhatIfResult, type AccountingSettings, type TaxRateEntry, type User,
 } from '@m2office/shared';
+import { isDemoTenantId } from '../demo/rules.js';
 import { stripPhotoInfo } from '../expenses/receipt.js';
 import type { ExpenseStore } from '../expenses/store.js';
 import { readSheet } from '../files/sheet.js';
@@ -83,6 +84,8 @@ interface Ctx {
   settings: AccountingSettings;
   fiscalStartMonth: number;
   companyName: string;
+  /** 見本の帳簿の印（第58.29節）。本物の帳簿では `null` */
+  sample: BkSampleMark | null;
   accounts: BkAccount[];
   periods: BkPeriod[];
   banks: BkBankAccount[];
@@ -99,6 +102,8 @@ const DAY = 86_400_000;
 const UNAVAILABLE = '会計は使えません（会社で切っているか、利用範囲の外です）';
 const OFFICER_ONLY = '経理の担当だけができます';
 const VIEW_ONLY = '帳簿を見られるのは、経理の担当と、担当が許した人だけです';
+/** 見本の帳簿の間、書き出しと PDF に出す会社名（第58.29節）。 */
+const SAMPLE_COMPANY = '見本の帳簿（架空の会社）';
 const NO_START = '先に「設定」で、帳簿を付け始める月を決めてください';
 const NOT_FOUND = '仕訳が見つかりません';
 /** AI に尋ねられなかった行の印。次の取り込みで、もう一度尋ねる。 */
@@ -212,7 +217,7 @@ export class AccountingService {
         const r = c ? this.readMonth(c) : null;
         if (!c || !r?.closed) return null;
         const m = await this.material(c, r.month);
-        return { month: r.month, facts: m.facts, sales: m.input.material, results: m.input.results, shape: m.shape, cash: m.cash, outlook: (await this.outlook.facts(c).catch(() => [])).map((f) => f.text) };
+        return { month: r.month, sample: !!c.sample, facts: m.facts, sales: m.input.material, results: m.input.results, shape: m.shape, cash: m.cash, outlook: (await this.outlook.facts(c).catch(() => [])).map((f) => f.text) };
       },
     });
     this.accounts = new AccountingAccounts({
@@ -267,12 +272,14 @@ export class AccountingService {
     const t = await repo.getTenantSettings(tenantId);
     const s = t.accounting;
     if (!s.enabled || !s.startMonth) return null;
-    const [accounts, periods, banks, table] = await Promise.all([this.accountsOf(tenantId), store.listPeriods(tenantId), store.listBankAccounts(tenantId), (this.deps.taxTable?.() ?? Promise.resolve(null)).catch(() => null)]);
+    const [{ sample }, accounts, periods, banks, table] = await Promise.all([store.getState(tenantId), this.accountsOf(tenantId), store.listPeriods(tenantId), store.listBankAccounts(tenantId), (this.deps.taxTable?.() ?? Promise.resolve(null)).catch(() => null)]);
     let open = s.startMonth;
     const closed = new Set(periods.map((p) => p.month));
     while (closed.has(open)) open = bkShiftMonth(open, 1);
     return {
-      tenantId, settings: s, fiscalStartMonth: t.company.fiscalYearStartMonth, companyName: t.company.legalName || t.company.shortName, accounts, periods, banks, start: s.startMonth, startDay: `${s.startMonth}-01`,
+      tenantId, settings: s, fiscalStartMonth: t.company.fiscalYearStartMonth, sample,
+      // 見本の数字が会社の紙に見えないよう、書き出しと PDF の会社名も替える
+      companyName: sample ? SAMPLE_COMPANY : t.company.legalName || t.company.shortName, accounts, periods, banks, start: s.startMonth, startDay: `${s.startMonth}-01`,
       open, taxable: s.taxpayer !== 'exempt', table: effectiveTaxTable(table),
     };
   }
@@ -349,9 +356,11 @@ export class AccountingService {
       }
     };
     const early: OpenItem[] = [];
-    await step('請求書', () => this.syncInvoices(c, early));
-    await step('経費', () => this.syncExpenses(c));
-    if (c.settings.payroll.linked) await step('給与', () => this.syncPayroll(c));
+    // 見本の帳簿には、会社の本物の記録を入れない（見本と一緒に消えるため）。体験用の会社では、つながりを試せるように入れる（第58.29.4節）
+    const records = !c.sample || isDemoTenantId(tenantId);
+    if (records) await step('請求書', () => this.syncInvoices(c, early));
+    if (records) await step('経費', () => this.syncExpenses(c));
+    if (records && c.settings.payroll.linked) await step('給与', () => this.syncPayroll(c));
     await step('明細', () => this.postRows(c, early));
     const error = errors.length > 0 ? `${errors.join('。')}。しばらくしてから、もう一度取り込みます` : '';
     await this.deps.store.setState(tenantId, { syncedAt: this.now().toISOString(), syncError: error });
@@ -464,7 +473,8 @@ export class AccountingService {
       if (cur) await settle(d.sourceId, d, cur);
       else if (d.date >= c.startDay && d.date >= since && (await store.addEntry(c.tenantId, this.place(c, d), 'system'))) n += 1;
     }
-    for (const [key, cur] of groups) if (!wanted.has(key)) await settle(key, null, cur);
+    // 見本の仕訳のもとの書類は、どこにも無い。「取り消された」とは扱わない
+    for (const [key, cur] of groups) if (!wanted.has(key) && !(c.sample && key.startsWith(BK_SAMPLE_SOURCE))) await settle(key, null, cur);
     return n;
   }
 
@@ -1381,7 +1391,7 @@ export class AccountingService {
   /** 画面の初めに出す様子。 */
   async overview(who: BkUser): Promise<Fail | {
     roles: BkRoles; settings: AccountingSettings; fiscalStartMonth: number; ready: boolean; hasOpening: boolean; open: string | null; periods: BkPeriod[]; accounts: BkAccount[];
-    banks: (BkBankAccount & { from: string | null; to: string | null; balance: number | null })[]; toReview: number; loose: number; syncedAt: string | null; syncError: string; officers: { id: string; name: string }[]; users: { id: string; name: string }[]; aiReady: boolean;
+    banks: (BkBankAccount & { from: string | null; to: string | null; balance: number | null })[]; toReview: number; loose: number; sample: BkSampleMark | null; syncedAt: string | null; syncError: string; officers: { id: string; name: string }[]; users: { id: string; name: string }[]; aiReady: boolean;
   }> {
     const roles = await this.roles(who);
     if (!roles) return { error: UNAVAILABLE };
@@ -1397,7 +1407,7 @@ export class AccountingService {
     return {
       roles, settings: tenant.accounting, fiscalStartMonth: tenant.company.fiscalYearStartMonth, ready: !!c, hasOpening: opening > 0, open: c?.open ?? null, periods: c?.periods ?? [], accounts, toReview, loose,
       banks: await Promise.all(banks.map(async (b) => { const rows = await store.listBankRows(who.tenantId, { bankAccountId: b.id }); return { ...b, from: rows[0]?.date ?? null, to: rows.at(-1)?.date ?? null, balance: rows.at(-1)?.balance ?? null }; })),
-      syncedAt: state.syncedAt, syncError: o ? state.syncError : '', officers: (await this.officers(who.tenantId)).map((u) => ({ id: u.id, name: u.displayName })), users, aiReady: !!llm && aiAvailable(llm),
+      sample: state.sample, syncedAt: state.syncedAt, syncError: o ? state.syncError : '', officers: (await this.officers(who.tenantId)).map((u) => ({ id: u.id, name: u.displayName })), users, aiReady: !!llm && aiAvailable(llm),
     };
   }
 
@@ -1562,9 +1572,13 @@ export class AccountingService {
     return out;
   }
 
+  /** 見本の帳簿なら、その知らせの文。本物の帳簿なら空。 */
+  async sampleNote(tenantId: string): Promise<string> { const { sample } = await this.deps.store.getState(tenantId); return sample ? bkSampleNote(sample) : ''; }
+
   /** 会計を切る前・やめる前に知らせること。持ち出していない仕訳が無ければ空。 */
   async leaveWarning(tenantId: string): Promise<string> {
     const { store } = this.deps;
+    if (await this.sampleNote(tenantId)) return '';
     const last = (await store.listEntries(tenantId, { limit: 1 }))[0];
     if (!last) return '';
     const at = (await store.getState(tenantId)).archivedAt;
@@ -1579,6 +1593,8 @@ export class AccountingService {
     const c = await this.load(tenantId);
     if (!c) return { added: 0, notified: false, read: false };
     const { added } = await this.sync(tenantId);
+    // 見本の帳簿では、知らせも、頼まれていない AI の読みもしない
+    if (c.sample) return { added, notified: false, read: false };
     const jst = new Date(this.now().getTime() + JST);
     const last = bkShiftMonth(this.today().slice(0, 7), -1);
     let notified = false;

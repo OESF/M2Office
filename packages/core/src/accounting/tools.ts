@@ -383,5 +383,17 @@ export const accountingRemember: Tool = {
   },
 };
 
+/** 見本の帳簿（第58.29節）のときに、答えに「見本」と付ける。本物の帳簿では何も変えない。 */
+function withSample(t: Tool): Tool {
+  return {
+    ...t, returns: { ...t.returns, properties: { ...t.returns?.properties, sample: opt(rStr('見本の帳簿（架空の会社の数字）のときの知らせ。必ず答えに添える')) } },
+    async invoke(args, ctx) {
+      const r = await t.invoke(args, ctx);
+      const note = r && typeof r === 'object' && (r as { available?: unknown }).available === true ? await ctx.accounting?.service.sampleNote(ctx.tenantId) : '';
+      return note ? { ...(r as object), sample: note } : r;
+    },
+  };
+}
+
 /** 会計のツール。 */
-export const ACCOUNTING_TOOLS: Tool[] = [accountingNumbers, accountingAddVoucher, accountingAddCash, accountingAdvise, accountingWhatIf, accountingOutlook, accountingTax, accountingDeadlines, accountingFiled, accountingPlan, accountingRemember];
+export const ACCOUNTING_TOOLS: Tool[] = [accountingNumbers, accountingAddVoucher, accountingAddCash, accountingAdvise, accountingWhatIf, accountingOutlook, accountingTax, accountingDeadlines, accountingFiled, accountingPlan, accountingRemember].map(withSample);

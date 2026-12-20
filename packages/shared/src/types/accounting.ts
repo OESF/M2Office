@@ -17,6 +17,28 @@ export const ACCOUNTING_BETA_NOTE = 'ベータ版です。評価のために公�
 /** 会計から出る PDF のすべてのページに付ける印（第58.28節）。 */
 export const ACCOUNTING_BETA_MARK = 'ベータ版（評価用）';
 
+/** 見本の帳簿の中身の版（第58.29節）。中身を変えたら上げる。不具合の報告に書いてもらい、同じ見本を作り直すときに使う。 */
+export const BK_SAMPLE_VERSION = 1;
+
+/** 見本の帳簿の場面と、その呼び方。 */
+export const BK_SAMPLE_SCENES = { mid: '年度の途中', start: '始めたところ', 'year-end': '年度の終わり', return: '申告の前' } as const;
+export type BkSampleScene = keyof typeof BK_SAMPLE_SCENES;
+
+/** 見本の帳簿の印。デバッグとサポートのためのもので、入れる・消す口は利用者の画面に無い。 */
+export interface BkSampleMark {
+  version: number;
+  scene: BkSampleScene;
+  /** 入れたことにした日（`YYYY-MM-DD`） */
+  date: string;
+  by: string;
+}
+
+/** 見本の書類の ID の始まり。もとの書類が無い見本の仕訳を「取り消された」と扱わないために見分ける。 */
+export const BK_SAMPLE_SOURCE = 'sample-';
+
+/** 見本の帳簿であることを知らせる文（会計のどの画面にも出し、秘書の答えにも付ける）。 */
+export const bkSampleNote = (m: BkSampleMark): string => `見本の帳簿です。架空の会社の数字です（版 ${m.version}・${BK_SAMPLE_SCENES[m.scene]}・${m.date}）。`;
+
 /** 科目の置き場所（貸借対照表と損益計算書の区分）。並びの順に出す。 */
 export type BkSection = 'current-asset' | 'fixed-asset' | 'current-liability' | 'fixed-liability' | 'equity'
   | 'sales' | 'cogs' | 'sga' | 'other-income' | 'other-expense' | 'special-income' | 'special-loss' | 'corporate-tax';

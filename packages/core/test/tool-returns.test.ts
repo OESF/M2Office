@@ -146,7 +146,9 @@ async function makeStageACtx() {
   await put('c1', '訪問の記録.csv', 'csv', '日付,会社,件数\n12/1,見本工業,3\n12/2,見本商事,1');
   const connector = new MockWorkspaceConnector();
   const notices = new NoticeService({ store: new MemoryNoticeStore({ u1: '総務' }), repo: repo as never });
-  await notices.create('t', 'u1', { title: '年末調整の書類', body: '12/20 までに総務へ', all: true, dueOn: '2026-12-20' }, new Date('2026-12-13T00:00:00+09:00'));
+  // 期限を過ぎたお知らせは一覧に出ないので、期限はテストを流す日から決める
+  const now = new Date();
+  await notices.create('t', 'u1', { title: '年末調整の書類', body: '期限までに総務へ', all: true, dueOn: new Date(now.getTime() + 7 * 86_400_000).toISOString().slice(0, 10) }, now);
   const ctx: ToolContext = {
     tenantId: 't', userId: 'u1', runId: 'r', compartment: null, repo: repo as never, files: store, connector,
     memos: new MemoService({ store: new MemoryMemoStore(), repo: repo as never }),

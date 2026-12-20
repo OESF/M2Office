@@ -25,7 +25,7 @@ import {
   PostgresDemoStore, demoSubdomain, isDemoTenantId, seedDemoCompany, BUILTIN_EXTENSIONS, type DemoStore,
   type FileStore, type TenantExtensions, type HelpArticle, type ManualMeta, type LlmProvider, type Logger, type Repository, type WorkspaceConnector, aiUsageMeterFromEnv, setEnqueueAiGuard, appPath,
   siteHandOff, userSites, outputSiteOf, siteChildFinished,
-  ExpenseService, PostgresExpenseStore, expensePeopleFrom, expensePayrollFrom, AccountingService, PostgresAccountingStore, stockValueFrom,
+  ExpenseService, PostgresExpenseStore, expensePeopleFrom, expensePayrollFrom, AccountingService, PostgresAccountingStore, buildSampleBooks, stockValueFrom,
   ReceptionService, PostgresReceptionStore, receptionCardOf, receptionAddressOf, receptionPlacesOf, ReceptionDevices, PostgresDeviceStore, ReceptionKiosk, JmaWeather, receptionMoment,
 } from '@m2office/core';
 import {
@@ -36,7 +36,7 @@ import type { ExportSourceKind } from '@m2office/shared';
 /** 会社の画面の入口（書き出したファイルに入れる M2Office へのリンク。`APP_BASE_URL` の `{tenant}` をサブドメインに。ワーカーと同じ）。 */
 const tenantAppUrl = (subdomain: string): string =>
   (process.env['APP_BASE_URL'] ?? `http://{tenant}.${process.env['BASE_DOMAIN'] ?? 'lvh.me'}:${process.env['WEB_PORT'] ?? 3100}`).replace('{tenant}', subdomain);
-import { receptionistOf, VOICE_CHOICES, COLUMN_NARRATION_TTS_MODEL } from '@m2office/shared';
+import { ACCOUNTING_EXTENSION_ID, receptionistOf, VOICE_CHOICES, COLUMN_NARRATION_TTS_MODEL } from '@m2office/shared';
 import { canRunAgent, canUseAgent, siteScopeTarget, RISK_ORDER, type RiskLevel, type AgentDefinition, type ContactScope, type HrSettings, type InventorySettings, type SignageSettings, type WebColumnSettings, type InquirySettings, type CompetitorSettings, type AnnouncementSettings, type WebReviewSettings, type ContractSettings, type SalesDocsSettings, type TaxRateEntry, type ReservationSettings, type SubsidySettings, type DecisionSettings, type MemberSettings, type PrintDesignSettings, type LibrarySettings, type SiteUpdatesSettings, fileInputKey } from '@m2office/shared';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -925,8 +925,9 @@ export function buildDeps(): AppDeps {
   });
   // 会計（内蔵の拡張。仕様書 第58章）。請求書・経費・給与の記録は、読むだけで書き換えない
   const nationalTaxPages = new HttpPageFetcher(crawlerUserAgent(appVersion(), process.env['CRAWLER_CONTACT_URL']), 1_000);
+  const accountingBooks = new PostgresAccountingStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office');
   const accounting = new AccountingService({
-    store: new PostgresAccountingStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
+    store: accountingBooks,
     repo, files, expenses: expenses.deps.store, payroll: payrollStore, employees: hrService.deps.store, sales: salesDocs.service.deps.store,
     llmFor: (tenantId) => ai.llmFor(tenantId), taxTable: () => taxSide.taxRates(), stockValue: stockValueFrom(inventoryStore, repo), logger: log,
     // 税の質問の根拠（第58.22.4節）。国税庁のページだけを読む。見本の会社では外に読みに行かない
@@ -1452,6 +1453,16 @@ export function buildDeps(): AppDeps {
             const o = await salesDocs.service.orderFromQuote(who, r.doc.id);
             if ('error' in o) throw new Error(String(o.error));
           }
+        },
+        // 会計は見本の帳簿と一緒に入れる（第58.29節）。日付は体験を始めた日に合わせる
+        addBooks: async (t, by) => {
+          const s = await repo.getTenantSettings(t);
+          const mark = { scene: await demoStore.booksScene(t), date: new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10), by };
+          const made = await buildSampleBooks({ scene: mark.scene, today: mark.date, userId: by });
+          await accountingBooks.insertSample(t, made.books, { version: made.version, ...mark }, { accounting: s.accounting, fiscalYearStartMonth: s.company.fiscalYearStartMonth });
+          await repo.saveTenantSettings(t, 'company', { ...s.company, fiscalYearStartMonth: made.fiscalYearStartMonth }, by);
+          await setBuiltinEnabled({ repo, contracts, signage }, t, by, ACCOUNTING_EXTENSION_ID, 'accounting', true);
+          await repo.saveTenantSettings(t, 'accounting', made.accounting, by);
         },
       }, tenantId, userId),
     },

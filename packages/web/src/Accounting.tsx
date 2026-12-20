@@ -5,7 +5,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { ACCOUNTING_BETA_NOTE, BK_EXPORT_LABELS, BK_LIMITS, bkFiscalYear, bkShiftMonth, type BkAccount, type BkCheck, type BkEntry, type BkExportFormat, type BkTaxDefault, type BkVoucher } from '@m2office/shared';
+import { ACCOUNTING_BETA_NOTE, BK_EXPORT_LABELS, BK_LIMITS, bkFiscalYear, bkSampleNote, bkShiftMonth, type BkAccount, type BkCheck, type BkEntry, type BkExportFormat, type BkTaxDefault, type BkVoucher } from '@m2office/shared';
 import { api, describeError, type AccountingOverview } from './api.js';
 import { AccountingAdvice, AccountingBooks } from './AccountingBooks.js';
 import { AccountingClosing } from './AccountingClosing.js';
@@ -49,7 +49,7 @@ export function Accounting({ tab, onTab, changeKey, onDebate }: {
   const key = `${changeKey}|${o.syncedAt ?? ''}`;
   return (
     <div className="exp bk">
-      <p className="exp-warn small bk-beta">{ACCOUNTING_BETA_NOTE}</p>
+      <p className="exp-warn small bk-beta">{ACCOUNTING_BETA_NOTE}{o.sample && <><br />{bkSampleNote(o.sample)}</>}</p>
       <div className="rcp-tabs" role="tablist">
         {tabs.map(([t, label]) => <button key={t ?? 'money'} role="tab" aria-selected={current === t} className={current === t ? 'on' : ''} onClick={() => { setSeed(null); setWords(''); onTab(t); }}>{label}</button>)}
       </div>
