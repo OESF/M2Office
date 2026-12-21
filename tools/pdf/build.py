@@ -135,6 +135,14 @@ a { color: #0f766e; text-decoration: none; }
 if meta.get('wrap_code') == 'true':
     CSS += "pre { white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; }\n"
 
+# 大きい字（large）は、慣れない人が手に持って読む冊子。表紙・目次・章の見出しは残し、本文と表の字を配る紙と同じ大きさにする
+if meta.get('large') == 'true':
+    CSS += "body { font-size: 11pt; } table { font-size: 10pt; } blockquote { font-size: 10.5pt; } h3 { font-size: 14pt; } h4 { font-size: 11.5pt; } .toc li { font-size: 10.5pt; } .toc ul ul li { font-size: 9.5pt; }"
+    # 縦に長い画面の見本で、見出しだけのページが残らないように、図の高さを抑える
+    CSS += " p > img { width: auto; max-width: 100%; max-height: 175mm; margin: 10px auto; }\n"
+    # 題を「ユーザーマニュ／アル」のように語の途中で折らず、空白の所で折る
+    CSS += ".cover h1 { word-break: keep-all; }\n"
+
 # 配る紙（leaflet）は 1 章だけの手引き。表紙と目次を付けず、題を 1 ページめの上に置き、字を大きくする（慣れない人が手に持って読む）
 if meta.get('leaflet') == 'true':
     CSS += """body { font-size: 11pt; } table { font-size: 10pt; } td:first-child { min-width: 7em; } h2 { display: none; } h3 { font-size: 14pt; } h4 { font-size: 11.5pt; }

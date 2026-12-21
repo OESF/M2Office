@@ -84,11 +84,12 @@ npm run docs:inventory-manual-pdf   # → docs/manual/inventory/inventory-manual
 npm run docs:site-chat-manual-pdf   # → docs/manual/site-chat/site-chat-manual.pdf
 npm run docs:expenses-manual-pdf    # → docs/manual/expenses/expenses-manual.pdf と、アカウントの無い人に配る expenses-phone.pdf
 npm run docs:accounting-manual-pdf  # → docs/manual/accounting/accounting-manual.pdf
+npm run docs:crm-manual-pdf         # → docs/manual/crm/crm-manual.pdf
 ```
 
-`build_manual.py` の最初の引数でマニュアルを選びます（`developer`・`hr-payroll`・`inventory`・`site-chat`・`expenses`・`expenses-phone`・`accounting`）。つなぎ方は開発者マニュアルと同じで、
+`build_manual.py` の最初の引数でマニュアルを選びます（`developer`・`hr-payroll`・`inventory`・`site-chat`・`expenses`・`expenses-phone`・`accounting`・`crm`）。つなぎ方は開発者マニュアルと同じで、
 `docs/manual/<名前>/` の README（「はじめに」）と `01-` から始まる章を番号順につなぎます。印刷ではチェックリストの `[ ]` を `□` にします。
 
-経費の精算と会計の画面の見本（`docs/manual/<名前>/images/`）は、本物の画面に架空のデータを渡して撮ったものです。画面の形や文言を変えたら `npm run docs:expenses-shots`・`npm run docs:accounting-shots` で撮り直します
-（使い方は [tools/manual-shots/expenses.mjs](../manual-shots/expenses.mjs) と [tools/manual-shots/accounting.mjs](../manual-shots/accounting.mjs) の先頭）。印刷で見やすいように、端末の設定によらず明るい色で撮ります。
+経費の精算・会計・顧客管理の画面の見本（`docs/manual/<名前>/images/`）は、本物の画面に架空のデータを渡して撮ったものです。画面の形や文言を変えたら `npm run docs:expenses-shots`・`npm run docs:accounting-shots`・`npm run docs:crm-shots` で撮り直します
+（使い方は [tools/manual-shots/expenses.mjs](../manual-shots/expenses.mjs) ・[tools/manual-shots/accounting.mjs](../manual-shots/accounting.mjs)・[tools/manual-shots/crm.mjs](../manual-shots/crm.mjs) の先頭）。印刷で見やすいように、端末の設定によらず明るい色で撮ります。
 縦に長い図は、高さを幅の 1.4 倍ほどまでにします（1 ページに収めるため）。

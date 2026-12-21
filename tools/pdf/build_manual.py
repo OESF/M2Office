@@ -4,7 +4,7 @@
 Markdown は章ごとに分けたまま保守し、配布と通読のときだけ 1 本にまとめる。
 
 使い方: python3 tools/pdf/build_manual.py [マニュアルの名前] [出力の PDF] [--owner=作成の法人 --company=会社名 --contact=担当者 --to=宛先 --release=v0.50.0]
-  マニュアルの名前: developer（既定。docs/developer/）・crew-guide（クルー開発ガイド。docs/crew-guide/）・getting-started（管理者のはじめかた。docs/getting-started/）・getting-started-user（利用者のはじめかた。docs/getting-started-user/）・hr-payroll（docs/manual/hr-payroll/）・inventory（docs/manual/inventory/）・site-chat（docs/manual/site-chat/）・expenses（経費の精算。docs/manual/expenses/）・accounting（会計。docs/manual/accounting/）・ops（運営者。docs/ops-manual/）・
+  マニュアルの名前: developer（既定。docs/developer/）・crew-guide（クルー開発ガイド。docs/crew-guide/）・getting-started（管理者のはじめかた。docs/getting-started/）・getting-started-user（利用者のはじめかた。docs/getting-started-user/）・hr-payroll（docs/manual/hr-payroll/）・inventory（docs/manual/inventory/）・site-chat（docs/manual/site-chat/）・expenses（経費の精算。docs/manual/expenses/）・accounting（会計。docs/manual/accounting/）・crm（顧客管理。docs/manual/crm/）・ops（運営者。docs/ops-manual/）・
     ops-recovery（運営者マニュアルのうち全体の構成・バックアップと復旧の章と、新しい VPS を用意して入れる章だけ。サーバーが止まったときに読む印刷用）・
     expenses-phone（経費の精算のうち、アカウントの無い人に配る章だけ）・
     hr-review（人事・給与の計算の根拠の資料。docs/review/hr-payroll/）
@@ -51,6 +51,13 @@ MANUALS = {
     'accounting': {
         'dir': os.path.join(ROOT, 'docs', 'manual', 'accounting'), 'pdf': 'accounting-manual.pdf',
         'title': 'M2Office 会計 ユーザーマニュアル', 'subtitle': '会計は評価のためのベータ版です（正式版ではありません）',
+    },
+    # 顧客管理（仕様書 第60章）。電話と足で動く営業の人が、スマホに話すだけで使えるように書く
+    'crm': {
+        'dir': os.path.join(ROOT, 'docs', 'manual', 'crm'), 'pdf': 'crm-manual.pdf',
+        'title': 'M2Office 顧客管理 ユーザーマニュアル', 'subtitle': '会ったら話す。それだけで、記録と段取りは AI が引き受けます',
+        # パソコンに慣れない人が手に持って読むので、配る紙と同じ大きさの字にする（表紙と目次は残す）
+        'large': True,
     },
     # アカウントの無い人（パート・アルバイトなど）はヘルプを読めないため、その人の章だけを配る（第57.3.1節）。1 章だけなので、表紙・目次・章の番号を付けず、字を大きくする
     'expenses-phone': {
@@ -198,6 +205,7 @@ def main():
         f'contact: {contact}',
         'wrap_code: true',
         f"leaflet: {'true' if MANUAL.get('leaflet') else 'false'}",
+        f"large: {'true' if MANUAL.get('large') else 'false'}",
         '---',
         f"# {MANUAL['title']}",  # build.py が表紙に回して本文から除く
         '',

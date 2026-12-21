@@ -41,6 +41,8 @@
     "docs:site-chat-manual-pdf": "python3 tools/pdf/build_manual.py site-chat",
     "docs:expenses-manual-pdf": "python3 tools/pdf/build_manual.py expenses && python3 tools/pdf/build_manual.py expenses-phone",
     "docs:accounting-manual-pdf": "python3 tools/pdf/build_manual.py accounting",
+    "docs:crm-manual-pdf": "python3 tools/pdf/build_manual.py crm",
+    "docs:crm-shots": "node --import tsx tools/manual-shots/crm.mjs",
     "docs:accounting-shots": "node --import tsx tools/manual-shots/accounting.mjs",
     "docs:expenses-shots": "node --import tsx tools/manual-shots/expenses.mjs",
     "docs:hr-review-pdf": "python3 tools/pdf/build_manual.py hr-review",
