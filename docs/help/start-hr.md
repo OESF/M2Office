@@ -3,7 +3,7 @@ id: start-hr
 title: 人事・給与
 audience: all
 category: start
-related: [admin-extensions, start-secretary]
+related: [admin-extensions, start-secretary, start-projects]
 business: hr-payroll
 extension: hr
 ---
@@ -48,6 +48,10 @@ extension: hr
 ## 退職
 
 従業員を開き、「退職を記録する」で退職日と理由を入れます。資格喪失届・離職証明書・住民税の異動届出書・源泉徴収票・最後の給与の支払いが、期限つきで並びます。
+
+## プロジェクト
+
+M2Office を使っていないパートや契約の人が、プロジェクト管理の作業を協力者として担当していると、従業員の画面に「プロジェクト」が出て、プロジェクトと作業の状態・期日が並びます（あなたが見られるプロジェクトだけ）。名前を押すとプロジェクトを開きます。プロジェクト管理に渡すのは、名前・呼び名・メールアドレス・利用者との結び付けの有無・退職日だけです。退職を記録すると、終わっていない担当の作業があれば、プロジェクトの責任者に知らせます（[プロジェクト管理](start-projects)）。
 
 ## 労働者名簿
 

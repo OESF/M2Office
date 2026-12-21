@@ -39,7 +39,8 @@ alter table projects add column if not exists consult_done boolean not null defa
 -- 記録の種類に「相談」（意思決定支援への受け渡しと結論）を足す
 alter table project_events drop constraint if exists project_events_kind_check;
 alter table project_events add constraint project_events_kind_check
-  check (kind in ('report', 'comment', 'change', 'check', 'meeting', 'delay', 'plan', 'away', 'linked', 'weekly', 'retro', 'consult'));
+  check (kind in ('report', 'comment', 'change', 'check', 'meeting', 'delay', 'plan', 'away', 'linked', 'weekly', 'retro', 'consult')) not valid;
+-- 「not valid」: 移行は毎回すべて流し直すので、後の移行（268 で partner を足す）の記録があっても止まらないようにする
 
 alter table project_calendar_prefs enable row level security;
 drop policy if exists tenant_isolation on project_calendar_prefs;

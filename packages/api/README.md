@@ -248,7 +248,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `GET /v1/inventory/counts/:id/export` | 棚卸しの結果を CSV で書き出す（監査ログに残す） |
 | `GET /v1/inventory/export` | 品目と数を書き出す（`format=csv` か `xlsx`。監査ログに残す） |
 | `GET /v1/hr/employees` | 人事・給与（第30章）: 従業員の一覧（いまの雇用条件の要点・済んでいない手続きの数）と、済んでいない手続き・会社の設定。**会社で入れていて人事区画 `hr` に入っている人だけ**。それ以外は `/v1/hr` のどの口も 403。一覧を開いたことも監査ログに残す |
-| `GET /v1/hr/employees/:id` | 1 人の台帳（雇用条件の履歴・手続き）。見たことを監査ログに残す（第30.21節） |
+| `GET /v1/hr/employees/:id` | 1 人の台帳（雇用条件の履歴・手続き）と、協力者として担当しているプロジェクトの作業 `projects`（プロジェクト管理を使えて、開いた人が見られるものだけ。第62.19.1節）。見たことを監査ログに残す（第30.21節） |
 | `POST /v1/hr/employees` ／ `PUT /v1/hr/employees/:id` | 従業員を作る（最初の雇用条件 `terms` と入社の手続きを作る）／ 台帳の基本の項目を直す（入社日を変えたら入社の手続きの期限を直す）。社員番号は会社の中で重ならない。呼び名（`callName`）を変えたら、社員証のある人の名前の声を作り直す |
 | `POST /v1/hr/employees/:id/terms` | 雇用条件を足す（`effectiveOn` 必須。前の条件を引き継ぎ、送った項目だけを変える履歴。`schedule`: fixed・shift で働き方） |
 | `PUT /v1/hr/employees/:id/photo` ／ `DELETE /v1/hr/employees/:id/photo` | 顔写真を入れる（`file`。JPEG か PNG・1 MB まで。前の写真は残さない）／ 外す（第30.5.4節、ADR-0055） |
@@ -449,6 +449,9 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `POST …/:id/members` ／ `DELETE …/:id/members/:userId` ／ `POST …/:id/tasks` ／ `PATCH` ／ `DELETE /v1/projects/tasks/:taskId` ／ `POST` ／ `DELETE …/:id/links` | メンバーを足す・外す（責任者だけ）／ 作業か節目を足す ／ 作業を直す（日付を入れたら人が決めたものとして、プログラムがずらさない。重なりは `conflicts`）／ 削除 ／ つながりを足す（輪になるなら 400）・外す |
 | `PATCH /v1/projects/:id` の `weeklyOff`・`chatSpace` | 週の報告を止める（`true`）・送る（`false`）、週の報告も流す Chat のスペース（名前かリンク。空でやめる。流すのは毎回、責任者の承認の後）。どちらも責任者だけ |
 | `POST /v1/projects/tasks/:taskId/refs` ／ `DELETE /v1/projects/:id/refs/:refId` | 作業に結ぶ（`url` に M2Office の画面の URL か場所、または Google のファイルの URL。`title` は呼び名。会社で共有の業務の画面だけで、人事・会員・メール・意思決定支援は 400）／ 外す（どちらもメンバーだけ） |
+| `POST /v1/projects/:id/partners` ／ `PATCH` ／ `DELETE /v1/projects/partners/:partnerId` ／ `POST /v1/projects/:id/partners/:partnerId/ask` | 協力者（社外の人と、アカウントの無い社内の人。第62.19節）を足す（`name`・`company`・`email`・`contactId`。会社の名前が無ければ人事の台帳、あれば会社の名刺に当たれば結ぶ。M2Office を使っている人は 400 と `userId`）／ 直す（名前・会社・メールアドレス・窓口）／ 外す（担当だった作業は担当が空になる。どれもメンバーだけ）／ 問い合わせのメールの下書きの業務を始める（窓口か責任者。送るのは承認の後。1 人に 1 日 1 通）。作業の担当は `POST …/:id/tasks` と `PATCH /v1/projects/tasks/:taskId` の `partnerId` |
+| `POST /v1/projects/import` | ほかの道具の表（CSV・Excel。`multipart/form-data` の `file`、5 MB まで）を取り込む。`projectId` があればそこに足し（同じ題名は足さない）、無ければ新しいプロジェクトにする。作った数・読めなかった行 `skipped`・当たらなかった名前 `unknownPeople` を返す（第62.19.4節） |
+| `GET /v1/projects/:id/export.csv` | 作業の表を CSV（BOM 付きの UTF-8。週の列を除く）で返す。見られなければ 404（第62.19.5節） |
 | `POST /v1/projects/:id/write` ／ `POST /v1/projects/write` | 「書く」欄の一言を AI が作業の状態・残り・待っている理由・担当・期日に振り分ける（プロジェクトを決めなければ自分がメンバーのものから。プロジェクトの期日は責任者でなければ `refused`）。休む・抜けると書けば、その間の作業と引き継ぐ相手の案を責任者に知らせ、`handover` で返す |
 | `GET` ／ `POST /v1/print-designs` ／ `GET` ／ `PATCH` ／ `DELETE /v1/print-designs/:id` | 販促物の作成（仕様書 第41章）: 一覧（掲示の状態つき）／ 作る（`request`・`kind`・`size`・`photoFileId`。3 案）／ 1 つと版 ／ 題名・掲示の期間・置き場所 ／ 削除（作った人と管理者） |
 | `POST /v1/print-designs/:id/choose` ／ `revise` ／ `remake` ／ `removed`、`PATCH /v1/print-designs/:id/copy` | 案を選ぶ・前の版に戻す（`versionId`）／ 会話で直す（`instruction`・`photoFileId`）／ 作り直す（新しい物）／ 外した ／ 文面を直す（新しい版） |

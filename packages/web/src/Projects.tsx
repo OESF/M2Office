@@ -4,6 +4,7 @@
  * 計画は、やりたいことを書けば AI が案を作る（足りなければ 3 つまで聞く）。進み具合は「書く」に打つか秘書に話せば記録する。
  * 決まった値は欄でも入れられる（作業を足す・担当・日付・状態）。日付と遅れはサーバーのプログラムが計算し、画面は表すだけにする。
  * 人ごとの数（作業の数・遅れの数）は出さない（第62.12節）。説明文は常には出さない（原則 u11）。結果の知らせは押したボタンの横に出す（原則 u12）。
+ * 協力者（社外の人と、アカウントの無い社内の人）も担当にでき、ほかの道具の表を取り込み、作業の表を CSV で保存できる（第62.19節）。
  * 秘書がプロジェクトを直し終えたら読み直す（`changeKey`）。
  */
 
@@ -26,6 +27,21 @@ const STATUS_BADGE: Record<ProjectTaskStatus, string> = { todo: 'badge', doing: 
 type Users = { id: string; name: string }[];
 
 type Note = { kind: 'ok' | 'error'; text: string } | null;
+
+/** 担当の欄の値（`u:` は会社の人、`p:` は協力者）。 */
+const whoValue = (t: { assigneeId: string; partnerId: string }) => (t.partnerId ? `p:${t.partnerId}` : t.assigneeId ? `u:${t.assigneeId}` : '');
+const whoPatch = (v: string) => (v.startsWith('p:') ? { partnerId: v.slice(2) } : v.startsWith('u:') ? { assigneeId: v.slice(2) } : { assigneeId: '', partnerId: '' });
+
+/** 担当の選択肢（会社の人と協力者）。 */
+function WhoOptions({ users, d }: { users: Users; d: ProjectDetailView }) {
+  return (
+    <>
+      <option value="">担当なし</option>
+      {users.map((u) => <option key={u.id} value={`u:${u.id}`}>{u.name}</option>)}
+      {d.partners.length > 0 && <optgroup label="協力者">{d.partners.map((x) => <option key={x.id} value={`p:${x.id}`}>{x.label}</option>)}</optgroup>}
+    </>
+  );
+}
 function NoteText({ note: given }: { note: Note }) {
   const note = useBriefNote(given);
   return note ? <span className={`inquiries-note is-${note.kind}`} role={note.kind === 'error' ? 'alert' : 'status'}>{note.text}</span> : null;
@@ -83,6 +99,7 @@ function ProjectList({ users, changeKey, onOpen }: { users: Users; changeKey: st
   return (
     <div className="projects-stack">
       <NewProject users={users} onCreated={onOpen} />
+      <div className="row"><ImportButton onDone={onOpen} /></div>
       {error && <p className="error">{error}</p>}
       {items && items.length === 0 && <p className="muted">{closed ? 'プロジェクトがありません。' : '動いているプロジェクトはありません。'}</p>}
       <div className="projects-cards">
@@ -194,6 +211,8 @@ function ProjectView({ id, users, changeKey, onBack }: { id: string; users: User
         {p.status !== 'active' && <span className="badge">{PROJECT_STATUS_LABELS[p.status]}</span>}
         {owner && <button className="btn ghost small" aria-expanded={edit} onClick={() => setEdit(!edit)}>ゴールを直す</button>}
         <ExportButton kind="project" id={p.id} />
+        <CsvButton id={p.id} name={p.name} />
+        {d.canEdit && <ImportButton projectId={p.id} onDone={() => load()} />}
       </div>
       {edit && owner && <GoalForm d={d} users={users} onSaved={() => { setEdit(false); load(); }} onRemoved={onBack} />}
       <div className="card projects-goal">
@@ -232,7 +251,119 @@ function ProjectView({ id, users, changeKey, onBack }: { id: string; users: User
       {tab === 'list' && <TaskList d={d} users={users} onChanged={load} />}
       {tab === 'log' && <Log d={d} />}
       <Members d={d} users={users} onChanged={load} />
+      <Partners d={d} users={users} onChanged={load} />
     </div>
+  );
+}
+
+/** 作業の表を CSV で保存する（第62.19.5節）。 */
+function CsvButton({ id, name }: { id: string; name: string }) {
+  const [note, setNote] = useState<Note>(null);
+  return (
+    <>
+      <button className="btn ghost small" onClick={() => { api.projects.saveCsv(id, name).then(() => setNote(null)).catch((e) => setNote({ kind: 'error', text: describeError(e, '保存できませんでした') })); }}>CSV</button>
+      <NoteText note={note} />
+    </>
+  );
+}
+
+/** ほかの道具の表（Backlog の課題・Excel の工程表など）を取り込む（第62.19.4節）。`projectId` があればそこに足す。 */
+function ImportButton({ projectId, onDone }: { projectId?: string; onDone: (projectId: string) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<Note>(null);
+  const pick = (f: File | undefined) => {
+    if (!f) return;
+    setBusy(true);
+    api.projects.importTable(f, projectId)
+      .then((r) => {
+        const rest = [
+          r.duplicates ? `同じ題名の ${r.duplicates} 件は足していません` : '',
+          r.unknownPeople.length ? `担当が分からなかった名前: ${r.unknownPeople.join('・')}` : '',
+          r.skipped.length ? `読めなかった行: ${r.skipped.slice(0, 5).map((x) => `${x.row} 行目（${x.reason}）`).join('・')}${r.skipped.length > 5 ? ` ほか ${r.skipped.length - 5} 件` : ''}` : '',
+        ].filter(Boolean);
+        setNote({ kind: 'ok', text: `作業 ${r.tasks} 件と節目 ${r.milestones} 件を取り込みました${rest.length ? `。${rest.join('。')}` : ''}` });
+        onDone(r.projectId);
+      })
+      .catch((e) => setNote({ kind: 'error', text: describeError(e, '取り込めませんでした') }))
+      .finally(() => { setBusy(false); if (input.current) input.current.value = ''; });
+  };
+  return (
+    <>
+      <input ref={input} type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden onChange={(e) => pick(e.target.files?.[0])} />
+      <button className="btn ghost small" disabled={busy} onClick={() => input.current?.click()}>{busy ? '取り込んでいます…' : '表を取り込む'}</button>
+      <NoteText note={note} />
+    </>
+  );
+}
+
+/** 協力者（社外の人と、アカウントの無い社内の人。足す・窓口・メールアドレス・問い合わせ・外す。第62.19.1節）。 */
+function Partners({ d, users, onChanged }: { d: ProjectDetailView; users: Users; onChanged: () => void }) {
+  const [name, setName] = useState('');
+  const [company, setCompany] = useState('');
+  const [email, setEmail] = useState('');
+  const [note, setNote] = useState<Note>(null);
+  const contacts = users.filter((u) => d.members.some((m) => m.userId === u.id));
+  const fail = (e: unknown, text: string) => setNote({ kind: 'error', text: describeError(e, text) });
+  const add = () => {
+    api.projects.addPartner(d.project.id, { name, company, email })
+      .then((r) => {
+        setName(''); setCompany(''); setEmail('');
+        setNote({ kind: 'ok', text: r.linked === 'hr' ? '人事の台帳の人として足しました' : r.linked === 'card' ? '会社の名刺に結んで足しました' : r.created ? '足しました' : 'すでにいる協力者です' });
+        onChanged();
+      })
+      .catch((e) => fail(e, '足せませんでした'));
+  };
+  if (!d.canEdit && d.partners.length === 0) return null;
+  return (
+    <section className="projects-stack">
+      <h4>協力者</h4>
+      {d.partners.length > 0 && (
+        <ul className="projects-members">
+          {d.partners.map((x) => (
+            <li key={x.id} className="row">
+              <span>{x.label}</span>
+              {x.hrEmployeeId && <span className="badge">人事の台帳</span>}
+              {x.cardId && <span className="badge">名刺</span>}
+              <span className="small muted">作業 {x.openTasks} 件{x.lastMailAt ? `・問い合わせ ${when(x.lastMailAt)}` : ''}</span>
+              {d.canEdit && (
+                <>
+                  <select value={x.contactId} aria-label="窓口" onChange={(e) => { api.projects.updatePartner(x.id, { contactId: e.target.value }).then(onChanged).catch((er) => fail(er, '直せませんでした')); }}>
+                    <option value="">窓口: {d.ownerName}</option>
+                    {contacts.filter((u) => u.id !== d.project.ownerId).map((u) => <option key={u.id} value={u.id}>窓口: {u.name}</option>)}
+                  </select>
+                  {!x.hrEmployeeId && <PartnerEmail partnerId={x.id} email={x.email} onSaved={onChanged} onError={(er) => fail(er, '直せませんでした')} />}
+                  {x.email && x.openTasks > 0 && (
+                    <button className="btn ghost small" onClick={() => { api.projects.askPartner(d.project.id, x.id).then(() => setNote({ kind: 'ok', text: `${x.label}への問い合わせのメールを下書きしています。届いた確認で宛先と本文を確かめてください` })).catch((er) => fail(er, '下書きできませんでした')); }}>問い合わせる</button>
+                  )}
+                  <button className="btn ghost small" onClick={() => { api.projects.removePartner(x.id).then(onChanged).catch((er) => fail(er, '外せませんでした')); }}>外す</button>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {d.canEdit && d.partners.length < PROJECT_LIMITS.partners && (
+        <div className="row projects-form">
+          <input value={name} maxLength={100} placeholder="名前" aria-label="協力者の名前" onChange={(e) => setName(e.target.value)} />
+          <input value={company} maxLength={200} placeholder="会社（社内の人なら空）" aria-label="会社" onChange={(e) => setCompany(e.target.value)} />
+          <input type="email" value={email} maxLength={320} placeholder="メールアドレス" aria-label="メールアドレス" onChange={(e) => setEmail(e.target.value)} />
+          <button className="btn small" disabled={!name.trim()} onClick={add}>足す</button>
+        </div>
+      )}
+      <NoteText note={note} />
+    </section>
+  );
+}
+
+/** 協力者のメールアドレス（離れたら保存）。 */
+function PartnerEmail({ partnerId, email, onSaved, onError }: { partnerId: string; email: string; onSaved: () => void; onError: (e: unknown) => void }) {
+  const [v, setV] = useState(email);
+  useEffect(() => setV(email), [email]);
+  return (
+    <input type="email" value={v} maxLength={320} placeholder="メールアドレス" aria-label="メールアドレス" className="projects-email"
+      onChange={(e) => setV(e.target.value)}
+      onBlur={() => { if (v.trim() !== email) api.projects.updatePartner(partnerId, { email: v.trim() }).then(onSaved).catch(onError); }} />
   );
 }
 
@@ -503,8 +634,8 @@ function TaskList({ d, users, onChanged }: { d: ProjectDetailView; users: Users;
               <td className="projects-wrap">{t.parentId ? '　└ ' : ''}{t.kind === 'milestone' ? '◆ ' : ''}{t.title}{t.estimated && t.kind === 'task' ? <span className="small muted">（日数は推定）</span> : null}</td>
               <td>
                 {t.kind === 'task' && d.canEdit
-                  ? <select value={t.assigneeId} aria-label="担当" onChange={(e) => patch(t.id, { assigneeId: e.target.value })}>
-                    <option value="">担当なし</option>{users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+                  ? <select value={whoValue(t)} aria-label="担当" onChange={(e) => patch(t.id, whoPatch(e.target.value))}>
+                    <WhoOptions users={users} d={d} />
                   </select>
                   : t.assigneeName}
               </td>
@@ -563,14 +694,14 @@ function Refs({ d, taskId, onChanged }: { d: ProjectDetailView; taskId: string; 
 function AddTask({ d, users, onAdded }: { d: ProjectDetailView; users: Users; onAdded: () => void }) {
   const [title, setTitle] = useState('');
   const [kind, setKind] = useState<'task' | 'milestone'>('task');
-  const [assigneeId, setAssigneeId] = useState('');
+  const [assignee, setAssignee] = useState('');
   const [days, setDays] = useState('');
   const [after, setAfter] = useState('');
   const [parentId, setParentId] = useState('');
   const [note, setNote] = useState<Note>(null);
   const add = () => {
     api.projects.addTask(d.project.id, {
-      title, kind, ...(kind === 'task' ? { assigneeId } : {}), ...(Number(days) >= 1 ? { estimateDays: Number(days) } : {}),
+      title, kind, ...(kind === 'task' ? whoPatch(assignee) : {}), ...(Number(days) >= 1 ? { estimateDays: Number(days) } : {}),
       ...(after ? { after: [after] } : {}), ...(parentId ? { parentId } : {}),
     }).then(() => { setTitle(''); setDays(''); setNote({ kind: 'ok', text: '足しました' }); onAdded(); })
       .catch((e) => setNote({ kind: 'error', text: describeError(e, '足せませんでした') }));
@@ -582,7 +713,7 @@ function AddTask({ d, users, onAdded }: { d: ProjectDetailView; users: Users; on
       <input value={title} maxLength={PROJECT_LIMITS.titleChars} placeholder="題名" aria-label="題名" onChange={(e) => setTitle(e.target.value)} />
       {kind === 'task' && (
         <>
-          <select value={assigneeId} aria-label="担当" onChange={(e) => setAssigneeId(e.target.value)}><option value="">担当なし</option>{users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>
+          <select value={assignee} aria-label="担当" onChange={(e) => setAssignee(e.target.value)}><WhoOptions users={users} d={d} /></select>
           <input type="number" min={1} value={days} placeholder="日数" aria-label="日数" className="projects-days" onChange={(e) => setDays(e.target.value)} />
           <select value={parentId} aria-label="親の作業" onChange={(e) => setParentId(e.target.value)}><option value="">親の作業なし</option>{tasks.filter((t) => !t.parentId).map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}</select>
         </>

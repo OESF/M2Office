@@ -46,7 +46,9 @@ export function hrRoute(deps: AppDeps) {
     if (!d) return c.json({ error: '従業員が見つかりません' }, 404);
     // 開いた数を数える（不正の兆しの見張りの段 2。人と 1 時間ごとの件数だけ。第16.8.4節）
     void deps.security.recordView(tenant.id, user.id, 'hr_employee');
-    return c.json(d);
+    // 協力者として担当しているプロジェクトの作業（見られるプロジェクトだけ。第62.19.1節）
+    const projects = deps.projects ? await deps.projects.forEmployee({ tenantId: tenant.id, userId: user.id }, d.employee.id).catch(() => []) : [];
+    return c.json({ ...d, projects });
   });
 
   /** 従業員を作る（入社。最初の雇用条件と、入社の手続きを作る）。 */

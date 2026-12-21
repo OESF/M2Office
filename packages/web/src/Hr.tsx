@@ -2,12 +2,13 @@
  * @file 人事・給与の担当者の画面（仕様書 第30.25節）。台帳・勤怠・有給・給与（計算・点検・確定・振込データ・賃金台帳・住民税の通知書・試しの計算）。
  *
  * 人事区画の人だけが開ける（API が確かめる）。一覧の上に期限の近い手続きを並べ、行を押すと 1 人の台帳を開く。
+ * 1 人の台帳には、協力者として担当しているプロジェクトの作業も出す（見られるプロジェクトだけ。第62.19.1節）。
  * 説明文は常に出さない（原則 u11）。分からなければ秘書に聞く。
  */
 
 import { Fragment, useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
-  HR_CATEGORIES, HR_EMPLOYMENTS, HR_WAGE_TYPES,
+  HR_CATEGORIES, HR_EMPLOYMENTS, HR_WAGE_TYPES, PROJECT_TASK_STATUS_LABELS,
   type HrDeadline, type HrEmployee, type HrEmployeeView, type HrNoticeSettings, type HrPayrollProfile, type HrSchedule, type HrSettings, type HrTask, type HrTerms, type LeaveTake, type PayCheck, type PaySlip, type PayTrialCompare,
 } from '@m2office/shared';
 import { api, describeError, type HrImportResult } from './api.js';
@@ -971,7 +972,7 @@ function NewEmployee({ onSaved }: { onSaved: (id: string) => void }) {
 
 /** 1 人の台帳（基本の項目・雇用条件の履歴・手続き・退職）。 */
 function EmployeeDetail({ id, onBack }: { id: string; onBack: () => void }) {
-  const [d, setD] = useState<{ employee: HrEmployee; terms: HrTerms[]; tasks: HrTask[] } | null>(null);
+  const [d, setD] = useState<Awaited<ReturnType<typeof api.hr.get>> | null>(null);
   const [draft, setDraft] = useState<Partial<HrEmployee>>({});
   const [newTerms, setNewTerms] = useState<Partial<HrTerms> | null>(null);
   const [leave, setLeave] = useState<{ leftOn: string; reason: string } | null>(null);
@@ -1078,6 +1079,20 @@ function EmployeeDetail({ id, onBack }: { id: string; onBack: () => void }) {
         <strong>手続き</strong>
         {d.tasks.length ? <TaskList tasks={d.tasks} onChanged={load} /> : <p className="muted small">手続きはありません</p>}
       </div>
+
+      {(d.projects?.length ?? 0) > 0 && (
+        <div className="card hr-panel">
+          <strong>プロジェクト</strong>
+          {d.projects!.map((p) => (
+            <div key={p.projectId} className="hr-projects">
+              <a className="link" href={`/projects/${encodeURIComponent(p.projectId)}`}>{p.name}</a>
+              <ul className="small">
+                {p.tasks.map((t) => <li key={t.id}>{t.title}<span className="muted">（{PROJECT_TASK_STATUS_LABELS[t.status]}{t.dueOn ? `・${t.dueOn} まで` : ''}）</span></li>)}
+              </ul>
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="row">
         <button className="btn ghost small" onClick={() => setLeave(leave ? null : { leftOn: d.employee.leftOn ?? today(), reason: d.employee.leaveReason })}>退職を記録する</button>

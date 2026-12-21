@@ -25,7 +25,7 @@ import {
   PostgresDemoStore, demoSubdomain, isDemoTenantId, seedDemoCompany, BUILTIN_EXTENSIONS, type DemoStore,
   type FileStore, type TenantExtensions, type HelpArticle, type ManualMeta, type LlmProvider, type Logger, type Repository, type WorkspaceConnector, aiUsageMeterFromEnv, setEnqueueAiGuard, appPath,
   siteHandOff, userSites, outputSiteOf, siteChildFinished,
-  ExpenseService, PostgresExpenseStore, CrmService, PostgresCrmStore, crmSourcesFrom, ProjectService, PostgresProjectStore, projectSourceOf, projectDecisionsFrom, expensePeopleFrom, expensePayrollFrom, AccountingService, PostgresAccountingStore, buildSampleBooks, stockValueFrom,
+  ExpenseService, PostgresExpenseStore, CrmService, PostgresCrmStore, crmSourcesFrom, ProjectService, PostgresProjectStore, PROJECTS_PARTNER_ASK, projectSourceOf, projectDecisionsFrom, projectStaffFrom, projectCardsFrom, expensePeopleFrom, expensePayrollFrom, AccountingService, PostgresAccountingStore, buildSampleBooks, stockValueFrom,
   ReceptionService, PostgresReceptionStore, receptionCardOf, receptionAddressOf, receptionPlacesOf, ReceptionDevices, PostgresDeviceStore, ReceptionKiosk, JmaWeather, receptionMoment,
 } from '@m2office/core';
 import {
@@ -960,6 +960,14 @@ export function buildDeps(): AppDeps {
     decisions: {
       start: (who, topic) => projectDecisionsFrom(decisions.service, decisions.access).start(who, topic),
       outcome: (who, id) => projectDecisionsFrom(decisions.service, decisions.access).outcome(who, id),
+    },
+    // 協力者（第62.19節）。人事の台帳（名前とメールアドレスと退職日だけ）と会社の名刺に結び、秘書の頼みで問い合わせの業務を始める（送るのは承認の後）
+    staff: projectStaffFrom(hrService.deps.store, repo),
+    cards: projectCardsFrom(contactStore, cardsAccess(repo)),
+    partnerAsker: async (tenantId, contactId, input) => {
+      const def = (await tenantView(tenantId)).resolve(PROJECTS_PARTNER_ASK.id, PROJECTS_PARTNER_ASK.version);
+      if (!def) throw new Error('協力者に問い合わせる業務が見つかりません');
+      return (await enqueueJob(repo, { tenantId, requestedBy: contactId, def, input, origin: 'menu', actor: { type: 'user', id: contactId } })).runId;
     },
   });
   const receptionDevices = new ReceptionDevices({

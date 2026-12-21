@@ -120,6 +120,8 @@ export interface ProjectTask {
   detail: string;
   /** 担当（1 人。決まっていなければ空）。節目は空。 */
   assigneeId: string;
+  /** 担当の協力者（社内の担当とどちらか 1 つ。無ければ空。第62.19.1節）。 */
+  partnerId: string;
   /** 始める日と、人が決めたか（決めたら、プログラムがずらさない）。 */
   startOn: string | null;
   startByPerson: boolean;
@@ -152,12 +154,69 @@ export interface ProjectLink {
 }
 
 /** 記録の種類（第62.13節）。 */
-export type ProjectEventKind = 'report' | 'comment' | 'change' | 'check' | 'meeting' | 'delay' | 'plan' | 'away' | 'linked' | 'weekly' | 'retro' | 'consult';
+export type ProjectEventKind = 'report' | 'comment' | 'change' | 'check' | 'meeting' | 'delay' | 'plan' | 'away' | 'linked' | 'weekly' | 'retro' | 'consult' | 'partner';
 
 /** 記録の種類の呼び方。 */
 export const PROJECT_EVENT_KIND_LABELS: Record<ProjectEventKind, string> = {
-  report: '報告', comment: 'やり取り', change: '変更', check: '聞き取り', meeting: '会議', delay: '遅れ', plan: '計画', away: '休み・引き継ぎ', linked: '結んだもの', weekly: '週の報告', retro: '振り返り', consult: '相談',
+  report: '報告', comment: 'やり取り', change: '変更', check: '聞き取り', meeting: '会議', delay: '遅れ', plan: '計画', away: '休み・引き継ぎ', linked: '結んだもの', weekly: '週の報告', retro: '振り返り', consult: '相談', partner: '協力者',
 };
+
+/**
+ * 協力者 1 人（第62.19.1節）。社外の人（外注先・仕入れ先・業者など）か、人事の台帳にいてアカウントの無い社内の人（パート・契約など）。
+ * M2Office には入らない。知らせ・週の報告・カレンダーは届かず、窓口（社内の利用者）が問い合わせる。
+ */
+export interface ProjectPartner {
+  id: string;
+  projectId: string;
+  name: string;
+  /** 会社の名前（社外の人。社内の人は空）。 */
+  company: string;
+  email: string;
+  /** 結んだ会社で共有の名刺（無ければ `null`）。 */
+  cardId: string | null;
+  /** 結んだ人事の台帳の従業員（社内の人。無ければ `null`）。 */
+  hrEmployeeId: string | null;
+  /** 社内の窓口（利用者の ID。空なら責任者）。問い合わせを承認して送る人。 */
+  contactId: string;
+  /** 結んだ従業員が辞めたことを責任者に知らせた時刻。 */
+  leftToldAt: string | null;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** 協力者の呼び方（「山田さん（見本工務店）」「佐藤さん（社内）」）。 */
+export function partnerLabel(p: Pick<ProjectPartner, 'name' | 'company' | 'hrEmployeeId'>): string {
+  const where = p.hrEmployeeId ? '社内' : p.company || '社外';
+  return `${p.name}さん（${where}）`;
+}
+
+/** 協力者への問い合わせ 1 通（第62.19.2節・第62.19.3節）。 */
+export interface ProjectPartnerMail {
+  id: string;
+  projectId: string;
+  partnerId: string;
+  /** 送った窓口（そのメールボックスで返事を読む）。 */
+  senderId: string;
+  subject: string;
+  /** 送ったメールのスレッド（分からなければ `null`。返事を読めない）。 */
+  threadId: string | null;
+  /** 問い合わせた作業。 */
+  taskIds: string[];
+  sentAt: string;
+  /** 返事をここまで読んだ（その時刻より後に届いたものだけを読む）。 */
+  readUntil: string | null;
+  /** 読み終えた（作業が全部終わったか、30 日たった）。 */
+  closed: boolean;
+}
+
+/** 人事の台帳の 1 人が担当しているプロジェクトの作業（人事の画面に出す。第62.19.1節）。 */
+export interface ProjectForEmployee {
+  projectId: string;
+  name: string;
+  status: ProjectStatus;
+  tasks: { id: string; title: string; dueOn: string | null; status: ProjectTaskStatus }[];
+}
 
 /** 記録 1 つ。 */
 export interface ProjectEvent {
@@ -273,4 +332,8 @@ export const PROJECT_LIMITS = {
   questions: 3,
   /** 1 つの作業に結べるものの数。 */
   refs: 20,
+  /** 1 つのプロジェクトの協力者の数（第62.19.1節）。 */
+  partners: 30,
+  /** 取り込む表の行の数（第62.19.4節。作業の上限の 300 を超える分は読まない）。 */
+  importRows: 2000,
 } as const;

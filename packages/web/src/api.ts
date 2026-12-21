@@ -15,7 +15,7 @@ import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, Recept
 import type { ExpenseCategory, ExpenseFareResult, ExpenseItem, ExpenseOutsidePerson, ExpensePass, ExpensePerson, ExpenseRulesView, ExpensesSettings } from '@m2office/shared';
 import type { CrmAccount, CrmAccountStatus, CrmDeal, CrmEvent, CrmFollowup, CrmLinkKind, CrmLostReason, CrmManualEventKind, CrmRecordConsent, CrmStageSet } from '@m2office/shared';
 import type { BkSoleAnswers, BkSoleChecks, BkSoleStatementView } from '@m2office/shared';
-import type { Project, ProjectAlert, ProjectCalendarChoice, ProjectEvent, ProjectImpact, ProjectLink, ProjectLinkedInfo, ProjectMember, ProjectStatus, ProjectTask, ProjectTaskRef, ProjectTaskStatus, ProjectVisibility } from '@m2office/shared';
+import type { Project, ProjectAlert, ProjectCalendarChoice, ProjectEvent, ProjectForEmployee, ProjectImpact, ProjectLink, ProjectLinkedInfo, ProjectMember, ProjectPartner, ProjectStatus, ProjectTask, ProjectTaskRef, ProjectTaskStatus, ProjectVisibility } from '@m2office/shared';
 import type { ExportExternalView, ExportOptionsView, ExportRequest, ExportResultView, ExportSourceKind } from '@m2office/shared';
 import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint, NodeSecurityNotice, DeliveryView, DataRecipient, InventoryMarketCheck, InventoryUsageRow, InventoryWeeklyUsage, CardCorners, CardEnglish, LibraryFacets, LibraryItem, LibraryGraph, LibraryItemPage, LibraryItemView, LibraryMailState, LibraryProgress, LibraryShareScope, PrintDesign, PrintDesignDetailView, PrintKind, PrintSize, PrintState,
   Approval, Artifact, Brief, InventoryOrder, Notification, Run, RunStep, Schedule, ScheduleRule, Tenant,
@@ -2655,9 +2655,9 @@ export const api = {
     remove: (id: string) => call<{ ok: true }>(`/projects/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     addMember: (id: string, userId: string, note = '') => call<{ ok: true }>(`/projects/${encodeURIComponent(id)}/members`, { method: 'POST', body: JSON.stringify({ userId, note }) }),
     removeMember: (id: string, userId: string) => call<{ ok: true }>(`/projects/${encodeURIComponent(id)}/members/${encodeURIComponent(userId)}`, { method: 'DELETE' }),
-    addTask: (id: string, t: { title: string; kind?: 'task' | 'milestone'; assigneeId?: string; startOn?: string | null; dueOn?: string | null; estimateDays?: number; parentId?: string | null; after?: string[] }) =>
+    addTask: (id: string, t: { title: string; kind?: 'task' | 'milestone'; assigneeId?: string; partnerId?: string; startOn?: string | null; dueOn?: string | null; estimateDays?: number; parentId?: string | null; after?: string[] }) =>
       call<{ id: string }>(`/projects/${encodeURIComponent(id)}/tasks`, { method: 'POST', body: JSON.stringify(t) }),
-    updateTask: (taskId: string, patch: { title?: string; assigneeId?: string; startOn?: string | null; dueOn?: string | null; estimateDays?: number; status?: ProjectTaskStatus; blockedReason?: string }) =>
+    updateTask: (taskId: string, patch: { title?: string; assigneeId?: string; partnerId?: string; startOn?: string | null; dueOn?: string | null; estimateDays?: number; status?: ProjectTaskStatus; blockedReason?: string }) =>
       call<{ ok: true; conflicts?: string[] }>(`/projects/tasks/${encodeURIComponent(taskId)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
     removeTask: (taskId: string) => call<{ ok: true }>(`/projects/tasks/${encodeURIComponent(taskId)}`, { method: 'DELETE' }),
     /** 作業に、M2Office の画面のもの（販売の書類・契約・資料など）か Google のファイルを結ぶ。 */
@@ -2668,6 +2668,23 @@ export const api = {
     unlink: (id: string, fromId: string, toId: string) => call<{ ok: true }>(`/projects/${encodeURIComponent(id)}/links?from=${encodeURIComponent(fromId)}&to=${encodeURIComponent(toId)}`, { method: 'DELETE' }),
     /** 書く欄。打った一言を AI が作業の状態・残り・待っている理由・担当・期日に振り分ける（プロジェクトを決めなければ、自分の作業から）。 */
     write: (text: string, id?: string) => call<ProjectReportView>(id ? `/projects/${encodeURIComponent(id)}/write` : '/projects/write', { method: 'POST', body: JSON.stringify({ text }) }),
+    /** 協力者を足す（人事の台帳と会社の名刺に当たれば結ぶ。第62.19.1節）。 */
+    addPartner: (id: string, p: { name: string; company?: string; email?: string; contactId?: string }) =>
+      call<{ partner: ProjectPartner; created: boolean; linked: 'hr' | 'card' | null }>(`/projects/${encodeURIComponent(id)}/partners`, { method: 'POST', body: JSON.stringify(p) }),
+    updatePartner: (partnerId: string, p: { name?: string; company?: string; email?: string; contactId?: string }) =>
+      call<{ ok: true }>(`/projects/partners/${encodeURIComponent(partnerId)}`, { method: 'PATCH', body: JSON.stringify(p) }),
+    removePartner: (partnerId: string) => call<{ ok: true }>(`/projects/partners/${encodeURIComponent(partnerId)}`, { method: 'DELETE' }),
+    /** 協力者への問い合わせのメールを下書きする（送るのは承認の後。第62.19.2節）。 */
+    askPartner: (id: string, partnerId: string) => call<{ ok: true }>(`/projects/${encodeURIComponent(id)}/partners/${encodeURIComponent(partnerId)}/ask`, { method: 'POST', body: '{}' }),
+    /** ほかの道具の表（CSV・Excel）を取り込む（第62.19.4節）。`projectId` があればそこに足す。 */
+    importTable: (file: File, projectId?: string) => {
+      const form = new FormData();
+      form.append('file', file);
+      if (projectId) form.append('projectId', projectId);
+      return postForm<ProjectImportView>('/projects/import', form);
+    },
+    /** 作業の表を CSV で保存する（第62.19.5節）。 */
+    saveCsv: (id: string, name: string) => getAndSave(`/projects/${encodeURIComponent(id)}/export.csv`, `${name}.csv`),
   },
   /** お客様との関係（仕様書 第60章）。記録は AI が付け、人が直すのは名前・状態・担当・商談・同じ会社か別の会社かだけ。 */
   crm: {
@@ -3402,7 +3419,8 @@ export const api = {
   /** 人事・給与の担当者（人事区画。仕様書 第30章）。 */
   hr: {
     list: () => call<{ employees: HrEmployeeView[]; tasks: HrTask[]; settings: HrSettings }>('/hr/employees'),
-    get: (id: string) => call<{ employee: HrEmployee; terms: HrTerms[]; tasks: HrTask[] }>(`/hr/employees/${encodeURIComponent(id)}`),
+    /** `projects` は協力者として担当しているプロジェクトの作業（見られるものだけ。第62.19.1節）。 */
+    get: (id: string) => call<{ employee: HrEmployee; terms: HrTerms[]; tasks: HrTask[]; projects?: ProjectForEmployee[] }>(`/hr/employees/${encodeURIComponent(id)}`),
     create: (input: Partial<HrEmployee> & { terms?: Partial<HrTerms> }) =>
       call<{ employee: HrEmployee; tasks: number }>('/hr/employees', { method: 'POST', body: JSON.stringify(input) }),
     update: (id: string, input: Partial<HrEmployee>) =>
@@ -4509,6 +4527,27 @@ export interface ProjectDetailView {
   progress: number;
   forecastEnd: string | null;
   shortBy: number;
+  /** 協力者（社外の人と、アカウントの無い社内の人。第62.19.1節）。 */
+  partners: ProjectPartnerView[];
+}
+
+/** 画面に出す協力者 1 人。 */
+export interface ProjectPartnerView extends ProjectPartner {
+  /** 呼び方（「山田さん（見本工務店）」） */
+  label: string;
+  /** 窓口の名前（空なら責任者） */
+  contactName: string;
+  openTasks: number;
+  lastMailAt: string | null;
+}
+
+/** 表の取り込みの結果（第62.19.4節）。 */
+export interface ProjectImportView {
+  ok: true; projectId: string; name: string; created: boolean; tasks: number; milestones: number;
+  skipped: { row: number; reason: string }[];
+  unknownPeople: string[];
+  duplicates: number;
+  by: 'ai' | 'header';
 }
 
 /** 自分の作業 1 つ（第62.10節）。 */

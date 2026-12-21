@@ -2,12 +2,17 @@
  * @file プロジェクト管理のツール（仕様書 第62.9節）。秘書と付属の業務が使う。
  *
  * 会社がプロジェクト管理を切っているときと、利用範囲の外の人には「使えない」と返す（呼ぶたびに `access()` で確かめる）。
- * どのツールも社内に書くか読むだけで、社外には送らない。日付と遅れの数字はプログラムが計算したものを返し、AI に計算させない。
+ * 社外に送るのは協力者への問い合わせ（`project.partner_send`。承認の直後の段だけ）だけで、ほかは社内に書くか読むだけ。
+ * 日付と遅れの数字はプログラムが計算したものを返し、AI に計算させない。
  */
+
+import { randomUUID } from 'node:crypto';
 
 import { PROJECT_IMPACT_LABELS, PROJECT_STATUS_LABELS, PROJECT_TASK_STATUS_LABELS, type ProjectStatus, type ProjectVisibility } from '@m2office/shared';
 import type { Tool, ToolContext } from '../tools/registry.js';
 import { common, opt, rArr, rBool, rNum, rObj, rStr } from '../tools/returns.js';
+import { loadFile, saveFile } from '../files/service.js';
+import { readSheet } from '../files/sheet.js';
 import { delayLine, projectPath, type MyTask, type ProjectService } from './service.js';
 
 /** ツールに渡すプロジェクト管理の文脈。 */
@@ -77,6 +82,7 @@ export const projectFind: Tool = {
         milestones: rArr(rStr('節目（日付と状態）'), '節目'),
         critical: rArr(rStr('作業の題名'), '余裕の無い作業（遅れればそのまま期日が遅れる）'),
         tasks: rArr(rStr('作業（担当・状態・期日）'), '終わっていない作業（30 件まで）'),
+        partners: rArr(rStr('協力者（呼び方・窓口・担当の作業の数・メールアドレスが分かるか）'), '協力者（社外の人と、アカウントの無い社内の人）'),
         recent: rArr(rStr('記録の一言'), '最近の記録（10 件）', { external: true }),
       }, 'プロジェクト 1 件の様子')),
     },
@@ -115,6 +121,7 @@ export const projectFind: Tool = {
         milestones: d.tasks.filter((t) => t.kind === 'milestone').map((t) => `${t.title}（${t.dueOn ?? '未定'}・${t.status === 'done' ? '越えた' : 'まだ'}）`),
         critical: d.tasks.filter((t) => t.critical && t.kind === 'task').map((t) => t.title).slice(0, 15),
         tasks: open.slice(0, 30).map((t) => `${t.title}（${t.assigneeName || '担当なし'}・${PROJECT_TASK_STATUS_LABELS[t.status]}・${t.dueOn ?? '未定'}まで${t.blockedReason ? `・${t.blockedReason}` : ''}）`),
+        partners: d.partners.map((x) => `${x.label}（窓口: ${x.contactName || d.ownerName} さん・担当の作業 ${x.openTasks} 件${x.email ? '' : '・メールアドレスは不明'}）`),
         recent: d.events.slice(0, 10).map((e) => `${e.at.slice(0, 10)} ${e.userName}: ${e.text.slice(0, 200)}`),
       },
     };
@@ -630,8 +637,322 @@ export const projectConsult: Tool = {
   },
 };
 
+/** プロジェクトを名前で決める（ツールの共通）。 */
+async function projectByName(service: ProjectService, ctx: ToolContext, name: string) {
+  const f = await service.find(who(ctx), name);
+  if (f.project) return { project: f.project };
+  return f.candidates.length
+    ? { result: { available: true, candidates: f.candidates.map((p) => ({ id: p.id, label: p.name })) } }
+    : { result: { available: false, reason: name ? `「${name}」に当たるプロジェクトが見つかりません` : 'どのプロジェクトか教えてください' } };
+}
+
+/**
+ * 協力者（外注先・仕入れ先・業者などの社外の人と、パート・契約などアカウントの無い社内の人）を足す・直す・外し、作業の担当にする（第62.19.1節。Q-633）。
+ *
+ * @remarks 危険度 `write-internal`（社外には送らない。人事の台帳からは名前とメールアドレスだけを引く）
+ */
+export const projectPartner: Tool = {
+  name: 'project.partner',
+  risk: 'write-internal',
+  activityLabel: '協力者を記録しています',
+  helpText: '社外の協力者や、アカウントの無い社内の人（パート・契約など）をプロジェクトに足し、作業の担当にします',
+  description: [
+    '「内装は見本工務店の山田さんに頼んでいる」「チラシの配布はパートの佐藤さん」「山田さんのメールは …」「山田さんとのやり取りは田中さん」のように、',
+    '会社の外の人か、M2Office を使っていない社内の人に作業を頼んでいると話されたときに呼ぶ。name に名前、company に会社の名前（社内の人なら空）、',
+    'email にメールアドレス（話に出たときだけ）、contact に社内の窓口の名前（言われたときだけ）、tasks に担当にする作業の題名を渡す。外すときは remove を true。',
+    '社内の人は人事の台帳に、社外の人は会社の名刺に当たれば結び、メールアドレスもそこから引く。M2Office を使っている人なら、協力者にせずメンバーとして担当にするよう返す（memberInstead）',
+  ].join(''),
+  args: {
+    properties: {
+      project: { type: 'string', description: 'プロジェクトの名前' },
+      name: { type: 'string', description: '協力者の名前' },
+      company: { type: 'string', description: '会社の名前（社内の人なら空）' },
+      email: { type: 'string', description: 'メールアドレス（話に出たときだけ）' },
+      contact: { type: 'string', description: '社内の窓口の名前（言われたときだけ。省くと責任者）' },
+      tasks: { type: 'array', items: { type: 'string', description: '作業の題名' }, description: 'この協力者を担当にする作業の題名' },
+      remove: { type: 'boolean', description: '協力者を外すとき true' },
+    },
+    required: ['project', 'name'],
+  },
+  returns: {
+    properties: {
+      ...common('available', 'reason', 'candidates'),
+      partner: opt(rStr('協力者の呼び方', { label: true })),
+      linked: opt(rStr('結んだ先（hr は人事の台帳、card は会社の名刺、空はどちらでもない）')),
+      emailKnown: opt(rBool('メールアドレスが分かっているか（分からなければ、問い合わせのメールを下書きできない）')),
+      assigned: opt(rArr(rStr('作業の題名'), '担当にした作業')),
+      notFound: opt(rArr(rStr('作業の題名'), '見つからなかった作業')),
+      memberInstead: opt(rBool('M2Office を使っている人なので、協力者にしなかった')),
+      removed: opt(rBool('外したか')),
+      path: opt(rStr('プロジェクトの画面の場所')),
+    },
+  },
+  async invoke(args, ctx) {
+    const service = await serviceOf(ctx);
+    if (!service) return UNAVAILABLE;
+    const pr = await projectByName(service, ctx, str(args['project']));
+    if (!pr.project) return pr.result;
+    const projectId = pr.project.id;
+    const name = str(args['name']);
+    if (args['remove'] === true) {
+      const f = await service.findPartner(who(ctx), projectId, name);
+      if (!f.partner) return { available: false, reason: `「${name}」に当たる協力者がいません`, ...(f.all.length ? { candidates: f.all.map((x) => ({ id: x.id, label: x.name })) } : {}) };
+      const r = await service.removePartner(who(ctx), f.partner.id);
+      return r === 'ok' ? { available: true, removed: true, partner: f.partner.name, path: projectPath(projectId) } : { available: false, reason: r === 'refused' ? 'このプロジェクトのメンバーではないため、外せません' : '協力者が見つかりません' };
+    }
+    const contactName = str(args['contact']);
+    const contactId = contactName ? await service.userIdByName(ctx.tenantId, contactName) : null;
+    if (contactName && !contactId) return { available: false, reason: `窓口の「${contactName}」に当たる人が会社にいないか、何人もいます` };
+    const r = await service.addPartner(who(ctx), projectId, { name, company: str(args['company']), email: str(args['email']), ...(contactId ? { contactId } : {}) });
+    if (!r.ok) return r.userId ? { available: true, memberInstead: true, reason: r.reason } : { available: false, reason: r.reason };
+    if (!r.created && (str(args['email']) || contactId || str(args['company']))) {
+      const u = await service.updatePartner(who(ctx), r.partner.id, { ...(str(args['email']) ? { email: str(args['email']) } : {}), ...(contactId ? { contactId } : {}), ...(str(args['company']) ? { company: str(args['company']) } : {}) });
+      if (u === 'bad-email') return { available: false, reason: 'メールアドレスの形が正しくありません' };
+    }
+    const assigned: string[] = [];
+    const notFound: string[] = [];
+    for (const title of (Array.isArray(args['tasks']) ? args['tasks'] : []).map(str).filter(Boolean).slice(0, 20)) {
+      const hit = await service.findTasks(who(ctx), title, projectId);
+      if (hit.length !== 1) { notFound.push(title); continue; }
+      const u = await service.updateTask(who(ctx), hit[0]!.id, { partnerId: r.partner.id });
+      if (u.ok) assigned.push(hit[0]!.title); else notFound.push(title);
+    }
+    const p = (await service.findPartner(who(ctx), projectId, r.partner.name)).partner ?? r.partner;
+    return {
+      available: true, partner: `${p.name}さん（${p.hrEmployeeId ? '社内' : p.company || '社外'}）`, linked: r.linked ?? '', emailKnown: !!p.email, assigned, notFound, path: projectPath(projectId),
+    };
+  },
+};
+
+/**
+ * 協力者に作業の進み具合を問い合わせる（窓口か責任者。第62.19.2節。Q-634）。下書きの業務を始めるだけで、送るのは本人の承認の後。
+ *
+ * @remarks 危険度 `write-internal`（業務を 1 つ始める。メールは承認の後の `project.partner_send` が送る）
+ */
+export const projectAskPartner: Tool = {
+  name: 'project.ask_partner',
+  risk: 'write-internal',
+  activityLabel: '問い合わせのメールを用意しています',
+  helpText: '協力者に、担当の作業の進み具合を問い合わせるメールを下書きします。送るのは、あなたが確かめて承認した後です',
+  description: '「山田さんに内装の進み具合を聞いて」と頼まれたときに呼ぶ。partner に協力者の名前、tasks に問い合わせる作業の題名（言われたときだけ）を渡す。問い合わせのメールの下書きの業務を始め、宛先と本文を本人が確かめて承認すると、本人の Gmail から送る',
+  args: {
+    properties: {
+      project: { type: 'string', description: 'プロジェクトの名前' },
+      partner: { type: 'string', description: '協力者の名前' },
+      tasks: { type: 'array', items: { type: 'string', description: '作業の題名' }, description: '問い合わせる作業（省くと、その協力者の終わっていない作業すべて）' },
+    },
+    required: ['project', 'partner'],
+  },
+  returns: { properties: { ...common('available', 'reason', 'candidates'), partner: opt(rStr('協力者の呼び方', { label: true })), started: opt(rBool('下書きの業務を始めたか')) } },
+  async invoke(args, ctx) {
+    const service = await serviceOf(ctx);
+    if (!service) return UNAVAILABLE;
+    const pr = await projectByName(service, ctx, str(args['project']));
+    if (!pr.project) return pr.result;
+    const f = await service.findPartner(who(ctx), pr.project.id, str(args['partner']));
+    if (!f.partner) return { available: false, reason: `「${str(args['partner'])}」に当たる協力者がいません`, ...(f.all.length ? { candidates: f.all.map((x) => ({ id: x.id, label: x.name })) } : {}) };
+    const taskIds: string[] = [];
+    for (const title of (Array.isArray(args['tasks']) ? args['tasks'] : []).map(str).filter(Boolean).slice(0, 20)) {
+      const hit = await service.findTasks(who(ctx), title, pr.project.id);
+      if (hit.length === 1) taskIds.push(hit[0]!.id);
+    }
+    const r = await service.askPartner(who(ctx), pr.project.id, f.partner.id, taskIds);
+    return r.ok ? { available: true, partner: r.label, started: true } : { available: false, reason: r.reason };
+  },
+};
+
+/**
+ * 協力者への問い合わせの材料を引く（業務「協力者に問い合わせる」の下書きの段）。
+ *
+ * @remarks 危険度 `read`。その協力者の作業の題名・期日・状態と、プロジェクトの名前・窓口の名前だけを返す
+ */
+export const projectPartnerContext: Tool = {
+  name: 'project.partner_context',
+  risk: 'read',
+  activityLabel: '問い合わせの材料を見ています',
+  helpText: '協力者に問い合わせるメールを書くための、その人の作業と期日を返します',
+  description: '入力の projectId・partnerId・taskIds を渡すと、協力者の呼び方と、問い合わせる作業（題名・期日・状態）・プロジェクトの名前・窓口（あなた）の名前を返す。sentToday が true なら今日はもう送っている',
+  args: {
+    properties: {
+      projectId: { type: 'string', description: 'プロジェクトの ID' }, partnerId: { type: 'string', description: '協力者の ID' },
+      taskIds: { type: 'array', items: { type: 'string', description: '作業の ID' }, description: '問い合わせる作業の ID（省いてよい）' },
+    },
+    required: ['projectId', 'partnerId'],
+  },
+  returns: {
+    properties: {
+      ...common('available', 'reason', 'untrusted'),
+      partner: opt(rStr('協力者の呼び方', { label: true })), name: opt(rStr('協力者の名前（宛名に使う）')), company: opt(rStr('協力者の会社の名前（社内の人なら空）')),
+      project: opt(rStr('プロジェクトの名前')), contactName: opt(rStr('窓口（差出人）の名前')),
+      tasks: opt(rArr(rObj({ title: rStr('作業の題名', { label: true }), dueOn: rStr('期日（YYYY-MM-DD）', { nullable: true }), status: rStr('状態') }, '作業 1 つ'), '問い合わせる作業')),
+      taskIds: opt(rArr(rStr('作業の ID'), '問い合わせる作業の ID（project.partner_send に渡す）')),
+      sentToday: opt(rBool('今日はもう問い合わせを送っているか')),
+    },
+  },
+  async invoke(args, ctx) {
+    const service = await serviceOf(ctx);
+    if (!service) return UNAVAILABLE;
+    const ids = Array.isArray(args['taskIds']) ? args['taskIds'].map(str).filter(Boolean) : [];
+    const r = await service.partnerContext(who(ctx), str(args['projectId']), str(args['partnerId']), ids);
+    if (!r.ok) return { available: false, reason: r.reason };
+    return {
+      available: true, untrusted: true, partner: r.partner.label, name: r.partner.name, company: r.partner.company, project: r.project, contactName: r.contactName,
+      tasks: r.tasks.map((t) => ({ title: t.title, dueOn: t.dueOn, status: t.status })), taskIds: r.tasks.map((t) => t.id), sentToday: r.sentToday,
+    };
+  },
+};
+
+/**
+ * 協力者に問い合わせのメールを送る（業務「協力者に問い合わせる」の送る段。承認の直後だけ。第62.19.2節）。
+ *
+ * @remarks
+ * 危険度 `external-send`（相手に届く）。**承認ステップの直後のステップでしか呼べない**（基盤が強制する。第9.4節）。
+ * 宛先は協力者の記録から決め、AI に選ばせない。協力者ごとに 1 日 1 通まで。送ったスレッドを覚え、返事を読む（第62.19.3節）
+ */
+export const projectPartnerSend: Tool = {
+  name: 'project.partner_send',
+  risk: 'external-send',
+  activityLabel: '協力者にメールを送っています',
+  helpText: '協力者に問い合わせのメールを送ります。必ずあなたの確認の後に行います',
+  description: '承認されたとおりの件名（subject）と本文（body）で、協力者（projectId・partnerId）に問い合わせのメールを送る。宛先は協力者の記録のアドレスで、こちらで決める。taskIds に問い合わせた作業の ID を渡す',
+  args: {
+    properties: {
+      projectId: { type: 'string', description: 'プロジェクトの ID' }, partnerId: { type: 'string', description: '協力者の ID' },
+      subject: { type: 'string', description: '件名' }, body: { type: 'string', description: '本文' },
+      taskIds: { type: 'array', items: { type: 'string', description: '作業の ID' }, description: '問い合わせた作業の ID' },
+    },
+    required: ['projectId', 'partnerId', 'subject', 'body'],
+  },
+  google: { scope: 'gmail.send', level: 'sensitive' },
+  returns: { properties: { ...common('source', 'available', 'reason'), sent: rBool('送れたか。false なら理由は reason'), to: opt(rStr('宛先（協力者の呼び方）')), watching: opt(rBool('返事を読めるか（スレッドが分かったか）')) } },
+  async prepare(args, ctx) {
+    const service = await serviceOf(ctx);
+    if (!service) return { kind: 'problem', reason: UNAVAILABLE.reason };
+    const c = await service.partnerMailCheck(who(ctx), str(args['projectId']), str(args['partnerId']));
+    if (!c.ok) return { kind: 'problem', reason: c.reason };
+    // 社内の人（人事の台帳）でも、アカウントの無い人へのメールは社外への送信として承認を通す（第62.19.2節）
+    return { kind: 'ready', args, audience: 'external', shown: `宛先: ${c.label} <${c.to}>`, notes: ['送ったあと、このメールへの返事だけを読んで、作業の進み具合を記録します'] };
+  },
+  async invoke(args, ctx) {
+    const source = ctx.connector.sourceFor(ctx.tenantId);
+    const service = await serviceOf(ctx);
+    if (!service) return { source, sent: false, ...UNAVAILABLE };
+    const projectId = str(args['projectId']);
+    const partnerId = str(args['partnerId']);
+    const c = await service.partnerMailCheck(who(ctx), projectId, partnerId);
+    if (!c.ok) return { source, sent: false, available: false, reason: c.reason };
+    const subject = str(args['subject']).slice(0, 300) || '作業の進み具合のおうかがい';
+    const body = str(args['body']).slice(0, 10_000);
+    if (!body) return { source, sent: false, available: false, reason: '本文がありません' };
+    const res = await ctx.connector.mail.send({ tenantId: ctx.tenantId, userId: ctx.userId }, { to: [c.to], cc: [], subject, body, replyTo: null });
+    const taskIds = Array.isArray(args['taskIds']) ? args['taskIds'].map(str).filter(Boolean) : [];
+    await service.partnerMailSent(who(ctx), { projectId, partnerId, subject, threadId: res.threadId ?? null, taskIds });
+    return { source, available: true, sent: true, to: c.label, watching: !!res.threadId };
+  },
+};
+
+/** Google スプレッドシートの URL か ID から、ID を取り出す。 */
+const spreadsheetIdOf = (v: string) => v.match(/\/spreadsheets\/d\/([A-Za-z0-9_-]{10,})/)?.[1] ?? (/^[A-Za-z0-9_-]{20,200}$/.test(v) ? v : '');
+
+/**
+ * ほかの道具の表（Backlog の課題の CSV・Excel・Google スプレッドシート）をプロジェクトにする（第62.19.4節。Q-636）。
+ *
+ * @remarks 危険度 `write-internal`（プロジェクトと作業を作る。読むのは依頼者のファイルか、依頼者が開けるスプレッドシートだけ）
+ */
+export const projectImport: Tool = {
+  name: 'project.import',
+  risk: 'write-internal',
+  activityLabel: '表を取り込んでいます',
+  helpText: 'Backlog や Excel、Google スプレッドシートの工程表を、プロジェクトの作業として取り込みます',
+  description: [
+    '「この表をプロジェクトにして」「Backlog の課題を取り込んで」と、表のファイル（CSV・Excel）か Google スプレッドシートの URL を渡されたときに呼ぶ。',
+    'fileId にファイルの ID、url にスプレッドシートの URL を渡す。project にプロジェクトの名前を渡すとそこに足し（同じ題名の作業は足さない）、無ければ新しいプロジェクトにする（name に名前の案）。',
+    '列の意味はこちらで決める。読めなかった行と、会社の人に当たらなかった名前を返すので、そのまま伝える',
+  ].join(''),
+  args: {
+    properties: {
+      fileId: { type: 'string', description: '表のファイル（CSV・Excel）の ID' },
+      url: { type: 'string', description: 'Google スプレッドシートの URL' },
+      project: { type: 'string', description: '足す先のプロジェクトの名前（新しく作るなら空）' },
+      name: { type: 'string', description: '新しく作るプロジェクトの名前（言われたときだけ）' },
+    },
+  },
+  returns: {
+    properties: {
+      ...common('available', 'reason', 'candidates'),
+      name: opt(rStr('プロジェクトの名前', { label: true })), created: opt(rBool('新しく作ったか')), tasks: opt(rNum('取り込んだ作業の数')), milestones: opt(rNum('取り込んだ節目の数')),
+      duplicates: opt(rNum('同じ題名の作業があり、足さなかった数')),
+      skipped: opt(rArr(rStr('行の番号と理由'), '読めなかった行（50 件まで）')), unknownPeople: opt(rArr(rStr('名前'), '会社の人に当たらず、担当を空にした名前')),
+      path: opt(rStr('プロジェクトの画面の場所')),
+    },
+  },
+  async invoke(args, ctx) {
+    const service = await serviceOf(ctx);
+    if (!service) return UNAVAILABLE;
+    let projectId: string | undefined;
+    if (str(args['project'])) {
+      const pr = await projectByName(service, ctx, str(args['project']));
+      if (!pr.project) return pr.result;
+      projectId = pr.project.id;
+    }
+    let rows: (string | number | boolean | null)[][] = [];
+    let fileName = '';
+    const fileId = str(args['fileId']);
+    const sheetId = spreadsheetIdOf(str(args['url']));
+    if (fileId) {
+      const f = await loadFile(ctx.repo, ctx.files, ctx.tenantId, fileId, { id: ctx.userId, roles: [] });
+      if (!f) return { available: false, reason: 'ファイルが見つかりません' };
+      if (f.meta.kind !== 'xlsx' && f.meta.kind !== 'csv') return { available: false, reason: `表として読めない形式です: ${f.meta.kind}` };
+      rows = (await readSheet(f.bytes, f.meta.kind, { maxRows: 2000 })).rows;
+      fileName = f.meta.name;
+    } else if (sheetId) {
+      const got = await ctx.connector.sheets.read({ tenantId: ctx.tenantId, userId: ctx.userId }, { spreadsheetId: sheetId, maxRows: 2000 }).catch(() => null);
+      if (!got) return { available: false, reason: 'スプレッドシートを開けませんでした。M2Office から開けるように、ファイルを選び直してください' };
+      rows = got.values;
+      fileName = got.file.name;
+    } else return { available: false, reason: '取り込む表（ファイルかスプレッドシートの URL）を渡してください' };
+    const r = await service.importTable(who(ctx), { rows, fileName, ...(projectId ? { projectId } : {}), ...(str(args['name']) ? { name: str(args['name']) } : {}) });
+    if (!r.ok) return { available: false, reason: r.reason };
+    return {
+      available: true, name: r.name, created: r.created, tasks: r.tasks, milestones: r.milestones, duplicates: r.duplicates,
+      skipped: r.skipped.map((x) => `${x.row} 行目: ${x.reason}`), unknownPeople: r.unknownPeople, path: projectPath(r.projectId),
+    };
+  },
+};
+
+/**
+ * 作業の表を CSV にする（ほかの道具に読ませる。第62.19.5節。Q-637）。依頼者のファイルとして作る。
+ *
+ * @remarks 危険度 `write-internal`（依頼者のファイルを 1 つ作る。社外には送らない）
+ */
+export const projectCsv: Tool = {
+  name: 'project.csv',
+  risk: 'write-internal',
+  activityLabel: 'CSV を作っています',
+  helpText: 'プロジェクトの作業の表を CSV にします（Excel やほかの道具に読ませるとき）',
+  description: '「工程表を CSV でちょうだい」「Backlog に入れたいので CSV にして」と頼まれたときに呼ぶ。スプレッドシートや Excel が欲しいときは、書き出しの道具を使う',
+  args: { properties: { project: { type: 'string', description: 'プロジェクトの名前' } }, required: ['project'] },
+  returns: { properties: { ...common('available', 'reason', 'candidates'), fileId: opt(rStr('作ったファイルの ID')), name: opt(rStr('ファイルの名前', { label: true })) } },
+  async invoke(args, ctx) {
+    const service = await serviceOf(ctx);
+    if (!service) return UNAVAILABLE;
+    const pr = await projectByName(service, ctx, str(args['project']));
+    if (!pr.project) return pr.result;
+    const c = await service.csv(who(ctx), pr.project.id);
+    if (!c) return { available: false, reason: 'プロジェクトが見つかりません' };
+    const meta = await saveFile(ctx.repo, ctx.files, { tenantId: ctx.tenantId, ownerUserId: ctx.userId, name: c.name, kind: 'csv', bytes: c.bytes, origin: 'generated', runId: ctx.runId });
+    if (ctx.runId) {
+      await ctx.repo.createArtifact({
+        id: randomUUID(), runId: ctx.runId, tenantId: ctx.tenantId, kind: 'file:csv', title: c.name,
+        body: `${c.name}（${Math.ceil(c.bytes.byteLength / 1024)} KB）`, fileId: meta.id, createdAt: new Date().toISOString(),
+      });
+    }
+    return { available: true, fileId: meta.id, name: c.name };
+  },
+};
+
 /** プロジェクト管理のツール（組み込みのツールに足す）。 */
 export const PROJECT_TOOLS: Tool[] = [
   projectFind, projectMine, projectPlan, projectReport, projectUpdate, projectFromMeeting, projectBrief, projectForMeeting, projectLink, projectLesson, projectWeeklyPost,
-  projectCalendar, projectConsult,
+  projectCalendar, projectConsult, projectPartner, projectAskPartner, projectPartnerContext, projectPartnerSend, projectImport, projectCsv,
 ];

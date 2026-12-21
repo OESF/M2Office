@@ -1,8 +1,8 @@
 /**
- * @file プロジェクトを作る元（顧客管理の商談・販売の受注）の材料を引く（仕様書 第62.18.8節。Q-630）。
+ * @file プロジェクトの外から引くもの（作る元の商談・受注、意思決定支援、人事の台帳と名刺。仕様書 第62.18.8節・第62.18.9節・第62.19.1節）。
  *
  * 依頼者がその画面で見られるものだけを引く（利用範囲の外なら `null`）。お客様・品目・額・納期を、計画の案に渡す文にする。
- * 商談や受注の中身は書き換えない。意思決定支援への受け渡し（第62.18.9節）の口もここで作る。
+ * 商談や受注の中身は書き換えない。意思決定支援への受け渡し（第62.18.9節）の口と、協力者を人事の台帳と名刺に結ぶ口（第62.19.1節）もここで作る。
  */
 
 import type { ProjectSourceKind, SalesOrder } from '@m2office/shared';
@@ -80,6 +80,72 @@ export function projectDecisionsFrom(service: DecisionService, access: Access) {
     outcome: async (who: ProjectViewer, id: string): Promise<{ status: string; verdict: string | null } | null> => {
       const d = await service.detail(who, id);
       return d ? { status: d.session.status, verdict: d.session.report?.verdict ?? null } : null;
+    },
+  };
+}
+
+/** 人事の台帳の 1 人（協力者に結ぶのに要るところだけ。第62.19.1節）。 */
+export interface ProjectStaff {
+  id: string;
+  name: string;
+  /** 呼び名（空なら無い）。 */
+  callName: string;
+  email: string;
+  /** M2Office の利用者（アカウントがあればメンバーにする）。 */
+  userId: string | null;
+  /** 辞めた日（辞めていなければ `null`）。 */
+  leftOn: string | null;
+}
+
+/**
+ * 人事の台帳から {@link ProjectStaff} を引く口を作る（第62.19.1節）。
+ *
+ * @remarks
+ * 第30.4節 H-3 の例外として、名前・呼び名・メールアドレス・アカウントとの結び付け・退職日だけを渡す（経費の精算の口と同じ考え。第57.10節）。
+ * 雇用形態・所属・給与・住所・電話は渡さない。人事・給与を使わない会社では空。事業主は除く。
+ */
+export function projectStaffFrom(
+  hrStore: { listEmployees(tenantId: string): Promise<{ id: string; name: string; callName?: string; email: string; userId: string | null; leftOn: string | null; status: string; category: string }[]> },
+  repo: { getTenantSettings(tenantId: string): Promise<{ hr: { enabled: boolean } }> },
+): { list(tenantId: string): Promise<ProjectStaff[]> } {
+  return {
+    async list(tenantId) {
+      if (!(await repo.getTenantSettings(tenantId)).hr.enabled) return [];
+      return (await hrStore.listEmployees(tenantId)).filter((e) => e.category !== 'owner')
+        .map((e) => ({ id: e.id, name: e.name, callName: e.callName ?? '', email: e.email, userId: e.userId, leftOn: e.leftOn }));
+    },
+  };
+}
+
+/** 会社で共有の名刺の 1 枚（協力者に結ぶのに要るところだけ）。 */
+export interface ProjectCard {
+  cardId: string;
+  name: string;
+  company: string;
+  email: string;
+}
+
+/**
+ * 会社で共有の名刺から、協力者に当たる 1 枚を引く口を作る（第62.19.1節）。名刺を使えない人には `null`。
+ * メールアドレスで当て、無ければ名前と会社の名前がどちらも同じ 1 枚に当てる（名前だけでは同じ人を見分けられない）。
+ */
+export function projectCardsFrom(
+  store: Pick<import('../cards/store.js').ContactStore, 'findByEmails' | 'findByNameCompany'>,
+  access: Access,
+): { find(who: ProjectViewer, q: { name: string; company: string; email: string }): Promise<ProjectCard | null> } {
+  const of = (c: { id: string; name: string; company: string; emails: string[] }): ProjectCard => ({ cardId: c.id, name: c.name, company: c.company, email: c.emails[0] ?? '' });
+  return {
+    async find(who, q) {
+      if (!(await access(who.tenantId, who.userId))) return null;
+      if (q.email) {
+        const hit = await store.findByEmails(who, 'company', [q.email.toLowerCase()]);
+        if (hit[0]) return of(hit[0]);
+      }
+      if (q.name && q.company) {
+        const hit = await store.findByNameCompany(who, 'company', q.name, q.company);
+        if (hit.length === 1) return of(hit[0]!);
+      }
+      return null;
     },
   };
 }

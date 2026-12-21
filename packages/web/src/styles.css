@@ -1757,6 +1757,7 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .hr input.grow { flex: 1 1 14em; min-width: 0; }
 .hr button.link { background: none; border: none; padding: 0; cursor: pointer; color: inherit; font-weight: 600; text-align: left; }
 .hr-panel { padding: calc(10px * var(--space-scale)); margin-bottom: calc(12px * var(--space-scale)); }
+.hr-projects ul { margin: 4px 0 8px; padding-left: 1.2em; }
 .hr-tasks { list-style: none; margin: calc(6px * var(--space-scale)) 0 0; padding: 0; }
 .hr-tasks li { padding: 3px 0; gap: 8px; }
 .hr-tasks li.overdue span { color: var(--danger); }
@@ -3959,6 +3960,7 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .projects-field { display: flex; flex-direction: column; gap: calc(2px * var(--space-scale)); min-width: 0; }
 .projects-field input:not([type="date"]) { min-width: 0; }
 .projects-days { width: 5em; }
+.projects-email { width: 16em; max-width: 100%; }
 .projects-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18em), 1fr)); gap: calc(10px * var(--space-scale)); }
 .projects-card { display: flex; flex-direction: column; gap: calc(6px * var(--space-scale)); text-align: left; font: inherit; color: inherit; cursor: pointer; min-width: 0; }
 .projects-card:hover { border-color: var(--accent); }

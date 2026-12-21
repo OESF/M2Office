@@ -1,14 +1,14 @@
 /**
  * @file プロジェクト管理の置き場（仕様書 第62.13節）。PostgreSQL（行単位の制限つき）と、テスト用のメモリ。
  *
- * プロジェクト・メンバー・作業と節目・つながり・記録・遅れ・聞き取りの日・結んだもの・本人のカレンダーに入れた予定を持つ。
+ * プロジェクト・メンバー・作業と節目・つながり・記録・遅れ・聞き取りの日・結んだもの・本人のカレンダーに入れた予定・協力者と問い合わせを持つ。
  * 文書・会議・お客様は写さず、記録の一言と ID で結ぶだけにする（第62.3節の考え方 7）。
  */
 
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import type {
-  Project, ProjectAlert, ProjectCalendarChoice, ProjectEvent, ProjectLink, ProjectMember, ProjectRole, ProjectStatus, ProjectTask, ProjectTaskRef,
+  Project, ProjectAlert, ProjectCalendarChoice, ProjectEvent, ProjectLink, ProjectMember, ProjectPartner, ProjectPartnerMail, ProjectRole, ProjectStatus, ProjectTask, ProjectTaskRef,
 } from '@m2office/shared';
 import { createPool } from '../repository/pool.js';
 
@@ -20,7 +20,16 @@ export type NewProject = Omit<Project, 'id' | 'createdAt' | 'updatedAt' | 'summa
 export type ProjectPatch = Partial<Omit<Project, 'id' | 'createdAt' | 'updatedAt' | 'createdBy'>>;
 
 /** 新しく入れる作業。 */
-export type NewProjectTask = Omit<ProjectTask, 'id' | 'createdAt' | 'updatedAt' | 'movedAt' | 'doneAt' | 'toldAt'> & { doneAt?: string | null };
+export type NewProjectTask = Omit<ProjectTask, 'id' | 'createdAt' | 'updatedAt' | 'movedAt' | 'doneAt' | 'toldAt' | 'partnerId'> & { doneAt?: string | null; partnerId?: string };
+
+/** 新しく入れる協力者。 */
+export type NewProjectPartner = Omit<ProjectPartner, 'id' | 'createdAt' | 'updatedAt' | 'leftToldAt'>;
+
+/** 直せる協力者の項目。 */
+export type ProjectPartnerPatch = Partial<Pick<ProjectPartner, 'name' | 'company' | 'email' | 'cardId' | 'hrEmployeeId' | 'contactId' | 'leftToldAt'>>;
+
+/** 送った問い合わせ。 */
+export type NewProjectPartnerMail = Omit<ProjectPartnerMail, 'id' | 'sentAt' | 'readUntil' | 'closed'> & { sentAt?: string };
 
 /** 直せる作業の項目。 */
 /** M2Office が本人のカレンダーに入れた予定 1 つ（第62.18.6節）。`itemId` は作業か節目の ID。 */
@@ -102,6 +111,21 @@ export interface ProjectStore {
   calendarEvents(tenantId: string, userId: string): Promise<ProjectCalendarEvent[]>;
   saveCalendarEvent(tenantId: string, userId: string, e: ProjectCalendarEvent): Promise<void>;
   removeCalendarEvent(tenantId: string, userId: string, itemId: string): Promise<void>;
+
+  /** プロジェクトの協力者（足した順。第62.19.1節）。 */
+  partners(tenantId: string, projectId: string): Promise<ProjectPartner[]>;
+  getPartner(tenantId: string, id: string): Promise<ProjectPartner | null>;
+  /** 人事の台帳に結んだ協力者（すべてのプロジェクト。`hrEmployeeId` を渡せば、その人だけ）。 */
+  hrPartners(tenantId: string, hrEmployeeId?: string): Promise<ProjectPartner[]>;
+  createPartner(tenantId: string, p: NewProjectPartner): Promise<string>;
+  updatePartner(tenantId: string, id: string, patch: ProjectPartnerPatch): Promise<void>;
+  /** 協力者を消す（担当だった作業は、担当が空になる）。 */
+  deletePartner(tenantId: string, id: string): Promise<void>;
+  /** 問い合わせを送ったことを残す（第62.19.2節）。 */
+  addPartnerMail(tenantId: string, m: NewProjectPartnerMail): Promise<string>;
+  /** 協力者への問い合わせ（新しい順。`partnerId` を渡せば、その人だけ）。 */
+  partnerMails(tenantId: string, q: { partnerId?: string; open?: boolean }): Promise<ProjectPartnerMail[]>;
+  updatePartnerMail(tenantId: string, id: string, patch: Partial<Pick<ProjectPartnerMail, 'readUntil' | 'closed'>>): Promise<void>;
 }
 
 const iso = (v: unknown): string | null => (v instanceof Date ? v.toISOString() : typeof v === 'string' ? v : null);
@@ -127,7 +151,7 @@ function projectOf(r: Record<string, unknown>): Project {
 function taskOf(r: Record<string, unknown>): ProjectTask {
   return {
     id: String(r['id']), projectId: String(r['project_id']), parentId: (r['parent_id'] as string | null) ?? null,
-    kind: r['kind'] as ProjectTask['kind'], title: String(r['title']), detail: String(r['detail'] ?? ''), assigneeId: String(r['assignee_id'] ?? ''),
+    kind: r['kind'] as ProjectTask['kind'], title: String(r['title']), detail: String(r['detail'] ?? ''), assigneeId: String(r['assignee_id'] ?? ''), partnerId: String(r['partner_id'] ?? ''),
     startOn: dayOf(r['start_on']), startByPerson: !!r['start_by_person'], dueOn: dayOf(r['due_on']), dueByPerson: !!r['due_by_person'],
     estimateDays: Number(r['estimate_days'] ?? 1), estimated: !!r['estimated'], status: r['status'] as ProjectTask['status'],
     blockedReason: String(r['blocked_reason'] ?? ''), remainingDays: r['remaining_days'] === null || r['remaining_days'] === undefined ? null : Number(r['remaining_days']),
@@ -135,6 +159,25 @@ function taskOf(r: Record<string, unknown>): ProjectTask {
     createdAt: iso(r['created_at'])!, updatedAt: iso(r['updated_at'])!,
   };
 }
+
+function partnerOf(r: Record<string, unknown>): ProjectPartner {
+  return {
+    id: String(r['id']), projectId: String(r['project_id']), name: String(r['name']), company: String(r['company'] ?? ''), email: String(r['email'] ?? ''),
+    cardId: (r['card_id'] as string | null) ?? null, hrEmployeeId: (r['hr_employee_id'] as string | null) ?? null, contactId: String(r['contact_id'] ?? ''),
+    leftToldAt: iso(r['left_told_at']), createdBy: String(r['created_by']), createdAt: iso(r['created_at'])!, updatedAt: iso(r['updated_at'])!,
+  };
+}
+
+function partnerMailOf(r: Record<string, unknown>): ProjectPartnerMail {
+  return {
+    id: String(r['id']), projectId: String(r['project_id']), partnerId: String(r['partner_id']), senderId: String(r['sender_id']), subject: String(r['subject'] ?? ''),
+    threadId: (r['thread_id'] as string | null) ?? null, taskIds: (r['task_ids'] as string[]) ?? [], sentAt: iso(r['sent_at'])!, readUntil: iso(r['read_until']), closed: !!r['closed'],
+  };
+}
+
+const PARTNER_COLUMNS: Record<keyof ProjectPartnerPatch, string> = {
+  name: 'name', company: 'company', email: 'email', cardId: 'card_id', hrEmployeeId: 'hr_employee_id', contactId: 'contact_id', leftToldAt: 'left_told_at',
+};
 
 function refOf(r: Record<string, unknown>): ProjectTaskRef {
   return {
@@ -160,7 +203,7 @@ function alertOf(r: Record<string, unknown>): ProjectAlert {
 
 /** 列の名前（作業の直しで使う）。 */
 const TASK_COLUMNS: Record<keyof ProjectTaskPatch, string> = {
-  parentId: 'parent_id', kind: 'kind', title: 'title', detail: 'detail', assigneeId: 'assignee_id', startOn: 'start_on', startByPerson: 'start_by_person',
+  parentId: 'parent_id', kind: 'kind', title: 'title', detail: 'detail', assigneeId: 'assignee_id', partnerId: 'partner_id', startOn: 'start_on', startByPerson: 'start_by_person',
   dueOn: 'due_on', dueByPerson: 'due_by_person', estimateDays: 'estimate_days', estimated: 'estimated', status: 'status', blockedReason: 'blocked_reason',
   remainingDays: 'remaining_days', doneAt: 'done_at', movedAt: 'moved_at', toldAt: 'told_at', sort: 'sort', origin: 'origin',
 };
@@ -276,10 +319,10 @@ export class PostgresProjectStore implements ProjectStore {
     const id = `pjt-${randomUUID()}`;
     await this.q(tenantId,
       `insert into project_tasks (id, tenant_id, project_id, parent_id, kind, title, detail, assignee_id, start_on, start_by_person, due_on, due_by_person,
-         estimate_days, estimated, status, blocked_reason, remaining_days, done_at, sort, origin)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
+         estimate_days, estimated, status, blocked_reason, remaining_days, done_at, sort, origin, partner_id)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
       [id, tenantId, t.projectId, t.parentId, t.kind, t.title, t.detail, t.assigneeId, t.startOn, t.startByPerson, t.dueOn, t.dueByPerson,
-        t.estimateDays, t.estimated, t.status, t.blockedReason, t.remainingDays, t.doneAt ?? null, t.sort, t.origin]);
+        t.estimateDays, t.estimated, t.status, t.blockedReason, t.remainingDays, t.doneAt ?? null, t.sort, t.origin, t.partnerId ?? '']);
     return id;
   }
 
@@ -420,6 +463,65 @@ export class PostgresProjectStore implements ProjectStore {
   async removeCalendarEvent(tenantId: string, userId: string, itemId: string): Promise<void> {
     await this.q(tenantId, `delete from project_calendar_events where tenant_id = $1 and user_id = $2 and item_id = $3`, [tenantId, userId, itemId]);
   }
+
+  async partners(tenantId: string, projectId: string): Promise<ProjectPartner[]> {
+    return (await this.q(tenantId, `select * from project_partners where tenant_id = $1 and project_id = $2 order by created_at limit 200`, [tenantId, projectId])).map(partnerOf);
+  }
+
+  async getPartner(tenantId: string, id: string): Promise<ProjectPartner | null> {
+    const [r] = await this.q(tenantId, `select * from project_partners where tenant_id = $1 and id = $2`, [tenantId, id]);
+    return r ? partnerOf(r) : null;
+  }
+
+  async hrPartners(tenantId: string, hrEmployeeId?: string): Promise<ProjectPartner[]> {
+    const rows = hrEmployeeId
+      ? await this.q(tenantId, `select * from project_partners where tenant_id = $1 and hr_employee_id = $2 order by created_at limit 500`, [tenantId, hrEmployeeId])
+      : await this.q(tenantId, `select * from project_partners where tenant_id = $1 and hr_employee_id is not null order by created_at limit 5000`, [tenantId]);
+    return rows.map(partnerOf);
+  }
+
+  async createPartner(tenantId: string, p: NewProjectPartner): Promise<string> {
+    const id = `pjp-${randomUUID()}`;
+    await this.q(tenantId,
+      `insert into project_partners (id, tenant_id, project_id, name, company, email, card_id, hr_employee_id, contact_id, created_by) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+      [id, tenantId, p.projectId, p.name.slice(0, 100), p.company.slice(0, 200), p.email.slice(0, 320), p.cardId, p.hrEmployeeId, p.contactId, p.createdBy]);
+    return id;
+  }
+
+  async updatePartner(tenantId: string, id: string, patch: ProjectPartnerPatch): Promise<void> {
+    const keys = Object.keys(patch) as (keyof ProjectPartnerPatch)[];
+    if (!keys.length) return;
+    const sets = keys.map((k, i) => `${PARTNER_COLUMNS[k]} = $${i + 3}`);
+    await this.q(tenantId, `update project_partners set ${sets.join(', ')}, updated_at = now() where tenant_id = $1 and id = $2`, [tenantId, id, ...keys.map((k) => patch[k])]);
+  }
+
+  async deletePartner(tenantId: string, id: string): Promise<void> {
+    await this.tx(tenantId, async (c) => {
+      await c.query(`update project_tasks set partner_id = '', updated_at = now() where tenant_id = $1 and partner_id = $2`, [tenantId, id]);
+      await c.query(`delete from project_partners where tenant_id = $1 and id = $2`, [tenantId, id]);
+    });
+  }
+
+  async addPartnerMail(tenantId: string, m: NewProjectPartnerMail): Promise<string> {
+    const id = `pjm-${randomUUID()}`;
+    await this.q(tenantId,
+      `insert into project_partner_mails (id, tenant_id, project_id, partner_id, sender_id, subject, thread_id, task_ids, sent_at) values ($1, $2, $3, $4, $5, $6, $7, $8, coalesce($9::timestamptz, now()))`,
+      [id, tenantId, m.projectId, m.partnerId, m.senderId, m.subject.slice(0, 300), m.threadId ? m.threadId.slice(0, 300) : null, m.taskIds, m.sentAt ?? null]);
+    return id;
+  }
+
+  async partnerMails(tenantId: string, q: { partnerId?: string; open?: boolean }): Promise<ProjectPartnerMail[]> {
+    const where = ['tenant_id = $1'];
+    const params: unknown[] = [tenantId];
+    if (q.partnerId) { params.push(q.partnerId); where.push(`partner_id = $${params.length}`); }
+    if (q.open) where.push('closed = false');
+    return (await this.q(tenantId, `select * from project_partner_mails where ${where.join(' and ')} order by sent_at desc limit 500`, params)).map(partnerMailOf);
+  }
+
+  async updatePartnerMail(tenantId: string, id: string, patch: Partial<Pick<ProjectPartnerMail, 'readUntil' | 'closed'>>): Promise<void> {
+    if (patch.readUntil !== undefined) await this.q(tenantId, `update project_partner_mails set read_until = $3 where tenant_id = $1 and id = $2`, [tenantId, id, patch.readUntil]);
+    if (patch.closed !== undefined) await this.q(tenantId, `update project_partner_mails set closed = $3 where tenant_id = $1 and id = $2`, [tenantId, id, patch.closed]);
+  }
 }
 
 /** テスト用のメモリの置き場。 */
@@ -517,7 +619,7 @@ export class MemoryProjectStore implements ProjectStore {
 
   async createTask(tenantId: string, t: NewProjectTask): Promise<string> {
     const id = this.id('pjt');
-    this.taskRows.set(id, { ...t, doneAt: t.doneAt ?? null, toldAt: null, id, tenantId, movedAt: this.now(), createdAt: this.now(), updatedAt: this.now() });
+    this.taskRows.set(id, { ...t, partnerId: t.partnerId ?? '', doneAt: t.doneAt ?? null, toldAt: null, id, tenantId, movedAt: this.now(), createdAt: this.now(), updatedAt: this.now() });
     return id;
   }
 
@@ -646,5 +748,58 @@ export class MemoryProjectStore implements ProjectStore {
 
   async removeCalendarEvent(tenantId: string, userId: string, itemId: string): Promise<void> {
     this.calendarRows.delete(`${tenantId}|${userId}|${itemId}`);
+  }
+
+  readonly partnerRows = new Map<string, ProjectPartner & { tenantId: string }>();
+  readonly partnerMailRows = new Map<string, ProjectPartnerMail & { tenantId: string }>();
+
+  async partners(tenantId: string, projectId: string): Promise<ProjectPartner[]> {
+    return [...this.partnerRows.values()].filter((p) => p.tenantId === tenantId && p.projectId === projectId && this.projects.has(p.projectId))
+      .map(({ tenantId: _t, ...p }) => p);
+  }
+
+  async getPartner(tenantId: string, id: string): Promise<ProjectPartner | null> {
+    const p = this.partnerRows.get(id);
+    if (!p || p.tenantId !== tenantId || !this.projects.has(p.projectId)) return null;
+    const { tenantId: _t, ...rest } = p;
+    return rest;
+  }
+
+  async hrPartners(tenantId: string, hrEmployeeId?: string): Promise<ProjectPartner[]> {
+    return [...this.partnerRows.values()].filter((p) => p.tenantId === tenantId && p.hrEmployeeId && (!hrEmployeeId || p.hrEmployeeId === hrEmployeeId) && this.projects.has(p.projectId))
+      .map(({ tenantId: _t, ...p }) => p);
+  }
+
+  async createPartner(tenantId: string, p: NewProjectPartner): Promise<string> {
+    const id = this.id('pjp');
+    this.partnerRows.set(id, { ...p, id, tenantId, leftToldAt: null, createdAt: this.now(), updatedAt: this.now() });
+    return id;
+  }
+
+  async updatePartner(tenantId: string, id: string, patch: ProjectPartnerPatch): Promise<void> {
+    const p = this.partnerRows.get(id);
+    if (p && p.tenantId === tenantId) this.partnerRows.set(id, { ...p, ...patch, updatedAt: this.now() });
+  }
+
+  async deletePartner(tenantId: string, id: string): Promise<void> {
+    if (this.partnerRows.get(id)?.tenantId !== tenantId) return;
+    for (const [k, t] of this.taskRows) if (t.tenantId === tenantId && t.partnerId === id) this.taskRows.set(k, { ...t, partnerId: '' });
+    this.partnerRows.delete(id);
+  }
+
+  async addPartnerMail(tenantId: string, m: NewProjectPartnerMail): Promise<string> {
+    const id = this.id('pjm');
+    this.partnerMailRows.set(id, { ...m, sentAt: m.sentAt ?? this.now(), id, tenantId, readUntil: null, closed: false });
+    return id;
+  }
+
+  async partnerMails(tenantId: string, q: { partnerId?: string; open?: boolean }): Promise<ProjectPartnerMail[]> {
+    return [...this.partnerMailRows.values()].filter((m) => m.tenantId === tenantId && (!q.partnerId || m.partnerId === q.partnerId) && (!q.open || !m.closed) && this.partnerRows.has(m.partnerId))
+      .sort((a, b) => b.sentAt.localeCompare(a.sentAt)).map(({ tenantId: _t, ...m }) => m);
+  }
+
+  async updatePartnerMail(tenantId: string, id: string, patch: Partial<Pick<ProjectPartnerMail, 'readUntil' | 'closed'>>): Promise<void> {
+    const m = this.partnerMailRows.get(id);
+    if (m && m.tenantId === tenantId) this.partnerMailRows.set(id, { ...m, ...patch });
   }
 }

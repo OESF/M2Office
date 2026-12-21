@@ -4,10 +4,11 @@
  * - 計画の案と書く欄の読み取りは AI が行い、日付と遅れはプログラムが計算する（第62.5節・第62.7節）
  * - 期日・終わりの姿・メンバー・見られる人を変えられるのは責任者だけ（処理が確かめる）
  * - 人ごとの数（作業の数・遅れの数）は返さない（第62.12節）
+ * - 協力者（社外の人と、アカウントの無い社内の人）・表の取り込み・CSV の書き出し（第62.19節）
  */
 
 import { Hono, type Context } from 'hono';
-import { AI_NOT_CONFIGURED_MESSAGE, aiAvailable, withAiUsage } from '@m2office/core';
+import { AI_NOT_CONFIGURED_MESSAGE, aiAvailable, readSheet, withAiUsage } from '@m2office/core';
 import { PROJECT_STATUS_LABELS, PROJECT_TASK_STATUS_LABELS, type ProjectStatus, type ProjectTaskStatus, type ProjectVisibility } from '@m2office/shared';
 import type { AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
@@ -19,6 +20,8 @@ const day = (v: unknown): string | null | undefined =>
   v === null || v === '' ? null : typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) ? v : undefined;
 const strings = (v: unknown, n: number) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').map((x) => x.trim()).filter(Boolean).slice(0, n) : undefined);
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+/** 取り込む表の大きさの上限（5 MB） */
+const IMPORT_MAX_BYTES = 5 * 1024 * 1024;
 
 /**
  * プロジェクト管理の API（ログインの後）。
@@ -105,6 +108,7 @@ export function projectsRoute(deps: AppDeps) {
       ...(typeof b['title'] === 'string' ? { title: b['title'] } : {}),
       ...(typeof b['detail'] === 'string' ? { detail: b['detail'] } : {}),
       ...(typeof b['assigneeId'] === 'string' ? { assigneeId: b['assigneeId'] } : {}),
+      ...(typeof b['partnerId'] === 'string' && (b['partnerId'] === '' || ID.test(b['partnerId'])) ? { partnerId: b['partnerId'] } : {}),
       ...(day(b['startOn']) !== undefined && 'startOn' in b ? { startOn: day(b['startOn'])! } : {}),
       ...(day(b['dueOn']) !== undefined && 'dueOn' in b ? { dueOn: day(b['dueOn'])! } : {}),
       ...(num(b['estimateDays']) !== undefined ? { estimateDays: num(b['estimateDays'])! } : {}),
@@ -131,6 +135,80 @@ export function projectsRoute(deps: AppDeps) {
   });
 
   /** プロジェクト 1 件の中身（ゴール・メンバー・作業・つながり・記録・遅れ）。 */
+  /** ほかの道具の表（CSV・Excel）を取り込む（第62.19.4節）。`projectId` があればそこに足し、無ければ新しいプロジェクトにする。 */
+  app.post('/import', async (c) => {
+    const form = await c.req.parseBody();
+    const f = form['file'];
+    if (!(f instanceof File)) return c.json({ error: 'ファイルを選んでください' }, 400);
+    if (f.size > IMPORT_MAX_BYTES) return c.json({ error: 'ファイルが大きすぎます（5 MB まで）' }, 413);
+    const projectId = str(form['projectId']);
+    if (projectId && !ID.test(projectId)) return notFound(c);
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    const kind = (bytes[0] === 0x50 && bytes[1] === 0x4b) || /\.xlsx$/i.test(f.name) ? 'xlsx' : 'csv';
+    let rows;
+    try {
+      rows = (await readSheet(bytes, kind, { maxRows: 2000 })).rows;
+    } catch {
+      return c.json({ error: '表として読めませんでした（CSV か Excel のファイルを選んでください）' }, 400);
+    }
+    const r = await withAiUsage({ purpose: 'projects:import' }, () => service.importTable(who(c), { rows, fileName: f.name, ...(projectId ? { projectId } : {}) }));
+    return r.ok ? c.json(r) : c.json({ error: r.reason }, 400);
+  });
+
+  /** 協力者を直す（メンバー。第62.19.1節）。 */
+  app.patch('/partners/:partnerId', async (c) => {
+    const id = c.req.param('partnerId');
+    if (!ID.test(id)) return notFound(c);
+    const b = await body(c);
+    const r = await service.updatePartner(who(c), id, {
+      ...(typeof b['name'] === 'string' ? { name: b['name'] } : {}), ...(typeof b['company'] === 'string' ? { company: b['company'] } : {}),
+      ...(typeof b['email'] === 'string' ? { email: b['email'] } : {}), ...(typeof b['contactId'] === 'string' ? { contactId: b['contactId'] } : {}),
+    });
+    return r === 'ok' ? c.json({ ok: true }) : r === 'bad-email' ? c.json({ error: 'メールアドレスの形が正しくありません' }, 400)
+      : r === 'refused' ? c.json({ error: 'このプロジェクトのメンバーだけが直せます' }, 403) : notFound(c);
+  });
+
+  /** 協力者を外す（メンバー。担当だった作業は担当が空になる）。 */
+  app.delete('/partners/:partnerId', async (c) => {
+    const id = c.req.param('partnerId');
+    if (!ID.test(id)) return notFound(c);
+    const r = await service.removePartner(who(c), id);
+    return r === 'ok' ? c.json({ ok: true }) : r === 'refused' ? c.json({ error: 'このプロジェクトのメンバーだけが外せます' }, 403) : notFound(c);
+  });
+
+  /** 作業の表を CSV で書き出す（BOM 付きの UTF-8。第62.19.5節）。 */
+  app.get('/:id/export.csv', async (c) => {
+    const id = c.req.param('id');
+    if (!ID.test(id)) return notFound(c);
+    const r = await service.csv(who(c), id);
+    if (!r) return notFound(c);
+    return new Response(Buffer.from(r.bytes), {
+      headers: {
+        'content-type': 'text/csv; charset=utf-8', 'x-content-type-options': 'nosniff',
+        'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(r.name)}`, 'cache-control': 'no-store',
+      },
+    });
+  });
+
+  /** 協力者を足す（メンバー。人事の台帳と会社の名刺に当たれば結ぶ）。 */
+  app.post('/:id/partners', async (c) => {
+    const id = c.req.param('id');
+    if (!ID.test(id)) return notFound(c);
+    const b = await body(c);
+    const r = await service.addPartner(who(c), id, { name: str(b['name']), company: str(b['company']), email: str(b['email']), ...(ID.test(str(b['contactId'])) ? { contactId: str(b['contactId']) } : {}) });
+    return r.ok ? c.json({ partner: r.partner, created: r.created, linked: r.linked }) : c.json({ error: r.reason, ...(r.userId ? { userId: r.userId } : {}) }, 400);
+  });
+
+  /** 協力者に問い合わせのメールを下書きする（窓口か責任者。送るのは承認の後。第62.19.2節）。 */
+  app.post('/:id/partners/:partnerId/ask', async (c) => {
+    const id = c.req.param('id');
+    const partnerId = c.req.param('partnerId');
+    if (!ID.test(id) || !ID.test(partnerId)) return notFound(c);
+    const b = await body(c);
+    const r = await service.askPartner(who(c), id, partnerId, (strings(b['taskIds'], 20) ?? []).filter((x) => ID.test(x)));
+    return r.ok ? c.json({ ok: true }) : c.json({ error: r.reason }, 400);
+  });
+
   app.get('/:id', async (c) => {
     const id = c.req.param('id');
     if (!ID.test(id)) return notFound(c);
@@ -195,7 +273,7 @@ export function projectsRoute(deps: AppDeps) {
     const title = str(b['title']);
     if (!title) return c.json({ error: '題名を入れてください' }, 400);
     const taskId = await service.addTask(who(c), id, {
-      title, kind: b['kind'] === 'milestone' ? 'milestone' : 'task', assigneeId: str(b['assigneeId']),
+      title, kind: b['kind'] === 'milestone' ? 'milestone' : 'task', assigneeId: str(b['assigneeId']), ...(ID.test(str(b['partnerId'])) ? { partnerId: str(b['partnerId']) } : {}),
       startOn: day(b['startOn']) ?? null, dueOn: day(b['dueOn']) ?? null,
       ...(num(b['estimateDays']) !== undefined ? { estimateDays: num(b['estimateDays'])! } : {}),
       parentId: str(b['parentId']) || null, after: (strings(b['after'], 20) ?? []).filter((x) => ID.test(x)), detail: str(b['detail']),
