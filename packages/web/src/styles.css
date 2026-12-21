@@ -3926,7 +3926,8 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .crm table th, .crm table td { white-space: nowrap; }
 .crm table td.crm-wrap { white-space: normal; min-width: 9em; }
 .crm-consent p { margin: 0 0 8px; }
-.crm-account-head h3 { margin: 0; flex: 1 1 auto; min-width: 0; }
+.crm-account-head { flex-wrap: wrap; }
+.crm-account-head h3 { margin: 0; flex: 1 1 12em; min-width: 0; overflow-wrap: anywhere; }
 .crm-summary { margin: 0; }
 .crm-timeline { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .crm-timeline li { overflow-wrap: anywhere; }
@@ -3937,3 +3938,9 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .crm-deal-head strong { flex: 1 1 12em; min-width: 0; overflow-wrap: anywhere; }
 .crm-deal-head select { max-width: 100%; }
 .crm-add-followup input:first-child, .crm-merge input { flex: 1 1 16em; min-width: 0; }
+.crm-form { flex-wrap: wrap; align-items: flex-end; }
+.crm-form > input:not([type="date"]) { flex: 1 1 14em; min-width: 0; }
+.crm-field { display: flex; flex-direction: column; gap: 2px; }
+.crm-field input { width: 9em; max-width: 100%; }
+.crm-write textarea { width: 100%; box-sizing: border-box; min-height: 4.5em; resize: vertical; font: inherit; padding: 8px 10px;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--input-bg); color: inherit; }

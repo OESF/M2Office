@@ -285,6 +285,7 @@ const ACTION_LABELS: Record<string, string> = {
   'expenses.allow_phone': 'アカウントの無い人の経費の入力を許した',
   'expenses.revoke_phone': 'アカウントの無い人の経費の入力を取り消した',
   'crm.talk': 'お客様との出来事を記録した',
+  'crm.account_add': 'お客様を足した',
   'crm.deal': '商談を直した',
   'crm.account': 'お客様を直した',
   'crm.merge': 'お客様をまとめた',

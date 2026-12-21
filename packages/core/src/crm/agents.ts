@@ -167,7 +167,7 @@ export const CRM_AGENTS: AgentDefinition[] = [CRM_ASSIST, CRM_FOLLOWUP_MAIL];
 export const CRM_PACKAGE: ExtensionPackage = {
   manifest: {
     id: CRM_EXTENSION_ID,
-    name: 'お客様',
+    name: '顧客管理',
     version: CRM_EXTENSION_VERSION,
     description: 'お客様ごとの経緯と商談を AI がまとめ、次にやることを知らせます',
     publisher: { name: 'M2Office', verified: true },

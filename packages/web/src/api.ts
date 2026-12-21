@@ -13,7 +13,7 @@ import type { CompanyDesignView, MailOverview, MailThreadDetail, SiteEditView, S
 import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from '@m2office/shared';
 import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, ReceptionPurpose, ReceptionResponseKind, ReceptionSettings, ReceptionVisitView } from '@m2office/shared';
 import type { ExpenseCategory, ExpenseFareResult, ExpenseItem, ExpenseOutsidePerson, ExpensePass, ExpensePerson, ExpenseRulesView, ExpensesSettings } from '@m2office/shared';
-import type { CrmAccount, CrmAccountStatus, CrmDeal, CrmEvent, CrmFollowup, CrmLinkKind, CrmLostReason, CrmRecordConsent, CrmStageSet } from '@m2office/shared';
+import type { CrmAccount, CrmAccountStatus, CrmDeal, CrmEvent, CrmFollowup, CrmLinkKind, CrmLostReason, CrmManualEventKind, CrmRecordConsent, CrmStageSet } from '@m2office/shared';
 import type { ExportExternalView, ExportOptionsView, ExportRequest, ExportResultView, ExportSourceKind } from '@m2office/shared';
 import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint, NodeSecurityNotice, DeliveryView, DataRecipient, InventoryMarketCheck, InventoryUsageRow, InventoryWeeklyUsage, CardCorners, CardEnglish, LibraryFacets, LibraryItem, LibraryGraph, LibraryItemPage, LibraryItemView, LibraryMailState, LibraryProgress, LibraryShareScope, PrintDesign, PrintDesignDetailView, PrintKind, PrintSize, PrintState,
   Approval, Artifact, Brief, InventoryOrder, Notification, Run, RunStep, Schedule, ScheduleRule, Tenant,
@@ -2647,8 +2647,14 @@ export const api = {
     merge: (id: string, intoId: string) => call<{ ok: true }>(`/crm/accounts/${encodeURIComponent(id)}/merge`, { method: 'POST', body: JSON.stringify({ intoId }) }),
     separate: (id: string) => call<{ ok: true }>(`/crm/accounts/${encodeURIComponent(id)}/separate`, { method: 'POST', body: '{}' }),
     addFollowup: (id: string, f: { title: string; dueOn: string }) => call<{ id: string }>(`/crm/accounts/${encodeURIComponent(id)}/followups`, { method: 'POST', body: JSON.stringify(f) }),
+    /** お客様を手で足す（同じ名前のお客様がいれば、それを返す）。 */
+    addAccount: (a: { name: string; kind: 'company' | 'person' }) => call<{ id: string; existed: boolean }>('/crm/accounts', { method: 'POST', body: JSON.stringify(a) }),
+    /** 「書く」欄。打った一言を AI が出来事・商談・次にやることに振り分ける。 */
+    write: (id: string, text: string) => call<{ done: string[]; read: boolean }>(`/crm/accounts/${encodeURIComponent(id)}/write`, { method: 'POST', body: JSON.stringify({ text }) }),
+    addEvent: (id: string, e: { kind: CrmManualEventKind; on: string; summary: string }) => call<{ ok: true }>(`/crm/accounts/${encodeURIComponent(id)}/events`, { method: 'POST', body: JSON.stringify(e) }),
+    addDeal: (id: string, d: { title: string; amount: number | null; expectedOn: string | null; probability: number | null }) => call<{ id: string }>(`/crm/accounts/${encodeURIComponent(id)}/deals`, { method: 'POST', body: JSON.stringify(d) }),
     deals: (open?: boolean) => call<{ deals: CrmDeal[]; stages: CrmStageSet; owners: CrmOwnerTotal[] }>(`/crm/deals${open === undefined ? '' : `?open=${open}`}`),
-    updateDeal: (id: string, patch: { stage?: string; amount?: number | null; expectedOn?: string | null; probability?: number; nextStep?: string; outcome?: 'won' | 'lost'; lostReason?: CrmLostReason; note?: string; ownerId?: string }) =>
+    updateDeal: (id: string, patch: { title?: string; stage?: string; amount?: number | null; expectedOn?: string | null; probability?: number; nextStep?: string; outcome?: 'won' | 'lost'; lostReason?: CrmLostReason; note?: string; ownerId?: string }) =>
       call<{ ok: true }>(`/crm/deals/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
     followups: (q: { all?: boolean; done?: boolean } = {}) => call<{ followups: CrmFollowup[] }>(`/crm/followups?${q.all ? 'all=1&' : ''}${q.done ? 'done=1' : ''}`),
     finish: (id: string, drop = false) => call<{ ok: true }>(`/crm/followups/${encodeURIComponent(id)}/done`, { method: 'POST', body: JSON.stringify({ drop }) }),

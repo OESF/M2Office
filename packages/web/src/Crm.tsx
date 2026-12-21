@@ -1,7 +1,8 @@
 /**
- * @file お客様との関係の画面（仕様書 第60.10節）。お客様（今動くべき順の一覧と 1 件の経緯）・商談（段階ごと）・フォロー（次にやること）。
+ * @file 顧客管理の画面（仕様書 第60.10節）。お客様（今動くべき順の一覧と 1 件の経緯）・商談（段階ごと）・フォロー（次にやること）。
  *
- * 記録は AI とプログラムが付ける。入力の欄は並べず、人が直すのは状態・担当・段階・額・同じ会社か別の会社かだけ（第60.3節）。
+ * 記録は AI とプログラムが付ける。人は秘書に話すか、お客様の画面の「書く」に打てば、AI が出来事・商談・次にやることに振り分ける。
+ * 決まった値は欄でも入れられる（お客様・出来事・商談を足す、商談の値を直す。第60.10節）。項目を足す・並びを決める画面は作らない。
  * メールと予定を記録に使うかは、この画面を初めて開いたときに 1 度だけ聞く（第60.5.2節）。あとは秘書に言えば変えられる。
  * 説明文は常には出さない（原則 u11）。結果の知らせは押したボタンの横に出す（原則 u12）。
  * 秘書が記録を直し終えたら読み直す（`changeKey`）。
@@ -9,8 +10,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  CRM_ACCOUNT_STATUS_LABELS, CRM_LOST_REASON_LABELS,
-  type CrmAccountStatus, type CrmDeal, type CrmFollowup, type CrmLostReason, type CrmRecordConsent, type CrmStageSet,
+  CRM_ACCOUNT_STATUS_LABELS, CRM_EVENT_KIND_LABELS, CRM_LIMITS, CRM_LOST_REASON_LABELS, CRM_MANUAL_EVENT_KINDS,
+  type CrmAccountStatus, type CrmDeal, type CrmFollowup, type CrmLostReason, type CrmManualEventKind, type CrmRecordConsent, type CrmStageSet,
 } from '@m2office/shared';
 import { api, describeError, type CrmAccountDetailView, type CrmAccountRow, type CrmOwnerTotal } from './api.js';
 import { PAGE_SIZE, Pager } from './Pager.js';
@@ -24,6 +25,8 @@ const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo', y
 const dayLabel = (d: string) => { const [, m, dd] = d.slice(0, 10).split('-'); return `${Number(m)}/${Number(dd)}`; };
 const when = (iso: string) => new Date(iso).toLocaleDateString('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'numeric', day: 'numeric' });
 const yen = (n: number | null, estimated = false) => (n === null ? '—' : `${n.toLocaleString('ja-JP')} 円${estimated ? '（推定）' : ''}`);
+/** 欄の数（空なら `null`。数でなければ `undefined`）。 */
+const numberOf = (v: string): number | null | undefined => { const t = v.replace(/[,，円%％\s]/g, ''); if (!t) return null; const n = Number(t); return Number.isFinite(n) && n >= 0 ? n : undefined; };
 const STATUS_BADGE: Record<CrmAccountStatus, string> = { prospect: 'badge warn', active: 'badge ok', dormant: 'badge', none: 'badge' };
 
 type Note = { kind: 'ok' | 'error'; text: string } | null;
@@ -33,7 +36,7 @@ function NoteText({ note: given }: { note: Note }) {
 }
 
 /**
- * お客様との関係の画面。
+ * 顧客管理の画面。
  *
  * @param tab 開いているタブ（`null` はお客様）
  * @param accountId 開いているお客様（無ければ一覧）
@@ -119,6 +122,7 @@ function AccountList({ changeKey, users, onOpen }: { changeKey: string; users: {
   const t = today();
   return (
     <div className="crm-stack">
+      <AddAccount onAdded={onOpen} />
       <div className="row inquiries-filter">
         <select value={status} aria-label="状態" onChange={(e) => setStatus(e.target.value as CrmAccountStatus | '')}>
           <option value="">状態: すべて</option>
@@ -169,6 +173,7 @@ function AccountView({ id, overview, changeKey, onBack, onOpen, onOpenRun }: {
   const [mergeHits, setMergeHits] = useState<CrmAccountRow[]>([]);
   const [fTitle, setFTitle] = useState('');
   const [fDue, setFDue] = useState('');
+  const [form, setForm] = useState<'name' | 'event' | 'deal' | null>(null);
   const load = useCallback(() => {
     api.crm.account(id).then((r) => { setD(r); setError(null); if (r.account.id !== id) onOpen(r.account.id); }).catch((e) => setError(describeError(e, '読めませんでした')));
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -191,6 +196,7 @@ function AccountView({ id, overview, changeKey, onBack, onOpen, onOpenRun }: {
       <BackButton label="お客様の一覧" onClick={onBack} />
       <div className="row crm-account-head">
         <h3>{a.name}</h3>
+        <button className="btn ghost small" aria-expanded={form === 'name'} onClick={() => setForm(form === 'name' ? null : 'name')}>名前を直す</button>
         <select value={a.status} aria-label="状態" disabled={busy} onChange={(e) => void act(() => api.crm.updateAccount(a.id, { status: e.target.value as CrmAccountStatus }), '状態を変えました', '変えられませんでした')}>
           {(Object.keys(CRM_ACCOUNT_STATUS_LABELS) as CrmAccountStatus[]).map((s) => <option key={s} value={s}>{CRM_ACCOUNT_STATUS_LABELS[s]}</option>)}
         </select>
@@ -200,7 +206,15 @@ function AccountView({ id, overview, changeKey, onBack, onOpen, onOpenRun }: {
         </select>
         <NoteText note={note} />
       </div>
+      {form === 'name' && <RenameAccount name={a.name} onSave={(name) => act(async () => { await api.crm.updateAccount(a.id, { name }); setForm(null); }, '名前を直しました', '直せませんでした')} />}
       {a.summary && <p className="crm-summary">{a.summary}</p>}
+      <WriteBox accountId={a.id} onDone={load} />
+      <div className="row">
+        <button className="btn ghost small" aria-expanded={form === 'event'} onClick={() => setForm(form === 'event' ? null : 'event')}>記録を足す</button>
+        <button className="btn ghost small" aria-expanded={form === 'deal'} onClick={() => setForm(form === 'deal' ? null : 'deal')}>商談を足す</button>
+      </div>
+      {form === 'event' && <AddEvent accountId={a.id} onAdded={() => { setForm(null); load(); }} />}
+      {form === 'deal' && <AddDeal accountId={a.id} onAdded={() => { setForm(null); load(); }} />}
 
       {open.length > 0 && (
         <section className="crm-stack">
@@ -260,9 +274,10 @@ function DealRow({ deal, stages, onChanged, onOpen }: { deal: CrmDeal; stages: C
   const [note, setNote] = useState<Note>(null);
   const [busy, setBusy] = useState(false);
   const [lost, setLost] = useState<CrmLostReason | ''>('');
+  const [editing, setEditing] = useState(false);
   const save = (patch: Parameters<typeof api.crm.updateDeal>[1], ok: string) => {
     setBusy(true);
-    api.crm.updateDeal(deal.id, patch).then(() => { setNote({ kind: 'ok', text: ok }); onChanged(); })
+    api.crm.updateDeal(deal.id, patch).then(() => { setNote({ kind: 'ok', text: ok }); setEditing(false); onChanged(); })
       .catch((e) => setNote({ kind: 'error', text: describeError(e, '直せませんでした') })).finally(() => setBusy(false));
   };
   return (
@@ -273,8 +288,10 @@ function DealRow({ deal, stages, onChanged, onOpen }: { deal: CrmDeal; stages: C
         <select value={deal.stage} aria-label="段階" disabled={busy || deal.outcome !== null} onChange={(e) => save({ stage: e.target.value }, '段階を変えました')}>
           {stages.stages.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
         </select>
+        <button className="btn ghost small" aria-expanded={editing} onClick={() => setEditing(!editing)}>直す</button>
         <NoteText note={note} />
       </div>
+      {editing && <EditDeal deal={deal} busy={busy} onSave={(patch) => save(patch, '商談を直しました')} />}
       <div className="row small">
         <span>見込み {yen(deal.amount, deal.amountEstimated)}</span>
         <span title={deal.probabilityBasis}>確度 {deal.probability}%</span>
@@ -293,6 +310,157 @@ function DealRow({ deal, stages, onChanged, onOpen }: { deal: CrmDeal; stages: C
           {lost && <button className="btn ghost small" disabled={busy} onClick={() => save({ outcome: 'lost', lostReason: lost }, 'まとまらなかったにしました')}>決める</button>}
         </div>
       )}
+    </div>
+  );
+}
+
+/** お客様を手で足す（同じ名前のお客様がいれば、それを開く）。 */
+function AddAccount({ onAdded }: { onAdded: (id: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState('');
+  const [kind, setKind] = useState<'company' | 'person'>('company');
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<Note>(null);
+  if (!open) return <div className="row"><button className="btn ghost small" onClick={() => setOpen(true)}>お客様を足す</button></div>;
+  const add = () => {
+    setBusy(true);
+    api.crm.addAccount({ name: name.trim(), kind }).then((r) => onAdded(r.id))
+      .catch((e) => setNote({ kind: 'error', text: describeError(e, '足せませんでした') })).finally(() => setBusy(false));
+  };
+  return (
+    <div className="row crm-form">
+      <input value={name} placeholder="会社の名前か、個人の名前" aria-label="お客様の名前" maxLength={CRM_LIMITS.nameChars} autoFocus
+        onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && name.trim() && !e.nativeEvent.isComposing) add(); }} />
+      <select value={kind} aria-label="会社か個人" onChange={(e) => setKind(e.target.value as 'company' | 'person')}>
+        <option value="company">会社</option>
+        <option value="person">個人</option>
+      </select>
+      <button className="btn small" disabled={busy || !name.trim()} onClick={add}>足す</button>
+      <button className="btn ghost small" disabled={busy} onClick={() => { setOpen(false); setName(''); }}>キャンセル</button>
+      <NoteText note={note} />
+    </div>
+  );
+}
+
+/** お客様の名前を直す。 */
+function RenameAccount({ name: current, onSave }: { name: string; onSave: (name: string) => void }) {
+  const [name, setName] = useState(current);
+  const changed = name.trim() !== '' && name.trim() !== current;
+  return (
+    <div className="row crm-form">
+      <input value={name} aria-label="お客様の名前" maxLength={CRM_LIMITS.nameChars} onChange={(e) => setName(e.target.value)} />
+      <button className="btn small" disabled={!changed} onClick={() => onSave(name.trim())}>保存</button>
+    </div>
+  );
+}
+
+/** 「書く」欄。打った一言を AI が出来事・商談・次にやることに振り分ける。 */
+function WriteBox({ accountId, onDone }: { accountId: string; onDone: () => void }) {
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<Note>(null);
+  const write = () => {
+    setBusy(true);
+    api.crm.write(accountId, text).then((r) => {
+      setText('');
+      setNote({ kind: 'ok', text: r.read ? `${r.done.join('・')}に入れました` : 'AI が使えないため、メモとして残しました' });
+      onDone();
+    }).catch((e) => setNote({ kind: 'error', text: describeError(e, '書けませんでした') })).finally(() => setBusy(false));
+  };
+  return (
+    <div className="crm-stack crm-write">
+      <textarea value={text} rows={3} maxLength={CRM_LIMITS.writeChars} aria-label="書く" placeholder="例: 今日訪問。来月に予算が決まる。見積は 50 万円くらい"
+        onChange={(e) => setText(e.target.value)} />
+      <div className="row">
+        <button className="btn small" disabled={busy || !text.trim()} onClick={write}>{busy ? '読み取っています…' : '書く'}</button>
+        <NoteText note={note} />
+      </div>
+    </div>
+  );
+}
+
+/** 出来事を手で足す（訪問した・電話した・打ち合わせ・話した・メモ）。 */
+function AddEvent({ accountId, onAdded }: { accountId: string; onAdded: () => void }) {
+  const [kind, setKind] = useState<CrmManualEventKind>('visited');
+  const [on, setOn] = useState(today());
+  const [summary, setSummary] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<Note>(null);
+  const add = () => {
+    setBusy(true);
+    api.crm.addEvent(accountId, { kind, on, summary: summary.trim() }).then(onAdded)
+      .catch((e) => setNote({ kind: 'error', text: describeError(e, '足せませんでした') })).finally(() => setBusy(false));
+  };
+  return (
+    <div className="row crm-form">
+      <select value={kind} aria-label="種類" onChange={(e) => setKind(e.target.value as CrmManualEventKind)}>
+        {CRM_MANUAL_EVENT_KINDS.map((k) => <option key={k} value={k}>{CRM_EVENT_KIND_LABELS[k]}</option>)}
+      </select>
+      <input type="date" value={on} aria-label="日付" onChange={(e) => setOn(e.target.value)} />
+      <input value={summary} placeholder="一言" aria-label="一言" maxLength={CRM_LIMITS.noteChars} onChange={(e) => setSummary(e.target.value)} />
+      <button className="btn small" disabled={busy || !summary.trim() || !on} onClick={add}>足す</button>
+      <NoteText note={note} />
+    </div>
+  );
+}
+
+/** 商談を手で足す。 */
+function AddDeal({ accountId, onAdded }: { accountId: string; onAdded: () => void }) {
+  const [title, setTitle] = useState('');
+  const [amount, setAmount] = useState('');
+  const [expectedOn, setExpectedOn] = useState('');
+  const [probability, setProbability] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<Note>(null);
+  const amountN = numberOf(amount);
+  const probN = numberOf(probability);
+  const bad = amountN === undefined || probN === undefined || (probN !== null && probN > 100);
+  const add = () => {
+    setBusy(true);
+    api.crm.addDeal(accountId, { title: title.trim(), amount: amountN ?? null, expectedOn: expectedOn || null, probability: probN ?? null }).then(onAdded)
+      .catch((e) => setNote({ kind: 'error', text: describeError(e, '足せませんでした') })).finally(() => setBusy(false));
+  };
+  return (
+    <div className="row crm-form">
+      <input value={title} placeholder="商談の題名" aria-label="商談の題名" maxLength={CRM_LIMITS.titleChars} onChange={(e) => setTitle(e.target.value)} />
+      <DealFields amount={amount} expectedOn={expectedOn} probability={probability} onAmount={setAmount} onExpectedOn={setExpectedOn} onProbability={setProbability} />
+      <button className="btn small" disabled={busy || !title.trim() || bad} onClick={add}>足す</button>
+      <NoteText note={note} />
+    </div>
+  );
+}
+
+/** 商談の見込みの額・時期・確度の欄。 */
+function DealFields(p: { amount: string; expectedOn: string; probability: string; onAmount: (v: string) => void; onExpectedOn: (v: string) => void; onProbability: (v: string) => void }) {
+  return (
+    <>
+      <label className="crm-field"><span className="small">見込みの額（円）</span><input value={p.amount} inputMode="numeric" aria-label="見込みの額（円）" onChange={(e) => p.onAmount(e.target.value)} /></label>
+      <label className="crm-field"><span className="small">時期</span><input type="date" value={p.expectedOn} aria-label="時期" onChange={(e) => p.onExpectedOn(e.target.value)} /></label>
+      <label className="crm-field"><span className="small">確度（%）</span><input value={p.probability} inputMode="numeric" aria-label="確度（%）" onChange={(e) => p.onProbability(e.target.value)} /></label>
+    </>
+  );
+}
+
+/** 商談の題名・見込みの額・時期・確度を直す（直したところがあるときだけ保存できる）。 */
+function EditDeal({ deal, busy, onSave }: { deal: CrmDeal; busy: boolean; onSave: (patch: Parameters<typeof api.crm.updateDeal>[1]) => void }) {
+  const [title, setTitle] = useState(deal.title);
+  const [amount, setAmount] = useState(deal.amount === null ? '' : String(deal.amount));
+  const [expectedOn, setExpectedOn] = useState(deal.expectedOn ?? '');
+  const [probability, setProbability] = useState(String(deal.probability));
+  const amountN = numberOf(amount);
+  const probN = numberOf(probability);
+  const bad = !title.trim() || amountN === undefined || probN === undefined || probN === null || probN > 100;
+  const patch: Parameters<typeof api.crm.updateDeal>[1] = {
+    ...(title.trim() !== deal.title ? { title: title.trim() } : {}),
+    ...(amountN !== undefined && amountN !== deal.amount ? { amount: amountN } : {}),
+    ...((expectedOn || null) !== deal.expectedOn ? { expectedOn: expectedOn || null } : {}),
+    ...(probN !== undefined && probN !== null && probN !== deal.probability ? { probability: probN } : {}),
+  };
+  return (
+    <div className="row crm-form">
+      <input value={title} aria-label="商談の題名" maxLength={CRM_LIMITS.titleChars} onChange={(e) => setTitle(e.target.value)} />
+      <DealFields amount={amount} expectedOn={expectedOn} probability={probability} onAmount={setAmount} onExpectedOn={setExpectedOn} onProbability={setProbability} />
+      <button className="btn small" disabled={busy || bad || Object.keys(patch).length === 0} onClick={() => onSave(patch)}>保存</button>
     </div>
   );
 }

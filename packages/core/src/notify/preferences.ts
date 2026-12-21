@@ -32,7 +32,7 @@ const KIND_WORDS: [RegExp, string][] = [
   [/受付|来客|来訪/, 'reception'],
   [/経費/, 'expense'],
   [/帳簿|月の締め/, 'accounting'],
-  [/お客様|フォロー|商談/, 'crm'],
+  [/顧客管理|お客様|フォロー|商談/, 'crm'],
   [/契約/, 'contract'],
   [/問い合わせ/, 'inquiry'],
   [/会員/, 'member'],

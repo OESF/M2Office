@@ -76,7 +76,9 @@ export type CrmEventKind =
   | 'met' | 'mail_in' | 'mail_out' | 'meeting' | 'visit'
   | 'inquiry' | 'inquiry_reply' | 'inquiry_done'
   | 'quote' | 'quote_lost' | 'order' | 'delivered'
-  | 'contract' | 'talk' | 'followup_done';
+  | 'contract' | 'talk' | 'followup_done'
+  // 人が入れたもの（秘書への話・画面の「書く」と欄。第60.10節）
+  | 'visited' | 'call' | 'memo';
 
 /** 出来事の種類の呼び方。 */
 export const CRM_EVENT_KIND_LABELS: Record<CrmEventKind, string> = {
@@ -84,7 +86,13 @@ export const CRM_EVENT_KIND_LABELS: Record<CrmEventKind, string> = {
   inquiry: '問い合わせが届いた', inquiry_reply: '問い合わせに返事をした', inquiry_done: '問い合わせが済んだ',
   quote: '見積書を出した', quote_lost: '見積が失注になった', order: '受注した', delivered: '納めた',
   contract: '契約を結んだ', talk: '話した', followup_done: 'フォローを済ませた',
+  visited: '訪問した', call: '電話した', memo: 'メモ',
 };
+
+/** 人が画面の欄で入れられる出来事の種類（第60.10節）。 */
+export const CRM_MANUAL_EVENT_KINDS = ['visited', 'call', 'meeting', 'talk', 'memo'] as const;
+/** 人が入れる出来事の種類。 */
+export type CrmManualEventKind = typeof CRM_MANUAL_EVENT_KINDS[number];
 
 /** 出来事の元（第60.5.1節）。 */
 export type CrmEventSource = 'cards' | 'mail' | 'calendar' | 'reception' | 'inquiries' | 'sales' | 'contracts' | 'talk' | 'followup';
@@ -256,6 +264,8 @@ export const CRM_LIMITS = {
   titleChars: 200,
   summaryChars: 2000,
   noteChars: 2000,
+  /** 画面の「書く」欄に打てる長さ。 */
+  writeChars: 4000,
   /** 1 日に作るフォローの数（会社ごと）。 */
   followupsPerDay: 300,
   /** 1 日に作り直す一言のまとめの数（会社ごと）。 */

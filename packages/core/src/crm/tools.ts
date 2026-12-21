@@ -7,8 +7,8 @@
  */
 
 import {
-  CRM_ACCOUNT_STATUS_LABELS, CRM_LOST_REASON_LABELS,
-  type CrmAccountStatus, type CrmDeal, type CrmLostReason,
+  CRM_ACCOUNT_STATUS_LABELS, CRM_LOST_REASON_LABELS, CRM_MANUAL_EVENT_KINDS,
+  type CrmAccountStatus, type CrmDeal, type CrmLostReason, type CrmManualEventKind,
 } from '@m2office/shared';
 import type { Tool, ToolContext } from '../tools/registry.js';
 import { common, opt, rArr, rBool, rNum, rObj, rStr } from '../tools/returns.js';
@@ -20,7 +20,7 @@ export interface CrmToolContext {
   service: CrmService;
 }
 
-const UNAVAILABLE = { available: false, reason: 'お客様の記録は使えません（会社で切っているか、利用範囲の外です）' };
+const UNAVAILABLE = { available: false, reason: '顧客管理は使えません（会社で切っているか、利用範囲の外です）' };
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 const dayArg = (v: unknown): string | null => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.trim()) ? v.trim() : null);
@@ -168,7 +168,7 @@ export const crmLog: Tool = {
   args: {
     properties: {
       account: { type: 'string', description: 'お客様の名前' },
-      kind: { type: 'string', enum: ['talk', 'visit', 'meeting'], description: 'talk は電話や会話、visit はこちらから訪問、meeting は打ち合わせ' },
+      kind: { type: 'string', enum: ['visited', 'call', 'meeting', 'talk', 'memo'], description: 'visited はこちらから訪問、call は電話、meeting は打ち合わせ（来てもらったときも）、talk はそのほかの会話、memo は記録だけ' },
       summary: { type: 'string', description: '何があったかの一言（話した人の言葉を短く）' },
       at: { type: 'string', description: 'いつか（ISO 8601。省けば今）' },
       dealTitle: { type: 'string', description: '商談の題名（新しく作るとき）' },
@@ -203,7 +203,9 @@ export const crmLog: Tool = {
     const account = str(args['account']);
     const summary = str(args['summary']);
     if (!account || !summary) return { available: false, recorded: false, reason: 'お客様の名前と、何があったかが要ります' };
-    const kind = ['talk', 'visit', 'meeting'].includes(str(args['kind'])) ? str(args['kind']) as 'talk' | 'visit' | 'meeting' : 'talk';
+    // 前の形の visit（こちらから訪問）も受ける
+    const given = str(args['kind']) === 'visit' ? 'visited' : str(args['kind']);
+    const kind: CrmManualEventKind = (CRM_MANUAL_EVENT_KINDS as readonly string[]).includes(given) ? given as CrmManualEventKind : 'talk';
     const outcome = ['won', 'lost'].includes(str(args['outcome'])) ? str(args['outcome']) as 'won' | 'lost' : undefined;
     const deal = {
       ...(str(args['dealTitle']) ? { title: str(args['dealTitle']) } : {}), ...(str(args['stage']) ? { stage: str(args['stage']) } : {}),

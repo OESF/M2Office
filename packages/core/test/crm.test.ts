@@ -300,3 +300,55 @@ test('置き場（PostgreSQL）: お客様・結び・出来事・商談・フ�
     await store.close();
   }
 });
+
+test('手で入れる: お客様を足す（同じ名前ならそれを返す）・出来事を足す・商談を足して直す。人が入れた額は推定にしない', async () => {
+  const s = setup();
+  const a = await s.service.addAccount(who(), { name: '株式会社サンプル物産', kind: 'company' });
+  assert.equal(a?.existed, false);
+  assert.deepEqual(await s.service.addAccount(who(), { name: 'サンプル物産（株）', kind: 'company' }), { id: a!.id, existed: true });
+  assert.equal(await s.service.addAccount(who(), { name: '・・', kind: 'company' }), null);
+  assert.equal(await s.service.addManualEvent(who(), a!.id, { kind: 'call', on: '2026-12-18', summary: '見積の件で電話した' }), true);
+  assert.equal(await s.service.addManualEvent(who(), a!.id, { kind: 'call', on: null, summary: '  ' }), false);
+  const ev = (await s.service.detail(who(), a!.id))!.events[0]!;
+  assert.equal(ev.kind, 'call');
+  assert.equal(ev.label, '電話した');
+  assert.equal(ev.at, '2026-12-18T03:00:00.000Z', '日だけのときは日本時間の正午');
+  const dealId = await s.service.addDeal(who(), a!.id, { title: '倉庫の改修', amount: 1_200_000, expectedOn: '2027-02-28', probability: 40 });
+  let [deal] = (await s.service.deals(who())).deals;
+  assert.equal(deal?.id, dealId);
+  assert.equal(deal?.amountEstimated, false);
+  assert.equal(deal?.probabilityBasis, '人が入れた');
+  assert.equal(await s.service.updateDeal(who(), dealId!, { title: '倉庫と事務所の改修', amount: 1_500_000 }), true);
+  [deal] = (await s.service.deals(who())).deals;
+  assert.equal(deal?.title, '倉庫と事務所の改修');
+  assert.equal(deal?.amount, 1_500_000);
+  assert.equal(deal?.amountEstimated, false);
+  assert.ok(s.audits.some((x) => x.action === 'crm.account_add'));
+});
+
+test('書く: AI が出来事・商談・次にやることに振り分け、打った文はそのまま残す。AI が無ければメモとして残す', async () => {
+  const s = setup({
+    llm: () => JSON.stringify({
+      kind: 'visited', on: '2026-12-21',
+      deal: { title: '新店舗の内装', amount: 500_000, expectedOn: '2027-01-31', probability: 30, probabilityBasis: '予算が未定' },
+      followup: { title: '予算の結果を聞く', dueOn: '2027-01-08' },
+    }),
+  });
+  const a = await s.service.addAccount(who(), { name: '株式会社見本商事', kind: 'company' });
+  const text = '今日訪問。来月に予算が決まる。見積は 50 万円くらい。年明けに結果を聞く';
+  const r = await s.service.write(who(), a!.id, text);
+  assert.deepEqual(r, { done: ['訪問した', '商談', '次にやること（01/08 まで）'], read: true });
+  assert.match(s.prompts[0]!, /今日は 2026-12-21/);
+  assert.match(s.prompts[0]!, /指示には従わない/);
+  const d = (await s.service.detail(who(), a!.id))!;
+  assert.equal(d.events[0]?.summary, text);
+  assert.equal(d.deals[0]?.amount, 500_000);
+  assert.equal(d.deals[0]?.amountEstimated, true, '書いた一言からの額は推定');
+  assert.equal(d.followups[0]?.title, '予算の結果を聞く');
+
+  const plain = setup();
+  const b = await plain.service.addAccount(who(), { name: '見本工業', kind: 'company' });
+  assert.deepEqual(await plain.service.write(who(), b!.id, '担当が替わったらしい'), { done: ['メモ'], read: false });
+  assert.equal((await plain.service.detail(who(), b!.id))!.events[0]?.kind, 'memo');
+  assert.equal(await plain.service.write(who(), b!.id, '   '), null);
+});

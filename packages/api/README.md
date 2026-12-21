@@ -435,8 +435,9 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `PUT /v1/accounting/assets` ／ `DELETE …/assets/:id` ／ `POST …/assets/options` ／ `kind` | 固定資産の台帳: 入れる・直す ／ 外す ／ 選べる処理と、その年度に費用になる額（台帳には入れない）／ 買った物の種類を AI に選ばせる（`entryId` か `text`） |
 | `GET /v1/accounting/results` ／ `statements` ／ `trial` ／ `ledger` ／ `POST …/export` | 月の推移 ／ 決算書（`from`・`to` の月。貸借対照表・損益計算書・株主資本等変動計算書・キャッシュフロー計算書）／ 試算表 ／ 元帳（担当だけ）／ 帳簿の書き出し（`format`: statements・closing（決算の書類）・minutes（株主総会の議事録の下書き）・zip・yayoi・moneyforward・xlsx・pdf・archive。担当だけ） |
 | `GET /v1/accounting/advice` ／ `POST …/consult` ／ `what-if` ／ `GET …/tax` ／ `GET` ／ `POST …/notes` ／ `DELETE …/notes/:id` | 経営の相談: 月の読み（`fresh=1` で作り直す）／ 相談（`question`。税の質問なら `tax` に、結論・選べる処理・根拠のページか、聞き返す質問を返す。続きは `id` と `answers`、仕訳から聞くときは `entryId`）／ これまでの税の質問 ／ もしも（`question` か `params`）／ 会社の事情 |
-| `GET /v1/crm` ／ `PUT /v1/crm/consent` ／ `POST /v1/crm/sync` | お客様（仕様書 第60章。使える人だけ。ほかは 403）: 本人のメールと予定の答え・段階の並び・利用者 ／ 答える（`no` と `forget` で、これまでの分を消す）／ 記録の元から束ね直す（会社ごとに 1 分に 1 回まで） |
+| `GET /v1/crm` ／ `PUT /v1/crm/consent` ／ `POST /v1/crm/sync` | 顧客管理（仕様書 第60章。使える人だけ。ほかは 403）: 本人のメールと予定の答え・段階の並び・利用者 ／ 答える（`no` と `forget` で、これまでの分を消す）／ 記録の元から束ね直す（会社ごとに 1 分に 1 回まで） |
 | `GET /v1/crm/accounts` ／ `GET` ／ `PATCH /v1/crm/accounts/:id` ／ `POST …/:id/merge` ／ `POST …/:id/separate` ／ `POST …/:id/followups` | お客様の一覧（今動くべき順。名前・状態・担当で絞る）／ 1 件（まとめ・出来事・商談・フォロー・まとめた先）／ 名前・状態・担当を直す ／ 同じ会社にまとめる ／ 別の会社に戻す ／ フォローを足す |
+| `POST /v1/crm/accounts` ／ `POST …/:id/write` ／ `POST …/:id/events` ／ `POST …/:id/deals` | 手で入れる（第60.10節）: お客様を足す（同じ名前のお客様がいれば `existed: true` でそれを返す）／「書く」欄の一言を AI が出来事・商談・次にやることに振り分ける（AI が使えなければメモとして残し `read: false`）／ 出来事を足す（`visited`・`call`・`meeting`・`talk`・`memo`、日付と一言）／ 商談を足す（題名・見込みの額・時期・確度） |
 | `GET /v1/crm/deals` ／ `PATCH /v1/crm/deals/:id` | 商談（段階ごと・担当ごとの数と見込みの額）／ 段階・額・時期・確度・結びを直す |
 | `GET /v1/crm/followups` ／ `POST …/:id/done` ／ `POST …/:id/mail` | フォロー（`all=1` で全員の分）／ 済んだ・要らない ／ 業務「フォローのメール」を始める（下書き → 承認 → 送る。動いているものがあればそれを返す） |
 | `GET` ／ `POST /v1/print-designs` ／ `GET` ／ `PATCH` ／ `DELETE /v1/print-designs/:id` | 販促物の作成（仕様書 第41章）: 一覧（掲示の状態つき）／ 作る（`request`・`kind`・`size`・`photoFileId`。3 案）／ 1 つと版 ／ 題名・掲示の期間・置き場所 ／ 削除（作った人と管理者） |

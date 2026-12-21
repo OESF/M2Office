@@ -1,19 +1,20 @@
 /**
- * @file お客様との関係（内蔵の拡張）の API（仕様書 第60.10節）。お客様の一覧と詳しい中身・商談・フォロー・メールと予定を使うかの答え。
+ * @file 顧客管理（内蔵の拡張）の API（仕様書 第60.10節）。お客様の一覧と詳しい中身・商談・フォロー・メールと予定を使うかの答えと、手で入れる口。
  *
- * - 記録はプログラムと AI が付ける。人がこの口で直すのは、名前・状態・担当・商談の段階や額・同じ会社か別の会社かだけ（第60.3節）
+ * - 記録はプログラムと AI が付ける。人は、お客様・出来事・商談を足すことと、名前・状態・担当・商談の値・同じ会社か別の会社かを直すことができる。
+ *   「書く」欄に打った一言は AI が振り分ける（第60.10節）
  * - フォローのメールは、業務「フォローのメール」を始めるだけ。送るのは承認の後（第9.4.0節）
  * - 担当ごとの数は、商談の数・見込み・まとまった数だけ。活動の量は返さない（第60.12節）
  */
 
 import { Hono, type Context } from 'hono';
-import { AI_NOT_CONFIGURED_MESSAGE, CRM_FOLLOWUP_MAIL, aiAvailable, enqueueJob } from '@m2office/core';
-import { CRM_ACCOUNT_STATUS_LABELS, CRM_LOST_REASON_LABELS, type CrmAccountStatus, type CrmLostReason } from '@m2office/shared';
+import { AI_NOT_CONFIGURED_MESSAGE, CRM_FOLLOWUP_MAIL, aiAvailable, enqueueJob, withAiUsage } from '@m2office/core';
+import { CRM_ACCOUNT_STATUS_LABELS, CRM_LOST_REASON_LABELS, CRM_MANUAL_EVENT_KINDS, type CrmAccountStatus, type CrmLostReason, type CrmManualEventKind } from '@m2office/shared';
 import type { AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
 
 const ID = /^[A-Za-z0-9_-]{1,80}$/;
-const UNAVAILABLE = 'お客様の記録は使えません（会社で切っているか、利用範囲の外です）';
+const UNAVAILABLE = '顧客管理は使えません（会社で切っているか、利用範囲の外です）';
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 const day = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) ? v : null);
 
@@ -79,6 +80,46 @@ export function crmRoute(deps: AppDeps) {
       ...(b['kind'] === 'company' || b['kind'] === 'person' ? { kind: b['kind'] } : {}),
     });
     return ok ? c.json({ ok: true }) : badId(c);
+  });
+
+  /** お客様を手で足す（同じ名前のお客様がいれば、それを返す）。 */
+  app.post('/accounts', async (c) => {
+    const b = await body(c);
+    const r = await service.addAccount(who(c), { name: str(b['name']), kind: b['kind'] === 'person' ? 'person' : 'company' });
+    return r ? c.json(r) : c.json({ error: 'お客様の名前を入れてください' }, 400);
+  });
+
+  /** 画面の「書く」欄。打った一言を AI が出来事・商談・次にやることに振り分ける。 */
+  app.post('/accounts/:id/write', async (c) => {
+    const id = c.req.param('id');
+    if (!ID.test(id)) return badId(c);
+    const b = await body(c);
+    const text = typeof b['text'] === 'string' ? b['text'] : '';
+    if (!text.trim()) return c.json({ error: '書くことを入れてください' }, 400);
+    const r = await withAiUsage({ userId: who(c).userId, purpose: 'api:crm' }, () => service.write(who(c), id, text));
+    return r ? c.json(r) : badId(c);
+  });
+
+  /** 出来事を手で足す（訪問した・電話した・打ち合わせ・話した・メモ）。 */
+  app.post('/accounts/:id/events', async (c) => {
+    const id = c.req.param('id');
+    if (!ID.test(id)) return badId(c);
+    const b = await body(c);
+    const kind = str(b['kind']);
+    if (!(CRM_MANUAL_EVENT_KINDS as readonly string[]).includes(kind) || !str(b['summary'])) return c.json({ error: '種類と一言を入れてください' }, 400);
+    const ok = await service.addManualEvent(who(c), id, { kind: kind as CrmManualEventKind, on: day(b['on']), summary: str(b['summary']) });
+    return ok ? c.json({ ok: true }) : badId(c);
+  });
+
+  /** 商談を手で足す。 */
+  app.post('/accounts/:id/deals', async (c) => {
+    const id = c.req.param('id');
+    if (!ID.test(id)) return badId(c);
+    const b = await body(c);
+    if (!str(b['title'])) return c.json({ error: '商談の題名を入れてください' }, 400);
+    const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+    const dealId = await service.addDeal(who(c), id, { title: str(b['title']), amount: n(b['amount']), expectedOn: day(b['expectedOn']), probability: n(b['probability']) });
+    return dealId ? c.json({ id: dealId }) : badId(c);
   });
 
   /** 「この 2 つは同じ会社」。 */

@@ -533,7 +533,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
     ...agentItems,
     ...(me.cards ? [{ id: CARDS_EXTENSION_ID, name: '名刺管理', description: '撮るだけで連絡先になる。会社で共有する名刺の置き場', icon: 'cards' as IconName, agent: null }] : []),
     // お客様との関係（仕様書 第60章）。会社で入れていて利用範囲の人にだけ出す
-    ...(me.crm ? [{ id: CRM_EXTENSION_ID, name: 'お客様', description: 'お客様ごとの経緯と商談を AI がまとめ、次にやることを知らせる', icon: 'users' as IconName, agent: null }] : []),
+    ...(me.crm ? [{ id: CRM_EXTENSION_ID, name: '顧客管理', description: 'お客様ごとの経緯と商談を AI がまとめ、次にやることを知らせる', icon: 'users' as IconName, agent: null }] : []),
     ...(me.inventory ? [{ id: INVENTORY_EXTENSION_ID, name: '在庫管理', description: '品目・場所・入出庫を記録し、使える数を出す', icon: 'inventory' as IconName, agent: null }] : []),
     // 人事・給与は人事区画の人にだけ出す（仕様書 第30.2節）
     ...(me.hr ? [{ id: HR_EXTENSION_ID, name: '人事・給与', description: '従業員の台帳・雇用条件・入社と退職の手続き', icon: 'users' as IconName, agent: null }] : []),
@@ -1051,7 +1051,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
           )}
           {view.kind === 'crm' && (
             <>
-              <ViewTitle>お客様 <HelpTip article="start-crm">名刺・見積書・受注・問い合わせから、お客様ごとの経緯と商談を AI がまとめます。秘書に「見本商事とはいまどうなってる？」「今日、見本商事に行ってきた」と話せば記録します。</HelpTip></ViewTitle>
+              <ViewTitle>顧客管理 <HelpTip article="start-crm">名刺・見積書・受注・問い合わせから、お客様ごとの経緯と商談を AI がまとめます。お客様の画面の「書く」に打つか、秘書に「今日、見本商事に行ってきた」と話せば記録します。</HelpTip></ViewTitle>
               <Crm tab={view.tab === null ? null : view.tab} accountId={view.accountId} changeKey={crmChangeKey}
                 onGo={(tab, accountId) => setView({ kind: 'crm', tab: tab === 'accounts' ? null : tab, accountId })} onOpenRun={(runId) => setView({ kind: 'run', runId })} />
             </>
@@ -1349,7 +1349,7 @@ const VIEW_LABELS: Record<string, string> = {
   reservations: '予約',
   reception: '受付',
   expenses: '経費の精算',
-  crm: 'お客様',
+  crm: '顧客管理',
   accounting: '会計',
   subsidies: '補助金・助成金',
   siteUpdates: 'サイトの更新',
