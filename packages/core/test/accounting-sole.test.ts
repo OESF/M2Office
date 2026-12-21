@@ -194,10 +194,11 @@ test('年が替わると、前の年までの事業主貸と事業主借は元�
   assert.equal(t.debit, t.credit);
 });
 
-test('個人事業の会計では、法人だけの決算・申告・見込み・税の質問を断り、税の質問は経営の相談として受ける', async () => {
+test('個人事業の会計では、法人税の申告・見込み・期限の知らせを断る（決算と消費税の申告は使える）', async () => {
   const s = setup();
   const me = who('acc');
-  for (const r of [await s.service.closing.view(me, '2026-12'), await s.service.outlook.view(me), await s.service.deadlines.view(me)]) assert.match(String((r as { error?: string }).error), /個人事業/);
+  for (const r of [await s.service.corporate.view(me), await s.service.outlook.view(me), await s.service.deadlines.view(me)]) assert.match(String((r as { error?: string }).error), /個人事業/);
+  assert.ok(!('error' in await s.service.closing.view(me, '2026-12')), '決算は使える');
   const o = ok(await s.service.overview(me));
   assert.deepEqual([o.form, o.fiscalStartMonth], ['sole', 1]);
   assert.equal((await s.service.roles(me))?.form, 'sole');
@@ -209,7 +210,7 @@ test('秘書の道具: 按分を決め、答えの画面の場所を個人事業
   assert.equal(tool.risk, 'write-internal');
   const ctx = { tenantId: 't1', userId: 'acc', accounting: { service: s.service } } as unknown as ToolContext;
   const r = await tool.invoke({ account: '水道光熱費', label: '自宅の電気', business: 1, total: 4, basis: '4 部屋のうち 1 部屋を仕事に使う' }, ctx) as { available: boolean; business_pct: number; path: string };
-  assert.deepEqual([r.available, r.business_pct, r.path], [true, 25, '/sole-accounting/settings']);
+  assert.deepEqual([r.available, r.business_pct, r.path], [true, 25, '/sole-accounting/shares']);
   const miss = await tool.invoke({ account: '売上高', label: 'x', basis: 'x', business_pct: 10 }, ctx) as { available: boolean; candidates?: unknown[] };
   assert.equal(miss.available, false);
   assert.ok((miss.candidates?.length ?? 0) > 0);

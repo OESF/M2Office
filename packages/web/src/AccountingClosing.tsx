@@ -1,5 +1,6 @@
 /**
  * @file 会計の「決算」（仕様書 第58.18節）。9 つの項目を上から確かめ、決算の仕訳を入れて、決算の書類を作る画面。
+ * 個人事業の会計（第61.10節）では 6 つの項目で、固定資産に事業に使う割合を入れられる。決算書は「決算書」のタブ。
  *
  * 欄の値は、入れたときに残す（仕訳は入らない）。仕訳が入るのは「仕訳を入れる」を押したときだけ（お金の確定。第9.4.0節）。
  */
@@ -28,7 +29,7 @@ export function YenInput({ label, value, onSave, hint }: { label: string; value:
 }
 
 type Save = (patch: Partial<BkClosingAnswers>) => void;
-interface Body { v: BkClosingView; accounts: BkAccount[]; save: Save; locked: boolean }
+interface Body { v: BkClosingView; accounts: BkAccount[]; save: Save; locked: boolean; sole: boolean }
 
 /** 「年度の見込み」で選んだものの、決算での確かめと、残しておく書類（第58.21.5節）。 */
 const CHOSEN: Record<BkMeasureId, string> = {
@@ -44,7 +45,7 @@ const CHOSEN: Record<BkMeasureId, string> = {
 };
 
 /** 決算の画面。 */
-export function AccountingClosing({ o, changeKey, onChanged }: { o: AccountingOverview; changeKey: string; onChanged: () => void }) {
+export function AccountingClosing({ o, changeKey, onChanged, sole = false, onStatement }: { o: AccountingOverview; changeKey: string; onChanged: () => void; sole?: boolean; onStatement?: () => void }) {
   const [v, setV] = useState<BkClosingView | null>(null);
   const [year, setYear] = useState<string | undefined>();
   const [open, setOpen] = useState<BkClosingKind | null>(null);
@@ -70,7 +71,7 @@ export function AccountingClosing({ o, changeKey, onChanged }: { o: AccountingOv
     return { closing: v };
   });
   const left = v.steps.filter((s) => !ended(s)).length;
-  const body: Body = { v, accounts: o.accounts, save, locked: v.locked };
+  const body: Body = { v, accounts: o.accounts, save, locked: v.locked, sole };
   const bodies: Record<BkClosingKind, () => ReactNode> = {
     assets: () => <Assets {...body} onChanged={() => void load(year)} />, inventory: () => <Inventory {...body} />, accruals: () => <Accruals {...body} />, prepaids: () => <Prepaids {...body} />, 'bad-debts': () => <BadDebts {...body} />,
     officer: () => <Officer {...body} />, entertainment: () => <Entertainment {...body} />, consumption: () => <Consumption {...body} simple={bkTaxRuleAt(o.settings, v.from) === 'simple'} exempt={o.settings.taxpayer === 'exempt'} />, corporate: () => <Corporate {...body} />,
@@ -78,11 +79,17 @@ export function AccountingClosing({ o, changeKey, onChanged }: { o: AccountingOv
   return (
     <div className="exp-review bk-closing">
       <div className="row wrap exp-bar">
-        <label>年度<select value={v.to} onChange={(e) => { setOpen(null); setYear(e.target.value); }}>{v.years.map((y) => <option key={y} value={y}>{monthText(bkShiftMonth(y, -11))} から {monthText(y)}</option>)}</select></label>
+        {sole
+          ? <label>年<select value={v.to} onChange={(e) => { setOpen(null); setYear(e.target.value); }}>{v.years.map((y) => <option key={y} value={y}>{y.slice(0, 4)} 年</option>)}</select></label>
+          : <label>年度<select value={v.to} onChange={(e) => { setOpen(null); setYear(e.target.value); }}>{v.years.map((y) => <option key={y} value={y}>{monthText(bkShiftMonth(y, -11))} から {monthText(y)}</option>)}</select></label>}
         <span className="muted small">{v.locked ? '閉じてあります' : left === 0 ? 'すべて終わりました' : `残り ${left} つ`}</span>
         <span className="grow" />
-        <button className="btn ghost small" disabled={busy} onClick={() => void write('closing')}>決算の書類</button>
-        <button className="btn ghost small" disabled={busy} onClick={() => void write('minutes')}>株主総会の議事録</button>
+        {sole ? onStatement && <button className="btn ghost small" onClick={onStatement}>決算書を開く</button> : (
+          <>
+            <button className="btn ghost small" disabled={busy} onClick={() => void write('closing')}>決算の書類</button>
+            <button className="btn ghost small" disabled={busy} onClick={() => void write('minutes')}>株主総会の議事録</button>
+          </>
+        )}
       </div>
       {v.why && !v.locked && <p className="exp-warn small">{v.why}</p>}
       <ExpenseNoteText note={note} />
@@ -132,10 +139,10 @@ function Lines({ lines, accounts }: { lines: BkClosingStep['lines']; accounts: B
 
 type AssetDraft = Record<string, unknown> & { name: string; cost: number | null };
 
-function Assets({ v, accounts, save, locked, onChanged }: Body & { onChanged: () => void }) {
+function Assets({ v, accounts, save, locked, sole, onChanged }: Body & { onChanged: () => void }) {
   const [edit, setEdit] = useState<AssetDraft | null>(null);
   const name = (id: string) => accounts.find((a) => a.id === id)?.name ?? id;
-  if (edit) return <AssetForm key={String(edit['id'] ?? edit['entryId'] ?? 'new')} v={v} accounts={accounts} start={edit} onDone={(changed) => { setEdit(null); if (changed) onChanged(); }} />;
+  if (edit) return <AssetForm key={String(edit['id'] ?? edit['entryId'] ?? 'new')} v={v} accounts={accounts} sole={sole} start={edit} onDone={(changed) => { setEdit(null); if (changed) onChanged(); }} />;
   return (
     <>
       {v.assets.length > 0 && (
@@ -143,7 +150,7 @@ function Assets({ v, accounts, save, locked, onChanged }: Body & { onChanged: ()
           <thead><tr><th>資産</th><th className="num">始め</th><th className="num">償却費</th><th className="num">終わり</th><th>方法</th><th /></tr></thead>
           <tbody>{v.assets.map((a) => (
             <tr key={a.id}><th scope="row">{a.name}</th><td className="num">{(a.year.opening + a.year.added).toLocaleString('ja-JP')}</td><td className="num" title={a.year.how}>{a.year.amount.toLocaleString('ja-JP')}</td><td className="num">{a.year.closing.toLocaleString('ja-JP')}</td>
-              <td className="bk-words">{BK_DEP_LABELS[a.method]}{a.lifeYears ? `・${a.lifeYears} 年` : ''}</td><td><button className="link small" onClick={() => setEdit({ ...a })}>直す</button></td></tr>
+              <td className="bk-words">{BK_DEP_LABELS[a.method]}{a.lifeYears ? `・${a.lifeYears} 年` : ''}{a.businessPct !== null && a.businessPct < 100 ? `・事業 ${a.businessPct}%` : ''}</td><td><button className="link small" onClick={() => setEdit({ ...a })}>直す</button></td></tr>
           ))}</tbody>
         </table></div>
       )}
@@ -161,7 +168,7 @@ function Assets({ v, accounts, save, locked, onChanged }: Body & { onChanged: ()
 }
 
 /** 固定資産を台帳に入れる・直す欄。処理ごとに、この年度に費用になる額を並べて選ぶ。 */
-function AssetForm({ v, accounts, start, onDone }: { v: BkClosingView; accounts: BkAccount[]; start: AssetDraft; onDone: (changed: boolean) => void }) {
+function AssetForm({ v, accounts, start, onDone, sole }: { v: BkClosingView; accounts: BkAccount[]; start: AssetDraft; onDone: (changed: boolean) => void; sole: boolean }) {
   const [a, setA] = useState<AssetDraft>({ kind: 'equipment', ...start });
   const [options, setOptions] = useState<BkAssetOption[]>([]);
   const [note, setNote] = useState<ExpenseNote>(null);
@@ -197,11 +204,13 @@ function AssetForm({ v, accounts, start, onDone }: { v: BkClosingView; accounts:
         <label>使い始めた日<input type="date" value={s('serviceOn') || s('acquiredOn')} min={s('acquiredOn')} onChange={(e) => set({ serviceOn: e.target.value })} /></label>
         <label>取得価額（円）<input inputMode="numeric" value={a.cost === null ? '' : a.cost.toLocaleString('ja-JP')} onChange={(e) => set({ cost: toYen(e.target.value) })} /></label>
         {carried && <label>{monthText(s('openingMonth'))}の始めの帳簿の価額<input inputMode="numeric" value={a['openingBook'] === null || a['openingBook'] === undefined ? '' : Number(a['openingBook']).toLocaleString('ja-JP')} onChange={(e) => set({ openingBook: toYen(e.target.value) })} /></label>}
+        {/* 個人事業で、自家用車のように暮らしにも使うもの。残りの償却費は事業主貸になる（第61.10節） */}
+        {sole && kind !== 'land' && <label>事業に使う割合（%）<input inputMode="numeric" value={a['businessPct'] === null || a['businessPct'] === undefined ? '' : String(a['businessPct'])} placeholder="100" onChange={(e) => set({ businessPct: e.target.value.trim() === '' ? null : toYen(e.target.value) })} /></label>}
         {used && <label>買ったときまでにたっていた月の数<input inputMode="numeric" value={s('usedMonths')} onChange={(e) => set({ usedMonths: toYen(e.target.value) ?? 0 })} /></label>}
       </div>
       {kind !== 'land' && kind !== 'software' && <label className="exp-check"><input type="checkbox" checked={used} onChange={(e) => set({ usedMonths: e.target.checked ? 12 : null })} />中古で買った</label>}
       {options.length > 0 && (
-        <fieldset className="bk-options"><legend>この年度に費用にする額</legend>
+        <fieldset className="bk-options"><legend>{sole ? 'この年に費用にする額' : 'この年度に費用にする額'}</legend>
           {options.map((x) => <label key={x.method} className="exp-check"><input type="radio" name="method" checked={a['method'] === x.method} onChange={() => set({ method: x.method })} /><span><b>{yen(x.thisYear)}</b>　{x.label}<span className="muted small">　{x.note}</span></span></label>)}
           <label className="exp-check"><input type="radio" name="method" checked={a['method'] === 'manual'} onChange={() => set({ method: 'manual' satisfies BkDepMethod })} /><span>額を手で入れる</span></label>
           {a['method'] === 'manual' && <YenInput label="この年度の償却費" value={(a['manual'] as Record<string, number> | undefined)?.[v.to] ?? null} onSave={(n) => set({ manual: { ...(a['manual'] as object), [v.to]: n ?? 0 } })} />}
@@ -326,7 +335,7 @@ function Interim({ value, accounts, onSave }: { value: BkInterim | null; account
 }
 
 
-function Consumption({ v, accounts, save, simple, exempt }: Body & { simple: boolean; exempt: boolean }) {
+function Consumption({ v, accounts, save, sole, simple, exempt }: Body & { simple: boolean; exempt: boolean }) {
   if (exempt) return null;
   const c = v.consumption;
   return (
@@ -336,14 +345,14 @@ function Consumption({ v, accounts, save, simple, exempt }: Body & { simple: boo
         {simple && <label>事業の種類<select value={v.answers.simpleRate ?? ''} onChange={(e) => save({ simpleRate: e.target.value ? Number(e.target.value) : null })}><option value="">選んでください</option>{BK_SIMPLE_KINDS.map((k) => <option key={k.kind} value={k.rate}>{k.label}（{k.rate}%）</option>)}</select></label>}
         <Interim value={v.answers.interimConsumption} accounts={accounts} onSave={(interimConsumption) => save({ interimConsumption })} />
       </div>
-      <Founded v={v} save={save} />
+      <Founded v={v} save={save} sole={sole} />
     </>
   );
 }
 
-const Founded = ({ v, save }: Pick<Body, 'v' | 'save'>) => (v.partial ? <label className="exp-check"><input type="checkbox" checked={v.answers.founded} onChange={(e) => save({ founded: e.target.checked })} />帳簿を付け始めた月に設立した会社</label> : null);
+const Founded = ({ v, save, sole }: Pick<Body, 'v' | 'save' | 'sole'>) => (v.partial ? <label className="exp-check"><input type="checkbox" checked={v.answers.founded} onChange={(e) => save({ founded: e.target.checked })} />{sole ? '帳簿を付け始めた月に事業を始めた' : '帳簿を付け始めた月に設立した会社'}</label> : null);
 
-function Corporate({ v, accounts, save }: Body) {
+function Corporate({ v, accounts, save, sole }: Body) {
   const a = v.answers;
   const t = v.tax;
   const [local, setLocal] = useState(a.local.business !== null || a.local.inhabitants !== null || a.local.perCapita !== null);
@@ -360,7 +369,7 @@ function Corporate({ v, accounts, save }: Body) {
         <YenInput label="罰金・延滞税など（円）" value={a.fines || null} onSave={(n) => save({ fines: n ?? 0 })} />
         <Interim value={a.interimCorporate} accounts={accounts} onSave={(interimCorporate) => save({ interimCorporate })} />
       </div>
-      <Founded v={v} save={save} />
+      <Founded v={v} save={save} sole={sole} />
       <label className="exp-check"><input type="checkbox" checked={local} onChange={(e) => { setLocal(e.target.checked); if (!e.target.checked) { setRates(['', '', '']); save({ local: { business: null, inhabitants: null, perCapita: null } }); } }} />地方税の率を、会社の所在地に合わせて直す</label>
       {local && (
         <div className="exp-grid">

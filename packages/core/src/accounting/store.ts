@@ -8,7 +8,7 @@
 import type { TaxPage, TaxPageStore } from './tax-pages.js';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
-import type { BkSampleMark, BkDeadlineSaved, BkAccount, BkAdvice, BkAsset, BkBankAccount, BkClosingAnswers, BkCorpAnswers, BkCtAnswers, BkFiler, BkBankRow, BkCsvLayout, BkEntry, BkLine, BkNote, BkOutlookSaved, BkPeriod, BkRule, BkShare, BkSource, BkTax, BkTaxRecord, BkTaxWork, BkVoucher } from '@m2office/shared';
+import type { BkSampleMark, BkDeadlineSaved, BkAccount, BkAdvice, BkAsset, BkBankAccount, BkClosingAnswers, BkCorpAnswers, BkCtAnswers, BkSoleAnswers, BkFiler, BkBankRow, BkCsvLayout, BkEntry, BkLine, BkNote, BkOutlookSaved, BkPeriod, BkRule, BkShare, BkSource, BkTax, BkTaxRecord, BkTaxWork, BkVoucher } from '@m2office/shared';
 import { insertSampleBooks, type SampleBefore } from './sample-store.js';
 import { createPool } from '../repository/pool.js';
 import { isBalanced, totalsOf, type MonthTotal } from './calc.js';
@@ -182,7 +182,7 @@ export interface AccountingStore extends TaxPageStore {
 export type StoredTax = BkTaxRecord & { work: BkTaxWork };
 
 /** 申告書の種類と、その答え。 */
-export interface ReturnAnswers { consumption: BkCtAnswers; corporate: BkCorpAnswers }
+export interface ReturnAnswers { consumption: BkCtAnswers; corporate: BkCorpAnswers; sole: BkSoleAnswers }
 export type ReturnKind = keyof ReturnAnswers;
 
 const iso = (d: Date | string | null): string | null => (d === null || d === undefined ? null : new Date(d).toISOString());
@@ -599,12 +599,12 @@ export class PostgresAccountingStore implements AccountingStore {
   }
 
   async saveAsset(tenantId: string, a: BkAsset, by: string): Promise<void> {
-    await this.q(tenantId, `insert into bk_assets (tenant_id, id, name, kind, account_id, entry_id, booked_account_id, acquired_on, service_on, cost, method, legal_years, life_years, life_code, used_months, opening_month, opening_book, manual, disposal, note, created_by, created_at, updated_at)
-      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+    await this.q(tenantId, `insert into bk_assets (tenant_id, id, name, kind, account_id, entry_id, booked_account_id, acquired_on, service_on, cost, method, legal_years, life_years, life_code, used_months, opening_month, opening_book, manual, disposal, note, created_by, created_at, updated_at, business_pct)
+      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
       on conflict (tenant_id, id) do update set name = $3, kind = $4, account_id = $5, entry_id = $6, booked_account_id = $7, acquired_on = $8, service_on = $9, cost = $10, method = $11, legal_years = $12, life_years = $13,
-        life_code = $14, used_months = $15, opening_month = $16, opening_book = $17, manual = $18, disposal = $19, note = $20, updated_at = $23`,
+        life_code = $14, used_months = $15, opening_month = $16, opening_book = $17, manual = $18, disposal = $19, note = $20, updated_at = $23, business_pct = $24`,
     [tenantId, a.id, a.name, a.kind, a.accountId, a.entryId, a.bookedAccountId, a.acquiredOn, a.serviceOn, a.cost, a.method, a.legalYears, a.lifeYears, a.lifeCode, a.usedMonths, a.openingMonth, a.openingBook, JSON.stringify(a.manual),
-      a.disposal ? JSON.stringify(a.disposal) : null, a.note, by, a.createdAt, a.updatedAt]);
+      a.disposal ? JSON.stringify(a.disposal) : null, a.note, by, a.createdAt, a.updatedAt, a.businessPct ?? null]);
   }
 
   async deleteAsset(tenantId: string, id: string): Promise<boolean> {
@@ -697,11 +697,11 @@ export class PostgresAccountingStore implements AccountingStore {
 
 interface AssetRow {
   id: string; name: string; kind: BkAsset['kind']; account_id: string; entry_id: string | null; booked_account_id: string | null; acquired: string; service: string; cost_yen: number; method: BkAsset['method']; legal_years: number | null;
-  life_years: number | null; life_code: string; used_months: number | null; opening_month: string | null; opening_yen: number | null; manual: Record<string, number>; disposal: BkAsset['disposal']; note: string; created_at: Date; updated_at: Date;
+  life_years: number | null; life_code: string; used_months: number | null; opening_month: string | null; opening_yen: number | null; manual: Record<string, number>; disposal: BkAsset['disposal']; note: string; business_pct: number | null; created_at: Date; updated_at: Date;
 }
 const toAsset = (r: AssetRow): BkAsset => ({
   id: r.id, name: r.name, kind: r.kind, accountId: r.account_id, entryId: r.entry_id, bookedAccountId: r.booked_account_id, acquiredOn: r.acquired, serviceOn: r.service, cost: r.cost_yen, method: r.method, legalYears: r.legal_years,
-  lifeYears: r.life_years, lifeCode: r.life_code, usedMonths: r.used_months, openingMonth: r.opening_month, openingBook: r.opening_yen, manual: r.manual ?? {}, disposal: r.disposal, note: r.note, createdAt: iso(r.created_at)!, updatedAt: iso(r.updated_at)!,
+  lifeYears: r.life_years, lifeCode: r.life_code, usedMonths: r.used_months, openingMonth: r.opening_month, openingBook: r.opening_yen, manual: r.manual ?? {}, disposal: r.disposal, note: r.note, businessPct: r.business_pct ?? null, createdAt: iso(r.created_at)!, updatedAt: iso(r.updated_at)!,
 });
 
 /** データベースの断り（移行 249 の引き金）を、使う人に見せられる言葉にする。 */

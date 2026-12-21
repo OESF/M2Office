@@ -56,6 +56,8 @@ export interface BkAsset {
   /** 除却か売却。`amount` は売った額（税込）、`accountId` はその入金がいま入っている科目 */
   disposal: { on: string; kind: 'scrap' | 'sale'; amount: number; accountId: string | null } | null;
   note: string;
+  /** 事業に使う割合（%。個人事業だけ。第61.10節）。`null` は全部を事業に使う。残りは償却費にせず事業主貸にする */
+  businessPct: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -107,6 +109,9 @@ export const BK_CLOSING_LABELS: Record<BkClosingKind, string> = {
 
 /** 項目の並び。 */
 export const BK_CLOSING_KINDS = Object.keys(BK_CLOSING_LABELS) as BkClosingKind[];
+
+/** 個人事業の決算の項目（第61.10節）。役員の報酬・交際費の上限・法人税は、個人事業には無い。 */
+export const BK_SOLE_CLOSING_KINDS: BkClosingKind[] = ['assets', 'inventory', 'accruals', 'prepaids', 'bad-debts', 'consumption'];
 
 /** 貸倒れのわけ（No.5320）。 */
 export type BkBadDebtWay = 'waived' | 'uncollectible' | 'stopped';

@@ -11,7 +11,7 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  BK_LIMITS, BK_NO_TAX, BK_SAMPLE_SOURCE, bkSampleNote, type BkSampleMark, bkDefaultAccounts, bkExtensionOf, bkFiscalStartOf, bkNameOf, type BkForm, EXPENSE_LIMITS, bkEntryNumber, bkFiscalYear, bkIsDebit, bkMonthEnd, bkShiftMonth, bkTaxRuleAt, canUseAgent, effectiveTaxTable, bkActsAs, bkStandard,
+  BK_LIMITS, BK_NO_TAX, BK_SAMPLE_SOURCE, BK_SOLE_LIMITS, bkSampleNote, bkSoleOf, type BkSoleSettings, type BkFamilyDeclared, type BkSampleMark, bkDefaultAccounts, bkExtensionOf, bkFiscalStartOf, bkNameOf, type BkForm, EXPENSE_LIMITS, bkEntryNumber, bkFiscalYear, bkIsDebit, bkMonthEnd, bkShiftMonth, bkTaxRuleAt, canUseAgent, effectiveTaxTable, bkActsAs, bkStandard,
   type BkAccount, type BkAdvice, type BkBankAccount, type BkBankRow, type BkCheck, type BkEntry, type BkExportFormat, type BkLine, type BkMonthResult, type BkNote, type BkPeriod, type BkRule, type BkSection, type BkShare, type BkSlipDraft, type BkStatements,
   BK_SECTION_LABELS, type BkSource, type BkTaxDefault, type BkTaxRecord, type BkTrial, type BkVoucher, type BkWhatIf, type BkWhatIfResult, type AccountingSettings, type TaxRateEntry, type User,
 } from '@m2office/shared';
@@ -31,6 +31,7 @@ import { SALES_LIST_MAX, type SalesDocStore, type StoredDoc } from '../sales-doc
 import { askAccounts, askLayout, ASK_ROWS, draftSlip, readOpening, readVoucher, type AccountGuess, type VoucherReading } from './ai.js';
 import { askAdvice, askWhatIf, buildFacts, parseWhatIf, salesMaterial, shapeOf, whatIfAnswer, whatIfText } from './advice.js';
 import { accountOf, monthRange, monthResults, monthsBetween, trialBalance, whatIf, type Books } from './calc.js';
+import { AccountingSole } from './sole.js';
 import { shareDrafts, sharePct, shareProblem, shareSourceId } from './shares.js';
 import { buildStatements } from './statements.js';
 import { checkMonth, recurringOut } from './checks.js';
@@ -112,8 +113,8 @@ const VIEW_ONLY = '帳簿を見られるのは、経理の担当と、担当が�
 /** 見本の帳簿の間、書き出しと PDF に出す会社名（第58.29節）。 */
 const SAMPLE_COMPANY = '見本の帳簿（架空の会社）';
 const NO_START = '先に「設定」で、帳簿を付け始める月を決めてください';
-/** 個人事業の会計で、まだ作っていない部分（第61.18節の段 2・段 3）。法人の計算を個人事業に当てない */
-const SOLE_LATER = '個人事業の会計では、決算・申告・税の見込みはまだ使えません。これから作ります（段 2・段 3）';
+/** 個人事業の会計で、まだ作っていない部分（第61.18節の段 3）。法人の計算を個人事業に当てない */
+const SOLE_LATER = '個人事業の会計では、所得税の申告・税の見込み・期限の知らせはまだ使えません。これから作ります（段 3）';
 const NOT_FOUND = '仕訳が見つかりません';
 /** AI に尋ねられなかった行の印。次の取り込みで、もう一度尋ねる。 */
 const AI_FAILED = 'AI に尋ねられませんでした';
@@ -127,6 +128,25 @@ const signed = (l: BkLine) => (l.side === 'debit' ? l.amount : -l.amount);
 const yen = (n: number) => `${n.toLocaleString('ja-JP')} 円`;
 const monthText = (m: string) => `${m.slice(0, 4)} 年 ${Number(m.slice(5))} 月`;
 const TAXES: BkTaxDefault[] = ['none', 'standard', 'food', 'news', 'exempt', 'export'];
+
+/** 個人事業の設定（青色か白色か・届け出た専従者給与）を、読める形だけ受け取る。渡さなかった項目は、いまの値のまま。 */
+export function readSole(v: unknown, cur: BkSoleSettings): BkSoleSettings | Fail {
+  const p = obj(v);
+  const filing = p['filing'] === undefined ? cur.filing : p['filing'] === 'white' ? 'white' : p['filing'] === 'blue' ? 'blue' : null;
+  if (!filing) return { error: '青色申告か白色申告かを選んでください' };
+  if (p['family'] === undefined) return { ...cur, filing };
+  if (!Array.isArray(p['family']) || p['family'].length > BK_SOLE_LIMITS.familyMax) return { error: `家族の従業員は ${BK_SOLE_LIMITS.familyMax} 人までです` };
+  const yenOf = (x: unknown) => { const n = typeof x === 'number' ? x : typeof x === 'string' && x.trim() ? Number(x.replace(/[,，円\s]/g, '')) : 0; return Number.isSafeInteger(n) && n >= 0 && n <= BK_LIMITS.amountMax ? n : null; };
+  const family: BkFamilyDeclared[] = [];
+  for (const x of p['family'].map(obj)) {
+    const name = str(x['name'], BK_SOLE_LIMITS.nameChars);
+    const [monthly, bonus] = [yenOf(x['monthly']), yenOf(x['bonus'])];
+    if (!name) return { error: '家族の従業員の名前を入れてください' };
+    if (monthly === null || bonus === null) return { error: `${name}さんの給与の額を、0 以上の円で入れてください` };
+    family.push({ name, relation: str(x['relation'], BK_SOLE_LIMITS.relationChars), monthly, bonus });
+  }
+  return { filing, family };
+}
 const VOUCHER_MIME: Record<BkVoucher['kind'], string> = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp', pdf: 'application/pdf' };
 /** 証憑のファイルの置き場の鍵。 */
 export const accountingVoucherKey = (id: string) => `accounting-voucher-${id}`;
@@ -166,6 +186,8 @@ export class AccountingService {
   /** 申告（第58.19節）。 */
   readonly returns: AccountingReturns;
   readonly corporate: CorporateReturns;
+  /** 個人事業の決算書と確かめ（第61.7〜61.10節）。 */
+  readonly sole: AccountingSole;
   /** 年度の見込みと、特例の比べ（第58.21節）。 */
   readonly outlook: AccountingOutlook;
   /** 税の質問への答え（第58.22節）。 */
@@ -186,12 +208,13 @@ export class AccountingService {
     this.now = deps.now ?? (() => new Date());
     const officerOpen = async (who: BkUser): Promise<Ctx | Fail> => ((await this.isOfficer(who)) ? (await this.load(who.tenantId)) ?? { error: NO_START } : { error: OFFICER_ONLY });
     const viewerOpen = async (who: BkUser): Promise<Ctx | Fail> => ((await this.canView(who)) ? (await this.load(who.tenantId)) ?? { error: NO_START } : { error: VIEW_ONLY });
-    // 決算・申告・税の見込みと質問・期限は、法人の決まりで計算する。個人事業では、作るまで止める（第61.18節）
+    // 法人税の申告・税の見込みと質問・期限は、法人の決まりで計算する。個人事業では、作るまで止める（第61.18節）。
+    // 決算と消費税の申告は、個人事業の違い（項目・償却の方法・期限）を中で分ける（段 2）
     const corporateOnly = (o: (who: BkUser) => Promise<Ctx | Fail>) => async (who: BkUser): Promise<Ctx | Fail> => {
       const c = await o(who);
       return 'error' in c || c.form !== 'sole' ? c : { error: SOLE_LATER };
     };
-    const open: ClosingDeps['open'] = corporateOnly(officerOpen);
+    const open: ClosingDeps['open'] = officerOpen;
     const record: ClosingDeps['record'] = async (who, action, detail) => { await this.event(who, action, '', detail); await this.audit(who, action, String(detail['year'] ?? detail['id'] ?? ''), detail); };
     this.closing = new AccountingClosing({
       store: deps.store, llmFor: deps.llmFor, stockValue: deps.stockValue, now: this.now, log: this.log, open, record,
@@ -206,7 +229,11 @@ export class AccountingService {
       parties: (tenantId) => this.knownParties(tenantId), headcounts: (tenantId) => this.headcounts(tenantId),
     };
     this.returns = new AccountingReturns(returnDeps);
-    this.corporate = new CorporateReturns(returnDeps);
+    this.corporate = new CorporateReturns({ ...returnDeps, open: corporateOnly(officerOpen) });
+    this.sole = new AccountingSole({
+      store: deps.store, closing: this.closing, now: this.now, record,
+      open: async (who) => { const c = await officerOpen(who); return 'error' in c || c.form === 'sole' ? c : { error: '個人事業の会計で使います' }; },
+    });
     this.outlook = new AccountingOutlook({
       store: deps.store, closing: this.closing, now: this.now, llmFor: deps.llmFor, cashAccounts: (c) => this.cashAccounts(c),
       open: corporateOnly(viewerOpen),
@@ -468,12 +495,16 @@ export class AccountingService {
     const runs = (await this.deps.payroll.listRuns(c.tenantId)).filter((r) => r.kind !== 'trial' && (r.status === 'confirmed' || r.status === 'paid'));
     const items = new Map((await this.expenseItems(c)).map((i) => [i.id, i]));
     const drafts: Draft[] = [];
+    const sole = bkSoleOf(c.settings);
+    const declared = (k: 'monthly' | 'bonus') => (sole.family.length === 0 ? null : sole.family.reduce((n, f) => n + f[k], 0));
     for (const r of runs) {
       if ((r.kind === 'monthly' || r.kind === 'correction' ? r.periodEnd : r.payDate) < c.startDay) continue;
       const slips = await this.deps.payroll.listSlips(c.tenantId, r.id);
       const people = new Map<string, number>();
       for (const id of slips.flatMap((s) => s.meta?.expenses?.ids ?? [])) { const i = items.get(id); if (i) people.set(personRef(i.person), (people.get(personRef(i.person)) ?? 0) + (i.amount ?? 0)); }
-      const d = payrollDraft(payrollTotals(r, slips, officers), [...people].map(([ref, amount]) => ({ ref, amount })), c.accounts, c.taxable);
+      // 年末調整は給与を払わないので、上限をかけない
+      const family = c.form !== 'sole' ? null : { white: sole.filing === 'white', cap: r.kind === 'yea' ? null : declared(r.kind === 'bonus' ? 'bonus' : 'monthly') };
+      const d = payrollDraft(payrollTotals(r, slips, officers), [...people].map(([ref, amount]) => ({ ref, amount })), c.accounts, c.taxable, family);
       if (d) drafts.push(d);
     }
     return this.reconcile(c, 'payroll', drafts);
@@ -1224,7 +1255,7 @@ export class AccountingService {
     const { repo, store } = this.deps;
     const cur = (await repo.getTenantSettings(who.tenantId)).accounting;
     const next: AccountingSettings = { ...cur };
-    const keys = ['startMonth', 'taxpayer', 'taxRule', 'taxMethod', 'viewerUserIds'].filter((k) => input[k] !== undefined);
+    const keys = ['startMonth', 'taxpayer', 'taxRule', 'taxMethod', 'viewerUserIds', 'sole'].filter((k) => input[k] !== undefined);
     if (keys.length > 0 && !roles.officer) return { error: OFFICER_ONLY };
     const active = new Set((await repo.listUsers(who.tenantId)).filter((u) => u.status === 'active').map((u) => u.id));
     const ids = (v: unknown) => (Array.isArray(v) ? v : []).map(String).filter((id) => active.has(id)).slice(0, 20);
@@ -1255,6 +1286,11 @@ export class AccountingService {
       else if (!now) next.taxRule = rule;
     }
     if (input['taxMethod'] !== undefined) next.taxMethod = pick(input['taxMethod'], ['included', 'excluded'] as const);
+    if (input['sole'] !== undefined) {
+      const sole = readSole(input['sole'], bkSoleOf(cur));
+      if ('error' in sole) return sole;
+      next.sole = sole;
+    }
     const fy = periods.at(-1);
     if (fy && cur.taxpayer !== null && (next.taxpayer !== cur.taxpayer || (next.taxMethod !== cur.taxMethod && cur.taxMethod !== null)) && fy.status !== 'locked') {
       return { error: '締めた月のある年度の途中では、課税か免税かと、税込か税抜かを変えられません（前の月の損益が変わるため）。年度を閉じてから変えてください' };
@@ -1379,7 +1415,9 @@ export class AccountingService {
     if (pct === null || !Number.isFinite(pct)) return { error: '事業に使う割合か、事業に使う量と全体の量（面積・距離・時間など）を入れてください' };
     const accountId = str(input.accountId, 60);
     const party = str(input.party, 80);
-    const year = input.fromYear === undefined || input.fromYear === null || input.fromYear === '' ? Number(this.today().slice(0, 4)) : num(input.fromYear);
+    // 省けば、まだ締めていない最初の月の年（1〜3 月に前の年の決算をしている間は、前の年から使う）
+    const open = (await this.load(who.tenantId))?.open ?? this.today().slice(0, 7);
+    const year = input.fromYear === undefined || input.fromYear === null || input.fromYear === '' ? Math.min(Number(open.slice(0, 4)), Number(this.today().slice(0, 4))) : num(input.fromYear);
     const same = (await this.deps.store.listShares(who.tenantId)).find((x) => x.accountId === accountId && x.party === party && x.fromYear === year);
     const share: BkShare = { id: same?.id ?? randomUUID(), accountId, party, label: str(input.label, 80), businessPct: Math.floor(pct), basis: str(input.basis, 1000), fromYear: year, updatedBy: who.userId, updatedAt: this.now().toISOString() };
     const why = shareProblem(share, accounts);

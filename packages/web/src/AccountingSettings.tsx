@@ -2,10 +2,11 @@
  * @file 会計の設定の画面（仕様書 第58.12節・第58.13節）。付け始める月と消費税・始めの残高・科目・覚え・見られる人・給与をつなぐ。
  *
  * 経理の担当でない管理者には「経理の担当」だけ、人事の担当には「給与をつなぐ」だけを出す。
+ * 個人事業の会計では、青色申告か白色申告かと、届け出た青色事業専従者給与も入れる（第61.9節）。
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { BK_ROLE_LABELS, BK_SECTIONS, BK_SECTION_LABELS, bkIsBalance, bkIsDebit, bkTaxRuleAt, type BkAccount, type BkRule, type BkSection, type BkTaxDefault, type AccountingSettings } from '@m2office/shared';
+import { BK_ROLE_LABELS, BK_SECTIONS, BK_SECTION_LABELS, BK_SOLE_LIMITS, bkIsBalance, bkIsDebit, bkSoleOf, bkTaxRuleAt, type BkAccount, type BkFamilyDeclared, type BkFiling, type BkRule, type BkSection, type BkTaxDefault, type AccountingSettings } from '@m2office/shared';
 import { api, describeError, type AccountingOverview } from './api.js';
 import { Accounts } from './AccountingAccounts.js';
 import { monthText } from './AccountingEntry.js';
@@ -18,6 +19,7 @@ export function AccountingSettingsForm({ o, onSaved }: { o: AccountingOverview; 
   return (
     <div className="exp-review">
       {officer && <Basics o={o} onSaved={onSaved} />}
+      {officer && o.form === 'sole' && <Sole o={o} onSaved={onSaved} />}
       {officer && o.ready && <Accounts o={o} onSaved={onSaved} />}
       {officer && o.ready && <Opening o={o} onSaved={onSaved} />}
       {(officer || admin) && <People o={o} onSaved={onSaved} />}
@@ -48,6 +50,41 @@ function Basics({ o, onSaved }: { o: AccountingOverview; onSaved: () => void }) 
         {v.taxpayer !== 'exempt' && <label>帳簿の書き方<select value={v.taxMethod} onChange={set('taxMethod')}><option value="">分からない（税込で出します）</option><option value="included">税込</option><option value="excluded">税抜</option></select></label>}
       </div>
       <div className="row"><SaveButton value={v} run={save} disabled={!v.startMonth} /></div>
+    </form>
+  );
+}
+
+type Family = Omit<BkFamilyDeclared, 'monthly' | 'bonus'> & { monthly: string; bonus: string };
+
+/** 青色申告か白色申告かと、届け出た青色事業専従者給与（個人事業だけ）。 */
+function Sole({ o, onSaved }: { o: AccountingOverview; onSaved: () => void }) {
+  const cur = bkSoleOf(o.settings);
+  const [filing, setFiling] = useState<BkFiling>(cur.filing);
+  const [family, setFamily] = useState<Family[]>(cur.family.map((f) => ({ ...f, monthly: String(f.monthly), bonus: String(f.bonus) })));
+  const value = { filing, family };
+  const save = async () => {
+    await api.accounting.saveSettings({ sole: { filing, family: family.filter((f) => f.name.trim()).map((f) => ({ ...f, monthly: toNumber(f.monthly), bonus: toNumber(f.bonus) })) } });
+    onSaved();
+  };
+  const set = (i: number, p: Partial<Family>) => setFamily(family.map((f, k) => (k === i ? { ...f, ...p } : f)));
+  return (
+    <form className="card exp-form" onSubmit={(e) => e.preventDefault()}>
+      <h3>確定申告</h3>
+      <div className="exp-grid">
+        <label>申告のしかた<select value={filing} onChange={(e) => setFiling(e.target.value as BkFiling)}><option value="blue">青色申告</option><option value="white">白色申告</option></select></label>
+      </div>
+      <p className="small">{filing === 'blue' ? '家族の従業員の給与（届け出た額）' : '家族の従業員（専従者控除を受ける人）'}</p>
+      {family.map((f, i) => (
+        <div key={i} className="exp-grid">
+          <label>名前<input value={f.name} maxLength={BK_SOLE_LIMITS.nameChars} onChange={(e) => set(i, { name: e.target.value })} /></label>
+          <label>続柄<input value={f.relation} maxLength={BK_SOLE_LIMITS.relationChars} placeholder="妻" onChange={(e) => set(i, { relation: e.target.value })} /></label>
+          {filing === 'blue' && <label>月の給与（円）<input inputMode="numeric" value={f.monthly} onChange={(e) => set(i, { monthly: e.target.value })} /></label>}
+          {filing === 'blue' && <label>賞与 1 回（円）<input inputMode="numeric" value={f.bonus} onChange={(e) => set(i, { bonus: e.target.value })} /></label>}
+          <div className="row"><button type="button" className="link small" onClick={() => setFamily(family.filter((_, k) => k !== i))}>外す</button></div>
+        </div>
+      ))}
+      {family.length < BK_SOLE_LIMITS.familyMax && <div className="row"><button type="button" className="btn ghost small" onClick={() => setFamily([...family, { name: '', relation: '', monthly: '', bonus: '' }])}>家族の従業員を足す</button></div>}
+      <div className="row"><SaveButton value={value} run={save} /></div>
     </form>
   );
 }

@@ -16,10 +16,14 @@ import { ExpenseNoteText, yen } from './ExpenseForm.js';
 
 const num = (n: number) => n.toLocaleString('ja-JP');
 
-/** 申告の画面（経理の担当だけ）。法人税と消費税を切り替える。 */
-export function AccountingReturn({ o, changeKey, onTab }: { o: AccountingOverview; changeKey: string; onTab: (t: AccountingTab) => void }) {
+/** 個人事業の消費税で作れるファイル（個人の e-Tax のファイルは、所得税の申告と一緒に作る。第61.18節の段 3）。 */
+const SOLE_FORMATS = { pdf: BK_RETURN_FORMATS.pdf } as const;
+
+/** 申告の画面（経理の担当だけ）。法人税と消費税を切り替える。個人事業の会計では消費税だけ。 */
+export function AccountingReturn({ o, changeKey, onTab, sole }: { o: AccountingOverview; changeKey: string; onTab: (t: AccountingTab) => void; sole?: boolean }) {
   const [tax, setTax] = useState<'corporate' | 'consumption'>('corporate');
   const key = `${changeKey}|${o.open}`;
+  if (sole) return <div className="exp-review bk-closing"><Consumption o={o} changeKey={key} onTab={onTab} sole /></div>;
   return (
     <div className="exp-review bk-closing">
       <AccountingDeadlines changeKey={key} onTab={onTab} />
@@ -30,7 +34,7 @@ export function AccountingReturn({ o, changeKey, onTab }: { o: AccountingOvervie
 }
 
 /** 消費税の申告。 */
-function Consumption({ o, changeKey, onTab }: { o: AccountingOverview; changeKey: string; onTab: (t: AccountingTab) => void }) {
+function Consumption({ o, changeKey, onTab, sole }: { o: AccountingOverview; changeKey: string; onTab: (t: AccountingTab) => void; sole?: boolean }) {
   const { v, setYear, note, busy, run } = useReturn(api.accounting.taxReturn, changeKey);
   if (!v) return <><ExpenseNoteText note={note} />{!note && <p className="muted">読み込み中…</p>}</>;
   const save = (patch: Partial<BkCtAnswers>) => void run(() => api.accounting.answerReturn(v.to, patch));
@@ -41,16 +45,22 @@ function Consumption({ o, changeKey, onTab }: { o: AccountingOverview; changeKey
     <>
       <YearBar v={v} onYear={setYear} due={!v.exempt} />
       <ExpenseNoteText note={note} />
-      {v.exempt ? <p>免税の会社なので、消費税の申告は要りません。</p> : (
+      {v.exempt ? <p>{sole ? '免税の事業者' : '免税の会社'}なので、消費税の申告は要りません。</p> : (
         <>
           {v.changed && <p className="exp-warn small">出した後に、申告書の数字が変わっています。納める額が増えたなら修正申告、減ったなら更正の請求を、税務署に出します。</p>}
           {v.stop && <p className="exp-warn small">{v.stop}</p>}
           {t && (
-            <FileCard v={v} title="消費税" sum={t.sum} formats={BK_RETURN_FORMATS} first="xtx" blocked={(f) => f === 'xtx' && v.todo.length > 0} busy={busy} write={write} onFiled={(on) => void run(() => api.accounting.fileReturn(v.to, on))} onTab={onTab}>
-              <p className="muted small">国の消費税 {yen(t.national)}　地方消費税 {yen(t.local)}</p>
-            </FileCard>
+            sole ? (
+              <FileCard v={v} title="消費税" sum={t.sum} formats={SOLE_FORMATS} first="pdf" blocked={() => false} busy={busy} write={write} onFiled={(on) => void run(() => api.accounting.fileReturn(v.to, on))} onTab={onTab}>
+                <p className="muted small">国の消費税 {yen(t.national)}　地方消費税 {yen(t.local)}</p>
+              </FileCard>
+            ) : (
+              <FileCard v={v} title="消費税" sum={t.sum} formats={BK_RETURN_FORMATS} first="xtx" blocked={(f) => f === 'xtx' && v.todo.length > 0} busy={busy} write={write} onFiled={(on) => void run(() => api.accounting.fileReturn(v.to, on))} onTab={onTab}>
+                <p className="muted small">国の消費税 {yen(t.national)}　地方消費税 {yen(t.local)}</p>
+              </FileCard>
+            )
           )}
-          <Answers v={v} accounts={o.accounts} save={save} saveClosing={saveClosing} />
+          <Answers v={v} accounts={o.accounts} save={save} saveClosing={saveClosing} sole={sole} />
           <FilerSection v={v} busy={busy} run={run} />
           {v.sheets.length > 0 && <SheetList sheets={v.sheets} strong="26" extra={{ title: '帳簿から集めた額', body: <Sources v={v} accounts={o.accounts} /> }} />}
         </>
@@ -71,26 +81,27 @@ function Sources({ v, accounts }: { v: BkReturnView; accounts: BkAccount[] }) {
 }
 
 /** 帳簿だけでは分からないことの答え。 */
-function Answers({ v, accounts, save, saveClosing }: { v: BkReturnView; accounts: BkAccount[]; save: (p: Partial<BkCtAnswers>) => void; saveClosing: (p: Partial<BkClosingAnswers>) => void }) {
+function Answers({ v, accounts, save, saveClosing, sole }: { v: BkReturnView; accounts: BkAccount[]; save: (p: Partial<BkCtAnswers>) => void; saveClosing: (p: Partial<BkClosingAnswers>) => void; sole?: boolean }) {
   const a = v.answers;
   const flip = (k: BkCtSpecial, yes: boolean) => save({ specials: yes ? [...a.specials, k] : a.specials.filter((x) => x !== k) });
   return (
     <section className="card exp-form">
       <h3>確かめること</h3>
       <div className="exp-grid">
-        {!a.noBase && <YenInput label="2 つ前の年度の課税売上高（税抜きの円）" value={a.baseSales ?? v.baseFromBooks} onSave={(baseSales) => save({ baseSales })} />}
+        {!a.noBase && <YenInput label={sole ? '2 年前の課税売上高（税抜きの円）' : '2 つ前の年度の課税売上高（税抜きの円）'} value={a.baseSales ?? v.baseFromBooks} onSave={(baseSales) => save({ baseSales })} />}
         {v.founded && <label>設立の日<input type="date" value={a.foundedOn ?? ''} min={`${v.from}-01`} onChange={(e) => save({ foundedOn: e.target.value || null })} /></label>}
         {v.interim.national + v.interim.local > 0 && <LocalInterim v={v} saveClosing={saveClosing} />}
       </div>
-      <label className="exp-check"><input type="checkbox" checked={a.noBase} onChange={(e) => save({ noBase: e.target.checked })} />2 つ前の年度は、まだ会社が無かった</label>
-      <label className="exp-check"><input type="checkbox" checked={a.extended} onChange={(e) => save({ extended: e.target.checked })} />申告の期限を 1 か月延ばす届出を出してある</label>
+      <label className="exp-check"><input type="checkbox" checked={a.noBase} onChange={(e) => save({ noBase: e.target.checked })} />{sole ? '2 年前は、まだ事業をしていなかった' : '2 つ前の年度は、まだ会社が無かった'}</label>
+      {/* 期限を延ばす届出は法人だけ（個人事業の期限は翌年 3 月 31 日） */}
+      {!sole && <label className="exp-check"><input type="checkbox" checked={a.extended} onChange={(e) => save({ extended: e.target.checked })} />申告の期限を 1 か月延ばす届出を出してある</label>}
       {v.rule === 'simple' && v.kinds.length > 0 && (
         <div className="exp-grid">{v.kinds.map((k) => (
           <label key={k.accountId}>「{accounts.find((x) => x.id === k.accountId)?.name ?? k.accountId}」の事業の種類<select value={k.kind} onChange={(e) => saveClosing({ simpleKinds: { ...Object.fromEntries(v.kinds.map((x) => [x.accountId, x.kind])), [k.accountId]: Number(e.target.value) } })}>
             {k.kind === 0 && <option value={0}>選んでください</option>}{BK_SIMPLE_KINDS.map((x) => <option key={x.kind} value={x.kind}>{x.label}（{x.rate}%）</option>)}</select></label>
         ))}</div>
       )}
-      <p className="small">この年度に、次のことがありましたか。</p>
+      <p className="small">{sole ? 'この年' : 'この年度'}に、次のことがありましたか。</p>
       {(Object.entries(BK_CT_SPECIALS) as [BkCtSpecial, string][]).map(([k, label]) => <label key={k} className="exp-check"><input type="checkbox" checked={a.specials.includes(k)} onChange={(e) => flip(k, e.target.checked)} />{label}</label>)}
       <label className="exp-check"><input type="checkbox" checked={a.checked} disabled={a.specials.length > 0} onChange={(e) => save({ checked: e.target.checked })} />どれも無い</label>
     </section>

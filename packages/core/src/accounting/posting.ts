@@ -192,15 +192,23 @@ export function payrollTotals(run: PayRun, slips: PaySlip[], officerIds: Readonl
  * @param settled 給与と一緒に返した経費（人ごと。経費の記録から引く）。合計が給与の額と合わなければ、人に分けずに入れる
  * @remarks 会社が払う社会保険料は、納めたとき（預り金を超えた分）に法定福利費へ入れる
  */
-export function payrollDraft(t: PayrollTotals, settled: { ref: string; amount: number }[], accounts: BkAccount[], taxable: boolean): Draft | null {
+/**
+ * 個人事業の、家族の従業員の給与の扱い（第61.9節）。青色は届け出た額（`cap`）までを専従者給与にし、超えた分を事業主貸にする。
+ * 白色は経費にならない（専従者控除になる）ので、全部を事業主貸にする。`cap` が `null` なら上限をかけない。
+ */
+export interface FamilyPay { white: boolean; cap: number | null }
+
+export function payrollDraft(t: PayrollTotals, settled: { ref: string; amount: number }[], accounts: BkAccount[], taxable: boolean, family: FamilyPay | null = null): Draft | null {
   const id = (r: BkRole) => accountOf(accounts, r);
+  const allowed = !family ? t.officer : family.white ? 0 : family.cap === null ? t.officer : Math.min(t.officer, family.cap);
   const atPeriod = t.kind === 'monthly' || t.kind === 'correction';
   const date = atPeriod ? t.periodEnd : t.payDate;
   const travel = accounts.find((a) => a.id === 'travel')?.id ?? id('misc');
   const held = (k: string) => `withheld:${k}:${t.payMonth}`;
   const lines = [
     // `officer` は、法人では役員の報酬、個人事業では専従者給与（第61.9節）
-    ...line('debit', id(t.kind === 'bonus' ? 'bonus' : 'salary'), t.salary), ...line('debit', id(accounts.some((a) => a.role === 'family-salary') ? 'family-salary' : 'officer-pay'), t.officer),
+    ...line('debit', id(t.kind === 'bonus' ? 'bonus' : 'salary'), t.salary), ...line('debit', id(accounts.some((a) => a.role === 'family-salary') ? 'family-salary' : 'officer-pay'), allowed),
+    ...line('debit', id('owner-draw'), t.officer - allowed),
     // 通勤手当は、帳簿だけで控除できる（通常必要な分。国税庁 No.6496）
     ...taxedLine('debit', travel, t.commute, taxable ? purchaseTax(date, 10, true) : BK_NO_TAX),
     ...(settled.reduce((n, x) => n + x.amount, 0) === t.expenses ? settled : [{ ref: `payroll-expenses:${t.runId}`, amount: t.expenses }]).flatMap((x) => line('debit', id('accrued'), x.amount, { ref: x.ref })),

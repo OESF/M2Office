@@ -111,7 +111,7 @@ function option(c: TaxCompany, label: string, expense: number, paid: number, lat
 }
 
 const fakeAsset = (kind: BkAssetKind, years: number | null, cost: number, on: string): BkAsset => ({
-  id: 'x', name: '', kind, accountId: kind, entryId: null, bookedAccountId: null, acquiredOn: on, serviceOn: on, cost, method: 'none', legalYears: years, lifeYears: years, lifeCode: '', usedMonths: null, openingMonth: null, openingBook: null, manual: {}, disposal: null, note: '', createdAt: '', updatedAt: '',
+  id: 'x', name: '', kind, accountId: kind, entryId: null, bookedAccountId: null, acquiredOn: on, serviceOn: on, cost, method: 'none', legalYears: years, lifeYears: years, lifeCode: '', businessPct: null, usedMonths: null, openingMonth: null, openingBook: null, manual: {}, disposal: null, note: '', createdAt: '', updatedAt: '',
 });
 
 const LATER: Partial<Record<BkDepMethod, string>> = {

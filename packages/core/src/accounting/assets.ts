@@ -19,9 +19,13 @@ const monthsIn = (from: string, to: string): number => (Number(to.slice(0, 4)) -
 /** 形の無い資産（1 円を残さない）。 */
 const intangible = (k: BkAssetKind): boolean => k === 'software';
 
-/** 法定の償却方法（届出が無いとき。No.5409）。建物などは定額法、ほかは定率法。 */
-export const statutoryMethod = (kind: BkAssetKind): BkDepMethod =>
-  (kind === 'land' ? 'none' : kind === 'building' || kind === 'building-fixture' || kind === 'structure' || kind === 'software' ? 'straight' : 'declining');
+/**
+ * 法定の償却方法（届出が無いとき）。法人は建物などが定額法、ほかは定率法（No.5409）。個人事業はすべて定額法（No.2100）。
+ *
+ * @param sole 個人事業か（第61.10節）
+ */
+export const statutoryMethod = (kind: BkAssetKind, sole = false): BkDepMethod =>
+  (kind === 'land' ? 'none' : sole || kind === 'building' || kind === 'building-fixture' || kind === 'structure' || kind === 'software' ? 'straight' : 'declining');
 
 /**
  * 中古の資産の耐用年数（簡便法。No.5404）。
@@ -143,7 +147,8 @@ export const SPECIAL_YEAR_LIMIT = 3_000_000;
  *
  * @param specialLeft 少額の特例の、この年度の残りの枠
  */
-export function assetOptions(a: BkAsset, to: string, startMonth: number, specialLeft: number): BkAssetOption[] {
+export function assetOptions(a: BkAsset, to: string, startMonth: number, specialLeft: number, sole = false): BkAssetOption[] {
+  const who = sole ? '人' : '会社';
   const out: BkAssetOption[] = [];
   const at = (method: BkDepMethod, note: string) => {
     const x = { ...a, method };
@@ -151,11 +156,13 @@ export function assetOptions(a: BkAsset, to: string, startMonth: number, special
   };
   if (a.kind !== 'land') {
     if (a.cost < 100_000) at('expense', '償却資産税がかからない');
-    if (a.cost >= 100_000 && a.cost < specialLimit(a.acquiredOn) && a.cost <= specialLeft) at('special', `青色申告・従業員 400 人以下の会社だけ。年 300 万円まで（残り ${specialLeft.toLocaleString('ja-JP')} 円）。償却資産税の対象になる`);
+    if (a.cost >= 100_000 && a.cost < specialLimit(a.acquiredOn) && a.cost <= specialLeft) at('special', `${sole ? '青色申告の人だけ（決算書の摘要に「措法28の2」）' : '青色申告・従業員 400 人以下の会社だけ'}。年 300 万円まで（残り ${specialLeft.toLocaleString('ja-JP')} 円）。償却資産税の対象になる`);
     if (a.cost < 200_000) at('lump3', '3 年で費用にする。償却資産税がかからない');
   }
-  const usual = statutoryMethod(a.kind);
-  at(usual, usual === 'none' ? '土地は償却しない' : '届出をしていない会社の、ふつうの方法');
+  const usual = statutoryMethod(a.kind, sole);
+  at(usual, usual === 'none' ? '土地は償却しない' : `届出をしていない${who}の、ふつうの方法`);
   if (usual === 'declining') at('straight', '定額法の届出をした会社だけ');
+  // 個人事業の定率法は、建物など定額法と決まったもの以外で、届け出た人だけ（No.2100）
+  else if (sole && statutoryMethod(a.kind) === 'declining') at('declining', '定率法の届出をした人だけ');
   return out;
 }

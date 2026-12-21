@@ -29,6 +29,9 @@ test('ワークスペースの画面と URL は行き来できる', () => {
     ['/sole-accounting', { kind: 'soleAccounting', tab: null }],
     ['/sole-accounting/shares', { kind: 'soleAccounting', tab: 'shares' }],
     ['/sole-accounting/close', { kind: 'soleAccounting', tab: 'close' }],
+    ['/sole-accounting/closing', { kind: 'soleAccounting', tab: 'closing' }],
+    ['/sole-accounting/statement', { kind: 'soleAccounting', tab: 'statement' }],
+    ['/sole-accounting/return', { kind: 'soleAccounting', tab: 'return' }],
     ['/expenses', { kind: 'expenses', tab: null }],
     ['/expenses/review', { kind: 'expenses', tab: 'review' }],
     ['/expenses/people', { kind: 'expenses', tab: 'people' }],
@@ -48,7 +51,7 @@ test('ワークスペースの画面と URL は行き来できる', () => {
 });
 
 test('知らない URL・読めない ID は、知らない画面として扱う（最初の画面に戻す）', () => {
-  for (const path of ['/unknown', '/sole-accounting/closing', '/runs', '/runs/a/b', '/agents/%E0%A4%A', '/agents/<script>', '/approvals/x']) {
+  for (const path of ['/unknown', '/sole-accounting/outlook', '/accounting/statement', '/runs', '/runs/a/b', '/agents/%E0%A4%A', '/agents/<script>', '/approvals/x']) {
     assert.deepEqual(parseRoute(path), { kind: 'unknown' }, path);
   }
   assert.equal(routePath({ kind: 'unknown' }), '/');

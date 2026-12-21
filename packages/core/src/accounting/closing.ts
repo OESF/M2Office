@@ -33,8 +33,18 @@ export const flip = (lines: BkLine[]): BkLine[] => lines.map((l) => ({ ...l, sid
 const closingDraft = (to: string, key: string, memo: string, lines: BkLine[], over: Partial<Draft> = {}): Draft[] =>
   (lines.length === 0 ? [] : [{ date: bkMonthEnd(to), party: '', memo: memo.slice(0, 200), source: 'closing', sourceId: `${to}:${key}`, decided: 'record', reason: '', adjusting: true, lines, ...over }]);
 
-/** 固定資産: 費用に入れた買い物の振り替え・減価償却費・除却と売却。 */
-export function assetDrafts(to: string, rows: { a: BkAsset; y: BkAssetYear }[], entries: ReadonlyMap<string, BkEntry>, s: Settings, table: TaxRateEntry[]): { drafts: Draft[]; stop: string } {
+/** 事業に使う割合（%）のうち、事業の分の額（1 円未満は切り捨て）。割合が無ければ全額。 */
+export const businessPart = (amount: number, pct: number | null): number => (pct === null || pct >= 100 ? amount : Math.floor((amount * Math.max(0, pct)) / 100));
+
+/**
+ * 固定資産: 費用に入れた買い物の振り替え・減価償却費・除却と売却。
+ *
+ * @param owner 個人事業の事業主貸と事業主借の科目（第61.10節）。資産に事業に使う割合があれば、償却費のうち事業でない分を事業主貸に付ける。
+ *   売った損益は事業所得ではなく譲渡所得なので、売却益・売却損の科目ではなく事業主借・事業主貸に付ける
+ */
+export function assetDrafts(to: string, rows: { a: BkAsset; y: BkAssetYear }[], entries: ReadonlyMap<string, BkEntry>, s: Settings, table: TaxRateEntry[], owner: { draw: string; loan: string } | null = null): { drafts: Draft[]; stop: string } {
+  const ownerDrawId = owner?.draw ?? null;
+  const [gain, loss] = owner ? [owner.loan, owner.draw] : ['asset-sale-gain', 'asset-sale-loss'];
   const move: BkLine[] = [];
   const dep: BkLine[] = [];
   const off: BkLine[] = [];
@@ -50,7 +60,17 @@ export function assetDrafts(to: string, rows: { a: BkAsset; y: BkAssetYear }[], 
       const gap = a.cost - moved.reduce((n, x) => n + costOf(x, s), 0);
       move.push(...moved, ...portion(l, 'credit', a.bookedAccountId!, a.cost, total), ...line('debit', a.accountId, gap), ...line('credit', a.bookedAccountId!, gap));
     }
-    if (y.amount > 0 && !(inExpense && whole)) dep.push(...line('debit', 'depreciation', y.amount), ...line('credit', a.accountId, y.amount));
+    const pct = ownerDrawId ? a.businessPct : null;
+    if (y.amount > 0 && !(inExpense && whole)) {
+      const mine = businessPart(y.amount, pct);
+      dep.push(...line('debit', 'depreciation', mine), ...line('debit', ownerDrawId ?? 'depreciation', y.amount - mine), ...line('credit', a.accountId, y.amount));
+    } else if (y.amount > 0 && inExpense && pct !== null && pct < 100) {
+      // 全額を費用にした買い物は、費用の科目に残したまま、事業でない分（消費税も同じ割合）を事業主貸に移す
+      const l = a.entryId ? entries.get(a.entryId)?.lines.find((x) => x.side === 'debit' && x.accountId === a.bookedAccountId && costOf(x, s) >= a.cost) : undefined;
+      if (!l) return { drafts: [], stop: `「${a.name}」の、買ったときの仕訳が見つかりません。台帳で買い物を選び直してください` };
+      const off = a.cost - businessPart(a.cost, pct);
+      dep.push(...portion(l, 'debit', ownerDrawId!, off, costOf(l, s)), ...portion(l, 'credit', a.bookedAccountId!, off, costOf(l, s)));
+    }
     const d = a.disposal;
     if (!d || d.on.slice(0, 7) > to || d.on.slice(0, 7) < bkShiftMonth(to, -11)) continue;
     if (d.kind === 'scrap' || d.amount === 0) { off.push(...line('debit', 'asset-retire-loss', y.removed), ...line('credit', a.accountId, y.removed)); continue; }
@@ -60,8 +80,8 @@ export function assetDrafts(to: string, rows: { a: BkAsset; y: BkAssetYear }[], 
     const included = rate === 0 ? 0 : taxIncluded(d.amount, rate);
     const net = d.amount - (isExcluded(s) ? included : 0);
     // 消費税は売った額の全体にかかるので、売った額をいったん全部立ててから、帳簿の価額を引く
-    off.push(...line('debit', d.accountId, d.amount), ...line('credit', 'asset-sale-gain', d.amount, { tax, taxAmount: included }),
-      ...line('debit', 'asset-sale-gain', Math.min(y.removed, net)), ...line('debit', 'asset-sale-loss', Math.max(0, y.removed - net)), ...line('credit', a.accountId, y.removed));
+    off.push(...line('debit', d.accountId, d.amount), ...line('credit', gain, d.amount, { tax, taxAmount: included }),
+      ...line('debit', gain, Math.min(y.removed, net)), ...line('debit', loss, Math.max(0, y.removed - net)), ...line('credit', a.accountId, y.removed));
   }
   return { drafts: [...closingDraft(to, 'assets', '固定資産への振り替えと減価償却', merge([...move, ...dep])), ...closingDraft(to, 'assets:off', '固定資産の除却と売却', merge(off))], stop: '' };
 }

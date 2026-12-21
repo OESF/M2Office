@@ -406,7 +406,7 @@ export const accountingShare: Tool = {
   args: { properties: {
     account: { type: 'string', description: '科目の名前（地代家賃・水道光熱費・通信費・損害保険料・租税公課・旅費交通費・減価償却費など）' }, label: { type: 'string', description: '按分の呼び方（自宅の電気など）' },
     party: { type: 'string', description: '相手の言葉（その相手の支払いだけを按分するとき）' }, business: { type: 'number', description: '事業に使う量（面積・距離・時間など）' }, total: { type: 'number', description: '全体の量（business と同じ単位）' },
-    business_pct: { type: 'number', description: '事業に使う割合（%。根拠の量が無いときだけ）' }, basis: { type: 'string', description: '根拠（言葉で）' }, from_year: { type: 'number', description: '使い始める年（省けば今年）' },
+    business_pct: { type: 'number', description: '事業に使う割合（%。根拠の量が無いときだけ）' }, basis: { type: 'string', description: '根拠（言葉で）' }, from_year: { type: 'number', description: '使い始める年（省けば、まだ締めていない最初の月の年）' },
   }, required: ['account', 'label', 'basis'] },
   returns: { properties: { ...common('available', 'reason', 'candidates'), label: opt(rStr('按分の呼び方')), business_pct: opt(rNum('事業に使う割合（%）')), from_year: opt(rNum('使い始める年')), path: opt(rStr('帳簿の画面の場所')) } },
   async invoke(args, ctx) {
@@ -420,7 +420,76 @@ export const accountingShare: Tool = {
     const a = list.find((x) => norm(x.name) === name) ?? (name.length >= 2 && list.filter((x) => norm(x.name).includes(name)).length === 1 ? list.find((x) => norm(x.name).includes(name)) : undefined);
     if (!a) return { available: false, reason: `「${str(args['account'])}」という経費の科目が見つかりません`, candidates: list.map((x) => ({ id: x.id, label: x.name })) };
     const r = await service.setShare(who(ctx), { accountId: a.id, label: args['label'], party: args['party'] ?? '', business: args['business'], total: args['total'], businessPct: args['business_pct'], basis: args['basis'], fromYear: args['from_year'] });
-    return 'error' in r ? { available: false, reason: r.error } : { available: true, label: r.share.label, business_pct: r.share.businessPct, from_year: r.share.fromYear, path: `${SOLE_ACCOUNTING_PATH}/settings` };
+    return 'error' in r ? { available: false, reason: r.error } : { available: true, label: r.share.label, business_pct: r.share.businessPct, from_year: r.share.fromYear, path: `${SOLE_ACCOUNTING_PATH}/shares` };
+  },
+};
+
+/**
+ * 個人事業の確かめの一覧（第61.7〜61.9節）。按分の要りそうな支払いと、聞くこと・前の年の按分を確かめ直すきっかけ・
+ * 報酬から引かれた源泉所得税の相手ごとの合計（支払調書と見比べる）・払う側の源泉徴収・専従者給与の上限を返す。
+ *
+ * @remarks 危険度 `read`。経理の担当だけ。聞くことは秘書が会話で 1 度だけ聞き、答えは `accounting.share` で残す
+ */
+export const accountingSoleChecks: Tool = {
+  name: 'accounting.sole_checks',
+  risk: 'read',
+  activityLabel: '個人事業の帳簿を確かめています',
+  helpText: '按分の要りそうな支払いや、源泉所得税・家族の給与で確かめることを一覧にします（個人事業の会計だけ）',
+  description: '個人事業の帳簿で確かめることを返す。hints は按分が要りそうでまだ決めていない支払いで、question をそのまま事業主に聞き、答えを accounting.share で残す（1 度に 1 つずつ聞く。店舗や事務所を自宅と別に借りているなら按分しない＝business_pct 100 で残す）。'
+    + 'recheck は前の年の按分で、変わったかを 1 度だけ確かめるもの。withholding は報酬から引かれた源泉所得税の相手ごとの年の合計で、事業主が支払調書を見せたら額を見比べ、違えば伝える（帳簿の額で申告できる）。'
+    + 'payer は給与を払っていて、弁護士・税理士などへの報酬から源泉徴収が要りそうな支払い（払う側。翌月 10 日までに納める）。family は専従者給与が届け出た額を超えた月（超えた分は事業主貸にした）。family_undeclared が true なら、届け出た月の額と賞与の額を聞き、accounting.sole_settings で残す',
+  args: { properties: { year: { type: 'number', description: '年（省けば今年）' } } },
+  returns: { properties: {
+    ...common('available', 'reason'), year: opt(rNum('年')),
+    hints: opt(rArr(rObj({ account: rStr('科目'), party: rStr('相手'), amount: rNum('年の支払いの合計（円）'), question: rStr('事業主に聞くこと') }, '按分の要りそうな支払い'), '按分の要りそうな支払い')),
+    recheck: opt(rArr(rObj({ label: rStr('按分の呼び方'), reason: rStr('確かめるわけ') }, '確かめ直す按分'), '確かめ直す按分')),
+    withholding: opt(rArr(rObj({ party: rStr('報酬を払った相手'), received: rNum('入金の合計（円）'), withheld: rNum('引かれた源泉所得税の合計（円）') }, '相手ごとの合計'), '報酬から引かれた源泉所得税')),
+    payer: opt(rArr(rObj({ date: rStr('日'), party: rStr('相手'), amount: rNum('額（円）') }, '支払い'), '源泉徴収が要りそうな支払い')),
+    family: opt(rArr(rObj({ month: rStr('月'), paid: rNum('払った額'), declared: rNum('届け出た額'), over: rNum('超えた額') }, '超えた月'), '専従者給与が届け出た額を超えた月')),
+    family_undeclared: { type: 'boolean', description: '専従者給与を払っているのに、届け出た額が設定に無い' }, path: opt(rStr('帳簿の画面の場所')),
+  } },
+  async invoke(args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service || !(await service.roles(who(ctx)))?.officer) return UNAVAILABLE;
+    const r = await service.sole.checks(who(ctx), args['year']);
+    if ('error' in r) return { available: false, reason: r.error };
+    const k = r.checks;
+    return {
+      available: true, year: k.year, hints: k.hints.map((h) => ({ account: h.accountName, party: h.party, amount: h.amount, question: h.question })), recheck: k.recheck.map(({ label, reason }) => ({ label, reason })),
+      withholding: k.withholding.map(({ party, received, withheld }) => ({ party, received, withheld })), payer: k.payer.map(({ date, party, amount }) => ({ date, party, amount })), family: k.family, family_undeclared: k.familyUndeclared, path: `${SOLE_ACCOUNTING_PATH}/shares`,
+    };
+  },
+};
+
+/**
+ * 個人事業の設定（青色申告か白色申告か・届け出た青色事業専従者給与）を残す（第61.9節・第61.20節 Q-614）。
+ *
+ * @remarks 危険度 `write-internal`。経理の担当だけ。届け出た額は、給与の取り込みで専従者給与の上限になる（超えた分は事業主貸）
+ */
+export const accountingSoleSettings: Tool = {
+  name: 'accounting.sole_settings',
+  risk: 'write-internal',
+  activityLabel: '個人事業の設定を残しています',
+  helpText: '青色申告か白色申告かと、家族の従業員の給与で届け出た額を残します（個人事業の会計だけ）',
+  description: '個人事業の、青色申告か白色申告か（filing: blue か white）と、税務署に届け出た青色事業専従者給与（family: 名前・続柄・月の給与・賞与 1 回の額）を残す。'
+    + 'family を渡すと、家族の従業員の一覧をまるごと置き換える（足すときは、いまの人も含めて渡す）。額が言われていなければ推測せず聞く。'
+    + '白色申告では家族の給与は経費にならず、決算書で専従者控除（配偶者 86 万円・ほか 50 万円まで）になる',
+  args: { properties: {
+    filing: { type: 'string', enum: ['blue', 'white'], description: '青色申告か白色申告か' },
+    family: { type: 'array', description: '届け出た家族の従業員（全員）', items: { type: 'object', description: '1 人。name（名前）・relation（続柄。妻・子など）・monthly（月の給与。円）・bonus（賞与 1 回の額。円。無ければ 0）' } },
+  } },
+  returns: { properties: { ...common('available', 'reason'), filing: opt(rStr('青色申告か白色申告か')), family: opt(rArr(rObj({ name: rStr('名前'), monthly: rNum('月の給与'), bonus: rNum('賞与') }, '家族の従業員'), '届け出た家族の従業員')), path: opt(rStr('帳簿の画面の場所')) } },
+  async invoke(args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service || !(await service.roles(who(ctx)))?.officer) return UNAVAILABLE;
+    if ((await service.form(ctx.tenantId)) !== 'sole') return { available: false, reason: 'この設定は、個人事業の会計で使います' };
+    const patch: Record<string, unknown> = {};
+    if (args['filing'] !== undefined) patch['filing'] = args['filing'];
+    if (args['family'] !== undefined) patch['family'] = args['family'];
+    const r = await service.updateSettings(who(ctx), { sole: patch });
+    if ('error' in r) return { available: false, reason: r.error };
+    const s = r.settings.sole!;
+    return { available: true, filing: s.filing === 'white' ? '白色申告' : '青色申告', family: s.family.map(({ name, monthly, bonus }) => ({ name, monthly, bonus })), path: `${SOLE_ACCOUNTING_PATH}/settings` };
   },
 };
 
@@ -443,4 +512,4 @@ function withSample(t: Tool): Tool {
 }
 
 /** 会計のツール。 */
-export const ACCOUNTING_TOOLS: Tool[] = [accountingNumbers, accountingAddVoucher, accountingAddCash, accountingAdvise, accountingWhatIf, accountingOutlook, accountingTax, accountingDeadlines, accountingFiled, accountingPlan, accountingRemember, accountingShare].map(withSample);
+export const ACCOUNTING_TOOLS: Tool[] = [accountingNumbers, accountingAddVoucher, accountingAddCash, accountingAdvise, accountingWhatIf, accountingOutlook, accountingTax, accountingDeadlines, accountingFiled, accountingPlan, accountingRemember, accountingShare, accountingSoleChecks, accountingSoleSettings].map(withSample);

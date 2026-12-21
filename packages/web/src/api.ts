@@ -14,6 +14,7 @@ import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from 
 import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, ReceptionPurpose, ReceptionResponseKind, ReceptionSettings, ReceptionVisitView } from '@m2office/shared';
 import type { ExpenseCategory, ExpenseFareResult, ExpenseItem, ExpenseOutsidePerson, ExpensePass, ExpensePerson, ExpenseRulesView, ExpensesSettings } from '@m2office/shared';
 import type { CrmAccount, CrmAccountStatus, CrmDeal, CrmEvent, CrmFollowup, CrmLinkKind, CrmLostReason, CrmManualEventKind, CrmRecordConsent, CrmStageSet } from '@m2office/shared';
+import type { BkSoleAnswers, BkSoleChecks, BkSoleStatementView } from '@m2office/shared';
 import type { ExportExternalView, ExportOptionsView, ExportRequest, ExportResultView, ExportSourceKind } from '@m2office/shared';
 import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint, NodeSecurityNotice, DeliveryView, DataRecipient, InventoryMarketCheck, InventoryUsageRow, InventoryWeeklyUsage, CardCorners, CardEnglish, LibraryFacets, LibraryItem, LibraryGraph, LibraryItemPage, LibraryItemView, LibraryMailState, LibraryProgress, LibraryShareScope, PrintDesign, PrintDesignDetailView, PrintKind, PrintSize, PrintState,
   Approval, Artifact, Brief, InventoryOrder, Notification, Run, RunStep, Schedule, ScheduleRule, Tenant,
@@ -2705,6 +2706,11 @@ export const api = {
     shares: () => call<{ shares: (BkShare & { accountName: string })[] }>('/accounting/shares'),
     saveShare: (input: Record<string, unknown>) => call<{ share: BkShare }>('/accounting/shares', { method: 'PUT', body: JSON.stringify(input) }),
     deleteShare: (id: string) => call<{ ok: true }>(`/accounting/shares/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    /** 個人事業の確かめと決算書（第61.7〜61.10節）。 */
+    soleChecks: (year?: number) => call<{ checks: BkSoleChecks }>(`/accounting/sole/checks${year ? `?year=${year}` : ''}`),
+    soleStatement: (year?: number) => call<{ statement: BkSoleStatementView }>(`/accounting/sole/statement${year ? `?year=${year}` : ''}`),
+    answerSole: (year: number, answers: Partial<BkSoleAnswers>) => call<{ statement: BkSoleStatementView }>('/accounting/sole/statement', { method: 'PUT', body: JSON.stringify({ year, answers }) }),
+    soleFile: (year: number) => saveExport('/v1/accounting/sole/statement/file', { year }, '決算書'),
     saveSettings: (input: Record<string, unknown>) => call<{ settings: AccountingSettings }>('/accounting/settings', { method: 'PUT', body: JSON.stringify(input) }),
     setPayroll: (linked: boolean, confirmed = false) => call<{ linked?: boolean; confirm?: string }>('/accounting/payroll', { method: 'PUT', body: JSON.stringify({ linked, confirmed }) }),
     sync: () => call<{ added: number; message: string }>('/accounting/sync', { method: 'POST', body: '{}' }),

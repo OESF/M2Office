@@ -4,4 +4,5 @@
 --   制約を戻すなら、先に法人税の行を持ち出して消す（**申告の記録なので、消す前に必ず残す**）。
 
 alter table bk_returns drop constraint if exists bk_returns_kind_check;
-alter table bk_returns add constraint bk_returns_kind_check check (kind in ('consumption', 'corporate'));
+-- 移行 263 で 'sole' を足して付け直す。毎回すべて流すので、ここでは今ある行を確かめない
+alter table bk_returns add constraint bk_returns_kind_check check (kind in ('consumption', 'corporate')) not valid;

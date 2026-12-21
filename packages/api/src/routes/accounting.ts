@@ -162,6 +162,17 @@ export function accountingRoute(deps: AppDeps) {
   app.put('/shares', async (c) => send(c, await service.setShare(who(c), await body(c))));
   app.delete('/shares/:id', async (c) => send(c, ID.test(c.req.param('id')) ? await service.removeShare(who(c), c.req.param('id')) : { error: '按分が見つかりません' }));
 
+  // ---- 個人事業の確かめと決算書（第61.7〜61.10節） --------------------------------------------------
+
+  /** 確かめの一覧（按分の要りそうな支払い・按分の確かめ直し・源泉所得税・専従者給与）。 */
+  app.get('/sole/checks', async (c) => send(c, await service.sole.checks(who(c), c.req.query('year'))));
+  /** 青色申告決算書か収支内訳書（帳簿から毎回計算する）。 */
+  app.get('/sole/statement', async (c) => send(c, await service.sole.statement(who(c), c.req.query('year'))));
+  /** 年ごとの答えを残す（本文 `{ year, answers: { etax?, goodBooks?, notes? } }`）。 */
+  app.put('/sole/statement', async (c) => { const b = await body(c); return send(c, await service.sole.answer(who(c), b['year'], b['answers'])); });
+  /** 決算書の欄の値の CSV（本文 `{ year }`）。M2Office はどこにも送らない。 */
+  app.post('/sole/statement/file', async (c) => { const r = await service.sole.csv(who(c), (await body(c))['year']); return fileOut(c, 'error' in r ? r : { ...r, notes: [] }); });
+
   // ---- 決算（第58.18節） ----------------------------------------------------------------------------
 
   app.get('/closing', async (c) => send(c, await service.closing.view(who(c), c.req.query('year'))));

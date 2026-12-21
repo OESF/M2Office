@@ -5,6 +5,8 @@
  * **額と合計は決まった計算だけが作り、AI は科目と税区分の案を選ぶだけ**である。締めは人が押す（お金の確定）。
  */
 
+import { DEFAULT_SOLE_SETTINGS, type BkSoleSettings } from './accounting-sole.js';
+
 /** 会計の拡張機能の ID。 */
 export const ACCOUNTING_EXTENSION_ID = 'accounting';
 
@@ -227,13 +229,18 @@ export interface AccountingSettings {
   taxMethod: 'included' | 'excluded' | null;
   /** 給与の合計をつなぐか。人事の担当だけが入れられる（第58.5節、Q-545） */
   payroll: { linked: boolean; by: string | null; at: string | null };
+  /** 個人事業の会計だけで使う設定（第61章）。前の版で保存した設定には無いので、引くときは既定と重ねる */
+  sole?: BkSoleSettings;
 }
 
 /** 会計の会社の設定の既定。 */
 export const DEFAULT_ACCOUNTING_SETTINGS: AccountingSettings = {
   enabled: false, officerUserIds: [], viewerUserIds: [], startMonth: null, taxpayer: null, taxRule: null, taxRuleChanges: [], taxMethod: null,
-  payroll: { linked: false, by: null, at: null },
+  payroll: { linked: false, by: null, at: null }, sole: DEFAULT_SOLE_SETTINGS,
 };
+
+/** 個人事業の設定（前の版で保存した設定でも、既定と重ねて返す）。 */
+export const bkSoleOf = (s: Pick<AccountingSettings, 'sole'>): BkSoleSettings => ({ ...DEFAULT_SOLE_SETTINGS, ...s.sole, family: s.sole?.family ?? [] });
 
 /** 会計の決まり。 */
 export const BK_LIMITS = {

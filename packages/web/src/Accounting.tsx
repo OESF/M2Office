@@ -1,7 +1,7 @@
 /**
  * @file 会計の画面（仕様書 第58章）。口座/カード/現金・伝票入力・確認待ち・月の締め・決算・申告・帳簿・年度の見込み・経営の相談・書き出し・設定。
  *
- * 個人事業の会計（第61章）も同じ画面で、法人だけの部分（決算・申告・年度の見込み・年度を閉じる）の代わりに「按分」を出す。
+ * 個人事業の会計（第61章）も同じ画面で、法人だけの部分（法人税の申告・年度の見込み）の代わりに「按分」と「決算書」を出す。申告は消費税だけ。
  * 月を締めるのは、経理の担当がこの画面で押したときだけ（お金の確定。第9.4.0節）。説明文は常に出さない（原則 u11）が、ベータ版であることだけはどのタブでも出す（第58.28節）。
  */
 
@@ -13,6 +13,7 @@ import { AccountingClosing } from './AccountingClosing.js';
 import { AccountingOutlook } from './AccountingOutlook.js';
 import { AccountingReturn } from './AccountingReturn.js';
 import { AccountingShares } from './AccountingShares.js';
+import { AccountingSoleStatement } from './AccountingSoleStatement.js';
 import { AccountSelect, entryAmount, EntryItem, monthText, TAX_CHOICES } from './AccountingEntry.js';
 import { AccountingSettingsForm } from './AccountingSettings.js';
 import { AccountingSlip } from './AccountingSlip.js';
@@ -20,10 +21,10 @@ import type { TaxSeed } from './AccountingTax.js';
 import { ExpenseNoteText, today, yen, type ExpenseNote } from './ExpenseForm.js';
 
 /** 帳簿の画面のタブ。 */
-export type AccountingTab = 'slip' | 'review' | 'close' | 'closing' | 'return' | 'books' | 'outlook' | 'advice' | 'export' | 'settings' | 'shares';
+export type AccountingTab = 'slip' | 'review' | 'close' | 'closing' | 'statement' | 'return' | 'books' | 'outlook' | 'advice' | 'export' | 'settings' | 'shares';
 
 /** 法人だけのタブ（個人事業の会計では出さない。第61.18節）。 */
-const CORPORATE_TABS: ReadonlySet<AccountingTab | null> = new Set(['closing', 'return', 'outlook']);
+const CORPORATE_TABS: ReadonlySet<AccountingTab | null> = new Set(['outlook']);
 
 /** 会計の画面。`sole` なら個人事業の会計の場所から開いた。出す部分は会社の事業の形態で決める。 */
 export function Accounting({ tab, onTab, changeKey, onDebate, sole }: {
@@ -45,7 +46,7 @@ export function Accounting({ tab, onTab, changeKey, onDebate, sole }: {
   const work = o.ready && officer;
   const isSole = (o.form ?? (sole ? 'sole' : 'corporation')) === 'sole';
   const tabs: [AccountingTab | null, string][] = [
-    ...(work ? [[null, '口座/カード/現金'], ['slip', '伝票入力'], ['review', `確認待ち${o.toReview + o.loose > 0 ? `（${o.toReview + o.loose}）` : ''}`], ['close', '月の締め'], ['closing', '決算'], ['return', '申告']] as [AccountingTab | null, string][] : []),
+    ...(work ? [[null, '口座/カード/現金'], ['slip', '伝票入力'], ['review', `確認待ち${o.toReview + o.loose > 0 ? `（${o.toReview + o.loose}）` : ''}`], ['close', '月の締め'], ['closing', '決算'], ...(isSole ? [['statement', '決算書']] : []), ['return', isSole ? '消費税の申告' : '申告']] as [AccountingTab | null, string][] : []),
     ...(see ? [['books', '帳簿'], ...(isSole ? [['shares', '按分']] : []), ['outlook', '年度の見込み'], ['advice', '経営の相談']] as [AccountingTab, string][] : []),
     ...(work ? [['export', '書き出し']] as [AccountingTab, string][] : []),
     ...(officer || o.roles.admin || o.roles.hr ? [['settings', '設定']] as [AccountingTab, string][] : []),
@@ -66,8 +67,9 @@ export function Accounting({ tab, onTab, changeKey, onDebate, sole }: {
       {current === 'review' && <Review o={o} changeKey={key} onChanged={load} onTax={isSole ? undefined : (s) => { setSeed(s); onTab('advice'); }} />}
       {current === 'close' && <Close o={o} onChanged={load} onTab={onTab} sole={isSole} />}
       {current === 'shares' && <AccountingShares o={o} onChanged={load} />}
-      {current === 'closing' && <AccountingClosing o={o} changeKey={key} onChanged={load} />}
-      {current === 'return' && <AccountingReturn o={o} changeKey={key} onTab={onTab} />}
+      {current === 'closing' && <AccountingClosing o={o} changeKey={key} onChanged={load} sole={isSole} onStatement={() => onTab('statement')} />}
+      {current === 'statement' && <AccountingSoleStatement o={o} changeKey={key} onTab={onTab} />}
+      {current === 'return' && <AccountingReturn o={o} changeKey={key} onTab={onTab} sole={isSole} />}
       {current === 'books' && <AccountingBooks o={o} changeKey={key} onChanged={load} />}
       {current === 'outlook' && <AccountingOutlook changeKey={key} onTab={onTab} />}
       {current === 'advice' && <AccountingAdvice key={seed?.entryId ?? ''} seed={isSole ? null : seed} onSeedEnd={() => setSeed(null)} onSlip={work ? (w) => { setWords(w); onTab('slip'); } : undefined} onDebate={onDebate} />}
@@ -245,8 +247,7 @@ function Close({ o, onChanged, onTab, sole }: { o: AccountingOverview; onChanged
   };
   const last = o.periods.at(-1);
   // 最後に締めた月が年度の終わりなら、その年度を閉じられる
-  // 個人事業の決算は、まだ作っていない（第61.18節の段 2）ので、年度を閉じない
-  const year = last && last.status === 'closed' && !sole ? bkFiscalYear(last.month, o.fiscalStartMonth) : null;
+  const year = last && last.status === 'closed' ? bkFiscalYear(last.month, o.fiscalStartMonth) : null;
   return (
     <div className="exp-review">
       <ExpenseNoteText note={note} />
@@ -273,10 +274,10 @@ function Close({ o, onChanged, onTab, sole }: { o: AccountingOverview; onChanged
           )}
           {year && year.to === last.month && (
             <div className="exp-scan">
-              <p className="small">{monthText(year.from)} から {monthText(year.to)} の年度は、すべて締めました。「決算」の項目を終え、「帳簿」の「決算書」を見て、よければ年度を閉じます。閉じた年度は開け直せません。</p>
+              <p className="small">{sole ? `${year.to.slice(0, 4)} 年は、すべて締めました。「決算」の項目を終え、「決算書」を見て、よければ年を閉じます。閉じた年は開け直せません。` : `${monthText(year.from)} から ${monthText(year.to)} の年度は、すべて締めました。「決算」の項目を終え、「帳簿」の「決算書」を見て、よければ年度を閉じます。閉じた年度は開け直せません。`}</p>
               <div className="row"><button className="btn small" onClick={() => onTab('closing')}>決算を開く</button></div>
               <label className="exp-check"><input type="checkbox" checked={matched} onChange={(e) => setMatched(e.target.checked)} />決算書の数字を確かめた</label>
-              <div className="row"><button className="btn ghost small" disabled={busy || !matched} onClick={() => void run(async () => { await api.accounting.lock(year.to, matched); return '年度を閉じました。'; })}>年度を閉じる</button></div>
+              <div className="row"><button className="btn ghost small" disabled={busy || !matched} onClick={() => void run(async () => { await api.accounting.lock(year.to, matched); return sole ? '年を閉じました。' : '年度を閉じました。'; })}>{sole ? '年を閉じる' : '年度を閉じる'}</button></div>
             </div>
           )}
         </section>

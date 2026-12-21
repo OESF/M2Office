@@ -44,6 +44,7 @@ export * from './types/crm.js';
 export * from './types/accounting.js';
 export * from './types/accounting-accounts.js';
 export * from './types/accounting-closing.js';
+export * from './types/accounting-sole.js';
 export * from './types/accounting-return.js';
 export * from './types/accounting-corporate.js';
 export * from './types/accounting-outlook.js';

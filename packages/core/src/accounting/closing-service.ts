@@ -8,9 +8,9 @@
 
 import { randomUUID } from 'node:crypto';
 import {
-  BK_ASSET_KIND_LABELS, BK_BAD_DEBT_LABELS, BK_CLOSING_KINDS, BK_CLOSING_LABELS, BK_CLOSING_LIMITS, BK_DEP_LABELS, BK_LIMITS, DEFAULT_BK_ACCOUNTS, DEFAULT_CLOSING_ANSWERS, bkFiscalYear, bkMonthEnd, bkShiftMonth, bkTaxRuleAt, bkNamed, bkIs,
+  BK_ASSET_KIND_LABELS, BK_BAD_DEBT_LABELS, BK_CLOSING_KINDS, BK_SOLE_CLOSING_KINDS, bkSoleOf, BK_CLOSING_LABELS, BK_CLOSING_LIMITS, BK_DEP_LABELS, BK_LIMITS, DEFAULT_BK_ACCOUNTS, DEFAULT_CLOSING_ANSWERS, bkFiscalYear, bkMonthEnd, bkShiftMonth, bkTaxRuleAt, bkNamed, bkIs,
   type AccountingSettings, type BkAccount, type BkAsset, type BkBankAccount, type BkAssetGuess, type BkAssetKind, type BkAssetOption, type BkBadDebtWay, type BkClosingAnswers, type BkClosingKind, type BkClosingStep, type BkClosingView, type BkDepMethod,
-  type BkEntry, type BkInterim, type BkPeriod, type TaxRateEntry,
+  type BkEntry, type BkForm, type BkInterim, type BkPeriod, type TaxRateEntry,
 } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
 import { aiAvailable } from '../llm/unconfigured.js';
@@ -44,6 +44,8 @@ export interface ClosingBooks {
   /** 次に締める月 */
   open: string;
   table: TaxRateEntry[];
+  /** 事業の形態（第61.3節）。無ければ法人 */
+  form?: BkForm;
 }
 
 /** `AccountingService` から借りる処理。 */
@@ -210,7 +212,10 @@ export class AccountingClosing {
     const assets = registered.filter((a) => a.acquiredOn <= bkMonthEnd(to) && (!a.openingMonth || a.openingMonth <= to)).map((a) => ({ ...a, year: assetYear(a, to, c.fiscalStartMonth) }))
       .filter((a) => a.year.opening > 0 || a.year.added > 0 || a.year.closing > 0 || (a.disposal && a.disposal.on.slice(0, 7) >= from && a.disposal.on.slice(0, 7) <= to));
     const bad = assets.map((a) => [a.name, assetProblem(a)] as const).find(([, p]) => p);
-    const made = assetDrafts(to, assets.map((a) => ({ a, y: a.year })), byId, s, c.table);
+    const sole = c.form === 'sole';
+    // 個人事業では、資産の事業でない分の償却費を事業主貸にする（第61.10節）
+    const [draw, loan] = [c.accounts.find((a) => a.role === 'owner-draw')?.id, c.accounts.find((a) => a.role === 'owner-loan')?.id];
+    const made = assetDrafts(to, assets.map((a) => ({ a, y: a.year })), byId, s, c.table, sole && draw && loan ? { draw, loan } : null);
     drafts.set('assets', made.drafts);
     if (bad || made.stop) stops.set('assets', bad ? `「${bad[0]}」: ${bad[1]}` : made.stop);
     const taken = new Set([...registered.map((a) => a.entryId).filter((x): x is string => !!x), ...answers.notAssets]);
@@ -224,7 +229,8 @@ export class AccountingClosing {
       register: assets.filter((a) => a.accountId === accountId).reduce((n, a) => n + a.year.opening + (a.bookedAccountId && a.bookedAccountId !== accountId ? 0 : a.year.added), 0),
     })).filter((x) => x.books !== x.register);
     const specialUsed = assets.filter((a) => a.method === 'special' && a.serviceOn.slice(0, 7) >= from && a.serviceOn.slice(0, 7) <= to).reduce((n, a) => n + a.cost, 0);
-    const specialCap = Math.floor((SPECIAL_YEAR_LIMIT * months) / 12);
+    // 少額の特例は青色申告だけ（白色申告の個人事業では使えない。No.2100）
+    const specialCap = sole && bkSoleOf(s).filing === 'white' ? 0 : Math.floor((SPECIAL_YEAR_LIMIT * months) / 12);
     if (specialUsed > specialCap) stops.set('assets', `少額の特例は、この年度の合計で ${yen(specialCap)}までです（いま ${yen(specialUsed)}）。どれかの方法を変えてください`);
 
     // ---- 棚卸 ----
@@ -298,7 +304,7 @@ export class AccountingClosing {
         : mid || ct.stop || (!result && s.taxRule === 'simple' ? ct.form : '');
     if (noConsumption) stops.set('consumption', noConsumption);
     else if (s.taxpayer === 'taxable') drafts.set('consumption', consumptionDrafts(to, { received, paid, due, interim: answers.interimConsumption }, s, c.accounts));
-    notes.set('consumption', s.taxpayer === 'exempt' ? ['免税の会社なので、計上するものはありません'] : [result ? '「申告」の画面の申告書と、同じ計算です。2 割などの特例は入っていません' : '申告書の様式がまだ無い期間なので、預かった消費税と払った消費税の差です。申告書の計算とは、ずれることがあります', ...ct.notes]);
+    notes.set('consumption', s.taxpayer === 'exempt' ? [sole ? '免税なので、計上するものはありません' : '免税の会社なので、計上するものはありません'] : [result ? '「申告」の画面の申告書と、同じ計算です。2 割などの特例は入っていません' : '申告書の様式がまだ無い期間なので、預かった消費税と払った消費税の差です。申告書の計算とは、ずれることがあります', ...ct.notes]);
 
     // ---- 法人税など ----
     const pretax = trial.rows.reduce((n, r) => n + (r.section === 'sales' || r.section === 'other-income' || r.section === 'special-income' ? r.closing - r.opening : r.section === 'cogs' || r.section === 'sga' || r.section === 'other-expense' || r.section === 'special-loss' ? r.opening - r.closing : 0), 0);
@@ -331,7 +337,7 @@ export class AccountingClosing {
     if (tax.stop) stops.set('corporate', tax.stop); else drafts.set('corporate', corporateDrafts(to, tax.levies, answers.interimCorporate, corp.saved ? corp.answers.interim : null));
     notes.set('corporate', [more ? '「申告」の画面の申告書と、同じ所得で計算しています' : '申告の額ではなく、見込みです。「申告」の「法人税」に答えると、申告書と同じ額になります']);
 
-    const steps = BK_CLOSING_KINDS.map((kind): BkClosingStep => {
+    const steps = (sole ? BK_SOLE_CLOSING_KINDS : BK_CLOSING_KINDS).map((kind): BkClosingStep => {
       const want = this.toCompany(c, drafts.get(kind) ?? []);
       drafts.set(kind, want);
       const have = of(kind);
@@ -345,7 +351,7 @@ export class AccountingClosing {
     });
     // 法人税は、ほかの項目がすべて終わってからの数字で計算する
     const left = steps.filter((x) => x.kind !== 'corporate' && (x.state === 'todo' || x.state === 'stale'));
-    if (left.length > 0) steps.at(-1)!.notes.push(`先に ${left.map((x) => `「${BK_CLOSING_LABELS[x.kind]}」`).join('')}を終えてください（税引前の利益が変わります）`);
+    if (left.length > 0 && !sole) steps.at(-1)!.notes.push(`先に ${left.map((x) => `「${BK_CLOSING_LABELS[x.kind]}」`).join('')}を終えてください（税引前の利益が変わります）`);
 
     const view: BkClosingView = {
       from, to, years: y.all, locked, partial, why: locked ? 'この年度は閉じてあります' : to >= c.open ? `${monthText(c.open)}から ${monthText(to)}までを締めると、決算の仕訳を入れられます` : '', steps, answers, assets, assetGaps, candidates,
@@ -428,7 +434,10 @@ export class AccountingClosing {
     if (!acquiredOn) return { error: '買った日を入れてください' };
     const cost = yenOf(i['cost']) ?? cur?.cost ?? 0;
     if (cost <= 0) return { error: '取得価額を入れてください' };
-    const method = (Object.hasOwn(BK_DEP_LABELS, String(i['method'])) ? i['method'] : cur?.method ?? statutoryMethod(kind)) as BkDepMethod;
+    const method = (Object.hasOwn(BK_DEP_LABELS, String(i['method'])) ? i['method'] : cur?.method ?? statutoryMethod(kind, c.form === 'sole')) as BkDepMethod;
+    const pctIn = i['businessPct'];
+    const pct = pctIn === undefined ? cur?.businessPct ?? null : pctIn === null || pctIn === '' ? null : Number(pctIn);
+    if (pct !== null && (!Number.isInteger(pct) || pct < 0 || pct > 100)) return { error: '事業に使う割合は、0 から 100 の整数（%）で入れてください' };
     const code = i['lifeCode'] === undefined ? cur?.lifeCode ?? '' : str(i['lifeCode'], 40);
     const life = USEFUL_LIVES.find((x) => x.code === code);
     const legalYears = life?.years ?? (i['legalYears'] === undefined ? cur?.legalYears ?? null : yenOf(i['legalYears']));
@@ -452,7 +461,8 @@ export class AccountingClosing {
     const asset: BkAsset = {
       id: cur?.id ?? randomUUID(), name, kind, accountId, entryId: cur ? cur.entryId : str(i['entryId'], 80) || null, bookedAccountId: cur ? cur.bookedAccountId : null, acquiredOn, serviceOn: isDay(i['serviceOn']) ? i['serviceOn'] : cur?.serviceOn ?? acquiredOn,
       cost, method, legalYears: need ? legalYears : null, lifeYears: need && legalYears ? (usedMonths ? usedLife(legalYears, usedMonths) : legalYears) : null, lifeCode: need && life ? code : '', usedMonths: need ? usedMonths : null,
-      openingMonth, openingBook, manual: method === 'manual' ? manual : {}, disposal, note: i['note'] === undefined ? cur?.note ?? '' : str(i['note'], 300), createdAt: cur?.createdAt ?? at, updatedAt: at,
+      openingMonth, openingBook, manual: method === 'manual' ? manual : {}, disposal, note: i['note'] === undefined ? cur?.note ?? '' : str(i['note'], 300),
+      businessPct: c.form === 'sole' && pct !== null && pct < 100 ? pct : null, createdAt: cur?.createdAt ?? at, updatedAt: at,
     };
     return { asset };
   }
@@ -467,7 +477,7 @@ export class AccountingClosing {
     const r = this.readAsset(b.books, cur, i);
     if ('error' in r) return r;
     const room = b.view.specialLeft + (cur?.method === 'special' ? cur.cost : 0);
-    return { asset: r.asset, options: assetOptions(r.asset, b.view.to, c.fiscalStartMonth, room), problem: assetProblem(r.asset) };
+    return { asset: r.asset, options: assetOptions(r.asset, b.view.to, c.fiscalStartMonth, room, c.form === 'sole'), problem: assetProblem(r.asset) };
   }
 
   /** 台帳に入れる・直す。閉じた年度に使っていた資産は、手放した日と覚えだけを直せる。 */

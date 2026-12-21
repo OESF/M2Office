@@ -11,7 +11,7 @@ import {
 } from '@m2office/shared';
 import type { ClosingBooks, ClosingBuilt } from '../closing-service.js';
 import { TAX_OFFICES } from '../law/tax-offices.js';
-import { consumptionFromBooks, consumptionResult, returnDue, splitInterim, taxableSales, type CtBooks } from './books.js';
+import { consumptionFromBooks, consumptionResult, nextOpenDay, returnDue, splitInterim, taxableSales, type CtBooks } from './books.js';
 import { twentyPercent, type CtResult } from './consumption.js';
 import { returnPdf } from './pdf.js';
 import { filerGaps, isDay, lastEndedYear, mergeFiler, obj, returnToday, savedFiler, type Fail, type ReturnDeps, type Who } from './common.js';
@@ -29,6 +29,17 @@ export function mergeCt(cur: BkCtAnswers, p: Record<string, unknown>): BkCtAnswe
   if (next.specials.length > 0) next.checked = false;
   return next;
 }
+
+/**
+ * 消費税の申告の期限。法人は年度の終わりから 2 か月（延ばす届出で 3 か月）、個人事業は翌年 3 月 31 日（No.6601）。
+ * 期限が土日・祝日なら次の開いている日。
+ */
+export function consumptionDue(c: Pick<ClosingBooks, 'form'>, to: string, extended: boolean): string {
+  return c.form === 'sole' ? nextOpenDay(`${Number(to.slice(0, 4)) + 1}-03-31`) : returnDue(to, extended);
+}
+
+/** 個人事業の消費税の e-Tax のデータ（手続きが法人と違う）。所得税の確定申告書と一緒に作る（第61.18節の段 3）。 */
+const SOLE_XTX = '個人事業の消費税の e-Tax のデータは、所得税の確定申告書と一緒に作れるようにします（段 3）。それまでは控えの PDF を見て、国税庁の確定申告書等作成コーナーで作ってください';
 
 /** 計算した中身（画面に出すものと、ファイルのもと）。 */
 interface Made { view: BkReturnView; result: CtResult | null; books: CtBooks; startDay: string; c: ClosingBooks }
@@ -76,8 +87,9 @@ export class AccountingReturns {
           : books.form || books.stop;
     const result = exempt || stop ? null : consumptionResult(books);
     const refund = !!result && result.total.sum < 0;
-    const due = returnDue(to, answers.extended);
-    const gaps = filerGaps(filer, refund);
+    const due = consumptionDue(c, to, answers.extended);
+    // 個人事業には法人番号も代表者も無い
+    const gaps = filerGaps(filer, refund).filter((g) => c.form !== 'sole' || !/法人番号|代表者/.test(g));
     const left = closing.steps.filter((x) => x.kind !== 'corporate' && (x.state === 'todo' || x.state === 'stale'));
     const startDay = founded ? answers.foundedOn ?? '' : `${from}-01`;
     const todo = !result ? [] : [
@@ -154,6 +166,7 @@ export class AccountingReturns {
     if (yearTo !== view.to) return { error: '年度を選んでください' };
     if (format !== 'xtx' && format !== 'pdf') return { error: 'ファイルの形を選んでください' };
     if (!m.result || !view.rule) return { error: view.exempt ? '免税の会社なので、消費税の申告は要りません' : view.stop };
+    if (format === 'xtx' && c.form === 'sole') return { error: SOLE_XTX };
     if (format === 'xtx' && view.todo.length > 0) return { error: `${view.todo.join('。')}` };
     const base = `消費税の申告_${view.from}から${view.to}`;
     await this.deps.record(who, 'export', { format: `return-${format}`, from: view.from, to: view.to });
@@ -194,7 +207,7 @@ export class AccountingReturns {
     const today = returnToday(this.deps);
     for (let to = lastEndedYear(this.deps, c.fiscalStartMonth); to >= c.start && to >= bkShiftMonth(today.slice(0, 7), -5); to = bkShiftMonth(to, -12)) {
       const a = await this.answers(c.tenantId, to);
-      const due = returnDue(to, a.extended);
+      const due = consumptionDue(c, to, a.extended);
       const days = Math.round((Date.parse(`${due}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
       if (a.filed || days < 0 || days > 31) continue;
       if (await this.deps.store.claimReturn(c.tenantId, to, 'consumption', days > 14 ? 1 : 2)) return { to, due };
