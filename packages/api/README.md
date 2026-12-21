@@ -446,6 +446,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `GET /v1/projects` ／ `GET /v1/projects/list` ／ `GET /v1/projects/mine` | プロジェクト管理（仕様書 第62章。使える人だけ。ほかは 403）: 担当の候補 ／ 見られるプロジェクトの一覧（気にするべき順。`closed=1` で終わったものも）／ 自分の作業（遅れ・今日・今週・待たせている） |
 | `POST /v1/projects` ／ `GET` ／ `PATCH` ／ `DELETE /v1/projects/:id` | `request` があれば AI がゴールから計画の案を作る（足りなければ `questions`。答えは `answers`）、無ければ名前・期日・メンバーで作る ／ 1 件（ゴール・メンバー・作業と見込み・つながり・記録・遅れ・期日に足りない営業日）／ ゴールと設定を直す ／ 削除（直す・削除は責任者だけ。ほかは 403） |
 | `POST …/:id/members` ／ `DELETE …/:id/members/:userId` ／ `POST …/:id/tasks` ／ `PATCH` ／ `DELETE /v1/projects/tasks/:taskId` ／ `POST` ／ `DELETE …/:id/links` | メンバーを足す・外す（責任者だけ）／ 作業か節目を足す ／ 作業を直す（日付を入れたら人が決めたものとして、プログラムがずらさない。重なりは `conflicts`）／ 削除 ／ つながりを足す（輪になるなら 400）・外す |
+| `PATCH /v1/projects/:id` の `weeklyOff`・`chatSpace` | 週の報告を止める（`true`）・送る（`false`）、週の報告も流す Chat のスペース（名前かリンク。空でやめる。流すのは毎回、責任者の承認の後）。どちらも責任者だけ |
 | `POST /v1/projects/tasks/:taskId/refs` ／ `DELETE /v1/projects/:id/refs/:refId` | 作業に結ぶ（`url` に M2Office の画面の URL か場所、または Google のファイルの URL。`title` は呼び名。会社で共有の業務の画面だけで、人事・会員・メール・意思決定支援は 400）／ 外す（どちらもメンバーだけ） |
 | `POST /v1/projects/:id/write` ／ `POST /v1/projects/write` | 「書く」欄の一言を AI が作業の状態・残り・待っている理由・担当・期日に振り分ける（プロジェクトを決めなければ自分がメンバーのものから。プロジェクトの期日は責任者でなければ `refused`）。休む・抜けると書けば、その間の作業と引き継ぐ相手の案を責任者に知らせ、`handover` で返す |
 | `GET` ／ `POST /v1/print-designs` ／ `GET` ／ `PATCH` ／ `DELETE /v1/print-designs/:id` | 販促物の作成（仕様書 第41章）: 一覧（掲示の状態つき）／ 作る（`request`・`kind`・`size`・`photoFileId`。3 案）／ 1 つと版 ／ 題名・掲示の期間・置き場所 ／ 削除（作った人と管理者） |

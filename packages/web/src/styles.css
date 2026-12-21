@@ -4006,6 +4006,6 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .projects-table td.projects-wrap { white-space: normal; min-width: 9em; }
 .projects-table tr.is-critical td:first-child { border-left: 3px solid var(--accent); }
 .projects-log, .projects-members { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: calc(6px * var(--space-scale)); }
-.projects-log li { overflow-wrap: anywhere; }
+.projects-log li { overflow-wrap: anywhere; white-space: pre-line; }
 .projects-refs { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 .projects-refs input { min-width: 14em; }

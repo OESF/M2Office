@@ -182,6 +182,7 @@ export const projectPlan: Tool = {
       shortBy: opt(rNum('期日に足りない営業日（間に合うなら 0）')), critical: opt(rArr(rStr('作業の題名'), '余裕の無い作業')),
       doneWhen: opt(rArr(rStr('終わりの姿'), '終わりの姿')),
       unknownPeople: opt(rArr(rStr('名前'), '会社の人に当たらなかった名前（担当を空にした）')),
+      basedOn: opt(rArr(rStr('プロジェクトの名前'), '参考にした、終わった似たプロジェクト')),
     },
   },
   async invoke(args, ctx) {
@@ -193,7 +194,7 @@ export const projectPlan: Tool = {
     if (r.status === 'questions') return { available: true, status: 'questions', questions: r.questions };
     return {
       available: true, status: 'created', name: r.name, path: projectPath(r.projectId), tasks: r.tasks, milestones: r.milestones, dueOn: r.dueOn, finish: r.finish,
-      shortBy: r.shortBy, critical: r.critical, doneWhen: r.doneWhen, unknownPeople: r.unknownPeople,
+      shortBy: r.shortBy, critical: r.critical, doneWhen: r.doneWhen, unknownPeople: r.unknownPeople, basedOn: r.basedOn,
     };
   },
 };
@@ -260,7 +261,8 @@ export const projectUpdate: Tool = {
   helpText: 'プロジェクトの期日・終わりの姿・目的・大事にすること・メンバー・状態・見られる人を直します（責任者だけ）',
   description: [
     'プロジェクトのゴールや設定を直すときに呼ぶ。言われたことだけを渡す。期日・終わりの姿・目的・状態・見られる人・責任者・メンバーを直せるのは責任者だけ（refused が返る）。',
-    'addMember・removeMember・owner は人の名前。meetingKeys は、会議の題名にこの言葉があれば議事録をこのプロジェクトの作業にする',
+    'addMember・removeMember・owner は人の名前。meetingKeys は、会議の題名にこの言葉があれば議事録をこのプロジェクトの作業にする。',
+    'weeklyReport は週の報告を送るか（「週の報告は要らない」なら false）。chatSpace は週の報告も流す Chat のスペースの名前かリンク（やめるなら空。流すのは毎回、責任者の承認の後）',
   ].join(''),
   args: {
     properties: {
@@ -276,6 +278,8 @@ export const projectUpdate: Tool = {
       memberNote: { type: 'string', description: '入れる人の役目の一言' },
       removeMember: { type: 'string', description: 'メンバーから外す人の名前' },
       meetingKeys: { type: 'array', items: { type: 'string', description: '言葉 1 つ' }, description: '会議を結ぶ言葉' },
+      weeklyReport: { type: 'boolean', description: '週の報告を送るか（止めるなら false）' },
+      chatSpace: { type: 'string', description: '週の報告も流す Chat のスペースの名前かリンク（やめるなら空）' },
     },
     required: ['project'],
   },
@@ -300,6 +304,8 @@ export const projectUpdate: Tool = {
       ...(['active', 'paused', 'done', 'dropped'].includes(status) ? { status } : {}),
       ...(typeof args['membersOnly'] === 'boolean' ? { visibility: (args['membersOnly'] ? 'members' : 'company') as ProjectVisibility } : {}),
       ...(Array.isArray(args['meetingKeys']) ? { meetingKeys: (args['meetingKeys'] as unknown[]).map(String) } : {}),
+      ...(typeof args['weeklyReport'] === 'boolean' ? { weeklyOff: !args['weeklyReport'] } : {}),
+      ...(typeof args['chatSpace'] === 'string' ? { chatSpace: str(args['chatSpace']) } : {}),
     };
     const userOf = async (name: string) => service.userIdByName(ctx.tenantId, name);
     if (str(args['owner'])) {
@@ -493,5 +499,65 @@ export const projectLink: Tool = {
   },
 };
 
+/**
+ * 終わったプロジェクトの進め方の学びを直す・消す（「新しいお店の学びを直して」。責任者だけ。第62.18.3節）。
+ *
+ * @remarks 危険度 `write-internal`
+ */
+export const projectLesson: Tool = {
+  name: 'project.lesson',
+  risk: 'write-internal',
+  activityLabel: '進め方の学びを直しています',
+  helpText: '終わったプロジェクトの振り返りから会社の知識に入れた、進め方の学びを直すか消します（責任者だけ）',
+  description: [
+    '終わったプロジェクトの「進め方の学び」を直す・消す頼みのときに呼ぶ。直すときは text に学びの全文（箇条書き。人の名前は書かない）を、消すときは remove を true にする。',
+    'none は学びが無い、merged は週 1 回の整理でほかの学びとまとめられた（管理者ページの「知識」で見られる）',
+  ].join(''),
+  args: {
+    properties: {
+      project: { type: 'string', description: 'プロジェクトの名前' },
+      text: { type: 'string', description: '直した学びの全文' },
+      remove: { type: 'boolean', description: '消すなら true' },
+    },
+    required: ['project'],
+  },
+  returns: { properties: { ...common('available', 'reason', 'candidates'), result: opt(rStr('ok・none・merged', { enum: ['ok', 'none', 'merged'] })), path: opt(rStr('プロジェクトの画面の場所')) } },
+  async invoke(args, ctx) {
+    const service = await serviceOf(ctx);
+    if (!service) return UNAVAILABLE;
+    const f = await service.find(who(ctx), str(args['project']));
+    if (!f.project) {
+      return f.candidates.length ? { available: true, candidates: f.candidates.map((p) => ({ id: p.id, label: p.name })) } : { available: false, reason: 'プロジェクトが見つかりません' };
+    }
+    const r = await service.lesson(who(ctx), f.project.id, { text: str(args['text']), remove: args['remove'] === true });
+    if (r === 'refused') return { available: false, reason: 'このプロジェクトの責任者ではないため、学びを直せません' };
+    if (r === 'missing') return { available: false, reason: 'プロジェクトが見つかりません' };
+    return { available: true, result: r, path: projectPath(f.project.id) };
+  },
+};
+
+/**
+ * いちばん新しい週の報告と、流す Chat のスペースを読む（業務「週の報告を Chat に流す」の最初の段。責任者だけ。第62.18.2節）。
+ *
+ * @remarks 危険度 `read`
+ */
+export const projectWeeklyPost: Tool = {
+  name: 'project.weekly_post',
+  risk: 'read',
+  activityLabel: '週の報告を読んでいます',
+  helpText: 'プロジェクトのいちばん新しい週の報告と、流す Chat のスペースを読みます',
+  description: '入力の projectId を渡す。返った space と text を、そのまま投稿する文とスペースにする（書き換えない）',
+  args: { properties: { projectId: { type: 'string', description: 'プロジェクトの ID（入力の projectId）' } }, required: ['projectId'] },
+  returns: { properties: { ...common('available', 'reason'), space: opt(rStr('Chat のスペース')), text: opt(rStr('投稿する文')), name: opt(rStr('プロジェクトの名前', { label: true })) } },
+  async invoke(args, ctx) {
+    const service = await serviceOf(ctx);
+    if (!service) return UNAVAILABLE;
+    const r = await service.weeklyPost(who(ctx), str(args['projectId']));
+    return r.ok ? { available: true, space: r.space, text: r.text, name: r.name } : { available: false, reason: r.reason };
+  },
+};
+
 /** プロジェクト管理のツール（組み込みのツールに足す）。 */
-export const PROJECT_TOOLS: Tool[] = [projectFind, projectMine, projectPlan, projectReport, projectUpdate, projectFromMeeting, projectBrief, projectForMeeting, projectLink];
+export const PROJECT_TOOLS: Tool[] = [
+  projectFind, projectMine, projectPlan, projectReport, projectUpdate, projectFromMeeting, projectBrief, projectForMeeting, projectLink, projectLesson, projectWeeklyPost,
+];

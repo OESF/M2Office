@@ -2,13 +2,15 @@
  * @file プロジェクト管理の段 1 の単体テスト（仕様書 第62章）。営業日の数え方・日付を置く（つながり・人が決めた日付・重なり・輪）・
  * 見込み・遅れと響き・クリティカルパス、ゴールから計画の案（聞き返す・作る・当たらない名前）、見られる人、責任者だけが変えられること、
  * 話の読み取り、バトン、遅れの見回り（まず担当・響きが大なら責任者・1 人 1 日 1 回）、新しい担当の翌朝の知らせ、議事録から作業、
- * 秘書のツール（約束どおりの形・使えない人）、PostgreSQL の置き場。
+ * 週の報告（時・1 人 1 通・止める・Chat は承認の業務）、振り返りと進め方の学び（名前を捨てる・共有のプロジェクトだけ・直す・消す）、
+ * 終わったプロジェクトを使った計画の案、秘書のツール（約束どおりの形・使えない人）、PostgreSQL の置き場。
  */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
 import { DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, parseProjectRef, type AuditEvent, type Notification, type TenantSettings } from '@m2office/shared';
+import type { KnowledgeItem } from '../src/repository/types.js';
 import {
   BUILTIN_TOOLS, MemoryProjectStore, OFFICIAL_AGENTS, PROJECTS_PACKAGE, PostgresProjectStore, ProjectService, addBusinessDays, businessDaysBetween, checkToolReturns,
   criticalPath, findDelays, forecast, makesCycle, placeDates, topoOrder,
@@ -101,7 +103,7 @@ test('クリティカルパス: 余裕の無い作業だけを選ぶ', () => {
   assert.deepEqual([...cp].sort(), ['a', 'b']);
 });
 
-function setup(opts: { enabled?: boolean; llm?: (prompt: string) => string } = {}) {
+function setup(opts: { enabled?: boolean; llm?: (prompt: string) => string; chat?: (tenantId: string, ownerId: string, projectId: string) => Promise<string> } = {}) {
   let clock = NOW;
   let settings: TenantSettings = { ...DEFAULT_TENANT_SETTINGS, projects: { enabled: opts.enabled ?? true } };
   const users = [
@@ -112,7 +114,11 @@ function setup(opts: { enabled?: boolean; llm?: (prompt: string) => string } = {
   const notes: Notification[] = [];
   const audits: { action: string }[] = [];
   const auditRows: AuditEvent[] = [];
+  const knowledge: KnowledgeItem[] = [];
   const repo = {
+    saveKnowledge: async (k: KnowledgeItem) => { const i = knowledge.findIndex((x) => x.id === k.id); if (i >= 0) knowledge[i] = k; else knowledge.push(k); },
+    listKnowledge: async () => knowledge,
+    deleteKnowledge: async (_t: string, id: string) => { const i = knowledge.findIndex((x) => x.id === id); if (i >= 0) knowledge.splice(i, 1); return i >= 0; },
     listUsers: async () => users,
     findUserById: async (_t: string, id: string) => users.find((u) => u.id === id) ?? null,
     getTenantSettings: async () => settings,
@@ -125,10 +131,10 @@ function setup(opts: { enabled?: boolean; llm?: (prompt: string) => string } = {
   const prompts: string[] = [];
   const store = new MemoryProjectStore(() => clock);
   const service = new ProjectService({
-    store, repo, now: () => clock,
+    store, repo, now: () => clock, ...(opts.chat ? { chatSubmitter: opts.chat } : {}),
     llmFor: async () => (opts.llm ? ({ complete: async (r: { messages: { content: string }[] }) => { prompts.push(r.messages[0]!.content); return { text: opts.llm!(r.messages[0]!.content) }; } }) as never : null),
   });
-  return { service, store, notes, audits, auditRows, prompts, setClock: (d: Date) => { clock = d; }, setSettings: (s: Partial<TenantSettings>) => { settings = { ...settings, ...s }; } };
+  return { service, store, notes, audits, auditRows, knowledge, prompts, setClock: (d: Date) => { clock = d; }, setSettings: (s: Partial<TenantSettings>) => { settings = { ...settings, ...s }; } };
 }
 
 const who = (userId = 'u1') => ({ tenantId: T, userId });
@@ -360,6 +366,95 @@ test('結んだもの: M2Office の画面か Google のファイルを結び、�
   assert.equal(await s.service.removeRef(who(), s.id, refId), true);
 });
 
+test('週の報告: 週の最後の営業日の 15 時過ぎに 1 度だけ、メンバーへ 1 人 1 通。止めたプロジェクトは送らず、Chat のスペースは承認の業務を始める', async () => {
+  const chats: string[][] = [];
+  const s = await seeded({
+    llm: (p) => (p.includes('今週のまとめ') ? '物件の契約が終わり、内装に進みます。' : PLAN),
+    chat: async (tenantId, ownerId, projectId) => { chats.push([tenantId, ownerId, projectId]); return 'run-1'; },
+  });
+  s.setClock(new Date('2026-12-23T01:00:00Z'));
+  await s.service.updateTask(who(), await s.tid('物件の契約'), { status: 'done' });
+  assert.equal(await s.service.updateProject(who(), s.id, { chatSpace: '営業部' }), 'ok');
+  s.setClock(new Date('2026-12-24T07:00:00Z'));
+  assert.equal((await s.service.weekly(T)).projects, 0, '木曜は週の最後の営業日ではない');
+  s.setClock(new Date('2026-12-25T04:00:00Z'));
+  assert.equal((await s.service.weekly(T)).projects, 0, '15 時より前は送らない');
+  s.setClock(new Date('2026-12-25T06:30:00Z'));
+  const before = s.notes.length;
+  const r = await s.service.weekly(T);
+  assert.deepEqual(r, { projects: 1, sent: 3, chat: 1 });
+  assert.deepEqual(chats, [[T, 'u1', s.id]], 'Chat は責任者の頼みとして始める（投稿は承認の後）');
+  const mine = s.notes.slice(before).filter((n) => n.userId === 'u2');
+  assert.equal(mine.length, 1);
+  assert.ok(mine[0]!.title.includes('今週のプロジェクトの報告'));
+  assert.ok(mine[0]!.body.includes('物件の契約が終わり'));
+  const ev = (await s.store.events(T, s.id)).find((e) => e.kind === 'weekly')!;
+  assert.ok(ev.text.includes('今週終わったこと: 「物件の契約」'));
+  assert.ok(ev.text.includes('来週の予定:'));
+  assert.ok(!ev.text.includes('件の作業を抱え'), '人ごとの抱えは書かない');
+  assert.equal((await s.service.weekly(T)).projects, 0, '同じ週に 2 度は送らない');
+  const post = await s.service.weeklyPost(who(), s.id);
+  assert.equal(post.ok, true);
+  if (post.ok) { assert.equal(post.space, '営業部'); assert.ok(post.text.includes('週の報告')); }
+  assert.equal((await s.service.weeklyPost(who('u2'), s.id)).ok, false, '責任者のほかは流せない');
+  // 止めたプロジェクトは送らない。戻せば次の週から送り、先週からの差を書く
+  await s.service.updateProject(who(), s.id, { weeklyOff: true });
+  s.setClock(new Date('2027-01-08T06:30:00Z'));
+  assert.equal((await s.service.weekly(T)).projects, 0);
+  await s.service.updateProject(who(), s.id, { weeklyOff: false, chatSpace: '' });
+  assert.equal((await s.service.weekly(T)).projects, 1);
+  assert.equal(chats.length, 1, 'スペースを外せば流さない');
+  assert.ok((await s.store.events(T, s.id)).find((e) => e.kind === 'weekly')!.text.includes('先週から'));
+});
+
+const RETRO = JSON.stringify({
+  wentWell: ['物件の契約が早く決まった', '田中さんが頑張った'], nextTime: ['内装の見積を早めに取る'],
+  lessons: ['内装の工事は見込みの 1.5 倍をみる', '鈴木さんに頼むと早い'],
+});
+
+test('振り返り: 完了にしたら書き、学びは会社で共有のプロジェクトだけ知識に入れる（人の名前の入った行は捨てる）。責任者が直す・消す。次の計画の案の参考にする', async () => {
+  const s = await seeded({
+    llm: (p) => (p.includes('振り返りを、JSON') ? RETRO : p.includes('似ている終わったプロジェクト') ? JSON.stringify({ ids: [p.match(/- (prj-[^｜]+)｜新しいお店の準備/)?.[1]] }) : PLAN),
+  });
+  assert.equal(await s.service.retros(T), 0, '動いているプロジェクトには書かない');
+  await s.service.updateTask(who(), await s.tid('物件の契約'), { status: 'done' });
+  await s.service.updateProject(who(), s.id, { status: 'done' });
+  assert.equal(await s.service.retros(T), 1);
+  assert.equal(await s.service.retros(T), 0, '2 度は書かない');
+  const ev = (await s.store.events(T, s.id)).find((e) => e.kind === 'retro')!;
+  assert.ok(ev.text.includes('振り返り: 期日 1/29'));
+  assert.ok(!ev.text.includes('田中') && !ev.text.includes('鈴木'), '人の名前の入った行は捨てる');
+  assert.equal(s.knowledge.length, 1);
+  assert.equal(s.knowledge[0]!.category, 'learned');
+  assert.ok(s.knowledge[0]!.body.includes('1.5 倍') && !s.knowledge[0]!.body.includes('鈴木'));
+  const p = (await s.store.getProject(T, s.id))!;
+  assert.equal(p.lessonId, s.knowledge[0]!.id);
+  assert.ok(s.notes.some((n) => n.userId === 'u1' && n.body.includes('学びを会社の知識に入れ')), '責任者には直し方を添える');
+  assert.ok(s.notes.some((n) => n.userId === 'u2' && n.title.includes('振り返り') && !n.body.includes('学びを会社の知識に入れ')));
+  // 次の計画の案に、終わった似たプロジェクトの作業と実際の日数・学びを渡す
+  const next = await s.service.planFromGoal(who(), { request: '3 号店を開く準備', answers: '3 月末' });
+  assert.equal(next.status, 'created');
+  if (next.status === 'created') assert.deepEqual(next.basedOn, ['新しいお店の準備']);
+  const planPrompt = s.prompts.at(-1)!;
+  assert.ok(planPrompt.includes('似たプロジェクトの作業と実際にかかった営業日'));
+  assert.ok(planPrompt.includes('物件の契約: 見込み 3 日・実際'));
+  assert.ok(planPrompt.includes('1.5 倍'));
+  // 直す・消すのは責任者だけ
+  assert.equal(await s.service.lesson(who('u2'), s.id, { remove: true }), 'refused');
+  assert.equal(await s.service.lesson(who(), s.id, { text: '- 内装の工事は見込みの 2 倍をみる' }), 'ok');
+  assert.ok(s.knowledge[0]!.body.includes('2 倍'));
+  assert.equal(await s.service.lesson(who(), s.id, { remove: true }), 'ok');
+  assert.equal(s.knowledge.length, 0);
+  assert.equal(await s.service.lesson(who(), s.id, { remove: true }), 'none');
+  // メンバーだけのプロジェクトは、学びを会社の知識に入れない
+  const m = await s.service.planFromGoal(who(), { request: '内緒の計画', answers: 'x', visibility: 'members' });
+  if (m.status !== 'created') throw new Error('作れませんでした');
+  await s.service.updateProject(who(), m.projectId, { status: 'done' });
+  assert.equal(await s.service.retros(T), 1);
+  assert.equal(s.knowledge.length, 0);
+  assert.equal((await s.store.getProject(T, m.projectId))!.lessonId, null);
+});
+
 test('ツール: 約束どおりの形で返し、切っている会社と利用範囲の外の人には使えないと返す', async () => {
   const s = await seeded();
   const tools = new Map(BUILTIN_TOOLS.map((t) => [t.name, t]));
@@ -367,7 +462,8 @@ test('ツール: 約束どおりの形で返し、切っている会社と利用
   for (const [name, args] of [['project.find', {}], ['project.find', { project: '新しいお店' }], ['project.mine', {}], ['project.brief', {}],
     ['project.update', { project: '新しいお店', addMember: '田中' }], ['project.from_meeting', { title: '別の会議', decisions: 'x' }],
     ['project.for_meeting', { title: '新しいお店の準備 定例' }], ['project.for_meeting', { title: '別の会議' }],
-    ['project.link', { task: 'チラシ', url: '/contracts/c-1', title: '内装の契約' }]] as const) {
+    ['project.link', { task: 'チラシ', url: '/contracts/c-1', title: '内装の契約' }],
+    ['project.update', { project: '新しいお店', weeklyReport: false, chatSpace: '営業部' }], ['project.lesson', { project: '新しいお店' }]] as const) {
     const tool = tools.get(name)!;
     const out = await tool.invoke(args as Record<string, unknown>, ctx);
     assert.deepEqual(checkToolReturns(tool.returns!, out), [], `${name} が約束と違う形で返しました`);
@@ -377,16 +473,27 @@ test('ツール: 約束どおりの形で返し、切っている会社と利用
   assert.equal(found.project.dueOn, '2027-01-29');
   s.setSettings({ projects: { enabled: false } });
   assert.equal((await tools.get('project.mine')!.invoke({}, ctx) as { available: boolean }).available, false);
-  assert.equal(PROJECTS_PACKAGE.manifest.permissions.max_risk_level, 'write-internal', '社外には送らない');
+  assert.equal((await s.store.getProject(T, s.id))!.chatSpace, '営業部');
+  assert.equal((await s.store.getProject(T, s.id))!.weeklyOff, true);
+  const post = tools.get('project.weekly_post')!;
+  assert.deepEqual(checkToolReturns(post.returns!, await post.invoke({ projectId: s.id }, ctx)), []);
+  // 社外に出るのは Chat への投稿だけで、その前に必ず承認を通る
+  assert.equal(PROJECTS_PACKAGE.manifest.permissions.max_risk_level, 'external-send');
+  for (const def of PROJECTS_PACKAGE.agents) {
+    const send = def.steps.findIndex((st) => st.type === 'agent' && (st.tools ?? []).includes('chat.post'));
+    if (send < 0) continue;
+    assert.ok(def.steps.slice(0, send).some((st) => st.type === 'approval'), `${def.id} は投稿の前に承認を通る`);
+  }
+  assert.ok(!PROJECTS_PACKAGE.agents.find((d) => d.id.endsWith(':assist'))!.tools.includes('chat.post'), '相談の業務は社外に送らない');
 });
 
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
 const dbReady = await (async () => {
   const c = new pg.Client({ connectionString: APP });
-  try { await c.connect(); await c.query(`select set_config('app.tenant_id', 't-alpha', false)`); await c.query('select seen_at from project_task_refs limit 1'); return true; } catch { return false; } finally { await c.end().catch(() => undefined); }
+  try { await c.connect(); await c.query(`select set_config('app.tenant_id', 't-alpha', false)`); await c.query('select seen_at from project_task_refs limit 1'); await c.query('select chat_space, retro_at from projects limit 1'); return true; } catch { return false; } finally { await c.end().catch(() => undefined); }
 })();
 
-test('置き場（PostgreSQL）: プロジェクト・メンバー・作業・つながり・記録・遅れ・聞いた日・結んだもの。ほかの会社からは見えない', { skip: dbReady ? false : '開発のデータベース（移行 265 まで）が動いていません' }, async () => {
+test('置き場（PostgreSQL）: プロジェクト・メンバー・作業・つながり・記録・遅れ・聞いた日・結んだもの・週の報告と振り返り。ほかの会社からは見えない', { skip: dbReady ? false : '開発のデータベース（移行 266 まで）が動いていません' }, async () => {
   const store = new PostgresProjectStore(APP);
   const A = 't-alpha';
   const B = 't-beta';
@@ -429,6 +536,12 @@ test('置き場（PostgreSQL）: プロジェクト・メンバー・作業・�
     await store.setRefSeen(A, r1.id, '2030-01-01T00:00:00.000Z');
     assert.equal((await store.refs(A, id))[0]!.seenAt, '2030-01-01T00:00:00.000Z');
     assert.deepEqual(await store.refs(B, id), [], 'ほかの会社からは見えない');
+    // 週の報告と振り返り（移行 266）
+    await store.updateProject(A, id, { weeklyOff: true, chatSpace: '営業部', weeklyOn: '2026-12-25', weeklyProgress: 40, retroAt: '2027-01-30T00:00:00.000Z', lessonId: 'project-lesson-x' });
+    const p = (await store.getProject(A, id))!;
+    assert.deepEqual([p.weeklyOff, p.chatSpace, p.weeklyOn, p.weeklyProgress, p.retroAt, p.lessonId], [true, '営業部', '2026-12-25', 40, '2027-01-30T00:00:00.000Z', 'project-lesson-x']);
+    assert.equal(await store.addEvent(A, { projectId: id, taskId: null, kind: 'weekly', text: '週の報告', userId: 'system:projects', sourceId: 'weekly:2026-12-21' }), true, '記録の種類 weekly を受ける');
+    assert.equal(await store.addEvent(A, { projectId: id, taskId: null, kind: 'retro', text: '振り返り', userId: 'system:projects', sourceId: 'retro' }), true, '記録の種類 retro を受ける');
     assert.equal(await store.getProject(B, id), null, 'ほかの会社からは見えない');
     assert.deepEqual(await store.tasks(B, id), []);
     await store.deleteProject(A, id);

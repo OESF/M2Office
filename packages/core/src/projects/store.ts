@@ -13,7 +13,7 @@ import type {
 import { createPool } from '../repository/pool.js';
 
 /** 新しく入れるプロジェクト。 */
-export type NewProject = Omit<Project, 'id' | 'createdAt' | 'updatedAt' | 'summary' | 'summaryAt'>;
+export type NewProject = Omit<Project, 'id' | 'createdAt' | 'updatedAt' | 'summary' | 'summaryAt' | 'weeklyOff' | 'chatSpace' | 'weeklyOn' | 'weeklyProgress' | 'retroAt' | 'lessonId'>;
 
 /** 直せるプロジェクトの項目。 */
 export type ProjectPatch = Partial<Omit<Project, 'id' | 'createdAt' | 'updatedAt' | 'createdBy'>>;
@@ -98,7 +98,9 @@ function projectOf(r: Record<string, unknown>): Project {
     id: String(r['id']), name: String(r['name']), purpose: String(r['purpose'] ?? ''), doneWhen: (r['done_when'] as string[]) ?? [],
     dueOn: dayOf(r['due_on']), priorities: String(r['priorities'] ?? ''), ownerId: String(r['owner_id']),
     status: r['status'] as ProjectStatus, visibility: r['visibility'] as Project['visibility'], meetingKeys: (r['meeting_keys'] as string[]) ?? [],
-    summary: String(r['summary'] ?? ''), summaryAt: iso(r['summary_at']), createdBy: String(r['created_by']),
+    summary: String(r['summary'] ?? ''), summaryAt: iso(r['summary_at']), weeklyOff: !!r['weekly_off'], chatSpace: String(r['chat_space'] ?? ''),
+    weeklyOn: dayOf(r['weekly_on']), weeklyProgress: r['weekly_progress'] === null || r['weekly_progress'] === undefined ? null : Number(r['weekly_progress']),
+    retroAt: iso(r['retro_at']), lessonId: (r['lesson_id'] as string | null) ?? null, createdBy: String(r['created_by']),
     createdAt: iso(r['created_at'])!, updatedAt: iso(r['updated_at'])!,
   };
 }
@@ -147,6 +149,7 @@ const TASK_COLUMNS: Record<keyof ProjectTaskPatch, string> = {
 const PROJECT_COLUMNS: Record<keyof ProjectPatch, string> = {
   name: 'name', purpose: 'purpose', doneWhen: 'done_when', dueOn: 'due_on', priorities: 'priorities', ownerId: 'owner_id', status: 'status',
   visibility: 'visibility', meetingKeys: 'meeting_keys', summary: 'summary', summaryAt: 'summary_at',
+  weeklyOff: 'weekly_off', chatSpace: 'chat_space', weeklyOn: 'weekly_on', weeklyProgress: 'weekly_progress', retroAt: 'retro_at', lessonId: 'lesson_id',
 };
 
 /** PostgreSQL の置き場。会社ごとに `app.tenant_id` を入れて行単位の制限を効かせる。 */
@@ -396,7 +399,10 @@ export class MemoryProjectStore implements ProjectStore {
 
   async createProject(tenantId: string, p: NewProject): Promise<string> {
     const id = this.id('prj');
-    this.projects.set(id, { ...p, id, tenantId, summary: '', summaryAt: null, createdAt: this.now(), updatedAt: this.now() });
+    this.projects.set(id, {
+      ...p, id, tenantId, summary: '', summaryAt: null, weeklyOff: false, chatSpace: '', weeklyOn: null, weeklyProgress: null, retroAt: null, lessonId: null,
+      createdAt: this.now(), updatedAt: this.now(),
+    });
     return id;
   }
 

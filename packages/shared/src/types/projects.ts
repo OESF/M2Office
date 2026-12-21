@@ -60,6 +60,16 @@ export interface Project {
   /** AI の一言（いまの状態と次の一手）と、書いた時刻。 */
   summary: string;
   summaryAt: string | null;
+  /** 週の報告を止めたか（責任者が「要らない」と話したとき。第62.18.1節）。 */
+  weeklyOff: boolean;
+  /** 週の報告も流す Chat のスペース（名前かリンク。空なら流さない。流すのは責任者の承認の後。第62.18.2節）。 */
+  chatSpace: string;
+  /** 週の報告を送った日と、そのときの進んだ割合（次の報告で差を出す）。 */
+  weeklyOn: string | null;
+  weeklyProgress: number | null;
+  /** 振り返りを書いた時刻と、進め方の学びを入れた会社の知識の ID（第62.18.3節）。 */
+  retroAt: string | null;
+  lessonId: string | null;
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -117,11 +127,11 @@ export interface ProjectLink {
 }
 
 /** 記録の種類（第62.13節）。 */
-export type ProjectEventKind = 'report' | 'comment' | 'change' | 'check' | 'meeting' | 'delay' | 'plan' | 'away' | 'linked';
+export type ProjectEventKind = 'report' | 'comment' | 'change' | 'check' | 'meeting' | 'delay' | 'plan' | 'away' | 'linked' | 'weekly' | 'retro';
 
 /** 記録の種類の呼び方。 */
 export const PROJECT_EVENT_KIND_LABELS: Record<ProjectEventKind, string> = {
-  report: '報告', comment: 'やり取り', change: '変更', check: '聞き取り', meeting: '会議', delay: '遅れ', plan: '計画', away: '休み・引き継ぎ', linked: '結んだもの',
+  report: '報告', comment: 'やり取り', change: '変更', check: '聞き取り', meeting: '会議', delay: '遅れ', plan: '計画', away: '休み・引き継ぎ', linked: '結んだもの', weekly: '週の報告', retro: '振り返り',
 };
 
 /** 記録 1 つ。 */

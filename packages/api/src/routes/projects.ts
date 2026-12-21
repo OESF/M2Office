@@ -147,6 +147,8 @@ export function projectsRoute(deps: AppDeps) {
       ...(Object.hasOwn(PROJECT_STATUS_LABELS, status) ? { status: status as ProjectStatus } : {}),
       ...(typeof b['ownerId'] === 'string' && ID.test(b['ownerId']) ? { ownerId: b['ownerId'] } : {}),
       ...(strings(b['meetingKeys'], 20) ? { meetingKeys: strings(b['meetingKeys'], 20)! } : {}),
+      ...(typeof b['weeklyOff'] === 'boolean' ? { weeklyOff: b['weeklyOff'] } : {}),
+      ...(typeof b['chatSpace'] === 'string' ? { chatSpace: b['chatSpace'].slice(0, 300) } : {}),
     });
     return r === 'ok' ? c.json({ ok: true }) : r === 'refused' ? refused(c) : notFound(c);
   });

@@ -2648,7 +2648,7 @@ export const api = {
     /** 空のプロジェクトを手で作る。 */
     create: (p: { name: string; purpose?: string; doneWhen?: string[]; dueOn?: string | null; visibility?: ProjectVisibility; memberIds?: string[] }) =>
       call<{ status: 'created'; projectId: string }>('/projects', { method: 'POST', body: JSON.stringify(p) }),
-    update: (id: string, patch: { name?: string; purpose?: string; doneWhen?: string[]; dueOn?: string | null; priorities?: string; visibility?: ProjectVisibility; status?: ProjectStatus; ownerId?: string; meetingKeys?: string[] }) =>
+    update: (id: string, patch: { name?: string; purpose?: string; doneWhen?: string[]; dueOn?: string | null; priorities?: string; visibility?: ProjectVisibility; status?: ProjectStatus; ownerId?: string; meetingKeys?: string[]; weeklyOff?: boolean; chatSpace?: string }) =>
       call<{ ok: true }>(`/projects/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
     remove: (id: string) => call<{ ok: true }>(`/projects/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     addMember: (id: string, userId: string, note = '') => call<{ ok: true }>(`/projects/${encodeURIComponent(id)}/members`, { method: 'POST', body: JSON.stringify({ userId, note }) }),

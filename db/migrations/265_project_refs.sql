@@ -28,9 +28,10 @@ create index if not exists project_task_refs_project on project_task_refs (tenan
 -- 監査の記録を対象の ID で引く（結んだものの出来事を写すため）
 create index if not exists audit_target_idx on audit_events (tenant_id, target_id, occurred_at);
 
+-- 移行は毎回すべて流すため、後で足した種類（移行 266 の weekly・retro）の行があっても止まらないよう、ここでは確かめない（最後の形は移行 266）
 alter table project_events drop constraint if exists project_events_kind_check;
 alter table project_events add constraint project_events_kind_check
-  check (kind in ('report', 'comment', 'change', 'check', 'meeting', 'delay', 'plan', 'away', 'linked'));
+  check (kind in ('report', 'comment', 'change', 'check', 'meeting', 'delay', 'plan', 'away', 'linked')) not valid;
 
 alter table project_task_refs enable row level security;
 drop policy if exists tenant_isolation on project_task_refs;

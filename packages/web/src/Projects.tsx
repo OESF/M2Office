@@ -246,6 +246,8 @@ function GoalForm({ d, users, onSaved, onRemoved }: { d: ProjectDetailView; user
   const [membersOnly, setMembersOnly] = useState(p.visibility === 'members');
   const [ownerId, setOwnerId] = useState(p.ownerId);
   const [keys, setKeys] = useState(p.meetingKeys.join('、'));
+  const [weekly, setWeekly] = useState(!p.weeklyOff);
+  const [space, setSpace] = useState(p.chatSpace);
   const [sure, setSure] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note>(null);
@@ -254,6 +256,7 @@ function GoalForm({ d, users, onSaved, onRemoved }: { d: ProjectDetailView; user
     api.projects.update(p.id, {
       name, purpose, doneWhen: doneWhen.split('\n').map((x) => x.trim()).filter(Boolean), dueOn: due || null, priorities, status,
       visibility: membersOnly ? 'members' : 'company', ownerId, meetingKeys: keys.split(/[、,\s]+/).map((x) => x.trim()).filter(Boolean),
+      ...(weekly === p.weeklyOff ? { weeklyOff: !weekly } : {}), ...(space.trim() !== p.chatSpace ? { chatSpace: space.trim() } : {}),
     }).then(onSaved).catch((e) => setNote({ kind: 'error', text: describeError(e, '直せませんでした') })).finally(() => setBusy(false));
   };
   return (
@@ -274,6 +277,8 @@ function GoalForm({ d, users, onSaved, onRemoved }: { d: ProjectDetailView; user
         </label>
         <label className="projects-field small">会議を結ぶ言葉<input value={keys} onChange={(e) => setKeys(e.target.value)} /></label>
         <label className="row small"><input type="checkbox" checked={membersOnly} onChange={(e) => setMembersOnly(e.target.checked)} />メンバーだけ</label>
+        <label className="row small"><input type="checkbox" checked={weekly} onChange={(e) => setWeekly(e.target.checked)} />週の報告</label>
+        {weekly && <label className="projects-field small">週の報告を流す Chat のスペース<input value={space} maxLength={300} placeholder="例: 営業部" onChange={(e) => setSpace(e.target.value)} /></label>}
       </div>
       <div className="row">
         <button className="btn small" disabled={busy || !name.trim()} onClick={save}>保存</button>
@@ -587,7 +592,7 @@ function AddTask({ d, users, onAdded }: { d: ProjectDetailView; users: Users; on
   );
 }
 
-/** 記録（報告・やり取り・変更・聞き取り・会議・遅れ）。 */
+/** 記録（報告・やり取り・変更・聞き取り・会議・遅れ・週の報告・振り返り。週の報告と振り返りは行を分けて見せる）。 */
 function Log({ d }: { d: ProjectDetailView }) {
   if (!d.events.length) return <p className="muted">まだ記録がありません。</p>;
   return (
