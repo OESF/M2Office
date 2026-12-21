@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import pg from 'pg';
 import { DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, type Notification, type TenantSettings } from '@m2office/shared';
 import {
-  BUILTIN_TOOLS, CRM_PACKAGE, CrmService, PERSONAL_MAIL_DOMAINS, MemoryCrmStore, PostgresCrmStore, ambiguousPairs, nameKeyOf, personKeyOf,
+  BUILTIN_TOOLS, CRM_PACKAGE, CrmService, PERSONAL_MAIL_DOMAINS, emailsIn, MemoryCrmStore, PostgresCrmStore, ambiguousPairs, nameKeyOf, personKeyOf,
   type CrmSourceContact, type CrmSourceDoc, type CrmSourceInquiry, type CrmSourceOrder, type Repository, type ToolContext,
 } from '../src/index.js';
 
@@ -70,6 +70,15 @@ test('名前の鍵: 会社の種類・敬称・記号を除いてそろえる。
   assert.equal(nameKeyOf('株式会社 見本商事'), nameKeyOf('見本商事（株）'));
   assert.equal(nameKeyOf('ＭＩＨＯＮ Inc.'), nameKeyOf('mihon'));
   assert.notEqual(personKeyOf('山田 太郎'), nameKeyOf('山田 太郎'));
+});
+
+test('メールアドレスを文から取り出す。長い文でも時間がかからない', () => {
+  assert.deepEqual(emailsIn('山田 太郎 <Yamada@Mihon.example>, sato@mihon.example; 宛先なし'), ['yamada@mihon.example', 'sato@mihon.example']);
+  assert.deepEqual(emailsIn('@ だけ・a@b・x@y.'), []);
+  const started = Date.now();
+  emailsIn('a'.repeat(200_000));
+  emailsIn('a@'.repeat(100_000));
+  assert.ok(Date.now() - started < 1_000);
 });
 
 test('束ねる: 名刺・見積書を同じお客様に結び、名刺の交換だけでは商談を作らない。2 度読んでも出来事を重ねない', async () => {

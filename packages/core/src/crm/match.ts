@@ -25,11 +25,17 @@ export function personKeyOf(name: string): string {
   return k ? `p:${k}` : '';
 }
 
-const EMAIL = /[^\s@<>,;"'()]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)/g;
+/** 語の区切り（空白と、アドレスを囲む記号）。 */
+const SEPARATOR = /[\s<>,;"'()]+/;
+/** 1 語がメールアドレスか（頭から終わりまで照らす。長い文を何度も読み直さないため）。 */
+const EMAIL = /^[^@]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
+/** アドレスの長さの上限（RFC 5321）。 */
+const EMAIL_MAX = 320;
 
 /** 文の中のメールアドレスを、小文字にして取り出す（「山田 <yamada@example.jp>」の形も読む）。 */
 export function emailsIn(text: string): string[] {
-  return [...new Set([...(text ?? '').matchAll(EMAIL)].map((m) => m[0].toLowerCase()))];
+  const found = (text ?? '').split(SEPARATOR).filter((w) => w.length <= EMAIL_MAX && w.includes('@') && EMAIL.test(w));
+  return [...new Set(found.map((w) => w.toLowerCase()))];
 }
 
 /** メールアドレスのドメイン（小文字）。 */
