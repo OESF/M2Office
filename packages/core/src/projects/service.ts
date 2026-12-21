@@ -135,7 +135,8 @@ const PARTNER_READ_CAP = 100;
 /** 表の取り込みで AI に見せる行と、列ごとの値の種類の数。 */
 const IMPORT_SAMPLE_ROWS = 8;
 const IMPORT_DISTINCT = 20;
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/** メールアドレスの形。ドメインの区切りごとに `.` を含めない（同じ文字をいくつもの部分が取り合って、長い入力で遅くならないように）。 */
+const EMAIL = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
 /** 振り返りの学びを入れる会社の知識の種類（第62.18.3節）。 */
 export const PROJECT_LESSON_KIND = 'project';
 /** 振り返りの学びを入れる会社の知識の出どころ。 */
@@ -361,7 +362,8 @@ function parseDays(v: string): number | null {
  * 年が無ければ、今日にいちばん近い年にする。読めなければ `null`。
  */
 export function parseProjectDay(v: string, today: string): string | null {
-  const s = v.normalize('NFKC').trim().replace(/\s*\(.\)$/, '').replace(/[（(].[)）]$/, '');
+  // 曜日の「(火)」を外す（NFKC で全角の括弧も半角になる）。空白は外した後に詰める（`\s*` を前に置くと、空白の多い入力で遅くなる）
+  const s = v.normalize('NFKC').trim().replace(/\(.\)$/, '').trim();
   if (!s) return null;
   const ok = (y: number, m: number, d: number) => {
     const t = `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
