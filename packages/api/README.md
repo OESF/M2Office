@@ -446,7 +446,8 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `GET /v1/projects` ／ `GET /v1/projects/list` ／ `GET /v1/projects/mine` | プロジェクト管理（仕様書 第62章。使える人だけ。ほかは 403）: 担当の候補 ／ 見られるプロジェクトの一覧（気にするべき順。`closed=1` で終わったものも）／ 自分の作業（遅れ・今日・今週・待たせている） |
 | `POST /v1/projects` ／ `GET` ／ `PATCH` ／ `DELETE /v1/projects/:id` | `request` があれば AI がゴールから計画の案を作る（足りなければ `questions`。答えは `answers`）、無ければ名前・期日・メンバーで作る ／ 1 件（ゴール・メンバー・作業と見込み・つながり・記録・遅れ・期日に足りない営業日）／ ゴールと設定を直す ／ 削除（直す・削除は責任者だけ。ほかは 403） |
 | `POST …/:id/members` ／ `DELETE …/:id/members/:userId` ／ `POST …/:id/tasks` ／ `PATCH` ／ `DELETE /v1/projects/tasks/:taskId` ／ `POST` ／ `DELETE …/:id/links` | メンバーを足す・外す（責任者だけ）／ 作業か節目を足す ／ 作業を直す（日付を入れたら人が決めたものとして、プログラムがずらさない。重なりは `conflicts`）／ 削除 ／ つながりを足す（輪になるなら 400）・外す |
-| `POST /v1/projects/:id/write` ／ `POST /v1/projects/write` | 「書く」欄の一言を AI が作業の状態・残り・待っている理由・担当・期日に振り分ける（プロジェクトを決めなければ自分がメンバーのものから。プロジェクトの期日は責任者でなければ `refused`） |
+| `POST /v1/projects/tasks/:taskId/refs` ／ `DELETE /v1/projects/:id/refs/:refId` | 作業に結ぶ（`url` に M2Office の画面の URL か場所、または Google のファイルの URL。`title` は呼び名。会社で共有の業務の画面だけで、人事・会員・メール・意思決定支援は 400）／ 外す（どちらもメンバーだけ） |
+| `POST /v1/projects/:id/write` ／ `POST /v1/projects/write` | 「書く」欄の一言を AI が作業の状態・残り・待っている理由・担当・期日に振り分ける（プロジェクトを決めなければ自分がメンバーのものから。プロジェクトの期日は責任者でなければ `refused`）。休む・抜けると書けば、その間の作業と引き継ぐ相手の案を責任者に知らせ、`handover` で返す |
 | `GET` ／ `POST /v1/print-designs` ／ `GET` ／ `PATCH` ／ `DELETE /v1/print-designs/:id` | 販促物の作成（仕様書 第41章）: 一覧（掲示の状態つき）／ 作る（`request`・`kind`・`size`・`photoFileId`。3 案）／ 1 つと版 ／ 題名・掲示の期間・置き場所 ／ 削除（作った人と管理者） |
 | `POST /v1/print-designs/:id/choose` ／ `revise` ／ `remake` ／ `removed`、`PATCH /v1/print-designs/:id/copy` | 案を選ぶ・前の版に戻す（`versionId`）／ 会話で直す（`instruction`・`photoFileId`）／ 作り直す（新しい物）／ 外した ／ 文面を直す（新しい版） |
 | `GET /v1/print-designs/drive-picker` | 「ドライブから」の選ぶ画面の材料（`drive.file` だけに絞ったトークン・API キー・プロジェクトの番号。見本の会社は見本の写真の一覧。第41.19.2節）。作る・直すは `driveFileId` で選んだ写真を渡す |
@@ -721,7 +722,7 @@ src/paging.ts         一覧の口のページ（1 ページの件数と offset 
 src/secretary/        秘書の調べものと秘書が頼んだ業務の状態、朝のブリーフの自動の用意
 src/chat/             Chat で秘書に頼む橋渡し（bridge.ts。送った人の秘書に渡し、答えと後ろへ回した依頼の結果を Chat に返す）と、Pub/Sub から取りに行く見回り（pubsub.ts）。仕様書 第10.16.3節
 src/voice/            音声の中継（Gemini Live）、秘書の名乗りの指示、声を試す、受付の端末の声の受付の中継（reception-relay.ts）
-src/audit/            監査ログの見せ方（人の名前・業務の言葉・CSV。仕様書 第6.6.8.1節）
+src/audit/            監査ログの見せ方（人の名前・CSV。操作の名前の業務の言葉は shared の text/audit-labels.ts。仕様書 第6.6.8.1節）
 src/debug/            デバッグモードの記録（メモリーだけ・本人の分だけ）と、秘書の振り分けの 1 行（仕様書 第20.4.1節）
 src/ops/              マスター管理画面の API（別のプロセス。仕様書 第23.8.15節）。下の「マスター管理画面の API」
 src/signup/           申し込みの口（別のプロセス。仕様書 第23.3.1節）。専用のロールで接続し、カードの課金もここで行う

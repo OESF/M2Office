@@ -32,6 +32,7 @@ function NoteText({ note: given }: { note: Note }) {
 
 /** 書く欄の結果を 1 行にする。 */
 function reportLine(r: ProjectReportView): Note {
+  if (r.handover?.length) return { kind: 'ok', text: [...r.done.map((x) => `${x}を記録しました`), ...r.handover, ...r.refused].join('。') };
   if (r.refused.length) return { kind: 'error', text: r.refused.join('。') };
   if (r.done.length) return { kind: 'ok', text: `${r.done.join('・')}を記録しました` };
   if (r.candidates.length) return { kind: 'error', text: `どの作業のことか決められませんでした（${r.candidates.map((c) => c.title).slice(0, 3).join('・')} など）。作業の名前を入れて書いてください` };
@@ -488,7 +489,7 @@ function TaskList({ d, users, onChanged }: { d: ProjectDetailView; users: Users;
     <div className="projects-stack">
       <NoteText note={note} />
       <div className="table-scroll"><table className="table projects-table">
-        <thead><tr><th>作業</th><th>担当</th><th>始める日</th><th>期日</th><th>日数</th><th>状態</th><th>前の作業</th>{d.canEdit && <th />}</tr></thead>
+        <thead><tr><th>作業</th><th>担当</th><th>始める日</th><th>期日</th><th>日数</th><th>状態</th><th>前の作業</th><th>結んだもの</th>{d.canEdit && <th />}</tr></thead>
         <tbody>
           {ordered.map((t) => (
             <tr key={t.id} className={t.critical ? 'is-critical' : ''}>
@@ -507,12 +508,46 @@ function TaskList({ d, users, onChanged }: { d: ProjectDetailView; users: Users;
                 : t.kind === 'task' ? t.estimateDays : ''}</td>
               <td><span className={STATUS_BADGE[t.status]}>{PROJECT_TASK_STATUS_LABELS[t.status]}</span></td>
               <td className="small projects-wrap">{after(t.id)}</td>
+              <td className="small projects-wrap"><Refs d={d} taskId={t.id} onChanged={onChanged} /></td>
               {d.canEdit && <td><button className="btn ghost small" onClick={() => { api.projects.removeTask(t.id).then(onChanged).catch((e) => setNote({ kind: 'error', text: describeError(e, '削除できませんでした') })); }}>削除</button></td>}
             </tr>
           ))}
         </tbody>
       </table></div>
       {d.canEdit && <AddTask d={d} users={users} onAdded={onChanged} />}
+    </div>
+  );
+}
+
+/** 作業に結んだもの（開く・外す）と、結ぶ欄（M2Office の画面か Google のファイルの URL を貼る）。 */
+function Refs({ d, taskId, onChanged }: { d: ProjectDetailView; taskId: string; onChanged: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [url, setUrl] = useState('');
+  const [note, setNote] = useState<Note>(null);
+  const refs = d.refs.filter((r) => r.taskId === taskId);
+  const add = () => {
+    api.projects.addRef(taskId, url).then(() => { setUrl(''); setOpen(false); setNote(null); onChanged(); })
+      .catch((e) => setNote({ kind: 'error', text: describeError(e, '結べませんでした') }));
+  };
+  return (
+    <div className="projects-refs">
+      {refs.map((r) => (
+        <span key={r.id} className="row">
+          {r.kind === 'google'
+            ? <a href={r.url} target="_blank" rel="noopener noreferrer">{r.title}</a>
+            : <a href={r.url}>{r.title}</a>}
+          {d.canEdit && <button className="btn ghost small" aria-label={`${r.title}を外す`} onClick={() => { api.projects.removeRef(d.project.id, r.id).then(onChanged).catch((e) => setNote({ kind: 'error', text: describeError(e, '外せませんでした') })); }}>外す</button>}
+        </span>
+      ))}
+      {d.canEdit && !open && <button className="btn ghost small" onClick={() => setOpen(true)}>結ぶ</button>}
+      {open && (
+        <span className="row">
+          <input value={url} placeholder="画面か Google のファイルの URL" aria-label="結ぶものの URL" onChange={(e) => setUrl(e.target.value)} />
+          <button className="btn small" disabled={!url.trim()} onClick={add}>結ぶ</button>
+          <button className="btn ghost small" onClick={() => { setOpen(false); setUrl(''); setNote(null); }}>キャンセル</button>
+        </span>
+      )}
+      <NoteText note={note} />
     </div>
   );
 }

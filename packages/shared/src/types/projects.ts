@@ -117,11 +117,11 @@ export interface ProjectLink {
 }
 
 /** 記録の種類（第62.13節）。 */
-export type ProjectEventKind = 'report' | 'comment' | 'change' | 'check' | 'meeting' | 'delay' | 'plan';
+export type ProjectEventKind = 'report' | 'comment' | 'change' | 'check' | 'meeting' | 'delay' | 'plan' | 'away' | 'linked';
 
 /** 記録の種類の呼び方。 */
 export const PROJECT_EVENT_KIND_LABELS: Record<ProjectEventKind, string> = {
-  report: '報告', comment: 'やり取り', change: '変更', check: '聞き取り', meeting: '会議', delay: '遅れ', plan: '計画',
+  report: '報告', comment: 'やり取り', change: '変更', check: '聞き取り', meeting: '会議', delay: '遅れ', plan: '計画', away: '休み・引き継ぎ', linked: '結んだもの',
 };
 
 /** 記録 1 つ。 */
@@ -134,6 +134,56 @@ export interface ProjectEvent {
   /** だれが（利用者の ID。プログラムなら `system:projects`）。 */
   userId: string;
   at: string;
+}
+
+/**
+ * 作業に結べる M2Office の画面（画面の場所の最初の部分 → 呼び方。第62.6節）。
+ * 会社で共有の業務のものだけ。人事・会員・メール・意思決定支援など、本人や限られた人だけのものは結ばない（第62.12節）。
+ */
+export const PROJECT_REF_KINDS: Record<string, string> = {
+  sales: '販売の書類と受注', contracts: '契約', 'print-designs': '販促物', library: '資料', announcements: 'お知らせ',
+  columns: 'コラム', inquiries: '問い合わせ', crm: 'お客様', google: 'Google のファイル',
+};
+
+/** 作業に結んだもの 1 つ。 */
+export interface ProjectTaskRef {
+  id: string;
+  projectId: string;
+  taskId: string;
+  /** `PROJECT_REF_KINDS` のキー。 */
+  kind: string;
+  /** M2Office のものの ID（監査の記録の対象）か、Google のファイルの ID。 */
+  refId: string;
+  /** 開く場所（M2Office のものは画面の場所だけ。Google のファイルは URL）。 */
+  url: string;
+  title: string;
+  createdBy: string;
+  createdAt: string;
+  /** ここまでの出来事を記録に写した時刻。 */
+  seenAt: string;
+}
+
+const REF_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/;
+
+/**
+ * 貼られた URL か画面の場所を、作業に結べるものとして読む。結べないものは `null`。
+ * M2Office のものはホストを捨てて画面の場所だけを持つ（会社ごとにホストが違うため。ほかのサイトを開かせない）。
+ */
+export function parseProjectRef(input: string): { kind: string; refId: string; url: string } | null {
+  const raw = input.trim();
+  if (!raw || raw.length > 2000) return null;
+  let u: URL;
+  try { u = new URL(raw, 'https://m2office.invalid'); } catch { return null; }
+  if (u.hostname === 'docs.google.com' || u.hostname === 'drive.google.com') {
+    if (u.protocol !== 'https:') return null;
+    const id = u.pathname.match(/\/d\/([A-Za-z0-9_-]{10,})/)?.[1] ?? u.searchParams.get('id') ?? '';
+    return /^[A-Za-z0-9_-]{10,200}$/.test(id) ? { kind: 'google', refId: id, url: `https://${u.hostname}${u.pathname}` } : null;
+  }
+  const seg = u.pathname.split('/').filter(Boolean).map((s) => { try { return decodeURIComponent(s); } catch { return ''; } });
+  const [first, second, third] = seg;
+  if (first === 'crm' && second === 'accounts' && third && seg.length === 3 && REF_ID.test(third)) return { kind: 'crm', refId: third, url: `/crm/accounts/${encodeURIComponent(third)}` };
+  if (!first || first === 'crm' || first === 'google' || !Object.hasOwn(PROJECT_REF_KINDS, first) || seg.length !== 2 || !second || !REF_ID.test(second)) return null;
+  return { kind: first, refId: second, url: `/${first}/${encodeURIComponent(second)}` };
 }
 
 /** 遅れの響き（第62.7節）。プログラムが決める。 */
@@ -186,4 +236,6 @@ export const PROJECT_LIMITS = {
   events: 300,
   /** 秘書が聞く、足りないことの数（第62.4節）。 */
   questions: 3,
+  /** 1 つの作業に結べるものの数。 */
+  refs: 20,
 } as const;

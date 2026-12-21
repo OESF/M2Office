@@ -209,7 +209,7 @@ export const projectReport: Tool = {
   activityLabel: '進み具合を記録しています',
   helpText: '話した一言から、どの作業かを決めて、状態・残り・待っている理由・担当・期日を記録します',
   description: [
-    '作業の進み具合・終わった・止まっている・待っている・担当を替える・作業を足す、を言われたときに呼ぶ。text に話した一言をそのまま渡す。',
+    '作業の進み具合・終わった・止まっている・待っている・担当を替える・作業を足す・休む／抜ける（その間の作業を責任者に知らせる）、を言われたときに呼ぶ。text に話した一言をそのまま渡す。',
     'project はプロジェクトの名前が分かるときだけ渡す。candidates が返ったら、どの作業のことかを聞き返す。refused は断った理由（プロジェクトの期日は責任者だけが変えられる など）',
   ].join(''),
   args: {
@@ -225,6 +225,7 @@ export const projectReport: Tool = {
       done: opt(rArr(rStr('記録した作業と状態'), '記録したこと')),
       candidates: opt(rArr(rObj({ id: rStr('作業の ID'), label: rStr('作業の題名とプロジェクト', { label: true }) }, '候補 1 つ'), 'どの作業か決められなかったときの、依頼者の作業')),
       refused: opt(rArr(rStr('断った理由'), '行えなかったこと')),
+      handover: opt(rArr(rStr('プロジェクトごとの一言'), '休む・抜けると話されたときの、その間の作業と引き継ぎの扱い（引き継ぐ相手は責任者が決める）')),
     },
   },
   async invoke(args, ctx) {
@@ -237,10 +238,13 @@ export const projectReport: Tool = {
       if (f.project) projectId = f.project.id;
     }
     const r = await service.report(who(ctx), str(args['text']), projectId);
-    if (!r.done.length && !r.candidates.length && !r.refused.length) {
+    if (!r.done.length && !r.candidates.length && !r.refused.length && !r.handover?.length) {
       return { available: false, reason: 'どの作業のことか分かりませんでした（あなたがメンバーのプロジェクトがまだ無いか、会社の AI が使えません）' };
     }
-    return { available: true, done: r.done, candidates: r.candidates.map((c) => ({ id: c.id, label: `${c.title}（${c.project}）` })), refused: r.refused };
+    return {
+      available: true, done: r.done, candidates: r.candidates.map((c) => ({ id: c.id, label: `${c.title}（${c.project}）` })), refused: r.refused,
+      ...(r.handover ? { handover: r.handover } : {}),
+    };
   },
 };
 
@@ -394,5 +398,100 @@ export const projectBrief: Tool = {
   },
 };
 
+/**
+ * 会議の準備に添える、会議の題名に当たるプロジェクトの進み具合（業務「会議の準備」から。第62.11節）。
+ *
+ * @remarks 危険度 `read`
+ */
+export const projectForMeeting: Tool = {
+  name: 'project.for_meeting',
+  risk: 'read',
+  activityLabel: 'プロジェクトの進み具合を見ています',
+  helpText: '会議の題名に当たるプロジェクトの、進んだこと・遅れ・次の節目・決めておくことを引きます',
+  description: [
+    '会議の準備で呼ぶ。title は会議の題名。題名にプロジェクトの名前か「会議を結ぶ言葉」があれば、そのプロジェクトの進み具合を返す。',
+    'linked が false なら、プロジェクトの進み具合は書かない。数字（進んだ割合・終わる見込み・足りない営業日）はそのまま使い、計算し直さない',
+  ].join(''),
+  args: { properties: { title: { type: 'string', description: '会議の題名' } }, required: ['title'] },
+  returns: {
+    properties: {
+      ...common('available', 'reason', 'untrusted'),
+      linked: rBool('会議にプロジェクトが当たったか'),
+      candidates: opt(rArr(rStr('プロジェクトの名前'), 'いくつも当たったときの候補')),
+      project: opt(rStr('プロジェクトの名前')), path: opt(rStr('プロジェクトの画面の場所')),
+      progress: opt(rNum('進んだ割合（0〜100）')), dueOn: opt(rStr('期日', { nullable: true })), forecastEnd: opt(rStr('終わる見込み', { nullable: true })),
+      shortBy: opt(rNum('期日に足りない営業日（間に合うなら 0）')), nextMilestone: opt(rStr('次の節目（無ければ空）')),
+      finished: opt(rArr(rStr('作業（担当）'), 'ここ 7 日に終わった作業')), doing: opt(rArr(rStr('作業（担当・状態・期日）'), '進行中の作業')),
+      delays: opt(rArr(rObj({ line: rStr('遅れの一言'), remedies: rArr(rStr('打ち手の案'), '打ち手の案（AI）', { external: true }) }, '遅れ 1 つ'), '解けていない遅れ（響きの大きい順）')),
+      blocked: opt(rArr(rStr('作業と理由'), '止まっている・待っている作業', { external: true })),
+      upcoming: opt(rArr(rStr('作業（担当・期日）'), '5 営業日のうちに期日が来る作業')),
+      decide: opt(rArr(rStr('決めること'), '会議で決めておくこと（プログラムが見つけたもの）')),
+    },
+  },
+  async invoke(args, ctx) {
+    const service = await serviceOf(ctx);
+    if (!service) return { ...UNAVAILABLE, linked: false };
+    const r = await service.forMeeting(who(ctx), str(args['title']));
+    if (!r.brief) return { available: true, linked: false, ...(r.candidates.length ? { candidates: r.candidates } : {}) };
+    const b = r.brief;
+    return {
+      available: true, untrusted: true, linked: true, project: b.project.name, path: projectPath(b.project.id),
+      progress: b.progress, dueOn: b.project.dueOn, forecastEnd: b.forecastEnd, shortBy: b.shortBy,
+      nextMilestone: b.nextMilestone ? `${b.nextMilestone.title}（${b.nextMilestone.dueOn ?? '未定'}）` : '',
+      finished: b.finished, doing: b.doing, delays: b.delays, blocked: b.blocked, upcoming: b.upcoming, decide: b.decide,
+    };
+  },
+};
+
+/**
+ * 作業に、M2Office の画面のもの（販売の書類・契約・資料など）か Google のファイルを結ぶ（「この見積書をチラシの作業に結んで」。第62.6節）。
+ *
+ * @remarks 危険度 `write-internal`
+ */
+export const projectLink: Tool = {
+  name: 'project.link',
+  risk: 'write-internal',
+  activityLabel: '作業に結んでいます',
+  helpText: '作業に、M2Office の書類・契約・資料などの画面か、Google のファイルを結びます。結んだものに起きたことは作業の記録に残ります',
+  description: [
+    'task は作業の題名（一部でよい）、url は M2Office の画面の URL か場所（販売の書類と受注・契約・販促物・資料・お知らせ・コラム・問い合わせ・お客様）か Google のファイルの URL。',
+    'title は結ぶものの呼び名（分かるときだけ）。candidates が返ったら、どの作業か聞き返す。結べるのは、依頼者がメンバーのプロジェクトの作業だけ',
+  ].join(''),
+  args: {
+    properties: {
+      task: { type: 'string', description: '作業の題名' },
+      url: { type: 'string', description: '結ぶものの URL か画面の場所' },
+      title: { type: 'string', description: '結ぶものの呼び名（分かるときだけ）' },
+      project: { type: 'string', description: 'プロジェクトの名前（分かるときだけ）' },
+    },
+    required: ['task', 'url'],
+  },
+  returns: {
+    properties: {
+      ...common('available', 'reason'),
+      linked: opt(rStr('結んだものの呼び名')), task: opt(rStr('結んだ作業の題名')), path: opt(rStr('プロジェクトの画面の場所')),
+      candidates: opt(rArr(rObj({ id: rStr('作業の ID'), label: rStr('作業の題名とプロジェクト', { label: true }) }, '候補 1 つ'), 'どの作業か決められなかったときの候補')),
+    },
+  },
+  async invoke(args, ctx) {
+    const service = await serviceOf(ctx);
+    if (!service) return UNAVAILABLE;
+    let projectId: string | undefined;
+    const pn = str(args['project']);
+    if (pn) projectId = (await service.find(who(ctx), pn)).project?.id;
+    const found = await service.findTasks(who(ctx), str(args['task']), projectId);
+    if (found.length !== 1) {
+      return found.length
+        ? { available: true, candidates: found.map((t) => ({ id: t.id, label: `${t.title}（${t.project}）` })) }
+        : { available: false, reason: `「${str(args['task'])}」に当たる作業が、あなたがメンバーのプロジェクトに見つかりません` };
+    }
+    const t = found[0]!;
+    const r = await service.addRef(who(ctx), t.id, str(args['url']), str(args['title']));
+    if (!r.ok) return { available: false, reason: r.reason };
+    const task = await service.deps.store.getTask(ctx.tenantId, t.id);
+    return { available: true, linked: r.ref.title, task: t.title, ...(task ? { path: projectPath(task.projectId) } : {}) };
+  },
+};
+
 /** プロジェクト管理のツール（組み込みのツールに足す）。 */
-export const PROJECT_TOOLS: Tool[] = [projectFind, projectMine, projectPlan, projectReport, projectUpdate, projectFromMeeting, projectBrief];
+export const PROJECT_TOOLS: Tool[] = [projectFind, projectMine, projectPlan, projectReport, projectUpdate, projectFromMeeting, projectBrief, projectForMeeting, projectLink];

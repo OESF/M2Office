@@ -107,6 +107,15 @@ export function projectsRoute(deps: AppDeps) {
     return r.ok ? c.json(r) : c.json({ error: r.reason ?? '直せませんでした' }, 400);
   });
 
+  /** 作業に、M2Office の画面のものか Google のファイルを結ぶ（メンバーだけ。第62.6節）。 */
+  app.post('/tasks/:taskId/refs', async (c) => {
+    const id = c.req.param('taskId');
+    if (!ID.test(id)) return notFound(c);
+    const b = await body(c);
+    const r = await service.addRef(who(c), id, str(b['url']), str(b['title']));
+    return r.ok ? c.json(r) : c.json({ error: r.reason }, 400);
+  });
+
   /** 作業を消す。 */
   app.delete('/tasks/:taskId', async (c) => {
     const id = c.req.param('taskId');
@@ -203,6 +212,14 @@ export function projectsRoute(deps: AppDeps) {
     const toId = c.req.query('to') ?? '';
     if (!ID.test(id) || !ID.test(fromId) || !ID.test(toId)) return notFound(c);
     return (await service.unlink(who(c), id, fromId, toId)) ? c.json({ ok: true }) : notFound(c);
+  });
+
+  /** 結んだものを外す（メンバーだけ）。 */
+  app.delete('/:id/refs/:refId', async (c) => {
+    const id = c.req.param('id');
+    const refId = c.req.param('refId');
+    if (!ID.test(id) || !ID.test(refId)) return notFound(c);
+    return (await service.removeRef(who(c), id, refId)) ? c.json({ ok: true }) : notFound(c);
   });
 
   /** 書く欄（このプロジェクトの作業に振り分ける）。 */

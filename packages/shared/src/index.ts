@@ -64,6 +64,7 @@ export * from './types/google-apis.js';
 export * from './types/deliveries.js';
 export * from './text/internal-ids.js';
 export * from './text/paths.js';
+export * from './text/audit-labels.js';
 export * from './text/agent-name.js';
 export * from './text/crew-files.js';
 export * from './text/crew-icons.js';

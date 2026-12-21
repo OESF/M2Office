@@ -1989,7 +1989,8 @@ async function patrolOnce(): Promise<void> {
     }
   }
 
-  // プロジェクトの遅れの見回り（日本時間の 8 時と 13 時を過ぎたら、それぞれ 1 日に 1 回。第62.7節）。会社ごとの失敗はほかの会社を止めない
+  // プロジェクトの遅れの見回り（日本時間の 8 時と 13 時を過ぎたら、それぞれ 1 日に 1 回。第62.7節）と、
+  // 作業に結んだものの出来事を記録に写すこと（10 分ごと。推論は使わない。第62.6節）。会社ごとの失敗はほかの会社を止めない
   if (Date.now() - lastProjectCheck >= PROJECT_CHECK_MS) {
     lastProjectCheck = Date.now();
     const jst = new Date(Date.now() + 9 * 3_600_000);
@@ -1998,16 +1999,17 @@ async function patrolOnce(): Promise<void> {
     // 朝の分がまだなら、昼を過ぎていても朝の分から行う（ワーカーを昼に起こした日も、聞き取りと一言を欠かさない）。2 度目でも同じ知らせは送らない
     const slot: 'morning' | 'noon' | null = hour < 8 ? null : lastProjectSlot < `${day}:morning` ? 'morning' : hour >= 13 && lastProjectSlot < `${day}:noon` ? 'noon' : null;
     const key = slot ? `${day}:${slot}` : '';
-    if (slot) {
-      lastProjectSlot = key;
-      for (const id of await repo.listTenantIds().catch(() => [] as string[])) {
-        try {
-          if (!(await repo.getTenantSettings(id)).projects.enabled) continue;
-          const r = await withAiUsage({ purpose: 'worker:projects' }, () => projects.patrol(id, slot));
-          if (r.alerts > 0 || r.asked > 0 || r.escalated > 0) log.info('プロジェクトの遅れを見回りました', { tenantId: id, slot, ...r });
-        } catch (err) {
-          log.warn('プロジェクトの見回りができませんでした', { tenantId: id, err });
-        }
+    if (slot) lastProjectSlot = key;
+    for (const id of await repo.listTenantIds().catch(() => [] as string[])) {
+      try {
+        if (!(await repo.getTenantSettings(id)).projects.enabled) continue;
+        const copied = await projects.syncRefs(id);
+        if (copied > 0) log.info('プロジェクトの作業に結んだものの出来事を記録しました', { tenantId: id, copied });
+        if (!slot) continue;
+        const r = await withAiUsage({ purpose: 'worker:projects' }, () => projects.patrol(id, slot));
+        if (r.alerts > 0 || r.asked > 0 || r.escalated > 0) log.info('プロジェクトの遅れを見回りました', { tenantId: id, slot, ...r });
+      } catch (err) {
+        log.warn('プロジェクトの見回りができませんでした', { tenantId: id, err });
       }
     }
   }

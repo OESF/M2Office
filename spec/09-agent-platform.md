@@ -1487,7 +1487,7 @@ Phase 1 では社内に限定し、社外を含む調整は Phase 2 で扱う。
 
 | 業務 | すること | ツール | 最上位の危険度 | 承認 |
 |---|---|---|---|---|
-| **会議の準備** | 指定した会議（無ければ次の会議）の参加者・目的、前回の議事録の決定事項と宿題、関係するメールと資料の要点、確かめておくことをまとめる | `calendar.list`・`knowledge.search`・`gmail.search`・`drive.search`・`drive.read` | read | なし |
+| **会議の準備** | 指定した会議（無ければ次の会議）の参加者・目的、前回の議事録の決定事項と宿題、関係するメールと資料の要点、確かめておくことをまとめる。会議に結んだプロジェクトがあれば、その進み具合と決めておくことも添える（第62.11節。第 0.767.0 版） | `calendar.list`・`knowledge.search`・`gmail.search`・`drive.search`・`drive.read`・`project.for_meeting` | read | なし |
 | **返信待ちの追跡** | 送ったメールのうち、返事の来ていないもの（既定は 2〜14 日前）を挙げ、催促の下書きを Gmail の下書きに用意する（送らない）。**第 0.540.0 版で、第9.5.1.1節の「メール」の画面の「返事待ち」に置き換えた** | `gmail.search`・`gmail.create_draft` | draft | なし |
 | **文書の作成** | 報告書・案内文・社内通知などを、依頼と社内の知識から Google ドキュメントで作る（本人のドライブ）。前に作ったものを直し、頼まれれば会社の中で共有する（下の「文書の作成の扱い」。第 0.444.0 版） | `knowledge.search`・`profile.read`・`docs.draft`・`docs.list`・`docs.get`・`docs.share` | draft（`docs.share` は write-internal） | なし |
 | **表の作成** | 依頼や渡された文書・メールから表を作り、集計を添えて Google スプレッドシートにする（本人のドライブ）。前に作ったものを直し、頼まれれば会社の中で共有する（下の「表の作成の扱いとテンプレート」。第 0.448.0 版） | `drive.read`・`gmail.search`・`file.read_text`・`sheets.draft`・`sheets.list`・`sheets.get`・`sheets.share` | draft（`sheets.share` は write-internal） | なし |

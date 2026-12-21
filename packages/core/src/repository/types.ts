@@ -705,6 +705,8 @@ export interface Repository {
   ): Promise<{ action: string; targetId: string; n: number }[]>;
   /** 指定した種類の監査ログを新しい順に返す。 */
   listAuditSince(tenantId: string, actions: string[], limit: number): Promise<AuditEvent[]>;
+  /** 対象の ID がどれかに当たる監査ログを、時刻より後のものから古い順に返す（プロジェクトの作業に結んだものの出来事。第62.6節）。 */
+  listAuditForTargets(tenantId: string, targetIds: string[], since: string, limit: number): Promise<AuditEvent[]>;
   countKnowledge(tenantId: string): Promise<number>;
 
   /** 監査ログを追記する。更新と削除は用意しない（仕様書 第16.6節）。 */

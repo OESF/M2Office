@@ -2360,6 +2360,16 @@ export class PostgresRepository implements Repository {
       [tenantId, actions, limit]);
   }
 
+  async listAuditForTargets(tenantId: string, targetIds: string[], since: string, limit: number): Promise<AuditEvent[]> {
+    if (!targetIds.length) return [];
+    return this.q<AuditEvent>(tenantId,
+      `select id, tenant_id as "tenantId", actor_type as "actorType", actor_id as "actorId", action,
+              target_type as "targetType", target_id as "targetId", detail, occurred_at as "occurredAt"
+         from audit_events where tenant_id = $1 and target_id = any($2) and occurred_at > $3
+        order by occurred_at limit $4`,
+      [tenantId, targetIds, since, limit]);
+  }
+
   async countKnowledge(tenantId: string): Promise<number> {
     const rows = await this.q<{ n: number }>(tenantId,
       `select count(*)::int as n from knowledge_items where tenant_id = $1 and status = 'active'`, [tenantId]);

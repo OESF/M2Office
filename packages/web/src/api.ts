@@ -15,7 +15,7 @@ import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, Recept
 import type { ExpenseCategory, ExpenseFareResult, ExpenseItem, ExpenseOutsidePerson, ExpensePass, ExpensePerson, ExpenseRulesView, ExpensesSettings } from '@m2office/shared';
 import type { CrmAccount, CrmAccountStatus, CrmDeal, CrmEvent, CrmFollowup, CrmLinkKind, CrmLostReason, CrmManualEventKind, CrmRecordConsent, CrmStageSet } from '@m2office/shared';
 import type { BkSoleAnswers, BkSoleChecks, BkSoleStatementView } from '@m2office/shared';
-import type { Project, ProjectAlert, ProjectEvent, ProjectImpact, ProjectLink, ProjectMember, ProjectStatus, ProjectTask, ProjectTaskStatus, ProjectVisibility } from '@m2office/shared';
+import type { Project, ProjectAlert, ProjectEvent, ProjectImpact, ProjectLink, ProjectMember, ProjectStatus, ProjectTask, ProjectTaskRef, ProjectTaskStatus, ProjectVisibility } from '@m2office/shared';
 import type { ExportExternalView, ExportOptionsView, ExportRequest, ExportResultView, ExportSourceKind } from '@m2office/shared';
 import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint, NodeSecurityNotice, DeliveryView, DataRecipient, InventoryMarketCheck, InventoryUsageRow, InventoryWeeklyUsage, CardCorners, CardEnglish, LibraryFacets, LibraryItem, LibraryGraph, LibraryItemPage, LibraryItemView, LibraryMailState, LibraryProgress, LibraryShareScope, PrintDesign, PrintDesignDetailView, PrintKind, PrintSize, PrintState,
   Approval, Artifact, Brief, InventoryOrder, Notification, Run, RunStep, Schedule, ScheduleRule, Tenant,
@@ -2658,6 +2658,10 @@ export const api = {
     updateTask: (taskId: string, patch: { title?: string; assigneeId?: string; startOn?: string | null; dueOn?: string | null; estimateDays?: number; status?: ProjectTaskStatus; blockedReason?: string }) =>
       call<{ ok: true; conflicts?: string[] }>(`/projects/tasks/${encodeURIComponent(taskId)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
     removeTask: (taskId: string) => call<{ ok: true }>(`/projects/tasks/${encodeURIComponent(taskId)}`, { method: 'DELETE' }),
+    /** 作業に、M2Office の画面のもの（販売の書類・契約・資料など）か Google のファイルを結ぶ。 */
+    addRef: (taskId: string, url: string, title = '') =>
+      call<{ ok: true; ref: { id: string; title: string } }>(`/projects/tasks/${encodeURIComponent(taskId)}/refs`, { method: 'POST', body: JSON.stringify({ url, title }) }),
+    removeRef: (id: string, refId: string) => call<{ ok: true }>(`/projects/${encodeURIComponent(id)}/refs/${encodeURIComponent(refId)}`, { method: 'DELETE' }),
     link: (id: string, fromId: string, toId: string) => call<{ ok: true }>(`/projects/${encodeURIComponent(id)}/links`, { method: 'POST', body: JSON.stringify({ fromId, toId }) }),
     unlink: (id: string, fromId: string, toId: string) => call<{ ok: true }>(`/projects/${encodeURIComponent(id)}/links?from=${encodeURIComponent(fromId)}&to=${encodeURIComponent(toId)}`, { method: 'DELETE' }),
     /** 書く欄。打った一言を AI が作業の状態・残り・待っている理由・担当・期日に振り分ける（プロジェクトを決めなければ、自分の作業から）。 */
@@ -4498,6 +4502,8 @@ export interface ProjectDetailView {
   links: ProjectLink[];
   events: (ProjectEvent & { userName: string })[];
   alerts: (ProjectAlert & { taskTitle: string })[];
+  /** 作業に結んだもの（第62.6節）。 */
+  refs: ProjectTaskRef[];
   progress: number;
   forecastEnd: string | null;
   shortBy: number;
@@ -4524,6 +4530,8 @@ export interface ProjectReportView {
   candidates: { id: string; title: string; project: string }[];
   read: boolean;
   refused: string[];
+  /** 休む・抜けると書いたときの、その間の作業と引き継ぎの扱い。 */
+  handover?: string[];
 }
 
 export interface CrmAccountDetailView {

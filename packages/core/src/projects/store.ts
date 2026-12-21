@@ -8,7 +8,7 @@
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import type {
-  Project, ProjectAlert, ProjectEvent, ProjectLink, ProjectMember, ProjectRole, ProjectStatus, ProjectTask,
+  Project, ProjectAlert, ProjectEvent, ProjectLink, ProjectMember, ProjectRole, ProjectStatus, ProjectTask, ProjectTaskRef,
 } from '@m2office/shared';
 import { createPool } from '../repository/pool.js';
 
@@ -22,6 +22,9 @@ export type ProjectPatch = Partial<Omit<Project, 'id' | 'createdAt' | 'updatedAt
 export type NewProjectTask = Omit<ProjectTask, 'id' | 'createdAt' | 'updatedAt' | 'movedAt' | 'doneAt' | 'toldAt'> & { doneAt?: string | null };
 
 /** 直せる作業の項目。 */
+/** 作業に結ぶもの。 */
+export type NewProjectTaskRef = Omit<ProjectTaskRef, 'id' | 'createdAt' | 'seenAt'>;
+
 export type ProjectTaskPatch = Partial<Omit<ProjectTask, 'id' | 'projectId' | 'createdAt' | 'updatedAt'>>;
 
 /** 新しく入れる記録。 */
@@ -72,6 +75,16 @@ export interface ProjectStore {
 
   /** その人にその日に聞いたことを覚える。 @returns 初めてなら `true`（その日にまだ聞いていない） */
   markAsked(tenantId: string, userId: string, day: string): Promise<boolean>;
+
+  /** 作業に結ぶ。同じものがすでに結ばれていれば、その ID を返す。 */
+  addRef(tenantId: string, r: NewProjectTaskRef): Promise<{ id: string; created: boolean }>;
+  removeRef(tenantId: string, id: string): Promise<void>;
+  /** プロジェクトの作業に結んだもの（作った順）。 */
+  refs(tenantId: string, projectId: string): Promise<ProjectTaskRef[]>;
+  /** 出来事を写す先（Google のファイルを除く、動いているプロジェクトのもの）。 */
+  watchedRefs(tenantId: string): Promise<ProjectTaskRef[]>;
+  /** ここまでの出来事を写した時刻を進める。 */
+  setRefSeen(tenantId: string, id: string, at: string): Promise<void>;
 }
 
 const iso = (v: unknown): string | null => (v instanceof Date ? v.toISOString() : typeof v === 'string' ? v : null);
@@ -99,6 +112,13 @@ function taskOf(r: Record<string, unknown>): ProjectTask {
     blockedReason: String(r['blocked_reason'] ?? ''), remainingDays: r['remaining_days'] === null || r['remaining_days'] === undefined ? null : Number(r['remaining_days']),
     doneAt: iso(r['done_at']), movedAt: iso(r['moved_at'])!, toldAt: iso(r['told_at']), sort: Number(r['sort'] ?? 0), origin: r['origin'] as ProjectTask['origin'],
     createdAt: iso(r['created_at'])!, updatedAt: iso(r['updated_at'])!,
+  };
+}
+
+function refOf(r: Record<string, unknown>): ProjectTaskRef {
+  return {
+    id: String(r['id']), projectId: String(r['project_id']), taskId: String(r['task_id']), kind: String(r['kind']), refId: String(r['ref_id']),
+    url: String(r['url']), title: String(r['title'] ?? ''), createdBy: String(r['created_by']), createdAt: iso(r['created_at'])!, seenAt: iso(r['seen_at'])!,
   };
 }
 
@@ -310,6 +330,35 @@ export class PostgresProjectStore implements ProjectStore {
   async markAsked(tenantId: string, userId: string, day: string): Promise<boolean> {
     return (await this.q(tenantId, `insert into project_asks (tenant_id, user_id, day) values ($1, $2, $3) on conflict do nothing returning user_id`, [tenantId, userId, day])).length > 0;
   }
+
+  async addRef(tenantId: string, r: NewProjectTaskRef): Promise<{ id: string; created: boolean }> {
+    const id = `pjr-${randomUUID()}`;
+    const rows = await this.q<{ id: string }>(tenantId,
+      `insert into project_task_refs (id, tenant_id, project_id, task_id, kind, ref_id, url, title, created_by) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       on conflict (tenant_id, task_id, kind, ref_id) do nothing returning id`,
+      [id, tenantId, r.projectId, r.taskId, r.kind, r.refId, r.url.slice(0, 2000), r.title.slice(0, 200), r.createdBy]);
+    if (rows[0]) return { id: rows[0].id, created: true };
+    const found = await this.q<{ id: string }>(tenantId, `select id from project_task_refs where tenant_id = $1 and task_id = $2 and kind = $3 and ref_id = $4`, [tenantId, r.taskId, r.kind, r.refId]);
+    return { id: found[0]?.id ?? '', created: false };
+  }
+
+  async removeRef(tenantId: string, id: string): Promise<void> {
+    await this.q(tenantId, `delete from project_task_refs where tenant_id = $1 and id = $2`, [tenantId, id]);
+  }
+
+  async refs(tenantId: string, projectId: string): Promise<ProjectTaskRef[]> {
+    return (await this.q(tenantId, `select * from project_task_refs where tenant_id = $1 and project_id = $2 order by created_at`, [tenantId, projectId])).map(refOf);
+  }
+
+  async watchedRefs(tenantId: string): Promise<ProjectTaskRef[]> {
+    return (await this.q(tenantId,
+      `select r.* from project_task_refs r join projects p on p.id = r.project_id and p.tenant_id = r.tenant_id
+        where r.tenant_id = $1 and r.kind <> 'google' and p.status in ('planning', 'active') order by r.seen_at limit 2000`, [tenantId])).map(refOf);
+  }
+
+  async setRefSeen(tenantId: string, id: string, at: string): Promise<void> {
+    await this.q(tenantId, `update project_task_refs set seen_at = $3 where tenant_id = $1 and id = $2`, [tenantId, id, at]);
+  }
 }
 
 /** テスト用のメモリの置き場。 */
@@ -321,6 +370,7 @@ export class MemoryProjectStore implements ProjectStore {
   readonly eventRows: (ProjectEvent & { tenantId: string; sourceId: string })[] = [];
   readonly alertRows = new Map<string, ProjectAlert & { tenantId: string }>();
   readonly asks = new Set<string>();
+  readonly refRows = new Map<string, ProjectTaskRef & { tenantId: string }>();
   private seq = 0;
   private readonly clock: () => Date;
 
@@ -470,5 +520,34 @@ export class MemoryProjectStore implements ProjectStore {
     if (this.asks.has(k)) return false;
     this.asks.add(k);
     return true;
+  }
+
+  async addRef(tenantId: string, r: NewProjectTaskRef): Promise<{ id: string; created: boolean }> {
+    const found = [...this.refRows.values()].find((x) => x.tenantId === tenantId && x.taskId === r.taskId && x.kind === r.kind && x.refId === r.refId);
+    if (found) return { id: found.id, created: false };
+    const id = this.id('pjr');
+    this.refRows.set(id, { ...r, id, tenantId, createdAt: this.now(), seenAt: this.now() });
+    return { id, created: true };
+  }
+
+  async removeRef(tenantId: string, id: string): Promise<void> {
+    if (this.refRows.get(id)?.tenantId === tenantId) this.refRows.delete(id);
+  }
+
+  async refs(tenantId: string, projectId: string): Promise<ProjectTaskRef[]> {
+    return [...this.refRows.values()].filter((r) => r.tenantId === tenantId && r.projectId === projectId && this.taskRows.has(r.taskId))
+      .map(({ tenantId: _t, ...r }) => r);
+  }
+
+  async watchedRefs(tenantId: string): Promise<ProjectTaskRef[]> {
+    return [...this.refRows.values()].filter((r) => {
+      const p = this.projects.get(r.projectId);
+      return r.tenantId === tenantId && r.kind !== 'google' && this.taskRows.has(r.taskId) && !!p && (p.status === 'active' || p.status === 'planning');
+    }).map(({ tenantId: _t, ...r }) => r);
+  }
+
+  async setRefSeen(tenantId: string, id: string, at: string): Promise<void> {
+    const r = this.refRows.get(id);
+    if (r && r.tenantId === tenantId) this.refRows.set(id, { ...r, seenAt: at });
   }
 }

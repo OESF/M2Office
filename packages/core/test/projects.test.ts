@@ -8,9 +8,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
-import { DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, type Notification, type TenantSettings } from '@m2office/shared';
+import { DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, parseProjectRef, type AuditEvent, type Notification, type TenantSettings } from '@m2office/shared';
 import {
-  BUILTIN_TOOLS, MemoryProjectStore, PROJECTS_PACKAGE, PostgresProjectStore, ProjectService, addBusinessDays, businessDaysBetween, checkToolReturns,
+  BUILTIN_TOOLS, MemoryProjectStore, OFFICIAL_AGENTS, PROJECTS_PACKAGE, PostgresProjectStore, ProjectService, addBusinessDays, businessDaysBetween, checkToolReturns,
   criticalPath, findDelays, forecast, makesCycle, placeDates, topoOrder,
   type PlanTask, type Repository, type ToolContext,
 } from '../src/index.js';
@@ -111,6 +111,7 @@ function setup(opts: { enabled?: boolean; llm?: (prompt: string) => string } = {
   ];
   const notes: Notification[] = [];
   const audits: { action: string }[] = [];
+  const auditRows: AuditEvent[] = [];
   const repo = {
     listUsers: async () => users,
     findUserById: async (_t: string, id: string) => users.find((u) => u.id === id) ?? null,
@@ -119,6 +120,7 @@ function setup(opts: { enabled?: boolean; llm?: (prompt: string) => string } = {
     getUserSettings: async () => DEFAULT_USER_SETTINGS,
     createNotification: async (n: Notification) => { notes.push(n); },
     appendAudit: async (e: { action: string }) => { audits.push(e); },
+    listAuditForTargets: async (_t: string, ids: string[], since: string) => auditRows.filter((e) => ids.includes(e.targetId) && e.occurredAt > since).sort((a, b) => a.occurredAt.localeCompare(b.occurredAt)),
   } as unknown as Repository;
   const prompts: string[] = [];
   const store = new MemoryProjectStore(() => clock);
@@ -126,7 +128,7 @@ function setup(opts: { enabled?: boolean; llm?: (prompt: string) => string } = {
     store, repo, now: () => clock,
     llmFor: async () => (opts.llm ? ({ complete: async (r: { messages: { content: string }[] }) => { prompts.push(r.messages[0]!.content); return { text: opts.llm!(r.messages[0]!.content) }; } }) as never : null),
   });
-  return { service, store, notes, audits, prompts, setClock: (d: Date) => { clock = d; }, setSettings: (s: Partial<TenantSettings>) => { settings = { ...settings, ...s }; } };
+  return { service, store, notes, audits, auditRows, prompts, setClock: (d: Date) => { clock = d; }, setSettings: (s: Partial<TenantSettings>) => { settings = { ...settings, ...s }; } };
 }
 
 const who = (userId = 'u1') => ({ tenantId: T, userId });
@@ -286,12 +288,86 @@ test('議事録から作業: 会議の題名にプロジェクトの名前があ
   assert.equal(none.linked, false, '当たらなければ ToDo のまま');
 });
 
+test('休むとき: その間の作業を責任者に知らせ、いちばん手の空いているメンバーを引き継ぐ相手の案にする（担当は替えない）', async () => {
+  let reply = '';
+  const s = await seeded({ llm: (p) => (p.includes('一言です') ? reply : PLAN) });
+  reply = JSON.stringify({ updates: [], newTasks: [], projectDue: null, away: { person: '', from: '2026-12-24', to: '2026-12-28', leaving: false }, unclear: false });
+  s.notes.length = 0;
+  const r = await s.service.report(who('u2'), '24 日から 28 日まで休みます');
+  assert.equal(r.handover?.length, 1);
+  assert.ok(r.handover![0]!.includes('責任者の佐藤 花子さんに知らせました'));
+  const toOwner = s.notes.filter((n) => n.userId === 'u1');
+  assert.equal(toOwner.length, 1);
+  assert.ok(toOwner[0]!.body.includes('「内装の工事」'));
+  assert.ok(toOwner[0]!.body.includes('引き継ぐ相手の案: 佐藤 花子さん'), 'その間の作業がいちばん少ないメンバー');
+  assert.equal((await s.store.getTask(T, await s.tid('内装の工事')))!.assigneeId, 'u2', '担当は替えない（決めるのは責任者）');
+  const ev = (await s.store.events(T, s.id)).find((e) => e.kind === 'away')!;
+  assert.ok(!ev.text.includes('件で'), '人ごとの抱えはメンバー全員の記録に出さない');
+  s.notes.length = 0;
+  await s.service.report(who('u2'), '24 日から 28 日まで休みます');
+  assert.equal(s.notes.length, 0, '同じ休みを 2 度知らせない');
+  assert.ok(s.prompts.at(-1)!.includes('away は、休み'));
+});
+
+test('会議の準備: 会議の題名に当たるプロジェクトの進み具合と、決めておくことを返す', async () => {
+  const s = await seeded({ llm: (p) => (p.includes('打ち手の案') ? JSON.stringify({ remedies: ['工事の一部を先に始める'] }) : p.includes('2 文以内') ? '順調です。' : PLAN) });
+  s.setClock(new Date('2026-12-24T00:00:00Z'));
+  await s.service.patrol(T, 'morning');
+  const r = await s.service.forMeeting(who('u3'), '新しいお店の準備 定例');
+  assert.ok(r.brief);
+  assert.equal(r.brief!.project.id, s.id);
+  assert.ok(r.brief!.delays.some((d) => d.line.includes('物件の契約') && d.remedies.includes('工事の一部を先に始める')));
+  assert.ok(r.brief!.decide.some((d) => d.includes('物件の契約')), '響きが大の遅れは決めておくことに');
+  assert.ok(r.brief!.upcoming.some((u) => u.includes('チラシを作る')));
+  assert.equal((await s.service.forMeeting(who(), '月次の営業会議')).brief, null);
+  const prep = OFFICIAL_AGENTS.find((a) => a.id === 'meeting-prep')!;
+  assert.ok(prep.tools.includes('project.for_meeting'), '会議の準備がプロジェクトの進み具合を添える');
+});
+
+test('結んだもの: M2Office の画面か Google のファイルを結び、起きたことを作業の記録に写す（読むだけの記録は写さない・2 度写さない）', async () => {
+  assert.deepEqual(parseProjectRef('https://a.example.jp/sales/sd-123'), { kind: 'sales', refId: 'sd-123', url: '/sales/sd-123' });
+  assert.deepEqual(parseProjectRef('/crm/accounts/acc-1'), { kind: 'crm', refId: 'acc-1', url: '/crm/accounts/acc-1' });
+  assert.equal(parseProjectRef('https://docs.google.com/document/d/1AbCdEfGhIjKlMn/edit')?.refId, '1AbCdEfGhIjKlMn');
+  assert.equal(parseProjectRef('/hr/emp-1'), null, '人事は結ばない');
+  assert.equal(parseProjectRef('/decisions/d-1'), null, '意思決定支援は結ばない');
+  assert.equal(parseProjectRef('javascript:alert(1)'), null);
+  const s = await seeded();
+  const flyer = await s.tid('チラシを作る');
+  await s.service.removeMember(who(), s.id, 'u3');
+  const refused = await s.service.addRef(who('u3'), flyer, '/sales/sd-123');
+  assert.equal(refused.ok, false, 'メンバーでなければ結べない');
+  assert.equal((await s.service.addRef(who(), flyer, '/hr/emp-1')).ok, false);
+  const r = await s.service.addRef(who(), flyer, 'https://a.example.jp/sales/sd-123', '見積書 Q-0001');
+  assert.equal(r.ok, true);
+  assert.equal((await s.service.addRef(who(), flyer, 'https://docs.google.com/document/d/1AbCdEfGhIjKlMn/edit')).ok, true);
+  const d = (await s.service.detail(who(), s.id))!;
+  assert.equal(d.refs.length, 2);
+  const base = { tenantId: T, actorType: 'user' as const, actorId: 'u1', targetType: 'sales_document', detail: {} };
+  s.setClock(new Date('2026-12-21T02:00:00Z'));
+  s.auditRows.push(
+    { ...base, id: 'au-1', action: 'sales_doc.issue', targetId: 'sd-123', occurredAt: '2026-12-21T01:30:00.000Z' },
+    { ...base, id: 'au-2', action: 'sales_doc.view', targetId: 'sd-123', occurredAt: '2026-12-21T01:31:00.000Z' },
+    { ...base, id: 'au-3', action: 'sales_doc.issue', targetId: 'sd-999', occurredAt: '2026-12-21T01:32:00.000Z' },
+  );
+  assert.equal(await s.service.syncRefs(T), 1);
+  const linked = (await s.store.events(T, s.id)).filter((e) => e.kind === 'linked' && e.text.includes('販売の書類を出した'));
+  assert.equal(linked.length, 1);
+  assert.equal(linked[0]!.taskId, flyer);
+  assert.ok(linked[0]!.text.includes('見積書 Q-0001'));
+  assert.equal(await s.service.syncRefs(T), 0, '2 度写さない');
+  const refId = d.refs[0]!.id;
+  assert.equal(await s.service.removeRef(who('u3'), s.id, refId), false);
+  assert.equal(await s.service.removeRef(who(), s.id, refId), true);
+});
+
 test('ツール: 約束どおりの形で返し、切っている会社と利用範囲の外の人には使えないと返す', async () => {
   const s = await seeded();
   const tools = new Map(BUILTIN_TOOLS.map((t) => [t.name, t]));
   const ctx = { tenantId: T, userId: 'u1', projects: { service: s.service } } as unknown as ToolContext;
   for (const [name, args] of [['project.find', {}], ['project.find', { project: '新しいお店' }], ['project.mine', {}], ['project.brief', {}],
-    ['project.update', { project: '新しいお店', addMember: '田中' }], ['project.from_meeting', { title: '別の会議', decisions: 'x' }]] as const) {
+    ['project.update', { project: '新しいお店', addMember: '田中' }], ['project.from_meeting', { title: '別の会議', decisions: 'x' }],
+    ['project.for_meeting', { title: '新しいお店の準備 定例' }], ['project.for_meeting', { title: '別の会議' }],
+    ['project.link', { task: 'チラシ', url: '/contracts/c-1', title: '内装の契約' }]] as const) {
     const tool = tools.get(name)!;
     const out = await tool.invoke(args as Record<string, unknown>, ctx);
     assert.deepEqual(checkToolReturns(tool.returns!, out), [], `${name} が約束と違う形で返しました`);
@@ -307,10 +383,10 @@ test('ツール: 約束どおりの形で返し、切っている会社と利用
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
 const dbReady = await (async () => {
   const c = new pg.Client({ connectionString: APP });
-  try { await c.connect(); await c.query(`select set_config('app.tenant_id', 't-alpha', false)`); await c.query('select told_at from project_tasks limit 1'); return true; } catch { return false; } finally { await c.end().catch(() => undefined); }
+  try { await c.connect(); await c.query(`select set_config('app.tenant_id', 't-alpha', false)`); await c.query('select seen_at from project_task_refs limit 1'); return true; } catch { return false; } finally { await c.end().catch(() => undefined); }
 })();
 
-test('置き場（PostgreSQL）: プロジェクト・メンバー・作業・つながり・記録・遅れ・聞いた日。ほかの会社からは見えない', { skip: dbReady ? false : '開発のデータベース（移行 264 まで）が動いていません' }, async () => {
+test('置き場（PostgreSQL）: プロジェクト・メンバー・作業・つながり・記録・遅れ・聞いた日・結んだもの。ほかの会社からは見えない', { skip: dbReady ? false : '開発のデータベース（移行 265 まで）が動いていません' }, async () => {
   const store = new PostgresProjectStore(APP);
   const A = 't-alpha';
   const B = 't-beta';
@@ -343,6 +419,16 @@ test('置き場（PostgreSQL）: プロジェクト・メンバー・作業・�
     assert.equal(await store.markAsked(A, asker, '2026-12-21'), true);
     assert.equal(await store.markAsked(A, asker, '2026-12-21'), false);
     assert.deepEqual((await store.openTasksOf(A, asker)).map((t) => t.id), [t2]);
+    const ref = { projectId: id, taskId: t2, kind: 'sales', refId: 'sd-test', url: '/sales/sd-test', title: '見積書', createdBy: 'u-test' };
+    const r1 = await store.addRef(A, ref);
+    const r2 = await store.addRef(A, ref);
+    assert.equal(r1.created, true);
+    assert.deepEqual(r2, { id: r1.id, created: false }, '同じものは 2 度結ばない');
+    assert.equal(await store.addEvent(A, { projectId: id, taskId: t2, kind: 'linked', text: '販売の書類を出した', userId: 'u-test' }), true, '記録の種類 linked を受ける');
+    assert.ok((await store.watchedRefs(A)).some((r) => r.id === r1.id));
+    await store.setRefSeen(A, r1.id, '2030-01-01T00:00:00.000Z');
+    assert.equal((await store.refs(A, id))[0]!.seenAt, '2030-01-01T00:00:00.000Z');
+    assert.deepEqual(await store.refs(B, id), [], 'ほかの会社からは見えない');
     assert.equal(await store.getProject(B, id), null, 'ほかの会社からは見えない');
     assert.deepEqual(await store.tasks(B, id), []);
     await store.deleteProject(A, id);

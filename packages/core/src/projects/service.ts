@@ -13,9 +13,9 @@
 
 import { randomUUID } from 'node:crypto';
 import {
-  PROJECTS_EXTENSION_ID, PROJECT_IMPACT_LABELS, PROJECT_LIMITS, PROJECT_TASK_STATUS_LABELS, canUseAgent,
+  PROJECTS_EXTENSION_ID, PROJECT_IMPACT_LABELS, PROJECT_LIMITS, PROJECT_REF_KINDS, PROJECT_TASK_STATUS_LABELS, auditActionLabel, canUseAgent, parseProjectRef,
   type Project, type ProjectAlert, type ProjectEvent, type ProjectImpact, type ProjectLink, type ProjectMember, type ProjectStatus,
-  type ProjectTask, type ProjectTaskStatus, type ProjectVisibility, type ProjectsSettings,
+  type ProjectTask, type ProjectTaskRef, type ProjectTaskStatus, type ProjectVisibility, type ProjectsSettings,
 } from '@m2office/shared';
 import type { Repository } from '../repository/types.js';
 import type { LlmProvider } from '../llm/provider.js';
@@ -99,6 +99,8 @@ export interface ProjectDetail {
   links: ProjectLink[];
   events: (ProjectEvent & { userName: string })[];
   alerts: (ProjectAlert & { taskTitle: string })[];
+  /** 作業に結んだもの。 */
+  refs: ProjectTaskRef[];
   progress: number;
   forecastEnd: string | null;
   /** 期日に足りない営業日（間に合うなら 0）。 */
@@ -131,6 +133,29 @@ export interface ReportResult {
   read: boolean;
   /** 責任者だけが変えられることを頼まれたとき、その旨。 */
   refused: string[];
+  /** 休む・抜けると話されたとき、その間の作業と引き継ぎの扱い（第62.8節）。 */
+  handover?: string[];
+}
+
+/** 会議の準備に添える、プロジェクトの進み具合（第62.11節）。 */
+export interface MeetingBrief {
+  project: Project;
+  progress: number;
+  forecastEnd: string | null;
+  shortBy: number;
+  nextMilestone: { title: string; dueOn: string | null } | null;
+  /** ここ 7 日に終わった作業。 */
+  finished: string[];
+  /** 進行中の作業（担当つき）。 */
+  doing: string[];
+  /** 遅れと打ち手の案。 */
+  delays: { line: string; remedies: string[] }[];
+  /** 止まっている作業（理由つき）。 */
+  blocked: string[];
+  /** 5 営業日のうちに期日が来る作業。 */
+  upcoming: string[];
+  /** 会議で決めておくこと（プログラムが見つけたもの）。 */
+  decide: string[];
 }
 
 /** プロジェクト管理の処理。 */
@@ -307,9 +332,9 @@ export class ProjectService {
     const l = await this.load(who, id);
     if (!l) return null;
     const { store } = this.deps;
-    const [tasks, links, events, alerts, names, biz] = await Promise.all([
+    const [tasks, links, events, alerts, names, biz, refs] = await Promise.all([
       store.tasks(who.tenantId, id), store.links(who.tenantId, id), store.events(who.tenantId, id, PROJECT_LIMITS.events),
-      store.openAlerts(who.tenantId, id), this.names(who.tenantId), this.businessDay(who.tenantId),
+      store.openAlerts(who.tenantId, id), this.names(who.tenantId), this.businessDay(who.tenantId), store.refs(who.tenantId, id),
     ]);
     const plan = this.planTasks(tasks);
     const fc = forecast(plan, links, this.today(), biz);
@@ -323,7 +348,7 @@ export class ProjectService {
       links,
       events: events.map((e) => ({ ...e, userName: e.userId === PROJECT_SYSTEM ? 'M2Office' : names.get(e.userId) ?? '' })),
       alerts: alerts.map((a) => ({ ...a, taskTitle: tasks.find((t) => t.id === a.taskId)?.title ?? '' })),
-      progress: this.progressOf(tasks), forecastEnd: end, shortBy,
+      refs, progress: this.progressOf(tasks), forecastEnd: end, shortBy,
     };
   }
 
@@ -817,7 +842,9 @@ export class ProjectService {
       '形: {"updates": [{"taskId": "下の作業の ID", "status": "todo・doing・review・done・blocked のどれか（変わったときだけ）", "remainingDays": 残りの営業日（分かるときだけ）, "blockedReason": "止まっている・待っている理由", "dueOn": "作業の新しい期日（言われたときだけ）", "assignee": "新しい担当の名前（言われたときだけ）", "note": "この作業についての一言（記録に残す）"}],',
       ' "newTasks": [{"projectId": "下のプロジェクトの ID", "title": "新しい作業", "assignee": "担当の名前か空", "dueOn": "期日か null", "estimateDays": 見込みの営業日か null}],',
       ' "projectDue": {"projectId": "…", "dueOn": "プロジェクトの期日を変えたいと言われたときだけ"} か null,',
+      ' "away": {"person": "休む・抜ける人の名前（話した本人なら空）", "from": "YYYY-MM-DD", "to": "YYYY-MM-DD（抜けて戻らないなら null）", "leaving": プロジェクトから抜けて戻らないなら true} か null,',
       ' "unclear": どの作業か決められなければ true}',
+      'away は、休み・出張・入院・異動・退職などで、作業ができない期間があると言われたときだけ入れてください。',
       '「半分できた」など割合は remainingDays に直さず、残りの日数が分かるときだけ入れてください。「〇〇の返事待ち」は status を blocked にせず doing のまま blockedReason に書いてください（作業が進められないと言われたときだけ blocked）。',
       `プロジェクト: ${[...projects.values()].map((p) => `${p.id}=${p.name}`).join('／')}`,
       '作業（ID・プロジェクト・題名・担当・状態・期日）:',
@@ -874,6 +901,19 @@ export class ProjectService {
       if (r === 'ok') done.push(`プロジェクトの期日（${md(pd['dueOn'])}）`);
       else refused.push('プロジェクトの期日は、責任者だけが変えられます。責任者に伝えてください');
     }
+    let handover: string[] | undefined;
+    const aw = j['away'] && typeof j['away'] === 'object' ? j['away'] as Record<string, unknown> : null;
+    if (aw && isDay(aw['from'])) {
+      const pn = txt(aw['person'], 100);
+      const personId = pn ? await this.userByName(who.tenantId, pn) : who.userId;
+      if (!personId) refused.push(`「${pn}」に当たる人が会社にいないか、何人もいます`);
+      else {
+        const leaving = aw['leaving'] === true;
+        const to = isDay(aw['to']) && aw['to'] >= aw['from'] ? aw['to'] : null;
+        handover = (await this.away(who, { personId, from: aw['from'], to: leaving ? null : to ?? aw['from'], leaving })).lines;
+      }
+    }
+    if (handover?.length) return { done, candidates: [], read: true, refused, handover };
     if (!done.length && !refused.length) {
       if (projectId) await store.addEvent(who.tenantId, { projectId, taskId: null, kind: 'comment', userId: who.userId, text: body });
       const mine = candidates.filter((t) => t.assigneeId === who.userId).slice(0, 8);
@@ -882,7 +922,194 @@ export class ProjectService {
     return { done, candidates: [], read: true, refused };
   }
 
+  // ───────────────────────── 休む・抜けるとき ─────────────────────────
+
+  /**
+   * 担当が休む・抜けると話されたとき、その間の作業と、引き継ぐ相手の案を責任者に出す（第62.8節）。決めるのは責任者で、担当は替えない。
+   *
+   * 引き継ぐ相手の案は、プロジェクトのメンバーのうち、その間の作業がいちばん少ない人（人ごとの抱えは責任者だけに見せる。Q-622）。
+   * 本人のことは本人のすべてのプロジェクトに、ほかの人のことは話した人がメンバーのプロジェクトにだけ記録する。
+   *
+   * @param o.to 休みの終わり。抜けて戻らないときは `null`
+   */
+  async away(who: ProjectViewer, o: { personId: string; from: string; to: string | null; leaving: boolean }): Promise<{ lines: string[] }> {
+    const { store } = this.deps;
+    const names = await this.names(who.tenantId);
+    const person = names.get(o.personId) ?? '';
+    const period = o.leaving || !o.to ? `${md(o.from)}から` : o.to === o.from ? `${md(o.from)}に` : `${md(o.from)}〜${md(o.to)}に`;
+    const overlaps = (t: ProjectTask, to: string | null) => {
+      const s = t.startOn ?? t.dueOn;
+      const e = t.dueOn ?? t.startOn;
+      if (!s || !e) return t.status === 'doing' || t.status === 'review';
+      return (to === null || s <= to) && e >= o.from;
+    };
+    const mine = (await store.openTasksOf(who.tenantId, o.personId)).filter((t) => t.kind === 'task' && overlaps(t, o.leaving ? null : o.to));
+    const byProject = new Map<string, ProjectTask[]>();
+    for (const t of mine) byProject.set(t.projectId, [...(byProject.get(t.projectId) ?? []), t]);
+    const lines: string[] = [];
+    const loads = new Map<string, number>();
+    const loadOf = async (userId: string) => {
+      if (!loads.has(userId)) loads.set(userId, (await store.openTasksOf(who.tenantId, userId)).filter((t) => t.kind === 'task' && overlaps(t, o.leaving ? null : o.to)).length);
+      return loads.get(userId)!;
+    };
+    for (const [projectId, tasks] of byProject) {
+      const l = await this.load(who, projectId);
+      if (!l || (l.project.status !== 'active' && l.project.status !== 'planning')) continue;
+      if (o.personId !== who.userId && l.role === null) continue;
+      const sourceId = `away:${o.personId}:${o.from}:${o.leaving ? 'leave' : o.to ?? ''}`;
+      if (await store.hasSource(who.tenantId, projectId, sourceId)) continue;
+      const others = l.members.filter((m) => m.userId !== o.personId);
+      let pick: { userId: string; load: number } | null = null;
+      for (const m of others) {
+        const n = await loadOf(m.userId);
+        if (!pick || n < pick.load || (n === pick.load && (names.get(m.userId) ?? '').localeCompare(names.get(pick.userId) ?? '') < 0)) pick = { userId: m.userId, load: n };
+      }
+      const titles = tasks.slice(0, 10).map((t) => `「${t.title}」（${md(t.dueOn)}まで）`).join('・') + (tasks.length > 10 ? ` ほか ${tasks.length - 10} 件` : '');
+      await store.addEvent(who.tenantId, {
+        projectId, taskId: null, kind: 'away', userId: who.userId, sourceId,
+        text: `${person}さんが${period}${o.leaving ? 'プロジェクトを抜けます' : '休みます'}。その間の作業: ${titles}。引き継ぎは責任者が決めます`,
+      });
+      const suggestion = pick
+        ? `引き継ぐ相手の案: ${names.get(pick.userId) ?? ''}さん（その間の作業が ${pick.load} 件で、メンバーでいちばん少ないため）`
+        : '引き継ぐ相手の案: メンバーにほかの人がいません。メンバーを足してください';
+      const body = [`${person}さんが${period}${o.leaving ? 'プロジェクト「' + l.project.name + '」を抜けます' : '休みます（プロジェクト「' + l.project.name + '」）'}。`, `その間の作業: ${titles}`, suggestion, '担当を替えるときは、秘書に「〇〇の作業を〇〇さんに」と話してください。'].join('\n');
+      if (l.project.ownerId === who.userId) lines.push(`プロジェクト「${l.project.name}」: その間の作業 ${tasks.length} 件。${suggestion}`);
+      else {
+        await this.notify(who.tenantId, l.project.ownerId, `${person}さんの作業の引き継ぎ（${l.project.name}）`, body);
+        lines.push(`プロジェクト「${l.project.name}」: その間の作業 ${tasks.length} 件を、責任者の${names.get(l.project.ownerId) ?? ''}さんに知らせました。引き継ぎは責任者が決めます`);
+      }
+    }
+    if (!lines.length) lines.push(`${person}さんの、その間のプロジェクトの作業はありません`);
+    return { lines };
+  }
+
+  // ───────────────────────── 結んだもの ─────────────────────────
+
+  /**
+   * 作業に、M2Office の画面のもの（販売の書類・契約・資料など）か Google のファイルを結ぶ（第62.6節）。結べるのはメンバーだけ。
+   *
+   * @param input 画面の URL か場所
+   */
+  async addRef(who: ProjectViewer, taskId: string, input: string, title = ''): Promise<{ ok: true; ref: { id: string; title: string } } | { ok: false; reason: string }> {
+    const { store } = this.deps;
+    const t = await store.getTask(who.tenantId, taskId);
+    const l = t ? await this.load(who, t.projectId) : null;
+    if (!t || !l) return { ok: false, reason: '作業が見つかりません' };
+    if (!l.role) return { ok: false, reason: 'このプロジェクトのメンバーではないため、結べません' };
+    const r = parseProjectRef(input);
+    if (!r) return { ok: false, reason: '結べるのは、M2Office の販売の書類と受注・契約・販促物・資料・お知らせ・コラム・問い合わせ・お客様の画面か、Google のファイルの URL です' };
+    const refs = (await store.refs(who.tenantId, t.projectId)).filter((x) => x.taskId === taskId);
+    if (refs.length >= PROJECT_LIMITS.refs && !refs.some((x) => x.kind === r.kind && x.refId === r.refId)) return { ok: false, reason: `1 つの作業に結べるのは ${PROJECT_LIMITS.refs} 個までです` };
+    const name = txt(title, 200) || PROJECT_REF_KINDS[r.kind]!;
+    const added = await store.addRef(who.tenantId, { projectId: t.projectId, taskId, kind: r.kind, refId: r.refId, url: r.url, title: name, createdBy: who.userId });
+    if (added.created) await store.addEvent(who.tenantId, { projectId: t.projectId, taskId, kind: 'linked', userId: who.userId, text: `「${t.title}」に${name === PROJECT_REF_KINDS[r.kind] ? name : `${PROJECT_REF_KINDS[r.kind]}「${name}」`}を結びました` });
+    return { ok: true, ref: { id: added.id, title: name } };
+  }
+
+  /** 題名から作業を探す（依頼者がメンバーのプロジェクトだけ。`projectId` があればその中だけ）。 */
+  async findTasks(who: ProjectViewer, title: string, projectId?: string): Promise<{ id: string; title: string; project: string }[]> {
+    const q = norm(title);
+    if (!q) return [];
+    const ids = projectId ? [projectId] : await this.deps.store.projectsOf(who.tenantId, who.userId);
+    const out: { id: string; title: string; project: string }[] = [];
+    for (const id of ids) {
+      const l = await this.load(who, id);
+      if (!l?.role) continue;
+      for (const t of await this.deps.store.tasks(who.tenantId, id)) {
+        if (norm(t.title) === q) return [{ id: t.id, title: t.title, project: l.project.name }];
+        if (norm(t.title).includes(q) || q.includes(norm(t.title))) out.push({ id: t.id, title: t.title, project: l.project.name });
+      }
+    }
+    return out.slice(0, 10);
+  }
+
+  /** 結んだものを外す（メンバーだけ）。 */
+  async removeRef(who: ProjectViewer, projectId: string, refId: string): Promise<boolean> {
+    const l = await this.load(who, projectId);
+    if (!l?.role) return false;
+    const ref = (await this.deps.store.refs(who.tenantId, projectId)).find((r) => r.id === refId);
+    if (!ref) return false;
+    await this.deps.store.removeRef(who.tenantId, refId);
+    return true;
+  }
+
+  /**
+   * 結んだ M2Office のものに起きたこと（作った・出した・直した・承認した など）を、監査の記録から作業の記録に写す（第62.6節）。
+   * 推論は使わない。開いた・見た・書き出しただけの記録と、プロジェクト管理そのものの記録は写さない。同じ記録は 2 度写さない。
+   *
+   * @returns 写した数
+   */
+  async syncRefs(tenantId: string): Promise<number> {
+    const { store, repo } = this.deps;
+    const refs = await store.watchedRefs(tenantId);
+    if (!refs.length) return 0;
+    const since = refs.reduce((m, r) => (r.seenAt < m ? r.seenAt : m), refs[0]!.seenAt);
+    const events = await repo.listAuditForTargets(tenantId, [...new Set(refs.map((r) => r.refId))], since, 1000);
+    const names = await this.names(tenantId);
+    const quiet = /\.(open|view|read|export|download|preview)$/;
+    let copied = 0;
+    for (const r of refs) {
+      let seen = r.seenAt;
+      for (const e of events) {
+        const at = new Date(e.occurredAt).toISOString();
+        if (e.targetId !== r.refId || at <= r.seenAt) continue;
+        if (at > seen) seen = at;
+        if (e.action.startsWith('project.') || quiet.test(e.action)) continue;
+        const by = e.actorType === 'user' || e.actorType === 'secretary' ? e.actorId : PROJECT_SYSTEM;
+        const via = e.actorType === 'secretary' ? '（秘書）' : e.actorType === 'agent' ? '（業務）' : '';
+        const ok = await store.addEvent(tenantId, {
+          projectId: r.projectId, taskId: r.taskId, kind: 'linked', userId: names.has(by) ? by : PROJECT_SYSTEM, at, sourceId: `audit:${e.id}`,
+          text: `${r.title === PROJECT_REF_KINDS[r.kind] ? r.title : `${PROJECT_REF_KINDS[r.kind]}「${r.title}」`}: ${auditActionLabel(e)}${via}`,
+        });
+        if (ok) copied += 1;
+      }
+      if (seen > r.seenAt) await store.setRefSeen(tenantId, r.id, seen);
+    }
+    return copied;
+  }
+
   // ───────────────────────── 会議 ─────────────────────────
+
+  /**
+   * 会議の準備に添える、会議の題名に当たるプロジェクトの進み具合（第62.11節）。見られるプロジェクトだけ。数字はプログラムが出す。
+   *
+   * @returns 当たるプロジェクトが 1 つなら `brief`。無いか、いくつも当たれば `brief: null`（いくつもなら `candidates`）
+   */
+  async forMeeting(who: ProjectViewer, title: string): Promise<{ brief: MeetingBrief | null; candidates: string[] }> {
+    const q = norm(title);
+    if (!q) return { brief: null, candidates: [] };
+    const matches = (await this.list(who)).map((i) => i.project).filter((p) => (p.status === 'active' || p.status === 'planning')
+      && ((norm(p.name).length >= 2 && q.includes(norm(p.name))) || p.meetingKeys.some((k) => norm(k).length >= 2 && q.includes(norm(k)))));
+    if (matches.length !== 1) return { brief: null, candidates: matches.map((p) => p.name).slice(0, 10) };
+    const d = await this.detail(who, matches[0]!.id);
+    if (!d) return { brief: null, candidates: [] };
+    const biz = await this.businessDay(who.tenantId);
+    const today = this.today();
+    const weekAgo = new Date(this.now().getTime() - 7 * 86_400_000).toISOString();
+    const soon = addBusinessDays(today, 5, biz);
+    const name = (t: { assigneeName: string }) => t.assigneeName || '担当なし';
+    const work = d.tasks.filter((t) => t.kind === 'task');
+    const next = d.tasks.filter((t) => t.kind === 'milestone' && t.status !== 'done').sort((a, b) => (a.dueOn ?? '9').localeCompare(b.dueOn ?? '9'))[0];
+    const delays = [...d.alerts].sort((a, b) => impactRank(a.impact) - impactRank(b.impact)).slice(0, 8).map((a) => ({ line: delayLine(a, a.taskTitle), remedies: a.remedies }));
+    const blocked = work.filter((t) => t.status === 'blocked' || (t.status !== 'done' && t.blockedReason)).slice(0, 8).map((t) => `「${t.title}」（${name(t)}）: ${t.blockedReason || '止まっている'}`);
+    const decide: string[] = [];
+    if (d.shortBy > 0) decide.push(`期日（${md(d.project.dueOn)}）に ${d.shortBy} 営業日足りない見込みです。期日を延ばす・人を足す・範囲を減らすのどれにするか`);
+    for (const a of d.alerts.filter((x) => x.impact === 'large').slice(0, 3)) decide.push(`「${a.taskTitle}」の遅れが節目かプロジェクトの期日に響きます。打ち手をどうするか`);
+    for (const t of work.filter((x) => x.status === 'blocked').slice(0, 3)) decide.push(`「${t.title}」が止まっています（${t.blockedReason || '理由は未記入'}）。どう進めるか`);
+    for (const t of work.filter((x) => x.status !== 'done' && !x.assigneeId).slice(0, 3)) decide.push(`「${t.title}」の担当が決まっていません`);
+    return {
+      candidates: [],
+      brief: {
+        project: d.project, progress: d.progress, forecastEnd: d.forecastEnd, shortBy: d.shortBy,
+        nextMilestone: next ? { title: next.title, dueOn: next.dueOn } : null,
+        finished: work.filter((t) => t.status === 'done' && t.doneAt && t.doneAt >= weekAgo).slice(0, 10).map((t) => `「${t.title}」（${name(t)}）`),
+        doing: work.filter((t) => t.status === 'doing' || t.status === 'review').slice(0, 10).map((t) => `「${t.title}」（${name(t)}・${PROJECT_TASK_STATUS_LABELS[t.status]}・${md(t.dueOn)}まで）`),
+        delays, blocked,
+        upcoming: work.filter((t) => t.status !== 'done' && t.dueOn && t.dueOn >= today && t.dueOn <= soon).slice(0, 10).map((t) => `「${t.title}」（${name(t)}・${md(t.dueOn)}）`),
+        decide: decide.slice(0, 8),
+      },
+    };
+  }
 
   /**
    * 議事録の決定事項を、結んだプロジェクトの作業にする（第62.11節）。会議の題名にプロジェクトの名前か、会議を結ぶ言葉が入っているときだけ結ぶ。

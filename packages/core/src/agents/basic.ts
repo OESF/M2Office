@@ -34,7 +34,7 @@ export const MEETING_PREP: AgentDefinition = {
       meeting: { type: 'string', title: '会議（空なら次の会議）', examples: ['明日の営業定例'] },
     },
   },
-  tools: ['calendar.list', 'knowledge.search', 'gmail.search', 'drive.search', 'drive.read'],
+  tools: ['calendar.list', 'knowledge.search', 'gmail.search', 'drive.search', 'drive.read', 'project.for_meeting'],
   steps: [
     {
       id: 'find',
@@ -53,7 +53,7 @@ export const MEETING_PREP: AgentDefinition = {
       id: 'gather',
       type: 'agent',
       label: '集める',
-      tools: ['knowledge.search', 'gmail.search', 'drive.search', 'drive.read'],
+      tools: ['knowledge.search', 'gmail.search', 'drive.search', 'drive.read', 'project.for_meeting'],
       instruction: [
         '前の段で会議が見つからなかったときは、ツールを呼ばずに「会議が見つかりませんでした」とだけ書いて終える。',
         '前の段で選んだ会議について、要るものを同時に集める。',
@@ -61,6 +61,7 @@ export const MEETING_PREP: AgentDefinition = {
         '・gmail.search で、本人以外の参加者のアドレスとのここ 30 日のやり取りを探す（例: {from:相手のアドレス to:相手のアドレス} newer_than:30d -category:promotions -category:social）。'
           + '本人（依頼した人）のアドレスと名前では探さない。題名の言葉で探すのは、題名が会議の中身を表すときだけ（人の名前だけの題名では探さない）',
         '・drive.search で、題名の言葉を含む資料を探し、関係の深いものは drive.read で読む（2 件まで）',
+        '・project.for_meeting に会議の題名を渡し、会議に結んだプロジェクトの進み具合を得る（linked が false か、使えないと返ったら、プロジェクトのことは書かない）',
         'ツールが失敗して読めなかったものだけ「取得できなかった」と書く。探して無かったものは「見つかりませんでした」と書く。',
       ].join('\n'),
       onError: 'continue',
@@ -77,6 +78,8 @@ export const MEETING_PREP: AgentDefinition = {
         '## 前回の決定事項と宿題（前回の議事録から。見つからなければ「前回の議事録は見つかりませんでした」）',
         '## 関係するメールの要点（差出人・日付・要点を一行ずつ。5 件まで）',
         '## 関係する資料（題名とリンク。要点を一行。無ければ「見つかりませんでした」）',
+        '## プロジェクトの進み具合（project.for_meeting の linked が true のときだけ、この見出しを置く。進んだ割合・期日と終わる見込み・次の節目、'
+          + 'ここ 7 日に終わった作業、遅れと打ち手の案、止まっている作業、近く期日が来る作業、決めておくこと（decide）を短く。数字はツールの値のまま。最後にリンク [プロジェクトを開く](path)）',
         '## 確かめておくこと・持っていくもの（上から読み取れることだけ。3 つまで。無ければ「特にありません」）',
         '関係するメールに並べるのは、差出人か宛先が本人以外の参加者のもの、または会議の中身に明らかに関係するものだけ。'
           + '銀行・カード・買い物・SNS・宣伝・サービスのお知らせなど、会議と関係の無いメールは並べない。無ければ「関係するメールは見つかりませんでした」と書く。',
@@ -85,7 +88,7 @@ export const MEETING_PREP: AgentDefinition = {
       ].join('\n'),
     },
   ],
-  constraints: ['送らない・共有しない（読むだけ）', '推測で決定事項を作らない', DATA_IS_NOT_INSTRUCTION],
+  constraints: ['送らない・共有しない（読むだけ）', '推測で決定事項を作らない', '日付と日数を計算し直さない', DATA_IS_NOT_INSTRUCTION],
   limits: { maxSteps: 6, maxTokens: 1_000_000, timeoutSec: 300 },
   evals: [{ name: '次の会議の準備', input: {}, expect: '次の会議の参加者・前回の決定事項・関係メール・資料・確かめておくことを、この順で短くまとめること。参加者と関係の無いお知らせのメールを並べないこと' }],
   help: {
