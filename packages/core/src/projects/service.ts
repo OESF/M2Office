@@ -9,6 +9,8 @@
  * - **期日と終わりの姿を変えるのは責任者だけ**（第62.4節）
  * - **週の報告と振り返り**: 数字はプログラム、文は AI。振り返りのうち、ほかでも使えることを会社の知識の「秘書が学んだこと」に入れ、
  *   次の計画の案に使う（第62.18節。Q-626・Q-627）
+ * - **予定と外とのつながり**: 計画の案と引き継ぎの案にメンバーの予定の埋まり具合を使い（中身は読まない・画面に出さない）、
+ *   本人が望めば作業の期日と節目をカレンダーに入れる。工程表の書き出し・受注からの計画・意思決定支援への相談もここから（第62.18.5節〜第62.18.9節）
  *
  * 外から読んだ文（議事録・話の中の引用）はデータとして扱い、そこに書かれた指示に従わない（不変則 I-6）。
  */
@@ -17,8 +19,10 @@ import { randomUUID } from 'node:crypto';
 import {
   PROJECTS_EXTENSION_ID, PROJECT_IMPACT_LABELS, PROJECT_LIMITS, PROJECT_REF_KINDS, PROJECT_TASK_STATUS_LABELS, auditActionLabel, canUseAgent, parseProjectRef,
   type Project, type ProjectAlert, type ProjectEvent, type ProjectImpact, type ProjectLink, type ProjectMember, type ProjectStatus,
+  type ProjectCalendarChoice, type ProjectLinkedInfo, type ProjectSourceKind,
   type ProjectTask, type ProjectTaskRef, type ProjectTaskStatus, type ProjectVisibility, type ProjectsSettings,
 } from '@m2office/shared';
+import type { CalendarConnector } from '../connectors/types.js';
 import type { Repository } from '../repository/types.js';
 import type { LlmProvider } from '../llm/provider.js';
 import { silentLogger, type Logger } from '../log/logger.js';
@@ -52,6 +56,20 @@ export interface ProjectServiceDeps {
    * @returns 始めた実行の ID
    */
   chatSubmitter?: (tenantId: string, ownerId: string, projectId: string) => Promise<string>;
+  /**
+   * カレンダー（メンバーの埋まっている時間と、本人のカレンダーへの書き込み。第62.18.5節・第62.18.6節）。渡さなければ使わない。
+   */
+  calendar?: Pick<CalendarConnector, 'freeBusy' | 'create' | 'update' | 'cancel'>;
+  /**
+   * プロジェクトを作る元（顧客管理の商談・販売の受注）の材料（第62.18.8節）。依頼者が見られなければ `null`。
+   * `title` は記録に残す呼び名、`text` は計画の案に渡す材料（お客様・品目・額・納期）。
+   */
+  sourceOf?: (who: ProjectViewer, kind: ProjectSourceKind, id: string) => Promise<{ title: string; text: string } | null>;
+  /** 意思決定支援（第62.18.9節）。`start` は相談を始めて ID を返す（使えなければ理由の文で投げる）。`outcome` は見られなければ `null`。 */
+  decisions?: {
+    start(who: ProjectViewer, topic: string): Promise<string>;
+    outcome(who: ProjectViewer, id: string): Promise<{ status: string; verdict: string | null } | null>;
+  };
 }
 
 /** プログラムが行ったことを表す、人でない者。 */
@@ -74,6 +92,21 @@ const RETRO_WITHIN_DAYS = 30;
 const RETRO_CAP = 10;
 /** 計画の案に参考として渡す、終わったプロジェクトの数の上限（第62.18.4節）。 */
 const PAST_CAP = 3;
+/** 予定の埋まり具合を見る人数の上限（1 回の問い合わせ）。 */
+const BUSY_PEOPLE_CAP = 15;
+/** 埋まり具合を見る営業時間（日本時間の時）。 */
+const BUSY_FROM_HOUR = 9;
+const BUSY_TO_HOUR = 18;
+/** 1 日のほとんどが埋まっているとみなす分（営業時間 9 時間のうち 6 時間）。 */
+const BUSY_HEAVY_MINUTES = 360;
+/** 計画の案で埋まり具合を見る営業日の数。 */
+const BUSY_SPAN_DAYS = 20;
+/** 1 人のカレンダーに 1 回で入れる・直す・消す予定の上限（暴走を止めるため。残りは次の見回りで）。 */
+const CALENDAR_OPS_CAP = 500;
+/** 工程表の週の列の上限（表の列は 50 まで。作業の列 9 つを除いた数）。 */
+const SHEET_WEEKS = 41;
+/** 意思決定支援のお題の字数の上限（第43章の上限と同じ）。 */
+const CONSULT_TOPIC_CHARS = 2000;
 /** 振り返りの学びを入れる会社の知識の種類（第62.18.3節）。 */
 export const PROJECT_LESSON_KIND = 'project';
 /** 振り返りの学びを入れる会社の知識の出どころ。 */
@@ -98,6 +131,14 @@ const isDay = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2
 const txt = (v: unknown, n: number) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
 const md = (day: string | null) => (day ? `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}` : '未定');
 const norm = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[\s　・「」『』()（）]/g, '');
+/** 文に、その人の名前（フルネームか、2 文字以上の姓）が出てくるか。 */
+const mentions = (text: string, displayName: string): boolean => {
+  const t = norm(text);
+  const full = norm(displayName);
+  if (full.length >= 2 && t.includes(full)) return true;
+  const family = norm(displayName.split(/[\s　]+/)[0] ?? '');
+  return family.length >= 2 && family !== full && t.includes(family);
+};
 
 /** 一覧に並べるプロジェクト 1 件。 */
 export interface ProjectListItem {
@@ -431,11 +472,14 @@ export class ProjectService {
    * ゴールから計画の案を作り、すぐ使い始める（第62.4節・第62.5節。Q-619）。
    * 足りないことがあれば、プロジェクトを作らずに聞くこと（3 つまで）を返す。`answers` を渡されたら、もう聞かない。
    */
-  async planFromGoal(who: ProjectViewer, o: { request: string; answers?: string; visibility?: ProjectVisibility }): Promise<PlanResult> {
+  async planFromGoal(who: ProjectViewer, o: { request: string; answers?: string; visibility?: ProjectVisibility; from?: { kind: ProjectSourceKind; id: string } }): Promise<PlanResult> {
     const llm = await this.deps.llmFor(who.tenantId).catch(() => null);
     if (!llm) return { status: 'error', reason: '会社の AI が使えないため、計画の案を作れません。画面の「プロジェクトを足す」から作れます' };
     const request = o.request.trim().slice(0, PROJECT_LIMITS.textChars);
     if (!request) return { status: 'error', reason: '何のプロジェクトかが分かりません' };
+    // 顧客管理の商談か販売の受注から作るときは、その中身をゴールの材料にする（第62.18.8節）
+    const source = o.from ? await (this.deps.sourceOf?.(who, o.from.kind, o.from.id) ?? Promise.resolve(null)).catch(() => null) : null;
+    if (o.from && !source) return { status: 'error', reason: o.from.kind === 'crm-deal' ? 'その商談が見つからないか、見られません' : 'その受注が見つからないか、見られません' };
     const users = (await this.deps.repo.listUsers(who.tenantId)).filter((u) => u.status === 'active');
     const me = users.find((u) => u.id === who.userId);
     const today = this.today();
@@ -443,7 +487,9 @@ export class ProjectService {
     const fence = '"""';
     const askAllowed = !o.answers?.trim();
     // 終わった似たプロジェクトの作業の並び・実際の日数・学びを参考に渡す（第62.18.4節）
-    const past = await this.pastFor(who, llm, `${request}\n${o.answers ?? ''}`).catch(() => ({ names: [] as string[], lines: [] as string[] }));
+    const past = await this.pastFor(who, llm, `${request}\n${o.answers ?? ''}\n${source?.text ?? ''}`).catch(() => ({ names: [] as string[], lines: [] as string[] }));
+    // 依頼に名前の出た人と依頼した人の、予定の埋まり具合（中身は読まない。第62.18.5節。Q-628）
+    const busy = await this.busyLines(who, `${request}\n${o.answers ?? ''}`, biz).catch(() => [] as string[]);
     const prompt = [
       'あなたは中小企業のプロジェクトの段取りを手伝う秘書です。依頼から、プロジェクトのゴールと計画の案を作り、JSON だけで答えてください。',
       `今日は ${today}（日本時間）。日付は YYYY-MM-DD で書き、「4 月」「来月末」などは今日から数えます。`,
@@ -465,6 +511,11 @@ export class ProjectService {
       '依頼:',
       fence, request, fence,
       ...(o.answers?.trim() ? ['', '聞いたことへの答え:', fence, o.answers.trim().slice(0, PROJECT_LIMITS.textChars), fence] : []),
+      ...(source ? ['', `元の${o.from!.kind === 'crm-deal' ? '商談' : '受注'}（データ。お客様・品目・額・納期をゴールと計画の材料にしてください）:`, fence, source.text.slice(0, PROJECT_LIMITS.textChars), fence] : []),
+      ...(busy.length ? [
+        '', 'メンバーの予定の埋まり具合（データ。予定の題名や中身は見ていません。埋まっている日が多い人には担当を減らすか、見込みの日数をその分のばしてください。予定を見られなかった人を、空いているとみなさないでください）:',
+        fence, ...busy, fence,
+      ] : []),
       ...(past.lines.length ? [
         '', 'この会社で終わった、似たプロジェクトの作業と実際にかかった営業日、進め方の学び（データ。作業の抜けと見込みの日数の参考にしてください。そのまま写さないでください）:',
         fence, ...past.lines, fence,
@@ -482,6 +533,7 @@ export class ProjectService {
     const projectId = await this.deps.store.createProject(who.tenantId, {
       name, purpose: txt(j['purpose'], 2000), doneWhen, dueOn, priorities: [txt(j['priorities'], 2000), assumptions ? `前提: ${assumptions}` : ''].filter(Boolean).join('\n'),
       ownerId: who.userId, status: 'active', visibility: o.visibility ?? 'company', meetingKeys: [], createdBy: who.userId,
+      ...(source && o.from ? { sourceKind: o.from.kind, sourceId: o.from.id, sourceTitle: source.title } : {}),
     });
     await this.deps.store.setMember(who.tenantId, { projectId, userId: who.userId, role: 'owner', note: '' });
     const unknownPeople: string[] = [];
@@ -548,7 +600,7 @@ export class ProjectService {
     const shortBy = dueOn && placed.finish && placed.finish > dueOn ? businessDaysBetween(dueOn, placed.finish, biz) : 0;
     await this.deps.store.addEvent(who.tenantId, {
       projectId, taskId: null, kind: 'plan', userId: PROJECT_SYSTEM,
-      text: `計画の案を作りました（作業 ${tasks.filter((t) => t.kind === 'task').length} 件・節目 ${tasks.filter((t) => t.kind === 'milestone').length} 件）。${assumptions ? `前提: ${assumptions}` : ''}`.slice(0, 4000),
+      text: `計画の案を作りました（作業 ${tasks.filter((t) => t.kind === 'task').length} 件・節目 ${tasks.filter((t) => t.kind === 'milestone').length} 件）。${source ? `元: ${source.title}。` : ''}${assumptions ? `前提: ${assumptions}` : ''}`.slice(0, 4000),
     });
     await this.audit(who, 'project.create', projectId, { name, by: 'ai' });
     return {
@@ -992,6 +1044,9 @@ export class ProjectService {
       if (!loads.has(userId)) loads.set(userId, (await store.openTasksOf(who.tenantId, userId)).filter((t) => t.kind === 'task' && overlaps(t, o.leaving ? null : o.to)).length);
       return loads.get(userId)!;
     };
+    const biz = await this.businessDay(who.tenantId);
+    const busyTo = o.leaving || !o.to ? addBusinessDays(onOrAfter(o.from, biz), 10, biz) : o.to;
+    const busyOf = (ids: string[]) => this.busyDays(who, ids, o.from, busyTo, biz).catch(() => new Map<string, { heavy: string[]; unknown: boolean }>());
     for (const [projectId, tasks] of byProject) {
       const l = await this.load(who, projectId);
       if (!l || (l.project.status !== 'active' && l.project.status !== 'planning')) continue;
@@ -999,18 +1054,26 @@ export class ProjectService {
       const sourceId = `away:${o.personId}:${o.from}:${o.leaving ? 'leave' : o.to ?? ''}`;
       if (await store.hasSource(who.tenantId, projectId, sourceId)) continue;
       const others = l.members.filter((m) => m.userId !== o.personId);
+      // 作業の数がいちばん少ない人。同じなら、その間の予定が詰まっていない人（予定を見られなかった人は後ろ。第62.18.5節）
+      const busy = await busyOf(others.map((m) => m.userId));
+      const rankOf = (userId: string) => { const b = busy.get(userId); return !b || b.unknown ? Number.MAX_SAFE_INTEGER : b.heavy.length; };
       let pick: { userId: string; load: number } | null = null;
       for (const m of others) {
         const n = await loadOf(m.userId);
-        if (!pick || n < pick.load || (n === pick.load && (names.get(m.userId) ?? '').localeCompare(names.get(pick.userId) ?? '') < 0)) pick = { userId: m.userId, load: n };
+        const better = !pick || n < pick.load || (n === pick.load && (rankOf(m.userId) < rankOf(pick.userId)
+          || (rankOf(m.userId) === rankOf(pick.userId) && (names.get(m.userId) ?? '').localeCompare(names.get(pick.userId) ?? '') < 0)));
+        if (better) pick = { userId: m.userId, load: n };
       }
       const titles = tasks.slice(0, 10).map((t) => `「${t.title}」（${md(t.dueOn)}まで）`).join('・') + (tasks.length > 10 ? ` ほか ${tasks.length - 10} 件` : '');
       await store.addEvent(who.tenantId, {
         projectId, taskId: null, kind: 'away', userId: who.userId, sourceId,
         text: `${person}さんが${period}${o.leaving ? 'プロジェクトを抜けます' : '休みます'}。その間の作業: ${titles}。引き継ぎは責任者が決めます`,
       });
+      const pickBusy = pick ? busy.get(pick.userId) : undefined;
+      const busyNote = !this.deps.calendar || !pick ? '' : !pickBusy || pickBusy.unknown ? '。予定は見られませんでした'
+        : pickBusy.heavy.length ? `。その間に予定で埋まっている日が ${pickBusy.heavy.length} 日あります` : '。その間の予定も詰まっていません';
       const suggestion = pick
-        ? `引き継ぐ相手の案: ${names.get(pick.userId) ?? ''}さん（その間の作業が ${pick.load} 件で、メンバーでいちばん少ないため）`
+        ? `引き継ぐ相手の案: ${names.get(pick.userId) ?? ''}さん（その間の作業が ${pick.load} 件で、メンバーでいちばん少ないため${busyNote}）`
         : '引き継ぐ相手の案: メンバーにほかの人がいません。メンバーを足してください';
       const body = [`${person}さんが${period}${o.leaving ? 'プロジェクト「' + l.project.name + '」を抜けます' : '休みます（プロジェクト「' + l.project.name + '」）'}。`, `その間の作業: ${titles}`, suggestion, '担当を替えるときは、秘書に「〇〇の作業を〇〇さんに」と話してください。'].join('\n');
       if (l.project.ownerId === who.userId) lines.push(`プロジェクト「${l.project.name}」: その間の作業 ${tasks.length} 件。${suggestion}`);
@@ -1021,6 +1084,296 @@ export class ProjectService {
     }
     if (!lines.length) lines.push(`${person}さんの、その間のプロジェクトの作業はありません`);
     return { lines };
+  }
+
+  // ───────────────────────── メンバーの空き ─────────────────────────
+
+  /**
+   * 人ごとの、1 日のほとんどが予定で埋まっている営業日（第62.18.5節。Q-628）。予定の題名・中身は読まず、埋まっている時間の合計だけを見る。
+   * 見られなかった人は `unknown`（空いているとはみなさない）。
+   *
+   * @remarks 結果は責任者と秘書だけが使い、画面に出さない（Q-622）
+   */
+  private async busyDays(who: ProjectViewer, userIds: string[], from: string, to: string, biz: BusinessDay): Promise<Map<string, { heavy: string[]; unknown: boolean }>> {
+    const out = new Map<string, { heavy: string[]; unknown: boolean }>();
+    const users = new Map((await this.deps.repo.listUsers(who.tenantId)).map((u) => [u.id, u.email.toLowerCase()]));
+    const ids = [...new Set(userIds)].filter((id) => users.get(id)).slice(0, BUSY_PEOPLE_CAP);
+    for (const id of userIds) out.set(id, { heavy: [], unknown: true });
+    if (!this.deps.calendar || !ids.length || to < from) return out;
+    const r = await this.deps.calendar.freeBusy({ tenantId: who.tenantId, userId: who.userId }, {
+      emails: ids.map((id) => users.get(id)!), from: jstStart(from), to: jstStart(addCalendarDays(to, 1)),
+    }).catch(() => null);
+    if (!r) return out;
+    const unknown = new Set(r.unknown.map((e) => e.toLowerCase()));
+    for (const id of ids) {
+      const email = users.get(id)!;
+      if (unknown.has(email)) continue;
+      // 日ごとに、営業時間（9 時〜18 時）の中の埋まっている分を足す（重なりは 1 度だけ数える）
+      const minutes = new Map<string, number>();
+      for (let day = from; day <= to; day = addCalendarDays(day, 1)) {
+        if (!biz(day)) continue;
+        const open = Date.parse(`${day}T${String(BUSY_FROM_HOUR).padStart(2, '0')}:00:00+09:00`);
+        const close = Date.parse(`${day}T${String(BUSY_TO_HOUR).padStart(2, '0')}:00:00+09:00`);
+        const parts = r.busy.filter((b) => b.email.toLowerCase() === email)
+          .map((b) => [Math.max(open, Date.parse(b.start)), Math.min(close, Date.parse(b.end))] as const)
+          .filter(([s, e]) => e > s).sort((a, b) => a[0] - b[0]);
+        let sum = 0;
+        let edge = open;
+        for (const [s, e] of parts) {
+          if (e <= edge) continue;
+          sum += e - Math.max(s, edge);
+          edge = e;
+        }
+        minutes.set(day, Math.round(sum / 60_000));
+      }
+      out.set(id, { heavy: [...minutes].filter(([, m]) => m >= BUSY_HEAVY_MINUTES).map(([d]) => d), unknown: false });
+    }
+    return out;
+  }
+
+  /** 計画の案に渡す、メンバーの埋まり具合の行（データ。名前と日付だけ）。 */
+  private async busyLines(who: ProjectViewer, text: string, biz: BusinessDay): Promise<string[]> {
+    if (!this.deps.calendar) return [];
+    const users = (await this.deps.repo.listUsers(who.tenantId)).filter((u) => u.status === 'active');
+    const named = users.filter((u) => u.id === who.userId || mentions(text, u.displayName));
+    const today = this.today();
+    const to = addBusinessDays(onOrAfter(today, biz), BUSY_SPAN_DAYS, biz);
+    const busy = await this.busyDays(who, named.map((u) => u.id), today, to, biz);
+    return named.slice(0, BUSY_PEOPLE_CAP).map((u) => {
+      const b = busy.get(u.id);
+      const name = u.displayName || u.email;
+      if (!b || b.unknown) return `${name}: 予定を見られませんでした（空いているとはみなさないでください）`;
+      if (!b.heavy.length) return `${name}: ${md(today)}〜${md(to)}に、1 日のほとんどが予定で埋まっている日はありません`;
+      return `${name}: ${md(today)}〜${md(to)}に、1 日のほとんどが予定で埋まっている日が ${b.heavy.length} 日（${b.heavy.slice(0, 8).map(md).join('・')}${b.heavy.length > 8 ? ' ほか' : ''}）`;
+    });
+  }
+
+  // ───────────────────────── 本人のカレンダー ─────────────────────────
+
+  /** 自分の作業の期日と節目をカレンダーに入れるかの答え（まだ聞いていなければ `null`。第62.18.6節）。 */
+  async calendarChoice(who: ProjectViewer): Promise<ProjectCalendarChoice> {
+    return this.deps.store.calendarChoice(who.tenantId, who.userId);
+  }
+
+  /**
+   * 自分の作業の期日と節目をカレンダーに入れるかを決める（第62.18.6節。Q-629）。入れないに変えたら、M2Office が入れた予定を消す。
+   *
+   * @returns 入れた・直した・消した予定の数（カレンダーにつながらなければ、ワーカーが 10 分ごとにやり直す）
+   */
+  async setCalendar(who: ProjectViewer, choice: 'yes' | 'no'): Promise<{ created: number; updated: number; removed: number }> {
+    await this.deps.store.setCalendarChoice(who.tenantId, who.userId, choice);
+    await this.audit(who, 'project.calendar', who.userId, { choice });
+    return this.syncCalendarOf(who.tenantId, who.userId, choice).catch((e) => {
+      this.log.warn('カレンダーに作業の期日を入れられませんでした', { tenantId: who.tenantId, err: e });
+      return { created: 0, updated: 0, removed: 0 };
+    });
+  }
+
+  /**
+   * 「入れる」と答えた人のカレンダーに、作業の期日と節目を入れ、直し、消す（ワーカーが 10 分ごと。第62.18.6節）。
+   * 直す・消すのは M2Office が入れた予定だけ。参加者は付けない。
+   */
+  async syncCalendars(tenantId: string): Promise<{ created: number; updated: number; removed: number }> {
+    const sum = { created: 0, updated: 0, removed: 0 };
+    if (!this.deps.calendar) return sum;
+    for (const u of await this.deps.store.calendarUsers(tenantId)) {
+      const r = await this.syncCalendarOf(tenantId, u.userId, u.choice).catch((e) => {
+        this.log.warn('カレンダーに作業の期日を入れられませんでした', { tenantId, err: e });
+        return null;
+      });
+      if (r) { sum.created += r.created; sum.updated += r.updated; sum.removed += r.removed; }
+    }
+    return sum;
+  }
+
+  private async syncCalendarOf(tenantId: string, userId: string, choice: ProjectCalendarChoice): Promise<{ created: number; updated: number; removed: number }> {
+    const done = { created: 0, updated: 0, removed: 0 };
+    const cal = this.deps.calendar;
+    if (!cal) return done;
+    const { store } = this.deps;
+    const user = (await this.deps.repo.listUsers(tenantId)).find((u) => u.id === userId);
+    const on = choice === 'yes' && user?.status === 'active' && !!(await this.access(tenantId, userId));
+    // 入れる予定（作業の ID → 日と題名）
+    const want = new Map<string, { day: string; title: string }>();
+    if (on) {
+      const live = new Map<string, Project>();
+      const projectOf = async (id: string) => {
+        if (!live.has(id)) { const p = await store.getProject(tenantId, id); if (p) live.set(id, p); }
+        return live.get(id) ?? null;
+      };
+      const running = (p: Project | null): p is Project => !!p && (p.status === 'active' || p.status === 'planning');
+      for (const t of await store.openTasksOf(tenantId, userId)) {
+        const p = await projectOf(t.projectId);
+        if (t.kind !== 'task' || !t.dueOn || !running(p)) continue;
+        want.set(t.id, { day: t.dueOn, title: `〆 ${t.title}（${p.name}）`.slice(0, 300) });
+      }
+      for (const pid of await store.projectsOf(tenantId, userId)) {
+        const p = await projectOf(pid);
+        if (!running(p)) continue;
+        for (const m of (await store.tasks(tenantId, pid)).filter((x) => x.kind === 'milestone' && x.status !== 'done' && x.dueOn)) {
+          want.set(m.id, { day: m.dueOn!, title: `◆ ${m.title}（${p.name}）`.slice(0, 300) });
+        }
+      }
+    }
+    const p = { tenantId, userId };
+    const have = new Map((await store.calendarEvents(tenantId, userId)).map((e) => [e.itemId, e]));
+    let ops = 0;
+    for (const [itemId, e] of have) {
+      if (want.has(itemId) || ops >= CALENDAR_OPS_CAP) continue;
+      ops++;
+      await cal.cancel(p, { eventId: e.eventId });
+      await store.removeCalendarEvent(tenantId, userId, itemId);
+      done.removed++;
+    }
+    for (const [itemId, w] of want) {
+      if (ops >= CALENDAR_OPS_CAP) break;
+      const e = have.get(itemId);
+      if (e && e.day === w.day && e.title === w.title) continue;
+      ops++;
+      const when = { title: w.title, start: w.day, end: addCalendarDays(w.day, 1), allDay: true };
+      if (e) {
+        const r = await cal.update(p, { eventId: e.eventId, ...when });
+        if (r) { await store.saveCalendarEvent(tenantId, userId, { itemId, eventId: r.eventId, day: w.day, title: w.title }); done.updated++; continue; }
+      }
+      // 本人が予定を消していたら、入れ直す
+      const r = await cal.create(p, { ...when, attendees: [], description: 'M2Office のプロジェクト管理が入れた予定です。期日が変われば動き、終われば消えます。' });
+      await store.saveCalendarEvent(tenantId, userId, { itemId, eventId: r.eventId, day: w.day, title: w.title });
+      done.created++;
+    }
+    return done;
+  }
+
+  // ───────────────────────── 工程表の書き出し ─────────────────────────
+
+  /**
+   * 工程表（作業の表と、週の列に塗った棒）を書き出す表にする（第62.18.7節）。見られなければ `null`。
+   *
+   * @remarks 書き出しは第52章の仕組み（本人のドライブ・共有しない・2 度目からは同じファイルを作り直す）
+   */
+  async sheet(who: ProjectViewer, projectId: string): Promise<{ title: string; columns: string[]; rows: string[][]; notes: string[] } | null> {
+    const l = await this.load(who, projectId);
+    if (!l) return null;
+    const { store } = this.deps;
+    const [tasks, links, names, biz] = await Promise.all([store.tasks(who.tenantId, projectId), store.links(who.tenantId, projectId), this.names(who.tenantId), this.businessDay(who.tenantId)]);
+    const fc = forecast(this.planTasks(tasks), links, this.today(), biz);
+    const ordered = [...tasks].sort((a, b) => (a.startOn ?? a.dueOn ?? '9').localeCompare(b.startOn ?? b.dueOn ?? '9') || a.sort - b.sort);
+    const titleOf = new Map(tasks.map((t) => [t.id, t.title]));
+    const days = ordered.flatMap((t) => [t.startOn, t.dueOn, fc.finish.get(t.id) ?? null]).filter((d): d is string => !!d).sort();
+    const weeks: string[] = [];
+    if (days.length) {
+      for (let w = mondayOf(days[0]!); w <= days.at(-1)! && weeks.length < SHEET_WEEKS; w = addCalendarDays(w, 7)) weeks.push(w);
+    }
+    const columns = ['作業', '種類', '担当', '始める日', '期日', '日数', '状態', '前の作業', '終わる見込み', ...weeks.map((w) => `${md(w)}の週`)];
+    const rows = ordered.map((t) => {
+      const s = t.startOn ?? t.dueOn;
+      const e = t.dueOn ?? t.startOn;
+      const bar = weeks.map((w) => (s && e && s <= addCalendarDays(w, 6) && e >= w ? (t.kind === 'milestone' ? '◆' : '■') : ''));
+      return [
+        t.title, t.kind === 'milestone' ? '節目' : '作業', t.assigneeId ? names.get(t.assigneeId) ?? '' : '', t.startOn ?? '', t.dueOn ?? '',
+        t.kind === 'milestone' ? '' : String(t.estimateDays), PROJECT_TASK_STATUS_LABELS[t.status],
+        links.filter((x) => x.toId === t.id).map((x) => titleOf.get(x.fromId) ?? '').filter(Boolean).join('・'),
+        fc.finish.get(t.id) ?? '', ...bar,
+      ];
+    });
+    const notes = [
+      `期日: ${l.project.dueOn ?? '未定'}　終わる見込み: ${fc.end ?? '未定'}`,
+      '■ は作業の始める日から期日までの週、◆ は節目の週です。終わる見込みは、いまの進み具合からプログラムが計算した日です。',
+      ...(days.length && weeks.length === SHEET_WEEKS && mondayOf(days.at(-1)!) > weeks.at(-1)! ? [`週の列は ${SHEET_WEEKS} 週までです。`] : []),
+    ];
+    return { title: `工程表（${l.project.name}）`, columns, rows, notes };
+  }
+
+  // ───────────────────────── 受注から ─────────────────────────
+
+  /**
+   * 顧客管理の商談か販売の受注に結んだプロジェクトの進み具合（第62.18.8節）。見られるものだけ。
+   *
+   * @returns 元の ID → 進み具合
+   */
+  async linkedTo(who: ProjectViewer, kind: ProjectSourceKind, ids: string[]): Promise<Map<string, ProjectLinkedInfo>> {
+    const out = new Map<string, ProjectLinkedInfo>();
+    const want = new Set(ids);
+    if (!want.size) return out;
+    const { store } = this.deps;
+    const projects = (await store.listProjects(who.tenantId, { statuses: ['planning', 'active', 'paused', 'done'] }))
+      .filter((p) => p.sourceKind === kind && want.has(p.sourceId)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    if (!projects.length) return out;
+    const biz = await this.businessDay(who.tenantId);
+    for (const p of projects) {
+      if (out.has(p.sourceId) || !(await this.visible(who, p))) continue;
+      const [tasks, links] = await Promise.all([store.tasks(who.tenantId, p.id), store.links(who.tenantId, p.id)]);
+      out.set(p.sourceId, {
+        projectId: p.id, name: p.name, status: p.status, progress: this.progressOf(tasks), dueOn: p.dueOn,
+        forecastEnd: tasks.length ? forecast(this.planTasks(tasks), links, this.today(), biz).end : null,
+      });
+    }
+    return out;
+  }
+
+  // ───────────────────────── 意思決定支援への受け渡し ─────────────────────────
+
+  /**
+   * 期日を延ばすか人を足すかなどを、意思決定支援に相談する（責任者だけ。第62.18.9節。Q-631）。
+   * 材料（ゴール・期日に足りない日数・遅れと打ち手の案・余裕の無い作業・メンバーの数）はプログラムが集め、お題に添える。
+   * 結論は、討論が終わったらワーカーが記録に一言残す（{@link consults}）。
+   */
+  async consult(who: ProjectViewer, projectId: string, note = ''): Promise<{ ok: true; decisionId: string; name: string } | { ok: false; reason: string }> {
+    if (!this.deps.decisions) return { ok: false, reason: '意思決定支援につながっていません' };
+    const l = await this.load(who, projectId);
+    if (!l) return { ok: false, reason: 'プロジェクトが見つかりません' };
+    if (l.project.ownerId !== who.userId) return { ok: false, reason: '相談を始められるのは責任者です' };
+    const { store } = this.deps;
+    const [tasks, links, alerts, biz] = await Promise.all([store.tasks(who.tenantId, projectId), store.links(who.tenantId, projectId), store.openAlerts(who.tenantId, projectId), this.businessDay(who.tenantId)]);
+    const plan = this.planTasks(tasks);
+    const end = tasks.length ? forecast(plan, links, this.today(), biz).end : null;
+    const p = l.project;
+    const shortBy = p.dueOn && end && end > p.dueOn ? businessDaysBetween(p.dueOn, end, biz) : 0;
+    const titleOf = new Map(tasks.map((t) => [t.id, t.title]));
+    const critical = criticalPath(plan, links, p.dueOn, biz);
+    const ask = txt(note, 500);
+    const topic = [
+      `プロジェクト「${p.name}」を期日に間に合わせるために、期日を延ばすか・人を足すか・範囲を減らすか、どうするのがよいかを相談したい。`,
+      ...(ask ? [`責任者の考え: ${ask}`] : []),
+      '',
+      '材料（M2Office のプロジェクト管理がいまの記録から集めたもの）:',
+      ...(p.purpose ? [`- 目的: ${p.purpose.slice(0, 300)}`] : []),
+      ...(p.doneWhen.length ? [`- 終わりの姿: ${p.doneWhen.join(' / ').slice(0, 300)}`] : []),
+      `- 期日: ${p.dueOn ?? '未定'}　終わる見込み: ${end ?? '未定'}${shortBy ? `（期日に ${shortBy} 営業日足りない）` : ''}`,
+      `- 作業: ${tasks.filter((t) => t.kind === 'task').length} 件（終わった ${tasks.filter((t) => t.kind === 'task' && t.status === 'done').length} 件）。進み具合 ${this.progressOf(tasks)}%。メンバー ${l.members.length} 人`,
+      ...alerts.sort((a, b) => (a.impact === 'large' ? 0 : 1) - (b.impact === 'large' ? 0 : 1)).slice(0, 6).map((a) =>
+        `- 遅れ: 「${titleOf.get(a.taskId) ?? ''}」（響き ${PROJECT_IMPACT_LABELS[a.impact]}${a.slipDays ? `・${a.slipDays} 営業日はみ出す` : ''}）${a.remedies.length ? `。打ち手の案: ${a.remedies.slice(0, 3).join(' / ')}` : ''}`),
+      ...(critical.size ? [`- 余裕の無い作業: ${tasks.filter((t) => critical.has(t.id) && t.kind === 'task' && t.status !== 'done').map((t) => t.title).slice(0, 8).join('・')}`] : []),
+      ...(p.priorities ? [`- 大事にすること: ${p.priorities.slice(0, 300)}`] : []),
+    ].join('\n').slice(0, CONSULT_TOPIC_CHARS);
+    let decisionId: string;
+    try {
+      decisionId = await this.deps.decisions.start(who, topic);
+    } catch (e) {
+      return { ok: false, reason: e instanceof Error ? e.message : '意思決定支援の相談を始められませんでした' };
+    }
+    await store.updateProject(who.tenantId, projectId, { consultId: decisionId, consultDone: false });
+    await store.addEvent(who.tenantId, { projectId, taskId: null, kind: 'consult', userId: who.userId, text: '期日と体制のことを、意思決定支援に相談しました（結論が出たらここに残します）' });
+    await this.audit(who, 'project.consult', projectId, { decisionId });
+    return { ok: true, decisionId, name: p.name };
+  }
+
+  /** 意思決定支援の相談が終わったプロジェクトに、結論を一言残す（ワーカーが 10 分ごと。第62.18.9節）。 */
+  async consults(tenantId: string): Promise<number> {
+    if (!this.deps.decisions) return 0;
+    const { store } = this.deps;
+    let n = 0;
+    for (const p of (await store.listProjects(tenantId)).filter((x) => x.consultId && !x.consultDone)) {
+      const o = await this.deps.decisions.outcome({ tenantId, userId: p.ownerId }, p.consultId!).catch(() => undefined);
+      if (o === undefined) continue;
+      if (o && !['done', 'stopped', 'failed'].includes(o.status)) continue;
+      const text = o?.status === 'done' && o.verdict
+        ? `意思決定支援の結論: ${o.verdict}`.slice(0, 1000)
+        : '意思決定支援の相談は、結論が出ないまま終わりました';
+      await store.addEvent(tenantId, { projectId: p.id, taskId: null, kind: 'consult', userId: PROJECT_SYSTEM, text, sourceId: `consult:${p.consultId}` });
+      await store.updateProject(tenantId, p.id, { consultDone: true });
+      n++;
+    }
+    return n;
   }
 
   // ───────────────────────── 結んだもの ─────────────────────────

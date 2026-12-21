@@ -18,6 +18,7 @@ import type { WebReviewService } from '../web-review/service.js';
 import type { ContractService } from '../contracts/service.js';
 import type { InquiryService } from '../inquiries/service.js';
 import type { ReservationService } from '../reservations/service.js';
+import type { ProjectService } from '../projects/service.js';
 import type { ServiceReport } from '../ops/incidents.js';
 import {
   answerContent, artifactContent, briefContent, competitorListContent, competitorReportContent, contractsContent, decisionReportContent,
@@ -48,6 +49,8 @@ export interface ExportSourceDeps {
   extensionTable?: (who: ExportViewer, id: string) => Promise<ExportTableContent | null>;
   /** 名刺の一覧（管理者だけ。会社で共有のものだけ）。 */
   cards?: (who: ExportViewer) => Promise<ExportTableContent | null>;
+  /** プロジェクトの工程表（見られるプロジェクトだけ。第62.18.7節）。 */
+  projects?: { service: ProjectService; access: Access };
 }
 
 const NOT_FOUND = { error: '報告が見つかりません', status: 404 as const };
@@ -161,6 +164,13 @@ export function exportSources(deps: ExportSourceDeps): ExportSourceResolver {
         if (!deps.cards) return ONLY_SCREEN;
         return (await deps.cards(who)) ?? FORBIDDEN('名刺');
       }
+      case 'project': {
+        // ID はプロジェクトの ID。工程表（作業の表と週の棒）にする
+        if (!(await gate(deps.projects, who))) return FORBIDDEN('プロジェクト管理');
+        const s = await deps.projects!.service.sheet(v, id);
+        if (!s) return NOT_FOUND;
+        return { ...plainTableContent(s.title, 'プロジェクト管理', `/projects/${encodeURIComponent(id)}`, s.columns, s.rows), notes: s.notes };
+      }
       default:
         return NOT_FOUND;
     }
@@ -242,6 +252,12 @@ export function exportCatalog(deps: ExportSourceDeps) {
         const today = day(new Date().toISOString());
         const end = day(new Date(Date.now() + 6 * 86_400_000).toISOString());
         push('reservations', `${today}~${end}`, `予約（${today}〜${end}）`, today);
+      })());
+    }
+    if (want('project') && deps.projects) {
+      tasks.push((async () => {
+        if (!(await gate(deps.projects))) return;
+        for (const i of (await deps.projects!.service.list(v)).slice(0, 20)) push('project', i.project.id, `工程表（${i.project.name}）`, day(i.project.updatedAt));
       })());
     }
     await Promise.all(tasks.map((t) => t.catch(() => undefined)));

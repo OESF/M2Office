@@ -3,7 +3,7 @@ id: report-export
 title: 報告を書き出す
 audience: all
 category: start
-related: [start-secretary, start-competitors, start-subsidies, start-decisions, start-web-review]
+related: [start-secretary, start-competitors, start-subsidies, start-decisions, start-web-review, start-projects]
 order: 4
 ---
 画面にできた報告（競合の分析のレポート・補助金の候補・意思決定支援の報告・Web の月の便り・ブリーフなど）を、
@@ -32,6 +32,7 @@ Google ドキュメント・スプレッドシート・PDF・Word・Excel にし
 | Webの分析 | 月の便り | Google ドキュメント・PDF・Word |
 | ブリーフ | 朝・週のブリーフ | Google ドキュメント・PDF |
 | 契約の管理・問い合わせの記録・予約 | 一覧 | Google スプレッドシート・Excel・PDF |
+| プロジェクト管理 | 工程表（作業の表と週ごとの棒） | Google スプレッドシート・Excel・PDF |
 | クルーの表・名刺 | 表 | Google スプレッドシート |
 | 効果のレポート・稼働の報告（管理者） | レポート | Google ドキュメント・PDF・Word |
 

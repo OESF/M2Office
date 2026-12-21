@@ -1,19 +1,20 @@
 /**
  * @file プロジェクト管理の置き場（仕様書 第62.13節）。PostgreSQL（行単位の制限つき）と、テスト用のメモリ。
  *
- * プロジェクト・メンバー・作業と節目・つながり・記録・遅れ・聞き取りの日を持つ。
+ * プロジェクト・メンバー・作業と節目・つながり・記録・遅れ・聞き取りの日・結んだもの・本人のカレンダーに入れた予定を持つ。
  * 文書・会議・お客様は写さず、記録の一言と ID で結ぶだけにする（第62.3節の考え方 7）。
  */
 
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import type {
-  Project, ProjectAlert, ProjectEvent, ProjectLink, ProjectMember, ProjectRole, ProjectStatus, ProjectTask, ProjectTaskRef,
+  Project, ProjectAlert, ProjectCalendarChoice, ProjectEvent, ProjectLink, ProjectMember, ProjectRole, ProjectStatus, ProjectTask, ProjectTaskRef,
 } from '@m2office/shared';
 import { createPool } from '../repository/pool.js';
 
 /** 新しく入れるプロジェクト。 */
-export type NewProject = Omit<Project, 'id' | 'createdAt' | 'updatedAt' | 'summary' | 'summaryAt' | 'weeklyOff' | 'chatSpace' | 'weeklyOn' | 'weeklyProgress' | 'retroAt' | 'lessonId'>;
+export type NewProject = Omit<Project, 'id' | 'createdAt' | 'updatedAt' | 'summary' | 'summaryAt' | 'weeklyOff' | 'chatSpace' | 'weeklyOn' | 'weeklyProgress' | 'retroAt' | 'lessonId' | 'sourceKind' | 'sourceId' | 'sourceTitle' | 'consultId' | 'consultDone'>
+  & Partial<Pick<Project, 'sourceKind' | 'sourceId' | 'sourceTitle'>>;
 
 /** 直せるプロジェクトの項目。 */
 export type ProjectPatch = Partial<Omit<Project, 'id' | 'createdAt' | 'updatedAt' | 'createdBy'>>;
@@ -22,6 +23,14 @@ export type ProjectPatch = Partial<Omit<Project, 'id' | 'createdAt' | 'updatedAt
 export type NewProjectTask = Omit<ProjectTask, 'id' | 'createdAt' | 'updatedAt' | 'movedAt' | 'doneAt' | 'toldAt'> & { doneAt?: string | null };
 
 /** 直せる作業の項目。 */
+/** M2Office が本人のカレンダーに入れた予定 1 つ（第62.18.6節）。`itemId` は作業か節目の ID。 */
+export interface ProjectCalendarEvent {
+  itemId: string;
+  eventId: string;
+  day: string;
+  title: string;
+}
+
 /** 作業に結ぶもの。 */
 export type NewProjectTaskRef = Omit<ProjectTaskRef, 'id' | 'createdAt' | 'seenAt'>;
 
@@ -85,6 +94,14 @@ export interface ProjectStore {
   watchedRefs(tenantId: string): Promise<ProjectTaskRef[]>;
   /** ここまでの出来事を写した時刻を進める。 */
   setRefSeen(tenantId: string, id: string, at: string): Promise<void>;
+  /** 自分の作業の期日と節目をカレンダーに入れるかの答え（まだ聞いていなければ `null`。第62.18.6節）。 */
+  calendarChoice(tenantId: string, userId: string): Promise<ProjectCalendarChoice>;
+  setCalendarChoice(tenantId: string, userId: string, choice: 'yes' | 'no'): Promise<void>;
+  /** 「入れる」と答えた人と、M2Office が入れた予定が残っている人（直す・消す先）。 */
+  calendarUsers(tenantId: string): Promise<{ userId: string; choice: ProjectCalendarChoice }[]>;
+  calendarEvents(tenantId: string, userId: string): Promise<ProjectCalendarEvent[]>;
+  saveCalendarEvent(tenantId: string, userId: string, e: ProjectCalendarEvent): Promise<void>;
+  removeCalendarEvent(tenantId: string, userId: string, itemId: string): Promise<void>;
 }
 
 const iso = (v: unknown): string | null => (v instanceof Date ? v.toISOString() : typeof v === 'string' ? v : null);
@@ -100,7 +117,9 @@ function projectOf(r: Record<string, unknown>): Project {
     status: r['status'] as ProjectStatus, visibility: r['visibility'] as Project['visibility'], meetingKeys: (r['meeting_keys'] as string[]) ?? [],
     summary: String(r['summary'] ?? ''), summaryAt: iso(r['summary_at']), weeklyOff: !!r['weekly_off'], chatSpace: String(r['chat_space'] ?? ''),
     weeklyOn: dayOf(r['weekly_on']), weeklyProgress: r['weekly_progress'] === null || r['weekly_progress'] === undefined ? null : Number(r['weekly_progress']),
-    retroAt: iso(r['retro_at']), lessonId: (r['lesson_id'] as string | null) ?? null, createdBy: String(r['created_by']),
+    retroAt: iso(r['retro_at']), lessonId: (r['lesson_id'] as string | null) ?? null,
+    sourceKind: (String(r['source_kind'] ?? '') as Project['sourceKind']), sourceId: String(r['source_id'] ?? ''), sourceTitle: String(r['source_title'] ?? ''),
+    consultId: (r['consult_id'] as string | null) ?? null, consultDone: !!r['consult_done'], createdBy: String(r['created_by']),
     createdAt: iso(r['created_at'])!, updatedAt: iso(r['updated_at'])!,
   };
 }
@@ -150,6 +169,7 @@ const PROJECT_COLUMNS: Record<keyof ProjectPatch, string> = {
   name: 'name', purpose: 'purpose', doneWhen: 'done_when', dueOn: 'due_on', priorities: 'priorities', ownerId: 'owner_id', status: 'status',
   visibility: 'visibility', meetingKeys: 'meeting_keys', summary: 'summary', summaryAt: 'summary_at',
   weeklyOff: 'weekly_off', chatSpace: 'chat_space', weeklyOn: 'weekly_on', weeklyProgress: 'weekly_progress', retroAt: 'retro_at', lessonId: 'lesson_id',
+  sourceKind: 'source_kind', sourceId: 'source_id', sourceTitle: 'source_title', consultId: 'consult_id', consultDone: 'consult_done',
 };
 
 /** PostgreSQL の置き場。会社ごとに `app.tenant_id` を入れて行単位の制限を効かせる。 */
@@ -198,9 +218,10 @@ export class PostgresProjectStore implements ProjectStore {
   async createProject(tenantId: string, p: NewProject): Promise<string> {
     const id = `prj-${randomUUID()}`;
     await this.q(tenantId,
-      `insert into projects (id, tenant_id, name, purpose, done_when, due_on, priorities, owner_id, status, visibility, meeting_keys, created_by)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-      [id, tenantId, p.name, p.purpose, p.doneWhen, p.dueOn, p.priorities, p.ownerId, p.status, p.visibility, p.meetingKeys, p.createdBy]);
+      `insert into projects (id, tenant_id, name, purpose, done_when, due_on, priorities, owner_id, status, visibility, meeting_keys, created_by, source_kind, source_id, source_title)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+      [id, tenantId, p.name, p.purpose, p.doneWhen, p.dueOn, p.priorities, p.ownerId, p.status, p.visibility, p.meetingKeys, p.createdBy,
+        p.sourceKind ?? '', (p.sourceId ?? '').slice(0, 200), (p.sourceTitle ?? '').slice(0, 300)]);
     return id;
   }
 
@@ -362,6 +383,43 @@ export class PostgresProjectStore implements ProjectStore {
   async setRefSeen(tenantId: string, id: string, at: string): Promise<void> {
     await this.q(tenantId, `update project_task_refs set seen_at = $3 where tenant_id = $1 and id = $2`, [tenantId, id, at]);
   }
+
+  async calendarChoice(tenantId: string, userId: string): Promise<ProjectCalendarChoice> {
+    const [r] = await this.q(tenantId, `select choice from project_calendar_prefs where tenant_id = $1 and user_id = $2`, [tenantId, userId]);
+    return r ? (r['choice'] as 'yes' | 'no') : null;
+  }
+
+  async setCalendarChoice(tenantId: string, userId: string, choice: 'yes' | 'no'): Promise<void> {
+    await this.q(tenantId,
+      `insert into project_calendar_prefs (tenant_id, user_id, choice) values ($1, $2, $3)
+       on conflict (tenant_id, user_id) do update set choice = excluded.choice, decided_at = now()`, [tenantId, userId, choice]);
+  }
+
+  async calendarUsers(tenantId: string): Promise<{ userId: string; choice: ProjectCalendarChoice }[]> {
+    const rows = await this.q(tenantId,
+      `select u.user_id, p.choice from (
+         select user_id from project_calendar_prefs where tenant_id = $1 and choice = 'yes'
+         union select distinct user_id from project_calendar_events where tenant_id = $1) u
+       left join project_calendar_prefs p on p.tenant_id = $1 and p.user_id = u.user_id
+       order by u.user_id limit 5000`, [tenantId]);
+    return rows.map((r) => ({ userId: String(r['user_id']), choice: (r['choice'] as 'yes' | 'no' | null) ?? null }));
+  }
+
+  async calendarEvents(tenantId: string, userId: string): Promise<ProjectCalendarEvent[]> {
+    return (await this.q(tenantId, `select * from project_calendar_events where tenant_id = $1 and user_id = $2 order by day limit 5000`, [tenantId, userId]))
+      .map((r) => ({ itemId: String(r['item_id']), eventId: String(r['event_id']), day: dayOf(r['day'])!, title: String(r['title']) }));
+  }
+
+  async saveCalendarEvent(tenantId: string, userId: string, e: ProjectCalendarEvent): Promise<void> {
+    await this.q(tenantId,
+      `insert into project_calendar_events (tenant_id, user_id, item_id, event_id, day, title) values ($1, $2, $3, $4, $5, $6)
+       on conflict (tenant_id, user_id, item_id) do update set event_id = excluded.event_id, day = excluded.day, title = excluded.title, updated_at = now()`,
+      [tenantId, userId, e.itemId, e.eventId.slice(0, 300), e.day, e.title.slice(0, 300)]);
+  }
+
+  async removeCalendarEvent(tenantId: string, userId: string, itemId: string): Promise<void> {
+    await this.q(tenantId, `delete from project_calendar_events where tenant_id = $1 and user_id = $2 and item_id = $3`, [tenantId, userId, itemId]);
+  }
 }
 
 /** テスト用のメモリの置き場。 */
@@ -400,7 +458,8 @@ export class MemoryProjectStore implements ProjectStore {
   async createProject(tenantId: string, p: NewProject): Promise<string> {
     const id = this.id('prj');
     this.projects.set(id, {
-      ...p, id, tenantId, summary: '', summaryAt: null, weeklyOff: false, chatSpace: '', weeklyOn: null, weeklyProgress: null, retroAt: null, lessonId: null,
+      summary: '', summaryAt: null, weeklyOff: false, chatSpace: '', weeklyOn: null, weeklyProgress: null, retroAt: null, lessonId: null,
+      sourceKind: '', sourceId: '', sourceTitle: '', consultId: null, consultDone: false, ...p, id, tenantId,
       createdAt: this.now(), updatedAt: this.now(),
     });
     return id;
@@ -555,5 +614,37 @@ export class MemoryProjectStore implements ProjectStore {
   async setRefSeen(tenantId: string, id: string, at: string): Promise<void> {
     const r = this.refRows.get(id);
     if (r && r.tenantId === tenantId) this.refRows.set(id, { ...r, seenAt: at });
+  }
+
+  /** 答え（会社と人の鍵）と、入れた予定（会社と人と作業の鍵）。 */
+  readonly calendarPrefs = new Map<string, 'yes' | 'no'>();
+  readonly calendarRows = new Map<string, ProjectCalendarEvent & { tenantId: string; userId: string }>();
+
+  async calendarChoice(tenantId: string, userId: string): Promise<ProjectCalendarChoice> {
+    return this.calendarPrefs.get(`${tenantId}|${userId}`) ?? null;
+  }
+
+  async setCalendarChoice(tenantId: string, userId: string, choice: 'yes' | 'no'): Promise<void> {
+    this.calendarPrefs.set(`${tenantId}|${userId}`, choice);
+  }
+
+  async calendarUsers(tenantId: string): Promise<{ userId: string; choice: ProjectCalendarChoice }[]> {
+    const ids = new Set<string>();
+    for (const [k, v] of this.calendarPrefs) if (k.startsWith(`${tenantId}|`) && v === 'yes') ids.add(k.slice(tenantId.length + 1));
+    for (const r of this.calendarRows.values()) if (r.tenantId === tenantId) ids.add(r.userId);
+    return [...ids].sort().map((userId) => ({ userId, choice: this.calendarPrefs.get(`${tenantId}|${userId}`) ?? null }));
+  }
+
+  async calendarEvents(tenantId: string, userId: string): Promise<ProjectCalendarEvent[]> {
+    return [...this.calendarRows.values()].filter((r) => r.tenantId === tenantId && r.userId === userId)
+      .map(({ tenantId: _t, userId: _u, ...r }) => r).sort((a, b) => a.day.localeCompare(b.day));
+  }
+
+  async saveCalendarEvent(tenantId: string, userId: string, e: ProjectCalendarEvent): Promise<void> {
+    this.calendarRows.set(`${tenantId}|${userId}|${e.itemId}`, { ...e, tenantId, userId });
+  }
+
+  async removeCalendarEvent(tenantId: string, userId: string, itemId: string): Promise<void> {
+    this.calendarRows.delete(`${tenantId}|${userId}|${itemId}`);
   }
 }

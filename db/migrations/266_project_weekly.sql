@@ -20,4 +20,5 @@ alter table projects add column if not exists lesson_id text;
 
 alter table project_events drop constraint if exists project_events_kind_check;
 alter table project_events add constraint project_events_kind_check
-  check (kind in ('report', 'comment', 'change', 'check', 'meeting', 'delay', 'plan', 'away', 'linked', 'weekly', 'retro'));
+  check (kind in ('report', 'comment', 'change', 'check', 'meeting', 'delay', 'plan', 'away', 'linked', 'weekly', 'retro')) not valid;
+-- 「not valid」: 移行は毎回すべて流し直すので、後の移行（267 で consult を足す）の記録があっても止まらないようにする

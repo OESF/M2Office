@@ -15,7 +15,7 @@ export const REPORT_EXPORT_AGENT: AgentDefinition = {
   name: '報告の書き出し',
   category: 'knowledge',
   description: '画面の報告を文書や表にして、Google ドライブに置きます',
-  routeHint: '画面にある報告（競合の分析・補助金の候補・意思決定支援・Web の月の便り・ブリーフ・効果のレポート・契約・問い合わせ・予約など）を、PDF・Word・Excel・Google ドキュメント・スプレッドシートにしてドライブに置く。「この報告を Word にして」「補助金の候補をスプレッドシートにして」',
+  routeHint: '画面にある報告（競合の分析・補助金の候補・意思決定支援・Web の月の便り・ブリーフ・効果のレポート・契約・問い合わせ・予約・プロジェクトの工程表など）を、PDF・Word・Excel・Google ドキュメント・スプレッドシートにしてドライブに置く。「この報告を Word にして」「補助金の候補をスプレッドシートにして」「新しいお店の工程表をスプレッドシートにして」',
   locale: 'ja-JP',
   compartment: null,
   menu: false,

@@ -267,15 +267,16 @@ export interface CalendarConnector {
    * 予定を作成し、参加者を招待する。
    *
    * `location`・`description` は任意（会議室の予約で、予約したものの名前と場所を入れる。仕様書 第37.6節）。
+   * `allDay` なら終日の予定にし、`start` は日（`YYYY-MM-DD`）、`end` はその次の日（プロジェクトの作業の期日。第62.18.6節）。
    */
   create(
     p: ConnectorPrincipal,
-    ev: { title: string; start: string; end: string; attendees: string[]; location?: string; description?: string },
+    ev: { title: string; start: string; end: string; attendees: string[]; location?: string; description?: string; allDay?: boolean },
   ): Promise<{ eventId: string }>;
-  /** 予定を変える。参加者に変更の通知が届く。見つからなければ `null`。 */
+  /** 予定を変える。参加者に変更の通知が届く。見つからなければ `null`。`allDay` は作るときと同じ。 */
   update(
     p: ConnectorPrincipal,
-    ev: { eventId: string; title?: string; start?: string; end?: string; attendees?: string[]; location?: string; description?: string },
+    ev: { eventId: string; title?: string; start?: string; end?: string; attendees?: string[]; location?: string; description?: string; allDay?: boolean },
   ): Promise<{ eventId: string } | null>;
   /** 予定を取り消す。参加者に取り消しの通知が届く。見つからなければ `null`。 */
   cancel(p: ConnectorPrincipal, ev: { eventId: string }): Promise<{ eventId: string } | null>;

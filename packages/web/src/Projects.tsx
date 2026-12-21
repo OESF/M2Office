@@ -10,10 +10,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   PROJECT_EVENT_KIND_LABELS, PROJECT_IMPACT_LABELS, PROJECT_LIMITS, PROJECT_STATUS_LABELS, PROJECT_TASK_STATUSES, PROJECT_TASK_STATUS_LABELS,
-  type ProjectImpact, type ProjectStatus, type ProjectTaskStatus,
+  type ProjectCalendarChoice, type ProjectImpact, type ProjectStatus, type ProjectTaskStatus,
 } from '@m2office/shared';
 import { api, describeError, type MyProjectTaskView, type ProjectDetailView, type ProjectListView, type ProjectReportView } from './api.js';
 import { BackButton } from './back-button.js';
+import { ExportButton } from './ExportButton.js';
 import { useBriefNote } from './save.js';
 import { ganttDayWidth, ganttDays, ganttLayout, ganttZoomFor, shiftDay, type GanttZoom } from './gantt.js';
 
@@ -192,6 +193,7 @@ function ProjectView({ id, users, changeKey, onBack }: { id: string; users: User
         <h3>{p.name}</h3>
         {p.status !== 'active' && <span className="badge">{PROJECT_STATUS_LABELS[p.status]}</span>}
         {owner && <button className="btn ghost small" aria-expanded={edit} onClick={() => setEdit(!edit)}>ゴールを直す</button>}
+        <ExportButton kind="project" id={p.id} />
       </div>
       {edit && owner && <GoalForm d={d} users={users} onSaved={() => { setEdit(false); load(); }} onRemoved={onBack} />}
       <div className="card projects-goal">
@@ -637,16 +639,29 @@ const GROUP_LABELS: Record<MyProjectTaskView['group'], string> = { late: '遅れ
 /** 自分の作業（すべてのプロジェクト。スマホでも使う）。 */
 function MyTasks({ changeKey, onOpen }: { changeKey: string; onOpen: (projectId: string) => void }) {
   const [items, setItems] = useState<MyProjectTaskView[] | null>(null);
+  const [calendar, setCalendar] = useState<ProjectCalendarChoice>('no');
   const [error, setError] = useState<string | null>(null);
   const [n, setN] = useState(0);
   useEffect(() => {
-    api.projects.mine().then((r) => { setItems(r.items); setError(null); }).catch((e) => setError(describeError(e, '読めませんでした')));
+    api.projects.mine().then((r) => { setItems(r.items); setCalendar(r.calendar); setError(null); }).catch((e) => setError(describeError(e, '読めませんでした')));
   }, [changeKey, n]);
   const reload = () => setN((x) => x + 1);
+  // 期日と節目をカレンダーに入れるかは 1 度だけ聞く（第62.18.6節。あとは秘書に話して変える）
+  const answer = (choice: 'yes' | 'no') => {
+    setCalendar(choice);
+    api.projects.setCalendar(choice).catch((e) => { setCalendar(null); setError(describeError(e, '答えを残せませんでした')); });
+  };
   if (error) return <p className="error">{error}</p>;
   if (!items) return <p className="muted">読み込んでいます…</p>;
   return (
     <div className="projects-stack">
+      {calendar === null && items.length > 0 && (
+        <div className="card row projects-calendar-ask">
+          <span>自分の作業の期日と節目を、カレンダーに入れますか</span>
+          <button className="btn small" onClick={() => answer('yes')}>入れる</button>
+          <button className="btn ghost small" onClick={() => answer('no')}>入れない</button>
+        </div>
+      )}
       <WriteBox onDone={reload} />
       {items.length === 0 && <p className="muted">あなたが担当の作業はありません。</p>}
       {(Object.keys(GROUP_LABELS) as MyProjectTaskView['group'][]).map((g) => {

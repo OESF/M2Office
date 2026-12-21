@@ -422,24 +422,26 @@ export class GoogleWorkspaceConnector implements WorkspaceConnector {
       }
       return { busy, unknown };
     },
-    create: async (p: ConnectorPrincipal, ev: { title: string; start: string; end: string; attendees: string[]; location?: string; description?: string }) => {
+    create: async (p: ConnectorPrincipal, ev: { title: string; start: string; end: string; attendees: string[]; location?: string; description?: string; allDay?: boolean }) => {
+      const when = (v: string) => (ev.allDay ? { date: v.slice(0, 10) } : { dateTime: v, timeZone: 'Asia/Tokyo' });
       const res = await this.cal(p, '/calendars/primary/events?sendUpdates=all', {
         method: 'POST',
         body: {
-          summary: ev.title, start: { dateTime: ev.start, timeZone: 'Asia/Tokyo' }, end: { dateTime: ev.end, timeZone: 'Asia/Tokyo' },
+          summary: ev.title, start: when(ev.start), end: when(ev.end),
           attendees: ev.attendees.map((email) => ({ email })),
           ...(ev.location ? { location: ev.location } : {}), ...(ev.description ? { description: ev.description } : {}),
         },
       });
       return { eventId: String(res?.['id'] ?? '') };
     },
-    update: async (p: ConnectorPrincipal, ev: { eventId: string; title?: string; start?: string; end?: string; attendees?: string[]; location?: string; description?: string }) => {
+    update: async (p: ConnectorPrincipal, ev: { eventId: string; title?: string; start?: string; end?: string; attendees?: string[]; location?: string; description?: string; allDay?: boolean }) => {
+      const when = (v: string) => (ev.allDay ? { date: v.slice(0, 10) } : { dateTime: v, timeZone: 'Asia/Tokyo' });
       const body: Record<string, unknown> = {};
       if (ev.title !== undefined) body['summary'] = ev.title;
       if (ev.location !== undefined) body['location'] = ev.location;
       if (ev.description !== undefined) body['description'] = ev.description;
-      if (ev.start !== undefined) body['start'] = { dateTime: ev.start, timeZone: 'Asia/Tokyo' };
-      if (ev.end !== undefined) body['end'] = { dateTime: ev.end, timeZone: 'Asia/Tokyo' };
+      if (ev.start !== undefined) body['start'] = when(ev.start);
+      if (ev.end !== undefined) body['end'] = when(ev.end);
       if (ev.attendees !== undefined) body['attendees'] = ev.attendees.map((email) => ({ email }));
       const res = await this.cal(p, `/calendars/primary/events/${encodeURIComponent(ev.eventId)}?sendUpdates=all`, { method: 'PATCH', body });
       return res ? { eventId: String(res['id'] ?? ev.eventId) } : null;

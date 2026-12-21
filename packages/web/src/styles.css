@@ -3968,6 +3968,9 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .projects-bar > span { display: block; height: 100%; background: var(--accent); }
 .projects-head { flex-wrap: wrap; }
 .projects-head h3 { margin: 0; flex: 1 1 12em; min-width: 0; overflow-wrap: anywhere; }
+.projects-calendar-ask { flex-wrap: wrap; align-items: center; }
+.projects-calendar-ask span { flex: 1 1 14em; min-width: 0; }
+.crm-deal-project a { overflow-wrap: anywhere; }
 .projects-goal { display: flex; flex-direction: column; gap: calc(6px * var(--space-scale)); }
 .projects-goal p { margin: 0; }
 .projects-done-when { margin: 0; padding-left: 1.4em; }

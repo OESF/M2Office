@@ -15,7 +15,7 @@ import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, Recept
 import type { ExpenseCategory, ExpenseFareResult, ExpenseItem, ExpenseOutsidePerson, ExpensePass, ExpensePerson, ExpenseRulesView, ExpensesSettings } from '@m2office/shared';
 import type { CrmAccount, CrmAccountStatus, CrmDeal, CrmEvent, CrmFollowup, CrmLinkKind, CrmLostReason, CrmManualEventKind, CrmRecordConsent, CrmStageSet } from '@m2office/shared';
 import type { BkSoleAnswers, BkSoleChecks, BkSoleStatementView } from '@m2office/shared';
-import type { Project, ProjectAlert, ProjectEvent, ProjectImpact, ProjectLink, ProjectMember, ProjectStatus, ProjectTask, ProjectTaskRef, ProjectTaskStatus, ProjectVisibility } from '@m2office/shared';
+import type { Project, ProjectAlert, ProjectCalendarChoice, ProjectEvent, ProjectImpact, ProjectLink, ProjectLinkedInfo, ProjectMember, ProjectStatus, ProjectTask, ProjectTaskRef, ProjectTaskStatus, ProjectVisibility } from '@m2office/shared';
 import type { ExportExternalView, ExportOptionsView, ExportRequest, ExportResultView, ExportSourceKind } from '@m2office/shared';
 import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint, NodeSecurityNotice, DeliveryView, DataRecipient, InventoryMarketCheck, InventoryUsageRow, InventoryWeeklyUsage, CardCorners, CardEnglish, LibraryFacets, LibraryItem, LibraryGraph, LibraryItemPage, LibraryItemView, LibraryMailState, LibraryProgress, LibraryShareScope, PrintDesign, PrintDesignDetailView, PrintKind, PrintSize, PrintState,
   Approval, Artifact, Brief, InventoryOrder, Notification, Run, RunStep, Schedule, ScheduleRule, Tenant,
@@ -2641,7 +2641,9 @@ export const api = {
     /** 担当の候補。 */
     overview: () => call<{ users: { id: string; name: string }[] }>('/projects'),
     list: (closed = false) => call<{ items: ProjectListView[] }>(`/projects/list${closed ? '?closed=1' : ''}`),
-    mine: () => call<{ items: MyProjectTaskView[] }>('/projects/mine'),
+    mine: () => call<{ items: MyProjectTaskView[]; calendar: ProjectCalendarChoice }>('/projects/mine'),
+    /** 自分の作業の期日と節目を、自分のカレンダーに入れるか（第62.18.6節）。 */
+    setCalendar: (choice: 'yes' | 'no') => call<{ created: number; updated: number; removed: number }>('/projects/calendar', { method: 'PUT', body: JSON.stringify({ choice }) }),
     get: (id: string) => call<ProjectDetailView>(`/projects/${encodeURIComponent(id)}`),
     /** ゴールから計画の案を作る（足りなければ聞くことを返す）。 */
     plan: (p: { request: string; answers?: string; visibility?: ProjectVisibility }) => call<ProjectPlanResult>('/projects', { method: 'POST', body: JSON.stringify(p) }),
@@ -2690,7 +2692,7 @@ export const api = {
     write: (id: string, text: string) => call<{ done: string[]; read: boolean }>(`/crm/accounts/${encodeURIComponent(id)}/write`, { method: 'POST', body: JSON.stringify({ text }) }),
     addEvent: (id: string, e: { kind: CrmManualEventKind; on: string; summary: string }) => call<{ ok: true }>(`/crm/accounts/${encodeURIComponent(id)}/events`, { method: 'POST', body: JSON.stringify(e) }),
     addDeal: (id: string, d: { title: string; amount: number | null; expectedOn: string | null; probability: number | null }) => call<{ id: string }>(`/crm/accounts/${encodeURIComponent(id)}/deals`, { method: 'POST', body: JSON.stringify(d) }),
-    deals: (open?: boolean) => call<{ deals: CrmDeal[]; stages: CrmStageSet; owners: CrmOwnerTotal[] }>(`/crm/deals${open === undefined ? '' : `?open=${open}`}`),
+    deals: (open?: boolean) => call<{ deals: CrmDeal[]; stages: CrmStageSet; owners: CrmOwnerTotal[]; projects: Record<string, ProjectLinkedInfo> }>(`/crm/deals${open === undefined ? '' : `?open=${open}`}`),
     updateDeal: (id: string, patch: { title?: string; stage?: string; amount?: number | null; expectedOn?: string | null; probability?: number; nextStep?: string; outcome?: 'won' | 'lost'; lostReason?: CrmLostReason; note?: string; ownerId?: string }) =>
       call<{ ok: true }>(`/crm/deals/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
     followups: (q: { all?: boolean; done?: boolean } = {}) => call<{ followups: CrmFollowup[] }>(`/crm/followups?${q.all ? 'all=1&' : ''}${q.done ? 'done=1' : ''}`),
@@ -4542,6 +4544,8 @@ export interface CrmAccountDetailView {
   followups: CrmFollowup[];
   /** このお客様にまとめたお客様（「別の会社」で戻せる）。 */
   merged: { id: string; name: string }[];
+  /** 商談に結んだプロジェクトの進み具合（商談の ID → 進み具合。見られるものだけ。第62.18.8節）。 */
+  projects?: Record<string, ProjectLinkedInfo>;
 }
 
 /** 担当ごとの数（活動の量は含めない）。 */

@@ -25,7 +25,7 @@ import {
   PostgresDemoStore, demoSubdomain, isDemoTenantId, seedDemoCompany, BUILTIN_EXTENSIONS, type DemoStore,
   type FileStore, type TenantExtensions, type HelpArticle, type ManualMeta, type LlmProvider, type Logger, type Repository, type WorkspaceConnector, aiUsageMeterFromEnv, setEnqueueAiGuard, appPath,
   siteHandOff, userSites, outputSiteOf, siteChildFinished,
-  ExpenseService, PostgresExpenseStore, CrmService, PostgresCrmStore, crmSourcesFrom, ProjectService, PostgresProjectStore, expensePeopleFrom, expensePayrollFrom, AccountingService, PostgresAccountingStore, buildSampleBooks, stockValueFrom,
+  ExpenseService, PostgresExpenseStore, CrmService, PostgresCrmStore, crmSourcesFrom, ProjectService, PostgresProjectStore, projectSourceOf, projectDecisionsFrom, expensePeopleFrom, expensePayrollFrom, AccountingService, PostgresAccountingStore, buildSampleBooks, stockValueFrom,
   ReceptionService, PostgresReceptionStore, receptionCardOf, receptionAddressOf, receptionPlacesOf, ReceptionDevices, PostgresDeviceStore, ReceptionKiosk, JmaWeather, receptionMoment,
 } from '@m2office/core';
 import {
@@ -953,6 +953,14 @@ export function buildDeps(): AppDeps {
   const projects = new ProjectService({
     store: new PostgresProjectStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
     repo, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log,
+    // メンバーの予定の埋まり具合と本人のカレンダー（第62.18.5節・第62.18.6節）、受注からの計画（第62.18.8節）、意思決定支援への相談（第62.18.9節）
+    calendar: connector.calendar,
+    sourceOf: projectSourceOf({ crm, sales: salesDocs }),
+    // 意思決定支援は後で作るので、呼ばれたときに引く
+    decisions: {
+      start: (who, topic) => projectDecisionsFrom(decisions.service, decisions.access).start(who, topic),
+      outcome: (who, id) => projectDecisionsFrom(decisions.service, decisions.access).outcome(who, id),
+    },
   });
   const receptionDevices = new ReceptionDevices({
     store: new PostgresDeviceStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'), repo, reception,
@@ -1157,6 +1165,7 @@ export function buildDeps(): AppDeps {
   let answerOf: NonNullable<ExportSourceDeps['secretaryAnswer']> = async () => null;
   const exportSourceDeps: ExportSourceDeps = {
     repo, effect, competitors, subsidies, decisions, webReview, contracts, inquiries, reservations,
+    projects: { service: projects, access: (tenantId, userId) => projects.access(tenantId, userId) },
     secretaryAnswer: (tenantId, userId, id) => answerOf(tenantId, userId, id),
     serviceReport: async (tenantId, month) => {
       const { from, to } = monthRange(month);

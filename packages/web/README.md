@@ -135,7 +135,7 @@ src/Reservations.tsx 予約の画面（日の表（縦に時刻・横に予約�
 src/Reception.tsx  受付の画面（来訪の予定（日ごと。入れる・直す・削除・QR と受付の番号・来たことを知らせる）・約束の無い来訪を知らせる・来訪の記録・設定（受付の端末と役割（来客・出退勤・両方）・代わりの人・案内・受付係の人物と声と話し方・1 日の声の受付の回数・記録を残す日数））、返事の画面（`/reception/checkins/:id`。受付の会話を含む）、来訪者が QR のアドレスを開いたページ（`/r/:token`。ログインなし。仕様書 第56章）
 src/Expenses.tsx   経費の精算の画面（自分の経費・確かめる（経費の担当）・アカウントの無い人（登録の QR）・会計に渡す・設定（スキャナ保存を含む）。仕様書 第57章）
 src/Accounting.tsx 会計の画面（口座/カード/現金・伝票入力・確認待ち・月の締め・決算・申告・書き出し。仕様書 第58章）。個人事業会計（第61章。`/sole-accounting`）も同じ画面で、年度の見込みの代わりに按分と確かめること（AccountingShares.tsx）と決算書（AccountingSoleStatement.tsx。青色申告決算書か収支内訳書）を出し、申告は消費税だけにする。決算（AccountingClosing.tsx）、申告（AccountingReturn.tsx。法人税は AccountingCorporate.tsx、内訳明細書と概況説明書は AccountingCorporateDetails.tsx、共通の部品は AccountingReturnParts.tsx）、届出と申告の期限（AccountingDeadlines.tsx。「申告」と「年度の見込み」の両方で使う）、年度の見込み（AccountingOutlook.tsx）、伝票（AccountingSlip.tsx）、仕訳の 1 件と直し（AccountingEntry.tsx）、帳簿と経営の相談（AccountingBooks.tsx）、設定（AccountingSettings.tsx。科目とその一覧の読み込みは AccountingAccounts.tsx）
-src/Projects.tsx   プロジェクト管理の画面（一覧・プロジェクト 1 件のゴールと AI の一言・ガント・ボード・一覧・記録・自分の作業。「書く」欄と、作業と節目を足して直す欄。仕様書 第62章）
+src/Projects.tsx   プロジェクト管理の画面（一覧・プロジェクト 1 件のゴールと AI の一言・ガント・ボード・一覧・記録・自分の作業。「書く」欄と、作業と節目を足して直す欄、工程表の書き出し、カレンダーに入れるかの 1 度だけの問い。仕様書 第62章）
 src/gantt.ts       ガントチャートの並べ方（範囲・親の下に小さな作業・遅れの見込みのはみ出し。日付の計算はサーバー）
 src/Crm.tsx        顧客管理の画面（お客様・商談・フォロー。「書く」欄と、お客様・出来事・商談を足して直す欄。メールと予定を残すかを 1 度だけ聞く。仕様書 第60章）
 src/ExpenseForm.tsx 経費を入れる部品（領収書を撮る・交通費・手で入れる・一覧・まとめて出す（紙との見比べ）・定期の区間・駅すぱあとを開くリンク）。送り先を差し替えて、下のスマホのページと同じものを使う

@@ -23,7 +23,7 @@ export type ExportDestinationKind = 'default' | 'folder' | 'download';
 export const EXPORT_SOURCE_KINDS = [
   'artifact', 'secretary-answer', 'effect-report',
   'competitor-report', 'competitor-list', 'subsidy-list', 'subsidy', 'decision-report', 'web-review', 'brief', 'service-report',
-  'contracts', 'inquiries', 'reservations', 'extension-table', 'cards',
+  'contracts', 'inquiries', 'reservations', 'extension-table', 'cards', 'project',
 ] as const;
 export type ExportSourceKind = (typeof EXPORT_SOURCE_KINDS)[number];
 
@@ -32,7 +32,7 @@ export const EXPORT_SOURCE_LABELS: Record<ExportSourceKind, string> = {
   artifact: '業務の結果', 'secretary-answer': '秘書の答え', 'effect-report': '効果のレポート',
   'competitor-report': '競合の分析', 'competitor-list': '競合の分析', 'subsidy-list': '補助金', subsidy: '補助金',
   'decision-report': '意思決定支援', 'web-review': 'Webの分析', brief: 'ブリーフ', 'service-report': '稼働の報告',
-  contracts: '契約', inquiries: '問い合わせ', reservations: '予約', 'extension-table': 'アプリ', cards: '名刺',
+  contracts: '契約', inquiries: '問い合わせ', reservations: '予約', 'extension-table': 'アプリ', cards: '名刺', project: 'プロジェクト',
 };
 
 /** 文章の報告で選べる形。 */
@@ -45,7 +45,7 @@ export const EXPORT_FORMATS_OF: Record<ExportSourceKind, ExportFormat[]> = {
   artifact: DOC_FORMATS, 'secretary-answer': DOC_FORMATS, 'effect-report': DOC_FORMATS,
   'competitor-report': DOC_FORMATS, 'competitor-list': TABLE_FORMATS, 'subsidy-list': TABLE_FORMATS, subsidy: DOC_FORMATS,
   'decision-report': DOC_FORMATS, 'web-review': DOC_FORMATS, brief: ['gdoc', 'pdf'], 'service-report': ['pdf', 'gdoc'],
-  contracts: TABLE_FORMATS, inquiries: TABLE_FORMATS, reservations: TABLE_FORMATS, 'extension-table': ['gsheet'], cards: ['gsheet'],
+  contracts: TABLE_FORMATS, inquiries: TABLE_FORMATS, reservations: TABLE_FORMATS, 'extension-table': ['gsheet'], cards: ['gsheet'], project: TABLE_FORMATS,
 };
 
 /** 書き出す報告の指定。`id` は報告の ID（一覧の画面は `current`、いちばん新しいものは `latest`）。 */

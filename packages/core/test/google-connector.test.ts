@@ -475,6 +475,18 @@ test('カレンダー: 作成・変更・取り消しは参加者に知らせる
   });
 });
 
+test('カレンダー: 終日の予定は日付だけで作り・動かす（プロジェクトの作業の期日。第62.18.6節）', async () => {
+  await withConnector(async (c, g) => {
+    await c.calendar.create(P, { title: '〆 内装の工事（新しいお店）', start: '2027-01-07', end: '2027-01-08', attendees: [], allDay: true });
+    const post = g.seen.find((s) => s.method === 'POST' && s.path === '/cal/calendars/primary/events')!;
+    assert.deepEqual(post.body.start, { date: '2027-01-07' });
+    assert.deepEqual(post.body.end, { date: '2027-01-08' }, '終わりは次の日（Google の終日の予定の決まり）');
+    assert.deepEqual(post.body.attendees, [], 'だれも招かない');
+    await c.calendar.update(P, { eventId: 'e1', start: '2027-01-12', end: '2027-01-13', allDay: true });
+    assert.deepEqual(g.seen.find((s) => s.method === 'PATCH')!.body, { start: { date: '2027-01-12' }, end: { date: '2027-01-13' } });
+  });
+});
+
 test('ToDo: 本人の既定のリストを使う。期限は日付の終わり（日本時間）として扱う', async () => {
   await withConnector(async (c, g) => {
     const open = await c.tasks.list(P, {});

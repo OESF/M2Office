@@ -316,6 +316,8 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'project.retro': 'プロジェクトの振り返りを書いた',
   'project.lesson_update': 'プロジェクトの進め方の学びを直した',
   'project.lesson_remove': 'プロジェクトの進め方の学びを消した',
+  'project.calendar': '作業の期日をカレンダーに入れるかを決めた',
+  'project.consult': 'プロジェクトのことを意思決定支援に相談した',
   'library.import': '資料を入れた',
   'library.update': '資料の題名などを直した',
   'library.reread': '資料を読み直した',

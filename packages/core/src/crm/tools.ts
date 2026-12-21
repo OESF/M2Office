@@ -8,7 +8,7 @@
 
 import {
   CRM_ACCOUNT_STATUS_LABELS, CRM_LOST_REASON_LABELS, CRM_MANUAL_EVENT_KINDS,
-  type CrmAccountStatus, type CrmDeal, type CrmLostReason, type CrmManualEventKind,
+  type CrmAccountStatus, type CrmDeal, type CrmLostReason, type CrmManualEventKind, type ProjectLinkedInfo,
 } from '@m2office/shared';
 import type { Tool, ToolContext } from '../tools/registry.js';
 import { common, opt, rArr, rBool, rNum, rObj, rStr } from '../tools/returns.js';
@@ -48,6 +48,7 @@ const DEAL_RETURN = rObj({
   expectedOn: rStr('まとまる見込みの時期（YYYY-MM-DD）', { nullable: true }),
   outcome: rStr('結び（まとまった・まとまらなかった。動いているなら空）'),
   nextStep: rStr('次の一手（無ければ空）'),
+  project: opt(rStr('結んだプロジェクトの進み具合（名前・進んだ割合・終わる見込み・期日。プログラムの計算をそのまま伝える。第62.18.8節）')),
 }, '商談 1 件');
 
 function dealBrief(d: CrmDeal, stageName: (key: string) => string) {
@@ -57,6 +58,17 @@ function dealBrief(d: CrmDeal, stageName: (key: string) => string) {
     outcome: d.outcome === 'won' ? 'まとまった' : d.outcome === 'lost' ? `まとまらなかった（${d.lostReason ? CRM_LOST_REASON_LABELS[d.lostReason] : '理由不明'}）` : '',
     nextStep: d.nextStep,
   };
+}
+
+/** 商談に結んだプロジェクトの進み具合を足す（プロジェクト管理を使えて、見られるものだけ。第62.18.8節）。 */
+async function withProjects<T extends { id: string }>(ctx: ToolContext, deals: T[]): Promise<(T & { project?: string })[]> {
+  const svc = ctx.projects?.service;
+  if (!svc || !deals.length || !(await svc.access(ctx.tenantId, ctx.userId).catch(() => null))) return deals;
+  const linked = await svc.linkedTo(who(ctx), 'crm-deal', deals.map((d) => d.id)).catch(() => new Map<string, ProjectLinkedInfo>());
+  return deals.map((d) => {
+    const p = linked.get(d.id);
+    return p ? { ...d, project: `${p.name}（進み ${p.progress}%・終わる見込み ${p.forecastEnd ?? '未定'}・期日 ${p.dueOn ?? '未定'}）` } : d;
+  });
 }
 
 /**
@@ -106,7 +118,7 @@ export const crmFind: Tool = {
     return {
       available: true, untrusted: true, path: crmAccountPath(d.account.id),
       account: { name: d.account.name, status: CRM_ACCOUNT_STATUS_LABELS[d.account.status], owner: d.account.ownerName, summary: d.account.summary, domains: d.account.domains },
-      deals: d.deals.slice(0, 10).map((x) => dealBrief(x, stageName)),
+      deals: await withProjects(ctx, d.deals.slice(0, 10).map((x) => dealBrief(x, stageName))),
       events: d.events.slice(0, 15).map((e) => `${crmDay(new Date(e.at))} ${e.label}: ${e.summary.slice(0, 160)}`),
       followups: d.followups.filter((f) => !f.doneAt).map((f) => `${f.dueOn} ${f.title}（${f.reason.slice(0, 120)}）`),
       people: d.links.filter((l) => l.kind === 'contact' || l.kind === 'inquiry').map((l) => l.label).slice(0, 20),

@@ -70,6 +70,13 @@ export interface Project {
   /** 振り返りを書いた時刻と、進め方の学びを入れた会社の知識の ID（第62.18.3節）。 */
   retroAt: string | null;
   lessonId: string | null;
+  /** 作った元（顧客管理の商談か販売の受注。無ければ空。第62.18.8節）と、その呼び名。 */
+  sourceKind: ProjectSourceKind | '';
+  sourceId: string;
+  sourceTitle: string;
+  /** 意思決定支援の相談（いちばん新しいもの）と、結論を記録に残したか（第62.18.9節）。 */
+  consultId: string | null;
+  consultDone: boolean;
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -83,6 +90,24 @@ export interface ProjectMember {
   /** 役目の一言（会話で聞いたもの。「デザイン」「仕入れ」など）。 */
   note: string;
 }
+
+/** プロジェクトを作った元の種類（顧客管理の商談・販売の受注。第62.18.8節）。 */
+export type ProjectSourceKind = 'crm-deal' | 'sales-order';
+
+/** 商談や受注に結んだプロジェクトの進み具合（商談の画面と秘書の答えに出す。第62.18.8節）。 */
+export interface ProjectLinkedInfo {
+  projectId: string;
+  name: string;
+  status: ProjectStatus;
+  /** 進んだ割合（見込みの日数で重み付け。0〜100） */
+  progress: number;
+  dueOn: string | null;
+  /** 終わる見込み（いまの進み具合からプログラムが計算した日） */
+  forecastEnd: string | null;
+}
+
+/** 自分の作業の期日と節目をカレンダーに入れるかの答え（1 度だけ聞く。`null` はまだ聞いていない。第62.18.6節）。 */
+export type ProjectCalendarChoice = 'yes' | 'no' | null;
 
 /** 作業か節目 1 つ（第62.5節）。 */
 export interface ProjectTask {
@@ -127,11 +152,11 @@ export interface ProjectLink {
 }
 
 /** 記録の種類（第62.13節）。 */
-export type ProjectEventKind = 'report' | 'comment' | 'change' | 'check' | 'meeting' | 'delay' | 'plan' | 'away' | 'linked' | 'weekly' | 'retro';
+export type ProjectEventKind = 'report' | 'comment' | 'change' | 'check' | 'meeting' | 'delay' | 'plan' | 'away' | 'linked' | 'weekly' | 'retro' | 'consult';
 
 /** 記録の種類の呼び方。 */
 export const PROJECT_EVENT_KIND_LABELS: Record<ProjectEventKind, string> = {
-  report: '報告', comment: 'やり取り', change: '変更', check: '聞き取り', meeting: '会議', delay: '遅れ', plan: '計画', away: '休み・引き継ぎ', linked: '結んだもの', weekly: '週の報告', retro: '振り返り',
+  report: '報告', comment: 'やり取り', change: '変更', check: '聞き取り', meeting: '会議', delay: '遅れ', plan: '計画', away: '休み・引き継ぎ', linked: '結んだもの', weekly: '週の報告', retro: '振り返り', consult: '相談',
 };
 
 /** 記録 1 つ。 */

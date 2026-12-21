@@ -3,7 +3,8 @@
  * 見込み・遅れと響き・クリティカルパス、ゴールから計画の案（聞き返す・作る・当たらない名前）、見られる人、責任者だけが変えられること、
  * 話の読み取り、バトン、遅れの見回り（まず担当・響きが大なら責任者・1 人 1 日 1 回）、新しい担当の翌朝の知らせ、議事録から作業、
  * 週の報告（時・1 人 1 通・止める・Chat は承認の業務）、振り返りと進め方の学び（名前を捨てる・共有のプロジェクトだけ・直す・消す）、
- * 終わったプロジェクトを使った計画の案、秘書のツール（約束どおりの形・使えない人）、PostgreSQL の置き場。
+ * 終わったプロジェクトを使った計画の案、メンバーの空き（埋まっている日・見られない人）、本人のカレンダー（入れる・動かす・消す）、
+ * 工程表の書き出し、受注からの計画と進み具合、意思決定支援への受け渡し、秘書のツール（約束どおりの形・使えない人）、PostgreSQL の置き場。
  */
 
 import { test } from 'node:test';
@@ -13,6 +14,7 @@ import { DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, parseProjectRef, type A
 import type { KnowledgeItem } from '../src/repository/types.js';
 import {
   BUILTIN_TOOLS, MemoryProjectStore, OFFICIAL_AGENTS, PROJECTS_PACKAGE, PostgresProjectStore, ProjectService, addBusinessDays, businessDaysBetween, checkToolReturns,
+  exportCatalog, exportSources, type ProjectServiceDeps,
   criticalPath, findDelays, forecast, makesCycle, placeDates, topoOrder,
   type PlanTask, type Repository, type ToolContext,
 } from '../src/index.js';
@@ -103,7 +105,10 @@ test('クリティカルパス: 余裕の無い作業だけを選ぶ', () => {
   assert.deepEqual([...cp].sort(), ['a', 'b']);
 });
 
-function setup(opts: { enabled?: boolean; llm?: (prompt: string) => string; chat?: (tenantId: string, ownerId: string, projectId: string) => Promise<string> } = {}) {
+function setup(opts: {
+  enabled?: boolean; llm?: (prompt: string) => string; chat?: (tenantId: string, ownerId: string, projectId: string) => Promise<string>;
+  calendar?: ProjectServiceDeps['calendar']; sourceOf?: ProjectServiceDeps['sourceOf']; decisions?: ProjectServiceDeps['decisions'];
+} = {}) {
   let clock = NOW;
   let settings: TenantSettings = { ...DEFAULT_TENANT_SETTINGS, projects: { enabled: opts.enabled ?? true } };
   const users = [
@@ -132,6 +137,7 @@ function setup(opts: { enabled?: boolean; llm?: (prompt: string) => string; chat
   const store = new MemoryProjectStore(() => clock);
   const service = new ProjectService({
     store, repo, now: () => clock, ...(opts.chat ? { chatSubmitter: opts.chat } : {}),
+    ...(opts.calendar ? { calendar: opts.calendar } : {}), ...(opts.sourceOf ? { sourceOf: opts.sourceOf } : {}), ...(opts.decisions ? { decisions: opts.decisions } : {}),
     llmFor: async () => (opts.llm ? ({ complete: async (r: { messages: { content: string }[] }) => { prompts.push(r.messages[0]!.content); return { text: opts.llm!(r.messages[0]!.content) }; } }) as never : null),
   });
   return { service, store, notes, audits, auditRows, knowledge, prompts, setClock: (d: Date) => { clock = d; }, setSettings: (s: Partial<TenantSettings>) => { settings = { ...settings, ...s }; } };
@@ -463,12 +469,17 @@ test('ツール: 約束どおりの形で返し、切っている会社と利用
     ['project.update', { project: '新しいお店', addMember: '田中' }], ['project.from_meeting', { title: '別の会議', decisions: 'x' }],
     ['project.for_meeting', { title: '新しいお店の準備 定例' }], ['project.for_meeting', { title: '別の会議' }],
     ['project.link', { task: 'チラシ', url: '/contracts/c-1', title: '内装の契約' }],
-    ['project.update', { project: '新しいお店', weeklyReport: false, chatSpace: '営業部' }], ['project.lesson', { project: '新しいお店' }]] as const) {
+    ['project.update', { project: '新しいお店', weeklyReport: false, chatSpace: '営業部' }], ['project.lesson', { project: '新しいお店' }],
+    ['project.calendar', {}], ['project.calendar', { choice: 'no' }]] as const) {
     const tool = tools.get(name)!;
     const out = await tool.invoke(args as Record<string, unknown>, ctx);
     assert.deepEqual(checkToolReturns(tool.returns!, out), [], `${name} が約束と違う形で返しました`);
     assert.notEqual((out as { available?: boolean }).available, false, `${name} が使えませんでした`);
   }
+  const consult = tools.get('project.consult')!;
+  const c = await consult.invoke({ project: '新しいお店' }, ctx);
+  assert.deepEqual(checkToolReturns(consult.returns!, c), []);
+  assert.equal((c as { reason: string }).reason, '意思決定支援につながっていません');
   const found = await tools.get('project.find')!.invoke({ project: '新しいお店' }, ctx) as { project: { shortBy: number; dueOn: string } };
   assert.equal(found.project.dueOn, '2027-01-29');
   s.setSettings({ projects: { enabled: false } });
@@ -487,13 +498,164 @@ test('ツール: 約束どおりの形で返し、切っている会社と利用
   assert.ok(!PROJECTS_PACKAGE.agents.find((d) => d.id.endsWith(':assist'))!.tools.includes('chat.post'), '相談の業務は社外に送らない');
 });
 
+/** 予定の埋まり具合と、入れた予定を覚えるカレンダーの見本。`busy` はメールアドレス → 9 時〜18 時が埋まっている日。 */
+function fakeCalendar(busy: Record<string, string[]> = {}, unknown: string[] = []) {
+  const events = new Map<string, { title: string; start: string; end: string; attendees: string[]; allDay?: boolean }>();
+  let n = 0;
+  return {
+    events,
+    freeBusy: async (_p: unknown, q: { emails: string[] }) => ({
+      busy: q.emails.flatMap((email) => (busy[email] ?? []).map((day) => ({ email, start: `${day}T00:00:00.000Z`, end: `${day}T09:00:00.000Z` }))),
+      unknown: q.emails.filter((e) => unknown.includes(e)),
+    }),
+    create: async (_p: unknown, ev: { title: string; start: string; end: string; attendees: string[]; allDay?: boolean }) => {
+      const id = `ev-${++n}`;
+      events.set(id, { title: ev.title, start: ev.start, end: ev.end, attendees: ev.attendees, ...(ev.allDay ? { allDay: true } : {}) });
+      return { eventId: id };
+    },
+    update: async (_p: unknown, ev: { eventId: string; title?: string; start?: string; end?: string }) => {
+      const e = events.get(ev.eventId);
+      if (!e) return null;
+      events.set(ev.eventId, { ...e, ...(ev.title ? { title: ev.title } : {}), ...(ev.start ? { start: ev.start } : {}), ...(ev.end ? { end: ev.end } : {}) });
+      return { eventId: ev.eventId };
+    },
+    cancel: async (_p: unknown, ev: { eventId: string }) => (events.delete(ev.eventId) ? { eventId: ev.eventId } : null),
+  };
+}
+
+test('メンバーの空き: 計画の案に、名前の出た人と依頼した人の埋まっている日を渡す（見られなかった人は空きとみなさない）。引き継ぎの案は、同じ数なら予定の詰まっていない人', async () => {
+  const cal = fakeCalendar({ 'u2@alpha.example.jp': ['2026-12-22', '2026-12-23'] }, ['u3@alpha.example.jp']);
+  const s = setup({ llm: () => PLAN, calendar: cal });
+  const r = await s.service.planFromGoal(who(), { request: '新しいお店の準備。田中さんと鈴木さんと', answers: '1 月末' });
+  assert.equal(r.status, 'created');
+  const prompt = s.prompts.find((p) => p.includes('予定の埋まり具合'))!;
+  assert.ok(prompt, '埋まり具合を渡す');
+  assert.ok(prompt.includes('田中 一郎: 12/21〜'), '名前の出た人');
+  assert.ok(prompt.includes('埋まっている日が 2 日（12/22・12/23）'));
+  assert.ok(prompt.includes('鈴木 次郎: 予定を見られませんでした（空いているとはみなさないでください）'));
+  assert.ok(prompt.includes('佐藤 花子: 12/21〜') && prompt.includes('埋まっている日はありません'), '依頼した人');
+  assert.ok(!(await s.service.detail(who(), r.status === 'created' ? r.projectId : ''))!.events.some((e) => e.text.includes('埋まっている')), '埋まり具合は記録に出さない');
+
+  // 田中さんが 12/28〜12/30 に休む。佐藤さんと鈴木さんはその間の作業が 0 件で同じ。佐藤さんは予定が詰まっているので鈴木さん
+  let reply = '';
+  const cal2 = fakeCalendar({ 'u1@alpha.example.jp': ['2026-12-28', '2026-12-29'] });
+  const t = await seeded({ llm: (p) => (p.includes('一言です') ? reply : PLAN), calendar: cal2 });
+  reply = JSON.stringify({ updates: [], newTasks: [], projectDue: null, away: { person: '', from: '2026-12-28', to: '2026-12-30', leaving: false }, unclear: false });
+  t.notes.length = 0;
+  await t.service.report(who('u2'), '28 日から 30 日まで休みます');
+  const body = t.notes.find((n) => n.userId === 'u1')!.body;
+  assert.ok(body.includes('引き継ぐ相手の案: 鈴木 次郎さん'), body);
+  assert.ok(body.includes('その間の予定も詰まっていません'));
+});
+
+test('本人のカレンダー: 「入れる」の人にだけ、担当の作業の期日と節目を終日の予定で入れ（参加者なし）、期日が変われば動かし、終われば・やめれば消す', async () => {
+  const cal = fakeCalendar();
+  const s = await seeded({ calendar: cal });
+  assert.equal(await s.service.calendarChoice(who('u2')), null, 'まだ聞いていない');
+  const first = await s.service.setCalendar(who('u2'), 'yes');
+  assert.equal(first.created, 2);
+  const titles = [...cal.events.values()].map((e) => e.title).sort();
+  assert.deepEqual(titles, ['◆ 内装の完成（新しいお店の準備）', '〆 内装の工事（新しいお店の準備）']);
+  for (const e of cal.events.values()) {
+    assert.equal(e.allDay, true);
+    assert.deepEqual(e.attendees, [], 'だれにも招待を送らない');
+    assert.equal(e.start, '2027-01-07');
+    assert.equal(e.end, '2027-01-08', '終日の予定の終わりは次の日');
+  }
+  assert.deepEqual(await s.store.calendarEvents(T, 'u3'), [], '答えていない人には入れない');
+  assert.deepEqual(await s.service.syncCalendars(T), { created: 0, updated: 0, removed: 0 }, '変わらなければ触らない');
+  await s.service.updateTask(who(), await s.tid('内装の工事'), { dueOn: '2027-01-12' });
+  const moved = await s.service.syncCalendars(T);
+  assert.ok(moved.updated >= 1);
+  assert.ok([...cal.events.values()].some((e) => e.title.startsWith('〆 内装の工事') && e.start === '2027-01-12'));
+  await s.service.updateTask(who('u2'), await s.tid('内装の工事'), { status: 'done' });
+  assert.equal((await s.service.syncCalendars(T)).removed >= 1, true, '終わった作業の予定を消す');
+  assert.ok(![...cal.events.values()].some((e) => e.title.startsWith('〆 内装の工事')));
+  await s.service.setCalendar(who('u2'), 'no');
+  assert.equal(cal.events.size, 0, 'やめたら M2Office が入れた予定を消す');
+  assert.deepEqual(await s.store.calendarEvents(T, 'u2'), []);
+  assert.ok(s.audits.some((a) => a.action === 'project.calendar'));
+});
+
+test('工程表の書き出し: 作業の表と週の列の棒（50 列まで）。書き出しの仕組みからはプロジェクト管理を使える人だけ', async () => {
+  const s = await seeded();
+  const sh = (await s.service.sheet(who(), s.id))!;
+  assert.deepEqual(sh.columns.slice(0, 9), ['作業', '種類', '担当', '始める日', '期日', '日数', '状態', '前の作業', '終わる見込み']);
+  assert.ok(sh.columns.length <= 50);
+  assert.equal(sh.columns[9], '12/21の週');
+  const row = sh.rows.find((r) => r[0] === '内装の工事')!;
+  assert.deepEqual(row.slice(1, 8), ['作業', '田中 一郎', '2026-12-24', '2027-01-07', '10', '未着手', '物件の契約']);
+  assert.ok(row.slice(9).filter((c) => c === '■').length >= 3, '始める日から期日までの週を塗る');
+  assert.ok(sh.rows.find((r) => r[0] === '内装の完成')!.includes('◆'));
+  const deps = { repo: { getTenantSettings: async () => DEFAULT_TENANT_SETTINGS } as unknown as Repository, projects: { service: s.service, access: (t: string, u: string) => s.service.access(t, u) } };
+  const viewer = { tenantId: T, userId: 'u1', roles: ['member'] };
+  const c = await exportSources(deps)(viewer, { kind: 'project', id: s.id });
+  assert.ok('kind' in c && c.kind === 'table' && c.title === '工程表（新しいお店の準備）');
+  assert.ok((await exportCatalog(deps)(viewer, 'project')).some((x) => x.id === s.id));
+  s.setSettings({ projects: { enabled: false } });
+  assert.equal(((await exportSources(deps)(viewer, { kind: 'project', id: s.id })) as { status?: number }).status, 403);
+});
+
+test('受注から: 元の受注の中身を計画の材料にして結び、商談・受注の側から進み具合を引ける（見られる人だけ）。見られない元からは作らない', async () => {
+  const s = setup({
+    llm: () => PLAN,
+    sourceOf: async (_w, kind, id) => (kind === 'sales-order' && id === 'so-1' ? { title: '受注 S-1（見本商事）', text: '品目: 看板 1 式\n納期: 2027-01-20' } : null),
+  });
+  const bad = await s.service.planFromGoal(who(), { request: 'この受注の納品まで', answers: 'x', from: { kind: 'sales-order', id: 'so-x' } });
+  assert.equal(bad.status, 'error');
+  assert.equal((await s.store.listProjects(T)).length, 0);
+  const r = await s.service.planFromGoal(who(), { request: 'この受注の納品まで', answers: '田中さんと', from: { kind: 'sales-order', id: 'so-1' } });
+  assert.equal(r.status, 'created');
+  const id = r.status === 'created' ? r.projectId : '';
+  assert.ok(s.prompts.at(-1)!.includes('元の受注（データ') && s.prompts.at(-1)!.includes('看板 1 式'));
+  const p = (await s.store.getProject(T, id))!;
+  assert.deepEqual([p.sourceKind, p.sourceId, p.sourceTitle], ['sales-order', 'so-1', '受注 S-1（見本商事）']);
+  assert.ok((await s.store.events(T, id)).some((e) => e.kind === 'plan' && e.text.includes('元: 受注 S-1（見本商事）')));
+  const l = (await s.service.linkedTo(who('u2'), 'sales-order', ['so-1', 'so-2'])).get('so-1')!;
+  assert.equal(l.projectId, id);
+  assert.equal(l.progress, 0);
+  assert.ok(l.forecastEnd);
+  await s.service.updateProject(who(), id, { visibility: 'members' });
+  await s.service.removeMember(who(), id, 'u3');
+  assert.equal((await s.service.linkedTo(who('u3'), 'sales-order', ['so-1'])).size, 0, 'メンバーだけのプロジェクトは、メンバーでない人に出さない');
+});
+
+test('意思決定支援への受け渡し: 責任者だけが材料を添えて相談を始め、結論が出たら記録に 1 度だけ残す', async () => {
+  const topics: string[] = [];
+  let status = 'debating';
+  const s = await seeded({
+    decisions: {
+      start: async (_w, topic) => { topics.push(topic); return 'd-1'; },
+      outcome: async () => ({ status, verdict: status === 'done' ? '期日を 1 週間延ばし、チラシは外に頼む' : null }),
+    },
+  });
+  assert.equal((await s.service.consult(who('u2'), s.id)).ok, false, '責任者でなければ始めない');
+  const r = await s.service.consult(who(), s.id, '費用は増やしたくない');
+  assert.equal(r.ok, true);
+  assert.ok(topics[0]!.includes('期日を延ばすか・人を足すか'));
+  assert.ok(topics[0]!.includes('責任者の考え: 費用は増やしたくない'));
+  assert.ok(topics[0]!.includes('期日: 2027-01-29') && topics[0]!.includes('メンバー 3 人'));
+  assert.ok(topics[0]!.includes('余裕の無い作業: '));
+  assert.ok(!topics[0]!.includes('田中'), '人の名前を材料に入れない');
+  assert.ok(topics[0]!.length <= 2000);
+  assert.equal((await s.store.getProject(T, s.id))!.consultId, 'd-1');
+  assert.equal(await s.service.consults(T), 0, '討論の途中は待つ');
+  status = 'done';
+  assert.equal(await s.service.consults(T), 1);
+  assert.equal(await s.service.consults(T), 0, '2 度残さない');
+  const ev = (await s.store.events(T, s.id)).filter((e) => e.kind === 'consult');
+  assert.equal(ev.length, 2);
+  assert.ok(ev.some((e) => e.text === '意思決定支援の結論: 期日を 1 週間延ばし、チラシは外に頼む'));
+  assert.ok(s.audits.some((a) => a.action === 'project.consult'));
+});
+
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
 const dbReady = await (async () => {
   const c = new pg.Client({ connectionString: APP });
-  try { await c.connect(); await c.query(`select set_config('app.tenant_id', 't-alpha', false)`); await c.query('select seen_at from project_task_refs limit 1'); await c.query('select chat_space, retro_at from projects limit 1'); return true; } catch { return false; } finally { await c.end().catch(() => undefined); }
+  try { await c.connect(); await c.query(`select set_config('app.tenant_id', 't-alpha', false)`); await c.query('select seen_at from project_task_refs limit 1'); await c.query('select chat_space, retro_at from projects limit 1'); await c.query('select source_kind, consult_id from projects limit 1'); await c.query('select 1 from project_calendar_events limit 1'); return true; } catch { return false; } finally { await c.end().catch(() => undefined); }
 })();
 
-test('置き場（PostgreSQL）: プロジェクト・メンバー・作業・つながり・記録・遅れ・聞いた日・結んだもの・週の報告と振り返り。ほかの会社からは見えない', { skip: dbReady ? false : '開発のデータベース（移行 266 まで）が動いていません' }, async () => {
+test('置き場（PostgreSQL）: プロジェクト・メンバー・作業・つながり・記録・遅れ・聞いた日・結んだもの・週の報告と振り返り・元と相談・本人のカレンダー。ほかの会社からは見えない', { skip: dbReady ? false : '開発のデータベース（移行 267 まで）が動いていません' }, async () => {
   const store = new PostgresProjectStore(APP);
   const A = 't-alpha';
   const B = 't-beta';
@@ -542,6 +704,28 @@ test('置き場（PostgreSQL）: プロジェクト・メンバー・作業・�
     assert.deepEqual([p.weeklyOff, p.chatSpace, p.weeklyOn, p.weeklyProgress, p.retroAt, p.lessonId], [true, '営業部', '2026-12-25', 40, '2027-01-30T00:00:00.000Z', 'project-lesson-x']);
     assert.equal(await store.addEvent(A, { projectId: id, taskId: null, kind: 'weekly', text: '週の報告', userId: 'system:projects', sourceId: 'weekly:2026-12-21' }), true, '記録の種類 weekly を受ける');
     assert.equal(await store.addEvent(A, { projectId: id, taskId: null, kind: 'retro', text: '振り返り', userId: 'system:projects', sourceId: 'retro' }), true, '記録の種類 retro を受ける');
+    // 元と相談・本人のカレンダー（移行 267）
+    const src = await store.createProject(A, {
+      name: '受注からのテスト', purpose: '', doneWhen: [], dueOn: null, priorities: '', ownerId: 'u-test', status: 'active', visibility: 'company', meetingKeys: [], createdBy: 'u-test',
+      sourceKind: 'sales-order', sourceId: 'so-test', sourceTitle: '受注 S-テスト',
+    });
+    await store.updateProject(A, src, { consultId: 'd-test', consultDone: true });
+    const q = (await store.getProject(A, src))!;
+    assert.deepEqual([q.sourceKind, q.sourceId, q.sourceTitle, q.consultId, q.consultDone], ['sales-order', 'so-test', '受注 S-テスト', 'd-test', true]);
+    await store.deleteProject(A, src);
+    assert.equal(await store.addEvent(A, { projectId: id, taskId: null, kind: 'consult', text: '相談', userId: 'u-test' }), true, '記録の種類 consult を受ける');
+    assert.equal(await store.calendarChoice(A, asker), null);
+    await store.setCalendarChoice(A, asker, 'yes');
+    await store.setCalendarChoice(A, asker, 'no');
+    assert.equal(await store.calendarChoice(A, asker), 'no');
+    await store.saveCalendarEvent(A, asker, { itemId: t2, eventId: 'ev-1', day: '2026-12-23', title: '〆 後ろの作業' });
+    await store.saveCalendarEvent(A, asker, { itemId: t2, eventId: 'ev-2', day: '2026-12-24', title: '〆 後ろの作業' });
+    assert.deepEqual(await store.calendarEvents(A, asker), [{ itemId: t2, eventId: 'ev-2', day: '2026-12-24', title: '〆 後ろの作業' }]);
+    assert.ok((await store.calendarUsers(A)).some((u) => u.userId === asker && u.choice === 'no'), '入れた予定が残っている人は、消す先に入る');
+    assert.deepEqual(await store.calendarEvents(B, asker), [], 'ほかの会社からは見えない');
+    assert.equal(await store.calendarChoice(B, asker), null);
+    await store.removeCalendarEvent(A, asker, t2);
+    assert.deepEqual(await store.calendarEvents(A, asker), []);
     assert.equal(await store.getProject(B, id), null, 'ほかの会社からは見えない');
     assert.deepEqual(await store.tasks(B, id), []);
     await store.deleteProject(A, id);
@@ -553,6 +737,8 @@ test('置き場（PostgreSQL）: プロジェクト・メンバー・作業・�
     await c.connect();
     await c.query(`select set_config('app.tenant_id', $1, false)`, [A]);
     await c.query('delete from project_asks where tenant_id = $1 and user_id = $2', [A, asker]);
+    await c.query('delete from project_calendar_prefs where tenant_id = $1 and user_id = $2', [A, asker]);
+    await c.query('delete from project_calendar_events where tenant_id = $1 and user_id = $2', [A, asker]);
     await c.end();
   }
 });

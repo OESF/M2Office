@@ -194,6 +194,7 @@ Word と Excel は、この体裁の Google ドキュメントとスプレッド
 | 3 | 予約（第37章） | 画面に出している期間の予約の一覧（92 日まで） | スプレッドシート・Excel・PDF |
 | 3 | ダッシュボードの「集計」（第6.7節） | 集計の表（**未実装**。第52.14節の残り） | スプレッドシート・Excel |
 | 3 | 拡張機能のアプリ（第50章）・名刺（第27章） | いまの CSV・Excel と同じ中身 | スプレッドシート（いまの書き出しに足す） |
+| 3 | プロジェクト管理（第62章。第 0.769.0 版） | 工程表（作業の表と、週の列の棒。第62.18.7節） | スプレッドシート・Excel・PDF |
 
 対象にしないもの: メールの本文（メールの業務で扱う）・会社の知識（取り込む側）・サイネージ・ダッシュボードの「いま」・人事・給与の区画のもの（人事区画の中の書き出しのまま。第16.3節）。
 
@@ -236,8 +237,8 @@ Word と Excel は、この体裁の Google ドキュメントとスプレッド
 | `GET /v1/exports/options?kind=…&id=…` | その報告で選べる形・前回の選び方・書き出し済みのファイル・フォルダを選べるか（API キーと接続の有無） |
 | `GET /v1/exports/picker` | フォルダを選ぶ画面に渡す、`drive.file` だけに絞ったトークンと API キー（第41.19.2節と同じ作り） |
 
-`source.kind` は報告の種類（`artifact`・`secretary-answer`・`effect-report`・`competitor-report`・`competitor-list`・`subsidy-list`・`subsidy`・`decision-report`・`web-review`・`brief`・`service-report`・`contracts`・`inquiries`・`reservations`・`extension-table`・`cards`。集計の `dashboard-summary` は残り）である。
-`id` は報告の ID。成果物は「実行の ID:成果物の ID」、Web の月の便りは月（`2026-11`）、予約は「始まりの日~終わりの日」、拡張機能の表は「拡張機能の ID/表の鍵」、一覧は `current`。種類ごとに、本文を組み立てる関数を `core` に 1 つずつ置く（報告の中身を Markdown か表に直す）。HTTP は `api` に置く（第20.5節）。
+`source.kind` は報告の種類（`artifact`・`secretary-answer`・`effect-report`・`competitor-report`・`competitor-list`・`subsidy-list`・`subsidy`・`decision-report`・`web-review`・`brief`・`service-report`・`contracts`・`inquiries`・`reservations`・`extension-table`・`cards`・`project`。集計の `dashboard-summary` は残り）である。
+`id` は報告の ID。成果物は「実行の ID:成果物の ID」、Web の月の便りは月（`2026-11`）、予約は「始まりの日~終わりの日」、工程表はプロジェクトの ID、拡張機能の表は「拡張機能の ID/表の鍵」、一覧は `current`。種類ごとに、本文を組み立てる関数を `core` に 1 つずつ置く（報告の中身を Markdown か表に直す）。HTTP は `api` に置く（第20.5節）。
 
 残すもの: 表 `report_exports`（会社・人・報告の種類と ID・形・置き場の種類とフォルダの ID・Google のファイルの ID と URL・社外に届いたか・作った日時・最後に入れ替えた日時）と、人ごとの前回の選び方（個人設定）。
 

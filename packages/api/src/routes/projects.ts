@@ -53,8 +53,15 @@ export function projectsRoute(deps: AppDeps) {
   /** 見られるプロジェクトの一覧（気にするべき順）。`closed=1` で終わったものも。 */
   app.get('/list', async (c) => c.json({ items: await service.list(who(c), { includeClosed: c.req.query('closed') === '1' }) }));
 
-  /** 自分の作業（すべてのプロジェクト）。 */
-  app.get('/mine', async (c) => c.json({ items: await service.myTasks(who(c)) }));
+  /** 自分の作業（すべてのプロジェクト）と、期日と節目をカレンダーに入れるかの答え（まだ聞いていなければ `null`。第62.18.6節）。 */
+  app.get('/mine', async (c) => c.json({ items: await service.myTasks(who(c)), calendar: await service.calendarChoice(who(c)) }));
+
+  /** 自分の作業の期日と節目を、自分のカレンダーに入れるか決める（`choice` は `yes`・`no`。第62.18.6節）。 */
+  app.put('/calendar', async (c) => {
+    const choice = (await body(c))['choice'];
+    if (choice !== 'yes' && choice !== 'no') return c.json({ error: 'yes か no を選んでください' }, 400);
+    return c.json(await service.setCalendar(who(c), choice));
+  });
 
   /**
    * プロジェクトを足す。`request` があれば AI がゴールから計画の案を作り（足りなければ `questions` を返す）、

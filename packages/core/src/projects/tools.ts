@@ -162,13 +162,16 @@ export const projectPlan: Tool = {
   description: [
     '新しいプロジェクトを始める頼みのときに呼ぶ。request に頼みの文をそのまま渡す。',
     'questions が返ったら、プロジェクトはまだ作られていない。聞くことをそのまま聞き返し、答えを answers に入れて、もう一度 request と一緒に呼ぶ（2 回目は聞き返さない）。',
-    'created のとき、期日（dueOn）に対して終わる見込み（finish）が遅ければ shortBy に足りない営業日が入る。数字はそのまま伝える',
+    'created のとき、期日（dueOn）に対して終わる見込み（finish）が遅ければ shortBy に足りない営業日が入る。数字はそのまま伝える。',
+    '「この受注の納品までをプロジェクトにして」のように、顧客管理の商談か販売の受注から作る頼みなら、dealId（crm のツールが返す商談の ID）か orderId（販売の受注の ID）を渡す。中身がゴールの材料になり、プロジェクトに結ばれる',
   ].join(''),
   args: {
     properties: {
       request: { type: 'string', description: '頼みの文（プロジェクトの中身・期日・メンバー）' },
       answers: { type: 'string', description: '聞き返したことへの答え（2 回目に呼ぶとき）' },
       membersOnly: { type: 'boolean', description: 'メンバーだけが見られるようにする（「メンバーだけで」「社内には内緒で」と言われたとき）' },
+      dealId: { type: 'string', description: '元にする顧客管理の商談の ID（商談から作るとき）' },
+      orderId: { type: 'string', description: '元にする販売の受注の ID（受注から作るとき）' },
     },
     required: ['request'],
   },
@@ -189,7 +192,10 @@ export const projectPlan: Tool = {
     const service = await serviceOf(ctx);
     if (!service) return UNAVAILABLE;
     const visibility: ProjectVisibility = args['membersOnly'] === true ? 'members' : 'company';
-    const r = await service.planFromGoal(who(ctx), { request: str(args['request']), answers: str(args['answers']), visibility });
+    const dealId = str(args['dealId']);
+    const orderId = str(args['orderId']);
+    const from = dealId ? { kind: 'crm-deal' as const, id: dealId } : orderId ? { kind: 'sales-order' as const, id: orderId } : undefined;
+    const r = await service.planFromGoal(who(ctx), { request: str(args['request']), answers: str(args['answers']), visibility, ...(from ? { from } : {}) });
     if (r.status === 'error') return { available: false, reason: r.reason };
     if (r.status === 'questions') return { available: true, status: 'questions', questions: r.questions };
     return {
@@ -557,7 +563,75 @@ export const projectWeeklyPost: Tool = {
   },
 };
 
+/**
+ * 自分の作業の期日と節目を、自分のカレンダーに入れるか決める（第62.18.6節。Q-629）。
+ *
+ * @remarks 危険度 `write-internal`（本人のカレンダーだけに、参加者なしの終日の予定を入れる。だれにも招待を送らない）
+ */
+export const projectCalendar: Tool = {
+  name: 'project.calendar',
+  risk: 'write-internal',
+  activityLabel: 'カレンダーへの入れ方を変えています',
+  helpText: '自分が担当の作業の期日と、メンバーのプロジェクトの節目を、自分のカレンダーに終日の予定で入れるか決めます',
+  description: [
+    '「作業の期日をカレンダーに入れて」「カレンダーに入れないで」と頼まれたときに呼ぶ。入れるなら choice を yes、やめるなら no。',
+    'choice を省くと、いまの答え（yes・no・まだ聞いていなければ空）だけを返す。入れるのは本人のカレンダーだけで、だれにも招待は送らない。やめると M2Office が入れた予定を消す',
+  ].join(''),
+  args: { properties: { choice: { type: 'string', enum: ['yes', 'no'], description: 'yes（入れる）・no（入れない）' } } },
+  returns: {
+    properties: {
+      ...common('available', 'reason'),
+      choice: opt(rStr('いまの答え（yes・no・まだ聞いていなければ空）')),
+      created: opt(rNum('入れた予定の数')), updated: opt(rNum('動かした予定の数')), removed: opt(rNum('消した予定の数')),
+    },
+  },
+  async invoke(args, ctx) {
+    const service = await serviceOf(ctx);
+    if (!service) return UNAVAILABLE;
+    const c = str(args['choice']);
+    if (c !== 'yes' && c !== 'no') return { available: true, choice: (await service.calendarChoice(who(ctx))) ?? '' };
+    const r = await service.setCalendar(who(ctx), c);
+    return { available: true, choice: c, ...r };
+  },
+};
+
+/**
+ * 期日を延ばすか人を足すかなどを、意思決定支援に相談する（責任者だけ。第62.18.9節。Q-631）。
+ *
+ * @remarks 危険度 `write-internal`（意思決定支援の相談を 1 つ始める。討論は AI を使う）
+ */
+export const projectConsult: Tool = {
+  name: 'project.consult',
+  risk: 'write-internal',
+  activityLabel: '意思決定支援に相談しています',
+  helpText: '期日に間に合わない・大きな遅れがあるとき、期日を延ばすか人を足すかなどを、材料を添えて意思決定支援に相談します（責任者だけ）',
+  description: [
+    '責任者が「期日を延ばすか人を足すか相談したい」「どうするか討論して」と頼んだときだけ呼ぶ（自分からは呼ばない）。',
+    'ゴール・期日に足りない日数・遅れと打ち手の案・余裕の無い作業・メンバーの数は、こちらで集めて添える。note に責任者の考えや気にしていることを入れる。',
+    '始めたら、討論が終わると知らせが届き、結論はプロジェクトの記録に残ると伝える。期日を変えるのは、これまでどおり責任者',
+  ].join(''),
+  args: {
+    properties: {
+      project: { type: 'string', description: 'プロジェクトの名前' },
+      note: { type: 'string', description: '責任者の考え・気にしていること（無ければ省く）' },
+    },
+    required: ['project'],
+  },
+  returns: { properties: { ...common('available', 'reason', 'candidates'), name: opt(rStr('プロジェクトの名前', { label: true })), path: opt(rStr('意思決定支援の画面の場所')) } },
+  async invoke(args, ctx) {
+    const service = await serviceOf(ctx);
+    if (!service) return UNAVAILABLE;
+    const f = await service.find(who(ctx), str(args['project']));
+    if (!f.project) {
+      return f.candidates.length ? { available: true, candidates: f.candidates.map((p) => ({ id: p.id, label: p.name })) } : { available: false, reason: 'プロジェクトが見つかりません' };
+    }
+    const r = await service.consult(who(ctx), f.project.id, str(args['note']));
+    return r.ok ? { available: true, name: r.name, path: '/decisions' } : { available: false, reason: r.reason };
+  },
+};
+
 /** プロジェクト管理のツール（組み込みのツールに足す）。 */
 export const PROJECT_TOOLS: Tool[] = [
   projectFind, projectMine, projectPlan, projectReport, projectUpdate, projectFromMeeting, projectBrief, projectForMeeting, projectLink, projectLesson, projectWeeklyPost,
+  projectCalendar, projectConsult,
 ];

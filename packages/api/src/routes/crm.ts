@@ -9,7 +9,7 @@
 
 import { Hono, type Context } from 'hono';
 import { AI_NOT_CONFIGURED_MESSAGE, CRM_FOLLOWUP_MAIL, aiAvailable, enqueueJob, withAiUsage } from '@m2office/core';
-import { CRM_ACCOUNT_STATUS_LABELS, CRM_LOST_REASON_LABELS, CRM_MANUAL_EVENT_KINDS, type CrmAccountStatus, type CrmLostReason, type CrmManualEventKind } from '@m2office/shared';
+import { CRM_ACCOUNT_STATUS_LABELS, CRM_LOST_REASON_LABELS, CRM_MANUAL_EVENT_KINDS, type CrmAccountStatus, type CrmLostReason, type CrmManualEventKind, type ProjectLinkedInfo } from '@m2office/shared';
 import type { AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
 
@@ -32,6 +32,12 @@ export function crmRoute(deps: AppDeps) {
   };
   const body = (c: Context<AppEnv>) => c.req.json<Record<string, unknown>>().then((b) => (b && typeof b === 'object' ? b : {})).catch(() => ({} as Record<string, unknown>));
   const badId = (c: Context<AppEnv>) => c.json({ error: '見つかりません' }, 404);
+  /** 商談に結んだプロジェクトの進み具合（プロジェクト管理を使えて、見られるものだけ。第62.18.8節）。 */
+  const linked = async (c: Context<AppEnv>, dealIds: string[]): Promise<Record<string, ProjectLinkedInfo>> => {
+    const w = who(c);
+    if (!dealIds.length || !(await deps.projects.access(w.tenantId, w.userId).catch(() => null))) return {};
+    return Object.fromEntries(await deps.projects.linkedTo(w, 'crm-deal', dealIds).catch(() => new Map<string, ProjectLinkedInfo>()));
+  };
 
   app.use('*', async (c, next) => {
     const w = who(c);
@@ -64,7 +70,7 @@ export function crmRoute(deps: AppDeps) {
     if (!ID.test(id)) return badId(c);
     const d = await service.detail(who(c), id);
     if (!d) return badId(c);
-    return c.json({ ...d, merged: await service.mergedInto(who(c), d.account.id) });
+    return c.json({ ...d, merged: await service.mergedInto(who(c), d.account.id), projects: await linked(c, d.deals.map((x) => x.id)) });
   });
 
   /** お客様を直す（名前・状態・担当）。 */
@@ -141,7 +147,7 @@ export function crmRoute(deps: AppDeps) {
   app.get('/deals', async (c) => {
     const open = c.req.query('open');
     const r = await service.deals(who(c), open === undefined ? {} : { open: open !== 'false' });
-    return c.json({ ...r, owners: await service.ownerTotals(who(c)) });
+    return c.json({ ...r, owners: await service.ownerTotals(who(c)), projects: await linked(c, r.deals.map((x) => x.id)) });
   });
 
   /** 商談を直す（段階・額・時期・確度・次の一手・結び）。 */

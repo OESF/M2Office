@@ -282,7 +282,7 @@ export class MockWorkspaceConnector implements WorkspaceConnector {
     },
     create: async (
       p: ConnectorPrincipal,
-      ev: { title: string; start: string; end: string; attendees: string[]; location?: string; description?: string },
+      ev: { title: string; start: string; end: string; attendees: string[]; location?: string; description?: string; allDay?: boolean },
     ) => {
       const id = `mock-event-${randomUUID().slice(0, 8)}`;
       const list = this.createdEvents.get(key(p)) ?? [];
@@ -292,7 +292,7 @@ export class MockWorkspaceConnector implements WorkspaceConnector {
     },
     update: async (
       p: ConnectorPrincipal,
-      ev: { eventId: string; title?: string; start?: string; end?: string; attendees?: string[]; location?: string; description?: string },
+      ev: { eventId: string; title?: string; start?: string; end?: string; attendees?: string[]; location?: string; description?: string; allDay?: boolean },
     ) => {
       const created = this.createdEvents.get(key(p)) ?? [];
       const target = created.find((e) => e.id === ev.eventId) ?? this.events(p).find((e) => e.id === ev.eventId);

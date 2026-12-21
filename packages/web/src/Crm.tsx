@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CRM_ACCOUNT_STATUS_LABELS, CRM_EVENT_KIND_LABELS, CRM_LIMITS, CRM_LOST_REASON_LABELS, CRM_MANUAL_EVENT_KINDS,
-  type CrmAccountStatus, type CrmDeal, type CrmFollowup, type CrmLostReason, type CrmManualEventKind, type CrmRecordConsent, type CrmStageSet,
+  type CrmAccountStatus, type CrmDeal, type CrmFollowup, type CrmLostReason, type CrmManualEventKind, type CrmRecordConsent, type CrmStageSet, type ProjectLinkedInfo,
 } from '@m2office/shared';
 import { api, describeError, type CrmAccountDetailView, type CrmAccountRow, type CrmOwnerTotal } from './api.js';
 import { PAGE_SIZE, Pager } from './Pager.js';
@@ -232,7 +232,7 @@ function AccountView({ id, overview, changeKey, onBack, onOpen, onOpenRun }: {
       {d.deals.length > 0 && (
         <section className="crm-stack">
           <h4>商談</h4>
-          {d.deals.map((deal) => <DealRow key={deal.id} deal={deal} stages={overview.stages} onChanged={load} />)}
+          {d.deals.map((deal) => <DealRow key={deal.id} deal={deal} stages={overview.stages} onChanged={load} project={d.projects?.[deal.id]} />)}
         </section>
       )}
 
@@ -270,7 +270,7 @@ function AccountView({ id, overview, changeKey, onBack, onOpen, onOpenRun }: {
 }
 
 /** 商談 1 件（段階・額・時期・確度・結び）。 */
-function DealRow({ deal, stages, onChanged, onOpen }: { deal: CrmDeal; stages: CrmStageSet; onChanged: () => void; onOpen?: () => void }) {
+function DealRow({ deal, stages, onChanged, onOpen, project }: { deal: CrmDeal; stages: CrmStageSet; onChanged: () => void; onOpen?: () => void; project?: ProjectLinkedInfo }) {
   const [note, setNote] = useState<Note>(null);
   const [busy, setBusy] = useState(false);
   const [lost, setLost] = useState<CrmLostReason | ''>('');
@@ -292,6 +292,14 @@ function DealRow({ deal, stages, onChanged, onOpen }: { deal: CrmDeal; stages: C
         <NoteText note={note} />
       </div>
       {editing && <EditDeal deal={deal} busy={busy} onSave={(patch) => save(patch, '商談を直しました')} />}
+      {project && (
+        <div className="row small crm-deal-project">
+          <a className="link" href={`/projects/${encodeURIComponent(project.projectId)}`}>{project.name}</a>
+          <span>進み {project.progress}%</span>
+          <span>終わる見込み {project.forecastEnd ? dayLabel(project.forecastEnd) : '未定'}</span>
+          {project.dueOn && <span>期日 {dayLabel(project.dueOn)}</span>}
+        </div>
+      )}
       <div className="row small">
         <span>見込み {yen(deal.amount, deal.amountEstimated)}</span>
         <span title={deal.probabilityBasis}>確度 {deal.probability}%</span>
@@ -469,11 +477,12 @@ function EditDeal({ deal, busy, onSave }: { deal: CrmDeal; busy: boolean; onSave
 function DealBoard({ changeKey, stages, onOpen }: { changeKey: string; stages: CrmStageSet; onOpen: (accountId: string) => void }) {
   const [deals, setDeals] = useState<CrmDeal[] | null>(null);
   const [owners, setOwners] = useState<CrmOwnerTotal[]>([]);
+  const [projects, setProjects] = useState<Record<string, ProjectLinkedInfo>>({});
   const [stageSet, setStageSet] = useState(stages);
   const [closed, setClosed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(() => {
-    api.crm.deals(closed ? undefined : true).then((r) => { setDeals(r.deals); setOwners(r.owners); setStageSet(r.stages); setError(null); })
+    api.crm.deals(closed ? undefined : true).then((r) => { setDeals(r.deals); setOwners(r.owners); setProjects(r.projects ?? {}); setStageSet(r.stages); setError(null); })
       .catch((e) => setError(describeError(e, '読めませんでした')));
   }, [closed]);
   useEffect(load, [load, changeKey]);
@@ -491,7 +500,7 @@ function DealBoard({ changeKey, stages, onOpen }: { changeKey: string; stages: C
       {deals && deals.length > 0 && groups.filter((g) => g.deals.length > 0).map((g) => (
         <section key={g.stage.key} className="crm-stack">
           <h4>{g.stage.name}<span className="small muted">　{g.deals.length} 件・{yen(g.deals.reduce((n, d) => n + (d.amount ?? 0), 0))}</span></h4>
-          {g.deals.map((d) => <DealRow key={d.id} deal={d} stages={stageSet} onChanged={load} onOpen={() => onOpen(d.accountId)} />)}
+          {g.deals.map((d) => <DealRow key={d.id} deal={d} stages={stageSet} onChanged={load} onOpen={() => onOpen(d.accountId)} project={projects[d.id]} />)}
         </section>
       ))}
       {owners.length > 0 && (

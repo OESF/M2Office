@@ -3,7 +3,7 @@ id: start-crm
 title: 顧客管理
 audience: all
 category: start
-related: [start-secretary, admin-extensions, start-secretary-examples, start-cards, start-inquiries, start-sales-docs]
+related: [start-secretary, admin-extensions, start-secretary-examples, start-cards, start-inquiries, start-sales-docs, start-projects]
 business: crm
 extension: crm
 ---
@@ -62,6 +62,10 @@ extension: crm
 - 状態（見込み・取引中・休眠・取引なし）と担当は、お客様の画面で選び直せます。直したものは、AI が変えなくなります
 - 同じ会社が 2 つに分かれていたら、お客様の画面の「同じ会社」で検索して「同じ会社」を押します。まとめすぎたときは「別の会社」で戻します
 - 商談の段階は、商談の行で選び直せます。「まとまった」「まとまらなかった」も押せます
+
+## プロジェクトにする
+
+まとまった商談の納品までを進めるときは、秘書に「見本商事の受注の納品までをプロジェクトにして」と話すと、[プロジェクト管理](start-projects)で計画の案を作り、商談に結びます。商談の行に、結んだプロジェクトの名前・進んだ割合・終わる見込み・期日が出ます（プロジェクトを見られる人だけ）。自動ではプロジェクトを作りません。
 
 ## 秘書に頼む
 
