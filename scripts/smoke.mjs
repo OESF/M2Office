@@ -1144,13 +1144,13 @@ console.log('\n■ 21b. 会社の接続（MCP を拡張機能から切り離し�
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const url = `http://localhost:${server.address().port}/mcp`;
-  await call('a', '/v1/admin/connections/mcp/crm', { method: 'DELETE' });
+  await call('a', '/v1/admin/connections/mcp/salesdb', { method: 'DELETE' });
 
-  const memberAdd = await call('a', '/v1/admin/connections/mcp', { method: 'POST', body: JSON.stringify({ id: 'crm', url }) }, 'member');
+  const memberAdd = await call('a', '/v1/admin/connections/mcp', { method: 'POST', body: JSON.stringify({ id: 'salesdb', url }) }, 'member');
   memberAdd.status === 403 ? ok('一般の利用者は接続を登録できない（403）') : ng(`登録できてしまう（${memberAdd.status}）`);
-  const added = await call('a', '/v1/admin/connections/mcp', { method: 'POST', body: JSON.stringify({ id: 'crm', name: '顧客管理', url }) });
+  const added = await call('a', '/v1/admin/connections/mcp', { method: 'POST', body: JSON.stringify({ id: 'salesdb', name: '顧客管理', url }) });
   const { body: l1 } = await call('a', '/v1/admin/connections/mcp');
-  const crm = l1.items?.find((x) => x.id === 'crm');
+  const crm = l1.items?.find((x) => x.id === 'salesdb');
   added.status === 201 && crm?.tools?.find((t) => t.name === 'list_deals')?.risk === 'read' && crm.tools.find((t) => t.name === 'create_invoice')?.risk === 'external-send'
     ? ok('URL から登録するとツールの一覧を問い合わせ、読むだけの目印が無いツールは「社外に送る」にする') : ng('登録の結果が違う', JSON.stringify({ added: added.body, crm }));
   const dup = await call('a', '/v1/admin/connections/mcp', { method: 'POST', body: JSON.stringify({ id: 'gmail', url }) });
@@ -1161,34 +1161,34 @@ console.log('\n■ 21b. 会社の接続（MCP を拡張機能から切り離し�
   const AG = `${EXT}:deals`;
   await call('a', `/v1/admin/extensions/${EXT}`, { method: 'DELETE' });
   const data = await skillZip({
-    id: EXT, name: 'deals', title: '確認用: 商談を探す', tools: ['crm.list_deals'], inputs: ['会社: text'], input: { 会社: '見本商事' },
-    stub: { work: [{ name: 'crm.list_deals', args: { company: '見本商事' } }] },
+    id: EXT, name: 'deals', title: '確認用: 商談を探す', tools: ['salesdb.list_deals'], inputs: ['会社: text'], input: { 会社: '見本商事' },
+    stub: { work: [{ name: 'salesdb.list_deals', args: { company: '見本商事' } }] },
   });
   await call('a', '/v1/admin/extensions/import', { method: 'POST', body: data, headers: { 'content-type': 'application/octet-stream' } });
   await call('a', `/v1/admin/extensions/${EXT}/install`, { method: 'POST', body: JSON.stringify({ consent: true }) });
   const { body: job } = await call('a', '/v1/jobs', { method: 'POST', body: JSON.stringify({ agentId: AG, input: { 会社: '見本商事' } }) }, 'member');
   const done = await waitFor('a', job.runId, ['completed', 'failed', 'awaiting_approval'], 20000, 'member');
-  const called = done.steps?.find((x) => x.stepId === 'work')?.output?.tools?.find((t) => t.name === 'crm.list_deals')?.result;
+  const called = done.steps?.find((x) => x.stepId === 'work')?.output?.tools?.find((t) => t.name === 'salesdb.list_deals')?.result;
   done.run?.status === 'completed' && /見本商事/.test(called?.text ?? '') && called?.source === 'external'
     ? ok('業務が会社の接続のツールを使える（応答は外部のデータの印つき）') : ng('会社の接続のツールを使えない', JSON.stringify({ status: done.run?.status, called }));
 
-  const risk = await call('a', '/v1/admin/connections/mcp/crm', { method: 'PUT', body: JSON.stringify({ tools: [{ name: 'create_invoice', risk: 'financial' }] }) });
+  const risk = await call('a', '/v1/admin/connections/mcp/salesdb', { method: 'PUT', body: JSON.stringify({ tools: [{ name: 'create_invoice', risk: 'financial' }] }) });
   const { body: l2 } = await call('a', '/v1/admin/connections/mcp');
-  risk.status === 200 && l2.items?.find((x) => x.id === 'crm')?.tools?.find((t) => t.name === 'create_invoice')?.risk === 'financial'
+  risk.status === 200 && l2.items?.find((x) => x.id === 'salesdb')?.tools?.find((t) => t.name === 'create_invoice')?.risk === 'financial'
     ? ok('ツールごとの危険度を管理者が決められる') : ng('危険度を変えられない');
 
-  const check = await call('a', '/v1/admin/connections/mcp/crm/check', { method: 'POST' });
+  const check = await call('a', '/v1/admin/connections/mcp/salesdb/check', { method: 'POST' });
   check.body.ok && check.body.tools.every((t) => t.provided) ? ok('接続を確かめられる') : ng('確かめられない', JSON.stringify(check.body));
 
-  const { body: impact } = await call('a', '/v1/admin/connections/mcp/crm/impact');
+  const { body: impact } = await call('a', '/v1/admin/connections/mcp/salesdb/impact');
   (impact.agents ?? []).some((a) => a.id === AG) ? ok('消す前に、使えなくなる業務の名前を示す') : ng('影響を示さない', JSON.stringify(impact));
-  await call('a', '/v1/admin/connections/mcp/crm', { method: 'DELETE' });
+  await call('a', '/v1/admin/connections/mcp/salesdb', { method: 'DELETE' });
   const { body: menu } = await call('a', '/v1/agents', {}, 'member');
   const gone = await call('a', '/v1/jobs', { method: 'POST', body: JSON.stringify({ agentId: AG, input: { 会社: 'x' } }) }, 'member');
   !(menu.agents ?? []).some((a) => a.id === AG) && gone.status === 404
     ? ok('接続を消すと、そのツールを使う業務は使えなくなる（接続が要る）') : ng('接続が無くても使えてしまう');
   const { body: bList } = await call('b', '/v1/admin/connections/mcp');
-  !(bList.items ?? []).some((x) => x.id === 'crm') ? ok('会社の接続は、ほかの会社には見えない') : ng('ほかの会社に見える');
+  !(bList.items ?? []).some((x) => x.id === 'salesdb') ? ok('会社の接続は、ほかの会社には見えない') : ng('ほかの会社に見える');
   await call('a', `/v1/admin/extensions/${EXT}`, { method: 'DELETE' });
   await new Promise((r) => server.close(r));
 }
@@ -8923,14 +8923,15 @@ console.log('\n■ 133. 体験版（ゲストの表はアプリが読めない�
       wrong.status === 401 && good.status === 200 && me.status === 200 && me.body.tenant?.id === guest.tenant_id && me.body.demo?.terms?.length > 0 && seeded >= 3
         ? ok('ゲスト ID とパスワードでログインでき、ログイン状態から体験用の会社が決まり、最初のログインで見本のデータが入る')
         : ng('ゲストのログインが違う', JSON.stringify({ wrong: wrong.status, good: good.status, me: me.status, tenant: me.body?.tenant?.id, seeded }).slice(0, 300));
-      // 拡張機能はすべて入った状態で始まる。同梱の接続を持つもの（DeepWiki の調べもの）だけは入れない（第23.3.2節「拡張機能」）
+      // 拡張機能はすべて入った状態で始まる。同梱の接続を持つもの（DeepWiki の調べもの）だけは入れない（第23.3.2節「拡張機能」）。
+      // 体験用の会社は法人なので、個人事業会計は入っていないとみなす（法人会計と一方だけ。第61.3節）
       const exts = await demoCall('/v1/admin/extensions', { cookie: good.cookie });
       const items = exts.body.items ?? [];
-      const off = items.filter((e) => !e.active && !(e.connectors ?? []).length).map((e) => e.id);
+      const off = items.filter((e) => !e.active && !(e.connectors ?? []).length && e.id !== 'sole-accounting').map((e) => e.id);
       const withConnector = items.filter((e) => (e.connectors ?? []).length > 0);
       const hrRoom = (await owner.query(`select count(*)::int as n from compartments where tenant_id = $1 and name = 'hr'`, [guest.tenant_id]).catch(() => ({ rows: [{ n: -1 }] }))).rows[0].n;
       exts.status === 200 && items.length > 16 && off.length === 0 && withConnector.length > 0 && withConnector.every((e) => !e.active) && hrRoom === 1
-        ? ok('体験版は拡張機能をすべて入れた状態で始まり（人事区画も用意する）、同梱の接続を持つものだけは入れない')
+        ? ok('体験版は拡張機能をすべて入れた状態で始まり（人事区画も用意する）、同梱の接続を持つものと個人事業会計だけは入れない')
         : ng('体験版の拡張機能の入り方が違う', JSON.stringify({ status: exts.status, count: items.length, off, withConnector: withConnector.map((e) => [e.id, e.active]), hrRoom }).slice(0, 400));
       const csrf = good.body.csrfToken;
       // 同梱の接続を持つものは、体験版の中から導入しようとしても断り、導入の記録を残さない（一覧が作れなくならないように）
