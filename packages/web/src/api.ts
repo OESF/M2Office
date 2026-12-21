@@ -8,7 +8,7 @@
  */
 
 import type { CompanyDesignView, MailOverview, MailThreadDetail, SiteEditView, SlideDesign,
-  BkAccount, BkAccountFile, BkAccountItem, BkAccountPlan, BkListRow, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkCorpAnswers, BkCorpFormat, BkCorpView, BkCtAnswers, BkDeadlineView, BkOutlookView, BkPlanDraft, BkFiler, BkReturnFormat, BkReturnView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkSlipDraft, BkStatements, BkSection, BkTaxRecord, BkTrial, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings, BkSampleMark,
+  BkAccount, BkAccountFile, BkAccountItem, BkAccountPlan, BkListRow, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkCorpAnswers, BkCorpFormat, BkCorpView, BkCtAnswers, BkDeadlineView, BkOutlookView, BkPlanDraft, BkFiler, BkReturnFormat, BkReturnView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkShare, BkSlipDraft, BkStatements, BkSection, BkTaxRecord, BkTrial, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings, BkSampleMark,
 } from '@m2office/shared';
 import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from '@m2office/shared';
 import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, ReceptionPurpose, ReceptionResponseKind, ReceptionSettings, ReceptionVisitView } from '@m2office/shared';
@@ -550,6 +550,8 @@ async function saveExport(path: string, input: object, fallback: string): Promis
 /** 帳簿の画面の初めに読むもの（第58章）。 */
 export interface AccountingOverview {
   roles: { officer: boolean; viewer: boolean; admin: boolean; hr: boolean };
+  /** 会社の事業の形態（会計か、個人事業の会計か。第61.3節） */
+  form?: 'corporation' | 'sole';
   settings: AccountingSettings;
   /** 見本の帳簿の印（第58.29節）。本物の帳簿では `null` */
   sample: BkSampleMark | null;
@@ -694,7 +696,7 @@ export interface Me {
   /** お客様との関係を使えるか（会社の入り切りと利用範囲。第60章）。 */
   crm?: boolean;
   /** 会計でできること（経理の担当・見るだけ・担当を決める管理者・給与をつなぐ人事の担当。第58.13節）。どれも無ければ `null`。 */
-  accounting?: { officer: boolean; viewer: boolean; admin: boolean; hr: boolean } | null;
+  accounting?: { officer: boolean; viewer: boolean; admin: boolean; hr: boolean; form?: 'corporation' | 'sole' } | null;
   /** 秘書に Google ドライブのファイルを渡せるか（第10.10.8節）。 */
   driveFiles?: boolean;
   /** 本人の「給与・勤怠」を使えるか（台帳に結び付いているか。仕様書 第30.25節）。 */
@@ -2699,6 +2701,10 @@ export const api = {
   /** 会計（仕様書 第58章）。 */
   accounting: {
     overview: () => call<AccountingOverview>('/accounting'),
+    /** 家事按分（個人事業。第61.7節）。 */
+    shares: () => call<{ shares: (BkShare & { accountName: string })[] }>('/accounting/shares'),
+    saveShare: (input: Record<string, unknown>) => call<{ share: BkShare }>('/accounting/shares', { method: 'PUT', body: JSON.stringify(input) }),
+    deleteShare: (id: string) => call<{ ok: true }>(`/accounting/shares/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     saveSettings: (input: Record<string, unknown>) => call<{ settings: AccountingSettings }>('/accounting/settings', { method: 'PUT', body: JSON.stringify(input) }),
     setPayroll: (linked: boolean, confirmed = false) => call<{ linked?: boolean; confirm?: string }>('/accounting/payroll', { method: 'PUT', body: JSON.stringify({ linked, confirmed }) }),
     sync: () => call<{ added: number; message: string }>('/accounting/sync', { method: 'POST', body: '{}' }),

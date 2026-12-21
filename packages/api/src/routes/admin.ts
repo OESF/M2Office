@@ -281,6 +281,10 @@ export function adminRoute(deps: AppDeps) {
       const now = (await deps.repo.getTenantSettings(tenant.id)).invoice;
       Object.assign(checked.value as TenantSettings['invoice'], { sealFileId: now.sealFileId, sealKind: now.sealKind });
     }
+    if (checked.section === 'company') {
+      // 事業の形態は会計の入り切りと人事・給与の事業所の設定だけが変える（第61.3節）。会社の情報の保存では今の値を引き継ぐ
+      (checked.value as TenantSettings['company']).businessForm = (await deps.repo.getTenantSettings(tenant.id)).company.businessForm;
+    }
     await deps.repo.saveTenantSettings(tenant.id, checked.section, checked.value as never, user.id);
     if (checked.section === 'agents' || checked.section === 'automation') {
       // 初期設定の「使う業務を選ぶ」を済みにする（仕様書 第6.10.3節）
@@ -777,6 +781,8 @@ function validateSection(
         website,
         businessDays: days,
         holidaysClosed: o['holidaysClosed'] !== false,
+        // 事業の形態は、どちらの会計を入れるかで決まる（第61.3節）。ここでは受け取らず、保存のときに今の値を引き継ぐ
+        businessForm: 'corporation',
       };
       return { section: 'company', value };
     }

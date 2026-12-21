@@ -1126,7 +1126,8 @@ export class PostgresRepository implements Repository {
     const r = rows[0];
     const d = DEFAULT_TENANT_SETTINGS;
     return {
-      company: { ...d.company, ...(r?.company ?? {}) },
+      // 事業の形態は会社の情報に 1 か所で持つ（第61.3節）。前に人事・給与の設定にだけ入れた会社は、その値を使う
+      company: { ...d.company, ...(r?.company ?? {}), businessForm: r?.company?.businessForm ?? r?.hr?.office?.form ?? d.company.businessForm },
       writingStyle: { ...d.writingStyle, ...(r?.writing_style ?? {}) },
       automation: r?.automation ?? d.automation,
       agents: { ...d.agents, ...(r?.agents ?? {}) },
@@ -1150,7 +1151,8 @@ export class PostgresRepository implements Repository {
       inventory: { ...d.inventory, ...(r?.inventory ?? {}), features: { ...d.inventory.features, ...(r?.inventory?.features ?? {}) } },
       hr: {
         ...d.hr, ...(r?.hr ?? {}),
-        office: { ...d.hr.office, ...(r?.hr?.office ?? {}) },
+        // 事業の形態は会社の情報の写し（第61.3節）
+        office: { ...d.hr.office, ...(r?.hr?.office ?? {}), form: r?.company?.businessForm ?? r?.hr?.office?.form ?? d.company.businessForm },
         health: { ...d.hr.health, ...(r?.hr?.health ?? {}) },
         pay: { ...d.hr.pay, ...(r?.hr?.pay ?? {}) },
         work: { ...d.hr.work, ...(r?.hr?.work ?? {}) },

@@ -11,11 +11,13 @@ import { accountOf, trialBalance, type Books } from './calc.js';
 const line = (label: string, amount: number | null, level: BkStatementLine['level'] = 1, strong = false): BkStatementLine => ({ label, amount: amount === 0 ? 0 : amount, level, strong });
 
 /** お金の動きの区分（間接法）。科目の区分と名前だけで決める。 */
-type Flow = 'depreciation' | 'receivable' | 'inventory' | 'payable' | 'consumption' | 'tax' | 'other' | 'fixed' | 'lend' | 'loan' | 'officer' | 'capital' | 'retained';
+type Flow = 'depreciation' | 'receivable' | 'inventory' | 'payable' | 'consumption' | 'tax' | 'other' | 'fixed' | 'lend' | 'loan' | 'officer' | 'capital' | 'retained' | 'owner';
 
 /** 貸借対照表の科目を、お金の動きの区分に分ける。会社が足した科目は、名前と区分から決める。 */
 export function flowOf(a: BkAccount): Flow {
   if (a.role === 'retained') return 'retained';
+  // 個人事業の事業主貸と事業主借（第61.5節）
+  if (bkActsAs(a, 'owner-draw') || bkActsAs(a, 'owner-loan')) return 'owner';
   if (a.section === 'equity') return 'capital';
   if (bkNamed(a, /貸付/)) return 'lend';
   if (bkNamed(a, /借入|社債/)) return bkNamed(a, /役員/) ? 'officer' : 'loan';
@@ -115,7 +117,7 @@ export function buildStatements(b: Books, from: string, to: string, cashIds: Rea
   const paidTax = f('tax') - tax!.total;
   const operatingCash = work + paidTax;
   const investing = f('fixed') - dep + sold + f('lend');
-  const financing = f('loan') + f('officer') + f('capital') + f('retained');
+  const financing = f('loan') + f('officer') + f('capital') + f('retained') + f('owner');
   const change = operatingCash + investing + financing;
   const [cashOpening, cashClosing] = [cash.reduce((n, r) => n + r.opening, 0), sum(cash)];
   if (change !== cashClosing - cashOpening) problems.push('キャッシュフロー計算書の増減が、現金と預金の増減と合いません');
@@ -124,7 +126,7 @@ export function buildStatements(b: Books, from: string, to: string, cashIds: Rea
     line('営業活動', null, 0, true), line('税引前当期純利益', pretax, 2), ...some('減価償却費', dep), ...some('固定資産の売却と除却の損益', -sold), ...some('売上債権の増減', f('receivable')), ...some('棚卸資産の増減', f('inventory')), ...some('仕入債務の増減', f('payable')),
     ...some('消費税の増減', f('consumption')), ...some('その他の資産と負債の増減', f('other')), ...some('法人税等の支払', paidTax), line('営業活動によるキャッシュフロー', operatingCash, 1, true),
     line('投資活動', null, 0, true), ...some('固定資産の取得と売却', f('fixed') - dep + sold), ...some('貸付と回収', f('lend')), line('投資活動によるキャッシュフロー', investing, 1, true),
-    line('財務活動', null, 0, true), ...some('借入と返済', f('loan')), ...some('役員からの借入と返済', f('officer')), ...some('増資など', f('capital')), ...some('配当など', f('retained')), line('財務活動によるキャッシュフロー', financing, 1, true),
+    line('財務活動', null, 0, true), ...some('借入と返済', f('loan')), ...some('役員からの借入と返済', f('officer')), ...some('増資など', f('capital')), ...some('配当など', f('retained')), ...some('事業主との出し入れ', f('owner')), line('財務活動によるキャッシュフロー', financing, 1, true),
     line('現金及び預金の増減', change, 0, true), line('始めの残高', cashOpening, 1), line('終わりの残高', cashClosing, 0, true),
   ];
   return { from, to, balance, income, equity: equityMoves, cashflow, net, problems, notes: [] };

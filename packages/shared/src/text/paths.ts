@@ -56,7 +56,8 @@ export function notificationPath(n: { kind: string; runId: string | null; body?:
   }
   // 経費の知らせ（第57.7節・第57.3.1節）は、本文に添えた画面（確かめる・アカウントの無い人・自分の経費）を開く
   // 帳簿の知らせ（第58.8節）は、本文に添えた画面（月の締め・経営の相談）を開く
-  if (n.kind === 'accounting') return /\]\((\/accounting(?:\/(?:review|close|books|advice|export|settings))?)\)/.exec(n.body ?? '')?.[1] ?? '/accounting';
+  // 個人事業の会計（第61.3節）の知らせは、個人事業の会計の画面を開く
+  if (n.kind === 'accounting') return /\]\((\/(?:sole-)?accounting(?:\/(?:review|close|books|shares|advice|export|settings))?)\)/.exec(n.body ?? '')?.[1] ?? '/accounting';
   // お客様のフォローの知らせ（第60.7節）は、本文に添えた画面（フォロー・お客様 1 件）を開く
   if (n.kind === 'crm') return /\]\((\/crm(?:\/(?:followups|deals|accounts\/[A-Za-z0-9_-]{1,80}))?)\)/.exec(n.body ?? '')?.[1] ?? '/crm/followups';
   if (n.kind === 'expense') return /\]\((\/expenses(?:\/(?:review|people))?)\)/.exec(n.body ?? '')?.[1] ?? '/expenses';

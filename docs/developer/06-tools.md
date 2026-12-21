@@ -166,6 +166,7 @@
 | `accounting.filed` | write-internal | — | 「簡易課税の届出を忘れないようにして」「出しておいたよ」を、期限の一覧に入れます |
 | `accounting.plan` | write-internal | — | 「3 月にパソコンを買う」などの予定を、年度の見込みに入れます |
 | `accounting.remember` | write-internal | — | 「来年移転する」など、経営の相談で使う会社の事情を覚えます |
+| `accounting.share` | write-internal | — | 家賃・電気・車・電話など、事業と暮らしの両方に使うものの按分を、根拠と一緒に決めます（個人事業の会計だけ） |
 | `announcements.draft` | write-internal | — | 頼みから、お知らせの題名・本文・期間と、Web サイト・LINE・サイネージの画面ごとの文を作ります。出すのは承認の後です |
 | `announcements.recipients` | write-internal | — | 自分が作ったいちばん新しいお知らせの下書き（お知らせを指したときはそのお知らせ）の、メールの宛先を頼みに合わせて絞り直します（送るのは承認の後） |
 | `announcements.revise` | write-internal | — | 自分が作ったいちばん新しいお知らせの下書き（お知らせを指したときはそのお知らせ）を、頼みに合わせて直します（書き方・予約の日時） |
@@ -441,6 +442,7 @@
 | `accounting.filed` | `kind`（必須）: corporate-return: 法人税の申告、consumption-return: 消費税の申告、corporate-interim: 法人税の中間申告、consumption-interim: 消費税の中間申告、property: 償却資産の申告（固定資産税）、simple: 簡易課税を選ぶ届出、simple-off: 簡易課税をやめる届出、bonus: 役員の賞与の届出、blue: 青色申告の申請、extend: 申告の期限を延ばす申請、officer: 役員の報酬の見直し、measure: 選んだ特例（corporate-return・consumption-return・corporate-interim・consumption-interim・property・simple・simple-off・bonus・blue・extend・officer・measure）、`action`（必須）: watch: 知らせに入れる、done: 出した、skip: 今年は出さない、undo: 取り消す（watch・done・skip・undo）、`on`: 日（YYYY-MM-DD）。done で省けば今日 |
 | `accounting.plan` | `kind`（必須）: sales: 売上、cost: 費用、pay: 給与、bonus: 賞与、asset: 設備などの買い物（sales・cost・pay・bonus・asset）、`label`: 短い名前、`from`（必須）: 始まりの月（YYYY-MM）、`to`（必須）: 終わりの月（YYYY-MM）、`amount`（必須）: 1 か月あたりの額（円） |
 | `accounting.remember` | `text`（必須）: 覚えること（1 文） |
+| `accounting.share` | `account`（必須）: 科目の名前（地代家賃・水道光熱費・通信費・損害保険料・租税公課・旅費交通費・減価償却費など）、`label`（必須）: 按分の呼び方（自宅の電気など）、`party`: 相手の言葉（その相手の支払いだけを按分するとき）、`business`: 事業に使う量（面積・距離・時間など）、`total`: 全体の量（business と同じ単位）、`business_pct`: 事業に使う割合（%。根拠の量が無いときだけ）、`basis`（必須）: 根拠（言葉で）、`from_year`: 使い始める年（省けば今年） |
 | `announcements.draft` | `request`: 依頼者の頼み（そのまま）、`title`: 題名（80 字まで。決まっているときだけ）、`body`: 本文（Markdown。6,000 字まで。決まっているときだけ）、`startDate`: 期間の始め（YYYY-MM-DD。決まっているときだけ）、`endDate`: 期間の終わり（YYYY-MM-DD。決まっているときだけ）、`publishAt`: 出す予約の日時（ISO 8601。決まっているときだけ。無ければ承認したときに出す）、`channels`: 出し先（決まっているときだけ。いまつないでいない出し先を入れると作らない） |
 | `announcements.recipients` | `announcementId`: お知らせの ID（announcements.draft・announcements.list の結果の announcementId か id）。省くと、頼んだ本人が作ったいちばん新しい下書き、`request`（必須）: 宛先の頼み |
 | `announcements.revise` | `announcementId`: お知らせの ID（announcements.draft・announcements.list の結果の announcementId か id）。省くと、頼んだ本人が作ったいちばん新しい下書き、`instruction`: 書き方の頼み、`publishAt`: 予約の日時（ISO 8601） |
@@ -692,6 +694,7 @@
 | `accounting.filed` | `available?`: false なら、取れなかった・行えなかった。理由は reason、`reason?`: 行えなかった理由（利用者に見せてよい業務の言葉）、`title?`: 届出の名前、`date?`: 期限、`done?`: したこと、`path?`: 画面の場所、`sample?`: 見本の帳簿（架空の会社の数字）のときの知らせ。必ず答えに添える |
 | `accounting.plan` | `available?`: false なら、取れなかった・行えなかった。理由は reason、`reason?`: 行えなかった理由（利用者に見せてよい業務の言葉）、`saved?`: 入れた予定、`profit?`{low・mid・high}: 入れた後の利益の見込み、`tax?`{low・mid・high}: 入れた後の法人税などの見込み、`path?`: 画面の場所、`sample?`: 見本の帳簿（架空の会社の数字）のときの知らせ。必ず答えに添える |
 | `accounting.remember` | `available?`: false なら、取れなかった・行えなかった。理由は reason、`reason?`: 行えなかった理由（利用者に見せてよい業務の言葉）、`saved?`: 覚えた文、`sample?`: 見本の帳簿（架空の会社の数字）のときの知らせ。必ず答えに添える |
+| `accounting.share` | `available?`: false なら、取れなかった・行えなかった。理由は reason、`reason?`: 行えなかった理由（利用者に見せてよい業務の言葉）、`candidates[]?`{id・label}: 1 つに決まらなかったときの候補。呼んだ側が選び直す、`label?`: 按分の呼び方、`business_pct?`: 事業に使う割合（%）、`from_year?`: 使い始める年、`path?`: 帳簿の画面の場所、`sample?`: 見本の帳簿（架空の会社の数字）のときの知らせ。必ず答えに添える |
 | `announcements.draft` | `announcementId`: お知らせの ID（announcements.revise・announcements.recipients・announcements.submit の announcementId に渡す）、`path`: お知らせの画面の場所、`title`: 題名、`status`: 状態、`period`: 期間（「12 月 28 日（月）〜1 月 5 日（火）」の形。無ければ null）、`publishAt`: 出す予約の日時（ISO 8601。予約が無ければ null）、`channels[]`: 出し先、`body`: 本文（Markdown）、`line`: LINE の文（200 字まで）、`note?`: 行えたうえで添える知らせ |
 | `announcements.recipients` | `done`: 何をしたかの一文（「「…」のメールの宛先を、… 42 人にしました」。当たる人がいなければ、宛先を変えていないこと）、`announcementId`: お知らせの ID（announcements.revise・announcements.recipients・announcements.submit の announcementId に渡す）、`path`: お知らせの画面の場所 |
 | `announcements.revise` | `announcementId`: お知らせの ID（announcements.revise・announcements.recipients・announcements.submit の announcementId に渡す）、`path`: お知らせの画面の場所、`title`: 題名、`status`: 状態、`period`: 期間（「12 月 28 日（月）〜1 月 5 日（火）」の形。無ければ null）、`publishAt`: 出す予約の日時（ISO 8601。予約が無ければ null）、`channels[]`: 出し先、`body`: 直した後の本文（Markdown） |

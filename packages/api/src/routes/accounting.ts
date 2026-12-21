@@ -155,6 +155,13 @@ export function accountingRoute(deps: AppDeps) {
   /** 言葉から、予定の案を作る（本文 `{ text }`）。残さない。 */
   app.post('/outlook/draft', async (c) => send(c, await service.outlook.draft(who(c), (await body(c))['text'])));
 
+  // ---- 家事按分（個人事業。第61.7節） ---------------------------------------------------------------
+
+  app.get('/shares', async (c) => send(c, await service.shares(who(c))));
+  /** 按分を決める（本文 `{ accountId, party?, label, businessPct? | business と total, basis, fromYear? }`）。同じ科目・相手・年なら置き換える。 */
+  app.put('/shares', async (c) => send(c, await service.setShare(who(c), await body(c))));
+  app.delete('/shares/:id', async (c) => send(c, ID.test(c.req.param('id')) ? await service.removeShare(who(c), c.req.param('id')) : { error: '按分が見つかりません' }));
+
   // ---- 決算（第58.18節） ----------------------------------------------------------------------------
 
   app.get('/closing', async (c) => send(c, await service.closing.view(who(c), c.req.query('year'))));

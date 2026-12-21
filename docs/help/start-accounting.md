@@ -3,7 +3,7 @@ id: start-accounting
 title: 会計
 audience: all
 category: start
-related: [start-expenses, start-decisions, start-sales-docs, start-hr, admin-extensions, start-secretary-examples]
+related: [start-sole-accounting, start-expenses, start-decisions, start-sales-docs, start-hr, admin-extensions, start-secretary-examples]
 business: accounting
 extension: accounting
 ---

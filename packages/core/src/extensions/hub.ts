@@ -39,7 +39,7 @@ import { PRINT_DESIGNS_PACKAGE } from '../print-designs/agents.js';
 import { LIBRARY_PACKAGE } from '../library/agents.js';
 import { RECEPTION_PACKAGE } from '../reception/agents.js';
 import { EXPENSES_PACKAGE } from '../expenses/agents.js';
-import { ACCOUNTING_PACKAGE } from '../accounting/agents.js';
+import { ACCOUNTING_PACKAGE, SOLE_ACCOUNTING_PACKAGE } from '../accounting/agents.js';
 import { CRM_PACKAGE } from '../crm/agents.js';
 import { SITE_UPDATES_PACKAGE } from '../site-updates/agents.js';
 import { tableTools } from '../extension-tables/tools.js';
@@ -49,7 +49,11 @@ import { tableTools } from '../extension-tables/tools.js';
  *
  * @remarks 名刺管理は既定で入、在庫管理と人事・給与とサイネージとコラムの作成と問い合わせの記録と競合の分析とお知らせの作成と Webの分析と契約の管理と販売の書類と受注と予約と補助金・助成金の案内と会員とポイントと資料とサイトの更新と受付は既定で切り（第45.2節・第27.2節・第29.2節・第30.2節・第31.2節・第32.18.1節・第33.2節・第34.2節・第35.2節・第36.2節）
  */
-export const BUILTIN_EXTENSIONS: { pkg: ExtensionPackage; section: BuiltinSection; /** 評価のためのベータ版。どの会社でも使えるが、体験版の会社にははじめから入れない（第58.28節） */ beta?: true }[] = [
+export const BUILTIN_EXTENSIONS: {
+  pkg: ExtensionPackage; section: BuiltinSection;
+  /** 評価のためのベータ版。どの会社でも使えるが、体験版の会社にははじめから入れない（第58.28節） */ beta?: true;
+  /** 同じ区分を使う拡張のうち、この事業の形態の会社でだけ入っているとみなすもの（会計と個人事業の会計。第61.3節） */ form?: 'corporation' | 'sole';
+}[] = [
   { pkg: CARDS_PACKAGE, section: 'cards' },
   { pkg: INVENTORY_PACKAGE, section: 'inventory' },
   { pkg: HR_PACKAGE, section: 'hr' },
@@ -71,13 +75,20 @@ export const BUILTIN_EXTENSIONS: { pkg: ExtensionPackage; section: BuiltinSectio
   { pkg: RECEPTION_PACKAGE, section: 'reception' },
   { pkg: EXPENSES_PACKAGE, section: 'expenses' },
   // 第58.15節の条件がそろうまでは、評価のためのベータ版
-  { pkg: ACCOUNTING_PACKAGE, section: 'accounting', beta: true },
+  { pkg: ACCOUNTING_PACKAGE, section: 'accounting', beta: true, form: 'corporation' },
+  // 個人事業の会計は、会計と同じ設定と帳簿を使い、会社の事業の形態で分かれる（第61.3節、ADR-0194）
+  { pkg: SOLE_ACCOUNTING_PACKAGE, section: 'accounting', beta: true, form: 'sole' },
   { pkg: CRM_PACKAGE, section: 'crm' },
 ];
 
+/** その会社で、その内蔵の拡張が入っているか。会計と個人事業の会計は、入り切りに加えて事業の形態で分かれる（第61.3節）。 */
+export function builtinOn(settings: TenantSettings, b: Pick<(typeof BUILTIN_EXTENSIONS)[number], 'section' | 'form'>): boolean {
+  return settings[b.section].enabled === true && (!b.form || settings.company.businessForm === b.form);
+}
+
 /** その会社で切っている内蔵の拡張の ID。 */
 export function disabledBuiltinIds(settings: TenantSettings): string[] {
-  return BUILTIN_EXTENSIONS.filter((b) => settings[b.section].enabled === false).map((b) => b.pkg.manifest.id);
+  return BUILTIN_EXTENSIONS.filter((b) => !builtinOn(settings, b)).map((b) => b.pkg.manifest.id);
 }
 
 /** 内蔵の拡張の入り切りを持つ会社の設定の区分。 */
@@ -98,7 +109,8 @@ export function unmetRequirements(requires: ExtensionRequires | undefined, setti
   for (const id of requires?.businesses ?? []) {
     const b = BUILTIN_EXTENSIONS.find((x) => x.pkg.manifest.id === id);
     if (!b) out.push(`この M2Office に無い拡張機能（${id}）`);
-    else if (!settings[b.section].enabled) out.push(`${b.pkg.manifest.name}（拡張機能）`);
+    // 会計の道具は、個人事業の会計でも同じに動く。会計を前提にするクルーは、どちらの会計でも使える（第61.3節）
+    else if (!(b.form === 'corporation' ? settings[b.section].enabled : builtinOn(settings, b))) out.push(`${b.pkg.manifest.name}（拡張機能）`);
   }
   for (const kind of requires?.connections ?? []) {
     if (!(REQUIRABLE_CONNECTIONS as readonly string[]).includes(kind)) out.push(`この M2Office に無い接続（${kind}）`);
@@ -333,8 +345,9 @@ export class ExtensionHub {
       };
     });
     // 内蔵の拡張（名刺管理・在庫管理・人事・給与・サイネージ。第12.13節）。導入の手順は無く、会社の設定の入り切りだけで決まる
-    for (const { pkg, section } of BUILTIN_EXTENSIONS) {
-      const enabled = settings[section].enabled;
+    for (const b of BUILTIN_EXTENSIONS) {
+      const { pkg } = b;
+      const enabled = builtinOn(settings, b);
       entries.push({
         pkg, origin: 'builtin', needsReconsent: false, active: enabled, unmet: [],
         installed: {

@@ -8,7 +8,7 @@
 import type { TaxPage, TaxPageStore } from './tax-pages.js';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
-import type { BkSampleMark, BkDeadlineSaved, BkAccount, BkAdvice, BkAsset, BkBankAccount, BkClosingAnswers, BkCorpAnswers, BkCtAnswers, BkFiler, BkBankRow, BkCsvLayout, BkEntry, BkLine, BkNote, BkOutlookSaved, BkPeriod, BkRule, BkSource, BkTax, BkTaxRecord, BkTaxWork, BkVoucher } from '@m2office/shared';
+import type { BkSampleMark, BkDeadlineSaved, BkAccount, BkAdvice, BkAsset, BkBankAccount, BkClosingAnswers, BkCorpAnswers, BkCtAnswers, BkFiler, BkBankRow, BkCsvLayout, BkEntry, BkLine, BkNote, BkOutlookSaved, BkPeriod, BkRule, BkShare, BkSource, BkTax, BkTaxRecord, BkTaxWork, BkVoucher } from '@m2office/shared';
 import { insertSampleBooks, type SampleBefore } from './sample-store.js';
 import { createPool } from '../repository/pool.js';
 import { isBalanced, totalsOf, type MonthTotal } from './calc.js';
@@ -138,6 +138,12 @@ export interface AccountingStore extends TaxPageStore {
   setState(tenantId: string, patch: Partial<BkState>): Promise<void>;
   /** その知らせを、まだなら自分が送ると決める（何度呼んでも、true は 1 回だけ）。 */
   claimReminder(tenantId: string, key: string): Promise<boolean>;
+
+  /** 家事按分（第61.7節）。科目・相手・年の順。 */
+  listShares(tenantId: string): Promise<BkShare[]>;
+  /** 同じ科目・相手・年の按分があれば、置き換える。 */
+  saveShare(tenantId: string, s: BkShare): Promise<void>;
+  deleteShare(tenantId: string, id: string): Promise<boolean>;
 
   /** 固定資産の台帳（買った日の順）。 */
   listAssets(tenantId: string): Promise<BkAsset[]>;
@@ -302,7 +308,7 @@ export class PostgresAccountingStore implements AccountingStore {
 
   async usedAccounts(tenantId: string): Promise<Set<string>> {
     return new Set((await this.q<{ id: string }>(tenantId, `select account_id as id from bk_lines where tenant_id = $1 union select account_id from bk_bank_accounts where tenant_id = $1
-      union select account_id from bk_rules where tenant_id = $1 union select account_id from bk_assets where tenant_id = $1`, [tenantId])).map((r) => r.id));
+      union select account_id from bk_rules where tenant_id = $1 union select account_id from bk_assets where tenant_id = $1 union select account_id from bk_shares where tenant_id = $1`, [tenantId])).map((r) => r.id));
   }
 
   async removeAccounts(tenantId: string, ids: string[]): Promise<void> {
@@ -568,6 +574,25 @@ export class PostgresAccountingStore implements AccountingStore {
     return (await this.q(tenantId, `insert into bk_state (tenant_id, reminded) values ($1, $2) on conflict (tenant_id) do update set reminded = $2 where bk_state.reminded < $2 returning tenant_id`, [tenantId, key])).length > 0;
   }
 
+  async listShares(tenantId: string): Promise<BkShare[]> {
+    return (await this.q<{ id: string; account_id: string; party: string; label: string; business_pct: number; basis: string; from_year: number; updated_by: string; updated_at: Date | string }>(tenantId,
+      'select * from bk_shares where tenant_id = $1 order by account_id, party, from_year', [tenantId]))
+      .map((r) => ({ id: r.id, accountId: r.account_id, party: r.party, label: r.label, businessPct: r.business_pct, basis: r.basis, fromYear: r.from_year, updatedBy: r.updated_by, updatedAt: iso(r.updated_at)! }));
+  }
+
+  async saveShare(tenantId: string, x: BkShare): Promise<void> {
+    await this.tx(tenantId, async (q) => {
+      await q('delete from bk_shares where tenant_id = $1 and account_id = $2 and party = $3 and from_year = $4 and id <> $5', [tenantId, x.accountId, x.party, x.fromYear, x.id]);
+      await q(`insert into bk_shares (tenant_id, id, account_id, party, label, business_pct, basis, from_year, updated_by, updated_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        on conflict (tenant_id, id) do update set account_id = $3, party = $4, label = $5, business_pct = $6, basis = $7, from_year = $8, updated_by = $9, updated_at = $10`,
+      [tenantId, x.id, x.accountId, x.party, x.label, x.businessPct, x.basis, x.fromYear, x.updatedBy, x.updatedAt]);
+    });
+  }
+
+  async deleteShare(tenantId: string, id: string): Promise<boolean> {
+    return (await this.q(tenantId, 'delete from bk_shares where tenant_id = $1 and id = $2 returning id', [tenantId, id])).length > 0;
+  }
+
   async listAssets(tenantId: string): Promise<BkAsset[]> {
     return (await this.q<AssetRow>(tenantId, `select *, to_char(acquired_on, 'YYYY-MM-DD') as acquired, to_char(service_on, 'YYYY-MM-DD') as service, cost::float8 as cost_yen, opening_book::float8 as opening_yen
       from bk_assets where tenant_id = $1 order by acquired_on, created_at, id`, [tenantId])).map(toAsset);
@@ -692,7 +717,7 @@ function refusal(err: unknown): unknown {
 export interface MemoryBooks {
   accounts: BkAccount[]; entries: BkEntry[]; banks: BkBankAccount[]; files: BkBankFile[]; rows: (BkBankRow & { key: string })[]; vouchers: BkVoucher[]; rules: BkRule[]; periods: BkPeriod[];
   events: BkEvent[]; advice: Map<string, BkAdvice>; notes: BkNote[]; state: BkState; lastNo: number;
-  assets: BkAsset[]; closings: Map<string, BkClosingAnswers>; filer: BkFiler | null; returns: Map<string, Partial<ReturnAnswers[ReturnKind]>>; returnReminded: Map<string, number>; outlooks: Map<string, { answers: Partial<BkOutlookSaved>; notified: string[] }>; tax: StoredTax[]; deadlines: Map<string, { data: Partial<BkDeadlineSaved>; notified: string[] }>;
+  assets: BkAsset[]; shares?: BkShare[]; closings: Map<string, BkClosingAnswers>; filer: BkFiler | null; returns: Map<string, Partial<ReturnAnswers[ReturnKind]>>; returnReminded: Map<string, number>; outlooks: Map<string, { answers: Partial<BkOutlookSaved>; notified: string[] }>; tax: StoredTax[]; deadlines: Map<string, { data: Partial<BkDeadlineSaved>; notified: string[] }>;
 }
 
 /** テスト用の帳簿の置き場（メモリ）。締めた月を守る決まりも、データベースの引き金と同じに働く。 */
@@ -839,7 +864,7 @@ export class MemoryAccountingStore implements AccountingStore {
 
   async usedAccounts(t: string) {
     const b = this.of(t);
-    return new Set([...b.entries.flatMap((e) => e.lines.map((l) => l.accountId)), ...b.banks.map((x) => x.accountId), ...b.rules.map((x) => x.accountId), ...(await this.listAssets(t)).map((x) => x.accountId)]);
+    return new Set([...b.entries.flatMap((e) => e.lines.map((l) => l.accountId)), ...b.banks.map((x) => x.accountId), ...b.rules.map((x) => x.accountId), ...(await this.listAssets(t)).map((x) => x.accountId), ...(b.shares ?? []).map((x) => x.accountId)]);
   }
   async removeAccounts(t: string, ids: string[]) { const b = this.of(t); b.accounts = b.accounts.filter((a) => !ids.includes(a.id)); }
   async latestEvent(t: string, actions: string[]) { return structuredClone(this.of(t).events.filter((e) => actions.includes(e.action)).at(-1) ?? null); }
@@ -854,6 +879,9 @@ export class MemoryAccountingStore implements AccountingStore {
   async setState(t: string, p: Partial<BkState>) { Object.assign(this.of(t).state, p); }
   async claimReminder(t: string, key: string) { const s = this.of(t).state; if (s.reminded >= key) return false; s.reminded = key; return true; }
 
+  async listShares(t: string) { return structuredClone(this.of(t).shares ?? []).sort((a, b) => a.accountId.localeCompare(b.accountId) || a.party.localeCompare(b.party) || a.fromYear - b.fromYear); }
+  async saveShare(t: string, x: BkShare) { const b = this.of(t); b.shares = [...(b.shares ?? []).filter((y) => y.id !== x.id && !(y.accountId === x.accountId && y.party === x.party && y.fromYear === x.fromYear)), structuredClone(x)]; }
+  async deleteShare(t: string, id: string) { const b = this.of(t); const n = (b.shares ?? []).length; b.shares = (b.shares ?? []).filter((x) => x.id !== id); return b.shares.length < n; }
   async listAssets(t: string) { return structuredClone(this.of(t).assets).sort((a, b) => a.acquiredOn.localeCompare(b.acquiredOn) || a.createdAt.localeCompare(b.createdAt)); }
   async saveAsset(t: string, a: BkAsset) { const b = this.of(t); b.assets = [...b.assets.filter((x) => x.id !== a.id), structuredClone(a)]; }
   async deleteAsset(t: string, id: string) { const b = this.of(t); const n = b.assets.length; b.assets = b.assets.filter((x) => x.id !== id); return b.assets.length < n; }

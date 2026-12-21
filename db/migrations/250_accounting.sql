@@ -22,4 +22,5 @@ update notifications set kind = 'accounting' where kind = 'bookkeeping';
 
 alter table bk_entries drop constraint if exists bk_entries_source_check;
 update bk_entries set source = 'closing' where source = 'tax-adviser';
-alter table bk_entries add constraint bk_entries_source_check check (source in ('opening', 'invoice', 'expense', 'payroll', 'bank', 'voucher', 'manual', 'closing'));
+-- 移行 262 で 'share' を足して付け直す。毎回すべて流すので、ここでは今ある行を確かめない
+alter table bk_entries add constraint bk_entries_source_check check (source in ('opening', 'invoice', 'expense', 'payroll', 'bank', 'voucher', 'manual', 'closing')) not valid;

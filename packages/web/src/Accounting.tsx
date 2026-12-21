@@ -1,6 +1,7 @@
 /**
  * @file 会計の画面（仕様書 第58章）。口座/カード/現金・伝票入力・確認待ち・月の締め・決算・申告・帳簿・年度の見込み・経営の相談・書き出し・設定。
  *
+ * 個人事業の会計（第61章）も同じ画面で、法人だけの部分（決算・申告・年度の見込み・年度を閉じる）の代わりに「按分」を出す。
  * 月を締めるのは、経理の担当がこの画面で押したときだけ（お金の確定。第9.4.0節）。説明文は常に出さない（原則 u11）が、ベータ版であることだけはどのタブでも出す（第58.28節）。
  */
 
@@ -11,6 +12,7 @@ import { AccountingAdvice, AccountingBooks } from './AccountingBooks.js';
 import { AccountingClosing } from './AccountingClosing.js';
 import { AccountingOutlook } from './AccountingOutlook.js';
 import { AccountingReturn } from './AccountingReturn.js';
+import { AccountingShares } from './AccountingShares.js';
 import { AccountSelect, entryAmount, EntryItem, monthText, TAX_CHOICES } from './AccountingEntry.js';
 import { AccountingSettingsForm } from './AccountingSettings.js';
 import { AccountingSlip } from './AccountingSlip.js';
@@ -18,11 +20,14 @@ import type { TaxSeed } from './AccountingTax.js';
 import { ExpenseNoteText, today, yen, type ExpenseNote } from './ExpenseForm.js';
 
 /** 帳簿の画面のタブ。 */
-export type AccountingTab = 'slip' | 'review' | 'close' | 'closing' | 'return' | 'books' | 'outlook' | 'advice' | 'export' | 'settings';
+export type AccountingTab = 'slip' | 'review' | 'close' | 'closing' | 'return' | 'books' | 'outlook' | 'advice' | 'export' | 'settings' | 'shares';
 
-/** 会計の画面。 */
-export function Accounting({ tab, onTab, changeKey, onDebate }: {
-  tab: AccountingTab | null; onTab: (tab: AccountingTab | null) => void; changeKey: string;
+/** 法人だけのタブ（個人事業の会計では出さない。第61.18節）。 */
+const CORPORATE_TABS: ReadonlySet<AccountingTab | null> = new Set(['closing', 'return', 'outlook']);
+
+/** 会計の画面。`sole` なら個人事業の会計の場所から開いた。出す部分は会社の事業の形態で決める。 */
+export function Accounting({ tab, onTab, changeKey, onDebate, sole }: {
+  tab: AccountingTab | null; onTab: (tab: AccountingTab | null) => void; changeKey: string; sole?: boolean;
   /** 意思決定支援を使えるときに、「討論にかける」で始めた相談を開く */
   onDebate?: (id: string) => void;
 }) {
@@ -38,12 +43,13 @@ export function Accounting({ tab, onTab, changeKey, onDebate }: {
   const { officer, viewer } = o.roles;
   const see = o.ready && (officer || viewer);
   const work = o.ready && officer;
+  const isSole = (o.form ?? (sole ? 'sole' : 'corporation')) === 'sole';
   const tabs: [AccountingTab | null, string][] = [
     ...(work ? [[null, '口座/カード/現金'], ['slip', '伝票入力'], ['review', `確認待ち${o.toReview + o.loose > 0 ? `（${o.toReview + o.loose}）` : ''}`], ['close', '月の締め'], ['closing', '決算'], ['return', '申告']] as [AccountingTab | null, string][] : []),
-    ...(see ? [['books', '帳簿'], ['outlook', '年度の見込み'], ['advice', '経営の相談']] as [AccountingTab, string][] : []),
+    ...(see ? [['books', '帳簿'], ...(isSole ? [['shares', '按分']] : []), ['outlook', '年度の見込み'], ['advice', '経営の相談']] as [AccountingTab, string][] : []),
     ...(work ? [['export', '書き出し']] as [AccountingTab, string][] : []),
     ...(officer || o.roles.admin || o.roles.hr ? [['settings', '設定']] as [AccountingTab, string][] : []),
-  ];
+  ].filter(([t]) => !isSole || !CORPORATE_TABS.has(t));
   if (tabs.length === 0) return <p className="muted">帳簿は、まだ始まっていません。経理の担当（{o.officers.map((u) => u.name).join('・')}）が、付け始める月を決めると見られます。</p>;
   const current = (tabs.some(([t]) => t === tab) ? tab : tabs[0]![0]);
   const key = `${changeKey}|${o.syncedAt ?? ''}`;
@@ -57,13 +63,14 @@ export function Accounting({ tab, onTab, changeKey, onDebate }: {
       {officer && o.ready && !o.aiReady && <p className="exp-warn small">AI につながっていないため、科目を自動で決められません。分からないものは「確認待ち」に残ります。</p>}
       {current === null && <Money o={o} onChanged={load} />}
       {current === 'slip' && <AccountingSlip o={o} changeKey={key} start={words} onChanged={load} />}
-      {current === 'review' && <Review o={o} changeKey={key} onChanged={load} onTax={(s) => { setSeed(s); onTab('advice'); }} />}
-      {current === 'close' && <Close o={o} onChanged={load} onTab={onTab} />}
+      {current === 'review' && <Review o={o} changeKey={key} onChanged={load} onTax={isSole ? undefined : (s) => { setSeed(s); onTab('advice'); }} />}
+      {current === 'close' && <Close o={o} onChanged={load} onTab={onTab} sole={isSole} />}
+      {current === 'shares' && <AccountingShares o={o} onChanged={load} />}
       {current === 'closing' && <AccountingClosing o={o} changeKey={key} onChanged={load} />}
       {current === 'return' && <AccountingReturn o={o} changeKey={key} onTab={onTab} />}
       {current === 'books' && <AccountingBooks o={o} changeKey={key} onChanged={load} />}
       {current === 'outlook' && <AccountingOutlook changeKey={key} onTab={onTab} />}
-      {current === 'advice' && <AccountingAdvice key={seed?.entryId ?? ''} seed={seed} onSeedEnd={() => setSeed(null)} onSlip={work ? (w) => { setWords(w); onTab('slip'); } : undefined} onDebate={onDebate} />}
+      {current === 'advice' && <AccountingAdvice key={seed?.entryId ?? ''} seed={isSole ? null : seed} onSeedEnd={() => setSeed(null)} onSlip={work ? (w) => { setWords(w); onTab('slip'); } : undefined} onDebate={onDebate} />}
       {current === 'export' && <Export o={o} />}
       {current === 'settings' && <AccountingSettingsForm o={o} onSaved={load} />}
     </div>
@@ -171,7 +178,7 @@ function Cash({ accounts, onSaved }: { accounts: BkAccount[]; onSaved: (text: st
 }
 
 /** 確認待ち（AI が決めた・分からない・額が大きい・読めなかった書類）。 */
-function Review({ o, changeKey, onChanged, onTax }: { o: AccountingOverview; changeKey: string; onChanged: () => void; onTax: (seed: TaxSeed) => void }) {
+function Review({ o, changeKey, onChanged, onTax }: { o: AccountingOverview; changeKey: string; onChanged: () => void; onTax?: (seed: TaxSeed) => void }) {
   // 修理・報酬・食事代など、税の扱いに迷う大きさの費用の支払い
   const spending = new Set(o.accounts.filter((a) => ['sga', 'cogs', 'other-expense'].includes(a.section) || a.role === 'suspense-paid').map((a) => a.id));
   const taxable = (e: BkEntry) => entryAmount(e) >= 100_000 && e.lines.some((l) => l.side === 'debit' && spending.has(l.accountId));
@@ -194,7 +201,7 @@ function Review({ o, changeKey, onChanged, onTax }: { o: AccountingOverview; cha
       {loose.map((v) => <LooseVoucher key={v.id} voucher={v} accounts={o.accounts.filter((a) => a.active)} onSaved={(t) => { setNote({ kind: 'ok', text: t }); changed(); }} />)}
       {data.total === 0 && loose.length === 0 && <p className="muted">確認待ちはありません。</p>}
       {sure.length > 1 && <div className="row wrap exp-bar"><span className="muted small">{data.total} 件</span><span className="grow" /><button className="btn ghost small" onClick={() => void ok(sure.map((e) => e.id))}>科目の決まっている {sure.length} 件は、これでよい</button></div>}
-      <ul className="exp-list">{data.entries.map((e) => <EntryItem key={e.id} entry={e} accounts={o.accounts} onChanged={changed} onTax={taxable(e) ? () => onTax({ entryId: e.id, label: `${monthText(e.date.slice(0, 7))}の ${[e.party, e.memo].filter((x, n, l) => x && l.indexOf(x) === n).join(' ')}` }) : undefined} actions={e.decided !== 'unknown' && <button className="btn ghost small bk-ok" onClick={() => void ok([e.id])}>これでよい</button>} />)}</ul>
+      <ul className="exp-list">{data.entries.map((e) => <EntryItem key={e.id} entry={e} accounts={o.accounts} onChanged={changed} onTax={onTax && taxable(e) ? () => onTax({ entryId: e.id, label: `${monthText(e.date.slice(0, 7))}の ${[e.party, e.memo].filter((x, n, l) => x && l.indexOf(x) === n).join(' ')}` }) : undefined} actions={e.decided !== 'unknown' && <button className="btn ghost small bk-ok" onClick={() => void ok([e.id])}>これでよい</button>} />)}</ul>
     </div>
   );
 }
@@ -224,7 +231,7 @@ function LooseVoucher({ voucher: d, accounts, onSaved }: { voucher: BkVoucher; a
 }
 
 /** 点検して月を締める画面。 */
-function Close({ o, onChanged, onTab }: { o: AccountingOverview; onChanged: () => void; onTab: (t: AccountingTab) => void }) {
+function Close({ o, onChanged, onTab, sole }: { o: AccountingOverview; onChanged: () => void; onTab: (t: AccountingTab) => void; sole: boolean }) {
   const [d, setD] = useState<{ month: string; checks: BkCheck[]; canClose: boolean; why: string } | null>(null);
   const [note, setNote] = useState<ExpenseNote>(null);
   const [busy, setBusy] = useState(false);
@@ -238,7 +245,8 @@ function Close({ o, onChanged, onTab }: { o: AccountingOverview; onChanged: () =
   };
   const last = o.periods.at(-1);
   // 最後に締めた月が年度の終わりなら、その年度を閉じられる
-  const year = last && last.status === 'closed' ? bkFiscalYear(last.month, o.fiscalStartMonth) : null;
+  // 個人事業の決算は、まだ作っていない（第61.18節の段 2）ので、年度を閉じない
+  const year = last && last.status === 'closed' && !sole ? bkFiscalYear(last.month, o.fiscalStartMonth) : null;
   return (
     <div className="exp-review">
       <ExpenseNoteText note={note} />

@@ -139,7 +139,7 @@ export interface PayrollTotals {
   payDate: string;
   periodEnd: string;
   people: number;
-  /** 従業員の給与・役員の報酬（通勤手当と、返す経費を除く） */
+  /** 従業員の給与と、分ける人の給与（法人は役員の報酬、個人事業は専従者給与。通勤手当と、返す経費を除く） */
   salary: number;
   officer: number;
   commute: number;
@@ -199,7 +199,8 @@ export function payrollDraft(t: PayrollTotals, settled: { ref: string; amount: n
   const travel = accounts.find((a) => a.id === 'travel')?.id ?? id('misc');
   const held = (k: string) => `withheld:${k}:${t.payMonth}`;
   const lines = [
-    ...line('debit', id(t.kind === 'bonus' ? 'bonus' : 'salary'), t.salary), ...line('debit', id('officer-pay'), t.officer),
+    // `officer` は、法人では役員の報酬、個人事業では専従者給与（第61.9節）
+    ...line('debit', id(t.kind === 'bonus' ? 'bonus' : 'salary'), t.salary), ...line('debit', id(accounts.some((a) => a.role === 'family-salary') ? 'family-salary' : 'officer-pay'), t.officer),
     // 通勤手当は、帳簿だけで控除できる（通常必要な分。国税庁 No.6496）
     ...taxedLine('debit', travel, t.commute, taxable ? purchaseTax(date, 10, true) : BK_NO_TAX),
     ...(settled.reduce((n, x) => n + x.amount, 0) === t.expenses ? settled : [{ ref: `payroll-expenses:${t.runId}`, amount: t.expenses }]).flatMap((x) => line('debit', id('accrued'), x.amount, { ref: x.ref })),
@@ -224,7 +225,8 @@ export interface OpenItem {
 
 /** 明細の行と、残りの対応。 */
 export type BankMatch =
-  | { kind: 'matched'; items: OpenItem[]; welfare: number; reason: string }
+  /** `withheld` は、報酬から引かれた源泉所得税（個人事業だけ。第61.8節）。事業主貸にする */
+  | { kind: 'matched'; items: OpenItem[]; welfare: number; reason: string; withheld?: number }
   /** 額の合うものはあるが、名前が合わない・いくつもある（AI か担当が選ぶ） */
   | { kind: 'candidates'; items: OpenItem[] }
   | { kind: 'none' };
@@ -239,7 +241,34 @@ const RESIDENT = /(シミンゼイ|住民税|ジユウミンゼイ|チホウゼ�
  * **額と相手の名前がどちらも合い、当てはまるものが 1 つだけ**のときに `matched`。
  * 社会保険料は、預かった分を超えた額を会社の負担（`welfare`）とする。
  */
-export function matchBank(row: { amount: number; description: string }, open: OpenItem[]): BankMatch {
+/**
+ * 報酬・料金から引かれる源泉所得税（No.2798）。100 万円以下は 10.21%、超える部分は 20.42%。1 円未満は切り捨て。
+ *
+ * @example withholdingOn(100_000) // 10_210
+ * @example withholdingOn(1_500_000) // 204_200
+ */
+export function withholdingOn(base: number): number {
+  if (base <= 0) return 0;
+  return base <= 1_000_000 ? Math.floor((base * 1021) / 10000) : Math.floor(((base - 1_000_000) * 2042) / 10000) + 102_100;
+}
+
+/**
+ * 入金が、請求額から源泉所得税を引いた額か（第61.8節）。合えば引かれた額。
+ * 源泉の額は、消費税を分けて書いた請求書では税抜の額から、分けていなければ税込の額から計算する。どちらで合っても認める。
+ */
+export function withheldGap(billed: number, received: number): number | null {
+  if (received <= 0 || received >= billed) return null;
+  const bases = [billed, Math.floor(billed / 1.1), Math.round(billed / 1.1), Math.ceil(billed / 1.1)];
+  for (const b of bases) { const w = withholdingOn(b); if (w > 0 && billed - w === received) return w; }
+  return null;
+}
+
+/**
+ * 明細の行を、M2Office の記録の残りに当てる。
+ *
+ * @param opt.withholding 報酬から源泉所得税を引かれる個人事業か（第61.8節）。入金が請求額から源泉の額を引いた額でも、名前が合えば当てる
+ */
+export function matchBank(row: { amount: number; description: string }, open: OpenItem[], opt: { withholding?: boolean } = {}): BankMatch {
   const n = Math.abs(row.amount);
   const key = partyKey(row.description);
   if (row.amount < 0) {
@@ -259,9 +288,14 @@ export function matchBank(row: { amount: number; description: string }, open: Op
     const salary = open.filter((o) => o.ref.startsWith('salary:') && -o.amount === n);
     if (salary.length === 1) return { kind: 'matched', items: salary, welfare: 0, reason: '給与の差引支給の合計と同じ額' };
   }
-  const same = open.filter((o) => (row.amount > 0 ? o.ref.startsWith('invoice:') && o.amount === n : (o.ref.startsWith('voucher:') || o.ref.startsWith('person:')) && -o.amount === n));
-  const named = same.filter((o) => nameIn(key, o.party));
+  const same = open.filter((x) => (row.amount > 0 ? x.ref.startsWith('invoice:') && x.amount === n : (x.ref.startsWith('voucher:') || x.ref.startsWith('person:')) && -x.amount === n));
+  const named = same.filter((x) => nameIn(key, x.party));
   if (named.length === 1) return { kind: 'matched', items: named, welfare: 0, reason: '額と相手の名前が同じ' };
+  if (opt.withholding && row.amount > 0 && same.length === 0) {
+    // 報酬から源泉所得税を引かれた入金。名前が合い、差が源泉の額に合うものが 1 つだけのときに当てる（第61.8節）
+    const held = open.filter((x) => x.ref.startsWith('invoice:') && nameIn(key, x.party)).map((x) => ({ x, w: withheldGap(x.amount, n) })).filter((y) => y.w !== null);
+    if (held.length === 1) return { kind: 'matched', items: [held[0]!.x], welfare: 0, withheld: held[0]!.w!, reason: `請求額から源泉所得税 ${held[0]!.w!.toLocaleString('ja-JP')} 円を引いた入金` };
+  }
   return same.length > 0 ? { kind: 'candidates', items: named.length > 1 ? named : same } : { kind: 'none' };
 }
 
@@ -279,6 +313,8 @@ export function matchedLines(row: { amount: number }, bankAccountId: string, m: 
     // 残りを 0 にする向きに入れる
     ...m.items.flatMap((o) => line('credit', o.accountId, o.amount, { ref: o.ref })),
     ...line('debit', accountOf(accounts, 'welfare'), m.welfare),
+    // 引かれた源泉所得税は、確定申告で精算する事業主の所得税の前払い（事業主貸。第61.8節）
+    ...line('debit', accountOf(accounts, 'owner-draw'), m.withheld ?? 0),
   ];
 }
 

@@ -10,7 +10,7 @@
 
 import { randomUUID } from 'node:crypto';
 import {
-  CONTRACTS_EXTENSION_ID, DECISIONS_EXTENSION_ID, SALES_DOCS_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, type TenantSettings,
+  SOLE_ACCOUNTING_EXTENSION_ID, CONTRACTS_EXTENSION_ID, DECISIONS_EXTENSION_ID, SALES_DOCS_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, type TenantSettings,
 } from '@m2office/shared';
 import { bundledConnection, consentSnapshot, ensureHrCompartment, withListedArgs, type BuiltinSection, type ExtensionPackage, type McpClient, type Repository } from '@m2office/core';
 import type { AppDeps } from './context.js';
@@ -42,6 +42,12 @@ export async function setBuiltinEnabled(
   const { repo } = deps;
   const settings = await repo.getTenantSettings(tenantId);
   const current = settings[section] as TenantSettings[BuiltinSection];
+  // 会計を入れたら、どちらの会計かで事業の形態を決める（第61.3節）。人事・給与の事業所の形態も同じにする
+  const form = extensionId === SOLE_ACCOUNTING_EXTENSION_ID ? 'sole' : 'corporation';
+  if (section === 'accounting' && enabled && settings.company.businessForm !== form) {
+    await repo.saveTenantSettings(tenantId, 'company', { ...settings.company, businessForm: form }, userId);
+    await repo.saveTenantSettings(tenantId, 'hr', { ...settings.hr, office: { ...settings.hr.office, form } }, userId);
+  }
   await repo.saveTenantSettings(tenantId, section, { ...current, enabled } as never, userId);
   if (section === 'contracts' && enabled && !settings.contracts.storage) {
     // 入れたら、入れた管理者のドライブに契約書の置き場を作る（まだ無ければ。作れなくても入れる。第38.7節）

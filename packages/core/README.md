@@ -123,7 +123,8 @@ src/expenses/    経費の精算（内蔵の拡張。第57章）。置き場（s
                  分からなければ必ず残す。scan-rules.ts は規程のひな形）、給与で返すときの給与との境（payroll.ts。給与の確定と同じ処理で精算済みにする）、
                  規程の読み取りと照らし合わせ（rules.ts。元の文と数を確かめたものだけ）、定期の区間との重なり（passes.ts）、会計への書き出し（export.ts。弥生会計・マネーフォワード・汎用・記録の持ち出し）、
                  ツール（tools.ts。確定の道具は無い）、付属の業務「経費の受付」（agents.ts）
-src/accounting/ 会計（内蔵の拡張。第58章の段 1 と決算）。見本の帳簿（sample.ts が架空の会社の 1 年分を作り、sample-store.ts が入れて消す。デバッグとサポートのためだけ。第58.29節）、税の質問（tax-service.ts。計算は tax-calc.ts、国税庁のページの読み取りは tax-pages.ts、質問の仕分けと当てはめは tax-ai.ts。抜き書きが元のページに無い文は出さない）、決まった計算（calc.ts。試算表・月の推移・もしも。AI は計算しない）、決算書（statements.ts）、明細の読み方（statement.ts。列・日付・額・行の印）、
+src/accounting/ 会計（内蔵の拡張。第58章の段 1 と決算）と、個人事業の会計（第61章の段 1。帳簿は共通で、会社の事業の形態で分かれる。家事按分の計算と月の締めの仕訳は shares.ts、
+                 報酬から引かれた源泉所得税の見分けは posting.ts、付属の業務は agents.ts）。見本の帳簿（sample.ts が架空の会社の 1 年分を作り、sample-store.ts が入れて消す。デバッグとサポートのためだけ。第58.29節）、税の質問（tax-service.ts。計算は tax-calc.ts、国税庁のページの読み取りは tax-pages.ts、質問の仕分けと当てはめは tax-ai.ts。抜き書きが元のページに無い文は出さない）、決まった計算（calc.ts。試算表・月の推移・もしも。AI は計算しない）、決算書（statements.ts）、明細の読み方（statement.ts。列・日付・額・行の印）、
                  仕訳の決め方（posting.ts。記録との対応・カードの引き落とし・口座の間の移動・消費税の区分）、点検（checks.ts）、AI の科目の案（ai.ts。一覧の中からだけ選ぶ）、
                  経営の相談（advice.ts。材料を作り、文の中の数字を材料と突き合わせて、無い数字のある文を落とす。突き合わせは ../llm/grounding.ts）、元帳（ledger.ts）、書き出し（export.ts。弥生会計・マネーフォワード・
                  Excel・PDF・ZIP）、処理（service.ts。見られる人・取り込み・締め・開け直し・年度を閉じる）、置き場（store.ts。PostgreSQL とメモリ。貸借と締めた月はデータベースの引き金でも守る）、

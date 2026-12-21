@@ -16,7 +16,7 @@
 import { randomUUID } from 'node:crypto';
 import { bodyLimit } from 'hono/body-limit';
 import { Hono } from 'hono';
-import { maskClientId,
+import { SOLE_ACCOUNTING_EXTENSION_ID, maskClientId,
   CARDS_EXTENSION_ID, HR_EXTENSION_ID, INVENTORY_EXTENSION_ID, INVENTORY_FEATURES, SIGNAGE_EXTENSION_ID, SIGNAGE_JINGLES, WEB_COLUMNS_EXTENSION_ID, INQUIRIES_EXTENSION_ID, COMPETITORS_EXTENSION_ID, ANNOUNCEMENTS_EXTENSION_ID, WEB_REVIEW_EXTENSION_ID, CONTRACTS_EXTENSION_ID, SALES_DOCS_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, MEMBERS_EXTENSION_ID, WEB_REVIEW_SCOPES, COLUMN_INDUSTRIES, type WebColumnSettings, type HrSettings, type InventorySettings, type RiskLevel, type SignageSettings,
 } from '@m2office/shared';
 import { type BookingSourceRecord,
@@ -981,6 +981,12 @@ export function extensionsRoute(deps: AppDeps) {
       if (text(lb['number'], 20) !== undefined) l.number = text(lb['number'], 20)!;
       next.labor = l;
     }
+    // 事業の形態は会社の情報に 1 か所で持つ（第61.3節）。会計を使っている間は、どちらの会計かで決まっているので変えない
+    const all = await deps.repo.getTenantSettings(tenant.id);
+    if (next.office.form !== all.company.businessForm) {
+      if (all.accounting.enabled) return c.json({ error: '事業の形態は、使っている会計で決まっています。変えるには、いまの会計を切ってから、もう一方の会計を有効にしてください' }, 409);
+      await deps.repo.saveTenantSettings(tenant.id, 'company', { ...all.company, businessForm: next.office.form }, user.id);
+    }
     await deps.repo.saveTenantSettings(tenant.id, 'hr', next, user.id);
     await deps.repo.appendAudit({
       id: randomUUID(), tenantId: tenant.id, actorType: 'user', actorId: user.id, action: 'settings.update',
@@ -1379,6 +1385,14 @@ export function extensionsRoute(deps: AppDeps) {
       if (section === 'accounting') {
         // 帳簿は法定の年数を残すものなので、控えを取っていないローカルの形では入れられない（第58.11節）
         if (body.enabled && deploymentFromEnv(process.env) === 'onsite' && !backupConfigFromEnv(process.env)) return c.json({ error: '会計を入れる前に、バックアップを設定してください（帳簿と書類は、法律で 7 年から 10 年残すことになっています）' }, 409);
+        // 会計と個人事業の会計は同じ帳簿を使い、事業の形態で分ける。1 つの会社で 2 つの会計は使わない（第61.3節）
+        const form = id === SOLE_ACCOUNTING_EXTENSION_ID ? 'sole' : 'corporation';
+        const current = await deps.accounting.form(tenant.id);
+        if (!body.enabled && form !== current) return c.json({ ok: true, enabled: false });
+        if (body.enabled) {
+          const refused = await deps.accounting.switchForm(tenant.id, form);
+          if (refused) return c.json({ error: refused }, 409);
+        }
         const warning = body.enabled || body.confirmed === true ? '' : await deps.accounting.leaveWarning(tenant.id);
         if (warning) return c.json({ error: warning, confirm: true }, 409);
       }

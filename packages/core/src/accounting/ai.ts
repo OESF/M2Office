@@ -65,7 +65,24 @@ export interface AccountGuess {
 export const ASK_ROWS = 40;
 
 /** AI に選ばせない科目（決まったプログラムが使うもの）。 */
-export const NOT_FOR_AI = new Set(['retained', 'tax-paid', 'tax-received', 'suspense-paid', 'suspense-received', 'salary-payable']);
+export const NOT_FOR_AI = new Set(['retained', 'tax-paid', 'tax-received', 'suspense-paid', 'suspense-received', 'salary-payable', 'family-salary']);
+
+/**
+ * 個人事業の帳簿（事業主貸の科目がある）のときに、AI に添える決まり（第61.5節）。法人の帳簿では空。
+ *
+ * @remarks 按分するもの（自宅の家賃・電気など）は全額をその経費にさせ、月の締めでプログラムが分ける（第61.7節）
+ */
+export function soleHints(accounts: BkAccount[]): string[] {
+  const draw = accounts.find((a) => a.role === 'owner-draw' && a.active);
+  const loan = accounts.find((a) => a.role === 'owner-loan' && a.active);
+  if (!draw || !loan) return [];
+  return [
+    `- 個人事業の帳簿です。事業主の所得税・住民税・国民健康保険・国民年金・生命保険・医療保険・生活費・家族への仕送り・事業主の口座への移しかえなど、事業でない出金は ${draw.id}（${draw.name}）にしてください。tax は none`,
+    `- 事業主のお金を事業の口座に入れたもの・事業主の個人の口座への利息など、事業の売上でない入金は ${loan.id}（${loan.name}）にしてください。tax は none`,
+    '- 自宅の家賃・電気・ガス・水道・携帯電話・インターネット・自家用車のガソリンなど、暮らしと事業の両方に使うものは、全額をその経費の科目にしてください（事業でない分は、月の締めで按分して分けます）',
+    '- 個人の支払いかどうかで迷うときは、account を null にしてください',
+  ];
+}
 /** 決算のときだけ使う科目（標準の一覧の ID）。日々の明細には選ばせない。 */
 const CLOSING_ONLY = new Set(['opening-stock', 'closing-stock', 'depreciation', 'bad-debt', 'asset-sale-gain', 'asset-sale-loss', 'asset-retire-loss', 'other-receivable', 'land']);
 
@@ -82,7 +99,8 @@ export async function askAccounts(llm: LlmProvider, rows: AskRow[], accounts: Bk
   const answer = obj(await completeJson(llm, [
     'あなたは中小企業の経理の担当です。銀行とカードの明細の 1 行ずつに、勘定科目の案を付けてください。',
     '科目は、次の一覧の ID から選んでください。一覧に無い科目は作れません。', list.map((a) => `${a.id}=${a.name}（${BK_SECTION_LABELS[a.section]}）`).join('、'),
-    '- 相手や用件が分からない・いくつかの科目で迷う・個人の支払いかもしれないときは、account を null にしてください。推測で選ばないでください',
+    ...(soleHints(list).length ? ['- 相手や用件が分からない・いくつかの科目で迷うときは、account を null にしてください。推測で選ばないでください', ...soleHints(list)]
+      : ['- 相手や用件が分からない・いくつかの科目で迷う・個人の支払いかもしれないときは、account を null にしてください。推測で選ばないでください']),
     '- 借入れの返済は元金と利息が混ざるため、null にしてください。10 万円以上の物の購入も、資産か費用かを人が決めるため null にしてください',
     '- tax は、その支払いか入金の消費税の区分です。standard=標準の税率、food=持ち帰りの飲食料品、news=定期購読の新聞、exempt=非課税（利息・住宅の家賃など）、export=輸出などの免税の売上、none=消費税に関わらない（給与・税金・保険料・借入れ・口座の間の動きなど）',
     '- candidates があれば、明細の相手（多くは半角のカナ）と、読みが同じ会社や人の番号を match に入れてください。読みが同じといえなければ null',

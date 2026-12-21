@@ -20,7 +20,7 @@ import { PRINT_DESIGNS_EXTENSION_ID } from './print-designs.js';
 import { RESERVATIONS_EXTENSION_ID } from './reservations.js';
 import { RECEPTION_EXTENSION_ID } from './reception.js';
 import { EXPENSES_EXTENSION_ID } from './expenses.js';
-import { ACCOUNTING_EXTENSION_ID } from './accounting.js';
+import { ACCOUNTING_EXTENSION_ID, SOLE_ACCOUNTING_EXTENSION_ID } from './accounting.js';
 import { CRM_EXTENSION_ID } from './crm.js';
 import { SIGNAGE_EXTENSION_ID } from './signage.js';
 import { SUBSIDIES_EXTENSION_ID } from './subsidies.js';
@@ -392,7 +392,7 @@ export const AGENT_AREAS: readonly AgentArea[] = [
     extensions: [CONTRACTS_EXTENSION_ID, 'jp.m2office.legal.contract-review', RESERVATIONS_EXTENSION_ID, RECEPTION_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, DECISIONS_EXTENSION_ID],
   },
   // 「契約と総務」が 6 業務になっているため、経費と帳簿は分けて置く
-  { id: 'expenses', name: '経費と帳簿', categories: [], extensions: [EXPENSES_EXTENSION_ID, ACCOUNTING_EXTENSION_ID] },
+  { id: 'expenses', name: '経費と帳簿', categories: [], extensions: [EXPENSES_EXTENSION_ID, ACCOUNTING_EXTENSION_ID, SOLE_ACCOUNTING_EXTENSION_ID] },
   { id: 'sales', name: '販売の書類と受注', categories: [], extensions: [SALES_DOCS_EXTENSION_ID] },
   { id: 'inventory', name: '在庫管理', categories: [], extensions: [INVENTORY_EXTENSION_ID] },
   { id: 'hr', name: '人事・給与', categories: [], extensions: [HR_EXTENSION_ID] },

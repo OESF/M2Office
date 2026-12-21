@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import JSZip from 'jszip';
 import { HR_COMPARTMENT, DEFAULT_BK_ACCOUNTS, DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, bkFiscalYear, bkMonthEnd, type BkEntry, type BkLine, type Notification, type TenantSettings } from '@m2office/shared';
-import { ACCOUNTING_PACKAGE, BUILTIN_TOOLS, AccountingService, MemoryAccountingStore, PostgresAccountingStore, diffLines, type BkUser, type AccountingStore, type Repository, type StoredDoc, type ToolContext } from '../src/index.js';
+import { ACCOUNTING_PACKAGE, SOLE_ACCOUNTING_PACKAGE, BUILTIN_TOOLS, AccountingService, MemoryAccountingStore, PostgresAccountingStore, diffLines, type BkUser, type AccountingStore, type Repository, type StoredDoc, type ToolContext } from '../src/index.js';
 import { parseWhatIf } from '../src/accounting/advice.js';
 import { keepGrounded, numbersIn } from '../src/llm/grounding.js';
 import { taxIncluded, trialBalance, totalsOf, whatIf } from '../src/accounting/calc.js';
@@ -368,7 +368,8 @@ test('5 日を過ぎても前の月を締めていなければ、月に 1 回だ
 test('秘書のツールは、締める・書き出すものを持たず、見られない人には数字を返さない', async () => {
   const s = setup();
   const tools = BUILTIN_TOOLS.filter((t) => t.name.startsWith('accounting.'));
-  assert.deepEqual(tools.map((t) => t.name).sort(), [...ACCOUNTING_PACKAGE.manifest.permissions.tools!].sort());
+  // 按分（accounting.share）は個人事業の会計だけの道具（第61.7節）
+  assert.deepEqual(tools.map((t) => t.name).sort(), [...new Set([...ACCOUNTING_PACKAGE.manifest.permissions.tools!, ...SOLE_ACCOUNTING_PACKAGE.manifest.permissions.tools!])].sort());
   assert.ok(!tools.some((t) => /close|lock|export|reopen/.test(t.name)));
   const call = async (name: string, userId: string, args: object) => await tools.find((t) => t.name === name)!.invoke(args as never, { tenantId: 't1', userId, accounting: { service: s.service } } as unknown as ToolContext) as Record<string, unknown>;
   assert.equal((await call('accounting.add_cash', 'ceo', { date: '2026-11-02', direction: 'out', account: '消耗品費', amount: 550 }))['available'], false);
@@ -439,7 +440,7 @@ test('置き場（PostgreSQL）: 入れる・直す・締める・締めた月�
 
 test('給与をつなげるのは人事の担当だけ。人数が少ない会社では、合計から個人の額が分かることを先に示す', async () => {
   const s = setup({ hr: true });
-  assert.deepEqual(await s.service.roles(who('hr')), { officer: false, viewer: false, admin: false, hr: true });
+  assert.deepEqual(await s.service.roles(who('hr')), { officer: false, viewer: false, admin: false, hr: true, form: 'corporation' });
   for (const id of ['acc', 'ceo', 'boss', 'staff']) assert.ok('error' in await s.service.setPayroll(who(id), { linked: true, confirmed: true }), id);
   const asked = ok(await s.service.setPayroll(who('hr'), { linked: true })) as { confirm: string };
   assert.match(asked.confirm, /合計だけ/);

@@ -11,7 +11,7 @@ import { KnowledgeQa } from './knowledge-qa.js';
 import { SalesDocs } from './SalesDocs.js';
 import { QUOTE_AGENT_ID, QuoteList } from './quotes.js';
 import { DOCUMENT_AGENT_ID, SHEET_AGENT_ID, SLIDES_AGENT_ID, SlideDeckList } from './slide-decks.js';
-import { LIBRARY_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, CARDS_EXTENSION_ID, HR_EXTENSION_ID, INVENTORY_EXTENSION_ID, SIGNAGE_EXTENSION_ID, WEB_COLUMNS_EXTENSION_ID, INQUIRIES_EXTENSION_ID, COMPETITORS_EXTENSION_ID, ANNOUNCEMENTS_EXTENSION_ID, CONTRACTS_EXTENSION_ID, SALES_DOCS_EXTENSION_ID, RESERVATIONS_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, DECISIONS_EXTENSION_ID, MEMBERS_EXTENSION_ID, PRINT_DESIGNS_EXTENSION_ID, WEB_REVIEW_EXTENSION_ID, RECEPTION_EXTENSION_ID, EXPENSES_EXTENSION_ID, ACCOUNTING_EXTENSION_ID, CRM_EXTENSION_ID, ACCOUNTING_NAME, SECRETARY_FILES_MAX, SECRETARY_MESSAGE_MAX, MAIL_MENU_ID, isCrewIcon, readingSideOf, showsCaptions, type Notification, type UserSettings } from '@m2office/shared';
+import { LIBRARY_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, CARDS_EXTENSION_ID, HR_EXTENSION_ID, INVENTORY_EXTENSION_ID, SIGNAGE_EXTENSION_ID, WEB_COLUMNS_EXTENSION_ID, INQUIRIES_EXTENSION_ID, COMPETITORS_EXTENSION_ID, ANNOUNCEMENTS_EXTENSION_ID, CONTRACTS_EXTENSION_ID, SALES_DOCS_EXTENSION_ID, RESERVATIONS_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, DECISIONS_EXTENSION_ID, MEMBERS_EXTENSION_ID, PRINT_DESIGNS_EXTENSION_ID, WEB_REVIEW_EXTENSION_ID, RECEPTION_EXTENSION_ID, EXPENSES_EXTENSION_ID, ACCOUNTING_EXTENSION_ID, SOLE_ACCOUNTING_EXTENSION_ID, CRM_EXTENSION_ID, ACCOUNTING_NAME, SOLE_ACCOUNTING_NAME, SECRETARY_FILES_MAX, SECRETARY_MESSAGE_MAX, MAIL_MENU_ID, isCrewIcon, readingSideOf, showsCaptions, type Notification, type UserSettings } from '@m2office/shared';
 import {
   addCategory, assignCategory, checkCategoryName, groupMenu, removeCategory, swapCategories, togglePinned, type MenuSection,
 } from './menu.js';
@@ -66,7 +66,7 @@ import { Hr } from './Hr.js';
 import { MyAttendance } from './MyAttendance.js';
 import { MailScreen } from './Mail.js';
 import { isAttended, useAttention } from './attention.js';
-import { parseRoute, routePath, syncUrl, type Route } from './route.js';
+import { parseRoute, routePath, SOLE_ACCOUNTING_TABS, syncUrl, type Route, type SoleAccountingTab } from './route.js';
 import {
   SETTINGS_SECTIONS, SETTINGS_SECTION_KEY, Settings, orderAgents, rememberedSection,
   type SettingsSection,
@@ -148,7 +148,8 @@ type View =
   | { kind: 'reservations' }
   | { kind: 'subsidies' }
   | { kind: 'reception'; tab: 'records' | 'settings' | null; checkinId: string | null }
-  | { kind: 'accounting'; tab: AccountingTab | null }
+  | { kind: 'accounting'; tab: Exclude<AccountingTab, 'shares'> | null }
+  | { kind: 'soleAccounting'; tab: SoleAccountingTab | null }
   | { kind: 'expenses'; tab: 'review' | 'people' | 'export' | 'settings' | null }
   | { kind: 'crm'; tab: 'deals' | 'followups' | null; accountId: string | null }
   | { kind: 'siteUpdates' }
@@ -186,6 +187,7 @@ function viewPath(v: View): string {
     case 'expenses': return routePath({ kind: 'expenses', tab: v.tab });
     case 'crm': return routePath({ kind: 'crm', tab: v.tab, accountId: v.accountId });
     case 'accounting': return routePath({ kind: 'accounting', tab: v.tab });
+    case 'soleAccounting': return routePath({ kind: 'soleAccounting', tab: v.tab });
     case 'reception': return routePath({ kind: 'reception', tab: v.tab, checkinId: v.checkinId });
     case 'help': return routePath({ kind: 'help', articleId: v.articleId });
     case 'extApp': return routePath({ kind: 'extApp', extensionId: v.extensionId, table: v.table, recordId: v.recordId });
@@ -222,6 +224,7 @@ function viewOf(r: Route): View | null {
     case 'expenses': return { kind: 'expenses', tab: r.tab };
     case 'crm': return { kind: 'crm', tab: r.tab, accountId: r.accountId };
     case 'accounting': return { kind: 'accounting', tab: r.tab };
+    case 'soleAccounting': return { kind: 'soleAccounting', tab: r.tab };
     case 'reception': return { kind: 'reception', tab: r.tab, checkinId: r.checkinId };
     case 'help': return { kind: 'help', articleId: r.articleId };
     case 'extApp': return { kind: 'extApp', extensionId: r.extensionId, table: r.table, recordId: r.recordId };
@@ -417,7 +420,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
   // 秘書が受付の予定を扱ったら、受付の画面を読み直す（秘書が答えるたびと、受付の業務が終わるたび）
   const receptionChangeKey = `${result?.id ?? ''}|${history.filter((h) => h.job?.agentId?.startsWith('reception:') && ['completed', 'failed'].includes(h.run.status)).map((h) => h.run.id).join(',')}`;
   // 秘書が帳簿に書類や現金を入れたら、帳簿の画面を読み直す
-  const accountingChangeKey = `${result?.id ?? ''}|${history.filter((h) => h.job?.agentId?.startsWith('accounting:') && ['completed', 'failed'].includes(h.run.status)).map((h) => h.run.id).join(',')}`;
+  const accountingChangeKey = `${result?.id ?? ''}|${history.filter((h) => (h.job?.agentId?.startsWith('accounting:') || h.job?.agentId?.startsWith('sole-accounting:')) && ['completed', 'failed'].includes(h.run.status)).map((h) => h.run.id).join(',')}`;
   // 秘書がお客様の記録を直したら、お客様の画面を読み直す（秘書が答えるたびと、お客様の業務が終わるたび）
   const crmChangeKey = `${result?.id ?? ''}|${history.filter((h) => h.job?.agentId?.startsWith('crm:') && ['completed', 'failed', 'awaiting_approval'].includes(h.run.status)).map((h) => `${h.run.id}:${h.run.status}`).join(',')}`;
   // 秘書が経費を入れた・出したら、経費の画面を読み直す
@@ -550,7 +553,9 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
     // AI の受付（仕様書 第56章）。会社で入れていて利用範囲の人にだけ出す
     ...(me.reception ? [{ id: RECEPTION_EXTENSION_ID, name: '受付', description: '来訪者を AI が迎え、担当者にすぐ知らせる。来訪の予定と記録', icon: 'users' as IconName, agent: null }] : []),
     // 会計（仕様書 第58章）。経理の担当と、担当が許した人、担当を決める管理者、給与をつなぐ人事の担当にだけ出す
-    ...(me.accounting ? [{ id: ACCOUNTING_EXTENSION_ID, name: ACCOUNTING_NAME, description: '明細・請求書・経費から帳簿を付け、月ごとに締めて、数字から経営を考える', icon: 'sheet' as IconName, agent: null }] : []),
+    ...(me.accounting && me.accounting.form !== 'sole' ? [{ id: ACCOUNTING_EXTENSION_ID, name: ACCOUNTING_NAME, description: '明細・請求書・経費から帳簿を付け、月ごとに締めて、数字から経営を考える', icon: 'sheet' as IconName, agent: null }] : []),
+    // 個人事業の会計（第61章）。帳簿は会計と同じで、会社の事業の形態でどちらか一方だけを出す
+    ...(me.accounting?.form === 'sole' ? [{ id: SOLE_ACCOUNTING_EXTENSION_ID, name: SOLE_ACCOUNTING_NAME, description: '明細・請求書から事業の帳簿を付け、按分して月ごとに締め、数字から経営を考える', icon: 'sheet' as IconName, agent: null }] : []),
     // 経費の精算（仕様書 第57章）。会社で入れていて利用範囲の人にだけ出す
     ...(me.expenses ? [{ id: EXPENSES_EXTENSION_ID, name: '経費の精算', description: '立替えを領収書の写真や駅の名前から入れ、確かめて、会計に渡す', icon: 'sheet' as IconName, agent: null }] : []),
     // 補助金・助成金の案内（仕様書 第39章）。会社で入れていて利用範囲の人にだけ出す
@@ -604,6 +609,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
                   : m.id === EXPENSES_EXTENSION_ID ? setView({ kind: 'expenses', tab: null })
                   : m.id === CRM_EXTENSION_ID ? setView({ kind: 'crm', tab: null, accountId: null })
                   : m.id === ACCOUNTING_EXTENSION_ID ? setView({ kind: 'accounting', tab: null })
+                  : m.id === SOLE_ACCOUNTING_EXTENSION_ID ? setView({ kind: 'soleAccounting', tab: null })
                   : m.id === SUBSIDIES_EXTENSION_ID ? setView({ kind: 'subsidies' })
                   : m.id === SITE_UPDATES_EXTENSION_ID ? setView({ kind: 'siteUpdates' })
                   : m.id === DECISIONS_EXTENSION_ID ? setView({ kind: 'decisions', decisionId: null })
@@ -616,7 +622,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
     : m.id === MAIL_MENU_ID ? view.kind === 'mail'
     : m.id === INVENTORY_EXTENSION_ID ? view.kind === 'inventory' : m.id === HR_EXTENSION_ID ? view.kind === 'hr'
       : m.id === SIGNAGE_EXTENSION_ID ? view.kind === 'signage' : m.id === WEB_COLUMNS_EXTENSION_ID ? view.kind === 'columns'
-        : m.id === ACCOUNTING_EXTENSION_ID ? view.kind === 'accounting' : m.id === INQUIRIES_EXTENSION_ID ? view.kind === 'inquiries' : m.id === COMPETITORS_EXTENSION_ID ? view.kind === 'competitors' : m.id === ANNOUNCEMENTS_EXTENSION_ID ? view.kind === 'announcements' : m.id === CONTRACTS_EXTENSION_ID ? view.kind === 'contracts' : m.id === SALES_DOCS_EXTENSION_ID ? view.kind === 'sales' : m.id === RESERVATIONS_EXTENSION_ID ? view.kind === 'reservations' : m.id === RECEPTION_EXTENSION_ID ? view.kind === 'reception' : m.id === EXPENSES_EXTENSION_ID ? view.kind === 'expenses' : m.id === CRM_EXTENSION_ID ? view.kind === 'crm' : m.id === SUBSIDIES_EXTENSION_ID ? view.kind === 'subsidies' : m.id === SITE_UPDATES_EXTENSION_ID ? view.kind === 'siteUpdates' : m.id === DECISIONS_EXTENSION_ID ? view.kind === 'decisions' : m.id === MEMBERS_EXTENSION_ID ? view.kind === 'members' : m.id === PRINT_DESIGNS_EXTENSION_ID ? view.kind === 'printDesigns' : m.id === LIBRARY_EXTENSION_ID ? view.kind === 'library' : m.id === WEB_REVIEW_EXTENSION_ID ? view.kind === 'webReview' : view.kind === 'cards');
+        : m.id === ACCOUNTING_EXTENSION_ID ? view.kind === 'accounting' : m.id === SOLE_ACCOUNTING_EXTENSION_ID ? view.kind === 'soleAccounting' : m.id === INQUIRIES_EXTENSION_ID ? view.kind === 'inquiries' : m.id === COMPETITORS_EXTENSION_ID ? view.kind === 'competitors' : m.id === ANNOUNCEMENTS_EXTENSION_ID ? view.kind === 'announcements' : m.id === CONTRACTS_EXTENSION_ID ? view.kind === 'contracts' : m.id === SALES_DOCS_EXTENSION_ID ? view.kind === 'sales' : m.id === RESERVATIONS_EXTENSION_ID ? view.kind === 'reservations' : m.id === RECEPTION_EXTENSION_ID ? view.kind === 'reception' : m.id === EXPENSES_EXTENSION_ID ? view.kind === 'expenses' : m.id === CRM_EXTENSION_ID ? view.kind === 'crm' : m.id === SUBSIDIES_EXTENSION_ID ? view.kind === 'subsidies' : m.id === SITE_UPDATES_EXTENSION_ID ? view.kind === 'siteUpdates' : m.id === DECISIONS_EXTENSION_ID ? view.kind === 'decisions' : m.id === MEMBERS_EXTENSION_ID ? view.kind === 'members' : m.id === PRINT_DESIGNS_EXTENSION_ID ? view.kind === 'printDesigns' : m.id === LIBRARY_EXTENSION_ID ? view.kind === 'library' : m.id === WEB_REVIEW_EXTENSION_ID ? view.kind === 'webReview' : view.kind === 'cards');
   // ピン止めとカテゴリーは個人設定（メニュー）に保存し、端末をまたいで同じにする。保存に失敗したら読み直す
   const saveMenu = (saved: UserSettings['menu']) => {
     setMenu(saved);
@@ -741,7 +747,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
             {topAgents.map((a, i) => (
               <MenuNavItem
                 key={a.id} menu={itemMenu(a.id, true)}
-                icon={a.icon} label={a.name} description={a.description} whole={a.id === ACCOUNTING_EXTENSION_ID}
+                icon={a.icon} label={a.name} description={a.description} whole={a.id === ACCOUNTING_EXTENSION_ID || a.id === SOLE_ACCOUNTING_EXTENSION_ID}
                 // メールは、返事が要るものの数を出す（第9.5.1.1節）
                 count={a.id === MAIL_MENU_ID ? mailCount : undefined}
                 active={isOpen(a)}
@@ -788,7 +794,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
                     return (
                       <MenuNavItem
                         key={a.id} menu={itemMenu(a.id, false)}
-                        icon={a.icon} label={a.name} description={a.description} whole={a.id === ACCOUNTING_EXTENSION_ID}
+                        icon={a.icon} label={a.name} description={a.description} whole={a.id === ACCOUNTING_EXTENSION_ID || a.id === SOLE_ACCOUNTING_EXTENSION_ID}
                         count={a.id === MAIL_MENU_ID ? mailCount : undefined}
                         active={isOpen(a)}
                         hint={n !== undefined && n < 9 ? keyLabel(`Mod+Shift+${n + 1}`) : ''}
@@ -1046,7 +1052,13 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
           {view.kind === 'accounting' && (
             <>
               <ViewTitle>{ACCOUNTING_NAME} <HelpTip article="start-accounting">銀行とカードの明細、受け取った請求書を入れると、科目を決めて帳簿にします。月が終わったら点検して締めます。秘書に「先月の利益は？」「人を 1 人増やしてだいじょうぶ？」とも聞けます。</HelpTip></ViewTitle>
-              <Accounting tab={view.tab} changeKey={accountingChangeKey} onTab={(tab) => setView({ kind: 'accounting', tab })} {...(me.decisions ? { onDebate: (decisionId: string) => setView({ kind: 'decisions', decisionId }) } : {})} />
+              <Accounting tab={view.tab} changeKey={accountingChangeKey} onTab={(tab) => setView(tab === 'shares' ? { kind: 'soleAccounting', tab } : { kind: 'accounting', tab })} {...(me.decisions ? { onDebate: (decisionId: string) => setView({ kind: 'decisions', decisionId }) } : {})} />
+            </>
+          )}
+          {view.kind === 'soleAccounting' && (
+            <>
+              <ViewTitle>{SOLE_ACCOUNTING_NAME} <HelpTip article="start-sole-accounting">銀行とカードの明細、受け取った請求書を入れると、科目を決めて事業の帳簿にします。家賃や電気など暮らしと一緒のものは、按分して月の締めで分けます。秘書に「家の 2 割を仕事に使っている」と話せます。</HelpTip></ViewTitle>
+              <Accounting sole tab={view.tab} changeKey={accountingChangeKey} onTab={(tab) => setView({ kind: 'soleAccounting', tab: tab === null || (SOLE_ACCOUNTING_TABS as readonly string[]).includes(tab) ? tab as SoleAccountingTab | null : null })} />
             </>
           )}
           {view.kind === 'crm' && (
@@ -1351,6 +1363,7 @@ const VIEW_LABELS: Record<string, string> = {
   expenses: '経費の精算',
   crm: '顧客管理',
   accounting: '会計',
+  soleAccounting: '個人事業の会計',
   subsidies: '補助金・助成金',
   siteUpdates: 'サイトの更新',
   decisions: '意思決定支援',

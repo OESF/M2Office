@@ -11,8 +11,8 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  BK_LIMITS, BK_NO_TAX, BK_SAMPLE_SOURCE, bkSampleNote, type BkSampleMark, ACCOUNTING_EXTENSION_ID, DEFAULT_BK_ACCOUNTS, EXPENSE_LIMITS, bkEntryNumber, bkFiscalYear, bkIsDebit, bkMonthEnd, bkShiftMonth, bkTaxRuleAt, canUseAgent, effectiveTaxTable, bkActsAs, bkStandard,
-  type BkAccount, type BkAdvice, type BkBankAccount, type BkBankRow, type BkCheck, type BkEntry, type BkExportFormat, type BkLine, type BkMonthResult, type BkNote, type BkPeriod, type BkRule, type BkSection, type BkSlipDraft, type BkStatements,
+  BK_LIMITS, BK_NO_TAX, BK_SAMPLE_SOURCE, bkSampleNote, type BkSampleMark, bkDefaultAccounts, bkExtensionOf, bkFiscalStartOf, bkNameOf, type BkForm, EXPENSE_LIMITS, bkEntryNumber, bkFiscalYear, bkIsDebit, bkMonthEnd, bkShiftMonth, bkTaxRuleAt, canUseAgent, effectiveTaxTable, bkActsAs, bkStandard,
+  type BkAccount, type BkAdvice, type BkBankAccount, type BkBankRow, type BkCheck, type BkEntry, type BkExportFormat, type BkLine, type BkMonthResult, type BkNote, type BkPeriod, type BkRule, type BkSection, type BkShare, type BkSlipDraft, type BkStatements,
   BK_SECTION_LABELS, type BkSource, type BkTaxDefault, type BkTaxRecord, type BkTrial, type BkVoucher, type BkWhatIf, type BkWhatIfResult, type AccountingSettings, type TaxRateEntry, type User,
 } from '@m2office/shared';
 import { isDemoTenantId } from '../demo/rules.js';
@@ -31,6 +31,7 @@ import { SALES_LIST_MAX, type SalesDocStore, type StoredDoc } from '../sales-doc
 import { askAccounts, askLayout, ASK_ROWS, draftSlip, readOpening, readVoucher, type AccountGuess, type VoucherReading } from './ai.js';
 import { askAdvice, askWhatIf, buildFacts, parseWhatIf, salesMaterial, shapeOf, whatIfAnswer, whatIfText } from './advice.js';
 import { accountOf, monthRange, monthResults, monthsBetween, trialBalance, whatIf, type Books } from './calc.js';
+import { shareDrafts, sharePct, shareProblem, shareSourceId } from './shares.js';
 import { buildStatements } from './statements.js';
 import { checkMonth, recurringOut } from './checks.js';
 import { bkByName, accountKey } from './account-import.js';
@@ -76,12 +77,18 @@ export interface BkUser { tenantId: string; userId: string }
 type Fail = { error: string };
 
 /** その人にできること。`officer` は経理の担当、`viewer` は試算表と経営の相談を見るだけ、`admin` は担当を決めるだけ、`hr` は給与をつなぐだけ。 */
-export interface BkRoles { officer: boolean; viewer: boolean; admin: boolean; hr: boolean }
+export interface BkRoles {
+  officer: boolean; viewer: boolean; admin: boolean; hr: boolean;
+  /** 会社の事業の形態（会計か、個人事業の会計か。第61.3節）。画面の場所と、出す部分を分ける */
+  form: BkForm;
+}
 
 /** 帳簿の様子（1 回の処理の間に使う）。 */
 interface Ctx {
   tenantId: string;
   settings: AccountingSettings;
+  /** 事業の形態（第61.3節）。個人事業では年度が 1 月から */
+  form: BkForm;
   fiscalStartMonth: number;
   companyName: string;
   /** 見本の帳簿の印（第58.29節）。本物の帳簿では `null` */
@@ -105,6 +112,8 @@ const VIEW_ONLY = '帳簿を見られるのは、経理の担当と、担当が�
 /** 見本の帳簿の間、書き出しと PDF に出す会社名（第58.29節）。 */
 const SAMPLE_COMPANY = '見本の帳簿（架空の会社）';
 const NO_START = '先に「設定」で、帳簿を付け始める月を決めてください';
+/** 個人事業の会計で、まだ作っていない部分（第61.18節の段 2・段 3）。法人の計算を個人事業に当てない */
+const SOLE_LATER = '個人事業の会計では、決算・申告・税の見込みはまだ使えません。これから作ります（段 2・段 3）';
 const NOT_FOUND = '仕訳が見つかりません';
 /** AI に尋ねられなかった行の印。次の取り込みで、もう一度尋ねる。 */
 const AI_FAILED = 'AI に尋ねられませんでした';
@@ -175,7 +184,14 @@ export class AccountingService {
   constructor(readonly deps: AccountingServiceDeps) {
     this.log = deps.logger ?? silentLogger;
     this.now = deps.now ?? (() => new Date());
-    const open: ClosingDeps['open'] = async (who) => ((await this.isOfficer(who)) ? (await this.load(who.tenantId)) ?? { error: NO_START } : { error: OFFICER_ONLY });
+    const officerOpen = async (who: BkUser): Promise<Ctx | Fail> => ((await this.isOfficer(who)) ? (await this.load(who.tenantId)) ?? { error: NO_START } : { error: OFFICER_ONLY });
+    const viewerOpen = async (who: BkUser): Promise<Ctx | Fail> => ((await this.canView(who)) ? (await this.load(who.tenantId)) ?? { error: NO_START } : { error: VIEW_ONLY });
+    // 決算・申告・税の見込みと質問・期限は、法人の決まりで計算する。個人事業では、作るまで止める（第61.18節）
+    const corporateOnly = (o: (who: BkUser) => Promise<Ctx | Fail>) => async (who: BkUser): Promise<Ctx | Fail> => {
+      const c = await o(who);
+      return 'error' in c || c.form !== 'sole' ? c : { error: SOLE_LATER };
+    };
+    const open: ClosingDeps['open'] = corporateOnly(officerOpen);
     const record: ClosingDeps['record'] = async (who, action, detail) => { await this.event(who, action, '', detail); await this.audit(who, action, String(detail['year'] ?? detail['id'] ?? ''), detail); };
     this.closing = new AccountingClosing({
       store: deps.store, llmFor: deps.llmFor, stockValue: deps.stockValue, now: this.now, log: this.log, open, record,
@@ -193,11 +209,11 @@ export class AccountingService {
     this.corporate = new CorporateReturns(returnDeps);
     this.outlook = new AccountingOutlook({
       store: deps.store, closing: this.closing, now: this.now, llmFor: deps.llmFor, cashAccounts: (c) => this.cashAccounts(c),
-      open: async (who) => ((await this.canView(who)) ? (await this.load(who.tenantId)) ?? { error: NO_START } : { error: VIEW_ONLY }),
+      open: corporateOnly(viewerOpen),
     });
     this.deadlines = new AccountingDeadlines({
       store: deps.store, closing: this.closing, outlook: this.outlook, returns: this.returns, corporate: this.corporate, now: this.now, log: this.log, record, isOfficer: (who) => this.isOfficer(who),
-      open: async (who) => ((await this.canView(who)) ? (await this.load(who.tenantId)) ?? { error: NO_START } : { error: VIEW_ONLY }),
+      open: corporateOnly(viewerOpen),
       changeRule: async (who, from, rule) => {
         const cur = (await deps.repo.getTenantSettings(who.tenantId)).accounting;
         const taxRuleChanges = [...(cur.taxRuleChanges ?? []).filter((x) => x.from !== from), ...(rule ? [{ from, rule }] : [])];
@@ -217,7 +233,9 @@ export class AccountingService {
         const r = c ? this.readMonth(c) : null;
         if (!c || !r?.closed) return null;
         const m = await this.material(c, r.month);
-        return { month: r.month, sample: !!c.sample, facts: m.facts, sales: m.input.material, results: m.input.results, shape: m.shape, cash: m.cash, outlook: (await this.outlook.facts(c).catch(() => [])).map((f) => f.text) };
+        // 税の見込みは法人の計算なので、個人事業では渡さない（第61.18節）
+        const outlook = c.form === 'sole' ? [] : (await this.outlook.facts(c).catch(() => [])).map((f) => f.text);
+        return { month: r.month, sample: !!c.sample, facts: m.facts, sales: m.input.material, results: m.input.results, shape: m.shape, cash: m.cash, outlook };
       },
     });
     this.accounts = new AccountingAccounts({
@@ -227,7 +245,7 @@ export class AccountingService {
     });
     this.tax = new AccountingTax({
       store: deps.store, outlook: this.outlook, deadlines: this.deadlines, now: this.now, log: this.log, llmFor: deps.llmFor, fetcherFor: deps.taxPagesFor ?? (() => null),
-      open: async (who) => ((await this.canView(who)) ? (await this.load(who.tenantId)) ?? { error: NO_START } : { error: VIEW_ONLY }),
+      open: corporateOnly(viewerOpen),
     });
   }
 
@@ -240,7 +258,29 @@ export class AccountingService {
     const settings = await this.deps.repo.getTenantSettings(tenantId);
     if (!settings.accounting.enabled) return null;
     const groups = await this.deps.repo.listUserGroupIds(tenantId, userId);
-    return canUseAgent(settings.access, ACCOUNTING_EXTENSION_ID, userId, groups) ? settings.accounting : null;
+    // 利用範囲は、会社の事業の形態の会計（会計か個人事業の会計）のものを見る（第61.3節）
+    return canUseAgent(settings.access, bkExtensionOf(settings.company.businessForm), userId, groups) ? settings.accounting : null;
+  }
+
+  /** 会社の事業の形態（第61.3節）。 */
+  async form(tenantId: string): Promise<BkForm> { return (await this.deps.repo.getTenantSettings(tenantId)).company.businessForm; }
+
+  /**
+   * もう一方の会計を有効にしてよいか（第61.3節）。だめなら、わけ。
+   *
+   * @remarks 1 つの会社で 2 つの会計を同時に使わない。帳簿が残っていれば、事業の形態を変えない（同じ帳簿を別の決まりで読まないため）。
+   * 帳簿が空なら、科目の一覧をその形態の標準に入れ替える
+   */
+  async switchForm(tenantId: string, form: BkForm): Promise<string> {
+    const { repo, store } = this.deps;
+    const t = await repo.getTenantSettings(tenantId);
+    if (t.company.businessForm === form) return '';
+    const other = bkNameOf(t.company.businessForm);
+    if (t.accounting.enabled) return `いまは「${other}」を使っています。1 つの会社で 2 つの会計は使えません。先に「${other}」を切ってください`;
+    if ((await store.listEntries(tenantId, { limit: 1 })).length > 0) return `「${other}」の帳簿が残っています。帳簿を別の決まりで読まないよう、事業の形態は変えられません`;
+    const old = await store.listAccounts(tenantId);
+    if (old.length > 0) await store.removeAccounts(tenantId, old.map((a) => a.id));
+    return '';
   }
 
   /** 経理の担当（決めていなければ会社の管理者）。止めた人は除く。 */
@@ -259,6 +299,7 @@ export class AccountingService {
     const r: BkRoles = {
       officer: (await this.officers(who.tenantId)).some((u) => u.id === who.userId), viewer: s.viewerUserIds.includes(who.userId),
       admin: user.roles.includes('admin'), hr: !!(await hrAccess(this.deps.repo)(who.tenantId, who.userId)),
+      form: await this.form(who.tenantId),
     };
     return r.officer || r.viewer || r.admin || r.hr ? r : null;
   }
@@ -277,18 +318,18 @@ export class AccountingService {
     const closed = new Set(periods.map((p) => p.month));
     while (closed.has(open)) open = bkShiftMonth(open, 1);
     return {
-      tenantId, settings: s, fiscalStartMonth: t.company.fiscalYearStartMonth, sample,
+      tenantId, settings: s, form: t.company.businessForm, fiscalStartMonth: bkFiscalStartOf(t.company.businessForm, t.company.fiscalYearStartMonth), sample,
       // 見本の数字が会社の紙に見えないよう、書き出しと PDF の会社名も替える
       companyName: sample ? SAMPLE_COMPANY : t.company.legalName || t.company.shortName, accounts, periods, banks, start: s.startMonth, startDay: `${s.startMonth}-01`,
       open, taxable: s.taxpayer !== 'exempt', table: effectiveTaxTable(table),
     };
   }
 
-  /** 科目の一覧。まだ無ければ、中小企業の標準の一覧を入れる。 */
+  /** 科目の一覧。まだ無ければ、事業の形態の標準の一覧（中小企業か個人事業。第61.5節）を入れる。 */
   private async accountsOf(tenantId: string): Promise<BkAccount[]> {
     const list = await this.deps.store.listAccounts(tenantId);
     if (list.length > 0) return list;
-    await this.deps.store.saveAccounts(tenantId, DEFAULT_BK_ACCOUNTS);
+    await this.deps.store.saveAccounts(tenantId, bkDefaultAccounts(await this.form(tenantId)));
     return this.deps.store.listAccounts(tenantId);
   }
 
@@ -310,6 +351,8 @@ export class AccountingService {
 
   private async notify(tenantId: string, userIds: string[], title: string, body: string): Promise<void> {
     const { repo } = this.deps;
+    // 個人事業の会社では、知らせのリンクを個人事業の会計の画面にする（第61.3節）
+    if ((await this.form(tenantId)) === 'sole') body = body.replaceAll('](/accounting', '](/sole-accounting');
     for (const userId of [...new Set(userIds)]) {
       const user = await repo.findUserById(tenantId, userId);
       if (!user || user.status !== 'active') continue;
@@ -419,7 +462,9 @@ export class AccountingService {
   }
 
   private async syncPayroll(c: Ctx): Promise<number> {
-    const officers = new Set((await this.deps.employees.listEmployees(c.tenantId)).filter((e) => e.category === 'officer').map((e) => e.id));
+    // 法人は役員の報酬を、個人事業は家族の従業員（青色事業専従者）の給与を分ける（第61.9節）
+    const apart = c.form === 'sole' ? 'family' : 'officer';
+    const officers = new Set((await this.deps.employees.listEmployees(c.tenantId)).filter((e) => e.category === apart).map((e) => e.id));
     const runs = (await this.deps.payroll.listRuns(c.tenantId)).filter((r) => r.kind !== 'trial' && (r.status === 'confirmed' || r.status === 'paid'));
     const items = new Map((await this.expenseItems(c)).map((i) => [i.id, i]));
     const drafts: Draft[] = [];
@@ -519,7 +564,7 @@ export class AccountingService {
 
     // 1. M2Office の記録との対応
     for (const w of work) {
-      const m = matchBank(w.row, open);
+      const m = matchBank(w.row, open, { withholding: c.form === 'sole' });
       if (m.kind === 'matched') await take(w, m, 'record');
       else if (m.kind === 'candidates') w.candidates = m.items;
     }
@@ -1296,6 +1341,8 @@ export class AccountingService {
     await this.sync(who.tenantId);
     const c = await this.load(who.tenantId);
     if (!c) return { error: NO_START };
+    // 個人事業は、締める前に、その月の按分の仕訳を作り直す（第61.7節）
+    if (c.form === 'sole' && this.isOpen(c, `${month}-01`)) await this.applyShares(c, month);
     const print = await this.deps.store.fingerprint(who.tenantId, month);
     const r = await this.checks(who, month);
     if ('error' in r) return r;
@@ -1305,6 +1352,71 @@ export class AccountingService {
     await this.event(who, 'close', '', { month, warnings: r.checks.map((x) => x.text) });
     await this.audit(who, 'close', month);
     return { month, next: bkShiftMonth(month, 1) };
+  }
+
+  // ---- 家事按分（個人事業。第61.7節） ---------------------------------------------------------------
+
+  /** 按分の一覧（科目の名前を添える）。見られる人だけ。 */
+  async shares(who: BkUser): Promise<Fail | { shares: (BkShare & { accountName: string })[] }> {
+    if (!(await this.canView(who))) return { error: VIEW_ONLY };
+    const accounts = await this.accountsOf(who.tenantId);
+    const names = new Map(accounts.map((a) => [a.id, a.name]));
+    return { shares: (await this.deps.store.listShares(who.tenantId)).map((x) => ({ ...x, accountName: names.get(x.accountId) ?? x.accountId })) };
+  }
+
+  /**
+   * 按分を決める（経理の担当だけ）。割合は、根拠の量（事業に使う量と全体の量）を渡せば、ここで計算する。
+   *
+   * @remarks 危険度: write-internal（帳簿の決まりを変える。額は月の締めで按分の仕訳になる）。個人事業の会社だけ。
+   * 同じ科目・相手・年の按分があれば置き換える。締めた月の按分の仕訳は変えない（開け直して締め直せば、作り直す）
+   */
+  async setShare(who: BkUser, input: { accountId?: unknown; party?: unknown; label?: unknown; businessPct?: unknown; business?: unknown; total?: unknown; basis?: unknown; fromYear?: unknown }): Promise<Fail | { share: BkShare }> {
+    if (!(await this.isOfficer(who))) return { error: OFFICER_ONLY };
+    if ((await this.form(who.tenantId)) !== 'sole') return { error: '按分は、個人事業の会計で使います' };
+    const accounts = await this.accountsOf(who.tenantId);
+    const num = (v: unknown) => (typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN);
+    const pct = input.businessPct !== undefined && input.businessPct !== null && input.businessPct !== '' ? num(input.businessPct) : sharePct(num(input.business), num(input.total));
+    if (pct === null || !Number.isFinite(pct)) return { error: '事業に使う割合か、事業に使う量と全体の量（面積・距離・時間など）を入れてください' };
+    const accountId = str(input.accountId, 60);
+    const party = str(input.party, 80);
+    const year = input.fromYear === undefined || input.fromYear === null || input.fromYear === '' ? Number(this.today().slice(0, 4)) : num(input.fromYear);
+    const same = (await this.deps.store.listShares(who.tenantId)).find((x) => x.accountId === accountId && x.party === party && x.fromYear === year);
+    const share: BkShare = { id: same?.id ?? randomUUID(), accountId, party, label: str(input.label, 80), businessPct: Math.floor(pct), basis: str(input.basis, 1000), fromYear: year, updatedBy: who.userId, updatedAt: this.now().toISOString() };
+    const why = shareProblem(share, accounts);
+    if (why) return { error: why };
+    await this.deps.store.saveShare(who.tenantId, share);
+    await this.event(who, 'share', '', { label: share.label, accountId, party, pct: share.businessPct, fromYear: year });
+    await this.audit(who, 'share', share.id, { accountId, pct: share.businessPct, fromYear: year });
+    return { share };
+  }
+
+  /** 按分をやめる（経理の担当だけ）。締めた月の按分の仕訳は残る。 */
+  async removeShare(who: BkUser, id: string): Promise<Fail | { ok: true }> {
+    if (!(await this.isOfficer(who))) return { error: OFFICER_ONLY };
+    if (!(await this.deps.store.deleteShare(who.tenantId, id))) return { error: '按分が見つかりません' };
+    await this.event(who, 'share-remove', '', { id });
+    await this.audit(who, 'share-remove', id);
+    return { ok: true };
+  }
+
+  /** その月の按分の仕訳を、いまの按分に合わせる。同じなら何もしない。 */
+  private async applyShares(c: Ctx, month: string): Promise<void> {
+    const { store } = this.deps;
+    const ownerDraw = c.accounts.find((a) => a.role === 'owner-draw');
+    if (!ownerDraw) return;
+    const { from, to } = monthRange(month);
+    const [entries, shares] = await Promise.all([store.listEntries(c.tenantId, { from, to, asc: true }), store.listShares(c.tenantId)]);
+    const live = entries.filter((e) => !e.voidedAt);
+    const drafts = shareDrafts(month, live, shares, ownerDraw.id);
+    const want = new Map(drafts.map((d) => [d.sourceId, d]));
+    const sig = (lines: BkLine[]) => JSON.stringify(lines.map((l) => [l.side, l.accountId, l.amount, l.taxAmount, l.tax.kind, l.tax.rate, l.tax.deduct]));
+    const at = this.now().toISOString();
+    for (const e of live.filter((x) => x.source === 'share' && x.sourceId.startsWith(shareSourceId(month, '')))) {
+      const d = want.get(e.sourceId);
+      if (d && sig(d.lines) === sig(e.lines) && d.memo === e.memo) { want.delete(e.sourceId); continue; }
+      await store.voidEntry(c.tenantId, e.id, at);
+    }
+    for (const d of want.values()) await store.addEntry(c.tenantId, d, 'system');
   }
 
   /** 最後に締めた月を、理由を書いて開け直す。閉じた年度は開けられない。 */
@@ -1390,7 +1502,7 @@ export class AccountingService {
 
   /** 画面の初めに出す様子。 */
   async overview(who: BkUser): Promise<Fail | {
-    roles: BkRoles; settings: AccountingSettings; fiscalStartMonth: number; ready: boolean; hasOpening: boolean; open: string | null; periods: BkPeriod[]; accounts: BkAccount[];
+    roles: BkRoles; settings: AccountingSettings; form: BkForm; fiscalStartMonth: number; ready: boolean; hasOpening: boolean; open: string | null; periods: BkPeriod[]; accounts: BkAccount[];
     banks: (BkBankAccount & { from: string | null; to: string | null; balance: number | null })[]; toReview: number; loose: number; sample: BkSampleMark | null; syncedAt: string | null; syncError: string; officers: { id: string; name: string }[]; users: { id: string; name: string }[]; aiReady: boolean;
   }> {
     const roles = await this.roles(who);
@@ -1405,7 +1517,7 @@ export class AccountingService {
       o ? store.countEntries(who.tenantId, { toReview: { large: BK_LIMITS.large } }) : 0, o ? store.looseVouchers(who.tenantId).then((l) => l.length) : 0, this.deps.llmFor(who.tenantId).catch(() => null),
     ]);
     return {
-      roles, settings: tenant.accounting, fiscalStartMonth: tenant.company.fiscalYearStartMonth, ready: !!c, hasOpening: opening > 0, open: c?.open ?? null, periods: c?.periods ?? [], accounts, toReview, loose,
+      roles, settings: tenant.accounting, form: tenant.company.businessForm, fiscalStartMonth: bkFiscalStartOf(tenant.company.businessForm, tenant.company.fiscalYearStartMonth), ready: !!c, hasOpening: opening > 0, open: c?.open ?? null, periods: c?.periods ?? [], accounts, toReview, loose,
       banks: await Promise.all(banks.map(async (b) => { const rows = await store.listBankRows(who.tenantId, { bankAccountId: b.id }); return { ...b, from: rows[0]?.date ?? null, to: rows.at(-1)?.date ?? null, balance: rows.at(-1)?.balance ?? null }; })),
       sample: state.sample, syncedAt: state.syncedAt, syncError: o ? state.syncError : '', officers: (await this.officers(who.tenantId)).map((u) => ({ id: u.id, name: u.displayName })), users, aiReady: !!llm && aiAvailable(llm),
     };
@@ -1464,6 +1576,8 @@ export class AccountingService {
    * 「相談する」の欄（第58.22.6節）。税の質問なら根拠を付けて答え、そうでなければ経営の相談に答える。どちらかは AI が見分ける。
    */
   async question(who: BkUser, input: TaxInput): Promise<Fail | { advice: BkAdvice } | { tax: BkTaxRecord }> {
+    // 個人事業の税の質問は、所得税の決まりで答えるまで（第61.18節の段 3）経営の相談として受ける
+    if ((await this.form(who.tenantId)) === 'sole') return this.consult(who, input.question);
     const r = await this.tax.ask(who, input);
     return 'advice' in r ? this.consult(who, input.question) : r;
   }

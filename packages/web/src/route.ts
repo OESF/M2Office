@@ -45,6 +45,8 @@ export type Route =
   /** お客様との関係（仕様書 第60章）。`tab` は商談（deals）・フォロー（followups）。`accountId` があればお客様 1 件。 */
   | { kind: 'crm'; tab: 'deals' | 'followups' | null; accountId: string | null }
   | { kind: 'accounting'; tab: 'slip' | 'review' | 'close' | 'closing' | 'return' | 'books' | 'outlook' | 'advice' | 'export' | 'settings' | null }
+  /** 個人事業の会計（仕様書 第61章）。帳簿は会計と同じで、法人だけの部分（決算・申告・見込み）の代わりに按分（shares）がある。 */
+  | { kind: 'soleAccounting'; tab: SoleAccountingTab | null }
   /** 補助金・助成金の案内（仕様書 第39章）。 */
   | { kind: 'subsidies' }
   | { kind: 'siteUpdates' }
@@ -75,6 +77,11 @@ function segments(pathname: string): string[] {
 }
 
 const id = (v: string | undefined) => (v !== undefined && ID.test(v) ? v : null);
+
+/** 個人事業の会計のタブ（第61.3節）。 */
+export const SOLE_ACCOUNTING_TABS = ['slip', 'review', 'close', 'books', 'shares', 'advice', 'export', 'settings'] as const;
+/** 個人事業の会計のタブの名前。 */
+export type SoleAccountingTab = typeof SOLE_ACCOUNTING_TABS[number];
 
 /**
  * ワークスペースの URL を読む。
@@ -120,6 +127,8 @@ export function parseRoute(pathname: string): Route {
     case 'subsidies': return second === undefined ? { kind: 'subsidies' } : { kind: 'unknown' };
     case 'reception': return second === undefined ? { kind: 'reception', tab: null, checkinId: null }
       : second === 'records' || second === 'settings' ? { kind: 'reception', tab: second, checkinId: null } : { kind: 'unknown' };
+    case 'sole-accounting': return second === undefined ? { kind: 'soleAccounting', tab: null }
+      : (SOLE_ACCOUNTING_TABS as readonly string[]).includes(second) ? { kind: 'soleAccounting', tab: second as SoleAccountingTab } : { kind: 'unknown' };
     case 'accounting': return second === undefined ? { kind: 'accounting', tab: null }
       : second === 'slip' || second === 'review' || second === 'close' || second === 'closing' || second === 'return' || second === 'books' || second === 'outlook' || second === 'advice' || second === 'export' || second === 'settings' ? { kind: 'accounting', tab: second } : { kind: 'unknown' };
     case 'crm': return second === undefined ? { kind: 'crm', tab: null, accountId: null }
@@ -161,6 +170,7 @@ export function routePath(route: Route): string {
     case 'reservations': return '/reservations';
     case 'subsidies': return '/subsidies';
     case 'accounting': return route.tab ? `/accounting/${route.tab}` : '/accounting';
+    case 'soleAccounting': return route.tab ? `/sole-accounting/${route.tab}` : '/sole-accounting';
     case 'expenses': return route.tab ? `/expenses/${route.tab}` : '/expenses';
     case 'crm': return route.accountId ? `/crm/accounts/${enc(route.accountId)}` : route.tab ? `/crm/${route.tab}` : '/crm';
     case 'reception': return route.checkinId ? `/reception/checkins/${enc(route.checkinId)}` : route.tab ? `/reception/${route.tab}` : '/reception';

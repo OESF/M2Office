@@ -4,6 +4,7 @@
  * - 届出と申告の期限を調べる・届出を知らせに入れる・出したことにする（第58.23節）。**届出は出さない**
  * - 税の質問に答える（第58.22節）・年度の見込みと特例の比べを出す・これからの予定を見込みに入れる（第58.21節）
  * - 数字を調べる・書類を入れる・現金の出し入れを入れる・経営の相談・「もしも」の計算・事情を覚える
+ * - 個人事業の家事按分を、根拠と一緒に決める（第61.7節）
  * - **締める・開け直す・年度を閉じる・書き出すツールは持たない。** 月の締めはお金の確定なので、人が画面で押す（第58.8節・第9.4.0節）
  *
  * 会社が会計を切っているとき・利用範囲の外の人・帳簿を見られない人には「使えない」と返す（処理が呼ぶたびに確かめる）。
@@ -23,6 +24,9 @@ export interface AccountingToolContext {
 
 /** 帳簿の画面の場所（秘書の答えに添える）。 */
 export const ACCOUNTING_PATH = '/accounting';
+
+/** 個人事業の会計の画面の場所（第61.3節）。答えの `path` は、会社の事業の形態に合わせて置き換える。 */
+export const SOLE_ACCOUNTING_PATH = '/sole-accounting';
 
 const UNAVAILABLE = { available: false, reason: '会計は使えません（会社で切っているか、帳簿を見られる人ではありません）' };
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
@@ -383,17 +387,60 @@ export const accountingRemember: Tool = {
   },
 };
 
-/** 見本の帳簿（第58.29節）のときに、答えに「見本」と付ける。本物の帳簿では何も変えない。 */
+/**
+ * 家事按分を決める（個人事業。第61.7節）。経理の担当だけ。
+ *
+ * @remarks 危険度 `write-internal`。割合は根拠の量からプログラムが計算する。月の締めで、事業でない分が事業主貸に移る
+ */
+export const accountingShare: Tool = {
+  name: 'accounting.share',
+  risk: 'write-internal',
+  activityLabel: '按分を決めています',
+  helpText: '家賃・電気・車・電話など、事業と暮らしの両方に使うものの按分を、根拠と一緒に決めます（個人事業の会計だけ）',
+  description: '個人事業で、事業と暮らしの両方に使う支払い（自宅の家賃・電気・ガス・水道・火災保険・固定資産税、自家用車のガソリン・保険・自動車税、携帯電話・インターネット）の按分を決める。'
+    + 'account は科目の名前、label は呼び方（「自宅の電気」）、party は相手の言葉（その相手の支払いだけを按分するとき。省けば科目のすべて）。'
+    + '割合は、根拠の量 business（事業に使う面積・距離・時間）と total（全体の量。同じ単位）を渡せばプログラムが計算する。言われた割合しか無ければ business_pct。'
+    + 'basis には根拠を言葉で残す（「家 60 平方メートルのうち仕事部屋 12 平方メートル」「月 1,000 km のうち仕事 400 km」）。根拠が言われていなければ推測せず、1 度だけ聞く。'
+    + '**店舗や事務所を自宅と別に借りているなら、その店舗の費用は按分しない**（全額が事業）。生命保険・医療保険・年金は経費ではないので按分しない。'
+    + '自家用車の自宅と店舗の行き来は、はじめは事業の距離に数えない（途中で仕入れ先に寄るなどの事情を言われたら、そのわけを basis に残して数える）',
+  args: { properties: {
+    account: { type: 'string', description: '科目の名前（地代家賃・水道光熱費・通信費・損害保険料・租税公課・旅費交通費・減価償却費など）' }, label: { type: 'string', description: '按分の呼び方（自宅の電気など）' },
+    party: { type: 'string', description: '相手の言葉（その相手の支払いだけを按分するとき）' }, business: { type: 'number', description: '事業に使う量（面積・距離・時間など）' }, total: { type: 'number', description: '全体の量（business と同じ単位）' },
+    business_pct: { type: 'number', description: '事業に使う割合（%。根拠の量が無いときだけ）' }, basis: { type: 'string', description: '根拠（言葉で）' }, from_year: { type: 'number', description: '使い始める年（省けば今年）' },
+  }, required: ['account', 'label', 'basis'] },
+  returns: { properties: { ...common('available', 'reason', 'candidates'), label: opt(rStr('按分の呼び方')), business_pct: opt(rNum('事業に使う割合（%）')), from_year: opt(rNum('使い始める年')), path: opt(rStr('帳簿の画面の場所')) } },
+  async invoke(args, ctx) {
+    const service = ctx.accounting?.service;
+    if (!service || !(await service.roles(who(ctx)))?.officer) return UNAVAILABLE;
+    const o = await service.overview(who(ctx));
+    if ('error' in o) return { available: false, reason: o.error };
+    if (o.form !== 'sole') return { available: false, reason: '按分は、個人事業の会計で使います' };
+    const name = norm(str(args['account']));
+    const list = o.accounts.filter((a) => a.active && (a.section === 'sga' || a.section === 'cogs' || a.section === 'other-expense'));
+    const a = list.find((x) => norm(x.name) === name) ?? (name.length >= 2 && list.filter((x) => norm(x.name).includes(name)).length === 1 ? list.find((x) => norm(x.name).includes(name)) : undefined);
+    if (!a) return { available: false, reason: `「${str(args['account'])}」という経費の科目が見つかりません`, candidates: list.map((x) => ({ id: x.id, label: x.name })) };
+    const r = await service.setShare(who(ctx), { accountId: a.id, label: args['label'], party: args['party'] ?? '', business: args['business'], total: args['total'], businessPct: args['business_pct'], basis: args['basis'], fromYear: args['from_year'] });
+    return 'error' in r ? { available: false, reason: r.error } : { available: true, label: r.share.label, business_pct: r.share.businessPct, from_year: r.share.fromYear, path: `${SOLE_ACCOUNTING_PATH}/settings` };
+  },
+};
+
+/**
+ * 見本の帳簿（第58.29節）のときに、答えに「見本」と付ける。本物の帳簿では何も変えない。
+ * 個人事業の会社では、答えの画面の場所を個人事業の会計のものにする（第61.3節）。
+ */
 function withSample(t: Tool): Tool {
   return {
     ...t, returns: { ...t.returns, properties: { ...t.returns?.properties, sample: opt(rStr('見本の帳簿（架空の会社の数字）のときの知らせ。必ず答えに添える')) } },
     async invoke(args, ctx) {
-      const r = await t.invoke(args, ctx);
-      const note = r && typeof r === 'object' && (r as { available?: unknown }).available === true ? await ctx.accounting?.service.sampleNote(ctx.tenantId) : '';
+      let r = await t.invoke(args, ctx);
+      const ok = r && typeof r === 'object' && (r as { available?: unknown }).available === true;
+      const path = ok ? (r as { path?: unknown }).path : undefined;
+      if (typeof path === 'string' && path.startsWith(`${ACCOUNTING_PATH}`) && (await ctx.accounting?.service.form(ctx.tenantId)) === 'sole') r = { ...(r as object), path: `${SOLE_ACCOUNTING_PATH}${path.slice(ACCOUNTING_PATH.length)}` };
+      const note = ok ? await ctx.accounting?.service.sampleNote(ctx.tenantId) : '';
       return note ? { ...(r as object), sample: note } : r;
     },
   };
 }
 
 /** 会計のツール。 */
-export const ACCOUNTING_TOOLS: Tool[] = [accountingNumbers, accountingAddVoucher, accountingAddCash, accountingAdvise, accountingWhatIf, accountingOutlook, accountingTax, accountingDeadlines, accountingFiled, accountingPlan, accountingRemember].map(withSample);
+export const ACCOUNTING_TOOLS: Tool[] = [accountingNumbers, accountingAddVoucher, accountingAddCash, accountingAdvise, accountingWhatIf, accountingOutlook, accountingTax, accountingDeadlines, accountingFiled, accountingPlan, accountingRemember, accountingShare].map(withSample);

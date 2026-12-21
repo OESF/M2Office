@@ -11,6 +11,28 @@ export const ACCOUNTING_EXTENSION_ID = 'accounting';
 /** メニュー・画面の題・拡張機能の一覧に出す名前。正式版にするまで、評価用だと分かる名前にする（第58.28節、ADR-0191）。 */
 export const ACCOUNTING_NAME = '会計（ベータ版・評価用）';
 
+/** 個人事業の会計の拡張機能の ID（第61章、ADR-0194）。帳簿の部品と設定（`accounting`）は会計と共通で、会社の事業の形態で分かれる。 */
+export const SOLE_ACCOUNTING_EXTENSION_ID = 'sole-accounting';
+
+/** 個人事業の会計の、メニュー・画面の題・拡張機能の一覧に出す名前（第61.3節）。 */
+export const SOLE_ACCOUNTING_NAME = '個人事業の会計（ベータ版・評価用）';
+
+/** 事業の形態（第61.3節）。会社の情報に 1 か所で持ち、どちらの会計を有効にしたかで決まる。 */
+export type BkForm = 'corporation' | 'sole';
+
+/** 事業の形態から、その会計の拡張機能の ID。 */
+export const bkExtensionOf = (form: BkForm): string => (form === 'sole' ? SOLE_ACCOUNTING_EXTENSION_ID : ACCOUNTING_EXTENSION_ID);
+
+/** 事業の形態から、会計の名前。 */
+export const bkNameOf = (form: BkForm): string => (form === 'sole' ? SOLE_ACCOUNTING_NAME : ACCOUNTING_NAME);
+
+/**
+ * 年度の始まりの月。個人事業は 1 月に決まっている（第61.4節）。法人は会社の情報の「年度の始まり」。
+ *
+ * @example bkFiscalStartOf('sole', 4) // 1
+ */
+export const bkFiscalStartOf = (form: BkForm, companyMonth: number): number => (form === 'sole' ? 1 : companyMonth);
+
 /** 会計の画面の上に、どのタブでも出す 1 行（第58.28節）。 */
 export const ACCOUNTING_BETA_NOTE = 'ベータ版です。評価のために公開しています。本番の帳簿・決算・申告は、いまの方法で続けてください。';
 
@@ -61,14 +83,19 @@ export const bkIsDebit = (s: BkSection): boolean => ['current-asset', 'fixed-ass
 
 /** プログラムが決まった使い方をする科目の役。会社の一覧に 1 つずつ要る。 */
 export type BkRole = 'cash' | 'receivable' | 'payable' | 'accrued' | 'salary-payable' | 'withheld' | 'suspense-paid' | 'suspense-received'
-  | 'tax-paid' | 'tax-received' | 'retained' | 'sales' | 'salary' | 'bonus' | 'officer-pay' | 'welfare' | 'misc';
+  | 'tax-paid' | 'tax-received' | 'retained' | 'sales' | 'salary' | 'bonus' | 'officer-pay' | 'welfare' | 'misc'
+  | 'owner-draw' | 'owner-loan' | 'family-salary';
 
 /** 役の呼び方（科目の一覧で「M2Office が使う科目」と示す）。 */
 export const BK_ROLE_LABELS: Record<BkRole, string> = {
   cash: '現金', receivable: '請求書の売掛', payable: '仕入の買掛', accrued: 'まだ払っていない経費', 'salary-payable': 'まだ払っていない給与', withheld: '給与から預かったもの',
   'suspense-paid': '分からない出金', 'suspense-received': '分からない入金', 'tax-paid': '支払った消費税（税抜のとき）', 'tax-received': '受け取った消費税（税抜のとき）',
-  retained: '前の年度までの利益', sales: '請求書の売上', salary: '給与', bonus: '賞与', 'officer-pay': '役員報酬', welfare: '会社が払う社会保険料', misc: '当てはまる科目の無い経費',
+  retained: '前の年度までの利益（個人事業は元入金）', sales: '請求書の売上', salary: '給与', bonus: '賞与', 'officer-pay': '役員報酬', welfare: '会社が払う社会保険料', misc: '当てはまる科目の無い経費',
+  'owner-draw': '事業のお金の私用（事業主貸）', 'owner-loan': '個人のお金での事業の支払い（事業主借）', 'family-salary': '青色事業専従者への給与',
 };
+
+/** 年度が替わると元入金に入る役（第61.5節）。前の年度の損益と一緒に、元入金の始めの残高になる。 */
+export const BK_OWNER_ROLES: readonly BkRole[] = ['owner-draw', 'owner-loan'];
 
 /** 仕訳の行に付ける消費税の扱い。税率の数は法令の表（第15.1.1節）から引いて入れる。 */
 export interface BkTax {
@@ -128,7 +155,34 @@ export const DEFAULT_BK_ACCOUNTS: BkAccount[] = [
   A('asset-sale-loss', '固定資産売却損', 'special-loss'), A('asset-retire-loss', '固定資産除却損', 'special-loss'), A('special-loss', '特別損失', 'special-loss'), A('corporate-tax', '法人税、住民税及び事業税', 'corporate-tax'),
 ].map((a, i) => ({ ...a, active: true, sort: (i + 1) * 10 }));
 
-const STANDARD = new Map(DEFAULT_BK_ACCOUNTS.map((a) => [a.id, a]));
+/** 個人事業で使わない、法人だけの標準の科目（第61.5節）。 */
+const CORPORATE_ONLY = new Set(['capital', 'capital-surplus', 'retained', 'officer-pay', 'officer-loan', 'corporate-tax', 'corporate-tax-payable']);
+
+/** 個人事業で、青色申告決算書の呼び方に合わせる標準の科目の名前。 */
+const SOLE_NAMES: Record<string, string> = {
+  salary: '給料賃金', outsourcing: '外注工賃', 'interest-expense': '利子割引料', insurance: '損害保険料', entertainment: '接待交際費', 'bad-debt': '貸倒金',
+};
+
+/**
+ * 個人事業の標準の科目（第61.5節）。法人の一覧から法人だけの科目を除き、事業主貸・事業主借・元入金・専従者給与を足す。
+ * ID は法人の標準と同じにし、決算と申告での見分けを共通にする。
+ */
+export const DEFAULT_SOLE_BK_ACCOUNTS: BkAccount[] = (() => {
+  const base = DEFAULT_BK_ACCOUNTS.filter((a) => !CORPORATE_ONLY.has(a.id)).map((a) => ({ ...a, name: SOLE_NAMES[a.id] ?? a.name }));
+  const at = (id: string) => base.find((a) => a.id === id)!.sort;
+  const add = (after: string, x: Omit<BkAccount, 'active' | 'sort'>, step = 1) => ({ ...x, active: true, sort: at(after) + step });
+  return [...base,
+    add('tax-paid', A('owner-draw', '事業主貸', 'current-asset', 'owner-draw')),
+    add('long-loan', A('owner-loan', '事業主借', 'equity', 'owner-loan')),
+    add('long-loan', A('owner-capital', '元入金', 'equity', 'retained'), 2),
+    add('salary', A('family-salary', '専従者給与', 'sga', 'family-salary')),
+  ].sort((x, y) => x.sort - y.sort);
+})();
+
+/** 事業の形態の、標準の科目。 */
+export const bkDefaultAccounts = (form: BkForm): BkAccount[] => (form === 'sole' ? DEFAULT_SOLE_BK_ACCOUNTS : DEFAULT_BK_ACCOUNTS);
+
+const STANDARD = new Map([...DEFAULT_BK_ACCOUNTS, ...DEFAULT_SOLE_BK_ACCOUNTS.filter((a) => !DEFAULT_BK_ACCOUNTS.some((b) => b.id === a.id))].map((a) => [a.id, a]));
 
 /** 標準の科目を ID で引く。 */
 export const bkStandard = (id: string | null | undefined): BkAccount | undefined => (id ? STANDARD.get(id) : undefined);
@@ -208,12 +262,36 @@ export const BK_LIMITS = {
 } as const;
 
 /** 仕訳のもと。`closing` は決算の仕訳。 */
-export type BkSource = 'opening' | 'invoice' | 'expense' | 'payroll' | 'bank' | 'voucher' | 'manual' | 'closing';
+export type BkSource = 'opening' | 'invoice' | 'expense' | 'payroll' | 'bank' | 'voucher' | 'manual' | 'closing' | 'share';
 
 /** もとの呼び方。 */
 export const BK_SOURCE_LABELS: Record<BkSource, string> = {
-  opening: '始めの残高', invoice: '請求書', expense: '経費の精算', payroll: '給与', bank: '明細', voucher: '受け取った書類', manual: '手で入れた', closing: '決算の仕訳',
+  opening: '始めの残高', invoice: '請求書', expense: '経費の精算', payroll: '給与', bank: '明細', voucher: '受け取った書類', manual: '手で入れた', closing: '決算の仕訳', share: '按分',
 };
+
+/**
+ * 家事按分（第61.7節）。科目（と相手の言葉）ごとに、事業に使う割合と根拠を持つ。
+ * 月の締めで、その月の支払いのうち事業でない分を事業主貸に移す（もとの `share` の仕訳）。
+ */
+export interface BkShare {
+  id: string;
+  accountId: string;
+  /** 相手の言葉（例: 電力会社の名前）。空なら、その科目のすべての支払い */
+  party: string;
+  /** 按分の対象の呼び方（例: 自宅の電気） */
+  label: string;
+  /** 事業に使う割合（%。0〜100 の整数） */
+  businessPct: number;
+  /** 根拠（聞いた答え・面積・距離・計算）。税務署に区分を示すために残す */
+  basis: string;
+  /** この年から使う（次の年も、新しい按分を入れるまで同じ割合） */
+  fromYear: number;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+/** 按分の決まり。 */
+export const BK_SHARE_LIMITS = { labelChars: 80, basisChars: 1000, partyChars: 80, max: 100 } as const;
 
 /** 科目の決め方（第58.6節の 4 つの順）。 */
 export type BkDecided = 'record' | 'rule' | 'ai' | 'user' | 'unknown';

@@ -40,8 +40,13 @@ export interface CompanyInfo {
   postalCode: string;
   address: string;
   phone: string;
-  /** 会計年度の開始月（1〜12）。 */
+  /** 会計年度の開始月（1〜12）。個人事業では使わず、年度は 1 月から（第61.4節）。 */
   fiscalYearStartMonth: number;
+  /**
+   * 事業の形態（第61.3節、ADR-0194）。人事・給与と 2 つの会計が同じ値を使う。どちらの会計を有効にしたかで決まり、
+   * 会計を使わない会社は人事・給与の設定で選ぶ。人事・給与の設定の `office.form` は、この値の写し
+   */
+  businessForm: 'corporation' | 'sole';
   /** 適格請求書発行事業者の登録番号（T＋13 桁）。未登録なら空文字。 */
   invoiceRegistrationNumber: string;
   /** 消費税の端数処理（税率ごとに 1 回）。 */
@@ -394,7 +399,7 @@ export interface AiPolicySettings {
 /** 設定が未保存の会社に使う既定値。 */
 export const DEFAULT_TENANT_SETTINGS: TenantSettings = {
   company: {
-    legalName: '', shortName: '', postalCode: '', address: '', phone: '', fiscalYearStartMonth: 4,
+    legalName: '', shortName: '', postalCode: '', address: '', phone: '', fiscalYearStartMonth: 4, businessForm: 'corporation',
     invoiceRegistrationNumber: '', taxRounding: 'floor', closingDay: 'end', paymentTerms: '', logoFileId: null, website: '',
     // 営業日は既定で月〜金・祝日は休み（第 0.243.0 版）
     businessDays: [1, 2, 3, 4, 5], holidaysClosed: true,

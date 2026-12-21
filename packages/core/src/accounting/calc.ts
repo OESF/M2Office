@@ -6,7 +6,7 @@
  */
 
 import {
-  BK_SECTIONS, BK_WHAT_IF_NONE, bkFiscalYear, bkIsBalance, bkIsDebit, bkMonthEnd, bkShiftMonth, bkActsAs,
+  BK_OWNER_ROLES, BK_SECTIONS, BK_WHAT_IF_NONE, bkFiscalYear, bkIsBalance, bkIsDebit, bkMonthEnd, bkShiftMonth, bkActsAs,
   type BkAccount, type BkEntry, type BkLine, type BkMonthResult, type BkRole, type BkTrial, type BkTrialRow, type BkWhatIf, type BkWhatIfResult, type AccountingSettings,
 } from '@m2office/shared';
 
@@ -89,6 +89,8 @@ export function trialBalance(b: Books, from: string, to: string, withAdjusting =
   const year = bkFiscalYear(from, b.settings.fiscalStartMonth).from;
   const byId = new Map(b.accounts.map((a) => [a.id, a]));
   const retained = accountOf(b.accounts, 'retained');
+  // 個人事業の事業主貸と事業主借は、年度が替わると元入金に入る（第61.5節）
+  const owner = new Set(b.accounts.filter((a) => BK_OWNER_ROLES.some((r) => bkActsAs(a, r))).map((a) => a.id));
   const acc = new Map<string, { opening: number; debit: number; credit: number }>();
   const row = (id: string) => { const r = acc.get(id) ?? { opening: 0, debit: 0, credit: 0 }; acc.set(id, r); return r; };
   for (const m of moves(b)) {
@@ -101,8 +103,8 @@ export function trialBalance(b: Books, from: string, to: string, withAdjusting =
       continue;
     }
     const balance = bkIsBalance(byId.get(m.accountId)?.section ?? 'equity');
-    // 前の年度の損益は、繰越利益剰余金に入っている
-    row(!balance && m.month < year ? retained : m.accountId).opening += m.debit - m.credit;
+    // 前の年度の損益は、繰越利益剰余金（個人事業は元入金）に入っている。事業主貸と事業主借も、前の年度の分は元入金に入っている
+    row((!balance || owner.has(m.accountId)) && m.month < year ? retained : m.accountId).opening += m.debit - m.credit;
   }
   const rows: BkTrialRow[] = b.accounts.filter((a) => acc.has(a.id)).map((a) => {
     const r = acc.get(a.id)!;
