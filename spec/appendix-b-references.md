@@ -324,3 +324,32 @@ iPhone で撮った名刺の写真を渡すと、読み取って Excel に追記
 | 国税庁 税の相談 | 個別の取引の照会と、文書回答手続の窓口があること（手続きの条件は、作る前に読む） | https://www.nta.go.jp/taxes/shiraberu/sodan/index.htm |
 
 検索の結果だけで、原文を開いて確かめていないもの: 法人の代表者がマイナンバーカードで署名できること、PCdesk（DL 版）がほかのソフトの XML を取り込めること、グレーゾーン解消制度に AI の税務相談の先例が無いこと。段 3 を作る前に確かめる。
+
+### B.13 個人事業の会計の資料（第 0.761.0 版）
+
+2026-12-21 に原文を読んだもの。タックスアンサーは「令和8年4月1日現在法令等」の版。
+
+| 資料 | 使ったところ | URL |
+|---|---|---|
+| 国税庁 No.2072 青色申告特別控除 | 65 万円・55 万円・10 万円の要件。令和 9 年分から要件と額が変わること | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/2072.htm |
+| 国税庁 令和 9 年分以後の青色申告特別控除の判定の図 | 最高 75 万円・65 万円の分かれ道（図の文字が崩れ、条件の一部は読み取れなかった） | https://www.nta.go.jp/taxes/shiraberu/shinkoku/kojin_jigyo/0026011-122.pdf |
+| 国税庁 No.2210 やさしい必要経費の知識 | 家事関連費は、業務に直接要ったことが明らかに区分できる部分だけ | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/2210.htm |
+| 所得税基本通達 45-1・45-2 | 業務の部分が 50% を超えるか。50% 以下でも区分できればその部分 | https://www.nta.go.jp/law/tsutatsu/kihon/shotoku/07/01.htm |
+| 所得税基本通達 77-2・77-5・77-6 | 自宅兼店舗の地震保険料の按分。おおむね 90% 以上が住居なら全額を住居の分 | https://www.nta.go.jp/law/tsutatsu/kihon/shotoku/16/04.htm |
+| 国税庁 令和 8 年分 青色申告決算書（一般用）の書き方 | 按分の基準（面積・保険金額・点灯の時間など）・少額の特例の書き方 | https://www.nta.go.jp/taxes/shiraberu/shinkoku/tebiki/2026/pdf/037.pdf ・ https://www.nta.go.jp/taxes/shiraberu/shinkoku/tebiki/2026/pdf/025.pdf |
+| 国税庁 令和 8 年分 収支内訳書（一般用）の書き方 | 白色申告の決算・租税公課 | https://www.nta.go.jp/taxes/shiraberu/shinkoku/kojin_jigyo/kichou09.pdf |
+| 国税庁 No.2075 青色事業専従者給与と事業専従者控除 | 専従者の条件と届出の期限・配偶者控除と扶養控除の対象外 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/2075.htm |
+| 国税庁 No.2090 新たに事業を始めたときの届出など | 開業届・青色申告の承認申請・給与支払事務所等の開設届の期限 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/2090.htm |
+| 国税庁 No.6601 消費税の確定申告 | 個人事業者の期限は翌年 3 月 31 日 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shohi/6601.htm |
+| 国税庁 No.2100 減価償却のあらまし | 定額法が既定・少額の特例（40 万円未満、令和 11 年 3 月 31 日まで） | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/2100.htm |
+| 税務大学校 論叢 108 号 | 所得税の減価償却は強制償却であること（国税庁の公式の見解ではない） | https://www.nta.go.jp/about/organization/ntc/kenkyu/ronsou/108/03/03.pdf |
+| 国税庁 No.2798 弁護士や税理士等に支払う報酬・料金 | 10.21%・100 万円を超える部分は 20.42% | https://www.nta.go.jp/taxes/shiraberu/taxanswer/gensen/2798.htm |
+| 国税庁 No.2502・No.2505 | 給与を払う個人の源泉徴収義務・納期の特例 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/gensen/2502.htm ・ https://www.nta.go.jp/taxes/shiraberu/taxanswer/gensen/2505.htm |
+| 国税庁 令和 8 年分 法定調書の手引き | 法定調書・合計表・給与支払報告書の期限（令和 9 年 2 月 1 日） | https://www.nta.go.jp/publication/pamph/hotei/tebiki2026/PDF/01.pdf |
+| 国税庁 令和 8 年分 所得税の確定申告の手引き | 受付の期間（2027 年 2 月 16 日〜3 月 15 日）・住民税と事業税の申告が要らないこと | https://www.nta.go.jp/taxes/shiraberu/shinkoku/tebiki/2026/pdf/001.pdf |
+| 国税庁 No.1199 基礎控除 | 令和 8 年分から合計所得金額で 7 段階・令和 10 年分以後の額 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1199.htm |
+| 国税庁 No.1140・No.1145 | 生命保険料控除・地震保険料控除 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1140.htm ・ https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1145.htm |
+| e-Tax 仕様書一覧（所得税関係） | 所得税の XML の仕様の公開（令和 8 年 11 月 25 日の更新） | https://www.e-tax.nta.go.jp/shiyo/ksk2/ksk2_shiyo3.htm |
+| e-Tax 令和 9 年 1 月 4 日受付開始の帳票 | 所得税の申告書（KOA020）・青色申告決算書（一般用 KOA210）・収支内訳書 | https://www.e-tax.nta.go.jp/shiyo/chohyo/shiyo_chohyo_20260924.pdf |
+
+国税庁の文が見つからなかったもの: 店舗だけの建物の火災保険と地震保険を全額経費にしてよいと名指しした文・自家用車の按分に絞った文・事業主本人の自宅と店舗の行き来の扱い（第61.7節・Q-609）。
