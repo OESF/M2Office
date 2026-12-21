@@ -25,7 +25,7 @@ import {
   PostgresDemoStore, demoSubdomain, isDemoTenantId, seedDemoCompany, BUILTIN_EXTENSIONS, type DemoStore,
   type FileStore, type TenantExtensions, type HelpArticle, type ManualMeta, type LlmProvider, type Logger, type Repository, type WorkspaceConnector, aiUsageMeterFromEnv, setEnqueueAiGuard, appPath,
   siteHandOff, userSites, outputSiteOf, siteChildFinished,
-  ExpenseService, PostgresExpenseStore, CrmService, PostgresCrmStore, crmSourcesFrom, expensePeopleFrom, expensePayrollFrom, AccountingService, PostgresAccountingStore, buildSampleBooks, stockValueFrom,
+  ExpenseService, PostgresExpenseStore, CrmService, PostgresCrmStore, crmSourcesFrom, ProjectService, PostgresProjectStore, expensePeopleFrom, expensePayrollFrom, AccountingService, PostgresAccountingStore, buildSampleBooks, stockValueFrom,
   ReceptionService, PostgresReceptionStore, receptionCardOf, receptionAddressOf, receptionPlacesOf, ReceptionDevices, PostgresDeviceStore, ReceptionKiosk, JmaWeather, receptionMoment,
 } from '@m2office/core';
 import {
@@ -302,6 +302,8 @@ export interface AppDeps {
   accounting: AccountingService;
   /** お客様との関係（内蔵の拡張。仕様書 第60章）。束ねる・出来事・商談・フォロー・AI のまとめ。記録の元は読むだけで書き換えない。 */
   crm: CrmService;
+  /** プロジェクト管理（内蔵の拡張。仕様書 第62章）。ゴールから計画の案・進み具合・遅れの見回り。日付と遅れはプログラムが計算する。 */
+  projects: ProjectService;
   /** 受付の端末（登録・鍵・生きている知らせ。第56.4節）と、端末からの受付（QR・番号・タッチの呼び出し・声の受付係の道具。第56.7節）。 */
   receptionKiosk: { devices: ReceptionDevices; kiosk: ReceptionKiosk };
   /** 会議室・社用車・備品の予約（内蔵の拡張。仕様書 第37章）。予約した人の Google カレンダーにも予定を入れる。 */
@@ -947,6 +949,11 @@ export function buildDeps(): AppDeps {
       reception: receptionStore, optedOut: (tenantId, emails) => bulkMailStore.optedOut(tenantId, emails),
     }),
   });
+  // プロジェクト管理（内蔵の拡張。仕様書 第62章）
+  const projects = new ProjectService({
+    store: new PostgresProjectStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
+    repo, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log,
+  });
   const receptionDevices = new ReceptionDevices({
     store: new PostgresDeviceStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'), repo, reception,
   });
@@ -1193,7 +1200,7 @@ export function buildDeps(): AppDeps {
   const engine = new RunEngine({
     weather: jma,
     reportExport: reportExports,
-    repo, llm, registry, connector, files, logger: log, research, cards, notices, memos, extensionTables, extensionBuilder, mailEntrance, chatEntrance, formEntrance, callEntrance, extensionSettings, communityCatalog, counterparts, inventory, columns, inquiries, competitors, announcements, webReview, contracts, salesDocs, subsidies, decisions, members, printDesigns, library, reservations, siteUpdates, companyDesign, siteChat, reception: { service: reception }, expenses: { service: expenses }, crm: { service: crm },
+    repo, llm, registry, connector, files, logger: log, research, cards, notices, memos, extensionTables, extensionBuilder, mailEntrance, chatEntrance, formEntrance, callEntrance, extensionSettings, communityCatalog, counterparts, inventory, columns, inquiries, competitors, announcements, webReview, contracts, salesDocs, subsidies, decisions, members, printDesigns, library, reservations, siteUpdates, companyDesign, siteChat, reception: { service: reception }, expenses: { service: expenses }, crm: { service: crm }, projects: { service: projects },
     mail: { store: mailStore },
     deliveries: { service: deliveries }, slideDecks, slideThemes,
     taxTable: () => taxSide.taxRates(),
@@ -1523,6 +1530,7 @@ export function buildDeps(): AppDeps {
     expenses,
     accounting,
     crm,
+    projects,
     subsidies,
     decisions,
     members,

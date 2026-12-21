@@ -443,6 +443,10 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `POST /v1/crm/accounts` ／ `POST …/:id/write` ／ `POST …/:id/events` ／ `POST …/:id/deals` | 手で入れる（第60.10節）: お客様を足す（同じ名前のお客様がいれば `existed: true` でそれを返す）／「書く」欄の一言を AI が出来事・商談・次にやることに振り分ける（AI が使えなければメモとして残し `read: false`）／ 出来事を足す（`visited`・`call`・`meeting`・`talk`・`memo`、日付と一言）／ 商談を足す（題名・見込みの額・時期・確度） |
 | `GET /v1/crm/deals` ／ `PATCH /v1/crm/deals/:id` | 商談（段階ごと・担当ごとの数と見込みの額）／ 段階・額・時期・確度・結びを直す |
 | `GET /v1/crm/followups` ／ `POST …/:id/done` ／ `POST …/:id/mail` | フォロー（`all=1` で全員の分）／ 済んだ・要らない ／ 業務「フォローのメール」を始める（下書き → 承認 → 送る。動いているものがあればそれを返す） |
+| `GET /v1/projects` ／ `GET /v1/projects/list` ／ `GET /v1/projects/mine` | プロジェクト管理（仕様書 第62章。使える人だけ。ほかは 403）: 担当の候補 ／ 見られるプロジェクトの一覧（気にするべき順。`closed=1` で終わったものも）／ 自分の作業（遅れ・今日・今週・待たせている） |
+| `POST /v1/projects` ／ `GET` ／ `PATCH` ／ `DELETE /v1/projects/:id` | `request` があれば AI がゴールから計画の案を作る（足りなければ `questions`。答えは `answers`）、無ければ名前・期日・メンバーで作る ／ 1 件（ゴール・メンバー・作業と見込み・つながり・記録・遅れ・期日に足りない営業日）／ ゴールと設定を直す ／ 削除（直す・削除は責任者だけ。ほかは 403） |
+| `POST …/:id/members` ／ `DELETE …/:id/members/:userId` ／ `POST …/:id/tasks` ／ `PATCH` ／ `DELETE /v1/projects/tasks/:taskId` ／ `POST` ／ `DELETE …/:id/links` | メンバーを足す・外す（責任者だけ）／ 作業か節目を足す ／ 作業を直す（日付を入れたら人が決めたものとして、プログラムがずらさない。重なりは `conflicts`）／ 削除 ／ つながりを足す（輪になるなら 400）・外す |
+| `POST /v1/projects/:id/write` ／ `POST /v1/projects/write` | 「書く」欄の一言を AI が作業の状態・残り・待っている理由・担当・期日に振り分ける（プロジェクトを決めなければ自分がメンバーのものから。プロジェクトの期日は責任者でなければ `refused`） |
 | `GET` ／ `POST /v1/print-designs` ／ `GET` ／ `PATCH` ／ `DELETE /v1/print-designs/:id` | 販促物の作成（仕様書 第41章）: 一覧（掲示の状態つき）／ 作る（`request`・`kind`・`size`・`photoFileId`。3 案）／ 1 つと版 ／ 題名・掲示の期間・置き場所 ／ 削除（作った人と管理者） |
 | `POST /v1/print-designs/:id/choose` ／ `revise` ／ `remake` ／ `removed`、`PATCH /v1/print-designs/:id/copy` | 案を選ぶ・前の版に戻す（`versionId`）／ 会話で直す（`instruction`・`photoFileId`）／ 作り直す（新しい物）／ 外した ／ 文面を直す（新しい版） |
 | `GET /v1/print-designs/drive-picker` | 「ドライブから」の選ぶ画面の材料（`drive.file` だけに絞ったトークン・API キー・プロジェクトの番号。見本の会社は見本の写真の一覧。第41.19.2節）。作る・直すは `driveFileId` で選んだ写真を渡す |

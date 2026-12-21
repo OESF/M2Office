@@ -41,6 +41,7 @@ import { RECEPTION_PACKAGE } from '../reception/agents.js';
 import { EXPENSES_PACKAGE } from '../expenses/agents.js';
 import { ACCOUNTING_PACKAGE, SOLE_ACCOUNTING_PACKAGE } from '../accounting/agents.js';
 import { CRM_PACKAGE } from '../crm/agents.js';
+import { PROJECTS_PACKAGE } from '../projects/agents.js';
 import { SITE_UPDATES_PACKAGE } from '../site-updates/agents.js';
 import { tableTools } from '../extension-tables/tools.js';
 
@@ -79,6 +80,7 @@ export const BUILTIN_EXTENSIONS: {
   // 個人事業会計は、会計と同じ設定と帳簿を使い、会社の事業の形態で分かれる（第61.3節、ADR-0194）
   { pkg: SOLE_ACCOUNTING_PACKAGE, section: 'accounting', beta: true, form: 'sole' },
   { pkg: CRM_PACKAGE, section: 'crm' },
+  { pkg: PROJECTS_PACKAGE, section: 'projects' },
 ];
 
 /** その会社で、その内蔵の拡張が入っているか。会計と個人事業会計は、入り切りに加えて事業の形態で分かれる（第61.3節）。 */
@@ -92,7 +94,7 @@ export function disabledBuiltinIds(settings: TenantSettings): string[] {
 }
 
 /** 内蔵の拡張の入り切りを持つ会社の設定の区分。 */
-export type BuiltinSection = 'cards' | 'inventory' | 'hr' | 'signage' | 'webColumns' | 'inquiries' | 'competitors' | 'announcements' | 'webReview' | 'contracts' | 'salesDocs' | 'reservations' | 'subsidies' | 'decisions' | 'members' | 'printDesigns' | 'library' | 'siteUpdates' | 'reception' | 'expenses' | 'accounting' | 'crm';
+export type BuiltinSection = 'cards' | 'inventory' | 'hr' | 'signage' | 'webColumns' | 'inquiries' | 'competitors' | 'announcements' | 'webReview' | 'contracts' | 'salesDocs' | 'reservations' | 'subsidies' | 'decisions' | 'members' | 'printDesigns' | 'library' | 'siteUpdates' | 'reception' | 'expenses' | 'accounting' | 'crm' | 'projects';
 
 /** 内蔵の拡張なら、入り切りを持つ会社の設定の区分を返す。 */
 export function builtinSection(extensionId: string): BuiltinSection | null {

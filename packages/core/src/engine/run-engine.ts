@@ -88,6 +88,7 @@ import type { ReceptionService } from '../reception/service.js';
 import type { ExpenseService } from '../expenses/service.js';
 import type { AccountingService } from '../accounting/service.js';
 import type { CrmService } from '../crm/service.js';
+import type { ProjectService } from '../projects/service.js';
 import type { SiteUpdateService } from '../site-updates/service.js';
 import type { CompanyDesignService } from '../design/service.js';
 import type { ReportExportToolContext } from '../exports/tools.js';
@@ -330,6 +331,8 @@ export interface RunEngineDeps {
   accounting?: { service: AccountingService };
   /** お客様との関係（内蔵の拡張。仕様書 第60章）。ツールに渡す。使えるかどうかは処理が確かめる。 */
   crm?: { service: CrmService };
+  /** プロジェクト管理（内蔵の拡張。仕様書 第62章）。 */
+  projects?: { service: ProjectService };
   siteUpdates?: {
     service: SiteUpdateService;
     access(tenantId: string, userId: string): Promise<SiteUpdatesSettings | null>;
@@ -1879,6 +1882,7 @@ export class RunEngine {
       ...(this.deps.expenses ? { expenses: { service: this.deps.expenses.service } } : {}),
       ...(this.deps.accounting ? { accounting: { service: this.deps.accounting.service } } : {}),
       ...(this.deps.crm ? { crm: { service: this.deps.crm.service } } : {}),
+      ...(this.deps.projects ? { projects: { service: this.deps.projects.service } } : {}),
       ...(this.deps.siteUpdates ? {
         siteUpdates: { service: this.deps.siteUpdates.service, access: () => this.deps.siteUpdates!.access(run.tenantId, requestedBy) },
       } : {}),

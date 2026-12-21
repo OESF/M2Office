@@ -60,6 +60,8 @@ export function notificationPath(n: { kind: string; runId: string | null; body?:
   if (n.kind === 'accounting') return /\]\((\/(?:sole-)?accounting(?:\/(?:review|close|books|shares|advice|export|settings))?)\)/.exec(n.body ?? '')?.[1] ?? '/accounting';
   // お客様のフォローの知らせ（第60.7節）は、本文に添えた画面（フォロー・お客様 1 件）を開く
   if (n.kind === 'crm') return /\]\((\/crm(?:\/(?:followups|deals|accounts\/[A-Za-z0-9_-]{1,80}))?)\)/.exec(n.body ?? '')?.[1] ?? '/crm/followups';
+  // プロジェクトの知らせ（第62.7節・第62.8節）は、本文に添えた画面（プロジェクト 1 件・自分の作業）を開く
+  if (n.kind === 'project') return /\]\((\/projects(?:\/(?:mine|[A-Za-z0-9_-]{1,80}))?)\)/.exec(n.body ?? '')?.[1] ?? '/projects/mine';
   if (n.kind === 'expense') return /\]\((\/expenses(?:\/(?:review|people))?)\)/.exec(n.body ?? '')?.[1] ?? '/expenses';
   // 急ぎのメールの知らせ（第9.5.1.1節）。メールの画面を開く
   if (n.kind === 'mail') return '/mail';

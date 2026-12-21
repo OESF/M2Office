@@ -44,6 +44,8 @@ export type Route =
   | { kind: 'expenses'; tab: 'review' | 'people' | 'export' | 'settings' | null }
   /** お客様との関係（仕様書 第60章）。`tab` は商談（deals）・フォロー（followups）。`accountId` があればお客様 1 件。 */
   | { kind: 'crm'; tab: 'deals' | 'followups' | null; accountId: string | null }
+  /** プロジェクト管理（仕様書 第62章）。`mine` は自分の作業。`projectId` があればプロジェクト 1 件。 */
+  | { kind: 'projects'; mine: boolean; projectId: string | null }
   | { kind: 'accounting'; tab: 'slip' | 'review' | 'close' | 'closing' | 'return' | 'books' | 'outlook' | 'advice' | 'export' | 'settings' | null }
   /** 個人事業会計（仕様書 第61章）。帳簿は会計と同じで、法人だけの部分（決算・申告・見込み）の代わりに按分（shares）がある。 */
   | { kind: 'soleAccounting'; tab: SoleAccountingTab | null }
@@ -131,6 +133,8 @@ export function parseRoute(pathname: string): Route {
       : (SOLE_ACCOUNTING_TABS as readonly string[]).includes(second) ? { kind: 'soleAccounting', tab: second as SoleAccountingTab } : { kind: 'unknown' };
     case 'accounting': return second === undefined ? { kind: 'accounting', tab: null }
       : second === 'slip' || second === 'review' || second === 'close' || second === 'closing' || second === 'return' || second === 'books' || second === 'outlook' || second === 'advice' || second === 'export' || second === 'settings' ? { kind: 'accounting', tab: second } : { kind: 'unknown' };
+    case 'projects': return second === undefined ? { kind: 'projects', mine: false, projectId: null }
+      : second === 'mine' ? { kind: 'projects', mine: true, projectId: null } : id(second) ? { kind: 'projects', mine: false, projectId: id(second) } : { kind: 'unknown' };
     case 'crm': return second === undefined ? { kind: 'crm', tab: null, accountId: null }
       : second === 'deals' || second === 'followups' ? { kind: 'crm', tab: second, accountId: null } : { kind: 'unknown' };
     case 'expenses': return second === undefined ? { kind: 'expenses', tab: null }
@@ -172,6 +176,7 @@ export function routePath(route: Route): string {
     case 'accounting': return route.tab ? `/accounting/${route.tab}` : '/accounting';
     case 'soleAccounting': return route.tab ? `/sole-accounting/${route.tab}` : '/sole-accounting';
     case 'expenses': return route.tab ? `/expenses/${route.tab}` : '/expenses';
+    case 'projects': return route.projectId ? `/projects/${enc(route.projectId)}` : route.mine ? '/projects/mine' : '/projects';
     case 'crm': return route.accountId ? `/crm/accounts/${enc(route.accountId)}` : route.tab ? `/crm/${route.tab}` : '/crm';
     case 'reception': return route.checkinId ? `/reception/checkins/${enc(route.checkinId)}` : route.tab ? `/reception/${route.tab}` : '/reception';
     case 'siteUpdates': return '/site-updates';

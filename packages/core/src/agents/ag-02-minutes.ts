@@ -46,7 +46,7 @@ export const AG02_MINUTES: AgentDefinition = {
     },
   },
   tools: [
-    'file.read_text', 'meeting.get_transcript', 'meet.transcript', 'document.create', 'tasks.create',
+    'file.read_text', 'meeting.get_transcript', 'meet.transcript', 'document.create', 'project.from_meeting', 'tasks.create',
     'docs.create', 'drive.share_company', 'chat.post', 'knowledge.register',
   ],
   knowledge: { collections: ['minutes'] },
@@ -94,10 +94,12 @@ export const AG02_MINUTES: AgentDefinition = {
       id: 'tasks',
       type: 'agent',
       // この段で使えるツール（仕様書 第9.2.7節）。段の区切りを推論の行儀に頼らない
-      tools: ['tasks.create'],
+      tools: ['project.from_meeting', 'tasks.create'],
       label: '起票',
       instruction: [
-        '承認された決定事項を ToDo として起票する。',
+        'はじめに project.from_meeting を 1 回呼ぶ。title は会議の題名、decisions は承認された決定事項と宿題（担当と期限を含めて）。',
+        'linked が true なら、決定事項はそのプロジェクトの作業になった（仕様書 第62.11節）。tasks.create は呼ばず、プロジェクトの名前と足した作業を書いて終える。',
+        'linked が false か、available が false なら、次のとおり承認された決定事項を ToDo として起票する。',
         'ToDo は依頼した本人のリストに入る（他人には割り当てられない）。担当者がいれば、題名の末尾に「（担当: 山田）」のように書く。',
         '期限があれば YYYY-MM-DD の形で渡す。期限が決まっていなければ渡さない（推測で決めない）。',
       ].join('\n'),

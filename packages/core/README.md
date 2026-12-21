@@ -137,6 +137,9 @@ src/accounting/ 会計（内蔵の拡張。第58章の段 1 と決算）と、�
 src/crm/         顧客管理（内蔵の拡張。第60章の段 1）。束ね方（match.ts。名前の鍵・個人のメールのドメイン・AI に読ませる組）、記録の元（sources.ts。
                  名刺・販売の書類と受注・問い合わせ・契約・来訪を読むだけ）、置き場（store.ts。crm_*）、処理（service.ts。束ね直し・商談・フォローの見回りと知らせ・
                  許した人のメールと予定・同じ会社と別の会社・会話の記録・手で入れる口と「書く」欄の読み分け）、ツール（tools.ts。crm.* の 12）、付属の業務「お客様の相談」「フォローのメール」（agents.ts）
+src/projects/    プロジェクト管理（内蔵の拡張。第62章の段 1）。日付の計算（schedule.ts。営業日・つながりから日付を置く・見込み・遅れと響き・クリティカルパス。推論を使わない）、
+                 置き場（store.ts。projects・project_*）、処理（service.ts。ゴールから計画の案・見られる人・責任者だけが変えられること・「書く」欄と話の読み取り・バトン・
+                 遅れの見回りと 1 人 1 日 1 回の知らせ・議事録から作業・朝のブリーフ）、ツール（tools.ts。project.* の 7）、付属の業務「プロジェクトの相談」（agents.ts）
 src/design/      会社の見た目（第46章）。値の形と明るさの差の確かめ（tokens.ts）、DESIGN.md の読み書き（designmd.ts）、見本の画像（preview.ts）、置き場（store.ts。company_designs）、
                  会社のサイトの見た目の手がかり（site-signals.ts）、クラシックのテーマに貼る CSS（site-css.ts）、挿絵の雰囲気と文の調子の頼み（hints.ts）、作る・取り込む・直す・戻す・書き出す（service.ts）、ツール（tools.ts）、業務「会社の見た目」（agents.ts）
 src/print-designs/ 販促物の作成（内蔵の拡張。第41章の段 1）。型 12 種と組み版（templates.ts。mm の SVG・塗り足し・配色 3 通り・字の大きさを枠に合わせる）、

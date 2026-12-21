@@ -90,8 +90,9 @@ agent01.png ～ agent80.png
 | 66 | お客様の相談（`crm:assist`） | 顧客管理 |
 | 67 | フォローのメール（`crm:followup-mail`） | 顧客管理 |
 | 68 | 事業の帳簿と経営の相談（`sole-accounting:desk`） | 個人事業会計 |
+| 69 | プロジェクトの相談（`projects:assist`） | プロジェクト管理 |
 
-**未使用: 69〜80**
+**未使用: 70〜80**
 
 ### 業務を足すとき
 

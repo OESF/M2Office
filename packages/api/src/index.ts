@@ -59,6 +59,7 @@ import { receptionRoute, receptionInviteRoute } from './routes/reception.js';
 import { expensesRoute } from './routes/expenses.js';
 import { accountingRoute } from './routes/accounting.js';
 import { crmRoute } from './routes/crm.js';
+import { projectsRoute } from './routes/projects.js';
 import { expenseEntryRoute } from './routes/expense-entry.js';
 import { receptionKioskRoute } from './routes/reception-kiosk.js';
 import { webReviewRoute } from './routes/web-review.js';
@@ -330,6 +331,8 @@ app.get('/v1/me', async (c) => {
     accounting: await deps.accounting.roles({ tenantId: ctx.tenant.id, userId: ctx.user.id }),
     // お客様との関係を使えるか（会社の入り切りと利用範囲。仕様書 第60章）
     crm: !!(await deps.crm.access(ctx.tenant.id, ctx.user.id)),
+    // プロジェクト管理を使えるか（会社の入り切りと利用範囲。仕様書 第62章）
+    projects: !!(await deps.projects.access(ctx.tenant.id, ctx.user.id)),
     // 秘書に Google ドライブのファイルを渡せるか（会社のファイル選びの API キーと本人の Google の接続。第10.10.8節）
     driveFiles: await driveFilesFor(deps).available({ tenantId: ctx.tenant.id, userId: ctx.user.id }).catch(() => false),
     // 人事・給与の担当者の画面を使えるか（会社の入り切りと人事区画。仕様書 第30.2節）
@@ -393,6 +396,7 @@ app.route('/v1/reception', receptionRoute(deps));
 app.route('/v1/expenses', expensesRoute(deps));
 app.route('/v1/accounting', accountingRoute(deps));
 app.route('/v1/crm', crmRoute(deps));
+app.route('/v1/projects', projectsRoute(deps));
 app.route('/v1/web-review', webReviewRoute(deps));
 app.route('/v1/signage', signageRoute(deps));
 app.route('/v1/hr', hrRoute(deps));

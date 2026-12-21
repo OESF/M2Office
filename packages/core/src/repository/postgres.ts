@@ -1118,9 +1118,10 @@ export class PostgresRepository implements Repository {
       expenses: Partial<TenantSettings['expenses']> | null;
       accounting: Partial<TenantSettings['accounting']> | null;
       crm: Partial<TenantSettings['crm']> | null;
+      projects: Partial<TenantSettings['projects']> | null;
       ai_limits: Partial<TenantSettings['aiLimits']> | null;
       extension_settings: TenantSettings['extensionSettings'] | null;
-    }>(tenantId, `select company, writing_style, automation, agents, effect, onboarding, access, slides, knowledge, privacy, dashboard, invoice, cards, inventory, hr, signage, ai_policy, web_columns, inquiries, competitors, announcements, web_review, contracts, sales_docs, reservations, subsidies, decisions, members, print_designs, library, site_updates, reception, expenses, accounting, crm, ai_limits, extension_settings
+    }>(tenantId, `select company, writing_style, automation, agents, effect, onboarding, access, slides, knowledge, privacy, dashboard, invoice, cards, inventory, hr, signage, ai_policy, web_columns, inquiries, competitors, announcements, web_review, contracts, sales_docs, reservations, subsidies, decisions, members, print_designs, library, site_updates, reception, expenses, accounting, crm, projects, ai_limits, extension_settings
                     from tenant_settings where tenant_id = $1`,
       [tenantId]);
     const r = rows[0];
@@ -1192,6 +1193,7 @@ export class PostgresRepository implements Repository {
       expenses: { ...d.expenses, ...(r?.expenses ?? {}) },
       accounting: { ...d.accounting, ...(r?.accounting ?? {}) },
       crm: { ...d.crm, ...(r?.crm ?? {}) },
+      projects: { ...d.projects, ...(r?.projects ?? {}) },
       reception: { ...d.reception, ...(r?.reception ?? {}), guidance: { ...d.reception.guidance, ...(r?.reception?.guidance ?? {}) } },
       aiLimits: { ...d.aiLimits, ...(r?.ai_limits ?? {}) },
       extensionSettings: r?.extension_settings ?? {},
@@ -1205,7 +1207,7 @@ export class PostgresRepository implements Repository {
       company: 'company', writingStyle: 'writing_style', automation: 'automation', agents: 'agents',
       effect: 'effect', onboarding: 'onboarding', access: 'access', slides: 'slides', knowledge: 'knowledge', privacy: 'privacy',
       dashboard: 'dashboard', invoice: 'invoice', cards: 'cards', inventory: 'inventory', hr: 'hr', signage: 'signage',
-      aiPolicy: 'ai_policy', webColumns: 'web_columns', inquiries: 'inquiries', competitors: 'competitors', announcements: 'announcements', webReview: 'web_review', contracts: 'contracts', salesDocs: 'sales_docs', reservations: 'reservations', subsidies: 'subsidies', decisions: 'decisions', members: 'members', printDesigns: 'print_designs', library: 'library', siteUpdates: 'site_updates', reception: 'reception', expenses: 'expenses', accounting: 'accounting', crm: 'crm', aiLimits: 'ai_limits', extensionSettings: 'extension_settings',
+      aiPolicy: 'ai_policy', webColumns: 'web_columns', inquiries: 'inquiries', competitors: 'competitors', announcements: 'announcements', webReview: 'web_review', contracts: 'contracts', salesDocs: 'sales_docs', reservations: 'reservations', subsidies: 'subsidies', decisions: 'decisions', members: 'members', printDesigns: 'print_designs', library: 'library', siteUpdates: 'site_updates', reception: 'reception', expenses: 'expenses', accounting: 'accounting', crm: 'crm', projects: 'projects', aiLimits: 'ai_limits', extensionSettings: 'extension_settings',
     } as const)[section];
     // 列名は上の固定の対応表からのみ取る。利用者の入力を SQL に埋め込まない
     await this.q(tenantId,

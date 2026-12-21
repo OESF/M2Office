@@ -1,0 +1,474 @@
+/**
+ * @file プロジェクト管理の置き場（仕様書 第62.13節）。PostgreSQL（行単位の制限つき）と、テスト用のメモリ。
+ *
+ * プロジェクト・メンバー・作業と節目・つながり・記録・遅れ・聞き取りの日を持つ。
+ * 文書・会議・お客様は写さず、記録の一言と ID で結ぶだけにする（第62.3節の考え方 7）。
+ */
+
+import { randomUUID } from 'node:crypto';
+import pg from 'pg';
+import type {
+  Project, ProjectAlert, ProjectEvent, ProjectLink, ProjectMember, ProjectRole, ProjectStatus, ProjectTask,
+} from '@m2office/shared';
+import { createPool } from '../repository/pool.js';
+
+/** 新しく入れるプロジェクト。 */
+export type NewProject = Omit<Project, 'id' | 'createdAt' | 'updatedAt' | 'summary' | 'summaryAt'>;
+
+/** 直せるプロジェクトの項目。 */
+export type ProjectPatch = Partial<Omit<Project, 'id' | 'createdAt' | 'updatedAt' | 'createdBy'>>;
+
+/** 新しく入れる作業。 */
+export type NewProjectTask = Omit<ProjectTask, 'id' | 'createdAt' | 'updatedAt' | 'movedAt' | 'doneAt' | 'toldAt'> & { doneAt?: string | null };
+
+/** 直せる作業の項目。 */
+export type ProjectTaskPatch = Partial<Omit<ProjectTask, 'id' | 'projectId' | 'createdAt' | 'updatedAt'>>;
+
+/** 新しく入れる記録。 */
+export type NewProjectEvent = Omit<ProjectEvent, 'id' | 'at'> & { at?: string; sourceId?: string };
+
+/** 新しく入れる遅れ。 */
+export type NewProjectAlert = Omit<ProjectAlert, 'id' | 'createdAt' | 'resolvedAt' | 'askedAt' | 'escalatedAt'>;
+
+/** 直せる遅れの項目。 */
+export type ProjectAlertPatch = Partial<Pick<ProjectAlert, 'impact' | 'slipDays' | 'remedies' | 'askedAt' | 'escalatedAt' | 'resolvedAt'>>;
+
+/** プロジェクト管理の置き場。 */
+export interface ProjectStore {
+  listProjects(tenantId: string, q?: { statuses?: ProjectStatus[] }): Promise<Project[]>;
+  getProject(tenantId: string, id: string): Promise<Project | null>;
+  createProject(tenantId: string, p: NewProject): Promise<string>;
+  updateProject(tenantId: string, id: string, patch: ProjectPatch): Promise<void>;
+  deleteProject(tenantId: string, id: string): Promise<void>;
+
+  members(tenantId: string, projectId: string): Promise<ProjectMember[]>;
+  /** その人がメンバーのプロジェクトの ID。 */
+  projectsOf(tenantId: string, userId: string): Promise<string[]>;
+  setMember(tenantId: string, m: ProjectMember): Promise<void>;
+  removeMember(tenantId: string, projectId: string, userId: string): Promise<void>;
+
+  tasks(tenantId: string, projectId: string): Promise<ProjectTask[]>;
+  getTask(tenantId: string, id: string): Promise<ProjectTask | null>;
+  /** その人が担当の、終わっていない作業（すべてのプロジェクト）。 */
+  openTasksOf(tenantId: string, userId: string): Promise<ProjectTask[]>;
+  createTask(tenantId: string, t: NewProjectTask): Promise<string>;
+  updateTask(tenantId: string, id: string, patch: ProjectTaskPatch): Promise<void>;
+  deleteTask(tenantId: string, id: string): Promise<void>;
+
+  links(tenantId: string, projectId: string): Promise<ProjectLink[]>;
+  addLink(tenantId: string, projectId: string, l: ProjectLink): Promise<void>;
+  removeLink(tenantId: string, l: ProjectLink): Promise<void>;
+
+  /** 記録を足す。同じ元の ID の記録がすでにあれば足さない。 @returns 足したか */
+  addEvent(tenantId: string, e: NewProjectEvent): Promise<boolean>;
+  events(tenantId: string, projectId: string, limit?: number): Promise<ProjectEvent[]>;
+  /** その元の ID の記録がすでにあるか。 */
+  hasSource(tenantId: string, projectId: string, sourceId: string): Promise<boolean>;
+
+  openAlerts(tenantId: string, projectId?: string): Promise<ProjectAlert[]>;
+  /** 遅れを足す。同じ作業・同じ種類の解けていない遅れがあれば足さず、その ID を返す。 */
+  upsertAlert(tenantId: string, a: NewProjectAlert): Promise<{ id: string; created: boolean }>;
+  updateAlert(tenantId: string, id: string, patch: ProjectAlertPatch): Promise<void>;
+
+  /** その人にその日に聞いたことを覚える。 @returns 初めてなら `true`（その日にまだ聞いていない） */
+  markAsked(tenantId: string, userId: string, day: string): Promise<boolean>;
+}
+
+const iso = (v: unknown): string | null => (v instanceof Date ? v.toISOString() : typeof v === 'string' ? v : null);
+const dayOf = (v: unknown): string | null => {
+  if (v instanceof Date) return `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}`;
+  return typeof v === 'string' ? v.slice(0, 10) : null;
+};
+
+function projectOf(r: Record<string, unknown>): Project {
+  return {
+    id: String(r['id']), name: String(r['name']), purpose: String(r['purpose'] ?? ''), doneWhen: (r['done_when'] as string[]) ?? [],
+    dueOn: dayOf(r['due_on']), priorities: String(r['priorities'] ?? ''), ownerId: String(r['owner_id']),
+    status: r['status'] as ProjectStatus, visibility: r['visibility'] as Project['visibility'], meetingKeys: (r['meeting_keys'] as string[]) ?? [],
+    summary: String(r['summary'] ?? ''), summaryAt: iso(r['summary_at']), createdBy: String(r['created_by']),
+    createdAt: iso(r['created_at'])!, updatedAt: iso(r['updated_at'])!,
+  };
+}
+
+function taskOf(r: Record<string, unknown>): ProjectTask {
+  return {
+    id: String(r['id']), projectId: String(r['project_id']), parentId: (r['parent_id'] as string | null) ?? null,
+    kind: r['kind'] as ProjectTask['kind'], title: String(r['title']), detail: String(r['detail'] ?? ''), assigneeId: String(r['assignee_id'] ?? ''),
+    startOn: dayOf(r['start_on']), startByPerson: !!r['start_by_person'], dueOn: dayOf(r['due_on']), dueByPerson: !!r['due_by_person'],
+    estimateDays: Number(r['estimate_days'] ?? 1), estimated: !!r['estimated'], status: r['status'] as ProjectTask['status'],
+    blockedReason: String(r['blocked_reason'] ?? ''), remainingDays: r['remaining_days'] === null || r['remaining_days'] === undefined ? null : Number(r['remaining_days']),
+    doneAt: iso(r['done_at']), movedAt: iso(r['moved_at'])!, toldAt: iso(r['told_at']), sort: Number(r['sort'] ?? 0), origin: r['origin'] as ProjectTask['origin'],
+    createdAt: iso(r['created_at'])!, updatedAt: iso(r['updated_at'])!,
+  };
+}
+
+function eventOf(r: Record<string, unknown>): ProjectEvent {
+  return {
+    id: String(r['id']), projectId: String(r['project_id']), taskId: (r['task_id'] as string | null) ?? null,
+    kind: r['kind'] as ProjectEvent['kind'], text: String(r['text']), userId: String(r['user_id']), at: iso(r['at'])!,
+  };
+}
+
+function alertOf(r: Record<string, unknown>): ProjectAlert {
+  return {
+    id: String(r['id']), projectId: String(r['project_id']), taskId: String(r['task_id']), kind: r['kind'] as ProjectAlert['kind'],
+    impact: r['impact'] as ProjectAlert['impact'], slipDays: Number(r['slip_days'] ?? 0), remedies: (r['remedies'] as string[]) ?? [],
+    askedAt: iso(r['asked_at']), escalatedAt: iso(r['escalated_at']), createdAt: iso(r['created_at'])!, resolvedAt: iso(r['resolved_at']),
+  };
+}
+
+/** 列の名前（作業の直しで使う）。 */
+const TASK_COLUMNS: Record<keyof ProjectTaskPatch, string> = {
+  parentId: 'parent_id', kind: 'kind', title: 'title', detail: 'detail', assigneeId: 'assignee_id', startOn: 'start_on', startByPerson: 'start_by_person',
+  dueOn: 'due_on', dueByPerson: 'due_by_person', estimateDays: 'estimate_days', estimated: 'estimated', status: 'status', blockedReason: 'blocked_reason',
+  remainingDays: 'remaining_days', doneAt: 'done_at', movedAt: 'moved_at', toldAt: 'told_at', sort: 'sort', origin: 'origin',
+};
+
+const PROJECT_COLUMNS: Record<keyof ProjectPatch, string> = {
+  name: 'name', purpose: 'purpose', doneWhen: 'done_when', dueOn: 'due_on', priorities: 'priorities', ownerId: 'owner_id', status: 'status',
+  visibility: 'visibility', meetingKeys: 'meeting_keys', summary: 'summary', summaryAt: 'summary_at',
+};
+
+/** PostgreSQL の置き場。会社ごとに `app.tenant_id` を入れて行単位の制限を効かせる。 */
+export class PostgresProjectStore implements ProjectStore {
+  private readonly pool: pg.Pool;
+
+  constructor(connectionString: string) {
+    this.pool = createPool(connectionString, { max: 4, name: 'projects' });
+  }
+
+  /** つなぎを閉じる（テストの後片付け）。 */
+  async close(): Promise<void> { await this.pool.end(); }
+
+  private async tx<T>(tenantId: string, fn: (c: pg.PoolClient) => Promise<T>): Promise<T> {
+    const c = await this.pool.connect();
+    try {
+      await c.query('begin');
+      await c.query(`select set_config('app.tenant_id', $1, true)`, [tenantId]);
+      const r = await fn(c);
+      await c.query('commit');
+      return r;
+    } catch (err) {
+      await c.query('rollback').catch(() => undefined);
+      throw err;
+    } finally {
+      c.release();
+    }
+  }
+
+  private async q<T extends pg.QueryResultRow>(tenantId: string, text: string, params: unknown[] = []): Promise<T[]> {
+    return this.tx(tenantId, async (c) => (await c.query<T>(text, params)).rows);
+  }
+
+  async listProjects(tenantId: string, q: { statuses?: ProjectStatus[] } = {}): Promise<Project[]> {
+    const rows = q.statuses?.length
+      ? await this.q(tenantId, `select * from projects where tenant_id = $1 and status = any($2) order by updated_at desc limit 2000`, [tenantId, q.statuses])
+      : await this.q(tenantId, `select * from projects where tenant_id = $1 order by updated_at desc limit 2000`, [tenantId]);
+    return rows.map(projectOf);
+  }
+
+  async getProject(tenantId: string, id: string): Promise<Project | null> {
+    const [r] = await this.q(tenantId, `select * from projects where tenant_id = $1 and id = $2`, [tenantId, id]);
+    return r ? projectOf(r) : null;
+  }
+
+  async createProject(tenantId: string, p: NewProject): Promise<string> {
+    const id = `prj-${randomUUID()}`;
+    await this.q(tenantId,
+      `insert into projects (id, tenant_id, name, purpose, done_when, due_on, priorities, owner_id, status, visibility, meeting_keys, created_by)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+      [id, tenantId, p.name, p.purpose, p.doneWhen, p.dueOn, p.priorities, p.ownerId, p.status, p.visibility, p.meetingKeys, p.createdBy]);
+    return id;
+  }
+
+  async updateProject(tenantId: string, id: string, patch: ProjectPatch): Promise<void> {
+    const keys = Object.keys(patch) as (keyof ProjectPatch)[];
+    if (!keys.length) return;
+    const sets = keys.map((k, i) => `${PROJECT_COLUMNS[k]} = $${i + 3}`);
+    await this.q(tenantId, `update projects set ${sets.join(', ')}, updated_at = now() where tenant_id = $1 and id = $2`, [tenantId, id, ...keys.map((k) => patch[k])]);
+  }
+
+  async deleteProject(tenantId: string, id: string): Promise<void> {
+    await this.q(tenantId, `delete from projects where tenant_id = $1 and id = $2`, [tenantId, id]);
+  }
+
+  async members(tenantId: string, projectId: string): Promise<ProjectMember[]> {
+    const rows = await this.q(tenantId, `select * from project_members where tenant_id = $1 and project_id = $2 order by role desc, created_at`, [tenantId, projectId]);
+    return rows.map((r) => ({ projectId: String(r['project_id']), userId: String(r['user_id']), role: r['role'] as ProjectRole, note: String(r['note'] ?? '') }));
+  }
+
+  async projectsOf(tenantId: string, userId: string): Promise<string[]> {
+    return (await this.q<{ project_id: string }>(tenantId, `select project_id from project_members where tenant_id = $1 and user_id = $2`, [tenantId, userId])).map((r) => r.project_id);
+  }
+
+  async setMember(tenantId: string, m: ProjectMember): Promise<void> {
+    await this.q(tenantId,
+      `insert into project_members (tenant_id, project_id, user_id, role, note) values ($1, $2, $3, $4, $5)
+       on conflict (tenant_id, project_id, user_id) do update set role = excluded.role, note = case when excluded.note = '' then project_members.note else excluded.note end`,
+      [tenantId, m.projectId, m.userId, m.role, m.note.slice(0, 200)]);
+  }
+
+  async removeMember(tenantId: string, projectId: string, userId: string): Promise<void> {
+    await this.q(tenantId, `delete from project_members where tenant_id = $1 and project_id = $2 and user_id = $3`, [tenantId, projectId, userId]);
+  }
+
+  async tasks(tenantId: string, projectId: string): Promise<ProjectTask[]> {
+    return (await this.q(tenantId, `select * from project_tasks where tenant_id = $1 and project_id = $2 order by sort, created_at`, [tenantId, projectId])).map(taskOf);
+  }
+
+  async getTask(tenantId: string, id: string): Promise<ProjectTask | null> {
+    const [r] = await this.q(tenantId, `select * from project_tasks where tenant_id = $1 and id = $2`, [tenantId, id]);
+    return r ? taskOf(r) : null;
+  }
+
+  async openTasksOf(tenantId: string, userId: string): Promise<ProjectTask[]> {
+    return (await this.q(tenantId,
+      `select t.* from project_tasks t join projects p on p.tenant_id = t.tenant_id and p.id = t.project_id
+       where t.tenant_id = $1 and t.assignee_id = $2 and t.status <> 'done' and p.status in ('planning', 'active') order by t.due_on nulls last limit 1000`,
+      [tenantId, userId])).map(taskOf);
+  }
+
+  async createTask(tenantId: string, t: NewProjectTask): Promise<string> {
+    const id = `pjt-${randomUUID()}`;
+    await this.q(tenantId,
+      `insert into project_tasks (id, tenant_id, project_id, parent_id, kind, title, detail, assignee_id, start_on, start_by_person, due_on, due_by_person,
+         estimate_days, estimated, status, blocked_reason, remaining_days, done_at, sort, origin)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
+      [id, tenantId, t.projectId, t.parentId, t.kind, t.title, t.detail, t.assigneeId, t.startOn, t.startByPerson, t.dueOn, t.dueByPerson,
+        t.estimateDays, t.estimated, t.status, t.blockedReason, t.remainingDays, t.doneAt ?? null, t.sort, t.origin]);
+    return id;
+  }
+
+  async updateTask(tenantId: string, id: string, patch: ProjectTaskPatch): Promise<void> {
+    const keys = Object.keys(patch) as (keyof ProjectTaskPatch)[];
+    if (!keys.length) return;
+    const sets = keys.map((k, i) => `${TASK_COLUMNS[k]} = $${i + 3}`);
+    await this.q(tenantId, `update project_tasks set ${sets.join(', ')}, updated_at = now() where tenant_id = $1 and id = $2`, [tenantId, id, ...keys.map((k) => patch[k])]);
+  }
+
+  async deleteTask(tenantId: string, id: string): Promise<void> {
+    await this.tx(tenantId, async (c) => {
+      await c.query(`update project_tasks set parent_id = null where tenant_id = $1 and parent_id = $2`, [tenantId, id]);
+      await c.query(`delete from project_tasks where tenant_id = $1 and id = $2`, [tenantId, id]);
+    });
+  }
+
+  async links(tenantId: string, projectId: string): Promise<ProjectLink[]> {
+    return (await this.q<{ from_id: string; to_id: string }>(tenantId, `select from_id, to_id from project_links where tenant_id = $1 and project_id = $2`, [tenantId, projectId]))
+      .map((r) => ({ fromId: r.from_id, toId: r.to_id }));
+  }
+
+  async addLink(tenantId: string, projectId: string, l: ProjectLink): Promise<void> {
+    await this.q(tenantId, `insert into project_links (tenant_id, project_id, from_id, to_id) values ($1, $2, $3, $4) on conflict do nothing`, [tenantId, projectId, l.fromId, l.toId]);
+  }
+
+  async removeLink(tenantId: string, l: ProjectLink): Promise<void> {
+    await this.q(tenantId, `delete from project_links where tenant_id = $1 and from_id = $2 and to_id = $3`, [tenantId, l.fromId, l.toId]);
+  }
+
+  async addEvent(tenantId: string, e: NewProjectEvent): Promise<boolean> {
+    const rows = await this.q(tenantId,
+      `insert into project_events (id, tenant_id, project_id, task_id, kind, text, user_id, at, source_id)
+       values ($1, $2, $3, $4, $5, $6, $7, coalesce($8::timestamptz, now()), $9) on conflict do nothing returning id`,
+      [`pje-${randomUUID()}`, tenantId, e.projectId, e.taskId, e.kind, e.text.slice(0, 4000), e.userId, e.at ?? null, (e.sourceId ?? '').slice(0, 300)]);
+    return rows.length > 0;
+  }
+
+  async events(tenantId: string, projectId: string, limit = 300): Promise<ProjectEvent[]> {
+    return (await this.q(tenantId, `select * from project_events where tenant_id = $1 and project_id = $2 order by at desc limit $3`, [tenantId, projectId, limit])).map(eventOf);
+  }
+
+  async hasSource(tenantId: string, projectId: string, sourceId: string): Promise<boolean> {
+    return (await this.q(tenantId, `select 1 from project_events where tenant_id = $1 and project_id = $2 and source_id = $3`, [tenantId, projectId, sourceId])).length > 0;
+  }
+
+  async openAlerts(tenantId: string, projectId?: string): Promise<ProjectAlert[]> {
+    const rows = projectId
+      ? await this.q(tenantId, `select * from project_alerts where tenant_id = $1 and project_id = $2 and resolved_at is null order by created_at`, [tenantId, projectId])
+      : await this.q(tenantId, `select * from project_alerts where tenant_id = $1 and resolved_at is null order by created_at limit 5000`, [tenantId]);
+    return rows.map(alertOf);
+  }
+
+  async upsertAlert(tenantId: string, a: NewProjectAlert): Promise<{ id: string; created: boolean }> {
+    return this.tx(tenantId, async (c) => {
+      const found = await c.query<{ id: string }>(`select id from project_alerts where tenant_id = $1 and task_id = $2 and kind = $3 and resolved_at is null`, [tenantId, a.taskId, a.kind]);
+      if (found.rows[0]) return { id: found.rows[0].id, created: false };
+      const id = `pja-${randomUUID()}`;
+      await c.query(`insert into project_alerts (id, tenant_id, project_id, task_id, kind, impact, slip_days, remedies) values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [id, tenantId, a.projectId, a.taskId, a.kind, a.impact, a.slipDays, a.remedies]);
+      return { id, created: true };
+    });
+  }
+
+  async updateAlert(tenantId: string, id: string, patch: ProjectAlertPatch): Promise<void> {
+    const cols: Record<keyof ProjectAlertPatch, string> = { impact: 'impact', slipDays: 'slip_days', remedies: 'remedies', askedAt: 'asked_at', escalatedAt: 'escalated_at', resolvedAt: 'resolved_at' };
+    const keys = Object.keys(patch) as (keyof ProjectAlertPatch)[];
+    if (!keys.length) return;
+    await this.q(tenantId, `update project_alerts set ${keys.map((k, i) => `${cols[k]} = $${i + 3}`).join(', ')} where tenant_id = $1 and id = $2`, [tenantId, id, ...keys.map((k) => patch[k])]);
+  }
+
+  async markAsked(tenantId: string, userId: string, day: string): Promise<boolean> {
+    return (await this.q(tenantId, `insert into project_asks (tenant_id, user_id, day) values ($1, $2, $3) on conflict do nothing returning user_id`, [tenantId, userId, day])).length > 0;
+  }
+}
+
+/** テスト用のメモリの置き場。 */
+export class MemoryProjectStore implements ProjectStore {
+  readonly projects = new Map<string, Project & { tenantId: string }>();
+  readonly memberRows: (ProjectMember & { tenantId: string })[] = [];
+  readonly taskRows = new Map<string, ProjectTask & { tenantId: string }>();
+  readonly linkRows: (ProjectLink & { tenantId: string; projectId: string })[] = [];
+  readonly eventRows: (ProjectEvent & { tenantId: string; sourceId: string })[] = [];
+  readonly alertRows = new Map<string, ProjectAlert & { tenantId: string }>();
+  readonly asks = new Set<string>();
+  private seq = 0;
+  private readonly clock: () => Date;
+
+  /** @param clock 今の時刻（テストで処理と同じ時計にそろえる） */
+  constructor(clock: () => Date = () => new Date()) {
+    this.clock = clock;
+  }
+
+  private now() { return this.clock().toISOString(); }
+  private id(prefix: string) { this.seq += 1; return `${prefix}-${this.seq}`; }
+
+  async listProjects(tenantId: string, q: { statuses?: ProjectStatus[] } = {}): Promise<Project[]> {
+    return [...this.projects.values()].filter((p) => p.tenantId === tenantId && (!q.statuses?.length || q.statuses.includes(p.status)))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(({ tenantId: _t, ...p }) => p);
+  }
+
+  async getProject(tenantId: string, id: string): Promise<Project | null> {
+    const p = this.projects.get(id);
+    if (!p || p.tenantId !== tenantId) return null;
+    const { tenantId: _t, ...rest } = p;
+    return rest;
+  }
+
+  async createProject(tenantId: string, p: NewProject): Promise<string> {
+    const id = this.id('prj');
+    this.projects.set(id, { ...p, id, tenantId, summary: '', summaryAt: null, createdAt: this.now(), updatedAt: this.now() });
+    return id;
+  }
+
+  async updateProject(tenantId: string, id: string, patch: ProjectPatch): Promise<void> {
+    const p = this.projects.get(id);
+    if (p && p.tenantId === tenantId) this.projects.set(id, { ...p, ...patch, updatedAt: this.now() });
+  }
+
+  async deleteProject(tenantId: string, id: string): Promise<void> {
+    if (this.projects.get(id)?.tenantId !== tenantId) return;
+    this.projects.delete(id);
+    for (const [k, t] of this.taskRows) if (t.projectId === id) this.taskRows.delete(k);
+  }
+
+  async members(tenantId: string, projectId: string): Promise<ProjectMember[]> {
+    return this.memberRows.filter((m) => m.tenantId === tenantId && m.projectId === projectId)
+      .sort((a, b) => (a.role === b.role ? 0 : a.role === 'owner' ? -1 : 1)).map(({ tenantId: _t, ...m }) => m);
+  }
+
+  async projectsOf(tenantId: string, userId: string): Promise<string[]> {
+    return this.memberRows.filter((m) => m.tenantId === tenantId && m.userId === userId).map((m) => m.projectId);
+  }
+
+  async setMember(tenantId: string, m: ProjectMember): Promise<void> {
+    const i = this.memberRows.findIndex((x) => x.tenantId === tenantId && x.projectId === m.projectId && x.userId === m.userId);
+    if (i >= 0) this.memberRows[i] = { ...this.memberRows[i]!, role: m.role, note: m.note || this.memberRows[i]!.note };
+    else this.memberRows.push({ ...m, tenantId });
+  }
+
+  async removeMember(tenantId: string, projectId: string, userId: string): Promise<void> {
+    const i = this.memberRows.findIndex((x) => x.tenantId === tenantId && x.projectId === projectId && x.userId === userId);
+    if (i >= 0) this.memberRows.splice(i, 1);
+  }
+
+  async tasks(tenantId: string, projectId: string): Promise<ProjectTask[]> {
+    return [...this.taskRows.values()].filter((t) => t.tenantId === tenantId && t.projectId === projectId)
+      .sort((a, b) => a.sort - b.sort || a.createdAt.localeCompare(b.createdAt)).map(({ tenantId: _t, ...t }) => t);
+  }
+
+  async getTask(tenantId: string, id: string): Promise<ProjectTask | null> {
+    const t = this.taskRows.get(id);
+    if (!t || t.tenantId !== tenantId) return null;
+    const { tenantId: _t, ...rest } = t;
+    return rest;
+  }
+
+  async openTasksOf(tenantId: string, userId: string): Promise<ProjectTask[]> {
+    return [...this.taskRows.values()].filter((t) => {
+      const p = this.projects.get(t.projectId);
+      return t.tenantId === tenantId && t.assigneeId === userId && t.status !== 'done' && p && (p.status === 'active' || p.status === 'planning');
+    }).map(({ tenantId: _t, ...t }) => t);
+  }
+
+  async createTask(tenantId: string, t: NewProjectTask): Promise<string> {
+    const id = this.id('pjt');
+    this.taskRows.set(id, { ...t, doneAt: t.doneAt ?? null, toldAt: null, id, tenantId, movedAt: this.now(), createdAt: this.now(), updatedAt: this.now() });
+    return id;
+  }
+
+  async updateTask(tenantId: string, id: string, patch: ProjectTaskPatch): Promise<void> {
+    const t = this.taskRows.get(id);
+    if (t && t.tenantId === tenantId) this.taskRows.set(id, { ...t, ...patch, updatedAt: this.now() });
+  }
+
+  async deleteTask(tenantId: string, id: string): Promise<void> {
+    if (this.taskRows.get(id)?.tenantId !== tenantId) return;
+    this.taskRows.delete(id);
+    for (const t of this.taskRows.values()) if (t.parentId === id) t.parentId = null;
+    for (let i = this.linkRows.length - 1; i >= 0; i--) if (this.linkRows[i]!.fromId === id || this.linkRows[i]!.toId === id) this.linkRows.splice(i, 1);
+  }
+
+  async links(tenantId: string, projectId: string): Promise<ProjectLink[]> {
+    return this.linkRows.filter((l) => l.tenantId === tenantId && l.projectId === projectId).map((l) => ({ fromId: l.fromId, toId: l.toId }));
+  }
+
+  async addLink(tenantId: string, projectId: string, l: ProjectLink): Promise<void> {
+    if (!this.linkRows.some((x) => x.tenantId === tenantId && x.fromId === l.fromId && x.toId === l.toId)) this.linkRows.push({ ...l, tenantId, projectId });
+  }
+
+  async removeLink(tenantId: string, l: ProjectLink): Promise<void> {
+    const i = this.linkRows.findIndex((x) => x.tenantId === tenantId && x.fromId === l.fromId && x.toId === l.toId);
+    if (i >= 0) this.linkRows.splice(i, 1);
+  }
+
+  async addEvent(tenantId: string, e: NewProjectEvent): Promise<boolean> {
+    const sourceId = e.sourceId ?? '';
+    if (sourceId && this.eventRows.some((x) => x.tenantId === tenantId && x.projectId === e.projectId && x.sourceId === sourceId)) return false;
+    const { sourceId: _s, at, ...rest } = e;
+    this.eventRows.push({ ...rest, id: this.id('pje'), at: at ?? this.now(), tenantId, sourceId });
+    return true;
+  }
+
+  async events(tenantId: string, projectId: string, limit = 300): Promise<ProjectEvent[]> {
+    return this.eventRows.filter((e) => e.tenantId === tenantId && e.projectId === projectId).sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit)
+      .map(({ tenantId: _t, sourceId: _s, ...e }) => e);
+  }
+
+  async hasSource(tenantId: string, projectId: string, sourceId: string): Promise<boolean> {
+    return this.eventRows.some((e) => e.tenantId === tenantId && e.projectId === projectId && e.sourceId === sourceId);
+  }
+
+  async openAlerts(tenantId: string, projectId?: string): Promise<ProjectAlert[]> {
+    return [...this.alertRows.values()].filter((a) => a.tenantId === tenantId && !a.resolvedAt && (!projectId || a.projectId === projectId)).map(({ tenantId: _t, ...a }) => a);
+  }
+
+  async upsertAlert(tenantId: string, a: NewProjectAlert): Promise<{ id: string; created: boolean }> {
+    const found = [...this.alertRows.values()].find((x) => x.tenantId === tenantId && x.taskId === a.taskId && x.kind === a.kind && !x.resolvedAt);
+    if (found) return { id: found.id, created: false };
+    const id = this.id('pja');
+    this.alertRows.set(id, { ...a, id, tenantId, askedAt: null, escalatedAt: null, createdAt: this.now(), resolvedAt: null });
+    return { id, created: true };
+  }
+
+  async updateAlert(tenantId: string, id: string, patch: ProjectAlertPatch): Promise<void> {
+    const a = this.alertRows.get(id);
+    if (a && a.tenantId === tenantId) this.alertRows.set(id, { ...a, ...patch });
+  }
+
+  async markAsked(tenantId: string, userId: string, day: string): Promise<boolean> {
+    const k = `${tenantId}|${userId}|${day}`;
+    if (this.asks.has(k)) return false;
+    this.asks.add(k);
+    return true;
+  }
+}

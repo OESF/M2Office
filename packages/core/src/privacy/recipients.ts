@@ -18,7 +18,7 @@ export interface DataRecipientFacts {
   /** 会社が登録した鍵・接続の種類（`google_oauth`・`google_chat_app`・`line`・`inquiry_mailbox`・`wordpress`・`places`・`web_review`）。 */
   credentials: Set<string>;
   /** 入れている内蔵の拡張。 */
-  extensions: { webReview: boolean; printDesigns: boolean; competitors: boolean; columns: boolean; inquiries: boolean; library: boolean; siteUpdates: boolean; /** 経費の精算（第57章）。省けば使っていない */ expenses?: boolean; /** 会計（第58章）。省けば使っていない */ accounting?: boolean; /** お客様（第60章）。省けば使っていない */ crm?: boolean };
+  extensions: { webReview: boolean; printDesigns: boolean; competitors: boolean; columns: boolean; inquiries: boolean; library: boolean; siteUpdates: boolean; /** 経費の精算（第57章）。省けば使っていない */ expenses?: boolean; /** 会計（第58章）。省けば使っていない */ accounting?: boolean; /** お客様（第60章）。省けば使っていない */ crm?: boolean; /** プロジェクト管理（第62章）。省けば使っていない */ projects?: boolean };
   /** Canva のつなぎが用意されているか（運営の設定）。 */
   canvaAvailable: boolean;
   /** 会社が登録したコネクタ（MCP）。 */
@@ -53,7 +53,7 @@ export function buildDataRecipients(f: DataRecipientFacts): DataRecipient[] {
       : { id: 'hosting', name: f.hosting.provider ?? `インフラ事業者${UNSET}`, purpose: 'M2Office を動かし、データを置く', data: 'すべての業務のデータ（通信と保管を暗号化。預かった鍵はさらに暗号化）', location: f.hosting.location ?? UNSET, contract: 'operator', active: true },
     {
       id: 'gemini', name: 'Google（Gemini API）', purpose: '秘書と業務の推論（文の読み書き・画像と音声の読み取り・Web の調べもの）',
-      data: `依頼の文と、業務が読んだ文・画像・音声${f.extensions.library ? '、資料に入れたファイル（本人が集めたメールの添付を含む）の中身と、本人が集めたメールのやり取り（要約して資料にするため）' : ''}${f.extensions.expenses ? '、経費の領収書の画像と、運賃を調べる区間' : ''}${f.extensions.accounting ? '、銀行とカードの明細の日付・摘要・額（口座の番号は渡さない）、受け取った請求書と領収書の画像、帳簿の月ごとの数字（経営の相談のため）' : ''}${f.extensions.crm ? '、お客様の記録（名前・出来事の一言・商談。同じ会社かの判断と一言のまとめ・フォローのメールの下書きのため）' : ''}（会社の AI の方針で外部の AI に渡さないものは除く）。${f.ai.geminiSource === 'tenant'
+      data: `依頼の文と、業務が読んだ文・画像・音声${f.extensions.library ? '、資料に入れたファイル（本人が集めたメールの添付を含む）の中身と、本人が集めたメールのやり取り（要約して資料にするため）' : ''}${f.extensions.expenses ? '、経費の領収書の画像と、運賃を調べる区間' : ''}${f.extensions.accounting ? '、銀行とカードの明細の日付・摘要・額（口座の番号は渡さない）、受け取った請求書と領収書の画像、帳簿の月ごとの数字（経営の相談のため）' : ''}${f.extensions.crm ? '、お客様の記録（名前・出来事の一言・商談。同じ会社かの判断と一言のまとめ・フォローのメールの下書きのため）' : ''}${f.extensions.projects ? '、プロジェクトのゴール・作業の題名・担当の名前・進み具合の一言（計画の案と話の読み取り・打ち手の案のため）' : ''}（会社の AI の方針で外部の AI に渡さないものは除く）。${f.ai.geminiSource === 'tenant'
         ? '扱いは自社と Google の契約による。無料枠では、送った内容が Google の製品の改善に使われる'
         : 'M2Office は学習に使わせない（第11.9.3節）'}`,
       location: '国外を含む（Google の設備）', contract: f.ai.geminiSource === 'tenant' ? 'company' : 'operator', active: cloudAi,

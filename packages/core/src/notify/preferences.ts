@@ -33,6 +33,7 @@ const KIND_WORDS: [RegExp, string][] = [
   [/経費/, 'expense'],
   [/帳簿|月の締め/, 'accounting'],
   [/顧客管理|お客様|フォロー|商談/, 'crm'],
+  [/プロジェクト|工程|段取り/, 'project'],
   [/契約/, 'contract'],
   [/問い合わせ/, 'inquiry'],
   [/会員/, 'member'],

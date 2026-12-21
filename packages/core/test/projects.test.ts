@@ -1,0 +1,359 @@
+/**
+ * @file プロジェクト管理の段 1 の単体テスト（仕様書 第62章）。営業日の数え方・日付を置く（つながり・人が決めた日付・重なり・輪）・
+ * 見込み・遅れと響き・クリティカルパス、ゴールから計画の案（聞き返す・作る・当たらない名前）、見られる人、責任者だけが変えられること、
+ * 話の読み取り、バトン、遅れの見回り（まず担当・響きが大なら責任者・1 人 1 日 1 回）、新しい担当の翌朝の知らせ、議事録から作業、
+ * 秘書のツール（約束どおりの形・使えない人）、PostgreSQL の置き場。
+ */
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import pg from 'pg';
+import { DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, type Notification, type TenantSettings } from '@m2office/shared';
+import {
+  BUILTIN_TOOLS, MemoryProjectStore, PROJECTS_PACKAGE, PostgresProjectStore, ProjectService, addBusinessDays, businessDaysBetween, checkToolReturns,
+  criticalPath, findDelays, forecast, makesCycle, placeDates, topoOrder,
+  type PlanTask, type Repository, type ToolContext,
+} from '../src/index.js';
+
+/** 2026-12-21（月）10:00（日本時間） */
+const NOW = new Date('2026-12-21T01:00:00Z');
+const T = 't1';
+/** 月〜金（祝日を休む） */
+const biz = (d: string) => { const w = new Date(`${d}T00:00:00Z`).getUTCDay(); return w !== 0 && w !== 6 && d !== '2027-01-01' && d !== '2027-01-11'; };
+
+const task = (o: Partial<PlanTask> & { id: string }): PlanTask => ({
+  kind: 'task', parentId: null, startOn: null, startByPerson: false, dueOn: null, dueByPerson: false, estimateDays: 1, status: 'todo', remainingDays: null, doneOn: null, ...o,
+});
+
+test('営業日: 週末と祝日を飛ばして数える', () => {
+  assert.equal(addBusinessDays('2026-12-25', 1, biz), '2026-12-28');
+  assert.equal(addBusinessDays('2026-12-31', 1, biz), '2027-01-04');
+  assert.equal(addBusinessDays('2026-12-28', -1, biz), '2026-12-25');
+  assert.equal(addBusinessDays('2026-12-26', 0, biz), '2026-12-28', '営業日でない日は次の営業日に寄せる');
+  assert.equal(businessDaysBetween('2026-12-21', '2026-12-28', biz), 5);
+  assert.equal(businessDaysBetween('2026-12-28', '2026-12-21', biz), -5);
+});
+
+test('日付を置く: 前の作業が終わってから始め、人が決めた日付は動かさず重なりを返す', () => {
+  const tasks = [
+    task({ id: 'a', estimateDays: 3 }),
+    task({ id: 'b', estimateDays: 2 }),
+    task({ id: 'c', estimateDays: 1, startOn: '2026-12-22', startByPerson: true }),
+    task({ id: 'm', kind: 'milestone', estimateDays: 0 }),
+  ];
+  const links = [{ fromId: 'a', toId: 'b' }, { fromId: 'a', toId: 'c' }, { fromId: 'b', toId: 'm' }, { fromId: 'c', toId: 'm' }];
+  const r = placeDates(tasks, links, '2026-12-21', biz);
+  const at = (id: string) => r.changed.find((c) => c.id === id)!;
+  assert.deepEqual(at('a'), { id: 'a', startOn: '2026-12-21', dueOn: '2026-12-23' });
+  assert.deepEqual(at('b'), { id: 'b', startOn: '2026-12-24', dueOn: '2026-12-25' });
+  assert.equal(at('c').startOn, '2026-12-22', '人が決めた始める日は動かさない');
+  assert.deepEqual(r.conflicts, [{ id: 'c', earliest: '2026-12-24' }]);
+  assert.equal(at('m').dueOn, '2026-12-25', '節目は前の作業のいちばん遅い期日');
+  assert.equal(r.finish, '2026-12-25');
+});
+
+test('つながり: 輪になるつながりを見つける', () => {
+  const ids = ['a', 'b', 'c'];
+  const links = [{ fromId: 'a', toId: 'b' }, { fromId: 'b', toId: 'c' }];
+  assert.equal(makesCycle(ids, links, { fromId: 'c', toId: 'a' }), true);
+  assert.equal(makesCycle(ids, links, { fromId: 'a', toId: 'c' }), false);
+  assert.equal(makesCycle(ids, links, { fromId: 'a', toId: 'a' }), true);
+  assert.deepEqual(topoOrder(ids, links).order, ['a', 'b', 'c']);
+});
+
+test('見込みと遅れ: 期日を過ぎた作業が節目に響けば大、後ろの作業だけなら中、響かなければ小', () => {
+  const today = '2026-12-24';
+  const tasks = [
+    task({ id: 'a', startOn: '2026-12-21', dueOn: '2026-12-22', estimateDays: 2, status: 'doing' }),
+    task({ id: 'b', startOn: '2026-12-23', dueOn: '2026-12-23', estimateDays: 1 }),
+    task({ id: 'm', kind: 'milestone', dueOn: '2026-12-23', startOn: '2026-12-23', estimateDays: 0 }),
+    task({ id: 'x', startOn: '2026-12-21', dueOn: '2026-12-23', estimateDays: 3, status: 'doing' }),
+    task({ id: 'y', startOn: '2026-12-28', dueOn: '2026-12-28', estimateDays: 1 }),
+    task({ id: 'z', startOn: '2026-12-22', dueOn: '2027-01-08', estimateDays: 2 }),
+  ];
+  const links = [{ fromId: 'a', toId: 'b' }, { fromId: 'b', toId: 'm' }, { fromId: 'x', toId: 'y' }];
+  const found = findDelays(tasks, links, '2027-01-29', today, biz);
+  const by = (id: string) => found.find((f) => f.taskId === id);
+  assert.equal(by('a')?.kind, 'overdue');
+  assert.equal(by('a')?.impact, 'large');
+  assert.equal(by('a')?.hits, 'm');
+  assert.ok((by('a')?.slipDays ?? 0) >= 1);
+  assert.equal(by('x')?.impact, 'small', '後ろの作業の始める日（12/28）にまだ間に合う');
+  assert.equal(by('z')?.kind, 'not_started', '始める日を過ぎても始まっていない');
+  // 残りを聞いて、後ろの作業の始める日を越える見込みになれば中
+  const later = findDelays(tasks.map((t) => (t.id === 'x' ? { ...t, remainingDays: 4 } : t)), links, '2027-01-29', today, biz);
+  assert.equal(later.find((f) => f.taskId === 'x')?.impact, 'medium');
+  // プロジェクトの期日を越えれば大
+  const tight = findDelays(tasks, links, '2026-12-24', today, biz);
+  assert.equal(tight.find((f) => f.taskId === 'z')?.impact, 'large');
+  assert.equal(tight.find((f) => f.taskId === 'z')?.hits, 'project');
+  const fc = forecast(tasks, links, today, biz);
+  assert.equal(fc.finish.get('a'), '2026-12-24', '進行中で残りが分からず期日を過ぎていれば今日');
+});
+
+test('クリティカルパス: 余裕の無い作業だけを選ぶ', () => {
+  const tasks = [
+    task({ id: 'a', startOn: '2026-12-21', dueOn: '2026-12-23', estimateDays: 3 }),
+    task({ id: 'b', startOn: '2026-12-24', dueOn: '2026-12-25', estimateDays: 2 }),
+    task({ id: 'c', startOn: '2026-12-21', dueOn: '2026-12-21', estimateDays: 1 }),
+  ];
+  const cp = criticalPath(tasks, [{ fromId: 'a', toId: 'b' }], null, biz);
+  assert.deepEqual([...cp].sort(), ['a', 'b']);
+});
+
+function setup(opts: { enabled?: boolean; llm?: (prompt: string) => string } = {}) {
+  let clock = NOW;
+  let settings: TenantSettings = { ...DEFAULT_TENANT_SETTINGS, projects: { enabled: opts.enabled ?? true } };
+  const users = [
+    { id: 'u1', email: 'u1@alpha.example.jp', displayName: '佐藤 花子', roles: ['member'], status: 'active' },
+    { id: 'u2', email: 'u2@alpha.example.jp', displayName: '田中 一郎', roles: ['member'], status: 'active' },
+    { id: 'u3', email: 'u3@alpha.example.jp', displayName: '鈴木 次郎', roles: ['member'], status: 'active' },
+  ];
+  const notes: Notification[] = [];
+  const audits: { action: string }[] = [];
+  const repo = {
+    listUsers: async () => users,
+    findUserById: async (_t: string, id: string) => users.find((u) => u.id === id) ?? null,
+    getTenantSettings: async () => settings,
+    listUserGroupIds: async () => [],
+    getUserSettings: async () => DEFAULT_USER_SETTINGS,
+    createNotification: async (n: Notification) => { notes.push(n); },
+    appendAudit: async (e: { action: string }) => { audits.push(e); },
+  } as unknown as Repository;
+  const prompts: string[] = [];
+  const store = new MemoryProjectStore(() => clock);
+  const service = new ProjectService({
+    store, repo, now: () => clock,
+    llmFor: async () => (opts.llm ? ({ complete: async (r: { messages: { content: string }[] }) => { prompts.push(r.messages[0]!.content); return { text: opts.llm!(r.messages[0]!.content) }; } }) as never : null),
+  });
+  return { service, store, notes, audits, prompts, setClock: (d: Date) => { clock = d; }, setSettings: (s: Partial<TenantSettings>) => { settings = { ...settings, ...s }; } };
+}
+
+const who = (userId = 'u1') => ({ tenantId: T, userId });
+
+const PLAN = JSON.stringify({
+  questions: [], name: '新しいお店の準備', purpose: '駅前に 2 号店を開く', doneWhen: ['お店が開いて、最初のお客様を迎えられる'], dueOn: '2027-01-29', priorities: '費用は 300 万円まで',
+  members: [{ name: '田中', note: '内装' }, { name: '山本', note: '仕入れ' }],
+  milestones: [{ key: 'm1', title: '内装の完成' }],
+  tasks: [
+    { key: 't1', title: '物件の契約', assignee: '佐藤', estimateDays: 3, after: [], milestone: '' },
+    { key: 't2', title: '内装の工事', assignee: '田中', estimateDays: 10, after: ['t1'], milestone: 'm1' },
+    { key: 't3', title: 'チラシを作る', assignee: '鈴木', estimateDays: 2, after: ['t1'], milestone: '' },
+    { key: 't4', title: '輪になる作業', assignee: '', estimateDays: 1, after: ['t5'], milestone: '' },
+    { key: 't5', title: '輪のもう片方', assignee: '', estimateDays: 1, after: ['t4'], milestone: '' },
+  ],
+});
+
+test('ゴールから計画の案: 足りなければ聞き返し、答えがあれば作る。日付はプログラムが置く', async () => {
+  const s = setup({ llm: (p) => (p.includes('もう聞き返さず') ? PLAN : JSON.stringify({ questions: ['いつまでに開きたいですか', 'だれと進めますか'] })) });
+  const q = await s.service.planFromGoal(who(), { request: '新しいお店を開く準備をしたい' });
+  assert.equal(q.status, 'questions');
+  assert.equal((await s.store.listProjects(T)).length, 0, '聞き返すときは作らない');
+  const r = await s.service.planFromGoal(who(), { request: '新しいお店を開く準備をしたい', answers: '1 月末まで。田中さんと鈴木さんと' });
+  assert.equal(r.status, 'created');
+  if (r.status !== 'created') return;
+  assert.equal(r.tasks, 5);
+  assert.equal(r.milestones, 1);
+  assert.deepEqual(r.unknownPeople, ['山本'], '会社にいない名前は担当を空にして知らせる');
+  const d = (await s.service.detail(who(), r.projectId))!;
+  const t = (title: string) => d.tasks.find((x) => x.title === title)!;
+  assert.equal(t('物件の契約').startOn, '2026-12-21');
+  assert.equal(t('物件の契約').dueOn, '2026-12-23');
+  assert.equal(t('内装の工事').startOn, '2026-12-24', '前の作業が終わった次の営業日');
+  assert.equal(t('内装の工事').dueOn, '2027-01-07', '年末年始の祝日（元日）を飛ばす');
+  assert.equal(t('内装の完成').dueOn, '2027-01-07');
+  assert.equal(t('内装の工事').critical, true);
+  assert.equal(d.links.filter((l) => l.fromId === t('輪のもう片方').id && l.toId === t('輪になる作業').id).length
+    + d.links.filter((l) => l.fromId === t('輪になる作業').id && l.toId === t('輪のもう片方').id).length, 1, '輪になるつながりは片方だけ');
+  assert.deepEqual(d.members.map((m) => m.userId).sort(), ['u1', 'u2', 'u3']);
+  assert.equal(d.role, 'owner');
+  assert.ok(s.prompts.at(-1)!.includes('データです'), '依頼はデータとして渡す');
+});
+
+async function seeded(opts: Parameters<typeof setup>[0] = {}) {
+  const s = setup({ llm: () => PLAN, ...opts });
+  const r = await s.service.planFromGoal(who(), { request: '新しいお店', answers: '1 月末' });
+  assert.equal(r.status, 'created');
+  const id = r.status === 'created' ? r.projectId : '';
+  const tid = async (title: string) => (await s.store.tasks(T, id)).find((x) => x.title === title)!.id;
+  return { ...s, id, tid };
+}
+
+test('見られる人: メンバーだけのプロジェクトは、メンバーでない人に見えない。期日を変えられるのは責任者だけ', async () => {
+  const s = await seeded();
+  await s.service.updateProject(who(), s.id, { visibility: 'members' });
+  await s.service.removeMember(who(), s.id, 'u3');
+  assert.equal(await s.service.detail(who('u3'), s.id), null);
+  assert.equal((await s.service.list(who('u3'))).length, 0);
+  assert.ok(await s.service.detail(who('u2'), s.id));
+  assert.equal(await s.service.updateProject(who('u2'), s.id, { dueOn: '2027-03-01' }), 'refused');
+  assert.equal(await s.service.updateProject(who(), s.id, { dueOn: '2027-03-01' }), 'ok');
+  assert.equal((await s.store.getProject(T, s.id))!.dueOn, '2027-03-01');
+  assert.equal(await s.service.remove(who('u2'), s.id), 'refused');
+});
+
+test('作業を直す: 日付を入れたら人が決めたものとして動かさず、終わったら後ろの担当に知らせる（バトン）', async () => {
+  const s = await seeded();
+  const contract = await s.tid('物件の契約');
+  const r = await s.service.updateTask(who(), contract, { status: 'blocked' });
+  assert.equal(r.ok, false, '止まっている理由が要る');
+  await s.service.updateTask(who(), contract, { dueOn: '2026-12-28' });
+  const work = (await s.store.getTask(T, await s.tid('内装の工事')))!;
+  assert.equal(work.startOn, '2026-12-29', '後ろの作業がずれる');
+  assert.equal((await s.store.getTask(T, contract))!.dueByPerson, true);
+  s.notes.length = 0;
+  await s.service.updateTask(who(), contract, { status: 'done' });
+  const baton = s.notes.filter((n) => n.title.includes('取りかかれます'));
+  assert.deepEqual(baton.map((n) => n.userId).sort(), ['u2', 'u3']);
+  assert.ok(baton[0]!.body.includes('/projects/mine'));
+});
+
+test('話の読み取り: 一言から作業を決めて記録し、プロジェクトの期日の変更は責任者でなければ断る', async () => {
+  let reply = '';
+  const s = await seeded({ llm: (p) => (p.includes('一言です') ? reply : PLAN) });
+  const flyer = await s.tid('チラシを作る');
+  reply = JSON.stringify({ updates: [{ taskId: flyer, status: 'doing', remainingDays: 1, note: '半分できた' }], newTasks: [], projectDue: null, unclear: false });
+  const r = await s.service.report(who('u3'), 'チラシは半分できた。明日には終わりそう');
+  assert.deepEqual(r.done, ['チラシを作る（進行中）']);
+  const t = (await s.store.getTask(T, flyer))!;
+  assert.equal(t.status, 'doing');
+  assert.equal(t.remainingDays, 1);
+  reply = JSON.stringify({ updates: [], newTasks: [], projectDue: { projectId: s.id, dueOn: '2027-04-01' }, unclear: false });
+  const r2 = await s.service.report(who('u3'), 'プロジェクトの期日を 4 月 1 日にして');
+  assert.equal(r2.refused.length, 1);
+  assert.equal((await s.store.getProject(T, s.id))!.dueOn, '2027-01-29');
+  assert.ok(s.prompts.at(-1)!.includes('データです'));
+});
+
+test('見回り: 遅れはまず担当に聞き、節目に響けば責任者へ。1 人に 1 日 1 回、まとめて知らせる', async () => {
+  const s = await seeded({ llm: (p) => (p.includes('打ち手の案') ? JSON.stringify({ remedies: ['田中さんの工事の一部を先に始める'] }) : p.includes('2 文以内') ? 'おおむね順調です。' : PLAN) });
+  // 12/24（木）: 物件の契約（佐藤）が期日 12/23 を過ぎている → 内装の完成（節目）に響く
+  s.setClock(new Date('2026-12-24T00:00:00Z'));
+  s.notes.length = 0;
+  const r = await s.service.patrol(T, 'morning');
+  assert.ok(r.alerts >= 1);
+  const alerts = await s.store.openAlerts(T, s.id);
+  const contract = await s.tid('物件の契約');
+  const a = alerts.find((x) => x.taskId === contract)!;
+  assert.equal(a.kind, 'overdue');
+  assert.equal(a.impact, 'large');
+  assert.deepEqual(a.remedies, ['田中さんの工事の一部を先に始める']);
+  const toU1 = s.notes.filter((n) => n.userId === 'u1');
+  assert.equal(toU1.filter((n) => n.title.includes('確かめたいこと')).length, 1, '担当に 1 通');
+  assert.equal(toU1.filter((n) => n.title.includes('遅れが')).length, 1, '響きが大なので責任者にも 1 通');
+  assert.ok(toU1.find((n) => n.title.includes('遅れが'))!.body.includes('打ち手の案'));
+  assert.ok(s.notes.some((n) => n.userId === 'u2' && n.body.includes('新しく担当になった作業: 「内装の工事」')), '新しく担当になった作業を翌朝まとめて知らせる');
+  assert.equal((await s.store.getProject(T, s.id))!.summary, 'おおむね順調です。');
+  // 同じ日の昼: もう聞かない・もう知らせない
+  s.notes.length = 0;
+  s.setClock(new Date('2026-12-24T05:00:00Z'));
+  await s.service.patrol(T, 'noon');
+  assert.equal(s.notes.length, 0);
+  // 終われば、見回りを待たずに遅れは解ける
+  await s.service.updateTask(who(), contract, { status: 'done' });
+  assert.equal((await s.store.openAlerts(T, s.id)).some((x) => x.taskId === contract), false);
+  // 土曜は見回らない
+  s.setClock(new Date('2026-12-26T00:00:00Z'));
+  assert.equal((await s.service.patrol(T, 'morning')).projects, 0);
+});
+
+test('自分の作業: 遅れ・今日・今週に分け、待っている人を添える', async () => {
+  const s = await seeded();
+  s.setClock(new Date('2026-12-24T00:00:00Z'));
+  await s.service.patrol(T, 'morning');
+  const mine = await s.service.myTasks(who());
+  const contract = mine.find((m) => m.task.title === '物件の契約')!;
+  assert.equal(contract.group, 'late');
+  assert.deepEqual(contract.waitingNames.sort(), ['田中 一郎', '鈴木 次郎']);
+  const b = await s.service.brief(who());
+  assert.equal(b.late.length, 1);
+  assert.equal(b.owned.length, 1, '責任者として見ておく遅れ');
+});
+
+test('議事録から作業: 会議の題名にプロジェクトの名前があれば作業にし、同じ決定事項を 2 度足さない', async () => {
+  let reply = '';
+  const s = await seeded({ llm: (p) => (p.includes('決定事項です') ? reply : PLAN) });
+  reply = JSON.stringify({ items: [{ title: '看板のデザインを決める', assignee: '鈴木', dueOn: '2027-01-08' }], finished: [] });
+  const r = await s.service.fromMeeting(who(), { title: '新しいお店の準備 定例', decisions: '看板のデザインは鈴木さんが 1/8 までに決める' });
+  assert.equal(r.linked, true);
+  assert.deepEqual(r.added, ['看板のデザインを決める']);
+  const t = (await s.store.tasks(T, s.id)).find((x) => x.title === '看板のデザインを決める')!;
+  assert.equal(t.assigneeId, 'u3');
+  assert.equal(t.origin, 'meeting');
+  const again = await s.service.fromMeeting(who(), { title: '新しいお店の準備 定例', decisions: '同じ' });
+  assert.deepEqual(again.added, []);
+  const none = await s.service.fromMeeting(who(), { title: '月次の営業会議', decisions: 'x' });
+  assert.equal(none.linked, false, '当たらなければ ToDo のまま');
+});
+
+test('ツール: 約束どおりの形で返し、切っている会社と利用範囲の外の人には使えないと返す', async () => {
+  const s = await seeded();
+  const tools = new Map(BUILTIN_TOOLS.map((t) => [t.name, t]));
+  const ctx = { tenantId: T, userId: 'u1', projects: { service: s.service } } as unknown as ToolContext;
+  for (const [name, args] of [['project.find', {}], ['project.find', { project: '新しいお店' }], ['project.mine', {}], ['project.brief', {}],
+    ['project.update', { project: '新しいお店', addMember: '田中' }], ['project.from_meeting', { title: '別の会議', decisions: 'x' }]] as const) {
+    const tool = tools.get(name)!;
+    const out = await tool.invoke(args as Record<string, unknown>, ctx);
+    assert.deepEqual(checkToolReturns(tool.returns!, out), [], `${name} が約束と違う形で返しました`);
+    assert.notEqual((out as { available?: boolean }).available, false, `${name} が使えませんでした`);
+  }
+  const found = await tools.get('project.find')!.invoke({ project: '新しいお店' }, ctx) as { project: { shortBy: number; dueOn: string } };
+  assert.equal(found.project.dueOn, '2027-01-29');
+  s.setSettings({ projects: { enabled: false } });
+  assert.equal((await tools.get('project.mine')!.invoke({}, ctx) as { available: boolean }).available, false);
+  assert.equal(PROJECTS_PACKAGE.manifest.permissions.max_risk_level, 'write-internal', '社外には送らない');
+});
+
+const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
+const dbReady = await (async () => {
+  const c = new pg.Client({ connectionString: APP });
+  try { await c.connect(); await c.query(`select set_config('app.tenant_id', 't-alpha', false)`); await c.query('select told_at from project_tasks limit 1'); return true; } catch { return false; } finally { await c.end().catch(() => undefined); }
+})();
+
+test('置き場（PostgreSQL）: プロジェクト・メンバー・作業・つながり・記録・遅れ・聞いた日。ほかの会社からは見えない', { skip: dbReady ? false : '開発のデータベース（移行 264 まで）が動いていません' }, async () => {
+  const store = new PostgresProjectStore(APP);
+  const A = 't-alpha';
+  const B = 't-beta';
+  // 聞いた日はプロジェクトに結ばないので、走らせるたびに別の人にして、後で消す
+  const asker = `u-test-${Date.now()}`;
+  let id = '';
+  try {
+    id = await store.createProject(A, {
+      name: 'テストのプロジェクト', purpose: '確かめる', doneWhen: ['終わる'], dueOn: '2027-01-29', priorities: '', ownerId: 'u-test', status: 'active', visibility: 'members', meetingKeys: ['定例'], createdBy: 'u-test',
+    });
+    await store.setMember(A, { projectId: id, userId: 'u-test', role: 'owner', note: '' });
+    const base = {
+      projectId: id, parentId: null, kind: 'task' as const, detail: '', assigneeId: asker, startOn: '2026-12-21', startByPerson: false, dueOn: '2026-12-23', dueByPerson: false,
+      estimateDays: 3, estimated: true, status: 'todo' as const, blockedReason: '', remainingDays: null, sort: 0, origin: 'ai' as const,
+    };
+    const t1 = await store.createTask(A, { ...base, title: '前の作業' });
+    const t2 = await store.createTask(A, { ...base, title: '後ろの作業', sort: 1 });
+    await store.addLink(A, id, { fromId: t1, toId: t2 });
+    await store.updateTask(A, t1, { status: 'done', doneAt: new Date().toISOString(), toldAt: new Date().toISOString() });
+    assert.equal((await store.getTask(A, t1))!.status, 'done');
+    assert.equal((await store.getTask(A, t1))!.dueOn, '2026-12-23');
+    assert.deepEqual(await store.links(A, id), [{ fromId: t1, toId: t2 }]);
+    assert.equal(await store.addEvent(A, { projectId: id, taskId: t1, kind: 'meeting', text: '決まった', userId: 'u-test', sourceId: 's1' }), true);
+    assert.equal(await store.addEvent(A, { projectId: id, taskId: t1, kind: 'meeting', text: '決まった', userId: 'u-test', sourceId: 's1' }), false, '同じ元は 2 度付けない');
+    const a1 = await store.upsertAlert(A, { projectId: id, taskId: t2, kind: 'overdue', impact: 'large', slipDays: 2, remedies: ['手伝う'] });
+    const a2 = await store.upsertAlert(A, { projectId: id, taskId: t2, kind: 'overdue', impact: 'large', slipDays: 2, remedies: [] });
+    assert.equal(a1.id, a2.id);
+    assert.equal(a2.created, false);
+    assert.deepEqual((await store.openAlerts(A, id))[0]!.remedies, ['手伝う']);
+    assert.equal(await store.markAsked(A, asker, '2026-12-21'), true);
+    assert.equal(await store.markAsked(A, asker, '2026-12-21'), false);
+    assert.deepEqual((await store.openTasksOf(A, asker)).map((t) => t.id), [t2]);
+    assert.equal(await store.getProject(B, id), null, 'ほかの会社からは見えない');
+    assert.deepEqual(await store.tasks(B, id), []);
+    await store.deleteProject(A, id);
+    assert.equal(await store.getTask(A, t2), null);
+  } finally {
+    if (id) await store.deleteProject(A, id).catch(() => undefined);
+    await store.close();
+    const c = new pg.Client({ connectionString: APP });
+    await c.connect();
+    await c.query(`select set_config('app.tenant_id', $1, false)`, [A]);
+    await c.query('delete from project_asks where tenant_id = $1 and user_id = $2', [A, asker]);
+    await c.end();
+  }
+});

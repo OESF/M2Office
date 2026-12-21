@@ -251,6 +251,7 @@ export * from './weather/index.js';
 export * from './expenses/index.js';
 export * from './accounting/index.js';
 export * from './crm/index.js';
+export * from './projects/index.js';
 export * from './design/index.js';
 export * from './mail/index.js';
 export * from './members/index.js';

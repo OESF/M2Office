@@ -130,6 +130,7 @@ export function Settings({ me, agents, onChanged, section, photo, onPhoto }: {
       ['accounting', '会計', '締めていない月がある・締めた月の数字を読んだ', !!(me.accounting?.officer || me.accounting?.viewer)],
       ['expense', '経費の精算', '経費が出た・確定した・差し戻された', !!(me.expenses)],
       ['crm', '顧客管理', '今日のフォローがある', !!(me.crm)],
+      ['project', 'プロジェクト管理', '作業の確かめ・遅れ・取りかかれる作業がある', !!(me.projects)],
       ['subsidy', '補助金・助成金', '月の案内・「気になる」の締め切り', !!(me.subsidies)],
       ['decision', '意思決定支援', '討論が終わった', !!(me.decisions)],
       ['member', '会員', '週の見立て・LINE の知らせの結果', !!(me.members)],

@@ -15,6 +15,7 @@ import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, Recept
 import type { ExpenseCategory, ExpenseFareResult, ExpenseItem, ExpenseOutsidePerson, ExpensePass, ExpensePerson, ExpenseRulesView, ExpensesSettings } from '@m2office/shared';
 import type { CrmAccount, CrmAccountStatus, CrmDeal, CrmEvent, CrmFollowup, CrmLinkKind, CrmLostReason, CrmManualEventKind, CrmRecordConsent, CrmStageSet } from '@m2office/shared';
 import type { BkSoleAnswers, BkSoleChecks, BkSoleStatementView } from '@m2office/shared';
+import type { Project, ProjectAlert, ProjectEvent, ProjectImpact, ProjectLink, ProjectMember, ProjectStatus, ProjectTask, ProjectTaskStatus, ProjectVisibility } from '@m2office/shared';
 import type { ExportExternalView, ExportOptionsView, ExportRequest, ExportResultView, ExportSourceKind } from '@m2office/shared';
 import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint, NodeSecurityNotice, DeliveryView, DataRecipient, InventoryMarketCheck, InventoryUsageRow, InventoryWeeklyUsage, CardCorners, CardEnglish, LibraryFacets, LibraryItem, LibraryGraph, LibraryItemPage, LibraryItemView, LibraryMailState, LibraryProgress, LibraryShareScope, PrintDesign, PrintDesignDetailView, PrintKind, PrintSize, PrintState,
   Approval, Artifact, Brief, InventoryOrder, Notification, Run, RunStep, Schedule, ScheduleRule, Tenant,
@@ -696,6 +697,8 @@ export interface Me {
   expenses?: boolean;
   /** お客様との関係を使えるか（会社の入り切りと利用範囲。第60章）。 */
   crm?: boolean;
+  /** プロジェクト管理を使えるか（会社の入り切りと利用範囲。第62章）。 */
+  projects?: boolean;
   /** 会計でできること（経理の担当・見るだけ・担当を決める管理者・給与をつなぐ人事の担当。第58.13節）。どれも無ければ `null`。 */
   accounting?: { officer: boolean; viewer: boolean; admin: boolean; hr: boolean; form?: 'corporation' | 'sole' } | null;
   /** 秘書に Google ドライブのファイルを渡せるか（第10.10.8節）。 */
@@ -2633,6 +2636,33 @@ export const api = {
     send: (id: string, m: { to: string[]; cc: string[]; body: string }) => call<{ runId: string }>(`/mail/threads/${encodeURIComponent(id)}/send`, { method: 'POST', body: JSON.stringify(m) }),
     gmailDraft: (id: string) => call<{ draftId: string; url: string }>(`/mail/threads/${encodeURIComponent(id)}/gmail-draft`, { method: 'POST', body: '{}' }),
   },
+  /** プロジェクト管理（仕様書 第62章）。計画の案と書く欄の読み取りは AI、日付と遅れはプログラムが計算する。 */
+  projects: {
+    /** 担当の候補。 */
+    overview: () => call<{ users: { id: string; name: string }[] }>('/projects'),
+    list: (closed = false) => call<{ items: ProjectListView[] }>(`/projects/list${closed ? '?closed=1' : ''}`),
+    mine: () => call<{ items: MyProjectTaskView[] }>('/projects/mine'),
+    get: (id: string) => call<ProjectDetailView>(`/projects/${encodeURIComponent(id)}`),
+    /** ゴールから計画の案を作る（足りなければ聞くことを返す）。 */
+    plan: (p: { request: string; answers?: string; visibility?: ProjectVisibility }) => call<ProjectPlanResult>('/projects', { method: 'POST', body: JSON.stringify(p) }),
+    /** 空のプロジェクトを手で作る。 */
+    create: (p: { name: string; purpose?: string; doneWhen?: string[]; dueOn?: string | null; visibility?: ProjectVisibility; memberIds?: string[] }) =>
+      call<{ status: 'created'; projectId: string }>('/projects', { method: 'POST', body: JSON.stringify(p) }),
+    update: (id: string, patch: { name?: string; purpose?: string; doneWhen?: string[]; dueOn?: string | null; priorities?: string; visibility?: ProjectVisibility; status?: ProjectStatus; ownerId?: string; meetingKeys?: string[] }) =>
+      call<{ ok: true }>(`/projects/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+    remove: (id: string) => call<{ ok: true }>(`/projects/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    addMember: (id: string, userId: string, note = '') => call<{ ok: true }>(`/projects/${encodeURIComponent(id)}/members`, { method: 'POST', body: JSON.stringify({ userId, note }) }),
+    removeMember: (id: string, userId: string) => call<{ ok: true }>(`/projects/${encodeURIComponent(id)}/members/${encodeURIComponent(userId)}`, { method: 'DELETE' }),
+    addTask: (id: string, t: { title: string; kind?: 'task' | 'milestone'; assigneeId?: string; startOn?: string | null; dueOn?: string | null; estimateDays?: number; parentId?: string | null; after?: string[] }) =>
+      call<{ id: string }>(`/projects/${encodeURIComponent(id)}/tasks`, { method: 'POST', body: JSON.stringify(t) }),
+    updateTask: (taskId: string, patch: { title?: string; assigneeId?: string; startOn?: string | null; dueOn?: string | null; estimateDays?: number; status?: ProjectTaskStatus; blockedReason?: string }) =>
+      call<{ ok: true; conflicts?: string[] }>(`/projects/tasks/${encodeURIComponent(taskId)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+    removeTask: (taskId: string) => call<{ ok: true }>(`/projects/tasks/${encodeURIComponent(taskId)}`, { method: 'DELETE' }),
+    link: (id: string, fromId: string, toId: string) => call<{ ok: true }>(`/projects/${encodeURIComponent(id)}/links`, { method: 'POST', body: JSON.stringify({ fromId, toId }) }),
+    unlink: (id: string, fromId: string, toId: string) => call<{ ok: true }>(`/projects/${encodeURIComponent(id)}/links?from=${encodeURIComponent(fromId)}&to=${encodeURIComponent(toId)}`, { method: 'DELETE' }),
+    /** 書く欄。打った一言を AI が作業の状態・残り・待っている理由・担当・期日に振り分ける（プロジェクトを決めなければ、自分の作業から）。 */
+    write: (text: string, id?: string) => call<ProjectReportView>(id ? `/projects/${encodeURIComponent(id)}/write` : '/projects/write', { method: 'POST', body: JSON.stringify({ text }) }),
+  },
   /** お客様との関係（仕様書 第60章）。記録は AI が付け、人が直すのは名前・状態・担当・商談・同じ会社か別の会社かだけ。 */
   crm: {
     /** メールと予定を使うかの答え・段階の並び・担当の候補。 */
@@ -4445,6 +4475,57 @@ export interface WordPressUserView {
 export type CrmAccountRow = CrmAccount & { ownerName: string; openDeals: number; openAmount: number; nextFollowup: { title: string; dueOn: string } | null };
 
 /** お客様 1 件の詳しい中身。 */
+/** プロジェクトの一覧の 1 件（第62.10節）。 */
+export interface ProjectListView {
+  project: Project;
+  ownerName: string;
+  role: 'owner' | 'member' | null;
+  progress: number;
+  tasks: number;
+  impact: ProjectImpact | null;
+  nextMilestone: { title: string; dueOn: string | null } | null;
+  forecastEnd: string | null;
+}
+
+/** プロジェクト 1 件の中身（第62.10節）。 */
+export interface ProjectDetailView {
+  project: Project;
+  ownerName: string;
+  role: 'owner' | 'member' | null;
+  canEdit: boolean;
+  members: (ProjectMember & { name: string })[];
+  tasks: (ProjectTask & { assigneeName: string; critical: boolean; forecastOn: string | null })[];
+  links: ProjectLink[];
+  events: (ProjectEvent & { userName: string })[];
+  alerts: (ProjectAlert & { taskTitle: string })[];
+  progress: number;
+  forecastEnd: string | null;
+  shortBy: number;
+}
+
+/** 自分の作業 1 つ（第62.10節）。 */
+export interface MyProjectTaskView {
+  task: ProjectTask;
+  projectId: string;
+  projectName: string;
+  group: 'late' | 'today' | 'week' | 'waiting' | 'later';
+  waitingNames: string[];
+  impact: ProjectImpact | null;
+}
+
+/** ゴールから計画の案を作った結果。 */
+export type ProjectPlanResult =
+  | { status: 'questions'; questions: string[] }
+  | { status: 'created'; projectId: string; name: string; tasks: number; milestones: number; dueOn: string | null; finish: string | null; shortBy: number; critical: string[]; unknownPeople: string[]; doneWhen: string[] };
+
+/** 書く欄の結果。 */
+export interface ProjectReportView {
+  done: string[];
+  candidates: { id: string; title: string; project: string }[];
+  read: boolean;
+  refused: string[];
+}
+
 export interface CrmAccountDetailView {
   account: CrmAccount & { ownerName: string };
   links: { kind: CrmLinkKind; refId: string; label: string }[];
