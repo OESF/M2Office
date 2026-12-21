@@ -1,0 +1,190 @@
+/**
+ * @file お客様との関係（内蔵の拡張）の API（仕様書 第60.10節）。お客様の一覧と詳しい中身・商談・フォロー・メールと予定を使うかの答え。
+ *
+ * - 記録はプログラムと AI が付ける。人がこの口で直すのは、名前・状態・担当・商談の段階や額・同じ会社か別の会社かだけ（第60.3節）
+ * - フォローのメールは、業務「フォローのメール」を始めるだけ。送るのは承認の後（第9.4.0節）
+ * - 担当ごとの数は、商談の数・見込み・まとまった数だけ。活動の量は返さない（第60.12節）
+ */
+
+import { Hono, type Context } from 'hono';
+import { AI_NOT_CONFIGURED_MESSAGE, CRM_FOLLOWUP_MAIL, aiAvailable, enqueueJob } from '@m2office/core';
+import { CRM_ACCOUNT_STATUS_LABELS, CRM_LOST_REASON_LABELS, type CrmAccountStatus, type CrmLostReason } from '@m2office/shared';
+import type { AppDeps } from '../context.js';
+import type { AppEnv } from '../middleware/tenant.js';
+
+const ID = /^[A-Za-z0-9_-]{1,80}$/;
+const UNAVAILABLE = 'お客様の記録は使えません（会社で切っているか、利用範囲の外です）';
+const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+const day = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) ? v : null);
+
+/**
+ * お客様との関係の API（ログインの後）。
+ *
+ * @remarks 直す・まとめる・分ける・答えを変えるは、処理（CrmService）が監査ログに残す
+ */
+export function crmRoute(deps: AppDeps) {
+  const app = new Hono<AppEnv>();
+  const service = deps.crm;
+  const who = (c: Context<AppEnv>) => {
+    const { tenant, user } = c.get('ctx');
+    return { tenantId: tenant.id, userId: user.id };
+  };
+  const body = (c: Context<AppEnv>) => c.req.json<Record<string, unknown>>().then((b) => (b && typeof b === 'object' ? b : {})).catch(() => ({} as Record<string, unknown>));
+  const badId = (c: Context<AppEnv>) => c.json({ error: '見つかりません' }, 404);
+
+  app.use('*', async (c, next) => {
+    const w = who(c);
+    if (!(await service.access(w.tenantId, w.userId))) return c.json({ error: UNAVAILABLE }, 403);
+    await next();
+  });
+
+  /** 画面の初めに読むもの（メールと予定を使うかの答え・段階の並び・担当の候補）。 */
+  app.get('/', async (c) => {
+    const w = who(c);
+    const users = (await deps.repo.listUsers(w.tenantId)).filter((u) => u.status === 'active').map((u) => ({ id: u.id, name: u.displayName || u.email }));
+    return c.json({ consent: await service.consent(w), stages: await service.stages(w.tenantId), users });
+  });
+
+  /** お客様の一覧（今動くべき順）。 */
+  app.get('/accounts', async (c) => {
+    const status = c.req.query('status');
+    const offset = Math.max(0, Number(c.req.query('offset') ?? 0) || 0);
+    const r = await service.listAccounts(who(c), {
+      ...(c.req.query('q') ? { search: c.req.query('q')!.slice(0, 100) } : {}),
+      ...(status && Object.hasOwn(CRM_ACCOUNT_STATUS_LABELS, status) ? { status: status as CrmAccountStatus } : {}),
+      ...(c.req.query('owner') ? { ownerId: c.req.query('owner')! } : {}), offset, limit: 50,
+    });
+    return c.json(r);
+  });
+
+  /** お客様 1 件の詳しい中身（経緯・商談・フォロー・会った人・まとめたお客様）。 */
+  app.get('/accounts/:id', async (c) => {
+    const id = c.req.param('id');
+    if (!ID.test(id)) return badId(c);
+    const d = await service.detail(who(c), id);
+    if (!d) return badId(c);
+    return c.json({ ...d, merged: await service.mergedInto(who(c), d.account.id) });
+  });
+
+  /** お客様を直す（名前・状態・担当）。 */
+  app.patch('/accounts/:id', async (c) => {
+    const id = c.req.param('id');
+    if (!ID.test(id)) return badId(c);
+    const b = await body(c);
+    const status = str(b['status']);
+    const ok = await service.updateAccount(who(c), id, {
+      ...(str(b['name']) ? { name: str(b['name']) } : {}),
+      ...(Object.hasOwn(CRM_ACCOUNT_STATUS_LABELS, status) ? { status: status as CrmAccountStatus } : {}),
+      ...(typeof b['ownerId'] === 'string' ? { ownerId: b['ownerId'] } : {}),
+      ...(b['kind'] === 'company' || b['kind'] === 'person' ? { kind: b['kind'] } : {}),
+    });
+    return ok ? c.json({ ok: true }) : badId(c);
+  });
+
+  /** 「この 2 つは同じ会社」。 */
+  app.post('/accounts/:id/merge', async (c) => {
+    const id = c.req.param('id');
+    const into = str((await body(c))['intoId']);
+    if (!ID.test(id) || !ID.test(into)) return badId(c);
+    return (await service.merge(who(c), id, into)) ? c.json({ ok: true }) : c.json({ error: 'まとめられません' }, 400);
+  });
+
+  /** 「別の会社」（まとめたのを戻す）。`id` はまとめられた側。 */
+  app.post('/accounts/:id/separate', async (c) => {
+    const id = c.req.param('id');
+    if (!ID.test(id)) return badId(c);
+    return (await service.separate(who(c), id)) ? c.json({ ok: true }) : c.json({ error: '分けられません' }, 400);
+  });
+
+  /** 商談の一覧（段階の並びと一緒に）と、担当ごとの数。 */
+  app.get('/deals', async (c) => {
+    const open = c.req.query('open');
+    const r = await service.deals(who(c), open === undefined ? {} : { open: open !== 'false' });
+    return c.json({ ...r, owners: await service.ownerTotals(who(c)) });
+  });
+
+  /** 商談を直す（段階・額・時期・確度・次の一手・結び）。 */
+  app.patch('/deals/:id', async (c) => {
+    const id = c.req.param('id');
+    if (!ID.test(id)) return badId(c);
+    const b = await body(c);
+    const lost = str(b['lostReason']);
+    const ok = await service.updateDeal(who(c), id, {
+      ...(str(b['title']) ? { title: str(b['title']) } : {}), ...(str(b['stage']) ? { stage: str(b['stage']) } : {}),
+      ...(b['amount'] === null || typeof b['amount'] === 'number' ? { amount: b['amount'] as number | null } : {}),
+      ...(b['expectedOn'] !== undefined ? { expectedOn: day(b['expectedOn']) } : {}),
+      ...(typeof b['probability'] === 'number' ? { probability: b['probability'], probabilityBasis: str(b['probabilityBasis']) || '人が入れた' } : {}),
+      ...(typeof b['nextStep'] === 'string' ? { nextStep: b['nextStep'] } : {}),
+      ...(b['outcome'] === 'won' || b['outcome'] === 'lost' ? { outcome: b['outcome'] } : {}),
+      ...(Object.hasOwn(CRM_LOST_REASON_LABELS, lost) ? { lostReason: lost as CrmLostReason } : {}),
+      ...(typeof b['note'] === 'string' ? { note: b['note'] } : {}), ...(typeof b['ownerId'] === 'string' ? { ownerId: b['ownerId'] } : {}),
+    });
+    return ok ? c.json({ ok: true }) : badId(c);
+  });
+
+  /** フォローの一覧（自分のもの。`all=1` で全員の、`done=1` で済んだもの）。 */
+  app.get('/followups', async (c) => {
+    const list = await service.followups(who(c), { all: c.req.query('all') === '1', done: c.req.query('done') === '1' });
+    return c.json({ followups: list });
+  });
+
+  /** フォローを済ませる（`drop: true` なら要らない）。 */
+  app.post('/followups/:id/done', async (c) => {
+    const id = c.req.param('id');
+    if (!ID.test(id)) return badId(c);
+    const b = await body(c);
+    const ok = await service.finishFollowup(who(c), id, b['drop'] === true ? 'dropped' : 'person', str(b['note']));
+    return ok ? c.json({ ok: true }) : c.json({ error: 'フォローが見つからないか、済んでいます' }, 404);
+  });
+
+  /** フォローを足す。 */
+  app.post('/accounts/:id/followups', async (c) => {
+    const id = c.req.param('id');
+    if (!ID.test(id)) return badId(c);
+    const b = await body(c);
+    const dueOn = day(b['dueOn']);
+    if (!str(b['title']) || !dueOn) return c.json({ error: '何をするかと期限が要ります' }, 400);
+    const fid = await service.addFollowup(who(c), id, { title: str(b['title']), dueOn });
+    return fid ? c.json({ id: fid }, 201) : badId(c);
+  });
+
+  /** フォローのメールを書く（業務「フォローのメール」を始める。送るのは承認の後）。 */
+  app.post('/followups/:id/mail', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const id = c.req.param('id');
+    if (!ID.test(id)) return badId(c);
+    const f = await service.followup(who(c), id);
+    if (!f || f.doneAt) return c.json({ error: 'フォローが見つからないか、済んでいます' }, 404);
+    if (f.runId) {
+      const run = await deps.repo.getRun(tenant.id, f.runId).catch(() => null);
+      if (run && ['queued', 'running', 'awaiting_approval'].includes(run.status)) return c.json({ runId: f.runId }, 200);
+    }
+    const def = (await deps.tenantView(tenant.id)).resolve(CRM_FOLLOWUP_MAIL.id, CRM_FOLLOWUP_MAIL.version);
+    if (!def) return c.json({ error: 'フォローのメールの業務が見つかりません' }, 404);
+    if (!aiAvailable(await deps.ai.llmFor(tenant.id))) return c.json({ error: AI_NOT_CONFIGURED_MESSAGE }, 409);
+    const { runId } = await enqueueJob(deps.repo, {
+      tenantId: tenant.id, requestedBy: user.id, def, input: { followupId: id }, origin: 'menu', actor: { type: 'user', id: user.id },
+    });
+    await service.markDraftRun(who(c), id, runId);
+    return c.json({ runId }, 201);
+  });
+
+  /** メールと予定をお客様の記録に使うかの答え（`forget` なら、これまで残した分も消す）。 */
+  app.put('/consent', async (c) => {
+    const b = await body(c);
+    if (b['choice'] !== 'yes' && b['choice'] !== 'no') return c.json({ error: '答えが読めません' }, 400);
+    const removed = await service.setConsent(who(c), b['choice'], b['forget'] === true);
+    return c.json({ choice: b['choice'], removed });
+  });
+
+  /** いま見回る（画面を開いたとき。記録の元から束ね直す）。会社ごとに 1 分に 1 回まで（続けて開いても読み直さない）。 */
+  const lastSync = new Map<string, number>();
+  app.post('/sync', async (c) => {
+    const { tenantId } = who(c);
+    if (Date.now() - (lastSync.get(tenantId) ?? 0) < 60_000) return c.json({ accounts: 0, events: 0, deals: 0, skipped: true });
+    lastSync.set(tenantId, Date.now());
+    return c.json(await service.sync(tenantId));
+  });
+
+  return app;
+}

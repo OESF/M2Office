@@ -42,6 +42,8 @@ export type Route =
   /** AI の受付（仕様書 第56章）。`tab` は記録（records）・設定（settings）。`checkinId` があれば返事の画面。 */
   | { kind: 'reception'; tab: 'records' | 'settings' | null; checkinId: string | null }
   | { kind: 'expenses'; tab: 'review' | 'people' | 'export' | 'settings' | null }
+  /** お客様との関係（仕様書 第60章）。`tab` は商談（deals）・フォロー（followups）。`accountId` があればお客様 1 件。 */
+  | { kind: 'crm'; tab: 'deals' | 'followups' | null; accountId: string | null }
   | { kind: 'accounting'; tab: 'slip' | 'review' | 'close' | 'closing' | 'return' | 'books' | 'outlook' | 'advice' | 'export' | 'settings' | null }
   /** 補助金・助成金の案内（仕様書 第39章）。 */
   | { kind: 'subsidies' }
@@ -92,6 +94,11 @@ export function parseRoute(pathname: string): Route {
     const c = id(rest[0]);
     return c && rest.length === 1 ? { kind: 'reception', tab: null, checkinId: c } : { kind: 'unknown' };
   }
+  // お客様 1 件（`/crm/accounts/{お客様}`）
+  if (head === 'crm' && second === 'accounts') {
+    const a = id(rest[0]);
+    return a && rest.length === 1 ? { kind: 'crm', tab: null, accountId: a } : { kind: 'unknown' };
+  }
   if (rest.length > 0) return { kind: 'unknown' };
   switch (head) {
     case undefined: return { kind: 'home' };
@@ -115,6 +122,8 @@ export function parseRoute(pathname: string): Route {
       : second === 'records' || second === 'settings' ? { kind: 'reception', tab: second, checkinId: null } : { kind: 'unknown' };
     case 'accounting': return second === undefined ? { kind: 'accounting', tab: null }
       : second === 'slip' || second === 'review' || second === 'close' || second === 'closing' || second === 'return' || second === 'books' || second === 'outlook' || second === 'advice' || second === 'export' || second === 'settings' ? { kind: 'accounting', tab: second } : { kind: 'unknown' };
+    case 'crm': return second === undefined ? { kind: 'crm', tab: null, accountId: null }
+      : second === 'deals' || second === 'followups' ? { kind: 'crm', tab: second, accountId: null } : { kind: 'unknown' };
     case 'expenses': return second === undefined ? { kind: 'expenses', tab: null }
       : second === 'review' || second === 'people' || second === 'export' || second === 'settings' ? { kind: 'expenses', tab: second } : { kind: 'unknown' };
     case 'site-updates': return second === undefined ? { kind: 'siteUpdates' } : { kind: 'unknown' };
@@ -153,6 +162,7 @@ export function routePath(route: Route): string {
     case 'subsidies': return '/subsidies';
     case 'accounting': return route.tab ? `/accounting/${route.tab}` : '/accounting';
     case 'expenses': return route.tab ? `/expenses/${route.tab}` : '/expenses';
+    case 'crm': return route.accountId ? `/crm/accounts/${enc(route.accountId)}` : route.tab ? `/crm/${route.tab}` : '/crm';
     case 'reception': return route.checkinId ? `/reception/checkins/${enc(route.checkinId)}` : route.tab ? `/reception/${route.tab}` : '/reception';
     case 'siteUpdates': return '/site-updates';
     case 'decisions': return route.decisionId ? `/decisions/${enc(route.decisionId)}` : '/decisions';

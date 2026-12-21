@@ -21,6 +21,7 @@ import { RESERVATIONS_EXTENSION_ID } from './reservations.js';
 import { RECEPTION_EXTENSION_ID } from './reception.js';
 import { EXPENSES_EXTENSION_ID } from './expenses.js';
 import { ACCOUNTING_EXTENSION_ID } from './accounting.js';
+import { CRM_EXTENSION_ID } from './crm.js';
 import { SIGNAGE_EXTENSION_ID } from './signage.js';
 import { SUBSIDIES_EXTENSION_ID } from './subsidies.js';
 import { DECISIONS_EXTENSION_ID } from './decisions.js';
@@ -377,6 +378,8 @@ export const AGENT_AREAS: readonly AgentArea[] = [
   { id: 'documents', name: '資料の作成', categories: ['document'], extensions: [] },
   { id: 'research', name: '調べもの', categories: ['knowledge'], extensions: [LIBRARY_EXTENSION_ID] },
   { id: 'cards', name: '名刺管理', categories: [], extensions: [CARDS_EXTENSION_ID] },
+  // お客様との関係（第60章）。名刺・問い合わせ・販売の書類をつなぐ核なので、名刺の次に置く
+  { id: 'crm', name: 'お客様', categories: [], extensions: [CRM_EXTENSION_ID] },
   // 第 0.702.0 版で、サイトのチャットの業務が増えて 6 業務を超えたため、会員とポイントを分けた
   { id: 'customers', name: '問い合わせの記録', categories: [], extensions: [INQUIRIES_EXTENSION_ID] },
   { id: 'members', name: '会員とポイント', categories: [], extensions: [MEMBERS_EXTENSION_ID] },

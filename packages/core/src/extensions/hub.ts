@@ -40,6 +40,7 @@ import { LIBRARY_PACKAGE } from '../library/agents.js';
 import { RECEPTION_PACKAGE } from '../reception/agents.js';
 import { EXPENSES_PACKAGE } from '../expenses/agents.js';
 import { ACCOUNTING_PACKAGE } from '../accounting/agents.js';
+import { CRM_PACKAGE } from '../crm/agents.js';
 import { SITE_UPDATES_PACKAGE } from '../site-updates/agents.js';
 import { tableTools } from '../extension-tables/tools.js';
 
@@ -71,6 +72,7 @@ export const BUILTIN_EXTENSIONS: { pkg: ExtensionPackage; section: BuiltinSectio
   { pkg: EXPENSES_PACKAGE, section: 'expenses' },
   // 第58.15節の条件がそろうまでは、評価のためのベータ版
   { pkg: ACCOUNTING_PACKAGE, section: 'accounting', beta: true },
+  { pkg: CRM_PACKAGE, section: 'crm' },
 ];
 
 /** その会社で切っている内蔵の拡張の ID。 */
@@ -79,7 +81,7 @@ export function disabledBuiltinIds(settings: TenantSettings): string[] {
 }
 
 /** 内蔵の拡張の入り切りを持つ会社の設定の区分。 */
-export type BuiltinSection = 'cards' | 'inventory' | 'hr' | 'signage' | 'webColumns' | 'inquiries' | 'competitors' | 'announcements' | 'webReview' | 'contracts' | 'salesDocs' | 'reservations' | 'subsidies' | 'decisions' | 'members' | 'printDesigns' | 'library' | 'siteUpdates' | 'reception' | 'expenses' | 'accounting';
+export type BuiltinSection = 'cards' | 'inventory' | 'hr' | 'signage' | 'webColumns' | 'inquiries' | 'competitors' | 'announcements' | 'webReview' | 'contracts' | 'salesDocs' | 'reservations' | 'subsidies' | 'decisions' | 'members' | 'printDesigns' | 'library' | 'siteUpdates' | 'reception' | 'expenses' | 'accounting' | 'crm';
 
 /** 内蔵の拡張なら、入り切りを持つ会社の設定の区分を返す。 */
 export function builtinSection(extensionId: string): BuiltinSection | null {

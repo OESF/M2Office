@@ -13,6 +13,7 @@ import type { CompanyDesignView, MailOverview, MailThreadDetail, SiteEditView, S
 import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from '@m2office/shared';
 import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, ReceptionPurpose, ReceptionResponseKind, ReceptionSettings, ReceptionVisitView } from '@m2office/shared';
 import type { ExpenseCategory, ExpenseFareResult, ExpenseItem, ExpenseOutsidePerson, ExpensePass, ExpensePerson, ExpenseRulesView, ExpensesSettings } from '@m2office/shared';
+import type { CrmAccount, CrmAccountStatus, CrmDeal, CrmEvent, CrmFollowup, CrmLinkKind, CrmLostReason, CrmRecordConsent, CrmStageSet } from '@m2office/shared';
 import type { ExportExternalView, ExportOptionsView, ExportRequest, ExportResultView, ExportSourceKind } from '@m2office/shared';
 import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint, NodeSecurityNotice, DeliveryView, DataRecipient, InventoryMarketCheck, InventoryUsageRow, InventoryWeeklyUsage, CardCorners, CardEnglish, LibraryFacets, LibraryItem, LibraryGraph, LibraryItemPage, LibraryItemView, LibraryMailState, LibraryProgress, LibraryShareScope, PrintDesign, PrintDesignDetailView, PrintKind, PrintSize, PrintState,
   Approval, Artifact, Brief, InventoryOrder, Notification, Run, RunStep, Schedule, ScheduleRule, Tenant,
@@ -690,6 +691,8 @@ export interface Me {
   reception?: boolean;
   /** 経費の精算を使えるか（会社の入り切りと利用範囲。第57章）。 */
   expenses?: boolean;
+  /** お客様との関係を使えるか（会社の入り切りと利用範囲。第60章）。 */
+  crm?: boolean;
   /** 会計でできること（経理の担当・見るだけ・担当を決める管理者・給与をつなぐ人事の担当。第58.13節）。どれも無ければ `null`。 */
   accounting?: { officer: boolean; viewer: boolean; admin: boolean; hr: boolean } | null;
   /** 秘書に Google ドライブのファイルを渡せるか（第10.10.8節）。 */
@@ -2627,6 +2630,33 @@ export const api = {
     send: (id: string, m: { to: string[]; cc: string[]; body: string }) => call<{ runId: string }>(`/mail/threads/${encodeURIComponent(id)}/send`, { method: 'POST', body: JSON.stringify(m) }),
     gmailDraft: (id: string) => call<{ draftId: string; url: string }>(`/mail/threads/${encodeURIComponent(id)}/gmail-draft`, { method: 'POST', body: '{}' }),
   },
+  /** お客様との関係（仕様書 第60章）。記録は AI が付け、人が直すのは名前・状態・担当・商談・同じ会社か別の会社かだけ。 */
+  crm: {
+    /** メールと予定を使うかの答え・段階の並び・担当の候補。 */
+    overview: () => call<{ consent: CrmRecordConsent; stages: CrmStageSet; users: { id: string; name: string }[] }>('/crm'),
+    accounts: (q: { q?: string; status?: CrmAccountStatus | ''; owner?: string; offset?: number } = {}) => {
+      const p = new URLSearchParams();
+      if (q.q) p.set('q', q.q);
+      if (q.status) p.set('status', q.status);
+      if (q.owner) p.set('owner', q.owner);
+      if (q.offset) p.set('offset', String(q.offset));
+      return call<{ accounts: CrmAccountRow[]; total: number }>(`/crm/accounts?${p.toString()}`);
+    },
+    account: (id: string) => call<CrmAccountDetailView>(`/crm/accounts/${encodeURIComponent(id)}`),
+    updateAccount: (id: string, patch: { name?: string; status?: CrmAccountStatus; ownerId?: string }) => call<{ ok: true }>(`/crm/accounts/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+    merge: (id: string, intoId: string) => call<{ ok: true }>(`/crm/accounts/${encodeURIComponent(id)}/merge`, { method: 'POST', body: JSON.stringify({ intoId }) }),
+    separate: (id: string) => call<{ ok: true }>(`/crm/accounts/${encodeURIComponent(id)}/separate`, { method: 'POST', body: '{}' }),
+    addFollowup: (id: string, f: { title: string; dueOn: string }) => call<{ id: string }>(`/crm/accounts/${encodeURIComponent(id)}/followups`, { method: 'POST', body: JSON.stringify(f) }),
+    deals: (open?: boolean) => call<{ deals: CrmDeal[]; stages: CrmStageSet; owners: CrmOwnerTotal[] }>(`/crm/deals${open === undefined ? '' : `?open=${open}`}`),
+    updateDeal: (id: string, patch: { stage?: string; amount?: number | null; expectedOn?: string | null; probability?: number; nextStep?: string; outcome?: 'won' | 'lost'; lostReason?: CrmLostReason; note?: string; ownerId?: string }) =>
+      call<{ ok: true }>(`/crm/deals/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+    followups: (q: { all?: boolean; done?: boolean } = {}) => call<{ followups: CrmFollowup[] }>(`/crm/followups?${q.all ? 'all=1&' : ''}${q.done ? 'done=1' : ''}`),
+    finish: (id: string, drop = false) => call<{ ok: true }>(`/crm/followups/${encodeURIComponent(id)}/done`, { method: 'POST', body: JSON.stringify({ drop }) }),
+    /** フォローのメールを書く（業務「フォローのメール」を始める。送るのは承認の後）。 */
+    mail: (id: string) => call<{ runId: string }>(`/crm/followups/${encodeURIComponent(id)}/mail`, { method: 'POST', body: '{}' }),
+    setConsent: (choice: 'yes' | 'no', forget = false) => call<{ choice: 'yes' | 'no'; removed: number }>('/crm/consent', { method: 'PUT', body: JSON.stringify({ choice, forget }) }),
+    sync: () => call<{ accounts: number; events: number; deals: number }>('/crm/sync', { method: 'POST', body: '{}' }),
+  },
   /** 経費の精算（仕様書 第57章）。 */
   expenses: {
     /** 費目・経費の担当か・代わりに入れられる人。設定と利用者の一覧は、担当と管理者だけに返る。 */
@@ -4392,3 +4422,20 @@ export interface WordPressUserView {
   /** サイトの更新に足りない権限（つないだときだけ返る）。 */
   missing: string[];
 }
+
+/** お客様の一覧の 1 行。 */
+export type CrmAccountRow = CrmAccount & { ownerName: string; openDeals: number; openAmount: number; nextFollowup: { title: string; dueOn: string } | null };
+
+/** お客様 1 件の詳しい中身。 */
+export interface CrmAccountDetailView {
+  account: CrmAccount & { ownerName: string };
+  links: { kind: CrmLinkKind; refId: string; label: string }[];
+  events: (CrmEvent & { label: string; userName: string })[];
+  deals: CrmDeal[];
+  followups: CrmFollowup[];
+  /** このお客様にまとめたお客様（「別の会社」で戻せる）。 */
+  merged: { id: string; name: string }[];
+}
+
+/** 担当ごとの数（活動の量は含めない）。 */
+export interface CrmOwnerTotal { ownerId: string; ownerName: string; open: number; openAmount: number; won90: number; wonAmount90: number }

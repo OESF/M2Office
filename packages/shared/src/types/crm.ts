@@ -1,0 +1,266 @@
+/**
+ * @file お客様との関係（CRM。内蔵の拡張）の型（仕様書 第60章、ADR-0193）。
+ *
+ * 核は「お客様」と「商談」の 2 つだけ。人（連絡先）・見積と受注・問い合わせ・契約・来訪は、いまある業務のものを結ぶ。
+ * 記録（出来事）・束ね方・商談の段階・フォローは AI とプログラムが付け、人は会話で直す（ADR-0028）。
+ * 商談の見込みの額は見込みであって、お金の確定ではない（承認は要らない）。
+ */
+
+/** お客様との関係の拡張の ID（内蔵の拡張。第12.13節）。 */
+export const CRM_EXTENSION_ID = 'crm';
+
+/** お客様の種類（第60.4節）。 */
+export type CrmAccountKind = 'company' | 'person';
+
+/** 種類の呼び方。 */
+export const CRM_ACCOUNT_KIND_LABELS: Record<CrmAccountKind, string> = { company: '会社', person: '個人' };
+
+/** お客様の状態（第60.4節）。リードは別の表にせず、状態「見込み」にする。 */
+export type CrmAccountStatus = 'prospect' | 'active' | 'dormant' | 'none';
+
+/** 状態の呼び方。 */
+export const CRM_ACCOUNT_STATUS_LABELS: Record<CrmAccountStatus, string> = { prospect: '見込み', active: '取引中', dormant: '休眠', none: '取引なし' };
+
+/** お客様に結ぶ、ほかの業務の記録の種類（第60.4節・第60.11節）。 */
+export type CrmLinkKind = 'contact' | 'party' | 'inquiry' | 'visit' | 'contract';
+
+/** 結んだ理由。`person` は人が会話か画面で結んだもの。 */
+export type CrmLinkReason = 'domain' | 'email' | 'name' | 'ai' | 'person';
+
+/** お客様 1 件（第60.4節・第60.13節）。 */
+export interface CrmAccount {
+  id: string;
+  name: string;
+  /** ふりがな（分からなければ空）。 */
+  kana: string;
+  kind: CrmAccountKind;
+  status: CrmAccountStatus;
+  /** 状態を人が直したか（直したら、出来事から決め直さない）。 */
+  statusByPerson: boolean;
+  /** 主な担当（会社の利用者の ID。決まっていなければ空）。 */
+  ownerId: string;
+  /** 担当を人が決めたか（決めたら、AI が替えない）。 */
+  ownerByPerson: boolean;
+  /** 業種（AI が出来事から読んだもの。分からなければ空）。 */
+  industry: string;
+  address: string;
+  website: string;
+  /** 会社のメールのドメイン（小文字。フリーメールと自分の会社のドメインは持たない）。 */
+  domains: string[];
+  /** 紹介の経路（分からなければ空）。 */
+  referral: string;
+  /** AI の一言のまとめ（作っていなければ空）と、作った時刻。 */
+  summary: string;
+  summaryAt: string | null;
+  /** まとめた先（ほかのお客様にまとめたとき、その ID。一覧には出さない）。 */
+  mergedInto: string | null;
+  /** 最後の出来事の時刻（無ければ `null`）。 */
+  lastEventAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** お客様に結んだ記録 1 つ。 */
+export interface CrmLink {
+  accountId: string;
+  kind: CrmLinkKind;
+  /** 結んだ記録の ID（連絡先の ID・取引先の名前・問い合わせの ID・来訪の ID・契約の ID）。 */
+  refId: string;
+  /** 見せる名前（連絡先の氏名・問い合わせの用件など）。 */
+  label: string;
+  reason: CrmLinkReason;
+}
+
+/** 出来事の種類（第60.5.1節）。 */
+export type CrmEventKind =
+  | 'met' | 'mail_in' | 'mail_out' | 'meeting' | 'visit'
+  | 'inquiry' | 'inquiry_reply' | 'inquiry_done'
+  | 'quote' | 'quote_lost' | 'order' | 'delivered'
+  | 'contract' | 'talk' | 'followup_done';
+
+/** 出来事の種類の呼び方。 */
+export const CRM_EVENT_KIND_LABELS: Record<CrmEventKind, string> = {
+  met: '名刺を交換した', mail_in: 'メールが届いた', mail_out: 'メールを送った', meeting: '打ち合わせ', visit: '来社した',
+  inquiry: '問い合わせが届いた', inquiry_reply: '問い合わせに返事をした', inquiry_done: '問い合わせが済んだ',
+  quote: '見積書を出した', quote_lost: '見積が失注になった', order: '受注した', delivered: '納めた',
+  contract: '契約を結んだ', talk: '話した', followup_done: 'フォローを済ませた',
+};
+
+/** 出来事の元（第60.5.1節）。 */
+export type CrmEventSource = 'cards' | 'mail' | 'calendar' | 'reception' | 'inquiries' | 'sales' | 'contracts' | 'talk' | 'followup';
+
+/** 出来事 1 つ（第60.5節）。 */
+export interface CrmEvent {
+  id: string;
+  accountId: string;
+  dealId: string | null;
+  kind: CrmEventKind;
+  at: string;
+  /** こちらへ（`in`）・こちらから（`out`）・どちらでもない（`none`）。 */
+  direction: 'in' | 'out' | 'none';
+  /** 一言（メールは振り分けの一言。本文は持たない）。 */
+  summary: string;
+  source: CrmEventSource;
+  /** 元の記録の ID（同じ出来事を 2 度付けないため）。 */
+  sourceId: string;
+  /** 付けた人（メールと予定は、許した本人。プログラムが付けたものは空）。 */
+  userId: string;
+  userName?: string;
+}
+
+/** 段階の役目。プログラムが出来事から段階を進めるときに使う（会社ごとの段階の名前は AI が付ける）。 */
+export type CrmStageRole = 'meet' | 'consult' | 'propose' | 'quote' | 'decide' | 'other' | 'won' | 'lost';
+
+/** 商談の段階 1 つ（第60.6節）。 */
+export interface CrmStage {
+  /** 段階の鍵（会社の中で一意。英小文字と数字）。 */
+  key: string;
+  name: string;
+  role: CrmStageRole;
+  /** この段階のいつもの日数（これより長く動きが無ければ「止まっている」）。 */
+  typicalDays: number;
+  /** 確度の目安（0〜100）。 */
+  probability: number;
+}
+
+/** 会社の段階の並び。`source` は AI が作ったか、会話で直したか、既定のままか。 */
+export interface CrmStageSet {
+  stages: CrmStage[];
+  source: 'default' | 'ai' | 'talk';
+  version: number;
+  updatedAt: string | null;
+}
+
+/**
+ * 段階の既定の並び（AI が会社に合わせて作るまでと、作れなかったときに使う）。
+ *
+ * 業種を問わず使えるよう、見積から始まる取引だけを前提にしない言葉にする（第60章の冒頭）。
+ */
+export const DEFAULT_CRM_STAGES: readonly CrmStage[] = [
+  { key: 'meet', name: '出会い', role: 'meet', typicalDays: 21, probability: 10 },
+  { key: 'consult', name: '相談', role: 'consult', typicalDays: 21, probability: 25 },
+  { key: 'propose', name: '提案', role: 'propose', typicalDays: 21, probability: 40 },
+  { key: 'quote', name: '見積', role: 'quote', typicalDays: 14, probability: 60 },
+  { key: 'decide', name: '決定待ち', role: 'decide', typicalDays: 14, probability: 75 },
+  { key: 'won', name: 'まとまった', role: 'won', typicalDays: 0, probability: 100 },
+  { key: 'lost', name: 'まとまらなかった', role: 'lost', typicalDays: 0, probability: 0 },
+];
+
+/** 商談の結び。 */
+export type CrmDealOutcome = 'won' | 'lost';
+
+/** まとまらなかった理由の分け方（第60.6節）。 */
+export type CrmLostReason = 'price' | 'timing' | 'competitor' | 'no_need' | 'no_contact' | 'other';
+
+/** 理由の呼び方。 */
+export const CRM_LOST_REASON_LABELS: Record<CrmLostReason, string> = {
+  price: '値段', timing: '時期', competitor: '競合', no_need: '要らなくなった', no_contact: '連絡が途絶えた', other: 'そのほか',
+};
+
+/** 商談 1 件（第60.6節）。 */
+export interface CrmDeal {
+  id: string;
+  accountId: string;
+  accountName: string;
+  title: string;
+  ownerId: string;
+  ownerName: string;
+  /** 段階の鍵（{@link CrmStage.key}）。 */
+  stage: string;
+  /** 段階を人が直したか（直したら、次の出来事までは AI が戻さない）。 */
+  stageByPerson: boolean;
+  /** 見込みの額（円。分からなければ `null`）。お金の確定ではない。 */
+  amount: number | null;
+  /** 見込みの額が推定か（見積書の額なら `false`）。 */
+  amountEstimated: boolean;
+  /** 額の根拠の一言（「見積書 Q-… の合計」「これまでの受注の平均」など）。 */
+  amountBasis: string;
+  /** 確度（0〜100）と根拠の一言。 */
+  probability: number;
+  probabilityBasis: string;
+  /** まとまる見込みの時期（`YYYY-MM-DD`。分からなければ `null`）。 */
+  expectedOn: string | null;
+  /** 出どころ（問い合わせ・見積書・会話など）。 */
+  source: string;
+  outcome: CrmDealOutcome | null;
+  lostReason: CrmLostReason | null;
+  /** 結びの理由の一言（まとまらなかった理由など）。 */
+  outcomeNote: string;
+  /** 競合の名前（まとまらなかった理由に出てきたもの）。 */
+  competitor: string;
+  /** 掘り起こしの時期（まとまらなかった商談。`YYYY-MM-DD`）。 */
+  revisitOn: string | null;
+  quoteIds: string[];
+  orderIds: string[];
+  contractIds: string[];
+  /** 次の一手の一言（AI が書く。無ければ空）。 */
+  nextStep: string;
+  lastActivityAt: string;
+  closedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** フォローを作った元（第60.7節）。 */
+export type CrmFollowupOrigin = 'ai' | 'person' | 'talk';
+
+/** フォローの下書き（社外に出すのは承認の後。第9.4.0節）。 */
+export interface CrmFollowupDraft {
+  to: string[];
+  subject: string;
+  body: string;
+}
+
+/** フォロー 1 件（第60.7節）。 */
+export interface CrmFollowup {
+  id: string;
+  accountId: string;
+  accountName: string;
+  dealId: string | null;
+  /** 何をするか（「見積の返事をうかがう」など）。 */
+  title: string;
+  /** なぜか（材料の一言）。 */
+  reason: string;
+  /** 見つけたきっかけ（同じフォローを 2 度作らないための鍵。人が足したものは空）。 */
+  signal: string;
+  dueOn: string;
+  ownerId: string;
+  ownerName: string;
+  origin: CrmFollowupOrigin;
+  /** 連絡が要るか（要るものは下書きを作れる）。 */
+  needsContact: boolean;
+  draft: CrmFollowupDraft | null;
+  /** 下書きを承認へ進めた実行（送ったら済む）。 */
+  runId: string | null;
+  doneAt: string | null;
+  /** 済ませた元（出来事で分かった・人が済ませた・要らなくなった）。 */
+  doneBy: 'event' | 'person' | 'dropped' | null;
+  createdAt: string;
+}
+
+/** メールと予定をお客様の記録に使うかの、本人の答え（第60.5.2節）。`unasked` はまだ聞いていない。 */
+export type CrmRecordConsent = 'unasked' | 'yes' | 'no';
+
+/** 会社の設定 `crm`（第60章）。 */
+export interface CrmSettings {
+  /** 使うか（既定は切り）。 */
+  enabled: boolean;
+}
+
+/** 既定（切り）。 */
+export const DEFAULT_CRM_SETTINGS: CrmSettings = { enabled: false };
+
+/** 数の上限。暴走を止めるためだけに大きく置く。 */
+export const CRM_LIMITS = {
+  nameChars: 200,
+  titleChars: 200,
+  summaryChars: 2000,
+  noteChars: 2000,
+  /** 1 日に作るフォローの数（会社ごと）。 */
+  followupsPerDay: 300,
+  /** 1 日に作り直す一言のまとめの数（会社ごと）。 */
+  summariesPerDay: 50,
+  /** 1 日に AI に読ませる、同じお客様かもしれない組の数（会社ごと）。 */
+  sameJudgementsPerDay: 40,
+  stages: 12,
+} as const;

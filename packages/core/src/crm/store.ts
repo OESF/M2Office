@@ -1,0 +1,800 @@
+/**
+ * @file お客様との関係の置き場（仕様書 第60.13節）。PostgreSQL（行単位の制限つき）と、テスト用のメモリ。
+ *
+ * お客様・結び・商談・段階・出来事・フォロー・覚えた直し・本人の答えを持つ。
+ * ほかの業務の記録（名刺・書類・問い合わせ・契約・来訪）は写さず、ID で結ぶだけにする（第60.3節の考え方 2）。
+ * まとめたお客様は消さずに `mergedInto` を持たせ、結び・出来事・商談・フォローは初めに結んだお客様（`homeId`）を覚えておく
+ * （「別の会社」と言われたら戻すため）。
+ */
+
+import { randomUUID } from 'node:crypto';
+import pg from 'pg';
+import type {
+  CrmAccount, CrmAccountStatus, CrmDeal, CrmEvent, CrmFollowup, CrmLink, CrmLinkKind, CrmRecordConsent, CrmStageSet,
+} from '@m2office/shared';
+import { createPool } from '../repository/pool.js';
+
+/** 置き場に持つお客様（担当の名前は持たない。見せるときに引く）。 */
+export type StoredAccount = CrmAccount & { nameKey: string };
+
+/** 新しく入れるお客様。 */
+export type NewAccount = Omit<StoredAccount, 'id' | 'createdAt' | 'updatedAt' | 'summary' | 'summaryAt' | 'mergedInto' | 'lastEventAt'>
+  & Partial<Pick<StoredAccount, 'summary' | 'summaryAt' | 'lastEventAt'>>;
+
+/** 直せるお客様の項目。 */
+export type AccountPatch = Partial<Pick<StoredAccount,
+  'name' | 'nameKey' | 'kana' | 'kind' | 'status' | 'statusByPerson' | 'ownerId' | 'ownerByPerson' | 'industry' | 'address' | 'website'
+  | 'domains' | 'referral' | 'summary' | 'summaryAt' | 'mergedInto' | 'lastEventAt'>>;
+
+/** お客様の一覧の絞り込み。 */
+export interface AccountQuery {
+  /** 名前・ふりがな・ドメインの一部 */
+  search?: string;
+  status?: CrmAccountStatus;
+  ownerId?: string;
+  limit?: number;
+  offset?: number;
+}
+
+/** 置き場に持つ商談（名前は持たない。見せるときに引く）。 */
+export type StoredDeal = Omit<CrmDeal, 'accountName' | 'ownerName'> & { homeId: string };
+
+/** 新しく入れる商談。 */
+export type NewDeal = Omit<StoredDeal, 'id' | 'createdAt' | 'updatedAt' | 'homeId'>;
+
+/** 直せる商談の項目。 */
+export type DealPatch = Partial<Omit<StoredDeal, 'id' | 'createdAt' | 'updatedAt' | 'homeId'>>;
+
+/** 置き場に持つ出来事。 */
+export type StoredEvent = Omit<CrmEvent, 'userName'> & { homeId: string };
+
+/** 新しく入れる出来事。 */
+export type NewEvent = Omit<StoredEvent, 'id' | 'homeId'>;
+
+/** 置き場に持つフォロー（名前は持たない）。 */
+export type StoredFollowup = Omit<CrmFollowup, 'accountName' | 'ownerName'> & { notifiedAt: string | null; homeId: string };
+
+/** 新しく入れるフォロー。 */
+export type NewFollowup = Omit<StoredFollowup, 'id' | 'createdAt' | 'doneAt' | 'doneBy' | 'notifiedAt' | 'runId' | 'homeId'>;
+
+/** 直せるフォローの項目。 */
+export type FollowupPatch = Partial<Pick<StoredFollowup, 'title' | 'reason' | 'dueOn' | 'ownerId' | 'draft' | 'runId' | 'doneAt' | 'doneBy' | 'notifiedAt' | 'dealId'>>;
+
+/** フォローの絞り込み。 */
+export interface FollowupQuery {
+  ownerId?: string;
+  accountId?: string;
+  /** 済んでいないものだけ（既定） */
+  open?: boolean;
+  limit?: number;
+}
+
+/** 覚えた直し（第60.13節 `crm_lessons`）。 */
+export interface CrmLesson {
+  id: string;
+  /** `same` は同じ会社、`different` は別の会社、`no_followup` はフォローしない（a はお客様の ID）。 */
+  kind: 'same' | 'different' | 'no_followup';
+  /** 同じ・別の会社では、比べた 2 つの名前の鍵（小さいほうを a）。 */
+  a: string;
+  b: string;
+  note: string;
+  untilOn: string | null;
+  byKind: 'ai' | 'person';
+  byId: string;
+  createdAt: string;
+}
+
+/** 本人の答えと読んだ位置。 */
+export interface CrmConsentRow {
+  userId: string;
+  choice: Exclude<CrmRecordConsent, 'unasked'>;
+  answeredAt: string;
+  mailCursor: string | null;
+  calendarCursor: string | null;
+}
+
+/** お客様との関係の置き場。 */
+export interface CrmStore {
+  listAccounts(tenantId: string, q?: AccountQuery): Promise<StoredAccount[]>;
+  countAccounts(tenantId: string, q?: AccountQuery): Promise<number>;
+  /** まとめたお客様も返す（まとめた先をたどるため）。 */
+  getAccount(tenantId: string, id: string): Promise<StoredAccount | null>;
+  /** まとめていないお客様のすべて（束ねるときに使う）。 */
+  allAccounts(tenantId: string): Promise<StoredAccount[]>;
+  /** このお客様にまとめたお客様（「別の会社」で戻す候補）。 */
+  mergedAccounts(tenantId: string, intoId: string): Promise<StoredAccount[]>;
+  createAccount(tenantId: string, a: NewAccount): Promise<string>;
+  updateAccount(tenantId: string, id: string, patch: AccountPatch): Promise<void>;
+
+  getLink(tenantId: string, kind: CrmLinkKind, refId: string): Promise<CrmLink | null>;
+  /** 結びのすべて（束ねるときに使う）。 */
+  allLinks(tenantId: string): Promise<CrmLink[]>;
+  linksOf(tenantId: string, accountId: string): Promise<CrmLink[]>;
+  /** 結ぶ（同じ記録がほかに結んであれば、付け替える。初めに結んだお客様は変えない）。 */
+  saveLink(tenantId: string, link: CrmLink): Promise<void>;
+
+  /** 出来事を足す。同じ元の出来事があれば足さない。 @returns 足したか */
+  addEvent(tenantId: string, e: NewEvent): Promise<boolean>;
+  /** 記録の元ごとの、付けた出来事の元の ID（束ね直しで、もう読んだものを飛ばすため）。 */
+  eventSourceIds(tenantId: string, source: StoredEvent['source']): Promise<Set<string>>;
+  eventsOf(tenantId: string, accountId: string, limit?: number): Promise<StoredEvent[]>;
+  /** ある時刻より後の出来事（フォローが済んだかを見る）。 */
+  eventsSince(tenantId: string, since: string): Promise<StoredEvent[]>;
+  /** 出来事のある時刻（お客様ごとの最後と数）。 */
+  eventStats(tenantId: string): Promise<Map<string, { last: string; count: number; users: Record<string, number> }>>;
+  /** 本人のメールと予定から付けた出来事を消す（本人が止めた・連携を解いた。第60.5.2節）。 @returns 消した数 */
+  deleteUserEvents(tenantId: string, userId: string): Promise<number>;
+
+  listDeals(tenantId: string, q?: { accountId?: string; open?: boolean; ownerId?: string; limit?: number }): Promise<StoredDeal[]>;
+  getDeal(tenantId: string, id: string): Promise<StoredDeal | null>;
+  createDeal(tenantId: string, d: NewDeal): Promise<string>;
+  updateDeal(tenantId: string, id: string, patch: DealPatch): Promise<void>;
+
+  getStages(tenantId: string): Promise<CrmStageSet | null>;
+  saveStages(tenantId: string, set: Omit<CrmStageSet, 'updatedAt'>): Promise<void>;
+
+  listFollowups(tenantId: string, q?: FollowupQuery): Promise<StoredFollowup[]>;
+  getFollowup(tenantId: string, id: string): Promise<StoredFollowup | null>;
+  /** フォローを足す。同じきっかけの、済んでいないフォローがあれば足さない。 @returns 足した ID（足さなければ `null`） */
+  createFollowup(tenantId: string, f: NewFollowup): Promise<string | null>;
+  updateFollowup(tenantId: string, id: string, patch: FollowupPatch): Promise<void>;
+  /** その日に作ったフォローの数（作りすぎを止める）。 */
+  followupsCreatedOn(tenantId: string, day: string): Promise<number>;
+
+  lessons(tenantId: string, kind?: CrmLesson['kind']): Promise<CrmLesson[]>;
+  addLesson(tenantId: string, l: Omit<CrmLesson, 'id' | 'createdAt'>): Promise<void>;
+  removeLessons(tenantId: string, kind: CrmLesson['kind'], a: string, b: string): Promise<void>;
+
+  /** お客様をまとめる（結び・出来事・商談・フォローをまとめた先に移し、元に `mergedInto` を付ける）。 */
+  merge(tenantId: string, fromId: string, intoId: string): Promise<void>;
+  /** まとめたのを戻す（初めに結んだのが元のお客様のものを戻し、`mergedInto` を外す）。 */
+  unmerge(tenantId: string, id: string, fromId: string): Promise<void>;
+
+  getConsent(tenantId: string, userId: string): Promise<CrmConsentRow | null>;
+  saveConsent(tenantId: string, userId: string, choice: 'yes' | 'no'): Promise<void>;
+  setCursor(tenantId: string, userId: string, kind: 'mail' | 'calendar', at: string): Promise<void>;
+  consents(tenantId: string): Promise<CrmConsentRow[]>;
+}
+
+const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : String(v ?? ''));
+const isoOrNull = (v: unknown): string | null => (v == null ? null : iso(v));
+const day = (v: unknown): string | null => {
+  if (!v) return null;
+  if (v instanceof Date) return new Date(v.getTime() - v.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+  return String(v).slice(0, 10);
+};
+const like = (s: string) => `%${s.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
+
+/* eslint-disable @typescript-eslint/no-explicit-any -- 行の形は列と 1 対 1 で、下の変換だけが読む */
+const toAccount = (r: any): StoredAccount => ({
+  id: r.id, name: r.name, nameKey: r.name_key, kana: r.kana, kind: r.kind, status: r.status, statusByPerson: r.status_by_person,
+  ownerId: r.owner_id, ownerByPerson: r.owner_by_person, industry: r.industry, address: r.address, website: r.website, domains: r.domains ?? [],
+  referral: r.referral, summary: r.summary, summaryAt: isoOrNull(r.summary_at), mergedInto: r.merged_into, lastEventAt: isoOrNull(r.last_event_at),
+  createdAt: iso(r.created_at), updatedAt: iso(r.updated_at),
+});
+const toLink = (r: any): CrmLink => ({ accountId: r.account_id, kind: r.kind, refId: r.ref_id, label: r.label, reason: r.reason });
+const toDeal = (r: any): StoredDeal => ({
+  id: r.id, accountId: r.account_id, title: r.title, ownerId: r.owner_id, stage: r.stage, stageByPerson: r.stage_by_person,
+  amount: r.amount == null ? null : Number(r.amount), amountEstimated: r.amount_estimated, amountBasis: r.amount_basis,
+  probability: r.probability, probabilityBasis: r.probability_basis, expectedOn: day(r.expected_on), source: r.source, outcome: r.outcome,
+  lostReason: r.lost_reason, outcomeNote: r.outcome_note, competitor: r.competitor, revisitOn: day(r.revisit_on), quoteIds: r.quote_ids ?? [],
+  orderIds: r.order_ids ?? [], contractIds: r.contract_ids ?? [], nextStep: r.next_step, lastActivityAt: iso(r.last_activity_at),
+  closedAt: isoOrNull(r.closed_at), homeId: r.home_id, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at),
+});
+const toEvent = (r: any): StoredEvent => ({
+  id: r.id, accountId: r.account_id, dealId: r.deal_id, kind: r.kind, at: iso(r.at), direction: r.direction, summary: r.summary,
+  source: r.source, sourceId: r.source_id, userId: r.user_id, homeId: r.home_id,
+});
+const toFollowup = (r: any): StoredFollowup => ({
+  id: r.id, accountId: r.account_id, dealId: r.deal_id, title: r.title, reason: r.reason, signal: r.signal, dueOn: day(r.due_on) ?? '',
+  ownerId: r.owner_id, origin: r.origin, needsContact: r.needs_contact, draft: r.draft ?? null, runId: r.run_id, doneAt: isoOrNull(r.done_at),
+  doneBy: r.done_by, notifiedAt: isoOrNull(r.notified_at), homeId: r.home_id, createdAt: iso(r.created_at),
+});
+const toLesson = (r: any): CrmLesson => ({
+  id: r.id, kind: r.kind, a: r.a, b: r.b, note: r.note, untilOn: day(r.until_on), byKind: r.by_kind, byId: r.by_id, createdAt: iso(r.created_at),
+});
+const toConsent = (r: any): CrmConsentRow => ({
+  userId: r.user_id, choice: r.choice, answeredAt: iso(r.answered_at), mailCursor: isoOrNull(r.mail_cursor), calendarCursor: isoOrNull(r.calendar_cursor),
+});
+/* eslint-enable @typescript-eslint/no-explicit-any */
+
+/** お客様の直せる項目と列の対応（利用者の入力を列名に使わない）。 */
+const ACCOUNT_COLUMNS: Record<keyof AccountPatch, string> = {
+  name: 'name', nameKey: 'name_key', kana: 'kana', kind: 'kind', status: 'status', statusByPerson: 'status_by_person', ownerId: 'owner_id',
+  ownerByPerson: 'owner_by_person', industry: 'industry', address: 'address', website: 'website', domains: 'domains', referral: 'referral',
+  summary: 'summary', summaryAt: 'summary_at', mergedInto: 'merged_into', lastEventAt: 'last_event_at',
+};
+
+/** 商談の直せる項目と列の対応。 */
+const DEAL_COLUMNS: Record<keyof DealPatch, string> = {
+  accountId: 'account_id', title: 'title', ownerId: 'owner_id', stage: 'stage', stageByPerson: 'stage_by_person', amount: 'amount',
+  amountEstimated: 'amount_estimated', amountBasis: 'amount_basis', probability: 'probability', probabilityBasis: 'probability_basis',
+  expectedOn: 'expected_on', source: 'source', outcome: 'outcome', lostReason: 'lost_reason', outcomeNote: 'outcome_note', competitor: 'competitor',
+  revisitOn: 'revisit_on', quoteIds: 'quote_ids', orderIds: 'order_ids', contractIds: 'contract_ids', nextStep: 'next_step',
+  lastActivityAt: 'last_activity_at', closedAt: 'closed_at',
+};
+
+/** フォローの直せる項目と列の対応。 */
+const FOLLOWUP_COLUMNS: Record<keyof FollowupPatch, string> = {
+  title: 'title', reason: 'reason', dueOn: 'due_on', ownerId: 'owner_id', draft: 'draft', runId: 'run_id', doneAt: 'done_at', doneBy: 'done_by',
+  notifiedAt: 'notified_at', dealId: 'deal_id',
+};
+
+/** 直す文（`set` の並び）を、決まった列の対応から作る。 */
+function setsOf<P extends object>(patch: P, columns: Record<keyof P, string>, params: unknown[]): string[] {
+  const sets: string[] = [];
+  for (const [k, v] of Object.entries(patch) as [keyof P, unknown][]) {
+    if (v === undefined || !columns[k]) continue;
+    params.push(k === 'draft' && v !== null ? JSON.stringify(v) : v);
+    sets.push(`${columns[k]} = $${params.length}`);
+  }
+  return sets;
+}
+
+/** PostgreSQL の置き場。会社ごとに `app.tenant_id` を入れて行単位の制限を効かせる。 */
+export class PostgresCrmStore implements CrmStore {
+  private readonly pool: pg.Pool;
+
+  constructor(connectionString: string) {
+    this.pool = createPool(connectionString, { max: 4, name: 'crm' });
+  }
+
+  /** つなぎを閉じる（テストの後片付け）。 */
+  async close(): Promise<void> { await this.pool.end(); }
+
+  private async tx<T>(tenantId: string, fn: (c: pg.PoolClient) => Promise<T>): Promise<T> {
+    const c = await this.pool.connect();
+    try {
+      await c.query('begin');
+      await c.query(`select set_config('app.tenant_id', $1, true)`, [tenantId]);
+      const r = await fn(c);
+      await c.query('commit');
+      return r;
+    } catch (err) {
+      await c.query('rollback').catch(() => undefined);
+      throw err;
+    } finally {
+      c.release();
+    }
+  }
+
+  private async q<T extends pg.QueryResultRow>(tenantId: string, text: string, params: unknown[] = []): Promise<T[]> {
+    return this.tx(tenantId, async (c) => (await c.query<T>(text, params)).rows);
+  }
+
+  private accountFilter(tenantId: string, q: AccountQuery): { where: string; params: unknown[] } {
+    const where = ['tenant_id = $1', 'merged_into is null'];
+    const params: unknown[] = [tenantId];
+    if (q.status) { params.push(q.status); where.push(`status = $${params.length}`); }
+    if (q.ownerId) { params.push(q.ownerId); where.push(`owner_id = $${params.length}`); }
+    if (q.search?.trim()) {
+      params.push(like(q.search.trim()));
+      const p = `$${params.length}`;
+      where.push(`(name ilike ${p} or kana ilike ${p} or array_to_string(domains, ' ') ilike ${p})`);
+    }
+    return { where: where.join(' and '), params };
+  }
+
+  async listAccounts(tenantId: string, q: AccountQuery = {}): Promise<StoredAccount[]> {
+    const { where, params } = this.accountFilter(tenantId, q);
+    params.push(Math.min(Math.max(q.limit ?? 200, 1), 5000), Math.max(0, Math.floor(q.offset ?? 0)));
+    return (await this.q(tenantId, `select * from crm_accounts where ${where} order by last_event_at desc nulls last, created_at desc
+      limit $${params.length - 1} offset $${params.length}`, params)).map(toAccount);
+  }
+
+  async countAccounts(tenantId: string, q: AccountQuery = {}): Promise<number> {
+    const { where, params } = this.accountFilter(tenantId, q);
+    return (await this.q<{ n: number }>(tenantId, `select count(*)::int as n from crm_accounts where ${where}`, params))[0]?.n ?? 0;
+  }
+
+  async getAccount(tenantId: string, id: string): Promise<StoredAccount | null> {
+    const r = (await this.q(tenantId, `select * from crm_accounts where tenant_id = $1 and id = $2`, [tenantId, id]))[0];
+    return r ? toAccount(r) : null;
+  }
+
+  async allAccounts(tenantId: string): Promise<StoredAccount[]> {
+    return (await this.q(tenantId, `select * from crm_accounts where tenant_id = $1 and merged_into is null order by created_at`, [tenantId])).map(toAccount);
+  }
+
+  async mergedAccounts(tenantId: string, intoId: string): Promise<StoredAccount[]> {
+    return (await this.q(tenantId, `select * from crm_accounts where tenant_id = $1 and merged_into = $2 order by name limit 200`, [tenantId, intoId])).map(toAccount);
+  }
+
+  async createAccount(tenantId: string, a: NewAccount): Promise<string> {
+    const id = `cra-${randomUUID()}`;
+    await this.q(tenantId,
+      `insert into crm_accounts (id, tenant_id, name, name_key, kana, kind, status, status_by_person, owner_id, owner_by_person, industry, address,
+         website, domains, referral, summary, summary_at, last_event_at)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
+      [id, tenantId, a.name, a.nameKey, a.kana, a.kind, a.status, a.statusByPerson, a.ownerId, a.ownerByPerson, a.industry, a.address, a.website,
+        a.domains, a.referral, a.summary ?? '', a.summaryAt ?? null, a.lastEventAt ?? null]);
+    return id;
+  }
+
+  async updateAccount(tenantId: string, id: string, patch: AccountPatch): Promise<void> {
+    const params: unknown[] = [tenantId, id];
+    const sets = setsOf(patch, ACCOUNT_COLUMNS, params);
+    if (!sets.length) return;
+    await this.q(tenantId, `update crm_accounts set ${sets.join(', ')}, updated_at = now() where tenant_id = $1 and id = $2`, params);
+  }
+
+  async getLink(tenantId: string, kind: CrmLinkKind, refId: string): Promise<CrmLink | null> {
+    const r = (await this.q(tenantId, `select * from crm_links where tenant_id = $1 and kind = $2 and ref_id = $3`, [tenantId, kind, refId]))[0];
+    return r ? toLink(r) : null;
+  }
+
+  async allLinks(tenantId: string): Promise<CrmLink[]> {
+    return (await this.q(tenantId, `select * from crm_links where tenant_id = $1`, [tenantId])).map(toLink);
+  }
+
+  async linksOf(tenantId: string, accountId: string): Promise<CrmLink[]> {
+    return (await this.q(tenantId, `select * from crm_links where tenant_id = $1 and account_id = $2 order by kind, created_at`, [tenantId, accountId])).map(toLink);
+  }
+
+  async saveLink(tenantId: string, l: CrmLink): Promise<void> {
+    await this.q(tenantId,
+      `insert into crm_links (tenant_id, account_id, kind, ref_id, label, reason, home_id) values ($1, $2, $3, $4, $5, $6, $2)
+       on conflict (tenant_id, kind, ref_id) do update set account_id = excluded.account_id, label = excluded.label, reason = excluded.reason`,
+      [tenantId, l.accountId, l.kind, l.refId, l.label.slice(0, 300), l.reason]);
+  }
+
+  async eventSourceIds(tenantId: string, source: StoredEvent['source']): Promise<Set<string>> {
+    const rows = await this.q<{ source_id: string }>(tenantId, `select source_id from crm_events where tenant_id = $1 and source = $2`, [tenantId, source]);
+    return new Set(rows.map((r) => r.source_id));
+  }
+
+  async addEvent(tenantId: string, e: NewEvent): Promise<boolean> {
+    return this.tx(tenantId, async (c) => {
+      const r = await c.query(
+        `insert into crm_events (id, tenant_id, account_id, deal_id, kind, at, direction, summary, source, source_id, user_id, home_id)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $3) on conflict (tenant_id, source, source_id) do nothing`,
+        [`cre-${randomUUID()}`, tenantId, e.accountId, e.dealId, e.kind, e.at, e.direction, e.summary.slice(0, 2000), e.source, e.sourceId.slice(0, 300), e.userId]);
+      if (!r.rowCount) return false;
+      await c.query(`update crm_accounts set last_event_at = greatest(coalesce(last_event_at, $3), $3), updated_at = now() where tenant_id = $1 and id = $2`,
+        [tenantId, e.accountId, e.at]);
+      return true;
+    });
+  }
+
+  async eventsOf(tenantId: string, accountId: string, limit = 200): Promise<StoredEvent[]> {
+    return (await this.q(tenantId, `select * from crm_events where tenant_id = $1 and account_id = $2 order by at desc limit $3`,
+      [tenantId, accountId, Math.min(Math.max(limit, 1), 2000)])).map(toEvent);
+  }
+
+  async eventsSince(tenantId: string, since: string): Promise<StoredEvent[]> {
+    return (await this.q(tenantId, `select * from crm_events where tenant_id = $1 and created_at > $2 order by at`, [tenantId, since])).map(toEvent);
+  }
+
+  async eventStats(tenantId: string): Promise<Map<string, { last: string; count: number; users: Record<string, number> }>> {
+    const rows = await this.q<{ account_id: string; user_id: string; n: number; last: unknown }>(tenantId,
+      `select account_id, user_id, count(*)::int as n, max(at) as last from crm_events where tenant_id = $1 group by account_id, user_id`, [tenantId]);
+    const out = new Map<string, { last: string; count: number; users: Record<string, number> }>();
+    for (const r of rows) {
+      const s = out.get(r.account_id) ?? { last: '', count: 0, users: {} };
+      const last = iso(r.last);
+      if (last > s.last) s.last = last;
+      s.count += r.n;
+      if (r.user_id) s.users[r.user_id] = (s.users[r.user_id] ?? 0) + r.n;
+      out.set(r.account_id, s);
+    }
+    return out;
+  }
+
+  async deleteUserEvents(tenantId: string, userId: string): Promise<number> {
+    const r = await this.tx(tenantId, async (c) => c.query(`delete from crm_events where tenant_id = $1 and user_id = $2 and source in ('mail', 'calendar')`, [tenantId, userId]));
+    return r.rowCount ?? 0;
+  }
+
+  async listDeals(tenantId: string, q: { accountId?: string; open?: boolean; ownerId?: string; limit?: number } = {}): Promise<StoredDeal[]> {
+    const where = ['tenant_id = $1'];
+    const params: unknown[] = [tenantId];
+    if (q.accountId) { params.push(q.accountId); where.push(`account_id = $${params.length}`); }
+    if (q.ownerId) { params.push(q.ownerId); where.push(`owner_id = $${params.length}`); }
+    if (q.open === true) where.push('outcome is null');
+    if (q.open === false) where.push('outcome is not null');
+    params.push(Math.min(Math.max(q.limit ?? 1000, 1), 10000));
+    return (await this.q(tenantId, `select * from crm_deals where ${where.join(' and ')} order by last_activity_at desc limit $${params.length}`, params)).map(toDeal);
+  }
+
+  async getDeal(tenantId: string, id: string): Promise<StoredDeal | null> {
+    const r = (await this.q(tenantId, `select * from crm_deals where tenant_id = $1 and id = $2`, [tenantId, id]))[0];
+    return r ? toDeal(r) : null;
+  }
+
+  async createDeal(tenantId: string, d: NewDeal): Promise<string> {
+    const id = `crd-${randomUUID()}`;
+    await this.q(tenantId,
+      `insert into crm_deals (id, tenant_id, account_id, title, owner_id, stage, stage_by_person, amount, amount_estimated, amount_basis, probability,
+         probability_basis, expected_on, source, outcome, lost_reason, outcome_note, competitor, revisit_on, quote_ids, order_ids, contract_ids,
+         next_step, last_activity_at, closed_at, home_id)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $3)`,
+      [id, tenantId, d.accountId, d.title.slice(0, 200), d.ownerId, d.stage, d.stageByPerson, d.amount, d.amountEstimated, d.amountBasis.slice(0, 300),
+        d.probability, d.probabilityBasis.slice(0, 300), d.expectedOn, d.source.slice(0, 100), d.outcome, d.lostReason, d.outcomeNote.slice(0, 2000),
+        d.competitor.slice(0, 200), d.revisitOn, d.quoteIds, d.orderIds, d.contractIds, d.nextStep.slice(0, 300), d.lastActivityAt, d.closedAt]);
+    return id;
+  }
+
+  async updateDeal(tenantId: string, id: string, patch: DealPatch): Promise<void> {
+    const params: unknown[] = [tenantId, id];
+    const sets = setsOf(patch, DEAL_COLUMNS, params);
+    if (!sets.length) return;
+    await this.q(tenantId, `update crm_deals set ${sets.join(', ')}, updated_at = now() where tenant_id = $1 and id = $2`, params);
+  }
+
+  async getStages(tenantId: string): Promise<CrmStageSet | null> {
+    const r = (await this.q<{ stages: CrmStageSet['stages']; source: CrmStageSet['source']; version: number; updated_at: unknown }>(tenantId,
+      `select stages, source, version, updated_at from crm_stages where tenant_id = $1`, [tenantId]))[0];
+    return r ? { stages: r.stages, source: r.source, version: r.version, updatedAt: iso(r.updated_at) } : null;
+  }
+
+  async saveStages(tenantId: string, set: Omit<CrmStageSet, 'updatedAt'>): Promise<void> {
+    await this.q(tenantId,
+      `insert into crm_stages (tenant_id, stages, source, version) values ($1, $2, $3, $4)
+       on conflict (tenant_id) do update set stages = excluded.stages, source = excluded.source, version = excluded.version, updated_at = now()`,
+      [tenantId, JSON.stringify(set.stages), set.source, set.version]);
+  }
+
+  async listFollowups(tenantId: string, q: FollowupQuery = {}): Promise<StoredFollowup[]> {
+    const where = ['tenant_id = $1'];
+    const params: unknown[] = [tenantId];
+    if (q.ownerId) { params.push(q.ownerId); where.push(`owner_id = $${params.length}`); }
+    if (q.accountId) { params.push(q.accountId); where.push(`account_id = $${params.length}`); }
+    if (q.open !== false) where.push('done_at is null');
+    params.push(Math.min(Math.max(q.limit ?? 500, 1), 5000));
+    return (await this.q(tenantId, `select * from crm_followups where ${where.join(' and ')}
+      order by (done_at is null) desc, due_on, created_at limit $${params.length}`, params)).map(toFollowup);
+  }
+
+  async getFollowup(tenantId: string, id: string): Promise<StoredFollowup | null> {
+    const r = (await this.q(tenantId, `select * from crm_followups where tenant_id = $1 and id = $2`, [tenantId, id]))[0];
+    return r ? toFollowup(r) : null;
+  }
+
+  async createFollowup(tenantId: string, f: NewFollowup): Promise<string | null> {
+    const id = `crf-${randomUUID()}`;
+    const rows = await this.q(tenantId,
+      `insert into crm_followups (id, tenant_id, account_id, deal_id, title, reason, signal, due_on, owner_id, origin, needs_contact, draft, home_id)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $3)
+       on conflict (tenant_id, signal) where done_at is null and signal <> '' do nothing returning id`,
+      [id, tenantId, f.accountId, f.dealId, f.title.slice(0, 200), f.reason.slice(0, 500), f.signal.slice(0, 300), f.dueOn, f.ownerId, f.origin,
+        f.needsContact, f.draft ? JSON.stringify(f.draft) : null]);
+    return rows[0] ? id : null;
+  }
+
+  async updateFollowup(tenantId: string, id: string, patch: FollowupPatch): Promise<void> {
+    const params: unknown[] = [tenantId, id];
+    const sets = setsOf(patch, FOLLOWUP_COLUMNS, params);
+    if (!sets.length) return;
+    await this.q(tenantId, `update crm_followups set ${sets.join(', ')} where tenant_id = $1 and id = $2`, params);
+  }
+
+  async followupsCreatedOn(tenantId: string, d: string): Promise<number> {
+    return (await this.q<{ n: number }>(tenantId,
+      `select count(*)::int as n from crm_followups where tenant_id = $1 and origin = 'ai' and (created_at at time zone 'Asia/Tokyo')::date = $2::date`,
+      [tenantId, d]))[0]?.n ?? 0;
+  }
+
+  async lessons(tenantId: string, kind?: CrmLesson['kind']): Promise<CrmLesson[]> {
+    return (await this.q(tenantId, `select * from crm_lessons where tenant_id = $1 and ($2::text is null or kind = $2) order by created_at`,
+      [tenantId, kind ?? null])).map(toLesson);
+  }
+
+  async addLesson(tenantId: string, l: Omit<CrmLesson, 'id' | 'createdAt'>): Promise<void> {
+    await this.q(tenantId,
+      `insert into crm_lessons (id, tenant_id, kind, a, b, note, until_on, by_kind, by_id) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [`crl-${randomUUID()}`, tenantId, l.kind, l.a.slice(0, 300), l.b.slice(0, 300), l.note.slice(0, 500), l.untilOn, l.byKind, l.byId]);
+  }
+
+  async removeLessons(tenantId: string, kind: CrmLesson['kind'], a: string, b: string): Promise<void> {
+    await this.q(tenantId, `delete from crm_lessons where tenant_id = $1 and kind = $2 and a = $3 and b = $4`, [tenantId, kind, a, b]);
+  }
+
+  async merge(tenantId: string, fromId: string, intoId: string): Promise<void> {
+    await this.tx(tenantId, async (c) => {
+      for (const t of ['crm_links', 'crm_events', 'crm_deals', 'crm_followups']) {
+        await c.query(`update ${t} set account_id = $3 where tenant_id = $1 and account_id = $2`, [tenantId, fromId, intoId]);
+      }
+      await c.query(`update crm_accounts set merged_into = $3, updated_at = now() where tenant_id = $1 and id = $2`, [tenantId, fromId, intoId]);
+      await c.query(`update crm_accounts set merged_into = $3 where tenant_id = $1 and merged_into = $2`, [tenantId, fromId, intoId]);
+      await c.query(`update crm_accounts set last_event_at = (select max(at) from crm_events where tenant_id = $1 and account_id = $2), updated_at = now()
+        where tenant_id = $1 and id = $2`, [tenantId, intoId]);
+    });
+  }
+
+  async unmerge(tenantId: string, id: string, fromId: string): Promise<void> {
+    await this.tx(tenantId, async (c) => {
+      for (const t of ['crm_links', 'crm_events', 'crm_deals', 'crm_followups']) {
+        await c.query(`update ${t} set account_id = $2 where tenant_id = $1 and home_id = $2 and account_id = $3`, [tenantId, id, fromId]);
+      }
+      await c.query(`update crm_accounts set merged_into = null, updated_at = now() where tenant_id = $1 and id = $2`, [tenantId, id]);
+      for (const a of [id, fromId]) {
+        await c.query(`update crm_accounts set last_event_at = (select max(at) from crm_events where tenant_id = $1 and account_id = $2), updated_at = now()
+          where tenant_id = $1 and id = $2`, [tenantId, a]);
+      }
+    });
+  }
+
+  async getConsent(tenantId: string, userId: string): Promise<CrmConsentRow | null> {
+    const r = (await this.q(tenantId, `select * from crm_consents where tenant_id = $1 and user_id = $2`, [tenantId, userId]))[0];
+    return r ? toConsent(r) : null;
+  }
+
+  async saveConsent(tenantId: string, userId: string, choice: 'yes' | 'no'): Promise<void> {
+    await this.q(tenantId,
+      `insert into crm_consents (tenant_id, user_id, choice) values ($1, $2, $3)
+       on conflict (tenant_id, user_id) do update set choice = excluded.choice, answered_at = now(),
+         mail_cursor = case when excluded.choice = 'no' then null else crm_consents.mail_cursor end,
+         calendar_cursor = case when excluded.choice = 'no' then null else crm_consents.calendar_cursor end`,
+      [tenantId, userId, choice]);
+  }
+
+  async setCursor(tenantId: string, userId: string, kind: 'mail' | 'calendar', at: string): Promise<void> {
+    const col = kind === 'mail' ? 'mail_cursor' : 'calendar_cursor';
+    await this.q(tenantId, `update crm_consents set ${col} = $3 where tenant_id = $1 and user_id = $2`, [tenantId, userId, at]);
+  }
+
+  async consents(tenantId: string): Promise<CrmConsentRow[]> {
+    return (await this.q(tenantId, `select * from crm_consents where tenant_id = $1`, [tenantId])).map(toConsent);
+  }
+}
+
+/** テスト用のメモリの置き場。 */
+export class MemoryCrmStore implements CrmStore {
+  readonly accounts = new Map<string, StoredAccount & { tenantId: string }>();
+  readonly links: (CrmLink & { tenantId: string; homeId: string })[] = [];
+  readonly events: (StoredEvent & { tenantId: string; createdAt: string })[] = [];
+  readonly deals = new Map<string, StoredDeal & { tenantId: string }>();
+  readonly followups = new Map<string, StoredFollowup & { tenantId: string }>();
+  readonly lessonRows: (CrmLesson & { tenantId: string })[] = [];
+  readonly stageSets = new Map<string, CrmStageSet>();
+  readonly consentRows = new Map<string, CrmConsentRow & { tenantId: string }>();
+  private seq = 0;
+  private readonly clock: () => Date;
+
+  /** @param clock 今の時刻（テストで処理と同じ時計にそろえる） */
+  constructor(clock: () => Date = () => new Date()) {
+    this.clock = clock;
+  }
+
+  private now = () => new Date(this.clock().getTime() + this.seq++).toISOString();
+
+  private strip<T extends { tenantId: string }>(r: T): Omit<T, 'tenantId'> {
+    const { tenantId: _t, ...rest } = r;
+    return structuredClone(rest);
+  }
+
+  async listAccounts(tenantId: string, q: AccountQuery = {}): Promise<StoredAccount[]> {
+    const w = q.search?.trim().toLowerCase() ?? '';
+    return [...this.accounts.values()].filter((a) => a.tenantId === tenantId && !a.mergedInto)
+      .filter((a) => !q.status || a.status === q.status).filter((a) => !q.ownerId || a.ownerId === q.ownerId)
+      .filter((a) => !w || [a.name, a.kana, ...a.domains].some((x) => x.toLowerCase().includes(w)))
+      .sort((a, b) => (b.lastEventAt ?? '').localeCompare(a.lastEventAt ?? '') || b.createdAt.localeCompare(a.createdAt))
+      .slice(q.offset ?? 0, (q.offset ?? 0) + (q.limit ?? 200)).map((a) => this.strip(a));
+  }
+
+  async countAccounts(tenantId: string, q: AccountQuery = {}): Promise<number> {
+    return (await this.listAccounts(tenantId, { ...q, limit: Number.MAX_SAFE_INTEGER, offset: 0 })).length;
+  }
+
+  async getAccount(tenantId: string, id: string): Promise<StoredAccount | null> {
+    const a = this.accounts.get(id);
+    return a && a.tenantId === tenantId ? this.strip(a) : null;
+  }
+
+  async allAccounts(tenantId: string): Promise<StoredAccount[]> {
+    return [...this.accounts.values()].filter((a) => a.tenantId === tenantId && !a.mergedInto).map((a) => this.strip(a));
+  }
+
+  async mergedAccounts(tenantId: string, intoId: string): Promise<StoredAccount[]> {
+    return [...this.accounts.values()].filter((a) => a.tenantId === tenantId && a.mergedInto === intoId).map((a) => this.strip(a));
+  }
+
+  async createAccount(tenantId: string, a: NewAccount): Promise<string> {
+    const id = `cra-${randomUUID()}`;
+    const at = this.now();
+    this.accounts.set(id, { summary: '', summaryAt: null, lastEventAt: null, ...structuredClone(a), id, tenantId, mergedInto: null, createdAt: at, updatedAt: at });
+    return id;
+  }
+
+  async updateAccount(tenantId: string, id: string, patch: AccountPatch): Promise<void> {
+    const a = this.accounts.get(id);
+    if (!a || a.tenantId !== tenantId) return;
+    for (const [k, v] of Object.entries(patch)) if (v !== undefined) (a as unknown as Record<string, unknown>)[k] = structuredClone(v);
+    a.updatedAt = this.now();
+  }
+
+  async getLink(tenantId: string, kind: CrmLinkKind, refId: string): Promise<CrmLink | null> {
+    const l = this.links.find((x) => x.tenantId === tenantId && x.kind === kind && x.refId === refId);
+    return l ? { accountId: l.accountId, kind: l.kind, refId: l.refId, label: l.label, reason: l.reason } : null;
+  }
+
+  async allLinks(tenantId: string): Promise<CrmLink[]> {
+    return this.links.filter((x) => x.tenantId === tenantId).map(({ tenantId: _t, homeId: _h, ...l }) => ({ ...l }));
+  }
+
+  async linksOf(tenantId: string, accountId: string): Promise<CrmLink[]> {
+    return (await this.allLinks(tenantId)).filter((l) => l.accountId === accountId);
+  }
+
+  async saveLink(tenantId: string, l: CrmLink): Promise<void> {
+    const old = this.links.find((x) => x.tenantId === tenantId && x.kind === l.kind && x.refId === l.refId);
+    if (old) Object.assign(old, { accountId: l.accountId, label: l.label, reason: l.reason });
+    else this.links.push({ ...l, tenantId, homeId: l.accountId });
+  }
+
+  async eventSourceIds(tenantId: string, source: StoredEvent['source']): Promise<Set<string>> {
+    return new Set(this.events.filter((e) => e.tenantId === tenantId && e.source === source).map((e) => e.sourceId));
+  }
+
+  async addEvent(tenantId: string, e: NewEvent): Promise<boolean> {
+    if (this.events.some((x) => x.tenantId === tenantId && x.source === e.source && x.sourceId === e.sourceId)) return false;
+    this.events.push({ ...structuredClone(e), id: `cre-${randomUUID()}`, tenantId, homeId: e.accountId, createdAt: this.now() });
+    const a = this.accounts.get(e.accountId);
+    if (a && (!a.lastEventAt || a.lastEventAt < e.at)) a.lastEventAt = e.at;
+    return true;
+  }
+
+  async eventsOf(tenantId: string, accountId: string, limit = 200): Promise<StoredEvent[]> {
+    return this.events.filter((e) => e.tenantId === tenantId && e.accountId === accountId).sort((a, b) => b.at.localeCompare(a.at))
+      .slice(0, limit).map(({ tenantId: _t, createdAt: _c, ...e }) => ({ ...e }));
+  }
+
+  async eventsSince(tenantId: string, since: string): Promise<StoredEvent[]> {
+    return this.events.filter((e) => e.tenantId === tenantId && e.createdAt > since).sort((a, b) => a.at.localeCompare(b.at))
+      .map(({ tenantId: _t, createdAt: _c, ...e }) => ({ ...e }));
+  }
+
+  async eventStats(tenantId: string): Promise<Map<string, { last: string; count: number; users: Record<string, number> }>> {
+    const out = new Map<string, { last: string; count: number; users: Record<string, number> }>();
+    for (const e of this.events.filter((x) => x.tenantId === tenantId)) {
+      const s = out.get(e.accountId) ?? { last: '', count: 0, users: {} };
+      if (e.at > s.last) s.last = e.at;
+      s.count += 1;
+      if (e.userId) s.users[e.userId] = (s.users[e.userId] ?? 0) + 1;
+      out.set(e.accountId, s);
+    }
+    return out;
+  }
+
+  async deleteUserEvents(tenantId: string, userId: string): Promise<number> {
+    const before = this.events.length;
+    for (let i = this.events.length - 1; i >= 0; i--) {
+      const e = this.events[i]!;
+      if (e.tenantId === tenantId && e.userId === userId && (e.source === 'mail' || e.source === 'calendar')) this.events.splice(i, 1);
+    }
+    return before - this.events.length;
+  }
+
+  async listDeals(tenantId: string, q: { accountId?: string; open?: boolean; ownerId?: string; limit?: number } = {}): Promise<StoredDeal[]> {
+    return [...this.deals.values()].filter((d) => d.tenantId === tenantId)
+      .filter((d) => !q.accountId || d.accountId === q.accountId).filter((d) => !q.ownerId || d.ownerId === q.ownerId)
+      .filter((d) => q.open === undefined || (q.open ? d.outcome === null : d.outcome !== null))
+      .sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt)).slice(0, q.limit ?? 1000).map((d) => this.strip(d));
+  }
+
+  async getDeal(tenantId: string, id: string): Promise<StoredDeal | null> {
+    const d = this.deals.get(id);
+    return d && d.tenantId === tenantId ? this.strip(d) : null;
+  }
+
+  async createDeal(tenantId: string, d: NewDeal): Promise<string> {
+    const id = `crd-${randomUUID()}`;
+    const at = this.now();
+    this.deals.set(id, { ...structuredClone(d), id, tenantId, homeId: d.accountId, createdAt: at, updatedAt: at });
+    return id;
+  }
+
+  async updateDeal(tenantId: string, id: string, patch: DealPatch): Promise<void> {
+    const d = this.deals.get(id);
+    if (!d || d.tenantId !== tenantId) return;
+    for (const [k, v] of Object.entries(patch)) if (v !== undefined) (d as Record<string, unknown>)[k] = structuredClone(v);
+    d.updatedAt = this.now();
+  }
+
+  async getStages(tenantId: string): Promise<CrmStageSet | null> {
+    const s = this.stageSets.get(tenantId);
+    return s ? structuredClone(s) : null;
+  }
+
+  async saveStages(tenantId: string, set: Omit<CrmStageSet, 'updatedAt'>): Promise<void> {
+    this.stageSets.set(tenantId, { ...structuredClone(set), updatedAt: this.now() });
+  }
+
+  async listFollowups(tenantId: string, q: FollowupQuery = {}): Promise<StoredFollowup[]> {
+    return [...this.followups.values()].filter((f) => f.tenantId === tenantId)
+      .filter((f) => !q.ownerId || f.ownerId === q.ownerId).filter((f) => !q.accountId || f.accountId === q.accountId)
+      .filter((f) => q.open === false || !f.doneAt)
+      .sort((a, b) => Number(!!a.doneAt) - Number(!!b.doneAt) || a.dueOn.localeCompare(b.dueOn) || a.createdAt.localeCompare(b.createdAt))
+      .slice(0, q.limit ?? 500).map((f) => this.strip(f));
+  }
+
+  async getFollowup(tenantId: string, id: string): Promise<StoredFollowup | null> {
+    const f = this.followups.get(id);
+    return f && f.tenantId === tenantId ? this.strip(f) : null;
+  }
+
+  async createFollowup(tenantId: string, f: NewFollowup): Promise<string | null> {
+    if (f.signal && [...this.followups.values()].some((x) => x.tenantId === tenantId && !x.doneAt && x.signal === f.signal)) return null;
+    const id = `crf-${randomUUID()}`;
+    this.followups.set(id, { ...structuredClone(f), id, tenantId, homeId: f.accountId, runId: null, doneAt: null, doneBy: null, notifiedAt: null, createdAt: this.now() });
+    return id;
+  }
+
+  async updateFollowup(tenantId: string, id: string, patch: FollowupPatch): Promise<void> {
+    const f = this.followups.get(id);
+    if (!f || f.tenantId !== tenantId) return;
+    for (const [k, v] of Object.entries(patch)) if (v !== undefined) (f as Record<string, unknown>)[k] = structuredClone(v);
+  }
+
+  async followupsCreatedOn(tenantId: string, d: string): Promise<number> {
+    const jst = (s: string) => new Date(Date.parse(s) + 9 * 3_600_000).toISOString().slice(0, 10);
+    return [...this.followups.values()].filter((f) => f.tenantId === tenantId && f.origin === 'ai' && jst(f.createdAt) === d).length;
+  }
+
+  async lessons(tenantId: string, kind?: CrmLesson['kind']): Promise<CrmLesson[]> {
+    return this.lessonRows.filter((l) => l.tenantId === tenantId && (!kind || l.kind === kind)).map((l) => this.strip(l));
+  }
+
+  async addLesson(tenantId: string, l: Omit<CrmLesson, 'id' | 'createdAt'>): Promise<void> {
+    this.lessonRows.push({ ...l, id: `crl-${randomUUID()}`, tenantId, createdAt: this.now() });
+  }
+
+  async removeLessons(tenantId: string, kind: CrmLesson['kind'], a: string, b: string): Promise<void> {
+    for (let i = this.lessonRows.length - 1; i >= 0; i--) {
+      const l = this.lessonRows[i]!;
+      if (l.tenantId === tenantId && l.kind === kind && l.a === a && l.b === b) this.lessonRows.splice(i, 1);
+    }
+  }
+
+  async merge(tenantId: string, fromId: string, intoId: string): Promise<void> {
+    for (const l of this.links) if (l.tenantId === tenantId && l.accountId === fromId) l.accountId = intoId;
+    for (const e of this.events) if (e.tenantId === tenantId && e.accountId === fromId) e.accountId = intoId;
+    for (const d of this.deals.values()) if (d.tenantId === tenantId && d.accountId === fromId) d.accountId = intoId;
+    for (const f of this.followups.values()) if (f.tenantId === tenantId && f.accountId === fromId) f.accountId = intoId;
+    for (const a of this.accounts.values()) if (a.tenantId === tenantId && a.mergedInto === fromId) a.mergedInto = intoId;
+    const from = this.accounts.get(fromId);
+    if (from) from.mergedInto = intoId;
+    this.recountLast(tenantId, intoId);
+  }
+
+  async unmerge(tenantId: string, id: string, fromId: string): Promise<void> {
+    for (const l of this.links) if (l.tenantId === tenantId && l.homeId === id && l.accountId === fromId) l.accountId = id;
+    for (const e of this.events) if (e.tenantId === tenantId && e.homeId === id && e.accountId === fromId) e.accountId = id;
+    for (const d of this.deals.values()) if (d.tenantId === tenantId && d.homeId === id && d.accountId === fromId) d.accountId = id;
+    for (const f of this.followups.values()) if (f.tenantId === tenantId && f.homeId === id && f.accountId === fromId) f.accountId = id;
+    const a = this.accounts.get(id);
+    if (a) a.mergedInto = null;
+    this.recountLast(tenantId, id);
+    this.recountLast(tenantId, fromId);
+  }
+
+  private recountLast(tenantId: string, id: string): void {
+    const a = this.accounts.get(id);
+    if (!a) return;
+    a.lastEventAt = this.events.filter((e) => e.tenantId === tenantId && e.accountId === id).map((e) => e.at).sort().at(-1) ?? null;
+  }
+
+  async getConsent(tenantId: string, userId: string): Promise<CrmConsentRow | null> {
+    const r = this.consentRows.get(`${tenantId}:${userId}`);
+    return r ? this.strip(r) : null;
+  }
+
+  async saveConsent(tenantId: string, userId: string, choice: 'yes' | 'no'): Promise<void> {
+    const old = this.consentRows.get(`${tenantId}:${userId}`);
+    this.consentRows.set(`${tenantId}:${userId}`, {
+      tenantId, userId, choice, answeredAt: this.now(),
+      mailCursor: choice === 'no' ? null : old?.mailCursor ?? null, calendarCursor: choice === 'no' ? null : old?.calendarCursor ?? null,
+    });
+  }
+
+  async setCursor(tenantId: string, userId: string, kind: 'mail' | 'calendar', at: string): Promise<void> {
+    const r = this.consentRows.get(`${tenantId}:${userId}`);
+    if (!r) return;
+    if (kind === 'mail') r.mailCursor = at;
+    else r.calendarCursor = at;
+  }
+
+  async consents(tenantId: string): Promise<CrmConsentRow[]> {
+    return [...this.consentRows.values()].filter((r) => r.tenantId === tenantId).map((r) => this.strip(r));
+  }
+}

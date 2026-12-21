@@ -14,6 +14,7 @@ import { MAIL_LIMITS, type Approval, type Run, type RunStep } from '@m2office/sh
 import type { Repository } from '../repository/types.js';
 import type { Logger } from '../log/logger.js';
 import type { MailStore } from '../mail/store.js';
+import type { CrmStore } from '../crm/store.js';
 
 /** 実行が終わってから中身を残す日数の上限（既定）。会社は短くできるが、長くはできない。 */
 export const GOOGLE_DATA_RETENTION_DAYS = 7;
@@ -112,6 +113,8 @@ export interface GoogleDataRetentionDeps {
   logger: Logger;
   /** メールの画面の一覧（第9.5.1.1節）。片付いてから 7 日で消し、連携の解除・削除の求めではすぐ消す（第14.3.2節「メールの一覧」）。 */
   mailStore?: Pick<MailStore, 'deleteDoneBefore' | 'purgeUser'>;
+  /** お客様の記録のうち、本人のメールと予定から付けた出来事（第60.5.2節）。連携の解除・削除の求めではすぐ消す。 */
+  crmStore?: Pick<CrmStore, 'deleteUserEvents'>;
 }
 
 /**
@@ -168,6 +171,8 @@ export class GoogleDataRetention {
     await this.deps.repo.deleteUserBriefs(tenantId, userId);
     // メールの画面の一覧も消す（件名・差出人・下書きを含むため。第9.5.1.1節）
     await this.deps.mailStore?.purgeUser({ tenantId, userId });
+    // お客様の記録に残した、本人のメールと予定の一言も消す（第60.5.2節）
+    await this.deps.crmStore?.deleteUserEvents(tenantId, userId);
     return n;
   }
 

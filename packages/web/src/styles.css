@@ -3918,3 +3918,22 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
   .exp-row { grid-template-columns: 3.4em minmax(0, 1fr) auto; }
   .exp-row .exp-status { grid-column: 2 / -1; justify-self: start; }
 }
+
+/* お客様との関係（仕様書 第60.10節） */
+.crm { display: flex; flex-direction: column; gap: 12px; }
+.crm-stack { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+/* 狭い幅では横に流し、字ごとに折り返さない。名前と中身の列だけ折り返す */
+.crm table th, .crm table td { white-space: nowrap; }
+.crm table td.crm-wrap { white-space: normal; min-width: 9em; }
+.crm-consent p { margin: 0 0 8px; }
+.crm-account-head h3 { margin: 0; flex: 1 1 auto; min-width: 0; }
+.crm-summary { margin: 0; }
+.crm-timeline { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.crm-timeline li { overflow-wrap: anywhere; }
+.crm-deal, .crm-followup { display: flex; flex-direction: column; gap: 6px; }
+.crm-deal p, .crm-followup p { margin: 0; }
+.crm-deal-account { align-self: flex-start; }
+.crm-deal-head, .crm-deal .row.small { flex-wrap: wrap; }
+.crm-deal-head strong { flex: 1 1 12em; min-width: 0; overflow-wrap: anywhere; }
+.crm-deal-head select { max-width: 100%; }
+.crm-add-followup input:first-child, .crm-merge input { flex: 1 1 16em; min-width: 0; }

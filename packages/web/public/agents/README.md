@@ -87,8 +87,10 @@ agent01.png ～ agent80.png
 | 63 | 受付の招待（`reception:invite`） | 受付 |
 | 64 | 経費の受付（`expenses:desk`） | 経費の精算 |
 | 65 | 帳簿と経営の相談（`accounting:desk`） | 会計 |
+| 66 | お客様の相談（`crm:assist`） | お客様 |
+| 67 | フォローのメール（`crm:followup-mail`） | お客様 |
 
-**未使用: 66〜80**
+**未使用: 68〜80**
 
 ### 業務を足すとき
 

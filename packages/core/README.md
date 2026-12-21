@@ -133,6 +133,9 @@ src/accounting/ 会計（内蔵の拡張。第58章の段 1 と決算）。見�
                  申告（returns/。消費税の欄の計算 consumption.ts・帳簿から集める books.ts・e-Tax に読み込むデータ xtx.ts・控え pdf.ts・処理 service.ts。様式の版と対象の期間は xtx.ts と books.ts。法人税は、別表の計算 corporate.ts・別表十六 corporate-assets.ts・帳簿から集める corporate-books.ts・申告のデータ corporate-xtx.ts と欄の対応 corporate-forms.ts・勘定科目内訳明細書 corporate-details.ts・法人事業概況説明書 corporate-overview.ts と、その 2 つを申告のデータにする corporate-attach.ts・決算書の CSV statements-csv.ts・処理 corporate-service.ts。両方で使うもの etax.ts・common.ts）、決算書の標準の科目の名前（law/etax-accounts.ts）、税務署の一覧（law/tax-offices.ts）、
                  決算（closing-service.ts・closing.ts。9 つの項目の様子・答え・仕訳）、固定資産と償却（assets.ts）、税額の見込み（tax-estimate.ts）、決算の書類（closing-docs.ts）、在庫の額（stock.ts）、
                  法令の表（law/。耐用年数・償却率・法人の税率。表の無い年度では計算しない）、ツール（tools.ts。締める・決算・書き出す道具は無い）、付属の業務「帳簿と経営の相談」（agents.ts）
+src/crm/         お客様との関係（内蔵の拡張。第60章の段 1）。束ね方（match.ts。名前の鍵・個人のメールのドメイン・AI に読ませる組）、記録の元（sources.ts。
+                 名刺・販売の書類と受注・問い合わせ・契約・来訪を読むだけ）、置き場（store.ts。crm_*）、処理（service.ts。束ね直し・商談・フォローの見回りと知らせ・
+                 許した人のメールと予定・同じ会社と別の会社・会話の記録）、ツール（tools.ts。crm.* の 12）、付属の業務「お客様の相談」「フォローのメール」（agents.ts）
 src/design/      会社の見た目（第46章）。値の形と明るさの差の確かめ（tokens.ts）、DESIGN.md の読み書き（designmd.ts）、見本の画像（preview.ts）、置き場（store.ts。company_designs）、
                  会社のサイトの見た目の手がかり（site-signals.ts）、クラシックのテーマに貼る CSS（site-css.ts）、挿絵の雰囲気と文の調子の頼み（hints.ts）、作る・取り込む・直す・戻す・書き出す（service.ts）、ツール（tools.ts）、業務「会社の見た目」（agents.ts）
 src/print-designs/ 販促物の作成（内蔵の拡張。第41章の段 1）。型 12 種と組み版（templates.ts。mm の SVG・塗り足し・配色 3 通り・字の大きさを枠に合わせる）、

@@ -1,0 +1,10 @@
+/**
+ * @file お客様との関係（CRM。内蔵の拡張。仕様書 第60章）の入口。
+ */
+
+export * from './match.js';
+export * from './sources.js';
+export * from './store.js';
+export * from './service.js';
+export * from './tools.js';
+export * from './agents.js';
