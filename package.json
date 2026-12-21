@@ -44,6 +44,8 @@
     "docs:sole-accounting-manual-pdf": "python3 tools/pdf/build_manual.py sole-accounting",
     "docs:crm-manual-pdf": "python3 tools/pdf/build_manual.py crm",
     "docs:crm-shots": "node --import tsx tools/manual-shots/crm.mjs",
+    "docs:projects-manual-pdf": "python3 tools/pdf/build_manual.py projects",
+    "docs:projects-shots": "node --import tsx tools/manual-shots/projects.mjs",
     "docs:accounting-shots": "node --import tsx tools/manual-shots/accounting.mjs",
     "docs:expenses-shots": "node --import tsx tools/manual-shots/expenses.mjs",
     "docs:hr-review-pdf": "python3 tools/pdf/build_manual.py hr-review",

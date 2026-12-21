@@ -85,9 +85,10 @@ npm run docs:site-chat-manual-pdf   # → docs/manual/site-chat/site-chat-manual
 npm run docs:expenses-manual-pdf    # → docs/manual/expenses/expenses-manual.pdf と、アカウントの無い人に配る expenses-phone.pdf
 npm run docs:accounting-manual-pdf  # → docs/manual/accounting/accounting-manual.pdf
 npm run docs:crm-manual-pdf         # → docs/manual/crm/crm-manual.pdf
+npm run docs:projects-manual-pdf    # → docs/manual/projects/projects-manual.pdf
 ```
 
-`build_manual.py` の最初の引数でマニュアルを選びます（`developer`・`hr-payroll`・`inventory`・`site-chat`・`expenses`・`expenses-phone`・`accounting`・`crm`）。つなぎ方は開発者マニュアルと同じで、
+`build_manual.py` の最初の引数でマニュアルを選びます（`developer`・`hr-payroll`・`inventory`・`site-chat`・`expenses`・`expenses-phone`・`accounting`・`crm`・`projects`）。つなぎ方は開発者マニュアルと同じで、
 `docs/manual/<名前>/` の README（「はじめに」）と `01-` から始まる章を番号順につなぎます。印刷ではチェックリストの `[ ]` を `□` にします。
 
 経費の精算・会計・顧客管理の画面の見本（`docs/manual/<名前>/images/`）は、本物の画面に架空のデータを渡して撮ったものです。画面の形や文言を変えたら `npm run docs:expenses-shots`・`npm run docs:accounting-shots`・`npm run docs:crm-shots` で撮り直します
