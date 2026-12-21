@@ -4,7 +4,7 @@
 Markdown は章ごとに分けたまま保守し、配布と通読のときだけ 1 本にまとめる。
 
 使い方: python3 tools/pdf/build_manual.py [マニュアルの名前] [出力の PDF] [--owner=作成の法人 --company=会社名 --contact=担当者 --to=宛先 --release=v0.50.0]
-  マニュアルの名前: developer（既定。docs/developer/）・crew-guide（クルー開発ガイド。docs/crew-guide/）・getting-started（管理者のはじめかた。docs/getting-started/）・getting-started-user（利用者のはじめかた。docs/getting-started-user/）・hr-payroll（docs/manual/hr-payroll/）・inventory（docs/manual/inventory/）・site-chat（docs/manual/site-chat/）・expenses（経費の精算。docs/manual/expenses/）・accounting（会計。docs/manual/accounting/）・crm（顧客管理。docs/manual/crm/）・ops（運営者。docs/ops-manual/）・
+  マニュアルの名前: developer（既定。docs/developer/）・crew-guide（クルー開発ガイド。docs/crew-guide/）・getting-started（管理者のはじめかた。docs/getting-started/）・getting-started-user（利用者のはじめかた。docs/getting-started-user/）・hr-payroll（docs/manual/hr-payroll/）・inventory（docs/manual/inventory/）・site-chat（docs/manual/site-chat/）・expenses（経費の精算。docs/manual/expenses/）・accounting（法人会計。docs/manual/accounting/）・sole-accounting（個人事業会計。docs/manual/sole-accounting/）・crm（顧客管理。docs/manual/crm/）・ops（運営者。docs/ops-manual/）・
     ops-recovery（運営者マニュアルのうち全体の構成・バックアップと復旧の章と、新しい VPS を用意して入れる章だけ。サーバーが止まったときに読む印刷用）・
     expenses-phone（経費の精算のうち、アカウントの無い人に配る章だけ）・
     hr-review（人事・給与の計算の根拠の資料。docs/review/hr-payroll/）
@@ -50,7 +50,13 @@ MANUALS = {
     # 会計（仕様書 第58章）。経理の担当・社長・見るだけの人が、いまの時期に合う章だけを読む
     'accounting': {
         'dir': os.path.join(ROOT, 'docs', 'manual', 'accounting'), 'pdf': 'accounting-manual.pdf',
-        'title': 'M2Office 会計 ユーザーマニュアル', 'subtitle': '会計は評価のためのベータ版です（正式版ではありません）',
+        'title': 'M2Office 法人会計 ユーザーマニュアル', 'subtitle': '法人会計は評価のためのベータ版です（正式版ではありません）',
+    },
+    # 個人事業会計（仕様書 第61章）。パソコンと簿記に慣れない個人事業主が、手に持って読むので字を大きくする
+    'sole-accounting': {
+        'dir': os.path.join(ROOT, 'docs', 'manual', 'sole-accounting'), 'pdf': 'sole-accounting-manual.pdf',
+        'title': 'M2Office 個人事業会計 ユーザーマニュアル', 'subtitle': 'あなたでもできる、帳簿と確定申告（ベータ版・評価用）',
+        'large': True,
     },
     # 顧客管理（仕様書 第60章）。電話と足で動く営業の人が、スマホに話すだけで使えるように書く
     'crm': {

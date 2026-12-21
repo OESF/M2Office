@@ -1,5 +1,5 @@
 /**
- * @file 個人事業の会計の、決算書と確かめ（仕様書 第61.7〜61.10節）。
+ * @file 個人事業会計の、決算書と確かめ（仕様書 第61.7〜61.10節）。
  *
  * - 決算書（青色申告決算書か収支内訳書）は保存せず、開くたびに帳簿から計算する。残すのは、年ごとの答え（e-Tax で送るか・特殊事情）だけ
  * - 確かめの一覧は、按分の要りそうな支払い・前の年の按分を確かめ直すきっかけ・報酬から引かれた源泉所得税・払う側の源泉徴収・専従者給与の上限
@@ -14,6 +14,7 @@ import { trialBalance } from './calc.js';
 import type { AccountingClosing, ClosingBooks } from './closing-service.js';
 import { shareFor } from './shares.js';
 import { soleStatement, soleStatementCsv } from './sole-statement.js';
+import { soleStatementPdf } from './returns/pdf.js';
 import type { AccountingStore } from './store.js';
 
 type Who = { tenantId: string; userId: string };
@@ -190,13 +191,20 @@ export class AccountingSole {
     return { statement: await this.make(c, year) };
   }
 
-  /** 決算書の欄の値の CSV（作成コーナーに写すときに使う）。M2Office はどこにも送らない。 */
-  async csv(who: Who, year: unknown): Promise<Fail | { name: string; mime: string; bytes: Uint8Array }> {
+  /**
+   * 決算書の欄の値を、CSV か控えの PDF にする（作成コーナーに写すときに使う）。M2Office はどこにも送らない。
+   *
+   * @param format `csv`（既定）か `pdf`
+   */
+  async file(who: Who, year: unknown, format: unknown = 'csv'): Promise<Fail | { name: string; mime: string; bytes: Uint8Array }> {
+    if (format !== 'csv' && format !== 'pdf') return { error: 'ファイルの形を選んでください' };
     const c = await this.deps.open(who);
     if ('error' in c) return c;
     const v = await this.make(c, year);
-    await this.deps.record(who, 'export', { format: 'sole-statement-csv', year: v.year });
-    return { name: `${v.title.replace(/\s+/g, '')}${v.ready ? '' : '_下書き'}.csv`, mime: 'text/csv; charset=utf-8', bytes: new TextEncoder().encode(soleStatementCsv(v)) };
+    await this.deps.record(who, 'export', { format: `sole-statement-${format}`, year: v.year });
+    const base = `${v.title.replace(/\s+/g, '')}${v.ready ? '' : '_下書き'}`;
+    if (format === 'pdf') return { name: `${base}_控え.pdf`, mime: 'application/pdf', bytes: await soleStatementPdf(v, this.deps.now()) };
+    return { name: `${base}.csv`, mime: 'text/csv; charset=utf-8', bytes: new TextEncoder().encode(soleStatementCsv(v)) };
   }
 
   /** 確かめの一覧（経理の担当だけ）。`year` を省けば今年。 */

@@ -368,7 +368,7 @@ test('5 日を過ぎても前の月を締めていなければ、月に 1 回だ
 test('秘書のツールは、締める・書き出すものを持たず、見られない人には数字を返さない', async () => {
   const s = setup();
   const tools = BUILTIN_TOOLS.filter((t) => t.name.startsWith('accounting.'));
-  // 按分（accounting.share）は個人事業の会計だけの道具（第61.7節）
+  // 按分（accounting.share）は個人事業会計だけの道具（第61.7節）
   assert.deepEqual(tools.map((t) => t.name).sort(), [...new Set([...ACCOUNTING_PACKAGE.manifest.permissions.tools!, ...SOLE_ACCOUNTING_PACKAGE.manifest.permissions.tools!])].sort());
   assert.ok(!tools.some((t) => /close|lock|export|reopen/.test(t.name)));
   const call = async (name: string, userId: string, args: object) => await tools.find((t) => t.name === name)!.invoke(args as never, { tenantId: 't1', userId, accounting: { service: s.service } } as unknown as ToolContext) as Record<string, unknown>;

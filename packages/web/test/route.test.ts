@@ -78,6 +78,6 @@ test('お知らせのリンクは、承認の依頼なら承認トレイ、実�
   assert.equal(notificationPath({ kind: 'extension', runId: null, body: '[外](https://evil.example/x) を開く' }), '/', '社外の URL は道にしない');
   assert.equal(notificationPath({ kind: 'extension', runId: null, body: '確かめてください\n\n[拡張機能を開く](/admin/extensions?focus=skill.visits)' }), '/admin/extensions?focus=skill.visits', '入れる前に確かめる知らせは管理者ページを開く');
   assert.equal(notificationPath({ kind: 'extension', runId: null, body: '確かめてください\n\n[クルーを開く](/admin/crews?focus=skill.visits)' }), '/admin/crews?focus=skill.visits', 'クルーの知らせはクルーの画面を開く（第12.1.2節）');
-  assert.equal(notificationPath({ kind: 'accounting', runId: null, body: '締めていません\n\n[月の締めを開く](/sole-accounting/close)' }), '/sole-accounting/close', '個人事業の会計の知らせは個人事業の会計の画面を開く（第61.3節）');
+  assert.equal(notificationPath({ kind: 'accounting', runId: null, body: '締めていません\n\n[月の締めを開く](/sole-accounting/close)' }), '/sole-accounting/close', '個人事業会計の知らせは個人事業会計の画面を開く（第61.3節）');
   assert.equal(notificationPath({ kind: 'accounting', runId: null, body: '[月の締めを開く](/accounting/close)' }), '/accounting/close');
 });

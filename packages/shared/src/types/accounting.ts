@@ -10,14 +10,17 @@ import { DEFAULT_SOLE_SETTINGS, type BkSoleSettings } from './accounting-sole.js
 /** 会計の拡張機能の ID。 */
 export const ACCOUNTING_EXTENSION_ID = 'accounting';
 
-/** メニュー・画面の題・拡張機能の一覧に出す名前。正式版にするまで、評価用だと分かる名前にする（第58.28節、ADR-0191）。 */
-export const ACCOUNTING_NAME = '会計（ベータ版・評価用）';
+/**
+ * メニュー・画面の題・拡張機能の一覧に出す名前。正式版にするまで、評価用だと分かる名前にする（第58.28節、ADR-0191）。
+ * 個人事業会計と取り違えないよう「法人会計」と呼ぶ（第58.28節）。
+ */
+export const ACCOUNTING_NAME = '法人会計（ベータ版・評価用）';
 
-/** 個人事業の会計の拡張機能の ID（第61章、ADR-0194）。帳簿の部品と設定（`accounting`）は会計と共通で、会社の事業の形態で分かれる。 */
+/** 個人事業会計の拡張機能の ID（第61章、ADR-0194）。帳簿の部品と設定（`accounting`）は会計と共通で、会社の事業の形態で分かれる。 */
 export const SOLE_ACCOUNTING_EXTENSION_ID = 'sole-accounting';
 
-/** 個人事業の会計の、メニュー・画面の題・拡張機能の一覧に出す名前（第61.3節）。 */
-export const SOLE_ACCOUNTING_NAME = '個人事業の会計（ベータ版・評価用）';
+/** 個人事業会計の、メニュー・画面の題・拡張機能の一覧に出す名前（第61.3節）。 */
+export const SOLE_ACCOUNTING_NAME = '個人事業会計（ベータ版・評価用）';
 
 /** 事業の形態（第61.3節）。会社の情報に 1 か所で持ち、どちらの会計を有効にしたかで決まる。 */
 export type BkForm = 'corporation' | 'sole';
@@ -229,7 +232,7 @@ export interface AccountingSettings {
   taxMethod: 'included' | 'excluded' | null;
   /** 給与の合計をつなぐか。人事の担当だけが入れられる（第58.5節、Q-545） */
   payroll: { linked: boolean; by: string | null; at: string | null };
-  /** 個人事業の会計だけで使う設定（第61章）。前の版で保存した設定には無いので、引くときは既定と重ねる */
+  /** 個人事業会計だけで使う設定（第61章）。前の版で保存した設定には無いので、引くときは既定と重ねる */
   sole?: BkSoleSettings;
 }
 

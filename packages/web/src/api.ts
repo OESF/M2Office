@@ -551,7 +551,7 @@ async function saveExport(path: string, input: object, fallback: string): Promis
 /** 帳簿の画面の初めに読むもの（第58章）。 */
 export interface AccountingOverview {
   roles: { officer: boolean; viewer: boolean; admin: boolean; hr: boolean };
-  /** 会社の事業の形態（会計か、個人事業の会計か。第61.3節） */
+  /** 会社の事業の形態（会計か、個人事業会計か。第61.3節） */
   form?: 'corporation' | 'sole';
   settings: AccountingSettings;
   /** 見本の帳簿の印（第58.29節）。本物の帳簿では `null` */
@@ -2710,7 +2710,7 @@ export const api = {
     soleChecks: (year?: number) => call<{ checks: BkSoleChecks }>(`/accounting/sole/checks${year ? `?year=${year}` : ''}`),
     soleStatement: (year?: number) => call<{ statement: BkSoleStatementView }>(`/accounting/sole/statement${year ? `?year=${year}` : ''}`),
     answerSole: (year: number, answers: Partial<BkSoleAnswers>) => call<{ statement: BkSoleStatementView }>('/accounting/sole/statement', { method: 'PUT', body: JSON.stringify({ year, answers }) }),
-    soleFile: (year: number) => saveExport('/v1/accounting/sole/statement/file', { year }, '決算書'),
+    soleFile: (year: number, format: 'csv' | 'pdf' = 'csv') => saveExport('/v1/accounting/sole/statement/file', { year, format }, '決算書'),
     saveSettings: (input: Record<string, unknown>) => call<{ settings: AccountingSettings }>('/accounting/settings', { method: 'PUT', body: JSON.stringify(input) }),
     setPayroll: (linked: boolean, confirmed = false) => call<{ linked?: boolean; confirm?: string }>('/accounting/payroll', { method: 'PUT', body: JSON.stringify({ linked, confirmed }) }),
     sync: () => call<{ added: number; message: string }>('/accounting/sync', { method: 'POST', body: '{}' }),

@@ -80,7 +80,7 @@ type Fail = { error: string };
 /** その人にできること。`officer` は経理の担当、`viewer` は試算表と経営の相談を見るだけ、`admin` は担当を決めるだけ、`hr` は給与をつなぐだけ。 */
 export interface BkRoles {
   officer: boolean; viewer: boolean; admin: boolean; hr: boolean;
-  /** 会社の事業の形態（会計か、個人事業の会計か。第61.3節）。画面の場所と、出す部分を分ける */
+  /** 会社の事業の形態（会計か、個人事業会計か。第61.3節）。画面の場所と、出す部分を分ける */
   form: BkForm;
 }
 
@@ -113,8 +113,8 @@ const VIEW_ONLY = '帳簿を見られるのは、経理の担当と、担当が�
 /** 見本の帳簿の間、書き出しと PDF に出す会社名（第58.29節）。 */
 const SAMPLE_COMPANY = '見本の帳簿（架空の会社）';
 const NO_START = '先に「設定」で、帳簿を付け始める月を決めてください';
-/** 個人事業の会計で、まだ作っていない部分（第61.18節の段 3）。法人の計算を個人事業に当てない */
-const SOLE_LATER = '個人事業の会計では、所得税の申告・税の見込み・期限の知らせはまだ使えません。これから作ります（段 3）';
+/** 個人事業会計で、まだ作っていない部分（第61.18節の段 3）。法人の計算を個人事業に当てない */
+const SOLE_LATER = '個人事業会計では、所得税の申告・税の見込み・期限の知らせはまだ使えません。これから作ります（段 3）';
 const NOT_FOUND = '仕訳が見つかりません';
 /** AI に尋ねられなかった行の印。次の取り込みで、もう一度尋ねる。 */
 const AI_FAILED = 'AI に尋ねられませんでした';
@@ -232,7 +232,7 @@ export class AccountingService {
     this.corporate = new CorporateReturns({ ...returnDeps, open: corporateOnly(officerOpen) });
     this.sole = new AccountingSole({
       store: deps.store, closing: this.closing, now: this.now, record,
-      open: async (who) => { const c = await officerOpen(who); return 'error' in c || c.form === 'sole' ? c : { error: '個人事業の会計で使います' }; },
+      open: async (who) => { const c = await officerOpen(who); return 'error' in c || c.form === 'sole' ? c : { error: '個人事業会計で使います' }; },
     });
     this.outlook = new AccountingOutlook({
       store: deps.store, closing: this.closing, now: this.now, llmFor: deps.llmFor, cashAccounts: (c) => this.cashAccounts(c),
@@ -285,7 +285,7 @@ export class AccountingService {
     const settings = await this.deps.repo.getTenantSettings(tenantId);
     if (!settings.accounting.enabled) return null;
     const groups = await this.deps.repo.listUserGroupIds(tenantId, userId);
-    // 利用範囲は、会社の事業の形態の会計（会計か個人事業の会計）のものを見る（第61.3節）
+    // 利用範囲は、会社の事業の形態の会計（会計か個人事業会計）のものを見る（第61.3節）
     return canUseAgent(settings.access, bkExtensionOf(settings.company.businessForm), userId, groups) ? settings.accounting : null;
   }
 
@@ -378,7 +378,7 @@ export class AccountingService {
 
   private async notify(tenantId: string, userIds: string[], title: string, body: string): Promise<void> {
     const { repo } = this.deps;
-    // 個人事業の会社では、知らせのリンクを個人事業の会計の画面にする（第61.3節）
+    // 個人事業の会社では、知らせのリンクを個人事業会計の画面にする（第61.3節）
     if ((await this.form(tenantId)) === 'sole') body = body.replaceAll('](/accounting', '](/sole-accounting');
     for (const userId of [...new Set(userIds)]) {
       const user = await repo.findUserById(tenantId, userId);
@@ -1408,7 +1408,7 @@ export class AccountingService {
    */
   async setShare(who: BkUser, input: { accountId?: unknown; party?: unknown; label?: unknown; businessPct?: unknown; business?: unknown; total?: unknown; basis?: unknown; fromYear?: unknown }): Promise<Fail | { share: BkShare }> {
     if (!(await this.isOfficer(who))) return { error: OFFICER_ONLY };
-    if ((await this.form(who.tenantId)) !== 'sole') return { error: '按分は、個人事業の会計で使います' };
+    if ((await this.form(who.tenantId)) !== 'sole') return { error: '按分は、個人事業会計で使います' };
     const accounts = await this.accountsOf(who.tenantId);
     const num = (v: unknown) => (typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN);
     const pct = input.businessPct !== undefined && input.businessPct !== null && input.businessPct !== '' ? num(input.businessPct) : sharePct(num(input.business), num(input.total));

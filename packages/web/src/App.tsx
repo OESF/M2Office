@@ -554,7 +554,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
     ...(me.reception ? [{ id: RECEPTION_EXTENSION_ID, name: '受付', description: '来訪者を AI が迎え、担当者にすぐ知らせる。来訪の予定と記録', icon: 'users' as IconName, agent: null }] : []),
     // 会計（仕様書 第58章）。経理の担当と、担当が許した人、担当を決める管理者、給与をつなぐ人事の担当にだけ出す
     ...(me.accounting && me.accounting.form !== 'sole' ? [{ id: ACCOUNTING_EXTENSION_ID, name: ACCOUNTING_NAME, description: '明細・請求書・経費から帳簿を付け、月ごとに締めて、数字から経営を考える', icon: 'sheet' as IconName, agent: null }] : []),
-    // 個人事業の会計（第61章）。帳簿は会計と同じで、会社の事業の形態でどちらか一方だけを出す
+    // 個人事業会計（第61章）。帳簿は会計と同じで、会社の事業の形態でどちらか一方だけを出す
     ...(me.accounting?.form === 'sole' ? [{ id: SOLE_ACCOUNTING_EXTENSION_ID, name: SOLE_ACCOUNTING_NAME, description: '明細・請求書から事業の帳簿を付け、按分して月ごとに締め、数字から経営を考える', icon: 'sheet' as IconName, agent: null }] : []),
     // 経費の精算（仕様書 第57章）。会社で入れていて利用範囲の人にだけ出す
     ...(me.expenses ? [{ id: EXPENSES_EXTENSION_ID, name: '経費の精算', description: '立替えを領収書の写真や駅の名前から入れ、確かめて、会計に渡す', icon: 'sheet' as IconName, agent: null }] : []),
@@ -1362,8 +1362,8 @@ const VIEW_LABELS: Record<string, string> = {
   reception: '受付',
   expenses: '経費の精算',
   crm: '顧客管理',
-  accounting: '会計',
-  soleAccounting: '個人事業の会計',
+  accounting: '法人会計',
+  soleAccounting: '個人事業会計',
   subsidies: '補助金・助成金',
   siteUpdates: 'サイトの更新',
   decisions: '意思決定支援',

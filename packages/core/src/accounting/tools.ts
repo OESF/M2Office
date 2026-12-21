@@ -25,7 +25,7 @@ export interface AccountingToolContext {
 /** 帳簿の画面の場所（秘書の答えに添える）。 */
 export const ACCOUNTING_PATH = '/accounting';
 
-/** 個人事業の会計の画面の場所（第61.3節）。答えの `path` は、会社の事業の形態に合わせて置き換える。 */
+/** 個人事業会計の画面の場所（第61.3節）。答えの `path` は、会社の事業の形態に合わせて置き換える。 */
 export const SOLE_ACCOUNTING_PATH = '/sole-accounting';
 
 const UNAVAILABLE = { available: false, reason: '会計は使えません（会社で切っているか、帳簿を見られる人ではありません）' };
@@ -396,7 +396,7 @@ export const accountingShare: Tool = {
   name: 'accounting.share',
   risk: 'write-internal',
   activityLabel: '按分を決めています',
-  helpText: '家賃・電気・車・電話など、事業と暮らしの両方に使うものの按分を、根拠と一緒に決めます（個人事業の会計だけ）',
+  helpText: '家賃・電気・車・電話など、事業と暮らしの両方に使うものの按分を、根拠と一緒に決めます（個人事業会計だけ）',
   description: '個人事業で、事業と暮らしの両方に使う支払い（自宅の家賃・電気・ガス・水道・火災保険・固定資産税、自家用車のガソリン・保険・自動車税、携帯電話・インターネット）の按分を決める。'
     + 'account は科目の名前、label は呼び方（「自宅の電気」）、party は相手の言葉（その相手の支払いだけを按分するとき。省けば科目のすべて）。'
     + '割合は、根拠の量 business（事業に使う面積・距離・時間）と total（全体の量。同じ単位）を渡せばプログラムが計算する。言われた割合しか無ければ business_pct。'
@@ -414,7 +414,7 @@ export const accountingShare: Tool = {
     if (!service || !(await service.roles(who(ctx)))?.officer) return UNAVAILABLE;
     const o = await service.overview(who(ctx));
     if ('error' in o) return { available: false, reason: o.error };
-    if (o.form !== 'sole') return { available: false, reason: '按分は、個人事業の会計で使います' };
+    if (o.form !== 'sole') return { available: false, reason: '按分は、個人事業会計で使います' };
     const name = norm(str(args['account']));
     const list = o.accounts.filter((a) => a.active && (a.section === 'sga' || a.section === 'cogs' || a.section === 'other-expense'));
     const a = list.find((x) => norm(x.name) === name) ?? (name.length >= 2 && list.filter((x) => norm(x.name).includes(name)).length === 1 ? list.find((x) => norm(x.name).includes(name)) : undefined);
@@ -434,7 +434,7 @@ export const accountingSoleChecks: Tool = {
   name: 'accounting.sole_checks',
   risk: 'read',
   activityLabel: '個人事業の帳簿を確かめています',
-  helpText: '按分の要りそうな支払いや、源泉所得税・家族の給与で確かめることを一覧にします（個人事業の会計だけ）',
+  helpText: '按分の要りそうな支払いや、源泉所得税・家族の給与で確かめることを一覧にします（個人事業会計だけ）',
   description: '個人事業の帳簿で確かめることを返す。hints は按分が要りそうでまだ決めていない支払いで、question をそのまま事業主に聞き、答えを accounting.share で残す（1 度に 1 つずつ聞く。店舗や事務所を自宅と別に借りているなら按分しない＝business_pct 100 で残す）。'
     + 'recheck は前の年の按分で、変わったかを 1 度だけ確かめるもの。withholding は報酬から引かれた源泉所得税の相手ごとの年の合計で、事業主が支払調書を見せたら額を見比べ、違えば伝える（帳簿の額で申告できる）。'
     + 'payer は給与を払っていて、弁護士・税理士などへの報酬から源泉徴収が要りそうな支払い（払う側。翌月 10 日までに納める）。family は専従者給与が届け出た額を超えた月（超えた分は事業主貸にした）。family_undeclared が true なら、届け出た月の額と賞与の額を聞き、accounting.sole_settings で残す',
@@ -470,7 +470,7 @@ export const accountingSoleSettings: Tool = {
   name: 'accounting.sole_settings',
   risk: 'write-internal',
   activityLabel: '個人事業の設定を残しています',
-  helpText: '青色申告か白色申告かと、家族の従業員の給与で届け出た額を残します（個人事業の会計だけ）',
+  helpText: '青色申告か白色申告かと、家族の従業員の給与で届け出た額を残します（個人事業会計だけ）',
   description: '個人事業の、青色申告か白色申告か（filing: blue か white）と、税務署に届け出た青色事業専従者給与（family: 名前・続柄・月の給与・賞与 1 回の額）を残す。'
     + 'family を渡すと、家族の従業員の一覧をまるごと置き換える（足すときは、いまの人も含めて渡す）。額が言われていなければ推測せず聞く。'
     + '白色申告では家族の給与は経費にならず、決算書で専従者控除（配偶者 86 万円・ほか 50 万円まで）になる',
@@ -482,7 +482,7 @@ export const accountingSoleSettings: Tool = {
   async invoke(args, ctx) {
     const service = ctx.accounting?.service;
     if (!service || !(await service.roles(who(ctx)))?.officer) return UNAVAILABLE;
-    if ((await service.form(ctx.tenantId)) !== 'sole') return { available: false, reason: 'この設定は、個人事業の会計で使います' };
+    if ((await service.form(ctx.tenantId)) !== 'sole') return { available: false, reason: 'この設定は、個人事業会計で使います' };
     const patch: Record<string, unknown> = {};
     if (args['filing'] !== undefined) patch['filing'] = args['filing'];
     if (args['family'] !== undefined) patch['family'] = args['family'];
@@ -495,7 +495,7 @@ export const accountingSoleSettings: Tool = {
 
 /**
  * 見本の帳簿（第58.29節）のときに、答えに「見本」と付ける。本物の帳簿では何も変えない。
- * 個人事業の会社では、答えの画面の場所を個人事業の会計のものにする（第61.3節）。
+ * 個人事業の会社では、答えの画面の場所を個人事業会計のものにする（第61.3節）。
  */
 function withSample(t: Tool): Tool {
   return {

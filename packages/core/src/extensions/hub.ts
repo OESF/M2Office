@@ -52,7 +52,7 @@ import { tableTools } from '../extension-tables/tools.js';
 export const BUILTIN_EXTENSIONS: {
   pkg: ExtensionPackage; section: BuiltinSection;
   /** 評価のためのベータ版。どの会社でも使えるが、体験版の会社にははじめから入れない（第58.28節） */ beta?: true;
-  /** 同じ区分を使う拡張のうち、この事業の形態の会社でだけ入っているとみなすもの（会計と個人事業の会計。第61.3節） */ form?: 'corporation' | 'sole';
+  /** 同じ区分を使う拡張のうち、この事業の形態の会社でだけ入っているとみなすもの（会計と個人事業会計。第61.3節） */ form?: 'corporation' | 'sole';
 }[] = [
   { pkg: CARDS_PACKAGE, section: 'cards' },
   { pkg: INVENTORY_PACKAGE, section: 'inventory' },
@@ -76,12 +76,12 @@ export const BUILTIN_EXTENSIONS: {
   { pkg: EXPENSES_PACKAGE, section: 'expenses' },
   // 第58.15節の条件がそろうまでは、評価のためのベータ版
   { pkg: ACCOUNTING_PACKAGE, section: 'accounting', beta: true, form: 'corporation' },
-  // 個人事業の会計は、会計と同じ設定と帳簿を使い、会社の事業の形態で分かれる（第61.3節、ADR-0194）
+  // 個人事業会計は、会計と同じ設定と帳簿を使い、会社の事業の形態で分かれる（第61.3節、ADR-0194）
   { pkg: SOLE_ACCOUNTING_PACKAGE, section: 'accounting', beta: true, form: 'sole' },
   { pkg: CRM_PACKAGE, section: 'crm' },
 ];
 
-/** その会社で、その内蔵の拡張が入っているか。会計と個人事業の会計は、入り切りに加えて事業の形態で分かれる（第61.3節）。 */
+/** その会社で、その内蔵の拡張が入っているか。会計と個人事業会計は、入り切りに加えて事業の形態で分かれる（第61.3節）。 */
 export function builtinOn(settings: TenantSettings, b: Pick<(typeof BUILTIN_EXTENSIONS)[number], 'section' | 'form'>): boolean {
   return settings[b.section].enabled === true && (!b.form || settings.company.businessForm === b.form);
 }
@@ -109,7 +109,7 @@ export function unmetRequirements(requires: ExtensionRequires | undefined, setti
   for (const id of requires?.businesses ?? []) {
     const b = BUILTIN_EXTENSIONS.find((x) => x.pkg.manifest.id === id);
     if (!b) out.push(`この M2Office に無い拡張機能（${id}）`);
-    // 会計の道具は、個人事業の会計でも同じに動く。会計を前提にするクルーは、どちらの会計でも使える（第61.3節）
+    // 会計の道具は、個人事業会計でも同じに動く。会計を前提にするクルーは、どちらの会計でも使える（第61.3節）
     else if (!(b.form === 'corporation' ? settings[b.section].enabled : builtinOn(settings, b))) out.push(`${b.pkg.manifest.name}（拡張機能）`);
   }
   for (const kind of requires?.connections ?? []) {

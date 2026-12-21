@@ -1,5 +1,5 @@
 /**
- * @file 個人事業の会計の段 1 の残りと段 2 の単体テスト（仕様書 第61.7〜61.10節）。確かめの一覧・専従者給与の上限・
+ * @file 個人事業会計の段 1 の残りと段 2 の単体テスト（仕様書 第61.7〜61.10節）。確かめの一覧・専従者給与の上限・
  * 減価償却の方法と事業に使う割合・資産を売った損益・消費税の期限・青色申告決算書と収支内訳書の欄・決算の項目。
  */
 
@@ -212,8 +212,13 @@ test('個人事業の決算と決算書: 項目は 6 つ（役員の報酬・交
   assert.equal(f(v, 1, '①'), 3_010_000);
   const saved = ok(await s.service.sole.answer(me, 2026, { etax: false, notes: '4 月に事務所を移した' })).statement;
   assert.deepEqual([saved.answers.etax, saved.answers.notes], [false, '4 月に事務所を移した']);
-  const file = ok(await s.service.sole.csv(me, 2026));
+  const file = ok(await s.service.sole.file(me, 2026));
   assert.match(file.name, /青色申告決算書.*_下書き\.csv$/);
+  // 控えの PDF: 作成コーナーへ写すときに横に置く紙。中身は PDF の頭で始まる
+  const pdf = ok(await s.service.sole.file(me, 2026, 'pdf'));
+  assert.match(pdf.name, /青色申告決算書.*_下書き_控え\.pdf$/);
+  assert.equal(new TextDecoder().decode(pdf.bytes.slice(0, 5)), '%PDF-');
+  assert.match(String((await s.service.sole.file(me, 2026, 'xtx') as { error?: string }).error), /ファイルの形/);
   assert.match(String((await s.service.corporate.view(me) as { error?: string }).error), /個人事業/);
   assert.match(String((await s.service.sole.statement({ tenantId: 't1', userId: 'nobody' }) as { error?: string }).error), /経理の担当/);
   // 設定: 青色か白色かと、届け出た額

@@ -19,7 +19,7 @@ const num = (n: number) => n.toLocaleString('ja-JP');
 /** 個人事業の消費税で作れるファイル（個人の e-Tax のファイルは、所得税の申告と一緒に作る。第61.18節の段 3）。 */
 const SOLE_FORMATS = { pdf: BK_RETURN_FORMATS.pdf } as const;
 
-/** 申告の画面（経理の担当だけ）。法人税と消費税を切り替える。個人事業の会計では消費税だけ。 */
+/** 申告の画面（経理の担当だけ）。法人税と消費税を切り替える。個人事業会計では消費税だけ。 */
 export function AccountingReturn({ o, changeKey, onTab, sole }: { o: AccountingOverview; changeKey: string; onTab: (t: AccountingTab) => void; sole?: boolean }) {
   const [tax, setTax] = useState<'corporate' | 'consumption'>('corporate');
   const key = `${changeKey}|${o.open}`;
@@ -61,7 +61,7 @@ function Consumption({ o, changeKey, onTab, sole }: { o: AccountingOverview; cha
             )
           )}
           <Answers v={v} accounts={o.accounts} save={save} saveClosing={saveClosing} sole={sole} />
-          <FilerSection v={v} busy={busy} run={run} />
+          <FilerSection v={v} busy={busy} run={run} sole={sole} />
           {v.sheets.length > 0 && <SheetList sheets={v.sheets} strong="26" extra={{ title: '帳簿から集めた額', body: <Sources v={v} accounts={o.accounts} /> }} />}
         </>
       )}
@@ -89,7 +89,7 @@ function Answers({ v, accounts, save, saveClosing, sole }: { v: BkReturnView; ac
       <h3>確かめること</h3>
       <div className="exp-grid">
         {!a.noBase && <YenInput label={sole ? '2 年前の課税売上高（税抜きの円）' : '2 つ前の年度の課税売上高（税抜きの円）'} value={a.baseSales ?? v.baseFromBooks} onSave={(baseSales) => save({ baseSales })} />}
-        {v.founded && <label>設立の日<input type="date" value={a.foundedOn ?? ''} min={`${v.from}-01`} onChange={(e) => save({ foundedOn: e.target.value || null })} /></label>}
+        {v.founded && <label>{sole ? '事業を始めた日' : '設立の日'}<input type="date" value={a.foundedOn ?? ''} min={`${v.from}-01`} onChange={(e) => save({ foundedOn: e.target.value || null })} /></label>}
         {v.interim.national + v.interim.local > 0 && <LocalInterim v={v} saveClosing={saveClosing} />}
       </div>
       <label className="exp-check"><input type="checkbox" checked={a.noBase} onChange={(e) => save({ noBase: e.target.checked })} />{sole ? '2 年前は、まだ事業をしていなかった' : '2 つ前の年度は、まだ会社が無かった'}</label>

@@ -1,7 +1,7 @@
 /**
  * @file 会計の画面（仕様書 第58章）。口座/カード/現金・伝票入力・確認待ち・月の締め・決算・申告・帳簿・年度の見込み・経営の相談・書き出し・設定。
  *
- * 個人事業の会計（第61章）も同じ画面で、法人だけの部分（法人税の申告・年度の見込み）の代わりに「按分」と「決算書」を出す。申告は消費税だけ。
+ * 個人事業会計（第61章）も同じ画面で、法人だけの部分（法人税の申告・年度の見込み）の代わりに「按分」と「決算書」を出す。申告は消費税だけ。
  * 月を締めるのは、経理の担当がこの画面で押したときだけ（お金の確定。第9.4.0節）。説明文は常に出さない（原則 u11）が、ベータ版であることだけはどのタブでも出す（第58.28節）。
  */
 
@@ -23,10 +23,10 @@ import { ExpenseNoteText, today, yen, type ExpenseNote } from './ExpenseForm.js'
 /** 帳簿の画面のタブ。 */
 export type AccountingTab = 'slip' | 'review' | 'close' | 'closing' | 'statement' | 'return' | 'books' | 'outlook' | 'advice' | 'export' | 'settings' | 'shares';
 
-/** 法人だけのタブ（個人事業の会計では出さない。第61.18節）。 */
+/** 法人だけのタブ（個人事業会計では出さない。第61.18節）。 */
 const CORPORATE_TABS: ReadonlySet<AccountingTab | null> = new Set(['outlook']);
 
-/** 会計の画面。`sole` なら個人事業の会計の場所から開いた。出す部分は会社の事業の形態で決める。 */
+/** 会計の画面。`sole` なら個人事業会計の場所から開いた。出す部分は会社の事業の形態で決める。 */
 export function Accounting({ tab, onTab, changeKey, onDebate, sole }: {
   tab: AccountingTab | null; onTab: (tab: AccountingTab | null) => void; changeKey: string; sole?: boolean;
   /** 意思決定支援を使えるときに、「討論にかける」で始めた相談を開く */

@@ -1,12 +1,12 @@
 /**
- * @file 個人事業の会計の「決算書」（仕様書 第61.10節）。帳簿から作った青色申告決算書か収支内訳書の欄を、様式の番号と一緒に見る画面。
+ * @file 個人事業会計の「決算書」（仕様書 第61.10節）。帳簿から作った青色申告決算書か収支内訳書の欄を、様式の番号と一緒に見る画面。
  *
  * 決算書は保存せず、開くたびに帳簿から計算する。ここで残すのは、e-Tax で送るか・優良な電子帳簿か・特殊事情だけ。
  * 欄の値は CSV に書き出し、確定申告書等作成コーナーや会計の書類に写す。M2Office はどこにも送らない。
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { BK_SOLE_LIMITS, type BkSoleAnswers, type BkSolePage, type BkSoleStatementView, type BkSoleTable } from '@m2office/shared';
+import { BK_RETURN_FORMATS, BK_SOLE_LIMITS, type BkSoleAnswers, type BkSolePage, type BkSoleStatementView, type BkSoleTable } from '@m2office/shared';
 import type { AccountingTab } from './Accounting.js';
 import { api, describeError, type AccountingOverview } from './api.js';
 import { ExpenseNoteText, today, yen, type ExpenseNote } from './ExpenseForm.js';
@@ -27,9 +27,9 @@ export function AccountingSoleStatement({ o, changeKey, onTab }: { o: Accounting
     setBusy(true);
     try { setV((await api.accounting.answerSole(v.year, patch)).statement); setNote(null); } catch (e) { setNote({ kind: 'error', text: describeError(e, '保存できませんでした') }); } finally { setBusy(false); }
   };
-  const write = async () => {
+  const write = async (format: 'csv' | 'pdf') => {
     setBusy(true);
-    try { const { name } = await api.accounting.soleFile(v.year); setNote({ kind: 'ok', text: `「${name}」を作りました。` }); } catch (e) { setNote({ kind: 'error', text: describeError(e, '作れませんでした') }); } finally { setBusy(false); }
+    try { const { name } = await api.accounting.soleFile(v.year, format); setNote({ kind: 'ok', text: `「${name}」を作りました。` }); } catch (e) { setNote({ kind: 'error', text: describeError(e, '作れませんでした') }); } finally { setBusy(false); }
   };
   const first = Number((o.settings.startMonth ?? today()).slice(0, 4));
   const years = Array.from({ length: Math.max(1, Number(today().slice(0, 4)) - first + 1) }, (_, k) => first + k).reverse();
@@ -42,7 +42,8 @@ export function AccountingSoleStatement({ o, changeKey, onTab }: { o: Accounting
         <span className="exp-name">{v.title}</span>
         <span className="muted small">{v.ready ? '' : '下書き'}</span>
         <span className="grow" />
-        <button className="btn ghost small" disabled={busy} onClick={() => void write()}>CSV に書き出す</button>
+        <button className="btn ghost small" disabled={busy} onClick={() => void write('pdf')}>{BK_RETURN_FORMATS.pdf}</button>
+        <button className="btn ghost small" disabled={busy} onClick={() => void write('csv')}>CSV に書き出す</button>
       </div>
       <ExpenseNoteText note={note} />
       {v.left.length > 0 && (

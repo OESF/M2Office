@@ -45,7 +45,7 @@ export type Route =
   /** お客様との関係（仕様書 第60章）。`tab` は商談（deals）・フォロー（followups）。`accountId` があればお客様 1 件。 */
   | { kind: 'crm'; tab: 'deals' | 'followups' | null; accountId: string | null }
   | { kind: 'accounting'; tab: 'slip' | 'review' | 'close' | 'closing' | 'return' | 'books' | 'outlook' | 'advice' | 'export' | 'settings' | null }
-  /** 個人事業の会計（仕様書 第61章）。帳簿は会計と同じで、法人だけの部分（決算・申告・見込み）の代わりに按分（shares）がある。 */
+  /** 個人事業会計（仕様書 第61章）。帳簿は会計と同じで、法人だけの部分（決算・申告・見込み）の代わりに按分（shares）がある。 */
   | { kind: 'soleAccounting'; tab: SoleAccountingTab | null }
   /** 補助金・助成金の案内（仕様書 第39章）。 */
   | { kind: 'subsidies' }
@@ -78,9 +78,9 @@ function segments(pathname: string): string[] {
 
 const id = (v: string | undefined) => (v !== undefined && ID.test(v) ? v : null);
 
-/** 個人事業の会計のタブ（第61.3節）。 */
+/** 個人事業会計のタブ（第61.3節）。 */
 export const SOLE_ACCOUNTING_TABS = ['slip', 'review', 'close', 'closing', 'statement', 'return', 'books', 'shares', 'advice', 'export', 'settings'] as const;
-/** 個人事業の会計のタブの名前。 */
+/** 個人事業会計のタブの名前。 */
 export type SoleAccountingTab = typeof SOLE_ACCOUNTING_TABS[number];
 
 /**

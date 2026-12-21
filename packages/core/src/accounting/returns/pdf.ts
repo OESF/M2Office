@@ -5,7 +5,7 @@
  */
 
 import { PDFDocument } from 'pdf-lib';
-import { BK_LEVY_LABELS, bkBoxNo, type BkAccount, type BkCorpView, type BkLevies, type BkReturnView } from '@m2office/shared';
+import { BK_LEVY_LABELS, bkBoxNo, type BkAccount, type BkCorpView, type BkLevies, type BkReturnView, type BkSoleStatementView } from '@m2office/shared';
 import { embedJapaneseFonts } from '../../files/pdf-render.js';
 import { TablePdf } from '../export.js';
 import { detailSheets } from './corporate-details.js';
@@ -37,6 +37,48 @@ export async function returnPdf(v: BkReturnView, accounts: BkAccount[], now: Dat
   doc.start('帳簿から集めた額', sub);
   doc.table('帳簿から集めた額', sub, ['', '科目', '税率', '税込の額', '行の数'], v.sources.map((s) => ({ cells: [s.label, names.get(s.accountId) ?? '', s.rate ? `${s.rate}%` : '', num(s.amount), String(s.count)] })), [150, 173, 50, 100, 50], 2, 8);
   if (v.notes.length > 0) doc.text('帳簿から集めた額', sub, ['', ...v.notes.map((n) => `・${n}`)], 8.5);
+  return pdf.save();
+}
+
+/**
+ * 個人事業の決算書（青色申告決算書か収支内訳書）の控えの PDF を作る（仕様書 第61.11節）。
+ *
+ * 欄の番号は税務署の様式と同じにし、作成コーナーへ写すときに横に置いて読めるようにする。税務署の様式ではないので、提出には使えない。
+ */
+export async function soleStatementPdf(v: BkSoleStatementView, now: Date): Promise<Uint8Array> {
+  const pdf = await PDFDocument.create();
+  const { font, fit } = await embedJapaneseFonts(pdf);
+  const { font: bold } = await embedJapaneseFonts(pdf, 'bold');
+  const made = new Date(now.getTime() + 9 * 3_600_000).toISOString().slice(0, 10);
+  const doc = new TablePdf(pdf, font, bold, fit, [595, 842], `決算書の控えです。この紙は提出に使えません。欄の番号は税務署の様式と同じです。${made} に M2Office で作成`);
+  const sub = `${v.from} から ${v.to} まで　単位: 円`;
+  const title = `${v.title}${v.ready ? '' : '（下書き）'}`;
+  doc.start(title, sub);
+  const head = [`所得金額: ${num(v.income)} 円`, ...(v.filing === 'blue' ? [`青色申告特別控除: ${num(v.deduction.amount)} 円（${v.deduction.why}）`] : [])];
+  doc.text(title, sub, head, 10);
+  if (v.left.length > 0) doc.text(title, sub, ['', 'まだ終わっていないこと', ...v.left.map((t) => `・${t}`)], 9);
+  if (v.notes.length > 0) doc.text(title, sub, ['', ...v.notes.map((n) => `・${n}`)], 8.5);
+  for (const p of v.pages) {
+    // ページの名前は長いので、題は番号だけにし、名前は小さい字の行に置く（ベータ版の印と重ならないように）
+    const t = `${p.no} ページ`;
+    const ps = `${p.title}　${sub}`;
+    doc.start(t, ps);
+    // 様式の空いた欄（科目を書き足すところ）は、額が無ければ載せない
+    const fields = p.fields.filter((f) => f.label || f.amount !== 0);
+    if (fields.length > 0) doc.table(t, ps, ['欄', '項目', '金額'], fields.map((f) => ({ cells: [plain(f.no), plain(f.label), f.no ? num(f.amount) : ''] })), [40, 373, 110], 2, 9);
+    for (const tb of p.tables) {
+      if (tb.rows.length === 0 && !tb.total) continue;
+      doc.text(t, ps, ['', tb.title], 9.5);
+      // 名前の列を左に寄せ、金額の列を右に並べる。金額の列は狭く、名前の列は残りの幅を分ける
+      const text = tb.columns.filter((c) => !c.money);
+      const money = tb.columns.filter((c) => c.money);
+      const order = [...text, ...money];
+      const rest = Math.max(60, (523 - money.length * 72) / Math.max(1, text.length));
+      const w = [...text.map(() => rest), ...money.map(() => 72)];
+      const cell = (x: string | number | null | undefined, m?: boolean) => (x === null || x === undefined ? '' : m && typeof x === 'number' ? num(x) : plain(String(x)));
+      doc.table(t, ps, order.map((c) => c.label), [...tb.rows.map((r) => ({ cells: order.map((c) => cell(r[c.key], c.money)) })), ...(tb.total ? [{ cells: order.map((c) => cell(tb.total![c.key], c.money)), strong: true }] : [])], w, text.length, 7.5);
+    }
+  }
   return pdf.save();
 }
 

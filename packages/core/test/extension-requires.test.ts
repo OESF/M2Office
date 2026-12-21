@@ -242,7 +242,7 @@ test('作るときの一覧に会社の接続の読む道具を入れ、承認�
   assert.deepEqual(view.missingToolsOf(view.allAgents.find((a) => a.id === agent.id)!), ['acct.list_invoices']);
 });
 
-test('会計と個人事業の会計は、評価のためのベータ版だと分かる名前で、どの会社の一覧にも出る（第58.28節・第61.3節）', async () => {
+test('会計と個人事業会計は、評価のためのベータ版だと分かる名前で、どの会社の一覧にも出る（第58.28節・第61.3節）', async () => {
   assert.deepEqual(BUILTIN_EXTENSIONS.filter((b) => b.beta).map((b) => b.pkg.manifest.id), ['accounting', 'sole-accounting']);
   const repo = {
     listInstalledExtensions: async () => [], listDisabledConnectorTools: async () => [], listPrivateExtensions: async () => [],

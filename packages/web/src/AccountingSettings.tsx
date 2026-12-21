@@ -2,7 +2,7 @@
  * @file 会計の設定の画面（仕様書 第58.12節・第58.13節）。付け始める月と消費税・始めの残高・科目・覚え・見られる人・給与をつなぐ。
  *
  * 経理の担当でない管理者には「経理の担当」だけ、人事の担当には「給与をつなぐ」だけを出す。
- * 個人事業の会計では、青色申告か白色申告かと、届け出た青色事業専従者給与も入れる（第61.9節）。
+ * 個人事業会計では、青色申告か白色申告かと、届け出た青色事業専従者給与も入れる（第61.9節）。
  */
 
 import { useCallback, useEffect, useState } from 'react';
@@ -42,7 +42,9 @@ function Basics({ o, onSaved }: { o: AccountingOverview; onSaved: () => void }) 
   return (
     <form className="card exp-form" onSubmit={(e) => e.preventDefault()}>
       <h3>始め方</h3>
-      {!o.ready && <p className="small">中小の法人のための会計です。外貨・工事の原価・部門ごとの計算には、まだ対応していません。はじめの 3 か月は、いまの会計と並べて付けて、数字が合うことを確かめてください。</p>}
+      {!o.ready && <p className="small">{o.form === 'sole'
+        ? '個人事業主のための会計です。年は 1 月から 12 月です。はじめの 3 か月は、いまの帳簿と並べて付けて、数字が合うことを確かめてください。'
+        : '中小の法人のための会計です。外貨・工事の原価・部門ごとの計算には、まだ対応していません。はじめの 3 か月は、いまの会計と並べて付けて、数字が合うことを確かめてください。'}</p>}
       <div className="exp-grid">
         <label>付け始める月<input type="month" value={v.startMonth} max={today().slice(0, 7)} disabled={o.periods.length > 0} onChange={set('startMonth')} /><span className="muted small">年度の始めの月（{o.fiscalStartMonth} 月）からがおすすめです</span></label>
         <label>消費税<select value={v.taxpayer} onChange={set('taxpayer')}><option value="">分からない</option><option value="taxable">納めている（課税事業者）</option><option value="exempt">納めていない（免税事業者）</option></select></label>

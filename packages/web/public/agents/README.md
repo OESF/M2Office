@@ -89,7 +89,7 @@ agent01.png ～ agent80.png
 | 65 | 帳簿と経営の相談（`accounting:desk`） | 会計 |
 | 66 | お客様の相談（`crm:assist`） | 顧客管理 |
 | 67 | フォローのメール（`crm:followup-mail`） | 顧客管理 |
-| 68 | 事業の帳簿と経営の相談（`sole-accounting:desk`） | 個人事業の会計 |
+| 68 | 事業の帳簿と経営の相談（`sole-accounting:desk`） | 個人事業会計 |
 
 **未使用: 69〜80**
 

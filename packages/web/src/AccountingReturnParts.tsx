@@ -65,14 +65,14 @@ export function FileCard<F extends string>({ v, title, sum, children, formats, f
   );
 }
 
-/** 申告書に書く会社の情報（消費税と法人税で同じもの）。 */
-export function FilerSection({ v, busy, run }: { v: Filed; busy: boolean; run: (fn: () => Promise<string>) => Promise<boolean> }) {
+/** 申告書に書く会社の情報（消費税と法人税で同じもの）。個人事業では、法人番号・代表者・e-Tax の利用者識別番号を聞かない。 */
+export function FilerSection({ v, busy, run, sole = false }: { v: Filed; busy: boolean; run: (fn: () => Promise<string>) => Promise<boolean>; sole?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <section className="exp-month">
-      <div className="row wrap exp-bar"><h3>申告書に書く会社の情報</h3><span className="grow" />{!open && <button className="btn ghost small" onClick={() => setOpen(true)}>{v.filerGaps.length > 0 ? '入れる' : '直す'}</button>}</div>
-      {open ? <FilerForm v={v} busy={busy} onSave={(f) => void run(async () => { await api.accounting.saveFiler(f); setOpen(false); return '保存しました。'; })} onCancel={() => setOpen(false)} />
-        : <p className="small">{v.filer.name || '（名前なし）'}　{v.offices.find((x) => x.code === v.filer.taxOffice)?.name ?? '税務署は未定'}{v.filer.taxOffice && '税務署'}　{v.filer.representative}</p>}
+      <div className="row wrap exp-bar"><h3>{sole ? '申告書に書く情報' : '申告書に書く会社の情報'}</h3><span className="grow" />{!open && <button className="btn ghost small" onClick={() => setOpen(true)}>{v.filerGaps.length > 0 ? '入れる' : '直す'}</button>}</div>
+      {open ? <FilerForm v={v} busy={busy} sole={sole} onSave={(f) => void run(async () => { await api.accounting.saveFiler(f); setOpen(false); return '保存しました。'; })} onCancel={() => setOpen(false)} />
+        : <p className="small">{v.filer.name || '（名前なし）'}　{v.offices.find((x) => x.code === v.filer.taxOffice)?.name ?? '税務署は未定'}{v.filer.taxOffice && '税務署'}　{sole ? '' : v.filer.representative}</p>}
     </section>
   );
 }
@@ -150,7 +150,7 @@ export function SheetList({ sheets, strong, extra }: { sheets: BkReturnSheet[]; 
 const BLANK: BkRefundAccount = { kind: 'bank', bank: '', bankKind: 1, branch: '', branchKind: 2, deposit: 1, number: '', symbol: '' };
 
 /** 申告書に書く会社の情報を入れる欄。暗証番号は聞かない。 */
-function FilerForm({ v, busy, onSave, onCancel }: { v: Filed; busy: boolean; onSave: (f: Partial<BkFiler>) => void; onCancel: () => void }) {
+function FilerForm({ v, busy, onSave, onCancel, sole }: { v: Filed; busy: boolean; onSave: (f: Partial<BkFiler>) => void; onCancel: () => void; sole: boolean }) {
   const [f, setF] = useState(v.filer);
   const [office, setOffice] = useState(v.offices.find((x) => x.code === v.filer.taxOffice)?.name ?? '');
   const text = (k: 'name' | 'nameKana' | 'postalCode' | 'address' | 'phone' | 'representative' | 'representativeKana' | 'corporateNumber' | 'etaxId', label: string, max: number, o: { wide?: boolean; digits?: boolean } = {}) => (
@@ -163,15 +163,15 @@ function FilerForm({ v, busy, onSave, onCancel }: { v: Filed; busy: boolean; onS
     <form className="card exp-form" onSubmit={(e) => { e.preventDefault(); onSave({ ...f, taxOffice: found[0]?.code ?? '' }); }}>
       <div className="exp-grid">
         <label>税務署<input list="bk-offices" value={office} placeholder="麹町" onChange={(e) => setOffice(e.target.value)} aria-invalid={!!office && found.length === 0} /><datalist id="bk-offices">{v.offices.map((x) => <option key={x.code} value={x.name} />)}</datalist>{office && found.length === 0 && <span className="exp-warn small">一覧にある名前を選んでください</span>}</label>
-        {text('etaxId', 'e-Tax の利用者識別番号（16 桁）', 19, { digits: true })}
-        {text('corporateNumber', '法人番号（13 桁）', 13, { digits: true })}
-        {text('name', '会社の名前', 30)}
-        {text('nameKana', '会社の名前のフリガナ', 60)}
+        {!sole && text('etaxId', 'e-Tax の利用者識別番号（16 桁）', 19, { digits: true })}
+        {!sole && text('corporateNumber', '法人番号（13 桁）', 13, { digits: true })}
+        {text('name', sole ? '名前' : '会社の名前', 30)}
+        {text('nameKana', sole ? '名前のフリガナ' : '会社の名前のフリガナ', 60)}
         {text('postalCode', '郵便番号', 8)}
-        {text('address', '会社の所在地', 100, { wide: true })}
+        {text('address', sole ? '納税地（住所か事業所）' : '会社の所在地', 100, { wide: true })}
         {text('phone', '電話番号', 20)}
-        {text('representative', '代表者の名前', 30)}
-        {text('representativeKana', '代表者のフリガナ', 60)}
+        {!sole && text('representative', '代表者の名前', 30)}
+        {!sole && text('representativeKana', '代表者のフリガナ', 60)}
       </div>
       <label className="exp-check"><input type="checkbox" checked={!!r} onChange={(e) => setF({ ...f, refund: e.target.checked ? BLANK : null })} />税金が戻るときに受け取る口座を入れる</label>
       {r && (

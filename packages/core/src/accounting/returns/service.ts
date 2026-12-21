@@ -88,18 +88,20 @@ export class AccountingReturns {
     const result = exempt || stop ? null : consumptionResult(books);
     const refund = !!result && result.total.sum < 0;
     const due = consumptionDue(c, to, answers.extended);
-    // 個人事業には法人番号も代表者も無い
-    const gaps = filerGaps(filer, refund).filter((g) => c.form !== 'sole' || !/法人番号|代表者/.test(g));
+    // 個人事業には法人番号も代表者も無く、e-Tax のデータもまだ作らない（段 3）。呼び方も個人のものにする
+    const sole = c.form === 'sole';
+    const gaps = filerGaps(filer, refund).filter((g) => !sole || !/法人番号|代表者|利用者識別番号/.test(g)).map((g) => (sole ? g.replace('会社の名前', '名前').replace('会社の所在地', '納税地') : g));
+    const term = sole ? '年' : '年度';
     const left = closing.steps.filter((x) => x.kind !== 'corporate' && (x.state === 'todo' || x.state === 'stale'));
     const startDay = founded ? answers.foundedOn ?? '' : `${from}-01`;
     const todo = !result ? [] : [
-      ...(to >= returnToday(this.deps).slice(0, 7) ? ['この年度は、まだ終わっていません'] : to >= c.open && !closing.locked ? ['年度の終わりの月まで、締めてください'] : []),
+      ...(to >= returnToday(this.deps).slice(0, 7) ? [`この${term}は、まだ終わっていません`] : to >= c.open && !closing.locked ? [`${term}の終わりの月まで、締めてください`] : []),
       ...(left.length > 0 ? [`決算の残りの項目（${left.length} つ）を終えてください`] : []),
-      ...(founded && !(startDay.slice(0, 7) === c.start) ? ['設立の日を入れてください'] : []),
-      ...(baseSales === null ? ['2 つ前の年度の課税売上高を入れてください'] : []),
+      ...(founded && !(startDay.slice(0, 7) === c.start) ? [sole ? '事業を始めた日を入れてください' : '設立の日を入れてください'] : []),
+      ...(baseSales === null ? [sole ? '2 年前の課税売上高を入れてください' : '2 つ前の年度の課税売上高を入れてください'] : []),
       ...(interim && !splitInterim(interim.amount, interim.local) ? ['中間に納めた額のうち、地方消費税の額を入れてください'] : []),
       ...(!answers.checked ? ['当てはまるものが無いかを確かめてください'] : []),
-      ...(gaps.length > 0 ? [`会社の情報に足りないところがあります（${gaps.join('、')}）`] : []),
+      ...(gaps.length > 0 ? [`${sole ? '申告書に書く情報' : '会社の情報'}に足りないところがあります（${gaps.join('、')}）`] : []),
     ];
     const notes = result ? [...books.notes] : [];
     if (result && result.boxes[s.taxRule === 'simple' ? '4-3:8C' : '1-3:8C']! > 0) notes.push('仕入れの税額が多くて戻る申告には、「消費税の還付申告に関する明細書」も要ります。読み込んだ後に、e-Tax のソフトで足してください');

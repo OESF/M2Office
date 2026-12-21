@@ -1385,7 +1385,7 @@ export function extensionsRoute(deps: AppDeps) {
       if (section === 'accounting') {
         // 帳簿は法定の年数を残すものなので、控えを取っていないローカルの形では入れられない（第58.11節）
         if (body.enabled && deploymentFromEnv(process.env) === 'onsite' && !backupConfigFromEnv(process.env)) return c.json({ error: '会計を入れる前に、バックアップを設定してください（帳簿と書類は、法律で 7 年から 10 年残すことになっています）' }, 409);
-        // 会計と個人事業の会計は同じ帳簿を使い、事業の形態で分ける。1 つの会社で 2 つの会計は使わない（第61.3節）
+        // 会計と個人事業会計は同じ帳簿を使い、事業の形態で分ける。1 つの会社で 2 つの会計は使わない（第61.3節）
         const form = id === SOLE_ACCOUNTING_EXTENSION_ID ? 'sole' : 'corporation';
         const current = await deps.accounting.form(tenant.id);
         if (!body.enabled && form !== current) return c.json({ ok: true, enabled: false });

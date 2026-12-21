@@ -170,8 +170,8 @@ export function accountingRoute(deps: AppDeps) {
   app.get('/sole/statement', async (c) => send(c, await service.sole.statement(who(c), c.req.query('year'))));
   /** 年ごとの答えを残す（本文 `{ year, answers: { etax?, goodBooks?, notes? } }`）。 */
   app.put('/sole/statement', async (c) => { const b = await body(c); return send(c, await service.sole.answer(who(c), b['year'], b['answers'])); });
-  /** 決算書の欄の値の CSV（本文 `{ year }`）。M2Office はどこにも送らない。 */
-  app.post('/sole/statement/file', async (c) => { const r = await service.sole.csv(who(c), (await body(c))['year']); return fileOut(c, 'error' in r ? r : { ...r, notes: [] }); });
+  /** 決算書の欄の値を書き出す（本文 `{ year, format }`。`format` は `csv`（既定）か `pdf`）。 */
+  app.post('/sole/statement/file', async (c) => { const b = await body(c); const r = await service.sole.file(who(c), b['year'], b['format'] ?? 'csv'); return fileOut(c, 'error' in r ? r : { ...r, notes: [] }); });
 
   // ---- 決算（第58.18節） ----------------------------------------------------------------------------
 

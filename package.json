@@ -41,6 +41,7 @@
     "docs:site-chat-manual-pdf": "python3 tools/pdf/build_manual.py site-chat",
     "docs:expenses-manual-pdf": "python3 tools/pdf/build_manual.py expenses && python3 tools/pdf/build_manual.py expenses-phone",
     "docs:accounting-manual-pdf": "python3 tools/pdf/build_manual.py accounting",
+    "docs:sole-accounting-manual-pdf": "python3 tools/pdf/build_manual.py sole-accounting",
     "docs:crm-manual-pdf": "python3 tools/pdf/build_manual.py crm",
     "docs:crm-shots": "node --import tsx tools/manual-shots/crm.mjs",
     "docs:accounting-shots": "node --import tsx tools/manual-shots/accounting.mjs",

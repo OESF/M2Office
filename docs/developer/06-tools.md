@@ -31,7 +31,7 @@
 | `accounting.deadlines` | read | — | 税金の申告・中間申告・届出の期限と、過ぎるとどうなるかを調べます |
 | `accounting.numbers` | read | — | 帳簿の数字（月ごとの売上・利益・現金、科目ごとの額、仕訳）を調べます |
 | `accounting.outlook` | read | — | 年度の終わりの利益・税金・手元のお金の見込みと、税を減らす方法を出します |
-| `accounting.sole_checks` | read | — | 按分の要りそうな支払いや、源泉所得税・家族の給与で確かめることを一覧にします（個人事業の会計だけ） |
+| `accounting.sole_checks` | read | — | 按分の要りそうな支払いや、源泉所得税・家族の給与で確かめることを一覧にします（個人事業会計だけ） |
 | `accounting.tax` | read | — | 「経費になる？」「印紙はいる？」などの税の質問に、国税庁のページと会社の帳簿を根拠に答えます |
 | `accounting.what_if` | read | — | 「単価を上げたら」「人を増やしたら」の利益と現金を計算します |
 | `announcements.closures` | read | — | 会社の営業日（曜日と祝日）と、お知らせで出した休業の期間を読みます |
@@ -167,8 +167,8 @@
 | `accounting.filed` | write-internal | — | 「簡易課税の届出を忘れないようにして」「出しておいたよ」を、期限の一覧に入れます |
 | `accounting.plan` | write-internal | — | 「3 月にパソコンを買う」などの予定を、年度の見込みに入れます |
 | `accounting.remember` | write-internal | — | 「来年移転する」など、経営の相談で使う会社の事情を覚えます |
-| `accounting.share` | write-internal | — | 家賃・電気・車・電話など、事業と暮らしの両方に使うものの按分を、根拠と一緒に決めます（個人事業の会計だけ） |
-| `accounting.sole_settings` | write-internal | — | 青色申告か白色申告かと、家族の従業員の給与で届け出た額を残します（個人事業の会計だけ） |
+| `accounting.share` | write-internal | — | 家賃・電気・車・電話など、事業と暮らしの両方に使うものの按分を、根拠と一緒に決めます（個人事業会計だけ） |
+| `accounting.sole_settings` | write-internal | — | 青色申告か白色申告かと、家族の従業員の給与で届け出た額を残します（個人事業会計だけ） |
 | `announcements.draft` | write-internal | — | 頼みから、お知らせの題名・本文・期間と、Web サイト・LINE・サイネージの画面ごとの文を作ります。出すのは承認の後です |
 | `announcements.recipients` | write-internal | — | 自分が作ったいちばん新しいお知らせの下書き（お知らせを指したときはそのお知らせ）の、メールの宛先を頼みに合わせて絞り直します（送るのは承認の後） |
 | `announcements.revise` | write-internal | — | 自分が作ったいちばん新しいお知らせの下書き（お知らせを指したときはそのお知らせ）を、頼みに合わせて直します（書き方・予約の日時） |

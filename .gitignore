@@ -28,8 +28,10 @@ docs/manual/site-chat/site-chat-manual.pdf
 # 経費の精算のユーザーマニュアルの PDF は docs/manual/expenses/*.md から作る（npm run docs:expenses-manual-pdf。2 つめはアカウントの無い人に配る章だけ）
 docs/manual/expenses/expenses-manual.pdf
 docs/manual/expenses/expenses-phone.pdf
-# 会計のユーザーマニュアルの PDF は docs/manual/accounting/*.md から作る（npm run docs:accounting-manual-pdf）
+# 法人会計のユーザーマニュアルの PDF は docs/manual/accounting/*.md から作る（npm run docs:accounting-manual-pdf）
 docs/manual/accounting/accounting-manual.pdf
+# 個人事業会計のユーザーマニュアルの PDF は docs/manual/sole-accounting/*.md から作る（npm run docs:sole-accounting-manual-pdf）
+docs/manual/sole-accounting/sole-accounting-manual.pdf
 # 顧客管理のユーザーマニュアルの PDF は docs/manual/crm/*.md から作る（npm run docs:crm-manual-pdf）
 docs/manual/crm/crm-manual.pdf
 # 人事・給与の計算の根拠の資料の PDF は docs/review/hr-payroll/*.md から作る（npm run docs:hr-review-pdf）

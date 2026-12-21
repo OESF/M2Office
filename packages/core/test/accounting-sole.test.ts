@@ -1,5 +1,5 @@
 /**
- * @file 個人事業の会計の段 1 の単体テスト（仕様書 第61章）。科目の一覧・事業の形態での入り切り・会計の切り替え・
+ * @file 個人事業会計の段 1 の単体テスト（仕様書 第61章）。科目の一覧・事業の形態での入り切り・会計の切り替え・
  * 家事按分（計算と月の締めでの仕訳）・報酬から引かれた源泉所得税・年が替わったときの元入金・法人だけの部分を断ること・秘書の道具。
  */
 
@@ -57,14 +57,14 @@ test('個人事業の科目: 事業主貸・事業主借・元入金・専従者
   assert.deepEqual([bkExtensionOf('sole'), bkExtensionOf('corporation')], [SOLE_ACCOUNTING_EXTENSION_ID, ACCOUNTING_EXTENSION_ID]);
 });
 
-test('会計と個人事業の会計は同じ設定で入り切りし、事業の形態でどちらか一方だけが入る', () => {
+test('会計と個人事業会計は同じ設定で入り切りし、事業の形態でどちらか一方だけが入る', () => {
   const on = (form: 'sole' | 'corporation') => ({ ...DEFAULT_TENANT_SETTINGS, company: { ...DEFAULT_TENANT_SETTINGS.company, businessForm: form }, accounting: { ...DEFAULT_TENANT_SETTINGS.accounting, enabled: true } });
   const corp = BUILTIN_EXTENSIONS.find((b) => b.pkg.manifest.id === ACCOUNTING_EXTENSION_ID)!;
   const sole = BUILTIN_EXTENSIONS.find((b) => b.pkg.manifest.id === SOLE_ACCOUNTING_EXTENSION_ID)!;
   assert.deepEqual([builtinOn(on('sole'), corp), builtinOn(on('sole'), sole), builtinOn(on('corporation'), corp), builtinOn(on('corporation'), sole)], [false, true, true, false]);
   assert.ok(disabledBuiltinIds(on('sole')).includes(ACCOUNTING_EXTENSION_ID));
   assert.ok(!disabledBuiltinIds(on('sole')).includes(SOLE_ACCOUNTING_EXTENSION_ID));
-  assert.deepEqual(unmetRequirements({ businesses: [ACCOUNTING_EXTENSION_ID] }, on('sole')), [], '会計の道具を使うクルーは、個人事業の会計でも使える');
+  assert.deepEqual(unmetRequirements({ businesses: [ACCOUNTING_EXTENSION_ID] }, on('sole')), [], '会計の道具を使うクルーは、個人事業会計でも使える');
   assert.deepEqual(sole.section, 'accounting');
   assert.ok(sole.pkg.manifest.name.includes('ベータ版'));
 });
@@ -194,7 +194,7 @@ test('年が替わると、前の年までの事業主貸と事業主借は元�
   assert.equal(t.debit, t.credit);
 });
 
-test('個人事業の会計では、法人税の申告・見込み・期限の知らせを断る（決算と消費税の申告は使える）', async () => {
+test('個人事業会計では、法人税の申告・見込み・期限の知らせを断る（決算と消費税の申告は使える）', async () => {
   const s = setup();
   const me = who('acc');
   for (const r of [await s.service.corporate.view(me), await s.service.outlook.view(me), await s.service.deadlines.view(me)]) assert.match(String((r as { error?: string }).error), /個人事業/);
@@ -204,7 +204,7 @@ test('個人事業の会計では、法人税の申告・見込み・期限の�
   assert.equal((await s.service.roles(me))?.form, 'sole');
 });
 
-test('秘書の道具: 按分を決め、答えの画面の場所を個人事業の会計にする。AI には個人の支払いを事業主貸にするよう伝える', async () => {
+test('秘書の道具: 按分を決め、答えの画面の場所を個人事業会計にする。AI には個人の支払いを事業主貸にするよう伝える', async () => {
   const s = setup();
   const tool = BUILTIN_TOOLS.find((t) => t.name === 'accounting.share')!;
   assert.equal(tool.risk, 'write-internal');
