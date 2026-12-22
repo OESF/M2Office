@@ -313,8 +313,8 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
     });
   }, []));
   const [menu, setMenu] = useState<UserSettings['menu']>({ hidden: [], order: [], pinned: null, categories: [], categoryOf: {} });
-  // 秘書のアバター（仕様書 第6.1.3節）。個人設定で変えたら読み直す
-  const [avatar, setAvatar] = useState('');
+  // 秘書のアバター（仕様書 第6.1.3節）。個人設定で変えたら読み直す。読み終わるまでは null
+  const [avatar, setAvatar] = useState<string | null>(null);
   // 本人の呼ばれ方（仕様書 第6.5.3節）。最初の画面の呼びかけに使う（第6.1.5節）
   const [callMe, setCallMe] = useState('');
   const [secretaryName, setSecretaryName] = useState('');
@@ -342,7 +342,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
       setCallMe(s.secretary.callMe ?? '');
       setSecretaryName(s.secretary.name ?? '');
       setCaptions(showsCaptions(s.secretary));
-    }).catch(() => undefined);
+    }).catch(() => setAvatar((now) => now ?? ''));
   }, []);
   useEffect(loadMenu, [loadMenu]);
 
@@ -1403,7 +1403,7 @@ function Home({ callMe, notFound = false, avatar, secretaryName, onRequest }: {
   /** 開こうとした画面が無い・見られなかった（仕様書 第6.1.6節）。 */
   notFound?: boolean;
   /** 秘書のアバター（個人設定）。 */
-  avatar: string;
+  avatar: string | null;
   /** 秘書の名前。無ければ名乗らない。 */
   secretaryName: string;
   onRequest: (r: { kind: 'ask'; text: string } | { kind: 'voice' }) => void;
@@ -1609,7 +1609,7 @@ function SecretaryBar({ drive, lookups, avatar, captions, request, onRequestTake
   /** 後ろで動いている調べもの。処理中であることを常に見せる（仕様書 第10.11.6節） */
   lookups: Lookup[];
   /** 秘書のアバター（個人設定。仕様書 第6.1.3節） */
-  avatar: string;
+  avatar: string | null;
   /** 音声の字幕を出すか（仕様書 第6.5.3節「会話を文字で出す」）。 */
   captions: boolean;
   /** 最初の画面から頼まれたこと（候補を押した・アバターを押した。第6.1.5節）。`n` が変わるたびに 1 回だけ受ける */

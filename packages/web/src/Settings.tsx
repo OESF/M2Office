@@ -5,7 +5,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { AVATAR_PRESETS, TEXT_SIZES, TEXT_SIZE_STANDARD, BRIEF_SECTIONS, WEEKLY_SECTIONS, VOICE_CHOICES, VOICE_STYLE_MAX, showsCaptions, DEFAULT_QUIET_HOURS, type AppBindingView, type BriefSettings, type UserSettings } from '@m2office/shared';
+import { AVATAR_PRESETS, effectiveAvatar, TEXT_SIZES, TEXT_SIZE_STANDARD, BRIEF_SECTIONS, WEEKLY_SECTIONS, VOICE_CHOICES, VOICE_STYLE_MAX, showsCaptions, DEFAULT_QUIET_HOURS, type AppBindingView, type BriefSettings, type UserSettings } from '@m2office/shared';
 import {
   api, describeError, type MyConnectionView,
   type AgentSummary, type ConversationView, type Me, type MemoryView,
@@ -237,14 +237,9 @@ export function Settings({ me, agents, onChanged, section, photo, onPhoto }: {
         <div className="field">
           <label>アバター</label>
           <div className="avatar-picker">
-            <button type="button" title="出さない"
-              className={`avatar-choice${s.secretary.avatar === '' ? ' on' : ''}`}
-              onClick={() => set('secretary', { avatar: '' })}>
-              <SecretaryAvatar avatar="" />
-            </button>
             {AVATAR_PRESETS.map((a) => (
               <button key={a.id} type="button" title={a.label}
-                className={`avatar-choice${s.secretary.avatar === `preset:${a.id}` ? ' on' : ''}`}
+                className={`avatar-choice${effectiveAvatar(s.secretary.avatar) === `preset:${a.id}` ? ' on' : ''}`}
                 onClick={() => set('secretary', { avatar: `preset:${a.id}` })}>
                 <SecretaryAvatar avatar={`preset:${a.id}`} />
               </button>

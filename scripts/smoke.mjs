@@ -2650,7 +2650,7 @@ console.log('\n■ 49. 本人のアバター（Google のプロフィール写�
 console.log('\n■ 50. 秘書のアバターに使っている画像は、4 週の見回りで消さない（第10.10.5節・第6.1.3節）');
 {
   // 本人が上げたアバターは、どの依頼の入力にも現れない。以前は「秘書に渡しただけのファイル」と
-  // 同じ扱いで 4 週後に消え、アバターが人の形のアイコンに戻っていた
+  // 同じ扱いで 4 週後に消え、アバターが既定の顔に戻っていた
   const who = { 'x-tenant': 'a', 'x-user': 'member@alpha.example.jp' };
   const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
   const upload = async (name) => {

@@ -13,7 +13,7 @@ import {
   createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { AVATAR_PRESETS } from '@m2office/shared';
+import { DEFAULT_AVATAR, effectiveAvatar, presetAvatarUrl } from '@m2office/shared';
 import { useTheme } from './theme.js';
 import { keyLabel, useHotkey } from './keys.js';
 
@@ -41,18 +41,19 @@ export function Icon({ name, className }: { name: IconName; className?: string }
 /**
  * 秘書のアバター（仕様書 第6.1.3節）。
  *
- * @param avatar `preset:<id>` は同梱の線画、`file:<ID>` は本人が上げた画像。空なら人の形
+ * @param avatar `preset:<id>` は同梱の見本、`file:<ID>` は本人が上げた画像。空なら見本の先頭。`null` は設定を読んでいる間で、何も出さない（既定の顔が一瞬出てから替わるのを防ぐ）
  */
-export function SecretaryAvatar({ avatar }: { avatar: string }) {
-  // 画像が無いときは線画に落とす。同梱の画像をまだ置いていない場合にも壊れて見えない
+export function SecretaryAvatar({ avatar }: { avatar: string | null }) {
+  // 上げた画像を読めないときは、見本の先頭を出す（壊れた画像を見せない）
   const [broken, setBroken] = useState(false);
-  const preset = avatar.startsWith('preset:') ? avatar.slice('preset:'.length) : '';
-  const src = avatar.startsWith('file:')
+  useEffect(() => setBroken(false), [avatar]);
+  if (avatar === null) return null;
+  const shown = broken ? DEFAULT_AVATAR : effectiveAvatar(avatar);
+  const src = shown.startsWith('file:')
     // 本人が登録した画像だけを返す口を通す（任意のファイルは出せない）
     ? '/v1/me/avatar'
-    : (AVATAR_PRESETS.some((a) => a.id === preset) ? `/avatars/${preset}.png` : '');
+    : presetAvatarUrl(shown);
 
-  if (!src || broken) return <Icon name="user" />;
   return <img src={src} alt="" className="avatar-img" onError={() => setBroken(true)} />;
 }
 

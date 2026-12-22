@@ -9,7 +9,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
-import { agentDisplayName, isValidAvatar, needsCompartments, type AgentDefinition, type Approval, type AuditEvent, type Job, type Run, type RuntimeEnvironment, type User } from '@m2office/shared';
+import { agentDisplayName, effectiveAvatar, needsCompartments, presetAvatarUrl, type AgentDefinition, type Approval, type AuditEvent, type Job, type Run, type RuntimeEnvironment, type User } from '@m2office/shared';
 import { runtimeEnvironment,
   ACTIVE_WINDOW_MIN, HEALTH_WINDOW_MIN, RETIRED_AGENT_IDS, agentFace, assignAgentFaces, buildPresence, healthView, summarizePresence, stepLabel,
   usageDayOf, type GoogleUsageProduct, type HealthView, type TenantExtensions,
@@ -654,12 +654,12 @@ function jstDayStart(now: Date, back: number): string {
  * 秘書のアバターを画面が読む URL（仕様書 第6.7.4.4節）。
  *
  * @param avatar 個人設定の値（`preset:<id>`・`file:<ID>`・空）
- * @returns 同梱の絵は静的な置き場、上げた画像は利用者ごとの口。無ければ `null`（画面は人の形のアイコンを出す）
+ * @returns 同梱の絵は静的な置き場、上げた画像は利用者ごとの口。選んでいなければ見本の先頭
  */
-export function secretaryAvatarUrl(userId: string, avatar: string): string | null {
-  if (avatar.startsWith('preset:') && isValidAvatar(avatar)) return `/avatars/${avatar.slice('preset:'.length)}.png`;
-  if (avatar.startsWith('file:')) return `/v1/admin/dashboard/people/${encodeURIComponent(userId)}/secretary-avatar`;
-  return null;
+export function secretaryAvatarUrl(userId: string, avatar: string): string {
+  const shown = effectiveAvatar(avatar);
+  if (shown.startsWith('file:')) return `/v1/admin/dashboard/people/${encodeURIComponent(userId)}/secretary-avatar`;
+  return presetAvatarUrl(shown);
 }
 
 /** 画像を、画面に埋め込める形で返す。種類を推測させず、何も読み込ませない。 */

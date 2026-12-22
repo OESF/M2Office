@@ -541,8 +541,8 @@ export interface UserSettings {
      * 秘書バーの左端に出すアバター（仕様書 第6.1.3節）。
      *
      * @remarks
-     * `preset:<id>` は同梱の線画、`file:<ファイルの ID>` は本人が上げた画像。
-     * 空なら人の形のアイコンを出す。
+     * `preset:<id>` は同梱の見本、`file:<ファイルの ID>` は本人が上げた画像。
+     * 空は「選んでいない」で、{@link DEFAULT_AVATAR} を出す（{@link effectiveAvatar}）。
      */
     avatar: string;
     /** 音声で聞き違えて、本人が直した言葉（「〇〇じゃなくて△△」。50 組まで。第10.5.9節）。 */
@@ -880,8 +880,6 @@ export const VOICE_STYLE_MAX = 100;
  *
  * @remarks
  * 画像は `packages/web/public/avatars/<id>.png` に置く（置き方はそこの README）。
- * **置いていないものは画面に出さない。** 壊れた画像を並べないためである。
- *
  * 画像そのものはリポジトリの持ち主が用意する。
  * 権利の確かめられない画像を同梱しない。
  */
@@ -899,6 +897,27 @@ export const AVATAR_PRESETS: { id: string; label: string }[] = [
   { id: 'secretary11', label: 'ベージュのジャケット（女性）' },
   { id: 'secretary12', label: '三つ編み・メモ帳（女性）' },
 ];
+
+/** 選んでいない人に出す秘書のアバター。見本の先頭（仕様書 第6.1.3節）。 */
+export const DEFAULT_AVATAR = `preset:${AVATAR_PRESETS[0]!.id}`;
+
+/**
+ * 画面に出すアバターを決める（仕様書 第6.1.3節）。
+ *
+ * @remarks
+ * 選んでいない人（空）と、いまは無い見本を選んでいた人には {@link DEFAULT_AVATAR} を返す。
+ * 既定を保存せず読むときに決めるので、見本の先頭を替えれば、選んでいない人の顔もそろって替わる。
+ *
+ * @param v 個人設定の値（`preset:<id>`・`file:<ID>`・空）
+ */
+export function effectiveAvatar(v: string): string {
+  return v !== '' && isValidAvatar(v) ? v : DEFAULT_AVATAR;
+}
+
+/** 同梱の見本（`preset:<id>`）を画面が読む URL（仕様書 第6.1.3節）。 */
+export function presetAvatarUrl(preset: string): string {
+  return `/avatars/${preset.slice('preset:'.length)}.png`;
+}
 
 /**
  * アバターの指定として妥当か（仕様書 第6.1.3節）。

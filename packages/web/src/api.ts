@@ -1128,11 +1128,11 @@ export interface PresenceView {
 /**
  * ダッシュボードの人の状態の 1 組（本人と秘書。仕様書 第6.7.4.4節）。個人名で表示する会社にだけ返る。
  *
- * @remarks `photo` と `secretary.avatar` は画面が読む URL。無ければ `null`（人の形のアイコンを出す）
+ * @remarks `photo` と `secretary.avatar` は画面が読む URL。`photo` は無ければ `null`（人の形のアイコンを出す）
  */
 export interface PresencePairView extends PresenceView {
   photo: string | null;
-  secretary: PresenceView['secretary'] & { name: string; avatar: string | null };
+  secretary: PresenceView['secretary'] & { name: string; avatar: string };
 }
 
 /** 承認待ち 1 件。どの業務かを添える（仕様書 第6.2.4節）。定義が見つからなければ `null`。 */

@@ -270,7 +270,6 @@ body.resizing-rows { cursor: row-resize; user-select: none; }
 .home-avatar { flex: none; width: 72px; height: 72px; border-radius: 50%; overflow: hidden; padding: 0; border: 2px solid var(--accent-soft); background: var(--neutral-soft); color: var(--muted); cursor: pointer; display: grid; place-items: center; }
 .home-avatar:hover { border-color: var(--accent); }
 .home-avatar .avatar-img { width: 100%; height: 100%; object-fit: cover; }
-.home-avatar svg { width: 36px; height: 36px; }
 .home-message { margin: calc(20px * var(--space-scale)) 0 0; padding: calc(12px * var(--space-scale)) calc(16px * var(--space-scale)); border-radius: 12px; border-top-left-radius: 4px; background: var(--accent-soft); line-height: 1.7; }
 .home-suggestions { display: flex; flex-wrap: wrap; gap: calc(8px * var(--space-scale)); margin-top: calc(12px * var(--space-scale)); }
 .home-suggestion { border: 1px solid var(--line); background: var(--panel); color: inherit; font: inherit; font-size: calc(13px * var(--font-scale)); border-radius: 999px; padding: calc(6px * var(--space-scale)) calc(14px * var(--space-scale)); cursor: pointer; text-align: left; }
@@ -428,7 +427,6 @@ body.resizing { cursor: col-resize; user-select: none; }
 .secretary-avatar:hover { transform: scale(1.06); border-color: var(--accent); color: var(--accent); }
 .secretary-avatar:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .secretary-avatar:active { transform: scale(0.98); }
-.secretary-avatar .icon { width: 40px; height: 40px; }
 .secretary-avatar .avatar-img { width: 100%; height: 100%; object-fit: cover; }
 .secretary-avatar.on {
   color: var(--accent); border-color: var(--accent);
@@ -463,7 +461,6 @@ body.resizing { cursor: col-resize; user-select: none; }
   .secretary-main { flex-wrap: wrap; justify-content: flex-end; gap: calc(8px * var(--space-scale)) 2px; }
   .secretary-input { flex: 1 0 100%; box-sizing: border-box; }
   .secretary-avatar { width: 56px; height: 56px; }
-  .secretary-avatar .icon { width: 32px; height: 32px; }
 }
 
 /* 操作はアイコンにする。言葉は重ねたときに出す */
@@ -1430,7 +1427,6 @@ button[aria-busy="true"] { cursor: progress; }
   background: var(--bg); color: var(--muted);
   display: grid; place-items: center; cursor: pointer; overflow: hidden;
 }
-.avatar-choice .icon { width: 26px; height: 26px; }
 .avatar-choice .avatar-img { width: 100%; height: 100%; object-fit: cover; }
 .avatar-choice.on { border-color: var(--accent); color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
 

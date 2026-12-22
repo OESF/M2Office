@@ -8,6 +8,7 @@
  */
 
 import { useEffect, useState, type ReactNode } from 'react';
+import { DEFAULT_AVATAR, presetAvatarUrl } from '@m2office/shared';
 import { api, describeError, type ChecklistItem, type DashboardLive, type DashboardStats, type SecurityWatchStatus } from './api.js';
 import { HealthList } from './health.js';
 import { EffectPanel } from './Effect.js';
@@ -181,7 +182,7 @@ function People({ data, board = false }: { data: DashboardLive; board?: boolean 
             </div>
             <span className="pair-link" aria-hidden="true" />
             <div className="pair-side">
-              <PairAvatar src={p.secretary.avatar} busy={p.secretary.busy} />
+              <PairAvatar src={p.secretary.avatar} fallback={presetAvatarUrl(DEFAULT_AVATAR)} busy={p.secretary.busy} />
               <span className="pair-text">
                 <strong>
                   {p.secretary.name}
@@ -202,18 +203,20 @@ function People({ data, board = false }: { data: DashboardLive; board?: boolean 
  * 人の状態の 1 組に添える顔（本人のプロフィール写真、または秘書のアバター。仕様書 第6.7.4.4節）。
  *
  * @param src 画像の URL。無ければ人の形のアイコン
+ * @param fallback 画像を読めないときに代わりに出す画像（秘書の顔の見本の先頭）。無ければ人の形のアイコン
  * @param busy 秘書が動いているか。動いているあいだは輪で囲む（業務の絵と同じ手がかり。第6.7.4.3節）
  *
  * @remarks 読み上げには渡さない。顔が伝えることは、すぐ横の名前と状態が書いている
  */
-function PairAvatar({ src, busy }: { src: string | null; busy: boolean }) {
-  // 読めなければアイコンに戻す（壊れた画像の印を出さない）
+function PairAvatar({ src, busy, fallback }: { src: string | null; busy: boolean; fallback?: string }) {
+  // 読めなければ代わりの画像かアイコンに戻す（壊れた画像の印を出さない）
   const [broken, setBroken] = useState(false);
   useEffect(() => setBroken(false), [src]);
+  const shown = broken ? fallback : src;
   return (
     <span className={`pair-avatar${busy ? ' busy' : ''}`} aria-hidden="true">
-      {src && !broken
-        ? <img src={src} alt="" loading="lazy" onError={() => setBroken(true)} />
+      {shown
+        ? <img src={shown} alt="" loading="lazy" onError={() => setBroken(true)} />
         : <span className="pair-avatar-icon"><Icon name="user" /></span>}
     </span>
   );

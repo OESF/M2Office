@@ -19,7 +19,7 @@ secretary12.png
 ```
 
 置いた画像は `/avatars/secretary1.png` として配信されます。
-**置いていない番号は、画面に出ません**（線画のアイコンが出ます）。
+**`secretary1.png` は、秘書のアバターを選んでいない人に出る既定の顔です**（上げた画像を読めないときにも出ます）。必ず置いてください。
 数を増やすときは `packages/shared/src/types/settings.ts` の `AVATAR_PRESETS` に足してください。
 
 ## 画像の決まり
