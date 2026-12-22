@@ -159,6 +159,9 @@
 		root * {{RELEASE_DIR}}/web
 		@assets path /assets/*
 		header @assets Cache-Control "public, max-age=31536000, immutable"
+		# 名前に内容の印が付かないもの（ページなど）は、使う前に必ず新しいか確かめさせる。付けないと、更新の後もブラウザーが前のページを出し続ける
+		@pages not path /assets/*
+		header @pages Cache-Control "no-cache"
 		# ホーム画面に置くための manifest。拡張子からは種類が決まらず、種類なしで返していた（第6.1.1.3節）
 		@manifest path *.webmanifest
 		header @manifest Content-Type "application/manifest+json"
@@ -191,6 +194,9 @@ signup.{{BASE_DOMAIN}} {
 		root * {{RELEASE_DIR}}/web
 		@assets path /assets/*
 		header @assets Cache-Control "public, max-age=31536000, immutable"
+		# 名前に内容の印が付かないもの（ページなど）は、使う前に必ず新しいか確かめさせる。付けないと、更新の後もブラウザーが前のページを出し続ける
+		@pages not path /assets/*
+		header @pages Cache-Control "no-cache"
 		try_files {path} /index.html
 		file_server
 	}
@@ -220,6 +226,9 @@ ops.{{BASE_DOMAIN}} {
 	}
 	handle {
 		root * {{RELEASE_DIR}}/web
+		# 名前に内容の印が付かないもの（ページなど）は、使う前に必ず新しいか確かめさせる。付けないと、更新の後もブラウザーが前のページを出し続ける
+		@pages not path /assets/*
+		header @pages Cache-Control "no-cache"
 		try_files {path} /index.html
 		file_server
 	}
@@ -246,6 +255,9 @@ ops.{{BASE_DOMAIN}} {
 		# 名前に内容のハッシュが付くファイル（Astro が作る）は長くキャッシュさせる
 		@assets path /_astro/*
 		header @assets Cache-Control "public, max-age=31536000, immutable"
+		# 名前に内容の印が付かないもの（ページなど）は、使う前に必ず新しいか確かめさせる。付けないと、更新の後もブラウザーが前のページを出し続ける
+		@pages not path /_astro/*
+		header @pages Cache-Control "no-cache"
 		file_server
 	}
 	# 無いページには、サイトが作る 404.html を 404 で返す

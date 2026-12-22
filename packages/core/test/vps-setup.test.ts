@@ -131,6 +131,19 @@ test('紹介のページ: 公開前の確認の答えがあるときだけ BASIC
   assert.match(body, /@assets path \/_astro\/\*\n\t\theader @assets Cache-Control "public, max-age=31536000, immutable"/);
 });
 
+test('ページは使う前に新しいか確かめさせ、名前に印の付くファイルだけ長くキャッシュさせる（付けないと、更新の後も前のページが出続ける）', () => {
+  const vps = readFileSync(join(render('no', 'C'), 'Caddyfile'), 'utf8');
+  const onsite = readFileSync(new URL('../../../deploy/onsite/Caddyfile.template', import.meta.url), 'utf8');
+  // 静的なファイルを出す段（無いページの 404 の段を除く）の数だけ、指定がある。段を足したときに付け忘れると落ちる
+  for (const [name, file, count] of [['VPS', vps, 4], ['ローカル', onsite, 1]] as const) {
+    const served = file.split(/^\t\tfile_server$/m).length - 1;
+    const pages = [...file.matchAll(/^\t\t@pages not path (\S+)\n\t\theader @pages Cache-Control "no-cache"$/gm)].map((m) => m[1]);
+    assert.equal(served, count, `${name}: 静的なファイルを出す段の数`);
+    assert.equal(pages.length, served, `${name}: どの段にも付ける`);
+    for (const path of pages) assert.ok(path === '/assets/*' || path === '/_astro/*', path);
+  }
+});
+
 test('setup.sh: 公開前の確認の名前とハッシュは両方か空で、ハッシュは bcrypt の形に限る。「-」で答えを外せる', () => {
   const body = readFileSync(setup, 'utf8');
   assert.match(body, /\[ "\$reply" = - \] && reply=''/);
