@@ -156,9 +156,23 @@ export function composeRule(input: ComposeInput): Composed {
   return { docs, promises, later, problems: [...new Set(problems)], parts: used.map((p) => ({ id: p.id, version: p.version })) };
 }
 
-/** 文の中の円の額。 */
+/**
+ * 文の中の円の額。
+ *
+ * @remarks 「,」や空白が長く続く文でも時間がかからないように、正規表現で前から探さず、「円」から前へたどる
+ */
 export function yenIn(text: string): number[] {
-  return [...text.normalize('NFKC').matchAll(/([\d,]+)\s*円/g)].map((m) => Number(m[1]!.replace(/,/g, ''))).filter((n) => Number.isFinite(n));
+  const s = text.normalize('NFKC');
+  const out: number[] = [];
+  for (let at = s.indexOf('円'); at >= 0; at = s.indexOf('円', at + 1)) {
+    let end = at;
+    while (end > 0 && /\s/.test(s[end - 1]!)) end--;
+    let start = end;
+    while (start > 0 && /[\d,]/.test(s[start - 1]!)) start--;
+    const digits = s.slice(start, end).replace(/,/g, '');
+    if (digits) out.push(Number(digits));
+  }
+  return out.filter((n) => Number.isFinite(n));
 }
 
 /** 決めたことで変わったこと（第63.9節）。決めた直後の画面に 1 行ずつ示す。 */
