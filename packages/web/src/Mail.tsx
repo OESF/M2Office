@@ -17,7 +17,7 @@ import { PAGE_SIZE, Pager } from './Pager.js';
 /** 差出人の表示名（「山田 <a@b>」→「山田」）。 */
 const nameOf = (from: string) => from.split(',')[0]!.replace(/\s*<[^>]*>\s*$/, '').replace(/^"|"$/g, '').trim() || from;
 
-/** 日時を短く（今日は時刻、ほかは月日）。 */
+/** 日時を短く（今日は時刻、今年は月日、ほかの年は年月日。古いメールを今年のものと取り違えないように）。 */
 function when(iso: string | null): string {
   if (!iso) return '';
   const d = new Date(iso);
@@ -25,7 +25,7 @@ function when(iso: string | null): string {
   const today = new Date();
   return d.toDateString() === today.toDateString()
     ? d.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })
-    : d.toLocaleDateString('ja-JP', { month: 'numeric', day: 'numeric' });
+    : d.toLocaleDateString('ja-JP', { ...(d.getFullYear() === today.getFullYear() ? {} : { year: 'numeric' }), month: 'numeric', day: 'numeric' });
 }
 
 /** 日時を、今日なら時刻だけ、ほかの日は月日と時刻で。 */

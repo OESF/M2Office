@@ -19,7 +19,7 @@ import {
   categoryKey, cleanCategoryName, findCategory, interpretCategoryRequest, newCategory, visibleCategories,
 } from './categories.js';
 import { MAIL_LEARNING, describeLesson, domainOfAddress, isActive, learningProgressOf, lessonAddress, subjectTag, type LearningProgress } from './learning.js';
-import { MAIL_AI_LIMIT_MARK, addressOf, businessDaysSince, doneRow, replySubject, waitDaysFor, type MailWatch } from './watch.js';
+import { MAIL_AI_LIMIT_MARK, addressOf, businessDaysSince, doneRow, mineInThread, replySubject, waitDaysFor, type MailWatch } from './watch.js';
 
 /** 題名で案件ノートを探す（同じ形の名前か、2 文字以上で含むもの）。 */
 function findCase(cases: CaseNote[], words: string): CaseNote | undefined {
@@ -155,10 +155,11 @@ export class MailService {
     let readError: string | null = null;
     try {
       const got = mail.thread ? await mail.thread(o, threadId, { html: true }) : [];
+      const row = t;
       messages = got.map((m) => ({
         // HTML は、どの接続口から来ても、画面に渡す前に動くものを外す（画面の切り離した枠と二重の守り）
         id: m.id, from: m.from, at: m.receivedAt, body: m.body, ...(m.html ? { html: sanitizeMailHtml(m.html) } : {}),
-        mine: m.labels.includes('SENT') || (!!me && addressOf(m.from) === me),
+        mine: mineInThread(m, row, me),
       }));
       if (!got.length) readError = 'Gmail にこのスレッドが見つかりませんでした';
     } catch (err) {

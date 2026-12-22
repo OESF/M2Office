@@ -3,7 +3,8 @@
  *
  * 1 人ずつ、Gmail の履歴の番号から差分だけを読み、変わったスレッドを振り分け直す。
  * - 届いたメール: 受信トレイの「メイン」だけを見る。配信のメールは推論を呼ばずに「宣伝・お知らせ」、ほかは推論で 4 つに分ける
- * - 本人が送ったメール: 前に並べていたものは片付いたとみなし、返事を待っているものは「返事待ち」にする
+ * - 本人が送ったメール: 前に並べていたものは片付いたとみなし、返事を待っているものは「返事待ち」にする。
+ *   ラベルが変わっただけの古いメールも履歴に出るので、送ってから 28 日以内のものだけを見る。宛先が自分だけのものは返事を待たない
  * - アーカイブ・ごみ箱: 片付いたとみなす
  * 「返事が要る」と、日のたった「返事待ち」には下書きを用意する。急ぎのものだけ、すぐ本人に知らせる。
  * 振り分けと一緒に、カテゴリー（本人の仕事のまとまり）も付ける（第9.5.1.1.1節。最初の 1 回は、まとめて見て候補を作る）。
@@ -75,6 +76,34 @@ export function nextMailBusinessDay(company: { businessDays?: number[]; holidays
 
 /** メールアドレスだけを取り出す（「山田 <a@b>」→「a@b」）。 */
 export const addressOf = (v: string) => (bracketed(v) ?? v).trim().toLowerCase();
+
+/**
+ * スレッドの最後のメールを、本人が送ったものとみなすか。
+ *
+ * @remarks
+ * 「送信済み」の印だけでは決めない。代表のアドレスなどを Gmail の送信用のアドレスに入れていると、
+ * ほかの人がそのアドレスから本人に送ったメールにも、この印が付く。差出人が本人でなく、宛先が本人だけなら、届いたものとして扱う
+ */
+export function sentByMe(h: MailHead, me: string): boolean {
+  if (me && addressOf(h.from) === me) return true;
+  return h.labels.includes('SENT') && !onlyToMe(h, me);
+}
+
+/**
+ * 開いたスレッドの 1 通が、本人が送ったものか（画面の「自分」と、下書きの材料）。
+ *
+ * @remarks 返事の相手にしているメール（`replyToId`）は、「送信済み」の印があっても届いたものとして扱う（{@link sentByMe} と同じ理由）
+ */
+export function mineInThread(m: { id: string; from: string; labels: string[] }, t: Pick<MailThreadRow, 'group' | 'replyToId'>, me: string): boolean {
+  if (me && addressOf(m.from) === me) return true;
+  return m.labels.includes('SENT') && (t.group === 'waiting' || m.id !== t.replyToId);
+}
+
+/** 宛先と CC が本人だけか（自分への控えなど。返事を待つ相手がいない）。宛先が読めなければ `false`。 */
+export function onlyToMe(h: Pick<MailHead, 'to' | 'cc'>, me: string): boolean {
+  const all = [...h.to, ...h.cc];
+  return !!me && all.length > 0 && all.every((a) => addressOf(a) === me);
+}
 
 /** 相手ごとの返事待ちの日数（本人が秘書に頼んだもの）。無ければ既定の 3 営業日。 */
 export function waitDaysFor(prefs: MailPrefs, who: string): number {
@@ -177,7 +206,7 @@ export class MailWatch {
     if (!mail.historyStart || !mail.historySince || !mail.threadHeads || !mail.threadIdsOf) return null;
     const p: ConnectorPrincipal = o;
 
-    // 変わったスレッドを集める（最初の 1 回は直近 14 日、番号が古すぎたら直近 2 日を見直す）
+    // 変わったスレッドを集める（最初の 1 回は直近 14 日（送ったものは 28 日）、番号が古すぎたら直近 2 日を見直す）
     const firstRun = !w.historyId;
     let historyId = w.historyId;
     let ids: string[];
@@ -187,7 +216,7 @@ export class MailWatch {
     try {
       if (!historyId) {
         historyId = await mail.historyStart(p);
-        ({ ids, primary } = await this.recent(p, MAIL_LIMITS.firstDays, MAIL_LIMITS.firstMax));
+        ({ ids, primary } = await this.recent(p, MAIL_LIMITS.firstDays, MAIL_LIMITS.sentDays, MAIL_LIMITS.firstMax));
         w.startedAt = now.toISOString();
       } else {
         const changed = await mail.historySince(p, historyId);
@@ -197,7 +226,7 @@ export class MailWatch {
           primary = changed.threadIds.length ? new Set(await mail.threadIdsOf(p, `${INBOX_MAIN} newer_than:${MAIL_LIMITS.recheckDays}d`, 300)) : new Set();
         } else {
           historyId = await mail.historyStart(p);
-          ({ ids, primary } = await this.recent(p, MAIL_LIMITS.recheckDays, MAIL_LIMITS.firstMax));
+          ({ ids, primary } = await this.recent(p, MAIL_LIMITS.recheckDays, MAIL_LIMITS.recheckDays, MAIL_LIMITS.firstMax));
         }
       }
     } catch (err) {
@@ -225,7 +254,7 @@ export class MailWatch {
         continue;
       }
       const last = heads[heads.length - 1]!;
-      const mine = last.labels.includes('SENT') || (!!me && addressOf(last.from) === me);
+      const mine = sentByMe(last, me);
       if (mine) {
         if (row && row.lastMessageId === last.id) continue;
         // 前に並べていた届いたメールは、本人が返事をしたので片付いた
@@ -235,7 +264,9 @@ export class MailWatch {
           await this.learner.behavior(o, row.from, row.subject, 'reply', now, true).catch(() => undefined);
         }
         if (base && base !== row) await store.saveThread(o, base);
-        sent.push({ row: base, head: last, heads });
+        // 履歴には、ラベルが変わっただけの古いメールも出る。古いものと、宛先が自分だけのものは、返事を待っていない
+        const recentlySent = Date.parse(last.receivedAt) >= now.getTime() - MAIL_LIMITS.sentDays * 86_400_000;
+        if (recentlySent && !onlyToMe(last, me)) sent.push({ row: base, head: last, heads });
         continue;
       }
       const inInbox = heads.some((h) => h.labels.includes('INBOX'));
@@ -345,7 +376,7 @@ export class MailWatch {
     // 本人が送ったもの: 返事を待っているかを見分ける
     if (sent.length && usable && !aiLimited) {
       try {
-        const waiting = await classifySent(llm!, sent.map((x) => ({ from: x.head.to.join(', '), subject: x.head.subject, head: x.head.snippet, prev: nameOf(x.row?.categoryId ?? null) })), catRule);
+        const waiting = await classifySent(llm!, today, sent.map((x) => ({ from: x.head.to.join(', '), subject: x.head.subject, head: x.head.snippet, at: x.head.receivedAt, prev: nameOf(x.row?.categoryId ?? null) })), catRule);
         for (let i = 0; i < sent.length; i++) {
           const { row, head } = sent[i]!;
           if (!waiting[i]?.waiting) continue;
@@ -428,7 +459,7 @@ export class MailWatch {
   private async seedCategories(o: MailOwner, llm: LlmProvider, categories: MailCategoryRow[], lessons: MailCategoryLesson[], now: Date): Promise<void> {
     const open = (await this.deps.store.openThreads(o)).filter((t) => t.group !== 'promo' && !t.categoryId).slice(0, MAIL_LIMITS.classifyPerTick);
     if (!open.length) return;
-    const samples = open.map((t) => ({ from: t.group === 'waiting' ? t.sentTo || t.from : t.from, subject: t.subject, head: t.summary }));
+    const samples = open.map((t) => ({ from: t.group === 'waiting' ? t.sentTo || t.from : t.from, subject: t.subject, head: t.summary, at: t.lastAt }));
     if (!categories.length && open.length >= 3) {
       for (const c of (await proposeCategories(llm, samples)).categories) {
         const row = newCategory(c.name, c.note, now.toISOString());
@@ -467,11 +498,11 @@ export class MailWatch {
     }
   }
 
-  /** 直近の日数の「メイン」と送ったもののスレッド。`primary` は「メイン」にあるスレッド。 */
-  private async recent(p: ConnectorPrincipal, days: number, max: number): Promise<{ ids: string[]; primary: Set<string> }> {
+  /** 直近の日数の「メイン」と送ったもの（`sentDays`）のスレッド。`primary` は「メイン」にあるスレッド。 */
+  private async recent(p: ConnectorPrincipal, days: number, sentDays: number, max: number): Promise<{ ids: string[]; primary: Set<string> }> {
     const mail = this.deps.mail;
     const inbox = await mail.threadIdsOf!(p, `${INBOX_MAIN} newer_than:${days}d`, max);
-    const sentIds = await mail.threadIdsOf!(p, `in:sent newer_than:${days}d`, Math.ceil(max / 2));
+    const sentIds = await mail.threadIdsOf!(p, `in:sent newer_than:${sentDays}d`, Math.ceil(max / 2));
     return { ids: [...new Set([...inbox, ...sentIds])], primary: new Set(inbox) };
   }
 
@@ -484,7 +515,7 @@ export class MailWatch {
   }
 
   private inputOf(h: MailHead): TriageInput {
-    return { from: h.from, subject: h.subject, head: h.snippet };
+    return { from: h.from, subject: h.subject, head: h.snippet, at: h.receivedAt };
   }
 
   /**
@@ -531,7 +562,7 @@ export class MailWatch {
     const { text } = await draftReply(llm, {
       kind: t.group === 'waiting' ? 'nudge' : 'reply',
       me: { name: user?.displayName ?? '', company: settings.company.shortName || settings.company.legalName || '' },
-      messages: messages.map((m) => ({ from: m.from, at: m.receivedAt, body: m.body, mine: m.labels.includes('SENT') || (!!me && addressOf(m.from) === me) })),
+      messages: messages.map((m) => ({ from: m.from, at: m.receivedAt, body: m.body, mine: mineInThread(m, t, me) })),
       ...(instruction ? { instruction, current: t.draft } : {}),
       ...(examples.length ? { examples } : {}),
       ...(style ? { style } : {}),

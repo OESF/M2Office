@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, type UserSettings } from '@m2office/shared';
 import {
   MailService, MailWatch, MemoryMailStore, MockWorkspaceConnector, StubLlmProvider, businessDaysSince, mailCommand, mailReplySend, outgoingDigest,
-  parseInbound, waitDaysFor, categoryLessonsOf, categoryRule, newCategory, parseCategoryActions, visibleCategories, type MailHead, type Repository, type ToolContext,
+  classifyInbound, classifySent, mineInThread, parseInbound, waitDaysFor, categoryLessonsOf, categoryRule, newCategory, parseCategoryActions, visibleCategories, type MailHead, type Repository, type ToolContext,
 } from '../src/index.js';
 
 const T = 't-mail';
@@ -211,6 +211,68 @@ test('本人が送って返事を待っているものは、3 営業日たって
   assert.equal(businessDaysSince(DEFAULT_TENANT_SETTINGS.company, '2026-11-02T01:00:00Z', new Date('2026-11-04T03:00:00Z')), 1, '祝日（11 月 3 日）は数えない');
   assert.equal(waitDaysFor({ waitDays: { 佐藤: 5 } }, '佐藤 <sato@customer.example.jp>'), 5);
   assert.equal(businessDaysSince(DEFAULT_TENANT_SETTINGS.company, '2026-11-06T01:00:00Z', new Date('2026-11-09T03:00:00Z')), 1, '金曜から月曜は 1 営業日（土日を数えない）');
+});
+
+test('本人が送った古いメールは、ラベルが変わって履歴に出ても返事待ちに並べない（28 日以内のものだけ。第 0.773.0 版）', async () => {
+  const now = new Date('2026-12-22T01:00:00Z');
+  const daysAgo = (n: number) => new Date(now.getTime() - n * 86_400_000).toISOString();
+  const head = (id: string, h: Partial<MailHead>): MailHead => ({
+    id: `m-${id}`, threadId: id, from: '三浦 <me@example.jp>', to: ['佐藤 <sato@customer.example.jp>'], cc: [], subject: '見積のご確認',
+    snippet: 'ご確認のうえ、ご返信ください', receivedAt: daysAgo(10), labels: ['SENT'], bulk: false, ...h,
+  });
+  const heads: Record<string, MailHead[]> = {
+    y2010: [head('y2010', { receivedAt: '2010-02-17T05:39:53.000Z' })],
+    d29: [head('d29', { receivedAt: daysAgo(29) })],
+    d27: [head('d27', { receivedAt: daysAgo(27) })],
+    memo: [head('memo', { to: ['me@example.jp'] })], // 自分への控え
+    withCc: [head('withCc', { to: ['me@example.jp'], cc: ['佐藤 <sato@customer.example.jp>'] })],
+    // 代表のアドレスから本人に届いたもの（送信用のアドレスに入れていると「送信済み」の印が付く）
+    alias: [head('alias', { from: '窓口 <info@example.jp>', to: ['me@example.jp'], labels: ['SENT', 'INBOX'], snippet: '日程をご教示ください' })],
+    aliasOld: [head('aliasOld', { from: '窓口 <info@example.jp>', to: ['me@example.jp'], receivedAt: '2010-02-17T05:39:53.000Z' })],
+  };
+  const { store, repo } = setup();
+  const queries: string[] = [];
+  const mail = {
+    ...new MockWorkspaceConnector().mail,
+    historyStart: async () => '1', historySince: async () => ({ historyId: '2', threadIds: Object.keys(heads) }),
+    threadIdsOf: async (_p: unknown, q: string) => { queries.push(q); return q.includes('newer_than:2d') ? ['alias'] : []; },
+    threadHeads: async (_p: unknown, id: string) => heads[id] ?? [],
+  };
+  const watch = new MailWatch({ store, repo, mail, llmFor: async () => new StubLlmProvider(), isMock: () => true });
+  await watch.runFor(o, now, true);
+  assert.ok(queries.includes('in:sent newer_than:28d'), '最初の 1 回も、送ったものは 28 日さかのぼる');
+  assert.ok(queries.includes('in:inbox category:primary newer_than:14d'), '届いたものは 14 日のまま');
+  await watch.runFor(o, new Date(now.getTime() + 16 * 60_000));
+  const group = async (id: string) => (await store.thread(o, id))?.group ?? null;
+  assert.equal(await group('y2010'), null, '2010 年に送ったもの');
+  assert.equal(await group('d29'), null, '29 日前');
+  assert.equal(await group('d27'), 'waiting', '27 日前');
+  assert.equal(await group('memo'), null, '宛先が自分だけなら、返事を待つ相手がいない');
+  assert.equal(await group('withCc'), 'waiting', 'CC にほかの人がいれば待つ');
+  assert.equal(await group('alias'), 'reply', '代表のアドレスから本人に届いたものは、届いたメールとして振り分ける');
+  assert.equal(await group('aliasOld'), null, '古いものは並べない');
+});
+
+test('推論に、メールの日付と今日の日付を渡す（古いメールと、「今週中」などの期限を読むため。第 0.773.0 版）', async () => {
+  const seen: { system: string; user: string }[] = [];
+  const llm = { complete: async (r: { messages: { content: string }[] }) => {
+    seen.push({ system: r.messages[0]!.content, user: r.messages[1]!.content });
+    return { text: '{"items": []}', tokensUsed: 0 };
+  } } as unknown as StubLlmProvider;
+  const item = { from: 'a@example.jp', subject: '件名', head: '本文', at: '2026-12-20T16:00:00.000Z' };
+  await classifyInbound(llm, '2026-12-22', [item, { ...item, at: '' }]);
+  await classifySent(llm, '2026-12-22', [item]);
+  const rows = JSON.parse(seen[0]!.user) as { date?: string }[];
+  assert.equal(rows[0]!.date, '2026-12-21', '日本時間の日付');
+  assert.equal(rows[1]!.date, undefined, '読めない日付は渡さない（推測で埋めない）');
+  assert.ok(seen.every((x) => x.system.includes('今日は 2026-12-22 です')));
+});
+
+test('開いたスレッドの「自分」: 返事の相手にしているメールは、送信済みの印があっても届いたものとする', () => {
+  const m = { id: 'm1', from: '窓口 <info@example.jp>', labels: ['SENT', 'INBOX'] };
+  assert.equal(mineInThread(m, { group: 'reply', replyToId: 'm1' }, 'me@example.jp'), false);
+  assert.equal(mineInThread(m, { group: 'waiting', replyToId: 'm1' }, 'me@example.jp'), true, '返事待ちは、本人が送ったもの');
+  assert.equal(mineInThread({ ...m, from: '三浦 <me@example.jp>' }, { group: 'reply', replyToId: 'm1' }, 'me@example.jp'), true);
 });
 
 test('急ぎのもの（すぐ知らせる相手）は 1 回だけ知らせる。本人が「メール」の知らせを切っていれば作らない', async () => {
