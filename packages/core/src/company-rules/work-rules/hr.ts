@@ -12,7 +12,9 @@ import type { PartContext } from '../parts.js';
 import { legalHolidayOf, WORK_RULES_PARTS } from './parts.js';
 import { ALLOWANCES, DAY_IDS, holidayAnswer } from './questions.js';
 
-const NONE = /^(昇給|賞与|退職金|退職手当)?\s*(は|:|：)?\s*(、)?\s*(なし|無し|無い|ない|ありません|支給しない|支給なし|行わない)。?$/;
+const NONE = /^(昇給|賞与|退職金|退職手当)?(は|:|：)?、?(なし|無し|無い|ない|ありません|支給しない|支給なし|行わない)。?$/;
+/** 会社の定めの文が「無い」と言い切っているか。空白を先に取り除き、空白が長く続く文でもすぐ終わる形にする。 */
+export const saysNone = (text: string): boolean => NONE.test(text.replace(/\s/g, ''));
 const NAMES: [string, RegExp][] = [['commute', /通勤|交通費/], ['position', /役職|職務|管理職/], ['family', /家族|扶養/], ['license', /資格|免許/], ['housing', /住宅|家賃/]];
 
 /** 設定から読める答え（問いの ID ごと）。 */
@@ -39,9 +41,9 @@ function known(f: RuleFacts): Record<string, CompanyRuleAnswer> {
   }
   const month = /^毎年\s*(\d{1,2})\s*月/.exec(s.notice.raise.normalize('NFKC').trim());
   if (month) out['raise'] = answered(['yearly'], {}, { month: Number(month[1]) });
-  else if (NONE.test(s.notice.raise.trim())) out['raise'] = answered(['no']);
-  if (NONE.test(s.notice.bonus.trim())) out['bonus'] = answered(['no']);
-  if (NONE.test(s.notice.severance.trim())) out['severance'] = answered(['no']);
+  else if (saysNone(s.notice.raise)) out['raise'] = answered(['no']);
+  if (saysNone(s.notice.bonus)) out['bonus'] = answered(['no']);
+  if (saysNone(s.notice.severance)) out['severance'] = answered(['no']);
   return out;
 }
 

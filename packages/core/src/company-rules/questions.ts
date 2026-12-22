@@ -220,7 +220,7 @@ export function answerText(q: CompanyRuleQuestion, a: CompanyRuleAnswer): string
     if (f.type === 'shifts') return (a.texts[id] ?? '').replace(/\n/g, '、');
     const n = a.numbers[id];
     if (n === undefined) return '';
-    return f.type === 'yen' ? yen(n) : f.type === 'day' ? (q.allFields.length > 1 ? `${f.label.replace(/（.*$/, '')} ${dayText(n)}` : dayText(n)) : `${f.id === 'break' ? '休憩 ' : ''}${n} ${f.unit ?? ''}`;
+    return f.type === 'yen' ? yen(n) : f.type === 'day' ? (q.allFields.length > 1 ? `${f.label.split('（')[0]} ${dayText(n)}` : dayText(n)) : `${f.id === 'break' ? '休憩 ' : ''}${n} ${f.unit ?? ''}`;
   };
   const parts = q.choices.filter((c) => a.picks.includes(c.id)).map((c) => {
     const inside = (c.fields ?? []).map(field).filter(Boolean).join('・');

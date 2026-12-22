@@ -28,8 +28,9 @@ import { libraryOkfTag } from '../src/library/okf.js';
 import { extractHtml, htmlToText, sanitizeMailHtml } from '../src/connectors/google/mime.js';
 import { mailCommand } from '../src/mail/secretary.js';
 import { checkRules } from '../src/expenses/rules.js';
-import { bannedReason, yenIn } from '../src/company-rules/index.js';
-import type { ExpenseRule } from '@m2office/shared';
+import { bannedReason, ruleAnswerText, yenIn } from '../src/company-rules/index.js';
+import { saysNone } from '../src/company-rules/work-rules/hr.js';
+import type { CompanyRuleQuestion, ExpenseRule } from '@m2office/shared';
 import { parseInbound } from '../src/mail/triage.js';
 import { parseCategoryActions } from '../src/mail/categories.js';
 import { addressOf } from '../src/mail/watch.js';
@@ -181,6 +182,9 @@ test('メールの画面への頼みの見分けは、上限いっぱいのい�
   }
 });
 
+/** 日の欄を 2 つ持つ問いの欄（名前の「（」より後ろを省いて示す）。 */
+const DAY_FIELDS = (label: string) => [{ id: 'a', label, type: 'day' }, { id: 'b', label: '支払日（毎月）', type: 'day' }];
+
 /** 1 人あたりの上限の決まり（人数を相手の欄から読む）。 */
 const PER_PERSON: ExpenseRule = { kind: 'max', per: 'person', amount: 5000, categoryIds: [], condition: '', quote: '', source: '' } as unknown as ExpenseRule;
 
@@ -192,12 +196,15 @@ test('推論の答えから JSON を取り出す処理と、差出人の <> を�
     ['差出人', () => addressOf('<='.repeat(big / 2))],
     ['経費の相手の人数', () => checkRules({ amount: 9, date: null, categoryId: 'meal', attendees: '9'.repeat(big), receipt: null }, [PER_PERSON], '2026-12-19')],
     ['会社の決まりの額', () => yenIn(','.repeat(big))], ['会社の決まりの額（空白）', () => yenIn(`1${' '.repeat(big)}`)], ['会社が足す文の点検', () => bannedReason(`弁償${'1'.repeat(big)}${' '.repeat(big)}`)],
+    ['人事の設定の「無い」の読み取り', () => saysNone(`賞与${' '.repeat(big)}x`)],
+    ['答えの欄の名前', () => ruleAnswerText({ choices: [], fields: DAY_FIELDS('（'.repeat(big)), allFields: DAY_FIELDS('（'.repeat(big)) } as unknown as CompanyRuleQuestion, { state: 'answered', picks: [], texts: {}, numbers: { a: 1, b: 2 } })],
     ['経費の相手の人数（空白）', () => checkRules({ amount: 9, date: null, categoryId: 'meal', attendees: `1${' '.repeat(big)}`, receipt: null }, [PER_PERSON], '2026-12-19')],
   ] as const) {
     const took = ms(f);
     assert.ok(took < 1_000, `${name}（${Math.round(took)} ms）`);
   }
   assert.equal(addressOf('山田 <Yamada@Example.jp>'), 'yamada@example.jp');
+  assert.deepEqual(['なし', '賞与 は 無し。', '昇給：なし', '退職金は、ありません', '毎年 4 月', '賞与なしの年もある'].map(saysNone), [true, true, true, true, false, false]);
   assert.deepEqual(yenIn('1 泊１２，０００円まで、1 日 500 円。円は数えない'), [12000, 500]);
   assert.deepEqual(parseInbound('前置き {"items": [{"i": 0, "group": "reply", "summary": "回答"}]} 後ろ', 1)[0]?.group, 'reply');
 });
