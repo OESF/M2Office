@@ -3,6 +3,7 @@
  */
 
 import { COMPANY_RULE_KINDS, COMPANY_RULE_LABELS, type CompanyRuleKind, type CompanyRuleRecommendation } from '@m2office/shared';
+import { FORM_LINKS } from './work-rules/papers.js';
 
 /** 選ぶのに使うもの。 */
 export interface RecommendFacts {
@@ -16,17 +17,22 @@ export interface RecommendFacts {
   titles: string[];
   /** この画面で決めた決まり。 */
   decided: CompanyRuleKind[];
+  /** 残業や、休みの日の仕事があるか。分からなければ `null`。 */
+  overtime?: boolean | null;
+  /** 36 協定を届け出ているか（案内を閉じたか）。 */
+  agreement36Done?: boolean;
+  /** 決めた就業規則が短い形か。 */
+  shortForm?: boolean;
+  /** 就業規則に処分を書いたのに、ハラスメントの方針がそれとつながっていないか。 */
+  harassmentUnlinked?: boolean;
 }
 
 /** 勧める数の上限（第63.4節）。 */
 export const RECOMMEND_MAX = 3;
 
-/** 国の無料の作成の道具（段 2 で就業規則を作れるようにするまでの案内。第63.14節）。 */
-export const WORK_RULES_TOOL = { label: '国の無料の作成の道具を開く', url: 'https://www.startup-roudou.mhlw.go.jp/support_regulation.html' };
-
-const TITLE: Record<CompanyRuleKind, RegExp> = { harassment: /ハラスメント/, expense: /旅費|経費|出張/, approval: /決裁|職務権限|稟議/ };
+const TITLE: Record<CompanyRuleKind, RegExp> = { harassment: /ハラスメント/, expense: /旅費|経費|出張/, approval: /決裁|職務権限|稟議/, 'work-rules': /就業規則|就業規程/ };
 /** 就業規則を登録しているか（題名で見る）。 */
-export const hasWorkRules = (titles: string[]): boolean => titles.some((t) => /就業規則|就業規程/.test(t));
+export const hasWorkRules = (titles: string[]): boolean => titles.some((t) => TITLE['work-rules'].test(t));
 
 /** その決まりを、もう持っているか（この画面で決めたか、題名の合う社内規程を登録している）。 */
 export const hasRule = (kind: CompanyRuleKind, f: Pick<RecommendFacts, 'titles' | 'decided'>): boolean =>
@@ -42,10 +48,25 @@ export function recommendRules(f: RecommendFacts): CompanyRuleRecommendation[] {
     if (!hasRule(kind, f)) out.push({ kind, id: kind, label: COMPANY_RULE_LABELS[kind], reason, required, link: null });
   };
   if (f.headcount >= 1) own('harassment', '人を 1 人でも雇う会社は、方針と相談の窓口を決めて知らせることが、法律で決められています', true);
-  if (f.headcount >= 10 && !hasWorkRules(f.titles)) {
+  if (f.headcount >= 10) {
+    own('work-rules', '10 人以上が働く職場では、作って届け出ることが法律で決められています', true);
+    if (f.shortForm) {
+      out.push({
+        kind: 'work-rules', id: 'work-rules-upgrade', label: '就業規則をふつうの形にする', required: true, link: null,
+        reason: '10 人以上になりました。足りない問いに答え、従業員の代表の意見を聴いて、届け出ることが法律で決められています',
+      });
+    }
+  }
+  if (f.headcount >= 1 && f.overtime && !f.agreement36Done) {
     out.push({
-      kind: null, id: 'work-rules', label: '就業規則', required: true, link: WORK_RULES_TOOL,
-      reason: '10 人以上が働く職場では、作って届け出ることが法律で決められています。できたファイルをここに登録してください',
+      kind: null, id: 'agreement36', label: '残業の協定（36 協定）と届出', required: true, link: FORM_LINKS.agreement36,
+      reason: '残業や、休みの日の仕事をしてもらうには、従業員の代表との協定を、先に届け出ることが要ります。代表は、管理職でない人の中から、従業員が投票や挙手で選びます',
+    });
+  }
+  if (f.harassmentUnlinked) {
+    out.push({
+      kind: 'harassment', id: 'harassment-link', label: 'ハラスメントの方針を、就業規則とつなぐ', required: false, link: null,
+      reason: '就業規則に処分を書いたので、方針の「厳しく対処する」を、その処分につなげられます。開いて、そのまま決めるだけです',
     });
   }
   if (f.headcount >= 1 || f.expenses) own('expense', f.expenses ? '経費を入れたときに、決まりと照らし合わせられます' : '立て替えたお金の扱いを、同じ答えにそろえられます', false);

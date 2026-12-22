@@ -61,7 +61,7 @@ export function companyRulesRoute(deps: AppDeps) {
   /** 画面に出すもの（勧める決まり・下書き・決めた決まりと知らせの様子）。 */
   app.get('/', async (c) => c.json(await service.overview(who(c))));
 
-  /** 働いている人の数（人事の台帳が無い会社に 1 度だけ聞く）・「今は要らない」・10 人の知らせを閉じる。 */
+  /** 働いている人の数（人事の台帳が無い会社に 1 度だけ聞く）・残業があるか・36 協定の案内を閉じる・「今は要らない」・10 人の知らせを閉じる。 */
   app.put('/settings', async (c) => {
     const b = await body(c);
     if ('headcount' in b) {
@@ -69,6 +69,8 @@ export function companyRulesRoute(deps: AppDeps) {
       if (isRuleError(r)) return send(c, r);
     }
     if (typeof b['notNeeded'] === 'boolean') await service.setNotNeeded(who(c), b['notNeeded']);
+    if (typeof b['overtime'] === 'boolean') await service.setOvertime(who(c), b['overtime']);
+    if (b['agreement36'] === true) await service.closeAgreement36(who(c));
     if (b['closeNearTen'] === true) await service.closeNearTen(who(c));
     return c.json(await service.overview(who(c)));
   });
@@ -98,6 +100,27 @@ export function companyRulesRoute(deps: AppDeps) {
 
   /** 前の答えを消して、もう一度聞く。 */
   app.delete('/:id/answers/:questionId', async (c) => send(c, await service.askAgain(who(c), c.req.param('id'), c.req.param('questionId'))));
+
+  /** 人事・給与の設定で分かっている答えを確かめて入れる（就業規則。`accept` は「このままでよい」問い）。 */
+  app.post('/:id/preset', async (c) => {
+    const accept = (await body(c))['accept'];
+    return send(c, await service.acceptPreset(who(c), c.req.param('id'), Array.isArray(accept) ? accept.map(str) : []));
+  });
+
+  /** 就業規則の形（短い形・ふつうの形）を選ぶ。 */
+  app.put('/:id/form', async (c) => {
+    const form = str((await body(c))['form']);
+    return form === 'short' || form === 'normal' ? send(c, await service.setForm(who(c), c.req.param('id'), form)) : c.json({ error: '就業規則の形を選んでください' }, 400);
+  });
+
+  /** 従業員の代表の意見を聴いた日と、代表の名前。 */
+  app.put('/:id/hearing', async (c) => send(c, await service.setHearing(who(c), c.req.param('id'), await body(c))));
+
+  /** 従業員に不利になる直しの、だれに・なぜ。 */
+  app.put('/:id/change', async (c) => send(c, await service.setChange(who(c), c.req.param('id'), await body(c))));
+
+  /** 労働基準監督署に届け出たことを残す（`filed` が偽なら取り消す）。 */
+  app.put('/:id/filed', async (c) => send(c, await service.setFiled(who(c), c.req.param('id'), (await body(c))['filed'] !== false)));
 
   /** 会話で直す（AI が読む）。 */
   app.post('/:id/revise', async (c) => {

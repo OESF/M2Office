@@ -113,6 +113,7 @@ export function OrderPanel({ onOpenItem }: { onOpenItem: (id: string) => void })
               </button>
               : <p className="small muted">品目を開いて仕入先を選ぶと、発注の案を出せます</p>}
             {typeof res === 'string' && <p className="error small">{res}</p>}
+            {res && typeof res !== 'string' && res.note && <p className="small">{res.note}</p>}
             {res && typeof res !== 'string' && res.method === 'mail' && (
               <p className="small">
                 {res.number} の発注のメールと発注書を作っています。送る前に、右の秘書のキャンバスで宛先と本文を確かめて承認してください。

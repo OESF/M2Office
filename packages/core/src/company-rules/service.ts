@@ -1,5 +1,5 @@
 /**
- * @file 会社の決まりづくりの処理（仕様書 第63章、ADR-0196）。勧める・聞く・組み立てる・直す・決める・知らせる・読む。
+ * @file 会社の決まりづくりの処理（仕様書 第63章、ADR-0196）。勧める・聞く・組み立てる・直す・決める・知らせる・読む・届け出たことを残す。
  *
  * - 下書きは管理者だけが扱い、秘書の答えの根拠・経費の照らし合わせ・人事の設定の案のどれにも使わない。決めたときにだけ社内規程に入れる（第11.11.2節）
  * - 会社の決まりにするのは、管理者が画面で押したときだけ。AI と秘書からは決められない
@@ -8,18 +8,25 @@
 
 import { randomUUID } from 'node:crypto';
 import {
-  COMPANY_RULE_LABELS, type CompanyRuleDecidedView, type CompanyRuleDoc, type CompanyRuleDocKind, type CompanyRuleDraft, type CompanyRuleDraftView, type CompanyRuleKind,
-  type CompanyRuleNoticeView, type CompanyRuleReading, type CompanyRulesOverview, type TenantOnboarding,
+  COMPANY_RULE_LABELS, type CompanyRuleAnswer, type CompanyRuleDecidedView, type CompanyRuleDoc, type CompanyRuleDocKind, type CompanyRuleDraft, type CompanyRuleDraftView, type CompanyRuleKind, type CompanyRuleQuestion,
+  type CompanyRuleNoticeView, type CompanyRuleReading, type CompanyRulesOverview, type HrDeadline, type TenantOnboarding, type WorkRulesForm,
 } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
 import type { Logger } from '../log/logger.js';
+import type { HrStore } from '../hr/store.js';
 import type { KnowledgeItem, Repository } from '../repository/types.js';
-import { answerText, cleanRuleAnswer, nextQuestion, questionsFor, type RuleFacts } from './questions.js';
+import { picked, type RuleAnswers, type RuleFacts, type RuleHrFacts } from './answers.js';
+import { answerText, cleanRuleAnswer, nextQuestion, questionsFor } from './questions.js';
 import { bannedReason, cautionOf, composeRule, longDate, ruleEffects, type Composed } from './compose.js';
 import { RULE_TITLES } from './parts.js';
 import { readAnswers, readRevision } from './read.js';
-import { hasWorkRules, nearTenNotice, otherRules, recommendRules, type RecommendFacts } from './recommend.js';
+import { hasRule, hasWorkRules, nearTenNotice, otherRules, recommendRules, type RecommendFacts } from './recommend.js';
 import type { CompanyRuleStore } from './store.js';
+import { worsened } from './worsened.js';
+import { hrPresets, hrProposalRaw } from './work-rules/hr.js';
+import { legalProblems } from './work-rules/legal.js';
+import { FORM_LINKS, needsFiling, workRulesNotes } from './work-rules/papers.js';
+import { childcareWays } from './work-rules/questions.js';
 
 /** 操作する人。 */
 export interface RuleActor {
@@ -58,8 +65,13 @@ export interface CompanyRuleDeps {
   people?(tenantId: string): Promise<RulePerson[] | null>;
   /** 経費の精算を使っているか。 */
   expensesOn?(tenantId: string): Promise<boolean>;
-  /** 決めた後に行うこと（人事・給与の設定と食い違う項目を探す。第30.8.2節）。待たない。 */
-  onDecided?(tenantId: string, knowledgeId: string, version: number, body: string): void;
+  /** 人事・給与の設定と、台帳の人の雇い方。使っていなければ `null`（就業規則だけで使う。第63.18.2節）。 */
+  hr?(tenantId: string): Promise<RuleHrFacts | null>;
+  /**
+   * 決めた後に行うこと（人事・給与の設定と食い違う項目を探す。第30.8.2節）。待たない。
+   * `raw` があれば（就業規則）、答えから作った案をそのまま使い、文書を AI に読ませ直さない（第63.18.9節）。
+   */
+  onDecided?(tenantId: string, knowledgeId: string, version: number, body: string, raw?: string): void;
   /** アカウントの無い人へのメールの業務を始める（送るのは承認の後。第9.4.0節）。無ければメールでは知らせられない。 */
   mailer?(tenantId: string, userId: string, input: { noticeId: string; message: string }): Promise<string>;
   logger?: Logger;
@@ -101,13 +113,31 @@ export class CompanyRuleService {
     return (await this.deps.repo.getTenantSettings(tenantId)).company.legalName.trim();
   }
 
-  private async facts(tenantId: string): Promise<RuleFacts> {
-    return { workRules: hasWorkRules((await this.activeRules(tenantId)).map((k) => k.title)) };
+  /** いま使っている、この画面で決めた決まり（社内規程ごとに、いちばん新しいもの）。 */
+  private async current(tenantId: string, rules: KnowledgeItem[]): Promise<CompanyRuleDraft[]> {
+    const live = new Set(rules.map((k) => k.id));
+    const seen = new Set<string>();
+    return (await this.deps.store.drafts(tenantId, ['decided'])).sort(newestFirst).filter((d) => d.knowledgeId && live.has(d.knowledgeId) && !seen.has(d.knowledgeId) && seen.add(d.knowledgeId));
+  }
+
+  /** 聞かなくても分かっていること。`form` は、いま作っている就業規則の形。 */
+  private async facts(tenantId: string, d?: Pick<CompanyRuleDraft, 'kind' | 'extra'>): Promise<RuleFacts> {
+    const rules = await this.activeRules(tenantId);
+    const titles = rules.map((k) => k.title);
+    const made = (await this.current(tenantId, rules)).find((x) => x.kind === 'work-rules');
+    const base: RuleFacts = { workRules: hasWorkRules(titles), discipline: made ? made.extra.form !== 'short' && picked(made.answers, 'discipline', 'yes') : null };
+    if (d?.kind !== 'work-rules') return base;
+    const headcount = await this.headcount(tenantId, (await this.deps.repo.getTenantSettings(tenantId)).onboarding);
+    return {
+      ...base, headcount, form: (headcount ?? 0) >= 10 ? 'normal' : d.extra.form ?? 'short', harassmentPolicy: hasRule('harassment', { titles, decided: [] }),
+      hr: await this.deps.hr?.(tenantId).catch(() => null) ?? null,
+    };
   }
 
   private async compose(d: CompanyRuleDraft, decided?: { effectiveFrom: string; on: string }): Promise<Composed & { facts: RuleFacts }> {
-    const facts = await this.facts(d.tenantId);
-    return { ...composeRule({ kind: d.kind, answers: d.answers, additions: d.additions, terms: d.terms, facts, company: await this.company(d.tenantId), ...(decided ? { decided } : {}) }), facts };
+    const facts = await this.facts(d.tenantId, d);
+    const company = await this.company(d.tenantId);
+    return { ...composeRule({ kind: d.kind, answers: d.answers, additions: d.additions, terms: d.terms, facts, company, revising: !!d.knowledgeId, ...(decided ? { decided } : {}) }), facts };
   }
 
   // ───────────────────────── 一覧と勧め ─────────────────────────
@@ -120,10 +150,15 @@ export class CompanyRuleService {
     return n > 0 ? n : onboarding.headcount ?? null;
   }
 
-  private async recommendFacts(tenantId: string, decided: CompanyRuleKind[], titles: string[]): Promise<RecommendFacts> {
+  private async recommendFacts(tenantId: string, current: CompanyRuleDraft[], titles: string[]): Promise<RecommendFacts> {
+    const work = current.find((d) => d.kind === 'work-rules');
+    const policy = current.find((d) => d.kind === 'harassment');
     const settings = await this.deps.repo.getTenantSettings(tenantId);
     return {
-      headcount: await this.headcount(tenantId, settings.onboarding), hr: settings.hr.enabled, titles, decided,
+      headcount: await this.headcount(tenantId, settings.onboarding), hr: settings.hr.enabled, titles, decided: current.map((d) => d.kind),
+      overtime: settings.onboarding.overtime ?? (work ? picked(work.answers, 'overtime', 'yes') || null : null), agreement36Done: !!settings.onboarding.agreement36At,
+      shortForm: work?.extra.form === 'short',
+      harassmentUnlinked: !!work && work.extra.form !== 'short' && picked(work.answers, 'discipline', 'yes') && !!policy?.parts.some((p) => p.id === 'har-discipline'),
       expenses: await this.deps.expensesOn?.(tenantId).catch(() => false) ?? false,
     };
   }
@@ -131,20 +166,18 @@ export class CompanyRuleService {
   /** 会社の決まりの画面に出すもの（第63.12節）。 */
   async overview(who: RuleActor): Promise<CompanyRulesOverview> {
     const { store, repo } = this.deps;
-    const [open, done, notices, reads, rules, settings, users, people] = await Promise.all([
-      store.drafts(who.tenantId, ['asking', 'draft']), store.drafts(who.tenantId, ['decided']), store.notices(who.tenantId), store.reads(who.tenantId),
+    const [open, notices, reads, rules, settings, users, people] = await Promise.all([
+      store.drafts(who.tenantId, ['asking', 'draft']), store.notices(who.tenantId), store.reads(who.tenantId),
       this.activeRules(who.tenantId), repo.getTenantSettings(who.tenantId), repo.listUsers(who.tenantId), this.deps.people?.(who.tenantId).catch(() => null) ?? null,
     ]);
-    const live = new Set(rules.map((k) => k.id));
-    const seen = new Set<string>();
-    const current = done.sort(newestFirst).filter((d) => d.knowledgeId && live.has(d.knowledgeId) && !seen.has(d.knowledgeId) && seen.add(d.knowledgeId));
-    const facts = await this.recommendFacts(who.tenantId, current.map((d) => d.kind), rules.map((k) => k.title));
+    const current = await this.current(who.tenantId, rules);
+    const facts = await this.recommendFacts(who.tenantId, current, rules.map((k) => k.title));
     const starting = new Set(open.map((d) => d.kind));
     const recommendations = recommendRules(facts).filter((r) => !r.kind || !starting.has(r.kind));
     const nameOf = new Map(users.map((u) => [u.id, u.displayName || u.email]));
     const staff = new Map((people ?? []).map((p) => [p.id, p.name]));
     const decided = current.map((d): CompanyRuleDecidedView => ({
-      message: this.noticeText({ title: d.docs[0]?.title ?? COMPANY_RULE_LABELS[d.kind], effectiveFrom: d.effectiveFrom ?? '' }),
+      message: this.noticeText({ title: d.docs[0]?.title ?? COMPANY_RULE_LABELS[d.kind], effectiveFrom: d.effectiveFrom ?? '', change: d.extra.worse?.length ? d.extra.change : undefined }),
       draftId: d.id, kind: d.kind, label: COMPANY_RULE_LABELS[d.kind], title: d.docs[0]?.title ?? COMPANY_RULE_LABELS[d.kind], knowledgeId: d.knowledgeId!, version: d.knowledgeVersion ?? 1,
       effectiveFrom: d.effectiveFrom ?? '', decidedAt: d.decidedAt ?? '', docs: d.docs.map((x) => x.kind),
       notices: notices.filter((n) => n.knowledgeId === d.knowledgeId).map((n): CompanyRuleNoticeView => ({
@@ -156,10 +189,13 @@ export class CompanyRuleService {
           ...n.employeeIds.map((id) => ({ name: staff.get(id) ?? '（台帳に無い人）', how: 'mail' as const, openedAt: null })),
         ],
       })),
-      effects: ruleEffects(d.kind, { expenses: facts.expenses }), mailable: this.deps.mailer ? this.mailTo(people ?? [], users).length : 0,
+      effects: ruleEffects(d.kind, { expenses: facts.expenses, hr: facts.hr }), mailable: this.deps.mailer ? this.mailTo(people ?? [], users).length : 0,
+      filing: d.extra.filingNeeded ? { filedOn: d.extra.filedOn ?? null } : null,
+      links: d.kind !== 'work-rules' ? [] : [...(d.extra.filingNeeded ? [FORM_LINKS.filingForms, FORM_LINKS.eGov] : []), ...(facts.hr ? [] : [FORM_LINKS.termsNotice])],
+      related: d.extra.childcareId ? rules.filter((k) => k.id === d.extra.childcareId).map((k) => ({ title: k.title, knowledgeId: k.id })) : [],
     }));
     return {
-      headcount: facts.headcount, recommendations, others: otherRules(facts, recommendations).filter((o) => !starting.has(o.kind)),
+      headcount: facts.headcount, overtime: settings.onboarding.overtime ?? null, recommendations, others: otherRules(facts, recommendations).filter((o) => !starting.has(o.kind)),
       nearTen: settings.onboarding.rulesTenSeenAt ? null : nearTenNotice(facts),
       drafts: await Promise.all(open.map((d) => this.view(d))), decided, notNeeded: !!settings.onboarding.rulesNotNeededAt, registered: rules.length > 0,
     };
@@ -177,6 +213,16 @@ export class CompanyRuleService {
     return { ok: true };
   }
 
+  /** 残業や、休みの日の仕事があるかを覚える（人数と一緒に 1 度だけ聞く。第63.18.9節）。 */
+  async setOvertime(who: RuleActor, on: boolean): Promise<void> {
+    await this.setOnboarding(who, { overtime: on });
+  }
+
+  /** 36 協定の案内を閉じる（届け出ている）。 */
+  async closeAgreement36(who: RuleActor): Promise<void> {
+    await this.setOnboarding(who, { agreement36At: this.now().toISOString() });
+  }
+
   /** 「今は要らない」（チェックリストの項目 4 を済みにする。第63.12節）。`false` で戻す。 */
   async setNotNeeded(who: RuleActor, on: boolean): Promise<void> {
     await this.setOnboarding(who, { rulesNotNeededAt: on ? this.now().toISOString() : null });
@@ -189,16 +235,46 @@ export class CompanyRuleService {
 
   // ───────────────────────── 聞く・組み立てる ─────────────────────────
 
+  /** 直しているときの、いま使っている決まり（決めたときの答え）。新しく作るときは `null`。 */
+  private async madeBefore(d: CompanyRuleDraft): Promise<CompanyRuleDraft | null> {
+    if (!d.knowledgeId || d.status === 'decided') return null;
+    return (await this.deps.store.drafts(d.tenantId, ['decided'])).filter((x) => x.knowledgeId === d.knowledgeId).sort(newestFirst)[0] ?? null;
+  }
+
+  /**
+   * 従業員の代表の意見を聴くことが要るか。10 人以上なら作るときも変えるときも（労働基準法 第90条）、
+   * 10 人未満なら、子育て中の人の働き方を決めるときと変えるときだけ（育児・介護休業法 第23条の3第4項）。
+   */
+  private hearingNeeded(d: CompanyRuleDraft, made: CompanyRuleDraft | null, facts: RuleFacts): boolean {
+    return needsFiling(facts) || !made || childcareWays(made.answers).join() !== childcareWays(d.answers).join();
+  }
+
+  /** 人事・給与の設定で分かっている答えのうち、次に聞くまとまりの分。確かめ終えたまとまりでは出さない。 */
+  private presetOf(d: CompanyRuleDraft, facts: RuleFacts): { block: string; items: { question: CompanyRuleQuestion; answer: CompanyRuleAnswer }[] } | null {
+    if (d.kind !== 'work-rules' || d.status === 'decided') return null;
+    const next = nextQuestion(d.kind, d.answers, facts);
+    if (!next || d.extra.confirmed?.includes(next.block)) return null;
+    const items = hrPresets(questionsFor(d.kind, d.answers, facts).filter((q) => q.block === next.block), d.answers, facts);
+    return items.length ? { block: next.block, items } : null;
+  }
+
   /** 画面に渡す形にする。 */
   private async view(d: CompanyRuleDraft): Promise<CompanyRuleDraftView> {
     const c = await this.compose(d);
     const qs = questionsFor(d.kind, d.answers, c.facts);
     const question = nextQuestion(d.kind, d.answers, c.facts);
     const before = d.knowledgeId && d.status !== 'decided' ? (await this.activeRules(d.tenantId)).find((k) => k.id === d.knowledgeId) ?? null : null;
+    const made = await this.madeBefore(d);
+    const work = d.kind === 'work-rules';
+    const preset = this.presetOf(d, c.facts);
     return {
       id: d.id, kind: d.kind, label: COMPANY_RULE_LABELS[d.kind], title: RULE_TITLES[d.kind].main!, status: d.status, question,
-      step: question ? qs.findIndex((q) => q.id === question.id) + 1 : qs.length, total: qs.length,
+      step: question ? Math.min(qs.length, qs.filter((q) => d.answers[q.id]).length + 1) : qs.length, total: qs.length,
       answered: qs.filter((q) => d.answers[q.id]).map((q) => ({ question: q, answer: d.answers[q.id]!, text: answerText(q, d.answers[q.id]!) })),
+      preset: preset ? { block: preset.block, items: preset.items.map((i) => ({ ...i, text: answerText(i.question, i.answer) })) } : null,
+      notes: work && !question ? workRulesNotes(d.answers, c.facts) : [], worse: made && !question ? worsened(d.kind, made, d, c.facts) : [], change: d.extra.change ?? { who: '', why: '' },
+      form: work ? { value: c.facts.form ?? 'short', fixed: needsFiling(c.facts) } : null,
+      hearing: work && !question && this.hearingNeeded(d, made, c.facts) ? { on: d.extra.hearing?.on ?? '', name: d.extra.hearing?.name ?? '', nameNeeded: needsFiling(c.facts) } : null,
       promises: question ? [] : c.promises, later: c.later, additions: d.additions, docs: question ? [] : c.docs, problems: question ? [] : c.problems,
       currentBody: before?.body ?? null, knowledgeId: d.knowledgeId, knowledgeVersion: d.knowledgeVersion, effectiveFrom: d.effectiveFrom, updatedAt: d.updatedAt,
     };
@@ -232,6 +308,7 @@ export class CompanyRuleService {
     const at = this.now().toISOString();
     const d: CompanyRuleDraft = {
       id: `cr-${randomUUID()}`, tenantId: who.tenantId, kind, status: 'asking', answers: before?.answers ?? {}, additions: before?.additions ?? [], terms: before?.terms ?? {},
+      extra: kind === 'work-rules' && before ? { ...(before.extra.form ? { form: before.extra.form } : {}), ...(before.extra.childcareId ? { childcareId: before.extra.childcareId } : {}) } : {},
       docs: [], parts: [], knowledgeId: before?.knowledgeId ?? null, knowledgeVersion: null, effectiveFrom: null, createdBy: who.userId, createdAt: at, updatedAt: at, decidedBy: null, decidedAt: null,
     };
     if (!(await store.create(d))) return this.view((await store.open(who.tenantId, kind))!);
@@ -249,11 +326,101 @@ export class CompanyRuleService {
   async answer(who: RuleActor, id: string, questionId: string, raw: unknown): Promise<CompanyRuleDraftView | RuleError> {
     const d = await this.editable(who, id);
     if (!d) return NOT_FOUND;
-    const q = questionsFor(d.kind, d.answers, await this.facts(who.tenantId)).find((x) => x.id === questionId);
+    const facts = await this.facts(who.tenantId, d);
+    const q = questionsFor(d.kind, d.answers, facts).find((x) => x.id === questionId);
     if (!q) return fail('この問いは聞いていません', 404);
     const r = cleanRuleAnswer(q, raw);
     if ('error' in r) return fail(r.error);
-    return this.store({ ...d, answers: { ...d.answers, [q.id]: r.answer } });
+    const answers = { ...d.answers, [q.id]: r.answer };
+    const low = this.belowLaw(d.kind, answers, facts, [q.id]);
+    return low ? fail(low, 422) : this.store({ ...d, answers });
+  }
+
+  /** 入れようとしている答えが、法律の下限を割っていれば、そのわけ（第63.18.3節）。 */
+  private belowLaw(kind: CompanyRuleKind, answers: RuleAnswers, facts: RuleFacts, ids: string[]): string | null {
+    if (kind !== 'work-rules') return null;
+    return legalProblems(answers, facts).find((p) => p.questions.some((q) => ids.includes(q)))?.message ?? null;
+  }
+
+  /**
+   * 人事・給与の設定で分かっている答えを、確かめて入れる（第63.18.2節）。
+   *
+   * @param accept このままでよい問いの ID。`'all'` ならすべて。選ばなかった問いは、続けてふつうに聞く
+   * @remarks 設定の答えが法律の下限を割るときは、入れずに聞く
+   */
+  async acceptPreset(who: RuleActor, id: string, accept: string[] | 'all'): Promise<CompanyRuleDraftView | RuleError> {
+    const d = await this.editable(who, id);
+    if (!d) return NOT_FOUND;
+    const facts = await this.facts(who.tenantId, d);
+    const preset = this.presetOf(d, facts);
+    if (!preset) return this.view(d);
+    return this.store(this.withPreset(d, facts, preset, accept));
+  }
+
+  private withPreset(d: CompanyRuleDraft, facts: RuleFacts, preset: { block: string; items: { question: CompanyRuleQuestion; answer: CompanyRuleAnswer }[] }, accept: string[] | 'all'): CompanyRuleDraft {
+    let answers = d.answers;
+    for (const i of preset.items) {
+      if (answers[i.question.id] || (accept !== 'all' && !accept.includes(i.question.id))) continue;
+      const next = { ...answers, [i.question.id]: i.answer };
+      if (!this.belowLaw(d.kind, next, facts, [i.question.id])) answers = next;
+    }
+    return { ...d, answers, extra: { ...d.extra, confirmed: [...(d.extra.confirmed ?? []), preset.block] } };
+  }
+
+  /** 就業規則の形を選ぶ（10 人以上なら、ふつうの形だけ。第63.18.1節）。 */
+  async setForm(who: RuleActor, id: string, form: WorkRulesForm): Promise<CompanyRuleDraftView | RuleError> {
+    const d = await this.editable(who, id);
+    if (!d || d.kind !== 'work-rules') return NOT_FOUND;
+    if (form === 'short' && needsFiling(await this.facts(who.tenantId, d))) return fail('10 人以上が働く会社は、短い形を選べません', 409);
+    return this.store({ ...d, extra: { ...d.extra, form } });
+  }
+
+  /** 従業員の代表の意見を聴いた日と、代表の名前を入れる（第63.18.6節）。監査ログに名前は入れない。 */
+  async setHearing(who: RuleActor, id: string, raw: { on?: unknown; name?: unknown }): Promise<CompanyRuleDraftView | RuleError> {
+    const d = await this.editable(who, id);
+    if (!d || d.kind !== 'work-rules') return NOT_FOUND;
+    const on = String(raw.on ?? '');
+    if (!isDay(on)) return fail('意見を聴いた日を入れてください');
+    if (on > jst(this.now())) return fail('意見を聴いた日が、今日より先になっています。聴いた後に入れてください');
+    return this.store({ ...d, extra: { ...d.extra, hearing: { on, name: String(raw.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 60) } } });
+  }
+
+  /** 従業員に不利になる直しの、だれに・なぜを入れる（第63.18.7節）。 */
+  async setChange(who: RuleActor, id: string, raw: { who?: unknown; why?: unknown }): Promise<CompanyRuleDraftView | RuleError> {
+    const d = await this.editable(who, id);
+    if (!d) return NOT_FOUND;
+    const line = (v: unknown, max: number) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+    return this.store({ ...d, extra: { ...d.extra, change: { who: line(raw.who, 100), why: line(raw.why, 500) } } });
+  }
+
+  /** 労働基準監督署に届け出たことを残す（労務カレンダーから消える）。 */
+  async setFiled(who: RuleActor, id: string, on: boolean): Promise<{ ok: true } | RuleError> {
+    const d = await this.deps.store.draft(who.tenantId, id);
+    if (!d || d.status !== 'decided' || !d.extra.filingNeeded) return fail('届け出る就業規則が見つかりません', 404);
+    const { filedOn: _old, ...extra } = d.extra;
+    await this.deps.store.save({ ...d, extra: on ? { ...extra, filedOn: jst(this.now()) } : extra });
+    await this.audit(who, 'company_rule.filed', d.id, { kind: d.kind, on });
+    return { ok: true };
+  }
+
+  /**
+   * この額の買い物を、決裁の基準では社長が決めるか（第63.18.9節）。任せる額を決めていない会社では、いつも `false`。
+   *
+   * @param amount 消費税を含めた額（円）
+   */
+  async presidentDecides(tenantId: string, amount: number): Promise<boolean> {
+    const today = jst(this.now());
+    const d = (await this.current(tenantId, await this.activeRules(tenantId))).find((x) => x.kind === 'approval' && (x.effectiveFrom ?? '') <= today);
+    const limit = d && picked(d.answers, 'delegate', 'yes') ? d.answers['limit']?.numbers['amount'] : undefined;
+    return !!limit && amount > limit;
+  }
+
+  /** 労務カレンダーに出す、済んでいない届出（第63.18.6節の 5）。日付は使い始める日。 */
+  async filings(tenantId: string, today: string): Promise<HrDeadline[]> {
+    return (await this.current(tenantId, await this.activeRules(tenantId))).filter((d) => d.extra.filingNeeded && !d.extra.filedOn && d.effectiveFrom).map((d) => ({
+      date: d.effectiveFrom!, kind: 'work-rules-filing' as const, title: '就業規則の届出', overdue: d.effectiveFrom! < today,
+      detail: '就業規則と「育児と介護の決まり」に、従業員の代表の意見書を付けて、労働基準監督署に届け出る。出すものの一覧は、管理者ページの「会社の決まり」にある',
+    }));
   }
 
   /** もう一度聞く（前の答えを消す）。 */
@@ -272,24 +439,32 @@ export class CompanyRuleService {
   async answerText(who: RuleActor, id: string, text: string): Promise<CompanyRuleDraftView | RuleError> {
     const d = await this.editable(who, id);
     if (!d) return NOT_FOUND;
-    const facts = await this.facts(who.tenantId);
+    const facts = await this.facts(who.tenantId, d);
     // これから聞く条件が変わることがあるので、いま聞ける問いのうち、答えの無いものだけを渡す
     const open = questionsFor(d.kind, d.answers, facts).filter((q) => !d.answers[q.id]);
     const said = text.trim().slice(0, COMPANY_RULE_LIMITS.request);
     if (!said) return fail('答えを入れてください');
+    const preset = this.presetOf(d, facts);
+    // 「はい、このままで」は、AI に読ませずに受ける
+    if (preset && /^(はい|ええ|うん|ok|okay|この(まま|とおり|通り)|その(まま|とおり|通り)|それで|大丈夫|問題(ない|ありません)|合って(る|います))[^0-9０-９]{0,20}$/i.test(said)) return this.store(this.withPreset(d, facts, preset, 'all'));
     const got = await readAnswers(await this.deps.llmFor(who.tenantId), open, said).catch((err: unknown) => {
       this.deps.logger?.warn('company-rules: 答えを読み取れませんでした', { tenantId: who.tenantId, error: err instanceof Error ? err.message : String(err) });
       return {};
     });
     if (Object.keys(got).length === 0) return fail('答えを読み取れませんでした。選ぶか、名前や額を入れて書き直してください', 422);
-    return this.store({ ...d, answers: { ...d.answers, ...got } });
+    const answers = { ...d.answers, ...got };
+    const low = this.belowLaw(d.kind, answers, facts, Object.keys(got));
+    if (low) return fail(low, 422);
+    // 「日曜だけ休み。ほかはそのまま」は、読み取った分のほかを、設定のままにする。書いていなければ、続けて聞く
+    const rest = /(ほか|他|あと|残り)(は|の[^。、]{0,8}は)?.{0,6}(そのまま|このまま|同じ|変わら)/.test(said);
+    return this.store(preset ? this.withPreset({ ...d, answers }, facts, preset, rest ? 'all' : []) : { ...d, answers });
   }
 
   /** 会話で直す（「宿泊は 1 万円までにして」）。 */
   async revise(who: RuleActor, id: string, text: string): Promise<{ draft: CompanyRuleDraftView; changed: string[] } | RuleError> {
     const d = await this.editable(who, id);
     if (!d) return NOT_FOUND;
-    const facts = await this.facts(who.tenantId);
+    const facts = await this.facts(who.tenantId, d);
     if (nextQuestion(d.kind, d.answers, facts)) return fail('先に、残りの問いに答えてください', 409);
     const said = text.trim().slice(0, COMPANY_RULE_LIMITS.request);
     if (!said) return fail('直したいことを書いてください');
@@ -311,6 +486,8 @@ export class CompanyRuleService {
       ...d.additions.filter((a) => r.remove.includes(a.id)).map((a) => `消した: ${a.heading}`), ...Object.entries(r.terms).map(([from, to]) => `言い方: 「${from}」→「${to}」`),
     ];
     if (changed.length === 0) return fail(r.cannot || '直すところを読み取れませんでした。どこをどう直すかを書いてください', 422);
+    const low = this.belowLaw(d.kind, { ...d.answers, ...r.answers }, facts, Object.keys(r.answers));
+    if (low) return fail(low, 422);
     const draft = await this.store({
       ...d, answers: { ...d.answers, ...r.answers }, terms: { ...d.terms, ...r.terms },
       additions: [...d.additions.filter((a) => !r.remove.includes(a.id)), ...r.add.map((a) => ({ id: `a-${randomUUID().slice(0, 8)}`, ...a, caution: cautionOf(`${a.heading} ${a.text}`) }))],
@@ -347,20 +524,42 @@ export class CompanyRuleService {
     const today = jst(at);
     const c = await this.compose(d, { effectiveFrom, on: today });
     if (c.problems.length) return fail(c.problems.join('。'), 409);
+    const made = await this.madeBefore(d);
+    if (d.kind === 'work-rules' && this.hearingNeeded(d, made, c.facts)) {
+      const h = d.extra.hearing;
+      if (!h?.on) return fail(needsFiling(c.facts) ? '従業員の代表の意見を聴いた日と、代表の名前を入れてください' : '子育て中の人の働き方について、従業員の代表の意見を聴いた日を入れてください', 409);
+      if (needsFiling(c.facts) && !h.name) return fail('従業員の代表の名前を入れてください', 409);
+    }
     const main = c.docs[0]!;
-    const live = d.knowledgeId && (await this.activeRules(who.tenantId)).some((k) => k.id === d.knowledgeId) ? d.knowledgeId : null;
+    const rules = await this.activeRules(who.tenantId);
+    const live = d.knowledgeId && rules.some((k) => k.id === d.knowledgeId) ? d.knowledgeId : null;
     const knowledgeId = live ?? `k-${randomUUID()}`;
     const saved = await this.deps.repo.saveRuleVersion({
       id: knowledgeId, tenantId: who.tenantId, kind: 'rule', title: main.title, body: main.body, source: main.title, compartment: null, updatedAt: at.toISOString(), effectiveFrom,
     }, who.userId, today);
     if (!saved) return fail('会社の決まりにできませんでした', 409);
+    const extra = { ...d.extra };
+    delete extra.confirmed;
+    const worse = made ? worsened(d.kind, made, d, c.facts) : [];
+    if (worse.length) extra.worse = worse;
+    if (d.kind === 'work-rules') {
+      // 育児と介護の決まりは、別の社内規程として同じ操作で登録する（第63.18.5節）
+      const childcare = c.docs.find((x) => x.kind === 'childcare')!;
+      const childcareId = rules.some((k) => k.id === d.extra.childcareId) ? d.extra.childcareId! : `k-${randomUUID()}`;
+      const second = await this.deps.repo.saveRuleVersion({
+        id: childcareId, tenantId: who.tenantId, kind: 'rule', title: childcare.title, body: childcare.body, source: childcare.title, compartment: null, updatedAt: at.toISOString(), effectiveFrom,
+      }, who.userId, today);
+      if (!second) return fail('育児と介護の決まりを登録できませんでした。もう一度押してください', 409);
+      Object.assign(extra, { form: c.facts.form, childcareId, childcareVersion: second.version, filingNeeded: needsFiling(c.facts) });
+    }
     await this.deps.store.save({
-      ...d, status: 'decided', docs: c.docs, parts: c.parts, knowledgeId, knowledgeVersion: saved.version, effectiveFrom, updatedAt: at.toISOString(), decidedBy: who.userId, decidedAt: at.toISOString(),
+      ...d, extra, status: 'decided', docs: c.docs, parts: c.parts, knowledgeId, knowledgeVersion: saved.version, effectiveFrom, updatedAt: at.toISOString(), decidedBy: who.userId, decidedAt: at.toISOString(),
     });
-    await this.audit(who, 'company_rule.decide', d.id, { kind: d.kind, knowledgeId, version: saved.version, effectiveFrom, parts: c.parts.length, additions: d.additions.length });
-    this.deps.onDecided?.(who.tenantId, knowledgeId, saved.version, main.body);
+    await this.audit(who, 'company_rule.decide', d.id, { kind: d.kind, knowledgeId, version: saved.version, effectiveFrom, parts: c.parts.length, additions: d.additions.length, worse: worse.length, filing: extra.filingNeeded ?? false });
+    const raw = d.kind === 'work-rules' ? hrProposalRaw({ a: d.answers, facts: c.facts, company: await this.company(who.tenantId) }) : undefined;
+    this.deps.onDecided?.(who.tenantId, knowledgeId, saved.version, main.body, raw);
     const expenses = await this.deps.expensesOn?.(who.tenantId).catch(() => false) ?? false;
-    return { knowledgeId, version: saved.version, applied: saved.applied, effects: ruleEffects(d.kind, { expenses }) };
+    return { knowledgeId, version: saved.version, applied: saved.applied, effects: ruleEffects(d.kind, { expenses, hr: (await this.deps.repo.getTenantSettings(who.tenantId)).hr.enabled }) };
   }
 
   // ───────────────────────── 文書と知らせ ─────────────────────────
@@ -382,8 +581,10 @@ export class CompanyRuleService {
   }
 
   /** 知らせの文の下書き（決まったプログラムで作る。管理者が直して送る）。 */
-  noticeText(d: Pick<CompanyRuleDecidedView, 'title' | 'effectiveFrom'>): string {
-    return `「${d.title}」を決めました。${longDate(d.effectiveFrom)}から使います。分からないことは、秘書に聞くか、社長に聞いてください。`;
+  noticeText(d: Pick<CompanyRuleDecidedView, 'title' | 'effectiveFrom'> & { change?: { who: string; why: string } | undefined }): string {
+    const change = d.change && (d.change.who || d.change.why)
+      ? `\n\n変わることの中に、条件が今までより良くなくなるところがあります。${d.change.who ? `\n対象の人: ${d.change.who}` : ''}${d.change.why ? `\nわけ: ${d.change.why}` : ''}\n` : '';
+    return `「${d.title}」を決めました。${longDate(d.effectiveFrom)}から使います。${change}${change ? '\n' : ''}分からないことは、秘書に聞くか、社長に聞いてください。`;
   }
 
   /**
@@ -406,10 +607,11 @@ export class CompanyRuleService {
     const at = this.now().toISOString();
     const notice = { id: `crn-${randomUUID()}`, tenantId: who.tenantId, knowledgeId: d.knowledgeId, version: d.knowledgeVersion ?? 1, notifiedBy: who.userId, notifiedAt: at, userIds: to.map((u) => u.id), employeeIds: [] };
     await store.addNotice(notice);
+    const childcare = d.extra.childcareId ? d.docs.find((x) => x.kind === 'childcare') : undefined;
     for (const u of to) {
       await repo.createNotification({
         id: randomUUID(), tenantId: who.tenantId, userId: u.id, kind: 'notice', title: `会社の決まり「${d.docs[0]!.title}」のお知らせ`.slice(0, 200),
-        body: `${text}\n\n[会社の決まりを開く](/rules/${d.knowledgeId})`, runId: null, readAt: null, createdAt: at,
+        body: `${text}\n\n[会社の決まりを開く](/rules/${d.knowledgeId})${childcare ? `\n\n[「${childcare.title}」を開く](/rules/${d.extra.childcareId})` : ''}`, runId: null, readAt: null, createdAt: at,
       });
     }
     const mailRunId = mail.length ? await this.deps.mailer!(who.tenantId, who.userId, { noticeId: notice.id, message: text }) : null;
@@ -434,7 +636,7 @@ export class CompanyRuleService {
     const company = await this.company(who.tenantId);
     return {
       to: to.map((p) => ({ id: p.id, name: p.name, email: p.email })), subject: `会社の決まり「${main.title}」のお知らせ${company ? `（${company}）` : ''}`,
-      body: `${message.trim()}\n\n――――――――――\n${main.title}\n\n${main.body.replace(/^## /gm, '')}`,
+      body: `${message.trim()}\n\n――――――――――\n${main.title}\n\n${[main, ...d.docs.filter((x) => x.kind === 'childcare').map((x) => ({ ...x, body: `${x.title}\n\n${x.body}` }))].map((x) => x.body.replace(/^## /gm, '')).join('\n\n――――――――――\n')}`,
     };
   }
 
@@ -455,7 +657,9 @@ export class CompanyRuleService {
     const item = (await this.activeRules(who.tenantId)).find((k) => k.id === knowledgeId);
     if (!item) return null;
     if (item.compartment && !(await repo.listUserCompartments(who.tenantId, who.userId)).includes(item.compartment)) return null;
-    const drafts = (await store.drafts(who.tenantId, ['decided'])).filter((d) => d.knowledgeId === knowledgeId);
+    // 「育児と介護の決まり」は、就業規則の下書きが 2 つ目の社内規程として持つ
+    const drafts = (await store.drafts(who.tenantId, ['decided'])).flatMap((d) => (d.knowledgeId === knowledgeId ? [d]
+      : d.extra.childcareId === knowledgeId ? [{ ...d, knowledgeVersion: d.extra.childcareVersion ?? null, docs: [] }] : []));
     // 知らせた版（使い始める日が先のものを含む）を見せる。画面で手で改定した版があれば、そちらが新しい
     const newest = drafts.sort((a, b) => (b.knowledgeVersion ?? 0) - (a.knowledgeVersion ?? 0))[0];
     const version = Math.max(item.version ?? 1, newest?.knowledgeVersion ?? 0);
@@ -480,4 +684,15 @@ export class CompanyRuleService {
       making: admin ? (await this.deps.store.drafts(who.tenantId, ['asking', 'draft'])).map((d) => COMPANY_RULE_LABELS[d.kind]) : [],
     };
   }
+}
+
+/** 就業規則の問いに使う、人事・給与の設定と台帳の雇い方（第63.18.2節）。人事を使っていない会社では `null`。 */
+export function ruleHrFactsFrom(store: Pick<HrStore, 'listEmployees'>, repo: Pick<Repository, 'getTenantSettings'>): (tenantId: string) => Promise<RuleHrFacts | null> {
+  return async (tenantId) => {
+    const settings = (await repo.getTenantSettings(tenantId)).hr;
+    if (!settings.enabled) return null;
+    const today = jst(new Date());
+    const people = (await store.listEmployees(tenantId)).filter((e) => e.category !== 'owner' && (!e.leftOn || e.leftOn >= today));
+    return { settings, employments: [...new Set(people.map((e) => e.employment))] };
+  };
 }

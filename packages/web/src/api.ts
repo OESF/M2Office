@@ -16,7 +16,7 @@ import type { ExpenseCategory, ExpenseFareResult, ExpenseItem, ExpenseOutsidePer
 import type { CrmAccount, CrmAccountStatus, CrmDeal, CrmEvent, CrmFollowup, CrmLinkKind, CrmLostReason, CrmManualEventKind, CrmRecordConsent, CrmStageSet } from '@m2office/shared';
 import type { BkSoleAnswers, BkSoleChecks, BkSoleStatementView } from '@m2office/shared';
 import type { Project, ProjectAlert, ProjectCalendarChoice, ProjectEvent, ProjectForEmployee, ProjectImpact, ProjectLink, ProjectLinkedInfo, ProjectMember, ProjectPartner, ProjectStatus, ProjectTask, ProjectTaskRef, ProjectTaskStatus, ProjectVisibility } from '@m2office/shared';
-import type { CompanyRuleAnswer, CompanyRuleDocKind, CompanyRuleDraftView, CompanyRuleKind, CompanyRuleReading, CompanyRulesOverview } from '@m2office/shared';
+import type { CompanyRuleAnswer, CompanyRuleDocKind, CompanyRuleDraftView, CompanyRuleKind, CompanyRuleReading, CompanyRulesOverview, WorkRulesForm } from '@m2office/shared';
 import type { ExportExternalView, ExportOptionsView, ExportRequest, ExportResultView, ExportSourceKind } from '@m2office/shared';
 import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint, NodeSecurityNotice, DeliveryView, DataRecipient, InventoryMarketCheck, InventoryUsageRow, InventoryWeeklyUsage, CardCorners, CardEnglish, LibraryFacets, LibraryItem, LibraryGraph, LibraryItemPage, LibraryItemView, LibraryMailState, LibraryProgress, LibraryShareScope, PrintDesign, PrintDesignDetailView, PrintKind, PrintSize, PrintState,
   Approval, Artifact, Brief, InventoryOrder, Notification, Run, RunStep, Schedule, ScheduleRule, Tenant,
@@ -979,8 +979,8 @@ export interface InventorySlipLine {
 
 /** 発注を始めた結果。メールの仕入先なら業務の実行、それ以外は連絡先と伝える内容。 */
 export type InventoryOrderResult =
-  | { method: 'mail'; runId: string; supplier: string; orderId: string; number: string; fileId: string | null }
-  | { method: 'web' | 'phone'; contact: string; supplier: string; text: string; orderId: string; number: string; fileId: string | null; revised?: boolean };
+  | { method: 'mail'; runId: string; supplier: string; orderId: string; number: string; fileId: string | null; note?: string }
+  | { method: 'web' | 'phone'; contact: string; supplier: string; text: string; orderId: string; number: string; fileId: string | null; note?: string; revised?: boolean };
 
 /** 品目の取り込みの結果。 */
 export interface InventoryImportResult {
@@ -2659,13 +2659,19 @@ export const api = {
   /** 会社の決まりづくり（仕様書 第63章）。`read`・`readFile` のほかは管理者だけ。 */
   companyRules: {
     overview: () => call<CompanyRulesOverview>('/company-rules'),
-    settings: (p: { headcount?: number; notNeeded?: boolean; closeNearTen?: boolean }) => call<CompanyRulesOverview>('/company-rules/settings', { method: 'PUT', body: JSON.stringify(p) }),
+    settings: (p: { headcount?: number; notNeeded?: boolean; closeNearTen?: boolean; overtime?: boolean; agreement36?: boolean }) => call<CompanyRulesOverview>('/company-rules/settings', { method: 'PUT', body: JSON.stringify(p) }),
     /** 始める。作りかけがあれば続き、決めたものがあれば直しになる。 */
     start: (kind: CompanyRuleKind) => call<CompanyRuleDraftView>('/company-rules', { method: 'POST', body: JSON.stringify({ kind }) }),
     answer: (id: string, questionId: string, answer: CompanyRuleAnswer) => call<CompanyRuleDraftView>(`/company-rules/${encodeURIComponent(id)}/answers`, { method: 'POST', body: JSON.stringify({ questionId, answer }) }),
     /** 自由に書いた答え（AI が読む）。 */
     answerText: (id: string, text: string) => call<CompanyRuleDraftView>(`/company-rules/${encodeURIComponent(id)}/answers`, { method: 'POST', body: JSON.stringify({ text }) }),
     askAgain: (id: string, questionId: string) => call<CompanyRuleDraftView>(`/company-rules/${encodeURIComponent(id)}/answers/${encodeURIComponent(questionId)}`, { method: 'DELETE' }),
+    /** 人事・給与の設定で分かっている答えを確かめて入れる。選ばなかった問いは、続けて聞く。 */
+    preset: (id: string, accept: string[]) => call<CompanyRuleDraftView>(`/company-rules/${encodeURIComponent(id)}/preset`, { method: 'POST', body: JSON.stringify({ accept }) }),
+    form: (id: string, form: WorkRulesForm) => call<CompanyRuleDraftView>(`/company-rules/${encodeURIComponent(id)}/form`, { method: 'PUT', body: JSON.stringify({ form }) }),
+    hearing: (id: string, p: { on: string; name: string }) => call<CompanyRuleDraftView>(`/company-rules/${encodeURIComponent(id)}/hearing`, { method: 'PUT', body: JSON.stringify(p) }),
+    change: (id: string, p: { who: string; why: string }) => call<CompanyRuleDraftView>(`/company-rules/${encodeURIComponent(id)}/change`, { method: 'PUT', body: JSON.stringify(p) }),
+    filed: (id: string, filed: boolean) => call<{ ok: true }>(`/company-rules/${encodeURIComponent(id)}/filed`, { method: 'PUT', body: JSON.stringify({ filed }) }),
     revise: (id: string, text: string) => call<{ draft: CompanyRuleDraftView; changed: string[] }>(`/company-rules/${encodeURIComponent(id)}/revise`, { method: 'POST', body: JSON.stringify({ text }) }),
     removeAddition: (id: string, additionId: string) => call<CompanyRuleDraftView>(`/company-rules/${encodeURIComponent(id)}/additions/${encodeURIComponent(additionId)}`, { method: 'DELETE' }),
     decide: (id: string, effectiveFrom: string) => call<{ knowledgeId: string; version: number; applied: boolean; effects: string[] }>(`/company-rules/${encodeURIComponent(id)}/decide`, { method: 'POST', body: JSON.stringify({ effectiveFrom }) }),

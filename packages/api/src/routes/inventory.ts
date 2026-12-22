@@ -586,13 +586,16 @@ export function inventoryRoute(deps: AppDeps) {
       const waiting = (await service.orders(tenant.id, { open: true })).find((o) => o.status === 'pending' && o.supplierId === supplier.id && o.runId);
       if (waiting) return c.json({ error: `${supplier.name}への発注のメール（${waiting.number}）が承認待ちです。秘書のキャンバス（時間がたったものは承認トレイ）で確かめてください`, orderId: waiting.id }, 409);
     }
+    // 決裁の基準で任せた額を超えていれば、社長が決めることを画面に書き添える（止めない。第63.18.9節）。分かっている仕入価格だけで数え、額は返さない
+    const cost = picked.reduce((n, { item, qty }) => n + (item.purchasePrice ?? 0) * qty * (item.purchaseTaxIncluded ? 1 : 1 + item.taxRate / 100), 0);
+    const note = cost > 0 && await deps.companyRules.presidentDecides(tenant.id, cost).catch(() => false) ? { note: 'この額は、会社の決まりでは社長が決めます' } : {};
     // 発注を記録し（メールは承認待ち・Web と電話は発注待ち。発注待ちがあれば出し直す）、発注書を作る（第29.14.4節・第29.14.5節）
     const order = await service.createOrder(tenant.id, user.id, { supplierId: supplier.id, lines: picked.map((p) => ({ itemId: p.item.id, qty: p.qty })), status: 'pending' });
     if ('error' in order) return c.json(order, 400);
     const sheet = await createOrderSheet({ repo: deps.repo, files: deps.files }, tenant.id, user.id, order, items).catch(() => null);
     if (sheet) await service.attachToOrder(tenant.id, order.id, { fileId: sheet.id });
     if (supplier.method !== 'mail' || !def) {
-      return c.json({ method: supplier.method, contact: supplier.contact, supplier: supplier.name, text: lines.join('\n'), orderId: order.id, number: order.number, fileId: sheet?.id ?? null, revised: !!order.revised });
+      return c.json({ method: supplier.method, contact: supplier.contact, supplier: supplier.name, text: lines.join('\n'), orderId: order.id, number: order.number, fileId: sheet?.id ?? null, revised: !!order.revised, ...note });
     }
     const { runId } = await enqueueJob(deps.repo, {
       tenantId: tenant.id, requestedBy: user.id, def, origin: 'menu', actor: { type: 'user', id: user.id },
@@ -602,7 +605,7 @@ export function inventoryRoute(deps: AppDeps) {
       },
     });
     await service.attachToOrder(tenant.id, order.id, { runId });
-    return c.json({ method: 'mail', runId, supplier: supplier.name, orderId: order.id, number: order.number, fileId: sheet?.id ?? null }, 201);
+    return c.json({ method: 'mail', runId, supplier: supplier.name, orderId: order.id, number: order.number, fileId: sheet?.id ?? null, ...note }, 201);
   });
 
   /**

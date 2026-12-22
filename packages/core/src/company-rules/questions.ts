@@ -1,38 +1,13 @@
 /**
- * @file 会社の決まりづくりで聞くこと（仕様書 第63.6節）。決まりごとに 10 問まで。
+ * @file 会社の決まりづくりで聞くこと（仕様書 第63.6節・第63.18.2節）。段 1 の決まりは 10 問まで、就業規則は 18 問まで。
  *
  * 聞く順・選べる答え・欄・聞く条件を決める。どの問いにも、画面が「まだ決めていない」「おまかせ」を添える。
  * 会社の設定や登録した決まりで分かることは聞かない（{@link RuleFacts}）。
  */
 
-import type { CompanyRuleAnswer, CompanyRuleField, CompanyRuleKind, CompanyRuleQuestion } from '@m2office/shared';
-
-/** 聞かなくても分かっていること。 */
-export interface RuleFacts {
-  /** 就業規則を登録しているか。登録していれば聞かない（登録が無くても、紙で持っていることがあるので聞く）。 */
-  workRules: boolean;
-}
-
-/** 答えの一式（問いの ID ごと）。 */
-export type RuleAnswers = Record<string, CompanyRuleAnswer>;
-
-/** 問いの定義。`when` が偽なら聞かない。 */
-interface QuestionDef {
-  id: string;
-  text: string;
-  topic: string;
-  multiple?: boolean;
-  choices?: { id: string; label: string; fields?: string[] }[];
-  /** いつも出す欄。 */
-  fields?: string[];
-  defs?: CompanyRuleField[];
-  hint?: string;
-  when?: (a: RuleAnswers, f: RuleFacts) => boolean;
-}
-
-/** 答えの中で、その選択肢を選んだか。 */
-export const picked = (a: RuleAnswers, question: string, ...ids: string[]): boolean =>
-  a[question]?.state === 'answered' && ids.some((id) => a[question]!.picks.includes(id));
+import type { CompanyRuleAnswer, CompanyRuleField, CompanyRuleKind, CompanyRuleQuestion, WorkRulesForm } from '@m2office/shared';
+import { cleanTime, dayText, parseShifts, picked, shiftLines, SHIFT_MAX, timeText, yen, type QuestionDef, type RuleAnswers, type RuleFacts } from './answers.js';
+import { NORMAL_ONLY, WORK_RULES_DEFS } from './work-rules/questions.js';
 
 const DEFS: Record<CompanyRuleKind, QuestionDef[]> = {
   harassment: [
@@ -153,22 +128,25 @@ const DEFS: Record<CompanyRuleKind, QuestionDef[]> = {
       choices: [{ id: 'once', label: '始めるときだけ' }, { id: 'yearly', label: '始めるときと、年に 1 回見直す' }, { id: 'each', label: '毎月決める' }],
     },
   ],
+  'work-rules': WORK_RULES_DEFS,
 };
 
-/** 1 つの決まりで聞く数の上限（仕様書 第63.5節）。 */
-export const RULE_QUESTION_MAX = 10;
+/** 1 つの決まりで聞く数の上限（仕様書 第63.5節・第63.18.1節）。就業規則の短い形は 14 まで。 */
+export const ruleQuestionMax = (kind: CompanyRuleKind, form: WorkRulesForm = 'normal'): number => (kind !== 'work-rules' ? 10 : form === 'short' ? 18 - NORMAL_ONLY.length : 18);
 
-function view(d: QuestionDef): CompanyRuleQuestion {
+function view(d: QuestionDef, a: RuleAnswers, f: RuleFacts): CompanyRuleQuestion {
   const byId = (id: string) => d.defs!.find((x) => x.id === id)!;
   return {
     id: d.id, text: d.text, topic: d.topic, multiple: d.multiple ?? false,
-    choices: (d.choices ?? []).map((c) => ({ ...c })), fields: (d.fields ?? []).map(byId), allFields: d.defs ?? [], hint: d.hint ?? '',
+    choices: (d.choices ?? []).filter((c) => c.when?.(a, f) ?? true).map(({ id, label, fields }) => ({ id, label, ...(fields ? { fields } : {}) })),
+    fields: (d.fields ?? []).map(byId), allFields: d.defs ?? [], hint: (typeof d.hint === 'function' ? d.hint(a, f) : d.hint) ?? '',
+    required: d.required ?? false, own: d.own ?? false, block: d.block ?? '',
   };
 }
 
 /** その会社に聞くこと（条件に当たるものだけを、聞く順に）。 */
 export function questionsFor(kind: CompanyRuleKind, answers: RuleAnswers, facts: RuleFacts): CompanyRuleQuestion[] {
-  return DEFS[kind].filter((d) => d.when?.(answers, facts) ?? true).map(view);
+  return DEFS[kind].filter((d) => d.when?.(answers, facts) ?? true).map((d) => view(d, answers, facts));
 }
 
 /** 次に聞くこと。聞き終えたら `null`。 */
@@ -187,13 +165,15 @@ const TEXT_MAX = 60;
  */
 export function cleanRuleAnswer(q: CompanyRuleQuestion, raw: unknown): { answer: CompanyRuleAnswer } | { error: string } {
   const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  if (o['state'] === 'undecided' && q.required) return { error: '法律で必ず書くことなので、決めてください' + (q.own ? '' : '。迷うときは「おまかせ」を選べます') };
+  if (o['state'] === 'omakase' && q.own) return { error: '会社でしか分からないことなので、いまのやり方を入れてください' };
   if (o['state'] === 'undecided' || o['state'] === 'omakase') return { answer: { state: o['state'], picks: [], texts: {}, numbers: {} } };
   const wanted = Array.isArray(o['picks']) ? o['picks'].map(String) : [];
   let picks = q.choices.filter((c) => wanted.includes(c.id)).map((c) => c.id);
   if (!q.multiple) picks = picks.slice(0, 1);
   if (q.choices.length > 0 && picks.length === 0) return { error: 'どれかを選んでください' };
-  // 「ほとんど無い」は、ほかと一緒に選べない
-  if (picks.includes('few') && picks.length > 1) picks = picks.filter((p) => p !== 'few');
+  // 「ほとんど無い」「無い」は、ほかと一緒に選べない
+  if (picks.length > 1) picks = picks.filter((p) => p !== 'few' && p !== 'none');
   const shown = new Set([...q.fields.map((f) => f.id), ...q.choices.filter((c) => picks.includes(c.id)).flatMap((c) => c.fields ?? [])]);
   const texts: Record<string, string> = {};
   const numbers: Record<string, number> = {};
@@ -207,19 +187,26 @@ export function cleanRuleAnswer(q: CompanyRuleQuestion, raw: unknown): { answer:
       else if (!f.optional) return { error: `${f.label}を入れてください` };
       continue;
     }
+    if (f.type === 'time') {
+      const at = cleanTime(v);
+      if (!at) return { error: `${f.label}の時刻を、「9:00」のように入れてください` };
+      texts[f.id] = at;
+      continue;
+    }
+    if (f.type === 'shifts') {
+      const spans = parseShifts(typeof v === 'string' ? v : '');
+      if (!spans) return { error: `1 行に 1 組ずつ、「早番 7:00〜16:00 休憩 60 分」のように入れてください（${SHIFT_MAX} 組まで）` };
+      texts[f.id] = shiftLines(spans);
+      continue;
+    }
     const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v.normalize('NFKC').replace(/[,円\s]/g, '')) : NaN;
-    const max = f.type === 'day' ? 31 : YEN_MAX;
-    if (!Number.isInteger(n) || n < 1 || n > max) return { error: `${f.label}を${f.type === 'day' ? ' 1〜31 の数で' : '数字で'}入れてください` };
+    const min = f.min ?? 1;
+    const max = f.type === 'day' ? 31 : f.type === 'number' ? f.max ?? YEN_MAX : YEN_MAX;
+    if (!Number.isInteger(n) || n < min || n > max) return { error: `${f.label}を${f.type === 'yen' ? '数字で' : ` ${min}〜${max} の数で`}入れてください` };
     numbers[f.id] = n;
   }
   return { answer: { state: 'answered', picks, texts, numbers } };
 }
-
-/** 円の書き方。 */
-export const yen = (n: number): string => `${n.toLocaleString('ja-JP')} 円`;
-
-/** 日の書き方（31 は末日）。 */
-export const dayText = (n: number): string => (n >= 31 ? '末日' : `${n} 日`);
 
 /** 答えを 1 行で書く（答えの一覧に出す）。 */
 export function answerText(q: CompanyRuleQuestion, a: CompanyRuleAnswer): string {
@@ -229,8 +216,11 @@ export function answerText(q: CompanyRuleQuestion, a: CompanyRuleAnswer): string
     const f = q.allFields.find((x) => x.id === id);
     if (!f) return '';
     if (f.type === 'text') return a.texts[id] ?? '';
+    if (f.type === 'time') return a.texts[id] ? `${f.label} ${timeText(a.texts[id])}` : '';
+    if (f.type === 'shifts') return (a.texts[id] ?? '').replace(/\n/g, '、');
     const n = a.numbers[id];
-    return n === undefined ? '' : f.type === 'yen' ? yen(n) : dayText(n);
+    if (n === undefined) return '';
+    return f.type === 'yen' ? yen(n) : f.type === 'day' ? (q.allFields.length > 1 ? `${f.label.replace(/（.*$/, '')} ${dayText(n)}` : dayText(n)) : `${f.id === 'break' ? '休憩 ' : ''}${n} ${f.unit ?? ''}`;
   };
   const parts = q.choices.filter((c) => a.picks.includes(c.id)).map((c) => {
     const inside = (c.fields ?? []).map(field).filter(Boolean).join('・');

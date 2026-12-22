@@ -82,7 +82,8 @@ async function draw(doc: CompanyRuleDoc, opts: { company: string; draft: boolean
       put(b.heading, bold, size * (poster ? 1.15 : 1.05));
       continue;
     }
-    // 「（1）」「・」で始まる行は、少し下げる
+    // 「（1）」「・」で始まる行は、少し下げる。意見書の書く欄は、手で書けるように行を空ける
+    if (/^＿+$/.test(b.text)) { put(b.text, font, size, { lead: 2.6 }); continue; }
     const item = /^(（\d+）|・)/.test(b.text);
     put(b.text, font, size, { x: item ? size : 0 });
     if (poster) y -= size * 0.35;

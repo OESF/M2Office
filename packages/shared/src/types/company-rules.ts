@@ -4,14 +4,17 @@
  * 決めた決まりの置き場は社内規程（第11.11.2節）だけで、ここにあるのは、決める前の下書きと、知らせた記録の形である。
  */
 
-/** 決まりの種類（段 1）。ハラスメントの方針・旅費と経費・決裁の基準。 */
-export const COMPANY_RULE_KINDS = ['harassment', 'expense', 'approval'] as const;
+/** 決まりの種類。ハラスメントの方針・旅費と経費・決裁の基準（段 1）と、就業規則（段 2。第63.18節）。 */
+export const COMPANY_RULE_KINDS = ['harassment', 'expense', 'approval', 'work-rules'] as const;
 export type CompanyRuleKind = (typeof COMPANY_RULE_KINDS)[number];
 
 /** 画面での呼び方（文書の題名ではない）。 */
 export const COMPANY_RULE_LABELS: Record<CompanyRuleKind, string> = {
-  harassment: 'ハラスメントの方針と相談の窓口', expense: '旅費と経費の決まり', approval: '決裁の基準',
+  harassment: 'ハラスメントの方針と相談の窓口', expense: '旅費と経費の決まり', approval: '決裁の基準', 'work-rules': '就業規則',
 };
+
+/** 就業規則の形（第63.18.1節）。短い形は、社長のほかに働く人が 10 人未満の会社だけが選べる。 */
+export type WorkRulesForm = 'short' | 'normal';
 
 /** 下書きの状態（第63.13節）。聞いている途中・下書き・決めた・やめた。 */
 export type CompanyRuleStatus = 'asking' | 'draft' | 'decided' | 'dropped';
@@ -42,7 +45,12 @@ export interface CompanyRuleChoice {
 export interface CompanyRuleField {
   id: string;
   label: string;
-  type: 'text' | 'yen' | 'day';
+  /** `time` は「09:00」、`shifts` は組ごとの時刻（1 行に 1 組）を文字で、`number` は `unit` の付く数で持つ。 */
+  type: 'text' | 'yen' | 'day' | 'time' | 'number' | 'shifts';
+  /** `number` の単位（分・日・か月・歳など）と範囲。 */
+  unit?: string;
+  min?: number;
+  max?: number;
   placeholder?: string;
   /** 空でもよいか。 */
   optional?: boolean;
@@ -64,13 +72,25 @@ export interface CompanyRuleQuestion {
   allFields: CompanyRuleField[];
   /** 答えるときの 1 行の手がかり（無ければ空）。 */
   hint: string;
+  /** 法律で必ず書くこと。「まだ決めていない」を選べない（第63.18.2節）。 */
+  required: boolean;
+  /** 会社でしか分からないこと。「おまかせ」を選べない。 */
+  own: boolean;
+  /** まとまりの名前（分けない決まりでは空）。 */
+  block: string;
 }
 
-/** できる文書の種類。本体・貼り出す知らせ・相談を受けた人の手順。 */
-export type CompanyRuleDocKind = 'main' | 'poster' | 'guide';
+/** 人事・給与の設定で分かっている答え。まとまりの頭で 1 度に確かめる（第63.18.2節）。 */
+export interface CompanyRulePreset {
+  block: string;
+  items: { question: CompanyRuleQuestion; answer: CompanyRuleAnswer; text: string }[];
+}
+
+/** できる文書の種類。本体・貼り出す知らせ・相談を受けた人の手順・育児と介護の決まり・意見書の用紙・届け出るものの一覧。 */
+export type CompanyRuleDocKind = 'main' | 'poster' | 'guide' | 'childcare' | 'opinion' | 'filing';
 
 /** 文書の種類の呼び方。 */
-export const COMPANY_RULE_DOC_LABELS: Record<CompanyRuleDocKind, string> = { main: '本文', poster: '貼り出す知らせ', guide: '相談を受けた人の手順' };
+export const COMPANY_RULE_DOC_LABELS: Record<CompanyRuleDocKind, string> = { main: '本文', poster: '貼り出す知らせ', guide: '相談を受けた人の手順', childcare: '育児と介護の決まり', opinion: '意見書の用紙', filing: '届け出るものの一覧' };
 
 /** できた文書 1 つ。 */
 export interface CompanyRuleDoc {
@@ -85,6 +105,28 @@ export interface CompanyRulePromise {
   text: string;
   /** 会社が足した文から来たものか。 */
   added: boolean;
+  /** 法律で決まっていること（どの会社も同じ）か。画面ではたたんでおく（第63.18.8節）。 */
+  law?: boolean;
+}
+
+/** 就業規則の意見と届出、直した記録（第63.18.6節・第63.18.7節）。 */
+export interface CompanyRuleExtra {
+  /** 会社が選んだ形。10 人以上なら、これに関わらずふつうの形にする。 */
+  form?: WorkRulesForm;
+  /** 人事の設定の答えを確かめ終えたまとまり。 */
+  confirmed?: string[];
+  /** 従業員の代表の意見を聴いた日と、代表の名前。 */
+  hearing?: { on: string; name: string };
+  /** 従業員に不利になる直しの、だれに・なぜ。 */
+  change?: { who: string; why: string };
+  /** 決めたときに見つけた、不利になる直し（記録）。 */
+  worse?: string[];
+  /** 一緒に登録した「育児と介護の決まり」の社内規程の ID と版。 */
+  childcareId?: string;
+  childcareVersion?: number;
+  /** 届け出が要るか（決めたときの人数で決める）と、届け出た日。 */
+  filingNeeded?: boolean;
+  filedOn?: string;
 }
 
 /** 会社が足した文（用意した部品に無い決まり。第63.7節）。 */
@@ -127,6 +169,8 @@ export interface CompanyRuleDraft {
   updatedAt: string;
   decidedBy: string | null;
   decidedAt: string | null;
+  /** 就業規則の意見・届出など（無ければ空）。 */
+  extra: CompanyRuleExtra;
 }
 
 /** 画面に渡す下書き 1 件。 */
@@ -153,6 +197,17 @@ export interface CompanyRuleDraftView {
   problems: string[];
   /** 決めた決まりを直しているときの、いまの本文（違いを見せるため。新しく作るときは `null`）。 */
   currentBody: string | null;
+  /** 人事・給与の設定で分かっている答え（確かめるまで。無ければ `null`）。 */
+  preset: CompanyRulePreset | null;
+  /** 知っておいてほしいこと（たたんで見せる）。 */
+  notes: string[];
+  /** 従業員に不利になる直し（無ければ空。第63.18.7節）と、書いてもらった「だれに」「なぜ」。 */
+  worse: string[];
+  change: { who: string; why: string };
+  /** 就業規則の形（就業規則だけ）。`fixed` なら 10 人以上で、選べない。 */
+  form: { value: WorkRulesForm; fixed: boolean } | null;
+  /** 代表の意見の欄（就業規則だけ）。`name` は代表の名前も要るか（10 人以上）。 */
+  hearing: { on: string; name: string; nameNeeded: boolean } | null;
   knowledgeId: string | null;
   knowledgeVersion: number | null;
   effectiveFrom: string | null;
@@ -161,9 +216,10 @@ export interface CompanyRuleDraftView {
 
 /** 勧める決まり 1 つ（第63.4節）。 */
 export interface CompanyRuleRecommendation {
-  /** M2Office で作れる決まり。作れないもの（就業規則・労働条件通知書）は `null`。 */
+  /** M2Office で作れる決まり。作れないもの（36 協定）は `null`。 */
   kind: CompanyRuleKind | null;
-  id: CompanyRuleKind | 'work-rules' | 'terms-notice';
+  /** 勧めるわけの ID。`-link` は決めた方針を就業規則とつなぐ直し、`-upgrade` は短い形をふつうの形にする直し。 */
+  id: CompanyRuleKind | 'harassment-link' | 'work-rules-upgrade' | 'agreement36';
   label: string;
   /** 要るわけ（1 行）。 */
   reason: string;
@@ -212,12 +268,20 @@ export interface CompanyRuleDecidedView {
   effects: string[];
   /** アカウントの無い従業員（人事の台帳）のうち、メールで届けられる人の数。 */
   mailable: number;
+  /** 労働基準監督署への届出（10 人以上の会社の就業規則だけ。ほかは `null`）。 */
+  filing: { filedOn: string | null } | null;
+  /** 次にすることの案内（国の様式など）。 */
+  links: { label: string; url: string }[];
+  /** 一緒に登録した決まり（育児と介護の決まり）。 */
+  related: { title: string; knowledgeId: string }[];
 }
 
 /** 会社の決まりの画面に出すもの（管理者）。 */
 export interface CompanyRulesOverview {
   /** 働いている人の数。分からなければ `null`（1 度だけ聞く）。 */
   headcount: number | null;
+  /** 残業や、休みの日の仕事があるか（まだ聞いていなければ `null`）。 */
+  overtime: boolean | null;
   recommendations: CompanyRuleRecommendation[];
   /** M2Office で作れる決まりのうち、まだ無いもの（勧めたもの以外から始めるとき）。 */
   others: { kind: CompanyRuleKind; label: string }[];

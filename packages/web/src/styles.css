@@ -4087,3 +4087,10 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .rule-removed { margin-top: calc(10px * var(--space-scale)); }
 .rule-removed p { margin: 0; }
 .rule-removed p + p { text-decoration: line-through; color: var(--muted); }
+/* 就業規則（第63.18節） */
+.rule-hearing, .rule-worse { margin-top: calc(14px * var(--space-scale)); padding-top: calc(4px * var(--space-scale)); border-top: 1px solid var(--line); }
+.rule-hearing .rule-from { flex-wrap: wrap; }
+.rule-field textarea { width: 100%; box-sizing: border-box; }
+.rule-field input[type='time'] { width: auto; }
+.rule-card .segmented { margin-bottom: calc(8px * var(--space-scale)); flex-wrap: wrap; }
+.rule-card a:not(.btn) { color: var(--accent); }

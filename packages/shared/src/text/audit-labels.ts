@@ -126,6 +126,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'company_rule.revise': '会社の決まりの直しを始めた',
   'company_rule.decide': '会社の決まりにした',
   'company_rule.notify': '会社の決まりを従業員に知らせた',
+  'company_rule.filed': '就業規則を届け出たことを残した',
   'company_rule.drop': '会社の決まりの下書きをやめた',
   'knowledge.minutes.retire': '議事録を廃止した',
   'knowledge.minutes.restore': '廃止した議事録を戻した',

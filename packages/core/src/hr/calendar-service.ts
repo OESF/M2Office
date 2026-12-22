@@ -29,6 +29,8 @@ export interface LaborCalendarDeps {
   law?: LawBook;
   /** 年度更新の下書きの結果（延納の第 2 期・第 3 期の納期限を出す。第30.13.1節）。 */
   laborStore?: LaborStore;
+  /** 済んでいない、就業規則の届出（会社の決まりづくり。第63.18.6節）。 */
+  filings?(tenantId: string, today: string): Promise<HrDeadline[]>;
   now?: () => Date;
 }
 
@@ -90,7 +92,10 @@ export class LaborCalendar {
         }
       }
     }
-    return { items: buildDeadlines({ today, days, settings, employees, terms, tasks, obligations, payments, law }), usesPayroll: payments.length > 0 };
+    const end = new Date(Date.parse(`${today}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+    const filings = (await this.deps.filings?.(tenantId, today) ?? []).filter((d) => d.date <= end);
+    const items = [...buildDeadlines({ today, days, settings, employees, terms, tasks, obligations, payments, law }), ...filings].sort((a, b) => a.date.localeCompare(b.date));
+    return { items, usesPayroll: payments.length > 0 };
   }
 
   /** 法令の表の変わり目と、更新待ち（時期の 45 日前から）。 */

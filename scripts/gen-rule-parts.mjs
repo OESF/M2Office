@@ -11,7 +11,7 @@
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { RULE_PARTS, RULE_SOURCES, RULE_TITLES } from '../packages/core/src/index.ts';
+import { ARTICLE_89, RULE_PARTS, RULE_SOURCES, RULE_TITLES, WORK_RULES_LEFT_OUT } from '../packages/core/src/index.ts';
 import { COMPANY_RULE_DOC_LABELS, COMPANY_RULE_KINDS, COMPANY_RULE_LABELS } from '../packages/shared/src/index.ts';
 
 const FILE = join(import.meta.dirname, '..', 'docs', 'company-rules-parts.md');
@@ -34,6 +34,22 @@ const lines = [
     ...RULE_PARTS[kind].map((p) => `| \`${p.id}\` | ${p.version} | ${COMPANY_RULE_DOC_LABELS[p.doc]} | ${esc(p.heading || '—')} | ${p.question ? `\`${p.question}\`` : 'いつも'} | ${p.obligation ? '生まれる' : '—'} | ${p.sources.map(sourceName).join('・')} | ${esc(p.law || '—')} |`),
     '',
   ]),
+  '## 就業規則で、法律が必ず書くよう求めること（労働基準法 第89条）',
+  '',
+  'どれかを満たす部品が 1 つも入らないと、「会社の決まりにする」を押せません。交替の決まりは、シフトで働く会社だけに要ります。',
+  '',
+  '| 号 | 書くこと | 満たす部品 |',
+  '|---|---|---|',
+  ...Object.entries(ARTICLE_89).map(([k, x]) => `| ${x.no} | ${x.label} | ${RULE_PARTS['work-rules'].filter((p) => p.covers?.includes(k)).map((p) => `\`${p.id}\``).join('・')} |`),
+  '',
+  '## 就業規則に入れなかったもの',
+  '',
+  '国のモデル就業規則の章立てと見比べ、入れなかったものとそのわけです。',
+  '',
+  '| 入れなかったもの | わけ |',
+  '|---|---|',
+  ...WORK_RULES_LEFT_OUT.map((x) => `| ${esc(x.what)} | ${esc(x.why)} |`),
+  '',
   '## 元の資料',
   '',
   '| 名前 | 資料 | 使い方 |',

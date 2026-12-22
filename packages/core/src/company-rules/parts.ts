@@ -7,7 +7,10 @@
  */
 
 import type { CompanyRuleDocKind, CompanyRuleKind } from '@m2office/shared';
-import { dayText, picked, yen, type RuleAnswers, type RuleFacts } from './questions.js';
+import { dayText, isSettled, picked, yen, type RuleAnswers, type RuleFacts } from './answers.js';
+import { CHILDCARE_PARTS } from './work-rules/childcare.js';
+import type { Article89 } from './work-rules/legal.js';
+import { WORK_RULES_PARTS } from './work-rules/parts.js';
 
 /** 部品の元の資料。 */
 export interface RuleSource {
@@ -28,6 +31,14 @@ export const RULE_SOURCES: Record<string, RuleSource> = {
   recruit: { id: 'recruit', title: '事業主が求職活動等における性的な言動に起因する問題に関して雇用管理上講ずべき措置等についての指針（令和 8 年厚生労働省告示第 52 号）', url: 'https://www.mhlw.go.jp/content/11900000/001662589.pdf', use: '求められる措置を項目にし、文は運営が書いた' },
   labourBureau: { id: 'labourBureau', title: '総合労働相談コーナーのご案内（厚生労働省）', url: 'https://www.mhlw.go.jp/general/seido/chihou/kaiketu/soudan.html', use: '公的な相談先の名前' },
   travelTax: { id: 'travelTax', title: '所得税基本通達 9-3（国税庁）', url: 'https://www.nta.go.jp/law/tsutatsu/kihon/shotoku/02/02.htm', use: '考え方だけ。文は運営が書いた' },
+  labour: { id: 'labour', title: '労働基準法（e-Gov 法令検索）', url: 'https://laws.e-gov.go.jp/law/322AC0000000049', use: '条文が求めることを平易な言葉に直し、文は運営が書いた' },
+  labourOrder: { id: 'labourOrder', title: '労働基準法施行規則（e-Gov 法令検索）', url: 'https://laws.e-gov.go.jp/law/322M40000100023', use: '条文が求めることを平易な言葉に直し、文は運営が書いた' },
+  contract: { id: 'contract', title: '労働契約法（e-Gov 法令検索）', url: 'https://laws.e-gov.go.jp/law/419AC0000000128', use: '条文が求めることを平易な言葉に直し、文は運営が書いた' },
+  aged: { id: 'aged', title: '高年齢者等の雇用の安定等に関する法律（e-Gov 法令検索）', url: 'https://laws.e-gov.go.jp/law/346AC0000000068', use: '条文が求めることを平易な言葉に直し、文は運営が書いた' },
+  equal: { id: 'equal', title: '雇用の分野における男女の均等な機会及び待遇の確保等に関する法律（e-Gov 法令検索）', url: 'https://laws.e-gov.go.jp/law/347AC0000000113', use: '条文が求めることを平易な言葉に直し、文は運営が書いた' },
+  safety: { id: 'safety', title: '労働安全衛生法（e-Gov 法令検索）', url: 'https://laws.e-gov.go.jp/law/347AC0000000057', use: '条文が求めることを平易な言葉に直し、文は運営が書いた' },
+  childcare: { id: 'childcare', title: '育児休業、介護休業等育児又は家族介護を行う労働者の福祉に関する法律（e-Gov 法令検索）', url: 'https://laws.e-gov.go.jp/law/403AC0000000076', use: '条文が求めることを平易な言葉に直し、文は運営が書いた' },
+  childcareOrder: { id: 'childcareOrder', title: '育児休業、介護休業等育児又は家族介護を行う労働者の福祉に関する法律施行規則（e-Gov 法令検索）', url: 'https://laws.e-gov.go.jp/law/403M50002000025', use: '条文が求めることを平易な言葉に直し、文は運営が書いた' },
   own: { id: 'own', title: '運営が書いたもの（元の資料なし）', url: '', use: '運営が書いた' },
 };
 
@@ -55,6 +66,12 @@ export interface RulePart {
   obligation: boolean;
   /** 「あなたの会社の約束になること」に並べる文。 */
   promise?: (c: PartContext) => string[];
+  /** 法律で決まっていて、どの会社も同じ約束（画面ではたたむ。第63.18.8節）。 */
+  lawPromise?: (c: PartContext) => string[];
+  /** 約束を並べるまとまり（お金・休み・時間・辞めるとき・処分の順）。 */
+  group?: 'money' | 'leave' | 'time' | 'leaving' | 'discipline';
+  /** 満たしている、法律で必ず書くこと（労働基準法 第89条第1号〜第3号）。 */
+  covers?: Article89[];
   sources: string[];
   /** 関わる法律の条。無ければ空。 */
   law: string;
@@ -63,8 +80,7 @@ export interface RulePart {
 const t = (c: PartContext, q: string, f: string) => c.a[q]?.texts[f] ?? '';
 const n = (c: PartContext, q: string, f: string) => c.a[q]?.numbers[f];
 const state = (c: PartContext, q: string) => c.a[q]?.state;
-/** 決めた（答えたか、おまかせにした）。「まだ決めていない」と未回答は条文にしない。 */
-const settled = (c: PartContext, q: string) => state(c, q) === 'answered' || state(c, q) === 'omakase';
+const settled = (c: PartContext, q: string) => isSettled(c.a, q);
 const pick = (c: PartContext, q: string, ...ids: string[]) => picked(c.a, q, ...ids);
 
 // 条の番号は、2026-10-01 に施行された改正の後のもの（2026-12-22 に e-Gov の条文で確かめた。パワーハラスメントは第30条の2 から第31条に移った）
@@ -88,6 +104,9 @@ const ways = (c: PartContext) => {
 const reliefBy = (c: PartContext) => (state(c, 'relief') === 'answered' ? t(c, 'relief', 'person') : '社長か、その場の責任者');
 const hasContact = (c: PartContext) => settled(c, 'contact') && contacts(c).length > 0;
 const meetsCustomers = (c: PartContext) => !pick(c, 'customers', 'few');
+
+/** 就業規則の処分とつなげるか。M2Office で作った就業規則に、処分を書いていなければつながない（根拠の無い処分を書かないため）。 */
+const ruled = (c: PartContext) => (c.facts.workRules && c.facts.discipline !== false) || pick(c, 'workRules', 'yes');
 
 const HARASSMENT: RulePart[] = [
   {
@@ -173,13 +192,13 @@ const HARASSMENT: RulePart[] = [
   },
   {
     id: 'har-discipline-rules', version: 1, doc: 'main', heading: '行った人への対処', question: 'workRules', obligation: true, sources: ['power', 'sexual'], law: '労働基準法 第89条、労働契約法 第15条',
-    when: (c) => c.facts.workRules || pick(c, 'workRules', 'yes'),
+    when: ruled,
     text: () => ['ハラスメントを行った人には、会社は厳しく対処する。就業規則に定めた懲戒の対象になることがある。'],
     promise: () => ['ハラスメントを行った人には、就業規則の懲戒も含めて、厳しく対処します'],
   },
   {
     id: 'har-discipline', version: 1, doc: 'main', heading: '行った人への対処', question: 'workRules', obligation: true, sources: ['power', 'sexual'], law: '労働契約法 第15条',
-    when: (c) => !(c.facts.workRules || pick(c, 'workRules', 'yes')),
+    when: (c) => !ruled(c),
     text: () => ['ハラスメントを行った人には、会社は厳しく対処する。'],
     promise: () => ['ハラスメントを行った人には、厳しく対処します'],
   },
@@ -439,11 +458,12 @@ const APPROVAL: RulePart[] = [
 ];
 
 /** 決まりごとの部品（並びが条の順）。 */
-export const RULE_PARTS: Record<CompanyRuleKind, RulePart[]> = { harassment: HARASSMENT, expense: EXPENSE, approval: APPROVAL };
+export const RULE_PARTS: Record<CompanyRuleKind, RulePart[]> = { harassment: HARASSMENT, expense: EXPENSE, approval: APPROVAL, 'work-rules': [...WORK_RULES_PARTS, ...CHILDCARE_PARTS] };
 
 /** できる文書の題名（社外でも通じる名前。Q-639）。 */
 export const RULE_TITLES: Record<CompanyRuleKind, Partial<Record<CompanyRuleDocKind, string>>> = {
   harassment: { main: 'ハラスメントの防止に関する方針', poster: 'ハラスメントを許しません', guide: 'ハラスメントの相談を受けた人の手順' },
   expense: { main: '旅費・経費規程' },
   approval: { main: '決裁基準' },
+  'work-rules': { main: '就業規則', childcare: '育児と介護の決まり', opinion: '就業規則についての意見書', filing: '就業規則の届出で出すもの' },
 };

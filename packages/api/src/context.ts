@@ -25,7 +25,7 @@ import {
   PostgresDemoStore, demoSubdomain, isDemoTenantId, seedDemoCompany, BUILTIN_EXTENSIONS, type DemoStore,
   type FileStore, type TenantExtensions, type HelpArticle, type ManualMeta, type LlmProvider, type Logger, type Repository, type WorkspaceConnector, aiUsageMeterFromEnv, setEnqueueAiGuard, appPath,
   siteHandOff, userSites, outputSiteOf, siteChildFinished,
-  ExpenseService, PostgresExpenseStore, CrmService, PostgresCrmStore, crmSourcesFrom, ProjectService, PostgresProjectStore, COMPANY_RULES_MAIL, CompanyRuleService, PostgresCompanyRuleStore, PROJECTS_PARTNER_ASK, projectSourceOf, projectDecisionsFrom, projectStaffFrom, projectCardsFrom, expensePeopleFrom, expensePayrollFrom, AccountingService, PostgresAccountingStore, buildSampleBooks, stockValueFrom,
+  ExpenseService, PostgresExpenseStore, CrmService, PostgresCrmStore, crmSourcesFrom, ProjectService, PostgresProjectStore, COMPANY_RULES_MAIL, ruleHrFactsFrom, CompanyRuleService, PostgresCompanyRuleStore, PROJECTS_PARTNER_ASK, projectSourceOf, projectDecisionsFrom, projectStaffFrom, projectCardsFrom, expensePeopleFrom, expensePayrollFrom, AccountingService, PostgresAccountingStore, buildSampleBooks, stockValueFrom,
   ReceptionService, PostgresReceptionStore, receptionCardOf, receptionAddressOf, receptionPlacesOf, ReceptionDevices, PostgresDeviceStore, ReceptionKiosk, JmaWeather, receptionMoment,
 } from '@m2office/core';
 import {
@@ -680,7 +680,10 @@ export function buildDeps(): AppDeps {
   const payrollStore = new PostgresPayrollStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office');
   // 労務カレンダー（第30.19.1節）
   const laborStore = new PostgresLaborStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office');
-  const laborCalendar = new LaborCalendar({ hrStore: hrService.deps.store, payrollStore, attendance, repo, law: LAW_BOOK, laborStore });
+  // 就業規則の届出は会社の決まりづくりから引く（この後で作るので、呼ばれたときに引く）
+  const laborCalendar = new LaborCalendar({
+    hrStore: hrService.deps.store, payrollStore, attendance, repo, law: LAW_BOOK, laborStore, filings: (tenantId, today) => companyRules.filings(tenantId, today),
+  });
   // Web のコラム（内蔵の拡張。仕様書 第32章）。コラムは会社で共有する
   // Webの分析への参照（コラムの作成が書き方の傾向を読む。Webの分析はこの後で作る）
   const webReviewRef: { service?: WebReviewService } = {};
@@ -978,8 +981,15 @@ export function buildDeps(): AppDeps {
     repo, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log,
     people: (tenantId) => projectStaffFrom(hrService.deps.store, repo).list(tenantId),
     expensesOn: async (tenantId) => (await repo.getTenantSettings(tenantId)).expenses.enabled,
-    // 決めた決まりと、人事・給与の設定の食い違いを裏で探す（第11.11.2節・第30.8.2節）
-    onDecided: (tenantId, itemId, version, text) => {
+    hr: ruleHrFactsFrom(hrService.deps.store, repo),
+    // 決めた決まりと、人事・給与の設定の食い違いを裏で探す（第11.11.2節・第30.8.2節）。就業規則は、答えから作った案をそのまま使う（第63.18.9節）
+    onDecided: (tenantId, itemId, version, text, raw) => {
+      if (raw) {
+        void (async () => {
+          if ((await repo.getTenantSettings(tenantId)).hr.enabled && (await hrService.ruleDiffs(tenantId, raw)).length) await repo.setRuleHrCheck(tenantId, itemId, version, { raw });
+        })().catch(() => undefined);
+        return;
+      }
       void hrService.checkRule(tenantId, text, (raw) => repo.setRuleHrCheck(tenantId, itemId, version, { raw })).catch(() => undefined);
     },
     mailer: async (tenantId, userId, input) => {

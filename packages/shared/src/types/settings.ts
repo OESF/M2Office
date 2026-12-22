@@ -134,6 +134,10 @@ export interface TenantOnboarding {
   headcount?: number | null;
   /** 「10 人に近づいた」知らせを閉じた日時（1 度だけ出す。仕様書 第63.4節）。 */
   rulesTenSeenAt?: string | null;
+  /** 残業や、休みの日の仕事があるか（人数と一緒に 1 度だけ聞く。仕様書 第63.18.9節）。 */
+  overtime?: boolean | null;
+  /** 36 協定の案内を「届け出ている」で閉じた日時。 */
+  agreement36At?: string | null;
 }
 
 /**

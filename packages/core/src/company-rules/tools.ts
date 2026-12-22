@@ -32,6 +32,7 @@ const KIND_ARG = {
 function draftOf(d: CompanyRuleDraftView) {
   return {
     available: true, label: d.label, decided: false, url: COMPANY_RULES_PATH,
+    ...(d.preset ? { confirm: d.preset.items.map((i) => `${i.question.topic}: ${i.text}`) } : {}),
     question: d.question ? d.question.text : null, choices: d.question?.choices.map((c) => c.label) ?? [], hint: d.question?.hint ?? '',
     remaining: d.question ? d.total - d.step + 1 : 0, promises: d.promises.map((p) => (p.added ? `（会社が足した文）${p.text}` : p.text)), later: d.later, problems: d.problems,
   };
@@ -41,6 +42,7 @@ const DRAFT_RETURNS = {
   ...common('available', 'reason', 'note'),
   label: opt(rStr('決まりの呼び方', { label: true })), decided: opt(rBool('会社の決まりになっているか。いつも false（決めるのは画面で管理者が行う）')),
   url: opt(rStr('会社の決まりの画面の場所')), question: opt(rStr('次に聞くこと。null なら聞き終えて下書きができている', { nullable: true })),
+  confirm: opt(rArr(rStr('項目と、いまの設定'), '人事・給与の設定で分かっていること。このままでよいかを 1 度に聞き、違うところだけ直してもらう')),
   choices: opt(rArr(rStr('選べる答え'), '選べる答え（「まだ決めていない」「おまかせ」も選べる）')), hint: opt(rStr('聞くときに添える 1 行（無ければ空）')),
   remaining: opt(rNum('残りの問いの数')), promises: opt(rArr(rStr('約束 1 つ'), '決めると会社の約束になること')),
   later: opt(rArr(rStr('事柄'), '「まだ決めていない」と答えたこと')), problems: opt(rArr(rStr('わけ'), '決める前に直すこと')),
@@ -90,7 +92,7 @@ export const rulesMake: Tool = {
     const { service } = ctx.companyRules;
     if (!(await service.isAdmin(who(ctx)))) return NOT_ADMIN;
     const kind = kindOf(args['kind']);
-    if (!kind) return { available: false, reason: 'まだ作れない決まりです。いま作れるのは、ハラスメントの方針・旅費と経費・決裁の基準です' };
+    if (!kind) return { available: false, reason: 'まだ作れない決まりです。いま作れるのは、ハラスメントの方針・旅費と経費・決裁の基準・就業規則です' };
     const d = await service.start(who(ctx), kind);
     const answer = str(args['answer']);
     if (!answer || !d.question) return draftOf(d);

@@ -2,7 +2,7 @@
  * @file 会社の決まりづくりのテスト（仕様書 第63章）。問い・組み立て・勧め・読み取り・処理・文書・置き場。
  *
  * 見本の会社 6 つ（飲食店・工務店・クリニック・法律事務所・小売・一人で始めたばかり）で、
- * 答えに無い額が出ないこと・義務が約束の一覧に出そろうこと・問いが 10 問までであることを確かめる。
+ * 答えに無い額が出ないこと・義務が約束の一覧に出そろうこと・問いの数を確かめる。就業規則だけのことは company-rules-work-rules.test.ts で見る。
  */
 
 import { test } from 'node:test';
@@ -10,16 +10,16 @@ import assert from 'node:assert/strict';
 import pg from 'pg';
 import { PDFDocument } from 'pdf-lib';
 import {
-  BUILTIN_TOOLS, COMPANY_RULES_AGENT, COMPANY_RULES_MAIL, CompanyRuleService, MemoryCompanyRuleStore, OFFICIAL_AGENTS, PostgresCompanyRuleStore, RULE_PARTS, RULE_QUESTION_MAX, RULE_SOURCES,
+  BUILTIN_TOOLS, COMPANY_RULES_AGENT, COMPANY_RULES_MAIL, CompanyRuleService, MemoryCompanyRuleStore, OFFICIAL_AGENTS, PostgresCompanyRuleStore, RULE_PARTS, RULE_SOURCES, ruleQuestionMax,
   bannedReason, cautionOf, cleanRuleAnswer, composeRule, isRuleError, nearTenNotice, nextRuleQuestion, otherRules, readAnswers, readRevision, recommendRules, ruleDocx, rulePdf, ruleQuestions,
   rulesMailSend, rulesMake, rulesStatus, yenIn, type KnowledgeItem, type LlmProvider, type RuleAnswers, type RulePerson, type ToolContext,
 } from '../src/index.js';
-import { COMPANY_RULE_KINDS, notificationPath, type CompanyRuleDraft, type CompanyRuleDraftView, type CompanyRuleKind } from '@m2office/shared';
+import { COMPANY_RULE_KINDS, notificationPath, type CompanyRuleDraft, type CompanyRuleDraftView, type CompanyRuleKind, type WorkRulesForm } from '@m2office/shared';
 
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
 const dbReady = await (async () => {
   const c = new pg.Client({ connectionString: APP, connectionTimeoutMillis: 1500 });
-  try { await c.connect(); await c.query('select 1 from company_rule_drafts limit 0'); return true; } catch { return false; } finally { await c.end().catch(() => undefined); }
+  try { await c.connect(); await c.query('select extra from company_rule_drafts limit 0'); return true; } catch { return false; } finally { await c.end().catch(() => undefined); }
 })();
 
 const A = (picks: string[] = [], texts: Record<string, string> = {}, numbers: Record<string, number> = {}) => ({ state: 'answered' as const, picks, texts, numbers });
@@ -27,61 +27,88 @@ const LATER = { state: 'undecided' as const, picks: [], texts: {}, numbers: {} }
 const OMAKASE = { state: 'omakase' as const, picks: [], texts: {}, numbers: {} };
 
 /** 見本の会社。名前も額も架空。 */
-const COMPANIES: { name: string; workRules: boolean; answers: Record<CompanyRuleKind, RuleAnswers> }[] = [
+const COMPANIES: { name: string; workRules: boolean; headcount: number; form: WorkRulesForm; answers: Record<CompanyRuleKind, RuleAnswers> }[] = [
   {
-    name: '見本食堂', workRules: false, answers: {
+    name: '見本食堂', workRules: false, headcount: 6, form: 'short', answers: {
       harassment: { contact: A([], { person1: '店長', person2: '社長' }), how: A(['direct', 'phone'], { phone: '03-0000-0000' }), customers: A(['shop', 'phone']), relief: A([], { person: '店長' }), recruit: A(['yes']), workRules: A(['no']) },
       expense: { items: A(['supplies']), consult: A([], {}, { amount: 3000 }), lodging: A(['none']), seat: A(['none']), car: A(['no']), deadline: A(['soon']), lostReceipt: A(['note']) },
       approval: { delegate: A(['yes'], { person: '店長' }), limit: A([], {}, { amount: 10_000 }), always: A(['contract', 'hire']), absence: A(['person'], { person: '店長' }), recurring: A(['once']) },
+      'work-rules': {
+        kinds: A(['regular', 'part']), hours: A(['shift'], { shifts: '早番 9:00〜17:30 休憩 60 分\n遅番 14:00〜22:30 休憩 60 分' }), holidays: A(['mon', 'roster', 'yearEnd'], { yearEnd: '12 月 31 日から 1 月 3 日' }, { perWeek: 1 }), overtime: A(['yes']), halfDay: LATER,
+        payday: A(['next'], {}, { closing: 31, pay: 25 }), allowances: A(['commute']), raise: A(['sometimes']), bonus: A(['sometimes']), severance: A(['no']), trial: A(['m3']), notice: A(['m1']), retirement: A(['none']), childcare: OMAKASE,
+      },
     },
   },
   {
-    name: '見本工務店', workRules: true, answers: {
+    name: '見本工務店', workRules: true, headcount: 14, form: 'normal', answers: {
       harassment: { contact: A([], { person1: '社長' }), how: A(['direct']), customers: A(['visit', 'phone']), relief: A([], { person: '現場の責任者' }), recruit: A(['yes']) },
       expense: { items: A(['transport', 'lodging', 'supplies']), consult: A([], {}, { amount: 20_000 }), lodging: A(['limit'], {}, { limit: 9000 }), allowance: A(['yes'], {}, { amount: 2000 }), seat: A(['free']), car: A(['perKm'], {}, { yenPerKm: 25 }), deadline: A(['monthly'], {}, { dueDay: 5, payDay: 25 }), lostReceipt: A(['note']) },
       approval: { delegate: A(['yes'], { person: '工事部長' }), limit: A([], {}, { amount: 100_000 }), always: A(['contract', 'loan', 'hire', 'discount', 'asset']), absence: A(['person'], { person: '専務' }), recurring: A(['yearly']) },
+      'work-rules': {
+        kinds: A(['regular']), hours: A(['fixed'], { start: '08:00', end: '17:00' }, { break: 60 }), holidays: A(['sat', 'sun', 'summer'], { summer: '8 月に 3 日' }), overtime: A(['yes']), halfDay: A(['yes']), specialLeave: A(['wedding', 'funeral', 'paid'], {}, { weddingDays: 5, funeralDays: 3 }),
+        payday: A(['same'], {}, { closing: 15, pay: 25 }), allowances: A(['commute', 'license', 'family'], { familyWho: '正社員' }), raise: A(['yearly'], {}, { month: 4 }), bonus: A(['yes'], { when: '7 月と 12 月' }), severance: A(['chutaikyo']), trial: A(['m6']), notice: A(['w2']), retirement: A(['r60']),
+        sickLeave: A(['yes'], {}, { months: 3 }), conduct: A(['contact', 'secret', 'side', 'dress', 'sns']), discipline: A(['yes']), childcare: A(['shift', 'leave']),
+      },
     },
   },
   {
-    name: '見本クリニック', workRules: true, answers: {
+    name: '見本クリニック', workRules: true, headcount: 8, form: 'normal', answers: {
       harassment: { contact: A([], { person1: '院長', person2: '事務長' }), how: A(['direct', 'mail'], { mail: 'soudan@example.com' }), customers: A(['shop', 'phone']), relief: A([], { person: '事務長' }), recruit: A(['yes']) },
       expense: { items: A(['transport', 'supplies']), consult: A([], {}, { amount: 5000 }), lodging: A(['actual']), allowance: A(['no']), seat: A(['reserved']), car: A(['no']), deadline: A(['withPay'], {}, { dueDay: 10 }), lostReceipt: A(['ask']) },
       approval: { delegate: A(['yes'], { person: '事務長' }), limit: OMAKASE, always: OMAKASE, absence: A(['wait']), recurring: A(['once']) },
+      'work-rules': {
+        kinds: A(['regular', 'contract', 'part']), hours: A(['fixed'], { start: '08:45', end: '18:00' }, { break: 105 }), holidays: A(['thu', 'sun', 'national']), overtime: A(['no']), halfDay: A(['no']), specialLeave: A(['none']),
+        payday: A(['next'], {}, { closing: 20, pay: 5 }), allowances: A(['none']), raise: A(['no']), bonus: A(['no']), severance: A(['other'], { who: '正社員' }), trial: A(['none']), notice: A(['days'], {}, { days: 20 }), retirement: A(['r65']),
+        sickLeave: A(['none']), conduct: A(['none']), discipline: A(['no']), childcare: A(['short', 'facility']),
+      },
     },
   },
   {
-    name: '見本法律事務所', workRules: false, answers: {
+    name: '見本法律事務所', workRules: false, headcount: 3, form: 'short', answers: {
       harassment: { contact: OMAKASE, how: OMAKASE, customers: OMAKASE, relief: OMAKASE, recruit: OMAKASE, workRules: OMAKASE },
       expense: { items: OMAKASE, consult: OMAKASE, lodging: OMAKASE, allowance: OMAKASE, seat: OMAKASE, car: OMAKASE, deadline: OMAKASE, lostReceipt: OMAKASE },
       approval: { delegate: OMAKASE, limit: OMAKASE, always: OMAKASE, absence: OMAKASE, recurring: OMAKASE },
+      'work-rules': {
+        kinds: OMAKASE, hours: A(['fixed'], { start: '09:30', end: '17:30' }, { break: 60 }), holidays: A(['sat', 'sun', 'national']), overtime: OMAKASE, halfDay: OMAKASE, payday: A(['same'], {}, { closing: 31, pay: 31 }), allowances: OMAKASE, raise: OMAKASE, bonus: OMAKASE, severance: OMAKASE,
+        trial: OMAKASE, notice: OMAKASE, retirement: OMAKASE, childcare: OMAKASE,
+      },
     },
   },
   {
-    name: '見本商店', workRules: false, answers: {
+    name: '見本商店', workRules: false, headcount: 2, form: 'normal', answers: {
       harassment: { contact: A([], { person1: '社長' }), how: LATER, customers: LATER, relief: LATER, recruit: LATER, workRules: LATER },
       expense: { items: LATER, consult: LATER, lodging: LATER, allowance: LATER, seat: LATER, car: LATER, deadline: LATER, lostReceipt: LATER },
       approval: { delegate: LATER, limit: LATER, always: LATER, absence: LATER, recurring: LATER },
+      'work-rules': {
+        kinds: LATER, hours: A(['fixed'], { start: '10:00', end: '18:00' }, { break: 45 }), holidays: A(['wed', 'sun']), overtime: A(['no']), halfDay: LATER, specialLeave: LATER, payday: A(['next'], {}, { closing: 31, pay: 10 }), allowances: A(['none']), raise: A(['no']), bonus: LATER, severance: LATER,
+        trial: LATER, notice: A(['w2']), retirement: A(['none']), sickLeave: LATER, conduct: LATER, discipline: LATER, childcare: A(['shift', 'telework']),
+      },
     },
   },
   {
-    name: '', workRules: false, answers: {
+    name: '', workRules: false, headcount: 1, form: 'short', answers: {
       harassment: { contact: A([], { person1: '社長' }), how: A(['mail']), customers: A(['few']), relief: OMAKASE, recruit: A(['no']), workRules: A(['no']) },
       expense: { items: A(['few']), consult: OMAKASE, lodging: A(['none']), seat: A(['president']), car: A(['actual']), deadline: A(['monthly'], {}, { dueDay: 31, payDay: 15 }), lostReceipt: A(['no']) },
       approval: { delegate: A(['no']), always: A(['loan']), absence: LATER, recurring: A(['each']) },
+      'work-rules': {
+        kinds: A(['part']), hours: A(['fixed'], { start: '13:00', end: '17:00' }, { break: 0 }), holidays: A(['sat', 'sun']), overtime: A(['no']), halfDay: OMAKASE, payday: A(['next'], {}, { closing: 31, pay: 15 }), allowances: A(['other'], { otherName: '皆勤手当' }), raise: A(['sometimes']), bonus: A(['no']), severance: A(['no']),
+        trial: A(['none']), notice: OMAKASE, retirement: A(['age'], {}, { age: 70 }), childcare: A(['shift', 'short']),
+      },
     },
   },
 ];
 
+const factsOf = (c: (typeof COMPANIES)[number]) => ({ workRules: c.workRules, headcount: c.headcount, form: c.form });
 const compose = (c: (typeof COMPANIES)[number], kind: CompanyRuleKind, more: object = {}) =>
-  composeRule({ kind, answers: c.answers[kind], additions: [], terms: {}, facts: { workRules: c.workRules }, company: c.name, ...more });
+  composeRule({ kind, answers: c.answers[kind], additions: [], terms: {}, facts: factsOf(c), company: c.name, ...more });
 
 test('6 つの見本の会社で、空欄・答えに無い額・約束に出ていない義務が無い下書きができる', () => {
   for (const c of COMPANIES) {
     for (const kind of COMPANY_RULE_KINDS) {
-      const facts = { workRules: c.workRules };
+      const facts = factsOf(c);
       const where = `${c.name || '一人の会社'} ${kind}`;
       assert.equal(nextRuleQuestion(kind, c.answers[kind], facts), null, `${where}: 聞き終えている`);
-      assert.ok(ruleQuestions(kind, c.answers[kind], facts).length <= RULE_QUESTION_MAX, where);
+      assert.ok(ruleQuestions(kind, c.answers[kind], facts).length <= ruleQuestionMax(kind, c.form), where);
       // 用意した答えが、問いの確かめを通る
       for (const q of ruleQuestions(kind, c.answers[kind], facts)) assert.ok('answer' in cleanRuleAnswer(q, c.answers[kind][q.id]), `${where} ${q.id}`);
       const r = compose(c, kind);
@@ -89,9 +116,10 @@ test('6 つの見本の会社で、空欄・答えに無い額・約束に出て
       const known = new Set(Object.values(c.answers[kind]).flatMap((a) => Object.values(a.numbers)));
       for (const d of r.docs) {
         assert.ok(yenIn(d.body).every((n) => known.has(n)), `${where}: 答えに無い額`);
-        assert.doesNotMatch(d.body, /undefined|NaN|＿＿|TBD/, where);
+        // 意見書は、従業員の代表が書き込む用紙なので、欄がある
+        assert.doesNotMatch(d.body, d.kind === 'opinion' ? /undefined|NaN|TBD/ : /undefined|NaN|＿＿|TBD/, where);
         // 会社の決まりは、常体でそろえる（貼り出す知らせは、読む人に話しかける）
-        if (d.kind === 'main') assert.doesNotMatch(d.body, /(です|ます)。/, `${where}: 文体`);
+        if (d.kind === 'main' || d.kind === 'childcare') assert.doesNotMatch(d.body, /(です|ます)。/, `${where}: 文体`);
       }
       // 条の番号は 1 から続く
       const nums = [...r.docs[0]!.body.matchAll(/^第(\d+)条（.+）$/gm)].map((m) => Number(m[1]));
@@ -135,7 +163,7 @@ test('部品は、元の資料と版を必ず持ち、ID が重ならない', ()
   assert.equal(new Set(all.map((p) => p.id)).size, all.length);
   for (const p of all) {
     assert.ok(p.version >= 1 && p.sources.length > 0 && p.sources.every((s) => RULE_SOURCES[s]), p.id);
-    if (p.obligation) assert.ok(p.promise, `${p.id}: 義務なのに約束の文が無い`);
+    if (p.obligation) assert.ok(p.promise ?? p.lawPromise, `${p.id}: 義務なのに約束の文が無い`);
   }
 });
 
@@ -159,15 +187,14 @@ test('勧める決まり: 人数で決まり、3 つまで。持っているも�
   const base = { headcount: 3, expenses: false, hr: false, titles: [], decided: [] as CompanyRuleKind[] };
   assert.deepEqual(recommendRules({ ...base, headcount: null }), []);
   assert.deepEqual(recommendRules({ ...base, headcount: 0 }), []);
-  assert.deepEqual(otherRules({ ...base, headcount: 0 }, []).map((o) => o.kind), ['harassment', 'expense', 'approval']);
+  assert.deepEqual(otherRules({ ...base, headcount: 0 }, []).map((o) => o.kind), ['harassment', 'expense', 'approval', 'work-rules']);
   const r = recommendRules(base);
   assert.deepEqual(r.map((x) => x.kind), ['harassment', 'expense', 'approval']);
   assert.equal(r[0]!.required, true);
   assert.deepEqual(recommendRules({ ...base, titles: ['ハラスメント防止規程'], decided: ['approval'] }).map((x) => x.kind), ['expense']);
   const ten = recommendRules({ ...base, headcount: 10 });
   assert.equal(ten.length, 3);
-  assert.equal(ten[1]!.id, 'work-rules');
-  assert.match(ten[1]!.link!.url, /^https:\/\/www\.startup-roudou\.mhlw\.go\.jp\//);
+  assert.deepEqual([ten[1]!.id, ten[1]!.kind, ten[1]!.required, ten[1]!.link], ['work-rules', 'work-rules', true, null], '10 人以上なら、就業規則を M2Office で作る');
   assert.ok(nearTenNotice({ headcount: 8, titles: [] }));
   assert.equal(nearTenNotice({ headcount: 10, titles: [] }), null);
   assert.equal(nearTenNotice({ headcount: 9, titles: ['就業規則'] }), null);
@@ -360,7 +387,7 @@ test('文書: 貼り出す知らせは 1 枚に収まり、Word にもできる'
   assert.equal(Buffer.from((await ruleDocx(docs[0]!, true)).slice(0, 2)).toString(), 'PK');
 });
 
-test('置き場（PostgreSQL）: 下書き・知らせ・開いた日を残し、作りかけは 1 つだけ。ほかの会社からは見えない', { skip: dbReady ? false : '開発のデータベース（移行 270 まで）が動いていません' }, async () => {
+test('置き場（PostgreSQL）: 下書き・知らせ・開いた日を残し、作りかけは 1 つだけ。ほかの会社からは見えない', { skip: dbReady ? false : '開発のデータベース（移行 271 まで）が動いていません' }, async () => {
   const store = new PostgresCompanyRuleStore(APP);
   const T = 't-alpha';
   const id = `cr-test-${process.pid}`;
@@ -371,7 +398,7 @@ test('置き場（PostgreSQL）: 下書き・知らせ・開いた日を残し�
   const at = new Date().toISOString();
   const kind = `test-${process.pid}` as CompanyRuleKind;
   const d: CompanyRuleDraft = {
-    id, tenantId: T, kind, status: 'asking', answers: { a: A(['x'], {}, { n: 1 }) }, additions: [], terms: { 会社: '当院' }, docs: [], parts: [], knowledgeId: null, knowledgeVersion: null, effectiveFrom: null,
+    id, tenantId: T, kind, status: 'asking', answers: { a: A(['x'], {}, { n: 1 }) }, additions: [], terms: { 会社: '当院' }, extra: { form: 'short', confirmed: ['お金'] }, docs: [], parts: [], knowledgeId: null, knowledgeVersion: null, effectiveFrom: null,
     createdBy: 'u-x', createdAt: at, updatedAt: at, decidedBy: null, decidedAt: null,
   };
   try {
@@ -381,7 +408,7 @@ test('置き場（PostgreSQL）: 下書き・知らせ・開いた日を残し�
     assert.deepEqual((await store.open(T, kind))!.answers, d.answers);
     await store.save({ ...d, status: 'decided', knowledgeId: kid, knowledgeVersion: 1, effectiveFrom: '2027-01-01', decidedBy: 'u-x', decidedAt: at });
     const got = (await store.draft(T, id))!;
-    assert.deepEqual([got.status, got.effectiveFrom, got.terms], ['decided', '2027-01-01', { 会社: '当院' }]);
+    assert.deepEqual([got.status, got.effectiveFrom, got.terms, got.extra], ['decided', '2027-01-01', { 会社: '当院' }, { form: 'short', confirmed: ['お金'] }]);
     await store.addNotice({ id: `crn-${id}`, tenantId: T, knowledgeId: kid, version: 1, notifiedBy: 'u-x', notifiedAt: at, userIds: ['u-y'], employeeIds: [] });
     await store.addMailed(T, `crn-${id}`, ['e1']);
     await store.addMailed(T, `crn-${id}`, ['e1', 'e2']);

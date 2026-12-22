@@ -2,7 +2,15 @@
  * @file 会社の決まりづくり（仕様書 第63章、ADR-0196）の入口。
  */
 
-export { RULE_QUESTION_MAX, answerText as ruleAnswerText, cleanRuleAnswer, nextQuestion as nextRuleQuestion, questionsFor as ruleQuestions, type RuleAnswers, type RuleFacts } from './questions.js';
+export { addMinutes, cleanTime, isSettled, minutesText, parseShifts, picked as rulePicked, shiftLines, timeText, workMinutes, type RuleAnswers, type RuleFacts, type RuleHrFacts, type WorkSpan } from './answers.js';
+export * from './worsened.js';
+export * from './work-rules/legal.js';
+export { WORK_RULES_PARTS, WORK_RULES_LEFT_OUT } from './work-rules/parts.js';
+export { CHILDCARE_PARTS } from './work-rules/childcare.js';
+export { WORK_RULES_DEFS } from './work-rules/questions.js';
+export { hrPresets, hrProposalRaw } from './work-rules/hr.js';
+export { FORM_LINKS, needsFiling, workRulesNotes } from './work-rules/papers.js';
+export { ruleQuestionMax, answerText as ruleAnswerText, cleanRuleAnswer, nextQuestion as nextRuleQuestion, questionsFor as ruleQuestions } from './questions.js';
 export * from './parts.js';
 export { applyTerms, bannedReason, cautionOf, composeRule, ruleEffects, yenIn, type ComposeInput, type Composed } from './compose.js';
 export * from './read.js';

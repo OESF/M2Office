@@ -43,12 +43,13 @@ interface DraftRow {
   id: string; tenant_id: string; kind: CompanyRuleKind; status: CompanyRuleStatus; answers: CompanyRuleDraft['answers']; additions: CompanyRuleDraft['additions'];
   terms: CompanyRuleDraft['terms']; docs: CompanyRuleDraft['docs']; parts: CompanyRuleDraft['parts']; knowledge_id: string | null; knowledge_version: number | null;
   effective_from: string | null; created_by: string; created_at: unknown; updated_at: unknown; decided_by: string | null; decided_at: unknown;
+  extra: CompanyRuleDraft['extra'];
 }
 
 const toDraft = (r: DraftRow): CompanyRuleDraft => ({
   id: r.id, tenantId: r.tenant_id, kind: r.kind, status: r.status, answers: r.answers, additions: r.additions, terms: r.terms, docs: r.docs, parts: r.parts,
   knowledgeId: r.knowledge_id, knowledgeVersion: r.knowledge_version, effectiveFrom: r.effective_from, createdBy: r.created_by,
-  createdAt: iso(r.created_at) ?? '', updatedAt: iso(r.updated_at) ?? '', decidedBy: r.decided_by, decidedAt: iso(r.decided_at),
+  createdAt: iso(r.created_at) ?? '', updatedAt: iso(r.updated_at) ?? '', decidedBy: r.decided_by, decidedAt: iso(r.decided_at), extra: r.extra ?? {},
 });
 
 const toNotice = (r: Record<string, unknown>): CompanyRuleNotice => ({
@@ -57,9 +58,9 @@ const toNotice = (r: Record<string, unknown>): CompanyRuleNotice => ({
 });
 
 const COLUMNS = `id, tenant_id, kind, status, answers, additions, terms, docs, parts, knowledge_id, knowledge_version,
-  to_char(effective_from, 'YYYY-MM-DD') as effective_from, created_by, created_at, updated_at, decided_by, decided_at`;
+  to_char(effective_from, 'YYYY-MM-DD') as effective_from, created_by, created_at, updated_at, decided_by, decided_at, extra`;
 
-/** PostgreSQL の置き場。問い合わせごとにトランザクションを張り、`app.tenant_id` を設定する（行単位の制限。移行 270）。 */
+/** PostgreSQL の置き場。問い合わせごとにトランザクションを張り、`app.tenant_id` を設定する（行単位の制限。移行 270・271）。 */
 export class PostgresCompanyRuleStore implements CompanyRuleStore {
   private readonly pool: pg.Pool;
 
@@ -105,20 +106,20 @@ export class PostgresCompanyRuleStore implements CompanyRuleStore {
 
   async create(d: CompanyRuleDraft): Promise<boolean> {
     const rows = await this.q<{ id: string }>(d.tenantId,
-      `insert into company_rule_drafts (id, tenant_id, kind, status, answers, additions, terms, docs, parts, knowledge_id, created_by, created_at, updated_at)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+      `insert into company_rule_drafts (id, tenant_id, kind, status, answers, additions, terms, docs, parts, knowledge_id, created_by, created_at, updated_at, extra)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
        on conflict (tenant_id, kind) where status in ('asking', 'draft') do nothing returning id`,
       [d.id, d.tenantId, d.kind, d.status, JSON.stringify(d.answers), JSON.stringify(d.additions), JSON.stringify(d.terms), JSON.stringify(d.docs),
-        JSON.stringify(d.parts), d.knowledgeId, d.createdBy, d.createdAt, d.updatedAt]);
+        JSON.stringify(d.parts), d.knowledgeId, d.createdBy, d.createdAt, d.updatedAt, JSON.stringify(d.extra)]);
     return rows.length > 0;
   }
 
   async save(d: CompanyRuleDraft): Promise<void> {
     await this.q(d.tenantId,
       `update company_rule_drafts set status = $3, answers = $4, additions = $5, terms = $6, docs = $7, parts = $8, knowledge_id = $9, knowledge_version = $10,
-         effective_from = $11, updated_at = $12, decided_by = $13, decided_at = $14 where tenant_id = $1 and id = $2`,
+         effective_from = $11, updated_at = $12, decided_by = $13, decided_at = $14, extra = $15 where tenant_id = $1 and id = $2`,
       [d.tenantId, d.id, d.status, JSON.stringify(d.answers), JSON.stringify(d.additions), JSON.stringify(d.terms), JSON.stringify(d.docs), JSON.stringify(d.parts),
-        d.knowledgeId, d.knowledgeVersion, d.effectiveFrom, d.updatedAt, d.decidedBy, d.decidedAt]);
+        d.knowledgeId, d.knowledgeVersion, d.effectiveFrom, d.updatedAt, d.decidedBy, d.decidedAt, JSON.stringify(d.extra)]);
   }
 
   async addNotice(n: CompanyRuleNotice): Promise<void> {

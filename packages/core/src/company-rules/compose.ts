@@ -1,5 +1,5 @@
 /**
- * @file 答えから会社の決まりの文書を組み立て、確かめる（仕様書 第63.5節・第63.7節）。推論は使わない。
+ * @file 答えから会社の決まりの文書を組み立て、確かめる（仕様書 第63.5節・第63.7節・第63.18.3節）。推論は使わない。
  *
  * 部品を選んで並べ、数を埋め、条の番号を付ける。空欄・答えに無い額・「約束になること」に出ていない義務・入れてはいけない文が
  * あれば `problems` に並べ、決められないようにする。
@@ -9,8 +9,11 @@ import type {
   CompanyRuleAddition, CompanyRuleDoc, CompanyRuleDocKind, CompanyRuleKind, CompanyRulePartRef, CompanyRulePromise, CompanyRuleTerms,
 } from '@m2office/shared';
 import { numbersIn } from '../expenses/rules.js';
-import { questionsFor, type RuleAnswers, type RuleFacts } from './questions.js';
+import type { RuleAnswers, RuleFacts } from './answers.js';
+import { questionsFor } from './questions.js';
 import { RULE_PARTS, RULE_SOURCES, RULE_TITLES, type PartContext, type RulePart } from './parts.js';
+import { ARTICLE_89, legalProblems, requiredBy89 } from './work-rules/legal.js';
+import { filingDoc, needsFiling, opinionDoc } from './work-rules/papers.js';
 
 /** 組み立てに渡すもの。 */
 export interface ComposeInput {
@@ -22,6 +25,8 @@ export interface ComposeInput {
   company: string;
   /** 決めたときの施行日と、決めた日（`YYYY-MM-DD`）。下書きでは渡さない。 */
   decided?: { effectiveFrom: string; on: string };
+  /** 前に決めたものを直しているか（届が「変更」になる）。 */
+  revising?: boolean;
   /** 部品（テストで差し替える）。 */
   parts?: RulePart[];
 }
@@ -52,7 +57,14 @@ const BANNED: { re: RegExp; unless?: RegExp; why: string }[] = [
   { re: /(相談|通報|申告).{0,25}(解雇|クビ|減給|降格|処分)/, unless: /(し|さ)ない|行わない/, why: '相談したことを理由にした不利な扱いは、法律で禁じられています' },
 ];
 /** もめやすいこと（第63.11節）。止めずに、わけと相談先を添える。 */
-const TOUCHY = /解雇|懲戒|減給|固定残業|みなし残業|変形労働|競業|同業他社|競合他社/;
+const TOUCHY = /解雇|懲戒|減給|固定残業|みなし残業|定額残業|残業代込み|変形労働|フレックス|裁量労働|競業|同業他社|競合他社/;
+/** 就業規則に部品を用意していないもの（第63.18.4節）と、そのわけ。 */
+const NOT_MADE: { re: RegExp; why: string }[] = [
+  { re: /固定残業|みなし残業|定額残業|残業代込み/, why: '固定の残業代は、何時間分で、いくらかを分けて示し、超えた分を足して払わないと、認められません。' },
+  { re: /競業|同業他社|競合他社/, why: '辞めた後の仕事を縛る決まりは、期間や場所、見返りが釣り合わないと、認められません。' },
+  { re: /裁量労働/, why: '裁量労働は、使える仕事が決まっていて、協定か決議と、届出が要ります。' },
+  { re: /フレックス|1 ?年単位/, why: 'フレックスタイムと 1 年単位の変形労働時間は、この文だけでは使えず、従業員の代表との協定が要ります。' },
+];
 
 /** 会社が足す文に、法律がはっきり禁じていることが入っていないか。入っていれば、わけを返す。 */
 export function bannedReason(text: string): string | null {
@@ -66,8 +78,11 @@ export function bannedReason(text: string): string | null {
 }
 
 /** もめやすいことに触れていれば、添える案内を返す。無ければ空。 */
-export const cautionOf = (text: string): string =>
-  (TOUCHY.test(text) ? `もめやすい決まりです。書き方と当てはめ方で、認められないことがあります。決める前に相談できます: ${PUBLIC_CONSULT}` : '');
+export function cautionOf(text: string): string {
+  const said = text.normalize('NFKC');
+  const why = NOT_MADE.find((x) => x.re.test(said))?.why ?? '';
+  return why || TOUCHY.test(said) ? `もめやすい決まりです。${why || '書き方と当てはめ方で、認められないことがあります。'}決める前に相談できます: ${PUBLIC_CONSULT}` : '';
+}
 
 /** 言い方を置き換える（第63.7節「会社の言い方に合わせる」）。 */
 export function applyTerms(text: string, terms: CompanyRuleTerms): string {
@@ -99,10 +114,12 @@ function footer(kind: CompanyRuleKind, used: RulePart[], decidedOn: string): str
  * `problems` が空でなければ、呼ぶ側は会社の決まりにしてはいけない
  */
 export function composeRule(input: ComposeInput): Composed {
-  const { kind, answers, additions, terms, facts } = input;
-  const c: PartContext = { a: answers, facts, company: input.company };
+  const { kind, additions, terms, facts } = input;
   const problems: string[] = [];
-  const questions = questionsFor(kind, answers, facts);
+  const questions = questionsFor(kind, input.answers, facts);
+  // 就業規則は、いま聞いている問いの答えだけを使う（短い形では、前にふつうの形で答えた分を条文にしない）
+  const answers = kind === 'work-rules' ? Object.fromEntries(questions.flatMap((q) => (input.answers[q.id] ? [[q.id, input.answers[q.id]!]] : []))) : input.answers;
+  const c: PartContext = { a: answers, facts, company: input.company };
   const later = questions.filter((q) => answers[q.id]?.state === 'undecided').map((q) => q.topic);
   if (questions.some((q) => !answers[q.id])) problems.push('まだ聞いていないことがあります');
   // 相談の窓口は、人を雇う会社に必ず要る。決めないまま方針だけを出さない（法律の下限）
@@ -110,8 +127,13 @@ export function composeRule(input: ComposeInput): Composed {
     problems.push('相談を受ける人を決めてください。相談の窓口は、法律で必ず要ります（迷うときは「おまかせ」にすると社長になります）');
   }
 
-  const used = (input.parts ?? RULE_PARTS[kind]).filter((p) => p.when?.(c) ?? true);
-  const promises: CompanyRulePromise[] = [];
+  if (kind === 'work-rules') {
+    if (facts.headcount === null || facts.headcount === undefined) problems.push('働いている人の数を入れてください。10 人以上かどうかで、書くことが変わります');
+    problems.push(...legalProblems(answers, facts).map((x) => x.message));
+  }
+
+  const used = questions.some((q) => !answers[q.id]) && kind === 'work-rules' ? [] : (input.parts ?? RULE_PARTS[kind]).filter((p) => p.when?.(c) ?? true);
+  const promises: (CompanyRulePromise & { group?: RulePart['group'] })[] = [];
   const say = (s: string) => applyTerms(s, terms);
   const written = new Map<CompanyRuleDocKind, { heading: string; lines: string[] }[]>();
   for (const p of used) {
@@ -120,13 +142,15 @@ export function composeRule(input: ComposeInput): Composed {
     const list = written.get(p.doc) ?? [];
     list.push({ heading: say(p.heading), lines });
     written.set(p.doc, list);
-    const told = (p.promise?.(c) ?? []).map(say).filter(Boolean);
+    const own = (p.promise?.(c) ?? []).map(say).filter(Boolean);
+    const law = (p.lawPromise?.(c) ?? []).map(say).filter(Boolean);
+    const told = [...own, ...law];
     if (p.obligation && told.length === 0) problems.push(`約束の一覧に出ていない条があります（${say(p.heading)}）`);
     // 条文の額は、約束の一覧にも必ず出す（見落としたまま決めないため）
     const shown = new Set(told.flatMap(numbersIn));
     const missing = yenIn(lines.join('\n')).filter((n) => !shown.has(n));
     if (missing.length) problems.push(`約束の一覧に出ていない額があります（${say(p.heading)}）`);
-    promises.push(...told.map((text) => ({ text, added: false })));
+    promises.push(...own.map((text) => ({ text, added: false, ...(p.group ? { group: p.group } : {}) })), ...law.map((text) => ({ text, added: false, law: true })));
   }
   for (const a of additions) {
     const why = bannedReason(`${a.heading}。${a.text}`);
@@ -134,18 +158,28 @@ export function composeRule(input: ComposeInput): Composed {
     promises.push({ text: a.text, added: true });
   }
 
+  // 法律で必ず書くこと（労働基準法 第89条第1号〜第3号）が、そろっているか
+  if (kind === 'work-rules' && used.length) {
+    const covered = new Set(used.filter((p) => p.doc === 'main').flatMap((p) => p.covers ?? []));
+    problems.push(...requiredBy89(answers).filter((k) => !covered.has(k)).map((k) => `法律で必ず書くことがありません（${ARTICLE_89[k].label}。労働基準法 第89条${ARTICLE_89[k].no}）`));
+  }
+
   // 答えに無い額が、条文に入っていないか
   const known = new Set(Object.values(answers).flatMap((a) => Object.values(a.numbers)));
   const main = written.get('main') ?? [];
   if (main.flatMap((m) => m.lines).flatMap(yenIn).some((n) => !known.has(n))) problems.push('答えに無い額が条文に入っています');
 
-  const articles = [...main, ...additions.map((a) => ({ heading: a.heading, lines: a.text.split('\n') }))];
-  const body = articles.map((x, i) => `第${i + 1}条（${x.heading}）\n${x.lines.join('\n')}`);
-  if (input.decided) {
-    body.push(`附則\nこの決まりは、${longDate(input.decided.effectiveFrom)}から使う。`);
-    body.push(`## この文書について\n${footer(kind, used, input.decided.on).join('\n')}`);
-  }
-  const docs: CompanyRuleDoc[] = [{ kind: 'main', title: RULE_TITLES[kind].main!, body: body.join('\n\n') }];
+  const articles = (list: { heading: string; lines: string[] }[], more: string[]) => {
+    const body = list.map((x, i) => `第${i + 1}条（${x.heading}）\n${x.lines.join('\n')}`);
+    if (input.decided) body.push(`附則\nこの決まりは、${longDate(input.decided.effectiveFrom)}から使う。`, ...more);
+    return body.join('\n\n');
+  };
+  const about = (doc: CompanyRuleDocKind) => (input.decided ? [`## この文書について\n${footer(kind, kind === 'work-rules' ? used.filter((p) => p.doc === doc) : used, input.decided.on).join('\n')}`] : []);
+  const docs: CompanyRuleDoc[] = [{
+    kind: 'main', title: RULE_TITLES[kind].main!, body: articles([...main, ...additions.map((a) => ({ heading: a.heading, lines: a.text.split('\n') }))], about('main')),
+  }];
+  const childcare = written.get('childcare');
+  if (childcare) docs.push({ kind: 'childcare', title: RULE_TITLES[kind].childcare!, body: articles(childcare, about('childcare')) });
   for (const doc of ['poster', 'guide'] as const) {
     const title = RULE_TITLES[kind][doc];
     const list = written.get(doc);
@@ -153,7 +187,17 @@ export function composeRule(input: ComposeInput): Composed {
       docs.push({ kind: doc, title, body: list.map((x) => `${x.heading ? `## ${x.heading}\n` : ''}${x.lines.join('\n')}`).join('\n\n') });
     }
   }
-  return { docs, promises, later, problems: [...new Set(problems)], parts: used.map((p) => ({ id: p.id, version: p.version })) };
+  if (kind === 'work-rules' && needsFiling(facts)) {
+    docs.push(opinionDoc(RULE_TITLES[kind].opinion!, input.company), filingDoc(RULE_TITLES[kind].filing!, input.revising ?? false));
+  }
+  return { docs, promises: inOrder(promises), later, problems: [...new Set(problems)], parts: used.map((p) => ({ id: p.id, version: p.version })) };
+}
+
+const GROUPS = ['money', 'leave', 'time', 'leaving', 'discipline'];
+/** 約束を、お金・休み・時間・辞めるとき・処分の順に並べる（まとまりの無い決まりは、条の順のまま）。会社が足した文は後ろに置く。 */
+function inOrder(promises: (CompanyRulePromise & { group?: string })[]): CompanyRulePromise[] {
+  const at = (p: { group?: string }) => (p.group ? GROUPS.indexOf(p.group) : GROUPS.length);
+  return promises.map((p, i) => ({ p, i })).sort((x, y) => at(x.p) - at(y.p) || x.i - y.i).map(({ p: { group: _group, ...p } }) => p);
 }
 
 /**
@@ -176,9 +220,13 @@ export function yenIn(text: string): number[] {
 }
 
 /** 決めたことで変わったこと（第63.9節）。決めた直後の画面に 1 行ずつ示す。 */
-export function ruleEffects(kind: CompanyRuleKind, opts: { expenses: boolean }): string[] {
+export function ruleEffects(kind: CompanyRuleKind, opts: { expenses: boolean; hr?: boolean }): string[] {
   const any = '秘書と社内ナレッジ Q&A が、この決まりの条まで示して答えます';
   if (kind === 'expense') return [any, ...(opts.expenses ? ['経費を入れたときに、この決まりと照らし合わせます'] : [])];
+  if (kind === 'work-rules') {
+    return [any, '「有給休暇は何日ありますか」「辞めるときはいつまでに言えばよいですか」と聞くと、秘書が答えます',
+      ...(opts.hr ? ['人事・給与の設定と違うところがあれば、人事・給与の設定の画面に案を出します。入れるかは、そこで選べます'] : [])];
+  }
   if (kind === 'approval') return [any, '「これはだれが決めるの？」と聞くと、秘書が決める人を教えます。M2Office の承認の設定は変わりません'];
   return [any, '「お客様に怒鳴られて困っている」と秘書に話すと、相談の窓口と動き方を示します'];
 }
