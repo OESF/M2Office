@@ -24,7 +24,7 @@ const lines = [
   '> このファイルは `npm run docs:rule-parts` が部品の定義（`packages/core/src/company-rules/parts.ts`）から作ります。手で直さないでください。',
   '',
   '会社の決まりづくり（仕様書 第63章）で使う、条文の部品の一覧です。文はすべて運営が書いたもので、国の見本や民間のひな形の文を写していません。',
-  '法律や告示が変わったら、「関わる法律」と「元の資料」の列から直す部品を探し、文を直したら版を上げます。',
+  '法律や告示が変わったら、「関わる法律」と「元の資料」の列から直す部品を探し、文を直したら版を上げ、変わったわけを `changes.ts` に書きます（書かなければテストが落ちます）。',
   '',
   ...COMPANY_RULE_KINDS.flatMap((kind) => [
     `## ${COMPANY_RULE_LABELS[kind]}（${RULE_TITLES[kind].main}）`,

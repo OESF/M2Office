@@ -11,7 +11,7 @@ export type LawSourceMode = 'egov' | 'page' | 'feed';
 export interface LawSource {
   id: string;
   mode: LawSourceMode;
-  /** 分野（法律と政令・国税・税制の予定・社会保険・労務・地方税）。 */
+  /** 分野（法律と政令・国税・税制の予定・社会保険・労務・地方税・個人情報）。 */
   field: string;
   label: string;
   /** 読む住所。 */
@@ -41,6 +41,7 @@ const LAWS: [string, string][] = [
   // 会社の決まりの部品が挙げる法律（第63.18.9節）
   ['419AC0000000128', '労働契約法'], ['346AC0000000068', '高年齢者雇用安定法'], ['405AC0000000076', 'パートタイム・有期雇用労働法'], ['347AC0000000113', '男女雇用機会均等法'],
   ['341AC0000000132', '労働施策総合推進法'], ['347AC0000000057', '労働安全衛生法'], ['343AC1000000089', '社会保険労務士法'], ['330AC0000000097', '自動車損害賠償保障法'],
+  ['415AC0000000057', '個人情報保護法'], ['415CO0000000507', '個人情報保護法施行令'], ['428M60020000003', '個人情報保護法施行規則'],
 ];
 
 /** 制度の言葉（分野の広い新着を絞る）。 */
@@ -68,6 +69,7 @@ export const LAW_SOURCES: LawSource[] = [
   { id: 'mhlw-koyou', mode: 'page', field: '労務', label: '厚生労働省 雇用保険料率', url: 'https://www.mhlw.go.jp/stf/seisakunitsuite/bunya/0000108634.html' },
   { id: 'mhlw-wage', mode: 'page', field: '労務', label: '厚生労働省 地域別最低賃金', url: 'https://www.mhlw.go.jp/stf/seisakunitsuite/bunya/koyou_roudou/roudoukijun/minimumichiran/index.html' },
   { id: 'soumu-news', mode: 'feed', field: '地方税', label: '総務省 新着', url: 'https://www.soumu.go.jp/news.rdf', open: 'https://www.soumu.go.jp/menu_news/', words: LOCAL_TAX_WORDS },
+  { id: 'ppc-news', mode: 'page', field: '個人情報', label: '個人情報保護委員会 新着情報', url: 'https://www.ppc.go.jp/information/' },
   { id: 'lta-news', mode: 'page', field: '地方税', label: '地方税共同機構（eLTAX）お知らせ', url: 'https://www.lta.go.jp/news/' },
 ];
 

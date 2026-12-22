@@ -180,7 +180,7 @@ export function composeRule(input: ComposeInput): Composed {
   }];
   const childcare = written.get('childcare');
   if (childcare) docs.push({ kind: 'childcare', title: RULE_TITLES[kind].childcare!, body: articles(childcare, about('childcare')) });
-  for (const doc of ['poster', 'guide'] as const) {
+  for (const doc of ['poster', 'guide', 'leak', 'privacy'] as const) {
     const title = RULE_TITLES[kind][doc];
     const list = written.get(doc);
     if (title && list?.length) {
@@ -228,5 +228,6 @@ export function ruleEffects(kind: CompanyRuleKind, opts: { expenses: boolean; hr
       ...(opts.hr ? ['人事・給与の設定と違うところがあれば、人事・給与の設定の画面に案を出します。入れるかは、そこで選べます'] : [])];
   }
   if (kind === 'approval') return [any, '「これはだれが決めるの？」と聞くと、秘書が決める人を教えます。M2Office の承認の設定は変わりません'];
+  if (kind === 'information') return [any, '「この名簿を AI に入れていい？」「パソコンを無くした」と秘書に話すと、この決まりで答えます', '「個人情報の取扱いについて」は、会社のサイトや店に載せてください。M2Office は自動で載せません'];
   return [any, '「お客様に怒鳴られて困っている」と秘書に話すと、相談の窓口と動き方を示します'];
 }

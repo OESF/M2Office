@@ -7,6 +7,7 @@
 
 import type { CompanyRuleAnswer, CompanyRuleField, CompanyRuleKind, CompanyRuleQuestion, WorkRulesForm } from '@m2office/shared';
 import { cleanTime, dayText, parseShifts, picked, shiftLines, SHIFT_MAX, timeText, yen, type QuestionDef, type RuleAnswers, type RuleFacts } from './answers.js';
+import { INFORMATION_DEFS } from './information/questions.js';
 import { NORMAL_ONLY, WORK_RULES_DEFS } from './work-rules/questions.js';
 
 const DEFS: Record<CompanyRuleKind, QuestionDef[]> = {
@@ -129,6 +130,7 @@ const DEFS: Record<CompanyRuleKind, QuestionDef[]> = {
     },
   ],
   'work-rules': WORK_RULES_DEFS,
+  information: INFORMATION_DEFS,
 };
 
 /** 1 つの決まりで聞く数の上限（仕様書 第63.5節・第63.18.1節）。就業規則の短い形は 14 まで。 */

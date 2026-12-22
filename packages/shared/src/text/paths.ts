@@ -78,6 +78,8 @@ export function notificationPath(n: { kind: string; runId: string | null; body?:
   if (n.kind === 'effect') return '/admin';
   // 秘書が答えられなかった問いの知らせ（第11.13.6節）。管理者ページの「知識」の「答えられなかった問い」を開く
   if (n.kind === 'knowledgeGap') return '/admin/knowledge/gaps';
+  // 会社の決まりに見直すとよいことがある知らせ（第63.19.4節）。管理者ページの「会社の決まり」を開く
+  if (n.kind === 'company-rule') return '/admin/knowledge/rules';
   if (n.kind === 'usageSelf') return '/settings';
   // ローカルの形の機械の知らせ（控えの失敗など。第8.6.7節）
   if (n.kind === 'machine') return '/admin/machine';

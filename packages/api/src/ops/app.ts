@@ -17,6 +17,7 @@ import { runtimeEnvironment, sampleDays, inferenceText, localLlmFromEnv, deploym
   type SystemLogLine, packExtension, ToolRegistry, BUILTIN_TOOLS, checkCrewSubmission, crewFlagLines,
   lastLawSlot, type LawWatch, type LawWatchStore,
   type Logger, type Operator, type OperatorRole, type OpsAction, type OpsSession, type OpsStore,
+  partsCiting,
 } from '@m2office/core';
 import { TAX_CATEGORY_LABELS, TAX_RATE_TABLE, checkLawTaxRows, checkTaxTable, type TaxCategory, type TaxRateEntry } from '@m2office/shared';
 import { opsLawTables } from './law-watch.js';
@@ -759,7 +760,7 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
     const table = (await taxRows()).rows;
     const [changes, sources, tables, lastRun] = await Promise.all([w.store.changes(), w.watch.sourceStates(), opsLawTables(store, jstToday()), w.store.lastRun()]);
     return c.json({
-      changes: changes.map((x) => ({ ...x, taxCheck: checkLawTaxRows(x.taxRows, table) })), sources, tables, lastRun,
+      changes: changes.map((x) => ({ ...x, taxCheck: checkLawTaxRows(x.taxRows, table), ruleParts: partsCiting(x) })), sources, tables, lastRun,
       scheduled: w.scheduled, running: !!lastRun && !lastRun.finishedAt && Date.now() - Date.parse(lastRun.startedAt) < 2 * 3_600_000, lastSlot: lastLawSlot(new Date()).toISOString(),
     });
   });

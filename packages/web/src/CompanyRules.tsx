@@ -1,7 +1,7 @@
 /**
  * @file 会社の決まりづくりの画面（仕様書 第63章）。
  *
- * - {@link CompanyRules}: 管理者ページの「会社の決まり」と、セットアップウィザードの段で使う。勧める決まり・聞く・約束の確かめ・決める・知らせる
+ * - {@link CompanyRules}: 管理者ページの「会社の決まり」と、セットアップウィザードの段で使う。見直すとよいこと・勧める決まり・聞く・約束の確かめ・決める・知らせる
  * - {@link CompanyRuleReader}: 従業員が、決めた決まりを読むページ（`/rules/{ID}`）
  *
  * 下書きは文書の前に「あなたの会社の約束になること」を見せる。長い条文を読まずに決めても、何を約束したかが分かるようにするため（第63.5節の 5）。
@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   COMPANY_RULE_DOC_LABELS, COMPANY_RULE_LABELS, type CompanyRuleAnswer, type CompanyRuleDecidedView, type CompanyRuleDocKind, type CompanyRuleDraftView, type CompanyRuleField, type CompanyRuleQuestion,
-  type CompanyRuleReading, type CompanyRulesOverview, type WorkRulesForm,
+  type CompanyRuleReading, type CompanyRuleReview, type CompanyRulesOverview, type WorkRulesForm,
 } from '@m2office/shared';
 import { api, describeError } from './api.js';
 
@@ -400,6 +400,26 @@ function Decided({ d, onChanged, onRevise, effects }: { d: CompanyRuleDecidedVie
   );
 }
 
+/** 見直すとよいこと 1 つ（第63.19.4節）。1 年の見直しは、決まりごとの約束を並べて見せる。 */
+function Review({ r, busy, onRevise, onKeep }: { r: CompanyRuleReview; busy: boolean; onRevise: (kind: CompanyRuleDraftView['kind']) => void; onKeep: () => void }) {
+  return (
+    <div className="card rule-card">
+      <p><strong>{r.title}</strong>{r.kind === 'law' && <>{' '}<span className="badge warn">法律が変わった</span></>}<br /><span className="muted small">{r.why}</span></p>
+      {r.checks.map((c) => (
+        <details key={c.title} className="rule-details">
+          <summary>{c.title} <span className="muted small">約束 {c.promises.length} 件</span></summary>
+          <ul className="rule-promises">{c.promises.map((p, i) => <li key={i}>{p}</li>)}</ul>
+          <button type="button" className="btn ghost small" disabled={busy} onClick={() => onRevise(c.kind)}>直す</button>
+        </details>
+      ))}
+      <div className="row rule-row">
+        {r.ruleKind && <button type="button" className="btn small" disabled={busy} onClick={() => onRevise(r.ruleKind!)}>直す</button>}
+        {r.keepable && <button type="button" className={`btn small${r.kind === 'yearly' ? '' : ' ghost'}`} disabled={busy} onClick={onKeep}>{r.kind === 'yearly' ? '変わっていない' : 'このままにする'}</button>}
+      </div>
+    </div>
+  );
+}
+
 /** 働いている人の数と、残業があるかを、1 度だけ聞く（人数は、人事の台帳が無い会社だけ）。 */
 function Headcount({ known, onSaved }: { known: number | null; onSaved: (o: CompanyRulesOverview) => void }) {
   const [n, setN] = useState('');
@@ -445,6 +465,12 @@ export function CompanyRules({ onChanged, after }: { onChanged: () => Promise<vo
   const nothing = data.recommendations.length === 0 && data.drafts.length === 0 && data.decided.length === 0;
   return (
     <>
+      {data.reviews.length > 0 && (
+        <section aria-label="見直すとよいこと">
+          <h3>見直すとよいこと</h3>
+          {data.reviews.map((r) => <Review key={r.key} r={r} busy={act.busy} onRevise={(kind) => void act.run(() => start(kind))} onKeep={() => void act.run(async () => setData(await api.companyRules.keepReview(r.key)))} />)}
+        </section>
+      )}
       {data.nearTen && (
         <div className="card rule-card">
           <p>{data.nearTen}</p>

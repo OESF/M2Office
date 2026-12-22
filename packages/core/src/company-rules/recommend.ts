@@ -30,7 +30,7 @@ export interface RecommendFacts {
 /** 勧める数の上限（第63.4節）。 */
 export const RECOMMEND_MAX = 3;
 
-const TITLE: Record<CompanyRuleKind, RegExp> = { harassment: /ハラスメント/, expense: /旅費|経費|出張/, approval: /決裁|職務権限|稟議/, 'work-rules': /就業規則|就業規程/ };
+const TITLE: Record<CompanyRuleKind, RegExp> = { harassment: /ハラスメント/, expense: /旅費|経費|出張/, approval: /決裁|職務権限|稟議/, 'work-rules': /就業規則|就業規程/, information: /個人情報|プライバシー|情報(の扱い|の取扱い|セキュリティ|管理)/ };
 /** 就業規則を登録しているか（題名で見る）。 */
 export const hasWorkRules = (titles: string[]): boolean => titles.some((t) => TITLE['work-rules'].test(t));
 
@@ -69,6 +69,8 @@ export function recommendRules(f: RecommendFacts): CompanyRuleRecommendation[] {
       reason: '就業規則に処分を書いたので、方針の「厳しく対処する」を、その処分につなげられます。開いて、そのまま決めるだけです',
     });
   }
+  // 書面にすることまでは求められていないので、そう言い切る（Q-658）
+  own('information', 'お客様や従業員の情報の扱い方を決めておくことは、会社の大きさに関わらず、法律で求められています。書面にすることまでは求められていませんが、教えるときと、漏れたときに役立ちます', false);
   if (f.headcount >= 1 || f.expenses) own('expense', f.expenses ? '経費を入れたときに、決まりと照らし合わせられます' : '立て替えたお金の扱いを、同じ答えにそろえられます', false);
   if (f.headcount >= 1) own('approval', 'いくらから社長が決めるかが分かり、聞く手間と待つ時間が減ります', false);
   return out.slice(0, RECOMMEND_MAX);

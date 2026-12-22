@@ -258,7 +258,11 @@ export interface OperatorProfileView { nameJa: string; nameEn: string; postalCod
 
 /** 制度の見張りの様子（仕様書 第59章）。 */
 export interface LawWatchView {
-  changes: (LawWatchChange & { taxCheck: LawTaxRowCheck[] })[];
+  changes: (LawWatchChange & {
+    taxCheck: LawTaxRowCheck[];
+    /** この法令を挙げている、会社の決まりの部品（第63.19.1節）。 */
+    ruleParts: { id: string; label: string }[];
+  })[];
   sources: LawSourceState[];
   tables: LawTableState[];
   lastRun: LawRun | null;

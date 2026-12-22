@@ -125,6 +125,7 @@ test('見本の会社のデータを入れる。1 つの業務の失敗で止め
     officialPackages: () => [pkg('jp.example.a'), pkg('jp.example.with-connector', 1), pkg('jp.example.b')],
     installOfficial: async (_t, _u, p) => { installed.push(p.manifest.id); },
     saveRule: async (_t, _u, r) => { rules.push(r.title); },
+    makeCompanyRule: async (_t, _u, r) => { rules.push(r.kind); },
     importCards: async (_t, _u, rows) => { cards = rows.length - 1; },
     createItem: async (_t, _u, i) => { if (i.sku === 'GRS-500') throw new Error('x'); items.push(i.sku); },
     createQuote: async (_t, _u, q) => { quotes.push(q.to); },
@@ -138,7 +139,8 @@ test('見本の会社のデータを入れる。1 つの業務の失敗で止め
   assert.deepEqual(enabled, BUILTIN_EXTENSIONS.filter((b) => !b.beta).map((b) => b.section).filter((s) => s !== 'signage'));
   // 公式の拡張機能は、同梱の接続を持つものを除いて導入する
   assert.deepEqual(installed, ['jp.example.a', 'jp.example.b']);
-  assert.equal(rules.length, DEMO_RULES.length);
+  // 会社の決まりづくりで作ったものが 1 つ入る（見直すとよいことを見せるため。第63.19.7節）
+  assert.deepEqual([rules.length, rules.at(-1)], [DEMO_RULES.length + 1, 'approval']);
   assert.equal(cards, DEMO_CARDS.length - 1);
   assert.equal(items.length, DEMO_ITEMS.length - 1);
   assert.equal(quotes.length, DEMO_QUOTES.length);

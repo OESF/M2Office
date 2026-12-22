@@ -2660,6 +2660,8 @@ export const api = {
   companyRules: {
     overview: () => call<CompanyRulesOverview>('/company-rules'),
     settings: (p: { headcount?: number; notNeeded?: boolean; closeNearTen?: boolean; overtime?: boolean; agreement36?: boolean }) => call<CompanyRulesOverview>('/company-rules/settings', { method: 'PUT', body: JSON.stringify(p) }),
+    /** 見直すとよいことを「このままにする」（1 年の見直しでは「変わっていない」）。 */
+    keepReview: (key: string) => call<CompanyRulesOverview>('/company-rules/reviews/keep', { method: 'POST', body: JSON.stringify({ key }) }),
     /** 始める。作りかけがあれば続き、決めたものがあれば直しになる。 */
     start: (kind: CompanyRuleKind) => call<CompanyRuleDraftView>('/company-rules', { method: 'POST', body: JSON.stringify({ kind }) }),
     answer: (id: string, questionId: string, answer: CompanyRuleAnswer) => call<CompanyRuleDraftView>(`/company-rules/${encodeURIComponent(id)}/answers`, { method: 'POST', body: JSON.stringify({ questionId, answer }) }),

@@ -75,6 +75,12 @@ export function companyRulesRoute(deps: AppDeps) {
     return c.json(await service.overview(who(c)));
   });
 
+  /** 見直すとよいことを「このままにする」。1 年の見直しでは「変わっていない」（第63.19.4節）。 */
+  app.post('/reviews/keep', async (c) => {
+    const r = await service.keepReview(who(c), str((await body(c))['key']));
+    return isRuleError(r) ? send(c, r) : c.json(await service.overview(who(c)));
+  });
+
   /** 決まりづくりを始める。作りかけがあれば続きから、決めたものがあれば直しを始める。 */
   app.post('/', async (c) => {
     const asked = str((await body(c))['kind']);

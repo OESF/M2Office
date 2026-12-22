@@ -33,6 +33,7 @@ const COMPANIES: { name: string; workRules: boolean; headcount: number; form: Wo
       harassment: { contact: A([], { person1: '店長', person2: '社長' }), how: A(['direct', 'phone'], { phone: '03-0000-0000' }), customers: A(['shop', 'phone']), relief: A([], { person: '店長' }), recruit: A(['yes']), workRules: A(['no']) },
       expense: { items: A(['supplies']), consult: A([], {}, { amount: 3000 }), lodging: A(['none']), seat: A(['none']), car: A(['no']), deadline: A(['soon']), lostReceipt: A(['note']) },
       approval: { delegate: A(['yes'], { person: '店長' }), limit: A([], {}, { amount: 10_000 }), always: A(['contract', 'hire']), absence: A(['person'], { person: '店長' }), recurring: A(['once']) },
+      information: { who: A(['customers', 'staff']), purpose: A(['booking', 'news']), officer: A([], { person: '店長', contact: '03-0000-0000' }), places: A(['paper', 'phone']), outside: A(['own']), vendors: A(['none']), scale: A(['none']), disposal: A(['yearly']), ai: A(['m2o']) },
       'work-rules': {
         kinds: A(['regular', 'part']), hours: A(['shift'], { shifts: '早番 9:00〜17:30 休憩 60 分\n遅番 14:00〜22:30 休憩 60 分' }), holidays: A(['mon', 'roster', 'yearEnd'], { yearEnd: '12 月 31 日から 1 月 3 日' }, { perWeek: 1 }), overtime: A(['yes']), halfDay: LATER,
         payday: A(['next'], {}, { closing: 31, pay: 25 }), allowances: A(['commute']), raise: A(['sometimes']), bonus: A(['sometimes']), severance: A(['no']), trial: A(['m3']), notice: A(['m1']), retirement: A(['none']), childcare: OMAKASE,
@@ -44,6 +45,7 @@ const COMPANIES: { name: string; workRules: boolean; headcount: number; form: Wo
       harassment: { contact: A([], { person1: '社長' }), how: A(['direct']), customers: A(['visit', 'phone']), relief: A([], { person: '現場の責任者' }), recruit: A(['yes']) },
       expense: { items: A(['transport', 'lodging', 'supplies']), consult: A([], {}, { amount: 20_000 }), lodging: A(['limit'], {}, { limit: 9000 }), allowance: A(['yes'], {}, { amount: 2000 }), seat: A(['free']), car: A(['perKm'], {}, { yenPerKm: 25 }), deadline: A(['monthly'], {}, { dueDay: 5, payDay: 25 }), lostReceipt: A(['note']) },
       approval: { delegate: A(['yes'], { person: '工事部長' }), limit: A([], {}, { amount: 100_000 }), always: A(['contract', 'loan', 'hire', 'discount', 'asset']), absence: A(['person'], { person: '専務' }), recurring: A(['yearly']) },
+      information: { who: A(['customers', 'partners', 'applicants', 'staff']), purpose: A(['order', 'billing', 'after', 'recruit']), officer: A([], { person: '専務', representative: '見本 太郎' }), places: A(['paper', 'pc', 'phone', 'cloud']), outside: A(['takeout']), vendors: A(['payroll', 'other'], { other: '図面の印刷' }), scale: A(['entrusted']), disposal: A(['years'], {}, { years: 10 }), ai: A(['listed'], { names: '見本 AI' }), aiNever: A(['names', 'contract', 'pay']) },
       'work-rules': {
         kinds: A(['regular']), hours: A(['fixed'], { start: '08:00', end: '17:00' }, { break: 60 }), holidays: A(['sat', 'sun', 'summer'], { summer: '8 月に 3 日' }), overtime: A(['yes']), halfDay: A(['yes']), specialLeave: A(['wedding', 'funeral', 'paid'], {}, { weddingDays: 5, funeralDays: 3 }),
         payday: A(['same'], {}, { closing: 15, pay: 25 }), allowances: A(['commute', 'license', 'family'], { familyWho: '正社員' }), raise: A(['yearly'], {}, { month: 4 }), bonus: A(['yes'], { when: '7 月と 12 月' }), severance: A(['chutaikyo']), trial: A(['m6']), notice: A(['w2']), retirement: A(['r60']),
@@ -56,6 +58,7 @@ const COMPANIES: { name: string; workRules: boolean; headcount: number; form: Wo
       harassment: { contact: A([], { person1: '院長', person2: '事務長' }), how: A(['direct', 'mail'], { mail: 'soudan@example.com' }), customers: A(['shop', 'phone']), relief: A([], { person: '事務長' }), recruit: A(['yes']) },
       expense: { items: A(['transport', 'supplies']), consult: A([], {}, { amount: 5000 }), lodging: A(['actual']), allowance: A(['no']), seat: A(['reserved']), car: A(['no']), deadline: A(['withPay'], {}, { dueDay: 10 }), lostReceipt: A(['ask']) },
       approval: { delegate: A(['yes'], { person: '事務長' }), limit: OMAKASE, always: OMAKASE, absence: A(['wait']), recurring: A(['once']) },
+      information: { who: A(['customers', 'staff', 'health']), purpose: A(['booking', 'other'], { other: '診療と、その会計' }), officer: A([], { person: '事務長' }), places: A(['pc', 'cloud']), outside: A(['none']), vendors: A(['it']), scale: A(['over5000']), disposal: A(['years'], {}, { years: 5 }), ai: A(['ask']), aiNever: A(['health', 'other'], { other: '検査の結果' }) },
       'work-rules': {
         kinds: A(['regular', 'contract', 'part']), hours: A(['fixed'], { start: '08:45', end: '18:00' }, { break: 105 }), holidays: A(['thu', 'sun', 'national']), overtime: A(['no']), halfDay: A(['no']), specialLeave: A(['none']),
         payday: A(['next'], {}, { closing: 20, pay: 5 }), allowances: A(['none']), raise: A(['no']), bonus: A(['no']), severance: A(['other'], { who: '正社員' }), trial: A(['none']), notice: A(['days'], {}, { days: 20 }), retirement: A(['r65']),
@@ -68,6 +71,7 @@ const COMPANIES: { name: string; workRules: boolean; headcount: number; form: Wo
       harassment: { contact: OMAKASE, how: OMAKASE, customers: OMAKASE, relief: OMAKASE, recruit: OMAKASE, workRules: OMAKASE },
       expense: { items: OMAKASE, consult: OMAKASE, lodging: OMAKASE, allowance: OMAKASE, seat: OMAKASE, car: OMAKASE, deadline: OMAKASE, lostReceipt: OMAKASE },
       approval: { delegate: OMAKASE, limit: OMAKASE, always: OMAKASE, absence: OMAKASE, recurring: OMAKASE },
+      information: { who: A(['customers']), purpose: A(['reply', 'billing']), officer: OMAKASE, places: OMAKASE, outside: OMAKASE, vendors: OMAKASE, scale: OMAKASE, disposal: OMAKASE, ai: OMAKASE, aiNever: OMAKASE },
       'work-rules': {
         kinds: OMAKASE, hours: A(['fixed'], { start: '09:30', end: '17:30' }, { break: 60 }), holidays: A(['sat', 'sun', 'national']), overtime: OMAKASE, halfDay: OMAKASE, payday: A(['same'], {}, { closing: 31, pay: 31 }), allowances: OMAKASE, raise: OMAKASE, bonus: OMAKASE, severance: OMAKASE,
         trial: OMAKASE, notice: OMAKASE, retirement: OMAKASE, childcare: OMAKASE,
@@ -79,6 +83,7 @@ const COMPANIES: { name: string; workRules: boolean; headcount: number; form: Wo
       harassment: { contact: A([], { person1: '社長' }), how: LATER, customers: LATER, relief: LATER, recruit: LATER, workRules: LATER },
       expense: { items: LATER, consult: LATER, lodging: LATER, allowance: LATER, seat: LATER, car: LATER, deadline: LATER, lostReceipt: LATER },
       approval: { delegate: LATER, limit: LATER, always: LATER, absence: LATER, recurring: LATER },
+      information: { who: LATER, purpose: LATER, officer: LATER, places: LATER, outside: LATER, vendors: LATER, scale: LATER, disposal: LATER, ai: LATER, aiNever: LATER },
       'work-rules': {
         kinds: LATER, hours: A(['fixed'], { start: '10:00', end: '18:00' }, { break: 45 }), holidays: A(['wed', 'sun']), overtime: A(['no']), halfDay: LATER, specialLeave: LATER, payday: A(['next'], {}, { closing: 31, pay: 10 }), allowances: A(['none']), raise: A(['no']), bonus: LATER, severance: LATER,
         trial: LATER, notice: A(['w2']), retirement: A(['none']), sickLeave: LATER, conduct: LATER, discipline: LATER, childcare: A(['shift', 'telework']),
@@ -90,6 +95,7 @@ const COMPANIES: { name: string; workRules: boolean; headcount: number; form: Wo
       harassment: { contact: A([], { person1: '社長' }), how: A(['mail']), customers: A(['few']), relief: OMAKASE, recruit: A(['no']), workRules: A(['no']) },
       expense: { items: A(['few']), consult: OMAKASE, lodging: A(['none']), seat: A(['president']), car: A(['actual']), deadline: A(['monthly'], {}, { dueDay: 31, payDay: 15 }), lostReceipt: A(['no']) },
       approval: { delegate: A(['no']), always: A(['loan']), absence: LATER, recurring: A(['each']) },
+      information: { who: A(['staff']), officer: A([], { person: '社長' }), places: A(['paper']), outside: A(['none']), vendors: A(['none']), scale: A(['none']), disposal: A(['soon']), ai: A(['m2o']) },
       'work-rules': {
         kinds: A(['part']), hours: A(['fixed'], { start: '13:00', end: '17:00' }, { break: 0 }), holidays: A(['sat', 'sun']), overtime: A(['no']), halfDay: OMAKASE, payday: A(['next'], {}, { closing: 31, pay: 15 }), allowances: A(['other'], { otherName: '皆勤手当' }), raise: A(['sometimes']), bonus: A(['no']), severance: A(['no']),
         trial: A(['none']), notice: OMAKASE, retirement: A(['age'], {}, { age: 70 }), childcare: A(['shift', 'short']),
@@ -186,12 +192,15 @@ test('法律がはっきり禁じている文は断り、もめやすい文に�
 test('勧める決まり: 人数で決まり、3 つまで。持っているものは勧めない', () => {
   const base = { headcount: 3, expenses: false, hr: false, titles: [], decided: [] as CompanyRuleKind[] };
   assert.deepEqual(recommendRules({ ...base, headcount: null }), []);
-  assert.deepEqual(recommendRules({ ...base, headcount: 0 }), []);
-  assert.deepEqual(otherRules({ ...base, headcount: 0 }, []).map((o) => o.kind), ['harassment', 'expense', 'approval', 'work-rules']);
+  // 情報の扱いは、人を雇っていない会社にも勧める（Q-658）。法律で要るとは言い切らない
+  const alone = recommendRules({ ...base, headcount: 0 });
+  assert.deepEqual(alone.map((x) => [x.kind, x.required]), [['information', false]]);
+  assert.match(alone[0]!.reason, /書面にすることまでは求められていません/);
+  assert.deepEqual(otherRules({ ...base, headcount: 0 }, []).map((o) => o.kind), ['harassment', 'expense', 'approval', 'work-rules', 'information']);
   const r = recommendRules(base);
-  assert.deepEqual(r.map((x) => x.kind), ['harassment', 'expense', 'approval']);
+  assert.deepEqual(r.map((x) => x.kind), ['harassment', 'information', 'expense']);
   assert.equal(r[0]!.required, true);
-  assert.deepEqual(recommendRules({ ...base, titles: ['ハラスメント防止規程'], decided: ['approval'] }).map((x) => x.kind), ['expense']);
+  assert.deepEqual(recommendRules({ ...base, titles: ['ハラスメント防止規程', '情報セキュリティ規程'], decided: ['approval'] }).map((x) => x.kind), ['expense']);
   const ten = recommendRules({ ...base, headcount: 10 });
   assert.equal(ten.length, 3);
   assert.deepEqual([ten[1]!.id, ten[1]!.kind, ten[1]!.required, ten[1]!.link], ['work-rules', 'work-rules', true, null], '10 人以上なら、就業規則を M2Office で作る');
@@ -236,7 +245,7 @@ function world(o: { admin?: boolean; people?: RulePerson[] | null; llm?: LlmProv
   const audits: { action: string; detail: unknown }[] = [];
   const notes: { userId: string; body: string; kind: string }[] = [];
   const mails: object[] = [];
-  const settings = { company: { legalName: '株式会社見本' }, onboarding: {} as Record<string, unknown>, hr: { enabled: true }, expenses: { enabled: o.expenses ?? false } };
+  const settings = { company: { legalName: '株式会社見本' }, onboarding: {} as Record<string, unknown>, hr: { enabled: true }, expenses: { enabled: o.expenses ?? false }, aiPolicy: { mode: 'cloud' } };
   const users = [
     { id: 'u-admin', email: 'admin@example.com', displayName: '見本 管理', status: 'active', roles: o.admin === false ? ['member'] : ['admin'] },
     { id: 'u-2', email: 'a@example.com', displayName: '見本 花子', status: 'active', roles: ['member'] },

@@ -152,6 +152,9 @@ function ChangeCard({ c, edit, act, onReflected }: { c: Change; edit: boolean; a
       {c.also.length > 0 && (
         <details className="small"><summary>同じ変更のほかのページ {c.also.length} 件</summary><ul>{c.also.map((a, i) => <li key={i}><Out url={a.url}>{a.title}</Out></li>)}</ul></details>
       )}
+      {c.ruleParts.length > 0 && (
+        <details className="small"><summary>この法令を挙げている、会社の決まりの部品 {c.ruleParts.length} 個</summary><ul>{c.ruleParts.map((p) => <li key={p.id}>{p.label} <code>{p.id}</code></li>)}</ul></details>
+      )}
       {c.taxCheck.length > 0 && (
         <div className="table-scroll"><table className="table law-table">
           <thead><tr><th>区分</th><th>いま</th><th>案</th><th>始まり</th><th>終わり</th><th>表に</th></tr></thead>

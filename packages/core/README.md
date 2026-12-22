@@ -137,9 +137,11 @@ src/accounting/ 会計（内蔵の拡張。第58章の段 1 と決算）と、�
 src/crm/         顧客管理（内蔵の拡張。第60章の段 1）。束ね方（match.ts。名前の鍵・個人のメールのドメイン・AI に読ませる組）、記録の元（sources.ts。
                  名刺・販売の書類と受注・問い合わせ・契約・来訪を読むだけ）、置き場（store.ts。crm_*）、処理（service.ts。束ね直し・商談・フォローの見回りと知らせ・
                  許した人のメールと予定・同じ会社と別の会社・会話の記録・手で入れる口と「書く」欄の読み分け）、ツール（tools.ts。crm.* の 12）、付属の業務「お客様の相談」「フォローのメール」（agents.ts）
-src/company-rules/ 会社の決まりづくり（第63章の段 1・段 2）。問い（questions.ts）、条文の部品（parts.ts。直したら `npm run docs:rule-parts`）、組み立てと確かめ
+src/company-rules/ 会社の決まりづくり（第63章の段 1・段 2・段 3 の前半）。問い（questions.ts）、条文の部品（parts.ts。直したら `npm run docs:rule-parts`）、組み立てと確かめ
                  （compose.ts。推論を使わない）、勧める決まり（recommend.ts）、自由に書いた答えと直しの読み取り（read.ts）、処理（service.ts）、置き場（store.ts）、
                  Word と PDF（files.ts）、秘書の道具と業務（tools.ts・agents.ts。会社の決まりにする道具は無い）、答えの形（answers.ts）、不利になる直しの見つけ方（worsened.ts）。
+                 見直し: 部品が変わったわけ（changes.ts。版を上げたら必ず書く）、見直すとよいことの見つけ方（reviews.ts。推論を使わない）、改正された法令を挙げている部品（citing.ts）。
+                 情報の扱いと AI の使い方（information/）: 問い・部品・知っておいてほしいこと
                  就業規則（work-rules/）: 問い（questions.ts）、法律の下限と必ず書くこと（legal.ts。推論を使わない）、部品（parts.ts・childcare.ts）、人事の設定とのつなぎ（hr.ts）、意見書と届出（papers.ts）
 src/projects/    プロジェクト管理（内蔵の拡張。第62章の段 1〜段 3）。日付の計算（schedule.ts。営業日・つながりから日付を置く・見込み・遅れと響き・クリティカルパス。推論を使わない）、
                  置き場（store.ts。projects・project_*）、処理（service.ts。ゴールから計画の案・見られる人・責任者だけが変えられること・「書く」欄と話の読み取り・バトン・

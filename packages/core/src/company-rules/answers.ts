@@ -2,7 +2,7 @@
  * @file 会社の決まりの答えと、聞かなくても分かっていることの形（仕様書 第63.6節・第63.18.2節）。問いと部品の両方が使う。
  */
 
-import { HR_EMPLOYMENTS, type CompanyRuleAnswer, type CompanyRuleField, type HrSettings, type WorkRulesForm } from '@m2office/shared';
+import { HR_EMPLOYMENTS, type AiPolicyMode, type CompanyRuleAnswer, type CompanyRuleField, type HrSettings, type WorkRulesForm } from '@m2office/shared';
 
 /** 人事・給与で分かっていること（就業規則だけで使う）。 */
 export interface RuleHrFacts {
@@ -25,6 +25,10 @@ export interface RuleFacts {
   /** ハラスメントの方針を決めているか。 */
   harassmentPolicy?: boolean;
   hr?: RuleHrFacts | null;
+  /** 会社の設定の住所・電話番号・法人か（情報の扱いだけで使う。お客様に示す文に書く）。 */
+  profile?: { address: string; phone: string; corporation: boolean };
+  /** 会社の AI の方針（情報の扱いだけで使う）。 */
+  aiMode?: AiPolicyMode;
 }
 
 /** 答えの一式（問いの ID ごと）。 */

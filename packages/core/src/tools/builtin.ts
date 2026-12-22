@@ -70,13 +70,15 @@ export const knowledgeSearch: Tool = {
   description: '組織知識を検索し、関係の深い節（条など）を出典つきで返す。出典は citation をそのまま示す',
   args: { properties: { query: { type: 'string', description: '調べる言葉' } }, required: ['query'] },
   /** 返すもの（仕様書 第54.4.2節）。 */
-  returns: { properties: { query: rStr('探した言葉'), hits: rArr(rObj({ kind: rStr('種類（社内規程・議事録・秘書が学んだこと など）'), citation: rStr('出典（文書名 › 見出しの経路）', { label: true }), title: rStr('文書の題名'), heading: rStr('節の見出し（無ければ空）'), source: rStr('登録したときの出典（リンク・ファイル名など）'), body: rStr('節の本文'), foundBy: opt(rStr('言葉が合わず、意味で見つけたときの印')) }, '見つけた節'), '見つけた節（関係の深い順）'), found: rNum('見つけた節の数'), priority: opt(rStr('食い違ったときの従い方')), rewrites: rArr(rObj({ from: rStr('もとの言葉'), to: rArr(rStr('読み替えた言葉'), '読み替えた言葉') }, '読み替え'), '言い換えで読み替えた言葉'), ...common('note') } },
+  returns: { properties: { query: rStr('探した言葉'), hits: rArr(rObj({ kind: rStr('種類（社内規程・議事録・秘書が学んだこと など）'), citation: rStr('出典（文書名 › 見出しの経路）', { label: true }), title: rStr('文書の題名'), heading: rStr('節の見出し（無ければ空）'), source: rStr('登録したときの出典（リンク・ファイル名など）'), body: rStr('節の本文'), foundBy: opt(rStr('言葉が合わず、意味で見つけたときの印')), lawChange: opt(rStr('会社の決まりより後に法律が変わったときの、いまの法律。答えに必ず添える')) }, '見つけた節'), '見つけた節（関係の深い順）'), found: rNum('見つけた節の数'), priority: opt(rStr('食い違ったときの従い方')), rewrites: rArr(rObj({ from: rStr('もとの言葉'), to: rArr(rStr('読み替えた言葉'), '読み替えた言葉') }, '読み替え'), '言い換えで読み替えた言葉'), ...common('note') } },
   async invoke(args, ctx) {
     const query = String(args['query'] ?? '');
     // 言い換えは秘書が考える（第11.7.7.0節）
     const synonyms = ctx.expandQuery ? await ctx.expandQuery(query) : [];
     // 意味でも探す（第11.7.6節）。埋め込めなければ言葉だけで探す
     const { hits, rewrites } = await ctx.repo.searchKnowledge(ctx.tenantId, query, ctx.compartment, synonyms, ctx.embedQuery ? { embed: ctx.embedQuery } : {});
+    // 会社の決まりより法律のほうが強いので、追いついていない変更を添える（第63.19.1節）
+    const law = await ctx.companyRules?.service.lawNotes(ctx.tenantId, hits.filter((h) => h.category === 'rule').map((h) => h.id)).catch(() => null);
     return {
       query,
       // 種類（社内規程・議事録・秘書が学んだこと）を添え、食い違えば社内規程に従わせる（第11.7.3節・第11.11.1節）
@@ -84,6 +86,7 @@ export const knowledgeSearch: Tool = {
         kind: KNOWLEDGE_CATEGORY_LABEL[h.category], citation: h.citation, title: h.title, heading: h.heading, source: h.source, body: h.body,
         // 言葉が合わず、意味だけで見つけた節。答えの出典の横に「言い換えで見つけました」と示す（第11.7.6.3節）
         ...(h.matchedBy === 'meaning' ? { foundBy: '言い換えで見つけました' } : {}),
+        ...(law?.get(h.id) ? { lawChange: law.get(h.id)! } : {}),
       })),
       found: hits.length,
       ...(hits.length > 0 ? { priority: KNOWLEDGE_PRIORITY_NOTE } : {}),

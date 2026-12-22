@@ -2,12 +2,13 @@
  * @file 会社の決まりの条文の部品（仕様書 第63.7節）。文はすべて運営が書いたもので、国の見本や民間のひな形の文を写していない。
  *
  * 部品 1 つは、入れる条件・文・元の資料・関わる法律の条・お金や義務が生まれるかの印・「約束になること」の文を持つ。
- * 文を直したら `version` を上げ、`npm run docs:rule-parts` で部品の台帳（docs/company-rules-parts.md）を作り直す。
+ * 文を直したら `version` を上げ、変わったわけを `changes` に書き（changes.ts）、`npm run docs:rule-parts` で部品の台帳（docs/company-rules-parts.md）を作り直す。
  * AI はこの文を書き換えない。会社の答えの数と名前を埋めるのも、このファイルのプログラムである。
  */
 
 import type { CompanyRuleDocKind, CompanyRuleKind } from '@m2office/shared';
 import { dayText, isSettled, picked, yen, type RuleAnswers, type RuleFacts } from './answers.js';
+import { INFORMATION_PARTS } from './information/parts.js';
 import { CHILDCARE_PARTS } from './work-rules/childcare.js';
 import type { Article89 } from './work-rules/legal.js';
 import { WORK_RULES_PARTS } from './work-rules/parts.js';
@@ -39,6 +40,11 @@ export const RULE_SOURCES: Record<string, RuleSource> = {
   safety: { id: 'safety', title: '労働安全衛生法（e-Gov 法令検索）', url: 'https://laws.e-gov.go.jp/law/347AC0000000057', use: '条文が求めることを平易な言葉に直し、文は運営が書いた' },
   childcare: { id: 'childcare', title: '育児休業、介護休業等育児又は家族介護を行う労働者の福祉に関する法律（e-Gov 法令検索）', url: 'https://laws.e-gov.go.jp/law/403AC0000000076', use: '条文が求めることを平易な言葉に直し、文は運営が書いた' },
   childcareOrder: { id: 'childcareOrder', title: '育児休業、介護休業等育児又は家族介護を行う労働者の福祉に関する法律施行規則（e-Gov 法令検索）', url: 'https://laws.e-gov.go.jp/law/403M50002000025', use: '条文が求めることを平易な言葉に直し、文は運営が書いた' },
+  appi: { id: 'appi', title: '個人情報の保護に関する法律（e-Gov 法令検索）', url: 'https://laws.e-gov.go.jp/law/415AC0000000057', use: '条文が求めることを平易な言葉に直し、文は運営が書いた' },
+  appiRule: { id: 'appiRule', title: '個人情報の保護に関する法律施行規則（e-Gov 法令検索）', url: 'https://laws.e-gov.go.jp/law/428M60020000003', use: '条文が求めることを平易な言葉に直し、文は運営が書いた' },
+  appiGuide: { id: 'appiGuide', title: '個人情報の保護に関する法律についてのガイドライン（通則編）（個人情報保護委員会）', url: 'https://www.ppc.go.jp/personalinfo/legal/guidelines_tsusoku/', use: '求められる措置と、小さな会社の例を項目にし、文は運営が書いた' },
+  ppcAi: { id: 'ppcAi', title: '生成 AI サービスの利用に関する注意喚起等（個人情報保護委員会、令和 5 年 6 月 2 日）', url: 'https://www.ppc.go.jp/news/careful_information/230602_AI_utilize_alert/', use: '確かめることを項目にし、文は運営が書いた' },
+  aiGuide: { id: 'aiGuide', title: 'AI 事業者ガイドライン（第 1.2 版。総務省・経済産業省）', url: 'https://www.meti.go.jp/shingikai/mono_info_service/ai_shakai_jisso/index.html', use: '抜けが無いかの見比べだけに使い、文は写していない' },
   own: { id: 'own', title: '運営が書いたもの（元の資料なし）', url: '', use: '運営が書いた' },
 };
 
@@ -75,6 +81,8 @@ export interface RulePart {
   sources: string[];
   /** 関わる法律の条。無ければ空。 */
   law: string;
+  /** 版を上げたわけ（第63.19.1節）。`change` は {@link RULE_CHANGES} の ID。版 1 の記録は、後から足した部品に付ける。 */
+  changes?: { version: number; change: string }[];
 }
 
 const t = (c: PartContext, q: string, f: string) => c.a[q]?.texts[f] ?? '';
@@ -458,7 +466,7 @@ const APPROVAL: RulePart[] = [
 ];
 
 /** 決まりごとの部品（並びが条の順）。 */
-export const RULE_PARTS: Record<CompanyRuleKind, RulePart[]> = { harassment: HARASSMENT, expense: EXPENSE, approval: APPROVAL, 'work-rules': [...WORK_RULES_PARTS, ...CHILDCARE_PARTS] };
+export const RULE_PARTS: Record<CompanyRuleKind, RulePart[]> = { harassment: HARASSMENT, expense: EXPENSE, approval: APPROVAL, 'work-rules': [...WORK_RULES_PARTS, ...CHILDCARE_PARTS], information: INFORMATION_PARTS };
 
 /** できる文書の題名（社外でも通じる名前。Q-639）。 */
 export const RULE_TITLES: Record<CompanyRuleKind, Partial<Record<CompanyRuleDocKind, string>>> = {
@@ -466,4 +474,5 @@ export const RULE_TITLES: Record<CompanyRuleKind, Partial<Record<CompanyRuleDocK
   expense: { main: '旅費・経費規程' },
   approval: { main: '決裁基準' },
   'work-rules': { main: '就業規則', childcare: '育児と介護の決まり', opinion: '就業規則についての意見書', filing: '就業規則の届出で出すもの' },
+  information: { main: '情報の扱いと AI の使い方の決まり', poster: 'AI を使うときの約束', leak: '情報が漏れたときの手順', privacy: '個人情報の取扱いについて' },
 };

@@ -128,7 +128,7 @@ test('決めた答えから、人事・給与の設定の案をそのまま作�
 });
 
 test('勧め: 残業があれば 36 協定、短い形で 10 人になれば直す案内、処分を書けばハラスメントの方針', () => {
-  const base = { headcount: 12, expenses: false, hr: false, titles: [] as string[], decided: ['harassment', 'expense', 'approval', 'work-rules'] as CompanyRuleKind[] };
+  const base = { headcount: 12, expenses: false, hr: false, titles: [] as string[], decided: ['harassment', 'expense', 'approval', 'work-rules', 'information'] as CompanyRuleKind[] };
   assert.deepEqual(recommendRules(base), []);
   assert.deepEqual(recommendRules({ ...base, overtime: true }).map((r) => [r.id, r.required, !!r.link]), [['agreement36', true, true]]);
   assert.deepEqual(recommendRules({ ...base, overtime: true, agreement36Done: true }), []);
@@ -152,7 +152,7 @@ function world(o: { people?: number; hr?: RuleHrFacts | null; reply?: object } =
   const audits: { action: string; detail: unknown }[] = [];
   const decided: { id: string; raw?: string }[] = [];
   const notes: string[] = [];
-  const settings = { company: { legalName: '株式会社見本' }, onboarding: { headcount: o.people ?? 5 } as Record<string, unknown>, hr: { enabled: !!o.hr }, expenses: { enabled: false } };
+  const settings = { company: { legalName: '株式会社見本' }, onboarding: { headcount: o.people ?? 5 } as Record<string, unknown>, hr: { enabled: !!o.hr }, expenses: { enabled: false }, aiPolicy: { mode: 'cloud' } };
   const users = [{ id: 'u-admin', email: 'admin@example.com', displayName: '見本 管理', status: 'active', roles: ['admin'] }, { id: 'u-2', email: 'a@example.com', displayName: '見本 花子', status: 'active', roles: ['member'] }];
   const clock = { at: '2026-12-23T03:00:00Z' };
   const repo = {

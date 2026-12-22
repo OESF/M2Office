@@ -3,12 +3,12 @@
  *
  * 見本の中身はこのファイルで持つ。実在の会社や人の名前を使わず、会社名には「見本」を入れ、アドレスは `.example` のドメインにする。
  * 予定・メール・タスク・チャットは見本の接続口（ADR-0003）が出すので、ここでは入れない。
- * 入れるのは、会社情報・社内規程・名刺（会社で共有）・在庫の品目・見積と受注。各業務のいつもの口を通して入れる（表に直接は書かない）。
+ * 入れるのは、会社情報・社内規程・会社の決まり（決裁の基準）・名刺（会社で共有）・在庫の品目・見積と受注。各業務のいつもの口を通して入れる（表に直接は書かない）。
  * 拡張機能はすべて入れた状態にする（第 0.519.0 版）。同梱の接続を持つものは、体験用の会社では会社の接続を作れないため除く。
  * 会計（ベータ版）は、見本の帳簿と一緒に入れる（第58.29節。帳簿を作るのは `accounting/sample.ts`）。
  */
 
-import type { CompanyInfo, SalesItem, TenantOnboarding } from '@m2office/shared';
+import type { CompanyInfo, CompanyRuleAnswer, CompanyRuleKind, SalesItem, TenantOnboarding } from '@m2office/shared';
 import { BUILTIN_EXTENSIONS, type BuiltinSection } from '../extensions/hub.js';
 import type { ExtensionPackage } from '../extensions/loader.js';
 
@@ -106,6 +106,19 @@ export const DEMO_QUOTES: readonly { to: string; items: SalesItem[]; order: bool
   },
 ];
 
+/** 会社の決まりづくりで作ったことにする決まり（答え）。決めた日は、いまの何日前にするか。 */
+export const DEMO_COMPANY_RULE: { kind: CompanyRuleKind; daysAgo: number; answers: Record<string, CompanyRuleAnswer> } = {
+  kind: 'approval',
+  daysAgo: 370,
+  answers: {
+    delegate: { state: 'answered', picks: ['yes'], texts: { person: '工場長' }, numbers: {} },
+    limit: { state: 'answered', picks: [], texts: {}, numbers: { amount: 100_000 } },
+    always: { state: 'answered', picks: ['contract', 'loan', 'hire', 'asset'], texts: {}, numbers: {} },
+    absence: { state: 'answered', picks: ['person'], texts: { person: '工場長' }, numbers: {} },
+    recurring: { state: 'answered', picks: ['yearly'], texts: {}, numbers: {} },
+  },
+};
+
 /** 見本のデータを入れるのに要るもの（各業務のいつもの口）。 */
 export interface DemoSeedDeps {
   /** 会社の設定の 1 区分を保存する。 */
@@ -123,6 +136,8 @@ export interface DemoSeedDeps {
   installOfficial(tenantId: string, userId: string, pkg: ExtensionPackage): Promise<void>;
   /** 社内規程を登録する。 */
   saveRule(tenantId: string, userId: string, rule: { title: string; body: string }): Promise<void>;
+  /** 1 年より前に決めた決裁の基準を入れる（「見直すとよいこと」を 1 つ見せるため。第63.19.7節）。 */
+  makeCompanyRule(tenantId: string, userId: string, rule: typeof DEMO_COMPANY_RULE): Promise<void>;
   /** 名刺を表から取り込む（会社で共有）。 */
   importCards(tenantId: string, userId: string, rows: string[][]): Promise<void>;
   /** 在庫の品目を作る。 */
@@ -161,6 +176,7 @@ export async function seedDemoCompany(deps: DemoSeedDeps, tenantId: string, user
   for (const { section } of BUILTIN_EXTENSIONS.filter((b) => !b.beta)) await step(`extension:${section}`, () => deps.enableBuiltin(tenantId, userId, section));
   for (const pkg of demoOfficialPackages(deps.officialPackages())) await step(`extension:${pkg.manifest.id}`, () => deps.installOfficial(tenantId, userId, pkg));
   for (const r of DEMO_RULES) await step('rules', () => deps.saveRule(tenantId, userId, r));
+  await step('company-rule', () => deps.makeCompanyRule(tenantId, userId, DEMO_COMPANY_RULE));
   await step('cards', () => deps.importCards(tenantId, userId, DEMO_CARDS.map((r) => [...r])));
   for (const i of DEMO_ITEMS) await step('inventory-items', () => deps.createItem(tenantId, userId, i));
   for (const q of DEMO_QUOTES) await step('quotes', () => deps.createQuote(tenantId, userId, q));

@@ -25,7 +25,7 @@ import {
   PostgresDemoStore, demoSubdomain, isDemoTenantId, seedDemoCompany, BUILTIN_EXTENSIONS, type DemoStore,
   type FileStore, type TenantExtensions, type HelpArticle, type ManualMeta, type LlmProvider, type Logger, type Repository, type WorkspaceConnector, aiUsageMeterFromEnv, setEnqueueAiGuard, appPath,
   siteHandOff, userSites, outputSiteOf, siteChildFinished,
-  ExpenseService, PostgresExpenseStore, CrmService, PostgresCrmStore, crmSourcesFrom, ProjectService, PostgresProjectStore, COMPANY_RULES_MAIL, ruleHrFactsFrom, CompanyRuleService, PostgresCompanyRuleStore, PROJECTS_PARTNER_ASK, projectSourceOf, projectDecisionsFrom, projectStaffFrom, projectCardsFrom, expensePeopleFrom, expensePayrollFrom, AccountingService, PostgresAccountingStore, buildSampleBooks, stockValueFrom,
+  ExpenseService, PostgresExpenseStore, CrmService, PostgresCrmStore, crmSourcesFrom, ProjectService, PostgresProjectStore, COMPANY_RULES_MAIL, ruleHrFactsFrom, ruleHrDiffsFrom, overtimeUntilFrom, CompanyRuleService, PostgresCompanyRuleStore, PROJECTS_PARTNER_ASK, projectSourceOf, projectDecisionsFrom, projectStaffFrom, projectCardsFrom, expensePeopleFrom, expensePayrollFrom, AccountingService, PostgresAccountingStore, buildSampleBooks, stockValueFrom,
   ReceptionService, PostgresReceptionStore, receptionCardOf, receptionAddressOf, receptionPlacesOf, ReceptionDevices, PostgresDeviceStore, ReceptionKiosk, JmaWeather, receptionMoment,
 } from '@m2office/core';
 import {
@@ -981,7 +981,7 @@ export function buildDeps(): AppDeps {
     repo, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log,
     people: (tenantId) => projectStaffFrom(hrService.deps.store, repo).list(tenantId),
     expensesOn: async (tenantId) => (await repo.getTenantSettings(tenantId)).expenses.enabled,
-    hr: ruleHrFactsFrom(hrService.deps.store, repo),
+    hr: ruleHrFactsFrom(hrService.deps.store, repo), hrDiffs: ruleHrDiffsFrom(repo), overtimeUntil: overtimeUntilFrom(attendance.deps.store),
     // 決めた決まりと、人事・給与の設定の食い違いを裏で探す（第11.11.2節・第30.8.2節）。就業規則は、答えから作った案をそのまま使う（第63.18.9節）
     onDecided: (tenantId, itemId, version, text, raw) => {
       if (raw) {
@@ -1295,6 +1295,8 @@ export function buildDeps(): AppDeps {
     // 不正の兆しの見張り（第16.8.3節）。管理者の「セキュリティの知らせは？」などに答える
     security: { watch: security, repo },
     aiShareChanged: (tenantId) => aiMeter.forget(tenantId),
+    // 会社の決まりより後に変わった法律を、答えに添える（第63.19.1節）
+    ruleLawNotes: (tenantId, ids) => companyRules.lawNotes(tenantId, ids),
     // 勤怠と有給・本人の給与明細（第30.20節）
     attendance, payroll,
     // 人事の担当者の依頼（第30.20.1節）
@@ -1503,6 +1505,20 @@ export function buildDeps(): AppDeps {
             id: `k-${createHash('sha256').update(`${t}:${r.title}`).digest('hex').slice(0, 24)}`, tenantId: t, kind: 'rule', title: r.title, body: r.body,
             source: r.title, compartment: null, updatedAt: new Date().toISOString(), effectiveFrom: today,
           }, by, today);
+        },
+        // 1 年より前に決めたことにする（「見直すとよいこと」を 1 つ見せるため。第63.19.7節）
+        makeCompanyRule: async (t, by, rule) => {
+          const at = new Date(Date.now() - rule.daysAgo * 86_400_000);
+          const { onDecided: _later, ...ruleDeps } = companyRules.deps;
+          const past = new CompanyRuleService({ ...ruleDeps, now: () => at });
+          const by1 = { tenantId: t, userId: by };
+          const d = await past.start(by1, rule.kind);
+          for (const [q, a] of Object.entries(rule.answers)) {
+            const r = await past.answer(by1, d.id, q, a);
+            if ('error' in r) throw new Error(r.error);
+          }
+          const r = await past.decide(by1, d.id, new Date(at.getTime() + 9 * 3_600_000).toISOString().slice(0, 10));
+          if ('error' in r) throw new Error(r.error);
         },
         importCards: async (t, by, rows) => { await cards.service.importTable({ tenantId: t, userId: by }, rows, 'company'); },
         createItem: async (t, by, i) => {

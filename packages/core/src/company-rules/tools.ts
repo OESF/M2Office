@@ -49,7 +49,7 @@ const DRAFT_RETURNS = {
 };
 
 /**
- * 会社の決まりの様子を引く（何が決まっているか・管理者が作っている途中のもの）。
+ * 会社の決まりの様子を引く（何が決まっているか・管理者が作っている途中のもの・見直すとよいこと）。
  *
  * @remarks 危険度 `read`。下書きの中身は返さない（まだ決まっていないことを、決まりとして話させないため）
  */
@@ -57,20 +57,21 @@ export const rulesStatus: Tool = {
   name: 'rules.status',
   risk: 'read',
   activityLabel: '会社の決まりを見ています',
-  helpText: '会社の決まりとして何が決まっているかと、作っている途中のものを返します',
-  description: '会社の決まりの一覧（題名と開く場所）と、管理者には作っている途中の決まりの名前を返す。中身を答えるときは knowledge.search を使う。作っている途中のものは「まだ決まっていません」と答える',
+  helpText: '会社の決まりとして何が決まっているかと、作っている途中のもの、見直すとよいことを返します',
+  description: '会社の決まりの一覧（題名と開く場所）と、管理者には作っている途中の決まりの名前と、見直すとよいこと（reviews）を返す。中身を答えるときは knowledge.search を使う。作っている途中のものは「まだ決まっていません」と答える',
   args: { properties: {} },
   returns: {
     properties: {
       ...common('available', 'reason'), admin: opt(rBool('管理者か（決まりを作れるか）')),
       decided: opt(rArr(rObj({ title: rStr('題名', { label: true }), url: rStr('開く場所') }, '決まり 1 つ'), '決まっているもの')),
       making: opt(rArr(rStr('決まりの呼び方'), '作っている途中のもの（まだ会社の決まりではない）')),
+      reviews: opt(rArr(rObj({ title: rStr('見直すこと'), why: rStr('なぜ・いつまでに') }, '見直すこと 1 つ'), '見直すとよいこと（管理者だけ。大事な順）')), url: opt(rStr('会社の決まりの画面の場所（管理者だけ）')),
     },
   },
   async invoke(_args, ctx) {
     if (!ctx.companyRules) return NOT_READY;
     const s = await ctx.companyRules.service.status(who(ctx));
-    return { available: true, admin: s.admin, decided: s.decided.map((d) => ({ title: d.title, url: `/rules/${d.knowledgeId}` })), making: s.making };
+    return { available: true, admin: s.admin, decided: s.decided.map((d) => ({ title: d.title, url: `/rules/${d.knowledgeId}` })), making: s.making, ...(s.admin ? { reviews: s.reviews, url: COMPANY_RULES_PATH } : {}) };
   },
 };
 
@@ -92,7 +93,7 @@ export const rulesMake: Tool = {
     const { service } = ctx.companyRules;
     if (!(await service.isAdmin(who(ctx)))) return NOT_ADMIN;
     const kind = kindOf(args['kind']);
-    if (!kind) return { available: false, reason: 'まだ作れない決まりです。いま作れるのは、ハラスメントの方針・旅費と経費・決裁の基準・就業規則です' };
+    if (!kind) return { available: false, reason: 'まだ作れない決まりです。いま作れるのは、ハラスメントの方針・旅費と経費・決裁の基準・就業規則・情報の扱いと AI の使い方です' };
     const d = await service.start(who(ctx), kind);
     const answer = str(args['answer']);
     if (!answer || !d.question) return draftOf(d);

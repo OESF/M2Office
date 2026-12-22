@@ -1,11 +1,11 @@
 /**
  * @file 会社の決まりづくりの置き場（仕様書 第63.13節）。PostgreSQL（行単位の制限つき）と、テスト用のメモリ。
  *
- * 下書き・知らせた記録・開いた日を持つ。決めた決まりの本文は持たない（社内規程に置く。第11.11.2節）。
+ * 下書き・知らせた記録・開いた日・見直しの記録を持つ。決めた決まりの本文は持たない（社内規程に置く。第11.11.2節）。
  */
 
 import pg from 'pg';
-import type { CompanyRuleDraft, CompanyRuleKind, CompanyRuleNotice, CompanyRuleStatus } from '@m2office/shared';
+import type { CompanyRuleDraft, CompanyRuleKind, CompanyRuleNotice, CompanyRuleReviewRecord, CompanyRuleStatus } from '@m2office/shared';
 import { createPool } from '../repository/pool.js';
 
 /** 開いた記録。 */
@@ -35,6 +35,10 @@ export interface CompanyRuleStore {
   /** 開いた日を記録する（最初の 1 回だけ残す）。 */
   markRead(tenantId: string, r: CompanyRuleRead): Promise<void>;
   reads(tenantId: string): Promise<CompanyRuleRead[]>;
+  /** 見直すとよいことの記録（中身は持たない。第63.19.7節）。 */
+  reviews(tenantId: string): Promise<CompanyRuleReviewRecord[]>;
+  /** 見直しの記録を足すか、書き換える。 */
+  saveReview(r: CompanyRuleReviewRecord): Promise<void>;
 }
 
 const iso = (v: unknown): string | null => (v === null || v === undefined ? null : v instanceof Date ? v.toISOString() : String(v));
@@ -60,7 +64,7 @@ const toNotice = (r: Record<string, unknown>): CompanyRuleNotice => ({
 const COLUMNS = `id, tenant_id, kind, status, answers, additions, terms, docs, parts, knowledge_id, knowledge_version,
   to_char(effective_from, 'YYYY-MM-DD') as effective_from, created_by, created_at, updated_at, decided_by, decided_at, extra`;
 
-/** PostgreSQL の置き場。問い合わせごとにトランザクションを張り、`app.tenant_id` を設定する（行単位の制限。移行 270・271）。 */
+/** PostgreSQL の置き場。問い合わせごとにトランザクションを張り、`app.tenant_id` を設定する（行単位の制限。移行 270〜272）。 */
 export class PostgresCompanyRuleStore implements CompanyRuleStore {
   private readonly pool: pg.Pool;
 
@@ -153,6 +157,20 @@ export class PostgresCompanyRuleStore implements CompanyRuleStore {
     return (await this.q(tenantId, `select knowledge_id, version, user_id, opened_at from company_rule_reads where tenant_id = $1`, [tenantId]))
       .map((r) => ({ knowledgeId: String(r['knowledge_id']), version: Number(r['version']), userId: String(r['user_id']), openedAt: iso(r['opened_at']) ?? '' }));
   }
+
+  async reviews(tenantId: string): Promise<CompanyRuleReviewRecord[]> {
+    return (await this.q(tenantId, `select * from company_rule_reviews where tenant_id = $1 order by found_at desc limit 500`, [tenantId])).map((r) => ({
+      tenantId, key: String(r['key']), kind: r['kind'] as CompanyRuleReviewRecord['kind'], status: r['status'] as CompanyRuleReviewRecord['status'], foundAt: iso(r['found_at']) ?? '',
+      notifiedAt: iso(r['notified_at']), remindedAt: iso(r['reminded_at']), closedBy: r['closed_by'] as string | null, closedAt: iso(r['closed_at']),
+    }));
+  }
+
+  async saveReview(r: CompanyRuleReviewRecord): Promise<void> {
+    await this.q(r.tenantId,
+      `insert into company_rule_reviews (tenant_id, key, kind, status, found_at, notified_at, reminded_at, closed_by, closed_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       on conflict (tenant_id, key) do update set status = excluded.status, notified_at = excluded.notified_at, reminded_at = excluded.reminded_at, closed_by = excluded.closed_by, closed_at = excluded.closed_at`,
+      [r.tenantId, r.key, r.kind, r.status, r.foundAt, r.notifiedAt, r.remindedAt, r.closedBy, r.closedAt]);
+  }
 }
 
 /** テスト用のメモリの置き場。 */
@@ -160,6 +178,7 @@ export class MemoryCompanyRuleStore implements CompanyRuleStore {
   private items: CompanyRuleDraft[] = [];
   private sent: CompanyRuleNotice[] = [];
   private opened: (CompanyRuleRead & { tenantId: string })[] = [];
+  private found: CompanyRuleReviewRecord[] = [];
   private readonly copy = <T>(v: T): T => structuredClone(v);
 
   async drafts(tenantId: string, statuses: CompanyRuleStatus[]) {
@@ -207,5 +226,13 @@ export class MemoryCompanyRuleStore implements CompanyRuleStore {
 
   async reads(tenantId: string) {
     return this.opened.filter((r) => r.tenantId === tenantId).map(({ tenantId: _t, ...r }) => r);
+  }
+
+  async reviews(tenantId: string) {
+    return this.copy(this.found.filter((r) => r.tenantId === tenantId));
+  }
+
+  async saveReview(r: CompanyRuleReviewRecord) {
+    this.found = [...this.found.filter((x) => !(x.tenantId === r.tenantId && x.key === r.key)), this.copy(r)];
   }
 }

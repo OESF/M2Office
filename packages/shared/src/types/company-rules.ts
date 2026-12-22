@@ -4,13 +4,16 @@
  * 決めた決まりの置き場は社内規程（第11.11.2節）だけで、ここにあるのは、決める前の下書きと、知らせた記録の形である。
  */
 
-/** 決まりの種類。ハラスメントの方針・旅費と経費・決裁の基準（段 1）と、就業規則（段 2。第63.18節）。 */
-export const COMPANY_RULE_KINDS = ['harassment', 'expense', 'approval', 'work-rules'] as const;
+import type { AiPolicyMode } from './settings.js';
+
+/** 決まりの種類。ハラスメントの方針・旅費と経費・決裁の基準（段 1）、就業規則（段 2。第63.18節）、情報の扱いと AI の使い方（段 3。第63.19.5節）。 */
+export const COMPANY_RULE_KINDS = ['harassment', 'expense', 'approval', 'work-rules', 'information'] as const;
 export type CompanyRuleKind = (typeof COMPANY_RULE_KINDS)[number];
 
 /** 画面での呼び方（文書の題名ではない）。 */
 export const COMPANY_RULE_LABELS: Record<CompanyRuleKind, string> = {
   harassment: 'ハラスメントの方針と相談の窓口', expense: '旅費と経費の決まり', approval: '決裁の基準', 'work-rules': '就業規則',
+  information: '情報の扱いと AI の使い方',
 };
 
 /** 就業規則の形（第63.18.1節）。短い形は、社長のほかに働く人が 10 人未満の会社だけが選べる。 */
@@ -86,11 +89,11 @@ export interface CompanyRulePreset {
   items: { question: CompanyRuleQuestion; answer: CompanyRuleAnswer; text: string }[];
 }
 
-/** できる文書の種類。本体・貼り出す知らせ・相談を受けた人の手順・育児と介護の決まり・意見書の用紙・届け出るものの一覧。 */
-export type CompanyRuleDocKind = 'main' | 'poster' | 'guide' | 'childcare' | 'opinion' | 'filing';
+/** できる文書の種類。本体・貼り出す知らせ・相談を受けた人の手順・育児と介護の決まり・意見書の用紙・届け出るものの一覧・漏れたときの手順・お客様に示す文。 */
+export type CompanyRuleDocKind = 'main' | 'poster' | 'guide' | 'childcare' | 'opinion' | 'filing' | 'leak' | 'privacy';
 
 /** 文書の種類の呼び方。 */
-export const COMPANY_RULE_DOC_LABELS: Record<CompanyRuleDocKind, string> = { main: '本文', poster: '貼り出す知らせ', guide: '相談を受けた人の手順', childcare: '育児と介護の決まり', opinion: '意見書の用紙', filing: '届け出るものの一覧' };
+export const COMPANY_RULE_DOC_LABELS: Record<CompanyRuleDocKind, string> = { main: '本文', poster: '貼り出す知らせ', guide: '相談を受けた人の手順', childcare: '育児と介護の決まり', opinion: '意見書の用紙', filing: '届け出るものの一覧', leak: '漏れたときの手順', privacy: 'お客様に示す文' };
 
 /** できた文書 1 つ。 */
 export interface CompanyRuleDoc {
@@ -127,6 +130,46 @@ export interface CompanyRuleExtra {
   /** 届け出が要るか（決めたときの人数で決める）と、届け出た日。 */
   filingNeeded?: boolean;
   filedOn?: string;
+  /** 決めたときの会社の名前と、AI の方針（変わったら知らせる。第63.19.2節）。 */
+  company?: string;
+  aiMode?: AiPolicyMode;
+  /** 決めたときに、もう分かっていた人事・給与の設定との違い（後から変わった分だけを知らせるため）。 */
+  hrKnown?: string[];
+}
+
+/** 見直すとよいことの種類（第63.19.1節・第63.19.2節）。 */
+export type CompanyRuleReviewKind = 'law' | 'fix' | 'ten' | 'person' | 'overtime' | 'agreement36' | 'hr' | 'company' | 'ai' | 'yearly';
+
+/** 見直すとよいこと 1 つ（管理者の画面）。 */
+export interface CompanyRuleReview {
+  key: string;
+  kind: CompanyRuleReviewKind;
+  /** 直す決まり（1 年の見直しでは `null`）。 */
+  ruleKind: CompanyRuleKind | null;
+  title: string;
+  /** なぜ・いつまでに（2 行まで）。 */
+  why: string;
+  /** いつまでに（法律の施行日。無ければ `null`）。 */
+  due: string | null;
+  /** 「このままにする」を選べるか。法律が変わったものは選べない。 */
+  keepable: boolean;
+  /** 1 年の見直しで並べる、決まりごとの約束。 */
+  checks: { kind: CompanyRuleKind; title: string; promises: string[] }[];
+}
+
+/** 見直すとよいことの記録（中身は持たない。第63.19.7節）。 */
+export interface CompanyRuleReviewRecord {
+  tenantId: string;
+  key: string;
+  kind: CompanyRuleReviewKind;
+  /** `open` 見つけている・`kept` このままにした・`gone` 当てはまらなくなった。 */
+  status: 'open' | 'kept' | 'gone';
+  foundAt: string;
+  notifiedAt: string | null;
+  /** 施行日の 30 日前に、もう一度知らせた日。 */
+  remindedAt: string | null;
+  closedBy: string | null;
+  closedAt: string | null;
 }
 
 /** 会社が足した文（用意した部品に無い決まり。第63.7節）。 */
@@ -278,6 +321,8 @@ export interface CompanyRuleDecidedView {
 
 /** 会社の決まりの画面に出すもの（管理者）。 */
 export interface CompanyRulesOverview {
+  /** 見直すとよいこと（3 つまで。第63.19.4節）。 */
+  reviews: CompanyRuleReview[];
   /** 働いている人の数。分からなければ `null`（1 度だけ聞く）。 */
   headcount: number | null;
   /** 残業や、休みの日の仕事があるか（まだ聞いていなければ `null`）。 */
