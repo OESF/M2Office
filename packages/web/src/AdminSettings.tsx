@@ -12,18 +12,16 @@ import type {
   AutomationPolicy, CompanyInfo, Role, SlideTemplate, TenantSettings, User, WritingStyle,
 } from '@m2office/shared';
 import { COMPANY_SLIDE_DESIGN_ID, SLIDE_DESIGNS, TAX_CATEGORY_LABELS, type SlideDesign, type TaxRateEntry } from '@m2office/shared';
-import { api, describeError, type ConsolidationView, type KnowledgeItemView, type KnowledgeSectionView, type KnowledgeVersionView } from './api.js';
+import { api, describeError, type ConsolidationView, type KnowledgeItemView, type KnowledgeSectionView, type KnowledgeVersionView, type SettingsCatalogItem } from './api.js';
 import { PageTitle, type PageHelp } from './help.js';
+import { EffectSettingsPage } from './EffectSettings.js';
 import { SaveButton, useBriefNote } from './save.js';
 import { CompanyRules } from './CompanyRules.js';
 import { CompanyDesignSettings } from './CompanyDesign.js';
 import { CompartmentSettings, GroupSettings, ScopeField, useAccessOptions } from './Scope.js';
 import { SlideDesignPicker, useSlideThemes, DocTemplatePicker, DOC_STANDARD } from './slide-design-picker.js';
 
-type Catalog = {
-  id: string; name: string; description: string; usesWriteInternal: boolean; defaultMinutes: number;
-}[];
-type Loaded = TenantSettings & { catalog: Catalog };
+type Loaded = TenantSettings & { catalog: SettingsCatalogItem[] };
 
 /** 設定を読み込み、保存後に読み直す。 */
 function useSettings() {
@@ -592,11 +590,8 @@ export function AgentSettings({ page }: { page: string }) {
   const { data, error, reload, keep } = useSettings();
   const access = useAccessOptions();
   const [policy, setPolicy] = useState<AutomationPolicy | null>(null);
-  const [minutes, setMinutes] = useState<Record<string, string>>({});
   const saver = useSaver();
-  const minutesOf = (d: Loaded) => Object.fromEntries(d.catalog.map((a) => [a.id, String(d.effect.minutesPerRun[a.id] ?? a.defaultMinutes)]));
   useEffect(() => { if (data) setPolicy(data.automation); }, [data?.automation]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (data) setMinutes(minutesOf(data)); }, [data?.catalog, data?.effect]); // eslint-disable-line react-hooks/exhaustive-deps
   if (error) return <p className="error">{error}</p>;
   if (!data || !policy) return <p className="muted">読み込み中…</p>;
   const disabled = new Set(data.agents.disabled);
@@ -690,38 +685,7 @@ export function AgentSettings({ page }: { page: string }) {
         <p className="muted small">クルーの業務は「クルー」、組み込みの機能は「拡張機能」で設定</p>
       </div>
       )}
-      {page === 'effect' && (
-      <div className="card">
-        <table className="table">
-          <thead><tr><th>業務</th><th className="num">標準所要時間（分）</th><th className="num">公式の既定値</th></tr></thead>
-          <tbody>
-            {data.catalog.map((a) => (
-              <tr key={a.id}>
-                <td>{a.name}</td>
-                <td className="num">
-                  <input className="num-input" type="number" min={0} max={600} value={minutes[a.id] ?? ''}
-                    onChange={(e) => setMinutes({ ...minutes, [a.id]: e.target.value })} />
-                </td>
-                <td className="num muted">{a.defaultMinutes} 分</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <p className="muted small">過去の推計は変わりません</p>
-        <SaveButton
-          value={minutes} saved={minutesOf(data)}
-          run={async () => {
-            // 公式の既定値と同じものは残さない（公式の既定値が変わったら、その値に付いていけるように）
-            const effect = {
-              minutesPerRun: Object.fromEntries(Object.entries(minutes)
-                .filter(([k, v]) => v !== '' && Number(v) !== data.catalog.find((a) => a.id === k)?.defaultMinutes)
-                .map(([k, v]) => [k, Number(v)])),
-            };
-            await api.admin.saveSettings('effect', effect);
-            keep('effect', effect);
-          }} />
-      </div>
-      )}
+      {page === 'effect' && <EffectSettingsPage catalog={data.catalog} onSaved={reload} />}
     </>
   );
 }
@@ -739,7 +703,7 @@ const AGENT_HELP: Record<string, PageHelp> = {
   enabled: { article: 'admin-agents', text: '会社で使う業務を選びます。無効にした業務は、メニュー・秘書・定時実行のどれからも起動できなくなります。' },
   automation: { article: 'admin-agents', text: '社内への書き込みは、既定では確認なしで行います。社外に出るものとお金の確定は、設定にかかわらず、いつも人が判断します。' },
   scope: { article: 'admin-groups', text: '業務ごとに、使える人をグループと個人で決めます。範囲の外の人のメニュー・秘書には、その業務が出ません。' },
-  effect: { article: 'admin-agents', text: '「手作業なら 1 件に何分かかるか」を業務ごとに決めます。ダッシュボードの推計の削減時間に使います。' },
+  effect: { article: 'admin-agents', text: '業務ごとに、手作業なら何分・M2Office なら人が何分かけるかを決めます。差が、ダッシュボードの推計の削減時間になります。' },
 };
 
 /** 小分けの題名（第6.6.0.1節）。 */

@@ -134,6 +134,20 @@ async function fetchBlob(path: string): Promise<Blob | null> {
 
 /** 規程から作った設定の案の 1 項目（仕様書 第30.8.2節）。 */
 /** 作った書類と、示すこと（販売の書類と受注。仕様書 第42章）。 */
+/** 「効果の推計」の 1 業務（仕様書 第6.7.12節）。 */
+export interface EffectCatalogItem {
+  id: string; name: string;
+  /** 仕事の分野（「メール」など） */
+  area: string;
+  effect: {
+    work: string; before: number | null; after: number | null;
+    official: { before: number; after: number } | null; customized: boolean; within: string;
+  };
+}
+
+/** 会社の設定の画面に出す業務。 */
+export interface SettingsCatalogItem extends EffectCatalogItem { description: string; usesWriteInternal: boolean }
+
 export interface SalesCreated {
   doc: SalesDocument;
   warnings: string[];
@@ -1151,6 +1165,8 @@ export interface DashboardLive {
   counts: {
     activeUsers: number; running: number; awaitingApproval: number; failedToday: number;
     todayRuns: number; todayCostJpy: number; todaySavedMinutes: number;
+    /** 今日終わった業務に、M2Office で人がかけた時間（分。推計。第6.7.13節） */
+    todayWithMinutes: number;
   };
   /** 業務エージェントごとの受け持ち（仕様書 第6.7.4.2節）。使える業務はすべて入る。 */
   agents: {
@@ -3890,9 +3906,7 @@ export const api = {
     googleClientImpact: () => call<{ users: number; runs: number }>('/admin/connections/google/impact'),
     googlePermissions: () => call<{ items: { scope: string; level: string; tools: string[]; agents: string[] }[] }>('/admin/google-permissions'),
     settings: () => call<TenantSettings & {
-      catalog: {
-        id: string; name: string; description: string; usesWriteInternal: boolean; defaultMinutes: number;
-      }[];
+      catalog: SettingsCatalogItem[];
     }>('/admin/settings'),
     dashboardLive: () => call<DashboardLive>('/admin/dashboard/live'),
     /** 接続先の状態（仕様書 第6.7.6節）。管理者ページの「接続」で使う。 */

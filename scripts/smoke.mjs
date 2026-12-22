@@ -789,7 +789,7 @@ console.log('\n■ 18. ダッシュボード');
     method: 'POST', body: JSON.stringify({ agentId: 'knowledge-qa', input: { question: '有給休暇の付与日数は' } }),
   });
   const done = await waitFor('a', job.runId, ['completed', 'failed']);
-  done.run.savedMinutes === 10 ? ok('完了した実行に標準所要時間（10 分）が記録される') : ng(`記録されない（${done.run.savedMinutes}）`);
+  done.run.savedMinutes === 10 ? ok('完了した実行に、短くなる時間（10 分）が記録される') : ng(`記録されない（${done.run.savedMinutes}）`);
 
   const { body: b } = await call('b', '/v1/admin/dashboard/live', {}, 'admin');
   JSON.stringify(b).includes('管理者さんが「議事録の作成') && b.flows.some((f) => f.runId === job.runId)

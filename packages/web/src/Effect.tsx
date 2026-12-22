@@ -19,6 +19,9 @@ const PERIODS: [EffectPeriod, string][] = [['thisMonth', '今月'], ['lastMonth'
 /** 分を時間にする（小数 1 桁）。 */
 const hours = (minutes: number) => Math.round((minutes / 60) * 10) / 10;
 
+/** 1 時間に満たなければ分で、そうでなければ時間で書く。 */
+const duration = (minutes: number) => (minutes < 60 ? `${Math.round(minutes)} 分` : `${hours(minutes).toLocaleString('ja-JP')} 時間`);
+
 /** 前の期間との差（「+1.5」「−200」）。 */
 function delta(now: number, before: number, unit: string): string | null {
   const d = Math.round((now - before) * 10) / 10;
@@ -49,6 +52,7 @@ export function EffectPanel() {
       {!f ? (!error && <p className="muted">読み込み中…</p>) : (
         <>
           <p className="muted small">{f.label}</p>
+          <EffectHeadline manual={f.manualMinutes} now={f.withMinutes} bars />
           <div className="tiles">
             <EffectTile label="推計の削減時間" value={hours(f.savedMinutes)} unit="時間" diff={p ? delta(hours(f.savedMinutes), hours(p.savedMinutes), '時間') : null} />
             <EffectTile label="完了した業務" value={f.completed} unit="件" diff={p ? delta(f.completed, p.completed, '件') : null} />
@@ -64,14 +68,14 @@ export function EffectPanel() {
               <h4>よく効いた業務</h4>
               {f.byAgent.length ? (
                 <table className="table small">
-                  <thead><tr><th>業務</th><th className="num">完了</th><th className="num">推計の削減時間</th><th className="num">1 件の標準所要時間</th></tr></thead>
+                  <thead><tr><th>業務</th><th className="num">完了</th><th className="num">推計の削減時間</th><th className="num">1 件の時間</th></tr></thead>
                   <tbody>
                     {f.byAgent.slice(0, 6).map((a) => (
                       <tr key={a.agentId}>
                         <td>{a.name}</td>
                         <td className="num">{a.completed} 件</td>
                         <td className="num">{hours(a.savedMinutes)} 時間</td>
-                        <td className="num">{a.minutesPerRun} 分{a.customized ? '' : <span className="muted">（既定）</span>}</td>
+                        <td className="num">{a.before === undefined ? '決まっていません' : a.before === a.after ? '数えません' : <>{a.before} 分 → <strong>{a.after} 分</strong></>}{a.customized || a.before === undefined || a.before === a.after ? '' : <span className="muted">（既定）</span>}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -96,6 +100,23 @@ export function EffectPanel() {
       )}
       <EffectReports />
     </section>
+  );
+}
+
+/** いちばん伝えたいこと: 手作業なら何時間の仕事が、何時間で済んだか（推計。仕様書 第6.7.13節）。 */
+export function EffectHeadline({ manual, now, lead, bars }: { manual: number | undefined; now: number | undefined; lead?: string; bars?: boolean }) {
+  if (manual === undefined || now === undefined || manual <= now) return null;
+  const ratio = Math.max(1, (now / manual) * 100);
+  return (
+    <div className="effect-headline">
+      <p>{lead}手作業なら <strong>{duration(manual)}</strong> の仕事が、<strong className="effect-now">{duration(now)}</strong> で済みました<small className="muted">（推計）</small></p>
+      {bars && (
+        <div className="effect-bars" aria-hidden="true">
+          <span>手作業なら</span><i className="before" style={{ width: '100%' }} />
+          <span>M2Office なら</span><i style={{ width: `${ratio}%` }} />
+        </div>
+      )}
+    </div>
   );
 }
 

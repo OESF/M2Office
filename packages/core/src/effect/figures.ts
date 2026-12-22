@@ -4,6 +4,7 @@
  * AI には計算させない（もっともらしい誤った数字を書くため）。ここは読み出した集計から、画面とレポートの数字を組むだけの純粋な関数にする。
  */
 
+import type { EffectWorkOf } from './works.js';
 import type { EffectAgentFigure, EffectFigures, EffectKnowledge, EffectPeriod, EffectPurposeFigure } from '@m2office/shared';
 
 /** 日本時間の今日（`YYYY-MM-DD`）。 */
@@ -65,6 +66,8 @@ export interface EffectRunRow {
   agentId: string;
   completed: number;
   savedMinutes: number;
+  /** 削減時間を数えた件数（途中で終わったものと、数えない業務を除く）。手作業の時間を出すのに使う */
+  counted: number;
 }
 
 /** 用途ごとの AI の利用の集計（期間の分。用途はまとめた後）。 */
@@ -86,10 +89,8 @@ export interface EffectFigureInput {
   usable: { id: string; name: string }[];
   /** 名前を引く業務（使えなくなった業務の過去の実行にも名前を付ける） */
   names: (agentId: string) => string;
-  /** 会社で決めた標準所要時間（業務 ID → 分） */
-  minutesPerRun: Record<string, number>;
-  /** 公式の既定の標準所要時間 */
-  defaults: Record<string, number>;
+  /** 業務の時間（会社の値か公式の値） */
+  workOf: (agentId: string) => Pick<EffectWorkOf, 'before' | 'after' | 'customized'>;
   /** 用途の名前 */
   purposeLabel: (purpose: string) => string;
   /** 完了しなかった業務に出さない業務（秘書の調べものなど、利用者が選んで使わないもの） */
@@ -110,13 +111,15 @@ export function buildEffectFigures(x: EffectFigureInput): EffectFigures {
   const prevBy = new Map((x.previous?.runs ?? []).map((r) => [r.agentId, r.completed]));
   const byAgent: EffectAgentFigure[] = x.runs
     .filter((r) => r.completed > 0)
-    .map((r) => ({
+    .map((r) => ({ r, w: x.workOf(r.agentId) }))
+    .map(({ r, w }) => ({
       agentId: r.agentId,
       name: x.names(r.agentId),
       completed: r.completed,
       savedMinutes: round1(r.savedMinutes),
-      minutesPerRun: x.minutesPerRun[r.agentId] ?? x.defaults[r.agentId] ?? 0,
-      customized: x.minutesPerRun[r.agentId] !== undefined,
+      minutesPerRun: round1(Math.max(0, (w.before ?? 0) - (w.after ?? 0))),
+      ...(w.before !== null && w.after !== null ? { before: w.before, after: w.after } : {}),
+      customized: w.customized,
       previousCompleted: x.previous ? (prevBy.get(r.agentId) ?? 0) : null,
     }))
     .sort((a, b) => b.savedMinutes - a.savedMinutes || b.completed - a.completed);
@@ -125,6 +128,8 @@ export function buildEffectFigures(x: EffectFigureInput): EffectFigures {
     .map((a) => ({ purpose: a.purpose, label: x.purposeLabel(a.purpose), costJpy: round0(a.costJpy), calls: a.calls }))
     .sort((a, b) => b.costJpy - a.costJpy || b.calls - a.calls);
   const savedMinutes = round1(x.runs.reduce((n, r) => n + r.savedMinutes, 0));
+  // 記録に残すのは短くなった時間だけなので、手作業の時間は、いまの「M2Office なら」の時間を足して出す（短くなった時間は変わらない）
+  const withMinutes = round1(x.runs.reduce((n, r) => n + r.counted * (x.workOf(r.agentId).after ?? 0), 0));
   const completed = x.runs.reduce((n, r) => n + r.completed, 0);
   const aiCost = x.ai.reduce((n, a) => n + a.costJpy, 0);
   const aiCalls = x.ai.reduce((n, a) => n + a.calls, 0);
@@ -136,6 +141,8 @@ export function buildEffectFigures(x: EffectFigureInput): EffectFigures {
     to: x.range.toDay,
     completed,
     savedMinutes,
+    manualMinutes: round1(savedMinutes + withMinutes),
+    withMinutes,
     aiCostJpy: round0(aiCost),
     // AI の利用の記録が無い期間（記録を始める前など）は 0 円と言わず、比べられないとする
     costPerSavedHourJpy: savedMinutes > 0 && aiCalls > 0 ? round0(aiCost / (savedMinutes / 60)) : null,
@@ -154,7 +161,7 @@ export function buildEffectFigures(x: EffectFigureInput): EffectFigures {
 
 /** 件数が「大きく変わった」とみなす境（前の期間との差がこの数以上で、かつ半分以上の増減）。 */
 const CHANGE_MIN_RUNS = 5;
-/** 標準所要時間を見直すよう勧める、期間の完了した件数の下限。 */
+/** 1 件の時間を見直すよう勧める、期間の完了した件数の下限。 */
 const REVIEW_MIN_RUNS = 10;
 
 /**
@@ -173,7 +180,8 @@ export function effectNotices(f: EffectFigures): string[] {
   }
   if (f.unusedAgents.length) out.push(`使える業務のうち、${f.unusedAgents.slice(0, 5).map((n) => `「${n}」`).join('・')}は期間に一度も完了しませんでした`);
   for (const a of f.byAgent) {
-    if (a.completed >= REVIEW_MIN_RUNS && !a.customized) out.push(`「${a.name}」は ${a.completed} 件完了しましたが、標準所要時間（${a.minutesPerRun} 分）は公式の既定値のままです`);
+    if (a.before === undefined && a.completed >= REVIEW_MIN_RUNS) out.push(`「${a.name}」は ${a.completed} 件完了しましたが、時間が決まっていないため、推計に入っていません`);
+    else if (a.completed >= REVIEW_MIN_RUNS && !a.customized && a.minutesPerRun > 0) out.push(`「${a.name}」は ${a.completed} 件完了しましたが、1 件の時間（手作業なら ${a.before ?? '—'} 分・M2Office なら ${a.after ?? '—'} 分）は公式の値のままです`);
   }
   return out.slice(0, 8);
 }

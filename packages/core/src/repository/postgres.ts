@@ -1132,7 +1132,7 @@ export class PostgresRepository implements Repository {
       writingStyle: { ...d.writingStyle, ...(r?.writing_style ?? {}) },
       automation: r?.automation ?? d.automation,
       agents: { ...d.agents, ...(r?.agents ?? {}) },
-      effect: { minutesPerRun: { ...(r?.effect?.minutesPerRun ?? {}) } },
+      effect: { minutesPerRun: { ...(r?.effect?.minutesPerRun ?? {}) }, works: { ...(r?.effect?.works ?? {}) } },
       onboarding: { ...d.onboarding, ...(r?.onboarding ?? {}) },
       access: { scopes: { ...(r?.access?.scopes ?? {}) } },
       // 会社の既定（デザイン・文書のテンプレート）も読み戻す（第 0.445.0 版まで既定のデザインを読み落としていた）

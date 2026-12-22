@@ -2696,6 +2696,35 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .effect-head h3 { margin: 0; }
 .effect h4 { margin: 8px 0 6px; font-size: 14px; }
 .effect-diff { display: block; font-size: 12px; }
+.effect-headline { margin: 4px 0 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--subtle-bg); }
+.effect-headline p { margin: 0 0 10px; font-size: calc(16px * var(--font-scale)); line-height: 1.6; }
+.effect-headline p strong { font-size: calc(24px * var(--font-scale)); font-variant-numeric: tabular-nums; }
+.effect-headline p:last-child { margin-bottom: 0; }
+.effect-headline .effect-now { color: var(--accent); }
+.effect-bars { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 10px; align-items: center; max-width: 720px; font-size: calc(12px * var(--font-scale)); }
+.effect-bars i { display: block; height: 12px; border-radius: 3px; background: var(--accent); }
+.effect-bars i.before { background: var(--muted); opacity: .45; }
+/* 効果の推計（第6.7.12節）。業務のすぐ右に時間を置き、広い画面でも間を空けない */
+.effect-settings { max-width: 1000px; }
+.effect-group h3 { margin: 18px 0 4px; font-size: calc(14px * var(--font-scale)); }
+.effect-group:first-child h3 { margin-top: 0; }
+.effect-group ul, .effect-within { list-style: none; margin: 0; padding: 0; }
+.effect-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 6px 20px; align-items: center; padding: 9px 0; border-top: 1px solid var(--line); }
+.effect-work { display: grid; gap: 2px; min-width: 0; }
+.effect-times { display: flex; align-items: center; gap: 8px; font-size: calc(13px * var(--font-scale)); }
+.effect-times label { white-space: nowrap; }
+.effect-times .num-input { width: 62px; }
+.effect-arrow { color: var(--muted); }
+.effect-gain { width: 78px; text-align: right; color: var(--accent); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.effect-work .link { justify-self: start; }
+.effect-settings details { margin-top: 18px; }
+.effect-within li { display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 6px 0; }
+.effect-save { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 16px; }
+@media (max-width: 820px) {
+  .effect-row { grid-template-columns: minmax(0, 1fr); }
+  .effect-times { flex-wrap: wrap; }
+  .effect-gain { width: auto; }
+}
 .effect-reports { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 8px; }
 .effect-report-list { list-style: none; margin: 4px 0; padding: 0; display: grid; gap: 4px; }
 .effect-report-list .link.on { font-weight: 700; }

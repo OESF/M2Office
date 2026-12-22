@@ -5,6 +5,16 @@
  * 人ごとの数字と、削減時間をお金に換えた値は持たない。
  */
 
+/** 業務 1 件の時間（仕様書 第6.7.12節）。推計の削減時間は `before` − `after`。 */
+export interface EffectWork {
+  /** M2Office が無かったら、人が手でしていたこと */
+  work: string;
+  /** 手作業なら 1 件に何分か */
+  before: number;
+  /** M2Office を使うと 1 件に人が何分かけるか（頼む・確かめる・直す。AI が動いている時間ではない） */
+  after: number;
+}
+
 /** 欄の期間。今月（ここまで）・先月・導入から。 */
 export type EffectPeriod = 'thisMonth' | 'lastMonth' | 'all';
 
@@ -26,9 +36,12 @@ export interface EffectAgentFigure {
   completed: number;
   /** 推計の削減時間（分） */
   savedMinutes: number;
-  /** いまの標準所要時間（分。1 件あたり） */
+  /** 1 件で短くなる時間（分。いまの値） */
   minutesPerRun: number;
-  /** 会社で標準所要時間を決めたか（決めていなければ公式の既定値） */
+  /** 手作業なら 1 件に何分か・M2Office なら何分か（いまの値。第 0.778.0 版より前のレポートには無い） */
+  before?: number;
+  after?: number;
+  /** 会社で時間を決めたか（決めていなければ公式の値） */
   customized: boolean;
   /** 前の期間の完了した件数（前の期間が無ければ `null`） */
   previousCompleted: number | null;
@@ -64,6 +77,9 @@ export interface EffectFigures {
   completed: number;
   /** 推計の削減時間（分） */
   savedMinutes: number;
+  /** 同じ仕事を手作業でしたときの時間と、M2Office で人がかけた時間（分。推計。差が `savedMinutes`。第 0.778.0 版より前のレポートには無い） */
+  manualMinutes?: number;
+  withMinutes?: number;
   /** AI の費用（すべての利用の合計。円） */
   aiCostJpy: number;
   /** 削減 1 時間あたりの AI の費用（円）。削減時間が 0 か、AI の利用の記録が無ければ `null` */

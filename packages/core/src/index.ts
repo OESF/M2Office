@@ -207,7 +207,7 @@ export {
 } from './engine/errors.js';
 
 export {
-  OFFICIAL_AGENTS, LOOKUP_AGENT_ID, PLAN_REPORT_AGENT_ID, resolveOfficialAgent, DEFAULT_STANDARD_MINUTES, standardMinutes, stepLabel,
+  OFFICIAL_AGENTS, LOOKUP_AGENT_ID, PLAN_REPORT_AGENT_ID, resolveOfficialAgent, stepLabel,
   agentFace, assignAgentFaces, MORNING_BRIEF, AG05_WEEKLY_BRIEF, RETIRED_AGENT_IDS,
 } from './agents/index.js';
 export { Secretary, acceptsFile, commandText, fillInputs, readNoteRequest, recordingTaker, isRecordingName } from './secretary/secretary.js';

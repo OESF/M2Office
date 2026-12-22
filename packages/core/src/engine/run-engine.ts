@@ -38,7 +38,8 @@ import { silentLogger, type Logger } from '../log/logger.js';
 import { checkToolReturns } from '../tools/returns.js';
 import { toolGaps, type ToolGapKind } from '../tools/gaps.js';
 import { ApprovalForbiddenError, RunNotResumableError } from './errors.js';
-import { standardMinutes, stepLabel } from '../agents/index.js';
+import { stepLabel } from '../agents/index.js';
+import { savedMinutesPerRun } from '../effect/works.js';
 import { describeCall } from './describe-call.js';
 import { failedNoteText, recordCall, type RecordedCall } from './done-record.js';
 import { composeApprovalPresent, describeContext } from './approval-present.js';
@@ -590,7 +591,7 @@ export class RunEngine {
     }
 
     // 最後まで完了した実行だけ、削減時間の推計を記録する（仕様書 第6.7.12節）
-    return this.complete(current, null, standardMinutes(settings.effect.minutesPerRun, def.id));
+    return this.complete(current, null, savedMinutesPerRun(settings.effect, def));
   }
 
   /**

@@ -122,6 +122,9 @@ export function connectionAgent(c: TenantConnection, enabled: ReadonlySet<string
     limits: { maxSteps: 6, maxTokens: 1_000_000, timeoutSec: 900 },
     help: {
       summary: `会社の接続「${c.name}」の道具を使います。${c.profile.summary}`,
+      effect: site
+        ? { work: 'サイトの管理画面を開いてページを直し、表示を確かめる', before: 25, after: 5 }
+        : { work: 'つないだサービスの画面を開いて探し、入力して確かめる', before: 10, after: 2 },
       notes: [
         '公開・確定・送信・戻すの前に、承認を求めます。秘書に頼んだときは、会話の中で承認できます',
         '相手のサービスに無いことはできません',

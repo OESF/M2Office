@@ -10,7 +10,8 @@
  * プログラム（`scripts/`、本文の `` !`コマンド` ``）は読み込まず、実行しない（不変則 I-7）。
  */
 
-import { RISK_ORDER, isCrewIcon, isSupportingPath, type AgentDefinition, type AgentStep, type ApprovalStep, type RiskLevel } from '@m2office/shared';
+import { RISK_ORDER, isCrewIcon, isSupportingPath, type AgentDefinition, type AgentStep, type ApprovalStep, type EffectWork, type RiskLevel } from '@m2office/shared';
+import { parseEffectWork } from '../effect/works.js';
 import type { ToolRegistry } from '../tools/registry.js';
 import type { ExtensionFiles, ExtensionManifest } from './loader.js';
 import { inferRequires, parseRequires } from './requires.js';
@@ -538,6 +539,9 @@ export function buildSkillPackage(files: ExtensionFiles, registry: ToolRegistry)
   notices.push(...inputNotices);
   if (problems.length > 0) return { files: new Map(), keep, notices, problems };
 
+  // 効果の推計に使う時間（仕様書 第6.7.12節）。形が違えば使わず、知らせる
+  const effect = parseEffectWork(meta['m2office-effect']);
+  if (meta['m2office-effect'] && !effect) notices.push('m2office-effect は「手でしていたこと | 手作業の分 | M2Office での分」の形で書きます。形が違うため使いません');
   const effort = text(fm['effort']).trim().toLowerCase();
   // 読むだけとして使う会社の接続の道具（第54.4.7節）。承認の段に置かない。実行のときは会社で読むだけのときだけ使える（hub.ts）
   const reads = [...new Set(list(meta['m2office-reads']).filter((x) => connections.includes(x) && tools.includes(x)))];
@@ -545,7 +549,7 @@ export function buildSkillPackage(files: ExtensionFiles, registry: ToolRegistry)
     name, description, whenToUse: text(fm['when_to_use']).trim(), body, supporting, tools, inputs: schema,
     title: firstHeading(body) || name, approver: meta['m2office-approver']?.trim() ?? '',
     examples: (meta['m2office-examples'] ?? '').split('\n').map((l) => l.replace(/^[-*・\s]+/, '').trim()).filter(Boolean),
-    help, arguments: meta['m2office-inputs'] ? Object.keys(schema.properties) : args,
+    help, effect, arguments: meta['m2office-inputs'] ? Object.keys(schema.properties) : args,
     connections, reads, ...(review ? { review } : {}),
     route: !truthy(fm['disable-model-invocation']),
     // 学ばない業務の印（第12.12.3節。契約書チェックなど）
@@ -614,6 +618,8 @@ export function compileSkill(s: {
   name: string; title: string; description: string; whenToUse: string; body: string;
   supporting: { path: string; text: string }[];
   tools: string[]; inputs: InputSchema; approver: string; examples: string[]; help: string;
+  /** 効果の推計に使う時間（`metadata.m2office-effect`。第6.7.12節）。 */
+  effect?: EffectWork | null;
   arguments: string[]; route: boolean; menu: boolean; tier?: AgentDefinition['tier'];
   /** 学ばない業務（`metadata.m2office-private`。第12.12.3節）。 */
   private?: boolean;
@@ -680,6 +686,7 @@ export function compileSkill(s: {
     help: {
       summary: s.description,
       ...(s.help ? { body: s.help } : {}),
+      ...(s.effect ? { effect: s.effect } : {}),
       ...(s.examples.length > 0 ? { examples: s.examples.map((e) => ({ title: e, input: { [firstField]: e } })) } : {}),
     },
   };

@@ -22,7 +22,8 @@ import { material, materialParts } from '../llm/material.js';
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import type { InstalledExtension } from '../repository/types.js';
-import { CREW_ICONS, guessCrewIcon, canUseAgent, crewFileKind, crewIconChoices, isCrewIcon, type RiskLevel, type TenantSettings } from '@m2office/shared';
+import { CREW_ICONS, guessCrewIcon, canUseAgent, crewFileKind, crewIconChoices, isCrewIcon, type EffectWork, type RiskLevel, type TenantSettings } from '@m2office/shared';
+import { parseEffectWork } from '../effect/works.js';
 import type { LlmProvider } from '../llm/provider.js';
 import type { PrivateExtensionSource, Repository } from '../repository/types.js';
 import type { ExtensionEntry, ExtensionHub } from '../extensions/hub.js';
@@ -69,6 +70,8 @@ export interface ExtensionDraft {
   help: string;
   /** 頼み方の例。 */
   examples: string[];
+  /** 効果の推計に使う時間（仕様書 第6.7.12節）。書かなければ推計に入らない。 */
+  effect?: EffectWork;
   /** クルーのアイコンの名前（第54.8.3節。`CREW_ICONS` から）。無ければ頭の 1 文字になる。 */
   icon?: string;
   tables: (Omit<TableDeclaration, 'fields'> & { fields: FieldDeclaration[] })[];
@@ -297,6 +300,7 @@ function draftPrompt(
     '{"name": "英小文字とハイフンの名前（例: equipment-lending）", "title": "日本語の名前（例: 機材の貸し出し）",',
     ' "description": "何をするか・どんな頼みで使うか（1〜2 文）", "instructions": "業務の指示（Markdown。表をどう使って頼みに応えるか）",',
     ' "help": "利用者向けの説明（Markdown。何ができるか・頼み方の例）", "examples": ["頼み方の例", "…"],',
+    ' "effect": {"work": "このクルーが無かったら、人が手でしていたこと（40 字まで）", "before": 手作業なら 1 件に何分か, "after": クルーに頼んで確かめるのに人が何分か},',
     ` "icon": "クルーのアイコン（記録するもの・業務にいちばん近いものを次から 1 つ。頼みで変えるよう言われなければ、前の版のものを変えない: ${crewIconChoices()}）",`,
     ' "tables": [{"key": "英小文字と下線", "name": "表の名前", "scope": "shared か mine か people", "title": "見出しにする項目の key", "fields": [項目]}],',
     ' "screens": [{"table": "表の key", "list": {"columns": ["key"], "sort": {"field": "key", "dir": "asc か desc"}, "filters": ["key"], "sums": ["key"]}, "mobile": スマホのページ}],',
@@ -422,6 +426,7 @@ export function parseExtensionDraft(text: string): ExtensionDraft | null {
       title: str(o['title']).slice(0, 40), description: str(o['description']).slice(0, 400),
       instructions: str(o['instructions']).slice(0, 8000), help: str(o['help']).slice(0, 8000),
       examples: Array.isArray(o['examples']) ? (o['examples'] as unknown[]).map(str).filter(Boolean).slice(0, 6) : [],
+      ...(draftEffect(o['effect']) ? { effect: draftEffect(o['effect'])! } : {}),
       ...(isCrewIcon(str(o['icon'])) ? { icon: str(o['icon']) } : {}),
       tables: (o['tables'] as ExtensionDraft['tables']).filter((t) => t && typeof t === 'object'),
       ...(Array.isArray(o['screens']) ? { screens: o['screens'] as ExtensionDraft['screens'] } : {}),
@@ -440,6 +445,12 @@ export function parseExtensionDraft(text: string): ExtensionDraft | null {
   } catch {
     return null;
   }
+}
+
+/** 効果の推計に使う時間を読む。形が違えば無いものとして扱う（推計に入らないだけで、クルーは作れる）。 */
+function draftEffect(v: unknown): EffectWork | null {
+  const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
+  return parseEffectWork(`${String(o['work'] ?? '').replace(/[|\n]/g, ' ')} | ${String(o['before'])} | ${String(o['after'])}`);
 }
 
 /** 下書きの閉じた箱の計算を読む（形は確かめで見る。ここでは鍵と計算の本体が文字かだけを見る）。 */
@@ -645,6 +656,7 @@ export function draftToFiles(d: ExtensionDraft, extensionId: string, version: st
     ...(meta.copiedFrom ? [`  m2office-copied-from: ${yaml(meta.copiedFrom)}`] : []),
     ...(reads.length > 0 ? [`  m2office-reads: ${yaml(reads.join(' '))}`] : []),
     ...(d.icon && isCrewIcon(d.icon) ? [`  m2office-icon: ${d.icon}`] : []),
+    ...(d.effect ? [`  m2office-effect: ${yaml(`${d.effect.work} | ${d.effect.before} | ${d.effect.after}`)}`] : []),
     ...(d.examples.length > 0 ? ['  m2office-examples: |', ...d.examples.map((e) => `    - ${e.replace(/\n/g, ' ')}`)] : []),
     '---',
     `# ${d.title || d.name}`,
@@ -752,6 +764,7 @@ export function draftFromPackage(pkg: ExtensionPackage, files: ExtensionFiles): 
     name: pkg.manifest.id.replace(/^skill\./, ''), title: pkg.manifest.name, description: pkg.manifest.description ?? '',
     instructions: body, help: dec('HELP.md'),
     examples: (def?.help?.examples ?? []).map((e) => Object.values(e.input ?? {}).find((v): v is string => typeof v === 'string') ?? '').filter(Boolean),
+    ...(def?.help?.effect ? { effect: def.help.effect } : {}),
     ...(pkg.manifest.icon_name ? { icon: pkg.manifest.icon_name } : {}),
     tables: structuredClone(pkg.tables ?? []), screens: structuredClone(pkg.screens ?? []),
     // 決まりは書いたままの形（名前で書いた項目を残す）で見せる

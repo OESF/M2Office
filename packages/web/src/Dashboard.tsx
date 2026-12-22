@@ -11,7 +11,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { DEFAULT_AVATAR, presetAvatarUrl } from '@m2office/shared';
 import { api, describeError, type ChecklistItem, type DashboardLive, type DashboardStats, type SecurityWatchStatus } from './api.js';
 import { HealthList } from './health.js';
-import { EffectPanel } from './Effect.js';
+import { EffectHeadline, EffectPanel } from './Effect.js';
 import { HelpTip, openHelp } from './help.js';
 import { Icon } from './nav.js';
 import { busyOf, groupAgents, type AgentGroupView, type AgentLoad } from './agent-groups.js';
@@ -275,6 +275,8 @@ function Live({ board = false }: { board?: boolean }) {
       <p className={`updated-at${error ? ' stale' : ''}`} title={error ?? (live ? '変化があるとすぐに更新します' : '5 秒ごとに取り直しています')}>
         {error ? '更新できていません ' : ''}{time(data.generatedAt)}
       </p>
+
+      <EffectHeadline lead="今日は、" manual={c.todaySavedMinutes + c.todayWithMinutes} now={c.todayWithMinutes} />
 
       <People data={data} board={board} />
 

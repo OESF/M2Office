@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
 import { agentDisplayName, effectiveAvatar, needsCompartments, presetAvatarUrl, type AgentDefinition, type Approval, type AuditEvent, type Job, type Run, type RuntimeEnvironment, type User } from '@m2office/shared';
 import { runtimeEnvironment,
-  ACTIVE_WINDOW_MIN, HEALTH_WINDOW_MIN, RETIRED_AGENT_IDS, agentFace, assignAgentFaces, buildPresence, healthView, summarizePresence, stepLabel,
+  ACTIVE_WINDOW_MIN, HEALTH_WINDOW_MIN, RETIRED_AGENT_IDS, agentFace, effectWorkOf, assignAgentFaces, buildPresence, healthView, summarizePresence, stepLabel,
   usageDayOf, type GoogleUsageProduct, type HealthView, type TenantExtensions,
 } from '@m2office/core';
 import type { AppDeps } from '../context.js';
@@ -360,6 +360,10 @@ export function dashboardRoute(deps: AppDeps) {
       }),
       { runs: 0, costJpy: 0, savedMinutes: 0 },
     );
+    // 効果の欄と同じ数え方。削減時間を数えた業務だけ、M2Office で人がかける時間を足す（第6.7.13節）
+    const defs = new Map(view.allAgents.map((a) => [a.id, a]));
+    const todayWithMinutes = todayRows.reduce((n, r) => n + (r.status === 'completed' && r.savedMinutes > 0
+      ? r.runs * (effectWorkOf(settings.effect, defs.get(r.agentId) ?? { id: r.agentId }).after ?? 0) : 0), 0);
 
     const runAgent = new Map(liveRuns.map(({ run, job }) => [run.id, job.agentId]));
     const recent = await deps.repo.listRunsWithJobs(tenantId, { limit: 200 });
@@ -443,6 +447,7 @@ export function dashboardRoute(deps: AppDeps) {
         todayRuns: today.runs,
         todayCostJpy: round2(today.costJpy),
         todaySavedMinutes: round1(today.savedMinutes),
+        todayWithMinutes: round1(todayWithMinutes),
       },
       // 個人名を出さない設定の会社には、状態ごとの人数と業務の名前だけを返す
       people: settings.dashboard.people === 'names' ? pairs : null,

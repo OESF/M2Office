@@ -447,8 +447,9 @@ Google を使うツールは `google`（必要な権限と段階）を持ちま�
 
 ### 削減時間の推計
 
-最後まで完了した実行に、そのエージェントの標準所要時間（分）を記録します（仕様書 第6.7.12節）。
-既定値は `DEFAULT_STANDARD_MINUTES`、会社ごとの値は `TenantSettings.effect` です。
+最後まで完了した実行に、1 件で短くなる時間（分。手作業なら − M2Office なら）を記録します（仕様書 第6.7.12節）。
+公式の値は `effect/works.ts` の `EFFECT_WORKS`、会社ごとの値は `TenantSettings.effect.works` です。**業務を足したら `EFFECT_WORKS` に 1 行足します**
+（ほかの業務に含めるなら `EFFECT_WITHIN` にわけを書く。書き忘れると `effect.test.ts` が落ちます）。
 途中で終了した実行は 0 分です。記録した値は後から変わりません。
 
 ### ヘルプ

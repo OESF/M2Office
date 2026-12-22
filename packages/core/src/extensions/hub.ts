@@ -9,6 +9,7 @@
  * @see 仕様書 第12.10節 持ち運べる拡張機能
  */
 
+import { withTemplateEffect } from '../effect/works.js';
 import { missingSettings } from './settings.js';
 import { toRoleFiles } from './skill.js';
 import { RISK_ORDER, SITE_UPDATES_EXTENSION_ID, isCrewIcon, type AgentDefinition, type RiskLevel, type TenantSettings } from '@m2office/shared';
@@ -407,7 +408,7 @@ export class ExtensionHub {
         // 承認の画面の 1 行目に、どのサイトかを出す（取り違えに気づけるように）。お知らせの作成は LINE やメールも承認するので、サイトの更新だけ
         ...(a.id.startsWith('site-updates:') ? { steps: a.steps.map((s) => (s.type === 'approval' ? { ...s, present: `「${siteHost(restSite)}」のサイト: ${s.present}` } : s)) } : {}),
       } : a);
-    const allAgents = [...official, ...entries.flatMap((e) => e.pkg.agents), ...connectionAgents].map(withReaders).map(withSite);
+    const allAgents = [...official, ...entries.flatMap((e) => e.pkg.agents.map((a) => withTemplateEffect(a, e.pkg.manifest.copied_from?.id))), ...connectionAgents].map(withReaders).map(withSite);
     // 止めたツール・会社に無い接続のツールを使う業務は、メニュー・秘書・定時実行・API から消す（第6.6.3.1節・第12.11.0節）
     const activeIds = new Set([...official.map((a) => a.id), ...active.flatMap((e) => e.pkg.agents.map((a) => a.id)), ...connectionAgents.map((a) => a.id)]);
     const agents = allAgents.filter((a) => activeIds.has(a.id) && !blockedByDisabledTool(a, disabledTools) && missingToolsOf(a).length === 0);

@@ -7,6 +7,7 @@
  * @see 仕様書 第9.2節 エージェント定義のスキーマ
  */
 
+import type { EffectWork } from './effect.js';
 import { ANNOUNCEMENTS_EXTENSION_ID } from './announcements.js';
 import { CARDS_EXTENSION_ID } from './cards.js';
 import { COMPETITORS_EXTENSION_ID } from './competitors.js';
@@ -157,6 +158,8 @@ export interface AgentHelp {
   /** 注意点。止まる条件や、できないこと。 */
   notes?: string[];
   faq?: { q: string; a: string }[];
+  /** 効果の推計に使う時間（仕様書 第6.7.12節）。クルーが `metadata.m2office-effect` で持つ。公式の業務は `core` の表に置く。 */
+  effect?: EffectWork;
   /**
    * 書き手が書いた利用者向けの説明（Markdown。スキルの `HELP.md`。仕様書 第12.12.4節）。
    *

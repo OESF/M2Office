@@ -104,11 +104,13 @@ export interface AgentSettings {
 /**
  * 効果の推計の設定（仕様書 第6.7.12節）。
  *
- * @remarks 値が無いエージェントは、公式の既定値を使う。
+ * @remarks 値が無い業務は、公式（クルーなら作った人）の値を使う。
  */
 export interface EffectSettings {
-  /** エージェントごとの標準所要時間（分）。手作業なら 1 件に何分かかるか。 */
+  /** 第 0.778.0 版より前の設定（1 件で短くなる分だけ）。読むだけで、保存し直すと {@link works} に移る。 */
   minutesPerRun: Record<string, number>;
+  /** 会社が決めた時間（業務の ID ごと。手作業なら・M2Office なら。分）。 */
+  works?: Record<string, { before: number; after: number }>;
 }
 
 /**
@@ -417,7 +419,7 @@ export const DEFAULT_TENANT_SETTINGS: TenantSettings = {
   // 社内への書き込みは既定で承認なし。人に判断を求めるのは社外とお金だけ（第9.4.0節、ADR-0028）
   automation: { writeInternal: 'allow', perAgent: {} },
   agents: { disabled: [] },
-  effect: { minutesPerRun: {} },
+  effect: { minutesPerRun: {}, works: {} },
   onboarding: { agentsReviewedAt: null, employeesNotifiedAt: null },
   // 対象の設定が無い業務は全員が使える
   access: { scopes: {} },

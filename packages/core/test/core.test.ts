@@ -454,17 +454,17 @@ test('sheet.render の Excel を sheet.read で読み戻すと同じ表になる
 
 // ---- 削減時間の推計（仕様書 第6.7.12節）----
 
-test('最後まで完了した実行に、標準所要時間を削減時間として記録する', async () => {
-  const def = { ...TASK_DEF, id: 'weekly-brief' }; // 既定値 20 分、承認なし（Q-53）
+test('最後まで完了した実行に、短くなる時間を削減時間として記録する', async () => {
+  const def = { ...TASK_DEF, id: 'weekly-brief' }; // 手作業 23 分 → M2Office 3 分、承認なし（Q-53）
   const { repo, engine, run } = setup(def, { name: 'tasks.create', args: { title: 'x' } });
   await engine.advance(run);
   assert.equal((await repo.getRun('t', 'r1'))!.savedMinutes, 20);
 });
 
-test('会社が標準所要時間を変えていれば、その値を使う', async () => {
+test('会社が時間を変えていれば、その値を使う', async () => {
   const def = { ...TASK_DEF, id: 'weekly-brief' };
   const { repo, engine, run } = setup(def, { name: 'tasks.create', args: { title: 'x' } });
-  repo.settings.effect = { minutesPerRun: { 'weekly-brief': 45 } };
+  repo.settings.effect = { minutesPerRun: {}, works: { 'weekly-brief': { before: 50, after: 5 } } };
   await engine.advance(run);
   assert.equal((await repo.getRun('t', 'r1'))!.savedMinutes, 45);
 });

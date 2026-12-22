@@ -86,7 +86,8 @@ export class PostgresEffectStore implements EffectStore {
     return this.q<EffectRunRow>(tenantId,
       `select j.agent_id as "agentId",
               (count(*) filter (where r.status = 'completed'))::int as completed,
-              coalesce(sum(r.saved_minutes) filter (where r.status = 'completed'), 0)::float8 as "savedMinutes"
+              coalesce(sum(r.saved_minutes) filter (where r.status = 'completed'), 0)::float8 as "savedMinutes",
+              (count(*) filter (where r.status = 'completed' and r.saved_minutes > 0))::int as counted
          from runs r join jobs j on j.id = r.job_id and j.tenant_id = r.tenant_id
         where r.tenant_id = $1 and r.started_at >= $2 and r.started_at < $3
         group by j.agent_id`, [tenantId, from.toISOString(), until.toISOString()]);
@@ -164,8 +165,8 @@ export class MemoryEffectStore implements EffectStore {
   async runTotals(tenantId: string, from: Date, until: Date): Promise<EffectRunRow[]> {
     const by = new Map<string, EffectRunRow>();
     for (const r of this.runs.filter((x) => x.tenantId === tenantId && x.at >= from && x.at < until)) {
-      const x = by.get(r.agentId) ?? { agentId: r.agentId, completed: 0, savedMinutes: 0 };
-      x.completed += r.completed; x.savedMinutes += r.savedMinutes; by.set(r.agentId, x);
+      const x = by.get(r.agentId) ?? { agentId: r.agentId, completed: 0, savedMinutes: 0, counted: 0 };
+      x.completed += r.completed; x.savedMinutes += r.savedMinutes; x.counted += r.counted; by.set(r.agentId, x);
     }
     return [...by.values()];
   }

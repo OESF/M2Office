@@ -11,6 +11,7 @@ import {
   adaptSignals, decodeFiles, leftoverProblems, licenseAllowsAdaptation, loadExtensionFiles, loadTemplates, parseGithubFolderUrl, parseSkill, parseTemplatePick,
   ExtensionHub, readExtensionDir, templateSummaries, templateUpdate, type ExtensionFiles, type ExtensionPackage,
 } from '../src/index.js';
+import { withTemplateEffect } from '../src/index.js';
 import { isCrewIcon } from '@m2office/shared';
 import { DRAFT, fakeLlm, registry, setup } from './builder-fixtures.js';
 
@@ -50,6 +51,23 @@ test('推論がひな形を選ぶ答えを読み分ける（一覧に無い ID �
   assert.deepEqual(parseTemplatePick('{"template":{"id":"template.visitor-log","revise":false,"why":"合う"}}', ['template.visitor-log']), { id: 'template.visitor-log', revise: false, why: '合う' });
   assert.equal(parseTemplatePick('{"template":{"id":"template.nothing","revise":true}}', ['template.visitor-log']), null);
   assert.equal(parseTemplatePick(JSON.stringify(DRAFT), ['template.visitor-log']), null);
+});
+
+test('クルーの時間: 作るときに AI が見積もった時間を前書きに書き、写したクルーはひな形の値を借りる（第6.7.12節）', async () => {
+  const t = setup([], { templates: officialTemplates() });
+  const llm = fakeLlm([JSON.stringify({ ...DRAFT, effect: { work: '台帳を開いて書き、期限を見る', before: 9, after: 1 } })]);
+  const r = await t.builder.build('t1', ADMIN, '台帳を作りたい', llm);
+  assert.ok(r.ok, JSON.stringify(r));
+  const files = new Map(Object.entries(t.privates[0]!.files).map(([k, v]) => [k, Buffer.from(v, 'base64')])) as ExtensionFiles;
+  assert.equal((parseSkill(dec(files.get('ROLE.md'))).frontmatter['metadata'] as Record<string, string>)['m2office-effect'], '台帳を開いて書き、期限を見る | 9 | 1');
+  const made = loadExtensionFiles(files, registry, {}).pkg!.agents[0]!;
+  assert.deepEqual(made.help?.effect, { work: '台帳を開いて書き、期限を見る', before: 9, after: 1 });
+  // 自分の値があれば、ひな形の値で上書きしない。無ければ借りる。知らないひな形なら決まっていないまま
+  assert.equal(withTemplateEffect(made, 'template.equipment-lending').help?.effect?.before, 9);
+  const plain = officialTemplates().find((p) => p.manifest.id === 'template.equipment-lending')!.agents[0]!;
+  assert.equal(plain.help?.effect, undefined);
+  assert.equal(withTemplateEffect(plain, 'template.equipment-lending').help?.effect?.before, 8);
+  assert.equal(withTemplateEffect(plain, 'template.nai').help?.effect, undefined);
 });
 
 test('ひな形が合えば、直さずに写す（推論は 1 回。写しの元を書く）', async () => {

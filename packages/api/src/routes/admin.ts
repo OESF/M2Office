@@ -14,12 +14,13 @@ import { maskClientId,
   type AuditEvent, type User, type WritingStyle, DEFAULT_AI_PER_USER_SHARE, DEFAULT_QUOTE_STYLE
 } from '@m2office/shared';
 import { semanticSearchEnabled,
-  DEFAULT_STANDARD_MINUTES, GOOGLE_DATA_RETENTION_DAYS, KNOWLEDGE_MAX_CHARS,
+  checkEffectWorks, effectWorkOf, GOOGLE_DATA_RETENTION_DAYS, KNOWLEDGE_MAX_CHARS,
   adminCallsOf, describeRule, scheduleBlocker, scheduleChecks, stepLabel, toolGoogleScopes, type AuditQuery, jstMonth, purposeLabel,
   detectKind, readQuoteSample, MAX_FILE_BYTES, serviceReport, monthRange,
   fileToText, RETIRED_AGENT_IDS,
 } from '@m2office/core';
 import type { AppDeps } from '../context.js';
+import { agentArea } from '../agent-group.js';
 import { requireRole, type AppEnv } from '../middleware/tenant.js';
 import { PAGE, offsetOf } from '../paging.js';
 import { machineRoute } from './machine.js';
@@ -246,7 +247,8 @@ export function adminRoute(deps: AppDeps) {
       catalog: view.agents.filter((a) => !RETIRED_AGENT_IDS.has(a.id)).map((a) => ({
         id: a.id, name: a.name, description: a.description,
         usesWriteInternal: a.tools.some((t) => view.registry.get(t)?.risk === 'write-internal'),
-        defaultMinutes: DEFAULT_STANDARD_MINUTES[a.id] ?? 0,
+        area: agentArea(view, a).name,
+        effect: effectWorkOf(settings.effect, a),
       })),
     });
   });
@@ -284,6 +286,14 @@ export function adminRoute(deps: AppDeps) {
     if (checked.section === 'company') {
       // 事業の形態は会計の入り切りと人事・給与の事業所の設定だけが変える（第61.3節）。会社の情報の保存では今の値を引き継ぐ
       (checked.value as TenantSettings['company']).businessForm = (await deps.repo.getTenantSettings(tenant.id)).company.businessForm;
+    }
+    if (checked.section === 'effect') {
+      // いま一覧に出ない業務（切っている拡張機能など）の値は残す。画面から送られてこないため
+      const [now, view] = [(await deps.repo.getTenantSettings(tenant.id)).effect, await deps.tenantView(tenant.id)];
+      const shown = new Set(view.agents.map((a) => a.id));
+      const value = checked.value as TenantSettings['effect'];
+      value.works = { ...Object.fromEntries(Object.entries(now.works ?? {}).filter(([id]) => !shown.has(id))), ...value.works };
+      value.minutesPerRun = Object.fromEntries(Object.entries(now.minutesPerRun).filter(([id]) => !shown.has(id) && !value.works![id]));
     }
     await deps.repo.saveTenantSettings(tenant.id, checked.section, checked.value as never, user.id);
     if (checked.section === 'agents' || checked.section === 'automation') {
@@ -817,16 +827,9 @@ function validateSection(
       return { section: 'agents', value: { disabled: [...new Set(disabled)] } };
     }
     case 'effect': {
-      // 標準所要時間（分）。削減時間の推計に使う（仕様書 第6.7.12節）
-      const input = (o['minutesPerRun'] ?? {}) as Record<string, unknown>;
-      const minutesPerRun: Record<string, number> = {};
-      for (const [k, v] of Object.entries(input)) {
-        if (!agentIds.includes(k)) return { error: `不明なエージェントです: ${k}` };
-        const n = Number(v);
-        if (!Number.isFinite(n) || n < 0 || n > 600) return { error: '標準所要時間は 0〜600 分で入力してください' };
-        minutesPerRun[k] = Math.round(n * 10) / 10;
-      }
-      return { section: 'effect', value: { minutesPerRun } };
+      // 手作業なら何分・M2Office なら何分（仕様書 第6.7.12節）
+      const r = checkEffectWorks(o['works'], (id) => agentIds.includes(id));
+      return 'error' in r ? r : { section: 'effect', value: { minutesPerRun: {}, works: r.works } };
     }
     case 'dashboard': {
       // 人の状態の粒度（第6.7.4.1節、Q-64）。既定は個人名

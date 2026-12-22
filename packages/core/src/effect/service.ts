@@ -10,11 +10,12 @@ import { EFFECT_REPORT_DAY, EFFECT_REPORT_HOUR, EFFECT_REPORT_KEEP_MONTHS, type 
 import type { Repository } from '../repository/types.js';
 import type { LlmProvider } from '../llm/provider.js';
 import { silentLogger, type Logger } from '../log/logger.js';
-import { DEFAULT_STANDARD_MINUTES, LOOKUP_AGENT_ID, PLAN_REPORT_AGENT_ID } from '../agents/index.js';
+import { LOOKUP_AGENT_ID, PLAN_REPORT_AGENT_ID } from '../agents/index.js';
 import { purposeLabel } from '../usage/purpose-labels.js';
 import { addMonths, buildEffectFigures, effectNotices, jstDay, monthRange, periodRange, type EffectRange } from './figures.js';
 import { writeEffectReport } from './report.js';
 import type { EffectStore } from './store.js';
+import { effectWorkOf, type EffectAgent } from './works.js';
 
 /** 効果の部品が使うもの。 */
 export interface EffectServiceDeps {
@@ -25,7 +26,7 @@ export interface EffectServiceDeps {
   /**
    * 会社の業務。`usable` は会社で使える業務、`all` は名前を引くためのすべての業務（使えなくなった業務の過去の実行にも名前を付ける）
    */
-  agentsFor: (tenantId: string) => Promise<{ usable: { id: string; name: string }[]; all: { id: string; name: string }[] }>;
+  agentsFor: (tenantId: string) => Promise<{ usable: (EffectAgent & { name: string })[]; all: (EffectAgent & { name: string })[] }>;
   logger?: Logger;
 }
 
@@ -71,13 +72,13 @@ export class EffectService {
     ]);
     const disabled = new Set(settings.agents.disabled);
     const names = (id: string) => agents.all.find((a) => a.id === id)?.name ?? agents.usable.find((a) => a.id === id)?.name ?? id;
+    const defs = new Map([...agents.usable, ...agents.all].map((a) => [a.id, a]));
     return buildEffectFigures({
       period, range, runs, ai,
       previous: previous && prevRuns && prevAi ? { label: previous.label, runs: prevRuns, aiCostJpy: prevAi.reduce((n, a) => n + a.costJpy, 0) } : null,
       usable: agents.usable.filter((a) => !disabled.has(a.id)),
       names,
-      minutesPerRun: settings.effect.minutesPerRun,
-      defaults: DEFAULT_STANDARD_MINUTES,
+      workOf: (id) => effectWorkOf(settings.effect, defs.get(id) ?? { id }),
       purposeLabel: (p) => purposeLabel(p, agents.all),
       internal: INTERNAL,
       knowledge,
