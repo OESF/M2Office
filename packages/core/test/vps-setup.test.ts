@@ -150,8 +150,8 @@ test('ログ: アクセスのログは毎日入れ替えて 28 日、前のペ�
   // おすすめの設定（ABIJDEFHZ）を読み込んだ後で、残す部分を基本の情報・締め・当たった規則に絞る（第20.4.6節「ログ」）
   assert.match(file, /Include @coraza\.conf-recommended[\s\S]*SecAuditLogParts AHKZ\n/);
   // 残すのは止めた要求（記録だけの間は止めるはずだった要求）。Coraza は規則に当たっても応答の番号が合わないと残さないので、
-  // どの番号にも合わない値にすると何も残らない（第 0.607.1 版。第 0.515.4 版の ^999$ で起きた）
-  assert.match(file, /SecAuditLogParts AHKZ\n\t+SecAuditLogRelevantStatus "\^403\$"\n/);
+  // どの番号にも合わない値にすると何も残らない（第 0.607.1 版。第 0.515.4 版の ^999$ で起きた）。400 は本文を読めなかったとき、413 は大きすぎるとき
+  assert.match(file, /SecAuditLogParts AHKZ\n\t+SecAuditLogRelevantStatus "\^\(\?:400\|403\|413\)\$"\n/);
   // Google などからの戻りの道では、相手が返す権限の名前 scope を規則に当てない（userinfo.profile が 930120 に当たった。第 0.607.1 版）
   const exclusion = file.match(/SecRule REQUEST_FILENAME "@rx ([^"]+)" "id:10010,phase:1,pass,nolog,ctl:ruleRemoveTargetByTag=OWASP_CRS;ARGS:scope"/);
   assert.ok(exclusion, '戻りの道で scope を外す規則がある');
@@ -162,6 +162,45 @@ test('ログ: アクセスのログは毎日入れ替えて 28 日、前のペ�
   const body = readFileSync(setup, 'utf8');
   assert.match(body, /waf-audit\.log \{\\n\\tdaily\\n\\trotate 8\\n\\tmaxage 8/);
   assert.match(body, /\/etc\/logrotate\.d\/m2office-waf/);
+});
+
+test('WAF: 変更の保存と削除を通し、ファイルを受ける口だけ本文を見ない（On にしてもふだんの操作を止めない。第 0.773.1 版）', () => {
+  const file = readFileSync(join(render('no'), 'Caddyfile'), 'utf8');
+  const crs = file.indexOf('Include @owasp_crs/*.conf');
+  const methods = file.match(/SecAction "id:10011,phase:1,pass,nolog,t:none,setvar:'tx\.allowed_methods=([A-Z ]+)'"/);
+  assert.ok(methods && methods.index! < crs, '許す方法を、OWASP の規則より前に決める');
+  assert.deepEqual(methods[1]!.split(' '), ['GET', 'HEAD', 'POST', 'OPTIONS', 'PUT', 'PATCH', 'DELETE']);
+  const uploads = file.match(/SecRule REQUEST_FILENAME "@rx ([^"]+)" "id:10012,phase:1,pass,nolog,t:none,ctl:requestBodyAccess=Off,ctl:ruleRemoveById=920420"/);
+  assert.ok(uploads && uploads.index! < crs, 'ファイルを受ける口の規則を、OWASP の規則より前に置く');
+  const re = new RegExp(uploads[1]!);
+  // 中身をそのまま本文で受ける口（読む所のファイルごとの数と、その道）。口を足したら、雛形の 10012 とここに足す
+  const raw: Record<string, { reads: number; paths: string[] }> = {
+    'accounting.ts': { reads: 1, paths: ['/v1/accounting/accounts/read', '/v1/accounting/opening/read', '/v1/accounting/banks/b1/statement', '/v1/accounting/vouchers'] },
+    'columns.ts': { reads: 1, paths: ['/v1/columns/c1/photos'] },
+    'expense-entry.ts': { reads: 1, paths: ['/v1/expense-entry/receipts'] },
+    'expenses.ts': { reads: 1, paths: ['/v1/expenses/receipts'] },
+    'extensions.ts': { reads: 3, paths: ['/v1/admin/extensions/signage/sounds', '/v1/admin/extensions/web-columns/bgm', '/v1/admin/extensions/import'] },
+    'files.ts': { reads: 1, paths: ['/v1/files/recordings/r1/parts/12'] },
+    'memos.ts': { reads: 1, paths: ['/v1/memos/audio'] },
+    'signage.ts': { reads: 2, paths: ['/v1/signage/assets', '/v1/signage/assets/a1/thumbnail'] },
+  };
+  const dir = join(root, 'packages/api/src/routes');
+  const found = Object.fromEntries(readdirSync(dir).filter((f) => f.endsWith('.ts'))
+    .map((f) => [f, (readFileSync(join(dir, f), 'utf8').match(/c\.req\.(?:arrayBuffer|blob)\(\)|c\.req\.raw\.body/g) ?? []).length] as const)
+    .filter(([, n]) => n > 0));
+  assert.deepEqual(found, Object.fromEntries(Object.entries(raw).map(([f, v]) => [f, v.reads])), '中身をそのまま受ける口が変わったら、雛形の 10012 を見直す');
+  for (const p of Object.values(raw).flatMap((v) => v.paths)) assert.ok(re.test(p), p);
+  // フォームの形で大きなファイルを受ける口（チャットの添付と録音・ライブラリ・名刺のまとめ送り）
+  for (const p of ['/v1/files', '/v1/library/items', '/v1/cards']) assert.ok(re.test(p), p);
+  // JSON・フォーム・XML のほかの種類の本文は読まない（無理にフォームとして読み、小さな画像でも長く計算し続けるため）
+  const types = file.match(/SecRule REQUEST_HEADERS:Content-Type "!@rx ([^"]+)" "id:10013,phase:1,pass,nolog,t:none,t:lowercase,ctl:requestBodyAccess=Off"/);
+  assert.ok(types && types.index! < crs, '読む種類を、OWASP の規則より前に決める');
+  const read = new RegExp(types[1]!);
+  for (const t of ['application/json', 'application/json; charset=utf-8', 'application/x-www-form-urlencoded', 'multipart/form-data; boundary=x', 'application/cloudevents+json', 'text/xml', 'application/soap+xml']) assert.ok(read.test(t), t);
+  for (const t of ['image/jpeg', 'application/pdf', 'application/octet-stream', 'text/plain', 'application/jsonx']) assert.ok(!read.test(t), t);
+  assert.match(file, /SecRule REQUEST_FILENAME "@rx \^\/v1\/hooks\/calls\/" "id:10014,phase:1,pass,nolog,t:none,ctl:ruleRemoveById=920420"/);
+  // ほかの口の本文は見続ける
+  for (const p of ['/v1/secretary/chat', '/v1/signup/apply', '/v1/public/forms/k1', '/v1/ops/tenants', '/v1/files/f1', '/v1/cards/import', '/v1/admin/extensions', '/v1/files/../secretary/chat']) assert.ok(!re.test(p), p);
 });
 
 test('手元に Caddy があれば、埋めた設定を読める（WAF の行を除く）', { skip: !caddy && 'Caddy が無い' }, () => {

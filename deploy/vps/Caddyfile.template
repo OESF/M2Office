@@ -29,13 +29,20 @@
 
 # WAF（Coraza と OWASP の規則）。記録は {{CADDY_LOG_DIR}}/waf-audit.log
 # 記録に残すのは基本の情報（A）・締め（H）・当たった規則（K）だけ。おすすめの設定（ABIJDEFHZ）のままでは、Cookie を含む要求のヘッダー（B）・
-# 要求と応答の中身（I・J・E）が残り、当たった規則が残らない（仕様書 第20.4.6節「ログ」。2026-11-03 に VPS で確かめた）
+# 要求と応答の中身（I・J・E）が残り、当たった規則が残らない（仕様書 第20.4.6節「ログ」。2026-11-03 に VPS で確かめた）。当たった規則（K）には、当たった部分の文が入る
 # 残すのは止めた要求（記録だけの間は、止めるはずだった要求）だけにする。Coraza は規則に当たっても、応答の番号が SecAuditLogRelevantStatus に
-# 合わない要求を残さない。止めたとき（記録だけの間の止めるはずだったときも）は 403 で判断するので、403 だけにする。どの番号にも合わない値にすると、
-# 何も残らない（仕様書 第 0.607.1 版。2026-11-27 に、On にして止めた要求が残っていなかった）。API が自分で返した 403 も行として残るが、
-# 当たった規則が無いので数えない（m2office-edge-status）
+# 合わない要求を残さない。どの番号にも合わない値にすると何も残らない。止めたとき（記録だけの間の止めるはずだったときも）の番号は、点数の規則が 403、
+# 本文を読めなかったとき（200002・200003）が 400、本文が大きすぎるときが 413 なので、この 3 つにする。403 だけでは、記録だけの間に 400 の誤りが見えない。
+# API が自分で返した 400・403・413 も行として残るが、当たった規則が無いので数えない（m2office-edge-status）
 # Google などからの戻り（運営と会社のログイン・Google 連携・ほかのサービスとの連携）では、相手が返す権限の名前 scope を規則に当てない。
 # userinfo.profile の .profile が OS のファイルを探す規則（930120）に当たり、ログインが 403 で止まった（第 0.607.1 版）。ほかの値は見続ける
+# 要求の方法は、画面と API が使う PUT・PATCH・DELETE も許す（10011）。規則の既定は GET・HEAD・POST・OPTIONS だけで、変更の保存や削除がすべて止まる（911100）
+# ファイルを受ける口（10012）では、本文を WAF に読ませず、本文の種類も問わない。既定のままでは、画像・音声・PDF などが種類で止まり（920420）、
+# 約 12.5 MB 以上の送信が 413 で止まる（記録だけの間は止まらず、記録にも出ない）。中身の形式と大きさは API が確かめる。ここに無い口は本文を見続けるので、
+# ファイルを受ける口を足したら、ここと packages/core/test/vps-setup.test.ts に足す（仕様書 第20.4.6節、第 0.773.1 版）
+# JSON・フォーム・XML のほかの種類の本文は、どの口でも読まない（10013）。既定では中身を無理にフォームとして読み、100 KB の画像でも 2 秒あまり計算し続ける
+# （ログインの前に動くので、重くする攻撃に使える）。一覧に無い口では、読まずに種類の規則（920420）で止まる
+# 電話の着信の知らせ（10014）は、ただの文も受ける決まりなので種類で止めない。JSON とフォームの本文は見る
 (waf) {
 	coraza_waf {
 		load_owasp_crs
@@ -43,13 +50,17 @@
 			Include @coraza.conf-recommended
 			Include @crs-setup.conf.example
 			SecRule REQUEST_FILENAME "@rx ^/v1/(?:ops/auth/callback|oauth/[a-z-]+/(?:login-)?callback)$" "id:10010,phase:1,pass,nolog,ctl:ruleRemoveTargetByTag=OWASP_CRS;ARGS:scope"
+			SecAction "id:10011,phase:1,pass,nolog,t:none,setvar:'tx.allowed_methods=GET HEAD POST OPTIONS PUT PATCH DELETE'"
+			SecRule REQUEST_FILENAME "@rx ^/v1/(?:accounting/(?:accounts/read|opening/read|banks/[^/]+/statement|vouchers)|admin/extensions/(?:import|signage/sounds|web-columns/bgm)|cards|columns/[^/]+/photos|expense-entry/receipts|expenses/receipts|files|files/recordings/[^/]+/parts/[0-9]+|library/items|memos/audio|signage/assets|signage/assets/[^/]+/thumbnail)$" "id:10012,phase:1,pass,nolog,t:none,ctl:requestBodyAccess=Off,ctl:ruleRemoveById=920420"
+			SecRule REQUEST_HEADERS:Content-Type "!@rx ^(?:application/(?:json|x-www-form-urlencoded|(?:soap\+)?xml|[a-z0-9.-]+\+json)|multipart/form-data|text/xml)(?:[\s;]|$)" "id:10013,phase:1,pass,nolog,t:none,t:lowercase,ctl:requestBodyAccess=Off"
+			SecRule REQUEST_FILENAME "@rx ^/v1/hooks/calls/" "id:10014,phase:1,pass,nolog,t:none,ctl:ruleRemoveById=920420"
 			Include @owasp_crs/*.conf
 			SecRuleEngine {{WAF_ENGINE}}
 			SecAuditEngine RelevantOnly
 			SecAuditLog {{CADDY_LOG_DIR}}/waf-audit.log
 			SecAuditLogFormat JSON
 			SecAuditLogParts AHKZ
-			SecAuditLogRelevantStatus "^403$"
+			SecAuditLogRelevantStatus "^(?:400|403|413)$"
 		`
 	}
 }
