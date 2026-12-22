@@ -59,7 +59,7 @@ export async function buildChecklist(deps: AppDeps, tenantId: string, userId: st
       help: source === 'mock' ? 'faq-dummy' : 'admin-google-setup', note: source === 'mock' ? 'いまは準備中のため、見本のデータで動いています' : null,
     },
     { id: 'agents', label: '使う業務を選ぶ', done: !!settings.onboarding.agentsReviewedAt, go: 'agents', help: 'admin-agents' },
-    { id: 'knowledge', label: '就業規則などの規程を登録する', done: knowledge > 0, go: 'knowledge', help: 'admin-knowledge', important: true },
+    { id: 'knowledge', label: '会社の決まりを用意する', done: knowledge > 0 || !!settings.onboarding.rulesNotNeededAt, go: 'knowledge', help: 'admin-knowledge', important: true },
     { id: 'users', label: '同僚を招待する', done: users.filter((u) => u.status === 'active').length >= 2, go: 'users', help: 'admin-users' },
     {
       id: 'notify', label: '従業員へ、ダッシュボードで見える範囲を知らせる', done: !!settings.onboarding.employeesNotifiedAt,

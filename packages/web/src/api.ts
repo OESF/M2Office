@@ -16,6 +16,7 @@ import type { ExpenseCategory, ExpenseFareResult, ExpenseItem, ExpenseOutsidePer
 import type { CrmAccount, CrmAccountStatus, CrmDeal, CrmEvent, CrmFollowup, CrmLinkKind, CrmLostReason, CrmManualEventKind, CrmRecordConsent, CrmStageSet } from '@m2office/shared';
 import type { BkSoleAnswers, BkSoleChecks, BkSoleStatementView } from '@m2office/shared';
 import type { Project, ProjectAlert, ProjectCalendarChoice, ProjectEvent, ProjectForEmployee, ProjectImpact, ProjectLink, ProjectLinkedInfo, ProjectMember, ProjectPartner, ProjectStatus, ProjectTask, ProjectTaskRef, ProjectTaskStatus, ProjectVisibility } from '@m2office/shared';
+import type { CompanyRuleAnswer, CompanyRuleDocKind, CompanyRuleDraftView, CompanyRuleKind, CompanyRuleReading, CompanyRulesOverview } from '@m2office/shared';
 import type { ExportExternalView, ExportOptionsView, ExportRequest, ExportResultView, ExportSourceKind } from '@m2office/shared';
 import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint, NodeSecurityNotice, DeliveryView, DataRecipient, InventoryMarketCheck, InventoryUsageRow, InventoryWeeklyUsage, CardCorners, CardEnglish, LibraryFacets, LibraryItem, LibraryGraph, LibraryItemPage, LibraryItemView, LibraryMailState, LibraryProgress, LibraryShareScope, PrintDesign, PrintDesignDetailView, PrintKind, PrintSize, PrintState,
   Approval, Artifact, Brief, InventoryOrder, Notification, Run, RunStep, Schedule, ScheduleRule, Tenant,
@@ -318,7 +319,9 @@ async function getAndSave(path: string, fallbackName: string): Promise<void> {
     const body = await res.json().catch(() => ({ error: '通信に失敗しました' }));
     throw new ApiError(body.error ?? `エラー (${res.status})`, res.status);
   }
-  const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? fallbackName;
+  const disposition = res.headers.get('content-disposition') ?? '';
+  const utf8 = /filename\*=UTF-8''([^;]+)/.exec(disposition)?.[1];
+  const name = utf8 ? decodeURIComponent(utf8) : /filename="([^"]+)"/.exec(disposition)?.[1] ?? fallbackName;
   saveBlob(await res.blob(), name);
 }
 
@@ -2637,6 +2640,26 @@ export const api = {
     gmailDraft: (id: string) => call<{ draftId: string; url: string }>(`/mail/threads/${encodeURIComponent(id)}/gmail-draft`, { method: 'POST', body: '{}' }),
   },
   /** プロジェクト管理（仕様書 第62章）。計画の案と書く欄の読み取りは AI、日付と遅れはプログラムが計算する。 */
+  /** 会社の決まりづくり（仕様書 第63章）。`read`・`readFile` のほかは管理者だけ。 */
+  companyRules: {
+    overview: () => call<CompanyRulesOverview>('/company-rules'),
+    settings: (p: { headcount?: number; notNeeded?: boolean; closeNearTen?: boolean }) => call<CompanyRulesOverview>('/company-rules/settings', { method: 'PUT', body: JSON.stringify(p) }),
+    /** 始める。作りかけがあれば続き、決めたものがあれば直しになる。 */
+    start: (kind: CompanyRuleKind) => call<CompanyRuleDraftView>('/company-rules', { method: 'POST', body: JSON.stringify({ kind }) }),
+    answer: (id: string, questionId: string, answer: CompanyRuleAnswer) => call<CompanyRuleDraftView>(`/company-rules/${encodeURIComponent(id)}/answers`, { method: 'POST', body: JSON.stringify({ questionId, answer }) }),
+    /** 自由に書いた答え（AI が読む）。 */
+    answerText: (id: string, text: string) => call<CompanyRuleDraftView>(`/company-rules/${encodeURIComponent(id)}/answers`, { method: 'POST', body: JSON.stringify({ text }) }),
+    askAgain: (id: string, questionId: string) => call<CompanyRuleDraftView>(`/company-rules/${encodeURIComponent(id)}/answers/${encodeURIComponent(questionId)}`, { method: 'DELETE' }),
+    revise: (id: string, text: string) => call<{ draft: CompanyRuleDraftView; changed: string[] }>(`/company-rules/${encodeURIComponent(id)}/revise`, { method: 'POST', body: JSON.stringify({ text }) }),
+    removeAddition: (id: string, additionId: string) => call<CompanyRuleDraftView>(`/company-rules/${encodeURIComponent(id)}/additions/${encodeURIComponent(additionId)}`, { method: 'DELETE' }),
+    decide: (id: string, effectiveFrom: string) => call<{ knowledgeId: string; version: number; applied: boolean; effects: string[] }>(`/company-rules/${encodeURIComponent(id)}/decide`, { method: 'POST', body: JSON.stringify({ effectiveFrom }) }),
+    drop: (id: string) => call<{ ok: true }>(`/company-rules/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    notify: (id: string, message: string, mail: boolean) => call<{ users: number; mailRunId: string | null }>(`/company-rules/${encodeURIComponent(id)}/notify`, { method: 'POST', body: JSON.stringify({ message, mail }) }),
+    file: (id: string, doc: CompanyRuleDocKind, format: 'pdf' | 'docx') => getAndSave(`/company-rules/${encodeURIComponent(id)}/file?doc=${doc}&format=${format}`, `会社の決まり.${format}`),
+    /** 決めた決まりを読む（従業員も）。 */
+    read: (knowledgeId: string) => call<CompanyRuleReading>(`/company-rules/read/${encodeURIComponent(knowledgeId)}`),
+    readFile: (knowledgeId: string, doc: CompanyRuleDocKind, format: 'pdf' | 'docx') => getAndSave(`/company-rules/read/${encodeURIComponent(knowledgeId)}/file?doc=${doc}&format=${format}`, `会社の決まり.${format}`),
+  },
   projects: {
     /** 担当の候補。 */
     overview: () => call<{ users: { id: string; name: string }[] }>('/projects'),

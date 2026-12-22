@@ -1293,7 +1293,7 @@ export class Secretary {
       withoutExtensions: disabledBuiltinIds(settings),
     };
     const hits = help.search(message, ctx, 3);
-    // 区画の外として検索する。区画内の文書を使い方の答えに混ぜない。「社内の規程では」と示すため、社内規程だけを探す（第11.11.1節）
+    // 区画の外として検索する。区画内の文書を使い方の答えに混ぜない。「会社の決まりでは」と示すため、社内規程だけを探す（第11.11.1節）
     const llm = this.deps.llmFor ? await this.deps.llmFor(tenantId) : this.deps.llm;
     const embed = queryEmbedder(llm);
     const found = await this.deps.repo.searchKnowledge(tenantId, message, null, await expandQuery(llm, message), { categories: ['rule'], ...(embed ? { embed } : {}) });
@@ -1308,12 +1308,12 @@ export class Secretary {
     const note = top && this.deps.helpNote ? await this.deps.helpNote(tenantId, top.article.id).catch(() => null) : null;
     if (note) parts.push(`当社の補足: ${note}`);
     if (rules.length > 0) {
-      parts.push(`社内の規程では、${rules.map((r) => `「${r.citation}」`).join('、')}に記載があります。`);
+      parts.push(`会社の決まりでは、${rules.map((r) => `「${r.citation}」`).join('、')}に記載があります。`);
       // 言い換えで見つけたときは、なぜその条が出たかを示す（第11.7.7節）
       if (found.rewrites.length > 0) parts.push(`（${rewriteNote(found.rewrites)}）`);
     }
     if (parts.length === 0) {
-      parts.push('ヘルプと社内の規程のどちらにも見当たりませんでした。言い方を変えて聞き直すか、社内の管理者に問い合わせてください。');
+      parts.push('ヘルプと会社の決まりのどちらにも見当たりませんでした。言い方を変えて聞き直すか、社内の管理者に問い合わせてください。');
     }
 
     const agentId = top?.article.id.startsWith('agent-') ? top.article.id.slice('agent-'.length) : null;
@@ -1324,7 +1324,7 @@ export class Secretary {
       text: parts.join('\n'),
       evidence: [
         ...hits.map((h) => ({ label: 'ヘルプ', value: h.article.title })),
-        ...rules.map((r) => ({ label: '社内の規程', value: r.source && r.source !== r.title ? `${r.citation}（${r.source}）` : r.citation })),
+        ...rules.map((r) => ({ label: '会社の決まり', value: r.source && r.source !== r.title ? `${r.citation}（${r.source}）` : r.citation })),
       ],
       helpArticles: hits.map((h) => ({ id: h.article.id, title: h.article.title })),
       ...(agent ? { suggestedAgent: { id: agent.id, version: agent.version, name: agent.name } } : {}),
@@ -2234,7 +2234,7 @@ const GROUNDING_RULE = [
   '  渡された社内の規程に書かれていることだけを根拠にしてください。',
   '・根拠にしたときは、本文に出典（【…】）を書かず、答えの最後の 1 行に「根拠: 【出典】」の形で書いてください（画面の「根拠」に回ります）。',
   '  根拠にしなかったときは、この行を書かないでください。',
-  '・渡された規程に書かれていないことは、**「社内の規程には書かれていません」と正直に答えてください。**',
+  '・渡された規程に書かれていないことは、**「会社の決まりには書かれていません」と正直に答えてください。**',
   '・そのうえで一般的な話をするなら、**「一般的には」と断り、会社の決まりではないことを明示**してください。',
   '・日数・金額・期限を、出典なしに会社の決まりとして断定してはいけません。',
   '・列車の時刻・天気・ニュース・価格など、外の最新の情報や、Slack などの会社の接続の中身を記憶で作ってはいけません。',

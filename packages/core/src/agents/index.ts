@@ -23,6 +23,7 @@ import { MAIL_REPLY_SEND } from '../mail/agents.js';
 import { COMPANY_DESIGN_AGENT } from '../design/agents.js';
 import { EXTENSION_BUILDER_AGENT } from '../extension-tables/agent.js';
 import { REPORT_EXPORT_AGENT } from '../exports/agent.js';
+import { COMPANY_RULES_AGENT, COMPANY_RULES_MAIL } from '../company-rules/agents.js';
 
 /**
  * 公式エージェントのカタログ。
@@ -44,6 +45,9 @@ export const OFFICIAL_AGENTS: AgentDefinition[] = [
   EXTENSION_BUILDER_AGENT,
   // 画面の報告の書き出し（第52.8節）。秘書から頼む。メニューには出さない
   REPORT_EXPORT_AGENT,
+  // 会社の決まりづくりと、アカウントの無い従業員への知らせ（第63章）。メニューには出さない
+  COMPANY_RULES_AGENT,
+  COMPANY_RULES_MAIL,
 ];
 
 /**

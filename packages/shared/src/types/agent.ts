@@ -352,6 +352,7 @@ export const AGENT_GROUP_LABELS: Readonly<Record<string, string>> = {
   briefing: 'ブリーフ',
   document: '資料',
   knowledge: '知識と調べもの',
+  rules: '会社の決まり',
 };
 
 /** ダッシュボードの「業務の状態」の 1 つの囲みにまとめる分野（仕様書 第6.7.4.2.1節、ADR-0075）。 */
@@ -378,6 +379,8 @@ export const AGENT_AREAS: readonly AgentArea[] = [
   { id: 'briefing', name: 'ブリーフ', categories: ['briefing'], extensions: [] },
   { id: 'documents', name: '資料の作成', categories: ['document'], extensions: [] },
   { id: 'research', name: '調べもの', categories: ['knowledge'], extensions: [LIBRARY_EXTENSION_ID] },
+  // 会社の決まりづくり（第63章）。「調べもの」が 6 業務を超えるため、分けて置く
+  { id: 'rules', name: '会社の決まり', categories: ['rules'], extensions: [] },
   { id: 'cards', name: '名刺管理', categories: [], extensions: [CARDS_EXTENSION_ID] },
   // お客様との関係（第60章）。名刺・問い合わせ・販売の書類をつなぐ核なので、名刺の次に置く
   { id: 'crm', name: 'お客様', categories: [], extensions: [CRM_EXTENSION_ID] },

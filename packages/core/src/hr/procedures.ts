@@ -21,6 +21,8 @@ export interface ProcedureSubject {
   leftOn: string | null;
   socialInsurance: boolean;
   employmentInsurance: boolean;
+  /** 会社の決まり（社内規程）が 1 つでもあるか。あれば、入社のときに渡す（第63.8節）。 */
+  companyRules?: boolean;
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -91,6 +93,7 @@ export function hireProcedures(s: ProcedureSubject, settings: Pick<HrSettings, '
   if (s.category === 'owner' || !s.hiredOn) return [];
   const byExpert = settings.procedures === 'sharoushi' ? '社会保険労務士へ依頼: ' : '';
   const out: ProcedureDraft[] = [{ code: 'terms-notice', title: '労働条件通知書を渡す', dueOn: s.hiredOn }];
+  if (s.companyRules) out.push({ code: 'company-rules', title: '会社の決まりを渡す', dueOn: s.hiredOn });
   // 入社日（資格取得日）を 1 日目として 5 日目まで
   if (s.socialInsurance) out.push({ code: 'social-acquire', title: `${byExpert}健康保険・厚生年金の資格取得届`, dueOn: withinFiveDays(s.hiredOn) });
   if (s.employmentInsurance) out.push({ code: 'employment-acquire', title: `${byExpert}雇用保険の資格取得届`, dueOn: tenthOfNextMonth(s.hiredOn) });

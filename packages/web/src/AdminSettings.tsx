@@ -15,6 +15,7 @@ import { COMPANY_SLIDE_DESIGN_ID, SLIDE_DESIGNS, TAX_CATEGORY_LABELS, type Slide
 import { api, describeError, type ConsolidationView, type KnowledgeItemView, type KnowledgeSectionView, type KnowledgeVersionView } from './api.js';
 import { PageTitle, type PageHelp } from './help.js';
 import { SaveButton, useBriefNote } from './save.js';
+import { CompanyRules } from './CompanyRules.js';
 import { CompanyDesignSettings } from './CompanyDesign.js';
 import { CompartmentSettings, GroupSettings, ScopeField, useAccessOptions } from './Scope.js';
 import { SlideDesignPicker, useSlideThemes, DocTemplatePicker, DOC_STANDARD } from './slide-design-picker.js';
@@ -855,7 +856,7 @@ export function UserSettings({ meId, page }: { meId: string; page: string }) {
 /** 知識の種類ごとの小分け（仕様書 第11.11.5節）。以前の `items` は社内規程として開く。 */
 const KNOWLEDGE_CATEGORY: Record<string, 'rule' | 'minutes' | 'learned'> = { rules: 'rule', items: 'rule', minutes: 'minutes', learned: 'learned' };
 /** しまった理由の言い方。 */
-const ARCHIVE_REASON: Record<string, string> = { merged: 'まとめた', stale: '新しい事実で古くなった', unused: '半年使われていない', conflict: '社内規程と食い違う', 'speaking-style': '秘書の話し方（個人設定で決める）', momentary: 'その時だけのこと' };
+const ARCHIVE_REASON: Record<string, string> = { merged: 'まとめた', stale: '新しい事実で古くなった', unused: '半年使われていない', conflict: '会社の決まりと食い違う', 'speaking-style': '秘書の話し方（個人設定で決める）', momentary: 'その時だけのこと' };
 /** 廃止した・しまったものを戻せる期間。 */
 const RESTORE_MS = 365 * 86_400_000;
 /** 日本時間の今日。 */
@@ -953,13 +954,14 @@ function KnowledgeItems({ page }: { page: string }) {
   return (
     <>
       <PageTitle trail={['知識', KNOWLEDGE_TITLES[page] ?? KNOWLEDGE_TITLES['rules']!]} help={KNOWLEDGE_HELP[page] ?? KNOWLEDGE_HELP['rules']} />
-      {isRule && active.length === 0 && <p className="lead"><strong>空のままだと秘書は答えられません。</strong></p>}
+      {/* 決まりづくり（第63.12節）。登録したものの一覧の上に置く */}
+      {isRule && <CompanyRules onChanged={load} after={<h3>登録した決まり</h3>} />}
       {/* 意味での検索の準備（第11.7.6.1節）。作り終えるまでの節も、言葉では見つかる */}
       {isRule && semantic && semantic.total > 0 && <p className="muted small">意味での検索の準備: {semantic.ready} / {semantic.total} 節</p>}
       {category === 'learned' && consolidated && (
         <p className="muted small">
           最後に整理した日: {day(consolidated.at)}
-          {consolidated.detail.ai !== false && `（まとめた ${consolidated.detail.merged ?? 0}・古くなった ${consolidated.detail.stale ?? 0}・使われていない ${consolidated.detail.unused ?? 0}・社内規程と食い違う ${consolidated.detail.conflict ?? 0}）`}
+          {consolidated.detail.ai !== false && `（まとめた ${consolidated.detail.merged ?? 0}・古くなった ${consolidated.detail.stale ?? 0}・使われていない ${consolidated.detail.unused ?? 0}・会社の決まりと食い違う ${consolidated.detail.conflict ?? 0}）`}
         </p>
       )}
       {(category !== 'learned' || draft.id !== 'new') && (category !== 'minutes' || draft.id !== 'new') && (
@@ -1120,8 +1122,8 @@ function KnowledgeItems({ page }: { page: string }) {
 
 /** 小分けの題名（第6.6.0.1節）。 */
 const KNOWLEDGE_TITLES: Record<string, string> = {
-  rules: '社内規程',
-  items: '社内規程',
+  rules: '会社の決まり',
+  items: '会社の決まり',
   minutes: '議事録',
   learned: '秘書が学んだこと',
   gaps: '答えられなかった問い',
@@ -1129,8 +1131,8 @@ const KNOWLEDGE_TITLES: Record<string, string> = {
 
 /** 小分けごとの「？」の説明（仕様書 第6.10.4.4節）。 */
 const KNOWLEDGE_HELP: Record<string, PageHelp> = {
-  rules: { article: 'admin-knowledge', text: 'ここに登録した規程から、秘書と「社内ナレッジ Q&A」が出典つきで答えます。改定すると前の版を残し、廃止しても 1 年は戻せます。' },
-  items: { article: 'admin-knowledge', text: 'ここに登録した規程から、秘書と「社内ナレッジ Q&A」が出典つきで答えます。改定すると前の版を残し、廃止しても 1 年は戻せます。' },
+  rules: { article: 'admin-knowledge', text: 'ここの決まりから、秘書と「社内ナレッジ Q&A」が出典つきで答えます。書いた決まりが無ければ、質問に答えるだけで下書きができます。改定すると前の版を残し、廃止しても 1 年は戻せます。' },
+  items: { article: 'admin-knowledge', text: 'ここの決まりから、秘書と「社内ナレッジ Q&A」が出典つきで答えます。書いた決まりが無ければ、質問に答えるだけで下書きができます。改定すると前の版を残し、廃止しても 1 年は戻せます。' },
   minutes: { article: 'admin-knowledge', text: '「議事録の作成・共有」が、共有のあとに登録した議事録です。削除しても 1 年は戻せます。' },
   learned: { article: 'admin-knowledge', text: '秘書が会話から学び、ほかの人にも役立つと判断したことです。週 1 回、秘書がまとめ、古いものや使われないものをしまいます。確かめた人が多いものほど、答えの根拠に先に使います。' },
   gaps: { article: 'admin-knowledge', text: '秘書と社内ナレッジ Q&A が、会社の知識に当たる箇所を見つけられずに答えられなかった問いです。誰が聞いたかは残しません。規程や手順を足すかを決める材料にしてください。' },

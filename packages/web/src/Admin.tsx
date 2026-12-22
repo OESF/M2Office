@@ -109,9 +109,9 @@ const TABS: {
   },
   { id: 'extensions', label: '拡張機能', icon: 'extensions', description: '運営が組み込んだ機能の入り切りと設定', group: '設定' },
   {
-    id: 'knowledge', label: '知識', icon: 'knowledge', description: '社内規程・議事録と、秘書が学んだこと', group: '設定',
+    id: 'knowledge', label: '知識', icon: 'knowledge', description: '会社の決まり・議事録と、秘書が学んだこと', group: '設定',
     pages: [
-      { id: 'rules', label: '社内規程' },
+      { id: 'rules', label: '会社の決まり' },
       { id: 'minutes', label: '議事録' },
       { id: 'learned', label: '秘書が学んだこと' },
       // 秘書が答えられなかった問い（仕様書 第11.13.6節）

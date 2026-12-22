@@ -4012,3 +4012,49 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .projects-log li { overflow-wrap: anywhere; white-space: pre-line; }
 .projects-refs { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 .projects-refs input { min-width: 14em; }
+
+/* 会社の決まりづくり（仕様書 第63章） */
+.rule-way { align-self: flex-start; }
+.rule-card a.btn { text-decoration: none; }
+/* 狭い画面で、バッジの文字を途中で折らずに次の行へ送る */
+.rule-card .badge { display: inline-block; }
+.rule-card > h2:first-child { margin-top: 0; }
+.rule-card p { color: inherit; }
+.rule-card p.muted, .rule-card .muted { color: var(--muted); }
+.rule-card h4 { margin: calc(8px * var(--space-scale)) 0 calc(6px * var(--space-scale)); font-size: calc(15px * var(--font-scale)); }
+.rule-card h4:focus { outline: none; }
+.rule-recommend { display: flex; align-items: center; justify-content: space-between; gap: calc(12px * var(--space-scale)); flex-wrap: wrap; }
+.rule-recommend > span { flex: 1 1 260px; min-width: 0; }
+.rule-row { flex-wrap: wrap; }
+.rule-choices { border: 0; margin: 0; padding: 0; min-width: 0; }
+.rule-choice { display: flex; gap: calc(8px * var(--space-scale)); align-items: flex-start; padding: calc(6px * var(--space-scale)) 0; cursor: pointer; }
+.rule-choice input { width: auto; margin-top: 3px; flex: none; }
+.rule-choices .rule-field { margin-left: calc(26px * var(--space-scale)); }
+.rule-field { max-width: 420px; }
+.rule-number { display: inline-flex; align-items: center; gap: calc(6px * var(--space-scale)); }
+.rule-number input { width: 9em; }
+.rule-free { display: flex; gap: calc(8px * var(--space-scale)); margin-top: calc(12px * var(--space-scale)); }
+.rule-free input { flex: 1; min-width: 0; }
+.rule-free .btn { flex: none; }
+.rule-details { margin-top: calc(10px * var(--space-scale)); }
+.rule-details summary { cursor: pointer; }
+.rule-answers { list-style: none; margin: calc(6px * var(--space-scale)) 0 0; padding: 0; }
+.rule-answers li, .rule-addition { display: flex; justify-content: space-between; align-items: flex-start; gap: calc(12px * var(--space-scale)); padding: calc(6px * var(--space-scale)) 0; border-bottom: 1px solid var(--line); }
+.rule-answers li > span:first-child, .rule-addition > span { min-width: 0; overflow-wrap: anywhere; }
+.rule-addition .link-btn, .rule-answers .link-btn { flex: none; }
+.rule-caution { display: block; }
+.rule-promises { margin: 0 0 calc(10px * var(--space-scale)); padding-left: 1.4em; }
+.rule-promises li { margin-bottom: calc(4px * var(--space-scale)); }
+.rule-file { display: inline-flex; align-items: center; gap: calc(6px * var(--space-scale)); }
+.rule-from { display: inline-flex; align-items: center; gap: calc(6px * var(--space-scale)); }
+.rule-from input { width: auto; }
+.rule-notify { display: flex; flex-direction: column; align-items: flex-start; gap: calc(8px * var(--space-scale)); margin-top: calc(10px * var(--space-scale)); }
+.rule-notify textarea { width: 100%; box-sizing: border-box; }
+.rule-body { margin-top: calc(8px * var(--space-scale)); line-height: 1.8; max-width: 46em; }
+.rule-body h4 { margin: calc(14px * var(--space-scale)) 0 calc(4px * var(--space-scale)); font-size: calc(15px * var(--font-scale)); }
+.rule-body p, .card .rule-body p { margin: 0; color: inherit; }
+.rule-body .rule-item { padding-left: 1em; }
+.rule-body .rule-new { background: var(--ok-soft); }
+.rule-removed { margin-top: calc(10px * var(--space-scale)); }
+.rule-removed p { margin: 0; }
+.rule-removed p + p { text-decoration: line-through; color: var(--muted); }

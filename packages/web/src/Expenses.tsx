@@ -289,9 +289,9 @@ function Settings({ o, settings, onSaved }: { o: Overview; settings: ExpensesSet
       <label className="exp-check"><input type="checkbox" checked={v.smallAmountRule} onChange={(e) => setV({ ...v, smallAmountRule: e.target.checked })} />1 万円未満の少額特例を使う（基準の期間の売上が 1 億円以下などの会社。2029 年 9 月 30 日まで）</label>
       {rules && (
         <details className="exp-rules">
-          <summary>規程から読み取った決まり <span className="muted small">{rules.rules.length} 件</span></summary>
+          <summary>会社の決まりから読み取ったこと <span className="muted small">{rules.rules.length} 件</span></summary>
           {rules.error && <p className="exp-warn small">{rules.error}</p>}
-          {rules.rules.length === 0 && !rules.error && <p className="muted small">{rules.readAt ? '知識の社内規程に、経費の決まりは見つかりませんでした。' : 'まだ読んでいません。'}</p>}
+          {rules.rules.length === 0 && !rules.error && <p className="muted small">{rules.readAt ? '「会社の決まり」に、経費の決まりは見つかりませんでした。' : 'まだ読んでいません。'}</p>}
           <ul>{rules.rules.map((r, n) => <li key={n}>{r.text}<q className="small">{r.quote}</q><cite className="small">{r.source}</cite></li>)}</ul>
           <button type="button" className="btn ghost small" disabled={reading} onClick={() => { setReading(true); api.expenses.refreshRules().then(setRules).catch((e) => setNote({ kind: 'error', text: describeError(e, '読み直せませんでした') })).finally(() => setReading(false)); }}>{reading ? '読んでいます…' : '読み直す'}</button>
         </details>

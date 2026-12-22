@@ -107,9 +107,9 @@ console.log('\n■ 1. 疎通と一覧');
   const official = (body.agents ?? []).filter((a) => !a.extension);
   // 段取りの報告（第10.14節）・日程調整の招待・外部のアプリからの配信（第13.4.4節）・メールの返事を送る（第9.5.1.1節）はメニューに出ない中の業務。
   // メールの整理と返信待ちの追跡は、第 0.540.0 版でメールの画面に置き換えた（前の実行の記録のため定義は残し、メニューに出さない）
-  // 会社の見た目（第46章）・拡張機能を作る（第50.8節）・報告の書き出し（第52章）は秘書から頼む業務で、メニューに出ない
-  official.length === 23 && official.filter((a) => a.menu === false).map((a) => a.id).sort().join() === 'company-design,delivery-send,extension-builder,inbox-triage,mail-reply-send,reply-followup,report-export,scheduling-confirm,secretary-plan-report'
-    ? ok(`公式の業務エージェントが 23 件（うち中の業務と置き換えた業務 9。${official.map((a) => a.name).join(' / ')}）`)
+  // 会社の見た目（第46章）・拡張機能を作る（第50.8節）・報告の書き出し（第52章）・会社の決まりづくりとその知らせ（第63章）は秘書や画面から頼む業務で、メニューに出ない
+  official.length === 25 && official.filter((a) => a.menu === false).map((a) => a.id).sort().join() === 'company-design,company-rules,company-rules-mail,delivery-send,extension-builder,inbox-triage,mail-reply-send,reply-followup,report-export,scheduling-confirm,secretary-plan-report'
+    ? ok(`公式の業務エージェントが 25 件（うち中の業務と置き換えた業務 11。${official.map((a) => a.name).join(' / ')}）`)
     : ng('エージェントの一覧が取得できない', JSON.stringify(body));
 }
 
@@ -839,7 +839,7 @@ console.log('\n■ 19. ヘルプと案内');
     ? ok(`使い方の質問にヘルプの記事で答える（「${howto.helpArticles[0].title}」、LLM 不使用）`) : ng('ヘルプで答えない', JSON.stringify(howto).slice(0, 160));
 
   const { body: rule } = await ask('有給休暇の申請方法は？');
-  rule.text.includes('社内の規程では') ? ok('社内規程の質問は、社内の規程から答えて区別する') : ng('社内規程と区別しない', rule.text);
+  rule.text.includes('会社の決まりでは') ? ok('会社の決まりの質問は、会社の決まりから答えて区別する') : ng('会社の決まりと区別しない', rule.text);
 
   const { body: unknown } = await ask('宇宙旅行の予約方法は？');
   unknown.text.includes('見当たりませんでした') ? ok('見当たらないときは推測で答えない') : ng('推測で答えている', unknown.text);

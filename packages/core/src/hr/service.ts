@@ -424,9 +424,11 @@ export class HrService {
   /** 手続きを作るか直す（済んでいないものだけ期限を直す）。 */
   private async makeTasks(tenantId: string, employee: HrEmployee, terms: Pick<HrTerms, 'socialInsurance' | 'employmentInsurance'> | null, kinds: ('hire' | 'leave')[]): Promise<number> {
     const settings = await this.settings(tenantId);
+    // 会社の決まりがあれば、入社のときに渡す（第63.8節）
+    const companyRules = kinds.includes('hire') && (await this.deps.repo.listKnowledge(tenantId)).some((k) => k.category === 'rule');
     const subject: ProcedureSubject = {
       category: employee.category, hiredOn: employee.hiredOn, leftOn: employee.leftOn,
-      socialInsurance: !!terms?.socialInsurance, employmentInsurance: !!terms?.employmentInsurance,
+      socialInsurance: !!terms?.socialInsurance, employmentInsurance: !!terms?.employmentInsurance, companyRules,
     };
     let n = 0;
     for (const kind of kinds) {

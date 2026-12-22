@@ -19,7 +19,7 @@ export const AUDIT_CATEGORIES: { id: string; label: string; prefixes: string[] }
   { id: 'extension', label: 'クルーと拡張機能', prefixes: ['extension.'] },
   { id: 'users', label: 'ユーザーと権限', prefixes: ['user.', 'group.', 'compartment.'] },
   { id: 'settings', label: '設定', prefixes: ['settings.', 'me.', 'onboarding.'] },
-  { id: 'knowledge', label: '知識と記憶', prefixes: ['knowledge.', 'memory.', 'conversation.'] },
+  { id: 'knowledge', label: '知識と記憶', prefixes: ['knowledge.', 'company_rule.', 'memory.', 'conversation.'] },
   { id: 'schedule', label: '定時実行', prefixes: ['schedule.'] },
   { id: 'cards', label: '名刺', prefixes: ['card.', 'contact.'] },
   { id: 'notices', label: '社内のお知らせ', prefixes: ['notice.'] },

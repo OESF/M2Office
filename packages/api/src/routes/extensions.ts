@@ -774,7 +774,7 @@ export function extensionsRoute(deps: AppDeps) {
     if ((c.req.header('content-type') ?? '').startsWith('application/json')) {
       const b = await c.req.json<{ knowledgeId?: unknown }>().catch(() => ({} as { knowledgeId?: unknown }));
       const rule = (await deps.repo.listKnowledge(tenant.id)).find((k) => k.id === b.knowledgeId && k.category === 'rule');
-      if (!rule) return c.json({ error: '社内規程が見つかりません' }, 404);
+      if (!rule) return c.json({ error: '会社の決まりが見つかりません' }, 404);
       const r = await deps.hr.service.proposeFromText(tenant.id, user.id, rule.body);
       return 'error' in r ? c.json(r, 422) : c.json({ fields: r.fields });
     }

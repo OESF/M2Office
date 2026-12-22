@@ -12,6 +12,7 @@ import type { TenantSettings } from '@m2office/shared';
 import { api, describeError, type ChecklistItem, type ConnectionSettings, type ExtensionView, type GoogleLoginAuditStatus, type Me, type MyGoogle } from './api.js';
 import { ChatAppKey, GoogleLoginAudit, PickerKey, StateBadge } from './Connections.js';
 import { copyText } from './clipboard.js';
+import { CompanyRules } from './CompanyRules.js';
 
 /** 段の名前（チェックリストの項目の ID と同じ。追加の機能・拡張機能・終わりの段は、ウィザードだけの段）。 */
 type StepId = 'company' | 'ai' | 'google' | 'extras' | 'agents' | 'extensions' | 'knowledge' | 'users' | 'notify' | 'finish';
@@ -21,7 +22,7 @@ const REQUIRED: readonly StepId[] = ['company', 'ai'];
 
 const STEP_LABEL: Record<StepId, string> = {
   company: '会社情報', ai: 'Gemini の鍵', google: 'Google Workspace', extras: '追加の機能', agents: '使う業務', extensions: '拡張機能',
-  knowledge: '規程', users: '同僚の招待', notify: '従業員へ知らせる', finish: '使い始める',
+  knowledge: '会社の決まり', users: '同僚の招待', notify: '従業員へ知らせる', finish: '使い始める',
 };
 
 /** 「中断」を押したタブでは出さない（次のログイン＝新しいタブで、また出す）。 */
@@ -472,8 +473,12 @@ function ExtensionsStep({ reviewed, onSaved }: { reviewed: boolean; onSaved: () 
   );
 }
 
-/** 段 5: 規程。PDF か Word を渡すと、文字を取り出して社内規程として登録する。 */
+/**
+ * 段 5: 会社の決まり（第63.12節）。ある会社は PDF か Word を渡して登録し、無い会社は秘書の質問に答えて作る。
+ * 「あとで」は、下の「スキップ」がその役をする。
+ */
 function KnowledgeStep({ done, onChanged }: { done: boolean; onChanged: () => Promise<void> }) {
+  const [way, setWay] = useState<'have' | 'make' | null>(null);
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<{ name: string; ok: boolean; text: string }[]>([]);
   const add = async (files: FileList) => {
@@ -494,14 +499,20 @@ function KnowledgeStep({ done, onChanged }: { done: boolean; onChanged: () => Pr
   };
   return (
     <>
-      {done && results.length === 0 && <p className="ok-msg small">規程が登録されています</p>}
-      <label className={`btn${busy ? ' disabled' : ''}`}>
+      {done && results.length === 0 && <p className="ok-msg small">会社の決まりが登録されています</p>}
+      <p>就業規則や経費の決まりなど、書いた決まりはありますか。</p>
+      <div className="segmented rule-way" role="group" aria-label="書いた決まりがあるか">
+        <button type="button" className={way === 'have' ? 'on' : ''} aria-pressed={way === 'have'} onClick={() => setWay('have')}>ある</button>
+        <button type="button" className={way === 'make' ? 'on' : ''} aria-pressed={way === 'make'} onClick={() => setWay('make')}>無いので、秘書と作る</button>
+      </div>
+      {way === 'make' && <CompanyRules onChanged={onChanged} />}
+      {way === 'have' && <label className={`btn${busy ? ' disabled' : ''}`}>
         {busy ? '登録しています…' : '就業規則などのファイルを選ぶ'}
         <input type="file" hidden multiple accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
           disabled={busy} onChange={(e) => { if (e.target.files?.length) void add(e.target.files); e.target.value = ''; }} />
-      </label>
+      </label>}
       {results.map((r, i) => <p key={`${r.name}-${i}`} className={r.ok ? 'ok-msg small' : 'error'}>{r.text}</p>)}
-      <HelpLink id="admin-knowledge">規程の登録のしかた</HelpLink>
+      <HelpLink id="admin-knowledge">会社の決まりについて</HelpLink>
     </>
   );
 }

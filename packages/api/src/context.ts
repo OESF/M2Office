@@ -25,7 +25,7 @@ import {
   PostgresDemoStore, demoSubdomain, isDemoTenantId, seedDemoCompany, BUILTIN_EXTENSIONS, type DemoStore,
   type FileStore, type TenantExtensions, type HelpArticle, type ManualMeta, type LlmProvider, type Logger, type Repository, type WorkspaceConnector, aiUsageMeterFromEnv, setEnqueueAiGuard, appPath,
   siteHandOff, userSites, outputSiteOf, siteChildFinished,
-  ExpenseService, PostgresExpenseStore, CrmService, PostgresCrmStore, crmSourcesFrom, ProjectService, PostgresProjectStore, PROJECTS_PARTNER_ASK, projectSourceOf, projectDecisionsFrom, projectStaffFrom, projectCardsFrom, expensePeopleFrom, expensePayrollFrom, AccountingService, PostgresAccountingStore, buildSampleBooks, stockValueFrom,
+  ExpenseService, PostgresExpenseStore, CrmService, PostgresCrmStore, crmSourcesFrom, ProjectService, PostgresProjectStore, COMPANY_RULES_MAIL, CompanyRuleService, PostgresCompanyRuleStore, PROJECTS_PARTNER_ASK, projectSourceOf, projectDecisionsFrom, projectStaffFrom, projectCardsFrom, expensePeopleFrom, expensePayrollFrom, AccountingService, PostgresAccountingStore, buildSampleBooks, stockValueFrom,
   ReceptionService, PostgresReceptionStore, receptionCardOf, receptionAddressOf, receptionPlacesOf, ReceptionDevices, PostgresDeviceStore, ReceptionKiosk, JmaWeather, receptionMoment,
 } from '@m2office/core';
 import {
@@ -304,6 +304,8 @@ export interface AppDeps {
   crm: CrmService;
   /** プロジェクト管理（内蔵の拡張。仕様書 第62章）。ゴールから計画の案・進み具合・遅れの見回り。日付と遅れはプログラムが計算する。 */
   projects: ProjectService;
+  /** 会社の決まりづくり（仕様書 第63章）。下書きは管理者だけが扱い、決めたときにだけ社内規程に入れる。 */
+  companyRules: CompanyRuleService;
   /** 受付の端末（登録・鍵・生きている知らせ。第56.4節）と、端末からの受付（QR・番号・タッチの呼び出し・声の受付係の道具。第56.7節）。 */
   receptionKiosk: { devices: ReceptionDevices; kiosk: ReceptionKiosk };
   /** 会議室・社用車・備品の予約（内蔵の拡張。仕様書 第37章）。予約した人の Google カレンダーにも予定を入れる。 */
@@ -970,6 +972,22 @@ export function buildDeps(): AppDeps {
       return (await enqueueJob(repo, { tenantId, requestedBy: contactId, def, input, origin: 'menu', actor: { type: 'user', id: contactId } })).runId;
     },
   });
+  // 会社の決まりづくり（仕様書 第63章）。人数は人事の台帳から数だけを読み、アカウントの無い人へのメールは承認の後に送る業務を始める
+  const companyRules = new CompanyRuleService({
+    store: new PostgresCompanyRuleStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
+    repo, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log,
+    people: (tenantId) => projectStaffFrom(hrService.deps.store, repo).list(tenantId),
+    expensesOn: async (tenantId) => (await repo.getTenantSettings(tenantId)).expenses.enabled,
+    // 決めた決まりと、人事・給与の設定の食い違いを裏で探す（第11.11.2節・第30.8.2節）
+    onDecided: (tenantId, itemId, version, text) => {
+      void hrService.checkRule(tenantId, text, (raw) => repo.setRuleHrCheck(tenantId, itemId, version, { raw })).catch(() => undefined);
+    },
+    mailer: async (tenantId, userId, input) => {
+      const def = (await tenantView(tenantId)).resolve(COMPANY_RULES_MAIL.id, COMPANY_RULES_MAIL.version);
+      if (!def) throw new Error('会社の決まりをメールで知らせる業務が見つかりません');
+      return (await enqueueJob(repo, { tenantId, requestedBy: userId, def, input, origin: 'menu', actor: { type: 'user', id: userId } })).runId;
+    },
+  });
   const receptionDevices = new ReceptionDevices({
     store: new PostgresDeviceStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'), repo, reception,
   });
@@ -1217,7 +1235,7 @@ export function buildDeps(): AppDeps {
   const engine = new RunEngine({
     weather: jma,
     reportExport: reportExports,
-    repo, llm, registry, connector, files, logger: log, research, cards, notices, memos, extensionTables, extensionBuilder, mailEntrance, chatEntrance, formEntrance, callEntrance, extensionSettings, communityCatalog, counterparts, inventory, columns, inquiries, competitors, announcements, webReview, contracts, salesDocs, subsidies, decisions, members, printDesigns, library, reservations, siteUpdates, companyDesign, siteChat, reception: { service: reception }, expenses: { service: expenses }, crm: { service: crm }, projects: { service: projects },
+    repo, llm, registry, connector, files, logger: log, research, cards, notices, memos, extensionTables, extensionBuilder, mailEntrance, chatEntrance, formEntrance, callEntrance, extensionSettings, communityCatalog, counterparts, inventory, columns, inquiries, competitors, announcements, webReview, contracts, salesDocs, subsidies, decisions, members, printDesigns, library, reservations, siteUpdates, companyDesign, siteChat, reception: { service: reception }, expenses: { service: expenses }, crm: { service: crm }, projects: { service: projects }, companyRules: { service: companyRules },
     mail: { store: mailStore },
     deliveries: { service: deliveries }, slideDecks, slideThemes,
     taxTable: () => taxSide.taxRates(),
@@ -1548,6 +1566,7 @@ export function buildDeps(): AppDeps {
     accounting,
     crm,
     projects,
+    companyRules,
     subsidies,
     decisions,
     members,

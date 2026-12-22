@@ -677,7 +677,7 @@ export function adminRoute(deps: AppDeps) {
     const { tenant, user } = c.get('ctx');
     const item = (await deps.repo.listKnowledge(tenant.id, { all: true })).find((k) => k.id === c.req.param('id'));
     if (!item) return c.json({ error: '知識が見つかりません' }, 404);
-    if (item.category !== 'learned') return c.json({ error: '社内規程と議事録は削除せずに廃止します' }, 409);
+    if (item.category !== 'learned') return c.json({ error: '会社の決まりと議事録は削除せずに廃止します' }, 409);
     await deps.repo.deleteKnowledge(tenant.id, item.id);
     await audit(deps, tenant.id, user.id, 'knowledge.delete', 'knowledge', item.id, {});
     return c.json({ ok: true });

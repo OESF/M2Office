@@ -152,7 +152,7 @@ export type ExpenseFlagKind = 'same-receipt' | 'duplicate' | 'same-route' | 'no-
 export const EXPENSE_FLAG_LABELS: Record<ExpenseFlagKind, string> = {
   'same-receipt': '同じ領収書の申請があります', duplicate: '日付・支払先・額が同じ申請があります', 'same-route': '同じ日に同じ区間の申請があります',
   'no-receipt': '領収書がありません', 'amount-differs': '額が領収書の読み取りと違います', estimate: '運賃は目安です', old: '日付が 3 か月より前です', negative: 'マイナスの額です',
-  rule: '会社の規程に合わないところがあります', pass: '定期の区間と重なっています',
+  rule: '会社の決まりに合わないところがあります', pass: '定期の区間と重なっています',
 };
 
 /** 規程・定期の区間と合わない所（第57.5.1節・第57.6.4節）。 */

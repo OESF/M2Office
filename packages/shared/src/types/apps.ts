@@ -45,7 +45,7 @@ export const APP_FUNCTIONS: readonly AppFunctionInfo[] = [
     routes: ['POST /v1/accounts/link-requests', 'POST /v1/accounts/links', 'DELETE /v1/accounts/links/{bindingId}'],
   },
   { id: 'knowledge.search', label: 'ナレッジを検索する', routes: ['POST /v1/knowledge/search'], needs: 'accounts.link' },
-  { id: 'knowledge.rules', label: '社内規程を登録・改定する', routes: ['PUT /v1/knowledge/rules/{ref}', 'POST /v1/knowledge/rules/{ref}/retire'] },
+  { id: 'knowledge.rules', label: '会社の決まりを登録・改定する', routes: ['PUT /v1/knowledge/rules/{ref}', 'POST /v1/knowledge/rules/{ref}/retire'] },
   { id: 'inquiries.intake', label: '問い合わせを受ける', routes: ['POST /v1/inquiries/intake'], requires: 'inquiries' },
   { id: 'notices.post', label: '社内のお知らせを出す', routes: ['POST /v1/notices', 'POST /v1/notices/{id}/withdraw'] },
   {

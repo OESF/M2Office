@@ -52,6 +52,7 @@ import { Accounting, type AccountingTab } from './Accounting.js';
 import { Expenses } from './Expenses.js';
 import { Crm } from './Crm.js';
 import { Projects } from './Projects.js';
+import { CompanyRuleReader } from './CompanyRules.js';
 import { Subsidies } from './Subsidies.js';
 import { SiteUpdates } from './SiteUpdates.js';
 import { Decisions } from './Decisions.js';
@@ -154,6 +155,7 @@ type View =
   | { kind: 'expenses'; tab: 'review' | 'people' | 'export' | 'settings' | null }
   | { kind: 'crm'; tab: 'deals' | 'followups' | null; accountId: string | null }
   | { kind: 'projects'; mine: boolean; projectId: string | null }
+  | { kind: 'rule'; knowledgeId: string }
   | { kind: 'siteUpdates' }
   | { kind: 'decisions'; decisionId: string | null }
   | { kind: 'members'; memberId: string | null }
@@ -188,6 +190,7 @@ function viewPath(v: View): string {
     case 'decisions': return routePath({ kind: 'decisions', decisionId: v.decisionId });
     case 'expenses': return routePath({ kind: 'expenses', tab: v.tab });
     case 'crm': return routePath({ kind: 'crm', tab: v.tab, accountId: v.accountId });
+    case 'rule': return routePath({ kind: 'rule', knowledgeId: v.knowledgeId });
     case 'projects': return routePath({ kind: 'projects', mine: v.mine, projectId: v.projectId });
     case 'accounting': return routePath({ kind: 'accounting', tab: v.tab });
     case 'soleAccounting': return routePath({ kind: 'soleAccounting', tab: v.tab });
@@ -226,6 +229,7 @@ function viewOf(r: Route): View | null {
     case 'decisions': return { kind: 'decisions', decisionId: r.decisionId };
     case 'expenses': return { kind: 'expenses', tab: r.tab };
     case 'crm': return { kind: 'crm', tab: r.tab, accountId: r.accountId };
+    case 'rule': return { kind: 'rule', knowledgeId: r.knowledgeId };
     case 'projects': return { kind: 'projects', mine: r.mine, projectId: r.projectId };
     case 'accounting': return { kind: 'accounting', tab: r.tab };
     case 'soleAccounting': return { kind: 'soleAccounting', tab: r.tab };
@@ -1077,6 +1081,12 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
                 onGo={(tab, accountId) => setView({ kind: 'crm', tab: tab === 'accounts' ? null : tab, accountId })} onOpenRun={(runId) => setView({ kind: 'run', runId })} />
             </>
           )}
+          {view.kind === 'rule' && (
+            <>
+              <ViewTitle>会社の決まり</ViewTitle>
+              <CompanyRuleReader knowledgeId={view.knowledgeId} />
+            </>
+          )}
           {view.kind === 'projects' && (
             <>
               <ViewTitle>プロジェクト管理 <HelpTip article="start-projects">やりたいことと期日を書くと、AI が節目・作業・担当・日数の案を作ります。進み具合は「書く」に打つか、秘書に「チラシは半分できた」と話せば記録し、遅れそうなら早めに知らせます。</HelpTip></ViewTitle>
@@ -1378,6 +1388,7 @@ const VIEW_LABELS: Record<string, string> = {
   expenses: '経費の精算',
   crm: '顧客管理',
   projects: 'プロジェクト管理',
+  rule: '会社の決まり',
   accounting: '法人会計',
   soleAccounting: '個人事業会計',
   subsidies: '補助金・助成金',

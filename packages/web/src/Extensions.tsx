@@ -2287,8 +2287,8 @@ function HrProposal({ settings, onApply }: { settings: HrSettings; onApply: (pat
       <div className="row wrap">
         <button className="btn ghost small" disabled={busy} onClick={() => input.current?.click()}>{busy ? '規程を読んでいます…' : '就業規則・賃金規程から設定の案を作る'}</button>
         {rules.length > 0 && (
-          <select value="" disabled={busy} aria-label="登録した社内規程から案を作る" onChange={(e) => { if (e.target.value) read(api.admin.hrProposalFromRule(e.target.value)); }}>
-            <option value="">登録した社内規程から…</option>
+          <select value="" disabled={busy} aria-label="登録した会社の決まりから案を作る" onChange={(e) => { if (e.target.value) read(api.admin.hrProposalFromRule(e.target.value)); }}>
+            <option value="">登録した会社の決まりから…</option>
             {rules.map((r) => <option key={r.id} value={r.id}>{r.title}</option>)}
           </select>
         )}

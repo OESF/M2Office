@@ -38,6 +38,7 @@ import type { ExpenseToolContext } from '../expenses/tools.js';
 import type { AccountingToolContext } from '../accounting/tools.js';
 import type { CrmToolContext } from '../crm/tools.js';
 import type { ProjectToolContext } from '../projects/tools.js';
+import type { CompanyRuleToolContext } from '../company-rules/tools.js';
 import type { MailToolContext } from '../mail/tools.js';
 import type { ReservationService } from '../reservations/service.js';
 import type { ReservationSettings } from '@m2office/shared';
@@ -238,6 +239,8 @@ export interface ToolContext {
   crm?: CrmToolContext;
   /** プロジェクト管理（内蔵の拡張。仕様書 第62章）。使えるかどうかは、ツールが呼ぶたびに確かめる。 */
   projects?: ProjectToolContext;
+  /** 会社の決まりづくり（仕様書 第63章）。下書きを扱えるのは管理者だけで、処理が確かめる。 */
+  companyRules?: CompanyRuleToolContext;
   /** サイトの更新（内蔵の拡張。仕様書 第45章）。使えるかどうかは、ツールが呼ぶたびに確かめる。 */
   siteUpdates?: SiteUpdateToolContext;
   /** 会社の見た目（仕様書 第46章）。変えられるのは管理者だけ（サービスが確かめる）。無ければ「使えない」と返す。 */

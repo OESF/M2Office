@@ -93,8 +93,10 @@ agent01.png ～ agent80.png
 | 69 | プロジェクトの相談（`projects:assist`） | プロジェクト管理 |
 | 70 | 週の報告を Chat に流す（`projects:weekly-chat`） | プロジェクト管理 |
 | 71 | 協力者に問い合わせる（`projects:partner-ask`） | プロジェクト管理 |
+| 72 | 会社の決まりづくり（`company-rules`） | 公式のカタログ |
+| 73 | 会社の決まりをメールで知らせる（`company-rules-mail`） | 公式のカタログ |
 
-**未使用: 72〜80**
+**未使用: 74〜80**
 
 ### 業務を足すとき
 

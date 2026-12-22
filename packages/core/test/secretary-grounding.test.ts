@@ -85,7 +85,7 @@ test('一般論を会社の決まりとして断定させない指示を、必�
   const persona = llm.seen[0]!.find((m) => m.role === 'system')!.content;
 
   // 見つからなかったときに、正直に言わせる
-  assert.match(persona, /社内の規程には書かれていません/);
+  assert.match(persona, /会社の決まりには書かれていません/);
   // 一般論を述べるなら、会社の決まりでないことを明示させる
   assert.match(persona, /一般的には/);
   assert.match(persona, /出典なしに会社の決まりとして断定してはいけません/);

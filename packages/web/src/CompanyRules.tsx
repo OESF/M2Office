@@ -1,0 +1,393 @@
+/**
+ * @file 会社の決まりづくりの画面（仕様書 第63章）。
+ *
+ * - {@link CompanyRules}: 管理者ページの「会社の決まり」と、セットアップウィザードの段で使う。勧める決まり・聞く・約束の確かめ・決める・知らせる
+ * - {@link CompanyRuleReader}: 従業員が、決めた決まりを読むページ（`/rules/{ID}`）
+ *
+ * 下書きは文書の前に「あなたの会社の約束になること」を見せる。長い条文を読まずに決めても、何を約束したかが分かるようにするため（第63.5節の 5）。
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  COMPANY_RULE_DOC_LABELS, COMPANY_RULE_LABELS, type CompanyRuleAnswer, type CompanyRuleDecidedView, type CompanyRuleDocKind, type CompanyRuleDraftView, type CompanyRuleField, type CompanyRuleQuestion,
+  type CompanyRuleReading, type CompanyRulesOverview,
+} from '@m2office/shared';
+import { api, describeError } from './api.js';
+
+const jstToday = () => new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
+const jstDay = (iso: string) => new Date(iso).toLocaleDateString('ja-JP', { timeZone: 'Asia/Tokyo' });
+
+/** 押している間は止め、失敗の理由を出す。 */
+function useAct() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const run = useCallback(async (f: () => Promise<unknown>) => {
+    setBusy(true);
+    setError(null);
+    try { await f(); return true; } catch (e) { setError(describeError(e, 'できませんでした')); return false; } finally { setBusy(false); }
+  }, []);
+  return { busy, run, setError, view: error ? <p className="error">{error}</p> : null };
+}
+
+/** 決まりの本文。見出し（第○条・附則・## …）を太字にし、`marks` の行に色を付ける。 */
+function RuleBody({ text, marks }: { text: string; marks?: Set<number> }) {
+  return (
+    <div className="rule-body">
+      {text.split('\n').map((line, i) => {
+        const mark = marks?.has(i) ? ' rule-new' : '';
+        if (!line.trim()) return null;
+        if (line.startsWith('## ')) return <h4 key={i} className={mark}>{line.slice(3)}</h4>;
+        if (/^第\d+条（.+）$/.test(line) || line === '附則') return <h4 key={i} className={mark}>{line}</h4>;
+        return <p key={i} className={`${/^(（\d+）|・)/.test(line) ? 'rule-item' : ''}${mark}`}>{line}</p>;
+      })}
+    </div>
+  );
+}
+
+/** 直した決まりで、いまの決まりに無い行（条の番号の違いは数えない）と、無くなった行。 */
+export function ruleChanges(before: string, after: string): { added: Set<number>; removed: string[] } {
+  const plain = (l: string) => l.replace(/^第\d+条/, '').trim();
+  // 施行日と、文書の末尾の表示は比べない（決めるたびに変わるため）
+  const main = (s: string) => s.split(/\n附則\n|\n## この文書について/)[0]!.split('\n');
+  const old = new Set(main(before).map(plain));
+  const lines = main(after);
+  const now = new Set(lines.map(plain));
+  return { added: new Set(lines.flatMap((l, i) => (plain(l) && !old.has(plain(l)) ? [i] : []))), removed: [...old].filter((l) => l && !now.has(l)) };
+}
+
+const EMPTY: CompanyRuleAnswer = { state: 'answered', picks: [], texts: {}, numbers: {} };
+
+/** 問いの欄 1 つ。 */
+function Field({ f, value, onChange }: { f: CompanyRuleField; value: CompanyRuleAnswer; onChange: (v: CompanyRuleAnswer) => void }) {
+  const id = `rule-${f.id}`;
+  return (
+    <div className="field rule-field">
+      <label htmlFor={id}>{f.label}</label>
+      {f.type === 'text' ? (
+        <input id={id} value={value.texts[f.id] ?? ''} placeholder={f.placeholder} onChange={(e) => onChange({ ...value, texts: { ...value.texts, [f.id]: e.target.value } })} />
+      ) : (
+        <span className="rule-number">
+          <input id={id} type="number" min={1} max={f.type === 'day' ? 31 : undefined} inputMode="numeric" value={value.numbers[f.id] ?? ''}
+            onChange={(e) => {
+              const { [f.id]: _old, ...numbers } = value.numbers;
+              onChange({ ...value, numbers: e.target.value === '' ? numbers : { ...numbers, [f.id]: Number(e.target.value) } });
+            }} />
+          {f.type === 'day' ? '日' : '円'}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** 問い 1 つ。選ぶか、下の欄に自由に書いて答える。 */
+function Question({ draft, onDraft }: { draft: CompanyRuleDraftView; onDraft: (d: CompanyRuleDraftView) => void }) {
+  const q = draft.question as CompanyRuleQuestion;
+  const [value, setValue] = useState<CompanyRuleAnswer>(EMPTY);
+  const [text, setText] = useState('');
+  const act = useAct();
+  const head = useRef<HTMLHeadingElement>(null);
+  // 次の問いに進んだら欄を空にし、問いの文に目線を戻す
+  const first = useRef(true);
+  useEffect(() => {
+    setValue(EMPTY);
+    setText('');
+    if (first.current) { first.current = false; return; }
+    head.current?.focus();
+  }, [q.id]);
+  const send = (answer: CompanyRuleAnswer) => void act.run(async () => onDraft(await api.companyRules.answer(draft.id, q.id, answer)));
+  const toggle = (id: string) => setValue((v) => ({ ...v, picks: q.multiple ? (v.picks.includes(id) ? v.picks.filter((p) => p !== id) : [...v.picks, id]) : [id] }));
+  const byId = (id: string) => q.allFields.find((f) => f.id === id)!;
+  return (
+    <div className="rule-question">
+      <p className="muted small">{draft.step} / {draft.total}</p>
+      <h4 ref={head} tabIndex={-1}>{q.text}</h4>
+      {q.hint && <p className="muted small">{q.hint}</p>}
+      <form onSubmit={(e) => { e.preventDefault(); send(value); }}>
+        {q.choices.length > 0 && (
+          <fieldset className="rule-choices" disabled={act.busy}>
+            <legend className="sr-only">{q.topic}</legend>
+            {q.choices.map((c) => (
+              <div key={c.id}>
+                <label className="rule-choice">
+                  <input type={q.multiple ? 'checkbox' : 'radio'} name={q.id} checked={value.picks.includes(c.id)} onChange={() => toggle(c.id)} />
+                  <span>{c.label}</span>
+                </label>
+                {value.picks.includes(c.id) && c.fields?.map((id) => <Field key={id} f={byId(id)} value={value} onChange={setValue} />)}
+              </div>
+            ))}
+          </fieldset>
+        )}
+        {q.fields.map((f) => <Field key={f.id} f={f} value={value} onChange={setValue} />)}
+        <div className="row rule-row">
+          <button className="btn" disabled={act.busy || (q.choices.length > 0 && value.picks.length === 0)}>{act.busy ? '進めています…' : '次へ'}</button>
+          <button type="button" className="btn ghost" disabled={act.busy} onClick={() => send({ ...EMPTY, state: 'undecided' })}>まだ決めていない</button>
+          <button type="button" className="btn ghost" disabled={act.busy} onClick={() => send({ ...EMPTY, state: 'omakase' })}>おまかせ</button>
+        </div>
+      </form>
+      <form className="rule-free" onSubmit={(e) => { e.preventDefault(); void act.run(async () => onDraft(await api.companyRules.answerText(draft.id, text))); }}>
+        <input value={text} aria-label="自分の言葉で答える" placeholder="自分の言葉で答える（いくつ分をまとめて書いても構いません）" onChange={(e) => setText(e.target.value)} />
+        <button className="btn ghost" disabled={act.busy || !text.trim()}>送る</button>
+      </form>
+      {act.view}
+    </div>
+  );
+}
+
+/** 答えの一覧。「答え直す」でその問いをもう一度聞く。 */
+function Answers({ draft, onDraft }: { draft: CompanyRuleDraftView; onDraft: (d: CompanyRuleDraftView) => void }) {
+  const act = useAct();
+  if (draft.answered.length === 0) return null;
+  return (
+    <details className="rule-details">
+      <summary>答えたこと <span className="muted small">{draft.answered.length} 件</span></summary>
+      <ul className="rule-answers">
+        {draft.answered.map((a) => (
+          <li key={a.question.id}>
+            <span><span className="muted small">{a.question.topic}</span><br />{a.text}</span>
+            <button type="button" className="link-btn" disabled={act.busy} onClick={() => void act.run(async () => onDraft(await api.companyRules.askAgain(draft.id, a.question.id)))}>答え直す</button>
+          </li>
+        ))}
+      </ul>
+      {act.view}
+    </details>
+  );
+}
+
+/** Word と PDF のボタン。 */
+function Files({ base, docs }: { base: (doc: CompanyRuleDocKind, format: 'pdf' | 'docx') => Promise<void>; docs: CompanyRuleDocKind[] }) {
+  const act = useAct();
+  return (
+    <>
+      <div className="row rule-row">
+        {docs.map((doc) => (
+          <span key={doc} className="rule-file">
+            <span className="small">{COMPANY_RULE_DOC_LABELS[doc]}</span>
+            <button type="button" className="btn ghost small" disabled={act.busy} onClick={() => void act.run(() => base(doc, 'pdf'))}>PDF</button>
+            <button type="button" className="btn ghost small" disabled={act.busy} onClick={() => void act.run(() => base(doc, 'docx'))}>Word</button>
+          </span>
+        ))}
+      </div>
+      {act.view}
+    </>
+  );
+}
+
+/** 聞き終えた下書き。約束になることを確かめ、直し、決める。 */
+function DraftReview({ draft, onDraft, onDecided }: { draft: CompanyRuleDraftView; onDraft: (d: CompanyRuleDraftView) => void; onDecided: (effects: string[]) => void }) {
+  const act = useAct();
+  const fix = useAct();
+  const [text, setText] = useState('');
+  const [changed, setChanged] = useState<string[]>([]);
+  const [from, setFrom] = useState(jstToday());
+  const [doc, setDoc] = useState<CompanyRuleDocKind>('main');
+  const shown = draft.docs.find((d) => d.kind === doc) ?? draft.docs[0];
+  const diff = useMemo(() => (draft.currentBody && draft.docs[0] ? ruleChanges(draft.currentBody, draft.docs[0].body) : null), [draft]);
+  const revise = () => void fix.run(async () => {
+    const r = await api.companyRules.revise(draft.id, text);
+    setText('');
+    setChanged(r.changed);
+    onDraft(r.draft);
+  });
+  return (
+    <>
+      <h4>あなたの会社の約束になること</h4>
+      <ul className="rule-promises">
+        {draft.promises.map((p, i) => <li key={i}>{p.text}{p.added && <>{' '}<span className="badge muted-badge">会社が足した文</span></>}</li>)}
+      </ul>
+      {draft.later.length > 0 && <p className="small">後で決めること: {draft.later.join('、')}</p>}
+      {draft.additions.map((a) => (
+        <div key={a.id} className="rule-addition">
+          <span><strong>{a.heading}</strong>　{a.text}{a.caution && <span className="muted small rule-caution">{a.caution}</span>}</span>
+          <button type="button" className="link-btn" disabled={fix.busy} onClick={() => void fix.run(async () => { setChanged([]); onDraft(await api.companyRules.removeAddition(draft.id, a.id)); })}>削除</button>
+        </div>
+      ))}
+      <form className="rule-free" onSubmit={(e) => { e.preventDefault(); revise(); }}>
+        <input value={text} aria-label="直したいこと" placeholder="直したいことを書く（例: 宿泊は 1 万円までにして）" onChange={(e) => setText(e.target.value)} />
+        <button className="btn ghost" disabled={fix.busy || !text.trim()}>{fix.busy ? '直しています…' : '直す'}</button>
+      </form>
+      {changed.length > 0 && <p className="ok-msg small">直しました（{changed.join('、')}）</p>}
+      {fix.view}
+      {diff && (
+        <p className="small">いまの決まりからの違い: {diff.added.size === 0 && diff.removed.length === 0 ? 'ありません' : `足すか直した行 ${diff.added.size}・無くなる行 ${diff.removed.length}`}</p>
+      )}
+      <details className="rule-details">
+        <summary>本文を読む</summary>
+        {draft.docs.length > 1 && (
+          <div className="segmented" role="group" aria-label="文書">
+            {draft.docs.map((d) => <button key={d.kind} type="button" className={shown?.kind === d.kind ? 'on' : ''} aria-pressed={shown?.kind === d.kind} onClick={() => setDoc(d.kind)}>{COMPANY_RULE_DOC_LABELS[d.kind]}</button>)}
+          </div>
+        )}
+        {shown && <RuleBody text={shown.body} marks={shown.kind === 'main' ? diff?.added : undefined} />}
+        {diff && diff.removed.length > 0 && shown?.kind === 'main' && (
+          <div className="rule-removed"><p className="small muted">無くなる行</p>{diff.removed.map((l, i) => <p key={i}>{l}</p>)}</div>
+        )}
+        <Files docs={draft.docs.map((d) => d.kind)} base={(d, format) => api.companyRules.file(draft.id, d, format)} />
+      </details>
+      <Answers draft={draft} onDraft={onDraft} />
+      {draft.problems.map((p) => <p key={p} className="error">{p}</p>)}
+      <div className="row rule-row">
+        <label className="rule-from">使い始める日 <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
+        <button type="button" className="btn" disabled={act.busy || !from || draft.problems.length > 0}
+          onClick={() => void act.run(async () => onDecided((await api.companyRules.decide(draft.id, from)).effects))}>
+          {act.busy ? '決めています…' : '会社の決まりにする'}
+        </button>
+      </div>
+      {act.view}
+    </>
+  );
+}
+
+/** 決めた決まり 1 つ。知らせる・書き出す・直す・開いた日。 */
+function Decided({ d, onChanged, onRevise, effects }: { d: CompanyRuleDecidedView; onChanged: () => Promise<void>; onRevise: () => Promise<void>; effects: string[] | null }) {
+  const act = useAct();
+  const [open, setOpen] = useState(false);
+  const [message, setMessage] = useState(d.message);
+  const [mail, setMail] = useState(false);
+  const [sent, setSent] = useState<string | null>(null);
+  const last = d.notices[0];
+  const notify = () => void act.run(async () => {
+    const r = await api.companyRules.notify(d.draftId, message, mail);
+    setSent([...(r.users ? [`${r.users} 人に知らせました`] : []), ...(r.mailRunId ? ['メールの下書きを作っています。承認トレイで確かめると送ります'] : [])].join('。'));
+    setOpen(false);
+    await onChanged();
+  });
+  return (
+    <div className="card rule-card">
+      <h3>{d.title} <span className="badge ok">決めた</span></h3>
+      <p className="muted small">第 {d.version} 版・{d.effectiveFrom} から</p>
+      {effects && <ul className="rule-promises">{effects.map((e) => <li key={e}>{e}</li>)}</ul>}
+      <div className="row rule-row">
+        <button type="button" className="btn small" aria-expanded={open} onClick={() => setOpen(!open)}>従業員に知らせる</button>
+        <a className="btn ghost small" href={`/rules/${encodeURIComponent(d.knowledgeId)}`} target="_blank" rel="noopener">読む</a>
+        <button type="button" className="btn ghost small" disabled={act.busy} onClick={() => void act.run(onRevise)}>直す</button>
+      </div>
+      {open && (
+        <div className="rule-notify">
+          <textarea rows={3} value={message} aria-label="知らせる文" onChange={(e) => setMessage(e.target.value)} />
+          {d.mailable > 0 && (
+            <label className="rule-choice"><input type="checkbox" checked={mail} onChange={(e) => setMail(e.target.checked)} /><span>アカウントの無い {d.mailable} 人にも、メールで送る（送る前に、承認トレイで確かめます）</span></label>
+          )}
+          <button type="button" className="btn small" disabled={act.busy || !message.trim()} onClick={notify}>{act.busy ? '知らせています…' : '知らせる'}</button>
+        </div>
+      )}
+      {sent && <p className="ok-msg small">{sent}</p>}
+      <Files docs={d.docs} base={(doc, format) => api.companyRules.file(d.draftId, doc, format)} />
+      {last && (
+        <details className="rule-details">
+          <summary>{jstDay(last.notifiedAt)} に知らせた <span className="muted small">開いた人 {last.people.filter((p) => p.openedAt).length} / {last.people.filter((p) => p.how === 'app').length}</span></summary>
+          <ul className="rule-answers">
+            {last.people.map((p, i) => <li key={i}><span>{p.name}</span><span className="muted small">{p.how === 'mail' ? 'メールで送った' : p.openedAt ? `${jstDay(p.openedAt)} に開いた` : 'まだ'}</span></li>)}
+          </ul>
+        </details>
+      )}
+      {act.view}
+    </div>
+  );
+}
+
+/** 働いている人の数を、1 度だけ聞く（人事の台帳が無い会社だけ）。 */
+function Headcount({ onSaved }: { onSaved: (o: CompanyRulesOverview) => void }) {
+  const [n, setN] = useState('');
+  const act = useAct();
+  return (
+    <form className="card rule-card" onSubmit={(e) => { e.preventDefault(); void act.run(async () => onSaved(await api.companyRules.settings({ headcount: Number(n) }))); }}>
+      <label htmlFor="rule-headcount">社長のほかに、何人が働いていますか（パートとアルバイトも数えます）</label>
+      <div className="row rule-row">
+        <span className="rule-number"><input id="rule-headcount" type="number" min={0} max={100000} required inputMode="numeric" value={n} onChange={(e) => setN(e.target.value)} />人</span>
+        <button className="btn small" disabled={act.busy || n === ''}>次へ</button>
+      </div>
+      {act.view}
+    </form>
+  );
+}
+
+/**
+ * 会社の決まりづくり。上から、勧める決まり（3 つまで）・下書き・決めた決まり。
+ *
+ * @param onChanged 決まりが増えたか変わったとき（呼ぶ側が一覧を読み直す）
+ * @param after 勧める決まりの下に置くもの（管理者ページでは、登録した決まりの一覧）
+ */
+export function CompanyRules({ onChanged, after }: { onChanged: () => Promise<void> | void; after?: ReactNode }) {
+  const [data, setData] = useState<CompanyRulesOverview | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [just, setJust] = useState<{ draftId: string; effects: string[] } | null>(null);
+  const act = useAct();
+  const load = useCallback(async () => setData(await api.companyRules.overview()), []);
+  useEffect(() => { void act.run(load); }, [load]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!data) return act.view ?? <p className="muted">読み込み中…</p>;
+  const put = (d: CompanyRuleDraftView) => setData((o) => o && ({ ...o, drafts: o.drafts.some((x) => x.id === d.id) ? o.drafts.map((x) => (x.id === d.id ? d : x)) : [d, ...o.drafts], recommendations: o.recommendations.filter((r) => r.kind !== d.kind), others: o.others.filter((r) => r.kind !== d.kind) }));
+  const start = async (kind: CompanyRuleDraftView['kind']) => { const d = await api.companyRules.start(kind); put(d); setOpenId(d.id); };
+  const nothing = data.recommendations.length === 0 && data.drafts.length === 0 && data.decided.length === 0;
+  return (
+    <>
+      {data.nearTen && (
+        <div className="card rule-card">
+          <p>{data.nearTen}</p>
+          <button type="button" className="btn ghost small" disabled={act.busy} onClick={() => void act.run(async () => setData(await api.companyRules.settings({ closeNearTen: true })))}>閉じる</button>
+        </div>
+      )}
+      {data.headcount === null && <Headcount onSaved={setData} />}
+      {data.recommendations.length > 0 && (
+        <section aria-label="あるとよい決まり">
+          <h3>あるとよい決まり</h3>
+          {data.recommendations.map((r) => (
+            <div key={r.id} className="card rule-card rule-recommend">
+              <span><strong>{r.label}</strong>{r.required && <>{' '}<span className="badge">法律で要る</span></>}<br /><span className="muted small">{r.reason}</span></span>
+              {r.kind ? <button type="button" className="btn small" disabled={act.busy} onClick={() => void act.run(() => start(r.kind!))}>作る</button>
+                : r.link && <a className="btn ghost small" href={r.link.url} target="_blank" rel="noopener noreferrer">{r.link.label}</a>}
+            </div>
+          ))}
+        </section>
+      )}
+      {data.drafts.map((d) => (
+        <div key={d.id} className="card rule-card">
+          <h3>{COMPANY_RULE_LABELS[d.kind]} <span className="badge muted-badge">下書き（まだ会社の決まりではありません）</span></h3>
+          {openId === d.id ? (
+            <>
+              {d.question ? <><Question draft={d} onDraft={put} /><Answers draft={d} onDraft={put} /></>
+                : <DraftReview draft={d} onDraft={put} onDecided={(effects) => { setJust({ draftId: d.id, effects }); setOpenId(null); void act.run(async () => { await load(); await onChanged(); }); }} />}
+              <div className="row rule-row">
+                <button type="button" className="btn ghost small" onClick={() => setOpenId(null)}>閉じる</button>
+                <button type="button" className="btn ghost small" disabled={act.busy} onClick={() => { if (confirm('この下書きを削除しますか')) void act.run(async () => { await api.companyRules.drop(d.id); setOpenId(null); await load(); }); }}>下書きを削除</button>
+              </div>
+            </>
+          ) : <button type="button" className="btn small" onClick={() => setOpenId(d.id)}>{d.question ? `続きから答える（残り ${d.total - d.step + 1} 問）` : '下書きを確かめる'}</button>}
+        </div>
+      ))}
+      {data.decided.map((d) => <Decided key={`${d.draftId}:${d.version}`} d={d} effects={just?.draftId === d.draftId ? just.effects : null} onChanged={load} onRevise={() => start(d.kind)} />)}
+      {data.headcount !== null && (data.others.length > 0 || (nothing && !data.notNeeded)) && (
+        <div className="row rule-row">
+          {data.others.map((o) => <button key={o.kind} type="button" className="btn ghost small" disabled={act.busy} onClick={() => void act.run(() => start(o.kind))}>{o.label}を作る</button>)}
+        </div>
+      )}
+      {!data.registered && data.drafts.length === 0 && (
+        data.notNeeded
+          ? <p className="muted small">「今は要らない」にしています　<button type="button" className="link-btn" disabled={act.busy} onClick={() => void act.run(async () => { setData(await api.companyRules.settings({ notNeeded: false })); await onChanged(); })}>元に戻す</button></p>
+          : <button type="button" className="link-btn" disabled={act.busy} onClick={() => void act.run(async () => { setData(await api.companyRules.settings({ notNeeded: true })); await onChanged(); })}>今は要らない</button>
+      )}
+      {act.view}
+      {after}
+    </>
+  );
+}
+
+/** 従業員が、決めた決まりを読むページ。開くと、開いた日が残る（「読みました」は押させない）。 */
+export function CompanyRuleReader({ knowledgeId }: { knowledgeId: string }) {
+  const [rule, setRule] = useState<CompanyRuleReading | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    setRule(null);
+    setError(null);
+    api.companyRules.read(knowledgeId).then(setRule).catch((e) => setError(describeError(e, '読み込めませんでした')));
+  }, [knowledgeId]);
+  if (error) return <p className="error">{error}</p>;
+  if (!rule) return <p className="muted">読み込み中…</p>;
+  return (
+    <article className="card rule-reader">
+      <h2>{rule.title}</h2>
+      {rule.effectiveFrom && <p className="muted small">第 {rule.version} 版・{rule.effectiveFrom} から{rule.effectiveFrom > jstToday() ? '（まだ始まっていません）' : ''}</p>}
+      <RuleBody text={rule.body} />
+      <Files docs={rule.poster ? ['main', 'poster'] : ['main']} base={(doc, format) => api.companyRules.readFile(knowledgeId, doc, format)} />
+    </article>
+  );
+}

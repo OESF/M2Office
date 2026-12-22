@@ -126,6 +126,12 @@ export interface TenantOnboarding {
   wizardDoneAt?: string | null;
   /** セットアップウィザードの「拡張機能」の段で、使う拡張機能を一度保存した日時（第 0.537.0 版）。ウィザードだけの段で、チェックリストには出さない。 */
   extensionsReviewedAt?: string | null;
+  /** 会社の決まりを「今は要らない」と選んだ日時（仕様書 第63.12節）。チェックリストの項目を済みにする。 */
+  rulesNotNeededAt?: string | null;
+  /** 社長のほかに働いている人の数（人事の台帳が無い会社に 1 度だけ聞く。仕様書 第63.4節）。 */
+  headcount?: number | null;
+  /** 「10 人に近づいた」知らせを閉じた日時（1 度だけ出す。仕様書 第63.4節）。 */
+  rulesTenSeenAt?: string | null;
 }
 
 /**

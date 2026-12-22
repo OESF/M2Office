@@ -443,6 +443,11 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `POST /v1/crm/accounts` ／ `POST …/:id/write` ／ `POST …/:id/events` ／ `POST …/:id/deals` | 手で入れる（第60.10節）: お客様を足す（同じ名前のお客様がいれば `existed: true` でそれを返す）／「書く」欄の一言を AI が出来事・商談・次にやることに振り分ける（AI が使えなければメモとして残し `read: false`）／ 出来事を足す（`visited`・`call`・`meeting`・`talk`・`memo`、日付と一言）／ 商談を足す（題名・見込みの額・時期・確度） |
 | `GET /v1/crm/deals` ／ `PATCH /v1/crm/deals/:id` | 商談（段階ごと・担当ごとの数と見込みの額。結んだプロジェクトの進み具合 `projects` は、プロジェクト管理を使えて見られるものだけ）／ 段階・額・時期・確度・結びを直す |
 | `GET /v1/crm/followups` ／ `POST …/:id/done` ／ `POST …/:id/mail` | フォロー（`all=1` で全員の分）／ 済んだ・要らない ／ 業務「フォローのメール」を始める（下書き → 承認 → 送る。動いているものがあればそれを返す） |
+| `GET /v1/company-rules/read/:knowledgeId` ／ `GET …/file?doc=&format=` | 決めた会社の決まりを読む（仕様書 第63.8節。会社の全員。区画の決まりは、入っている人だけ。ほかは 404）。開いた日を残す ／ `main`（本文）か `poster`（貼り出す知らせ）を `pdf`・`docx` で受け取る |
+| `GET /v1/company-rules` ／ `PUT /v1/company-rules/settings` | 管理者: 勧める決まり・下書き・決めた決まりと知らせの様子 ／ 働いている人の数 `headcount`・今は要らない `notNeeded`・10 人の知らせを閉じる `closeNearTen` |
+| `POST /v1/company-rules` ／ `GET` ／ `DELETE /v1/company-rules/:id` | 管理者: `kind`（`harassment`・`expense`・`approval`）の下書きを始める（作りかけがあれば続き、決めたものがあれば直し） ／ 見る ／ やめる |
+| `POST /v1/company-rules/:id/answers` ／ `DELETE …/answers/:questionId` ／ `POST …/revise` ／ `DELETE …/additions/:additionId` | 管理者: 選んだ答え（`questionId`・`answer`）か自由に書いた答え（`text`。AI が読む。読めなければ 422） ／ もう一度聞く ／ 会話で直す（`text`） ／ 会社が足した文を消す |
+| `POST /v1/company-rules/:id/decide` ／ `POST …/notify` ／ `GET …/file?doc=&format=` | 管理者: 会社の決まりにする（`effectiveFrom`。空欄などが残っていれば 409） ／ 従業員に知らせる（`message`。`mail` が真なら、アカウントの無い人へのメールを承認の後に送る） ／ 文書を受け取る |
 | `GET /v1/projects` ／ `GET /v1/projects/list` ／ `GET /v1/projects/mine` | プロジェクト管理（仕様書 第62章。使える人だけ。ほかは 403）: 担当の候補 ／ 見られるプロジェクトの一覧（気にするべき順。`closed=1` で終わったものも）／ 自分の作業（遅れ・今日・今週・待たせている）と、期日と節目をカレンダーに入れるかの答え `calendar`（`yes`・`no`。まだ聞いていなければ `null`） |
 | `PUT /v1/projects/calendar` | 自分の作業の期日と節目を、自分のカレンダーに終日の予定で入れるか（`choice` は `yes`・`no`。ほかは 400）。入れた・動かした・消した数を返す。やめると M2Office が入れた予定を消す（仕様書 第62.18.6節） |
 | `POST /v1/projects` ／ `GET` ／ `PATCH` ／ `DELETE /v1/projects/:id` | `request` があれば AI がゴールから計画の案を作る（足りなければ `questions`。答えは `answers`）、無ければ名前・期日・メンバーで作る ／ 1 件（ゴール・メンバー・作業と見込み・つながり・記録・遅れ・期日に足りない営業日）／ ゴールと設定を直す ／ 削除（直す・削除は責任者だけ。ほかは 403） |
