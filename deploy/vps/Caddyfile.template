@@ -157,6 +157,8 @@
 	}
 	handle {
 		root * {{RELEASE_DIR}}/web
+		# 会社と体験版の画面は検索に出さない（第20.4.6節）。robots.txt で読ませないと、この見出しも伝わらないので使わない。API の側のページは、それぞれが自分で決める
+		header X-Robots-Tag "noindex, nofollow"
 		@assets path /assets/*
 		header @assets Cache-Control "public, max-age=31536000, immutable"
 		# 名前に内容の印が付かないもの（ページなど）は、使う前に必ず新しいか確かめさせる。付けないと、更新の後もブラウザーが前のページを出し続ける
@@ -192,6 +194,8 @@ signup.{{BASE_DOMAIN}} {
 	}
 	handle {
 		root * {{RELEASE_DIR}}/web
+		# 申し込みの画面も検索に出さない（入口は紹介のページ）
+		header X-Robots-Tag "noindex, nofollow"
 		@assets path /assets/*
 		header @assets Cache-Control "public, max-age=31536000, immutable"
 		# 名前に内容の印が付かないもの（ページなど）は、使う前に必ず新しいか確かめさせる。付けないと、更新の後もブラウザーが前のページを出し続ける

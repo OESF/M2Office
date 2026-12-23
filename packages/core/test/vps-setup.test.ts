@@ -144,6 +144,18 @@ test('ページは使う前に新しいか確かめさせ、名前に印の付�
   }
 });
 
+test('検索に出さない: 会社・体験版・申し込みの画面だけに見出しを付け、紹介のページと API には付けない', () => {
+  const file = readFileSync(join(render('no', 'C'), 'Caddyfile'), 'utf8');
+  const site = (name: string) => { const at = file.indexOf(`\n${name} {\n`); assert.ok(at >= 0, name); return file.slice(at, file.indexOf('\n}\n', at)); };
+  const mark = '\t\theader X-Robots-Tag "noindex, nofollow"';
+  for (const name of ['*.m2office.net', 'signup.m2office.net']) {
+    const body = site(name);
+    assert.equal(body.split('X-Robots-Tag').length, 2, name);
+    assert.ok(body.slice(body.indexOf('\thandle {\n')).includes(mark), `${name}: 画面のファイルを返す段に付ける`);
+  }
+  assert.ok(!site('m2office.net, www.m2office.net').includes('X-Robots-Tag'), '紹介のページは検索に出す');
+});
+
 test('setup.sh: 公開前の確認の名前とハッシュは両方か空で、ハッシュは bcrypt の形に限る。「-」で答えを外せる', () => {
   const body = readFileSync(setup, 'utf8');
   assert.match(body, /\[ "\$reply" = - \] && reply=''/);
