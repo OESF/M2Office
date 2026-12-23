@@ -251,7 +251,7 @@ src/hr/          人事・給与（内蔵の拡張。第30章）。段 1: 置き
                  試しの計算（payroll-trial.ts）。
                  労働条件通知書（terms-notice.ts）・労務カレンダー（calendar.ts・calendar-service.ts）・ツール hr.deadlines（tools.ts。朝のブリーフが読む）、
                  規程から設定の案（rules-proposal.ts）・法令の表の見張り（law/lookup.ts の staleAt・changesBetween）。
-                 Phase 2 段 1: 賞与の計算（bonus.ts。算出率の表 law/bonus-2026.ts）・調整の行と訂正の回（payroll.ts・payroll-service.ts）。
+                 Phase 2 段 1: 賞与の計算（bonus.ts。算出率の表 law/bonus-2026.ts・law/bonus-2027.ts。源泉徴収税額表は law/tax-2026.ts・law/tax-2027.ts で、支払う日の年で選ぶ）・調整の行と訂正の回（payroll.ts・payroll-service.ts）。
                  段 2: 年末調整の計算（yea-calc.ts。年末調整の決まり law/yea-2026.ts）・申告（yea-store.ts）・年末調整の回と精算（yea-service.ts）・
                  控除証明書の読み取り（yea-certificate.ts）・源泉徴収票の PDF（withholding-pdf.ts）。
                  段 3: 社会保険の判定（social.ts。適用の決まり law/insurance-2026.ts・等級表の随時改定の特例）・届出と標準報酬月額の反映（social-service.ts）・

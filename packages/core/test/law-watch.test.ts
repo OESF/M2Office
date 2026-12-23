@@ -227,8 +227,9 @@ test('見回りは 1 つずつ。途中で止まったものは 2 時間で取�
 test('法令の表: 時期の 45 日前から更新待ち、過ぎたら遅れ。予定のままの税率も示す', () => {
   const at = (day: string, rates: TaxRateEntry[] = TAX_RATE_TABLE) => new Map(lawTableStates(LAW_BOOK, rates, day).map((t) => [t.label, t]));
   assert.equal(at('2026-11-01').get('源泉徴収税額表（月額表）')!.state, 'ok');
-  assert.deepEqual([at('2026-12-19').get('源泉徴収税額表（月額表）')!.state, at('2026-12-19').get('源泉徴収税額表（月額表）')!.dueOn], ['soon', '2027-01-01']);
-  assert.equal(at('2027-01-05').get('賞与の算出率の表')!.state, 'late');
+  assert.equal(at('2027-01-05').get('源泉徴収税額表（月額表）')!.state, 'ok', '令和9年分が入っている');
+  assert.deepEqual([at('2027-12-19').get('源泉徴収税額表（月額表）')!.state, at('2027-12-19').get('源泉徴収税額表（月額表）')!.dueOn], ['soon', '2028-01-01']);
+  assert.equal(at('2028-01-05').get('賞与の算出率の表')!.state, 'late');
   assert.equal(at('2026-12-19').get('協会けんぽの健康保険料率')!.state, 'ok');
   assert.equal(at('2027-02-01').get('協会けんぽの健康保険料率')!.state, 'soon');
   assert.equal(at('2027-09-01').get('地域別最低賃金')!.state, 'soon');

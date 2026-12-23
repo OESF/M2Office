@@ -109,7 +109,9 @@ test('知らせ: 新しい変更は 1 度だけ。送れなければ次に送り
   assert.equal(await notifyLawWatch(s.watch, s.lawStore, s.store, send, fri), false);
   assert.equal(await notifyLawWatch(s.watch, s.lawStore, s.store, send, new Date('2026-12-21T00:00:00Z')), true);
   assert.match(sent[1]!, /まだ手を付けていない変更（1 件）/);
-  assert.match(sent[1]!, /更新待ちの法令の表/);
+  // 表を足すたびに直さずに済むよう、どの表も古くなっている遠い先の月曜で確かめる
+  assert.equal(await notifyLawWatch(s.watch, s.lawStore, s.store, send, new Date('2040-01-02T00:00:00Z')), true);
+  assert.match(sent[2]!, /更新待ちの法令の表[^]*源泉徴収税額表/);
 });
 
 test('運営の AI: 鍵が無い・上限に達した・復号できないときは、わけを残して使わない', async () => {

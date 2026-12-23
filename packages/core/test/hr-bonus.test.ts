@@ -33,6 +33,19 @@ test('算出率の表: 国税庁の使用例（扶養 2 人・前月 196,616 円
   assert.equal(law.bonusRate(100000, 'ko', 0, '2025-12-10'), null, '令和7年分の表は持っていない');
 });
 
+test('算出率の表: 令和9年分の国税庁の使用例（扶養 2 人・前月 196,616 円 → 2.042%、9,564 円）と、どの年の表にも切れ目が無いこと', () => {
+  const r = law.bonusRate(196616, 'ko', 2, '2027-06-10')!;
+  assert.deepEqual([r.value.rate, Math.floor((468407 * r.value.rate) / 100), r.value.row], [2.042, 9564, '甲欄（扶養親族等 2 人）147,000 円以上 279,000 円未満']);
+  assert.deepEqual([law.bonusRate(85000, 'ko', 0, '2026-12-10')!.value.rate, law.bonusRate(85000, 'ko', 0, '2027-06-10')!.value.rate], [2.042, 0], '0% の範囲が 82,000 円から 87,000 円に広がる');
+  assert.equal(law.bonusRate(295500, 'otsu', 0, '2027-06-10')!.value.rate, 20.42, '乙欄の区切りは 296,000 円');
+  for (const t of LAW_BOOK.bonus) for (const pick of [...Array.from({ length: 8 }, (_, d) => (x: (typeof t.rows)[number]) => x.ko[d] ?? null), (x: (typeof t.rows)[number]) => x.otsu]) {
+    const ranges = t.rows.map(pick).filter((x) => x !== null);
+    assert.equal(ranges[0]![0], 0, t.version);
+    assert.equal(ranges.at(-1)![1], null, t.version);
+    ranges.forEach((x, i) => i && assert.equal(x[0], ranges[i - 1]![1], `${t.version} ${x[0]}`));
+  }
+});
+
 test('賞与: 標準賞与額に支払った月の料率を掛け、率の表で所得税を出す。住民税は引かない', () => {
   const r = calcBonus(input());
   assert.equal(amt(r, 'health'), 24625, '500,000 × 9.85% ÷ 2');

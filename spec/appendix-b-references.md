@@ -320,6 +320,8 @@ iPhone で撮った名刺の写真を渡すと、読み取って Excel に追記
 | 国税庁 福岡国税局 文書回答事例（注文請書を電磁的記録で送る場合） | 電子で渡した書類に印紙が要らないこと | https://www.nta.go.jp/about/organization/fukuoka/bunshokaito/inshi_sonota/081024/02.htm |
 | 国税庁 青色申告書の承認の申請 | 期限 | https://www.nta.go.jp/taxes/tetsuzuki/shinsei/annai/hojin/annai/1554_14.htm |
 | 国税庁 源泉所得税の改正のあらまし（2027 年からの率） | 防衛特別所得税が始まっても、合わせた率は変わらないこと | https://www.nta.go.jp/publication/pamph/pdf/0026005-024_02.pdf |
+| 国税庁 令和9年分 源泉徴収税額表（2026-08-31 公開） | 月額表・賞与の算出率の表・「税額表の使い方」の設例 | https://www.nta.go.jp/publication/pamph/gensen/zeigakuhyo2027/01.htm |
+| 国税庁 防衛特別所得税及び復興特別所得税（源泉徴収関係）Q&A（令和 8 年 5 月） | 2027 年から防衛特別所得税が 1%、復興特別所得税が 1.1% になり、合計の 2.1% は変わらないこと | https://www.nta.go.jp/publication/pamph/pdf/0026005-024_03.pdf |
 | 国税庁 電話相談センター | 番号・時間・選ぶ番号 | https://www.nta.go.jp/taxes/shiraberu/sodan/denwa-sodan/index.htm |
 | 国税庁 税の相談 | 個別の取引の照会と、文書回答手続の窓口があること（手続きの条件は、作る前に読む） | https://www.nta.go.jp/taxes/shiraberu/sodan/index.htm |
 

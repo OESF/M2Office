@@ -55,6 +55,34 @@ test('表: 源泉徴収税額表（月額表）令和8年分の設例と式', ()
   assert.equal(law.withholding(357000, 'ko', 0, '2025-12-25'), null, '令和7年分の表は持っていない');
 });
 
+test('表: 源泉徴収税額表（月額表）令和9年分の設例と式。支払う日の年で表が切り替わる', () => {
+  const tax = (amount: number, column: 'ko' | 'otsu', dependents: number, on = '2027-01-25') => law.withholding(amount, column, dependents, on)!.value.tax;
+  assert.equal(tax(356600, 'ko', 2), 6860, '国税庁の設例: 420,000 円 − 63,400 円・扶養 2 人');
+  assert.equal(tax(80750, 'otsu', 0), 2473, '国税庁の設例: 80,750 円 × 3.063%（1 円未満は切り捨て）');
+  assert.deepEqual([tax(110999, 'ko', 0), tax(111000, 'ko', 0)], [0, 140], '令和9年分の表の始まりは 111,000 円');
+  assert.equal(tax(750000, 'ko', 0), 71000 + 2042, '740,000 円の額 ＋ 超える分 × 20.42%');
+  assert.equal(tax(1715000, 'ko', 0), 121130 + Math.floor((755000 * 33.693) / 100), '上の段の区切りは 1,720,000 円（令和8年分は 1,710,000 円）');
+  assert.equal(tax(1730000, 'otsu', 0), 659300 + 4594, '乙欄 1,720,000 円の額 ＋ 超える分 × 45.945%');
+  assert.deepEqual([tax(357000, 'ko', 2, '2026-12-31'), tax(357000, 'ko', 2, '2027-01-01')], [7020, 6860], '12 月分の給与でも、1 月に支払えば令和9年分');
+  assert.equal(law.withholding(357000, 'ko', 0, '2028-01-25'), null, '令和10年分の表はまだ持っていない');
+});
+
+test('表: 税額表の形。どの年の表も行に切れ目が無く、扶養が多いほど税額が増えず、上の段とつながる', () => {
+  for (const t of LAW_BOOK.withholding) {
+    assert.equal(t.rows[0]!.min, t.below.max, t.version);
+    assert.equal(t.rows.at(-1)!.max, t.above[0]!.min, t.version);
+    assert.equal(t.otsuAbove[0]!.min, t.above[0]!.min, t.version);
+    t.rows.forEach((r, i) => {
+      if (i) assert.equal(r.min, t.rows[i - 1]!.max, `${t.version} ${r.min}`);
+      if (i) assert.ok(r.otsu >= t.rows[i - 1]!.otsu && r.ko.every((x, d) => x >= t.rows[i - 1]!.ko[d]!), `${t.version} ${r.min}: 額が増えれば税額は減らない`);
+      assert.equal(r.ko.length, 8);
+      assert.ok(r.ko.every((x, d) => d === 0 || x <= r.ko[d - 1]!), `${t.version} ${r.min}`);
+    });
+    // 段の境目で、前の段の式の答えと次の段の額が大きくずれない（1 段の読み違いに気づくため）
+    t.above.forEach((a, i) => { const p = t.above[i - 1]; if (p && ![2130000, 2170000, 2210000, 2250000].includes(a.min)) a.ko.forEach((x, d) => assert.ok(Math.abs(p.ko[d]! + ((a.min - p.min) * p.koRate) / 100 - x) <= 20, `${t.version} ${a.min} 扶養 ${d}`)); });
+  }
+});
+
 const settings: HrSettings = {
   ...DEFAULT_HR_SETTINGS, enabled: true, health: { kind: 'kyokai', prefecture: '東京都' },
   payroll: { ...DEFAULT_HR_SETTINGS.payroll, avgMonthlyHours: 170 },
@@ -90,6 +118,15 @@ test('給与: 基本給・手当・割増（家族手当は割増の基礎に入
   assert.equal(r.net, r.gross - r.deductions);
   assert.ok(!r.warnings.some((w) => w.startsWith('法令の表が照らし合わせ前')), '令和8年分の表は公式の計算例と照らし合わせてある');
   assert.ok(r.lines.find((l) => l.code === 'health')!.basis['表']);
+});
+
+test('給与: 2027 年 1 月に支払う給与は、令和9年分の税額表で計算でき、確定を止める知らせが出ない', () => {
+  const r = slip({ payMonth: '2027-01', payDate: '2027-01-25', periodEnd: '2026-12-31' });
+  const tax = r.lines.find((l) => l.code === 'income-tax')!;
+  const social = line(r, 'health') + line(r, 'child') + line(r, 'pension') + line(r, 'employment');
+  assert.equal(tax.amount, LAW_BOOK.withholding.find((t) => t.year === 2027)!.rows.find((x) => r.gross - 15000 - social >= x.min && r.gross - 15000 - social < x.max)!.ko[0]);
+  assert.match(String(tax.basis['表']), /令和9年分/);
+  assert.deepEqual(r.warnings.filter((w) => /表/.test(w)), []);
 });
 
 test('給与: 月 60 時間超・欠勤と遅刻・介護保険の年齢・資格の月・時給の人・日給の人の所定外', () => {

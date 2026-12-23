@@ -16,17 +16,19 @@ test('法令の表: 毎年変わる表が時期を過ぎても入っていなけ
   assert.deepEqual(law.staleAt('2026-10'), [], '令和8年度・令和8年分は入っている');
   const stale = law.staleAt('2027-04').map((x) => `${x.label}:${x.expectedFrom}`);
   assert.deepEqual(stale, [
-    '協会けんぽの健康保険料率:2027-03', '介護保険料率:2027-03', '子ども・子育て支援金率:2027-04', '雇用保険料率:2027-04', '源泉徴収税額表（月額表）:2027-01',
+    '協会けんぽの健康保険料率:2027-03', '介護保険料率:2027-03', '子ども・子育て支援金率:2027-04', '雇用保険料率:2027-04',
   ]);
-  assert.deepEqual(law.staleAt('2027-02').map((x) => x.label), ['源泉徴収税額表（月額表）'], '2 月は税額表だけ');
+  assert.deepEqual(law.staleAt('2027-02'), [], '令和9年分の税額表は入っている');
+  assert.ok(law.staleAt('2028-02').some((x) => x.label === '源泉徴収税額表（月額表）' && x.expectedFrom === '2028-01'), '令和10年分はまだ無い');
 });
 
 test('法令の表: これから効く版を、会社の都道府県の新旧の率とともに挙げる', () => {
   const next = new Law({ ...LAW_BOOK, health: [...LAW_BOOK.health, { ...LAW_BOOK.health[0]!, version: '協会けんぽ 令和9年度', effectiveFrom: '2027-03', prefectures: { ...LAW_BOOK.health[0]!.prefectures, 東京都: 9.91 } }] });
   const list = next.changesBetween('2027-01-01', '2027-03-31', '東京都');
-  assert.equal(list.length, 1);
+  assert.equal(list.length, 2);
   assert.equal(list[0]!.detail, '東京都 9.85% → 9.91%');
   assert.equal(list[0]!.applies, '2027 年 3 月分の保険料から');
+  assert.deepEqual([list[1]!.label, list[1]!.date, list[1]!.applies], ['源泉徴収税額表（月額表）', '2027-01-01', '2027 年 1 月に支払う給与から']);
   assert.deepEqual(next.staleAt('2027-03').map((x) => x.label).includes('協会けんぽの健康保険料率'), false);
 });
 
