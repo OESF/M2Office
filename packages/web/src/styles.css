@@ -2709,10 +2709,12 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .effect-bars i.before { background: var(--muted); opacity: .45; }
 /* 効果の推計（第6.7.12節）。業務のすぐ右に時間を置き、広い画面でも間を空けない */
 .effect-settings { max-width: 1000px; }
-.effect-group h3 { margin: 18px 0 4px; font-size: calc(14px * var(--font-scale)); }
-.effect-group:first-child h3 { margin-top: 0; }
+/* 分野の切れ目がひと目で分かるように、見出しを色の帯にし、分野の間を業務の間より広く空ける */
+.effect-group + .effect-group { margin-top: calc(28px * var(--space-scale)); }
+.effect-group h3 { margin: 0; padding: calc(8px * var(--space-scale)) calc(12px * var(--space-scale)); border-left: 4px solid var(--accent); border-radius: 4px; background: var(--accent-soft); color: var(--ink); font-size: calc(16px * var(--font-scale)); }
 .effect-group ul, .effect-within { list-style: none; margin: 0; padding: 0; }
-.effect-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 6px 20px; align-items: center; padding: 9px 0; border-top: 1px solid var(--line); }
+.effect-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 6px 20px; align-items: center; padding: 9px 12px 9px 16px; border-top: 1px solid var(--line); }
+.effect-group li:first-child { border-top: 0; }
 .effect-work { display: grid; gap: 2px; min-width: 0; }
 .effect-times { display: flex; align-items: center; gap: 8px; font-size: calc(13px * var(--font-scale)); }
 .effect-times label { white-space: nowrap; }
