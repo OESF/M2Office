@@ -14,7 +14,7 @@
 
 import { splitParts, textPartOf } from '../files/to-text.js';
 import type { PreparedCall, Tool, ToolContext } from './registry.js';
-import type { MailAttachment } from '../connectors/types.js';
+import { ConnectorUnavailableError, type MailAttachment } from '../connectors/types.js';
 import { approvedArtifact, jstDate } from './approved-artifact.js';
 import { gmailThreadUrl } from '../mail/service.js';
 import { DIRECTORY_PERSON, DRIVE_FILE, MAIL_SUMMARY, common, opt, rArr, rBool, rNum, rObj, rStr } from './returns.js';
@@ -503,7 +503,14 @@ export const driveShareCompany: Tool = {
     const source = ctx.connector.sourceFor(ctx.tenantId);
     const d = await companyDomain(ctx);
     if ('reason' in d) return { source, shared: false, available: false, reason: d.reason };
-    const res = await ctx.connector.drive.shareWithDomain(principal(ctx), { fileId: str(args['fileId']), domain: d.domain });
+    let res;
+    try {
+      res = await ctx.connector.drive.shareWithDomain(principal(ctx), { fileId: str(args['fileId']), domain: d.domain });
+    } catch (err) {
+      // AI からは会社の全員に共有できないとき（MCP）は、業務を失敗にせず、わけと代わりのやり方を返す
+      if (!(err instanceof ConnectorUnavailableError) || err.kind !== 'not-implemented') throw err;
+      return { source, shared: false, available: false, reason: err.message };
+    }
     return res
       ? { source, shared: true, ...res }
       : { source, shared: false, available: false, reason: 'M2Office で作ったファイルが見つかりません（それ以外のファイルは共有しません）' };

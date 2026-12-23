@@ -125,7 +125,7 @@ test('振り分け: rest の会社は REST だけ。mcp の会社の agent は R
     for (const op of ['list', 'search', 'create', 'get', 'post', 'share', 'download', 'freeBusy', 'complete', 'remove', 'attachment']) await ops[op]?.(P, {}, {}).catch(() => null);
   }
   assert.deepEqual(seen, [], 'agent は REST に届かない');
-  await assert.rejects(c.drive.search(P, { query: '' }), kind('not-implemented'));
+  await assert.rejects(c.tasks.list(P, {}), kind('not-implemented'));
   await c.drive.search(byPerson(P), { query: '' });
   assert.deepEqual(seen, ['drive.search']);
 });
@@ -206,12 +206,14 @@ test('予定: 時差の無い日本時間で渡し、参加者は足す人と外
   assert.equal(await new GoogleMcpConnector(none.client).calendar.cancel(P, { eventId: 'x' }), null);
 });
 
-test('まだできない送り方（添付・配信停止の印）は、落とさずに断る', async () => {
+test('できない送り方（配信停止の印・大きすぎる添付）は、落とさずに断る。添付は base64 で送る', async () => {
   const g = fakeGoogle(() => ok({}));
   const mail = new GoogleMcpConnector(g.client).mail;
-  await assert.rejects(mail.send(P, { ...MAIL, attachments: [{ name: 'a.pdf', mime: 'application/pdf', bytes: new Uint8Array(1) }] }), kind('not-implemented'));
+  await assert.rejects(mail.send(P, { ...MAIL, attachments: [{ name: 'a.pdf', mime: 'application/pdf', bytes: new Uint8Array(26 * 1024 * 1024) }] }), /添付が大きすぎる/);
   await assert.rejects(mail.send(P, { ...MAIL, listUnsubscribe: 'https://m2o.example/u' } as never), kind('not-implemented'));
   assert.equal(g.calls.length, 0);
+  await mail.send(P, { ...MAIL, attachments: [{ name: '見積.pdf', mime: 'application/pdf', bytes: new TextEncoder().encode('PDF') }] });
+  assert.deepEqual(g.calls[0]!.args['attachments'], [{ filename: '見積.pdf', mimeType: 'application/pdf', content: 'UERG' }]);
 });
 
 /** 準備の役の一式。 */

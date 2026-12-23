@@ -11,6 +11,8 @@ import { callGoogle, callGoogleLocation, downloadGoogle, type GoogleApiEndpoints
 import { markdownToDocHtml } from './doc-html.js';
 import { clearBodyRequests, docBodyRequests, fillTableRequests, findMark, type DocContent } from './doc-requests.js';
 import { SlideThemeUnavailableError } from '../../slides/theme.js';
+import { GoogleQuestionError, unlessAsked } from '../../google/agent/errors.js';
+import type { GoogleFilesIo } from './files-io.js';
 
 /** 読む中身の大きさの上限（バイト）。これを超えるものは読まない。 */
 export const DRIVE_READ_MAX_BYTES = 5 * 1024 * 1024;
@@ -27,14 +29,14 @@ const DRIVE_LARGE_UPLOAD_TIMEOUT_MS = 10 * 60 * 1000;
 /** 探すときに返す件数の上限。 */
 const SEARCH_LIMIT_MAX = 50;
 
-/** ファイルの情報のうち、使うもの。 */
 /** Google の形式を書き出す形（そのままでは取り出せないため。第10.10.8節）。 */
-const EXPORT_FILE: Record<string, string> = {
+export const EXPORT_FILE: Record<string, string> = {
   'application/vnd.google-apps.document': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   'application/vnd.google-apps.spreadsheet': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'application/vnd.google-apps.presentation': 'application/pdf',
 };
 
+/** ファイルの情報のうち、使うもの。 */
 export const FIELDS = 'id,name,mimeType,modifiedTime,webViewLink,trashed';
 
 export const MIME = {
@@ -292,19 +294,18 @@ export function googleDrive(ctx: Ctx): DriveConnector {
 /**
  * ドキュメントの接続口を作る。
  *
- * @param ctx トークンと呼び先を返す
+ * @param io Google への届け方（REST か MCP）
  */
-export function googleDocs(ctx: Ctx): DocsConnector {
-  const docsApi = (p: ConnectorPrincipal, path: string, init?: Parameters<typeof callGoogle>[4]) =>
-    callGoogle(ctx().tokens, p, 'ドキュメント', `${ctx().endpoints.docs}${path}`, init);
-  const driveApi = (p: ConnectorPrincipal, path: string, init?: Parameters<typeof callGoogle>[4]) =>
-    callGoogle(ctx().tokens, p, 'ドライブ', `${ctx().endpoints.drive}${path}`, init);
-  const content = async (p: ConnectorPrincipal, id: string, fields: string): Promise<DocContent[] | null> => {
-    const d = await docsApi(p, `/documents/${encodeURIComponent(id)}?fields=${encodeURIComponent(`body(content(${fields}))`)}`);
-    return d ? ((d['body']?.['content'] as DocContent[] | undefined) ?? []) : null;
-  };
+export function googleDocs(io: GoogleFilesIo): DocsConnector {
+  const content = (p: ConnectorPrincipal, id: string, fields: string) => io.docContent(p, id, fields);
   const batch = (p: ConnectorPrincipal, id: string, requests: Record<string, unknown>[]) =>
-    requests.length ? docsApi(p, `/documents/${encodeURIComponent(id)}:batchUpdate`, { method: 'POST', body: { requests } }) : Promise.resolve({});
+    requests.length ? io.updateDoc(p, id, requests) : Promise.resolve({});
+  /** 見える文書の情報。文書でないもの・ごみ箱のものなら `null`。 */
+  const docMeta = async (p: ConnectorPrincipal, id: string): Promise<DriveMeta | null> => {
+    if (!id.trim()) return null;
+    const f = await io.file(p, id, FIELDS);
+    return f && !f.trashed && f.mimeType === MIME.document ? f : null;
+  };
   /**
    * 本文を空にして、名前の付いたスタイルで書き入れる（第9.5.5.2節「文書のテンプレート」、ADR-0110）。表は印の段落を後から表に置き換える。
    *
@@ -332,100 +333,76 @@ export function googleDocs(ctx: Ctx): DocsConnector {
     }
     return true;
   };
+  const rewrite: DocsConnector['rewrite'] = async (p, d) => {
+    const f = await docMeta(p, d.documentId);
+    if (!f || !(await writeBody(p, d.documentId, d.body))) return null;
+    return toFile(await io.rename(p, d.documentId, d.title, FIELDS).catch(unlessAsked(null)) ?? f);
+  };
   return {
     create: async (p, d) => {
       // 本文を HTML にして取り込ませ、見出しや箇条書きをドキュメントの書式にする
-      const boundary = `m2office-${Math.random().toString(36).slice(2)}`;
-      const metadata = { name: d.title, mimeType: MIME.document, ...(d.folderId ? { parents: [d.folderId] } : {}) };
-      const body = [
-        `--${boundary}`, 'Content-Type: application/json; charset=UTF-8', '', JSON.stringify(metadata),
-        `--${boundary}`, 'Content-Type: text/html; charset=UTF-8', '', d.html ?? markdownToDocHtml(d.body),
-        `--${boundary}--`, '',
-      ].join('\r\n');
-      const res = (await callGoogle(ctx().tokens, p, 'ドキュメント', `${ctx().endpoints.driveUpload}/files?uploadType=multipart&fields=${FIELDS}`, {
-        method: 'POST', raw: { contentType: `multipart/related; boundary=${boundary}`, data: body },
-      })) as DriveMeta | null;
+      const res = await io.importHtml(p, { title: d.title, html: d.html ?? markdownToDocHtml(d.body), folderId: d.folderId });
       if (!res) throw new Error('入れるフォルダが見つかりません');
       return toFile(res);
     },
 
     append: async (p, d) => {
-      if (!d.documentId.trim()) return null;
-      const id = encodeURIComponent(d.documentId);
-      const f = (await callGoogle(ctx().tokens, p, 'ドライブ', `${ctx().endpoints.drive}/files/${id}?fields=${FIELDS}`)) as DriveMeta | null;
-      // 文書でないもの・ごみ箱のものには追記しない
-      if (!f || f.trashed || f.mimeType !== MIME.document) return null;
+      const f = await docMeta(p, d.documentId);
+      if (!f) return null;
       // 末尾に書き足す。追記の仕組みは書式を受けないため、文をそのまま入れる
-      const res = await callGoogle(ctx().tokens, p, 'ドキュメント', `${ctx().endpoints.docs}/documents/${id}:batchUpdate`, {
-        method: 'POST', body: { requests: [{ insertText: { endOfSegmentLocation: {}, text: `\n${d.text}` } }] },
-      });
+      const res = await io.updateDoc(p, d.documentId, [{ insertText: { endOfSegmentLocation: {}, text: `\n${d.text}` } }]);
       return res ? { documentId: f.id } : null;
     },
 
     replace: async (p, d) => {
-      if (!d.documentId.trim()) return null;
-      const id = encodeURIComponent(d.documentId);
-      const f = (await callGoogle(ctx().tokens, p, 'ドライブ', `${ctx().endpoints.drive}/files/${id}?fields=${FIELDS}`)) as DriveMeta | null;
-      if (!f || f.trashed || f.mimeType !== MIME.document) return null;
+      // 取り込ませ直せない口（MCP）では、本文を書き直す。URL と共有はどちらもそのまま
+      if (!io.reimportHtml) return rewrite(p, d);
+      if (!(await docMeta(p, d.documentId))) return null;
       // 本文を HTML にして、同じファイルに取り込ませ直す（URL と共有はそのまま。前の形は版の履歴に残る）
-      const boundary = `m2office-${Math.random().toString(36).slice(2)}`;
-      const body = [
-        `--${boundary}`, 'Content-Type: application/json; charset=UTF-8', '', JSON.stringify({ name: d.title }),
-        `--${boundary}`, 'Content-Type: text/html; charset=UTF-8', '', d.html ?? markdownToDocHtml(d.body),
-        `--${boundary}--`, '',
-      ].join('\r\n');
-      const res = (await callGoogle(ctx().tokens, p, 'ドキュメント', `${ctx().endpoints.driveUpload}/files/${id}?uploadType=multipart&fields=${FIELDS}`, {
-        method: 'PATCH', raw: { contentType: `multipart/related; boundary=${boundary}`, data: body },
-      })) as DriveMeta | null;
+      const res = await io.reimportHtml(p, d.documentId, { title: d.title, html: d.html ?? markdownToDocHtml(d.body) });
       return res ? toFile(res) : null;
     },
 
     inspectTemplate: async (p, id) => {
-      const f = (await driveApi(p, `/files/${encodeURIComponent(id)}?fields=${encodeURIComponent('name,mimeType,trashed,thumbnailLink')}`).catch(() => null)) as (DriveMeta & { thumbnailLink?: string }) | null;
+      const f = await io.file(p, id, 'name,mimeType,trashed,thumbnailLink').catch(unlessAsked(null));
       if (!f || f.trashed || f.mimeType !== MIME.document) return null;
       // 見本の縮小の絵。Google の縮小の絵の道（本人のトークンで読む）だけを読む
       let thumbnail: { bytes: Uint8Array; mimeType: string } | null = null;
       const link = f.thumbnailLink ?? '';
-      if (/^https:\/\/(docs\.google\.com|[a-z0-9-]+\.googleusercontent\.com)\//.test(link)) {
-        const got = await downloadGoogle(ctx().tokens, p, 'ドライブ', link, 2 * 1024 * 1024).catch(() => null);
+      if (io.picture && /^https:\/\/(docs\.google\.com|[a-z0-9-]+\.googleusercontent\.com)\//.test(link)) {
+        const got = await io.picture(p, link, 2 * 1024 * 1024).catch(() => null);
         if (got && 'bytes' in got) thumbnail = { bytes: got.bytes, mimeType: 'image/png' };
       }
       return { name: (f.name ?? '').trim() || 'テンプレート', thumbnail };
     },
 
     createFromTemplate: async (p, d) => {
-      let copied: Record<string, unknown> | null;
+      let made: DriveMeta | null;
       try {
-        copied = await driveApi(p, `/files/${encodeURIComponent(d.templateId)}/copy?fields=${FIELDS}`, { method: 'POST', body: { name: d.title } });
+        made = await io.copy(p, d.templateId, d.title, FIELDS);
       } catch (err) {
+        if (err instanceof GoogleQuestionError) throw err;
         throw new SlideThemeUnavailableError(`テンプレート「${d.templateName}」のファイルを開けませんでした（${err instanceof Error ? err.message : String(err)}）`);
       }
-      const made = copied as DriveMeta | null;
       if (!made?.id) throw new SlideThemeUnavailableError(`テンプレート「${d.templateName}」のファイルが見つかりませんでした（消されたか、共有が外れたかもしれません。選び直してください）`);
       try {
         await writeBody(p, made.id, d.body);
       } catch (err) {
+        // Google の問いで止まったときは、本人の答えのあとに続きを書くので残す
+        if (err instanceof GoogleQuestionError) throw err;
         // 書きかけを残さない（ごみ箱に移すだけ）
-        await driveApi(p, `/files/${encodeURIComponent(made.id)}`, { method: 'PATCH', body: { trashed: true } }).catch(() => null);
+        await io.trash(p, made.id).catch(() => null);
         throw new Error(`テンプレートに本文を書き入れられませんでした: ${err instanceof Error ? err.message : String(err)}`);
       }
       return toFile(made);
     },
 
-    rewrite: async (p, d) => {
-      if (!d.documentId.trim()) return null;
-      const id = encodeURIComponent(d.documentId);
-      const f = (await driveApi(p, `/files/${id}?fields=${FIELDS}`)) as DriveMeta | null;
-      if (!f || f.trashed || f.mimeType !== MIME.document) return null;
-      if (!(await writeBody(p, d.documentId, d.body))) return null;
-      const renamed = (await driveApi(p, `/files/${id}?fields=${FIELDS}`, { method: 'PATCH', body: { name: d.title } }).catch(() => null)) as DriveMeta | null;
-      return toFile(renamed ?? f);
-    },
+    rewrite,
 
     export: async (p, documentId, format) => {
       const mime = format === 'docx' ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : 'application/pdf';
       try {
-        const got = await downloadGoogle(ctx().tokens, p, 'ドライブ', `${ctx().endpoints.drive}/files/${encodeURIComponent(documentId)}/export?mimeType=${encodeURIComponent(mime)}`, EXPORT_MAX_BYTES);
+        const got = await io.exportAs(p, documentId, mime, EXPORT_MAX_BYTES);
         if (!got) return null;
         return 'tooLarge' in got ? 'too-large' : got.bytes;
       } catch (err) {

@@ -1,13 +1,17 @@
 /**
  * @file 接続口の MCP 版（仕様書 第14.3.6.5節、ADR-0199）。AI が動かす Google の読み書きを、Google の MCP の道具で行う。
  *
- * いまは土台として、メール（一覧・検索・本文・下書き・送信）と予定（一覧・作成・変更・取りやめ）だけを持つ。
+ * メール（一覧・検索・本文・下書き・送信。添付つきも）・予定（一覧・作成・変更・取りやめ）・ドライブ・文書・表・スライドを持つ。
  * ほかの操作は「まだ使えない」と断る。**REST では代わりに行わない**（仕様書 第14.3.6.1節の 2）。
  */
 
 import { GoogleMcpToolError, type GoogleMcpClient } from '../../google/agent/client.js';
 import { ConnectorUnavailableError, type CalendarEvent, type ConnectorPrincipal, type MailMessage, type MailSummary, type WorkspaceConnector } from '../types.js';
+import { googleDocs } from './drive.js';
+import { mcpDrive, mcpFilesIo } from './mcp-files.js';
 import { decodeEntities, htmlToText } from './mime.js';
+import { googleSheets } from './sheets.js';
+import { googleSlides } from './slides.js';
 
 /** 受信トレイの「メイン」（REST 版と同じ範囲）。 */
 const INBOX_MAIN = 'in:inbox category:primary';
@@ -15,6 +19,8 @@ const INBOX_MAIN = 'in:inbox category:primary';
 const THREADS_MAX = 50;
 /** 一覧と未読で続きを読む頁の上限。1 頁で 10 回ぶんの量を使う。 */
 const SEARCH_PAGES = 2;
+/** 添付の大きさの合計の上限（Google の決まり）。 */
+const ATTACHMENTS_MAX_BYTES = 25 * 1024 * 1024;
 /** 予定の続きを読む頁の上限（1 頁 250 件）。 */
 const EVENT_PAGES = 4;
 
@@ -97,7 +103,19 @@ const clamp = (limit: number | undefined, fallback: number) => Math.min(Math.max
  * Google の確かめの問いは {@link GoogleMcpClient} が例外で伝え、ここでは扱わない。
  */
 export class GoogleMcpConnector implements WorkspaceConnector {
-  constructor(private readonly client: GoogleMcpClient) {}
+  readonly drive: WorkspaceConnector['drive'];
+  readonly docs: WorkspaceConnector['docs'];
+  readonly sheets: WorkspaceConnector['sheets'];
+  readonly slides: WorkspaceConnector['slides'];
+
+  constructor(private readonly client: GoogleMcpClient) {
+    // 書式・見た目・組み立ては REST 版と同じもの。Google への届け方だけが違う
+    const io = mcpFilesIo(client);
+    this.drive = mcpDrive(client);
+    this.docs = googleDocs(io);
+    this.sheets = googleSheets(io);
+    this.slides = googleSlides(io);
+  }
 
   sourceFor(): 'google' { return 'google'; }
 
@@ -148,10 +166,14 @@ export class GoogleMcpConnector implements WorkspaceConnector {
     },
     send: async (p, mail) => {
       if (mail.listUnsubscribe) throw new ConnectorUnavailableError('not-implemented', '配信の停止の印を付けたメールは、AI のための Google のつなぎでは送れません');
-      if (mail.attachments?.length) throw new ConnectorUnavailableError('not-implemented', '添付のあるメールは、AI のための Google のつなぎでは、まだ送れません');
+      const files = mail.attachments ?? [];
+      if (files.reduce((n, a) => n + a.bytes.byteLength, 0) > ATTACHMENTS_MAX_BYTES) {
+        throw new Error('添付が大きすぎるため、送れませんでした（合わせて 25 MB まで）。Google ドライブに置いて、リンクを送ってください');
+      }
       const res = await this.client.call(p, 'gmail', 'send_message', {
         to: mail.to.map(plainAddress), cc: mail.cc.map(plainAddress), subject: mail.subject, body: mail.body,
         ...(mail.replyTo ? { replyToMessageId: mail.replyTo } : {}),
+        ...(files.length ? { attachments: files.map((a) => ({ filename: a.name, mimeType: a.mime, content: Buffer.from(a.bytes).toString('base64') })) } : {}),
       });
       return { messageId: String(res['id'] ?? ''), ...(res['threadId'] ? { threadId: String(res['threadId']) } : {}) };
     },
@@ -211,10 +233,6 @@ export class GoogleMcpConnector implements WorkspaceConnector {
 
   tasks = notYet<WorkspaceConnector['tasks']>('ToDo');
   chat = notYet<WorkspaceConnector['chat']>('Chat');
-  slides = notYet<WorkspaceConnector['slides']>('スライド');
-  drive = notYet<WorkspaceConnector['drive']>('ドライブ');
-  docs = notYet<WorkspaceConnector['docs']>('ドキュメント');
-  sheets = notYet<WorkspaceConnector['sheets']>('スプレッドシート');
   directory = notYet<WorkspaceConnector['directory']>('社内の名簿');
   meet = notYet<WorkspaceConnector['meet']>('会議の記録');
   forms = notYet<WorkspaceConnector['forms']>('フォーム');

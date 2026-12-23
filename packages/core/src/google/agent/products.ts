@@ -47,10 +47,31 @@ export const GOOGLE_MCP_PRODUCTS: Readonly<Record<GoogleMcpProduct, GoogleMcpPro
     label: 'カレンダー', service: 'calendarmcp.googleapis.com', scopes: ['calendar.calendarlist.readonly', 'calendar.events.freebusy', 'calendar.events'],
     tools: { list_events: read(), get_event: read(), create_event: write(), update_event: write(), delete_event: write() },
   },
-  drive: { label: 'ドライブ', service: 'drivemcp.googleapis.com', scopes: ['drive.file'], tools: {} },
-  docs: { label: 'ドキュメント', service: 'docsmcp.googleapis.com', scopes: ['drive.file'], tools: {} },
-  sheets: { label: 'スプレッドシート', service: 'sheetsmcp.googleapis.com', scopes: ['drive.file'], tools: {} },
-  slides: { label: 'スライド', service: 'slidesmcp.googleapis.com', scopes: ['drive.file'], tools: {} },
+  drive: {
+    label: 'ドライブ', service: 'drivemcp.googleapis.com', scopes: ['drive.file'],
+    tools: {
+      search_files: read(), get_file_metadata: read(), get_file_permissions: read(), read_file_content: read(), download_file_content: read(),
+      create_file: write(), copy_file: write(), update_file: write(), upload_file_revision: write(), trash_file: write(), share_file: write(),
+    },
+  },
+  docs: {
+    label: 'ドキュメント', service: 'docsmcp.googleapis.com', scopes: ['drive.file'],
+    tools: {
+      read_doc: read(), update_doc: write(),
+    },
+  },
+  sheets: {
+    label: 'スプレッドシート', service: 'sheetsmcp.googleapis.com', scopes: ['drive.file'],
+    tools: {
+      get_spreadsheet: read(), get_values: read(), update_spreadsheet: write(),
+    },
+  },
+  slides: {
+    label: 'スライド', service: 'slidesmcp.googleapis.com', scopes: ['drive.file'],
+    tools: {
+      read_presentation: read(), read_slide_page_thumbnail: read(), update_presentation: write(),
+    },
+  },
   tasks: { label: 'ToDo', service: 'tasksmcp.googleapis.com', scopes: ['tasks'], tools: {} },
   chat: { label: 'Chat', service: 'chatmcp.googleapis.com', scopes: ['chat.spaces.readonly', 'chat.memberships.readonly', 'chat.messages.create'], tools: {} },
   people: { label: '社内の名簿', service: 'people.googleapis.com', scopes: ['directory.readonly'], tools: {} },

@@ -16,6 +16,8 @@ import {
 } from '@m2office/shared';
 import type { Repository } from '../repository/types.js';
 import { ConnectorUnavailableError, byPerson, type ConnectorPrincipal, type DriveFile, type DrivePermission, type WorkspaceConnector } from '../connectors/types.js';
+import { unlessAsked } from '../google/agent/errors.js';
+import { rememberForResume, withoutGoogleQuestions } from '../google/agent/scope.js';
 import { HAND_EDIT_GRACE_MS } from '../slides/decks.js';
 import { jpDate, type ExportContent } from './content.js';
 import { reportDocHtml, reportPalette, reportSheetLayout, type ReportPalette } from './look.js';
@@ -167,7 +169,7 @@ export class ReportExportService {
       if (dest.kind === 'download') return await this.download(who, p, kind, id, part, req.format as 'pdf' | 'docx' | 'xlsx', content);
       // 置き場（既定か選んだフォルダ）。選んだフォルダが消えた・見られなければ既定に戻して伝える（第52.4節）
       let note: string | undefined;
-      let folder = dest.kind === 'folder' && dest.folderId ? await this.deps.connector.drive.get(p, dest.folderId).catch(() => null) : null;
+      let folder = dest.kind === 'folder' && dest.folderId ? await this.deps.connector.drive.get(p, dest.folderId).catch(unlessAsked(null)) : null;
       if (dest.kind === 'folder' && (!folder || folder.kind !== 'folder')) {
         note = '選んだフォルダが見つからないため、既定の置き場に書き出しました';
         folder = null;
@@ -212,10 +214,10 @@ export class ReportExportService {
         if (!folder) return { ok: false, error: `フォルダ「${folderName.trim()}」が見つかりません。画面の「書き出す」の横の印から「フォルダを選ぶ」で選んでください` };
       } else {
         const prefs = await this.deps.store.prefs(who.tenantId, who.userId, kind);
-        if (prefs?.destination === 'folder' && prefs.folderId) folder = await this.deps.connector.drive.get(p, prefs.folderId).catch(() => null);
+        if (prefs?.destination === 'folder' && prefs.folderId) folder = await this.deps.connector.drive.get(p, prefs.folderId).catch(unlessAsked(null));
         if (!folder) {
           const known = await this.deps.store.folder(who.tenantId, who.userId, kind);
-          folder = known ? await this.deps.connector.drive.get(p, known).catch(() => null) : null;
+          folder = known ? await this.deps.connector.drive.get(p, known).catch(unlessAsked(null)) : null;
         }
       }
       // 既定の置き場がまだ無ければ、作るのは本人のマイドライブで、共有していない（社内）
@@ -231,10 +233,10 @@ export class ReportExportService {
   private async findFolder(who: ExportViewer, p: ConnectorPrincipal, kind: ExportSourceKind, name: string): Promise<DriveFile | null> {
     const prefs = await this.deps.store.prefs(who.tenantId, who.userId, kind);
     if (prefs?.folderId && prefs.folderName === name) {
-      const f = await this.deps.connector.drive.get(p, prefs.folderId).catch(() => null);
+      const f = await this.deps.connector.drive.get(p, prefs.folderId).catch(unlessAsked(null));
       if (f?.kind === 'folder') return f;
     }
-    const hits = await this.deps.connector.drive.search(p, { query: name, limit: 20 }).catch(() => []);
+    const hits = await this.deps.connector.drive.search(p, { query: name, limit: 20 }).catch(unlessAsked<DriveFile[]>([]));
     return hits.find((f) => f.kind === 'folder' && f.name === name) ?? hits.find((f) => f.kind === 'folder' && f.name.includes(name)) ?? null;
   }
 
@@ -313,7 +315,8 @@ export class ReportExportService {
       }
       return got;
     } finally {
-      await this.deps.connector.drive.trash(p, tmp.id).catch(() => false);
+      // 変換用のファイルの片付けのために、本人に問いを出さない（片付けられなければ、ドライブに残る）
+      await withoutGoogleQuestions(() => this.deps.connector.drive.trash(p, tmp.id)).catch(() => false);
     }
   }
 
@@ -343,8 +346,9 @@ export class ReportExportService {
   /** 既定の置き場（マイドライブ／M2Office／報告の種類。Q-428）。消えていれば作り直す。 */
   private async defaultFolder(who: ExportViewer, p: ConnectorPrincipal, kind: ExportSourceKind): Promise<DriveFile> {
     const ensure = async (key: string, name: string, parentId: string | null): Promise<DriveFile> => {
-      const known = await this.deps.store.folder(who.tenantId, who.userId, key);
-      const got = known ? await this.deps.connector.drive.get(p, known).catch(() => null) : null;
+      // 作ったフォルダの番号を覚えながら次を作るので、Google の問いのあとの続きでも同じ道を通るようにする
+      const known = await rememberForResume(`export-folder:${key}`, () => this.deps.store.folder(who.tenantId, who.userId, key));
+      const got = known ? await this.deps.connector.drive.get(p, known).catch(unlessAsked(null)) : null;
       if (got && got.kind === 'folder') return got;
       const made = await this.deps.connector.drive.createFolder(p, { name, parentId });
       await this.deps.store.saveFolder(who.tenantId, who.userId, key, made.id);
@@ -357,7 +361,7 @@ export class ReportExportService {
   /** 置き場が社外に届くか（第52.5節）。 */
   private async reach(who: ExportViewer, p: ConnectorPrincipal, folder: DriveFile): Promise<ExportExternalView | null> {
     const [perms, tenant, user] = await Promise.all([
-      this.deps.connector.drive.permissions(p, folder.id).catch(() => null),
+      this.deps.connector.drive.permissions(p, folder.id).catch(unlessAsked(null)),
       Promise.resolve().then(() => this.deps.repo.findTenantById(who.tenantId)).catch(() => null),
       Promise.resolve().then(() => this.deps.repo.findUserById(who.tenantId, who.userId)).catch(() => null),
     ]);
@@ -377,7 +381,7 @@ export class ReportExportService {
     let file: DriveFile | null = null;
     let replaced = false;
     if (prev) {
-      const cur = await this.deps.connector.drive.get(p, prev.fileId).catch(() => null);
+      const cur = await this.deps.connector.drive.get(p, prev.fileId).catch(unlessAsked(null));
       if (!cur) note = '前に書き出したファイルが見つからないため、新しいファイルに書き出しました';
       else if (Date.parse(cur.modifiedAt) > Date.parse(prev.writtenAt) + HAND_EDIT_GRACE_MS) {
         note = '前のファイルに手で直した跡があったので、上書きせずに新しいファイルにしました';
@@ -396,7 +400,7 @@ export class ReportExportService {
     }
     const written = this.now().toISOString();
     // 入れ替えたあとの更新の日時を、M2Office が書いた日時として覚える（次の手直しの見分けに使う）
-    const after = await this.deps.connector.drive.get(p, file.id).catch(() => null);
+    const after = await this.deps.connector.drive.get(p, file.id).catch(unlessAsked(null));
     const writtenAt = after && Date.parse(after.modifiedAt) > Date.parse(written) ? after.modifiedAt : written;
     const record: ReportExportRecord = {
       id: replaced && prev ? prev.id : randomUUID(), tenantId: who.tenantId, userId: who.userId, sourceKind: kind, sourceId: id, part, format,

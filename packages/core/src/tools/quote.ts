@@ -17,6 +17,7 @@ import { renderPdf, renderRuledQuote, type InvoiceRow, type InvoiceStyleInput } 
 import { loadInvoiceStyle } from '../files/invoice-style.js';
 import { saveFile } from '../files/service.js';
 import type { ReturnSpec, Tool, ToolContext } from './registry.js';
+import { withoutGoogleQuestions } from '../google/agent/scope.js';
 import { common, opt, rArr, rBool, rNum, rObj, rStr } from './returns.js';
 import type { CreatedQuote } from '../sales-docs/service.js';
 import { docMarkdown } from '../sales-docs/render.js';
@@ -297,10 +298,10 @@ export const quoteCreate: Tool = {
       body: markdown, fileId: file.id, createdAt: now.toISOString(),
     });
 
-    // 本人のドライブに Google ドキュメントとしても残す（共有しない）。できなくても見積書は作れている
+    // 本人のドライブに Google ドキュメントとしても残す（共有しない）。できなくても見積書は作れているので、Google の問いでは止めない（止めると、続きで見積書をもう 1 通作る）
     let doc: { url: string | null } | { error: string };
     try {
-      const d = await ctx.connector.docs.create({ tenantId: ctx.tenantId, userId: ctx.userId }, { title: `御見積書 ${number}${to ? ` ${to}` : ''}`, body: markdown, folderId: null });
+      const d = await withoutGoogleQuestions(() => ctx.connector.docs.create({ tenantId: ctx.tenantId, userId: ctx.userId }, { title: `御見積書 ${number}${to ? ` ${to}` : ''}`, body: markdown, folderId: null }));
       doc = { url: d.url };
     } catch (err) {
       doc = { error: err instanceof Error ? err.message : 'Google ドキュメントに保存できませんでした' };
@@ -455,10 +456,10 @@ async function reportQuote(r: CreatedQuote, ctx: ToolContext) {
     id: randomUUID(), runId: ctx.runId, tenantId: ctx.tenantId, kind: 'quote', title: `${title}${d.party.name ? `（${d.party.name}）` : ''}`,
     body: [markdown, ...(r.diff.length ? ['', '前の版からの違い:', ...r.diff.map((x) => `- ${x}`)] : [])].join('\n'), fileId: d.fileId, createdAt: new Date().toISOString(),
   });
-  // 本人のドライブに Google ドキュメントとしても残す（共有しない）。できなくても見積書は作れている
+  // 本人のドライブに Google ドキュメントとしても残す（共有しない）。できなくても見積書は作れているので、Google の問いでは止めない（止めると、続きで見積書をもう 1 通作る）
   let doc: { url: string | null } | { error: string };
   try {
-    const g = await ctx.connector.docs.create({ tenantId: ctx.tenantId, userId: ctx.userId }, { title: `${title}${d.party.name ? ` ${d.party.name}` : ''}`, body: markdown, folderId: null });
+    const g = await withoutGoogleQuestions(() => ctx.connector.docs.create({ tenantId: ctx.tenantId, userId: ctx.userId }, { title: `${title}${d.party.name ? ` ${d.party.name}` : ''}`, body: markdown, folderId: null }));
     doc = { url: g.url };
   } catch (err) {
     doc = { error: err instanceof Error ? err.message : 'Google ドキュメントに保存できませんでした' };

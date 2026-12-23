@@ -16,7 +16,9 @@ import type { Tool } from './registry.js';
 import { SlidePlanError, normalizeSlidePlan, planOutline, type SlidePlan } from '../slides/plan.js';
 import { pieChartPng } from '../slides/pie.js';
 import { SlideThemeUnavailableError } from '../slides/theme.js';
+import { withoutGoogleQuestions } from '../google/agent/scope.js';
 import { HAND_EDIT_GRACE_MS } from '../slides/decks.js';
+import { swapDraft } from './doc-drafts.js';
 import { palette } from '../connectors/google/slide-infographics.js';
 import { DRAFT_SUMMARY, common, opt, rArr, rBool, rNum, rObj, rStr } from './returns.js';
 
@@ -368,19 +370,13 @@ export const slidesCreate: Tool = {
     const designName = used ? null : theme ? theme.name : (chosen.design ?? findSlideDesign(DEFAULT_SLIDE_DESIGN_ID))!.name;
     warnings.push(...(created.warnings ?? []));
     // 会社のテンプレートのものを新しいファイルに作り直したら、共有の範囲を引き継ぎ、前のファイルをごみ箱へ
-    const sharing = prev && !asNew ? prev.sharing : 'private';
-    if (prev && replaceOld && prev.presentationId !== created.presentationId) {
-      if (sharing === 'company' && ctx.slideDecks) {
-        const domain = await ctx.slideDecks.companyDomain(who);
-        if ('domain' in domain) await ctx.connector.slides.share(who, created.presentationId, domain.domain);
-        else warnings.push(domain.reason);
-      }
-      await ctx.connector.slides.trash(who, prev.presentationId).catch(() => false);
-      warnings.push('会社のテンプレートで作り直すため新しいファイルにし、前のファイルはドライブのごみ箱に移しました');
-    }
+    const swapped = prev && replaceOld && prev.presentationId !== created.presentationId
+      ? await swapDraft(ctx, prev, created.presentationId, '会社のテンプレートで作り直すため') : null;
+    if (swapped) warnings.push(...swapped.warnings);
+    const sharing = swapped?.sharing ?? (prev && !asNew ? prev.sharing : 'private');
     // 作ったものを覚える（作り直すため。第9.4.2節「作ったスライドの扱い」）
     const now = new Date().toISOString();
-    const builtAt = (await ctx.connector.slides.fileState(who, created.presentationId).catch(() => null))?.modifiedTime || now;
+    const builtAt = (await withoutGoogleQuestions(() => ctx.connector.slides.fileState(who, created.presentationId)).catch(() => null))?.modifiedTime || now;
     const request = typeof args['request'] === 'string' ? args['request'].trim().slice(0, 2000) : '';
     const deck = ctx.slideDecks ? {
       id: prev && !asNew ? prev.id : randomUUID(), kind: 'slides' as const, body: null, tenantId: ctx.tenantId, userId: ctx.userId, presentationId: created.presentationId,

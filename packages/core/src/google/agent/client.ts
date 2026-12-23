@@ -10,13 +10,21 @@
 import { ConnectorUnavailableError, type ConnectorPrincipal } from '../../connectors/types.js';
 import { GoogleQuestionError, type GoogleQuestionChoice } from './errors.js';
 import { GOOGLE_MCP_PRODUCTS, googleMcpUrl, type GoogleMcpProduct } from './products.js';
-import { googleCallHash, resumeCall } from './scope.js';
+import { googleCallHash, noteGoogleQuestion, quietGoogleQuestions, resumeCall } from './scope.js';
 
 /** 合わせている MCP の版。 */
 export const GOOGLE_MCP_PROTOCOL = '2026-07-28';
 
-/** 1 回の要求の時間の上限。 */
+/** 1 回の要求の時間の上限。ファイルの中身を送り受けするときは、長いほうを使う。 */
 const TIMEOUT_MS = 60_000;
+const FILE_TIMEOUT_MS = 10 * 60_000;
+/**
+ * 続きのために控えるファイルの中身の上限（base64 の文字数）。Google の書き出しの上限（10 MB）が入る大きさ。
+ * 書き出した PDF は、同じ文書でも作るたびに中身が変わる。控えないと、続きで別のものを置くことになり、同じ問いがくり返す。
+ */
+const KEEP_CHARS = 14 * 1024 * 1024;
+/** これより大きい要求は、ファイルの中身を送っているとみなす。 */
+const FILE_BODY_CHARS = 256 * 1024;
 /** 読み込みをやり直すまでの間。 */
 const RETRY_WAIT_MS = 1_000;
 /** 応答の大きさの上限（暴走を止めるためだけの大きさ）。 */
@@ -82,6 +90,25 @@ export class GoogleMcpClient {
    * @throws {ConnectorUnavailableError} 許可が無い・止められている・上限・届かないとき
    */
   async call(p: ConnectorPrincipal, product: GoogleMcpProduct, tool: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.run(p, product, tool, args, structured);
+  }
+
+  /**
+   * ファイルの中身を返す道具を呼ぶ。中身は文字に直した形（base64）で届く。
+   *
+   * @remarks 答えの形が Google の説明に書かれていないため、MCP の決まった形（埋め込みの資源）と、JSON の中の base64 の両方を読む。
+   * どちらでもなければ「読めませんでした」と断り、文字として扱わない
+   * @throws {GoogleQuestionError} {@link call} と同じ
+   */
+  async file(p: ConnectorPrincipal, product: GoogleMcpProduct, tool: string, args: Record<string, unknown>): Promise<Uint8Array> {
+    const got = await this.run(p, product, tool, args, (r) => ({ base64: fileBase64(r) }), FILE_TIMEOUT_MS);
+    return new Uint8Array(Buffer.from(String(got['base64']), 'base64'));
+  }
+
+  private async run(
+    p: ConnectorPrincipal, product: GoogleMcpProduct, tool: string, args: Record<string, unknown>,
+    read: (result: Record<string, unknown>, write: boolean) => Record<string, unknown>, timeoutMs?: number,
+  ): Promise<Record<string, unknown>> {
     const rule = GOOGLE_MCP_PRODUCTS[product].tools[tool];
     if (!rule) throw new Error(`Google の MCP の道具の一覧にありません: ${product} ${tool}`);
     const hash = googleCallHash(product, tool, args);
@@ -97,15 +124,23 @@ export class GoogleMcpClient {
         requestState: answer.requestState,
         inputResponses: { [CHOICE_KEY]: { action: 'accept', content: { [CHOICE_KEY]: answer.choice } } },
       } : {}),
-    }, rule);
+    }, rule, timeoutMs);
     if (result['resultType'] === 'input_required') {
       const q = questionOf(result);
       if (!q) throw new ConnectorUnavailableError('unreachable', `${GOOGLE_MCP_PRODUCTS[product].label}から、読み取れない確かめが返りました。行わずに止めました`);
-      throw new GoogleQuestionError({ product, tool, ...q, hash, done: resumed.soFar() }, rule.write);
+      const asked = new GoogleQuestionError({ product, tool, ...q, hash, done: resumed.soFar() }, rule.write);
+      const quiet = quietGoogleQuestions();
+      if (quiet) {
+        quiet();
+        throw new ConnectorUnavailableError('needs-answer', asked.message);
+      }
+      noteGoogleQuestion(asked);
+      throw asked;
     }
     if (result['isError'] === true) throw toolError(product, result);
-    const value = structured(result, rule.write);
-    resumed.finish(value);
+    const value = read(result, rule.write);
+    // 書き出しより大きな中身は、もとのファイルそのもの。続きから行うときに読み直しても変わらないので、控えない
+    if (rule.write || typeof value['base64'] !== 'string' || value['base64'].length <= KEEP_CHARS) resumed.finish(value);
     return value;
   }
 
@@ -118,7 +153,9 @@ export class GoogleMcpClient {
 
   private async request(
     p: ConnectorPrincipal, product: GoogleMcpProduct, method: string, params: Record<string, unknown>, rule: { write: boolean; weight: number },
+    timeoutMs = TIMEOUT_MS,
   ): Promise<Record<string, unknown>> {
+    const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: { ...params, _meta: META } });
     const label = GOOGLE_MCP_PRODUCTS[product].label;
     const { tokens, meter } = this.deps;
     let renewed = false;
@@ -137,8 +174,8 @@ export class GoogleMcpClient {
             authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream',
             'mcp-protocol-version': GOOGLE_MCP_PROTOCOL, 'accept-language': 'ja',
           },
-          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: { ...params, _meta: META } }),
-          signal: AbortSignal.timeout(TIMEOUT_MS),
+          body,
+          signal: AbortSignal.timeout(body.length > FILE_BODY_CHARS ? FILE_TIMEOUT_MS : timeoutMs),
         });
       } catch {
         if (!rule.write && !retried) { retried = true; await this.wait(); continue; }
@@ -218,6 +255,39 @@ function structured(result: Record<string, unknown>, write: boolean): Record<str
   } catch { /* 下で断る */ }
   if (write) return {};
   throw new ConnectorUnavailableError('unreachable', 'Google から、読み取れない形の答えが返りました');
+}
+
+/** ファイルの中身（base64）。読めない形なら例外。 */
+function fileBase64(result: Record<string, unknown>): string {
+  const unreadable = () => new ConnectorUnavailableError('unreachable', 'Google から、ファイルの中身を読み取れない形の答えが返りました');
+  const clean = (v: unknown): string | null => {
+    if (typeof v !== 'string') return null;
+    // URL 用の文字で届いても読めるようにそろえる
+    const s = v.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, '');
+    return /^[A-Za-z0-9+/]*$/.test(s) && s.length % 4 !== 1 ? s : null;
+  };
+  type Item = { type?: string; text?: string; resource?: { blob?: string; text?: string } };
+  for (const c of (result['content'] ?? []) as Item[]) {
+    if (c.type !== 'resource' || !c.resource) continue;
+    if (typeof c.resource.text === 'string') return Buffer.from(c.resource.text, 'utf8').toString('base64');
+    const blob = clean(c.resource.blob);
+    if (blob !== null) return blob;
+  }
+  let from: unknown = result['structuredContent'];
+  if (!from || typeof from !== 'object') {
+    const text = contentText(result);
+    try {
+      from = JSON.parse(text) as unknown;
+    } catch {
+      from = text ? { content: text } : null;
+    }
+  }
+  const o = (from && typeof from === 'object' ? from : {}) as Record<string, unknown>;
+  for (const key of ['content', 'base64Content', 'fileContent', 'data', 'blob']) {
+    const hit = clean(o[key]);
+    if (hit !== null) return hit;
+  }
+  throw unreadable();
 }
 
 function contentText(result: Record<string, unknown>): string {

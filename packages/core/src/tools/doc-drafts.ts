@@ -9,6 +9,8 @@
 import { randomUUID } from 'node:crypto';
 import { SLIDE_DECK_SHARING_LABEL, SLIDE_THEME_PREFIX, type SlideDeckSummary } from '@m2office/shared';
 import type { Tool, ToolContext } from './registry.js';
+import { unlessAsked } from '../google/agent/errors.js';
+import { withoutGoogleQuestions } from '../google/agent/scope.js';
 import { HAND_EDIT_GRACE_MS, draftLinks, type SlideDeck } from '../slides/decks.js';
 import { SlideThemeUnavailableError } from '../slides/theme.js';
 import { DRAFT_SUMMARY, common, rArr, rBool, rStr } from './returns.js';
@@ -47,6 +49,30 @@ export async function chooseTemplate(
   const { slides } = await ctx.repo.getTenantSettings(ctx.tenantId);
   const fallback = kind === 'sheet' ? slides.defaultSheetTemplate : slides.defaultDocTemplate;
   return { template: fallback ? await find(fallback) : null, warning };
+}
+
+/**
+ * 新しいファイルに作り直したあと、共有の範囲を引き継ぎ、前のファイルをごみ箱へ移す（文書・表・スライドで同じ）。
+ *
+ * @param why 新しいファイルにしたわけ（「…ため」）
+ * @returns 新しいファイルの共有の範囲と注意
+ * @remarks
+ * **共有を引き継げなければ「自分だけ」と記録し、前のファイルを残す**（会社の人が見られなくなるのを、黙って起こさない）。
+ * 新しいファイルはもうできているので、ここでは Google の問いで止めない。できなかったことは注意に書く
+ */
+export async function swapDraft(ctx: ToolContext, prev: SlideDeck, fileId: string, why: string): Promise<{ sharing: SlideDeck['sharing']; warnings: string[] }> {
+  const p = who(ctx);
+  const kept = `${why}新しいファイルにしました。前のファイルはドライブに残っています`;
+  return withoutGoogleQuestions(async () => {
+    if (prev.sharing === 'company' && ctx.slideDecks) {
+      const domain = await ctx.slideDecks.companyDomain(p);
+      const reason = 'reason' in domain ? domain.reason
+        : await ctx.connector.slides.share(p, fileId, domain.domain).then((ok) => (ok ? null : '新しいファイルを共有できませんでした'), (err: unknown) => (err instanceof Error ? err.message : String(err)));
+      if (reason) return { sharing: 'private', warnings: [`会社での共有を引き継げなかったため、新しいファイルは「自分だけ」です（${reason}）`, kept] };
+    }
+    const trashed = await ctx.connector.slides.trash(p, prev.presentationId).catch(() => false);
+    return { sharing: prev.sharing, warnings: [trashed || prev.presentationId.startsWith('mock-') ? `${why}新しいファイルにし、前のファイルはドライブのごみ箱に移しました` : kept] };
+  });
 }
 
 /**
@@ -98,7 +124,7 @@ export const docsDraft: Tool = {
     let replaceOld = false;
     if (prev) {
       const mock = prev.presentationId.startsWith('mock-');
-      const state = await ctx.connector.slides.fileState(p, prev.presentationId).catch(() => null);
+      const state = await ctx.connector.slides.fileState(p, prev.presentationId).catch(unlessAsked(null));
       if (!mock && (!state || state.trashed)) {
         warnings.push('前のファイルがドライブに見つからなかったため、新しいファイルに作りました');
       } else if (state && Date.parse(state.modifiedTime) > Date.parse(prev.builtAt) + HAND_EDIT_GRACE_MS) {
@@ -126,22 +152,15 @@ export const docsDraft: Tool = {
     }
     file ??= await ctx.connector.docs.create(p, { title, body: text, folderId: null });
     // テンプレートを変えて新しいファイルにしたら、共有の範囲を引き継ぎ、前のファイルをごみ箱へ
-    if (prev && replaceOld && prev.presentationId !== file.id) {
-      if (prev.sharing === 'company' && ctx.slideDecks) {
-        const domain = await ctx.slideDecks.companyDomain(p);
-        if ('domain' in domain) await ctx.connector.slides.share(p, file.id, domain.domain).catch(() => false);
-        else warnings.push(domain.reason);
-      }
-      await ctx.connector.slides.trash(p, prev.presentationId).catch(() => false);
-      warnings.push('テンプレートを変えたため新しいファイルにし、前のファイルはドライブのごみ箱に移しました');
-    }
+    const swapped = prev && replaceOld && prev.presentationId !== file.id ? await swapDraft(ctx, prev, file.id, 'テンプレートを変えたため') : null;
+    if (swapped) warnings.push(...swapped.warnings);
     const now = new Date().toISOString();
-    const builtAt = (await ctx.connector.slides.fileState(p, file.id).catch(() => null))?.modifiedTime || now;
+    const builtAt = (await withoutGoogleQuestions(() => ctx.connector.slides.fileState(p, file.id)).catch(() => null))?.modifiedTime || now;
     const keep = prev && !asNew;
     const request = str(args['request']).slice(0, 2000);
     const draft = ctx.slideDecks ? {
       id: keep ? prev.id : randomUUID(), kind: 'doc' as const, tenantId: ctx.tenantId, userId: ctx.userId, presentationId: file.id,
-      title, design: template?.name ?? null, template: null, theme: template?.id ?? null, sharing: keep ? prev.sharing : 'private' as const,
+      title, design: template?.name ?? null, template: null, theme: template?.id ?? null, sharing: swapped?.sharing ?? (keep ? prev.sharing : 'private' as const),
       request: [keep ? prev.request : '', request].filter(Boolean).join('\n直す頼み: ').slice(-4000),
       plan: null, body: text, imagePrompts: {}, runId: ctx.runId, builtAt, createdAt: keep ? prev.createdAt : now, updatedAt: now,
     } : null;

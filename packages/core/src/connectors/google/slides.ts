@@ -7,7 +7,7 @@
  * 色・字体・表紙の飾りは、組み込みのデザイン（`SLIDE_DESIGNS`。第9.4.2節「組み込みのデザイン」）で切り替える。
  */
 
-import { randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { DEFAULT_SLIDE_DESIGN_ID, findSlideDesign, type SlideDesign, type SlideRgb } from '@m2office/shared';
 import { drawInfographic, onColor, type ShapeKind, type SlideDraw, type TextStyle } from './slide-infographics.js';
 
@@ -16,10 +16,9 @@ import { TEMPLATE_FIELDS, describeTemplate, type SlidesPresentation, type Templa
 import { KEEP_PLACEHOLDERS, SlideThemeUnavailableError, THEME_FIELDS, readTheme, type ThemeLayout, type ThemeLook } from '../../slides/theme.js';
 import { ConnectorUnavailableError } from '../types.js';
 import type { ConnectorPrincipal, SlidesConnector } from '../types.js';
-import { callGoogle, downloadGoogle, type GoogleApiEndpoints, type GoogleTokenSource } from './http.js';
-
-/** 呼び出しに使うもの。接続口の組み立てより後に決まるため、呼ぶたびに引く。 */
-type Ctx = () => { tokens: GoogleTokenSource; endpoints: GoogleApiEndpoints };
+import { GoogleQuestionError, unlessAsked } from '../../google/agent/errors.js';
+import { withoutGoogleQuestions } from '../../google/agent/scope.js';
+import type { GoogleFilesIo } from './files-io.js';
 
 /** 1 インチの EMU。Slides API の長さの単位。 */
 const EMU_PER_INCH = 914_400;
@@ -496,19 +495,15 @@ export function checkTemplatePlan(plan: SlidePlan, manifest: TemplateManifest): 
 /**
  * スライドの接続口を作る。
  *
- * @param ctx トークンと呼び先を返す
+ * @param io Google への届け方（REST か MCP）
  */
-export function googleSlides(ctx: Ctx): SlidesConnector {
-  const slides = (p: ConnectorPrincipal, path: string, init?: Parameters<typeof callGoogle>[4]) =>
-    callGoogle(ctx().tokens, p, 'スライド', `${ctx().endpoints.slides}${path}`, init);
-  const drive = (p: ConnectorPrincipal, path: string, init?: Parameters<typeof callGoogle>[4]) =>
-    callGoogle(ctx().tokens, p, 'ドライブ', `${ctx().endpoints.drive}${path}`, init);
+export function googleSlides(io: GoogleFilesIo): SlidesConnector {
   const links = (id: string) => ({
     url: `https://docs.google.com/presentation/d/${id}/edit`, pptxUrl: `https://docs.google.com/presentation/d/${id}/export/pptx`,
   });
   /** 作りかけを残さない。ごみ箱に移すだけで、消しはしない（本人が戻せる）。 */
   const discard = (p: ConnectorPrincipal, id: string) =>
-    drive(p, `/files/${encodeURIComponent(id)}`, { method: 'PATCH', body: { trashed: true } }).catch(() => null);
+    io.trash(p, id).catch(() => null);
 
   /**
    * テンプレートを読む。開けなければ、標準の見た目に切り替える理由を返す。
@@ -517,54 +512,20 @@ export function googleSlides(ctx: Ctx): SlidesConnector {
    */
   const read = async (p: ConnectorPrincipal, presentationId: string, name: string): Promise<TemplateManifest | { reason: string }> => {
     try {
-      const pres = await slides(p, `/presentations/${encodeURIComponent(presentationId)}?fields=${encodeURIComponent(TEMPLATE_FIELDS)}`);
-      if (!pres) return { reason: `会社のテンプレート「${name}」が見つかりませんでした。管理者に、登録した URL を確かめてもらってください` };
+      const pres = await io.slides(p, presentationId, TEMPLATE_FIELDS);
+      if (!pres) return { reason: io.templateBlocked?.(name) ?? `会社のテンプレート「${name}」が見つかりませんでした。管理者に、登録した URL を確かめてもらってください` };
       return describeTemplate(pres as SlidesPresentation);
     } catch (err) {
       if (err instanceof ConnectorUnavailableError) {
         if (err.kind !== 'insufficient-scope') throw err;
         return { reason: `会社のテンプレート「${name}」を使う Google の許可がありません。個人設定の「Google 連携」で接続し直すと、次から会社のテンプレートで作ります` };
       }
+      if (io.templateBlocked) return { reason: io.templateBlocked(name) };
       if (/HTTP 403/.test(err instanceof Error ? err.message : '')) {
         return { reason: `会社のテンプレート「${name}」を開けませんでした。ファイルが会社の中で共有されているかを、管理者に確かめてもらってください` };
       }
       throw err;
     }
-  };
-
-  /**
-   * 画像を、本人のドライブに置いて一時的にリンクで読めるようにする（ローカルの形。Google から M2Office に届かないため。第9.4.2節「段 2」）。
-   * 貼り終えたら `done` でファイルごと消す。会社がリンクでの共有を禁じていれば、Google が断る（呼ぶ側が注意にする）。
-   */
-  const driveTempImage = (p: ConnectorPrincipal): PublishImage => async (bytes, mimeType) => {
-    const boundary = `m2office-${Math.random().toString(36).slice(2)}`;
-    const head = new TextEncoder().encode([
-      `--${boundary}`, 'Content-Type: application/json; charset=UTF-8', '', JSON.stringify({ name: 'M2Office のスライドの画像（自動で消えます）', mimeType }),
-      `--${boundary}`, `Content-Type: ${mimeType}`, '', '',
-    ].join('\r\n'));
-    const tail = new TextEncoder().encode(`\r\n--${boundary}--\r\n`);
-    const data = new Uint8Array(head.length + bytes.length + tail.length);
-    data.set(head, 0);
-    data.set(bytes, head.length);
-    data.set(tail, head.length + bytes.length);
-    const made = await callGoogle(ctx().tokens, p, 'ドライブ', `${ctx().endpoints.driveUpload}/files?uploadType=multipart&fields=id`, {
-      method: 'POST', raw: { contentType: `multipart/related; boundary=${boundary}`, data },
-    });
-    const fileId = String(made?.['id'] ?? '');
-    if (!fileId) throw new Error('画像をドライブに置けませんでした');
-    const remove = () => drive(p, `/files/${encodeURIComponent(fileId)}`, { method: 'DELETE' }).then(() => undefined).catch(() => undefined);
-    try {
-      await drive(p, `/files/${encodeURIComponent(fileId)}/permissions`, { method: 'POST', body: { type: 'anyone', role: 'reader' } });
-    } catch (err) {
-      await remove();
-      throw err;
-    }
-    // ドライブの共有のリンクは、Google の側の都合で読めない形があるため、別の形も渡す
-    return {
-      url: `https://drive.google.com/uc?export=view&id=${encodeURIComponent(fileId)}`,
-      alternates: [`https://lh3.googleusercontent.com/d/${encodeURIComponent(fileId)}`],
-      done: remove,
-    };
   };
 
   /**
@@ -585,17 +546,15 @@ export function googleSlides(ctx: Ctx): SlidesConnector {
       if (!img && !again) continue;
       const ways: PublishImage[] = !img
         ? [async () => ({ url: again!, done: async () => undefined })]
-        : publish ? [publish, driveTempImage(p)] : [driveTempImage(p)];
-      let last: unknown = null;
+        : [...(publish ? [publish] : []), ...(io.tempImage ? [io.tempImage(p)] : [])];
+      let last: unknown = ways.length ? null : new Error('画像を Google に渡す手段がありません');
       placed: for (const way of ways) {
         let handle: Awaited<ReturnType<PublishImage>> | null = null;
         try {
           handle = await way(img?.bytes ?? new Uint8Array(), img?.mimeType ?? 'image/png');
           for (const url of [handle.url, ...(handle.alternates ?? [])]) {
             try {
-              await slides(p, `/presentations/${encodeURIComponent(id)}:batchUpdate`, {
-                method: 'POST', body: { requests: [{ createImage: { objectId: pl.objectId, url, elementProperties: pl.elementProperties } }] },
-              });
+              await io.updateSlides(p, id, [{ createImage: { objectId: pl.objectId, url, elementProperties: pl.elementProperties } }]);
               last = null;
               break placed;
             } catch (err) {
@@ -617,16 +576,17 @@ export function googleSlides(ctx: Ctx): SlidesConnector {
   const writeNotes = async (p: ConnectorPrincipal, id: string, notes: Record<string, string>): Promise<string[]> => {
     if (Object.keys(notes).length === 0) return [];
     try {
-      const read = await slides(p, `/presentations/${encodeURIComponent(id)}?fields=${encodeURIComponent('slides(objectId,slideProperties(notesPage(notesProperties(speakerNotesObjectId))))')}`);
+      const read = await io.slides(p, id, 'slides(objectId,slideProperties(notesPage(notesProperties(speakerNotesObjectId))))');
       const list = (read?.['slides'] as { objectId?: string; slideProperties?: { notesPage?: { notesProperties?: { speakerNotesObjectId?: string } } } }[] | undefined) ?? [];
       const inserts = list.flatMap((sl) => {
         const notesId = sl.slideProperties?.notesPage?.notesProperties?.speakerNotesObjectId;
         const text = sl.objectId ? notes[sl.objectId] : undefined;
         return notesId && text ? [{ insertText: { objectId: notesId, text, insertionIndex: 0 } }] : [];
       });
-      if (inserts.length) await slides(p, `/presentations/${encodeURIComponent(id)}:batchUpdate`, { method: 'POST', body: { requests: inserts } });
+      if (inserts.length) await io.updateSlides(p, id, inserts);
       return [];
     } catch (err) {
+      if (err instanceof GoogleQuestionError) throw err;
       return [`発表者のメモを入れられませんでした（${err instanceof Error ? err.message : String(err)}）`];
     }
   };
@@ -640,7 +600,7 @@ export function googleSlides(ctx: Ctx): SlidesConnector {
    * @returns ページの大きさ・仮のページ・使い回す画像の URL（新しい場所の名前 → URL）。見つからなければ `null`
    */
   const clearForRebuild = async (p: ConnectorPrincipal, id: string, reuse: Record<string, string>) => {
-    const got = await slides(p, `/presentations/${encodeURIComponent(id)}?fields=${encodeURIComponent('pageSize,slides(objectId,pageElements(objectId,image(contentUrl)))')}`);
+    const got = await io.slides(p, id, 'pageSize,slides(objectId,pageElements(objectId,image(contentUrl)))');
     if (!got) return null;
     const size = got['pageSize'] as { width?: { magnitude?: number }; height?: { magnitude?: number } } | undefined;
     const list = (got['slides'] as { objectId?: string; pageElements?: { objectId?: string; image?: { contentUrl?: string } }[] }[] | undefined) ?? [];
@@ -651,11 +611,9 @@ export function googleSlides(ctx: Ctx): SlidesConnector {
       const url = urls.get(`${old}_img`);
       if (url) reused[key] = url;
     }
-    const temp = `m2tmp${randomUUID().replace(/-/g, '').slice(0, 12)}`;
-    await slides(p, `/presentations/${encodeURIComponent(id)}:batchUpdate`, {
-      method: 'POST',
-      body: { requests: [{ createSlide: { objectId: temp, insertionIndex: 0 } }, ...list.flatMap((sl) => sl.objectId ? [{ deleteObject: { objectId: sl.objectId } }] : [])] },
-    });
+    // 名前は今のページから決める（ランダムにすると、Google の問いのあとに続きから行えない）。今のページと重ならない
+    const temp = `m2tmp${createHash('sha256').update(list.map((sl) => sl.objectId).join()).digest('hex').slice(0, 12)}`;
+    await io.updateSlides(p, id, [{ createSlide: { objectId: temp, insertionIndex: 0 } }, ...list.flatMap((sl) => sl.objectId ? [{ deleteObject: { objectId: sl.objectId } }] : [])]);
     return { page: { width: size?.width?.magnitude || BASE.width, height: size?.height?.magnitude || BASE.height }, first: temp, reused };
   };
 
@@ -664,13 +622,14 @@ export function googleSlides(ctx: Ctx): SlidesConnector {
    * 開けなければ {@link SlideThemeUnavailableError}（本人がまだ選んでいない会社のテーマ・共有が外れた・消された）。
    */
   const copyTheme = async (p: ConnectorPrincipal, theme: { presentationId: string; name: string }, title: string): Promise<string> => {
-    let copied: Record<string, unknown> | null;
+    let copied: { id?: string } | null;
     try {
-      copied = await drive(p, `/files/${encodeURIComponent(theme.presentationId)}/copy?fields=id`, { method: 'POST', body: { name: title } });
+      copied = await io.copy(p, theme.presentationId, title, 'id');
     } catch (err) {
+      if (err instanceof GoogleQuestionError) throw err;
       throw new SlideThemeUnavailableError(`テーマ「${theme.name}」のファイルを開けませんでした（${err instanceof Error ? err.message : String(err)}）`);
     }
-    const id = String(copied?.['id'] ?? '');
+    const id = copied?.id ?? '';
     if (!id) throw new SlideThemeUnavailableError(`テーマ「${theme.name}」のファイルが見つかりませんでした（消されたか、共有が外れたかもしれません。選び直してください）`);
     return id;
   };
@@ -689,7 +648,7 @@ export function googleSlides(ctx: Ctx): SlidesConnector {
     const fresh = !input.rebuild && !!target;
     let look: ThemeLook | undefined;
     if (input.theme && target) {
-      const pres = await slides(p, `/presentations/${encodeURIComponent(target)}?fields=${encodeURIComponent(THEME_FIELDS)}`).catch(() => null);
+      const pres = await io.slides(p, target, THEME_FIELDS).catch(unlessAsked(null));
       if (!pres) {
         if (fresh) await discard(p, target);
         throw new SlideThemeUnavailableError(`テーマ「${input.theme.name}」を読めませんでした`);
@@ -705,9 +664,9 @@ export function googleSlides(ctx: Ctx): SlidesConnector {
       id = target!;
       ({ page, first, reused } = cleared);
       // ファイルの名前も題名に合わせる
-      if (!fresh) await drive(p, `/files/${encodeURIComponent(id)}`, { method: 'PATCH', body: { name: input.title } }).catch(() => null);
+      if (!fresh) await io.rename(p, id, input.title).catch(unlessAsked(null));
     } else {
-      const made = await slides(p, '/presentations', { method: 'POST', body: { title: input.title } });
+      const made = await io.newSlides(p, input.title);
       id = String(made?.['presentationId'] ?? '');
       if (!id) throw new Error('スライドを作れませんでした');
       const size = made?.['pageSize'] as { width?: { magnitude?: number }; height?: { magnitude?: number } } | undefined;
@@ -719,15 +678,18 @@ export function googleSlides(ctx: Ctx): SlidesConnector {
       images: new Set([...Object.keys(input.images ?? {}), ...Object.keys(reused)]),
     });
     try {
-      await slides(p, `/presentations/${encodeURIComponent(id)}:batchUpdate`, { method: 'POST', body: { requests } });
+      await io.updateSlides(p, id, requests);
     } catch (err) {
+      // Google の問いで止まったときは、本人の答えのあとに続きを書くので残す
+      if (err instanceof GoogleQuestionError) throw err;
       // 作り直しでは本人のファイルなので消さない（Google スライドの版の履歴から前の形に戻せる）
       if (!cleared || fresh) await discard(p, id);
       throw new Error(`スライドを組み立てられませんでした: ${err instanceof Error ? err.message : String(err)}${cleared && !fresh ? '（前の形は Google スライドの版の履歴から戻せます）' : ''}`);
     }
     // 発表者のメモと画像（第9.4.2節「段 2」）。入れられなくてもスライドは残す
     warnings.push(...await writeNotes(p, id, notes));
-    if (placements.length) warnings.push(...await placeImages(p, id, placements, input.images ?? {}, input.publishImage, reused));
+    // 画像の URL は使い捨てで、続きから行うと変わる。飾りなので、Google が確かめを求めたら貼らずに注意にする
+    if (placements.length) warnings.push(...await withoutGoogleQuestions(() => placeImages(p, id, placements, input.images ?? {}, input.publishImage, reused)));
     return { presentationId: id, ...links(id), templateApplied: false, pages, warnings };
   };
 
@@ -738,37 +700,22 @@ export function googleSlides(ctx: Ctx): SlidesConnector {
     },
 
     fileState: async (p, id) => {
-      const got = await drive(p, `/files/${encodeURIComponent(id)}?fields=modifiedTime,trashed`);
-      return got ? { modifiedTime: String(got['modifiedTime'] ?? ''), trashed: got['trashed'] === true } : null;
+      const got = await io.file(p, id, 'modifiedTime,trashed');
+      return got ? { modifiedTime: String(got.modifiedTime ?? ''), trashed: got.trashed === true } : null;
     },
 
-    share: async (p, id, domain) => {
-      const list = await drive(p, `/files/${encodeURIComponent(id)}/permissions?fields=${encodeURIComponent('permissions(id,type,domain)')}`);
-      if (!list) return false;
-      const current = ((list['permissions'] as { id?: string; type?: string; domain?: string }[] | undefined) ?? []).filter((x) => x.type === 'domain');
-      // 決めたドメイン以外の会社の共有は外す（ほかのドメインに出さない）
-      for (const x of current) {
-        if (x.id && x.domain !== domain) await drive(p, `/files/${encodeURIComponent(id)}/permissions/${encodeURIComponent(x.id)}`, { method: 'DELETE' });
-      }
-      if (domain && !current.some((x) => x.domain === domain)) {
-        await drive(p, `/files/${encodeURIComponent(id)}/permissions?sendNotificationEmail=false`, {
-          method: 'POST', body: { type: 'domain', domain, role: 'reader', allowFileDiscovery: false },
-        });
-      }
-      return true;
-    },
+    share: (p, id, domain) => io.setDomain(p, id, domain),
 
-    trash: async (p, id) => !!(await drive(p, `/files/${encodeURIComponent(id)}`, { method: 'PATCH', body: { trashed: true } })),
+    trash: async (p, id) => io.trash(p, id),
 
     inspectTheme: async (p, id) => {
-      const got = await slides(p, `/presentations/${encodeURIComponent(id)}?fields=${encodeURIComponent('title,slides(objectId),layouts(objectId)')}`).catch(() => null);
+      const got = await io.slides(p, id, 'title,slides(objectId),layouts(objectId)').catch(unlessAsked(null));
       if (!got) return null;
       const first = (got['slides'] as { objectId?: string }[] | undefined)?.[0]?.objectId ?? (got['layouts'] as { objectId?: string }[] | undefined)?.[0]?.objectId;
       let thumbnail: { bytes: Uint8Array; mimeType: string } | null = null;
       if (first) {
         // 見本の縮小の絵。Google が出す絵の URL（しばらく有効）を読み、M2Office が持つ
-        const t = await slides(p, `/presentations/${encodeURIComponent(id)}/pages/${encodeURIComponent(first)}/thumbnail?thumbnailProperties.mimeType=PNG&thumbnailProperties.thumbnailSize=SMALL`).catch(() => null);
-        const url = typeof t?.['contentUrl'] === 'string' ? t['contentUrl'] : '';
+        const url = await io.pagePicture(p, id, first).catch(() => null) ?? '';
         if (/^https:\/\/[a-z0-9.-]+\.(googleusercontent|google)\.com\//.test(url)) {
           const res = await fetch(url).catch(() => null);
           const buf = res?.ok ? new Uint8Array(await res.arrayBuffer()) : null;
@@ -780,7 +727,7 @@ export function googleSlides(ctx: Ctx): SlidesConnector {
 
     exportPptx: async (p, id) => {
       try {
-        const got = await downloadGoogle(ctx().tokens, p, 'ドライブ', `${ctx().endpoints.drive}/files/${encodeURIComponent(id)}/export?mimeType=${encodeURIComponent(PPTX_MIME)}`, PPTX_MAX_BYTES);
+        const got = await io.exportAs(p, id, PPTX_MIME, PPTX_MAX_BYTES);
         if (!got) return null;
         return 'tooLarge' in got ? 'too-large' : got.bytes;
       } catch (err) {
@@ -806,14 +753,14 @@ export function googleSlides(ctx: Ctx): SlidesConnector {
       }
 
       // 本人のドライブにテンプレートを複製し、複製したものを読み直す（ID は複製先のものを使う）
-      const copied = await drive(p, `/files/${encodeURIComponent(t.presentationId)}/copy?fields=id`, { method: 'POST', body: { name: input.title } });
-      const id = String(copied?.['id'] ?? '');
+      const copied = await io.copy(p, t.presentationId, input.title, 'id');
+      const id = copied?.id ?? '';
       if (!id) return fallback(`会社のテンプレート「${t.name}」を複製できなかったため、標準の見た目で作りました`);
       try {
-        const deck = describeTemplate((await slides(p, `/presentations/${encodeURIComponent(id)}?fields=${encodeURIComponent(TEMPLATE_FIELDS)}`)) as SlidesPresentation);
+        const deck = describeTemplate((await io.slides(p, id, TEMPLATE_FIELDS)) as SlidesPresentation);
         checkTemplatePlan(input.plan, deck);
         const { requests, warnings } = templateRequests(input.plan, deck, { ...input.deckDefaults, ...input.plan.deck });
-        await slides(p, `/presentations/${encodeURIComponent(id)}:batchUpdate`, { method: 'POST', body: { requests } });
+        await io.updateSlides(p, id, requests);
         // 発表者のメモ（各ページの話す内容）と、出典（見た目を崩さないよう最後のページのメモの後ろに書く。第9.4.2節「段 2」）
         const tplNotes: Record<string, string> = {};
         input.plan.slides.forEach((sl, i) => { if (sl.notes) tplNotes[`m2tpl${i + 1}`] = sl.notes; });
@@ -826,6 +773,7 @@ export function googleSlides(ctx: Ctx): SlidesConnector {
         const noteWarnings = await writeNotes(p, id, tplNotes);
         return { presentationId: id, ...links(id), templateApplied: true, pages: input.plan.slides.length, warnings: [...got.warnings, ...warnings, ...noteWarnings] };
       } catch (err) {
+        if (err instanceof GoogleQuestionError) throw err;
         await discard(p, id);
         if (err instanceof SlidePlanError) throw err;
         throw new Error(`スライドを組み立てられませんでした: ${err instanceof Error ? err.message : String(err)}`);

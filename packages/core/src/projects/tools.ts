@@ -13,6 +13,7 @@ import type { Tool, ToolContext } from '../tools/registry.js';
 import { common, opt, rArr, rBool, rNum, rObj, rStr } from '../tools/returns.js';
 import { loadFile, saveFile } from '../files/service.js';
 import { readSheet } from '../files/sheet.js';
+import { unlessAsked } from '../google/agent/errors.js';
 import { delayLine, projectPath, type MyTask, type ProjectService } from './service.js';
 
 /** ツールに渡すプロジェクト管理の文脈。 */
@@ -906,7 +907,7 @@ export const projectImport: Tool = {
       rows = (await readSheet(f.bytes, f.meta.kind, { maxRows: 2000 })).rows;
       fileName = f.meta.name;
     } else if (sheetId) {
-      const got = await ctx.connector.sheets.read({ tenantId: ctx.tenantId, userId: ctx.userId }, { spreadsheetId: sheetId, maxRows: 2000 }).catch(() => null);
+      const got = await ctx.connector.sheets.read({ tenantId: ctx.tenantId, userId: ctx.userId }, { spreadsheetId: sheetId, maxRows: 2000 }).catch(unlessAsked(null));
       if (!got) return { available: false, reason: 'スプレッドシートを開けませんでした。M2Office から開けるように、ファイルを選び直してください' };
       rows = got.values;
       fileName = got.file.name;

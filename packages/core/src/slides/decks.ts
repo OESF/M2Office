@@ -9,7 +9,7 @@
 
 import type pg from 'pg';
 import type { SlideDeckFormat, SlideDeckKind, SlideDeckSharing, SlideDeckSummary } from '@m2office/shared';
-import type { WorkspaceConnector } from '../connectors/types.js';
+import { ConnectorUnavailableError, type WorkspaceConnector } from '../connectors/types.js';
 import type { Repository } from '../repository/types.js';
 import { createPool } from '../repository/pool.js';
 import type { SlidePlan } from './plan.js';
@@ -344,7 +344,14 @@ export class SlideDeckService {
       if ('reason' in got) return { error: got.reason };
       domain = got.domain;
     }
-    const ok = await this.deps.connector.slides.share(viewer, d.presentationId, domain);
+    let ok: boolean;
+    try {
+      ok = await this.deps.connector.slides.share(viewer, d.presentationId, domain);
+    } catch (err) {
+      // AI からは切り替えられないとき（MCP）は、わけと代わりのやり方を返す
+      if (err instanceof ConnectorUnavailableError && err.kind === 'not-implemented') return { error: err.message };
+      throw err;
+    }
     if (!ok) return { error: 'ファイルがドライブに見つかりませんでした（ドライブで削除されたかもしれません）' };
     const next = { ...d, sharing, updatedAt: new Date().toISOString() };
     await this.deps.store.save(next);

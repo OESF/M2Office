@@ -25,7 +25,7 @@ export interface GoogleQuestion {
   requestState: string;
   /** 道具と引数のしるし。 */
   hash: string;
-  /** 同じ操作の中で、ここまでに済ませた書き込み。 */
+  /** 同じ操作の中で、ここまでに済ませた呼び出し（書いたものと、その元になった読み取り）。 */
   done: DoneGoogleCall[];
 }
 
@@ -43,4 +43,16 @@ export class GoogleQuestionError extends ConnectorUnavailableError {
       : '会社の Google の設定が、社外の人からのデータを読む前に確かめることになっているため、読めませんでした。管理者に、Google の管理コンソールの「AI とエージェント」の設定を見直すよう伝えてください');
     this.name = 'GoogleQuestionError';
   }
+}
+
+/**
+ * 失敗を受け流して、代わりの値で続ける。**Google の問いだけは受け流さない**（本人に届かなくなり、できたように見えるため）。
+ *
+ * @example `await connector.slides.fileState(p, id).catch(unlessAsked(null))`
+ */
+export function unlessAsked<T>(value: T): (err: unknown) => T {
+  return (err) => {
+    if (err instanceof GoogleQuestionError) throw err;
+    return value;
+  };
 }

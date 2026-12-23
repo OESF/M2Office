@@ -87,6 +87,6 @@ export class GoogleQuestions {
 
   /** 済ませた書き込みがあるか（「許可しない」で止めたときに、前の操作は済んでいることを伝えるため）。 */
   partlyDone(q: StoredGoogleQuestion): boolean {
-    return (JSON.parse(this.deps.box.decrypt(q.stateEnc)) as HeldState).done.length > 0;
+    return (JSON.parse(this.deps.box.decrypt(q.stateEnc)) as HeldState).done.some((d) => d.write);
   }
 }

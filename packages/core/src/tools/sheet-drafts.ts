@@ -9,9 +9,11 @@
 import { randomUUID } from 'node:crypto';
 import { SLIDE_DECK_SHARING_LABEL, type SlideDeckSummary } from '@m2office/shared';
 import type { Tool, ToolContext } from './registry.js';
+import { unlessAsked } from '../google/agent/errors.js';
+import { withoutGoogleQuestions } from '../google/agent/scope.js';
 import { HAND_EDIT_GRACE_MS, draftLinks } from '../slides/decks.js';
 import { SlideThemeUnavailableError } from '../slides/theme.js';
-import { STANDARD, chooseTemplate } from './doc-drafts.js';
+import { STANDARD, chooseTemplate, swapDraft } from './doc-drafts.js';
 import { DRAFT_SUMMARY, common, rArr, rBool, rNum, rStr } from './returns.js';
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
@@ -77,7 +79,7 @@ export const sheetsDraft: Tool = {
     let replaceOld = false;
     if (prev) {
       const mock = prev.presentationId.startsWith('mock-');
-      const state = await ctx.connector.slides.fileState(p, prev.presentationId).catch(() => null);
+      const state = await ctx.connector.slides.fileState(p, prev.presentationId).catch(unlessAsked(null));
       if (!mock && (!state || state.trashed)) {
         warnings.push('前のファイルがドライブに見つからなかったため、新しいファイルに作りました');
       } else if (state && Date.parse(state.modifiedTime) > Date.parse(prev.builtAt) + HAND_EDIT_GRACE_MS) {
@@ -102,22 +104,15 @@ export const sheetsDraft: Tool = {
     }
     file ??= await ctx.connector.sheets.create(p, { title, columns, rows, folderId: null });
     // テンプレートを変えて新しいファイルにしたら、共有の範囲を引き継ぎ、前のファイルをごみ箱へ
-    if (prev && replaceOld && prev.presentationId !== file.id) {
-      if (prev.sharing === 'company' && ctx.slideDecks) {
-        const domain = await ctx.slideDecks.companyDomain(p);
-        if ('domain' in domain) await ctx.connector.slides.share(p, file.id, domain.domain).catch(() => false);
-        else warnings.push(domain.reason);
-      }
-      await ctx.connector.slides.trash(p, prev.presentationId).catch(() => false);
-      warnings.push('テンプレートを変えたため新しいファイルにし、前のファイルはドライブのごみ箱に移しました');
-    }
+    const swapped = prev && replaceOld && prev.presentationId !== file.id ? await swapDraft(ctx, prev, file.id, 'テンプレートを変えたため') : null;
+    if (swapped) warnings.push(...swapped.warnings);
     const now = new Date().toISOString();
-    const builtAt = (await ctx.connector.slides.fileState(p, file.id).catch(() => null))?.modifiedTime || now;
+    const builtAt = (await withoutGoogleQuestions(() => ctx.connector.slides.fileState(p, file.id)).catch(() => null))?.modifiedTime || now;
     const keep = prev && !asNew;
     const request = str(args['request']).slice(0, 2000);
     const draft = ctx.slideDecks ? {
       id: keep ? prev.id : randomUUID(), kind: 'sheet' as const, tenantId: ctx.tenantId, userId: ctx.userId, presentationId: file.id,
-      title, design: template?.name ?? null, template: null, theme: template?.id ?? null, sharing: keep ? prev.sharing : 'private' as const,
+      title, design: template?.name ?? null, template: null, theme: template?.id ?? null, sharing: swapped?.sharing ?? (keep ? prev.sharing : 'private' as const),
       request: [keep ? prev.request : '', request].filter(Boolean).join('\n直す頼み: ').slice(-4000),
       plan: null, body: null, table: { columns, rows }, imagePrompts: {}, runId: ctx.runId, builtAt, createdAt: keep ? prev.createdAt : now, updatedAt: now,
     } : null;

@@ -17,6 +17,7 @@ import { buildRawMessage, decodeEntities, decodeHeaderWords, extractBody, extrac
 import { externalOf, pickSpace, spaceIdOf, toChatText } from './chat.js';
 import { googleDocs, googleDrive } from './drive.js';
 import { googleSheets } from './sheets.js';
+import { restFilesIo } from './files-io.js';
 import { googleSlides } from './slides.js';
 import { googleContacts } from './people.js';
 import { googleMeet } from './meet.js';
@@ -607,12 +608,13 @@ export class GoogleWorkspaceConnector implements WorkspaceConnector {
 
   // ─── ドライブ・ドキュメント（仕様書 第14.3.4節「ドライブ」「ドキュメント」） ─────
   // トークンは組み立てのあとに決まるため、呼ぶたびに引く
+  private readonly files = restFilesIo(() => ({ tokens: this.tokens, endpoints: this.endpoints }));
   drive = googleDrive(() => ({ tokens: this.tokens, endpoints: this.endpoints }));
-  docs = googleDocs(() => ({ tokens: this.tokens, endpoints: this.endpoints }));
+  docs = googleDocs(this.files);
   // スプレッドシート（仕様書 第14.3.4節「スプレッドシート」）。値は式として読ませない
-  sheets = googleSheets(() => ({ tokens: this.tokens, endpoints: this.endpoints }));
+  sheets = googleSheets(this.files);
   // スライド（仕様書 第9.4.2節「標準の見た目」）。テンプレートのファイルを使わずに組み立てる
-  slides = googleSlides(() => ({ tokens: this.tokens, endpoints: this.endpoints }));
+  slides = googleSlides(this.files);
   // 本人の Google の連絡先（仕様書 第27.15節）。M2Office が入れたものだけを扱う
   contacts = googleContacts(() => ({ tokens: this.tokens, endpoints: this.endpoints }));
   // Meet（仕様書 第14.3.4節「Meet」・第9.5.2.1節）。会議の記録・文字起こし・終わった会議。題名はカレンダーの予定から引く

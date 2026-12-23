@@ -7,11 +7,11 @@ export {
   type GoogleMcpProduct,
 } from './products.js';
 export { GoogleMcpClient, parseRpc, GoogleMcpToolError, type GoogleAgentTokens, type GoogleMcpMeter } from './client.js';
-export { GoogleQuestionError, type GoogleQuestion, type GoogleQuestionChoice } from './errors.js';
+export { GoogleQuestionError, unlessAsked, type GoogleQuestion, type GoogleQuestionChoice } from './errors.js';
 export { GoogleMcpUsageMeter, GOOGLE_MCP_NOTICE_UNITS, GOOGLE_MCP_PATROL_STOP_UNITS } from './meter.js';
 export { GoogleQuestions, GOOGLE_QUESTION_TTL_MS } from './questions.js';
 export { GoogleAgentRoutes, GoogleAgentRoutingConnector, GOOGLE_AGENT_NOT_READY } from './routing.js';
-export { withGoogleInvocation, withGoogleRoute, type GoogleAgentRoute, type GoogleInvocation } from './scope.js';
+export { withGoogleInvocation, withGoogleRoute, withoutGoogleQuestions, rememberForResume, type DoneGoogleCall, type GoogleAgentRoute, type GoogleInvocation } from './scope.js';
 export {
   InMemoryGoogleAgentStore, PostgresGoogleAgentStore,
   type GoogleAgentChecks, type GoogleAgentGrant, type GoogleAgentLink, type GoogleAgentState, type GoogleAgentStore, type GoogleMcpUsageRow, type StoredGoogleQuestion,
