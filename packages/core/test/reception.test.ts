@@ -13,6 +13,7 @@ import {
   BUILTIN_TOOLS, MemoryReceptionStore, MockNotificationSender, NotificationDelivery, PostgresReceptionStore, PostgresRepository, ReceptionService, SecretBox, isVisitEvent,
   receptionDayOf, type CalendarConnector, type CalendarEvent, type Repository, type ToolContext,
 } from '../src/index.js';
+import { dbTest } from './db.js';
 
 /** 2026-12-21（月）10:00（日本時間） */
 const NOW = new Date('2026-12-21T01:00:00Z');
@@ -364,18 +365,8 @@ test('秘書のツールで予定を入れる（相手の名前から社内の�
 
 // 本物の PostgreSQL の置き場（リポジトリが日時を文字で受け取る設定を全体に入れるので、リポジトリを先に作ってから確かめる）
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
-const dbReady = await (async () => {
-  const c = new pg.Client({ connectionString: APP, connectionTimeoutMillis: 1500 });
-  try {
-    await c.connect();
-    await c.query(`select set_config('app.tenant_id', 't-alpha', false)`);
-    await c.query('select visitor_email from reception_visits limit 1');
-    await c.query('select device_id, transcript from reception_checkins limit 1');
-    return true;
-  } catch { return false; } finally { await c.end().catch(() => undefined); }
-})();
 
-test('置き場（PostgreSQL）: 予定と記録を読み書きし、カレンダーの予定を 1 つにまとめ、ほかの会社からは見えない', { skip: dbReady ? false : '開発のデータベース（移行 240 まで）が動いていません' }, async () => {
+dbTest('置き場（PostgreSQL）: 予定と記録を読み書きし、カレンダーの予定を 1 つにまとめ、ほかの会社からは見えない', { url: APP, migration: 240, ready: async (c) => { await c.query('select visitor_email from reception_visits limit 0'); await c.query('select device_id, transcript from reception_checkins limit 0'); } }, async () => {
   const repo = new PostgresRepository(APP);
   const store = new PostgresReceptionStore(APP);
   const tenant = 't-alpha';

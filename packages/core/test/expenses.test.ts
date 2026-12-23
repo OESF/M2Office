@@ -7,7 +7,6 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import pg from 'pg';
 import JSZip from 'jszip';
 import { DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, type ExpenseItem, type Notification, type TenantSettings } from '@m2office/shared';
 import {
@@ -15,6 +14,7 @@ import {
   accountingGap, lookupFare, moneyForwardCsv, parseFareText, parseReceipt, receiptPrompt, routeKeyOf, stripPhotoInfo, yayoiCsv,
   type ExpenseUser, type FareProvider, type LedgerPerson, type Repository, type ToolContext,
 } from '../src/index.js';
+import { dbTest } from './db.js';
 
 /** 2026-12-21（月）10:00（日本時間） */
 const NOW = new Date('2026-12-21T01:00:00Z');
@@ -435,12 +435,8 @@ test('秘書のツール: 区間から運賃を調べて入れる・確定のツ
 });
 
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
-const dbReady = await (async () => {
-  const c = new pg.Client({ connectionString: APP, connectionTimeoutMillis: 1500 });
-  try { await c.connect(); await c.query(`select set_config('app.tenant_id', 't-alpha', false)`); await c.query('select pay_month from exp_items limit 1'); return true; } catch { return false; } finally { await c.end().catch(() => undefined); }
-})();
 
-test('置き場（PostgreSQL）: 読み書き・探す・状態を進める・重なり・領収書・スマホ・消す。ほかの会社からは見えない', { skip: dbReady ? false : '開発のデータベース（移行 245 まで）が動いていません' }, async () => {
+dbTest('置き場（PostgreSQL）: 読み書き・探す・状態を進める・重なり・領収書・スマホ・消す。ほかの会社からは見えない', { url: APP, migration: 245, ready: (c) => c.query('select pay_month from exp_items limit 0') }, async () => {
   const repo = new PostgresRepository(APP);
   const store = new PostgresExpenseStore(APP);
   const t = 't-alpha';

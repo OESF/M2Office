@@ -10,6 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
 import { checkNewTenant, operatorCan, parseOpsDomains, opsDomainAllowed, opsSharedDomain, OpsAppSide, OpsRuleError, OpsStore, proxyAllowed, ProxyAccessStore, tenantsCsv, welcomeText } from '../src/index.js';
+import { dbTest } from './db.js';
 
 test('会社を作る入力: 整え、規則・予約語・ドメインを確かめる', () => {
   const ok = checkNewTenant({ subdomain: ' Acme ', name: 'アクメ', domain: '@ACME.example', admin: 'Boss@acme.example' });
@@ -89,12 +90,9 @@ test('ロール: 運営管理者はすべて、サポートは会社まで、監
 const OWNER = process.env['MIGRATION_DATABASE_URL'] ?? 'postgres://m2office:m2office@localhost:3105/m2office';
 const OPS = 'postgres://m2office_ops:m2office_ops@localhost:3105/m2office';
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
-const dbReady = await (async () => {
-  const c = new pg.Client({ connectionString: OPS, connectionTimeoutMillis: 1500 });
-  try { await c.connect(); await c.query('select 1 from ops.operators limit 1'); return true; } catch { return false; } finally { await c.end().catch(() => undefined); }
-})();
+const needs = (migration: number) => ({ url: OPS, migration, ready: (c: pg.Client) => c.query('select 1 from ops.operators limit 0') });
 
-test('運営のロール: 顧客の表と関数に届かず、決めた関数で会社を作り・数え・切り替える', { skip: dbReady ? false : '開発のデータベース（移行 111 まで）が動いていません' }, async () => {
+dbTest('運営のロール: 顧客の表と関数に届かず、決めた関数で会社を作り・数え・切り替える', needs(111), async () => {
   const pool = new pg.Pool({ connectionString: OPS, max: 2 });
   const owner = new pg.Client({ connectionString: OWNER });
   await owner.connect();
@@ -157,7 +155,7 @@ test('運営のロール: 顧客の表と関数に届かず、決めた関数で
   }
 });
 
-test('停止と再開: 2 人の承認・7 日の予告・期限で止める・緊急停止はすぐ止めて別の人が確かめる', { skip: dbReady ? false : '開発のデータベース（移行 113 まで）が動いていません' }, async () => {
+dbTest('停止と再開: 2 人の承認・7 日の予告・期限で止める・緊急停止はすぐ止めて別の人が確かめる', needs(113), async () => {
   const pool = new pg.Pool({ connectionString: OPS, max: 2 });
   const appPool = new pg.Pool({ connectionString: APP, max: 1 });
   const owner = new pg.Client({ connectionString: OWNER });
@@ -207,7 +205,7 @@ test('停止と再開: 2 人の承認・7 日の予告・期限で止める・�
   }
 });
 
-test('運営者が 1 人だけのとき: 本人が理由を書いて承認・確認でき、2 人目がいれば別の人に戻る（第23.8.6節、ADR-0116）', { skip: dbReady ? false : '開発のデータベース（移行 173 まで）が動いていません' }, async () => {
+dbTest('運営者が 1 人だけのとき: 本人が理由を書いて承認・確認でき、2 人目がいれば別の人に戻る（第23.8.6節、ADR-0116）', needs(173), async () => {
   const pool = new pg.Pool({ connectionString: OPS, max: 1 });
   const owner = new pg.Client({ connectionString: OWNER });
   await owner.connect();
@@ -251,7 +249,7 @@ test('運営者が 1 人だけのとき: 本人が理由を書いて承認・確
   }
 });
 
-test('代理アクセス: 申請・許す・1 回だけの券で入る・切る・終わりを知らせる', { skip: dbReady ? false : '開発のデータベース（移行 114 まで）が動いていません' }, async () => {
+dbTest('代理アクセス: 申請・許す・1 回だけの券で入る・切る・終わりを知らせる', needs(114), async () => {
   const pool = new pg.Pool({ connectionString: OPS, max: 2 });
   const appPool = new pg.Pool({ connectionString: APP, max: 2 });
   const owner = new pg.Client({ connectionString: OWNER });
@@ -312,7 +310,7 @@ test('代理アクセス: 申請・許す・1 回だけの券で入る・切る�
   }
 });
 
-test('運営者のパスキーの口: 登録の合言葉は 1 回だけ・パスキーの足し引き・やり直しでログイン状態も切る', { skip: dbReady ? false : '開発のデータベース（移行 116 まで）が動いていません' }, async () => {
+dbTest('運営者のパスキーの口: 登録の合言葉は 1 回だけ・パスキーの足し引き・やり直しでログイン状態も切る', needs(116), async () => {
   const pool = new pg.Pool({ connectionString: OPS, max: 2 });
   const store = new OpsStore(pool);
   const email = `zz-pk-${Date.now().toString(36)}@ops.example`;

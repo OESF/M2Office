@@ -16,6 +16,7 @@ import { askTopic, checkConditions, topicTable } from '../src/accounting/decisio
 import type { CostShape } from '../src/accounting/calc.js';
 import type { FileStore } from '../src/files/store.js';
 import { company } from './accounting-company.js';
+import { dbTest } from './db.js';
 
 /** いまの月の売上 300 万円・動く費用 120 万円・動かない費用 154 万円の会社（仕様書の例）。 */
 const SHAPE: CostShape = { months: 12, sales: 3_000_000, variable: 1_200_000, fixed: 1_540_000, profit: 260_000, welfareRate: null };
@@ -237,11 +238,8 @@ test('締めた月が無ければ使わず、「材料に無いもの」に出�
 
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
 const OWNER = process.env['DATABASE_OWNER_URL'] ?? 'postgres://m2office:m2office@localhost:3105/m2office';
-const probe = new pg.Pool({ connectionString: OWNER, max: 1, connectionTimeoutMillis: 10_000 });
-const dbSkip = await probe.query('select books from decision_sessions limit 0').then(() => false as const, (e: Error) => `開発のデータベースを使えません: ${e.message}`);
-await probe.end();
 
-test('置き場（PostgreSQL）: 帳簿の数字の扱い・印・材料の種類を残し、見られない人の一覧から除く', { skip: dbSkip }, async () => {
+dbTest('置き場（PostgreSQL）: 帳簿の数字の扱い・印・材料の種類を残し、見られない人の一覧から除く', { url: OWNER, migration: 258, ready: (c) => c.query('select books from decision_sessions limit 0') }, async () => {
   const owner = new pg.Pool({ connectionString: OWNER, max: 2 });
   const t = `t-dcb-${randomUUID().slice(0, 8)}`;
   const store = new PostgresDecisionStore(APP);

@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import pg from 'pg';
 import { BK_SAMPLE_SCENES, bkShiftMonth, DEFAULT_TENANT_SETTINGS, type BkSampleMark, type BkSampleScene } from '@m2office/shared';
 import { AccountingService, ACCOUNTING_TOOLS, MemoryAccountingStore, buildSampleBooks, buildSampleCompany, insertSampleBooks, PostgresAccountingStore, removeSampleBooks, SampleNotEmpty, sampleFiles, sampleStatus, SAMPLE_PARTS, SAMPLE_SHOP, type MemoryBooks } from '../src/index.js';
+import { dbTest } from './db.js';
 
 /** 中身を決めて始める、メモリーの置き場。 */
 class FilledStore extends MemoryAccountingStore {
@@ -92,13 +93,9 @@ test('見本の帳簿の間は、会社の記録を入れず、知らせも AI �
 
 const OWNER = process.env['DATABASE_OWNER_URL'] ?? 'postgres://m2office:m2office@localhost:3105/m2office';
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
-const skip: string | false = await (async () => {
-  const pool = new pg.Pool({ connectionString: OWNER, max: 1, connectionTimeoutMillis: 10_000 });
-  try { return (await pool.query("select 1 from information_schema.columns where table_name = 'bk_state' and column_name = 'sample'")).rowCount ? false : '開発のデータベースに、移行 259 が入っていません'; } catch (e) { return `開発のデータベースにつながりません: ${(e as Error).message}`; } finally { await pool.end(); }
-})();
 const TABLES = ['bk_accounts', 'bk_vouchers', 'bk_entries', 'bk_lines', 'bk_bank_accounts', 'bk_bank_files', 'bk_bank_rows', 'bk_rules', 'bk_periods', 'bk_events', 'bk_advice', 'bk_notes', 'bk_state', 'bk_assets', 'bk_closings', 'bk_filers', 'bk_returns', 'bk_outlooks', 'bk_tax_answers', 'bk_deadlines'];
 
-test('見本の帳簿（PostgreSQL）: 空の帳簿にだけ入り、印のある帳簿だけが消え、前の状態に戻る', { skip }, async () => {
+dbTest('見本の帳簿（PostgreSQL）: 空の帳簿にだけ入り、印のある帳簿だけが消え、前の状態に戻る', { url: OWNER, migration: 259, ready: (c) => c.query('select sample from bk_state limit 0') }, async () => {
   const owner = new pg.Client({ connectionString: OWNER });
   const app = new pg.Client({ connectionString: APP });
   const ops = new pg.Client({ connectionString: process.env['OPS_DATABASE_URL'] ?? 'postgres://m2office_ops:m2office_ops@localhost:3105/m2office' });

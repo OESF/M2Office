@@ -11,6 +11,7 @@ import { AccountingService, MemoryAccountingStore, PostgresAccountingStore, type
 import { TAX_OFFICES } from '../src/accounting/law/tax-offices.js';
 import { returnDue, splitInterim } from '../src/accounting/returns/books.js';
 import { ZERO, consumptionReturn, type CtInput } from '../src/accounting/returns/consumption.js';
+import { dbTest } from './db.js';
 
 const p = (a: number, b: number) => ({ a, b });
 const blank: CtInput = { rule: 'general', sales: ZERO, returns: ZERO, badDebts: ZERO, exportSales: 0, exemptSales: 0, purchases: ZERO, purchaseReturns: ZERO, transitional: [], kinds: [], interim: { national: 0, local: 0 }, baseSales: null };
@@ -194,12 +195,8 @@ test('税務署の一覧: 番号が重ならず、名前から 1 つに決まる
 
 const OWNER = process.env['DATABASE_OWNER_URL'] ?? 'postgres://m2office:m2office@localhost:3105/m2office';
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
-const dbReady = await (async () => {
-  const pool = new pg.Pool({ connectionString: OWNER, max: 1, connectionTimeoutMillis: 10_000 });
-  try { return (await pool.query("select to_regclass('bk_returns') as t")).rows[0].t !== null; } catch { return false; } finally { await pool.end(); }
-})();
 
-test('置き場（PostgreSQL）: 会社の情報と申告の答えを残し、ほかの会社からは見えない。知らせは段ごとに 1 回', { skip: dbReady ? false : '開発のデータベース（移行 252 まで）が動いていません' }, async () => {
+dbTest('置き場（PostgreSQL）: 会社の情報と申告の答えを残し、ほかの会社からは見えない。知らせは段ごとに 1 回', { url: OWNER, migration: 252, ready: (c) => c.query('select 1 from bk_returns limit 0') }, async () => {
   const owner = new pg.Pool({ connectionString: OWNER, max: 2 });
   const [a, b] = [`t-bkr-${randomUUID().slice(0, 8)}`, `t-bkr-${randomUUID().slice(0, 8)}`];
   const store = new PostgresAccountingStore(APP);

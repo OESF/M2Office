@@ -14,19 +14,12 @@ import {
   ruleTermsFrom, termsBelow, ToolRegistry, checkRules, type ExtensionRule, type KnowledgeItem, type LlmProvider, type RuleAnswers, type RuleReviewInput, type RuleTermsPerson, type ToolContext,
 } from '../src/index.js';
 import { crewFileKind, crewFileStarter, HR_COMPARTMENT, isExtensionRuleKind, type CompanyRuleDraft, type CompanyRuleDraftView, type ExpenseItem, type ExpenseRule } from '@m2office/shared';
+import { dbTest } from './db.js';
 
 const A = (picks: string[] = [], texts: Record<string, string> = {}, numbers: Record<string, number> = {}) => ({ state: 'answered' as const, picks, texts, numbers });
 const LATER = { state: 'undecided' as const, picks: [], texts: {}, numbers: {} };
 const OMAKASE = { state: 'omakase' as const, picks: [], texts: {}, numbers: {} };
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
-const dbReady = await (async () => {
-  const c = new pg.Client({ connectionString: APP, connectionTimeoutMillis: 1500 });
-  try {
-    await c.connect();
-    const r = await c.query(`select 1 from pg_constraint where conname = 'company_rule_drafts_kind_check' and pg_get_constraintdef(oid) like '%200%'`);
-    return r.rows.length > 0;
-  } catch { return false; } finally { await c.end().catch(() => undefined); }
-})();
 
 // ───────────── 経費の実際との食い違い ─────────────
 
@@ -339,7 +332,7 @@ test('労働条件: 直した就業規則がまだ始まっていなければ、
   assert.deepEqual((await w.service.termsCheck('t-a'))!.items, []);
 });
 
-test('PostgreSQL: 長い ID のクルーの決まりも、下書きとして残せる', { skip: !dbReady && 'データベースか移行 273 がありません' }, async (t) => {
+dbTest('PostgreSQL: 長い ID のクルーの決まりも、下書きとして残せる', { url: APP, migration: 273, ready: async (c) => (await c.query(`select 1 from pg_constraint where conname = 'company_rule_drafts_kind_check' and pg_get_constraintdef(oid) like '%200%'`)).rows.length > 0 }, async (t) => {
   const store = new PostgresCompanyRuleStore(APP);
   t.after(() => store.close());
   const kind = `ext:jp.example.${'long-name.'.repeat(8)}keys:keys-and-cash` as const;

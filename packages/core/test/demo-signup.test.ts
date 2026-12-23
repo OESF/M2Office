@@ -13,6 +13,7 @@ import {
   checkDemoSignup, createDemoChallenge, demoEmailKey, demoSignupRefusalOf, demoSignupSource, verifyDemoChallenge, DEMO_SIGNUP_REFUSAL,
   hashMachinePassword, newGuestLoginId, PostgresDemoStore,
 } from '../src/index.js';
+import { dbTest } from './db.js';
 
 test('メールアドレスは大文字と小文字・+ の後ろ・Gmail の . をそろえて比べる', () => {
   assert.equal(demoEmailKey(' Taro.Yamada+demo@Example.co.jp '), 'taro.yamada@example.co.jp');
@@ -71,12 +72,8 @@ test('データベースが断った理由を読み、申し込んだ人に見�
 
 const OWNER = process.env['MIGRATION_DATABASE_URL'] ?? 'postgres://m2office:m2office@localhost:3105/m2office';
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
-const dbReady = await (async () => {
-  const c = new pg.Client({ connectionString: OWNER, connectionTimeoutMillis: 1500 });
-  try { await c.connect(); await c.query('select 1 from ops.demo_signup_secret limit 1'); return true; } catch { return false; } finally { await c.end().catch(() => undefined); }
-})();
 
-test('申し込みの関数: 同じメールアドレスは一度だけ・同じ送り元は 24 時間に 1 件・1 日の数・全体の月の上限・使わない設定', { skip: dbReady ? false : '開発のデータベース（移行 174 まで）が動いていません' }, async () => {
+dbTest('申し込みの関数: 同じメールアドレスは一度だけ・同じ送り元は 24 時間に 1 件・1 日の数・全体の月の上限・使わない設定', { url: OWNER, migration: 174, ready: (c) => c.query('select 1 from ops.demo_signup_secret limit 0') }, async () => {
   const owner = new pg.Client({ connectionString: OWNER });
   await owner.connect();
   const store = new PostgresDemoStore(APP);

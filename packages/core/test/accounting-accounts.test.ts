@@ -11,6 +11,7 @@ import { accountKey, applyPlan, bkByName, detectAccountLayout, planAccounts, rea
 import { parseCsv } from '../src/files/sheet.js';
 import { PostgresAccountingStore, type LlmProvider } from '../src/index.js';
 import { ANSWERS, FILER, TO, company, ok } from './accounting-company.js';
+import { dbTest } from './db.js';
 
 const utf8 = (s: string) => new TextEncoder().encode(s);
 const row = (name: string, section: BkListRow['section'] = 'sga', over: Partial<BkListRow> = {}): BkListRow => ({ name, section, tax: null, active: true, ...over });
@@ -231,12 +232,8 @@ test('始めの残高: 別の呼び方の科目は、標準の科目に合わせ
 
 const OWNER = process.env['DATABASE_OWNER_URL'] ?? 'postgres://m2office:m2office@localhost:3105/m2office';
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
-const dbSkip: string | false = await (async () => {
-  const pool = new pg.Pool({ connectionString: OWNER, max: 1, connectionTimeoutMillis: 10_000 });
-  try { return (await pool.query("select 1 from information_schema.columns where table_name = 'bk_accounts' and column_name = 'kin'")).rowCount ? false : '開発のデータベースに、移行 257 が入っていません'; } catch (e) { return `開発のデータベースにつながりません: ${(e as Error).message}`; } finally { await pool.end(); }
-})();
 
-test('置き場（PostgreSQL）: 仲間を残す・使っていない科目だけを消す・最後の記録を引く', { skip: dbSkip }, async () => {
+dbTest('置き場（PostgreSQL）: 仲間を残す・使っていない科目だけを消す・最後の記録を引く', { url: OWNER, migration: 257, ready: (c) => c.query('select kin from bk_accounts limit 0') }, async () => {
   const owner = new pg.Pool({ connectionString: OWNER, max: 2 });
   const t = `t-bka-${randomUUID().slice(0, 8)}`;
   const store = new PostgresAccountingStore(APP);

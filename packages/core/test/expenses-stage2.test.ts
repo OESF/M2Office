@@ -17,6 +17,7 @@ import {
   ExpenseService, LAW_BOOK, MemoryExpenseStore, PayrollService, PostgresExpenseStore, PostgresPayrollStore, checkPasses, checkRules, expensePayrollFrom, expenseRuleText, numbersIn, settleExpensesInRun, verifiedRules,
   type ExpenseUser, type LedgerPerson, type Repository,
 } from '../src/index.js';
+import { dbTest } from './db.js';
 
 /** 2026-12-21（月）10:00（日本時間） */
 const NOW = new Date('2026-12-21T01:00:00Z');
@@ -285,12 +286,8 @@ test('定期: 保存すると間の駅を AI が並べ、分からなければ�
 });
 
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
-const dbReady = await (async () => {
-  const c = new pg.Client({ connectionString: APP, connectionTimeoutMillis: 1500 });
-  try { await c.connect(); await c.query(`select set_config('app.tenant_id', 't-alpha', false)`); await c.query('select reminded_close from exp_state limit 1'); return true; } catch { return false; } finally { await c.end().catch(() => undefined); }
-})();
 
-test('置き場（PostgreSQL）: 給与の確定と経費の精算済みは一体で、変わっていればどちらも進まない。定期・決まり・知らせの控え', { skip: dbReady ? false : '開発のデータベース（移行 245 まで）が動いていません' }, async () => {
+dbTest('置き場（PostgreSQL）: 給与の確定と経費の精算済みは一体で、変わっていればどちらも進まない。定期・決まり・知らせの控え', { url: APP, migration: 245, ready: (c) => c.query('select reminded_close from exp_state limit 0') }, async () => {
   const [expenses, payroll] = [new PostgresExpenseStore(APP), new PostgresPayrollStore(APP)];
   const c = new pg.Client({ connectionString: APP });
   await c.connect();

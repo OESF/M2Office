@@ -18,6 +18,7 @@ import { buildStatements } from '../src/accounting/statements.js';
 import { parseSlip } from '../src/accounting/ai.js';
 import { matchBank, line, payrollDraft, payrollTotals, purchaseTax, taxedLine, type OpenItem } from '../src/accounting/posting.js';
 import { detectLayout, parseAmount, parseDate, partyKey, readStatement, sameParty } from '../src/accounting/statement.js';
+import { dbTest } from './db.js';
 
 /** 2026-12-03（木）10:00（日本時間） */
 const NOW = new Date('2026-12-03T01:00:00Z');
@@ -382,12 +383,8 @@ test('秘書のツールは、締める・書き出すものを持たず、見�
 
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
 const OWNER = process.env['MIGRATION_DATABASE_URL'] ?? 'postgres://m2office:m2office@localhost:3105/m2office';
-const dbReady = await (async () => {
-  const pool = new pg.Pool({ connectionString: OWNER, connectionTimeoutMillis: 1500, max: 1 });
-  try { return (await pool.query(`SELECT to_regclass('public.bk_entries') IS NOT NULL AS ok`)).rows[0].ok === true; } catch { return false; } finally { await pool.end(); }
-})();
 
-test('置き場（PostgreSQL）: 入れる・直す・締める・締めた月の引き金・合計・消し込み。ほかの会社からは見えない', { skip: dbReady ? false : '開発のデータベース（移行 249 まで）が動いていません' }, async () => {
+dbTest('置き場（PostgreSQL）: 入れる・直す・締める・締めた月の引き金・合計・消し込み。ほかの会社からは見えない', { url: OWNER, migration: 249, ready: (c) => c.query('select 1 from bk_entries limit 0') }, async () => {
   const owner = new pg.Pool({ connectionString: OWNER, max: 2 });
   const [a, b] = [`t-bk-${randomUUID().slice(0, 8)}`, `t-bk-${randomUUID().slice(0, 8)}`];
   const store = new PostgresAccountingStore(APP);

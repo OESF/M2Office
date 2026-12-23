@@ -13,6 +13,7 @@ import {
   BUILTIN_TOOLS, ExpenseService, MemoryExpenseStore, PostgresExpenseStore, extractDocxText, moneyForwardCsv, paperVerdict, receiptPixels, scanDeadline, scanRuleDocx, yayoiCsv,
   type ExpenseUser, type Repository, type ToolContext,
 } from '../src/index.js';
+import { dbTest } from './db.js';
 
 /** 2026-12-21（月）10:00（日本時間） */
 const NOW = new Date('2026-12-21T01:00:00Z');
@@ -222,10 +223,10 @@ test('規程のひな形は Word で、会社の名前・期限・画像の細�
   assert.doesNotMatch(t, /認証済み|に対応して/);
 });
 
-test('PostgreSQL: 領収書の記録は書き換えられず、紙を捨ててよいとした経費は消せない。番号・距離・見比べの記録を引ける', async (t) => {
-  const url = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
-  const probe = new pg.Client({ connectionString: url, connectionTimeoutMillis: 1500 });
-  try { await probe.connect(); } catch { t.skip('データベースにつながりません'); return; }
+const url = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
+dbTest('PostgreSQL: 領収書の記録は書き換えられず、紙を捨ててよいとした経費は消せない。番号・距離・見比べの記録を引ける', { url, migration: 246, ready: (c) => c.query('select replaced_at, paper from exp_receipts limit 0') }, async () => {
+  const probe = new pg.Client({ connectionString: url });
+  await probe.connect();
   const store = new PostgresExpenseStore(url);
   const tenant = 't-alpha';
   const head = Math.random().toString(16).slice(2, 10).padEnd(8, '0');

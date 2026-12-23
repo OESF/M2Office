@@ -15,12 +15,9 @@ import {
   rulesMailSend, rulesMake, rulesStatus, yenIn, type KnowledgeItem, type LlmProvider, type RuleAnswers, type RulePerson, type ToolContext,
 } from '../src/index.js';
 import { COMPANY_RULE_KINDS, notificationPath, type CompanyRuleDraft, type CompanyRuleDraftView, type CompanyRuleKind, type WorkRulesForm } from '@m2office/shared';
+import { dbTest } from './db.js';
 
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
-const dbReady = await (async () => {
-  const c = new pg.Client({ connectionString: APP, connectionTimeoutMillis: 1500 });
-  try { await c.connect(); await c.query('select extra from company_rule_drafts limit 0'); return true; } catch { return false; } finally { await c.end().catch(() => undefined); }
-})();
 
 const A = (picks: string[] = [], texts: Record<string, string> = {}, numbers: Record<string, number> = {}) => ({ state: 'answered' as const, picks, texts, numbers });
 const LATER = { state: 'undecided' as const, picks: [], texts: {}, numbers: {} };
@@ -396,7 +393,7 @@ test('文書: 貼り出す知らせは 1 枚に収まり、Word にもできる'
   assert.equal(Buffer.from((await ruleDocx(docs[0]!, true)).slice(0, 2)).toString(), 'PK');
 });
 
-test('置き場（PostgreSQL）: 下書き・知らせ・開いた日を残し、作りかけは 1 つだけ。ほかの会社からは見えない', { skip: dbReady ? false : '開発のデータベース（移行 271 まで）が動いていません' }, async () => {
+dbTest('置き場（PostgreSQL）: 下書き・知らせ・開いた日を残し、作りかけは 1 つだけ。ほかの会社からは見えない', { url: APP, migration: 271, ready: (c) => c.query('select extra from company_rule_drafts limit 0') }, async () => {
   const store = new PostgresCompanyRuleStore(APP);
   const T = 't-alpha';
   const id = `cr-test-${process.pid}`;

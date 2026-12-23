@@ -18,6 +18,7 @@ import { monthsAfter } from '../src/accounting/closing.js';
 import { assetOptions, assetProblem, assetYear, statutoryMethod, usedLife } from '../src/accounting/assets.js';
 import { DEPRECIATION_RATES } from '../src/accounting/law/depreciation-rates.js';
 import { USEFUL_LIVES } from '../src/accounting/law/useful-life.js';
+import { dbTest } from './db.js';
 
 const asset = (over: Partial<BkAsset> = {}): BkAsset => ({
   id: 'a', name: '機械', kind: 'machinery', accountId: 'machinery', entryId: null, bookedAccountId: null, acquiredOn: '2020-04-01', serviceOn: '2020-04-01', cost: 1_000_000, method: 'declining', legalYears: 8, lifeYears: 8, lifeCode: '',
@@ -303,12 +304,8 @@ test('AI は資産の種類だけを選ぶ。一覧に無い番号は使わず�
 
 const OWNER = process.env['DATABASE_OWNER_URL'] ?? 'postgres://m2office:m2office@localhost:3105/m2office';
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
-const dbReady = await (async () => {
-  const p = new pg.Pool({ connectionString: OWNER, max: 1, connectionTimeoutMillis: 10_000 });
-  try { return (await p.query("select to_regclass('bk_closings') as t")).rows[0].t !== null; } catch { return false; } finally { await p.end(); }
-})();
 
-test('置き場（PostgreSQL）: 台帳と答えを残し、決算の仕訳を入れ直せる。ほかの会社からは見えない', { skip: dbReady ? false : '開発のデータベース（移行 251 まで）が動いていません' }, async () => {
+dbTest('置き場（PostgreSQL）: 台帳と答えを残し、決算の仕訳を入れ直せる。ほかの会社からは見えない', { url: OWNER, migration: 251, ready: (c) => c.query('select 1 from bk_closings limit 0') }, async () => {
   const owner = new pg.Pool({ connectionString: OWNER, max: 2 });
   const [a, b] = [`t-bkc-${randomUUID().slice(0, 8)}`, `t-bkc-${randomUUID().slice(0, 8)}`];
   const store = new PostgresAccountingStore(APP);

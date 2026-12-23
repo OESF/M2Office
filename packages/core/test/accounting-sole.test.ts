@@ -17,6 +17,7 @@ import { shareDrafts, shareFor, sharePct, shareProblem } from '../src/accounting
 import { line, matchBank, matchedLines, payrollDraft, taxedLine, withheldGap, withholdingOn, type OpenItem, type PayrollTotals } from '../src/accounting/posting.js';
 import { soleHints } from '../src/accounting/ai.js';
 import { BUILTIN_EXTENSIONS, disabledBuiltinIds } from '../src/extensions/hub.js';
+import { dbTest } from './db.js';
 
 /** 2027-01-05（火）10:00（日本時間） */
 const NOW = new Date('2027-01-05T01:00:00Z');
@@ -223,12 +224,8 @@ test('秘書の道具: 按分を決め、答えの画面の場所を個人事業
 
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
 const OWNER = process.env['MIGRATION_DATABASE_URL'] ?? 'postgres://m2office:m2office@localhost:3105/m2office';
-const dbReady = await (async () => {
-  const pool = new pg.Pool({ connectionString: OWNER, connectionTimeoutMillis: 1500, max: 1 });
-  try { return (await pool.query(`SELECT to_regclass('public.bk_shares') IS NOT NULL AS ok`)).rows[0].ok === true; } catch { return false; } finally { await pool.end(); }
-})();
 
-test('置き場（PostgreSQL）: 按分は同じ科目・相手・年なら置き換え、按分の仕訳を入れられ、ほかの会社からは見えない', { skip: dbReady ? false : '開発のデータベース（移行 262 まで）が動いていません' }, async () => {
+dbTest('置き場（PostgreSQL）: 按分は同じ科目・相手・年なら置き換え、按分の仕訳を入れられ、ほかの会社からは見えない', { url: OWNER, migration: 262, ready: (c) => c.query('select 1 from bk_shares limit 0') }, async () => {
   const owner = new pg.Pool({ connectionString: OWNER, max: 2 });
   const [a, b] = [`t-bks-${randomUUID().slice(0, 8)}`, `t-bks-${randomUUID().slice(0, 8)}`];
   const store = new PostgresAccountingStore(APP);

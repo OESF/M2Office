@@ -15,6 +15,7 @@ import {
   type KnowledgeItem, type LlmProvider, type RuleAnswers, type RuleFacts, type RuleHrDiff, type RulePart, type RulePerson, type RuleReviewInput, type ReviewRule, type ToolContext,
 } from '../src/index.js';
 import { COMPANY_RULE_KINDS, notificationPath, type AttTotals, type CompanyRuleDraftView, type CompanyRuleKind } from '@m2office/shared';
+import { dbTest } from './db.js';
 
 const A = (picks: string[] = [], texts: Record<string, string> = {}, numbers: Record<string, number> = {}) => ({ state: 'answered' as const, picks, texts, numbers });
 const LATER = { state: 'undecided' as const, picks: [], texts: {}, numbers: {} };
@@ -330,12 +331,8 @@ test('見本の会社の決まり: 370 日前に決めたことにすると、1 
 });
 
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
-const dbReady = await (async () => {
-  const c = new pg.Client({ connectionString: APP, connectionTimeoutMillis: 1500 });
-  try { await c.connect(); await c.query('select key from company_rule_reviews limit 0'); return true; } catch { return false; } finally { await c.end().catch(() => undefined); }
-})();
 
-test('見直しの記録（PostgreSQL）: 書き換えられ、ほかの会社からは見えない', { skip: dbReady ? false : '開発のデータベース（移行 272 まで）が動いていません' }, async () => {
+dbTest('見直しの記録（PostgreSQL）: 書き換えられ、ほかの会社からは見えない', { url: APP, migration: 272, ready: (c) => c.query('select key from company_rule_reviews limit 0') }, async () => {
   const store = new PostgresCompanyRuleStore(APP);
   const key = `person:test-${process.pid}`;
   const r = { tenantId: 't-alpha', key, kind: 'person' as const, status: 'open' as const, foundAt: '2026-12-23T00:00:00.000Z', notifiedAt: null, remindedAt: null, closedBy: null, closedAt: null };

@@ -13,6 +13,7 @@ import {
   BUILTIN_TOOLS, CRM_PACKAGE, CrmService, PERSONAL_MAIL_DOMAINS, emailsIn, MemoryCrmStore, PostgresCrmStore, ambiguousPairs, nameKeyOf, personKeyOf,
   type CrmSourceContact, type CrmSourceDoc, type CrmSourceInquiry, type CrmSourceOrder, type Repository, type ToolContext,
 } from '../src/index.js';
+import { dbTest } from './db.js';
 
 /** 2026-12-21（月）10:00（日本時間） */
 const NOW = new Date('2026-12-21T01:00:00Z');
@@ -243,12 +244,8 @@ test('付属の業務: フォローのメールは承認の後にだけ送り、
 });
 
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
-const dbReady = await (async () => {
-  const c = new pg.Client({ connectionString: APP });
-  try { await c.connect(); await c.query(`select set_config('app.tenant_id', 't-alpha', false)`); await c.query('select home_id from crm_events limit 1'); return true; } catch { return false; } finally { await c.end().catch(() => undefined); }
-})();
 
-test('置き場（PostgreSQL）: お客様・結び・出来事・商談・フォロー・まとめて戻す・本人の出来事を消す。ほかの会社からは見えない', { skip: dbReady ? false : '開発のデータベース（移行 261 まで）が動いていません' }, async () => {
+dbTest('置き場（PostgreSQL）: お客様・結び・出来事・商談・フォロー・まとめて戻す・本人の出来事を消す。ほかの会社からは見えない', { url: APP, migration: 261, ready: (c) => c.query('select home_id from crm_events limit 0') }, async () => {
   const store = new PostgresCrmStore(APP);
   const t = 't-alpha';
   const tag = `crm-test-${Date.now()}`;

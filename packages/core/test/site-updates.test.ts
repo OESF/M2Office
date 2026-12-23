@@ -13,6 +13,7 @@ import {
   SiteUpdateService, MemorySiteEditStore, MemoryWordPressUserStore, stableJson, PostgresRepository, PostgresSiteEditStore, PostgresWordPressUserStore, SITE_UPDATE_TOOLS, applySiteEdits, segmentContent, looksLikePageBuilder, plainText, siteEditDigest,
   recordedCallFailure, type LlmProvider, type LlmRequest, type Repository, type TenantCredential, type ToolContext,
 } from '../src/index.js';
+import { dbTest } from './db.js';
 
 const SITE = 'https://www.example.jp';
 
@@ -420,18 +421,8 @@ test('本人の WordPress の利用者: 権限が足りなければ会社の利�
 
 // 本物の PostgreSQL の置き場（2026-11-12 に、リポジトリが日時を文字で受け取る設定を全体に入れるため、日時を Date のつもりで読んで落ちた）
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
-const dbReady = await (async () => {
-  const c = new pg.Client({ connectionString: APP, connectionTimeoutMillis: 1500 });
-  try {
-    await c.connect();
-    await c.query(`select set_config('app.tenant_id', 't-alpha', false)`);
-    await c.query('select 1 from user_wordpress_connections limit 1');
-    await c.query('select auth_kind from site_edits limit 1');
-    return true;
-  } catch { return false; } finally { await c.end().catch(() => undefined); }
-})();
 
-test('置き場（PostgreSQL）: リポジトリと同じ接続の設定でも、本人の接続と直しの記録を読み書きできる', { skip: dbReady ? false : '開発のデータベース（移行 199 まで）が動いていません' }, async () => {
+dbTest('置き場（PostgreSQL）: リポジトリと同じ接続の設定でも、本人の接続と直しの記録を読み書きできる', { url: APP, migration: 199, ready: async (c) => { await c.query('select 1 from user_wordpress_connections limit 0'); await c.query('select auth_kind from site_edits limit 0'); } }, async () => {
   const repo = new PostgresRepository(APP); // 日時を文字で受け取る設定が入る
   const users = new PostgresWordPressUserStore(APP);
   const edits = new PostgresSiteEditStore(APP);

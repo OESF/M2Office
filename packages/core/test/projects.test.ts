@@ -19,6 +19,7 @@ import {
   criticalPath, findDelays, forecast, makesCycle, placeDates, topoOrder,
   type PlanTask, type Repository, type ToolContext,
 } from '../src/index.js';
+import { dbTest } from './db.js';
 
 /** 2026-12-21（月）10:00（日本時間） */
 const NOW = new Date('2026-12-21T01:00:00Z');
@@ -875,12 +876,15 @@ test('CSV: 週の列を除いた作業の表を BOM 付きの UTF-8 で書く。
 });
 
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
-const dbReady = await (async () => {
-  const c = new pg.Client({ connectionString: APP });
-  try { await c.connect(); await c.query(`select set_config('app.tenant_id', 't-alpha', false)`); await c.query('select seen_at from project_task_refs limit 1'); await c.query('select chat_space, retro_at from projects limit 1'); await c.query('select source_kind, consult_id from projects limit 1'); await c.query('select 1 from project_calendar_events limit 1'); await c.query('select partner_id from project_tasks limit 1'); await c.query('select 1 from project_partner_mails limit 1'); return true; } catch { return false; } finally { await c.end().catch(() => undefined); }
-})();
 
-test('置き場（PostgreSQL）: プロジェクト・メンバー・作業・つながり・記録・遅れ・聞いた日・結んだもの・週の報告と振り返り・元と相談・本人のカレンダー・協力者と問い合わせ。ほかの会社からは見えない', { skip: dbReady ? false : '開発のデータベース（移行 268 まで）が動いていません' }, async () => {
+dbTest('置き場（PostgreSQL）: プロジェクト・メンバー・作業・つながり・記録・遅れ・聞いた日・結んだもの・週の報告と振り返り・元と相談・本人のカレンダー・協力者と問い合わせ。ほかの会社からは見えない', { url: APP, migration: 268, ready: async (c) => {
+  await c.query('select seen_at from project_task_refs limit 0');
+  await c.query('select chat_space, retro_at from projects limit 0');
+  await c.query('select source_kind, consult_id from projects limit 0');
+  await c.query('select 1 from project_calendar_events limit 0');
+  await c.query('select partner_id from project_tasks limit 0');
+  await c.query('select 1 from project_partner_mails limit 0');
+} }, async () => {
   const store = new PostgresProjectStore(APP);
   const A = 't-alpha';
   const B = 't-beta';

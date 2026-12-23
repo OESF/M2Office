@@ -20,6 +20,7 @@ import { consumptionDue } from '../src/accounting/returns/service.js';
 import { readSole } from '../src/accounting/service.js';
 import { soleChecks } from '../src/accounting/sole.js';
 import { blueDeduction, soleStatement, soleStatementCsv, whiteFamilyDeduction } from '../src/accounting/sole-statement.js';
+import { dbTest } from './db.js';
 
 const ACCOUNTS = bkDefaultAccounts('sole');
 const NOW = new Date('2027-01-05T01:00:00Z');
@@ -250,12 +251,8 @@ test('秘書の道具: 確かめの一覧から聞くことを返し、青色か
 
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
 const OWNER = process.env['MIGRATION_DATABASE_URL'] ?? 'postgres://m2office:m2office@localhost:3105/m2office';
-const dbReady = await (async () => {
-  const pool = new pg.Pool({ connectionString: OWNER, connectionTimeoutMillis: 1500, max: 1 });
-  try { return (await pool.query(`SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'bk_assets' AND column_name = 'business_pct'`)).rows[0].n === 1; } catch { return false; } finally { await pool.end(); }
-})();
 
-test('置き場（PostgreSQL）: 資産の事業に使う割合と、決算書への答えを残し、ほかの会社からは見えない', { skip: dbReady ? false : '開発のデータベース（移行 263 まで）が動いていません' }, async () => {
+dbTest('置き場（PostgreSQL）: 資産の事業に使う割合と、決算書への答えを残し、ほかの会社からは見えない', { url: OWNER, migration: 263, ready: (c) => c.query('select business_pct from bk_assets limit 0') }, async () => {
   const owner = new pg.Pool({ connectionString: OWNER, max: 2 });
   const [a, b] = [`t-bkc-${randomUUID().slice(0, 8)}`, `t-bkc-${randomUUID().slice(0, 8)}`];
   const store = new PostgresAccountingStore(APP);

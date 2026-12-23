@@ -13,6 +13,7 @@ import { NO_DEADLINE, bonusDue, buildDeadlines, consumptionInterims, corporateIn
 import { isPropertyTaxed } from '../src/accounting/deadline-service.js';
 import { taxCalc, type TaxCompany } from '../src/accounting/tax-calc.js';
 import { company, ok } from './accounting-company.js';
+import { dbTest } from './db.js';
 
 const row = (o: Partial<BkDeadlineSaved>): BkDeadlineSaved => ({ ...NO_DEADLINE, ...o });
 const WATCH = row({ watch: { tax: null } });
@@ -223,13 +224,8 @@ test('道具: 一覧・入れる・出した。ブリーフには経理の担当
 
 const OWNER = process.env['DATABASE_OWNER_URL'] ?? 'postgres://m2office:m2office@localhost:3105/m2office';
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
-/** 飛ばすわけ。動かせるなら `false`（つながらなかったときは、そのわけを結果に残す）。 */
-const dbSkip: string | false = await (async () => {
-  const pool = new pg.Pool({ connectionString: OWNER, max: 1, connectionTimeoutMillis: 10_000 });
-  try { return (await pool.query("select to_regclass('bk_deadlines') as t")).rows[0].t !== null ? false : '開発のデータベースに、移行 256 が入っていません'; } catch (e) { return `開発のデータベースにつながりません: ${(e as Error).message}`; } finally { await pool.end(); }
-})();
 
-test('置き場（PostgreSQL）: 残す・段ごとに 1 度。ほかの会社からは見えない', { skip: dbSkip }, async () => {
+dbTest('置き場（PostgreSQL）: 残す・段ごとに 1 度。ほかの会社からは見えない', { url: OWNER, migration: 256, ready: (c) => c.query('select 1 from bk_deadlines limit 0') }, async () => {
   const owner = new pg.Pool({ connectionString: OWNER, max: 2 });
   const [a, b] = [`t-bkd-${randomUUID().slice(0, 8)}`, `t-bkd-${randomUUID().slice(0, 8)}`];
   const store = new PostgresAccountingStore(APP);
