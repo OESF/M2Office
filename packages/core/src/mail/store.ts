@@ -8,6 +8,7 @@
 import type pg from 'pg';
 import type { MailGroupId, MailPrefs } from '@m2office/shared';
 import { createPool } from '../repository/pool.js';
+import { noteGoogleUse } from '../google/use.js';
 import type { MailLessonRow } from './learning.js';
 
 /** 1 人の見回りの様子。 */
@@ -174,6 +175,8 @@ export class PostgresMailStore implements MailStore {
       await c.query(`select set_config('app.tenant_id', $1, true)`, [tenantId]);
       const r = await c.query<T>(text, params);
       await c.query('commit');
+      // メールの一覧は、Gmail から読んだもの。秘書が答えに使ったら印が付く（仕様書 第14.3.5.9節）
+      if (r.rows.length > 0) noteGoogleUse();
       return r.rows;
     } catch (err) {
       await c.query('rollback').catch(() => undefined);

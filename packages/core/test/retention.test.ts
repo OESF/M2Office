@@ -115,8 +115,10 @@ test('承認待ちのまま 30 日たった実行は期限切れにして止め�
 
 test('Google の連携を解除したら、実行の中身と一緒に、残しておいたブリーフの本文も消す（第9.5.5.1.2節）', async () => {
   const { repo, state } = fakeRepo();
-  const r = new GoogleDataRetention({ repo, isGoogleTool, logger: silentLogger });
+  const copies: string[] = [];
+  const r = new GoogleDataRetention({ repo, isGoogleTool, logger: silentLogger, copies: { purgeUser: async (t, u) => { copies.push(`${t}/${u}`); return { answers: 0, ids: 0 }; } } });
   const n = await r.purgeUser('t', 'u-member', new Date('2026-09-02T00:00:00.000Z'));
   assert.equal(n, 1);
   assert.deepEqual(state.briefsDeletedFor, ['u-member']);
+  assert.deepEqual(copies, ['t/u-member'], '秘書の答えと番号も消す');
 });

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import {
   ConnectorUnavailableError, GoogleAgentRoutes, GoogleAgentRoutingConnector, GoogleAgentService, GoogleMcpConnector, GoogleMcpUsageMeter, GoogleQuestionError,
   GOOGLE_AGENT_SCOPES, GOOGLE_MCP_COMPLETE, GOOGLE_MCP_PRODUCTS, InMemoryGoogleAgentStore, MockWorkspaceConnector, SecretBox, byPerson, googleAgentPreview, pacificDayOf,
-  parseRpc, withGoogleInvocation, withGoogleRoute, type GoogleInvocation, type Repository, type WorkspaceConnector,
+  parseRpc, watchGoogleUse, withGoogleInvocation, withGoogleRoute, type GoogleInvocation, type Repository, type WorkspaceConnector,
 } from '../src/index.js';
 import { fakeGoogle, ok, question } from './google-agent-fake.js';
 
@@ -221,13 +221,15 @@ test('大きすぎる添付は、落とさずに断る。添付は base64 で送
 });
 
 /** 準備の役の一式。 */
-function serviceWith(g: ReturnType<typeof fakeGoogle>, opts: { preview?: boolean; deployment?: 'cloud' | 'onsite'; day?: string } = {}) {
+function serviceWith(g: ReturnType<typeof fakeGoogle>, opts: { preview?: boolean; deployment?: 'cloud' | 'onsite'; day?: string; rest?: { day: string; product: 'gmail'; calls: number }[] } = {}) {
   const creds = new Map<string, any>([['google_oauth', { secretEnc: 'x', meta: { clientId: 'rest-client' } }]]);
   const notes: any[] = [];
   const audits: any[] = [];
   const revoked: string[] = [];
   const repo = {
     getTenantCredential: async (_t: string, k: string) => creds.get(k) ?? null, saveTenantCredential: async (c: any) => { creds.set(c.kind, c); },
+    listGoogleConnections: async () => ['u', 'v', 'gone'].map((userId) => ({ tenantId: 't', userId })),
+    listUsers: async () => [{ id: 'u', status: 'active', roles: ['admin'] }, { id: 'v', status: 'active', roles: ['member'] }, { id: 'gone', status: 'suspended', roles: ['admin'] }, { id: 'w', status: 'active', roles: ['member'] }],
     deleteTenantCredential: async (_t: string, k: string) => creds.delete(k), createNotification: async (n: any) => { notes.push(n); }, appendAudit: async (a: any) => { audits.push(a); },
   } as unknown as Repository;
   const box = new SecretBox('k');
@@ -236,6 +238,7 @@ function serviceWith(g: ReturnType<typeof fakeGoogle>, opts: { preview?: boolean
   const routes = new GoogleAgentRoutes({ store: g.store, deployment, now });
   const service = new GoogleAgentService({
     repo, box, store: g.store, routes, client: g.client, meter: g.meter, deployment, preview: opts.preview ?? true, now, revoke: async (t) => { revoked.push(t); },
+    ...(opts.rest ? { restUsage: { list: async () => opts.rest!.map((r) => ({ tenantId: 't', ...r })) } } : {}),
   });
   return { service, creds, notes, audits, revoked, box };
 }
@@ -310,4 +313,73 @@ test('Google の側で外された許可は、同じ許可のままのときだ�
   await s.service.lostGrant(P, enc);
   await s.service.lostGrant(P, enc);
   assert.deepEqual([s.notes.length, s.audits.length, await g.store.grant('t', 'u')], [1, 1, null]);
+});
+
+test('準備がそろったら、許可がまだの人にだけ頼む。続けては頼まない', async () => {
+  const s = serviceWith(ready());
+  await s.service.saveClient('t', 'u', 'ai-client', 'secret');
+  await s.service.saveGrant({ tenantId: 't', userId: 'u', refreshToken: 'rt', googleEmail: 'u@x.example', scopes: [...GOOGLE_AGENT_SCOPES] });
+  const r = await s.service.check('t', 'u');
+  assert.deepEqual(s.notes.map((n) => n.userId), ['v'], '許可した人・止めた人・Google をつないでいない人には頼まない');
+  assert.match(s.notes[0].body, /個人設定の「Google 連携」.*2027 年 2 月 1 日/);
+  assert.deepEqual([r.status.externalMail, r.status.connected, r.status.granted.length], [true, 2, 1]);
+  assert.equal((await s.service.status('t')).externalMail, true, '確かめた結果を持っておく');
+  await s.service.check('t', 'u');
+  assert.equal(s.notes.length, 1);
+  await s.service.saveClient('t', 'u', 'ai-client-2', 'secret');
+  assert.equal((await s.service.status('t')).externalMail, null, 'クライアントを替えたら、試し直す');
+});
+
+test('見積もり: 人数から決まる間隔と、今の回数の 1 日の平均を出す。途中のきょうは入れない', async () => {
+  const s = serviceWith(ready(), { rest: [{ day: '2027-01-18', product: 'gmail', calls: 100 }, { day: '2027-01-19', product: 'gmail', calls: 300 }, { day: '2027-01-20', product: 'gmail', calls: 9 }] });
+  const r = await s.service.status('t');
+  assert.deepEqual([r.restAverage, r.mailPace, r.exception], [[{ label: 'Gmail', calls: 200 }], { minutes: 15, daytime: false }, null]);
+});
+
+test('期限の知らせ: 30・14・7・1 日前と期限の日に 1 度ずつ、準備のそろっていない会社の管理者へ', async () => {
+  const g = ready();
+  const on = async (day: string) => { const s = serviceWith(g, { day }); return [await s.service.noticeDeadline('t'), s.notes] as const; };
+  assert.deepEqual(await on('2026-12-31'), [null, []]);
+  const [stage, notes] = await on('2027-01-02');
+  assert.deepEqual([stage, notes.map((n) => n.userId)], [30, ['u']]);
+  assert.match(notes[0].body, /あと 30 日です。2027 年 2 月 1 日/);
+  assert.equal((await on('2027-01-10'))[0], null, '同じ段は 1 度だけ');
+  assert.equal((await on('2027-01-27'))[0], 7, '止まっていた間の段は飛ばし、いまの段だけを出す');
+  assert.equal((await on('2027-01-31'))[0], 1);
+  const last = await on('2027-02-01');
+  assert.equal(last[0], 0);
+  assert.match(last[1][0].title, /使えなくなりました/);
+  assert.equal((await on('2027-02-05'))[0], null);
+  assert.equal(await serviceWith(ready(), { day: '2027-01-27', preview: false }).service.noticeDeadline('t'), null, 'まだ使えない配備では知らせない');
+});
+
+test('期限の知らせ: 準備のそろった会社では、7 日前からまだの人に頼む', async () => {
+  const g = ready();
+  await g.store.saveLink({ tenantId: 't', state: 'ready', checks: {}, checkedAt: null, switchedBy: null, switchedAt: null });
+  const early = serviceWith(g, { day: '2027-01-10' });
+  assert.deepEqual([await early.service.noticeDeadline('t'), early.notes], [null, []]);
+  const s = serviceWith(g, { day: '2027-01-27' });
+  assert.equal(await s.service.noticeDeadline('t'), 7);
+  assert.deepEqual(s.notes.map((n) => n.userId), ['u', 'v']);
+  assert.equal(await serviceWith(g, { day: '2027-01-28' }).service.noticeDeadline('t'), null);
+});
+
+test('ローカルの形: 届け出の記録だけを持ち、記録が無ければ期限の前に知らせる', async () => {
+  const g = ready();
+  const s = serviceWith(g, { deployment: 'onsite', day: '2027-01-27' });
+  assert.equal(await s.service.noticeDeadline('t'), 7);
+  assert.match(s.notes[0].title, /届け出/);
+  const filed = await s.service.fileException('t', 'u', true);
+  assert.deepEqual([filed.available, filed.exception?.filedBy], [false, 'u']);
+  assert.equal(await serviceWith(g, { deployment: 'onsite', day: '2027-01-31' }).service.noticeDeadline('t'), null, '届け出てあれば知らせない');
+  assert.equal((await s.service.fileException('t', 'u', false)).exception?.filedAt, null);
+  await assert.rejects(serviceWith(g).service.fileException('t', 'u', true), /社内で動かしている/);
+});
+
+test('読んだ印: Google のつなぎを呼ぶと、入れ子の外側にも付く。外の呼び出しには混ざらない', async () => {
+  const g = ready();
+  const c = new GoogleAgentRoutingConnector(new MockWorkspaceConnector(), new GoogleMcpConnector(g.client), new GoogleAgentRoutes({ store: g.store, deployment: 'cloud' }));
+  const outer = await watchGoogleUse(async () => (await watchGoogleUse(() => c.calendar.list(P, { from: '2027-01-20T00:00:00+09:00', to: '2027-01-21T00:00:00+09:00' }))).used);
+  assert.deepEqual([outer.value, outer.used], [true, true]);
+  assert.equal((await watchGoogleUse(async () => 1)).used, false);
 });

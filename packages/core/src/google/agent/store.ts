@@ -24,6 +24,8 @@ export interface GoogleAgentLink {
   checkedAt: string | null;
   switchedBy: string | null;
   switchedAt: string | null;
+  /** 社外の人からのメールを、Google の確かめなしで読めたか。`null` は、まだ試していないか、試せるメールが無かった。 */
+  externalMail?: boolean | null;
 }
 
 /** 利用者の、AI のための許可。`refreshTokenEnc` は暗号化したもの。 */
@@ -91,6 +93,14 @@ export interface GoogleAgentStore {
   clearReadBlocked(tenantId: string, userId: string): Promise<void>;
   /** 上限に近いことを知らせた日を控える。前に知らせてから 7 日たっていなければ `false`。 */
   markUsageNoticed(tenantId: string, day: string): Promise<boolean>;
+  /** 期限の前に知らせた段（残りの日数）を控える。同じ期限の日で、その段かそれより後の段をもう知らせていれば `false`。 */
+  markDeadlineNoticed(tenantId: string, deadline: string, stage: number): Promise<boolean>;
+  /** 利用者に、AI のための許可を頼んだ日を控える。前に頼んでから 7 日たっていなければ `false`。 */
+  markPeopleAsked(tenantId: string, day: string): Promise<boolean>;
+  /** ローカルの形で、Google の社内の例外を届け出た記録。まだなら `null`。 */
+  exceptionFiled(tenantId: string): Promise<{ at: string; by: string } | null>;
+  /** 届け出た記録を書く。`null` なら取り消す。 */
+  saveExceptionFiled(tenantId: string, filed: { at: string; by: string } | null): Promise<void>;
 
   grant(tenantId: string, userId: string): Promise<GoogleAgentGrant | null>;
   grants(tenantId: string): Promise<GoogleAgentGrant[]>;
@@ -150,15 +160,16 @@ export class PostgresGoogleAgentStore implements GoogleAgentStore {
     const [r] = await this.q(tenantId, `select * from google_agent_links where tenant_id = $1`, [tenantId]);
     return r ? {
       tenantId, state: r['state'], checks: r['checks'] ?? {}, checkedAt: iso(r['checked_at']), switchedBy: r['switched_by'], switchedAt: iso(r['switched_at']),
+      externalMail: r['external_mail'] ?? null,
     } : null;
   }
 
   async saveLink(l: GoogleAgentLink): Promise<void> {
     await this.q(l.tenantId,
-      `insert into google_agent_links (tenant_id, state, checks, checked_at, switched_by, switched_at, updated_at) values ($1, $2, $3, $4, $5, $6, now())
+      `insert into google_agent_links (tenant_id, state, checks, checked_at, switched_by, switched_at, external_mail, updated_at) values ($1, $2, $3, $4, $5, $6, $7, now())
        on conflict (tenant_id) do update set state = excluded.state, checks = excluded.checks, checked_at = excluded.checked_at,
-         switched_by = excluded.switched_by, switched_at = excluded.switched_at, updated_at = now()`,
-      [l.tenantId, l.state, JSON.stringify(l.checks), l.checkedAt, l.switchedBy, l.switchedAt]);
+         switched_by = excluded.switched_by, switched_at = excluded.switched_at, external_mail = excluded.external_mail, updated_at = now()`,
+      [l.tenantId, l.state, JSON.stringify(l.checks), l.checkedAt, l.switchedBy, l.switchedAt, l.externalMail ?? null]);
   }
 
   async deadline(): Promise<string> {
@@ -188,6 +199,33 @@ export class PostgresGoogleAgentStore implements GoogleAgentStore {
   async markUsageNoticed(tenantId: string, day: string): Promise<boolean> {
     return (await this.q(tenantId,
       `update google_agent_links set usage_noticed_on = $2::date where tenant_id = $1 and (usage_noticed_on is null or usage_noticed_on <= $2::date - 7) returning tenant_id`, [tenantId, day])).length > 0;
+  }
+
+  async markDeadlineNoticed(tenantId: string, deadline: string, stage: number): Promise<boolean> {
+    // まだ何も準備していない会社には行が無いので、作ってから控える
+    return (await this.q(tenantId,
+      `insert into google_agent_links (tenant_id, deadline_noticed) values ($1, $2::text || ':' || $3::int)
+       on conflict (tenant_id) do update set deadline_noticed = excluded.deadline_noticed
+         where google_agent_links.deadline_noticed is null or split_part(google_agent_links.deadline_noticed, ':', 1) <> $2::text
+            or split_part(google_agent_links.deadline_noticed, ':', 2)::int > $3::int
+       returning tenant_id`, [tenantId, deadline, stage])).length > 0;
+  }
+
+  async markPeopleAsked(tenantId: string, day: string): Promise<boolean> {
+    return (await this.q(tenantId,
+      `update google_agent_links set people_asked_on = $2::date where tenant_id = $1 and (people_asked_on is null or people_asked_on <= $2::date - 7) returning tenant_id`, [tenantId, day])).length > 0;
+  }
+
+  async exceptionFiled(tenantId: string): Promise<{ at: string; by: string } | null> {
+    const [r] = await this.q(tenantId, `select exception_filed_at, exception_filed_by from google_agent_links where tenant_id = $1 and exception_filed_at is not null`, [tenantId]);
+    return r ? { at: iso(r['exception_filed_at'])!, by: r['exception_filed_by'] ?? '' } : null;
+  }
+
+  async saveExceptionFiled(tenantId: string, filed: { at: string; by: string } | null): Promise<void> {
+    await this.q(tenantId,
+      `insert into google_agent_links (tenant_id, exception_filed_at, exception_filed_by) values ($1, $2, $3)
+       on conflict (tenant_id) do update set exception_filed_at = excluded.exception_filed_at, exception_filed_by = excluded.exception_filed_by`,
+      [tenantId, filed?.at ?? null, filed?.by ?? null]);
   }
 
   private grantOf(r: pg.QueryResultRow): GoogleAgentGrant {
@@ -298,6 +336,9 @@ export class InMemoryGoogleAgentStore implements GoogleAgentStore {
   limitRow: GoogleMcpLimits = { daily: 5000, reserve: 1000 };
   readonly blockedRows = new Set<string>();
   readonly noticedOn = new Map<string, string>();
+  readonly deadlineNoticed = new Map<string, { deadline: string; stage: number }>();
+  readonly askedOn = new Map<string, string>();
+  readonly filed = new Map<string, { at: string; by: string }>();
   /** 動いている実行か。{@link pruneQuestions} が使う。 */
   isLive: (runId: string) => boolean = () => true;
 
@@ -315,6 +356,22 @@ export class InMemoryGoogleAgentStore implements GoogleAgentStore {
     if (last && Date.parse(day) - Date.parse(last) < 7 * 86_400_000) return false;
     this.noticedOn.set(tenantId, day);
     return true;
+  }
+  async markDeadlineNoticed(tenantId: string, deadline: string, stage: number) {
+    const last = this.deadlineNoticed.get(tenantId);
+    if (last && last.deadline === deadline && last.stage <= stage) return false;
+    this.deadlineNoticed.set(tenantId, { deadline, stage });
+    return true;
+  }
+  async markPeopleAsked(tenantId: string, day: string) {
+    const last = this.askedOn.get(tenantId);
+    if (last && Date.parse(day) - Date.parse(last) < 7 * 86_400_000) return false;
+    this.askedOn.set(tenantId, day);
+    return true;
+  }
+  async exceptionFiled(tenantId: string) { return this.filed.get(tenantId) ?? null; }
+  async saveExceptionFiled(tenantId: string, filed: { at: string; by: string } | null) {
+    if (filed) this.filed.set(tenantId, filed); else this.filed.delete(tenantId);
   }
 
   async grant(tenantId: string, userId: string) { return this.grantRows.get(`${tenantId}:${userId}`) ?? null; }

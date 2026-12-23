@@ -34,8 +34,22 @@ export function googleAgentAdminRoute(deps: AppDeps) {
   app.use('*', requireRole('admin'));
   const service = deps.googleAgent.service;
 
-  /** 状態・準備の結果・きょうの回数。秘密の値は返さない。 */
+  /** 状態・準備の結果・きょうの回数・切り替えたときの見積もり。秘密の値は返さない。 */
   app.get('/', async (c) => c.json(await service.status(c.get('ctx').tenant.id)));
+
+  /** Google の社内の例外を届け出た記録（ローカルの形だけ）。本文 `{ filed }`。届け出そのものは Google の画面で行う。 */
+  app.put('/exception', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const body = await c.req.json<{ filed?: unknown }>().catch(() => ({} as { filed?: unknown }));
+    if (typeof body.filed !== 'boolean') return c.json({ error: 'filed を指定してください' }, 400);
+    try {
+      const status = await service.fileException(tenant.id, user.id, body.filed);
+      await audit(deps, tenant.id, user.id, 'connection.google_agent.exception', { filed: body.filed });
+      return c.json(status);
+    } catch (err) {
+      return refused(c, err);
+    }
+  });
 
   /**
    * AI 用の OAuth クライアントを登録する。本文 `{ clientId, clientSecret }`。
@@ -221,7 +235,7 @@ export async function finishGoogleAgentConsent(deps: AppDeps, pending: OAuthPend
 }
 
 /** 窓口のアカウントに、AI のために求める範囲。 */
-export const MAILBOX_AGENT_SCOPES = GOOGLE_MCP_PRODUCTS.gmail.scopes.filter((s) => s === 'gmail.readonly' || s === 'gmail.send');
+export const MAILBOX_AGENT_SCOPES = [...GOOGLE_MCP_PRODUCTS.gmail.scopes];
 
 /**
  * Google からの戻り（窓口のアカウントの、AI のための許可）。いま窓口にしているアカウントだけを受ける。

@@ -108,7 +108,7 @@ test('秘書が頼んだ業務も並べ、名前・承認待ち・成果物の�
     { run: { id: 's2', status: 'awaiting_approval', endedAt: null, failureReason: null }, job: { agentId: 'minutes', origin: 'secretary', input: { title: '定例' } } },
     { run: { id: 's3', status: 'completed', endedAt: ago(0), failureReason: null }, job: { agentId: 'minutes', origin: 'menu', input: { title: '別件' } } },
   ];
-  const logged: { message: string; reply: string; runId: string }[] = [];
+  const logged: { message: string; reply: string; runId: string; google?: boolean }[] = [];
   const told = new Set<string>();
   const repo = {
     listRunsWithJobs: async () => rows,
@@ -131,6 +131,7 @@ test('秘書が頼んだ業務も並べ、名前・承認待ち・成果物の�
   assert.equal(logged.length, 1);
   assert.match(logged[0]!.message, /「スライドの作成」に頼んだ結果/);
   assert.equal(logged[0]!.runId, 's1');
+  assert.equal(logged[0]!.google, false, 'メールや予定を読んでいない結果には、印を付けない（第14.3.5.9節）');
 });
 
 test('朝のブリーフは、その日のうちだけ伝える（前の日のものは言い出さない）', async () => {

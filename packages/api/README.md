@@ -573,7 +573,8 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `POST /v1/admin/connections/google/test` | 管理者: 登録済みの OAuth クライアントを Google で確かめる。何も変えない。`verdict`（`ok`・`bad-secret`・`no-client`・`unreachable`・`unexpected`）と文を返す |
 | `GET /v1/admin/connections/google/impact` | 管理者: OAuth クライアントを消す（クライアント ID を替える）と影響する人数と業務の件数 |
 | `DELETE /v1/admin/connections/google` | 管理者: OAuth クライアントの登録を消す。接続している全員の接続を消し、Google を使う動いている途中の業務を止める（仕様書 第6.5.2.1節）。クライアント ID を替える `PUT` も同じ |
-| `GET /v1/admin/connections/google-agent` | 管理者: AI のための Google のつなぎ（MCP）の状態・準備の結果・きょうの回数・期限の日（仕様書 第14.3.6節）。`available` が false なら画面に出さない |
+| `GET /v1/admin/connections/google-agent` | 管理者: AI のための Google のつなぎ（MCP）の状態・準備の結果・きょうの回数・期限の日・見積もり（`connected`・`mailPace`・`restAverage`）（仕様書 第14.3.6節）。`available` が false なら画面に出さない。ローカルの形では、届け出の記録 `exception` が入る |
+| `PUT /v1/admin/connections/google-agent/exception` | 管理者: ローカルの形で、Google の社内の例外を届け出た記録（`filed`: 真偽）。届け出そのものは Google の画面で行う（仕様書 第14.3.6.9節） |
 | `PUT・DELETE /v1/admin/connections/google-agent/client` | 管理者: AI のための OAuth クライアント（`clientId`・`clientSecret`）。今の接続と同じクライアントは受けない。替える・消すと、全員の AI のための許可を取り消して `rest` に戻す |
 | `POST /v1/admin/connections/google-agent/check` | 管理者: 準備がそろったかを、押した管理者の許可で確かめる。そろえば `ready` |
 | `POST /v1/admin/connections/google-agent/switch` | 管理者: 切り替える（`to`: `mcp`・`rest`）。期限の日からは `rest` に戻せない（409） |
@@ -797,6 +798,7 @@ src/signup/           申し込みの口（別のプロセス。仕様書 第23.
 | GET・PUT | `/v1/ops/tax-rates` | 消費税の税率の表（法令の表の 1 つ。第15.1.1.1節）。運営が直していなければ同梱の表と `bundled: true`、全社の下書きの数 `drafts`。PUT は行をまとめて置き換える（直した行と足した行は出典の URL と確認した日が要る。予定を確定にした行は会社の管理者に知らせる） | 見る: すべて・変える: 運営管理者 |
 | GET・PUT | `/v1/ops/settings/google-deadline` | AI の Google の接続を MCP に切り替える期限の日（`deadline`: `YYYY-MM-DD`。仕様書 第14.3.6.3節）。変えられるのは設定を持つロールだけ。操作履歴に残る |
 | GET・PUT | `/v1/ops/settings/google-limits` | AI の Google の接続（MCP）の、会社・製品ごとの 1 日の上限と、人の頼みごとに残す分（`daily`・`reserve`。仕様書 第14.3.6.8節）。見回りの間隔は、この数と人数から決まる。変えられるのは設定を持つロールだけ。操作履歴に残る |
+| GET | `/v1/ops/google-agents` | 各社の、AI の Google の接続の準備の様子（状態・AI 用のクライアントの有無・つないでいる人数と許可した人数・確かめた日時・7 日でいちばん多い日の回数。仕様書 第14.3.6.3節）。人の名前と中身は返さない | すべて |
 | GET | `/v1/ops/law-watch` | 制度の見張り（仕様書 第59章）。見つけた変更（税率の案といまの表との比べ・AI の見立て・会社の決まりの部品・急ぐか `urgent`・開発に渡す指示文と Issue の画面 `dev` つき）・見る先の様子・法令の表の更新待ち・次の版の様子 `next`・これから 3 か月で変わるもの `ahead`・前の見回り | すべて |
 | POST | `/v1/ops/law-watch/run` | 今すぐ見回る（202。終わりを待たない。動いていれば 409） | 運営管理者 |
 | POST | `/v1/ops/law-watch/changes/:id/status` | 見つけた変更を `dev`（開発に回す）・`done`（対応した。数と作りの変更・開発に回したものは `note` にわけが要る）・`ignored`（関係なし。`note` にわけが要る）・`open`（戻す）にする | 運営管理者 |

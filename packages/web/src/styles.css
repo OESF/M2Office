@@ -3112,6 +3112,12 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .google-extra-name { font-weight: 600; }
 .google-extra-uses { flex-basis: 100%; }
 .google-extra > .field { margin-top: calc(10px * var(--space-scale)); }
+.google-step { border-top: 1px solid var(--line); padding: calc(12px * var(--space-scale)) 0; }
+.google-step h4 { display: flex; align-items: center; flex-wrap: wrap; gap: calc(8px * var(--space-scale)); margin: 0 0 calc(6px * var(--space-scale)); font-size: calc(14px * var(--font-scale)); }
+.google-step .badge { flex: none; white-space: nowrap; }
+.google-step-no { display: inline-grid; place-items: center; width: 1.7em; height: 1.7em; border-radius: 50%; background: var(--line); font-size: calc(12px * var(--font-scale)); }
+.google-step .google-status { margin: calc(8px * var(--space-scale)) 0; }
+.google-step .google-status li { max-width: 640px; }
 .google-status li.google-gap { max-width: none; flex-wrap: wrap; }
 /* 社内ナレッジ Q&A のこれまでの質問と答え（仕様書 第9.5.4節） */
 .qa-list { list-style: none; padding: 0; margin: calc(12px * var(--space-scale)) 0; display: grid; gap: calc(8px * var(--space-scale)); }

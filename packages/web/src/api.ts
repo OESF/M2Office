@@ -1586,6 +1586,9 @@ export interface GoogleAgentStatusView {
   checks: { product: string; label: string; service: string; ok: boolean | null; reason: string | null }[];
   checkedAt: string | null; switchedAt: string | null; granted: string[];
   usage: { product: string; label: string; units: number }[]; dailyLimit: number;
+  externalMail: boolean | null; connected: number; mailPace: { minutes: number; daytime: boolean }; restAverage: { label: string; calls: number }[];
+  /** ローカルの形で要る、Google の社内の例外の届け出。クラウドの形では `null`。 */
+  exception: { filedAt: string | null; filedBy: string | null } | null;
 }
 
 /** AI のための、本人の Google の許可。 */
@@ -3943,6 +3946,8 @@ export const api = {
     mailboxAgent: () => call<{ available: boolean; connected: boolean; connectedAt: string | null }>('/admin/connections/google-agent/mailbox'),
     connectMailboxAgent: () => call<{ url: string }>('/admin/connections/google-agent/mailbox/connect', { method: 'POST', body: '{}' }),
     checkGoogleAgent: () => call<{ status: GoogleAgentStatusView; externalMail: boolean | null }>('/admin/connections/google-agent/check', { method: 'POST' }),
+    /** Google の社内の例外を届け出た記録（ローカルの形だけ。仕様書 第14.3.5.8節）。 */
+    fileGoogleException: (filed: boolean) => call<GoogleAgentStatusView>('/admin/connections/google-agent/exception', { method: 'PUT', body: JSON.stringify({ filed }) }),
     switchGoogleAgent: (to: 'mcp' | 'rest') => call<GoogleAgentStatusView>('/admin/connections/google-agent/switch', { method: 'POST', body: JSON.stringify({ to }) }),
     deleteGoogleClient: () => call<{ ok: true; users: number; stoppedRuns: number }>('/admin/connections/google', { method: 'DELETE' }),
     /** OAuth クライアントを削除する（クライアント ID を替える）と影響する人数と業務の数（仕様書 第6.5.2.1節）。 */

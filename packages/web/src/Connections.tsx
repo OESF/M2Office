@@ -650,7 +650,7 @@ function GoogleCard({ data, page, onSaved }: {
         <ResultNote note={msg} />
       </div>
 
-      {registered && <GoogleAgentAdmin />}
+      {registered && <GoogleAgentAdmin redirectUri={data.redirectUri} projectNumber={data.projectNumber ?? null} />}
 
       {/* 追加の機能。名前・使う機能・状態を 1 行に出し、押すと開いて設定する */}
       <div className="card">

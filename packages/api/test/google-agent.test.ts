@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { Hono } from 'hono';
 import { ApprovalForbiddenError, GOOGLE_AGENT_SCOPES, GoogleAgentSwitchError, GoogleAnswerError } from '@m2office/core';
 import type { AppEnv } from '../src/middleware/tenant.js';
-import { googleAgentAdminRoute, myGoogleAgentRoute } from '../src/routes/google-agent.js';
+import { MAILBOX_AGENT_SCOPES, googleAgentAdminRoute, myGoogleAgentRoute } from '../src/routes/google-agent.js';
 import { OAuthStateStore } from '../src/auth/oauth-state.js';
 
 function setup(roles: string[], opts: { available?: boolean; client?: boolean; answer?: () => Promise<unknown> } = {}) {
@@ -23,6 +23,7 @@ function setup(roles: string[], opts: { available?: boolean; client?: boolean; a
     check: async () => { throw new GoogleAgentSwitchError('先に、あなたの Google で「AI のための許可」を行ってください'); },
     switchTo: async (_t: string, _u: string, to: string) => ({ state: to }),
     disconnect: async () => false,
+    fileException: async (_t: string, u: string, filed: boolean) => ({ exception: { filedAt: filed ? 'x' : null, filedBy: u } }),
   };
   const deps = {
     googleAgent: { service }, repo: { appendAudit: async (e: { action: string }) => { audits.push(e.action); } },
@@ -42,7 +43,7 @@ function setup(roles: string[], opts: { available?: boolean; client?: boolean; a
 
 test('準備と切り替えは管理者だけ。そろっていないときは 409 でわけを返す', async () => {
   const member = setup(['member']);
-  for (const [m, p] of [['PUT', '/admin/client'], ['DELETE', '/admin/client'], ['POST', '/admin/check'], ['POST', '/admin/switch']] as const) assert.equal((await member.send(m, p)).status, 403, `${m} ${p}`);
+  for (const [m, p] of [['PUT', '/admin/client'], ['DELETE', '/admin/client'], ['POST', '/admin/check'], ['POST', '/admin/switch'], ['PUT', '/admin/exception']] as const) assert.equal((await member.send(m, p)).status, 403, `${m} ${p}`);
   assert.equal((await member.app.request('/admin')).status, 403);
   const admin = setup(['admin']);
   const r = await admin.send('POST', '/admin/check');
@@ -79,4 +80,15 @@ test('Google の確かめ: ログインしている本人の名前で答える�
   assert.equal((await s.send('POST', '/me/answer', { approvalId: 'a' })).status, 400);
   assert.equal((await setup(['approver'], { answer: async () => { throw new ApprovalForbiddenError('a', { approverUserId: 'u-owner', approverRole: [] }); } }).send('POST', '/me/answer', { approvalId: 'a', choice: 'x' })).status, 403);
   assert.equal((await setup(['member'], { answer: async () => { throw new GoogleAnswerError('期限が切れています'); } }).send('POST', '/me/answer', { approvalId: 'a', choice: 'x' })).status, 409);
+});
+
+test('届け出の記録は、付けたか取り消したかを監査に残す', async () => {
+  const s = setup(['admin']);
+  assert.equal((await s.send('PUT', '/admin/exception', { filed: 'yes' })).status, 400);
+  assert.equal((await s.send('PUT', '/admin/exception', { filed: true })).status, 200);
+  assert.deepEqual(s.audits, ['connection.google_agent.exception']);
+});
+
+test('窓口のアカウントには、読むことと送ることの両方の許可を求める', () => {
+  assert.deepEqual([...MAILBOX_AGENT_SCOPES].sort(), ['gmail.compose', 'gmail.readonly']);
 });

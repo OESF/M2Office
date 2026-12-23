@@ -929,6 +929,9 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
     return c.json({ deadline: day });
   });
 
+  /** 各社の準備の様子。Google をつないでいる会社だけ。 */
+  app.get('/v1/ops/google-agents', async (c) => c.json({ tenants: await store.googleAgentStates() }));
+
   // ---- MCP の 1 日の上限と、人の頼みごとに残す分（第14.3.6.8節）。見回りの間隔は、この数と人数から決まる ----
   app.get('/v1/ops/settings/google-limits', async (c) => c.json(await store.googleMcpLimits()));
   app.put('/v1/ops/settings/google-limits', async (c) => {

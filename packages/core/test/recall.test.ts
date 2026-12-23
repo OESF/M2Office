@@ -7,7 +7,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { OFFICIAL_AGENTS, Secretary, closeness, recall, type LlmProvider, type Repository } from '../src/index.js';
+import { OFFICIAL_AGENTS, Secretary, closeness, recall, noteGoogleUse, type Conversation, type LlmProvider, type Repository } from '../src/index.js';
 
 const NOW = new Date('2026-09-25T03:00:00.000Z');
 
@@ -98,4 +98,30 @@ test('「あれ、どうなった」は業務へ取り次がず、覚えてい�
   assert.match(sent, /議事録の作成・共有「営業定例」 — 承認待ち/, '頼んだ業務を渡す');
   assert.ok(seen.at(-1)!.messages.findIndex((m) => m.content.includes('覚えていること')) < seen.at(-1)!.messages.length - 1, '覚えていることは本人の依頼とは別のメッセージ');
   assert.ok(reply.evidence.some((e) => e.label === '参照した記憶'));
+});
+
+test('メールや予定を使った答えと、その続きの答えに印を付ける。使っていない答えには付けない（第14.3.5.9節）', async () => {
+  const { repo } = repoOf();
+  const logged: Conversation[] = [];
+  Object.assign(repo as unknown as Record<string, unknown>, {
+    getTenantSettings: async () => ({ agents: { disabled: [] }, access: { scopes: {} } }),
+    getUserSettings: async () => ({ secretary: { name: '', callMe: '', style: 'polite' }, memory: { keepConversations: true } }),
+    findUserById: async () => ({ id: 'u1', displayName: '見本' }), listUserCompartments: async () => [], searchKnowledge: async () => ({ hits: [], rewrites: [] }), appendAudit: async () => undefined,
+    listConversationsOfDay: async () => [...logged], appendConversation: async (c: Conversation) => { logged.push(c); },
+  });
+  let reads = false;
+  const llm = {
+    name: 'fake',
+    async complete(req: { messages: { content: string }[] }) {
+      if (reads) noteGoogleUse();
+      return req.messages[0]!.content.startsWith('秘書への頼みを読み取り') ? { text: JSON.stringify({ to: 'answer' }), tokensUsed: 1 } : { text: 'お答えします。', tokensUsed: 1 };
+    },
+  } as unknown as LlmProvider;
+  const ask = (text: string) => new Secretary({ repo, llm, connector: {} as never, agents: OFFICIAL_AGENTS }).respond('t', 'u1', text);
+  await ask('雑談をしましょう');
+  reads = true;
+  await ask('昨日の話を教えて');
+  reads = false;
+  await ask('もう少し詳しく話して');
+  assert.deepEqual(logged.map((c) => c.google), [false, true, true]);
 });

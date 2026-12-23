@@ -109,6 +109,8 @@ export type {
 } from './connectors/types.js';
 export { PEOPLE_FIELDS, byPerson } from './connectors/types.js';
 export * from './google/agent/index.js';
+export { watchGoogleUse, noteGoogleUse } from './google/use.js';
+export { PostgresGoogleCopies, type GoogleCopies } from './retention/google-copies.js';
 export { GoogleMcpConnector } from './connectors/google/mcp.js';
 export { fromGooglePerson } from './connectors/google/people.js';
 

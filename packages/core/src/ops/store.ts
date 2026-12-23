@@ -105,6 +105,22 @@ export interface OpsDemo {
   origin: 'ops' | 'self';
 }
 
+/** 会社 1 つの、AI の Google の接続の準備の様子（第14.3.6.3節）。人の名前・アドレス・中身は持たない。 */
+export interface GoogleAgentTenantState {
+  tenantId: string;
+  name: string;
+  state: 'rest' | 'ready' | 'mcp';
+  /** AI 用のクライアントを登録したか。 */
+  client: boolean;
+  /** Google とつないでいる人の数と、そのうち AI のための許可もした人の数。 */
+  connected: number;
+  granted: number;
+  checkedAt: string | null;
+  externalMail: boolean | null;
+  /** 直近 7 日で、いちばん多かった日の量。 */
+  busiest: number;
+}
+
 /** 体験版の既定と、自分で申し込む体験の設定（第23.3.2節「既定」「設定」）。 */
 export interface OpsDemoDefaults {
   days: number;
@@ -751,6 +767,15 @@ export class OpsStore {
   /** 上限を変える。すべての会社の見回りの間隔に、1 分ほどで効く。 */
   async setGoogleMcpLimits(v: { daily: number; reserve: number }, by: string): Promise<void> {
     await this.pool.query('update ops.platform_settings set google_mcp_daily_limit = $1, google_mcp_reserve = $2, updated_by = $3, updated_at = now() where id = 1', [v.daily, v.reserve, by]);
+  }
+
+  /** 各社の、AI の Google の接続の準備の様子（第14.3.6.3節。決めた関数 ops.google_agent_states() で読む）。人の名前と中身は見えない。 */
+  async googleAgentStates(): Promise<GoogleAgentTenantState[]> {
+    const { rows } = await this.pool.query('select * from ops.google_agent_states()');
+    return rows.map((r) => ({
+      tenantId: r.tenant_id, name: r.name, state: r.state, client: r.client, connected: r.connected, granted: r.granted,
+      checkedAt: r.checked_at ? new Date(r.checked_at).toISOString() : null, externalMail: r.external_mail, busiest: Number(r.busiest),
+    }));
   }
 
   /** 運営の鍵での全社の合計（円。`since` から）。 */

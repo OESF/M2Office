@@ -17,11 +17,12 @@ import type { SecretBox } from '../../secrets/box.js';
 import { MAILBOX_AGENT_KIND, type MailboxAgent } from '../../inquiries/mailbox.js';
 import { McpMailbox } from '../../inquiries/mailbox-mcp.js';
 import { GOOGLE_OAUTH_ENDPOINTS, revokeGoogleToken, type GoogleOAuthEndpoints } from '../oauth.js';
+import { usageDayOf, type GoogleUsageProduct, type GoogleUsageStore } from '../usage.js';
 import { GoogleMcpClient } from './client.js';
 import { GoogleQuestionError } from './errors.js';
 import { GoogleMcpUsageMeter } from './meter.js';
 import { GOOGLE_AGENT_SCOPES, GOOGLE_MCP_COMPLETE, GOOGLE_MCP_PRODUCTS, GOOGLE_MCP_PRODUCT_LIST, INQUIRY_MAILBOX_USER, pacificDayOf, type GoogleMcpProduct } from './products.js';
-import { GooglePatrol } from './patrol.js';
+import { GooglePatrol, mailPace, type PatrolPace } from './patrol.js';
 import { GoogleQuestions } from './questions.js';
 import { GoogleAgentRoutes } from './routing.js';
 import { PostgresGoogleAgentStore, type GoogleAgentChecks, type GoogleAgentGrant, type GoogleAgentLink, type GoogleAgentState, type GoogleAgentStore } from './store.js';
@@ -66,6 +67,30 @@ export interface GoogleAgentStatus {
   /** きょう（太平洋時間）の量と、1 日の上限。 */
   usage: { product: GoogleMcpProduct; label: string; units: number }[];
   dailyLimit: number;
+  /** 社外の人からのメールを、Google の確かめなしで読めたか。`null` は、まだ試していないか、試せるメールが無かった。 */
+  externalMail: boolean | null;
+  /** Google とつないでいる、利用中の人の数。 */
+  connected: number;
+  /** 切り替えると、メールの整理がどの間隔になるか（人数から決まる）。 */
+  mailPace: PatrolPace;
+  /** 今のつなぎで呼んでいる回数（きのうまでの 7 日の、1 日の平均）。記録が無ければ空。 */
+  restAverage: { label: string; calls: number }[];
+  /** ローカルの形で要る、Google の社内の例外の届け出。クラウドの形では `null`。 */
+  exception: { filedAt: string | null; filedBy: string | null } | null;
+}
+
+/** 期限の前に知らせる日（残りの日数）。`0` は期限の日を迎えたとき。 */
+const DEADLINE_STAGES = [0, 1, 7, 14, 30] as const;
+
+/** 今のつなぎの回数の製品の名前。MCP に移るものだけを見せる。 */
+const REST_LABELS: Partial<Record<GoogleUsageProduct, string>> = {
+  gmail: 'Gmail', calendar: 'カレンダー', drive: 'ドライブ', docs: 'ドキュメント', sheets: 'スプレッドシート', slides: 'スライド', tasks: 'ToDo', chat: 'Chat', people: '社内の名簿',
+};
+
+/** 知らせに書く日付（`2027 年 2 月 1 日`）。 */
+function dayText(day: string): string {
+  const [y, m, d] = day.split('-').map(Number);
+  return `${y} 年 ${m} 月 ${d} 日`;
 }
 
 /** 切り替えられない理由を伝える例外。文は画面にそのまま出す。 */
@@ -91,6 +116,8 @@ export interface GoogleAgentServiceDeps {
   now?: () => number;
   /** Google の側の許可の取り消し。試しで差し替える。 */
   revoke?: (refreshToken: string) => Promise<unknown>;
+  /** 今のつなぎ（REST）で呼んだ回数。見積もりに使う。 */
+  restUsage?: Pick<GoogleUsageStore, 'list'>;
 }
 
 export class GoogleAgentService {
@@ -104,15 +131,35 @@ export class GoogleAgentService {
   }
 
   private async linkOf(tenantId: string): Promise<GoogleAgentLink> {
-    return await this.deps.store.link(tenantId) ?? { tenantId, state: 'rest', checks: {}, checkedAt: null, switchedBy: null, switchedAt: null };
+    return await this.deps.store.link(tenantId) ?? { tenantId, state: 'rest', checks: {}, checkedAt: null, switchedBy: null, switchedAt: null, externalMail: null };
+  }
+
+  /** Google とつないでいる、利用中の人の ID。 */
+  private async connectedPeople(tenantId: string): Promise<string[]> {
+    const [conns, users] = await Promise.all([this.deps.repo.listGoogleConnections(tenantId), this.deps.repo.listUsers(tenantId)]);
+    const active = new Set(users.filter((u) => u.status === 'active').map((u) => u.id));
+    return conns.map((c) => c.userId).filter((id) => active.has(id));
+  }
+
+  /** 今のつなぎの回数の、1 日の平均（きのうまでの 7 日。途中のきょうは入れない）。 */
+  private async restAverage(tenantId: string): Promise<{ label: string; calls: number }[]> {
+    const today = usageDayOf(this.now());
+    const rows = await this.deps.restUsage?.list(tenantId, usageDayOf(this.now() - 7 * 86_400_000)).catch(() => []) ?? [];
+    const past = rows.filter((r) => r.day < today);
+    const days = new Set(past.map((r) => r.day)).size;
+    return (Object.entries(REST_LABELS) as [GoogleUsageProduct, string][])
+      .map(([product, label]) => ({ label, calls: days ? Math.round(past.filter((r) => r.product === product).reduce((n, r) => n + r.calls, 0) / days) : 0 }))
+      .filter((r) => r.calls > 0);
   }
 
   /** 会社の状態。 */
   async status(tenantId: string): Promise<GoogleAgentStatus> {
     const { store, repo, routes } = this.deps;
     const day = pacificDayOf(this.now());
-    const [link, cred, grants, deadline, pastDeadline, usage, limits] = await Promise.all([
+    const onsite = this.deps.deployment === 'onsite';
+    const [link, cred, grants, deadline, pastDeadline, usage, limits, people, restAverage, filed] = await Promise.all([
       this.linkOf(tenantId), repo.getTenantCredential(tenantId, 'google_oauth_agent'), store.grants(tenantId), routes.deadline(), routes.pastDeadline(), store.usage(tenantId, day), this.deps.meter.limits(),
+      this.connectedPeople(tenantId), this.restAverage(tenantId), onsite ? store.exceptionFiled(tenantId) : null,
     ]);
     const clientId = typeof cred?.meta['clientId'] === 'string' ? cred.meta['clientId'] : '';
     return {
@@ -124,7 +171,8 @@ export class GoogleAgentService {
       })),
       checkedAt: link.checkedAt, switchedAt: link.switchedAt, granted: grants.map((g) => g.userId),
       usage: GOOGLE_MCP_PRODUCT_LIST.map((product) => ({ product, label: GOOGLE_MCP_PRODUCTS[product].label, units: usage.find((u) => u.day === day && u.product === product)?.units ?? 0 })),
-      dailyLimit: limits.daily,
+      dailyLimit: limits.daily, externalMail: link.externalMail ?? null, connected: people.length, mailPace: mailPace(people.length, limits), restAverage,
+      exception: onsite ? { filedAt: filed?.at ?? null, filedBy: filed?.by ?? null } : null,
     };
   }
 
@@ -167,7 +215,7 @@ export class GoogleAgentService {
   private async reset(tenantId: string): Promise<number> {
     const { store } = this.deps;
     const link = await store.link(tenantId);
-    if (link) await store.saveLink({ ...link, state: 'rest', checks: {}, checkedAt: null });
+    if (link) await store.saveLink({ ...link, state: 'rest', checks: {}, checkedAt: null, externalMail: null });
     const grants = await store.grants(tenantId);
     for (const g of grants) await this.disconnect(tenantId, g.userId);
     await this.disconnectMailbox(tenantId);
@@ -291,10 +339,80 @@ export class GoogleAgentService {
     }));
     const link = await this.linkOf(tenantId);
     const all = GOOGLE_MCP_PRODUCT_LIST.every((x) => checks[x]?.ok);
+    const externalMail = checks.gmail?.ok ? await this.externalMail(p, grant.googleEmail) : null;
     await this.deps.store.saveLink({
-      ...link, checks, checkedAt: new Date(this.now()).toISOString(), state: link.state === 'mcp' ? 'mcp' : all ? 'ready' : 'rest',
+      ...link, externalMail, checks, checkedAt: new Date(this.now()).toISOString(), state: link.state === 'mcp' ? 'mcp' : all ? 'ready' : 'rest',
     });
-    return { status: await this.status(tenantId), externalMail: checks.gmail?.ok ? await this.externalMail(p, grant.googleEmail) : null };
+    if (all) await this.askPeople(tenantId);
+    return { status: await this.status(tenantId), externalMail };
+  }
+
+  /**
+   * AI のための許可がまだの人に、許可を頼む（仕様書 第14.3.6.4節の 4）。準備がそろったときと、期限が近いときに呼ぶ。
+   *
+   * @returns 頼んだ人数
+   * @remarks 続けて頼まない（7 日あける）。管理者が声をかけて回らなくてよいようにする
+   */
+  private async askPeople(tenantId: string): Promise<number> {
+    const { store, repo } = this.deps;
+    const done = new Set((await store.grants(tenantId)).map((g) => g.userId));
+    const waiting = (await this.connectedPeople(tenantId)).filter((id) => !done.has(id));
+    if (waiting.length === 0 || !await store.markPeopleAsked(tenantId, usageDayOf(this.now()))) return 0;
+    const deadline = dayText(await this.deps.routes.deadline());
+    for (const userId of waiting) {
+      await repo.createNotification({
+        id: randomUUID(), tenantId, userId, kind: 'failure', title: 'AI のための Google の許可をお願いします',
+        body: `Google の決まりが変わり、秘書や業務がメールや予定を扱うには、もう 1 つ許可が要るようになりました。個人設定の「Google 連携」で「AI に許可する」を押してください。${deadline} からは、許可が無いと使えません。`,
+        runId: null, readAt: null, createdAt: new Date(this.now()).toISOString(),
+      });
+    }
+    return waiting.length;
+  }
+
+  /**
+   * 期限の前に知らせる（仕様書 第14.3.6.3節）。ワーカーが 1 日に 1 度ほど呼ぶ。
+   *
+   * @returns 知らせた残りの日数。知らせなければ `null`
+   * @remarks
+   * - クラウドの形: 準備がそろっていない会社は管理者に、そろった会社は許可がまだの人に知らせる
+   * - ローカルの形: 社内の例外の届け出の記録が無ければ、管理者に知らせる
+   * - 止まっていた後に動き出しても、過ぎた段をまとめて出さず、いまの段だけを出す
+   */
+  async noticeDeadline(tenantId: string): Promise<number | null> {
+    const { store, repo, routes } = this.deps;
+    const onsite = this.deps.deployment === 'onsite';
+    if (!onsite && !this.available()) return null;
+    if (!(await repo.getTenantCredential(tenantId, 'google_oauth'))?.secretEnc) return null;
+    const deadline = await routes.deadline();
+    const left = Math.round((Date.parse(deadline) - Date.parse(usageDayOf(this.now()))) / 86_400_000);
+    const stage = DEADLINE_STAGES.find((s) => left <= s);
+    if (stage === undefined) return null;
+    if (onsite && await store.exceptionFiled(tenantId)) return null;
+    const ready = !onsite && await routes.state(tenantId) !== 'rest';
+    if (ready) return stage <= 7 && await this.askPeople(tenantId) > 0 ? stage : null;
+    if (!await store.markDeadlineNoticed(tenantId, deadline, stage)) return null;
+    const when = stage === 0 ? '' : `あと ${left} 日です。`;
+    const [title, body] = onsite
+      ? ['Google への届け出が要ります', `${when}${dayText(deadline)} から、Google の決まりが変わります。M2Office を社内だけで使っていることを、Google に届け出てください。管理者ページの「接続」の「Google Workspace」から進めます。`]
+      : stage === 0
+        ? ['AI が Google のデータを使えなくなりました', '準備がそろっていないため、秘書と業務は、メール・予定・ドライブを読み書きできません。管理者ページの「接続」の「Google Workspace」にある「AI のための接続」で準備してください。']
+        : ['AI のための Google の接続の準備が要ります', `${when}${dayText(deadline)} までに準備しないと、秘書と業務がメール・予定・ドライブを読み書きできなくなります。管理者ページの「接続」の「Google Workspace」にある「AI のための接続」で準備してください。`];
+    for (const u of await repo.listUsers(tenantId)) {
+      if (u.status !== 'active' || !u.roles.includes('admin')) continue;
+      await repo.createNotification({ id: randomUUID(), tenantId, userId: u.id, kind: 'failure', title, body, runId: null, readAt: null, createdAt: new Date(this.now()).toISOString() });
+    }
+    return stage;
+  }
+
+  /**
+   * 社内の例外を Google に届け出たことを記録する（ローカルの形だけ。仕様書 第14.3.5.8節 Q-445）。
+   *
+   * @remarks 届け出そのものは、特権管理者が Google Cloud の画面で行う。M2Office からは確かめられないので、記録だけを持つ
+   */
+  async fileException(tenantId: string, userId: string, filed: boolean): Promise<GoogleAgentStatus> {
+    if (this.deps.deployment !== 'onsite') throw new GoogleAgentSwitchError('この届け出は、社内で動かしている M2Office だけのものです');
+    await this.deps.store.saveExceptionFiled(tenantId, filed ? { at: new Date(this.now()).toISOString(), by: userId } : null);
+    return this.status(tenantId);
   }
 
   /** 社外の人から届いたメールを、確かめなしで読めるか。 */
@@ -350,7 +468,7 @@ export interface GoogleAgent {
 /** AI のための Google のつなぎを組み立てる。API とワーカーで同じものを使う。 */
 export function buildGoogleAgent(deps: {
   repo: Repository; box: SecretBox; databaseUrl: string; deployment: Deployment; preview: boolean; logger?: Logger;
-  store?: GoogleAgentStore; endpoints?: GoogleOAuthEndpoints;
+  store?: GoogleAgentStore; endpoints?: GoogleOAuthEndpoints; restUsage?: Pick<GoogleUsageStore, 'list'>;
 }): GoogleAgent {
   const { repo, box, deployment, logger } = deps;
   const store = deps.store ?? new PostgresGoogleAgentStore(deps.databaseUrl);
@@ -359,7 +477,7 @@ export function buildGoogleAgent(deps: {
   const tokens = new GoogleTokenSource(repo, box, deps.endpoints ?? GOOGLE_OAUTH_ENDPOINTS, undefined,
     (p, enc) => service.lostGrant(p, enc), googleAgentGrants(store, repo));
   const client = new GoogleMcpClient({ tokens, meter });
-  const service: GoogleAgentService = new GoogleAgentService({ repo, box, store, routes, client, meter, deployment, preview: deps.preview, ...(logger ? { logger } : {}) });
+  const service: GoogleAgentService = new GoogleAgentService({ repo, box, store, routes, client, meter, deployment, preview: deps.preview, ...(logger ? { logger } : {}), ...(deps.restUsage ? { restUsage: deps.restUsage } : {}) });
   return {
     store, routes, meter, service, questions: new GoogleQuestions({ store, box }),
     patrol: new GooglePatrol({ routes, store, meter, repo, ...(logger ? { logger } : {}) }),

@@ -5,6 +5,7 @@
 import type { ConnectorPrincipal, WorkspaceConnector } from '../../connectors/types.js';
 import { ConnectorUnavailableError } from '../../connectors/types.js';
 import type { Deployment } from '../../llm/policy.js';
+import { noteGoogleUse } from '../use.js';
 import { pinnedRoute, type GoogleAgentRoute } from './scope.js';
 import type { GoogleAgentState, GoogleAgentStore } from './store.js';
 
@@ -108,7 +109,9 @@ export class GoogleAgentRoutingConnector implements WorkspaceConnector {
           const route = p.by === 'person' ? 'rest' : await this.routes.of(p.tenantId);
           if (route === 'stopped') throw new ConnectorUnavailableError('not-ready', GOOGLE_AGENT_NOT_READY);
           const target = route === 'rest' ? rest : this.mcp[service] as unknown as Ops;
-          return target[op]!(p, ...args);
+          const out = await target[op]!(p, ...args);
+          noteGoogleUse();
+          return out;
         };
       },
     }) as WorkspaceConnector[K];

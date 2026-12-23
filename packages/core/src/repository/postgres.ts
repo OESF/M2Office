@@ -1401,10 +1401,10 @@ export class PostgresRepository implements Repository {
   async appendConversation(c: Conversation): Promise<void> {
     await this.q(c.tenantId,
       `insert into conversations
-         (id, tenant_id, user_id, message, reply, layer, agent_id, run_id, search_text, created_at, channel, mentions)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb)`,
+         (id, tenant_id, user_id, message, reply, layer, agent_id, run_id, search_text, created_at, channel, mentions, google)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13)`,
       [c.id, c.tenantId, c.userId, c.message, c.reply, c.layer, c.agentId, c.runId,
-        normalizeForSearch(`${c.message} ${c.reply}`), c.createdAt, c.channel ?? null, JSON.stringify(c.mentions ?? [])]);
+        normalizeForSearch(`${c.message} ${c.reply}`), c.createdAt, c.channel ?? null, JSON.stringify(c.mentions ?? []), c.google ?? null]);
   }
 
   async listConversations(
@@ -1414,7 +1414,7 @@ export class PostgresRepository implements Repository {
     const like = `%${escapeLike(normalizeForSearch(query))}%`;
     return this.q<Conversation>(tenantId,
       `select id, tenant_id as "tenantId", user_id as "userId", message, reply, layer,
-              agent_id as "agentId", run_id as "runId", created_at as "createdAt", mentions
+              agent_id as "agentId", run_id as "runId", created_at as "createdAt", mentions, google
          from conversations
         where tenant_id = $1 and user_id = $2 and ($3 = '' or search_text like $4 escape '\\')
         order by created_at desc, id desc limit $5 offset $6`,
@@ -1470,7 +1470,7 @@ export class PostgresRepository implements Repository {
   ): Promise<Conversation[]> {
     return this.q<Conversation>(tenantId,
       `select id, tenant_id as "tenantId", user_id as "userId", message, reply, layer,
-              agent_id as "agentId", run_id as "runId", created_at as "createdAt", mentions
+              agent_id as "agentId", run_id as "runId", created_at as "createdAt", mentions, google
          from conversations
         where tenant_id = $1 and user_id = $2 and created_at >= $3 and created_at < $4
         order by created_at`,
@@ -1492,7 +1492,7 @@ export class PostgresRepository implements Repository {
   ): Promise<Conversation[]> {
     return this.q<Conversation>(tenantId,
       `select id, tenant_id as "tenantId", user_id as "userId", left(message, $5) as message, left(reply, $5) as reply, layer,
-              agent_id as "agentId", run_id as "runId", created_at as "createdAt", mentions
+              agent_id as "agentId", run_id as "runId", created_at as "createdAt", mentions, google
          from conversations
         where tenant_id = $1 and user_id = $2 and created_at >= $3 and created_at < $4
         order by created_at`,

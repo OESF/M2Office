@@ -8,6 +8,7 @@
 import { autoMinutesRequest } from '../meetings/auto-minutes.js';
 import { applyNotifyPreference, notifyPreferenceRequest } from '../notify/preferences.js';
 import { AiLimitError } from '../usage/ai-usage.js';
+import { watchGoogleUse } from '../google/use.js';
 import { randomUUID } from 'node:crypto';
 import { SECRETARY_COMMAND_CHARS, SECRETARY_FILES_MAX, SECRETARY_MESSAGE_MAX, SECRETARY_MESSAGE_TOO_LONG, fileInputKey, routeText, secondFileInputKey, type AgentDefinition, type UserSettings } from '@m2office/shared';
 import type { Conversation, ConversationMention, Repository } from '../repository/types.js';
@@ -266,11 +267,16 @@ export class Secretary {
     // 渡せるファイルは 5 つまで。同じものは 1 つにする（第10.10.2節）
     const files = [...new Set((Array.isArray(fileId) ? fileId : fileId ? [fileId] : []).map((f) => f.trim()).filter(Boolean))].slice(0, SECRETARY_FILES_MAX);
     let answered: { reply: SecretaryReply; keep: boolean };
+    let google = false;
     // 作業の記憶は、必要になった段で 1 回だけ集める（第10.7.4.2節）
     const key = `${tenantId}\u0000${userId}`;
     this.working.set(key, { message, screen: options.screen ?? null, memory: null, ...(options.channel ? { channel: options.channel } : {}) });
     try {
-      answered = await this.reply(tenantId, userId, message, files);
+      const watched = await watchGoogleUse(() => this.reply(tenantId, userId, message, files));
+      answered = watched.value;
+      // 直前の答えに予定やメールが入っていれば、その続きの答えにも入りうる（第14.3.5.9節）
+      const before = await this.working.get(key)?.memory?.catch(() => null);
+      google = watched.used || before?.turns.at(-1)?.google === true;
     } catch (err) {
       // AI の利用の上限に当たった（第6.6.2節・第21.2.3節）。AI を使わない照会はここまでに答えている
       if (!(err instanceof AiLimitError)) throw err;
@@ -299,7 +305,7 @@ export class Secretary {
     const logged = reply.file ? `${message}\n（渡したファイル: ${reply.file.name}）` : message;
     // 開いていた 1 件も、話に出たものとして残す（「この資料」の次の「それ」をたどるため。第10.7.4.3節）
     const opened = screenMention(options.screen);
-    if (keep) await this.record(tenantId, userId, logged, reply, options.channel, opened ? [opened] : []);
+    if (keep) await this.record(tenantId, userId, logged, reply, google, options.channel, opened ? [opened] : []);
     return reply;
   }
 
@@ -400,14 +406,14 @@ export class Secretary {
    * （会話ログの不具合で秘書が使えなくなることを避ける）。
    */
   private async record(
-    tenantId: string, userId: string, message: string, reply: SecretaryReply, channel?: 'chat', extra: ConversationMention[] = [],
+    tenantId: string, userId: string, message: string, reply: SecretaryReply, google: boolean, channel?: 'chat', extra: ConversationMention[] = [],
   ): Promise<void> {
     try {
       const prefs = await this.deps.repo.getUserSettings(tenantId, userId);
       const mentions = [...(reply.mentions ?? []), ...extra];
       const row: Conversation = {
         id: randomUUID(), tenantId, userId, message, reply: reply.text, layer: reply.layer,
-        agentId: reply.suggestedAgent?.id ?? null, runId: null, createdAt: new Date().toISOString(), ...(channel ? { channel } : {}),
+        agentId: reply.suggestedAgent?.id ?? null, runId: null, createdAt: new Date().toISOString(), google, ...(channel ? { channel } : {}),
         ...(mentions.length ? { mentions } : {}),
       };
       reply.conversationId = row.id;

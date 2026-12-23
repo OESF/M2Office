@@ -3,7 +3,7 @@ id: admin-google-setup
 title: Google Workspace のつなぎ方（はじめての設定・管理者）
 audience: admin
 category: admin
-related: [admin-google-chat, admin-google-chat-trouble, admin-connectors, admin-security-watch, admin-slides]
+related: [admin-google-agent, admin-google-chat, admin-google-chat-trouble, admin-connectors, admin-security-watch, admin-slides]
 group: 設定
 order: 1
 ---
@@ -24,6 +24,7 @@ Google Cloud コンソールの画面の名前やボタンの場所は、Google 
 | 6 | ファイルを選ぶ画面（Picker の API キー） | スライドのテーマ・文書と表のテンプレート・ドライブのファイルを秘書に渡すときに |
 | 7 | Chat アプリの設定と鍵 | 業務からチャットに投稿する・通知を Chat で届ける・Chat から秘書に頼むときに |
 | 8 | ログインの見張り | Google アカウントの不正の兆しを見張るときに |
+| 9 | AI のための接続、または Google への届け出 | 2027 年 2 月 1 日までに。記事「**AI のための Google の接続と、Google への届け出**」の手順で |
 
 M2Office の管理者ページ「接続 › Google Workspace」のいちばん上の **状態** で、どこまで済んだかを確かめられます。
 

@@ -14,7 +14,7 @@ import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer, type WebSocket as NodeWebSocket } from 'ws';
-import { AiNotConfiguredError, AiPolicyBlockedError, needsCanvas, type Logger, type SecretaryReply, type VoiceEvent, type VoiceSession, type VoiceTool, AiLimitError, withAiUsage, addMishear, correctHeard, secretaryClockLine, tidyTranscript, mishearOf, voiceWords, voiceWordsLine, type VoiceWord } from '@m2office/core';
+import { AiNotConfiguredError, AiPolicyBlockedError, needsCanvas, type Logger, type SecretaryReply, type VoiceEvent, type VoiceSession, type VoiceTool, AiLimitError, withAiUsage, addMishear, correctHeard, secretaryClockLine, tidyTranscript, mishearOf, voiceWords, voiceWordsLine, type VoiceWord, watchGoogleUse } from '@m2office/core';
 import type { AppDeps } from '../context.js';
 import { SESSION_COOKIE, sessionIdOf } from '../auth/session.js';
 import { extractSubdomain } from '../middleware/tenant.js';
@@ -229,6 +229,16 @@ async function start(
    */
   let last: { request: string; reply: CanvasReply } | null = null;
 
+  // この対話で、Google のつなぎで読んだ予定やメールを答えに使ったか。会話ログに印を付ける（第14.3.5.9節）
+  let usedGoogle = false;
+  const noting = async <T>(fn: () => Promise<T>): Promise<T> => {
+    const { value, used } = await watchGoogleUse(fn);
+    if (used) usedGoogle = true;
+    return value;
+  };
+  /** 画面の入力と同じ取次に渡す。 */
+  const ask = (request: string) => noting(() => withAiUsage({ userId, purpose: 'voice' }, () => deps.secretary.respond(tenantId, userId, request, undefined, { record: false })));
+
   /** 秘書のキャンバスに、画面の入力と同じ形で出す（第6.2.0節）。 */
   const showOnCanvas = (request: string, reply: CanvasReply) => {
     send({ type: 'secretary', request, reply });
@@ -380,6 +390,8 @@ async function start(
         const reply = x.text
           ? { text: x.text, evidence: [{ label: 'ご依頼', value: x.request }] }
           : { text: `お調べできませんでした。${x.failureReason ?? ''}`, evidence: [{ label: 'ご依頼', value: x.request }] };
+        // 調べものの結果にも、予定やメールが入りうる
+        usedGoogle = true;
         last = { request: x.request, reply };
         const shown = !!x.text && needsCanvas({ text: x.text, evidence: [] }) !== null;
         if (shown) showOnCanvas(x.request, reply);
@@ -402,7 +414,7 @@ async function start(
   gate.tell(greetingNote(
     callMeOf(persona),
     prefs.secretary.name,
-    await greetingFacts(deps, tenantId, userId, log),
+    await noting(() => greetingFacts(deps, tenantId, userId, log)),
     secretaryClockLine(persona.timeZone),
   ));
   await deps.repo.appendAudit({
@@ -450,7 +462,7 @@ async function start(
         const fixed = correctHeard(request, words, mishears);
         if (fixed.corrected.length) dbg(`聞き取りを直した: ${fixed.corrected.map((c) => `${c.from} → ${c.to}`).join('、')}`, fixed);
         try {
-          const raw = canvasReply(await withAiUsage({ userId, purpose: 'voice' }, () => deps.secretary.respond(tenantId, userId, fixed.text, undefined, { record: false })));
+          const raw = canvasReply(await ask(fixed.text));
           const reply = fixed.corrected.length
             ? { ...raw, text: `${raw.text}\n（${[...new Set(fixed.corrected.map((c) => c.to))].join('・')}のことと受け取りました）` }
             : raw;
@@ -500,7 +512,7 @@ async function start(
           return { shown_on_screen: true };
         }
         try {
-          const reply = canvasReply(await withAiUsage({ userId, purpose: 'voice' }, () => deps.secretary.respond(tenantId, userId, request, undefined, { record: false })));
+          const reply = canvasReply(await ask(request));
           last = { request, reply };
           showOnCanvas(request, reply);
           dbg(`ツール show_on_canvas の答え（${reply.layer ?? ''}・画面に出した）: ${reply.text}`, reply);
@@ -537,7 +549,7 @@ async function start(
         // 第一声だけで終わることがある。そのとき「聞き取れませんでした」とは書かない
         message: message || '（音声を始めました）',
         reply: reply || '（応答がありませんでした）',
-        layer: 'full', agentId: null, runId: null, createdAt: new Date().toISOString(),
+        layer: 'full', agentId: null, runId: null, createdAt: new Date().toISOString(), google: usedGoogle,
       });
     } catch (err) {
       log.warn('音声の対話の後始末で例外が発生しました', { err });

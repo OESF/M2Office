@@ -241,6 +241,12 @@ export interface CloudBackupViewRow {
   nextRunAt: string;
 }
 
+/** 会社 1 つの、AI の Google の接続の準備の様子（仕様書 第14.3.6.3節）。 */
+export interface OpsGoogleAgentState {
+  tenantId: string; name: string; state: 'rest' | 'ready' | 'mcp'; client: boolean; connected: number; granted: number;
+  checkedAt: string | null; externalMail: boolean | null; busiest: number;
+}
+
 /** 運営の AI の設定（鍵の値は持たない）。 */
 export interface OpsAiSettingsView {
   /** いま効いている鍵: 画面で入れたもの・配備の設定のもの・無し。`tail` は末尾 4 文字。`problem` は貼り間違いの言葉（無ければ null）。 */
@@ -425,6 +431,8 @@ export const opsApi = {
   /** AI の Google の接続を切り替える期限の日（第14.3.6.3節）。 */
   googleDeadline: () => call<{ deadline: string }>('/settings/google-deadline'),
   googleLimits: () => call<{ daily: number; reserve: number }>('/settings/google-limits'),
+  /** 各社の準備の様子（第14.3.6.3節）。 */
+  googleAgents: () => call<{ tenants: OpsGoogleAgentState[] }>('/google-agents'),
   setGoogleLimits: (v: { daily: number; reserve: number }) => call<{ daily: number; reserve: number }>('/settings/google-limits', send('PUT', v)),
   setGoogleDeadline: (deadline: string) => call<{ deadline: string }>('/settings/google-deadline', send('PUT', { deadline })),
   setAiLimits: (b: { tenantCapJpy: number | null; platformCapJpy: number | null }) => call<{ ok: true }>('/settings/ai/limits', send('PUT', b)),

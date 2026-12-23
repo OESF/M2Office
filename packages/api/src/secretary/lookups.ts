@@ -8,7 +8,7 @@
  * @see 仕様書 第10.11.7節 終わったことを伝える
  */
 
-import { AG05_WEEKLY_BRIEF, LOOKUP_AGENT_ID, MORNING_BRIEF, OFFICIAL_AGENTS, PLAN_REPORT_AGENT_ID, PROACTIVE_TRIGGER, REQUEST_LABEL, mentionsOfRun, planProgress, supersededArtifactIds } from '@m2office/core';
+import { BUILTIN_TOOLS, usesGoogleData, AG05_WEEKLY_BRIEF, LOOKUP_AGENT_ID, MORNING_BRIEF, OFFICIAL_AGENTS, PLAN_REPORT_AGENT_ID, PROACTIVE_TRIGGER, REQUEST_LABEL, mentionsOfRun, planProgress, supersededArtifactIds } from '@m2office/core';
 import type { Repository } from '@m2office/core';
 import type { RunStep } from '@m2office/shared';
 import { randomUUID } from 'node:crypto';
@@ -190,6 +190,9 @@ async function readBriefNotice(repo: Repository, tenantId: string, userId: strin
   }
 }
 
+/** Google のデータを扱う道具の名前。 */
+const GOOGLE_TOOLS: ReadonlySet<string> = new Set(BUILTIN_TOOLS.filter((t) => t.google).map((t) => t.name));
+
 /**
  * 伝えた結果を会話ログに残す（第10.11.7節）。「さっきの行程をカレンダーに入れて」のような続きの依頼に答えるため。
  *
@@ -200,12 +203,15 @@ export async function rememberLookup(repo: Repository, tenantId: string, userId:
     const prefs = await repo.getUserSettings(tenantId, userId);
     if (!prefs.memory.keepConversations) return;
     // 見つけたメール・資料・作ったものを、話に出たものとして残す（「さっきのメール」をたどるため。仕様書 第10.7.4.1節）
-    const mentions = x.status === 'completed' && !x.runId.startsWith('plan:') ? await mentionsOfRun(repo, tenantId, x.runId) : [];
+    const one = !x.runId.startsWith('plan:');
+    const mentions = x.status === 'completed' && one ? await mentionsOfRun(repo, tenantId, x.runId) : [];
+    // 複数の業務をまとめた結果は、どれが Google を読んだかをここでは調べず、入っているものとして扱う（第14.3.5.9節）
+    const google = one ? usesGoogleData(await repo.listRunSteps(tenantId, x.runId), (name) => GOOGLE_TOOLS.has(name)) : true;
     await repo.appendConversation({
       id: randomUUID(), tenantId, userId,
       message: `（${x.agentName ? `「${x.agentName}」に頼んだ` : 'お調べした'}結果）${x.request}`,
       reply: x.status === 'completed' ? (x.text ?? '') : `できませんでした。${x.failureReason ?? ''}`,
-      layer: 'full', agentId: null, runId: x.runId, createdAt: new Date().toISOString(),
+      layer: 'full', agentId: null, runId: x.runId, createdAt: new Date().toISOString(), google,
       ...(mentions.length ? { mentions } : {}),
     });
   } catch {

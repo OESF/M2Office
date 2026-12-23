@@ -915,6 +915,12 @@ export interface Conversation {
    * 道具の結果と画面の操作から決まりで拾う。推論の文からは作らない。無ければ空
    */
   mentions?: ConversationMention[];
+  /**
+   * 応答に、Google のつなぎで読んだメールや予定が入っているか。本人が Google を切断したら、`true` のものを消す（仕様書 第14.3.5.9節）。
+   *
+   * @remarks 印を付け始める前の記録は `null`
+   */
+  google?: boolean | null;
 }
 
 /** 話に出たものの種類（仕様書 第10.7.4.1節）。 */

@@ -13,7 +13,7 @@ import { NavItem, SideNavLayout, ThemeToggle, type IconName } from './nav.js';
 import { useTheme, type ThemeChoice } from './theme.js';
 import {
   opsApi, OpsApiError, setOpsSignedOutHandler, TENANTS_CSV_URL, type OpsSignupSettingsView, type OperatorProfileView, type OpsAiSettingsView, type TaxRateRow, type OperatorRole, type OperatorView, type OpsAuditRow, type OpsMe,
-  type CloudBackupViewRow, type EdgeStatusViewRow, type IncidentRow, type ProxyGrantRow, type ServerStatusView, type StatusRequestRow, type TenantDetailView, type TenantRow, type OpsTemplateSubmission,
+  type CloudBackupViewRow, type EdgeStatusViewRow, type IncidentRow, type ProxyGrantRow, type ServerStatusView, type StatusRequestRow, type TenantDetailView, type TenantRow, type OpsTemplateSubmission, type OpsGoogleAgentState,
 } from './ops-api.js';
 import { BackButton } from './back-button.js';
 import { RuntimeCard } from './runtime-card.js';
@@ -1392,6 +1392,8 @@ function GoogleDeadlineCard({ me }: { me: OpsMe }) {
   const [savedLimits, setSavedLimits] = useState<{ daily: string; reserve: string } | null>(null);
   const [limits, setLimits] = useState({ daily: '', reserve: '' });
   const takeLimits = (r: { daily: number; reserve: number }) => { const v = { daily: String(r.daily), reserve: String(r.reserve) }; setSavedLimits(v); setLimits(v); };
+  const [tenants, setTenants] = useState<OpsGoogleAgentState[]>([]);
+  useEffect(() => { opsApi.googleAgents().then((r) => setTenants(r.tenants)).catch(() => setTenants([])); }, []);
   useEffect(() => { opsApi.googleLimits().then(takeLimits).catch(() => setSavedLimits(null)); }, []);
   useEffect(() => { opsApi.googleDeadline().then((r) => { setSaved(r.deadline); setDay(r.deadline); }).catch(() => setSaved(null)); }, []);
   if (!saved) return null;
@@ -1423,9 +1425,32 @@ function GoogleDeadlineCard({ me }: { me: OpsMe }) {
           )}
         </>
       )}
+      {tenants.length > 0 && (
+        <div className="table-scroll">
+          <table className="table ops-table">
+            <thead><tr><th>会社</th><th>状態</th><th>AI 用のクライアント</th><th>AI への許可</th><th>社外からのメール</th><th>確かめた日時</th><th>いちばん多い日の回数（7 日）</th></tr></thead>
+            <tbody>
+              {tenants.map((t) => (
+                <tr key={t.tenantId}>
+                  <td>{t.name}</td>
+                  <td><span className={t.state === 'rest' ? 'badge warn' : 'badge ok'}>{GOOGLE_AGENT_STATE[t.state]}</span></td>
+                  <td>{t.client ? '登録済み' : '未登録'}</td>
+                  <td>{t.granted} / {t.connected} 人</td>
+                  <td>{t.externalMail === null ? '' : t.externalMail ? '読めます' : '確かめが要ります'}</td>
+                  <td className="small">{t.checkedAt ? new Date(t.checkedAt).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', dateStyle: 'short', timeStyle: 'short' }) : ''}</td>
+                  <td>{t.busiest.toLocaleString('ja-JP')}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }
+
+/** 会社の準備の状態の言い方（会社の画面と同じ）。 */
+const GOOGLE_AGENT_STATE: Record<OpsGoogleAgentState['state'], string> = { rest: '準備がそろっていません', ready: '切り替えられます', mcp: '切り替え済み' };
 
 /** 表示（システムの設定・ライト・ダーク）。運営者ごと・端末ごとに覚える（会社の画面と同じ覚え方）。 */
 function DisplayCard() {

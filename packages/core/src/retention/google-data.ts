@@ -15,6 +15,7 @@ import type { Repository } from '../repository/types.js';
 import type { Logger } from '../log/logger.js';
 import type { MailStore } from '../mail/store.js';
 import type { CrmStore } from '../crm/store.js';
+import type { GoogleCopies } from './google-copies.js';
 
 /** 実行が終わってから中身を残す日数の上限（既定）。会社は短くできるが、長くはできない。 */
 export const GOOGLE_DATA_RETENTION_DAYS = 7;
@@ -115,6 +116,8 @@ export interface GoogleDataRetentionDeps {
   mailStore?: Pick<MailStore, 'deleteDoneBefore' | 'purgeUser'>;
   /** お客様の記録のうち、本人のメールと予定から付けた出来事（第60.5.2節）。連携の解除・削除の求めではすぐ消す。 */
   crmStore?: Pick<CrmStore, 'deleteUserEvents'>;
+  /** 予定やメールの入った秘書の答えと、Google の側のものをたどる番号（第14.3.5.9節）。切断ではすぐ消す。 */
+  copies?: GoogleCopies;
 }
 
 /**
@@ -173,6 +176,8 @@ export class GoogleDataRetention {
     await this.deps.mailStore?.purgeUser({ tenantId, userId });
     // お客様の記録に残した、本人のメールと予定の一言も消す（第60.5.2節）
     await this.deps.crmStore?.deleteUserEvents(tenantId, userId);
+    // 秘書の答えと番号も消す（第14.3.5.9節）
+    await this.deps.copies?.purgeUser(tenantId, userId);
     return n;
   }
 
