@@ -60,7 +60,7 @@ export function AccountingShares({ o, onChanged }: { o: AccountingOverview; onCh
         {rows && rows.length === 0 && <p className="muted small">まだありません。</p>}
         <ul className="exp-list">
           {(rows ?? []).map((r) => (
-            <li key={r.id} className="exp-item"><div className="row wrap exp-bar">
+            <li key={r.id} className="exp-item exp-outside"><div className="row wrap exp-bar">
               <span className="exp-name">{r.label}</span>
               <span className="muted small">{r.accountName}{r.party ? `（${r.party}）` : ''}・{r.fromYear} 年から</span>
               <span className="grow" />
@@ -111,7 +111,7 @@ function Checks({ c, busy, rows, onShare, onWhole, onEdit }: { c: BkSoleChecks; 
       <h3>{c.year} 年の確かめること</h3>
       {c.hints.length > 0 && (
         <ul className="exp-list" aria-label="按分が要りそうな支払い">{c.hints.map((h) => (
-          <li key={`${h.accountId}|${h.party}`} className="exp-item">
+          <li key={`${h.accountId}|${h.party}`} className="exp-item exp-outside">
             <div className="row wrap exp-bar">
               <span className="exp-name">{h.party || h.accountName}</span><span className="muted small">{h.accountName}</span><span className="grow" /><span className="exp-amount">{yen(h.amount)}</span>
               <button className="btn ghost small" disabled={busy} onClick={() => onShare(h)}>按分を決める</button>

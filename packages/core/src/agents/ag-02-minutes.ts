@@ -40,7 +40,7 @@ export const AG02_MINUTES: AgentDefinition = {
       fileId: { type: 'string', title: '文字起こしか録音のファイル', format: 'file' },
       transcript: {
         type: 'string', title: '会議の記録', format: 'textarea',
-        examples: ['三浦: 次回は 10 月 1 日。資料は山田が作る。'],
+        examples: ['田中: 次回は 10 月 1 日。資料は山田が作る。'],
       },
       space: { type: 'string', title: '共有先のスペース', examples: ['営業部'] },
     },
