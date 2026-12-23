@@ -45,7 +45,7 @@ export const GOOGLE_MCP_PRODUCTS: Readonly<Record<GoogleMcpProduct, GoogleMcpPro
   },
   calendar: {
     label: 'カレンダー', service: 'calendarmcp.googleapis.com', scopes: ['calendar.calendarlist.readonly', 'calendar.events.freebusy', 'calendar.events'],
-    tools: { list_events: read(), get_event: read(), create_event: write(), update_event: write(), delete_event: write() },
+    tools: { list_events: read(), get_event: read(), suggest_time: read(), create_event: write(), update_event: write(), delete_event: write() },
   },
   drive: {
     label: 'ドライブ', service: 'drivemcp.googleapis.com', scopes: ['drive.file'],
@@ -72,9 +72,12 @@ export const GOOGLE_MCP_PRODUCTS: Readonly<Record<GoogleMcpProduct, GoogleMcpPro
       read_presentation: read(), read_slide_page_thumbnail: read(), update_presentation: write(),
     },
   },
-  tasks: { label: 'ToDo', service: 'tasksmcp.googleapis.com', scopes: ['tasks'], tools: {} },
-  chat: { label: 'Chat', service: 'chatmcp.googleapis.com', scopes: ['chat.spaces.readonly', 'chat.memberships.readonly', 'chat.messages.create'], tools: {} },
-  people: { label: '社内の名簿', service: 'people.googleapis.com', scopes: ['directory.readonly'], tools: {} },
+  tasks: { label: 'ToDo', service: 'tasksmcp.googleapis.com', scopes: ['tasks'], tools: { list_tasks: read(), create_task: write(), complete_task: write() } },
+  chat: {
+    label: 'Chat', service: 'chatmcp.googleapis.com', scopes: ['chat.spaces.readonly', 'chat.memberships.readonly', 'chat.messages.create'],
+    tools: { search_conversations: read(), list_memberships: read(), send_message: write() },
+  },
+  people: { label: '社内の名簿', service: 'people.googleapis.com', scopes: ['directory.readonly'], tools: { search_directory_people: read() } },
 };
 
 /** 製品の並び（画面の順）。 */

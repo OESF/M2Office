@@ -2,12 +2,14 @@
  * @file 接続口の MCP 版（仕様書 第14.3.6.5節、ADR-0199）。AI が動かす Google の読み書きを、Google の MCP の道具で行う。
  *
  * メール（一覧・検索・本文・下書き・送信。添付つきも）・予定（一覧・作成・変更・取りやめ）・ドライブ・文書・表・スライドを持つ。
- * ほかの操作は「まだ使えない」と断る。**REST では代わりに行わない**（仕様書 第14.3.6.1節の 2）。
+ * ToDo・Chat・社内の名簿・空き時間も持つ。会議の記録・フォーム・連絡先などは「使えない」と断る。**REST では代わりに行わない**（仕様書 第14.3.6.1節の 2）。
  */
 
 import { GoogleMcpToolError, type GoogleMcpClient } from '../../google/agent/client.js';
-import { ConnectorUnavailableError, type CalendarEvent, type ConnectorPrincipal, type MailMessage, type MailSummary, type WorkspaceConnector } from '../types.js';
+import { noteGoogleGap } from '../../google/agent/scope.js';
+import { ConnectorUnavailableError, type BusySlot, type CalendarEvent, type ConnectorPrincipal, type MailMessage, type MailSummary, type TaskItem, type WorkspaceConnector } from '../types.js';
 import { googleDocs } from './drive.js';
+import { mcpChat } from './mcp-chat.js';
 import { mcpDrive, mcpFilesIo } from './mcp-files.js';
 import { decodeEntities, htmlToText } from './mime.js';
 import { googleSheets } from './sheets.js';
@@ -23,6 +25,21 @@ const SEARCH_PAGES = 2;
 const ATTACHMENTS_MAX_BYTES = 25 * 1024 * 1024;
 /** 予定の続きを読む頁の上限（1 頁 250 件）。 */
 const EVENT_PAGES = 4;
+/** 一覧で返す ToDo の数の上限（REST 版と同じ）。 */
+const TASKS_LIMIT = 100;
+/** 空き時間を調べる細かさ（分）。これより短い空きは、埋まっているものとして扱う。 */
+const FREE_MINUTES = 15;
+/** 1 回に受け取る空きの数と、1 人について続きを調べる回数の上限。 */
+const FREE_SLOTS = 100;
+const FREE_ROUNDS = 10;
+/** 空き時間を同時に調べる人数。 */
+const FREE_PARALLEL = 4;
+
+/** Google が検索の結果から省いたわけ。迷惑メールは、もともと見ない範囲なので知らせない。 */
+const OMITTED_LABELS: Record<string, string> = {
+  CONFIDENTIAL: '情報保護モード', ENCRYPTED: '暗号化', SUSPICIOUS_SENDER: '送信元が疑わしい', SUSPICIOUS_CONTENT: '中身が疑わしい',
+  PROMPT_INJECTION_SUSPECTED: 'AI への指示が混ざっている疑い', DATA_PROTECTION_POLICY: '会社のデータの保護の決まり',
+};
 
 interface McpMessage {
   id?: string; threadId?: string; sender?: string; subject?: string; snippet?: string; date?: string; internalDate?: string;
@@ -30,6 +47,8 @@ interface McpMessage {
 }
 interface McpThread { id?: string; messages?: McpMessage[] }
 interface McpWhen { date?: string; dateTime?: string }
+interface McpTask { id?: string; title?: string; scheduledDate?: string; deadlineDate?: string; completed?: boolean; position?: number }
+interface McpSlot { start?: McpWhen; end?: McpWhen; startTime?: string; endTime?: string }
 interface McpEvent { id?: string; summary?: string; location?: string; status?: string; start?: McpWhen; end?: McpWhen; attendees?: { email?: string }[] }
 
 /** まだ移していない操作。呼ばれたら断る。 */
@@ -58,6 +77,13 @@ function jstLocal(v: string): string {
   const t = Date.parse(v);
   if (!Number.isFinite(t)) throw new Error(`日時を読めません: ${v}`);
   return new Date(t + 9 * 3_600_000).toISOString().slice(0, 19);
+}
+
+/** 日本時間の日（`YYYY-MM-DD`）。読めなければ `null`。 */
+function jstDay(v: string): string | null {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+  const t = Date.parse(v);
+  return Number.isFinite(t) ? new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(new Date(t)) : null;
 }
 
 function receivedMs(m: McpMessage): number {
@@ -92,6 +118,27 @@ function toEvent(e: McpEvent): CalendarEvent {
   };
 }
 
+/** ToDo 1 つ。Google の「日付」を期限として読む（REST 版と同じもの）。無ければ「期限」の日。 */
+function toTask(t: McpTask): TaskItem {
+  const date = t.scheduledDate || t.deadlineDate || '';
+  return { id: t.id ?? '', title: t.title || '（無題）', due: /^\d{4}-\d{2}-\d{2}$/.test(date) ? `${date}T23:59:59+09:00` : null, completed: t.completed === true };
+}
+
+/** 時刻（ミリ秒）。時差が無ければ日本時間、日だけなら日本時間の 0 時。読めなければ `NaN`。 */
+function instant(w: McpWhen | undefined, old: string | undefined): number {
+  const v = w?.dateTime ?? old ?? (w?.date ? `${w.date}T00:00:00` : '');
+  return Date.parse(/T.*(Z|[+-]\d{2}:?\d{2})$/.test(v) ? v : `${v}+09:00`);
+}
+
+/** 省かれたメールがあれば控える（黙って捨てると、すべて読めたように見える）。 */
+function noteOmitted(res: Record<string, unknown>): void {
+  const counts = ((res['omittedContent'] as { omittedReasonCounts?: { reason?: string; omittedCount?: number }[] } | undefined)?.omittedReasonCounts ?? [])
+    .filter((c) => c.reason !== 'SPAM' && (c.omittedCount ?? 0) > 0);
+  if (!counts.length) return;
+  const why = counts.map((c) => `${OMITTED_LABELS[c.reason ?? ''] ?? '理由は分かりません'} ${c.omittedCount} 件`).join('・');
+  noteGoogleGap(`Google が安全のために省いたメールがあります（${why}。ほかにもあるかもしれません）。AI からは読めないので、本人に Gmail で確かめてもらってください`);
+}
+
 const newestFirst = (a: MailSummary, b: MailSummary) => b.receivedAt.localeCompare(a.receivedAt);
 const clamp = (limit: number | undefined, fallback: number) => Math.min(Math.max(Math.floor(limit ?? fallback) || fallback, 1), THREADS_MAX);
 
@@ -108,13 +155,17 @@ export class GoogleMcpConnector implements WorkspaceConnector {
   readonly sheets: WorkspaceConnector['sheets'];
   readonly slides: WorkspaceConnector['slides'];
 
-  constructor(private readonly client: GoogleMcpClient) {
+  readonly chat: WorkspaceConnector['chat'];
+
+  /** @param domainOf 会社の Google Workspace のドメイン（Chat のメンバーに社外の人がいるかを見る）。分からなければ `null` */
+  constructor(private readonly client: GoogleMcpClient, domainOf: (tenantId: string) => Promise<string | null> = async () => null) {
     // 書式・見た目・組み立ては REST 版と同じもの。Google への届け方だけが違う
     const io = mcpFilesIo(client);
     this.drive = mcpDrive(client);
     this.docs = googleDocs(io);
     this.sheets = googleSheets(io);
     this.slides = googleSlides(io);
+    this.chat = notYet<WorkspaceConnector['chat']>('Chat', mcpChat(client, domainOf));
   }
 
   sourceFor(): 'google' { return 'google'; }
@@ -124,6 +175,7 @@ export class GoogleMcpConnector implements WorkspaceConnector {
     let pageToken = '';
     for (let i = 0; i < pages; i++) {
       const res = await this.client.call(p, 'gmail', 'search_threads', { query, pageSize, view, ...(pageToken ? { pageToken } : {}) });
+      noteOmitted(res);
       threads.push(...((res['threads'] ?? []) as McpThread[]));
       pageToken = String(res['nextPageToken'] ?? '');
       if (!pageToken) break;
@@ -199,6 +251,19 @@ export class GoogleMcpConnector implements WorkspaceConnector {
       }
       return out.filter((e) => e.status !== 'cancelled').map(toEvent);
     },
+    freeBusy: async (p, q) => {
+      const from = Date.parse(q.from);
+      const to = Date.parse(q.to);
+      if (!Number.isFinite(from) || !Number.isFinite(to)) throw new Error('空き時間を調べる期間を読めません');
+      const busy: BusySlot[] = [];
+      const unknown: string[] = [];
+      for (let i = 0; i < q.emails.length; i += FREE_PARALLEL) {
+        const part = q.emails.slice(i, i + FREE_PARALLEL);
+        const got = await Promise.all(part.map((email) => this.busyOf(p, email, from, to)));
+        got.forEach((slots, n) => (slots ? busy.push(...slots) : unknown.push(part[n]!)));
+      }
+      return { busy, unknown };
+    },
     create: async (p, ev) => {
       const res = await this.client.call(p, 'calendar', 'create_event', {
         summary: ev.title, ...this.when(ev), timeZone: 'Asia/Tokyo', attendees: ev.attendees.map((email) => ({ email })), notificationLevel: 'ALL',
@@ -231,12 +296,72 @@ export class GoogleMcpConnector implements WorkspaceConnector {
     },
   });
 
-  tasks = notYet<WorkspaceConnector['tasks']>('ToDo');
-  chat = notYet<WorkspaceConnector['chat']>('Chat');
-  directory = notYet<WorkspaceConnector['directory']>('社内の名簿');
+  tasks = notYet<WorkspaceConnector['tasks']>('ToDo', {
+    // 本人の既定のリストだけを扱う（REST 版と同じ）
+    list: async (p, opts) => {
+      const res = await this.client.call(p, 'tasks', 'list_tasks', { filter: { taskListId: '~default', state: opts.includeCompleted ? 'ALL' : 'UNCOMPLETED' }, pageSize: TASKS_LIMIT });
+      return ((res['tasks'] ?? []) as McpTask[]).sort((a, b) => (a.position ?? Infinity) - (b.position ?? Infinity) || 0).map(toTask);
+    },
+    create: async (p, t) => {
+      const due = t.due ? jstDay(t.due) : null;
+      const res = await this.client.call(p, 'tasks', 'create_task', { title: t.title, taskListId: '~default', ...(due ? { scheduledDate: due, timeZone: 'Asia/Tokyo' } : {}) });
+      return { taskId: String(res['id'] ?? '') };
+    },
+    complete: async (p, t) => ((await this.orNull(this.client.call(p, 'tasks', 'complete_task', { taskId: t.taskId }))) ? { taskId: t.taskId } : null),
+  });
+
+  directory = notYet<WorkspaceConnector['directory']>('社内の名簿', {
+    // 道具が返すのは名前とメールだけ。部署と役職は「分からない」のままにする
+    search: async (p, q) => {
+      const res = await this.client.call(p, 'people', 'search_directory_people', { query: q.query, pageSize: Math.min(Math.max(q.limit ?? 20, 1), 100), sources: ['DOMAIN_PROFILE'] });
+      return ((res['results'] ?? []) as { name?: string; email?: string }[]).filter((r) => r.email)
+        .map((r) => ({ name: r.name || r.email!, email: r.email!, department: null, title: null }));
+    },
+  });
+
   meet = notYet<WorkspaceConnector['meet']>('会議の記録');
   forms = notYet<WorkspaceConnector['forms']>('フォーム');
   contacts = notYet<WorkspaceConnector['contacts']>('連絡先');
+
+  /**
+   * 1 人の埋まっている時間。Google の道具は**空いている枠**しか返さないので、それ以外を埋まっているものとする。
+   *
+   * @returns 予定を見られない人・調べ切れなかった人は `null`（空いているとみなさない。仕様書 第14.3.4節）
+   * @remarks 一度に返る枠の数が限られていても取りこぼさないよう、最後の枠の後ろから続きを調べる
+   */
+  private async busyOf(p: ConnectorPrincipal, email: string, from: number, to: number): Promise<BusySlot[] | null> {
+    const iso = (ms: number) => new Date(ms).toISOString();
+    const free: [number, number][] = [];
+    let at = from;
+    let done = to - at < FREE_MINUTES * 60_000;
+    for (let i = 0; !done && i < FREE_ROUNDS; i++) {
+      let res: Record<string, unknown>;
+      try {
+        res = await this.client.call(p, 'calendar', 'suggest_time', {
+          attendeeEmails: [email], startTime: jstLocal(iso(at)), endTime: jstLocal(iso(to)), timeZone: 'Asia/Tokyo', durationMinutes: FREE_MINUTES, preferences: { pageSize: FREE_SLOTS },
+        });
+      } catch (err) {
+        if (err instanceof GoogleMcpToolError) return null;
+        throw err;
+      }
+      if (((res['omittedAttendees'] ?? []) as unknown[]).length > 0) return null;
+      const slots = ((res['timeSlots'] ?? []) as McpSlot[]).map((s) => [instant(s.start, s.startTime), instant(s.end, s.endTime)] as [number, number]);
+      if (slots.some(([s, e]) => !Number.isFinite(s) || !Number.isFinite(e))) return null;
+      const next = Math.max(at, ...slots.map(([, e]) => e));
+      free.push(...slots);
+      done = next === at || to - next < FREE_MINUTES * 60_000;
+      at = next;
+    }
+    if (!done) return null;
+    const busy: BusySlot[] = [];
+    let edge = from;
+    for (const [s, e] of [...free.sort((a, b) => a[0] - b[0]), [to, to] as const]) {
+      const start = Math.min(s, to);
+      if (start > edge) busy.push({ email, start: iso(edge), end: iso(start) });
+      edge = Math.max(edge, e);
+    }
+    return busy;
+  }
 
   /** 予定の始まりと終わり。終日なら日だけを渡す。 */
   private when(ev: { start?: string; end?: string; allDay?: boolean }): Record<string, unknown> {

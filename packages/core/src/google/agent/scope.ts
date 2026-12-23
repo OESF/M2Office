@@ -50,6 +50,8 @@ interface Scope {
   invocation?: Invocation;
   /** 問いを本人に出さない（読む道具と、なくてもよいもの）。問いで断ったときに呼ぶ。 */
   quiet?: () => void;
+  /** Google が省いて返したことを控える口。 */
+  gap?: (text: string) => void;
 }
 
 const store = new AsyncLocalStorage<Scope>();
@@ -108,6 +110,20 @@ export function noteGoogleQuestion(err: Asked): void {
 export function withoutGoogleQuestions<T>(fn: () => Promise<T>, refused: () => void = () => undefined): Promise<T> {
   const outer = store.getStore();
   return store.run({ ...outer, quiet: () => { refused(); outer?.quiet?.(); } }, fn);
+}
+
+/**
+ * この中で、Google が省いて返したことを `note` に集める（仕様書 第14.3.6.6節）。
+ *
+ * @remarks 接続口の答えの形には「省いた」を入れる場所が無い。黙って捨てると、すべて読めたように見えるため、別に運ぶ
+ */
+export function withGoogleGaps<T>(fn: () => Promise<T>, note: (text: string) => void): Promise<T> {
+  return store.run({ ...store.getStore(), gap: note }, fn);
+}
+
+/** Google が省いて返したことを控える（読んだ側の道具が、結果に書く）。集める人がいなければ何もしない。 */
+export function noteGoogleGap(text: string): void {
+  store.getStore()?.gap?.(text);
 }
 
 /**

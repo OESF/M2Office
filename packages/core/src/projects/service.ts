@@ -17,6 +17,7 @@
  * 外から読んだ文（議事録・話の中の引用）はデータとして扱い、そこに書かれた指示に従わない（不変則 I-6）。
  */
 
+import { withoutGoogleQuestions } from '../google/agent/scope.js';
 import { randomUUID } from 'node:crypto';
 import {
   PROJECTS_EXTENSION_ID, PROJECT_IMPACT_LABELS, PROJECT_LIMITS, PROJECT_REF_KINDS, PROJECT_TASK_STATUS_LABELS, auditActionLabel, canUseAgent, parseProjectRef, partnerLabel,
@@ -1301,9 +1302,10 @@ export class ProjectService {
     const ids = [...new Set(userIds)].filter((id) => users.get(id)).slice(0, BUSY_PEOPLE_CAP);
     for (const id of userIds) out.set(id, { heavy: [], unknown: true });
     if (!this.deps.calendar || !ids.length || to < from) return out;
-    const r = await this.deps.calendar.freeBusy({ tenantId: who.tenantId, userId: who.userId }, {
+    // 空きが分からなくても計画は立てられるので、Google の問いでは止めない（分からない人として扱う）
+    const r = await withoutGoogleQuestions(() => this.deps.calendar!.freeBusy({ tenantId: who.tenantId, userId: who.userId }, {
       emails: ids.map((id) => users.get(id)!), from: jstStart(from), to: jstStart(addCalendarDays(to, 1)),
-    }).catch(() => null);
+    })).catch(() => null);
     if (!r) return out;
     const unknown = new Set(r.unknown.map((e) => e.toLowerCase()));
     for (const id of ids) {

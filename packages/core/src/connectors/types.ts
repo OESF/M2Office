@@ -593,10 +593,11 @@ export interface ChatConnector {
   findSpace(p: ConnectorPrincipal, input: string): Promise<{ space: string; displayName: string | null; external: boolean | null } | { reason: string }>;
   /**
    * 本人が入っている、名前のあるスペース（グループの名前で共有するときの候補。仕様書 第16.7.12.1節）。**読むだけ。**
+   * `external` は {@link findSpace} と同じ（分からなければ `null`）。
    *
    * @throws {ConnectorUnavailableError} 接続・許可・会社の準備の問題、Google に届かないとき
    */
-  listSpaces(p: ConnectorPrincipal): Promise<{ space: string; displayName: string; external: boolean }[]>;
+  listSpaces(p: ConnectorPrincipal): Promise<{ space: string; displayName: string; external: boolean | null }[]>;
   /**
    * スペースのメンバーを数え、指定した人が入っているかを確かめる（承認の画面に出す。仕様書 第16.7.12.1節）。**読むだけ。**
    *
@@ -619,8 +620,8 @@ export interface ChatConnector {
 export interface ChatSpaceMembers {
   /** 人のメンバーの数（招待中・アプリを除く） */
   humans: number;
-  /** メンバーに入っている Google のグループの数（中の人は数えられない） */
-  googleGroups: number;
+  /** メンバーに入っている Google のグループの数（中の人は数えられない）。入っているかを確かめられなければ `null` */
+  googleGroups: number | null;
   /** 会社の外の人の数（本人と Workspace の番号が違う人）。本人の番号が分からなければ `null` */
   external: number | null;
   /** 確かめた人のうち、入っている人・入っていない人・確かめられなかった人 */

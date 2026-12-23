@@ -74,6 +74,11 @@ export function toChatText(text: string): string {
     .replace(/^#{1,6}\s+(.+?)\s*#*\s*$/gm, '*$1*')
     .replace(/\*\*(.+?)\*\*/g, '*$1*')
     .trim();
+  return cutChatText(body);
+}
+
+/** 長すぎる本文を切り、続きは M2Office で見られる旨を添える。 */
+export function cutChatText(body: string): string {
   if (body.length <= MAX_CHAT_CHARS) return body;
   return `${body.slice(0, MAX_CHAT_CHARS)}\n…（長いため、ここで切りました。続きは M2Office で見られます）`;
 }

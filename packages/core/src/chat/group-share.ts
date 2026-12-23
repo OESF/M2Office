@@ -61,7 +61,7 @@ export async function groupEmails(repo: Repository, tenantId: string, group: Use
 /** グループの名前で頼まれたときの答え。 */
 export type GroupSpaceResolution =
   | { kind: 'not-group' }
-  | { kind: 'found'; group: UserGroup; space: string; name: string; external: boolean; by: GroupChatSpace['by']; emails: string[] }
+  | { kind: 'found'; group: UserGroup; space: string; name: string; external: boolean | null; by: GroupChatSpace['by']; emails: string[] }
   | { kind: 'problem'; reason: string };
 
 /**
@@ -81,7 +81,7 @@ export async function resolveGroupSpace(
   // 同じ名前のスペースがあれば、これまでどおりスペースの名前として扱う
   if (spaces.some((s) => s.displayName.normalize('NFKC').trim().toLowerCase() === wanted.normalize('NFKC').trim().toLowerCase())) return { kind: 'not-group' };
   const emails = await groupEmails(deps.repo, p.tenantId, group);
-  const found = (s: { space: string; displayName: string; external: boolean }, by: GroupChatSpace['by']): GroupSpaceResolution =>
+  const found = (s: { space: string; displayName: string; external: boolean | null }, by: GroupChatSpace['by']): GroupSpaceResolution =>
     ({ kind: 'found', group, space: s.space, name: s.displayName, external: s.external, by, emails });
   const remember = async (s: { space: string; displayName: string }, by: GroupChatSpace['by']) => {
     if (group.chatSpace?.space === s.space) return;
@@ -155,6 +155,7 @@ export async function reachNotes(
     return { notes, internalOnly: false };
   }
   notes.push(`メンバー ${m.humans} 人${m.googleGroups ? `・Google のグループ ${m.googleGroups} つ（中の人は数えられません）` : ''}${m.external ? `（うち会社の外の人 ${m.external} 人）` : ''}`);
+  if (m.googleGroups === null) notes.push('Google のグループが入っているかは確かめられません');
   if (group) {
     const names = await displayNames(deps.repo, p.tenantId, group.group, m.absent);
     if (names.length) notes.push(`グループにいて、スペースにいない人（読めません）: ${names.join('、')}`);

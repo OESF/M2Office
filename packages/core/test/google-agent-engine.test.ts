@@ -228,3 +228,9 @@ test('待っているあいだ、続きのしるしは暗号化して持つ', as
   assert.ok(!JSON.stringify(q).includes('secret-state'));
   assert.deepEqual([q.userId, q.runId, q.tool], [REQUESTER, 'r', 'send_message']);
 });
+
+test('Google が省いて返したメールがあれば、読む道具の結果に「すべて読めたとは伝えない」と添える', async () => {
+  const s = setup(PLAIN, [[{ name: 'x.look' }]], () => ok({ threads: [], omittedContent: { omittedReasonCounts: [{ reason: 'ENCRYPTED', omittedCount: 2 }] } }));
+  assert.equal((await s.go()).outcome, 'completed');
+  assert.match(JSON.stringify(s.steps), /暗号化 2 件.*すべて読めたとは伝えないでください/);
+});

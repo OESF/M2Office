@@ -17,6 +17,7 @@ import { common, opt, rArr, rBool, rNum, rStr } from '../tools/returns.js';
 import { enqueueJob } from '../engine/enqueue.js';
 import { AiLimitError } from '../usage/ai-usage.js';
 import { jsonPart } from '../llm/json.js';
+import { withoutGoogleQuestions } from '../google/agent/scope.js';
 
 /** 返事を待つ長さ（ミリ秒）。 */
 export const SCHEDULE_WAIT_MS = 7 * 86_400_000;
@@ -113,10 +114,10 @@ export const scheduleSendCandidates: Tool = {
     const title = str(args['title']) || '打ち合わせ';
     const p = { tenantId: ctx.tenantId, userId: ctx.userId };
     const sent = await ctx.connector.mail.send(p, { to: external, cc: [], subject: str(args['subject']) || `${title}の日程のご相談`, body: str(args['body']), replyTo: null });
-    // 仮押さえ（参加者を入れないので誰にも届かない）。入れられなくても候補は送れている
+    // 仮押さえ（参加者を入れないので誰にも届かない）。入れられなくても候補は送れているので、Google の問いでは止めない
     const candidates: ScheduleCandidate[] = [];
     for (const c of cands) {
-      const hold = await ctx.connector.calendar.create(p, { title: `仮押さえ: ${title}`, start: c.start, end: c.end, attendees: [] }).catch(() => null);
+      const hold = await withoutGoogleQuestions(() => ctx.connector.calendar.create(p, { title: `仮押さえ: ${title}`, start: c.start, end: c.end, attendees: [] })).catch(() => null);
       candidates.push({ ...c, holdEventId: hold?.eventId ?? null });
     }
     const now = new Date();
@@ -127,10 +128,15 @@ export const scheduleSendCandidates: Tool = {
       status: 'waiting', chosenIndex: null, replyNote: null, expiresAt: new Date(now.getTime() + SCHEDULE_WAIT_MS).toISOString(),
     };
     await ctx.repo.createScheduleRequest(req);
+    const held = candidates.filter((c) => c.holdEventId).length;
+    const notes = [
+      ...(held < candidates.length ? [`候補のうち ${candidates.length - held} つは、カレンダーに仮押さえできませんでした`] : []),
+      ...(req.threadId ? [] : ['スレッドが分からないため、返事を見張れません。返事が届いたら、秘書に日時を伝えてください']),
+    ];
     return {
-      source, available: true, sent: true, requestId: req.id, to: external, holds: candidates.filter((c) => c.holdEventId).length,
+      source, available: true, sent: true, requestId: req.id, to: external, holds: held,
       waiting: `${external.join('、')} の返事を 7 日待ちます。返事が届いたら、選ばれた日時で招待の確認をお願いします`,
-      ...(req.threadId ? {} : { note: 'スレッドが分からないため、返事を見張れません。返事が届いたら、秘書に日時を伝えてください' }),
+      ...(notes.length ? { note: notes.join('。') } : {}),
     };
   },
 };
@@ -176,7 +182,7 @@ export const scheduleInvite: Tool = {
   args: { properties: { requestId: { type: 'string', description: '日程調整の ID（schedule.send_candidates の結果の requestId）' } }, required: ['requestId'] },
   returns: {
     properties: {
-      ...common('source'),
+      ...common('source', 'note'),
       invited: rBool('招いたか。false なら available も false で、理由は reason'),
       eventId: opt(rStr('作った予定の ID（calendar.* の eventId に渡せる）')),
       when: opt(rStr('日時の言い方（利用者に見せる文）')),
@@ -196,20 +202,23 @@ export const scheduleInvite: Tool = {
     const p = { tenantId: ctx.tenantId, userId: ctx.userId };
     const c = r.candidates[r.chosenIndex]!;
     const ev = await ctx.connector.calendar.create(p, { title: r.title, start: c.start, end: c.end, attendees: [...r.internalAttendees, ...r.externalAttendees] });
-    await releaseHolds(ctx.connector, p, r.candidates);
+    // 招待はもう届いているので、仮押さえの片付けでは Google の問いを出さない
+    const left = await withoutGoogleQuestions(() => releaseHolds(ctx.connector, p, r.candidates));
     await ctx.repo.updateScheduleRequest(ctx.tenantId, r.id, { status: 'done' });
-    return { source, available: true, invited: true, eventId: ev.eventId, when: slotText(c), attendees: [...r.internalAttendees, ...r.externalAttendees] };
+    return { source, available: true, invited: true, eventId: ev.eventId, when: slotText(c), attendees: [...r.internalAttendees, ...r.externalAttendees], ...(left ? { note: `仮押さえの予定が ${left} つ残っています。カレンダーから消してください` } : {}) };
   },
 };
 
 export const SCHEDULE_TOOLS: Tool[] = [scheduleSendCandidates, scheduleConfirmPrepare, scheduleInvite];
 
-/** 仮押さえを消す（参加者がいないので通知は届かない）。見つからない・消せないものは飛ばす。 */
-async function releaseHolds(connector: WorkspaceConnector, p: { tenantId: string; userId: string }, candidates: ScheduleCandidate[], onlyPast = false): Promise<void> {
+/** 仮押さえを消す（参加者がいないので通知は届かない）。見つからない・消せないものは飛ばす。消せずに残った数を返す。 */
+async function releaseHolds(connector: WorkspaceConnector, p: { tenantId: string; userId: string }, candidates: ScheduleCandidate[], onlyPast = false): Promise<number> {
+  let left = 0;
   for (const c of candidates) {
     if (!c.holdEventId || (onlyPast && Date.parse(c.end) > Date.now())) continue;
-    await connector.calendar.cancel(p, { eventId: c.holdEventId }).catch(() => null);
+    await connector.calendar.cancel(p, { eventId: c.holdEventId }).catch(() => { left++; });
   }
+  return left;
 }
 
 /** 返事から読んだこと。 */

@@ -105,7 +105,7 @@ import { substituteArguments } from '../extensions/skill.js';
 import { AI_NOT_CONFIGURED_MESSAGE, aiAvailable } from '../llm/unconfigured.js';
 import { GoogleQuestionError, type GoogleQuestion } from '../google/agent/errors.js';
 import type { GoogleQuestions } from '../google/agent/questions.js';
-import { withGoogleInvocation, withGoogleRoute, withoutGoogleQuestions } from '../google/agent/scope.js';
+import { withGoogleInvocation, withGoogleRoute, withGoogleGaps, withoutGoogleQuestions } from '../google/agent/scope.js';
 import { parseToolCalls } from './tool-protocol.js';
 import { preferencesForAgent } from '../memory/corrections.js';
 
@@ -2172,17 +2172,20 @@ export class RunEngine {
     let out: unknown;
     try {
       const ctx = this.toolContext(run, def, stepIndex, requestedBy, registry, research, llm, progress, await this.originOf(run.tenantId, def));
+      // 道具が一部の失敗を受け流しても、Google が中身を省いて返しても、読めていないものがあることを結果に添える（第14.3.6.6節）
+      const gaps = new Set<string>();
+      const note = (text: string) => { gaps.add(text); };
       if (tool.risk === 'read') {
-        // 読む道具では、Google の問いを本人に出さない。道具が一部の失敗を受け流しても、読めていないものがあることを添える（第14.3.6.6節）
-        let unread = false;
-        out = await withoutGoogleQuestions(() => tool.invoke(call.args, ctx), () => { unread = true; });
-        if (unread && out && typeof out === 'object' && !Array.isArray(out) && (out as { available?: unknown }).available !== false) {
-          out = { ...out, notRead: '会社の Google の設定が、社外の人からのデータを読む前に確かめることになっているため、読めていないものがあります。すべて読めたとは伝えないでください' };
-        }
+        // 読む道具では、Google の問いを本人に出さない
+        out = await withGoogleGaps(() => withoutGoogleQuestions(() => tool.invoke(call.args, ctx),
+          () => note('会社の Google の設定が、社外の人からのデータを読む前に確かめることになっているため、読めていないものがあります')), note);
       } else {
         const held = heldKey ? await this.deps.googleQuestions?.resume(run.tenantId, run.id, heldKey) : null;
-        out = await withGoogleInvocation(held?.invocation ?? { done: [] }, () => tool.invoke(call.args, ctx));
+        out = await withGoogleGaps(() => withGoogleInvocation(held?.invocation ?? { done: [] }, () => tool.invoke(call.args, ctx)), note);
         if (held) await this.deps.googleQuestions!.forget(run.tenantId, held.id);
+      }
+      if (gaps.size && out && typeof out === 'object' && !Array.isArray(out) && (out as { available?: unknown }).available !== false) {
+        out = { ...out, notRead: `${[...gaps].join('。')}。すべて読めたとは伝えないでください` };
       }
     } catch (err) {
       // 接続口に断られたとき（ADR-0022）。読むだけのツールなら実行を止めず、取得できなかったことを理由つきで返す。

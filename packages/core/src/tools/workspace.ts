@@ -9,6 +9,7 @@
  * @see 仕様書 第24.2節 第 6 項
  */
 
+import { withoutGoogleQuestions } from '../google/agent/scope.js';
 import { randomUUID } from 'node:crypto';
 import { closedDaysBetween } from '../scheduler/business-days.js';
 import type { PreparedCall, Tool, ToolContext } from './registry.js';
@@ -235,7 +236,7 @@ export const calendarCreate: Tool = {
  *
  * @returns 取れた会議室か、取れなかった理由（会議の予定はそのまま）
  */
-async function bookRoom(ctx: ToolContext, eventId: string, m: { room: string; title: string; start: string; end: string; people: number }): Promise<{ booked: string } | { note: string }> {
+async function bookRoom(ctx: ToolContext, eventId: string, m: { room: string; title: string; start: string; end: string; people: number }): Promise<{ booked?: string; note?: string }> {
   const rsv = ctx.reservations;
   if (!rsv || !(await rsv.access())) return { note: '予約を使っていないため、会議室は取っていません' };
   const who = principal(ctx);
@@ -247,8 +248,9 @@ async function bookRoom(ctx: ToolContext, eventId: string, m: { room: string; ti
     : await rsv.service.pickAndBook(who, { kind: 'room', startAt: m.start, endAt: m.end, people: m.people, purpose: m.title }, { calendar: false });
   if ('reservation' in r) {
     const location = r.item.location ? `${r.item.name}（${r.item.location}）` : r.item.name;
-    await ctx.connector.calendar.update(who, { eventId, location }).catch(() => null);
-    return { booked: r.item.name };
+    // 会議室はもう取れているので、Google の問いでは止めない（止めると、続きでもう 1 度取る）
+    const placed = await withoutGoogleQuestions(() => ctx.connector.calendar.update(who, { eventId, location })).catch(() => null);
+    return { booked: r.item.name, ...(placed ? {} : { note: '会議室は取れましたが、予定の場所には書けませんでした' }) };
   }
   if ('error' in r) return { note: `会議室は取れませんでした（${r.error}）` };
   if ('conflict' in r) return { note: `${r.item.name}はその時間に予約があるため、会議室は取れませんでした` };
@@ -328,10 +330,11 @@ export const chatPost: Tool = {
       if ('reason' in found) return { kind: 'problem', reason: found.reason };
       // 届く先のメンバーを数え、グループとの違いを承認の画面に出す（違いがあっても止めない）
       const reach = await reachNotes(deps, principal(ctx), found.space, g.kind === 'found' ? { group: g.group, by: g.by, emails: g.emails } : null);
+      const unsure = found.external === null ? ['社外の人が入れるスペースかを確かめられないため、社外に届くものとして確認をお願いしています'] : [];
       return {
         kind: 'ready', args: { ...args, space: found.space },
         shown: g.kind === 'found' ? `${g.name}（グループ「${g.group.name}」）` : found.displayName ?? wanted,
-        notes: reach.notes,
+        notes: [...reach.notes, ...unsure],
         // 社外の人が入れないと分かり、メンバーにも会社の外の人と Google のグループがいないスペースだけを社内とする。
         // 分からなければ社外（仕様書 第9.4.0節・第16.7.12.1節）
         audience: found.external === false && reach.internalOnly ? 'internal' : 'external',

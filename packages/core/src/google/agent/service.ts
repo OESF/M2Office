@@ -301,5 +301,5 @@ export function buildGoogleAgent(deps: {
     (p, enc) => service.lostGrant(p, enc), googleAgentGrants(store, repo));
   const client = new GoogleMcpClient({ tokens, meter });
   const service: GoogleAgentService = new GoogleAgentService({ repo, box, store, routes, client, deployment, preview: deps.preview, ...(logger ? { logger } : {}) });
-  return { store, routes, meter, questions: new GoogleQuestions({ store, box }), service, connector: new GoogleMcpConnector(client) };
+  return { store, routes, meter, questions: new GoogleQuestions({ store, box }), service, connector: new GoogleMcpConnector(client, async (tenantId) => (await repo.findTenantById(tenantId))?.workspaceDomain ?? null) };
 }

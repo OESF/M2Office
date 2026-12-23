@@ -125,7 +125,7 @@ test('振り分け: rest の会社は REST だけ。mcp の会社の agent は R
     for (const op of ['list', 'search', 'create', 'get', 'post', 'share', 'download', 'freeBusy', 'complete', 'remove', 'attachment']) await ops[op]?.(P, {}, {}).catch(() => null);
   }
   assert.deepEqual(seen, [], 'agent は REST に届かない');
-  await assert.rejects(c.tasks.list(P, {}), kind('not-implemented'));
+  await assert.rejects(c.contacts.remove(P, 'people/1'), kind('not-implemented'));
   await c.drive.search(byPerson(P), { query: '' });
   assert.deepEqual(seen, ['drive.search']);
 });

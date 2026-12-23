@@ -527,7 +527,7 @@ export const directorySearch: Tool = {
   risk: 'read',
   activityLabel: '社内の人を探しています',
   helpText: '社内の人を名前・メール・部署で探します。社外の連絡先は探しません',
-  description: '社内の人（名前・メール・部署・役職）を探す。社外の連絡先は探さない',
+  description: '社内の人（名前・メール・部署・役職）を探す。社外の連絡先は探さない。見つけた人に送る・招く・共有する前に、その人でよいかを本人に確かめる',
   args: { properties: { query: S('名前・メール・部署に含まれる言葉'), limit: N('件数（既定 20）') }, required: ['query'] },
   google: { scope: 'directory.readonly', level: 'sensitive' },
   /** 返すもの（仕様書 第54.4.2節）。 */

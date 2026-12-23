@@ -4,6 +4,7 @@
  * 画面の API・秘書・朝のブリーフのツール（`notices.list`）が同じものを使う（第13.1節 A-2）。
  */
 
+import { withoutGoogleQuestions } from '../google/agent/scope.js';
 import { randomUUID } from 'node:crypto';
 import { NOTICE_DEFAULT_DAYS, type Notice, type NoticeForUser } from '@m2office/shared';
 import type { Repository } from '../repository/types.js';
@@ -175,7 +176,8 @@ export class NoticeService {
     // 宛先に合う Chat のスペースにも 1 回投稿する（第10.15.1節）。待たせない。投稿できなくてもブリーフと通知で届く。
     // 投稿の後に、宛先の人へ通知を作る（Chat の控えを入れている人には Chat でも届く。投稿したスペースに入っている人には重ねない。第10.16.4節）
     if (this.deps.chat && !byApp) {
-      void this.postToChat(tenantId, notice, !!input.byPerson)
+      // 出したお知らせの続きなので、Google の問いでは止めない（投稿できなくても、ブリーフと通知で届く）
+      void withoutGoogleQuestions(() => this.postToChat(tenantId, notice, !!input.byPerson))
         .then((r) => this.announce(tenantId, notice, 'space' in r ? r.present : []), () => this.announce(tenantId, notice, []))
         .catch(() => undefined);
     } else {
@@ -330,13 +332,13 @@ export class NoticeService {
     const deps = { repo: chat.repo, connector: chat.connector };
     let allEmails: string[] = [];
     try {
-      let target: { space: string; name: string; external: boolean; group: { group: import('@m2office/shared').UserGroup; by: 'name' | 'members' | 'told'; emails: string[] } | null } | null = null;
+      let target: { space: string; name: string; external: boolean | null; group: { group: import('@m2office/shared').UserGroup; by: 'name' | 'members' | 'told'; emails: string[] } | null } | null = null;
       if (notice.audience.all) {
         // 会社の全員が入っているスペースが 1 つに決まればそこ
         const users = (await chat.repo.listUsers(tenantId)).filter((u) => u.status === 'active');
         const emails: string[] = [];
         for (const u of users) emails.push(((await chat.repo.getGoogleConnection(tenantId, u.id).catch(() => null))?.googleEmail ?? u.email).toLowerCase());
-        const hits: { space: string; displayName: string; external: boolean }[] = [];
+        const hits: { space: string; displayName: string; external: boolean | null }[] = [];
         for (const s of (await chat.connector.chat.listSpaces(p)).slice(0, 15)) {
           const m = await chat.connector.chat.members(p, s.space, emails).catch(() => null);
           if (m && m.present.length === emails.length) hits.push(s);
@@ -360,7 +362,8 @@ export class NoticeService {
       }
       if (!target) return { skipped: '合うスペースがありません' };
       const reach = await reachNotes(deps, p, target.space, target.group);
-      if (target.external || !reach.internalOnly) return { skipped: '社内の人だけのスペースだと確かめられませんでした' };
+      // 分からない（null）ものも、社外とみなす（第9.4.0節）
+      if (target.external !== false || !reach.internalOnly) return { skipped: '社内の人だけのスペースだと確かめられませんでした' };
       if (!(await this.deps.store.markChatPosted(tenantId, notice.id, target.name))) return { skipped: 'すでに投稿しています' };
       const due = notice.dueOn ? `（締切 ${Number(notice.dueOn.slice(5, 7))}/${Number(notice.dueOn.slice(8, 10))}）` : '';
       const text = [`【お知らせ】${notice.title}${due}`, notice.link, notice.authorName ? `${notice.authorName} より` : ''].filter(Boolean).join('\n');
