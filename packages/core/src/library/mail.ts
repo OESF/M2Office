@@ -52,6 +52,8 @@ export interface LibraryMailDeps {
   repo: Pick<Repository, 'appendAudit'> & Partial<Pick<Repository, 'createNotification' | 'findUserById' | 'getUserSettings'>>;
   /** 会社が資料を使っていて、本人が利用範囲の中か。 */
   access(tenantId: string, userId: string): Promise<unknown>;
+  /** MCP に切り替えた会社か（添付を読む道具が無いので、見回りを動かさない。第14.3.6.7節）。 */
+  isMcp?(tenantId: string): Promise<boolean>;
   logger: Logger;
   now?(): Date;
 }
@@ -71,6 +73,9 @@ const sec = (iso: string) => Math.floor(Date.parse(iso) / 1000);
 
 /** 一度もオンにしていない人の様子。 */
 const OFF: LibraryMailState = { enabled: false, checkedAt: null, backFrom: null, backUntil: null, backDone: false, scanned: 0, imported: 0, error: '', threads: null };
+
+/** MCP に切り替えた会社で、見回りの代わりに画面に出す文。 */
+export const LIBRARY_MAIL_UNSUPPORTED = 'Google の決まりが変わったため、メールの添付は自動では入りません。Gmail で添付を保存して、資料の画面から入れてください';
 
 /** Gmail を読めない（許可が無い・届かない）か。読めなければ止めて、理由を本人に示す。 */
 const isConnector = (err: unknown): err is ConnectorUnavailableError => err instanceof ConnectorUnavailableError;
@@ -102,7 +107,8 @@ export class LibraryMailWatch {
     const w = await this.deps.store.mailWatch(who);
     if (!w) return OFF;
     return {
-      enabled: w.enabled, checkedAt: w.checkedAt, backFrom: w.backFrom, backUntil: w.backUntil, backDone: w.backDone, scanned: w.scanned, imported: w.imported, error: w.error,
+      enabled: w.enabled, checkedAt: w.checkedAt, backFrom: w.backFrom, backUntil: w.backUntil, backDone: w.backDone, scanned: w.scanned, imported: w.imported,
+      error: w.enabled && await this.deps.isMcp?.(who.tenantId) ? LIBRARY_MAIL_UNSUPPORTED : w.error,
       threads: await this.threads.state(who),
     };
   }
@@ -200,6 +206,7 @@ export class LibraryMailWatch {
   async runFor(who: LibraryViewer): Promise<number> {
     const w = await this.deps.store.mailWatch(who);
     if (!w?.enabled) return 0;
+    if (await this.deps.isMcp?.(who.tenantId)) return 0;
     // 会社が資料を切った・利用範囲から外れた人は見ない（入り切りは残す）
     if (!(await this.deps.access(who.tenantId, who.userId))) return 0;
     const now = this.now();

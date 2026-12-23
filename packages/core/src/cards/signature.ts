@@ -9,6 +9,7 @@
  * @see 仕様書 第14.3.2節 Google から取得したデータの保持（Q-152）
  */
 
+import type { GooglePatrol } from '../google/agent/patrol.js';
 import { randomUUID } from 'node:crypto';
 import {
   SIGNATURE_FIELDS, type Contact, type ContactFieldChange, type ContactPhone, type ContactScope, type PhoneKind, type SignatureField,
@@ -240,6 +241,8 @@ export interface SignatureWatcherDeps {
   access(tenantId: string, userId: string): Promise<unknown>;
   /** まとめてのメールへの「配信停止」の返信を見つけて止める（第27.9.1節）。同じ見回りで見たメールを渡す。 */
   optOutFromReplies?(who: CardViewer, mails: MailSummary[]): Promise<number>;
+  /** MCP に切り替えた会社の見回りの加減（第14.3.6.7節）。 */
+  patrol?: GooglePatrol;
   logger?: Logger;
 }
 
@@ -269,11 +272,12 @@ export class SignatureWatcher {
       if (!settings.cards.enabled || !settings.cards.mailSignature) continue;
       const llm = await this.deps.llmFor(tenantId);
       if (!aiAvailable(llm) || llm.name === 'stub') continue;
-      const [conns, users] = await Promise.all([repo.listGoogleConnections(tenantId), repo.listUsers(tenantId)]);
+      const [conns, users] = await Promise.all([this.deps.patrol?.connections(tenantId) ?? repo.listGoogleConnections(tenantId), repo.listUsers(tenantId)]);
       for (const conn of conns) {
         const user = users.find((u) => u.id === conn.userId);
         if (!user || user.status !== 'active' || !conn.scopes.includes('gmail.readonly')) continue;
         if (!(await this.deps.access(tenantId, user.id))) continue;
+        if (this.deps.patrol && !await this.deps.patrol.turn({ tenantId, userId: user.id }, 'light', `signature:${user.id}`, now)) continue;
         try {
           applied += await this.scanUser(tenantId, user.id, llm, now);
         } catch (err) {
@@ -306,7 +310,8 @@ export class SignatureWatcher {
       if (!prev || Date.parse(m.receivedAt) > Date.parse(prev.receivedAt)) newest.set(addr, m);
     }
     let applied = 0;
-    if (newest.size > 0) {
+    // MCP は差出人の認証の結果を返さない。なりすましを見分けられないので、署名では名刺を変えない
+    if (newest.size > 0 && !await this.deps.patrol?.isMcp(tenantId)) {
       for (const target of await store.signatureTargets(who, [...newest.keys()])) {
         const mail = target.contact.emails.map((e) => newest.get(e.toLowerCase())).filter((m): m is MailSummary => !!m)
           .sort((a, b) => Date.parse(b.receivedAt) - Date.parse(a.receivedAt))[0];

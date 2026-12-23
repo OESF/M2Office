@@ -187,6 +187,7 @@ export function mailOverviewText(o: MailOverview): string {
   if (o.waiting.length) lines.push('', `**返事待ち（${o.waiting.length}）**`, ...o.waiting.slice(0, 5).map((t) => `- ${nameOf(t.from)} — ${t.subject}`));
   if (o.read.length || o.promoCount) lines.push('', `ほかに、目を通すだけのものが ${o.read.length} 件、宣伝・お知らせが ${o.promoCount} 件あります。`);
   if (o.aiLimited) lines.push('', 'AI の上限に達したため、新しいメールは振り分けていません。');
+  if (o.watch.note) lines.push('', o.watch.note);
   lines.push('', '[メールを開く](/mail)');
   return lines.join('\n');
 }

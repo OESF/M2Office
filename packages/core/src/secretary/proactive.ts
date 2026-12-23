@@ -8,6 +8,7 @@
 import type { AgentDefinition } from '@m2office/shared';
 import type { Repository } from '../repository/types.js';
 import type { CalendarEvent, WorkspaceConnector } from '../connectors/types.js';
+import type { GooglePatrol } from '../google/agent/patrol.js';
 import { enqueueJob } from '../engine/enqueue.js';
 import { silentLogger, type Logger } from '../log/logger.js';
 
@@ -28,6 +29,8 @@ export interface ProactiveDeps {
   connector: WorkspaceConnector;
   /** 本人が使える業務（利用範囲の内。会社が止めたものは呼び出し側で除かなくてよい）。 */
   agentsFor(tenantId: string, userId: string): Promise<AgentDefinition[]>;
+  /** MCP に切り替えた会社の見回りの加減（第14.3.6.7節）。 */
+  patrol?: GooglePatrol;
   logger?: Logger;
 }
 
@@ -63,7 +66,7 @@ export class ProactiveWatcher {
       if (connector.sourceFor(tenantId) !== 'google') continue;
       try {
         const [settings, conns, users] = await Promise.all([
-          repo.getTenantSettings(tenantId), repo.listGoogleConnections(tenantId), repo.listUsers(tenantId),
+          repo.getTenantSettings(tenantId), this.deps.patrol?.connections(tenantId) ?? repo.listGoogleConnections(tenantId), repo.listUsers(tenantId),
         ]);
         for (const conn of conns) {
           const user = users.find((u) => u.id === conn.userId);
@@ -91,6 +94,7 @@ export class ProactiveWatcher {
     const prep = agents.find((a) => a.id === 'meeting-prep');
     const lookup = agents.find((a) => a.id === 'secretary-lookup');
     if (!prep && !lookup) return [];
+    if (this.deps.patrol && !await this.deps.patrol.turn({ tenantId, userId: user.id }, 'calendar', user.id, now)) return [];
     const tz = prefs.profile.timezone || 'Asia/Tokyo';
     const p = { tenantId, userId: user.id };
     const recent = await repo.listRunsWithJobs(tenantId, { limit: 50, requestedBy: user.id });

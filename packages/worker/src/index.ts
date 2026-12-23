@@ -181,6 +181,7 @@ const bulkMail = new BulkMailService({
 const signatures = new SignatureWatcher({
   repo, store: contactStore, connector, llmFor: (tenantId) => ai.llmFor(tenantId), access: cardsAccess(repo), logger: log,
   optOutFromReplies: (who, mails) => bulkMail.optOutFromReplies(who, mails),
+  patrol: googleAgent.patrol,
 });
 // 知識の節の埋め込みを後から作る（意味での検索。仕様書 第11.7.6.1節）
 const knowledgeEmbedder = new KnowledgeEmbedder({ repo, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log });
@@ -447,7 +448,7 @@ const library = new LibraryService({
 });
 // 資料のメールの取り込み（段 2・段 6。第44.4節・第44.18節）。本人が入れた人の受信箱だけを見る。添付は推論を使わず（読むのは上の見回り）、
 // やり取りは軽いモデルが 1 スレッドに 1 回読んで、載せるかを決めて要約する
-const libraryMail = new LibraryMailWatch({ service: library, store: libraryStore, mail: connector.mail, repo, access: libraryAccess(repo), logger: log });
+const libraryMail = new LibraryMailWatch({ service: library, store: libraryStore, mail: connector.mail, repo, access: libraryAccess(repo), logger: log, isMcp: (tenantId) => googleAgent.patrol.isMcp(tenantId) });
 // 資料の OKF の書き出しと古い版の知らせ（段 3・段 4。第44.8節・第44.16節）。推論は使わない
 const libraryKeeper = new LibraryKeeper({ service: library, store: libraryStore, drive: connector.drive, repo, access: libraryAccess(repo), logger: log });
 // 販促物の作成（第41章）。ワーカーは掲示の期間の見張り（サイネージに流す・外すを含む）と、秘書の業務からの頼みを扱う
@@ -727,7 +728,7 @@ const engine = new RunEngine({
   subsidies: { service: subsidies, access: subsidiesAccess(repo) },
   decisions: { service: decisions, access: decisionsAccess(repo) },
   library: { service: library, access: libraryAccess(repo) },
-  mail: { store: mailStore },
+  mail: { store: mailStore, freshen: (o) => mailWatch.freshen(o) },
   members: { service: members, access: membersAccess(repo) },
   printDesigns: { service: printDesigns, access: printDesignsAccess(repo) },
   // 日程調整で会議と一緒に会議室を取る（第37.18節）
@@ -770,7 +771,7 @@ const scheduler = new Scheduler({
 
 // 秘書の先回り（会議の直前の準備・前日の移動の知らせ。仕様書 第10.12節）。本人が使える業務だけを使う（利用範囲。第16.7節）
 const proactive = new ProactiveWatcher({
-  repo, connector, logger: log,
+  repo, connector, logger: log, patrol: googleAgent.patrol,
   agentsFor: async (tenantId, userId) => {
     const view = await hub.forTenant(tenantId);
     const [settings, groups, compartments] = await Promise.all([
@@ -811,7 +812,7 @@ const autoMinutes = new AutoMinutes({
 });
 // 社外との日程調整の返事の見張り（第9.5.3.1節）。返事で候補が選ばれたら、本人の依頼として招待の業務を始める
 const scheduleReplies = new ScheduleReplyWatcher({
-  repo, connector, llmFor: (tenantId) => ai.llmFor(tenantId).catch(() => null),
+  repo, connector, patrol: googleAgent.patrol, llmFor: (tenantId) => ai.llmFor(tenantId).catch(() => null),
   agentFor: async (tenantId, userId) => (await planAgentsFor(tenantId, userId)).find((d) => d.id === SCHEDULING_CONFIRM_AGENT_ID) ?? null,
 });
 const plans = new PlanRunner({
@@ -942,10 +943,11 @@ const MAIL_POLL_MS = Number(process.env['MAIL_POLL_MS'] ?? 60_000);
 let lastMailPoll = 0;
 let mailBusy = false;
 const mailWatch = new MailWatch({
+  patrol: googleAgent.patrol,
   store: mailStore, repo, mail: connector.mail, llmFor: (tenantId) => ai.llmFor(tenantId), isMock: (tenantId) => connector.sourceFor(tenantId) === 'mock', logger: log,
 });
 const salesWatch = new SalesDocWatch({
-  service: salesDocs, store: salesDocs.deps.store, repo, mail: connector.mail, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log,
+  service: salesDocs, store: salesDocs.deps.store, repo, mail: connector.mail, patrol: googleAgent.patrol, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log,
 });
 /** 終わって 1 年を過ぎた予約を消す間隔（第37.11節。1 日に 1 回で足りる）。 */
 const RESERVATION_PURGE_INTERVAL_MS = 86_400_000;
@@ -1515,6 +1517,7 @@ async function patrolOnce(): Promise<void> {
         // Google の API を呼んだ回数も、残す日数を過ぎたら消す（第14.3.5.5節）
         await googleUsage.prune(tenantId, usageDayOf(Date.now() - GOOGLE_USAGE_KEEP_DAYS * 86_400_000));
         // MCP の回数（太平洋時間の日）も同じ日数だけ残す（第14.3.6.8節）
+        if (await googleAgent.patrol.noticeUsage(tenantId)) log.info('MCP の回数が上限に近い日が続いていることを知らせました', { tenantId });
         await googleAgent.store.pruneUsage(tenantId, pacificDayOf(Date.now() - GOOGLE_USAGE_KEEP_DAYS * 86_400_000));
       } catch (err) {
         log.warn('AI の利用の見張りで例外が発生しました', { tenantId, err });
@@ -1956,6 +1959,7 @@ async function patrolOnce(): Promise<void> {
     lastReceptionCalendar = Date.now();
     for (const id of await repo.listTenantIds().catch(() => [] as string[])) {
       try {
+        if (!await googleAgent.patrol.turn({ tenantId: id, userId: '' }, 'calendar', 'reception', new Date())) continue;
         const r = await reception.syncCalendar(id);
         if (r.added + r.removed > 0) log.info('カレンダーの予定から来訪の予定を作りました', { tenantId: id, ...r });
       } catch (err) {
@@ -2061,12 +2065,13 @@ async function patrolOnce(): Promise<void> {
         const retros = await withAiUsage({ purpose: 'worker:projects' }, () => projects.retros(id));
         if (retros > 0) log.info('プロジェクトの振り返りを書きました', { tenantId: id, retros });
         // 本人のカレンダーの作業の期日と節目（第62.18.6節）と、意思決定支援の結論（第62.18.9節）
-        const cal = await projects.syncCalendars(id);
+        const cal = await googleAgent.patrol.turn({ tenantId: id, userId: '' }, 'calendar-sync', 'projects', new Date()) ? await projects.syncCalendars(id) : { created: 0, updated: 0, removed: 0 };
         if (cal.created + cal.updated + cal.removed > 0) log.info('作業の期日をカレンダーに入れました', { tenantId: id, ...cal });
         const consulted = await projects.consults(id);
         if (consulted > 0) log.info('意思決定支援の結論をプロジェクトに記録しました', { tenantId: id, consulted });
         // 協力者の返事（M2Office が送ったスレッドだけ。第62.19.3節）
-        const replies = await withAiUsage({ purpose: 'worker:projects' }, () => projects.partnerReplies(id));
+        const replies = await googleAgent.patrol.turn({ tenantId: id, userId: '' }, 'reply', 'projects', new Date())
+          ? await withAiUsage({ purpose: 'worker:projects' }, () => projects.partnerReplies(id)) : 0;
         if (replies > 0) log.info('協力者の返事を読みました', { tenantId: id, replies });
         if (!slot) continue;
         const r = await withAiUsage({ purpose: 'worker:projects' }, () => projects.patrol(id, slot));

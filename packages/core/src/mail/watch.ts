@@ -16,6 +16,8 @@
 import { randomUUID } from 'node:crypto';
 import { MAIL_LIMITS, type MailCategoryLesson, type MailGroupId, type MailPrefs } from '@m2office/shared';
 import type { Repository } from '../repository/types.js';
+import { isGoogleBlocked, type GooglePatrol } from '../google/agent/patrol.js';
+import { withGoogleGaps } from '../google/agent/scope.js';
 import type { ConnectorPrincipal, MailConnector, MailHead } from '../connectors/types.js';
 import type { LlmProvider } from '../llm/provider.js';
 import { aiAvailable } from '../llm/unconfigured.js';
@@ -36,13 +38,29 @@ export interface MailWatchDeps {
   llmFor(tenantId: string): Promise<LlmProvider | null>;
   /** 見本の接続口を使う会社か（Google の接続を確かめない）。 */
   isMock(tenantId: string): boolean;
+  /** MCP に切り替えた会社の見回りの加減（第14.3.6.7節）。無ければ、どの会社も今までの間隔で見る。 */
+  patrol?: GooglePatrol;
   logger?: Logger;
 }
 
 /** 受信トレイの「メイン」の問い（Gmail の検索の書き方）。 */
 const INBOX_MAIN = 'in:inbox category:primary';
+/** アーカイブに気づけない接続口（MCP）で、並んでいるものを確かめ直す数の上限。日本時間の午前と午後に 1 度ずつ。 */
+const RECHECK_OPEN = 30;
+/** 午前・午後の区切り（日本時間）。 */
+const halfDay = (ms: number) => Math.floor((ms + 9 * 3_600_000) / (12 * 3_600_000));
+/** 朝のブリーフの前に見直すのは、最後に見てからこの分数を過ぎているとき。 */
+const FRESHEN_MINUTES = 30;
+/** 本人が「メールを見て」と頼んだときは、この分数。 */
+const ASKED_MINUTES = 3;
+/** 下書きの見本を探した結果（スレッドの ID だけ）を覚えておく間。検索は 1 回で 10 回ぶんの量を使う。 */
+const EXAMPLES_TTL_MS = 86_400_000;
 /** AI の上限で振り分けを止めたときの印（`mail_watch.error` の頭）。 */
 export const MAIL_AI_LIMIT_MARK = 'ai-limit:';
+/** 見回りは済んだが、Google が省いて読めなかったメールがあることの印（MCP の会社。第14.3.6.6節）。後ろに日付と文が続く。 */
+const MAIL_OMITTED_MARK = 'omitted:';
+/** 見回りの記録に、省かれたメールの知らせがあれば、その文。 */
+export const omittedNoteOf = (error: string | null | undefined): string | null => (error?.startsWith(MAIL_OMITTED_MARK) ? error.slice(MAIL_OMITTED_MARK.length + 11) : null);
 
 /** 日本時間の日付。 */
 export const mailDay = (d: Date | string) => new Date((typeof d === 'string' ? Date.parse(d) : d.getTime()) + 9 * 3_600_000).toISOString().slice(0, 10);
@@ -148,6 +166,8 @@ export class MailWatch {
   private readonly log: Logger;
   /** 似たカテゴリーをまとめた時刻（1 人ずつ。1 日に 1 回まで）。 */
   private readonly mergedAt = new Map<string, number>();
+  /** 下書きの見本のスレッドの ID（MCP の会社だけ。本文は覚えない）。 */
+  private readonly exampleIds = new Map<string, { ids: string[]; at: number }>();
   /** 学びの記録（第9.5.1.1.2節）。 */
   readonly learner: MailLearner;
 
@@ -170,7 +190,7 @@ export class MailWatch {
     // 「控えめ」でも、本人が「またメールを見て」と言っていれば見る（第 0.543.0 版）
     if (!prefs.keepWatching && (await repo.getUserSettings(o.tenantId, o.userId)).secretary.proactivity === 'low') return 'low';
     if (!this.deps.isMock(o.tenantId)) {
-      const conn = await repo.getGoogleConnection(o.tenantId, o.userId).catch(() => null);
+      const conn = await (this.deps.patrol?.connection(o) ?? repo.getGoogleConnection(o.tenantId, o.userId)).catch(() => null);
       if (!conn || !conn.scopes.includes('gmail.readonly')) return 'not-connected';
     }
     return null;
@@ -193,16 +213,41 @@ export class MailWatch {
     return n;
   }
 
+  /** 見回りが止まっているとみなすか（画面で目立たせる）。最後の取得から、間隔の 2 倍を過ぎたとき。 */
+  async stale(o: MailOwner, checkedAt: string | null, now: Date): Promise<boolean> {
+    return await this.deps.patrol?.mailStale(o.tenantId, checkedAt, now)
+      ?? (checkedAt !== null && now.getTime() - Date.parse(checkedAt) > MAIL_LIMITS.staleMinutes * 60_000);
+  }
+
+  /** 夜のあいだ見ていない会社（MCP）で、朝のブリーフの前に、前の夜からの分を見る（第14.3.6.7節）。ほかの会社では何もしない。 @param asked 本人が「メールを見て」と頼んだとき */
+  async freshen(o: MailOwner, now: Date = new Date(), asked = false): Promise<void> {
+    const { patrol } = this.deps;
+    if (!patrol || !await patrol.isMcp(o.tenantId) || patrol.held(o, now) || (!asked && !await patrol.pace(o.tenantId, 'mail'))) return;
+    const last = (await this.deps.store.watch(o))?.checkedAt;
+    if (last && now.getTime() - Date.parse(last) < (asked ? ASKED_MINUTES : FRESHEN_MINUTES) * 60_000) return;
+    await this.runFor(o, now, true);
+  }
+
   /**
-   * 1 人の受信箱を見る。前に見てから 15 分たっていなければ何もしない。
+   * 1 人の受信箱を見る。前に見てから 15 分たっていなければ何もしない（MCP の会社では、人数から決めた間隔）。
    *
    * @param force 間隔を待たずに見る（画面を開いて、まだ一度も見ていないとき）
    */
   async runFor(o: MailOwner, now: Date = new Date(), force = false): Promise<MailTickResult | null> {
+    const omitted: string[] = [];
+    return withGoogleGaps(() => this.look(o, now, force, omitted), (text) => { omitted.push(text); });
+  }
+
+  /** {@link runFor} の中身。 @param omitted Google が省いたメールがあったら、その文が入る */
+  private async look(o: MailOwner, now: Date, force: boolean, omitted: string[]): Promise<MailTickResult | null> {
     if (await this.reasonNotToWatch(o)) return null;
     const { store, mail } = this.deps;
     const w: MailWatchRow = (await store.watch(o)) ?? { historyId: null, startedAt: null, checkedAt: null, error: null, prefs: {} };
-    if (!force && w.checkedAt && now.getTime() - Date.parse(w.checkedAt) < MAIL_LIMITS.pollMinutes * 60_000 - 30_000) return null;
+    if (!force) {
+      const due = await this.deps.patrol?.due(o, 'mail', w.checkedAt ? Date.parse(w.checkedAt) : null, now) ?? null;
+      if (due === false) return null;
+      if (due === null && w.checkedAt && now.getTime() - Date.parse(w.checkedAt) < MAIL_LIMITS.pollMinutes * 60_000 - 30_000) return null;
+    }
     if (!mail.historyStart || !mail.historySince || !mail.threadHeads || !mail.threadIdsOf) return null;
     const p: ConnectorPrincipal = o;
 
@@ -213,6 +258,7 @@ export class MailWatch {
     // 「メイン」かどうかは Gmail の検索（category:primary）で決める。ラベルでは決めない
     // （「新着」などのタブを使っていない人は、CATEGORY_UPDATES の印が付いたメールも「メイン」に出る。2026-11-09 に oesf で、25 件中 22 件がそうだった）
     let primary: Set<string>;
+    let heads: Map<string, MailHead[]> | undefined;
     try {
       if (!historyId) {
         historyId = await mail.historyStart(p);
@@ -223,17 +269,25 @@ export class MailWatch {
         if (changed) {
           historyId = changed.historyId;
           ids = changed.threadIds;
-          primary = changed.threadIds.length ? new Set(await mail.threadIdsOf(p, `${INBOX_MAIN} newer_than:${MAIL_LIMITS.recheckDays}d`, 300)) : new Set();
+          heads = changed.heads;
+          primary = heads ? new Set(ids) : changed.threadIds.length ? new Set(await mail.threadIdsOf(p, `${INBOX_MAIN} newer_than:${MAIL_LIMITS.recheckDays}d`, 300)) : new Set();
         } else {
           historyId = await mail.historyStart(p);
           ({ ids, primary } = await this.recent(p, MAIL_LIMITS.recheckDays, MAIL_LIMITS.recheckDays, MAIL_LIMITS.firstMax));
         }
       }
     } catch (err) {
+      if (isGoogleBlocked(err)) await this.deps.patrol?.blocked(p, now);
       w.error = err instanceof Error ? err.message : String(err);
       w.checkedAt = now.toISOString();
       await store.saveWatch(o, w);
       return null;
+    }
+    // 検索では、アーカイブやごみ箱に入れたことが分からない。並んでいるものを、午前と午後に 1 度ずつ確かめ直す
+    if (heads && halfDay(w.checkedAt ? Date.parse(w.checkedAt) : 0) !== halfDay(now.getTime())) {
+      const open = (await store.openThreads(o)).filter((t) => t.group !== 'waiting' && t.group !== 'promo' && !ids.includes(t.threadId));
+      const first = (t: MailThreadRow) => (t.group === 'read' ? 1 : 0);
+      ids = [...ids, ...open.sort((a, b) => first(a) - first(b)).slice(0, RECHECK_OPEN).map((t) => t.threadId)];
     }
 
     const result: MailTickResult = { looked: ids.length, classified: 0, drafted: 0, notified: 0 };
@@ -244,16 +298,22 @@ export class MailWatch {
     // 学び（第9.5.1.1.2節）。本人の直しとふるまいから覚えた傾向
     const allLessons = await store.lessons(o);
     const ownDomain = domainOfAddress(me);
+    let blocked = '';
     for (const threadId of ids) {
-      const heads = await mail.threadHeads(p, threadId).catch(() => null);
-      if (heads === null) continue;
+      const got = heads?.get(threadId) ?? await mail.threadHeads(p, threadId).catch((err: unknown) => {
+        if (isGoogleBlocked(err)) blocked = err.message;
+        return null;
+      });
+      // Google の設定で読めなければ、そこで止める（見回りの問いを人に溜めない。第14.3.6.7節）
+      if (blocked) break;
+      if (got === null) continue;
       const row = await store.thread(o, threadId);
       const at = now.toISOString();
-      if (heads.length === 0) {
+      if (got.length === 0) {
         if (row?.state === 'open') await store.saveThread(o, doneRow(row, 'gone', at));
         continue;
       }
-      const last = heads[heads.length - 1]!;
+      const last = got[got.length - 1]!;
       const mine = sentByMe(last, me);
       if (mine) {
         if (row && row.lastMessageId === last.id) continue;
@@ -266,11 +326,11 @@ export class MailWatch {
         if (base && base !== row) await store.saveThread(o, base);
         // 履歴には、ラベルが変わっただけの古いメールも出る。古いものと、宛先が自分だけのものは、返事を待っていない
         const recentlySent = Date.parse(last.receivedAt) >= now.getTime() - MAIL_LIMITS.sentDays * 86_400_000;
-        if (recentlySent && !onlyToMe(last, me)) sent.push({ row: base, head: last, heads });
+        if (recentlySent && !onlyToMe(last, me)) sent.push({ row: base, head: last, heads: got });
         continue;
       }
-      const inInbox = heads.some((h) => h.labels.includes('INBOX'));
-      const gone = heads.some((h) => h.labels.includes('SPAM')) || last.labels.includes('TRASH');
+      const inInbox = got.some((h) => h.labels.includes('INBOX'));
+      const gone = got.some((h) => h.labels.includes('SPAM')) || last.labels.includes('TRASH');
       if (!inInbox || gone) {
         if (row?.state === 'open') {
           await store.saveThread(o, doneRow(row, gone ? 'trashed' : 'archived', at));
@@ -395,7 +455,9 @@ export class MailWatch {
       }
     }
 
-    if (usable && !aiLimited) result.drafted = await this.prepareDrafts(o, llm!, w.prefs, now).catch((err) => {
+    if (blocked) await this.deps.patrol?.blocked(p, now);
+    else if (w.error && !omittedNoteOf(w.error)) await this.deps.patrol?.readable(p);
+    if (usable && !aiLimited && !blocked) result.drafted = await this.prepareDrafts(o, llm!, w.prefs, now).catch((err) => {
       if (!(err instanceof AiLimitError)) this.log.warn('下書きを作れませんでした', { tenantId: o.tenantId, err });
       else aiLimited = true;
       return 0;
@@ -418,9 +480,13 @@ export class MailWatch {
       if (!(err instanceof AiLimitError)) this.log.warn('メールのカテゴリーをまとめられませんでした', { tenantId: o.tenantId, err });
     });
 
-    w.historyId = historyId;
+    // 途中で止めたら、番号を進めない（読めるようになったら、そこから見る）
+    if (!blocked) w.historyId = historyId;
     w.checkedAt = now.toISOString();
-    w.error = aiLimited ? `${MAIL_AI_LIMIT_MARK}AI の上限に達したため、振り分けていません` : null;
+    w.error = blocked ? blocked : aiLimited ? `${MAIL_AI_LIMIT_MARK}AI の上限に達したため、振り分けていません`
+      : omitted.length ? `${MAIL_OMITTED_MARK}${today}|${omitted[0]}`
+        // 省かれたことは、その日のうちは出しておく（次の見回りの検索には出てこない）
+        : w.error?.startsWith(`${MAIL_OMITTED_MARK}${today}|`) ? w.error : null;
     // 本人の頼み（止める・知らせる相手）は、見ている間に変わっていても上書きしない
     const latest = await store.watch(o);
     const prefs = latest?.prefs ?? w.prefs;
@@ -548,7 +614,12 @@ export class MailWatch {
    */
   async draftFor(o: MailOwner, t: MailThreadRow, llm: LlmProvider, instruction?: string): Promise<string | null> {
     const { repo, mail } = this.deps;
-    const messages = mail.thread ? await mail.thread(o, t.threadId).catch(() => []) : [];
+    const { patrol } = this.deps;
+    if (patrol?.held(o, new Date())) return null;
+    const messages = mail.thread ? await mail.thread(o, t.threadId).catch(async (err: unknown) => {
+      if (isGoogleBlocked(err)) await patrol?.blocked(o, new Date());
+      return [];
+    }) : [];
     if (!messages.length) return null;
     const user = await repo.findUserById(o.tenantId, o.userId);
     const settings = await repo.getTenantSettings(o.tenantId);
@@ -582,9 +653,16 @@ export class MailWatch {
     const address = lessonAddress(to);
     if (!address.includes('@') || !/^[^\s"'()]+$/.test(address)) return [];
     const domain = domainOfAddress(address);
-    let ids = (await mail.threadIdsOf(o, `in:sent to:${address} newer_than:180d`, 4)).filter((id) => id !== exceptThread);
-    if (!ids.length && domain && domain !== domainOfAddress(me) && !/(gmail|yahoo|icloud|outlook|hotmail|docomo|ezweb|softbank)\./.test(domain)) {
+    const key = `${o.tenantId}:${o.userId}:${address}`;
+    const kept = this.exampleIds.get(key);
+    let ids = kept && Date.now() - kept.at < EXAMPLES_TTL_MS ? kept.ids.filter((id) => id !== exceptThread)
+      : (await mail.threadIdsOf(o, `in:sent to:${address} newer_than:180d`, 4)).filter((id) => id !== exceptThread);
+    if (!kept && !ids.length && domain && domain !== domainOfAddress(me) && !/(gmail|yahoo|icloud|outlook|hotmail|docomo|ezweb|softbank)\./.test(domain)) {
       ids = (await mail.threadIdsOf(o, `in:sent to:@${domain} newer_than:180d`, 4)).filter((id) => id !== exceptThread);
+    }
+    if (await this.deps.patrol?.isMcp(o.tenantId)) {
+      if (this.exampleIds.size > 5000) this.exampleIds.clear();
+      if (!kept || Date.now() - kept.at >= EXAMPLES_TTL_MS) this.exampleIds.set(key, { ids, at: Date.now() });
     }
     const out: string[] = [];
     for (const id of ids.slice(0, 3)) {

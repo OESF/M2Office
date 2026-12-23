@@ -15,6 +15,8 @@ import { correctionLine, correctionProgress } from '../memory/corrections.js';
 /** ツールに渡すもの。 */
 export interface MailToolContext {
   store: MailStore;
+  /** 夜のあいだ見ていない会社（MCP）で、ブリーフの前に、前の夜からの分を見る（第14.3.6.7節）。 */
+  freshen?(o: { tenantId: string; userId: string }): Promise<void>;
 }
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
@@ -79,6 +81,7 @@ export const mailBrief: Tool = {
   args: { properties: {} },
   async invoke(_args, ctx: ToolContext) {
     if (!ctx.mail) return { available: true, ready: false };
+    await ctx.mail.freshen?.(principal(ctx)).catch(() => undefined);
     const w = await ctx.mail.store.watch(principal(ctx));
     if (!w?.checkedAt || !w.historyId) return { available: true, ready: false };
     const company = (await ctx.repo.getTenantSettings(ctx.tenantId)).company;

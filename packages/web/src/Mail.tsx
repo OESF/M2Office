@@ -155,6 +155,7 @@ function MailList({ onOpen }: { onOpen: (threadId: string) => void }) {
         </div>
       )}
       {watch.state === 'error' && <p className="error small">メールを読めませんでした（{watch.error}）</p>}
+      {watch.note && <p className="error small">{watch.note}</p>}
       {data.aiLimited && <p className="error small">AI の上限に達したため、新しいメールを振り分けていません</p>}
       {empty && <p className="muted">{active ? 'このカテゴリーに、返事や対応が要るメールはありません' : '返事や対応が要るメールはありません'}</p>}
       {(['reply', 'action', 'waiting'] as const).map((g) => view[g].length > 0 && (

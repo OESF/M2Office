@@ -424,6 +424,8 @@ export const opsApi = {
   testAiKey: () => call<{ ok: boolean; ms: number; error?: string; source?: 'screen' | 'env'; tail?: string }>('/settings/ai/test', send('POST', {})),
   /** AI の Google の接続を切り替える期限の日（第14.3.6.3節）。 */
   googleDeadline: () => call<{ deadline: string }>('/settings/google-deadline'),
+  googleLimits: () => call<{ daily: number; reserve: number }>('/settings/google-limits'),
+  setGoogleLimits: (v: { daily: number; reserve: number }) => call<{ daily: number; reserve: number }>('/settings/google-limits', send('PUT', v)),
   setGoogleDeadline: (deadline: string) => call<{ deadline: string }>('/settings/google-deadline', send('PUT', { deadline })),
   setAiLimits: (b: { tenantCapJpy: number | null; platformCapJpy: number | null }) => call<{ ok: true }>('/settings/ai/limits', send('PUT', b)),
   /** 体験版（仕様書 第23.3.2節）。パスワードは出したときに 1 度だけ返る。 */

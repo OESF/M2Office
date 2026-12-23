@@ -17,6 +17,7 @@ import { common, opt, rArr, rBool, rNum, rStr } from '../tools/returns.js';
 import { enqueueJob } from '../engine/enqueue.js';
 import { AiLimitError } from '../usage/ai-usage.js';
 import { jsonPart } from '../llm/json.js';
+import { isGoogleBlocked, type GooglePatrol } from '../google/agent/patrol.js';
 import { withoutGoogleQuestions } from '../google/agent/scope.js';
 
 /** 返事を待つ長さ（ミリ秒）。 */
@@ -283,6 +284,8 @@ export interface ScheduleReplyWatcherDeps {
   llmFor(tenantId: string): Promise<LlmProvider | null>;
   /** 本人が使える招待の業務（利用範囲）。使えなければ `null`。 */
   agentFor(tenantId: string, userId: string): Promise<AgentDefinition | null>;
+  /** MCP に切り替えた会社の見回りの加減（第14.3.6.7節）。 */
+  patrol?: GooglePatrol;
 }
 
 /**
@@ -305,6 +308,7 @@ export class ScheduleReplyWatcher {
           if (res) out[res]++;
         } catch (err) {
           if (err instanceof AiLimitError) continue;
+          if (isGoogleBlocked(err)) await this.deps.patrol?.blocked({ tenantId, userId: r.requestedBy }, now);
           // 接続が無い・一時的な失敗は、次の見回りで試す
         }
       }
@@ -322,6 +326,7 @@ export class ScheduleReplyWatcher {
       return 'expired';
     }
     if (!r.threadId || !connector.mail.thread) return null;
+    if (this.deps.patrol && !await this.deps.patrol.turn(p, 'reply', r.id, now)) return null;
     const msgs = await connector.mail.thread(p, r.threadId);
     const replies = msgs.filter((m) => r.externalAttendees.includes(address(m.from)) && Date.parse(m.receivedAt) > Date.parse(r.sentAt));
     if (!replies.length) return null;

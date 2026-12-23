@@ -86,6 +86,8 @@ export interface MailWatchState {
   error: string | null;
   /** 見回っているはずなのに、最後の取得から `MAIL_LIMITS.staleMinutes` 分を過ぎている（ワーカーが止まっているなど）。 */
   stale: boolean;
+  /** 見回りは済んだが、本人に伝えること（Google が省いて、AI から読めなかったメールがあるなど）。 */
+  note?: string;
 }
 
 /** メールの画面の中身。 */

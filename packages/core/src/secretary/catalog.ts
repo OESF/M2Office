@@ -6,6 +6,7 @@
  * @see 仕様書 第10.9.2節 層 1 の照会カタログ
  */
 
+import { withGoogleGaps } from '../google/agent/scope.js';
 import { randomUUID } from 'node:crypto';
 import { canDecide, TEXT_SIZES, TEXT_SIZE_STANDARD, stepTextSize, type TextSize, type UserSettings } from '@m2office/shared';
 import { withCompartments } from '../engine/run-access.js';
@@ -184,12 +185,15 @@ const unreadMail: DirectQuery = {
   compartment: null,
   async answer(ctx) {
     // 受信トレイの「メイン」だけを数える。振り分けられたものと迷惑メールは数えない（仕様書 第10.9.2節）
-    const { total, more, items } = await ctx.connector.mail.unread({ tenantId: ctx.tenantId, userId: ctx.userId }, { limit: 5 });
+    // Google が安全のために省いたメールがあれば、それも伝える（第14.3.6.6節）
+    const gaps = new Set<string>();
+    const { total, more, items } = await withGoogleGaps(() => ctx.connector.mail.unread({ tenantId: ctx.tenantId, userId: ctx.userId }, { limit: 5 }), (t) => { gaps.add(t); });
+    const omitted = [...gaps].map((t) => `\n\n${t}`).join('');
     // 新しいもの（5 件まで）の差出人と件名は本文に並べる（「根拠」に隠さない）
     const from = (m: { from: string }) => m.from.replace(/\s*<.*>$/, '').replace(/^"|"$/g, '');
     return {
-      text: total === 0 ? '受信トレイに未読のメールはありません。'
-        : [`受信トレイに未読のメールが ${total} 件${more ? '以上' : ''}あります。`, ...(items.length ? ['', ...items.map((m) => `- ${from(m)}: ${m.subject}`), ...(total > items.length ? [`- ほか ${total - items.length} 件${more ? '以上' : ''}`] : [])] : [])].join('\n'),
+      text: (total === 0 ? '受信トレイに未読のメールはありません。'
+        : [`受信トレイに未読のメールが ${total} 件${more ? '以上' : ''}あります。`, ...(items.length ? ['', ...items.map((m) => `- ${from(m)}: ${m.subject}`), ...(total > items.length ? [`- ほか ${total - items.length} 件${more ? '以上' : ''}`] : [])] : [])].join('\n')) + omitted,
       evidence: sourceNote(ctx.connector, ctx.tenantId),
     };
   },

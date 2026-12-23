@@ -121,6 +121,8 @@ export interface MailMessage extends MailSummary {
    * 分からない接続口（見本）では未定義。未定義は通っていないものとして扱う（名刺の署名。第27.6.1節）。
    */
   senderAuthenticated?: boolean;
+  /** 添付の名前。中身を読めない接続口（MCP）だけが返す（添付があることを、本人に伝えるため）。 */
+  attachmentNames?: string[];
 }
 
 export interface CalendarEvent {
@@ -259,8 +261,10 @@ export interface MailConnector {
    * 履歴の番号から後に、メールが届いた・送った・ラベルが変わったスレッドの ID を返す（第9.5.1.1節）。
    *
    * @returns 新しい履歴の番号と、変わったスレッドの ID。番号が古すぎて読めなければ `null`（直近を見直す）
+   * @remarks 履歴を持たない接続口（MCP）は、届いた・送ったものだけを検索で返し、読めた見出しを `heads` に入れる。
+   * このとき `threadIds` は「メイン」と送ったものだけで、**ラベルが変わったこと（アーカイブなど）は分からない**
    */
-  historySince?(p: ConnectorPrincipal, startHistoryId: string): Promise<{ historyId: string; threadIds: string[] } | null>;
+  historySince?(p: ConnectorPrincipal, startHistoryId: string): Promise<{ historyId: string; threadIds: string[]; heads?: Map<string, MailHead[]> } | null>;
   /** 検索の条件に合うメールのスレッドの ID を、新しい順に重ねずに `limit` 個まで返す（最初の見直し。第9.5.1.1節）。 */
   threadIdsOf?(p: ConnectorPrincipal, query: string, limit: number): Promise<string[]>;
   /** スレッドのメールの見出しを古い順に返す。本文は読まない。見つからなければ空（第9.5.1.1節）。 */

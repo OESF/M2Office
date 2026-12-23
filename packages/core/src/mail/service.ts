@@ -19,7 +19,7 @@ import {
   categoryKey, cleanCategoryName, findCategory, interpretCategoryRequest, newCategory, visibleCategories,
 } from './categories.js';
 import { MAIL_LEARNING, describeLesson, domainOfAddress, isActive, learningProgressOf, lessonAddress, subjectTag, type LearningProgress } from './learning.js';
-import { MAIL_AI_LIMIT_MARK, addressOf, businessDaysSince, doneRow, mineInThread, replySubject, waitDaysFor, type MailWatch } from './watch.js';
+import { MAIL_AI_LIMIT_MARK, addressOf, businessDaysSince, doneRow, mineInThread, omittedNoteOf, replySubject, waitDaysFor, type MailWatch } from './watch.js';
 
 /** 題名で案件ノートを探す（同じ形の名前か、2 文字以上で含むもの）。 */
 function findCase(cases: CaseNote[], words: string): CaseNote | undefined {
@@ -78,6 +78,11 @@ export class MailService {
     };
   }
 
+  /** 本人が「メールを見て」と頼んだとき、間隔を空けて見回る会社（MCP）では、答える前に見る（第14.3.6.7節）。 */
+  async freshen(o: MailOwner): Promise<void> {
+    await this.deps.watch.freshen(o, new Date(), true);
+  }
+
   /** 見回りの様子。 */
   async watchState(o: MailOwner): Promise<MailWatchState> {
     const why = await this.deps.watch.reasonNotToWatch(o);
@@ -86,8 +91,10 @@ export class MailService {
     if (why === 'paused' || why === 'low') return { state: 'paused', checkedAt, error: null, stale: false };
     if (why) return { state: 'off', checkedAt, error: null, stale: false };
     // 見回っているはずの人で、最後の取得から間隔の 2 倍を過ぎていれば、止まっているとみなす
-    const stale = checkedAt !== null && (this.deps.now?.() ?? new Date()).getTime() - Date.parse(checkedAt) > MAIL_LIMITS.staleMinutes * 60_000;
+    const stale = await this.deps.watch.stale(o, checkedAt, this.deps.now?.() ?? new Date());
     if (!checkedAt || !w?.historyId) return { state: w?.error ? 'error' : 'starting', checkedAt, error: w?.error ?? null, stale };
+    const note = omittedNoteOf(w.error);
+    if (note) return { state: 'ready', checkedAt, error: null, stale, note };
     if (w.error && !w.error.startsWith(MAIL_AI_LIMIT_MARK)) return { state: 'error', checkedAt, error: w.error, stale };
     return { state: 'ready', checkedAt, error: null, stale };
   }

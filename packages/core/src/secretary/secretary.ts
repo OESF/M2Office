@@ -1800,6 +1800,7 @@ export class Secretary {
     // メールの画面の見回りが済んでいれば、その一覧から答える（第9.5.1.1節「秘書」。その場で読み直さない）
     if (this.deps.mail) {
       const o = { tenantId, userId };
+      await this.deps.mail.freshen(o).catch(() => undefined);
       const overview = await this.deps.mail.overview(o).catch(() => null);
       if (overview && overview.watch.state === 'ready') {
         return { text: mailOverviewText(overview), evidence: [...source, { label: 'メール', value: 'メールの画面の一覧から答えました' }], tokensUsed: 0 };

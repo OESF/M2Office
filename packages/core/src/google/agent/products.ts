@@ -93,8 +93,13 @@ export const GOOGLE_AGENT_SCOPES: readonly string[] = [...new Set(GOOGLE_MCP_PRO
  */
 export const GOOGLE_MCP_COMPLETE = false;
 
-/** 製品ごとの 1 日の量の上限（Google の決まり。重みを掛けた数）。 */
+/**
+ * 製品ごとの 1 日の量の上限（重みを掛けた数）と、人の頼みごとに残す分の、はじめの値。
+ *
+ * @remarks 使う値は運営の設定から読む（`GoogleMcpUsageMeter.limits`）。Google が数を変えたら、設定だけを動かす。これは設定を読めないときに使う
+ */
 export const GOOGLE_MCP_DAILY_LIMIT = 5000;
+export const GOOGLE_MCP_RESERVE = 1000;
 
 /** 製品の口の URL。`/mcp/v1self`（省いて返す口）は使わない（仕様書 第14.3.6.5節）。 */
 export function googleMcpUrl(product: GoogleMcpProduct): string {

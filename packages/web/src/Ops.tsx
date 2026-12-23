@@ -1384,10 +1384,15 @@ function AiSettingsCard({ me }: { me: OpsMe }) {
 /**
  * AI が使う Google の接続を MCP に切り替える期限の日（仕様書 第14.3.6.3節）。
  * この日からは元の接続に戻せず、準備のそろっていない会社では、AI が動かす Google の読み書きが止まる。
+ * 1 日の上限と、人の頼みごとに残す分も決める（第14.3.6.8節。会社の見回りの間隔は、この数と人数から決まる）。
  */
 function GoogleDeadlineCard({ me }: { me: OpsMe }) {
   const [saved, setSaved] = useState<string | null>(null);
   const [day, setDay] = useState('');
+  const [savedLimits, setSavedLimits] = useState<{ daily: string; reserve: string } | null>(null);
+  const [limits, setLimits] = useState({ daily: '', reserve: '' });
+  const takeLimits = (r: { daily: number; reserve: number }) => { const v = { daily: String(r.daily), reserve: String(r.reserve) }; setSavedLimits(v); setLimits(v); };
+  useEffect(() => { opsApi.googleLimits().then(takeLimits).catch(() => setSavedLimits(null)); }, []);
   useEffect(() => { opsApi.googleDeadline().then((r) => { setSaved(r.deadline); setDay(r.deadline); }).catch(() => setSaved(null)); }, []);
   if (!saved) return null;
   return (
@@ -1399,6 +1404,24 @@ function GoogleDeadlineCard({ me }: { me: OpsMe }) {
       </div>
       {me.can['settings.manage'] && (
         <SaveButton className="btn small" value={day} saved={saved} disabled={!day} run={async () => setSaved((await opsApi.setGoogleDeadline(day)).deadline)} />
+      )}
+      {savedLimits && (
+        <>
+          <div className="grid2">
+            <div className="field">
+              <label htmlFor="google-daily">1 日の上限（会社・製品ごとの回数）</label>
+              <input id="google-daily" type="number" min={100} value={limits.daily} disabled={!me.can['settings.manage']} onChange={(e) => setLimits({ ...limits, daily: e.target.value })} />
+            </div>
+            <div className="field">
+              <label htmlFor="google-reserve">人の頼みごとに残す分</label>
+              <input id="google-reserve" type="number" min={0} value={limits.reserve} disabled={!me.can['settings.manage']} onChange={(e) => setLimits({ ...limits, reserve: e.target.value })} />
+            </div>
+          </div>
+          {me.can['settings.manage'] && (
+            <SaveButton className="btn small" value={limits} saved={savedLimits} disabled={!limits.daily || !limits.reserve}
+              run={async () => takeLimits(await opsApi.setGoogleLimits({ daily: Number(limits.daily), reserve: Number(limits.reserve) }))} />
+          )}
+        </>
       )}
     </div>
   );

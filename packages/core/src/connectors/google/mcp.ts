@@ -7,7 +7,7 @@
 
 import { GoogleMcpToolError, type GoogleMcpClient } from '../../google/agent/client.js';
 import { noteGoogleGap } from '../../google/agent/scope.js';
-import { ConnectorUnavailableError, type BusySlot, type CalendarEvent, type ConnectorPrincipal, type MailMessage, type MailSummary, type TaskItem, type WorkspaceConnector } from '../types.js';
+import { ConnectorUnavailableError, type BusySlot, type CalendarEvent, type ConnectorPrincipal, type MailHead, type MailMessage, type MailSummary, type TaskItem, type WorkspaceConnector } from '../types.js';
 import { googleDocs } from './drive.js';
 import { mcpChat } from './mcp-chat.js';
 import { mcpDrive, mcpFilesIo } from './mcp-files.js';
@@ -21,6 +21,11 @@ const INBOX_MAIN = 'in:inbox category:primary';
 const THREADS_MAX = 50;
 /** 一覧と未読で続きを読む頁の上限。1 頁で 10 回ぶんの量を使う。 */
 const SEARCH_PAGES = 2;
+/** 見回りで、前回からの分を探す頁の上限。 */
+const SINCE_PAGES = 4;
+/** 前回からの分を探すときに重ねる時間（取りこぼさないため）と、これより前なら探さずに直近を見直す日数。 */
+const SINCE_OVERLAP_MS = 2 * 60_000;
+const SINCE_MAX_MS = 7 * 86_400_000;
 /** 添付の大きさの合計の上限（Google の決まり）。 */
 const ATTACHMENTS_MAX_BYTES = 25 * 1024 * 1024;
 /** 予定の続きを読む頁の上限（1 頁 250 件）。 */
@@ -43,9 +48,10 @@ const OMITTED_LABELS: Record<string, string> = {
 
 interface McpMessage {
   id?: string; threadId?: string; sender?: string; subject?: string; snippet?: string; date?: string; internalDate?: string;
+  toRecipients?: string[]; ccRecipients?: string[]; attachments?: { filename?: string }[];
   labelIds?: string[]; plaintextBody?: string; htmlBody?: string; addressDisplayNames?: { emailAddress?: string; displayName?: string }[];
 }
-interface McpThread { id?: string; messages?: McpMessage[] }
+interface McpThread { id?: string; messages?: McpMessage[]; messageCount?: number }
 interface McpWhen { date?: string; dateTime?: string }
 interface McpTask { id?: string; title?: string; scheduledDate?: string; deadlineDate?: string; completed?: boolean; position?: number }
 interface McpSlot { start?: McpWhen; end?: McpWhen; startTime?: string; endTime?: string }
@@ -106,7 +112,36 @@ function toSummary(m: McpMessage, threadId: string | undefined): MailSummary {
 }
 
 function toMessage(m: McpMessage, threadId: string | undefined): MailMessage {
-  return { ...toSummary(m, threadId), body: m.plaintextBody || (m.htmlBody ? htmlToText(m.htmlBody) : '') };
+  const names = (m.attachments ?? []).map((a) => a.filename ?? '').filter(Boolean);
+  return { ...toSummary(m, threadId), body: m.plaintextBody || (m.htmlBody ? htmlToText(m.htmlBody) : ''), ...(names.length ? { attachmentNames: names } : {}) };
+}
+
+/** 見出しだけの形。配信のメールの印（`List-Unsubscribe` など）は道具が返さないので、プロモーションのラベルだけで見分ける。 */
+function toHead(m: McpMessage, threadId: string): MailHead {
+  const s = toSummary(m, threadId);
+  const named = (v: string) => {
+    const name = m.addressDisplayNames?.find((a) => a.emailAddress === v)?.displayName;
+    return name ? `${name} <${v}>` : v;
+  };
+  return {
+    id: s.id, threadId, from: s.from, to: (m.toRecipients ?? []).map(named), cc: (m.ccRecipients ?? []).map(named),
+    subject: s.subject, snippet: s.snippet, receivedAt: s.receivedAt, labels: s.labels, bulk: s.labels.includes('CATEGORY_PROMOTIONS'),
+  };
+}
+
+/**
+ * 検索の `after:`・`before:` の秒の時刻を、日付に直す（道具の説明には日付しか無い）。広めに探し、`keep` で元の時刻に絞る。
+ */
+function secondsToDays(query: string): { query: string; keep: (m: MailSummary) => boolean } {
+  let from = -Infinity;
+  let to = Infinity;
+  const out = query.replace(/\b(after|before):(\d{9,11})\b/g, (_all, op: string, sec: string) => {
+    const ms = Number(sec) * 1000;
+    if (op === 'after') { from = Math.max(from, ms); return `after:${searchDay(ms)}`; }
+    to = Math.min(to, ms);
+    return `before:${searchDay(ms + 3 * 86_400_000)}`;
+  });
+  return { query: out, keep: (m) => { const at = Date.parse(m.receivedAt); return !(at < from) && !(at >= to); } };
 }
 
 function toEvent(e: McpEvent): CalendarEvent {
@@ -194,6 +229,34 @@ export class GoogleMcpConnector implements WorkspaceConnector {
     return { items, more };
   }
 
+  /**
+   * `since`（ミリ秒）から後に、「メイン」に届いたか、本人が送ったスレッド。ふつうは検索 1 回（10 回ぶん）で済む。
+   *
+   * @remarks 検索は 1 スレッドに 5 通までしか返さない。すべて返っていれば `heads` に入れ、足りなければ読む側に取り直させる
+   */
+  private async since(p: ConnectorPrincipal, since: number): Promise<{ threadIds: string[]; heads: Map<string, MailHead[]> }> {
+    const query = `((${INBOX_MAIN}) OR in:sent) after:${searchDay(since)}`;
+    const found: { id: string; heads: MailHead[]; whole: boolean; fresh: boolean }[] = [];
+    let pageToken = '';
+    for (let i = 0; i < SINCE_PAGES; i++) {
+      const res = await this.client.call(p, 'gmail', 'search_threads', { query, pageSize: THREADS_MAX, view: 'THREAD_VIEW_MINIMAL', ...(pageToken ? { pageToken } : {}) });
+      noteOmitted(res);
+      const page = ((res['threads'] ?? []) as McpThread[]).filter((t) => t.id).map((t) => {
+        const heads = (t.messages ?? []).map((m) => toHead(m, t.id!)).sort((a, b) => a.receivedAt.localeCompare(b.receivedAt));
+        return { id: t.id!, heads, whole: heads.length > 0 && (t.messageCount ?? heads.length) <= heads.length, fresh: heads.some((h) => Date.parse(h.receivedAt) >= since) };
+      });
+      found.push(...page);
+      pageToken = String(res['nextPageToken'] ?? '');
+      // 新しい順に返るので、前に見た分まで来ていれば、続きは要らない
+      if (!pageToken || page.some((t) => t.whole && !t.fresh)) break;
+    }
+    // 5 通を超えるスレッドは、新しい 1 通が返っていないことがある。前に見た分より上に並んでいれば、変わったかもしれないので取り直させる
+    const firstOld = found.findIndex((t) => t.whole && !t.fresh);
+    const edge = Math.max(firstOld < 0 ? found.length : firstOld, found.findLastIndex((t) => t.fresh));
+    const changed = found.filter((t, i) => t.fresh || (!t.whole && i < edge));
+    return { threadIds: [...new Set(changed.map((t) => t.id))], heads: new Map(changed.filter((t) => t.whole).map((t) => [t.id, t.heads])) };
+  }
+
   mail = notYet<WorkspaceConnector['mail']>('メール', {
     list: async (p, opts) => (await this.inbox(p, '', opts.since)).items.slice(0, clamp(opts.limit, 20)),
     unread: async (p, opts) => {
@@ -208,13 +271,31 @@ export class GoogleMcpConnector implements WorkspaceConnector {
     // スレッドごとに、いちばん新しい 1 通を返す（どの 1 通が条件に合ったかは、道具からは分からない）
     search: async (p, q) => {
       const limit = clamp(q.limit, 20);
-      const { threads } = await this.threads(p, q.query, 'THREAD_VIEW_SUMMARY', 1, limit);
-      return threads.flatMap((t) => (t.messages ?? []).slice(-1).map((m) => toSummary(m, t.id))).sort(newestFirst).slice(0, limit);
+      const { query, keep } = secondsToDays(q.query);
+      const { threads } = await this.threads(p, query, 'THREAD_VIEW_SUMMARY', 1, limit);
+      return threads.flatMap((t) => (t.messages ?? []).slice(-1).map((m) => toSummary(m, t.id))).filter(keep).sort(newestFirst).slice(0, limit);
     },
     thread: async (p, threadId, opts) => {
       if (!/^[A-Za-z0-9_-]+$/.test(threadId)) return [];
       const t = await this.orNull(this.client.call(p, 'gmail', 'get_thread', { threadId, messageFormat: 'FULL_CONTENT' })) as McpThread | null;
       return (t?.messages ?? []).map((m) => ({ ...toMessage(m, threadId), ...(opts?.html && m.htmlBody ? { html: m.htmlBody } : {}) }));
+    },
+    // 履歴の道具が無いので、「前に見た時刻」を番号の代わりにする
+    historyStart: async () => `t${Date.now()}`,
+    historySince: async (p, start) => {
+      const last = Number(/^t(\d+)$/.exec(start)?.[1] ?? NaN);
+      const now = Date.now();
+      if (!Number.isFinite(last) || now - last > SINCE_MAX_MS) return null;
+      return { historyId: `t${now}`, ...await this.since(p, last - SINCE_OVERLAP_MS) };
+    },
+    threadIdsOf: async (p, query, limit) => {
+      const { threads } = await this.threads(p, query, 'THREAD_VIEW_IDS_ONLY', Math.ceil(limit / THREADS_MAX), Math.min(limit, THREADS_MAX));
+      return threads.map((t) => t.id ?? '').filter(Boolean).slice(0, limit);
+    },
+    threadHeads: async (p, threadId) => {
+      if (!/^[A-Za-z0-9_-]+$/.test(threadId)) return [];
+      const t = await this.orNull(this.client.call(p, 'gmail', 'get_thread', { threadId, messageFormat: 'MINIMAL' })) as McpThread | null;
+      return (t?.messages ?? []).map((m) => toHead(m, threadId));
     },
     send: async (p, mail) => {
       if (mail.listUnsubscribe) throw new ConnectorUnavailableError('not-implemented', '配信の停止の印を付けたメールは、AI のための Google のつなぎでは送れません');

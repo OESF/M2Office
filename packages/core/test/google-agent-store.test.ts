@@ -11,7 +11,7 @@ import { dbTest } from './db.js';
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
 const [A, B] = ['t-alpha', 't-beta'];
 
-dbTest('AI のための Google の置き場: 許可・問い・回数を会社ごとに書いて読み、ほかの会社からは見えない', { url: APP, migration: 275, ready: (c) => c.query('select 1 from google_agent_questions limit 0') }, async () => {
+dbTest('AI のための Google の置き場: 許可・問い・回数を会社ごとに書いて読み、ほかの会社からは見えない', { url: APP, migration: 276, ready: (c) => c.query('select read_blocked_at from google_agent_grants limit 0') }, async () => {
   const store = new PostgresGoogleAgentStore(APP);
   const c = new pg.Client({ connectionString: APP });
   await c.connect();
@@ -32,9 +32,17 @@ dbTest('AI のための Google の置き場: 許可・問い・回数を会社�
     await c.query(`insert into approvals (id, run_step_id, tenant_id, present) values ($1, $2, $3, '')`, [q.approvalId, `s-${tag}`, A]);
 
     assert.match(await store.deadline(), /^\d{4}-\d{2}-\d{2}$/);
+    const limits = await store.limits();
+    assert.ok(limits.daily > limits.reserve && limits.reserve >= 0);
 
     await store.saveGrant({ tenantId: A, userId: user, refreshTokenEnc: 'e1', googleEmail: 'x@x.example', scopes: ['tasks'], connectedAt: at, checkedAt: at });
     assert.equal(await store.grant(B, user), null);
+    assert.equal((await store.markReadBlocked(A, user, at)).user, true);
+    assert.equal((await store.markReadBlocked(A, user, at)).user, false, '知らせるのは 1 度だけ');
+    await store.clearReadBlocked(B, user);
+    assert.equal((await store.markReadBlocked(A, user, at)).user, false, 'ほかの会社からは消せない');
+    await store.clearReadBlocked(A, user);
+    assert.equal((await store.markReadBlocked(A, user, at)).user, true, '読めるようになった後は、もう一度知らせる');
     assert.ok((await store.grants(A)).some((g) => g.userId === user));
     assert.equal(await store.deleteGrant(A, user, 'ほかの許可'), null, '違う許可なら消さない');
     assert.equal(await store.deleteGrant(B, user), null);
@@ -67,6 +75,7 @@ dbTest('AI のための Google の置き場: 許可・問い・回数を会社�
     await c.query(`select set_config('app.tenant_id', '', false)`);
     assert.equal((await c.query('select 1 from google_agent_grants')).rowCount, 0);
     await assert.rejects(c.query('select google_mcp_deadline from ops.platform_settings'), /permission denied/);
+    await assert.rejects(c.query('select google_mcp_daily_limit from ops.platform_settings'), /permission denied/);
   } finally {
     await c.query(`select set_config('app.tenant_id', $1, false)`, [A]).catch(() => undefined);
     await c.query('delete from approvals where id = $1', [q.approvalId]).catch(() => undefined);

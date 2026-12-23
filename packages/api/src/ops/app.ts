@@ -929,6 +929,20 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
     return c.json({ deadline: day });
   });
 
+  // ---- MCP の 1 日の上限と、人の頼みごとに残す分（第14.3.6.8節）。見回りの間隔は、この数と人数から決まる ----
+  app.get('/v1/ops/settings/google-limits', async (c) => c.json(await store.googleMcpLimits()));
+  app.put('/v1/ops/settings/google-limits', async (c) => {
+    if (!can(c, 'settings.manage')) return denied(c);
+    const b = await c.req.json<{ daily?: unknown; reserve?: unknown }>().catch(() => ({} as { daily?: unknown; reserve?: unknown }));
+    const { daily, reserve } = b;
+    if (!Number.isInteger(daily) || !Number.isInteger(reserve) || (daily as number) < 100 || (daily as number) > 100_000_000) return c.json({ error: '1 日の上限は、100 から 1 億までの整数で入れてください' }, 400);
+    if ((reserve as number) < 0 || (reserve as number) >= (daily as number)) return c.json({ error: '残す分は、1 日の上限より小さくしてください' }, 400);
+    const v = { daily: daily as number, reserve: reserve as number };
+    await store.setGoogleMcpLimits(v, c.get('operator').id);
+    await store.audit(c.get('operator').id, 'settings.google_limits', 'settings', 'google', v);
+    return c.json(v);
+  });
+
   // ---- 体験版（第23.3.2節「マスター管理画面」）。体験用の会社の中身は見ない ----
   const demoSub = deps.demoSubdomain !== undefined ? deps.demoSubdomain : demoSubdomain(process.env);
   const demoUrl = (c: Context<OpsEnv>) => (demoSub ? tenantLoginUrl(originOf(c), demoSub) : null);

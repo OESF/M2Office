@@ -18,7 +18,8 @@ import { GOOGLE_OAUTH_ENDPOINTS, revokeGoogleToken, type GoogleOAuthEndpoints } 
 import { GoogleMcpClient } from './client.js';
 import { GoogleQuestionError } from './errors.js';
 import { GoogleMcpUsageMeter } from './meter.js';
-import { GOOGLE_AGENT_SCOPES, GOOGLE_MCP_COMPLETE, GOOGLE_MCP_DAILY_LIMIT, GOOGLE_MCP_PRODUCTS, GOOGLE_MCP_PRODUCT_LIST, pacificDayOf, type GoogleMcpProduct } from './products.js';
+import { GOOGLE_AGENT_SCOPES, GOOGLE_MCP_COMPLETE, GOOGLE_MCP_PRODUCTS, GOOGLE_MCP_PRODUCT_LIST, pacificDayOf, type GoogleMcpProduct } from './products.js';
+import { GooglePatrol } from './patrol.js';
 import { GoogleQuestions } from './questions.js';
 import { GoogleAgentRoutes } from './routing.js';
 import { PostgresGoogleAgentStore, type GoogleAgentChecks, type GoogleAgentGrant, type GoogleAgentLink, type GoogleAgentState, type GoogleAgentStore } from './store.js';
@@ -76,6 +77,7 @@ export interface GoogleAgentServiceDeps {
   store: GoogleAgentStore;
   routes: GoogleAgentRoutes;
   client: Pick<GoogleMcpClient, 'probe' | 'call'>;
+  meter: Pick<GoogleMcpUsageMeter, 'limits'>;
   deployment: Deployment;
   /** 作りかけの切り替えを開けるか。 */
   preview: boolean;
@@ -103,8 +105,8 @@ export class GoogleAgentService {
   async status(tenantId: string): Promise<GoogleAgentStatus> {
     const { store, repo, routes } = this.deps;
     const day = pacificDayOf(this.now());
-    const [link, cred, grants, deadline, pastDeadline, usage] = await Promise.all([
-      this.linkOf(tenantId), repo.getTenantCredential(tenantId, 'google_oauth_agent'), store.grants(tenantId), routes.deadline(), routes.pastDeadline(), store.usage(tenantId, day),
+    const [link, cred, grants, deadline, pastDeadline, usage, limits] = await Promise.all([
+      this.linkOf(tenantId), repo.getTenantCredential(tenantId, 'google_oauth_agent'), store.grants(tenantId), routes.deadline(), routes.pastDeadline(), store.usage(tenantId, day), this.deps.meter.limits(),
     ]);
     const clientId = typeof cred?.meta['clientId'] === 'string' ? cred.meta['clientId'] : '';
     return {
@@ -116,7 +118,7 @@ export class GoogleAgentService {
       })),
       checkedAt: link.checkedAt, switchedAt: link.switchedAt, granted: grants.map((g) => g.userId),
       usage: GOOGLE_MCP_PRODUCT_LIST.map((product) => ({ product, label: GOOGLE_MCP_PRODUCTS[product].label, units: usage.find((u) => u.day === day && u.product === product)?.units ?? 0 })),
-      dailyLimit: GOOGLE_MCP_DAILY_LIMIT,
+      dailyLimit: limits.daily,
     };
   }
 
@@ -282,6 +284,8 @@ export interface GoogleAgent {
   store: GoogleAgentStore;
   routes: GoogleAgentRoutes;
   meter: GoogleMcpUsageMeter;
+  /** 見回りの加減（MCP の会社だけに効く）。 */
+  patrol: GooglePatrol;
   questions: GoogleQuestions;
   service: GoogleAgentService;
   /** MCP 版の接続口。`buildConnector` が REST 版と振り分ける。 */
@@ -300,6 +304,6 @@ export function buildGoogleAgent(deps: {
   const tokens = new GoogleTokenSource(repo, box, deps.endpoints ?? GOOGLE_OAUTH_ENDPOINTS, undefined,
     (p, enc) => service.lostGrant(p, enc), googleAgentGrants(store, repo));
   const client = new GoogleMcpClient({ tokens, meter });
-  const service: GoogleAgentService = new GoogleAgentService({ repo, box, store, routes, client, deployment, preview: deps.preview, ...(logger ? { logger } : {}) });
-  return { store, routes, meter, questions: new GoogleQuestions({ store, box }), service, connector: new GoogleMcpConnector(client, async (tenantId) => (await repo.findTenantById(tenantId))?.workspaceDomain ?? null) };
+  const service: GoogleAgentService = new GoogleAgentService({ repo, box, store, routes, client, meter, deployment, preview: deps.preview, ...(logger ? { logger } : {}) });
+  return { store, routes, meter, patrol: new GooglePatrol({ routes, store, meter, repo, ...(logger ? { logger } : {}) }), questions: new GoogleQuestions({ store, box }), service, connector: new GoogleMcpConnector(client, async (tenantId) => (await repo.findTenantById(tenantId))?.workspaceDomain ?? null) };
 }

@@ -26,6 +26,7 @@ function fakeStore() {
   let taxRows: { id: string; category: string; rate: number; from: string; to?: string; planned?: boolean; sourceUrl: string; checkedOn: string | null; updatedBy: string; updatedAt: string }[] = [];
   const notices: string[] = [];
   let googleDeadline = '2027-02-01';
+  let googleLimits = { daily: 5000, reserve: 1000 };
   const store = {
     listOperators: async () => ops,
     addOperator: async (o: { email: string; displayName: string; role: string }) => (ops.some((x) => x.email === o.email) ? null : { id: `op-${o.email}`, ...o, status: 'active' }),
@@ -61,6 +62,8 @@ function fakeStore() {
     taxRateNotice: async (title: string) => { notices.push(title); return 2; },
     googleMcpDeadline: async () => googleDeadline,
     setGoogleMcpDeadline: async (day: string) => { googleDeadline = day; },
+    googleMcpLimits: async () => googleLimits,
+    setGoogleMcpLimits: async (v: typeof googleLimits) => { googleLimits = v; },
   } as unknown as OpsStore;
   return { store, created, audits, sessions, passkeys, codes, notices, taxRows: () => taxRows };
 }
@@ -417,4 +420,21 @@ test('AI の Google の接続を切り替える期限: 誰でも見られ、変�
   assert.equal((await put(admin, '2027-03-01')).status, 200);
   assert.deepEqual(await (await app.request(url, { headers: { ...OPS, cookie: mon.cookie } })).json(), { deadline: '2027-03-01' });
   assert.ok(audits.includes('settings.google_deadline'));
+});
+
+test('AI の Google の接続の 1 日の上限と残す分: 変えられるのは設定を持つロールだけ。残す分が上限以上なら受けない', async () => {
+  const { store, audits } = fakeStore();
+  const app = opsApp({ store, config, log });
+  const [admin, mon] = [await login(app, 'admin@ops.example'), await login(app, 'mon@ops.example')];
+  const url = '/v1/ops/settings/google-limits';
+  const put = (who: { cookie: string; csrfToken: string }, body: unknown) => app.request(url, {
+    method: 'PUT', headers: { ...OPS, origin: 'https://ops.lvh.me:3100', cookie: who.cookie, 'x-csrf-token': who.csrfToken, 'content-type': 'application/json' }, body: JSON.stringify(body),
+  });
+  assert.equal((await put(mon, { daily: 10000, reserve: 2000 })).status, 403);
+  for (const bad of [{}, { daily: 5000 }, { daily: 50, reserve: 1 }, { daily: 5000, reserve: 5000 }, { daily: 5000, reserve: -1 }, { daily: '5000', reserve: 1000 }, { daily: 5000.5, reserve: 1 }]) {
+    assert.equal((await put(admin, bad)).status, 400, JSON.stringify(bad));
+  }
+  assert.equal((await put(admin, { daily: 10000, reserve: 2000 })).status, 200);
+  assert.deepEqual(await (await app.request(url, { headers: { ...OPS, cookie: mon.cookie } })).json(), { daily: 10000, reserve: 2000 });
+  assert.ok(audits.includes('settings.google_limits'));
 });

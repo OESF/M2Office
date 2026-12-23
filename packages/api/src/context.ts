@@ -1128,7 +1128,7 @@ export function buildDeps(): AppDeps {
   const library = {
     service: libraryService,
     // メールの添付の取り込み（段 2。第44.4節）。本物の会社はワーカーが見回り、ここでは入り切りと様子だけを扱う
-    mail: new LibraryMailWatch({ service: libraryService, store: libraryStore, mail: connector.mail, repo, access: libraryAccess(repo), logger: log }),
+    mail: new LibraryMailWatch({ service: libraryService, store: libraryStore, mail: connector.mail, repo, access: libraryAccess(repo), logger: log, isMcp: (tenantId) => googleAgent.patrol.isMcp(tenantId) }),
     keeper: new LibraryKeeper({ service: libraryService, store: libraryStore, drive: connector.drive, repo, access: libraryAccess(repo), logger: log }),
     access: libraryAccess(repo),
   };
@@ -1149,6 +1149,7 @@ export function buildDeps(): AppDeps {
   }, Number(process.env['LIBRARY_POLL_MS'] ?? 5_000)).unref();
   // メールの画面（第9.5.1.1節）。見本の会社の受信箱はこのプロセスのメモリーにあるので、見本の会社はここで見回る
   const mailWatch = new MailWatch({
+    patrol: googleAgent.patrol,
     store: mailStore, repo, mail: connector.mail, llmFor: (tenantId) => ai.llmFor(tenantId), isMock: (tenantId) => connector.sourceFor(tenantId) === 'mock', logger: log,
   });
   const mail = { watch: mailWatch, service: new MailService({ store: mailStore, repo, mail: connector.mail, watch: mailWatch, llmFor: (tenantId) => ai.llmFor(tenantId) }) };
@@ -1255,7 +1256,7 @@ export function buildDeps(): AppDeps {
     weather: jma,
     reportExport: reportExports,
     repo, llm, registry, connector, files, logger: log, research, cards, notices, memos, extensionTables, extensionBuilder, mailEntrance, chatEntrance, formEntrance, callEntrance, extensionSettings, communityCatalog, counterparts, inventory, columns, inquiries, competitors, announcements, webReview, contracts, salesDocs, subsidies, decisions, members, printDesigns, library, reservations, siteUpdates, companyDesign, siteChat, reception: { service: reception }, expenses: { service: expenses }, crm: { service: crm }, projects: { service: projects }, companyRules: { service: companyRules },
-    mail: { store: mailStore },
+    mail: { store: mailStore, freshen: (o) => mailWatch.freshen(o) },
     deliveries: { service: deliveries }, slideDecks, slideThemes,
     taxTable: () => taxSide.taxRates(),
     closedOn: (tenantId, day) => announcementStore.closedOn(tenantId, day),

@@ -7,6 +7,7 @@
  *   納期が明日と、過ぎても納品が終わっていない受注を知らせる（第42.13.3節）
  */
 
+import { isGoogleBlocked, type GooglePatrol } from '../google/agent/patrol.js';
 import { material } from '../llm/material.js';
 import { randomUUID } from 'node:crypto';
 import { SALES_DOCS_EXTENSION_ID, SALES_MAIL_DAILY_MAX, SALES_MORNING_HOUR, canUseAgent } from '@m2office/shared';
@@ -25,6 +26,8 @@ export interface SalesDocWatchDeps {
   store: SalesDocStore;
   repo: Repository;
   mail: MailConnector;
+  /** MCP に切り替えた会社の見回りの加減（第14.3.6.7節）。 */
+  patrol?: GooglePatrol;
   llmFor(tenantId: string): Promise<LlmProvider | null>;
   logger?: Logger;
 }
@@ -102,11 +105,13 @@ export class SalesDocWatch {
     let dayCount = cursor.day === today ? cursor.dayCount : 0;
     if (dayCount >= SALES_MAIL_DAILY_MAX) return 0;
     const p = { tenantId, userId };
+    if (this.deps.patrol && !await this.deps.patrol.turn(p, 'light', `sales:${userId}`, now)) return 0;
     const since = Math.floor(Date.parse(cursor.checkedAt) / 1000) - 60;
     let list;
     try {
       list = await mail.search(p, { query: `after:${since} (注文書 OR 発注書 OR ご注文 OR 注文番号 OR 発注番号)`, limit: 20 });
-    } catch {
+    } catch (err) {
+      if (isGoogleBlocked(err)) await this.deps.patrol?.blocked(p, now);
       // Google をつないでいない人は見ない
       return 0;
     }
@@ -117,11 +122,22 @@ export class SalesDocWatch {
         await this.notify(tenantId, userId, '注文書のメールの取り込みを止めました', `今日は ${SALES_MAIL_DAILY_MAX} 通を取り込んだので、残りは明日見ます`, now);
         break;
       }
+      let blocked = false;
+      const msg = await mail.get(p, id).catch((err: unknown) => { blocked = isGoogleBlocked(err); return null; });
+      // Google の設定で読めなければ、見たことにしない（読めるようになったら、ここから見る）
+      if (blocked) {
+        await this.deps.patrol?.blocked(p, now);
+        return imported;
+      }
       await store.markMailSeen(tenantId, userId, id);
-      const msg = await mail.get(p, id).catch(() => null);
       if (!msg) continue;
       const att = mail.attachments ? await mail.attachments(p, id, { maxBytes: 10 * 1024 * 1024 }).catch(() => ({ messageId: '', files: [] })) : { messageId: '', files: [] };
-      if (!(await this.looksLikeOrder(tenantId, msg.subject, msg.body, att.files.map((f) => f.name)))) continue;
+      if (!(await this.looksLikeOrder(tenantId, msg.subject, msg.body, att.files.length ? att.files.map((f) => f.name) : msg.attachmentNames ?? []))) continue;
+      // 添付の中身を読めない接続（MCP）では、本文だけで受注を作らず、本人に渡してもらう（第14.3.6.7節）
+      if (!att.files.length && msg.attachmentNames?.length) {
+        await this.notify(tenantId, userId, '注文書らしいメールが届きました', `件名: ${msg.subject}\n添付のファイルは自動では読めません。販売の書類と受注の画面で、注文書のファイルを入れてください`, now);
+        continue;
+      }
       const r = await this.deps.service.importMail({ tenantId, userId }, { id, messageId: att.messageId || `<${id}>`, subject: msg.subject, body: msg.body, files: att.files });
       if ('error' in r) continue;
       dayCount += 1;

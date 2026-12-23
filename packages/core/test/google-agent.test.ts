@@ -167,11 +167,14 @@ test('回数: 太平洋時間の日で、重みを掛けて数える。上限を
   const n = g.calls.length;
   await assert.rejects(g.client.call(P, 'gmail', 'search_threads', { query: 'x' }), kind('daily-limit'));
   assert.equal(g.calls.length, n, 'Google に送らない');
-  assert.equal(await g.meter.patrolAllowed('t', 'gmail'), false);
-  assert.equal(await g.meter.patrolAllowed('t', 'calendar'), true, '製品ごとに数える');
+  assert.equal(await g.meter.unitsToday('t', 'calendar'), 0, '製品ごとに数える');
   now = Date.parse('2027-01-20T17:00:00+09:00');
   await g.client.call(P, 'gmail', 'search_threads', { query: 'x' });
   assert.equal(pacificDayOf(now), '2027-01-20');
+  // 上限は運営の設定から読む。Google が数を変えたら、設定だけで動く
+  g.store.limitRow = { daily: 15, reserve: 5 };
+  now += 61_000;
+  await assert.rejects(g.client.call(P, 'gmail', 'search_threads', { query: 'x' }), kind('daily-limit'));
 });
 
 test('回数を読めない・書けないときも、呼び出しは止めない', async () => {
@@ -231,7 +234,7 @@ function serviceWith(g: ReturnType<typeof fakeGoogle>, opts: { preview?: boolean
   const deployment = opts.deployment ?? 'cloud';
   const routes = new GoogleAgentRoutes({ store: g.store, deployment, now });
   const service = new GoogleAgentService({
-    repo, box, store: g.store, routes, client: g.client, deployment, preview: opts.preview ?? true, now, revoke: async (t) => { revoked.push(t); },
+    repo, box, store: g.store, routes, client: g.client, meter: g.meter, deployment, preview: opts.preview ?? true, now, revoke: async (t) => { revoked.push(t); },
   });
   return { service, creds, notes, audits, revoked, box };
 }

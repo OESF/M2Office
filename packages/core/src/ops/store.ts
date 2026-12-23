@@ -742,6 +742,17 @@ export class OpsStore {
     await this.pool.query('update ops.platform_settings set google_mcp_deadline = $1, updated_by = $2, updated_at = now() where id = 1', [day, by]);
   }
 
+  /** AI の Google の接続（MCP）の 1 日の上限と、人の頼みごとに残す分（第14.3.6.8節）。 */
+  async googleMcpLimits(): Promise<{ daily: number; reserve: number }> {
+    const { rows } = await this.pool.query('select google_mcp_daily_limit as daily, google_mcp_reserve as reserve from ops.platform_settings where id = 1');
+    return { daily: rows[0].daily, reserve: rows[0].reserve };
+  }
+
+  /** 上限を変える。すべての会社の見回りの間隔に、1 分ほどで効く。 */
+  async setGoogleMcpLimits(v: { daily: number; reserve: number }, by: string): Promise<void> {
+    await this.pool.query('update ops.platform_settings set google_mcp_daily_limit = $1, google_mcp_reserve = $2, updated_by = $3, updated_at = now() where id = 1', [v.daily, v.reserve, by]);
+  }
+
   /** 運営の鍵での全社の合計（円。`since` から）。 */
   async platformAiTotal(since: Date): Promise<number> {
     const { rows } = await this.pool.query('select ops.ai_platform_total($1) as total', [since]);

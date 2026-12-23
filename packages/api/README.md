@@ -795,6 +795,7 @@ src/signup/           申し込みの口（別のプロセス。仕様書 第23.
 | PUT | `/v1/ops/settings/demo` | 体験版の日数と AI の上限の既定と、自分で申し込む体験の設定（`selfSignup`・`dailyLimit`・`monthlyAiCapJpy`。省けば今のまま） | 運営管理者 |
 | GET・PUT | `/v1/ops/tax-rates` | 消費税の税率の表（法令の表の 1 つ。第15.1.1.1節）。運営が直していなければ同梱の表と `bundled: true`、全社の下書きの数 `drafts`。PUT は行をまとめて置き換える（直した行と足した行は出典の URL と確認した日が要る。予定を確定にした行は会社の管理者に知らせる） | 見る: すべて・変える: 運営管理者 |
 | GET・PUT | `/v1/ops/settings/google-deadline` | AI の Google の接続を MCP に切り替える期限の日（`deadline`: `YYYY-MM-DD`。仕様書 第14.3.6.3節）。変えられるのは設定を持つロールだけ。操作履歴に残る |
+| GET・PUT | `/v1/ops/settings/google-limits` | AI の Google の接続（MCP）の、会社・製品ごとの 1 日の上限と、人の頼みごとに残す分（`daily`・`reserve`。仕様書 第14.3.6.8節）。見回りの間隔は、この数と人数から決まる。変えられるのは設定を持つロールだけ。操作履歴に残る |
 | GET | `/v1/ops/law-watch` | 制度の見張り（仕様書 第59章）。見つけた変更（税率の案といまの表との比べ・AI の見立て・会社の決まりの部品・急ぐか `urgent`・開発に渡す指示文と Issue の画面 `dev` つき）・見る先の様子・法令の表の更新待ち・次の版の様子 `next`・これから 3 か月で変わるもの `ahead`・前の見回り | すべて |
 | POST | `/v1/ops/law-watch/run` | 今すぐ見回る（202。終わりを待たない。動いていれば 409） | 運営管理者 |
 | POST | `/v1/ops/law-watch/changes/:id/status` | 見つけた変更を `dev`（開発に回す）・`done`（対応した。数と作りの変更・開発に回したものは `note` にわけが要る）・`ignored`（関係なし。`note` にわけが要る）・`open`（戻す）にする | 運営管理者 |

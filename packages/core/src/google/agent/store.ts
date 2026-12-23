@@ -65,6 +65,12 @@ export interface GoogleMcpUsageRow {
   units: number;
 }
 
+/** 1 日の上限と、人の頼みごとに残す分（重みを掛けた数。製品ごと）。 */
+export interface GoogleMcpLimits {
+  daily: number;
+  reserve: number;
+}
+
 /**
  * 置き場の口。
  *
@@ -76,6 +82,15 @@ export interface GoogleAgentStore {
   saveLink(link: GoogleAgentLink): Promise<void>;
   /** 期限の日（`YYYY-MM-DD`。日本時間のその日の 0 時から）。 */
   deadline(): Promise<string>;
+  /** 1 日の上限と、人の頼みごとに残す分（運営の設定）。 */
+  limits(): Promise<GoogleMcpLimits>;
+
+  /** 見回りがメールを読めないことを控える。本人・会社のそれぞれで、初めてなら `true`（知らせるのは 1 度だけ）。 */
+  markReadBlocked(tenantId: string, userId: string, at: string): Promise<{ user: boolean; company: boolean }>;
+  /** また読めるようになった。本人と会社の控えを消す。 */
+  clearReadBlocked(tenantId: string, userId: string): Promise<void>;
+  /** 上限に近いことを知らせた日を控える。前に知らせてから 7 日たっていなければ `false`。 */
+  markUsageNoticed(tenantId: string, day: string): Promise<boolean>;
 
   grant(tenantId: string, userId: string): Promise<GoogleAgentGrant | null>;
   grants(tenantId: string): Promise<GoogleAgentGrant[]>;
@@ -151,6 +166,28 @@ export class PostgresGoogleAgentStore implements GoogleAgentStore {
     const day = rows[0]?.day;
     if (!day) throw new Error('期限の日を読めませんでした');
     return day;
+  }
+
+  async limits(): Promise<GoogleMcpLimits> {
+    const { rows } = await this.pool.query<{ daily_limit: number; reserve: number }>('select daily_limit, reserve from m2o_google_mcp_limits()');
+    if (!rows[0]) throw new Error('1 日の上限を読めませんでした');
+    return { daily: rows[0].daily_limit, reserve: rows[0].reserve };
+  }
+
+  async markReadBlocked(tenantId: string, userId: string, at: string): Promise<{ user: boolean; company: boolean }> {
+    const user = await this.q(tenantId, `update google_agent_grants set read_blocked_at = $3 where tenant_id = $1 and user_id = $2 and read_blocked_at is null returning user_id`, [tenantId, userId, at]);
+    const company = await this.q(tenantId, `update google_agent_links set read_blocked_at = $2 where tenant_id = $1 and read_blocked_at is null returning tenant_id`, [tenantId, at]);
+    return { user: user.length > 0, company: company.length > 0 };
+  }
+
+  async clearReadBlocked(tenantId: string, userId: string): Promise<void> {
+    await this.q(tenantId, `update google_agent_grants set read_blocked_at = null where tenant_id = $1 and user_id = $2 and read_blocked_at is not null`, [tenantId, userId]);
+    await this.q(tenantId, `update google_agent_links set read_blocked_at = null where tenant_id = $1 and read_blocked_at is not null`, [tenantId]);
+  }
+
+  async markUsageNoticed(tenantId: string, day: string): Promise<boolean> {
+    return (await this.q(tenantId,
+      `update google_agent_links set usage_noticed_on = $2::date where tenant_id = $1 and (usage_noticed_on is null or usage_noticed_on <= $2::date - 7) returning tenant_id`, [tenantId, day])).length > 0;
   }
 
   private grantOf(r: pg.QueryResultRow): GoogleAgentGrant {
@@ -258,12 +295,27 @@ export class InMemoryGoogleAgentStore implements GoogleAgentStore {
   readonly questions = new Map<string, StoredGoogleQuestion>();
   readonly usageRows = new Map<string, GoogleMcpUsageRow & { tenantId: string }>();
   deadlineDay = '2027-02-01';
+  limitRow: GoogleMcpLimits = { daily: 5000, reserve: 1000 };
+  readonly blockedRows = new Set<string>();
+  readonly noticedOn = new Map<string, string>();
   /** 動いている実行か。{@link pruneQuestions} が使う。 */
   isLive: (runId: string) => boolean = () => true;
 
   async link(tenantId: string) { return this.links.get(tenantId) ?? null; }
   async saveLink(l: GoogleAgentLink) { this.links.set(l.tenantId, { ...l }); }
   async deadline() { return this.deadlineDay; }
+  async limits() { return this.limitRow; }
+  async markReadBlocked(tenantId: string, userId: string) {
+    const first = (k: string) => !this.blockedRows.has(k) && !!this.blockedRows.add(k);
+    return { user: first(`${tenantId}:${userId}`), company: first(tenantId) };
+  }
+  async clearReadBlocked(tenantId: string, userId: string) { this.blockedRows.delete(tenantId); this.blockedRows.delete(`${tenantId}:${userId}`); }
+  async markUsageNoticed(tenantId: string, day: string) {
+    const last = this.noticedOn.get(tenantId);
+    if (last && Date.parse(day) - Date.parse(last) < 7 * 86_400_000) return false;
+    this.noticedOn.set(tenantId, day);
+    return true;
+  }
 
   async grant(tenantId: string, userId: string) { return this.grantRows.get(`${tenantId}:${userId}`) ?? null; }
   async grants(tenantId: string) { return [...this.grantRows.values()].filter((g) => g.tenantId === tenantId); }
