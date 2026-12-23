@@ -8,7 +8,7 @@
 
 import { createSign } from 'node:crypto';
 import type { DataSource } from '../connectors/types.js';
-import { ConnectorUnavailableError, type WorkspaceConnector } from '../connectors/types.js';
+import { ConnectorUnavailableError, byPerson, type WorkspaceConnector } from '../connectors/types.js';
 import type { Repository } from '../repository/types.js';
 import type { SecretBox } from '../secrets/box.js';
 import type { NotificationEnvelope, NotificationSender } from './sender.js';
@@ -377,7 +377,7 @@ export async function ensureChatDm(
   }
   if (!deps.connector.chat.setupAppDm) return { error: 'この会社では Chat の個別メッセージを用意できません' };
   try {
-    const space = await deps.connector.chat.setupAppDm({ tenantId: who.tenantId, userId: who.userId });
+    const space = await deps.connector.chat.setupAppDm(byPerson({ tenantId: who.tenantId, userId: who.userId }));
     await deps.repo.setChatDmSpace(who.tenantId, who.userId, space);
     return { space };
   } catch (err) {

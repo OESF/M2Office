@@ -10,6 +10,7 @@ import type { SecretBox } from '../secrets/box.js';
 import type { ConnectorPrincipal, DataSource, WorkspaceConnector } from './types.js';
 import { MockWorkspaceConnector } from './mock.js';
 import { GoogleWorkspaceConnector } from './google/index.js';
+import { GoogleAgentRoutingConnector, type GoogleAgentRoutes } from '../google/agent/routing.js';
 
 /**
  * 会社ごとに、見本と本物のどちらかへ振り分ける接続口（ADR-0022）。
@@ -80,6 +81,8 @@ export interface ConnectorDeps {
    * @remarks 後始末の役（`GoogleRevocation`）は接続口より後に組み立てるため、呼ぶ側で後から結び付けられる形で渡す
    */
   onRevoked?: (p: ConnectorPrincipal, refreshTokenEnc: string) => Promise<void>;
+  /** AI が動かすものを、会社の状態に応じて MCP に振り分ける（仕様書 第14.3.6節）。省略時は、すべて REST。 */
+  agent?: { routes: Pick<GoogleAgentRoutes, 'of'>; connector: WorkspaceConnector };
 }
 
 /**
@@ -100,7 +103,8 @@ export function buildConnector(mode: string, deps?: ConnectorDeps): WorkspaceCon
       return new MockWorkspaceConnector();
     case 'google': {
       if (!deps) throw new Error('CONNECTOR_MODE=google には、データベースと暗号の箱が要ります');
-      const real = new GoogleWorkspaceConnector(deps.repo, deps.box, undefined, undefined, deps.onRevoked);
+      const rest = new GoogleWorkspaceConnector(deps.repo, deps.box, undefined, undefined, deps.onRevoked);
+      const real = deps.agent ? new GoogleAgentRoutingConnector(rest, deps.agent.connector, deps.agent.routes) : rest;
       const mockTenants = new Set((deps.mockTenants ?? []).map((t) => t.trim()).filter(Boolean));
       if (mockTenants.size > 0 && deps.production) {
         throw new Error('CONNECTOR_MOCK_TENANTS は開発だけの設定です。本番（NODE_ENV=production）では使えません');

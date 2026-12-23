@@ -106,7 +106,9 @@ export type {
   CalendarEvent, TaskItem, BusySlot, DriveFile, DrivePermission, DirectoryPerson, MeetTranscript, FormResponses, ConnectorUnavailableKind,
   ContactsConnector, PeoplePerson, PeopleField,
 } from './connectors/types.js';
-export { PEOPLE_FIELDS } from './connectors/types.js';
+export { PEOPLE_FIELDS, byPerson } from './connectors/types.js';
+export * from './google/agent/index.js';
+export { GoogleMcpConnector } from './connectors/google/mcp.js';
 export { fromGooglePerson } from './connectors/google/people.js';
 
 export * from './files/index.js';
@@ -203,7 +205,7 @@ export {
 } from './secretary/plan.js';
 export { parseToolCalls } from './engine/tool-protocol.js';
 export {
-  RunNotResumableError, DefinitionInvalidError, TenantBoundaryError, ApprovalForbiddenError,
+  RunNotResumableError, DefinitionInvalidError, TenantBoundaryError, ApprovalForbiddenError, GoogleAnswerError,
 } from './engine/errors.js';
 
 export {

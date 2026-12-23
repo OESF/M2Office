@@ -14,6 +14,7 @@ import {
 import { useTheme, type ThemeChoice } from './theme.js';
 import { useTextSize } from './text-size.js';
 import { statusLabel } from './components.js';
+import { GoogleAgentConsent } from './GoogleAgent.js';
 import { Icon, SecretaryAvatar } from './nav.js';
 import { shrinkPhoto } from './photo.js';
 import { KEY_BINDINGS, isTouchOnly, keyLabel } from './keys.js';
@@ -180,6 +181,7 @@ export function Settings({ me, agents, onChanged, section, photo, onPhoto }: {
       </>}
 
       {on('google') && <GoogleSettings />}
+      {on('google') && <GoogleAgentConsent />}
       {on('google') && <CardsGoogleAuto />}
 
       {on('services') && <ServicesSettings />}

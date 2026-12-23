@@ -10,7 +10,7 @@
 
 import { randomUUID } from 'node:crypto';
 import type { Contact, PhoneKind } from '@m2office/shared';
-import { ConnectorUnavailableError, PEOPLE_FIELDS, type PeopleField, type PeoplePerson, type WorkspaceConnector } from '../connectors/types.js';
+import { ConnectorUnavailableError, PEOPLE_FIELDS, byPerson, type PeopleField, type PeoplePerson, type WorkspaceConnector } from '../connectors/types.js';
 import type { Repository } from '../repository/types.js';
 import { silentLogger, type Logger } from '../log/logger.js';
 import type { CardViewer } from './store.js';
@@ -293,7 +293,7 @@ export class GoogleContactsService {
         const user = users.find((u) => u.id === conn.userId);
         if (!user || user.status !== 'active' || !(await access(tenantId, user.id))) continue;
         try {
-          const r = await this.sync({ tenantId, userId: user.id });
+          const r = await this.sync(byPerson({ tenantId, userId: user.id }));
           total.updated += r.updated;
           total.added += r.added;
         } catch (err) {

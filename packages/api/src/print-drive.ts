@@ -5,7 +5,7 @@
  * メールや予定の権限を持つトークンを画面に渡さない。見本の会社では、見本のドライブの写真を一覧で選ぶ。
  */
 
-import { ConnectorUnavailableError, refreshGoogleAccessToken, type PrintDrive } from '@m2office/core';
+import { ConnectorUnavailableError, byPerson, refreshGoogleAccessToken, type PrintDrive } from '@m2office/core';
 import type { AppDeps } from './context.js';
 
 /** 選ぶ画面に渡すトークンの範囲。 */
@@ -48,7 +48,7 @@ export function printDriveFor(deps: Pick<AppDeps, 'repo' | 'box' | 'connector'>)
     },
     async download(who, fileId) {
       try {
-        const f = await deps.connector.drive.download(who, fileId);
+        const f = await deps.connector.drive.download(byPerson({ tenantId: who.tenantId, userId: who.userId }), fileId);
         if (!f) return { error: 'ファイルが見つからないか、見られません' };
         if ('tooLarge' in f) return { error: '写真が大きすぎます（25 MB まで）' };
         return { bytes: f.bytes, mimeType: f.mimeType };

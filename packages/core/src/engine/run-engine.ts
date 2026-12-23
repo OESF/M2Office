@@ -37,7 +37,7 @@ import type { JmaWeather } from '../weather/jma.js';
 import { silentLogger, type Logger } from '../log/logger.js';
 import { checkToolReturns } from '../tools/returns.js';
 import { toolGaps, type ToolGapKind } from '../tools/gaps.js';
-import { ApprovalForbiddenError, RunNotResumableError } from './errors.js';
+import { ApprovalForbiddenError, GoogleAnswerError, RunNotResumableError } from './errors.js';
 import { stepLabel } from '../agents/index.js';
 import { savedMinutesPerRun } from '../effect/works.js';
 import { describeCall } from './describe-call.js';
@@ -103,6 +103,9 @@ import type { LaborCalendar } from '../hr/calendar-service.js';
 import { answerOfSteps } from '../memory/work.js';
 import { substituteArguments } from '../extensions/skill.js';
 import { AI_NOT_CONFIGURED_MESSAGE, aiAvailable } from '../llm/unconfigured.js';
+import { GoogleQuestionError, type GoogleQuestion } from '../google/agent/errors.js';
+import type { GoogleQuestions } from '../google/agent/questions.js';
+import { withGoogleInvocation, withGoogleRoute } from '../google/agent/scope.js';
 import { parseToolCalls } from './tool-protocol.js';
 import { preferencesForAgent } from '../memory/corrections.js';
 
@@ -126,6 +129,8 @@ export interface RunEngineDeps {
   registry: ToolRegistry;
   /** メール・予定などへの接続口。ツールに渡す。 */
   connector: WorkspaceConnector;
+  /** Google の確かめの問いの預かり（仕様書 第14.3.6.6節）。省略時は、問いが返ったら操作の失敗として扱う。 */
+  googleQuestions?: GoogleQuestions;
   /** ファイルの中身の置き場。文書を扱うツールに渡す。 */
   files: FileStore;
   /** 預けたファイルを相手に送る口（仕様書 第48.8.1節）。省略時は `fetch`。試しで差し替える */
@@ -425,7 +430,8 @@ export class RunEngine {
       if (reason) return this.fail(run, reason);
     }
     // この実行の中の AI の呼び出しを、依頼した人・業務・実行の ID で記録する
-    return withAiUsage({ userId: job.requestedBy, purpose: `agent:${job.agentId}`, runId: run.id }, () => this.advanceWith(run, job));
+    // AI が動かす Google のつなぎは、進めているあいだ、始めたときのものを保つ（第14.3.6.3節）
+    return withGoogleRoute(() => withAiUsage({ userId: job.requestedBy, purpose: `agent:${job.agentId}`, runId: run.id }, () => this.advanceWith(run, job)));
   }
 
   /** {@link advance} の中身（ジョブを引いた後）。 */
@@ -486,6 +492,7 @@ export class RunEngine {
     // 承認した操作が行えなかったら、業務を失敗にして理由を知らせる（「終わりました」と知らせない。2026-11-15 に、
     // コラムを WordPress に入れるのが認証で失敗したのに「業務が終わりました」と知らせていた）
     if (confirmed.failed) return this.fail(current, confirmed.failed);
+    if (confirmed.asked) return { outcome: 'awaiting_approval', approvalId: confirmed.asked };
     while (current.cursor < def.steps.length) {
       const step = def.steps[current.cursor];
       if (!step) break;
@@ -531,6 +538,7 @@ export class RunEngine {
           const passed = await this.passAutomatically(current, def, step, plan, job.requestedBy, registry, ai.research);
           // 自動で通した操作が行えなかったときも、業務を失敗にして理由を知らせる
           if (passed.failed) return this.fail(passed.run, passed.failed);
+          if (passed.asked) return { outcome: 'awaiting_approval', approvalId: passed.asked };
           current = passed.run;
           continue;
         }
@@ -584,6 +592,12 @@ export class RunEngine {
         costJpy: current.costJpy + result.costJpy,
       };
       await repo.updateRun(current);
+
+      if (result.kind === 'asked') {
+        // 承認の要らない書き込みで、Google が本人の確かめを求めた。行うはずだった操作を記録し、答えのあとにそのまま行う（第14.3.6.6節）
+        const approvalId = await this.holdForGoogle(current, def, step, result, job.requestedBy);
+        return { outcome: 'awaiting_approval', approvalId };
+      }
 
       if (result.kind === 'stopped') {
         return this.complete(current, '指示により終了しました');
@@ -643,6 +657,10 @@ export class RunEngine {
       return { runId: run.id };
     }
 
+    // Google の確かめは、承認では通らない。本人が答えのボタンで答える（第14.3.6.6節）。取りやめ（却下）はできる
+    const askedByGoogle = !!(stepRow.input as { googleQuestion?: boolean } | null)?.googleQuestion;
+    if (askedByGoogle && decision === 'approved') throw new GoogleAnswerError();
+
     const now = new Date().toISOString();
     // ほかの人が先に判断していれば、ここでは何もしない（後の判断で上書きしない）
     if ((await repo.updateApproval({ ...approval, decision, decidedBy, comment, decidedAt: now })) === false) {
@@ -668,6 +686,7 @@ export class RunEngine {
     }
 
     if (decision === 'rejected') {
+      if (askedByGoogle) await this.forgetGoogleQuestion(tenantId, approvalId);
       await repo.updateRun({
         ...run, status: 'cancelled', endedAt: now,
         failureReason: comment || '承認が却下されました',
@@ -682,6 +701,144 @@ export class RunEngine {
     // 承認された。次のステップから再開できるよう待ち行列へ戻す
     await repo.updateRun({ ...run, status: 'queued', cursor: run.cursor + 1 });
     return { runId: run.id };
+  }
+
+  /**
+   * Google の確かめに、本人が選んだ答えを受ける（仕様書 第14.3.6.6節）。
+   *
+   * @param userId 押した人。**その Google アカウントの本人でなければ断る**（管理者でも代わりに答えられない）
+   * @param choice Google が示した答えの 1 つ
+   * @returns `denied` は、許可しないを選んで実行を止めたとき
+   *
+   * @remarks
+   * 画面のボタンの口からだけ呼ぶ。推論・規則・秘書への言葉からは呼ばない（テストで見張る）。
+   * 監査には、道具の名前と答えの種類だけを残す
+   */
+  async answerGoogleQuestion(tenantId: string, approvalId: string, userId: string, choice: string): Promise<{ runId: string; denied: boolean }> {
+    const { repo, googleQuestions } = this.deps;
+    const approval = await repo.getApproval(tenantId, approvalId);
+    const q = approval && !approval.decision ? await googleQuestions?.ofApproval(tenantId, approvalId) : null;
+    if (!approval || !q || !googleQuestions) throw new GoogleAnswerError('この確かめは、もう終わっています');
+    if (q.userId !== userId || approval.approverUserId !== userId) throw new ApprovalForbiddenError(approvalId, approval);
+    if (!q.choices.some((c) => c.value === choice)) throw new GoogleAnswerError('選べない答えです');
+    if (googleQuestions.expired(q)) throw new GoogleAnswerError('確かめの期限（7 日）が過ぎています。もう一度頼み直してください');
+    const run = await repo.getRun(tenantId, q.runId);
+    const stepRow = await repo.getRunStepById(tenantId, approval.runStepId);
+    if (!run || !stepRow || run.status !== 'awaiting_approval') throw new GoogleAnswerError('この業務は、もう止まっています');
+
+    const now = new Date().toISOString();
+    const audit = () => repo.appendAudit({
+      id: randomUUID(), tenantId, actorType: 'user', actorId: userId,
+      action: 'google.answer', targetType: 'approval', targetId: approvalId,
+      detail: { runId: run.id, product: q.product, tool: q.tool, choice }, occurredAt: now,
+    });
+    if (choice.startsWith('DENY')) {
+      const done = googleQuestions.partlyDone(q) || await this.googleCallsDone(run) ? '。この前の操作は、すでに行っています' : '';
+      const roles = (await repo.findUserById(tenantId, userId))?.roles ?? [];
+      await this.decideApproval(tenantId, approvalId, 'rejected', { id: userId, roles }, `Google の確かめで「許可しない」を選びました${done}`);
+      await audit();
+      return { runId: run.id, denied: true };
+    }
+    if (!await googleQuestions.answer(q, choice)) throw new GoogleAnswerError('この確かめには、もう答えています');
+    if ((await repo.updateApproval({ ...approval, decision: 'approved', decidedBy: userId, comment: null, decidedAt: now })) === false) {
+      throw new GoogleAnswerError('この確かめには、もう答えています');
+    }
+    await repo.updateRunStep(tenantId, { ...stepRow, status: 'succeeded', output: { decision: 'approved', decidedBy: userId, google: true }, endedAt: now });
+    await audit();
+    // 止まった操作から続ける。cursor は進めない（記録した操作が済んでから進む）
+    await repo.updateRun({ ...run, status: 'queued' });
+    return { runId: run.id, denied: false };
+  }
+
+  /** 問いで止まるまでに済ませた、記録した操作があるか。 */
+  private async googleCallsDone(run: Run): Promise<boolean> {
+    return (await this.deps.repo.listRunSteps(run.tenantId, run.id)).some((s) => ((s.output as { partial?: unknown[] } | null)?.partial?.length ?? 0) > 0);
+  }
+
+  /**
+   * 期限（7 日）の過ぎた Google の確かめを無効にし、待っていた実行を止めて本人に知らせる（仕様書 第14.3.6.6節「待てる時間」）。
+   *
+   * @returns 無効にした数
+   */
+  async expireGoogleQuestions(tenantId: string): Promise<number> {
+    const { repo, googleQuestions } = this.deps;
+    if (!googleQuestions) return 0;
+    let closed = 0;
+    for (const q of await googleQuestions.listExpired(tenantId)) {
+      const now = new Date().toISOString();
+      const reason = 'Google の確かめに 7 日のあいだ答えが無かったため、行わずに終えました。要るときは、もう一度頼んでください';
+      const approval = await repo.getApproval(tenantId, q.approvalId);
+      const run = await repo.getRun(tenantId, q.runId);
+      if (approval && !approval.decision && run?.status === 'awaiting_approval'
+        && await repo.updateApproval({ ...approval, decision: 'rejected', decidedBy: null, comment: reason, decidedAt: now }) !== false) {
+        const step = await repo.getRunStepById(tenantId, approval.runStepId);
+        if (step) await repo.updateRunStep(tenantId, { ...step, status: 'rejected', output: { decision: 'rejected', expired: true }, endedAt: now });
+        await repo.updateRun({ ...run, status: 'cancelled', endedAt: now, failureReason: reason });
+        await this.notifyFinished(run, 'failure', reason, now);
+        await this.finished(run, 'cancelled', reason);
+        closed++;
+      }
+      await googleQuestions.forget(tenantId, q.id);
+    }
+    return closed;
+  }
+
+  /** 承認の番号から問いを引いて消す。 */
+  private async forgetGoogleQuestion(tenantId: string, approvalId: string): Promise<void> {
+    const q = await this.deps.googleQuestions?.ofApproval(tenantId, approvalId);
+    if (q) await this.deps.googleQuestions!.forget(tenantId, q.id);
+  }
+
+  /**
+   * 承認の要らない書き込みで Google の問いが返ったとき、行うはずだった操作を記録して止める（仕様書 第14.3.6.6節）。
+   *
+   * @remarks
+   * 承認が自動で通ったときと同じ形の記録を残すので、答えのあとは {@link executeConfirmedCalls} が、記録した操作をそのまま行う。
+   * 本人の確認（第9.4節）の要る操作も同じ段にあれば、答えのあとの操作が済んでから確認を求める（確認を飛ばさない）
+   */
+  private async holdForGoogle(
+    run: Run, def: AgentDefinition, step: AgentStep, held: { calls: ToolCall[]; confirm: ToolCall[]; question: GoogleQuestion }, requestedBy: string,
+  ): Promise<string> {
+    const now = new Date().toISOString();
+    const row: RunStep = {
+      id: randomUUID(), runId: run.id, seq: run.cursor, stepId: `${step.id}:confirm`, kind: 'approval', status: 'succeeded',
+      input: { present: '', automatic: true, toolCalls: held.calls, ...(held.confirm.length > 0 ? { thenConfirm: held.confirm } : {}) },
+      output: { decision: 'approved', automatic: true, reason: '承認の要らない操作です' }, startedAt: now, endedAt: now,
+    };
+    await this.deps.repo.appendRunStep(run.tenantId, row);
+    return this.suspendForGoogle(run, def, held.question, `${row.id}:0`, requestedBy);
+  }
+
+  /**
+   * Google の問いを預け、実行を待ちにして、本人に知らせる（仕様書 第14.3.6.6節）。
+   *
+   * @remarks
+   * 判断できるのは、その Google アカウントの本人だけ。問いの文と答えは預かりの表だけが持ち、承認の記録・通知・監査には入れない
+   * （答えたら消すため）。
+   */
+  private async suspendForGoogle(run: Run, def: AgentDefinition, question: GoogleQuestion, heldKey: string, requestedBy: string): Promise<string> {
+    const { repo, googleQuestions } = this.deps;
+    const now = new Date().toISOString();
+    const present = 'Google が、行う前にあなたの確かめを求めています。';
+    const runStep: RunStep = {
+      id: randomUUID(), runId: run.id, seq: run.cursor, stepId: 'google:question', kind: 'approval', status: 'awaiting',
+      input: { present, googleQuestion: true }, output: null, startedAt: now, endedAt: null,
+    };
+    await repo.appendRunStep(run.tenantId, runStep);
+    const approval: Approval = {
+      id: randomUUID(), runStepId: runStep.id, tenantId: run.tenantId, approverRole: [], approverUserId: requestedBy,
+      compartment: def.compartment ?? '', present, decision: null, decidedBy: null, comment: null, decidedAt: null, createdAt: now,
+    };
+    await repo.createApproval(approval);
+    await googleQuestions!.hold({ tenantId: run.tenantId, userId: requestedBy, runId: run.id, approvalId: approval.id, callKey: heldKey, question });
+    await repo.updateRun({ ...run, status: 'awaiting_approval' });
+    await repo.appendAudit({
+      id: randomUUID(), tenantId: run.tenantId, actorType: 'system', actorId: 'engine',
+      action: 'run.await_google', targetType: 'run', targetId: run.id,
+      detail: { approvalId: approval.id, product: question.product, tool: question.tool }, occurredAt: now,
+    });
+    await this.askDeciders(run, approval, def.name, present, requestedBy, now);
+    return approval.id;
   }
 
   /**
@@ -750,7 +907,7 @@ export class RunEngine {
     requestedBy: string,
     registry: ToolRegistry,
     research?: ResearchProvider,
-  ): Promise<{ run: Run; failed: string | null }> {
+  ): Promise<{ run: Run; failed: string | null; asked?: string }> {
     const { repo } = this.deps;
     const now = new Date().toISOString();
     const artifacts = await repo.listArtifacts(run.tenantId, run.id);
@@ -1242,6 +1399,7 @@ export class RunEngine {
     | { kind: 'ok' | 'stopped'; tokensUsed: number; costJpy: number }
     | { kind: 'awaiting'; tokensUsed: number; costJpy: number; approvalId: string }
     | { kind: 'confirm'; tokensUsed: number; costJpy: number; calls: ToolCall[] }
+    | { kind: 'asked'; tokensUsed: number; costJpy: number; calls: ToolCall[]; confirm: ToolCall[]; question: GoogleQuestion }
     | { kind: 'planned'; tokensUsed: number; costJpy: number; calls: ToolCall[]; unable: UnableCall[]; done: DoneCall[] }
     | { kind: 'failed'; reason: string }
   > {
@@ -1299,6 +1457,8 @@ export class RunEngine {
       const history: LlmChatMessage[] = [];
       const toolResults: unknown[] = [];
       const deferred: ToolCall[] = [];
+      // 承認の要らない書き込みで、Google が本人の確かめを求めたもの（第14.3.6.6節）。同じ往復のあとの書き込みも、答えのあとに順に行う
+      const asked: { calls: ToolCall[]; question: GoogleQuestion }[] = [];
       // 承認の前の確かめで行えないと分かった操作と、確かめた結果（同じ呼び出しを二度確かめない。ADR-0024）
       const unable: UnableCall[] = [];
       // 組み立ての中で実行した下書き（Google ドキュメントへの保存など）。承認の画面に出す（ADR-0025）
@@ -1485,8 +1645,25 @@ export class RunEngine {
               continue;
             }
             // いま何をしているかを、ダッシュボードの「活動中」に出すために書いておく（仕様書 第6.7.7節、ADR-0013）
+            if (asked[0] && tool.risk !== 'read') {
+              asked[0].calls.push(call);
+              roundResults.push({ name: call.name, risk: tool.risk, pending: 'Google の確かめへの答えを待っています' });
+              continue;
+            }
             await this.markActivity(run.tenantId, runStep, tool.activityLabel);
-            const result = await this.invokeTool(run, def, run.cursor, call, requestedBy, registry, ai.research, llm, (label) => this.markActivity(run.tenantId, runStep, label));
+            let result: unknown;
+            try {
+              result = await this.invokeTool(run, def, run.cursor, call, requestedBy, registry, ai.research, llm, (label) => this.markActivity(run.tenantId, runStep, label));
+            } catch (err) {
+              if (!(err instanceof GoogleQuestionError) || !this.deps.googleQuestions) throw err;
+              // 承認の前の組み立てでは、下書きを作れなかったこととして返す（承認の画面が出る前に、別の問いで止めない）
+              if (mode === 'plan') roundResults.push({ name: call.name, risk: tool.risk, error: err.message });
+              else {
+                asked.push({ calls: [call], question: err.question });
+                roundResults.push({ name: call.name, risk: tool.risk, pending: 'Google の確かめへの答えを待っています' });
+              }
+              continue;
+            }
             await this.markActivity(run.tenantId, runStep, null);
             // 記録は `{ name, risk, result }` で包まれている。ツールが返したもの（result）を出す
             if (mode === 'plan' && tool.risk === 'draft') done.push({ name: call.name, args: call.args, result: (result as { result?: unknown } | null)?.result });
@@ -1498,7 +1675,7 @@ export class RunEngine {
           toolResults.push(...roundResults);
           // 確認を求めるものがあれば、往復を続けずにここで止める。
           // 組み立て（plan）では止めない。その段で行う操作を最後まで出させる
-          if (deferred.length > 0 && mode === 'run') {
+          if ((deferred.length > 0 || asked.length > 0) && mode === 'run') {
             text = withoutToolBlocks(res.text);
             break;
           }
@@ -1519,7 +1696,7 @@ export class RunEngine {
       await work(prompt);
 
       // 別の AI による点検と直し（第55.13.2節）。点検と直しが終わってから段を進める（承認する人は点検を経た答えを見る）
-      if (reviewing && deferred.length === 0 && text.trim()) {
+      if (reviewing && deferred.length === 0 && asked.length === 0 && text.trim()) {
         const reviewed = await this.reviewWork({
           run, def, step, input, requestedBy, registry, ai, runStep, allowed, artifactsBefore,
           answer: text, deferredCount: () => deferred.length,
@@ -1538,6 +1715,7 @@ export class RunEngine {
       });
 
       if (mode === 'plan') return { kind: 'planned', tokensUsed, costJpy: spent, calls: deferred, unable, done };
+      if (asked[0]) return { kind: 'asked', tokensUsed, costJpy: spent, calls: asked[0].calls, confirm: deferred, question: asked[0].question };
       if (deferred.length > 0) return { kind: 'confirm', tokensUsed, costJpy: spent, calls: deferred };
 
       // 空とは、何も返さなかったか、呼んだツールがすべて「取得できなかった」と返したこと（第9.2.1節 `on_empty`）。
@@ -1971,12 +2149,15 @@ export class RunEngine {
    * ツールを 1 つ呼び、監査ログに残す。
    *
    * @param stepIndex 呼び出したステップの、定義の中の位置。後に残る承認ステップの数を数えるのに使う
+   * @param heldKey 記録した操作の番号。Google の問いで止まった操作の続きを、この番号で引き取る（第14.3.6.6節）
+   * @throws {GoogleQuestionError} 書く道具で、Google が本人の確かめを求めたとき
    */
   private async invokeTool(
     run: Run, def: AgentDefinition, stepIndex: number, call: ToolCall, requestedBy: string, registry: ToolRegistry,
     research: ResearchProvider | undefined = this.deps.research,
     llm?: LlmProvider,
     progress?: (label: string) => Promise<void>,
+    heldKey?: string,
   ): Promise<unknown> {
     const { repo, connector, files } = this.deps;
     const tool = registry.get(call.name);
@@ -1990,7 +2171,10 @@ export class RunEngine {
     this.log.debug('ツールを呼び出し', { runId: run.id, tenantId: run.tenantId, tool: call.name, risk: tool.risk });
     let out: unknown;
     try {
-      out = await tool.invoke(call.args, this.toolContext(run, def, stepIndex, requestedBy, registry, research, llm, progress, await this.originOf(run.tenantId, def)));
+      const ctx = this.toolContext(run, def, stepIndex, requestedBy, registry, research, llm, progress, await this.originOf(run.tenantId, def));
+      const held = heldKey ? await this.deps.googleQuestions?.resume(run.tenantId, run.id, heldKey) : null;
+      out = await withGoogleInvocation(held?.invocation ?? { done: [] }, () => tool.invoke(call.args, ctx));
+      if (held) await this.deps.googleQuestions!.forget(run.tenantId, held.id);
     } catch (err) {
       // 接続口に断られたとき（ADR-0022）。読むだけのツールなら実行を止めず、取得できなかったことを理由つきで返す。
       // 書くツールはそのまま失敗にする（書いたつもりで先へ進ませない）
@@ -2066,10 +2250,11 @@ export class RunEngine {
    * @remarks
    * 記録は 2 種類ある。操作の確認（第9.4節）と、承認の前に組み立てた承認の直後の段（ADR-0023）。
    * どちらも**推論をやり直さない**。承認した人が見た操作と、実行する操作が同じになる。
+   * 途中で Google が本人の確かめを求めたら、済ませた分を残して止まり（`asked`）、答えのあとに続きから行う（第14.3.6.6節）。
    */
   private async executeConfirmedCalls(
     run: Run, def: AgentDefinition, requestedBy: string, registry: ToolRegistry, research?: ResearchProvider,
-  ): Promise<{ run: Run; failed: string | null }> {
+  ): Promise<{ run: Run; failed: string | null; asked?: string }> {
     const { repo } = this.deps;
     const steps = await repo.listRunSteps(run.tenantId, run.id);
     // ツールの文脈（名刺管理など）は推論を持つときだけ組み立てるため、記録した操作の実行にも推論を渡す（第27.9.1節）
@@ -2077,23 +2262,36 @@ export class RunEngine {
     let current = run;
     const failures: string[] = [];
     for (const s of steps) {
-      const input = s.input as { toolCalls?: ToolCall[]; plannedStep?: number } | null;
-      const output = s.output as { executed?: boolean } | null;
+      const input = s.input as { toolCalls?: ToolCall[]; plannedStep?: number; thenConfirm?: ToolCall[] } | null;
+      const output = s.output as { executed?: boolean; partial?: unknown[] } | null;
       if (s.kind !== 'approval' || s.status !== 'succeeded' || !input?.toolCalls || output?.executed) continue;
       // 1 本の会話の呼び出しは、会話の段が続きとして行う（第48.4節）
       if ((input as { conversation?: boolean }).conversation) continue;
       // 組み立てた段の操作は、その段のものとして実行する。操作の確認は、確認を求めた段（承認で進めた cursor の 1 つ手前）
       const stepIndex = input.plannedStep ?? current.cursor - 1;
-      const results: unknown[] = [];
-      for (const call of input.toolCalls) {
-        const r = await this.invokeTool(current, def, stepIndex, call, requestedBy, registry, research, llm);
-        results.push(r);
-        const why = recordedCallFailure(r);
+      const { partial, ...decided } = output ?? {};
+      const results: unknown[] = [...(partial ?? [])];
+      for (let i = results.length; i < input.toolCalls.length; i++) {
+        try {
+          results.push(await this.invokeTool(current, def, stepIndex, input.toolCalls[i]!, requestedBy, registry, research, llm, undefined, `${s.id}:${i}`));
+        } catch (err) {
+          if (!(err instanceof GoogleQuestionError) || !this.deps.googleQuestions) throw err;
+          await repo.updateRunStep(current.tenantId, { ...s, output: { ...decided, partial: results } });
+          return { run: current, failed: null, asked: await this.suspendForGoogle(current, def, err.question, `${s.id}:${i}`, requestedBy) };
+        }
+      }
+      for (const [i, call] of input.toolCalls.entries()) {
+        const why = recordedCallFailure(results[i]);
         if (why) failures.push(`${registry.get(call.name)?.activityLabel?.replace(/しています$/, 'る') ?? call.name}: ${why}`);
       }
       await repo.updateRunStep(current.tenantId, {
-        ...s, output: { ...(s.output as object), executed: true, tools: results },
+        ...s, output: { ...decided, executed: true, tools: results },
       });
+      const gate = def.steps[current.cursor - 1];
+      if (input.thenConfirm?.length && failures.length === 0 && gate?.type === 'agent') {
+        // 同じ段にあった、本人の確認の要る操作。確認の決まりどおり、その段に戻して止める（承認されると cursor が進む）
+        return { run: current, failed: null, asked: await this.suspendForConfirmation({ ...current, cursor: current.cursor - 1 }, gate, input.thenConfirm, requestedBy, registry) };
+      }
       if (input.plannedStep !== undefined) {
         // 組み立てた段の記録に、実行した結果を残し、その段は済んだものとして進める（推論をやり直さない）
         const planned = steps.find((x) => x.seq === input.plannedStep && x.kind === 'agent');

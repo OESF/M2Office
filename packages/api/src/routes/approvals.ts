@@ -8,7 +8,7 @@
 
 import { Hono } from 'hono';
 import { agentDisplayName, canDecide } from '@m2office/shared';
-import { ApprovalForbiddenError, RunNotResumableError, describeContext, executedCalls, isInFlowApproval, withCompartments } from '@m2office/core';
+import { ApprovalForbiddenError, GoogleAnswerError, RunNotResumableError, describeContext, executedCalls, isInFlowApproval, withCompartments } from '@m2office/core';
 import type { AppDeps } from '../context.js';
 import { passCorrection } from '../corrections.js';
 import type { AppEnv } from '../middleware/tenant.js';
@@ -39,6 +39,8 @@ export function approvalsRoute(deps: AppDeps) {
       定義が見つからない（業務を削除した）ときは、依頼のときに残した名前を出す。ID をそのまま出さない。**推測で名前を作らない。**
     */
     const view = await deps.tenantView(ctx.tenant.id);
+    // Google の確かめ（第14.3.6.6節）は、問いの文と選べる答えを添える。本人のものだけを引く
+    const asked = new Map((await deps.googleAgent.store.openQuestions(ctx.tenant.id, ctx.user.id)).map((q) => [q.approvalId, q]));
     const items = [];
     for (const a of pending) {
       const step = await deps.repo.getRunStepById(ctx.tenant.id, a.runStepId);
@@ -53,7 +55,11 @@ export function approvalsRoute(deps: AppDeps) {
         ほかの人の依頼・システムが起こした業務（定時実行・自動の議事録・相手からの返事など）・時間がたったものは、承認トレイに出す
       */
       const inFlow = isInFlowApproval(a, job, ctx.user.id);
-      items.push({ ...a, agentName, runId: run?.id ?? null, inFlow });
+      const q = asked.get(a.id);
+      items.push({
+        ...a, agentName, runId: run?.id ?? null, inFlow,
+        ...(q ? { googleQuestion: { title: q.title, message: q.message, choices: q.choices, expiresAt: q.expiresAt } } : {}),
+      });
     }
     return c.json({ items });
   });
@@ -128,7 +134,7 @@ export function approvalsRoute(deps: AppDeps) {
       if (err instanceof ApprovalForbiddenError) {
         return c.json({ error: err.message }, 403);
       }
-      if (err instanceof RunNotResumableError) {
+      if (err instanceof RunNotResumableError || err instanceof GoogleAnswerError) {
         return c.json({ error: err.message }, 409);
       }
       throw err;

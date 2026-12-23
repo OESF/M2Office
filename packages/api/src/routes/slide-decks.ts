@@ -7,7 +7,7 @@
  */
 
 import { Hono, type Context } from 'hono';
-import type { SlideDeckViewer } from '@m2office/core';
+import { byPerson, type SlideDeckViewer } from '@m2office/core';
 import type { AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
 import { PAGE, offsetOf } from '../paging.js';
@@ -22,7 +22,7 @@ export function slideDecksRoute(deps: AppDeps) {
   const service = deps.slideDecks;
   const who = (c: Context<AppEnv>): SlideDeckViewer => {
     const { tenant, user } = c.get('ctx');
-    return { tenantId: tenant.id, userId: user.id };
+    return byPerson({ tenantId: tenant.id, userId: user.id });
   };
   app.use('/:id/*', async (c, next) => (ID.test(c.req.param('id')) ? next() : c.json({ error: '見つかりません' }, 404)));
   app.use('/:id', async (c, next) => (ID.test(c.req.param('id')) ? next() : c.json({ error: '見つかりません' }, 404)));

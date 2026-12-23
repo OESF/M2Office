@@ -25,6 +25,7 @@ function fakeStore() {
   // 運営の税率の表（第15.1.1.1節）。はじめは空（同梱の表を出す）
   let taxRows: { id: string; category: string; rate: number; from: string; to?: string; planned?: boolean; sourceUrl: string; checkedOn: string | null; updatedBy: string; updatedAt: string }[] = [];
   const notices: string[] = [];
+  let googleDeadline = '2027-02-01';
   const store = {
     listOperators: async () => ops,
     addOperator: async (o: { email: string; displayName: string; role: string }) => (ops.some((x) => x.email === o.email) ? null : { id: `op-${o.email}`, ...o, status: 'active' }),
@@ -58,6 +59,8 @@ function fakeStore() {
     saveTaxRates: async (rows: typeof taxRows) => { taxRows = rows.map((r) => ({ ...r, updatedBy: 'op', updatedAt: '' })); },
     salesDraftCount: async () => 3,
     taxRateNotice: async (title: string) => { notices.push(title); return 2; },
+    googleMcpDeadline: async () => googleDeadline,
+    setGoogleMcpDeadline: async (day: string) => { googleDeadline = day; },
   } as unknown as OpsStore;
   return { store, created, audits, sessions, passkeys, codes, notices, taxRows: () => taxRows };
 }
@@ -399,4 +402,19 @@ test('運営者マニュアルの図: ログインした運営者にだけ SVG �
   for (const name of ['..%2F18-architecture.md', 'CLOUD.svg', 'cloud-architecture.png', 'none.svg']) {
     assert.equal((await app.request(`/v1/ops/help/images/${name}`, { headers: { ...OPS, cookie } })).status, 404, name);
   }
+});
+
+test('AI の Google の接続を切り替える期限: 誰でも見られ、変えられるのは設定を持つロールだけ。無い日付は受けない', async () => {
+  const { store, audits } = fakeStore();
+  const app = opsApp({ store, config, log });
+  const [admin, mon] = [await login(app, 'admin@ops.example'), await login(app, 'mon@ops.example')];
+  const url = '/v1/ops/settings/google-deadline';
+  const put = (who: { cookie: string; csrfToken: string }, deadline: unknown) => app.request(url, {
+    method: 'PUT', headers: { ...OPS, origin: 'https://ops.lvh.me:3100', cookie: who.cookie, 'x-csrf-token': who.csrfToken, 'content-type': 'application/json' }, body: JSON.stringify({ deadline }),
+  });
+  assert.equal((await put(mon, '2027-03-01')).status, 403);
+  for (const bad of ['2027-02-30', '2027/03/01', '', null, 20270301]) assert.equal((await put(admin, bad)).status, 400, String(bad));
+  assert.equal((await put(admin, '2027-03-01')).status, 200);
+  assert.deepEqual(await (await app.request(url, { headers: { ...OPS, cookie: mon.cookie } })).json(), { deadline: '2027-03-01' });
+  assert.ok(audits.includes('settings.google_deadline'));
 });

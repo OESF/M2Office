@@ -18,6 +18,7 @@ import { HealthList } from './health.js';
 import { adminPath } from './route.js';
 import { PageTitle, type PageHelp } from './help.js';
 import { ResultNote, SaveButton } from './save.js';
+import { GoogleAgentAdmin } from './GoogleAgent.js';
 import { isServiceConnectionPage, ServiceConnection } from './ServiceConnections.js';
 
 const MODEL_LABELS: [string, string][] = [
@@ -648,6 +649,8 @@ function GoogleCard({ data, page, onSaved }: {
         </div>
         <ResultNote note={msg} />
       </div>
+
+      {registered && <GoogleAgentAdmin />}
 
       {/* 追加の機能。名前・使う機能・状態を 1 行に出し、押すと開いて設定する */}
       <div className="card">

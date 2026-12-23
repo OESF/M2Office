@@ -24,7 +24,7 @@ import {
   type ProjectCalendarChoice, type ProjectForEmployee, type ProjectLinkedInfo, type ProjectPartner, type ProjectSourceKind,
   type ProjectTask, type ProjectTaskRef, type ProjectTaskStatus, type ProjectVisibility, type ProjectsSettings,
 } from '@m2office/shared';
-import type { CalendarConnector, MailConnector } from '../connectors/types.js';
+import { byPerson, type CalendarConnector, type MailConnector } from '../connectors/types.js';
 import { renderSheet } from '../files/sheet.js';
 import type { Repository } from '../repository/types.js';
 import type { LlmProvider } from '../llm/provider.js';
@@ -1416,7 +1416,8 @@ export class ProjectService {
         }
       }
     }
-    const p = { tenantId, userId };
+    // 「入れる」と答えた本人の期日を決まった形で写すだけで、AI は動かさず、中身も読まない（第14.3.6.2節の「予定の写し」）
+    const p = byPerson({ tenantId, userId });
     const have = new Map((await store.calendarEvents(tenantId, userId)).map((e) => [e.itemId, e]));
     let ops = 0;
     for (const [itemId, e] of have) {

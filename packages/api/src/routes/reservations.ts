@@ -8,7 +8,7 @@
  */
 
 import { Hono, type Context } from 'hono';
-import type { BookResult, ReservationViewer } from '@m2office/core';
+import { byPerson, type BookResult, type ReservationViewer } from '@m2office/core';
 import type { AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
 
@@ -26,7 +26,7 @@ export function reservationsRoute(deps: AppDeps) {
   const { service } = deps.reservations;
   const who = (c: Context<AppEnv>): ReservationViewer => {
     const { tenant, user } = c.get('ctx');
-    return { tenantId: tenant.id, userId: user.id };
+    return byPerson({ tenantId: tenant.id, userId: user.id });
   };
   const isAdmin = (c: Context<AppEnv>) => c.get('ctx').user.roles.includes('admin');
   const body = (c: Context<AppEnv>) => c.req.json<Record<string, unknown>>().catch(() => ({} as Record<string, unknown>));

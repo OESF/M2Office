@@ -26,10 +26,18 @@ export type DataSource = 'mock' | 'google';
  * - `no-client` / `client-error`: 会社の OAuth クライアントが無い・誤っている
  * - `not-implemented`: その会社の接続口で、まだ本物につないでいないサービス（準備中）
  * - `unreachable`: Google に届かない・混み合っている
+ *
+ * 次の 4 つは、AI が動かすものを MCP に切り替えた会社だけで起きる（仕様書 第14.3.6節）。
+ *
+ * - `needs-answer`: 行う前に、Google が本人の確かめを求めている
+ * - `policy-blocked`: 会社の Google の管理者が、AI からの操作を止めている（本人が「許可しない」を選んだときも）
+ * - `daily-limit`: Google の 1 日の量の上限に達した
+ * - `not-ready`: 期限の日を過ぎたが、管理者の準備がそろっていない
  */
 export type ConnectorUnavailableKind =
   | 'not-connected' | 'revoked' | 'insufficient-scope' | 'api-disabled'
-  | 'no-client' | 'client-error' | 'not-implemented' | 'unreachable';
+  | 'no-client' | 'client-error' | 'not-implemented' | 'unreachable'
+  | 'needs-answer' | 'policy-blocked' | 'daily-limit' | 'not-ready';
 
 /**
  * 接続口が呼べないことを伝える例外（ADR-0022）。
@@ -57,6 +65,20 @@ export interface MailAttachment {
 export interface ConnectorPrincipal {
   tenantId: string;
   userId: string;
+  /**
+   * だれが動かしたか（仕様書 第14.3.6.2節）。`person` は、人が画面で押し、AI が動かさず、AI に中身を読ませないもの。
+   * 渡さなければ `agent`（AI が動かすもの）とみなす。`person` を渡すところは {@link byPerson} だけにし、テストで一覧を固定する。
+   */
+  by?: 'agent' | 'person';
+}
+
+/**
+ * 人が画面で動かした呼び出しとして印を付ける（仕様書 第14.3.6.2節の `person`）。
+ *
+ * @remarks 足すときは、仕様書の表に当てはまるかを確かめ、テスト（`google-agent-callers.test.ts`）の一覧に足す
+ */
+export function byPerson<T extends ConnectorPrincipal>(p: T): T & { by: 'person' } {
+  return { ...p, by: 'person' };
 }
 
 export interface MailSummary {

@@ -16,7 +16,7 @@ import {
   MailEntrance, PostgresMailEntranceStore, scheduleChecks, CounterpartService, PostgresCounterpartStore, ChatEntrance, PostgresChatEntranceStore, FormEntrance, PostgresFormEntranceStore, SiteChatService, PostgresSiteChatStore, type SiteChatForInquiry, siteChatReaderFrom, CallEntrance, PostgresCallEntranceStore, ExtensionSettings, CommunityCatalog,
   RunEngine, Secretary, OFFICIAL_AGENTS, buildConnector, LocalFileStore,
   createLoggerFromEnv, HelpCatalog, BufferedHealthSink, PostgresHealthStore, installHealthSink, BufferedGoogleUsageSink, PostgresGoogleUsageStore, installGoogleUsageSink, type GoogleUsageStore, installPoolLogger, keepAliveOnTransientErrors, workerDown, PostgresApiGapStore, installApiGapSink, createPool, OpsAppSide, ProxyAccessStore, type HealthStore, parseArticle, parseManual, ExtensionHub, HttpMcpClient, loadExtensions, loadTemplates, PostgresTemplateShareStore,
-  TenantAiResolver, platformAi, platformKeyAllowed, secretBoxFromEnv, enqueueJob, LOOKUP_AGENT_ID, businessDayChecker, deploymentFromEnv, localLlmFromEnv,
+  TenantAiResolver, platformAi, platformKeyAllowed, secretBoxFromEnv, enqueueJob, LOOKUP_AGENT_ID, businessDayChecker, deploymentFromEnv, localLlmFromEnv, buildGoogleAgent, googleAgentPreview, type GoogleAgent,
   defaultGeminiModels, ConnectionCredentials, type ConnectionAuthProvider,
   PostgresChatInboxStore, type ChatInboxStore,
   CardService, PostgresContactStore, cardsAccess, type ContactStore, GoogleContactsService, TerminalService, PostgresTerminalStore, BadgeService, PostgresBadgeStore, BulkMailService, PostgresBulkMailStore, NoticeService, PostgresNoticeStore, MemoService, PostgresMemoStore, ExtTableService, PostgresExtRecordStore, type ExtRecordStore, PostgresExtensionVersionStore, type ExtensionVersionStore, ExtensionBuilder, ExtRuleRunner, PostgresRuleFiringStore, PostgresExtensionUsageStore, type ExtensionUsageStore, PostgresExtCalcCheckStore, type ExtCalcCheckStore, geocoderFromUrl,
@@ -72,6 +72,8 @@ export interface AppDeps {
   health: HealthStore;
   /** Google の API を呼んだ回数（仕様書 第14.3.5.5節）。 */
   googleUsage: GoogleUsageStore;
+  /** AI のための Google のつなぎ（MCP）の準備・切り替え・問い（第14.3.6節）。 */
+  googleAgent: GoogleAgent;
   /** デバッグモードの記録（仕様書 第20.4.1節「デバッグモード」）。`M2O_DEBUG=true` のときだけある。 */
   debug: DebugLog | null;
   /** ヘルプの記事（仕様書 第6.10節）。業務のマニュアルの章を含む。 */
@@ -440,7 +442,12 @@ export function buildDeps(): AppDeps {
   installApiGapSink(apiGaps);
   // Google の側で許可が外されたときの後始末（仕様書 第6.5.2.1節 経路 2・3）。後始末の役は下で組み立ててから結び付ける
   let onGrantLost: ((tenantId: string, userId: string, refreshTokenEnc: string) => Promise<unknown>) | null = null;
+  // AI が動かす Google の読み書きを、会社ごとに MCP へ切り替えるつなぎ（仕様書 第14.3.6節、ADR-0199）。切り替えていない会社は REST のまま
+  const googleAgent = buildGoogleAgent({
+    repo, box, databaseUrl: process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office', deployment: deploymentFromEnv(process.env), preview: googleAgentPreview(process.env), logger: log,
+  });
   const connector = buildConnector(process.env['CONNECTOR_MODE'] ?? 'mock', {
+    agent: googleAgent,
     repo, box, mockTenants: (process.env['CONNECTOR_MOCK_TENANTS'] ?? '').split(','),
     production: process.env['NODE_ENV'] === 'production',
     // 体験用の会社の Google の部分は、本番でも見本で動かす（第23.3.2節）
@@ -1244,6 +1251,7 @@ export function buildDeps(): AppDeps {
     catalog: exportCatalog(exportSourceDeps),
   };
   const engine = new RunEngine({
+    googleQuestions: googleAgent.questions,
     weather: jma,
     reportExport: reportExports,
     repo, llm, registry, connector, files, logger: log, research, cards, notices, memos, extensionTables, extensionBuilder, mailEntrance, chatEntrance, formEntrance, callEntrance, extensionSettings, communityCatalog, counterparts, inventory, columns, inquiries, competitors, announcements, webReview, contracts, salesDocs, subsidies, decisions, members, printDesigns, library, reservations, siteUpdates, companyDesign, siteChat, reception: { service: reception }, expenses: { service: expenses }, crm: { service: crm }, projects: { service: projects }, companyRules: { service: companyRules },
@@ -1482,7 +1490,7 @@ export function buildDeps(): AppDeps {
       workerCheck = { at: Date.now(), down };
       return down;
     },
-    repo, llm, connector, files, registry, engine, secretary, auth: loadAuthConfig(), log, health, googleUsage, debug, help, helpManuals: manuals.list, apiDocs, apps, appLinks, appKnowledge, security, helpFeedback, knowledgeGaps, systemLogs, helpNotes, retention, revocation,
+    repo, llm, connector, files, registry, engine, secretary, auth: loadAuthConfig(), log, health, googleUsage, googleAgent, debug, help, helpManuals: manuals.list, apiDocs, apps, appLinks, appKnowledge, security, helpFeedback, knowledgeGaps, systemLogs, helpNotes, retention, revocation,
     hub, tenantView, agentsFor, canUse, isAvailable, box, ai, connections,
     onsiteTenant: ai.deployment() === 'onsite' ? (process.env['M2O_ONSITE_TENANT']?.trim() || null) : null,
     demo: {

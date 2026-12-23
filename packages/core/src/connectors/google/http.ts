@@ -5,7 +5,7 @@
  * Gmail とカレンダーの実装は、ここだけを通って Google を呼ぶ。
  */
 
-import type { Repository } from '../../repository/types.js';
+import type { Repository, TenantCredential } from '../../repository/types.js';
 import type { SecretBox } from '../../secrets/box.js';
 import {
   GOOGLE_OAUTH_ENDPOINTS, GoogleOAuthError, refreshGoogleAccessToken, type GoogleOAuthEndpoints,
@@ -100,6 +100,30 @@ const REFRESH_MARGIN_MS = 60_000;
 /** 1 回の呼び出しの待ち時間の上限（ミリ秒）。 */
 const TIMEOUT_MS = 20_000;
 
+/**
+ * 許可とクライアントの出どころ。省略時は、本人の Google 連携（REST）のもの。
+ * AI のための許可（MCP。仕様書 第14.3.6.4節）は、別の表と別のクライアントから引く。
+ */
+export interface GoogleGrantSource {
+  grant(p: ConnectorPrincipal): Promise<{ refreshTokenEnc: string } | null>;
+  client(tenantId: string): Promise<TenantCredential | null>;
+  /** 許可が無いとき・切れたときに見せる文。 */
+  messages: { notConnected: string; revoked: string; noClient: string };
+}
+
+/** 本人の Google 連携（REST）の出どころ。 */
+function restGrants(repo: Repository): GoogleGrantSource {
+  return {
+    grant: (p) => repo.getGoogleConnection(p.tenantId, p.userId),
+    client: (tenantId) => repo.getTenantCredential(tenantId, 'google_oauth'),
+    messages: {
+      notConnected: 'Google と接続していません。個人設定の「Google 連携」で接続してください',
+      revoked: 'Google の許可が取り消されたか、期限が切れています。個人設定の「Google 連携」で接続し直してください',
+      noClient: '会社の Google 接続の設定がありません。管理者に伝えてください',
+    },
+  };
+}
+
 /** 呼び先の API の、利用者に見せる名前。 */
 export type GoogleApiName = 'Gmail' | 'カレンダー' | 'ToDo' | 'Chat' | 'ドライブ' | 'ドキュメント' | 'スプレッドシート' | 'スライド' | '連絡先' | 'Meet';
 
@@ -115,7 +139,7 @@ export class GoogleTokenSource {
   private readonly cache = new Map<string, { token: string; expiresAt: number }>();
 
   constructor(
-    private readonly repo: Repository,
+    repo: Repository,
     private readonly box: SecretBox,
     private readonly endpoints: GoogleOAuthEndpoints = GOOGLE_OAUTH_ENDPOINTS,
     private readonly now: () => number = () => Date.now(),
@@ -124,6 +148,8 @@ export class GoogleTokenSource {
      * 渡すのは本人と、取り直しに使ったリフレッシュ トークン（暗号化したもの）。失敗しても呼び出し元の断りは変えない
      */
     private readonly onRevoked?: (p: ConnectorPrincipal, refreshTokenEnc: string) => Promise<void>,
+    /** 許可とクライアントの出どころ。省略時は本人の Google 連携。 */
+    private readonly grants: GoogleGrantSource = restGrants(repo),
   ) {}
 
   /**
@@ -137,15 +163,15 @@ export class GoogleTokenSource {
     if (hit && hit.expiresAt - REFRESH_MARGIN_MS > this.now()) return hit.token;
 
     const [conn, cred] = await Promise.all([
-      this.repo.getGoogleConnection(p.tenantId, p.userId),
-      this.repo.getTenantCredential(p.tenantId, 'google_oauth'),
+      this.grants.grant(p),
+      this.grants.client(p.tenantId),
     ]);
     if (!conn) {
-      throw new ConnectorUnavailableError('not-connected', 'Google と接続していません。個人設定の「Google 連携」で接続してください');
+      throw new ConnectorUnavailableError('not-connected', this.grants.messages.notConnected);
     }
     const clientId = typeof cred?.meta['clientId'] === 'string' ? cred.meta['clientId'] : '';
     if (!cred?.secretEnc || !clientId) {
-      throw new ConnectorUnavailableError('no-client', '会社の Google 接続の設定がありません。管理者に伝えてください');
+      throw new ConnectorUnavailableError('no-client', this.grants.messages.noClient);
     }
     try {
       const r = await refreshGoogleAccessToken({
@@ -158,7 +184,7 @@ export class GoogleTokenSource {
         // Google の側で許可が外された（本人の取り消し・Workspace の管理者・アカウントの停止）。後始末を行ってから断る
         this.cache.delete(key);
         await this.onRevoked?.(p, conn.refreshTokenEnc).catch(() => undefined);
-        throw new ConnectorUnavailableError('revoked', 'Google の許可が取り消されたか、期限が切れています。個人設定の「Google 連携」で接続し直してください');
+        throw new ConnectorUnavailableError('revoked', this.grants.messages.revoked);
       }
       if (err instanceof GoogleOAuthError && err.detail === 'invalid_client') {
         throw new ConnectorUnavailableError('client-error', '会社の Google 接続の設定に誤りがあります。管理者に伝えてください');

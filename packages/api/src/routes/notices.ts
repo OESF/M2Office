@@ -37,6 +37,7 @@ export function noticesRoute(deps: AppDeps) {
       groupIds: Array.isArray(b['groupIds']) ? b['groupIds'].map(String) : [],
       dueOn: typeof b['dueOn'] === 'string' ? b['dueOn'] : null,
       until: typeof b['until'] === 'string' ? b['until'] : null,
+      byPerson: true,
     });
     if ('error' in result) return c.json({ error: result.error }, 400);
     return c.json({ notice: result.notice }, 201);

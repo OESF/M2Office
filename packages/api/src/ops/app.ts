@@ -916,6 +916,19 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
     return c.json({ ok: true, tenantCapJpy: tenantCap, platformCapJpy: platformCap });
   });
 
+  // ---- AI の Google の接続を切り替える期限の日（第14.3.6.3節）。Google が日付を変えたら、本体を直さずに動かす ----
+  app.get('/v1/ops/settings/google-deadline', async (c) => c.json({ deadline: await store.googleMcpDeadline() }));
+  app.put('/v1/ops/settings/google-deadline', async (c) => {
+    if (!can(c, 'settings.manage')) return denied(c);
+    const b = await c.req.json<{ deadline?: unknown }>().catch(() => ({} as { deadline?: unknown }));
+    const day = typeof b.deadline === 'string' ? b.deadline : '';
+    const at = new Date(`${day}T00:00:00Z`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(at.getTime()) || at.toISOString().slice(0, 10) !== day) return c.json({ error: '日付が正しくありません' }, 400);
+    await store.setGoogleMcpDeadline(day, c.get('operator').id);
+    await store.audit(c.get('operator').id, 'settings.google_deadline', 'settings', 'google', { deadline: day });
+    return c.json({ deadline: day });
+  });
+
   // ---- 体験版（第23.3.2節「マスター管理画面」）。体験用の会社の中身は見ない ----
   const demoSub = deps.demoSubdomain !== undefined ? deps.demoSubdomain : demoSubdomain(process.env);
   const demoUrl = (c: Context<OpsEnv>) => (demoSub ? tenantLoginUrl(originOf(c), demoSub) : null);

@@ -15,7 +15,7 @@ import {
 import type { Repository } from '../repository/types.js';
 import type { LlmProvider } from '../llm/provider.js';
 import { aiAvailable } from '../llm/unconfigured.js';
-import { ConnectorUnavailableError, type CalendarConnector } from '../connectors/types.js';
+import { ConnectorUnavailableError, type CalendarConnector, type ConnectorPrincipal } from '../connectors/types.js';
 import { silentLogger, type Logger } from '../log/logger.js';
 import { noticeList } from '../notify/list.js';
 import { ItemNameTakenError, ReservationOverlapError, type ItemPatch, type ReservationStore, type StoredReservation } from './store.js';
@@ -24,6 +24,13 @@ import { ItemNameTakenError, ReservationOverlapError, type ItemPatch, type Reser
 export interface ReservationViewer {
   tenantId: string;
   userId: string;
+  /** 画面から人が押したか（`person`）。カレンダーに写すときの道を分ける（第14.3.6.2節）。渡さなければ `agent`。 */
+  by?: ConnectorPrincipal['by'];
+}
+
+/** 予約した人のカレンダーに写すときの、だれの権限で・だれが動かしたか。 */
+function ownerOf(who: ReservationViewer, userId: string): ConnectorPrincipal {
+  return { tenantId: who.tenantId, userId, ...(who.by ? { by: who.by } : {}) };
 }
 
 /** 処理に要るもの。 */
@@ -423,7 +430,7 @@ export class ReservationService {
       if (err instanceof ReservationOverlapError) return { conflict: await this.conflict(who.tenantId, item, startAt, endAt, null), item };
       throw err;
     }
-    const calendar = opts.calendar === false ? 'none' : await this.addEvent(who.tenantId, id, item);
+    const calendar = opts.calendar === false ? 'none' : await this.addEvent(who, id, item);
     return { reservation: (await this.get(who, id))!, item, calendar };
   }
 
@@ -499,7 +506,7 @@ export class ReservationService {
       if (err instanceof ReservationOverlapError) return { conflict: await this.conflict(who.tenantId, item, startAt, endAt, id), item };
       throw err;
     }
-    const calendar = await this.syncEvent(who.tenantId, id, item);
+    const calendar = await this.syncEvent(who, id, item);
     if (may.admin) {
       await this.audit(who, 'reservation.admin_change', id, { change: 'update' });
       await this.notify(who.tenantId, cur.userId, `${item.name}の予約を管理者が変えました`, `あなたの予約を ${jstRange(startAt, endAt)} に変えました。`);
@@ -515,7 +522,7 @@ export class ReservationService {
     if (typeof may === 'string') return may;
     await this.deps.store.update(who.tenantId, id, { status: 'cancelled' }, who.userId);
     if (cur.calendarEventId) {
-      await this.deps.calendar.cancel({ tenantId: who.tenantId, userId: cur.userId }, { eventId: cur.calendarEventId }).catch(() => null);
+      await this.deps.calendar.cancel(ownerOf(who, cur.userId), { eventId: cur.calendarEventId }).catch(() => null);
     }
     if (may.admin) {
       const item = await this.deps.store.getItem(who.tenantId, cur.itemId);
@@ -538,7 +545,7 @@ export class ReservationService {
     const end = new Date(Math.ceil(now.getTime() / MINUTE) * MINUTE).toISOString();
     await this.deps.store.update(who.tenantId, id, { endAt: end }, who.userId);
     const item = await this.deps.store.getItem(who.tenantId, cur.itemId);
-    if (item) await this.syncEvent(who.tenantId, id, item);
+    if (item) await this.syncEvent(who, id, item);
     return null;
   }
 
@@ -638,7 +645,7 @@ export class ReservationService {
     let n = 0;
     for (const r of future.filter((x) => x.seriesId === id && Date.parse(x.startAt) > this.now().getTime())) {
       await this.deps.store.update(who.tenantId, r.id, { status: 'cancelled' }, who.userId);
-      if (r.calendarEventId) await this.deps.calendar.cancel({ tenantId: who.tenantId, userId: r.userId }, { eventId: r.calendarEventId }).catch(() => null);
+      if (r.calendarEventId) await this.deps.calendar.cancel(ownerOf(who, r.userId), { eventId: r.calendarEventId }).catch(() => null);
       n += 1;
     }
     if (admin) {
@@ -651,11 +658,12 @@ export class ReservationService {
   // ---- Google カレンダー -----------------------------------------------------------------------
 
   /** 予約した人のカレンダーに予定を入れ、予定の ID を覚える。 */
-  private async addEvent(tenantId: string, id: string, item: ReservableItem): Promise<CalendarResult> {
+  private async addEvent(who: ReservationViewer, id: string, item: ReservableItem): Promise<CalendarResult> {
+    const { tenantId } = who;
     const r = await this.deps.store.get(tenantId, id);
     if (!r) return 'failed';
     try {
-      const ev = await this.deps.calendar.create({ tenantId, userId: r.userId }, {
+      const ev = await this.deps.calendar.create(ownerOf(who, r.userId), {
         title: eventTitle(item, r.purpose), start: r.startAt, end: r.endAt, attendees: [],
         location: item.location ? `${item.name}（${item.location}）` : item.name,
         description: 'M2Office で予約しました。予約を変える・取り消すときは、M2Office の「予約」か秘書に頼んでください（この予定を直しても予約は変わりません）。',
@@ -668,16 +676,17 @@ export class ReservationService {
   }
 
   /** 予約を変えたら予定も直す（予定が消されていれば入れ直す）。 */
-  private async syncEvent(tenantId: string, id: string, item: ReservableItem): Promise<CalendarResult> {
+  private async syncEvent(who: ReservationViewer, id: string, item: ReservableItem): Promise<CalendarResult> {
+    const { tenantId } = who;
     const r = await this.deps.store.get(tenantId, id);
     if (!r) return 'failed';
-    if (!r.calendarEventId) return this.addEvent(tenantId, id, item);
+    if (!r.calendarEventId) return this.addEvent(who, id, item);
     try {
-      const done = await this.deps.calendar.update({ tenantId, userId: r.userId }, {
+      const done = await this.deps.calendar.update(ownerOf(who, r.userId), {
         eventId: r.calendarEventId, title: eventTitle(item, r.purpose), start: r.startAt, end: r.endAt,
         location: item.location ? `${item.name}（${item.location}）` : item.name,
       });
-      return done ? 'added' : this.addEvent(tenantId, id, item);
+      return done ? 'added' : this.addEvent(who, id, item);
     } catch (err) {
       return this.calendarFailure(tenantId, err);
     }

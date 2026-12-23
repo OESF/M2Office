@@ -573,6 +573,13 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `POST /v1/admin/connections/google/test` | 管理者: 登録済みの OAuth クライアントを Google で確かめる。何も変えない。`verdict`（`ok`・`bad-secret`・`no-client`・`unreachable`・`unexpected`）と文を返す |
 | `GET /v1/admin/connections/google/impact` | 管理者: OAuth クライアントを消す（クライアント ID を替える）と影響する人数と業務の件数 |
 | `DELETE /v1/admin/connections/google` | 管理者: OAuth クライアントの登録を消す。接続している全員の接続を消し、Google を使う動いている途中の業務を止める（仕様書 第6.5.2.1節）。クライアント ID を替える `PUT` も同じ |
+| `GET /v1/admin/connections/google-agent` | 管理者: AI のための Google のつなぎ（MCP）の状態・準備の結果・きょうの回数・期限の日（仕様書 第14.3.6節）。`available` が false なら画面に出さない |
+| `PUT・DELETE /v1/admin/connections/google-agent/client` | 管理者: AI のための OAuth クライアント（`clientId`・`clientSecret`）。今の接続と同じクライアントは受けない。替える・消すと、全員の AI のための許可を取り消して `rest` に戻す |
+| `POST /v1/admin/connections/google-agent/check` | 管理者: 準備がそろったかを、押した管理者の許可で確かめる。そろえば `ready` |
+| `POST /v1/admin/connections/google-agent/switch` | 管理者: 切り替える（`to`: `mcp`・`rest`）。期限の日からは `rest` に戻せない（409） |
+| `GET・DELETE /v1/me/google-agent` | 本人: AI のための許可の状況・取り消し |
+| `POST /v1/me/google-agent/connect` | 本人: AI のための許可を始める（Google の同意の画面の URL を返す） |
+| `POST /v1/me/google-agent/answer` | 本人: Google の確かめに答える（`approvalId`・`choice`）。**その Google アカウントの本人だけ**（ほかの人は 403）。期限切れ・答え済みは 409 |
 | `GET /v1/me/google` | 本人: Google 連携の状況（業務の言葉の許可の一覧。トークンは返さない） |
 | `POST /v1/me/google/connect` | 本人: 接続を始める（Google の同意の画面の URL を返す。state と PKCE つき）。`extra` に使う人だけに求める権限（`contacts`）、`back` に戻る画面（`/cards`・`/cards/<ID>`・`/settings/notifications`・`/setup`）を渡せる（仕様書 第27.15節。Chat のバックアップの `chat.spaces.create` は第6.5.5.2.1節） |
 | `GET /v1/me/notifications/chat`・`POST /v1/me/notifications/chat/setup` | 本人: Chat のバックアップを届けられるか（会社の鍵・本人の個別メッセージの場所）と、場所の用意（既存を探す → 本人の許可で作る。許可が足りなければ `needsScope`）（仕様書 第6.5.5.2.1節） |
@@ -787,6 +794,7 @@ src/signup/           申し込みの口（別のプロセス。仕様書 第23.
 | POST | `/v1/ops/demos/:id/extend`・`/password`・`/end` | 期限を延ばす（1 回に 7 日まで）・パスワードを出し直す（ログイン状態も切る）・早く終える（体験用の会社をすぐ消す） | 運営管理者・サポート |
 | PUT | `/v1/ops/settings/demo` | 体験版の日数と AI の上限の既定と、自分で申し込む体験の設定（`selfSignup`・`dailyLimit`・`monthlyAiCapJpy`。省けば今のまま） | 運営管理者 |
 | GET・PUT | `/v1/ops/tax-rates` | 消費税の税率の表（法令の表の 1 つ。第15.1.1.1節）。運営が直していなければ同梱の表と `bundled: true`、全社の下書きの数 `drafts`。PUT は行をまとめて置き換える（直した行と足した行は出典の URL と確認した日が要る。予定を確定にした行は会社の管理者に知らせる） | 見る: すべて・変える: 運営管理者 |
+| GET・PUT | `/v1/ops/settings/google-deadline` | AI の Google の接続を MCP に切り替える期限の日（`deadline`: `YYYY-MM-DD`。仕様書 第14.3.6.3節）。変えられるのは設定を持つロールだけ。操作履歴に残る |
 | GET | `/v1/ops/law-watch` | 制度の見張り（仕様書 第59章）。見つけた変更（税率の案といまの表との比べ・AI の見立て・会社の決まりの部品・急ぐか `urgent`・開発に渡す指示文と Issue の画面 `dev` つき）・見る先の様子・法令の表の更新待ち・次の版の様子 `next`・これから 3 か月で変わるもの `ahead`・前の見回り | すべて |
 | POST | `/v1/ops/law-watch/run` | 今すぐ見回る（202。終わりを待たない。動いていれば 409） | 運営管理者 |
 | POST | `/v1/ops/law-watch/changes/:id/status` | 見つけた変更を `dev`（開発に回す）・`done`（対応した。数と作りの変更・開発に回したものは `note` にわけが要る）・`ignored`（関係なし。`note` にわけが要る）・`open`（戻す）にする | 運営管理者 |

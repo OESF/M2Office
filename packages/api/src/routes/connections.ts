@@ -27,6 +27,7 @@ import type { AppDeps } from '../context.js';
 import { isOperational, requireRole, type AppEnv } from '../middleware/tenant.js';
 import { registerConnectionCallback } from './connection-auth.js';
 import { registerCanvaCallback } from './canva.js';
+import { finishGoogleAgentConsent } from './google-agent.js';
 
 const MODEL_KEYS: (keyof GeminiModels)[] = ['fast', 'standard', 'advanced', 'research', 'live'];
 
@@ -96,7 +97,7 @@ export function importGooglePhoto(
  *
  * @param saved 保存したあとの文か（確かめの画面では `false`）
  */
-function clientVerdictText(verdict: GoogleClientVerdict, detail: string | null, saved: boolean): string {
+export function clientVerdictText(verdict: GoogleClientVerdict, detail: string | null, saved: boolean): string {
   switch (verdict) {
     case 'ok':
       return saved ? '保存しました。Google で確かめ、クライアント ID とシークレットの組が正しいことを確認しました'
@@ -115,7 +116,7 @@ function clientVerdictText(verdict: GoogleClientVerdict, detail: string | null, 
 }
 
 /** 保存を断る判定か。**誤りと分かったものだけ**を断る。確かめられなかったものは断らない。 */
-function rejects(verdict: GoogleClientVerdict): boolean {
+export function rejects(verdict: GoogleClientVerdict): boolean {
   return verdict === 'bad-secret' || verdict === 'no-client';
 }
 
@@ -560,6 +561,8 @@ async function disconnectEveryone(deps: AppDeps, tenantId: string, cause: 'clien
   for (const conn of conns) {
     await revokeGoogleToken(deps.box.decrypt(conn.refreshTokenEnc)).catch(() => false);
     await deps.repo.deleteGoogleConnection(tenantId, conn.userId);
+    // AI のための許可も、いっしょに取り消す（第14.3.6.9節）
+    await deps.googleAgent.service.disconnect(tenantId, conn.userId);
     stoppedRuns += (await deps.revocation.stopUserRuns(tenantId, conn.userId, cause, now)).length;
     await deps.retention.purgeUser(tenantId, conn.userId, now);
     // 資料の目録も消す（第44.9節）。ドライブのファイルは本人のものなので消さない
@@ -659,6 +662,8 @@ export function myGoogleRoute(deps: AppDeps) {
     if (!conn) return c.json({ error: 'Google と接続していません' }, 404);
     const revoked = await revokeGoogleToken(deps.box.decrypt(conn.refreshTokenEnc));
     await deps.repo.deleteGoogleConnection(tenant.id, user.id);
+    // AI のための許可も、いっしょに取り消す（第14.3.6.9節）
+    await deps.googleAgent.service.disconnect(tenant.id, user.id);
     // Google を使う動いている途中の業務を止め（仕様書 第6.5.2.1節）、終わった実行から Google 由来の中身を消す（第14.3.2節）
     const now = new Date();
     const stoppedRuns = (await deps.revocation.stopUserRuns(tenant.id, user.id, 'disconnect', now)).length;
@@ -688,7 +693,7 @@ export function oauthCallbackRoute(deps: AppDeps) {
     const pending = deps.oauth.states.take(state);
     // 会社の接続（第12.11.6節）の要求の state では受けない（取り違えを防ぐ）
     if (!pending || pending.connectionId || pending.purpose === 'canva') return c.text('この接続の要求は無効か、期限が切れています。M2Office の画面からもう一度「Google と接続する」を押してください。', 400);
-    const back = (result: string) => c.redirect(`${pending.returnTo}${pending.returnTo.includes('?') ? '&' : '?'}${pending.purpose === 'inquiry-mailbox' ? 'mailbox' : pending.purpose === 'web-review' ? 'webreview' : pending.purpose === 'google-login-audit' ? 'loginaudit' : 'google'}=${result}`);
+    const back = (result: string) => c.redirect(`${pending.returnTo}${pending.returnTo.includes('?') ? '&' : '?'}${pending.purpose === 'inquiry-mailbox' ? 'mailbox' : pending.purpose === 'web-review' ? 'webreview' : pending.purpose === 'google-login-audit' ? 'loginaudit' : pending.purpose === 'google-agent' ? 'googleagent' : 'google'}=${result}`);
     if (c.req.query('error')) return back('cancelled');
     // 問い合わせの窓口のアカウント（仕様書 第33.18節）。本人の接続ではなく、会社の接続として預ける
     if (pending.purpose === 'inquiry-mailbox') {
@@ -777,6 +782,8 @@ export function oauthCallbackRoute(deps: AppDeps) {
     // 要求のあとに停止された会社では接続を保存しない。停止中は Google との接続を受け付けない（仕様書 第23.8.6節）
     const tenant = await deps.repo.findTenantById(pending.tenantId);
     if (!tenant || !isOperational(tenant)) return back('failed');
+    // AI のための本人の許可（仕様書 第14.3.6.4節）。今の接続とは別の表に預ける
+    if (pending.purpose === 'google-agent') return back(await finishGoogleAgentConsent(deps, pending, code));
     try {
       const client = await googleClient(deps, pending.tenantId);
       if (!client) return back('failed');

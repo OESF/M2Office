@@ -97,6 +97,7 @@ import { onboardingRoute } from './routes/onboarding.js';
 import { extensionsRoute } from './routes/extensions.js';
 import { accessRoute, compartmentsRoute, groupsRoute } from './routes/access.js';
 import { connectionsRoute, myGoogleRoute, oauthCallbackRoute, returnTo } from './routes/connections.js';
+import { googleAgentAdminRoute, myGoogleAgentRoute } from './routes/google-agent.js';
 import { myConnectionsRoute } from './routes/connection-auth.js';
 import { myCanvaRoute } from './routes/canva.js';
 import { debugRoute } from './routes/debug.js';
@@ -352,6 +353,7 @@ app.get('/v1/me', async (c) => {
   });
 });
 app.route('/v1/me/google', myGoogleRoute(deps));
+app.route('/v1/me/google-agent', myGoogleAgentRoute(deps));
 // 本人の「給与・勤怠」（人事・給与の段 2。仕様書 第30.25節）。/v1/me より先に置く
 app.route('/v1/me/hr', hrSelfRoute(deps));
 // 認証の要る会社の接続（Slack など）の、本人の接続と取り消し（仕様書 第6.5.9節・第12.11.6.3節）
@@ -420,6 +422,7 @@ app.route('/v1/admin/groups', groupsRoute(deps));
 app.route('/v1/admin/access', accessRoute(deps));
 app.route('/v1/admin/compartments', compartmentsRoute(deps));
 app.route('/v1/admin/connections/mcp', mcpConnectionsRoute(deps));
+app.route('/v1/admin/connections/google-agent', googleAgentAdminRoute(deps));
 app.route('/v1/admin/connections', connectionsRoute(deps));
 app.route('/v1/admin/support', supportAccessRoute(deps));
 app.route('/v1/admin/apps', adminAppsRoute(deps));

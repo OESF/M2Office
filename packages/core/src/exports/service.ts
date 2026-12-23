@@ -15,7 +15,7 @@ import {
   type CompanyDesignTokens, type ExportSourceKind,
 } from '@m2office/shared';
 import type { Repository } from '../repository/types.js';
-import { ConnectorUnavailableError, type ConnectorPrincipal, type DriveFile, type DrivePermission, type WorkspaceConnector } from '../connectors/types.js';
+import { ConnectorUnavailableError, byPerson, type ConnectorPrincipal, type DriveFile, type DrivePermission, type WorkspaceConnector } from '../connectors/types.js';
 import { HAND_EDIT_GRACE_MS } from '../slides/decks.js';
 import { jpDate, type ExportContent } from './content.js';
 import { reportDocHtml, reportPalette, reportSheetLayout, type ReportPalette } from './look.js';
@@ -161,7 +161,8 @@ export class ReportExportService {
     if (!(await this.canUseDrive(who))) {
       return { kind: 'error', status: 409, error: 'Google ドライブにつないでいません。個人設定の「接続」で Google につないでください' };
     }
-    const p: ConnectorPrincipal = { tenantId: who.tenantId, userId: who.userId };
+    const self: ConnectorPrincipal = { tenantId: who.tenantId, userId: who.userId };
+    const p = via === 'screen' ? byPerson(self) : self;
     try {
       if (dest.kind === 'download') return await this.download(who, p, kind, id, part, req.format as 'pdf' | 'docx' | 'xlsx', content);
       // 置き場（既定か選んだフォルダ）。選んだフォルダが消えた・見られなければ既定に戻して伝える（第52.4節）

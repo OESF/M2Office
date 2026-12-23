@@ -21,8 +21,9 @@ export interface OAuthPending {
   /**
    * 本人の Google の接続としては保存しない、会社の接続の許可。問い合わせの窓口のアカウント（仕様書 第33.18節）と、
    * Webの分析の担当の許可（第34.18節）。`canva` は本人の Canva の接続（第41.19.3節）。
+   * `google-agent` は、AI のための本人の Google の許可（第14.3.6.4節。今の接続とは別に預ける）。
    */
-  purpose?: 'inquiry-mailbox' | 'web-review' | 'canva' | 'google-login-audit';
+  purpose?: 'inquiry-mailbox' | 'web-review' | 'canva' | 'google-login-audit' | 'google-agent';
   /** ログインを始めたブラウザの印のハッシュ（ログインのときだけ。引換券を、そのブラウザでしか使えないようにする。第16.1.2節）。 */
   browser?: string;
   expiresAt: number;

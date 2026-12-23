@@ -35,7 +35,7 @@ const ACTION_LABEL: Record<string, string> = {
   'operator.add': '運営者を足した', 'operator.update': '運営者を変えた',
   'passkey.add': 'パスキーを登録した', 'passkey.verify': 'パスキーで確かめた', 'passkey.delete': 'パスキーを削除した',
   'operator.enroll_code': '登録の合言葉を出した', 'operator.reset_passkeys': 'パスキーを削除してやり直させた',
-  'tenant.view': '会社の詳細を開いた', 'tenants.export': '会社一覧を書き出した', 'settings.operator': '運営主体の設定を変えた', 'settings.ai_key': '運営の鍵を入れた', 'settings.ai_key_rejected': '運営の鍵を入れようとした（試して通らなかった）', 'settings.ai_key_delete': '運営の鍵を削除した', 'settings.ai_test': '運営の鍵を試した', 'settings.ai_limits': 'AI の上限を変えた', 'settings.demo': '体験版の既定を変えた', 'demo.create': '体験版を作成した', 'demo.extend': '体験版を延ばした', 'demo.password': '体験版のパスワードを再発行した', 'demo.end': '体験版を終えた', 'demo.self_signup': '申し込み画面から体験版を作成した', 'law.tax_rates': '消費税の税率の表を変えた',
+  'tenant.view': '会社の詳細を開いた', 'tenants.export': '会社一覧を書き出した', 'settings.operator': '運営主体の設定を変えた', 'settings.ai_key': '運営の鍵を入れた', 'settings.ai_key_rejected': '運営の鍵を入れようとした（試して通らなかった）', 'settings.ai_key_delete': '運営の鍵を削除した', 'settings.ai_test': '運営の鍵を試した', 'settings.ai_limits': 'AI の上限を変えた', 'settings.google_deadline': 'AI の Google の接続の期限の日を変えた', 'settings.demo': '体験版の既定を変えた', 'demo.create': '体験版を作成した', 'demo.extend': '体験版を延ばした', 'demo.password': '体験版のパスワードを再発行した', 'demo.end': '体験版を終えた', 'demo.self_signup': '申し込み画面から体験版を作成した', 'law.tax_rates': '消費税の税率の表を変えた',
   'tenant.suspend_request': '停止を申請した', 'tenant.lock_request': '緊急停止した', 'tenant.resume_request': '再開を申請した',
   'tenant.status_approve': '申請を承認した', 'tenant.status_reject': '申請を承認しなかった', 'tenant.status_withdraw': '申請を取り下げた', 'tenant.lock_confirm': '緊急停止を確認した',
   'tenant.suspend_requested': '停止の申請', 'tenant.suspend_scheduled': '停止の予告', 'tenant.suspend': '停止した', 'tenant.lock': '緊急停止した',
@@ -1243,6 +1243,7 @@ function Settings({ me }: { me: OpsMe }) {
       <OpsTitle title="設定" help={{ chapter: '08-settings-audit', text: '運営主体・運営の AI の鍵と上限・体験版の既定・表示を決めます。' }} />
       <OperatorProfileCard me={me} />
       <AiSettingsCard me={me} />
+      <GoogleDeadlineCard me={me} />
       <DemoDefaultsCard me={me} />
       <DisplayCard />
     </div>
@@ -1375,6 +1376,29 @@ function AiSettingsCard({ me }: { me: OpsMe }) {
             </>
           )}
         </>
+      )}
+    </div>
+  );
+}
+
+/**
+ * AI が使う Google の接続を MCP に切り替える期限の日（仕様書 第14.3.6.3節）。
+ * この日からは元の接続に戻せず、準備のそろっていない会社では、AI が動かす Google の読み書きが止まる。
+ */
+function GoogleDeadlineCard({ me }: { me: OpsMe }) {
+  const [saved, setSaved] = useState<string | null>(null);
+  const [day, setDay] = useState('');
+  useEffect(() => { opsApi.googleDeadline().then((r) => { setSaved(r.deadline); setDay(r.deadline); }).catch(() => setSaved(null)); }, []);
+  if (!saved) return null;
+  return (
+    <div className="card">
+      <h3>AI の Google の接続（MCP）</h3>
+      <div className="field">
+        <label htmlFor="google-deadline">切り替えの期限の日</label>
+        <input id="google-deadline" type="date" value={day} disabled={!me.can['settings.manage']} onChange={(e) => setDay(e.target.value)} />
+      </div>
+      {me.can['settings.manage'] && (
+        <SaveButton className="btn small" value={day} saved={saved} disabled={!day} run={async () => setSaved((await opsApi.setGoogleDeadline(day)).deadline)} />
       )}
     </div>
   );

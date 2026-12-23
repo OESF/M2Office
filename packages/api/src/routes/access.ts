@@ -17,7 +17,7 @@ import type { AccessScope, TenantSettings } from '@m2office/shared';
 import { siteScopeTarget } from '@m2office/shared';
 import { siteOptions, type AppDeps } from '../context.js';
 import { requireRole, type AppEnv } from '../middleware/tenant.js';
-import { groupEmails, reachNotes, resolveGroupSpace } from '@m2office/core';
+import { byPerson, groupEmails, reachNotes, resolveGroupSpace } from '@m2office/core';
 
 /** 利用範囲を設定できる対象（公式の業務エージェントと拡張機能）。 */
 async function targetsOf(deps: AppDeps, tenantId: string) {
@@ -174,7 +174,7 @@ export function groupsRoute(deps: AppDeps) {
     const { tenant, user } = c.get('ctx');
     const g = (await deps.repo.listGroups(tenant.id)).find((x) => x.id === c.req.param('id'));
     if (!g) return c.json({ error: 'グループが見つかりません' }, 404);
-    const p = { tenantId: tenant.id, userId: user.id };
+    const p = byPerson({ tenantId: tenant.id, userId: user.id });
     try {
       const r = await resolveGroupSpace(deps, p, g.name);
       if (r.kind === 'problem') return c.json({ found: false, reason: r.reason });

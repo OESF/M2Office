@@ -731,6 +731,17 @@ export class OpsStore {
     );
   }
 
+  /** AI の Google の接続を MCP に切り替える期限の日（`YYYY-MM-DD`。第14.3.6.3節）。 */
+  async googleMcpDeadline(): Promise<string> {
+    const { rows } = await this.pool.query(`select to_char(google_mcp_deadline, 'YYYY-MM-DD') as day from ops.platform_settings where id = 1`);
+    return rows[0].day;
+  }
+
+  /** 期限の日を変える。すべての会社に、すぐ効く。 */
+  async setGoogleMcpDeadline(day: string, by: string): Promise<void> {
+    await this.pool.query('update ops.platform_settings set google_mcp_deadline = $1, updated_by = $2, updated_at = now() where id = 1', [day, by]);
+  }
+
   /** 運営の鍵での全社の合計（円。`since` から）。 */
   async platformAiTotal(since: Date): Promise<number> {
     const { rows } = await this.pool.query('select ops.ai_platform_total($1) as total', [since]);

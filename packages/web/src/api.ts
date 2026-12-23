@@ -1158,6 +1158,8 @@ export type ApprovalView = Approval & {
   agentName: string | null; runId?: string | null;
   /** 一連の流れの中の承認（秘書に頼んで起こした業務で、本人が判断する、12 時間の内のもの）。承認トレイには出さず、秘書のキャンバスで判断する（仕様書 第47.5節） */
   inFlow?: boolean;
+  /** Google の確かめ（仕様書 第14.3.6.6節）。あれば、承認ではなく Google の選べる答えを出す。本人のものにだけ付く */
+  googleQuestion?: { title: string; message: string; choices: { value: string; label: string }[]; expiresAt: string };
 };
 
 export interface DashboardLive {
@@ -1577,6 +1579,18 @@ export interface ConnectionSettings {
 }
 
 /** 本人の Google 連携（仕様書 第6.5.2節）。 */
+/** AI のための Google のつなぎの、会社の状態（仕様書 第14.3.6節）。 */
+export interface GoogleAgentStatusView {
+  available: boolean; state: 'rest' | 'ready' | 'mcp'; deadline: string; pastDeadline: boolean;
+  client: { clientId: string; updatedAt: string } | null;
+  checks: { product: string; label: string; service: string; ok: boolean | null; reason: string | null }[];
+  checkedAt: string | null; switchedAt: string | null; granted: string[];
+  usage: { product: string; label: string; units: number }[]; dailyLimit: number;
+}
+
+/** AI のための、本人の Google の許可。 */
+export interface MyGoogleAgentView { available: boolean; connected: boolean; googleEmail: string | null; connectedAt: string | null; missing: string[] }
+
 export interface MyGoogle {
   available: boolean; connected: boolean; googleEmail: string | null; connectedAt: string | null; checkedAt: string | null;
   scopes: { scope: string; label: string; granted: boolean }[]; needsReconnect: boolean;
@@ -3774,6 +3788,12 @@ export const api = {
   }[] }>('/me/sessions'),
   revokeSession: (id: string) => call(`/me/sessions/${id}`, { method: 'DELETE' }),
   myGoogle: () => call<MyGoogle>('/me/google'),
+  /** AI のための Google の許可と、Google の確かめへの答え（仕様書 第14.3.6節）。 */
+  myGoogleAgent: () => call<MyGoogleAgentView>('/me/google-agent'),
+  connectGoogleAgent: () => call<{ url: string }>('/me/google-agent/connect', { method: 'POST', body: '{}' }),
+  disconnectGoogleAgent: () => call<{ ok: true }>('/me/google-agent', { method: 'DELETE' }),
+  answerGoogle: (approvalId: string, choice: string) =>
+    call<{ runId: string; denied: boolean }>('/me/google-agent/answer', { method: 'POST', body: JSON.stringify({ approvalId, choice }) }),
   /**
    * Google と接続する（同意の画面の URL を返す）。`extra` は使う人だけに求める権限（`contacts`。仕様書 第27.15節）、
    * `back` は戻る画面（`/cards` か `/cards/<ID>`）。
@@ -3914,6 +3934,13 @@ export const api = {
     /** 登録済みの OAuth クライアントを Google で確かめる。何も変えない（仕様書 第14.3.3節）。 */
     testGoogleClient: () =>
       call<{ ok: boolean; verdict: GoogleClientVerdict; message: string }>('/admin/connections/google/test', { method: 'POST' }),
+    /** AI のための Google のつなぎの準備と切り替え（仕様書 第14.3.6節）。 */
+    googleAgent: () => call<GoogleAgentStatusView>('/admin/connections/google-agent'),
+    saveGoogleAgentClient: (v: { clientId: string; clientSecret: string }) =>
+      call<{ ok: true; verdict: GoogleClientVerdict; message: string; users: number }>('/admin/connections/google-agent/client', { method: 'PUT', body: JSON.stringify(v) }),
+    deleteGoogleAgentClient: () => call<{ ok: true; users: number }>('/admin/connections/google-agent/client', { method: 'DELETE' }),
+    checkGoogleAgent: () => call<{ status: GoogleAgentStatusView; externalMail: boolean | null }>('/admin/connections/google-agent/check', { method: 'POST' }),
+    switchGoogleAgent: (to: 'mcp' | 'rest') => call<GoogleAgentStatusView>('/admin/connections/google-agent/switch', { method: 'POST', body: JSON.stringify({ to }) }),
     deleteGoogleClient: () => call<{ ok: true; users: number; stoppedRuns: number }>('/admin/connections/google', { method: 'DELETE' }),
     /** OAuth クライアントを削除する（クライアント ID を替える）と影響する人数と業務の数（仕様書 第6.5.2.1節）。 */
     googleClientImpact: () => call<{ users: number; runs: number }>('/admin/connections/google/impact'),

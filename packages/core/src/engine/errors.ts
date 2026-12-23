@@ -42,3 +42,11 @@ export class ApprovalForbiddenError extends Error {
     this.name = 'ApprovalForbiddenError';
   }
 }
+
+/** Google の確かめを、承認のボタンや言葉で通そうとしたことを表す（仕様書 第14.3.6.6節）。 */
+export class GoogleAnswerError extends Error {
+  constructor(message = 'これは Google からの確かめです。その Google アカウントの本人が、画面に出ている答えのボタンで答えてください') {
+    super(message);
+    this.name = 'GoogleAnswerError';
+  }
+}

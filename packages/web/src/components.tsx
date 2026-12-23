@@ -10,6 +10,7 @@ import {
   api, describeError, type AgentSummary, type ApprovalView, type DecidedApprovalView, type JsonSchemaField, type RunDetail,
 } from './api.js';
 import { Markdown, openHelp } from './help.js';
+import { GoogleQuestionCard } from './GoogleAgent.js';
 import { Icon } from './nav.js';
 import { Pager, usePaged } from './Pager.js';
 import { keyLabel, useHotkey } from './keys.js';
@@ -719,7 +720,9 @@ export function ApprovalTray({
     <>
       {items.length === 0
         ? <div className="card"><p className="muted">承認待ちはありません</p></div>
-        : items.map((a) => <ApprovalRow key={a.id} approval={a} busy={busy === a.id} onDecide={decide} />)}
+        : items.map((a) => (a.googleQuestion
+          ? <GoogleQuestionCard key={a.id} approval={a} onDone={onDecided} />
+          : <ApprovalRow key={a.id} approval={a} busy={busy === a.id} onDecide={decide} />))}
       {/* 判断したもの（仕様書 第6.2.5節）。判断を待つものの下に並べる。判断するたびに読み直す */}
       <DecidedApprovals reloadKey={items.map((a) => a.id).join(',')} />
     </>

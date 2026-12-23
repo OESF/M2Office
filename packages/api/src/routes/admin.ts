@@ -478,6 +478,8 @@ export function adminRoute(deps: AppDeps) {
       const now = new Date();
       stoppedRuns = (await deps.revocation.stopUserRuns(tenant.id, next.id, 'user-suspended', now)).length;
       await deps.retention.purgeUser(tenant.id, next.id, now);
+      // AI のための Google の許可を取り消す（第14.3.6.9節）
+      await deps.googleAgent.service.disconnect(tenant.id, next.id);
       // 資料の目録も消す（第44.9節・第44.10節）。ドライブのファイルは Workspace の管理者の手順で引き継ぐ
       await deps.library.service.purgeOwner(tenant.id, next.id);
       // 本人の WordPress の接続も消す（第45.16節、Q-338）

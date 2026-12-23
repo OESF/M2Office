@@ -7,7 +7,7 @@
 import { randomUUID } from 'node:crypto';
 import { NOTICE_DEFAULT_DAYS, type Notice, type NoticeForUser } from '@m2office/shared';
 import type { Repository } from '../repository/types.js';
-import type { WorkspaceConnector } from '../connectors/types.js';
+import { byPerson, type WorkspaceConnector } from '../connectors/types.js';
 import { groupEmails, reachNotes, resolveGroupSpace } from '../chat/group-share.js';
 import type { NoticeStore } from './store.js';
 
@@ -25,6 +25,8 @@ export interface NoticeInput {
   until?: string | null;
   /** 外部のアプリが出すときの、出した人の名前（「外部のアプリ（名前）」）。利用者が出すときは使わない。 */
   authorName?: string;
+  /** 人が画面で書いて出したか。Chat への投稿の道を分ける（第14.3.6.2節）。渡さなければ、AI が動かしたものとみなす。 */
+  byPerson?: boolean;
 }
 
 /** 題名・本文・リンクの長さの上限。 */
@@ -173,7 +175,7 @@ export class NoticeService {
     // 宛先に合う Chat のスペースにも 1 回投稿する（第10.15.1節）。待たせない。投稿できなくてもブリーフと通知で届く。
     // 投稿の後に、宛先の人へ通知を作る（Chat の控えを入れている人には Chat でも届く。投稿したスペースに入っている人には重ねない。第10.16.4節）
     if (this.deps.chat && !byApp) {
-      void this.postToChat(tenantId, notice)
+      void this.postToChat(tenantId, notice, !!input.byPerson)
         .then((r) => this.announce(tenantId, notice, 'space' in r ? r.present : []), () => this.announce(tenantId, notice, []))
         .catch(() => undefined);
     } else {
@@ -320,10 +322,11 @@ export class NoticeService {
    * （確かめられなければ投稿しない。承認を求めずに、ブリーフと通知で届ける。第9.4.0節）。合うスペースが 1 つに決まらなければ投稿しない
    * @returns 投稿したスペースの名前。しなければ理由
    */
-  async postToChat(tenantId: string, notice: Notice): Promise<{ space: string; present: string[] } | { skipped: string }> {
+  async postToChat(tenantId: string, notice: Notice, person = false): Promise<{ space: string; present: string[] } | { skipped: string }> {
     const chat = this.deps.chat;
     if (!chat) return { skipped: 'Chat につないでいません' };
-    const p = { tenantId, userId: notice.authorId };
+    const author = { tenantId, userId: notice.authorId };
+    const p = person ? byPerson(author) : author;
     const deps = { repo: chat.repo, connector: chat.connector };
     let allEmails: string[] = [];
     try {

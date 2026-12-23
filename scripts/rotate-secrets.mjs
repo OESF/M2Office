@@ -23,6 +23,9 @@ import { pathToFileURL } from 'node:url';
 export const SEALED_COLUMNS = [
   { table: 'tenant_credentials', column: 'secret_enc' },
   { table: 'user_google_connections', column: 'refresh_token_enc' },
+  // AI のための Google の許可と、答えを待っている問いの続きのしるし（第14.3.6.9節。移行 275）
+  { table: 'google_agent_grants', column: 'refresh_token_enc' },
+  { table: 'google_agent_questions', column: 'state_enc' },
   { table: 'connection_secrets', column: 'client_secret_enc' },
   { table: 'connection_secrets', column: 'api_key_enc' },
   { table: 'user_connections', column: 'access_token_enc' },

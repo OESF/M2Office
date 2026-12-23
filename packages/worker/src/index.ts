@@ -14,7 +14,7 @@ import { hostname } from 'node:os';
 import { ReportExportService, PostgresReportExportStore, exportSources, exportCatalog, type ExportSourceDeps } from '@m2office/core';
 import {
   fillApprovalCompartments, discardStaleRecordings, discardStaleLiveRecordings, PostgresSystemLogStore, SystemLogSink, attachLogSink, EvidenceBuilder, SYSTEM_LOG_KEEP_DAYS,
-  assertDatabaseConfigured,
+  assertDatabaseConfigured, buildGoogleAgent, googleAgentPreview, pacificDayOf,
   PostgresRepository, ToolRegistry, BUILTIN_TOOLS,
   RunEngine, JmaWeather, Scheduler, scheduleChecks, syncExtensionTriggers, ExpenseService, PostgresExpenseStore, expensePeopleFrom, CrmService, PostgresCrmStore, crmSourcesFrom, ProjectService, PostgresProjectStore, PROJECTS_WEEKLY_CHAT, ruleHrFactsFrom, ruleHrDiffsFrom, ruleTermsFrom, ruleExpenseDriftsFrom, extensionRulesFrom, overtimeUntilFrom, CompanyRuleService, PostgresCompanyRuleStore, PROJECTS_PARTNER_ASK, projectSourceOf, projectDecisionsFrom, projectStaffFrom, projectCardsFrom, AccountingService, PostgresAccountingStore, ReceptionService, PostgresReceptionStore, ReceptionDevices, PostgresDeviceStore, receptionCardOf, receptionPlacesOf, MailEntrance, PostgresMailEntranceStore, ChatEntrance, PostgresChatEntranceStore, FormEntrance, PostgresFormEntranceStore, SiteChatService, PostgresSiteChatStore, siteChatReaderFrom, CallEntrance, PostgresCallEntranceStore, ExtensionSettings, CommunityCatalog, reviewWithdrawn, CounterpartService, PostgresCounterpartStore, counterpartSourcesFrom, siteHandOff, outputSiteOf, siteChildFinished, CardService, PostgresContactStore, GoogleContactsService, KnowledgeEmbedder, MemoryEmbedder, cardsAccess, SignatureWatcher, BulkMailService, PostgresBulkMailStore, InventoryService, InventoryWatch, InventoryBookings, InventoryPublisher, InventorySales, PostgresSalesStore, ExternalApps, PostgresAppStore, PostgresInventoryStore, inventoryAccess, ColumnService, PostgresColumnStore, webColumnsAccess, InquiryService, PostgresInquiryStore, InquiryWatch, inquiriesAccess, contactBookFrom, CompetitorService, PostgresCompetitorStore, CompetitorWatch, competitorsAccess, crawlerUserAgent, isLocalPolicy, AnnouncementService, PostgresAnnouncementStore, announcementsAccess, ContractService, SalesDocService, PostgresSalesDocStore, salesDocsAccess, SalesDocWatch, salesInventoryFrom, PostgresContractStore, contractsAccess, CONTRACT_REVIEW_AGENT_ID, ReservationService, PostgresReservationStore, reservationsAccess, SubsidyService, PostgresSubsidyStore, MockResearchProvider, JGrantsApi, MockJGrants, subsidiesAccess, DecisionService, PostgresDecisionStore, DecisionRunner, decisionsAccess, MemberService, PostgresMemberStore, membersAccess, PrintDesignService, PostgresPrintDesignStore, printDesignsAccess, LibraryService, LibraryMailWatch, LibraryKeeper, PostgresLibraryStore, MailWatch, PostgresMailStore, libraryAccess, libraryReaderFor, libraryContactOf, MEMBER_LINE_SEND, signageForAnnouncements, ANNOUNCEMENT_PUBLISH, WEB_COLUMN_PLACE, SiteUpdateService, CompanyDesignService, PostgresCompanyDesignStore, PostgresSiteEditStore, PostgresWordPressUserStore, siteUpdatesAccess, SITE_UPDATE_APPLY, businessDayChecker, announcementMailFrom, WebReviewService, PostgresWebReviewStore, webReviewAccess, EffectService, PostgresEffectStore, webReviewColumnsFrom, inquiryCountsFrom, competitorLinksFrom, ColumnPlanner, columnMaterialsFrom, HttpPageFetcher, ColumnSignageService, PostgresColumnSignageStore, signageForColumns, SignageService, SignageInterrupts, PostgresSignageStore, applyStockChanges, sweepStockNotices, AttendanceService, PostgresAttendanceStore, PostgresHrStore, PostgresPayrollStore, PostgresLaborStore, PostgresShiftStore, LaborCalendar, hrAccess, LAW_BOOK, NoticeService, PostgresNoticeStore, MemoService, PostgresMemoStore, ExtTableService, PostgresExtRecordStore, PostgresExtensionVersionStore, ExtensionBuilder, ExtRuleRunner, PostgresRuleFiringStore, PostgresExtensionUsageStore, ExtensionLifecycle, buildConnector, LocalFileStore, createLoggerFromEnv, ExtensionHub, HttpMcpClient, GoogleDataRetention, GoogleRevocation, agentUsesGoogle, BufferedHealthSink, PostgresHealthStore, installHealthSink, BufferedGoogleUsageSink, PostgresGoogleUsageStore, installGoogleUsageSink, GOOGLE_USAGE_KEEP_DAYS, usageDayOf, installPoolLogger, PostgresApiGapStore, installApiGapSink, geocoderFromUrl,
   NotificationDelivery, MockNotificationSender, RoutingNotificationSender, GoogleChatAppSender, ScheduleReplyWatcher, SCHEDULING_CONFIRM_AGENT_ID, purgeRecruitingRuns, runDemandForecasts, ConversationRotation, MemoryLearning, SecretaryConductor, PlanRunner, enqueueJob,
@@ -62,7 +62,12 @@ setInterval(() => { void googleUsageSink.flush(); }, 30_000).unref();
 installApiGapSink(new PostgresApiGapStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office', { repo }));
 // Google の側で許可が外されたときの後始末（仕様書 第6.5.2.1節 経路 2・3）。後始末の役は下で組み立ててから結び付ける
 let onGrantLost: ((tenantId: string, userId: string, refreshTokenEnc: string) => Promise<unknown>) | null = null;
+// AI が動かす Google の読み書きを、会社ごとに MCP へ切り替えるつなぎ（仕様書 第14.3.6節、ADR-0199）。切り替えていない会社は REST のまま
+const googleAgent = buildGoogleAgent({
+  repo, box, databaseUrl: process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office', deployment: deploymentFromEnv(process.env), preview: googleAgentPreview(process.env), logger: log,
+});
 const connector = buildConnector(process.env['CONNECTOR_MODE'] ?? 'mock', {
+  agent: googleAgent,
   repo, box, mockTenants: (process.env['CONNECTOR_MOCK_TENANTS'] ?? '').split(','),
   production: process.env['NODE_ENV'] === 'production',
   // 体験用の会社の Google の部分は、本番でも見本で動かす（第23.3.2節）
@@ -693,7 +698,7 @@ const companyRules = new CompanyRuleService({
 const engine = new RunEngine({
   // ブリーフの天気（気象庁の公開の予報。渡すのは区域の番号だけ。第9.5.5.1.3節）
   weather: new JmaWeather(),
-  repo, llm, registry, connector, files, resolveDefinition, isAvailable,
+  repo, llm, registry, connector, files, resolveDefinition, isAvailable, googleQuestions: googleAgent.questions,
   definitionOrigin: async (tenantId: string, agentId: string) => (await hub.forTenant(tenantId)).entryOf(agentId)?.origin ?? null,
   logger: log, research, notices, memos, extensionTables, extensionBuilder, mailEntrance, chatEntrance, formEntrance, callEntrance, extensionSettings, communityCatalog, counterparts,
   // お知らせで出した休業の期間（予定の候補で休業日を避ける。第35.7節）
@@ -1509,6 +1514,8 @@ async function patrolOnce(): Promise<void> {
         await aiMeter.prune(tenantId, new Date(Date.now() - AI_USAGE_KEEP_DAYS * 86_400_000));
         // Google の API を呼んだ回数も、残す日数を過ぎたら消す（第14.3.5.5節）
         await googleUsage.prune(tenantId, usageDayOf(Date.now() - GOOGLE_USAGE_KEEP_DAYS * 86_400_000));
+        // MCP の回数（太平洋時間の日）も同じ日数だけ残す（第14.3.6.8節）
+        await googleAgent.store.pruneUsage(tenantId, pacificDayOf(Date.now() - GOOGLE_USAGE_KEEP_DAYS * 86_400_000));
       } catch (err) {
         log.warn('AI の利用の見張りで例外が発生しました', { tenantId, err });
       }
@@ -1522,6 +1529,16 @@ async function patrolOnce(): Promise<void> {
       if (r.expired > 0 || r.redacted > 0) log.info('保持期間の見回りを行いました', r);
     } catch (err) {
       log.error('保持期間の見回りで例外が発生しました', { err });
+    }
+    // Google の確かめのうち、7 日のあいだ答えの無いものを無効にし、終わった実行に残ったものを消す（第14.3.6.6節）
+    for (const tenantId of await repo.listTenantIds().catch(() => [] as string[])) {
+      try {
+        const closed = await engine.expireGoogleQuestions(tenantId);
+        if (closed > 0) log.info('答えの無い Google の確かめを無効にしました', { tenantId, closed });
+        await googleAgent.store.pruneQuestions(tenantId);
+      } catch (err) {
+        log.warn('Google の確かめの見回りで例外が発生しました', { tenantId, err });
+      }
     }
   }
 

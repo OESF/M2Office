@@ -33,6 +33,7 @@ import { RecorderDialog } from './Recorder.js';
 import { meetingMinutesRequest } from './meeting-request.js';
 import { PAGE_SIZE, Pager, usePaged } from './Pager.js';
 import { EMPTY_HISTORY, INPUT_HISTORY_MAX, mergeHistory, shouldRecall, stepHistory, type HistoryState } from './input-history.js';
+import { GoogleQuestionCard } from './GoogleAgent.js';
 import { AgentForm, answerOf, ApprovalRow, ApprovalTray, AskBox, Elapsed, FILE_ACCEPT, isRecordingFile, KNOWLEDGE_QA_AGENT_ID, RunView, statusLabel, SuspendedBanner, tooLargeMessage } from './components.js';
 import { ExportButton } from './ExportButton.js';
 import { DemoBanner } from './demo-terms.js';
@@ -80,13 +81,16 @@ import {
 
 /**
  * Google との接続から戻ってきたときの結果（`?google=connected` など。仕様書 第14.3.3節）。
+ * AI のための許可（`?googleagent=`。第14.3.6.4節）も、同じ画面に戻す。
  * 一度だけ読み、アドレスから取り除く（再読み込みで同じ知らせを出さないため）。
  */
 const googleReturn: string | null = (() => {
   const q = new URLSearchParams(location.search);
-  const v = q.get('google');
+  const agent = q.get('googleagent');
+  const v = agent ? `agent-${agent}` : q.get('google');
   if (!v) return null;
   q.delete('google');
+  q.delete('googleagent');
   history.replaceState(null, '', `${location.pathname}${q.toString() ? `?${q}` : ''}`);
   return v;
 })();
@@ -118,6 +122,11 @@ const GOOGLE_RETURN_TEXT: Record<string, { ok: boolean; text: string }> = {
   failed: { ok: false, text: 'Google と接続できませんでした。もう一度試すか、管理者に設定を確かめてもらってください。' },
   // 会社のクライアントの誤り。もう一度押しても直らないので、試し直しを勧めない（仕様書 第14.3.3節）
   client: { ok: false, text: '会社の Google 接続の設定に誤りがあるため、接続できませんでした。管理者に伝えてください（管理者ページ「接続」の「Google で確かめる」で確かめられます）。' },
+  'agent-connected': { ok: true, text: 'AI のための許可を受け取りました' },
+  'agent-cancelled': { ok: false, text: 'AI のための許可を取りやめました。' },
+  'agent-account': { ok: false, text: 'いつもの Google アカウントと違うため、許可を受け取りませんでした。同じアカウントで、もう一度許可してください。' },
+  'agent-client': { ok: false, text: '会社の、AI のための接続の設定に誤りがあります。管理者に伝えてください。' },
+  'agent-failed': { ok: false, text: 'AI のための許可を受け取れませんでした。もう一度試してください。' },
 };
 
 /**
@@ -1269,7 +1278,9 @@ function InlineApprovals({ items, onDecided }: { items: ApprovalView[]; onDecide
   }
   return (
     <div className="canvas-approvals">
-      {items.map((a) => <ApprovalRow key={a.id} approval={a} busy={busy === a.id} onDecide={(id, d) => void decide(id, d)} defaultOpen />)}
+      {items.map((a) => (a.googleQuestion
+        ? <GoogleQuestionCard key={a.id} approval={a} onDone={onDecided} />
+        : <ApprovalRow key={a.id} approval={a} busy={busy === a.id} onDecide={(id, d) => void decide(id, d)} defaultOpen />))}
       {error && <p className="error small">{error}</p>}
     </div>
   );

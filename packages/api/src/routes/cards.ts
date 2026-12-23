@@ -9,7 +9,7 @@
 
 import { Hono, type Context } from 'hono';
 import {
-  AI_NOT_CONFIGURED_MESSAGE, CARD_BATCH_MAX, CARD_BULK_MAIL, CARD_TABLE_MAX_ROWS, ConnectorUnavailableError, GOOGLE_PUSH_MAX, aiAvailable, canManage, draftThanksMail, enqueueJob, readSheet, renderSheet, toVCard,
+  AI_NOT_CONFIGURED_MESSAGE, CARD_BATCH_MAX, CARD_BULK_MAIL, CARD_TABLE_MAX_ROWS, ConnectorUnavailableError, GOOGLE_PUSH_MAX, aiAvailable, byPerson, canManage, draftThanksMail, enqueueJob, readSheet, renderSheet, toVCard,
   type CardUpload, type CardViewer,
 } from '@m2office/core';
 import type { CardFields, ContactScope } from '@m2office/shared';
@@ -74,7 +74,7 @@ export function cardsRoute(deps: AppDeps) {
     if (ids.length === 0) return c.json({ error: '入れる名刺を選んでください' }, 400);
     if (ids.length > GOOGLE_PUSH_MAX) return c.json({ error: `1 回に入れられるのは ${GOOGLE_PUSH_MAX} 件までです` }, 400);
     try {
-      return c.json(await deps.cards.google.push(who(c), ids));
+      return c.json(await deps.cards.google.push(byPerson(who(c)), ids));
     } catch (err) {
       if (err instanceof ConnectorUnavailableError) {
         return c.json({ error: err.message, needsConsent: err.kind === 'insufficient-scope', needsConnect: err.kind === 'not-connected' || err.kind === 'revoked' }, 409);
@@ -379,7 +379,7 @@ export function cardsRoute(deps: AppDeps) {
   /** 本人の Google の連絡先から外す（M2Office の名刺は消さない。第27.15節）。 */
   app.delete('/:id/google', async (c) => {
     try {
-      const ok = await deps.cards.google.remove(who(c), c.req.param('id'));
+      const ok = await deps.cards.google.remove(byPerson(who(c)), c.req.param('id'));
       return ok ? c.json({ ok: true }) : c.json({ error: 'Google の連絡先に入れていません' }, 404);
     } catch (err) {
       if (err instanceof ConnectorUnavailableError) return c.json({ error: err.message }, 409);
