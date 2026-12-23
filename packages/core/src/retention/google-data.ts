@@ -14,7 +14,6 @@ import { MAIL_LIMITS, type Approval, type Run, type RunStep } from '@m2office/sh
 import type { Repository } from '../repository/types.js';
 import type { Logger } from '../log/logger.js';
 import type { MailStore } from '../mail/store.js';
-import type { CrmStore } from '../crm/store.js';
 import type { GoogleCopies } from './google-copies.js';
 
 /** 実行が終わってから中身を残す日数の上限（既定）。会社は短くできるが、長くはできない。 */
@@ -114,8 +113,6 @@ export interface GoogleDataRetentionDeps {
   logger: Logger;
   /** メールの画面の一覧（第9.5.1.1節）。片付いてから 7 日で消し、連携の解除・削除の求めではすぐ消す（第14.3.2節「メールの一覧」）。 */
   mailStore?: Pick<MailStore, 'deleteDoneBefore' | 'purgeUser'>;
-  /** お客様の記録のうち、本人のメールと予定から付けた出来事（第60.5.2節）。連携の解除・削除の求めではすぐ消す。 */
-  crmStore?: Pick<CrmStore, 'deleteUserEvents'>;
   /** 予定やメールの入った秘書の答えと、Google の側のものをたどる番号（第14.3.5.9節）。切断ではすぐ消す。 */
   copies?: GoogleCopies;
 }
@@ -162,7 +159,9 @@ export class GoogleDataRetention {
   /**
    * 利用者が Google の連携を解除したとき、その人の実行から Google 由来の中身と、残しておいたブリーフの本文を消す（期間を待たない）。
    *
-   * @remarks 実行中・承認待ちの実行は対象外（Q-54 で扱いを決める）。
+   * @remarks
+   * 実行中・承認待ちの実行は対象外（Q-54 で扱いを決める）。
+   * お客様の記録の出来事・問い合わせ・名刺の値は、会社の仕事の記録なので消さない（第14.3.5.9節、Q-677）。
    * @returns 中身を消した実行の数
    */
   async purgeUser(tenantId: string, userId: string, now: Date): Promise<number> {
@@ -174,8 +173,6 @@ export class GoogleDataRetention {
     await this.deps.repo.deleteUserBriefs(tenantId, userId);
     // メールの画面の一覧も消す（件名・差出人・下書きを含むため。第9.5.1.1節）
     await this.deps.mailStore?.purgeUser({ tenantId, userId });
-    // お客様の記録に残した、本人のメールと予定の一言も消す（第60.5.2節）
-    await this.deps.crmStore?.deleteUserEvents(tenantId, userId);
     // 秘書の答えと番号も消す（第14.3.5.9節）
     await this.deps.copies?.purgeUser(tenantId, userId);
     return n;

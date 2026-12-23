@@ -564,11 +564,6 @@ export class CrmService {
     return removed;
   }
 
-  /** Google の連携の解除・退会で、本人のメールと予定から付けた出来事を消す（第14.3.2節と同じ）。 */
-  async forgetUser(tenantId: string, userId: string): Promise<number> {
-    return this.deps.store.deleteUserEvents(tenantId, userId);
-  }
-
   /**
    * 許した人の、お客様とのメールのやり取りと予定を、一言の出来事にする（第60.5.2節）。
    * メールは振り分けで作った一言を使い、推論を足さない。お客様にまだ居ない相手からは、お客様を作らない（メールだけで束ねない）。

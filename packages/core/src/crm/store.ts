@@ -122,7 +122,7 @@ export interface CrmStore {
   eventsSince(tenantId: string, since: string): Promise<StoredEvent[]>;
   /** 出来事のある時刻（お客様ごとの最後と数）。 */
   eventStats(tenantId: string): Promise<Map<string, { last: string; count: number; users: Record<string, number> }>>;
-  /** 本人のメールと予定から付けた出来事を消す（本人が止めた・連携を解いた。第60.5.2節）。 @returns 消した数 */
+  /** 本人のメールと予定から付けた出来事を消す（本人が「これまでの分も消して」と言ったとき。第60.5.2節）。 @returns 消した数 */
   deleteUserEvents(tenantId: string, userId: string): Promise<number>;
 
   listDeals(tenantId: string, q?: { accountId?: string; open?: boolean; ownerId?: string; limit?: number }): Promise<StoredDeal[]>;

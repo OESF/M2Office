@@ -496,9 +496,9 @@ export function buildDeps(): AppDeps {
   // Google のデータを扱うツールは、内蔵のツールのうち権限（google）を宣言しているもの（第9.4.4節）
   // メールの画面の一覧（第9.5.1.1節）。片付いてから 7 日で消し、連携の解除ではすぐ消す
   const mailStore = new PostgresMailStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office');
-  // お客様の記録（第60章）。本人のメールと予定から付けた出来事は、連携の解除で消す（第60.5.2節）
+  // お客様の記録（第60章）。本人のメールと予定から付けた出来事は、Google を切断しても残す（第60.5.2節）
   const crmStore = new PostgresCrmStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office');
-  const retentionRef = new GoogleDataRetention({ repo, isGoogleTool: (name) => !!registry.get(name)?.google, logger: log, mailStore, crmStore, copies: new PostgresGoogleCopies(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office') });
+  const retentionRef = new GoogleDataRetention({ repo, isGoogleTool: (name) => !!registry.get(name)?.google, logger: log, mailStore, copies: new PostgresGoogleCopies(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office') });
   const research = platform.research;
   if (devKey) log.warn('M2OFFICE_SECRET_KEY が未設定のため、開発用の固定の鍵で秘密の値を暗号化しています（本番では起動しません）');
   // AI の利用の記録と上限（仕様書 第6.6.2節、ADR-0079）

@@ -1241,7 +1241,7 @@ function GoogleSettings() {
                     if (impact.runs.length > 0) lines.push('', `次の ${impact.runs.length} 件の業務が止まります:`, ...impact.runs.map((r) => `・${r.agentName}（${statusLabel(r.status)}）`));
                     if (impact.schedules > 0) lines.push('', `定時実行 ${impact.schedules} 件は、接続し直すまで飛ばします（設定は残ります）。`);
                   }
-                  lines.push('', '業務が読んだメールや文書の中身と、メールや予定の入った秘書の答えも、すぐに消します。Gmail やカレンダーにあるもの、お客様からの問い合わせ、名刺は消えません。一部の許可だけを外したいときは、取り消してから、必要な許可だけで接続し直してください。');
+                  lines.push('', '業務が読んだメールや文書の中身と、メールや予定の入った秘書の答えも、すぐに消します。Gmail やカレンダーにあるもの、お客様からの問い合わせ、お客様の記録、名刺は消えません。一部の許可だけを外したいときは、取り消してから、必要な許可だけで接続し直してください。');
                   if (!confirm(lines.join('\n'))) return;
                   await act(() => api.disconnectGoogle(),
                     (r) => (r.stoppedRuns > 0 ? `切断し、業務 ${r.stoppedRuns} 件を止めました` : '切断しました'));

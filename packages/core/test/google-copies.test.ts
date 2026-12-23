@@ -27,6 +27,7 @@ async function withUsers(fn: (c: pg.Client, me: string, other: string, tag: stri
   } finally {
     await c.query('delete from conversations where user_id = any($1)', [[me, other]]).catch(() => undefined);
     await c.query('delete from schedule_requests where requested_by = any($1)', [[me, other]]).catch(() => undefined);
+    await c.query('delete from crm_accounts where id = $1', [`a-${tag}`]).catch(() => undefined);
     await c.query('delete from sales_mail_seen where user_id = any($1)', [[me, other]]).catch(() => undefined);
     await c.query('delete from google_contact_prefs where user_id = $1', [me]).catch(() => undefined);
     await c.query('delete from project_calendar_events where user_id = any($1)', [[me, other]]).catch(() => undefined);
@@ -56,12 +57,16 @@ dbTest('切断: メールや予定の入った秘書の答えと番号だけを�
       await c.query(`select set_config('app.user_id', $1, false)`, [me]);
       await c.query(`insert into google_contact_prefs (tenant_id, user_id, auto, group_name) values ($1, $2, true, '名刺')`, [A, me]);
 
+      await c.query(`insert into crm_accounts (id, tenant_id, name, name_key) values ($1, $2, '見本商店', $1)`, [`a-${tag}`, A]);
+      await c.query(`insert into crm_events (id, tenant_id, account_id, kind, at, summary, source, source_id, user_id, home_id) values ($1, $2, $3, 'mail_in', now(), '見積もりの相談', 'mail', $1, $4, $3)`, [`e-${tag}`, A, `a-${tag}`, me]);
+
       assert.deepEqual(await copies.purgeUser(B, me), { answers: 0, ids: 0 }, 'ほかの会社からは消せない');
       assert.deepEqual(await copies.purgeUser(A, me), { answers: 3, ids: 4 });
       assert.deepEqual((await c.query('select auto, group_name from google_contact_prefs where user_id = $1', [me])).rows, [{ auto: false, group_name: null }]);
       assert.equal((await c.query('select 1 from sales_mail_seen where user_id = $1', [other])).rowCount, 1);
       const left = (await c.query('select id from conversations where user_id = any($1) order by id', [[me, other]])).rows.map((r) => String(r.id).replace(`-${tag}`, ''));
       assert.deepEqual(left.sort(), ['old-plain', 'plain', 'theirs']);
+      assert.equal((await c.query('select 1 from crm_events where user_id = $1', [me])).rowCount, 1, 'お客様の記録の出来事は、会社の仕事の記録として残す');
       const threads = (await c.query('select id, thread_id from schedule_requests where requested_by = any($1) order by id', [[me, other]])).rows.map((r) => r.thread_id);
       assert.deepEqual(threads, [null, 'th'], '日程の調整そのものは残し、番号だけを消す');
     });
