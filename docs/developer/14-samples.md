@@ -55,6 +55,7 @@
 | 週報の下書き | [examples/extensions/weekly-report](../../examples/extensions/weekly-report/) | 内蔵の道具を組み合わせた実務の業務（第12章） | 予定・メール・ToDo を読む道具を並べ、下書きを作るところで止める。社外には送らない |
 | 予約の受付（全部入り） | [examples/extensions/reservation-desk](../../examples/extensions/reservation-desk/) | クルーが持てるものをひととおり（第11.6節） | 表（`tables/`）・決まり（`rules/`）・朝の時刻の入口とフォームの入口（`triggers/`）・箱に入れた週の画面（`views/`）・会社ごとの設定（`settings.json`）・評価のケース |
 | 色の計算 | [examples/extensions/color-lab](../../examples/extensions/color-lab/) | 式で書けない計算を、閉じた箱で動かす（第9.7節） | `calc/*.json`（宣言と、答えの分かっている見本）と `calc/*.js`（`calculate(input, data)`）。見本の答えの出どころを書く |
+| 鍵と現金の扱い | [examples/extensions/keys-and-cash](../../examples/extensions/keys-and-cash/) | 新しい会社の決まりを足す（第8.15節） | 問いの条件・答えの差し込み・約束の文。額は会社に聞き、処分や弁償は書かない |
 
 ### 入口の見本
 

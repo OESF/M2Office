@@ -13,6 +13,8 @@ export { FORM_LINKS, needsFiling, workRulesNotes } from './work-rules/papers.js'
 export { ruleQuestionMax, answerText as ruleAnswerText, cleanRuleAnswer, nextQuestion as nextRuleQuestion, questionsFor as ruleQuestions } from './questions.js';
 export * from './parts.js';
 export * from './changes.js';
+export * from './extension.js';
+export * from './work-rules/terms.js';
 export * from './citing.js';
 export { changedSince, findReviews, reviewsToTell, REVIEW_MAX, REVIEW_REMIND_DAYS, type FoundReview, type ReviewInput as RuleReviewInput, type ReviewRule, type RuleHrDiff } from './reviews.js';
 export { INFORMATION_PARTS } from './information/parts.js';

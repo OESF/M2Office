@@ -1785,6 +1785,9 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .hr-notice-field textarea { width: 100%; font: inherit; }
 .hr-table tr.hr-overdue td { background: var(--warn-soft); }
 .hr-table td.nowrap { white-space: nowrap; }
+/* 就業規則を下回る労働条件（第63.19.3節）。狭い画面では、ボタンが次の行に回る */
+.hr-terms { list-style: none; margin: 8px 0; padding: 0; }
+.hr-terms li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 8px 0; border-top: 1px solid var(--line); }
 /* 有給: 使える付与を 1 件ずつ 1 行に。名前・残り・操作は折り返さない（仕様書 第30.7.1節） */
 .leave-table td { vertical-align: middle; }
 .leave-table td.leave-remaining { font-weight: 600; }

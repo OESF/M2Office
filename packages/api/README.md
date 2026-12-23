@@ -248,6 +248,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `GET /v1/inventory/counts/:id/export` | 棚卸しの結果を CSV で書き出す（監査ログに残す） |
 | `GET /v1/inventory/export` | 品目と数を書き出す（`format=csv` か `xlsx`。監査ログに残す） |
 | `GET /v1/hr/employees` | 人事・給与（第30章）: 従業員の一覧（いまの雇用条件の要点・済んでいない手続きの数）と、済んでいない手続き・会社の設定。**会社で入れていて人事区画 `hr` に入っている人だけ**。それ以外は `/v1/hr` のどの口も 403。一覧を開いたことも監査ログに残す |
+| `GET /v1/hr/rule-terms` ／ `POST /v1/hr/rule-terms/keep` | 人事区画: 就業規則を下回る労働条件 `check`（比べられなかった人と、比べていないことを含む。比べる就業規則が無ければ `null`。仕様書 第63.19.3節） ／ 1 つを「このままにする」（`key`） |
 | `GET /v1/hr/employees/:id` | 1 人の台帳（雇用条件の履歴・手続き）と、協力者として担当しているプロジェクトの作業 `projects`（プロジェクト管理を使えて、開いた人が見られるものだけ。第62.19.1節）。見たことを監査ログに残す（第30.21節） |
 | `POST /v1/hr/employees` ／ `PUT /v1/hr/employees/:id` | 従業員を作る（最初の雇用条件 `terms` と入社の手続きを作る）／ 台帳の基本の項目を直す（入社日を変えたら入社の手続きの期限を直す）。社員番号は会社の中で重ならない。呼び名（`callName`）を変えたら、社員証のある人の名前の声を作り直す |
 | `POST /v1/hr/employees/:id/terms` | 雇用条件を足す（`effectiveOn` 必須。前の条件を引き継ぎ、送った項目だけを変える履歴。`schedule`: fixed・shift で働き方） |
@@ -445,7 +446,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `GET /v1/crm/followups` ／ `POST …/:id/done` ／ `POST …/:id/mail` | フォロー（`all=1` で全員の分）／ 済んだ・要らない ／ 業務「フォローのメール」を始める（下書き → 承認 → 送る。動いているものがあればそれを返す） |
 | `GET /v1/company-rules/read/:knowledgeId` ／ `GET …/file?doc=&format=` | 決めた会社の決まりを読む（仕様書 第63.8節。会社の全員。区画の決まりは、入っている人だけ。ほかは 404）。開いた日を残す ／ `main`（本文）か `poster`（貼り出す知らせ）を `pdf`・`docx` で受け取る |
 | `GET /v1/company-rules` ／ `PUT /v1/company-rules/settings` | 管理者: 勧める決まり・下書き・決めた決まりと知らせの様子・見直すとよいこと `reviews` ／ 働いている人の数 `headcount`・残業があるか `overtime`・今は要らない `notNeeded`・10 人の知らせを閉じる `closeNearTen`・36 協定の案内を閉じる `agreement36` |
-| `POST /v1/company-rules/reviews/keep` | 管理者: 見直すとよいことを「このままにする」（`key`。仕様書 第63.19.4節）。法律の変更と部品の誤りは 409 |
+| `POST /v1/company-rules/reviews/keep` | 管理者: 見直すとよいことを「このままにする」（`key`。仕様書 第63.19.4節）。法律の変更と、本体の部品の誤りは 409 |
 | `POST /v1/company-rules` ／ `GET` ／ `DELETE /v1/company-rules/:id` | 管理者: `kind`（`harassment`・`expense`・`approval`・`work-rules`・`information`）の下書きを始める（作りかけがあれば続き、決めたものがあれば直し） ／ 見る ／ やめる |
 | `POST /v1/company-rules/:id/answers` ／ `DELETE …/answers/:questionId` ／ `POST …/revise` ／ `DELETE …/additions/:additionId` | 管理者: 選んだ答え（`questionId`・`answer`）か自由に書いた答え（`text`。AI が読む。読めなければ 422） ／ もう一度聞く ／ 会話で直す（`text`） ／ 会社が足した文を消す |
 | `POST /v1/company-rules/:id/preset` ／ `PUT …/form` ／ `PUT …/hearing` ／ `PUT …/change` ／ `PUT …/filed` | 管理者（仕様書 第63.18節）: 人事の設定で分かっている答えを入れる（`accept` は、このままでよい問いの ID） ／ 就業規則の形（`short`・`normal`） ／ 代表の意見を聴いた日 `on` と名前 `name` ／ 不利になる直しの、だれに `who`・なぜ `why` ／ 届け出た（`filed`） |

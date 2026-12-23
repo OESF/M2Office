@@ -12,6 +12,7 @@
 | 表（`tables/<表>.json`） | JSON | 記録の項目と型・必須・選択肢・見える範囲 |
 | 決まり（`rules/<鍵>.json`） | JSON | 日が来た・記録が変わった・時刻が来たら、知らせる・値を変える・業務を始める |
 | 入口（`triggers/<鍵>.json`） | JSON | メール・Chat・時刻・フォームなど、頼みの入り口 |
+| 会社の決まり（`company-rules/<鍵>.json`） | JSON | 問いに答えて作る、新しい会社の決まり（任意） |
 | ヘルプ（`HELP.md`） | Markdown | 使う人への説明（画面に常には出さず、「？」とヘルプセンターに出る） |
 | 評価のケース（`evals/*.json`） | JSON | 頼みの例と、期待する結果 |
 
@@ -33,6 +34,7 @@
   tables/<表>.json      表。ファイル名（拡張子を除く）が表の鍵になる
   rules/<鍵>.json       決まり。ファイル名が決まりの鍵になる
   triggers/<鍵>.json    入口
+  company-rules/<鍵>.json  会社の決まり（任意）
   screens/<鍵>.json     画面の並べ方（任意。無ければ M2Office が既定の画面を作る）
   evals/cases.json      評価のケース
   references/・assets/ など  AI が参照する資料（手順書・用語集・文書のひな形・一覧のデータなど）

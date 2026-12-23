@@ -3,6 +3,7 @@
  */
 
 import { HR_EMPLOYMENTS, type AiPolicyMode, type CompanyRuleAnswer, type CompanyRuleField, type HrSettings, type WorkRulesForm } from '@m2office/shared';
+import type { ExtensionRule } from './extension.js';
 
 /** 人事・給与で分かっていること（就業規則だけで使う）。 */
 export interface RuleHrFacts {
@@ -29,6 +30,8 @@ export interface RuleFacts {
   profile?: { address: string; phone: string; corporation: boolean };
   /** 会社の AI の方針（情報の扱いだけで使う）。 */
   aiMode?: AiPolicyMode;
+  /** 拡張機能（クルー）が足した決まりの、問いと部品（第63.19.6節）。本体の決まりでは無い。 */
+  custom?: ExtensionRule;
 }
 
 /** 答えの一式（問いの ID ごと）。 */

@@ -2,7 +2,8 @@
  * @file その会社に要る決まりを選ぶ（仕様書 第63.4節）。推論は使わず、人数・残業・使っている業務・登録した決まりの題名で決める。
  */
 
-import { COMPANY_RULE_KINDS, COMPANY_RULE_LABELS, type CompanyRuleKind, type CompanyRuleRecommendation } from '@m2office/shared';
+import { COMPANY_RULE_KINDS, COMPANY_RULE_LABELS, type AnyCompanyRuleKind, type CompanyRuleKind, type CompanyRuleRecommendation, type CompanyRulesOverview } from '@m2office/shared';
+import type { ExtensionRule } from './extension.js';
 import { FORM_LINKS } from './work-rules/papers.js';
 
 /** 選ぶのに使うもの。 */
@@ -16,7 +17,9 @@ export interface RecommendFacts {
   /** 登録している社内規程の題名。 */
   titles: string[];
   /** この画面で決めた決まり。 */
-  decided: CompanyRuleKind[];
+  decided: AnyCompanyRuleKind[];
+  /** 入れているクルーが足した決まり（第63.19.6節）。 */
+  extensions?: ExtensionRule[];
   /** 残業や、休みの日の仕事があるか。分からなければ `null`。 */
   overtime?: boolean | null;
   /** 36 協定を届け出ているか（案内を閉じたか）。 */
@@ -31,6 +34,11 @@ export interface RecommendFacts {
 export const RECOMMEND_MAX = 3;
 
 const TITLE: Record<CompanyRuleKind, RegExp> = { harassment: /ハラスメント/, expense: /旅費|経費|出張/, approval: /決裁|職務権限|稟議/, 'work-rules': /就業規則|就業規程/, information: /個人情報|プライバシー|情報(の扱い|の取扱い|セキュリティ|管理)/ };
+/** 題名が、本体のどの決まりに当たるか（クルーが足す決まりの題名を確かめる。第63.19.6節）。 */
+export const builtinRuleOfTitle = (title: string): string | null => {
+  const k = COMPANY_RULE_KINDS.find((x) => TITLE[x].test(title.normalize('NFKC')));
+  return k ? COMPANY_RULE_LABELS[k] : null;
+};
 /** 就業規則を登録しているか（題名で見る）。 */
 export const hasWorkRules = (titles: string[]): boolean => titles.some((t) => TITLE['work-rules'].test(t));
 
@@ -76,9 +84,12 @@ export function recommendRules(f: RecommendFacts): CompanyRuleRecommendation[] {
   return out.slice(0, RECOMMEND_MAX);
 }
 
-/** 作れる決まりのうち、まだ無くて、勧めにも出ていないもの。 */
-export function otherRules(f: RecommendFacts, shown: CompanyRuleRecommendation[]): { kind: CompanyRuleKind; label: string }[] {
-  return COMPANY_RULE_KINDS.filter((k) => !hasRule(k, f) && !shown.some((r) => r.kind === k)).map((kind) => ({ kind, label: COMPANY_RULE_LABELS[kind] }));
+/** 作れる決まりのうち、まだ無くて、勧めにも出ていないもの。クルーが足した決まりは勧めず、ここにだけ、クルーの名前を添えて並べる。 */
+export function otherRules(f: RecommendFacts, shown: CompanyRuleRecommendation[]): CompanyRulesOverview['others'] {
+  return [
+    ...COMPANY_RULE_KINDS.filter((k) => !hasRule(k, f) && !shown.some((r) => r.kind === k)).map((kind) => ({ kind, label: COMPANY_RULE_LABELS[kind], from: null })),
+    ...(f.extensions ?? []).filter((x) => !f.decided.includes(x.kind) && !f.titles.includes(x.title)).map((x) => ({ kind: x.kind, label: x.title, from: x.origin })),
+  ];
 }
 
 /** 10 人に近づいたときの前もっての知らせ（8 人と 9 人。第63.4節）。 */

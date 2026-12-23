@@ -6,7 +6,7 @@
  */
 
 import { Hono, type Context } from 'hono';
-import { readSheet, renderSheet, detectKind, HR_IMPORT_MAX_ROWS, HR_PHOTO_MAX_BYTES, MAX_FILE_BYTES, MIME, type DayFix, type EmployeeInput, type FilingSheet, type TermsInput } from '@m2office/core';
+import { readSheet, renderSheet, detectKind, isRuleError, HR_IMPORT_MAX_ROWS, HR_PHOTO_MAX_BYTES, MAX_FILE_BYTES, MIME, type DayFix, type EmployeeInput, type FilingSheet, type TermsInput } from '@m2office/core';
 import type { AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
 
@@ -37,6 +37,17 @@ export function hrRoute(deps: AppDeps) {
       service.list(tenant.id, user.id), service.openTasks(tenant.id), service.settings(tenant.id),
     ]);
     return c.json({ employees, tasks, settings });
+  });
+
+  /** 就業規則を下回る労働条件（第63.19.3節）。この画面で決めた就業規則が無ければ `null`。 */
+  app.get('/rule-terms', async (c) => c.json({ check: await deps.companyRules.termsCheck(c.get('ctx').tenant.id) }));
+
+  /** 就業規則を下回る労働条件を「このままにする」。値が変わるまで出さない。 */
+  app.post('/rule-terms/keep', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const { key } = await c.req.json<{ key?: unknown }>().catch(() => ({ key: '' }));
+    const r = await deps.companyRules.keepTerms({ tenantId: tenant.id, userId: user.id }, typeof key === 'string' ? key : '');
+    return isRuleError(r) ? c.json({ error: r.error }, r.status) : c.json({ check: await deps.companyRules.termsCheck(tenant.id) });
   });
 
   /** 1 人の台帳（雇用条件の履歴と手続きつき）。 */

@@ -5,7 +5,7 @@
  * 会社の設定や登録した決まりで分かることは聞かない（{@link RuleFacts}）。
  */
 
-import type { CompanyRuleAnswer, CompanyRuleField, CompanyRuleKind, CompanyRuleQuestion, WorkRulesForm } from '@m2office/shared';
+import { isBuiltinRuleKind, type AnyCompanyRuleKind, type CompanyRuleAnswer, type CompanyRuleField, type CompanyRuleKind, type CompanyRuleQuestion, type WorkRulesForm } from '@m2office/shared';
 import { cleanTime, dayText, parseShifts, picked, shiftLines, SHIFT_MAX, timeText, yen, type QuestionDef, type RuleAnswers, type RuleFacts } from './answers.js';
 import { INFORMATION_DEFS } from './information/questions.js';
 import { NORMAL_ONLY, WORK_RULES_DEFS } from './work-rules/questions.js';
@@ -133,6 +133,9 @@ const DEFS: Record<CompanyRuleKind, QuestionDef[]> = {
   information: INFORMATION_DEFS,
 };
 
+/** その決まりの問い。拡張機能が足した決まりは、問いも拡張機能のものを使う。 */
+const defsOf = (kind: AnyCompanyRuleKind, f: RuleFacts): QuestionDef[] => (isBuiltinRuleKind(kind) ? DEFS[kind] : f.custom?.questions ?? []);
+
 /** 1 つの決まりで聞く数の上限（仕様書 第63.5節・第63.18.1節）。就業規則の短い形は 14 まで。 */
 export const ruleQuestionMax = (kind: CompanyRuleKind, form: WorkRulesForm = 'normal'): number => (kind !== 'work-rules' ? 10 : form === 'short' ? 18 - NORMAL_ONLY.length : 18);
 
@@ -147,12 +150,12 @@ function view(d: QuestionDef, a: RuleAnswers, f: RuleFacts): CompanyRuleQuestion
 }
 
 /** その会社に聞くこと（条件に当たるものだけを、聞く順に）。 */
-export function questionsFor(kind: CompanyRuleKind, answers: RuleAnswers, facts: RuleFacts): CompanyRuleQuestion[] {
-  return DEFS[kind].filter((d) => d.when?.(answers, facts) ?? true).map((d) => view(d, answers, facts));
+export function questionsFor(kind: AnyCompanyRuleKind, answers: RuleAnswers, facts: RuleFacts): CompanyRuleQuestion[] {
+  return defsOf(kind, facts).filter((d) => d.when?.(answers, facts) ?? true).map((d) => view(d, answers, facts));
 }
 
 /** 次に聞くこと。聞き終えたら `null`。 */
-export function nextQuestion(kind: CompanyRuleKind, answers: RuleAnswers, facts: RuleFacts): CompanyRuleQuestion | null {
+export function nextQuestion(kind: AnyCompanyRuleKind, answers: RuleAnswers, facts: RuleFacts): CompanyRuleQuestion | null {
   return questionsFor(kind, answers, facts).find((q) => !answers[q.id]) ?? null;
 }
 

@@ -9,7 +9,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  COMPANY_RULE_DOC_LABELS, COMPANY_RULE_LABELS, type CompanyRuleAnswer, type CompanyRuleDecidedView, type CompanyRuleDocKind, type CompanyRuleDraftView, type CompanyRuleField, type CompanyRuleQuestion,
+  COMPANY_RULE_DOC_LABELS, type CompanyRuleAnswer, type CompanyRuleDecidedView, type CompanyRuleDocKind, type CompanyRuleDraftView, type CompanyRuleField, type CompanyRuleQuestion,
   type CompanyRuleReading, type CompanyRuleReview, type CompanyRulesOverview, type WorkRulesForm,
 } from '@m2office/shared';
 import { api, describeError } from './api.js';
@@ -305,7 +305,7 @@ function DraftReview({ draft, onDraft, onDecided }: { draft: CompanyRuleDraftVie
         </div>
       ))}
       <form className="rule-free" onSubmit={(e) => { e.preventDefault(); revise(); }}>
-        <input value={text} aria-label="直したいこと" placeholder={`直したいことを書く（例: ${draft.kind === 'work-rules' ? '辞めるときは 2 週間前までにして' : '宿泊は 1 万円までにして'}）`} onChange={(e) => setText(e.target.value)} />
+        <input value={text} aria-label="直したいこと" placeholder={`直したいことを書く${draft.from ? '' : `（例: ${draft.kind === 'work-rules' ? '辞めるときは 2 週間前までにして' : '宿泊は 1 万円までにして'}）`}`} onChange={(e) => setText(e.target.value)} />
         <button className="btn ghost" disabled={fix.busy || !text.trim()}>{fix.busy ? '直しています…' : '直す'}</button>
       </form>
       {changed.length > 0 && <p className="ok-msg small">直しました（{changed.join('、')}）</p>}
@@ -365,7 +365,8 @@ function Decided({ d, onChanged, onRevise, effects }: { d: CompanyRuleDecidedVie
       <div className="row rule-row">
         <button type="button" className="btn small" aria-expanded={open} onClick={() => setOpen(!open)}>従業員に知らせる</button>
         <a className="btn ghost small" href={`/rules/${encodeURIComponent(d.knowledgeId)}`} target="_blank" rel="noopener">読む</a>
-        <button type="button" className="btn ghost small" disabled={act.busy} onClick={() => void act.run(onRevise)}>直す</button>
+        {d.revisable ? <button type="button" className="btn ghost small" disabled={act.busy} onClick={() => void act.run(onRevise)}>直す</button>
+          : <span className="muted small">直すには、この決まりを足したクルーを入れ直してください</span>}
       </div>
       {open && (
         <div className="rule-notify">
@@ -471,6 +472,7 @@ export function CompanyRules({ onChanged, after }: { onChanged: () => Promise<vo
           {data.reviews.map((r) => <Review key={r.key} r={r} busy={act.busy} onRevise={(kind) => void act.run(() => start(kind))} onKeep={() => void act.run(async () => setData(await api.companyRules.keepReview(r.key)))} />)}
         </section>
       )}
+      {data.termsTold && <p className="muted small">就業規則と労働条件の食い違いを、人事・給与の担当に知らせました</p>}
       {data.nearTen && (
         <div className="card rule-card">
           <p>{data.nearTen}</p>
@@ -497,7 +499,8 @@ export function CompanyRules({ onChanged, after }: { onChanged: () => Promise<vo
       )}
       {data.drafts.map((d) => (
         <div key={d.id} className="card rule-card">
-          <h3>{COMPANY_RULE_LABELS[d.kind]} <span className="badge muted-badge">下書き（まだ会社の決まりではありません）</span></h3>
+          <h3>{d.label} <span className="badge muted-badge">下書き（まだ会社の決まりではありません）</span></h3>
+          {d.from && <p className="muted small">クルー「{d.from.crew}」（作った人: {d.from.author}）が足した決まり</p>}
           {openId === d.id ? (
             <>
               {d.question ? <>{d.answered.length === 0 && <FormSwitch draft={d} onDraft={put} />}{d.preset ? <Preset key={d.preset.block} draft={d} onDraft={put} /> : <Question draft={d} onDraft={put} />}<Answers draft={d} onDraft={put} /></>
@@ -513,7 +516,7 @@ export function CompanyRules({ onChanged, after }: { onChanged: () => Promise<vo
       {data.decided.map((d) => <Decided key={`${d.draftId}:${d.version}`} d={d} effects={just?.draftId === d.draftId ? just.effects : null} onChanged={load} onRevise={() => start(d.kind)} />)}
       {data.headcount !== null && (data.others.length > 0 || (nothing && !data.notNeeded)) && (
         <div className="row rule-row">
-          {data.others.map((o) => <button key={o.kind} type="button" className="btn ghost small" disabled={act.busy} onClick={() => void act.run(() => start(o.kind))}>{o.label}を作る</button>)}
+          {data.others.map((o) => <button key={o.kind} type="button" className="btn ghost small" disabled={act.busy} onClick={() => void act.run(() => start(o.kind))}>{o.label}を作る{o.from && <span className="muted small">（{o.from.crew}・{o.from.author}）</span>}</button>)}
         </div>
       )}
       {!data.registered && data.drafts.length === 0 && (

@@ -8,7 +8,7 @@
 
 import { Hono, type Context } from 'hono';
 import { AI_NOT_CONFIGURED_MESSAGE, aiAvailable, isRuleError, ruleDocx, rulePdf, withAiUsage, type RuleError } from '@m2office/core';
-import { COMPANY_RULE_DOC_LABELS, COMPANY_RULE_KINDS, type CompanyRuleDoc, type CompanyRuleDocKind, type CompanyRuleKind } from '@m2office/shared';
+import { COMPANY_RULE_DOC_LABELS, isBuiltinRuleKind, isExtensionRuleKind, type CompanyRuleDoc, type CompanyRuleDocKind } from '@m2office/shared';
 import type { AppDeps } from '../context.js';
 import { requireRole, type AppEnv } from '../middleware/tenant.js';
 
@@ -84,9 +84,8 @@ export function companyRulesRoute(deps: AppDeps) {
   /** 決まりづくりを始める。作りかけがあれば続きから、決めたものがあれば直しを始める。 */
   app.post('/', async (c) => {
     const asked = str((await body(c))['kind']);
-    const kind: CompanyRuleKind | undefined = COMPANY_RULE_KINDS.find((k) => k === asked);
-    if (!kind) return c.json({ error: '作る決まりを選んでください' }, 400);
-    return c.json(await service.start(who(c), kind));
+    if (!isBuiltinRuleKind(asked) && !isExtensionRuleKind(asked)) return c.json({ error: '作る決まりを選んでください' }, 400);
+    return send(c, await service.start(who(c), asked));
   });
 
   app.get('/:id', async (c) => {

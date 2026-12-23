@@ -22,6 +22,7 @@ import {
 } from './connectors.js';
 import type { CalcDeclaration } from '../extension-tables/calc.js';
 import type { ViewDeclaration } from '../extension-tables/views.js';
+import { COMPANY_RULE_FILE, readExtensionRules, type ExtensionRule } from '../company-rules/extension.js';
 import { readSettingsDeclaration, SETTINGS_FILE, type SettingItem } from './settings.js';
 import { DECLARATION_FILE, readDeclarations, type ScreenDeclaration, type TableDeclaration } from '../extension-tables/declaration.js';
 import { readTriggers, type TriggerDeclaration } from './triggers.js';
@@ -98,6 +99,8 @@ export interface ExtensionPackage {
   views?: ViewDeclaration[];
   /** 会社ごとの設定の項目（仕様書 第54.7.1節）。値は会社の設定（`extensionSettings`）に持つ。 */
   settings?: SettingItem[];
+  /** 会社の決まり（仕様書 第63.19.6節）。会社の決まりの画面の「ほかの決まり」に並ぶ。 */
+  companyRules?: ExtensionRule[];
   /** 管理者向けの説明（`README.md`）。 */
   readme: string | null;
   /** アイコン（`icon.png`）。`data:` URL。内蔵の拡張は、画面の置き場の画像のパス（`/extensions/{名前}.png`。256×256 の PNG）。 */
@@ -136,6 +139,8 @@ const ALLOWED_FILES = [
   /^rules\/[^/]+\.json$/,
   // 入口（第54.5節）。いまは時刻の入口だけ
   /^triggers\/[^/]+\.json$/,
+  // 会社の決まり（第63.19.6節）。問いと条の文の宣言だけで、プログラムは書けない
+  /^company-rules\/[^/]+\.json$/,
   // 基準のデータ（第50.10節）。読むだけのデータで、出どころと権利の宣言（data/{鍵}.json）と対にする
   /^data\/[^/]+\.(csv|json)$/,
   // 閉じた箱の計算（第50.19.8節）。M2Office のサーバーでは動かさず、使う人のブラウザーの外と通信できない囲いの中だけで動かす（不変則 I-7）
@@ -433,6 +438,10 @@ function loadPackageFiles(
   // 会社ごとの設定（第54.7.1節）
   const settingsDecl = readSettingsDeclaration(files.has(SETTINGS_FILE) ? text(SETTINGS_FILE) : undefined);
   problems.push(...settingsDecl.problems);
+  // 会社の決まり（第63.19.6節）
+  const companyRules = readExtensionRules(new Map([...files.keys()].filter((k) => COMPANY_RULE_FILE.test(k)).map((k) => [k, text(k)])), manifest.id,
+    { crew: manifest.name, author: manifest.publisher.name, version: manifest.version });
+  problems.push(...companyRules.problems);
 
   let icon: string | null = null;
   const png = files.get('icon.png');
@@ -453,6 +462,7 @@ function loadPackageFiles(
       } : {}),
       // 入口は表を持たない業務にも書ける（毎朝の段取りなど）
       ...(triggers.triggers.length > 0 ? { triggers: triggers.triggers } : {}),
+      ...(companyRules.rules.length > 0 ? { companyRules: companyRules.rules } : {}),
       ...(settingsDecl.items.length > 0 ? { settings: settingsDecl.items } : {}),
       ...(declarations.tables.length > 0 || declarations.calcs.length > 0 ? {
         ...(declarations.data.length > 0 ? { data: declarations.data } : {}),

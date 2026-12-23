@@ -16,7 +16,7 @@ import type { ExpenseCategory, ExpenseFareResult, ExpenseItem, ExpenseOutsidePer
 import type { CrmAccount, CrmAccountStatus, CrmDeal, CrmEvent, CrmFollowup, CrmLinkKind, CrmLostReason, CrmManualEventKind, CrmRecordConsent, CrmStageSet } from '@m2office/shared';
 import type { BkSoleAnswers, BkSoleChecks, BkSoleStatementView } from '@m2office/shared';
 import type { Project, ProjectAlert, ProjectCalendarChoice, ProjectEvent, ProjectForEmployee, ProjectImpact, ProjectLink, ProjectLinkedInfo, ProjectMember, ProjectPartner, ProjectStatus, ProjectTask, ProjectTaskRef, ProjectTaskStatus, ProjectVisibility } from '@m2office/shared';
-import type { CompanyRuleAnswer, CompanyRuleDocKind, CompanyRuleDraftView, CompanyRuleKind, CompanyRuleReading, CompanyRulesOverview, WorkRulesForm } from '@m2office/shared';
+import type { AnyCompanyRuleKind, CompanyRuleAnswer, CompanyRuleDocKind, CompanyRuleDraftView, CompanyRuleReading, CompanyRulesOverview, RuleTermsCheck, WorkRulesForm } from '@m2office/shared';
 import type { ExportExternalView, ExportOptionsView, ExportRequest, ExportResultView, ExportSourceKind } from '@m2office/shared';
 import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint, NodeSecurityNotice, DeliveryView, DataRecipient, InventoryMarketCheck, InventoryUsageRow, InventoryWeeklyUsage, CardCorners, CardEnglish, LibraryFacets, LibraryItem, LibraryGraph, LibraryItemPage, LibraryItemView, LibraryMailState, LibraryProgress, LibraryShareScope, PrintDesign, PrintDesignDetailView, PrintKind, PrintSize, PrintState,
   Approval, Artifact, Brief, InventoryOrder, Notification, Run, RunStep, Schedule, ScheduleRule, Tenant,
@@ -1445,6 +1445,8 @@ export interface ExtensionView {
   agents: { id: string; name: string; summary: string }[];
   /** メールの窓口（仕様書 第54.5.2節・第54.5.3節）。`external` は社外の人のメールも受け、受け取りの連絡を自動で返すもの。 */
   mailWindows?: { name: string; address: string; external: boolean }[];
+  /** 会社の決まり（仕様書 第63.19.6節）。 */
+  companyRules?: { title: string; reason: string }[];
   connectors: {
     id: string; name: string; description: string; url: string; auth: string; authText: string;
     tools: { name: string; description: string; risk: string; riskText: string; enabled: boolean }[];
@@ -2663,7 +2665,7 @@ export const api = {
     /** 見直すとよいことを「このままにする」（1 年の見直しでは「変わっていない」）。 */
     keepReview: (key: string) => call<CompanyRulesOverview>('/company-rules/reviews/keep', { method: 'POST', body: JSON.stringify({ key }) }),
     /** 始める。作りかけがあれば続き、決めたものがあれば直しになる。 */
-    start: (kind: CompanyRuleKind) => call<CompanyRuleDraftView>('/company-rules', { method: 'POST', body: JSON.stringify({ kind }) }),
+    start: (kind: AnyCompanyRuleKind) => call<CompanyRuleDraftView>('/company-rules', { method: 'POST', body: JSON.stringify({ kind }) }),
     answer: (id: string, questionId: string, answer: CompanyRuleAnswer) => call<CompanyRuleDraftView>(`/company-rules/${encodeURIComponent(id)}/answers`, { method: 'POST', body: JSON.stringify({ questionId, answer }) }),
     /** 自由に書いた答え（AI が読む）。 */
     answerText: (id: string, text: string) => call<CompanyRuleDraftView>(`/company-rules/${encodeURIComponent(id)}/answers`, { method: 'POST', body: JSON.stringify({ text }) }),
@@ -3465,6 +3467,9 @@ export const api = {
   },
   /** 人事・給与の担当者（人事区画。仕様書 第30章）。 */
   hr: {
+    /** 就業規則を下回る労働条件（第63.19.3節）。比べる就業規則が無ければ `null`。 */
+    ruleTerms: () => call<{ check: RuleTermsCheck | null }>('/hr/rule-terms'),
+    keepRuleTerms: (key: string) => call<{ check: RuleTermsCheck | null }>('/hr/rule-terms/keep', { method: 'POST', body: JSON.stringify({ key }) }),
     list: () => call<{ employees: HrEmployeeView[]; tasks: HrTask[]; settings: HrSettings }>('/hr/employees'),
     /** `projects` は協力者として担当しているプロジェクトの作業（見られるものだけ。第62.19.1節）。 */
     get: (id: string) => call<{ employee: HrEmployee; terms: HrTerms[]; tasks: HrTask[]; projects?: ProjectForEmployee[] }>(`/hr/employees/${encodeURIComponent(id)}`),

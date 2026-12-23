@@ -10,6 +10,15 @@ import type { AiPolicyMode } from './settings.js';
 export const COMPANY_RULE_KINDS = ['harassment', 'expense', 'approval', 'work-rules', 'information'] as const;
 export type CompanyRuleKind = (typeof COMPANY_RULE_KINDS)[number];
 
+/** 拡張機能（クルー）が足した決まりの種類（`ext:{拡張機能の ID}:{鍵}`。第63.19.6節）。 */
+export type ExtensionRuleKind = `ext:${string}`;
+/** 決まりの種類（本体の 5 つと、拡張機能が足したもの）。 */
+export type AnyCompanyRuleKind = CompanyRuleKind | ExtensionRuleKind;
+/** 本体の決まりか。 */
+export const isBuiltinRuleKind = (v: unknown): v is CompanyRuleKind => (COMPANY_RULE_KINDS as readonly unknown[]).includes(v);
+/** 拡張機能が足した決まりの種類の形か。入っているかは、処理が確かめる。 */
+export const isExtensionRuleKind = (v: unknown): v is ExtensionRuleKind => typeof v === 'string' && /^ext:[a-z0-9.-]+:[a-z][a-z0-9-]*$/.test(v) && v.length <= 200;
+
 /** 画面での呼び方（文書の題名ではない）。 */
 export const COMPANY_RULE_LABELS: Record<CompanyRuleKind, string> = {
   harassment: 'ハラスメントの方針と相談の窓口', expense: '旅費と経費の決まり', approval: '決裁の基準', 'work-rules': '就業規則',
@@ -137,15 +146,15 @@ export interface CompanyRuleExtra {
   hrKnown?: string[];
 }
 
-/** 見直すとよいことの種類（第63.19.1節・第63.19.2節）。 */
-export type CompanyRuleReviewKind = 'law' | 'fix' | 'ten' | 'person' | 'overtime' | 'agreement36' | 'hr' | 'company' | 'ai' | 'yearly';
+/** 見直すとよいことの種類（第63.19.1節〜第63.19.3節）。`terms` は人事・給与の区画の人にだけ見せる。 */
+export type CompanyRuleReviewKind = 'law' | 'fix' | 'ten' | 'person' | 'overtime' | 'agreement36' | 'hr' | 'company' | 'ai' | 'yearly' | 'expense' | 'terms';
 
 /** 見直すとよいこと 1 つ（管理者の画面）。 */
 export interface CompanyRuleReview {
   key: string;
   kind: CompanyRuleReviewKind;
   /** 直す決まり（1 年の見直しでは `null`）。 */
-  ruleKind: CompanyRuleKind | null;
+  ruleKind: AnyCompanyRuleKind | null;
   title: string;
   /** なぜ・いつまでに（2 行まで）。 */
   why: string;
@@ -154,7 +163,31 @@ export interface CompanyRuleReview {
   /** 「このままにする」を選べるか。法律が変わったものは選べない。 */
   keepable: boolean;
   /** 1 年の見直しで並べる、決まりごとの約束。 */
-  checks: { kind: CompanyRuleKind; title: string; promises: string[] }[];
+  checks: { kind: AnyCompanyRuleKind; title: string; promises: string[] }[];
+}
+
+/** 就業規則を下回る労働条件 1 つ（人事・給与の区画の人だけに見せる。第63.19.3節）。 */
+export interface RuleTermsBelow {
+  key: string;
+  employeeId: string;
+  name: string;
+  /** 何の条件か（「1 週間に働く時間」など）。 */
+  label: string;
+  /** 人事の台帳の値と、就業規則の値。 */
+  have: string;
+  rule: string;
+}
+
+/** 就業規則と労働条件を比べた結果。 */
+export interface RuleTermsCheck {
+  /** 就業規則の題名と場所。 */
+  title: string;
+  knowledgeId: string;
+  items: RuleTermsBelow[];
+  /** 働く時間が台帳に無く、比べられなかった人。 */
+  unknown: { employeeId: string; name: string }[];
+  /** 数で比べられないので、比べていないこと。 */
+  notCompared: string[];
 }
 
 /** 見直すとよいことの記録（中身は持たない。第63.19.7節）。 */
@@ -194,7 +227,7 @@ export interface CompanyRulePartRef {
 export interface CompanyRuleDraft {
   id: string;
   tenantId: string;
-  kind: CompanyRuleKind;
+  kind: AnyCompanyRuleKind;
   status: CompanyRuleStatus;
   answers: Record<string, CompanyRuleAnswer>;
   additions: CompanyRuleAddition[];
@@ -219,7 +252,9 @@ export interface CompanyRuleDraft {
 /** 画面に渡す下書き 1 件。 */
 export interface CompanyRuleDraftView {
   id: string;
-  kind: CompanyRuleKind;
+  kind: AnyCompanyRuleKind;
+  /** 拡張機能（クルー）が足した決まりなら、そのクルーと作った人。 */
+  from: CompanyRuleOrigin | null;
   label: string;
   /** 文書の題名（「旅費・経費規程」など）。 */
   title: string;
@@ -255,6 +290,13 @@ export interface CompanyRuleDraftView {
   knowledgeVersion: number | null;
   effectiveFrom: string | null;
   updatedAt: string;
+}
+
+/** 決まりを足したクルーと、作った人（第63.19.6節）。 */
+export interface CompanyRuleOrigin {
+  crew: string;
+  author: string;
+  version: string;
 }
 
 /** 勧める決まり 1 つ（第63.4節）。 */
@@ -298,7 +340,9 @@ export interface CompanyRuleDecidedView {
   /** 従業員に知らせる文の下書き。 */
   message: string;
   draftId: string;
-  kind: CompanyRuleKind;
+  kind: AnyCompanyRuleKind;
+  /** 直せるか。拡張機能が足した決まりで、そのクルーを外しているときは直せない（社内規程としては残る）。 */
+  revisable: boolean;
   label: string;
   title: string;
   knowledgeId: string;
@@ -329,7 +373,9 @@ export interface CompanyRulesOverview {
   overtime: boolean | null;
   recommendations: CompanyRuleRecommendation[];
   /** M2Office で作れる決まりのうち、まだ無いもの（勧めたもの以外から始めるとき）。 */
-  others: { kind: CompanyRuleKind; label: string }[];
+  others: { kind: AnyCompanyRuleKind; label: string; from: CompanyRuleOrigin | null }[];
+  /** 就業規則を下回る労働条件を、人事・給与の担当に知らせたか（管理者には、そのことだけを見せる。第63.19.3節）。 */
+  termsTold: boolean;
   /** 10 人に近づいたときの知らせ（1 度だけ。無ければ `null`）。 */
   nearTen: string | null;
   drafts: CompanyRuleDraftView[];

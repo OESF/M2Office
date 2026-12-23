@@ -7,7 +7,7 @@
  * - 答えていないことで、お金・休み・処分の約束を増やさない。固定の残業代・競業の禁止・裁量労働・フレックスの部品は作らない（Q-651）
  */
 
-import { dayText, isSettled, minutesText, picked, timeText, workMinutes } from '../answers.js';
+import { dayText, isSettled, minutesText, picked, timeText, workMinutes, type RuleAnswers } from '../answers.js';
 import type { PartContext, RulePart } from '../parts.js';
 import { retirementAge, scheduleOf, uses44, usesVariable } from './legal.js';
 import { ALLOWANCES, DAY_IDS } from './questions.js';
@@ -53,7 +53,8 @@ function rates(c: PartContext) {
 const above = (c: PartContext) => { const r = rates(c); return r.overtime > 25 || r.over60 > 50 || r.night > 25 || r.holiday > 35; };
 const rateText = (c: PartContext) => { const r = rates(c); return `残業には ${r.overtime}%（1 か月に 60 時間を超えた分は ${r.over60}%）、法律で決められた休みの日の仕事には ${r.holiday}%、夜 10 時から朝 5 時までの仕事には ${r.night}% を足して払います`; };
 
-const trialMonths = (c: PartContext) => (pick(c, 'trial', 'm3') ? 3 : pick(c, 'trial', 'm6') ? 6 : 0);
+/** お試しの期間の月数（無ければ 0）。 */
+export const trialMonths = (a: RuleAnswers): number => (picked(a, 'trial', 'm3') ? 3 : picked(a, 'trial', 'm6') ? 6 : 0);
 const noticeText = (c: PartContext) => (pick(c, 'notice', 'm1') ? '1 か月前' : pick(c, 'notice', 'days') ? `${n(c, 'notice', 'days')} 日前` : '2 週間前');
 const hasSickLeave = (c: PartContext) => normal(c) && pick(c, 'sickLeave', 'yes');
 const disciplined = (c: PartContext) => normal(c) && pick(c, 'discipline', 'yes');
@@ -96,13 +97,13 @@ export const WORK_RULES_PARTS: RulePart[] = [
   },
   {
     id: 'wr-trial', version: 1, doc: 'main', heading: 'お試しの期間', question: 'trial', obligation: true, group: 'leaving', sources: ['labour', 'contract'], law: '労働基準法 第20条・第21条、労働契約法 第16条',
-    when: (c) => trialMonths(c) > 0,
+    when: (c) => trialMonths(c.a) > 0,
     text: (c) => [
-      `入社の日から ${trialMonths(c)} か月を、お試しの期間とする。この期間も、働いた年数に数える。`,
+      `入社の日から ${trialMonths(c.a)} か月を、お試しの期間とする。この期間も、働いた年数に数える。`,
       'お試しの期間に、仕事を続けてもらうことが難しいと分かったときは、会社は、そのわけを話したうえで、本採用をしないことがある。',
       '入社から 14 日を過ぎた人の本採用をしないときも、解雇のときと同じに、前もって知らせるか、手当を払う。',
     ],
-    promise: (c) => [`入社から ${trialMonths(c)} か月は、お試しの期間です`],
+    promise: (c) => [`入社から ${trialMonths(c.a)} か月は、お試しの期間です`],
   },
   {
     id: 'wr-hours', version: 1, doc: 'main', heading: '働く時刻と休憩', question: 'hours', obligation: true, group: 'time', covers: ['hours', 'break'], sources: ['labour'], law: '労働基準法 第32条・第34条',

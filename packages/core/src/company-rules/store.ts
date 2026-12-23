@@ -5,7 +5,7 @@
  */
 
 import pg from 'pg';
-import type { CompanyRuleDraft, CompanyRuleKind, CompanyRuleNotice, CompanyRuleReviewRecord, CompanyRuleStatus } from '@m2office/shared';
+import type { AnyCompanyRuleKind, CompanyRuleDraft, CompanyRuleNotice, CompanyRuleReviewRecord, CompanyRuleStatus } from '@m2office/shared';
 import { createPool } from '../repository/pool.js';
 
 /** 開いた記録。 */
@@ -22,7 +22,7 @@ export interface CompanyRuleStore {
   drafts(tenantId: string, statuses: CompanyRuleStatus[]): Promise<CompanyRuleDraft[]>;
   draft(tenantId: string, id: string): Promise<CompanyRuleDraft | null>;
   /** 作りかけの下書き（決まりごとに 1 つ）。 */
-  open(tenantId: string, kind: CompanyRuleKind): Promise<CompanyRuleDraft | null>;
+  open(tenantId: string, kind: AnyCompanyRuleKind): Promise<CompanyRuleDraft | null>;
   /** 下書きを作る。同じ決まりの作りかけがあれば作らずに `false`。 */
   create(d: CompanyRuleDraft): Promise<boolean>;
   /** 下書きを保存する。 */
@@ -44,7 +44,7 @@ export interface CompanyRuleStore {
 const iso = (v: unknown): string | null => (v === null || v === undefined ? null : v instanceof Date ? v.toISOString() : String(v));
 
 interface DraftRow {
-  id: string; tenant_id: string; kind: CompanyRuleKind; status: CompanyRuleStatus; answers: CompanyRuleDraft['answers']; additions: CompanyRuleDraft['additions'];
+  id: string; tenant_id: string; kind: AnyCompanyRuleKind; status: CompanyRuleStatus; answers: CompanyRuleDraft['answers']; additions: CompanyRuleDraft['additions'];
   terms: CompanyRuleDraft['terms']; docs: CompanyRuleDraft['docs']; parts: CompanyRuleDraft['parts']; knowledge_id: string | null; knowledge_version: number | null;
   effective_from: string | null; created_by: string; created_at: unknown; updated_at: unknown; decided_by: string | null; decided_at: unknown;
   extra: CompanyRuleDraft['extra'];
@@ -64,7 +64,7 @@ const toNotice = (r: Record<string, unknown>): CompanyRuleNotice => ({
 const COLUMNS = `id, tenant_id, kind, status, answers, additions, terms, docs, parts, knowledge_id, knowledge_version,
   to_char(effective_from, 'YYYY-MM-DD') as effective_from, created_by, created_at, updated_at, decided_by, decided_at, extra`;
 
-/** PostgreSQL の置き場。問い合わせごとにトランザクションを張り、`app.tenant_id` を設定する（行単位の制限。移行 270〜272）。 */
+/** PostgreSQL の置き場。問い合わせごとにトランザクションを張り、`app.tenant_id` を設定する（行単位の制限。移行 270〜273）。 */
 export class PostgresCompanyRuleStore implements CompanyRuleStore {
   private readonly pool: pg.Pool;
 
@@ -102,7 +102,7 @@ export class PostgresCompanyRuleStore implements CompanyRuleStore {
     return rows[0] ? toDraft(rows[0]) : null;
   }
 
-  async open(tenantId: string, kind: CompanyRuleKind): Promise<CompanyRuleDraft | null> {
+  async open(tenantId: string, kind: AnyCompanyRuleKind): Promise<CompanyRuleDraft | null> {
     const rows = await this.q<DraftRow>(tenantId,
       `select ${COLUMNS} from company_rule_drafts where tenant_id = $1 and kind = $2 and status in ('asking', 'draft')`, [tenantId, kind]);
     return rows[0] ? toDraft(rows[0]) : null;
@@ -189,7 +189,7 @@ export class MemoryCompanyRuleStore implements CompanyRuleStore {
     return this.copy(this.items.find((d) => d.tenantId === tenantId && d.id === id) ?? null);
   }
 
-  async open(tenantId: string, kind: CompanyRuleKind) {
+  async open(tenantId: string, kind: AnyCompanyRuleKind) {
     return this.copy(this.items.find((d) => d.tenantId === tenantId && d.kind === kind && ['asking', 'draft'].includes(d.status)) ?? null);
   }
 

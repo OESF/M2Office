@@ -6,8 +6,8 @@
  * 取り込み（core）と編集の画面（web）の両方が同じ見分け方を使うため、ここに置く。
  */
 
-/** 宣言のファイルのパス（表・画面・決まり・入口・基準のデータ・計算・箱に入れた画面）。M2Office が読んで組み立てる。 */
-export const CREW_DECLARATION_FILE = /^((tables|screens|rules|triggers)\/[^/]+\.json|data\/[^/]+\.(json|csv)|calc\/[^/]+\.(json|js)|views\/[^/]+\.(json|html))$/;
+/** 宣言のファイルのパス（表・画面・決まり・入口・会社の決まり・基準のデータ・計算・箱に入れた画面）。M2Office が読んで組み立てる。 */
+export const CREW_DECLARATION_FILE = /^((tables|screens|rules|triggers|company-rules)\/[^/]+\.json|data\/[^/]+\.(json|csv)|calc\/[^/]+\.(json|js)|views\/[^/]+\.(json|html))$/;
 
 /** プログラムの置き場所。M2Office の中では動かさないので持たない（不変則 I-7）。 */
 const SCRIPTS = 'scripts/';
@@ -46,6 +46,7 @@ const DECLARATION_LABELS: [RegExp, string][] = [
   [/^screens\//, '画面の並べ方'],
   [/^rules\//, '決まり'],
   [/^triggers\//, '入口'],
+  [/^company-rules\//, '会社の決まり'],
   [/^data\//, '基準のデータ'],
   [/^calc\//, '計算'],
   [/^views\//, '箱に入れた画面'],
@@ -120,6 +121,12 @@ export function crewFileStarter(path: string, ctx: CrewStarterContext): string {
   }
   if (/^screens\/[^/]+\.json$/.test(path)) {
     return json({ table: table?.key ?? '', list: { columns: (table?.fields ?? []).slice(0, 3) } });
+  }
+  if (/^company-rules\/[^/]+\.json$/.test(path)) {
+    return json({
+      title: '（決まりの題名）', questions: [{ id: 'person', topic: '受け持つ人', text: 'だれが受け持ちますか。', fields: [{ id: 'name', label: '受け持つ人', type: 'text' }] }],
+      parts: [{ id: 'person', version: 1, heading: '受け持つ人', obligation: false, text: ['受け持つ人は、{person.name}とする。'] }],
+    });
   }
   if (/^evals\/[^/]+\.json$/.test(path)) {
     return json({ agent: ctx.agent, cases: [{ name: 'うまくいく場合', input: {}, expect: '期待する結果' }] });

@@ -4,7 +4,7 @@
  * 見つけても止めない。会社だけでは決められないことがあると示し、だれに・なぜを書く欄を出すために使う。
  */
 
-import type { CompanyRuleAddition, CompanyRuleKind } from '@m2office/shared';
+import type { AnyCompanyRuleKind, CompanyRuleAddition } from '@m2office/shared';
 import { minutesText, picked, yen, type RuleAnswers, type RuleFacts } from './answers.js';
 import { retirementAge, scheduleOf, uses44, weeklyOff } from './work-rules/legal.js';
 import { ALLOWANCES, CHILDCARE_WAYS, childcareWays } from './work-rules/questions.js';
@@ -86,7 +86,7 @@ function expense(x: RuleAnswers, y: RuleAnswers): string[] {
  * @param before いま使っている決まりの答えと、会社が足した文
  */
 export function worsened(
-  kind: CompanyRuleKind, before: { answers: RuleAnswers; additions: CompanyRuleAddition[] }, after: { answers: RuleAnswers; additions: CompanyRuleAddition[] }, facts: RuleFacts,
+  kind: AnyCompanyRuleKind, before: { answers: RuleAnswers; additions: CompanyRuleAddition[] }, after: { answers: RuleAnswers; additions: CompanyRuleAddition[] }, facts: RuleFacts,
 ): string[] {
   const own = kind === 'work-rules' ? workRules(before.answers, after.answers, facts) : kind === 'expense' ? expense(before.answers, after.answers) : [];
   const kept = new Set(after.additions.map((a) => a.id));

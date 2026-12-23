@@ -10,6 +10,7 @@ import { Fragment, useCallback, useEffect, useRef, useState, type ChangeEvent } 
 import {
   HR_CATEGORIES, HR_EMPLOYMENTS, HR_WAGE_TYPES, PROJECT_TASK_STATUS_LABELS,
   type HrDeadline, type HrEmployee, type HrEmployeeView, type HrNoticeSettings, type HrPayrollProfile, type HrSchedule, type HrSettings, type HrTask, type HrTerms, type LeaveTake, type PayCheck, type PaySlip, type PayTrialCompare,
+  type RuleTermsCheck,
 } from '@m2office/shared';
 import { api, describeError, type HrImportResult } from './api.js';
 import { hrPhotoUrl, shrinkPhoto } from './photo.js';
@@ -689,6 +690,40 @@ function TaskList({ tasks, onChanged, withName = false }: { tasks: HrTask[]; onC
   );
 }
 
+/** 就業規則を下回る労働条件（仕様書 第63.19.3節）。食い違いも、比べられなかった人もいなければ出さない。 */
+function RuleTerms({ onOpen }: { onOpen: (id: string) => void }) {
+  const [check, setCheck] = useState<RuleTermsCheck | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api.hr.ruleTerms().then((r) => setCheck(r.check)).catch((e) => setError(describeError(e, '就業規則と比べられませんでした'))); }, []);
+  if (error) return <p className="error small">{error}</p>;
+  if (!check || (check.items.length === 0 && check.unknown.length === 0)) return null;
+  const keep = async (key: string) => {
+    setBusy(true);
+    try { setCheck((await api.hr.keepRuleTerms(key)).check); setError(null); } catch (e) { setError(describeError(e, '残せませんでした')); } finally { setBusy(false); }
+  };
+  return (
+    <div className="card hr-panel">
+      {check.items.length > 0 && (
+        <>
+          <strong>就業規則を下回る労働条件（{check.items.length}）</strong>
+          <p className="small muted">下回るところは無効になり、就業規則のとおりになります（労働契約法 第12条）。労働条件か就業規則を直してください。</p>
+          <ul className="hr-terms">
+            {check.items.map((i) => (
+              <li key={i.key}>
+                <span><button className="link" onClick={() => onOpen(i.employeeId)}>{i.name}</button>　{i.label}: {i.have} <span className="muted small">（就業規則は {i.rule}）</span></span>
+                <button className="btn ghost small" disabled={busy} onClick={() => void keep(i.key)}>このままにする</button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {check.unknown.length > 0 && <p className="small">働く時間が台帳に無く、就業規則と比べられない人: {check.unknown.map((p, n) => <span key={p.employeeId}>{n > 0 && '、'}<button className="link" onClick={() => onOpen(p.employeeId)}>{p.name}</button></span>)}</p>}
+      <p className="small muted">比べていないこと: {check.notCompared.join('、')}</p>
+    </div>
+  );
+}
+
 /** 従業員の一覧・手続き・追加・取り込み・書き出し。 */
 function EmployeeList({ onOpen }: { onOpen: (id: string) => void }) {
   const [data, setData] = useState<{ employees: HrEmployeeView[]; tasks: HrTask[]; settings: HrSettings } | null>(null);
@@ -777,6 +812,7 @@ function EmployeeList({ onOpen }: { onOpen: (id: string) => void }) {
           <TaskList tasks={data.tasks.slice(0, 12)} onChanged={load} withName />
         </div>
       )}
+      <RuleTerms onOpen={onOpen} />
       <div className="table-scroll"><table className="table hr-table">
         <thead><tr><th>氏名</th><th>雇用形態</th><th>所属</th><th>入社日</th><th>賃金</th><th /></tr></thead>
         <tbody>

@@ -1111,6 +1111,12 @@ function Consent({ item: x, busy, options, onAgree, onCancel }: {
           </ul>
         </>
       )}
+      {(x.companyRules ?? []).length > 0 && (
+        <>
+          <p className="small"><strong>会社の決まり</strong>（問いに答えて作れる決まりが増えます。使うかは管理者が決めます）</p>
+          <ul className="small">{(x.companyRules ?? []).map((r) => <li key={r.title}>{r.title}{r.reason && `: ${r.reason}`}</li>)}</ul>
+        </>
+      )}
       {x.connectors.length > 0 && (
         <>
           <p className="small"><strong>外部のサービスへの接続</strong>（入力の一部がこの接続先へ送られます）</p>

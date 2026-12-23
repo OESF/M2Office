@@ -5,7 +5,7 @@
  * 社外に送るのは、アカウントの無い従業員へのメール（`rules.mail_send`。承認の直後の段だけ）だけ。
  */
 
-import { COMPANY_RULE_KINDS, COMPANY_RULE_LABELS, type CompanyRuleDraftView, type CompanyRuleKind } from '@m2office/shared';
+import { COMPANY_RULE_KINDS, COMPANY_RULE_LABELS, isBuiltinRuleKind, isExtensionRuleKind, type AnyCompanyRuleKind, type CompanyRuleDraftView } from '@m2office/shared';
 import type { Tool, ToolContext } from '../tools/registry.js';
 import { common, opt, rArr, rBool, rNum, rObj, rStr } from '../tools/returns.js';
 import { isRuleError, type CompanyRuleService } from './service.js';
@@ -22,10 +22,10 @@ const NOT_READY = { available: false, reason: '会社の決まりづくりの準
 const NOT_ADMIN = { available: false, reason: '会社の決まりを作れるのは管理者だけです。作ってほしい決まりを、管理者に伝えてください' };
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 const who = (ctx: ToolContext) => ({ tenantId: ctx.tenantId, userId: ctx.userId });
-const kindOf = (v: unknown): CompanyRuleKind | null => COMPANY_RULE_KINDS.find((k) => k === v) ?? null;
+const kindOf = (v: unknown): AnyCompanyRuleKind | null => (isBuiltinRuleKind(v) || isExtensionRuleKind(v) ? v : null);
 const KIND_ARG = {
-  type: 'string' as const, enum: [...COMPANY_RULE_KINDS],
-  description: `決まりの種類（${COMPANY_RULE_KINDS.map((k) => `${k}=${COMPANY_RULE_LABELS[k]}`).join('・')}）`,
+  type: 'string' as const,
+  description: `決まりの種類（${COMPANY_RULE_KINDS.map((k) => `${k}=${COMPANY_RULE_LABELS[k]}`).join('・')}）。クルーが足した決まりは、rules.status の fromCrews にある kind をそのまま渡す`,
 };
 
 /** 下書きの様子を、推論に渡す形にする。決めていないものなので、決まりとして話させない印を付ける。 */
@@ -58,20 +58,21 @@ export const rulesStatus: Tool = {
   risk: 'read',
   activityLabel: '会社の決まりを見ています',
   helpText: '会社の決まりとして何が決まっているかと、作っている途中のもの、見直すとよいことを返します',
-  description: '会社の決まりの一覧（題名と開く場所）と、管理者には作っている途中の決まりの名前と、見直すとよいこと（reviews）を返す。中身を答えるときは knowledge.search を使う。作っている途中のものは「まだ決まっていません」と答える',
+  description: '会社の決まりの一覧（題名と開く場所）と、管理者には作っている途中の決まりの名前と、見直すとよいこと（reviews）、クルーが足した決まり（fromCrews）を返す。中身を答えるときは knowledge.search を使う。作っている途中のものは「まだ決まっていません」と答える',
   args: { properties: {} },
   returns: {
     properties: {
       ...common('available', 'reason'), admin: opt(rBool('管理者か（決まりを作れるか）')),
       decided: opt(rArr(rObj({ title: rStr('題名', { label: true }), url: rStr('開く場所') }, '決まり 1 つ'), '決まっているもの')),
       making: opt(rArr(rStr('決まりの呼び方'), '作っている途中のもの（まだ会社の決まりではない）')),
+      fromCrews: opt(rArr(rObj({ kind: rStr('種類。rules.make と rules.revise に渡す'), title: rStr('決まりの題名', { label: true }) }, '決まり 1 つ'), '入れているクルーが足した、作れる決まり（管理者だけ）')),
       reviews: opt(rArr(rObj({ title: rStr('見直すこと'), why: rStr('なぜ・いつまでに') }, '見直すこと 1 つ'), '見直すとよいこと（管理者だけ。大事な順）')), url: opt(rStr('会社の決まりの画面の場所（管理者だけ）')),
     },
   },
   async invoke(_args, ctx) {
     if (!ctx.companyRules) return NOT_READY;
     const s = await ctx.companyRules.service.status(who(ctx));
-    return { available: true, admin: s.admin, decided: s.decided.map((d) => ({ title: d.title, url: `/rules/${d.knowledgeId}` })), making: s.making, ...(s.admin ? { reviews: s.reviews, url: COMPANY_RULES_PATH } : {}) };
+    return { available: true, admin: s.admin, decided: s.decided.map((d) => ({ title: d.title, url: `/rules/${d.knowledgeId}` })), making: s.making, ...(s.admin ? { fromCrews: s.fromCrews, reviews: s.reviews, url: COMPANY_RULES_PATH } : {}) };
   },
 };
 
@@ -95,6 +96,7 @@ export const rulesMake: Tool = {
     const kind = kindOf(args['kind']);
     if (!kind) return { available: false, reason: 'まだ作れない決まりです。いま作れるのは、ハラスメントの方針・旅費と経費・決裁の基準・就業規則・情報の扱いと AI の使い方です' };
     const d = await service.start(who(ctx), kind);
+    if (isRuleError(d)) return { available: false, reason: d.error };
     const answer = str(args['answer']);
     if (!answer || !d.question) return draftOf(d);
     const r = await service.answerText(who(ctx), d.id, answer);
@@ -121,6 +123,7 @@ export const rulesRevise: Tool = {
     const kind = kindOf(args['kind']);
     if (!kind) return { available: false, reason: 'どの決まりを直すかが分かりません' };
     const d = await service.start(who(ctx), kind);
+    if (isRuleError(d)) return { available: false, reason: d.error };
     const r = await service.revise(who(ctx), d.id, str(args['request']));
     if (isRuleError(r)) return { available: false, reason: r.error };
     return { ...draftOf(r.draft), changed: r.changed };

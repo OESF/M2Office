@@ -826,7 +826,7 @@ const hiddenFile = (path: string) => path.split('/').some((p) => p.startsWith('.
 
 /** 編集の画面のファイルの並び（ロール → 説明 → 表 → 決まり → 入口 → 画面 → ほか）。 */
 function fileOrder(path: string): number {
-  const order = [ROLE_FILE, 'HELP.md', 'README.md', 'settings.json', 'tables/', 'rules/', 'triggers/', 'screens/', 'views/', 'calcs/', 'data/', 'evals/'];
+  const order = [ROLE_FILE, 'HELP.md', 'README.md', 'settings.json', 'tables/', 'rules/', 'triggers/', 'company-rules/', 'screens/', 'views/', 'calcs/', 'data/', 'evals/'];
   const i = order.findIndex((p) => (p.endsWith('/') ? path.startsWith(p) : path === p));
   return i < 0 ? order.length : i;
 }

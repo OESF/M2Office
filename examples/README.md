@@ -19,6 +19,7 @@
 | [extensions/law-matters](extensions/law-matters/) | 業種: 法律事務所の案件と期日（見える範囲 `people`・日時の決まり） |
 | [extensions/craft-orders](extensions/craft-orders/) | 業種: クラフトの工房の注文（基準のデータ・計算の項目・かんばん） |
 | [extensions/school-attendance](extensions/school-attendance/) | 業種: 学校・教室の出欠（スマホのページ・条件つきの決まり） |
+| [extensions/keys-and-cash](extensions/keys-and-cash/) | 会社の決まり（鍵と現金の扱い）を足す。問い・条の文・約束の文 |
 | [extensions/parts-lookup](extensions/parts-lookup/) | コネクタ（外の MCP サーバーの道具で調べる） |
 
 ## そのほか

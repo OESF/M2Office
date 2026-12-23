@@ -6,18 +6,20 @@
  */
 
 import type {
-  CompanyRuleAddition, CompanyRuleDoc, CompanyRuleDocKind, CompanyRuleKind, CompanyRulePartRef, CompanyRulePromise, CompanyRuleTerms,
+  AnyCompanyRuleKind, CompanyRuleAddition, CompanyRuleDoc, CompanyRuleDocKind, CompanyRulePartRef, CompanyRulePromise, CompanyRuleTerms,
 } from '@m2office/shared';
+import { isBuiltinRuleKind } from '@m2office/shared';
 import { numbersIn } from '../expenses/rules.js';
 import type { RuleAnswers, RuleFacts } from './answers.js';
+import type { ExtensionRule } from './extension.js';
 import { questionsFor } from './questions.js';
-import { RULE_PARTS, RULE_SOURCES, RULE_TITLES, type PartContext, type RulePart } from './parts.js';
+import { partsOf, RULE_SOURCES, titlesOf, type PartContext, type RulePart } from './parts.js';
 import { ARTICLE_89, legalProblems, requiredBy89 } from './work-rules/legal.js';
 import { filingDoc, needsFiling, opinionDoc } from './work-rules/papers.js';
 
 /** 組み立てに渡すもの。 */
 export interface ComposeInput {
-  kind: CompanyRuleKind;
+  kind: AnyCompanyRuleKind;
   answers: RuleAnswers;
   additions: CompanyRuleAddition[];
   terms: CompanyRuleTerms;
@@ -97,7 +99,14 @@ export function applyTerms(text: string, terms: CompanyRuleTerms): string {
 const BLANK = /[＿_]{2,}|undefined|NaN|\[object|（）|「」/;
 
 /** 文書の末尾の表示（第63.11節）。国が作った文書に見せないため、だれが作り、だれが決めたかを書く。 */
-function footer(kind: CompanyRuleKind, used: RulePart[], decidedOn: string): string[] {
+function footer(kind: AnyCompanyRuleKind, used: RulePart[], decidedOn: string, custom?: ExtensionRule): string[] {
+  if (custom) {
+    const { crew, author, version } = custom.origin;
+    return [
+      `この文書は、クルー「${crew}」（作った人: ${author}、第 ${version} 版）が足した部品を、M2Office が会社の答えで組み立て、会社が中身を確かめて、${longDate(decidedOn)}に決めたもの。国や専門家が作ったものではなく、M2Office の運営が書いた文でもない。`,
+      `部品: ${used.map((p) => `${p.id}-${p.version}`).join('、')}`,
+    ];
+  }
   const ids = [...new Set(used.flatMap((p) => p.sources))].filter((id) => id !== 'own');
   return [
     `この文書は、M2Office の部品を会社の答えで組み立て、会社が中身を確かめて、${longDate(decidedOn)}に決めたもの。国や専門家が作ったものではない。`,
@@ -117,8 +126,8 @@ export function composeRule(input: ComposeInput): Composed {
   const { kind, additions, terms, facts } = input;
   const problems: string[] = [];
   const questions = questionsFor(kind, input.answers, facts);
-  // 就業規則は、いま聞いている問いの答えだけを使う（短い形では、前にふつうの形で答えた分を条文にしない）
-  const answers = kind === 'work-rules' ? Object.fromEntries(questions.flatMap((q) => (input.answers[q.id] ? [[q.id, input.answers[q.id]!]] : []))) : input.answers;
+  // 就業規則は、いま聞いている問いの答えだけを使う（短い形では、前にふつうの形で答えた分を条文にしない）。クルーが足した決まりも同じ
+  const answers = kind === 'work-rules' || facts.custom ? Object.fromEntries(questions.flatMap((q) => (input.answers[q.id] ? [[q.id, input.answers[q.id]!]] : []))) : input.answers;
   const c: PartContext = { a: answers, facts, company: input.company };
   const later = questions.filter((q) => answers[q.id]?.state === 'undecided').map((q) => q.topic);
   if (questions.some((q) => !answers[q.id])) problems.push('まだ聞いていないことがあります');
@@ -132,13 +141,18 @@ export function composeRule(input: ComposeInput): Composed {
     problems.push(...legalProblems(answers, facts).map((x) => x.message));
   }
 
-  const used = questions.some((q) => !answers[q.id]) && kind === 'work-rules' ? [] : (input.parts ?? RULE_PARTS[kind]).filter((p) => p.when?.(c) ?? true);
+  const used = questions.some((q) => !answers[q.id]) && kind === 'work-rules' ? [] : (input.parts ?? partsOf(kind, facts)).filter((p) => p.when?.(c) ?? true);
+  if (!isBuiltinRuleKind(kind) && !facts.custom) problems.push('この決まりを足したクルーが入っていません');
+  const titles = titlesOf(kind, facts);
   const promises: (CompanyRulePromise & { group?: RulePart['group'] })[] = [];
   const say = (s: string) => applyTerms(s, terms);
   const written = new Map<CompanyRuleDocKind, { heading: string; lines: string[] }[]>();
   for (const p of used) {
     const lines = p.text(c).map(say);
     if (lines.some((l) => BLANK.test(l))) problems.push(`空欄が残っています（${say(p.heading)}）`);
+    // クルーの文に、会社の答えが差し込まれた後の形でも確かめる
+    const banned = facts.custom ? bannedReason(lines.join('\n')) : null;
+    if (banned) problems.push(`入れられない文があります（${say(p.heading)}）: ${banned}`);
     const list = written.get(p.doc) ?? [];
     list.push({ heading: say(p.heading), lines });
     written.set(p.doc, list);
@@ -174,21 +188,21 @@ export function composeRule(input: ComposeInput): Composed {
     if (input.decided) body.push(`附則\nこの決まりは、${longDate(input.decided.effectiveFrom)}から使う。`, ...more);
     return body.join('\n\n');
   };
-  const about = (doc: CompanyRuleDocKind) => (input.decided ? [`## この文書について\n${footer(kind, kind === 'work-rules' ? used.filter((p) => p.doc === doc) : used, input.decided.on).join('\n')}`] : []);
+  const about = (doc: CompanyRuleDocKind) => (input.decided ? [`## この文書について\n${footer(kind, kind === 'work-rules' ? used.filter((p) => p.doc === doc) : used, input.decided.on, facts.custom).join('\n')}`] : []);
   const docs: CompanyRuleDoc[] = [{
-    kind: 'main', title: RULE_TITLES[kind].main!, body: articles([...main, ...additions.map((a) => ({ heading: a.heading, lines: a.text.split('\n') }))], about('main')),
+    kind: 'main', title: titles.main!, body: articles([...main, ...additions.map((a) => ({ heading: a.heading, lines: a.text.split('\n') }))], about('main')),
   }];
   const childcare = written.get('childcare');
-  if (childcare) docs.push({ kind: 'childcare', title: RULE_TITLES[kind].childcare!, body: articles(childcare, about('childcare')) });
+  if (childcare) docs.push({ kind: 'childcare', title: titles.childcare!, body: articles(childcare, about('childcare')) });
   for (const doc of ['poster', 'guide', 'leak', 'privacy'] as const) {
-    const title = RULE_TITLES[kind][doc];
+    const title = titles[doc];
     const list = written.get(doc);
     if (title && list?.length) {
       docs.push({ kind: doc, title, body: list.map((x) => `${x.heading ? `## ${x.heading}\n` : ''}${x.lines.join('\n')}`).join('\n\n') });
     }
   }
   if (kind === 'work-rules' && needsFiling(facts)) {
-    docs.push(opinionDoc(RULE_TITLES[kind].opinion!, input.company), filingDoc(RULE_TITLES[kind].filing!, input.revising ?? false));
+    docs.push(opinionDoc(titles.opinion!, input.company), filingDoc(titles.filing!, input.revising ?? false));
   }
   return { docs, promises: inOrder(promises), later, problems: [...new Set(problems)], parts: used.map((p) => ({ id: p.id, version: p.version })) };
 }
@@ -220,7 +234,7 @@ export function yenIn(text: string): number[] {
 }
 
 /** 決めたことで変わったこと（第63.9節）。決めた直後の画面に 1 行ずつ示す。 */
-export function ruleEffects(kind: CompanyRuleKind, opts: { expenses: boolean; hr?: boolean }): string[] {
+export function ruleEffects(kind: AnyCompanyRuleKind, opts: { expenses: boolean; hr?: boolean }): string[] {
   const any = '秘書と社内ナレッジ Q&A が、この決まりの条まで示して答えます';
   if (kind === 'expense') return [any, ...(opts.expenses ? ['経費を入れたときに、この決まりと照らし合わせます'] : [])];
   if (kind === 'work-rules') {
@@ -229,5 +243,6 @@ export function ruleEffects(kind: CompanyRuleKind, opts: { expenses: boolean; hr
   }
   if (kind === 'approval') return [any, '「これはだれが決めるの？」と聞くと、秘書が決める人を教えます。M2Office の承認の設定は変わりません'];
   if (kind === 'information') return [any, '「この名簿を AI に入れていい？」「パソコンを無くした」と秘書に話すと、この決まりで答えます', '「個人情報の取扱いについて」は、会社のサイトや店に載せてください。M2Office は自動で載せません'];
+  if (kind !== 'harassment') return [any];
   return [any, '「お客様に怒鳴られて困っている」と秘書に話すと、相談の窓口と動き方を示します'];
 }

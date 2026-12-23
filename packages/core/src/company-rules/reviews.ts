@@ -6,14 +6,15 @@
  */
 
 import { createHash } from 'node:crypto';
-import type { AiPolicyMode, CompanyRuleKind, CompanyRulePartRef, CompanyRuleReview, CompanyRuleReviewRecord } from '@m2office/shared';
+import { isBuiltinRuleKind, type AiPolicyMode, type AnyCompanyRuleKind, type CompanyRuleKind, type CompanyRulePartRef, type CompanyRuleReview, type CompanyRuleReviewRecord } from '@m2office/shared';
 import { picked, type RuleAnswers, type RuleFacts } from './answers.js';
 import { RULE_CHANGES, type RuleChange } from './changes.js';
-import { RULE_PARTS, type RulePart } from './parts.js';
+import type { ExpenseDrift } from '../expenses/rules.js';
+import { partsOf, type RulePart } from './parts.js';
 
 /** いま使っている決まり 1 つ（見直しを見つけるのに要るところ）。 */
 export interface ReviewRule {
-  kind: CompanyRuleKind;
+  kind: AnyCompanyRuleKind;
   title: string;
   knowledgeId: string;
   version: number;
@@ -61,6 +62,8 @@ export interface ReviewInput {
   overtimeUntil: string | null;
   /** 就業規則と、人事・給与の設定の違い。 */
   hrDiffs: RuleHrDiff[];
+  /** 決まりに合わないものが続いている、経費の決まり（第63.19.3節）。だれの経費かは持たない。 */
+  expenseDrifts?: ExpenseDrift[];
   /** いまの会社の名前と、AI の方針。 */
   company: string;
   aiMode: AiPolicyMode;
@@ -87,7 +90,8 @@ const PERSON_FIELDS: Partial<Record<CompanyRuleKind, [question: string, field: s
   harassment: [['contact', 'person1'], ['contact', 'person2'], ['relief', 'person']], approval: [['delegate', 'person'], ['absence', 'person']], information: [['officer', 'person']],
 };
 
-const mark = (...v: string[]): string => createHash('sha256').update(v.join('\n')).digest('hex').slice(0, 12);
+/** 値の短い印。 */
+export const reviewMark = (...v: string[]): string => createHash('sha256').update(v.join('\n')).digest('hex').slice(0, 12);
 const plain = (s: string): string => s.normalize('NFKC').replace(/\s/g, '').replace(/(さん|様|氏)$/, '');
 /** 日にちを足す。 */
 export const addDays = (day: string, n: number): string => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
@@ -95,7 +99,7 @@ export const addDays = (day: string, n: number): string => new Date(Date.parse(`
 const said = (day: string) => `${Number(day.slice(0, 4))} 年 ${Number(day.slice(5, 7))} 月 ${Number(day.slice(8, 10))} 日`;
 
 /** 人事・給与の設定との違いの印（決めたときに分かっていたものと、後から変わったものを見分ける）。 */
-export const hrDiffMark = (d: RuleHrDiff): string => mark(d.key, d.current);
+export const hrDiffMark = (d: RuleHrDiff): string => reviewMark(d.key, d.current);
 /** 知らせる対象の違いだけを残す。 */
 export const comparedHrDiffs = <T extends { key: string }>(diffs: T[]): T[] => diffs.filter((d) => HR_KEYS.includes(d.key));
 
@@ -135,17 +139,26 @@ function gone(names: string[], i: ReviewInput): string[] {
 /** 見直すとよいことを、大事な順に並べる（法律・誤り → 人数 → 残業 → 人 → 設定 → 名前 → AI → 1 年）。 */
 export function findReviews(i: ReviewInput): FoundReview[] {
   const out: FoundReview[] = [];
-  const parts = i.parts ?? RULE_PARTS;
+  const parts = (r: ReviewRule) => (i.parts && isBuiltinRuleKind(r.kind) ? i.parts[r.kind] : partsOf(r.kind, r.facts));
   const changes = i.changes ?? RULE_CHANGES;
+  /** 直したわけ。クルーが書いたわけは、法律のこととして扱わない（M2Office は確かめていないため）。 */
+  const changeOf = (r: ReviewRule, id: string): RuleChange | undefined => {
+    const what = r.facts.custom?.changes[id];
+    return isBuiltinRuleKind(r.kind) ? changes[id] : what ? { kind: 'fix', effectiveFrom: null, what, law: '', url: '' } : undefined;
+  };
   const add = (kind: CompanyRuleReview['kind'], r: ReviewRule | null, key: string, title: string, why: string, o: { due?: string | null; keepable?: boolean; notifyOnly?: boolean } = {}) => {
     out.push({ key: `${kind}:${key}`, kind, ruleKind: r?.kind ?? null, title, why, due: o.due ?? null, keepable: o.keepable ?? true, checks: [], ...(o.notifyOnly ? { notifyOnly: true } : {}) });
   };
 
   for (const kind of ['law', 'fix'] as const) {
-    const found = i.rules.flatMap((r) => changedSince(r, parts[r.kind]).flatMap((id) => (changes[id]?.kind === kind ? [{ r, id, c: changes[id] }] : [])))
+    const found = i.rules.flatMap((r) => changedSince(r, parts(r)).flatMap((id) => { const c = changeOf(r, id); return c?.kind === kind ? [{ r, id, c }] : []; }))
       .sort((a, b) => (a.c.effectiveFrom ?? '').localeCompare(b.c.effectiveFrom ?? ''));
     for (const { r, id, c } of found) {
       const from = c.effectiveFrom ? `${said(c.effectiveFrom)}から${c.effectiveFrom <= i.today ? '変わっています' : '変わります'}（${c.law}）。` : '';
+      if (r.facts.custom) {
+        add(kind, r, `${r.knowledgeId}:${id}`, `「${r.title}」を、クルー「${r.facts.custom.origin.crew}」の新しい文に合わせる`, `${c.what}（クルーの作った人が書いた説明です）`);
+        continue;
+      }
       add(kind, r, `${r.knowledgeId}:${id}`, kind === 'law' ? `「${r.title}」を、新しい法律に合わせる` : `「${r.title}」の、M2Office の文の間違いを直す`,
         `${c.what}${from}${r.added ? '会社が足した文は、確かめていません。' : ''}`, { due: c.effectiveFrom, keepable: false });
     }
@@ -162,21 +175,26 @@ export function findReviews(i: ReviewInput): FoundReview[] {
   }
 
   for (const r of i.rules) {
-    const names = [...new Set((PERSON_FIELDS[r.kind] ?? []).flatMap(([q, f]) => (r.answers[q]?.state === 'answered' ? (r.answers[q].texts[f] ?? '').split(/[、,\n]/) : [])).map((s) => s.trim()).filter(Boolean))];
+    const names = [...new Set(((isBuiltinRuleKind(r.kind) ? PERSON_FIELDS[r.kind] : undefined) ?? []).flatMap(([q, f]) => (r.answers[q]?.state === 'answered' ? (r.answers[q].texts[f] ?? '').split(/[、,\n]/) : [])).map((s) => s.trim()).filter(Boolean))];
     const left = gone(names, i);
     if (left.length) {
-      add('person', r, `${r.knowledgeId}:${mark(...left.map(plain).sort())}`, `「${r.title}」に名前のある人を確かめる`, `${left.join('、')}さんが、いま働いている人の中に見つかりません。代わりの人の名前に直してください。`);
+      add('person', r, `${r.knowledgeId}:${reviewMark(...left.map(plain).sort())}`, `「${r.title}」に名前のある人を確かめる`, `${left.join('、')}さんが、いま働いている人の中に見つかりません。代わりの人の名前に直してください。`);
     }
   }
 
   const diffs = work ? comparedHrDiffs(i.hrDiffs).filter((d) => !work.hrKnown.includes(hrDiffMark(d))) : [];
   if (work && diffs.length) {
-    add('hr', work, `${work.knowledgeId}:${mark(...diffs.map((d) => `${d.key}=${d.current}/${d.proposed}`).sort())}`, '人事・給与の設定と、就業規則をそろえる',
+    add('hr', work, `${work.knowledgeId}:${reviewMark(...diffs.map((d) => `${d.key}=${d.current}/${d.proposed}`).sort())}`, '人事・給与の設定と、就業規則をそろえる',
       `${diffs.map((d) => `${d.label}が、設定では「${d.current}」、就業規則では「${d.proposed}」です`).join('。')}。正しいほうに、もう一方を合わせてください。`);
+  }
+  for (const d of i.expenseDrifts ?? []) {
+    const r = i.rules.find((x) => x.kind === 'expense' && d.source.includes(x.title)) ?? null;
+    add('expense', r, reviewMark(d.text, d.quote), '経費の決まりのほうを直しますか',
+      `${d.source}の決まり「${d.text}」に合わない経費が、直近 3 か月に ${d.count} 件ありました（当たる経費は ${d.total} 件）。${r ? '' : '直すときは、下の一覧の決まりを改定してください。'}`);
   }
   const renamed = i.company ? i.rules.filter((r) => r.company && r.company !== i.company) : [];
   if (renamed.length) {
-    add('company', renamed[0]!, mark(i.company, ...renamed.map((r) => r.knowledgeId).sort()), '会社の名前を新しくする',
+    add('company', renamed[0]!, reviewMark(i.company, ...renamed.map((r) => r.knowledgeId).sort()), '会社の名前を新しくする',
       `会社の名前が変わりました。${renamed.map((r) => `「${r.title}」`).join('')}には、前の名前があります。開いて決め直すと、新しい名前になります。`);
   }
   const info = i.rules.find((r) => r.kind === 'information');

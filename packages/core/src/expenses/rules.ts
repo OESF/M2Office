@@ -181,3 +181,50 @@ export function checkRules(i: Pick<ExpenseItem, 'amount' | 'date' | 'categoryId'
   }
   return out;
 }
+
+/** 決まりに合わない経費が続いている決まり 1 つ（第63.19.3節）。だれの、どの経費かは持たない。 */
+export interface ExpenseDrift {
+  /** 規程の名前と条。 */
+  source: string;
+  /** 決まりを 1 行にしたものと、元の文。 */
+  text: string;
+  quote: string;
+  /** 合わない経費の数と、その決まりに当たる経費の数。 */
+  count: number;
+  total: number;
+}
+
+/** 決まりを直すかを聞く目安（Q-660）。 */
+export const DRIFT_MIN = 3;
+
+/**
+ * 確定した経費から、同じ決まりに合わないものが続いている決まりを見つける（第63.19.3節）。
+ *
+ * @param items 直近 3 か月に確定した経費
+ * @remarks
+ * 数で言い切れるものだけを合わないと数える。条件つきの決まりと、事前の承認が要る決まりは、守ったかが記録から分からないので見ない。
+ * 泊数や人数が書かれていないものは、当たる経費には数えるが、合わないとは数えない。
+ * 出したときの照らし合わせにも出ていたものだけを数える（後から変えた決まりで、前の経費を数えないため）
+ */
+export function expenseDrifts(
+  items: Pick<ExpenseItem, 'amount' | 'date' | 'categoryId' | 'attendees' | 'receipt' | 'note' | 'submittedAt' | 'checks'>[], rules: ExpenseRule[], categories: Pick<ExpenseCategory, 'id' | 'label'>[],
+): ExpenseDrift[] {
+  return rules.filter((r) => r.kind !== 'approval' && !r.condition).flatMap((r): ExpenseDrift[] => {
+    let [count, total] = [0, 0];
+    for (const i of items) {
+      if ((r.categoryIds.length > 0 && !r.categoryIds.includes(i.categoryId)) || i.amount === null || i.amount <= 0) continue;
+      if (r.kind === 'deadline' ? !i.date || !i.submittedAt : r.kind === 'receipt' && !reaches(i.amount, r)) continue;
+      total += 1;
+      const day = i.submittedAt ? new Date(Date.parse(i.submittedAt) + 9 * 3_600_000).toISOString().slice(0, 10) : '';
+      const note = checkRules(i, [r], day)[0];
+      if (!note || !i.checks.some((c) => c.kind === 'rule' && c.quote === note.quote && c.text === note.text)) continue;
+      if (r.per === 'night') {
+        const nights = Number(/(?<!\d)(\d{1,2})\s{0,3}泊/.exec(i.note.normalize('NFKC'))?.[1] ?? 0);
+        if (!nights || i.amount <= r.amount! * nights) continue;
+      }
+      if (r.per === 'person' && note.text.includes('人数が分からない')) continue;
+      count += 1;
+    }
+    return count >= DRIFT_MIN && count * 2 >= total ? [{ source: r.source, text: expenseRuleText(r, categories), quote: r.quote, count, total }] : [];
+  });
+}

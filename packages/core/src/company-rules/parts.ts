@@ -6,7 +6,7 @@
  * AI はこの文を書き換えない。会社の答えの数と名前を埋めるのも、このファイルのプログラムである。
  */
 
-import type { CompanyRuleDocKind, CompanyRuleKind } from '@m2office/shared';
+import { isBuiltinRuleKind, type AnyCompanyRuleKind, type CompanyRuleDocKind, type CompanyRuleKind } from '@m2office/shared';
 import { dayText, isSettled, picked, yen, type RuleAnswers, type RuleFacts } from './answers.js';
 import { INFORMATION_PARTS } from './information/parts.js';
 import { CHILDCARE_PARTS } from './work-rules/childcare.js';
@@ -476,3 +476,9 @@ export const RULE_TITLES: Record<CompanyRuleKind, Partial<Record<CompanyRuleDocK
   'work-rules': { main: '就業規則', childcare: '育児と介護の決まり', opinion: '就業規則についての意見書', filing: '就業規則の届出で出すもの' },
   information: { main: '情報の扱いと AI の使い方の決まり', poster: 'AI を使うときの約束', leak: '情報が漏れたときの手順', privacy: '個人情報の取扱いについて' },
 };
+
+/** その決まりの部品。拡張機能が足した決まりは、拡張機能のもの（外していれば空）。 */
+export const partsOf = (kind: AnyCompanyRuleKind, facts: Pick<RuleFacts, 'custom'>): RulePart[] => (isBuiltinRuleKind(kind) ? RULE_PARTS[kind] : facts.custom?.parts ?? []);
+/** その決まりの、文書の種類ごとの題名。 */
+export const titlesOf = (kind: AnyCompanyRuleKind, facts: Pick<RuleFacts, 'custom'>): Partial<Record<CompanyRuleDocKind, string>> =>
+  (isBuiltinRuleKind(kind) ? RULE_TITLES[kind] : { main: facts.custom?.title ?? '会社の決まり' });

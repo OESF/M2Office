@@ -1,0 +1,98 @@
+{
+  "title": "鍵と現金の扱い",
+  "reason": "鍵を無くしたときや、レジのお金が合わないときに、だれが何をするかをそろえます",
+  "questions": [
+    {
+      "id": "person",
+      "topic": "受け持つ人",
+      "text": "鍵と現金の受け持ちは、だれにしますか。",
+      "hint": "無くしたときや、お金が合わないときに、最初に知らせる人です",
+      "fields": [{ "id": "name", "label": "受け持つ人", "type": "text", "placeholder": "例: 店長" }]
+    },
+    {
+      "id": "keys",
+      "topic": "鍵を持つ人",
+      "text": "出入り口の鍵は、どのように持ちますか。",
+      "choices": [
+        { "id": "named", "label": "決めた人だけが持つ", "fields": [{ "id": "holders", "label": "持つ人", "type": "text", "placeholder": "例: 社長と店長" }] },
+        { "id": "box", "label": "決めた場所に置き、使うときに出す", "fields": [{ "id": "place", "label": "置く場所", "type": "text", "placeholder": "例: 事務所の鍵の箱" }] }
+      ]
+    },
+    {
+      "id": "copy",
+      "topic": "合鍵",
+      "text": "合鍵を作ってよいのは、どんなときですか。",
+      "choices": [{ "id": "ask", "label": "受け持つ人がよいと言ったとき" }, { "id": "never", "label": "作らない" }],
+      "default": ["ask"]
+    },
+    {
+      "id": "cash",
+      "topic": "扱う現金",
+      "text": "現金を置いていますか。",
+      "multiple": true,
+      "choices": [
+        { "id": "register", "label": "レジ", "fields": [{ "id": "float", "label": "釣り銭として用意しておく額", "type": "yen" }] },
+        { "id": "safe", "label": "金庫や手元の現金" },
+        { "id": "none", "label": "扱わない" }
+      ]
+    },
+    {
+      "id": "count",
+      "topic": "現金を数えるとき",
+      "text": "現金は、いつ数えますか。",
+      "when": { "question": "cash", "picked": ["register", "safe"] },
+      "choices": [{ "id": "daily", "label": "毎日、店を閉めた後" }, { "id": "weekly", "label": "1 週間に 1 度" }],
+      "default": ["daily"]
+    },
+    {
+      "id": "pair",
+      "topic": "数える人の数",
+      "text": "現金は、2 人で数えますか。",
+      "hint": "2 人で数えると、間違いにも、疑われることにも強くなります",
+      "when": { "question": "cash", "picked": ["register", "safe"] },
+      "choices": [{ "id": "two", "label": "2 人で数える" }, { "id": "one", "label": "1 人で数え、別の人が後で見る" }],
+      "default": ["one"]
+    }
+  ],
+  "parts": [
+    { "id": "person", "version": 1, "heading": "受け持つ人", "obligation": false, "text": ["鍵と現金の受け持ちは、{person.name}とする。"] },
+    {
+      "id": "holders", "version": 1, "heading": "鍵の持ち方", "obligation": false,
+      "text": [
+        { "when": { "question": "keys", "picked": ["named"] }, "text": "出入り口の鍵は、{keys.holders}だけが持つ。" },
+        { "when": { "question": "keys", "picked": ["box"] }, "text": "出入り口の鍵は、{keys.place}に置く。使った人は、終わったらすぐに戻す。" }
+      ]
+    },
+    { "id": "lend", "version": 1, "heading": "人に貸さない", "obligation": false, "when": { "question": "keys", "picked": ["named", "box"] }, "text": ["鍵を、家族を含めて、ほかの人に貸さない。退職するときは、最後の日までに返す。"] },
+    {
+      "id": "copy", "version": 1, "heading": "合鍵", "obligation": false,
+      "text": [
+        { "when": { "question": "copy", "picked": ["ask"] }, "text": "合鍵は、受け持つ人がよいと言ったときだけ作る。" },
+        { "when": { "question": "copy", "picked": ["never"] }, "text": "合鍵は作らない。" }
+      ]
+    },
+    {
+      "id": "lost", "version": 1, "heading": "鍵を無くしたとき", "obligation": true, "when": { "question": "keys", "picked": ["named", "box"] },
+      "text": ["鍵を無くしたことに気づいた人は、夜でも休みの日でも、すぐに{person.name}に知らせる。早く知らせた人を責めない。", "鍵を付け替えるかは会社が決め、その費用は会社が払う。"],
+      "promise": ["鍵を無くしたときに付け替える費用は、会社が払う"]
+    },
+    {
+      "id": "float", "version": 1, "heading": "釣り銭", "obligation": true, "when": { "question": "cash", "picked": ["register"] },
+      "text": ["レジには、釣り銭として {cash.float}を用意しておく。"],
+      "promise": ["レジに、釣り銭として {cash.float}を用意しておく"]
+    },
+    {
+      "id": "count", "version": 1, "heading": "現金を数える", "obligation": false, "when": { "question": "cash", "picked": ["register", "safe"] },
+      "text": [
+        { "when": { "question": "count", "picked": ["daily"] }, "text": "現金は、毎日、店を閉めた後に数え、日付と額と数えた人の名前を書いて残す。" },
+        { "when": { "question": "count", "picked": ["weekly"] }, "text": "現金は、1 週間に 1 度数え、日付と額と数えた人の名前を書いて残す。" },
+        { "when": { "question": "pair", "picked": ["two"] }, "text": "数えるときは、2 人で行う。" },
+        { "when": { "question": "pair", "picked": ["one"] }, "text": "1 人で数えたときは、別の人が後で記録を見る。" }
+      ]
+    },
+    {
+      "id": "gap", "version": 1, "heading": "お金が合わないとき", "obligation": false, "when": { "question": "cash", "picked": ["register", "safe"] },
+      "text": ["数えた額が合わないときは、そのままの額を書き、{person.name}に知らせる。自分のお金で埋めない。"]
+    }
+  ]
+}

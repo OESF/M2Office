@@ -25,7 +25,7 @@ import {
   PostgresDemoStore, demoSubdomain, isDemoTenantId, seedDemoCompany, BUILTIN_EXTENSIONS, type DemoStore,
   type FileStore, type TenantExtensions, type HelpArticle, type ManualMeta, type LlmProvider, type Logger, type Repository, type WorkspaceConnector, aiUsageMeterFromEnv, setEnqueueAiGuard, appPath,
   siteHandOff, userSites, outputSiteOf, siteChildFinished,
-  ExpenseService, PostgresExpenseStore, CrmService, PostgresCrmStore, crmSourcesFrom, ProjectService, PostgresProjectStore, COMPANY_RULES_MAIL, ruleHrFactsFrom, ruleHrDiffsFrom, overtimeUntilFrom, CompanyRuleService, PostgresCompanyRuleStore, PROJECTS_PARTNER_ASK, projectSourceOf, projectDecisionsFrom, projectStaffFrom, projectCardsFrom, expensePeopleFrom, expensePayrollFrom, AccountingService, PostgresAccountingStore, buildSampleBooks, stockValueFrom,
+  ExpenseService, PostgresExpenseStore, CrmService, PostgresCrmStore, crmSourcesFrom, ProjectService, PostgresProjectStore, COMPANY_RULES_MAIL, ruleHrFactsFrom, ruleHrDiffsFrom, ruleTermsFrom, ruleExpenseDriftsFrom, extensionRulesFrom, overtimeUntilFrom, CompanyRuleService, PostgresCompanyRuleStore, PROJECTS_PARTNER_ASK, projectSourceOf, projectDecisionsFrom, projectStaffFrom, projectCardsFrom, expensePeopleFrom, expensePayrollFrom, AccountingService, PostgresAccountingStore, buildSampleBooks, stockValueFrom,
   ReceptionService, PostgresReceptionStore, receptionCardOf, receptionAddressOf, receptionPlacesOf, ReceptionDevices, PostgresDeviceStore, ReceptionKiosk, JmaWeather, receptionMoment,
 } from '@m2office/core';
 import {
@@ -982,6 +982,7 @@ export function buildDeps(): AppDeps {
     people: (tenantId) => projectStaffFrom(hrService.deps.store, repo).list(tenantId),
     expensesOn: async (tenantId) => (await repo.getTenantSettings(tenantId)).expenses.enabled,
     hr: ruleHrFactsFrom(hrService.deps.store, repo), hrDiffs: ruleHrDiffsFrom(repo), overtimeUntil: overtimeUntilFrom(attendance.deps.store),
+    terms: ruleTermsFrom(hrService.deps.store, repo), expenseDrifts: ruleExpenseDriftsFrom(expenses.deps.store, repo), extensionRules: extensionRulesFrom(hub),
     // 決めた決まりと、人事・給与の設定の食い違いを裏で探す（第11.11.2節・第30.8.2節）。就業規則は、答えから作った案をそのまま使う（第63.18.9節）
     onDecided: (tenantId, itemId, version, text, raw) => {
       if (raw) {
