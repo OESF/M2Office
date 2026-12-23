@@ -5,6 +5,7 @@
   "type": "module",
   "description": "中小企業向け AI エージェントシステム",
   "license": "Apache-2.0",
+  "repository": "github:OESF/M2Office",
   "workspaces": [
     "packages/*"
   ],
@@ -68,6 +69,7 @@
     "eval:connection-runtime": "node --env-file-if-exists=.env scripts/eval-connection-runtime.mjs",
     "eval:memory-kinds": "node --env-file-if-exists=.env scripts/eval-memory-kinds.mjs",
     "eval:tax-questions": "node --env-file-if-exists=.env scripts/eval-tax-questions.mjs",
+    "eval:law-triage": "node --env-file-if-exists=.env scripts/eval-law-triage.mjs",
     "publish:check": "node scripts/check-publish.mjs",
     "security:check": "node scripts/check-security.mjs",
     "secrets:rotate": "node --env-file-if-exists=.env scripts/rotate-secrets.mjs",

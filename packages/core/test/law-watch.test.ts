@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { datesIn, unverifiedParts, checkLawTaxRows, TAX_RATE_TABLE, type TaxRateEntry } from '@m2office/shared';
 import {
-  feedLines, isOfficialUrl, LAW_BOOK, LAW_PAGES_PER_SOURCE, LAW_SOURCES, lastLawSlot, lawTableStates, LawWatch, lawWatchNotice, MemoryLawWatchStore, MockPageFetcher, pageLines, readRevisions,
+  feedLines, isOfficialUrl, LAW_BOOK, LAW_PAGES_PER_SOURCE, LAW_SOURCES, lastLawSlot, lawTableStates, LawWatch, MemoryLawWatchStore, MockPageFetcher, pageLines, readRevisions,
   type LawSource, type LlmProvider, type LlmRequest, type MockSite,
 } from '../src/index.js';
 
@@ -132,13 +132,13 @@ test('AI が使えない・読めないときは見た印を進めず、次の�
   assert.deepEqual([s.pending.length, s.note], [0, '']);
 });
 
-test('中を読めないページ（PDF・外のサイト）は、題名と URL を残す。外のサイトへは出ていかない', async () => {
-  const w = watcher({ [NEWS]: { body: list(item('令和8年12月18日', '通達の改正（PDF）', '/a.pdf'), item('令和8年12月17日', '外の案内', 'https://other.example/x')) } }, [PAGE]);
+test('中を読めないページ（読めない PDF・表計算・外のサイト）は、題名と URL を残す。外のサイトへは出ていかない', async () => {
+  const w = watcher({ [NEWS]: { body: list(item('令和8年12月18日', '通達の改正（PDF）', '/a.pdf'), item('令和8年12月16日', '保険料額表（Excel）', '/b.xlsx'), item('令和8年12月17日', '外の案内', 'https://other.example/x')) }, 'https://www.nta.go.jp/a.pdf': { body: '', contentType: 'application/pdf', bytes: new Uint8Array([1, 2, 3]) } }, [PAGE]);
   await w.watch.run('manual', 'op');
   const rows = await w.store.changes();
-  assert.deepEqual(rows.map((c) => c.kind), ['unread', 'unread']);
+  assert.deepEqual(rows.map((c) => c.kind), ['unread', 'unread', 'unread']);
   assert.ok(rows.some((c) => c.url.endsWith('/a.pdf') && c.title.includes('通達の改正')));
-  assert.ok(!w.fetcher.requested.some((u) => u.includes('other.example') || u.endsWith('.pdf')));
+  assert.ok(!w.fetcher.requested.some((u) => u.includes('other.example') || u.endsWith('.xlsx')));
 });
 
 test('読めなかった見る先は、続けた回数とわけを残す。robots.txt の断りに従う', async () => {
@@ -237,18 +237,4 @@ test('法令の表: 時期の 45 日前から更新待ち、過ぎたら遅れ�
   const planned: TaxRateEntry[] = [{ id: 'x', category: 'food', rate: 1, from: '2027-04-01', planned: true }];
   assert.equal(at('2027-01-10', planned).get('消費税の税率（軽減（飲食料品） 1%）'), undefined);
   assert.equal([...at('2027-04-02', planned).values()].find((t) => t.label.includes('1%'))!.state, 'late');
-});
-
-test('知らせ: 新しい変更・施行日の近い未処理・続けて読めない先・更新待ちの表。何も無ければ出さない', async () => {
-  const w = watcher({ [NEWS]: { body: list(item('令和8年12月18日', '税率の引下げ')) }, [DETAIL]: { body: detail } }, [PAGE]);
-  await w.watch.run('manual', 'op');
-  const open = await w.store.changes();
-  const sources = await w.watch.sourceStates();
-  const base = { fresh: [], open, sources, tables: [], today: '2026-12-21' };
-  assert.equal(lawWatchNotice(base), null);
-  assert.match(lawWatchNotice({ ...base, fresh: open })!.body, /新しく見つけた変更（1 件）\n・飲食料品/);
-  assert.match(lawWatchNotice({ ...base, today: '2027-03-10' })!.body, /まだ手を付けていない変更/);
-  assert.equal(lawWatchNotice({ ...base, today: '2027-03-10', freshOnly: true }), null);
-  assert.equal(lawWatchNotice({ ...base, sources: [{ ...sources[0]!, fails: 1 }] }), null);
-  assert.match(lawWatchNotice({ ...base, sources: [{ ...sources[0]!, fails: 2, error: '503' }] })!.body, /続けて読めない見る先/);
 });

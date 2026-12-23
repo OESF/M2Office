@@ -20,16 +20,21 @@ export interface FetchedPage {
   status: number;
   contentType: string;
   text: string;
+  /** 中身（`pdf` のときだけ。`text` は空）。 */
+  bytes?: Uint8Array;
 }
+
+/** 受け取る種類。 */
+export type PageAccept = 'html' | 'text' | 'data' | 'law' | 'pdf';
 
 /** ページを読む口。 */
 export interface PageFetcher {
   /**
    * ページを読む。届かなければ例外（{@link FetchError}）。
    *
-   * @param accept 受け取る種類（`html` は HTML と文字、`text` は文字だけ。robots.txt は `text`。`data` は JSON と XML（法令の API と新着の RSS））
+   * @param accept 受け取る種類（`html` は HTML と文字、`text` は文字だけ。robots.txt は `text`。`data` は JSON と XML（法令の API と新着の RSS）。`law` は法令の本文の XML、`pdf` は公式の資料の PDF で、どちらも大きいものを許す）
    */
-  get(url: string, accept: 'html' | 'text' | 'data'): Promise<FetchedPage>;
+  get(url: string, accept: PageAccept): Promise<FetchedPage>;
   /** ページの間を空ける時間（ミリ秒）。見本の口は 0。 */
   readonly delayMs: number;
 }
@@ -37,10 +42,17 @@ export interface PageFetcher {
 /** 読めなかった（届かない・断られた・大きすぎる・社内のアドレス）。 */
 export class FetchError extends Error {}
 
-/** 読む上限の大きさ（バイト）。 */
-const MAX_BYTES = 2 * 1024 * 1024;
+/** 読む上限の大きさ（バイト）。法令の本文は、いちばん長い租税特別措置法で 14 MB ある（2026-12-23 に確かめた）。 */
+const MAX_BYTES: Record<PageAccept, number> = { html: 2 * 1024 * 1024, text: 2 * 1024 * 1024, data: 2 * 1024 * 1024, law: 48 * 1024 * 1024, pdf: 20 * 1024 * 1024 };
 /** 読む時間の上限。 */
 const TIMEOUT_MS = 15_000;
+const TIMEOUT_LARGE_MS = 60_000;
+const ACCEPT: Record<PageAccept, string> = {
+  html: 'text/html,application/xhtml+xml;q=0.9,text/plain;q=0.5', text: 'text/plain', data: 'application/json,application/xml,text/xml;q=0.9', law: 'application/xml,text/xml;q=0.9', pdf: 'application/pdf',
+};
+/** 受け取ってよい種類か。 */
+const okType = (accept: PageAccept, type: string): boolean => (accept === 'data' ? /json|xml/i.test(type) : accept === 'law' ? /xml/i.test(type) : accept === 'pdf' ? /pdf|octet-stream/i.test(type)
+  : accept === 'html' ? /text\/html|application\/xhtml|text\/plain/i.test(type) || !type : /text\/plain/i.test(type) || !type);
 /** 転送の上限。 */
 const MAX_REDIRECTS = 3;
 
@@ -119,7 +131,7 @@ export class HttpPageFetcher implements PageFetcher {
     this.delayMs = delayMs;
   }
 
-  async get(url: string, accept: 'html' | 'text' | 'data'): Promise<FetchedPage> {
+  async get(url: string, accept: PageAccept): Promise<FetchedPage> {
     let current = url;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
       const checked = checkUrl(current);
@@ -129,18 +141,18 @@ export class HttpPageFetcher implements PageFetcher {
         current = new URL(res.location, checked).toString();
         continue;
       }
-      return { url: checked.toString(), status: res.status, contentType: res.contentType, text: res.text };
+      return { url: checked.toString(), status: res.status, contentType: res.contentType, text: res.text, ...(res.bytes ? { bytes: res.bytes } : {}) };
     }
     throw new FetchError('転送が多すぎます');
   }
 
-  private once(u: URL, accept: 'html' | 'text' | 'data'): Promise<{ status: number; contentType: string; text: string; location: string | null }> {
+  private once(u: URL, accept: PageAccept): Promise<{ status: number; contentType: string; text: string; location: string | null; bytes?: Uint8Array }> {
     return new Promise((resolve, reject) => {
       const req = (u.protocol === 'https:' ? httpsRequest : httpRequest)(u, {
-        method: 'GET', lookup: guardedLookup, timeout: TIMEOUT_MS,
+        method: 'GET', lookup: guardedLookup, timeout: accept === 'law' || accept === 'pdf' ? TIMEOUT_LARGE_MS : TIMEOUT_MS,
         headers: {
           'user-agent': this.userAgent,
-          accept: accept === 'html' ? 'text/html,application/xhtml+xml;q=0.9,text/plain;q=0.5' : accept === 'data' ? 'application/json,application/xml,text/xml;q=0.9' : 'text/plain',
+          accept: ACCEPT[accept],
           'accept-encoding': 'gzip, deflate, br',
           'accept-language': 'ja,en;q=0.5',
         },
@@ -152,10 +164,9 @@ export class HttpPageFetcher implements PageFetcher {
           res.resume();
           return resolve({ status, contentType, text: '', location });
         }
-        const okType = accept === 'data' ? /json|xml/i.test(contentType) : accept === 'html' ? /text\/html|application\/xhtml|text\/plain/i.test(contentType) || !contentType : /text\/plain/i.test(contentType) || !contentType;
-        if (!okType) {
+        if (!okType(accept, contentType)) {
           res.resume();
-          return reject(new FetchError(accept === 'data' ? 'データの形ではありません' : 'HTML のページではありません'));
+          return reject(new FetchError(accept === 'data' || accept === 'law' ? 'データの形ではありません' : accept === 'pdf' ? 'PDF ではありません' : 'HTML のページではありません'));
         }
         const enc = String(res.headers['content-encoding'] ?? '').toLowerCase();
         const stream = enc === 'gzip' ? res.pipe(createGunzip()) : enc === 'br' ? res.pipe(createBrotliDecompress()) : enc === 'deflate' ? res.pipe(createInflate()) : res;
@@ -163,14 +174,17 @@ export class HttpPageFetcher implements PageFetcher {
         let size = 0;
         stream.on('data', (c: Buffer) => {
           size += c.length;
-          if (size > MAX_BYTES) {
+          if (size > MAX_BYTES[accept]) {
             req.destroy();
             reject(new FetchError('ページが大きすぎます'));
             return;
           }
           chunks.push(c);
         });
-        stream.on('end', () => resolve({ status, contentType, text: decode(Buffer.concat(chunks), contentType), location }));
+        stream.on('end', () => {
+          const all = Buffer.concat(chunks);
+          resolve(accept === 'pdf' ? { status, contentType, text: '', location, bytes: all } : { status, contentType, text: decode(all, contentType), location });
+        });
         stream.on('error', (err) => reject(new FetchError(`読めませんでした（${err.message}）`)));
       });
       req.on('timeout', () => req.destroy(new FetchError('時間内に読めませんでした')));
@@ -193,7 +207,7 @@ function decode(buf: Buffer, contentType: string): string {
 }
 
 /** 見本の口のページ（URL ごと）。robots.txt も置ける。 */
-export type MockSite = Record<string, { status?: number; body: string; contentType?: string }>;
+export type MockSite = Record<string, { status?: number; body: string; contentType?: string; bytes?: Uint8Array }>;
 
 /**
  * 開発の見本の会社で使う、外に出ない見本の口。決まったページだけを返す。
@@ -215,7 +229,7 @@ export class MockPageFetcher implements PageFetcher {
     const page = this.pages[key];
     if (!page) return { url: key, status: 404, contentType: 'text/html', text: '' };
     if (page.status && page.status >= 500) return { url: key, status: page.status, contentType: 'text/html', text: '' };
-    return { url: key, status: page.status ?? 200, contentType: page.contentType ?? 'text/html; charset=utf-8', text: page.body };
+    return { url: key, status: page.status ?? 200, contentType: page.contentType ?? 'text/html; charset=utf-8', text: page.body, ...(page.bytes ? { bytes: page.bytes } : {}) };
   }
 }
 

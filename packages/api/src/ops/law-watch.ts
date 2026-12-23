@@ -7,7 +7,7 @@
 
 import { readFileSync } from 'node:fs';
 import {
-  appPath, crawlerUserAgent, defaultGeminiModels, HttpPageFetcher, jstMonth, LAW_BOOK, lawTableStates, LawWatch, lawWatchNotice, OpenAiCompatibleProvider, settleLlm,
+  appPath, crawlerUserAgent, defaultGeminiModels, HttpPageFetcher, jstMonth, LAW_BOOK, lawTableStates, LawWatch, digestMonth, isUrgent, lawMonthlyNotice, lawUrgentNotice, OpenAiCompatibleProvider, settleLlm,
   type LawWatchStore, type LlmProvider, type Logger, type OpsStore, type SecretBox,
 } from '@m2office/core';
 import { TAX_RATE_TABLE } from '@m2office/shared';
@@ -15,9 +15,12 @@ import { TAX_RATE_TABLE } from '@m2office/shared';
 /** 見回りの時刻かを確かめる間隔（15 分）。 */
 export const LAW_WATCH_INTERVAL_MS = 15 * 60_000;
 
-/** 名乗りに付ける、この M2Office の版（読めなければ空）。 */
-function appVersion(): string {
-  try { return String((JSON.parse(readFileSync(appPath('package.json'), 'utf8')) as { version?: unknown }).version ?? ''); } catch { return ''; }
+/** この M2Office の版と、ソースの置き場（読めなければ空）。 */
+export function appPackage(): { version: string; repository: string } {
+  try {
+    const p = JSON.parse(readFileSync(appPath('package.json'), 'utf8')) as { version?: unknown; repository?: unknown };
+    return { version: String(p.version ?? ''), repository: typeof p.repository === 'string' ? p.repository : '' };
+  } catch { return { version: '', repository: '' }; }
 }
 
 /** 組み立てに要るもの。 */
@@ -51,7 +54,10 @@ export function opsLawWatch(o: OpsLawWatchOptions): LawWatch {
     return { llm: cached.llm };
   };
   // 相手のサイトに負荷をかけないよう、1 本ずつ 2 秒空けて読む
-  return new LawWatch({ store: o.lawStore, fetcher: new HttpPageFetcher(crawlerUserAgent(appVersion(), o.env['CRAWLER_CONTACT_URL']), 2_000), ai, logger: o.log });
+  return new LawWatch({
+    book: LAW_BOOK, tables: (today) => opsLawTables(o.store, today), ai, logger: o.log, store: o.lawStore,
+    fetcher: new HttpPageFetcher(crawlerUserAgent(appPackage().version, o.env['CRAWLER_CONTACT_URL']), 2_000),
+  });
 }
 
 /** 法令の表の様子（税率の表は運営の表、無ければ同梱の表）。 */
@@ -60,25 +66,42 @@ export async function opsLawTables(store: Pick<OpsStore, 'listTaxRates'>, today:
   return lawTableStates(LAW_BOOK, rows.length ? rows : TAX_RATE_TABLE, today);
 }
 
+/** 知らせと画面に使う、いまの様子を集める。 */
+export async function lawSituation(watch: LawWatch, lawStore: LawWatchStore, store: Pick<OpsStore, 'listTaxRates'>, today: string) {
+  const [waiting, sources, tables, next] = await Promise.all([lawStore.waiting(), watch.sourceStates(), opsLawTables(store, today), watch.nextTables()]);
+  return { waiting, sources, tables, next, today };
+}
+
 /**
- * 見回りの後に、運営者へ知らせる（第59.7節）。送り先は、警戒の知らせと同じ運営者の受け口。
+ * 見回りの後に、運営者へ知らせる（第59.12.6節）。送り先は、警戒の知らせと同じ運営者の受け口。
  *
- * 新しい変更は見つけた回に、残りの催促は月曜だけに知らせる（12 月と 3 月は毎日見回るため）。
+ * 月のまとめは、その月の最初の月曜を過ぎた最初の見回りの後に 1 度。急ぐものは、見つけた回に 1 度と、毎週月曜。
  *
- * @param send 送る（失敗なら投げる。知らせた印は付けず、次の見回りの後にもう一度送る）
+ * @param send 送る（失敗なら投げる。送った印は付けず、次の見回りの後にもう一度送る）
+ * @returns 送ったか
  * @remarks 危険度: 外へ送る。送り先は運営者が `setup.sh` で決めた先だけで、中身は公の制度の話だけ（会社のデータを含まない）
  */
 export async function notifyLawWatch(watch: LawWatch, lawStore: LawWatchStore, store: Pick<OpsStore, 'listTaxRates'>, send: (t: { title: string; body: string }) => Promise<void>, now = new Date()): Promise<boolean> {
   const jst = new Date(now.getTime() + 9 * 3_600_000);
   const today = jst.toISOString().slice(0, 10);
-  const fresh = await lawStore.unnotified();
-  const text = lawWatchNotice({
-    fresh, open: (await lawStore.changes()).filter((c) => c.status === 'open'), sources: await watch.sourceStates(), tables: await opsLawTables(store, today), today, freshOnly: jst.getUTCDay() !== 1,
-  });
-  if (!text) return false;
-  await send(text);
-  await lawStore.markNotified(fresh.map((c) => c.id));
-  return true;
+  const s = await lawSituation(watch, lawStore, store, today);
+  const all = await lawStore.unnotified();
+  const fresh = all.filter((c) => isUrgent(c, today));
+  const month = digestMonth(now);
+  // まとめを送る回は、急ぐものもまとめの先頭に入れて 1 通にする
+  const digest = month && !(await lawStore.digestSent(month)) ? month : null;
+  if (digest) {
+    const since = now.getTime() - 31 * 86_400_000;
+    const cleared = (await lawStore.changes(1_000)).filter((c) => c.status === 'auto' && !!c.handledAt && Date.parse(c.handledAt) >= since);
+    const text = lawMonthlyNotice({ ...s, month: digest, cleared, lastRun: await lawStore.lastRun() });
+    await send(text);
+    await lawStore.saveDigest(digest, text.body);
+  }
+  const urgent = digest ? null : lawUrgentNotice(s, jst.getUTCDay() === 1 ? null : new Set(fresh.map((c) => c.id)));
+  if (urgent) await send(urgent);
+  // 急がないものにも印を付ける（月のまとめと、施行日が近づいたときの毎週月曜の知らせに載る）
+  await lawStore.markNotified(all.map((c) => c.id));
+  return !!digest || !!urgent;
 }
 
 /** 定時の見回りを動かすか。本番では動かし、開発では `M2O_LAW_WATCH=on` のときだけ（開発の機械から外のサイトを読み続けないため）。 */

@@ -2,7 +2,7 @@
  * @file 制度の見張りの運営の API（仕様書 第59.4節〜第59.7節）の確かめ。
  *
  * 処理できるのは運営管理者だけ、公式のページと見比べた印が無ければ表に入れない、案の段階は「予定」で入れる、
- * 知らせは新しいものを見つけた回と月曜だけ、を見る。
+ * 開発に回す・まとめて片付ける・知らせ（急ぐものと月のまとめ）、を見る。
  */
 
 import { test } from 'node:test';
@@ -51,7 +51,7 @@ test('制度の見張り: 見るのは監視のロールもできる。動かす
   assert.equal(got.status, 200);
   assert.deepEqual(got.body.changes[0]!.taxCheck.map((x) => x.state), ['new']);
   assert.ok(got.body.tables.length >= 8);
-  for (const p of ['/run', '/changes/c1/status', '/changes/c1/reflect']) assert.equal((await s.mon(p, { status: 'done', checked: true })).status, 403);
+  for (const p of ['/run', '/sweep', '/changes/c1/status', '/changes/c1/reflect']) assert.equal((await s.mon(p, { status: 'done', checked: true })).status, 403);
   assert.equal((await s.admin('/run', {})).status, 202);
   await s.watch.settled();
   assert.ok(s.audits.includes('law.watch_run'));
@@ -96,22 +96,57 @@ test('関係なしにはわけが要る。戻せる', async () => {
   assert.equal((await s.lawStore.change('c1'))!.handledBy, '');
 });
 
-test('知らせ: 新しい変更は 1 度だけ。送れなければ次に送り直す。催促は月曜だけ', async () => {
+test('開発に回す: 指示文が付き、「対応待ち」に残る。直す前に「対応した」にするときは、わけが要る', async () => {
   const s = await setup();
-  await s.lawStore.addChange(change('c1', { from: '2027-01-01' }));
-  const sent: string[] = [];
-  const send = async (t: { body: string }) => { sent.push(t.body); };
-  const fri = new Date('2026-12-18T00:00:00Z');
-  await assert.rejects(notifyLawWatch(s.watch, s.lawStore, s.store, async () => { throw new Error('届かない'); }, fri));
-  assert.equal(await notifyLawWatch(s.watch, s.lawStore, s.store, send, fri), true);
-  assert.match(sent[0]!, /新しく見つけた変更（1 件）/);
-  assert.ok(!sent[0]!.includes('更新待ち'));
-  assert.equal(await notifyLawWatch(s.watch, s.lawStore, s.store, send, fri), false);
-  assert.equal(await notifyLawWatch(s.watch, s.lawStore, s.store, send, new Date('2026-12-21T00:00:00Z')), true);
-  assert.match(sent[1]!, /まだ手を付けていない変更（1 件）/);
-  // 表を足すたびに直さずに済むよう、どの表も古くなっている遠い先の月曜で確かめる
-  assert.equal(await notifyLawWatch(s.watch, s.lawStore, s.store, send, new Date('2040-01-02T00:00:00Z')), true);
-  assert.match(sent[2]!, /更新待ちの法令の表[^]*源泉徴収税額表/);
+  await s.lawStore.addChange(change('c1')); await s.lawStore.addChange(change('n1', { kind: 'notice', taxRows: [] }));
+  const view = async () => (await s.admin('')).body.changes as unknown as { id: string; code: string; status: string; dev: { text: string; issueUrl: string | null } | null }[];
+  const c1 = (await view()).find((c) => c.id === 'c1')!;
+  assert.ok(c1.dev!.text.includes(c1.code) && c1.dev!.text.includes('第15.1.1節'));
+  assert.match(c1.dev!.issueUrl!, /^https:\/\/github\.com\/[^/]+\/[^/]+\/issues\/new\?/);
+  assert.equal((await s.admin('/changes/c1/status', { status: 'done' })).status, 400, '数の変更');
+  assert.equal((await s.admin('/changes/n1/status', { status: 'done' })).status, 200, '知らせるだけは、読んだだけでよい');
+  assert.equal((await view()).find((c) => c.id === 'n1')!.dev, null);
+  assert.equal((await s.admin('/changes/c1/status', { status: 'dev' })).status, 200);
+  assert.equal((await view()).find((c) => c.id === 'c1')!.status, 'dev');
+  assert.equal((await s.admin('/changes/c1/status', { status: 'done', note: ' ' })).status, 400);
+  assert.equal((await s.admin('/changes/c1/status', { status: 'done', note: '計算に影響しない' })).status, 200);
+  assert.equal((await s.admin('/changes/none/status', { status: 'dev' })).status, 404);
+});
+
+test('まとめて片付ける: 画面に出ていて、片付けてよいと決まったものだけ。ほかは残す', async () => {
+  const s = await setup();
+  const t = { verdict: 'unrelated' as const, why: '港の名前だけ', quote: 'x', areas: [], readAll: true, articles: [], clear: true, hold: '' };
+  for (const id of ['a', 'b', 'c', 'd']) await s.lawStore.addChange(change(id, { kind: 'law', taxRows: [] }));
+  await s.lawStore.saveTriage('a', t); await s.lawStore.saveTriage('b', { ...t, clear: false, hold: '全部は読めませんでした' }); await s.lawStore.saveTriage('d', t);
+  const r = await s.admin('/sweep', { ids: ['a', 'b', 'c'] });
+  assert.equal((r.body as unknown as { count: number }).count, 1);
+  assert.deepEqual(await Promise.all(['a', 'b', 'c', 'd'].map(async (id) => (await s.lawStore.change(id))!.status)), ['auto', 'open', 'open', 'open']);
+  assert.equal((await s.lawStore.change('a'))!.statusNote, '港の名前だけ');
+  assert.ok(s.audits.includes('law.watch_sweep'));
+  assert.equal(((await s.admin('/sweep', {})).body as unknown as { count: number }).count, 0);
+});
+
+test('知らせ: 月のまとめは月に 1 度。急ぐものは見つけた回と毎週月曜。送れなければ次に送り直す', async () => {
+  const s = await setup();
+  const sent: { title: string; body: string }[] = [];
+  const send = async (t: { title: string; body: string }) => { sent.push(t); };
+  const at = (day: string) => notifyLawWatch(s.watch, s.lawStore, s.store, send, new Date(`${day}T00:00:00Z`));
+  await assert.rejects(notifyLawWatch(s.watch, s.lawStore, s.store, async () => { throw new Error('届かない'); }, new Date('2026-12-18T00:00:00Z')));
+  assert.equal(await at('2026-12-18'), true);
+  assert.match(sent[0]!.title, /2026 年 12 月のまとめ/);
+  assert.equal(await at('2026-12-18'), false);
+  // 急がないものは、見つけた回には知らせない
+  await s.lawStore.addChange(change('far'));
+  assert.equal(await at('2026-12-22'), false);
+  await s.lawStore.addChange(change('near', { what: '控除の額が変わる', from: '2027-01-01' }));
+  assert.equal(await at('2026-12-22'), true);
+  assert.match(sent[1]!.body, /確かめるもの（1 件）\n・控除の額が変わる/);
+  assert.equal(await at('2026-12-23'), false, '同じものを毎日知らせない');
+  assert.equal(await at('2026-12-28'), true, '月曜');
+  // 表を足すたびに直さずに済むよう、どの表も古くなっている遠い先の月曜（1 月 9 日。2 日にまとめを送った後）で確かめる
+  await at('2040-01-02');
+  assert.equal(await at('2040-01-09'), true);
+  assert.match(sent.at(-1)!.body, /更新待ちの法令の表[^]*源泉徴収税額表/);
 });
 
 test('運営の AI: 鍵が無い・上限に達した・復号できないときは、わけを残して使わない', async () => {

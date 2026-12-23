@@ -17,10 +17,10 @@ import { runtimeEnvironment, sampleDays, inferenceText, localLlmFromEnv, deploym
   type SystemLogLine, packExtension, ToolRegistry, BUILTIN_TOOLS, checkCrewSubmission, crewFlagLines,
   lastLawSlot, type LawWatch, type LawWatchStore,
   type Logger, type Operator, type OperatorRole, type OpsAction, type OpsSession, type OpsStore,
-  partsCiting,
+  isUrgent, lawAhead, lawInstruction, lawIssueUrl, partsCiting, partsCitingArticles,
 } from '@m2office/core';
 import { TAX_CATEGORY_LABELS, TAX_RATE_TABLE, checkLawTaxRows, checkTaxTable, type TaxCategory, type TaxRateEntry } from '@m2office/shared';
-import { opsLawTables } from './law-watch.js';
+import { appPackage, lawSituation } from './law-watch.js';
 import { ChallengeStore, fromB64, realWebAuthn, toB64, type WebAuthnFns } from './passkey.js';
 import { HandoffStore } from '../auth/handoff.js';
 import { OAuthStateStore } from '../auth/oauth-state.js';
@@ -758,9 +758,20 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
     const w = deps.lawWatch;
     if (!w) return noWatch(c);
     const table = (await taxRows()).rows;
-    const [changes, sources, tables, lastRun] = await Promise.all([w.store.changes(), w.watch.sourceStates(), opsLawTables(store, jstToday()), w.store.lastRun()]);
+    const today = jstToday();
+    const [changes, now, lastRun] = await Promise.all([w.store.changes(), lawSituation(w.watch, w.store, store, today), w.store.lastRun()]);
+    const { repository } = appPackage();
+    const { sources, tables, next } = now;
     return c.json({
-      changes: changes.map((x) => ({ ...x, taxCheck: checkLawTaxRows(x.taxRows, table), ruleParts: partsCiting(x) })), sources, tables, lastRun,
+      changes: changes.map((x) => {
+        const parts = x.triage?.readAll && x.triage.articles.length ? partsCitingArticles(x.triage.articles) : partsCiting(x);
+        const waits = x.status === 'open' || x.status === 'dev';
+        return {
+          ...x, taxCheck: checkLawTaxRows(x.taxRows, table), ruleParts: parts, urgent: waits && isUrgent(x, today),
+          dev: waits ? { text: lawInstruction(x, { table: x.sourceId.startsWith('next:'), parts }), issueUrl: lawIssueUrl(repository, x) } : null,
+        };
+      }),
+      sources, tables, next, ahead: lawAhead(now), lastRun,
       scheduled: w.scheduled, running: !!lastRun && !lastRun.finishedAt && Date.now() - Date.parse(lastRun.startedAt) < 2 * 3_600_000, lastSlot: lastLawSlot(new Date()).toISOString(),
     });
   });
@@ -769,24 +780,42 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
     const w = deps.lawWatch;
     if (!w) return noWatch(c);
     const op = c.get('operator');
-    if (!(await w.watch.start(op.id))) return c.json({ error: 'いま見回っています。終わるまで 10 分ほどお待ちください' }, 409);
+    if (!(await w.watch.start(op.id))) return c.json({ error: 'いま見回っています。終わるまでお待ちください（変更が多いときは 30 分ほどかかります）' }, 409);
     await store.audit(op.id, 'law.watch_run', 'law', 'watch');
     return c.json({ ok: true }, 202);
   });
-  /** 見つけた変更を処理する。`done` 対応した・`ignored` 関係なし（わけが要る）・`open` 戻す。 */
+  /** 見つけた変更を処理する。`dev` 開発に回す・`done` 対応した（数と作りの変更、開発に回したものは、わけが要る）・`ignored` 関係なし（わけが要る）・`open` 戻す。 */
   app.post('/v1/ops/law-watch/changes/:id/status', async (c) => {
     if (!can(c, 'settings.manage')) return denied(c);
     const w = deps.lawWatch;
     if (!w) return noWatch(c);
     const b = await c.req.json<{ status?: unknown; note?: unknown }>().catch(() => ({} as { status?: unknown; note?: unknown }));
-    const status = (['done', 'ignored', 'open'] as const).find((s) => s === b.status);
+    const status = (['dev', 'done', 'ignored', 'open'] as const).find((s) => s === b.status);
     if (!status) return c.json({ error: '状態を選んでください' }, 400);
     const note = typeof b.note === 'string' ? b.note.trim().slice(0, 300) : '';
     if (status === 'ignored' && !note) return c.json({ error: '関係なしとしたわけを書いてください' }, 400);
+    const change = await w.store.change(c.req.param('id'));
+    if (!change) return c.json({ error: '見つかりません' }, 404);
+    // 印だけで催促が止まり、直っていないことを忘れるのを防ぐ（第59.12.1節）
+    if (status === 'done' && !note && (change.status === 'dev' || change.kind === 'numbers' || change.kind === 'build')) return c.json({ error: '何で対応したかを書いてください（直した版が入れば、自動で「対応した」になります）' }, 400);
     const op = c.get('operator');
     if (!(await w.store.setStatus(c.req.param('id'), status, note, op.displayName || op.email))) return c.json({ error: '見つかりません' }, 404);
     await store.audit(op.id, 'law.watch_change', 'law', c.req.param('id'), { status, note });
     return c.json({ ok: true });
+  });
+  /** AI が関わらないと見立て、プログラムも片付けてよいとしたものを、まとめて片付ける（第59.12.2節）。 */
+  app.post('/v1/ops/law-watch/sweep', async (c) => {
+    if (!can(c, 'settings.manage')) return denied(c);
+    const w = deps.lawWatch;
+    if (!w) return noWatch(c);
+    const b = await c.req.json<{ ids?: unknown }>().catch(() => ({} as { ids?: unknown }));
+    const ids = new Set(Array.isArray(b.ids) ? b.ids.filter((x): x is string => typeof x === 'string') : []);
+    const op = c.get('operator');
+    // 画面に出ていたものだけを片付ける（開いてから増えたものを、見ないまま片付けないため）
+    const rows = (await w.store.waiting()).filter((x) => x.status === 'open' && x.triage?.clear && ids.has(x.id));
+    for (const x of rows) await w.store.setStatus(x.id, 'auto', x.triage!.why, `AI（${op.displayName || op.email} が確認）`);
+    await store.audit(op.id, 'law.watch_sweep', 'law', 'watch', { count: rows.length, codes: rows.map((x) => x.code) });
+    return c.json({ count: rows.length });
   });
   /**
    * 消費税の税率の案を、税率の表に入れる。公式のページと見比べた印（`checked`）が要る。

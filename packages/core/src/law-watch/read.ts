@@ -30,12 +30,13 @@ export interface ReadChange {
 /** 1 回に AI へ渡す行の数。 */
 export const PICK_CHUNK = 60;
 
-const AREAS = Object.keys(LAW_AREA_LABELS) as LawArea[];
+/** 関わるところの並び。 */
+export const AREAS = Object.keys(LAW_AREA_LABELS) as LawArea[];
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 const day = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) ? v : null);
 
 /** JSON で答えさせる。形が崩れていれば例外（見落としにしないため、呼ぶ側が「読めなかった」として次の回に回す）。 */
-async function askJson(llm: LlmProvider, tier: 'fast' | 'standard', system: string, user: string): Promise<Record<string, unknown>> {
+export async function askJson(llm: LlmProvider, tier: 'fast' | 'standard', system: string, user: string): Promise<Record<string, unknown>> {
   const res = await llm.complete({ tier, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] });
   const a = res.text.indexOf('{');
   const b = res.text.lastIndexOf('}');

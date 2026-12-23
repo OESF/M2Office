@@ -33,8 +33,42 @@ export const LAW_AREA_LABELS = {
 /** 関わるところ。 */
 export type LawArea = keyof typeof LAW_AREA_LABELS;
 
-/** 見つけた変更の状態。 */
-export type LawChangeStatus = 'open' | 'done' | 'ignored';
+/**
+ * 見つけた変更の状態（第59.12.1節）。`open` 確かめる・`dev` 対応待ち（開発に回した）・`done` 対応した・
+ * `auto` AI が片付けた・`ignored` 運営者が関係なしとした。
+ */
+export type LawChangeStatus = 'open' | 'dev' | 'done' | 'auto' | 'ignored';
+
+/** 状態の呼び方。 */
+export const LAW_STATUS_LABELS: Record<LawChangeStatus, string> = { open: '確かめる', dev: '対応待ち', done: '対応した', auto: 'AI が片付けた', ignored: '関係なし' };
+
+/** 改正で変わった条 1 つ。 */
+export interface LawArticleChange {
+  /** 法令の名前。 */
+  law: string;
+  /** 条の呼び方（「第32条の2」「別表第一」「附則（令和八年…）」）。 */
+  article: string;
+  change: 'new' | 'changed' | 'deleted';
+}
+
+/** AI の見立て（第59.12.2節）。計算には使わない。 */
+export interface LawTriage {
+  verdict: 'relevant' | 'unrelated' | 'unsure';
+  /** わけ（2 行まで）。 */
+  why: string;
+  /** 根拠の抜き書き（元の文にあることを確かめたもの。確かめられなければ空）。 */
+  quote: string;
+  /** 関わるところ（AI の見立て。開発に渡す指示文に使う）。 */
+  areas: LawArea[];
+  /** 変わった条（法令の改正だけ）。 */
+  articles: LawArticleChange[];
+  /** 読むものを終わりまで読めたか。 */
+  readAll: boolean;
+  /** 片付けてよいと、プログラムが確かめたか（AI の答えだけでは決めない）。 */
+  clear: boolean;
+  /** 片付けられないわけ（`clear` なら空）。 */
+  hold: string;
+}
 
 /** 消費税の税率の表に入れる行の案。 */
 export type LawTaxRow = Pick<TaxRateEntry, 'category' | 'rate' | 'from' | 'to'>;
@@ -42,6 +76,8 @@ export type LawTaxRow = Pick<TaxRateEntry, 'category' | 'rate' | 'from' | 'to'>;
 /** 見つけた変更 1 件（第59.4節）。 */
 export interface LawWatchChange {
   id: string;
+  /** 変更の番号（見つけた所と中身から決まる。直した版との照らし合わせに使う。第59.12.3節）。 */
+  code: string;
   sourceId: string;
   kind: LawChangeKind;
   /** 元のページの題名か、改正する法律の名前。 */
@@ -65,6 +101,8 @@ export interface LawWatchChange {
   unverified: string[];
   /** 同じ変更を伝えるほかのページ。 */
   also: { title: string; url: string }[];
+  /** AI の見立て。まだ読んでいなければ `null`。 */
+  triage: LawTriage | null;
   status: LawChangeStatus;
   statusNote: string;
   handledBy: string;
@@ -102,6 +140,8 @@ export interface LawRun {
 
 /** 法令の表 1 つの様子（第59.7節「時期の 45 日前」）。`soon` 時期が近い・`late` 時期を過ぎた。 */
 export interface LawTableState {
+  /** 表の印（`withholding` など。税率は `tax:` で始まる）。 */
+  id: string;
   label: string;
   version: string;
   /** いまの版の効き始め。 */
@@ -111,6 +151,20 @@ export interface LawTableState {
   state: 'ok' | 'soon' | 'late';
   /** 次の版が要る日（`ok` なら `null`）。 */
   dueOn: string | null;
+}
+
+/**
+ * 毎年変わる表の、次の版の様子（第59.12.4節）。`found` 公開済み・`missing` 見つからない（公開の前か、置き場が変わった）・
+ * `unreadable` 読めない・`unchecked` まだ見ていない。
+ */
+export interface LawNextTable {
+  id: string;
+  label: string;
+  dueOn: string;
+  state: 'found' | 'missing' | 'unreadable' | 'unchecked';
+  url: string;
+  checkedAt: string | null;
+  error: string;
 }
 
 const ERAS: Record<string, number> = { 令和: 2018, 平成: 1988, 昭和: 1925 };

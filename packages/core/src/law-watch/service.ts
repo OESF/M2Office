@@ -4,25 +4,37 @@
  * 法律と政令は e-Gov の版の印で、AI を使わずに気づく。お知らせのページは、変わった行だけを AI が読み分ける。
  * AI が使えないときや読めなかったときは、見た印を進めず、次の回にもう一度読む（黙って見落とさないため）。
  * 法令の表は書き換えない。反映するのは、公式のページと見比べた運営者だけ。
+ *
+ * 見回りの終わりに、毎年変わる表の次の版を見に行き、直した版が入ったものを「対応した」にし、見つけた変更を仕分ける（第59.12節）。
  */
 
 import { randomUUID } from 'node:crypto';
-import { type LawRun, type LawSourceState, type LawTableState, type LawWatchChange } from '@m2office/shared';
-import { FetchError, type PageFetcher } from '../competitors/fetcher.js';
+import type { LawArticleChange, LawNextTable, LawRun, LawSourceState, LawTableState, LawWatchChange } from '@m2office/shared';
+import { partsCiting, partsCitingArticles } from '../company-rules/citing.js';
+import { FetchError, type PageAccept, type PageFetcher } from '../competitors/fetcher.js';
 import { pageLines, readHtml, type PageLine } from '../competitors/html.js';
 import { RobotsCache } from '../competitors/robots.js';
+import { extractPdfText } from '../files/pdf.js';
+import type { LawBook } from '../hr/law/types.js';
+import { materialChars } from '../llm/material.js';
 import { costJpy } from '../llm/models.js';
 import type { LlmProvider } from '../llm/provider.js';
 import type { Logger } from '../log/logger.js';
 import { feedLines, lineMark, publishedDay, readRevisions, type LawRevision } from './feeds.js';
+import { handledBy, tableKey, type HandledLawChange } from './handled.js';
+import { nextDues } from './next-tables.js';
 import { pickLines, readChanges } from './read.js';
+import { amendmentDiff } from './revision-diff.js';
 import { isOfficialUrl, LAW_SOURCES, type LawSource } from './sources.js';
 import type { LawSourceRecord, LawWatchStore } from './store.js';
+import { judgeLawText, LAW_TRIAGE_AUTO, triageOf, type LawVerdict } from './triage.js';
 
 /** 初めて見るとき、何日前までの発表を新しいものとして扱うか（それより前は、もう見たことにする）。 */
 export const LAW_FIRST_DAYS = 60;
 /** 1 つの見る先で、1 回に中を読むページの上限。超えた分は次の回に読む。 */
 export const LAW_PAGES_PER_SOURCE = 10;
+/** 1 回の見回りで仕分ける件数の上限。残りは次の回に仕分ける。 */
+export const LAW_TRIAGE_PER_RUN = 60;
 /** 覚えておく行の印の上限。 */
 const SEEN_MAX = 8_000;
 
@@ -54,6 +66,14 @@ export interface LawWatchDeps {
    * 運営の AI。使えなければ、わけを返す（鍵が無い・全体の上限に達した）。見る先ごとに呼ぶ
    */
   ai: () => Promise<{ llm: LlmProvider } | { reason: string }>;
+  /** 本体の法令の表（次の版を見に行き、直した版が入ったかを見る）。無ければ、どちらもしない。 */
+  book?: LawBook;
+  /** 本体の法令の表の様子。 */
+  tables?: (today: string) => Promise<LawTableState[]>;
+  /** 「関わらない」と言い切れたものを、人が押さなくても片付けるか（既定は {@link LAW_TRIAGE_AUTO}）。 */
+  autoClear?: boolean;
+  /** 本体で直し終えた変更（自動テスト）。 */
+  handled?: HandledLawChange[];
   logger?: Pick<Logger, 'info' | 'warn'>;
   sources?: LawSource[];
   sleep?: (ms: number) => Promise<void>;
@@ -105,7 +125,7 @@ export class LawWatch {
   }
 
   private async runWith(runId: string) {
-    const ctx: RunContext = { today: jstDay(this.now()), read: 0, failed: 0, found: 0, skipped: [], tokens: 0, costJpy: 0, done: new Set() };
+    const ctx: RunContext = { today: jstDay(this.now()), read: 0, failed: 0, found: 0, skipped: [], tokens: 0, costJpy: 0, done: new Set(), laws: [], texts: new Map() };
     try {
       const records = new Map((await this.deps.store.sources()).map((r) => [r.id, r]));
       const revisions: { source: LawSource; list: LawRevision[] }[] = [];
@@ -126,6 +146,9 @@ export class LawWatch {
         await this.pause();
       }
       await this.recordLaws(revisions, ctx);
+      await this.checkNextTables(ctx);
+      await this.settle();
+      await this.triage(ctx);
     } finally {
       await this.deps.store.finishRun(runId, { read: ctx.read, failed: ctx.failed, found: ctx.found, skipped: ctx.skipped.slice(0, 200), tokens: ctx.tokens, costJpy: Math.round(ctx.costJpy * 10_000) / 10_000 });
     }
@@ -134,7 +157,7 @@ export class LawWatch {
   }
 
   /** 読んでよければ読む。読めなければ例外。 */
-  private async get(url: string, accept: 'html' | 'data') {
+  private async get(url: string, accept: PageAccept) {
     if (!(await this.robots.allows(url))) throw new FetchError('robots.txt で読むことが断られています');
     const res = await this.deps.fetcher.get(url, accept);
     if (res.status !== 200) throw new FetchError(`読めませんでした（${res.status}）`);
@@ -145,6 +168,7 @@ export class LawWatch {
   /** 法令の版を見る。初めてのときは、最近公布されたものだけを新しいものとする。 */
   private async readLaw(source: LawSource, prev: LawSourceRecord | null, out: { source: LawSource; list: LawRevision[] }[], ctx: RunContext) {
     const all = readRevisions((await this.get(source.url, 'data')).text);
+    ctx.laws.push({ source, all });
     const seen = new Set(prev?.seen ?? []);
     const floor = addDays(ctx.today, -LAW_FIRST_DAYS);
     const fresh = all.filter((r) => (seen.size > 0 ? !seen.has(r.id) : !!r.promulgatedOn && r.promulgatedOn >= floor));
@@ -226,16 +250,19 @@ export class LawWatch {
       if (ctx.done.has(key)) continue;
       if (pages >= LAW_PAGES_PER_SOURCE) { left.push(...group); note = `1 回に読むページの上限（${LAW_PAGES_PER_SOURCE}）を超えたので、残りは次の回に読みます`; continue; }
       pages += 1;
-      let page: { title: string; url: string; headline: string; text: string };
+      let page: OpenedPage;
       try {
-        page = target ? await this.openPage(target, line) : { title: source.label, url: source.open ?? res.url, headline: group.map((l) => l.text).join(' ／ '), text: lines.map((l) => l.text).join('\n') };
+        page = target ? await this.openPage(target, line) : { title: source.label, url: source.open ?? res.url, headline: group.map((l) => l.text).join(' ／ '), text: lines.map((l) => l.text).join('\n'), whole: true };
       } catch (err) {
         ctx.done.add(key);
         await this.addUnread(source, line, target ?? res.url, message(err), ctx);
         continue;
       }
       try {
-        await this.record(source, line, page, llm, ctx);
+        ctx.texts.set(page.url, page);
+        await this.record(source.id, line, page, llm, ctx);
+        // 読めた所だけで「関係がない」とせず、残りを人に見せる
+        if (!page.whole) await this.addUnread(source, line, page.url, '文字を読めないページがあります', ctx);
         ctx.done.add(key);
       } catch (err) {
         left.push(...group);
@@ -245,18 +272,27 @@ export class LawWatch {
     return keep(left, note);
   }
 
-  private async openPage(url: string, line: PageLine) {
+  /** 公式のページを開く。PDF は文字にして読む（会社のファイルを読むのと同じ部品）。 */
+  private async openPage(url: string, line: PageLine): Promise<OpenedPage> {
     if (!isOfficialUrl(url)) throw new FetchError('公式のサイトの外のページです');
-    if (/\.(pdf|xlsx?|docx?|zip|csv)$/i.test(new URL(url).pathname)) throw new FetchError('PDF などの資料です');
+    const path = new URL(url).pathname;
+    if (/\.(xlsx?|docx?|pptx?|zip|csv)$/i.test(path)) throw new FetchError('表計算などの資料です');
     await this.pause();
+    if (/\.pdf$/i.test(path)) {
+      const res = await this.get(url, 'pdf');
+      const pdf = await extractPdfText(res.bytes ?? new Uint8Array());
+      const text = pdf.pages.map((p) => p.text).join('\n');
+      if (text.length < 40) throw new FetchError('文字の入っていない PDF です');
+      return { title: line.text, url: res.url, headline: line.text, text, whole: pdf.textlessPages.length === 0 && pdf.pageCount === pdf.pages.length };
+    }
     const res = await this.get(url, 'html');
     const text = pageLines(res.text, res.url).map((l) => l.text).join('\n');
     if (text.length < 40) throw new FetchError('読める文がありません');
-    return { title: readHtml(res.text, res.url).title || line.text, url: res.url, headline: line.text, text };
+    return { title: readHtml(res.text, res.url).title || line.text, url: res.url, headline: line.text, text, whole: true };
   }
 
-  /** 1 ページの変更を取り出して残す。 */
-  private async record(source: LawSource, line: PageLine, page: { title: string; url: string; headline: string; text: string }, llm: LlmProvider, ctx: RunContext) {
+  /** 1 ページの変更を取り出して残す。 @returns 取り出した変更の数（前に見つけたものを含む） */
+  private async record(sourceId: string, line: PageLine, page: OpenedPage, llm: LlmProvider, ctx: RunContext): Promise<number> {
     const known = (await this.deps.store.changes(60)).filter((c) => c.kind !== 'unread').map((c, i) => ({ key: `k${i + 1}`, id: c.id, what: `${c.what}${c.from ? `（${c.from} から）` : ''}` }));
     const changes = await readChanges(llm, page, known.map((k) => ({ id: k.key, what: k.what })));
     if (changes.length === 0) ctx.skipped.push({ text: line.text.slice(0, 200), url: page.url });
@@ -264,11 +300,12 @@ export class LawWatch {
       const same = c.sameAs ? known.find((k) => k.key === c.sameAs) : undefined;
       if (same) { await this.deps.store.addAlso(same.id, { title: page.title.slice(0, 200), url: page.url }); continue; }
       const r = await this.deps.store.addChange({
-        id: randomUUID(), dedupeKey: `page:${page.url}:${lineMark(c.quote || c.what)}`, sourceId: source.id, kind: c.kind, title: page.title.slice(0, 300), what: c.what, quote: c.quote, url: page.url,
+        id: randomUUID(), dedupeKey: `page:${page.url}:${lineMark(c.quote || c.what)}`, sourceId, kind: c.kind, title: page.title.slice(0, 300), what: c.what, quote: c.quote, url: page.url,
         publishedOn: publishedDay(line.text, ctx.today), stage: c.stage, from: c.from, to: c.to, boundary: c.boundary, audience: c.audience, areas: c.areas, taxRows: c.taxRows, unverified: c.unverified,
       });
       if (r.added) ctx.found += 1;
     }
+    return changes.length;
   }
 
   /** 中を読めなかったページも、題名と URL を残す（人が開いて確かめる）。 */
@@ -278,6 +315,115 @@ export class LawWatch {
       quote: '', url, publishedOn: publishedDay(line.text, ctx.today), stage: null, from: null, to: null, boundary: '', audience: '', areas: [], taxRows: [], unverified: [],
     });
     if (r.added) ctx.found += 1;
+  }
+
+  /** 毎年変わる表の、次の版が公開されたかを見に行く（第59.12.4節）。見つけたら、変更として 1 度だけ並べる。 */
+  private async checkNextTables(ctx: RunContext) {
+    if (!this.deps.book) return;
+    const records = new Map((await this.deps.store.sources()).map((r) => [r.id, r]));
+    const pages = new Map<string, { text: string | null; error: string }>();
+    for (const t of nextDues(this.deps.book, ctx.today)) {
+      const id = nextId(t.id, t.dueOn);
+      const prev = records.get(id);
+      if (prev?.note === 'found') continue;
+      let page = pages.get(t.url);
+      if (!page) {
+        await this.pause();
+        page = await this.readNext(t.url);
+        pages.set(t.url, page);
+      }
+      const at = this.now().toISOString();
+      const hit = page.text === null ? null : t.match(page.text);
+      await this.deps.store.saveSource({
+        id, lastRunAt: at, lastOkAt: page.error ? prev?.lastOkAt ?? null : at, fails: page.error ? (prev?.fails ?? 0) + 1 : 0, error: page.error, seen: [], pending: [], note: page.error ? '' : hit ? 'found' : 'missing',
+      });
+      if (!hit) continue;
+      const r = await this.deps.store.addChange({
+        id: randomUUID(), dedupeKey: tableKey(t.id, t.dueOn), sourceId: id, kind: 'numbers', title: `${t.label}の次の版`, what: `${t.label}の次の版（${t.dueOn} から）が公開されています`, quote: hit, url: t.url,
+        publishedOn: null, stage: null, from: t.dueOn, to: null, boundary: '', audience: '', areas: t.areas, taxRows: [], unverified: [],
+      });
+      if (r.added) ctx.found += 1;
+    }
+  }
+
+  /** 次の版の置き場を読む。無いページ（404 と、案内のページへの転送）は、読めたが見つからないものとする。 */
+  private async readNext(url: string): Promise<{ text: string | null; error: string }> {
+    try {
+      if (!(await this.robots.allows(url))) return { text: null, error: 'robots.txt で読むことが断られています' };
+      const res = await this.deps.fetcher.get(url, 'html');
+      if (res.status === 404 || res.status === 410) return { text: null, error: '' };
+      if (res.status !== 200) return { text: null, error: `読めませんでした（${res.status}）` };
+      if (!isOfficialUrl(res.url)) return { text: null, error: '公式のサイトの外へ転送されました' };
+      return { text: `${readHtml(res.text, res.url).title}\n${pageLines(res.text, res.url).map((l) => l.text).join('\n')}`, error: '' };
+    } catch (err) {
+      return { text: null, error: message(err) };
+    }
+  }
+
+  /** 次の版の様子（画面と知らせ）。 */
+  async nextTables(): Promise<LawNextTable[]> {
+    if (!this.deps.book) return [];
+    const records = new Map((await this.deps.store.sources()).map((r) => [r.id, r]));
+    return nextDues(this.deps.book, jstDay(this.now())).map((t) => {
+      const r = records.get(nextId(t.id, t.dueOn));
+      return { id: t.id, label: t.label, dueOn: t.dueOn, state: !r ? 'unchecked' : r.error ? 'unreadable' : r.note === 'found' ? 'found' : 'missing', url: t.url, checkedAt: r?.lastRunAt ?? null, error: r?.error ?? '' };
+    });
+  }
+
+  /**
+   * 直した版がもう入っている変更を「対応した」にする（第59.12.3節）。見回りの終わりと、サーバーが動き始めたときに呼ぶ。
+   *
+   * @returns 替えた数
+   */
+  async settle(): Promise<number> {
+    const tables = (await this.deps.tables?.(jstDay(this.now()))) ?? [];
+    let n = 0;
+    for (const c of await this.deps.store.waiting()) {
+      const note = handledBy(c, tables, this.deps.handled);
+      if (note && (await this.deps.store.setStatus(c.id, 'done', note, 'M2Office'))) n += 1;
+    }
+    return n;
+  }
+
+  /** まだ見立てていない変更を、本文を読んで仕分ける（第59.12.2節）。読めなければ見立てを残さず、次の回にもう一度読む。 */
+  private async triage(ctx: RunContext) {
+    const rows = (await this.deps.store.waiting()).filter((c) => c.status === 'open' && !c.triage && (c.kind === 'law' || c.kind === 'notice' || c.kind === 'unread'));
+    for (const c of rows.slice(0, LAW_TRIAGE_PER_RUN)) {
+      const ai = await this.deps.ai();
+      if ('reason' in ai) return;
+      const llm = metered(ai.llm, ctx);
+      try {
+        let articles: LawArticleChange[] = [];
+        let verdict: LawVerdict;
+        let cited = 0;
+        if (c.kind === 'law') {
+          const law = await amendmentDiff(ctx.laws.map((l) => ({ law: l.source.label, all: l.all })), c.dedupeKey.replace(/^egov:/, ''), async (url) => { await this.pause(); return (await this.get(url, 'law')).text; });
+          if (!law) continue;
+          if (law.articles.length === 0) {
+            // 目次や様式の画像だけの改正など。比べ直しても変わらないので、見立ては付けずに人へ残す
+            await this.deps.store.saveTriage(c.id, { verdict: 'unsure', why: '改正の前と後の本文を比べましたが、変わった条を見つけられませんでした', quote: '', areas: [], articles: [], readAll: false, clear: false, hold: '' });
+            continue;
+          }
+          articles = law.articles;
+          cited = law.whole ? partsCitingArticles(articles).length : partsCiting(c).length;
+          verdict = await judgeLawText(llm, c, law.text, law.whole);
+        } else if (c.kind === 'notice') {
+          const page = ctx.texts.get(c.url) ?? await this.openPage(c.url, { text: c.title, url: c.url });
+          verdict = await judgeLawText(llm, c, page.text, page.whole);
+        } else {
+          // 前に中を読めなかったもの。PDF は読めるようになったので、読んで変更に分ける
+          const page = await this.openPage(c.url, { text: c.title, url: c.url });
+          const n = await this.record(c.sourceId, { text: c.title, url: c.url }, page, llm, ctx);
+          if (n > 0 && page.whole) { await this.deps.store.setStatus(c.id, 'auto', `中を読み、変更 ${n} 件に分けました`, 'AI'); continue; }
+          verdict = await judgeLawText(llm, c, page.text, page.whole && page.text.length <= materialChars(llm));
+        }
+        const t = triageOf(c, verdict, articles, cited);
+        await this.deps.store.saveTriage(c.id, t);
+        if (t.clear && (this.deps.autoClear ?? LAW_TRIAGE_AUTO)) await this.deps.store.setStatus(c.id, 'auto', t.why, 'AI');
+      } catch (err) {
+        this.deps.logger?.warn('制度の変更を仕分けられませんでした（次の回にもう一度読みます）', { id: c.id, error: message(err) });
+      }
+    }
   }
 
   /** 見る先の様子（画面）。続けて読めないものを先に並べる。 */
@@ -301,7 +447,24 @@ interface RunContext {
   costJpy: number;
   /** この回にもう読んだページ。 */
   done: Set<string>;
+  /** この回に見た、法令の版の一覧（新しい順）。改正の前と後を比べるため。 */
+  laws: { source: LawSource; all: LawRevision[] }[];
+  /** この回に開いたページの文（仕分けで読み直さないため）。 */
+  texts: Map<string, OpenedPage>;
 }
+
+/** 開いたページ。 */
+interface OpenedPage {
+  title: string;
+  url: string;
+  headline: string;
+  text: string;
+  /** 終わりまで読めたか（文字の無いページのある PDF は `false`）。 */
+  whole: boolean;
+}
+
+/** 次の版の様子を残す行の番号（見る先の記録と同じ表に置く）。 */
+const nextId = (id: string, dueOn: string) => `next:${id}:${dueOn}`;
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err)).slice(0, 120);
 
@@ -316,35 +479,4 @@ function metered(llm: LlmProvider, ctx: RunContext): LlmProvider {
       return res;
     },
   };
-}
-
-/** 施行日の何日前から、手を付けていない変更を知らせるか（第59.7節）。 */
-export const LAW_REMIND_DAYS = 30;
-
-/**
- * 運営者への知らせの文を作る（第59.7節）。新しい変更・施行日の近い未処理・続けて読めない先・更新待ちの表。
- *
- * @param input.freshOnly 新しい変更だけを知らせる（毎日見回る月に、同じ催促を毎日送らないため）
- * @returns 知らせることが無ければ `null`
- */
-export function lawWatchNotice(input: { fresh: LawWatchChange[]; open: LawWatchChange[]; sources: LawSourceState[]; tables: LawTableState[]; today: string; freshOnly?: boolean }): { title: string; body: string } | null {
-  const limit = addDays(input.today, LAW_REMIND_DAYS);
-  const freshIds = new Set(input.fresh.map((c) => c.id));
-  const line = (c: LawWatchChange) => `・${(c.kind === 'law' || c.kind === 'unread' ? c.title : c.what || c.title).slice(0, 100)}${c.from ? `（${c.from} から）` : ''}`;
-  const near = input.open.filter((c) => !freshIds.has(c.id) && !!c.from && c.from <= limit);
-  const broken = input.sources.filter((s) => s.fails >= 2);
-  const waiting = input.sources.filter((s) => s.pending.length > 0);
-  const tables = input.tables.filter((t) => t.state !== 'ok');
-  const part = (head: string, rows: string[]) => (rows.length ? [`${head}（${rows.length} 件）`, ...rows.slice(0, 10), ...(rows.length > 10 ? [`・ほか ${rows.length - 10} 件`] : [])] : []);
-  const body = [
-    ...part('新しく見つけた変更', input.fresh.map(line)),
-    ...(input.freshOnly ? [] : [
-      ...part(`施行日が近いか過ぎていて、まだ手を付けていない変更`, near.map(line)),
-      ...part('更新待ちの法令の表', tables.map((t) => `・${t.label}（${t.dueOn} から）`)),
-      ...part('続けて読めない見る先（人が見てください）', broken.map((s) => `・${s.label}: ${s.error}`)),
-      ...part('読み分けられなかった見る先', waiting.map((s) => `・${s.label}: ${s.note}`)),
-    ]),
-  ];
-  if (body.length === 0) return null;
-  return { title: '制度の見張り: 確かめるものがあります', body: [...body, 'マスター管理画面の「法令の表」で確かめてください。'].join('\n') };
 }

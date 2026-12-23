@@ -80,6 +80,8 @@ writeFileSync(join(out, 'package.json'), `${JSON.stringify({
   private: true,
   type: 'module',
   engines: rootPkg.engines,
+  // 制度の変更を開発に回すとき、GitHub の Issue を書く画面を開くため（仕様書 第59.12.3節）
+  repository: rootPkg.repository,
   description: 'M2Office の本番の組み立て（npm run build:release で作る。仕様書 第20.4.5節）',
   scripts: {
     'start:api': 'node --env-file-if-exists=m2office.env server/api.js',

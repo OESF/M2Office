@@ -2,7 +2,7 @@
  * @file マスター管理画面（仕様書 第23.8.15節）が呼ぶ運営の API（`/v1/ops`）。顧客の API（`api.ts`）とは別の口と別のログイン状態を使う。
  */
 
-import type { LawRun, LawSourceState, LawTableState, LawTaxRowCheck, LawWatchChange, RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint } from '@m2office/shared';
+import type { LawNextTable, LawRun, LawSourceState, LawTableState, LawTaxRowCheck, LawWatchChange, RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint } from '@m2office/shared';
 import { logQuery, type EvidenceView, type SystemLogDigestView, type SystemLogPage, type SystemLogQuery } from './api.js';
 import type { HealthViewRow } from './health-panel.js';
 
@@ -262,9 +262,17 @@ export interface LawWatchView {
     taxCheck: LawTaxRowCheck[];
     /** この法令を挙げている、会社の決まりの部品（第63.19.1節）。 */
     ruleParts: { id: string; label: string }[];
+    /** 施行日か境の日が近いか、過ぎている。 */
+    urgent: boolean;
+    /** 開発に渡す指示文と、GitHub の Issue を書く画面（第59.12.3節）。処理したものは `null`。 */
+    dev: { text: string; issueUrl: string | null } | null;
   })[];
   sources: LawSourceState[];
   tables: LawTableState[];
+  /** 毎年変わる表の、次の版の様子。 */
+  next: LawNextTable[];
+  /** これから 3 か月で変わるもの。 */
+  ahead: { on: string; label: string }[];
   lastRun: LawRun | null;
   /** 定時の見回りが動くか（開発では止めてある）。 */
   scheduled: boolean;
@@ -405,6 +413,8 @@ export const opsApi = {
   lawWatch: () => call<LawWatchView>('/law-watch'),
   runLawWatch: () => call<{ ok: true }>('/law-watch/run', send('POST', {})),
   setLawChange: (id: string, status: LawWatchChange['status'], note = '') => call<{ ok: true }>(`/law-watch/changes/${encodeURIComponent(id)}/status`, send('POST', { status, note })),
+  /** AI が関わらないと見立てたものを、まとめて片付ける。 */
+  sweepLawChanges: (ids: string[]) => call<{ count: number }>('/law-watch/sweep', send('POST', { ids })),
   /** 税率の案を表に入れる。`checked` は公式のページと見比べた印。 */
   reflectLawChange: (id: string) => call<{ ok: true; planned: boolean; notified: number }>(`/law-watch/changes/${encodeURIComponent(id)}/reflect`, send('POST', { checked: true })),
   /** 運営の AI の設定（仕様書 第23.8.14節「マスター管理画面の設定を広げる」）。鍵の値は返らない。 */

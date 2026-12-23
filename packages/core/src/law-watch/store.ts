@@ -5,7 +5,8 @@
  */
 
 import type pg from 'pg';
-import type { LawRun, LawWatchChange } from '@m2office/shared';
+import type { LawRun, LawTriage, LawWatchChange } from '@m2office/shared';
+import { changeCode } from './handled.js';
 
 /** 見る先 1 つの記録。 */
 export interface LawSourceRecord {
@@ -21,7 +22,7 @@ export interface LawSourceRecord {
 }
 
 /** 足す変更（番号・状態・日時は置き場が付ける）。 */
-export type NewLawChange = Omit<LawWatchChange, 'status' | 'statusNote' | 'handledBy' | 'handledAt' | 'createdAt' | 'also'> & { dedupeKey: string };
+export type NewLawChange = Omit<LawWatchChange, 'code' | 'triage' | 'status' | 'statusNote' | 'handledBy' | 'handledAt' | 'createdAt' | 'also'> & { dedupeKey: string };
 
 /** 見回りの終わりに書く数。 */
 export type LawRunResult = Pick<LawRun, 'read' | 'failed' | 'found' | 'skipped' | 'costJpy'> & { tokens: number };
@@ -39,6 +40,13 @@ export interface LawWatchStore {
   change(id: string): Promise<LawWatchChange | null>;
   /** 状態を変える。 @returns 変えられたか（無ければ `false`） */
   setStatus(id: string, status: LawWatchChange['status'], note: string, by: string): Promise<boolean>;
+  /** 「確かめる」「対応待ち」のもの（直した版が入ったかを見る）。 */
+  waiting(): Promise<(LawWatchChange & { dedupeKey: string })[]>;
+  /** AI の見立てを書く。 */
+  saveTriage(id: string, t: LawTriage): Promise<void>;
+  /** 月のまとめを送ったか。 */
+  digestSent(month: string): Promise<boolean>;
+  saveDigest(month: string, body: string): Promise<void>;
   /** 見回りを始める。ほかの見回りが動いていれば `null`。 */
   startRun(trigger: LawRun['trigger'], by: string, now: Date): Promise<string | null>;
   finishRun(id: string, r: LawRunResult): Promise<void>;
@@ -55,8 +63,8 @@ const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const toChange = (r: any): LawWatchChange => ({
-  id: r.id, sourceId: r.source_id, kind: r.kind, title: r.title, what: r.what, quote: r.quote, url: r.url, publishedOn: r.published_on, stage: r.stage,
-  from: r.from_on, to: r.to_on, boundary: r.boundary, audience: r.audience, areas: r.areas, taxRows: r.tax_rows, unverified: r.unverified, also: r.also,
+  id: r.id, code: changeCode(r.dedupe_key), sourceId: r.source_id, kind: r.kind, title: r.title, what: r.what, quote: r.quote, url: r.url, publishedOn: r.published_on, stage: r.stage,
+  from: r.from_on, to: r.to_on, boundary: r.boundary, audience: r.audience, areas: r.areas, taxRows: r.tax_rows, unverified: r.unverified, also: r.also, triage: r.triage ?? null,
   status: r.status, statusNote: r.status_note, handledBy: r.handled_by, handledAt: iso(r.handled_at), createdAt: iso(r.created_at)!,
 });
 const toRun = (r: any): LawRun => ({
@@ -64,7 +72,7 @@ const toRun = (r: any): LawRun => ({
 });
 
 /** 日付は文字のまま読む（時差で 1 日ずれないように）。 */
-const CHANGE_COLUMNS = `id, source_id, kind, title, what, quote, url, published_on::text, stage, from_on::text, to_on::text, boundary, audience, areas, tax_rows, unverified, also,
+const CHANGE_COLUMNS = `id, dedupe_key, source_id, kind, title, what, quote, url, published_on::text, stage, from_on::text, to_on::text, boundary, audience, areas, tax_rows, unverified, also, triage,
   status, status_note, handled_by, handled_at, created_at`;
 
 /** PostgreSQL の置き場。 */
@@ -107,7 +115,7 @@ export class PostgresLawWatchStore implements LawWatchStore {
 
   async changes(limit = 200): Promise<LawWatchChange[]> {
     const { rows } = await this.pool.query(
-      `select ${CHANGE_COLUMNS} from ops.law_changes where status = 'open' or handled_at > now() - interval '1 year' order by (status = 'open') desc, created_at desc, id limit $1`, [limit]);
+      `select ${CHANGE_COLUMNS} from ops.law_changes where status in ('open', 'dev') or handled_at > now() - interval '1 year' order by (status in ('open', 'dev')) desc, created_at desc, id limit $1`, [limit]);
     return rows.map(toChange);
   }
 
@@ -120,6 +128,23 @@ export class PostgresLawWatchStore implements LawWatchStore {
     const { rowCount } = await this.pool.query(
       `update ops.law_changes set status = $2, status_note = $3, handled_by = $4, handled_at = case when $2 = 'open' then null else now() end where id = $1`, [id, status, note, status === 'open' ? '' : by]);
     return (rowCount ?? 0) > 0;
+  }
+
+  async waiting() {
+    const { rows } = await this.pool.query(`select ${CHANGE_COLUMNS} from ops.law_changes where status in ('open', 'dev') order by created_at desc, id limit 1000`);
+    return rows.map((r) => ({ ...toChange(r), dedupeKey: r.dedupe_key as string }));
+  }
+
+  async saveTriage(id: string, t: LawTriage): Promise<void> {
+    await this.pool.query('update ops.law_changes set triage = $2::jsonb where id = $1', [id, JSON.stringify(t)]);
+  }
+
+  async digestSent(month: string): Promise<boolean> {
+    return (await this.pool.query('select 1 from ops.law_digests where month = $1', [month])).rows.length > 0;
+  }
+
+  async saveDigest(month: string, body: string): Promise<void> {
+    await this.pool.query('insert into ops.law_digests (month, body) values ($1, $2) on conflict (month) do nothing', [month, body]);
   }
 
   async startRun(trigger: LawRun['trigger'], by: string, now: Date): Promise<string | null> {
@@ -145,7 +170,7 @@ export class PostgresLawWatchStore implements LawWatchStore {
   }
 
   async unnotified(): Promise<LawWatchChange[]> {
-    const { rows } = await this.pool.query(`select ${CHANGE_COLUMNS} from ops.law_changes where notified_at is null and status = 'open' order by created_at, id limit 50`);
+    const { rows } = await this.pool.query(`select ${CHANGE_COLUMNS} from ops.law_changes where notified_at is null and status = 'open' order by created_at, id limit 1000`);
     return rows.map(toChange);
   }
 
@@ -159,13 +184,14 @@ export class MemoryLawWatchStore implements LawWatchStore {
   readonly records = new Map<string, LawSourceRecord>();
   readonly rows: (LawWatchChange & { dedupeKey: string; notified: boolean })[] = [];
   readonly runs: LawRun[] = [];
+  readonly digests = new Map<string, string>();
 
   async sources() { return [...this.records.values()]; }
   async saveSource(r: LawSourceRecord) { this.records.set(r.id, structuredClone(r)); }
   async addChange(c: NewLawChange) {
     const old = this.rows.find((r) => r.dedupeKey === c.dedupeKey);
     if (old) return { id: old.id, added: false };
-    this.rows.push({ ...c, also: [], status: 'open', statusNote: '', handledBy: '', handledAt: null, createdAt: new Date().toISOString(), notified: false });
+    this.rows.push({ ...c, code: changeCode(c.dedupeKey), triage: null, also: [], status: 'open', statusNote: '', handledBy: '', handledAt: null, createdAt: new Date().toISOString(), notified: false });
     return { id: c.id, added: true };
   }
   async addAlso(id: string, page: { title: string; url: string }) {
@@ -180,6 +206,10 @@ export class MemoryLawWatchStore implements LawWatchStore {
     Object.assign(r, { status, statusNote: note, handledBy: status === 'open' ? '' : by, handledAt: status === 'open' ? null : new Date().toISOString() });
     return true;
   }
+  async waiting() { return [...this.rows].reverse().filter((r) => r.status === 'open' || r.status === 'dev'); }
+  async saveTriage(id: string, t: LawTriage) { const r = this.rows.find((x) => x.id === id); if (r) r.triage = structuredClone(t); }
+  async digestSent(month: string) { return this.digests.has(month); }
+  async saveDigest(month: string, body: string) { this.digests.set(month, body); }
   async startRun(trigger: LawRun['trigger'], _by: string, now: Date) {
     if (this.runs.some((r) => !r.finishedAt && now.getTime() - Date.parse(r.startedAt) < RUN_STALE_MS)) return null;
     const id = `lr-${this.runs.length + 1}`;

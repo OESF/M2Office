@@ -59,6 +59,8 @@ const afterLawRun = async () => {
   await notifyLawWatch(lawWatch, lawStore, store, (t) => postHealthAlert(alertWebhook, `*${t.title}*\n${t.body}`))
     .catch((err) => log.warn('制度の見張りの知らせを送れませんでした（次の見回りの後に送り直します）', { error: err instanceof Error ? err.message : String(err) }));
 };
+// 直した版が入った変更を「対応した」にする（第59.12.3節。新しい版が動き始めたときに 1 度）
+void lawWatch.settle().then((n) => { if (n) log.info('制度の変更を「対応した」にしました', { count: n }); }).catch((err) => log.warn('制度の変更の照らし合わせに失敗しました', { err }));
 if (lawWatchScheduled(env)) {
   const tick = () => void lawWatch.runIfDue().then((ran) => (ran ? afterLawRun() : undefined)).catch((err) => log.warn('制度の見回りで例外が発生しました', { err }));
   setInterval(tick, LAW_WATCH_INTERVAL_MS).unref();
