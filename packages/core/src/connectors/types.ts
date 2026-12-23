@@ -736,6 +736,11 @@ export interface WorkspaceConnector {
    * 接続口全体ではなく会社ごとに引く。
    */
   sourceFor(tenantId: string): DataSource;
+  /**
+   * 本人の、AI のための Google の許可（仕様書 第14.3.6節）。許可していなければ `null`。
+   * AI の読み書きが MCP で動く会社でなければ `undefined`（今の接続を見る）。{@link agentGoogleGrant} から使う。
+   */
+  agentGrant?(p: ConnectorPrincipal): Promise<{ scopes: string[] } | null | undefined>;
   mail: MailConnector;
   calendar: CalendarConnector;
   tasks: TaskConnector;
@@ -749,4 +754,19 @@ export interface WorkspaceConnector {
   forms: FormsConnector;
   /** 本人の Google の連絡先（第27.15節）。 */
   contacts: ContactsConnector;
+}
+
+/**
+ * AI が動かす読み書きに使う、本人の Google の許可。無ければ `null`。
+ *
+ * @remarks MCP に切り替えた会社では、今の接続（REST）があっても、AI のための許可が無ければ AI は動けない。
+ * 業務を始める前に「つないでいるか」を見るところは、これを使う。人が画面で動かすものは、今の接続を見る（第14.3.6.2節）
+ */
+export async function agentGoogleGrant(
+  connector: Pick<WorkspaceConnector, 'agentGrant'>,
+  repo: { getGoogleConnection(tenantId: string, userId: string): Promise<{ scopes: string[] } | null> },
+  p: ConnectorPrincipal,
+): Promise<{ scopes: string[] } | null> {
+  const grant = await connector.agentGrant?.(p);
+  return grant === undefined ? repo.getGoogleConnection(p.tenantId, p.userId) : grant;
 }

@@ -41,7 +41,7 @@ src/notify/      通知の転送（Chat）の送信口と、届ける見回り�
 src/net/         外へ送る前の宛先の確かめ（outbound.ts。管理者が登録した MCP・その認可の口・WordPress の URL で、社内のアドレスへ送らせない。仕様書 第16.9節）
 src/health/      接続先の健全性（呼び出しの成否と時間だけを 1 分単位で貯める受け口・置き場・状態の決め方・推論の包み。第6.7.6節、移行 086）
 src/google/usage.ts  Google Workspace の API を呼んだ回数を、会社ごと・製品ごと・日ごとに数える受け口と置き場（第14.3.5.5節、移行 222）
-src/google/agent/    AI が動かす Google の読み書きを MCP で行うための部品（仕様書 第14.3.6節、ADR-0199、移行 275・276）。クライアント（client.ts）・使う道具の一覧（products.ts）・会社ごとの振り分け（routing.ts）・Google の問い（questions.ts）・回数の見張り（meter.ts）・見回りの加減（patrol.ts。間隔を人数から決める。第14.3.6.7節）・準備と切り替え（service.ts）・置き場（store.ts）
+src/google/agent/    AI が動かす Google の読み書きを MCP で行うための部品（仕様書 第14.3.6節、ADR-0199、移行 275〜277）。クライアント（client.ts）・使う道具の一覧（products.ts）・会社ごとの振り分け（routing.ts）・Google の問い（questions.ts）・回数の見張り（meter.ts）・見回りの加減（patrol.ts。間隔を人数から決める。第14.3.6.7節）・準備と切り替え（service.ts）・置き場（store.ts）
 src/retention/   Google から取得したデータの保持（期間を過ぎた実行の中身を消す、承認待ちの期限切れ）と、許可がなくなったときの業務の後始末
 src/llm/         LLM 抽象化層（OpenAI 互換、設定されていない会社の推論、自動テスト用のスタブ、ローカル AI の口 local.ts、
                  配備の形と会社の AI の方針から使う AI を決める policy.ts。仕様書 第8.6節・第16.3.7.1節）。
@@ -379,7 +379,9 @@ decideApproval(...)  →  承認を記録し、待ち行列へ戻す
 | `google/http.ts` | 本人のアクセス トークン（メモリにだけ持つ）と、Google の失敗を「断るときの言葉」に直す呼び出し |
 | `google/mime.ts` | 本文の取り出し（宣言された文字コードで戻す。添付は読まない）と、送るメールの組み立て |
 | `google/index.ts` | Gmail・カレンダー・ToDo・Chat の本体。準備中のサービスの断り |
-| `google/mcp.ts` | MCP 版の接続口。メール（添付つきも）・予定・空き時間・ToDo・社内の名簿・ドライブ・文書・表・スライド。会議の記録・連絡先・フォームは、REST に回さずに断る（仕様書 第14.3.6節） |
+| `google/mcp.ts` | MCP 版の接続口。メール（添付つきも）・予定・空き時間・ToDo・社内の名簿・ドライブ・文書・表・スライド・会議の記録。連絡先・フォームは、REST に回さずに断る（仕様書 第14.3.6節） |
+| `google/mcp-meet.ts`・`google/mcp-threads.ts`・`google/mcp-time.ts` | 会議の記録（予定に添えられた文字起こしの文書から読む）、メールの道具が返す形と前回からの分の探し方（本人のメールと問い合わせの窓口が共に使う）、日時の形（仕様書 第14.3.6.5節） |
+| `../inquiries/mailbox-mcp.ts` | 問い合わせの窓口のアカウントの MCP 版（仕様書 第14.3.6.5節）。`openMailbox` が、会社の状態と、だれが動かすかで REST 版と分ける |
 | `google/mcp-chat.ts` | Chat の MCP 版。社外の人が入れるスペースかを Google が返さないので、「分からない」（`null`）と返す（仕様書 第14.3.6.5節） |
 | `google/files-io.ts`・`google/mcp-files.ts` | 文書・表・スライドのいちばん下の読み書きの口（`GoogleFilesIo`）。書式と組み立ては `drive.ts`・`sheets.ts`・`slides.ts` に 1 つだけ持ち、届け方だけを差し替える。前が REST 版、後が MCP 版（ドライブの接続口も持つ）（仕様書 第14.3.6.5節） |
 | `google/drive.ts` | ドライブ（探す・読む・フォルダ・共有）とドキュメント（作る・追記）。`drive.file` の範囲だけで、リンクによる公開は作らない |

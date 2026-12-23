@@ -209,14 +209,15 @@ test('予定: 時差の無い日本時間で渡し、参加者は足す人と外
   assert.equal(await new GoogleMcpConnector(none.client).calendar.cancel(P, { eventId: 'x' }), null);
 });
 
-test('できない送り方（配信停止の印・大きすぎる添付）は、落とさずに断る。添付は base64 で送る', async () => {
+test('大きすぎる添付は、落とさずに断る。添付は base64 で送る。配信停止の印は付けられないので、本文の URL に任せる', async () => {
   const g = fakeGoogle(() => ok({}));
   const mail = new GoogleMcpConnector(g.client).mail;
   await assert.rejects(mail.send(P, { ...MAIL, attachments: [{ name: 'a.pdf', mime: 'application/pdf', bytes: new Uint8Array(26 * 1024 * 1024) }] }), /添付が大きすぎる/);
-  await assert.rejects(mail.send(P, { ...MAIL, listUnsubscribe: 'https://m2o.example/u' } as never), kind('not-implemented'));
   assert.equal(g.calls.length, 0);
   await mail.send(P, { ...MAIL, attachments: [{ name: '見積.pdf', mime: 'application/pdf', bytes: new TextEncoder().encode('PDF') }] });
   assert.deepEqual(g.calls[0]!.args['attachments'], [{ filename: '見積.pdf', mimeType: 'application/pdf', content: 'UERG' }]);
+  await mail.send(P, { ...MAIL, listUnsubscribe: 'https://m2o.example/u' } as never);
+  assert.deepEqual(Object.keys(g.calls[1]!.args).sort(), ['body', 'cc', 'subject', 'to']);
 });
 
 /** 準備の役の一式。 */

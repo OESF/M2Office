@@ -16,6 +16,7 @@ import { GOOGLE_API_ENDPOINTS, GoogleTokenSource, callGoogle, type GoogleApiEndp
 import { buildRawMessage, decodeEntities, decodeHeaderWords, extractBody, extractHtml, fromBase64Url, inlineCidImages, header, isBulkMail, mailAttachmentListOf, senderAuthenticated, type GmailPart } from './mime.js';
 import { externalOf, pickSpace, spaceIdOf, toChatText } from './chat.js';
 import { googleDocs, googleDrive } from './drive.js';
+import { CONVERSATION_MAIL } from './mcp-threads.js';
 import { googleSheets } from './sheets.js';
 import { restFilesIo } from './files-io.js';
 import { googleSlides } from './slides.js';
@@ -49,9 +50,6 @@ const attachmentQuery = (q: Pick<MailAttachmentQuery, 'after' | 'before'>) => [
   ...(q.after !== undefined && Number.isFinite(q.after) ? [`after:${Math.floor(q.after)}`] : []),
   ...(q.before !== undefined && Number.isFinite(q.before) ? [`before:${Math.floor(q.before)}`] : []),
 ].join(' ');
-
-/** 仕事のやり取りになりうるスレッド（第44.18節）。配信と自動の振り分けの先は、推論を呼ばずに Gmail の側で除く。 */
-const CONVERSATION_MAIL = '-in:drafts -in:chats -category:promotions -category:social -category:updates -category:forums';
 
 /** やり取りのスレッドを探す条件。 */
 const conversationQuery = (q: Pick<MailAttachmentQuery, 'after' | 'before'>) => [

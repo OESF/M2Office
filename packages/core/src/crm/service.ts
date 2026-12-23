@@ -19,6 +19,7 @@ import {
 import type { Repository } from '../repository/types.js';
 import type { LlmProvider } from '../llm/provider.js';
 import type { CalendarConnector } from '../connectors/types.js';
+import type { GooglePatrol } from '../google/agent/patrol.js';
 import type { MailStore } from '../mail/store.js';
 import { silentLogger, type Logger } from '../log/logger.js';
 import { parseJsonObject } from '../decisions/format.js';
@@ -43,6 +44,8 @@ export interface CrmServiceDeps {
   mail?: MailStore;
   /** Google カレンダー（本人が許したときだけ読む）。 */
   calendar?: CalendarConnector;
+  /** MCP に切り替えた会社で、予定を読む間隔（第14.3.6.7節）。 */
+  patrol?: Pick<GooglePatrol, 'due'>;
   logger?: Logger;
   /** 今の時刻（テストで差し替える）。 */
   now?: () => Date;
@@ -621,7 +624,8 @@ export class CrmService {
         }
         if (cursor > since) await this.deps.store.setCursor(tenantId, c.userId, 'mail', cursor);
       }
-      if (this.deps.calendar) {
+      const calendarAt = c.calendarCursor ? Date.parse(c.calendarCursor) : null;
+      if (this.deps.calendar && await this.deps.patrol?.due(owner, 'crm', calendarAt, now) !== false) {
         const from = c.calendarCursor ?? new Date(now.getTime() - 30 * DAY).toISOString();
         try {
           for (const ev of await this.deps.calendar.list(owner, { from, to: now.toISOString() })) {

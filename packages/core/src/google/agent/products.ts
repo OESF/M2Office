@@ -55,7 +55,8 @@ export const GOOGLE_MCP_PRODUCTS: Readonly<Record<GoogleMcpProduct, GoogleMcpPro
     },
   },
   docs: {
-    label: 'ドキュメント', service: 'docsmcp.googleapis.com', scopes: ['drive.file'],
+    // `documents.readonly` は会議の文字起こしのため。Meet が作った文書は `drive.file` では開けない（Q-675）
+    label: 'ドキュメント', service: 'docsmcp.googleapis.com', scopes: ['drive.file', 'documents.readonly'],
     tools: {
       read_doc: read(), update_doc: write(),
     },
@@ -82,6 +83,13 @@ export const GOOGLE_MCP_PRODUCTS: Readonly<Record<GoogleMcpProduct, GoogleMcpPro
 
 /** 製品の並び（画面の順）。 */
 export const GOOGLE_MCP_PRODUCT_LIST = Object.keys(GOOGLE_MCP_PRODUCTS) as GoogleMcpProduct[];
+
+/**
+ * 問い合わせの窓口のアカウントが、AI のためのつなぎを使うときの「人」の ID。利用者の ID とは重ならない。
+ *
+ * @remarks 許可は利用者のものとは別に、会社の接続（`inquiry_mailbox_agent`）として預かる
+ */
+export const INQUIRY_MAILBOX_USER = '@inquiry-mailbox';
 
 /** AI のための許可で求める範囲（重ねない）。 */
 export const GOOGLE_AGENT_SCOPES: readonly string[] = [...new Set(GOOGLE_MCP_PRODUCT_LIST.flatMap((p) => GOOGLE_MCP_PRODUCTS[p].scopes))];

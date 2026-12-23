@@ -11,7 +11,7 @@
 import { randomUUID } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import {
-  ApprovalForbiddenError, GOOGLE_AGENT_SCOPES, GoogleAgentSwitchError, GoogleAnswerError, buildGoogleAuthUrl, checkGoogleClient, createPkce, exchangeGoogleCode,
+  ApprovalForbiddenError, GOOGLE_AGENT_SCOPES, GOOGLE_MCP_PRODUCTS, GoogleAgentSwitchError, GoogleAnswerError, buildGoogleAuthUrl, checkGoogleClient, createPkce, exchangeGoogleCode,
   googleGrantedScopes, googleScopeLabel, googleUserInfo, isGoogleClientError, revokeGoogleToken,
 } from '@m2office/core';
 import type { OAuthPending } from '../auth/oauth-state.js';
@@ -70,6 +70,33 @@ export function googleAgentAdminRoute(deps: AppDeps) {
     if (!r.removed) return c.json({ error: '登録されていません' }, 404);
     await audit(deps, tenant.id, user.id, 'connection.google_agent.delete', { users: r.users });
     return c.json({ ok: true, users: r.users });
+  });
+
+  /** 問い合わせの窓口のアカウントの、AI のための許可の状況（第14.3.6.7節）。`needed` は、窓口をつないでいて、まだ許可していないとき。 */
+  app.get('/mailbox', async (c) => {
+    const { tenant } = c.get('ctx');
+    const [client, cred, grant] = await Promise.all([service.clientOf(tenant.id), deps.repo.getTenantCredential(tenant.id, 'inquiry_mailbox'), service.mailboxGrant(tenant.id)]);
+    const available = service.available() && !!client && !!cred && cred.meta['mock'] !== true;
+    const connected = !!grant && grant.email === cred?.meta['email'];
+    return c.json({ available, connected, connectedAt: connected ? grant.connectedAt : null });
+  });
+
+  /** 窓口のアカウントの、AI のための許可を始める。Google の同意の画面の URL を返す。 */
+  app.post('/mailbox/connect', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    if (!service.available()) return c.json({ error: NOT_YET }, 409);
+    const [client, cred] = await Promise.all([service.clientOf(tenant.id), deps.repo.getTenantCredential(tenant.id, 'inquiry_mailbox')]);
+    if (!client) return c.json({ error: '先に、「Google Workspace」で AI のためのクライアントを登録してください' }, 409);
+    const email = typeof cred?.meta['email'] === 'string' ? cred.meta['email'] : '';
+    if (!email) return c.json({ error: '先に、窓口のアカウントを接続してください' }, 409);
+    const { verifier, challenge } = createPkce();
+    const back = returnTo(c).replace(/\/(\?|$)/, '/admin/connectors/mailbox$1');
+    const state = deps.oauth.states.issue({ tenantId: tenant.id, userId: user.id, codeVerifier: verifier, returnTo: back, purpose: 'inquiry-mailbox-agent' });
+    return c.json({
+      url: buildGoogleAuthUrl({
+        clientId: client.clientId, redirectUri: deps.oauth.redirectUri, scopes: MAILBOX_AGENT_SCOPES, state, codeChallenge: challenge, loginHint: email, selectAccount: true, onlyTheseScopes: true,
+      }),
+    });
   });
 
   /** 準備がそろったかを、押した管理者の許可で確かめる。 */
@@ -189,6 +216,38 @@ export async function finishGoogleAgentConsent(deps: AppDeps, pending: OAuthPend
     return 'connected';
   } catch (err) {
     deps.log.warn('AI のための Google の許可を受け取れませんでした', { tenantId, err: err instanceof Error ? err.message : String(err) });
+    return isGoogleClientError(err) ? 'client' : 'failed';
+  }
+}
+
+/** 窓口のアカウントに、AI のために求める範囲。 */
+export const MAILBOX_AGENT_SCOPES = GOOGLE_MCP_PRODUCTS.gmail.scopes.filter((s) => s === 'gmail.readonly' || s === 'gmail.send');
+
+/**
+ * Google からの戻り（窓口のアカウントの、AI のための許可）。いま窓口にしているアカウントだけを受ける。
+ *
+ * @returns 戻る画面に付ける結果の言葉（`?mailbox=`）
+ */
+export async function finishMailboxAgentConsent(deps: AppDeps, pending: OAuthPending, code: string): Promise<'agent' | 'client' | 'failed' | 'scopes' | 'account'> {
+  const { tenantId, userId } = pending;
+  const service = deps.googleAgent.service;
+  try {
+    const client = service.available() ? await service.clientOf(tenantId) : null;
+    if (!client) return 'client';
+    const tokens = await exchangeGoogleCode({ ...client, code, redirectUri: deps.oauth.redirectUri, codeVerifier: pending.codeVerifier });
+    const [scopes, info, cred] = await Promise.all([
+      googleGrantedScopes(tokens.accessToken).catch(() => tokens.scopes), googleUserInfo(tokens.accessToken), deps.repo.getTenantCredential(tenantId, 'inquiry_mailbox'),
+    ]);
+    const reason = !info.email || info.email.toLowerCase() !== cred?.meta['email'] ? 'account' : MAILBOX_AGENT_SCOPES.every((s) => scopes.includes(s)) ? null : 'scopes';
+    if (reason) {
+      await revokeGoogleToken(tokens.refreshToken).catch(() => false);
+      return reason;
+    }
+    await service.saveMailboxGrant(tenantId, userId, info.email!, tokens.refreshToken);
+    await audit(deps, tenantId, userId, 'connection.google_agent.mailbox_connect', { scopes });
+    return 'agent';
+  } catch (err) {
+    deps.log.warn('窓口のアカウントの AI のための許可を受け取れませんでした', { tenantId, err: err instanceof Error ? err.message : String(err) });
     return isGoogleClientError(err) ? 'client' : 'failed';
   }
 }

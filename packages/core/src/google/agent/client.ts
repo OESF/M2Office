@@ -105,6 +105,17 @@ export class GoogleMcpClient {
     return new Uint8Array(Buffer.from(String(got['base64']), 'base64'));
   }
 
+  /**
+   * 文書の本文を、文字で受け取る。
+   *
+   * @remarks Google の説明には「本文の文字」としか書かれていないため、文字のままの答えと、段落に分かれた形の両方を読む
+   * @throws {GoogleQuestionError} {@link call} と同じ
+   */
+  async text(p: ConnectorPrincipal, product: GoogleMcpProduct, tool: string, args: Record<string, unknown>): Promise<string> {
+    const got = await this.run(p, product, tool, args, (r) => ({ text: plainText(r) }));
+    return String(got['text']);
+  }
+
   private async run(
     p: ConnectorPrincipal, product: GoogleMcpProduct, tool: string, args: Record<string, unknown>,
     read: (result: Record<string, unknown>, write: boolean) => Record<string, unknown>, timeoutMs?: number,
@@ -255,6 +266,36 @@ function structured(result: Record<string, unknown>, write: boolean): Record<str
   } catch { /* 下で断る */ }
   if (write) return {};
   throw new ConnectorUnavailableError('unreachable', 'Google から、読み取れない形の答えが返りました');
+}
+
+/** 本文の文字。段落に分かれた形（`textRun`）で届いたら、つなげる。読めない形なら例外。 */
+function plainText(result: Record<string, unknown>): string {
+  const parse = (v: unknown): unknown => {
+    if (typeof v !== 'string' || !/^\s*[{[]/.test(v)) return v;
+    try {
+      return JSON.parse(v) as unknown;
+    } catch {
+      return v;
+    }
+  };
+  const sc = result['structuredContent'];
+  let from = sc && typeof sc === 'object' && Object.keys(sc).length ? sc as unknown : parse(contentText(result));
+  // 本文は `content` に入って届く。中がさらに JSON の文字のことがある
+  if (from && typeof from === 'object' && 'content' in from) from = parse((from as Record<string, unknown>)['content']);
+  if (typeof from === 'string') return from;
+  const runs: string[] = [];
+  let depth = 0;
+  const walk = (v: unknown): void => {
+    if (!v || typeof v !== 'object' || depth > 40) return;
+    const run = (v as { textRun?: { content?: unknown } }).textRun?.content;
+    if (typeof run === 'string') { runs.push(run); return; }
+    depth++;
+    for (const x of Object.values(v)) walk(x);
+    depth--;
+  };
+  walk(from);
+  if (!runs.length) throw new ConnectorUnavailableError('unreachable', 'Google から、本文を読み取れない形の答えが返りました');
+  return runs.join('');
 }
 
 /** ファイルの中身（base64）。読めない形なら例外。 */

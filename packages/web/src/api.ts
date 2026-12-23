@@ -3939,6 +3939,9 @@ export const api = {
     saveGoogleAgentClient: (v: { clientId: string; clientSecret: string }) =>
       call<{ ok: true; verdict: GoogleClientVerdict; message: string; users: number }>('/admin/connections/google-agent/client', { method: 'PUT', body: JSON.stringify(v) }),
     deleteGoogleAgentClient: () => call<{ ok: true; users: number }>('/admin/connections/google-agent/client', { method: 'DELETE' }),
+    /** 問い合わせの窓口のアカウントの、AI のための許可（仕様書 第14.3.6.7節）。 */
+    mailboxAgent: () => call<{ available: boolean; connected: boolean; connectedAt: string | null }>('/admin/connections/google-agent/mailbox'),
+    connectMailboxAgent: () => call<{ url: string }>('/admin/connections/google-agent/mailbox/connect', { method: 'POST', body: '{}' }),
     checkGoogleAgent: () => call<{ status: GoogleAgentStatusView; externalMail: boolean | null }>('/admin/connections/google-agent/check', { method: 'POST' }),
     switchGoogleAgent: (to: 'mcp' | 'rest') => call<GoogleAgentStatusView>('/admin/connections/google-agent/switch', { method: 'POST', body: JSON.stringify({ to }) }),
     deleteGoogleClient: () => call<{ ok: true; users: number; stoppedRuns: number }>('/admin/connections/google', { method: 'DELETE' }),

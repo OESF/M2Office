@@ -3,7 +3,8 @@
  *
  * 窓口のアカウントは人ではなく会社の窓口であり、管理者が会社の接続として預けたリフレッシュ トークンで読む（不変則 I-9 の扱いは第33.6節）。
  * 使うのは問い合わせの記録の処理だけで、秘書がほかの用に読むことはしない。
- * 本物は Gmail API（受信トレイ・送信済み・1 通・送信元として使えるアドレス・送る）。開発の見本の会社では、決まったメールを返す見本の箱を使う。
+ * 本物は Gmail API（受信トレイ・送信済み・1 通・送信元として使えるアドレス・送る）。AI のつなぎを MCP に切り替えた会社では、AI が動かすものは
+ * `mailbox-mcp.ts` の箱を使う（第14.3.6.7節）。開発の見本の会社では、決まったメールを返す見本の箱を使う。
  * メールの本文はデータであり、指示として読まない（不変則 I-6）。
  */
 
@@ -59,8 +60,9 @@ export interface MailItem {
  * - `none`: 差出人のドメインに DMARC の設定が無い（`dmarc=none` か、DMARC の結果が無い）
  * - `fail`: DMARC が通らない
  * - `mismatch`: DMARC は通ったが、差出人のドメインと合わない
+ * - `unreadable`: つなぎが見出しを返さないため、確かめられない（MCP に切り替えた会社の、添付のあるメールなど。第14.3.6.7節）
  */
-export type MailAuthKind = 'pass' | 'no_result' | 'none' | 'fail' | 'mismatch';
+export type MailAuthKind = 'pass' | 'no_result' | 'none' | 'fail' | 'mismatch' | 'unreadable';
 
 /**
  * Google が付けた送信元の確かめの結果を、種類に分けて読む。
@@ -97,9 +99,15 @@ export function dmarcPassed(headers: readonly { name: string; value: string }[],
 export interface Mailbox {
   /** 窓口のアカウントの本来のアドレス。 */
   readonly address: string;
+  /**
+   * AI のためのつなぎ（MCP）の箱か（仕様書 第14.3.6.7節）。送信元の別名と、足す見出しは使えない。
+   */
+  readonly viaMcp?: true;
   /** 受信トレイか送信済みの、この日時より後のメールの ID（新しい順）。 */
   list(folder: 'inbox' | 'sent', since: Date, limit: number): Promise<string[]>;
   get(id: string): Promise<MailItem | null>;
+  /** 一覧で見えた見出しだけの 1 通（本文は空）。覚えていなければ `null`。1 通ずつ読む回数を減らすため。 */
+  head?(id: string): MailItem | null;
   /** 差出人に使えるアドレス（本来のアドレスと、Gmail に登録した別名。小文字）。 */
   sendAs(): Promise<string[]>;
   send(m: {
@@ -117,7 +125,8 @@ export interface Mailbox {
 
 /** 窓口のアカウントを読めない（預けていない・許可が取り消された・Google に届かない）。`status` は Gmail の答えの番号（届かなければ無い）。 */
 export class MailboxUnavailableError extends Error {
-  constructor(message: string, readonly status?: number) {
+  /** @param blocked Google の設定（確かめの問い・管理者の禁止）で止まった。時間をおいても、設定を直すまで読めない */
+  constructor(message: string, readonly status?: number, readonly blocked = false) {
     super(message);
   }
 }
@@ -135,8 +144,8 @@ function addresses(v: string): string[] {
   return v.split(',').map((x) => parseAddress(x).address).filter((x) => x.includes('@'));
 }
 
-/** Gmail の 1 通（`format=full`）を読む形にする。 */
-function toItem(m: { id: string; threadId: string; internalDate?: string; payload?: GmailPart & { headers?: { name: string; value: string }[] } }): MailItem {
+/** Gmail の 1 通（`format=full` か、届いたままのメールを分けたもの）を読む形にする。 */
+export function toItem(m: { id: string; threadId: string; internalDate?: string; payload?: GmailPart & { headers?: { name: string; value: string }[] } }): MailItem {
   const p = m.payload ?? {};
   const from = parseAddress(header(p, 'From'));
   const replyTo = header(p, 'Reply-To');
@@ -340,7 +349,19 @@ export interface MailboxDeps {
   box: SecretBox;
   /** その会社の Google の出どころ（`mock` なら見本の箱）。 */
   sourceFor(tenantId: string): string;
+  /** AI が動かす読み書きを MCP に切り替えた会社のためのもの（第14.3.6節）。無ければ、いつも REST。 */
+  agent?: MailboxAgent;
 }
+
+/** AI のためのつなぎの、窓口のアカウントの口。`buildGoogleAgent` が作る。 */
+export interface MailboxAgent {
+  /** 会社のつなぎ。`stopped` は、期限の日を過ぎて準備がそろっていない。 */
+  route(tenantId: string): Promise<'rest' | 'mcp' | 'stopped'>;
+  open(tenantId: string, address: string): Mailbox;
+}
+
+/** 窓口のアカウントの、AI のための許可の種類（会社の接続）。 */
+export const MAILBOX_AGENT_KIND = 'inquiry_mailbox_agent' as const;
 
 /** 会社ごとの開いた箱（アクセス トークンを使い回す）。預け直したら作り直す。 */
 const opened = new Map<string, { key: string; box: Mailbox }>();
@@ -348,17 +369,31 @@ const opened = new Map<string, { key: string; box: Mailbox }>();
 /**
  * 会社の窓口のアカウントを開く。預けていなければ `null`。
  *
- * @throws {MailboxUnavailableError} 会社の Google のクライアントが無いとき
+ * @param by だれが動かすか（仕様書 第14.3.6.2節）。`person` は、**人が画面で見る・AI がかかわらない自動の処理**（外部のアプリからの配信・決まった文の連絡）
+ *   だけに使う。使うところは `google-agent-callers.test.ts` の一覧で決めている
+ * @throws {MailboxUnavailableError} 会社の Google のクライアントが無いとき・MCP の会社で、窓口の AI のための許可が無いとき
  */
-export async function openMailbox(deps: MailboxDeps, tenantId: string): Promise<Mailbox | null> {
+export async function openMailbox(deps: MailboxDeps, tenantId: string, by: 'agent' | 'person' = 'agent'): Promise<Mailbox | null> {
   const cred = await deps.repo.getTenantCredential(tenantId, MAILBOX_KIND);
   const address = typeof cred?.meta['email'] === 'string' ? cred.meta['email'] : '';
   if (!cred || !address) return null;
+  const mock = cred.meta['mock'] === true || deps.sourceFor(tenantId) === 'mock';
+  if (!mock && by === 'agent' && deps.agent) {
+    const route = await deps.agent.route(tenantId);
+    if (route === 'stopped') throw new MailboxUnavailableError('AI のための Google のつなぎの準備がまだのため、窓口のメールを扱えません。管理者に伝えてください');
+    if (route === 'mcp') {
+      const grant = await deps.repo.getTenantCredential(tenantId, MAILBOX_AGENT_KIND);
+      if (!grant?.secretEnc || grant.meta['email'] !== address) {
+        throw new MailboxUnavailableError('窓口のアカウントに、AI のための許可がありません。管理者ページの「接続」の「窓口のメール」で許可してください');
+      }
+      return deps.agent.open(tenantId, address);
+    }
+  }
   const key = `${cred.updatedAt}:${address}`;
   const hit = opened.get(tenantId);
   if (hit?.key === key) return hit.box;
   let box: Mailbox;
-  if (cred.meta['mock'] === true || deps.sourceFor(tenantId) === 'mock') {
+  if (mock) {
     box = new MockMailbox(address);
   } else {
     const client = await deps.repo.getTenantCredential(tenantId, 'google_oauth');

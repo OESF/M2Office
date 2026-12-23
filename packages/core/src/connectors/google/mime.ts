@@ -242,6 +242,61 @@ export function extractBody(payload: GmailPart): string {
   return body.length > MAX_BODY_CHARS ? `${body.slice(0, MAX_BODY_CHARS)}\n…（長いため、ここで切りました）` : body;
 }
 
+/** 部分の入れ子を読む深さの上限（暴走を止めるため）。 */
+const MAX_PART_DEPTH = 20;
+
+/** 見出しの値のうち、`名前=値` の値（`boundary`・`filename` など）。無ければ空文字。 */
+function parameter(value: string, name: string): string {
+  const m = new RegExp(`(?:^|;)\\s*${name}\\s*=\\s*(?:"([^"]*)"|([^;\\s]*))`, 'i').exec(value);
+  return m?.[1] ?? m?.[2] ?? '';
+}
+
+/**
+ * 届いたままのメール（RFC 5322）を、Gmail の API が返す部分と同じ形に分ける。
+ *
+ * @remarks Google の MCP の道具は見出しを返さない。届いたままの形を受け取れたときだけ、ここで見出しと本文に分ける（仕様書 第14.3.6.5節）。
+ * 添付のある部分は `filename` を付けるだけで、中身は持たない
+ */
+export function parseRawMessage(raw: Uint8Array): GmailPart {
+  // 1 バイト 1 文字のまま分け、文字コードを戻すのは本文を読むとき（`extractBody`）に任せる
+  const parse = (text: string, depth: number): GmailPart => {
+    const gap = /\r?\n\r?\n/.exec(text);
+    const head = gap ? text.slice(0, gap.index) : text;
+    const rest = gap ? text.slice(gap.index + gap[0].length) : '';
+    const headers = head.replace(/\r?\n[ \t]+/g, ' ').split(/\r?\n/).flatMap((line) => {
+      const m = /^([!-9;-~]+):[ \t]*(.*)$/.exec(line);
+      return m ? [{ name: m[1]!, value: decodeText(Buffer.from(m[2]!, 'latin1'), 'utf-8').trim() }] : [];
+    });
+    const type = header({ headers }, 'Content-Type');
+    const mimeType = (/^\s*([\w.+-]+\/[\w.+-]+)/.exec(type)?.[1] ?? 'text/plain').toLowerCase();
+    const part: GmailPart = { mimeType, headers };
+    const boundary = parameter(type, 'boundary');
+    if (mimeType.startsWith('multipart/') && boundary && depth < MAX_PART_DEPTH) {
+      const mark = new RegExp(`(?:^|\\r?\\n)--${boundary.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(--)?[ \\t]*(?=\\r?\\n|$)`, 'g');
+      const parts: string[] = [];
+      let from = -1;
+      for (let m = mark.exec(rest); m; m = mark.exec(rest)) {
+        if (from >= 0) parts.push(rest.slice(from, m.index));
+        from = m.index + m[0].length;
+        if (m[1]) { from = -1; break; }
+      }
+      // 終わりの印が無くても、最後の部分を捨てない
+      if (from >= 0) parts.push(rest.slice(from));
+      return { ...part, parts: parts.map((x) => parse(x.replace(/^\r?\n/, ''), depth + 1)) };
+    }
+    const disposition = header(part, 'Content-Disposition');
+    const filename = decodeHeaderWords(parameter(disposition, 'filename') || parameter(type, 'name')) || (/^\s*attachment/i.test(disposition) ? '添付' : '');
+    if (filename) return { ...part, filename };
+    const encoding = header(part, 'Content-Transfer-Encoding').trim().toLowerCase();
+    const bytes = encoding === 'base64' ? Buffer.from(rest, 'base64')
+      : encoding === 'quoted-printable'
+        ? Buffer.from(rest.replace(/[ \t]*=\r?\n/g, '').replace(/=([0-9A-Fa-f]{2})/g, (_all, h: string) => String.fromCharCode(parseInt(h, 16))), 'latin1')
+        : Buffer.from(rest, 'latin1');
+    return { ...part, body: { data: bytes.toString('base64url'), size: bytes.length } };
+  };
+  return parse(Buffer.from(raw).toString('latin1'), 0);
+}
+
 /** HTML の本文をこの字数で切る（画面に出すため。画像を埋めた後の長さではない）。 */
 export const MAX_HTML_CHARS = 2_000_000;
 

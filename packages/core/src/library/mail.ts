@@ -17,6 +17,7 @@
 import { randomUUID } from 'node:crypto';
 import { LIBRARY_LIMITS, LIBRARY_MAIL_LIMITS, isRefusedLibraryName, type LibraryMailState } from '@m2office/shared';
 import { ConnectorUnavailableError, type MailAttachmentPart, type MailConnector } from '../connectors/types.js';
+import type { GooglePatrol } from '../google/agent/patrol.js';
 import type { Logger } from '../log/logger.js';
 import type { Repository } from '../repository/types.js';
 import type { LibraryService } from './service.js';
@@ -52,8 +53,8 @@ export interface LibraryMailDeps {
   repo: Pick<Repository, 'appendAudit'> & Partial<Pick<Repository, 'createNotification' | 'findUserById' | 'getUserSettings'>>;
   /** 会社が資料を使っていて、本人が利用範囲の中か。 */
   access(tenantId: string, userId: string): Promise<unknown>;
-  /** MCP に切り替えた会社か（添付を読む道具が無いので、見回りを動かさない。第14.3.6.7節）。 */
-  isMcp?(tenantId: string): Promise<boolean>;
+  /** MCP に切り替えた会社の見回りの加減（第14.3.6.7節）。その会社では、添付を読む道具が無いので、やり取りだけを見る。 */
+  patrol?: Pick<GooglePatrol, 'isMcp' | 'turn'>;
   logger: Logger;
   now?(): Date;
 }
@@ -75,7 +76,7 @@ const sec = (iso: string) => Math.floor(Date.parse(iso) / 1000);
 const OFF: LibraryMailState = { enabled: false, checkedAt: null, backFrom: null, backUntil: null, backDone: false, scanned: 0, imported: 0, error: '', threads: null };
 
 /** MCP に切り替えた会社で、見回りの代わりに画面に出す文。 */
-export const LIBRARY_MAIL_UNSUPPORTED = 'Google の決まりが変わったため、メールの添付は自動では入りません。Gmail で添付を保存して、資料の画面から入れてください';
+export const LIBRARY_MAIL_UNSUPPORTED = 'Google の決まりが変わったため、メールの添付は自動では入りません。Gmail で添付を保存して、資料の画面から入れてください（メールのやり取りは、これまでどおり残します）';
 
 /** Gmail を読めない（許可が無い・届かない）か。読めなければ止めて、理由を本人に示す。 */
 const isConnector = (err: unknown): err is ConnectorUnavailableError => err instanceof ConnectorUnavailableError;
@@ -108,7 +109,7 @@ export class LibraryMailWatch {
     if (!w) return OFF;
     return {
       enabled: w.enabled, checkedAt: w.checkedAt, backFrom: w.backFrom, backUntil: w.backUntil, backDone: w.backDone, scanned: w.scanned, imported: w.imported,
-      error: w.enabled && await this.deps.isMcp?.(who.tenantId) ? LIBRARY_MAIL_UNSUPPORTED : w.error,
+      error: w.enabled && await this.deps.patrol?.isMcp(who.tenantId) ? LIBRARY_MAIL_UNSUPPORTED : w.error,
       threads: await this.threads.state(who),
     };
   }
@@ -198,6 +199,18 @@ export class LibraryMailWatch {
     return n;
   }
 
+  /** MCP に切り替えた会社の 1 人分。急がないので、間隔を空けて、メールのやり取りだけを見る。 */
+  private async threadsOnly(who: LibraryViewer, now: Date): Promise<number> {
+    if (!await this.deps.patrol!.turn(who, 'light', `library:${who.userId}`, now)) return 0;
+    try {
+      return await this.threads.run(who);
+    } catch (err) {
+      if (!isConnector(err)) throw err;
+      this.deps.logger.info('メールのやり取りを読めませんでした。次の回に試し直します', { tenantId: who.tenantId, kind: err.kind });
+      return 0;
+    }
+  }
+
   /**
    * 1 人分。新しいメール（15 分ごと）と、過去のメールの続き（1 日 500 通まで）を見る。
    *
@@ -206,10 +219,10 @@ export class LibraryMailWatch {
   async runFor(who: LibraryViewer): Promise<number> {
     const w = await this.deps.store.mailWatch(who);
     if (!w?.enabled) return 0;
-    if (await this.deps.isMcp?.(who.tenantId)) return 0;
     // 会社が資料を切った・利用範囲から外れた人は見ない（入り切りは残す）
     if (!(await this.deps.access(who.tenantId, who.userId))) return 0;
     const now = this.now();
+    if (await this.deps.patrol?.isMcp(who.tenantId)) return this.threadsOnly(who, now);
     const counts = { scanned: 0, imported: 0 };
     // やり取りの資料にした数（添付の数とは別に数える。第44.18節）
     let threads = 0;

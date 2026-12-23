@@ -18,6 +18,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { libraryTitleOf, type LibraryItem } from '@m2office/shared';
 import { ConnectorUnavailableError, type DriveConnector } from '../connectors/types.js';
+import type { GooglePatrol } from '../google/agent/patrol.js';
 import type { Logger } from '../log/logger.js';
 import type { Repository } from '../repository/types.js';
 import { LIBRARY_OKF_FOLDER, type LibraryService } from './service.js';
@@ -210,6 +211,8 @@ export interface LibraryKeeperDeps {
   /** 会社が資料を使っていて、本人が利用範囲の中か。 */
   access(tenantId: string, userId: string): Promise<unknown>;
   logger: Logger;
+  /** MCP に切り替えた会社で、開いた時刻を読む間隔（第14.3.6.7節）。 */
+  patrol?: Pick<GooglePatrol, 'due'>;
   now?(): Date;
 }
 
@@ -258,7 +261,9 @@ export class LibraryKeeper {
           const state = (await this.deps.store.ownerState(tenantId, ownerId)) ?? EMPTY;
           const next = { ...state };
           // 本人が実際の資料を開いた時刻を読む（確かめた記録。第44.16.1節）。目録の変わり目より先に読む
-          const viewsDue = !next.viewsCheckedAt || now - Date.parse(next.viewsCheckedAt) >= VIEWS_INTERVAL_MS;
+          const viewsAt = next.viewsCheckedAt ? Date.parse(next.viewsCheckedAt) : null;
+          const viewsDue = (viewsAt === null || now - viewsAt >= VIEWS_INTERVAL_MS)
+            && await this.deps.patrol?.due({ tenantId, userId: ownerId }, 'views', viewsAt, new Date(now)) !== false;
           if (viewsDue) await this.readViews({ tenantId, userId: ownerId }, next);
           const stamp = `f${OKF_FORMAT}:${await this.deps.store.ownerStamp(tenantId, ownerId)}`;
           const catalogDue = stamp !== next.okfStamp || !next.okfWrittenAt;

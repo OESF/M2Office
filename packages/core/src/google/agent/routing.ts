@@ -76,9 +76,14 @@ export const GOOGLE_AGENT_NOT_READY = '管理者の準備が要ります。Googl
  * @remarks **`agent` の呼び出しは、`mcp` の会社では REST に 1 回も届かない**（仕様書 第14.3.6.11節の 2。テストで見張る）
  */
 export class GoogleAgentRoutingConnector implements WorkspaceConnector {
-  constructor(private readonly rest: WorkspaceConnector, private readonly mcp: WorkspaceConnector, private readonly routes: Pick<GoogleAgentRoutes, 'of'>) {}
+  constructor(private readonly rest: WorkspaceConnector, private readonly mcp: WorkspaceConnector, private readonly routes: Pick<GoogleAgentRoutes, 'of'>, private readonly grants?: Pick<GoogleAgentStore, 'grant'>) {}
 
   sourceFor(tenantId: string) { return this.rest.sourceFor(tenantId); }
+
+  /** 止まっている会社では `undefined`（呼んだときに、わけを伝えて断る）。 */
+  async agentGrant(p: ConnectorPrincipal): Promise<{ scopes: string[] } | null | undefined> {
+    return this.grants && await this.routes.of(p.tenantId) === 'mcp' ? this.grants.grant(p.tenantId, p.userId) : undefined;
+  }
 
   mail = this.route('mail');
   calendar = this.route('calendar');
@@ -93,7 +98,7 @@ export class GoogleAgentRoutingConnector implements WorkspaceConnector {
   forms = this.route('forms');
   contacts = this.route('contacts');
 
-  private route<K extends Exclude<keyof WorkspaceConnector, 'sourceFor'>>(service: K): WorkspaceConnector[K] {
+  private route<K extends Exclude<keyof WorkspaceConnector, 'sourceFor' | 'agentGrant'>>(service: K): WorkspaceConnector[K] {
     type Ops = Record<string, ((...a: unknown[]) => unknown) | undefined>;
     return new Proxy({}, {
       get: (_t, op: string) => {

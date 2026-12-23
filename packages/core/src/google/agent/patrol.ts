@@ -26,10 +26,18 @@ export interface PatrolPace { minutes: number; daytime: boolean }
  * - `reply`: 送ったメールへの返事
  * - `light`: 注文書・配信停止の返信など、急がないもの
  * - `calendar-sync`: 作業の期日をカレンダーに入れる
+ * - `minutes`: 終わった会議を見て、議事録を作り始める。人数で決める
+ * - `inbox`: 問い合わせの窓口のアカウント（会社に 1 つ）
+ * - `views`: 資料をいつ開いたか（ドライブ）
+ * - `crm`: お客様の記録に入れる予定
  */
-export type PatrolKind = 'mail' | 'calendar' | 'reply' | 'light' | 'calendar-sync';
+export type PatrolKind = 'mail' | 'calendar' | 'reply' | 'light' | 'calendar-sync' | 'minutes' | 'inbox' | 'views' | 'crm';
 
-const PRODUCT: Record<PatrolKind, GoogleMcpProduct> = { mail: 'gmail', reply: 'gmail', light: 'gmail', calendar: 'calendar', 'calendar-sync': 'calendar' };
+const PRODUCT: Record<PatrolKind, GoogleMcpProduct> = {
+  mail: 'gmail', reply: 'gmail', light: 'gmail', inbox: 'gmail',
+  calendar: 'calendar', 'calendar-sync': 'calendar', minutes: 'calendar', crm: 'calendar',
+  views: 'drive',
+};
 
 /** 見る時間帯（日本時間の時）。 */
 const DAY_FROM = 8;
@@ -38,6 +46,10 @@ const DAY_MINUTES = (DAY_TO - DAY_FROM) * 60;
 /** メールの整理の、1 回の量（検索 1 回）と、1 人 1 日の読み取りの量の見込み。 */
 const CHECK_UNITS = 10;
 const READ_UNITS = 40;
+/** カレンダーの見回りの量のうち、終わった会議を見る分。残りを、会議の準備と来客の予定で分け合う。 */
+const MINUTES_SHARE = 0.15;
+/** 窓口のアカウントの見回りが 1 日に使う量の見込み（検索 60 回と、読み取り）。メールの整理の間隔を決めるときに、先に取り分ける。 */
+export const INBOX_UNITS = 700;
 /** 管理者に知らせ、間隔を空け始める割合と、見回りを止める割合。 */
 const SLOW_RATE = 0.8;
 const STOP_RATE = 0.94;
@@ -69,7 +81,18 @@ export function mailPace(people: number, limits: GoogleMcpLimits): PatrolPace {
 
 /** カレンダーの見回りの間隔。2 つの見回り（会議の準備・来客の予定）で分け合う。会議の直前の準備に間に合うよう、30 分より空けない。 */
 export function calendarPace(people: number, limits: GoogleMcpLimits): PatrolPace {
-  return { minutes: Math.min(30, Math.max(10, Math.ceil((1440 * 2 * people) / (limits.daily - limits.reserve)))), daytime: false };
+  return { minutes: Math.min(30, Math.max(10, Math.ceil((1440 * 2 * people) / ((limits.daily - limits.reserve) * (1 - MINUTES_SHARE))))), daytime: false };
+}
+
+/** 終わった会議を見る間隔。文字起こしは会議の少し後にできるので、30 分より短くはしない。 */
+export function minutesPace(people: number, limits: GoogleMcpLimits): PatrolPace {
+  const checks = Math.floor(((limits.daily - limits.reserve) * MINUTES_SHARE) / Math.max(people, 1));
+  return { minutes: Math.ceil(DAY_MINUTES / Math.min(24, Math.max(1, checks))), daytime: true };
+}
+
+/** 窓口のアカウントの間隔。お客様への返事が遅れないよう、昼は 15 分ごとを保ち、夜は 60 分ごとに空ける。 */
+export function inboxPace(slow: boolean, now: number): PatrolPace {
+  return { minutes: slow ? 60 : inDaytime(now) ? 15 : 60, daytime: slow };
 }
 
 /** Google の設定（確かめ・管理者の禁止）で読めなかったか。 */
@@ -123,6 +146,11 @@ export class GooglePatrol {
     return n;
   }
 
+  /** 問い合わせの窓口のアカウントに、AI のための許可があるか。 */
+  private async hasInbox(tenantId: string): Promise<boolean> {
+    return !!(await this.deps.repo.getTenantCredential(tenantId, 'inquiry_mailbox_agent').catch(() => null));
+  }
+
   /** いまの間隔。見回りを止めるときは `null`。 */
   async pace(tenantId: string, kind: PatrolKind): Promise<PatrolPace | null> {
     const limits = await this.deps.meter.limits();
@@ -132,9 +160,18 @@ export class GooglePatrol {
     if (kind === 'light') return slow ? null : { minutes: 180, daytime: true };
     if (kind === 'reply') return { minutes: slow ? 120 : 60, daytime: true };
     if (kind === 'calendar-sync') return slow ? null : { minutes: 60, daytime: false };
+    if (kind === 'inbox') return inboxPace(slow, this.now());
+    if (kind === 'views') return slow ? null : { minutes: 60, daytime: true };
+    if (kind === 'crm') return slow ? null : { minutes: 180, daytime: true };
     const people = await this.peopleOf(tenantId);
     if (kind === 'calendar') return slow ? { minutes: 30, daytime: false } : calendarPace(people, limits);
-    const p = mailPace(people, limits);
+    if (kind === 'minutes') {
+      const m = minutesPace(people, limits);
+      return slow ? { ...m, minutes: Math.max(120, m.minutes * 2) } : m;
+    }
+    // 窓口のアカウントも、同じ会社の量から使う
+    const share = await this.hasInbox(tenantId) ? { ...limits, daily: Math.max(limits.reserve, limits.daily - INBOX_UNITS) } : limits;
+    const p = mailPace(people, share);
     return slow ? { minutes: Math.max(60, p.minutes * 2), daytime: true } : p;
   }
 
@@ -186,13 +223,18 @@ export class GooglePatrol {
     return (this.holds.get(`${p.tenantId}:${p.userId}`) ?? 0) > now.getTime();
   }
 
+  /** 3 時間は試さない（知らせは呼ぶ側が出す）。 */
+  hold(p: ConnectorPrincipal, now: Date): void {
+    this.holds.set(`${p.tenantId}:${p.userId}`, now.getTime() + HOLD_MS);
+  }
+
   /**
    * 見回りが、Google の設定でメールを読めなかった。3 時間は試さず、本人と管理者に 1 度だけ知らせる（仕様書 第14.3.6.7節）。
    *
    * @remarks 問いは人に溜めない（見回りの問いに答えさせない）
    */
   async blocked(p: ConnectorPrincipal, now: Date): Promise<void> {
-    this.holds.set(`${p.tenantId}:${p.userId}`, now.getTime() + HOLD_MS);
+    this.hold(p, now);
     try {
       const at = now.toISOString();
       const first = await this.deps.store.markReadBlocked(p.tenantId, p.userId, at);

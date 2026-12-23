@@ -19,10 +19,21 @@ const ALLOWED: Record<string, [number, string]> = {
   'api/src/routes/reservations.ts': [1, '画面からの予約を、予約した人のカレンダーに写す'],
   'api/src/routes/slide-decks.ts': [1, '作ったスライド・文書・表の共有・取り出し・削除（画面のボタン）'],
   'core/src/cards/google-contacts.ts': [1, '名刺の直しを、入れると決めた人の連絡先に写す'],
+  'core/src/cards/bulk.ts': [1, '人が画面で書いた、まとめてのメールを送る'],
   'core/src/exports/service.ts': [1, '報告の書き出し（画面から頼んだとき）'],
   'core/src/notices/service.ts': [1, '人が書いたお知らせを Chat に出す'],
   'core/src/notify/google-chat.ts': [1, '通知を届ける個別メッセージの場所を用意する'],
   'core/src/projects/service.ts': [1, '作業の期日を、入れると答えた人のカレンダーに写す'],
+};
+
+/**
+ * 窓口のアカウントを、今の接続（`person`）で開くところ。`openMailbox`・`openBox`・メールの窓口の返信に渡す `'person'` の数。
+ */
+const MAILBOX_ALLOWED: Record<string, [number, string]> = {
+  'api/src/context.ts': [2, '外部のアプリからの配信（AI はかかわらない）と、その送信元のアドレスの一覧'],
+  'core/src/extensions/mail-entrance.ts': [6, '受け取り・断り・承認待ち・終わりの連絡（プログラムの決まった文だけ）'],
+  'core/src/inquiries/service.ts': [2, '人が画面でメールを開く・窓口のアドレスの一覧'],
+  'worker/src/index.ts': [1, '外部のアプリからの配信（AI はかかわらない）'],
 };
 
 function sources(dir: string): string[] {
@@ -40,4 +51,14 @@ test('byPerson を使うところは、決めた一覧のとおり', () => {
     assert.ok(!/userId[^\n]*\bby: 'person'/.test(text), `${f}: by: 'person' を直に書かず、byPerson を使う`);
   }
   assert.deepEqual(found, Object.fromEntries(Object.entries(ALLOWED).map(([f, [n]]) => [f, n])));
+});
+
+test('窓口のアカウントを人の接続で開くところは、決めた一覧のとおり', () => {
+  const found: Record<string, number> = {};
+  for (const f of ['api/src/', 'core/src/', 'worker/src/'].flatMap(sources)) {
+    const text = readFileSync(new URL(f, ROOT), 'utf8');
+    const n = /open(Mailbox|Box)/.test(text) ? text.match(/, 'person'\)/g)?.length ?? 0 : 0;
+    if (n > 0) found[f] = n;
+  }
+  assert.deepEqual(found, Object.fromEntries(Object.entries(MAILBOX_ALLOWED).map(([f, [n]]) => [f, n])));
 });

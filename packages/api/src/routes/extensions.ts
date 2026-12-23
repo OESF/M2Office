@@ -645,6 +645,8 @@ export function extensionsRoute(deps: AppDeps) {
     const { tenant, user } = c.get('ctx');
     const { refreshToken } = await deps.inquiries.service.disconnectMailbox({ tenantId: tenant.id, userId: user.id });
     if (refreshToken) await revokeGoogleToken(refreshToken).catch(() => false);
+    // AI のための許可（第14.3.6.7節）も、窓口と一緒に外す
+    await deps.googleAgent.service.disconnectMailbox(tenant.id);
     return c.json({ ok: true });
   });
 

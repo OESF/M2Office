@@ -27,7 +27,7 @@ import type { AppDeps } from '../context.js';
 import { isOperational, requireRole, type AppEnv } from '../middleware/tenant.js';
 import { registerConnectionCallback } from './connection-auth.js';
 import { registerCanvaCallback } from './canva.js';
-import { finishGoogleAgentConsent } from './google-agent.js';
+import { finishGoogleAgentConsent, finishMailboxAgentConsent } from './google-agent.js';
 
 const MODEL_KEYS: (keyof GeminiModels)[] = ['fast', 'standard', 'advanced', 'research', 'live'];
 
@@ -693,7 +693,7 @@ export function oauthCallbackRoute(deps: AppDeps) {
     const pending = deps.oauth.states.take(state);
     // 会社の接続（第12.11.6節）の要求の state では受けない（取り違えを防ぐ）
     if (!pending || pending.connectionId || pending.purpose === 'canva') return c.text('この接続の要求は無効か、期限が切れています。M2Office の画面からもう一度「Google と接続する」を押してください。', 400);
-    const back = (result: string) => c.redirect(`${pending.returnTo}${pending.returnTo.includes('?') ? '&' : '?'}${pending.purpose === 'inquiry-mailbox' ? 'mailbox' : pending.purpose === 'web-review' ? 'webreview' : pending.purpose === 'google-login-audit' ? 'loginaudit' : pending.purpose === 'google-agent' ? 'googleagent' : 'google'}=${result}`);
+    const back = (result: string) => c.redirect(`${pending.returnTo}${pending.returnTo.includes('?') ? '&' : '?'}${pending.purpose === 'inquiry-mailbox' || pending.purpose === 'inquiry-mailbox-agent' ? 'mailbox' : pending.purpose === 'web-review' ? 'webreview' : pending.purpose === 'google-login-audit' ? 'loginaudit' : pending.purpose === 'google-agent' ? 'googleagent' : 'google'}=${result}`);
     if (c.req.query('error')) return back('cancelled');
     // 問い合わせの窓口のアカウント（仕様書 第33.18節）。本人の接続ではなく、会社の接続として預ける
     if (pending.purpose === 'inquiry-mailbox') {
@@ -721,6 +721,12 @@ export function oauthCallbackRoute(deps: AppDeps) {
         deps.log.warn('問い合わせの窓口のアカウントをつなげませんでした', { tenantId: pending.tenantId, err: err instanceof Error ? err.message : String(err) });
         return back(isGoogleClientError(err) ? 'client' : 'failed');
       }
+    }
+    // 窓口のアカウントの、AI のための許可（仕様書 第14.3.6.7節）
+    if (pending.purpose === 'inquiry-mailbox-agent') {
+      const code = c.req.query('code');
+      const tenant = await deps.repo.findTenantById(pending.tenantId);
+      return back(code && tenant && isOperational(tenant) ? await finishMailboxAgentConsent(deps, pending, code) : 'failed');
     }
     // Webの分析の担当の許可（仕様書 第34.18節）。本人の接続ではなく、会社の接続として預ける
     if (pending.purpose === 'web-review') {

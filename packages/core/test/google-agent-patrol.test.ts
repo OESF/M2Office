@@ -34,7 +34,7 @@ async function setup(reply: (c: SeenCall, n: number) => FakeReply, opts: { peopl
     listUsers: async () => users, findUserById: async (_t: string, id: string) => users.find((u) => u.id === id) ?? null,
     getTenantSettings: async () => ({ company: {} }), getUserSettings: async () => ({ secretary: { proactivity: 'normal' } }),
     getGoogleConnection: async () => ({ scopes: ['gmail.readonly'] }), listGoogleConnections: async () => [{ userId: 'rest', scopes: [] }],
-    createNotification: async (n: { userId: string; title: string }) => { notices.push(n); }, getRun: async () => null, listRunApprovals: async () => [],
+    createNotification: async (n: { userId: string; title: string }) => { notices.push(n); }, getRun: async () => null, listRunApprovals: async () => [], getTenantCredential: async () => null,
   } as unknown as Repository;
   const routes = new GoogleAgentRoutes({ store: g.store, deployment: 'cloud', now: () => clock.now.getTime() });
   const patrol = new GooglePatrol({ routes, store: g.store, meter: g.meter, repo, now: () => clock.now.getTime() });
@@ -55,7 +55,7 @@ test('メールの整理の間隔は、人数で決まる。どの人数でも�
   assert.ok(mailPace(26, LIMITS).minutes > 60);
   assert.deepEqual(mailPace(500, LIMITS), { minutes: 720, daytime: true }, '多くても、日に 1 度は見る');
   assert.deepEqual(mailPace(26, { daily: 50_000, reserve: 1000 }), { minutes: 15, daytime: false }, '上限が増えれば、間隔も戻る');
-  assert.deepEqual([calendarPace(1, LIMITS).minutes, calendarPace(20, LIMITS).minutes, calendarPace(100, LIMITS).minutes], [10, 15, 30]);
+  assert.deepEqual([calendarPace(1, LIMITS).minutes, calendarPace(20, LIMITS).minutes, calendarPace(100, LIMITS).minutes], [10, 17, 30]);
 });
 
 test('見る番: 昼だけ見る・80% で空ける・94% で止める。REST の会社は、今までの間隔に任せる', async () => {

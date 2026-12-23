@@ -14,11 +14,13 @@ import type { Deployment } from '../../llm/policy.js';
 import type { Logger } from '../../log/logger.js';
 import type { Repository } from '../../repository/types.js';
 import type { SecretBox } from '../../secrets/box.js';
+import { MAILBOX_AGENT_KIND, type MailboxAgent } from '../../inquiries/mailbox.js';
+import { McpMailbox } from '../../inquiries/mailbox-mcp.js';
 import { GOOGLE_OAUTH_ENDPOINTS, revokeGoogleToken, type GoogleOAuthEndpoints } from '../oauth.js';
 import { GoogleMcpClient } from './client.js';
 import { GoogleQuestionError } from './errors.js';
 import { GoogleMcpUsageMeter } from './meter.js';
-import { GOOGLE_AGENT_SCOPES, GOOGLE_MCP_COMPLETE, GOOGLE_MCP_PRODUCTS, GOOGLE_MCP_PRODUCT_LIST, pacificDayOf, type GoogleMcpProduct } from './products.js';
+import { GOOGLE_AGENT_SCOPES, GOOGLE_MCP_COMPLETE, GOOGLE_MCP_PRODUCTS, GOOGLE_MCP_PRODUCT_LIST, INQUIRY_MAILBOX_USER, pacificDayOf, type GoogleMcpProduct } from './products.js';
 import { GooglePatrol } from './patrol.js';
 import { GoogleQuestions } from './questions.js';
 import { GoogleAgentRoutes } from './routing.js';
@@ -32,7 +34,11 @@ export function googleAgentPreview(env: Record<string, string | undefined>): boo
 /** AI のための許可の出どころ（トークンの取り直しに使う）。 */
 export function googleAgentGrants(store: GoogleAgentStore, repo: Repository): GoogleGrantSource {
   return {
-    grant: (p) => store.grant(p.tenantId, p.userId),
+    grant: async (p) => {
+      if (p.userId !== INQUIRY_MAILBOX_USER) return store.grant(p.tenantId, p.userId);
+      const enc = (await repo.getTenantCredential(p.tenantId, MAILBOX_AGENT_KIND))?.secretEnc;
+      return enc ? { refreshTokenEnc: enc } : null;
+    },
     client: (tenantId) => repo.getTenantCredential(tenantId, 'google_oauth_agent'),
     messages: {
       notConnected: 'AI のための Google の許可がありません。個人設定の「Google 連携」で許可してください',
@@ -164,7 +170,34 @@ export class GoogleAgentService {
     if (link) await store.saveLink({ ...link, state: 'rest', checks: {}, checkedAt: null });
     const grants = await store.grants(tenantId);
     for (const g of grants) await this.disconnect(tenantId, g.userId);
+    await this.disconnectMailbox(tenantId);
     return grants.length;
+  }
+
+  /** 窓口のアカウントの、AI のための許可を預かる。アカウントが合っているかは、呼ぶ側が先に確かめる。 */
+  async saveMailboxGrant(tenantId: string, by: string, email: string, refreshToken: string): Promise<void> {
+    await this.deps.repo.saveTenantCredential({
+      tenantId, kind: MAILBOX_AGENT_KIND, secretEnc: this.deps.box.encrypt(refreshToken), meta: { email: email.toLowerCase() }, updatedBy: by, updatedAt: new Date(this.now()).toISOString(),
+    });
+  }
+
+  /** 窓口のアカウントの、AI のための許可（トークンは返さない）。無ければ `null`。 */
+  async mailboxGrant(tenantId: string): Promise<{ email: string; connectedAt: string } | null> {
+    const cred = await this.deps.repo.getTenantCredential(tenantId, MAILBOX_AGENT_KIND);
+    return cred?.secretEnc ? { email: typeof cred.meta['email'] === 'string' ? cred.meta['email'] : '', connectedAt: cred.updatedAt } : null;
+  }
+
+  /** 窓口のアカウントの、AI のための許可を、Google の側でも取り消して消す。無ければ `false`。 */
+  async disconnectMailbox(tenantId: string): Promise<boolean> {
+    const cred = await this.deps.repo.getTenantCredential(tenantId, MAILBOX_AGENT_KIND);
+    if (!cred) return false;
+    await this.deps.repo.deleteTenantCredential(tenantId, MAILBOX_AGENT_KIND);
+    try {
+      if (cred.secretEnc) await (this.deps.revoke ?? revokeGoogleToken)(this.deps.box.decrypt(cred.secretEnc));
+    } catch (err) {
+      this.deps.logger?.warn('窓口のアカウントの AI のための許可を、Google の側で取り消せませんでした', { tenantId, err: err instanceof Error ? err.name : 'unknown' });
+    }
+    return true;
   }
 
   /** 利用者の許可を預かる。 */
@@ -201,6 +234,7 @@ export class GoogleAgentService {
 
   /** Google の側で許可が外されていたときの後始末。同じ許可のままのときだけ消し、本人に 1 度だけ知らせる。 */
   async lostGrant(p: ConnectorPrincipal, refreshTokenEnc: string): Promise<void> {
+    if (p.userId === INQUIRY_MAILBOX_USER) return this.lostMailbox(p.tenantId, refreshTokenEnc);
     if (!await this.deps.store.deleteGrant(p.tenantId, p.userId, refreshTokenEnc)) return;
     const at = new Date(this.now()).toISOString();
     await this.deps.repo.createNotification({
@@ -210,6 +244,25 @@ export class GoogleAgentService {
     await this.deps.repo.appendAudit({
       id: randomUUID(), tenantId: p.tenantId, actorType: 'system', actorId: 'google-agent', action: 'connection.google_agent.lost',
       targetType: 'user', targetId: p.userId, detail: {}, occurredAt: at,
+    });
+  }
+
+  /** 窓口のアカウントの許可が外されていたときの後始末。窓口に届いたメールを見落とすので、管理者に知らせる。 */
+  private async lostMailbox(tenantId: string, refreshTokenEnc: string): Promise<void> {
+    const { repo } = this.deps;
+    if ((await repo.getTenantCredential(tenantId, MAILBOX_AGENT_KIND))?.secretEnc !== refreshTokenEnc) return;
+    await repo.deleteTenantCredential(tenantId, MAILBOX_AGENT_KIND);
+    const at = new Date(this.now()).toISOString();
+    for (const u of await repo.listUsers(tenantId)) {
+      if (u.status !== 'active' || !u.roles.includes('admin')) continue;
+      await repo.createNotification({
+        id: randomUUID(), tenantId, userId: u.id, kind: 'failure', title: '問い合わせの窓口のメールを読めなくなりました',
+        body: '窓口のアカウントの、AI のための Google の許可が外されたか、期限が切れました。管理者ページの「接続」の「窓口のメール」で許可し直してください。', runId: null, readAt: null, createdAt: at,
+      });
+    }
+    await repo.appendAudit({
+      id: randomUUID(), tenantId, actorType: 'system', actorId: 'google-agent', action: 'connection.google_agent.lost',
+      targetType: 'connection', targetId: MAILBOX_AGENT_KIND, detail: {}, occurredAt: at,
     });
   }
 
@@ -290,6 +343,8 @@ export interface GoogleAgent {
   service: GoogleAgentService;
   /** MCP 版の接続口。`buildConnector` が REST 版と振り分ける。 */
   connector: WorkspaceConnector;
+  /** 問い合わせの窓口のアカウントの口（`openMailbox` に渡す）。 */
+  mailbox: MailboxAgent;
 }
 
 /** AI のための Google のつなぎを組み立てる。API とワーカーで同じものを使う。 */
@@ -305,5 +360,10 @@ export function buildGoogleAgent(deps: {
     (p, enc) => service.lostGrant(p, enc), googleAgentGrants(store, repo));
   const client = new GoogleMcpClient({ tokens, meter });
   const service: GoogleAgentService = new GoogleAgentService({ repo, box, store, routes, client, meter, deployment, preview: deps.preview, ...(logger ? { logger } : {}) });
-  return { store, routes, meter, patrol: new GooglePatrol({ routes, store, meter, repo, ...(logger ? { logger } : {}) }), questions: new GoogleQuestions({ store, box }), service, connector: new GoogleMcpConnector(client, async (tenantId) => (await repo.findTenantById(tenantId))?.workspaceDomain ?? null) };
+  return {
+    store, routes, meter, service, questions: new GoogleQuestions({ store, box }),
+    patrol: new GooglePatrol({ routes, store, meter, repo, ...(logger ? { logger } : {}) }),
+    connector: new GoogleMcpConnector(client, async (tenantId) => (await repo.findTenantById(tenantId))?.workspaceDomain ?? null),
+    mailbox: { route: (tenantId) => routes.of(tenantId), open: (tenantId, address) => new McpMailbox(client, tenantId, address) },
+  };
 }

@@ -12,7 +12,7 @@
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { LIBRARY_ENTRY_LABELS, LIBRARY_LIMITS, type LibraryEntry, type LibraryFilter } from '@m2office/shared';
-import type { LibraryViewer } from '@m2office/core';
+import { agentGoogleGrant, type LibraryViewer } from '@m2office/core';
 import type { AppDeps } from '../context.js';
 import { driveFilesFor } from '../drive-files.js';
 import type { AppEnv } from '../middleware/tenant.js';
@@ -77,7 +77,7 @@ export function libraryRoute(deps: AppDeps) {
   /** ドライブに置ける状態か（本人の Google の接続と `drive.file`）。 */
   const googleReady = async (me: LibraryViewer): Promise<boolean> => {
     if (deps.connector.sourceFor(me.tenantId) === 'mock') return true;
-    const conn = await deps.repo.getGoogleConnection(me.tenantId, me.userId);
+    const conn = await agentGoogleGrant(deps.connector, deps.repo, me);
     return !!conn && conn.scopes.includes('drive.file');
   };
 
@@ -123,7 +123,7 @@ export function libraryRoute(deps: AppDeps) {
   /** 本人が Gmail を読む許可を出しているか（見本の会社は出しているものとする）。 */
   const gmailReady = async (me: LibraryViewer): Promise<boolean> => {
     if (deps.connector.sourceFor(me.tenantId) === 'mock') return true;
-    const conn = await deps.repo.getGoogleConnection(me.tenantId, me.userId);
+    const conn = await agentGoogleGrant(deps.connector, deps.repo, me);
     return !!conn && conn.scopes.includes('gmail.readonly') && conn.scopes.includes('drive.file');
   };
 

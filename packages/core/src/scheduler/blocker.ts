@@ -12,7 +12,7 @@
 import { canUseAgent, type AgentDefinition, type Schedule } from '@m2office/shared';
 import type { Repository } from '../repository/types.js';
 import type { ExtensionHub } from '../extensions/hub.js';
-import type { WorkspaceConnector } from '../connectors/types.js';
+import { agentGoogleGrant, type WorkspaceConnector } from '../connectors/types.js';
 import { agentUsesGoogle } from '../retention/revocation.js';
 
 /** 動かない理由を決めるのに要るもの。起動役の依存（`SchedulerDeps`）と同じ名前にそろえる。 */
@@ -121,7 +121,7 @@ export async function scheduleBlocker(
  * @remarks Google は本物の接続口で動かしている会社だけを見る。見本の接続口では接続が無くても動くため
  */
 export function scheduleChecks(deps: {
-  repo: Repository; hub: ExtensionHub; connector: Pick<WorkspaceConnector, 'sourceFor'>;
+  repo: Repository; hub: ExtensionHub; connector: Pick<WorkspaceConnector, 'sourceFor' | 'agentGrant'>;
 }): ScheduleChecks {
   const { repo, hub, connector } = deps;
   return {
@@ -131,7 +131,7 @@ export function scheduleChecks(deps: {
     missingGoogleConnection: async (tenantId, userId, def) => {
       if (connector.sourceFor(tenantId) !== 'google') return false;
       if (!agentUsesGoogle(def, (await hub.forTenant(tenantId)).registry)) return false;
-      return !(await repo.getGoogleConnection(tenantId, userId));
+      return !(await agentGoogleGrant(connector, repo, { tenantId, userId }));
     },
     disabledToolOf: async (tenantId, def) => {
       const { disabledTools } = await hub.forTenant(tenantId);

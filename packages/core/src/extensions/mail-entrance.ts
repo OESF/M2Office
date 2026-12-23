@@ -17,7 +17,7 @@ import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import type { AgentDefinition, User } from '@m2office/shared';
 import { enqueueJob } from '../engine/enqueue.js';
-import type { Mailbox, MailAuthKind, MailItem } from '../inquiries/mailbox.js';
+import { MailboxUnavailableError, type Mailbox, type MailAuthKind, type MailItem } from '../inquiries/mailbox.js';
 import type { Logger } from '../log/logger.js';
 import { answerOfSteps } from '../memory/work.js';
 import { createPool } from '../repository/pool.js';
@@ -45,6 +45,7 @@ export const MAIL_AUTH_LABELS: Record<MailAuthKind, string> = {
   none: '差出人のドメインに DMARC の設定が無い',
   fail: '送信元の確かめ（DMARC）が通らない（なりすましかもしれない）',
   mismatch: '確かめたドメインと差出人のドメインが合わない',
+  unreadable: 'AI のための Google のつなぎが、確かめの結果を返さない（添付のあるメールなど）',
 };
 
 /** 受けたメールの記録のまとめ（秘書で調べるため）。 */
@@ -161,7 +162,8 @@ export interface MailEntranceDeps {
   /** 業務を始める前の確かめ（定時実行と同じ。第9章）。 */
   checks: ScheduleChecks;
   /** 窓口のアカウントを開く（返事を送るため）。つないでいなければ `null`。 */
-  openBox(tenantId: string): Promise<Mailbox | null>;
+  /** `person` は、AI がかかわらない決まった文の返信（受け取りの連絡など）を送るとき（第14.3.6.2節）。 */
+  openBox(tenantId: string, by?: 'person'): Promise<Mailbox | null>;
   /** 会社の画面の入口（`https://…`）。返事のリンクに使う。 */
   appUrl(tenantId: string): Promise<string>;
   /** 差出人がどの知っている相手か（第53.5節）。無ければ知らない相手として扱う。 */
@@ -274,13 +276,13 @@ export class MailEntrance {
     if (used.total >= MAIL_ENTRANCE_DAILY_LIMIT) {
       const row = { ...base, outcome: 'limit' as const, reason: `1 日に窓口で頼めるのは ${MAIL_ENTRANCE_DAILY_LIMIT} 通までです`, repliedAt: now.toISOString() };
       if (!(await this.deps.store.add(row))) return true;
-      if (!used.limitTold) await this.reply(tenantId, row, `今日はもう窓口で頼める数（${MAIL_ENTRANCE_DAILY_LIMIT} 通）を超えました。このメールの頼みは動かしていません。明日もう一度送るか、M2Office の画面で秘書に頼んでください。`);
+      if (!used.limitTold) await this.reply(tenantId, row, `今日はもう窓口で頼める数（${MAIL_ENTRANCE_DAILY_LIMIT} 通）を超えました。このメールの頼みは動かしていません。明日もう一度送るか、M2Office の画面で秘書に頼んでください。`, INTERNAL_FOOTER, 'person');
       return true;
     }
     const refuse = async (reason: string): Promise<true> => {
       const row = { ...base, outcome: 'refused' as const, reason, repliedAt: now.toISOString() };
       if (await this.deps.store.add(row)) {
-        await this.reply(tenantId, row, `このメールの頼みは動かしていません。\n理由: ${reason}`);
+        await this.reply(tenantId, row, `このメールの頼みは動かしていません。\n理由: ${reason}`, INTERNAL_FOOTER, 'person');
         await this.audit(tenantId, user, 'mail_entrance.refuse', m.id, { window: hit.address, extensionId: hit.extensionId, reason });
       }
       return true;
@@ -302,7 +304,7 @@ export class MailEntrance {
     } catch (err) {
       const reason = err instanceof Error ? err.message : '業務を始められませんでした';
       await this.deps.store.update(tenantId, m.id, { repliedAt: now.toISOString() });
-      await this.reply(tenantId, { ...placeholder, outcome: 'refused', reason }, `このメールの頼みは動かしていません。\n理由: ${reason}`);
+      await this.reply(tenantId, { ...placeholder, outcome: 'refused', reason }, `このメールの頼みは動かしていません。\n理由: ${reason}`, INTERNAL_FOOTER, 'person');
     }
     return true;
   }
@@ -353,7 +355,7 @@ export class MailEntrance {
     const local = sender.split('@')[0] ?? '';
     if (m.dmarc && !m.bulk && !AUTOMATED_SENDER.test(local)) {
       const acks = await this.deps.store.ackState(tenantId, sender, m.threadId, day);
-      if (!acks.thread && acks.today < MAIL_ACK_DAILY_PER_SENDER && await this.reply(tenantId, row, await this.ackText(tenantId, hit, m), ACK_FOOTER)) {
+      if (!acks.thread && acks.today < MAIL_ACK_DAILY_PER_SENDER && await this.reply(tenantId, row, await this.ackText(tenantId, hit, m), ACK_FOOTER, 'person') === true) {
         await this.deps.store.update(tenantId, m.id, { acked: true });
       }
     }
@@ -457,7 +459,7 @@ export class MailEntrance {
       const base = (await this.deps.appUrl(tenantId)).replace(/\/+$/, '');
       if (run.status === 'awaiting_approval') {
         if (row.approvalTold) continue;
-        if (await this.reply(tenantId, row, `頼んだ業務は、承認を待っています。承認すると続きを行い、終わったらこのメールでお知らせします。\n\n承認: ${base}/approvals`)) {
+        if (await this.reply(tenantId, row, `頼んだ業務は、承認を待っています。承認すると続きを行い、終わったらこのメールでお知らせします。\n\n承認: ${base}/approvals`, INTERNAL_FOOTER, 'person') === true) {
           await this.deps.store.update(tenantId, row.messageId, { approvalTold: true });
           sent++;
         }
@@ -474,7 +476,9 @@ export class MailEntrance {
       } else {
         text = '頼んだ業務は止められました。';
       }
-      if (await this.reply(tenantId, row, `${text}\n\n結果: ${link}`)) {
+      const replied = await this.reply(tenantId, row, `${text}\n\n結果: ${link}`);
+      // Google の設定で中身を送れないときは、終わったことだけを決まった文で返す（くり返し試すと、1 日の量を使い切る）
+      if (replied === true || (replied === 'blocked' && await this.reply(tenantId, row, `${run.status === 'completed' ? '頼んだ業務が終わりました' : '頼んだ業務は終わりませんでした'}。中身は M2Office の画面で見てください。\n\n結果: ${link}`, INTERNAL_FOOTER, 'person') === true)) {
         await this.deps.store.update(tenantId, row.messageId, { repliedAt: now.toISOString() });
         sent++;
       }
@@ -579,6 +583,15 @@ export class MailEntrance {
     };
     if (!(await this.deps.store.add(row))) return;
     const day = dayStartJst(now).slice(0, 10);
+    if (kind === 'unreadable') {
+      // 会社の設定の誤りでも、なりすましの疑いでもない。本人には M2Office の画面で伝える（メールは返さない。差出人を確かめられていないため）
+      await this.deps.repo.createNotification({
+        id: randomUUID(), tenantId, userId: user.id, kind: 'extension', title: `メールの窓口 ${hit.address} で受けられなかったメールがあります`,
+        body: `「${m.subject.slice(0, 80) || '（件名なし）'}」は、添付があるなどで送信元を確かめられないため、業務を動かしていません。添付を付けずに送り直すか、M2Office の画面で秘書に頼んでください。心当たりが無ければ、そのままで構いません。`,
+        runId: null, readAt: null, createdAt: now.toISOString(),
+      });
+      return;
+    }
     if (kind === 'no_result' || kind === 'none') {
       await this.tellAdmins(tenantId, `会社のメールが本物か確かめられません（${day}）`,
         `メールの窓口 ${hit.address} に社内の人から届いたメールを、送信元の確かめ（DMARC）ができないため受けていません。業務は動かさず、問い合わせの記録に回しました。`
@@ -603,10 +616,14 @@ export class MailEntrance {
     }
   }
 
-  /** 送った本人にだけ、窓口のアドレスから同じスレッドで返す。送れなければ偽。 */
-  private async reply(tenantId: string, row: MailEntranceRow, body: string, footer = INTERNAL_FOOTER): Promise<boolean> {
+  /**
+   * 送った本人にだけ、窓口のアドレスから同じスレッドで返す。送れなければ偽。会社の Google の設定で止められていれば `blocked`（やり直しても送れない）。
+   *
+   * @param by 文がプログラムの決まった文だけなら `person`（AI は書かず、読まない。第14.3.6.2節）
+   */
+  private async reply(tenantId: string, row: MailEntranceRow, body: string, footer = INTERNAL_FOOTER, by?: 'person'): Promise<boolean | 'blocked'> {
     try {
-      const box = await this.deps.openBox(tenantId);
+      const box = await this.deps.openBox(tenantId, by);
       if (!box) return false;
       const subject = /^re:/i.test(row.subject) ? row.subject : `Re: ${row.subject || '（件名なし）'}`;
       await box.send({
@@ -618,7 +635,7 @@ export class MailEntrance {
       return true;
     } catch (err) {
       this.log?.warn('メールの窓口の返事を送れませんでした', { tenantId, messageId: row.messageId, err: err instanceof Error ? err.message : String(err) });
-      return false;
+      return err instanceof MailboxUnavailableError && err.blocked ? 'blocked' : false;
     }
   }
 

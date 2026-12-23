@@ -201,6 +201,10 @@ export interface InquirySettings {
   aliasNotified?: string[];
   /** 窓口のアカウントが利用者と同じだと管理者に知らせたアドレス（小文字。同じアドレスでは 2 度知らせない。第33.24節）。前の版の設定には無い */
   mailboxUserNotified?: string;
+  /** 窓口のメールを Google の設定で読めないと管理者に知らせた日時（MCP に切り替えた会社だけ。読めるようになったら消す。第14.3.6.7節）。前の版の設定には無い */
+  mailBlockedNotifiedAt?: string | null;
+  /** Google が省いたメールがあると管理者に知らせた日時（7 日に 1 度まで。第14.3.6.7節）。前の版の設定には無い */
+  mailOmittedNotifiedAt?: string | null;
 }
 
 /** 既定の設定。既定は切り（第33.2節）。 */

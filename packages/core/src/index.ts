@@ -71,6 +71,7 @@ export * from './knowledge/index.js';
 export {
   buildConnector, MockWorkspaceConnector, GoogleWorkspaceConnector, TenantRoutingConnector, ConnectorUnavailableError,
   GOOGLE_API_ENDPOINTS, GoogleTokenSource, type GoogleApiEndpoints, type ConnectorDeps,
+  agentGoogleGrant,
 } from './connectors/index.js';
 export {
   HttpMcpClient, MCP_TIMEOUT_MS, MCP_CALL_TIMEOUT_MS, MCP_RESULT_LIMIT, argsFromInputSchema,

@@ -11,6 +11,7 @@ import type { ConnectorPrincipal, DataSource, WorkspaceConnector } from './types
 import { MockWorkspaceConnector } from './mock.js';
 import { GoogleWorkspaceConnector } from './google/index.js';
 import { GoogleAgentRoutingConnector, type GoogleAgentRoutes } from '../google/agent/routing.js';
+import type { GoogleAgentStore } from '../google/agent/store.js';
 
 /**
  * 会社ごとに、見本と本物のどちらかへ振り分ける接続口（ADR-0022）。
@@ -37,6 +38,10 @@ export class TenantRoutingConnector implements WorkspaceConnector {
     return this.isMock(tenantId) ? 'mock' : this.real.sourceFor(tenantId);
   }
 
+  async agentGrant(p: ConnectorPrincipal): Promise<{ scopes: string[] } | null | undefined> {
+    return this.pick(p.tenantId).agentGrant?.(p);
+  }
+
   private pick(tenantId: string): WorkspaceConnector {
     return this.isMock(tenantId) ? this.mock : this.real;
   }
@@ -55,7 +60,7 @@ export class TenantRoutingConnector implements WorkspaceConnector {
   forms = this.route('forms');
   contacts = this.route('contacts');
 
-  private route<K extends Exclude<keyof WorkspaceConnector, 'sourceFor'>>(service: K): WorkspaceConnector[K] {
+  private route<K extends Exclude<keyof WorkspaceConnector, 'sourceFor' | 'agentGrant'>>(service: K): WorkspaceConnector[K] {
     return new Proxy({}, {
       get: (_t, op: string) => (p: { tenantId: string }, ...rest: unknown[]) => {
         const target = this.pick(p.tenantId)[service] as unknown as Record<string, (...a: unknown[]) => unknown>;
@@ -82,7 +87,7 @@ export interface ConnectorDeps {
    */
   onRevoked?: (p: ConnectorPrincipal, refreshTokenEnc: string) => Promise<void>;
   /** AI が動かすものを、会社の状態に応じて MCP に振り分ける（仕様書 第14.3.6節）。省略時は、すべて REST。 */
-  agent?: { routes: Pick<GoogleAgentRoutes, 'of'>; connector: WorkspaceConnector };
+  agent?: { routes: Pick<GoogleAgentRoutes, 'of'>; connector: WorkspaceConnector; store: Pick<GoogleAgentStore, 'grant'> };
 }
 
 /**
@@ -104,7 +109,7 @@ export function buildConnector(mode: string, deps?: ConnectorDeps): WorkspaceCon
     case 'google': {
       if (!deps) throw new Error('CONNECTOR_MODE=google には、データベースと暗号の箱が要ります');
       const rest = new GoogleWorkspaceConnector(deps.repo, deps.box, undefined, undefined, deps.onRevoked);
-      const real = deps.agent ? new GoogleAgentRoutingConnector(rest, deps.agent.connector, deps.agent.routes) : rest;
+      const real = deps.agent ? new GoogleAgentRoutingConnector(rest, deps.agent.connector, deps.agent.routes, deps.agent.store) : rest;
       const mockTenants = new Set((deps.mockTenants ?? []).map((t) => t.trim()).filter(Boolean));
       if (mockTenants.size > 0 && deps.production) {
         throw new Error('CONNECTOR_MOCK_TENANTS は開発だけの設定です。本番（NODE_ENV=production）では使えません');
@@ -119,7 +124,7 @@ export function buildConnector(mode: string, deps?: ConnectorDeps): WorkspaceCon
 }
 
 export type * from './types.js';
-export { ConnectorUnavailableError } from './types.js';
+export { ConnectorUnavailableError, agentGoogleGrant } from './types.js';
 export { MockWorkspaceConnector, ymd, jst, addDays } from './mock.js';
 export { GoogleWorkspaceConnector } from './google/index.js';
 export { GOOGLE_API_ENDPOINTS, GoogleTokenSource, type GoogleApiEndpoints } from './google/http.js';

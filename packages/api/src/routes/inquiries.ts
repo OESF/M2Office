@@ -139,7 +139,7 @@ export function inquiriesRoute(deps: AppDeps) {
     if (Date.now() - last < MAIL_CHECK_MIN_MS) return c.json({ created: 0, appended: 0, skipped: 0, sent: 0, throttled: true });
     lastMailCheck.set(tenant.id, Date.now());
     try {
-      return c.json(await service.ingest(tenant.id, new Date()));
+      return c.json(await service.ingest(tenant.id, new Date(), { asked: true }));
     } catch (err) {
       deps.log.warn('問い合わせの窓口のメールを読めませんでした', { tenantId: tenant.id, err: err instanceof Error ? err.message : String(err) });
       return c.json({ error: err instanceof Error ? err.message : '窓口のメールを読めませんでした' }, 502);

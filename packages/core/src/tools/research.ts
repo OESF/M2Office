@@ -196,6 +196,8 @@ const wantedLook = (args: Record<string, unknown>) =>
  */
 async function missingDriveGrant(ctx: Parameters<Tool['invoke']>[1], name: string): Promise<string | null> {
   if (ctx.connector.sourceFor(ctx.tenantId) !== 'google') return null;
+  // MCP のつなぎには、この許可が無い。開けなければ、接続口が理由を返す
+  if (await ctx.connector.agentGrant?.({ tenantId: ctx.tenantId, userId: ctx.userId })) return null;
   const conn = await ctx.repo.getGoogleConnection(ctx.tenantId, ctx.userId);
   if (!conn || conn.scopes.includes('drive')) return null;
   return `会社のテンプレート「${name}」を使う Google の許可がありません。個人設定の「Google 連携」で接続し直すと、次から会社のテンプレートで作ります`;

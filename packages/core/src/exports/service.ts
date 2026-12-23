@@ -15,7 +15,7 @@ import {
   type CompanyDesignTokens, type ExportSourceKind,
 } from '@m2office/shared';
 import type { Repository } from '../repository/types.js';
-import { ConnectorUnavailableError, byPerson, type ConnectorPrincipal, type DriveFile, type DrivePermission, type WorkspaceConnector } from '../connectors/types.js';
+import { ConnectorUnavailableError, agentGoogleGrant, byPerson, type ConnectorPrincipal, type DriveFile, type DrivePermission, type WorkspaceConnector } from '../connectors/types.js';
 import { unlessAsked } from '../google/agent/errors.js';
 import { rememberForResume, withoutGoogleQuestions } from '../google/agent/scope.js';
 import { HAND_EDIT_GRACE_MS } from '../slides/decks.js';
@@ -108,10 +108,11 @@ export class ReportExportService {
     return this.deps.now?.() ?? new Date();
   }
 
-  /** 本人が Google ドライブに書き出せるか（`drive.file` でつないでいるか。見本の接続口ならできる）。 */
-  async canUseDrive(who: ExportViewer): Promise<boolean> {
+  /** 本人が Google ドライブに書き出せるか（`drive.file` でつないでいるか。見本の接続口ならできる）。画面から頼んだときは今の接続、AI のときは AI のための許可を見る。 */
+  async canUseDrive(who: ExportViewer, via: 'screen' | 'agent' = 'screen'): Promise<boolean> {
     if (this.deps.connector.sourceFor(who.tenantId) === 'mock') return true;
-    const conn = await this.deps.repo.getGoogleConnection(who.tenantId, who.userId).catch(() => null);
+    const { repo, connector } = this.deps;
+    const conn = await (via === 'screen' ? repo.getGoogleConnection(who.tenantId, who.userId) : agentGoogleGrant(connector, repo, who)).catch(() => null);
     return !!conn && conn.scopes.includes('drive.file');
   }
 
@@ -160,7 +161,7 @@ export class ReportExportService {
     }
     const content = await this.deps.resolve(who, { kind, id, ...(part ? { part } : {}) });
     if ('error' in content) return { kind: 'error', status: content.status, error: content.error };
-    if (!(await this.canUseDrive(who))) {
+    if (!(await this.canUseDrive(who, via === 'screen' ? 'screen' : 'agent'))) {
       return { kind: 'error', status: 409, error: 'Google ドライブにつないでいません。個人設定の「接続」で Google につないでください' };
     }
     const self: ConnectorPrincipal = { tenantId: who.tenantId, userId: who.userId };
@@ -205,7 +206,7 @@ export class ReportExportService {
     if (!EXPORT_FORMATS_OF[kind].includes(req.format)) return { ok: false, error: `この報告は ${EXPORT_FORMAT_LABELS[req.format] ?? 'その形'} に書き出せません` };
     const content = await this.deps.resolve(who, { kind, id: String(req.source.id ?? ''), ...(req.source.part ? { part: req.source.part } : {}) });
     if ('error' in content) return { ok: false, error: content.error };
-    if (!(await this.canUseDrive(who))) return { ok: false, error: 'Google ドライブにつないでいません。個人設定の「接続」で Google につないでください' };
+    if (!(await this.canUseDrive(who, 'agent'))) return { ok: false, error: 'Google ドライブにつないでいません。個人設定の「接続」で Google につないでください' };
     const p: ConnectorPrincipal = { tenantId: who.tenantId, userId: who.userId };
     try {
       let folder: DriveFile | null = null;

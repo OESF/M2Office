@@ -25,6 +25,9 @@ import { jpDate, periodText } from '../announcements/draft.js';
 import type { InquiryContactBook } from './contacts.js';
 import { hasSensitive, readInquiry, stripSensitive } from './extract.js';
 import type { InquiryPatch, InquiryQuery, InquiryStore, StoredReply } from './store.js';
+import { INQUIRY_MAILBOX_USER } from '../google/agent/products.js';
+import type { GooglePatrol } from '../google/agent/patrol.js';
+import { withGoogleGaps } from '../google/agent/scope.js';
 import { MAILBOX_KIND, MailboxUnavailableError, openMailbox, type MailItem, type Mailbox, type MailboxDeps } from './mailbox.js';
 import { readMail, sentSummary, type MailReading } from './mail.js';
 import { LINE_KIND, LINE_THREAD_DAYS, LineApiClient, LineUnavailableError, MockLineClient, openLine, readLine, verifyLineSignature, type LineDeps } from './line.js';
@@ -47,6 +50,8 @@ export const SITE_CHAT_ACTOR = 'site-chat';
 const MAIL_BACKFILL_DAYS = 3;
 /** 読んだ位置から、念のため重ねて読む時間（届くのが遅れたメールを落とさない）。 */
 const MAIL_OVERLAP_MS = 10 * 60_000;
+/** 1 回に、Google の設定で読めなかったメールがこの数になったら、残りを試さない（どれも同じわけで読めないため）。 */
+const BLOCKED_READS_MAX = 5;
 const EMAIL = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 
 /** 問い合わせを扱う人。 */
@@ -65,6 +70,8 @@ export interface InquiryServiceDeps {
   contacts?: InquiryContactBook | null;
   /** 窓口のアカウントを開くもの（第33.6節）。無ければメールを扱わない。 */
   mailbox?: MailboxDeps | null;
+  /** MCP に切り替えた会社の、窓口のメールを見る間隔（第14.3.6.7節）。無ければ呼ばれるたびに見る。 */
+  patrol?: Pick<GooglePatrol, 'turn' | 'hold'>;
   /** LINE 公式アカウントを開くもの（第33.6.2節）。無ければ LINE を扱わない。 */
   line?: LineDeps | null;
   /**
@@ -582,10 +589,34 @@ export class InquiryService {
     });
   }
 
-  /** 会社の窓口のアカウントを開く。つないでいなければ `null`。 */
-  private async openBox(tenantId: string): Promise<Mailbox | null> {
+  /** 会社の窓口のアカウントを開く。つないでいなければ `null`。`by` は、人が画面で見るだけのときに `person`（第14.3.6.2節）。 */
+  private async openBox(tenantId: string, by?: 'person'): Promise<Mailbox | null> {
     if (!this.deps.mailbox) return null;
-    return openMailbox(this.deps.mailbox, tenantId);
+    return openMailbox(this.deps.mailbox, tenantId, by);
+  }
+
+  /**
+   * 窓口のメールを読めないこと・省かれたメールがあることを、管理者に知らせる（第14.3.6.7節）。読めないことは直るまで 1 度、省かれたことは 7 日に 1 度。
+   *
+   * @remarks 窓口のメールには問い合わせが入っている。黙って読み飛ばすと、お客様への返事が漏れる
+   */
+  private async mailGapNotice(tenantId: string, kind: 'blocked' | 'omitted', now: Date): Promise<void> {
+    const { repo } = this.deps;
+    const inquiries = (await repo.getTenantSettings(tenantId)).inquiries;
+    const last = kind === 'blocked' ? inquiries.mailBlockedNotifiedAt : inquiries.mailOmittedNotifiedAt;
+    if (last && (kind === 'blocked' || now.getTime() - Date.parse(last) < 7 * 86_400_000)) return;
+    const at = now.toISOString();
+    const address = inquiries.mailbox?.email ?? '窓口のアカウント';
+    const [title, body] = kind === 'blocked'
+      ? ['問い合わせの窓口のメールを、AI が読めていません',
+        `会社の Google の設定が、AI が社外のデータを読む前に確かめることになっているため、${address} に届いた社外の人のメールを読めていません。問い合わせの記録に入らないので、直るまでは Gmail で確かめてください。Google の管理コンソールの「AI とエージェント」で、社外のデータの読み取りの設定を見直してください。`]
+      : ['問い合わせの窓口に、AI が読めないメールがあります',
+        `${address} に届いたメールの一部を、Google が安全のために省きました（情報保護モード・暗号化・疑わしい送信元など）。問い合わせの記録に入っていないので、Gmail で確かめてください。`];
+    for (const u of await repo.listUsers(tenantId)) {
+      if (u.status !== 'active' || !u.roles.includes('admin')) continue;
+      await repo.createNotification({ id: randomUUID(), tenantId, userId: u.id, kind: 'inquiry', title, body, runId: null, readAt: null, createdAt: at });
+    }
+    await repo.saveTenantSettings(tenantId, 'inquiries', { ...inquiries, [kind === 'blocked' ? 'mailBlockedNotifiedAt' : 'mailOmittedNotifiedAt']: at }, MAILBOX_ACTOR);
   }
 
   /**
@@ -626,7 +657,7 @@ export class InquiryService {
   async mailboxAddresses(tenantId: string): Promise<string[]> {
     const address = (await this.deps.repo.getTenantSettings(tenantId)).inquiries.mailbox?.email?.toLowerCase();
     if (!address) return [];
-    const box = await this.openBox(tenantId).catch(() => null);
+    const box = await this.openBox(tenantId, 'person').catch(() => null);
     const sendAs = box ? await box.sendAs().catch(() => [] as string[]) : [];
     return [...new Set([address, ...sendAs.map((a) => a.toLowerCase())])];
   }
@@ -716,35 +747,72 @@ export class InquiryService {
   }
 
   /**
-   * 窓口のアカウントの新しいメールを読み、問い合わせにする（ワーカーが 5 分ごとに呼ぶ）。
+   * 窓口のアカウントの新しいメールを読み、問い合わせにする（ワーカーが 5 分ごとに呼ぶ。MCP に切り替えた会社では、ここで間隔を空ける）。
    *
+   * @param opts.asked 人が画面で頼んだ（間隔を待たずに読む）
    * @returns 新しい問い合わせ・続きに足したもの・問い合わせでないもの・送ったメールの数
    * @remarks 同じスレッドのメールは同じ問い合わせに足す。新しいスレッドでも、同じメールアドレスの対応中の問い合わせがあれば足す
    */
-  async ingest(tenantId: string, now: Date = new Date()): Promise<{ created: number; appended: number; skipped: number; sent: number }> {
+  async ingest(tenantId: string, now: Date = new Date(), opts: { asked?: boolean } = {}): Promise<{ created: number; appended: number; skipped: number; sent: number }> {
+    let omitted = false;
+    const out = await withGoogleGaps(() => this.ingestMail(tenantId, now, opts.asked === true), () => { omitted = true; });
+    if (omitted) await this.mailGapNotice(tenantId, 'omitted', now).catch((err: unknown) => this.log.warn('省かれたメールの知らせを出せませんでした', { tenantId, error: String(err) }));
+    return out;
+  }
+
+  private async ingestMail(tenantId: string, now: Date, asked: boolean): Promise<{ created: number; appended: number; skipped: number; sent: number }> {
     const out = { created: 0, appended: 0, skipped: 0, sent: 0 };
     const { store, repo } = this.deps;
     const settings = (await repo.getTenantSettings(tenantId)).inquiries;
     if (!settings.enabled || !settings.mailbox) return out;
     const box = await this.openBox(tenantId);
     if (!box) return out;
+    const mailboxUser = { tenantId, userId: INQUIRY_MAILBOX_USER };
+    if (box.viaMcp && !asked && this.deps.patrol && !await this.deps.patrol.turn(mailboxUser, 'inbox', 'inbox', now)) return out;
     const cursor = await store.mailCursor(tenantId);
     const since = cursor ? new Date(new Date(cursor).getTime() - MAIL_OVERLAP_MS) : new Date(now.getTime() - MAIL_BACKFILL_DAYS * 86_400_000);
-    const [inbox, sent] = await Promise.all([box.list('inbox', since, 100), box.list('sent', since, 100)]);
+    // Google の設定（確かめの問い・管理者の禁止）で読めなかった。読んだことにせず、3 時間おいてから試す
+    const blocked = async () => {
+      this.deps.patrol?.hold(mailboxUser, now);
+      await this.mailGapNotice(tenantId, 'blocked', now).catch((err: unknown) => this.log.warn('窓口のメールを読めないことを知らせられませんでした', { tenantId, error: String(err) }));
+    };
+    let inbox: string[];
+    let sent: string[];
+    try {
+      [inbox, sent] = await Promise.all([box.list('inbox', since, 100), box.list('sent', since, 100)]);
+    } catch (err) {
+      if (err instanceof MailboxUnavailableError && err.blocked) await blocked();
+      throw err;
+    }
+    let held = 0;
+    let readExternal = false;
+    const domain = box.address.split('@')[1] ?? '';
+    const read = async (id: string): Promise<MailItem | null> => {
+      if (held >= BLOCKED_READS_MAX) return null;
+      try {
+        return await box.get(id);
+      } catch (err) {
+        if (!(err instanceof MailboxUnavailableError) || !err.blocked) throw err;
+        held += 1;
+        return null;
+      }
+    };
     const seen = await store.seenMail(tenantId, [...inbox, ...sent]);
     const sendAs = await box.sendAs().catch(() => [box.address]);
     await this.mailboxUserNotice(tenantId, box.address, now).catch((err: unknown) => this.log.warn('窓口のアカウントの知らせを出せませんでした', { tenantId, error: String(err) }));
     const llm = await this.deps.llmFor(tenantId).catch(() => null);
     const today = { date: dateIn('Asia/Tokyo', now) };
     const owner = settings.mailbox.connectedBy;
-    await this.deps.entrance?.review(tenantId, box.address, sendAs, now).catch((err: unknown) => this.log.warn('メールの窓口を確かめられませんでした', { tenantId, error: String(err) }));
+    // MCP のつなぎは送信元の別名を使えない（直せない設定を求める知らせを出さない）
+    if (!box.viaMcp) await this.deps.entrance?.review(tenantId, box.address, sendAs, now).catch((err: unknown) => this.log.warn('メールの窓口を確かめられませんでした', { tenantId, error: String(err) }));
     // 返事を送る設定（送信元）が無い宛先（第33.23節）
     const noSendAs = new Set<string>();
     // 古いものから読む（続きの順を保つ）
     for (const id of [...inbox].reverse()) {
       if (seen.has(id)) continue;
-      const m = await box.get(id);
+      const m = await read(id);
       if (!m) continue;
+      if (!m.fromAddress.endsWith(`@${domain}`)) readExternal = true;
       // 窓口のアカウント自身が送ったもの（受信トレイに残った控え）は、送信済みのほうで扱う
       if (sendAs.includes(m.fromAddress)) continue;
       const to = this.mailTo(m, sendAs, box.address);
@@ -776,10 +844,12 @@ export class InquiryService {
         });
       }
     }
-    await this.aliasNotice(tenantId, [...noSendAs], sendAs, now).catch((err: unknown) => this.log.warn('送信元の別名の知らせを出せませんでした', { tenantId, error: String(err) }));
+    if (!box.viaMcp) await this.aliasNotice(tenantId, [...noSendAs], sendAs, now).catch((err: unknown) => this.log.warn('送信元の別名の知らせを出せませんでした', { tenantId, error: String(err) }));
     for (const id of [...sent].reverse()) {
       if (seen.has(id)) continue;
-      const m = await box.get(id);
+      // 問い合わせのやり取りでない送信は、見出しだけで分かる（1 通ずつ読まない）
+      const head = box.head?.(id) ?? null;
+      const m = head && !(await store.inquiryOfThread(tenantId, head.threadId)) ? head : await read(id);
       if (!m) continue;
       const inquiryId = await store.inquiryOfThread(tenantId, m.threadId);
       const log = { messageId: m.id, threadId: m.threadId, direction: 'out' as const, from: m.from, subject: m.subject, to: m.to[0] ?? '', receivedAt: m.date };
@@ -796,6 +866,15 @@ export class InquiryService {
       await store.update(tenantId, inquiryId, { lastAt: m.date, idleNotifiedAt: null });
       await store.logMail(tenantId, { ...log, status: 'inquiry', inquiryId, reason: '' });
       out.sent += 1;
+    }
+    if (held > 0) {
+      // 読めなかったメールを飛ばさないよう、前に読んだ所は進めない
+      await blocked();
+      return out;
+    }
+    if (readExternal && settings.mailBlockedNotifiedAt) {
+      const cur = (await repo.getTenantSettings(tenantId)).inquiries;
+      await repo.saveTenantSettings(tenantId, 'inquiries', { ...cur, mailBlockedNotifiedAt: null }, MAILBOX_ACTOR);
     }
     await store.setMailCursor(tenantId, now.toISOString());
     return out;
@@ -937,7 +1016,7 @@ export class InquiryService {
     const ev = await this.deps.store.event(who.tenantId, eventId);
     if (!ev?.mail) return { error: 'メールの履歴ではありません' };
     try {
-      const box = await this.openBox(who.tenantId);
+      const box = await this.openBox(who.tenantId, 'person');
       if (!box) return { error: '窓口のアカウントをつないでいないため、メールを読めません' };
       const m = await box.get(ev.mail.messageId);
       if (!m) return { error: 'メールが見つかりません（窓口のアカウントで削除されたかもしれません）' };
@@ -1136,6 +1215,13 @@ export class InquiryService {
     }
   }
 
+  /** 返事の差出人。MCP に切り替えた会社では別名から送れないので、下書きが別名のままでも、実際に出る本来のアドレスを見せる。 */
+  private async senderOf(tenantId: string, r: StoredReply): Promise<string> {
+    if (r.channel === 'line' || r.status === 'sent') return r.from;
+    const box = await this.openBox(tenantId).catch(() => null);
+    return box?.viaMcp ? box.address : r.from;
+  }
+
   /**
    * 送る前に確かめる（承認の画面に出すもの）。
    *
@@ -1144,8 +1230,9 @@ export class InquiryService {
   async previewReply(who: InquiryViewer, replyId: string): Promise<{
     reply: StoredReply; inquiry: Inquiry | null; problems: string[]; digest: string; quota: { limit: number | null; used: number } | null;
   } | null> {
-    const r = await this.deps.store.reply(who.tenantId, replyId);
-    if (!r) return null;
+    const saved = await this.deps.store.reply(who.tenantId, replyId);
+    if (!saved) return null;
+    const r = { ...saved, from: await this.senderOf(who.tenantId, saved) };
     const inquiry = await this.deps.store.get(who.tenantId, r.inquiryId);
     const settings = (await this.deps.repo.getTenantSettings(who.tenantId)).inquiries;
     const problems: string[] = [];
@@ -1192,7 +1279,8 @@ export class InquiryService {
       if (!box) return { error: '窓口のアカウントをつないでいません' };
       const sendAs = await box.sendAs().catch(() => [box.address]);
       const from = sendAs.includes(r.from) ? r.from : box.address;
-      const original = r.replyToMessage ? await box.get(r.replyToMessage).catch(() => null) : null;
+      // MCP のつなぎは、スレッドの番号だけで返信になる。要らない読み取りで、Google の確かめの問いを増やさない
+      const original = r.replyToMessage && !box.viaMcp ? await box.get(r.replyToMessage).catch(() => null) : null;
       const sent = await box.send({
         from, to: r.to, subject: r.subject, body: r.body, threadId: r.threadId,
         inReplyTo: original?.messageIdHeader || null,

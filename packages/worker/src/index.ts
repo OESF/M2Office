@@ -174,7 +174,7 @@ const bulkMail = new BulkMailService({
   store: bulkMailStore,
   repo, box, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log,
   // お知らせの作成のメールは窓口のアカウントから送る（第35.6.3節）
-  mailbox: { repo, box, sourceFor: (tenantId) => connector.sourceFor(tenantId) },
+  mailbox: { repo, box, sourceFor: (tenantId) => connector.sourceFor(tenantId), agent: googleAgent.mailbox },
 });
 // メールの署名から異動・昇進・電話の変更を見つけて名刺に反映する見張り（仕様書 第27.6.1節、ADR-0057）。
 // 同じ見回りで、まとめてのメールへの「配信停止」の返信も見つける（第27.9.1節）
@@ -265,7 +265,7 @@ const deliveryApps = new ExternalApps({
 const deliveries = new DeliveryService({
   store: new PostgresDeliveryStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'), repo, box,
   apps: { get: (tenantId, appId) => deliveryApps.get(tenantId, appId) },
-  mailbox: (tenantId) => openMailbox({ repo, box, sourceFor: (t) => connector.sourceFor(t) }, tenantId),
+  mailbox: (tenantId) => openMailbox({ repo, box, sourceFor: (t) => connector.sourceFor(t) }, tenantId, 'person'),
   logger: log,
 });
 // 人事・給与の勤怠と有給（第30.7.1節）。毎朝、付与の日が来た分を作り、有給の取得義務を知らせる
@@ -448,9 +448,9 @@ const library = new LibraryService({
 });
 // 資料のメールの取り込み（段 2・段 6。第44.4節・第44.18節）。本人が入れた人の受信箱だけを見る。添付は推論を使わず（読むのは上の見回り）、
 // やり取りは軽いモデルが 1 スレッドに 1 回読んで、載せるかを決めて要約する
-const libraryMail = new LibraryMailWatch({ service: library, store: libraryStore, mail: connector.mail, repo, access: libraryAccess(repo), logger: log, isMcp: (tenantId) => googleAgent.patrol.isMcp(tenantId) });
+const libraryMail = new LibraryMailWatch({ service: library, store: libraryStore, mail: connector.mail, repo, access: libraryAccess(repo), logger: log, patrol: googleAgent.patrol });
 // 資料の OKF の書き出しと古い版の知らせ（段 3・段 4。第44.8節・第44.16節）。推論は使わない
-const libraryKeeper = new LibraryKeeper({ service: library, store: libraryStore, drive: connector.drive, repo, access: libraryAccess(repo), logger: log });
+const libraryKeeper = new LibraryKeeper({ service: library, store: libraryStore, drive: connector.drive, repo, access: libraryAccess(repo), logger: log, patrol: googleAgent.patrol });
 // 販促物の作成（第41章）。ワーカーは掲示の期間の見張り（サイネージに流す・外すを含む）と、秘書の業務からの頼みを扱う
 const printDesigns = new PrintDesignService({
   design: designFor,
@@ -497,7 +497,7 @@ const counterparts = new CounterpartService({
 });
 // お客様との関係（第60章）。記録の元から束ねる・本人が許したメールと予定・フォロー・AI のまとめ。記録の元は読むだけ
 const crm = new CrmService({
-  store: crmStore, repo, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log, mail: mailStore, calendar: connector.calendar,
+  store: crmStore, repo, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log, mail: mailStore, calendar: connector.calendar, patrol: googleAgent.patrol,
   sources: crmSourcesFrom({
     contacts: contactStore, salesDocs: salesDocs.deps.store, inquiries: inquiryStore, contracts: contracts.deps.store, reception: receptionStore,
     optedOut: (tenantId, emails) => bulkMailStore.optedOut(tenantId, emails),
@@ -532,7 +532,7 @@ const projects = new ProjectService({
 const mailEntrance = new MailEntrance({
   store: new PostgresMailEntranceStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
   repo, entries: async (tenantId) => (await hub.forTenant(tenantId)).entries, checks: scheduleChecks({ repo, hub, connector }),
-  openBox: (tenantId) => openMailbox({ repo, box, sourceFor: (t) => connector.sourceFor(t) }, tenantId),
+  openBox: (tenantId, by) => openMailbox({ repo, box, sourceFor: (t) => connector.sourceFor(t), agent: googleAgent.mailbox }, tenantId, by),
   appUrl: async (tenantId) => appUrl((await repo.findTenantById(tenantId))?.subdomain ?? ''), counterparts, logger: log,
 });
 // Chat の窓口（第54.5.4節）。業務の中の結びつけ・外す道具と、結びつけていない窓口の知らせに使う（受けるのは API の Chat の受け口）
@@ -568,13 +568,13 @@ const callEntrance = new CallEntrance({
 const inquiries = new InquiryService({
   store: inquiryStore, repo, llmFor: (tenantId) => ai.llmFor(tenantId), contacts: contactBookFrom(contactStore, cardsAccess(repo)), logger: log,
   // 窓口のアカウント（第33.18節）。見本の会社では見本の箱
-  mailbox: { repo, box, sourceFor: (tenantId) => connector.sourceFor(tenantId) },
+  mailbox: { repo, box, sourceFor: (tenantId) => connector.sourceFor(tenantId), agent: googleAgent.mailbox },
   // LINE 公式アカウント（第33.19節）。承認の後に返事を送るのに使う
   line: { repo, box, sourceFor: (tenantId) => connector.sourceFor(tenantId) },
   // 休業中に届いた問い合わせに「〇日から順にお返事します」の下書きを用意する（第35.7節）
   closureOn: (tenantId, day) => announcementStore.closureOn(tenantId, day),
   // 外部のアプリからの配信の停止の返信と送れなかった知らせは、問い合わせにしない（第13.4.4節）
-  skipMail: (tenantId, m, address) => deliveries.mailKind(tenantId, m, address),
+  skipMail: (tenantId, m, address) => deliveries.mailKind(tenantId, m, address), patrol: googleAgent.patrol,
   entrance: mailEntrance,
   // よくある質問の材料に、サイトのチャットの質問を足す（第51.13.1節）
   chatQuestions: async (tenantId, since) => (await siteChat.questions(tenantId, new Date(since), new Date())).questions.map((q) => q.question),
@@ -599,7 +599,7 @@ const competitorWatch = new CompetitorWatch({ service: competitors, store: compe
 // Webの分析（内蔵の拡張。仕様書 第34章）。毎月 3 日の 8 時（日本時間）を過ぎたら、先月の便りを 1 回だけ作る
 const webReview: WebReviewService = new WebReviewService({
   store: new PostgresWebReviewStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
-  repo, data: { repo, box, sourceFor: (tenantId) => connector.sourceFor(tenantId) }, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log,
+  repo, data: { repo, box, sourceFor: (tenantId) => connector.sourceFor(tenantId), agent: googleAgent.mailbox }, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log,
   // 公開されたコラムの数字を読む（段 2。第34.19節）
   columns: webReviewColumnsFrom({ store: columns.store, repo, box }),
   // 問い合わせの件数と競合の動きの数（段 3・第36.21節。件数と数だけ）
@@ -626,7 +626,7 @@ const announcements = new AnnouncementService({
   signage: signageForAnnouncements(signage),
   // メール（名刺管理のまとめてのメール。段 2。第35.18節）
   mail: announcementMailFrom({
-    bulk: bulkMail, contacts: contactStore, cardsAccess: cardsAccess(repo), mailbox: { repo, box, sourceFor: (tenantId) => connector.sourceFor(tenantId) },
+    bulk: bulkMail, contacts: contactStore, cardsAccess: cardsAccess(repo), mailbox: { repo, box, sourceFor: (tenantId) => connector.sourceFor(tenantId), agent: googleAgent.mailbox },
     inquiries: async (tenantId) => ((await repo.getTenantSettings(tenantId)).inquiries.enabled ? inquiryStore : null),
   }),
   submitter: async (tenantId, userId, announcementId) => {
@@ -809,6 +809,7 @@ const planAgentsFor = async (tenantId: string, userId: string) => {
 const autoMinutes = new AutoMinutes({
   repo, connector,
   agentFor: async (tenantId, userId) => (await planAgentsFor(tenantId, userId)).find((d) => d.id === MINUTES_AGENT_ID) ?? null,
+  patrol: googleAgent.patrol,
 });
 // 社外との日程調整の返事の見張り（第9.5.3.1節）。返事で候補が選ばれたら、本人の依頼として招待の業務を始める
 const scheduleReplies = new ScheduleReplyWatcher({

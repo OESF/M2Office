@@ -17,11 +17,12 @@ import { createPool } from '../repository/pool.js';
 import type { LlmProvider } from '../llm/provider.js';
 import { aiAvailable } from '../llm/unconfigured.js';
 import type { Repository } from '../repository/types.js';
-import type { MailSummary, WorkspaceConnector } from '../connectors/types.js';
+import { byPerson, type MailSummary, type WorkspaceConnector } from '../connectors/types.js';
 import type { SecretBox } from '../secrets/box.js';
 import { silentLogger, type Logger } from '../log/logger.js';
 import type { CardViewer } from './store.js';
-import { openMailbox, type MailboxDeps } from '../inquiries/mailbox.js';
+import { isGoogleBlocked } from '../google/agent/patrol.js';
+import { MailboxUnavailableError, openMailbox, type MailboxDeps } from '../inquiries/mailbox.js';
 import { jsonPart } from '../llm/json.js';
 
 /** 1 回の配信の宛先の上限（初めの値）。 */
@@ -55,6 +56,8 @@ export interface BulkMail {
   createdAt: string;
   /** 窓口のアカウントから送るか（お知らせの作成のメール。第35.6.3節・Q-178）。`false` なら本人の Gmail から送る */
   fromMailbox?: boolean;
+  /** 人が画面で書いた下書きか。AI のためのつなぎを通さずに送る（第14.3.6.2節）。AI が下書きしたものは `false` */
+  byPerson?: boolean;
 }
 
 /** 宛先 1 人（選んだときに写した名前とアドレス）。 */
@@ -114,7 +117,7 @@ export interface BulkPreview {
 export interface BulkMailStore {
   insertMail(who: CardViewer, m: Pick<BulkMail, 'id' | 'subject' | 'body'>): Promise<void>;
   getMail(who: CardViewer, id: string): Promise<BulkMail | null>;
-  updateMail(who: CardViewer, id: string, patch: Partial<Pick<BulkMail, 'subject' | 'body' | 'advertising' | 'judgedDigest' | 'status' | 'runId' | 'approvedDigest' | 'approvedAt' | 'finishedAt' | 'fromMailbox'>>): Promise<void>;
+  updateMail(who: CardViewer, id: string, patch: Partial<Pick<BulkMail, 'subject' | 'body' | 'advertising' | 'judgedDigest' | 'status' | 'runId' | 'approvedDigest' | 'approvedAt' | 'finishedAt' | 'fromMailbox' | 'byPerson'>>): Promise<void>;
   deleteMail(who: CardViewer, id: string): Promise<void>;
   /** 選んだ宛先を入れ替える（下書きのときだけ）。 */
   replaceRecipients(who: CardViewer, mailId: string, rows: Omit<BulkRecipient, 'id' | 'status' | 'reason' | 'sentAt'>[]): Promise<void>;
@@ -235,14 +238,15 @@ export class BulkMailService {
   /**
    * 下書きを作る。宛先は見られる連絡先だけを写す（見られないものは除く）。
    *
+   * @param input `byPerson` は、人が画面で書いたとき（AI の道具は渡さない）
    * @returns 作った下書きの ID。作れなければ理由
    */
-  async createDraft(who: CardViewer, input: { contactIds: string[]; subject: string; body: string; fromMailbox?: boolean }): Promise<{ id: string } | { error: string }> {
+  async createDraft(who: CardViewer, input: { contactIds: string[]; subject: string; body: string; fromMailbox?: boolean; byPerson?: boolean }): Promise<{ id: string } | { error: string }> {
     const ids = [...new Set(input.contactIds.filter((x) => typeof x === 'string' && x))];
     if (ids.length === 0) return { error: '宛先を選んでください' };
     const id = randomUUID();
     await this.deps.store.insertMail(who, { id, subject: input.subject.slice(0, 200), body: input.body.slice(0, 20_000) });
-    if (input.fromMailbox) await this.deps.store.updateMail(who, id, { fromMailbox: true });
+    if (input.fromMailbox || input.byPerson) await this.deps.store.updateMail(who, id, { ...(input.fromMailbox ? { fromMailbox: true } : {}), ...(input.byPerson ? { byPerson: true } : {}) });
     await this.setRecipients(who, id, ids);
     return { id };
   }
@@ -423,18 +427,24 @@ export class BulkMailService {
         }
         if (mail.fromMailbox) {
           // お知らせの作成のメールは、窓口のアカウントから送る（第35.6.3節・Q-178）
-          const mb = this.deps.mailbox ? await openMailbox(this.deps.mailbox, who.tenantId).catch(() => null) : null;
+          const mb = this.deps.mailbox ? await openMailbox(this.deps.mailbox, who.tenantId) : null;
           if (!mb) throw new Error('窓口のアカウントを開けません');
           await mb.send({ from: mb.address, to: r.email, subject: renderBulk(mail.subject, r), body, inReplyTo: null, references: null, threadId: null, ...(listUnsubscribe ? { listUnsubscribe } : {}) });
         } else {
-          await connector.mail.send(who, {
+          await connector.mail.send(mail.byPerson ? byPerson(who) : who, {
             to: [r.email], cc: [], subject: renderBulk(mail.subject, r), body, replyTo: null, ...(listUnsubscribe ? { listUnsubscribe } : {}),
           });
         }
         await store.setRecipient(who, r.id, 'sent', null);
       }
     } catch (err) {
-      await store.setRecipient(who, r.id, 'failed', (err instanceof Error ? err.message : String(err)).slice(0, 200));
+      const stopped = isGoogleBlocked(err) || (err instanceof MailboxUnavailableError && err.blocked);
+      const reason = stopped
+        ? `会社の Google の設定で、AI からの社外への送信に 1 通ずつ本人の確かめが要るため、まとめて送れません。${mail.fromMailbox ? '' : '名刺の画面で自分で書いて送るか、'}管理者に Google の管理コンソールの「社外との共同作業」の設定を相談してください`
+        : (err instanceof Error ? err.message : String(err)).slice(0, 200);
+      await store.setRecipient(who, r.id, 'failed', reason);
+      // 残りの人も同じわけで送れない。1 人ずつ試して、1 日の量を使わない
+      if (stopped) for (const x of await store.listRecipients(who, mail.id)) if (x.status === 'pending') await store.setRecipient(who, x.id, 'failed', reason);
       this.log.warn('bulk_mail.send_failed', { bulkMailId: mail.id });
     }
     await this.finishIfDone(who, mail);
@@ -548,14 +558,14 @@ export class BulkMailService {
 const MAIL_COLUMNS = `
   id, tenant_id as "tenantId", owner_user_id as "ownerUserId", subject, body, advertising, judged_digest as "judgedDigest", status,
   run_id as "runId", approved_digest as "approvedDigest", to_json(approved_at) #>> '{}' as "approvedAt",
-  to_json(finished_at) #>> '{}' as "finishedAt", to_json(created_at) #>> '{}' as "createdAt", from_mailbox as "fromMailbox"`;
+  to_json(finished_at) #>> '{}' as "finishedAt", to_json(created_at) #>> '{}' as "createdAt", from_mailbox as "fromMailbox", by_person as "byPerson"`;
 
 const RECIPIENT_COLUMNS = `
   id, contact_id as "contactId", seq, email, name, company, status, reason, to_json(sent_at) #>> '{}' as "sentAt"`;
 
 /** 書き換えてよい列（利用者の入力を列名に使わない）。 */
 const MAIL_FIELD_COLUMNS: Record<string, string> = {
-  fromMailbox: 'from_mailbox',
+  fromMailbox: 'from_mailbox', byPerson: 'by_person',
   subject: 'subject', body: 'body', advertising: 'advertising', judgedDigest: 'judged_digest', status: 'status', runId: 'run_id',
   approvedDigest: 'approved_digest', approvedAt: 'approved_at', finishedAt: 'finished_at',
 };

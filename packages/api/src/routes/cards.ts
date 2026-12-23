@@ -240,7 +240,7 @@ export function cardsRoute(deps: AppDeps) {
     const body = await c.req.json<{ contactIds?: unknown; subject?: unknown; body?: unknown }>().catch(() => ({} as Record<string, unknown>));
     const res = await deps.cards.bulk.createDraft(who(c), {
       contactIds: Array.isArray(body.contactIds) ? body.contactIds.map(String).slice(0, 500) : [],
-      subject: typeof body.subject === 'string' ? body.subject : '', body: typeof body.body === 'string' ? body.body : '',
+      subject: typeof body.subject === 'string' ? body.subject : '', body: typeof body.body === 'string' ? body.body : '', byPerson: true,
     });
     return 'error' in res ? c.json({ error: res.error }, 400) : c.json(res, 201);
   });

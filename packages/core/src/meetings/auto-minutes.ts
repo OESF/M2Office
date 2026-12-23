@@ -1,7 +1,7 @@
 /**
  * @file 会議が終わったら、主催した人の議事録を作り始める（仕様書 第9.5.2.1節、ADR-0081）。
  *
- * ワーカーが 10 分ごとに、本人が主催者か参加者だった終わった会議を見て、**本人が主催し、文字起こしができていて、10 分以上の会議**だけ、
+ * ワーカーが 10 分ごとに（MCP に切り替えた会社では、人数に合わせて空けて）、本人が主催者か参加者だった終わった会議を見て、**本人が主催し、文字起こしができていて、10 分以上の会議**だけ、
  * 主催した人の依頼として業務「議事録の作成・共有」（AG-02）を始める。人に始めるかを聞かない（ADR-0028）。承認は AG-02 のとおり
  * （社外に出るものが無ければ自動で通る）。共有先は、同じ題名の会議で前に共有したスペース。分からなければ Chat には投稿しない。
  * 本人は会話で止められる（全部・題名ごと）。AI の利用の上限に当たっていれば始めない。
@@ -12,6 +12,7 @@ import type { AgentDefinition, UserSettings } from '@m2office/shared';
 import type { Repository } from '../repository/types.js';
 import type { EndedMeeting, WorkspaceConnector } from '../connectors/types.js';
 import { enqueueJob } from '../engine/enqueue.js';
+import type { GooglePatrol } from '../google/agent/patrol.js';
 import { AiLimitError } from '../usage/ai-usage.js';
 import { meetingTitleKey } from './title.js';
 
@@ -36,6 +37,8 @@ export interface AutoMinutesDeps {
   connector: WorkspaceConnector;
   /** 本人が使える議事録の業務（利用範囲・会社の入り切り）。使えなければ `null`。 */
   agentFor(tenantId: string, userId: string): Promise<AgentDefinition | null>;
+  /** MCP に切り替えた会社の、見回りの加減（第14.3.6.7節）。無ければ毎回見る。 */
+  patrol?: Pick<GooglePatrol, 'turn'>;
 }
 
 /**
@@ -78,6 +81,7 @@ export class AutoMinutes {
     const def = await this.deps.agentFor(tenantId, userId);
     if (!def) return 0;
     const p = { tenantId, userId };
+    if (this.deps.patrol && !await this.deps.patrol.turn(p, 'minutes', userId, now)) return 0;
     const sinceMs = now.getTime() - LOOKBACK_MS;
     const userKey = `${tenantId}:${userId}`;
     const settled = this.settled.get(userKey) ?? new Map<string, number>();

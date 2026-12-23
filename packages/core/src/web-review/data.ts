@@ -8,6 +8,7 @@
 
 import type { Repository } from '../repository/types.js';
 import type { SecretBox } from '../secrets/box.js';
+import type { MailboxAgent } from '../inquiries/mailbox.js';
 import { GOOGLE_OAUTH_ENDPOINTS, refreshGoogleAccessToken, type GoogleOAuthEndpoints } from '../google/oauth.js';
 
 /** 担当の許可を預ける、会社の鍵の置き場の種類。 */
@@ -335,6 +336,8 @@ export interface WebDataDeps {
   box: SecretBox;
   /** その会社が見本（Google に問い合わせない）か */
   sourceFor(tenantId: string): 'google' | 'mock' | string;
+  /** 窓口のアカウントから依頼文を送るときの、AI のためのつなぎ（第14.3.6節）。無ければ、いつも REST */
+  agent?: MailboxAgent;
 }
 
 /**

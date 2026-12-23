@@ -273,6 +273,14 @@ function MailboxCard({ settings, onChanged }: { settings: InquirySettings; onCha
     connected: '窓口のアカウントを接続しました', cancelled: '接続をキャンセルしました', scopes: 'メールを読む・送るの許可が足りません。もう一度接続して、すべて許可してください',
     domain: '会社のドメインのアカウントではありません。会社の Google Workspace の窓口のアカウントを選んでください',
     user: 'M2Office の利用者のアカウントは窓口にできません。窓口専用のアカウントを作って、それを選んでください', client: '会社の Google 接続の設定に誤りがあります', failed: '接続できませんでした',
+    agent: 'AI のための許可をしました', account: '窓口のアカウントと違うアカウントです。窓口のアカウントを選んで、もう一度許可してください',
+  };
+  const [agent, setAgent] = useState<{ available: boolean; connected: boolean } | null>(null);
+  useEffect(() => { if (settings.mailbox) api.admin.mailboxAgent().then(setAgent).catch(() => setAgent(null)); }, [settings.mailbox]);
+  const allow = () => {
+    setWorking(true);
+    api.admin.connectMailboxAgent().then((r) => { location.href = r.url; })
+      .catch((e) => { setError(describeError(e, '許可を始められませんでした')); setWorking(false); });
   };
   const connect = () => {
     setWorking(true);
@@ -291,8 +299,15 @@ function MailboxCard({ settings, onChanged }: { settings: InquirySettings; onCha
         {settings.mailbox
           ? <><span className="badge ok">接続中</span><strong>{settings.mailbox.email}</strong><button className="btn ghost small" disabled={working} onClick={disconnect}>切断</button></>
           : <><span className="muted">未接続</span><button className="btn small" disabled={working} onClick={connect}>{working ? '接続しています…' : '接続'}</button></>}
-        {result && <span className={`inquiries-note is-${result === 'connected' ? 'ok' : 'error'}`}>{RESULT_TEXT[result] ?? '接続できませんでした'}</span>}
+        {result && <span className={`inquiries-note is-${result === 'connected' || result === 'agent' ? 'ok' : 'error'}`}>{RESULT_TEXT[result] ?? '接続できませんでした'}</span>}
       </div>
+      {settings.mailbox && agent?.available && (
+        <div className="row wrap">
+          <span>AI のための許可</span>
+          {agent.connected ? <span className="badge ok">許可しています</span> : <span className="badge warn">まだです</span>}
+          <button className="btn ghost small" disabled={working} onClick={allow}>{agent.connected ? '許可し直す' : 'AI に許可する'}</button>
+        </div>
+      )}
       {error && <p className="error">{error}</p>}
     </div>
   );

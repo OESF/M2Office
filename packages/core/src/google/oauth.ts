@@ -53,6 +53,7 @@ export function googleScopeLabel(name: string): string {
     'chat.spaces.readonly': '入っているチャットのスペースを見る（投稿先を名前で探すため）',
     'chat.memberships.readonly': 'チャットのスペースのメンバーを見る（共有の前に、届く人を確かめるため）',
     'drive.file': 'M2Office で作った・あなたが選んだファイルを扱う',
+    'documents.readonly': '会議の文字起こしの文書を読む',
     drive: 'ドライブのファイルを扱う（会社のスライドのテンプレートを複製するため）',
     'directory.readonly': '社内の人を探す',
     'analytics.readonly': 'Google アナリティクスの数字を見る',

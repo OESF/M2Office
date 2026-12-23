@@ -577,6 +577,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `PUT・DELETE /v1/admin/connections/google-agent/client` | 管理者: AI のための OAuth クライアント（`clientId`・`clientSecret`）。今の接続と同じクライアントは受けない。替える・消すと、全員の AI のための許可を取り消して `rest` に戻す |
 | `POST /v1/admin/connections/google-agent/check` | 管理者: 準備がそろったかを、押した管理者の許可で確かめる。そろえば `ready` |
 | `POST /v1/admin/connections/google-agent/switch` | 管理者: 切り替える（`to`: `mcp`・`rest`）。期限の日からは `rest` に戻せない（409） |
+| `GET /v1/admin/connections/google-agent/mailbox`・`POST …/mailbox/connect` | 管理者: 問い合わせの窓口のアカウントの、AI のための許可の状況と、許可の始まり（Google の同意の画面の URL を返す）。いま窓口にしているアカウントだけを受ける（仕様書 第14.3.6.5節） |
 | `GET・DELETE /v1/me/google-agent` | 本人: AI のための許可の状況・取り消し |
 | `POST /v1/me/google-agent/connect` | 本人: AI のための許可を始める（Google の同意の画面の URL を返す） |
 | `POST /v1/me/google-agent/answer` | 本人: Google の確かめに答える（`approvalId`・`choice`）。**その Google アカウントの本人だけ**（ほかの人は 403）。期限切れ・答え済みは 409 |

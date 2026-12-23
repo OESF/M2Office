@@ -540,7 +540,7 @@ export function buildDeps(): AppDeps {
       store: bulkMailStore,
       repo, box, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log,
       // お知らせの作成のメールは窓口のアカウントから送る（第35.6.3節）
-      mailbox: { repo, box, sourceFor: (tenantId) => connector.sourceFor(tenantId) },
+      mailbox: { repo, box, sourceFor: (tenantId) => connector.sourceFor(tenantId), agent: googleAgent.mailbox },
     }),
     // 本人の Google の連絡先へのつなぎ（第27.15節）
     google: new GoogleContactsService({ store: contactStore, connector, repo, logger: log }),
@@ -615,7 +615,7 @@ export function buildDeps(): AppDeps {
     // サイネージの機能で使ってよい画面の候補（第13.4.3節。サイネージは下で作る。呼ばれるのは作った後）
     signageScreens: async (tenantId) => (await signageService.deps.store.listScreens(tenantId)).map((s) => ({ id: s.id, name: s.name })),
     // 配信を頼む機能の差出人の候補（窓口のアカウントの送信元。第33.24節）
-    mailboxSendAs: async (tenantId) => { const mb = await openMailbox({ repo, box, sourceFor: (t) => connector.sourceFor(t) }, tenantId); return mb ? mb.sendAs() : []; },
+    mailboxSendAs: async (tenantId) => { const mb = await openMailbox({ repo, box, sourceFor: (t) => connector.sourceFor(t) }, tenantId, 'person'); return mb ? mb.sendAs() : []; },
   });
   // スライドの画像の使い捨ての置き場（第9.4.2節「段 2」）。クラウドの形で、Google が画像を読みに来る
   const slideImages = new PostgresSlideImageHost(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office');
@@ -631,7 +631,7 @@ export function buildDeps(): AppDeps {
   const deliveries = new DeliveryService({
     store: new PostgresDeliveryStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'), repo, box,
     apps: { get: (tenantId, appId) => apps.get(tenantId, appId) },
-    mailbox: (tenantId) => openMailbox({ repo, box, sourceFor: (t) => connector.sourceFor(t) }, tenantId),
+    mailbox: (tenantId) => openMailbox({ repo, box, sourceFor: (t) => connector.sourceFor(t) }, tenantId, 'person'),
     startApproval: async (tenantId, deliveryId, requestedBy) => (await enqueueJob(repo, {
       tenantId, requestedBy, def: DELIVERY_SEND, input: { deliveryId }, origin: 'api', actor: { type: 'system', id: 'deliveries' },
     })).runId,
@@ -733,7 +733,7 @@ export function buildDeps(): AppDeps {
   const mailEntrance = new MailEntrance({
     store: new PostgresMailEntranceStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
     repo, entries: async (tenantId) => (await hub.forTenant(tenantId)).entries, checks: scheduleChecks({ repo, hub, connector }),
-    openBox: (tenantId) => openMailbox({ repo, box, sourceFor: (t) => connector.sourceFor(t) }, tenantId),
+    openBox: (tenantId, by) => openMailbox({ repo, box, sourceFor: (t) => connector.sourceFor(t), agent: googleAgent.mailbox }, tenantId, by),
     appUrl: async (tenantId) => tenantAppUrl((await repo.findTenantById(tenantId))?.subdomain ?? ''), counterparts, logger: log,
   });
   // Chat の窓口（第54.5.4節）。結びつけたスペースでアプリに言及した頼みを、秘書を通さずに窓口の業務へ渡す
@@ -746,13 +746,13 @@ export function buildDeps(): AppDeps {
       store: new PostgresInquiryStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
       repo, llmFor: (tenantId) => ai.llmFor(tenantId), contacts: contactBookFrom(contactStore, cardsAccess(repo)), logger: log,
       // 窓口のアカウント（第33.18節）。見本の会社では見本の箱
-      mailbox: { repo, box, sourceFor: (tenantId) => connector.sourceFor(tenantId) },
+      mailbox: { repo, box, sourceFor: (tenantId) => connector.sourceFor(tenantId), agent: googleAgent.mailbox },
       // LINE 公式アカウント（第33.19節）。見本の会社では見本の口
       line: { repo, box, sourceFor: (tenantId) => connector.sourceFor(tenantId) },
       // 休業中に届いた問い合わせに「〇日から順にお返事します」の下書きを用意する（第35.7節）
       closureOn: (tenantId, day) => announcementStore.closureOn(tenantId, day),
       // 外部のアプリからの配信の停止の返信と送れなかった知らせは、問い合わせにしない（第13.4.4節）
-      skipMail: (tenantId, m, address) => deliveries.mailKind(tenantId, m, address),
+      skipMail: (tenantId, m, address) => deliveries.mailKind(tenantId, m, address), patrol: googleAgent.patrol,
       entrance: mailEntrance,
       // よくある質問の材料に、サイトのチャットの質問を足す（第51.13.1節。下で作るサイトのチャットを、呼ばれたときに使う）
       chatQuestions: async (tenantId: string, since: string): Promise<string[]> => (await siteChat.questions(tenantId, new Date(since), new Date())).questions.map((q: { question: string }) => q.question),
@@ -832,7 +832,7 @@ export function buildDeps(): AppDeps {
       siteOf: (tenantId, userId) => outputSiteOf({ repo, tenantView }, tenantId, userId),
       // メール（名刺管理のまとめてのメール。段 2。第35.18節）
       mail: announcementMailFrom({
-        bulk: cards.bulk, contacts: contactStore, cardsAccess: cardsAccess(repo), mailbox: { repo, box, sourceFor: (tenantId) => connector.sourceFor(tenantId) },
+        bulk: cards.bulk, contacts: contactStore, cardsAccess: cardsAccess(repo), mailbox: { repo, box, sourceFor: (tenantId) => connector.sourceFor(tenantId), agent: googleAgent.mailbox },
         inquiries: async (tenantId) => ((await repo.getTenantSettings(tenantId)).inquiries.enabled ? inquiries.service.store : null),
       }),
       line: { repo, box, sourceFor: (tenantId) => connector.sourceFor(tenantId) },
@@ -955,7 +955,7 @@ export function buildDeps(): AppDeps {
   // お客様との関係（内蔵の拡張。仕様書 第60章）。名刺・販売の書類・問い合わせ・契約・来訪は読むだけで書き換えない
   const crm = new CrmService({
     store: crmStore,
-    repo, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log, mail: mailStore, calendar: connector.calendar,
+    repo, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log, mail: mailStore, calendar: connector.calendar, patrol: googleAgent.patrol,
     sources: crmSourcesFrom({
       contacts: contactStore, salesDocs: salesDocs.service.deps.store, inquiries: inquiries.service.store, contracts: contracts.service.deps.store,
       reception: receptionStore, optedOut: (tenantId, emails) => bulkMailStore.optedOut(tenantId, emails),
@@ -1128,8 +1128,8 @@ export function buildDeps(): AppDeps {
   const library = {
     service: libraryService,
     // メールの添付の取り込み（段 2。第44.4節）。本物の会社はワーカーが見回り、ここでは入り切りと様子だけを扱う
-    mail: new LibraryMailWatch({ service: libraryService, store: libraryStore, mail: connector.mail, repo, access: libraryAccess(repo), logger: log, isMcp: (tenantId) => googleAgent.patrol.isMcp(tenantId) }),
-    keeper: new LibraryKeeper({ service: libraryService, store: libraryStore, drive: connector.drive, repo, access: libraryAccess(repo), logger: log }),
+    mail: new LibraryMailWatch({ service: libraryService, store: libraryStore, mail: connector.mail, repo, access: libraryAccess(repo), logger: log, patrol: googleAgent.patrol }),
+    keeper: new LibraryKeeper({ service: libraryService, store: libraryStore, drive: connector.drive, repo, access: libraryAccess(repo), logger: log, patrol: googleAgent.patrol }),
     access: libraryAccess(repo),
   };
   // 見本の接続口はプロセスごとのメモリーにあるので、見本の会社の資料はこのプロセスで置いて読む（本物の会社はワーカーが読む。第44.11節）
@@ -1166,7 +1166,7 @@ export function buildDeps(): AppDeps {
   const webReview = {
     service: new WebReviewService({
       store: new PostgresWebReviewStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
-      repo, data: { repo, box, sourceFor: (tenantId) => connector.sourceFor(tenantId) }, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log,
+      repo, data: { repo, box, sourceFor: (tenantId) => connector.sourceFor(tenantId), agent: googleAgent.mailbox }, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log,
       // 公開されたコラムの数字を読む（段 2。第34.19節）
       columns: webReviewColumnsFrom({ store: columns.service.store, repo, box }),
       // 問い合わせの件数と競合の動きの数（段 3・第36.21節。件数と数だけ）
