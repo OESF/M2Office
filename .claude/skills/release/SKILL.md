@@ -1,6 +1,6 @@
 ---
 name: release
-description: Bump the M2Office service version across all workspace package.json files, draft a Japanese developer changelog entry in CHANGELOG.md and a plain-language user-facing note (help article in the "updates" category) from git history since the last tag, check README/package READMEs and the pre-release checklist in docs/release-process.md, run the tests, and create a release commit + annotated git tag. ONLY invoke this when the user explicitly types the /release slash command — this workflow commits and tags the real repository, so do not infer it from casual natural-language requests like "バージョンアップして" or "リリースして" on their own.
+description: Bump the M2Office service version across all workspace package.json files, draft a Japanese developer changelog entry in CHANGELOG.md and a plain-language user-facing note (help article in the "updates" category) from git history since the last tag, check README/package READMEs and the pre-release checklist in docs/release-process.md, run the tests, and create a release commit + annotated git tag. For MINOR and MAJOR releases, also draft an announcement for GitHub Discussions (Announcements) and post it after the tag is pushed and the user approves the text. ONLY invoke this when the user explicitly types the /release slash command — this workflow commits and tags the real repository, so do not infer it from casual natural-language requests like "バージョンアップして" or "リリースして" on their own.
 ---
 
 # M2Office リリース作業
@@ -9,6 +9,7 @@ description: Bump the M2Office service version across all workspace package.json
 **開発者向けのリリースノート（`CHANGELOG.md`）と利用者向けのリリースノート（ヘルプの「更新情報」）を書き、
 リリースのコミットと注釈付きタグを作る**一連の作業を行う。
 規定の正は [docs/release-process.md](../../../docs/release-process.md)（リリース規定）。このスキルはその第5章・第6章・第10章を実行する手順である。
+MINOR と MAJOR のときは、最後に GitHub の Discussions へ知らせを投稿する（手順 11）。
 
 **このワークフローは実際にリポジトリへコミット・タグを作成する。** 新しい版の番号と
 リリースノートの文面は必ず三浦さんに提示し、明示的な了承を得てから git の操作に進むこと
@@ -154,9 +155,33 @@ related: [<関係する記事の id>]
 - 権限の再同意が要る場合は、対象と理由を最初に書く
 - 開発者にしか関係のない変更（テスト・内部の作り直し）は書かない。書くことが無ければ記事を作らず、その旨を伝える
 
-#### 4.3 提示して了承を得る
+#### 4.3 コミュニティ向け: GitHub の Discussions（MINOR と MAJOR だけ）
 
-**新しい版の番号・CHANGELOG の下書き・更新情報の下書き・手順 3 の確認結果・手順 5 の README の修正案を、まとめて提示し、
+2 桁目（MINOR）か 1 桁目（MAJOR）が上がるときだけ、`OESF/M2Office` の Discussions の **Announcements** に出す知らせの下書きを作る（リリース規定 第5.5節）。
+**PATCH では作らず、投稿もしない。** 下書きは `<scratchpad>/announcement.md` に置く（コミットには含めない）。
+
+題名は `M2Office vX.Y.Z — <CHANGELOG と同じ日本語の概要>`。本文の形式:
+
+```markdown
+<使っている人がしなければならないことがあれば、最初に書く。無ければ、この版の要点を 1〜2 文>
+
+## できるようになったこと
+- **<短い見出し>** — <何ができるようになったかを 1〜2 文で>
+
+## 自分のサーバーで動かしている方へ
+- <移行・環境変数・再同意など、更新のときにすること。無ければ、この節ごと書かない>
+
+くわしい変更: https://github.com/OESF/M2Office/blob/vX.Y.Z/CHANGELOG.md
+質問は Q&A へ、不具合は Issues へお寄せください。
+```
+
+- 「できるようになったこと」は **3〜5 個に絞る**。細かい修正は並べず、CHANGELOG に任せる
+- 更新情報の記事をもとに、業務の言葉で書く。画面の中でしか通じない案内は、リポジトリを初めて見る人にも分かる言い方に直す
+- お客様・個人の名前、まだ入っていない機能、直っていない脆弱性は書かない。`@` で始まる語は、GitHub の人に通知が飛ぶので書かない
+
+#### 4.4 提示して了承を得る
+
+**新しい版の番号・CHANGELOG の下書き・更新情報の下書き・（MINOR と MAJOR では）Discussions の下書き・手順 3 の確認結果・手順 5 の README の修正案を、まとめて提示し、
 「この内容でコミットしてよいか」を確かめる。** 修正の指示があれば反映してから次に進む。
 
 ### 5. README がいまの実態に合っているかを確かめる
@@ -266,9 +291,39 @@ git status --short     # 残った変更が無いか
 - 手順 3 の確認の結果（通ったもの・未確認のもの）
 - 配備で行うこと（移行・環境変数・再同意）
 - 作り直した PDF
+- MINOR と MAJOR では、**Discussions への投稿がまだ残っていること**（手順 11。PATCH では「投稿しない版です」と書く）
 
 **この時点ではリモートに push しない。** push するかは必ず尋ねる。
 開発サーバーの再起動が要る変更（移行の追加など）があれば、その旨を伝え、再起動するかは確かめてから行う。
+
+### 11. Discussions に知らせを投稿する（MINOR と MAJOR だけ）
+
+**PATCH では、この手順を飛ばす。** 上げた桁は、前のタグと比べて決める（`0.66.0` → `0.67.0` は投稿する。`0.67.0` → `0.67.1` は投稿しない）。
+
+次の 3 つがそろってから行う。そろっていなければ投稿せず、残っていることを伝える。
+
+1. タグが GitHub に push されている（`git ls-remote --tags origin vX.Y.Z` に出る）
+2. クラウド版に新しい版が入ったと、三浦さんから聞いている（クラウド版に入れない版なら、投稿してよいかを尋ねる）
+3. **題名と本文の全文を見せ、投稿の了承を得ている。** コミット・タグ・push の了承を、投稿の了承とみなさない
+
+投稿する前に、置き場の ID と、同じ版の知らせがまだ無いことを確かめる。
+
+```bash
+gh api graphql -f query='{ repository(owner: "OESF", name: "M2Office") { id
+  discussionCategories(first: 25) { nodes { id slug } }
+  discussions(first: 30, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { title url } } } }' \
+  --jq '.data.repository | "repository=\(.id)", (.discussionCategories.nodes[] | select(.slug == "announcements") | "category=\(.id)"), (.discussions.nodes[] | "\(.title)  \(.url)")'
+```
+
+投稿は 1 度だけ行う。エラーになったときは、上のコマンドで投稿されていないことを確かめてからやり直す（二重に出さない）。
+
+```bash
+gh api graphql -f query='mutation($r: ID!, $c: ID!, $t: String!, $b: String!) {
+  createDiscussion(input: {repositoryId: $r, categoryId: $c, title: $t, body: $b}) { discussion { url title category { name } } } }' \
+  -f r='<repository の値>' -f c='<category の値>' -f t='M2Office vX.Y.Z — <概要>' -F b=@<scratchpad>/announcement.md
+```
+
+返ってきた置き場が Announcements であることを確かめ、URL を報告する。
 
 ## やってはいけないこと
 
@@ -282,4 +337,5 @@ git status --short     # 残った変更が無いか
 - 開発者向けの文章を、利用者向けの記事にそのまま使うこと（またはその逆）
 - `npm version` を `--no-git-tag-version` なしで実行すること
 - 確認なしに `git push` すること
+- 文面の了承を得ずに Discussions へ投稿すること。PATCH のリリースを投稿すること
 - 確認なしに開発サーバーを起動・再起動すること
