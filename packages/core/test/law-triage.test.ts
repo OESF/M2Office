@@ -155,9 +155,9 @@ function watcher(pages: MockSite, ai: (q: LlmRequest) => unknown, over: Partial<
 const LAW_PAGES: MockSite = { [API]: revs(['A2', 'X'], ['A1', 'OLD']), [lawTextUrl('A2')]: { body: law(article('16', '国立の新しい研究所')) }, [lawTextUrl('A1')]: { body: law(article('16', '国立の古い研究所')) } };
 const UNRELATED = { verdict: 'unrelated', why: '研究所の名前だけの置き換え', quote: '国立の新しい研究所', areas: [] };
 
-test('見回り: 法令の改正を、変わった条だけ読ませて仕分ける。確かめるまでは印だけで、片付けない', async () => {
-  assert.equal(LAW_TRIAGE_AUTO, false);
-  const w = watcher(LAW_PAGES, () => UNRELATED);
+test('見回り: 法令の改正を、変わった条だけ読ませて仕分け、関わらないものを片付ける。止めていれば印だけを付ける', async () => {
+  assert.equal(LAW_TRIAGE_AUTO, true);
+  const w = watcher(LAW_PAGES, () => UNRELATED, { autoClear: false });
   await w.watch.run('manual', '');
   const c = w.store.rows[0]!;
   assert.deepEqual([c.status, c.triage!.clear, c.triage!.articles], ['open', true, [{ law: '消費税法施行令', article: '第16条', change: 'changed' }]]);
@@ -165,7 +165,7 @@ test('見回り: 法令の改正を、変わった条だけ読ませて仕分け
   // 見立てたものを、次の回にもう一度読まない
   await w.watch.run('manual', '');
   assert.equal(w.seen.length, 1);
-  const auto = watcher(LAW_PAGES, () => UNRELATED, { autoClear: true });
+  const auto = watcher(LAW_PAGES, () => UNRELATED);
   await auto.watch.run('manual', '');
   assert.deepEqual([auto.store.rows[0]!.status, auto.store.rows[0]!.statusNote, auto.store.rows[0]!.handledBy], ['auto', '研究所の名前だけの置き換え', 'AI']);
 });

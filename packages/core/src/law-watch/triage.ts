@@ -14,10 +14,10 @@ import { LAW_TRIAGE_CHARS } from './revision-diff.js';
 /**
  * 「関わらない」と言い切れたものを、人が押さなくても片付けるか。
  *
- * @remarks 過去の変更の見本で本物の推論を試し（`npm run eval:law-triage`）、関わるものを 1 件も「関わらない」としないことを確かめてから `true` にする。
- *   それまでは、印を付けて、運営者がまとめて片付ける（第59.12.2節）
+ * @remarks 過去の変更の見本で本物の推論を試し（`npm run eval:law-triage`）、関わるものを 1 件も「関わらない」としないことを確かめて `true` にした（2026-12-23）。
+ *   指示文・モデル・守りを変えたら回し直し、不合格なら `false` に戻す。`false` なら印だけを付け、運営者がまとめて片付ける（第59.12.2節）
  */
-export const LAW_TRIAGE_AUTO = false;
+export const LAW_TRIAGE_AUTO: boolean = true;
 
 const SYSTEM = [
   'あなたは、日本の中小企業が使う業務システム「M2Office」の「制度の見張り」です。官公庁の文を読み、この変更が M2Office に関わるかを見立てます。',
