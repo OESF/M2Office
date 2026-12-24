@@ -8,6 +8,7 @@
 import type pg from 'pg';
 import { effectiveTaxTable, type LawBulletinPost, type TaxRateEntry } from '@m2office/shared';
 import type { EnteredLawTable } from '../hr/law/live.js';
+import { toLawGapRow, type LawGapRow } from '../law-bulletins/gaps.js';
 import { toBulletinPost } from '../law-watch/bulletin-store.js';
 import { toEnteredLawTable } from '../law-watch/official/store.js';
 import type { OperatorProfile } from './store.js';
@@ -119,6 +120,15 @@ export class OpsAppSide {
    */
   async lawBulletins(): Promise<LawBulletinPost[]> {
     return (await this.pool.query('select * from m2o_law_bulletins()')).rows.map(toBulletinPost);
+  }
+
+  /**
+   * 運営者が開発に回した、まだ対応していない制度の変更（仕様書 第59.7.1節）。どの会社にも同じ。
+   *
+   * @throws 読めないとき（読む側は、前に読めたものを使う）
+   */
+  async lawGaps(): Promise<LawGapRow[]> {
+    return (await this.pool.query('select * from m2o_law_gaps()')).rows.map(toLawGapRow);
   }
 
   /** 運営主体の設定（法人名が入っていなければ `null`）。5 分覚えておく。 */

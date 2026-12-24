@@ -7,7 +7,7 @@
  * @see 仕様書 第20.7節 認証の実装方針
  */
 
-import type { CompanyDesignView, MailOverview, MailThreadDetail, SiteEditView, SlideDesign,
+import type { CompanyDesignView, LawGap, MailOverview, MailThreadDetail, SiteEditView, SlideDesign,
   BkAccount, BkAccountFile, BkAccountItem, BkAccountPlan, BkListRow, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkCorpAnswers, BkCorpFormat, BkCorpView, BkIncomeAnswers, BkIncomeClosed, BkIncomeFormat, BkIncomeRead, BkIncomeView, BkCtAnswers, BkDeadlineView, BkOutlookView, BkPlanDraft, BkFiler, BkReturnFormat, BkReturnView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkShare, BkSlipDraft, BkStatements, BkSection, BkTaxRecord, BkTrial, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings, BkSampleMark,
 } from '@m2office/shared';
 import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from '@m2office/shared';
@@ -4432,6 +4432,8 @@ export const api = {
   claimLookups: () => call<{ items: Lookup[] }>('/secretary/lookups/claim', { method: 'POST' }),
   /** 最初の画面で秘書が話しかける一言（仕様書 第6.1.5節）。 */
   secretaryHome: () => call<SecretaryHome>('/secretary/home'),
+  /** 施行日を過ぎても M2Office が対応していない制度の変更（第59.7.1節）。会社が使っている機能の分だけ。 */
+  lawGaps: () => call<{ rows: LawGap[] }>('/law-gaps'),
   /**
    * 秘書に聞く。手元のファイルを 5 つまで添えられる（仕様書 第10.10節）。
    * 開いている画面と 1 件（{@link setSecretaryScreen}）を添える（第10.7.4.3節。種類と ID だけ）。

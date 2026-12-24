@@ -613,6 +613,10 @@ pre.body { white-space: pre-wrap; background: var(--subtle-bg); border: 1px soli
 .badge.danger { background: var(--danger-soft); color: var(--danger); }
 /* 通常の停止の案内（仕様書 第23.8.6節） */
 .suspended-banner { padding: calc(8px * var(--space-scale)) calc(16px * var(--space-scale)); font-size: calc(13px * var(--font-scale)); background: var(--warn-soft); color: var(--warn); border-bottom: 1px solid var(--warn-line); }
+/* まだ対応していない制度の変更（仕様書 第59.7.1節）。押すと中身が開く */
+.law-gap summary { cursor: pointer; }
+.law-gap ul { margin: calc(6px * var(--space-scale)) 0 0; padding-left: 20px; max-height: 40vh; overflow-y: auto; }
+.law-gap li, .law-gap li div, .law-gap a, .law-gap .link-btn { color: inherit; overflow-wrap: anywhere; }
 /* 稼働状況の警戒の帯（仕様書 第23.8.7節「警戒のときの知らせ」） */
 .suspended-banner.danger { background: var(--danger-soft); color: var(--danger); border-bottom-color: var(--danger-line); }
 .row { display: flex; gap: calc(8px * var(--space-scale)); margin-top: calc(10px * var(--space-scale)); }

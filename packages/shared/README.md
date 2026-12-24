@@ -21,7 +21,7 @@ src/types/slide-designs.ts スライドの組み込みのデザイン（SLIDE_DE
 src/types/sales-docs.ts 販売の書類と受注（書類・受注・品目・候補・会社の設定。仕様書 第42章）
 src/types/tax.ts      消費税の区分と日付で変わる税率（税率の表 TAX_RATE_TABLE・予定の変更・品名からの区分の推し量り・税率が変わる日・帳票の印と内訳。制度が変わったら更新で直す。仕様書 第15.1.1節）
 src/types/law-watch.ts 制度の見張りの型と言葉・文の中の日付の読み取り（西暦・和暦）・取り出した数と日付の元の文との突き合わせ（仕様書 第59章）
-src/types/law-bulletin.ts 制度の変更を会社に知らせる文の型・いま届けるか・急ぐか・文の日付と数の元の文との突き合わせ（仕様書 第59.12.7節）
+src/types/law-bulletin.ts 制度の変更を会社に知らせる文と、まだ対応していない変更の型・いま届けるか・急ぐか・文の日付と数の元の文との突き合わせ（仕様書 第59.12.7節）
 src/types/accounting-return.ts 申告の型と言葉（申告書に書く会社の情報・会社の答え・申告書の欄・ファイルの形。仕様書 第58.19節）
 src/types/accounting-accounts.ts 科目の一覧の読み込みの型（読んだ行・合わせた案。仕様書 第58.24節）
 src/types/accounting-deadlines.ts 届出と申告の期限の型と上限（仕様書 第58.23節）

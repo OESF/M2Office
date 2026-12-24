@@ -8,6 +8,7 @@
 
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent } from 'react';
 import { KnowledgeQa } from './knowledge-qa.js';
+import { LawGapNote } from './law-gap.js';
 import { SalesDocs } from './SalesDocs.js';
 import { QUOTE_AGENT_ID, QuoteList } from './quotes.js';
 import { DOCUMENT_AGENT_ID, SHEET_AGENT_ID, SLIDES_AGENT_ID, SlideDeckList } from './slide-decks.js';
@@ -759,6 +760,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
       </header>
       <SuspendedBanner status={me.tenant.status} suspendAt={me.tenant.suspendAt} />
       <DemoBanner demo={me.demo} />
+      <LawGapNote screen={view.kind} />
 
       <SideNavLayout
         extraClass={talkOpen ? 'talk-open' : ''}

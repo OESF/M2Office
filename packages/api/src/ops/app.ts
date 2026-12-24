@@ -18,10 +18,10 @@ import { runtimeEnvironment, sampleDays, inferenceText, localLlmFromEnv, deploym
   lastLawSlot, type LawBulletinStore, type LawWatch, type LawWatchStore,
   type Logger, type Operator, type OperatorRole, type OpsAction, type OpsSession, type OpsStore,
   bulletinBlocked, bulletinOurs, bulletinSource, cleanBulletin, isUrgent, lawAhead, lawInstruction, lawIssueUrl, partsCiting, partsCitingArticles,
-  lawTableSource, nextId, type LawTableValue,
+  lawTableSource, nextId, type LawTableValue, changeCode, lawGapOf,
 } from '@m2office/core';
-import { TAX_CATEGORY_LABELS, TAX_RATE_TABLE, bulletinUnverified, checkLawTaxRows, checkTaxTable, lawEntryReady, type LawTableEntry, type TaxCategory, type TaxRateEntry } from '@m2office/shared';
-import { appPackage, lawSituation, type LawEntryDeps } from './law-watch.js';
+import { TAX_CATEGORY_LABELS, TAX_RATE_TABLE, bulletinUnverified, checkLawTaxRows, checkTaxTable, lawEntryReady, type LawGap, type LawTableEntry, type TaxCategory, type TaxRateEntry } from '@m2office/shared';
+import { appPackage, gapState, lawSituation, type LawEntryDeps } from './law-watch.js';
 import { ChallengeStore, fromB64, realWebAuthn, toB64, type WebAuthnFns } from './passkey.js';
 import { HandoffStore } from '../auth/handoff.js';
 import { OAuthStateStore } from '../auth/oauth-state.js';
@@ -760,7 +760,8 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
     if (!w) return noWatch(c);
     const table = (await taxRows()).rows;
     const today = jstToday();
-    const [changes, now, lastRun] = await Promise.all([w.store.changes(), lawSituation(w.watch, w.store, store, today, w.hand, w.bulletins), w.store.lastRun()]);
+    const [changes, now, lastRun, gapRows] = await Promise.all([w.store.changes(), lawSituation(w.watch, w.store, store, today, w.hand, w.bulletins), w.store.lastRun(), w.store.gapRows()]);
+    const gaps = new Map(gapRows.map((r) => [changeCode(r.dedupeKey), lawGapOf(r)]));
     const [admins, me] = [w.hand ? await store.activeAdminCount() : 0, c.get('operator')];
     const { repository } = appPackage();
     const { sources, tables, next, entries, conflicts, bulletins } = now;
@@ -775,6 +776,8 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
           ...x, taxCheck: checkLawTaxRows(x.taxRows, table), ruleParts: parts, urgent: waits && isUrgent(x, today),
           // 会社に知らせる文を作れるか（まだ無く、決まった変更だけ）
           tellable: !!w.bulletins && !told.has(x.id) && !bulletinBlocked(x),
+          // 会社の画面に出ているか（第59.7.1節）
+          gap: gapState(gaps.get(x.code), today),
           dev: waits ? { text: lawInstruction(x, { table: x.sourceId.startsWith('next:'), parts, failed }), issueUrl: lawIssueUrl(repository, x) } : null,
         };
       }),
@@ -1028,7 +1031,10 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
   /** 知らせた文を、本体に入れるファイルとして書き出す（ローカル・自社運用へは、次のリリースで届ける）。 */
   app.get('/v1/ops/law-watch/bulletins/export', async (c) => {
     const t = tell(c);
-    return t ? c.json(bulletinSource(await t.posts())) : noHand(c);
+    if (!t) return noHand(c);
+    // 施行日が先のものも入れる（ローカルの形では、その日から画面に出す）
+    const gaps = (await deps.lawWatch!.store.gapRows()).map(lawGapOf).filter((g): g is LawGap => !('hidden' in g));
+    return c.json(bulletinSource(await t.posts(), gaps));
   });
 
   // 運営の AI の設定（第23.8.14節「マスター管理画面の設定を広げる」）。鍵は書くだけで返さない。試して通らなければ保存しない

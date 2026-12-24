@@ -390,6 +390,8 @@ app.route('/v1/site-updates', siteUpdatesRoute(deps));
 app.route('/v1/contracts', contractsRoute(deps));
 app.route('/v1/sales', salesDocsRoute(deps));
 app.route('/v1/quotes', quotesRoute(deps));
+// まだ対応していない制度の変更（仕様書 第59.7.1節）。公の制度のことなので、会社のだれにでも返す
+app.get('/v1/law-gaps', async (c) => c.json({ rows: await deps.lawBulletins.gaps(c.get('ctx').tenant.id) }));
 // 消費税の税率の表（読むだけ。直すのは運営のマスター管理画面。仕様書 第15.1.1.1節）
 app.get('/v1/tax-rates', async (c) => c.json({ rows: await deps.taxRates() }));
 app.route('/v1/reservations', reservationsRoute(deps));

@@ -7,7 +7,7 @@
 
 import {
   bulletinUnverified, checkLawTaxRows, LAW_AREA_LABELS, LAW_BULLETIN_MAX, LAW_FACTS, LAW_URGENT_DAYS, datesIn,
-  type LawArea, type LawBulletinPost, type LawBulletinText, type LawFact, type LawTableEntry, type LawWatchChange, type TaxRateEntry,
+  type LawArea, type LawGap, type LawBulletinPost, type LawBulletinText, type LawFact, type LawTableEntry, type LawWatchChange, type TaxRateEntry,
 } from '@m2office/shared';
 import { material } from '../llm/material.js';
 import type { LlmProvider } from '../llm/provider.js';
@@ -136,18 +136,21 @@ export function cleanBulletin(b: Record<string, unknown>): LawBulletinText | { e
  *
  * @returns 名前と中身。`packages/core/src/law-bulletins/` の同じ名前のファイルを、まるごと置き換える
  */
-export function bulletinSource(posts: LawBulletinPost[]): { name: string; text: string } {
+export function bulletinSource(posts: LawBulletinPost[], gaps: LawGap[] = []): { name: string; text: string } {
+  const list = (rows: object[]) => (rows.length ? `[\n${rows.map((r) => `  ${JSON.stringify(r)},`).join('\n')}\n]` : '[]');
   return {
     name: 'bundled.ts',
     text: [
       '/**',
-      ' * @file 本体に入れて配る、制度の変更の知らせ（仕様書 第59.12.7節）。マスター管理画面の「法令の表」から書き出したもの。手で直さない。',
+      ' * @file 本体に入れて配る、制度の変更の知らせと、まだ対応していない変更（仕様書 第59.7.1節・第59.12.7節）。マスター管理画面の「法令の表」から書き出したもの。手で直さない。',
       ' *',
-      ' * ローカル・自社運用は運営のサーバーを見に行かないので、知らせた文を次のリリースに入れて届ける。',
+      ' * ローカル・自社運用は運営のサーバーを見に行かないので、次のリリースに入れて届ける。',
       ' */', '',
-      "import type { LawBulletinPost } from '@m2office/shared';", '',
+      "import type { LawBulletinPost, LawGap } from '@m2office/shared';", '',
       '/** 本体に入れた知らせ（古い順）。 */',
-      `export const BUNDLED_LAW_BULLETINS: LawBulletinPost[] = ${posts.length ? `[\n${posts.map((p) => `  ${JSON.stringify(p)},`).join('\n')}\n]` : '[]'};`, '',
+      `export const BUNDLED_LAW_BULLETINS: LawBulletinPost[] = ${list(posts)};`, '',
+      '/** まだ対応していない変更（施行日が先のものを含む）。 */',
+      `export const BUNDLED_LAW_GAPS: LawGap[] = ${list(gaps)};`, '',
     ].join('\n'),
   };
 }

@@ -5,5 +5,6 @@
 export * from './bundled.js';
 export * from './store.js';
 export * from './facts.js';
+export * from './gaps.js';
 export * from './service.js';
 export * from './tools.js';

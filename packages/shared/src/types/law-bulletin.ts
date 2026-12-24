@@ -70,6 +70,20 @@ export interface LawBulletin extends LawBulletinText {
   note: string;
 }
 
+/** 施行日を過ぎても M2Office が対応していない変更 1 つ（第59.7.1節）。どの会社にも同じ。 */
+export interface LawGap {
+  /** 変更の番号（`LW-…`）か、表の印。 */
+  id: string;
+  title: string;
+  /** 何が変わったか（確かめられていなければ空）。 */
+  what: string;
+  from: string;
+  to: string | null;
+  areas: LawArea[];
+  /** 公式のページ（無ければ空）。 */
+  url: string;
+}
+
 /** 題名などの長さの上限（暴走を止めるため。ふつうの文は届かない）。 */
 export const LAW_BULLETIN_MAX = { title: 200, what: 2_000, todo: 2_000 } as const;
 

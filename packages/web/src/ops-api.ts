@@ -2,7 +2,7 @@
  * @file マスター管理画面（仕様書 第23.8.15節）が呼ぶ運営の API（`/v1/ops`）。顧客の API（`api.ts`）とは別の口と別のログイン状態を使う。
  */
 
-import type { LawBulletin, LawBulletinText, LawNextTable, LawRun, LawSourceState, LawTableEntry, LawTableState, LawTaxRowCheck, LawWatchChange, RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint } from '@m2office/shared';
+import type { LawArea, LawBulletin, LawBulletinText, LawNextTable, LawRun, LawSourceState, LawTableEntry, LawTableState, LawTaxRowCheck, LawWatchChange, RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint } from '@m2office/shared';
 import { logQuery, type EvidenceView, type SystemLogDigestView, type SystemLogPage, type SystemLogQuery } from './api.js';
 import type { HealthViewRow } from './health-panel.js';
 
@@ -282,6 +282,8 @@ export interface LawWatchView {
     urgent: boolean;
     /** 会社に知らせる文を、これから作れるか（第59.12.7節）。 */
     tellable: boolean;
+    /** 会社の画面に出ているか（第59.7.1節）。対応待ちでなければ `null`。 */
+    gap: { state: 'shown' | 'later' | 'ended' | 'hidden'; from: string; areas: LawArea[]; why: string } | null;
     /** 開発に渡す指示文と、GitHub の Issue を書く画面（第59.12.3節）。処理したものは `null`。 */
     dev: { text: string; issueUrl: string | null } | null;
   })[];

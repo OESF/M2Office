@@ -8,9 +8,9 @@
 import { readFileSync } from 'node:fs';
 import {
   appPath, crawlerUserAgent, defaultGeminiModels, HttpPageFetcher, jstMonth, lawTableStates, LawWatch, digestMonth, isUrgent, lawMonthlyNotice, lawUrgentNotice, OpenAiCompatibleProvider, settleLlm,
-  LAW_BOOK, type LawBook, type LawBulletinStore, type LawTableStore, type LawWatchStore, type LiveLawBook, type LlmProvider, type Logger, type OpsStore, type SecretBox,
+  LAW_BOOK, lawGapDue, type lawGapOf, type LawBook, type LawBulletinStore, type LawTableStore, type LawWatchStore, type LiveLawBook, type LlmProvider, type Logger, type OpsStore, type SecretBox,
 } from '@m2office/core';
-import { LAW_ENTRY_TABLES, TAX_RATE_TABLE } from '@m2office/shared';
+import { LAW_ENTRY_TABLES, TAX_RATE_TABLE, type LawArea } from '@m2office/shared';
 
 /** 見回りの時刻かを確かめる間隔（15 分）。 */
 export const LAW_WATCH_INTERVAL_MS = 15 * 60_000;
@@ -70,6 +70,17 @@ export function opsLawWatch(o: OpsLawWatchOptions): LawWatch {
 export async function opsLawTables(store: Pick<OpsStore, 'listTaxRates'>, today: string, book: LawBook = LAW_BOOK) {
   const rows = await store.listTaxRates();
   return lawTableStates(book, rows.length ? rows : TAX_RATE_TABLE, today);
+}
+
+/**
+ * 開発に回した変更が、会社の画面に出ているか（第59.7.1節）。会社の側と同じ {@link lawGapOf} の結果から言う。
+ *
+ * @returns `shown` 出ている・`later` その日から出る・`ended` 期間が終わった・`hidden` 出ない（`why` にわけ）。対応待ちでなければ `null`
+ */
+export function gapState(g: ReturnType<typeof lawGapOf> | undefined, today: string): { state: 'shown' | 'later' | 'ended' | 'hidden'; from: string; areas: LawArea[]; why: string } | null {
+  if (!g) return null;
+  if ('hidden' in g) return { state: 'hidden', from: '', areas: [], why: g.hidden };
+  return { state: lawGapDue(g, today) ? 'shown' : g.from > today ? 'later' : 'ended', from: g.from, areas: g.areas, why: '' };
 }
 
 /** 画面から入れる給与の表の部品。 */

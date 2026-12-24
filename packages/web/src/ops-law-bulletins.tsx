@@ -22,14 +22,15 @@ const Out = ({ url, children }: { url: string; children: React.ReactNode }) => <
 /**
  * 会社に知らせる文の一覧。案を先に、知らせたものはたたんで並べる。
  *
+ * @param waits 会社の画面に出る、対応待ちの変更があるか（書き出すファイルに入る。第59.7.1節）
  * @param edit 直す・知らせることができるか（運営管理者）
  */
-export function LawBulletins({ rows, edit, act }: { rows: LawBulletin[]; edit: boolean; act: Act }) {
+export function LawBulletins({ rows, waits, edit, act }: { rows: LawBulletin[]; waits: boolean; edit: boolean; act: Act }) {
   const day = today();
   const drafts = rows.filter((b) => b.state === 'draft').sort((a, b) => Number(lawBulletinUrgent(b, day)) - Number(lawBulletinUrgent(a, day)) || (a.from ?? '9').localeCompare(b.from ?? '9'));
   const sent = rows.filter((b) => b.state === 'sent' || b.state === 'withdrawn');
   const dropped = rows.filter((b) => b.state === 'dismissed');
-  if (rows.length === 0) return null;
+  if (rows.length === 0 && !waits) return null;
   const save = async () => {
     const f = await opsApi.exportLawBulletins();
     const url = URL.createObjectURL(new Blob([f.text], { type: 'text/plain;charset=utf-8' }));
@@ -45,7 +46,6 @@ export function LawBulletins({ rows, edit, act }: { rows: LawBulletin[]; edit: b
       {sent.length > 0 && (
         <details>
           <summary>会社に知らせたもの {sent.length} 件</summary>
-          {edit && <button className="btn ghost small" onClick={() => void act(save, '書き出せませんでした')}>書き出す</button>}
           {sent.map((b) => <Sent key={b.id} b={b} edit={edit} act={act} />)}
         </details>
       )}
@@ -60,6 +60,7 @@ export function LawBulletins({ rows, edit, act }: { rows: LawBulletin[]; edit: b
           ))}</ul>
         </details>
       )}
+      {edit && (sent.length > 0 || waits) && <div className="row wrap"><button className="btn ghost small" onClick={() => void act(save, '書き出せませんでした')}>次のリリースに入れるファイルを書き出す</button></div>}
     </>
   );
 }

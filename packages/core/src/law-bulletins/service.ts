@@ -7,7 +7,7 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  HR_COMPARTMENT, lawBulletinLive, lawBulletinUrgent, LAW_AREA_LABELS, type LawArea, type LawBulletinPost, type LawFact, type NotificationKind, type TenantSettings, type User,
+  HR_COMPARTMENT, lawBulletinLive, lawBulletinUrgent, LAW_AREA_LABELS, type LawArea, type LawBulletinPost, type LawFact, type LawGap, type NotificationKind, type TenantSettings, type User,
 } from '@m2office/shared';
 import type { OfficialPage } from '../law-watch/page.js';
 import type { Logger } from '../log/logger.js';
@@ -28,6 +28,8 @@ export interface LawBulletinDeps {
   store: LawNoticeStore;
   /** 運営者が知らせた文。読めなければ例外（次の回にもう一度読む）。 */
   posts: () => Promise<LawBulletinPost[]>;
+  /** まだ対応していない変更（{@link LawGaps}）。無ければ、画面にも秘書にも出さない。 */
+  gaps?: { list(): Promise<LawGap[]> };
   /** 会社の中で数える口（{@link lawFactsFrom}）。 */
   facts: (tenantId: string, fact: LawFact) => Promise<string | null>;
   /** 公式のページを読む口。外に出ない会社（自動テスト・体験）では `null`。 */
@@ -215,6 +217,14 @@ export class LawBulletinService {
     const hr = (await repo.listUserCompartments(tenantId, userId)).includes(HR_COMPARTMENT);
     const list = (await this.all()).filter((p) => p.withdrawn === null && lawBulletinLive(p, today) && bulletinFits(p.areas, settings)).reverse();
     return Promise.all(list.map(async (post) => ({ post, areas: post.areas.map((a) => LAW_AREA_LABELS[a]), counted: this.concerns(post, settings, user, hr) ? await this.counted(tenantId, post, hr) : [] })));
+  }
+
+  /** その会社が使っている機能に関わる、まだ対応していない変更（第59.7.1節）。公の制度のことなので、会社のだれにでも見せる。 */
+  async gaps(tenantId: string): Promise<LawGap[]> {
+    const list = (await this.deps.gaps?.list()) ?? [];
+    if (list.length === 0) return [];
+    const settings = await this.deps.repo.getTenantSettings(tenantId);
+    return list.filter((g) => bulletinFits(g.areas, settings));
   }
 
   /** 知らせに付いた公式のページを読む。読む先は、運営者が確かめた住所だけ。 @returns 読めなければ、そのわけ */

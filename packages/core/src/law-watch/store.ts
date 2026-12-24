@@ -6,6 +6,7 @@
 
 import type pg from 'pg';
 import type { LawRun, LawTriage, LawWatchChange } from '@m2office/shared';
+import { toLawGapRow, type LawGapRow } from '../law-bulletins/gaps.js';
 import { changeCode } from './handled.js';
 
 /** 見る先 1 つの記録。 */
@@ -42,6 +43,8 @@ export interface LawWatchStore {
   setStatus(id: string, status: LawWatchChange['status'], note: string, by: string): Promise<boolean>;
   /** 「確かめる」「対応待ち」のもの（直した版が入ったかを見る）。 */
   waiting(): Promise<(LawWatchChange & { dedupeKey: string })[]>;
+  /** 対応待ちの変更と、会社に知らせた文（会社の画面に出るかを見る。第59.7.1節）。 */
+  gapRows(): Promise<LawGapRow[]>;
   /** AI の見立てを書く。 */
   saveTriage(id: string, t: LawTriage): Promise<void>;
   /** 月のまとめを送ったか。 */
@@ -137,6 +140,10 @@ export class PostgresLawWatchStore implements LawWatchStore {
     return rows.map((r) => ({ ...toChange(r), dedupeKey: r.dedupe_key as string }));
   }
 
+  async gapRows(): Promise<LawGapRow[]> {
+    return (await this.pool.query('select * from m2o_law_gaps()')).rows.map(toLawGapRow);
+  }
+
   async saveTriage(id: string, t: LawTriage): Promise<void> {
     await this.pool.query('update ops.law_changes set triage = $2::jsonb where id = $1', [id, JSON.stringify(t)]);
   }
@@ -213,6 +220,13 @@ export class MemoryLawWatchStore implements LawWatchStore {
     return true;
   }
   async waiting() { return [...this.rows].reverse().filter((r) => r.status === 'open' || r.status === 'dev'); }
+  /** 会社に知らせた文（自動テストで入れる）。 */
+  readonly told = new Map<string, LawGapRow['told']>();
+  async gapRows() {
+    return this.rows.filter((r) => r.status === 'dev').map((r): LawGapRow => structuredClone({
+      dedupeKey: r.dedupeKey, kind: r.kind, stage: r.stage, title: r.title, what: r.what, from: r.from, to: r.to, areas: r.areas.length ? r.areas : r.triage?.areas ?? [], url: r.url, unverified: r.unverified, told: this.told.get(r.id) ?? null, retracted: false,
+    }));
+  }
   async saveTriage(id: string, t: LawTriage) { const r = this.rows.find((x) => x.id === id); if (r) r.triage = structuredClone(t); }
   async digestSent(month: string) { return this.digests.has(month); }
   async saveDigest(month: string, body: string) { this.digests.set(month, body); }

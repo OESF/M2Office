@@ -297,6 +297,22 @@ test('会社に知らせる文: 直すと突き合わせ直す。見比べた印
   assert.deepEqual(s.audits.slice(-3), ['law.bulletin_edit', 'law.bulletin_send', 'law.bulletin_withdraw']);
 });
 
+test('対応待ちの変更: 会社の画面に出ているか、いつから出るか、出ないわけを返す。書き出すファイルには、出るものだけを入れる', async () => {
+  const s = await setup();
+  for (const [id, over] of [['now', { from: '2020-04-01', to: null }], ['later', {}], ['ended', { from: '2020-04-01', to: '2020-05-01' }], ['plan', { stage: 'plan' }], ['open', { from: '2020-04-01' }]] as const) await s.lawStore.addChange(change(id, { kind: 'build', title: `題 ${id}`, ...over }));
+  for (const id of ['now', 'later', 'ended', 'plan']) assert.equal((await s.admin(`/changes/${id}/status`, { status: 'dev' })).status, 200);
+  const rows = (await s.mon('')).body.changes as unknown as { id: string; gap: { state: string; from: string; areas: string[]; why: string } | null }[];
+  const of = (id: string) => rows.find((r) => r.id === id)!.gap;
+  assert.deepEqual(['now', 'later', 'ended', 'plan', 'open'].map((id) => of(id)?.state ?? null), ['shown', 'later', 'ended', 'hidden', null]);
+  assert.deepEqual([of('now')!.areas, of('later')!.from], [['sales'], '2031-04-01']);
+  assert.match(of('plan')!.why, /公布された/);
+  const text = (await s.admin('/bulletins/export')).body['text'] as string;
+  assert.match(text, /BUNDLED_LAW_GAPS[\s\S]*題 now[\s\S]*題 later/);
+  assert.doesNotMatch(text, /題 plan|題 open/);
+  assert.equal((await s.admin('/changes/now/status', { status: 'open' })).status, 200);
+  assert.equal(((await s.mon('')).body.changes as unknown as typeof rows).find((r) => r.id === 'now')!.gap, null, '戻すと消える');
+});
+
 test('会社に知らせる文: 決まっていない変更は知らせられない。できた案は、運営者への知らせに載る', async () => {
   const s = await setup();
   await s.lawStore.addChange(change('c1', { stage: 'passed' }));

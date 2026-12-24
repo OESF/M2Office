@@ -109,7 +109,7 @@ export function LawWatchCard({ edit, onReflected }: { edit: boolean; onReflected
         </div>
       ))}
 
-      <LawBulletins rows={v.bulletins} edit={edit} act={act} />
+      <LawBulletins rows={v.bulletins} waits={dev.some((c) => c.gap && c.gap.state !== 'hidden')} edit={edit} act={act} />
 
       <strong>確かめるもの {open.length} 件</strong>
       {open.length === 0 && <p className="small muted">{v.lastRun?.finishedAt ? '手を付けるものはありません。' : 'まだ見回っていません。'}</p>}
@@ -313,6 +313,13 @@ function ChangeCard({ c, entry, edit, act, onReflected }: { c: Change; entry: La
           <summary>変わった条 {articles.length} か所: {articles.slice(0, 3).map((a) => `${a.law} ${a.article}`).join('・')}{articles.length > 3 && ' ほか'}</summary>
           <ul>{articles.slice(0, ARTICLES_SHOWN).map((a, i) => <li key={i}>{a.law} {a.article}{a.change === 'new' ? '（新しい）' : a.change === 'deleted' ? '（削られた）' : ''}</li>)}{articles.length > ARTICLES_SHOWN && <li>ほか {articles.length - ARTICLES_SHOWN} か所</li>}</ul>
         </details>
+      )}
+      {c.gap && (
+        <p className="small">
+          {c.gap.state === 'shown' ? <><span className="badge warn">会社の画面に表示中</span> {c.gap.areas.map((a) => LAW_AREA_LABELS[a]).join('・')}</>
+            : c.gap.state === 'later' ? `直した版が入らなければ、${c.gap.from} から会社の画面に出ます（${c.gap.areas.map((a) => LAW_AREA_LABELS[a]).join('・')}）`
+              : c.gap.state === 'ended' ? '期間が終わったので、会社の画面には出していません' : `会社の画面には出ません: ${c.gap.why}`}
+        </p>
       )}
       {c.audience && <p className="small">関わるのは: {c.audience}</p>}
       {c.boundary && <p className="small">{c.kind === 'law' ? '施行日: ' : '境の扱い: '}{c.boundary}</p>}

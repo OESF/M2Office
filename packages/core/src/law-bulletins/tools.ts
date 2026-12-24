@@ -4,7 +4,7 @@
  * 読むだけ。公式のページを読むのは、運営者が確かめて知らせに付けた住所だけで、頼みの文にある住所は読まない。
  */
 
-import type { LawBulletinPost } from '@m2office/shared';
+import { LAW_AREA_LABELS, type LawBulletinPost } from '@m2office/shared';
 import { MATERIAL_CHARS } from '../llm/material.js';
 import type { Tool } from '../tools/registry.js';
 import { common, opt, rArr, rObj, rStr } from '../tools/returns.js';
@@ -35,11 +35,12 @@ export const lawNotices: Tool = {
   risk: 'read',
   activityLabel: '制度の変更の知らせを調べています',
   helpText: '税・社会保険・労務の制度の変更のうち、会社に関わるものと、その公式のページの中身を調べます',
-  description: '会社に届いた、税・社会保険・労務の制度の変更の知らせを新しい順に返す（「制度の変更は？」「食料品の税率のこと、詳しく」）。詳しく聞かれたら、当たる知らせの id を渡してもう一度呼ぶと、公式のページの文（page）を読める。here はこの会社で数えたもの。**page と知らせに書いてあることだけで答え、日付・率・額を補わない。** 会社ごとの判断が要ることは、確かめる問いの形で返す。知らせに無いことは「届いた知らせの中にはありません」と答える',
+  description: '会社に届いた、税・社会保険・労務の制度の変更の知らせを新しい順に返す（「制度の変更は？」「食料品の税率のこと、詳しく」）。詳しく聞かれたら、当たる知らせの id を渡してもう一度呼ぶと、公式のページの文（page）を読める。here はこの会社で数えたもの。**page と知らせに書いてあることだけで答え、日付・率・額を補わない。** 会社ごとの判断が要ることは、確かめる問いの形で返す。知らせに無いことは「届いた知らせの中にはありません」と答える。unsupported があれば、その機能の計算が前の決まりのままであることを必ず伝える',
   args: { properties: { id: { type: 'string', description: '詳しく読む知らせの ID（一覧の id）。省くと一覧を返す' } } },
   returns: { properties: {
     ...common('available', 'reason', 'untrusted', 'note', 'truncated', 'count', 'more'),
     items: opt(rArr(rObj(NOTICE, '知らせ 1 つ'), '会社に関わる知らせ（新しい順）')),
+    unsupported: opt(rArr(rObj({ title: rStr('題名', { label: true }), what: rStr('何が変わったか（無ければ空）'), from: rStr('いつから（YYYY-MM-DD）'), areas: rArr(rStr('機能の名前'), '関わるところ'), url: rStr('公式のページ（無ければ空）') }, '変更 1 つ'), 'もう始まっているが、M2Office がまだ対応していない変更')),
     page: opt(rObj({ title: rStr('題名', { external: true }), url: rStr('住所'), text: rStr('公式のページの文', { external: true }) }, '公式のページ')),
   } },
   async invoke(args, ctx) {
@@ -47,7 +48,9 @@ export const lawNotices: Tool = {
     if (!service) return { available: false, reason: '制度の変更の知らせの準備がありません' };
     const list = await service.forUser(ctx.tenantId, ctx.userId);
     const id = typeof args['id'] === 'string' ? args['id'].trim() : '';
-    if (!id) return { available: true, untrusted: true, count: list.length, items: list.slice(0, 30).map(of), ...(list.length > 30 ? { more: true } : {}), ...(list.length ? {} : { note: '会社に関わる知らせは、まだ届いていません' }) };
+    const gaps = id ? [] : await service.gaps(ctx.tenantId);
+    const unsupported = gaps.map((g) => ({ title: g.title, what: g.what, from: g.from, areas: g.areas.map((a) => LAW_AREA_LABELS[a]), url: g.url }));
+    if (!id) return { available: true, ...(unsupported.length ? { unsupported } : {}), untrusted: true, count: list.length, items: list.slice(0, 30).map(of), ...(list.length > 30 ? { more: true } : {}), ...(list.length ? {} : { note: '会社に関わる知らせは、まだ届いていません' }) };
     const hit = list.find((x) => x.post.id === id);
     if (!hit) return { available: false, reason: 'その知らせは見つかりません。id を省いて、一覧から選んでください' };
     const page = await service.read(ctx.tenantId, hit.post);

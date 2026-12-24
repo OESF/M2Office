@@ -377,6 +377,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `GET /v1/contracts/by-company?name=` ／ `POST /v1/contracts/:id/review` | 名刺管理の会社と同じ相手の契約（第38.18節）／ 契約書チェックで見直す（ドライブの契約書を本人のファイルに写して契約書チェックを起こす。実行の ID を返す） |
 | `POST /v1/sales/orders/:id/acknowledgement` ／ `PATCH /v1/sales/orders/:id/stock` ／ `GET /v1/sales/stock-items` | 受注から注文請書を作る（すぐ発行。第42.13.5節）／ 品目の在庫のつながりを直す（`index`・`itemId`。外すなら `null`。第42.13.4節）／ つなげる在庫の品目（在庫管理を使える人だけ。使えなければ空） |
 | `PUT /v1/admin/extensions/sales-docs/settings` | 管理者: メールに届いた注文書を受注に入れるか（`mailIntake`。第42.13.1節） |
+| `GET /v1/law-gaps` | 施行日を過ぎても M2Office が対応していない制度の変更（会社が使っている機能の分だけ。無ければ空。仕様書 第59.7.1節） |
 | `GET /v1/tax-rates` | 消費税の税率の表（読むだけ。運営が直したもの、無ければ同梱の表。仕様書 第15.1.1.1節） |
 | `POST /v1/sales/orders` ／ `GET /v1/sales/suggestions?party=` | 受注を手で入れる（電話などで受けた注文。`party`・`items`・`dueOn` ほか。品名「いつもの」は前の注文から読む。同じ注文は `duplicate: true`。第42.5.1.1節）／ 手で入れるときの候補（取引先と、その取引先の前の品目） |
 | `GET /v1/sales/orders` ／ `POST /v1/sales/orders/import` | 販売の書類と受注（仕様書 第42章）: 受注の一覧（`status`・`q`・`from`・`to`（注文日）。進み具合 `progress` と次の一手つき。第42.14.5節）／ 注文書（`fileId`）か見積書（`quoteNumber`）から受注にする（AI が読み、計算・見積との違い・読めなかった項目に印。同じ取引先の見積書を探してつなぐ。同じ注文は取り込まずに `duplicate: true` で返す） |
@@ -800,7 +801,7 @@ src/signup/           申し込みの口（別のプロセス。仕様書 第23.
 | GET・PUT | `/v1/ops/settings/google-deadline` | AI の Google の接続を MCP に切り替える期限の日（`deadline`: `YYYY-MM-DD`。仕様書 第14.3.6.3節）。変えられるのは設定を持つロールだけ。操作履歴に残る |
 | GET・PUT | `/v1/ops/settings/google-limits` | AI の Google の接続（MCP）の、会社・製品ごとの 1 日の上限と、人の頼みごとに残す分（`daily`・`reserve`。仕様書 第14.3.6.8節）。見回りの間隔は、この数と人数から決まる。変えられるのは設定を持つロールだけ。操作履歴に残る |
 | GET | `/v1/ops/google-agents` | 各社の、AI の Google の接続の準備の様子（状態・AI 用のクライアントの有無・つないでいる人数と許可した人数・確かめた日時・7 日でいちばん多い日の回数。仕様書 第14.3.6.3節）。人の名前と中身は返さない | すべて |
-| GET | `/v1/ops/law-watch` | 制度の見張り（仕様書 第59章）。見つけた変更（税率の案といまの表との比べ・AI の見立て・会社の決まりの部品・急ぐか `urgent`・開発に渡す指示文と Issue の画面 `dev` つき）・見る先の様子・法令の表の更新待ち・次の版の様子 `next`・これから 3 か月で変わるもの `ahead`・画面から入れる給与の表 `entries`・本体の表と値が違うもの `conflicts`・前の見回り | すべて |
+| GET | `/v1/ops/law-watch` | 制度の見張り（仕様書 第59章）。見つけた変更（税率の案といまの表との比べ・AI の見立て・会社の決まりの部品・急ぐか `urgent`・会社の画面に出ているか `gap`・開発に渡す指示文と Issue の画面 `dev` つき）・見る先の様子・法令の表の更新待ち・次の版の様子 `next`・これから 3 か月で変わるもの `ahead`・画面から入れる給与の表 `entries`・本体の表と値が違うもの `conflicts`・前の見回り | すべて |
 | POST | `/v1/ops/law-watch/run` | 今すぐ見回る（202。終わりを待たない。動いていれば 409） | 運営管理者 |
 | POST | `/v1/ops/law-watch/changes/:id/status` | 見つけた変更を `dev`（開発に回す）・`done`（対応した。数と作りの変更・開発に回したものは `note` にわけが要る）・`ignored`（関係なし。`note` にわけが要る）・`open`（戻す）にする | 運営管理者 |
 | POST | `/v1/ops/law-watch/sweep` | AI が関わらないと見立て、片付けてよいと決まったものを、まとめて片付ける。`ids` に挙げたものだけ。片付けた数を返す | 運営管理者 |
@@ -816,7 +817,7 @@ src/signup/           申し込みの口（別のプロセス。仕様書 第23.
 | POST | `/v1/ops/law-watch/bulletins/:id/send` | 会社に知らせる。見比べた印 `checked: true` と、見ていた文の `updatedAt` が要る。届いた会社は返さない | 運営管理者 |
 | POST | `/v1/ops/law-watch/bulletins/:id/dismiss`・`…/reopen` | 知らせないことにする・案に戻す | 運営管理者 |
 | POST | `/v1/ops/law-watch/bulletins/:id/withdraw` | 知らせたものを取り下げる（`note` にわけが要る。届いた会社に、取り消しとわけが届く） | 運営管理者 |
-| GET | `/v1/ops/law-watch/bulletins/export` | 知らせた文の全部を、本体に入れるファイル（`bundled.ts`）にする | 運営管理者 |
+| GET | `/v1/ops/law-watch/bulletins/export` | 知らせた文の全部と、対応待ちの変更のうち会社の画面に出るものを、本体に入れるファイル（`bundled.ts`）にする | 運営管理者 |
 | GET | `/v1/ops/status-requests` | 停止・緊急停止・再開の申請（扱いの残っているものと直近 30 日。`?tenant=` で会社を絞る）。`solo` は、見ている運営者が承認できるただ 1 人の運営者か（ADR-0116） | すべて |
 | POST | `/v1/ops/tenants/:id/requests` | 停止・再開の申請、緊急停止（すぐ止める。会社へ渡す案内の文を返す） | 停止と再開: 運営管理者とサポート・緊急停止: すべて |
 | POST | `/v1/ops/status-requests/:id/decide`・`withdraw`・`confirm` | 承認するか・取り下げ・緊急停止の事後の確認（申請した人は承認と確認ができない。ほかに承認できる運営者がいないときだけ、本文の `soloNote` に 1 人で行う理由を書いて行える。第23.8.6節） | 運営管理者とサポート |
