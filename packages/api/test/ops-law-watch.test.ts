@@ -2,12 +2,12 @@
  * @file 制度の見張りの運営の API（仕様書 第59.4節〜第59.7節）の確かめ。
  *
  * 処理できるのは運営管理者だけ、公式のページと見比べた印が無ければ表に入れない、案の段階は「予定」で入れる、
- * 開発に回す・まとめて片付ける・知らせ（急ぐものと月のまとめ）、を見る。
+ * 開発に回す・まとめて片付ける・知らせ（急ぐものと月のまとめ）、給与の表の案を入れる・もう 1 人が確かめる・取り下げる、を見る。
  */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createLogger, LawWatch, MemoryLawWatchStore, MockPageFetcher, type NewLawChange, type Operator, type OpsStore } from '@m2office/core';
+import { changedLaw, createLogger, LAW_BOOK, lawTableStates, lawValueHash, LawWatch, LiveLawBook, MemoryLawTableStore, MemoryLawWatchStore, MockPageFetcher, type BuiltLawTable, type NewLawChange, type Operator, type OpsStore } from '@m2office/core';
 import type { TaxRateEntry } from '@m2office/shared';
 import { opsApp } from '../src/ops/app.js';
 import { lawWatchScheduled, notifyLawWatch, opsLawWatch } from '../src/ops/law-watch.js';
@@ -23,6 +23,7 @@ const change = (id: string, over: Partial<NewLawChange> = {}): NewLawChange => (
 async function setup() {
   const ops = [
     { id: 'op-admin', email: 'admin@ops.example', displayName: '管理', role: 'admin', status: 'active', createdAt: '', lastLoginAt: null },
+    { id: 'op-two', email: 'two@ops.example', displayName: '副', role: 'admin', status: 'disabled', createdAt: '', lastLoginAt: null },
     { id: 'op-mon', email: 'mon@ops.example', displayName: '監視', role: 'monitor', status: 'active', createdAt: '', lastLoginAt: null },
   ] as Operator[];
   let rows: (TaxRateEntry & { sourceUrl: string; checkedOn: string | null })[] = [];
@@ -33,15 +34,18 @@ async function setup() {
     findSession: async (t: string) => ({ session: { id: t, operatorId: t, csrfToken: 'c', expiresAt: '', verified: true }, operator: ops.find((o) => o.id === t)! }),
     audit: async (_o: string, a: string) => { audits.push(a); },
     listTaxRates: async () => rows, saveTaxRates: async (r: typeof rows) => { rows = r; }, salesDraftCount: async () => 0, taxRateNotice: async () => 2,
+    activeAdminCount: async () => ops.filter((o) => o.role === 'admin' && o.status === 'active').length,
   } as unknown as OpsStore;
   const lawStore = new MemoryLawWatchStore();
-  const watch = new LawWatch({ store: lawStore, fetcher: new MockPageFetcher({}), sources: [], ai: async () => ({ reason: 'x' }) });
-  const app = opsApp({ store, config, log, lawWatch: { watch, store: lawStore, scheduled: false } });
+  const entries = new MemoryLawTableStore();
+  const live = new LiveLawBook(() => entries.active());
+  const watch = new LawWatch({ store: lawStore, fetcher: new MockPageFetcher({}), sources: [], ai: async () => ({ reason: 'x' }), book: live.book, tables: async (day) => lawTableStates(live.book, [], day) });
+  const app = opsApp({ store, config, log, lawWatch: { watch, store: lawStore, hand: { entries, live }, scheduled: false } });
   const as = (who: string) => async (path: string, body?: unknown) => {
     const res = await app.request(`/v1/ops/law-watch${path}`, { method: body === undefined ? 'GET' : 'POST', headers: { ...OPS, cookie: `m2o_ops_session=${who}`, 'x-csrf-token': 'c' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     return { status: res.status, body: await res.json() as Record<string, never> & { error?: string; planned?: boolean; changes: { id: string; taxCheck: { before: number; state: string }[] }[]; tables: unknown[] } };
   };
-  return { app, store, lawStore, watch, audits, admin: as('op-admin'), mon: as('op-mon'), rows: () => rows };
+  return { app, store, lawStore, entries, live, watch, audits, second: () => { ops[1]!.status = 'active'; }, admin: as('op-admin'), two: as('op-two'), mon: as('op-mon'), rows: () => rows };
 }
 
 test('制度の見張り: 見るのは監視のロールもできる。動かす・処理する・表に入れるのは運営管理者だけ', async () => {
@@ -164,4 +168,100 @@ test('運営の AI: 鍵が無い・上限に達した・復号できないとき
 
 test('定時の見回りは本番だけ。開発では M2O_LAW_WATCH=on のときだけ、本番でも off で止められる', () => {
   assert.deepEqual([{}, { NODE_ENV: 'production' }, { M2O_LAW_WATCH: 'on' }, { NODE_ENV: 'production', M2O_LAW_WATCH: 'off' }].map((e) => lawWatchScheduled(e as Record<string, string>)), [false, true, true, false]);
+});
+
+/** 介護保険料率の案（公式のファイルが 1 つだけで、1 個の数を見比べる形）。 */
+const draft = (over: Partial<BuiltLawTable> = {}): BuiltLawTable => {
+  const value = { effectiveFrom: '2031-03', rate: 1.9 };
+  return {
+    table: 'care', effectiveOn: '2031-03-01', version: '協会けんぽ 介護保険料率 令和13年度', value, valueHash: lawValueHash(value), source: 'https://www.kyoukaikenpo.or.jp/r13/', files: [],
+    checks: [{ state: 'ok', label: '効き始め', detail: '2031-03-01 から' }], changed: { count: 1, of: 1 }, diff: [], eyes: [{ id: '介護保険料率', label: '介護保険料率', value: '1.9%' }], error: '', ...over,
+  };
+};
+type Entry = { id: string; state: string; ready: boolean; confirmable: boolean; valueHash: string; changeSource: string };
+async function withDraft(over: Partial<BuiltLawTable> = {}) {
+  const s = await setup();
+  await s.entries.saveDraft(draft(over), new Date());
+  await s.lawStore.addChange(change('care', { dedupeKey: 'table:care:2031-03-01', sourceId: 'next:care:2031-03-01', taxRows: [], what: '次の版が公開されました' }));
+  const e = s.entries.rows[0]!;
+  const entry = async (who = s.admin) => ((await who('')).body as unknown as { entries: Entry[] }).entries.find((x) => x.id === e.id)!;
+  const care = () => s.live.book.care.find((t) => t.effectiveFrom === '2031-03')?.rate;
+  return { ...s, e, entry, care, seen: { checked: true, hash: e.valueHash, eyes: ['介護保険料率'] }, at: `/tables/${e.id}` };
+}
+
+test('給与の表を入れる: 見比べた印と、1 つずつの数の印が要る。入れると計算に効き、変更は「対応した」になる', async () => {
+  const s = await withDraft();
+  assert.deepEqual([(await s.entry()).ready, (await s.entry()).changeSource], [true, 'next:care:2031-03-01']);
+  for (const p of ['/enter', '/confirm', '/send-back', '/withdraw', '/usage', '/export']) assert.equal((await s.mon(`${s.at}${p}`, p === '/usage' || p === '/export' ? undefined : s.seen)).status, 403, p);
+  assert.equal((await s.admin(`${s.at}/enter`, { ...s.seen, checked: false })).status, 400);
+  assert.match((await s.admin(`${s.at}/enter`, { ...s.seen, eyes: [] })).body.error!, /見比べていない数が 1 個/);
+  assert.equal((await s.admin(`${s.at}/enter`, { ...s.seen, hash: '見比べたあとで作り直された' })).status, 409);
+  assert.equal(s.care(), undefined);
+  const r = await s.admin(`${s.at}/enter`, s.seen);
+  assert.deepEqual([r.status, (r.body as unknown as { waiting: boolean }).waiting, s.care()], [200, false, 1.9]);
+  assert.deepEqual([(await s.lawStore.change('care'))!.status, (await s.lawStore.change('care'))!.handledBy], ['done', 'M2Office']);
+  assert.ok(s.audits.includes('law.table_enter'));
+  assert.equal((await s.admin(`${s.at}/enter`, s.seen)).status, 409, '2 度は入れない');
+  assert.match((await s.entries.active())[0]!.how, /効き始めを確かめ/);
+  const out = await s.admin(`${s.at}/export`);
+  assert.match((out.body as unknown as { text: string }).text, /export const CARE_R13: RateTable/);
+});
+
+test('給与の表を入れる: 確かめが通らない案・読めなかった案は入れられず、わけが指示文に付く', async () => {
+  for (const over of [{ checks: [{ state: 'ng' as const, label: '前の年度の列', detail: '東京都が違う' }] }, { value: null, valueHash: '', checks: [], error: '見出しが変わっています' }]) {
+    const s = await withDraft(over);
+    assert.equal((await s.admin(`${s.at}/enter`, { ...s.seen, hash: s.e.valueHash })).status, 400);
+    const text = ((await s.admin('')).body.changes as unknown as { dev: { text: string } }[])[0]!.dev.text;
+    assert.match(text, /画面から表を入れられなかったわけ: (前の年度の列（東京都が違う）|見出しが変わっています)/);
+  }
+});
+
+test('運営管理者が 2 人以上: もう 1 人が同じように見比べるまで計算に使わない。入れた本人は確かめられない', async () => {
+  const s = await withDraft();
+  s.second();
+  assert.equal(((await s.admin(`${s.at}/enter`, s.seen)).body as unknown as { waiting: boolean }).waiting, true);
+  assert.deepEqual([s.care(), (await s.lawStore.change('care'))!.status], [undefined, 'open']);
+  assert.deepEqual([(await s.entry()).confirmable, (await s.entry(s.two)).confirmable], [false, true]);
+  assert.equal((await s.admin(`${s.at}/confirm`, s.seen)).status, 409);
+  assert.equal((await s.two(`${s.at}/confirm`, { checked: true })).status, 400);
+  assert.equal((await s.two(`${s.at}/confirm`, s.seen)).status, 200);
+  assert.deepEqual([s.care(), (await s.lawStore.change('care'))!.status], [1.9, 'done']);
+});
+
+test('取り下げ: わけが要る。計算から外れ、変更は「確かめるもの」に戻る。確定した給与のある会社にだけ知らせる', async () => {
+  const s = await withDraft();
+  await s.admin(`${s.at}/enter`, s.seen);
+  const used = { [s.e.version]: { version: s.e.version } };
+  assert.equal(changedLaw(s.live.book, used), null);
+  assert.equal((await s.admin(`${s.at}/withdraw`, { note: ' ' })).status, 400);
+  s.entries.used.set(s.e.version, 3);
+  assert.equal(((await s.admin(`${s.at}/usage`)).body as unknown as { companies: number }).companies, 3);
+  const r = await s.admin(`${s.at}/withdraw`, { note: '数の誤り' });
+  assert.deepEqual([r.status, (r.body as unknown as { companies: number }).companies, s.entries.notices.length], [200, 3, 1]);
+  assert.match(s.entries.notices[0]!.body, /確定した給与はそのまま/);
+  assert.deepEqual([s.care(), (await s.lawStore.change('care'))!.status, changedLaw(s.live.book, used)], [undefined, 'open', s.e.version]);
+  assert.equal((await s.admin(`${s.at}/withdraw`, { note: 'x' })).status, 409);
+});
+
+test('本体に同じ値の表が入った後の取り下げは、計算が変わらないので知らせず、変更も戻さない', async () => {
+  const own = LAW_BOOK.care.at(-1)!;
+  const value = { effectiveFrom: own.effectiveFrom, rate: own.rate };
+  const s = await setup();
+  await s.entries.saveDraft(draft({ effectiveOn: `${own.effectiveFrom}-01`, version: own.version, value, valueHash: lawValueHash(value), eyes: [] }), new Date());
+  const e = s.entries.rows[0]!;
+  await s.entries.enter(e.id, e.valueHash, { id: 'op-admin', name: '管理' }, '', false);
+  s.entries.used.set(own.version, 5);
+  await s.admin(`/tables/${e.id}/withdraw`, { note: '本体に入った' });
+  assert.equal(s.entries.notices.length, 0);
+});
+
+test('知らせ: 入れられる案は「見比べれば入れられるもの」に、確かめ待ちと本体との違いも載る', async () => {
+  const s = await withDraft();
+  const sent: string[] = [];
+  await notifyLawWatch(s.watch, s.lawStore, s.store, async (t) => { sent.push(t.body); }, new Date('2026-12-18T00:00:00Z'), { entries: s.entries, live: s.live });
+  assert.match(sent[0]!, /見比べれば入れられるもの（1 件）\n・次の版が公開されました/);
+  await s.entries.enter(s.e.id, s.e.valueHash, { id: 'x', name: '管理' }, '', true);
+  s.live.overlaps = [{ table: 'care', effectiveOn: '2026-03-01', same: false }];
+  await notifyLawWatch(s.watch, s.lawStore, s.store, async (t) => { sent.push(t.body); }, new Date('2027-01-11T00:00:00Z'), { entries: s.entries, live: s.live });
+  assert.match(sent[1]!, /もう 1 人の確かめを待っている表（1 件）[^]*本体の表と値が違う、画面から入れた表（1 件）\n・介護保険料率（2026-03-01 から）/);
 });

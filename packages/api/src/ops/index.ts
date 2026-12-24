@@ -7,7 +7,7 @@
 
 import { serve } from '@hono/node-server';
 import { join } from 'node:path';
-import { attachLogSink, createLoggerFromEnv, createPool, envTenantCapJpy, HEALTH_ALERT_INTERVAL_MS, HealthAlerter, installPoolLogger, machineDir, OpsStore, parseOpsDomains, postHealthAlert, PostgresLawWatchStore, secretBoxFromEnv, SystemLogSink } from '@m2office/core';
+import { attachLogSink, createLoggerFromEnv, createPool, envTenantCapJpy, HEALTH_ALERT_INTERVAL_MS, HealthAlerter, installPoolLogger, LiveLawBook, machineDir, OpsStore, parseOpsDomains, postHealthAlert, PostgresLawTableStore, PostgresLawWatchStore, secretBoxFromEnv, SystemLogSink } from '@m2office/core';
 import { loadAuthConfig } from '../auth/config.js';
 import { opsApp, opsServerReader, type OpsConfig } from './app.js';
 import { listenHost } from '../listen.js';
@@ -53,20 +53,24 @@ const edgeStatusFile = join(machineDir(env), 'edge-status.json');
 // 制度の見張り（第59章）。見回りの後に、運営者の受け口へ知らせる（受け口が無ければ画面だけ）
 const alertWebhook = env['M2O_OPS_ALERT_WEBHOOK']?.trim() || null;
 const lawStore = new PostgresLawWatchStore(pool);
-const lawWatch = opsLawWatch({ store, lawStore, box, env, log: log.child({ component: 'law-watch' }) });
+// 画面から入れる給与の表（第59.12.5節）。会社の側（API とワーカー）は、同じ表を 1 分ごとに読む
+const entries = new PostgresLawTableStore(pool);
+const live = new LiveLawBook(() => entries.active());
+const lawWatch = opsLawWatch({ store, lawStore, entries, live, box, env, log: log.child({ component: 'law-watch' }) });
 const afterLawRun = async () => {
   if (!alertWebhook) return;
-  await notifyLawWatch(lawWatch, lawStore, store, (t) => postHealthAlert(alertWebhook, `*${t.title}*\n${t.body}`))
+  await notifyLawWatch(lawWatch, lawStore, store, (t) => postHealthAlert(alertWebhook, `*${t.title}*\n${t.body}`), new Date(), { entries, live })
     .catch((err) => log.warn('制度の見張りの知らせを送れませんでした（次の見回りの後に送り直します）', { error: err instanceof Error ? err.message : String(err) }));
 };
 // 直した版が入った変更を「対応した」にする（第59.12.3節。新しい版が動き始めたときに 1 度）
-void lawWatch.settle().then((n) => { if (n) log.info('制度の変更を「対応した」にしました', { count: n }); }).catch((err) => log.warn('制度の変更の照らし合わせに失敗しました', { err }));
+void live.refresh().catch((err) => log.warn('画面から入れた給与の表を読めませんでした', { err })).then(() => lawWatch.settle()).then((n) => { if (n) log.info('制度の変更を「対応した」にしました', { count: n }); }).catch((err) => log.warn('制度の変更の照らし合わせに失敗しました', { err }));
+live.start((err) => log.warn('画面から入れた給与の表を読めませんでした（前の表のまま使います）', { err }));
 if (lawWatchScheduled(env)) {
   const tick = () => void lawWatch.runIfDue().then((ran) => (ran ? afterLawRun() : undefined)).catch((err) => log.warn('制度の見回りで例外が発生しました', { err }));
   setInterval(tick, LAW_WATCH_INTERVAL_MS).unref();
   setTimeout(tick, 120_000).unref();
 }
-const app = opsApp({ store, config, log, lawWatch: { watch: lawWatch, store: lawStore, scheduled: lawWatchScheduled(env) }, cloudBackupFile, restorePointsFile, edgeStatusFile, platformAi: { box, env: { key: env['GEMINI_API_KEY']?.trim() || null, tenantCapJpy: envTenantCapJpy(env) } } });
+const app = opsApp({ store, config, log, lawWatch: { watch: lawWatch, store: lawStore, hand: { entries, live }, scheduled: lawWatchScheduled(env) }, cloudBackupFile, restorePointsFile, edgeStatusFile, platformAi: { box, env: { key: env['GEMINI_API_KEY']?.trim() || null, tenantCapJpy: envTenantCapJpy(env) } } });
 
 // 警戒のときの知らせ（第23.8.7節「警戒のときの知らせ」）。運営者が setup.sh で入れた Google Chat か Slack の受け口へ、5 分ごとの判断で送る。
 // 受け口が無ければ送らない（画面の帯だけ）。受け口の URL は秘密の設定なので、記録には出さない

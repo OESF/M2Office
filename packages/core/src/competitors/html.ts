@@ -188,6 +188,43 @@ export function readHtml(html: string, url: string): PageContent {
   return { url, title, description, headings, text, links, hash: pageHash(text) };
 }
 
+/** 資料のファイルへのリンク 1 つ。 */
+export interface DocumentLink {
+  url: string;
+  kind: 'pdf' | 'sheet';
+  /** そのリンクのある行（表の行・箇条書き・段落）の、リンクまでの文字。 */
+  text: string;
+}
+
+/** 行の始まりとみなす要素（資料の名前とリンクが、表の別のマスに分かれていることがあるため、マスでは分けない）。 */
+const ROW_TAGS = new Set(['tr', 'li', 'p', 'div', 'dt', 'dd', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
+
+/**
+ * PDF と Excel へのリンクを、行の文字と一緒に取り出す（制度の見張り。仕様書 第59.12.5節）。前から 300 個まで。
+ *
+ * @param url そのページの URL（リンクを絶対の URL にするため）
+ */
+export function documentLinks(html: string, url: string): DocumentLink[] {
+  const base = new URL(url);
+  const src = stripHidden(html);
+  const out: DocumentLink[] = [];
+  let row = 0;
+  let anchor: Tag | null = null;
+  for (const t of scanTags(src)) {
+    if (!t.close && ROW_TAGS.has(t.name)) row = t.end;
+    if (t.name !== 'a') continue;
+    if (!t.close) { anchor = t; continue; }
+    const href = anchor && attr(anchor.attrs, 'href');
+    anchor = null;
+    if (!href || out.length >= 300) continue;
+    let target: URL;
+    try { target = new URL(decodeEntities(href.trim()), base); } catch { continue; }
+    const kind = /\.pdf$/i.test(target.pathname) ? 'pdf' : /\.xlsx?$/i.test(target.pathname) ? 'sheet' : null;
+    if (kind && target.protocol === 'https:') out.push({ url: target.toString(), kind, text: clean(src.slice(row, t.start)).slice(0, 300) });
+  }
+  return out;
+}
+
 /** ページの 1 行（お知らせの 1 件・段落・表の 1 行）。 */
 export interface PageLine {
   text: string;

@@ -752,7 +752,7 @@ export interface PayRun {
   periodEnd: string;
   status: 'draft' | 'checked' | 'confirmed' | 'paid';
   /** 使った法令の表の版と照らし合わせの状態。 */
-  law: Record<string, { version: string; source: string; reviewed: boolean }>;
+  law: Record<string, { version: string; source: string; reviewed: boolean; /** 計算したときの表の中身の指紋（0.792.0 より前の回には無い）。 */ stamp?: string; /** 計算したときに分かっていた、同じ種類の次の表の効き始め（無ければ空）。 */ next?: string }>;
   warnings: string[];
   calculatedAt: string;
   /** 点検（第30.10.3節）。 */

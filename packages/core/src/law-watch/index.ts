@@ -13,4 +13,5 @@ export * from './next-tables.js';
 export * from './triage.js';
 export * from './instruct.js';
 export * from './notice.js';
+export * from './official/index.js';
 export * from './service.js';

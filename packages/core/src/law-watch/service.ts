@@ -9,7 +9,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import type { LawArticleChange, LawNextTable, LawRun, LawSourceState, LawTableState, LawWatchChange } from '@m2office/shared';
+import { LAW_ENTRY_TABLES, type LawArticleChange, type LawEntryTableId, type LawNextTable, type LawRun, type LawSourceState, type LawTableState, type LawWatchChange } from '@m2office/shared';
 import { partsCiting, partsCitingArticles } from '../company-rules/citing.js';
 import { FetchError, type PageAccept, type PageFetcher } from '../competitors/fetcher.js';
 import { pageLines, readHtml, type PageLine } from '../competitors/html.js';
@@ -23,6 +23,8 @@ import type { Logger } from '../log/logger.js';
 import { feedLines, lineMark, publishedDay, readRevisions, type LawRevision } from './feeds.js';
 import { handledBy, tableKey, type HandledLawChange } from './handled.js';
 import { nextDues } from './next-tables.js';
+import { buildLawTables, type LawTableWanted } from './official/build.js';
+import type { LawTableStore } from './official/store.js';
 import { pickLines, readChanges } from './read.js';
 import { amendmentDiff } from './revision-diff.js';
 import { isOfficialUrl, LAW_SOURCES, type LawSource } from './sources.js';
@@ -70,6 +72,8 @@ export interface LawWatchDeps {
   book?: LawBook;
   /** 本体の法令の表の様子。 */
   tables?: (today: string) => Promise<LawTableState[]>;
+  /** 画面から入れる給与の表の置き場（第59.12.5節）。無ければ、案を作らない。 */
+  entries?: LawTableStore;
   /** 「関わらない」と言い切れたものを、人が押さなくても片付けるか（既定は {@link LAW_TRIAGE_AUTO}）。 */
   autoClear?: boolean;
   /** 本体で直し終えた変更（自動テスト）。 */
@@ -147,6 +151,7 @@ export class LawWatch {
       }
       await this.recordLaws(revisions, ctx);
       await this.checkNextTables(ctx);
+      await this.buildEntries(ctx);
       await this.settle();
       await this.triage(ctx);
     } finally {
@@ -346,6 +351,37 @@ export class LawWatch {
     }
   }
 
+  /**
+   * 公開された給与の表の案を作る（第59.12.5節）。入れるまでは毎回作り直す（公式のファイルが直されることがあるため）。
+   *
+   * @remarks 案を作れなくても、見回りのほかの仕事は続ける。わけは案に残り、画面に出る
+   */
+  private async buildEntries(ctx: RunContext) {
+    const { book, entries } = this.deps;
+    if (!book || !entries) return;
+    try {
+      const found = new Set((await this.deps.store.sources()).filter((r) => r.note === 'found').map((r) => r.id));
+      const dues = nextDues(book, ctx.today).filter((t) => t.id in LAW_ENTRY_TABLES);
+      await entries.pruneDrafts(dues.map((t) => `${t.id}:${t.dueOn}`));
+      const entered = new Set((await entries.entries()).filter((e) => e.state === 'waiting' || e.state === 'active').map((e) => nextId(e.table, e.effectiveOn)));
+      const wanted = dues.filter((t) => found.has(nextId(t.id, t.dueOn)) && !entered.has(nextId(t.id, t.dueOn)));
+      if (wanted.length === 0) return;
+      const built = await buildLawTables(wanted.map((t): LawTableWanted => ({ id: t.id as LawEntryTableId, dueOn: t.dueOn, url: t.url })), book, {
+        page: async (url) => { await this.pause(); const res = await this.get(url, 'html'); return { url: res.url, html: res.text }; },
+        file: async (url, kind) => {
+          if (!isOfficialUrl(url)) throw new FetchError('公式のサイトの外のファイルです');
+          await this.pause();
+          const { bytes } = await this.get(url, kind);
+          if (!bytes?.length) throw new FetchError('ファイルの中身がありません');
+          return bytes;
+        },
+      });
+      for (const b of built) await entries.saveDraft(b, this.now());
+    } catch (err) {
+      this.deps.logger?.warn('給与の表の案を作れませんでした（次の回にもう一度作ります）', { error: message(err) });
+    }
+  }
+
   /** 次の版の置き場を読む。無いページ（404 と、案内のページへの転送）は、読めたが見つからないものとする。 */
   private async readNext(url: string): Promise<{ text: string | null; error: string }> {
     try {
@@ -463,8 +499,8 @@ interface OpenedPage {
   whole: boolean;
 }
 
-/** 次の版の様子を残す行の番号（見る先の記録と同じ表に置く）。 */
-const nextId = (id: string, dueOn: string) => `next:${id}:${dueOn}`;
+/** 次の版の様子を残す行の番号（見る先の記録と同じ表に置く）。見つけた変更の `sourceId` にもなる。 */
+export const nextId = (id: string, dueOn: string) => `next:${id}:${dueOn}`;
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err)).slice(0, 120);
 

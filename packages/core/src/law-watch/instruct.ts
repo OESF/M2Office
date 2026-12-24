@@ -28,9 +28,10 @@ const ARTICLES_SHOWN = 60;
  * 指示文を作る。
  *
  * @param o.table 毎年変わる表の、次の版の変更か（番号を書かなくても、表が入れば「対応した」になる）
+ * @param o.failed 画面から表を入れられなかったわけ（第59.12.5節）
  * @param o.parts この法令の条を挙げている、会社の決まりの部品
  */
-export function lawInstruction(c: Input, o: { table: boolean; parts: { id: string; label: string }[] }): string {
+export function lawInstruction(c: Input, o: { table: boolean; failed?: string; parts: { id: string; label: string }[] }): string {
   const areas = c.areas.length ? c.areas : c.triage?.areas.length ? c.triage.areas : (['other'] as LawArea[]);
   const articles = c.triage?.articles ?? [];
   const lines = [
@@ -45,6 +46,7 @@ export function lawInstruction(c: Input, o: { table: boolean; parts: { id: strin
     ...(c.audience ? [`- 関わる人: ${c.audience}`] : []),
     ...(c.unverified.length ? [`- 元の文で確かめられなかったところ: ${c.unverified.join('・')}`] : []),
     ...(articles.length ? [`- 変わった条: ${articles.slice(0, ARTICLES_SHOWN).map((a) => `${a.law} ${a.article}`).join('、')}${articles.length > ARTICLES_SHOWN ? ` ほか ${articles.length - ARTICLES_SHOWN} か所` : ''}`] : []),
+    ...(o.failed ? [`- 画面から表を入れられなかったわけ: ${o.failed}`] : []),
     '', '## 元の文',
     ...(c.quote || c.triage?.quote ? [`> ${c.quote || c.triage!.quote}`, ''] : []),
     `- ${c.url}`, ...c.also.slice(0, 10).map((a) => `- ${a.url}（${a.title}）`),

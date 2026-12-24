@@ -18,9 +18,10 @@ import { runtimeEnvironment, sampleDays, inferenceText, localLlmFromEnv, deploym
   lastLawSlot, type LawWatch, type LawWatchStore,
   type Logger, type Operator, type OperatorRole, type OpsAction, type OpsSession, type OpsStore,
   isUrgent, lawAhead, lawInstruction, lawIssueUrl, partsCiting, partsCitingArticles,
+  lawTableSource, nextId, type LawTableValue,
 } from '@m2office/core';
-import { TAX_CATEGORY_LABELS, TAX_RATE_TABLE, checkLawTaxRows, checkTaxTable, type TaxCategory, type TaxRateEntry } from '@m2office/shared';
-import { appPackage, lawSituation } from './law-watch.js';
+import { TAX_CATEGORY_LABELS, TAX_RATE_TABLE, checkLawTaxRows, checkTaxTable, lawEntryReady, type LawTableEntry, type TaxCategory, type TaxRateEntry } from '@m2office/shared';
+import { appPackage, lawSituation, type LawEntryDeps } from './law-watch.js';
 import { ChallengeStore, fromB64, realWebAuthn, toB64, type WebAuthnFns } from './passkey.js';
 import { HandoffStore } from '../auth/handoff.js';
 import { OAuthStateStore } from '../auth/oauth-state.js';
@@ -69,7 +70,7 @@ export interface OpsDeps {
   /** 入口の守りと VPN の様子のファイル（`m2office-edge-status` が書く。第23.8.7節「ネットワークの様子」）。省けば「ネットワーク」の表を出さない */
   edgeStatusFile?: string | null;
   /** 制度の見張り（第59章）。省けば見張りの口は 503 を返す */
-  lawWatch?: { watch: LawWatch; store: LawWatchStore; scheduled: boolean };
+  lawWatch?: { watch: LawWatch; store: LawWatchStore; hand?: LawEntryDeps; scheduled: boolean };
 }
 
 type OpsEnv = { Variables: { operator: Operator; session: OpsSession } };
@@ -759,19 +760,24 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
     if (!w) return noWatch(c);
     const table = (await taxRows()).rows;
     const today = jstToday();
-    const [changes, now, lastRun] = await Promise.all([w.store.changes(), lawSituation(w.watch, w.store, store, today), w.store.lastRun()]);
+    const [changes, now, lastRun] = await Promise.all([w.store.changes(), lawSituation(w.watch, w.store, store, today, w.hand), w.store.lastRun()]);
+    const [admins, me] = [w.hand ? await store.activeAdminCount() : 0, c.get('operator')];
     const { repository } = appPackage();
-    const { sources, tables, next } = now;
+    const { sources, tables, next, entries, conflicts } = now;
     return c.json({
       changes: changes.map((x) => {
         const parts = x.triage?.readAll && x.triage.articles.length ? partsCitingArticles(x.triage.articles) : partsCiting(x);
         const waits = x.status === 'open' || x.status === 'dev';
+        const entry = entries.find((e) => e.state !== 'withdrawn' && nextId(e.table, e.effectiveOn) === x.sourceId);
+        const failed = !entry ? '' : entry.error || entry.checks.filter((k) => k.state === 'ng').map((k) => `${k.label}（${k.detail}）`).join('・');
         return {
           ...x, taxCheck: checkLawTaxRows(x.taxRows, table), ruleParts: parts, urgent: waits && isUrgent(x, today),
-          dev: waits ? { text: lawInstruction(x, { table: x.sourceId.startsWith('next:'), parts }), issueUrl: lawIssueUrl(repository, x) } : null,
+          dev: waits ? { text: lawInstruction(x, { table: x.sourceId.startsWith('next:'), parts, failed }), issueUrl: lawIssueUrl(repository, x) } : null,
         };
       }),
-      sources, tables, next, ahead: lawAhead(now), lastRun,
+      sources, tables, next, ahead: lawAhead(now), lastRun, conflicts,
+      // もう 1 人の確かめは、入れた人とは別の運営管理者がする（1 人だけなら本人でよい）
+      entries: entries.map((e) => ({ ...e, ready: lawEntryReady(e), changeSource: nextId(e.table, e.effectiveOn), confirmable: e.state === 'waiting' && (e.enteredId !== me.id || admins < 2) })),
       scheduled: w.scheduled, running: !!lastRun && !lastRun.finishedAt && Date.now() - Date.parse(lastRun.startedAt) < 2 * 3_600_000, lastSlot: lastLawSlot(new Date()).toISOString(),
     });
   });
@@ -846,6 +852,104 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
     if (!planned) await w.store.setStatus(change.id, 'done', '税率の表に入れた', op.displayName || op.email);
     await store.audit(op.id, 'law.watch_reflect', 'law', change.id, { rows: checks.map((x) => x.row), planned, source: change.url });
     return c.json({ ok: true, planned, notified: r.notified });
+  });
+
+  // 画面から入れる給与の表（第59.12.5節）。全社の給与の計算に効くので、見比べた印を画面だけに任せず、ここでも確かめる
+  const hand = (c: Context<OpsEnv>) => (can(c, 'settings.manage') ? deps.lawWatch?.hand ?? null : null);
+  const noHand = (c: Context<OpsEnv>) => (can(c, 'settings.manage') ? noWatch(c) : denied(c));
+  /** 見比べた印がそろっているか。そろわなければ、その理由。 */
+  const unseen = (e: LawTableEntry, b: { checked?: unknown; eyes?: unknown }): string | null => {
+    if (b.checked !== true) return '公式のページを開いて、数と日付を見比べてください';
+    const seen = new Set(Array.isArray(b.eyes) ? b.eyes : []);
+    const left = e.eyes.filter((x) => !seen.has(x.id)).length;
+    return left ? `まだ見比べていない数が ${left} 個あります` : null;
+  };
+  /** 入れ替わった表を計算に効かせ、変更を「対応した」にする。 */
+  const applied = async () => { await deps.lawWatch!.hand!.live.refresh(); await deps.lawWatch!.watch.settle(); };
+  const entryBody = (c: Context<OpsEnv>) => c.req.json<Record<string, unknown>>().catch(() => ({} as Record<string, unknown>));
+  const STALE = '見比べている間に、案が作り直されたか、ほかの人が操作しました。読み直して、もう一度見比べてください';
+  /**
+   * 案を表に入れる。運営管理者が 2 人以上いれば、もう 1 人が確かめるまで計算に使わない。
+   *
+   * @remarks 危険度: 全社の給与の計算に効く。確定した給与は変わらない（不変則 H-6）
+   */
+  app.post('/v1/ops/law-watch/tables/:id/enter', async (c) => {
+    const h = hand(c);
+    if (!h) return noHand(c);
+    const [e, b] = [await h.entries.entry(c.req.param('id')), await entryBody(c)];
+    if (!e || e.state !== 'draft') return c.json({ error: e ? STALE : '見つかりません' }, e ? 409 : 404);
+    if (!lawEntryReady(e)) return c.json({ error: '確かめが通っていないので、入れられません。開発に回してください' }, 400);
+    const problem = unseen(e, b);
+    if (problem) return c.json({ error: problem }, 400);
+    const op = c.get('operator');
+    const second = (await store.activeAdminCount()) >= 2;
+    const how = `公式のファイル（${e.files.map((f) => f.name).join('・') || e.source}）を読み取り、${e.checks.filter((k) => k.state === 'ok').map((k) => k.label).join('・')}を確かめ、運営管理者が公式のページと見比べた`;
+    if (!(await h.entries.enter(e.id, String(b['hash'] ?? ''), { id: op.id, name: op.displayName || op.email }, how, second))) return c.json({ error: STALE }, 409);
+    await store.audit(op.id, 'law.table_enter', 'law', e.id, { version: e.version, effectiveOn: e.effectiveOn, hash: e.valueHash, files: e.files.map((f) => f.sha256), eyes: e.eyes.length, second });
+    if (!second) await applied();
+    return c.json({ ok: true, waiting: second });
+  });
+  /** もう 1 人の運営管理者が確かめて、計算に使い始める。 */
+  app.post('/v1/ops/law-watch/tables/:id/confirm', async (c) => {
+    const h = hand(c);
+    if (!h) return noHand(c);
+    const [e, b] = [await h.entries.entry(c.req.param('id')), await entryBody(c)];
+    if (!e || e.state !== 'waiting') return c.json({ error: e ? STALE : '見つかりません' }, e ? 409 : 404);
+    const problem = unseen(e, b);
+    if (problem) return c.json({ error: problem }, 400);
+    const op = c.get('operator');
+    if (!(await h.entries.confirm(e.id, { id: op.id, name: op.displayName || op.email }, (await store.activeAdminCount()) < 2))) return c.json({ error: '入れた人とは別の運営管理者が確かめてください' }, 409);
+    await store.audit(op.id, 'law.table_confirm', 'law', e.id, { version: e.version, hash: e.valueHash });
+    await applied();
+    return c.json({ ok: true });
+  });
+  /** 確かめ待ちの表を、案に戻す。 */
+  app.post('/v1/ops/law-watch/tables/:id/send-back', async (c) => {
+    const h = hand(c);
+    if (!h) return noHand(c);
+    if (!(await h.entries.sendBack(c.req.param('id')))) return c.json({ error: STALE }, 409);
+    await store.audit(c.get('operator').id, 'law.table_send_back', 'law', c.req.param('id'));
+    return c.json({ ok: true });
+  });
+  /** 取り下げる前に、その表で確定した給与のある会社の数を見る。 */
+  app.get('/v1/ops/law-watch/tables/:id/usage', async (c) => {
+    const h = hand(c);
+    if (!h) return noHand(c);
+    const e = await h.entries.entry(c.req.param('id'));
+    return e ? c.json({ companies: await h.entries.usage(e.version) }) : c.json({ error: '見つかりません' }, 404);
+  });
+  /**
+   * 入れた表を取り下げる。その表で確定した給与のある会社には、人事の担当の人へ知らせる（確定した給与は変えない）。
+   *
+   * @remarks 危険度: 全社の給与の計算に効く。本体に同じ値の表がもう入っていれば、計算は変わらないので知らせない
+   */
+  app.post('/v1/ops/law-watch/tables/:id/withdraw', async (c) => {
+    const h = hand(c);
+    if (!h) return noHand(c);
+    const note = String((await entryBody(c))['note'] ?? '').trim().slice(0, 300);
+    if (!note) return c.json({ error: '取り下げるわけを書いてください' }, 400);
+    const e = await h.entries.entry(c.req.param('id'));
+    if (!e) return c.json({ error: '見つかりません' }, 404);
+    await h.live.refresh();
+    const own = h.live.overlaps.find((x) => x.table === e.table && x.effectiveOn === e.effectiveOn);
+    const companies = await h.entries.usage(e.version);
+    const op = c.get('operator');
+    if (!(await h.entries.withdraw(e.id, { id: op.id, name: op.displayName || op.email }, note))) return c.json({ error: STALE }, 409);
+    await h.live.refresh();
+    const notified = companies > 0 && !own?.same ? await h.entries.notice(e.version, `「${e.version}」に誤りがありました`,
+      'この表で確定した給与があります。確定した給与はそのままです。正しい表が入ったら知らせるので、給与の画面で訂正の回を作って差額を直してください。') : 0;
+    await store.audit(op.id, 'law.table_withdraw', 'law', e.id, { version: e.version, note, companies, notified });
+    // 正しい表を入れ直せるよう、変更を「確かめるもの」に戻す（案は次の見回りで作り直す）
+    if (!own) for (const x of await deps.lawWatch!.store.changes(1_000)) if (x.sourceId === nextId(e.table, e.effectiveOn) && x.status === 'done') await deps.lawWatch!.store.setStatus(x.id, 'open', '', '');
+    return c.json({ ok: true, companies, notified });
+  });
+  /** 本体に足すファイルとして書き出す（ローカル・自社運用へは、次のリリースで届ける）。 */
+  app.get('/v1/ops/law-watch/tables/:id/export', async (c) => {
+    const h = hand(c);
+    if (!h) return noHand(c);
+    const e = await h.entries.entry(c.req.param('id'));
+    const a = e?.state === 'active' ? (await h.entries.active()).find((x) => x.table === e.table && x.effectiveOn === e.effectiveOn) : null;
+    return e && a ? c.json(lawTableSource(e, a.value as LawTableValue, a.how, a.checkedOn)) : c.json({ error: '計算に使っている表だけを書き出せます' }, 404);
   });
 
   // 運営の AI の設定（第23.8.14節「マスター管理画面の設定を広げる」）。鍵は書くだけで返さない。試して通らなければ保存しない

@@ -167,6 +167,68 @@ export interface LawNextTable {
   error: string;
 }
 
+/** 画面から入れられる給与の表（仕様書 第59.12.5節）。年末調整・最低賃金・労災保険・等級表は、M2Office の更新で直す。 */
+export const LAW_ENTRY_TABLES = {
+  withholding: '源泉徴収税額表（月額表）', bonus: '賞与の算出率の表', health: '協会けんぽの健康保険料率', care: '介護保険料率', child: '子ども・子育て支援金率', employment: '雇用保険料率',
+} as const;
+/** 画面から入れられる表の番号。 */
+export type LawEntryTableId = keyof typeof LAW_ENTRY_TABLES;
+
+/** 表の案の確かめ 1 つ。`ng` があれば入れられない。`warn` は入れられるが、先頭に出す。 */
+export interface LawTableCheck {
+  state: 'ok' | 'warn' | 'ng';
+  label: string;
+  detail: string;
+}
+
+/** 前の版から変わったところ 1 つ。`big` は大きく変わったもの。 */
+export interface LawTableDiff { label: string; before: string; after: string; big: boolean }
+
+/** 運営者が 1 つずつ見比べる数（公式のファイルを 1 つしか読めないときだけ）。 */
+export interface LawTableEye { id: string; label: string; value: string }
+
+/** 案のもとにした公式のファイル。 */
+export interface LawTableFile { name: string; url: string; sha256: string; size: number }
+
+/**
+ * 表の状態。`draft` 案・`waiting` 入れたが、もう 1 人の確かめを待っている・`active` 計算に使っている・`withdrawn` 取り下げた。
+ */
+export type LawTableEntryState = 'draft' | 'waiting' | 'active' | 'withdrawn';
+
+/** 画面から入れる（入れた）給与の表 1 つ。値そのものは画面に渡さない。 */
+export interface LawTableEntry {
+  id: string;
+  table: LawEntryTableId;
+  /** 効き始め（YYYY-MM-DD）。 */
+  effectiveOn: string;
+  version: string;
+  state: LawTableEntryState;
+  /** 値の指紋。見比べている間に案が作り直されたら、入れるのを止めるため。 */
+  valueHash: string;
+  source: string;
+  files: LawTableFile[];
+  checks: LawTableCheck[];
+  /** 前の版から変わったマスの数と、比べたマスの数。 */
+  changed: { count: number; of: number };
+  diff: LawTableDiff[];
+  eyes: LawTableEye[];
+  /** 案を作れなかったわけ（作れたら空）。 */
+  error: string;
+  builtAt: string;
+  /** 入れた運営者（もう 1 人の確かめは、別の人だけができる）。 */
+  enteredId: string;
+  enteredBy: string;
+  enteredAt: string | null;
+  confirmedBy: string;
+  confirmedAt: string | null;
+  withdrawnBy: string;
+  withdrawnAt: string | null;
+  note: string;
+}
+
+/** 案を表に入れられるか（読めていて、止める確かめが 1 つも無い）。 */
+export const lawEntryReady = (e: Pick<LawTableEntry, 'error' | 'checks'>): boolean => !e.error && e.checks.length > 0 && e.checks.every((c) => c.state !== 'ng');
+
 const ERAS: Record<string, number> = { 令和: 2018, 平成: 1988, 昭和: 1925 };
 const iso = (y: number, m: number, d: number): string | null => {
   const t = new Date(Date.UTC(y, m - 1, d));

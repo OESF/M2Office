@@ -2,6 +2,7 @@
  * @file マスター管理画面の「制度の見張り」（仕様書 第59章、ADR-0178）。「法令の表」の画面の上に出す。
  *
  * 初めから並べるのは「確かめる」と「対応待ち」だけ。種類ごとに、次にすることのボタンを 1 つだけ目立たせる（第59.12.1節）。
+ * 給与の表（第59.12.5節）は、公式のファイルから作った案を、確かめと前の版との違いと並べて見せ、見比べた人が入れる。
  * 見つけた変更を、元の文の抜き書きと公式のページの URL と並べて見せる。表に入れるのは、公式のページを開いて見比べた人だけ。
  * 読めなかった見る先・読み分けられなかった行・AI が関係ないとした行も隠さない（黙って見落とさないため）。
  */
@@ -9,7 +10,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { LAW_AREA_LABELS, LAW_KIND_LABELS, LAW_STAGE_LABELS, LAW_STATUS_LABELS, TAX_CATEGORY_LABELS } from '@m2office/shared';
 import { copyText } from './clipboard.js';
-import { opsApi, type LawWatchView } from './ops-api.js';
+import { opsApi, type LawEntryView, type LawWatchView } from './ops-api.js';
 import { ResultNote } from './save.js';
 
 type Change = LawWatchView['changes'][number];
@@ -51,6 +52,8 @@ export function LawWatchCard({ edit, onReflected }: { edit: boolean; onReflected
   const open = opened.filter((c) => !c.triage?.clear).sort((a, b) => Number(b.urgent) - Number(a.urgent) || Number(b.taxCheck.length > 0) - Number(a.taxCheck.length > 0));
   const dev = v.changes.filter((c) => c.status === 'dev');
   const done = v.changes.filter((c) => c.status !== 'open' && c.status !== 'dev');
+  const entryOf = (c: Change) => v.entries.find((e) => e.state !== 'withdrawn' && e.changeSource === c.sourceId) ?? null;
+  const entered = v.entries.filter((e) => e.state === 'active' || e.state === 'withdrawn');
   const shown = all ? open : open.slice(0, 10);
   const broken = v.sources.filter((s) => s.fails > 0);
   const waiting = v.sources.filter((s) => s.pending.length > 0);
@@ -107,11 +110,25 @@ export function LawWatchCard({ edit, onReflected }: { edit: boolean; onReflected
 
       <strong>確かめるもの {open.length} 件</strong>
       {open.length === 0 && <p className="small muted">{v.lastRun?.finishedAt ? '手を付けるものはありません。' : 'まだ見回っていません。'}</p>}
-      {shown.map((c) => <ChangeCard key={c.id} c={c} edit={edit} act={act} onReflected={onReflected} />)}
+      {shown.map((c) => <ChangeCard key={c.id} c={c} entry={entryOf(c)} edit={edit} act={act} onReflected={onReflected} />)}
       {!all && open.length > shown.length && <button className="btn ghost small" onClick={() => setAll(true)}>残り {open.length - shown.length} 件を表示</button>}
 
       {dev.length > 0 && <strong>対応待ち {dev.length} 件</strong>}
-      {dev.map((c) => <ChangeCard key={c.id} c={c} edit={edit} act={act} onReflected={onReflected} />)}
+      {dev.map((c) => <ChangeCard key={c.id} c={c} entry={entryOf(c)} edit={edit} act={act} onReflected={onReflected} />)}
+
+      {v.conflicts.length > 0 && (
+        <div>
+          <strong>本体の表と値が違う、画面から入れた表</strong>
+          <p className="small">計算には本体の表を使っています。公式のページと見比べて、違うほうを直してください。</p>
+          <ul>{v.conflicts.map((x) => <li key={x}>{x}</li>)}</ul>
+        </div>
+      )}
+      {entered.length > 0 && (
+        <details>
+          <summary>画面から入れた給与の表 {entered.length} 件</summary>
+          {entered.map((e) => <EnteredTable key={e.id} e={e} edit={edit} act={act} />)}
+        </details>
+      )}
 
       {clear.length > 0 && (
         <details>
@@ -164,8 +181,94 @@ export function LawWatchCard({ edit, onReflected }: { edit: boolean; onReflected
 /** 変更の呼び方。法令の改正と読めなかったページは、AI の説明ではなく元の題名にする。 */
 const headline = (c: Change) => (c.kind === 'law' || c.kind === 'unread' ? c.title : c.what || c.title);
 
+type Act = (fn: () => Promise<string | null>, fallback: string) => Promise<void>;
+const CHECK_LABELS = { ok: ['ok', '合格'], warn: ['warn', '確かめる'], ng: ['danger', '不合格'] } as const;
+
+/** 給与の表の案（第59.12.5節）。確かめ・前の版との違い・公式のファイルを並べ、見比べた人だけが入れられる。 */
+function TableEntry({ e, edit, act }: { e: LawEntryView; edit: boolean; act: Act }) {
+  const [checked, setChecked] = useState(false);
+  const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
+  // 案が作り直されたら、見比べた印を外す
+  useEffect(() => { setChecked(false); setSeen(new Set()); }, [e.valueHash, e.state]);
+  if (e.error) return <p className="small"><span className="badge warn">表の案を作れません</span> {e.error}</p>;
+  const wait = e.state === 'waiting';
+  const all = checked && e.eyes.every((x) => seen.has(x.id));
+  const order = { ng: 0, warn: 1, ok: 2 } as const;
+  const flip = (id: string) => setSeen((cur) => { const next = new Set(cur); if (!next.delete(id)) next.add(id); return next; });
+  return (
+    <div className="law-entry">
+      <p><strong>{e.version}</strong>{wait && <> <span className="badge warn">もう 1 人の確かめ待ち</span><span className="small muted"> {e.enteredBy}が {when(e.enteredAt)} に入れました</span></>}</p>
+      <ul className="small">{[...e.checks].sort((a, b) => order[a.state] - order[b.state]).map((k, i) => (
+        <li key={i}><span className={`badge ${CHECK_LABELS[k.state][0]}`}>{CHECK_LABELS[k.state][1]}</span> {k.label}: {k.detail}</li>
+      ))}</ul>
+      <p className="small">前の版から変わったところ {e.changed.count.toLocaleString('ja-JP')} か所（{e.changed.of.toLocaleString('ja-JP')} か所のうち）{e.changed.count > e.diff.length && `。大きいものから ${e.diff.length} か所`}</p>
+      {e.diff.length > 0 && (
+        <div className="table-scroll"><table className="table law-table">
+          <thead><tr><th>ところ</th><th>前</th><th>新しい表</th></tr></thead>
+          <tbody>{e.diff.map((d) => <tr key={d.label}><td>{d.label}{d.big && <> <span className="badge warn">大きな変化</span></>}</td><td>{d.before}</td><td>{d.after}</td></tr>)}</tbody>
+        </table></div>
+      )}
+      <p className="small">見比べる公式のページ: <Out url={e.source}>公開のページ</Out>{e.files.map((f) => <span key={f.sha256}>・<Out url={f.url}>{f.name}</Out></span>)}</p>
+      {edit && (e.ready || wait) && (!wait || e.confirmable) && (
+        <>
+          {e.eyes.length > 0 && (
+            <div className="law-eyes small">{e.eyes.map((x) => (
+              <label key={x.id} className="check"><input type="checkbox" checked={seen.has(x.id)} onChange={() => flip(x.id)} /> {x.label} <strong>{x.value}</strong></label>
+            ))}</div>
+          )}
+          <label className="check small"><input type="checkbox" checked={checked} onChange={(ev) => setChecked(ev.target.checked)} /> 公式のページを開いて、数と日付を見比べました</label>
+        </>
+      )}
+      {edit && (e.ready || wait) && (
+        <div className="row wrap">
+          {!wait && <button className="btn small" disabled={!all} onClick={() => void act(async () => ((await opsApi.enterLawTable(e.id, e.valueHash, [...seen])).waiting ? '入れました。もう 1 人の運営管理者が確かめると、計算に使い始めます' : '表に入れました。1 分ほどで、全社の給与の計算に使い始めます'), '表に入れられませんでした')}>表に入れる</button>}
+          {wait && e.confirmable && <button className="btn small" disabled={!all} onClick={() => void act(async () => { await opsApi.confirmLawTable(e.id, [...seen]); return '確かめました。1 分ほどで、全社の給与の計算に使い始めます'; }, '確かめられませんでした')}>確かめて使い始める</button>}
+          {wait && <button className="btn ghost small" onClick={() => void act(async () => { await opsApi.sendBackLawTable(e.id); return null; }, '戻せませんでした')}>案に戻す</button>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 画面から入れた表 1 つ（使っているものと、取り下げたもの）。 */
+function EnteredTable({ e, edit, act }: { e: LawEntryView; edit: boolean; act: Act }) {
+  /** 取り下げを始めたとき、その表で確定した給与のある会社の数。 */
+  const [companies, setCompanies] = useState<number | null>(null);
+  const [why, setWhy] = useState('');
+  const save = async () => {
+    const f = await opsApi.exportLawTable(e.id);
+    const url = URL.createObjectURL(new Blob([f.text], { type: 'text/plain;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = f.name; a.click();
+    URL.revokeObjectURL(url);
+    return null;
+  };
+  return (
+    <div className="law-change">
+      <p><Out url={e.source}>{e.version}</Out> <span className={`badge ${e.state === 'active' ? 'ok' : ''}`}>{e.state === 'active' ? '計算に使用中' : '取り下げ'}</span></p>
+      <p className="small muted">{e.effectiveOn} から・{e.enteredBy}が {when(e.enteredAt)} に入れました{e.confirmedBy && `・${e.confirmedBy}が ${when(e.confirmedAt)} に確かめました`}{e.withdrawnBy && `・${e.withdrawnBy}が ${when(e.withdrawnAt)} に取り下げました（${e.note}）`}</p>
+      {edit && e.state === 'active' && companies === null && (
+        <div className="row wrap">
+          <button className="btn ghost small" onClick={() => void act(save, '書き出せませんでした')}>書き出す</button>
+          <button className="btn ghost small" onClick={() => void act(async () => { setCompanies((await opsApi.lawTableUsage(e.id)).companies); return null; }, '確かめられませんでした')}>取り下げる</button>
+        </div>
+      )}
+      {companies !== null && e.state === 'active' && (
+        <>
+          <p className="small">{companies > 0 ? `この表で確定した給与が ${companies} 社にあります。確定した給与は変えず、その会社の人事の担当に知らせます。` : 'この表で確定した給与はありません。'}</p>
+          <div className="row wrap">
+            <input value={why} placeholder="取り下げるわけ" aria-label="取り下げるわけ" onChange={(ev) => setWhy(ev.target.value)} />
+            <button className="btn danger small" disabled={!why.trim()} onClick={() => void act(async () => { const r = await opsApi.withdrawLawTable(e.id, why); return `取り下げました${r.notified ? `（${r.notified} 人に知らせました）` : ''}`; }, '取り下げられませんでした')}>取り下げる</button>
+            <button className="btn ghost small" onClick={() => setCompanies(null)}>キャンセル</button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 /** 見つけた変更 1 件。 */
-function ChangeCard({ c, edit, act, onReflected }: { c: Change; edit: boolean; act: (fn: () => Promise<string | null>, fallback: string) => Promise<void>; onReflected: () => void }) {
+function ChangeCard({ c, entry, edit, act, onReflected }: { c: Change; entry: LawEntryView | null; edit: boolean; act: Act; onReflected: () => void }) {
   const [checked, setChecked] = useState(false);
   /** わけを書いて決めるところ（関係なし・対応した）。 */
   const [ask, setAsk] = useState<'ignored' | 'done' | null>(null);
@@ -219,6 +322,7 @@ function ChangeCard({ c, edit, act, onReflected }: { c: Change; edit: boolean; a
           ))}</tbody>
         </table></div>
       )}
+      {entry && <TableEntry e={entry} edit={edit} act={act} />}
       {edit && (
         <>
           {rows.length > 0 && (
@@ -241,7 +345,7 @@ function ChangeCard({ c, edit, act, onReflected }: { c: Change; edit: boolean; a
               ) : (
                 <>
                   {reads && <button className="btn small" onClick={() => void act(async () => { await opsApi.setLawChange(c.id, 'done', '読んだ'); return null; }, '変えられませんでした')}>読んだ</button>}
-                  <button className={`btn small ${reads || rows.length > 0 ? 'ghost' : ''}`} onClick={() => void act(async () => { await opsApi.setLawChange(c.id, 'dev'); return '開発に回しました。「対応待ち」から指示文をコピーできます'; }, '変えられませんでした')}>開発に回す</button>
+                  <button className={`btn small ${reads || rows.length > 0 || (entry && (entry.ready || entry.state === 'waiting')) ? 'ghost' : ''}`} onClick={() => void act(async () => { await opsApi.setLawChange(c.id, 'dev'); return '開発に回しました。「対応待ち」から指示文をコピーできます'; }, '変えられませんでした')}>開発に回す</button>
                 </>
               )}
               {needsWhy && <button className="btn ghost small" onClick={() => { setWhy(''); setAsk('done'); }}>対応した</button>}

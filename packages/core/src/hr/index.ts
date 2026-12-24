@@ -57,6 +57,8 @@ export { readResidentNotice, parseNoticeReading, noticeProblem, type NoticeEntry
 export { mapTrialHeaders, trialTotals, trialNumber, compareTrialRow, TRIAL_ITEMS, type TrialItem } from './payroll-trial.js';
 export { calcSlip, adjustmentLines, round50, itemRule, carryMonth, reachMonth, insuredIn, shiftMonth as shiftPayMonth, type SlipInput, type SlipResult as PaySlipResult } from './payroll.js';
 export { LAW_BOOK, Law, type LawHit } from './law/index.js';
+export { LiveLawBook, mergeLawBook, type EnteredLawTable, type LawOverlap } from './law/live.js';
+export { changedLaw, lawStamp, lawStart, lawUsed, lawValueHash } from './law/stamp.js';
 export type { LawBook, LawMeta, LawReview, GradeRow, GradeTable, ChangeLimit, InsuranceRules, WorkersCompRates, WorkersCompRow, HealthRates, RateTable, EmploymentRates, WithholdingMonthly, WithholdingRow, WithholdingAbove, MinimumWage } from './law/types.js';
 export {
   annualPeriodOf, annualTotals, annualCapMinutes, checkAnnual, inBusy, flexMonthsOf, flexTotals, flexMonthCount, coreTimeIssue,

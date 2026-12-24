@@ -214,7 +214,7 @@ src/competitors/ 競合の分析（内蔵の拡張。第36章の段 1〜3）。�
                  置き場（store.ts。PostgreSQL とメモリ）、処理と作業（service.ts。探す・入れる・外す・読む・レポート・ワーカーの CompetitorWatch）、
                  ツール（tools.ts。competitors.list・facts・report・discover・add・remove・check）、付属の業務（agents.ts。探す・分析）、
                  ほかの拡張へのつなぎ（links.ts。月の動きの数・話題を載せている競合の数。名前は渡さない）
-src/law-watch/   制度の見張り（第59章）。改正の前後の比べ（revision-diff.ts）・仕分け（triage.ts。片付けてよいかはプログラムが決める）・開発に渡す指示文（instruct.ts）・直した版の照らし合わせ（handled.ts。**制度の変更を直したら、ここに番号と版を 1 行足す**）・次の年の表（next-tables.ts）・知らせ（notice.ts）、見る先（sources.ts）、e-Gov の法令の版と RSS の読み方（feeds.ts）、AI の読み分け（read.ts。取り出した数と日付は shared の unverifiedParts が元の文と突き合わせる）、
+src/law-watch/   制度の見張り（第59章）。改正の前後の比べ（revision-diff.ts）・仕分け（triage.ts。片付けてよいかはプログラムが決める）・開発に渡す指示文（instruct.ts）・直した版の照らし合わせ（handled.ts。**制度の変更を直したら、ここに番号と版を 1 行足す**）・次の年の表（next-tables.ts）・知らせ（notice.ts）・給与の表を公式の Excel と PDF から作る部品と置き場（official/。数は AI に渡さない）、見る先（sources.ts）、e-Gov の法令の版と RSS の読み方（feeds.ts）、AI の読み分け（read.ts。取り出した数と日付は shared の unverifiedParts が元の文と突き合わせる）、
                  法令の表の更新待ち（tables.ts）、見回りと知らせの文（service.ts）、置き場（store.ts。運営の表 ops.law_*。PostgreSQL とメモリ）。ページを読む口と robots.txt は competitors/ のものを使う
 src/effect/      効果の欄と効果のレポート（第6.7.13節）。期間の推計の削減時間と AI の費用を計算する（figures.ts）・AI が文だけを書く（report.ts）・置き場（store.ts。effect_reports）・毎月 1 日に先月の分を作る見回り（service.ts）
 src/web-review/  Webの分析（内蔵の拡張。第34章の段 1・段 2）。担当の許可で読む口（data.ts。GA4 のデータと管理の API・Search Console の API と URL の検査・PageSpeed Insights・
@@ -247,7 +247,7 @@ src/hr/          人事・給与（内蔵の拡張。第30章）。段 1: 置き
                  打刻・直し・締め・出勤簿・申請・管理簿・知らせ（attendance-service.ts）、置き場（attendance-store.ts）。
                  段 3: 月の給与の計算（payroll.ts。割増・欠勤控除・社会保険料・支援金・雇用保険料・所得税・住民税と行ごとの根拠）、
                  給与の情報・標準報酬月額・家族・下書きの回（payroll-service.ts・payroll-store.ts）、
-                 法令の表（law/。公式の発表から取り込んだデータのファイルと出典・照らし合わせの状態、使う日で引く Law）。
+                 法令の表（law/。公式の発表から取り込んだデータのファイルと出典・照らし合わせの状態、使う日で引く Law。運営が画面から入れた表を重ねる LiveLawBook（live.ts）と、中身の指紋（stamp.ts））。
                  段 4: 回の点検（payroll-review.ts）・確定と明細の配布と振込データと賃金台帳（payroll-service.ts）・
                  全銀協の形式（zengin.ts）・明細の PDF（payslip-pdf.ts）・住民税の決定通知書の読み取り（resident-notice.ts）・
                  試しの計算（payroll-trial.ts）。

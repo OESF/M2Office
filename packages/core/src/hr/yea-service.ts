@@ -16,6 +16,7 @@ import type { HrStore } from './store.js';
 import type { PayrollStore } from './payroll-store.js';
 import type { YeaStore } from './yea-store.js';
 import { Law } from './law/lookup.js';
+import { lawUsed } from './law/stamp.js';
 import type { LawBook } from './law/types.js';
 import { metaOf } from './payroll-service.js';
 import { calcYea, declarationProblems } from './yea-calc.js';
@@ -266,7 +267,7 @@ export class YearEndService {
         warnings: r.warnings, meta: { yea: r.result },
       });
     }
-    const law: PayRun['law'] = { [rules.version]: { version: rules.version, source: rules.source, reviewed: rules.review.status === 'verified' } };
+    const law: PayRun['law'] = { [rules.version]: lawUsed(this.deps.law, rules) };
     const run: PayRun = {
       id: runId, kind: 'yea', payMonth: `${year}-12`, payDate, periodStart: `${year}-01-01`, periodEnd: `${year}-12-31`, status: 'draft', law,
       warnings: rules.review.status !== 'verified' && this.deps.allowUnverified ? ['年末調整の法令の表が照らし合わせ前です。開発の環境のため確定できますが、本番では確定できません'] : [],

@@ -2,7 +2,7 @@
  * @file マスター管理画面（仕様書 第23.8.15節）が呼ぶ運営の API（`/v1/ops`）。顧客の API（`api.ts`）とは別の口と別のログイン状態を使う。
  */
 
-import type { LawNextTable, LawRun, LawSourceState, LawTableState, LawTaxRowCheck, LawWatchChange, RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint } from '@m2office/shared';
+import type { LawNextTable, LawRun, LawSourceState, LawTableEntry, LawTableState, LawTaxRowCheck, LawWatchChange, RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint } from '@m2office/shared';
 import { logQuery, type EvidenceView, type SystemLogDigestView, type SystemLogPage, type SystemLogQuery } from './api.js';
 import type { HealthViewRow } from './health-panel.js';
 
@@ -262,6 +262,16 @@ export interface OpsAiSettingsView {
 
 export interface OperatorProfileView { nameJa: string; nameEn: string; postalCode: string; address: string; web: string; contact: string }
 
+/** 画面から入れる給与の表 1 つ（仕様書 第59.12.5節）。 */
+export type LawEntryView = LawTableEntry & {
+  /** 案のうち、入れられるもの。 */
+  ready: boolean;
+  /** この表の変更の `sourceId`。 */
+  changeSource: string;
+  /** いまの人が、もう 1 人として確かめられるか。 */
+  confirmable: boolean;
+};
+
 /** 制度の見張りの様子（仕様書 第59章）。 */
 export interface LawWatchView {
   changes: (LawWatchChange & {
@@ -279,6 +289,10 @@ export interface LawWatchView {
   next: LawNextTable[];
   /** これから 3 か月で変わるもの。 */
   ahead: { on: string; label: string }[];
+  /** 画面から入れる給与の表（第59.12.5節）。 */
+  entries: LawEntryView[];
+  /** 本体の表と値が違う、画面から入れた表の呼び方。 */
+  conflicts: string[];
   lastRun: LawRun | null;
   /** 定時の見回りが動くか（開発では止めてある）。 */
   scheduled: boolean;
@@ -423,6 +437,16 @@ export const opsApi = {
   sweepLawChanges: (ids: string[]) => call<{ count: number }>('/law-watch/sweep', send('POST', { ids })),
   /** 税率の案を表に入れる。`checked` は公式のページと見比べた印。 */
   reflectLawChange: (id: string) => call<{ ok: true; planned: boolean; notified: number }>(`/law-watch/changes/${encodeURIComponent(id)}/reflect`, send('POST', { checked: true })),
+  /** 給与の表の案を入れる。`hash` は見比べた案の指紋、`eyes` は見比べた数の番号。 */
+  enterLawTable: (id: string, hash: string, eyes: string[]) => call<{ ok: true; waiting: boolean }>(`/law-watch/tables/${encodeURIComponent(id)}/enter`, send('POST', { checked: true, hash, eyes })),
+  /** もう 1 人として確かめる。 */
+  confirmLawTable: (id: string, eyes: string[]) => call<{ ok: true }>(`/law-watch/tables/${encodeURIComponent(id)}/confirm`, send('POST', { checked: true, eyes })),
+  sendBackLawTable: (id: string) => call<{ ok: true }>(`/law-watch/tables/${encodeURIComponent(id)}/send-back`, send('POST', {})),
+  /** その表で確定した給与のある会社の数。 */
+  lawTableUsage: (id: string) => call<{ companies: number }>(`/law-watch/tables/${encodeURIComponent(id)}/usage`),
+  withdrawLawTable: (id: string, note: string) => call<{ ok: true; companies: number; notified: number }>(`/law-watch/tables/${encodeURIComponent(id)}/withdraw`, send('POST', { note })),
+  /** 本体に足すファイルの名前と中身。 */
+  exportLawTable: (id: string) => call<{ name: string; text: string }>(`/law-watch/tables/${encodeURIComponent(id)}/export`),
   /** 運営の AI の設定（仕様書 第23.8.14節「マスター管理画面の設定を広げる」）。鍵の値は返らない。 */
   aiSettings: () => call<OpsAiSettingsView>('/settings/ai'),
   setAiKey: (apiKey: string) => call<{ ok: true; ms: number }>('/settings/ai/key', send('PUT', { apiKey })),

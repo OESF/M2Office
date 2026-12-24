@@ -2401,6 +2401,9 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .law-change blockquote { margin: 0; padding-left: 10px; border-left: 3px solid var(--line); color: var(--muted); overflow-wrap: anywhere; }
 .law-change .law-table th, .law-change .law-table td { white-space: nowrap; }
 .law-change .law-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.law-entry { border-top: 1px solid var(--line); padding-top: 8px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.law-entry > * { margin: 0; }
+.law-eyes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 4px 12px; }
 .law-watch ul { margin: 4px 0 0; padding-left: 1.2em; overflow-wrap: anywhere; }
 @media (max-width: 860px) {
   .sales-pdf { height: 60vh; }

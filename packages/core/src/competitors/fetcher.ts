@@ -20,19 +20,19 @@ export interface FetchedPage {
   status: number;
   contentType: string;
   text: string;
-  /** 中身（`pdf` のときだけ。`text` は空）。 */
+  /** 中身（`pdf` と `sheet` のときだけ。`text` は空）。 */
   bytes?: Uint8Array;
 }
 
 /** 受け取る種類。 */
-export type PageAccept = 'html' | 'text' | 'data' | 'law' | 'pdf';
+export type PageAccept = 'html' | 'text' | 'data' | 'law' | 'pdf' | 'sheet';
 
 /** ページを読む口。 */
 export interface PageFetcher {
   /**
    * ページを読む。届かなければ例外（{@link FetchError}）。
    *
-   * @param accept 受け取る種類（`html` は HTML と文字、`text` は文字だけ。robots.txt は `text`。`data` は JSON と XML（法令の API と新着の RSS）。`law` は法令の本文の XML、`pdf` は公式の資料の PDF で、どちらも大きいものを許す）
+   * @param accept 受け取る種類（`html` は HTML と文字、`text` は文字だけ。robots.txt は `text`。`data` は JSON と XML（法令の API と新着の RSS）。`law` は法令の本文の XML、`pdf` と `sheet` は公式の資料の PDF と Excel で、どれも大きいものを許す）
    */
   get(url: string, accept: PageAccept): Promise<FetchedPage>;
   /** ページの間を空ける時間（ミリ秒）。見本の口は 0。 */
@@ -43,16 +43,20 @@ export interface PageFetcher {
 export class FetchError extends Error {}
 
 /** 読む上限の大きさ（バイト）。法令の本文は、いちばん長い租税特別措置法で 14 MB ある（2026-12-23 に確かめた）。 */
-const MAX_BYTES: Record<PageAccept, number> = { html: 2 * 1024 * 1024, text: 2 * 1024 * 1024, data: 2 * 1024 * 1024, law: 48 * 1024 * 1024, pdf: 20 * 1024 * 1024 };
+const MAX_BYTES: Record<PageAccept, number> = { html: 2 * 1024 * 1024, text: 2 * 1024 * 1024, data: 2 * 1024 * 1024, law: 48 * 1024 * 1024, pdf: 20 * 1024 * 1024, sheet: 20 * 1024 * 1024 };
 /** 読む時間の上限。 */
 const TIMEOUT_MS = 15_000;
 const TIMEOUT_LARGE_MS = 60_000;
 const ACCEPT: Record<PageAccept, string> = {
-  html: 'text/html,application/xhtml+xml;q=0.9,text/plain;q=0.5', text: 'text/plain', data: 'application/json,application/xml,text/xml;q=0.9', law: 'application/xml,text/xml;q=0.9', pdf: 'application/pdf',
+  html: 'text/html,application/xhtml+xml;q=0.9,text/plain;q=0.5', text: 'text/plain', data: 'application/json,application/xml,text/xml;q=0.9', law: 'application/xml,text/xml;q=0.9', pdf: 'application/pdf', sheet: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,application/octet-stream;q=0.5',
 };
 /** 受け取ってよい種類か。 */
-const okType = (accept: PageAccept, type: string): boolean => (accept === 'data' ? /json|xml/i.test(type) : accept === 'law' ? /xml/i.test(type) : accept === 'pdf' ? /pdf|octet-stream/i.test(type)
+const okType = (accept: PageAccept, type: string): boolean => (accept === 'data' ? /json|xml/i.test(type) : accept === 'law' ? /xml/i.test(type) : accept === 'pdf' ? /pdf|octet-stream/i.test(type) : accept === 'sheet' ? /excel|spreadsheet|octet-stream/i.test(type)
   : accept === 'html' ? /text\/html|application\/xhtml|text\/plain/i.test(type) || !type : /text\/plain/i.test(type) || !type);
+/** 大きいことがあるので、長く待つ種類。 */
+const LARGE = new Set<PageAccept>(['law', 'pdf', 'sheet']);
+/** 中身をそのまま返す種類（文字にしない）。 */
+const BINARY = new Set<PageAccept>(['pdf', 'sheet']);
 /** 転送の上限。 */
 const MAX_REDIRECTS = 3;
 
@@ -149,7 +153,7 @@ export class HttpPageFetcher implements PageFetcher {
   private once(u: URL, accept: PageAccept): Promise<{ status: number; contentType: string; text: string; location: string | null; bytes?: Uint8Array }> {
     return new Promise((resolve, reject) => {
       const req = (u.protocol === 'https:' ? httpsRequest : httpRequest)(u, {
-        method: 'GET', lookup: guardedLookup, timeout: accept === 'law' || accept === 'pdf' ? TIMEOUT_LARGE_MS : TIMEOUT_MS,
+        method: 'GET', lookup: guardedLookup, timeout: LARGE.has(accept) ? TIMEOUT_LARGE_MS : TIMEOUT_MS,
         headers: {
           'user-agent': this.userAgent,
           accept: ACCEPT[accept],
@@ -166,7 +170,7 @@ export class HttpPageFetcher implements PageFetcher {
         }
         if (!okType(accept, contentType)) {
           res.resume();
-          return reject(new FetchError(accept === 'data' || accept === 'law' ? 'データの形ではありません' : accept === 'pdf' ? 'PDF ではありません' : 'HTML のページではありません'));
+          return reject(new FetchError(accept === 'data' || accept === 'law' ? 'データの形ではありません' : accept === 'pdf' ? 'PDF ではありません' : accept === 'sheet' ? 'Excel ではありません' : 'HTML のページではありません'));
         }
         const enc = String(res.headers['content-encoding'] ?? '').toLowerCase();
         const stream = enc === 'gzip' ? res.pipe(createGunzip()) : enc === 'br' ? res.pipe(createBrotliDecompress()) : enc === 'deflate' ? res.pipe(createInflate()) : res;
@@ -183,7 +187,7 @@ export class HttpPageFetcher implements PageFetcher {
         });
         stream.on('end', () => {
           const all = Buffer.concat(chunks);
-          resolve(accept === 'pdf' ? { status, contentType, text: '', location, bytes: all } : { status, contentType, text: decode(all, contentType), location });
+          resolve(BINARY.has(accept) ? { status, contentType, text: '', location, bytes: all } : { status, contentType, text: decode(all, contentType), location });
         });
         stream.on('error', (err) => reject(new FetchError(`読めませんでした（${err.message}）`)));
       });

@@ -7,6 +7,8 @@
 
 import type pg from 'pg';
 import { effectiveTaxTable, type TaxRateEntry } from '@m2office/shared';
+import type { EnteredLawTable } from '../hr/law/live.js';
+import { toEnteredLawTable } from '../law-watch/official/store.js';
 import type { OperatorProfile } from './store.js';
 
 /** 顧客の側が読む運営主体（郵便番号は運営の画面だけが使うので、顧客の側の関数は返さない。移行 178）。 */
@@ -98,6 +100,15 @@ export class OpsAppSide {
     } catch {
       return effectiveTaxTable(null);
     }
+  }
+
+  /**
+   * 運営が画面から入れた給与の表（計算に使っているものだけ。仕様書 第59.12.5節）。{@link LiveLawBook} が 1 分ごとに読む。
+   *
+   * @throws 読めないとき（読む側は、前の表のまま使う）
+   */
+  async lawTables(): Promise<EnteredLawTable[]> {
+    return (await this.pool.query('select * from m2o_law_tables()')).rows.map(toEnteredLawTable);
   }
 
   /** 運営主体の設定（法人名が入っていなければ `null`）。5 分覚えておく。 */

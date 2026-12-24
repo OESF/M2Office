@@ -799,11 +799,17 @@ src/signup/           申し込みの口（別のプロセス。仕様書 第23.
 | GET・PUT | `/v1/ops/settings/google-deadline` | AI の Google の接続を MCP に切り替える期限の日（`deadline`: `YYYY-MM-DD`。仕様書 第14.3.6.3節）。変えられるのは設定を持つロールだけ。操作履歴に残る |
 | GET・PUT | `/v1/ops/settings/google-limits` | AI の Google の接続（MCP）の、会社・製品ごとの 1 日の上限と、人の頼みごとに残す分（`daily`・`reserve`。仕様書 第14.3.6.8節）。見回りの間隔は、この数と人数から決まる。変えられるのは設定を持つロールだけ。操作履歴に残る |
 | GET | `/v1/ops/google-agents` | 各社の、AI の Google の接続の準備の様子（状態・AI 用のクライアントの有無・つないでいる人数と許可した人数・確かめた日時・7 日でいちばん多い日の回数。仕様書 第14.3.6.3節）。人の名前と中身は返さない | すべて |
-| GET | `/v1/ops/law-watch` | 制度の見張り（仕様書 第59章）。見つけた変更（税率の案といまの表との比べ・AI の見立て・会社の決まりの部品・急ぐか `urgent`・開発に渡す指示文と Issue の画面 `dev` つき）・見る先の様子・法令の表の更新待ち・次の版の様子 `next`・これから 3 か月で変わるもの `ahead`・前の見回り | すべて |
+| GET | `/v1/ops/law-watch` | 制度の見張り（仕様書 第59章）。見つけた変更（税率の案といまの表との比べ・AI の見立て・会社の決まりの部品・急ぐか `urgent`・開発に渡す指示文と Issue の画面 `dev` つき）・見る先の様子・法令の表の更新待ち・次の版の様子 `next`・これから 3 か月で変わるもの `ahead`・画面から入れる給与の表 `entries`・本体の表と値が違うもの `conflicts`・前の見回り | すべて |
 | POST | `/v1/ops/law-watch/run` | 今すぐ見回る（202。終わりを待たない。動いていれば 409） | 運営管理者 |
 | POST | `/v1/ops/law-watch/changes/:id/status` | 見つけた変更を `dev`（開発に回す）・`done`（対応した。数と作りの変更・開発に回したものは `note` にわけが要る）・`ignored`（関係なし。`note` にわけが要る）・`open`（戻す）にする | 運営管理者 |
 | POST | `/v1/ops/law-watch/sweep` | AI が関わらないと見立て、片付けてよいと決まったものを、まとめて片付ける。`ids` に挙げたものだけ。片付けた数を返す | 運営管理者 |
 | POST | `/v1/ops/law-watch/changes/:id/reflect` | 消費税の税率の案を税率の表に入れる。公式のページと見比べた印 `checked: true` が要る。案・成立の段階は「予定」で入る | 運営管理者 |
+| POST | `/v1/ops/law-watch/tables/:id/enter` | 公式のファイルから作った給与の表の案を入れる（仕様書 第59.12.5節）。見比べた印 `checked: true`・見比べた案の指紋 `hash`・1 つずつ見比べた数 `eyes` が要る。運営管理者が 2 人以上なら確かめ待ち（`waiting: true`）。案が作り直されていれば 409 | 運営管理者 |
+| POST | `/v1/ops/law-watch/tables/:id/confirm` | もう 1 人の運営管理者が見比べて、計算に使い始める。入れた本人は 409 | 運営管理者 |
+| POST | `/v1/ops/law-watch/tables/:id/send-back` | 確かめ待ちの表を案に戻す | 運営管理者 |
+| GET | `/v1/ops/law-watch/tables/:id/usage` | その表で確定した給与のある会社の数 | 運営管理者 |
+| POST | `/v1/ops/law-watch/tables/:id/withdraw` | 入れた表を取り下げる（`note` にわけが要る）。その表で確定した給与のある会社の、人事の担当に知らせる | 運営管理者 |
+| GET | `/v1/ops/law-watch/tables/:id/export` | 入れた表を、本体に足すファイル（名前と中身）にする | 運営管理者 |
 | GET | `/v1/ops/status-requests` | 停止・緊急停止・再開の申請（扱いの残っているものと直近 30 日。`?tenant=` で会社を絞る）。`solo` は、見ている運営者が承認できるただ 1 人の運営者か（ADR-0116） | すべて |
 | POST | `/v1/ops/tenants/:id/requests` | 停止・再開の申請、緊急停止（すぐ止める。会社へ渡す案内の文を返す） | 停止と再開: 運営管理者とサポート・緊急停止: すべて |
 | POST | `/v1/ops/status-requests/:id/decide`・`withdraw`・`confirm` | 承認するか・取り下げ・緊急停止の事後の確認（申請した人は承認と確認ができない。ほかに承認できる運営者がいないときだけ、本文の `soloNote` に 1 人で行う理由を書いて行える。第23.8.6節） | 運営管理者とサポート |

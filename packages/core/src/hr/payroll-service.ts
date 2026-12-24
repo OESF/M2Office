@@ -29,6 +29,7 @@ import { termsOn } from './attendance-service.js';
 import { paySchedule, type ExpenseDue } from '../expenses/payroll.js';
 import { calcSlip, carryMonth, shiftMonth } from './payroll.js';
 import { Law } from './law/lookup.js';
+import { changedLaw, lawUsed } from './law/stamp.js';
 import type { LawBook } from './law/types.js';
 
 /** 給与の処理に要るもの。 */
@@ -232,7 +233,7 @@ export class PayrollService {
         employee: e, terms, profile: profiles.find((p) => p.employeeId === e.id) ?? null, standardPay: std, totals, days: got.days, settings,
         payMonth, payDate, periodEnd: period.end, law: this.law, adjustments: totalsOf ? [] : [...adjustments.filter((a) => a.employeeId === e.id), ...(due && due.amount !== 0 ? [expenseAdjustment(due, payMonth)] : [])],
       });
-      for (const t of r.tables) law[t.version] = { version: t.version, source: t.source, reviewed: t.review.status === 'verified' };
+      for (const t of r.tables) law[t.version] = lawUsed(this.deps.law, t);
       slips.push({ id: randomUUID(), runId, employeeId: e.id, employeeName: e.name, gross: r.gross, deductions: r.deductions, net: r.net, lines: r.lines, warnings: r.warnings, attendance: totals, meta: { ...r.meta, ...(due ? { expenses: { ids: due.ids, amount: due.amount } } : {}) } });
     }
     return { settings, payDate, period, premiumMonth, employees, profiles, slips, law, termsBy };
@@ -295,6 +296,9 @@ export class PayrollService {
     if (run.status !== 'draft') return { error: 'この回は確定しています' };
     const blockers = this.blockers(run);
     if (blockers.length) return { error: '点検で止まっているものがあるため、確定できません', blockers };
+    // 計算したあとで、運営が表を取り下げたか直したか、新しい年度の表を入れた（第59.12.5節）。古い数のまま確定させない
+    const changed = changedLaw(this.deps.law, run.law, run.payDate);
+    if (changed) return { error: `計算に使った法令の表「${changed}」が、計算したあとで変わりました。計算し直してください` };
     const unverified = Object.values(run.law).some((l) => !l.reviewed);
     const expenses = run.kind === 'monthly' ? (await this.deps.store.listSlips(tenantId, runId)).flatMap((s) => (s.meta?.expenses ? [s.meta.expenses] : [])) : [];
     const done = await this.deps.store.confirmRun(tenantId, runId, userId, unverified, expenses);
@@ -651,7 +655,7 @@ export class PayrollService {
         longPeriod: plan.longPeriod, prevTaxable: prev ? prevTaxableOf(prev) : null, prevTax: prev?.lines.find((l) => l.code === 'income-tax')?.amount ?? 0,
         healthBonusSoFar: soFar.get(e.id) ?? 0, law: this.law, adjustments: adjustments.filter((a) => a.employeeId === e.id),
       });
-      for (const t of r.tables) law[t.version] = { version: t.version, source: t.source, reviewed: t.review.status === 'verified' };
+      for (const t of r.tables) law[t.version] = lawUsed(this.deps.law, t);
       slips.push({ id: randomUUID(), runId, employeeId: e.id, employeeName: e.name, gross: r.gross, deductions: r.deductions, net: r.net, lines: r.lines, warnings: r.warnings, meta: r.meta });
     }
     const unverified = Object.values(law).some((l) => !l.reviewed);
