@@ -11,6 +11,7 @@ import {
 } from '@m2office/shared';
 import type { AccountingTab } from './Accounting.js';
 import { toYen } from './AccountingClosing.js';
+import { AccountingDeadlines } from './AccountingDeadlines.js';
 import { Check, Day, FileCard, FilePick, FilerSection, MyNumberSave, Pick, Rows, SheetList, Text, Yen, dayText, readReturn, useReturn, type UnsavedReturn } from './AccountingReturnParts.js';
 import { api, describeError } from './api.js';
 import { ExpenseNoteText, today, yen } from './ExpenseForm.js';
@@ -38,6 +39,7 @@ export function AccountingIncome({ changeKey, onTab }: { changeKey: string; onTa
   const late = !v.stop && !filed && today() > v.due;
   return (
     <>
+      <AccountingDeadlines changeKey={`${changeKey}|${filed?.on ?? ''}|${v.answers.openedOn ?? ''}`} onTab={onTab} />
       <div className="row wrap exp-bar">
         <label>年<select value={v.to} onChange={(e) => { setFile(null); setYear(e.target.value); }}>{v.years.map((y) => <option key={y} value={y}>{Number(y.slice(0, 4))} 年</option>)}</select></label>
         <span className={late ? 'exp-warn small' : 'muted small'}>{filed ? `${dayText(filed.on)}に出しました` : `期限は ${dayText(v.due)}${late ? ' でした。早めに出してください' : ''}`}</span>

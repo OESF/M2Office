@@ -235,6 +235,26 @@ export class IncomeReturns {
     return { view, result, statement, parties };
   }
 
+  /**
+   * 事業主の期限を決めるのに要る、区画の中の事実（第61.12節）。
+   *
+   * @returns 見られない人には `null`。事業主がまだ決まっていなければ、決められる人（会社の管理者）にだけ、`owner` を `null` にして返す
+   */
+  async forDeadlines(who: Who): Promise<{ c: ClosingBooks; owner: BkOwner | null; returns: { year: number; due: string; transferOn: string; filed: string | null }[]; priorTax: number | null; openedOn: string | null } | null> {
+    const g = await this.gate(who);
+    if ('error' in g || ('closed' in g && (g.closed.state !== 'unset' || !g.closed.canSet))) return null;
+    const c = 'closed' in g ? await this.deps.books(who.tenantId) : g.c;
+    if ('error' in c) return null;
+    const owner = 'closed' in g ? null : g.owner;
+    const now = Number(returnToday(this.deps).slice(0, 4));
+    const saved = await Promise.all([now - 1, now].map(async (year) => ({ year, row: owner ? await this.deps.store.getIncome(who.tenantId, who.userId, owner.userId, year) : null })));
+    const [last, current] = saved.map((s) => s.row);
+    return {
+      c, owner, priorTax: last?.filed?.boxes['50'] ?? null, openedOn: dayOf(current?.answers.openedOn) ?? dayOf(last?.answers.openedOn),
+      returns: saved.filter((s) => s.year >= Number(c.start.slice(0, 4))).map((s) => { const law = incomeTaxRules(s.year); return { year: s.year, due: law?.dueOn ?? `${s.year + 1}-03-15`, transferOn: law?.transferOn ?? '', filed: s.row?.filed?.on ?? null }; }),
+    };
+  }
+
   /** 区画を開いて、その年の申告書を作る。 */
   private async open(who: Who, year: unknown): Promise<Fail | (Gate & Made)> {
     const g = await this.gate(who);

@@ -172,6 +172,17 @@ export class AccountingSole {
     return { ...made, withheld: checks.withholding };
   }
 
+  /**
+   * 期限を決めるのに要る帳簿の事実（第61.12節）: 家族の従業員の給与の届出と、今年か去年に開業したか。
+   *
+   * @remarks 権限を確かめない。呼ぶ側（事業主の期限）が先に確かめる
+   */
+  async forDeadlines(c: ClosingBooks): Promise<{ undeclared: boolean; over: boolean; founded: boolean }> {
+    const year = Number(this.today().slice(0, 4));
+    const [checks, ...closings] = await Promise.all([this.check(c, year), ...[year, year - 1].map((y) => this.deps.store.getClosing(c.tenantId, `${y}-12`))] as const);
+    return { undeclared: checks.familyUndeclared, over: checks.family.length > 0, founded: closings.some((a) => a?.founded === true) };
+  }
+
   private async build(c: ClosingBooks, year: unknown): Promise<{ statement: BkSoleStatementView; partial: boolean; founded: boolean }> {
     const y = typeof year === 'number' || (typeof year === 'string' && /^\d{4}$/.test(year)) ? `${year}-12` : undefined;
     const b = await this.deps.closing.build(c, y);

@@ -54,7 +54,7 @@ export const MORNING_BRIEF: AgentDefinition = {
         '続けて、外した項目に入っていないものだけ呼ぶ: calendar.list（今日の予定。外した項目「予定」なら呼ばない）・tasks.list（「ToDo」）・mail.brief（「返事の要りそうなメール」。メールの画面の一覧から読む。ready が false のときだけ、代わりに gmail.unread を呼ぶ）・approvals.pending（「承認待ち」）。',
         'あわせて inventory.forecast を 1 回呼ぶ（在庫の足りなくなりそうなものと使用期限。available が false なら在庫管理を使っていない会社なので、何も書かない）。',
         'あわせて hr.deadlines を 1 回呼ぶ（7 日以内の労務の期限。available が false なら人事の担当者ではないので、何も書かない）。',
-        'あわせて accounting.deadlines を days: 7、brief: true で 1 回呼ぶ（税の申告と届出の期限。available が false なら経理の担当ではないので、何も書かない）。',
+        'あわせて accounting.deadlines を days: 7、brief: true で 1 回呼ぶ（税の申告と届出の期限。available が false なら経理の担当でも事業主でもないので、何も書かない）。',
         'あわせて inquiries.brief を 1 回呼ぶ（本人が担当の今日が期限・期限を過ぎた問い合わせと、返事を待たせている問い合わせ。available が false なら何も書かない）。',
         'あわせて subsidies.brief を 1 回呼ぶ（「気になる」にした補助金・助成金のうち、締め切りが 7 日のうちのもの。available が false なら何も書かない）。',
         'あわせて sales.brief を 1 回呼ぶ（発行を待っている請求書の下書きと、納期が明日・過ぎた受注。available が false なら何も書かない。下書きも受注も無ければ何も書かない）。',

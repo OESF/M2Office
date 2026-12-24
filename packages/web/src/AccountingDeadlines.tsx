@@ -1,6 +1,7 @@
 /**
  * @file 会計の「期限」（仕様書 第58.23.6節、ADR-0189）。「申告」の上に、届出と申告の期限を近い順に出す。「年度の見込み」には、経営の判断が要るものだけを出す。
  *
+ * 個人事業では「確定申告」と「消費税の申告」の上に同じ一覧を出す。所得税の期限は、確定申告を見られる人にだけサーバーが返す（第61.12節）。
  * 日はすべてサーバーが計算したものを出す。M2Office は届出を出さないので、ここでは「出した」を覚えるだけ。
  */
 
@@ -19,7 +20,7 @@ const TAX = { corporate: ['法人税額', '（別表一の「差引所得に対�
 type Mark = (action: Parameters<typeof api.accounting.markDeadline>[1], more?: { on?: string | null; value?: number | null }) => void;
 
 /** 期限の一覧。`managers` を渡すと、経営の判断が要るものだけを出し、無ければ何も出さない。 */
-export function AccountingDeadlines({ changeKey, onTab, managers = false }: { changeKey: string; onTab: (t: AccountingTab) => void; managers?: boolean }) {
+export function AccountingDeadlines({ changeKey, onTab, managers = false }: { changeKey: string; onTab?: ((t: AccountingTab) => void) | undefined; managers?: boolean }) {
   const [v, setV] = useState<BkDeadlineView | null>(null);
   const [note, setNote] = useState<ExpenseNote>(null);
   const [busy, setBusy] = useState(false);
@@ -36,8 +37,8 @@ export function AccountingDeadlines({ changeKey, onTab, managers = false }: { ch
   // 「年度の見込み」では数が少ないので、たたまない
   const near = todo.filter((i) => managers || i.left <= BK_DEADLINE_LIMITS.near);
   const far = todo.filter((i) => !near.includes(i));
-  const prior = (only?: BkDeadline['prior']) => <div className="exp-grid">{v.prior?.taxes.filter((t) => !only || t.tax === only).map((t) => <YenInput key={t.tax} label={`${monthText(v.prior!.year)}に終わった年度の、国の${TAX[t.tax].join('')}`} value={t.entered} onSave={(value) => mark(t.tax)('prior', { value })} />)}</div>;
-  const list = (rows: BkDeadline[]) => <ul className="exp-list">{rows.map((i) => <Item key={i.key} i={i} officer={v.officer} busy={busy} mark={mark(i.key)} onTab={onTab} prior={i.prior ? prior(i.prior) : null} />)}</ul>;
+  const prior = (only?: BkDeadline['prior']) => <div className="exp-grid">{v.prior?.taxes.filter((t) => !only || t.tax === only).map((t) => <YenInput key={t.tax} label={`${v.sole ? `${v.prior!.year.slice(0, 4)} 年` : `${monthText(v.prior!.year)}に終わった年度`}の、国の${TAX[t.tax].join('')}`} value={t.entered} onSave={(value) => mark(t.tax)('prior', { value })} />)}</div>;
+  const list = (rows: BkDeadline[]) => <ul className="exp-list">{rows.map((i) => <Item key={i.key} i={i} can={i.owner || v.officer} busy={busy} mark={mark(i.key)} onTab={onTab} prior={i.prior ? prior(i.prior) : null} />)}</ul>;
   return (
     <section className="exp-month" aria-label="期限">
       <h3>期限</h3>
@@ -46,7 +47,7 @@ export function AccountingDeadlines({ changeKey, onTab, managers = false }: { ch
       {far.length > 0 && <details className="exp-month"><summary className="small">その先の 1 年（{far.length}）</summary>{list(far)}</details>}
       {ended.length > 0 && <details className="exp-month"><summary className="small">済んだもの・出さないもの（{ended.length}）</summary>{list(ended)}</details>}
       {!managers && v.prior && v.prior.taxes.some((t) => t.value !== null) && (
-        <details className="exp-month"><summary className="small">前の年度の税額（中間申告が要るかを決めます）</summary>
+        <details className="exp-month"><summary className="small">前の{v.sole ? '年' : '年度'}の税額（中間申告が要るかを決めます）</summary>
           <ul className="bk-checks small">{v.prior.taxes.map((t) => <li key={t.tax}>{TAX[t.tax][0]}: {t.value === null ? '分かりません' : `${yen(t.value)}（${t.source}）`}</li>)}</ul>
           {prior()}
         </details>
@@ -56,12 +57,14 @@ export function AccountingDeadlines({ changeKey, onTab, managers = false }: { ch
   );
 }
 
+/** 済ませたことの言い方。 */
+const wordsOf = (i: BkDeadline) => (i.kind === 'officer' ? { done: '決めた', past: '決めました', skip: '今年は変えない' } : i.kind === 'prepay' ? { done: '納めた', past: '納めました', skip: '納めない' } : { done: '出した', past: '出しました', skip: '今年は出さない' });
 const isEnded = (i: BkDeadline) => i.state === 'done' || i.state === 'skip';
-const state = (i: BkDeadline): { text: string; tone: string } => (i.state === 'done' ? { text: `${i.on ? `${Number(i.on.slice(5, 7))}/${Number(i.on.slice(8))} に` : ''}${i.kind === 'officer' ? '決めました' : '出しました'}`, tone: 'is-confirmed' }
-  : i.state === 'skip' ? { text: i.kind === 'officer' ? '今年は変えない' : '今年は出さない', tone: '' } : i.unsure ? { text: `要るか確かめてください${i.state === 'late' ? '（過ぎています）' : ''}`, tone: 'is-stale' } : i.state === 'late' ? { text: '過ぎています', tone: 'is-stale' } : { text: i.left === 0 ? '今日まで' : `あと ${i.left} 日`, tone: i.left <= BK_DEADLINE_LIMITS.second ? 'is-stale' : '' });
+const state = (i: BkDeadline): { text: string; tone: string } => (i.state === 'done' ? { text: `${i.on ? `${Number(i.on.slice(5, 7))}/${Number(i.on.slice(8))} に` : ''}${wordsOf(i).past}`, tone: 'is-confirmed' }
+  : i.state === 'skip' ? { text: wordsOf(i).skip, tone: '' } : i.unsure ? { text: `要るか確かめてください${i.state === 'late' ? '（過ぎています）' : ''}`, tone: 'is-stale' } : i.state === 'late' ? { text: '過ぎています', tone: 'is-stale' } : { text: i.left === 0 ? '今日まで' : `あと ${i.left} 日`, tone: i.left <= BK_DEADLINE_LIMITS.second ? 'is-stale' : '' });
 
 /** 期限の 1 つ。開くと、過ぎるとどうなるか・出す所・根拠と、会社が入れる欄が出る。 */
-function Item({ i, officer, busy, mark, onTab, prior }: { /** 前の年度の税額を入れる欄 */ prior: ReactNode; i: BkDeadline; officer: boolean; busy: boolean; mark: Mark; onTab: (t: AccountingTab) => void }) {
+function Item({ i, can, busy, mark, onTab, prior }: { /** 前の年度の税額を入れる欄 */ prior: ReactNode; i: BkDeadline; /** 「出した」を入れられるか */ can: boolean; busy: boolean; mark: Mark; onTab?: ((t: AccountingTab) => void) | undefined }) {
   const [open, setOpen] = useState(false);
   const [on, setOn] = useState(today());
   const s = state(i);
@@ -79,12 +82,12 @@ function Item({ i, officer, busy, mark, onTab, prior }: { /** 前の年度の税
           <dl className="bk-effect"><div><dt>過ぎると</dt><dd>{i.miss}</dd></div>{i.where && <div><dt>出す所</dt><dd>{i.where}</dd></div>}</dl>
           {i.notes.length > 0 && <ul className="bk-checks small">{i.notes.map((n) => <li key={n}>{n}</li>)}</ul>}
           {i.url && <p className="small"><a href={i.url} target="_blank" rel="noreferrer">国などの案内のページ</a></p>}
-          {officer && i.prior && prior}
-          {officer && i.meeting && !ended && <div className="exp-grid"><Day label="賞与を決めた（決める）株主総会の日" value={i.meeting.value} onChange={(d) => mark('meeting', { on: d || null })} /></div>}
-          {officer && i.marks && (ended
+          {can && i.prior && prior}
+          {can && i.meeting && !ended && <div className="exp-grid"><Day label="賞与を決めた（決める）株主総会の日" value={i.meeting.value} onChange={(d) => mark('meeting', { on: d || null })} /></div>}
+          {can && i.marks && (ended
             ? <div className="row"><button className="btn ghost small" disabled={busy} onClick={() => mark('undo')}>取り消す</button></div>
-            : <div className="row wrap"><label className="bk-inline">{i.kind === 'officer' ? '決めた日' : '出した日'}<input type="date" value={on} max={today()} onChange={(e) => setOn(e.target.value)} /></label><button className="btn small" disabled={busy || !on} onClick={() => mark('done', { on })}>{i.kind === 'officer' ? '決めた' : '出した'}</button><button className="btn ghost small" disabled={busy} onClick={() => mark('skip')}>{i.kind === 'officer' ? '今年は変えない' : '今年は出さない'}</button></div>)}
-          {i.kind === 'measure' && <div className="row"><button className="btn ghost small" onClick={() => onTab('outlook')}>年度の見込みを開く</button></div>}
+            : <div className="row wrap"><label className="bk-inline">{wordsOf(i).done}日<input type="date" value={on} max={today()} onChange={(e) => setOn(e.target.value)} /></label><button className="btn small" disabled={busy || !on} onClick={() => mark('done', { on })}>{wordsOf(i).done}</button><button className="btn ghost small" disabled={busy} onClick={() => mark('skip')}>{wordsOf(i).skip}</button></div>)}
+          {i.kind === 'measure' && onTab && <div className="row"><button className="btn ghost small" onClick={() => onTab('outlook')}>年度の見込みを開く</button></div>}
         </div>
       )}
     </li>

@@ -177,9 +177,9 @@ export class AccountingReturns {
   }
 
   /** その年度の申告の期限と、出した日（第58.23節）。 */
-  async dueOf(tenantId: string, to: string): Promise<{ due: string; filed: string | null; extended: boolean }> {
-    const a = await this.answers(tenantId, to);
-    return { due: returnDue(to, a.extended), filed: a.filed?.on ?? null, extended: a.extended };
+  async dueOf(c: Pick<ClosingBooks, 'tenantId' | 'form'>, to: string): Promise<{ due: string; filed: string | null; extended: boolean }> {
+    const a = await this.answers(c.tenantId, to);
+    return { due: consumptionDue(c, to, a.extended), filed: a.filed?.on ?? null, extended: a.extended };
   }
 
   /** その年度の国の消費税額（中間の額を引く前）。出した申告書の額を先に使い、無ければ帳簿から計算する。分からなければ `null`。 */

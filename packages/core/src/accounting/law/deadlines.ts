@@ -16,6 +16,12 @@ export const CORPORATE_INTERIM = { months: 6, line: 100_000, /** 防衛特別法
 /** 消費税の中間申告: 前の年度の国の消費税額（年の額にならしたもの）がこれを超えたときの、1 年の回数（No.6609）。多い順。 */
 export const CONSUMPTION_INTERIM = { steps: [[48_000_000, 11], [4_000_000, 3], [480_000, 1]], /** 食料品の税率が変わる期間の年度には、計算の特例がある */ foodFrom: '2027-04', foodTo: '2029-03', checkedOn: '2026-12-20' } as const;
 
+/**
+ * 個人事業主の所得税の期限（2026-12-24 に、国税庁タックスアンサー No.2024・No.2040・No.2070・No.2072・No.2075・No.2090・No.6609 で確かめた）。
+ * `prepayLine` は予定納税が要る申告納税額、`openingFrom` より前の開業は、確かめた決まりの前なので開業届を出さない、`newFrom` はこの日から後の開業なら申請が 2 か月以内になる日
+ */
+export const SOLE_DEADLINES = { returnOn: '03-15', noticeOn: '03-15', newFrom: '01-16', newMonths: 2, prepayLine: 150_000, prepayOn: [['07', '07-31'], ['11', '11-30']], openingFrom: '2026-01-01', checkedOn: '2026-12-24' } as const;
+
 /** 償却資産の免税点（地方税法 351 条）。年度（申告する年）で変わる。 */
 export const PROPERTY_FREE = { before: 1_500_000, after: 1_800_000, from: 2027, checkedOn: '2026-12-20' } as const;
 
@@ -38,4 +44,9 @@ export const DEADLINE_RULES: Record<BkDeadlineKind, { duty: boolean; rolls: bool
   extend: { duty: false, rolls: false, managers: false, miss: 'この年度の申告の期限は延びません', late: '', where: 'e-Tax か、税務署。都道府県にも出します', url: RULE_QUOTES.extend.url },
   officer: { duty: false, rolls: false, managers: true, miss: '次の年度まで、変えた分が費用になりません', late: '', where: '株主総会で決めて、議事録を残します。税務署への届出は要りません', url: RULE_QUOTES.bonusNotice.url },
   measure: { duty: false, rolls: false, managers: true, miss: 'この年度には使えません', late: '', where: '', url: '' },
+  // 個人事業主の所得税（第61.12節）。申告と納付は国税通則法 10 条、予定納税は No.2040 で延びる。申請と届出は、延びると書かれていないので延ばさない
+  'income-return': { duty: true, rolls: true, managers: false, miss: '加算税と延滞税がかかります', late: 'すぐに申告書を出して納めてください。遅れるほど、延滞税が増えます', where: 'e-Tax か、税務署', url: `${NTA}shiraberu/taxanswer/shotoku/2024.htm` },
+  prepay: { duty: true, rolls: true, managers: false, miss: '延滞税がかかります', late: '早めに納めてください。延滞税は、日がたつほど増えます', where: '通知書にある納め方（振替納税・e-Tax・金融機関など）', url: `${NTA}shiraberu/taxanswer/shotoku/2040.htm` },
+  family: { duty: false, rolls: false, managers: false, miss: '届け出ていない分は、その年の経費になりません', late: '', where: 'e-Tax か、税務署', url: `${NTA}shiraberu/taxanswer/shotoku/2075.htm` },
+  opening: { duty: true, rolls: true, managers: false, miss: '法律で出すことになっている届出が、出ていないままになります', late: '遅れても、早めに出してください', where: 'e-Tax か、税務署', url: `${NTA}shiraberu/taxanswer/shotoku/2090.htm` },
 };

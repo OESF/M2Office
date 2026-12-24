@@ -9,10 +9,12 @@ import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { DEFAULT_INCOME_ANSWERS, DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, BK_SOLE_CLOSING_KINDS, bkDefaultAccounts, myNumberPeople, type BkIncomeAnswers, type TenantSettings } from '@m2office/shared';
 import { AccountingService, MemoryAccountingStore, PostgresAccountingStore, type BkUser, type Repository } from '../src/index.js';
+import { NO_DEADLINE } from '../src/accounting/deadlines.js';
 import { line } from '../src/accounting/posting.js';
 import { incomeBoxNo, incomeCsv } from '../src/accounting/returns/income-sheets.js';
 import { carryIncome, mergeIncome } from '../src/accounting/returns/income-service.js';
 import { plain } from '../src/accounting/returns/pdf.js';
+import { ACCOUNTING_TOOLS } from '../src/accounting/tools.js';
 import { dbTest } from './db.js';
 
 const ok = <T extends object>(r: T | { error: string }): T => { assert.ok(!('error' in r), 'error' in r ? String(r.error) : ''); return r as T; };
@@ -29,15 +31,17 @@ async function setup(form: 'sole' | 'corporation' = 'sole') {
   const user = (id: string, roles: string[]) => ({ id, email: `${id}@shop.example`, displayName: `架空 ${id}`, roles, status: 'active' });
   const users = [user('boss', ['member']), user('admin', ['admin']), user('acc', ['member']), user('wife', ['member'])];
   const audits: unknown[] = [];
+  const sent: { userId: string; title: string; body: string }[] = [];
+  const clock = { now: '2027-02-20T01:00:00Z' };
   const repo = {
     listUsers: async () => users, findUserById: async (_t: string, id: string) => users.find((u) => u.id === id) ?? null, getTenantSettings: async () => settings, saveTenantSettings: async () => undefined,
-    listUserGroupIds: async () => [], getUserSettings: async () => DEFAULT_USER_SETTINGS, createNotification: async () => undefined, appendAudit: async (_t: string, a: unknown) => { audits.push(a); }, listUserCompartments: async () => [], listCompartments: async () => [], isCompartmentMember: async () => false,
+    listUserGroupIds: async () => [], getUserSettings: async () => DEFAULT_USER_SETTINGS, createNotification: async (n: { userId: string; title: string; body: string }) => { sent.push(n); }, appendAudit: async (_t: string, a: unknown) => { audits.push(a); }, listUserCompartments: async () => [], listCompartments: async () => [], isCompartmentMember: async () => false,
   } as unknown as Repository;
   const store = new MemoryAccountingStore();
   /** 書類の読み取りで AI が返す文と、読んでいる間に起こること */
   const ai: { text: string; during?: () => Promise<unknown> } = { text: '' };
   const service = new AccountingService({
-    store, repo, now: () => new Date('2027-02-20T01:00:00Z'), files: { put: async () => undefined, get: async () => null, remove: async () => undefined },
+    store, repo, now: () => new Date(clock.now), files: { put: async () => undefined, get: async () => null, remove: async () => undefined },
     expenses: { listItems: async () => [] } as never, payroll: { listRuns: async () => [], listSlips: async () => [] } as never, employees: { listEmployees: async () => [] } as never,
     sales: { listDocs: async () => [], listOrders: async () => [] }, llmFor: async () => { if (!ai.text) throw new Error('AI は使わない'); return { name: 'gemini', complete: async () => ({ text: '', tokensUsed: 0 }), extractFromImage: async () => { await ai.during?.(); return { text: ai.text, tokensUsed: 1 }; } }; },
   });
@@ -45,7 +49,7 @@ async function setup(form: 'sole' | 'corporation' = 'sole') {
   const add = (date: string, party: string, lines: ReturnType<typeof line>) => store.addEntry(T, { date, party, memo: '', source: 'manual', sourceId: '', decided: 'user', reason: '', lines }, 'acc');
   await add('2026-03-10', '架空商事', [...line('debit', 'cash', 5_000_000), ...line('credit', 'sales', 5_000_000)]);
   await add('2026-04-10', '架空出版', [...line('debit', 'cash', 89_790), ...line('debit', 'owner-draw', 10_210), ...line('credit', 'sales', 100_000)]);
-  return { service, store, users, audits, settings, ai, income: service.income };
+  return { service, store, users, audits, sent, clock, settings, ai, income: service.income };
 }
 const viewOf = async (s: Awaited<ReturnType<typeof setup>>, who: BkUser, year?: number) => { const r = ok(await s.income.view(who, year)); assert.ok('return' in r); return r.return; };
 const save = async (s: Awaited<ReturnType<typeof setup>>, who: BkUser, answers: Partial<BkIncomeAnswers>, year = 2026) => ok(await s.income.answer(who, year, answers)).return;
@@ -302,4 +306,82 @@ test('書類の読み取り: 見られる人だけが使え、読んだ値が答
   assert.ok(!/国民年金|203/.test(JSON.stringify(s.audits)), '記録に中身を残さない');
   delete s.ai.during;
   assert.equal(ok(await s.income.readProof(boss, 2026, file)).return.answers.social.length, 1, '2 度読んでも増えない');
+});
+
+test('期限: 所得税のものは事業主と許した人だけに見せて知らせ、帳簿の担当には中身も記録も渡さない', async () => {
+  const s = await setup();
+  const kinds = async (who: BkUser) => { const r = await s.service.deadlines.view(who); return 'error' in r ? 'refused' : [...new Set(r.deadlines.items.map((i) => i.kind))].sort(); };
+  const tick = async (now: string) => { s.clock.now = now; const n = s.sent.length; await s.service.tick(T); await s.service.tick(T); return s.sent.slice(n).filter((m) => /期限/.test(m.title)); };
+
+  // 事業主が決まるまでは、管理者に確定申告の期限だけ
+  const first = await tick('2027-02-20T01:00:00Z');
+  assert.deepEqual(first.map((m) => [m.userId, m.title]), [['admin', '所得税の確定申告の期限は 3 月 15 日です']]);
+  assert.match(first[0]!.body, /事業主を決めて/);
+  assert.match(first[0]!.body, /\/sole-accounting\/income/);
+  assert.deepEqual(await kinds(acc), []);
+  ok(await s.income.setOwner(admin, 'boss'));
+  ok(await s.income.allow(boss, ['wife']));
+
+  // 出した申告書の額から、予定納税が要ると分かる
+  await s.store.saveIncome(T, 'boss', 'boss', 2026, { answers: {}, filed: { on: '2027-02-20', boxes: { 50: 300_000 } } });
+  assert.deepEqual(await kinds(boss), ['income-return', 'prepay']);
+  assert.deepEqual(await kinds(wife), ['income-return', 'prepay']);
+  assert.deepEqual([await kinds(acc), await kinds(admin)], [[], 'refused']);
+  const july = await tick('2027-07-10T01:00:00Z');
+  assert.deepEqual(july.map((m) => m.userId).sort(), ['boss', 'wife']);
+  assert.match(july[0]!.title, /予定納税（第 1 期）の期限は 8 月 2 日/);
+  assert.doesNotMatch(july[0]!.body, /円/, '知らせに額を書かない');
+  assert.deepEqual(await tick('2027-07-11T01:00:00Z'), [], '同じ段は 1 度だけ');
+
+  // 出したことにできるのは、見られる人だけ。操作の記録には、期限の名前を残さない
+  for (const who of [acc, admin]) assert.match(refused(await s.service.deadlines.mark(who, { key: 'prepay:2027-07', action: 'done' })), /いまの一覧にありません/);
+  const marked = ok(await s.service.deadlines.mark(wife, { key: 'prepay:2027-07', action: 'done', on: '2027-07-10' })).deadlines;
+  assert.equal(marked.items.find((i) => i.key === 'prepay:2027-07')!.state, 'done');
+  assert.doesNotMatch(JSON.stringify([await s.store.listEvents(T), s.audits, await s.store.listDeadlines(T)]), /prepay/);
+  assert.deepEqual(await s.store.listIncomeDeadlines(T, 'acc', 'boss'), []);
+
+  // 秘書の道具: 予定納税は、事業主にも返さない。帳簿の担当のブリーフには、事業主の期限を出さない
+  const call = (name: string, args: object, userId: string) => ACCOUNTING_TOOLS.find((t) => t.name === name)!.invoke(args as Record<string, unknown>, { tenantId: T, userId, accounting: { service: s.service } } as never) as Promise<Record<string, unknown>>;
+  s.clock.now = '2027-10-30T01:00:00Z';
+  const mine = await call('accounting.deadlines', { days: 366 }, 'boss');
+  assert.doesNotMatch(JSON.stringify(mine['items']), /予定納税|prepay/);
+  assert.deepEqual([mine['path'], /予定納税/.test(String(mine['hidden']))], ['/sole-accounting/income', true]);
+  assert.equal((await call('accounting.deadlines', { days: 7, brief: true }, 'boss'))['available'], true, '事業主のブリーフにも出る');
+  assert.doesNotMatch(JSON.stringify(await call('accounting.deadlines', { days: 366 }, 'acc')), /確定申告/);
+  assert.equal((await call('accounting.filed', { kind: 'prepay', action: 'done' }, 'boss'))['available'], false);
+});
+
+test('期限: 帳簿の担当が事業主なら、同じ日のものは 1 通。法人の会社では、法人税の期限のまま', async () => {
+  const s = await setup();
+  Object.assign(s.settings.accounting, { taxpayer: 'taxable', taxRule: 'general' });
+  ok(await s.income.setOwner(admin, 'acc'));
+  s.clock.now = '2027-03-01T01:00:00Z';
+  await s.service.tick(T);
+  const mine = s.sent.filter((m) => /期限/.test(m.title));
+  assert.deepEqual(mine.map((m) => m.userId), ['acc']);
+  assert.match(mine[0]!.body, /消費税の申告[\s\S]*所得税の確定申告[\s\S]*\/sole-accounting\/income/);
+  assert.doesNotMatch(mine[0]!.body, /法人税/);
+  const corp = await setup('corporation');
+  const kinds = ok(await corp.service.deadlines.view(acc)).deadlines.items.map((i) => i.kind);
+  assert.ok(kinds.includes('corporate-return') && !kinds.includes('income-return'));
+});
+
+dbTest('置き場（PostgreSQL）: 事業主の期限も、事業主本人と許した人の問い合わせにだけ返る。同じ段は 1 度だけ', { url: OWNER, migration: 282, ready: (c) => c.query('select key from bk_income_deadlines limit 0') }, async () => {
+  const owner = new pg.Pool({ connectionString: OWNER, max: 2 });
+  const t = `t-bkd-${randomUUID().slice(0, 8)}`;
+  const store = new PostgresAccountingStore(APP);
+  try {
+    await owner.query('INSERT INTO tenants (id, name, subdomain) VALUES ($1, $1, $1)', [t]);
+    assert.equal(await store.setOwner(t, { userId: 'boss', allowed: ['wife'] }, null, 'admin'), true);
+    const data = { ...NO_DEADLINE, status: 'done' as const, on: '2027-02-20' };
+    assert.deepEqual([await store.claimIncomeDeadline(t, 'boss', 'prepay:2027-07', '1'), await store.claimIncomeDeadline(t, 'boss', 'prepay:2027-07', '1'), await store.claimIncomeDeadline(t, 'boss', 'prepay:2027-07', '2'), await store.claimIncomeDeadline(t, 'boss', 'prepay:2027-07', '1')], [true, false, true, false]);
+    await store.saveIncomeDeadline(t, 'wife', 'boss', 'prepay:2027-07', data);
+    for (const who of ['boss', 'wife']) assert.deepEqual(await store.listIncomeDeadlines(t, who, 'boss'), [{ key: 'prepay:2027-07', data, notified: ['1', '2'] }]);
+    assert.deepEqual(await store.listIncomeDeadlines(t, 'acc', 'boss'), []);
+    await assert.rejects(store.saveIncomeDeadline(t, 'acc', 'boss', 'prepay:2027-11', data), /row-level security/);
+    assert.deepEqual(await store.listDeadlines(t), [], '帳簿の期限の表には残らない');
+  } finally {
+    await owner.query('DELETE FROM tenants WHERE id = $1', [t]);
+    await owner.end();
+  }
 });

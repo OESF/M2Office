@@ -8,9 +8,13 @@
 export const BK_DEADLINE_KINDS = {
   'corporate-return': '法人税の申告', 'consumption-return': '消費税の申告', 'corporate-interim': '法人税の中間申告', 'consumption-interim': '消費税の中間申告', property: '償却資産の申告（固定資産税）',
   simple: '簡易課税を選ぶ届出', 'simple-off': '簡易課税をやめる届出', bonus: '役員の賞与の届出', blue: '青色申告の申請', extend: '申告の期限を延ばす申請', officer: '役員の報酬の見直し', measure: '選んだ特例',
+  'income-return': '所得税の確定申告', prepay: '所得税の予定納税', family: '家族の従業員の給与の届出', opening: '開業届',
 } as const;
 /** 期限の種類の名前。 */
 export type BkDeadlineKind = keyof typeof BK_DEADLINE_KINDS;
+
+/** 個人事業主の所得税にかかわる期限（仕様書 第61.12節）。事業主本人と、本人が許した人だけが見る。 */
+export const BK_OWNER_DEADLINES = ['income-return', 'prepay', 'blue', 'family', 'opening'] as const satisfies readonly BkDeadlineKind[];
 
 /** 会社が選ぶ届出のうち、頼まれて見張れるもの。 */
 export const BK_WATCH_KINDS = ['simple', 'simple-off', 'bonus', 'blue', 'extend'] as const;
@@ -67,6 +71,8 @@ export interface BkDeadline {
   marks: boolean;
   /** 頼まれて入れたものか（「知らせない」で外せる） */
   watched: boolean;
+  /** 事業主の期限か（個人事業。見られる人なら「出した」を入れられる） */
+  owner: boolean;
   /** 総会の日を入れる欄を出すか */
   meeting: { value: string | null } | null;
   /** 前の年度の税額が分からず、ここで入れてほしい税の種類 */
@@ -82,6 +88,8 @@ export interface BkDeadlineView {
   prior: { year: string; taxes: { tax: keyof BkPriorTax; value: number | null; /** どこから取ったか（出した申告書・入れた額・帳簿からの計算）。分からなければ空 */ source: string; /** 会社が入れた額 */ entered: number | null }[] } | null;
   /** 「出した」を入れられる人か */
   officer: boolean;
+  /** 個人事業の会社か（年度でなく、年と呼ぶ） */
+  sole: boolean;
 }
 
 /** 税の質問の答えから、知らせに入れた期限。 */

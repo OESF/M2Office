@@ -39,7 +39,9 @@ import { bkByName, accountKey } from './account-import.js';
 import { AccountingAccounts } from './account-service.js';
 import { decisionBooks } from './decision-material.js';
 import type { DecisionBooksPort } from '../decisions/books.js';
-import { AccountingDeadlines, type DeadlineNotice } from './deadline-service.js';
+import { AccountingDeadlines } from './deadline-service.js';
+import type { DeadlineNotice } from './deadlines.js';
+import { OwnerDeadlines } from './owner-deadline-service.js';
 import { AccountingClosing, type ClosingDeps } from './closing-service.js';
 import { AccountingOutlook } from './outlook-service.js';
 import { AccountingTax, type TaxInput } from './tax-service.js';
@@ -115,7 +117,7 @@ const VIEW_ONLY = '帳簿を見られるのは、経理の担当と、担当が�
 const SAMPLE_COMPANY = '見本の帳簿（架空の会社）';
 const NO_START = '先に「設定」で、帳簿を付け始める月を決めてください';
 /** 個人事業会計で、まだ作っていない部分（第61.18節の段 3）。法人の計算を個人事業に当てない */
-const SOLE_LATER = '個人事業会計では、税の見込み・期限の知らせはまだ使えません。これから作ります。所得税の確定申告は、画面の「確定申告」で作れます';
+const SOLE_LATER = '個人事業会計では、税の見込みと税の質問はまだ使えません。これから作ります。所得税の確定申告は、画面の「確定申告」で作れます';
 const NOT_FOUND = '仕訳が見つかりません';
 /** AI に尋ねられなかった行の印。次の取り込みで、もう一度尋ねる。 */
 const AI_FAILED = 'AI に尋ねられませんでした';
@@ -197,6 +199,8 @@ export class AccountingService {
   readonly tax: AccountingTax;
   /** 届出と申告の期限（第58.23節）。 */
   readonly deadlines: AccountingDeadlines;
+  /** 個人事業の、事業主の期限（第61.12節） */
+  private readonly ownerDeadlines: OwnerDeadlines;
   /** 科目の一覧の読み込み（第58.24節）。 */
   readonly accounts: AccountingAccounts;
   /** 意思決定支援へ会社の数字を渡す口（第58.25節） */
@@ -211,8 +215,8 @@ export class AccountingService {
     this.now = deps.now ?? (() => new Date());
     const officerOpen = async (who: BkUser): Promise<Ctx | Fail> => ((await this.isOfficer(who)) ? (await this.load(who.tenantId)) ?? { error: NO_START } : { error: OFFICER_ONLY });
     const viewerOpen = async (who: BkUser): Promise<Ctx | Fail> => ((await this.canView(who)) ? (await this.load(who.tenantId)) ?? { error: NO_START } : { error: VIEW_ONLY });
-    // 法人税の申告・税の見込みと質問・期限は、法人の決まりで計算する。個人事業では、作るまで止める（第61.18節）。
-    // 決算と消費税の申告は、個人事業の違い（項目・償却の方法・期限）を中で分ける（段 2）
+    // 法人税の申告・税の見込みと質問は、法人の決まりで計算する。個人事業では、作るまで止める（第61.18節）。
+    // 決算・消費税の申告・期限は、個人事業の違い（項目・償却の方法・期限）を中で分ける
     const corporateOnly = (o: (who: BkUser) => Promise<Ctx | Fail>) => async (who: BkUser): Promise<Ctx | Fail> => {
       const c = await o(who);
       return 'error' in c || c.form !== 'sole' ? c : { error: SOLE_LATER };
@@ -249,9 +253,13 @@ export class AccountingService {
       store: deps.store, closing: this.closing, now: this.now, llmFor: deps.llmFor, cashAccounts: (c) => this.cashAccounts(c),
       open: corporateOnly(viewerOpen),
     });
+    this.ownerDeadlines = new OwnerDeadlines({
+      store: deps.store, income: this.income, sole: this.sole, now: this.now, record,
+      admins: async (tenantId) => (await deps.repo.listUsers(tenantId)).filter((u) => u.status === 'active' && u.roles.includes('admin')).map((u) => u.id),
+    });
     this.deadlines = new AccountingDeadlines({
       store: deps.store, closing: this.closing, outlook: this.outlook, returns: this.returns, corporate: this.corporate, now: this.now, log: this.log, record, isOfficer: (who) => this.isOfficer(who),
-      open: corporateOnly(viewerOpen),
+      open: viewerOpen, owner: this.ownerDeadlines, isSole: async (tenantId) => (await this.form(tenantId)) === 'sole',
       changeRule: async (who, from, rule) => {
         const cur = (await deps.repo.getTenantSettings(who.tenantId)).accounting;
         const taxRuleChanges = [...(cur.taxRuleChanges ?? []).filter((x) => x.from !== from), ...(rule ? [{ from, rule }] : [])];
@@ -1767,28 +1775,36 @@ export class AccountingService {
       await this.notify(tenantId, (await this.officers(tenantId)).map((u) => u.id), `${monthText(c.open)}の帳簿を、まだ締めていません`, '明細を入れて、点検を見てください。[帳簿を開く](/accounting/close)');
       notified = true;
     }
+    const sole = c.form === 'sole';
     // 同じ日に分かった期限は 1 通で知らせる。消費税と法人税の申告は期限が同じことが多いので、1 つの項目にまとめる
     const near: DeadlineNotice[] = [];
     const soon = new Map<string, { to: string; due: string; names: string[] }>();
-    for (const [name, r] of jst.getUTCHours() >= 9 ? [['法人税', await this.corporate.reminder(c)], ['消費税', await this.returns.reminder(c)]] as const : []) {
+    // 個人事業には、法人税の申告が無い
+    for (const [name, r] of jst.getUTCHours() >= 9 ? [['法人税', sole ? null : await this.corporate.reminder(c)], ['消費税', await this.returns.reminder(c)]] as const : []) {
       if (r) soon.set(`${r.to} ${r.due}`, { ...r, names: [...(soon.get(`${r.to} ${r.due}`)?.names ?? []), name] });
     }
     for (const r of soon.values()) {
       const [, m, d] = r.due.split('-').map(Number);
       const name = `${r.names.join('と')}の申告`;
-      near.push({ title: `${name}の期限は ${m} 月 ${d} 日です`, line: `**${name}**: ${m} 月 ${d} 日まで。${monthText(r.to)}に終わった年度の申告書を、まだ出していません。納付も要ります`, managers: false });
+      near.push({ title: `${name}の期限は ${m} 月 ${d} 日です`, line: `**${name}**: ${m} 月 ${d} 日まで。${sole ? `${r.to.slice(0, 4)} 年の分` : `${monthText(r.to)}に終わった年度`}の申告書を、まだ出していません。納付も要ります`, managers: false });
     }
     if (jst.getUTCHours() >= 9) near.push(...await this.deadlines.notices(c).catch((err: unknown) => { this.log.warn('届出の期限を計算できませんでした', { tenantId, err }); return []; }));
-    if (near.length > 0) {
+    const own = sole && jst.getUTCHours() >= 9 ? await this.ownerDeadlines.notices(c).catch((err: unknown) => { this.log.warn('所得税の期限を計算できませんでした', { tenantId, err }); return { userIds: [], list: [] }; }) : { userIds: [], list: [] };
+    if (near.length > 0 || own.list.length > 0) {
       const officers = (await this.officers(tenantId)).map((u) => u.id);
       const send = async (ids: string[], list: DeadlineNotice[], link: string) => {
         if (ids.length > 0 && list.length > 0) await this.notify(tenantId, ids, list.length === 1 ? list[0]!.title : `期限の近いものが ${list.length} つあります`, `${list.map((x) => x.line).join('\n\n')}\n\n${link}`);
       };
-      await send(officers, near, '[期限を開く](/accounting/return)');
-      await send(c.settings.viewerUserIds.filter((id) => !officers.includes(id)), near.filter((x) => x.managers), '[年度の見込みを開く](/accounting/outlook)');
+      // 帳簿の担当と事業主が同じ人なら、1 通にする
+      const owners = [...new Set(own.list.length > 0 ? own.userIds : [])];
+      await send(officers.filter((id) => !owners.includes(id)), near, '[期限を開く](/accounting/return)');
+      await send(owners.filter((id) => officers.includes(id)), [...near, ...own.list], '[期限を開く](/accounting/income)');
+      await send(owners.filter((id) => !officers.includes(id)), own.list, '[期限を開く](/accounting/income)');
+      if (!sole) await send(c.settings.viewerUserIds.filter((id) => !officers.includes(id)), near.filter((x) => x.managers), '[年度の見込みを開く](/accounting/outlook)');
       notified = true;
     }
-    const forecast = jst.getUTCHours() >= 9 ? await this.outlook.reminder(c).catch((err: unknown) => { this.log.warn('年度の見込みを作れませんでした', { tenantId, err }); return null; }) : null;
+    // 年度の見込みは法人の計算なので、個人事業では知らせない（第61.18節）
+    const forecast = !sole && jst.getUTCHours() >= 9 ? await this.outlook.reminder(c).catch((err: unknown) => { this.log.warn('年度の見込みを作れませんでした', { tenantId, err }); return null; }) : null;
     if (forecast) {
       await this.notify(tenantId, [...new Set([...(await this.officers(tenantId)).map((u) => u.id), ...c.settings.viewerUserIds])], forecast.title, forecast.body);
       notified = true;

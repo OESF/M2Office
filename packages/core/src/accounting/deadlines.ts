@@ -5,11 +5,12 @@
  */
 
 import {
-  BK_DEADLINE_KINDS, BK_DEADLINE_LIMITS, bkFiscalYear, bkMonthEnd, bkShiftMonth,
+  BK_DEADLINE_KINDS, BK_DEADLINE_LIMITS, BK_WATCH_KINDS, bkFiscalYear, bkMonthEnd, bkShiftMonth,
   type AccountingSettings, type BkDeadline, type BkDeadlineKind, type BkDeadlineSaved, type BkPriorTax,
 } from '@m2office/shared';
 import { CONSUMPTION_INTERIM, CORPORATE_INTERIM, DEADLINE_RULES, PROPERTY_FREE } from './law/deadlines.js';
 import { nextOpenDay } from './returns/books.js';
+import { isDay } from './returns/common.js';
 
 const DAY = 86_400_000;
 const yen = (n: number): string => `${n.toLocaleString('ja-JP')} 円`;
@@ -52,8 +53,12 @@ export function corporateInterim(prior: number, priorMonths: number, from: strin
   return amount > CORPORATE_INTERIM.line ? { on: bkMonthEnd(bkShiftMonth(from, 7)), amount: hundreds(amount), label: '' } : null;
 }
 
-/** 消費税の中間申告（No.6609）。額は国と地方を合わせた目安。要らなければ空。 */
-export function consumptionInterims(prior: number, priorMonths: number, from: string): Interim[] {
+/**
+ * 消費税の中間申告（No.6609）。額は国と地方を合わせた目安。要らなければ空。
+ *
+ * @param sole 個人事業か（年 11 回のとき、1〜3 月分の期限が 5 月末になる）
+ */
+export function consumptionInterims(prior: number, priorMonths: number, from: string, sole = false): Interim[] {
   const times = CONSUMPTION_INTERIM.steps.find(([over]) => (prior / priorMonths) * 12 > over)?.[1];
   if (!times) return [];
   const span = times === 11 ? 1 : 12 / (times + 1);
@@ -62,7 +67,8 @@ export function consumptionInterims(prior: number, priorMonths: number, from: st
   return Array.from({ length: times }, (_, i) => {
     const end = bkShiftMonth(from, span * (i + 1) - 1);
     // 年 11 回のときの初めの 1 か月分だけは、始まりの日から 2 か月を過ぎた日から 2 か月以内
-    return { on: bkMonthEnd(bkShiftMonth(end, times === 11 && i === 0 ? 3 : 2)), amount, label: times === 1 ? '' : `${i + 1} 回目` };
+    const on = sole && times === 11 && i < 3 ? bkShiftMonth(from, 4) : bkShiftMonth(end, times === 11 && i === 0 && !sole ? 3 : 2);
+    return { on: bkMonthEnd(on), amount, label: times === 1 ? '' : `${i + 1} 回目` };
   });
 }
 
@@ -73,6 +79,8 @@ export interface PriorTax { value: number | null; source: 'filed' | 'entered' | 
 export interface DeadlineFacts {
   today: string;
   startMonth: number;
+  /** 個人事業の帳簿か（法人だけの期限を出さず、「年度」を「年」と呼ぶ） */
+  sole?: boolean;
   /** 今日のある年度が、設立した年度か */
   firstYear: boolean;
   settings: Pick<AccountingSettings, 'taxpayer' | 'taxRule'>;
@@ -107,30 +115,71 @@ const dayText = (d: string): string => `${d.slice(0, 4)} 年 ${Number(d.slice(5,
 const nextYear = (d: string): string => bkMonthEnd(bkShiftMonth(d.slice(0, 7), 12));
 const unsure = (o: Partial<BkDeadline>): boolean => !!o.unsure;
 
-/** 期限の一覧を作る（過ぎて済んでいないものが先頭。ほかは日の順）。 */
-export function buildDeadlines(f: DeadlineFacts): DeadlineRow[] {
-  const year = bkFiscalYear(f.today.slice(0, 7), f.startMonth);
+/** 一覧の 1 つに足せること。`keepLate` は過ぎても残すか、`again` は過ぎたときの次の期限（省けば 1 年後の月の終わり）。 */
+type RowOptions = Partial<BkDeadline> & { few?: boolean; keepLate?: boolean; again?: string };
+
+/** 期限を 1 つずつ足して一覧にする部品。休みの日・状態・過ぎたものを残すかを、期限の決まりから決める。 */
+export function deadlineList(f: Pick<DeadlineFacts, 'today' | 'saved'>): { rows: DeadlineRow[]; push: (kind: BkDeadlineKind, key: string, day: string, why: string, o?: RowOptions) => void } {
   const last = addDays(f.today, BK_DEADLINE_LIMITS.ahead);
   const rows: DeadlineRow[] = [];
-  const push = (kind: BkDeadlineKind, key: string, day: string, why: string, o: Partial<BkDeadline> & { few?: boolean; keepLate?: boolean } = {}) => {
+  const push = (kind: BkDeadlineKind, key: string, day: string, why: string, o: RowOptions = {}) => {
     const rule = DEADLINE_RULES[kind];
     const s = f.saved.get(key) ?? NO_DEADLINE;
     const date = rule.rolls ? nextOpenDay(day) : day;
     const by = rule.rolls ? date : prevOpenDay(date);
-    const { few = false, keepLate = rule.duty, ...over } = o;
+    const { few = false, keepLate = rule.duty, again, ...over } = o;
     const status = over.state ?? (s.status === 'done' ? 'done' : s.status === 'skip' ? 'skip' : date < f.today ? 'late' : 'open');
     if (date > last || rows.some((r) => r.item.key === key)) return;
     // 過ぎたものは、しばらく残す。済んだものも、取り消せるように残す
     if (date < f.today && ((status === 'late' && !keepLate) || date < addDays(f.today, -BK_DEADLINE_LIMITS.late))) return;
     // 過ぎたもの: 次にすること。会社が選ぶ届出は、次の年度の期限
-    const next = status !== 'late' ? '' : unsure(over) ? '要る会社なら、早めに納めるか出してください' : rule.late || `次に出せるのは、次の年度の分です（期限は ${dayText(kind === 'bonus' ? bonusDue(bkShiftMonth(key.slice(-7), 12), null).on : nextYear(date))}）`;
+    const next = status !== 'late' ? '' : unsure(over) ? '要る会社なら、早めに納めるか出してください' : rule.late || `次に出せるのは、次の年度の分です（期限は ${dayText(again ?? (kind === 'bonus' ? bonusDue(bkShiftMonth(key.slice(-7), 12), null).on : nextYear(date)))}）`;
     rows.push({ few, item: {
       key, kind, title: BK_DEADLINE_KINDS[kind], date, by, left: daysTo(f.today, by >= f.today ? by : date), on: s.on, duty: rule.duty, unsure: '', next, why, miss: rule.miss, where: rule.where, notes: [], url: rule.url, managers: rule.managers,
-      marks: true, watched: !!s.watch, meeting: null, prior: null, ...over, state: status,
+      marks: true, watched: !!s.watch, owner: false, meeting: null, prior: null, ...over, state: status,
     } });
   };
+  return { rows, push };
+}
 
-  for (const r of f.returns) push(r.kind, `${r.kind}:${r.to}`, r.due, `${monthText(r.to)}に終わる年度の分です`, { marks: false, on: r.filed, ...(r.filed ? { state: 'done' as const } : {}) });
+/** 過ぎて済んでいないものを先頭に、ほかは日の順に並べる。 */
+export const sortDeadlines = (rows: DeadlineRow[]): DeadlineRow[] => rows.sort((a, b) => Number(b.item.state === 'late') - Number(a.item.state === 'late') || a.item.by.localeCompare(b.item.by) || a.item.key.localeCompare(b.item.key));
+
+/** 知らせの 1 つ。1 つだけのときは `title`、まとめるときは `line` を使う。 */
+export interface DeadlineNotice { title: string; line: string; managers: boolean }
+
+const shortDay = (d: string): string => `${Number(d.slice(5, 7))} 月 ${Number(d.slice(8))} 日`;
+
+/** 期限の 1 つを、知らせの文にする。 */
+export function noticeOf(i: BkDeadline): DeadlineNotice {
+  const late = i.by !== i.date ? `（期限の ${shortDay(i.date)}は休みの日で、延びないため）` : '';
+  return {
+    title: i.unsure ? `${i.title}が要るか、確かめてください（期限は ${shortDay(i.date)}）` : `${i.title}の期限は ${shortDay(i.by)}です`,
+    line: `**${i.title}**: ${shortDay(i.by)}まで${late}。${i.unsure ? `${i.why}。${i.unsure}。要るのに過ぎると、${i.miss}` : `${i.why}。過ぎると、${i.miss}${i.where ? `。出す所: ${i.where}` : ''}`}`, managers: i.managers,
+  };
+}
+
+/** 出した・出さない・取り消しを確かめ、残す形にする。だめなら、わけ。 */
+export function markOf(item: Pick<BkDeadline, 'kind' | 'date' | 'marks'>, action: unknown, day: unknown, today: string): { error: string } | Pick<BkDeadlineSaved, 'status' | 'on'> {
+  if (action !== 'done' && action !== 'skip' && action !== 'undo') return { error: 'することを選んでください' };
+  if (!item.marks) return { error: item.kind === 'measure' ? '特例を使ったかどうかは、「年度の見込み」で入れてください' : `申告を出した日は、「${item.kind === 'income-return' ? '確定申告' : '申告'}」の画面で入れてください` };
+  const on = day === undefined || day === null || day === '' ? today : day;
+  if (action === 'done') {
+    if (!isDay(on) || on > today || on < addDays(today, -BK_DEADLINE_LIMITS.ahead)) return { error: '出した日を、今日までの日で入れてください' };
+    if ((BK_WATCH_KINDS as readonly string[]).includes(item.kind) && on > item.date) return { error: `期限（${shortDay(item.date)}）を過ぎた日です。この届出は、この期限には間に合っていません。「今年は出さない」にしてください` };
+  }
+  return { status: action === 'undo' ? null : action, on: action === 'done' ? String(on) : null };
+}
+
+/** 個人事業の言い方にする（帳簿の区切りは、いつも 1 月から 12 月の「年」）。 */
+export const soleWords = (t: string): string => t.replaceAll('年度', '年').replaceAll('設立した', '開業した').replaceAll('会社だけ', '方だけ').replaceAll('要る会社なら', '要るなら');
+
+/** 期限の一覧を作る（過ぎて済んでいないものが先頭。ほかは日の順）。 */
+export function buildDeadlines(f: DeadlineFacts): DeadlineRow[] {
+  const year = bkFiscalYear(f.today.slice(0, 7), f.startMonth);
+  const { rows, push } = deadlineList(f);
+
+  for (const r of f.returns) push(r.kind, `${r.kind}:${r.to}`, r.due, f.sole ? `${r.to.slice(0, 4)} 年の分です。納める期限も同じ日です` : `${monthText(r.to)}に終わる年度の分です`, { marks: false, on: r.filed, ...(r.filed ? { state: 'done' as const } : {}) });
 
   // ---- 中間申告（今日のある年度の分だけ。次の年度の分は、いまの年度の税額が決まらないと分からない） ----
   const from = (p: PriorTax) => `（${PRIOR_SOURCES[p.source]}）`;
@@ -139,7 +188,7 @@ export function buildDeadlines(f: DeadlineFacts): DeadlineRow[] {
     const key = `corporate-interim:${year.to}`;
     const defense = year.from >= CORPORATE_INTERIM.defenseFrom ? ['この年度から、防衛特別法人税の中間申告も要ります'] : [];
     const common = ['半年分で仮の決算をして申告すると、額を減らせることがあります。その申告書は、まだ作れません'];
-    if (c.value === null) push('corporate-interim', key, bkMonthEnd(bkShiftMonth(year.from, 7)), '前の年度の法人税額が、帳簿にも申告の控えにもありません', { unsure: '前の年度の法人税額を入れると、要るかどうかが決まります。設立した年度なら、0 を入れてください', prior: 'corporate', notes: defense });
+    if (f.sole) { /* 所得税の予定納税は、事業主の期限（`sole-deadlines.ts`） */ } else if (c.value === null) push('corporate-interim', key, bkMonthEnd(bkShiftMonth(year.from, 7)), '前の年度の法人税額が、帳簿にも申告の控えにもありません', { unsure: '前の年度の法人税額を入れると、要るかどうかが決まります。設立した年度なら、0 を入れてください', prior: 'corporate', notes: defense });
     else {
       const i = corporateInterim(c.value, months, year.from);
       if (i) push('corporate-interim', key, i.on, `前の年度の法人税が ${yen(c.value)}だったためです${from(c)}`, { notes: [`法人税の目安は ${yen(i.amount)}です。地方法人税・住民税・事業税も、同じ日に納めます`, ...defense, ...common] });
@@ -148,7 +197,7 @@ export function buildDeadlines(f: DeadlineFacts): DeadlineRow[] {
       const food = year.to >= CONSUMPTION_INTERIM.foodFrom && year.from <= CONSUMPTION_INTERIM.foodTo ? ['食料品の税率が変わる期間の年度には、額の計算に特例があります。この目安には入っていません'] : [];
       if (s.value === null) push('consumption-interim', `consumption-interim:${year.to}:1`, bkMonthEnd(bkShiftMonth(year.from, 7)), '前の年度の消費税額が、帳簿にも申告の控えにもありません', { unsure: '前の年度の消費税額（国の分）を入れると、要るかどうかと回数が決まります。設立した年度なら、0 を入れてください。400 万円を超えていれば、もっと早い期限があります', prior: 'consumption' });
       else {
-        const list = consumptionInterims(s.value, months, year.from);
+        const list = consumptionInterims(s.value, months, year.from, f.sole);
         list.forEach((i, n) => push('consumption-interim', `consumption-interim:${year.to}:${n + 1}`, i.on, `前の年度の国の消費税が ${yen(s.value!)}だったためです${from(s)}。1 年に ${list.length} 回あります`, {
           few: list.length > 1, title: `${BK_DEADLINE_KINDS['consumption-interim']}${i.label ? `（${i.label}）` : ''}`,
           notes: [`納める額の目安は、地方消費税を入れて ${yen(i.amount)}です`, ...(f.consumptionExtended && list.length === 11 && n < 2 ? ['申告の期限を延ばしている会社は、初めの分の期限が、これより遅くなることがあります'] : []), ...food, ...common],
@@ -175,6 +224,8 @@ export function buildDeadlines(f: DeadlineFacts): DeadlineRow[] {
       const better = now && f.better?.kind === kind ? `今年と同じ売上と仕入なら、来年度の消費税が ${yen(-f.better.tax)}減る見込みです` : '';
       if (w || better || f.saved.get(`${kind}:${to}`)?.status) push(kind, `${kind}:${to}`, eveOfNextYear(to), better || w, { keepLate: !!w, notes: [kind === 'simple' ? '2 つ前の年度の課税売上高が 5,000 万円以下の会社だけです。選ぶと 2 年は続けます' : '選んでから 2 年たたないと、やめられません', '期限の日が休みの日でも、延びません'] });
     }
+    // ここから下は法人だけ。個人の青色申告の申請は、事業主の期限（`sole-deadlines.ts`）
+    if (f.sole) continue;
     const blue = watched('blue', to);
     if (blue || (now && f.blue === false) || f.saved.get(`blue:${to}`)?.status) push('blue', `blue:${to}`, eveOfNextYear(to), blue || '白色申告と答えているためです。青色申告にすると、赤字を 10 年繰り越せます', { keepLate: !!blue });
     const extend = watched('extend', to);
@@ -194,7 +245,8 @@ export function buildDeadlines(f: DeadlineFacts): DeadlineRow[] {
   }
   for (const m of f.measures) if (m.until) push('measure', `measure-${m.id}:${year.to}`, m.until, `「年度の見込み」で「使う」にしています。${m.untilText}`, { title: m.title, where: m.filing, marks: false });
 
-  return rows.sort((a, b) => Number(b.item.state === 'late') - Number(a.item.state === 'late') || a.item.by.localeCompare(b.item.by) || a.item.key.localeCompare(b.item.key));
+  if (f.sole) for (const { item: i } of rows) Object.assign(i, { title: soleWords(i.title), why: soleWords(i.why), miss: soleWords(i.miss), next: soleWords(i.next), unsure: soleWords(i.unsure), notes: i.notes.map(soleWords) });
+  return sortDeadlines(rows);
 }
 
 /**
@@ -210,5 +262,6 @@ export function stageOf(r: DeadlineRow, today: string): 1 | 2 | 3 | null {
   if (i.unsure) return i.left <= BK_DEADLINE_LIMITS.first ? 1 : null;
   if (!DEADLINE_RULES[i.kind].rolls && today >= prevOpenDay(addDays(i.by, -BK_DEADLINE_LIMITS.last))) return 3;
   if (i.left <= BK_DEADLINE_LIMITS.second) return 2;
-  return i.left <= BK_DEADLINE_LIMITS.first && !r.few ? 1 : null;
+  // 新しく働き始めた家族の届出は 2 か月以内だが、始めた日は帳簿から分からないので、見つけた日に 1 度知らせる
+  return i.kind === 'family' || (i.left <= BK_DEADLINE_LIMITS.first && !r.few) ? 1 : null;
 }

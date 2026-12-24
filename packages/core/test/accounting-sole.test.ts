@@ -195,11 +195,12 @@ test('年が替わると、前の年までの事業主貸と事業主借は元�
   assert.equal(t.debit, t.credit);
 });
 
-test('個人事業会計では、法人税の申告・見込み・期限の知らせを断る（決算と消費税の申告は使える）', async () => {
+test('個人事業会計では、法人税の申告と見込みを断る（決算・消費税の申告・期限は使える）', async () => {
   const s = setup();
   const me = who('acc');
-  for (const r of [await s.service.corporate.view(me), await s.service.outlook.view(me), await s.service.deadlines.view(me)]) assert.match(String((r as { error?: string }).error), /個人事業/);
+  for (const r of [await s.service.corporate.view(me), await s.service.outlook.view(me)]) assert.match(String((r as { error?: string }).error), /個人事業/);
   assert.ok(!('error' in await s.service.closing.view(me, '2026-12')), '決算は使える');
+  assert.ok(ok(await s.service.deadlines.view(me)).deadlines.items.every((i) => !['corporate-return', 'corporate-interim', 'officer', 'bonus', 'extend'].includes(i.kind)), '法人だけの期限は出ない');
   const o = ok(await s.service.overview(me));
   assert.deepEqual([o.form, o.fiscalStartMonth], ['sole', 1]);
   assert.equal((await s.service.roles(me))?.form, 'sole');

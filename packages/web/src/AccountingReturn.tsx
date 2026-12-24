@@ -42,6 +42,7 @@ function Consumption({ o, changeKey, onTab, sole }: { o: AccountingOverview; cha
   const t = v.total;
   return (
     <>
+      {sole && <AccountingDeadlines changeKey={`${changeKey}|${v.answers.filed?.on ?? ''}`} onTab={onTab} />}
       <YearBar v={v} onYear={(y) => { setFile(null); setYear(y); }} due={!v.exempt} />
       <ExpenseNoteText note={note} />
       {v.exempt ? <p>{sole ? '免税の事業者' : '免税の会社'}なので、消費税の申告は要りません。</p> : (

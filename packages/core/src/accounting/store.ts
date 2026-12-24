@@ -177,6 +177,15 @@ export interface AccountingStore extends TaxPageStore {
   getIncome(tenantId: string, viewer: string, ownerId: string, year: number): Promise<StoredIncome | null>;
   /** 確定申告の答えを残す。事業主か許された人でなければ、データベースが断る。 */
   saveIncome(tenantId: string, viewer: string, ownerId: string, year: number, d: StoredIncome): Promise<void>;
+  /**
+   * 事業主の期限に残したことと、知らせた段（第61.12節。確定申告の答えと同じ区画）。
+   *
+   * @param viewer 読む人。事業主か許された人でなければ、データベースが 1 行も返さず、書くのも断る。見回りは事業主として読む
+   */
+  listIncomeDeadlines(tenantId: string, viewer: string, ownerId: string): Promise<StoredDeadline[]>;
+  saveIncomeDeadline(tenantId: string, viewer: string, ownerId: string, key: string, data: BkDeadlineSaved): Promise<void>;
+  /** その段を知らせたことにする。同じ段か、後の段をもう知らせていれば `false` */
+  claimIncomeDeadline(tenantId: string, ownerId: string, key: string, stage: string): Promise<boolean>;
   /** 年度の見込みの、会社の答えと、知らせたもの（第58.21節） */
   getOutlook(tenantId: string, yearTo: string): Promise<{ answers: Partial<BkOutlookSaved>; notified: string[] } | null>;
   saveOutlook(tenantId: string, yearTo: string, answers: BkOutlookSaved, by: string): Promise<void>;
@@ -687,6 +696,30 @@ export class PostgresAccountingStore implements AccountingStore {
     });
   }
 
+  async listIncomeDeadlines(tenantId: string, viewer: string, ownerId: string): Promise<StoredDeadline[]> {
+    return this.tx(tenantId, async (q) => {
+      await q(`select set_config('app.user_id', $1, true)`, [viewer]);
+      return q<StoredDeadline & pg.QueryResultRow>('select key, data, notified from bk_income_deadlines where tenant_id = $1 and owner_user_id = $2 order by key', [tenantId, ownerId]);
+    });
+  }
+
+  async saveIncomeDeadline(tenantId: string, viewer: string, ownerId: string, key: string, data: BkDeadlineSaved): Promise<void> {
+    await this.tx(tenantId, async (q) => {
+      await q(`select set_config('app.user_id', $1, true)`, [viewer]);
+      await q(`insert into bk_income_deadlines (tenant_id, owner_user_id, key, data, updated_by) values ($1, $2, $3, $4, $5)
+        on conflict (tenant_id, owner_user_id, key) do update set data = $4, updated_by = $5, updated_at = now()`, [tenantId, ownerId, key, JSON.stringify(data), viewer]);
+    });
+  }
+
+  async claimIncomeDeadline(tenantId: string, ownerId: string, key: string, stage: string): Promise<boolean> {
+    return this.tx(tenantId, async (q) => {
+      await q(`select set_config('app.user_id', $1, true)`, [ownerId]);
+      return (await q(`insert into bk_income_deadlines (tenant_id, owner_user_id, key, notified, updated_by) values ($1, $2, $3, array[$4::text], 'system')
+        on conflict (tenant_id, owner_user_id, key) do update set notified = bk_income_deadlines.notified || $4::text
+        where not exists (select 1 from unnest(bk_income_deadlines.notified) x where x >= $4::text) returning key`, [tenantId, ownerId, key, stage])).length > 0;
+    });
+  }
+
   async getOutlook(tenantId: string, yearTo: string): Promise<{ answers: Partial<BkOutlookSaved>; notified: string[] } | null> {
     return (await this.q<{ answers: Partial<BkOutlookSaved>; notified: string[] }>(tenantId, 'select answers, notified from bk_outlooks where tenant_id = $1 and year_to = $2', [tenantId, yearTo]))[0] ?? null;
   }
@@ -947,6 +980,11 @@ export class MemoryAccountingStore implements AccountingStore {
   private mayIncome(t: string, viewer: string, ownerId: string): boolean { const o = this.owners.get(t); return viewer === ownerId || (o?.userId === ownerId && o.allowed.includes(viewer)); }
   async getIncome(t: string, viewer: string, ownerId: string, year: number) { return this.mayIncome(t, viewer, ownerId) ? structuredClone(this.incomes.get(`${t}|${ownerId}|${year}`) ?? null) : null; }
   async saveIncome(t: string, viewer: string, ownerId: string, year: number, d: StoredIncome) { if (!this.mayIncome(t, viewer, ownerId)) throw new Error('row-level security'); this.incomes.set(`${t}|${ownerId}|${year}`, structuredClone(d)); }
+  private readonly incomeDeadlines = new Map<string, Map<string, { data: Partial<BkDeadlineSaved>; notified: string[] }>>();
+  private ofOwner(t: string, ownerId: string) { const k = `${t}|${ownerId}`; const m = this.incomeDeadlines.get(k) ?? new Map<string, { data: Partial<BkDeadlineSaved>; notified: string[] }>(); this.incomeDeadlines.set(k, m); return m; }
+  async listIncomeDeadlines(t: string, viewer: string, ownerId: string) { return this.mayIncome(t, viewer, ownerId) ? structuredClone([...this.ofOwner(t, ownerId)].map(([key, x]) => ({ key, ...x }))) : []; }
+  async saveIncomeDeadline(t: string, viewer: string, ownerId: string, key: string, data: BkDeadlineSaved) { if (!this.mayIncome(t, viewer, ownerId)) throw new Error('row-level security'); const m = this.ofOwner(t, ownerId); m.set(key, { data: structuredClone(data), notified: m.get(key)?.notified ?? [] }); }
+  async claimIncomeDeadline(t: string, ownerId: string, key: string, stage: string) { const m = this.ofOwner(t, ownerId); const cur = m.get(key) ?? { data: {}, notified: [] }; if (cur.notified.some((x) => x >= stage)) return false; m.set(key, { ...cur, notified: [...cur.notified, stage] }); return true; }
   async getOutlook(t: string, yearTo: string) { return structuredClone(this.of(t).outlooks.get(yearTo) ?? null); }
   async saveOutlook(t: string, yearTo: string, answers: BkOutlookSaved) { const m = this.of(t).outlooks; m.set(yearTo, { answers: structuredClone(answers), notified: m.get(yearTo)?.notified ?? [] }); }
   async claimOutlook(t: string, yearTo: string, key: string) { const m = this.of(t).outlooks; const cur = m.get(yearTo) ?? { answers: {}, notified: [] }; if (cur.notified.includes(key)) return false; m.set(yearTo, { ...cur, notified: [...cur.notified, key] }); return true; }
