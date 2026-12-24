@@ -104,7 +104,16 @@ test('週ごとの数: メールの直しと外れを足し、頼んだ 100 件�
   assert.equal(p.thisWeek.total, 4);
   assert.equal(p.thisWeek.per100, 8);
   assert.equal(p.lastWeek?.total, 3);
-  assert.equal(correctionLine(p), '今週の秘書への直しは 4 回でした（頼んだ 100 件あたり 8 回。先週は 3 回）。');
+  assert.equal(correctionLine(p), '先週は 50 件の頼みごとに対して、やり直しや言い直しが 4 回ありました（前の週は 20 件で 3 回）。秘書が、あなたのやり方を覚えてきています。');
+});
+
+test('週次ブリーフの 1 行: 頼みごとの少ない週は比べない。増えた週は「覚えてきた」と言わない', () => {
+  const week = (requests: number, total: number) => ({ requests, total, byKind: {}, per100: null });
+  assert.equal(correctionLine({ thisWeek: week(2, 1), lastWeek: week(30, 5) }), null, '2 件で 1 回を「100 件あたり 50 回」と伝えてしまった');
+  assert.equal(correctionLine({ thisWeek: week(30, 1), lastWeek: week(3, 0) }), null);
+  assert.equal(correctionLine({ thisWeek: week(30, 1), lastWeek: null }), null);
+  assert.equal(correctionLine({ thisWeek: week(20, 3), lastWeek: week(40, 3) }), '先週は 20 件の頼みごとに対して、やり直しや言い直しが 3 回ありました（前の週は 40 件で 3 回）。');
+  assert.match(correctionLine({ thisWeek: week(12, 0), lastWeek: week(40, 3) })!, /12 件の頼みごとで、やり直しや言い直しはありませんでした/);
 });
 
 test('推論の答えが読めなければ、覚えない', () => {

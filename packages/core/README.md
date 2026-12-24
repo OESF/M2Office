@@ -277,7 +277,7 @@ src/secretary/   秘書。3 層の応答振り分け（層 1 は頼みの全体�
                  秘書に渡すいまの日時と曜日（clock.ts。文字の会話・音声・最初の画面の一言で同じ形。第10.3.1節）
 src/weather/     天気（気象庁の公開の予報）。区域の決め方と予報の読み取り（jma.ts。受付係も使う）、天気の番号と言葉（words.ts）、
                  ブリーフの場所のまとめ方（brief.ts。会社・自宅・出張先。第9.5.5.1.3節）、ツール weather.forecast（tools.ts）
-src/brief/       朝のブリーフの人ごとの中身（第9.5.5.1.1節）。秘書が最初の関心の分野を選ぶ・会話で直す（settings.ts）、ツール brief.settings
+src/brief/       朝のブリーフの人ごとの中身（第9.5.5.1.1節）。秘書が最初の関心の分野を選ぶ・会話で直す（settings.ts）、外した項目の道具を推論に渡さない（sections.ts）・リンク（links.ts）、ツール brief.settings
 src/memos/       秘書のメモと催促（第10.17節）。置き場（PostgreSQL とメモリ）、推論の答えの読み取り（時刻の直し・期限の前の知らせ。read.ts）、残す・並べる・直す・知らせる・90 日で消す（service.ts）、ツール memo.add・memo.list・memo.update。秘書の会話は secretary/memos.ts。
 src/exports/     画面の報告の書き出し（第52章）。報告の種類ごとの中身の組み立て（地図の情報を外す・「不明」を入れる）、書き出しの置き場（PostgreSQL とメモリ。移行 221）、サービス（既定の置き場・社外に届く置き場の確かめ・作り直しと手直しの見分け・Google の変換）、見た目（会社の見た目の主の色での配色・題名の帯つきの文書の HTML。`look.ts`。第52.3.1節）、報告の引き方、道具 `report.find`・`report.export`、付属の業務「報告の書き出し」
 src/extension-tables/ 宣言で作る拡張機能（第50章）。表と画面の宣言の読み取りと確かめ（declaration）、記録の置き場（PostgreSQL とメモリ。

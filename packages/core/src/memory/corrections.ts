@@ -259,10 +259,22 @@ export async function correctionProgress(
   return { thisWeek: of(cur) ?? { total: 0, byKind: {}, requests: 0, per100: null }, lastWeek: of(prev) };
 }
 
-/** 週次ブリーフに載せる 1 行（「今週の直しは 6 回でした（頼んだ 100 件あたり 4 回。先週は 7 回）」）。 */
-export function correctionLine(p: CorrectionProgress): string {
-  const per = p.thisWeek.per100 !== null ? `頼んだ 100 件あたり ${p.thisWeek.per100} 回` : '';
-  const last = p.lastWeek ? `先週は ${p.lastWeek.total} 回` : '';
-  const note = [per, last].filter(Boolean).join('。');
-  return `今週の秘書への直しは ${p.thisWeek.total} 回でした${note ? `（${note}）` : ''}。`;
+/** これより頼んだ数の少ない週は、直しの数を比べない。2 件頼んで 1 回直した週を「多い」とも「少ない」とも言えないため。 */
+const COMPARE_MIN_REQUESTS = 10;
+
+/**
+ * 週次ブリーフに載せる 1 行（「先週は 25 件の頼みごとのうち、やり直しや言い直しが 2 回ありました（前の週は 30 件で 6 回）。…」）。
+ *
+ * @param p **終わった週どうし**の数（`thisWeek` に先週、`lastWeek` にその前の週）。週次ブリーフは月曜の朝に届くので、始まったばかりの週を数えない
+ * @returns どちらかの週の頼みごとが少なく、比べても意味が無ければ `null`
+ */
+export function correctionLine(p: CorrectionProgress): string | null {
+  const { thisWeek: week, lastWeek: before } = p;
+  if (!before || week.requests < COMPARE_MIN_REQUESTS || before.requests < COMPARE_MIN_REQUESTS) return null;
+  const now = week.total === 0
+    ? `先週は ${week.requests} 件の頼みごとで、やり直しや言い直しはありませんでした`
+    : `先週は ${week.requests} 件の頼みごとに対して、やり直しや言い直しが ${week.total} 回ありました`;
+  // 頼んだ数が違うので、回数ではなく割合で比べる
+  const better = week.total / week.requests < before.total / before.requests;
+  return `${now}（前の週は ${before.requests} 件で ${before.total} 回）。${better ? '秘書が、あなたのやり方を覚えてきています。' : ''}`;
 }

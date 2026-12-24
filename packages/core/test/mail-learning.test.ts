@@ -102,11 +102,17 @@ test('ふるまいを数える: 「返事が要る」を返事せずに済みに
   const lessons = await store.lessons(o);
   assert.ok(lessons.some((l) => l.source === 'behavior' && l.target === 'read' && l.hits.length === 1), '返事が要らないことが多い、を 1 回数える');
   assert.deepEqual((await service.learningProgress(o, now)).thisWeek, { corrections: 0, misses: 1 });
-  // 週次ブリーフの 1 行は、秘書全体の直しの数（メールを含む。第11.13.7節）
-  const repo0 = { learningCounts: async () => [] };
-  const r = await learningProgress.invoke({}, { tenantId: T, userId: U, repo: repo0, mail: { store } } as unknown as ToolContext) as { available: boolean; line: string };
-  assert.equal(r.available, true);
-  assert.match(r.line, /今週の秘書への直しは 1 回/);
+  // 週次ブリーフの 1 行は、秘書全体の直しの数（メールを含む。第11.13.7節）。終わった先週とその前の週を比べ、今週の 1 回は数えない
+  const weekAgo = weekOf(new Date(now.getTime() - 7 * 86_400_000));
+  const before = weekOf(new Date(now.getTime() - 14 * 86_400_000));
+  await store.addWeek(o, weekAgo, { corrections: 1, misses: 1 });
+  await store.addWeek(o, before, { corrections: 5 });
+  const tell = (requests: number) => learningProgress.invoke({}, {
+    tenantId: T, userId: U, mail: { store },
+    repo: { learningCounts: async () => [{ week: weekAgo, kind: 'requests', count: requests }, { week: before, kind: 'requests', count: 20 }] },
+  } as unknown as ToolContext) as Promise<{ available: boolean; line?: string }>;
+  assert.match((await tell(25)).line!, /先週は 25 件の頼みごとに対して、やり直しや言い直しが 2 回ありました（前の週は 20 件で 5 回）/);
+  assert.equal((await tell(2)).available, false, '頼みごとが少ない週は載せない');
   assert.equal(weekOf(new Date('2026-11-10T03:00:00Z')), '2026-11-09', '週は日本時間の月曜日から');
 });
 

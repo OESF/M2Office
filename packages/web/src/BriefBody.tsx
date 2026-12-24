@@ -13,7 +13,7 @@ import { Icon, type IconName } from './nav.js';
 const ICONS: Record<BriefPartKind, IconName> = {
   memo: 'pin', notice: 'notifications', weather: 'sun', calendar: 'calendar', todo: 'tasks', mail: 'mail', approval: 'approvals',
   inventory: 'inventory', deadline: 'schedules', inquiry: 'phone', subsidy: 'doc', sales: 'sheet', customer: 'users', project: 'clipboard',
-  topic: 'research', news: 'book', event: 'place', contact: 'cards', web: 'report', other: 'briefing',
+  topic: 'research', news: 'book', event: 'place', contact: 'cards', web: 'report', learning: 'user', other: 'briefing',
 };
 
 /** 項目の数がこれより多いとき、上に項目へ飛ぶ並びを出す。 */

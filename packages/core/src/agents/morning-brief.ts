@@ -51,6 +51,7 @@ export const MORNING_BRIEF: AgentDefinition = {
       required: ['profile.read', 'brief.settings', 'notices.list'],
       instruction: [
         'profile.read（本人の自宅・勤務地・今日の日付）・brief.settings（関心の分野と外した項目）・notices.list（社内のお知らせ）を呼ぶ。',
+        '外した項目の道具は、この段に渡していない。**渡されていない道具は呼ばず、その項目については何も書かない**（「取得できなかった」とも書かない）。',
         'あわせて memo.list を引数なしで 1 回呼ぶ（本人のメモ。期限を過ぎたもの overdue と今日のもの today）。',
         '続けて、外した項目に入っていないものだけ呼ぶ: calendar.list（今日の予定。外した項目「予定」なら呼ばない）・tasks.list（「ToDo」）・mail.brief（「返事の要りそうなメール」。メールの画面の一覧から読む。ready が false のときだけ、代わりに gmail.unread を呼ぶ）・approvals.pending（「承認待ち」）。',
         'あわせて inventory.forecast を 1 回呼ぶ（在庫の足りなくなりそうなものと使用期限。available が false なら在庫管理を使っていない会社なので、何も書かない）。',

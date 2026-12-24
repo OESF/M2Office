@@ -109,7 +109,7 @@ export const mailBrief: Tool = {
 
 /**
  * 秘書の学びの進み具合（第11.13.7節「見せ方」。第9.5.1.1.2節のメールの数を含む）。週次ブリーフに 1 行で伝える
- * （「今週の秘書への直しは 6 回でした（頼んだ 100 件あたり 4 回。先週は 7 回）」）。
+ * （「先週は 25 件の頼みごとに対して、やり直しや言い直しが 2 回ありました（前の週は 30 件で 6 回）」）。終わった週どうしを比べる。
  *
  * @remarks 危険度 `read`。数だけを返し、直しの文やメールの中身は返さない
  */
@@ -117,15 +117,16 @@ export const learningProgress: Tool = {
   name: 'learning.progress',
   risk: 'read',
   activityLabel: '秘書の学びの進み具合を読んでいます',
-  helpText: '週次ブリーフに載せる、秘書への直しの回数（今週と先週・頼んだ 100 件あたり）を読みます',
-  description: '本人が秘書と業務を直した回数（会話での訂正・作り直しの頼み・差し戻し・取り次ぎの頼み直し・メール）を、今週と先週で返す。line はブリーフにそのまま載せる 1 行。まだ数が無ければ available が false',
+  helpText: '週次ブリーフに載せる、秘書にやり直しや言い直しを頼んだ回数（先週とその前の週）を読みます',
+  description: '本人が秘書と業務を直した回数（会話での訂正・作り直しの頼み・差し戻し・取り次ぎの頼み直し・メール）を、先週とその前の週で返す。line はブリーフにそのまま載せる文。頼みごとが少なく比べられなければ available が false',
   args: { properties: {} },
   async invoke(_args, ctx: ToolContext) {
-    const now = new Date();
-    const mailWeeks = ctx.mail ? await ctx.mail.store.weeks(principal(ctx), 2).catch(() => []) : [];
-    const p = await correctionProgress(ctx.repo, ctx.tenantId, ctx.userId, now, mailWeeks).catch(() => null);
-    if (!p || (p.thisWeek.total === 0 && p.thisWeek.requests === 0 && !p.lastWeek)) return { available: false, note: 'まだ数がありません' };
-    return { available: true, thisWeek: p.thisWeek, lastWeek: p.lastWeek, line: correctionLine(p) };
+    // 週次ブリーフは月曜の朝に届く。始まったばかりの今週ではなく、終わった先週とその前の週を比べる
+    const lastWeek = new Date(Date.now() - 7 * 86_400_000);
+    const mailWeeks = ctx.mail ? await ctx.mail.store.weeks(principal(ctx), 3).catch(() => []) : [];
+    const p = await correctionProgress(ctx.repo, ctx.tenantId, ctx.userId, lastWeek, mailWeeks).catch(() => null);
+    const line = p && correctionLine(p);
+    return line ? { available: true, line } : { available: false, note: '頼みごとが少なく、比べられません' };
   },
 };
 

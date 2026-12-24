@@ -7,9 +7,10 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Brief } from '@m2office/shared';
-import { api, describeError, type AgentSummary } from './api.js';
+import { api, describeError, type AgentSummary, type Me } from './api.js';
 import { Busy, ConnectPrompt } from './components.js';
 import { BriefBody } from './BriefBody.js';
+import { BriefItemsPanel } from './BriefItems.js';
 import { ExportButton } from './ExportButton.js';
 
 /** まとめている間、終わったかを見に行く間隔。 */
@@ -39,9 +40,10 @@ export function briefLabel(iso: string, weekly: boolean): string {
  *
  * @param agent 朝のブリーフか週次ブリーフの業務（定義の `category` が `briefing`）
  * @param initialRunId はじめに出すブリーフ（通知から開いたとき）。無ければいちばん新しいもの
+ * @param me 本人（使える業務の項目だけを「項目を選ぶ」に並べるため）
  * @param title 題名の中身（業務の名前と「？」）。横に「今すぐ受け取る」を並べる
  */
-export function BriefScreen({ agent, initialRunId, title }: { agent: AgentSummary; initialRunId?: string; title: ReactNode }) {
+export function BriefScreen({ agent, me, initialRunId, title }: { agent: AgentSummary; me: Me; initialRunId?: string; title: ReactNode }) {
   const weekly = agent.id === 'weekly-brief';
   const [items, setItems] = useState<Brief[] | null>(null);
   const [more, setMore] = useState(false);
@@ -50,6 +52,7 @@ export function BriefScreen({ agent, initialRunId, title }: { agent: AgentSummar
   const [bodies, setBodies] = useState<Map<string, Brief>>(new Map());
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [choosing, setChoosing] = useState(false);
   const [now, setNow] = useState(Date.now());
   const wasRunning = useRef(false);
 
@@ -131,8 +134,10 @@ export function BriefScreen({ agent, initialRunId, title }: { agent: AgentSummar
     <>
       <div className="briefs-head">
         <h1>{title}</h1>
+        <button className="btn ghost small" aria-expanded={choosing} onClick={() => setChoosing(!choosing)}>項目を選ぶ</button>
         <button className="btn ghost small" onClick={() => void receive()} disabled={busy || !!running || missing.length > 0}>今すぐ受け取る</button>
       </div>
+      {choosing && <BriefItemsPanel me={me} kind={weekly ? 'weekly' : 'morning'} onClose={() => setChoosing(false)} />}
       {missing.map((m) => <ConnectPrompt key={m.id} id={m.id} name={m.name} />)}
       {error && <p className="error">{error}</p>}
       {running && <p className="briefs-running"><Busy>まとめています{minutes > 0 ? `（${minutes} 分）` : ''}</Busy></p>}

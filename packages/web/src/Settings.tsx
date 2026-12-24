@@ -5,7 +5,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { AVATAR_PRESETS, effectiveAvatar, TEXT_SIZES, TEXT_SIZE_STANDARD, BRIEF_SECTIONS, WEEKLY_SECTIONS, VOICE_CHOICES, VOICE_STYLE_MAX, showsCaptions, DEFAULT_QUIET_HOURS, type AppBindingView, type BriefSettings, type UserSettings } from '@m2office/shared';
+import { AVATAR_PRESETS, effectiveAvatar, TEXT_SIZES, TEXT_SIZE_STANDARD, VOICE_CHOICES, VOICE_STYLE_MAX, showsCaptions, DEFAULT_QUIET_HOURS, type AppBindingView, type BriefSettings, type UserSettings } from '@m2office/shared';
 import {
   api, describeError, type MyConnectionView,
   type AgentSummary, type ConversationView, type Me, type MemoryView,
@@ -23,6 +23,7 @@ import { SortableList } from './Sortable.js';
 import { HelpTip, Markdown } from './help.js';
 import { profileSections } from './profile-sections.js';
 import { VoiceTest } from './VoiceTest.js';
+import { BriefItems, useBriefSave } from './BriefItems.js';
 import { openMailCategory } from './Mail.js';
 import { PAGE_SIZE, Pager, usePaged } from './Pager.js';
 
@@ -268,7 +269,7 @@ export function Settings({ me, agents, onChanged, section, photo, onPhoto }: {
         </div>
         <SaveButton value={s.secretary} saved={kept.secretary} run={() => save('secretary', s.secretary)} />
       </div>
-      <BriefCard brief={s.brief} onSaved={(brief) => setS({ ...s, brief })} />
+      <BriefCard brief={s.brief} me={me} onChange={(brief) => setS((cur) => cur && { ...cur, brief })} />
       </>
       )}
 
@@ -1289,31 +1290,18 @@ function CardsGoogleAuto() {
 }
 
 /**
- * ブリーフ（朝・週）の中身（仕様書 第6.5.3.1節・第9.5.5.1.1節）。秘書が覚えた関心の分野と、朝と週それぞれで外した項目を見せる。
+ * ブリーフ（朝・週次）の中身（仕様書 第6.5.3.1節・第9.5.5.1.1節）。関心の分野と、朝と週次それぞれに載せる項目。
  *
  * @remarks
- * **足すのは秘書への会話で行う。** ここでは消す・戻すだけにする（人に一覧を作らせない。ADR-0028）。
+ * **分野を足すのは秘書への会話で行う。** 調べる言葉を人に作らせない（ADR-0028）。項目は人によって要る・要らないが違うので、印で選べる（ADR-0214）。
  * 押したらすぐ保存する。説明の文は常に出さない（原則 u11）。
  */
-function BriefCard({ brief, onSaved }: { brief: BriefSettings; onSaved: (b: BriefSettings) => void }) {
-  const [error, setError] = useState<string | null>(null);
-  const save = async (next: BriefSettings) => {
-    setError(null);
-    try {
-      await api.saveMySettings('brief', next);
-      onSaved(next);
-    } catch (e) {
-      setError(describeError(e, '保存できませんでした'));
-    }
-  };
-  const label = (id: string) => BRIEF_SECTIONS.find((x) => x.id === id)?.label ?? id;
-  const weeklyLabel = (id: string) => WEEKLY_SECTIONS.find((x) => x.id === id)?.label ?? id;
-  const weeklyOmit = brief.weeklyOmit ?? [];
+function BriefCard({ brief, me, onChange }: { brief: BriefSettings; me: Me; onChange: (b: BriefSettings) => void }) {
+  const { save, error, saved } = useBriefSave(brief, onChange);
   return (
     <div className="card">
-      <h3>ブリーフ（朝・週）</h3>
-      {error && <p className="error">{error}</p>}
-      <h4>関心の分野</h4>
+      <h3>ブリーフ（朝・週次）</h3>
+      <h4 className="brief-topics-head">関心の分野</h4>
       {brief.topics.length === 0
         ? <p className="muted small">一般のニュースだけをお伝えしています</p>
         : (
@@ -1323,35 +1311,14 @@ function BriefCard({ brief, onSaved }: { brief: BriefSettings; onSaved: (b: Brie
                 <strong>{t.label}</strong>
                 <span className="muted small">{t.query}</span>
                 <button className="btn ghost small" type="button" title={`「${t.label}」を外す`}
-                  onClick={() => void save({ ...brief, topics: brief.topics.filter((x) => x.label !== t.label) })}>外す</button>
+                  onClick={() => save((b) => ({ ...b, topics: b.topics.filter((x) => x.label !== t.label) }))}>外す</button>
               </li>
             ))}
           </ul>
         )}
-      {brief.omit.length > 0 && <>
-        <h4>朝のブリーフで外した項目</h4>
-        <ul className="brief-list">
-          {brief.omit.map((id) => (
-            <li key={id} className="row">
-              <span className="grow">{label(id)}</span>
-              <button className="btn ghost small" type="button"
-                onClick={() => void save({ ...brief, omit: brief.omit.filter((x) => x !== id) })}>戻す</button>
-            </li>
-          ))}
-        </ul>
-      </>}
-      {weeklyOmit.length > 0 && <>
-        <h4>週のブリーフで外した項目</h4>
-        <ul className="brief-list">
-          {weeklyOmit.map((id) => (
-            <li key={id} className="row">
-              <span className="grow">{weeklyLabel(id)}</span>
-              <button className="btn ghost small" type="button"
-                onClick={() => void save({ ...brief, weeklyOmit: weeklyOmit.filter((x) => x !== id) })}>戻す</button>
-            </li>
-          ))}
-        </ul>
-      </>}
+      <BriefItems brief={brief} me={me} save={save} />
+      {error && <p className="error">{error}</p>}
+      {saved && !error && <p className="muted small" role="status">保存しました。次のブリーフから変わります</p>}
     </div>
   );
 }

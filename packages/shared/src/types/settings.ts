@@ -699,32 +699,68 @@ export function stepTextSize(from: TextSize, dir: 1 | -1): TextSize {
   return TEXT_SIZES[next]!.id;
 }
 
-/** 朝のブリーフで外せる項目（仕様書 第9.5.5.1.1節）。社内のお知らせは外せない。 */
-export type BriefSection = 'weather' | 'news' | 'topics' | 'schedule' | 'tasks' | 'mail' | 'approvals';
+/**
+ * 項目を使える人を決める、業務の名前（`/v1/me` の項目と同じ名前）。使えない人の設定の画面には、その項目を並べない。
+ */
+export type BriefNeed = 'inventory' | 'hr' | 'accounting' | 'inquiries' | 'subsidies' | 'salesDocs' | 'crm' | 'projects' | 'cards' | 'webReview';
 
-/** 外せる項目と、その呼び方。秘書の答えと個人設定に使う。 */
-export const BRIEF_SECTIONS: { id: BriefSection; label: string }[] = [
+/** ブリーフの、選べる項目 1 つ。 */
+export interface BriefSectionDef<Id extends string> {
+  id: Id;
+  /** 呼び方。設定の画面・秘書の答え・推論への指示で同じものを使う。 */
+  label: string;
+  /** その業務を使える人だけに関わる項目なら、業務の名前。 */
+  needs?: BriefNeed;
+}
+
+/** 朝のブリーフで外せる項目（仕様書 第9.5.5.1.1節）。社内のお知らせは外せない。 */
+export type BriefSection =
+  | 'memo' | 'weather' | 'schedule' | 'tasks' | 'mail' | 'approvals' | 'inventory' | 'labor' | 'tax' | 'inquiries'
+  | 'subsidies' | 'sales' | 'customers' | 'projects' | 'topics' | 'news';
+
+/** 外せる項目と、その呼び方。**この並びが、朝のブリーフの項目の順になる**（第9.5.5.1.5節）。 */
+export const BRIEF_SECTIONS: readonly BriefSectionDef<BriefSection>[] = [
+  { id: 'memo', label: '今日のメモ' },
   { id: 'weather', label: '天気' },
-  { id: 'news', label: '一般のニュース' },
-  { id: 'topics', label: '関心の分野' },
   { id: 'schedule', label: '予定' },
   { id: 'tasks', label: 'ToDo' },
   { id: 'mail', label: '返事の要りそうなメール' },
   { id: 'approvals', label: '承認待ち' },
+  { id: 'inventory', label: '在庫', needs: 'inventory' },
+  { id: 'labor', label: '労務の期限', needs: 'hr' },
+  { id: 'tax', label: '税の申告と届出の期限', needs: 'accounting' },
+  { id: 'inquiries', label: '問い合わせ', needs: 'inquiries' },
+  { id: 'subsidies', label: '補助金・助成金の締め切り', needs: 'subsidies' },
+  { id: 'sales', label: '受注と請求書', needs: 'salesDocs' },
+  { id: 'customers', label: 'お客様のフォロー', needs: 'crm' },
+  { id: 'projects', label: 'プロジェクトの作業', needs: 'projects' },
+  { id: 'topics', label: '関心の分野' },
+  { id: 'news', label: '一般のニュース' },
 ];
 
 /** 週次ブリーフで外せる項目（仕様書 第9.5.5.1.1節・第9.5.5節、ADR-0048）。社内のお知らせは外せない。 */
-export type WeeklySection = 'weather' | 'topics' | 'events' | 'schedule' | 'tasks' | 'mail' | 'approvals';
+export type WeeklySection = Exclude<BriefSection, 'memo' | 'news'> | 'events' | 'contacts' | 'web' | 'learning';
 
-/** 週次ブリーフで外せる項目と、その呼び方。 */
-export const WEEKLY_SECTIONS: { id: WeeklySection; label: string }[] = [
+/** 週次ブリーフで外せる項目と、その呼び方。**この並びが、週次ブリーフの項目の順になる**。 */
+export const WEEKLY_SECTIONS: readonly BriefSectionDef<WeeklySection>[] = [
+  { id: 'schedule', label: '予定' },
+  { id: 'tasks', label: 'ToDo' },
+  { id: 'projects', label: 'プロジェクトの作業', needs: 'projects' },
+  { id: 'mail', label: '返事の要りそうなメール' },
+  { id: 'approvals', label: '承認待ち' },
+  { id: 'inquiries', label: '問い合わせ', needs: 'inquiries' },
+  { id: 'sales', label: '受注と請求書', needs: 'salesDocs' },
+  { id: 'customers', label: 'お客様のフォロー', needs: 'crm' },
+  { id: 'inventory', label: '在庫', needs: 'inventory' },
+  { id: 'labor', label: '労務の期限', needs: 'hr' },
+  { id: 'tax', label: '税の申告と届出の期限', needs: 'accounting' },
+  { id: 'subsidies', label: '補助金・助成金の締め切り', needs: 'subsidies' },
   { id: 'weather', label: '天気予報' },
   { id: 'topics', label: '関心の分野' },
   { id: 'events', label: 'イベント' },
-  { id: 'schedule', label: '予定' },
-  { id: 'tasks', label: 'ToDo' },
-  { id: 'mail', label: '返事の要りそうなメール' },
-  { id: 'approvals', label: '承認待ち' },
+  { id: 'contacts', label: '名刺が新しくなった人', needs: 'cards' },
+  { id: 'web', label: 'Web の便り', needs: 'webReview' },
+  { id: 'learning', label: '秘書の学び' },
 ];
 
 /** 関心の分野 1 つ（仕様書 第9.5.5.1.1節）。 */

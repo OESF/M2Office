@@ -22,7 +22,7 @@ import { voiceWords } from '../secretary/voice-words.js';
 import { randomUUID } from 'node:crypto';
 import {
   alwaysRequiresApproval, canDecide, canUseAgent, writeInternalNeedsApproval,
-  tidyBrief, type AutomationPolicy, type TenantSettings, type WritingStyle,
+  briefKindOf, omittedSections, tidyBrief, type AutomationPolicy, type TenantSettings, type WritingStyle,
   type AgentDefinition, type AgentStep, type ApprovalStep, type Approval, type Job, type Run,
   type RunStep, type Step, type ContactScope, type InventorySettings, type WebColumnSettings, type InquirySettings, type CompetitorSettings, type AnnouncementSettings, type WebReviewSettings, type ContractSettings, type SalesDocsSettings, type TaxRateEntry, type SubsidySettings, type DecisionSettings, type MemberSettings, type PrintDesignSettings, type LibrarySettings, type ReservationSettings, type SiteUpdatesSettings,
 } from '@m2office/shared';
@@ -103,6 +103,7 @@ import type { WebReviewService } from '../web-review/service.js';
 import type { LaborCalendar } from '../hr/calendar-service.js';
 import { answerOfSteps } from '../memory/work.js';
 import { BRIEF_LINK_NOTE, collectLinks, restoreLinks, shortenLinks } from '../brief/links.js';
+import { briefStepTools } from '../brief/sections.js';
 import { substituteArguments } from '../extensions/skill.js';
 import { AI_NOT_CONFIGURED_MESSAGE, aiAvailable } from '../llm/unconfigured.js';
 import { GoogleQuestionError, type GoogleQuestion } from '../google/agent/errors.js';
@@ -1429,7 +1430,10 @@ export class RunEngine {
 
     try {
       // 段がツールを宣言していれば、その段ではそれだけを使わせる（仕様書 第9.2.7節）
-      const stepTools = step.tools ?? def.tools;
+      // ブリーフは、本人が外した項目の道具を渡さず、書き上がった文からもその項目を除く（第9.5.5.1.1節、ADR-0214）
+      const briefing = def.category === 'briefing';
+      const briefPrefs = briefing ? (await repo.getUserSettings(run.tenantId, requestedBy)).brief : undefined;
+      const stepTools = briefing ? briefStepTools(def.id, step.id, step.tools ?? def.tools, briefPrefs) : step.tools ?? def.tools;
       // 承認の直後でない段（組み立てを除く）では、社外への送信とお金のツールを推論に見せない。呼んでも止めるだけで、
       // 推論が「エラーが発生しました」と書き、その文が承認の画面に出てしまう（2026-09-27 に Slack への投稿で確認）
       const allowed = registry.allowed(stepTools);
@@ -1458,7 +1462,6 @@ export class RunEngine {
       // スキルの業務は、指示の $ARGUMENTS・$名前 を入力で置き換える（スキルと同じ。仕様書 第12.12.2節）
       const shown = def.skill ? { ...step, instruction: substituteArguments(step.instruction, input, def.skill.arguments) } : step;
       // ブリーフは、道具が返した行き先だけをリンクにする。長い行き先は印にして推論に渡し、書き上がった文で元に戻す（第9.5.5.1.4節、ADR-0213）
-      const briefing = def.category === 'briefing';
       const known = briefing ? collectLinks(previous.map((s) => s.output)) : new Set<string>();
       const seen = briefing ? previous.map((s) => ({ ...s, output: shortenLinks(s.output, known) })) : previous;
       const prompt = buildStepPrompt(shown, input, seen) + (briefing ? BRIEF_LINK_NOTE : '') + (mode === 'plan' ? PLAN_NOTE : '') + (held > 0 ? AFTER_APPROVAL_NOTE : '');
@@ -1723,8 +1726,11 @@ export class RunEngine {
 
       if (briefing) {
         text = restoreLinks(text, new Set([...known, ...collectLinks(toolResults)]), step.instruction);
-        // 届ける文は、見出しの印をそろえる（第9.5.5.1.5節）
-        if (def.steps.at(-1)?.id === step.id) text = tidyBrief(text);
+        // 届ける文は、見出しの印と項目の順をそろえ、本人が外した項目を除く（第9.5.5.1.5節）
+        if (def.steps.at(-1)?.id === step.id) {
+          const kind = briefKindOf(def.id);
+          text = tidyBrief(text, kind, kind ? omittedSections(briefPrefs, kind) : []);
+        }
       }
 
       // 呼び出しの記録は段の出力に残す。利用者の画面には出さず、管理者の画面の実行の詳細で見る（第49.7節。第 0.606.2 版）

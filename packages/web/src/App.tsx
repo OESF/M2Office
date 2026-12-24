@@ -889,7 +889,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
           )}
           {view.kind === 'agent' && view.agent.category === 'briefing' && (
             // ブリーフは直近の本文と過去の一覧を出す（仕様書 第9.5.5.1.2節）
-            <BriefScreen key={view.agent.id} agent={view.agent} initialRunId={view.briefRunId} title={<>
+            <BriefScreen key={view.agent.id} me={me} agent={view.agent} initialRunId={view.briefRunId} title={<>
                 {view.agent.name}{' '}
                 <AgentHelpTip
                   agentId={view.agent.id}

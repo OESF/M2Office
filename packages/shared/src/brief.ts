@@ -5,10 +5,12 @@
  * 決まった見出しの名前の行を見つけて `##` を付ける。前に届いたブリーフも、同じやり方で分けて出せる。
  */
 
+import { BRIEF_SECTIONS, WEEKLY_SECTIONS, type BriefSection, type BriefSettings, type WeeklySection } from './types/settings.js';
+
 /** 項目の種類。画面のアイコンを決める。 */
 export type BriefPartKind =
   | 'memo' | 'notice' | 'weather' | 'calendar' | 'todo' | 'mail' | 'approval' | 'inventory' | 'deadline' | 'inquiry'
-  | 'subsidy' | 'sales' | 'customer' | 'project' | 'topic' | 'news' | 'event' | 'contact' | 'web' | 'other';
+  | 'subsidy' | 'sales' | 'customer' | 'project' | 'topic' | 'news' | 'event' | 'contact' | 'web' | 'learning' | 'other';
 
 /** ブリーフの項目 1 つ。 */
 export interface BriefPart {
@@ -23,7 +25,7 @@ const KINDS: readonly [RegExp, BriefPartKind][] = [
   [/承認/, 'approval'], [/メモ/, 'memo'], [/お知らせ/, 'notice'], [/天気/, 'weather'], [/在庫/, 'inventory'],
   [/労務|申告|届出/, 'deadline'], [/問い合わせ/, 'inquiry'], [/補助金|助成金/, 'subsidy'], [/受注|請求/, 'sales'], [/フォロー/, 'customer'],
   [/プロジェクト/, 'project'], [/メール/, 'mail'], [/分野/, 'topic'], [/ニュース/, 'news'], [/イベント/, 'event'],
-  [/名刺/, 'contact'], [/ToDo|期限/i, 'todo'], [/予定/, 'calendar'], [/Web/i, 'web'],
+  [/名刺/, 'contact'], [/ToDo|期限/i, 'todo'], [/予定/, 'calendar'], [/Web/i, 'web'], [/秘書の学び/, 'learning'],
 ];
 
 /** 見出しの印が無くても見出しとみなす行。朝と週のブリーフの見出しの名前（前の版の言い方を含む）。 */
@@ -31,8 +33,11 @@ const KNOWN: ReadonlySet<string> = new Set([
   '今日のメモ', '社内のお知らせ', '天気', '今日の天気', '今日の予定', 'ToDo', '今日のToDo', '今日が期限のToDo', '今日が期限のToDoと期限切れ',
   '返事の要りそうなメール', '承認待ち', '在庫', '労務の期限', '税の申告と届出の期限', '問い合わせ', '補助金・助成金', '補助金・助成金の締め切り',
   '受注と請求書', 'お客様のフォロー', 'プロジェクトの作業', '関心の分野', '主なニュース', 'ひとこと',
-  '今週の予定', '今週の期限', '今週の天気予報', '関心の分野の先週の動き', '今週のイベント', '承認待ちとメール', '名刺が新しくなった人', 'Webの便り',
+  '今週の予定', '今週の期限', '今週の天気予報', '関心の分野の先週の動き', '今週のイベント', '承認待ちとメール', '名刺が新しくなった人', 'Webの便り', '秘書の学び',
 ]);
+
+/** 決まった見出しの名前か。件数などの添え書き（「返事の要りそうなメール（3 件）」）を除いて比べる。 */
+const isKnown = (title: string): boolean => KNOWN.has(title.replace(/（[^（）]*）$/, '').replace(/\s/g, ''));
 
 /** `#` か `##` で始まる見出しの行か。 */
 const HASHED = /^#{1,2}\s+\S/;
@@ -47,8 +52,7 @@ function headingOf(line: string, marked: boolean): string | null {
   const bare = t.replace(/^#{1,6}\s+/, '').replace(/^\*\*(.+)\*\*$/, '$1').replace(/^\d{1,2}(-\d){0,2}\.\s+/, '').replace(/[:：]$/, '').trim();
   if (HASHED.test(t)) return bare;
   if (marked) return null;
-  // 件数などの添え書き（「返事の要りそうなメール（3 件）」）を除いて比べる
-  return bare.length <= 40 && KNOWN.has(bare.replace(/（[^（）]*）$/, '').replace(/\s/g, '')) ? bare : null;
+  return bare.length <= 40 && isKnown(bare) ? bare : null;
 }
 
 /**
@@ -71,10 +75,57 @@ export function briefParts(body: string): { lead: string; parts: BriefPart[] } {
   return { lead: lead.join('\n').trim(), parts: parts.map((s) => ({ kind: s.kind, title: s.title, body: s.lines.join('\n').trim() })) };
 }
 
-/** 見出しの印をそろえた本文（通知・秘書の答え・書き出しでも、見出しが見出しとして出るように）。 */
-export function tidyBrief(body: string): string {
+/** 種類から、選べる項目を決める。労務と税の期限は種類が同じなので、名前で分ける。 */
+const SECTION_OF: Partial<Record<BriefPartKind, BriefSection | WeeklySection>> = {
+  memo: 'memo', weather: 'weather', calendar: 'schedule', todo: 'tasks', mail: 'mail', approval: 'approvals', inventory: 'inventory',
+  inquiry: 'inquiries', subsidy: 'subsidies', sales: 'sales', customer: 'customers', project: 'projects', topic: 'topics', news: 'news',
+  event: 'events', contact: 'contacts', web: 'web', learning: 'learning',
+};
+
+/**
+ * 項目が、選べる項目のどれに当たるか。
+ *
+ * @returns 決まった見出しの名前でなければ `null`（推論が付けた別の名前の項目を、取り違えて外さないため）
+ */
+export function briefSectionOf(part: Pick<BriefPart, 'kind' | 'title'>): BriefSection | WeeklySection | null {
+  if (!isKnown(part.title) || part.title.includes('承認待ちとメール')) return null;
+  if (part.kind === 'deadline') return part.title.includes('労務') ? 'labor' : 'tax';
+  return SECTION_OF[part.kind] ?? null;
+}
+
+/** ブリーフの業務の ID から、朝か週かを決める。どちらでもなければ `null`。 */
+export const briefKindOf = (agentId: string): 'morning' | 'weekly' | null =>
+  agentId === 'morning-brief' ? 'morning' : agentId === 'weekly-brief' ? 'weekly' : null;
+
+/** 本人が、そのブリーフから外した項目。 */
+export const omittedSections = (brief: Partial<Pick<BriefSettings, 'omit' | 'weeklyOmit'>> | undefined, kind: 'morning' | 'weekly'): readonly (BriefSection | WeeklySection)[] =>
+  (kind === 'weekly' ? brief?.weeklyOmit : brief?.omit) ?? [];
+
+/**
+ * 届ける本文を整える。見出しの印をそろえ（通知・秘書の答え・書き出しでも、見出しが見出しとして出るように）、
+ * 項目を決まった順に並べ、本人が外した項目を除く。
+ *
+ * @param kind 朝か週か。省くと、並べ替えも除くこともしない
+ * @remarks 順番と外した項目を推論に任せると、日によって変わったり、残ったりする
+ */
+export function tidyBrief(body: string, kind: 'morning' | 'weekly' | null = null, omit: readonly string[] = []): string {
   const { lead, parts } = briefParts(body);
-  return [lead, ...parts.map((s) => `## ${s.title}\n\n${s.body}`.trim())].filter(Boolean).join('\n\n');
+  let kept = parts;
+  if (kind) {
+    const order: string[] = (kind === 'weekly' ? WEEKLY_SECTIONS : BRIEF_SECTIONS).map((s) => s.id);
+    // お知らせは、週次では先頭、朝では今日のメモの次
+    order.splice(kind === 'weekly' ? 0 : 1, 0, 'notice');
+    let last = -1;
+    const ranked = parts.map((p) => {
+      const id = p.title === 'ひとこと' ? 'last' : p.kind === 'notice' && isKnown(p.title) ? 'notice' : briefSectionOf(p);
+      const at = id === 'last' ? order.length : id ? order.indexOf(id) : -1;
+      // 決まった名前でない項目は、すぐ前の項目に付いたまま動かす
+      if (at >= 0) last = at;
+      return { p, id, at: at >= 0 ? at : last };
+    });
+    kept = ranked.filter((r) => !r.id || !omit.includes(r.id)).sort((a, b) => a.at - b.at).map((r) => r.p);
+  }
+  return [lead, ...kept.map((s) => `## ${s.title}\n\n${s.body}`.trim())].filter(Boolean).join('\n\n');
 }
 
 /** ラベルの急ぎ具合。`late` は過ぎたもの、`soon` は今日・明日や残りの少ないもの、`plain` はそのほか。 */

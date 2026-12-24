@@ -1710,10 +1710,24 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .recorder-level > span { display: block; height: 100%; background: var(--accent); transition: width .1s linear; }
 @media (prefers-reduced-motion: reduce) { .recorder-dot.on { animation: none; } .recorder-level > span { transition: none; } }
 
-/* 個人設定の朝のブリーフ（仕様書 第6.5.3.1節）。行ごとに名前・調べる言葉・外すボタン */
+/* 個人設定のブリーフ（仕様書 第6.5.3.1節）。分野は行ごとに名前・調べる言葉・外すボタン。載せる項目は、朝と週次を並べた表 */
 .brief-list { list-style: none; margin: 0; padding: 0; }
 .brief-list li { margin-top: calc(4px * var(--space-scale)); }
-.brief-list li .muted, .brief-list li .grow { flex: 1; }
+.brief-list li .muted { flex: 1; }
+.brief-items-table { border-collapse: collapse; margin-top: calc(14px * var(--space-scale)); }
+.brief-items-table th, .brief-items-table td { padding: calc(5px * var(--space-scale)) calc(10px * var(--space-scale)); border-bottom: 1px solid var(--line); text-align: center; font-weight: 400; }
+.brief-items-table thead th { font-weight: 600; font-size: calc(13px * var(--font-scale)); }
+.brief-items-table th:first-child { text-align: left; padding-left: 0; }
+.brief-items-table td { min-width: 4em; }
+.brief-items-table input, .brief-items input { width: 17px; height: 17px; margin: 0; flex: none; cursor: pointer; }
+/* ブリーフの画面の「項目を選ぶ」 */
+.brief-items { display: grid; grid-template-columns: repeat(auto-fill, minmax(13em, 1fr)); gap: calc(8px * var(--space-scale)) calc(14px * var(--space-scale)); }
+.brief-items label { display: flex; align-items: center; gap: calc(7px * var(--space-scale)); color: var(--ink); font-size: calc(14px * var(--font-scale)); cursor: pointer; }
+.brief-items-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: calc(10px * var(--space-scale)); }
+.brief-items-head h2 { margin: 0; font-size: calc(15px * var(--font-scale)); }
+.brief-items-panel { margin-top: calc(10px * var(--space-scale)); }
+.brief-items + p, .brief-items-table + p { margin: calc(12px * var(--space-scale)) 0 0; }
+.brief-topics-head { margin: calc(12px * var(--space-scale)) 0 calc(6px * var(--space-scale)); font-size: calc(13px * var(--font-scale)); }
 
 /* デバッグモード（仕様書 第20.4.1節「デバッグモード」）。どの画面でも上の帯の真ん中に赤い印を重ね、押すと右から記録を開く */
 .debug-badge {
