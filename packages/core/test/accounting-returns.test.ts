@@ -6,11 +6,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
-import { DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, bkShiftMonth } from '@m2office/shared';
+import { DEFAULT_CT_REFUND, DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, bkShiftMonth } from '@m2office/shared';
 import { AccountingService, MemoryAccountingStore, PostgresAccountingStore, type AccountingStore, type Repository } from '../src/index.js';
 import { TAX_OFFICES } from '../src/accounting/law/tax-offices.js';
 import { consumptionFromBooks, returnDue, splitInterim } from '../src/accounting/returns/books.js';
 import { ZERO, consumptionReturn, twentyPercent, type CtInput } from '../src/accounting/returns/consumption.js';
+import { costRows, refundForm } from '../src/accounting/returns/refund.js';
+import { waitEtax } from '../src/accounting/returns/service.js';
+import { buildXtx } from '../src/accounting/returns/xtx.js';
 import { dbTest } from './db.js';
 
 const p = (a: number, b: number, y = 0) => ({ y, a, b });
@@ -232,10 +235,117 @@ test('申告: 2027 年 4 月からの年度は、新しい様式で計算して�
   // 国: 780,000 + 食料品 2,138,000×0.78% = 16,676。控除: 313,560 + 登録の無い 110,000×7.8/110×70% = 5,460 → 477,656。地方 134,707
   assert.deepEqual([v.to, v.stop, v.todo, v.total], [to, '', [], { national: 477_600, local: 134_700, sum: 612_300 }]);
   assert.equal(ok(await c.service.closing.view(c.me)).closing.consumption.due, 612_300, '決算の計上も同じ額');
-  assert.match(v.noFile, /5 月 24 日/);
+  assert.match(v.noFile, /確定した仕様/, '受付が始まっても、確定した仕様と見比べるまでは渡さない');
   const no = await c.service.returns.download(c.me, to, 'xtx');
   assert.ok('error' in no && no.error === v.noFile);
   assert.equal(new TextDecoder().decode(ok(await c.service.returns.download(c.me, to, 'pdf')).bytes.slice(0, 5)), '%PDF-');
+});
+
+test('新しい様式の e-Tax のデータ: 0.78% の欄と新しい番号で書き、受付と仕様の確かめの両方がそろうまで渡さない', () => {
+  assert.match(waitEtax('2027-05-23', '2027-05-20'), /5 月 24 日/);
+  assert.match(waitEtax('2027-05-24', ''), /確定した仕様/);
+  assert.equal(waitEtax('2027-05-24', '2027-05-20'), '');
+  assert.match(waitEtax('2027-06-01'), /確定した仕様/, '下書きのままなら、日が来ても渡さない');
+  const blank: CtInput = { rule: 'general', food: true, sales: ZERO, returns: ZERO, badDebts: ZERO, exportSales: 0, exemptSales: 0, purchases: ZERO, purchaseReturns: ZERO, transitional: [], kinds: [], interim: { national: 0, local: 0 }, baseSales: 20_000_000 };
+  const filer = { ...FILER, refund: null, nameKana: '', representativeKana: '' } as never;
+  const write = (i: CtInput, shop?: string) => buildXtx({ rule: i.rule, filer, officeName: '麹町', from: '2027-04-01', to: '2028-03-31', today: '2028-05-20', boxes: consumptionReturn(i).boxes, refund: false, food: i.food ?? false, ...(shop === undefined ? {} : { shop }) });
+  const has = (xml: string, list: string[]) => { for (const x of list) assert.ok(xml.includes(x), x); };
+  const g: CtInput = { ...blank, sales: p(0, 11_000_000, 20_200_000), purchases: p(0, 1_100_000, 5_050_000) };
+  has(write(g), ['<RSH0020 VR="27.0.0"', '<SHA010 VR="12.0"', '<SHB017 VR="3.0"', '<SHB033 VR="3.0"', '<AAI00023 IDREF="NOZEISHA_ZIP"/><AAI00030 ', '<AAN00013 IDREF="NOZEISHA_ZIP"/><AAN00010 ',
+    '<AAQ00035>20000000</AAQ00035><AAQ00040>0</AAQ00040><AAQ00050>10000000</AAQ00050><AAQ00060>30000000</AAQ00060>', '<AAS00000>936000</AAS00000>', '<AAT00035>156000</AAT00035>', '<DSB00005>20000000</DSB00005><DSB00010>0</DSB00010>', '<DTE00055>39000</DTE00055>']);
+  // 個人も帳票の版は同じになる
+  has(write(g, '架空商店'), ['<RSH0010 VR="27.0.0"', '<SHA010 VR="12.0"', '<AAI00070 IDREF="NOZEISHA_YAGO"/>']);
+  const old = write({ ...g, food: false, sales: p(0, 11_000_000), purchases: p(0, 1_100_000) });
+  assert.ok(!/AAQ00035|AAI00023|DSB00005|VR="27/.test(old), 'いまの様式には、新しい欄を書かない');
+  // 簡易課税: 1 種類の事業だけなら、第一表の事業区分ごとの売上から食料品を除く（第58.30.4節）
+  const s = (b: number, y: number): CtInput => ({ ...blank, rule: 'simple', sales: p(0, b, y), kinds: [{ kind: 2, sales: p(0, b, y), returns: ZERO }] });
+  has(write(s(3_300_000, 10_100_000)), ['<SHA020 VR="11.0"', '<SHB047 VR="2.0"', '<SHB067 VR="2.0"', '<ABI00170>13000000</ABI00170>', '<ABL00070>3000</ABL00070><ABL00080>100.0</ABL00080>', '<ABP00035>10000000</ABP00035>', '<DUF00015>78000</DUF00015>']);
+  assert.ok(!write(s(0, 10_100_000)).includes('ABL00070'), '食料品だけなら、事業区分の欄は空ける');
+});
+
+test('還付の明細書: 戻る申告に、帳簿から作った明細書を付ける。理由と足りない住所だけを会社が足せる', async () => {
+  const c = await company();
+  const r = c.service.returns;
+  assert.equal(ok(await r.view(c.me)).return.refund, null, '納める申告には付けない');
+  await c.add('2025-11-20', 'machinery', 33_000_000, { qualified: true, party: '架空機械', memo: 'オーブン' });
+  await c.add('2025-11-25', 'purchase', 2_200_000, { qualified: true, party: '架空製粉' });
+  await c.add('2025-12-25', 'purchase', 2_200_000, { qualified: true, party: '架空製粉' });
+  await c.add('2025-12-01', 'sales', 3_300_000, { direction: 'in', party: '架空百貨店' });
+  await c.add('2025-12-02', 'salary', 4_000_000, { tax: 'none', party: '従業員 一' });
+  let v = ok(await r.view(c.me)).return;
+  assert.ok(v.total!.sum < 0);
+  assert.deepEqual(v.refund!.reasons, { export: false, invest: true, other: '' }, '設備投資で戻ることを、帳簿から決める');
+  assert.deepEqual(v.refund!.parties.map((x) => [x.name, x.buys, x.needs]), [['架空百貨店', false, true], ['架空製粉', true, true], ['架空機械', true, true]]);
+  assert.match(v.notes.join(), /住所の分からない相手が 3 件/);
+  assert.doesNotMatch(v.notes.join(), /e-Tax のソフトで足して/);
+  const sheet = (id: string) => v.sheets.find((s) => s.id === id)!;
+  assert.deepEqual(sheet('R:sales').rows[0]!.cells, ['架空百貨店', '2025-12-01', '', 3_000], '法人は、税抜きの千円で書く');
+  assert.deepEqual(sheet('R:stock').rows[0]!.cells, ['架空製粉', '継続', '', '', 4_000], '続けて買っている相手は、期間の分をまとめる');
+  assert.deepEqual(sheet('R:assets').rows[0]!.cells, ['架空機械', '2025-11-20', '', '', 30_000]);
+  const [goods, sga] = sheet('R:costs').rows;
+  assert.deepEqual([goods!.cells, sga!.cells![1]], [[8_000, 0, 8_000], 4_000], '給与は「課税仕入れにならないもの」に入る');
+
+  const [shop, mill, machine] = v.refund!.parties;
+  ok(await r.answer(c.me, TO, { refund: { note: '工場を新しくしたため。', other: '長'.repeat(80), parties: { [shop!.id]: { address: '東京都架空区 1-1' }, [mill!.id]: { number: 'T1234567890123' }, [machine!.id]: { address: '東京都架空区 2-2', number: '12' } } } }));
+  ok(await r.answer(c.me, TO, { refund: { export: true, 知らない欄: 1 } }));
+  v = ok(await r.view(c.me)).return;
+  assert.deepEqual([v.refund!.reasons.export, v.refund!.reasons.other.length, v.refund!.parties.filter((x) => x.needs).length], [true, 60, 0], '前の答えを残して重ねる。登録番号があれば、住所は要らない');
+  assert.equal(v.refund!.parties[2]!.number, '', '13 桁でない番号は受けない');
+  assert.ok(!JSON.stringify(c.audits).includes('架空区'), '操作の記録に、相手の住所を残さない');
+
+  ok(await r.saveFiler(c.me, { ...FILER, refund: { kind: 'bank', bank: '架空', bankKind: 1, branch: '本店', branchKind: 1, deposit: 1, number: '1234567' } }));
+  ok(await r.answer(c.me, TO, { baseSales: 20_000_000, checked: true }));
+  await c.finish();
+  const xml = new TextDecoder().decode(ok(await r.download(c.me, TO, 'xtx')).bytes);
+  for (const x of ['<SHC015 VR="2.0" id="SHC015-1"', '<rdf:description about="#SHC015-1"/>', '<CIB00010><kubun_CD>1</kubun_CD></CIB00010>', '<CIC00020><kubun_CD>2</kubun_CD></CIC00020>', '<CID00480>継続</CID00480><CID00490>4000</CID00490><CID00495>1234567890123</CID00495>', '<CIE00000>工場を新しくしたため。</CIE00000>']) assert.ok(xml.includes(x), x);
+  assert.equal(new TextDecoder().decode(ok(await r.download(c.me, TO, 'pdf')).bytes.slice(0, 5)), '%PDF-');
+});
+
+test('還付の明細書: 前の年度に入れた住所は次の年度でも使い、理由と特殊事情は持ち越さない', async () => {
+  const c = await company();
+  const last = { ...DEFAULT_CT_REFUND, export: true, note: '前の年度のわけ', parties: { 架空機械: { address: '東京都架空区 9-9' } } };
+  await c.store.saveReturn('t1', '2025-03', 'consumption', { extended: true, refund: last }, 'acc');
+  await c.add('2025-11-20', 'machinery', 33_000_000, { qualified: true, party: '架空機械' });
+  const v = ok(await c.service.returns.view(c.me)).return;
+  assert.deepEqual(v.refund!.parties.map((x) => [x.name, x.address, x.needs]), [['架空機械', '東京都架空区 9-9', false]]);
+  assert.deepEqual([v.answers.extended, v.answers.refund!.note, v.refund!.reasons.export], [true, '', false]);
+});
+
+test('還付の明細書: 個人は円で上から 5 件。返品と貸倒れは分けて書き、相手の無い売上と輸出の税関は知らせる', () => {
+  const accounts = [['sales', '売上高', 'sales'], ['back', '売上値引', 'sales'], ['bad-debt', '貸倒金', 'sga'], ['purchase', '仕入高', 'cogs'], ['cip', '建設仮勘定', 'fixed-asset'], ['building', '建物', 'fixed-asset'], ['land', '土地', 'fixed-asset'], ['deposit', '敷金', 'fixed-asset'], ['depreciation', '減価償却費', 'sga'], ['cash', '現金', 'current-asset']]
+    .map(([id, name, section], i) => ({ id, name, section, role: null, tax: 'none', variable: false, active: true, sort: i })) as never[];
+  let id = 0;
+  const none = { kind: 'none', rate: 0, deduct: 0, verified: true };
+  const row = (side: string, accountId: string, amount: number, tax: object = none) => ({ side, accountId, amount, tax, taxAmount: 0 });
+  const tax = (kind: string, rate = 10) => ({ kind, rate, deduct: 100, verified: true });
+  const entry = (date: string, party: string, lines: object[], source = 'manual') => ({ id: `e${id++}`, date, party, memo: '', source, lines });
+  const entries = [
+    ...[1, 2, 3, 4, 5, 6].map((n) => entry(`2026-0${n}-01`, `架空の客 ${n}`, [row('credit', 'sales', n * 1_100_000, tax('sales'))])),
+    entry('2026-07-01', '', [row('credit', 'sales', 2_200_000, tax('sales'))]),
+    entry('2026-07-02', '架空の客 1', [row('debit', 'back', 1_320_000, tax('sales'))]),
+    entry('2026-07-03', '架空の客 2', [row('debit', 'bad-debt', 1_210_000, tax('sales'))]),
+    entry('2026-07-04', '架空貿易', [row('credit', 'sales', 90_000_000, tax('sales-export', 0))]),
+    entry('2026-08-01', '架空建設', [row('debit', 'cip', 77_000_000, tax('purchase'))]),
+    entry('2026-09-01', '', [row('debit', 'building', 77_000_000), row('credit', 'cip', 77_000_000)]),
+    entry('2026-09-02', '架空不動産', [row('debit', 'land', 10_000_000), row('debit', 'deposit', 500_000)]),
+    entry('2026-12-31', '', [row('debit', 'depreciation', 1_000_000), row('credit', 'building', 1_000_000)], 'closing'),
+    entry('2026-10-01', '従業員 一', [row('debit', 'purchase', 1_650_000, tax('purchase'))], 'expense'),
+  ] as never[];
+  const make = (boxes: Record<string, number>) => refundForm({ entries, accounts, settings: { taxpayer: 'taxable', taxMethod: 'included' }, boxes, sole: true, known: new Map([['架空建設', { number: 'T1234567890123' }]]) });
+  assert.equal(make({ '1-3:8C': 0 }), null);
+  const f = make({ '1-3:8C': 3_000_000, 'h:export': 90_000_000, '2-3:17C': 5_577_000 })!;
+  assert.deepEqual(f.sales.map((x) => [x.what, x.amount]), [['売上高', 6_600_000], ['売上高', 5_500_000], ['売上高', 4_400_000], ['売上高', 3_300_000], ['売上高', 2_200_000]]);
+  assert.deepEqual([f.excluded, f.reasons], [false, { export: true, invest: true, other: '' }]);
+  assert.deepEqual(f.stock, [], '従業員の立て替えは、取引先として書かない');
+  assert.deepEqual(f.assets.map((x) => [x.party, x.number, x.address, x.amount]), [['架空建設', '1234567890123', '', 77_000_000]]);
+  // 土地は「課税仕入れにならないもの」。建物への振り替え・敷金・償却は、取得に数えない
+  assert.deepEqual(costRows(f).map((x) => [x.no, x.book, x.off, x.taxed]), [['1', 1_650_000, 0, 1_650_000], ['2', 1_000_000, 1_000_000, 0], ['3', 87_000_000, 10_000_000, 77_000_000], ['4', 89_650_000, 11_000_000, 78_650_000]]);
+  assert.match(f.notes.join(), /相手の名前の無い課税売上 2,200,000 円/);
+  assert.match(f.notes.join(), /税関/);
+  // 件数の上限に入れば、返品と貸倒れは売上と別の行になる
+  const few = refundForm({ entries: entries.slice(7, 9), accounts, settings: { taxpayer: 'taxable', taxMethod: 'included' }, boxes: { '1-3:8C': 1 }, sole: true, known: new Map() })!;
+  assert.deepEqual(few.sales.map((x) => [x.what, x.amount]), [['対価の返還', 1_320_000], ['貸倒れ', 1_210_000]]);
+  assert.match(few.reasons.other, /仕入れと経費の消費税額/);
 });
 
 test('申告: 対応していない形では、額を出さずにわけを言う', async () => {

@@ -5,7 +5,7 @@
  */
 
 import { useState } from 'react';
-import { BK_CT_SPECIALS, BK_RETURN_FORMATS, BK_SIMPLE_KINDS, type BkAccount, type BkClosingAnswers, type BkCtAnswers, type BkCtSpecial, type BkReturnFormat, type BkReturnView } from '@m2office/shared';
+import { BK_CT_SPECIALS, BK_RETURN_FORMATS, BK_SIMPLE_KINDS, type BkAccount, type BkClosingAnswers, type BkCtAnswers, type BkCtRefund, type BkCtSpecial, type BkReturnFormat, type BkReturnView } from '@m2office/shared';
 import type { AccountingTab } from './Accounting.js';
 import { YenInput } from './AccountingClosing.js';
 import { AccountingCorporate } from './AccountingCorporate.js';
@@ -57,6 +57,7 @@ function Consumption({ o, changeKey, onTab, sole }: { o: AccountingOverview; cha
           )}
           {file && <MyNumberSave file={file} onCancel={() => setFile(null)} />}
           <Answers v={v} accounts={o.accounts} save={save} saveClosing={saveClosing} sole={sole} />
+          {v.refund && <Refund key={v.to} v={v} busy={busy} save={(refund) => save({ refund: refund as BkCtAnswers['refund'] })} />}
           <FilerSection v={v} busy={busy} run={(fn) => { setFile(null); return run(fn); }} sole={sole} />
           {v.sheets.length > 0 && <SheetList sheets={v.sheets} strong="26" extra={{ title: '帳簿から集めた額', body: <Sources v={v} accounts={o.accounts} /> }} />}
         </>
@@ -100,6 +101,38 @@ function Answers({ v, accounts, save, saveClosing, sole }: { v: BkReturnView; ac
       <p className="small">{sole ? 'この年' : 'この年度'}に、次のことがありましたか。</p>
       {(Object.entries(BK_CT_SPECIALS) as [BkCtSpecial, string][]).map(([k, label]) => <label key={k} className="exp-check"><input type="checkbox" checked={a.specials.includes(k)} onChange={(e) => flip(k, e.target.checked)} />{label}</label>)}
       <label className="exp-check"><input type="checkbox" checked={a.checked} disabled={a.specials.length > 0} onChange={(e) => save({ checked: e.target.checked })} />どれも無い</label>
+    </section>
+  );
+}
+
+/** 「消費税の還付申告に関する明細書」の、帳簿だけでは分からないこと（第58.30.12節）。理由は帳簿から決めたものが初めから入っている。 */
+function Refund({ v, busy, save }: { v: BkReturnView; busy: boolean; save: (p: Partial<BkCtRefund>) => void }) {
+  const r = v.refund!;
+  const a = v.answers.refund;
+  const [all, setAll] = useState(false);
+  // 入れ終えた相手も、開いている間は残す（打ち間違いをその場で直せるように）
+  const [first] = useState(() => new Set(r.parties.filter((p) => p.needs).map((p) => p.id)));
+  const rows = all ? r.parties : r.parties.filter((p) => p.needs || first.has(p.id));
+  const text = (label: string, value: string, max: number, set: (x: string) => void, wide = false) => <label key={label} className={wide ? 'exp-wide' : ''}>{label}<input key={value} defaultValue={value} maxLength={max} onBlur={(e) => { if (e.target.value !== value) set(e.target.value); }} /></label>;
+  return (
+    <section className="card exp-form">
+      <h3>還付の明細書</h3>
+      <label className="exp-check"><input type="checkbox" checked={r.reasons.export} disabled={busy} onChange={(e) => save({ export: e.target.checked })} />輸出などの免税の売上が多い</label>
+      <label className="exp-check"><input type="checkbox" checked={r.reasons.invest} disabled={busy} onChange={(e) => save({ invest: e.target.checked })} />設備投資をした</label>
+      <div className="exp-grid">
+        {text('その他の理由', r.reasons.other, 60, (other) => save({ other }), true)}
+        {text('特殊事情（大きな増減とそのわけ。無ければ空ける）', a?.note ?? '', 200, (note) => save({ note }), true)}
+        {r.exports && text('輸出で使った税関（支署）', a?.customs ?? '', 20, (customs) => save({ customs }))}
+        {r.exports && text('通関業者の名前', a?.broker ?? '', 30, (broker) => save({ broker }))}
+        {r.exports && text('通関業者の住所', a?.brokerAddress ?? '', 60, (brokerAddress) => save({ brokerAddress }), true)}
+      </div>
+      {rows.map((p) => (
+        <div key={p.id} className="exp-grid" role="group" aria-label={p.name}>
+          {p.buys && text(`${p.name}の登録番号`, p.number, 14, (number) => save({ parties: { [p.id]: { number } } }))}
+          {text(`${p.name}の住所`, p.address, 100, (address) => save({ parties: { [p.id]: { address } } }), true)}
+        </div>
+      ))}
+      {!all && rows.length < r.parties.length && <button type="button" className="btn ghost small" onClick={() => setAll(true)}>ほかの相手も見る</button>}
     </section>
   );
 }

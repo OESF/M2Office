@@ -140,6 +140,8 @@ function simple(i: CtInput, boxes: Boxes, base0: Rates, back0: Rates): Credit {
   if (kinds.length <= 1) {
     const kind = kinds[0]?.kind ?? i.kinds[0]?.kind ?? 5;
     boxes['5-3:kind'] = kind;
+    // 第一表の事業区分ごとの売上から除く、1% の売上
+    if (i.food) boxes['h:food'] = all0.y;
     const credit = s.pair('5', '1 種類の事業だけの場合の控除対象仕入税額', each(four, (n) => part(n, rateOf(kind), 100)), `④ × ${rateOf(kind)}%`, `${rateOf(kind)}%`);
     return { sheet: s.done(), credit, salesNet: sum(all0) };
   }

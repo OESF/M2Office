@@ -168,13 +168,15 @@ export function Rows<T>({ name, rows, max, blank, onChange, children }: { name: 
 /** 申告書の 1 つの様式の表。 */
 export function SheetTable({ s, strong }: { s: BkReturnSheet; strong?: string }) {
   const heads = s.cols ?? (s.split ? ['軽減 6.24%', '標準 7.8%', '合計'] : ['額']);
+  // 還付の明細書には、相手や所在地など、字の列がある
+  const side = (k: number) => (s.id.startsWith('R:') && s.rows.some((r) => typeof r.cells?.[k] === 'string') ? '' : 'num');
   return (
     <div className="table-scroll"><table className="table bk-table bk-return" aria-label={s.title}>
-      <thead><tr><th>欄</th>{heads.map((h, k) => <th key={k} className="num">{h}</th>)}</tr></thead>
+      <thead><tr><th>欄</th>{heads.map((h, k) => <th key={k} className={side(k)}>{h}</th>)}</tr></thead>
       <tbody>{s.rows.map((r, i) => (
         <tr key={`${r.no}-${i}`} className={strong && r.no === strong && !s.split ? 'is-strong' : ''}>
           <th scope="row">{strong ? bkBoxNo(r.no) : r.no} {r.label}<span className="muted small">{r.how}</span></th>
-          {heads.map((_, k) => <td key={k} className="num">{r.cells ? num(r.cells[k]) : s.split && k < 2 ? num(k === 0 ? r.a : r.b) : k < heads.length - 1 ? '' : r.text && r.c === 0 ? r.text : num(r.c)}</td>)}
+          {heads.map((_, k) => <td key={k} className={side(k)}>{r.cells ? num(r.cells[k]) : s.split && k < 2 ? num(k === 0 ? r.a : r.b) : k < heads.length - 1 ? '' : r.text && r.c === 0 ? r.text : num(r.c)}</td>)}
         </tr>
       ))}</tbody>
     </table></div>

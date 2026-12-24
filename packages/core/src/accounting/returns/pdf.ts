@@ -5,7 +5,7 @@
  */
 
 import { PDFDocument } from 'pdf-lib';
-import { BK_LEVY_LABELS, bkBoxNo, type BkAccount, type BkCorpView, type BkIncomeView, type BkLevies, type BkReturnView, type BkSoleStatementView } from '@m2office/shared';
+import { BK_LEVY_LABELS, bkBoxNo, type BkAccount, type BkCorpView, type BkIncomeView, type BkLevies, type BkReturnSheet, type BkReturnView, type BkSoleStatementView } from '@m2office/shared';
 import { embedJapaneseFonts } from '../../files/pdf-render.js';
 import { TablePdf } from '../export.js';
 import { detailSheets } from './corporate-details.js';
@@ -26,7 +26,7 @@ export async function returnPdf(v: BkReturnView, accounts: BkAccount[], now: Dat
   const sub = `${v.filer.name ? `${v.filer.name}　` : ''}${v.from} から ${v.to} まで　${v.rule === 'simple' ? '簡易課税' : '原則課税'}　単位: 円`;
   const title = '消費税及び地方消費税の確定申告書';
   if (v.todo.length > 0) { doc.start(`${title}（作りかけ）`, sub); doc.text(title, sub, ['まだ終わっていないこと', ...v.todo.map((t) => `・${t}`)], 10); }
-  for (const s of v.sheets) {
+  for (const s of v.sheets.filter((x) => !x.id.startsWith('R:'))) {
     // 付表の名前は長く、ベータ版の印に重なるので、題は番号だけにし、名前は表の上の行に置く
     const [t = '', name] = s.title.split('　');
     doc.start(t, sub);
@@ -37,11 +37,32 @@ export async function returnPdf(v: BkReturnView, accounts: BkAccount[], now: Dat
     else doc.table(t, sub, ['', '欄', '額'], s.rows.map((r) => ({ cells: [no(r.no), r.label, num(r.c)], strong: r.no === '26' })), [34, 379, 110], 2, 9);
     doc.text(t, sub, ['', '計算のしかた', ...s.rows.map((r) => `${no(r.no)} ${r.label}${r.text ? `（${r.text}）` : ''}: ${plain(r.how)}`)], 7.5);
   }
+  refundPages(doc, v.sheets.filter((x) => x.id.startsWith('R:')), sub.replace(/　単位.*$/, ''));
   const names = new Map(accounts.map((a) => [a.id, a.name]));
   doc.start('帳簿から集めた額', sub);
   doc.table('帳簿から集めた額', sub, ['', '科目', '税率', '税込の額', '行の数'], v.sources.map((s) => ({ cells: [s.label, names.get(s.accountId) ?? '', s.rate ? `${s.rate}%` : '', num(s.amount), String(s.count)] })), [150, 173, 50, 100, 50], 2, 8);
   if (v.notes.length > 0) doc.text('帳簿から集めた額', sub, ['', ...v.notes.map((n) => `・${n}`)], 8.5);
   return pdf.save();
+}
+
+/** 還付の明細書の控え。小さな表が多いので続けて置き、所在地は長いので表の下に書く。 */
+function refundPages(doc: TablePdf, sheets: BkReturnSheet[], sub: string): void {
+  if (sheets.length === 0) return;
+  const title = '還付の明細書';
+  const text = (x: number | string | null | undefined) => (typeof x === 'string' ? x : num(x ?? null));
+  doc.start(title, sub);
+  sheets.forEach((s, i) => {
+    doc.text(title, sub, [...(i > 0 ? [''] : []), s.title.split('　')[1] ?? ''], 9.5);
+    const no = (n: string) => plain(bkBoxNo(n));
+    const place = s.cols!.indexOf('所在地');
+    if (s.id === 'R:reason') doc.text(title, sub, s.rows.map((r) => `${no(r.no)} ${r.label}: ${text(r.cells?.[0]) || '—'}`), 8.5);
+    else if (place < 0) doc.table(title, sub, ['', '区分', ...s.cols!], s.rows.map((r) => ({ cells: [no(r.no), r.label, ...(r.cells ?? []).map(text)] })), [24, 179, 100, 130, 90], 2, 8);
+    else {
+      const cut = <T,>(list: T[]) => list.filter((_, k) => k !== place);
+      doc.table(title, sub, ['', '種類', ...cut(s.cols!)], s.rows.map((r) => ({ cells: [no(r.no), r.label, ...cut(r.cells ?? []).map(text)] })), s.cols!.length === 5 ? [20, 120, 181, 56, 76, 70] : [20, 150, 227, 56, 70], s.cols!.length, 8);
+      doc.text(title, sub, s.rows.filter((r) => r.cells?.[place]).map((r) => `${no(r.no)} の所在地: ${text(r.cells![place])}`), 7.5);
+    }
+  });
 }
 
 /**

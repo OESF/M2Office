@@ -7,7 +7,7 @@
  */
 
 import {
-  BK_CT_SPECIALS, DEFAULT_CT_ANSWERS, bkMonthEnd, bkShiftMonth, bkTaxRuleAt, type AccountingSettings, type BkCtAnswers, type BkCtSpecial, type BkFiler, type BkReturnView,
+  BK_CT_SPECIALS, DEFAULT_CT_ANSWERS, DEFAULT_CT_REFUND, bkMonthEnd, bkShiftMonth, bkTaxRuleAt, type AccountingSettings, type BkCtAnswers, type BkCtSpecial, type BkFiler, type BkReturnView,
 } from '@m2office/shared';
 import type { ClosingBooks, ClosingBuilt } from '../closing-service.js';
 import { TAX_OFFICES } from '../law/tax-offices.js';
@@ -16,10 +16,17 @@ import { twentyPercent, type CtResult } from './consumption.js';
 import { compareRules, foodInterim, sellsFood, type FoodBooks, type FoodInterim } from './food.js';
 import { returnPdf } from './pdf.js';
 import { filerGaps, isDay, lastEndedYear, mergeFiler, obj, returnToday, savedFiler, soleFilerGaps, type Fail, type ReturnDeps, type Who } from './common.js';
-import { buildXtx } from './xtx.js';
+import { mergeRefund, refundForm, refundSheets, type RefundForm } from './refund.js';
+import { FOOD_ETAX, buildXtx } from './xtx.js';
 
-/** 新しい様式のファイルをまだ渡せないわけ。e-Tax の受付の開始と、確定した仕様との見比べを待つ（Q-680）。 */
-const WAIT_ETAX = 'e-Tax に読み込むファイルは、2027 年 5 月 24 日から作れる予定です。国税庁の e-Tax が、この日から新しい様式を受け付けます';
+/**
+ * 新しい様式のファイルをまだ渡せないわけ（Q-680）。e-Tax の受付の開始と、確定した仕様との見比べの、両方を待つ。
+ *
+ * @param checkedOn 確定した仕様と見比べた日。まだなら空
+ * @returns 渡せるなら空
+ */
+export const waitEtax = (today: string, checkedOn: string = FOOD_ETAX.checkedOn): string => (today < FOOD_ETAX.from ? 'e-Tax に読み込むファイルは、2027 年 5 月 24 日から作れる予定です。国税庁の e-Tax が、この日から新しい様式を受け付けます'
+  : checkedOn ? '' : 'e-Tax に読み込むファイルは、国税庁の確定した仕様に合わせた M2Office の更新が入ると作れます');
 const yen = (n: number) => `${n.toLocaleString('ja-JP')} 円`;
 
 /** 会社の答えを、読める形だけ受け取って重ねる。 */
@@ -29,6 +36,7 @@ export function mergeCt(cur: BkCtAnswers, p: Record<string, unknown>): BkCtAnswe
   for (const k of ['noBase', 'checked', 'extended'] as const) if (Object.hasOwn(p, k)) next[k] = p[k] === true;
   if (Object.hasOwn(p, 'foundedOn')) next.foundedOn = isDay(p['foundedOn']) ? p['foundedOn'] : null;
   if (Object.hasOwn(p, 'specials')) next.specials = (Array.isArray(p['specials']) ? p['specials'] : []).filter((x): x is BkCtSpecial => Object.hasOwn(BK_CT_SPECIALS, String(x)));
+  if (Object.hasOwn(p, 'refund')) next.refund = mergeRefund(cur.refund, obj(p['refund']));
   if (next.specials.length > 0) next.checked = false;
   return next;
 }
@@ -43,7 +51,7 @@ export function consumptionDue(c: Pick<ClosingBooks, 'form'>, to: string, extend
 
 
 /** 計算した中身（画面に出すものと、ファイルのもと）。 */
-interface Made { view: BkReturnView; result: CtResult | null; material: FoodBooks; books: CtBooks; startDay: string; c: ClosingBooks }
+interface Made { view: BkReturnView; result: CtResult | null; material: FoodBooks; books: CtBooks; startDay: string; c: ClosingBooks; statement: RefundForm | null }
 
 /**
  * 申告の処理。
@@ -57,7 +65,9 @@ export class AccountingReturns {
     const saved = await this.deps.store.getReturn(tenantId, to, 'consumption');
     if (saved) return { ...structuredClone(DEFAULT_CT_ANSWERS), ...saved };
     // 期限を延ばす届出は、取り下げるまで続く
-    return { ...structuredClone(DEFAULT_CT_ANSWERS), extended: (await this.deps.store.getReturn(tenantId, bkShiftMonth(to, -12), 'consumption'))?.extended === true };
+    const last = await this.deps.store.getReturn(tenantId, bkShiftMonth(to, -12), 'consumption');
+    // 還付の明細書の、相手の住所と登録番号は、次の年度でも使う。理由は年度ごとに決める
+    return { ...structuredClone(DEFAULT_CT_ANSWERS), extended: last?.extended === true, ...(last?.refund ? { refund: { ...DEFAULT_CT_REFUND, parties: last.refund.parties } } : {}) };
   }
 
   /** 2 つ前の年度の課税売上高。その年度の初めから帳簿があるときだけ。 */
@@ -106,7 +116,10 @@ export class AccountingReturns {
       ...(gaps.length > 0 ? [`${sole ? '申告書に書く情報' : '会社の情報'}に足りないところがあります（${gaps.join('、')}）`] : []),
     ];
     const notes = result ? [...books.notes] : [];
-    if (result && result.boxes[s.taxRule === 'simple' ? '4-3:8C' : '1-3:8C']! > 0) notes.push('仕入れの税額が多くて戻る申告には、「消費税の還付申告に関する明細書」も要ります。読み込んだ後に、e-Tax のソフトで足してください');
+    // 仕入れの税額が多くて戻る申告に付ける明細書。簡易課税の申告には要らない（国税庁 No.6615）
+    const statement = result && s.taxRule === 'general' && result.boxes['1-3:8C']! > 0
+      ? refundForm({ entries: b.entries, accounts: c.accounts, settings: s, boxes: result.boxes, sole, known: await this.deps.parties(c.tenantId), answers: answers.refund }) : null;
+    if (statement) notes.push(...statement.notes);
     if (result && baseSales !== null && baseSales <= 10_000_000 && start <= '2026-09') {
       const special = twentyPercent(result, s.taxRule === 'simple' ? '4-3' : '1-3');
       if (special < result.year) notes.push(`免税だった会社が登録番号を取って課税になったときは、2 割の特例を選べることがあります。使うと、年の額は ${yen(special)}（いまの計算は ${yen(result.year)}）です。特例の申告書は、M2Office ではまだ作れません`);
@@ -114,10 +127,10 @@ export class AccountingReturns {
     const filed = answers.filed;
     const changed = !!filed && !!result && Object.entries(result.boxes).some(([k, v]) => /^h/.test(k) && k !== 'h:base' && filed.boxes[k] !== v);
     const view: BkReturnView = {
-      from, to, years: closing.years, founded, exempt, rule: s.taxRule, stop, todo, noFile: result && to >= CT_FOOD.formTo ? WAIT_ETAX : '', notes, due, sheets: result?.sheets ?? [], sources: exempt ? [] : books.sources, total: result?.total ?? null, baseFromBooks, interim: books.input.interim, kinds: books.kinds,
+      from, to, years: closing.years, founded, exempt, rule: s.taxRule, stop, todo, noFile: result && to >= CT_FOOD.formTo ? waitEtax(returnToday(this.deps)) : '', notes, due, sheets: [...(result?.sheets ?? []), ...(statement ? refundSheets(statement) : [])], refund: statement && { reasons: statement.reasons, exports: statement.exports.length > 0, parties: statement.parties }, sources: exempt ? [] : books.sources, total: result?.total ?? null, baseFromBooks, interim: books.input.interim, kinds: books.kinds,
       changed, answers, filer, filerGaps: gaps, offices: TAX_OFFICES,
     };
-    return { view, result, material, books, startDay, c };
+    return { view, result, material, books, startDay, c, statement };
   }
 
   /** 申告の画面に出すもの（経理の担当だけ）。 */
@@ -133,7 +146,9 @@ export class AccountingReturns {
     const m = await this.make(c, yearTo);
     if (yearTo !== m.view.to) return { error: '年度を選んでください' };
     await this.deps.store.saveReturn(who.tenantId, m.view.to, 'consumption', mergeCt(m.view.answers, obj(patch)), who.userId);
-    await this.deps.record(who, 'return', { year: m.view.to, ...obj(patch) });
+    // 相手の住所は記録に残さない
+    const { refund, ...rest } = obj(patch);
+    await this.deps.record(who, 'return', { year: m.view.to, ...rest, ...(refund === undefined ? {} : { refund: Object.keys(obj(refund)) }) });
     return { return: (await this.make(c, yearTo)).view };
   }
 
@@ -176,7 +191,7 @@ export class AccountingReturns {
     await this.deps.record(who, 'export', { format: `return-${format}`, from: view.from, to: view.to });
     if (format === 'pdf') return { name: `${base}_控え.pdf`, mime: 'application/pdf', bytes: await returnPdf(view, c.accounts, this.deps.now()), notes: [] };
     const xtx = buildXtx({
-      rule: view.rule, filer: view.filer, officeName: TAX_OFFICES.find((x) => x.code === view.filer.taxOffice)!.name, from: m.startDay, to: bkMonthEnd(view.to), today: returnToday(this.deps), boxes: m.result.boxes, refund: m.result.total.sum < 0, ...(c.form === 'sole' ? { shop: await this.deps.shop(who.tenantId) } : {}),
+      rule: view.rule, filer: view.filer, officeName: TAX_OFFICES.find((x) => x.code === view.filer.taxOffice)!.name, from: m.startDay, to: bkMonthEnd(view.to), today: returnToday(this.deps), boxes: m.result.boxes, refund: m.result.total.sum < 0, food: view.to >= CT_FOOD.formTo, statement: m.statement, ...(c.form === 'sole' ? { shop: await this.deps.shop(who.tenantId) } : {}),
     });
     return { name: `${base}.xtx`, mime: 'application/xml', bytes: new TextEncoder().encode(xtx), notes: view.notes };
   }

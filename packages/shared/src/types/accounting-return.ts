@@ -67,6 +67,40 @@ export interface BkCtAnswers {
   extended: boolean;
   /** 出した日と、出したときの欄の値 */
   filed: { on: string; boxes: Record<string, number> } | null;
+  /** 還付の明細書の答え。戻る申告のときだけ使う */
+  refund?: BkCtRefund;
+}
+
+/** 「消費税の還付申告に関する明細書」（第58.30.12節）の、会社の答え。空なら帳簿から出したものを使う。 */
+export interface BkCtRefund {
+  /** 主な理由。`null` なら帳簿から決める */
+  export: boolean | null;
+  invest: boolean | null;
+  /** その他の理由の文（60 字まで） */
+  other: string | null;
+  /** この期間の特殊事情（200 字まで） */
+  note: string;
+  /** 輸出で使った税関と、通関業者 */
+  customs: string;
+  broker: string;
+  brokerAddress: string;
+  /** 相手ごとの、住所と登録番号（T を除いた 13 桁） */
+  parties: Record<string, { address?: string; number?: string }>;
+}
+
+/** 還付の明細書の答えの既定。 */
+export const DEFAULT_CT_REFUND: BkCtRefund = { export: null, invest: null, other: null, note: '', customs: '', broker: '', brokerAddress: '', parties: {} };
+
+/** 還付の明細書に書く相手。 */
+export interface BkRefundParty {
+  id: string;
+  name: string;
+  address: string;
+  number: string;
+  /** 仕入れか固定資産の相手（登録番号の欄がある） */
+  buys: boolean;
+  /** 住所（仕入れの相手は登録番号でもよい）が足りない */
+  needs: boolean;
 }
 
 /** 消費税の申告の答えの既定。 */
@@ -140,6 +174,8 @@ export interface BkReturnView {
   kinds: { accountId: string; kind: number }[];
   /** 出した後に、欄の値が変わったか */
   changed: boolean;
+  /** 還付の明細書（戻る申告のときだけ）。理由と、書く相手 */
+  refund: { reasons: { export: boolean; invest: boolean; other: string }; exports: boolean; parties: BkRefundParty[] } | null;
   answers: BkCtAnswers;
   filer: BkFiler;
   /** 会社の情報で、足りないところ */
@@ -160,7 +196,7 @@ export const BK_SIMPLE_KINDS = [
 ] as const;
 
 /** 欄の番号を、申告書と同じ丸囲みの数字にする（`5-1` は ⑤-1）。 */
-export const bkBoxNo = (no: string): string => no.split('-').map((x, i) => {
+export const bkBoxNo = (no: string): string => no && no.split('-').map((x, i) => {
   const n = Number(x);
   return i > 0 ? `-${x}` : String.fromCodePoint(n <= 20 ? 0x245f + n : n <= 35 ? 0x3250 + n - 20 : 0x32b0 + n - 35);
 }).join('');
