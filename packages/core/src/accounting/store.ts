@@ -11,6 +11,7 @@ import pg from 'pg';
 import type { BkSampleMark, BkDeadlineSaved, BkAccount, BkAdvice, BkAsset, BkBankAccount, BkClosingAnswers, BkCorpAnswers, BkCtAnswers, BkIncomeAnswers, BkIncomeFiled, BkSoleAnswers, BkFiler, BkBankRow, BkCsvLayout, BkEntry, BkLine, BkNote, BkOutlookSaved, BkPeriod, BkRule, BkShare, BkSource, BkTax, BkTaxRecord, BkTaxWork, BkVoucher } from '@m2office/shared';
 import { insertSampleBooks, type SampleBefore } from './sample-store.js';
 import { createPool } from '../repository/pool.js';
+import { incomeKeptUntil } from './returns/income-keep.js';
 import { isBalanced, totalsOf, type MonthTotal } from './calc.js';
 import type { Draft, OpenItem } from './posting.js';
 
@@ -177,6 +178,10 @@ export interface AccountingStore extends TaxPageStore {
   getIncome(tenantId: string, viewer: string, ownerId: string, year: number): Promise<StoredIncome | null>;
   /** 確定申告の答えを残す。事業主か許された人でなければ、データベースが断る。 */
   saveIncome(tenantId: string, viewer: string, ownerId: string, year: number, d: StoredIncome): Promise<void>;
+  /** 答えが残っている年と、出した日 */
+  incomeYears(tenantId: string, viewer: string, ownerId: string): Promise<{ year: number; filedOn: string | null }[]>;
+  /** 残す期間を過ぎた答えと期限の記録を、すべての事業主について消す（消した年を返す。第61.13節、ADR-0208） */
+  purgeIncome(tenantId: string): Promise<number[]>;
   /**
    * 事業主の期限に残したことと、知らせた段（第61.12節。確定申告の答えと同じ区画）。
    *
@@ -696,6 +701,17 @@ export class PostgresAccountingStore implements AccountingStore {
     });
   }
 
+  async incomeYears(tenantId: string, viewer: string, ownerId: string): Promise<{ year: number; filedOn: string | null }[]> {
+    return this.tx(tenantId, async (q) => {
+      await q(`select set_config('app.user_id', $1, true)`, [viewer]);
+      return q<{ year: number; filedOn: string | null }>(`select year, filed->>'on' as "filedOn" from bk_income_returns where tenant_id = $1 and owner_user_id = $2 order by year`, [tenantId, ownerId]);
+    });
+  }
+
+  async purgeIncome(tenantId: string): Promise<number[]> {
+    return (await this.q<{ year: number }>(tenantId, 'select m2o_purge_income() as year')).map((r) => r.year);
+  }
+
   async listIncomeDeadlines(tenantId: string, viewer: string, ownerId: string): Promise<StoredDeadline[]> {
     return this.tx(tenantId, async (q) => {
       await q(`select set_config('app.user_id', $1, true)`, [viewer]);
@@ -980,6 +996,16 @@ export class MemoryAccountingStore implements AccountingStore {
   private mayIncome(t: string, viewer: string, ownerId: string): boolean { const o = this.owners.get(t); return viewer === ownerId || (o?.userId === ownerId && o.allowed.includes(viewer)); }
   async getIncome(t: string, viewer: string, ownerId: string, year: number) { return this.mayIncome(t, viewer, ownerId) ? structuredClone(this.incomes.get(`${t}|${ownerId}|${year}`) ?? null) : null; }
   async saveIncome(t: string, viewer: string, ownerId: string, year: number, d: StoredIncome) { if (!this.mayIncome(t, viewer, ownerId)) throw new Error('row-level security'); this.incomes.set(`${t}|${ownerId}|${year}`, structuredClone(d)); }
+  async incomeYears(t: string, viewer: string, ownerId: string) {
+    return this.mayIncome(t, viewer, ownerId) ? [...this.incomes].filter(([k]) => k.startsWith(`${t}|${ownerId}|`)).map(([k, d]) => ({ year: Number(k.split('|')[2]), filedOn: d.filed?.on ?? null })).sort((a, b) => a.year - b.year) : [];
+  }
+  async purgeIncome(t: string) {
+    const today = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
+    const gone: number[] = [];
+    for (const [k, d] of [...this.incomes]) { const year = Number(k.split('|')[2]); if (k.startsWith(`${t}|`) && incomeKeptUntil(year, d.filed?.on ?? null) < today) { this.incomes.delete(k); gone.push(year); } }
+    for (const [o, m] of this.incomeDeadlines) for (const key of o.startsWith(`${t}|`) ? [...m.keys()] : []) { const year = Number(key.split(':')[1]?.slice(0, 4)); if (incomeKeptUntil(year, null) < today && !this.incomes.has(`${o}|${year}`)) m.delete(key); }
+    return gone;
+  }
   private readonly incomeDeadlines = new Map<string, Map<string, { data: Partial<BkDeadlineSaved>; notified: string[] }>>();
   private ofOwner(t: string, ownerId: string) { const k = `${t}|${ownerId}`; const m = this.incomeDeadlines.get(k) ?? new Map<string, { data: Partial<BkDeadlineSaved>; notified: string[] }>(); this.incomeDeadlines.set(k, m); return m; }
   async listIncomeDeadlines(t: string, viewer: string, ownerId: string) { return this.mayIncome(t, viewer, ownerId) ? structuredClone([...this.ofOwner(t, ownerId)].map(([key, x]) => ({ key, ...x }))) : []; }

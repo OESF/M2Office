@@ -25,6 +25,8 @@ import { applyProofs, readProofs } from './income-proofs.js';
 import { calcIncomeTax, type IncomeTaxResult } from './income-tax.js';
 import { buildIncomeXtx } from './income-xtx.js';
 import { changeIncome } from './income-talk.js';
+import { incomeKeptUntil } from './income-keep.js';
+import { INCOME_KEEP } from '../law/deadlines.js';
 import { incomePdf } from './pdf.js';
 
 /** `AccountingService` から借りる処理。 */
@@ -144,7 +146,7 @@ export function incomeTodo(a: BkIncomeAnswers, b: BkIncomeBooks, year: number): 
 }
 
 /** 区画を開いた結果。 */
-interface Gate { c: ClosingBooks; owner: BkOwner; people: { id: string; name: string }[] }
+interface Gate { c: ClosingBooks; owner: BkOwner; /** 答えが残っている年と、出した日 */ kept: { year: number; filedOn: string | null }[]; people: { id: string; name: string }[] }
 interface Made { view: BkIncomeView; result: IncomeTaxResult; statement: BkSoleStatementView; parties: Map<string, { address?: string; number?: string }> }
 
 /**
@@ -178,13 +180,14 @@ export class IncomeReturns {
     const live = owner && people.some((p) => p.id === owner.userId) ? owner : null;
     if (!live) return { closed: { state: 'unset', canSet: me.admin, me: who.userId, users: me.admin ? people : [] } };
     if (live.userId !== who.userId && !live.allowed.includes(who.userId)) return { closed: { state: 'denied', canSet: false, me: who.userId, users: [] } };
-    return { c, owner: live, people };
+    return { c, owner: live, people, kept: await this.deps.store.incomeYears(who.tenantId, who.userId, live.userId) };
   }
 
-  /** 選べる年。帳簿を始めた年から今年まで。ふつうは前の年（無ければ今年）を開く。 */
-  private yearOf(c: ClosingBooks, year: unknown): { year: number; years: number[] } | null {
-    const [first, now] = [Number(c.start.slice(0, 4)), Number(returnToday(this.deps).slice(0, 4))];
-    const years = Array.from({ length: Math.max(1, now - first + 1) }, (_, k) => first + k).reverse();
+  /** 選べる年。帳簿を始めた年から今年まで（残す期間を過ぎて、答えを消した年は除く。第61.13節）。ふつうは前の年（無ければ今年）を開く。 */
+  private yearOf({ c, kept }: Pick<Gate, 'c' | 'kept'>, year: unknown): { year: number; years: number[] } | null {
+    const today = returnToday(this.deps);
+    const [first, now] = [Number(c.start.slice(0, 4)), Number(today.slice(0, 4))];
+    const years = Array.from({ length: Math.max(1, now - first + 1) }, (_, k) => first + k).filter((y) => today <= incomeKeptUntil(y, null) || kept.some((k) => k.year === y)).reverse();
     if (year === undefined || year === null || year === '') return { year: Math.max(first, now - 1), years };
     const y = Number(year);
     return years.includes(y) ? { year: y, years } : null;
@@ -262,7 +265,7 @@ export class IncomeReturns {
     const g = await this.gate(who);
     if ('error' in g) return g;
     if ('closed' in g) return { error: DENIED };
-    const y = this.yearOf(g.c, year);
+    const y = this.yearOf(g, year);
     if (!y) return { error: '年を選んでください' };
     return { ...g, ...(await this.make(who, g, y.year, y.years)) };
   }
@@ -271,7 +274,7 @@ export class IncomeReturns {
   async view(who: Who, year?: unknown): Promise<Fail | { closed: BkIncomeClosed } | { return: BkIncomeView }> {
     const g = await this.gate(who);
     if ('error' in g || 'closed' in g) return g;
-    const y = this.yearOf(g.c, year);
+    const y = this.yearOf(g, year);
     return y ? { return: (await this.make(who, g, y.year, y.years)).view } : { error: '年を選んでください' };
   }
 
@@ -280,7 +283,7 @@ export class IncomeReturns {
     const g = await this.gate(who);
     if ('error' in g) return g;
     if ('closed' in g) return { error: DENIED };
-    const y = year === undefined ? null : this.yearOf(g.c, year);
+    const y = year === undefined ? null : this.yearOf(g, year);
     if (!y) return { error: '年を選んでください' };
     const cur = await this.answers(who, g.owner.userId, y.year);
     await this.deps.store.saveIncome(who.tenantId, who.userId, g.owner.userId, y.year, { answers: mergeIncome(cur.answers, obj(patch)), filed: cur.filed });
@@ -297,7 +300,7 @@ export class IncomeReturns {
     const g = await this.gate(who);
     if ('error' in g) return g;
     if ('closed' in g) return { error: DENIED };
-    const y = year === undefined ? null : this.yearOf(g.c, year);
+    const y = year === undefined ? null : this.yearOf(g, year);
     if (!y) return { error: '年を選んでください' };
     const law = incomeTaxRules(y.year);
     if (!law) return { error: `${era(y.year)}の申告書の決まりは、まだ入っていません` };
@@ -330,12 +333,14 @@ export class IncomeReturns {
     let want = year;
     if (want === undefined || want === null || want === '') {
       const [y, month] = returnToday(this.deps).split('-').map(Number) as [number, number];
-      const last = this.yearOf(g.c, y - 1);
+      const last = this.yearOf(g, y - 1);
       const open = month <= 4 && last && incomeTaxRules(y - 1) && !(await this.answers(who, g.owner.userId, y - 1)).filed;
       want = open ? y - 1 : y;
     }
-    const y = this.yearOf(g.c, want);
-    return y ? { return: (await this.make(who, g, y.year, y.years)).view } : { error: `その年の帳簿がありません（${g.c.start.slice(0, 4)} 年から）` };
+    const y = this.yearOf(g, want);
+    if (y) return { return: (await this.make(who, g, y.year, y.years)).view };
+    const [asked, first] = [Number(want), Number(g.c.start.slice(0, 4))];
+    return { error: asked >= first && returnToday(this.deps) > incomeKeptUntil(asked, null) ? `${era(asked)}の確定申告の答えは、残す期間（申告の期限から ${INCOME_KEEP.years} 年）が過ぎたので消しました` : `その年の帳簿がありません（${first} 年から）` };
   }
 
   /**

@@ -2,12 +2,15 @@
  * @file 個人事業の「期限」のうち、事業主のもの（仕様書 第61.12節、ADR-0206）。所得税にかかわる期限の一覧・出した日・知らせ。
  *
  * **見られるのは、確定申告の区画と同じ人（事業主本人と、本人が許した人）だけ。** 残すものも区画の中に置き、帳簿の操作の記録には、変えたことと年だけを残す。
+ * 残す期間が過ぎて答えを消す前の知らせ（第61.13節、ADR-0208）も、ここから出す。
  * 見回りは、事業主として区画を読む（データベースの行ごとの決まりを外さない）。
  */
 
 import { bkSoleOf, type BkDeadlineSaved } from '@m2office/shared';
 import type { ClosingBooks } from './closing-service.js';
-import { NO_DEADLINE, markOf, noticeOf, stageOf, type DeadlineNotice, type DeadlineRow } from './deadlines.js';
+import { NO_DEADLINE, addDays, markOf, noticeOf, stageOf, type DeadlineNotice, type DeadlineRow } from './deadlines.js';
+import { INCOME_KEEP } from './law/deadlines.js';
+import { incomeKeptUntil } from './returns/income-keep.js';
 import { returnToday, type Fail, type Who } from './returns/common.js';
 import type { IncomeReturns } from './returns/income-service.js';
 import type { AccountingSole } from './sole.js';
@@ -72,6 +75,20 @@ export class OwnerDeadlines {
     return null;
   }
 
+  /** もうすぐ消える年の知らせ。年ごとに 1 度だけ。 */
+  private async expiring(tenantId: string, ownerId: string, today: string): Promise<DeadlineNotice[]> {
+    const { store } = this.deps;
+    const out: DeadlineNotice[] = [];
+    for (const { year, filedOn } of await store.incomeYears(tenantId, ownerId, ownerId)) {
+      const until = incomeKeptUntil(year, filedOn);
+      if (today > until || addDays(today, INCOME_KEEP.noticeDays) <= until || !(await store.claimIncomeDeadline(tenantId, ownerId, `keep:${year}-12`, '1'))) continue;
+      const day = addDays(until, 1);
+      const when = `${Number(day.slice(5, 7))} 月 ${Number(day.slice(8))} 日`;
+      out.push({ managers: false, title: `${year} 年分の確定申告の答えを、${when}に消します`, line: `**${year} 年分の確定申告の答えは、${when}に消します。** 申告の期限から ${INCOME_KEEP.years} 年が過ぎるためです。残しておきたいときは、それまでに「確定申告」で ${year} 年を開き、控え（PDF）を保存してください。帳簿は消えません` });
+    }
+    return out;
+  }
+
   /** 知らせるものと相手を返す（見回りから、9 時より後に 1 日 1 度）。同じ段は 1 度だけ。 */
   async notices(c: Pick<ClosingBooks, 'tenantId'>): Promise<{ userIds: string[]; list: DeadlineNotice[] }> {
     const { store } = this.deps;
@@ -89,6 +106,7 @@ export class OwnerDeadlines {
       if (stage === null || (m.notified.get(key) ?? []).some((x) => x >= String(stage))) continue;
       if (await (m.owner ? store.claimIncomeDeadline(c.tenantId, m.owner.userId, key, String(stage)) : store.claimDeadline(c.tenantId, key, String(stage)))) list.push(noticeOf(r.item));
     }
+    if (m.owner) list.push(...await this.expiring(c.tenantId, m.owner.userId, today));
     this.seen.set(c.tenantId, today);
     return { userIds: m.owner ? [m.owner.userId, ...m.owner.allowed] : admins, list };
   }

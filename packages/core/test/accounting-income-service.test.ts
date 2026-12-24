@@ -1,17 +1,18 @@
 /**
  * @file 所得税の確定申告の処理の単体テスト（仕様書 第61.11節・第61.13節）。見られる人（事業主本人と許した人だけ）・答えの受け取り・足りない答え・
- * 作れないときの伝え方・控え・出した日・次の年への引き継ぎと、データベースの行ごとの決まり。
+ * 作れないときの伝え方・控え・出した日・次の年への引き継ぎ・残す期間を過ぎた答えの削除と、データベースの行ごとの決まり。
  */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
-import { DEFAULT_INCOME_ANSWERS, DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, BK_SOLE_CLOSING_KINDS, bkDefaultAccounts, myNumberPeople, type BkIncomeAnswers, type TenantSettings } from '@m2office/shared';
+import { DEFAULT_INCOME_ANSWERS, DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, BK_SOLE_CLOSING_KINDS, bkDefaultAccounts, myNumberPeople, type AuditEvent, type BkIncomeAnswers, type TenantSettings } from '@m2office/shared';
 import { AccountingService, MemoryAccountingStore, PostgresAccountingStore, type BkUser, type Repository } from '../src/index.js';
 import { NO_DEADLINE } from '../src/accounting/deadlines.js';
 import { line } from '../src/accounting/posting.js';
 import { incomeBoxNo, incomeCsv } from '../src/accounting/returns/income-sheets.js';
+import { incomeKeptUntil, purgeIncomeReturns } from '../src/accounting/returns/income-keep.js';
 import { carryIncome, mergeIncome } from '../src/accounting/returns/income-service.js';
 import { plain } from '../src/accounting/returns/pdf.js';
 import { ACCOUNTING_TOOLS } from '../src/accounting/tools.js';
@@ -340,6 +341,50 @@ test('秘書の道具: 証明書は読めたら消し、読めなければ残し
   assert.match((await t.call('accounting.income_proof', { fileId: 'f-1' }))['reason'], /見つかりません/);
 });
 
+test('残す期間: 申告の期限から 7 年が過ぎた 3 月の終わりまで。遅れて出した年は、出した日から 7 年', () => {
+  assert.deepEqual([incomeKeptUntil(2026, null), incomeKeptUntil(2026, '2027-02-20'), incomeKeptUntil(2026, '2027-03-31')], ['2034-03-31', '2034-03-31', '2034-03-31']);
+  assert.deepEqual([incomeKeptUntil(2026, '2031-12-20'), incomeKeptUntil(2026, '2028-02-29')], ['2038-12-20', '2035-02-28']);
+});
+
+test('残す期間を過ぎた年: 年の一覧から外れ、開くことも入れることもできない。30 日前に 1 度だけ、事業主と許した人に知らせる', async () => {
+  const s = await setup();
+  ok(await s.income.setOwner(admin, 'boss'));
+  ok(await s.income.allow(boss, ['wife']));
+  await save(s, boss, { social: [{ label: '国民年金', amount: 210_000 }] });
+  const notices = async (now: string) => { s.clock.now = now; const n = s.sent.length; await s.service.tick(T); return s.sent.slice(n).filter((m) => /消します/.test(m.body)); };
+  assert.deepEqual(await notices('2034-03-01T01:00:00Z'), [], '31 日前には、まだ知らせない');
+  const sent = await notices('2034-03-02T01:00:00Z');
+  assert.deepEqual([...new Set(sent.map((m) => m.userId))].sort(), ['boss', 'wife']);
+  assert.match(sent[0]!.body, /2026 年分の確定申告の答えは、4 月 1 日に消します。[\s\S]*控え（PDF）/);
+  assert.ok(!/国民年金|210/.test(sent[0]!.body));
+  assert.deepEqual(await notices('2034-03-03T01:00:00Z'), [], '同じ年は 1 度だけ');
+  assert.deepEqual(await notices('2034-03-31T01:00:00Z'), []);
+  assert.ok((await viewOf(s, boss, 2026)).years.includes('2026-12'), '最後の日までは開ける');
+
+  // 期間を過ぎても、答えが残っている間（消す見回りの前）は開ける。消した後は、年の一覧に出さない
+  s.clock.now = '2034-04-01T01:00:00Z';
+  assert.ok((await viewOf(s, boss, 2026)).years.includes('2026-12'));
+  (s.store as unknown as { incomes: Map<string, unknown> }).incomes.clear();
+  const v = await viewOf(s, boss, 2033);
+  assert.deepEqual([v.years.includes('2026-12'), v.years.at(-1)], [false, '2027-12']);
+  assert.ok('error' in await s.income.answer(boss, 2026, { prepaid: 1 }), '消した年には入れられない');
+  assert.match((await toolsOf(s, boss).call('accounting.income', { year: 2026 }))['reason'], /令和 8 年分の確定申告の答えは、残す期間（申告の期限から 7 年）が過ぎたので消しました/);
+});
+
+test('消す見回り: 会社ごとに消し、記録には年だけを残す。1 社で失敗しても、ほかの会社は続ける', async () => {
+  const store = new MemoryAccountingStore();
+  const a = { answers: { job: '小売業' }, filed: null };
+  for (const [t, owner, year] of [['a', 'old', 2010], ['a', 'boss', 2010], ['a', 'boss', 2011], ['c', 'x', new Date().getUTCFullYear()]] as const) await store.saveIncome(t, owner, owner, year, a);
+  await store.claimIncomeDeadline('a', 'boss', 'prepay:2011-07', '1');
+  const audits: AuditEvent[] = [];
+  const failed: string[] = [];
+  const repo = { listTenantIds: async () => ['b', 'a', 'c'], appendAudit: async (e: AuditEvent) => { audits.push(e); } };
+  const n = await purgeIncomeReturns(repo, { purgeIncome: async (t) => { if (t === 'b') throw new Error('x'); return store.purgeIncome(t); } }, (t) => failed.push(t));
+  assert.deepEqual([n, failed], [3, ['b']]);
+  assert.deepEqual(audits.map((e) => [e.tenantId, e.action, e.actorType, e.detail]), [['a', 'accounting.income.expire', 'system', { years: [2010, 2011] }]]);
+  assert.deepEqual([await store.listIncomeDeadlines('a', 'boss', 'boss'), (await store.incomeYears('c', 'x', 'x')).length], [[], 1]);
+});
+
 dbTest('置き場（PostgreSQL）: 確定申告の行は、事業主本人と許した人の問い合わせにだけ返る。ほかの会社・ほかの人・許しを外した人には 1 行も返らず、書けない', { url: OWNER, migration: 281, ready: (c) => c.query('select filed from bk_income_returns limit 0') }, async () => {
   const owner = new pg.Pool({ connectionString: OWNER, max: 2 });
   const app = new pg.Client({ connectionString: APP });
@@ -468,5 +513,41 @@ dbTest('置き場（PostgreSQL）: 事業主の期限も、事業主本人と許
   } finally {
     await owner.query('DELETE FROM tenants WHERE id = $1', [t]);
     await owner.end();
+  }
+});
+
+dbTest('置き場（PostgreSQL）: 残す期間を過ぎた答えだけを、前の事業主の分も消す。アプリからは直接消せない', { url: OWNER, migration: 283, ready: (c) => c.query("select m2o_income_kept_until(2026, null)") }, async () => {
+  const owner = new pg.Pool({ connectionString: OWNER, max: 2 });
+  const app = new pg.Pool({ connectionString: APP, max: 1 });
+  const [t, other] = [`t-bkk-${randomUUID().slice(0, 8)}`, `t-bkk-${randomUUID().slice(0, 8)}`];
+  const store = new PostgresAccountingStore(APP);
+  const now = new Date().getUTCFullYear();
+  try {
+    // 決まりが、プログラムとデータベースで同じ日になる
+    for (const [year, on] of [[2026, null], [2026, '2027-02-20'], [2026, '2031-12-20'], [2026, '2028-02-29'], [2015, '2016-04-01'], [2026, 'x']] as const) {
+      const r = await owner.query<{ d: string }>('select m2o_income_kept_until($1, $2)::text as d', [year, on]);
+      assert.equal(r.rows[0]!.d, incomeKeptUntil(year, on === 'x' ? null : on), `${year} ${on}`);
+    }
+    for (const x of [t, other]) await owner.query('INSERT INTO tenants (id, name, subdomain) VALUES ($1, $1, $1)', [x]);
+    await store.setOwner(t, { userId: 'boss', allowed: [] }, null, 'admin');
+    const a = (on: string | null) => ({ answers: { job: '小売業' }, filed: on ? { on, boxes: { 50: 1 } } : null });
+    await store.saveIncome(t, 'boss', 'boss', 2010, a('2011-03-01'));
+    await store.saveIncome(t, 'boss', 'boss', 2011, a(`${now - 2}-06-01`));
+    await store.saveIncome(t, 'boss', 'boss', now - 1, a(null));
+    await store.saveIncome(t, 'former', 'former', 2012, a(null));
+    await store.saveIncome(other, 'boss', 'boss', 2010, a(null));
+    for (const key of ['prepay:2010-07', 'keep:2011-12', `prepay:${now}-07`]) await store.claimIncomeDeadline(t, 'boss', key, '1');
+    await assert.rejects(app.query('delete from bk_income_returns'), /permission denied/);
+    assert.deepEqual((await app.query('select m2o_purge_income() as year')).rows, [], '会社が決まっていなければ、何も消さない');
+
+    assert.deepEqual((await store.purgeIncome(t)).sort(), [2010, 2012]);
+    assert.deepEqual(await store.incomeYears(t, 'boss', 'boss'), [{ year: 2011, filedOn: `${now - 2}-06-01` }, { year: now - 1, filedOn: null }], '遅れて出した年は残す');
+    assert.deepEqual((await store.listIncomeDeadlines(t, 'boss', 'boss')).map((x) => x.key), ['keep:2011-12', `prepay:${now}-07`]);
+    assert.equal((await store.incomeYears(other, 'boss', 'boss')).length, 1, 'ほかの会社の行には触らない');
+    assert.deepEqual(await store.incomeYears(t, 'acc', 'boss'), []);
+    assert.deepEqual(await store.purgeIncome(t), []);
+  } finally {
+    await owner.query('DELETE FROM tenants WHERE id = any($1)', [[t, other]]);
+    await Promise.all([owner.end(), app.end()]);
   }
 });

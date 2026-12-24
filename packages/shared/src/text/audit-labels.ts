@@ -293,6 +293,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'accounting.settings': '会計の設定を変えた',
   'accounting.income': '確定申告の答えを変えた',
   'accounting.income-owner': '確定申告をする事業主か、見られる人を変えた',
+  'accounting.income.expire': '残す期間を過ぎた確定申告の答えを消した',
   'accounting.income.purge': '確定申告の準備の、古い頼みと答えを消した',
   'recruiting.purge': '採用支援の、古い応募書類と結果を消した',
   'accounting.payroll_on': '給与の合計を帳簿につないだ',

@@ -22,6 +22,13 @@ export const CONSUMPTION_INTERIM = { steps: [[48_000_000, 11], [4_000_000, 3], [
  */
 export const SOLE_DEADLINES = { returnOn: '03-15', noticeOn: '03-15', newFrom: '01-16', newMonths: 2, prepayLine: 150_000, prepayOn: [['07', '07-31'], ['11', '11-30']], openingFrom: '2026-01-01', checkedOn: '2026-12-24' } as const;
 
+/**
+ * 個人事業主の確定申告の答えを残す期間（2026-12-24 に、所得税法施行規則 63 条・102 条〈帳簿は翌年 3 月 15 日の翌日から 7 年〉と、国税通則法 70 条〈税額を直せるのは最長で申告の期限から 7 年〉で確かめた。ADR-0208）。
+ * `lastOn` は残す最後の日（3 月 15 日が休みの日で期限が延びる年があるので、月の終わりまで待つ）、`noticeDays` は消す前に知らせる日数。
+ * **変えるときは、データベースの関数 `m2o_income_kept_until`（移行 283）も同じに変える**
+ */
+export const INCOME_KEEP = { years: 7, lastOn: '03-31', noticeDays: 30, checkedOn: '2026-12-24' } as const;
+
 /** 償却資産の免税点（地方税法 351 条）。年度（申告する年）で変わる。 */
 export const PROPERTY_FREE = { before: 1_500_000, after: 1_800_000, from: 2027, checkedOn: '2026-12-20' } as const;
 
