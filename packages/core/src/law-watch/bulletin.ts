@@ -65,7 +65,9 @@ export function bulletinOurs(c: LawWatchChange, taxTable: TaxRateEntry[], today:
   if (isTable(c) && c.status === 'done') return `給与の計算は、${c.from ? `${longDay(c.from)}から、` : ''}新しい${c.title.replace(/の次の版$/, '')}に自動で切り替わります。`;
   // 直した版が入ったことをプログラムが確かめたものだけを「対応済み」とする（運営者のわけだけでは言い切らない）
   if (c.status === 'done' && c.handledBy === 'M2Office') return 'この変更に対応済みです。';
-  if (c.status !== 'dev' && c.taxRows.length === 0) return '';
+  // 元の文に無い日付や率は AI が補ったものかもしれないので、対応していないわけにしない
+  const sureRows = c.taxRows.length > 0 && !c.unverified.some((x) => x === '日付' || x === '率');
+  if (c.status !== 'dev' && !sureRows) return '';
   return !sure ? '対応は、M2Office の更新で届きます。' : `この変更には、まだ対応していません（${longDay(today)}の時点）。`;
 }
 

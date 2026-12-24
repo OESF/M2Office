@@ -238,6 +238,9 @@ test('「M2Office では」: 対応したことを確かめられたものだけ
   const c = { ...change('a'), status: 'open', handledBy: '' } as LawWatchChange;
   assert.match(bulletinOurs(c, table, '2026-12-24'), /まだ対応していません（2026 年 12 月 24 日の時点）/);
   assert.match(bulletinOurs(c, [...table, { id: 'b', category: 'food', rate: 1, from: '2027-04-01', to: '2029-03-31' }], '2026-12-24'), /2027 年 4 月 1 日からの分に、新しい税率/);
+  // 元の文に無い日付の税率だけでは、対応していないと書かない。開発に回したものには書く
+  assert.equal(bulletinOurs({ ...c, unverified: ['日付'] }, table, '2026-12-24'), '');
+  assert.match(bulletinOurs({ ...c, unverified: ['日付'], status: 'dev' }, table, '2026-12-24'), /まだ対応していません/);
   assert.equal(bulletinOurs({ ...c, taxRows: [], status: 'done', handledBy: '管理' }, table, '2026-12-24'), '');
   assert.equal(bulletinOurs({ ...c, taxRows: [], kind: 'build' }, table, '2026-12-24'), '', '対応が要るかを決めていないものに、対応していないと書かない');
   assert.match(bulletinOurs({ ...c, taxRows: [], kind: 'build', status: 'dev' }, table, '2026-12-24'), /まだ対応していません/);

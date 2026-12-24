@@ -317,10 +317,14 @@ export interface LawTaxRowCheck {
   state: 'new' | 'planned' | 'done';
 }
 
-/** 案の行が、いまの表にもう入っているかを見る。 */
+/**
+ * 案の行が、いまの表にもう入っているかを見る。
+ *
+ * @remarks 終わりの書かれていない案は、区分・税率・始まりが合えば入っているとする。終わりを書かない通達を、表に無い税率と取り違えないため
+ */
 export function checkLawTaxRows(rows: LawTaxRow[], table: TaxRateEntry[]): LawTaxRowCheck[] {
   return rows.map((row) => {
-    const same = table.find((t) => t.category === row.category && t.rate === row.rate && t.from === row.from && (t.to ?? null) === (row.to ?? null));
+    const same = table.find((t) => t.category === row.category && t.rate === row.rate && t.from === row.from && (!row.to || t.to === row.to));
     const active = table.filter((t) => !t.planned && t.category === row.category && t.from < row.from && (!t.to || t.to >= row.from)).sort((a, b) => b.from.localeCompare(a.from))[0];
     return { row, before: active?.rate ?? null, state: same ? (same.planned ? 'planned' : 'done') : 'new' };
   });

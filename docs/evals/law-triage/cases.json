@@ -20,7 +20,7 @@
     { "id": "N-08", "expect": "unrelated", "amend": "508M60000100145", "laws": ["350M50002000003"], "about": "熊本地震の、認定訓練の施設への補助" },
     { "id": "N-09", "expect": "unrelated", "amend": "507CO0000000019", "laws": ["363CO0000000360", "340CO0000000096"], "about": "国の医療の研究機関の名前の置き換え" },
     { "id": "N-10", "expect": "unrelated", "amend": "508CO0000000038", "laws": ["325CO0000000245"], "about": "民事の手続きのデジタル化に伴う、課税台帳を見られる人の書き換え" },
-    { "id": "P-01", "expect": "relevant", "url": "https://www.nta.go.jp/law/tsutatsu/kihon/hojin/kaisei/2612xx/index.htm", "about": "法人税の基本通達（早期事業再生法で切り捨てられた売掛金などの貸倒れ）" },
+    { "id": "P-01", "expect": "relevant", "url": "https://www.nta.go.jp/law/tsutatsu/kihon/hojin/kaisei/2612xx/index.htm", "about": "法人税の基本通達（早期事業再生法で切り捨てられた、金融機関などの貸付金の貸倒れ）" },
     { "id": "P-02", "expect": "relevant", "url": "https://www.nta.go.jp/law/tsutatsu/kihon/shotoku/kaisei/261211/index.htm", "about": "所得税の基本通達（同じ貸倒れの、個人事業の扱い）" },
     { "id": "P-03", "expect": "unrelated", "url": "https://www.nta.go.jp/law/tsutatsu/kobetsu/shotoku/sochiho/kaisei/2612xx/index.htm", "from": "2027-01-01", "about": "源泉所得税の通達（懸賞金付きの預貯金の、懸賞金の税額の計算）" },
     { "id": "P-04", "expect": "relevant", "url": "https://www.nta.go.jp/law/tsutatsu/kobetsu/hojin/kaisei/261223/index.htm", "from": "2027-04-01", "about": "消費税に伴う法人税の取扱い（簡易課税の会社が税抜で記帳するときの、1% の仮払消費税）" },

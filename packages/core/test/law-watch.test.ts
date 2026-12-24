@@ -71,6 +71,11 @@ test('税率の案と表: まだ無い・予定・確定を分け、いまの税
   assert.deepEqual(checkLawTaxRows([row], base).map((x) => [x.before, x.state]), [[8, 'new']]);
   assert.equal(checkLawTaxRows([row], [...base, { id: 'b', ...row, planned: true }])[0]!.state, 'planned');
   assert.equal(checkLawTaxRows([row], [...base, { id: 'b', ...row }])[0]!.state, 'done');
+  // 終わりの書かれていない案は、始まりまで合えば入っているとする。書かれた終わりが違えば、新しい行とする
+  const { to: _to, ...open } = row;
+  assert.equal(checkLawTaxRows([open], TAX_RATE_TABLE)[0]!.state, 'done');
+  assert.equal(checkLawTaxRows([{ ...row, to: '2030-03-31' }], TAX_RATE_TABLE)[0]!.state, 'new');
+  assert.equal(checkLawTaxRows([{ ...open, from: '2027-10-01' }], TAX_RATE_TABLE)[0]!.state, 'new');
 });
 
 test('行の読み取り: 案内の枠を飛ばし、日付だけの行を題名に付け、リンクを絶対の URL にする', () => {
