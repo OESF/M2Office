@@ -15,6 +15,8 @@ import { calcIncomeTax, incomeTaxOf, pensionIncome, relativeIncome, type IncomeT
 const relative = (o: Partial<BkIncomeRelative>): BkIncomeRelative => ({ name: '架空 家族', relation: '子', birthDate: null, pay: 0, pension: 0, other: 0, disability: 'none', cohabiting: true, address: '', ...o });
 const answers = (o: Partial<BkIncomeAnswers> = {}): BkIncomeAnswers => ({ ...structuredClone(DEFAULT_INCOME_ANSWERS), birthDate: '1980-05-10', ...o });
 const slip = (o: Partial<BkIncomeAnswers['slips'][number]>): BkIncomeAnswers['slips'][number] => ({ kind: 'salary', payer: '架空商事', address: '', pay: 0, tax: 0, social: 0, life: 0, earthquake: 0, ...o });
+const medical = (kind: BkIncomeAnswers['medical']['kind'], paid: number, covered = 0): BkIncomeAnswers['medical'] => ({ kind, notice: { listed: 0, paid: 0, covered: 0 }, bills: [{ person: '架空 太一', payee: '架空医院', kind: 'care', item: '', paid, covered }], effort: null, effortBy: '' });
+const gift = (kind: BkIncomeAnswers['gifts'][number]['kind'], amount: number): BkIncomeAnswers['gifts'][number] => ({ to: '架空市', kind, amount, on: '2026-05-01', address: '架空県架空市 1' });
 const calc = (o: Partial<BkIncomeAnswers> = {}, income = 4_000_000, more: Partial<IncomeTaxInput> = {}) => calcIncomeTax({ law: R8, answers: answers(o), business: { sales: 9_000_000, income, family: 0, blueDeduction: 650_000 }, withheld: 0, ...more });
 
 // 記入例は次男の年収を書いていない。第二表の「特親」が 6（万円）なので、合計所得が 115 万円を超え 120 万円以下になる年収を入れる
@@ -26,9 +28,9 @@ test('公式の記入例（令和 8 年分の手引き）: 事業・不動産・
       birthDate: '1959-09-01', slips: [slip({ pay: 2_320_500, tax: 18_378 }), slip({ kind: 'pension', payer: '架空年金', pay: 780_100 })],
       spouse: relative({ relation: '妻', birthDate: '1967-06-01' }),
       relatives: [relative({ relation: '母', birthDate: '1935-03-03', disability: 'special' }), relative({ birthDate: '2004-09-01', pay: 1_900_000 }), relative({ birthDate: '2006-11-02' })],
-      social: [{ label: '国民健康保険', amount: 801_582 }, { label: '国民年金', amount: 430_300 }], small: [{ label: '小規模企業共済', amount: 180_000 }],
-      life: { newGeneral: 204_000, oldGeneral: 0, care: 0, newPension: 0, oldPension: 0 }, earthquake: { quake: 25_000, oldLong: 0 },
-      medical: { kind: 'medical', paid: 211_400, covered: 0 }, gifts: [{ to: '架空の寄附先', kind: 'relief', amount: 265_000 }], prepaid: 240_000,
+      social: [{ label: '国民健康保険', amount: 801_582 }, { label: '国民年金', amount: 430_300 }], small: [{ kind: 'mutual', amount: 180_000 }],
+      life: [{ kind: 'newGeneral', company: '架空生命', amount: 204_000 }], earthquake: [{ kind: 'quake', company: '架空損保', amount: 25_000 }],
+      medical: medical('medical', 211_400), gifts: [gift('relief', 265_000)], prepaid: 240_000,
     }),
   });
   const want: Record<string, number> = {
@@ -66,13 +68,15 @@ test('給与と年金の両方があれば所得金額調整控除を引き、85
 });
 
 test('控除: 医療費は所得の 5% か 10 万円の少ない方を超えた分、寄附は所得の 40% まで、源泉徴収票の保険の控除はそのまま使う', () => {
-  const med = (medical: BkIncomeAnswers['medical'], income?: number) => calc({ medical }, income).boxes['28'];
-  assert.deepEqual([med({ kind: 'medical', paid: 300_000, covered: 50_000 }), med({ kind: 'medical', paid: 300_000, covered: 0 }, 1_000_000), med({ kind: 'medical', paid: 5_000_000, covered: 0 }), med({ kind: 'self', paid: 200_000, covered: 0 }), med({ kind: 'none', paid: 300_000, covered: 0 })], [150_000, 250_000, 2_000_000, 88_000, 0]);
-  const gift = (amount: number, income?: number) => calc({ gifts: [{ to: '架空市', kind: 'furusato', amount }] }, income).boxes['29'];
-  assert.deepEqual([gift(50_000), gift(1_000), gift(900_000, 1_000_000)], [48_000, 0, 398_000]);
+  const med = (m: BkIncomeAnswers['medical'], income?: number) => calc({ medical: m }, income).boxes['28'];
+  assert.deepEqual([med(medical('medical', 300_000, 50_000)), med(medical('medical', 300_000), 1_000_000), med(medical('medical', 5_000_000)), med(medical('self', 200_000)), med(medical('none', 300_000))], [150_000, 250_000, 2_000_000, 88_000, 0]);
+  // 医療費のお知らせの額は、明細に足す
+  assert.equal(med({ ...medical('medical', 100_000), notice: { listed: 90_000, paid: 80_000, covered: 5_000 } }), 75_000);
+  const given = (amount: number, income?: number) => calc({ gifts: [gift('furusato', amount)] }, income).boxes['29'];
+  assert.deepEqual([given(50_000), given(1_000), given(900_000, 1_000_000)], [48_000, 0, 398_000]);
   const kept = calc({ slips: [slip({ pay: 3_000_000, social: 400_000, life: 40_000, earthquake: 12_000 })] });
   assert.deepEqual([kept.boxes['13'], kept.boxes['15'], kept.boxes['16'], kept.warnings], [400_000, 40_000, 12_000, []]);
-  const mixed = calc({ slips: [slip({ pay: 3_000_000, life: 40_000 })], life: { newGeneral: 100_000, oldGeneral: 0, care: 90_000, newPension: 0, oldPension: 0 } });
+  const mixed = calc({ slips: [slip({ pay: 3_000_000, life: 40_000 })], life: [{ kind: 'newGeneral', company: '架空生命', amount: 60_000 }, { kind: 'newGeneral', company: '架空生命 2', amount: 40_000 }, { kind: 'care', company: '架空生命', amount: 90_000 }] });
   assert.equal(mixed.boxes['15'], 80_000);
   assert.match(mixed.warnings[0]!, /源泉徴収票の内訳/);
 });

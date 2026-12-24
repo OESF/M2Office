@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
-import { DEFAULT_INCOME_ANSWERS, DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, bkDefaultAccounts, type BkIncomeAnswers, type TenantSettings } from '@m2office/shared';
+import { DEFAULT_INCOME_ANSWERS, DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, BK_SOLE_CLOSING_KINDS, bkDefaultAccounts, type BkIncomeAnswers, type TenantSettings } from '@m2office/shared';
 import { AccountingService, MemoryAccountingStore, PostgresAccountingStore, type BkUser, type Repository } from '../src/index.js';
 import { line } from '../src/accounting/posting.js';
 import { incomeBoxNo, incomeCsv } from '../src/accounting/returns/income-sheets.js';
@@ -43,7 +43,7 @@ async function setup(form: 'sole' | 'corporation' = 'sole') {
   const add = (date: string, party: string, lines: ReturnType<typeof line>) => store.addEntry(T, { date, party, memo: '', source: 'manual', sourceId: '', decided: 'user', reason: '', lines }, 'acc');
   await add('2026-03-10', '架空商事', [...line('debit', 'cash', 5_000_000), ...line('credit', 'sales', 5_000_000)]);
   await add('2026-04-10', '架空出版', [...line('debit', 'cash', 89_790), ...line('debit', 'owner-draw', 10_210), ...line('credit', 'sales', 100_000)]);
-  return { service, store, users, audits, income: service.income };
+  return { service, store, users, audits, settings, income: service.income };
 }
 const viewOf = async (s: Awaited<ReturnType<typeof setup>>, who: BkUser, year?: number) => { const r = ok(await s.income.view(who, year)); assert.ok('return' in r); return r.return; };
 const save = async (s: Awaited<ReturnType<typeof setup>>, who: BkUser, answers: Partial<BkIncomeAnswers>, year = 2026) => ok(await s.income.answer(who, year, answers)).return;
@@ -86,7 +86,7 @@ test('事業主の交代: 前の事業主の答えは、新しい事業主に見
   const s = await setup();
   ok(await s.income.setOwner(admin, 'boss'));
   ok(await s.income.allow(boss, ['acc']));
-  await save(s, boss, { medical: { kind: 'medical', paid: 500_000, covered: 0 } });
+  await save(s, boss, { medical: { ...DEFAULT_INCOME_ANSWERS.medical, kind: 'medical', notice: { listed: 500_000, paid: 500_000, covered: 0 } } });
   ok(await s.income.setOwner(boss, 'wife'));
   assert.equal((await viewOf(s, wife)).answers.medical.kind, 'none');
   for (const who of [boss, acc]) assert.equal('closed' in (await s.income.view(who)), true, who.userId);
@@ -94,7 +94,7 @@ test('事業主の交代: 前の事業主の答えは、新しい事業主に見
   const r = ok(await s.income.view(admin));
   assert.deepEqual('closed' in r && [r.closed.state, r.closed.canSet, r.closed.users.map((u) => u.id)], ['unset', true, ['boss', 'admin', 'acc']]);
   ok(await s.income.setOwner(admin, 'boss'));
-  assert.equal((await viewOf(s, boss)).answers.medical.paid, 500_000, '戻れば、自分の答えはまた見える');
+  assert.equal((await viewOf(s, boss)).answers.medical.notice.paid, 500_000, '戻れば、自分の答えはまた見える');
 });
 
 test('帳簿から作る: 収入・所得・源泉は帳簿から。足りない答えを暮らしの言葉で返し、そろえば控えと出した日を残せる', async () => {
@@ -124,11 +124,58 @@ test('帳簿から作る: 収入・所得・源泉は帳簿から。足りない
   assert.equal(new TextDecoder().decode(pdf.bytes.slice(0, 5)), '%PDF-');
   const csv = new TextDecoder().decode(ok(await s.income.download(boss, 2026, 'csv')).bytes);
   assert.match(csv, /㉕,基礎控除,/);
-  assert.match(refused(await s.income.download(boss, 2026, 'xtx')), /ファイルの形/);
+  assert.match(refused(await s.income.download(boss, 2026, 'xtx')), /下書き/, '答えがそろうまでは、e-Tax に読み込むファイルを作らない');
+  assert.match(refused(await s.income.download(boss, 2026, 'constructor')), /ファイルの形/);
 
   // 帳簿の操作の記録と監査の記録に、中身と項目の名前を書かない
   const logs = JSON.stringify(s.audits);
   assert.ok(!/太郎|birthDate|relatives|social|架空出版/.test(logs), logs.slice(0, 300));
+});
+
+test('e-Tax に読み込むファイル: 帳簿を締めて答えがそろえば作れ、本人以外には渡さない。消費税のファイルは経理の担当が作る', async () => {
+  const s = await setup();
+  Object.assign(s.settings.accounting, { taxpayer: 'taxable', taxRule: 'general' });
+  ok(await s.income.setOwner(admin, 'boss'));
+  const person = { taxOffice: '01101', name: '架空 太一', nameKana: 'カクウ タイチ', postalCode: '100-0001', address: '東京都架空区架空町 1-2-3', phone: '03-1234-5678' };
+  ok(await s.income.saveFiler(boss, person));
+  for (let m = 1; m <= 12; m++) { const month = `2026-${String(m).padStart(2, '0')}`; assert.ok(await s.store.closeMonth(T, { month, status: 'closed', closedBy: 'acc', closedAt: '2027-01-10T00:00:00Z' }, await s.store.fingerprint(T, month))); }
+  for (const k of BK_SOLE_CLOSING_KINDS) await s.service.closing.act(acc, '2026-12', k, 'none');
+  const answers: Partial<BkIncomeAnswers> = {
+    birthDate: '1980-05-10', job: '小売業', checked: true, payers: [{ party: '架空出版', address: '東京都架空区 1-1', withheld: null }], social: [{ label: '国民年金', amount: 210_000 }],
+    life: [{ kind: 'newGeneral', company: '架空生命', amount: 60_000 }], gifts: [{ to: '架空市', kind: 'furusato', amount: 30_000, on: '2026-05-01', address: '架空県架空市 1' }], widow: 'widow', widowBy: 'death',
+    medical: { kind: 'medical', notice: { listed: 200_000, paid: 200_000, covered: 0 }, bills: [{ person: '架空 太一', payee: '架空医院', kind: 'care', item: '', paid: 30_000, covered: 0 }], effort: null, effortBy: '' },
+  };
+  assert.deepEqual((await save(s, boss, answers)).todo, []);
+
+  // 欠けると作れず、何が要るかを言う
+  const gift = answers.gifts![0]!;
+  const lacks: [Partial<BkIncomeAnswers>, RegExp][] = [
+    [{ gifts: [{ ...gift, on: '2025-12-31' }] }, /寄附した日/], [{ gifts: [{ ...gift, address: '' }] }, /所在地/], [{ widowBy: null }, /寡婦になったわけ/], [{ life: [{ kind: 'care', company: '', amount: 1 }] }, /この年に払った額|会社の名前/], [{ small: [{ kind: 'ideco', amount: null }] }, /iDeCo.*この年に払った額/],
+    [{ medical: { ...answers.medical!, bills: [{ ...answers.medical!.bills[0]!, payee: '' }] } }, /病院や薬局の名前/], [{ medical: { ...answers.medical!, kind: 'self' } }, /健康のための取組/], [{ job: '小売業😀' }, /書けない字/],
+  ];
+  for (const [lack, why] of lacks) {
+    assert.ok((await save(s, boss, lack)).todo.some((x) => why.test(x)), String(why));
+    assert.match(refused(await s.income.download(boss, 2026, 'xtx')), why);
+    await save(s, boss, { small: [], ...answers });
+  }
+
+  for (const who of [admin, acc, wife]) assert.match(refused(await s.income.download(who, 2026, 'xtx')), /事業主本人と、本人が許した人だけ/);
+  const file = ok(await s.income.download(boss, 2026, 'xtx'));
+  assert.deepEqual([file.name.endsWith('確定申告書.xtx'), file.mime], [true, 'application/xml']);
+  assert.match(file.notes.join('。'), /マイナンバーの欄は空けて.*5 年間/);
+  const xml = new TextDecoder().decode(file.bytes);
+  for (const x of ['<RKO0010 ', '<KOA020 ', '<KOA210 ', '<KOB560 ', '<KOE040 ', '<KOE070 ', '架空 太一', '架空生命']) assert.ok(xml.includes(x), x);
+  assert.ok(!/太一|架空生命|架空市/.test(JSON.stringify(s.audits)), '操作の記録に、中身を残さない');
+
+  // 消費税は、帳簿の担当の画面から
+  ok(await s.service.returns.answer(acc, '2026-12', { baseSales: 12_000_000, checked: true }));
+  ok(await s.service.returns.saveFiler(acc, person));
+  const ct = ok(await s.service.returns.view(acc, '2026-12')).return;
+  assert.deepEqual(ct.todo, []);
+  const tax = ok(await s.service.returns.download(acc, '2026-12', 'xtx'));
+  const text = new TextDecoder().decode(tax.bytes);
+  assert.ok(text.includes('<RSH0010 ') && text.includes('架空商店') && text.includes('架空 太一'));
+  assert.match(tax.notes.join(), /マイナンバーの欄は空けて/);
 });
 
 test('出した日: そろっていれば残せ、後で数字が変わったら知らせ、消せる', async () => {
@@ -182,13 +229,14 @@ test('家族の従業員は、配偶者控除・扶養控除に入れられな�
 test('答えの受け取り: 読めない形は捨て、渡さなかった項目は変えない。次の年へは、人と名前だけを引き継ぎ、額は聞き直す', () => {
   const cur = mergeIncome(DEFAULT_INCOME_ANSWERS, {
     birthDate: '1980-05-10', social: [{ label: '国民年金', amount: '210,000' }, { label: 'x', amount: null }], prepaid: -5, disability: 'constructor', gifts: [{ to: '架空市', kind: 'toString', amount: 30_000 }],
-    spouse: { name: '架空花子', birthDate: '1982-02-30', pay: 1_000_000, relation: '姉' }, slips: [{ kind: 'pension', pay: 1.5 }], medical: { kind: 'none', paid: 5 }, unknown: 1, workers: [{ name: '架空次郎', months: 99, amount: 1 }],
+    spouse: { name: '架空花子', birthDate: '1982-02-30', pay: 1_000_000, relation: '姉' }, slips: [{ kind: 'pension', pay: 1.5 }], medical: { kind: 'none', notice: { paid: 5 } }, small: [{ kind: 'toString', amount: 1 }], life: { newGeneral: 5 }, earthquake: [{ kind: 'x', company: 'あ'.repeat(99), amount: '9,000' }], widow: 'widow', widowBy: 'x', unknown: 1, workers: [{ name: '架空次郎', months: 99, amount: 1 }],
   });
-  assert.deepEqual([cur.birthDate, cur.social[0]!.amount, cur.social[1]!.amount, cur.prepaid, cur.disability, cur.gifts[0]!.kind, cur.slips[0]!.pay, cur.medical.paid, cur.workers[0]!.months], ['1980-05-10', 210_000, null, 0, 'none', 'other', 0, 0, 12]);
+  assert.deepEqual([cur.birthDate, cur.social[0]!.amount, cur.social[1]!.amount, cur.prepaid, cur.disability, cur.gifts[0]!.kind, cur.slips[0]!.pay, cur.medical.notice.paid, cur.workers[0]!.months], ['1980-05-10', 210_000, null, 0, 'none', 'other', 0, 0, 12]);
+  assert.deepEqual([cur.small, cur.life, cur.earthquake[0]!.kind, cur.earthquake[0]!.company.length, cur.earthquake[0]!.amount, cur.widowBy], [[{ kind: 'mutual', amount: 1 }], [], 'quake', 30, 9_000, null]);
   assert.deepEqual([cur.spouse!.relation, cur.spouse!.birthDate, 'unknown' in cur], ['配偶者', null, false]);
   assert.equal(mergeIncome(cur, { job: '小売' }).birthDate, '1980-05-10');
   const next = carryIncome({ ...cur, checked: true });
-  assert.deepEqual([next.birthDate, next.spouse!.name, next.spouse!.pay, next.social[0], next.gifts, next.slips, next.checked], ['1980-05-10', '架空花子', null, { label: '国民年金', amount: null }, [], [], false]);
+  assert.deepEqual([next.birthDate, next.spouse!.name, next.spouse!.pay, next.social[0], next.small[0], next.earthquake[0]!.amount, next.gifts, next.slips, next.checked], ['1980-05-10', '架空花子', null, { label: '国民年金', amount: null }, { kind: 'mutual', amount: null }, null, [], [], false]);
 });
 
 test('欄の番号と CSV: 様式と同じ書き方にし、式として動く文字を無くす', () => {

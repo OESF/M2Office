@@ -20,6 +20,8 @@ export interface ReturnDeps {
   open: (who: Who) => Promise<ClosingBooks | Fail>;
   /** 会社の情報から作った、申告書に書く会社の情報の初めの値 */
   company: (tenantId: string) => Promise<BkFiler>;
+  /** 屋号のはじめの値（会社の情報の名前）。個人事業の申告書で使う */
+  shop: (tenantId: string) => Promise<string>;
   /** 現金と預金の科目 */
   cashAccounts: (c: ClosingBooks) => ReadonlySet<string>;
   /** 請求書の宛先と、受け取った書類から分かった、相手の所在地と登録番号（第58.19.3.1節） */

@@ -5,8 +5,8 @@
  * - 画面から入れられない所得と控除（不動産・配当・一時・雑損・税額控除）も、`extras` で受け取れる。公式の記入例と 1 円まで合わせるため
  */
 
-import type { BkIncomeAnswers, BkIncomeRelative, YeaPerson, YeaResult } from '@m2office/shared';
-import { ageAtLeast, employmentIncome, familyOf, personalDeductions, type DeductionFacts } from '../../hr/personal-deductions.js';
+import { BK_INCOME_LIFE, BK_INCOME_QUAKE, bkMedicalTotals, bkPolicyTotals, type BkIncomeAnswers, type BkIncomeRelative, type YeaPerson, type YeaResult } from '@m2office/shared';
+import { ageAtLeast, employmentIncome, familyOf, personalDeductions, type DeductionFacts, type RelativeKind } from '../../hr/personal-deductions.js';
 import type { IncomeTaxRules } from '../law/income-tax-2026.js';
 
 /** 様式の欄の値。値が無い欄は入れない。 */
@@ -32,6 +32,14 @@ export interface IncomeTaxResult {
   counts: YeaResult['counts'];
   /** 配偶者の合計所得（見積もり） */
   spouseIncome: number;
+  /** 配偶者が、同一生計配偶者か（所得が扶養と同じ限度まで） */
+  spouseSame: boolean;
+  /** 勤労学生控除を受けられるか */
+  student: boolean;
+  /** 家族の答えと同じ並びの、親族の区分と、特定親族特別控除の額 */
+  relatives: { kind: RelativeKind; amount: number }[];
+  /** 給与から引いた所得金額調整控除（申告書の「区分」。1 は子ども・特別障害者など、2 は給与と年金の両方、3 は両方とも、0 は無し） */
+  adjusted: 0 | 1 | 2 | 3;
   warnings: string[];
 }
 
@@ -87,12 +95,13 @@ export function calcIncomeTax(i: IncomeTaxInput): IncomeTaxResult {
   if (pay > 0) put('オ', pay, '源泉徴収票の支払金額の合計');
   if (received > 0) put('カ', received, '源泉徴収票の支払金額の合計');
 
+  const [L, Q] = [bkPolicyTotals(BK_INCOME_LIFE, a.life), bkPolicyTotals(BK_INCOME_QUAKE, a.earthquake)];
   const facts: DeductionFacts = {
     self: { otherIncome: 0, disability: a.disability, widow: a.widow, workingStudent: a.student },
     spouse: a.spouse ? toPerson(law, a.spouse) : null, dependents: a.relatives.map((p) => toPerson(law, p)),
     insurance: {
-      lifeNewGeneral: a.life.newGeneral, lifeOldGeneral: a.life.oldGeneral, lifeNewCare: a.life.care, lifeNewPension: a.life.newPension, lifeOldPension: a.life.oldPension,
-      earthquake: a.earthquake.quake, oldLongTerm: a.earthquake.oldLong, social: 0, smallBusiness: 0,
+      lifeNewGeneral: L.newGeneral, lifeOldGeneral: L.oldGeneral, lifeNewCare: L.care, lifeNewPension: L.newPension, lifeOldPension: L.oldPension,
+      earthquake: Q.quake, oldLongTerm: Q.oldLong, social: 0, smallBusiness: 0,
     },
   };
   const family = familyOf(r, law.year, facts);
@@ -114,8 +123,8 @@ export function calcIncomeTax(i: IncomeTaxInput): IncomeTaxResult {
   const { deductions: d, counts, warnings } = personalDeductions(r, law.year, facts, family, { selfIncome: total, social, small });
   const [slipLife, slipQuake] = [sum(a.slips.map((s) => s.life)), sum(a.slips.map((s) => s.earthquake))];
   // 年末調整で引かれた控除は、証明書を入れていなければ、源泉徴収票の控除額をそのまま使う
-  const life = sum(Object.values(a.life)) > 0 ? d.life : slipLife;
-  const earthquake = a.earthquake.quake + a.earthquake.oldLong > 0 ? d.earthquake : slipQuake;
+  const life = sum(Object.values(L)) > 0 ? d.life : slipLife;
+  const earthquake = Q.quake + Q.oldLong > 0 ? d.earthquake : slipQuake;
   if (slipLife > 0 && life !== slipLife) warnings.push('生命保険料は、入れた保険料から計算しました。源泉徴収票の内訳にある保険料も、足して入れてください');
   if (slipQuake > 0 && earthquake !== slipQuake) warnings.push('地震保険料は、入れた保険料から計算しました。源泉徴収票の分も、足して入れてください');
   put('13', social, '払った額の合計');
@@ -129,7 +138,8 @@ export function calcIncomeTax(i: IncomeTaxInput): IncomeTaxResult {
   put('24', d.specificRelative);
   put('25', d.basic, `合計所得 ${yen(total)}のときの額`);
   put('26', sum(['13', '14', '15', '16', '17', '19', '21', '23', '24', '25'].map((k) => boxes[k]!)));
-  const net = Math.max(0, a.medical.paid - a.medical.covered);
+  const bills = bkMedicalTotals(a.medical);
+  const net = Math.max(0, bills.paid - bills.covered);
   const floor = Math.min(law.medical.floor, Math.floor(Math.max(0, total) * law.medical.rate));
   const medical = a.medical.kind === 'medical' ? Math.min(law.medical.max, Math.max(0, net - floor)) : a.medical.kind === 'self' ? Math.min(law.selfMedication.max, Math.max(0, net - law.selfMedication.floor)) : 0;
   put('28', medical, a.medical.kind === 'medical' ? `${yen(net)} − ${yen(floor)}` : a.medical.kind === 'self' ? `${yen(net)} − ${yen(law.selfMedication.floor)}（8 万 8 千円まで）` : '');
@@ -162,5 +172,7 @@ export function calcIncomeTax(i: IncomeTaxInput): IncomeTaxResult {
   if (business.family > 0) put('58', business.family, '決算書の額');
   if (business.blueDeduction > 0) put('59', business.blueDeduction, '決算書の額');
   if (pension.length > 0 && sum(pension.map((s) => s.tax)) > 0) put('60', sum(pension.map((s) => s.tax)));
-  return { boxes, how, counts, spouseIncome, warnings };
+  const relatives = family.deps.map(({ p, kind }) => ({ kind, amount: kind === 'specific-relative' ? r.specificRelative.find((x) => p.incomeEstimate > x.min && p.incomeEstimate <= x.max)?.amount ?? 0 : 0 }));
+  const adjusted = ((first > 0 ? 1 : 0) + (second > 0 ? 2 : 0)) as IncomeTaxResult['adjusted'];
+  return { boxes, how, counts, spouseIncome, spouseSame: family.spouseSame, student: d.student > 0, relatives, adjusted, warnings };
 }

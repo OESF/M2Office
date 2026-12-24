@@ -6,7 +6,7 @@
  */
 
 import type { BkFiler } from '@m2office/shared';
-import { aboutFiler, day, own, wrapReturn, writeForms } from './etax.js';
+import { aboutFiler, cut, day, own, soleFiler, wrapReturn, writeForms } from './etax.js';
 import type { Boxes } from './consumption.js';
 
 /** 申告のデータの材料。 */
@@ -20,14 +20,18 @@ export interface XtxInput {
   /** 作った日 */
   today: string;
   boxes: Boxes;
+  /** 個人事業主の屋号。個人の様式で作るときだけ渡す（法人では `undefined`） */
+  shop?: string | undefined;
   /** 還付の口座を書くか（戻る額があるとき） */
   refund: boolean;
 }
 
-/** 手続と帳票の版。2026-12-20 に公開されている仕様で確かめた。 */
+/** 手続と帳票の版。法人は 2026-12-20、個人は 2026-12-24 に、公開されている仕様で確かめた。個人の第一表と第二表は、版だけが法人より 1 つ小さい。 */
 export const CT_FORMS = {
   general: { procedure: 'RSH0020', version: '26.0.0', name: '消費税及び地方消費税申告(一般・法人)' },
   simple: { procedure: 'RSH0040', version: '26.0.0', name: '消費税及び地方消費税申告(簡易課税・法人)' },
+  'sole-general': { procedure: 'RSH0010', version: '26.1.0', name: '消費税及び地方消費税申告(一般・個人)' },
+  'sole-simple': { procedure: 'RSH0030', version: '26.1.0', name: '消費税及び地方消費税申告(簡易課税・個人)' },
 } as const;
 
 const rows = (id: string, list: [tag: string, no: string][]) => list.map(([t, no]) => `${t}=${id}:${no}`).join(' ');
@@ -45,6 +49,10 @@ const amounts = (j: string, k: string) => `${j}00000(${one('h1', `${j}00010=1 ${
   ${k}00000(${k}00010(${one('h1', `${k}00020=17 ${k}00030=18`)}) ${k}00040(${one('h1', `${k}00050=19 ${k}00060=20`)}) ${one('h1', `${k}00070=21 ${k}00080=22 ${k}00090=23 ${k}00130=26`)})`;
 const second = (o: string, q: string, s: string, t: string, u: string, v: string, w: string) => `${one('h2', `${o}00000=1`)} ${q}00000(${one('h2', `${q}00040=5 ${q}00050=6 ${q}00060=7`)}) ${one('h2', `${s}00000=11`)} ${t}00000(${one('h2', `${t}00040=15 ${t}00050=16`)}) ${one('h2', `${u}00000=17`)} ${v}00000(${one('h2', `${v}00010=18`)}) ${w}00000(${one('h2', `${w}00010=20 ${w}00040=23`)})`;
 const notes = (l: string) => `${l}00000(${['10', '20', '30', '40'].map((n) => `${l}000${n}=#no`).join(' ')})`;
+
+/** 個人の様式。法人の名称と代表者の欄に、屋号と本人の名前を書く。 */
+const forSole = (text: string, id: string, version: string) => text.replace(/SHA0[12]0\/[\d.]+/, `${id}/${version}`)
+  .replace(/(AAI00060|AAI00070|AAN00040|AAN00050|ABH00060|ABH00070|ABM00040|ABM00050)=@NOZEISHA_NM/g, '$1=@NOZEISHA_YAGO').replace(/@DAIHYO_NM/g, '@NOZEISHA_NM');
 
 const GENERAL = `SHA010/11.0(
   SHA010-1(AAI00000(${head('AAI')}) ${amounts('AAJ', 'AAK').replace('AAJ00170=*', `AAJ00170(${one('h1', 'AAJ00180=15 AAJ00190=16')})`)} ${notes('AAL')} AAM00000(AAM00010=#no AAM00020=#all AAM00030=h:baseK))
@@ -84,7 +92,8 @@ const RATE_NAME = ['', '90％', '80％', '70％', '60％', '50％', '40％'];
 /** e-Tax に読み込むデータを作る。 */
 export function buildXtx(i: XtxInput): string {
   const { boxes } = i;
-  const form = CT_FORMS[i.rule];
+  const sole = i.shop !== undefined;
+  const form = CT_FORMS[sole ? `sole-${i.rule}` as const : i.rule];
   const thousand = (n: number | undefined) => (n === undefined ? undefined : Math.round(n / 1000));
   const kinds = boxes['5-3:6C'] === undefined ? [boxes['5-3:kind'] ?? 0] : [1, 2, 3, 4, 5, 6].filter((k) => boxes[`5-3:${6 + k}C`] !== undefined);
   const only = kinds.length === 1 ? kinds[0]! : 0;
@@ -108,8 +117,10 @@ export function buildXtx(i: XtxInput): string {
     const k = boxes[`5-3:${name}`];
     return k ? own('kubun_CD', k) + own('kubun_NM', RATE_NAME[k]!) : undefined;
   };
-  const it = aboutFiler(i.filer, i.officeName, i.refund, form, [['KAZEI_KIKAN_FROM', day(i.from)], ['KAZEI_KIKAN_TO', day(i.to)], ['SHINKOKU_KBN', own('kubun_CD', 1) + own('kubun_NM', '確定')]]);
-  const forms = writeForms(i.rule === 'simple' ? SIMPLE : GENERAL, { it, today: i.today, name: i.filer.name, value: (ref) => (ref.startsWith('#') ? flag(ref.slice(1)) : value(ref)) });
+  const shop = cut(i.shop ?? '', 30);
+  const it = aboutFiler(sole ? soleFiler(i.filer) : i.filer, i.officeName, i.refund, form, [['NOZEISHA_YAGO', shop ?? ''], ['KAZEI_KIKAN_FROM', day(i.from)], ['KAZEI_KIKAN_TO', day(i.to)], ['SHINKOKU_KBN', own('kubun_CD', 1) + own('kubun_NM', '確定')]]);
+  const text = i.rule === 'simple' ? SIMPLE : GENERAL;
+  const forms = writeForms(!sole ? text : i.rule === 'simple' ? forSole(text, 'SHA020', '9.0') : forSole(text, 'SHA010', '10.0'), { it, today: i.today, name: i.filer.name, value: (ref) => (ref.startsWith('#') ? flag(ref.slice(1)) : value(ref)) });
   return wrapReturn('shohi', form, it, forms);
 }
 

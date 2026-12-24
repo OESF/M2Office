@@ -231,6 +231,7 @@ export class AccountingService {
         return { taxOffice: '', etaxId: '', corporateNumber: c.invoiceRegistrationNumber.replace(/\D/g, ''), name: c.businessForm === 'sole' ? '' : c.legalName || c.shortName, nameKana: '', postalCode: c.postalCode, address: c.address, phone: c.phone, representative: '', representativeKana: '', refund: null };
       },
       parties: (tenantId) => this.knownParties(tenantId), headcounts: (tenantId) => this.headcounts(tenantId),
+      shop: async (tenantId) => { const c = (await deps.repo.getTenantSettings(tenantId)).company; return c.legalName || c.shortName; },
     };
     this.returns = new AccountingReturns(returnDeps);
     this.corporate = new CorporateReturns({ ...returnDeps, open: corporateOnly(officerOpen) });
@@ -240,7 +241,6 @@ export class AccountingService {
     });
     this.income = new IncomeReturns({
       ...returnDeps, sole: this.sole,
-      shop: async (tenantId) => { const c = (await deps.repo.getTenantSettings(tenantId)).company; return c.legalName || c.shortName; },
       books: async (tenantId) => { const c = await this.load(tenantId); return !c ? { error: NO_START } : c.form === 'sole' ? c : { error: '個人事業会計で使います' }; },
       person: async (who) => { const u = (await this.access(who.tenantId, who.userId)) ? await deps.repo.findUserById(who.tenantId, who.userId) : null; return u?.status === 'active' ? { admin: u.roles.includes('admin') } : null; },
       people: async (tenantId) => (await deps.repo.listUsers(tenantId)).filter((u) => u.status === 'active').map((u) => ({ id: u.id, name: u.displayName || u.email })),

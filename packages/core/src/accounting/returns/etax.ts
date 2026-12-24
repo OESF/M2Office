@@ -12,8 +12,18 @@ export const el = (tag: string, body: string, attrs = '') => `<${tag}${attrs}>${
 export const gen = (tag: string, v: string | number) => el(`gen:${tag}`, esc(String(v)));
 /** 手続と区分だけは、共通の型ではなく申告書の様式の名前で書く（国税庁のスキーマの決まり）。 */
 export const own = (tag: string, v: string | number) => el(tag, esc(String(v)));
-/** 日付を、元号の年月日にする（平成と令和）。 */
-export const day = (s: string): string => { const [y, m, d] = s.split('-').map(Number) as [number, number, number]; return (s >= '2019-05-01' ? gen('era', 5) + gen('yy', y - 2018) : gen('era', 4) + gen('yy', y - 1988)) + gen('mm', m) + gen('dd', d); };
+/** 元号の番号・始まりの日・西暦との差（新しい順）。 */
+const ERAS: [era: number, from: string, minus: number][] = [[5, '2019-05-01', 2018], [4, '1989-01-08', 1988], [3, '1926-12-25', 1925], [2, '1912-07-30', 1911], [1, '1868-01-25', 1867]];
+/** 日付を、元号の年月日にする（生年月日があるので、明治から）。 */
+export const day = (s: string): string => {
+  const [y, m, d] = s.split('-').map(Number) as [number, number, number];
+  const [era, , minus] = ERAS.find(([, from]) => s >= from) ?? ERAS.at(-1)!;
+  return gen('era', era) + gen('yy', y - minus) + gen('mm', m) + gen('dd', d);
+};
+/** 日付の月と日だけ。 */
+export const monthDay = (s: string): string => gen('mm', Number(s.slice(5, 7))) + gen('dd', Number(s.slice(8, 10)));
+/** 電話番号の 3 つの欄。 */
+export const phoneOf = (s: string): string => splitPhone(s)?.map((p, n) => gen(`tel${n + 1}`, p)).join('') ?? '';
 
 /** 電話番号を 3 つに分ける。区切りが無ければ、終わりの 4 桁ずつで分ける。 */
 export function splitPhone(s: string): [string, string, string] | null {
@@ -33,12 +43,11 @@ export const badLetters = (s: string): string[] => [...new Set([...formText(s)].
 export const yearMonth = (s: string): string => day(s).replace(/<gen:dd>.*$/, '');
 
 /** 会社の情報（IT 部）の項目の並び。 */
-const ABOUT = ['ZEIMUSHO', 'NOZEISHA_ID', 'NOZEISHA_BANGO', 'NOZEISHA_NM_KN', 'NOZEISHA_NM', 'NOZEISHA_ZIP', 'NOZEISHA_ADR', 'NOZEISHA_TEL', 'SHIHON_KIN', 'JIGYO_NAIYO', 'KANPU_KINYUKIKAN', 'DAIHYO_NM_KN', 'DAIHYO_NM', 'DAIHYO_ADR',
-  'TETSUZUKI', 'JIGYO_NENDO_FROM', 'JIGYO_NENDO_TO', 'KAZEI_KIKAN_FROM', 'KAZEI_KIKAN_TO', 'SHINKOKU_KBN'];
+const ABOUT = ['ZEIMUSHO', 'NOZEISHA_ID', 'NOZEISHA_BANGO', 'NOZEISHA_NM_KN', 'NOZEISHA_NM', 'NOZEISHA_ZIP', 'NOZEISHA_ADR', 'ICHIGATSUIPPI_ADR', 'NOZEISHA_YAGO', 'NOZEISHA_TEL', 'BIRTHDAY', 'SHIHON_KIN', 'JIGYO_NAIYO', 'SHOKUGYO', 'KANPU_KINYUKIKAN', 'DAIHYO_NM_KN', 'DAIHYO_NM', 'DAIHYO_ADR',
+  'TETSUZUKI', 'NENBUN', 'JIGYO_NENDO_FROM', 'JIGYO_NENDO_TO', 'KAZEI_KIKAN_FROM', 'KAZEI_KIKAN_TO', 'SHINKOKU_KBN'];
 
 /** 会社の情報（IT 部）の、どの申告書でも書く項目。帳票は、ここの項目を番号で指す。 */
 export function aboutFiler(f: BkFiler, officeName: string, refund: boolean, procedure: { procedure: string; name: string }, more: [string, string][]): Map<string, string> {
-  const phone = splitPhone(f.phone);
   const zip = f.postalCode.replace(/\D/g, '');
   const r = f.refund;
   const account = !r ? '' : r.kind === 'post' ? gen('kigobango1', r.symbol) + gen('kigobango2', r.number)
@@ -47,12 +56,22 @@ export function aboutFiler(f: BkFiler, officeName: string, refund: boolean, proc
     ['ZEIMUSHO', gen('zeimusho_CD', f.taxOffice) + gen('zeimusho_NM', officeName)], ['NOZEISHA_ID', f.etaxId],
     ['NOZEISHA_BANGO', f.corporateNumber ? gen('hojinbango', f.corporateNumber) : ''], ['NOZEISHA_NM_KN', esc(formText(f.nameKana))], ['NOZEISHA_NM', esc(formText(f.name))],
     ['NOZEISHA_ZIP', zip.length === 7 ? gen('zip1', zip.slice(0, 3)) + gen('zip2', zip.slice(3)) : ''], ['NOZEISHA_ADR', esc(formText(f.address))],
-    ['NOZEISHA_TEL', phone ? phone.map((p, n) => gen(`tel${n + 1}`, p)).join('') : ''], ['KANPU_KINYUKIKAN', refund ? account : ''],
+    ['NOZEISHA_TEL', phoneOf(f.phone)], ['KANPU_KINYUKIKAN', refund ? account : ''],
     ['DAIHYO_NM_KN', esc(formText(f.representativeKana))], ['DAIHYO_NM', esc(formText(f.representative))],
     ['TETSUZUKI', own('procedure_CD', procedure.procedure) + own('procedure_NM', procedure.name)], ...more,
   ];
   // 利用者識別番号は、空でも項目が要る
   return new Map(list.filter(([k, v]) => v !== '' || k === 'NOZEISHA_ID').sort((a, b) => ABOUT.indexOf(a[0]) - ABOUT.indexOf(b[0])));
+}
+
+/** 個人の申告で使う情報。登録番号から入った番号は法人番号ではなく、代表者も居ないので、書かない。 */
+export const soleFiler = (f: BkFiler): BkFiler => ({ ...f, corporateNumber: '', representative: '', representativeKana: '' });
+
+/** 様式の字数に切り、書けない字は〓にして、XML に書ける文字にする。無ければ `undefined`。 */
+export function cut(s: string, max: number): string | undefined {
+  const bad = new Set(badLetters(s));
+  const t = [...formText(s)].map((c) => (bad.has(c) ? '〓' : c)).slice(0, max).join('');
+  return t ? esc(t) : undefined;
 }
 
 /** くり返しの 1 件。中にも、くり返しを持てる。 */
@@ -108,7 +127,7 @@ export function writeForms(text: string, src: FormSource): string {
 }
 
 /** 帳票と会社の情報を、1 つのデータに包む。**署名は付けない。** */
-export function wrapReturn(space: 'shohi' | 'hojin', form: { procedure: string; version: string }, it: Map<string, string>, forms: string): string {
+export function wrapReturn(space: 'shohi' | 'hojin' | 'shotoku', form: { procedure: string; version: string }, it: Map<string, string>, forms: string): string {
   const ids = [...forms.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]!);
   const ref = (id: string) => `<rdf:description about="#${id}"/>`;
   const catalog = `<CATALOG id="CATALOG"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:description id="REPORT"><SEND_DATA/><IT_SEC>${ref('IT')}</IT_SEC><FORM_SEC><rdf:Seq>${ids.map((id) => `<rdf:li>${ref(id)}</rdf:li>`).join('')}</rdf:Seq></FORM_SEC><TENPU_SEC/><XBRL_SEC/><XBRL2_1_SEC/><SOFUSHO_SEC/><ATTACH_SEC/><CSV_SEC/></rdf:description></rdf:RDF></CATALOG>`;

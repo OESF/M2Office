@@ -10,7 +10,7 @@ import type { BkFiler, BkReturnSheet } from './accounting-return.js';
 import type { BkFiling } from './accounting-sole.js';
 
 /** 確定申告で作れるファイル。 */
-export const BK_INCOME_FORMATS = { pdf: '控え（PDF）', csv: 'CSV に書き出す' } as const;
+export const BK_INCOME_FORMATS = { xtx: 'e-Tax に読み込むファイル（.xtx）', pdf: '控え（PDF）', csv: 'CSV に書き出す' } as const;
 /** 確定申告のファイルの形。 */
 export type BkIncomeFormat = keyof typeof BK_INCOME_FORMATS;
 
@@ -49,8 +49,38 @@ export const BK_INCOME_DISABILITY = { none: 'なし', general: '障害者', spec
 /** 障害者の区分の名前。 */
 export type BkIncomeDisability = keyof typeof BK_INCOME_DISABILITY;
 
+/** 小規模企業共済等の掛金の種類。 */
+export const BK_INCOME_SMALL = { mutual: '小規模企業共済', ideco: 'iDeCo・企業型の確定拠出年金', disabled: '心身障害者扶養共済' } as const;
+/** 掛金の種類の名前。 */
+export type BkIncomeSmallKind = keyof typeof BK_INCOME_SMALL;
+
+/** 生命保険料の種類。新しい制度と古い制度は、証明書に「新」「旧」と書いてある。 */
+export const BK_INCOME_LIFE = { newGeneral: '一般（新制度）', care: '介護医療', newPension: '個人年金（新制度）', oldGeneral: '一般（旧制度）', oldPension: '個人年金（旧制度）' } as const;
+/** 生命保険料の種類の名前。 */
+export type BkIncomeLifeKind = keyof typeof BK_INCOME_LIFE;
+
+/** 地震保険料の種類。 */
+export const BK_INCOME_QUAKE = { quake: '地震保険', oldLong: '旧長期損害保険' } as const;
+/** 地震保険料の種類の名前。 */
+export type BkIncomeQuakeKind = keyof typeof BK_INCOME_QUAKE;
+
+/** 医療費の区分。 */
+export const BK_INCOME_BILLS = { care: '診療・治療', drug: '医薬品', nursing: '介護保険サービス', other: '交通費など、そのほか' } as const;
+/** 医療費の区分の名前。 */
+export type BkIncomeBillKind = keyof typeof BK_INCOME_BILLS;
+
+/** セルフメディケーション税制に要る、健康のための取組。 */
+export const BK_INCOME_EFFORTS = { checkup: '健康診査（人間ドックなど）', vaccine: '予防接種', workplace: '勤務先の定期健康診断', specific: '特定健康診査（メタボ健診）', cancer: 'がん検診' } as const;
+/** 取組の名前。 */
+export type BkIncomeEffort = keyof typeof BK_INCOME_EFFORTS;
+
+/** 寡婦になったわけ。申告書の区分の番号の順。 */
+export const BK_INCOME_WIDOW = { death: '死別', divorce: '離婚', unknown: '生死不明', missing: '未帰還' } as const;
+/** 寡婦になったわけの名前。 */
+export type BkIncomeWidow = keyof typeof BK_INCOME_WIDOW;
+
 /** 確定申告の答えの決まり。 */
-export const BK_INCOME_LIMITS = { slips: 10, family: 10, lines: 10, gifts: 50, workers: 10, allowed: 20 } as const;
+export const BK_INCOME_LIMITS = { slips: 10, family: 10, lines: 10, policies: 40, bills: 300, gifts: 50, workers: 10, allowed: 20 } as const;
 
 /** 源泉徴収票 1 枚（給与か公的年金）。 */
 export interface BkIncomeSlip {
@@ -90,8 +120,39 @@ export interface BkIncomeRelative {
 /** 払った保険料などの 1 行。額が `null` なら、まだ聞いていない。 */
 export interface BkIncomeLine { label: string; amount: number | null }
 
+/** 払った掛金の 1 行。 */
+export interface BkIncomeSmall { kind: BkIncomeSmallKind; amount: number | null }
+
+/** 保険の契約 1 つ（証明書 1 枚）。会社の名前まで持つのは、e-Tax で中身を送れば証明書の添付を省けるため。 */
+export interface BkIncomePolicy<K extends string> { kind: K; company: string; amount: number | null }
+
 /** 寄附 1 つ。 */
-export interface BkIncomeGift { to: string; kind: BkIncomeGiftKind; amount: number }
+export interface BkIncomeGift { to: string; kind: BkIncomeGiftKind; amount: number; on: string | null; /** 寄附先の所在地 */ address: string }
+
+/** 医療費の明細の 1 行。同じ人と支払先は、1 行にまとめてよい。 */
+export interface BkIncomeBill {
+  /** 医療を受けた人（セルフメディケーション税制では空） */
+  person: string;
+  /** 病院・薬局などの名前 */
+  payee: string;
+  kind: BkIncomeBillKind;
+  /** 医薬品の名前（セルフメディケーション税制だけ） */
+  item: string;
+  paid: number;
+  /** 保険金や高額療養費などで戻った額 */
+  covered: number;
+}
+
+/** 医療費控除の答え。 */
+export interface BkIncomeMedical {
+  kind: 'none' | 'medical' | 'self';
+  /** 「医療費のお知らせ」の合計。書いてある額・この年に実際に払った額・戻った額 */
+  notice: { listed: number; paid: number; covered: number };
+  bills: BkIncomeBill[];
+  /** セルフメディケーション税制の取組と、結果の書類を出したところ */
+  effort: BkIncomeEffort | null;
+  effortBy: string;
+}
 
 /** 事業専従者（家族の従業員）の、申告書に書くこと。名前と続柄は会計の設定から取る。 */
 export interface BkIncomeWorker { name: string; birthDate: string | null; months: number; amount: number | null }
@@ -106,11 +167,10 @@ export interface BkIncomeAnswers {
   job: string;
   /** 屋号 */
   shop: string;
-  /** 世帯主の名前と、世帯主から見た続柄 */
-  head: string;
-  headRelation: string;
   disability: BkIncomeDisability;
   widow: 'none' | 'widow' | 'single-parent';
+  /** 寡婦になったわけ */
+  widowBy: BkIncomeWidow | null;
   student: boolean;
   spouse: BkIncomeRelative | null;
   relatives: BkIncomeRelative[];
@@ -118,11 +178,11 @@ export interface BkIncomeAnswers {
   payers: BkIncomePayer[];
   workers: BkIncomeWorker[];
   social: BkIncomeLine[];
-  small: BkIncomeLine[];
-  life: { newGeneral: number; oldGeneral: number; care: number; newPension: number; oldPension: number };
-  earthquake: { quake: number; oldLong: number };
+  small: BkIncomeSmall[];
+  life: BkIncomePolicy<BkIncomeLifeKind>[];
+  earthquake: BkIncomePolicy<BkIncomeQuakeKind>[];
   /** 医療費控除か、セルフメディケーション税制のどちらか */
-  medical: { kind: 'none' | 'medical' | 'self'; paid: number; covered: number };
+  medical: BkIncomeMedical;
   gifts: BkIncomeGift[];
   /** 予定納税の額（第 1 期と第 2 期の合計） */
   prepaid: number;
@@ -140,8 +200,8 @@ export interface BkIncomeAnswers {
 
 /** 確定申告への答えの既定。 */
 export const DEFAULT_INCOME_ANSWERS: BkIncomeAnswers = {
-  birthDate: null, job: '', shop: '', head: '', headRelation: '', disability: 'none', widow: 'none', student: false, spouse: null, relatives: [], slips: [], payers: [], workers: [], social: [], small: [],
-  life: { newGeneral: 0, oldGeneral: 0, care: 0, newPension: 0, oldPension: 0 }, earthquake: { quake: 0, oldLong: 0 }, medical: { kind: 'none', paid: 0, covered: 0 }, gifts: [], prepaid: 0, resident: 'self',
+  birthDate: null, job: '', shop: '', disability: 'none', widow: 'none', widowBy: null, student: false, spouse: null, relatives: [], slips: [], payers: [], workers: [], social: [], small: [],
+  life: [], earthquake: [], medical: { kind: 'none', notice: { listed: 0, paid: 0, covered: 0 }, bills: [], effort: null, effortBy: '' }, gifts: [], prepaid: 0, resident: 'self',
   openedOn: null, closedOn: null, otherOffice: false, specials: [], checked: false,
 };
 
@@ -200,4 +260,15 @@ export interface BkIncomeClosed {
   canSet: boolean;
   me: string;
   users: { id: string; name: string }[];
+}
+
+/** 種類ごとの、払った額の合計。 */
+export function bkPolicyTotals<K extends string>(kinds: Record<K, string>, list: readonly { kind: K; amount: number | null }[]): Record<K, number> {
+  return Object.fromEntries((Object.keys(kinds) as K[]).map((k) => [k, list.reduce((n, x) => n + (x.kind === k ? x.amount ?? 0 : 0), 0)])) as Record<K, number>;
+}
+
+/** 医療費（セルフメディケーション税制では医薬品）の、払った額と戻った額の合計。 */
+export function bkMedicalTotals(m: BkIncomeMedical): { paid: number; covered: number } {
+  const from = m.kind === 'medical' ? m.notice : { paid: 0, covered: 0 };
+  return m.kind === 'none' ? { paid: 0, covered: 0 } : { paid: m.bills.reduce((n, b) => n + b.paid, from.paid), covered: m.bills.reduce((n, b) => n + b.covered, from.covered) };
 }

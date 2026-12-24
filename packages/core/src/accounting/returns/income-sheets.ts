@@ -4,7 +4,10 @@
  * 欄の番号と名前は、令和 8 年分の様式に合わせる。マイナンバーの欄は作らない（Q-135）。書いた後に本人が入れる。
  */
 
-import { BK_INCOME_GIFTS, type BkIncomeAnswers, type BkIncomeBooks, type BkFiler, type BkIncomeRelative, type BkReturnRow, type BkReturnSheet } from '@m2office/shared';
+import {
+  BK_INCOME_BILLS, BK_INCOME_EFFORTS, BK_INCOME_GIFTS, BK_INCOME_LIFE, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_WIDOW, bkMedicalTotals, bkPolicyTotals,
+  type BkIncomeAnswers, type BkIncomeBooks, type BkFiler, type BkIncomeRelative, type BkReturnRow, type BkReturnSheet,
+} from '@m2office/shared';
 import { csvText } from '../../files/sheet.js';
 import { ageAtLeast } from '../../hr/personal-deductions.js';
 import type { IncomeBoxes, IncomeTaxResult } from './income-tax.js';
@@ -44,7 +47,7 @@ const table = (id: string, title: string, cols: string[], rows: BkReturnRow[]): 
 export function headSheet(a: BkIncomeAnswers, f: BkFiler, refund: boolean): BkReturnSheet {
   const r = refund ? f.refund : null;
   const pairs: [string, string][] = [
-    ['納税地', [f.postalCode, f.address].filter(Boolean).join(' ')], ['氏名', f.name], ['フリガナ', f.nameKana], ['生年月日', day(a.birthDate)], ['職業', a.job], ['屋号・雅号', a.shop], ['世帯主の氏名', a.head], ['世帯主との続柄', a.headRelation], ['電話番号', f.phone],
+    ['納税地', [f.postalCode, f.address].filter(Boolean).join(' ')], ['氏名', f.name], ['フリガナ', f.nameKana], ['生年月日', day(a.birthDate)], ['職業', a.job], ['屋号・雅号', a.shop], ['電話番号', f.phone],
     ['還付される税金の受取場所', !r ? '' : r.kind === 'post' ? `ゆうちょ銀行 記号 ${r.symbol} 番号 ${r.number}` : `${r.bank} ${r.branch} ${r.deposit === 1 ? '普通' : '当座'} ${r.number}`],
   ];
   return { id: '1-head', title: '第一表　住所・氏名など', split: false, cols: ['書くこと'], rows: pairs.filter(([, x]) => x).map(([k, x]) => row(k, [x])) };
@@ -78,7 +81,7 @@ export function workersOf(a: BkIncomeAnswers, books: BkIncomeBooks): { name: str
 
 /** 第二表。書くことのある欄だけを出す。 */
 export function secondSheet(a: BkIncomeAnswers, books: BkIncomeBooks, r: IncomeTaxResult, year: number): BkReturnSheet[] {
-  const L = a.life;
+  const [L, Q] = [bkPolicyTotals(BK_INCOME_LIFE, a.life), bkPolicyTotals(BK_INCOME_QUAKE, a.earthquake)];
   const slip = (k: 'social' | 'life' | 'earthquake') => a.slips.reduce((n, s) => n + s[k], 0);
   const marks = (p: BkIncomeRelative, spouse: boolean) => [
     p.disability === 'special' ? `特障${p.cohabiting ? '（同居）' : ''}` : p.disability === 'general' ? '障' : '',
@@ -91,10 +94,10 @@ export function secondSheet(a: BkIncomeAnswers, books: BkIncomeBooks, r: IncomeT
   const paid = (l: { label: string; amount: number | null }[], from: number) => [...(from > 0 ? [row('源泉徴収分', [from, 0])] : []), ...l.map((x) => row(x.label, [x.amount, x.amount]))];
   const kinds: [string, number][] = [['新生命保険料', L.newGeneral], ['旧生命保険料', L.oldGeneral], ['介護医療保険料', L.care], ['新個人年金保険料', L.newPension], ['旧個人年金保険料', L.oldPension]];
   const life = kinds.filter(([, n]) => n > 0).map(([k, n]) => row(k, [n]));
-  const quake = ([['地震保険料', a.earthquake.quake], ['旧長期損害保険料', a.earthquake.oldLong]] as [string, number][]).filter(([, n]) => n > 0).map(([k, n]) => row(k, [n]));
+  const quake = ([['地震保険料', Q.quake], ['旧長期損害保険料', Q.oldLong]] as [string, number][]).filter(([, n]) => n > 0).map(([k, n]) => row(k, [n]));
   const only = (n: number) => (n > 0 ? [row('源泉徴収分のみ', [null])] : []);
   const self = [
-    a.widow === 'widow' && r.boxes['17']! > 0 ? '寡婦' : a.widow === 'single-parent' && r.boxes['17']! > 0 ? 'ひとり親' : '', a.student && r.boxes['19']! > 0 ? '勤労学生' : '',
+    a.widow === 'widow' && r.boxes['17']! > 0 ? `寡婦${a.widowBy ? `（${BK_INCOME_WIDOW[a.widowBy]}）` : ''}` : a.widow === 'single-parent' && r.boxes['17']! > 0 ? 'ひとり親' : '', a.student && r.boxes['19']! > 0 ? '勤労学生' : '',
     a.disability === 'special' ? '特別障害者' : a.disability === 'general' ? '障害者' : '',
   ].filter(Boolean);
   const people: BkReturnRow[] = [
@@ -112,14 +115,30 @@ export function secondSheet(a: BkIncomeAnswers, books: BkIncomeBooks, r: IncomeT
   return [
     ...table('2-income', '第二表　所得の内訳', ['支払者', '所在地か法人番号', '収入金額', '源泉徴収税額'], income),
     ...table('2-social', '第二表　⑬ 社会保険料控除', ['支払保険料等の計', 'うち年末調整等以外'], paid(a.social, slip('social'))),
-    ...table('2-small', '第二表　⑭ 小規模企業共済等掛金控除', ['支払保険料等の計', 'うち年末調整等以外'], paid(a.small, 0)),
+    ...table('2-small', '第二表　⑭ 小規模企業共済等掛金控除', ['支払保険料等の計', 'うち年末調整等以外'], paid(a.small.map((x) => ({ label: BK_INCOME_SMALL[x.kind], amount: x.amount })), 0)),
     ...table('2-life', '第二表　⑮ 生命保険料控除', ['支払保険料等の計'], life.length > 0 ? life : only(slip('life'))),
     ...table('2-quake', '第二表　⑯ 地震保険料控除', ['支払保険料等の計'], quake.length > 0 ? quake : only(slip('earthquake'))),
     ...table('2-self', '第二表　本人に関する事項', ['当てはまるもの'], self.length > 0 ? [row('⑰から⑳まで', [self.join('・')])] : []),
     ...table('2-people', '第二表　配偶者や親族に関する事項', ['続柄', '生年月日', '当てはまるもの'], people),
     ...table('2-workers', '第二表　事業専従者に関する事項', ['続柄', '生年月日', '従事した月数', '給与（控除）額'], workersOf(a, books).map((w) => row(w.name, [w.relation, day(w.birthDate), w.months > 0 ? `${w.months} か月` : '', w.amount]))),
-    ...table('2-gifts', '第二表　㉙ 寄附金控除', ['寄附金'], a.gifts.map((g) => row(g.to, [g.amount]))),
+    ...table('2-gifts', '第二表　㉙ 寄附金控除', ['寄附した日', '所在地', '寄附金'], a.gifts.map((g) => row(g.to, [day(g.on), g.address, g.amount]))),
     ...table('2-local', '第二表　住民税・事業税に関する事項', ['書くこと'], local),
+  ];
+}
+
+/** 保険料の証明書と医療費の明細書に書くこと。e-Tax に読み込むデータの、明細書と同じ中身。 */
+export function detailSheets(a: BkIncomeAnswers): BkReturnSheet[] {
+  const m = a.medical;
+  const sum = bkMedicalTotals(m);
+  const total = row('合計', m.kind === 'self' ? ['', sum.paid, sum.covered] : ['', '', sum.paid, sum.covered]);
+  const notice = m.notice.paid > 0 ? [row('医療費のお知らせ', ['', `書いてある額 ${m.notice.listed.toLocaleString('ja-JP')} 円`, m.notice.paid, m.notice.covered])] : [];
+  return [
+    ...table('3-policies', '保険料の内訳', ['保険の種類', '払った額'], [...a.life.map((p) => row(p.company, [`生命保険　${BK_INCOME_LIFE[p.kind]}`, p.amount])), ...a.earthquake.map((p) => row(p.company, [BK_INCOME_QUAKE[p.kind], p.amount]))]),
+    ...(m.kind === 'medical' && sum.paid > 0 ? table('3-medical', '医療費控除の明細書', ['病院・薬局など', '区分', '払った額', '戻った額'], [...notice, ...m.bills.map((b) => row(b.person, [b.payee, BK_INCOME_BILLS[b.kind], b.paid, b.covered])), total]) : []),
+    ...(m.kind === 'self' && sum.paid > 0 ? [
+      ...table('3-effort', 'セルフメディケーション税制の明細書　取組', ['書類を出したところ'], m.effort ? [row(BK_INCOME_EFFORTS[m.effort], [m.effortBy])] : []),
+      ...table('3-medical', 'セルフメディケーション税制の明細書　医薬品', ['医薬品', '払った額', '戻った額'], [...m.bills.map((b) => row(b.payee, [b.item, b.paid, b.covered])), total]),
+    ] : []),
   ];
 }
 

@@ -38,8 +38,6 @@ export function consumptionDue(c: Pick<ClosingBooks, 'form'>, to: string, extend
   return c.form === 'sole' ? nextOpenDay(`${Number(to.slice(0, 4)) + 1}-03-31`) : returnDue(to, extended);
 }
 
-/** 個人事業の消費税の e-Tax のデータ（手続きが法人と違う）。所得税の確定申告書と一緒に作る（第61.18節の段 3）。 */
-const SOLE_XTX = '個人事業の消費税の e-Tax のデータは、所得税の確定申告書と一緒に作れるようにします（段 3）。それまでは控えの PDF を見て、国税庁の確定申告書等作成コーナーで作ってください';
 
 /** 計算した中身（画面に出すものと、ファイルのもと）。 */
 interface Made { view: BkReturnView; result: CtResult | null; books: CtBooks; startDay: string; c: ClosingBooks }
@@ -168,15 +166,14 @@ export class AccountingReturns {
     if (yearTo !== view.to) return { error: '年度を選んでください' };
     if (format !== 'xtx' && format !== 'pdf') return { error: 'ファイルの形を選んでください' };
     if (!m.result || !view.rule) return { error: view.exempt ? '免税の会社なので、消費税の申告は要りません' : view.stop };
-    if (format === 'xtx' && c.form === 'sole') return { error: SOLE_XTX };
     if (format === 'xtx' && view.todo.length > 0) return { error: `${view.todo.join('。')}` };
     const base = `消費税の申告_${view.from}から${view.to}`;
     await this.deps.record(who, 'export', { format: `return-${format}`, from: view.from, to: view.to });
     if (format === 'pdf') return { name: `${base}_控え.pdf`, mime: 'application/pdf', bytes: await returnPdf(view, c.accounts, this.deps.now()), notes: [] };
     const xtx = buildXtx({
-      rule: view.rule, filer: view.filer, officeName: TAX_OFFICES.find((x) => x.code === view.filer.taxOffice)!.name, from: m.startDay, to: bkMonthEnd(view.to), today: returnToday(this.deps), boxes: m.result.boxes, refund: m.result.total.sum < 0,
+      rule: view.rule, filer: view.filer, officeName: TAX_OFFICES.find((x) => x.code === view.filer.taxOffice)!.name, from: m.startDay, to: bkMonthEnd(view.to), today: returnToday(this.deps), boxes: m.result.boxes, refund: m.result.total.sum < 0, ...(c.form === 'sole' ? { shop: await this.deps.shop(who.tenantId) } : {}),
     });
-    return { name: `${base}.xtx`, mime: 'application/xml', bytes: new TextEncoder().encode(xtx), notes: view.notes };
+    return { name: `${base}.xtx`, mime: 'application/xml', bytes: new TextEncoder().encode(xtx), notes: [...view.notes, ...(c.form === 'sole' ? ['マイナンバーの欄は空けてあります'] : [])] };
   }
 
   /** その年度の申告の期限と、出した日（第58.23節）。 */

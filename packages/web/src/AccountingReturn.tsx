@@ -16,9 +16,6 @@ import { ExpenseNoteText, yen } from './ExpenseForm.js';
 
 const num = (n: number) => n.toLocaleString('ja-JP');
 
-/** 個人事業の消費税で作れるファイル（個人の e-Tax のファイルは、所得税の申告と一緒に作る。第61.18節の段 3）。 */
-const SOLE_FORMATS = { pdf: BK_RETURN_FORMATS.pdf } as const;
-
 /** 申告の画面（経理の担当だけ）。法人税と消費税を切り替える。個人事業会計では消費税だけ。 */
 export function AccountingReturn({ o, changeKey, onTab, sole }: { o: AccountingOverview; changeKey: string; onTab: (t: AccountingTab) => void; sole?: boolean }) {
   const [tax, setTax] = useState<'corporate' | 'consumption'>('corporate');
@@ -50,15 +47,9 @@ function Consumption({ o, changeKey, onTab, sole }: { o: AccountingOverview; cha
           {v.changed && <p className="exp-warn small">出した後に、申告書の数字が変わっています。納める額が増えたなら修正申告、減ったなら更正の請求を、税務署に出します。</p>}
           {v.stop && <p className="exp-warn small">{v.stop}</p>}
           {t && (
-            sole ? (
-              <FileCard v={v} title="消費税" sum={t.sum} formats={SOLE_FORMATS} first="pdf" blocked={() => false} busy={busy} write={write} onFiled={(on) => void run(() => api.accounting.fileReturn(v.to, on))} onTab={onTab}>
-                <p className="muted small">国の消費税 {yen(t.national)}　地方消費税 {yen(t.local)}</p>
-              </FileCard>
-            ) : (
-              <FileCard v={v} title="消費税" sum={t.sum} formats={BK_RETURN_FORMATS} first="xtx" blocked={(f) => f === 'xtx' && v.todo.length > 0} busy={busy} write={write} onFiled={(on) => void run(() => api.accounting.fileReturn(v.to, on))} onTab={onTab}>
-                <p className="muted small">国の消費税 {yen(t.national)}　地方消費税 {yen(t.local)}</p>
-              </FileCard>
-            )
+            <FileCard v={v} title="消費税" sum={t.sum} formats={BK_RETURN_FORMATS} first="xtx" blocked={(f) => f === 'xtx' && v.todo.length > 0} busy={busy} write={write} onFiled={(on) => void run(() => api.accounting.fileReturn(v.to, on))} onTab={onTab}>
+              <p className="muted small">国の消費税 {yen(t.national)}　地方消費税 {yen(t.local)}</p>
+            </FileCard>
           )}
           <Answers v={v} accounts={o.accounts} save={save} saveClosing={saveClosing} sole={sole} />
           <FilerSection v={v} busy={busy} run={run} sole={sole} />
