@@ -77,7 +77,11 @@ test('表の宣言: 正しい宣言は通り、画面の宣言が無ければ M2
   const s = screenFor(loans);
   assert.ok(s.list.columns.includes('item') && s.list.columns.includes('borrower'), '見出しと必須の項目を並べる');
   assert.ok(!s.list.columns.includes('note'), '長い文字は一覧に並べない');
-  assert.deepEqual(s.list.filters, ['borrower', 'lent_on', 'due', 'status']);
+  assert.deepEqual(s.list.filters, ['status', 'borrower', 'lent_on', 'due'], '選択肢・人・日付の順');
+  assert.equal(s.title, 'item', 'かんばんのカードが見出しを 2 度出さないために渡す');
+  // 日付が先にいくつあっても、状態を落とさない
+  const dates = ['a', 'b', 'c', 'd'].map((key) => ({ key, name: key, type: 'date' as const }));
+  assert.deepEqual(screenFor({ ...loans, fields: [...dates, ...loans.fields] }).list.filters, ['status', 'borrower', 'a', 'b']);
   assert.deepEqual(s.list.sums, ['count']);
 });
 

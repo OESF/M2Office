@@ -149,8 +149,8 @@ export function BoardPart({ app, table: t, view, q, filters, onOpen, changeKey }
   const choices = field.choices ?? [];
   const countOf = (v: string | null) => counts?.groups.find((g) => g.value === v)?.count ?? 0;
   const columns: (string | null)[] = [...choices, ...(countOf(null) > 0 ? [null] : [])];
-  // カードに添える項目（見出しとかんばんの項目のほかの、一覧の列から 2 つ）
-  const extra = t.screen.list.columns.slice(1).map((k) => t.fields.find((f) => f.key === k)).filter((f): f is ExtField => !!f && f.key !== field.key).slice(0, 2);
+  // カードに添える項目（見出しとかんばんの項目のほかの、一覧の列から 2 つ）。見出しの項目が一覧の最初の列とは限らない
+  const extra = t.screen.list.columns.map((k) => t.fields.find((f) => f.key === k)).filter((f): f is ExtField => !!f && f.key !== field.key && f.key !== t.screen.title).slice(0, 2);
 
   const move = async (id: string, to: string) => {
     const r = records?.find((x) => x.id === id);

@@ -281,18 +281,21 @@ function RecordList({ app, table: t, onOpen, changeKey }: { app: ExtApp; table: 
   );
 }
 
-/** 絞り込みの 1 つ（選択肢・人・はい・いいえ・参照は選ぶ。日付・日時は範囲）。 */
+/** 絞り込みの 1 つ（選択肢・人・はい・いいえ・参照は選ぶ。日付・日時は範囲で、使うまで「すべて」とたたんでおく）。 */
 function FilterControl({ app, field: f, value, onChange }: { app: ExtApp; field: ExtField; value: unknown; onChange: (v: unknown) => void }) {
   const people = usePeople(f.type === 'person');
   const refs = useRefOptions(app, f.type === 'ref' ? f.table ?? null : null);
+  const [open, setOpen] = useState(false);
   if (f.type === 'date' || f.type === 'datetime') {
     const range = (value ?? {}) as { from?: string; to?: string };
+    if (!open && !range.from && !range.to) return <button type="button" className="xa-range-open" aria-expanded={false} onClick={() => setOpen(true)}>{f.name}: すべて</button>;
     return (
       <span className="row xa-range" aria-label={f.name}>
         <span className="small muted">{f.name}</span>
-        <input type="date" value={range.from ?? ''} aria-label={`${f.name}（から）`} onChange={(e) => onChange({ ...range, from: e.target.value || undefined })} />
+        <input type="date" autoFocus={open} value={range.from ?? ''} aria-label={`${f.name}（から）`} onChange={(e) => onChange({ ...range, from: e.target.value || undefined })} />
         <span className="small muted">〜</span>
         <input type="date" value={range.to ?? ''} aria-label={`${f.name}（まで）`} onChange={(e) => onChange({ ...range, to: e.target.value || undefined })} />
+        <button type="button" className="btn ghost small" aria-label={`${f.name}をすべてに戻す`} onClick={() => { setOpen(false); onChange(''); }}>すべて</button>
       </span>
     );
   }

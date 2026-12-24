@@ -403,7 +403,8 @@ export interface ExtTable {
   name: string;
   scope: 'shared' | 'mine' | 'people';
   fields: ExtField[];
-  screen: { table: string; fields: string[]; list: { columns: string[]; filters: string[]; sums: string[]; sort?: { field: string; dir?: 'asc' | 'desc' } }; views: ExtViews };
+  /** `title` は記録の見出しに使う項目の鍵。 */
+  screen: { table: string; title: string | null; fields: string[]; list: { columns: string[]; filters: string[]; sums: string[]; sort?: { field: string; dir?: 'asc' | 'desc' } }; views: ExtViews };
   /** スマホのページ（第50.5.1節）。バーコードの項目が無い表は `null`。 */
   mobile: ExtMobile | null;
   /** 帳票（仕様書 第50.19.9節）。出さない表は `null`。ラベルはバーコードの項目のある表だけ。 */

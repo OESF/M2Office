@@ -3503,7 +3503,8 @@ fieldset.law-eyes legend { padding: 0 0 4px; }
 .xa-range > span { white-space: nowrap; }
 .xa-range input[type="date"] { width: 10.5em; flex: none; }
 .xa .table th, .xa .table td { white-space: nowrap; }
-.xa-filters select { width: auto; max-width: 220px; }
+.xa-filters select, .xa-range-open { width: auto; max-width: 220px; padding: calc(4px * var(--space-scale)) calc(8px * var(--space-scale)); border: 1px solid var(--line); border-radius: 4px; background: var(--input-bg); color: inherit; font: inherit; }
+.xa-range-open { cursor: pointer; }
 .xa-summary { gap: calc(14px * var(--space-scale)); }
 .xa-sort { font-weight: inherit; color: inherit; }
 .xa-title { margin: 0; }

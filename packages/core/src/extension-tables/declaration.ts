@@ -490,12 +490,16 @@ export function printFor(t: TableDeclaration, declared?: ScreenDeclaration): Pri
   };
 }
 
+/** 宣言が無いときの絞り込みを選ぶ順。いちばん使う「状態」を、日付の並びで落とさない。 */
+const AUTO_FILTER_TYPES: readonly FieldType[] = ['choice', 'person', 'date'];
+
 /**
  * 画面の宣言が無い表に、M2Office が画面を作る（第50.5節「宣言が無いとき」）。
  *
- * @remarks 並べる列は、探すときに使う項目と必須の項目から決める（6 列まで）。絞り込みは選択肢・人・日付。数の項目は合計を出す
+ * @returns `title` は記録の見出しに使う項目の鍵。画面が、見出しと同じ値を 2 度出さないために使う
+ * @remarks 並べる列は、探すときに使う項目と必須の項目から決める（6 列まで）。絞り込みは選択肢・人・日付の順に 4 つまで。数の項目は合計を出す
  */
-export function screenFor(t: TableDeclaration, declared?: ScreenDeclaration): Required<Pick<ScreenDeclaration, 'table' | 'fields'>> & { list: Required<Pick<ListScreen, 'columns' | 'filters' | 'sums'>> & Pick<ListScreen, 'sort'> } {
+export function screenFor(t: TableDeclaration, declared?: ScreenDeclaration): Required<Pick<ScreenDeclaration, 'table' | 'fields'>> & { title: string | null; list: Required<Pick<ListScreen, 'columns' | 'filters' | 'sums'>> & Pick<ListScreen, 'sort'> } {
   const titleKey = titleField(t)?.key;
   const picked = t.fields.filter((f) => f.key === titleKey || f.search || f.required).filter((f) => f.type !== 'longtext');
   const rest = t.fields.filter((f) => !picked.includes(f) && !['longtext', 'file'].includes(f.type));
@@ -503,10 +507,11 @@ export function screenFor(t: TableDeclaration, declared?: ScreenDeclaration): Re
   const list = declared?.list ?? {};
   return {
     table: t.key,
+    title: titleKey ?? null,
     fields: declared?.fields ?? t.fields.map((f) => f.key),
     list: {
       columns: list.columns ?? auto,
-      filters: list.filters ?? t.fields.filter((f) => ['choice', 'person', 'date'].includes(f.type)).slice(0, 4).map((f) => f.key),
+      filters: list.filters ?? AUTO_FILTER_TYPES.flatMap((type) => t.fields.filter((f) => f.type === type)).slice(0, 4).map((f) => f.key),
       sums: list.sums ?? t.fields.filter((f) => f.type === 'number').slice(0, 3).map((f) => f.key),
       ...(list.sort ? { sort: list.sort } : {}),
     },
