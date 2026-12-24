@@ -9,6 +9,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   HR_COMPARTMENT, lawBulletinLive, lawBulletinUrgent, LAW_AREA_LABELS, type LawArea, type LawBulletinPost, type LawFact, type LawGap, type NotificationKind, type TenantSettings, type User,
 } from '@m2office/shared';
+import { sameBulletin } from '../law-watch/onsite.js';
 import type { OfficialPage } from '../law-watch/page.js';
 import type { Logger } from '../log/logger.js';
 import type { Repository } from '../repository/types.js';
@@ -28,6 +29,8 @@ export interface LawBulletinDeps {
   store: LawNoticeStore;
   /** 運営者が知らせた文。読めなければ例外（次の回にもう一度読む）。 */
   posts: () => Promise<LawBulletinPost[]>;
+  /** `posts` が会社のサーバーの見回りで作ったものか（ローカルの形。第59.13節）。人が確かめていないことを添える。 */
+  selfMade?: boolean;
   /** まだ対応していない変更（{@link LawGaps}）。無ければ、画面にも秘書にも出さない。 */
   gaps?: { list(): Promise<LawGap[]> };
   /** 会社の中で数える口（{@link lawFactsFrom}）。 */
@@ -63,6 +66,9 @@ export function monthlySlot(now: Date): Date {
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1 + ((8 - first) % 7), FROM_HOUR) - 9 * 3_600_000);
 }
 
+/** 会社のサーバーの見回りで作った知らせに付ける断り。 */
+const BY_AI_NOTE = 'この知らせは、会社のサーバーの AI が作り、人は確かめていません。公式のページで確かめてください。';
+
 /** 知らせ 1 つを、本人に見せる文（Markdown）にする。 @param counted 「この会社では」に並べる文 */
 export function bulletinBody(p: LawBulletinPost, counted: string[]): string {
   const period = p.from ? `${longDay(p.from)}から${p.to ? `、${longDay(p.to)}まで` : ''}` : p.to ? `${longDay(p.to)}まで` : '';
@@ -73,6 +79,7 @@ export function bulletinBody(p: LawBulletinPost, counted: string[]): string {
     counted.length ? `**この会社では**: ${counted.join('')}` : '',
     p.todo ? `**確かめてください**: ${p.todo}` : '',
     p.ours ? `**M2Office では**: ${p.ours}` : '',
+    p.byAi ? BY_AI_NOTE : '',
     `出典: [${linkText(p.source.title)}](${linkUrl(p.source.url)})（${longDay(p.source.checkedOn)}に確認）`,
   ].filter(Boolean).join('\n\n');
 }
@@ -91,9 +98,14 @@ export class LawBulletinService {
 
   /** 本体に入れた知らせと、運営者が知らせたものを 1 つに並べる。同じものは、運営の側の今の様子（取り下げを含む）を使う。 */
   async all(): Promise<LawBulletinPost[]> {
-    const live = await this.deps.posts();
-    const ids = new Set(live.map((p) => p.id));
-    return [...(this.deps.bundled ?? BUNDLED_LAW_BULLETINS).filter((p) => !ids.has(p.id)), ...live].sort((a, b) => a.sentAt.localeCompare(b.sentAt));
+    const read = await this.deps.posts();
+    const all = this.deps.bundled ?? BUNDLED_LAW_BULLETINS;
+    // 自分で見つけたものが更新でも届いたら、人が確かめた文に替える。番号は変えない（もう 1 度は知らせず、取り下げなら取り消しが届く）
+    const pair = (p: LawBulletinPost) => { const hit = all.filter((b) => sameBulletin(b, p)); return hit.length === 1 && read.filter((x) => sameBulletin(x, p)).length === 1 ? hit[0]! : null; };
+    const used = new Set<string>();
+    const live = !this.deps.selfMade ? read : read.map((p): LawBulletinPost => { const b = pair(p); if (b) used.add(b.id); return b ? { ...b, id: p.id } : { ...p, byAi: true }; });
+    const ids = new Set([...live.map((p) => p.id), ...used]);
+    return [...all.filter((p) => !ids.has(p.id)), ...live].sort((a, b) => a.sentAt.localeCompare(b.sentAt));
   }
 
   /** 見回る（ワーカーが 10 分ごとに呼ぶ）。朝 9 時より前は何もしない。 @returns 知らせた会社の数 */

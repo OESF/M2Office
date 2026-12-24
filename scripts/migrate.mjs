@@ -65,5 +65,7 @@ if (signupUrl) {
   }
   await client.query(`alter role m2office_signup login password '${decodeURIComponent(signup.password).replace(/'/g, "''")}'`);
 }
+// ローカルの形では、制度の見回りの記録をワーカーが書く（仕様書 第59.13節、移行 285）。クラウドの形では許さない
+await client.query('select ops.onsite_law_access($1)', [process.env.M2O_DEPLOYMENT === 'onsite']);
 await client.end();
 console.log('マイグレーションが完了しました。');

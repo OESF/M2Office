@@ -551,6 +551,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `GET /v1/admin/machine/runtime` | 管理者: 稼働環境（M2Office の版・API とワーカーの Node.js の段階とサポートの終わり・PostgreSQL・OS と CPU・メモリー・稼働の形・推論・起動の時刻。API とワーカーが 5 分ごとに置く `runtime_beats` から組み立てる。仕様書 第8.6.7.1節）。クラウドの形では 404（運営の `/v1/ops/runtime` だけ）。データベースの大きさと接続の数・上限（`database`）も返す |
 | `GET /v1/admin/machine/runtime/samples?days=1\|7` | 管理者: サーバーの資源の推移（CPU の負荷・メモリー・Swap・ディスクの使っている割合 % と、受けた・送った通信の速さ Mbps。1 日は 5 分ごと、7 日は 30 分ごと。API が 5 分ごとに `runtime_samples` に置き 7 日で消す）と、直近 24 時間の通信量の合計（`net`）。仕様書 第23.8.7節「機械の資源の図」「ネットワークの様子」。クラウドの形では 404 |
 | `POST /v1/admin/machine/backup` | 管理者: 今すぐバックアップを取る（ワーカーが次の見回りで取る。202。バックアップの置き場が無ければ 400） |
+| `GET・PUT /v1/admin/machine/law-watch` | 管理者（ローカルの形だけ）: 制度の見回りの様子（前の見回り・読めなかった先・届けなかったもの）と、入り切り（本文 `on`。監査ログに残す。仕様書 第59.13節） |
 | `GET /v1/admin/machine/logs` | 管理者（ローカルの形だけ。クラウドの形は 404）: システムログ（`from`・`to`・`levels`・`service`・`q`・`requestId`・`runId`・`before`・`beforeId`。新しい順に 200 件）。最初の 1 回を監査ログ `log.view` に残す（仕様書 第16.10.4節） |
 | `GET /v1/admin/machine/logs/digests`・`/logs/export`・`/logs/files`・`/logs/files/:name` | 管理者（ローカルの形だけ）: 日ごとの改ざんの確かめ（7 日まで）・絞った結果の ZIP（`format=jsonl|csv`。28 日・100 万行まで）・サーバーのログのファイルの一覧とダウンロード。`log.download` に残す |
 | `GET・POST /v1/admin/machine/evidence`・`GET /evidence/:id/download`・`DELETE /evidence/:id` | 管理者（ローカルの形だけ）: 証拠保全の一覧・頼む（`reason`・`days`。202）・ZIP のダウンロード・1 年を過ぎたものの削除（1 年に満たなければ 409）（仕様書 第16.10.5節） |

@@ -18,3 +18,4 @@ export * from './bulletin.js';
 export * from './bulletin-store.js';
 export * from './official/index.js';
 export * from './service.js';
+export * from './onsite.js';

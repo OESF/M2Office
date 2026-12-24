@@ -503,12 +503,17 @@ export class LawWatch {
 
   /** 見る先の様子（画面）。続けて読めないものを先に並べる。 */
   async sourceStates(): Promise<LawSourceState[]> {
-    const records = new Map((await this.deps.store.sources()).map((r) => [r.id, r]));
-    return this.list.map((s) => {
-      const r = records.get(s.id);
-      return { id: s.id, label: s.label, field: s.field, url: s.open ?? s.url, lastOkAt: r?.lastOkAt ?? null, fails: r?.fails ?? 0, error: r?.error ?? '', pending: r?.pending ?? [], note: r?.note ?? '' };
-    }).sort((a, b) => b.fails - a.fails);
+    return lawSourceStates(await this.deps.store.sources(), this.list);
   }
+}
+
+/** 見る先ごとの様子。続けて読めないものを先に並べる。 */
+export function lawSourceStates(rows: LawSourceRecord[], list: LawSource[] = LAW_SOURCES): LawSourceState[] {
+  const records = new Map(rows.map((r) => [r.id, r]));
+  return list.map((s) => {
+    const r = records.get(s.id);
+    return { id: s.id, label: s.label, field: s.field, url: s.open ?? s.url, lastOkAt: r?.lastOkAt ?? null, fails: r?.fails ?? 0, error: r?.error ?? '', pending: r?.pending ?? [], note: r?.note ?? '' };
+  }).sort((a, b) => b.fails - a.fails);
 }
 
 /** 1 回の見回りの間に数えるもの。 */

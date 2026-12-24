@@ -206,6 +206,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'signage.asset.remove': 'サイネージの素材を消した',
   'signage.interrupt_asset.set': 'サイネージの割り込みの素材を変えた',
   'machine.backup_request': 'サーバーのバックアップを今すぐ取るよう頼んだ',
+  'machine.law_watch_on': '制度の見回りを入れた', 'machine.law_watch_off': '制度の見回りを切った',
   'machine.admin_login': 'サーバーの管理者がログインした', 'machine.admin_logout': 'サーバーの管理者がログアウトした',
   'machine.admin_login_failed': 'サーバーの管理者のログインに失敗した',
   'log.view': 'システムログを見た', 'log.download': 'システムログをダウンロードした',

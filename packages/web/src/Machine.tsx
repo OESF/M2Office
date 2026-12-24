@@ -6,6 +6,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { OnsiteLawWatchView } from '@m2office/shared';
 import { describeError, type MachineApi, type MachineView } from './api.js';
 import { PageTitle, openHelp, type PageHelp } from './help.js';
 import { HealthNotes, HealthPanel, healthAnchor } from './health-panel.js';
@@ -97,8 +98,45 @@ export function MachinePanel({ fns, help }: { fns: MachineApi; help?: PageHelp }
           </div>
         </>
       )}
+      <MachineLawWatch fns={fns} refresh={refresh} onError={setError} />
       <SystemLogs source={logs} />
     </>
+  );
+}
+
+/**
+ * 制度の見回り（仕様書 第59.13節）。入り切りと、前の見回り・読めない先・届けなかったもの。
+ *
+ * @param refresh 「更新」を押した数（替わると読み直す）
+ */
+function MachineLawWatch({ fns, refresh, onError }: { fns: MachineApi; refresh: number; onError: (m: string) => void }) {
+  const [v, setV] = useState<OnsiteLawWatchView | null>(null);
+  const [failed, setFailed] = useState(false);
+  const load = useCallback(() => fns.machineLawWatch().then((d) => { setV(d); setFailed(false); }).catch(() => setFailed(true)), [fns]);
+  useEffect(() => { void load(); }, [load, refresh]);
+  const flip = () => void fns.setMachineLawWatch(!v?.on).then(load).catch((e) => onError(describeError(e, '変えられませんでした')));
+  const links = (label: string, rows: { key: string; title: string; url: string; why: string }[]) => rows.length > 0 && (
+    <details>
+      <summary>{label} {rows.length} 件</summary>
+      <ul className="small">{rows.map((r) => <li key={r.key}><a href={r.url} target="_blank" rel="noreferrer">{r.title}</a>{r.why && `（${r.why}）`}</li>)}</ul>
+    </details>
+  );
+  return (
+    <div className="card">
+      <h3>制度の見回り</h3>
+      {failed && <p className="muted">読み込めませんでした</p>}
+      {v && (
+        <>
+          <dl className="kv">
+            <dt>状態</dt><dd>{v.on ? <span className="badge ok">稼働中</span> : <span className="muted">切っています</span>}</dd>
+            {(v.on || v.lastRun) && <><dt>前の見回り</dt><dd>{!v.lastRun ? <span className="muted">15 分以内に始まります</span> : !v.lastRun.finishedAt ? `${whenText(v.lastRun.startedAt)} から見回っています` : `${whenText(v.lastRun.startedAt)}（${v.lastRun.read} か所を読み、${v.lastRun.failed} か所を読めませんでした）`}</dd></>}
+          </dl>
+          {links('読めなかった先', v.trouble.map((x) => ({ key: x.url, title: x.label, url: x.url, why: x.why })))}
+          {links('届けなかったもの', v.left.map((x, i) => ({ key: `${i}`, title: x.title, url: x.url, why: [x.from ? `${x.from} から` : '', x.why].filter(Boolean).join('・') })))}
+          <button className={`btn small${v.on ? ' ghost' : ''}`} onClick={flip}>{v.on ? '見回りを切る' : '見回りを入れる'}</button>
+        </>
+      )}
+    </div>
   );
 }
 

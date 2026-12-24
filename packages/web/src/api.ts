@@ -7,7 +7,7 @@
  * @see 仕様書 第20.7節 認証の実装方針
  */
 
-import type { CompanyDesignView, LawGap, MailOverview, MailThreadDetail, SiteEditView, SlideDesign,
+import type { CompanyDesignView, LawGap, MailOverview, OnsiteLawWatchView, MailThreadDetail, SiteEditView, SlideDesign,
   BkAccount, BkAccountFile, BkAccountItem, BkAccountPlan, BkListRow, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkCorpAnswers, BkCorpFormat, BkCorpView, BkIncomeAnswers, BkIncomeClosed, BkIncomeFormat, BkIncomeRead, BkIncomeView, BkCtAnswers, BkDeadlineView, BkOutlookView, BkPlanDraft, BkFiler, BkReturnFormat, BkReturnView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkShare, BkSlipDraft, BkStatements, BkSection, BkTaxRecord, BkTrial, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings, BkSampleMark,
 } from '@m2office/shared';
 import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from '@m2office/shared';
@@ -240,6 +240,9 @@ function machineFns(base: string) {
     /** 遠隔の保守を開ける（`hours` 時間）か、閉じる（`null`）。 */
     /** 運営への稼働の知らせを入れる・切る。 */
     /** 夜の自動の更新を止める（延ばす。`days`）か、止めるのをやめる（`null`）。 */
+    /** 制度の見回りの様子と、入り切り（仕様書 第59.13節）。 */
+    machineLawWatch: () => call<OnsiteLawWatchView>(`${base}/law-watch`),
+    setMachineLawWatch: (on: boolean) => call<{ on: boolean }>(`${base}/law-watch`, { method: 'PUT', body: JSON.stringify({ on }) }),
     machineUpdateHold: (days: number | null) => call<{ heldUntil: string | null }>(`${base}/update-hold`, { method: 'PUT', body: JSON.stringify({ days }) }),
   };
 }

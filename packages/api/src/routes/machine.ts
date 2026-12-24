@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
 import {
-  holdUpdates, machineDir,
+  holdUpdates, machineDir, onsiteLawView, writeOnsiteLawSwitch,
   appPath, backupConfigFromEnv, machineConfigFromEnv, machineStatus, machineHealth, requestBackup, runtimeEnvironment, sampleDays, inferenceText, localLlmFromEnv,
 } from '@m2office/core';
 import type { AppDeps } from '../context.js';
@@ -82,6 +82,23 @@ export function machineRoute(deps: AppDeps) {
     const until = await holdUpdates(machineDir(process.env), days, user.id);
     await audit(deps, tenant.id, user.id, until ? 'machine.update_hold' : 'machine.update_resume', 'machine', 'update', { until });
     return c.json({ heldUntil: until });
+  });
+
+  /** 制度の見回りの様子（仕様書 第59.13節）。公の制度のことだけで、業務のデータは返さない。 */
+  app.get('/law-watch', async (c) => {
+    if (deps.ai.deployment() !== 'onsite') return c.json({ error: 'ローカルの形だけで使えます' }, 404);
+    return c.json(await onsiteLawView(machineDir(process.env), deps.onsiteLaw.store, deps.onsiteLaw.bulletins));
+  });
+
+  /** 制度の見回りを入れる・切る（本文 `on`）。入れると、ワーカーが 15 分以内に 1 回目を始める。 */
+  app.put('/law-watch', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    if (deps.ai.deployment() !== 'onsite') return c.json({ error: 'ローカルの形だけで使えます' }, 404);
+    const b = await c.req.json<{ on?: unknown }>().catch(() => ({} as { on?: unknown }));
+    if (typeof b.on !== 'boolean') return c.json({ error: '入れるか切るかを選んでください' }, 400);
+    await writeOnsiteLawSwitch(machineDir(process.env), { on: b.on, by: user.id, at: new Date().toISOString() });
+    await audit(deps, tenant.id, user.id, b.on ? 'machine.law_watch_on' : 'machine.law_watch_off', 'machine', 'law-watch', {});
+    return c.json({ on: b.on });
   });
 
   // システムログと証拠保全（ローカルの形だけ。第16.10.4節・第16.10.5節）

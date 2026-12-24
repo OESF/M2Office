@@ -45,6 +45,8 @@ export interface LawBulletinPost extends LawBulletinText {
   sentAt: string;
   /** 取り下げたわけ。取り下げていなければ `null`。 */
   withdrawn: string | null;
+  /** 会社のサーバーの見回りで AI が作り、人が確かめていないもの（第59.13節）。 */
+  byAi?: boolean;
 }
 
 /** 状態。`draft` 案・`sent` 知らせた・`dismissed` 知らせないことにした・`withdrawn` 知らせたあとに取り下げた。 */
@@ -82,6 +84,16 @@ export interface LawGap {
   areas: LawArea[];
   /** 公式のページ（無ければ空）。 */
   url: string;
+}
+
+/** ローカルの形の「制度の見回り」の様子（第59.13節）。 */
+export interface OnsiteLawWatchView {
+  on: boolean;
+  lastRun: { startedAt: string; finishedAt: string | null; read: number; failed: number } | null;
+  /** 読めなかった先と、読み分けが残っている先。 */
+  trouble: { label: string; url: string; why: string }[];
+  /** 見つけたが、届けなかったもの（新しい順）。 */
+  left: { title: string; url: string; from: string | null; why: string }[];
 }
 
 /** 題名などの長さの上限（暴走を止めるため。ふつうの文は届かない）。 */

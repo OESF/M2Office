@@ -50,13 +50,15 @@ export function wantsBulletin(c: LawWatchChange, today: string): boolean {
  * 「M2Office では」。税率の表・給与の表・直した版の様子から、プログラムが書く。
  *
  * @param taxTable いまの税率の表
+ * @param sure 対応していないと言い切れるか。ローカルの形の見回りでは、直した版の番号と合わないことがあるので `false`（第59.13節）
  */
-export function bulletinOurs(c: LawWatchChange, taxTable: TaxRateEntry[], today: string): string {
+export function bulletinOurs(c: LawWatchChange, taxTable: TaxRateEntry[], today: string, sure = true): string {
   if (c.taxRows.length > 0 && checkLawTaxRows(c.taxRows, taxTable).every((x) => x.state === 'done')) return `見積書・請求書・経費などの税率は、${longDay(c.taxRows.map((r) => r.from).sort()[0]!)}からの分に、新しい税率を自動で使います。`;
   if (isTable(c) && c.status === 'done') return `給与の計算は、${c.from ? `${longDay(c.from)}から、` : ''}新しい${c.title.replace(/の次の版$/, '')}に自動で切り替わります。`;
   if (c.kind !== 'numbers' && c.kind !== 'build') return '';
   // 直した版が入ったことをプログラムが確かめたものだけを「対応済み」とする（運営者のわけだけでは言い切らない）
-  return c.status === 'done' && c.handledBy === 'M2Office' ? 'この変更に対応済みです。' : `この変更には、まだ対応していません（${longDay(today)}の時点）。`;
+  return c.status === 'done' && c.handledBy === 'M2Office' ? 'この変更に対応済みです。'
+    : !sure ? '対応は、M2Office の更新で届きます。' : `この変更には、まだ対応していません（${longDay(today)}の時点）。`;
 }
 
 /** 下書きと突き合わせに使う、元の文。 */

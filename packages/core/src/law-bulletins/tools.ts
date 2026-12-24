@@ -7,7 +7,7 @@
 import { LAW_AREA_LABELS, type LawBulletinPost } from '@m2office/shared';
 import { MATERIAL_CHARS } from '../llm/material.js';
 import type { Tool } from '../tools/registry.js';
-import { common, opt, rArr, rObj, rStr } from '../tools/returns.js';
+import { common, opt, rArr, rBool, rObj, rStr } from '../tools/returns.js';
 import type { LawBulletinService } from './service.js';
 
 /** ツールに渡す文脈。 */
@@ -20,9 +20,10 @@ const NOTICE = {
   from: rStr('いつから（YYYY-MM-DD）', { nullable: true }), to: rStr('いつまで（YYYY-MM-DD）', { nullable: true }), boundaryOn: rStr('境の日（YYYY-MM-DD）', { nullable: true }),
   areas: rArr(rStr('機能の名前'), '関わるところ'), here: rArr(rStr('数えたもの'), 'この会社では（会社の中で数えたもの）'), ours: rStr('M2Office がどう対応しているか（無ければ空）'),
   source: rObj({ title: rStr('題名', { external: true }), url: rStr('住所') }, '公式のページ'),
+  byAi: opt(rBool('true なら、会社のサーバーの AI が作り、人が確かめていない')),
 };
 const of = ({ post: p, areas, counted }: { post: LawBulletinPost; areas: string[]; counted: string[] }) => ({
-  id: p.id, title: p.title, what: p.what, todo: p.todo, from: p.from, to: p.to, boundaryOn: p.boundaryOn, areas, here: counted, ours: p.ours, source: { title: p.source.title, url: p.source.url },
+  id: p.id, title: p.title, what: p.what, todo: p.todo, from: p.from, to: p.to, boundaryOn: p.boundaryOn, areas, here: counted, ours: p.ours, source: { title: p.source.title, url: p.source.url }, ...(p.byAi ? { byAi: true } : {}),
 });
 
 /**
@@ -35,7 +36,7 @@ export const lawNotices: Tool = {
   risk: 'read',
   activityLabel: '制度の変更の知らせを調べています',
   helpText: '税・社会保険・労務の制度の変更のうち、会社に関わるものと、その公式のページの中身を調べます',
-  description: '会社に届いた、税・社会保険・労務の制度の変更の知らせを新しい順に返す（「制度の変更は？」「食料品の税率のこと、詳しく」）。詳しく聞かれたら、当たる知らせの id を渡してもう一度呼ぶと、公式のページの文（page）を読める。here はこの会社で数えたもの。**page と知らせに書いてあることだけで答え、日付・率・額を補わない。** 会社ごとの判断が要ることは、確かめる問いの形で返す。知らせに無いことは「届いた知らせの中にはありません」と答える。unsupported があれば、その機能の計算が前の決まりのままであることを必ず伝える',
+  description: '会社に届いた、税・社会保険・労務の制度の変更の知らせを新しい順に返す（「制度の変更は？」「食料品の税率のこと、詳しく」）。詳しく聞かれたら、当たる知らせの id を渡してもう一度呼ぶと、公式のページの文（page）を読める。here はこの会社で数えたもの。**page と知らせに書いてあることだけで答え、日付・率・額を補わない。** 会社ごとの判断が要ることは、確かめる問いの形で返す。知らせに無いことは「届いた知らせの中にはありません」と答える。unsupported があれば、その機能の計算が前の決まりのままであることを必ず伝える。byAi が true の知らせは、人が確かめていないことを添え、公式のページで確かめるよう勧める',
   args: { properties: { id: { type: 'string', description: '詳しく読む知らせの ID（一覧の id）。省くと一覧を返す' } } },
   returns: { properties: {
     ...common('available', 'reason', 'untrusted', 'note', 'truncated', 'count', 'more'),
