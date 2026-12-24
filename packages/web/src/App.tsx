@@ -968,7 +968,8 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
           {view.kind === 'notifications' && (
             <>
               <h1>お知らせ</h1>
-              <Notifications items={notifications} total={noticeTotal} onRead={() => void refresh()} onOpenBrief={openBrief} />
+              <Notifications items={notifications} total={noticeTotal} onRead={() => void refresh()} onOpenBrief={openBrief}
+                onAsk={(text) => setHomeRequest({ kind: 'ask', text, n: Date.now() })} />
             </>
           )}
           {view.kind === 'cards' && (
@@ -2096,8 +2097,10 @@ const NOTICE_PAGE = PAGE_SIZE;
  * 新しい 50 件を 1 ページとし、古いお知らせはページを送って見る（第 0.606.6 版。古い未読が見えず、既読にも削除にもできなかった）。
  * 最初のページは画面全体で数秒ごとに読み直している一覧をそのまま使い、2 ページめからはそのページを読む。
  */
-function Notifications({ items: latest, total, onRead, onOpenBrief }: {
+function Notifications({ items: latest, total, onRead, onOpenBrief, onAsk }: {
   items: Notification[]; total: number; onRead: () => void; onOpenBrief?: (runId: string) => Promise<boolean>;
+  /** 秘書に尋ねる（制度の変更の「詳しく」）。 */
+  onAsk?: (text: string) => void;
 }) {
   const [page, setPage] = useState(0);
   const [older, setOlder] = useState<Notification[] | null>(null);
@@ -2140,7 +2143,7 @@ function Notifications({ items: latest, total, onRead, onOpenBrief }: {
       {error && <p className="error">{error}</p>}
       {pager}
       {items.map((n) => (
-        <NoticeRow key={n.id} notice={n} onRead={changed} onOpenBrief={onOpenBrief} selected={selected.has(n.id)} onSelect={() => toggle(n.id)} onDelete={() => remove(() => api.deleteNotification(n.id))} />
+        <NoticeRow key={n.id} notice={n} onRead={changed} onOpenBrief={onOpenBrief} onAsk={onAsk} selected={selected.has(n.id)} onSelect={() => toggle(n.id)} onDelete={() => remove(() => api.deleteNotification(n.id))} />
       ))}
       {items.length > 10 && pager}
     </>
@@ -2153,13 +2156,16 @@ function Notifications({ items: latest, total, onRead, onOpenBrief }: {
  * @remarks
  * 開いたときに読んだことにする。**閉じても読んだままにする**（開き直すたびに未読へ戻さない）。
  */
-function NoticeRow({ notice, onRead, onOpenBrief, selected, onSelect, onDelete }: {
+function NoticeRow({ notice, onRead, onOpenBrief, onAsk, selected, onSelect, onDelete }: {
   notice: Notification; onRead: () => void; selected: boolean; onSelect: () => void; onDelete: () => void;
   /** ブリーフの通知は、ブリーフの画面でそのブリーフを開く（第9.5.5.1.2節）。開けなければ `false` を返し、その場で開く。 */
   onOpenBrief?: (runId: string) => Promise<boolean>;
+  onAsk?: (text: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const unread = !notice.readAt;
+  // 制度の変更は、題名ごとに秘書へ「詳しく」と聞ける（第59.12.7節）
+  const laws = notice.kind === 'law' && onAsk ? [...notice.body.matchAll(/^### (.+)$/gm)].map((m) => m[1]!) : [];
   return (
     <div className={`card fold-row${open ? ' open' : ''}${unread ? ' unread' : ''}`}>
       <div className="notice-line">
@@ -2187,6 +2193,11 @@ function NoticeRow({ notice, onRead, onOpenBrief, selected, onSelect, onDelete }
       {open && (
         <div className="fold-body">
           <div className="reply"><Markdown text={notice.body} lineBreaks /></div>
+          {laws.length > 0 && (
+            <div className="row wrap">{laws.map((title, i) => (
+              <button key={i} className="btn ghost small" onClick={() => onAsk!(`制度の変更の知らせ「${title}」を詳しく教えて`)}>{laws.length === 1 ? '詳しく' : `「${title}」を詳しく`}</button>
+            ))}</div>
+          )}
         </div>
       )}
     </div>

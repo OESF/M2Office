@@ -13,5 +13,8 @@ export * from './next-tables.js';
 export * from './triage.js';
 export * from './instruct.js';
 export * from './notice.js';
+export * from './page.js';
+export * from './bulletin.js';
+export * from './bulletin-store.js';
 export * from './official/index.js';
 export * from './service.js';

@@ -51,6 +51,8 @@ export interface LawWatchStore {
   startRun(trigger: LawRun['trigger'], by: string, now: Date): Promise<string | null>;
   finishRun(id: string, r: LawRunResult): Promise<void>;
   lastRun(trigger?: LawRun['trigger']): Promise<LawRun | null>;
+  /** 見回りの外で使った AI の費用を、最後の見回りに足す（運営の鍵の今月の上限に数えるため）。 */
+  addCost(tokens: number, costJpy: number): Promise<void>;
   /** まだ知らせていない変更を取り出し、知らせた印を付ける。 */
   markNotified(ids: string[]): Promise<void>;
   unnotified(): Promise<LawWatchChange[]>;
@@ -169,6 +171,10 @@ export class PostgresLawWatchStore implements LawWatchStore {
     return rows[0] ? toRun(rows[0]) : null;
   }
 
+  async addCost(tokens: number, costJpy: number): Promise<void> {
+    await this.pool.query('update ops.law_runs set tokens = tokens + $1, cost_jpy = cost_jpy + $2 where id = (select id from ops.law_runs order by started_at desc limit 1)', [tokens, Math.round(costJpy * 10_000) / 10_000]);
+  }
+
   async unnotified(): Promise<LawWatchChange[]> {
     const { rows } = await this.pool.query(`select ${CHANGE_COLUMNS} from ops.law_changes where notified_at is null and status = 'open' order by created_at, id limit 1000`);
     return rows.map(toChange);
@@ -221,6 +227,7 @@ export class MemoryLawWatchStore implements LawWatchStore {
     Object.assign(run, { read: r.read, failed: r.failed, found: r.found, skipped: r.skipped, costJpy: r.costJpy, finishedAt: run.startedAt });
   }
   async lastRun(trigger?: LawRun['trigger']) { return [...this.runs].reverse().find((r) => !trigger || r.trigger === trigger) ?? null; }
+  async addCost(_tokens: number, costJpy: number) { const r = this.runs.at(-1); if (r) r.costJpy += costJpy; }
   async unnotified() { return this.rows.filter((r) => !r.notified && r.status === 'open'); }
   async markNotified(ids: string[]) { for (const r of this.rows) if (ids.includes(r.id)) r.notified = true; }
 }

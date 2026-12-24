@@ -272,6 +272,7 @@ app.get('/v1/me', async (c) => {
   void deps.ai.llmFor(ctx.tenant.id)
     .then((llm) => seedBriefTopics(deps.repo, llm, ctx.tenant.id, ctx.user.id))
     .catch((err) => deps.log.warn('朝のブリーフの関心の分野を選べませんでした', { err }));
+  const expenses = await deps.expenses.access(ctx.tenant.id, ctx.user.id);
   return c.json({
     // 画面に出す会社名は、会社情報の正式な会社名（仕様書 第6.6.1節）。入っていなければ申し込みのときの名前
     tenant: {
@@ -328,7 +329,9 @@ app.get('/v1/me', async (c) => {
     // AI の受付を使えるか（会社の入り切りと利用範囲。仕様書 第56章）
     reception: !!(await deps.reception.access(ctx.tenant.id, ctx.user.id)),
     // 経費の精算を使えるか（会社の入り切りと利用範囲。仕様書 第57章）
-    expenses: !!(await deps.expenses.access(ctx.tenant.id, ctx.user.id)),
+    expenses: !!expenses,
+    // 経費の担当か（制度の変更の知らせを受け取る人。第59.12.7節）
+    expenseOfficer: !!expenses?.officerUserIds.includes(ctx.user.id),
     // 会計でできること（経理の担当・見るだけの人・担当を決める管理者・給与をつなぐ人事の担当。仕様書 第58.13節）
     accounting: await deps.accounting.roles({ tenantId: ctx.tenant.id, userId: ctx.user.id }),
     // お客様との関係を使えるか（会社の入り切りと利用範囲。仕様書 第60章）

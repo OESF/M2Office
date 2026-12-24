@@ -5,7 +5,7 @@
  * 何も無い月のまとめも送る（見張りが止まっていることに気づけるようにするため）。
  */
 
-import { datesIn, lawEntryReady, type LawNextTable, type LawRun, type LawSourceState, type LawTableEntry, type LawTableState, type LawWatchChange } from '@m2office/shared';
+import { datesIn, lawBulletinUrgent, lawEntryReady, type LawBulletin, type LawNextTable, type LawRun, type LawSourceState, type LawTableEntry, type LawTableState, type LawWatchChange } from '@m2office/shared';
 
 /** 施行日の何日前から急ぐものとするか。 */
 export const LAW_REMIND_DAYS = 45;
@@ -40,6 +40,8 @@ export interface LawNoticeInput {
   entries?: LawTableEntry[];
   /** 本体の表と値が違う、画面から入れた表の呼び方。 */
   conflicts?: string[];
+  /** 会社に知らせる文の案（第59.12.7節）。 */
+  drafts?: LawBulletin[];
   today: string;
 }
 
@@ -72,12 +74,13 @@ const entryLines = (input: LawNoticeInput) => [
   ...part('もう 1 人の確かめを待っている表', (input.entries ?? []).filter((e) => e.state === 'waiting').map((e) => `・${e.version}（${e.enteredBy}が入れました）`)),
   ...part('本体の表と値が違う、画面から入れた表', (input.conflicts ?? []).map((v) => `・${v}`)),
 ];
+const draftLines = (rows: LawBulletin[]) => part('会社に知らせる文の案（確かめて「知らせる」を押すと、会社に届きます）', rows.map((b) => `・${b.title.slice(0, 100)}${b.from ? `（${b.from} から）` : ''}`));
 const brokenLines = (input: LawNoticeInput) => input.sources.filter((s) => s.fails >= 2).map((s) => `・${s.label}: ${s.error}`);
 
 /**
  * 急ぐものの知らせ。
  *
- * @param only まだ知らせていない変更の番号。渡すと、その中の急ぐ変更だけにする（毎日見回る月に、同じ催促を毎日送らないため）
+ * @param only まだ知らせていない変更と、できたばかりの会社に知らせる文の番号。渡すと、その中の急ぐものだけにする（毎日見回る月に、同じ催促を毎日送らないため）
  * @returns 急ぐものが無ければ `null`
  */
 export function lawUrgentNotice(input: LawNoticeInput, only: Set<string> | null): { title: string; body: string } | null {
@@ -85,6 +88,7 @@ export function lawUrgentNotice(input: LawNoticeInput, only: Set<string> | null)
   const body = [
     ...part('確かめるもの', urgent.filter((c) => c.status === 'open').map(line)),
     ...part('対応待ちのもの', urgent.filter((c) => c.status === 'dev').map(line)),
+    ...draftLines((input.drafts ?? []).filter((b) => lawBulletinUrgent(b, input.today) && (!only || only.has(b.id)))),
     ...(only ? [] : [...entryLines(input), ...part('更新待ちの法令の表', tableLines(input)), ...part('続けて読めない見る先（人が見てください）', brokenLines(input))]),
   ];
   return body.length ? { title: '制度の見張り: 急ぐものがあります', body: [...body, 'マスター管理画面の「法令の表」で確かめてください。'].join('\n') } : null;
@@ -115,6 +119,7 @@ export function lawMonthlyNotice(input: LawNoticeInput & { month: string; cleare
     ...part('急ぐもの', urgent.map((c) => `${line(c)}${c.status === 'dev' ? '（対応待ち）' : ''}`)),
     ...part('見比べれば入れられるもの', ready.map(line)),
     ...entryLines(input),
+    ...draftLines(input.drafts ?? []),
     ...part('確かめるもの', see.filter((c) => !ready.includes(c)).map(line)),
     ...part('対応待ちのもの', rest.filter((c) => c.status === 'dev').map(line)),
     ...part('これから 3 か月で変わるもの', lawAhead(input).map((a) => `・${a.on}: ${a.label}`)),

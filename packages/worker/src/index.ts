@@ -16,7 +16,7 @@ import {
   fillApprovalCompartments, discardStaleRecordings, discardStaleLiveRecordings, PostgresSystemLogStore, SystemLogSink, attachLogSink, EvidenceBuilder, SYSTEM_LOG_KEEP_DAYS,
   assertDatabaseConfigured, buildGoogleAgent, googleAgentPreview, pacificDayOf,
   PostgresRepository, ToolRegistry, BUILTIN_TOOLS,
-  RunEngine, JmaWeather, Scheduler, scheduleChecks, syncExtensionTriggers, ExpenseService, PostgresExpenseStore, expensePeopleFrom, CrmService, PostgresCrmStore, PostgresGoogleCopies, crmSourcesFrom, ProjectService, PostgresProjectStore, PROJECTS_WEEKLY_CHAT, ruleHrFactsFrom, ruleHrDiffsFrom, ruleTermsFrom, ruleExpenseDriftsFrom, extensionRulesFrom, overtimeUntilFrom, CompanyRuleService, PostgresCompanyRuleStore, PROJECTS_PARTNER_ASK, projectSourceOf, projectDecisionsFrom, projectStaffFrom, projectCardsFrom, AccountingService, PostgresAccountingStore, ReceptionService, PostgresReceptionStore, ReceptionDevices, PostgresDeviceStore, receptionCardOf, receptionPlacesOf, MailEntrance, PostgresMailEntranceStore, ChatEntrance, PostgresChatEntranceStore, FormEntrance, PostgresFormEntranceStore, SiteChatService, PostgresSiteChatStore, siteChatReaderFrom, CallEntrance, PostgresCallEntranceStore, ExtensionSettings, CommunityCatalog, reviewWithdrawn, CounterpartService, PostgresCounterpartStore, counterpartSourcesFrom, siteHandOff, outputSiteOf, siteChildFinished, CardService, PostgresContactStore, GoogleContactsService, KnowledgeEmbedder, MemoryEmbedder, cardsAccess, SignatureWatcher, BulkMailService, PostgresBulkMailStore, InventoryService, InventoryWatch, InventoryBookings, InventoryPublisher, InventorySales, PostgresSalesStore, ExternalApps, PostgresAppStore, PostgresInventoryStore, inventoryAccess, ColumnService, PostgresColumnStore, webColumnsAccess, InquiryService, PostgresInquiryStore, InquiryWatch, inquiriesAccess, contactBookFrom, CompetitorService, PostgresCompetitorStore, CompetitorWatch, competitorsAccess, crawlerUserAgent, isLocalPolicy, AnnouncementService, PostgresAnnouncementStore, announcementsAccess, ContractService, SalesDocService, PostgresSalesDocStore, salesDocsAccess, SalesDocWatch, salesInventoryFrom, PostgresContractStore, contractsAccess, CONTRACT_REVIEW_AGENT_ID, ReservationService, PostgresReservationStore, reservationsAccess, SubsidyService, PostgresSubsidyStore, MockResearchProvider, JGrantsApi, MockJGrants, subsidiesAccess, DecisionService, PostgresDecisionStore, DecisionRunner, decisionsAccess, MemberService, PostgresMemberStore, membersAccess, PrintDesignService, PostgresPrintDesignStore, printDesignsAccess, LibraryService, LibraryMailWatch, LibraryKeeper, PostgresLibraryStore, MailWatch, PostgresMailStore, libraryAccess, libraryReaderFor, libraryContactOf, MEMBER_LINE_SEND, signageForAnnouncements, ANNOUNCEMENT_PUBLISH, WEB_COLUMN_PLACE, SiteUpdateService, CompanyDesignService, PostgresCompanyDesignStore, PostgresSiteEditStore, PostgresWordPressUserStore, siteUpdatesAccess, SITE_UPDATE_APPLY, businessDayChecker, announcementMailFrom, WebReviewService, PostgresWebReviewStore, webReviewAccess, EffectService, PostgresEffectStore, webReviewColumnsFrom, inquiryCountsFrom, competitorLinksFrom, ColumnPlanner, columnMaterialsFrom, HttpPageFetcher, ColumnSignageService, PostgresColumnSignageStore, signageForColumns, SignageService, SignageInterrupts, PostgresSignageStore, applyStockChanges, sweepStockNotices, AttendanceService, PostgresAttendanceStore, PostgresHrStore, PostgresPayrollStore, PostgresLaborStore, PostgresShiftStore, LaborCalendar, hrAccess, LiveLawBook, NoticeService, PostgresNoticeStore, MemoService, PostgresMemoStore, ExtTableService, PostgresExtRecordStore, PostgresExtensionVersionStore, ExtensionBuilder, ExtRuleRunner, PostgresRuleFiringStore, PostgresExtensionUsageStore, ExtensionLifecycle, buildConnector, LocalFileStore, createLoggerFromEnv, ExtensionHub, HttpMcpClient, GoogleDataRetention, GoogleRevocation, agentUsesGoogle, BufferedHealthSink, PostgresHealthStore, installHealthSink, BufferedGoogleUsageSink, PostgresGoogleUsageStore, installGoogleUsageSink, GOOGLE_USAGE_KEEP_DAYS, usageDayOf, installPoolLogger, PostgresApiGapStore, installApiGapSink, geocoderFromUrl,
+  LawBulletinService, PostgresLawNoticeStore, lawFactsFrom, officialPageReader, RunEngine, JmaWeather, Scheduler, scheduleChecks, syncExtensionTriggers, ExpenseService, PostgresExpenseStore, expensePeopleFrom, CrmService, PostgresCrmStore, PostgresGoogleCopies, crmSourcesFrom, ProjectService, PostgresProjectStore, PROJECTS_WEEKLY_CHAT, ruleHrFactsFrom, ruleHrDiffsFrom, ruleTermsFrom, ruleExpenseDriftsFrom, extensionRulesFrom, overtimeUntilFrom, CompanyRuleService, PostgresCompanyRuleStore, PROJECTS_PARTNER_ASK, projectSourceOf, projectDecisionsFrom, projectStaffFrom, projectCardsFrom, AccountingService, PostgresAccountingStore, ReceptionService, PostgresReceptionStore, ReceptionDevices, PostgresDeviceStore, receptionCardOf, receptionPlacesOf, MailEntrance, PostgresMailEntranceStore, ChatEntrance, PostgresChatEntranceStore, FormEntrance, PostgresFormEntranceStore, SiteChatService, PostgresSiteChatStore, siteChatReaderFrom, CallEntrance, PostgresCallEntranceStore, ExtensionSettings, CommunityCatalog, reviewWithdrawn, CounterpartService, PostgresCounterpartStore, counterpartSourcesFrom, siteHandOff, outputSiteOf, siteChildFinished, CardService, PostgresContactStore, GoogleContactsService, KnowledgeEmbedder, MemoryEmbedder, cardsAccess, SignatureWatcher, BulkMailService, PostgresBulkMailStore, InventoryService, InventoryWatch, InventoryBookings, InventoryPublisher, InventorySales, PostgresSalesStore, ExternalApps, PostgresAppStore, PostgresInventoryStore, inventoryAccess, ColumnService, PostgresColumnStore, webColumnsAccess, InquiryService, PostgresInquiryStore, InquiryWatch, inquiriesAccess, contactBookFrom, CompetitorService, PostgresCompetitorStore, CompetitorWatch, competitorsAccess, crawlerUserAgent, isLocalPolicy, AnnouncementService, PostgresAnnouncementStore, announcementsAccess, ContractService, SalesDocService, PostgresSalesDocStore, salesDocsAccess, SalesDocWatch, salesInventoryFrom, PostgresContractStore, contractsAccess, CONTRACT_REVIEW_AGENT_ID, ReservationService, PostgresReservationStore, reservationsAccess, SubsidyService, PostgresSubsidyStore, MockResearchProvider, JGrantsApi, MockJGrants, subsidiesAccess, DecisionService, PostgresDecisionStore, DecisionRunner, decisionsAccess, MemberService, PostgresMemberStore, membersAccess, PrintDesignService, PostgresPrintDesignStore, printDesignsAccess, LibraryService, LibraryMailWatch, LibraryKeeper, PostgresLibraryStore, MailWatch, PostgresMailStore, libraryAccess, libraryReaderFor, libraryContactOf, MEMBER_LINE_SEND, signageForAnnouncements, ANNOUNCEMENT_PUBLISH, WEB_COLUMN_PLACE, SiteUpdateService, CompanyDesignService, PostgresCompanyDesignStore, PostgresSiteEditStore, PostgresWordPressUserStore, siteUpdatesAccess, SITE_UPDATE_APPLY, businessDayChecker, announcementMailFrom, WebReviewService, PostgresWebReviewStore, webReviewAccess, EffectService, PostgresEffectStore, webReviewColumnsFrom, inquiryCountsFrom, competitorLinksFrom, ColumnPlanner, columnMaterialsFrom, HttpPageFetcher, ColumnSignageService, PostgresColumnSignageStore, signageForColumns, SignageService, SignageInterrupts, PostgresSignageStore, applyStockChanges, sweepStockNotices, AttendanceService, PostgresAttendanceStore, PostgresHrStore, PostgresPayrollStore, PostgresLaborStore, PostgresShiftStore, LaborCalendar, hrAccess, LiveLawBook, NoticeService, PostgresNoticeStore, MemoService, PostgresMemoStore, ExtTableService, PostgresExtRecordStore, PostgresExtensionVersionStore, ExtensionBuilder, ExtRuleRunner, PostgresRuleFiringStore, PostgresExtensionUsageStore, ExtensionLifecycle, buildConnector, LocalFileStore, createLoggerFromEnv, ExtensionHub, HttpMcpClient, GoogleDataRetention, GoogleRevocation, agentUsesGoogle, BufferedHealthSink, PostgresHealthStore, installHealthSink, BufferedGoogleUsageSink, PostgresGoogleUsageStore, installGoogleUsageSink, GOOGLE_USAGE_KEEP_DAYS, usageDayOf, installPoolLogger, PostgresApiGapStore, installApiGapSink, geocoderFromUrl,
   NotificationDelivery, MockNotificationSender, RoutingNotificationSender, GoogleChatAppSender, ScheduleReplyWatcher, SCHEDULING_CONFIRM_AGENT_ID, purgeRecruitingRuns, runDemandForecasts, ConversationRotation, MemoryLearning, SecretaryConductor, PlanRunner, enqueueJob,
   loadExtensions, loadTemplates, OFFICIAL_AGENTS, TenantAiResolver, platformAi, platformKeyAllowed, PlatformAiSource, PostgresPlatformAiSettingsReader, envTenantCapJpy, secretBoxFromEnv, deploymentFromEnv, localLlmFromEnv,
   InventoryMarketService, PostgresMarketStore, competitorPriceFacts, runMarketWatch,
@@ -692,6 +692,13 @@ const reportExports = new ReportExportService({
   design: async (tenantId) => (await companyDesign.current(tenantId))?.tokens.colors ?? null,
 });
 // 会社の決まりづくり（仕様書 第63章）。秘書の業務が下書きを進め、アカウントの無い従業員へのメールを承認の後に送る
+// 制度の変更の知らせ（仕様書 第59.12.7節）。運営者が知らせた文から、会社に関わるものを届ける。どの会社に届いたかは運営に返さない
+const lawPage = officialPageReader(new HttpPageFetcher(crawlerUserAgent(appVersion(), process.env['CRAWLER_CONTACT_URL']), 1_000));
+const lawBulletins = new LawBulletinService({
+  repo, store: new PostgresLawNoticeStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'), posts: () => taxSide.lawBulletins(),
+  facts: lawFactsFrom({ repo, inventory: inventory.store, hr: hrStore, payroll: payrollStore }), logger: log, skip: isDemoTenantId,
+  page: (tenantId) => (noOutside(tenantId) ? null : lawPage),
+});
 const companyRules = new CompanyRuleService({
   store: new PostgresCompanyRuleStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
   repo, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log,
@@ -721,6 +728,7 @@ const engine = new RunEngine({
   crm: { service: crm },
   projects: { service: projects },
   companyRules: { service: companyRules },
+  lawBulletins: { service: lawBulletins },
   companyDesign,
   siteChat,
   reportExport: { service: reportExports, catalog: exportCatalog(reportExportSources) },
@@ -1024,6 +1032,9 @@ let lastEffectCheck = 0;
 /** 会社の決まりの見直しの見回り（第63.19節）。会社ごとに 1 日 1 回だけ見るので、10 分ごとで足りる。 */
 const COMPANY_RULE_REVIEW_INTERVAL_MS = Number(process.env['COMPANY_RULE_REVIEW_INTERVAL_MS'] ?? 600_000);
 let lastCompanyRuleReview = 0;
+/** 制度の変更を会社に知らせる見回りの間隔（第59.12.7節）。 */
+const LAW_NOTICE_INTERVAL_MS = Number(process.env['LAW_NOTICE_INTERVAL_MS'] ?? 600_000);
+let lastLawNotice = 0;
 // コラムの作成（第32.18.4節）。既定は 1 分ごとに、予約の日時・飛ばす回・週に 1 回のテーマ案・7 日前の先回りを見る
 const COLUMN_PLAN_INTERVAL_MS = Number(process.env['COLUMN_PLAN_INTERVAL_MS'] ?? 60_000);
 let lastColumnPlanCheck = 0;
@@ -2227,6 +2238,17 @@ async function patrolOnce(): Promise<void> {
       if (r.notified > 0) log.info('会社の決まりの見直しを知らせました', { tenants: r.notified });
     } catch (err) {
       log.warn('会社の決まりの見直しの見回りに失敗しました', { err });
+    }
+  }
+
+  // 制度の変更の知らせ（第59.12.7節）。会社ごとの失敗はほかの会社を止めない
+  if (Date.now() - lastLawNotice >= LAW_NOTICE_INTERVAL_MS) {
+    lastLawNotice = Date.now();
+    try {
+      const r = await lawBulletins.tick(new Date());
+      if (r.notified > 0) log.info('制度の変更を会社に知らせました', { tenants: r.notified });
+    } catch (err) {
+      log.warn('制度の変更の知らせの見回りに失敗しました', { err });
     }
   }
 

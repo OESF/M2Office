@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { LAW_AREA_LABELS, LAW_KIND_LABELS, LAW_STAGE_LABELS, LAW_STATUS_LABELS, TAX_CATEGORY_LABELS } from '@m2office/shared';
 import { copyText } from './clipboard.js';
+import { LawBulletins } from './ops-law-bulletins.js';
 import { opsApi, type LawEntryView, type LawWatchView } from './ops-api.js';
 import { ResultNote } from './save.js';
 
@@ -108,6 +109,8 @@ export function LawWatchCard({ edit, onReflected }: { edit: boolean; onReflected
         </div>
       ))}
 
+      <LawBulletins rows={v.bulletins} edit={edit} act={act} />
+
       <strong>確かめるもの {open.length} 件</strong>
       {open.length === 0 && <p className="small muted">{v.lastRun?.finishedAt ? '手を付けるものはありません。' : 'まだ見回っていません。'}</p>}
       {shown.map((c) => <ChangeCard key={c.id} c={c} entry={entryOf(c)} edit={edit} act={act} onReflected={onReflected} />)}
@@ -150,7 +153,7 @@ export function LawWatchCard({ edit, onReflected }: { edit: boolean; onReflected
             <li key={c.id}>
               <Out url={c.url}>{headline(c)}</Out> <span className="badge">{LAW_STATUS_LABELS[c.status]}</span>
               <span className="small muted"> {c.statusNote}（{c.handledBy}・{when(c.handledAt)}）</span>
-              {edit && <> <button className="btn ghost small" onClick={() => void act(async () => { await opsApi.setLawChange(c.id, 'open'); return null; }, '戻せませんでした')}>戻す</button></>}
+              {edit && <> <button className="btn ghost small" onClick={() => void act(async () => { await opsApi.setLawChange(c.id, 'open'); return null; }, '戻せませんでした')}>戻す</button>{c.status === 'done' && c.tellable && <> <Tell c={c} act={act} /></>}</>}
             </li>
           ))}</ul>
         </details>
@@ -267,6 +270,17 @@ function EnteredTable({ e, edit, act }: { e: LawEntryView; edit: boolean; act: A
   );
 }
 
+/** 会社に知らせる文を作るボタン（第59.12.7節）。AI が公式のページを読むので、少し時間がかかる。 */
+function Tell({ c, act }: { c: Change; act: Act }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button className="btn ghost small" disabled={busy} onClick={() => {
+      setBusy(true);
+      void act(async () => { await opsApi.draftLawBulletin(c.id); return '「会社に知らせる文」に案を作りました'; }, '文を作れませんでした').finally(() => setBusy(false));
+    }}>{busy ? '作っています…' : '会社に知らせる文を作る'}</button>
+  );
+}
+
 /** 見つけた変更 1 件。 */
 function ChangeCard({ c, entry, edit, act, onReflected }: { c: Change; entry: LawEntryView | null; edit: boolean; act: Act; onReflected: () => void }) {
   const [checked, setChecked] = useState(false);
@@ -349,6 +363,7 @@ function ChangeCard({ c, entry, edit, act, onReflected }: { c: Change; entry: La
                 </>
               )}
               {needsWhy && <button className="btn ghost small" onClick={() => { setWhy(''); setAsk('done'); }}>対応した</button>}
+              {c.tellable && <Tell c={c} act={act} />}
               {c.status === 'dev' ? <button className="btn ghost small" onClick={() => void act(async () => { await opsApi.setLawChange(c.id, 'open'); return null; }, '戻せませんでした')}>戻す</button>
                 : <button className="btn ghost small" onClick={() => { setWhy(''); setAsk('ignored'); }}>関係なし</button>}
             </div>

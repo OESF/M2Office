@@ -8,7 +8,7 @@
 import { readFileSync } from 'node:fs';
 import {
   appPath, crawlerUserAgent, defaultGeminiModels, HttpPageFetcher, jstMonth, lawTableStates, LawWatch, digestMonth, isUrgent, lawMonthlyNotice, lawUrgentNotice, OpenAiCompatibleProvider, settleLlm,
-  LAW_BOOK, type LawBook, type LawTableStore, type LawWatchStore, type LiveLawBook, type LlmProvider, type Logger, type OpsStore, type SecretBox,
+  LAW_BOOK, type LawBook, type LawBulletinStore, type LawTableStore, type LawWatchStore, type LiveLawBook, type LlmProvider, type Logger, type OpsStore, type SecretBox,
 } from '@m2office/core';
 import { LAW_ENTRY_TABLES, TAX_RATE_TABLE } from '@m2office/shared';
 
@@ -30,6 +30,8 @@ export interface OpsLawWatchOptions {
   /** 画面から入れる給与の表の置き場と、それを足した法令の表（第59.12.5節）。 */
   entries?: LawTableStore;
   live?: LiveLawBook;
+  /** 会社に知らせる文の置き場（第59.12.7節）。 */
+  bulletins?: LawBulletinStore;
   box: Pick<SecretBox, 'decrypt'>;
   env: Record<string, string | undefined>;
   log: Logger;
@@ -59,7 +61,7 @@ export function opsLawWatch(o: OpsLawWatchOptions): LawWatch {
   // 相手のサイトに負荷をかけないよう、1 本ずつ 2 秒空けて読む
   const book = o.live?.book ?? LAW_BOOK;
   return new LawWatch({
-    book, tables: (today) => opsLawTables(o.store, today, book), entries: o.entries, ai, logger: o.log, store: o.lawStore,
+    book, tables: (today) => opsLawTables(o.store, today, book), entries: o.entries, bulletins: o.bulletins, ai, logger: o.log, store: o.lawStore,
     fetcher: new HttpPageFetcher(crawlerUserAgent(appPackage().version, o.env['CRAWLER_CONTACT_URL']), 2_000),
   });
 }
@@ -74,10 +76,10 @@ export async function opsLawTables(store: Pick<OpsStore, 'listTaxRates'>, today:
 export interface LawEntryDeps { entries: LawTableStore; live: LiveLawBook }
 
 /** 知らせと画面に使う、いまの様子を集める。 */
-export async function lawSituation(watch: LawWatch, lawStore: LawWatchStore, store: Pick<OpsStore, 'listTaxRates'>, today: string, hand?: LawEntryDeps) {
-  const [waiting, sources, tables, next, entries] = await Promise.all([lawStore.waiting(), watch.sourceStates(), opsLawTables(store, today, hand?.live.book), watch.nextTables(), hand?.entries.entries() ?? []]);
+export async function lawSituation(watch: LawWatch, lawStore: LawWatchStore, store: Pick<OpsStore, 'listTaxRates'>, today: string, hand?: LawEntryDeps, bulletinStore?: LawBulletinStore) {
+  const [waiting, sources, tables, next, entries, bulletins] = await Promise.all([lawStore.waiting(), watch.sourceStates(), opsLawTables(store, today, hand?.live.book), watch.nextTables(), hand?.entries.entries() ?? [], bulletinStore?.list() ?? []]);
   const conflicts = (hand?.live.overlaps ?? []).filter((x) => !x.same).map((x) => `${LAW_ENTRY_TABLES[x.table]}（${x.effectiveOn} から）`);
-  return { waiting, sources, tables, next, entries, conflicts, today };
+  return { waiting, sources, tables, next, entries, conflicts, bulletins, drafts: bulletins.filter((b) => b.state === 'draft'), today };
 }
 
 /**
@@ -89,23 +91,26 @@ export async function lawSituation(watch: LawWatch, lawStore: LawWatchStore, sto
  * @returns 送ったか
  * @remarks 危険度: 外へ送る。送り先は運営者が `setup.sh` で決めた先だけで、中身は公の制度の話だけ（会社のデータを含まない）
  */
-export async function notifyLawWatch(watch: LawWatch, lawStore: LawWatchStore, store: Pick<OpsStore, 'listTaxRates'>, send: (t: { title: string; body: string }) => Promise<void>, now = new Date(), hand?: LawEntryDeps): Promise<boolean> {
+export async function notifyLawWatch(watch: LawWatch, lawStore: LawWatchStore, store: Pick<OpsStore, 'listTaxRates'>, send: (t: { title: string; body: string }) => Promise<void>, now = new Date(), hand?: LawEntryDeps, bulletinStore?: LawBulletinStore): Promise<boolean> {
   const jst = new Date(now.getTime() + 9 * 3_600_000);
   const today = jst.toISOString().slice(0, 10);
-  const s = await lawSituation(watch, lawStore, store, today, hand);
+  const s = await lawSituation(watch, lawStore, store, today, hand, bulletinStore);
   const all = await lawStore.unnotified();
   const fresh = all.filter((c) => isUrgent(c, today));
+  const lastRun = await lawStore.lastRun();
+  // 会社に知らせる文は、この見回りで作ったものだけを、その日に知らせる（ほかは毎週月曜と月のまとめ）
+  const drafted = s.drafts.filter((b) => !!lastRun && b.draftedAt >= lastRun.startedAt);
   const month = digestMonth(now);
   // まとめを送る回は、急ぐものもまとめの先頭に入れて 1 通にする
   const digest = month && !(await lawStore.digestSent(month)) ? month : null;
   if (digest) {
     const since = now.getTime() - 31 * 86_400_000;
     const cleared = (await lawStore.changes(1_000)).filter((c) => c.status === 'auto' && !!c.handledAt && Date.parse(c.handledAt) >= since);
-    const text = lawMonthlyNotice({ ...s, month: digest, cleared, lastRun: await lawStore.lastRun() });
+    const text = lawMonthlyNotice({ ...s, month: digest, cleared, lastRun });
     await send(text);
     await lawStore.saveDigest(digest, text.body);
   }
-  const urgent = digest ? null : lawUrgentNotice(s, jst.getUTCDay() === 1 ? null : new Set(fresh.map((c) => c.id)));
+  const urgent = digest ? null : lawUrgentNotice(s, jst.getUTCDay() === 1 ? null : new Set([...fresh, ...drafted].map((c) => c.id)));
   if (urgent) await send(urgent);
   // 急がないものにも印を付ける（月のまとめと、施行日が近づいたときの毎週月曜の知らせに載る）
   await lawStore.markNotified(all.map((c) => c.id));

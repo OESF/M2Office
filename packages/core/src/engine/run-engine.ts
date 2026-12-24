@@ -91,6 +91,7 @@ import type { AccountingService } from '../accounting/service.js';
 import type { CrmService } from '../crm/service.js';
 import type { ProjectService } from '../projects/service.js';
 import type { CompanyRuleToolContext } from '../company-rules/tools.js';
+import type { LawBulletinToolContext } from '../law-bulletins/tools.js';
 import type { SiteUpdateService } from '../site-updates/service.js';
 import type { CompanyDesignService } from '../design/service.js';
 import type { ReportExportToolContext } from '../exports/tools.js';
@@ -342,6 +343,8 @@ export interface RunEngineDeps {
   projects?: { service: ProjectService };
   /** 会社の決まりづくり（第63章）。 */
   companyRules?: CompanyRuleToolContext;
+  /** 制度の変更の知らせ（第59.12.7節）。 */
+  lawBulletins?: LawBulletinToolContext;
   siteUpdates?: {
     service: SiteUpdateService;
     access(tenantId: string, userId: string): Promise<SiteUpdatesSettings | null>;
@@ -2066,6 +2069,7 @@ export class RunEngine {
       ...(this.deps.crm ? { crm: { service: this.deps.crm.service } } : {}),
       ...(this.deps.projects ? { projects: { service: this.deps.projects.service } } : {}),
       ...(this.deps.companyRules ? { companyRules: this.deps.companyRules } : {}),
+      ...(this.deps.lawBulletins ? { lawBulletins: this.deps.lawBulletins } : {}),
       ...(this.deps.siteUpdates ? {
         siteUpdates: { service: this.deps.siteUpdates.service, access: () => this.deps.siteUpdates!.access(run.tenantId, requestedBy) },
       } : {}),

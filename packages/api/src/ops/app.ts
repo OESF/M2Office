@@ -15,12 +15,12 @@ import { runtimeEnvironment, sampleDays, inferenceText, localLlmFromEnv, deploym
   checkGeminiText, defaultGeminiModels, geminiKeyProblem, jstMonth, readCloudBackupRun, readRestorePoints, cloudBackupView, readEdgeStatus, edgeStatusView, opsHealth, type CheckResult, type SecretBox,
   checkNewDemo, demoSubdomain, demoWelcomeText, hashMachinePassword, newGuestLoginId, newGuestPassword, DEMO_COMPANY_NAME, DEMO_EXTEND_MAX_DAYS, DEMO_MAX_DAYS,
   type SystemLogLine, packExtension, ToolRegistry, BUILTIN_TOOLS, checkCrewSubmission, crewFlagLines,
-  lastLawSlot, type LawWatch, type LawWatchStore,
+  lastLawSlot, type LawBulletinStore, type LawWatch, type LawWatchStore,
   type Logger, type Operator, type OperatorRole, type OpsAction, type OpsSession, type OpsStore,
-  isUrgent, lawAhead, lawInstruction, lawIssueUrl, partsCiting, partsCitingArticles,
+  bulletinBlocked, bulletinOurs, bulletinSource, cleanBulletin, isUrgent, lawAhead, lawInstruction, lawIssueUrl, partsCiting, partsCitingArticles,
   lawTableSource, nextId, type LawTableValue,
 } from '@m2office/core';
-import { TAX_CATEGORY_LABELS, TAX_RATE_TABLE, checkLawTaxRows, checkTaxTable, lawEntryReady, type LawTableEntry, type TaxCategory, type TaxRateEntry } from '@m2office/shared';
+import { TAX_CATEGORY_LABELS, TAX_RATE_TABLE, bulletinUnverified, checkLawTaxRows, checkTaxTable, lawEntryReady, type LawTableEntry, type TaxCategory, type TaxRateEntry } from '@m2office/shared';
 import { appPackage, lawSituation, type LawEntryDeps } from './law-watch.js';
 import { ChallengeStore, fromB64, realWebAuthn, toB64, type WebAuthnFns } from './passkey.js';
 import { HandoffStore } from '../auth/handoff.js';
@@ -70,7 +70,7 @@ export interface OpsDeps {
   /** 入口の守りと VPN の様子のファイル（`m2office-edge-status` が書く。第23.8.7節「ネットワークの様子」）。省けば「ネットワーク」の表を出さない */
   edgeStatusFile?: string | null;
   /** 制度の見張り（第59章）。省けば見張りの口は 503 を返す */
-  lawWatch?: { watch: LawWatch; store: LawWatchStore; hand?: LawEntryDeps; scheduled: boolean };
+  lawWatch?: { watch: LawWatch; store: LawWatchStore; hand?: LawEntryDeps; bulletins?: LawBulletinStore; scheduled: boolean };
 }
 
 type OpsEnv = { Variables: { operator: Operator; session: OpsSession } };
@@ -760,10 +760,11 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
     if (!w) return noWatch(c);
     const table = (await taxRows()).rows;
     const today = jstToday();
-    const [changes, now, lastRun] = await Promise.all([w.store.changes(), lawSituation(w.watch, w.store, store, today, w.hand), w.store.lastRun()]);
+    const [changes, now, lastRun] = await Promise.all([w.store.changes(), lawSituation(w.watch, w.store, store, today, w.hand, w.bulletins), w.store.lastRun()]);
     const [admins, me] = [w.hand ? await store.activeAdminCount() : 0, c.get('operator')];
     const { repository } = appPackage();
-    const { sources, tables, next, entries, conflicts } = now;
+    const { sources, tables, next, entries, conflicts, bulletins } = now;
+    const told = new Set(bulletins.filter((b) => b.state === 'draft' || b.state === 'sent').map((b) => b.changeId));
     return c.json({
       changes: changes.map((x) => {
         const parts = x.triage?.readAll && x.triage.articles.length ? partsCitingArticles(x.triage.articles) : partsCiting(x);
@@ -772,10 +773,14 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
         const failed = !entry ? '' : entry.error || entry.checks.filter((k) => k.state === 'ng').map((k) => `${k.label}（${k.detail}）`).join('・');
         return {
           ...x, taxCheck: checkLawTaxRows(x.taxRows, table), ruleParts: parts, urgent: waits && isUrgent(x, today),
+          // 会社に知らせる文を作れるか（まだ無く、決まった変更だけ）
+          tellable: !!w.bulletins && !told.has(x.id) && !bulletinBlocked(x),
           dev: waits ? { text: lawInstruction(x, { table: x.sourceId.startsWith('next:'), parts, failed }), issueUrl: lawIssueUrl(repository, x) } : null,
         };
       }),
       sources, tables, next, ahead: lawAhead(now), lastRun, conflicts,
+      // 「M2Office では」は、いまの様子で見せる（知らせるときに、もう一度作って付ける）
+      bulletins: bulletins.map((b) => { const x = changes.find((y) => y.id === b.changeId); return b.state === 'draft' && x ? { ...b, ours: bulletinOurs(x, table, today) } : b; }),
       // もう 1 人の確かめは、入れた人とは別の運営管理者がする（1 人だけなら本人でよい）
       entries: entries.map((e) => ({ ...e, ready: lawEntryReady(e), changeSource: nextId(e.table, e.effectiveOn), confirmable: e.state === 'waiting' && (e.enteredId !== me.id || admins < 2) })),
       scheduled: w.scheduled, running: !!lastRun && !lastRun.finishedAt && Date.now() - Date.parse(lastRun.startedAt) < 2 * 3_600_000, lastSlot: lastLawSlot(new Date()).toISOString(),
@@ -867,6 +872,8 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
   /** 入れ替わった表を計算に効かせ、変更を「対応した」にする。 */
   const applied = async () => { await deps.lawWatch!.hand!.live.refresh(); await deps.lawWatch!.watch.settle(); };
   const entryBody = (c: Context<OpsEnv>) => c.req.json<Record<string, unknown>>().catch(() => ({} as Record<string, unknown>));
+  /** 画面で見ていた文の日時。日時として読めなければ、どの文にも当たらない値にする。 */
+  const seenAt = (b: Record<string, unknown>) => { const t = Date.parse(String(b['updatedAt'] ?? '')); return new Date(Number.isNaN(t) ? 0 : t).toISOString(); };
   const STALE = '見比べている間に、案が作り直されたか、ほかの人が操作しました。読み直して、もう一度見比べてください';
   /**
    * 案を表に入れる。運営管理者が 2 人以上いれば、もう 1 人が確かめるまで計算に使わない。
@@ -950,6 +957,78 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
     const e = await h.entries.entry(c.req.param('id'));
     const a = e?.state === 'active' ? (await h.entries.active()).find((x) => x.table === e.table && x.effectiveOn === e.effectiveOn) : null;
     return e && a ? c.json(lawTableSource(e, a.value as LawTableValue, a.how, a.checkedOn)) : c.json({ error: '計算に使っている表だけを書き出せます' }, 404);
+  });
+
+  // 会社に知らせる文（第59.12.7節）。会社に届くのは、運営管理者が公式のページと見比べて「知らせる」を押したものだけ
+  const tell = (c: Context<OpsEnv>) => (can(c, 'settings.manage') ? deps.lawWatch?.bulletins ?? null : null);
+  const MOVED = '見ている間に、文が直されたか、ほかの人が操作しました。読み直して、もう一度見比べてください';
+  /** 変更 1 つから、文を下書きする（見回りが作らないもの。運営の鍵で AI を使う）。 */
+  app.post('/v1/ops/law-watch/changes/:id/bulletin', async (c) => {
+    if (!tell(c)) return noHand(c);
+    const r = await deps.lawWatch!.watch.draftFor(c.req.param('id'));
+    if ('error' in r) return c.json(r, 400);
+    await store.audit(c.get('operator').id, 'law.bulletin_draft', 'law', r.id, { change: c.req.param('id') });
+    return c.json(r);
+  });
+  /** 案を直す。日付と数を、元の文ともう一度突き合わせる。 */
+  app.put('/v1/ops/law-watch/bulletins/:id', async (c) => {
+    const t = tell(c);
+    if (!t) return noHand(c);
+    const [id, b] = [c.req.param('id'), await entryBody(c)];
+    const text = cleanBulletin(b);
+    if ('error' in text) return c.json(text, 400);
+    if (!(await t.edit(id, seenAt(b), text, bulletinUnverified(await t.material(id), text)))) return c.json({ error: MOVED }, 409);
+    await store.audit(c.get('operator').id, 'law.bulletin_edit', 'law', id);
+    return c.json({ ok: true });
+  });
+  /**
+   * 会社に知らせる。
+   *
+   * @remarks 危険度: 全社に効く。運営管理者が、公式のページと見比べた印（`checked`）を付けたものだけ。文に会社のデータは入らない
+   */
+  app.post('/v1/ops/law-watch/bulletins/:id/send', async (c) => {
+    const t = tell(c);
+    if (!t) return noHand(c);
+    const [id, b] = [c.req.param('id'), await entryBody(c)];
+    if (b['checked'] !== true) return c.json({ error: '公式のページを開いて、文と日付を見比べてください' }, 400);
+    const row = await t.get(id);
+    if (!row || row.state !== 'draft') return c.json({ error: row ? MOVED : '見つかりません' }, row ? 409 : 404);
+    const change = await deps.lawWatch!.store.change(row.changeId);
+    // 下書きの後に、段階が分かり直していることがある
+    const blocked = change ? bulletinBlocked(change) : '';
+    if (blocked) return c.json({ error: blocked }, 400);
+    const op = c.get('operator');
+    const ours = change ? bulletinOurs(change, (await taxRows()).rows, jstToday()) : '';
+    if (!(await t.send(id, seenAt(b), op.displayName || op.email, ours))) return c.json({ error: MOVED }, 409);
+    await store.audit(op.id, 'law.bulletin_send', 'law', id, { title: row.title, change: row.changeId, unverified: row.unverified });
+    return c.json({ ok: true });
+  });
+  /** 案を、知らせないことにする。戻すこともできる。 */
+  for (const [path, action] of [['dismiss', 'law.bulletin_dismiss'], ['reopen', 'law.bulletin_reopen']] as const) {
+    app.post(`/v1/ops/law-watch/bulletins/:id/${path}`, async (c) => {
+      const t = tell(c);
+      if (!t) return noHand(c);
+      const [id, op] = [c.req.param('id')!, c.get('operator')];
+      if (!(await (path === 'dismiss' ? t.dismiss(id, op.displayName || op.email) : t.reopen(id)))) return c.json({ error: MOVED }, 409);
+      await store.audit(op.id, action, 'law', id);
+      return c.json({ ok: true });
+    });
+  }
+  /** 知らせたものを取り下げる。もう届いた会社には、会社の側のプログラムが取り消しを知らせる。 */
+  app.post('/v1/ops/law-watch/bulletins/:id/withdraw', async (c) => {
+    const t = tell(c);
+    if (!t) return noHand(c);
+    const note = String((await entryBody(c))['note'] ?? '').trim().slice(0, 300);
+    if (!note) return c.json({ error: '取り下げるわけを書いてください（会社に届きます）' }, 400);
+    const op = c.get('operator');
+    if (!(await t.withdraw(c.req.param('id'), op.displayName || op.email, note))) return c.json({ error: MOVED }, 409);
+    await store.audit(op.id, 'law.bulletin_withdraw', 'law', c.req.param('id'), { note });
+    return c.json({ ok: true });
+  });
+  /** 知らせた文を、本体に入れるファイルとして書き出す（ローカル・自社運用へは、次のリリースで届ける）。 */
+  app.get('/v1/ops/law-watch/bulletins/export', async (c) => {
+    const t = tell(c);
+    return t ? c.json(bulletinSource(await t.posts())) : noHand(c);
   });
 
   // 運営の AI の設定（第23.8.14節「マスター管理画面の設定を広げる」）。鍵は書くだけで返さない。試して通らなければ保存しない

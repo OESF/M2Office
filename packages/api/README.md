@@ -810,6 +810,12 @@ src/signup/           申し込みの口（別のプロセス。仕様書 第23.
 | GET | `/v1/ops/law-watch/tables/:id/usage` | その表で確定した給与のある会社の数 | 運営管理者 |
 | POST | `/v1/ops/law-watch/tables/:id/withdraw` | 入れた表を取り下げる（`note` にわけが要る）。その表で確定した給与のある会社の、人事の担当に知らせる | 運営管理者 |
 | GET | `/v1/ops/law-watch/tables/:id/export` | 入れた表を、本体に足すファイル（名前と中身）にする | 運営管理者 |
+| POST | `/v1/ops/law-watch/changes/:id/bulletin` | 変更から、会社に知らせる文を AI が下書きする（仕様書 第59.12.7節。運営の鍵を使う）。案・成立の段階のもの、もう文のあるものは 400 | 運営管理者 |
+| PUT | `/v1/ops/law-watch/bulletins/:id` | 文を直し、日付と数を元の文と突き合わせ直す。見ていた文の `updatedAt` が要る（その後に変わっていれば 409） | 運営管理者 |
+| POST | `/v1/ops/law-watch/bulletins/:id/send` | 会社に知らせる。見比べた印 `checked: true` と、見ていた文の `updatedAt` が要る。届いた会社は返さない | 運営管理者 |
+| POST | `/v1/ops/law-watch/bulletins/:id/dismiss`・`…/reopen` | 知らせないことにする・案に戻す | 運営管理者 |
+| POST | `/v1/ops/law-watch/bulletins/:id/withdraw` | 知らせたものを取り下げる（`note` にわけが要る。届いた会社に、取り消しとわけが届く） | 運営管理者 |
+| GET | `/v1/ops/law-watch/bulletins/export` | 知らせた文の全部を、本体に入れるファイル（`bundled.ts`）にする | 運営管理者 |
 | GET | `/v1/ops/status-requests` | 停止・緊急停止・再開の申請（扱いの残っているものと直近 30 日。`?tenant=` で会社を絞る）。`solo` は、見ている運営者が承認できるただ 1 人の運営者か（ADR-0116） | すべて |
 | POST | `/v1/ops/tenants/:id/requests` | 停止・再開の申請、緊急停止（すぐ止める。会社へ渡す案内の文を返す） | 停止と再開: 運営管理者とサポート・緊急停止: すべて |
 | POST | `/v1/ops/status-requests/:id/decide`・`withdraw`・`confirm` | 承認するか・取り下げ・緊急停止の事後の確認（申請した人は承認と確認ができない。ほかに承認できる運営者がいないときだけ、本文の `soloNote` に 1 人で行う理由を書いて行える。第23.8.6節） | 運営管理者とサポート |

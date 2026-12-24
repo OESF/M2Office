@@ -216,6 +216,9 @@ src/competitors/ 競合の分析（内蔵の拡張。第36章の段 1〜3）。�
                  ほかの拡張へのつなぎ（links.ts。月の動きの数・話題を載せている競合の数。名前は渡さない）
 src/law-watch/   制度の見張り（第59章）。改正の前後の比べ（revision-diff.ts）・仕分け（triage.ts。片付けてよいかはプログラムが決める）・開発に渡す指示文（instruct.ts）・直した版の照らし合わせ（handled.ts。**制度の変更を直したら、ここに番号と版を 1 行足す**）・次の年の表（next-tables.ts）・知らせ（notice.ts）・給与の表を公式の Excel と PDF から作る部品と置き場（official/。数は AI に渡さない）、見る先（sources.ts）、e-Gov の法令の版と RSS の読み方（feeds.ts）、AI の読み分け（read.ts。取り出した数と日付は shared の unverifiedParts が元の文と突き合わせる）、
                  法令の表の更新待ち（tables.ts）、見回りと知らせの文（service.ts）、置き場（store.ts。運営の表 ops.law_*。PostgreSQL とメモリ）。ページを読む口と robots.txt は competitors/ のものを使う
+                 会社に知らせる文の下書き（bulletin.ts）と置き場（bulletin-store.ts）、公式のページを読む口（page.ts）
+src/law-bulletins/ 会社への、制度の変更の知らせ（第59.12.7節）。運営者が知らせた文から会社に関わるものを届ける（service.ts）・会社の中で数える（facts.ts）・届けた記録（store.ts）・道具 law.notices（tools.ts）・
+                 本体に入れて配る知らせ（bundled.ts。マスター管理画面から書き出したファイルで置き換える。手で直さない）
 src/effect/      効果の欄と効果のレポート（第6.7.13節）。期間の推計の削減時間と AI の費用を計算する（figures.ts）・AI が文だけを書く（report.ts）・置き場（store.ts。effect_reports）・毎月 1 日に先月の分を作る見回り（service.ts）
 src/web-review/  Webの分析（内蔵の拡張。第34章の段 1・段 2）。担当の許可で読む口（data.ts。GA4 のデータと管理の API・Search Console の API と URL の検査・PageSpeed Insights・
                  見本の口 MockWebData）、数字（figures.ts。期間・サイトの選び方・月の便りの数字・秘書の問い。数字はここで計算する）、

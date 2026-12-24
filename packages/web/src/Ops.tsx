@@ -42,6 +42,7 @@ const ACTION_LABEL: Record<string, string> = {
   'tenant.lock_confirmed': '緊急停止の確認', 'tenant.resume_requested': '再開の申請', 'tenant.resume': '再開した',
   'proxy.request': '代理アクセスを申請した', 'proxy.open': '代理アクセスで開いた', 'proxy.end': '代理アクセスを終えた',
   'law.watch_run': '制度の見張りを動かした', 'law.watch_change': '制度の変更を処理した', 'law.watch_reflect': '制度の変更を税率の表に入れた', 'law.table_enter': '給与の表を入れた', 'law.table_confirm': '給与の表を確かめた', 'law.table_send_back': '給与の表を案に戻した', 'law.table_withdraw': '給与の表を取り下げた',
+  'law.bulletin_draft': '会社に知らせる文を作った', 'law.bulletin_edit': '会社に知らせる文を直した', 'law.bulletin_send': '制度の変更を会社に知らせた', 'law.bulletin_dismiss': '会社に知らせないことにした', 'law.bulletin_reopen': '会社に知らせる文を案に戻した', 'law.bulletin_withdraw': '会社への知らせを取り下げた',
   'incident.open': '障害の知らせを出した', 'incident.update': '障害の経過を知らせた', 'incident.close': '障害の終わりを知らせた',
 };
 const IMPACT_LABEL: Record<IncidentRow['impact'], string> = { down: '障害（止まった）', degraded: '一部の不具合', maintenance: '計画停止' };

@@ -2,12 +2,12 @@
  * @file 制度の見張りの運営の API（仕様書 第59.4節〜第59.7節）の確かめ。
  *
  * 処理できるのは運営管理者だけ、公式のページと見比べた印が無ければ表に入れない、案の段階は「予定」で入れる、
- * 開発に回す・まとめて片付ける・知らせ（急ぐものと月のまとめ）、給与の表の案を入れる・もう 1 人が確かめる・取り下げる、を見る。
+ * 開発に回す・まとめて片付ける・知らせ（急ぐものと月のまとめ）、給与の表の案を入れる・もう 1 人が確かめる・取り下げる、会社に知らせる文を直して知らせる・取り下げる、を見る。
  */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { changedLaw, createLogger, LAW_BOOK, lawTableStates, lawValueHash, LawWatch, LiveLawBook, MemoryLawTableStore, MemoryLawWatchStore, MockPageFetcher, type BuiltLawTable, type NewLawChange, type Operator, type OpsStore } from '@m2office/core';
+import { changedLaw, createLogger, LAW_BOOK, lawTableStates, lawValueHash, LawWatch, LiveLawBook, MemoryLawBulletinStore, MemoryLawTableStore, MemoryLawWatchStore, MockPageFetcher, type BuiltLawTable, type NewLawChange, type Operator, type OpsStore } from '@m2office/core';
 import type { TaxRateEntry } from '@m2office/shared';
 import { opsApp } from '../src/ops/app.js';
 import { lawWatchScheduled, notifyLawWatch, opsLawWatch } from '../src/ops/law-watch.js';
@@ -39,13 +39,14 @@ async function setup() {
   const lawStore = new MemoryLawWatchStore();
   const entries = new MemoryLawTableStore();
   const live = new LiveLawBook(() => entries.active());
-  const watch = new LawWatch({ store: lawStore, fetcher: new MockPageFetcher({}), sources: [], ai: async () => ({ reason: 'x' }), book: live.book, tables: async (day) => lawTableStates(live.book, [], day) });
-  const app = opsApp({ store, config, log, lawWatch: { watch, store: lawStore, hand: { entries, live }, scheduled: false } });
-  const as = (who: string) => async (path: string, body?: unknown) => {
-    const res = await app.request(`/v1/ops/law-watch${path}`, { method: body === undefined ? 'GET' : 'POST', headers: { ...OPS, cookie: `m2o_ops_session=${who}`, 'x-csrf-token': 'c' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  const bulletins = new MemoryLawBulletinStore();
+  const watch = new LawWatch({ store: lawStore, bulletins, fetcher: new MockPageFetcher({}), sources: [], ai: async () => ({ reason: 'x' }), book: live.book, tables: async (day) => lawTableStates(live.book, [], day) });
+  const app = opsApp({ store, config, log, lawWatch: { watch, store: lawStore, hand: { entries, live }, bulletins, scheduled: false } });
+  const as = (who: string) => async (path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST') => {
+    const res = await app.request(`/v1/ops/law-watch${path}`, { method, headers: { ...OPS, cookie: `m2o_ops_session=${who}`, 'x-csrf-token': 'c' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     return { status: res.status, body: await res.json() as Record<string, never> & { error?: string; planned?: boolean; changes: { id: string; taxCheck: { before: number; state: string }[] }[]; tables: unknown[] } };
   };
-  return { app, store, lawStore, entries, live, watch, audits, second: () => { ops[1]!.status = 'active'; }, admin: as('op-admin'), two: as('op-two'), mon: as('op-mon'), rows: () => rows };
+  return { app, store, lawStore, entries, live, bulletins, watch, audits, second: () => { ops[1]!.status = 'active'; }, admin: as('op-admin'), two: as('op-two'), mon: as('op-mon'), rows: () => rows };
 }
 
 test('制度の見張り: 見るのは監視のロールもできる。動かす・処理する・表に入れるのは運営管理者だけ', async () => {
@@ -264,4 +265,47 @@ test('知らせ: 入れられる案は「見比べれば入れられるもの」
   s.live.overlaps = [{ table: 'care', effectiveOn: '2026-03-01', same: false }];
   await notifyLawWatch(s.watch, s.lawStore, s.store, async (t) => { sent.push(t.body); }, new Date('2027-01-11T00:00:00Z'), { entries: s.entries, live: s.live });
   assert.match(sent[1]!, /もう 1 人の確かめを待っている表（1 件）[^]*本体の表と値が違う、画面から入れた表（1 件）\n・介護保険料率（2026-03-01 から）/);
+});
+
+test('会社に知らせる文: 直すと突き合わせ直す。見比べた印と、見ていた文のままであることが要る。操作履歴に残す', async () => {
+  const s = await setup();
+  await s.lawStore.addChange(change('c1'));
+  const id = (await s.bulletins.add({ changeId: 'c1', title: '題', what: '1% になります', todo: '', from: '2031-04-01', to: null, boundaryOn: null, areas: ['sales'], facts: [], source: { title: 'x', url: 'https://www.nta.go.jp/x.htm', quote: '', checkedOn: '2026-12-24' }, material: '令和13年4月1日から1%', unverified: [] }))!;
+  type Row = { id: string; state: string; updatedAt: string; unverified: string[]; ours: string };
+  const row = async () => { const b = (await s.mon('')).body as unknown as { bulletins: Row[]; changes: { tellable: boolean }[] }; return { ...b.bulletins[0]!, tellable: b.changes[0]!.tellable }; };
+  const first = await row();
+  assert.match(first.ours, /まだ対応していません/);
+  assert.equal(first.tellable, false, 'もう案がある');
+  assert.equal('material' in first, false, '元の文は画面に渡さない');
+  const text = { title: '題', what: '3% になります', todo: '', from: '2031-04-01', areas: ['sales'], facts: [], updatedAt: first.updatedAt };
+  for (const [p, m] of [[`/bulletins/${id}`, 'PUT'], [`/bulletins/${id}/send`, 'POST'], [`/bulletins/${id}/dismiss`, 'POST'], [`/bulletins/${id}/withdraw`, 'POST'], ['/changes/c1/bulletin', 'POST'], ['/bulletins/export', 'GET']] as const) {
+    assert.equal((await s.mon(p, m === 'GET' ? undefined : { ...text, checked: true, note: 'x' }, m)).status, 403, p);
+  }
+  assert.equal((await s.admin(`/bulletins/${id}`, { ...text, areas: [] }, 'PUT')).status, 400);
+  assert.equal((await s.admin(`/bulletins/${id}`, text, 'PUT')).status, 200);
+  const next = await row();
+  assert.deepEqual(next.unverified, ['数（3%）']);
+  assert.equal((await s.admin(`/bulletins/${id}/send`, { updatedAt: next.updatedAt })).status, 400);
+  assert.equal((await s.admin(`/bulletins/${id}/send`, { checked: true, updatedAt: first.updatedAt })).status, 409);
+  assert.equal((await s.admin(`/bulletins/${id}/send`, { checked: true })).status, 409);
+  assert.equal((await s.admin(`/bulletins/${id}/send`, { checked: true, updatedAt: next.updatedAt })).status, 200);
+  assert.deepEqual([(await row()).state, (await s.bulletins.posts())[0]!.ours.includes('まだ対応していません')], ['sent', true]);
+  assert.match((await s.admin('/bulletins/export')).body['text'] as string, /"3% になります"/);
+  assert.equal((await s.admin(`/bulletins/${id}/withdraw`, {})).status, 400);
+  assert.equal((await s.admin(`/bulletins/${id}/withdraw`, { note: '誤り' })).status, 200);
+  assert.deepEqual([(await row()).state, (await row()).tellable], ['withdrawn', true]);
+  assert.deepEqual(s.audits.slice(-3), ['law.bulletin_edit', 'law.bulletin_send', 'law.bulletin_withdraw']);
+});
+
+test('会社に知らせる文: 決まっていない変更は知らせられない。できた案は、運営者への知らせに載る', async () => {
+  const s = await setup();
+  await s.lawStore.addChange(change('c1', { stage: 'passed' }));
+  const text = { title: '題', what: '中身', todo: '', from: '2027-01-10', to: null, boundaryOn: null, areas: ['sales' as const], facts: [], source: { title: 'x', url: 'https://www.nta.go.jp/x.htm', quote: '', checkedOn: '2026-12-24' }, material: '', unverified: [] };
+  const id = (await s.bulletins.add({ changeId: 'c1', ...text }))!;
+  const r = await s.admin(`/bulletins/${id}/send`, { checked: true, updatedAt: (await s.bulletins.get(id))!.updatedAt });
+  assert.deepEqual([r.status, /まだ決まっていない/.test(r.body.error!)], [400, true]);
+  assert.match((await s.admin('/changes/c1/bulletin', {})).body.error!, /まだ決まっていない/);
+  const sent: string[] = [];
+  await notifyLawWatch(s.watch, s.lawStore, s.store, async (t) => { sent.push(t.body); }, new Date('2026-12-18T00:00:00Z'), undefined, s.bulletins);
+  assert.match(sent[0]!, /会社に知らせる文の案[^\n]*（1 件）\n・題（2027-01-10 から）/);
 });

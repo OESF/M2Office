@@ -34,6 +34,7 @@ const KIND_WORDS: [RegExp, string][] = [
   [/帳簿|月の締め/, 'accounting'],
   [/顧客管理|お客様|フォロー|商談/, 'crm'],
   [/プロジェクト|工程|段取り/, 'project'],
+  [/制度(?:の変更)?/, 'law'],
   [/契約/, 'contract'],
   [/問い合わせ/, 'inquiry'],
   [/会員/, 'member'],

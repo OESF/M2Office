@@ -159,6 +159,7 @@ Claude Code の `/release` スキル（[.claude/skills/release/SKILL.md](../.cla
 | 9 | **依存に「高」以上の既知の脆弱性が無い**（`npm run security:check`。確かめられなかったときは「未確認」とする）。静的解析（GitHub の CodeQL）に新しい指摘が無い | 仕様書 第16.11.3節 G-11 |
 | 10 | **Node.js のサポートの表が公式の予定と合っている**（`packages/shared/src/types/runtime.ts` の `NODE_RELEASE_LINES` を https://raw.githubusercontent.com/nodejs/Release/main/schedule.json と見比べ、違えば直す。確かめられなかったときは「未確認」とする）。動いている Node.js のサポートの終わりまで 6 か月を切っていれば、更新をリリースノートの「配備で行うこと」に書く。あわせて、**セキュリティの修正の下限（`secure`）を公式のセキュリティの発表（https://nodejs.org/en/blog/vulnerability）と見比べ**、新しい発表があれば直し、直した版を「配備で行うこと」に書く。**発表があったときは、ほかの変更を待たずに下限だけを直した PATCH のリリースを出す**（M2Medical と同じ値にする） | 仕様書 第8.6.7.1節 |
 | 11 | **マスター管理画面から入れた給与の表を、本体の表に入れた**（「法令の表」の「画面から入れた給与の表」で書き出したファイルを `packages/core/src/hr/law/` に足し、テストを通す。ローカル・自社運用には、リリースでしか届かないため。無ければ「なし」、見られなければ「未確認」とする） | 仕様書 第59.12.5節 |
+| 12 | **会社に知らせた制度の変更を、本体に入れた**（「法令の表」の「会社に知らせたもの」で書き出したファイルで、`packages/core/src/law-bulletins/bundled.ts` を置き換える。ローカル・自社運用には、リリースでしか届かないため。無ければ「なし」、見られなければ「未確認」とする） | 仕様書 第59.12.7節 |
 
 ### 6.2 配備
 

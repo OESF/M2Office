@@ -2,7 +2,7 @@
  * @file マスター管理画面（仕様書 第23.8.15節）が呼ぶ運営の API（`/v1/ops`）。顧客の API（`api.ts`）とは別の口と別のログイン状態を使う。
  */
 
-import type { LawNextTable, LawRun, LawSourceState, LawTableEntry, LawTableState, LawTaxRowCheck, LawWatchChange, RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint } from '@m2office/shared';
+import type { LawBulletin, LawBulletinText, LawNextTable, LawRun, LawSourceState, LawTableEntry, LawTableState, LawTaxRowCheck, LawWatchChange, RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint } from '@m2office/shared';
 import { logQuery, type EvidenceView, type SystemLogDigestView, type SystemLogPage, type SystemLogQuery } from './api.js';
 import type { HealthViewRow } from './health-panel.js';
 
@@ -280,6 +280,8 @@ export interface LawWatchView {
     ruleParts: { id: string; label: string }[];
     /** 施行日か境の日が近いか、過ぎている。 */
     urgent: boolean;
+    /** 会社に知らせる文を、これから作れるか（第59.12.7節）。 */
+    tellable: boolean;
     /** 開発に渡す指示文と、GitHub の Issue を書く画面（第59.12.3節）。処理したものは `null`。 */
     dev: { text: string; issueUrl: string | null } | null;
   })[];
@@ -293,6 +295,8 @@ export interface LawWatchView {
   entries: LawEntryView[];
   /** 本体の表と値が違う、画面から入れた表の呼び方。 */
   conflicts: string[];
+  /** 会社に知らせる文（第59.12.7節）。 */
+  bulletins: LawBulletin[];
   lastRun: LawRun | null;
   /** 定時の見回りが動くか（開発では止めてある）。 */
   scheduled: boolean;
@@ -447,6 +451,17 @@ export const opsApi = {
   withdrawLawTable: (id: string, note: string) => call<{ ok: true; companies: number; notified: number }>(`/law-watch/tables/${encodeURIComponent(id)}/withdraw`, send('POST', { note })),
   /** 本体に足すファイルの名前と中身。 */
   exportLawTable: (id: string) => call<{ name: string; text: string }>(`/law-watch/tables/${encodeURIComponent(id)}/export`),
+  /** 変更 1 つから、会社に知らせる文を AI が下書きする（第59.12.7節）。 */
+  draftLawBulletin: (changeId: string) => call<{ id: string }>(`/law-watch/changes/${encodeURIComponent(changeId)}/bulletin`, send('POST', {})),
+  /** 案を直す。`updatedAt` は、見ていた文の日時（その後に変わっていれば断られる）。 */
+  saveLawBulletin: (id: string, updatedAt: string, t: LawBulletinText) => call<{ ok: true }>(`/law-watch/bulletins/${encodeURIComponent(id)}`, send('PUT', { ...t, updatedAt })),
+  /** 会社に知らせる。`checked` は公式のページと見比べた印。 */
+  sendLawBulletin: (id: string, updatedAt: string) => call<{ ok: true }>(`/law-watch/bulletins/${encodeURIComponent(id)}/send`, send('POST', { checked: true, updatedAt })),
+  dismissLawBulletin: (id: string) => call<{ ok: true }>(`/law-watch/bulletins/${encodeURIComponent(id)}/dismiss`, send('POST', {})),
+  reopenLawBulletin: (id: string) => call<{ ok: true }>(`/law-watch/bulletins/${encodeURIComponent(id)}/reopen`, send('POST', {})),
+  withdrawLawBulletin: (id: string, note: string) => call<{ ok: true }>(`/law-watch/bulletins/${encodeURIComponent(id)}/withdraw`, send('POST', { note })),
+  /** 知らせた文を、本体に入れるファイルとして書き出す。 */
+  exportLawBulletins: () => call<{ name: string; text: string }>('/law-watch/bulletins/export'),
   /** 運営の AI の設定（仕様書 第23.8.14節「マスター管理画面の設定を広げる」）。鍵の値は返らない。 */
   aiSettings: () => call<OpsAiSettingsView>('/settings/ai'),
   setAiKey: (apiKey: string) => call<{ ok: true; ms: number }>('/settings/ai/key', send('PUT', { apiKey })),

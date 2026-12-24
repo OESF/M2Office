@@ -241,7 +241,7 @@ test('見回り: 公式のサイトの外へのリンクは読まない。案を
   const pages: MockSite = { [RATE]: { body: kenpoPage(KENPO) }, [PREMIUM]: { body: '<ul><li><a href="https://files.example/x.xlsx">都道府県別</a></li></ul>' }, 'https://files.example/x.xlsx': { body: '', bytes: await xlsx(kenpoGrids(KENPO)) } };
   const [store, entries, fetcher] = [new MemoryLawWatchStore(), new MemoryLawTableStore(), new MockPageFetcher(pages)];
   await new LawWatch({ store, entries, fetcher, sources: [], now: () => new Date('2027-02-12T00:00:00Z'), ai: async () => ({ reason: '鍵が無い' }), book: LAW_BOOK }).run('manual', '');
-  assert.ok(!fetcher.requested.some((u) => u.startsWith('https://files.example')));
+  assert.ok(!fetcher.requested.some((u) => new URL(u).hostname === 'files.example'));
   assert.match((await entries.entries()).find((e) => e.table === 'health')!.checks.find((c) => c.state === 'warn')!.detail, /公式のサイトの外/);
   assert.ok((await store.lastRun())!.finishedAt);
 });

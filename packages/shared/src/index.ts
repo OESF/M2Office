@@ -33,6 +33,7 @@ export * from './types/sales-docs.js';
 export * from './types/mail.js';
 export * from './types/tax.js';
 export * from './types/law-watch.js';
+export * from './types/law-bulletin.js';
 export * from './types/reservations.js';
 export * from './types/subsidies.js';
 export * from './types/decisions.js';

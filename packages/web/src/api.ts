@@ -712,6 +712,8 @@ export interface Me {
   reception?: boolean;
   /** 経費の精算を使えるか（会社の入り切りと利用範囲。第57章）。 */
   expenses?: boolean;
+  /** 経費の担当か（制度の変更の知らせを受け取る人。第59.12.7節）。 */
+  expenseOfficer?: boolean;
   /** お客様との関係を使えるか（会社の入り切りと利用範囲。第60章）。 */
   crm?: boolean;
   /** プロジェクト管理を使えるか（会社の入り切りと利用範囲。第62章）。 */

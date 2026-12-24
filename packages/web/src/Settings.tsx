@@ -119,6 +119,7 @@ export function Settings({ me, agents, onChanged, section, photo, onPhoto }: {
       ['mail', 'メール', '急ぎのメール（期限が近いもの・すぐ知らせる相手から）', true],
     ]],
     ['業務', [
+      ['law', '制度の変更', '税・社会保険・労務の決まりが変わる', !!(me.user.roles.includes('admin') || me.hr || me.accounting?.officer || me.expenseOfficer)],
       ['inventory', '在庫', '残りわずか・無くなる見込み・使用期限', !!(me.inventory)],
       ['attendance', '給与・勤怠', '給与明細・打刻の直し・有給・時間外の上限・有給の取得義務', !!(me.hr || me.hrSelf)],
       ['signage', 'サイネージ', '画面が未接続', !!(me.signage)],
