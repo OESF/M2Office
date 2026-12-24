@@ -3,10 +3,10 @@
  *
  * - 申告書・決算書・保険料と寄附金の明細・医療費の明細書を、1 つのデータに入れる（読み込んだ後に足せる保証が無いため）
  * - 様式の形は `income-forms.ts`、額は `income-tax.ts` の計算の結果。ここでは計算をしない（明細の合計だけを足す）
- * - **マイナンバーの欄は空ける**（Q-135・Q-678）
+ * - **マイナンバーは受け取らない。** 書く場所だけを空で用意し、画面がブラウザーの中で埋める（ADR-0204）
  */
 
-import { BK_INCOME_LIFE, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_WIDOW, bkMedicalTotals, bkPolicyTotals, type BkFiler, type BkIncomeAnswers, type BkIncomeBill, type BkIncomeBooks, type BkIncomePolicy, type BkIncomeRelative, type BkSoleStatementView } from '@m2office/shared';
+import { MY_NUMBER_SLOT, BK_INCOME_LIFE, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_WIDOW, bkMedicalTotals, bkPolicyTotals, type BkFiler, type BkIncomeAnswers, type BkIncomeBill, type BkIncomeBooks, type BkIncomePolicy, type BkIncomeRelative, type BkSoleStatementView } from '@m2office/shared';
 import { ageAtLeast } from '../../hr/personal-deductions.js';
 import { aboutFiler, cut, day, gen, monthDay, own, soleFiler, wrapReturn, writeForms, type FormItem } from './etax.js';
 import { INCOME_PROCEDURE, incomeForms } from './income-forms.js';
@@ -108,7 +108,7 @@ function secondPages(i: IncomeXtxInput): FormItem[] {
     const k = r.relatives[n];
     if (!k || k.kind === 'none') return [];
     const d = k.kind === 'specific-relative' ? { general: undefined, special: undefined } : disabled(p);
-    return [{ name: cut(p.name, 30), relation: cut(p.relation, 5), birth: p.birthDate ? day(p.birthDate) : undefined, disabled: d.general, special: d.special, specific: k.amount > 0 && k.kind === 'specific-relative' ? String(k.amount / 10_000) : undefined, under16: mark(k.kind === 'under16'), apart: mark(!p.cohabiting) }];
+    return [{ name: cut(p.name, 30), number: MY_NUMBER_SLOT, relation: cut(p.relation, 5), birth: p.birthDate ? day(p.birthDate) : undefined, disabled: d.general, special: d.special, specific: k.amount > 0 && k.kind === 'specific-relative' ? String(k.amount / 10_000) : undefined, under16: mark(k.kind === 'under16'), apart: mark(!p.cohabiting) }];
   });
   const aparts = [...(spouse ? [spouse] : []), ...a.relatives.filter((_, n) => (r.relatives[n]?.kind ?? 'none') !== 'none')].filter((p) => !p.cohabiting).map((p): FormItem => ({ name: cut(p.name, 30), address: cut(p.address, 60) }));
   const moves = ([[a.openedOn, 1], [a.closedOn, 2]] as [string | null, number][]).filter(([on]) => on?.startsWith(String(year))).map(([on, code]): FormItem => ({ kind: mark(true, code), on: monthDay(on!) }));
@@ -124,11 +124,11 @@ function secondPages(i: IncomeXtxInput): FormItem[] {
     ...(a.gifts.length > 0 ? { giftAddress: cut(a.gifts[0]!.address, 60), giftName: cut(`${a.gifts[0]!.to}${a.gifts.length > 1 ? 'ほか' : ''}`, 40), gifts: gift('furusato', 'relief', 'prefecture', 'city', 'both', 'other') } : {}),
     widow: mark(widow && a.widow === 'widow'), widowBy: widow && a.widow === 'widow' && a.widowBy ? own('kubun_CD', Object.keys(BK_INCOME_WIDOW).indexOf(a.widowBy) + 1) : undefined, singleParent: mark(widow && a.widow === 'single-parent'),
     student: mark(r.student), disabled: mark(a.disability === 'general'), special: mark(a.disability === 'special'),
-    ...(spouse ? { spouse: cut(spouse.name, 30), spouseBirth: spouse.birthDate ? day(spouse.birthDate) : undefined, spouseDisabled: r.spouseSame ? spouseMarks!.general : undefined, spouseSpecial: r.spouseSame ? spouseMarks!.special : undefined, spouseSame: mark(r.spouseSame && total > 10_000_000), spouseApart: mark(!spouse.cohabiting) } : {}),
+    ...(spouse ? { spouse: cut(spouse.name, 30), spouseNumber: MY_NUMBER_SLOT, spouseBirth: spouse.birthDate ? day(spouse.birthDate) : undefined, spouseDisabled: r.spouseSame ? spouseMarks!.general : undefined, spouseSpecial: r.spouseSame ? spouseMarks!.special : undefined, spouseSame: mark(r.spouseSame && total > 10_000_000), spouseApart: mark(!spouse.cohabiting) } : {}),
     resident: other ? own('kubun_CD', a.resident === 'salary' ? 1 : 2) : undefined, furusato: gift('furusato'), relief: gift('relief'), prefecture: gift('prefecture', 'both'), city: gift('city', 'both'),
   }, {
     incomes: [incomes.map((x): FormItem => ({ kind: x.kind, item: cut(x.item, 10), address: cut(x.address, 100), name: cut(x.name, 40), pay: money(x.pay), tax: sumOf(x.tax) })), 4],
-    workers: [workersOf(a, books).map((w): FormItem => ({ name: cut(w.name, 30), birth: w.birthDate ? day(w.birthDate) : undefined, relation: cut(w.relation, 5), months: w.months > 0 ? `${w.months}か月` : undefined, amount: money(w.amount) })), 2],
+    workers: [workersOf(a, books).map((w): FormItem => ({ name: cut(w.name, 30), number: MY_NUMBER_SLOT, birth: w.birthDate ? day(w.birthDate) : undefined, relation: cut(w.relation, 5), months: w.months > 0 ? `${w.months}か月` : undefined, amount: money(w.amount) })), 2],
     social: [social, 3], relatives: [relatives, 4], aparts: [aparts, 1], moves: [moves, 1],
   });
 }
@@ -150,7 +150,7 @@ export function buildIncomeXtx(i: IncomeXtxInput): string {
       { gifts: [gifts.map((g): FormItem => ({ on: g.on ? day(g.on) : undefined, address: cut(g.address, 60), name: cut(g.to, 40), amount: money(g.amount) })), 3] }),
   };
   const it = aboutFiler(soleFiler(i.filer), i.officeName, b['53'] !== undefined && b['53'] > 0, INCOME_PROCEDURE, [
-    ['ICHIGATSUIPPI_ADR', '同上'], ['NOZEISHA_YAGO', cut(a.shop, 30) ?? ''], ['BIRTHDAY', a.birthDate ? day(a.birthDate) : ''], ['SHOKUGYO', cut(a.job, 20) ?? ''],
+    ['NOZEISHA_BANGO', MY_NUMBER_SLOT], ['ICHIGATSUIPPI_ADR', '同上'], ['NOZEISHA_YAGO', cut(a.shop, 30) ?? ''], ['BIRTHDAY', a.birthDate ? day(a.birthDate) : ''], ['SHOKUGYO', cut(a.job, 20) ?? ''],
     ['NENBUN', gen('era', 5) + gen('yy', year - 2018)], ['SHINKOKU_KBN', own('kubun_CD', 1) + own('kubun_NM', '確定')],
   ]);
   const value = (ref: string): string | undefined => {

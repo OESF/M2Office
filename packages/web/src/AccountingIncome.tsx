@@ -11,7 +11,7 @@ import {
 } from '@m2office/shared';
 import type { AccountingTab } from './Accounting.js';
 import { toYen } from './AccountingClosing.js';
-import { Check, Day, FileCard, FilerSection, Pick, Rows, SheetList, Text, Yen, dayText, useReturn } from './AccountingReturnParts.js';
+import { Check, Day, FileCard, FilerSection, MyNumberSave, Pick, Rows, SheetList, Text, Yen, dayText, readReturn, useReturn, type UnsavedReturn } from './AccountingReturnParts.js';
 import { api } from './api.js';
 import { ExpenseNoteText, today, yen } from './ExpenseForm.js';
 
@@ -29,6 +29,8 @@ export function AccountingIncome({ changeKey, onTab }: { changeKey: string; onTa
     throw new Error('確定申告の中身を見られるのは、事業主本人と、本人が許した人だけです');
   }, []);
   const { v, setYear, note, busy, run } = useReturn(fetch, changeKey);
+  /** 番号を打つ前の、e-Tax のデータ。答えや年を変えたら捨てる */
+  const [file, setFile] = useState<UnsavedReturn | null>(null);
   if (closed?.state === 'unset') return <OwnerForm c={closed} busy={busy} onSet={(id) => void run(async () => { await api.accounting.setIncomeOwner(id); })} />;
   if (closed || !v) return <><ExpenseNoteText note={note} />{!note && <p className="muted">読み込み中…</p>}</>;
   const t = v.total;
@@ -37,7 +39,7 @@ export function AccountingIncome({ changeKey, onTab }: { changeKey: string; onTa
   return (
     <>
       <div className="row wrap exp-bar">
-        <label>年<select value={v.to} onChange={(e) => setYear(e.target.value)}>{v.years.map((y) => <option key={y} value={y}>{Number(y.slice(0, 4))} 年</option>)}</select></label>
+        <label>年<select value={v.to} onChange={(e) => { setFile(null); setYear(e.target.value); }}>{v.years.map((y) => <option key={y} value={y}>{Number(y.slice(0, 4))} 年</option>)}</select></label>
         <span className={late ? 'exp-warn small' : 'muted small'}>{filed ? `${dayText(filed.on)}に出しました` : `期限は ${dayText(v.due)}${late ? ' でした。早めに出してください' : ''}`}</span>
       </div>
       <ExpenseNoteText note={note} />
@@ -45,12 +47,13 @@ export function AccountingIncome({ changeKey, onTab }: { changeKey: string; onTa
       {v.stop && <p className="exp-warn small">{v.stop}</p>}
       {t && (
         <FileCard v={v} title="所得税の確定申告" sum={t.sum} formats={BK_INCOME_FORMATS} first="xtx" blocked={(f) => f === 'xtx' && v.todo.length > 0} busy={busy} filedLabel="出した日" onTab={onTab} onFiled={(on) => void run(() => api.accounting.fileIncome(v.year, on))}
-          write={(f: BkIncomeFormat) => void run(async () => { const { name, notes } = await api.accounting.incomeFile(v.year, f); return `「${name}」を作りました。${notes.map((n) => `${n}。`).join('')}`; })}>
+          write={(f: BkIncomeFormat) => void run(async () => { if (f === 'xtx') { setFile(await readReturn(api.accounting.incomeData(v.year))); return; } setFile(null); const { name, notes } = await api.accounting.incomeFile(v.year, f); return `「${name}」を作りました。${notes.map((n) => `${n}。`).join('')}`; })}>
           <p className="muted small">1 年の税金 {yen(t.tax)}　引かれた源泉所得税 {yen(t.withheld)}{t.prepaid > 0 ? `　予定納税 ${yen(t.prepaid)}` : ''}{t.sum > 0 && v.transferOn ? `　振替納税なら ${dayText(v.transferOn)}に引き落とし` : ''}</p>
         </FileCard>
       )}
-      <Answers key={v.to} v={v} busy={busy} save={(p) => run(() => api.accounting.answerIncome(v.year, p))} />
-      <FilerSection v={v} busy={busy} run={run} sole save={api.accounting.saveIncomeFiler} />
+      {file && <MyNumberSave file={file} onCancel={() => setFile(null)} />}
+      <Answers key={v.to} v={v} busy={busy} save={(p) => { setFile(null); return run(() => api.accounting.answerIncome(v.year, p)); }} />
+      <FilerSection v={v} busy={busy} run={(fn) => { setFile(null); return run(fn); }} sole save={api.accounting.saveIncomeFiler} />
       {v.sheets.length > 0 && <SheetList sheets={v.sheets} />}
       {v.owner.mine && <Allowed key={v.allowed.join()} v={v} busy={busy} onSave={(ids) => void run(async () => { await api.accounting.allowIncome(ids); return '保存しました。'; })} onOwner={(id) => void run(async () => { await api.accounting.setIncomeOwner(id); })} />}
     </>

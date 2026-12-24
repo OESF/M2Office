@@ -340,7 +340,7 @@ async function getAndSave(path: string, fallbackName: string): Promise<void> {
 }
 
 /** 読んだ中身を、名前を付けて保存させる。 */
-function saveBlob(blob: Blob, name: string): void {
+export function saveBlob(blob: Blob, name: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -553,8 +553,8 @@ export class ApiError extends Error {
   }
 }
 
-/** 会計への書き出しを保存する。保存したファイルの名前と、渡す前に確かめてほしいことを返す。 */
-async function saveExport(path: string, input: object, fallback: string): Promise<{ name: string; notes: string[] }> {
+/** 会計への書き出しを受け取る。ファイルの名前と、渡す前に確かめてほしいことも返す。 */
+async function fetchExport(path: string, input: object, fallback: string): Promise<{ name: string; notes: string[]; blob: Blob }> {
   const res = await fetch(path, {
     method: 'POST', credentials: 'same-origin', body: JSON.stringify(input),
     headers: { 'content-type': 'application/json', ...(devTenant ? { 'x-tenant': devTenant } : {}), ...(csrfToken ? { 'x-csrf-token': csrfToken } : {}) },
@@ -562,8 +562,13 @@ async function saveExport(path: string, input: object, fallback: string): Promis
   if (!res.ok) throw new ApiError((await res.json().catch(() => ({}))).error ?? '書き出せませんでした', res.status, false, res.headers.get('x-request-id'));
   const named = /filename\*=UTF-8''([^;]+)/i.exec(res.headers.get('content-disposition') ?? '')?.[1];
   const name = named ? decodeURIComponent(named) : fallback;
-  saveBlob(await res.blob(), name);
-  return { name, notes: decodeURIComponent(res.headers.get('x-export-notes') ?? '').split('\n').filter(Boolean) };
+  return { name, blob: await res.blob(), notes: decodeURIComponent(res.headers.get('x-export-notes') ?? '').split('\n').filter(Boolean) };
+}
+/** 書き出したファイルを、そのまま保存する。 */
+async function saveExport(path: string, input: object, fallback: string): Promise<{ name: string; notes: string[] }> {
+  const { blob, name, notes } = await fetchExport(path, input, fallback);
+  saveBlob(blob, name);
+  return { name, notes };
 }
 
 /** 帳簿の画面の初めに読むもの（第58章）。 */
@@ -2833,6 +2838,10 @@ export const api = {
     allowIncome: (userIds: string[]) => call<{ ok: true }>('/accounting/income/allowed', { method: 'PUT', body: JSON.stringify({ userIds }) }),
     fileIncome: (year: number, on: string | null) => call<{ return: BkIncomeView }>('/accounting/income/filed', { method: 'PUT', body: JSON.stringify({ year, on }) }),
     incomeFile: (year: number, format: BkIncomeFormat) => saveExport('/v1/accounting/income/file', { year, format }, '確定申告'),
+    /** e-Tax に読み込むデータを、保存せずに受け取る（個人の申告。マイナンバーを画面で書き込んでから保存する。ADR-0204）。 */
+    incomeData: (year: number) => fetchExport('/v1/accounting/income/file', { year, format: 'xtx' }, '確定申告.xtx'),
+    /** 個人事業の消費税の、e-Tax に読み込むデータ（保存せずに受け取る）。 */
+    returnData: (year: string) => fetchExport('/v1/accounting/return/file', { year, format: 'xtx' }, '消費税.xtx'),
     /** 家事按分（個人事業。第61.7節）。 */
     shares: () => call<{ shares: (BkShare & { accountName: string })[] }>('/accounting/shares'),
     saveShare: (input: Record<string, unknown>) => call<{ share: BkShare }>('/accounting/shares', { method: 'PUT', body: JSON.stringify(input) }),

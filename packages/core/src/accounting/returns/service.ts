@@ -173,7 +173,7 @@ export class AccountingReturns {
     const xtx = buildXtx({
       rule: view.rule, filer: view.filer, officeName: TAX_OFFICES.find((x) => x.code === view.filer.taxOffice)!.name, from: m.startDay, to: bkMonthEnd(view.to), today: returnToday(this.deps), boxes: m.result.boxes, refund: m.result.total.sum < 0, ...(c.form === 'sole' ? { shop: await this.deps.shop(who.tenantId) } : {}),
     });
-    return { name: `${base}.xtx`, mime: 'application/xml', bytes: new TextEncoder().encode(xtx), notes: [...view.notes, ...(c.form === 'sole' ? ['マイナンバーの欄は空けてあります'] : [])] };
+    return { name: `${base}.xtx`, mime: 'application/xml', bytes: new TextEncoder().encode(xtx), notes: view.notes };
   }
 
   /** その年度の申告の期限と、出した日（第58.23節）。 */

@@ -10,7 +10,7 @@ import type { AccountingTab } from './Accounting.js';
 import { YenInput } from './AccountingClosing.js';
 import { AccountingCorporate } from './AccountingCorporate.js';
 import { AccountingDeadlines } from './AccountingDeadlines.js';
-import { FileCard, FilerSection, SheetList, YearBar, useReturn } from './AccountingReturnParts.js';
+import { FileCard, FilerSection, MyNumberSave, SheetList, YearBar, readReturn, useReturn, type UnsavedReturn } from './AccountingReturnParts.js';
 import { api, type AccountingOverview } from './api.js';
 import { ExpenseNoteText, yen } from './ExpenseForm.js';
 
@@ -33,14 +33,16 @@ export function AccountingReturn({ o, changeKey, onTab, sole }: { o: AccountingO
 /** 消費税の申告。 */
 function Consumption({ o, changeKey, onTab, sole }: { o: AccountingOverview; changeKey: string; onTab: (t: AccountingTab) => void; sole?: boolean }) {
   const { v, setYear, note, busy, run } = useReturn(api.accounting.taxReturn, changeKey);
+  /** 番号を打つ前の、個人の e-Tax のデータ。答えや年度を変えたら捨てる */
+  const [file, setFile] = useState<UnsavedReturn | null>(null);
   if (!v) return <><ExpenseNoteText note={note} />{!note && <p className="muted">読み込み中…</p>}</>;
-  const save = (patch: Partial<BkCtAnswers>) => void run(() => api.accounting.answerReturn(v.to, patch));
-  const saveClosing = (patch: Partial<BkClosingAnswers>) => void run(async () => { await api.accounting.answerClosing(v.to, patch); });
-  const write = (format: BkReturnFormat) => void run(async () => { const { name, notes } = await api.accounting.returnFile(v.to, format); return `「${name}」を作りました。${notes.map((n) => `${n}。`).join('')}`; });
+  const save = (patch: Partial<BkCtAnswers>) => { setFile(null); void run(() => api.accounting.answerReturn(v.to, patch)); };
+  const saveClosing = (patch: Partial<BkClosingAnswers>) => { setFile(null); void run(async () => { await api.accounting.answerClosing(v.to, patch); }); };
+  const write = (format: BkReturnFormat) => void run(async () => { if (sole && format === 'xtx') { setFile(await readReturn(api.accounting.returnData(v.to))); return; } setFile(null); const { name, notes } = await api.accounting.returnFile(v.to, format); return `「${name}」を作りました。${notes.map((n) => `${n}。`).join('')}`; });
   const t = v.total;
   return (
     <>
-      <YearBar v={v} onYear={setYear} due={!v.exempt} />
+      <YearBar v={v} onYear={(y) => { setFile(null); setYear(y); }} due={!v.exempt} />
       <ExpenseNoteText note={note} />
       {v.exempt ? <p>{sole ? '免税の事業者' : '免税の会社'}なので、消費税の申告は要りません。</p> : (
         <>
@@ -51,8 +53,9 @@ function Consumption({ o, changeKey, onTab, sole }: { o: AccountingOverview; cha
               <p className="muted small">国の消費税 {yen(t.national)}　地方消費税 {yen(t.local)}</p>
             </FileCard>
           )}
+          {file && <MyNumberSave file={file} onCancel={() => setFile(null)} />}
           <Answers v={v} accounts={o.accounts} save={save} saveClosing={saveClosing} sole={sole} />
-          <FilerSection v={v} busy={busy} run={run} sole={sole} />
+          <FilerSection v={v} busy={busy} run={(fn) => { setFile(null); return run(fn); }} sole={sole} />
           {v.sheets.length > 0 && <SheetList sheets={v.sheets} strong="26" extra={{ title: '帳簿から集めた額', body: <Sources v={v} accounts={o.accounts} /> }} />}
         </>
       )}

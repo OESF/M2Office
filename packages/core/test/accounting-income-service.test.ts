@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
-import { DEFAULT_INCOME_ANSWERS, DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, BK_SOLE_CLOSING_KINDS, bkDefaultAccounts, type BkIncomeAnswers, type TenantSettings } from '@m2office/shared';
+import { DEFAULT_INCOME_ANSWERS, DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, BK_SOLE_CLOSING_KINDS, bkDefaultAccounts, myNumberPeople, type BkIncomeAnswers, type TenantSettings } from '@m2office/shared';
 import { AccountingService, MemoryAccountingStore, PostgresAccountingStore, type BkUser, type Repository } from '../src/index.js';
 import { line } from '../src/accounting/posting.js';
 import { incomeBoxNo, incomeCsv } from '../src/accounting/returns/income-sheets.js';
@@ -162,7 +162,7 @@ test('e-Tax に読み込むファイル: 帳簿を締めて答えがそろえば
   for (const who of [admin, acc, wife]) assert.match(refused(await s.income.download(who, 2026, 'xtx')), /事業主本人と、本人が許した人だけ/);
   const file = ok(await s.income.download(boss, 2026, 'xtx'));
   assert.deepEqual([file.name.endsWith('確定申告書.xtx'), file.mime], [true, 'application/xml']);
-  assert.match(file.notes.join('。'), /マイナンバーの欄は空けて.*5 年間/);
+  assert.match(file.notes.join('。'), /5 年間/);
   const xml = new TextDecoder().decode(file.bytes);
   for (const x of ['<RKO0010 ', '<KOA020 ', '<KOA210 ', '<KOB560 ', '<KOE040 ', '<KOE070 ', '架空 太一', '架空生命']) assert.ok(xml.includes(x), x);
   assert.ok(!/太一|架空生命|架空市/.test(JSON.stringify(s.audits)), '操作の記録に、中身を残さない');
@@ -175,7 +175,7 @@ test('e-Tax に読み込むファイル: 帳簿を締めて答えがそろえば
   const tax = ok(await s.service.returns.download(acc, '2026-12', 'xtx'));
   const text = new TextDecoder().decode(tax.bytes);
   assert.ok(text.includes('<RSH0010 ') && text.includes('架空商店') && text.includes('架空 太一'));
-  assert.match(tax.notes.join(), /マイナンバーの欄は空けて/);
+  assert.deepEqual([myNumberPeople(xml), myNumberPeople(text)], [[{ name: '架空 太一', owner: true }], [{ name: '架空 太一', owner: true }]], '番号を書く場所は空で返す');
 });
 
 test('出した日: そろっていれば残せ、後で数字が変わったら知らせ、消せる', async () => {

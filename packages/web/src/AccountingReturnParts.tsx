@@ -2,13 +2,13 @@
  * @file 会計の「申告」（仕様書 第58.19節）の、消費税と法人税で同じ部品。年度の選択・ファイルを作って出した日を残す欄・会社の情報・申告書の欄。
  */
 
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { bkBoxNo, bkShiftMonth, type BkFiler, type BkRefundAccount, type BkReturnSheet } from '@m2office/shared';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { bkBoxNo, bkShiftMonth, fillMyNumbers, isMyNumber, myNumberDigits, myNumberPeople, type BkFiler, type BkRefundAccount, type BkReturnSheet } from '@m2office/shared';
 import type { AccountingTab } from './Accounting.js';
 import { toYen } from './AccountingClosing.js';
 import { monthText } from './AccountingEntry.js';
-import { api, describeError } from './api.js';
-import { today, yen, type ExpenseNote } from './ExpenseForm.js';
+import { api, describeError, saveBlob } from './api.js';
+import { ExpenseNoteText, today, yen, type ExpenseNote } from './ExpenseForm.js';
 
 const num = (n: number | string | null | undefined) => (n === null || n === undefined ? '' : typeof n === 'string' ? n : n.toLocaleString('ja-JP'));
 /** 日付の文字。 */
@@ -63,6 +63,54 @@ export function FileCard<F extends string>({ v, title, sum, children, formats, f
         ? <div className="row"><button className="link small" disabled={busy} onClick={() => onFiled(null)}>出した日を消す</button></div>
         : <div className="row wrap exp-bar"><label>{filedLabel}<input type="date" value={on} max={today()} onChange={(e) => setOn(e.target.value)} /></label><button className="btn ghost small" disabled={busy || !on} onClick={() => onFiled(on)}>出したことを残す</button></div>)}
     </section>
+  );
+}
+
+/** 保存する前の、個人の申告のデータ。 */
+export interface UnsavedReturn { name: string; notes: string[]; xml: string }
+
+/** 個人の申告のデータを、番号を書き込む前の形で受け取る。 */
+export const readReturn = async (r: Promise<{ name: string; notes: string[]; blob: Blob }>): Promise<UnsavedReturn> => { const { name, notes, blob } = await r; return { name, notes, xml: await blob.text() }; };
+
+/**
+ * マイナンバーを打って、個人の申告のデータを保存する欄（第61.11節、ADR-0204）。
+ *
+ * 番号はこの部品の状態にだけあり、閉じると消える。サーバーにも、ブラウザーの保存領域にも渡さない。
+ */
+export function MyNumberSave({ file, onCancel }: { file: UnsavedReturn; onCancel: () => void }) {
+  const people = useMemo(() => myNumberPeople(file.xml), [file]);
+  const [typed, setTyped] = useState<string[]>(() => people.map(() => ''));
+  /** 保存した後の知らせ。打った欄のあった場所に出す（画面の上に出すと、見えないところに行く） */
+  const [done, setDone] = useState('');
+  useEffect(() => { setDone(''); setTyped(people.map(() => '')); }, [people]);
+  const numbers = typed.map(myNumberDigits);
+  const wrong = numbers.map((n) => n.length >= 12 && !isMyNumber(n));
+  const ready = numbers.some((n) => n !== '') && numbers.every((n) => n === '' || isMyNumber(n));
+  const save = (list: string[]) => {
+    saveBlob(new Blob([fillMyNumbers(file.xml, list)], { type: 'application/xml' }), file.name);
+    const empty = people.filter((_, i) => !list[i]).map((p) => p.name);
+    setTyped(people.map(() => ''));
+    setDone([`「${file.name}」を作りました`, ...(empty.length > 0 ? [`${empty.join('・')}さんのマイナンバーの欄は空けてあります`] : []), ...(empty.length < people.length ? ['マイナンバーが入っているので、送り終えたらファイルを消してください'] : []), ...file.notes].map((x) => `${x}。`).join(''));
+  };
+  if (done) return <ExpenseNoteText note={{ kind: 'ok', text: done }} />;
+  return (
+    <form className="card exp-form" autoComplete="off" onSubmit={(e) => { e.preventDefault(); if (ready) save(numbers); }}>
+      <h3>マイナンバー</h3>
+      <p className="small">この端末の中で、ファイルにだけ書き込みます。M2Office には送りません。</p>
+      <div className="exp-grid">
+        {people.map((p, i) => (
+          <label key={i}>{p.name}{p.owner && '（本人）'}
+            <input autoFocus={i === 0} inputMode="numeric" autoComplete="off" maxLength={20} value={typed[i]} aria-invalid={wrong[i]} onChange={(e) => setTyped(typed.map((x, k) => (k === i ? e.target.value : x)))} />
+            {wrong[i] && <span className="exp-warn small">番号が違うようです。12 桁を確かめてください</span>}
+          </label>
+        ))}
+      </div>
+      <div className="row wrap">
+        <button className="btn small" disabled={!ready}>番号を入れて保存</button>
+        <button type="button" className="btn ghost small" onClick={() => save(people.map(() => ''))}>番号を入れずに保存</button>
+        <button type="button" className="btn ghost small" onClick={onCancel}>キャンセル</button>
+      </div>
+    </form>
   );
 }
 

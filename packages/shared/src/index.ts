@@ -50,6 +50,7 @@ export * from './types/accounting-closing.js';
 export * from './types/accounting-sole.js';
 export * from './types/accounting-return.js';
 export * from './types/accounting-income.js';
+export * from './my-number.js';
 export * from './types/accounting-corporate.js';
 export * from './types/accounting-outlook.js';
 export * from './types/accounting-tax.js';

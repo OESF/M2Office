@@ -28,6 +28,7 @@ src/types/accounting-deadlines.ts 届出と申告の期限の型と上限（仕�
 src/types/accounting-outlook.ts 会計の年度の見込みと特例の比べの型と言葉（仕様書 第58.21節）
 src/types/accounting-corporate.ts 法人税の申告の型と言葉（会社の答え・対応していないもの・株主の続き柄・業種の番号。仕様書 第58.19.3節）
 src/types/accounting-details.ts 勘定科目内訳明細書と法人事業概況説明書の、様式ごとの欄の表と型（画面・確かめ・控え・申告のデータが、この 1 つの表を使う。仕様書 第58.19.3.1節）
+src/my-number.ts      申告のデータに、マイナンバーをブラウザーの中だけで書き込む部品（番号を書く人の読み取り・12 桁の確かめ・書き込み。サーバーでは使わない。仕様書 第61.11節、ADR-0204）
 src/types/accounting-closing.ts 決算の型と言葉（9 つの項目・固定資産・償却の方法・会社の答え・税額の見込み。仕様書 第58.18節）
 src/types/accounting.ts 会計の型と言葉（科目の標準の一覧・仕訳・口座・点検・試算表・経営の相談・書き出しの形・上限 BK_LIMITS・年度の計算。仕様書 第58章）
 src/types/runtime.ts  稼働環境（Node.js のサポートの表 NODE_RELEASE_LINES とセキュリティの修正の下限 secure・nodeSupport・compareNodeVersions・環境の形。リリースのたびに公式の予定とセキュリティの発表と見比べる。仕様書 第8.6.7.1節）

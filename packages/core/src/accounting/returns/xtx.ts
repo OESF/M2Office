@@ -5,7 +5,7 @@
  * 様式の形は、`etax.ts` の短い書き方で持つ（`タグ=#区分` は、はい・いいえなどの区分）。
  */
 
-import type { BkFiler } from '@m2office/shared';
+import { MY_NUMBER_SLOT, type BkFiler } from '@m2office/shared';
 import { aboutFiler, cut, day, own, soleFiler, wrapReturn, writeForms } from './etax.js';
 import type { Boxes } from './consumption.js';
 
@@ -118,7 +118,7 @@ export function buildXtx(i: XtxInput): string {
     return k ? own('kubun_CD', k) + own('kubun_NM', RATE_NAME[k]!) : undefined;
   };
   const shop = cut(i.shop ?? '', 30);
-  const it = aboutFiler(sole ? soleFiler(i.filer) : i.filer, i.officeName, i.refund, form, [['NOZEISHA_YAGO', shop ?? ''], ['KAZEI_KIKAN_FROM', day(i.from)], ['KAZEI_KIKAN_TO', day(i.to)], ['SHINKOKU_KBN', own('kubun_CD', 1) + own('kubun_NM', '確定')]]);
+  const it = aboutFiler(sole ? soleFiler(i.filer) : i.filer, i.officeName, i.refund, form, [...(sole ? [['NOZEISHA_BANGO', MY_NUMBER_SLOT] as [string, string]] : []), ['NOZEISHA_YAGO', shop ?? ''], ['KAZEI_KIKAN_FROM', day(i.from)], ['KAZEI_KIKAN_TO', day(i.to)], ['SHINKOKU_KBN', own('kubun_CD', 1) + own('kubun_NM', '確定')]]);
   const text = i.rule === 'simple' ? SIMPLE : GENERAL;
   const forms = writeForms(!sole ? text : i.rule === 'simple' ? forSole(text, 'SHA020', '9.0') : forSole(text, 'SHA010', '10.0'), { it, today: i.today, name: i.filer.name, value: (ref) => (ref.startsWith('#') ? flag(ref.slice(1)) : value(ref)) });
   return wrapReturn('shohi', form, it, forms);

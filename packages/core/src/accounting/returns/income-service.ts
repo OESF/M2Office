@@ -303,7 +303,7 @@ export class IncomeReturns {
       const proofs = a.social.length + a.small.length + a.life.length + a.earthquake.length + a.gifts.length + a.medical.bills.length > 0 || a.medical.notice.paid > 0;
       return {
         name: `${base}.xtx`, mime: 'application/xml', bytes: new TextEncoder().encode(xtx), notes: [
-          'マイナンバーの欄は空けてあります', ...(proofs ? ['保険料と寄附金の証明書・医療費の領収書は、送らずに 5 年間しまっておいてください'] : []),
+          ...(proofs ? ['保険料と寄附金の証明書・医療費の領収書は、送らずに 5 年間しまっておいてください'] : []),
           ...(m.statement.pages.some((p) => p.tables.some((t) => t.id === 'wages' && t.rows.length > 0)) ? ['決算書の「給料賃金の内訳」は、従業員の名前を入れず、合計だけを書いています'] : []),
         ],
       };

@@ -1,12 +1,13 @@
 /**
  * @file 所得税の確定申告のデータ（`.xtx`）の単体テスト（仕様書 第61.11節・第61.16節、ADR-0203）。様式の番号と版・欄の値・行が足りないときの続きのページ・
- * マイナンバーと法人番号を書かないこと・文字の置き換えと、個人の消費税の申告書。
+ * マイナンバーを書く場所と、画面での書き込み（ADR-0204）・法人番号を書かないこと・文字の置き換えと、個人の消費税の申告書。
  *
  * 国税庁のスキーマに合うことは、同じ見本（`income-xtx-fixture.ts`）でリポジトリの外で確かめる（スキーマは再配布しない）。
  */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { MY_NUMBER_SLOT, fillMyNumbers, isMyNumber, myNumberDigits, myNumberPeople } from '@m2office/shared';
 import { ZERO, consumptionReturn } from '../src/accounting/returns/consumption.js';
 import { buildIncomeXtx } from '../src/accounting/returns/income-xtx.js';
 import { buildXtx } from '../src/accounting/returns/xtx.js';
@@ -24,7 +25,7 @@ function balanced(xml: string): void {
   assert.deepEqual(open, []);
 }
 
-test('青色の小さな例: 第一表の額・屋号・生年月日を書き、要らない様式とマイナンバーの欄は入れない', () => {
+test('青色の小さな例: 第一表の額・屋号・生年月日を書き、要らない様式は入れない', () => {
   const i = caseOf('blue', false);
   const x = buildIncomeXtx(i);
   balanced(x);
@@ -34,7 +35,7 @@ test('青色の小さな例: 第一表の額・屋号・生年月日を書き、
   assert.match(x, /<RKO0010 VR="26\.0\.0" id="RKO0010">/);
   assert.match(x, /<BIRTHDAY ID="BIRTHDAY"><gen:era>3<\/gen:era><gen:yy>55<\/gen:yy>/, '昭和 55 年');
   assert.ok(x.includes('架空商店 &amp; 仲間') && x.includes('架空の店を &lt;移転&gt; した'));
-  assert.ok(!/KOJINBANGO|MYNUMBER|Signature/i.test(x) && !x.includes(FILER.corporateNumber) && !x.includes(FILER.representative), 'マイナンバー・法人番号・代表者は書かない。署名もしない');
+  assert.ok(!/kojinbango>\d|Signature/i.test(x) && !x.includes(FILER.corporateNumber) && !x.includes(FILER.representative), '番号・法人番号・代表者は書かない。署名もしない');
   assert.equal(all(x, 'ABB00440').length, 0, '0 円の控除は空ける');
   assert.equal(all(x, 'KANPU_KINYUKIKAN').length, 0);
 });
@@ -126,11 +127,40 @@ test('個人の消費税: 個人用の手続と様式で、屋号と本人の名
   assert.match(general, /<RSH0010 VR="26\.1\.0"/);
   assert.equal(forms(general)[0], 'SHA010 10.0');
   assert.ok(general.includes('架空商店') && general.includes('架空 太一') && !general.includes(FILER.corporateNumber) && !general.includes(FILER.representative));
+  assert.deepEqual(myNumberPeople(general), [{ name: '架空 太一', owner: true }]);
+  assert.match(fillMyNumbers(general, ['123456789018']), /<AAI00080 IDREF="NOZEISHA_BANGO"\/>/);
   const simple = make('simple', '');
   assert.match(simple, /<RSH0030 VR="26\.1\.0"/);
   assert.equal(forms(simple)[0], 'SHA020 9.0');
   // 会社の申告は変わらない
   const corp = make('general');
   assert.match(corp, /<RSH0020 VR="26\.0\.0"/);
-  assert.ok(corp.includes(FILER.representative));
+  assert.ok(corp.includes(FILER.representative) && corp.includes(`<gen:hojinbango>${FILER.corporateNumber}<`));
+  assert.deepEqual(myNumberPeople(corp), [], '会社の申告では、番号を聞かない');
+});
+
+test('マイナンバー: 本人・配偶者・親族・専従者の場所を名前と一緒に出し、打った人だけを書き込み、空の場所は取り除く', () => {
+  // 検査用の数字の式: 公開されている例（架空の番号）
+  assert.deepEqual(['123456789018', '123456789012', '12345678901', '000000000000', ''].map(isMyNumber), [true, false, false, true, false]);
+  assert.equal(myNumberDigits('１２３４ 5678-9018'), '123456789018');
+
+  const x = buildIncomeXtx(caseOf('blue', true));
+  const people = myNumberPeople(x);
+  assert.deepEqual(people.map((p) => p.name), ['架空 太一', '架空 花子1', '架空 花子2', '架空 春子', '架空 次郎', '架空 次郎', '架空 次郎', '架空 次郎', '架空 花子3', '架空 花子4', '架空 次郎', '架空 花子5']);
+  assert.deepEqual(people.map((p) => p.owner), [true, ...Array<boolean>(11).fill(false)]);
+
+  const some = fillMyNumbers(x, ['123456789018', '', '', '000000000000']);
+  balanced(some);
+  assert.match(some, /<NOZEISHA_BANGO ID="NOZEISHA_BANGO"><gen:kojinbango>123456789018<\/gen:kojinbango><\/NOZEISHA_BANGO>/);
+  assert.match(some, /<ABA00125 IDREF="NOZEISHA_BANGO"\/>/);
+  assert.match(some, /<ABY00020>架空 春子<\/ABY00020><ABY00030><gen:kojinbango>000000000000</);
+  assert.ok(!some.includes(MY_NUMBER_SLOT) && !some.includes('ABE00025') && !some.includes('ABY00170'));
+
+  const none = fillMyNumbers(x, []);
+  balanced(none);
+  assert.ok(!/NOZEISHA_BANGO|kojinbango|ABA00125|ABY00030/.test(none), '打たなければ、欄そのものが無い');
+  assert.throws(() => fillMyNumbers(x, ['123456789012']), /形が違います/);
+
+  const named = buildIncomeXtx({ ...caseOf('blue', false), filer: { ...FILER, name: '架空 <太> & 一' } });
+  assert.equal(myNumberPeople(named)[0]!.name, '架空 <太> & 一');
 });
