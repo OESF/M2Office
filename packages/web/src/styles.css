@@ -2949,7 +2949,7 @@ fieldset.law-eyes legend { padding: 0 0 4px; }
 .briefs-running { margin: calc(4px * var(--space-scale)) 0 calc(8px * var(--space-scale)); }
 .briefs { display: grid; grid-template-columns: minmax(0, 1fr) 11em; gap: calc(12px * var(--space-scale)); align-items: start; }
 .briefs-body { min-width: 0; }
-.briefs-meta { display: flex; align-items: baseline; gap: calc(8px * var(--space-scale)); margin-bottom: calc(6px * var(--space-scale)); }
+.briefs-meta { display: flex; align-items: baseline; gap: calc(8px * var(--space-scale)); margin: calc(4px * var(--space-scale)) 0 calc(10px * var(--space-scale)); }
 .briefs-meta .btn { margin-left: auto; }
 .briefs-list { position: sticky; top: 0; max-height: 70vh; overflow-y: auto; border-left: 1px solid var(--line); padding-left: calc(8px * var(--space-scale)); }
 .briefs-list ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -2961,6 +2961,38 @@ fieldset.law-eyes legend { padding: 0 0 4px; }
   .briefs-list { position: static; max-height: none; border-left: none; border-top: 1px solid var(--line); padding: calc(8px * var(--space-scale)) 0 0; }
   .briefs-list ul { flex-direction: row; flex-wrap: wrap; }
   .briefs-item { width: auto; }
+}
+
+.briefs .briefs-body { background: none; border: none; box-shadow: none; padding: 0; }
+
+/* ブリーフの本文（第9.5.5.1.5節）。項目ごとに枠で区切り、行の先頭のラベルで急ぎ具合を分ける */
+.brief { display: flex; flex-direction: column; gap: calc(12px * var(--space-scale)); container-type: inline-size; }
+.brief-lead { background: var(--accent-soft); border-radius: 10px; padding: calc(12px * var(--space-scale)) calc(16px * var(--space-scale)); font-weight: 600; line-height: 1.7; }
+.brief-lead p { color: var(--ink); }
+.brief-lead > :last-child, .brief-part > :last-child { margin-bottom: 0; }
+.brief a.link { font-size: inherit; text-decoration: underline; text-decoration-color: var(--accent-soft); text-decoration-thickness: 2px; text-underline-offset: 4px; }
+.brief a.link:hover { text-decoration-color: currentColor; }
+.brief-jump { display: flex; flex-wrap: wrap; gap: calc(6px * var(--space-scale)); }
+.brief-jump button { display: inline-flex; align-items: center; gap: 5px; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: calc(3px * var(--space-scale)) calc(10px * var(--space-scale)); color: var(--muted); font: inherit; font-size: calc(12px * var(--font-scale)); cursor: pointer; }
+.brief-jump button:hover { border-color: var(--accent); color: var(--accent); }
+.brief-jump button.late { border-color: var(--danger-line); color: var(--danger); }
+.brief-jump .icon { width: 14px; height: 14px; }
+.brief-part { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: calc(12px * var(--space-scale)) calc(16px * var(--space-scale)) calc(14px * var(--space-scale)); scroll-margin-top: calc(12px * var(--space-scale)); min-width: 0; overflow-wrap: anywhere; }
+.brief-part > h2 { display: flex; align-items: center; gap: calc(8px * var(--space-scale)); margin: 0 0 calc(10px * var(--space-scale)); padding-bottom: calc(8px * var(--space-scale)); border-bottom: 1px solid var(--line); }
+.brief-part > h2 .icon { width: 18px; height: 18px; flex: none; color: var(--accent); }
+.brief-part > h3 { margin: calc(14px * var(--space-scale)) 0 calc(6px * var(--space-scale)); color: var(--accent); }
+.brief-part > h2 + h3 { margin-top: 0; }
+.brief-part > ul, .brief-part > ol { list-style: none; padding: 0; }
+.brief-part > ul > li, .brief-part > ol > li { margin: 0; padding: calc(7px * var(--space-scale)) 0; line-height: 1.65; }
+.brief-part > ul > li + li, .brief-part > ol > li + li { border-top: 1px dashed var(--line); }
+.brief-part > ul > li:first-child, .brief-part > ol > li:first-child { padding-top: 0; }
+.brief-part > ul > li:last-child, .brief-part > ol > li:last-child { padding-bottom: 0; }
+.brief-part li ul { list-style: none; margin: calc(3px * var(--space-scale)) 0 0; padding-left: calc(12px * var(--space-scale)); border-left: 2px solid var(--line); color: var(--muted); font-size: calc(13px * var(--font-scale)); }
+.md-label { display: inline-block; margin-right: calc(8px * var(--space-scale)); padding: 1px calc(8px * var(--space-scale)); border-radius: 6px; font-size: calc(12px * var(--font-scale)); font-weight: 600; line-height: 1.6; white-space: nowrap; background: var(--accent-soft); color: var(--accent); }
+.md-label.is-soon { background: var(--warn-soft); color: var(--warn); }
+.md-label.is-late { background: var(--danger-soft); color: var(--danger); }
+@container (max-width: 460px) {
+  .brief-part, .brief-lead { padding-left: calc(12px * var(--space-scale)); padding-right: calc(12px * var(--space-scale)); }
 }
 
 /* 出庫を速く（第29.9.1節）。一覧の先頭の「出庫」の列にカートの印を置き、欄は一覧の上に 1 行で並べる */

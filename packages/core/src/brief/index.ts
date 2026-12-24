@@ -3,4 +3,5 @@
  */
 
 export { answerBriefSettings, cleanTopics, describeBrief, seedBriefTopics, type BriefAnswer } from './settings.js';
+export { BRIEF_LINK_NOTE, collectLinks, restoreLinks, shortenLinks, withoutLinks } from './links.js';
 export { BRIEF_TOOLS, briefSettings } from './tools.js';

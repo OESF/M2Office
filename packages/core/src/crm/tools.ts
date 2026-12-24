@@ -144,7 +144,7 @@ export const crmFollowups: Tool = {
       path: opt(rStr('フォローの画面の場所')),
       followups: opt(rArr(rObj({
         id: rStr('フォローの ID（crm.followup_done に渡す）'), account: rStr('お客様', { label: true }), title: rStr('何をするか'), reason: rStr('理由'),
-        dueOn: rStr('期限（YYYY-MM-DD）'), overdue: rBool('期限を過ぎたか'), owner: rStr('担当（いなければ空）'), needsContact: rBool('連絡が要るか（要るものはメールの下書きを作れる）'),
+        dueOn: rStr('期限（YYYY-MM-DD）'), overdue: rBool('期限を過ぎたか'), owner: rStr('担当（いなければ空）'), needsContact: rBool('連絡が要るか（要るものはメールの下書きを作れる）'), path: opt(rStr('お客様の画面の場所')),
       }, 'フォロー 1 件'), 'フォロー（30 件まで）')),
     },
   },
@@ -157,7 +157,7 @@ export const crmFollowups: Tool = {
     const list = (await service.followups(who(ctx), { all: args['all'] === true })).filter((f) => f.dueOn <= limit);
     return {
       available: true, path: '/crm/followups', count: list.length,
-      followups: list.slice(0, 30).map((f) => ({ id: f.id, account: f.accountName, title: f.title, reason: f.reason, dueOn: f.dueOn, overdue: f.dueOn < today, owner: f.ownerName, needsContact: f.needsContact })),
+      followups: list.slice(0, 30).map((f) => ({ id: f.id, account: f.accountName, title: f.title, reason: f.reason, dueOn: f.dueOn, overdue: f.dueOn < today, owner: f.ownerName, needsContact: f.needsContact, path: crmAccountPath(f.accountId) })),
     };
   },
 };

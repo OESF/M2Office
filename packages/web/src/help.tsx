@@ -10,6 +10,7 @@
 import {
   createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode,
 } from 'react';
+import { briefLineLabel } from '@m2office/shared';
 import { isAppPath, parseInline, parseMarkdown, type MdList } from './markdown.js';
 import { api, describeError, type AgentHelpView, type HelpArticleMeta, type HelpScope } from './api.js';
 import { AGENT_GROUP_LABELS } from '@m2office/shared';
@@ -431,10 +432,12 @@ function ArticleView({ id, items, onOpen, onBack }: {
  * 行ごとに読むため、見出しのすぐ次の行に箇条書きが続いても崩れない（`parseMarkdown`）。
  * HTML としては解釈せず、React の要素として組み立てる。記事に書かれたタグは文字のまま出る。
  */
-export function Markdown({ text, lineBreaks = false }: {
+export function Markdown({ text, lineBreaks = false, labels = false }: {
   text: string;
   /** 段落の中の改行を保つ（業務の答え・成果物・送る本文）。ヘルプの記事は保たない。 */
   lineBreaks?: boolean;
+  /** 箇条書きの先頭の【…】を、色の付いたラベルにする（ブリーフ。仕様書 第9.5.5.1.5節）。 */
+  labels?: boolean;
 }) {
   return (
     <>
@@ -443,7 +446,7 @@ export function Markdown({ text, lineBreaks = false }: {
           case 'h2': return <h2 key={i}>{inline(b.text)}</h2>;
           case 'h3': return <h3 key={i}>{inline(b.text)}</h3>;
           case 'ul':
-          case 'ol': return <MdListView key={i} list={b} lineBreaks={lineBreaks} />;
+          case 'ol': return <MdListView key={i} list={b} lineBreaks={lineBreaks} labels={labels} />;
           case 'table': return (
             <div key={i} className="md-table-wrap">
               <table className="table md-table">
@@ -467,13 +470,17 @@ export function Markdown({ text, lineBreaks = false }: {
 }
 
 /** 箇条書き。入れ子（1 段）があれば、その項目の中に出す。 */
-function MdListView({ list, lineBreaks }: { list: MdList; lineBreaks: boolean }) {
-  const items = list.items.map((t, j) => (
-    <li key={j} className={lineBreaks ? 'md-br' : undefined}>
-      {inline(t)}
-      {list.sub?.[j] && <MdListView list={list.sub[j]!} lineBreaks={lineBreaks} />}
-    </li>
-  ));
+function MdListView({ list, lineBreaks, labels }: { list: MdList; lineBreaks: boolean; labels: boolean }) {
+  const items = list.items.map((t, j) => {
+    const head = labels ? briefLineLabel(t) : null;
+    return (
+      <li key={j} className={lineBreaks ? 'md-br' : undefined}>
+        {head && <span className={`md-label is-${head.tone}`}>{head.label}</span>}
+        {inline(head ? head.rest : t)}
+        {list.sub?.[j] && <MdListView list={list.sub[j]!} lineBreaks={lineBreaks} labels={labels} />}
+      </li>
+    );
+  });
   return list.kind === 'ol' ? <ol>{items}</ol> : <ul>{items}</ul>;
 }
 

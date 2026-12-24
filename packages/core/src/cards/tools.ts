@@ -454,6 +454,7 @@ export const contactsChanges: Tool = {
         name: CONTACT_MAIN_RETURN.name,
         company: rStr('いまの会社名（無ければ空）', { external: true }),
         date: rStr('新しくした日（メールの日。YYYY-MM-DD）'),
+        path: opt(rStr('名刺の画面の場所')),
         changes: rArr(rObj({
           field: rStr('項目の名前', { enum: Object.values(CHANGE_LABELS) }),
           before: rStr('前の値（電話は「・」でつないだ 1 行）', { external: true }),
@@ -475,7 +476,7 @@ export const contactsChanges: Tool = {
       const c = await cards.store.getContact(who, ch.contactId);
       if (!c || c.status !== 'active') continue;
       items.push({
-        contactId: c.id, name: c.name, company: c.company, date: ch.occurredAt.slice(0, 10),
+        contactId: c.id, name: c.name, company: c.company, date: ch.occurredAt.slice(0, 10), path: `/cards/${encodeURIComponent(c.id)}`,
         // データベースは項目の順番を保たないため、会社名・部署・役職…の順に並べる
         changes: Object.keys(CHANGE_LABELS).filter((f) => f in ch.fields).map((f) => [f, ch.fields[f as keyof typeof ch.fields]] as const).map(([f, v]) => ({
           field: CHANGE_LABELS[f] ?? f,

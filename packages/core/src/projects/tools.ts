@@ -42,13 +42,14 @@ const TASK_RETURN = rObj({
   late: rStr('遅れ（無ければ空。響きは小・中・大）'),
   waiting: rArr(rStr('名前'), 'この作業が終わるのを待っている人'),
   blockedReason: rStr('止まっている・待っている理由（無ければ空）'),
+  path: opt(rStr('プロジェクトの画面の場所')),
 }, '作業 1 つ');
 
 function myTaskOf(m: MyTask) {
   return {
     title: m.task.title, project: m.projectName, status: PROJECT_TASK_STATUS_LABELS[m.task.status], startOn: m.task.startOn, dueOn: m.task.dueOn,
     late: m.impact ? `遅れ（響き ${PROJECT_IMPACT_LABELS[m.impact]}）` : m.task.dueOn && m.group === 'late' ? '期日を過ぎています' : '',
-    waiting: m.waitingNames, blockedReason: m.task.blockedReason,
+    waiting: m.waitingNames, blockedReason: m.task.blockedReason, path: projectPath(m.projectId),
   };
 }
 

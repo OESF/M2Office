@@ -40,7 +40,7 @@ const FREE_PARALLEL = 4;
 
 interface McpTask { id?: string; title?: string; scheduledDate?: string; deadlineDate?: string; completed?: boolean; position?: number }
 interface McpSlot { start?: McpWhen; end?: McpWhen; startTime?: string; endTime?: string }
-interface McpEvent { id?: string; summary?: string; location?: string; status?: string; start?: McpWhen; end?: McpWhen; attendees?: { email?: string }[] }
+interface McpEvent { id?: string; htmlLink?: string; summary?: string; location?: string; status?: string; start?: McpWhen; end?: McpWhen; attendees?: { email?: string }[] }
 
 /** まだ移していない操作。呼ばれたら断る。 */
 function notYet<T extends object>(label: string, ready: Partial<T> = {}): T {
@@ -89,6 +89,7 @@ function toEvent(e: McpEvent): CalendarEvent {
     id: e.id ?? '', title: e.summary || '（件名なし）', start: at(e.start), end: at(e.end),
     attendees: (e.attendees ?? []).map((a) => a.email).filter((x): x is string => !!x), location: e.location ?? null,
     ...(!e.start?.dateTime && e.start?.date ? { allDay: true } : {}),
+    ...(e.htmlLink ? { url: e.htmlLink } : {}),
   };
 }
 

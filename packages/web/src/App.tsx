@@ -23,6 +23,7 @@ import {
   type AgentSummary, type ExtApp, type ApprovalView, type Lookup, type Me, type RunDetail, type SecretaryHome, type SecretaryReply, type SecretaryScreen,
 } from './api.js';
 import { BriefScreen } from './Briefs.js';
+import { BriefBody } from './BriefBody.js';
 import { AgentHelpTip, HelpCenter, HelpRating, HelpTip, Markdown, MdAppLinkContext, PageTitle, Tour, openHelp, useOpenHelp } from './help.js';
 import { ViewTitle } from './back-button.js';
 import { applyTextSize } from './text-size.js';
@@ -405,6 +406,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
           // 秘書が自分で調べたものとして、秘書のキャンバスに出す（第6.2.0・10.11.7節）
           show({
             request: x.request,
+            brief: x.status === 'completed' && (x.agentId === 'morning-brief' || x.agentId === 'weekly-brief'),
             text: x.status === 'completed'
               ? (x.text || (x.agentName ? `「${x.agentName}」が終わりました。` : 'お調べしましたが、お伝えできる内容がありませんでした。'))
               : `${x.agentName ? `「${x.agentName}」で` : 'お調べ'}できませんでした。${x.failureReason ?? ''}`,
@@ -1491,6 +1493,8 @@ export interface CanvasResult {
   text: string;
   /** どこから来た依頼か。声の依頼を画面に出したときは、そう添える。 */
   via?: 'voice';
+  /** 朝・週次のブリーフか。項目ごとに区切って出す（第9.5.5.1.5節）。 */
+  brief?: boolean;
   /** 応答の層や時間など、小さく添える注記。 */
   note?: string;
   suggestedAgent?: { id: string; name: string };
@@ -1590,7 +1594,7 @@ function CanvasView({ result, onOpenAgent }: {
         <span className="muted small">{result.via === 'voice' ? '声でのご依頼' : 'ご依頼'}</span>
         <span>{result.request}</span>
       </p>
-      <div className="md"><Markdown text={result.text} lineBreaks /></div>
+      {result.brief ? <BriefBody text={result.text} /> : <div className="md"><Markdown text={result.text} lineBreaks /></div>}
       {/* 答えの書き出し（第52.8節）。長い答えだけに置く（短い返事に出すと邪魔になる） */}
       {result.conversationId && result.text.length >= 200 && <ExportButton kind="secretary-answer" id={result.conversationId} />}
       {result.suggestedAgent && (
@@ -2194,7 +2198,7 @@ function NoticeRow({ notice, onRead, onOpenBrief, onAsk, selected, onSelect, onD
       </div>
       {open && (
         <div className="fold-body">
-          <div className="reply"><Markdown text={notice.body} lineBreaks /></div>
+          {notice.kind === 'brief' ? <BriefBody text={notice.body} /> : <div className="reply"><Markdown text={notice.body} lineBreaks /></div>}
           {laws.length > 0 && (
             <div className="row wrap">{laws.map((title, i) => (
               <button key={i} className="btn ghost small" onClick={() => onAsk!(`制度の変更の知らせ「${title}」を詳しく教えて`)}>{laws.length === 1 ? '詳しく' : `「${title}」を詳しく`}</button>

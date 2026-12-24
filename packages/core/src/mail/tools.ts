@@ -66,6 +66,9 @@ export const mailReplySend: Tool = {
   },
 };
 
+/** メールの画面で 1 件を開く場所。 */
+const mailPath = (threadId: string): string => `/mail/${encodeURIComponent(threadId)}`;
+
 /**
  * 朝のブリーフに載せるメール（第9.5.5.1節 ④。第 0.540.0 版からメールの一覧から伝える）。
  *
@@ -93,12 +96,12 @@ export const mailBrief: Tool = {
     const action = pick('action');
     const longWait = open.filter((t) => t.group === 'waiting' && t.sentAt
       && businessDaysSince(company, t.sentAt, now) >= Math.max(MAIL_LIMITS.longWaitBusinessDays, waitDaysFor(w.prefs, t.sentTo || t.from)));
-    const item = (t: (typeof open)[number]) => ({ from: t.from, subject: t.subject, summary: t.summary, due: t.dueText, path: '/mail' });
+    const item = (t: (typeof open)[number]) => ({ from: t.from, subject: t.subject, summary: t.summary, due: t.dueText, path: mailPath(t.threadId) });
     return {
       available: true, untrusted: true, ready: true, today: mailDay(now),
       reply: { count: reply.length, items: reply.slice(0, 5).map(item) },
       action: { count: action.length, items: action.slice(0, 5).map(item) },
-      longWaiting: longWait.slice(0, 5).map((t) => ({ to: t.from, subject: t.subject, sentAt: t.sentAt, path: '/mail' })),
+      longWaiting: longWait.slice(0, 5).map((t) => ({ to: t.from, subject: t.subject, sentAt: t.sentAt, path: mailPath(t.threadId) })),
       note: 'メールの画面（/mail）の一覧から読みました',
     };
   },

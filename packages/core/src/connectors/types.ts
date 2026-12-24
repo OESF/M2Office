@@ -134,6 +134,8 @@ export interface CalendarEvent {
   location: string | null;
   /** 終日の予定。`start`・`end` はその日の 0 時と翌日の 0 時（日本時間。仕様書 第14.3.4節）。 */
   allDay?: boolean;
+  /** カレンダーでその予定を開くリンク（Google が返したときだけ）。 */
+  url?: string;
 }
 
 /** 参加者ごとの予定が埋まっている時間帯。 */
@@ -148,6 +150,8 @@ export interface TaskItem {
   title: string;
   due: string | null;
   completed: boolean;
+  /** ToDo の画面でそれを開くリンク（Google が返したときだけ）。 */
+  url?: string;
 }
 
 /** ドライブのファイル。M2Office が作ったか、利用者が選んだものだけが見える（`drive.file`。仕様書 第14.3.2節）。 */

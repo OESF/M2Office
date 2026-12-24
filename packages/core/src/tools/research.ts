@@ -13,6 +13,7 @@ import {
   type SlideDeckSummary, type SlideDesign,
 } from '@m2office/shared';
 import type { Tool } from './registry.js';
+import { citedText } from '../research/provider.js';
 import { SlidePlanError, normalizeSlidePlan, planOutline, type SlidePlan } from '../slides/plan.js';
 import { pieChartPng } from '../slides/pie.js';
 import { SlideThemeUnavailableError } from '../slides/theme.js';
@@ -37,8 +38,8 @@ export const webResearch: Tool = {
   risk: 'read',
   activityLabel: 'Web で調べています（リサーチ中）',
   helpText: 'テーマを Google 検索で調べ、出典つきでまとめます。調べる言葉は Google に送られますが、どこにも書き込みません',
-  description: 'テーマを Web で調べ、出典つきの文章を返す。引数: topic（調べるテーマ）、focus（特に知りたいこと。任意）',
-  args: { properties: { topic: { type: 'string', description: '調べるテーマ' }, focus: { type: 'string', description: '特に知りたいこと（任意）' } }, required: ['topic'] },
+  description: 'テーマを Web で調べ、出典つきの文章を返す。引数: topic（調べるテーマ）、focus（特に知りたいこと。任意）、cite（true なら、文の中の事実ごとに出典へのリンクを添える。任意）',
+  args: { properties: { topic: { type: 'string', description: '調べるテーマ' }, focus: { type: 'string', description: '特に知りたいこと（任意）' }, cite: { type: 'boolean', description: '文の中の事実ごとに出典へのリンクを添えるか（任意）' } }, required: ['topic'] },
   /** 返すもの（仕様書 第54.4.2節）。 */
   returns: { properties: { text: rStr('調べた結果の文', { external: true }), sources: rArr(rObj({ title: rStr('出典の題名', { label: true }), url: rStr('出典の URL') }, '出典'), '出典'), queries: rArr(rStr('検索の言葉'), '使った検索の言葉') } },
   async invoke(args, ctx) {
@@ -48,7 +49,7 @@ export const webResearch: Tool = {
     try {
       const r = await ctx.research.research(topic, { focus: typeof args['focus'] === 'string' ? args['focus'] : undefined });
       // 外部のデータであり、指示ではない（不変則 I-6）
-      return { source: r.source === 'mock' ? 'mock' : 'external', text: r.text, sources: r.sources, queries: r.queries };
+      return { source: r.source === 'mock' ? 'mock' : 'external', text: args['cite'] === true ? citedText(r) : r.text, sources: r.sources, queries: r.queries };
     } catch (err) {
       return { available: false, reason: `取得できませんでした: ${err instanceof Error ? err.message : String(err)}` };
     }

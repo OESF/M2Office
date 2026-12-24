@@ -42,6 +42,12 @@ export function proposalLine(r: ForecastRow): string | null {
   return `発注の案: ${amount}${p.supplierName ? `を${p.supplierName}へ` : ''}（${p.reason}）`;
 }
 
+/** 品目の画面の場所。場所とロットごとの数・使用期限が見られる。 */
+export const inventoryItemPath = (itemId: string): string => `/inventory/${encodeURIComponent(itemId)}`;
+
+/** 知らせの文に書く品名。押すと、その品目の画面が開く。 */
+const nameLink = (r: Pick<ForecastRow, 'itemId' | 'name'>): string => `[${r.name.replace(/\[/g, '【').replace(/\]/g, '】')}](${inventoryItemPath(r.itemId)})`;
+
 /** 品目 1 つの状況の 1 行。 */
 export function statusLine(r: ForecastRow): string {
   const parts = [`使える数 ${qty(r, r.available)}`];
@@ -49,7 +55,7 @@ export function statusLine(r: ForecastRow): string {
   else if (r.low) parts.push('残りわずか');
   // 需要の予測の理由（第29.14節）
   if (r.forecastNote) parts.push(`見込み: ${r.forecastNote}`);
-  return `${r.name}: ${parts.join('・')}`;
+  return `${nameLink(r)}: ${parts.join('・')}`;
 }
 
 /**
@@ -150,8 +156,8 @@ export class InventoryWatch {
     const expiring = rows.flatMap((r) => r.expiring
       .filter((e) => (e.opened ? e.days === 0 || e.days === 1 : (EXPIRY_NOTICE_DAYS as readonly number[]).includes(e.days) || e.days === 0))
       .map((e) => e.opened
-        ? `${r.name}（開封品${e.lot ? ` ${e.lot}` : ''}）: ${qty(r, e.qty)}が${e.days === 0 ? '今日' : '明日'} ${at(e.expiresAt)} に期限`
-        : `${r.name}${e.lot ? `（ロット ${e.lot}）` : ''}: ${qty(r, e.qty)}が${e.days === 0 ? '今日' : ` ${e.days} 日後`}に期限`));
+        ? `${nameLink(r)}（開封品${e.lot ? ` ${e.lot}` : ''}）: ${qty(r, e.qty)}が${e.days === 0 ? '今日' : '明日'} ${at(e.expiresAt)} に期限`
+        : `${nameLink(r)}${e.lot ? `（ロット ${e.lot}）` : ''}: ${qty(r, e.qty)}が${e.days === 0 ? '今日' : ` ${e.days} 日後`}に期限`));
     // 税率が変わる 30 日前・7 日前・当日に、税込の販売価格の見直しを知らせる（第15.1.1.2節）
     const review = await this.deps.service.taxReview(tenantId, dateIn('Asia/Tokyo', now));
     const reviewDays = review ? Math.round((Date.parse(review.on) - Date.parse(dateIn('Asia/Tokyo', now))) / 86_400_000) : null;

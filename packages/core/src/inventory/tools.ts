@@ -13,7 +13,7 @@ import { MIME, type FileKind } from '../files/formats.js';
 import { formatQty, MOVE_KIND_LABELS, toDate, type InventoryService } from './service.js';
 import { readSlip } from './slip.js';
 import { toInstant, type InventoryBookings } from './bookings.js';
-import { proposalLine } from './watch.js';
+import { inventoryItemPath, proposalLine } from './watch.js';
 import type { InventoryMarketService } from './market.js';
 import { common, opt, rArr, rBool, rNum, rObj, rStr } from '../tools/returns.js';
 
@@ -448,6 +448,7 @@ export const inventoryForecast: Tool = {
       items: rArr(rObj({
         itemId: rStr('品目の ID'),
         name: rStr('品名', { label: true }),
+        path: opt(rStr('品目の画面の場所（場所とロットごとの数・使用期限が見られる）')),
         available: qtyText('使える数'),
         dailyUse: rStr('1 日に使う数（過去 4 週の平均。単位つき）'),
         daysLeft: rNum('あと何日で無くなるか（使っていなければ null）', { nullable: true }),
@@ -490,7 +491,7 @@ export const inventoryForecast: Tool = {
     return {
       available: true, untrusted: true, count: rows.length,
       items: rows.map((r) => ({
-        itemId: r.itemId, name: r.name, available: formatQty(r, r.available), dailyUse: `${r.dailyUse} ${r.unit}`,
+        itemId: r.itemId, name: r.name, path: inventoryItemPath(r.itemId), available: formatQty(r, r.available), dailyUse: `${r.dailyUse} ${r.unit}`,
         daysLeft: r.daysLeft, leadDays: r.leadDays, low: r.low, runningOut: r.runningOut,
         ...(r.forecastNote ? { forecast: r.forecastNote } : {}),
         ...(r.weekdayNote ? { weekday: r.weekdayNote } : {}),

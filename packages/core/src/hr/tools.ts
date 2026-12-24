@@ -38,7 +38,7 @@ export const hrDeadlines: Tool = {
     if (!list) return UNAVAILABLE;
     return {
       available: true, count: list.length,
-      items: list.map((d) => ({ date: d.date, ...(d.from ? { from: d.from } : {}), title: d.title, detail: d.detail, ...(d.overdue ? { overdue: true } : {}) })),
+      items: list.map((d) => ({ date: d.date, ...(d.from ? { from: d.from } : {}), title: d.title, detail: d.detail, path: d.employeeId ? `/hr/${encodeURIComponent(d.employeeId)}` : '/hr', ...(d.overdue ? { overdue: true } : {}) })),
       ...(list.length === 0 ? { note: `${days} 日以内の労務の期限はありません` } : {}),
     };
   },

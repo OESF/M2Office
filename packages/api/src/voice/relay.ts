@@ -14,7 +14,7 @@ import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer, type WebSocket as NodeWebSocket } from 'ws';
-import { AiNotConfiguredError, AiPolicyBlockedError, needsCanvas, type Logger, type SecretaryReply, type VoiceEvent, type VoiceSession, type VoiceTool, AiLimitError, withAiUsage, addMishear, correctHeard, secretaryClockLine, tidyTranscript, mishearOf, voiceWords, voiceWordsLine, type VoiceWord, watchGoogleUse } from '@m2office/core';
+import { AiNotConfiguredError, AiPolicyBlockedError, needsCanvas, type Logger, type SecretaryReply, type VoiceEvent, type VoiceSession, type VoiceTool, AiLimitError, withAiUsage, addMishear, correctHeard, secretaryClockLine, tidyTranscript, mishearOf, voiceWords, voiceWordsLine, type VoiceWord, watchGoogleUse, withoutLinks } from '@m2office/core';
 import type { AppDeps } from '../context.js';
 import { SESSION_COOKIE, sessionIdOf } from '../auth/session.js';
 import { extractSubdomain } from '../middleware/tenant.js';
@@ -85,7 +85,7 @@ function lookupNote(x: { request: string; text: string | null; failureReason: st
       ? `先ほど「${x.agentName}」に頼んだ「${x.request}」が終わりました。`
       : `先ほどお預かりした「${x.request}」の調べものが終わりました。`,
     x.text
-      ? `分かったことは次のとおりです。これを材料に、あなた自身の言葉で手短に伝えてください。\n${x.text}`
+      ? `分かったことは次のとおりです。これを材料に、あなた自身の言葉で手短に伝えてください。\n${withoutLinks(x.text)}`
       : `できませんでした。${x.failureReason ?? ''} 何ができなかったかを、一度だけ短く正直に伝えてください。`,
     x.agentName
       ? `「${x.agentName}」に頼んだことは、そのまま話してかまいません。`
@@ -473,7 +473,8 @@ async function start(
           else if (reply.display) send({ type: 'display', display: reply.display });
           dbg(`ツール handle_request の答え（${reply.layer ?? ''}${why ? '・画面に出した' : ''}）: ${reply.text}`, reply);
           return {
-            answer: reply.text,
+            // 声に出す言葉なので、リンクの行き先を渡さない（画面には、リンクの付いた文を出す）
+            answer: withoutLinks(reply.text),
             shown_on_screen: why !== null,
             ...(reply.suggestedAgent
               ? { suggestion: `足りないことを本人に尋ねてください。画面に「${reply.suggestedAgent.name}」を開くボタンも出しました` }
@@ -516,7 +517,7 @@ async function start(
           last = { request, reply };
           showOnCanvas(request, reply);
           dbg(`ツール show_on_canvas の答え（${reply.layer ?? ''}・画面に出した）: ${reply.text}`, reply);
-          return { answer: reply.text, shown_on_screen: true };
+          return { answer: withoutLinks(reply.text), shown_on_screen: true };
         } catch (err) {
           log.warn('音声から画面に出す取次に失敗しました', { err });
           dbg('ツール show_on_canvas が失敗しました', { error: String(err) });

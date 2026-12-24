@@ -86,11 +86,15 @@ interface GTask {
   title?: string;
   status?: 'needsAction' | 'completed';
   due?: string;
+  /** ToDo の画面でそれを開くリンク（Google が付ける）。 */
+  webViewLink?: string;
 }
 
 /** カレンダーの予定（必要なところだけ）。 */
 interface GcalEvent {
   id: string;
+  /** カレンダーでその予定を開くリンク（Google が付ける）。 */
+  htmlLink?: string;
   summary?: string;
   location?: string;
   start?: { dateTime?: string; date?: string };
@@ -690,6 +694,7 @@ function toTask(t: GTask): TaskItem {
     title: t.title || '（無題）',
     due: date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? endOfDayJst(date) : null,
     completed: t.status === 'completed',
+    ...(t.webViewLink ? { url: t.webViewLink } : {}),
   };
 }
 
@@ -704,5 +709,6 @@ function toEvent(e: GcalEvent): CalendarEvent {
     attendees: (e.attendees ?? []).map((a) => a.email).filter((x): x is string => !!x),
     location: e.location ?? null,
     ...(allDay ? { allDay: true } : {}),
+    ...(e.htmlLink ? { url: e.htmlLink } : {}),
   };
 }

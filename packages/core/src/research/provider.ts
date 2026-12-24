@@ -22,9 +22,44 @@ export interface ResearchResult {
   text: string;
   /** 出典（題名と URL）。 */
   sources: { title: string; url: string }[];
+  /** 文のどの部分が、どの出典（`sources` の番号。0 から）によるか。分かるものだけ。 */
+  supports?: { text: string; sources: number[] }[];
   /** 使った検索の言葉。 */
   queries: string[];
   tokensUsed: number;
+}
+
+/** 1 つの文に添える出典の数の上限。 */
+const CITES_PER_TEXT = 2;
+
+/**
+ * 調べた文の中の、出典の分かる部分のすぐ後ろに、出典へのリンクを添える（仕様書 第9.5.5.1.4節）。
+ *
+ * @returns 「…で終えた（[nikkei.com](https://…)）」の形の文。対応の分からない部分には何も添えない
+ *
+ * @remarks 位置は、返ってきた文字の番号ではなく文そのもので探す。番号の数え方（字かバイトか）が文書に書かれていないため
+ */
+export function citedText(r: Pick<ResearchResult, 'text' | 'sources' | 'supports'>): string {
+  const at = new Map<number, number[]>();
+  let from = 0;
+  for (const s of r.supports ?? []) {
+    const next = r.text.indexOf(s.text, from);
+    const start = next >= 0 ? next : r.text.indexOf(s.text);
+    if (start < 0) continue;
+    from = start;
+    const end = start + s.text.length;
+    at.set(end, [...new Set([...(at.get(end) ?? []), ...s.sources])]);
+  }
+  let out = '';
+  let done = 0;
+  for (const end of [...at.keys()].sort((a, b) => a - b)) {
+    const links = at.get(end)!.slice(0, CITES_PER_TEXT)
+      .map((i) => r.sources[i]).filter((x) => x !== undefined)
+      .map((x) => `[${x.title.replace(/[[\]()]/g, ' ').trim() || '出典'}](${x.url})`);
+    out += r.text.slice(done, end) + (links.length ? `（${links.join('・')}）` : '');
+    done = end;
+  }
+  return out + r.text.slice(done);
 }
 
 /** 調査の提供者。 */
@@ -78,12 +113,16 @@ export class GeminiResearchProvider implements ResearchProvider {
     // 思考のパーツは除く。本文だけをつなぐ
     const text = (candidate?.content?.parts ?? []).filter((p) => p.text && !p.thought).map((p) => p.text).join('').trim();
     const gm = candidate?.groundingMetadata;
+    // URL の無い出典は除く。除いた後の番号に合わせて、文と出典の対応を付け直す
+    const chunks = gm?.groundingChunks ?? [];
+    const kept = chunks.map((c, i) => (c.web?.uri ? i : -1)).filter((i) => i >= 0);
     return {
       source: 'gemini',
       text: text.length > RESEARCH_TEXT_LIMIT ? `${text.slice(0, RESEARCH_TEXT_LIMIT)}\n…（以降は省略）` : text,
-      sources: (gm?.groundingChunks ?? [])
-        .map((c) => ({ title: c.web?.title ?? c.web?.uri ?? '', url: c.web?.uri ?? '' }))
-        .filter((s) => s.url),
+      sources: kept.map((i) => ({ title: chunks[i]!.web!.title ?? chunks[i]!.web!.uri!, url: chunks[i]!.web!.uri! })),
+      supports: (gm?.groundingSupports ?? [])
+        .map((s) => ({ text: s.segment?.text ?? '', sources: (s.groundingChunkIndices ?? []).map((i) => kept.indexOf(i)).filter((i) => i >= 0) }))
+        .filter((s) => s.text && s.sources.length > 0),
       queries: gm?.webSearchQueries ?? [],
       tokensUsed: json.usageMetadata?.totalTokenCount ?? 0,
     };
@@ -96,6 +135,7 @@ interface GeminiResponse {
     groundingMetadata?: {
       webSearchQueries?: string[];
       groundingChunks?: { web?: { uri?: string; title?: string } }[];
+      groundingSupports?: { segment?: { text?: string }; groundingChunkIndices?: number[] }[];
     };
   }[];
   usageMetadata?: { totalTokenCount?: number };

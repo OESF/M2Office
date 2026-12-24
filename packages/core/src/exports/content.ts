@@ -262,7 +262,9 @@ export function webReviewContent(r: WebReviewReport): ExportDocContent {
 
 /** 朝・週のブリーフ（第52.9節 段 2）。 */
 export function briefContent(b: Brief): ExportDocContent {
-  return { kind: 'doc', title: b.title, body: b.body ?? '', ai: true, feature: b.agentId === 'weekly-brief' ? '週次ブリーフ' : '朝のブリーフ', path: '/briefs' };
+  // 画面の中の場所（`/inventory/…`）は、書き出したファイルからは開けないので、文字だけを残す
+  const body = (b.body ?? '').replace(/\[([^[\]\n]{1,300})\]\(\/[^()\s]{0,300}\)/g, '$1');
+  return { kind: 'doc', title: b.title, body, ai: true, feature: b.agentId === 'weekly-brief' ? '週次ブリーフ' : '朝のブリーフ', path: '/briefs' };
 }
 
 /** 稼働の報告（管理者。第52.9節 段 2）。中身は運営の知らせから計算したもので、AI は書いていない。 */

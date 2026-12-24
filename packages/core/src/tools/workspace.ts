@@ -18,6 +18,7 @@ import { withCompartments } from '../engine/run-access.js';
 import { addDays, jst, ymd } from '../connectors/mock.js';
 import { ConnectorUnavailableError } from '../connectors/types.js';
 import { audienceOf } from './google.js';
+import { gmailThreadUrl } from '../mail/service.js';
 import { reachNotes, resolveGroupSpace } from '../chat/group-share.js';
 import { BUSY_SLOT, CALENDAR_EVENT, MAIL_MESSAGE, MAIL_SUMMARY, TASK_ITEM, common, opt, rArr, rBool, rNum, rObj, rStr } from './returns.js';
 
@@ -73,8 +74,12 @@ export const gmailUnread: Tool = {
       limit: typeof args['limit'] === 'number' ? args['limit'] : 50,
     });
     const rest = res.total - res.items.length;
+    // 本物の Gmail だけ、開くリンクを添える（見本の ID では開けない）
+    const google = ctx.connector.sourceFor(ctx.tenantId) === 'google';
+    const email = google && res.items.length ? (await ctx.repo.findUserById(ctx.tenantId, ctx.userId))?.email : null;
+    const items = google ? res.items.map((m) => ({ ...m, url: gmailThreadUrl(m.threadId ?? m.id, email) })) : res.items;
     return {
-      source: ctx.connector.sourceFor(ctx.tenantId), total: res.total, more: res.more, count: res.items.length, items: res.items,
+      source: ctx.connector.sourceFor(ctx.tenantId), total: res.total, more: res.more, count: res.items.length, items,
       ...(rest > 0 || res.more ? { remaining: `ほかに ${rest} 通${res.more ? '以上' : ''}の未読があります（新しい ${res.items.length} 通だけを返しました）` } : {}),
     };
   },
@@ -421,7 +426,7 @@ export const approvalsPending: Tool = {
     const items = all
       .filter((a) => canDecide(a, decider))
       .map((a) => ({ id: a.id, present: a.present, since: a.createdAt }));
-    return { count: items.length, items };
+    return { count: items.length, path: '/approvals', items };
   },
 };
 

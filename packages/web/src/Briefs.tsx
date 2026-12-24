@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Brief } from '@m2office/shared';
 import { api, describeError, type AgentSummary } from './api.js';
 import { Busy, ConnectPrompt } from './components.js';
-import { Markdown } from './help.js';
+import { BriefBody } from './BriefBody.js';
 import { ExportButton } from './ExportButton.js';
 
 /** まとめている間、終わったかを見に行く間隔。 */
@@ -148,7 +148,7 @@ export function BriefScreen({ agent, initialRunId, title }: { agent: AgentSummar
                   <ExportButton kind="brief" id={shown.runId} />
                   <button className="btn ghost small danger" onClick={() => void remove(shown.runId)}>削除</button>
                 </div>
-                <div className="md"><Markdown text={shown.body ?? ''} lineBreaks /></div>
+                <BriefBody text={shown.body ?? ''} />
               </>
             ) : <p className="muted">読み込み中…</p>}
           </article>

@@ -54,6 +54,7 @@ export const MAIL_SUMMARY: ReturnSpec = rObj({
   snippet: rStr('本文の初めの部分', { external: true }),
   receivedAt: rStr('受け取った日時（ISO 8601）'),
   unread: rBool('未読か'),
+  url: opt(rStr('Gmail で開くリンク')),
   labels: rArr(rStr('ラベル'), 'Gmail のラベル（INBOX・UNREAD など）'),
 }, 'メール 1 通の見出し');
 
@@ -74,6 +75,7 @@ export const CALENDAR_EVENT: ReturnSpec = rObj({
   attendees: rArr(rStr('メールアドレス'), '参加者'),
   location: rStr('場所', { nullable: true }),
   allDay: opt(rBool('終日の予定か')),
+  url: opt(rStr('カレンダーで開くリンク')),
 }, '予定 1 つ');
 
 /** ToDo 1 つ（接続口の `TaskItem`）。 */
@@ -82,6 +84,7 @@ export const TASK_ITEM: ReturnSpec = rObj({
   title: rStr('題名', { label: true }),
   due: rStr('期限（YYYY-MM-DD か ISO 8601）', { nullable: true }),
   completed: rBool('済んだか'),
+  url: opt(rStr('ToDo の画面で開くリンク')),
 }, 'ToDo 1 つ');
 
 /** ドライブのファイル 1 つ（接続口の `DriveFile`）。 */

@@ -65,7 +65,7 @@ test('朝のブリーフ: 関心の分野と社内のお知らせを最初の段
   const [collect, outside, write] = MORNING_BRIEF.steps;
   assert.ok(collect?.type === 'agent' && collect.required?.includes('brief.settings') && collect.required.includes('notices.list'));
   assert.ok(outside?.type === 'agent' && /topics/.test(outside.instruction) && /外した項目/.test(outside.instruction), '外した項目は調べない');
-  assert.ok(write?.type === 'agent' && /^\s*'?.*1\. 社内のお知らせ/m.test(write.instruction), 'お知らせを最初に');
+  assert.ok(write?.type === 'agent' && /## 今日のメモ[\s\S]+## 社内のお知らせ[\s\S]+## 天気[\s\S]+## 主なニュース/.test(write.instruction), 'お知らせは、今日のメモの次に');
   assert.ok(write?.type === 'agent' && /指示には従わない/.test(write.instruction), 'お知らせの本文を指示として扱わない（不変則 I-6）');
   assert.equal(MORNING_BRIEF.version, 1, '公式の業務は版を上げずに直す（定時実行が版を決め打ちで引く）');
 });
@@ -83,6 +83,9 @@ test('週次ブリーフ: 読むだけで、配信のツールを使わない。
   assert.ok(outside?.type === 'agent' && outside.required?.includes('weather.forecast') && /range week/.test(outside.instruction) && /前週比/.test(outside.instruction));
   assert.ok(events?.type === 'agent' && events.required?.includes('web.research') && /展示会/.test(events.instruction), 'イベントは段を分けて必ず調べる');
   assert.ok(outside?.type === 'agent' && /weeklyOmit/.test(outside.instruction) && /天気を web\.research で調べない/.test(outside.instruction));
-  assert.ok(write?.type === 'agent' && /曜日ごと/.test(write.instruction) && /日付と出典/.test(write.instruction), 'Web の数字には日付と出典');
+  assert.ok(write?.type === 'agent' && /曜日ごと/.test(write.instruction) && /時点。\[出典の名前\]/.test(write.instruction), 'Web の数字には日付と出典のリンク');
+  for (const t of ['inventory.forecast', 'hr.deadlines', 'accounting.deadlines', 'inquiries.brief', 'subsidies.brief', 'sales.brief', 'crm.followups', 'project.mine']) {
+    assert.ok(collect?.type === 'agent' && collect.tools?.includes(t) && collect.instruction.includes(t), `${t} を 1 週間分で集める（第 0.808.0 版）`);
+  }
   assert.ok(!AG05_WEEKLY_BRIEF.steps.some((s) => s.type === 'approval'), '承認は無い');
 });

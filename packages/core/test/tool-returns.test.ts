@@ -289,5 +289,5 @@ test('確かめ: 合わないところを、値を出さずに項目の道筋で
 
 test('返すものの定義を短い文にする（推論と開発者マニュアルに見せる）', () => {
   const s = describeReturns(registry.get('tasks.list')!.returns!);
-  assert.equal(s, 'count?、items[]{id・title・due・completed}');
+  assert.equal(s, 'count?、items[]{id・title・due・completed・url?}');
 });

@@ -22,7 +22,7 @@ import { voiceWords } from '../secretary/voice-words.js';
 import { randomUUID } from 'node:crypto';
 import {
   alwaysRequiresApproval, canDecide, canUseAgent, writeInternalNeedsApproval,
-  type AutomationPolicy, type TenantSettings, type WritingStyle,
+  tidyBrief, type AutomationPolicy, type TenantSettings, type WritingStyle,
   type AgentDefinition, type AgentStep, type ApprovalStep, type Approval, type Job, type Run,
   type RunStep, type Step, type ContactScope, type InventorySettings, type WebColumnSettings, type InquirySettings, type CompetitorSettings, type AnnouncementSettings, type WebReviewSettings, type ContractSettings, type SalesDocsSettings, type TaxRateEntry, type SubsidySettings, type DecisionSettings, type MemberSettings, type PrintDesignSettings, type LibrarySettings, type ReservationSettings, type SiteUpdatesSettings,
 } from '@m2office/shared';
@@ -102,6 +102,7 @@ import type { ColumnSignageService } from '../columns/signage.js';
 import type { WebReviewService } from '../web-review/service.js';
 import type { LaborCalendar } from '../hr/calendar-service.js';
 import { answerOfSteps } from '../memory/work.js';
+import { BRIEF_LINK_NOTE, collectLinks, restoreLinks, shortenLinks } from '../brief/links.js';
 import { substituteArguments } from '../extensions/skill.js';
 import { AI_NOT_CONFIGURED_MESSAGE, aiAvailable } from '../llm/unconfigured.js';
 import { GoogleQuestionError, type GoogleQuestion } from '../google/agent/errors.js';
@@ -375,8 +376,12 @@ export interface RunEngineDeps {
   };
 }
 
-/** ブリーフの通知の本文の上限（字）。長すぎる答えで通知の一覧が重くならないように。 */
-const BRIEF_NOTICE_MAX = 8000;
+/**
+ * ブリーフの通知の本文の上限（字）。暴走した答えで通知の一覧が重くならないように置く。
+ *
+ * @remarks 出典の URL は 1 つで 200 字を超えることがあるため、ふつうのブリーフが途中で切れない大きさにする
+ */
+const BRIEF_NOTICE_MAX = 40_000;
 
 /**
  * 実行エンジン。
@@ -1452,7 +1457,11 @@ export class RunEngine {
       // 社内への共有を記録したあと「承認待ち」として投稿と登録を出さずに終えた）
       // スキルの業務は、指示の $ARGUMENTS・$名前 を入力で置き換える（スキルと同じ。仕様書 第12.12.2節）
       const shown = def.skill ? { ...step, instruction: substituteArguments(step.instruction, input, def.skill.arguments) } : step;
-      const prompt = buildStepPrompt(shown, input, previous) + (mode === 'plan' ? PLAN_NOTE : '') + (held > 0 ? AFTER_APPROVAL_NOTE : '');
+      // ブリーフは、道具が返した行き先だけをリンクにする。長い行き先は印にして推論に渡し、書き上がった文で元に戻す（第9.5.5.1.4節、ADR-0213）
+      const briefing = def.category === 'briefing';
+      const known = briefing ? collectLinks(previous.map((s) => s.output)) : new Set<string>();
+      const seen = briefing ? previous.map((s) => ({ ...s, output: shortenLinks(s.output, known) })) : previous;
+      const prompt = buildStepPrompt(shown, input, seen) + (briefing ? BRIEF_LINK_NOTE : '') + (mode === 'plan' ? PLAN_NOTE : '') + (held > 0 ? AFTER_APPROVAL_NOTE : '');
       /*
         ツールを呼んだら、その結果を渡してもう一度考えさせる（仕様書 第9.3.2節）。
         1 往復で終えると、推論がツールを呼んだ時点でステップが終わり、**文が 1 つも残らない**。
@@ -1676,6 +1685,7 @@ export class RunEngine {
           }
           // 呼んだツールは、往復のどれで呼んだものもすべて記録する（仕様書 第9.3.2節）
           toolResults.push(...roundResults);
+          const told = briefing ? shortenLinks(roundResults, collectLinks(roundResults)) : roundResults;
           // 確認を求めるものがあれば、往復を続けずにここで止める。
           // 組み立て（plan）では止めない。その段で行う操作を最後まで出させる
           if ((deferred.length > 0 || asked.length > 0) && mode === 'run') {
@@ -1688,11 +1698,11 @@ export class RunEngine {
             // 呼び出しと結果は 1 対 1（上の分かれ道は、どれも結果を 1 つだけ足す）
             history.push({ role: 'assistant', content: res.text, toolCalls: res.toolCalls });
             for (const [i, c] of res.toolCalls.entries()) {
-              history.push({ role: 'tool', toolCallId: c.id, content: resultText(JSON.stringify(roundResults[i] ?? null), resultLimit(llm)) });
+              history.push({ role: 'tool', toolCallId: c.id, content: resultText(JSON.stringify(told[i] ?? null), resultLimit(llm)) });
             }
           } else {
             history.push({ role: 'assistant', content: res.text });
-            history.push({ role: 'user', content: toolReport(roundResults, resultLimit(llm)) });
+            history.push({ role: 'user', content: toolReport(told, resultLimit(llm)) });
           }
         }
       };
@@ -1709,6 +1719,12 @@ export class RunEngine {
         text = reviewed.text;
         tokensUsed += reviewed.tokensUsed;
         spent += reviewed.costJpy;
+      }
+
+      if (briefing) {
+        text = restoreLinks(text, new Set([...known, ...collectLinks(toolResults)]), step.instruction);
+        // 届ける文は、見出しの印をそろえる（第9.5.5.1.5節）
+        if (def.steps.at(-1)?.id === step.id) text = tidyBrief(text);
       }
 
       // 呼び出しの記録は段の出力に残す。利用者の画面には出さず、管理者の画面の実行の詳細で見る（第49.7節。第 0.606.2 版）

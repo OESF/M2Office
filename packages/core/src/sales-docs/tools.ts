@@ -730,8 +730,8 @@ export const salesBrief: Tool = {
       .filter((o) => o.createdBy === ctx.userId && (o.status === 'open' || o.status === 'partial') && o.dueOn && o.dueOn <= tomorrow);
     return {
       available: true, untrusted: true, path: '/sales',
-      draftInvoices: drafts.slice(0, 10).map((d) => ({ to: d.party.name, total: d.total, subject: d.subject })),
-      dueOrders: orders.slice(0, 10).map((o) => ({ from: o.party.name, number: o.number, dueOn: o.dueOn, late: !!o.dueOn && o.dueOn < today })),
+      draftInvoices: drafts.slice(0, 10).map((d) => ({ to: d.party.name, total: d.total, subject: d.subject, path: salesDocPath(d.id) })),
+      dueOrders: orders.slice(0, 10).map((o) => ({ from: o.party.name, number: o.number, dueOn: o.dueOn, late: !!o.dueOn && o.dueOn < today, path: salesOrderPath(o.id) })),
     };
   },
 };
