@@ -641,5 +641,5 @@ export function bkFiscalYear(month: string, startMonth: number): { from: string;
 export const BK_ACTION_LABELS: Record<string, string> = {
   create: '入れた', update: '直した', void: '取り消した', review: '確かめた', attach: '証憑を付けた', close: '月を締めた', reopen: '月を開け直した', lock: '年度を閉じた',
   opening: '始めの残高を入れた', import: '明細を入れた', export: '書き出した', account: '科目を変えた', 'accounts-import': '科目の一覧を読み込んだ', 'accounts-undo': '科目の読み込みを元に戻した', bank: '口座を変えた', rule: '覚えを変えた', settings: '設定を変えた',
-  asset: '固定資産の台帳を変えた', closing: '決算の答えを変えた', return: '申告の答えを変えた', filer: '申告書に書く会社の情報を変えた',
+  asset: '固定資産の台帳を変えた', closing: '決算の答えを変えた', return: '申告の答えを変えた', filer: '申告書に書く会社の情報を変えた', income: '確定申告の答えを変えた', 'income-owner': '確定申告を見られる人を変えた',
 };

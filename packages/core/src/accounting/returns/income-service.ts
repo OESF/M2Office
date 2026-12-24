@@ -1,0 +1,319 @@
+/**
+ * @file 個人事業主の所得税の確定申告の処理（仕様書 第61.11節・第61.13節、ADR-0202）。決算書の数字と本人の答えから、第一表と第二表を作る。
+ *
+ * - **中身を見られるのは、事業主本人と、本人が許した人だけ。** 会社の管理者と経理の担当も、許されていなければ見られない。データベースの行ごとの決まりでも同じに守る（移行 281）
+ * - 申告書は保存せず、開くたびに計算する。残すのは答えと、出した日と、出したときの欄の値
+ * - 帳簿の操作の記録と監査の記録には、変えたことと年だけを残し、中身と変えた項目の名前は書かない（医療費や家族のことが、帳簿の担当に伝わらないように）
+ * - 秘書と業務の道具には、まだ出さない。**M2Office は申告も納付もしない**
+ */
+
+import {
+  BK_INCOME_DISABILITY, BK_INCOME_GIFTS, BK_INCOME_LIMITS, BK_INCOME_SPECIALS, BK_LIMITS, DEFAULT_INCOME_ANSWERS, bkSoleOf,
+  type BkFiler, type BkIncomeAnswers, type BkIncomeBooks, type BkIncomeClosed, type BkIncomeDisability, type BkIncomeFiled, type BkIncomeGiftKind, type BkIncomeLine, type BkIncomeRelative, type BkIncomeSpecial, type BkIncomeView,
+} from '@m2office/shared';
+import type { ClosingBooks } from '../closing-service.js';
+import { incomeTaxRules } from '../law/income-tax-2026.js';
+import { TAX_OFFICES } from '../law/tax-offices.js';
+import type { AccountingSole } from '../sole.js';
+import type { BkOwner } from '../store.js';
+import { isDay, mergeFiler, obj, returnToday, savedFiler, soleFilerGaps, str, type Fail, type ReturnDeps, type Who } from './common.js';
+import { incomeCsv, firstSheet, headSheet, payersOf, secondSheet, workersOf } from './income-sheets.js';
+import { calcIncomeTax, type IncomeTaxResult } from './income-tax.js';
+import { incomePdf } from './pdf.js';
+
+/** `AccountingService` から借りる処理。 */
+export interface IncomeDeps extends Pick<ReturnDeps, 'store' | 'company' | 'parties' | 'record' | 'now'> {
+  sole: AccountingSole;
+  /** 個人事業の会社の帳簿の様子。経理の担当かは確かめない（区画の権限は、この処理が確かめる） */
+  books: (tenantId: string) => Promise<ClosingBooks | Fail>;
+  /** 会計を使える人で、止められていなければ、会社の管理者か */
+  person: (who: Who) => Promise<{ admin: boolean } | null>;
+  /** 屋号のはじめの値（会社の情報の名前） */
+  shop: (tenantId: string) => Promise<string>;
+  /** 会社の、いま使えている人 */
+  people: (tenantId: string) => Promise<{ id: string; name: string }[]>;
+}
+
+const CORNER = '決算書の数字を使って、国税庁の確定申告書等作成コーナーで作ってください';
+const DENIED = '確定申告の中身を見られるのは、事業主本人と、本人が許した人だけです';
+const OWNER_ONLY = '事業主本人だけができます';
+const era = (year: number) => `令和 ${year - 2018} 年分`;
+const yenOf = (v: unknown): number => { const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v.normalize('NFKC').replace(/[,円\s]/g, '')) : 0; return Number.isSafeInteger(n) && n >= 0 && n <= BK_LIMITS.amountMax ? n : 0; };
+const orNull = (v: unknown): number | null => (v === null || v === undefined || v === '' ? null : yenOf(v));
+const list = (v: unknown, max: number): Record<string, unknown>[] => (Array.isArray(v) ? v.slice(0, max).map(obj) : []);
+const dayOf = (v: unknown): string | null => (isDay(v) ? v : null);
+const disabilityOf = (v: unknown): BkIncomeDisability => (Object.hasOwn(BK_INCOME_DISABILITY, String(v)) ? v as BkIncomeDisability : 'none');
+
+function relativeOf(r: Record<string, unknown>, spouse: boolean): BkIncomeRelative {
+  const cohabiting = r['cohabiting'] !== false;
+  return {
+    name: str(r['name'], 30), relation: spouse ? '配偶者' : str(r['relation'], 10), birthDate: dayOf(r['birthDate']), pay: orNull(r['pay']), pension: yenOf(r['pension']), other: yenOf(r['other']),
+    disability: disabilityOf(r['disability']), cohabiting, address: cohabiting ? '' : str(r['address'], 60),
+  };
+}
+
+/** 答えを、読める形だけ受け取って重ねる。渡さなかった項目は変えない。 */
+export function mergeIncome(cur: BkIncomeAnswers, p: Record<string, unknown>): BkIncomeAnswers {
+  const next = structuredClone(cur);
+  const has = (k: keyof BkIncomeAnswers) => Object.hasOwn(p, k);
+  const L = BK_INCOME_LIMITS;
+  for (const [k, max] of [['job', 20], ['shop', 30], ['head', 30], ['headRelation', 10]] as const) if (has(k)) next[k] = str(p[k], max);
+  for (const k of ['birthDate', 'openedOn', 'closedOn'] as const) if (has(k)) next[k] = dayOf(p[k]);
+  for (const k of ['student', 'otherOffice', 'checked'] as const) if (has(k)) next[k] = p[k] === true;
+  if (has('disability')) next.disability = disabilityOf(p['disability']);
+  if (has('widow')) next.widow = p['widow'] === 'widow' || p['widow'] === 'single-parent' ? p['widow'] : 'none';
+  if (has('resident')) next.resident = p['resident'] === 'salary' ? 'salary' : 'self';
+  if (has('spouse')) next.spouse = p['spouse'] === null ? null : relativeOf(obj(p['spouse']), true);
+  if (has('relatives')) next.relatives = list(p['relatives'], L.family).map((r) => relativeOf(r, false));
+  if (has('slips')) next.slips = list(p['slips'], L.slips).map((s) => ({ kind: s['kind'] === 'pension' ? 'pension' : 'salary', payer: str(s['payer'], 30), address: str(s['address'], 60), pay: yenOf(s['pay']), tax: yenOf(s['tax']), social: yenOf(s['social']), life: yenOf(s['life']), earthquake: yenOf(s['earthquake']) }));
+  if (has('payers')) next.payers = list(p['payers'], 200).map((s) => ({ party: str(s['party'], 80), address: str(s['address'], 60), withheld: orNull(s['withheld']) }));
+  if (has('workers')) next.workers = list(p['workers'], L.workers).map((s) => ({ name: str(s['name'], 40), birthDate: dayOf(s['birthDate']), months: Math.min(12, yenOf(s['months'])), amount: orNull(s['amount']) }));
+  const lines = (v: unknown): BkIncomeLine[] => list(v, L.lines).map((s) => ({ label: str(s['label'], 20), amount: orNull(s['amount']) }));
+  if (has('social')) next.social = lines(p['social']);
+  if (has('small')) next.small = lines(p['small']);
+  if (has('life')) { const v = obj(p['life']); next.life = { newGeneral: yenOf(v['newGeneral']), oldGeneral: yenOf(v['oldGeneral']), care: yenOf(v['care']), newPension: yenOf(v['newPension']), oldPension: yenOf(v['oldPension']) }; }
+  if (has('earthquake')) { const v = obj(p['earthquake']); next.earthquake = { quake: yenOf(v['quake']), oldLong: yenOf(v['oldLong']) }; }
+  if (has('medical')) { const v = obj(p['medical']); const kind = v['kind'] === 'medical' || v['kind'] === 'self' ? v['kind'] : 'none'; next.medical = { kind, paid: kind === 'none' ? 0 : yenOf(v['paid']), covered: kind === 'none' ? 0 : yenOf(v['covered']) }; }
+  if (has('gifts')) next.gifts = list(p['gifts'], L.gifts).map((s) => ({ to: str(s['to'], 40), kind: Object.hasOwn(BK_INCOME_GIFTS, String(s['kind'])) ? s['kind'] as BkIncomeGiftKind : 'other', amount: yenOf(s['amount']) }));
+  if (has('prepaid')) next.prepaid = yenOf(p['prepaid']);
+  if (has('specials')) next.specials = (Array.isArray(p['specials']) ? p['specials'] : []).filter((x): x is BkIncomeSpecial => Object.hasOwn(BK_INCOME_SPECIALS, String(x)));
+  if (next.specials.length > 0) next.checked = false;
+  return next;
+}
+
+/** 前の年の答えから、次の年も同じと考えられるものだけを引き継ぐ。額は引き継がず、聞き直す。 */
+export function carryIncome(p: BkIncomeAnswers): BkIncomeAnswers {
+  const again = (r: BkIncomeRelative): BkIncomeRelative => ({ ...r, pay: null, pension: 0, other: 0 });
+  const lines = (l: BkIncomeLine[]) => l.map((x) => ({ ...x, amount: null }));
+  return {
+    ...structuredClone(DEFAULT_INCOME_ANSWERS), birthDate: p.birthDate, job: p.job, shop: p.shop, head: p.head, headRelation: p.headRelation, disability: p.disability, widow: p.widow, spouse: p.spouse ? again(p.spouse) : null, relatives: p.relatives.map(again),
+    payers: p.payers.map((x) => ({ ...x, withheld: null })), workers: p.workers.map((x) => ({ ...x, amount: null })), social: lines(p.social), small: lines(p.small), resident: p.resident, otherOffice: p.otherOffice,
+  };
+}
+
+/** 書く前に、足りない答え。 */
+export function incomeTodo(a: BkIncomeAnswers, b: BkIncomeBooks): string[] {
+  const out: string[] = [];
+  if (!a.birthDate) out.push('あなたの生年月日を入れてください');
+  const family = [...(a.spouse ? [a.spouse] : []), ...a.relatives];
+  for (const p of family) {
+    const who = p.name ? `${p.name}さん` : 'ご家族';
+    const lack = [...(p.name ? [] : ['名前']), ...(p.relation ? [] : ['続柄']), ...(p.birthDate ? [] : ['生年月日']), ...(p.pay === null ? ['給与の年収（無ければ 0）'] : []), ...(p.cohabiting || p.address ? [] : ['住所'])];
+    if (lack.length > 0) out.push(`${who}の${lack.join('・')}を入れてください`);
+    if (p.name && b.family > 0 && b.workers.some((w) => w.name.replace(/\s/g, '') === p.name.replace(/\s/g, ''))) out.push(`${who}は家族の従業員なので、配偶者控除・扶養控除は受けられません。「家族」から外してください`);
+  }
+  for (const s of a.slips) if (!s.payer || s.pay === 0) out.push('源泉徴収票の支払者と支払金額を入れてください');
+  for (const l of [...a.social, ...a.small]) if (!l.label || l.amount === null) out.push(`${l.label || '保険料・掛金の名前'}${l.label ? 'の、今年払った額' : 'と額'}を入れてください`);
+  if (a.gifts.some((g) => !g.to || g.amount === 0)) out.push('寄附先と額を入れてください');
+  const noAddress = payersOf(a, b).filter((p) => p.tax > 0 && !p.address);
+  if (noAddress.length > 0) out.push(`報酬から税金を引いた相手の所在地を入れてください（${noAddress.map((p) => p.party || '名前なし').slice(0, 3).join('、')}${noAddress.length > 3 ? 'ほか' : ''}）`);
+  const workers = workersOf(a, b);
+  for (const w of workers) if (!w.birthDate || w.months === 0 || w.amount === null) out.push(`家族の従業員の${w.name}さんの、生年月日・働いた月数${w.amount === null ? '・給与の額' : ''}を入れてください`);
+  if (workers.length > 1 && workers.every((w) => w.amount !== null) && workers.reduce((n, w) => n + w.amount!, 0) !== b.family) out.push(`家族の従業員の給与の合計が、決算書の額（${b.family.toLocaleString('ja-JP')} 円）と合いません`);
+  if (b.family > 0 && b.workers.length === 0) out.push('会計の「設定」で、届け出た家族の従業員の名前を入れてください');
+  if (!a.checked) out.push('「当てはまるもの」が無いかを確かめてください');
+  return [...new Set(out)];
+}
+
+/** 区画を開いた結果。 */
+interface Gate { c: ClosingBooks; owner: BkOwner; people: { id: string; name: string }[] }
+interface Made { view: BkIncomeView; result: IncomeTaxResult }
+
+/**
+ * 所得税の確定申告の処理。
+ *
+ * @remarks テナント境界: すべての読み書きは会社の ID で絞る（不変則 I-2）。どの口も、初めに `gate` で事業主か許された人かを確かめる
+ */
+export class IncomeReturns {
+  constructor(private readonly deps: IncomeDeps) {}
+
+  /** その人が、確定申告の区画を見られるか（事業主本人か、許された人）。 */
+  async allowed(who: Who): Promise<boolean> {
+    const o = await this.deps.store.getOwner(who.tenantId);
+    return !!o && (o.userId === who.userId || o.allowed.includes(who.userId));
+  }
+
+  /** 確定申告のタブを出すか（区画を見られる人か、事業主がまだ決まっていないとき）。 */
+  async tab(who: Who): Promise<boolean> {
+    const o = await this.deps.store.getOwner(who.tenantId);
+    if (o && (o.userId === who.userId || o.allowed.includes(who.userId))) return true;
+    return !o || !(await this.deps.people(who.tenantId)).some((p) => p.id === o.userId);
+  }
+
+  private async gate(who: Who): Promise<Fail | { closed: BkIncomeClosed } | Gate> {
+    const me = await this.deps.person(who);
+    if (!me) return { error: DENIED };
+    const c = await this.deps.books(who.tenantId);
+    if ('error' in c) return c;
+    const [owner, people] = await Promise.all([this.deps.store.getOwner(who.tenantId), this.deps.people(who.tenantId)]);
+    // 事業主の利用を止めた後は、会社の管理者が決め直せる（前の事業主の答えは、新しい事業主には見えない）
+    const live = owner && people.some((p) => p.id === owner.userId) ? owner : null;
+    if (!live) return { closed: { state: 'unset', canSet: me.admin, me: who.userId, users: me.admin ? people : [] } };
+    if (live.userId !== who.userId && !live.allowed.includes(who.userId)) return { closed: { state: 'denied', canSet: false, me: who.userId, users: [] } };
+    return { c, owner: live, people };
+  }
+
+  /** 選べる年。帳簿を始めた年から今年まで。ふつうは前の年（無ければ今年）を開く。 */
+  private yearOf(c: ClosingBooks, year: unknown): { year: number; years: number[] } | null {
+    const [first, now] = [Number(c.start.slice(0, 4)), Number(returnToday(this.deps).slice(0, 4))];
+    const years = Array.from({ length: Math.max(1, now - first + 1) }, (_, k) => first + k).reverse();
+    if (year === undefined || year === null || year === '') return { year: Math.max(first, now - 1), years };
+    const y = Number(year);
+    return years.includes(y) ? { year: y, years } : null;
+  }
+
+  private async answers(who: Who, owner: string, year: number): Promise<{ answers: BkIncomeAnswers; filed: BkIncomeFiled | null }> {
+    const { store } = this.deps;
+    const cur = await store.getIncome(who.tenantId, who.userId, owner, year);
+    if (cur) return { answers: { ...structuredClone(DEFAULT_INCOME_ANSWERS), ...cur.answers }, filed: cur.filed };
+    const prev = await store.getIncome(who.tenantId, who.userId, owner, year - 1);
+    return { answers: prev ? carryIncome({ ...structuredClone(DEFAULT_INCOME_ANSWERS), ...prev.answers }) : { ...structuredClone(DEFAULT_INCOME_ANSWERS), shop: (await this.deps.shop(who.tenantId)).slice(0, 30) }, filed: null };
+  }
+
+  private async make(who: Who, g: Gate, year: number, years: number[]): Promise<Made> {
+    const { c, owner, people } = g;
+    const [saved, book, filer, parties] = await Promise.all([this.answers(who, owner.userId, year), this.deps.sole.forIncome(c, year), savedFiler(this.deps, c.tenantId), this.deps.parties(c.tenantId)]);
+    const { statement } = book;
+    const blue = statement.filing === 'blue';
+    const field = (no: string) => statement.pages[0]?.fields.find((x) => x.no === no)?.amount ?? 0;
+    const books: BkIncomeBooks = {
+      filing: statement.filing, sales: field(blue ? '①' : '④'), income: statement.income, family: field(blue ? '㊳' : '⑳'), blueDeduction: statement.deduction.amount,
+      withheld: book.withheld.map(({ party, received, withheld }) => ({ party, received, withheld })), workers: bkSoleOf(c.settings).family.map(({ name, relation }) => ({ name, relation })),
+    };
+    // 相手の所在地は、請求書の宛先と受け取った書類から分かっていれば聞かない
+    const answers: BkIncomeAnswers = { ...saved.answers, payers: books.withheld.map((w) => { const p = saved.answers.payers.find((x) => x.party === w.party); const known = parties.get(w.party); return { party: w.party, address: p?.address || known?.number?.replace(/^T/, '') || known?.address || '', withheld: p?.withheld ?? null }; }) };
+    const law = incomeTaxRules(year);
+    const result = calcIncomeTax({ law: law ?? incomeTaxRules(2026)!, answers, business: books, withheld: payersOf(answers, books).reduce((n, p) => n + p.tax, 0) });
+    const b = result.boxes;
+    const stop = !law ? `${era(year)}の申告書の決まりは、まだ入っていません。国税庁の手引きが出てから作れるようにします`
+      : answers.specials.length > 0 ? `「${BK_INCOME_SPECIALS[answers.specials[0]!]}」ときの申告書は、まだ作れません。${CORNER}`
+        : book.partial && !book.founded ? `${c.start.slice(0, 4)} 年 ${Number(c.start.slice(5))} 月から付け始めたため、1 月からの数字がそろっていません。前の帳簿と合わせて、国税庁の確定申告書等作成コーナーで作ってください`
+          : b['12']! < 0 ? `所得の合計が赤字（${Math.abs(b['12']!).toLocaleString('ja-JP')} 円）です。赤字の申告書（第四表）は、まだ作れません。青色申告なら、赤字は申告すれば次の 3 年に繰り越せます。${CORNER}`
+            : b['12']! > law.incomeLimit ? `所得が大きいときの別の計算に、まだ対応していません。${CORNER}` : '';
+    const sum = b['52'] ?? -(b['53'] ?? 0);
+    const gaps = soleFilerGaps(filer, sum < 0);
+    const todo = stop ? [] : [
+      ...(statement.left.length > 0 ? [`決算書が、まだ下書きです（残り ${statement.left.length} つ）`] : []), ...incomeTodo(answers, books),
+      ...(book.founded && !answers.openedOn ? ['事業を始めた日を入れてください'] : []), ...(gaps.length > 0 ? [`申告書に書く情報に足りないところがあります（${gaps.join('、')}）`] : []),
+    ];
+    const notes = stop ? [] : [
+      ...result.warnings,
+      ...(b['28']! > 0 ? [`${answers.medical.kind === 'self' ? 'セルフメディケーション税制' : '医療費控除'}には、明細書も要ります。領収書か医療費のお知らせを見て、作成コーナーか e-Tax で入れてください`] : []),
+    ];
+    const { filed } = saved;
+    const mine = owner.userId === who.userId;
+    const view: BkIncomeView = {
+      year, to: `${year}-12`, years: years.map((y) => `${y}-12`), due: law?.dueOn ?? `${year + 1}-03-15`, transferOn: law?.transferOn ?? '', answers: { ...answers, filed: filed ? { on: filed.on } : null }, books, stop, todo, notes,
+      total: stop ? null : { tax: b['46']!, withheld: b['49']!, prepaid: answers.prepaid, sum }, sheets: stop ? [] : [headSheet(answers, filer, sum < 0), ...firstSheet(result), ...secondSheet(answers, books, result, year)],
+      changed: !!filed && !stop && [...new Set([...Object.keys(filed.boxes), ...Object.keys(b)])].some((k) => (filed.boxes[k] ?? 0) !== (b[k] ?? 0)),
+      filer, filerGaps: gaps, offices: TAX_OFFICES, owner: { id: owner.userId, name: people.find((p) => p.id === owner.userId)?.name ?? '', mine }, allowed: mine ? owner.allowed : [], users: mine ? people.filter((p) => p.id !== owner.userId) : [],
+    };
+    return { view, result };
+  }
+
+  /** 区画を開いて、その年の申告書を作る。 */
+  private async open(who: Who, year: unknown): Promise<Fail | (Gate & Made)> {
+    const g = await this.gate(who);
+    if ('error' in g) return g;
+    if ('closed' in g) return { error: DENIED };
+    const y = this.yearOf(g.c, year);
+    if (!y) return { error: '年を選んでください' };
+    return { ...g, ...(await this.make(who, g, y.year, y.years)) };
+  }
+
+  /** 確定申告の画面に出すもの。事業主が決まっていないか、許されていなければ、そのことだけを返す。 */
+  async view(who: Who, year?: unknown): Promise<Fail | { closed: BkIncomeClosed } | { return: BkIncomeView }> {
+    const g = await this.gate(who);
+    if ('error' in g || 'closed' in g) return g;
+    const y = this.yearOf(g.c, year);
+    return y ? { return: (await this.make(who, g, y.year, y.years)).view } : { error: '年を選んでください' };
+  }
+
+  /** 答えを残す。 */
+  async answer(who: Who, year: unknown, patch: unknown): Promise<Fail | { return: BkIncomeView }> {
+    const g = await this.gate(who);
+    if ('error' in g) return g;
+    if ('closed' in g) return { error: DENIED };
+    const y = year === undefined ? null : this.yearOf(g.c, year);
+    if (!y) return { error: '年を選んでください' };
+    const cur = await this.answers(who, g.owner.userId, y.year);
+    await this.deps.store.saveIncome(who.tenantId, who.userId, g.owner.userId, y.year, { answers: mergeIncome(cur.answers, obj(patch)), filed: cur.filed });
+    await this.deps.record(who, 'income', { year: y.year });
+    return { return: (await this.make(who, g, y.year, y.years)).view };
+  }
+
+  /** 出した日を残す（`null` で取り消す）。出したときの欄の値を控え、後で数字が変わったら知らせる。 */
+  async file(who: Who, year: unknown, on: unknown): Promise<Fail | { return: BkIncomeView }> {
+    const m = await this.open(who, year ?? 'none');
+    if ('error' in m) return m;
+    const { view } = m;
+    if (on !== null && (!isDay(on) || on > returnToday(this.deps) || on <= `${view.year}-12-31`)) return { error: '出した日を、正しく入れてください' };
+    if (on !== null && (view.stop || view.todo.length > 0)) return { error: view.stop || view.todo.join('。') };
+    const cur = await this.answers(who, m.owner.userId, view.year);
+    await this.deps.store.saveIncome(who.tenantId, who.userId, m.owner.userId, view.year, { ...cur, filed: on === null ? null : { on: String(on), boxes: m.result.boxes } });
+    await this.deps.record(who, 'income', { year: view.year });
+    return this.answeredView(who, view.year);
+  }
+
+  private async answeredView(who: Who, year: number): Promise<Fail | { return: BkIncomeView }> {
+    const m = await this.open(who, year);
+    return 'error' in m ? m : { return: m.view };
+  }
+
+  /**
+   * 控えの PDF か、欄の値の CSV を作る。M2Office はどこにも送らない。
+   *
+   * @param format `pdf` か `csv`
+   */
+  async download(who: Who, year: unknown, format: unknown): Promise<Fail | { name: string; mime: string; bytes: Uint8Array; notes: string[] }> {
+    if (format !== 'pdf' && format !== 'csv') return { error: 'ファイルの形を選んでください' };
+    const m = await this.open(who, year ?? 'none');
+    if ('error' in m) return m;
+    const { view } = m;
+    if (view.stop) return { error: view.stop };
+    await this.deps.record(who, 'export', { format: `income-${format}`, year: view.year });
+    const title = `${era(view.year)} 所得税及び復興特別所得税の確定申告書`;
+    const base = `${title.replace(/\s+/g, '')}${view.todo.length > 0 ? '_下書き' : ''}`;
+    if (format === 'pdf') return { name: `${base}_控え.pdf`, mime: 'application/pdf', bytes: await incomePdf(title, view, this.deps.now()), notes: [] };
+    return { name: `${base}.csv`, mime: 'text/csv; charset=utf-8', bytes: new TextEncoder().encode(incomeCsv(title, view.sheets)), notes: [] };
+  }
+
+  /** 申告書に書く情報（消費税の申告と同じもの）を変える。事業主は、経理の担当でなくても変えられる。 */
+  async saveFiler(who: Who, patch: unknown): Promise<Fail | { filer: BkFiler }> {
+    const g = await this.gate(who);
+    if ('error' in g) return g;
+    if ('closed' in g) return { error: DENIED };
+    const filer = mergeFiler(await savedFiler(this.deps, who.tenantId), obj(patch));
+    await this.deps.store.saveFiler(who.tenantId, filer, who.userId);
+    await this.deps.record(who, 'filer', { fields: Object.keys(obj(patch)).slice(0, 20) });
+    return { filer };
+  }
+
+  /**
+   * 事業主を決める。まだ決まっていないとき（事業主の利用を止めた後を含む）は会社の管理者が、決まった後は事業主本人だけが変えられる。
+   *
+   * @remarks 事業主を替えると、許した人の一覧は空に戻る。前の事業主の答えは、新しい事業主には見えない
+   */
+  async setOwner(who: Who, userId: unknown): Promise<Fail | { ok: true }> {
+    const g = await this.gate(who);
+    if ('error' in g) return g;
+    if ('closed' in g ? !g.closed.canSet : g.owner.userId !== who.userId) return { error: 'closed' in g && g.closed.state === 'unset' ? '事業主を決めるのは、会社の管理者だけができます' : OWNER_ONLY };
+    const people = await this.deps.people(who.tenantId);
+    if (typeof userId !== 'string' || !people.some((p) => p.id === userId)) return { error: '事業主を選んでください' };
+    const before = (await this.deps.store.getOwner(who.tenantId))?.userId ?? null;
+    if (!(await this.deps.store.setOwner(who.tenantId, { userId, allowed: [] }, before, who.userId))) return { error: '事業主が、ほかの人の操作で変わりました。画面を開き直してください' };
+    await this.deps.record(who, 'income-owner', { id: userId });
+    return { ok: true };
+  }
+
+  /** 区画を見せる人を決める（事業主本人だけ）。許された人は、答えを入れることもできる。 */
+  async allow(who: Who, userIds: unknown): Promise<Fail | { ok: true }> {
+    const g = await this.gate(who);
+    if ('error' in g) return g;
+    if ('closed' in g || g.owner.userId !== who.userId) return { error: OWNER_ONLY };
+    const ids = [...new Set((Array.isArray(userIds) ? userIds : []).map(String))].filter((id) => id !== who.userId && g.people.some((p) => p.id === id)).slice(0, BK_INCOME_LIMITS.allowed);
+    if (!(await this.deps.store.setOwner(who.tenantId, { userId: who.userId, allowed: ids }, who.userId, who.userId))) return { error: '事業主が、ほかの人の操作で変わりました。画面を開き直してください' };
+    await this.deps.record(who, 'income-owner', { id: who.userId, allowed: ids.length });
+    return { ok: true };
+  }
+}

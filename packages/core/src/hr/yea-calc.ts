@@ -3,12 +3,12 @@
  *
  * 手順は国税庁「令和8年分 年末調整のしかた」による: 給与所得控除後の給与等の金額 → 所得金額調整控除 → 所得控除 →
  * 課税給与所得金額（1,000 円未満切り捨て）→ 算出所得税額（速算表）→ 住宅借入金等特別控除 → 年調年税額（× 102.1%。100 円未満切り捨て）→ 過不足。
- * 年齢は 12 月 31 日で判定する（年齢に達するのは誕生日の前の日）。控除額と要件は法令の表（その年の版）から引く。副作用を持たない。
+ * 人に関する控除（配偶者・扶養・保険料・基礎など）は、個人事業主の確定申告と同じ `personal-deductions.ts` で計算する。副作用を持たない。
  */
 
-import type { HrEmployee, YeaDeclaration, YeaPerson, YeaResult } from '@m2office/shared';
+import type { HrEmployee, YeaDeclaration, YeaResult } from '@m2office/shared';
 import type { Law } from './law/lookup.js';
-import type { StepFormula, YeaRules } from './law/types.js';
+import { employmentIncome, familyOf, kindOf, personalDeductions } from './personal-deductions.js';
 
 /** 1 人分の年末調整の入力。 */
 export interface YeaInput {
@@ -25,47 +25,6 @@ export interface YeaInput {
 }
 
 const yen = (n: number) => `${n.toLocaleString('ja-JP')} 円`;
-
-/** 段階の式を当てる（1 円未満は切り上げ）。 */
-export function stepFormula(f: StepFormula, amount: number): number {
-  if (amount <= 0) return 0;
-  for (const [max, rate, add] of f) {
-    if (max === null) return add;
-    if (amount <= max) return Math.ceil(amount * rate + add);
-  }
-  return 0;
-}
-
-/** 給与所得控除後の給与等の金額（所得金額調整控除の前）。 */
-export function employmentIncome(r: YeaRules, pay: number): number {
-  if (pay < r.employment.zeroBelow) return 0;
-  if (pay < r.employment.linearBelow) return pay - r.employment.linearMinus;
-  const row = r.employmentTable.find(([min, max]) => pay >= min && pay < max);
-  if (row) return row[2];
-  const band = r.employment.over.find((b) => pay >= b.min && (b.max === null || pay < b.max));
-  return band ? Math.floor(pay * band.rate - band.minus) : 0;
-}
-
-/** 生年月日の境目（その年の 12 月 31 日に何歳以上か。年齢に達するのは誕生日の前の日）。 */
-const bornOnOrBefore = (year: number, age: number) => `${year - age + 1}-01-01`;
-/** 12 月 31 日に `age` 歳以上か。 */
-export const ageAtLeast = (birth: string | null, year: number, age: number) => !!birth && birth <= bornOnOrBefore(year, age);
-
-/** 親族の区分（扶養控除・特定親族・年少）。 */
-type Kind = 'under16' | 'general' | 'specific' | 'elderly' | 'elderly-cohabiting' | 'specific-relative' | 'none';
-
-function kindOf(r: YeaRules, year: number, p: YeaPerson): Kind {
-  const b = p.birthDate;
-  if (p.incomeEstimate <= r.dependents.incomeMax) {
-    if (!ageAtLeast(b, year, 16)) return b ? 'under16' : 'general';
-    if (ageAtLeast(b, year, 70)) return p.cohabiting && /父|母|祖/.test(p.relation) ? 'elderly-cohabiting' : 'elderly';
-    if (ageAtLeast(b, year, 19) && !ageAtLeast(b, year, 23)) return 'specific';
-    return 'general';
-  }
-  const max = r.specificRelative.at(-1)?.max ?? 0;
-  if (p.incomeEstimate <= max && ageAtLeast(b, year, 19) && !ageAtLeast(b, year, 23)) return 'specific-relative';
-  return 'none';
-}
 
 /**
  * 1 人分の年末調整を計算する。
@@ -84,13 +43,8 @@ export function calcYea(input: YeaInput): { result: YeaResult; warnings: string[
   if (pay > r.payLimit) return { error: `給与が ${yen(r.payLimit)} を超えるため、年末調整の対象外です` };
   basis.push(['支払金額', `${yen(pay)}${prev.pay ? `（前の勤め先 ${yen(prev.pay)} を含む）` : ''}`]);
 
-  // 23 歳未満の扶養親族（16 歳未満を含む）と特別障害者
-  const deps = d.dependents.map((p) => ({ p, kind: kindOf(r, year, p) }));
-  const dependentsOnly = deps.filter((x) => x.kind !== 'none' && x.kind !== 'specific-relative');
-  const under23 = dependentsOnly.some((x) => x.p.birthDate && !ageAtLeast(x.p.birthDate, year, 23));
-  const spouseSame = d.spouse && d.spouse.incomeEstimate <= r.spouse.incomeMax;
-  const specialDisabled = d.self.disability === 'special' || dependentsOnly.some((x) => x.p.disability === 'special' || x.p.disability === 'special-cohabiting')
-    || (!!spouseSame && (d.spouse!.disability === 'special' || d.spouse!.disability === 'special-cohabiting'));
+  const family = familyOf(r, year, d);
+  const { under23, specialDisabled } = family;
 
   // 給与所得控除後の給与等の金額と所得金額調整控除
   const employment = employmentIncome(r, pay);
@@ -100,85 +54,10 @@ export function calcYea(input: YeaInput): { result: YeaResult; warnings: string[
   basis.push(['給与所得控除後の給与等の金額', `${yen(employment)}${incomeAdjustment ? `・所得金額調整控除 ${yen(incomeAdjustment)} を引いて ${yen(afterDeduction)}` : ''}`]);
   const selfIncome = afterDeduction + d.self.otherIncome;
 
-  // 保険料
-  const social = input.socialHere + prev.social + d.insurance.social;
-  const small = d.insurance.smallBusiness;
-  const L = r.life;
-  const ins = d.insurance;
-  const fNew = stepFormula(under23 ? L.formulaII : L.formulaI, ins.lifeNewGeneral);
-  const fOld = stepFormula(L.formulaIII, ins.lifeOldGeneral);
-  const general = Math.max(fNew, fOld, Math.min(fNew + fOld, under23 ? L.generalMaxSpecial : L.generalMax));
-  const care = stepFormula(L.formulaI, ins.lifeNewCare);
-  const pNew = stepFormula(L.formulaI, ins.lifeNewPension);
-  const pOld = stepFormula(L.formulaIII, ins.lifeOldPension);
-  const pension = Math.max(pNew, pOld, Math.min(pNew + pOld, L.pensionMax));
-  const life = Math.min(L.totalMax, general + care + pension);
-  const earthquake = Math.min(r.earthquake.max, Math.min(ins.earthquake, r.earthquake.max) + stepFormula(r.earthquake.oldLongTerm, ins.oldLongTerm));
-
-  // 配偶者控除・配偶者特別控除（本人の合計所得金額の段ごと）
-  const col = r.spouse.selfBands.findIndex((b) => selfIncome <= b);
-  let spouseDeduction = 0;
-  let spouseSpecial = 0;
-  let spouseKind: YeaResult['counts']['spouse'] = 'none';
-  if (d.spouse && col >= 0) {
-    const s = d.spouse;
-    if (s.incomeEstimate <= r.spouse.incomeMax) {
-      const elderly = ageAtLeast(s.birthDate, year, 70);
-      spouseDeduction = (elderly ? r.spouse.elderly : r.spouse.general)[col] ?? 0;
-      spouseKind = elderly ? 'elderly' : 'general';
-    } else {
-      const band = r.spouse.special.find((b) => s.incomeEstimate > b.min && s.incomeEstimate <= b.max);
-      spouseSpecial = band?.amounts[col] ?? 0;
-      if (spouseSpecial) spouseKind = 'special';
-    }
-  } else if (d.spouse) {
-    warnings.push('本人の合計所得金額が 1,000 万円を超えるため、配偶者控除・配偶者特別控除は受けられません');
-  }
-
-  // 扶養控除・特定親族特別控除・障害者控除
-  const counts: YeaResult['counts'] = { spouse: spouseKind, specific: 0, elderly: 0, elderlyCohabiting: 0, general: 0, under16: 0, disabilityGeneral: 0, disabilitySpecial: 0, disabilitySpecialCohabiting: 0, specificRelative: 0 };
-  let dependents = 0;
-  let specificRelative = 0;
-  let disability = 0;
-  const addDisability = (p: YeaPerson) => {
-    if (p.disability === 'general') { disability += r.disability.general; counts.disabilityGeneral++; }
-    if (p.disability === 'special') { disability += r.disability.special; counts.disabilitySpecial++; }
-    if (p.disability === 'special-cohabiting') { disability += r.disability.specialCohabiting; counts.disabilitySpecial++; counts.disabilitySpecialCohabiting++; }
-  };
-  for (const { p, kind } of deps) {
-    if (kind === 'none') continue;
-    if (kind === 'specific-relative') {
-      specificRelative += r.specificRelative.find((b) => p.incomeEstimate > b.min && p.incomeEstimate <= b.max)?.amount ?? 0;
-      counts.specificRelative++;
-      continue;
-    }
-    if (kind === 'under16') counts.under16++;
-    if (kind === 'general') { dependents += r.dependents.general; counts.general++; }
-    if (kind === 'specific') { dependents += r.dependents.specific; counts.specific++; }
-    if (kind === 'elderly') { dependents += r.dependents.elderly; counts.elderly++; }
-    if (kind === 'elderly-cohabiting') { dependents += r.dependents.elderlyCohabiting; counts.elderly++; counts.elderlyCohabiting++; }
-    addDisability(p);
-  }
-  if (spouseSame) addDisability(d.spouse!);
-
-  // 本人の障害者・寡婦・ひとり親・勤労学生
-  if (d.self.disability === 'general') disability += r.disability.general;
-  if (d.self.disability === 'special') disability += r.disability.special;
-  let widow = 0;
-  if (d.self.widow !== 'none') {
-    if (selfIncome <= r.singleParentIncomeMax) widow = d.self.widow === 'widow' ? r.widow : r.singleParent;
-    else warnings.push('寡婦・ひとり親は合計所得金額 500 万円以下が要件のため、控除しません');
-  }
-  let student = 0;
-  if (d.self.workingStudent) {
-    if (selfIncome <= r.workingStudentIncomeMax) student = r.workingStudent;
-    else warnings.push(`勤労学生は合計所得金額 ${yen(r.workingStudentIncomeMax)} 以下が要件のため、控除しません`);
-  }
-
-  const basic = r.basic.find((b) => b.max === null || selfIncome <= b.max)?.amount ?? 0;
-  const deductions = { social, smallBusiness: small, life, earthquake, spouse: spouseDeduction, spouseSpecial, dependents, specificRelative, basic, disability, widow, student };
+  const { deductions, counts, warnings: refused } = personalDeductions(r, year, d, family, { selfIncome, social: input.socialHere + prev.social + d.insurance.social, small: d.insurance.smallBusiness });
+  warnings.push(...refused);
   const deductionTotal = Object.values(deductions).reduce((a, b) => a + b, 0);
-  basis.push(['所得控除の合計', `${yen(deductionTotal)}（社会保険料等 ${yen(social + small)}・生命保険料 ${yen(life)}・地震保険料 ${yen(earthquake)}・配偶者 ${yen(spouseDeduction + spouseSpecial)}・扶養 ${yen(dependents)}・特定親族 ${yen(specificRelative)}・障害者等 ${yen(disability + widow + student)}・基礎 ${yen(basic)}）`]);
+  basis.push(['所得控除の合計', `${yen(deductionTotal)}（社会保険料等 ${yen(deductions.social + deductions.smallBusiness)}・生命保険料 ${yen(deductions.life)}・地震保険料 ${yen(deductions.earthquake)}・配偶者 ${yen(deductions.spouse + deductions.spouseSpecial)}・扶養 ${yen(deductions.dependents)}・特定親族 ${yen(deductions.specificRelative)}・障害者等 ${yen(deductions.disability + deductions.widow + deductions.student)}・基礎 ${yen(deductions.basic)}）`]);
 
   // 課税給与所得金額と税額
   const taxable = Math.max(0, Math.floor((afterDeduction - deductionTotal) / 1000) * 1000);

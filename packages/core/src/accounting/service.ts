@@ -46,6 +46,7 @@ import { AccountingTax, type TaxInput } from './tax-service.js';
 import type { PageFetcher } from '../competitors/fetcher.js';
 import type { ReturnDeps } from './returns/common.js';
 import { CorporateReturns } from './returns/corporate-service.js';
+import { IncomeReturns } from './returns/income-service.js';
 import { partyId } from './returns/corporate-details.js';
 import { AccountingReturns } from './returns/service.js';
 import { buildExport, type ExportInput } from './export.js';
@@ -114,7 +115,7 @@ const VIEW_ONLY = '帳簿を見られるのは、経理の担当と、担当が�
 const SAMPLE_COMPANY = '見本の帳簿（架空の会社）';
 const NO_START = '先に「設定」で、帳簿を付け始める月を決めてください';
 /** 個人事業会計で、まだ作っていない部分（第61.18節の段 3）。法人の計算を個人事業に当てない */
-const SOLE_LATER = '個人事業会計では、所得税の申告・税の見込み・期限の知らせはまだ使えません。これから作ります（段 3）';
+const SOLE_LATER = '個人事業会計では、税の見込み・期限の知らせはまだ使えません。これから作ります。所得税の確定申告は、画面の「確定申告」で作れます';
 const NOT_FOUND = '仕訳が見つかりません';
 /** AI に尋ねられなかった行の印。次の取り込みで、もう一度尋ねる。 */
 const AI_FAILED = 'AI に尋ねられませんでした';
@@ -188,6 +189,8 @@ export class AccountingService {
   readonly corporate: CorporateReturns;
   /** 個人事業の決算書と確かめ（第61.7〜61.10節）。 */
   readonly sole: AccountingSole;
+  /** 個人事業主の所得税の確定申告（第61.11節）。事業主本人の区画 */
+  readonly income: IncomeReturns;
   /** 年度の見込みと、特例の比べ（第58.21節）。 */
   readonly outlook: AccountingOutlook;
   /** 税の質問への答え（第58.22節）。 */
@@ -224,7 +227,8 @@ export class AccountingService {
       store: deps.store, closing: this.closing, now: this.now, open, record, cashAccounts: (c) => this.cashAccounts(c),
       company: async (tenantId) => {
         const c = (await deps.repo.getTenantSettings(tenantId)).company;
-        return { taxOffice: '', etaxId: '', corporateNumber: c.invoiceRegistrationNumber.replace(/\D/g, ''), name: c.legalName || c.shortName, nameKana: '', postalCode: c.postalCode, address: c.address, phone: c.phone, representative: '', representativeKana: '', refund: null };
+        // 個人事業では、会社の名前は店の名前のことがある。申告書に書くのは本人の名前なので、必ず聞く
+        return { taxOffice: '', etaxId: '', corporateNumber: c.invoiceRegistrationNumber.replace(/\D/g, ''), name: c.businessForm === 'sole' ? '' : c.legalName || c.shortName, nameKana: '', postalCode: c.postalCode, address: c.address, phone: c.phone, representative: '', representativeKana: '', refund: null };
       },
       parties: (tenantId) => this.knownParties(tenantId), headcounts: (tenantId) => this.headcounts(tenantId),
     };
@@ -233,6 +237,13 @@ export class AccountingService {
     this.sole = new AccountingSole({
       store: deps.store, closing: this.closing, now: this.now, record,
       open: async (who) => { const c = await officerOpen(who); return 'error' in c || c.form === 'sole' ? c : { error: '個人事業会計で使います' }; },
+    });
+    this.income = new IncomeReturns({
+      ...returnDeps, sole: this.sole,
+      shop: async (tenantId) => { const c = (await deps.repo.getTenantSettings(tenantId)).company; return c.legalName || c.shortName; },
+      books: async (tenantId) => { const c = await this.load(tenantId); return !c ? { error: NO_START } : c.form === 'sole' ? c : { error: '個人事業会計で使います' }; },
+      person: async (who) => { const u = (await this.access(who.tenantId, who.userId)) ? await deps.repo.findUserById(who.tenantId, who.userId) : null; return u?.status === 'active' ? { admin: u.roles.includes('admin') } : null; },
+      people: async (tenantId) => (await deps.repo.listUsers(tenantId)).filter((u) => u.status === 'active').map((u) => ({ id: u.id, name: u.displayName || u.email })),
     });
     this.outlook = new AccountingOutlook({
       store: deps.store, closing: this.closing, now: this.now, llmFor: deps.llmFor, cashAccounts: (c) => this.cashAccounts(c),
@@ -328,7 +339,9 @@ export class AccountingService {
       admin: user.roles.includes('admin'), hr: !!(await hrAccess(this.deps.repo)(who.tenantId, who.userId)),
       form: await this.form(who.tenantId),
     };
-    return r.officer || r.viewer || r.admin || r.hr ? r : null;
+    if (r.officer || r.viewer || r.admin || r.hr) return r;
+    // 事業主と、事業主が許した人は、帳簿の担当でなくても確定申告の画面を開ける（帳簿は見られない）
+    return r.form === 'sole' && (await this.income.allowed(who)) ? r : null;
   }
 
   /** 帳簿と経営の相談を見られるか（担当と、担当が許した人）。 */
@@ -1541,7 +1554,7 @@ export class AccountingService {
   /** 画面の初めに出す様子。 */
   async overview(who: BkUser): Promise<Fail | {
     roles: BkRoles; settings: AccountingSettings; form: BkForm; fiscalStartMonth: number; ready: boolean; hasOpening: boolean; open: string | null; periods: BkPeriod[]; accounts: BkAccount[];
-    banks: (BkBankAccount & { from: string | null; to: string | null; balance: number | null })[]; toReview: number; loose: number; sample: BkSampleMark | null; syncedAt: string | null; syncError: string; officers: { id: string; name: string }[]; users: { id: string; name: string }[]; aiReady: boolean;
+    banks: (BkBankAccount & { from: string | null; to: string | null; balance: number | null })[]; toReview: number; loose: number; income: boolean; sample: BkSampleMark | null; syncedAt: string | null; syncError: string; officers: { id: string; name: string }[]; users: { id: string; name: string }[]; aiReady: boolean;
   }> {
     const roles = await this.roles(who);
     if (!roles) return { error: UNAVAILABLE };
@@ -1557,7 +1570,7 @@ export class AccountingService {
     return {
       roles, settings: tenant.accounting, form: tenant.company.businessForm, fiscalStartMonth: bkFiscalStartOf(tenant.company.businessForm, tenant.company.fiscalYearStartMonth), ready: !!c, hasOpening: opening > 0, open: c?.open ?? null, periods: c?.periods ?? [], accounts, toReview, loose,
       banks: await Promise.all(banks.map(async (b) => { const rows = await store.listBankRows(who.tenantId, { bankAccountId: b.id }); return { ...b, from: rows[0]?.date ?? null, to: rows.at(-1)?.date ?? null, balance: rows.at(-1)?.balance ?? null }; })),
-      sample: state.sample, syncedAt: state.syncedAt, syncError: o ? state.syncError : '', officers: (await this.officers(who.tenantId)).map((u) => ({ id: u.id, name: u.displayName })), users, aiReady: !!llm && aiAvailable(llm),
+      income: tenant.company.businessForm === 'sole' && (await this.income.tab(who)), sample: state.sample, syncedAt: state.syncedAt, syncError: o ? state.syncError : '', officers: (await this.officers(who.tenantId)).map((u) => ({ id: u.id, name: u.displayName })), users, aiReady: !!llm && aiAvailable(llm),
     };
   }
 

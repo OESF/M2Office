@@ -5,7 +5,7 @@
  */
 
 import { PDFDocument } from 'pdf-lib';
-import { BK_LEVY_LABELS, bkBoxNo, type BkAccount, type BkCorpView, type BkLevies, type BkReturnView, type BkSoleStatementView } from '@m2office/shared';
+import { BK_LEVY_LABELS, bkBoxNo, type BkAccount, type BkCorpView, type BkIncomeView, type BkLevies, type BkReturnView, type BkSoleStatementView } from '@m2office/shared';
 import { embedJapaneseFonts } from '../../files/pdf-render.js';
 import { TablePdf } from '../export.js';
 import { detailSheets } from './corporate-details.js';
@@ -13,8 +13,8 @@ import { overviewSheets, type OverviewResult } from './corporate-overview.js';
 
 const num = (n: number | null): string => (n === null ? '' : n < 0 ? `△${Math.abs(n).toLocaleString('ja-JP')}` : n.toLocaleString('ja-JP'));
 
-/** PDF の字体に無い、21 からの丸囲みの数字を、かっこの数字にする。 */
-const plain = (s: string): string => s.replace(/[㉑-㉟㊱-㊿]/g, (c) => { const p = c.codePointAt(0)!; return `(${p < 0x3260 ? p - 0x3250 + 20 : p - 0x32b0 + 35})`; });
+/** PDF の字体に無い、21 からの丸囲みの数字と丸囲みのカナを、かっこの字にする。 */
+export const plain = (s: string): string => s.replace(/[㋐-㋚]/g, (c) => `(${'アイウエオカキクケコサ'[c.codePointAt(0)! - 0x32d0]})`).replace(/[㉑-㉟㊱-㊿]/g, (c) => { const p = c.codePointAt(0)!; return `(${p < 0x3260 ? p - 0x3250 + 20 : p - 0x32b0 + 35})`; });
 
 /** 控えの PDF を作る。 */
 export async function returnPdf(v: BkReturnView, accounts: BkAccount[], now: Date): Promise<Uint8Array> {
@@ -79,6 +79,41 @@ export async function soleStatementPdf(v: BkSoleStatementView, now: Date): Promi
       doc.table(t, ps, order.map((c) => c.label), [...tb.rows.map((r) => ({ cells: order.map((c) => cell(r[c.key], c.money)) })), ...(tb.total ? [{ cells: order.map((c) => cell(tb.total![c.key], c.money)), strong: true }] : [])], w, text.length, 7.5);
     }
   }
+  return pdf.save();
+}
+
+/** 所得税の確定申告書の控えの PDF を作る（仕様書 第61.11節）。マイナンバーの欄は載せない。 */
+export async function incomePdf(name: string, v: BkIncomeView, now: Date): Promise<Uint8Array> {
+  const pdf = await PDFDocument.create();
+  const { font, fit } = await embedJapaneseFonts(pdf);
+  const { font: bold } = await embedJapaneseFonts(pdf, 'bold');
+  const made = new Date(now.getTime() + 9 * 3_600_000).toISOString().slice(0, 10);
+  const doc = new TablePdf(pdf, font, bold, fit, [595, 842], `申告書の控えです。この紙は提出に使えません。欄の番号は税務署の様式と同じです。${made} に M2Office で作成`);
+  const sub = `${name}${v.todo.length > 0 ? '（下書き）' : ''}　${v.filer.name}　単位: 円`;
+  const top = '確定申告書の控え';
+  const t = v.total!;
+  doc.start(top, sub);
+  doc.text(top, sub, [t.sum >= 0 ? `納める税金: ${num(t.sum)} 円` : `戻る税金: ${num(-t.sum)} 円`], 11);
+  if (v.todo.length > 0) doc.text(top, sub, ['', 'まだ終わっていないこと', ...v.todo.map((x) => `・${x}`)], 9);
+  if (v.notes.length > 0) doc.text(top, sub, ['', ...v.notes.map((x) => `・${x}`)], 9);
+  doc.text(top, sub, ['', 'マイナンバーは M2Office では預かりません。申告するときに、本人と家族の番号を本人が入れてください。'], 9);
+  const table = (page: string, s: BkIncomeView['sheets'][number]) => {
+    doc.text(page, sub, ['', plain(s.title.replace('第二表　', ''))], 9.5);
+    // 字の列を左に、額の列を右に寄せる。額の列は狭く、字の列は残りの幅を分ける
+    const cols = s.cols!;
+    const money = cols.map((_, i) => s.rows.every((r) => typeof r.cells?.[i] !== 'string') && s.rows.some((r) => typeof r.cells?.[i] === 'number'));
+    const each = (523 - money.filter(Boolean).length * 80) / (1 + money.filter((m) => !m).length);
+    const cell = (x: string | number | null | undefined) => (typeof x === 'number' ? num(x) : plain(x ?? ''));
+    doc.table(page, sub, ['', ...cols], s.rows.map((r) => ({ cells: [plain(r.label), ...cols.map((_, i) => cell(r.cells?.[i]))] })), [each, ...money.map((m) => (m ? 80 : each))], 1 + money.filter((m) => !m).length, 8);
+  };
+  for (const s of v.sheets.filter((x) => x.id === '1-head')) table(top, s);
+  for (const s of v.sheets.filter((x) => !x.cols)) {
+    doc.text(top, sub, ['', plain(s.title)], 9.5);
+    doc.table(top, sub, ['欄', '項目', '計算のしかた', '金額'], s.rows.map((r) => ({ cells: [plain(r.no), plain(r.label), plain(r.how), num(r.c)] })), [34, 180, 219, 90], 3, 8);
+  }
+  const second = '第二表';
+  doc.start(second, sub);
+  for (const s of v.sheets.filter((x) => x.cols && x.id !== '1-head')) table(second, s);
   return pdf.save();
 }
 

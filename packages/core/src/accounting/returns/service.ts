@@ -14,7 +14,7 @@ import { TAX_OFFICES } from '../law/tax-offices.js';
 import { consumptionFromBooks, consumptionResult, nextOpenDay, returnDue, splitInterim, taxableSales, type CtBooks } from './books.js';
 import { twentyPercent, type CtResult } from './consumption.js';
 import { returnPdf } from './pdf.js';
-import { filerGaps, isDay, lastEndedYear, mergeFiler, obj, returnToday, savedFiler, type Fail, type ReturnDeps, type Who } from './common.js';
+import { filerGaps, isDay, lastEndedYear, mergeFiler, obj, returnToday, savedFiler, soleFilerGaps, type Fail, type ReturnDeps, type Who } from './common.js';
 import { buildXtx } from './xtx.js';
 
 const yen = (n: number) => `${n.toLocaleString('ja-JP')} 円`;
@@ -90,7 +90,7 @@ export class AccountingReturns {
     const due = consumptionDue(c, to, answers.extended);
     // 個人事業には法人番号も代表者も無く、e-Tax のデータもまだ作らない（段 3）。呼び方も個人のものにする
     const sole = c.form === 'sole';
-    const gaps = filerGaps(filer, refund).filter((g) => !sole || !/法人番号|代表者|利用者識別番号/.test(g)).map((g) => (sole ? g.replace('会社の名前', '名前').replace('会社の所在地', '納税地') : g));
+    const gaps = sole ? soleFilerGaps(filer, refund) : filerGaps(filer, refund);
     const term = sole ? '年' : '年度';
     const left = closing.steps.filter((x) => x.kind !== 'corporate' && (x.state === 'todo' || x.state === 'stale'));
     const startDay = founded ? answers.foundedOn ?? '' : `${from}-01`;

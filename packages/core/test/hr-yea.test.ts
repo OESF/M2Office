@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { HrEmployee, YeaDeclaration } from '@m2office/shared';
 import { Law, LAW_BOOK, calcYea, declarationProblems } from '../src/index.js';
-import { employmentIncome, stepFormula, ageAtLeast } from '../src/hr/yea-calc.js';
+import { employmentIncome, stepFormula, ageAtLeast } from '../src/hr/personal-deductions.js';
 
 const law = new Law(LAW_BOOK);
 const r = law.yeaRules(2026)!;

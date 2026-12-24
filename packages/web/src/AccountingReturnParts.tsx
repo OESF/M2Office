@@ -11,7 +11,8 @@ import { api, describeError } from './api.js';
 import { today, yen, type ExpenseNote } from './ExpenseForm.js';
 
 const num = (n: number | string | null | undefined) => (n === null || n === undefined ? '' : typeof n === 'string' ? n : n.toLocaleString('ja-JP'));
-const dayText = (d: string) => `${Number(d.slice(0, 4))} 年 ${Number(d.slice(5, 7))} 月 ${Number(d.slice(8))} 日`;
+/** 日付の文字。 */
+export const dayText = (d: string) => `${Number(d.slice(0, 4))} 年 ${Number(d.slice(5, 7))} 月 ${Number(d.slice(8))} 日`;
 
 /** 2 つの申告の、同じ形のところ。 */
 interface Filed { to: string; years: string[]; due: string; todo: string[]; notes: string[]; stop: string; changed: boolean; answers: { filed: { on: string } | null }; filer: BkFiler; filerGaps: string[]; offices: { code: string; name: string }[] }
@@ -44,8 +45,8 @@ export function YearBar({ v, onYear, due }: { v: Filed; onYear: (y: string) => v
 }
 
 /** 納める額と、残っていることと、ファイル。 */
-export function FileCard<F extends string>({ v, title, sum, children, formats, first, blocked, busy, write, onFiled, onTab }: {
-  v: Filed; title: string; sum: number; children: ReactNode; formats: Record<F, string>; first: F; blocked: (f: F) => boolean; busy: boolean; write: (f: F) => void; onFiled: (on: string | null) => void; onTab: (t: AccountingTab) => void;
+export function FileCard<F extends string>({ v, title, sum, children, formats, first, blocked, busy, write, onFiled, onTab, filedLabel = 'e-Tax で出した日' }: {
+  v: Filed; title: string; sum: number; children: ReactNode; formats: Record<F, string>; first: F; blocked: (f: F) => boolean; busy: boolean; write: (f: F) => void; onFiled: (on: string | null) => void; onTab?: ((t: AccountingTab) => void) | undefined; filedLabel?: string;
 }) {
   const [on, setOn] = useState(today());
   return (
@@ -56,22 +57,22 @@ export function FileCard<F extends string>({ v, title, sum, children, formats, f
       {v.notes.map((n) => <p key={n} className="small">{n}</p>)}
       <div className="row wrap">
         {(Object.entries(formats) as [F, string][]).map(([f, label]) => <button key={f} className={f === first ? 'btn small' : 'btn ghost small'} disabled={busy || blocked(f)} onClick={() => write(f)}>{label}</button>)}
-        {v.todo.some((x) => x.startsWith('決算')) && <button className="btn ghost small" onClick={() => onTab('closing')}>決算を開く</button>}
+        {onTab && v.todo.some((x) => x.startsWith('決算')) && <button className="btn ghost small" onClick={() => onTab('closing')}>決算を開く</button>}
       </div>
       {v.todo.length === 0 && (v.answers.filed
         ? <div className="row"><button className="link small" disabled={busy} onClick={() => onFiled(null)}>出した日を消す</button></div>
-        : <div className="row wrap exp-bar"><label>e-Tax で出した日<input type="date" value={on} max={today()} onChange={(e) => setOn(e.target.value)} /></label><button className="btn ghost small" disabled={busy || !on} onClick={() => onFiled(on)}>出したことを残す</button></div>)}
+        : <div className="row wrap exp-bar"><label>{filedLabel}<input type="date" value={on} max={today()} onChange={(e) => setOn(e.target.value)} /></label><button className="btn ghost small" disabled={busy || !on} onClick={() => onFiled(on)}>出したことを残す</button></div>)}
     </section>
   );
 }
 
 /** 申告書に書く会社の情報（消費税と法人税で同じもの）。個人事業では、法人番号・代表者・e-Tax の利用者識別番号を聞かない。 */
-export function FilerSection({ v, busy, run, sole = false }: { v: Filed; busy: boolean; run: (fn: () => Promise<string>) => Promise<boolean>; sole?: boolean }) {
+export function FilerSection({ v, busy, run, sole = false, save = api.accounting.saveFiler }: { v: Filed; busy: boolean; run: (fn: () => Promise<string>) => Promise<boolean>; sole?: boolean; save?: (f: Partial<BkFiler>) => Promise<unknown> }) {
   const [open, setOpen] = useState(false);
   return (
     <section className="exp-month">
       <div className="row wrap exp-bar"><h3>{sole ? '申告書に書く情報' : '申告書に書く会社の情報'}</h3><span className="grow" />{!open && <button className="btn ghost small" onClick={() => setOpen(true)}>{v.filerGaps.length > 0 ? '入れる' : '直す'}</button>}</div>
-      {open ? <FilerForm v={v} busy={busy} sole={sole} onSave={(f) => void run(async () => { await api.accounting.saveFiler(f); setOpen(false); return '保存しました。'; })} onCancel={() => setOpen(false)} />
+      {open ? <FilerForm v={v} busy={busy} sole={sole} onSave={(f) => void run(async () => { await save(f); setOpen(false); return '保存しました。'; })} onCancel={() => setOpen(false)} />
         : <p className="small">{v.filer.name || '（名前なし）'}　{v.offices.find((x) => x.code === v.filer.taxOffice)?.name ?? '税務署は未定'}{v.filer.taxOffice && '税務署'}　{sole ? '' : v.filer.representative}</p>}
     </section>
   );
@@ -91,9 +92,9 @@ export const Text = ({ label, value, max, wide, onChange }: { label: string; val
 export const Day = ({ label, value, onChange }: { label: string; value: string | null; onChange: (s: string) => void }) => <label>{label}<input type="date" value={value ?? ''} onChange={(e) => onChange(e.target.value)} /></label>;
 /** 当てはまるかの欄。 */
 export const Check = ({ label, value, onChange }: { label: string; value: boolean; onChange: (b: boolean) => void }) => <label className="exp-check"><input type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} />{label}</label>;
-/** 1 つを選ぶ欄。 */
-export const Pick = ({ label, value, options, blank, onChange }: { label: string; value: string; options: Record<string, string>; blank?: string; onChange: (s: string) => void }) => (
-  <label>{label}<select value={value} onChange={(e) => onChange(e.target.value)}>{blank !== undefined && <option value="">{blank}</option>}{Object.entries(options).sort(([a], [b]) => a.localeCompare(b)).map(([k, x]) => <option key={k} value={k}>{x}</option>)}</select></label>
+/** 1 つを選ぶ欄。`asIs` なら、選ぶものを書いた順に並べる（ふつうは番号の順）。 */
+export const Pick = ({ label, value, options, blank, asIs, onChange }: { label: string; value: string; options: Record<string, string>; blank?: string; asIs?: boolean; onChange: (s: string) => void }) => (
+  <label>{label}<select value={value} onChange={(e) => onChange(e.target.value)}>{blank !== undefined && <option value="">{blank}</option>}{(asIs ? Object.entries(options) : Object.entries(options).sort(([a], [b]) => a.localeCompare(b))).map(([k, x]) => <option key={k} value={k}>{x}</option>)}</select></label>
 );
 
 /** 行を足したり外したりする一覧。 */

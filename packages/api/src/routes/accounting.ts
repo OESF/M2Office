@@ -17,11 +17,13 @@ const ID = /^[A-Za-z0-9-]{1,80}$/;
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 const UNAVAILABLE = '会計は使えません（会社で切っているか、帳簿を見られる人ではありません）';
 const PAGE = 100;
+/** 権限が無くて断ったときの言葉。 */
+const REFUSED = /だけができます|^帳簿を見られるのは|^確定申告の中身を見られるのは/;
 const fileLimit = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({ error: `ファイルが大きすぎます（${Math.round(maxSize / 1024 / 1024)} MB まで）` }, 413) });
 const nameOf = (v: string | undefined) => { try { return decodeURIComponent(v ?? '').slice(0, 200); } catch { return ''; } };
 /** 作ったファイルを返す。ファイルと一緒に伝えることは、見出しに入れる。 */
 function fileOut(c: Context<AppEnv>, r: { error: string } | { name: string; mime: string; bytes: Uint8Array; notes: string[] }): Response {
-  if ('error' in r) return c.json(r, r.error.includes('だけができます') || r.error.startsWith('帳簿を見られるのは') ? 403 : 400);
+  if ('error' in r) return c.json(r, REFUSED.test(r.error) ? 403 : 400);
   return new Response(Buffer.from(r.bytes), {
     headers: {
       'content-type': r.mime, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(r.name)}`,
@@ -49,7 +51,7 @@ export function accountingRoute(deps: AppDeps) {
   const send = (c: Context<AppEnv>, r: object, ok: 200 | 201 = 200) => {
     if (!('error' in r)) return c.json(r, ok);
     const e = String(r.error);
-    return c.json(r, e.endsWith('見つかりません') ? 404 : e.includes('だけができます') || e.startsWith('帳簿を見られるのは') ? 403 : 400);
+    return c.json(r, e.endsWith('見つかりません') ? 404 : REFUSED.test(e) ? 403 : 400);
   };
   const bytesOf = async (c: Context<AppEnv>) => new Uint8Array(await c.req.arrayBuffer());
 
@@ -172,6 +174,21 @@ export function accountingRoute(deps: AppDeps) {
   app.put('/sole/statement', async (c) => { const b = await body(c); return send(c, await service.sole.answer(who(c), b['year'], b['answers'])); });
   /** 決算書の欄の値を書き出す（本文 `{ year, format }`。`format` は `csv`（既定）か `pdf`）。 */
   app.post('/sole/statement/file', async (c) => { const b = await body(c); const r = await service.sole.file(who(c), b['year'], b['format'] ?? 'csv'); return fileOut(c, 'error' in r ? r : { ...r, notes: [] }); });
+
+  // ---- 個人事業主の所得税の確定申告（第61.11節・第61.13節）。中身を見られるのは事業主本人と、本人が許した人だけ --------------------
+
+  app.get('/income', async (c) => send(c, await service.income.view(who(c), c.req.query('year'))));
+  /** 答えを残す（本文 `{ year, answers }`）。 */
+  app.put('/income', async (c) => { const b = await body(c); return send(c, await service.income.answer(who(c), b['year'], b['answers'])); });
+  app.put('/income/filer', async (c) => send(c, await service.income.saveFiler(who(c), await body(c))));
+  /** 事業主を決める（本文 `{ userId }`）。 */
+  app.put('/income/owner', async (c) => send(c, await service.income.setOwner(who(c), (await body(c))['userId'])));
+  /** 区画を見せる人を決める（本文 `{ userIds }`。事業主本人だけ）。 */
+  app.put('/income/allowed', async (c) => send(c, await service.income.allow(who(c), (await body(c))['userIds'])));
+  /** 出した日を残す（本文 `{ year, on }`。`on` が `null` なら取り消す）。 */
+  app.put('/income/filed', async (c) => { const b = await body(c); return send(c, await service.income.file(who(c), b['year'], b['on'] ?? null)); });
+  /** 控えの PDF か CSV を作る（本文 `{ year, format }`）。 */
+  app.post('/income/file', async (c) => { const b = await body(c); return fileOut(c, await service.income.download(who(c), b['year'], b['format'])); });
 
   // ---- 決算（第58.18節） ----------------------------------------------------------------------------
 

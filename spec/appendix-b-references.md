@@ -348,7 +348,7 @@ iPhone で撮った名刺の写真を渡すと、読み取って Excel に追記
 | 国税庁 No.2798 弁護士や税理士等に支払う報酬・料金 | 10.21%・100 万円を超える部分は 20.42% | https://www.nta.go.jp/taxes/shiraberu/taxanswer/gensen/2798.htm |
 | 国税庁 No.2502・No.2505 | 給与を払う個人の源泉徴収義務・納期の特例 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/gensen/2502.htm ・ https://www.nta.go.jp/taxes/shiraberu/taxanswer/gensen/2505.htm |
 | 国税庁 令和 8 年分 法定調書の手引き | 法定調書・合計表・給与支払報告書の期限（令和 9 年 2 月 1 日） | https://www.nta.go.jp/publication/pamph/hotei/tebiki2026/PDF/01.pdf |
-| 国税庁 令和 8 年分 所得税の確定申告の手引き | 受付の期間（2027 年 2 月 16 日〜3 月 15 日）・住民税と事業税の申告が要らないこと | https://www.nta.go.jp/taxes/shiraberu/shinkoku/tebiki/2026/pdf/001.pdf |
+| 国税庁 令和 8 年分 所得税の確定申告の手引き | 受付の期間（2027 年 2 月 16 日〜3 月 15 日）・住民税と事業税の申告が要らないこと・第一表と第二表の書き方と記入例・公的年金等控除・所得金額調整控除・医療費と寄附の控除・税額の速算表 | https://www.nta.go.jp/taxes/shiraberu/shinkoku/tebiki/2026/pdf/001.pdf |
 | 国税庁 No.1199 基礎控除 | 令和 8 年分から合計所得金額で 7 段階・令和 10 年分以後の額 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1199.htm |
 | 国税庁 No.1140・No.1145 | 生命保険料控除・地震保険料控除 | https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1140.htm ・ https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1145.htm |
 | e-Tax 仕様書一覧（所得税関係） | 所得税の XML の仕様の公開（令和 8 年 11 月 25 日の更新） | https://www.e-tax.nta.go.jp/shiyo/ksk2/ksk2_shiyo3.htm |

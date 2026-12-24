@@ -159,7 +159,7 @@ type View =
   | { kind: 'reservations' }
   | { kind: 'subsidies' }
   | { kind: 'reception'; tab: 'records' | 'settings' | null; checkinId: string | null }
-  | { kind: 'accounting'; tab: Exclude<AccountingTab, 'shares' | 'statement'> | null }
+  | { kind: 'accounting'; tab: Exclude<AccountingTab, 'shares' | 'statement' | 'income'> | null }
   | { kind: 'soleAccounting'; tab: SoleAccountingTab | null }
   | { kind: 'expenses'; tab: 'review' | 'people' | 'export' | 'settings' | null }
   | { kind: 'crm'; tab: 'deals' | 'followups' | null; accountId: string | null }
@@ -1075,7 +1075,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
           {view.kind === 'accounting' && (
             <>
               <ViewTitle>{ACCOUNTING_NAME} <HelpTip article="start-accounting">銀行とカードの明細、受け取った請求書を入れると、科目を決めて帳簿にします。月が終わったら点検して締めます。秘書に「先月の利益は？」「人を 1 人増やしてだいじょうぶ？」とも聞けます。</HelpTip></ViewTitle>
-              <Accounting tab={view.tab} changeKey={accountingChangeKey} onTab={(tab) => setView(tab === 'shares' || tab === 'statement' ? { kind: 'soleAccounting', tab } : { kind: 'accounting', tab })} {...(me.decisions ? { onDebate: (decisionId: string) => setView({ kind: 'decisions', decisionId }) } : {})} />
+              <Accounting tab={view.tab} changeKey={accountingChangeKey} onTab={(tab) => setView(tab === 'shares' || tab === 'statement' || tab === 'income' ? { kind: 'soleAccounting', tab } : { kind: 'accounting', tab })} {...(me.decisions ? { onDebate: (decisionId: string) => setView({ kind: 'decisions', decisionId }) } : {})} />
             </>
           )}
           {view.kind === 'soleAccounting' && (

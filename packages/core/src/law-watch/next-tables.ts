@@ -34,6 +34,7 @@ export const LAW_NEXT_PLACES: Record<string, NextPlace> = {
   employment: { url: () => 'https://www.mhlw.go.jp/stf/seisakunitsuite/bunya/0000108634.html', found: (y) => [new RegExp(`令和${era(y)}年度の雇用保険料率`)], areas: ['payroll', 'labor'] },
   wage: { url: () => 'https://www.mhlw.go.jp/stf/seisakunitsuite/bunya/koyou_roudou/roudoukijun/minimumichiran/index.html', found: (y) => [new RegExp(`令和${era(y)}年度地域別最低賃金(?:額|の全国一覧|全国一覧)`)], areas: ['payroll', 'labor'] },
   yea: { url: (y) => `https://www.nta.go.jp/publication/pamph/gensen/nencho${y}/01.htm`, found: (y) => [new RegExp(`令和${era(y)}年分年末調整のしかた`)], areas: ['yearend'] },
+  'income-tax': { url: (y) => `https://www.nta.go.jp/taxes/shiraberu/shinkoku/tebiki/${y - 1}/pdf/001.pdf`, found: (y) => [new RegExp(`令和${era(y - 1)}年分`), /確定申告の手引き/], areas: ['accounting'] },
 };
 
 /** これから要る版 1 つ。 */

@@ -164,6 +164,11 @@ test('確かめの一覧: 按分の要りそうな支払いと聞くこと・按
   assert.deepEqual(k.recheck.map((r) => r.label), ['自宅の家賃']);
   assert.match(k.recheck[0]!.reason, /新大家/);
   assert.deepEqual(k.withholding, [{ party: '架空出版', received: 99_790, withheld: 10_210, count: 1 }]);
+  const slips = [
+    entry('2026-09-10', '架空出版', [...line('debit', 'cash', 89_790), ...line('debit', 'owner-draw', 10_210), ...line('credit', 'sales', 100_000)]),
+    entry('2026-09-11', '架空書店', [...line('debit', 'cash', 70_000), ...line('debit', 'owner-draw', 30_000), ...line('credit', 'sales', 100_000)]),
+  ];
+  assert.deepEqual(soleChecks({ year: 2026, accounts: ACCOUNTS, entries: slips, shares: [], assets: [], sole: { filing: 'blue', family: [] } }).withholding, [{ party: '架空出版', received: 89_790, withheld: 10_210, count: 1 }], '売上の伝票に直接入れた源泉も数え、私用に使った分は数えない');
   assert.deepEqual(k.payer.map((p) => [p.party, p.amount]), [['架空税理士事務所', 55_000]], '給与を払っているので、報酬から源泉徴収が要る');
   assert.deepEqual(k.family, [{ month: '2026-07', paid: 120_000, declared: 100_000, over: 20_000 }]);
   assert.equal(k.familyUndeclared, false);

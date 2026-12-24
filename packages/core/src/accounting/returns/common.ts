@@ -74,11 +74,14 @@ export function filerGaps(f: BkFiler, refund: boolean): string[] {
   return out;
 }
 
+/** 個人事業の申告書に書くのに、足りない情報。法人番号・代表者・利用者識別番号は聞かない。呼び方も個人のものにする。 */
+export const soleFilerGaps = (f: BkFiler, refund: boolean): string[] => filerGaps(f, refund).filter((g) => !/法人番号|代表者|利用者識別番号/.test(g)).map((g) => g.replace('会社の名前', '名前').replace('会社の所在地', '納税地'));
+
 /** 今日（日本の日付）。 */
 export const returnToday = (d: Pick<ReturnDeps, 'now'>): string => new Date(d.now().getTime() + JST).toISOString().slice(0, 10);
 
 /** 申告書に書く会社の情報。残してあるものを、会社の設定に重ねる。 */
-export const savedFiler = async (d: ReturnDeps, tenantId: string): Promise<BkFiler> => ({ ...(await d.company(tenantId)), ...((await d.store.getFiler(tenantId)) ?? {}) });
+export const savedFiler = async (d: Pick<ReturnDeps, 'company' | 'store'>, tenantId: string): Promise<BkFiler> => ({ ...(await d.company(tenantId)), ...((await d.store.getFiler(tenantId)) ?? {}) });
 
 /** もう終わった、いちばん新しい年度の終わりの月。 */
 export function lastEndedYear(d: Pick<ReturnDeps, 'now'>, fiscalStartMonth: number): string {

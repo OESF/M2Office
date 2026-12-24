@@ -83,7 +83,7 @@ function segments(pathname: string): string[] {
 const id = (v: string | undefined) => (v !== undefined && ID.test(v) ? v : null);
 
 /** 個人事業会計のタブ（第61.3節）。 */
-export const SOLE_ACCOUNTING_TABS = ['slip', 'review', 'close', 'closing', 'statement', 'return', 'books', 'shares', 'advice', 'export', 'settings'] as const;
+export const SOLE_ACCOUNTING_TABS = ['slip', 'review', 'close', 'closing', 'statement', 'income', 'return', 'books', 'shares', 'advice', 'export', 'settings'] as const;
 /** 個人事業会計のタブの名前。 */
 export type SoleAccountingTab = typeof SOLE_ACCOUNTING_TABS[number];
 

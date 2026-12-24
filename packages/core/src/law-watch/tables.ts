@@ -4,6 +4,7 @@
  * 会社の画面に出す更新待ち（`Law.staleAt`）とは別に、運営者が「どの表の・いつの版が要るか」を先に知るための一覧。
  */
 
+import { INCOME_TAX_TABLES } from '../accounting/law/income-tax-2026.js';
 import { TAX_CATEGORY_LABELS, type LawTableState, type TaxRateEntry } from '@m2office/shared';
 import type { LawBook, LawMeta } from '../hr/law/types.js';
 
@@ -37,6 +38,8 @@ export function yearlyTables(book: LawBook): YearlyTable[] {
     { id: 'employment', label: '雇用保険料率', monthDay: '04-01', list: versions(book.employment, (t) => t.effectiveFrom) },
     { id: 'wage', label: '地域別最低賃金', monthDay: '10-01', list: versions(book.minimumWage, (t) => Object.values(t.prefectures).flat().map((p) => p.from).sort().at(-1) ?? '') },
     { id: 'yea', label: '年末調整の控除と税率', monthDay: '11-01', list: versions(book.yea, (t) => `${t.year}-11`) },
+    // 前の年分の申告は、年が明けると始められる（e-Tax の受付は 1 月から）
+    { id: 'income-tax', label: '所得税の確定申告の控除と税率', monthDay: '01-01', list: versions(INCOME_TAX_TABLES, (t) => `${t.year + 1}-01`) },
   ];
 }
 

@@ -8,7 +8,7 @@
 import type { TaxPage, TaxPageStore } from './tax-pages.js';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
-import type { BkSampleMark, BkDeadlineSaved, BkAccount, BkAdvice, BkAsset, BkBankAccount, BkClosingAnswers, BkCorpAnswers, BkCtAnswers, BkSoleAnswers, BkFiler, BkBankRow, BkCsvLayout, BkEntry, BkLine, BkNote, BkOutlookSaved, BkPeriod, BkRule, BkShare, BkSource, BkTax, BkTaxRecord, BkTaxWork, BkVoucher } from '@m2office/shared';
+import type { BkSampleMark, BkDeadlineSaved, BkAccount, BkAdvice, BkAsset, BkBankAccount, BkClosingAnswers, BkCorpAnswers, BkCtAnswers, BkIncomeAnswers, BkIncomeFiled, BkSoleAnswers, BkFiler, BkBankRow, BkCsvLayout, BkEntry, BkLine, BkNote, BkOutlookSaved, BkPeriod, BkRule, BkShare, BkSource, BkTax, BkTaxRecord, BkTaxWork, BkVoucher } from '@m2office/shared';
 import { insertSampleBooks, type SampleBefore } from './sample-store.js';
 import { createPool } from '../repository/pool.js';
 import { isBalanced, totalsOf, type MonthTotal } from './calc.js';
@@ -161,6 +161,22 @@ export interface AccountingStore extends TaxPageStore {
   saveReturn<K extends ReturnKind>(tenantId: string, yearTo: string, kind: K, answers: Partial<ReturnAnswers[K]>, by: string): Promise<void>;
   /** 申告の期限の知らせを、まだなら自分が送ると決める（段ごとに、true は 1 回だけ）。 */
   claimReturn(tenantId: string, yearTo: string, kind: ReturnKind, stage: number): Promise<boolean>;
+  /** 個人事業の事業主と、本人が区画を見せると決めた人（第61.13節）。まだ決まっていなければ `null`。 */
+  getOwner(tenantId: string): Promise<BkOwner | null>;
+  /**
+   * 事業主を決める。
+   *
+   * @param expected いまの事業主（まだ無ければ `null`）。違っていれば何も変えずに `false`（2 人が同時に決めても、1 人だけになる）
+   */
+  setOwner(tenantId: string, o: BkOwner, expected: string | null, by: string): Promise<boolean>;
+  /**
+   * 確定申告の答え（第61.13節の区画）。
+   *
+   * @param viewer 見る人。事業主か、許された人でなければ、データベースが 1 行も返さない
+   */
+  getIncome(tenantId: string, viewer: string, ownerId: string, year: number): Promise<StoredIncome | null>;
+  /** 確定申告の答えを残す。事業主か許された人でなければ、データベースが断る。 */
+  saveIncome(tenantId: string, viewer: string, ownerId: string, year: number, d: StoredIncome): Promise<void>;
   /** 年度の見込みの、会社の答えと、知らせたもの（第58.21節） */
   getOutlook(tenantId: string, yearTo: string): Promise<{ answers: Partial<BkOutlookSaved>; notified: string[] } | null>;
   saveOutlook(tenantId: string, yearTo: string, answers: BkOutlookSaved, by: string): Promise<void>;
@@ -180,6 +196,11 @@ export interface AccountingStore extends TaxPageStore {
 
 /** 残した質問と、続きを答えるために要る、読み取った値。 */
 export type StoredTax = BkTaxRecord & { work: BkTaxWork };
+
+/** 個人事業の事業主と、確定申告の区画を見せる人。 */
+export interface BkOwner { userId: string; allowed: string[] }
+/** 1 年分の確定申告の答えと、出した日。 */
+export interface StoredIncome { answers: Partial<BkIncomeAnswers>; filed: BkIncomeFiled | null }
 
 /** 申告書の種類と、その答え。 */
 export interface ReturnAnswers { consumption: BkCtAnswers; corporate: BkCorpAnswers; sole: BkSoleAnswers }
@@ -639,6 +660,33 @@ export class PostgresAccountingStore implements AccountingStore {
       on conflict (tenant_id, year_to, kind) do update set answers = $3, updated_by = $4, updated_at = now()`, [tenantId, yearTo, JSON.stringify(answers), by, kind]);
   }
 
+  async getOwner(tenantId: string): Promise<BkOwner | null> {
+    const r = (await this.q<{ owner_user_id: string; allowed: string[] }>(tenantId, 'select owner_user_id, allowed from bk_owners where tenant_id = $1', [tenantId]))[0];
+    return r ? { userId: r.owner_user_id, allowed: r.allowed } : null;
+  }
+
+  async setOwner(tenantId: string, o: BkOwner, expected: string | null, by: string): Promise<boolean> {
+    const rows = expected === null
+      ? await this.q(tenantId, 'insert into bk_owners (tenant_id, owner_user_id, allowed, updated_by) values ($1, $2, $3, $4) on conflict (tenant_id) do nothing returning tenant_id', [tenantId, o.userId, o.allowed, by])
+      : await this.q(tenantId, 'update bk_owners set owner_user_id = $2, allowed = $3, updated_by = $4, updated_at = now() where tenant_id = $1 and owner_user_id = $5 returning tenant_id', [tenantId, o.userId, o.allowed, by, expected]);
+    return rows.length > 0;
+  }
+
+  async getIncome(tenantId: string, viewer: string, ownerId: string, year: number): Promise<StoredIncome | null> {
+    return this.tx(tenantId, async (q) => {
+      await q(`select set_config('app.user_id', $1, true)`, [viewer]);
+      return (await q<StoredIncome & pg.QueryResultRow>('select answers, filed from bk_income_returns where tenant_id = $1 and owner_user_id = $2 and year = $3', [tenantId, ownerId, year]))[0] ?? null;
+    });
+  }
+
+  async saveIncome(tenantId: string, viewer: string, ownerId: string, year: number, d: StoredIncome): Promise<void> {
+    await this.tx(tenantId, async (q) => {
+      await q(`select set_config('app.user_id', $1, true)`, [viewer]);
+      await q(`insert into bk_income_returns (tenant_id, owner_user_id, year, answers, filed, updated_by) values ($1, $2, $3, $4, $5, $6)
+        on conflict (tenant_id, owner_user_id, year) do update set answers = $4, filed = $5, updated_by = $6, updated_at = now()`, [tenantId, ownerId, year, JSON.stringify(d.answers), d.filed ? JSON.stringify(d.filed) : null, viewer]);
+    });
+  }
+
   async getOutlook(tenantId: string, yearTo: string): Promise<{ answers: Partial<BkOutlookSaved>; notified: string[] } | null> {
     return (await this.q<{ answers: Partial<BkOutlookSaved>; notified: string[] }>(tenantId, 'select answers, notified from bk_outlooks where tenant_id = $1 and year_to = $2', [tenantId, yearTo]))[0] ?? null;
   }
@@ -724,6 +772,8 @@ export interface MemoryBooks {
 export class MemoryAccountingStore implements AccountingStore {
   private readonly all = new Map<string, MemoryBooks>();
   private readonly pages = new Map<string, TaxPage>();
+  private readonly owners = new Map<string, BkOwner>();
+  private readonly incomes = new Map<string, StoredIncome>();
 
   /** 帳簿の中身をまるごと写す。 */
   dump(t: string): MemoryBooks { return structuredClone(this.of(t)); }
@@ -891,6 +941,12 @@ export class MemoryAccountingStore implements AccountingStore {
   async saveFiler(t: string, f: BkFiler) { this.of(t).filer = structuredClone(f); }
   async getReturn<K extends ReturnKind>(t: string, yearTo: string, kind: K) { return structuredClone((this.of(t).returns.get(`${kind}:${yearTo}`) ?? null) as ReturnAnswers[K] | null); }
   async saveReturn<K extends ReturnKind>(t: string, yearTo: string, kind: K, a: Partial<ReturnAnswers[K]>) { this.of(t).returns.set(`${kind}:${yearTo}`, structuredClone(a)); }
+  async getOwner(t: string) { return structuredClone(this.owners.get(t) ?? null); }
+  async setOwner(t: string, o: BkOwner, expected: string | null) { if ((this.owners.get(t)?.userId ?? null) !== expected) return false; this.owners.set(t, structuredClone(o)); return true; }
+  /** 見てよい人かを、データベースの行ごとの決まりと同じに確かめる。 */
+  private mayIncome(t: string, viewer: string, ownerId: string): boolean { const o = this.owners.get(t); return viewer === ownerId || (o?.userId === ownerId && o.allowed.includes(viewer)); }
+  async getIncome(t: string, viewer: string, ownerId: string, year: number) { return this.mayIncome(t, viewer, ownerId) ? structuredClone(this.incomes.get(`${t}|${ownerId}|${year}`) ?? null) : null; }
+  async saveIncome(t: string, viewer: string, ownerId: string, year: number, d: StoredIncome) { if (!this.mayIncome(t, viewer, ownerId)) throw new Error('row-level security'); this.incomes.set(`${t}|${ownerId}|${year}`, structuredClone(d)); }
   async getOutlook(t: string, yearTo: string) { return structuredClone(this.of(t).outlooks.get(yearTo) ?? null); }
   async saveOutlook(t: string, yearTo: string, answers: BkOutlookSaved) { const m = this.of(t).outlooks; m.set(yearTo, { answers: structuredClone(answers), notified: m.get(yearTo)?.notified ?? [] }); }
   async claimOutlook(t: string, yearTo: string, key: string) { const m = this.of(t).outlooks; const cur = m.get(yearTo) ?? { answers: {}, notified: [] }; if (cur.notified.includes(key)) return false; m.set(yearTo, { ...cur, notified: [...cur.notified, key] }); return true; }

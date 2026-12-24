@@ -8,7 +8,7 @@
  */
 
 import type { CompanyDesignView, MailOverview, MailThreadDetail, SiteEditView, SlideDesign,
-  BkAccount, BkAccountFile, BkAccountItem, BkAccountPlan, BkListRow, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkCorpAnswers, BkCorpFormat, BkCorpView, BkCtAnswers, BkDeadlineView, BkOutlookView, BkPlanDraft, BkFiler, BkReturnFormat, BkReturnView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkShare, BkSlipDraft, BkStatements, BkSection, BkTaxRecord, BkTrial, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings, BkSampleMark,
+  BkAccount, BkAccountFile, BkAccountItem, BkAccountPlan, BkListRow, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkCorpAnswers, BkCorpFormat, BkCorpView, BkIncomeAnswers, BkIncomeClosed, BkIncomeFormat, BkIncomeView, BkCtAnswers, BkDeadlineView, BkOutlookView, BkPlanDraft, BkFiler, BkReturnFormat, BkReturnView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkShare, BkSlipDraft, BkStatements, BkSection, BkTaxRecord, BkTrial, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings, BkSampleMark,
 } from '@m2office/shared';
 import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from '@m2office/shared';
 import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, ReceptionPurpose, ReceptionResponseKind, ReceptionSettings, ReceptionVisitView } from '@m2office/shared';
@@ -572,6 +572,8 @@ export interface AccountingOverview {
   /** 会社の事業の形態（会計か、個人事業会計か。第61.3節） */
   form?: 'corporation' | 'sole';
   settings: AccountingSettings;
+  /** 確定申告のタブを出すか（個人事業。第61.13節） */
+  income: boolean;
   /** 見本の帳簿の印（第58.29節）。本物の帳簿では `null` */
   sample: BkSampleMark | null;
   fiscalStartMonth: number;
@@ -2823,6 +2825,14 @@ export const api = {
   /** 会計（仕様書 第58章）。 */
   accounting: {
     overview: () => call<AccountingOverview>('/accounting'),
+    /** 個人事業主の所得税の確定申告（第61.11節）。見られるのは事業主本人と、本人が許した人だけ。 */
+    income: (year?: string) => call<{ return: BkIncomeView } | { closed: BkIncomeClosed }>(`/accounting/income${year ? `?year=${year}` : ''}`),
+    answerIncome: (year: number, answers: Partial<BkIncomeAnswers>) => call<{ return: BkIncomeView }>('/accounting/income', { method: 'PUT', body: JSON.stringify({ year, answers }) }),
+    saveIncomeFiler: (input: Partial<BkFiler>) => call<{ filer: BkFiler }>('/accounting/income/filer', { method: 'PUT', body: JSON.stringify(input) }),
+    setIncomeOwner: (userId: string) => call<{ ok: true }>('/accounting/income/owner', { method: 'PUT', body: JSON.stringify({ userId }) }),
+    allowIncome: (userIds: string[]) => call<{ ok: true }>('/accounting/income/allowed', { method: 'PUT', body: JSON.stringify({ userIds }) }),
+    fileIncome: (year: number, on: string | null) => call<{ return: BkIncomeView }>('/accounting/income/filed', { method: 'PUT', body: JSON.stringify({ year, on }) }),
+    incomeFile: (year: number, format: BkIncomeFormat) => saveExport('/v1/accounting/income/file', { year, format }, '確定申告'),
     /** 家事按分（個人事業。第61.7節）。 */
     shares: () => call<{ shares: (BkShare & { accountName: string })[] }>('/accounting/shares'),
     saveShare: (input: Record<string, unknown>) => call<{ share: BkShare }>('/accounting/shares', { method: 'PUT', body: JSON.stringify(input) }),

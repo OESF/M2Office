@@ -12,6 +12,7 @@ import {
 } from '@m2office/shared';
 import { trialBalance } from './calc.js';
 import type { AccountingClosing, ClosingBooks } from './closing-service.js';
+import { withheldGap } from './posting.js';
 import { shareFor } from './shares.js';
 import { soleStatement, soleStatementCsv } from './sole-statement.js';
 import { soleStatementPdf } from './returns/pdf.js';
@@ -97,12 +98,16 @@ export function soleChecks(i: SoleChecksInput): BkSoleChecks {
     else if (carBought && /車|ガソリン|燃料|駐車|高速/.test(`${s.label}${byId.get(s.accountId)?.name ?? ''}`)) recheck.push({ shareId: s.id, label: s.label, reason: '今年、車を買いました。仕事に使う割合が変わっていないかを確かめてください' });
   }
 
-  // ---- 報酬から引かれた源泉所得税（入金のつなぎで事業主貸にした分） ----
+  // ---- 報酬から引かれた源泉所得税（入金のつなぎで事業主貸にした分と、売上の伝票で源泉の額を事業主貸にした分） ----
   const wh = new Map<string, { party: string; received: number; withheld: number; count: number }>();
   for (const e of now) {
-    if (e.source !== 'bank') continue;
+    if (['share', 'payroll'].includes(e.source)) continue;
     const w = e.lines.filter((l) => l.side === 'debit' && draw.has(l.accountId)).reduce((n, l) => n + l.amount, 0);
-    const billed = e.lines.filter((l) => l.side === 'credit' && receivable.has(l.accountId)).reduce((n, l) => n + l.amount, 0);
+    const credits = e.lines.filter((l) => l.side === 'credit');
+    const linked = e.source === 'bank' ? credits.filter((l) => receivable.has(l.accountId)).reduce((n, l) => n + l.amount, 0) : 0;
+    // つないだ入金でなければ、私用に使った分と取り違えないよう、差が源泉の額に合うものだけを数える
+    const slip = linked === 0 && credits.some((l) => receivable.has(l.accountId) || byId.get(l.accountId)?.section === 'sales') ? credits.reduce((n, l) => n + l.amount, 0) : 0;
+    const billed = linked || (slip > w && withheldGap(slip, slip - w) === w ? slip : 0);
     if (w === 0 || billed === 0) continue;
     const x = wh.get(e.party) ?? { party: e.party, received: 0, withheld: 0, count: 0 };
     wh.set(e.party, { ...x, received: x.received + billed - w, withheld: x.withheld + w, count: x.count + 1 });
@@ -155,7 +160,19 @@ export class AccountingSole {
     return { ...DEFAULT_SOLE_ANSWERS, ...(await this.deps.store.getReturn(tenantId, to, 'sole')) };
   }
 
-  private async make(c: ClosingBooks, year: unknown): Promise<BkSoleStatementView> {
+  private async make(c: ClosingBooks, year: unknown): Promise<BkSoleStatementView> { return (await this.build(c, year)).statement; }
+
+  /**
+   * 確定申告のもとになる、決算書と、報酬から引かれた源泉所得税の合計（第61.11節）。
+   *
+   * @remarks 権限を確かめない。呼ぶ側（確定申告の処理）が、事業主か許された人かを先に確かめる
+   */
+  async forIncome(c: ClosingBooks, year: number): Promise<{ statement: BkSoleStatementView; withheld: BkSoleChecks['withholding']; partial: boolean; founded: boolean }> {
+    const [made, checks] = await Promise.all([this.build(c, year), this.check(c, year)]);
+    return { ...made, withheld: checks.withholding };
+  }
+
+  private async build(c: ClosingBooks, year: unknown): Promise<{ statement: BkSoleStatementView; partial: boolean; founded: boolean }> {
     const y = typeof year === 'number' || (typeof year === 'string' && /^\d{4}$/.test(year)) ? `${year}-12` : undefined;
     const b = await this.deps.closing.build(c, y);
     const { view } = b;
@@ -170,7 +187,7 @@ export class AccountingSole {
       ...(to >= this.today().slice(0, 7) ? ['この年は、まだ終わっていません'] : to >= c.open && !view.locked ? [`${monthText(c.open)}から 12 月までを締めてください`] : []),
       ...view.steps.filter((x) => x.state === 'todo' || x.state === 'stale').map((x) => `決算の「${BK_CLOSING_LABELS[x.kind]}」`),
     ];
-    return { ...made, ready: left.length === 0, left };
+    return { statement: { ...made, ready: left.length === 0, left }, partial: view.partial, founded: view.answers.founded };
   }
 
   /** 決算書（経理の担当だけ）。`year` を省けば、決算の画面と同じ年。 */
@@ -211,10 +228,13 @@ export class AccountingSole {
   async checks(who: Who, year?: unknown): Promise<Fail | { checks: BkSoleChecks }> {
     const c = await this.deps.open(who);
     if ('error' in c) return c;
-    const y = typeof year === 'number' || (typeof year === 'string' && /^\d{4}$/.test(year)) ? Number(year) : Number(this.today().slice(0, 4));
+    return { checks: await this.check(c, typeof year === 'number' || (typeof year === 'string' && /^\d{4}$/.test(year)) ? Number(year) : Number(this.today().slice(0, 4))) };
+  }
+
+  private async check(c: ClosingBooks, y: number): Promise<BkSoleChecks> {
     const [entries, shares, assets] = await Promise.all([
       this.deps.store.listEntries(c.tenantId, { from: `${y - 1}-01-01`, to: `${y}-12-31`, asc: true }), this.deps.store.listShares(c.tenantId), this.deps.store.listAssets(c.tenantId),
     ]);
-    return { checks: soleChecks({ year: y, accounts: c.accounts, entries, shares, assets, sole: bkSoleOf(c.settings) }) };
+    return soleChecks({ year: y, accounts: c.accounts, entries, shares, assets, sole: bkSoleOf(c.settings) });
   }
 }
