@@ -240,7 +240,7 @@ export class AccountingService {
       open: async (who) => { const c = await officerOpen(who); return 'error' in c || c.form === 'sole' ? c : { error: '個人事業会計で使います' }; },
     });
     this.income = new IncomeReturns({
-      ...returnDeps, sole: this.sole,
+      ...returnDeps, sole: this.sole, llmFor: deps.llmFor, log: this.log,
       books: async (tenantId) => { const c = await this.load(tenantId); return !c ? { error: NO_START } : c.form === 'sole' ? c : { error: '個人事業会計で使います' }; },
       person: async (who) => { const u = (await this.access(who.tenantId, who.userId)) ? await deps.repo.findUserById(who.tenantId, who.userId) : null; return u?.status === 'active' ? { admin: u.roles.includes('admin') } : null; },
       people: async (tenantId) => (await deps.repo.listUsers(tenantId)).filter((u) => u.status === 'active').map((u) => ({ id: u.id, name: u.displayName || u.email })),

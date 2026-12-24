@@ -8,7 +8,7 @@
  */
 
 import type { CompanyDesignView, MailOverview, MailThreadDetail, SiteEditView, SlideDesign,
-  BkAccount, BkAccountFile, BkAccountItem, BkAccountPlan, BkListRow, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkCorpAnswers, BkCorpFormat, BkCorpView, BkIncomeAnswers, BkIncomeClosed, BkIncomeFormat, BkIncomeView, BkCtAnswers, BkDeadlineView, BkOutlookView, BkPlanDraft, BkFiler, BkReturnFormat, BkReturnView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkShare, BkSlipDraft, BkStatements, BkSection, BkTaxRecord, BkTrial, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings, BkSampleMark,
+  BkAccount, BkAccountFile, BkAccountItem, BkAccountPlan, BkListRow, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkCorpAnswers, BkCorpFormat, BkCorpView, BkIncomeAnswers, BkIncomeClosed, BkIncomeFormat, BkIncomeRead, BkIncomeView, BkCtAnswers, BkDeadlineView, BkOutlookView, BkPlanDraft, BkFiler, BkReturnFormat, BkReturnView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkShare, BkSlipDraft, BkStatements, BkSection, BkTaxRecord, BkTrial, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings, BkSampleMark,
 } from '@m2office/shared';
 import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from '@m2office/shared';
 import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, ReceptionPurpose, ReceptionResponseKind, ReceptionSettings, ReceptionVisitView } from '@m2office/shared';
@@ -2833,6 +2833,8 @@ export const api = {
     /** 個人事業主の所得税の確定申告（第61.11節）。見られるのは事業主本人と、本人が許した人だけ。 */
     income: (year?: string) => call<{ return: BkIncomeView } | { closed: BkIncomeClosed }>(`/accounting/income${year ? `?year=${year}` : ''}`),
     answerIncome: (year: number, answers: Partial<BkIncomeAnswers>) => call<{ return: BkIncomeView }>('/accounting/income', { method: 'PUT', body: JSON.stringify({ year, answers }) }),
+    /** 源泉徴収票・支払調書・控除証明書の写真か PDF を 1 つ読み、答えに入れる。 */
+    readIncomeProof: (year: number, file: File) => sendRaw<{ return: BkIncomeView; read: BkIncomeRead }>('POST', `/accounting/income/proofs?year=${year}`, file),
     saveIncomeFiler: (input: Partial<BkFiler>) => call<{ filer: BkFiler }>('/accounting/income/filer', { method: 'PUT', body: JSON.stringify(input) }),
     setIncomeOwner: (userId: string) => call<{ ok: true }>('/accounting/income/owner', { method: 'PUT', body: JSON.stringify({ userId }) }),
     allowIncome: (userIds: string[]) => call<{ ok: true }>('/accounting/income/allowed', { method: 'PUT', body: JSON.stringify({ userIds }) }),

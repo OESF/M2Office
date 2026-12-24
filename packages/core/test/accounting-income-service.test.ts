@@ -34,16 +34,18 @@ async function setup(form: 'sole' | 'corporation' = 'sole') {
     listUserGroupIds: async () => [], getUserSettings: async () => DEFAULT_USER_SETTINGS, createNotification: async () => undefined, appendAudit: async (_t: string, a: unknown) => { audits.push(a); }, listUserCompartments: async () => [], listCompartments: async () => [], isCompartmentMember: async () => false,
   } as unknown as Repository;
   const store = new MemoryAccountingStore();
+  /** 書類の読み取りで AI が返す文と、読んでいる間に起こること */
+  const ai: { text: string; during?: () => Promise<unknown> } = { text: '' };
   const service = new AccountingService({
     store, repo, now: () => new Date('2027-02-20T01:00:00Z'), files: { put: async () => undefined, get: async () => null, remove: async () => undefined },
     expenses: { listItems: async () => [] } as never, payroll: { listRuns: async () => [], listSlips: async () => [] } as never, employees: { listEmployees: async () => [] } as never,
-    sales: { listDocs: async () => [], listOrders: async () => [] }, llmFor: async () => { throw new Error('AI は使わない'); },
+    sales: { listDocs: async () => [], listOrders: async () => [] }, llmFor: async () => { if (!ai.text) throw new Error('AI は使わない'); return { name: 'gemini', complete: async () => ({ text: '', tokensUsed: 0 }), extractFromImage: async () => { await ai.during?.(); return { text: ai.text, tokensUsed: 1 }; } }; },
   });
   await store.saveAccounts(T, bkDefaultAccounts(form));
   const add = (date: string, party: string, lines: ReturnType<typeof line>) => store.addEntry(T, { date, party, memo: '', source: 'manual', sourceId: '', decided: 'user', reason: '', lines }, 'acc');
   await add('2026-03-10', '架空商事', [...line('debit', 'cash', 5_000_000), ...line('credit', 'sales', 5_000_000)]);
   await add('2026-04-10', '架空出版', [...line('debit', 'cash', 89_790), ...line('debit', 'owner-draw', 10_210), ...line('credit', 'sales', 100_000)]);
-  return { service, store, users, audits, settings, income: service.income };
+  return { service, store, users, audits, settings, ai, income: service.income };
 }
 const viewOf = async (s: Awaited<ReturnType<typeof setup>>, who: BkUser, year?: number) => { const r = ok(await s.income.view(who, year)); assert.ok('return' in r); return r.return; };
 const save = async (s: Awaited<ReturnType<typeof setup>>, who: BkUser, answers: Partial<BkIncomeAnswers>, year = 2026) => ok(await s.income.answer(who, year, answers)).return;
@@ -281,4 +283,23 @@ dbTest('置き場（PostgreSQL）: 確定申告の行は、事業主本人と許
     await app.end();
     await owner.end();
   }
+});
+
+test('書類の読み取り: 見られる人だけが使え、読んだ値が答えに入る。読んでいる間に変わった答えは消さず、中身は記録に残さない', async () => {
+  const s = await setup();
+  ok(await s.income.setOwner(admin, 'boss'));
+  ok(await s.income.saveFiler(boss, { name: '架空 太一' }));
+  const file = { bytes: new Uint8Array([1]), mimeType: 'image/png' };
+  assert.match(refused(await s.income.readProof(boss, 2026, file)), /もう一度読み込んで/, 'AI が落ちても、わけを返す');
+  s.ai.text = JSON.stringify({ documents: [{ type: 'social', year: '令和8年分', label: '国民年金', certified: 203_760, rest: null, yearly: null }, { type: 'fee', year: '令和8年分', payer: '架空出版', address: '架空県架空市', pay: 100_000, tax: 10_210 }], myNumber: false });
+  for (const who of [admin, acc, wife]) assert.match(refused(await s.income.readProof(who, 2026, file)), /事業主本人/);
+  assert.match(refused(await s.income.readProof(boss, 1999, file)), /年を選んで/);
+  s.audits.length = 0;
+  s.ai.during = () => save(s, boss, { job: '架空の職業' });
+  const r = ok(await s.income.readProof(boss, 2026, file));
+  assert.deepEqual([r.read.done.length, r.return.answers.social, r.return.answers.job, r.return.answers.payers[0]?.address], [2, [{ label: '国民年金', amount: 203_760 }], '架空の職業', '架空県架空市']);
+  assert.ok(!r.return.todo.some((x) => x.includes('架空出版')));
+  assert.ok(!/国民年金|203/.test(JSON.stringify(s.audits)), '記録に中身を残さない');
+  delete s.ai.during;
+  assert.equal(ok(await s.income.readProof(boss, 2026, file)).return.answers.social.length, 1, '2 度読んでも増えない');
 });

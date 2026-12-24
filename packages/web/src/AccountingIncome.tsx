@@ -7,12 +7,12 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
   BK_INCOME_BILLS, BK_INCOME_DISABILITY, BK_INCOME_EFFORTS, BK_INCOME_FORMATS, BK_INCOME_GIFTS, BK_INCOME_LIFE, BK_INCOME_LIMITS, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_SPECIALS, BK_INCOME_WIDOW, bkMedicalTotals,
-  type BkIncomeAnswers, type BkIncomeBill, type BkIncomeBillKind, type BkIncomeClosed, type BkIncomeDisability, type BkIncomeFormat, type BkIncomeGiftKind, type BkIncomeGift, type BkIncomeLine, type BkIncomePolicy, type BkIncomeRelative, type BkIncomeSmall, type BkIncomeSmallKind, type BkIncomeSlip, type BkIncomeSpecial, type BkIncomeView,
+  type BkIncomeAnswers, type BkIncomeBill, type BkIncomeBillKind, type BkIncomeClosed, type BkIncomeDisability, type BkIncomeFormat, type BkIncomeGiftKind, type BkIncomeGift, type BkIncomeLine, type BkIncomePolicy, type BkIncomeRead, type BkIncomeRelative, type BkIncomeSmall, type BkIncomeSmallKind, type BkIncomeSlip, type BkIncomeSpecial, type BkIncomeView,
 } from '@m2office/shared';
 import type { AccountingTab } from './Accounting.js';
 import { toYen } from './AccountingClosing.js';
-import { Check, Day, FileCard, FilerSection, MyNumberSave, Pick, Rows, SheetList, Text, Yen, dayText, readReturn, useReturn, type UnsavedReturn } from './AccountingReturnParts.js';
-import { api } from './api.js';
+import { Check, Day, FileCard, FilePick, FilerSection, MyNumberSave, Pick, Rows, SheetList, Text, Yen, dayText, readReturn, useReturn, type UnsavedReturn } from './AccountingReturnParts.js';
+import { api, describeError } from './api.js';
 import { ExpenseNoteText, today, yen } from './ExpenseForm.js';
 
 type Draft = BkIncomeAnswers;
@@ -52,7 +52,7 @@ export function AccountingIncome({ changeKey, onTab }: { changeKey: string; onTa
         </FileCard>
       )}
       {file && <MyNumberSave file={file} onCancel={() => setFile(null)} />}
-      <Answers key={v.to} v={v} busy={busy} save={(p) => { setFile(null); return run(() => api.accounting.answerIncome(v.year, p)); }} />
+      <Answers key={v.to} v={v} busy={busy} save={(p) => { setFile(null); return run(() => api.accounting.answerIncome(v.year, p)); }} read={(fn) => { setFile(null); return run(fn); }} />
       <FilerSection v={v} busy={busy} run={(fn) => { setFile(null); return run(fn); }} sole save={api.accounting.saveIncomeFiler} />
       {v.sheets.length > 0 && <SheetList sheets={v.sheets} />}
       {v.owner.mine && <Allowed key={v.allowed.join()} v={v} busy={busy} onSave={(ids) => void run(async () => { await api.accounting.allowIncome(ids); return '保存しました。'; })} onOwner={(id) => void run(async () => { await api.accounting.setIncomeOwner(id); })} />}
@@ -97,20 +97,60 @@ function Allowed({ v, busy, onSave, onOwner }: { v: BkIncomeView; busy: boolean;
 interface Group { id: string; title: string; state: string; keys: (keyof Draft)[]; body: (d: Draft, put: Put) => ReactNode; start?: Partial<Draft> }
 
 /** 帳簿だけでは分からないことの答え。まとまりごとに開いて保存する。 */
-function Answers({ v, busy, save }: { v: BkIncomeView; busy: boolean; save: (p: Partial<Draft>) => Promise<boolean> }) {
+function Answers({ v, busy, save, read }: { v: BkIncomeView; busy: boolean; save: (p: Partial<Draft>) => Promise<boolean>; read: (fn: () => Promise<{ return: BkIncomeView } | void>) => Promise<boolean> }) {
   const [open, setOpen] = useState<string | null>(null);
+  const [at, setAt] = useState('');
+  /** 読み取りの結果と、元に戻すための、読み込む前の答え */
+  const [got, setGot] = useState<(BkIncomeRead & { before: Partial<Draft> }) | null>(null);
+  const load = (files: File[]) => {
+    setOpen(null);
+    setGot(null);
+    const all: BkIncomeRead = { done: [], check: [], skipped: [] };
+    const before = Object.fromEntries(READ_KEYS.map((k) => [k, v.answers[k]]));
+    void read(async () => {
+      let last: { return: BkIncomeView } | undefined;
+      // 答えを 1 つずつ書き足すので、順に読む
+      for (const [i, f] of files.entries()) {
+        setAt(files.length > 1 ? `${i + 1} / ${files.length} を読み取っています…` : '読み取っています…');
+        try {
+          const r = await api.accounting.readIncomeProof(v.year, f);
+          last = r;
+          for (const k of ['done', 'check', 'skipped'] as const) all[k].push(...r.read[k]);
+        } catch (e) { all.skipped.push(`${f.name}: ${describeError(e, '読めませんでした')}`); }
+      }
+      setGot({ ...all, before });
+      return last;
+    }).finally(() => setAt(''));
+  };
   return (
     <section className="exp-month">
-      <h3>あなたのこと</h3>
+      <div className="row wrap exp-bar"><h3>あなたのこと</h3><span className="grow" /><FilePick label={at || '源泉徴収票・証明書を読み込む'} accept="image/jpeg,image/png,image/webp,application/pdf" multiple busy={busy} onFiles={load} /></div>
+      {got && <ReadResult got={got} busy={busy} onUndo={() => void save(got.before).then((ok) => { if (ok) { setGot(null); setOpen(null); } })} onClose={() => setGot(null)} />}
       <ul className="exp-list">
         {groupsOf(v).map((g) => (
           <li key={g.id} className="exp-item">
             <button className="bk-step" aria-expanded={open === g.id} onClick={() => setOpen(open === g.id ? null : g.id)}><span className="exp-name">{g.title}</span><span className="bk-state">{g.state}</span></button>
-            {open === g.id && <GroupForm g={g} answers={v.answers} busy={busy} onSave={async (p) => { if (await save(p)) setOpen(null); }} />}
+            {open === g.id && <GroupForm g={g} answers={v.answers} busy={busy} onSave={async (p) => { if (await save(p)) { setOpen(null); setGot((cur) => (cur ? { ...cur, before: {} } : null)); } }} />}
           </li>
         ))}
       </ul>
     </section>
+  );
+}
+
+/** 読み取りで変わる答え。元に戻すときに使う。 */
+const READ_KEYS = ['slips', 'payers', 'social', 'small', 'life', 'earthquake', 'gifts', 'spouse', 'relatives', 'specials', 'checked'] as const satisfies readonly (keyof Draft)[];
+
+/** 書類を読み取った結果。入れた後に答えを直したら、元に戻すボタンは出さない（直した分まで消えるため）。 */
+function ReadResult({ got, busy, onUndo, onClose }: { got: BkIncomeRead & { before: Partial<Draft> }; busy: boolean; onUndo: () => void; onClose: () => void }) {
+  const part = (title: string, list: string[], tone: string) => list.length > 0 && <><h4>{title}</h4><ul className="bk-checks">{list.map((x, i) => <li key={i} className={tone}>{x}</li>)}</ul></>;
+  return (
+    <div className="card exp-form bk-read" role="status">
+      {part('入れました', got.done, '')}
+      {part('確かめてください', got.check, 'is-warn')}
+      {part('入れていません', got.skipped, 'is-warn')}
+      <div className="row"><button className="btn ghost small" onClick={onClose}>閉じる</button>{got.done.length > 0 && Object.keys(got.before).length > 0 && <button className="btn ghost small" disabled={busy} onClick={onUndo}>元に戻す</button>}</div>
+    </div>
   );
 }
 

@@ -9,8 +9,9 @@
 
 import {
   BK_INCOME_BILLS, BK_INCOME_DISABILITY, BK_INCOME_EFFORTS, BK_INCOME_GIFTS, BK_INCOME_LIFE, BK_INCOME_LIMITS, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_SPECIALS, BK_INCOME_WIDOW, BK_LIMITS, DEFAULT_INCOME_ANSWERS, bkSoleOf,
-  type BkFiler, type BkIncomeAnswers, type BkIncomeBooks, type BkIncomeClosed, type BkIncomeFiled, type BkIncomeLine, type BkIncomePolicy, type BkIncomeRelative, type BkIncomeSpecial, type BkIncomeView, type BkSoleStatementView,
+  type BkFiler, type BkIncomeAnswers, type BkIncomeBooks, type BkIncomeClosed, type BkIncomeFiled, type BkIncomeLine, type BkIncomePolicy, type BkIncomeRead, type BkIncomeRelative, type BkIncomeSpecial, type BkIncomeView, type BkSoleStatementView,
 } from '@m2office/shared';
+import type { LlmProvider } from '../../llm/provider.js';
 import type { ClosingBooks } from '../closing-service.js';
 import { incomeTaxRules } from '../law/income-tax-2026.js';
 import { TAX_OFFICES } from '../law/tax-offices.js';
@@ -19,6 +20,7 @@ import type { BkOwner } from '../store.js';
 import { badLetters } from './etax.js';
 import { isDay, mergeFiler, obj, returnToday, savedFiler, soleFilerGaps, str, type Fail, type ReturnDeps, type Who } from './common.js';
 import { detailSheets, incomeCsv, firstSheet, headSheet, payersOf, secondSheet, workersOf } from './income-sheets.js';
+import { applyProofs, readProofs } from './income-proofs.js';
 import { calcIncomeTax, type IncomeTaxResult } from './income-tax.js';
 import { buildIncomeXtx } from './income-xtx.js';
 import { incomePdf } from './pdf.js';
@@ -28,6 +30,8 @@ export interface IncomeDeps extends Pick<ReturnDeps, 'store' | 'company' | 'part
   sole: AccountingSole;
   /** 個人事業の会社の帳簿の様子。経理の担当かは確かめない（区画の権限は、この処理が確かめる） */
   books: (tenantId: string) => Promise<ClosingBooks | Fail>;
+  llmFor: (tenantId: string) => Promise<LlmProvider>;
+  log: { warn: (message: string, extra?: Record<string, unknown>) => void };
   /** 会計を使える人で、止められていなければ、会社の管理者か */
   person: (who: Who) => Promise<{ admin: boolean } | null>;
   /** 会社の、いま使えている人 */
@@ -260,6 +264,36 @@ export class IncomeReturns {
     await this.deps.store.saveIncome(who.tenantId, who.userId, g.owner.userId, y.year, { answers: mergeIncome(cur.answers, obj(patch)), filed: cur.filed });
     await this.deps.record(who, 'income', { year: y.year });
     return { return: (await this.make(who, g, y.year, y.years)).view };
+  }
+
+  /**
+   * 源泉徴収票・支払調書・控除証明書の写真か PDF を読み、確かめを通ったものを答えに入れる（ADR-0205）。書類は残さない。
+   *
+   * @returns 入れた後の申告書と、入れたもの・確かめてほしいこと・入れなかったものとわけ
+   */
+  async readProof(who: Who, year: unknown, file: { bytes: Uint8Array; mimeType: string }): Promise<Fail | { return: BkIncomeView; read: BkIncomeRead }> {
+    const g = await this.gate(who);
+    if ('error' in g) return g;
+    if ('closed' in g) return { error: DENIED };
+    const y = year === undefined ? null : this.yearOf(g.c, year);
+    if (!y) return { error: '年を選んでください' };
+    const law = incomeTaxRules(y.year);
+    if (!law) return { error: `${era(y.year)}の申告書の決まりは、まだ入っていません` };
+    let docs: Awaited<ReturnType<typeof readProofs>>;
+    try { docs = await readProofs(await this.deps.llmFor(who.tenantId), file.bytes, file.mimeType); } catch (err) {
+      this.deps.log.warn('確定申告の書類を読めませんでした', { tenantId: who.tenantId, err });
+      return { error: '書類を読めませんでした。少し待ってから、もう一度読み込んでください' };
+    }
+    if ('error' in docs) return docs;
+    // 読んでいる間に変わった答えを消さないよう、読み終えてから答えを開き直す
+    const { view } = await this.make(who, g, y.year, y.years);
+    const { filed: _, ...before } = view.answers;
+    const { answers, read } = applyProofs(before, docs, { year: y.year, owner: view.filer.name, books: view.books, law });
+    if (read.done.length === 0) return { return: view, read };
+    const cur = await this.answers(who, g.owner.userId, y.year);
+    await this.deps.store.saveIncome(who.tenantId, who.userId, g.owner.userId, y.year, { answers: mergeIncome(answers, {}), filed: cur.filed });
+    await this.deps.record(who, 'income', { year: y.year });
+    return { return: (await this.make(who, g, y.year, y.years)).view, read };
   }
 
   /** 出した日を残す（`null` で取り消す）。出したときの欄の値を控え、後で数字が変わったら知らせる。 */

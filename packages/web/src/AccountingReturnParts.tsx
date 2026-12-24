@@ -66,6 +66,11 @@ export function FileCard<F extends string>({ v, title, sum, children, formats, f
   );
 }
 
+/** ファイルを選ぶボタン。 */
+export function FilePick({ label, accept, multiple, busy, onFiles }: { label: string; accept: string; multiple?: boolean; busy: boolean; onFiles: (files: File[]) => void }) {
+  return <label className={`btn ghost small exp-pick${busy ? ' is-busy' : ''}`}>{label}<input type="file" accept={accept} multiple={multiple} disabled={busy} aria-label={label} onChange={(e) => { const f = Array.from(e.target.files ?? []); e.target.value = ''; if (f.length > 0) onFiles(f); }} /></label>;
+}
+
 /** 保存する前の、個人の申告のデータ。 */
 export interface UnsavedReturn { name: string; notes: string[]; xml: string }
 

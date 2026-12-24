@@ -13,6 +13,7 @@ import { AccountingClosing } from './AccountingClosing.js';
 import { AccountingOutlook } from './AccountingOutlook.js';
 import { AccountingIncome } from './AccountingIncome.js';
 import { AccountingReturn } from './AccountingReturn.js';
+import { FilePick as Pick } from './AccountingReturnParts.js';
 import { AccountingShares } from './AccountingShares.js';
 import { AccountingSoleStatement } from './AccountingSoleStatement.js';
 import { AccountSelect, entryAmount, EntryItem, monthText, TAX_CHOICES } from './AccountingEntry.js';
@@ -81,11 +82,6 @@ export function Accounting({ tab, onTab, changeKey, onDebate, sole }: {
       {current === 'settings' && <AccountingSettingsForm o={o} onSaved={load} />}
     </div>
   );
-}
-
-/** ファイルを選ぶボタン。 */
-function Pick({ label, accept, multiple, busy, onFiles }: { label: string; accept: string; multiple?: boolean; busy: boolean; onFiles: (files: File[]) => void }) {
-  return <label className={`btn ghost small exp-pick${busy ? ' is-busy' : ''}`}>{label}<input type="file" accept={accept} multiple={multiple} disabled={busy} aria-label={label} onChange={(e) => { const f = Array.from(e.target.files ?? []); e.target.value = ''; if (f.length > 0) onFiles(f); }} /></label>;
 }
 
 /** 明細・書類・現金を入れる画面。 */

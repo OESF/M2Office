@@ -208,6 +208,9 @@ export const DEFAULT_INCOME_ANSWERS: BkIncomeAnswers = {
 /** 出した日と、出したときの欄の値。 */
 export interface BkIncomeFiled { on: string; boxes: Record<string, number> }
 
+/** 書類の読み取りで、答えに入れたもの・確かめてほしいこと・入れなかったものとわけ（ADR-0205）。 */
+export interface BkIncomeRead { done: string[]; check: string[]; skipped: string[] }
+
 /** 帳簿から取った、申告書のもとになる額。 */
 export interface BkIncomeBooks {
   filing: BkFiling;

@@ -11,7 +11,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { BK_ACTION_LABELS, BK_LIMITS, bkMonthEnd, type BkSource } from '@m2office/shared';
 import type { AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
-import { receiptKind, receiptResponse } from './expenses.js';
+import { receiptKind, receiptLimit, receiptResponse } from './expenses.js';
 
 const ID = /^[A-Za-z0-9-]{1,80}$/;
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -180,6 +180,12 @@ export function accountingRoute(deps: AppDeps) {
   app.get('/income', async (c) => send(c, await service.income.view(who(c), c.req.query('year'))));
   /** 答えを残す（本文 `{ year, answers }`）。 */
   app.put('/income', async (c) => { const b = await body(c); return send(c, await service.income.answer(who(c), b['year'], b['answers'])); });
+  /** 源泉徴収票・支払調書・控除証明書の写真か PDF を読み、答えに入れる（`?year=`。本文はファイルの中身そのまま）。ファイルは残さない。 */
+  app.post('/income/proofs', receiptLimit, async (c) => {
+    const bytes = await bytesOf(c);
+    const kind = receiptKind(bytes);
+    return kind ? send(c, await service.income.readProof(who(c), c.req.query('year'), { bytes, mimeType: kind === 'pdf' ? 'application/pdf' : `image/${kind}` })) : c.json({ error: '画像（JPEG・PNG・WebP）か PDF を選んでください' }, 415);
+  });
   app.put('/income/filer', async (c) => send(c, await service.income.saveFiler(who(c), await body(c))));
   /** 事業主を決める（本文 `{ userId }`）。 */
   app.put('/income/owner', async (c) => send(c, await service.income.setOwner(who(c), (await body(c))['userId'])));

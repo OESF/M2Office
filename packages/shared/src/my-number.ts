@@ -11,13 +11,13 @@ export const MY_NUMBER_SLOT = '<gen:kojinbango></gen:kojinbango>';
 /** 番号を聞く人。 */
 export interface MyNumberPerson { name: string; owner: boolean }
 
-const SLOT = /(?:<(\w+)>([^<]*)<\/\1>)?<(\w+)( ID="\w+")?><gen:kojinbango><\/gen:kojinbango><\/\3>/g;
+const SLOT = /((?:<(\w+)>([^<]*)<\/\2>)?)<(\w+)( ID="\w+")?><gen:kojinbango><\/gen:kojinbango><\/\4>/g;
 const plain = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, '&');
 
 /** データの中の、番号を書く場所を出てくる順に返す。はじめの 1 つは申告する本人、ほかはすぐ前の欄に名前がある。 */
 export function myNumberPeople(xml: string): MyNumberPerson[] {
   const self = /<NOZEISHA_NM ID="NOZEISHA_NM">([^<]*)</.exec(xml)?.[1] ?? '';
-  return [...xml.matchAll(SLOT)].map((m) => (m[4] ? { name: plain(self), owner: true } : { name: plain(m[2] ?? ''), owner: false }));
+  return [...xml.matchAll(SLOT)].map((m) => (m[5] ? { name: plain(self), owner: true } : { name: plain(m[3] ?? ''), owner: false }));
 }
 
 /** 打たれた番号を、半角の数字だけにする（全角・空白・ハイフンを直す）。 */
@@ -40,12 +40,12 @@ export function isMyNumber(s: string): boolean {
 export function fillMyNumbers(xml: string, numbers: readonly string[]): string {
   let at = 0;
   let owner = true;
-  const out = xml.replace(SLOT, (all, _tag, _name, slot: string, id?: string) => {
+  const out = xml.replace(SLOT, (_all, before: string, _tag, _name, slot: string, id = '') => {
     const n = numbers[at++] ?? '';
     if (n !== '' && !isMyNumber(n)) throw new Error('マイナンバーの形が違います');
-    if (n !== '') return all.replace(MY_NUMBER_SLOT, `<gen:kojinbango>${n}</gen:kojinbango>`);
+    if (n !== '') return `${before}<${slot}${id}><gen:kojinbango>${n}</gen:kojinbango></${slot}>`;
     if (id) owner = false;
-    return all.replace(`<${slot}${id ?? ''}>${MY_NUMBER_SLOT}</${slot}>`, '');
+    return before;
   });
-  return owner ? out : out.replace(/<\w+ IDREF="NOZEISHA_BANGO"\/>/g, '');
+  return owner ? out : out.split(/<\w+ IDREF="NOZEISHA_BANGO"\/>/).join('');
 }
