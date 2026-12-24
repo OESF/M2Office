@@ -1123,7 +1123,7 @@ export class Secretary {
   /**
    * いくつものファイルを、1 つの業務に頼む（第10.10.7節）。
    * 業務にファイルの欄が 2 つあり、ファイルが 2 つなら、どちらの欄に入れるかを推論が名前から決めて 1 回頼む（契約書の新しい版と前の版など）。
-   * そうでなく、依頼が 1 つずつに同じことをするもの（「この 3 つの契約書をチェックして」）なら、ファイルごとに頼む。
+   * そうでなく、依頼が 1 つずつに同じことをするもの（「この 3 つの契約書をチェックして」）か、学ばない業務なら、ファイルごとに頼む。
    *
    * @returns 頼めなければ `null`（まとめて扱う依頼。呼び出し側が調べものに回す）
    */
@@ -1137,7 +1137,8 @@ export class Secretary {
     const filled = await fillInputs(agent, message, context, llm, undefined, files);
     const suggested = { id: agent.id, version: agent.version, name: agent.name };
     const two = !!secondFileInputKey(agent) && files.length === 2;
-    if (!two && !filled.each) return null;
+    // 学ばない業務の書類は、学ぶ「調べもの」に回さない（ADR-0207）
+    if (!two && !filled.each && !agent.private) return null;
     if (filled.missing.filter((m) => m !== (agent.inputs as { properties?: Record<string, { title?: string }> }).properties?.[fileKey]?.title).length > 0) {
       return {
         reply: { layer: 'light', text: `「${agent.name}」に頼むには、${filled.missing.join('、')}が要ります。教えてください。`, evidence: [{ label: '判定', value: reason }], suggestedAgent: suggested, tokensUsed: filled.tokensUsed },

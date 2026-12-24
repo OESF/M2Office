@@ -291,6 +291,10 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'accounting.lock': '帳簿の年度を閉じた',
   'accounting.export': '帳簿を書き出した',
   'accounting.settings': '会計の設定を変えた',
+  'accounting.income': '確定申告の答えを変えた',
+  'accounting.income-owner': '確定申告をする事業主か、見られる人を変えた',
+  'accounting.income.purge': '確定申告の準備の、古い頼みと答えを消した',
+  'recruiting.purge': '採用支援の、古い応募書類と結果を消した',
   'accounting.payroll_on': '給与の合計を帳簿につないだ',
   'accounting.payroll_off': '給与の合計を帳簿から外した',
   // 経費の精算（仕様書 第57章。支払先と額は記録に残さない）

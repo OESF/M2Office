@@ -194,3 +194,21 @@ test('学ばない業務の結果を秘書が伝えた会話からは学ばな�
   assert.equal(outcome?.action, 'skipped');
   assert.equal(calls.length, 0, '契約書の中身を記憶に入れない');
 });
+
+test('学ばない業務に頼んだときの会話と、その業務を使った段取りの報告からも学ばない（ADR-0207）。ほかの業務に頼んだ会話からは学ぶ', async () => {
+  const secret = { ...OFFICIAL_AGENTS[0]!, id: 'x:income', private: true } as AgentDefinition;
+  const c = (id: string, over: Record<string, unknown>) => ({ id, tenantId: 't', userId: 'u', message: '医療費は 12 万円だった', reply: '担当の業務に頼みました。', layer: 'light', agentId: null, runId: null, createdAt: DONE_AT, ...over });
+  const asked = (runId: string) => [{ kind: 'run', title: '頼んだ業務', id: runId }];
+  const list = [
+    c('c1', { mentions: asked('r1') }), c('c2', { agentId: 'x:income' }), c('c3', { runId: 'plan:p1' }),
+    c('c4', { mentions: asked('r2') }), c('c5', { runId: 'plan:p2' }), c('c6', { mentions: [{ kind: 'mail', title: '件名', id: 'm1' }] }),
+  ];
+  const { repo } = repoOf([row('r1', 'x:income', {}, '', { origin: 'secretary' }), row('r2', 'knowledge-qa', {}, '', { origin: 'secretary' })], list.map((x) => ({ kind: 'conversation.turn', conversationId: x.id })));
+  Object.assign(repo, { getConversation: async (_t: string, id: string) => list.find((x) => x.id === id) ?? null, listPlanSteps: async (_t: string, id: string) => [{ agentId: 'knowledge-qa' }, ...(id === 'p1' ? [{ agentId: 'x:income' }] : [])] });
+  const { calls, learning } = spyLearning();
+  const conductor = new SecretaryConductor({ repo, learning, agentsFor: async () => [...OFFICIAL_AGENTS, secret] });
+  const actions: string[] = [];
+  for (let o = await conductor.tick(NOW); o; o = await conductor.tick(NOW)) actions.push(o.action);
+  assert.deepEqual(actions, ['skipped', 'skipped', 'skipped', 'learned', 'learned', 'learned']);
+  assert.equal(calls.length, 3);
+});

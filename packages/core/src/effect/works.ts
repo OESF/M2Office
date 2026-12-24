@@ -94,6 +94,7 @@ export const EFFECT_WORKS: Readonly<Record<string, EffectWork>> = {
   'expenses:desk': w('領収書を見て日付・金額・科目を表に写し、紙を貼る', 10, 2),
   'accounting:desk': w('帳簿を開いて数字を集計し、前の月や前の年と比べる', 30, 5),
   'sole-accounting:desk': w('帳簿を開いて数字を集計し、按分や届出を確かめる', 30, 5),
+  'sole-accounting:income': w('証明書を見ながら、確定申告に要る額と家族のことを書き出す', 20, 3),
   // 販売の書類と受注
   'sales-docs:purchase-order': w('仕入先・品目・金額を書式に入れ、PDF にして送る', 15, 3),
   'sales-docs:delivery-note': w('受注の内容を納品書の書式に写し、PDF にして送る', 10, 2),

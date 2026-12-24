@@ -95,3 +95,11 @@ test('取り次ぐ先が無ければ全部を調べものに渡す。見つか�
   await five.secretary.respond('t', 'u1', '要点を', ['f1', 'f2', 'f3', 'f4', 'x5', 'x6', 'x7']);
   assert.deepEqual(five.lookups[0]!.files, ['f1', 'f2', 'f3', 'f4', 'x5']);
 });
+
+test('学ばない業務に決まったら、まとめて扱う依頼でも調べものに回さず、ファイルごとに頼む（中身を記憶に入れない。ADR-0207）', async () => {
+  const s = setup('quote', { __each: false }, [REVIEW, { ...QUOTE, private: true }]);
+  const reply = await s.secretary.respond('t', 'u1', 'この証明書をまとめて確定申告に入れて', ['f3', 'f4']);
+  assert.deepEqual(s.started.map((x) => x.input), [{ 見積書: 'f3' }, { 見積書: 'f4' }]);
+  assert.match(reply.text, /2 件に分けて頼みました/);
+  assert.equal(s.lookups.length, 0);
+});

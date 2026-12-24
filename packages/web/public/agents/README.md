@@ -95,8 +95,9 @@ agent01.png ～ agent80.png
 | 71 | 協力者に問い合わせる（`projects:partner-ask`） | プロジェクト管理 |
 | 72 | 会社の決まりづくり（`company-rules`） | 公式のカタログ |
 | 73 | 会社の決まりをメールで知らせる（`company-rules-mail`） | 公式のカタログ |
+| 74 | 確定申告の準備（`sole-accounting:income`） | 個人事業会計 |
 
-**未使用: 74〜80**
+**未使用: 75〜80**
 
 ### 業務を足すとき
 

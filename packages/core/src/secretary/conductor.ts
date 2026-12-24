@@ -12,7 +12,7 @@
 
 import { ANSWER_GUARD } from '../llm/material.js';
 import type { AgentDefinition } from '@m2office/shared';
-import type { AgentEvent, Repository } from '../repository/types.js';
+import type { AgentEvent, Conversation, Repository } from '../repository/types.js';
 import { OFFICIAL_AGENTS } from '../agents/index.js';
 import { silentLogger, type Logger } from '../log/logger.js';
 import type { MemoryLearning } from '../memory/learn.js';
@@ -107,10 +107,8 @@ export class SecretaryConductor {
     const conversation = await repo.getConversation(event.tenantId, event.conversationId);
     // 本人がすでに消していれば学ばない
     if (!conversation || conversation.userId !== event.userId) return { event, action: 'skipped', reason: '会話がありません' };
-    // 学ばない業務（契約書チェックなど。第12.12.3節）の結果を伝えた会話からは学ばない。会話ログには残る（本人が続きを聞けるように）
-    if (conversation.runId && await this.fromPrivateWork(event.tenantId, conversation.runId)) {
-      return { event, action: 'skipped', reason: '学ばない業務の結果' };
-    }
+    // 学ばない業務（契約書チェックなど。第12.12.3節）の結果を伝えた会話と、頼んだときの会話からは学ばない。会話ログには残る（本人が続きを聞けるように）
+    if (await this.aboutPrivateWork(event.tenantId, conversation)) return { event, action: 'skipped', reason: '学ばない業務の会話' };
     const r = await learning.learnNow(event.tenantId, event.userId, { conversations: [conversation] }, now);
     return { event, action: 'learned', learned: r.learned, promoted: r.promoted };
   }
@@ -130,7 +128,7 @@ export class SecretaryConductor {
     if (job.agentId === 'knowledge-qa' && this.deps.knowledgeGap && typeof job.input['question'] === 'string') {
       await this.recordGap(event.tenantId, run.id, job.input['question']).catch((err: unknown) => this.log.warn('答えられなかった問いを残せませんでした', { err: String(err) }));
     }
-    const agents = this.deps.agentsFor ? await this.deps.agentsFor(event.tenantId) : OFFICIAL_AGENTS;
+    const agents = await this.agents(event.tenantId);
     if (!learnableWork({ run, job }, agents)) return { event, action: 'skipped', reason: '学ぶ対象ではない業務' };
     const work = await readWorkAnswers(repo, event.tenantId, [{ run, job }], agents, ANSWER_GUARD);
     if (work.length === 0) return { event, action: 'skipped', reason: '答えがありません' };
@@ -146,14 +144,32 @@ export class SecretaryConductor {
     if (searches.length > 0 && searches.every((t) => (t.result?.found ?? 0) === 0)) await this.deps.knowledgeGap!(tenantId, question, 'knowledge-qa');
   }
 
+  /**
+   * 学ばない業務の会話か（ADR-0207）。結果を伝えた会話のほか、頼んだときの会話（秘書が業務の名前か実行を控えている）と、段取りの報告も見る。
+   *
+   * @remarks 頼みの文そのものに、契約の中身や暮らしのこと（「医療費は 12 万円だった」）が入る
+   */
+  private async aboutPrivateWork(tenantId: string, c: Conversation): Promise<boolean> {
+    if (c.agentId && (await this.agents(tenantId)).find((a) => a.id === c.agentId)?.private === true) return true;
+    const plan = c.runId?.startsWith('plan:') ? c.runId.slice('plan:'.length) : null;
+    const runs = [...(c.runId && !plan ? [c.runId] : []), ...(c.mentions ?? []).filter((m) => m.kind === 'run' && m.id).map((m) => m.id!)];
+    for (const id of new Set(runs)) if (await this.fromPrivateWork(tenantId, id)) return true;
+    if (!plan) return false;
+    const agents = await this.agents(tenantId);
+    return (await this.deps.repo.listPlanSteps(tenantId, plan)).some((s) => agents.find((a) => a.id === s.agentId)?.private === true);
+  }
+
+  private async agents(tenantId: string): Promise<AgentDefinition[]> {
+    return this.deps.agentsFor ? this.deps.agentsFor(tenantId) : OFFICIAL_AGENTS;
+  }
+
   /** その実行が、学ばない業務（第12.12.3節）のものか。業務が分からなければ学ぶ側に倒さない（学ばない）。 */
   private async fromPrivateWork(tenantId: string, runId: string): Promise<boolean> {
     const { repo } = this.deps;
     const run = await repo.getRun(tenantId, runId).catch(() => null);
     const job = run ? await repo.getJob(tenantId, run.jobId).catch(() => null) : null;
     if (!job) return false;
-    const agents = this.deps.agentsFor ? await this.deps.agentsFor(tenantId) : OFFICIAL_AGENTS;
-    const def = agents.find((a) => a.id === job.agentId);
+    const def = (await this.agents(tenantId)).find((a) => a.id === job.agentId);
     return def ? def.private === true : true;
   }
 }

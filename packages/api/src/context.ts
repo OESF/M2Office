@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import {
   assertDatabaseConfigured, PlatformAiSource, PostgresPlatformAiSettingsReader, envTenantCapJpy, InventoryMarketService, PostgresMarketStore, competitorPriceFacts, type CompetitorPriceFact,
   HelpFeedback, PostgresHelpFeedbackStore, PostgresHelpNoteStore, noteText, type HelpNoteStore,
-  PostgresRepository, ToolRegistry, BUILTIN_TOOLS, GoogleDataRetention, GoogleRevocation, agentUsesGoogle,
+  withoutIncomeAgent, PostgresRepository, ToolRegistry, BUILTIN_TOOLS, GoogleDataRetention, GoogleRevocation, agentUsesGoogle,
   MailEntrance, PostgresMailEntranceStore, scheduleChecks, CounterpartService, PostgresCounterpartStore, ChatEntrance, PostgresChatEntranceStore, FormEntrance, PostgresFormEntranceStore, SiteChatService, PostgresSiteChatStore, type SiteChatForInquiry, siteChatReaderFrom, CallEntrance, PostgresCallEntranceStore, ExtensionSettings, CommunityCatalog,
   RunEngine, Secretary, OFFICIAL_AGENTS, buildConnector, LocalFileStore,
   createLoggerFromEnv, HelpCatalog, BufferedHealthSink, PostgresHealthStore, installHealthSink, BufferedGoogleUsageSink, PostgresGoogleUsageStore, installGoogleUsageSink, type GoogleUsageStore, installPoolLogger, keepAliveOnTransientErrors, workerDown, PostgresApiGapStore, installApiGapSink, createPool, OpsAppSide, ProxyAccessStore, type HealthStore, parseArticle, parseManual, ExtensionHub, HttpMcpClient, loadExtensions, loadTemplates, PostgresTemplateShareStore,
@@ -484,11 +484,11 @@ export function buildDeps(): AppDeps {
     const { agents } = await tenantView(tenantId);
     if (!userId) return agents;
     const allowed = await scopeOf(tenantId, userId);
-    return agents.filter(allowed);
+    return withoutIncomeAgent(agents.filter(allowed), () => accounting.income.tab({ tenantId, userId }));
   };
   const canUse = async (tenantId: string, userId: string, agentId: string) => {
     const def = (await tenantView(tenantId)).agents.find((a) => a.id === agentId);
-    return !!def && (await scopeOf(tenantId, userId))(def);
+    return !!def && (await scopeOf(tenantId, userId))(def) && (await withoutIncomeAgent([def], () => accounting.income.tab({ tenantId, userId }))).length > 0;
   };
   const isAvailable = async (tenantId: string, agentId: string) => (await tenantView(tenantId)).isAvailable(agentId);
 

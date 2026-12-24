@@ -5,16 +5,18 @@
  * - 税の質問に答える（第58.22節）・年度の見込みと特例の比べを出す・これからの予定を見込みに入れる（第58.21節）
  * - 数字を調べる・書類を入れる・現金の出し入れを入れる・経営の相談・「もしも」の計算・事情を覚える
  * - 個人事業の家事按分を、根拠と一緒に決める（第61.7節）
+ * - 個人事業主の確定申告の、足りない答えと額を調べる・答えを 1 つ入れる・証明書を読み取る（第61.14節、ADR-0207）。**事業主と許した人だけ。拡張機能からは使えない**
  * - **締める・開け直す・年度を閉じる・書き出すツールは持たない。** 月の締めはお金の確定なので、人が画面で押す（第58.8節・第9.4.0節）
  *
  * 会社が会計を切っているとき・利用範囲の外の人・帳簿を見られない人には「使えない」と返す（処理が呼ぶたびに確かめる）。
  * 明細と書類の言葉は社外の人の言葉なので、結果に `untrusted` を付ける（不変則 I-6）。
  */
 
-import { BK_DEADLINE_KINDS, BK_OWNER_DEADLINES, BK_DECIDED_LABELS, BK_MEASURES, BK_MEASURE_KINDS, BK_PLAN_KINDS, BK_SECTION_LABELS, bkEntryNumber, type BkEntry, type BkMeasureId, type BkRange, type BkVoucher } from '@m2office/shared';
+import { BK_INCOME_BILLS, BK_INCOME_DISABILITY, BK_INCOME_GIFTS, BK_INCOME_LIFE, BK_INCOME_QUAKE, BK_INCOME_SMALL, BK_INCOME_SPECIALS, BK_INCOME_WIDOW, BK_DEADLINE_KINDS, BK_OWNER_DEADLINES, BK_DECIDED_LABELS, BK_MEASURES, BK_MEASURE_KINDS, BK_PLAN_KINDS, BK_SECTION_LABELS, bkEntryNumber, type BkEntry, type BkIncomeView, type BkMeasureId, type BkRange, type BkVoucher } from '@m2office/shared';
 import { loadFile } from '../files/service.js';
 import type { Tool, ToolContext } from '../tools/registry.js';
 import { common, opt, rArr, rNum, rObj, rStr } from '../tools/returns.js';
+import { INCOME_TALK_ITEMS, incomeEntries } from './returns/income-talk.js';
 import type { AccountingService } from './service.js';
 
 /** ツールに渡す会計の文脈。 */
@@ -340,7 +342,7 @@ export const accountingDeadlines: Tool = {
     // ブリーフには帳簿の数字を混ぜない（第58.8.1節）ので、額の入る理由は渡さない。過ぎたものは 1 週間だけ伝える
     const items = all.filter((i) => i.left <= days && (!brief || ((i.state === 'open' || i.state === 'late') && i.left >= -7)));
     return {
-      available: true, path: `${ACCOUNTING_PATH}/${sole && own ? 'income' : officer || sole ? 'return' : 'outlook'}`, ...(items.length === 0 ? { note: `${days} 日以内の期限はありません` } : {}), ...(brief ? {} : { questions: r.deadlines.questions, ...(sole && own ? { hidden: '予定納税の期限は、画面の「確定申告」の「期限」で見られます' } : {}) }),
+      available: true, path: `${ACCOUNTING_PATH}/${sole && own ? 'income' : officer || sole ? 'return' : 'outlook'}`, ...(items.length === 0 ? { note: `${days} 日以内の期限はありません` } : {}), ...(brief ? {} : { questions: r.deadlines.questions, ...(sole && own ? { hidden: '予定納税の期限は、「予定納税はいつ？」と聞くか、画面の「確定申告」の「期限」で見られます' } : {}) }),
       items: items.map((i) => ({ kind: i.kind, title: i.title, by: i.by, date: i.date, daysLeft: i.left, state: i.state, ...(brief ? {} : { why: i.why, miss: i.miss, where: i.where }), ...(i.unsure ? { unsure: i.unsure } : {}), ...(i.next ? { next: i.next } : {}) })),
     };
   },
@@ -501,6 +503,142 @@ export const accountingSoleSettings: Tool = {
  * 見本の帳簿（第58.29節）のときに、答えに「見本」と付ける。本物の帳簿では何も変えない。
  * 個人事業の会社では、答えの画面の場所を個人事業会計のものにする（第61.3節）。
  */
+// ---- 個人事業主の確定申告（第61.14節、ADR-0207） ----
+
+const INCOME_PATH = `${SOLE_ACCOUNTING_PATH}/income`;
+const INCOME_CLOSED = { available: false, reason: '確定申告の答えは、この業務からは扱えません' };
+/** 会社が作った業務と取り込んだ業務には、学ばない印も中身を消す決まりも付かないので、使わせない。 */
+const incomeOf = (ctx: ToolContext) => (ctx.extensionOrigin === 'official' || ctx.extensionOrigin === 'private' ? null : ctx.accounting?.service ?? null);
+const INCOME_TOTAL = opt(rObj({ state: rStr('pay（納める）/ refund（戻る）/ none（どちらも無い）'), amount: rNum('その額（円）'), draft: { type: 'boolean', description: 'true なら、答えがまだ足りない。額はこれから変わる' } }, '納める額か戻る額。作れないときは無い'));
+const INCOME_TODO = opt(rArr(rStr('中身'), 'まだ足りない答え（暮らしの言葉）'));
+const yearName = (y: number) => `令和 ${y - 2018} 年分（${y} 年）`;
+
+/** 足りない答え・額・作れないわけ。どの道具でも同じ形で返す。 */
+const incomeState = (v: BkIncomeView): Record<string, unknown> => ({
+  year: v.year, year_name: yearName(v.year), path: INCOME_PATH, ...(v.stop ? { stop: v.stop } : {}), todo: v.todo,
+  ...(v.total ? { total: { state: v.total.sum > 0 ? 'pay' : v.total.sum < 0 ? 'refund' : 'none', amount: Math.abs(v.total.sum), draft: v.todo.length > 0 } } : {}),
+});
+const INCOME_STATE_OUT = { year: opt(rNum('年')), year_name: opt(rStr('年の呼び方')), stop: opt(rStr('申告書を作れないわけ')), todo: INCOME_TODO, total: INCOME_TOTAL, path: opt(rStr('画面の場所')) };
+
+/**
+ * 確定申告の、足りない答え・入っている答え・納める額か戻る額・期限を調べる（第61.14節）。
+ *
+ * @remarks 危険度 `read`。事業主本人と、本人が許した人だけ。額は決まった計算が作る。マイナンバーは持っていない
+ */
+export const accountingIncome: Tool = {
+  name: 'accounting.income',
+  risk: 'read',
+  activityLabel: '確定申告の答えを確かめています',
+  helpText: '確定申告で足りない答え・入っている答え・納める額か戻る額・期限を調べます（個人事業主と、許した人だけ）',
+  description: '個人事業主の所得税の確定申告について、todo（まだ足りない答え）・answers（入っている答え）・total（納める額か戻る額）・deadlines（予定納税を含む期限）を返す。stop があれば、申告書は M2Office では作れない（わけをそのまま伝える）。'
+    + 'specials は「当てはまるもの」をまだ確かめていないときの一覧。year は西暦で、言われていなければ渡さない。**額はそのまま使い、足したり引いたりしない**',
+  args: { properties: { year: { type: 'number', description: '何年の分か（西暦）。言われていなければ渡さない' } } },
+  returns: { properties: {
+    ...common('available', 'reason', 'untrusted'), ...INCOME_STATE_OUT, filed_on: opt(rStr('出した日（画面で入れたとき）')), notes: opt(rArr(rStr('中身'), '申告書について添えること')),
+    answers: opt(rArr(rObj({ item: rStr('種類（accounting.income_answer の item）'), what: rStr('何か', { external: true }), amount: opt(rNum('額（円）。無ければ、まだ聞いていない')) }, '答え 1 つ'), '入っている答え')),
+    specials: opt(rArr(rStr('中身'), '1 つでも当てはまると作れないもの。どれも当てはまらないかを、1 度だけ確かめる')),
+    deadlines: opt(rArr(rObj({ title: rStr('名前'), by: rStr('この日までに'), date: rStr('本当の期限'), state: rStr('open / late（過ぎている）'), why: rStr('要る理由'), miss: opt(rStr('過ぎるとどうなるか')), notes: rArr(rStr('中身'), '添えること') }, '期限 1 つ'), '120 日以内の、所得税の期限')),
+  } },
+  async invoke(args, ctx) {
+    const service = incomeOf(ctx);
+    if (!service) return INCOME_CLOSED;
+    const r = await service.income.current(who(ctx), args['year']);
+    if ('error' in r) return { available: false, reason: r.error };
+    const v = r.return;
+    const due = await service.ownerDeadlines.make(who(ctx));
+    return {
+      available: true, untrusted: true, ...incomeState(v), notes: v.notes, ...(v.answers.filed ? { filed_on: v.answers.filed.on } : {}),
+      answers: incomeEntries(v.answers).map(({ item, what, amount }) => ({ item, what, ...(amount === null ? {} : { amount }) })),
+      ...(v.answers.checked || v.stop ? {} : { specials: Object.values(BK_INCOME_SPECIALS) }),
+      deadlines: (due?.rows ?? []).map((x) => x.item).filter((i) => (i.state === 'open' || i.state === 'late') && i.left <= 120).map((i) => ({ title: i.title, by: i.by, date: i.date, state: i.state, why: i.why, ...(i.miss ? { miss: i.miss } : {}), notes: i.notes })),
+    };
+  },
+};
+
+const keys = (o: Record<string, string>) => Object.entries(o).map(([k, v]) => `${k}: ${v}`).join('、');
+
+/**
+ * 確定申告の答えを 1 つ入れる・直す・外す（第61.14節）。
+ *
+ * @remarks
+ * 危険度 `write-internal`。事業主本人と、本人が許した人だけ。社内の下書きで、画面でも会話でも直せる。
+ * 要るものが欠けていれば何も入れず、聞くこと（`ask`）を返す。マイナンバーは受け取らない。出した日・ファイル・見られる人は変えられない
+ */
+export const accountingIncomeAnswer: Tool = {
+  name: 'accounting.income_answer',
+  risk: 'write-internal',
+  activityLabel: '確定申告の答えを入れています',
+  helpText: '国民年金・医療費・ふるさと納税・家族などの答えを、確定申告に 1 つずつ入れます（個人事業主と、許した人だけ。申告書は出しません）',
+  description: '確定申告の答えを 1 つだけ入れる・直す・外す。言われたことだけを渡し、**言われていない額・日・種類は推測せず、渡さない**（足りなければ、何も入れずに ask で聞くことが返る。そのまま聞く）。'
+    + `item は種類（${keys(INCOME_TALK_ITEMS)}）。action は、もう入っているものを直すなら replace、外すなら remove、同じ名前のものを別のものとして足すなら add。はじめて入れるときは渡さない。`
+    + 'name は、保険料の名前・保険会社・寄附先・治療を受けた人・家族・支払者のどれか。同じ名前のものが 2 つあるときは、now_amount にいま入っている額を渡して 1 つに決める。'
+    + 'before は直す前の中身で、assumed は言われていないので決まった値で入れたこと。どちらも必ず伝える',
+  args: { properties: {
+    item: { type: 'string', enum: Object.keys(INCOME_TALK_ITEMS), description: '答えの種類' }, action: { type: 'string', enum: ['add', 'replace', 'remove'], description: 'もう入っているものに対してすること。はじめて入れるときは渡さない' },
+    year: { type: 'number', description: '何年の分か（西暦）。言われていなければ渡さない' }, name: { type: 'string', description: '名前（国民年金・架空生命・架空市・架空 花子 など）' },
+    kind: { type: 'string', description: `種類。small は ${keys(BK_INCOME_SMALL)}。life は ${keys(BK_INCOME_LIFE)}。earthquake は ${keys(BK_INCOME_QUAKE)}。gift は ${keys(BK_INCOME_GIFTS)}。medical_bill は ${keys(BK_INCOME_BILLS)}。slip は salary: 給与、pension: 公的年金。special は ${keys(BK_INCOME_SPECIALS)}` },
+    amount: { type: 'number', description: '額（円）。social・small・life・earthquake・gift・prepaid・worker' }, now_amount: { type: 'number', description: '直すか外すものの、いま入っている額（円）' },
+    listed: { type: 'number', description: 'medical_notice: お知らせに書いてある医療費の合計（円）' }, paid: { type: 'number', description: 'medical_notice・medical_bill: 実際に払った額（円）' }, covered: { type: 'number', description: 'medical_notice・medical_bill: 保険金や高額療養費で戻った額（円）。無いと言われたら 0' },
+    payee: { type: 'string', description: 'medical_bill: 病院や薬局の名前' }, on: { type: 'string', description: 'gift: 寄附した日（YYYY-MM-DD）' }, address: { type: 'string', description: 'gift・payer・slip・別に住む家族の住所か所在地' },
+    relation: { type: 'string', description: 'relative: 続柄（子・父・母など）' }, birth_date: { type: 'string', description: 'spouse・relative・worker・me: 生年月日（YYYY-MM-DD）' },
+    pay: { type: 'number', description: 'spouse・relative: 給与の年収（円。無いと言われたら 0）。slip: 支払金額' }, pension: { type: 'number', description: 'spouse・relative: 公的年金の年額（円）' }, other: { type: 'number', description: 'spouse・relative: 給与と年金のほかのもうけ（円）' },
+    disability: { type: 'string', enum: Object.keys(BK_INCOME_DISABILITY), description: `spouse・relative・me: ${keys(BK_INCOME_DISABILITY)}` }, cohabiting: { type: 'boolean', description: 'spouse・relative: 一緒に住んでいるか' },
+    tax: { type: 'number', description: 'slip: 源泉徴収税額（円）' }, social: { type: 'number', description: 'slip: 社会保険料等の金額（円）' }, life: { type: 'number', description: 'slip: 生命保険料の控除額（円）' }, earthquake: { type: 'number', description: 'slip: 地震保険料の控除額（円）' },
+    months: { type: 'number', description: 'worker: この年に働いた月数' }, withheld: { type: 'number', description: 'payer: 支払調書の源泉徴収税額（円）' },
+    job: { type: 'string', description: 'me: 職業' }, shop: { type: 'string', description: 'me: 屋号' }, student: { type: 'boolean', description: 'me: 勤労学生か' },
+    widow: { type: 'string', enum: ['none', 'widow', 'single-parent'], description: 'me: widow は寡婦、single-parent はひとり親' }, widow_by: { type: 'string', enum: Object.keys(BK_INCOME_WIDOW), description: `me: 寡婦になったわけ（${keys(BK_INCOME_WIDOW)}）` },
+    resident: { type: 'string', enum: ['self', 'salary'], description: 'me: 住民税の納め方。self は自分で納める、salary は給与から引く' }, opened_on: { type: 'string', description: 'me: 事業を始めた日（YYYY-MM-DD）' }, closed_on: { type: 'string', description: 'me: 事業をやめた日（YYYY-MM-DD）' },
+    other_office: { type: 'boolean', description: 'me: 住所と別の都道府県に、事務所や店があるか' }, confirmed: { type: 'boolean', description: 'checked: 一覧を見せたうえで、どれにも当てはまらないと本人が言ったときだけ true' },
+  }, required: ['item'] },
+  returns: { properties: {
+    ...common('available', 'reason'), ask: opt(rStr('聞くこと。これが返ったら、何も入れていない')), same: opt(rStr('もう同じ答えが入っていたこと')), done: opt(rStr('したこと')), before: opt(rStr('直す前か、外す前の中身')),
+    assumed: opt(rArr(rStr('中身'), '言われていないので、決まった値で入れたこと')), ...INCOME_STATE_OUT,
+  } },
+  async invoke(args, ctx) {
+    const service = incomeOf(ctx);
+    if (!service) return INCOME_CLOSED;
+    const r = await service.income.tell(who(ctx), args['year'], args);
+    if ('error' in r) return { available: false, reason: r.error };
+    if (!('return' in r)) return { available: true, ...r };
+    return { available: true, done: r.done, ...(r.before ? { before: r.before } : {}), ...(r.assumed.length > 0 ? { assumed: r.assumed } : {}), ...incomeState(r.return) };
+  },
+};
+
+/**
+ * 会話に添付した源泉徴収票・控除証明書・支払調書を読み取り、確定申告の答えに入れる（第61.11節・第61.14節、ADR-0205）。
+ *
+ * @remarks 危険度 `write-internal`。事業主本人と、本人が許した人だけ。確かめを通ったものだけを入れる。読み取れたら、渡されたファイルをすぐに消す
+ */
+export const accountingIncomeProof: Tool = {
+  name: 'accounting.income_proof',
+  risk: 'write-internal',
+  activityLabel: '証明書を読み取っています',
+  helpText: '源泉徴収票や控除証明書の写真か PDF を読み取り、確定申告に入れます。読み取った書類は残しません（個人事業主と、許した人だけ）',
+  description: '源泉徴収票・支払調書・国民年金や生命保険や地震保険の控除証明書・寄附金の受領証明書の、写真か PDF（fileId）を読み取り、確定申告に入れる。1 つのファイルごとに 1 回呼ぶ。done（入れたもの）・check（確かめてほしいこと）・skipped（入れなかったものとわけ）を、どれも省かずに伝える。医療費の領収書は読めない',
+  args: { properties: { fileId: { type: 'string', description: '書類のファイル ID' }, year: { type: 'number', description: '何年の分か（西暦）。言われていなければ渡さない' } }, required: ['fileId'] },
+  returns: { properties: {
+    ...common('available', 'reason', 'untrusted'), done: opt(rArr(rStr('中身', { external: true }), '入れたもの')), check: opt(rArr(rStr('中身', { external: true }), '確かめてほしいこと')), skipped: opt(rArr(rStr('中身', { external: true }), '入れなかったものと、わけ')), ...INCOME_STATE_OUT,
+  } },
+  async invoke(args, ctx) {
+    const service = incomeOf(ctx);
+    if (!service) return INCOME_CLOSED;
+    const now = await service.income.current(who(ctx), args['year']);
+    if ('error' in now) return { available: false, reason: now.error };
+    const { year, answers } = now.return;
+    if (answers.filed) return { available: false, reason: `${yearName(year)}は、${answers.filed.on} に出したことになっています。直すなら、画面の「確定申告」で出した日を取り消してください` };
+    const f = await loadFile(ctx.repo, ctx.files, ctx.tenantId, str(args['fileId']), { id: ctx.userId, roles: [] });
+    if (!f) return { available: false, reason: 'ファイルが見つかりません。もう一度渡してください' };
+    if (!['png', 'jpeg', 'webp', 'pdf'].includes(f.meta.kind)) return { available: false, reason: '書類の写真（JPEG・PNG・WebP）か PDF ではありません' };
+    const r = await service.income.readProof(who(ctx), year, { bytes: f.bytes, mimeType: f.meta.mime });
+    if ('error' in r) return { available: false, reason: r.error };
+    // 書類は残さない（ADR-0205）。本人が会話で渡したものだけを消す（業務が作ったものや、ほかで使っているものには触らない）
+    if (f.meta.origin === 'upload' && f.meta.ownerUserId === ctx.userId && !f.meta.runId) {
+      await ctx.repo.deleteFile(ctx.tenantId, f.meta.id).then(() => ctx.files.remove(ctx.tenantId, f.meta.id)).catch(() => undefined);
+    }
+    return { available: true, untrusted: true, ...r.read, ...incomeState(r.return) };
+  },
+};
+
 function withSample(t: Tool): Tool {
   return {
     ...t, returns: { ...t.returns, properties: { ...t.returns?.properties, sample: opt(rStr('見本の帳簿（架空の会社の数字）のときの知らせ。必ず答えに添える')) } },
@@ -516,4 +654,4 @@ function withSample(t: Tool): Tool {
 }
 
 /** 会計のツール。 */
-export const ACCOUNTING_TOOLS: Tool[] = [accountingNumbers, accountingAddVoucher, accountingAddCash, accountingAdvise, accountingWhatIf, accountingOutlook, accountingTax, accountingDeadlines, accountingFiled, accountingPlan, accountingRemember, accountingShare, accountingSoleChecks, accountingSoleSettings].map(withSample);
+export const ACCOUNTING_TOOLS: Tool[] = [accountingNumbers, accountingAddVoucher, accountingAddCash, accountingAdvise, accountingWhatIf, accountingOutlook, accountingTax, accountingDeadlines, accountingFiled, accountingPlan, accountingRemember, accountingShare, accountingSoleChecks, accountingSoleSettings, accountingIncome, accountingIncomeAnswer, accountingIncomeProof].map(withSample);

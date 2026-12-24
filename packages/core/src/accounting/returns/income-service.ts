@@ -4,7 +4,8 @@
  * - **中身を見られるのは、事業主本人と、本人が許した人だけ。** 会社の管理者と経理の担当も、許されていなければ見られない。データベースの行ごとの決まりでも同じに守る（移行 281）
  * - 申告書は保存せず、開くたびに計算する。残すのは答えと、出した日と、出したときの欄の値
  * - 帳簿の操作の記録と監査の記録には、変えたことと年だけを残し、中身と変えた項目の名前は書かない（医療費や家族のことが、帳簿の担当に伝わらないように）
- * - 秘書と業務の道具には、まだ出さない。**M2Office は申告も納付もしない**
+ * - 秘書は、付属の業務「確定申告の準備」から `current` と `tell` で扱う（第61.14節、ADR-0207）。頼みと答えの中身は 7 日で消す
+ * - **M2Office は申告も納付もしない**
  */
 
 import {
@@ -23,6 +24,7 @@ import { detailSheets, incomeCsv, firstSheet, headSheet, payersOf, secondSheet, 
 import { applyProofs, readProofs } from './income-proofs.js';
 import { calcIncomeTax, type IncomeTaxResult } from './income-tax.js';
 import { buildIncomeXtx } from './income-xtx.js';
+import { changeIncome } from './income-talk.js';
 import { incomePdf } from './pdf.js';
 
 /** `AccountingService` から借りる処理。 */
@@ -314,6 +316,43 @@ export class IncomeReturns {
     await this.deps.store.saveIncome(who.tenantId, who.userId, g.owner.userId, y.year, { answers: mergeIncome(answers, {}), filed: cur.filed });
     await this.deps.record(who, 'income', { year: y.year });
     return { return: (await this.make(who, g, y.year, y.years)).view, read };
+  }
+
+  /**
+   * 秘書から見るときの申告書。年を言われなければ、1 月から 4 月は前の年（出した日が入っていなければ）、ほかは今年にする。
+   *
+   * @remarks 画面の既定（前の年）と違うのは、年の途中に「医療費は 12 万円だった」と言えば、ふつうは今年のことだから
+   */
+  async current(who: Who, year?: unknown): Promise<Fail | { return: BkIncomeView }> {
+    const g = await this.gate(who);
+    if ('error' in g) return g;
+    if ('closed' in g) return { error: g.closed.state === 'unset' ? `申告をする事業主が、まだ決まっていません。${g.closed.canSet ? '画面の「確定申告」で決めてください' : '会社の管理者が、画面の「確定申告」で決めます'}` : DENIED };
+    let want = year;
+    if (want === undefined || want === null || want === '') {
+      const [y, month] = returnToday(this.deps).split('-').map(Number) as [number, number];
+      const last = this.yearOf(g.c, y - 1);
+      const open = month <= 4 && last && incomeTaxRules(y - 1) && !(await this.answers(who, g.owner.userId, y - 1)).filed;
+      want = open ? y - 1 : y;
+    }
+    const y = this.yearOf(g.c, want);
+    return y ? { return: (await this.make(who, g, y.year, y.years)).view } : { error: `その年の帳簿がありません（${g.c.start.slice(0, 4)} 年から）` };
+  }
+
+  /**
+   * 秘書に言われた答えを 1 つ入れる・直す・外す（第61.14節、ADR-0207）。
+   *
+   * @returns `ask` なら何も変えていない。聞いて、答えをもらってから呼び直す
+   */
+  async tell(who: Who, year: unknown, args: Record<string, unknown>): Promise<Fail | { ask: string } | { same: string } | { return: BkIncomeView; done: string; before: string; assumed: string[] }> {
+    const now = await this.current(who, year);
+    if ('error' in now) return now;
+    const { filed, ...cur } = now.return.answers;
+    const y = now.return.year;
+    if (filed) return { error: `${era(y)}は、${filed.on} に出したことになっています。直すなら、画面の「確定申告」で出した日を取り消してください` };
+    const r = changeIncome(cur, args, { year: y, books: now.return.books });
+    if (!('answers' in r)) return r;
+    const saved = await this.answer(who, y, r.answers);
+    return 'error' in saved ? saved : { ...saved, done: r.done, before: r.before, assumed: r.assumed };
   }
 
   /** 出した日を残す（`null` で取り消す）。出したときの欄の値を控え、後で数字が変わったら知らせる。 */

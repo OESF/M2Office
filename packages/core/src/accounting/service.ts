@@ -200,7 +200,8 @@ export class AccountingService {
   /** 届出と申告の期限（第58.23節）。 */
   readonly deadlines: AccountingDeadlines;
   /** 個人事業の、事業主の期限（第61.12節） */
-  private readonly ownerDeadlines: OwnerDeadlines;
+  /** 個人事業の期限のうち、事業主のもの（区画を見られる人だけ） */
+  readonly ownerDeadlines: OwnerDeadlines;
   /** 科目の一覧の読み込み（第58.24節）。 */
   readonly accounts: AccountingAccounts;
   /** 意思決定支援へ会社の数字を渡す口（第58.25節） */

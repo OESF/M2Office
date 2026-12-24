@@ -255,6 +255,91 @@ test('欄の番号と CSV: 様式と同じ書き方にし、式として動く�
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
 const OWNER = process.env['MIGRATION_DATABASE_URL'] ?? 'postgres://m2office:m2office@localhost:3105/m2office';
 
+/** 秘書の道具を呼ぶ。渡されたファイルは `files` から読み、消したものを `gone` に残す。 */
+function toolsOf(s: Awaited<ReturnType<typeof setup>>, who: BkUser, over: Record<string, unknown> = {}) {
+  const gone: string[] = [];
+  const meta = { id: 'f-1', tenantId: T, ownerUserId: who.userId, name: '証明書.jpg', kind: 'jpeg', mime: 'image/jpeg', size: 3, sha256: '', origin: 'upload', runId: null, createdAt: '' };
+  const ctx = {
+    tenantId: T, userId: who.userId, accounting: { service: s.service }, repo: { getFile: async (_t: string, id: string) => (id === 'f-1' && !gone.includes('row') ? meta : null), deleteFile: async () => { gone.push('row'); }, listApprovalsForFileInput: async () => [] },
+    files: { get: async () => new Uint8Array([1, 2, 3]), remove: async () => { gone.push('bytes'); } }, ...over,
+  };
+  const call = async (name: string, args: Record<string, unknown> = {}) => await ACCOUNTING_TOOLS.find((t) => t.name === name)!.invoke(args, ctx as never) as Record<string, any>;
+  return { call, gone };
+}
+
+test('秘書の道具: 事業主と許した人だけが使える。管理者・経理の担当・拡張機能の業務には、中身があるかも返さない', async () => {
+  const s = await setup();
+  assert.match((await toolsOf(s, boss).call('accounting.income'))['reason'], /事業主が、まだ決まっていません。会社の管理者が/);
+  ok(await s.income.setOwner(admin, 'boss'));
+  await save(s, boss, { social: [{ label: '国民年金', amount: 210_000 }] });
+  const all: [string, Record<string, unknown>][] = [['accounting.income', {}], ['accounting.income_answer', { item: 'social', name: '国民年金', amount: 1, action: 'replace' }], ['accounting.income_proof', { fileId: 'f-1' }]];
+  for (const who of [admin, acc, wife]) for (const [name, args] of all) {
+    const r = await toolsOf(s, who).call(name, args);
+    assert.deepEqual([r['available'], Object.keys(r).sort()], [false, ['available', 'reason']], `${who.userId} ${name}`);
+    assert.ok(!/国民年金|210/.test(JSON.stringify(r)));
+  }
+  for (const extensionOrigin of ['official', 'private']) for (const [name, args] of all) assert.equal((await toolsOf(s, boss, { extensionOrigin }).call(name, args))['available'], false, `${extensionOrigin} ${name}`);
+  assert.equal((await toolsOf(s, boss, { extensionOrigin: 'builtin' }).call('accounting.income'))['available'], true);
+  ok(await s.income.allow(boss, ['wife']));
+  assert.equal((await toolsOf(s, wife).call('accounting.income'))['available'], true, '許した人は使える');
+  assert.equal((await viewOf(s, boss)).answers.social[0]!.amount, 210_000);
+});
+
+test('秘書の道具: 会話で入れた答えが申告書に入る。足りなければ何も変えず、記録には中身を残さない。出した年は変えない', async () => {
+  const s = await setup();
+  ok(await s.income.setOwner(admin, 'boss'));
+  const t = toolsOf(s, boss);
+  const first = await t.call('accounting.income');
+  assert.deepEqual([first['year'], first['year_name'], first['path'], first['specials'].length, first['total'].draft], [2026, '令和 8 年分（2026 年）', '/sole-accounting/income', 12, true]);
+  assert.ok(first['todo'].some((x: string) => /生年月日/.test(x)));
+  assert.ok(first['deadlines'].some((d: { title: string; by: string }) => /確定申告/.test(d.title) && d.by === '2027-03-15'));
+
+  assert.match((await t.call('accounting.income_answer', { item: 'medical_notice', paid: 120_000 }))['ask'], /戻った額/);
+  assert.equal((await viewOf(s, boss)).answers.medical.kind, 'none', '聞いている間は、何も入れない');
+  const before = first['total'];
+  const r = await t.call('accounting.income_answer', { item: 'social', name: '国民年金', amount: 210_000 });
+  assert.equal(r['done'], '国民年金 210,000 円を入れました');
+  assert.ok(r['total'].amount !== before.amount, '額は、決まった計算をし直したもの');
+  const v = await viewOf(s, boss);
+  assert.deepEqual([v.answers.social, Math.abs(v.total!.sum)], [[{ label: '国民年金', amount: 210_000 }], r['total'].amount]);
+  // 相手の所在地は帳簿の相手に付く
+  await t.call('accounting.income_answer', { item: 'payer', name: '架空出版', address: '東京都架空区 1-1' });
+  assert.equal((await viewOf(s, boss)).answers.payers[0]!.address, '東京都架空区 1-1');
+  assert.ok(!/国民年金|social|210/.test(JSON.stringify(s.audits)));
+
+  const special = await t.call('accounting.income_answer', { item: 'special', kind: 'housing' });
+  assert.ok(special['stop'] && !special['total'], '作れないときは、途中の額も返さない');
+  await t.call('accounting.income_answer', { item: 'special', kind: 'housing', action: 'remove' });
+
+  // 出した日が入った年は、秘書からは変えない
+  const cur = (await s.store.getIncome(T, 'boss', 'boss', 2026))!;
+  await s.store.saveIncome(T, 'boss', 'boss', 2026, { ...cur, filed: { on: '2027-02-18', boxes: {} } });
+  assert.match((await t.call('accounting.income_answer', { item: 'prepaid', amount: 1, year: 2026 }))['reason'], /2027-02-18 に出した/);
+  assert.match((await t.call('accounting.income_proof', { fileId: 'f-1', year: 2026 }))['reason'], /出した/);
+  assert.equal((await t.call('accounting.income'))['year'], 2027, '前の年を出し終えたら、今年の分にする');
+});
+
+test('秘書の道具: 年を言われなければ、4 月までは前の年、その後は今年の分にする', async () => {
+  const s = await setup();
+  ok(await s.income.setOwner(admin, 'boss'));
+  const t = toolsOf(s, boss);
+  for (const [now, year] of [['2026-12-24T01:00:00Z', 2026], ['2027-04-30T01:00:00Z', 2026], ['2027-05-01T01:00:00Z', 2027]] as const) { s.clock.now = now; assert.equal((await t.call('accounting.income'))['year'], year, now); }
+  assert.match((await t.call('accounting.income', { year: 2024 }))['reason'], /2026 年から/);
+});
+
+test('秘書の道具: 証明書は読めたら消し、読めなければ残して渡し直さずに済むようにする', async () => {
+  const s = await setup();
+  ok(await s.income.setOwner(admin, 'boss'));
+  const t = toolsOf(s, boss);
+  assert.equal((await t.call('accounting.income_proof', { fileId: 'f-1' }))['available'], false);
+  assert.deepEqual(t.gone, []);
+  s.ai.text = JSON.stringify({ documents: [{ type: 'social', year: '令和8年分', name: '国民年金', issuer: '日本年金機構', certified: 210_000, rest: null, yearly: null }], myNumber: false });
+  const r = await t.call('accounting.income_proof', { fileId: 'f-1' });
+  assert.equal(r['available'], true, JSON.stringify(r));
+  assert.deepEqual(t.gone, ['row', 'bytes'], '書類は残さない');
+  assert.match((await t.call('accounting.income_proof', { fileId: 'f-1' }))['reason'], /見つかりません/);
+});
+
 dbTest('置き場（PostgreSQL）: 確定申告の行は、事業主本人と許した人の問い合わせにだけ返る。ほかの会社・ほかの人・許しを外した人には 1 行も返らず、書けない', { url: OWNER, migration: 281, ready: (c) => c.query('select filed from bk_income_returns limit 0') }, async () => {
   const owner = new pg.Pool({ connectionString: OWNER, max: 2 });
   const app = new pg.Client({ connectionString: APP });
