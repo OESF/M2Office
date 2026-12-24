@@ -116,11 +116,11 @@ test('セルフメディケーション税制・寡婦・勤労学生', () => {
 });
 
 test('個人の消費税: 個人用の手続と様式で、屋号と本人の名前を書き、法人番号と代表者を書かない', () => {
-  const p = (a: number, b: number) => ({ a, b });
-  const base = { sales: p(20_000_000, 3_000_000), returns: ZERO, badDebts: ZERO, exportSales: 0, exemptSales: 0, purchases: p(9_000_000, 1_000_000), purchaseReturns: ZERO, transitional: [], kinds: [], interim: { national: 0, local: 0 }, baseSales: 12_000_000 };
+  const p = (a: number, b: number) => ({ y: 0, a, b });
+  const base = { food: false, sales: p(20_000_000, 3_000_000), returns: ZERO, badDebts: ZERO, exportSales: 0, exemptSales: 0, purchases: p(9_000_000, 1_000_000), purchaseReturns: ZERO, transitional: [], kinds: [], interim: { national: 0, local: 0 }, baseSales: 12_000_000 };
   const make = (rule: 'general' | 'simple', shop?: string) => buildXtx({
     rule, filer: FILER, officeName: '麹町', from: '2026-01-01', to: '2026-12-31', today: '2027-02-20', refund: false, ...(shop === undefined ? {} : { shop }),
-    boxes: consumptionReturn({ ...base, rule, kinds: rule === 'simple' ? [{ kind: 5, sales: base.sales, returns: ZERO }] : [] } as Parameters<typeof consumptionReturn>[0]).boxes,
+    boxes: consumptionReturn({ ...base, rule, kinds: rule === 'simple' ? [{ kind: 5, sales: base.sales, returns: ZERO }] : [] }).boxes,
   });
   const general = make('general', '架空商店');
   balanced(general);

@@ -20,7 +20,12 @@ export interface MonthTotal {
   /** 税抜で記帳するときに、仮払消費税等・仮受消費税等へ移す額 */
   taxPaid: number;
   taxReceived: number;
+  /** そのうち 8% と 1% の行の分（食料品の税率が変わる年度の見込みに使う。第58.30.4節） */
+  low: LowTax;
 }
+
+/** 税率が 8% と 1% の行の消費税。 */
+export interface LowTax { paid8: number; paid1: number; received8: number; received1: number }
 
 /** 行の消費税のうち、仮払消費税等へ移す額（控除できない分は費用に残す。1 円未満は切り捨て）。 */
 export const deductibleTax = (taxAmount: number, deduct: number): number => Math.floor((taxAmount * deduct) / 100);
@@ -43,10 +48,11 @@ export function totalsOf(entries: BkEntry[]): MonthTotal[] {
     for (const l of e.lines) {
       const month = e.date.slice(0, 7);
       const k = `${month}|${e.adjusting}|${l.accountId}|${l.side}`;
-      const t = map.get(k) ?? { month, adjusting: e.adjusting, accountId: l.accountId, side: l.side, amount: 0, taxPaid: 0, taxReceived: 0 };
+      const t = map.get(k) ?? { month, adjusting: e.adjusting, accountId: l.accountId, side: l.side, amount: 0, taxPaid: 0, taxReceived: 0, low: { paid8: 0, paid1: 0, received8: 0, received1: 0 } };
       t.amount += l.amount;
-      if (l.tax.kind === 'purchase') t.taxPaid += deductibleTax(l.taxAmount, l.tax.deduct);
-      if (l.tax.kind === 'sales') t.taxReceived += l.taxAmount;
+      const rate = l.tax.rate === 8 || l.tax.rate === 1 ? l.tax.rate : null;
+      if (l.tax.kind === 'purchase') { const n = deductibleTax(l.taxAmount, l.tax.deduct); t.taxPaid += n; if (rate) t.low[`paid${rate}`] += n; }
+      if (l.tax.kind === 'sales') { t.taxReceived += l.taxAmount; if (rate) t.low[`received${rate}`] += l.taxAmount; }
       map.set(k, t);
     }
   }

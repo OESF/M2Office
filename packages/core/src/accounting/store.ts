@@ -419,12 +419,13 @@ export class PostgresAccountingStore implements AccountingStore {
   }
 
   async monthTotals(tenantId: string, to?: string): Promise<MonthTotal[]> {
-    const rows = await this.q<{ month: string; adjusting: boolean; account_id: string; side: 'debit' | 'credit'; amount: number; paid: number; received: number }>(tenantId,
+    const rows = await this.q<{ month: string; adjusting: boolean; account_id: string; side: 'debit' | 'credit'; amount: number; paid: number; received: number; paid8: number; paid1: number; received8: number; received1: number }>(tenantId,
       `select to_char(e.entry_on, 'YYYY-MM') as month, e.adjusting, l.account_id, l.side, sum(l.amount)::float8 as amount,
-         sum(case when l.tax_kind = 'purchase' then l.tax_amount * l.tax_deduct / 100 else 0 end)::float8 as paid, sum(case when l.tax_kind = 'sales' then l.tax_amount else 0 end)::float8 as received
+         sum(case when l.tax_kind = 'purchase' then l.tax_amount * l.tax_deduct / 100 else 0 end)::float8 as paid, sum(case when l.tax_kind = 'sales' then l.tax_amount else 0 end)::float8 as received,
+         ${[8, 1].map((r) => `sum(case when l.tax_kind = 'purchase' and l.tax_rate = ${r} then l.tax_amount * l.tax_deduct / 100 else 0 end)::float8 as paid${r}, sum(case when l.tax_kind = 'sales' and l.tax_rate = ${r} then l.tax_amount else 0 end)::float8 as received${r}`).join(', ')}
        from bk_lines l join bk_entries e on e.tenant_id = l.tenant_id and e.id = l.entry_id
        where l.tenant_id = $1 and e.voided_at is null and ($2::date is null or e.entry_on <= $2::date) group by 1, 2, 3, 4`, [tenantId, to ?? null]);
-    return rows.map((r) => ({ month: r.month, adjusting: r.adjusting, accountId: r.account_id, side: r.side, amount: r.amount, taxPaid: r.paid, taxReceived: r.received }));
+    return rows.map((r) => ({ month: r.month, adjusting: r.adjusting, accountId: r.account_id, side: r.side, amount: r.amount, taxPaid: r.paid, taxReceived: r.received, low: { paid8: r.paid8, paid1: r.paid1, received8: r.received8, received1: r.received1 } }));
   }
 
   async openItems(tenantId: string): Promise<OpenItem[]> {

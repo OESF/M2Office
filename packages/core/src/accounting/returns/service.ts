@@ -11,12 +11,14 @@ import {
 } from '@m2office/shared';
 import type { ClosingBooks, ClosingBuilt } from '../closing-service.js';
 import { TAX_OFFICES } from '../law/tax-offices.js';
-import { consumptionFromBooks, consumptionResult, nextOpenDay, returnDue, splitInterim, taxableSales, type CtBooks } from './books.js';
+import { CT_FOOD, consumptionFromBooks, consumptionResult, nextOpenDay, returnDue, splitInterim, taxableSales, type CtBooks } from './books.js';
 import { twentyPercent, type CtResult } from './consumption.js';
 import { returnPdf } from './pdf.js';
 import { filerGaps, isDay, lastEndedYear, mergeFiler, obj, returnToday, savedFiler, soleFilerGaps, type Fail, type ReturnDeps, type Who } from './common.js';
 import { buildXtx } from './xtx.js';
 
+/** 新しい様式のファイルをまだ渡せないわけ。e-Tax の受付の開始と、確定した仕様との見比べを待つ（Q-680）。 */
+const WAIT_ETAX = 'e-Tax に読み込むファイルは、2027 年 5 月 24 日から作れる予定です。国税庁の e-Tax が、この日から新しい様式を受け付けます';
 const yen = (n: number) => `${n.toLocaleString('ja-JP')} 円`;
 
 /** 会社の答えを、読める形だけ受け取って重ねる。 */
@@ -110,7 +112,7 @@ export class AccountingReturns {
     const filed = answers.filed;
     const changed = !!filed && !!result && Object.entries(result.boxes).some(([k, v]) => /^h/.test(k) && k !== 'h:base' && filed.boxes[k] !== v);
     const view: BkReturnView = {
-      from, to, years: closing.years, founded, exempt, rule: s.taxRule, stop, todo, notes, due, sheets: result?.sheets ?? [], sources: exempt ? [] : books.sources, total: result?.total ?? null, baseFromBooks, interim: books.input.interim, kinds: books.kinds,
+      from, to, years: closing.years, founded, exempt, rule: s.taxRule, stop, todo, noFile: result && to >= CT_FOOD.formTo ? WAIT_ETAX : '', notes, due, sheets: result?.sheets ?? [], sources: exempt ? [] : books.sources, total: result?.total ?? null, baseFromBooks, interim: books.input.interim, kinds: books.kinds,
       changed, answers, filer, filerGaps: gaps, offices: TAX_OFFICES,
     };
     return { view, result, books, startDay, c };
@@ -166,6 +168,7 @@ export class AccountingReturns {
     if (yearTo !== view.to) return { error: '年度を選んでください' };
     if (format !== 'xtx' && format !== 'pdf') return { error: 'ファイルの形を選んでください' };
     if (!m.result || !view.rule) return { error: view.exempt ? '免税の会社なので、消費税の申告は要りません' : view.stop };
+    if (format === 'xtx' && view.noFile) return { error: view.noFile };
     if (format === 'xtx' && view.todo.length > 0) return { error: `${view.todo.join('。')}` };
     const base = `消費税の申告_${view.from}から${view.to}`;
     await this.deps.record(who, 'export', { format: `return-${format}`, from: view.from, to: view.to });

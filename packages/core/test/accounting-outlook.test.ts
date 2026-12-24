@@ -206,6 +206,47 @@ test('比べ: 消費税の計算方法は、前の年度の課税売上高が 5,
   assert.equal(over.c.of(over.v, 'consumption'), undefined, '5,000 万円を超えたら出さない');
 });
 
+/** 食料品の店の 2 年分の帳簿。税抜の額が毎月同じで、2027 年 4 月から税率だけが 1% になる。`closed` か月を締める。 */
+async function foodShop(closed: number, o: { rule: 'general' | 'simple'; method: 'excluded' | 'included' }) {
+  const c = await company({ opening: { 'corporate-tax-payable': 0, retained: 4_000_000 }, sales: 1 });
+  Object.assign(c.settings.accounting, { taxpayer: 'taxable', taxRule: o.rule, taxMethod: o.method });
+  c.clock.now = '2027-10-20T01:00:00Z';
+  for (let n = 0; n < 24; n += 1) {
+    const m = bkShiftMonth('2025-10', n);
+    const food = m >= '2027-04' ? 1.01 : 1.08;
+    // 1 円だけの初めの売上（`company`）があるので、割合はごくわずかにずれる
+    await c.add(`${m}-10`, 'sales', Math.round(2_000_000 * food), { direction: 'in', tax: 'food' });
+    await c.add(`${m}-11`, 'sales', 1_100_000, { direction: 'in', tax: 'standard' });
+    await c.add(`${m}-12`, 'purchase', Math.round(1_000_000 * food), { tax: 'food', qualified: true });
+    await c.add(`${m}-25`, 'rent', 330_000, { tax: 'standard', qualified: true });
+  }
+  for (let n = 0; n < 12 + closed; n += 1) { const m = bkShiftMonth('2025-10', n); assert.ok(await c.store.closeMonth('t1', { month: m, status: 'closed', closedBy: 'acc', closedAt: '2026-11-01T00:00:00Z' }, await c.store.fingerprint('t1', m))); }
+  if (closed < 12) c.clock.now = '2027-09-05T01:00:00Z';
+  if (o.rule === 'simple') ok(await c.service.closing.answer(c.me, '2027-09', { simpleRate: 80 }));
+  const v = ok(await c.service.outlook.save(c.me, '2027-09', { facts: { simpleRate: 80, bigPurchase: false } })).outlook;
+  return { v, closing: ok(await c.service.closing.view(c.me, '2027-09')).closing };
+}
+
+test('見込み: 食料品の税率が年度の途中で 1% になっても、残りの月の消費税・利益・手元のお金が、締めた後の額とほぼ同じになる', async () => {
+  const near = (a: number, b: number, why: string) => assert.ok(Math.abs(a - b) <= 400, `${why}: ${a} と ${b}`);
+  for (const rule of ['general', 'simple'] as const) for (const method of ['excluded', 'included'] as const) {
+    const now = await foodShop(5, { rule, method });
+    const end = await foodShop(12, { rule, method });
+    const name = `${rule}・${method}`;
+    assert.equal(end.v.left, 0);
+    near(now.v.base!.consumption!.mid, end.v.base!.consumption!.mid, `${name} の消費税`);
+    near(now.v.base!.pretax.mid, end.v.base!.pretax.mid, `${name} の利益`);
+    near(now.v.base!.cash!.mid, end.v.base!.cash!.mid, `${name} の手元のお金`);
+    assert.equal(end.v.base!.consumption!.mid, end.closing.consumption.due, `${name}: 締めた後は、決算と同じ`);
+    assert.ok(now.v.notes.some((n) => n.includes('新しい税率')) && !end.v.notes.some((n) => n.includes('新しい税率')));
+    // 来年度（2027-10〜2028-09）は全部が 1%。原則: 2,400 万×1% + 1,200 万×10% − 1,200 万×1% − 360 万×10% = 96 万。簡易: 食料品は 0 で、120 万×20% = 24 万
+    const how = now.v.measures.find((m) => m.id === 'consumption')!.how[0]!;
+    const [normal, eased] = [...how.matchAll(/([\d,]+) 円/g)].map((y) => Number(y[1]!.replaceAll(',', '')));
+    near(normal!, 960_000, `${name} の来年度の原則`);
+    near(eased!, 240_000, `${name} の来年度の簡易`);
+  }
+});
+
 test('比べ: 設備の 2 つの特例は、合わせて法人税額の 20% まで。特別償却は費用として計算する', async () => {
   const c = await years(5, { now: '2027-03-20T01:00:00Z' });
   ok(await c.service.corporate.answer(c.me, '2027-09', { blue: true }));

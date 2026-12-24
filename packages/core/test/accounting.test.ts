@@ -402,6 +402,14 @@ dbTest('置き場（PostgreSQL）: 入れる・直す・締める・締めた月
     assert.equal((await store.getEntry(a, e.id))!.memo, '直した');
     assert.equal(await store.getEntry(b, e.id), null);
     assert.equal((await store.monthTotals(a)).length, 2);
+    // 税率ごとの消費税の合計が、メモリの置き場（同じ決まりの足し算）と同じになる
+    const food = (kind: 'sales' | 'purchase', rate: number, deduct: number) => ({ kind, rate, deduct, verified: true });
+    const mixed = [...taxedLine('credit', 'sales', 10_100, food('sales', 1, 0)), ...taxedLine('credit', 'sales', 10_800, food('sales', 8, 0)), ...taxedLine('debit', 'purchase', 5_050, food('purchase', 1, 70)), ...taxedLine('debit', 'purchase', 5_400, food('purchase', 8, 100)), ...line('debit', 'cash', 10_450)];
+    assert.ok(await store.addEntry(a, { ...base, date: '2027-04-10', source: 'manual', sourceId: '', lines: mixed }, 'acc'));
+    const sorted = (l: { month: string; accountId: string; side: string }[]) => [...l].sort((x, y) => `${x.month}${x.accountId}${x.side}`.localeCompare(`${y.month}${y.accountId}${y.side}`));
+    const totals = await store.monthTotals(a);
+    assert.deepEqual(sorted(totals), sorted(totalsOf(await store.listEntries(a, { from: '2026-01-01', to: '2027-12-31' }))));
+    assert.deepEqual(totals.filter((t) => t.month === '2027-04' && t.accountId !== 'cash').map((t) => t.low).sort((x, y) => x.received8 - y.received8), [{ paid8: 400, paid1: 35, received8: 0, received1: 0 }, { paid8: 0, paid1: 0, received8: 800, received1: 100 }]);
     const period = { month: '2026-11', status: 'closed' as const, closedBy: 'acc', closedAt: new Date().toISOString() };
     assert.equal(await store.closeMonth(a, period, 'ちがう印'), false, '点検の間に変わっていたら締めない');
     assert.equal(await store.closeMonth(a, period, await store.fingerprint(a, '2026-11')), true);

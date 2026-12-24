@@ -46,7 +46,7 @@ export function YearBar({ v, onYear, due }: { v: Filed; onYear: (y: string) => v
 
 /** 納める額と、残っていることと、ファイル。 */
 export function FileCard<F extends string>({ v, title, sum, children, formats, first, blocked, busy, write, onFiled, onTab, filedLabel = 'e-Tax で出した日' }: {
-  v: Filed; title: string; sum: number; children: ReactNode; formats: Record<F, string>; first: F; blocked: (f: F) => boolean; busy: boolean; write: (f: F) => void; onFiled: (on: string | null) => void; onTab?: ((t: AccountingTab) => void) | undefined; filedLabel?: string;
+  v: Filed; title: string; sum: number; children: ReactNode; formats: Partial<Record<F, string>>; first: F; blocked: (f: F) => boolean; busy: boolean; write: (f: F) => void; onFiled: (on: string | null) => void; onTab?: ((t: AccountingTab) => void) | undefined; filedLabel?: string;
 }) {
   const [on, setOn] = useState(today());
   return (

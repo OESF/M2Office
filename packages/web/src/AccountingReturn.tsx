@@ -50,8 +50,9 @@ function Consumption({ o, changeKey, onTab, sole }: { o: AccountingOverview; cha
           {v.changed && <p className="exp-warn small">出した後に、申告書の数字が変わっています。納める額が増えたなら修正申告、減ったなら更正の請求を、税務署に出します。</p>}
           {v.stop && <p className="exp-warn small">{v.stop}</p>}
           {t && (
-            <FileCard v={v} title="消費税" sum={t.sum} formats={BK_RETURN_FORMATS} first="xtx" blocked={(f) => f === 'xtx' && v.todo.length > 0} busy={busy} write={write} onFiled={(on) => void run(() => api.accounting.fileReturn(v.to, on))} onTab={onTab}>
+            <FileCard<BkReturnFormat> v={v} title="消費税" sum={t.sum} formats={v.noFile ? { pdf: BK_RETURN_FORMATS.pdf } : BK_RETURN_FORMATS} first="xtx" blocked={(f) => f === 'xtx' && v.todo.length > 0} busy={busy} write={write} onFiled={(on) => void run(() => api.accounting.fileReturn(v.to, on))} onTab={onTab}>
               <p className="muted small">国の消費税 {yen(t.national)}　地方消費税 {yen(t.local)}</p>
+              {v.noFile && <p className="small">{v.noFile}。</p>}
             </FileCard>
           )}
           {file && <MyNumberSave file={file} onCancel={() => setFile(null)} />}

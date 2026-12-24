@@ -296,7 +296,9 @@ export class AccountingClosing {
     // 計上する額は、申告書と同じ計算で出す（第58.19.1節）
     const ct = consumptionFromBooks({ from: months < 12 ? c.start : from, to, months, entries: inYear, accounts: c.accounts, settings: s, answers, baseSales: null });
     const result = s.taxpayer === 'taxable' && s.taxRule ? consumptionResult(ct) : null;
-    const raw = s.taxRule === 'simple' ? Math.floor((received * (100 - (answers.simpleRate ?? 0))) / 100) : received - paid;
+    // 簡易課税では、食料品 1% の分は全額が控除されるので、みなし仕入率を掛ける前に除く（第58.30.4節）
+    const food = taxRows.reduce((n, t) => n + sign(t.side) * t.low.received1, 0);
+    const raw = s.taxRule === 'simple' ? Math.floor(((received - food) * (100 - (answers.simpleRate ?? 0))) / 100) : received - paid;
     const due = result?.year ?? (raw > 0 ? Math.floor(raw / 100) * 100 : raw);
     const mid = partial && !answers.founded ? `${monthText(c.start)}から付け始めたため、それより前の分が入っていません。前の帳簿と合わせて計算し、伝票で入れてください。この月に設立した会社なら、「この月に設立した」を選んでください` : '';
     const noConsumption = s.taxpayer === null ? '「設定」で、消費税の課税か免税かを選んでください'

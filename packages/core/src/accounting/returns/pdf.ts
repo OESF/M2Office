@@ -27,11 +27,15 @@ export async function returnPdf(v: BkReturnView, accounts: BkAccount[], now: Dat
   const title = '消費税及び地方消費税の確定申告書';
   if (v.todo.length > 0) { doc.start(`${title}（作りかけ）`, sub); doc.text(title, sub, ['まだ終わっていないこと', ...v.todo.map((t) => `・${t}`)], 10); }
   for (const s of v.sheets) {
-    doc.start(s.title, sub);
-    const no = (n: string, t?: string) => plain(`${bkBoxNo(n)}${t ? ` ${t}` : ''}`);
-    if (s.split) doc.table(s.title, sub, ['', '欄', '軽減 6.24%', '標準 7.8%', '合計'], s.rows.map((r) => ({ cells: [no(r.no), r.label, num(r.a), num(r.b), r.text && r.a === null && r.c === 0 ? r.text : num(r.c)] })), [34, 264, 75, 75, 75], 2, 8);
-    else doc.table(s.title, sub, ['', '欄', '額'], s.rows.map((r) => ({ cells: [no(r.no), r.label, num(r.c)], strong: r.no === '26' })), [34, 379, 110], 2, 9);
-    doc.text(s.title, sub, ['', '計算のしかた', ...s.rows.map((r) => `${no(r.no)} ${r.label}${r.text ? `（${r.text}）` : ''}: ${plain(r.how)}`)], 7.5);
+    // 付表の名前は長く、ベータ版の印に重なるので、題は番号だけにし、名前は表の上の行に置く
+    const [t = '', name] = s.title.split('　');
+    doc.start(t, sub);
+    if (name) doc.text(t, sub, [name], 9);
+    const no = (n: string) => plain(bkBoxNo(n));
+    if (s.cols) doc.table(t, sub, ['', '欄', ...s.cols], s.rows.map((r) => ({ cells: [no(r.no), r.label, ...(r.cells ?? []).map((x) => (typeof x === 'string' ? x : num(x)))] })), [30, 229, 66, 66, 66, 66], 2, 8);
+    else if (s.split) doc.table(t, sub, ['', '欄', '軽減 6.24%', '標準 7.8%', '合計'], s.rows.map((r) => ({ cells: [no(r.no), r.label, num(r.a), num(r.b), r.text && r.a === null && r.c === 0 ? r.text : num(r.c)] })), [34, 264, 75, 75, 75], 2, 8);
+    else doc.table(t, sub, ['', '欄', '額'], s.rows.map((r) => ({ cells: [no(r.no), r.label, num(r.c)], strong: r.no === '26' })), [34, 379, 110], 2, 9);
+    doc.text(t, sub, ['', '計算のしかた', ...s.rows.map((r) => `${no(r.no)} ${r.label}${r.text ? `（${r.text}）` : ''}: ${plain(r.how)}`)], 7.5);
   }
   const names = new Map(accounts.map((a) => [a.id, a.name]));
   doc.start('帳簿から集めた額', sub);

@@ -72,7 +72,7 @@ export interface BkCtAnswers {
 /** 消費税の申告の答えの既定。 */
 export const DEFAULT_CT_ANSWERS: BkCtAnswers = { baseSales: null, noBase: false, foundedOn: null, specials: [], checked: false, extended: false, filed: null };
 
-/** 申告書の 1 行。A は軽減税率（6.24%）、B は標準税率（7.8%）、C は合計。1 つの額だけの行は C に入れる。 */
+/** 申告書の 1 行。A は軽減税率（6.24%）、B は標準税率（7.8%）、C は合計。1 つの額だけの行は C に入れる。食料品（0.78%）の列がある様式は `cells` に 4 つの列を持つ。 */
 export interface BkReturnRow {
   no: string;
   label: string;
@@ -123,6 +123,8 @@ export interface BkReturnView {
   stop: string;
   /** ファイルを作る前に、残っていること */
   todo: string[];
+  /** e-Tax に読み込むファイルを、まだ作れないわけ。空なら作れる（第58.30.5節） */
+  noFile: string;
   notes: string[];
   /** 期限（`YYYY-MM-DD`。土日と祝日は次の日） */
   due: string;

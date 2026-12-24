@@ -14,7 +14,7 @@ export const monthText = (m: string): string => `${m.slice(0, 4)} 年 ${Number(m
 export const entryAmount = (e: BkEntry): number => e.lines.filter((l) => l.side === 'debit').reduce((n, l) => n + l.amount, 0);
 
 /** 消費税の選び方。 */
-export const TAX_CHOICES: [BkTaxDefault, string][] = [['standard', '標準の税率'], ['food', '食べ物・飲み物'], ['news', '新聞'], ['exempt', '非課税'], ['export', '輸出（免税）'], ['none', 'かからない']];
+export const TAX_CHOICES: [BkTaxDefault, string][] = [['standard', '標準の税率'], ['food', '食べ物・飲み物'], ['news', '新聞・8% のまま'], ['exempt', '非課税'], ['export', '輸出（免税）'], ['none', 'かからない']];
 
 /** 科目を区分ごとに並べた選び口。 */
 export function AccountSelect({ accounts, value, onChange, label = '科目' }: { accounts: BkAccount[]; value: string; onChange: (id: string) => void; label?: string }) {

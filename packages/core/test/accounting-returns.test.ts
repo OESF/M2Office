@@ -9,12 +9,12 @@ import pg from 'pg';
 import { DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, bkShiftMonth } from '@m2office/shared';
 import { AccountingService, MemoryAccountingStore, PostgresAccountingStore, type AccountingStore, type Repository } from '../src/index.js';
 import { TAX_OFFICES } from '../src/accounting/law/tax-offices.js';
-import { returnDue, splitInterim } from '../src/accounting/returns/books.js';
-import { ZERO, consumptionReturn, type CtInput } from '../src/accounting/returns/consumption.js';
+import { consumptionFromBooks, returnDue, splitInterim } from '../src/accounting/returns/books.js';
+import { ZERO, consumptionReturn, twentyPercent, type CtInput } from '../src/accounting/returns/consumption.js';
 import { dbTest } from './db.js';
 
-const p = (a: number, b: number) => ({ a, b });
-const blank: CtInput = { rule: 'general', sales: ZERO, returns: ZERO, badDebts: ZERO, exportSales: 0, exemptSales: 0, purchases: ZERO, purchaseReturns: ZERO, transitional: [], kinds: [], interim: { national: 0, local: 0 }, baseSales: null };
+const p = (a: number, b: number, y = 0) => ({ y, a, b });
+const blank: CtInput = { rule: 'general', food: false, sales: ZERO, returns: ZERO, badDebts: ZERO, exportSales: 0, exemptSales: 0, purchases: ZERO, purchaseReturns: ZERO, transitional: [], kinds: [], interim: { national: 0, local: 0 }, baseSales: null };
 /** 一般用の書き方の設例（12 月決算。2026 年の年度）。 */
 const GENERAL: CtInput = {
   ...blank, sales: p(203_878_000, 135_400_000), returns: p(4_521_120, 4_400_005), badDebts: p(0, 1_230_000), exportSales: 11_000_000, exemptSales: 7_000_000,
@@ -74,6 +74,67 @@ test('消費税: 戻る申告・中間の納めすぎ・75% 以上の 2 つの�
   assert.equal(consumptionReturn({ ...blank, rule: 'simple', sales: p(0, 11_000_000), kinds: [{ kind: 5, sales: p(0, 11_000_000), returns: ZERO }] }).boxes['5-3:5C'], 390_000);
 });
 
+test('消費税（食料品 1% の様式・原則）: 0.78% の列を足して計算し、食料品が無ければ納める額は前の様式と同じ。第二表は番号がずれる', () => {
+  // 食料品 10,100,000（税抜 1,000 万円）、8% の新聞 1,080,000、標準 5,500,000。仕入れは食料品 6,060,000 と、登録の無い相手の食料品 1,010,000（70%）、標準 3,300,000
+  const input: CtInput = { ...blank, food: true, sales: p(1_080_000, 5_500_000, 10_100_000), returns: p(108_000, 0, 101_000), badDebts: p(0, 0, 20_200), purchases: p(0, 3_300_000, 6_060_000), transitional: [{ percent: 70, amount: p(0, 0, 1_010_000), returns: ZERO }] };
+  const { boxes, sheets, total } = consumptionReturn(input);
+  const row = (k: string) => ['Y', 'A', 'B', 'C'].map((c) => boxes[`${k}${c}`]);
+  assert.deepEqual(row('1-3:1-1'), [10_000_000, 1_000_000, 5_000_000, 16_000_000]);
+  assert.deepEqual(row('1-3:2'), [78_000, 62_400, 390_000, 530_400]);
+  assert.deepEqual([row('2-3:1'), row('2-3:10'), row('2-3:12')], [[9_900_000, 900_000, 5_000_000, 15_800_000], [46_800, 0, 234_000, 280_800], [5_460, 0, 0, 5_460]]);
+  assert.deepEqual([row('1-3:4'), row('1-3:5'), row('1-3:6')], [[52_260, 0, 234_000, 286_260], [780, 6_240, 0, 7_020], [156, 0, 0, 156]]);
+  // 530,400 − 293,436 = 236,964 → 236,900。地方は × 22/78 = 66,817 → 66,800
+  assert.deepEqual([boxes['1-3:9C'], total], [236_900, { national: 236_900, local: 66_800, sum: 303_700 }]);
+  assert.deepEqual(['5', '6', '7', '8', '12', '16', '17', '18', '19', '20', '22', '25'].map((n) => boxes[`h2:${n}C`]), [10_000_000, 1_000_000, 5_000_000, 16_000_000, 530_400, 78_000, 62_400, 390_000, 7_020, 7_020, 236_900, 236_900]);
+  const sheet = sheets.find((s) => s.id === '1-3')!;
+  assert.deepEqual([sheet.cols, sheet.rows[2]!.cells], [['食料品 0.78%', '軽減 6.24%', '標準 7.8%', '合計'], [78_000, 62_400, 390_000, 530_400]]);
+  assert.equal(sheets.find((s) => s.id === '2-3')!.rows.find((r) => r.no === '8')!.cells!.at(-1), '100.00%');
+  for (const i of [GENERAL, SIMPLE]) {
+    const [old, now] = [consumptionReturn(i), consumptionReturn({ ...i, food: true })];
+    assert.deepEqual(now.total, old.total);
+    assert.ok(!Object.keys(old.boxes).some((k) => k.endsWith('Y')) && old.sheets.every((s) => !s.cols), '前の様式に、0.78% の列は出ない');
+  }
+});
+
+test('消費税（食料品 1% の様式・簡易）: 国税庁の Q&A の計算例。食料品は全額を控除し、75% の判定からも除く', () => {
+  const kind = (k: number, b: number, y = 0) => ({ kind: k, sales: p(0, b, y), returns: ZERO });
+  // 問 3-6: 食料品 2,000 万円・雑貨 300 万円（第二種）・店内の飲食 100 万円（第四種）。税額 60 万円、控除 20 ＋ 30 万円、納める額 10 万円（国と地方の合計）
+  const six: CtInput = { ...blank, rule: 'simple', food: true, sales: p(0, 4_400_000, 20_200_000), kinds: [kind(2, 3_300_000, 20_200_000), kind(4, 1_100_000)] };
+  const a = consumptionReturn(six);
+  assert.deepEqual(['Y', 'A', 'B', 'C'].map((c) => a.boxes[`4-3:2${c}`]), [156_000, 0, 312_000, 468_000], '60 万円の 78%');
+  assert.equal(a.boxes['4-3:4Y'], 156_000, '売上の税額と同じ額を控除する');
+  assert.equal(a.boxes['5-3:20C'], 234_000, '原則の計算の控除は、30 万円の 78%');
+  assert.equal((468_000 - 156_000 - 234_000) / 0.78, 100_000, 'Q&A の納める額');
+  // Q&A の額は 75% の特例を使わない計算。雑貨が、食料品を除いてちょうど 75% なので、M2Office は有利な 80% を選ぶ
+  assert.deepEqual([a.boxes['5-3:21C'], a.boxes['5-3:kind75'], a.total.sum], [249_600, 2, 80_000]);
+  assert.deepEqual([a.boxes['5-3:6C'], a.boxes['h1:15C']], [4_000_000, 24_000_000], '付表5-3 には入れず、第一表の課税売上高には入れる');
+  assert.equal(a.sheets.find((s) => s.id === '5-3')!.cols, undefined);
+  // 問 3-7: 食料品 2,500 万円・雑貨 800 万円・店内の飲食 200 万円。800 ÷ 1,000 ＝ 80% なので、全部に 80%
+  const b = consumptionReturn({ ...blank, rule: 'simple', food: true, sales: p(0, 11_000_000, 25_250_000), kinds: [kind(2, 8_800_000, 25_250_000), kind(4, 2_200_000)] });
+  assert.equal(b.sheets.find((s) => s.id === '5-3')!.rows.find((r) => r.no === '8')!.text, '80.0%');
+  assert.deepEqual([b.boxes['5-3:37C'], b.total.sum], [624_000, 200_000]);
+  // 食料品だけの会社は、納める額が無い。返品があっても、控除が税額を超えない
+  const only = consumptionReturn({ ...blank, rule: 'simple', food: true, sales: p(0, 0, 10_100_000), returns: p(0, 0, 101_000), kinds: [{ kind: 2, sales: p(0, 0, 10_100_000), returns: p(0, 0, 101_000) }] });
+  assert.deepEqual([only.boxes['4-3:4Y'], only.boxes['4-3:7C'], only.boxes['5-3:kind'], only.total.sum], [77_220, 78_000, 2, 0]);
+  // 2 割の特例でも、食料品の分は全額を控除する: 468,000 − 156,000 − 249,600 = 62,400 → 国 62,400 と地方 17,600
+  assert.equal(twentyPercent(a, '4-3'), 80_000);
+});
+
+test('帳簿から集める: 1% は 2027 年 4 月 1 日からの日付だけ。変わった後の 8% は止めずに件数を示し、様式は期間の終わりで選ぶ', () => {
+  const accounts = [{ id: 'sales', name: '売上高', section: 'sales', role: null, tax: 'food', variable: false, active: true, sort: 1 }, { id: 'purchase', name: '仕入高', section: 'cogs', role: null, tax: 'food', variable: true, active: true, sort: 2 }] as never;
+  const line = (date: string, kind: 'sales' | 'purchase', rate: number, amount: number) => ({ date, party: '', lines: [{ side: kind === 'sales' ? 'credit' : 'debit', accountId: kind === 'sales' ? 'sales' : 'purchase', amount, tax: { kind, rate, deduct: kind === 'sales' ? 0 : 100, verified: true }, taxAmount: 0 }] }) as never;
+  const at = (from: string, to: string, entries: never[], taxRule: 'general' | 'simple' = 'general') => consumptionFromBooks({ from, to, months: 12, entries, accounts, settings: { taxpayer: 'taxable', taxRule }, answers: { simpleRate: 80, simpleKinds: {}, interimConsumption: null }, baseSales: null });
+  const entries = [line('2027-03-31', 'sales', 8, 1_080_000), line('2027-04-01', 'sales', 1, 1_010_000), line('2027-04-02', 'sales', 8, 108_000), line('2027-04-03', 'purchase', 1, 505_000), line('2027-04-04', 'purchase', 8, 5_400)];
+  const b = at('2026-05', '2027-04', entries);
+  assert.deepEqual([b.form, b.input.food, b.input.sales, b.input.purchases], ['', true, p(1_188_000, 0, 1_010_000), p(5_400, 0, 505_000)]);
+  assert.match(b.notes.join(), /8% のままの売上 1 件（税込 108,000 円）と仕入れ 1 件（税込 5,400 円）/);
+  assert.doesNotMatch(at('2026-05', '2027-04', entries, 'simple').notes.join(), /仕入れ/);
+  const before = at('2026-04', '2027-03', [line('2027-03-31', 'sales', 1, 101_000)]);
+  assert.deepEqual([before.input.food, /1%/.test(before.form)], [false, true], '4 月より前の 1% は、直すまで止める');
+  assert.match(at('2028-05', '2029-04', []).form, /2029 年 4 月/);
+  assert.equal(at('2028-04', '2029-03', []).form, '');
+});
+
 test('中間に納めた額は、国と地方に分ける。期限は休みの日なら次の日に延びる', () => {
   assert.deepEqual([splitInterim(0), splitInterim(641_000), splitInterim(641_000, 141_000), splitInterim(641_050), splitInterim(100, 200)], [{ national: 0, local: 0 }, { national: 500_000, local: 141_000 }, { national: 500_000, local: 141_000 }, null, null]);
   assert.deepEqual([returnDue('2026-03', false), returnDue('2025-12', false), returnDue('2026-10', false), returnDue('2026-03', true)], ['2026-06-01', '2026-03-02', '2027-01-04', '2026-06-30']);
@@ -84,12 +145,14 @@ const TO = '2026-03';
 const ok = <T extends object>(v: T | { error: string }): T => { assert.ok(!('error' in v), JSON.stringify(v)); return v as T; };
 
 /** 2025 年 4 月からの 1 年の帳簿を持つ会社。 */
-async function company(o: { settings?: object; store?: AccountingStore; tenant?: string; now?: string } = {}) {
+async function company(o: { settings?: object; store?: AccountingStore; tenant?: string; now?: string; /** 帳簿の年度を、この年数だけ後にずらす */ later?: number } = {}) {
+  const on = (d: string) => `${Number(d.slice(0, 4)) + (o.later ?? 0)}${d.slice(4)}`;
+  const to = on(TO);
   const store = o.store ?? new MemoryAccountingStore();
   const t = o.tenant ?? 't1';
   const settings = {
     ...DEFAULT_TENANT_SETTINGS, company: { ...DEFAULT_TENANT_SETTINGS.company, legalName: '株式会社青葉商店', fiscalYearStartMonth: 4, invoiceRegistrationNumber: 'T1234567890123' },
-    accounting: { ...DEFAULT_TENANT_SETTINGS.accounting, enabled: true, officerUserIds: ['acc'], viewerUserIds: ['ceo'], startMonth: '2025-04', taxpayer: 'taxable' as const, taxRule: 'general' as const, taxMethod: 'excluded' as const, ...o.settings },
+    accounting: { ...DEFAULT_TENANT_SETTINGS.accounting, enabled: true, officerUserIds: ['acc'], viewerUserIds: ['ceo'], startMonth: on('2025-04'), taxpayer: 'taxable' as const, taxRule: 'general' as const, taxMethod: 'excluded' as const, ...o.settings },
   };
   const users = ['acc', 'ceo'].map((id) => ({ id, displayName: id, roles: ['member'], status: 'active' }));
   const sent: string[] = [];
@@ -104,7 +167,7 @@ async function company(o: { settings?: object; store?: AccountingStore; tenant?:
     llmFor: async () => { throw new Error('申告に AI は使わない'); },
   });
   const me = { tenantId: t, userId: 'acc' };
-  const add = async (date: string, accountId: string, amount: number, over: object = {}) => ok(await service.addEntry(me, { date, direction: 'out', accountId, amount, tax: 'standard', ...over })).entry;
+  const add = async (date: string, accountId: string, amount: number, over: object = {}) => ok(await service.addEntry(me, { date: on(date), direction: 'out', accountId, amount, tax: 'standard', ...over })).entry;
   await add('2025-05-10', 'sales', 11_000_000, { direction: 'in' });
   await add('2025-06-10', 'sales', 2_160_000, { direction: 'in', tax: 'food' });
   await add('2025-07-10', 'sales', 300_000, { direction: 'in', tax: 'export' });
@@ -113,9 +176,9 @@ async function company(o: { settings?: object; store?: AccountingStore; tenant?:
   await add('2025-10-10', 'supplies', 110_000, { qualified: false, party: '登録の無い店' });
   await add('2025-11-10', 'fee', 22_000);
   const finish = async () => {
-    for (let m = '2025-04'; m <= TO; m = bkShiftMonth(m, 1)) assert.ok(await store.closeMonth(t, { month: m, status: 'closed', closedBy: 'acc', closedAt: '2026-05-01T00:00:00Z' }, await store.fingerprint(t, m)));
-    for (const k of ['assets', 'inventory', 'accruals', 'prepaids', 'bad-debts', 'officer', 'entertainment'] as const) ok(await service.closing.act(me, TO, k, 'none'));
-    ok(await service.closing.act(me, TO, 'consumption', 'post'));
+    for (let m = on('2025-04'); m <= to; m = bkShiftMonth(m, 1)) assert.ok(await store.closeMonth(t, { month: m, status: 'closed', closedBy: 'acc', closedAt: '2026-05-01T00:00:00Z' }, await store.fingerprint(t, m)));
+    for (const k of ['assets', 'inventory', 'accruals', 'prepaids', 'bad-debts', 'officer', 'entertainment'] as const) ok(await service.closing.act(me, to, k, 'none'));
+    ok(await service.closing.act(me, to, 'consumption', 'post'));
   };
   return { service, store, me, add, finish, sent, audits, clock };
 }
@@ -157,6 +220,22 @@ test('申告: 帳簿から集めた額で申告書を作り、残りを終える
   await c.add('2026-03-30', 'sales', 110_000, { direction: 'in' });
   assert.equal(ok(await r.view(c.me)).return.changed, true, '出した後に数字が変わったら知らせる');
   assert.ok(!JSON.stringify(c.audits).includes('1234567890123456'), '操作の記録に、会社の番号を残さない');
+});
+
+test('申告: 2027 年 4 月からの年度は、新しい様式で計算して控えを作る。e-Tax のファイルは、受付が始まるまで作らない', async () => {
+  const c = await company({ later: 2, now: '2028-05-04T01:00:00Z' });
+  const to = '2028-03';
+  ok(await c.service.returns.saveFiler(c.me, FILER));
+  ok(await c.service.returns.answer(c.me, to, { baseSales: 20_000_000, checked: true }));
+  await c.finish();
+  const v = ok(await c.service.returns.view(c.me)).return;
+  // 国: 780,000 + 食料品 2,138,000×0.78% = 16,676。控除: 313,560 + 登録の無い 110,000×7.8/110×70% = 5,460 → 477,656。地方 134,707
+  assert.deepEqual([v.to, v.stop, v.todo, v.total], [to, '', [], { national: 477_600, local: 134_700, sum: 612_300 }]);
+  assert.equal(ok(await c.service.closing.view(c.me)).closing.consumption.due, 612_300, '決算の計上も同じ額');
+  assert.match(v.noFile, /5 月 24 日/);
+  const no = await c.service.returns.download(c.me, to, 'xtx');
+  assert.ok('error' in no && no.error === v.noFile);
+  assert.equal(new TextDecoder().decode(ok(await c.service.returns.download(c.me, to, 'pdf')).bytes.slice(0, 5)), '%PDF-');
 });
 
 test('申告: 対応していない形では、額を出さずにわけを言う', async () => {

@@ -6,7 +6,7 @@
  * - 減価償却などの決算の処理は、決算の画面と同じ計算（`closing-service.ts`）。税額は `tax-estimate.ts`。**すべての月を締めて決算を入れれば、決算の税額と 1 円まで同じになる**
  */
 
-import { bkActsAs, bkIs, bkIsBalance, bkIsDebit, bkNamed, bkShiftMonth, type BkAccount, type BkClosingKind, type BkOutlookTotals, type BkPlan, type BkRange, type BkTaxEstimate } from '@m2office/shared';
+import { bkActsAs, bkIs, bkIsBalance, bkIsDebit, bkNamed, bkShiftMonth, taxRateOn, type BkAccount, type BkClosingKind, type BkOutlookTotals, type BkPlan, type BkRange, type BkTaxEstimate } from '@m2office/shared';
 import { bookLines, costShape, isExcluded, monthsBetween, resultByAccount, trialBalance } from './calc.js';
 import type { ClosingBuilt } from './closing-service.js';
 import { entertainmentOver, estimateTax, officerExcess } from './tax-estimate.js';
@@ -35,6 +35,8 @@ export interface Scene {
   /** 預かる消費税と、払う消費税 */
   received: number;
   paid: number;
+  /** 預かる消費税のうち、食料品 1% の分（簡易課税では、全額が控除される。第58.30.4節） */
+  food: number;
   /** 賃上げの控除を使うか */
   wageCredit: boolean;
   /** 設備の税額控除の額（法人税額の 20% の上限の前） */
@@ -55,6 +57,8 @@ export interface Projection {
   welfareRate: number;
   variableRate: number;
   entertainment: number;
+  /** 来年度に同じ売上と仕入があるときの、預かる消費税と払う消費税の増減と、食料品 1% の分（食料品の税率が変わる年度だけ動く） */
+  nextTax: { received: number; paid: number; food: number };
   evaluate: (s: Scene) => Outcome;
   notes: string[];
 }
@@ -154,10 +158,42 @@ export function project(b: ClosingBuilt, closedTo: string, plans: BkPlan[], cash
   const paidRate = costSum > 0 ? taxOf(base, 'taxPaid', true) / costSum : 0;
   const leftCost = sum(leftSales.map((s) => s * variableRate)) + left.length * -sum(fixedRows.filter((x) => isCost(x.a)).map((x) => x.n));
   const buying = plan('cost') + plan('asset');
-  const leftReceived = Math.round((sum(leftSales) + planSales) * receivedRate);
-  const leftPaid = Math.round((leftCost + planSales * variableRate) * paidRate + (excluded ? buying * 0.1 : (buying * 10) / 110));
+  // 食料品の税率が変わる月をまたぐときは、食料品の分だけを、その月の税率に直す。その月の食料品の税率と同じ 8% か 1% の行を、食料品とみなす（変わった後も 8% のままの新聞などは直さない）
+  const foodRate = (m: string) => taxRateOn('food', `${m}-01`, c.table);
+  /** 食料品の売上と仕入れの、税率 1% あたりの消費税。 */
+  const foodUnit = (months: string[], k: 'received' | 'paid', only: boolean) => sum(ledger.totals.filter((t) => !t.adjusting && months.includes(t.month) && (!only || result.has(t.accountId))).map((t) => {
+    const r = foodRate(t.month);
+    if (r !== 8 && r !== 1) return 0;
+    const n = t.low[`${k}${r}`];
+    return ((t.side === 'credit') === (k === 'received') ? n : -n) / r;
+  }));
+  /** 見積もりの元の月の、食料品の消費税（元の月の税率のまま）。 */
+  const foodTax = (k: 'received' | 'paid') => sum(base.map((m) => foodUnit([m], k, true) * foodRate(m)));
+  /** 残りの月 `m` に、元の月と同じ割合で売り買いしたときの、食料品の消費税の差。 */
+  const shift = (m: string, k: 'received' | 'paid', amount: number, total: number) => (total > 0 ? (amount / total) * (foodUnit(base, k, true) * foodRate(m) - foodTax(k)) : 0);
+  const monthSales = left.map((m, i) => leftSales[i]! + sum(plans.filter((p) => p.kind === 'sales' && m >= p.from && m <= p.to).map((p) => p.amount)));
+  const monthFixed = -sum(fixedRows.filter((x) => isCost(x.a)).map((x) => x.n));
+  const movedReceived = Math.round(sum(left.map((m, i) => shift(m, 'received', monthSales[i]!, salesSum))));
+  const movedPaid = Math.round(sum(left.map((m, i) => shift(m, 'paid', monthSales[i]! * variableRate + monthFixed, costSum))));
+  const leftReceived = Math.round((sum(leftSales) + planSales) * receivedRate) + movedReceived;
+  const leftPaid = Math.round((leftCost + planSales * variableRate) * paidRate + (excluded ? buying * 0.1 : (buying * 10) / 110)) + movedPaid;
   const received = taxOf(closed, 'taxReceived', false) + leftReceived;
   const paid = taxOf(closed, 'taxPaid', false) + leftPaid;
+  // 税込で記帳する会社では、消費税が変わった分だけ、売上と費用の額も変わる
+  const repriced = excluded ? 0 : movedReceived - movedPaid;
+  const leftUnit = left.map((_, i) => (salesSum > 0 ? (monthSales[i]! / salesSum) * foodUnit(base, 'received', true) : 0));
+  const leftUnitPaid = left.map((_, i) => (costSum > 0 ? ((monthSales[i]! * variableRate + monthFixed) / costSum) * foodUnit(base, 'paid', true) : 0));
+  const at1 = (months: string[], units: number[]) => sum(months.map((m, i) => (foodRate(m) === 1 ? units[i]! : 0)));
+  const units = { received: closed.map((m) => foodUnit([m], 'received', false)), paid: closed.map((m) => foodUnit([m], 'paid', false)) };
+  const food = Math.round(at1(closed, units.received) + at1(left, leftUnit));
+  if (movedReceived !== 0 || movedPaid !== 0) notes.push('税率の変わる月からは、食料品の消費税を新しい税率で見積もりました。前の税率の売上と仕入れを、食料品とみなしています');
+  const nextTax = ((): Projection['nextTax'] => {
+    const rates = Array.from({ length: 12 }, (_, i) => foodRate(bkShiftMonth(view.to, i + 1)));
+    const mean = sum(rates) / 12;
+    const now = (k: 'received' | 'paid', rest: number[]) => ({ unit: sum(units[k]) + sum(rest), tax: sum(closed.map((m, i) => units[k][i]! * foodRate(m))) + sum(left.map((m, i) => rest[i]! * foodRate(m))) });
+    const [r, q] = [now('received', leftUnit), now('paid', leftUnitPaid)];
+    return { received: Math.round(r.unit * mean - r.tax), paid: Math.round(q.unit * mean - q.tax), food: Math.round((r.unit * rates.filter((x) => x === 1).length) / 12) };
+  })();
 
   // ---- 手元のお金 ----
   const trial = trialBalance(ledger, b.began, closedTo < view.to ? closedTo : view.to, false);
@@ -166,7 +202,7 @@ export function project(b: ClosingBuilt, closedTo: string, plans: BkPlan[], cash
   const repaid = usual(last3.map((m) => sum(ledger.totals.filter((t) => t.month === m && loans.includes(t.accountId) && t.side === 'debit').map((t) => t.amount))));
   if (left.length > 0 && repaid > 0) notes.push(`借入の元金の返済は、毎月 ${repaid.toLocaleString('ja-JP')} 円を見込んでいます`);
   const owed = balance((n) => /未払法人税|未払消費税/.test(n));
-  const cash = balance((_, id) => cashIds.has(id)) - owed + rest - plan('asset') - repaid * left.length + (excluded ? leftReceived - leftPaid : 0);
+  const cash = balance((_, id) => cashIds.has(id)) - owed + rest + repriced - plan('asset') - repaid * left.length + (excluded ? leftReceived - leftPaid : 0);
   if (left.length > 0) notes.push('手元のお金は、売掛金と買掛金の残りがいまと同じとして計算しています');
 
   // ---- 賃上げ・交際費・役員の報酬 ----
@@ -186,7 +222,7 @@ export function project(b: ClosingBuilt, closedTo: string, plans: BkPlan[], cash
   const step = view.steps.find((x) => x.kind === 'consumption')!;
 
   const evaluate = (s: Scene): Outcome => {
-    const raw = !taxable || (settings.taxRule === 'simple' && simple === null) ? null : settings.taxRule === 'simple' ? Math.floor((s.received * (100 - simple!)) / 100) : s.received - s.paid;
+    const raw = !taxable || (settings.taxRule === 'simple' && simple === null) ? null : settings.taxRule === 'simple' ? Math.floor(((s.received - s.food) * (100 - simple!)) / 100) : s.received - s.paid;
     // すべて締めてあれば、決算と同じ額（申告書の計算）を使う。特例で動いた分だけを足す
     const exact = left.length === 0 && !step.stop && raw !== null;
     const atScene = exact && settings.taxRule !== 'simple' ? view.consumption.due - (s.paid - paid) : exact ? view.consumption.due : raw;
@@ -217,8 +253,8 @@ export function project(b: ClosingBuilt, closedTo: string, plans: BkPlan[], cash
   const pretaxSpread = Math.round(Math.sqrt((salesSpread * (1 - variableRate)) ** 2 + drift ** 2));
   if (left.length > 0) notes.push(`低めと高めの幅は、締めた ${compare.length} か月の、月ごとのぶれから決めました`);
   return {
-    scene: { pretax: actual + adjusted + undone + rest, wages, cash, received, paid, wageCredit: told.use, equipment: 0 },
-    sales: sum(closed.map(salesOf)) + sum(leftSales) + planSales, spread: { sales: salesSpread, pretax: pretaxSpread, consumption: Math.round(salesSpread * receivedRate * (simple === null ? 1 - variableRate : (100 - simple) / 100)) },
+    scene: { pretax: actual + adjusted + undone + rest + repriced, wages, cash, received, paid, food, wageCredit: told.use, equipment: 0 },
+    sales: sum(closed.map(salesOf)) + sum(leftSales) + planSales + (excluded ? 0 : movedReceived), nextTax, spread: { sales: salesSpread, pretax: pretaxSpread, consumption: Math.round(salesSpread * (simple === null ? receivedRate * (1 - variableRate) : received > 0 ? (receivedRate * (received - food)) / received : receivedRate)) },
     left, closed, welfareRate, variableRate, entertainment, evaluate, notes,
   };
 }

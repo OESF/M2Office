@@ -209,8 +209,10 @@ export function compareMeasures(b: ClosingBuilt, p: Projection, saved: BkOutlook
     const simple = c.settings.taxRule === 'simple';
     const rate = facts.simpleRate ?? view.answers.simpleRate;
     const round = (n: number) => (n > 0 ? Math.floor(n / 100) * 100 : n);
-    const normal = round(base.received - base.paid);
-    const eased = rate === null ? null : round(Math.floor((base.received * (100 - rate)) / 100));
+    // 来年度は、食料品の税率が今年と違うことがある。簡易課税では、1% の分は全額が控除される（第58.30.4節）
+    const next = p.nextTax;
+    const normal = round(base.received + next.received - base.paid - next.paid);
+    const eased = rate === null ? null : round(Math.floor(((base.received + next.received - next.food) * (100 - rate)) / 100));
     const diff = eased === null ? null : simple ? normal - eased : eased - normal;
     const big = facts.bigPurchase === true;
     add('consumption', {
