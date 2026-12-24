@@ -9,12 +9,14 @@ import type { BkDeadlineKind } from '@m2office/shared';
 import { RULE_QUOTES } from './small-taxes.js';
 
 const NTA = 'https://www.nta.go.jp/taxes/';
+/** 国税庁「飲食料品に係る 2 年間の消費税率引下げに関するＱ＆Ａ」 */
+const FOOD_QA = 'https://www.nta.go.jp/taxes/shiraberu/zeimokubetsu/shohi/keigenzeiritsu/zeiritsuhikisage.htm';
 
 /** 法人税の中間申告: 前の年度の法人税額を 6 か月分にならした額が、これを超えると要る（法人税法 71 条）。 */
 export const CORPORATE_INTERIM = { months: 6, line: 100_000, /** 防衛特別法人税の中間申告が始まる年度 */ defenseFrom: '2027-04', checkedOn: '2026-12-20' } as const;
 
 /** 消費税の中間申告: 前の年度の国の消費税額（年の額にならしたもの）がこれを超えたときの、1 年の回数（No.6609）。多い順。 */
-export const CONSUMPTION_INTERIM = { steps: [[48_000_000, 11], [4_000_000, 3], [480_000, 1]], /** 食料品の税率が変わる期間の年度には、計算の特例がある */ foodFrom: '2027-04', foodTo: '2029-03', checkedOn: '2026-12-20' } as const;
+export const CONSUMPTION_INTERIM = { steps: [[48_000_000, 11], [4_000_000, 3], [480_000, 1]], checkedOn: '2026-12-20' } as const;
 
 /**
  * 個人事業主の所得税の期限（2026-12-24 に、国税庁タックスアンサー No.2024・No.2040・No.2070・No.2072・No.2075・No.2090・No.6609 で確かめた）。
@@ -28,6 +30,12 @@ export const SOLE_DEADLINES = { returnOn: '03-15', noticeOn: '03-15', newFrom: '
  * **変えるときは、データベースの関数 `m2o_income_kept_until`（移行 283）も同じに変える**
  */
 export const INCOME_KEEP = { years: 7, lastOn: '03-31', noticeDays: 30, checkedOn: '2026-12-24' } as const;
+
+/**
+ * 食料品の消費税が 1% になる間の特例（令和 8 年法律第 102 号 第 3 条・第 5 条。国税庁の Q&A 問 3-2・3-5・3-8 で確かめた）。
+ * `from` は 1% になる月で、この月を含む年度だけ、年度の終わりの日までの届出で初めから計算のしかたを変えられる。`back` は 8% に戻る月
+ */
+export const FOOD_CUT = { from: '2027-04', back: '2029-04', word: '飲食料品特例', checkedOn: '2026-12-24' } as const;
 
 /** 償却資産の免税点（地方税法 351 条）。年度（申告する年）で変わる。 */
 export const PROPERTY_FREE = { before: 1_500_000, after: 1_800_000, from: 2027, checkedOn: '2026-12-20' } as const;
@@ -46,6 +54,8 @@ export const DEADLINE_RULES: Record<BkDeadlineKind, { duty: boolean; rolls: bool
   property: { duty: true, rolls: true, managers: false, miss: '市区町村が調べて、前の年の分までさかのぼって課税することがあります', late: '早めに出してください。遅れても受け付けられます', where: '資産のある市区町村（東京 23 区は都税事務所）か、eLTAX', url: 'https://www.soumu.go.jp/main_sosiki/jichi_zeisei/czaisei/czaisei_seido/149767_08.html' },
   simple: { duty: false, rolls: false, managers: true, miss: '来年度は、原則の計算のままです', late: '', where: 'e-Tax か、税務署', url: RULE_QUOTES.simple.url },
   'simple-off': { duty: false, rolls: false, managers: true, miss: '来年度も、簡易課税のままです。大きな買い物をしても、払った消費税を引けません', late: '', where: 'e-Tax か、税務署', url: RULE_QUOTES.simpleOff.url },
+  'food-general': { duty: false, rolls: false, managers: true, miss: 'この年度は、簡易課税のままです。払った消費税のほうが多くても、戻りません', late: '', where: 'e-Tax か、税務署', url: FOOD_QA },
+  'food-taxable': { duty: false, rolls: false, managers: true, miss: 'この年度は、免税のままです', late: '', where: 'e-Tax か、税務署', url: FOOD_QA },
   bonus: { duty: false, rolls: false, managers: true, miss: 'その賞与は、費用になりません', late: '', where: 'e-Tax か、税務署', url: RULE_QUOTES.bonusNotice.url },
   blue: { duty: false, rolls: false, managers: false, miss: '来年度も白色申告のままで、赤字の繰り越しや少額の特例を使えません', late: '', where: 'e-Tax か、税務署', url: RULE_QUOTES.blue.url },
   extend: { duty: false, rolls: false, managers: false, miss: 'この年度の申告の期限は延びません', late: '', where: 'e-Tax か、税務署。都道府県にも出します', url: RULE_QUOTES.extend.url },

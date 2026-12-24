@@ -83,6 +83,7 @@ function Item({ i, can, busy, mark, onTab, prior }: { /** 前の年度の税額�
           {i.notes.length > 0 && <ul className="bk-checks small">{i.notes.map((n) => <li key={n}>{n}</li>)}</ul>}
           {i.url && <p className="small"><a href={i.url} target="_blank" rel="noreferrer">国などの案内のページ</a></p>}
           {can && i.prior && prior}
+          {can && i.kept && !ended && <div className="exp-grid"><YenInput label="前の年度の、8% のままの仕入れ（新聞の定期購読など。税込）" value={i.kept.value ?? i.kept.found} onSave={(value) => mark('kept', { value })} /></div>}
           {can && i.meeting && !ended && <div className="exp-grid"><Day label="賞与を決めた（決める）株主総会の日" value={i.meeting.value} onChange={(d) => mark('meeting', { on: d || null })} /></div>}
           {can && i.marks && (ended
             ? <div className="row"><button className="btn ghost small" disabled={busy} onClick={() => mark('undo')}>取り消す</button></div>

@@ -207,7 +207,7 @@ test('比べ: 消費税の計算方法は、前の年度の課税売上高が 5,
 });
 
 /** 食料品の店の 2 年分の帳簿。税抜の額が毎月同じで、2027 年 4 月から税率だけが 1% になる。`closed` か月を締める。 */
-async function foodShop(closed: number, o: { rule: 'general' | 'simple'; method: 'excluded' | 'included' }) {
+async function foodShop(closed: number, o: { rule: 'general' | 'simple'; method: 'excluded' | 'included'; /** 10% の売上が無く、10% の経費が多い店 */ foodOnly?: boolean }) {
   const c = await company({ opening: { 'corporate-tax-payable': 0, retained: 4_000_000 }, sales: 1 });
   Object.assign(c.settings.accounting, { taxpayer: 'taxable', taxRule: o.rule, taxMethod: o.method });
   c.clock.now = '2027-10-20T01:00:00Z';
@@ -216,15 +216,15 @@ async function foodShop(closed: number, o: { rule: 'general' | 'simple'; method:
     const food = m >= '2027-04' ? 1.01 : 1.08;
     // 1 円だけの初めの売上（`company`）があるので、割合はごくわずかにずれる
     await c.add(`${m}-10`, 'sales', Math.round(2_000_000 * food), { direction: 'in', tax: 'food' });
-    await c.add(`${m}-11`, 'sales', 1_100_000, { direction: 'in', tax: 'standard' });
+    if (!o.foodOnly) await c.add(`${m}-11`, 'sales', 1_100_000, { direction: 'in', tax: 'standard' });
     await c.add(`${m}-12`, 'purchase', Math.round(1_000_000 * food), { tax: 'food', qualified: true });
-    await c.add(`${m}-25`, 'rent', 330_000, { tax: 'standard', qualified: true });
+    await c.add(`${m}-25`, 'rent', o.foodOnly ? 880_000 : 330_000, { tax: 'standard', qualified: true });
   }
   for (let n = 0; n < 12 + closed; n += 1) { const m = bkShiftMonth('2025-10', n); assert.ok(await c.store.closeMonth('t1', { month: m, status: 'closed', closedBy: 'acc', closedAt: '2026-11-01T00:00:00Z' }, await c.store.fingerprint('t1', m))); }
   if (closed < 12) c.clock.now = '2027-09-05T01:00:00Z';
   if (o.rule === 'simple') ok(await c.service.closing.answer(c.me, '2027-09', { simpleRate: 80 }));
   const v = ok(await c.service.outlook.save(c.me, '2027-09', { facts: { simpleRate: 80, bigPurchase: false } })).outlook;
-  return { v, closing: ok(await c.service.closing.view(c.me, '2027-09')).closing };
+  return { c, v, closing: ok(await c.service.closing.view(c.me, '2027-09')).closing };
 }
 
 test('見込み: 食料品の税率が年度の途中で 1% になっても、残りの月の消費税・利益・手元のお金が、締めた後の額とほぼ同じになる', async () => {
@@ -244,6 +244,22 @@ test('見込み: 食料品の税率が年度の途中で 1% になっても、�
     const [normal, eased] = [...how.matchAll(/([\d,]+) 円/g)].map((y) => Number(y[1]!.replaceAll(',', '')));
     near(normal!, 960_000, `${name} の来年度の原則`);
     near(eased!, 240_000, `${name} の来年度の簡易`);
+  }
+});
+
+test('比べ: 簡易課税をやめる食料品の特例は、この年度の消費税で比べる。原則のほうが少ないときだけ勧める', async () => {
+  const of = (v: BkOutlookView) => v.measures.find((m) => m.id === 'foodRule');
+  assert.equal(of((await foodShop(5, { rule: 'general', method: 'excluded' })).v), undefined, '原則の会社には出ない');
+  assert.equal(of((await foodShop(5, { rule: 'simple', method: 'excluded' })).v)!.state, 'no', '10% の売上が多い店は、簡易課税のほうが少ない');
+  for (const method of ['excluded', 'included'] as const) {
+    const { c, v } = await foodShop(5, { rule: 'simple', method, foodOnly: true });
+    const m = of(v)!;
+    assert.deepEqual([m.state, m.kind, m.until], ['ok', 'cut', '2027-09-30'], method);
+    // 簡易: 1,200 万×8%×20% = 19 万 2 千。原則: 96 万 + 12 万 − 48 万 − 6 万 − 96 万 = −42 万
+    assert.match(m.how[0]!, /簡易課税で 19[12],\d{3} 円、原則の計算で 4[12]\d,\d{3} 円戻る/);
+    assert.ok(m.tax! < 0 && m.cash === -m.tax!, `${method}: ${m.tax} と ${m.cash}`);
+    const chosen = ok(await c.service.outlook.save(c.me, '2027-09', { chosen: [{ id: 'foodRule', amount: null, done: false }] })).outlook;
+    assert.ok(Math.abs(chosen.chosen!.consumption!.mid + 420_000) < 1_000, `${method}: ${chosen.chosen!.consumption!.mid}`);
   }
 });
 

@@ -72,7 +72,7 @@ test('帳簿の期限: 個人では法人だけのものを出さず、「年」
   const f: DeadlineFacts = {
     today: '2027-02-01', startMonth: 1, sole: true, firstYear: false, settings: { taxpayer: 'taxable', taxRule: 'general' }, returns: [{ kind: 'consumption-return', to: '2026-12', due: '2027-03-31', filed: null }],
     prior: { to: '2026-12', months: 12, corporate: { value: null, source: '' }, consumption: { value: 1_000_000, source: 'books' } }, consumptionExtended: false, property: { 2028: { count: 1, cost: 300_000, names: ['机'] } }, propertyGap: false,
-    officerPay: false, blue: false, better: null, measures: [], saved: new Map([['simple:2027-12', { ...NO_DEADLINE, watch: { tax: null } }]]),
+    officerPay: false, blue: false, better: null, food: null, foodInterim: null, measures: [], saved: new Map([['simple:2027-12', { ...NO_DEADLINE, watch: { tax: null } }]]),
   };
   const items = buildDeadlines(f).map((r) => r.item);
   assert.deepEqual(items.map((i) => [i.kind, i.date]), [['consumption-return', '2027-03-31'], ['consumption-interim', '2027-08-31'], ['simple', '2027-12-31'], ['property', '2028-01-31']]);

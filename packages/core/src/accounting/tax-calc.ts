@@ -10,7 +10,8 @@ import {
   type BkAsset, type BkAssetKind, type BkDepMethod, type BkMeasure, type BkMeasureId, type BkTaxAsk, type BkTaxCase, type BkTaxHelp, type BkTaxOption, type BkTaxTopic, type BkWatchKind,
 } from '@m2office/shared';
 import { assetOptions, assetYear, statutoryMethod } from './assets.js';
-import { bonusDue, eveOfNextYear } from './deadlines.js';
+import { FOOD_OFF_NEXT, bonusDue, eveOfNextYear, isFoodYear } from './deadlines.js';
+import { FOOD_CUT } from './law/deadlines.js';
 import { PLANNED_CHANGES } from './law/measures.js';
 import { DINING_PER_PERSON, REPAIR, RULE_QUOTES, STAMP, STAMP_CUT, WITHHOLDING, stampOf, type RuleQuote } from './law/small-taxes.js';
 import { nextOpenDay } from './returns/books.js';
@@ -354,7 +355,7 @@ function filingCalc(v: TaxValues, c: TaxCompany): TaxCalc {
   const weekend = '期限の日が土日や祝日でも、翌日には延びない届出です。早めに出してください';
   switch (kind) {
     case 'simple': return of(`来年度（${day(start)}から）簡易課税にするなら、${day(eve)}までに届け出ます。`, 'simple', '届出の期限', eve, '過ぎると、来年度は本則課税のままです', ['2 つ前の年度の課税売上高が 5,000 万円以下の会社だけです。選ぶと、ふつう 2 年は続けます', weekend]);
-    case 'simple-off': return of(`来年度（${day(start)}から）簡易課税をやめるなら、${day(eve)}までに届け出ます。`, 'simpleOff', '届出の期限', eve, '過ぎると、来年度も簡易課税のままです。大きな買い物をしても、払った消費税を引けません', ['選んでから 2 年は、やめられません', weekend]);
+    case 'simple-off': return of(`来年度（${day(start)}から）簡易課税をやめるなら、${day(eve)}までに届け出ます。`, 'simpleOff', '届出の期限', eve, '過ぎると、来年度も簡易課税のままです。大きな買い物をしても、払った消費税を引けません', ['選んでから 2 年は、やめられません', ...(isFoodYear(bkShiftMonth(to, 12)) ? [FOOD_OFF_NEXT] : isFoodYear(to) ? [`食料品を売る会社は、今年度（${day(`${bkShiftMonth(to, -11)}-01`)}から）の分も、${day(eve)}までに届け出ればやめられます。2 年たっていなくても出せます（「参考事項」に「${FOOD_CUT.word}」と書きます）`] : []), weekend]);
     case 'blue': return of(`来年度（${day(start)}から）青色申告にするなら、${day(eve)}までに申請します。`, 'blue', '申請の期限', eve, '過ぎると、来年度は白色申告です。赤字の繰り越しや少額の特例などを使えません', ['設立した年度は、設立の日から 3 か月を過ぎた日と、年度の終わりの日の、早いほうの前の日までです']);
     case 'extend': return of(`申告の期限を 1 か月延ばすなら、その年度の終わりの ${day(eve)}までに申請します。`, 'extend', '申請の期限', eve, '過ぎると、今年度の申告の期限は延びません', ['定款で、株主総会を年度の終わりから 3 か月以内に開くとしている会社などが対象です。納付の期限は延びません']);
     case 'half': return of('源泉所得税を半年ごとに納める申請に、期限はありません。出した次の月に引いた分から、まとめて納められます。', 'half', '', '', '給与を払う人がいつも 10 人未満の会社だけです', ['出した月に引いた分は、ふだんどおり翌月 10 日までに納めます']);

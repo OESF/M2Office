@@ -12,7 +12,8 @@ import {
 } from '@m2office/shared';
 import type { Logger } from '../log/logger.js';
 import type { AccountingClosing, ClosingBooks } from './closing-service.js';
-import { NO_DEADLINE, PRIOR_SOURCES, bonusDue, buildDeadlines, markOf, noticeOf, soleWords, sortDeadlines, stageOf, type DeadlineFacts, type DeadlineNotice, type DeadlineRow, type PriorTax } from './deadlines.js';
+import { FOOD_CUT } from './law/deadlines.js';
+import { NO_DEADLINE, PRIOR_SOURCES, bonusDue, buildDeadlines, isFoodYear, markOf, noticeOf, soleWords, sortDeadlines, stageOf, type DeadlineFacts, type DeadlineNotice, type DeadlineRow, type PriorTax } from './deadlines.js';
 import type { AccountingOutlook } from './outlook-service.js';
 import type { OwnerDeadlines } from './owner-deadline-service.js';
 import { isDay, obj } from './returns/common.js';
@@ -96,6 +97,14 @@ export class AccountingDeadlines {
       if (to === year.to) consumptionExtended = ct.extended;
     }
 
+    // 食料品が 1% になるときの特例（第58.30.6節・第58.30.7節）。使えることのある会社だけ計算する
+    const taxable = settings.taxpayer === 'taxable';
+    const keptBy = saved.get(`prior:${before}`)?.kept ?? null;
+    const [food, foodInterim] = await Promise.all([
+      taxable && isFoodYear(year.to) && settings.taxRule === 'simple' ? this.deps.returns.foodRules(c, year.to) : null,
+      taxable && books && year.to >= FOOD_CUT.from && bkShiftMonth(before, -11) < FOOD_CUT.from ? this.deps.returns.foodInterim(c, before, keptBy) : null,
+    ]);
+
     const measure = outlook.find((m) => m.id === 'consumption');
     const { blue } = b.answered.answers;
     const thisYear = Number(today.slice(0, 4));
@@ -105,7 +114,8 @@ export class AccountingDeadlines {
       property: Object.fromEntries([thisYear, thisYear + 1].map((y) => { const own = assets.filter((a) => isPropertyTaxed(a, y)); return [y, { count: own.length, cost: own.reduce((n, a) => n + a.cost, 0), names: own.map((a) => `${a.name}（${yen(a.cost)}）`) }]; })),
       propertyGap: b.view.assetGaps.some((g) => g.books > g.register), officerPay: !sole && b.view.officer.months.some((m) => m.amount > 0), blue,
       better: measure && !measure.done && measure.state !== 'no' && (measure.state === 'ok' || measure.chosen) && measure.tax !== null && measure.tax < 0 ? { kind: settings.taxRule === 'simple' ? 'simple-off' : 'simple', tax: measure.tax } : null,
-      measures: outlook.filter((m) => m.id !== 'consumption' && m.chosen && !m.done && m.state !== 'no').map((m) => ({ id: m.id, title: m.title, until: m.until, untilText: m.untilText, filing: m.filing })), saved,
+      food, foodInterim: foodInterim && { ...foodInterim, entered: keptBy },
+      measures: outlook.filter((m) => m.id !== 'consumption' && m.id !== 'foodRule' && m.chosen && !m.done && m.state !== 'no').map((m) => ({ id: m.id, title: m.title, until: m.until, untilText: m.untilText, filing: m.filing })), saved,
     };
     const questions = [
       ...(settings.taxpayer === null ? [`消費税を納めている${sole ? '事業者' : '会社'}か（「設定」）`] : settings.taxpayer === 'taxable' && settings.taxRule === null ? ['消費税の計算のしかた（「設定」）'] : []),
@@ -133,7 +143,7 @@ export class AccountingDeadlines {
   /**
    * 出した・今年は出さない・取り消し・総会の日・前の年度の税額を残す（経理の担当だけ）。
    *
-   * @param input.action `done`（`on` は出した日）・`skip`・`undo`・`meeting`（`on` は総会の日。空で消す）・`prior`（`key` は税の種類、`value` は前の年度の国の税額。空で消す）
+   * @param input.action `done`（`on` は出した日）・`skip`・`undo`・`meeting`（`on` は総会の日。空で消す）・`prior`（`key` は税の種類、`value` は前の年度の国の税額。空で消す）・`kept`（中間申告の特例で除く、8% のままの仕入れ。空で消す）
    */
   async mark(who: Who, input: Record<string, unknown>): Promise<Fail | { deadlines: BkDeadlineView }> {
     const key = String(input['key'] ?? '');
@@ -154,6 +164,12 @@ export class AccountingDeadlines {
       if (n !== null && (!Number.isSafeInteger(n) || n < 0 || n > BK_LIMITS.amountMax)) return { error: '税額は、0 以上の円で入れてください' };
       const row = m.facts.saved.get(`prior:${m.prior.year}`) ?? NO_DEADLINE;
       await this.deps.store.saveDeadline(c.tenantId, `prior:${m.prior.year}`, { ...row, prior: { corporate: row.prior?.corporate ?? null, consumption: row.prior?.consumption ?? null, [key]: n } }, who.userId);
+    } else if (action === 'kept') {
+      if (!m.prior || !item?.kept) return { error: 'この額は、消費税の中間申告の欄に入れてください' };
+      const raw = input['value'];
+      const n = raw === null || raw === '' || raw === undefined ? null : Number(raw);
+      if (n !== null && (!Number.isSafeInteger(n) || n < 0 || n > BK_LIMITS.amountMax)) return { error: '0 以上の円で入れてください' };
+      await this.deps.store.saveDeadline(c.tenantId, `prior:${m.prior.year}`, { ...(m.facts.saved.get(`prior:${m.prior.year}`) ?? NO_DEADLINE), kept: n }, who.userId);
     } else if (!KEY.test(key) || !item) {
       return { error: 'この期限は、いまの一覧にありません。画面を読み込み直してください' };
     } else if (action === 'meeting') {
@@ -176,6 +192,13 @@ export class AccountingDeadlines {
     const r = markOf(item, action, day, this.today());
     if ('error' in r) return r;
     await this.deps.store.saveDeadline(c.tenantId, item.key, { ...cur, ...r }, who.userId);
+    if (item.kind === 'food-general') {
+      // この年度の初めから変わる。取り消したら、簡易課税に戻す（この年度から簡易課税にする届出を出していたときも）
+      const from = bkShiftMonth(item.key.slice(-7), -11);
+      const taxRuleChanges = (c.settings.taxRuleChanges ?? []).filter((x) => x.from !== from);
+      if (action === 'done') await this.deps.changeRule(who, from, 'general');
+      else if (cur.status === 'done') await this.deps.changeRule(who, from, bkTaxRuleAt({ ...c.settings, taxRuleChanges }, from) === 'simple' ? null : 'simple');
+    }
     if (item.kind === 'simple' || item.kind === 'simple-off') await this.deps.changeRule(who, bkShiftMonth(item.key.slice(-7), 1), action === 'done' ? (item.kind === 'simple' ? 'simple' : 'general') : null);
     return null;
   }
@@ -290,5 +313,5 @@ const doneText = (action: unknown): string => (action === 'done' ? '出したこ
 /** 届出の日だけを計算するときの、何も無い会社。 */
 const EMPTY: Omit<DeadlineFacts, 'today' | 'startMonth' | 'saved'> = {
   firstYear: true, settings: { taxpayer: null, taxRule: null } as Pick<AccountingSettings, 'taxpayer' | 'taxRule'>, returns: [], prior: { to: '', months: 12, corporate: { value: null, source: '' }, consumption: { value: null, source: '' } }, consumptionExtended: false,
-  property: {}, propertyGap: false, officerPay: false, blue: null, better: null, measures: [],
+  property: {}, propertyGap: false, officerPay: false, blue: null, better: null, food: null, foodInterim: null, measures: [],
 };

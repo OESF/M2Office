@@ -9,7 +9,7 @@ import { bkFiscalYear, bkShiftMonth, bkTaxRuleAt, type BkDeadlineKind, type BkDe
 import pg from 'pg';
 import { PostgresAccountingStore } from '../src/index.js';
 import { ACCOUNTING_TOOLS } from '../src/accounting/tools.js';
-import { NO_DEADLINE, bonusDue, buildDeadlines, consumptionInterims, corporateInterim, prevOpenDay, stageOf, type DeadlineFacts } from '../src/accounting/deadlines.js';
+import { NO_DEADLINE, bonusDue, buildDeadlines, consumptionInterims, corporateInterim, isFoodYear, prevOpenDay, stageOf, type DeadlineFacts } from '../src/accounting/deadlines.js';
 import { isPropertyTaxed } from '../src/accounting/deadline-service.js';
 import { taxCalc, type TaxCompany } from '../src/accounting/tax-calc.js';
 import { company, ok } from './accounting-company.js';
@@ -19,7 +19,7 @@ const row = (o: Partial<BkDeadlineSaved>): BkDeadlineSaved => ({ ...NO_DEADLINE,
 const WATCH = row({ watch: { tax: null } });
 const facts = (o: Partial<DeadlineFacts> = {}): DeadlineFacts => ({
   today: '2026-04-01', startMonth: 4, firstYear: false, settings: { taxpayer: 'taxable', taxRule: 'general' }, returns: [], prior: { to: '2026-03', months: 12, corporate: { value: 0, source: 'books' }, consumption: { value: 0, source: 'books' } },
-  consumptionExtended: false, property: {}, propertyGap: false, officerPay: false, blue: true, better: null, measures: [], saved: new Map(), ...o,
+  consumptionExtended: false, property: {}, propertyGap: false, officerPay: false, blue: true, better: null, food: null, foodInterim: null, measures: [], saved: new Map(), ...o,
 });
 const find = (f: DeadlineFacts, kind: BkDeadlineKind) => buildDeadlines(f).map((r) => r.item).filter((i) => i.kind === kind);
 
@@ -241,4 +241,107 @@ dbTest('置き場（PostgreSQL）: 残す・段ごとに 1 度。ほかの会社
     for (const t of [a, b]) await owner.query('DELETE FROM tenants WHERE id = $1', [t]);
     await owner.end();
   }
+});
+
+/** 4 月に始まる年度の食料品店。前の年度は国税庁の Q&A 問 3-9 の例（食料品の税込の売上 1,080 万 972 円と、新聞 64,800 円を含む仕入れ）。 */
+async function foodStore(rule: 'general' | 'simple') {
+  const c = await company({ opening: { 'corporate-tax-payable': 0, retained: 4_000_000 }, sales: 1 });
+  c.settings.company.fiscalYearStartMonth = 4;
+  Object.assign(c.settings.accounting, { taxpayer: 'taxable', taxRule: rule, taxMethod: 'included' });
+  Object.assign(c.service.deps.repo, { saveTenantSettings: async (_t: string, _k: string, v: object) => { Object.assign(c.settings.accounting, v); } });
+  c.clock.now = '2027-10-20T01:00:00Z';
+  await c.add('2026-05-10', 'sales', 10_800_972, { direction: 'in', tax: 'food' });
+  await c.add('2026-05-11', 'sales', 11_000_330, { direction: 'in', tax: 'standard' });
+  await c.add('2026-06-10', 'purchase', 6_987_877 - 64_800, { tax: 'food', qualified: true });
+  await c.add('2026-06-11', 'books', 64_800, { tax: 'news', qualified: true });
+  await c.add('2026-06-12', 'supplies', 4_488_226, { tax: 'standard', qualified: true });
+  if (rule === 'simple') for (const to of ['2027-03', '2028-03']) ok(await c.service.closing.answer(c.me, to, { simpleRate: 80 }));
+  const items = async () => ok(await c.service.deadlines.view(c.me)).deadlines.items;
+  const mark = (x: Record<string, unknown>) => c.service.deadlines.mark(c.me, x);
+  const interim = async () => (await items()).find((i) => i.kind === 'consumption-interim')!;
+  return { ...c, items, mark, interim };
+}
+
+test('中間申告の特例: 国税庁の Q&A 問 3-9 の例と同じ額になる。新聞の分は、会社が直せる', async () => {
+  const c = await foodStore('general');
+  const i = await c.interim();
+  assert.equal(i.date, '2027-11-30');
+  assert.match(i.why, /国の消費税が 682,000 円だった.*納める額が 437,100 円から 311,500 円に減ります/);
+  assert.ok(i.notes.some((n) => n.includes('一般用') && n.includes('⑪に 243,000 円、㉒に 68,500 円、㉖に 311,500 円')), i.notes.join());
+  assert.deepEqual(i.kept, { value: null, found: 64_800 });
+  const edited = ok(await c.mark({ key: i.key, action: 'kept', value: 0 })).deadlines.items.find((x) => x.key === i.key)!;
+  assert.deepEqual(edited.kept, { value: 0, found: 64_800 });
+  // 新聞の 3,744 円の 7/8（3,276 円）だけ、引ける税額が減る: 486,000 + 0 → 控除 722,000 − 353,276 = 368,724、858,000 − 368,724 = 489,276
+  assert.match(edited.notes.join(), /⑪に 244,600 円/);
+  assert.ok('error' in await c.mark({ key: i.key, action: 'kept', value: -1 }));
+  ok(await c.mark({ key: 'consumption', action: 'prior', value: 700_000 }));
+  assert.match((await c.interim()).notes.join(), /⑪に 253,600 円/, '入れた額からは、帳簿で減る分だけを引く');
+});
+
+test('中間申告の特例: 簡易課税では、食料品の売上の税額が無くなったとして計算する', async () => {
+  const c = await foodStore('simple');
+  // もとは (624,000 + 780,000) × 20% = 280,800 で、48 万円以下なので要らない。額を入れて要る会社にする
+  assert.equal(await c.interim(), undefined);
+  ok(await c.mark({ key: 'consumption', action: 'prior', value: 500_000 }));
+  const i = await c.interim();
+  // 減る分は 280,800 − 156,000 = 124,800。500,000 − 124,800 = 375,200 の半分
+  assert.match(i.notes.join(), /簡易課税用.*⑪に 187,600 円/);
+  assert.equal(i.kept, null);
+});
+
+test('中間申告の特例: 使えるのは、2027 年 4 月から後に始まる中間の期間だけ', () => {
+  const at = (startMonth: number, today: string, to: string, value: number) => find(facts({ today, startMonth, prior: { to, months: 12, corporate: { value: 0, source: 'books' }, consumption: { value, source: 'books' } }, foodInterim: { books: value, special: 0, kept: 0, entered: null } }), 'consumption-interim').map((i) => /⑪に 0 円/.test(i.notes.join()));
+  assert.deepEqual(at(1, '2027-01-10', '2026-12', 1_000_000), [false], '1 月〜6 月の期間は、4 月より前に始まる');
+  assert.deepEqual(at(1, '2027-01-10', '2026-12', 5_000_000), [false, true, true], '4 月〜6 月と 7 月〜9 月');
+  assert.deepEqual(at(1, '2028-01-10', '2027-12', 1_000_000), [true], '前の年度が 2027 年 3 月までに始まっていれば、次の年も使える');
+  assert.deepEqual(at(4, '2028-04-10', '2028-03', 1_000_000), [false], '前の年度が、もう 1% で始まっている');
+  assert.match(find(facts({ today: '2029-04-10', prior: { to: '2029-03', months: 12, corporate: { value: 0, source: 'books' }, consumption: { value: 1_000_000, source: 'books' } } }), 'consumption-interim')[0]!.notes.join(), /8% に戻る/);
+});
+
+test('簡易課税をやめる特例: 原則のほうが少ないときだけ知らせ、「出した」でこの年度の初めから変わる。取り消せる', async () => {
+  const c = await foodStore('simple');
+  await c.add('2027-05-10', 'sales', 20_200_000, { direction: 'in', tax: 'food' });
+  await c.add('2027-05-11', 'supplies', 100_000, { tax: 'standard', qualified: true });
+  await c.add('2027-05-12', 'purchase', 20_200_000, { tax: 'food', qualified: true });
+  const quit = async () => (await c.items()).find((i) => i.kind === 'food-general');
+  const i = (await quit())!;
+  assert.deepEqual([i.key, i.date, i.managers], ['food-general:2028-03', '2028-03-31', true]);
+  assert.match(i.why, /原則なら [\d,]+ 円戻る計算、簡易課税なら 0 円納める計算です/);
+  assert.ok(i.notes.some((n) => n.includes('飲食料品特例') && n.includes('2027 年 4 月 1 日')));
+  ok(await c.mark({ key: i.key, action: 'done' }));
+  assert.deepEqual([bkTaxRuleAt(c.settings.accounting, '2027-03'), bkTaxRuleAt(c.settings.accounting, '2027-04')], ['simple', 'general'], '前の年度は変わらない');
+  assert.equal((await quit())!.state, 'done');
+  ok(await c.mark({ key: i.key, action: 'undo' }));
+  assert.equal(bkTaxRuleAt(c.settings.accounting, '2027-04'), 'simple');
+  // この年度から簡易課税にする届出を出していた会社でも、取り消すと簡易課税に戻る
+  Object.assign(c.settings.accounting, { taxRule: 'general', taxRuleChanges: [{ from: '2027-04', rule: 'simple' }] });
+  ok(await c.mark({ key: i.key, action: 'done' }));
+  assert.equal(bkTaxRuleAt(c.settings.accounting, '2027-04'), 'general');
+  ok(await c.mark({ key: i.key, action: 'undo' }));
+  assert.equal(bkTaxRuleAt(c.settings.accounting, '2027-04'), 'simple');
+  // 標準の売上が多ければ、簡易課税のほうが少ないので出さない
+  await c.add('2027-06-10', 'sales', 11_000_000, { direction: 'in', tax: 'standard' });
+  assert.equal(await quit(), undefined);
+});
+
+test('食料品の届出の特例: 2027 年 4 月を含む年度だけ。免税の会社には一覧に出すだけで、知らせない', () => {
+  assert.deepEqual(['2027-03', '2027-04', '2028-03', '2028-04'].map(isFoodYear), [false, true, true, false]);
+  const exempt = (today: string) => buildDeadlines(facts({ today, settings: { taxpayer: 'exempt', taxRule: null } })).filter((r) => r.item.kind === 'food-taxable');
+  assert.deepEqual([exempt('2027-03-31').length, exempt('2028-04-01').length], [0, 0]);
+  const [r] = exempt('2028-03-20');
+  assert.deepEqual([r!.item.date, stageOf(r!, '2028-03-20')], ['2028-03-31', null]);
+  const food = { general: -50_000, simple: 0 };
+  const [q] = buildDeadlines(facts({ today: '2027-04-20', startMonth: 5, settings: { taxpayer: 'taxable', taxRule: 'simple' }, food })).filter((x) => x.item.kind === 'food-general');
+  assert.deepEqual([q!.item.date, stageOf(q!, '2027-04-20')], ['2027-04-30', 2], '4 月に終わる年度は、4 月 30 日まで');
+  assert.equal(find(facts({ today: '2027-04-20', startMonth: 5, food: { general: 10, simple: 0 }, settings: { taxpayer: 'taxable', taxRule: 'simple' } }), 'food-general').length, 0);
+});
+
+test('道具: 免税の会社の特例は、聞かれたら返し、朝のブリーフには入れない', async () => {
+  const c = await foodStore('general');
+  Object.assign(c.settings.accounting, { taxpayer: 'exempt', taxRule: null });
+  c.clock.now = '2028-03-28T01:00:00Z';
+  const tool = ACCOUNTING_TOOLS.find((t) => t.name === 'accounting.deadlines')!;
+  const kinds = async (args: object) => ((await tool.invoke(args as Record<string, unknown>, { ...c.me, accounting: { service: c.service } } as never)) as { items?: { kind: string }[] }).items!.map((i) => i.kind);
+  assert.ok((await kinds({})).includes('food-taxable'));
+  assert.ok(!(await kinds({ brief: true })).includes('food-taxable'));
 });

@@ -2891,7 +2891,7 @@ export const api = {
     outlook: (year?: string) => call<{ outlook: BkOutlookView }>(`/accounting/outlook${year ? `?year=${year}` : ''}`),
     saveOutlook: (year: string, answers: object) => call<{ outlook: BkOutlookView }>('/accounting/outlook', { method: 'PUT', body: JSON.stringify({ year, answers }) }),
     deadlines: () => call<{ deadlines: BkDeadlineView }>('/accounting/deadlines'),
-    markDeadline: (key: string, action: 'done' | 'skip' | 'undo' | 'meeting' | 'prior', more: { on?: string | null; value?: number | null } = {}) => call<{ deadlines: BkDeadlineView }>('/accounting/deadlines', { method: 'PUT', body: JSON.stringify({ key, action, ...more }) }),
+    markDeadline: (key: string, action: 'done' | 'skip' | 'undo' | 'meeting' | 'prior' | 'kept', more: { on?: string | null; value?: number | null } = {}) => call<{ deadlines: BkDeadlineView }>('/accounting/deadlines', { method: 'PUT', body: JSON.stringify({ key, action, ...more }) }),
     unwatchDeadline: (key: string) => call<{ left: boolean }>('/accounting/deadlines/unwatch', { method: 'POST', body: JSON.stringify({ key }) }),
     draftPlans: (text: string) => call<{ plans: BkPlanDraft[] }>('/accounting/outlook/draft', { method: 'POST', body: JSON.stringify({ text }) }),
     closing: (year?: string) => call<{ closing: BkClosingView }>(`/accounting/closing${year ? `?year=${year}` : ''}`),

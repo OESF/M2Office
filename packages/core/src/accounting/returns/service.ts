@@ -13,6 +13,7 @@ import type { ClosingBooks, ClosingBuilt } from '../closing-service.js';
 import { TAX_OFFICES } from '../law/tax-offices.js';
 import { CT_FOOD, consumptionFromBooks, consumptionResult, nextOpenDay, returnDue, splitInterim, taxableSales, type CtBooks } from './books.js';
 import { twentyPercent, type CtResult } from './consumption.js';
+import { compareRules, foodInterim, sellsFood, type FoodBooks, type FoodInterim } from './food.js';
 import { returnPdf } from './pdf.js';
 import { filerGaps, isDay, lastEndedYear, mergeFiler, obj, returnToday, savedFiler, soleFilerGaps, type Fail, type ReturnDeps, type Who } from './common.js';
 import { buildXtx } from './xtx.js';
@@ -42,7 +43,7 @@ export function consumptionDue(c: Pick<ClosingBooks, 'form'>, to: string, extend
 
 
 /** 計算した中身（画面に出すものと、ファイルのもと）。 */
-interface Made { view: BkReturnView; result: CtResult | null; books: CtBooks; startDay: string; c: ClosingBooks }
+interface Made { view: BkReturnView; result: CtResult | null; material: FoodBooks; books: CtBooks; startDay: string; c: ClosingBooks }
 
 /**
  * 申告の処理。
@@ -79,7 +80,8 @@ export class AccountingReturns {
     const start = founded ? c.start : from;
     const baseSales = answers.noBase ? 0 : answers.baseSales ?? baseFromBooks;
     const interim = closing.answers.interimConsumption;
-    const books = consumptionFromBooks({ from: start, to, months: b.months, entries: b.entries, accounts: c.accounts, settings: s, answers: closing.answers, baseSales });
+    const material: FoodBooks = { from: start, to, months: b.months, entries: b.entries, accounts: c.accounts, settings: s, answers: closing.answers, baseSales };
+    const books = consumptionFromBooks(material);
     const exempt = s.taxpayer === 'exempt';
     const stop = exempt ? '' : s.taxpayer === null ? '「設定」で、消費税の課税か免税かを選んでください' : s.taxRule === null ? '「設定」で、消費税の計算（原則か簡易か）を選んでください'
       : closing.partial && !founded ? `${c.start.slice(0, 4)} 年 ${Number(c.start.slice(5))} 月から付け始めたため、年度の初めからの数字がそろっていません。この年度の申告書は、前の帳簿と合わせて作ってください`
@@ -115,7 +117,7 @@ export class AccountingReturns {
       from, to, years: closing.years, founded, exempt, rule: s.taxRule, stop, todo, noFile: result && to >= CT_FOOD.formTo ? WAIT_ETAX : '', notes, due, sheets: result?.sheets ?? [], sources: exempt ? [] : books.sources, total: result?.total ?? null, baseFromBooks, interim: books.input.interim, kinds: books.kinds,
       changed, answers, filer, filerGaps: gaps, offices: TAX_OFFICES,
     };
-    return { view, result, books, startDay, c };
+    return { view, result, material, books, startDay, c };
   }
 
   /** 申告の画面に出すもの（経理の担当だけ）。 */
@@ -183,6 +185,18 @@ export class AccountingReturns {
   async dueOf(c: Pick<ClosingBooks, 'tenantId' | 'form'>, to: string): Promise<{ due: string; filed: string | null; extended: boolean }> {
     const a = await this.answers(c.tenantId, to);
     return { due: consumptionDue(c, to, a.extended), filed: a.filed?.on ?? null, extended: a.extended };
+  }
+
+  /** 食料品を売る会社の、その年度の今日までの帳簿を、原則と簡易の両方で計算した年の税額（第58.30.6節）。売っていないか、計算できなければ `null`。 */
+  async foodRules(c: ClosingBooks, to: string): Promise<{ general: number; simple: number } | null> {
+    const m = await this.make(c, to);
+    return m.result && sellsFood(m.material) ? compareRules(m.material) : null;
+  }
+
+  /** その年度の食料品が 1% だったとして計算し直した、国の消費税額（第58.30.7節）。計算できなければ `null`。 */
+  async foodInterim(c: ClosingBooks, to: string, kept: number | null): Promise<FoodInterim | null> {
+    const m = await this.make(c, to);
+    return m.result ? foodInterim(m.material, kept) : null;
   }
 
   /** その年度の国の消費税額（中間の額を引く前）。出した申告書の額を先に使い、無ければ帳簿から計算する。分からなければ `null`。 */

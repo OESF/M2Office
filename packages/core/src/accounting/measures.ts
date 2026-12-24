@@ -4,6 +4,8 @@
  * 守ること（第58.21.1節）: 税と手元のお金を必ず並べる・条件が分からないものは「使えるかもしれない」にして聞く・申告書をまだ作れないものは、額の隣に書く・特定の会社の商品を勧めない。
  */
 
+import { FOOD_OFF_NEXT, isFoodYear } from './deadlines.js';
+import { FOOD_CUT } from './law/deadlines.js';
 import { BK_MEASURES, bkMonthEnd, bkShiftMonth, type BkLeftover, type BkMeasure, type BkMeasureAsk, type BkMeasureId, type BkOutlookSaved } from '@m2office/shared';
 import { isExcluded } from './calc.js';
 import type { ClosingBuilt } from './closing-service.js';
@@ -204,6 +206,21 @@ export function compareMeasures(b: ClosingBuilt, p: Projection, saved: BkOutlook
     }, ahead === null ? undefined : (s) => ({ ...s, pretax: s.pretax - ahead, cash: s.cash - ahead }));
   }
 
+  // ---- 簡易課税を、この年度からやめる（食料品の特例。第58.30.6節） ----
+  if (taxable && live && c.settings.taxRule === 'simple' && isFoodYear(view.to) && base.food > 0) {
+    const rate = view.answers.simpleRate;
+    const [now, next] = [plain.consumption, p.evaluate({ ...base, wageCredit: false, general: true }).consumption];
+    const say = (n: number) => (n < 0 ? `${yen(-n)}戻る` : yen(n));
+    add('foodRule', {
+      kind: 'cut', state: now === null || next === null ? 'maybe' : next < now ? 'ok' : 'no', amount: null, input: false, until: end,
+      how: [
+        now === null || next === null ? '「決算」の「消費税」で、みなし仕入率を選ぶと比べられます' : `今年度の消費税の見込みは、いまの簡易課税で ${say(now)}、原則の計算で ${say(next)}`, ...(now !== null && next !== null && next >= now ? ['いまの計算方法のほうが、少なくて済む見込みです'] : []),
+        '食料品を売る会社だけの特例です。選んでから 2 年たっていなくても使えます', '原則の計算では、請求書か領収書を残していない仕入れの消費税を引けません',
+      ],
+      later: '簡易課税に戻すときは、戻す年度が始まる前の日までに、選ぶ届出が要ります', filing: `年度の終わりの日までに、税務署へ「消費税簡易課税制度選択不適用届出書」を出します。「参考事項」に「${FOOD_CUT.word}」と書きます`,
+    }, rate === null ? undefined : (s) => ({ ...s, general: true }));
+  }
+
   // ---- 消費税の計算方法（来年度） ----
   if (taxable && live && c.settings.taxRule && prev.taxableSales !== null && prev.taxableSales <= SIMPLE_LIMIT) {
     const simple = c.settings.taxRule === 'simple';
@@ -221,7 +238,7 @@ export function compareMeasures(b: ClosingBuilt, p: Projection, saved: BkOutlook
         `いまは${simple ? '簡易課税' : '原則の計算'}です。${eased === null ? 'みなし仕入率を答えると比べられます' : `今年と同じ売上と仕入なら、来年度の消費税は、原則で ${yen(normal)}、簡易課税で ${yen(eased)}`}`,
         `簡易課税を選べるのは、2 つ前の年度の課税売上高が 5,000 万円以下の会社です（来年度の判定に使う前の年度は ${yen(prev.taxableSales)}）`,
         ...(diff !== null && diff >= 0 ? ['いまの計算方法のほうが、少なくて済む見込みです'] : []), ...(big && !simple ? ['来年度に大きな買い物をするなら、払った消費税を引ける、いまの原則の計算のほうがよい見込みです'] : []),
-        simple ? '簡易課税は、選んでから 2 年たたないと、やめられません' : '選ぶと 2 年は続けます。1,000 万円以上の資産を買った後は、選べない期間があります',
+        simple ? (p.nextTax.food > 0 && isFoodYear(bkShiftMonth(view.to, 12)) ? FOOD_OFF_NEXT : '簡易課税は、選んでから 2 年たたないと、やめられません') : '選ぶと 2 年は続けます。1,000 万円以上の資産を買った後は、選べない期間があります',
       ],
       later: '来年度の消費税が変わります。今年の税は変わりません', filing: `年度の終わりの日までに、税務署へ「消費税簡易課税制度選択${simple ? '不適用' : ''}届出書」を出します`, asks: ['simpleRate', 'bigPurchase'],
     });

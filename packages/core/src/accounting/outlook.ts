@@ -37,6 +37,8 @@ export interface Scene {
   paid: number;
   /** 預かる消費税のうち、食料品 1% の分（簡易課税では、全額が控除される。第58.30.4節） */
   food: number;
+  /** 簡易課税の会社が、この年度から原則で計算するか（食料品の特例。第58.30.6節） */
+  general?: boolean;
   /** 賃上げの控除を使うか */
   wageCredit: boolean;
   /** 設備の税額控除の額（法人税額の 20% の上限の前） */
@@ -222,9 +224,10 @@ export function project(b: ClosingBuilt, closedTo: string, plans: BkPlan[], cash
   const step = view.steps.find((x) => x.kind === 'consumption')!;
 
   const evaluate = (s: Scene): Outcome => {
-    const raw = !taxable || (settings.taxRule === 'simple' && simple === null) ? null : settings.taxRule === 'simple' ? Math.floor(((s.received - s.food) * (100 - simple!)) / 100) : s.received - s.paid;
+    const eased = settings.taxRule === 'simple' && !s.general;
+    const raw = !taxable || (eased && simple === null) ? null : eased ? Math.floor(((s.received - s.food) * (100 - simple!)) / 100) : s.received - s.paid;
     // すべて締めてあれば、決算と同じ額（申告書の計算）を使う。特例で動いた分だけを足す
-    const exact = left.length === 0 && !step.stop && raw !== null;
+    const exact = left.length === 0 && !step.stop && raw !== null && !s.general;
     const atScene = exact && settings.taxRule !== 'simple' ? view.consumption.due - (s.paid - paid) : exact ? view.consumption.due : raw;
     const due = atScene === null ? null : atScene > 0 ? Math.floor(atScene / 100) * 100 : Math.trunc(atScene);
     // 税込で記帳する会社は、納める消費税が費用になる。税抜の会社は、預かった額と払った額の差から納める額を引いた残り（端数と、簡易課税の差）が雑収入になる

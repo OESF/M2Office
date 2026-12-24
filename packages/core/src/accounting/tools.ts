@@ -339,8 +339,8 @@ export const accountingDeadlines: Tool = {
     const own = all.some((i) => i.owner);
     if (brief && !officer && !own) return UNAVAILABLE;
     const days = Math.min(366, Math.max(1, Math.round(Number(args['days'] ?? 90)) || 90));
-    // ブリーフには帳簿の数字を混ぜない（第58.8.1節）ので、額の入る理由は渡さない。過ぎたものは 1 週間だけ伝える
-    const items = all.filter((i) => i.left <= days && (!brief || ((i.state === 'open' || i.state === 'late') && i.left >= -7)));
+    // ブリーフには帳簿の数字を混ぜない（第58.8.1節）ので、額の入る理由は渡さない。過ぎたものは 1 週間だけ伝える。通知を送らない期限（第58.30.6節）も入れない
+    const items = all.filter((i) => i.left <= days && (!brief || (i.kind !== 'food-taxable' && (i.state === 'open' || i.state === 'late') && i.left >= -7)));
     return {
       available: true, path: `${ACCOUNTING_PATH}/${sole && own ? 'income' : officer || sole ? 'return' : 'outlook'}`, ...(items.length === 0 ? { note: `${days} 日以内の期限はありません` } : {}), ...(brief ? {} : { questions: r.deadlines.questions, ...(sole && own ? { hidden: '予定納税の期限は、「予定納税はいつ？」と聞くか、画面の「確定申告」の「期限」で見られます' } : {}) }),
       items: items.map((i) => ({ kind: i.kind, title: i.title, by: i.by, date: i.date, daysLeft: i.left, state: i.state, ...(brief ? {} : { why: i.why, miss: i.miss, where: i.where }), ...(i.unsure ? { unsure: i.unsure } : {}), ...(i.next ? { next: i.next } : {}) })),

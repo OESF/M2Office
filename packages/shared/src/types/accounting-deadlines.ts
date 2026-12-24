@@ -8,6 +8,7 @@
 export const BK_DEADLINE_KINDS = {
   'corporate-return': '法人税の申告', 'consumption-return': '消費税の申告', 'corporate-interim': '法人税の中間申告', 'consumption-interim': '消費税の中間申告', property: '償却資産の申告（固定資産税）',
   simple: '簡易課税を選ぶ届出', 'simple-off': '簡易課税をやめる届出', bonus: '役員の賞与の届出', blue: '青色申告の申請', extend: '申告の期限を延ばす申請', officer: '役員の報酬の見直し', measure: '選んだ特例',
+  'food-general': '簡易課税を、この年度からやめる届出', 'food-taxable': '消費税の課税を選ぶ届出（食料品の特例）',
   'income-return': '所得税の確定申告', prepay: '所得税の予定納税', family: '家族の従業員の給与の届出', opening: '開業届',
 } as const;
 /** 期限の種類の名前。 */
@@ -36,6 +37,8 @@ export interface BkDeadlineSaved {
   meeting: string | null;
   /** 前の年度の税額（鍵が `prior:` のものだけ） */
   prior: BkPriorTax | null;
+  /** 前の年度の仕入れのうち、食料品でない 8% の分（新聞の定期購読など。税込）。会社が直したとき（鍵が `prior:` のものだけ） */
+  kept?: number | null;
 }
 
 /** 一覧に出す期限。 */
@@ -77,6 +80,8 @@ export interface BkDeadline {
   meeting: { value: string | null } | null;
   /** 前の年度の税額が分からず、ここで入れてほしい税の種類 */
   prior: keyof BkPriorTax | null;
+  /** 中間申告の特例で除いた、8% のままの仕入れ（税込）。直せるときだけ。`found` は帳簿から見分けた額 */
+  kept: { value: number | null; found: number } | null;
 }
 
 /** 「期限」の欄に出すもの。 */

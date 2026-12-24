@@ -448,7 +448,7 @@ test('期限: 所得税のものは事業主と許した人だけに見せて知
   assert.deepEqual(first.map((m) => [m.userId, m.title]), [['admin', '所得税の確定申告の期限は 3 月 15 日です']]);
   assert.match(first[0]!.body, /事業主を決めて/);
   assert.match(first[0]!.body, /\/sole-accounting\/income/);
-  assert.deepEqual(await kinds(acc), []);
+  assert.deepEqual(await kinds(acc), ['food-taxable'], '免税の事業に出る、消費税の特例だけ');
   ok(await s.income.setOwner(admin, 'boss'));
   ok(await s.income.allow(boss, ['wife']));
 
@@ -456,7 +456,7 @@ test('期限: 所得税のものは事業主と許した人だけに見せて知
   await s.store.saveIncome(T, 'boss', 'boss', 2026, { answers: {}, filed: { on: '2027-02-20', boxes: { 50: 300_000 } } });
   assert.deepEqual(await kinds(boss), ['income-return', 'prepay']);
   assert.deepEqual(await kinds(wife), ['income-return', 'prepay']);
-  assert.deepEqual([await kinds(acc), await kinds(admin)], [[], 'refused']);
+  assert.deepEqual([await kinds(acc), await kinds(admin)], [['food-taxable'], 'refused']);
   const july = await tick('2027-07-10T01:00:00Z');
   assert.deepEqual(july.map((m) => m.userId).sort(), ['boss', 'wife']);
   assert.match(july[0]!.title, /予定納税（第 1 期）の期限は 8 月 2 日/);

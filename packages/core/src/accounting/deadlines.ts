@@ -8,9 +8,10 @@ import {
   BK_DEADLINE_KINDS, BK_DEADLINE_LIMITS, BK_WATCH_KINDS, bkFiscalYear, bkMonthEnd, bkShiftMonth,
   type AccountingSettings, type BkDeadline, type BkDeadlineKind, type BkDeadlineSaved, type BkPriorTax,
 } from '@m2office/shared';
-import { CONSUMPTION_INTERIM, CORPORATE_INTERIM, DEADLINE_RULES, PROPERTY_FREE } from './law/deadlines.js';
+import { CONSUMPTION_INTERIM, CORPORATE_INTERIM, DEADLINE_RULES, FOOD_CUT, PROPERTY_FREE } from './law/deadlines.js';
 import { nextOpenDay } from './returns/books.js';
 import { isDay } from './returns/common.js';
+import type { FoodInterim } from './returns/food.js';
 
 const DAY = 86_400_000;
 const yen = (n: number): string => `${n.toLocaleString('ja-JP')} 円`;
@@ -44,13 +45,22 @@ export function bonusDue(to: string, meeting: string | null): { on: string; mont
   return { on: month < four ? month : four, month, four };
 }
 
-/** 中間申告の 1 回分。 */
-export interface Interim { on: string; amount: number; label: string }
+/** 中間申告の 1 回分。`from` は中間の期間の初めの月、`national` は国の分だけの額。 */
+export interface Interim { on: string; amount: number; label: string; from: string; national: number }
+
+/** `to` に終わる年度が、食料品の税率が 1% になる月を含むか（届出の特例を使える、ただ 1 つの年度）。 */
+export const isFoodYear = (to: string): boolean => to >= FOOD_CUT.from && bkShiftMonth(to, -11) <= FOOD_CUT.from;
 
 /** 法人税の中間申告。要らなければ `null`。額は法人税だけの目安。 */
 export function corporateInterim(prior: number, priorMonths: number, from: string): Interim | null {
   const amount = (prior / priorMonths) * CORPORATE_INTERIM.months;
-  return amount > CORPORATE_INTERIM.line ? { on: bkMonthEnd(bkShiftMonth(from, 7)), amount: hundreds(amount), label: '' } : null;
+  return amount > CORPORATE_INTERIM.line ? { on: bkMonthEnd(bkShiftMonth(from, 7)), amount: hundreds(amount), label: '', from, national: hundreds(amount) } : null;
+}
+
+/** 消費税の中間に納める 1 回分。`national` は国の分、`amount` は地方を合わせた額。 */
+function interimShare(year: number, months: number, span: number): { national: number; amount: number } {
+  const national = hundreds((year / months) * span);
+  return { national, amount: national + hundreds((national * 22) / 78) };
 }
 
 /**
@@ -62,13 +72,12 @@ export function consumptionInterims(prior: number, priorMonths: number, from: st
   const times = CONSUMPTION_INTERIM.steps.find(([over]) => (prior / priorMonths) * 12 > over)?.[1];
   if (!times) return [];
   const span = times === 11 ? 1 : 12 / (times + 1);
-  const national = hundreds((prior / priorMonths) * span);
-  const amount = national + hundreds((national * 22) / 78);
+  const { national, amount } = interimShare(prior, priorMonths, span);
   return Array.from({ length: times }, (_, i) => {
     const end = bkShiftMonth(from, span * (i + 1) - 1);
     // 年 11 回のときの初めの 1 か月分だけは、始まりの日から 2 か月を過ぎた日から 2 か月以内
     const on = sole && times === 11 && i < 3 ? bkShiftMonth(from, 4) : bkShiftMonth(end, times === 11 && i === 0 && !sole ? 3 : 2);
-    return { on: bkMonthEnd(on), amount, label: times === 1 ? '' : `${i + 1} 回目` };
+    return { on: bkMonthEnd(on), amount, national, from: bkShiftMonth(from, span * i), label: times === 1 ? '' : `${i + 1} 回目` };
   });
 }
 
@@ -97,6 +106,10 @@ export interface DeadlineFacts {
   blue: boolean | null;
   /** 来年度に得になる、消費税の計算のしかたの届出。`tax` は増減（マイナスは減る） */
   better: { kind: 'simple' | 'simple-off'; tax: number } | null;
+  /** 食料品の税率が 1% になる月を含む年度の、今日までの帳簿を原則と簡易で計算した年の税額（{@link isFoodYear}）。食料品を売っていないか、計算できなければ `null` */
+  food: { general: number; simple: number } | null;
+  /** 中間申告の特例のもとになる、前の年度の額。計算できなければ `null`。`entered` は、会社が入れた 8% のままの仕入れ */
+  foodInterim: (FoodInterim & { entered: number | null }) | null;
   measures: { id: string; title: string; until: string; untilText: string; filing: string }[];
   saved: Map<string, BkDeadlineSaved>;
 }
@@ -136,7 +149,7 @@ export function deadlineList(f: Pick<DeadlineFacts, 'today' | 'saved'>): { rows:
     const next = status !== 'late' ? '' : unsure(over) ? '要る会社なら、早めに納めるか出してください' : rule.late || `次に出せるのは、次の年度の分です（期限は ${dayText(again ?? (kind === 'bonus' ? bonusDue(bkShiftMonth(key.slice(-7), 12), null).on : nextYear(date)))}）`;
     rows.push({ few, item: {
       key, kind, title: BK_DEADLINE_KINDS[kind], date, by, left: daysTo(f.today, by >= f.today ? by : date), on: s.on, duty: rule.duty, unsure: '', next, why, miss: rule.miss, where: rule.where, notes: [], url: rule.url, managers: rule.managers,
-      marks: true, watched: !!s.watch, owner: false, meeting: null, prior: null, ...over, state: status,
+      marks: true, watched: !!s.watch, owner: false, meeting: null, prior: null, kept: null, ...over, state: status,
     } });
   };
   return { rows, push };
@@ -174,6 +187,36 @@ export function markOf(item: Pick<BkDeadline, 'kind' | 'date' | 'marks'>, action
 /** 個人事業の言い方にする（帳簿の区切りは、いつも 1 月から 12 月の「年」）。 */
 export const soleWords = (t: string): string => t.replaceAll('年度', '年').replaceAll('設立した', '開業した').replaceAll('会社だけ', '方だけ').replaceAll('要る会社なら', '要るなら');
 
+/** 来年度に食料品の税率が 1% になる会社への、簡易課税をやめる届出の添え書き。 */
+export const FOOD_OFF_NEXT = `食料品を売る会社は、来年度だけ、2 年たっていなくてもやめられます。届出も、来年度の終わりの日まで出せます（「参考事項」に「${FOOD_CUT.word}」と書きます）`;
+
+/**
+ * 中間申告の特例（令和 8 年法律第 102 号 第 5 条）。前の年度の食料品が 1% だったとして計算した額を、もとの額と並べる。
+ *
+ * @returns 使えない期間か、食料品を扱っていなければ空
+ */
+function interimSpecial(f: DeadlineFacts, i: Interim, times: number): { why: string; notes: string[]; kept: BkDeadline['kept'] } {
+  const { to, months, consumption } = f.prior;
+  const began = bkShiftMonth(to, 1 - months);
+  const none = (...notes: string[]) => ({ why: '', notes, kept: null });
+  if (i.from >= FOOD_CUT.back && began < FOOD_CUT.back) return none('食料品を扱う会社には、税率が 8% に戻るときの、額の計算の特例があります。この目安には入っていません');
+  if (i.from < FOOD_CUT.from || began >= FOOD_CUT.from) return none();
+  const x = f.foodInterim;
+  if (!x) return none('食料品を扱う会社には、税率が 1% になるときの、額を減らせる特例があります。前の年度の帳簿がそろっていないため、額は計算できません');
+  if (x.books === x.special) return none();
+  // 出した申告書や入れた額が帳簿と違うときは、減る額だけを使う
+  const year = Math.max(0, consumption.value! - (x.books - x.special));
+  const s = interimShare(year, months, times === 11 ? 1 : 12 / (times + 1));
+  const kept = x.kept === null ? null : { value: x.entered, found: x.kept };
+  const news = x.kept === null ? 0 : x.entered ?? x.kept;
+  if (s.amount >= i.amount) return { ...none('食料品の税率が 1% になるときの特例で計算し直しても、この額より少なくなりません'), kept };
+  return { why: `。食料品の特例で申告すると、納める額が ${yen(i.amount)}から ${yen(s.amount)}に減ります`, kept, notes: [
+    `食料品の特例: 前の年度の食料品が 1% だったとして計算すると、${yen(s.amount)}（国 ${yen(s.national)}、地方 ${yen(s.amount - s.national)}）です`,
+    `特例で納めるには、期限までに「仮決算による中間申告書」（${f.settings.taxRule === 'simple' ? '簡易課税用' : '一般用'}）の第一表だけを出します。⑪に ${yen(s.national)}、㉒に ${yen(s.amount - s.national)}、㉖に ${yen(s.amount)}を書きます。期限を過ぎると使えません`,
+    ...(news > 0 ? [`8% のままの仕入れ（新聞の定期購読など）${yen(news)}は、除いて計算しています`] : []),
+  ] };
+}
+
 /** 期限の一覧を作る（過ぎて済んでいないものが先頭。ほかは日の順）。 */
 export function buildDeadlines(f: DeadlineFacts): DeadlineRow[] {
   const year = bkFiscalYear(f.today.slice(0, 7), f.startMonth);
@@ -194,14 +237,16 @@ export function buildDeadlines(f: DeadlineFacts): DeadlineRow[] {
       if (i) push('corporate-interim', key, i.on, `前の年度の法人税が ${yen(c.value)}だったためです${from(c)}`, { notes: [`法人税の目安は ${yen(i.amount)}です。地方法人税・住民税・事業税も、同じ日に納めます`, ...defense, ...common] });
     }
     if (f.settings.taxpayer === 'taxable') {
-      const food = year.to >= CONSUMPTION_INTERIM.foodFrom && year.from <= CONSUMPTION_INTERIM.foodTo ? ['食料品の税率が変わる期間の年度には、額の計算に特例があります。この目安には入っていません'] : [];
       if (s.value === null) push('consumption-interim', `consumption-interim:${year.to}:1`, bkMonthEnd(bkShiftMonth(year.from, 7)), '前の年度の消費税額が、帳簿にも申告の控えにもありません', { unsure: '前の年度の消費税額（国の分）を入れると、要るかどうかと回数が決まります。設立した年度なら、0 を入れてください。400 万円を超えていれば、もっと早い期限があります', prior: 'consumption' });
       else {
         const list = consumptionInterims(s.value, months, year.from, f.sole);
-        list.forEach((i, n) => push('consumption-interim', `consumption-interim:${year.to}:${n + 1}`, i.on, `前の年度の国の消費税が ${yen(s.value!)}だったためです${from(s)}。1 年に ${list.length} 回あります`, {
+        list.forEach((i, n) => {
+          const food = interimSpecial(f, i, list.length);
+          push('consumption-interim', `consumption-interim:${year.to}:${n + 1}`, i.on, `前の年度の国の消費税が ${yen(s.value!)}だったためです${from(s)}。1 年に ${list.length} 回あります${food.why}`, {
           few: list.length > 1, title: `${BK_DEADLINE_KINDS['consumption-interim']}${i.label ? `（${i.label}）` : ''}`,
-          notes: [`納める額の目安は、地方消費税を入れて ${yen(i.amount)}です`, ...(f.consumptionExtended && list.length === 11 && n < 2 ? ['申告の期限を延ばしている会社は、初めの分の期限が、これより遅くなることがあります'] : []), ...food, ...common],
-        }));
+          notes: [`納める額の目安は、地方消費税を入れて ${yen(i.amount)}です`, ...food.notes, ...(f.consumptionExtended && list.length === 11 && n < 2 ? ['申告の期限を延ばしている会社は、初めの分の期限が、これより遅くなることがあります'] : []), ...common], kept: food.kept,
+          });
+        });
       }
     }
   }
@@ -222,7 +267,20 @@ export function buildDeadlines(f: DeadlineFacts): DeadlineRow[] {
     for (const kind of ['simple', 'simple-off'] as const) {
       const w = watched(kind, to);
       const better = now && f.better?.kind === kind ? `今年と同じ売上と仕入なら、来年度の消費税が ${yen(-f.better.tax)}減る見込みです` : '';
-      if (w || better || f.saved.get(`${kind}:${to}`)?.status) push(kind, `${kind}:${to}`, eveOfNextYear(to), better || w, { keepLate: !!w, notes: [kind === 'simple' ? '2 つ前の年度の課税売上高が 5,000 万円以下の会社だけです。選ぶと 2 年は続けます' : '選んでから 2 年たたないと、やめられません', '期限の日が休みの日でも、延びません'] });
+      if (w || better || f.saved.get(`${kind}:${to}`)?.status) push(kind, `${kind}:${to}`, eveOfNextYear(to), better || w, { keepLate: !!w, notes: [kind === 'simple' ? '2 つ前の年度の課税売上高が 5,000 万円以下の会社だけです。選ぶと 2 年は続けます' : '選んでから 2 年たたないと、やめられません', ...(kind === 'simple-off' && isFoodYear(bkShiftMonth(to, 12)) ? [FOOD_OFF_NEXT] : []), '期限の日が休みの日でも、延びません'] });
+    }
+    // 食料品が 1% になる月を含む年度だけの特例（令和 8 年法律第 102 号 第 3 条）
+    if (isFoodYear(to)) {
+      const say = (n: number) => (n < 0 ? `${yen(-n)}戻る計算` : `${yen(n)}納める計算`);
+      const key = `food-general:${to}`;
+      const gain = f.settings.taxpayer === 'taxable' && f.food !== null && f.food.general < f.food.simple;
+      if (gain || f.saved.get(key)?.status) push('food-general', key, bkMonthEnd(to), gain ? `今日までの帳簿では、原則なら ${say(f.food!.general)}、簡易課税なら ${say(f.food!.simple)}です` : '入れた記録があります', { notes: [
+        `「消費税簡易課税制度選択不適用届出書」を出すと、${dayText(`${bkShiftMonth(to, -11)}-01`)}から原則の計算になります。「参考事項」に「${FOOD_CUT.word}」と書きます。選んでから 2 年たっていなくても出せます`,
+        '原則の計算では、請求書か領収書を残していない仕入れの消費税を引けません。登録番号を確かめていない仕入れも、引けるものとして比べています', '簡易課税に戻すときは、特例がありません。戻す年度が始まる前の日までに、選ぶ届出を出します', '期限の日が休みの日でも、延びません',
+      ] });
+      if (now && f.settings.taxpayer === 'exempt') push('food-taxable', `food-taxable:${to}`, bkMonthEnd(to), '免税の会社です。食料品を売っているかは、帳簿からは分かりません', { unsure: '食料品を売る会社は、この年度だけ、年度の途中でも課税を選べます。1% の売上より 10% の経費の消費税が多ければ戻りますが、値段の付け方・インボイスの登録・申告の手間も変わります', notes: [
+        `使うときは、「消費税課税事業者選択届出書」の「参考事項」に「${FOOD_CUT.word}」と書きます。${dayText(`${bkShiftMonth(to, -11)}-01`)}から課税になり、ふつう 2 年は続きます`, '出したら、「設定」の消費税を「課税」に変えてください',
+      ] });
     }
     // ここから下は法人だけ。個人の青色申告の申請は、事業主の期限（`sole-deadlines.ts`）
     if (f.sole) continue;
@@ -256,7 +314,8 @@ export function buildDeadlines(f: DeadlineFacts): DeadlineRow[] {
  */
 export function stageOf(r: DeadlineRow, today: string): 1 | 2 | 3 | null {
   const { item: i } = r;
-  if (i.state !== 'open' || i.kind === 'corporate-return' || i.kind === 'consumption-return') return null;
+  // 免税の会社が課税を選ぶ特例は、得になるかを帳簿から決められないので、一覧に出すだけで知らせない（第58.30.6節）
+  if (i.state !== 'open' || i.kind === 'corporate-return' || i.kind === 'consumption-return' || i.kind === 'food-taxable') return null;
   // 役員の報酬は、決算が終わって次の報酬を決める時期（年度の始まりから 1 か月たった日）に 1 度だけ
   if (i.kind === 'officer') return today >= `${bkShiftMonth(i.date.slice(0, 7), -1)}-01` ? 1 : null;
   if (i.unsure) return i.left <= BK_DEADLINE_LIMITS.first ? 1 : null;

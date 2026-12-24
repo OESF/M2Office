@@ -21,6 +21,7 @@ export const BK_MEASURES = {
   fund: '経営セーフティ共済',
   bonus: '決算の賞与',
   prepay: '1 年分の前払い',
+  foodRule: '消費税を、今年度から原則の計算に（食料品の特例）',
   consumption: '消費税の計算方法',
   carryback: '赤字を前の年度に戻す',
 } as const;
