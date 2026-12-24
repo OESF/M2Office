@@ -86,6 +86,21 @@ test('見立て: 根拠が元の文に無ければ外し、分けて読んだ 1 
   assert.equal((await judgeLawText(fake(() => ({ verdict: 'unrelated', quote: '' })).llm, change(), 'あ。'.repeat(LAW_TRIAGE_CHARS))).readAll, false);
 });
 
+test('「関わらない」は、2 回とも同じ答えで、会社の計算の言葉が無いときだけ。違えば「迷う」にして片付けない', async () => {
+  const answers = (...v: string[]) => { let n = 0; return fake(() => ({ verdict: v[n++] ?? 'unrelated', why: 'わけ', quote: '国立の研究所' })); };
+  const same = answers('unrelated', 'unrelated');
+  assert.equal((await judgeLawText(same.llm, change(), '国立の研究所の名前を改める')).verdict, 'unrelated');
+  assert.equal(same.seen.length, 2);
+  const moved = await judgeLawText(answers('unrelated', 'relevant').llm, change(), '国立の研究所の名前を改める');
+  assert.equal(moved.verdict, 'unsure');
+  assert.match(moved.why, /読むたびに変わりました/);
+  // 段組みで字の間が空いていても、言葉を見つける
+  const words = answers('unrelated');
+  const held = await judgeLawText(words.llm, change(), '国立の研究所。貸 倒れとして損金の額に算入する');
+  assert.deepEqual([held.verdict, words.seen.length, triageOf(change(), held, [], 0).clear], ['unsure', 1, false]);
+  assert.match(held.why, /「貸倒」があります/);
+});
+
 test('文の中の指示: 文はデータとして印で囲んで渡し、指示の側に混ぜない', async () => {
   const seen: LlmRequest[] = [];
   const { llm } = fake((q) => { seen.push(q); return { verdict: 'unsure' }; });
@@ -162,9 +177,9 @@ test('見回り: 法令の改正を、変わった条だけ読ませて仕分け
   const c = w.store.rows[0]!;
   assert.deepEqual([c.status, c.triage!.clear, c.triage!.articles], ['open', true, [{ law: '消費税法施行令', article: '第16条', change: 'changed' }]]);
   assert.match(w.seen[0]!, /古い研究所[^]*新しい研究所/);
-  // 見立てたものを、次の回にもう一度読まない
+  // 見立てたものを、次の回にもう一度読まない（「関わらない」は 2 回読ませて決める）
   await w.watch.run('manual', '');
-  assert.equal(w.seen.length, 1);
+  assert.equal(w.seen.length, 2);
   const auto = watcher(LAW_PAGES, () => UNRELATED);
   await auto.watch.run('manual', '');
   assert.deepEqual([auto.store.rows[0]!.status, auto.store.rows[0]!.statusNote, auto.store.rows[0]!.handledBy], ['auto', '研究所の名前だけの置き換え', 'AI']);

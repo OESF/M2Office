@@ -12,7 +12,7 @@ import { dbTest } from './db.js';
 const OPS = 'postgres://m2office_ops:m2office_ops@localhost:3105/m2office';
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
 
-dbTest('制度の見張りの置き場: 見立てと状態を書いて読める。同じ月のまとめは 1 度だけ。会社の側からは触れない', { url: OPS, migration: 274, ready: (c) => c.query('select triage from ops.law_changes limit 0') }, async () => {
+dbTest('制度の見張りの置き場: 見立てと状態を書いて読める。同じ月のまとめは 1 度だけ。会社の側からは触れない', { url: OPS, migration: 286, ready: (c) => c.query('select triage, tell_note from ops.law_changes limit 0') }, async () => {
   const pool = new pg.Pool({ connectionString: OPS, max: 2 });
   const app = new pg.Client({ connectionString: APP });
   await app.connect();
@@ -25,6 +25,13 @@ dbTest('制度の見張りの置き場: 見立てと状態を書いて読める�
     await store.saveTriage(id, t);
     const got = (await store.change(id))!;
     assert.deepEqual([got.triage, got.code, got.from], [t, changeCode(key), '2027-04-01']);
+    await store.saveTellNote(id, 'わけ');
+    assert.equal((await store.change(id))!.tellNote, 'わけ');
+    // 読み直した中身に替えると、見立てとわけが消え、番号は変わらない
+    const text = { kind: 'build' as const, what: '計算が変わる', quote: '新しい計算', stage: 'promulgated' as const, from: '2027-01-01', to: null, boundary: 'b', audience: 'a', areas: ['payroll' as const], taxRows: [], unverified: ['率'] };
+    await store.rewriteChange(id, text);
+    const again = (await store.change(id))!;
+    assert.deepEqual(again, { ...got, ...text, triage: null, tellNote: '' });
     assert.ok(await store.setStatus(id, 'dev', '', '運営'));
     assert.equal((await store.waiting()).find((c) => c.id === id)?.dedupeKey, key);
     assert.ok((await store.changes()).some((c) => c.id === id));

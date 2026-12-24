@@ -51,16 +51,19 @@ test('文: 確かめられたものはそのまま。確かめられなければ
 test('届ける: 関わるとしたものだけ。対応していないとは言い切らない。更新で届いたものと同じなら出さない', async () => {
   const [store, bulletins] = [new MemoryLawWatchStore(), new MemoryLawBulletinStore()];
   for (const c of [change('build'), change('sure', { kind: 'notice' }), change('unsure', { kind: 'notice' }), change('dup')]) await store.addChange(c);
-  await store.saveTriage('sure', triage('relevant'));
+  for (const id of ['build', 'sure', 'dup']) await store.saveTriage(id, triage('relevant'));
+  await store.addChange(change('guess', { kind: 'build' }));
+  await bulletins.add(draft('guess'));
   await store.saveTriage('unsure', triage('unsure'));
   for (const id of ['build', 'sure', 'unsure']) await bulletins.add(draft(id));
   await bulletins.add(draft('dup', { from: '2027-10-01' }));
   const confirmed = { from: '2027-10-01', source: { url: URL_NTA } } as LawBulletinPost;
   assert.equal(await sendOnsiteBulletins(store, bulletins, TAX_RATE_TABLE, TODAY, [confirmed]), 2);
-  assert.deepEqual((await bulletins.list()).map((b) => [b.changeId, b.state]).sort(), [['build', 'sent'], ['dup', 'dismissed'], ['sure', 'sent'], ['unsure', 'draft']]);
-  assert.equal((await bulletins.posts()).find((p) => p.from === '2027-04-01')!.ours, '対応は、M2Office の更新で届きます。');
+  assert.deepEqual((await bulletins.list()).map((b) => [b.changeId, b.state]).sort(), [['build', 'sent'], ['dup', 'dismissed'], ['guess', 'draft'], ['sure', 'sent'], ['unsure', 'draft']]);
+  assert.equal((await bulletins.posts()).find((p) => p.from === '2027-04-01')!.ours, '');
+  assert.equal(bulletinOurs({ ...change('x'), status: 'dev' } as never, TAX_RATE_TABLE, TODAY, false), '対応は、M2Office の更新で届きます。');
   assert.equal(await sendOnsiteBulletins(store, bulletins, TAX_RATE_TABLE, TODAY, [confirmed]), 0, '2 度は出さない');
-  assert.match(bulletinOurs({ ...change('x'), status: 'open' } as never, TAX_RATE_TABLE, TODAY), /まだ対応していません/, 'クラウドの形は変わらない');
+  assert.match(bulletinOurs({ ...change('x'), status: 'dev' } as never, TAX_RATE_TABLE, TODAY), /まだ対応していません/, 'クラウドの形は変わらない');
 });
 
 test('通し: 見回りが変更を下書きし、そのまま会社に届く形になる。同じ時刻には 2 度見回らない', async (t) => {
@@ -68,7 +71,7 @@ test('通し: 見回りが変更を下書きし、そのまま会社に届く形
   await writeOnsiteLawSwitch(dir, { on: true, by: 'u', at: '' });
   const [store, bulletins] = [new MemoryLawWatchStore(), new MemoryLawBulletinStore()];
   await store.addChange(change('a'));
-  const llm = { name: 'local', complete: async () => ({ text: JSON.stringify({ title: '控除の上限が上がります', what: '上限が 40 万円になります。', todo: '', areas: ['accounting'], facts: [] }), tokensUsed: 1 }) } as unknown as LlmProvider;
+  const llm = { name: 'local', complete: async () => ({ text: JSON.stringify({ verdict: 'relevant', why: 'x', quote: '', basis: '令和９年４月１日から、控除の上限が 40 万円になります。', title: '控除の上限が上がります', what: '上限が 40 万円になります。', todo: '', areas: ['accounting'], facts: [] }), tokensUsed: 1 }) } as unknown as LlmProvider;
   const now = () => new Date('2026-12-24T00:00:00Z');
   const watch = new LawWatch({ store, bulletins, sources: [], now, ai: () => onsiteLawAi(async () => llm), fetcher: new MockPageFetcher({ [URL_NTA]: { body: `<html><head><title>公式</title></head><body><main><p>${MATERIAL}</p></main></body></html>` } }) });
   const tick = () => runOnsiteLawWatch({ dir, watch, store, bulletins, now, taxRates: async () => TAX_RATE_TABLE, bundled: [], notify: async () => undefined });
@@ -119,9 +122,11 @@ test('画面: 届けなかったものと、わけを並べる。届けたもの
   const dir = await tempDir(t);
   const [store, bulletins] = [new MemoryLawWatchStore(), new MemoryLawBulletinStore()];
   for (const c of [change('sent'), change('plan', { stage: 'plan' }), change('law', { kind: 'law' }), change('unread', { kind: 'unread', stage: null, unverified: ['日付'] }), change('unsure', { kind: 'notice' }),
-    change('next', { kind: 'numbers', stage: null, sourceId: 'next:care:2027-03-01' }), change('off', { kind: 'notice' }), change('stuck'), change('old', { from: '2026-04-01' }), change('unjudged', { kind: 'notice' })]) await store.addChange({ ...c, title: c.id });
+    change('next', { kind: 'numbers', stage: null, sourceId: 'next:care:2027-03-01' }), change('off', { kind: 'notice' }), change('stuck'), change('old', { from: '2026-04-01' }), change('unjudged', { kind: 'notice' }), change('hollow')]) await store.addChange({ ...c, title: c.id });
   await store.saveTriage('unsure', triage('unsure'));
   await store.saveTriage('off', triage('unrelated'));
+  for (const id of ['sent', 'stuck', 'old', 'hollow']) await store.saveTriage(id, triage('relevant'));
+  await store.saveTellNote('hollow', 'わけ');
   await bulletins.add(draft('sent'));
   await sendOnsiteBulletins(store, bulletins, TAX_RATE_TABLE, TODAY, []);
   await store.saveSource({ id: 'nta-news', lastRunAt: null, lastOkAt: null, fails: 2, error: '読めません', seen: [], pending: [], note: '' });
@@ -129,9 +134,10 @@ test('画面: 届けなかったものと、わけを並べる。届けたもの
   assert.deepEqual((await onsiteLawView(dir, store, bulletins, at)).trouble, [], '切っているあいだは、前の様子を出さない');
   await writeOnsiteLawSwitch(dir, { on: true, by: 'u', at: '' });
   const v = await onsiteLawView(dir, store, bulletins, at);
-  assert.deepEqual(v.left.map((x) => x.title).sort(), ['law', 'next', 'old', 'plan', 'stuck', 'unjudged', 'unread', 'unsure']);
+  assert.deepEqual(v.left.map((x) => x.title).sort(), ['hollow', 'law', 'next', 'old', 'plan', 'stuck', 'unjudged', 'unread', 'unsure']);
   const why = (title: string) => v.left.find((x) => x.title === title)!.why;
   assert.match(why('stuck'), /次の見回りで作ります/, '文を作れなかったものを、黙って落とさない');
+  assert.match(why('hollow'), /読み取れませんでした/);
   assert.match(why('old'), /日がたっています/);
   assert.match(why('unjudged'), /まだ読み分けていません/);
   assert.equal(v.left.find((x) => x.title === 'unread')!.from, null);
@@ -181,7 +187,7 @@ test('AI: 設定が無いか使えなければ、わけを返す', async () => {
 const OWNER = process.env['MIGRATION_DATABASE_URL'] ?? 'postgres://m2office:m2office@localhost:3105/m2office';
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
 
-dbTest('データベースの許し: ローカルの形のときだけ、会社の側のロールが見回りの記録を書ける', { url: APP, migration: 285, ready: async (c) => (await c.query("select 1 from pg_proc where proname = 'onsite_law_access'")).rowCount === 1 }, async () => {
+dbTest('データベースの許し: ローカルの形のときだけ、会社の側のロールが見回りの記録を書ける', { url: APP, migration: 286, ready: async (c) => (await c.query("select 1 from pg_proc where proname = 'onsite_law_access'")).rowCount === 1 }, async () => {
   const owner = new pg.Client({ connectionString: OWNER });
   await owner.connect();
   // 許しを替えるのも書くのも 1 つの取引の中だけで行い、最後に戻す（ほかのテストと、動いている開発の環境に影響させない）
@@ -192,6 +198,8 @@ dbTest('データベースの許し: ローカルの形のときだけ、会社�
     const [store, bulletins] = [new PostgresLawWatchStore(owner as never), new PostgresLawBulletinStore(owner as never)];
     const [id, key] = [randomUUID(), `onsite-${randomUUID()}`];
     await store.addChange(change(id, { dedupeKey: key }));
+    await store.rewriteChange(id, change(id));
+    await store.saveTriage(id, triage('relevant'));
     await store.saveSource({ id: key, lastRunAt: null, lastOkAt: null, fails: 1, error: 'x', seen: [], pending: [], note: '' });
     const run = await store.startRun('schedule', '', new Date('1999-01-01T00:00:00Z'));
     if (run) await store.finishRun(run, { read: 1, failed: 0, found: 1, skipped: [], tokens: 0, costJpy: 0 });

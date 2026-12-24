@@ -126,7 +126,7 @@ SMOKE_EXTERNAL=1 npm run smoke   # 外部の MCP サーバ（DeepWiki）への�
 npm run eval:contract-review     # 契約書チェックの評価（本物の推論。--yes で回す。費用がかかる。意味の点は別の AI の判定の役が GEMINI_API_KEY で判定し、--rejudge で答えを判定し直せる。仕様書 第28.15節・第55.7節）
 npm run eval:knowledge-search    # 知識の意味の検索の評価（本物の埋め込み。--yes で回す。仕様書 第11.7.6.5節）
 npm run eval:tax-questions       # 税の質問の 40 問と、聞くべき 6 問と、断る 10 問（本物の推論。--yes --tenant <会社> で回す。--only S-01,H-04 で一部だけ。--sources は正解のもとのページを読めるかだけを見る。仕様書 第58.22.8節）
-npm run eval:law-triage          # 制度の見張りの仕分けの 19 件（本物の推論。--yes --tenant <会社> で回す。--only R-01,N-04 で一部だけ。--sources は、e-Gov から変わった条を取り出せるかだけを見る。仕様書 第59.12.10節）
+npm run eval:law-triage          # 制度の見張りの仕分けの 26 件（法令の改正 19・公式のページ 7。本物の推論。--yes --tenant <会社> で回す。--only R-01,N-04 で一部だけ。--sources は、e-Gov から変わった条を取り出せるかだけを見る。仕様書 第59.12.10節・第59.12.13節）
 npm run eval:income-proofs       # 確定申告の書類の読み取りの 11 件（本物の推論。架空の PDF を作って読ませる。--yes --tenant <会社> で回す。--pdf <フォルダー> で書類だけ書き出す）
 ```
 

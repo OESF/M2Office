@@ -39,7 +39,7 @@ function fakeAi(answer: (req: LlmRequest) => unknown) {
   return { llm, seen };
 }
 const pickAll = (req: LlmRequest) => ({ pick: (String(req.messages[1]!.content).match(/^\d+\. /gm) ?? []).map((s) => Number.parseInt(s, 10)) });
-const normal = (req: LlmRequest) => (req.tier === 'fast' ? pickAll(req) : { changes: [CHANGE] });
+const normal = (req: LlmRequest) => (req.tier === 'fast' ? pickAll(req) : String(req.messages[0]!.content).includes('verdict') ? { verdict: 'relevant', why: 'x', quote: '', areas: [] } : { changes: [CHANGE] });
 
 function watcher(pages: MockSite, sources: LawSource[], ai: (req: LlmRequest) => unknown = normal, store = new MemoryLawWatchStore()) {
   const fetcher = new MockPageFetcher(pages);

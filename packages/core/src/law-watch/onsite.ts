@@ -13,7 +13,7 @@ import type { LlmProvider } from '../llm/provider.js';
 import { bulletinOurs, wantsBulletin } from './bulletin.js';
 import type { LawBulletinStore } from './bulletin-store.js';
 import type { LawWatch } from './service.js';
-import { lawSourceStates } from './service.js';
+import { LAW_DROPPED_BY, lawSourceStates } from './service.js';
 import type { LawWatchStore } from './store.js';
 
 const FILE = 'law-watch.json';
@@ -76,7 +76,7 @@ export async function sendOnsiteBulletins(store: Pick<LawWatchStore, 'change'>, 
   for (const b of (await bulletins.list()).filter((x) => x.state === 'draft')) {
     const c = await store.change(b.changeId);
     // 関わると言い切れないものは、案のまま残して画面に並べる
-    if (!c || (c.kind === 'notice' && c.triage?.verdict !== 'relevant')) continue;
+    if (!c || unsure(c)) continue;
     if (bundled.some((p) => sameBulletin(p, b))) { await bulletins.dismiss(b.id, BY); continue; }
     const text = onsiteText(c, b, await bulletins.material(b.id));
     if (!(await bulletins.edit(b.id, b.updatedAt, text, []))) continue;
@@ -86,6 +86,9 @@ export async function sendOnsiteBulletins(store: Pick<LawWatchStore, 'change'>, 
   return n;
 }
 
+/** 関わると言い切れていないか。給与の表は、表が使われ始めたことで決まるので見ない。 */
+const unsure = (c: LawWatchChange) => !c.sourceId.startsWith('next:') && c.triage?.verdict !== 'relevant';
+
 /** 届けなかったわけ。届けるもの・関わらないとしたものなら空。 */
 function leftWhy(c: LawWatchChange, sent: ReadonlySet<string>, today: string): string {
   if (sent.has(c.id) || c.status !== 'open' || c.triage?.verdict === 'unrelated') return '';
@@ -93,7 +96,8 @@ function leftWhy(c: LawWatchChange, sent: ReadonlySet<string>, today: string): s
   if (c.stage === 'plan' || c.stage === 'passed') return 'まだ決まっていません';
   if (c.kind === 'unread') return '中を読めませんでした';
   if (c.kind === 'law') return c.triage ? `法令の改正です。${c.triage.why}` : '法令の改正です';
-  if (c.kind === 'notice' && c.triage?.verdict !== 'relevant') return c.triage ? '関わるかを、AI が言い切れませんでした' : 'AI がまだ読み分けていません';
+  if (c.tellNote) return '変わる中身を、公式のページから読み取れませんでした';
+  if (unsure(c)) return c.triage ? '関わるかを、AI が言い切れませんでした' : 'AI がまだ読み分けていません';
   if (!c.stage) return '決まったことかが、分かりませんでした';
   // 決まっているのに届いていないもの。黙って抜けないように、必ずわけを出す
   return wantsBulletin(c, today) ? '知らせの文を、まだ作れていません。次の見回りで作ります' : '施行から日がたっています';
@@ -105,7 +109,7 @@ export async function onsiteLawView(dir: string, store: LawWatchStore, bulletins
   const [run, records, changes, list] = await Promise.all([store.lastRun(), store.sources(), store.changes(500), bulletins.list()]);
   const today = new Date(now.getTime() + 9 * 3_600_000).toISOString().slice(0, 10);
   const since = now.getTime() - LEFT_DAYS * 86_400_000;
-  const done = new Set(list.filter((b) => b.state !== 'draft').map((b) => b.changeId));
+  const done = new Set(list.filter((b) => b.state !== 'draft' && b.closedBy !== LAW_DROPPED_BY).map((b) => b.changeId));
   return {
     on: s.on,
     lastRun: run ? { startedAt: run.startedAt, finishedAt: run.finishedAt, read: run.read, failed: run.failed } : null,

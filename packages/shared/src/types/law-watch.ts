@@ -103,6 +103,8 @@ export interface LawWatchChange {
   also: { title: string; url: string }[];
   /** AI の見立て。まだ読んでいなければ `null`。 */
   triage: LawTriage | null;
+  /** 会社に知らせる文を作れなかったわけ（第59.12.7節）。無ければ空。 */
+  tellNote: string;
   status: LawChangeStatus;
   statusNote: string;
   handledBy: string;
@@ -249,14 +251,35 @@ export function plainText(s: string): string {
  * datesIn('令和９年４月１日から'); // ['2027-04-01']
  */
 export function datesIn(text: string): string[] {
-  const s = plainText(text);
-  const out: string[] = [];
-  for (const m of s.matchAll(/(?:(令和|平成|昭和)(元|\d{1,2})|(\d{4}))(?:年|[-/.])(\d{1,2})(?:月|[-/.])(\d{1,2})/g)) {
+  return [...new Set(datesAt(plainText(text)).map((x) => x.day))];
+}
+
+/** 詰めた文（{@link plainText}）の中の日付と、その前後の位置。 */
+function datesAt(s: string): { day: string; start: number; end: number }[] {
+  return [...s.matchAll(/(?:(令和|平成|昭和)(元|\d{1,2})|(\d{4}))(?:年|[-/.])(\d{1,2})(?:月|[-/.])(\d{1,2})/g)].flatMap((m) => {
     const y = m[1] ? ERAS[m[1]]! + (m[2] === '元' ? 1 : Number(m[2])) : Number(m[3]);
-    const d = iso(y, Number(m[4]), Number(m[5]));
-    if (d && !out.includes(d)) out.push(d);
-  }
-  return out;
+    const day = iso(y, Number(m[4]), Number(m[5]));
+    return day ? [{ day, start: m.index, end: m.index + m[0].length }] : [];
+  });
+}
+
+/**
+ * その日付が、書類を出した日としてだけ書かれているか（行の頭の「令和 8 年 12 月 11 日」や「…日付課法 2-35」）。
+ *
+ * @remarks 通達を出した日を「いつから」と取り違えないため（第59.4節）。1 か所でも「以後」「施行」などと書かれていれば `false`。
+ *   文に無い日付も `false`（元の文との突き合わせが示す）
+ *
+ * @example
+ * isIssueDate('令和８年12月11日\n国税局長殿', '2026-12-11'); // true
+ */
+export function isIssueDate(source: string, day: string): boolean {
+  const found = source.split('\n').map(plainText).flatMap((line) => datesAt(line).filter((x) => x.day === day).map((x) => {
+    const [before, after] = [line.slice(0, x.start), line.slice(x.end).replace(/^日/, '')];
+    // 「課評2-79 令和8年12月21日」のように、文書の番号の後に書かれたもの
+    if ((!after || /^.{0,20}殿/.test(after)) && !/(施行|適用|開始|実施|から)/.test(before)) return true;
+    return /^付/.test(after) || (x.start === 0 && !/^(以後|以降|から|より|まで|[にのは、~〜-]|施行|適用|開始|実施)/.test(after));
+  }));
+  return found.length > 0 && found.every(Boolean);
 }
 
 /**
