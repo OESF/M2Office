@@ -112,6 +112,17 @@ test('寄附金: 1 件ずつ入れ、合計が合わなければ入れない。�
   assert.deepEqual([twice.answers.gifts.length, twice.read.skipped.length], [3, 2]);
 });
 
+test('額の無い区分と合計の行は数えず、読めない区分があれば入れない。「株」の写し間違いを直す', () => {
+  const quake = (old: Record<string, unknown>) => read([{ type: 'earthquake', company: '見本損害保険梪式会社', items: [{ kind: 'quake', certified: '24,680 円', rest: null, yearly: null }, { kind: 'oldLong', ...old }] }]);
+  for (const none of [{ certified: '－', rest: null, yearly: null }, { certified: 0 }, { certified: '', yearly: '―' }, { certified: '0 円' }]) assert.deepEqual(quake(none).answers.earthquake, [{ kind: 'quake', company: '見本損害保険株式会社', amount: 24_680 }], JSON.stringify(none));
+  for (const unread of [{ certified: null, rest: null, yearly: null }, { certified: '一万' }]) assert.deepEqual([quake(unread).answers.earthquake.length, quake(unread).read.skipped.length], [0, 1], JSON.stringify(unread));
+  const item = { to: '北海道見本町', address: null, on: '令和8年4月10日', amount: 20_000, kind: 'furusato' };
+  const gift = (row: Record<string, unknown>, total: number | null = 35_000) => read([{ type: 'gift', total, items: [item, { ...item, to: '架空市', amount: 15_000 }, row] }]);
+  for (const to of [null, '寄附金の額の合計']) assert.equal(gift({ to, on: null, amount: 35_000 }).answers.gifts.length, 2);
+  assert.equal(gift({ to: null, on: null, amount: 10_000 }).answers.gifts.length, 0, '寄附先を読めない 1 件は、合計の行とみなさない');
+  assert.equal(gift({ to: null, on: null, amount: 35_000 }, null).answers.gifts.length, 0);
+});
+
 test('支払調書: 帳簿の相手に照らす。違う額と、空いた所在地だけを入れる', () => {
   const doc = { type: 'fee', payer: '（株）架空出版', address: '1234567890123', pay: 100_000, tax: 10_210 };
   const same = read([doc]);
