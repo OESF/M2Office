@@ -4,8 +4,8 @@ title: 議事録の作成・共有の使い方
 audience: all
 category: start
 group: 会議
-order: 1
-related: [agent-minutes, start-recordings, start-approvals, start-knowledge-qa, start-secretary]
+order: 2
+related: [agent-minutes, start-meeting-prep, start-recordings, start-approvals, start-knowledge-qa, start-secretary]
 ---
 会議の記録や録音から議事録を作り、**決まったことの ToDo への登録・チャットでの共有・Google ドキュメントへの保存・社内の知識への登録**まで、続けて行います。左のメニューの「議事録の作成・共有」で開きます。秘書に録音や記録を渡して「議事録にして」と頼んでも同じです。
 

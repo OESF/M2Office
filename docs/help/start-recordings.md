@@ -4,7 +4,7 @@ title: 録音から議事録やメモを作る
 audience: all
 category: start
 group: 会議
-order: 2
+order: 3
 related: [start-minutes, start-secretary, start-voice, start-agents, start-secretary-examples]
 ---
 会議の録音や、スマホで吹き込んだボイスメモを渡すと、文字に起こして文書にします。M2Office の画面で、その場で録音することもできます。
