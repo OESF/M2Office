@@ -101,12 +101,30 @@ test('案件ノートを作る: メールの動きを材料に渡して結ぶ。
   const b = new CaseNoteBuilder({ repo, llmFor: async () => llm, agentName: async () => '', mail: { store } });
   assert.deepEqual(await b.buildIfDue(T, U, llm, NOW), { created: 1, updated: 1, closed: 0 });
   assert.match(prompts[0]!, /M1\. 〔新店舗〕1 件/);
-  assert.match(prompts[0]!, /件名: 見積の件 a1／一言: 見積の金額を確かめたい/);
+  assert.match(prompts[0]!, /相手: 山田／件名: 見積の件 a1／一言: 見積の金額を確かめたい/);
   assert.match(prompts[0]!, /結んだメール: 〔新店舗〕/);
   assert.equal(notes.find((n) => n.id === 'c1')!.mailCategoryId, 'mc-mihon');
   const made = notes.find((n) => n.title === '新店舗の内装')!;
   assert.equal(made.mailCategoryId, 'mc-shop', '新店舗は新しい案件に結び直す');
   assert.equal(made.mailOnly, true);
+});
+
+test('別の人の話: メールの相手を材料に渡し、別の人の話をまとめない決まりを伝える。相手の違うカテゴリーは、答えの 0 で結びを外す', async () => {
+  const notes = [note('c1', '青木様 面談', { mailCategoryId: 'mc-aoki' })];
+  const { repo } = fakeRepo(notes);
+  const store = new MemoryMailStore();
+  await store.saveCategory(o, { id: 'mc-aoki', name: '青木', note: '青木さんとの面談', lastAt: '', endedAt: null, seen: 3 });
+  await store.saveThread(o, thread('a1', 'mc-aoki', { from: '"本田 翔" <honda@family.example>', subject: '面談の日程' }));
+  await store.saveThread(o, thread('a2', 'mc-aoki', { group: 'waiting', from: 'x', sentTo: 'aoki@design.example', subject: 'Re: 面談' }));
+  const prompts: string[] = [];
+  const llm = llmOf({ update: [{ n: 1, state: '面談を終えた', mail: 0 }], create: [{ title: '本田さん サイトの制作', state: '日程の確認', next: '', due: null, lastDay: '2026-11-10', mail: 1, onlyMail: true }] }, prompts);
+  await new CaseNoteBuilder({ repo, llmFor: async () => llm, agentName: async () => '', mail: { store } }).buildIfDue(T, U, llm, NOW);
+  assert.match(prompts[0]!, /M1\. 〔青木〕（青木さんとの面談）2 件/);
+  assert.match(prompts[0]!, /相手: 本田 翔／件名: 面談の日程/);
+  assert.match(prompts[0]!, /相手: aoki@design\.example／件名: Re: 面談/);
+  assert.match(prompts[0]!, /別の人の話を、1 つの案件にまとめません/);
+  assert.equal(notes.find((n) => n.id === 'c1')!.mailCategoryId, null);
+  assert.equal(notes.find((n) => n.title === '本田さん サイトの制作')!.mailCategoryId, 'mc-aoki');
 });
 
 test('会話の材料があるときにできた案件は、推論が言わない限りメールだけの印を付けない。材料が何も無ければ作らない', async () => {

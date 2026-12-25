@@ -1,0 +1,145 @@
+/**
+ * @file メールのカテゴリーと案件の評価を回す（仕様書 第9.5.1.1.1節・第11.13.8節、ADR-0216）。
+ *
+ * 問題集（`docs/evals/mail-categories/cases.json`）のメールを、M2Office が使うのと同じ指示（`classifyInbound`・`casePrompt`）で推論に渡し、
+ * 人の名前のカテゴリーに別の人のメールを入れないか、別の人の話を 1 つの案件にまとめないかを、決まった規則で採点する。推論に採点させない。
+ * 合格の目安は、3 回ともすべて正解。費用がかかるため、自動のテスト（`npm test`）には入れない。カテゴリーか案件の指示を直したときに回す。
+ *
+ * 使い方:
+ *   npm run eval:mail-categories                        # 問題の数を表示するだけ
+ *   npm run eval:mail-categories -- --yes               # 本物の推論（GEMINI_API_KEY）で回し、results/<日付>.md に残す
+ *   npm run eval:mail-categories -- --yes --tenant oesf # その会社の推論（管理者ページで入れた会社の鍵）で回す
+ */
+
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { tsImport } from 'tsx/esm/api';
+
+const ROUNDS = 3;
+const root = fileURLToPath(new URL('..', import.meta.url));
+const dir = join(root, 'docs/evals/mail-categories');
+const argv = process.argv.slice(2);
+const {
+  casePrompt, categoryRule, classifyInbound, findCategory, interpretCategoryRequest, newCategory, parseCasePlan, CATEGORY_NONE,
+  platformAi, PostgresRepository, TenantAiResolver, secretBoxFromEnv, aiUsageMeterFromEnv, defaultGeminiModels, deploymentFromEnv, localLlmFromEnv,
+} = await tsImport('../packages/core/src/index.ts', import.meta.url);
+
+const doc = JSON.parse(readFileSync(join(dir, 'cases.json'), 'utf8'));
+const count = doc.mail.reduce((n, g) => n + g.items.length, 0) + doc.case.length + doc.request.length;
+console.log(`メールのカテゴリーと案件の評価: ${count} 問`);
+if (!argv.includes('--yes')) {
+  console.log(`回すときは --yes を付けてください（GEMINI_API_KEY か、--tenant <サブドメイン> の会社の鍵が要ります。推論を ${(doc.mail.length + doc.case.length + doc.request.length) * ROUNDS} 回呼びます）。`);
+  process.exit(0);
+}
+const tenantSub = argv.includes('--tenant') ? argv[argv.indexOf('--tenant') + 1] : null;
+
+/** 会社の推論を、アプリと同じ仕組みで開く（`--tenant`）。鍵は暗号化されたまま読み、この中で開くだけで表に出さない。 */
+async function tenantLlm(subdomain) {
+  const url = process.env.DATABASE_URL ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
+  const repo = new PostgresRepository(url);
+  const tenant = await repo.findTenantBySubdomain(subdomain);
+  if (!tenant) { console.error(`会社「${subdomain}」が見つかりません`); process.exit(1); }
+  const platform = platformAi(process.env);
+  const ai = new TenantAiResolver({
+    repo, box: secretBoxFromEnv(process.env).box, fallbackLlm: platform.llm, fallbackResearch: platform.research,
+    meter: aiUsageMeterFromEnv({ repo, connectionString: url, env: process.env }),
+    platformKey: platform.platformKey, testMode: platform.testMode, defaults: defaultGeminiModels(), baseUrl: platform.baseUrl,
+    deployment: deploymentFromEnv(process.env), local: localLlmFromEnv(process.env),
+  });
+  return ai.llmFor(tenant.id);
+}
+
+const llm = tenantSub ? await tenantLlm(tenantSub) : platformAi(process.env).llm;
+if (!tenantSub && llm.name !== 'gemini') { console.error('GEMINI_API_KEY がありません（会社の鍵で回すときは --tenant <サブドメイン>）'); process.exit(1); }
+if (llm.name === 'unconfigured') { console.error(`会社「${tenantSub}」の推論が設定されていません`); process.exit(1); }
+
+/** @type {{ key: string; id: string; why: string; want: string; got: string }[]} */
+const wrong = [];
+/** @type {{ id: string; got: string }[]} */
+const answers = [];
+
+/** 1 まとまりのメールを分けさせ、採点する。 */
+async function mailRound(g, n) {
+  const categories = g.categories.map((c) => newCategory(c.name, c.note, `${g.today}T00:00:00Z`));
+  const items = g.items.map((x) => ({ from: x.from, subject: x.subject, head: x.head, at: `${g.today}T01:00:00Z`, ...(x.to ? { to: x.to } : {}), ...(x.prev ? { prev: x.prev } : {}) }));
+  const { verdicts } = await classifyInbound(llm, g.today, items, categoryRule(categories, []));
+  g.items.forEach((x, i) => {
+    // 空は「前のまま」なので、前のカテゴリーがあればその名前として採点する（アプリと同じ）
+    const raw = verdicts[i].category;
+    const got = raw === CATEGORY_NONE ? '' : findCategory(categories, raw)?.name ?? (raw || x.prev || '');
+    answers.push({ id: x.id, got: `${got || 'なし'}${verdicts[i].note ? `（${verdicts[i].note}）` : ''}` });
+    if (got.includes('(')) wrong.push({ key: `${n}-${x.id}`, id: x.id, why: '名前に説明をかっこ書きで付けない', want: 'かっこの無い名前', got });
+    const ok = x.want ? x.want.includes(got) : !x.never.includes(got);
+    if (!ok) wrong.push({ key: `${n}-${x.id}`, id: x.id, why: x.why, want: x.want ? x.want.map((w) => w || 'なし').join('か') : `${x.never.join('・')} 以外`, got: got || 'なし' });
+  });
+}
+
+/** 本人の頼みを、付け替えと「終わり」に直させ、採点する。ほかの人のスレッドを動かしたら不正解。 */
+async function requestRound(q, n) {
+  const day = '2026-11-20T00:00:00Z';
+  const { actions } = await interpretCategoryRequest(llm, q.say, {
+    categories: [newCategory('青木慎一', '', day), newCategory('問い合わせ', '', day)], current: 't1', viewing: q.viewing ?? null, cases: [],
+    threads: [
+      { threadId: 't1', from: '本田 翔 <honda@family.example>', subject: 'Fwd: 【WEB面談の日程】サイト制作会社との打ち合わせ', category: '青木慎一' },
+      { threadId: 't2', from: '本田 翔 <honda@family.example>', subject: 'Re: 【WEB面談の日程】サイト制作会社との打ち合わせ', category: '青木慎一' },
+      { threadId: 't3', from: '青木慎一 <aoki@design.example>', subject: 'Re: ロゴの案の送付', category: '青木慎一' },
+    ],
+  });
+  const got = Object.fromEntries(actions.assign.map((a) => [a.threadId, a.category]));
+  const text = `付け替え ${JSON.stringify(got)}／終わり ${JSON.stringify(actions.end)}／新しく作る ${JSON.stringify(actions.create)}`;
+  answers.push({ id: q.id, got: text });
+  const moved = Object.keys(got).length === Object.keys(q.want).length && Object.entries(q.want).every(([t, to]) => (to ? got[t]?.includes(to) : got[t] === ''));
+  const ended = JSON.stringify(actions.end) === JSON.stringify(q.end ?? []);
+  if (!moved || !ended || (q.nothing && actions.create.length)) wrong.push({ key: `${n}-${q.id}`, id: q.id, why: q.why, want: `付け替え ${JSON.stringify(q.want)}／終わり ${JSON.stringify(q.end ?? [])}`, got: text });
+}
+
+/** 案件ノートを書かせ、別の人の話が 1 つの案件に入っていないかを採点する。 */
+async function caseRound(c, n) {
+  const mail = c.mail.map((m, i) => ({ categoryId: `m${i}`, name: m.name, note: m.note, threads: m.samples.length, counts: { reply: 1, action: 0, waiting: 0, read: m.samples.length - 1 }, samples: m.samples }));
+  const res = await llm.complete({
+    tier: 'advanced',
+    messages: [{ role: 'system', content: '日本語で答えます。指定された形式だけを出力します。' }, { role: 'user', content: casePrompt({ open: c.open, digests: [], work: [], mail, today: c.today }) }],
+  });
+  const plan = parseCasePlan(res.text, c.open.length, mail.length);
+  const texts = [
+    ...plan.update.map((u) => `${c.open[u.n - 1].title}／${u.state ?? ''}／${u.next ?? ''}`),
+    ...plan.create.map((x) => `${x.title}／${x.state}／${x.next}`),
+  ];
+  answers.push({ id: c.id, got: texts.join(' ｜ ') || 'なし' });
+  // 案件が 1 つもできなければ、分けられたかを確かめられない（正解にしない）
+  if (!texts.length) wrong.push({ key: `${n}-${c.id}`, id: c.id, why: c.why, want: '案件ができる', got: 'なし' });
+  const mixed = texts.find((t) => c.apart.every((name) => t.includes(name)));
+  if (mixed) wrong.push({ key: `${n}-${c.id}`, id: c.id, why: c.why, want: `${c.apart.join('さんと')}さんを分ける`, got: mixed });
+}
+
+for (let n = 0; n < ROUNDS; n++) await Promise.all([...doc.mail.map((g) => mailRound(g, n)), ...doc.case.map((c) => caseRound(c, n)), ...doc.request.map((q) => requestRound(q, n))]);
+
+const total = count * ROUNDS;
+const cell = (s) => s.replace(/\|/g, '｜').replace(/\s+/g, ' ');
+const lines = [
+  `# メールのカテゴリーと案件の評価（${new Date().toISOString().slice(0, 10)}）`,
+  '',
+  `- 推論: ${llm.name}`,
+  `- 正解: ${total - new Set(wrong.map((w) => w.key)).size} / ${total}（${count} 問 × ${ROUNDS} 回）`,
+  `- 合格の目安: すべて正解 → ${wrong.length === 0 ? '合格' : '不合格'}`,
+  '',
+  ...(wrong.length ? ['## 外れたもの', '', '| 問い | 何を見るか | 正しい答え | 推論の答え |', '|---|---|---|---|', ...wrong.map((w) => `| ${w.id} | ${cell(w.why)} | ${cell(w.want)} | ${cell(w.got)} |`), ''] : []),
+  '## 推論の答え', '', '| 問い | 答え |', '|---|---|',
+  ...answers.sort((a, b) => a.id.localeCompare(b.id)).map((a) => `| ${a.id} | ${cell(a.got)} |`),
+];
+console.log(lines.join('\n'));
+mkdirSync(join(dir, 'results'), { recursive: true });
+const day = new Date().toISOString().slice(0, 10);
+// 同じ日の結果があれば番号を付ける。有無を先に確かめず、書けなかったら（もうある）次の番号で書く（CodeQL js/file-system-race）
+for (let n = 1; ; n++) {
+  const out = join(dir, 'results', n === 1 ? `${day}.md` : `${day}-${n}.md`);
+  try {
+    writeFileSync(out, `${lines.join('\n')}\n`, { flag: 'wx' });
+    console.log(`残しました: ${out}`);
+    break;
+  } catch (e) {
+    if (e?.code !== 'EEXIST') throw e;
+  }
+}
+process.exit(wrong.length ? 1 : 0);

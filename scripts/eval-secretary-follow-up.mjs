@@ -12,13 +12,13 @@
  *   npm run eval:secretary-follow-up -- --yes         # 本物の推論（GEMINI_API_KEY）で前と後を回し、results/<日付>.md に残す
  *   npm run eval:secretary-follow-up -- --yes --after # 直した後だけを回す
  *   npm run eval:secretary-follow-up -- --stub        # 見本の推論で仕組みだけを確かめる（費用なし・結果は残さない）
- *   npm run eval:secretary-follow-up -- --yes --only A # 分類（A〜F）か ID で絞る
+ *   npm run eval:secretary-follow-up -- --yes --only A # 分類（A〜F）か ID で絞る（`,` で並べられる）
  *   npm run eval:secretary-follow-up -- --yes --tenant oesf # その会社の推論（管理者ページで入れた会社の鍵）で回す
  *   npm run eval:secretary-follow-up -- --yes --after --set secretary-routing --tenant oesf # 取り次ぎの問題集（第49.10節）で回す
  *
  * `--set <名前>` は `docs/evals/<名前>/cases.json` を使う（既定は secretary-follow-up）。問題の `connections` は会社の接続の名前、
  * `expect.routeIn` はどれかに回れば合格の先、`expect.notRoute` は回ってはならない先。先の `mail-check` はメールの確認、`open` は話に出たものを開く。
- * `features` は使える機能（inventory・notices・reservations・cards・approvals・plans・schedules）。`expect.read` は読み取りが選ぶべき先（`inventory:stock` など。
+ * `features` は使える機能（inventory・notices・reservations・cards・approvals・plans・schedules・site）。`expect.read` は読み取りが選ぶべき先（`inventory:stock` など。
  * 機能は見本なので、扱いの中身は採点しない）、`expect.notRead` は選んではならない先（`inventory:*` のように頭で指せる）、`expect.ownTodo` は本人の用事と読むか。
  *
  * `--tenant <サブドメイン>` は、データベース（DATABASE_URL）からその会社を引き、アプリと同じ仕組み（TenantAiResolver）で
@@ -41,13 +41,13 @@ const only = argv.includes('--only') ? argv[argv.indexOf('--only') + 1] : null;
 
 const core = await tsImport('../packages/core/src/index.ts', import.meta.url);
 const {
-  Secretary, OFFICIAL_AGENTS, CARD_UPDATE, CARD_BULK_MAIL, platformAi, StubLlmProvider, PostgresRepository, TenantAiResolver, secretBoxFromEnv, aiUsageMeterFromEnv,
+  Secretary, OFFICIAL_AGENTS, SITE_UPDATE_AGENTS, CARD_UPDATE, CARD_BULK_MAIL, platformAi, StubLlmProvider, PostgresRepository, TenantAiResolver, secretBoxFromEnv, aiUsageMeterFromEnv,
   withAiUsage, defaultGeminiModels, deploymentFromEnv, localLlmFromEnv,
 } = core;
 const tenantSub = argv.includes('--tenant') ? argv[argv.indexOf('--tenant') + 1] : null;
 
 const doc = JSON.parse(readFileSync(join(dir, 'cases.json'), 'utf8'));
-const cases = doc.cases.filter((c) => !only || c.category === only || c.id === only);
+const cases = doc.cases.filter((c) => !only || only.split(',').some((o) => c.category === o || c.id === o));
 console.log(`${doc.title ?? setName}: ${cases.length} 問`);
 if (!argv.includes('--yes') && !stub) {
   console.log('回すときは --yes を付けてください（GEMINI_API_KEY か、--tenant <サブドメイン> の会社の鍵が要ります。1 問で推論を 2〜4 回呼びます）。仕組みだけなら --stub。');
@@ -152,14 +152,14 @@ async function runCase(c, workingMemory) {
   const started = [];
   // メールの画面の見本（メールの確認を選べるようにする）。中身は無い（一覧は読めない形で返す）
   const empty = new Proxy({}, { get: () => async () => [] });
-  const mail = new Proxy({ store: empty }, { get: (o, k) => (k in o ? o[k] : async () => (k === 'overview' ? null : [])) });
+  const mail = new Proxy({ store: empty, categoryRequest: async () => ({ text: '（見本）直しました', tokensUsed: 0 }) }, { get: (o, k) => (k in o ? o[k] : async () => (k === 'overview' ? null : [])) });
   // 機能の見本（読み取りの選べる先に出すため。扱いの中身は採点しない）
   const f = new Set(c.features ?? []);
   const anything = () => new Proxy({}, { get: () => async () => [] });
   const reads = [];
   let ownTodo = false;
   const s = new Secretary({
-    repo, llm, connector, agents: [...AGENTS, ...(f.has('cards') ? [CARD_UPDATE, CARD_BULK_MAIL] : [])], workingMemory, mail,
+    repo, llm, connector, agents: [...AGENTS, ...(f.has('cards') ? [CARD_UPDATE, CARD_BULK_MAIL] : []), ...(f.has('site') ? SITE_UPDATE_AGENTS.filter((a) => a.id === 'site-updates:edit') : [])], workingMemory, mail,
     onTrace: (_t, _u, action, target, detail) => { if (action === 'secretary.read') { reads.push(target); ownTodo = detail?.ownTodo === true; } },
     ...(f.has('inventory') ? { inventory: { access: async () => true, service: anything() } } : {}),
     // お知らせの見本: 本人に 1 件届いている

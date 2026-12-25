@@ -664,8 +664,8 @@ export class Secretary {
     const routingMemories = await Promise.resolve().then(() => this.deps.repo.listRoutingMemories(tenantId, userId)).catch(() => []);
     const mentions = wm.mentions.filter((m) => m.url && m.kind !== 'run').slice(0, OPEN_MENTIONS_MAX);
     // 開いている 1 件（第10.7.4.3節）。中身を尋ねる頼みは、読める先（調べもの）を選ばせる
-    const openItem = wm.screen?.item
-      ? `${wm.screen.item.kind === 'mail' ? 'メール' : '資料'}「${wm.screen.item.title}」を開いています。頼みが「これ」「この資料」「このメール」などでこれを指し、中身や関わることを尋ねる・似たものを探すなら${lookup ? ` ${LOOKUP_AGENT_ID}` : '、それを読める先'}を選んでください（秘書は中身を読んでいない）`
+    const openItem = wm.screen?.item && wm.screen.item.kind !== 'mail-category'
+      ? `${wm.screen.item.kind === '資料' ? `資料「${wm.screen.item.title ?? ''}」` : '「いまの状況」の、開いている 1 件（メール・取引先など。題名はデータ）'}を開いています。頼みが「これ」「この資料」「このメール」などでこれを指し、中身や関わることを尋ねる・似たものを探すなら${lookup ? ` ${LOOKUP_AGENT_ID}` : '、それを読める先'}を選んでください（秘書は中身を読んでいない）`
       : undefined;
     // 各機能の頼み（第49.5節・第49.12節 段 3）。使える機能だけを選べる先にする。種類は読み取りが決め、言葉の一覧で見分けない
     const features = await this.featureChoices(tenantId, userId, enabled, lookup);
@@ -760,7 +760,11 @@ export class Secretary {
       return this.delegate(tenantId, userId, message, lookup, '名刺を探す依頼', llm);
     }
     // メールの画面への頼み（第9.5.1.1節）。止める・戻す・すぐ知らせる相手・待つ日数・済んだ・返事の下書き・返事待ち
-    let mailCmd = !pastOnly && this.deps.mail ? mailCommand(cmd) : null;
+    // 分け方の直しかどうかは読み取りが決める（言い方の形では決めない。第49.5節）。読み取りがほかの先を選んだら、言い方の形で上書きしない
+    const sorts = reading?.to === MAIL_SORT && !!this.deps.mail;
+    let mailCmd: MailCommand | null = !pastOnly && this.deps.mail ? mailCommand(cmd) : null;
+    if (sorts) mailCmd = { kind: 'teach', text: cmd, weak: false };
+    else if (mailCmd?.kind === 'teach' && reading && reading.to !== READ_ANSWER) mailCmd = null;
     // 「A と B は同じにして」は、カテゴリーが 1 つも無ければメールの頼みとして扱わない
     if (mailCmd?.kind === 'teach' && mailCmd.weak && !(await this.deps.mail!.store.categories({ tenantId, userId }).catch(() => [])).length) mailCmd = null;
     // 「〇〇さんのことは忘れて」は、ふつうの記憶の直しの前に見ている（合わなかったものだけがここに来る）
@@ -782,14 +786,17 @@ export class Secretary {
           await this.audit(tenantId, userId, 'secretary.route', siteEdit.id);
           return this.delegate(tenantId, userId, asked.message, siteEdit, 'サイトのカテゴリー・タグの依頼', llm);
         }
-        const original = this.deps.mail ? mailCommand(asked.message) : null;
+        const original: MailCommand | null = this.deps.mail ? mailCommand(asked.message) ?? { kind: 'teach', text: asked.message, weak: false } : null;
         if (original) {
           const answer = await this.answerMailCommand(tenantId, userId, original);
           await this.audit(tenantId, userId, 'secretary.mail', original.kind);
           return { reply: { layer: 'light', ...answer }, keep: true };
         }
       }
-      const target = categoryTarget(cmd);
+      // 読み取りがメールの分け方の直しと読んだら、カテゴリーの名前に「サイト」などの言葉があっても、サイトの頼みにしない。
+      // 頼みに手がかりが無くても、メールの画面を開いていればメールのこととみなし、聞き返さない（第10.7.4.3節）
+      const said = categoryTarget(cmd);
+      const target = sorts && (said !== 'unknown' || wm.screen?.view === 'mail') ? 'mail' : said;
       if (target === 'site') {
         await this.audit(tenantId, userId, 'secretary.route', siteEdit.id);
         return this.delegate(tenantId, userId, message, siteEdit, 'サイトのカテゴリー・タグの依頼', llm);
@@ -1592,7 +1599,7 @@ export class Secretary {
       // 照会（層 1 の定型に当たらない言い方のとき）。ファイルを渡されたときは選ばせない
       ...(!fileGiven ? DIRECT_QUERIES.map((q) => ({ id: `${DIRECT_PREFIX}${q.id}`, text: `${q.label}（いまのデータをそのまま並べて答える${q.readHint ? `。${q.readHint}` : ''}）` })) : []),
       ...(more.howTo ? [{ id: READ_HOW_TO, text: 'M2Office の使い方・操作のしかたの質問（ヘルプと社内の規程から答える）' }] : []),
-      ...(more.mailCheck ? [{ id: READ_MAIL_CHECK, text: '相手や件名を決めずに、受信トレイ全体を見て、大事なもの・返事が要るものを案内してほしい頼み。特定の相手・件名のメールを探す頼みは調べもの' }] : []),
+      ...(more.mailCheck ? [{ id: READ_MAIL_CHECK, text: 'メールの確認 — 相手や件名を決めずに、受信トレイ全体を見て、大事なもの・返事が要るものを案内してほしい頼み。特定の相手・件名のメールを探す頼みは調べもの' }] : []),
       ...(more.mentions?.length ? [{ id: READ_OPEN, text: '前に話に出たもの（下の「話に出たもの」）と同じものを、もう一度見たい・開きたい・リンクがほしい頼みだけに選ぶ。頼みが話に出ていない会社・件・もの（別の 1 件）を求めるなら、探す頼みなので最後に頼んだ業務と同じ先' }] : []),
       ...(more.signage ? [{ id: READ_SIGNAGE, text: '店内・社内のサイネージ（画面）に出す・消す頼み' }] : []),
       ...(more.extra ?? []),
@@ -1629,6 +1636,9 @@ export class Secretary {
     }
     choices.push({ id: MEMORY_FIX, text: '秘書が覚えていることの誤りを直す・忘れさせる頼み（「それは違う、担当は佐藤さん」「〇〇のことは忘れて」）' });
     choices.push({ id: LAUNCHER, text: '上の帯のアプリの一覧（格子のボタン）に、サービスやリンクを足す・外す・並べ替える頼み' });
+    if (this.deps.mail) {
+      choices.push({ id: MAIL_SORT, text: '届いているメールの分け方（カテゴリー・仕事のまとまり・大事か宣伝か）を直す頼み。付ける・外す・消す・まとめる・名前を変える・「〇〇からのメールは△△の件ではない」。サイトやブログの記事・資料のカテゴリーは、それを扱う業務の仕事（選べる先に無ければ answer）。メールを探す・読む頼みも別' });
+    }
     if (this.deps.notices) {
       // 本人に届いているお知らせの題名を添える（「年末調整、出したよ」がどのお知らせの話か、読み取りが分かるように）
       const mine = await this.deps.notices.forUser(tenantId, userId).catch(() => []);
@@ -1775,7 +1785,9 @@ export class Secretary {
       case 'drafts':
         return done(mailDraftsText(await mail.overview(o)));
       case 'teach': {
-        const r = await mail.categoryRequest(o, c.text);
+        // 開いているメールと、絞って見ているカテゴリー（「このメール」「この分類」が指すもの）
+        const item = this.working.get(`${tenantId}\u0000${userId}`)?.screen?.item;
+        const r = await mail.categoryRequest(o, c.text, new Date(), item?.kind === 'mail' || item?.kind === 'mail-category' ? item : undefined);
         return { text: r.text, evidence: note, tokensUsed: r.tokensUsed };
       }
       case 'lessons':
@@ -2063,6 +2075,8 @@ const OPEN_MENTIONS_MAX = 8;
 const HELP_NOTE = 'help-note';
 const MEMORY_FIX = 'memory-fix';
 const LAUNCHER = 'launcher';
+/** メールの分け方（カテゴリー・振り分け）の直し（第9.5.1.1.1節「直し方」）。 */
+const MAIL_SORT = 'mail-sort';
 const NOTICE = 'notice';
 /** 本人のメモの頼み（第10.17節）。 */
 const MEMO = 'memo';
@@ -2086,7 +2100,7 @@ const ROUTE_DIFFERENCES = [
   `- メール・資料・やり取りに書かれた事実（決まった納期・条件など）を尋ねる問い → ${LOOKUP_AGENT_ID}（読まないと答えられない）`,
   `- 行程・道順・時刻を調べて組む頼み → ${LOOKUP_AGENT_ID}。前に出た結果を 1 つの業務（予定の登録など）に渡すだけの頼みは、その業務（段取りではない）`,
   `- 照会で答えられる頼みは、「詳しく」「詳細」「中身も」と言われても照会（照会は中身を並べて答える）`,
-  `- 本人のメール・資料（ナレッジの整理）・予定・会社の接続のデータを「探す・見せる・読む」依頼 → ${LOOKUP_AGENT_ID}（調べもの）。作る・送る依頼ではない`,
+  `- 本人のメール・資料（ナレッジの整理）・会社の接続のデータや、照会の範囲の外の予定を「探す・見せる・読む」依頼 → ${LOOKUP_AGENT_ID}（調べもの）。作る・送る依頼ではない`,
   `- 「〇〇から来てない？」「〇〇のもある？」のように、本人のメール・資料があるかを尋ねる問いも → ${LOOKUP_AGENT_ID}（探さないと答えられない）`,
   '- 文書・スライド・下書き・返信を「作る」依頼 → それを作る業務。探すだけの依頼には選ばない',
   '- 外の最新の情報（Web・ニュース・時刻表・天気）を調べる依頼 → 調べもの（Web を調べる業務があればそちら）',

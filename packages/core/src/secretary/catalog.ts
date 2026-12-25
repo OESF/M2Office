@@ -148,7 +148,7 @@ const schedule: DirectQuery = {
   id: 'calendar-range',
   label: '予定の確認',
   patterns: [SCHEDULE_ASK],
-  readHint: '今日・明日・今後 7 日間の予定と、次の予定だけを答えられる。ほかの日（来週の金曜・〇月〇日など）は答えられない',
+  readHint: '今日・明日・今週（今後 7 日間）の予定の時刻・題名・場所と、次の予定を答えられる。ほかの日（来週の金曜・〇月〇日など）は答えられない',
   compartment: null,
   async answer(ctx) {
     const range = rangeOf(ctx.message);

@@ -7,7 +7,9 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SITE_UPDATE_EDIT, Secretary, type LlmProvider, type Memory, type Repository } from '../src/index.js';
+import { OFFICIAL_AGENTS, SITE_UPDATE_EDIT, Secretary, type LlmProvider, type Memory, type Repository } from '../src/index.js';
+
+const SECRETARY_LOOKUP = OFFICIAL_AGENTS.find((a) => a.id === 'secretary-lookup')!;
 
 function setup() {
   const memories: Memory[] = [];
@@ -63,4 +65,52 @@ test('手がかりの無い「カテゴリー」は 1 度だけ聞き返し、�
   const again = await s.respond('t', 'u1', 'イベントというカテゴリーを作って');
   assert.doesNotMatch(again.text, /メールのカテゴリーですか/, '2 度目は聞かない');
   assert.equal(started.length, 2);
+});
+
+/** 読み取りが決まった先を選ぶ秘書。メールの直しに届いた頼みと、調べものに回った頼みを数える。 */
+function setupSort(to: string, agents = [SECRETARY_LOOKUP]) {
+  const asked: string[] = [];
+  const lookups: string[] = [];
+  const viewing: unknown[] = [];
+  const repo = {
+    getTenantSettings: async () => ({ agents: { disabled: [] }, access: { scopes: {} }, company: { legalName: '', shortName: '' }, automation: {} }),
+    getUserSettings: async () => ({ secretary: { name: '', callMe: '', style: 'polite', proactivity: 'low' }, memory: { keepConversations: true, learning: true, excludes: [] }, profile: { timezone: 'Asia/Tokyo' }, display: {} }),
+    findUserById: async () => ({ id: 'u1', displayName: '本人', roles: [] }),
+    listMemories: async () => [], listRoutingMemories: async () => [], listUserCompartments: async () => [], getUserProfile: async () => null,
+    searchKnowledge: async () => ({ hits: [], rewrites: [] }), appendAudit: async () => undefined, appendConversation: async () => undefined, addLearningCount: async () => undefined,
+  } as unknown as Repository;
+  const llm = {
+    name: 'fake',
+    complete: async (req: { messages: { content: string }[] }) => ({
+      text: req.messages[0]!.content.startsWith('秘書への頼みを読み取り') ? JSON.stringify({ reason: '', to, kind: '', open: [], refersBack: false, changes: true, ownTodo: false }) : '答え', tokensUsed: 1,
+    }),
+  } as unknown as LlmProvider;
+  const s = new Secretary({
+    repo, llm, connector: {} as never, agents,
+    startAgent: async () => ({ runId: 'run-1', already: false }),
+    startLookup: async (_t: string, _u: string, request: string) => { lookups.push(request); return { runId: 'run-lookup', already: false }; },
+    mail: { store: { categories: async () => [] }, categoryRequest: async (_o: unknown, text: string, _now: Date, v?: unknown) => { asked.push(text); viewing.push(v); return { text: 'カテゴリーを直しました。', tokensUsed: 1 }; } } as never,
+  });
+  return { s, asked, lookups, viewing };
+}
+
+test('メールの分け方の直しかどうかは読み取りが決める。決まった言い方に当たらなくても届き、ほかの先を選んだら言い方の形で上書きしない', async () => {
+  const sort = setupSort('mail-sort', [SECRETARY_LOOKUP, SITE_UPDATE_EDIT]);
+  // カテゴリーの名前に「ホームページ」があってもサイトの頼みにしない
+  for (const m of ['このメールは青木さんの件ではないよ', '本田さんのメールは青木さんのカテゴリーではなくホームページのカテゴリー']) await sort.s.respond('t', 'u1', m);
+  assert.equal(sort.asked.length, 2);
+  const look = setupSort('secretary-lookup');
+  await look.s.respond('t', 'u1', '本田さんからのメールは青木さんのカテゴリーに入れてあったか調べて');
+  assert.equal(look.lookups.length, 1);
+  assert.equal(look.asked.length, 0);
+});
+
+test('開いている画面: 見ているメールやカテゴリーを直しに渡す。手がかりの無い「カテゴリー」も、メールの画面ならメールのこととみなして聞き返さない', async () => {
+  const { s, asked, viewing } = setupSort('mail-sort', [SECRETARY_LOOKUP, SITE_UPDATE_EDIT]);
+  const item = { kind: 'mail-category', id: 'mc-1', title: '青木慎一' };
+  await s.respond('t', 'u1', 'このカテゴリーを削除して', undefined, { screen: { view: 'mail', label: 'メール', item } });
+  assert.deepEqual(viewing, [item]);
+  const ask = await s.respond('t', 'u1', 'このカテゴリーを削除して');
+  assert.match(ask.text, /メールのカテゴリーですか、サイト/, '画面が分からなければ、いままでどおり聞き返す');
+  assert.equal(asked.length, 1);
 });

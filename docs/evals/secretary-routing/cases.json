@@ -900,6 +900,161 @@
     "ownTodo": false
    },
    "features": []
+  },
+  {
+   "id": "J-37",
+   "category": "J",
+   "history": [],
+   "message": "本田さんからのメールは青木さんのカテゴリーから外して",
+   "expect": {
+    "read": "mail-sort"
+   },
+   "features": []
+  },
+  {
+   "id": "J-38",
+   "category": "J",
+   "history": [],
+   "message": "本田さんからのメールは青木さんの件ではなく、ホームページの件です",
+   "expect": {
+    "read": "mail-sort"
+   },
+   "features": []
+  },
+  {
+   "id": "J-39",
+   "category": "J",
+   "history": [],
+   "message": "青木慎一というメールのカテゴリーを削除して",
+   "expect": {
+    "read": "mail-sort"
+   },
+   "features": []
+  },
+  {
+   "id": "J-40",
+   "category": "J",
+   "history": [],
+   "message": "このメールは青木さんの件ではないよ",
+   "expect": {
+    "read": "mail-sort"
+   },
+   "features": []
+  },
+  {
+   "id": "J-41",
+   "category": "J",
+   "history": [],
+   "message": "本田さんから来た面談のメールを探して",
+   "expect": {
+    "route": "secretary-lookup",
+    "notRead": [
+     "mail-sort"
+    ]
+   },
+   "features": []
+  },
+  {
+   "id": "J-42",
+   "category": "J",
+   "history": [],
+   "message": "ブログの記事のカテゴリーに「お知らせ」を足して",
+   "expect": {
+    "notRead": [
+     "mail-sort"
+    ]
+   },
+   "features": []
+  },
+  {
+   "id": "J-43",
+   "category": "J",
+   "history": [],
+   "message": "青木さんのカテゴリーはもう消していいよ",
+   "screen": {
+    "view": "mail",
+    "label": "メール"
+   },
+   "expect": {
+    "read": "mail-sort"
+   },
+   "features": []
+  },
+  {
+   "id": "J-44",
+   "category": "J",
+   "history": [],
+   "message": "この分類、間違ってるから外して",
+   "screen": {
+    "view": "mail",
+    "label": "メール",
+    "item": {
+     "kind": "mail-category",
+     "id": "mc-1",
+     "title": "青木慎一"
+    }
+   },
+   "expect": {
+    "read": "mail-sort"
+   },
+   "features": []
+  },
+  {
+   "id": "J-45",
+   "category": "J",
+   "history": [],
+   "message": "このあとの予定、何があったっけ",
+   "screen": {
+    "view": "mail",
+    "label": "メール"
+   },
+   "expect": {
+    "notRead": [
+     "mail-sort",
+     "secretary-lookup"
+    ]
+   },
+   "features": []
+  },
+  {
+   "id": "J-46",
+   "category": "J",
+   "history": [],
+   "message": "この前もらった見積の金額っていくらだった？",
+   "screen": {
+    "view": "mail",
+    "label": "メール"
+   },
+   "expect": {
+    "notRead": [
+     "mail-sort"
+    ]
+   },
+   "features": []
+  },
+  {
+   "id": "J-47",
+   "category": "J",
+   "history": [],
+   "message": "ブログの記事のカテゴリーに「お知らせ」を足して",
+   "expect": {
+    "route": "site-updates:edit"
+   },
+   "features": [
+    "site"
+   ]
+  },
+  {
+   "id": "J-48",
+   "category": "J",
+   "history": [],
+   "message": "本田さんからのメールは、ホームページ制作のカテゴリーから外して",
+   "expect": {
+    "read": "mail-sort"
+   },
+   "features": [
+    "site"
+   ]
   }
  ]
 }

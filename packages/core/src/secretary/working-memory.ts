@@ -50,7 +50,7 @@ export interface ScreenContext {
   view: string;
   /** 画面の名前（「ナレッジの整理」など）。 */
   label?: string;
-  /** 開いている 1 件。種類・ID・題名だけ（中身は送らない）。 */
+  /** 開いている 1 件か、絞って見ているもの（メールのカテゴリーは `mail-category`）。種類・ID・題名だけ（中身は送らない）。 */
   item?: { kind: string; id: string; title?: string };
 }
 
@@ -415,7 +415,7 @@ function fitLines(lines: string[], max: number, dropFrom: 'start' | 'end'): stri
 export function situationText(m: WorkingMemory, max: number, opts: { turns?: number; mentions?: number; turnChars?: number } = {}): string {
   const head: string[] = [];
   if (m.screen) {
-    const item = m.screen.item ? `。開いている 1 件: ${m.screen.item.kind}${m.screen.item.title ? `「${m.screen.item.title}」` : ''}（ID: ${m.screen.item.id}）` : '';
+    const item = m.screen.item ? `。${m.screen.item.kind === 'mail-category' ? '絞って見ているカテゴリー' : `開いている 1 件: ${m.screen.item.kind}`}${m.screen.item.title ? `「${m.screen.item.title}」` : ''}（ID: ${m.screen.item.id}）` : '';
     head.push(`- 開いている画面: ${m.screen.label || m.screen.view}${item}`);
   }
   if (m.lastWork) head.push(`- 最後に頼んだ業務: ${m.lastWork.title}（${mmdd(m.lastWork.at)} ${hhmm(m.lastWork.at)}）`);

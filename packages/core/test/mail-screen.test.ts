@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, type UserSettings } from '@m2office/shared';
 import {
   MailService, MailWatch, MemoryMailStore, MockWorkspaceConnector, StubLlmProvider, businessDaysSince, mailCommand, mailReplySend, outgoingDigest,
-  classifyInbound, classifySent, mineInThread, parseInbound, waitDaysFor, categoryLessonsOf, categoryRule, newCategory, parseCategoryActions, visibleCategories, type MailHead, type Repository, type ToolContext,
+  classifyInbound, classifySent, mineInThread, parseInbound, waitDaysFor, categoryLessonsOf, categoryRule, findCategory, newCategory, parseCategoryActions, visibleCategories, type MailHead, type Repository, type ToolContext,
 } from '../src/index.js';
 
 const T = 't-mail';
@@ -369,6 +369,49 @@ test('カテゴリー: 振り分けと一緒に付ける。2 通に満たない�
   assert.equal(promoRow?.categoryId, null, '宣伝・お知らせには付けない');
 });
 
+test('カテゴリー: 名前の後ろに説明を付けた答えは、元のカテゴリーとみなす。かっこの中が説明と違えば、別のもの', () => {
+  const cats = [newCategory('新店舗の内装', '高田工務店との内装工事の打ち合わせ', ''), newCategory('新店舗', '', '')];
+  assert.equal(findCategory(cats, '新店舗の内装（高田工務店との内装工事の打ち合わせ）')?.id, cats[0]!.id);
+  assert.equal(findCategory(cats, '新店舗の内装(高田工務店との内装')?.id, cats[0]!.id, '長さで切れて、閉じかっこが無い');
+  assert.equal(findCategory(cats, '新店舗の内装(渋谷)'), null);
+  assert.equal(findCategory(cats, '新店舗(渋谷)'), null, '説明の無いカテゴリーは、名前がそのまま同じときだけ');
+  assert.match(categoryRule(cats, []), /- 新店舗の内装\n {2}説明: 高田工務店との内装工事の打ち合わせ\n- 新店舗\n/);
+});
+
+test('カテゴリー: 人の名前のカテゴリーの決まりと説明を推論に渡す。前のカテゴリーが合わなければ外し、説明の無いものには説明を足す', async () => {
+  const { store, repo } = setup();
+  const now = new Date();
+  await store.saveCategory(o, { ...newCategory('青木慎一', '', now.toISOString()), id: 'c-aoki', seen: 2 });
+  const head = (id: string, thread: string, from: string): MailHead => ({ id, threadId: thread, from, to: ['me@example.jp'], cc: [], subject: '面談の日程', snippet: 'ご教示ください', receivedAt: now.toISOString(), labels: ['INBOX'], bulk: false });
+  const heads: Record<string, MailHead[]> = { honda: [head('h1', 'honda', '本田 <honda@family.example>')], aoki: [head('a1', 'aoki', '青木慎一 <aoki@design.example>')], keep: [head('k1', 'keep', '森 <mori@guest.example>')] };
+  const mail = {
+    ...new MockWorkspaceConnector().mail, historyStart: async () => '1', historySince: async () => ({ historyId: '2', threadIds: Object.keys(heads) }),
+    threadIdsOf: async (_p: unknown, q: string) => (q.includes('in:sent') ? [] : Object.keys(heads)), threadHeads: async (_p: unknown, id: string) => heads[id] ?? [], thread: async () => [],
+  };
+  const rules: string[] = [];
+  let answer = (from: string): object => (from.includes('honda') || from.includes('aoki') ? { category: '青木慎一', note: from.includes('aoki') ? '青木さんとの\n面談' : '' } : { category: '採用', note: '採用の応募' });
+  const llm = { name: 'fake', complete: async (req: { messages: { content: string }[] }) => {
+    if (!req.messages[0]!.content.includes('reply（返事が要る）')) return { text: '', tokensUsed: 0 };
+    rules.push(req.messages[0]!.content);
+    return { text: JSON.stringify({ items: (JSON.parse(req.messages[1]!.content) as { i: number; from: string }[]).map((x) => ({ i: x.i, group: 'read', ...answer(x.from) })) }), tokensUsed: 1 };
+  } } as unknown as StubLlmProvider;
+  const watch = new MailWatch({ store, repo, mail, llmFor: async () => llm, isMock: () => true });
+  await watch.runFor(o, now, true);
+  assert.match(rules[0]!, /人の名前のカテゴリーは、その人とのやり取りだけに使う/);
+  assert.equal((await store.thread(o, 'honda'))?.categoryId, 'c-aoki');
+  const cats = await store.categories(o);
+  assert.equal(cats.find((c) => c.id === 'c-aoki')?.note, '青木さんとの 面談', '説明の無いカテゴリーに足す。改行は残さない');
+  const recruit = cats.find((c) => c.name === '採用');
+  assert.equal(recruit?.note, '採用の応募', '新しいカテゴリーに説明を残す');
+  answer = (from) => ({ category: from.includes('honda') ? '-' : '', note: '別の説明' });
+  for (const id of Object.keys(heads)) heads[id] = [...heads[id]!, { ...heads[id]![0]!, id: `${id}-2` }];
+  await watch.runFor(o, new Date(now.getTime() + 16 * 60_000));
+  assert.equal((await store.thread(o, 'honda'))?.categoryId, null, '合わない前のカテゴリーを外す');
+  assert.equal((await store.thread(o, 'keep'))?.categoryId, recruit?.id, '空は、前のまま');
+  assert.ok(!(await store.categories(o)).some((c) => c.name === '-'));
+  assert.equal((await store.categories(o)).find((c) => c.id === 'c-aoki')?.note, '青木さんとの 面談', '前からある説明は書き換えない');
+});
+
 test('カテゴリー: 「このメールは〇〇の件」で直し、直したことを覚えて次の振り分けに渡す（学び）', async () => {
   const { store, watch, service } = setup();
   const now = new Date();
@@ -424,9 +467,19 @@ test('カテゴリー: 並べるのは最近 30 日に動きがあり、2 通以
   assert.deepEqual(acts.end, ['採用']);
 });
 
+test('カテゴリー: 何も直せなかったときは、推論が「直しました」と書いても、まだ直していないと答える', async () => {
+  const { store, repo, connector, watch } = setup();
+  const llm = { name: 'fake', complete: async () => ({ text: '{"assign": [{"threadId": "zzz", "category": ""}], "reply": "カテゴリーから外しました。"}', tokensUsed: 1 }) } as unknown as StubLlmProvider;
+  const service = new MailService({ store, repo, mail: connector.mail, watch, llmFor: async () => llm });
+  const r = await service.categoryRequest(o, '本田さんからのメールは青木さんのカテゴリーから外して');
+  assert.match(r.text, /^まだ直していません/);
+  assert.doesNotMatch(r.text, /外しました/);
+});
+
 test('秘書の言い回し: カテゴリーの直しと、カテゴリーで絞る問い', () => {
   assert.equal(mailCommand('このメールは新店舗の件')?.kind, 'teach');
   assert.equal(mailCommand('佐藤さんからのメールはアルファ商事の件')?.kind, 'teach');
+  assert.equal(mailCommand('本田さんからのメールは青木さんの件ではなく、ホームページの件')?.kind, 'teach');
   assert.equal(mailCommand('採用というカテゴリーを作って')?.kind, 'teach');
   assert.deepEqual(mailCommand('アルファ商事とアルファ物流は同じにして'), { kind: 'teach', text: 'アルファ商事とアルファ物流は同じにして', weak: true });
   assert.deepEqual(mailCommand('新店舗の件でメール来てる？'), { kind: 'categoryAsk', words: '新店舗' });

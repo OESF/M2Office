@@ -10,7 +10,7 @@ import { material } from '../llm/material.js';
 import { MAIL_LIMITS } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
 import { arrivalRule } from './arrival.js';
-import { categoryOf } from './categories.js';
+import { CATEGORY_NONE, categoryOf, cleanCategoryNote } from './categories.js';
 import { jsonPart } from '../llm/json.js';
 
 /** 届いたメールの振り分け。 */
@@ -21,8 +21,10 @@ export interface InboundVerdict {
   /** 期限の言い方と、読み取れた日付（`YYYY-MM-DD`）。 */
   due: string;
   dueDate: string | null;
-  /** カテゴリーの名前（既存か新しいもの。付けなければ空。第9.5.1.1.1節）。 */
+  /** カテゴリーの名前（既存か新しいもの。空なら前のまま、{@link CATEGORY_NONE} なら前のカテゴリーを外す。第9.5.1.1.1節）。 */
   category: string;
+  /** カテゴリーの説明（だれとの・何のまとまりか）。新しい名前か、説明の無いカテゴリーのときだけ。 */
+  note: string;
 }
 
 /** 推論に渡す 1 通。 */
@@ -58,7 +60,7 @@ export function inboundRule(today: string): string {
     'date はメールが届いた日。「明日」「今週中」などの期限は、今日ではなく date を基準に読む。何か月も前に届いたメールは、いまから返事や対応を求めているものではないので、reply と action にしない。',
     `reply と action には、何を求められているかを ${MAIL_LIMITS.summaryChars} 字以内の summary で書く。`,
     '本文に期限が書かれていれば、その言い方を due に、日付が決まるなら dueDate に YYYY-MM-DD で書く。書かれていない期限は作らない（空にする）。',
-    '次の形の JSON だけを返す: {"items": [{"i": 番号, "group": "reply|action|read|promo", "summary": "", "due": "", "dueDate": "", "category": ""}]}',
+    '次の形の JSON だけを返す: {"items": [{"i": 番号, "group": "reply|action|read|promo", "summary": "", "due": "", "dueDate": "", "category": "", "note": ""}]}',
     GUARD,
   ].join('\n');
 }
@@ -69,7 +71,7 @@ export const sentRule = (today: string) => [
   '本人が送ったメールを 1 通ずつ見て、相手からの返事を待っているものかを答えてください。',
   '待っている: 質問・依頼・見積や資料を送って確認を求めた・日程の相談・回答のお願いなど、相手の返事が無いと先に進まないもの。',
   '待っていない: お礼・報告・了解の返事・お知らせ・自分への控え・相手の依頼に答え終えたもの。迷えば待っていないにする。',
-  '次の形の JSON だけを返す: {"items": [{"i": 番号, "waiting": true か false, "category": ""}]}',
+  '次の形の JSON だけを返す: {"items": [{"i": 番号, "waiting": true か false, "category": "", "note": ""}]}',
   GUARD,
 ].join('\n');
 
@@ -85,9 +87,14 @@ function itemsOf(text: string): Record<string, unknown>[] {
   }
 }
 
+/** 1 通のカテゴリーの答え（名前と説明）を読む。 */
+const placedOf = (x: Record<string, unknown>) => ({
+  category: typeof x['category'] === 'string' && x['category'].trim() === CATEGORY_NONE ? CATEGORY_NONE : categoryOf(x['category']), note: cleanCategoryNote(x['note']),
+});
+
 /** 推論の答えを、1 通ずつの振り分けに直す。読めない行は「目を通すだけ」にする（推測で「返事が要る」にしない）。 */
 export function parseInbound(text: string, count: number): InboundVerdict[] {
-  const out: InboundVerdict[] = Array.from({ length: count }, () => ({ group: 'read', summary: '', due: '', dueDate: null, category: '' }));
+  const out: InboundVerdict[] = Array.from({ length: count }, () => ({ group: 'read', summary: '', due: '', dueDate: null, category: '', note: '' }));
   for (const x of itemsOf(text)) {
     const i = Number(x['i']);
     if (!Number.isInteger(i) || i < 0 || i >= count) continue;
@@ -101,18 +108,18 @@ export function parseInbound(text: string, count: number): InboundVerdict[] {
       due: str(x['due'], 30),
       dueDate: /^\d{4}-\d{2}-\d{2}$/.test(dueDate) && Number.isFinite(Date.parse(dueDate)) ? dueDate : null,
       // 宣伝・お知らせには付けない（第9.5.1.1.1節）
-      category: group === 'promo' ? '' : categoryOf(x['category']),
+      ...(group === 'promo' ? { category: '', note: '' } : placedOf(x)),
     };
   }
   return out;
 }
 
 /** 返事待ちかの答えを読む。読めない行は「待っていない」にする。 */
-export function parseSent(text: string, count: number): { waiting: boolean; category: string }[] {
-  const out = Array.from({ length: count }, () => ({ waiting: false, category: '' }));
+export function parseSent(text: string, count: number): { waiting: boolean; category: string; note: string }[] {
+  const out = Array.from({ length: count }, () => ({ waiting: false, category: '', note: '' }));
   for (const x of itemsOf(text)) {
     const i = Number(x['i']);
-    if (Number.isInteger(i) && i >= 0 && i < count) out[i] = { waiting: x['waiting'] === true, category: categoryOf(x['category']) };
+    if (Number.isInteger(i) && i >= 0 && i < count) out[i] = { waiting: x['waiting'] === true, ...placedOf(x) };
   }
   return out;
 }
@@ -146,8 +153,8 @@ export async function classifyInbound(llm: LlmProvider, today: string, items: Tr
  * @param today 今日の日付（日本時間。`YYYY-MM-DD`）
  * @param categories カテゴリーの決まり（{@link categoryRule}。返事待ちは、送った相手と件名から付ける）
  */
-export async function classifySent(llm: LlmProvider, today: string, items: TriageInput[], categories = ''): Promise<{ waiting: boolean; category: string }[]> {
-  const out: { waiting: boolean; category: string }[] = [];
+export async function classifySent(llm: LlmProvider, today: string, items: TriageInput[], categories = ''): Promise<ReturnType<typeof parseSent>> {
+  const out: ReturnType<typeof parseSent> = [];
   for (let i = 0; i < items.length; i += 20) {
     const chunk = items.slice(i, i + 20);
     const res = await llm.complete({

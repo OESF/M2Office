@@ -68,6 +68,7 @@
     "eval:secretary-follow-up": "node --env-file-if-exists=.env scripts/eval-secretary-follow-up.mjs",
     "eval:connection-runtime": "node --env-file-if-exists=.env scripts/eval-connection-runtime.mjs",
     "eval:memory-kinds": "node --env-file-if-exists=.env scripts/eval-memory-kinds.mjs",
+    "eval:mail-categories": "node --env-file-if-exists=.env scripts/eval-mail-categories.mjs",
     "eval:tax-questions": "node --env-file-if-exists=.env scripts/eval-tax-questions.mjs",
     "eval:law-triage": "node --env-file-if-exists=.env scripts/eval-law-triage.mjs",
     "eval:income-proofs": "node --env-file-if-exists=.env scripts/eval-income-proofs.mjs",

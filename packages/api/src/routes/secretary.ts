@@ -160,7 +160,7 @@ const SCREEN_TOKEN = /^[A-Za-z0-9._:-]{1,120}$/;
 /**
  * 画面が添えた「開いている画面」を確かめる（仕様書 第10.7.4.3節）。
  *
- * @returns 形の正しいものだけ。資料は本人の資料なら題名を引く。それ以外の 1 件は種類と ID だけ
+ * @returns 形の正しいものだけ。資料・メール・メールのカテゴリーは、本人のものなら題名を引く。それ以外の 1 件は種類と ID だけ
  * @remarks 中身（本文）は受け取らない。題名は画面の言うことを信じず、ここで引く
  */
 async function screenOf(deps: AppDeps, tenantId: string, userId: string, raw: unknown): Promise<ScreenContext | null> {
@@ -177,6 +177,9 @@ async function screenOf(deps: AppDeps, tenantId: string, userId: string, raw: un
       const found = await Promise.resolve().then(() => deps.library.service.get({ tenantId, userId }, id)).catch(() => null);
       // 本人の資料なら題名を添える。共有された資料は種類と ID だけ（調べものが資料を読むときに本人に見えるかを確かめる）
       item = found ? { kind: '資料', id, title: libraryTitleOf(found) } : { kind: '資料', id };
+    } else if (kind === 'mail' || kind === 'mail-category') {
+      const title = await Promise.resolve().then(() => deps.mail.service.titleOf({ tenantId, userId }, kind, id)).catch(() => null);
+      item = { kind, id, ...(title ? { title } : {}) };
     } else {
       item = { kind, id };
     }

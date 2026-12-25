@@ -4445,7 +4445,7 @@ export const api = {
   ask: (message: string, fileIds: string[] = []) =>
     call<SecretaryReply>('/secretary', {
       method: 'POST',
-      body: JSON.stringify({ message, ...(fileIds.length ? { fileIds } : {}), ...(secretaryScreen ? { screen: secretaryScreen } : {}) }),
+      body: JSON.stringify({ message, ...(fileIds.length ? { fileIds } : {}), ...(secretaryScreen ? { screen: { ...secretaryScreen, ...(!secretaryScreen.item && secretaryFocus ? { item: secretaryFocus } : {}) } } : {}) }),
     }),
 };
 
@@ -4460,6 +4460,13 @@ export interface SecretaryScreen {
 }
 
 let secretaryScreen: SecretaryScreen | null = null;
+
+let secretaryFocus: SecretaryScreen['item'] | null = null;
+
+/** 一覧を絞って見ているもの（メールのカテゴリーなど）を覚える。1 件を開いていないときに、秘書に添える（第10.7.4.3節）。画面を離れたら `null` にする。 */
+export function setSecretaryFocus(item: SecretaryScreen['item'] | null): void {
+  secretaryFocus = item;
+}
 
 /** 開いている画面を覚える。画面が変わるたびに呼ぶ。秘書に頼むときに添える（第10.7.4.3節）。 */
 export function setSecretaryScreen(screen: SecretaryScreen | null): void {

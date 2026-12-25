@@ -9,7 +9,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MAIL_GROUP_LABELS, type MailItem, type MailOverview, type MailThreadDetail } from '@m2office/shared';
-import { api, describeError } from './api.js';
+import { api, describeError, setSecretaryFocus } from './api.js';
 import { BackButton } from './back-button.js';
 import { Busy } from './components.js';
 import { PAGE_SIZE, Pager } from './Pager.js';
@@ -133,6 +133,8 @@ function MailList({ onOpen }: { onOpen: (threadId: string) => void }) {
     const t = setInterval(() => void load(), data?.watch.state === 'starting' ? 5_000 : 60_000);
     return () => clearInterval(t);
   }, [load, data?.watch.state]);
+  // 絞って見ているカテゴリーを、秘書に頼むときに添える（「この分類」が指すもの。第10.7.4.3節）
+  useEffect(() => { setSecretaryFocus(cat ? { kind: 'mail-category', id: cat } : null); return () => setSecretaryFocus(null); }, [cat]);
 
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p className="muted"><Busy>読み込んでいます…</Busy></p>;

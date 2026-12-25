@@ -288,23 +288,24 @@ export class MailService {
    * 本人のカテゴリーの直しを行う（第9.5.1.1.1節「直し方」）。「このメールは新店舗の件」「A と B は同じにして」「採用というカテゴリーを作って」。
    * 付け替えたものは、次の振り分けの例として覚える（学び）。確認は求めない（ADR-0028）。
    *
+   * @param viewing 本人がいま見ているもの（開いているメールか、絞って見ているカテゴリー）。「このメール」「この分類」が指すもの
    * @returns 本人への答え。AI が使えなければ理由
    */
-  async categoryRequest(o: MailOwner, request: string, now: Date = new Date()): Promise<{ text: string; tokensUsed: number }> {
+  async categoryRequest(o: MailOwner, request: string, now: Date = new Date(), viewing?: { kind: string; id: string }): Promise<{ text: string; tokensUsed: number }> {
     const { store } = this.deps;
     const llm = await this.deps.llmFor(o.tenantId).catch(() => null);
     if (!llm || !aiAvailable(llm)) return { text: 'AI が使えないため、カテゴリーを直せませんでした。', tokensUsed: 0 };
     const [cats, open, prefs, cases] = await Promise.all([store.categories(o), store.openThreads(o), this.prefs(o), this.openCases(o)]);
     const byId = new Map(cats.map((c) => [c.id, c]));
     const threads = open.filter((t) => t.group !== 'promo').slice(0, 60);
-    // 「このメール」は、30 分以内に開いたスレッド
-    const current = prefs.lastOpened && now.getTime() - Date.parse(prefs.lastOpened.at) < 30 * 60_000 ? prefs.lastOpened.threadId : null;
+    // 「このメール」は、いま開いているスレッドか、30 分以内に開いたスレッド
+    const current = viewing?.kind === 'mail' ? viewing.id : prefs.lastOpened && now.getTime() - Date.parse(prefs.lastOpened.at) < 30 * 60_000 ? prefs.lastOpened.threadId : null;
     if (current && !threads.some((t) => t.threadId === current)) {
       const t = await store.thread(o, current);
       if (t) threads.unshift(t);
     }
     const { actions, tokensUsed } = await interpretCategoryRequest(llm, request, {
-      categories: cats, current,
+      categories: cats, current, viewing: viewing?.kind === 'mail-category' ? byId.get(viewing.id)?.name ?? null : null,
       cases: cases.map((c) => ({ title: c.title, category: c.mailCategoryId ? byId.get(c.mailCategoryId)?.name ?? '' : '' })),
       threads: threads.map((t) => ({ threadId: t.threadId, from: t.from, to: t.arrivedTo, subject: t.subject, category: t.categoryId ? byId.get(t.categoryId)?.name ?? '' : '' })),
     });
@@ -424,7 +425,8 @@ export class MailService {
       await countCorrection(this.deps.repo, o.tenantId, o.userId, 'conversation', now).catch(() => undefined);
       done += 1;
     }
-    if (!done) return { text: actions.reply || 'どのメールのことか分かりませんでした。メールを開いてから「このメールは〇〇の件」と言ってください。', tokensUsed };
+    // 何も変えていないときは、推論の答え（「直しました」と書くことがある）を使わない
+    if (!done) return { text: 'まだ直していません。どのメールのことか分かりませんでした。メールを開いてから「このメールは〇〇の件」と言ってください。', tokensUsed };
     return { text: `${actions.reply || 'カテゴリーを直しました。'}\n\n[メールを開く](/mail)`, tokensUsed };
   }
 
@@ -447,6 +449,13 @@ export class MailService {
     if (c) await this.deps.store.saveCategory(o, { ...c, endedAt: at > c.lastAt ? at : c.lastAt });
     if (kase) await this.deps.repo.saveCaseNote({ ...kase, status: 'closed', updatedAt: at });
     return c?.name ?? kase!.title;
+  }
+
+  /** 開いているメールか、絞って見ているカテゴリーの題名（秘書の「いまの状況」に添える。第10.7.4.3節）。本人のものでなければ `null`。 */
+  async titleOf(o: MailOwner, kind: 'mail' | 'mail-category', id: string): Promise<string | null> {
+    if (kind === 'mail-category') return (await this.deps.store.categories(o)).find((c) => c.id === id)?.name ?? null;
+    const t = await this.deps.store.thread(o, id);
+    return t ? `${t.subject}（${t.from}）`.slice(0, 160) : null;
   }
 
   /** 本人の進んでいる案件ノート（第11.13.8節）。読めなければ空。 */

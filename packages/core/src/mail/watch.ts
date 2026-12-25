@@ -26,7 +26,7 @@ import { silentLogger, type Logger } from '../log/logger.js';
 import { closedReason } from '../scheduler/business-days.js';
 import { classifyInbound, classifySent, draftReply, type TriageInput } from './triage.js';
 import type { MailCategoryRow, MailOwner, MailStore, MailThreadRow, MailWatchRow } from './store.js';
-import { CASE_TITLES, categoryKey, categoryRule, findCategory, mergeCategories, newCategory, promptCategories, proposeCategories, visibleCategories } from './categories.js';
+import { CASE_TITLES, CATEGORY_NONE, categoryKey, categoryRule, cleanCategoryNote, findCategory, mergeCategories, newCategory, promptCategories, proposeCategories, visibleCategories } from './categories.js';
 import { preferencesForAgent } from '../memory/corrections.js';
 import { arrivalCategoryLesson, arrivalOf, companyDomainOf, isCompanyGroup, isPlusOf, type Arrival } from './arrival.js';
 import { MailLearner, bracketed, categoryLessonsOf, domainOfAddress, groupLessonFor, groupLessonRule, lessonAddress, styleFor, type GroupLesson, type MailLessonRow } from './learning.js';
@@ -452,7 +452,7 @@ export class MailWatch {
           ? { ...base, group: v.group, summary: v.summary, dueText: v.due, dueDate: v.dueDate,
             draftState: v.group === 'reply' ? 'pending' : 'none', draft: v.group === 'reply' ? base.draft : '',
             categoryId: v.group === 'promo' || (byTo && !byTo.target) ? null
-              : await this.placeCategory(o, categories, byTo?.target || v.category, base.categoryId, base.lastAt, !!base.arrivedTo) }
+              : await this.placeCategory(o, categories, byTo?.target || v.category, v.note, base.categoryId, base.lastAt, !!base.arrivedTo) }
           : { ...base, group: 'read', summary: '', dueText: '', dueDate: null, draftState: 'none', draft: '' };
         await store.saveThread(o, row);
         if (v) result.classified += 1;
@@ -467,7 +467,7 @@ export class MailWatch {
           const { row, head } = sent[i]!;
           if (!waiting[i]?.waiting) continue;
           const base = row ?? newRow(head.threadId, 'waiting', head.receivedAt);
-          const categoryId = await this.placeCategory(o, categories, waiting[i]!.category, base.categoryId, head.receivedAt);
+          const categoryId = await this.placeCategory(o, categories, waiting[i]!.category, waiting[i]!.note, base.categoryId, head.receivedAt);
           await store.saveThread(o, {
             ...base, group: 'waiting', state: 'open', doneReason: null, doneAt: null, lastMessageId: head.id, replyToId: head.id,
             from: head.to.join(', '), subject: head.subject, summary: '', dueText: '', dueDate: null, lastAt: head.receivedAt,
@@ -524,17 +524,20 @@ export class MailWatch {
 
   /**
    * 推論の答えたカテゴリーをスレッドに付ける（無ければ作る）。答えが空なら、前のカテゴリーのままにする（揺れないように）。
+   * {@link CATEGORY_NONE} なら、前のカテゴリーを外す（別の人の名前のカテゴリーに入っていたなど）。
    *
+   * @param note 何のまとまりかの説明。まだ説明の無いカテゴリーにだけ残す（本人の付けた名前の意味を、後から書き換えない）
    * @param arrived 別名か会社のグループに届いたメールか。宛先ははっきりした手がかりなので、1 通でも並べる（第9.5.1.1.3節「並べ方」）
    * @returns 付けたカテゴリーの ID（付けなければ `null`）
    */
-  private async placeCategory(o: MailOwner, categories: MailCategoryRow[], name: string, prevId: string | null, at: string, arrived = false): Promise<string | null> {
+  private async placeCategory(o: MailOwner, categories: MailCategoryRow[], name: string, note: string, prevId: string | null, at: string, arrived = false): Promise<string | null> {
+    if (name === CATEGORY_NONE) return null;
     let c = name ? findCategory(categories, name) : prevId ? categories.find((x) => x.id === prevId) ?? null : null;
     if (!c && !name) return null;
     if (!c) {
-      c = newCategory(name, '', at);
+      c = newCategory(name, note, at);
       categories.push(c);
-    }
+    } else if (name && !c.note) c.note = cleanCategoryNote(note);
     if (c.id !== prevId) c.seen += 1;
     if (arrived) c.seen = Math.max(c.seen, 2);
     if (at > c.lastAt) c.lastAt = at;
@@ -565,9 +568,9 @@ export class MailWatch {
     }
     const { verdicts } = await classifyInbound(llm, mailDay(now), samples, categoryRule(promptCategories(categories, now), lessons, await this.caseTitles(o)));
     for (let i = 0; i < open.length; i++) {
-      const name = verdicts[i]?.category ?? '';
-      if (!name) continue;
-      const categoryId = await this.placeCategory(o, categories, name, null, open[i]!.lastAt);
+      const { category: name = '', note = '' } = verdicts[i] ?? {};
+      if (!name || name === CATEGORY_NONE) continue;
+      const categoryId = await this.placeCategory(o, categories, name, note, null, open[i]!.lastAt);
       const cur = await this.deps.store.thread(o, open[i]!.threadId);
       if (cur) await this.deps.store.saveThread(o, { ...cur, categoryId });
     }
