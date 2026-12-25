@@ -1,5 +1,5 @@
 /**
- * @file ブリーフのリンク（仕様書 第9.5.5.1.4節、ADR-0213）。道具が返した行き先だけを、プログラムがリンクにする。
+ * @file ブリーフと会議の準備のリンク（仕様書 第9.5.5.1.4節・第9.5.5.2節、ADR-0213）。道具が返した行き先だけを、プログラムがリンクにする。
  *
  * Web で調べた出典の URL は 200 字を超えることが多く、推論に書き写させると、リンクを落とすか 1 字違えて開けなくなる。
  * そこで、推論に渡す前に長い行き先を短い印（`link:1a2b3c4d`）に置き換え、書き上がった文の印を元の行き先に戻す。
@@ -7,6 +7,7 @@
  */
 
 import { createHash } from 'node:crypto';
+import type { AgentDefinition } from '@m2office/shared';
 
 /** この字数を超える行き先を、印に置き換える（`/mail` のような短い場所は、そのまま写せる）。 */
 const LONG = 30;
@@ -78,11 +79,18 @@ export function restoreLinks(text: string, links: ReadonlySet<string>, instructi
     });
 }
 
+/**
+ * 行き先をプログラムが確かめる業務か。ブリーフと会議の準備は、メール・資料・画面へのリンクをいくつも並べるため、推論に長い行き先を書き写させない。
+ *
+ * @param def 業務の定義
+ */
+export const usesToolLinks = (def: Pick<AgentDefinition, 'id' | 'category'>): boolean => def.category === 'briefing' || def.id === 'meeting-prep';
+
 /** 読み上げる文のためにリンクを外し、文字だけを残す（URL を声で読ませない）。 */
 export const withoutLinks = (text: string): string => text.replace(MD_LINK, '$1');
 
-/** 印の写し方。ブリーフの段の指示の後に添える。 */
-export const BRIEF_LINK_NOTE = [
+/** 印の写し方。{@link usesToolLinks} の業務の、段の指示の後に添える。 */
+export const TOOL_LINK_NOTE = [
   '',
   '# リンクの書き方',
   '道具の結果の行き先（url・path・link・source）は、長いものを `link:1a2b3c4d` のような短い印にしてある。リンクは `[文字](link:1a2b3c4d)` のように、印を 1 字も変えずに写して書く。印は後で本物の行き先に置き換わる。',

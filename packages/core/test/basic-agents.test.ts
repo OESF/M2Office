@@ -52,4 +52,5 @@ test('会議の準備: ほかの参加者とのやり取りだけでメールを
   assert.match(write, /銀行・カード・買い物・SNS/);
   assert.ok(!/^\d\. /m.test(write), '見出しを番号の並びにしない');
   assert.match(write, /## 会議/);
+  assert.match(write, /関係するメールの要点（[^）]*\[件名\]\(url\)/, '元のメールを開けるリンクを付ける（第 0.821.0 版）');
 });

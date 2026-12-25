@@ -2,7 +2,7 @@
  * @file ブリーフのリンクと区切りの単体テスト（仕様書 第9.5.5.1.4節・第9.5.5.1.5節、ADR-0213）。
  *
  * 道具が返した行き先だけがリンクになること、長い行き先が 1 字も変わらずに戻ること、調べものの文に出典が付くこと、
- * 見出しの印が無い前のブリーフも項目に分かれること、ラベルの急ぎ具合を確かめる。
+ * 見出しの印が無い前のブリーフも項目に分かれること、ラベルの急ぎ具合を確かめる。会議の準備のメールのリンク（第9.5.5.2節）も同じ仕組みなので、ここで確かめる。
  */
 
 import { test } from 'node:test';
@@ -12,7 +12,7 @@ import {
   answerTagsToMarkdown, type AgentDefinition, type Job, type Notification, type Run,
 } from '@m2office/shared';
 import {
-  AG05_WEEKLY_BRIEF, MORNING_BRIEF, MemoryFileStore, MockWorkspaceConnector, RunEngine, ToolRegistry,
+  AG05_WEEKLY_BRIEF, MORNING_BRIEF, OFFICIAL_AGENTS, MemoryFileStore, MockWorkspaceConnector, RunEngine, ToolRegistry,
   collectLinks, restoreLinks, shortenLinks, withoutLinks,
   type LlmProvider, type LlmRequest, type Repository, type Tool,
 } from '../src/index.js';
@@ -20,6 +20,25 @@ import { citedText } from '../src/research/provider.js';
 
 const NEWS = `https://vertexaisearch.cloud.google.com/grounding-api-redirect/${'AbC1_-'.repeat(40)}==`;
 const ITEM = '/inventory/a0f229f2-b539-43c7-8ac7-e7c7de8f0a58';
+
+/** 1 つの実行と、実行エンジンが使う操作だけを持つ、記憶上の永続化層。 */
+function memoryRun(agentId: string) {
+  const now = new Date().toISOString();
+  const job: Job = { id: 'j1', tenantId: 't', agentId, agentVersion: 1, requestedBy: 'u', origin: 'schedule', input: {}, createdAt: now };
+  let run: Run = { id: 'r1', jobId: 'j1', tenantId: 't', status: 'running', cursor: 0, startedAt: now, endedAt: null, tokensUsed: 0, costJpy: 0, savedMinutes: 0, failureReason: null };
+  const steps: Record<string, unknown>[] = [];
+  const created: Notification[] = [];
+  const repo = {
+    getJob: async () => job, getRun: async () => run, updateRun: async (r: Run) => { run = r; },
+    listRunSteps: async () => steps, appendRunStep: async (_t: string, s: Record<string, unknown>) => { steps.push(s); },
+    updateRunStep: async (_t: string, s: Record<string, unknown>) => { steps[steps.findIndex((x) => x['id'] === s['id'])] = s; },
+    appendAudit: async () => undefined, createNotification: async (n: Notification) => { created.push(n); }, listNotifications: async () => created, listArtifacts: async () => [],
+    findUserById: async () => ({ id: 'u', tenantId: 't', displayName: '見本', roles: ['member'] }),
+    getTenantSettings: async () => DEFAULT_TENANT_SETTINGS, getUserSettings: async () => structuredClone(DEFAULT_USER_SETTINGS),
+    listUserCompartments: async () => [], listUserGroupIds: async () => [], saveBrief: async () => undefined,
+  };
+  return { run, repo, steps, created };
+}
 
 test('行き先は、値の全体が URL か画面の場所のものだけを集める。文の途中の URL は集めない（不変則 I-6）', () => {
   const links = collectLinks([
@@ -115,20 +134,7 @@ test('実行エンジン: ブリーフの通知に、道具が返した出典と
   const tool = (name: string, result: unknown): Tool => ({ name, risk: 'read', description: name, args: { properties: {} }, invoke: async () => result }) as unknown as Tool;
   registry.register(tool('t.news', { text: `最高値（[見本新聞](${NEWS})）`, sources: [{ title: '見本新聞', url: NEWS }] }));
   registry.register(tool('t.stock', { items: [{ name: 'クリーム', path: ITEM }] }));
-  const now = new Date().toISOString();
-  const job: Job = { id: 'j1', tenantId: 't', agentId: 'brief-test', agentVersion: 1, requestedBy: 'u', origin: 'schedule', input: {}, createdAt: now };
-  let run: Run = { id: 'r1', jobId: 'j1', tenantId: 't', status: 'running', cursor: 0, startedAt: now, endedAt: null, tokensUsed: 0, costJpy: 0, savedMinutes: 0, failureReason: null };
-  const steps: Record<string, unknown>[] = [];
-  const created: Notification[] = [];
-  const repo = {
-    getJob: async () => job, getRun: async () => run, updateRun: async (r: Run) => { run = r; },
-    listRunSteps: async () => steps, appendRunStep: async (_t: string, s: Record<string, unknown>) => { steps.push(s); },
-    updateRunStep: async (_t: string, s: Record<string, unknown>) => { steps[steps.findIndex((x) => x['id'] === s['id'])] = s; },
-    appendAudit: async () => undefined, createNotification: async (n: Notification) => { created.push(n); }, listNotifications: async () => created, listArtifacts: async () => [],
-    findUserById: async () => ({ id: 'u', tenantId: 't', displayName: '見本', roles: ['member'] }),
-    getTenantSettings: async () => DEFAULT_TENANT_SETTINGS, getUserSettings: async () => structuredClone(DEFAULT_USER_SETTINGS),
-    listUserCompartments: async () => [], listUserGroupIds: async () => [], saveBrief: async () => undefined,
-  };
+  const { run, repo, created } = memoryRun('brief-test');
   const def: AgentDefinition = {
     schemaVersion: 1, id: 'brief-test', version: 1, name: '朝のブリーフ', category: 'briefing', description: 'テスト', locale: 'ja-JP', compartment: null, inputs: {},
     tools: ['t.news', 't.stock'],
@@ -162,4 +168,39 @@ test('実行エンジン: ブリーフの通知に、道具が返した出典と
   assert.match(body, /## 在庫/, '見出しの印をそろえる');
   assert.ok(body.includes('- 作った行き先') && !body.includes('made-up'), '作られた行き先は外す');
   assert.ok(body.includes('[メールを開く](/mail)'));
+});
+
+test('会議の準備: 関係するメールと資料のリンクは、道具が返した行き先に戻し、作られた行き先は外す（第9.5.5.2節）', async () => {
+  const MAIL = 'https://mail.google.com/mail/?authuser=tanaka%40mihon-shoji.example#all/18c2f0a1b2c3d4e5';
+  const FILE = 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/view';
+  const def = OFFICIAL_AGENTS.find((a) => a.id === 'meeting-prep')!;
+  const registry = new ToolRegistry();
+  const results: Record<string, unknown> = {
+    'calendar.list': { items: [{ id: 'e1', title: '看板の打ち合わせ' }] },
+    'gmail.search': { items: [{ id: 'm1', subject: '看板の 2 案目', url: MAIL }] },
+    'drive.search': { items: [{ id: 'f1', name: '平面図', url: FILE }] },
+  };
+  for (const name of def.tools) registry.register({ name, risk: 'read', description: name, args: { properties: {} }, invoke: async () => results[name] ?? { items: [] } } as unknown as Tool);
+  const { run, repo, steps } = memoryRun(def.id);
+  const call = (...names: string[]) => names.map((n) => `\`\`\`tool\n{"name": "${n}", "args": {}}\n\`\`\``).join('\n');
+  const asked: string[] = [];
+  const llm: LlmProvider = {
+    name: 'fake',
+    complete: async (req: LlmRequest) => {
+      const all = JSON.stringify(req.messages);
+      asked.push(all);
+      const mark = (url: string) => /link:[0-9a-f]{8}/.exec(shortenLinks([url], new Set([url]))[0]!)![0];
+      const text = [
+        call('calendar.list'), '看板の打ち合わせを準備します。', call('gmail.search', 'drive.search'), 'メール 1 件と資料 1 件を集めました。',
+        `## 関係するメールの要点\n- 12/18 山本様: [看板の 2 案目](${mark(MAIL)})。返事は席でよい\n- 12/17 山本様: [別の件](https://mail.google.com/mail/u/0/#all/made-up)\n## 関係する資料\n- [平面図](${mark(FILE)})`,
+      ][asked.length - 1] ?? '';
+      return { text, tokensUsed: 1 };
+    },
+  };
+  const engine = new RunEngine({ repo: repo as unknown as Repository, llm, registry, connector: new MockWorkspaceConnector(), files: new MemoryFileStore(), resolveDefinition: () => def });
+  assert.equal((await engine.advance(run)).outcome, 'completed');
+  assert.ok(asked.at(-1)!.includes('link:') && asked.every((a) => !a.includes('18c2f0a1b2c3d4e5')), '長い行き先は印で渡す');
+  const text = (steps.at(-1)!['output'] as { text: string }).text;
+  assert.ok(text.includes(`[看板の 2 案目](${MAIL})`) && text.includes(`[平面図](${FILE})`), text);
+  assert.ok(text.includes('山本様: 別の件') && !text.includes('made-up'), '道具が返していない行き先は外す');
 });

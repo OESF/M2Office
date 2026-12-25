@@ -121,6 +121,6 @@ export async function openShots(out) {
     console.log(`${name}.png（${Math.round(Buffer.from(data, 'base64').length / 1024)} KB）`);
   }
 
-  const close = async () => { ws.close(); chrome.kill(); await sleep(500); rmSync(profile, { recursive: true, force: true }); };
+  const close = async () => { ws.close(); chrome.kill(); await sleep(500); rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); };
   return { shot, compose, close };
 }

@@ -102,7 +102,7 @@ import type { ColumnSignageService } from '../columns/signage.js';
 import type { WebReviewService } from '../web-review/service.js';
 import type { LaborCalendar } from '../hr/calendar-service.js';
 import { answerOfSteps } from '../memory/work.js';
-import { BRIEF_LINK_NOTE, collectLinks, restoreLinks, shortenLinks } from '../brief/links.js';
+import { TOOL_LINK_NOTE, collectLinks, restoreLinks, shortenLinks, usesToolLinks } from '../brief/links.js';
 import { briefStepTools, emptySections } from '../brief/sections.js';
 import { substituteArguments } from '../extensions/skill.js';
 import { AI_NOT_CONFIGURED_MESSAGE, aiAvailable } from '../llm/unconfigured.js';
@@ -1437,6 +1437,7 @@ export class RunEngine {
       // 段がツールを宣言していれば、その段ではそれだけを使わせる（仕様書 第9.2.7節）
       // ブリーフは、本人が外した項目の道具を渡さず、書き上がった文からもその項目を除く（第9.5.5.1.1節、ADR-0214）
       const briefing = def.category === 'briefing';
+      const toolLinks = usesToolLinks(def);
       const briefPrefs = briefing ? (await repo.getUserSettings(run.tenantId, requestedBy)).brief : undefined;
       const stepTools = briefing ? briefStepTools(def.id, step.id, step.tools ?? def.tools, briefPrefs) : step.tools ?? def.tools;
       // 承認の直後でない段（組み立てを除く）では、社外への送信とお金のツールを推論に見せない。呼んでも止めるだけで、
@@ -1466,10 +1467,10 @@ export class RunEngine {
       // 社内への共有を記録したあと「承認待ち」として投稿と登録を出さずに終えた）
       // スキルの業務は、指示の $ARGUMENTS・$名前 を入力で置き換える（スキルと同じ。仕様書 第12.12.2節）
       const shown = def.skill ? { ...step, instruction: substituteArguments(step.instruction, input, def.skill.arguments) } : step;
-      // ブリーフは、道具が返した行き先だけをリンクにする。長い行き先は印にして推論に渡し、書き上がった文で元に戻す（第9.5.5.1.4節、ADR-0213）
-      const known = briefing ? collectLinks(previous.map((s) => s.output)) : new Set<string>();
-      const seen = briefing ? previous.map((s) => ({ ...s, output: shortenLinks(s.output, known) })) : previous;
-      const prompt = buildStepPrompt(shown, input, seen) + (briefing ? BRIEF_LINK_NOTE : '') + (mode === 'plan' ? PLAN_NOTE : '') + (held > 0 ? AFTER_APPROVAL_NOTE : '');
+      // ブリーフと会議の準備は、道具が返した行き先だけをリンクにする。長い行き先は印にして推論に渡し、書き上がった文で元に戻す（第9.5.5.1.4節、ADR-0213）
+      const known = toolLinks ? collectLinks(previous.map((s) => s.output)) : new Set<string>();
+      const seen = toolLinks ? previous.map((s) => ({ ...s, output: shortenLinks(s.output, known) })) : previous;
+      const prompt = buildStepPrompt(shown, input, seen) + (toolLinks ? TOOL_LINK_NOTE : '') + (mode === 'plan' ? PLAN_NOTE : '') + (held > 0 ? AFTER_APPROVAL_NOTE : '');
       /*
         ツールを呼んだら、その結果を渡してもう一度考えさせる（仕様書 第9.3.2節）。
         1 往復で終えると、推論がツールを呼んだ時点でステップが終わり、**文が 1 つも残らない**。
@@ -1703,7 +1704,7 @@ export class RunEngine {
           }
           // 呼んだツールは、往復のどれで呼んだものもすべて記録する（仕様書 第9.3.2節）
           toolResults.push(...roundResults);
-          const told = briefing ? shortenLinks(roundResults, collectLinks(roundResults)) : roundResults;
+          const told = toolLinks ? shortenLinks(roundResults, collectLinks(roundResults)) : roundResults;
           // 確認を求めるものがあれば、往復を続けずにここで止める。
           // 組み立て（plan）では止めない。その段で行う操作を最後まで出させる
           if ((deferred.length > 0 || asked.length > 0) && mode === 'run') {
@@ -1739,9 +1740,11 @@ export class RunEngine {
         spent += reviewed.costJpy;
       }
 
-      if (briefing) {
+      if (toolLinks) {
         // タグで書かれたリンクも行き先を確かめられるよう、先に Markdown に読み替える（第6.2.2.1節）
         text = restoreLinks(answerTagsToMarkdown(text), new Set([...known, ...collectLinks(toolResults)]), step.instruction);
+      }
+      if (briefing) {
         // 届ける文は、見出しの印と項目の順をそろえ、本人が外した項目を除く（第9.5.5.1.5節）
         if (def.steps.at(-1)?.id === step.id) {
           const kind = briefKindOf(def.id);

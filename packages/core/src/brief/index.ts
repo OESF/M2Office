@@ -3,6 +3,6 @@
  */
 
 export { answerBriefSettings, cleanTopics, describeBrief, seedBriefTopics, type BriefAnswer } from './settings.js';
-export { BRIEF_LINK_NOTE, collectLinks, restoreLinks, shortenLinks, withoutLinks } from './links.js';
+export { TOOL_LINK_NOTE, collectLinks, restoreLinks, shortenLinks, usesToolLinks, withoutLinks } from './links.js';
 export { briefStepTools, emptySections } from './sections.js';
 export { BRIEF_TOOLS, briefSettings } from './tools.js';

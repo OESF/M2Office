@@ -439,7 +439,7 @@ export const MdRefContext = createContext<((href: string) => void) | null>(null)
 function MdRef({ text, href }: { text: string; href: string }) {
   const open = useContext(MdRefContext);
   if (!open) return <>{text}</>;
-  return <a className="link" href={href} onClick={(e) => { e.preventDefault(); open(href); }}>{text}</a>;
+  return <a className="link md-link" href={href} onClick={(e) => { e.preventDefault(); open(href); }}>{text}</a>;
 }
 
 /**
@@ -458,7 +458,7 @@ function MdAppLink({ text, href }: { text: string; href: string }) {
   const tenant = /^[a-z0-9-]{1,63}$/.test(given) ? given : null;
   const url = tenant ? `${href}?tenant=${tenant}` : href;
   return (
-    <a className="link" href={url} onClick={(e) => {
+    <a className="link md-link" href={url} onClick={(e) => {
       if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
       if (open?.(href)) e.preventDefault();
     }}>{text}</a>
@@ -485,7 +485,7 @@ function inline(s: string): ReactNode {
     switch (n.kind) {
       case 'strong': return <strong key={i}>{n.text}</strong>;
       case 'code': return <code key={i} className="md-code">{n.text}</code>;
-      case 'link': return <a key={i} className="link" href={n.href} target="_blank" rel="noreferrer noopener">{n.text}</a>;
+      case 'link': return <a key={i} className="link md-link" href={n.href} target="_blank" rel="noreferrer noopener">{n.text}</a>;
       case 'ref': return <MdRef key={i} text={n.text} href={n.href} />;
       case 'app': return <MdAppLink key={i} text={n.text} href={n.href} />;
       default: return <Fragment key={i}>{n.text}</Fragment>;

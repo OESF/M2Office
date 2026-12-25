@@ -613,6 +613,8 @@ pre.body { white-space: pre-wrap; background: var(--subtle-bg); border: 1px soli
 .small { font-size: calc(12px * var(--font-scale)); }
 .link { color: var(--accent); font-size: calc(13px * var(--font-scale)); text-decoration: none; }
 .link:hover { text-decoration: underline; }
+/* 文の中のリンク（仕様書 第6.2.2.1節）。画面の部品としてのリンクと違い、まわりの文と同じ大きさにする */
+.md-link { font-size: inherit; overflow-wrap: break-word; }
 .badge.warn { background: var(--warn-soft); color: var(--warn); }
 /* すぐに手当てが要る状態（稼働状況のセキュリティの「警戒」など） */
 .badge.danger { background: var(--danger-soft); color: var(--danger); }
@@ -3003,7 +3005,7 @@ fieldset.law-eyes legend { padding: 0 0 4px; }
 .brief-lead { background: var(--accent-soft); border-radius: 10px; padding: calc(12px * var(--space-scale)) calc(16px * var(--space-scale)); font-weight: 600; line-height: 1.7; }
 .brief-lead p { color: var(--ink); }
 .brief-lead > :last-child, .brief-part > :last-child { margin-bottom: 0; }
-.brief a.link { font-size: inherit; text-decoration: underline; text-decoration-color: var(--accent-soft); text-decoration-thickness: 2px; text-underline-offset: 4px; }
+.brief a.link { text-decoration: underline; text-decoration-color: var(--accent-soft); text-decoration-thickness: 2px; text-underline-offset: 4px; }
 .brief a.link:hover { text-decoration-color: currentColor; }
 .brief-jump { display: flex; flex-wrap: wrap; gap: calc(6px * var(--space-scale)); }
 .brief-jump button { display: inline-flex; align-items: center; gap: 5px; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: calc(3px * var(--space-scale)) calc(10px * var(--space-scale)); color: var(--muted); font: inherit; font-size: calc(12px * var(--font-scale)); cursor: pointer; }
