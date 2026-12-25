@@ -83,6 +83,9 @@ function MailHtml({ html }: { html: string }) {
   return <iframe ref={ref} className="mail-html" title="メールの本文" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" srcDoc={doc} style={{ height }} />;
 }
 
+/** 届いた宛先の短い形（`inquiry@`）。 */
+const arrivalName = (address: string) => `${address.split('@')[0]}@`;
+
 /** 宛先の欄の文字を、1 人ずつに分ける。 */
 const splitList = (v: string) => v.split(/[,、\n]/).map((x) => x.trim()).filter(Boolean);
 
@@ -201,7 +204,7 @@ function MailRow({ item: t, onOpen, showCategory = true }: { item: MailItem; onO
     <li>
       <button type="button" className="mail-row" onClick={() => onOpen(t.threadId)}>
         <span className="mail-from">{t.group === 'waiting' ? `→ ${nameOf(t.from)}` : nameOf(t.from)}</span>
-        <span className="mail-subject">{t.subject}{showCategory && t.category && <span className="chip mail-cat">{t.category.name}</span>}</span>
+        <span className="mail-subject"><span className="mail-subject-text">{t.subject}</span>{showCategory && t.category && <span className="chip mail-cat">{t.category.name}</span>}{t.arrivedTo && <span className="muted small mail-arrived" title={t.arrivedTo}>{arrivalName(t.arrivedTo)}</span>}</span>
         {(t.summary || t.due) && (
           <span className="mail-summary">
             {t.summary}
@@ -294,7 +297,7 @@ function MailThread({ threadId, onBack }: { threadId: string; onBack: () => void
       <BackButton label="メールの一覧" onClick={onBack} />
       <h2 className="mail-title">{d.item.subject}</h2>
       <p className="muted small">
-        {MAIL_GROUP_LABELS[d.item.group]}{d.item.summary && `・${d.item.summary}`}{d.item.due && `・期限 ${d.item.due}`}
+        {MAIL_GROUP_LABELS[d.item.group]}{d.item.summary && `・${d.item.summary}`}{d.item.due && `・期限 ${d.item.due}`}{d.item.arrivedTo && `・${d.item.arrivedTo} に届いたメール`}
         {' '}<a className="link" href={d.gmailUrl} target="_blank" rel="noopener">Gmail で開く</a>
       </p>
       {d.readError && <p className="error small">{d.readError}</p>}
@@ -349,6 +352,7 @@ function MailThread({ threadId, onBack }: { threadId: string; onBack: () => void
           )}
           {confirming && (
             <div className="mail-confirm card">
+              {d.sender && <p><strong>差出人:</strong> {d.sender}</p>}
               <p><strong>宛先:</strong> {splitList(to).join(', ')}</p>
               {splitList(cc).length > 0 && <p><strong>CC:</strong> {splitList(cc).join(', ')}</p>}
               <p><strong>件名:</strong> {d.replySubject}</p>

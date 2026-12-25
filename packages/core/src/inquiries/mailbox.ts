@@ -11,6 +11,7 @@
 import type { Repository } from '../repository/types.js';
 import type { SecretBox } from '../secrets/box.js';
 import { GOOGLE_OAUTH_ENDPOINTS, refreshGoogleAccessToken, type GoogleOAuthEndpoints } from '../google/oauth.js';
+import { companyDomainOf, isCompanyGroup } from '../mail/arrival.js';
 import { countGoogleCall } from '../google/usage.js';
 import { buildRawMessage, decodeHeaderWords, extractBody, header, type GmailPart } from '../connectors/google/mime.js';
 
@@ -144,9 +145,14 @@ function addresses(v: string): string[] {
   return v.split(',').map((x) => parseAddress(x).address).filter((x) => x.includes('@'));
 }
 
-/** Gmail の 1 通（`format=full` か、届いたままのメールを分けたもの）を読む形にする。 */
-export function toItem(m: { id: string; threadId: string; internalDate?: string; payload?: GmailPart & { headers?: { name: string; value: string }[] } }): MailItem {
+/**
+ * Gmail の 1 通（`format=full` か、届いたままのメールを分けたもの）を読む形にする。
+ *
+ * @param address 窓口のアカウントのアドレス。会社の Google グループを通ったメールを、一斉の配信とみなさないために使う（第9.5.1.1.3節、ADR-0215）
+ */
+export function toItem(m: { id: string; threadId: string; internalDate?: string; payload?: GmailPart & { headers?: { name: string; value: string }[] } }, address = ''): MailItem {
   const p = m.payload ?? {};
+  const viaGroup = isCompanyGroup(header(p, 'List-Id'), companyDomainOf(address));
   const from = parseAddress(header(p, 'From'));
   const replyTo = header(p, 'Reply-To');
   return {
@@ -159,7 +165,7 @@ export function toItem(m: { id: string; threadId: string; internalDate?: string;
     messageIdHeader: header(p, 'Message-ID') || header(p, 'Message-Id'),
     references: header(p, 'References'),
     body: extractBody(p),
-    bulk: !!header(p, 'List-Unsubscribe') || !!header(p, 'List-Id') || /bulk|list|junk/i.test(header(p, 'Precedence')) || /auto-(generated|replied)/i.test(header(p, 'Auto-Submitted')),
+    bulk: (!viaGroup && (!!header(p, 'List-Unsubscribe') || !!header(p, 'List-Id') || /bulk|list|junk/i.test(header(p, 'Precedence')))) || /auto-(generated|replied)/i.test(header(p, 'Auto-Submitted')),
     dmarc: dmarcPassed(p.headers ?? [], from.address),
     auth: mailAuthKind(p.headers ?? [], from.address),
   };
@@ -211,7 +217,7 @@ export class GoogleMailbox implements Mailbox {
 
   async get(id: string): Promise<MailItem | null> {
     try {
-      return toItem(await this.call(`/messages/${encodeURIComponent(id)}?format=full`));
+      return toItem(await this.call(`/messages/${encodeURIComponent(id)}?format=full`), this.address);
     } catch (err) {
       if (err instanceof MailboxUnavailableError && /404|410/.test(err.message)) return null;
       throw err;

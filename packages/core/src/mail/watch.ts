@@ -28,6 +28,7 @@ import { classifyInbound, classifySent, draftReply, type TriageInput } from './t
 import type { MailCategoryRow, MailOwner, MailStore, MailThreadRow, MailWatchRow } from './store.js';
 import { CASE_TITLES, categoryKey, categoryRule, findCategory, mergeCategories, newCategory, promptCategories, proposeCategories, visibleCategories } from './categories.js';
 import { preferencesForAgent } from '../memory/corrections.js';
+import { arrivalCategoryLesson, arrivalOf, companyDomainOf, isCompanyGroup, isPlusOf, type Arrival } from './arrival.js';
 import { MailLearner, bracketed, categoryLessonsOf, domainOfAddress, groupLessonFor, groupLessonRule, lessonAddress, styleFor, type GroupLesson, type MailLessonRow } from './learning.js';
 
 /** 見回りが使うもの。 */
@@ -45,6 +46,10 @@ export interface MailWatchDeps {
 
 /** 受信トレイの「メイン」の問い（Gmail の検索の書き方）。 */
 const INBOX_MAIN = 'in:inbox category:primary';
+/** さかのぼるときに、「フォーラム」から読むスレッドの数（会社のグループを通ったものだけを並べる）。 */
+const FORUMS_MAX = 50;
+/** 別名かグループかを覚えておく宛先の数（別名は 1 人 30 個まで）。 */
+const ARRIVALS_KEPT = 60;
 /** アーカイブに気づけない接続口（MCP）で、並んでいるものを確かめ直す数の上限。日本時間の午前と午後に 1 度ずつ。 */
 const RECHECK_OPEN = 30;
 /** 午前・午後の区切り（日本時間）。 */
@@ -144,7 +149,7 @@ function newRow(threadId: string, group: MailGroupId, lastAt: string): MailThrea
   return {
     threadId, group, state: 'open', doneReason: null, doneAt: null, lastMessageId: '', replyToId: '', from: '', subject: '', summary: '',
     dueText: '', dueDate: null, lastAt, sentAt: null, sentTo: '', recipients: { to: [], cc: [] }, draftState: 'none', draft: '',
-    outgoing: null, sendRunId: null, notifiedAt: null, categoryId: null, updatedAt: lastAt,
+    outgoing: null, sendRunId: null, notifiedAt: null, categoryId: null, arrivedTo: '', updatedAt: lastAt,
   };
 }
 
@@ -298,6 +303,18 @@ export class MailWatch {
     // 学び（第9.5.1.1.2節）。本人の直しとふるまいから覚えた傾向
     const allLessons = await store.lessons(o);
     const ownDomain = domainOfAddress(me);
+    // 届いた宛先（第9.5.1.1.3節）。別名かグループかは、見出しを読めたときに覚え、読めないつなぎ（MCP）で使う
+    const companyDomain = companyDomainOf(me);
+    const arrivals: NonNullable<MailPrefs['arrivals']> = { ...(w.prefs.arrivals ?? {}) };
+    let colleagues: Set<string> | null = null;
+    const arrivedAt = async (h: MailHead): Promise<Arrival | null> => {
+      colleagues ??= new Set((await this.deps.repo.listUsers(o.tenantId)).map((u) => u.email.toLowerCase()).filter((a) => a !== me));
+      const a = arrivalOf(h, me, colleagues);
+      if (!a) return null;
+      if (a.kind === 'unknown') return { ...a, kind: arrivals[a.address] ?? 'unknown' };
+      if (Object.keys(arrivals).length < ARRIVALS_KEPT || arrivals[a.address]) arrivals[a.address] = a.kind;
+      return a;
+    };
     let blocked = '';
     for (const threadId of ids) {
       const got = heads?.get(threadId) ?? await mail.threadHeads(p, threadId).catch((err: unknown) => {
@@ -343,15 +360,20 @@ export class MailWatch {
       // 同じメールのまま（ラベルが変わっただけ）なら、片付けたものを開き直さない
       if (row && row.lastMessageId === last.id) continue;
       // まだ並べていないスレッドは、「メイン」にあるものだけを見る（プロモーション・ソーシャルなどのタブに入ったものは見ない）
-      if (!row && !primary.has(threadId)) continue;
+      // ただし、会社のグループを通ったものは、Gmail が「フォーラム」に入れても見る（お客様からの問い合わせが入るため。第9.5.1.1.3節）
+      const arrival = await arrivedAt(last);
+      const viaGroup = !last.labels.includes('CATEGORY_PROMOTIONS') && (last.listId === undefined ? arrival?.kind === 'group' : isCompanyGroup(last.listId, companyDomain));
+      if (!row && !primary.has(threadId) && !viaGroup) continue;
       const base = row ?? newRow(threadId, 'read', last.receivedAt);
       const fresh: MailThreadRow = {
         ...base, state: 'open', doneReason: null, doneAt: null, lastMessageId: last.id, replyToId: last.id, from: last.from,
-        subject: last.subject, lastAt: last.receivedAt, recipients: this.recipientsOf(last, me), outgoing: null, sendRunId: null,
+        subject: last.subject, lastAt: last.receivedAt, recipients: this.recipientsOf(last, me, arrival), outgoing: null, sendRunId: null, arrivedTo: arrival?.address ?? '',
       };
       // 配信のメールは推論を呼ばずに宣伝・お知らせにする。ただし、本人が「大事」「返事が要る」などと直した相手は、ふつうに振り分ける
-      const taught = last.bulk ? groupLessonFor(allLessons, last.from, last.subject, ownDomain, now) : null;
-      if (last.bulk && !(taught && taught.target !== 'promo' && (taught.fixed || taught.target === 'important'))) {
+      // 会社のグループが付けた見出しだけでは、配信とみなさない
+      const bulk = last.bulk && !viaGroup;
+      const taught = bulk ? groupLessonFor(allLessons, last.from, last.subject, ownDomain, now) : null;
+      if (bulk && !(taught && taught.target !== 'promo' && (taught.fixed || taught.target === 'important'))) {
         await store.saveThread(o, { ...fresh, group: 'promo', summary: '', dueText: '', dueDate: null, draftState: 'none', draft: '', categoryId: null });
         continue;
       }
@@ -368,7 +390,7 @@ export class MailWatch {
     const usedLessons: MailLessonRow[] = [];
     const queue: typeof inbound = [];
     for (const x of inbound) {
-      const hit = groupLessonFor(allLessons, x.head.from, x.head.subject, ownDomain, now);
+      const hit = groupLessonFor(allLessons, x.head.from, x.head.subject, ownDomain, now, x.row.arrivedTo);
       if (hit?.fixed && (hit.target === 'read' || hit.target === 'promo')) {
         usedLessons.push(hit.lesson);
         await store.saveThread(o, { ...x.row, group: hit.target, summary: '', dueText: '', dueDate: null, draftState: 'none', draft: '',
@@ -386,7 +408,7 @@ export class MailWatch {
     const lessons = categoryLessonsOf(allLessons);
     if (usable && firstRun && !categories.length && todo.length >= 3) {
       try {
-        const proposed = await proposeCategories(llm!, todo.map((x) => ({ from: x.head.from, subject: x.head.subject, head: x.head.snippet })));
+        const proposed = await proposeCategories(llm!, todo.map((x) => ({ from: x.head.from, subject: x.head.subject, head: x.head.snippet, to: x.row.arrivedTo })));
         for (const c of proposed.categories) {
           const row = newCategory(c.name, c.note, now.toISOString());
           await store.saveCategory(o, row);
@@ -401,12 +423,12 @@ export class MailWatch {
     const nameOf = (id: string | null) => (id ? categories.find((c) => c.id === id)?.name ?? '' : '');
 
     // 1 通ずつ当たる傾向（推論に例として渡し、本人の直しは分け先をそのとおりにする）
-    const hits: (GroupLesson | null)[] = todo.map((x) => groupLessonFor(allLessons, x.head.from, x.head.subject, ownDomain, now));
+    const hits: (GroupLesson | null)[] = todo.map((x) => groupLessonFor(allLessons, x.head.from, x.head.subject, ownDomain, now, x.row.arrivedTo));
     if (todo.length) {
       let verdicts: Awaited<ReturnType<typeof classifyInbound>>['verdicts'] | null = null;
       if (usable && !aiLimited) {
         try {
-          verdicts = (await classifyInbound(llm!, today, todo.map((x) => ({ ...this.inputOf(x.head), prev: nameOf(x.row.categoryId) })),
+          verdicts = (await classifyInbound(llm!, today, todo.map((x) => ({ ...this.inputOf(x.head), to: x.row.arrivedTo, prev: nameOf(x.row.categoryId) })),
             [catRule, groupLessonRule(hits)].filter(Boolean).join('\n\n'))).verdicts;
         } catch (err) {
           if (err instanceof AiLimitError) aiLimited = true;
@@ -423,10 +445,14 @@ export class MailWatch {
         const v = raw && hit?.fixed && (hit.target === 'reply' || hit.target === 'action') ? { ...raw, group: hit.target }
           : raw && hit?.target === 'important' && raw.group === 'promo' ? { ...raw, group: 'read' as const } : raw;
         const base = todo[i]!.row;
+        // 本人が宛先ごとに直したカテゴリーは、推論の答えより先にする（第9.5.1.1.3節「直し方と学び」）
+        const byTo = arrivalCategoryLesson(allLessons, base.arrivedTo, base.from);
+        if (byTo && v) usedLessons.push(byTo);
         const row: MailThreadRow = v
           ? { ...base, group: v.group, summary: v.summary, dueText: v.due, dueDate: v.dueDate,
             draftState: v.group === 'reply' ? 'pending' : 'none', draft: v.group === 'reply' ? base.draft : '',
-            categoryId: v.group === 'promo' ? null : await this.placeCategory(o, categories, v.category, base.categoryId, base.lastAt) }
+            categoryId: v.group === 'promo' || (byTo && !byTo.target) ? null
+              : await this.placeCategory(o, categories, byTo?.target || v.category, base.categoryId, base.lastAt, !!base.arrivedTo) }
           : { ...base, group: 'read', summary: '', dueText: '', dueDate: null, draftState: 'none', draft: '' };
         await store.saveThread(o, row);
         if (v) result.classified += 1;
@@ -476,7 +502,7 @@ export class MailWatch {
         return null;
       });
     }
-    if (usable && !aiLimited) await this.mergeIfMany(o, llm!, lessons, now).catch((err) => {
+    if (usable && !aiLimited) await this.mergeIfMany(o, llm!, allLessons.filter((l) => l.kind === 'category').map((l) => ({ category: l.target })), now).catch((err) => {
       if (!(err instanceof AiLimitError)) this.log.warn('メールのカテゴリーをまとめられませんでした', { tenantId: o.tenantId, err });
     });
 
@@ -490,16 +516,19 @@ export class MailWatch {
     // 本人の頼み（止める・知らせる相手）は、見ている間に変わっていても上書きしない
     const latest = await store.watch(o);
     const prefs = latest?.prefs ?? w.prefs;
-    await store.saveWatch(o, { ...w, prefs: seeded && !prefs.categoriesSeededAt ? { ...prefs, categoriesSeededAt: seeded } : prefs });
+    await store.saveWatch(o, { ...w, prefs: {
+      ...prefs, ...(seeded && !prefs.categoriesSeededAt ? { categoriesSeededAt: seeded } : {}), ...(Object.keys(arrivals).length ? { arrivals } : {}),
+    } });
     return result;
   }
 
   /**
    * 推論の答えたカテゴリーをスレッドに付ける（無ければ作る）。答えが空なら、前のカテゴリーのままにする（揺れないように）。
    *
+   * @param arrived 別名か会社のグループに届いたメールか。宛先ははっきりした手がかりなので、1 通でも並べる（第9.5.1.1.3節「並べ方」）
    * @returns 付けたカテゴリーの ID（付けなければ `null`）
    */
-  private async placeCategory(o: MailOwner, categories: MailCategoryRow[], name: string, prevId: string | null, at: string): Promise<string | null> {
+  private async placeCategory(o: MailOwner, categories: MailCategoryRow[], name: string, prevId: string | null, at: string, arrived = false): Promise<string | null> {
     let c = name ? findCategory(categories, name) : prevId ? categories.find((x) => x.id === prevId) ?? null : null;
     if (!c && !name) return null;
     if (!c) {
@@ -507,6 +536,7 @@ export class MailWatch {
       categories.push(c);
     }
     if (c.id !== prevId) c.seen += 1;
+    if (arrived) c.seen = Math.max(c.seen, 2);
     if (at > c.lastAt) c.lastAt = at;
     await this.deps.store.saveCategory(o, c);
     return c.id;
@@ -525,7 +555,7 @@ export class MailWatch {
   private async seedCategories(o: MailOwner, llm: LlmProvider, categories: MailCategoryRow[], lessons: MailCategoryLesson[], now: Date): Promise<void> {
     const open = (await this.deps.store.openThreads(o)).filter((t) => t.group !== 'promo' && !t.categoryId).slice(0, MAIL_LIMITS.classifyPerTick);
     if (!open.length) return;
-    const samples = open.map((t) => ({ from: t.group === 'waiting' ? t.sentTo || t.from : t.from, subject: t.subject, head: t.summary, at: t.lastAt }));
+    const samples = open.map((t) => ({ from: t.group === 'waiting' ? t.sentTo || t.from : t.from, subject: t.subject, head: t.summary, at: t.lastAt, to: t.arrivedTo }));
     if (!categories.length && open.length >= 3) {
       for (const c of (await proposeCategories(llm, samples)).categories) {
         const row = newCategory(c.name, c.note, now.toISOString());
@@ -569,12 +599,19 @@ export class MailWatch {
     const mail = this.deps.mail;
     const inbox = await mail.threadIdsOf!(p, `${INBOX_MAIN} newer_than:${days}d`, max);
     const sentIds = await mail.threadIdsOf!(p, `in:sent newer_than:${sentDays}d`, Math.ceil(max / 2));
-    return { ids: [...new Set([...inbox, ...sentIds])], primary: new Set(inbox) };
+    // 会社のグループを通ったメールは「フォーラム」に入ることがある。会社のグループかは、見出しを読んでから決める
+    const forums = await mail.threadIdsOf!(p, `in:inbox category:forums newer_than:${days}d`, FORUMS_MAX);
+    return { ids: [...new Set([...inbox, ...sentIds, ...forums])], primary: new Set(inbox) };
   }
 
-  /** 返事の宛先: 差出人に返し、ほかの宛先と CC は CC に残す（本人は除く）。 */
-  private recipientsOf(h: MailHead, me: string): { to: string[]; cc: string[] } {
-    const notMe = (a: string) => !me || addressOf(a) !== me;
+  /**
+   * 返事の宛先: 差出人に返し、ほかの宛先と CC は CC に残す（本人は除く）。
+   *
+   * @remarks 本人の別名も本人なので除く。会社のグループは、ほかの人にも返事が見えるように残す（第9.5.1.1.3節「返事の CC」）
+   */
+  private recipientsOf(h: MailHead, me: string, arrival: Arrival | null): { to: string[]; cc: string[] } {
+    const alias = arrival?.kind === 'alias' ? arrival.address : '';
+    const notMe = (a: string) => !me || (addressOf(a) !== me && addressOf(a) !== alias && !isPlusOf(addressOf(a), me));
     const to = [h.from].filter(notMe);
     const cc = [...h.to, ...h.cc].filter(notMe).filter((a) => !to.some((t) => addressOf(t) === addressOf(a)));
     return { to, cc: [...new Map(cc.map((a) => [addressOf(a), a])).values()] };

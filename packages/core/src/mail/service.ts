@@ -18,6 +18,7 @@ import type { MailCategoryRow, MailOwner, MailStore, MailThreadRow } from './sto
 import {
   categoryKey, cleanCategoryName, findCategory, interpretCategoryRequest, newCategory, visibleCategories,
 } from './categories.js';
+import { resolveArrival } from './arrival.js';
 import { MAIL_LEARNING, describeLesson, domainOfAddress, isActive, learningProgressOf, lessonAddress, subjectTag, type LearningProgress } from './learning.js';
 import { MAIL_AI_LIMIT_MARK, addressOf, businessDaysSince, doneRow, mineInThread, omittedNoteOf, replySubject, waitDaysFor, type MailWatch } from './watch.js';
 
@@ -73,7 +74,7 @@ export class MailService {
   itemOf(t: MailThreadRow, shown: Map<string, string> = new Map()): MailItem {
     const name = t.categoryId ? shown.get(t.categoryId) : undefined;
     return {
-      threadId: t.threadId, group: t.group, category: name && t.categoryId ? { id: t.categoryId, name } : null, from: t.from, subject: t.subject, summary: t.summary, due: t.dueText, dueDate: t.dueDate,
+      threadId: t.threadId, group: t.group, category: name && t.categoryId ? { id: t.categoryId, name } : null, arrivedTo: t.group === 'waiting' ? null : t.arrivedTo || null, from: t.from, subject: t.subject, summary: t.summary, due: t.dueText, dueDate: t.dueDate,
       lastAt: t.lastAt, sentAt: t.sentAt, draftReady: t.draftState === 'ready' && !!t.draft, sending: !!t.outgoing && !!t.sendRunId,
     };
   }
@@ -188,7 +189,7 @@ export class MailService {
       }
     }
     return {
-      item: this.itemOf(t, new Map((await store.categories(o)).map((c) => [c.id, c.name]))), done: t.state === 'done', messages, readError, draft: t.draft, recipients: t.recipients, replySubject: replySubject(t.subject),
+      item: this.itemOf(t, new Map((await store.categories(o)).map((c) => [c.id, c.name]))), done: t.state === 'done', messages, readError, draft: t.draft, recipients: t.recipients, sender: me, replySubject: replySubject(t.subject),
       gmailUrl: gmailThreadUrl(threadId, user?.email), sending,
     };
   }
@@ -305,7 +306,7 @@ export class MailService {
     const { actions, tokensUsed } = await interpretCategoryRequest(llm, request, {
       categories: cats, current,
       cases: cases.map((c) => ({ title: c.title, category: c.mailCategoryId ? byId.get(c.mailCategoryId)?.name ?? '' : '' })),
-      threads: threads.map((t) => ({ threadId: t.threadId, from: t.from, subject: t.subject, category: t.categoryId ? byId.get(t.categoryId)?.name ?? '' : '' })),
+      threads: threads.map((t) => ({ threadId: t.threadId, from: t.from, to: t.arrivedTo, subject: t.subject, category: t.categoryId ? byId.get(t.categoryId)?.name ?? '' : '' })),
     });
     const at = now.toISOString();
     const ensure = async (name: string): Promise<MailCategoryRow> => {
@@ -374,6 +375,36 @@ export class MailService {
           ...(group === 'promo' ? { categoryId: null } : {}) });
       }
       done += 1;
+    }
+    // 届いた宛先ごとの直し（第9.5.1.1.3節）。覚えて、いま並んでいるその宛先のメールもすぐ分け直す
+    if (actions.arrivals.length) {
+      const me = (await this.deps.repo.findUserById(o.tenantId, o.userId))?.email ?? '';
+      for (const x of actions.arrivals) {
+        const address = resolveArrival(x.address, request, me);
+        if (!address) continue;
+        let categoryId: string | null = null;
+        if (x.category !== null) await this.learner.teach(o, 'category', 'to', address, x.category, now);
+        if (x.target !== null) await this.learner.teach(o, 'group', 'to', address, x.target, now);
+        const lessons = await store.lessons(o);
+        const rows = (await store.openThreads(o)).filter((row) => row.group !== 'waiting' && row.arrivedTo === address);
+        if (x.category) {
+          const c = await ensure(x.category);
+          await store.saveCategory(o, { ...c, seen: Math.max(c.seen + rows.length, 2), lastAt: rows[0] && rows[0].lastAt > c.lastAt ? rows[0].lastAt : c.lastAt, endedAt: null });
+          categoryId = c.id;
+        }
+        for (const row of rows) {
+          // 差出人への直しがある相手は、そちらを先にする
+          const bySender = lessons.some((l) => l.kind === 'group' && l.source === 'told' && l.keyType === 'from' && l.keyValue === addressOf(row.from));
+          const target = bySender ? null : x.target;
+          const group = !target ? row.group : target === 'important' ? (row.group === 'promo' ? 'read' : row.group) : target;
+          const byTo = x.category !== null && !lessons.some((l) => l.kind === 'category' && l.source === 'told' && l.keyType === 'from' && l.keyValue === addressOf(row.from));
+          await store.saveThread(o, {
+            ...row, group, ...(group === row.group ? {} : group === 'reply' ? { draftState: row.draft ? 'ready' as const : 'pending' as const } : { draftState: 'none' as const, draft: '' }),
+            categoryId: group === 'promo' ? null : byTo ? categoryId : row.categoryId,
+          });
+        }
+        done += 1;
+      }
     }
     // 案件ノートとの結び付けの直し（第11.13.8節）。1 つのカテゴリーは 1 つの案件にだけ結ぶ。直しとして数える（第11.13.7節 ①）
     for (const l of actions.link) {
@@ -454,6 +485,8 @@ export class MailService {
     const all = [...v.reply, ...v.action, ...v.waiting, ...v.read];
     const w = words.toLowerCase();
     const items = cat ? all.filter((t) => t.category?.id === cat.id) : all.filter((t) => t.from.toLowerCase().includes(w) || t.subject.toLowerCase().includes(w));
+    // 「inquiry@ に何か届いた？」は、届いた宛先で絞る（第9.5.1.1.3節「秘書」）
+    if (words.includes('@')) return { category: null, items: all.filter((t) => t.arrivedTo?.startsWith(w) || (!w.endsWith('@') && t.from.toLowerCase().includes(w))), case: null };
     const kase = cat ? (await this.openCases(o)).find((c) => c.mailCategoryId === cat.id) ?? null : null;
     return { category: cat?.name ?? null, items, case: kase };
   }

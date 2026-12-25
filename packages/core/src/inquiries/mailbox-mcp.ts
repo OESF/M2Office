@@ -100,7 +100,7 @@ export class McpMailbox implements Mailbox {
     return toItem({
       id: m.id ?? id, threadId: m.threadId ?? this.seen.get(id)?.threadId ?? '', payload,
       internalDate: String(Number.isFinite(at) ? at : Date.parse(this.seen.get(id)?.receivedAt ?? '') || this.now()),
-    });
+    }, this.address);
   }
 
   async get(id: string): Promise<MailItem | null> {

@@ -625,6 +625,18 @@ export class Secretary {
       return { reply: { layer: 'direct', text, evidence: [], tokensUsed: 0 }, keep: true };
     }
 
+    // 届いた宛先かカテゴリーで絞る問い（「inquiry@ に何か届いた？」「問い合わせのメール来てる？」。第9.5.1.1.3節）。
+    // カテゴリーのほうは、一覧に合うメールがあるときだけここで答える（無ければ、問い合わせの記録などへの問いかもしれない）
+    const mailAsk = this.deps.mail ? mailCommand(cmd) : null;
+    if (mailAsk?.kind === 'categoryAsk' && (mailAsk.soft || mailAsk.words.endsWith('@'))) {
+      const hit = mailAsk.soft ? (await this.deps.mail!.findByCategory({ tenantId, userId }, mailAsk.words).catch(() => ({ items: [] }))).items.length > 0 : true;
+      if (hit) {
+        const answer = await this.answerMailCommand(tenantId, userId, mailAsk);
+        await this.audit(tenantId, userId, 'secretary.mail', mailAsk.kind);
+        return { reply: { layer: 'light', ...answer }, keep: true };
+      }
+    }
+
     // 層 1: 頼みの全体が定型のとき（「今日の予定は？」「承認待ちはある？」）だけ、推論を使わずに答える（第10.9.4節・第49.4節）。
     // 頼みの一部の言葉には当てない。定型に当たらなければ、層 2 の読み取りで照会を選ぶ（「今週の予定の詳細を教えて」など）
     const direct = this.matchDirect(cmd);
@@ -753,6 +765,8 @@ export class Secretary {
     if (mailCmd?.kind === 'teach' && mailCmd.weak && !(await this.deps.mail!.store.categories({ tenantId, userId }).catch(() => [])).length) mailCmd = null;
     // 「〇〇さんのことは忘れて」は、ふつうの記憶の直しの前に見ている（合わなかったものだけがここに来る）
     if (mailCmd?.kind === 'forget') mailCmd = null;
+    // 「問い合わせのメール来てる？」は、推論の前に見ている（合うメールが無かったものだけがここに来る）
+    if (mailCmd?.kind === 'categoryAsk' && mailCmd.soft) mailCmd = null;
     // 「カテゴリー」「タグ」がどの機能のものか（仕様書 第45.17.1節、ADR-0142）。サイトの更新を使える人だけが見分けの対象
     const siteEdit = !pastOnly ? enabled.find((a) => a.id === SITE_UPDATE_EDIT.id) : undefined;
     if (siteEdit) {
@@ -1506,7 +1520,8 @@ export class Secretary {
   private matchDirect(message: string) {
     // メールの画面への頼み（「メールは見なくていい」「このメールは新店舗の件」「メールについて何を覚えてる？」）は、
     // 未読の件数や記憶の一覧の照会にしない（第9.5.1.1節・第9.5.1.1.2節）
-    if (this.deps.mail && mailCommand(message) !== null) return undefined;
+    const mail = this.deps.mail ? mailCommand(message) : null;
+    if (mail && !(mail.kind === 'categoryAsk' && mail.soft)) return undefined;
     return DIRECT_QUERIES.find(
       (q) => q.patterns.some((p) => p.test(message)) && !q.excludes?.some((p) => p.test(message)),
     );

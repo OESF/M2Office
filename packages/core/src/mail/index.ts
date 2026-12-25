@@ -11,3 +11,4 @@ export * from './agents.js';
 export * from './secretary.js';
 export * from './categories.js';
 export * from './learning.js';
+export * from './arrival.js';

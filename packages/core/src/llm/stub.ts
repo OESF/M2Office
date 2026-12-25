@@ -732,6 +732,14 @@ function stubMail(system: string, user: string): string | null {
     const dataAt = user.indexOf('データ:\n');
     const dataEnd = user.indexOf('\n\n本人の頼み');
     try { data = JSON.parse(dataAt >= 0 && dataEnd > dataAt ? user.slice(dataAt + 5, dataEnd) : '{}') as typeof data; } catch { data = {}; }
+    // 届いた宛先ごとの直し（第9.5.1.1.3節）
+    const address = /^「?([a-z0-9._+-]{1,64}@[a-z0-9.-]{0,100})/i.exec(req)?.[1];
+    if (address) {
+      const said = after(req, /は/) ?? '';
+      const promo = /^(宣伝|見なくて)/.test(said);
+      const category = said.replace(/(にして|に入れて|に分けて|です|で)$/, '').slice(0, 20);
+      return JSON.stringify({ arrivals: [{ address, category: promo ? null : category, target: promo ? 'promo' : null }], reply: `${address} に届いたメールの分け方を覚えました。` });
+    }
     // 振り分けの直し（第9.5.1.1.2節）
     const threads = data.threads ?? [];
     let t = /^(これ|このメール)は(返事|返信)(は)?(要らない|いらない|不要)/.test(req) && data.current ? data.current : null;
@@ -761,10 +769,10 @@ function stubMail(system: string, user: string): string | null {
     }
     return JSON.stringify({ reply: '' });
   }
-  const rows = (): { i: number; subject: string; head: string }[] => {
+  const rows = (): { i: number; subject: string; head: string; to: string }[] => {
     try {
-      const v = JSON.parse(user) as { i: number; subject?: string; head?: string }[];
-      return Array.isArray(v) ? v.map((x) => ({ i: x.i, subject: x.subject ?? '', head: x.head ?? '' })) : [];
+      const v = JSON.parse(user) as { i: number; subject?: string; head?: string; to?: string }[];
+      return Array.isArray(v) ? v.map((x) => ({ i: x.i, subject: x.subject ?? '', head: x.head ?? '', to: x.to ?? '' })) : [];
     } catch {
       return [];
     }
@@ -772,7 +780,8 @@ function stubMail(system: string, user: string): string | null {
   if (system.includes('reply（返事が要る）')) {
     const items = rows().map((x) => {
       const t = `${x.subject} ${x.head}`;
-      const category = pick(t);
+      // 届いた宛先（第9.5.1.1.3節）。用途の分かる名前なら、その用途をカテゴリーにする
+      const category = pick(t) || (/^(inquiry|contact|info|support)@/.test(x.to) ? '問い合わせ' : /^recruit@/.test(x.to) ? '採用' : '');
       if (/ご教示|いかがでしょうか|お知らせください|ご回答/.test(t)) return { i: x.i, group: 'reply', summary: '回答を求められています', due: /今週中/.test(t) ? '今週中' : '', dueDate: '', category };
       if (/締め切り|期限|申請/.test(t)) return { i: x.i, group: 'action', summary: '期限までに申請', due: (/(\d{1,3}) ?日まで/.exec(t)?.[0]) ?? '', dueDate: '', category };
       return { i: x.i, group: 'read', summary: '', due: '', dueDate: '', category };

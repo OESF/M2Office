@@ -76,7 +76,7 @@ export const FIXED_RULES: FixedRule[] = [
     test: (c) => !mailCommand(c) && q.patterns.some((p) => p.test(c)) && !q.excludes?.some((p) => p.test(c)),
     samples: DIRECT_SAMPLES[q.id] ?? [],
   })),
-  { id: 'mail-command', label: 'メールの画面への頼み（止める・済んだ・返事待ち）', reason: 'setting', test: (c) => mailCommand(c) !== null, samples: ['このメールは済んだ'] },
+  { id: 'mail-command', label: 'メールの画面への頼み（止める・済んだ・返事待ち）', reason: 'setting', test: (c) => { const m = mailCommand(c); return m !== null && !(m.kind === 'categoryAsk' && m.soft); }, samples: ['このメールは済んだ'] },
 ];
 
 

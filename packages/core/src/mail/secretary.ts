@@ -42,8 +42,11 @@ export type MailCommand =
   | { kind: 'forget'; who: string }
   /** 学びの週ごとの数を運営に共有する・やめる。 */
   | { kind: 'share'; on: boolean }
-  /** カテゴリーか差出人で絞って答える。 */
-  | { kind: 'categoryAsk'; words: string };
+  /**
+   * カテゴリー・差出人・届いた宛先で絞って答える。`soft` は「問い合わせのメール来てる？」のように、ほかの機能への問いかもしれないもの
+   * （合うメールが無ければ、メールの頼みとして扱わない）。
+   */
+  | { kind: 'categoryAsk'; words: string; soft?: true };
 
 const NUM: Record<string, number> = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
 const numOf = (v: string) => (/^\d+$/.test(v) ? Number(v) : NUM[v] ?? NaN);
@@ -89,6 +92,8 @@ export function mailCommand(message: string): MailCommand | null {
   if (learn >= 0 && /運営|共有/.test(m.slice(learn))) return { kind: 'share', on: !/(やめ|止め|しないで|解除)/.test(m) };
   const f = /^(.+?)(さん|様|さま|社)?(のこと|からのメール(のこと)?)は忘れて/.exec(m);
   if (f && clean(f[1]!)) return { kind: 'forget', who: clean(f[1]!) };
+  const arrival = arrivalCommand(m);
+  if (arrival) return arrival;
   // 振り分けの直し（「この手のメールは見なくていい」が、見回りを止める頼みに取られないよう、先に見る）
   if (/^(これ|この(メール|人|方|相手)|.+?(から|さん|様|社)の?(メール|お知らせ)?)は(返事|返信)(が|は)?(要る|必要|要らない|いらない|不要|しなくて(いい|よい))/.test(m)
     || /^(.+?)(さん|様)?(から)?の(メール|お知らせ)?は(大事|重要|大切)/.test(m)
@@ -121,10 +126,29 @@ export function mailCommand(message: string): MailCommand | null {
   if (x && clean(x[1]!)) return { kind: 'categoryAsk', words: clean(x[1]!) };
   x = /^(.+?)から(何か|なにか|メール|連絡)(は|が)?(来|届)(て(る|いる|ます)|た|いた)/.exec(m);
   if (x && clean(x[1]!)) return { kind: 'categoryAsk', words: clean(x[1]!) };
+  x = /^([^\s]{1,40}?)のメール(は|が|って)?(来|届い)て(る|いる|ます|いますか)/.exec(m);
+  if (x && clean(x[1]!) && !NOT_CATEGORY.test(x[1]!)) return { kind: 'categoryAsk', words: clean(x[1]!), soft: true };
   x = /^(.+?)(へ|に)の?(返事|返信)(を|の下書きを)?(書いて|作って)/.exec(m);
   if (x && clean(x[1]!)) return { kind: 'reply', words: clean(x[1]!) };
   if (/(返信|返事)待ちの?メール|メールの(返信|返事)待ち|(返信|返事)の来ていないメール/.test(m)) return { kind: 'waiting' };
   if (/メール/.test(m) && /(返信|返事)/.test(m) && /(下書き|書いて|作って)/.test(m)) return { kind: 'drafts' };
+  return null;
+}
+
+/** 「〇〇のメール来てる？」の〇〇のうち、カテゴリーでも相手でもないもの（ふつうのメールの確認）。 */
+const NOT_CATEGORY = /^(今日|本日|昨日|今朝|今週|先週|さっき|最近|未読|新着|仕事|会社|私|自分|僕|俺|ほか|他|返事待ち|返信待ち)$/;
+
+/**
+ * 届いた宛先（`inquiry@`）で始まる頼み（第9.5.1.1.3節）:「`inquiry@` に来たメールは問い合わせにして」「`recruit@` 宛ては採用」「`info@` のは宣伝でいい」「`inquiry@` に何か届いた？」。
+ *
+ * @remarks 「〇〇@… からのメールは」は差出人の話なので、ここでは拾わない。宛先が会社のものかは、直すときに確かめる
+ */
+function arrivalCommand(m: string): MailCommand | null {
+  const a = /^「?([a-z0-9._+-]{1,64}@[a-z0-9.-]{0,100})」?\s{0,3}/i.exec(m);
+  if (!a) return null;
+  const rest = m.slice(a[0].length, a[0].length + 80);
+  if (/^(宛て?に|あてに|に)(は|も)?(何か|なにか|新しい)?(メール|連絡)?(は|が|って)?(来|届)(て(る|いる|ます|いますか)|た|いた|いて(る|いる|ます|いますか))$/.test(rest)) return { kind: 'categoryAsk', words: a[1]!.toLowerCase() };
+  if (/^((宛て?|あて)(に(来た|来る|届いた|届く))?|に(来た|来る|届いた|届く))?(の)?(メール|もの)?は.{1,40}$/.test(rest) && /^(宛|あて|に|の)/.test(rest)) return { kind: 'teach', text: m, weak: false };
   return null;
 }
 
@@ -151,7 +175,7 @@ export function findThread(o: MailOverview, words: string): MailItem | null {
  * @param kase そのカテゴリーに結んだ進んでいる案件（第11.13.8節）。あれば、次にやることと期限を 1 行添える
  */
 export function mailCategoryText(words: string, category: string | null, items: MailItem[], kase: { title: string; nextStep: string; dueOn: string | null } | null = null): string {
-  const what = category ? `「${category}」のメール` : `「${words}」に合うメール`;
+  const what = category ? `「${category}」のメール` : words.endsWith('@') || items.some((t) => t.arrivedTo?.startsWith(words)) ? `「${words}」に届いたメール` : `「${words}」に合うメール`;
   const caseLine = kase && (kase.nextStep || kase.dueOn)
     ? [`案件「${kase.title}」${kase.nextStep ? `の次にやること: ${kase.nextStep}` : ''}${kase.dueOn ? `（期限 ${kase.dueOn}）` : ''}`, '']
     : [];

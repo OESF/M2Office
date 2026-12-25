@@ -47,6 +47,8 @@ export interface MailThreadRow {
   notifiedAt: string | null;
   /** カテゴリー（第9.5.1.1.1節）。付けないこともある。 */
   categoryId: string | null;
+  /** 届いた宛先（別名か会社のグループ。第9.5.1.1.3節）。本人の本来のアドレスに届いたものと、決まらないものは空。 */
+  arrivedTo: string;
   updatedAt: string;
 }
 
@@ -126,7 +128,7 @@ type ThreadDb = {
   last_message_id: string; reply_to_id: string; from_text: string; subject: string; summary: string; due_text: string; due_date: string | Date | null;
   last_at: Ts; sent_at: Ts | null; sent_to: string; recipients: { to?: string[]; cc?: string[] } | null;
   draft_state: 'none' | 'pending' | 'ready'; draft: string; outgoing: MailOutgoing | null; send_run_id: string | null; notified_at: Ts | null; updated_at: Ts;
-  category_id: string | null;
+  category_id: string | null; arrived_to: string | null;
 };
 type CategoryDb = { id: string; name: string; note: string; last_at: Ts; ended_at: Ts | null; seen: number };
 type LessonDb = {
@@ -148,13 +150,13 @@ function threadOf(r: ThreadDb): MailThreadRow {
     lastMessageId: r.last_message_id, replyToId: r.reply_to_id, from: r.from_text, subject: r.subject, summary: r.summary,
     dueText: r.due_text, dueDate: dateOnly(r.due_date), lastAt: iso(r.last_at) ?? new Date(0).toISOString(), sentAt: iso(r.sent_at), sentTo: r.sent_to,
     recipients: { to: r.recipients?.to ?? [], cc: r.recipients?.cc ?? [] },
-    draftState: r.draft_state, draft: r.draft, outgoing: r.outgoing, sendRunId: r.send_run_id, notifiedAt: iso(r.notified_at), categoryId: r.category_id ?? null,
+    draftState: r.draft_state, draft: r.draft, outgoing: r.outgoing, sendRunId: r.send_run_id, notifiedAt: iso(r.notified_at), categoryId: r.category_id ?? null, arrivedTo: r.arrived_to ?? '',
     updatedAt: iso(r.updated_at) ?? new Date(0).toISOString(),
   };
 }
 
 const THREAD_COLS = `thread_id, grp, state, done_reason, done_at, last_message_id, reply_to_id, from_text, subject, summary, due_text, due_date,
-  last_at, sent_at, sent_to, recipients, draft_state, draft, outgoing, send_run_id, notified_at, updated_at, category_id`;
+  last_at, sent_at, sent_to, recipients, draft_state, draft, outgoing, send_run_id, notified_at, updated_at, category_id, arrived_to`;
 
 /**
  * PostgreSQL の置き場。
@@ -229,16 +231,17 @@ export class PostgresMailStore implements MailStore {
   async saveThread(o: MailOwner, t: MailThreadRow): Promise<void> {
     await this.q(o.tenantId,
       `insert into mail_threads (tenant_id, user_id, thread_id, grp, state, done_reason, done_at, last_message_id, reply_to_id, from_text, subject, summary,
-         due_text, due_date, last_at, sent_at, sent_to, recipients, draft_state, draft, outgoing, send_run_id, notified_at, updated_at, category_id)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18::jsonb, $19, $20, $21::jsonb, $22, $23, now(), $24)
+         due_text, due_date, last_at, sent_at, sent_to, recipients, draft_state, draft, outgoing, send_run_id, notified_at, updated_at, category_id, arrived_to)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18::jsonb, $19, $20, $21::jsonb, $22, $23, now(), $24, $25)
        on conflict (tenant_id, user_id, thread_id) do update set grp = excluded.grp, state = excluded.state, done_reason = excluded.done_reason,
          done_at = excluded.done_at, last_message_id = excluded.last_message_id, reply_to_id = excluded.reply_to_id, from_text = excluded.from_text,
          subject = excluded.subject, summary = excluded.summary, due_text = excluded.due_text, due_date = excluded.due_date, last_at = excluded.last_at,
          sent_at = excluded.sent_at, sent_to = excluded.sent_to, recipients = excluded.recipients, draft_state = excluded.draft_state, draft = excluded.draft,
-         outgoing = excluded.outgoing, send_run_id = excluded.send_run_id, notified_at = excluded.notified_at, updated_at = now(), category_id = excluded.category_id`,
+         outgoing = excluded.outgoing, send_run_id = excluded.send_run_id, notified_at = excluded.notified_at, updated_at = now(), category_id = excluded.category_id,
+         arrived_to = excluded.arrived_to`,
       [o.tenantId, o.userId, t.threadId, t.group, t.state, t.doneReason, t.doneAt, t.lastMessageId, t.replyToId, t.from, t.subject, t.summary,
         t.dueText, t.dueDate, t.lastAt, t.sentAt, t.sentTo, JSON.stringify(t.recipients), t.draftState, t.draft,
-        t.outgoing ? JSON.stringify(t.outgoing) : null, t.sendRunId, t.notifiedAt, t.categoryId]);
+        t.outgoing ? JSON.stringify(t.outgoing) : null, t.sendRunId, t.notifiedAt, t.categoryId, t.arrivedTo]);
   }
 
   async deleteDoneBefore(tenantId: string, cutoff: string): Promise<number> {

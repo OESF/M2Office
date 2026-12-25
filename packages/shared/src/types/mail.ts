@@ -59,6 +59,8 @@ export interface MailItem {
   group: MailGroupId;
   /** カテゴリー（並べているカテゴリーのものだけ。第9.5.1.1.1節）。 */
   category: { id: string; name: string } | null;
+  /** 届いた宛先（別名か会社のグループのメールアドレス。第9.5.1.1.3節）。本人の本来のアドレスに届いたものは `null`。 */
+  arrivedTo: string | null;
   /** 差出人（返事待ちは送った相手）。 */
   from: string;
   subject: string;
@@ -128,6 +130,8 @@ export interface MailThreadDetail {
   readError: string | null;
   draft: string;
   recipients: { to: string[]; cc: string[] };
+  /** 返事の差出人になる、本人の本来のアドレス（別名に届いたものも、ここから送る。第9.5.1.1.3節）。分からなければ空。 */
+  sender: string;
   /** 返信の件名（`Re: …`）。 */
   replySubject: string;
   /** Gmail でこのスレッドを開く URL。 */
@@ -163,6 +167,8 @@ export interface MailPrefs {
    * カテゴリーを始めた時刻（見回りが付ける印。本人の頼みではない）。カテゴリーの前から並んでいた一覧にも、一度だけカテゴリーを付けるために使う。
    */
   categoriesSeededAt?: string;
+  /** 届いた宛先が、別名かグループか（見回りが、見出しを読めたときに覚える。本人の頼みではない。第9.5.1.1.3節）。 */
+  arrivals?: Record<string, 'alias' | 'group'>;
   /** 最後に開いたスレッド（秘書への「このメールは〇〇の件」の「このメール」に使う）。 */
   lastOpened?: { threadId: string; at: string };
   /**

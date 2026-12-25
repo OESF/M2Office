@@ -17,8 +17,8 @@ import type { MailOwner, MailStore } from './store.js';
 
 /** 何を学ぶか。 */
 export type MailLessonKind = 'group' | 'category' | 'style';
-/** 何に当てるか。 */
-export type MailLessonKey = 'from' | 'domain' | 'subject';
+/** 何に当てるか。`to` は届いた宛先（別名か会社のグループ。本人の直しだけ。第9.5.1.1.3節）。 */
+export type MailLessonKey = 'from' | 'domain' | 'subject' | 'to';
 /** 振り分けの分け先（`important` は「大事な相手」。宣伝にせず、目を通すだけの中で上に並べる）。 */
 export type MailGroupTarget = 'reply' | 'action' | 'read' | 'promo' | 'important';
 
@@ -27,7 +27,7 @@ export interface MailLessonRow {
   id: string;
   kind: MailLessonKind;
   keyType: MailLessonKey;
-  /** メールアドレス・ドメイン（小文字）か、件名の頭の決まった形。 */
+  /** メールアドレス・ドメイン・届いた宛先（小文字）か、件名の頭の決まった形。 */
   keyValue: string;
   /** 分け先（振り分け: {@link MailGroupTarget}。カテゴリー: 名前。書き方: `shorter`・`longer`）。 */
   target: string;
@@ -113,11 +113,12 @@ export interface GroupLesson {
 }
 
 /**
- * 1 通に当たる振り分けの傾向を選ぶ。重さは、本人の直し（アドレス ＞ ドメイン ＞ 件名の形）＞ ふるまい（アドレス ＞ ドメインのまとめ ＞ 件名の形）。
+ * 1 通に当たる振り分けの傾向を選ぶ。重さは、本人の直し（アドレス ＞ ドメイン ＞ 件名の形 ＞ 届いた宛先）＞ ふるまい（アドレス ＞ ドメインのまとめ ＞ 件名の形）。
  *
  * @param ownDomain 本人の会社のドメイン（ドメインにまとめない）
+ * @param arrivedTo 届いた宛先（無ければ空）
  */
-export function groupLessonFor(lessons: MailLessonRow[], from: string, subject: string, ownDomain: string, now: Date): GroupLesson | null {
+export function groupLessonFor(lessons: MailLessonRow[], from: string, subject: string, ownDomain: string, now: Date, arrivedTo = ''): GroupLesson | null {
   const address = lessonAddress(from);
   const domain = domainOfAddress(address);
   const tag = subjectTag(subject);
@@ -126,7 +127,8 @@ export function groupLessonFor(lessons: MailLessonRow[], from: string, subject: 
     value ? groups.filter((l) => l.source === source && l.keyType === keyType && l.keyValue === value).sort((a, b) => b.lastAt.localeCompare(a.lastAt))[0] : undefined;
   const pick = (l: MailLessonRow | undefined, fixed: boolean): GroupLesson | null => (l ? { lesson: l, target: l.target as MailGroupTarget, fixed: fixed && !isWeakened(l, lessons) } : null);
   const domainOk = !!domain && !PERSONAL_DOMAINS.has(domain) && domain !== ownDomain.toLowerCase();
-  const told = pick(keyed('told', 'from', address), true) ?? (domainOk ? pick(keyed('told', 'domain', domain), true) : null) ?? pick(keyed('told', 'subject', tag), true);
+  const told = pick(keyed('told', 'from', address), true) ?? (domainOk ? pick(keyed('told', 'domain', domain), true) : null) ?? pick(keyed('told', 'subject', tag), true)
+    ?? pick(keyed('told', 'to', arrivedTo), true);
   if (told) return told;
   const own = pick(keyed('behavior', 'from', address), false);
   if (own) return own;
@@ -160,7 +162,8 @@ export function groupLessonRule(hits: (GroupLesson | null)[]): string {
 
 /** カテゴリーの直しを、カテゴリーの決まりに渡す例の形にする（新しいものから）。 */
 export function categoryLessonsOf(lessons: MailLessonRow[]): MailCategoryLesson[] {
-  return lessons.filter((l) => l.kind === 'category' && l.source === 'told').sort((a, b) => b.lastAt.localeCompare(a.lastAt))
+  // 届いた宛先への直しは、例として渡さず、プログラムがそのとおりに付ける（arrival.ts）
+  return lessons.filter((l) => l.kind === 'category' && l.source === 'told' && l.keyType !== 'to').sort((a, b) => b.lastAt.localeCompare(a.lastAt))
     .map((l) => ({ from: l.keyValue, subject: l.subject, category: l.target }));
 }
 
@@ -182,7 +185,7 @@ export function weekOf(now: Date): string {
 
 /** 1 つの傾向の言い方（「記憶とデータ」と秘書の答えに出す）。 */
 export function describeLesson(l: MailLessonRow): string {
-  const who = l.keyType === 'subject' ? `件名が「${l.keyValue}」で始まるメール` : l.keyType === 'domain' ? `${l.keyValue} からのメール` : `${l.keyValue} からのメール`;
+  const who = l.keyType === 'subject' ? `件名が「${l.keyValue}」で始まるメール` : l.keyType === 'to' ? `${l.keyValue} に届いたメール` : `${l.keyValue} からのメール`;
   const how = l.source === 'told' ? '（あなたの直し）' : `（ふだんの扱いから。${l.hits.length} 回）`;
   if (l.kind === 'category') return `${who}は「${l.target || 'カテゴリーなし'}」${how}`;
   if (l.kind === 'style') return `${l.keyValue} への返事の下書きは、${l.target === 'shorter' ? '短めに' : '詳しめに'}書く${how}`;

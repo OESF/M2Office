@@ -110,6 +110,8 @@ export interface MailHead {
   labels: string[];
   /** 配信のメールか（`List-Unsubscribe`・`List-Id`・`Precedence: bulk`、またはプロモーション。第44.4節と同じ決まり）。 */
   bulk: boolean;
+  /** `List-Id` の値（会社の Google グループを通ったかを見る。第9.5.1.1.3節）。無ければ空。見出しを返さない接続口（MCP）では未定義。 */
+  listId?: string;
 }
 
 export interface MailMessage extends MailSummary {

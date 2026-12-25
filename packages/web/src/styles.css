@@ -3481,16 +3481,23 @@ fieldset.law-eyes legend { padding: 0 0 4px; }
 .mail-count { color: var(--muted); font-weight: 400; margin-left: 4px; }
 .mail-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); overflow: hidden; }
 .mail-list > li + li { border-top: 1px solid var(--line); }
-.mail-row { display: grid; grid-template-columns: minmax(8em, 14em) 1fr auto; grid-template-areas: "from subject when" "from summary when"; gap: 2px calc(12px * var(--space-scale));
+.mail-row { display: grid; grid-template-columns: minmax(8em, 14em) minmax(0, 1fr) auto; grid-template-areas: "from subject when" "from summary when"; gap: 2px calc(12px * var(--space-scale));
   width: 100%; text-align: left; background: none; border: 0; padding: calc(8px * var(--space-scale)) calc(12px * var(--space-scale)); color: var(--ink); cursor: pointer; font: inherit; }
 .mail-row:hover { background: var(--accent-soft); }
 .mail-from { grid-area: from; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mail-subject { grid-area: subject; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mail-subject { grid-area: subject; display: flex; align-items: center; min-width: 0; }
+/* 長い件名は省き、カテゴリーと届いた宛先は隠さない */
+.mail-subject-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .mail-summary { grid-area: summary; color: var(--muted); font-size: calc(13px * var(--font-scale)); display: flex; gap: 6px; align-items: center; min-width: 0; }
 .mail-when { grid-area: when; white-space: nowrap; align-self: center; }
+.mail-list { container-type: inline-size; }
+@container (max-width: 560px) {
+  .mail-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "from when" "subject subject" "summary summary"; }
+}
 .mail-fetched { margin: 0; }
 .mail-cats { display: flex; flex-wrap: wrap; gap: calc(6px * var(--space-scale)); }
-.mail-cat { margin-left: calc(6px * var(--space-scale)); vertical-align: middle; white-space: nowrap; }
+.mail-arrived { margin-left: calc(6px * var(--space-scale)); flex: none; max-width: 12em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mail-cat { margin-left: calc(6px * var(--space-scale)); flex: none; vertical-align: middle; white-space: nowrap; }
 .mail-html { display: block; width: 100%; border: 0; border-radius: 4px; background: #fff; margin-top: calc(6px * var(--space-scale)); }
 .mail-title { margin: 0; font-size: calc(18px * var(--font-scale)); }
 .mail-messages { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: calc(6px * var(--space-scale)); }

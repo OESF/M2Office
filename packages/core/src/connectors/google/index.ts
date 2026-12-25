@@ -338,7 +338,7 @@ export class GoogleWorkspaceConnector implements WorkspaceConnector {
           id: m.id, threadId: m.threadId ?? threadId, from: summary.from,
           to: splitAddresses(decodeHeaderWords(header(payload, 'To'))), cc: splitAddresses(decodeHeaderWords(header(payload, 'Cc'))),
           subject: summary.subject, snippet: summary.snippet, receivedAt: summary.receivedAt, labels: summary.labels,
-          bulk: isBulkMail(payload, m.labelIds ?? []),
+          bulk: isBulkMail(payload, m.labelIds ?? []), listId: header(payload, 'List-Id'),
         };
       });
     },
