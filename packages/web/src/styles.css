@@ -148,6 +148,9 @@ button { font: inherit; cursor: pointer; }
   border: 1px solid var(--line); border-radius: 4px; background-color: var(--input-bg);
 }
 :where(textarea, select, input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])):where(:enabled) { color: var(--ink); }
+/* リンクの土台（同じ u15）。指定の無いリンクが、ブラウザーの既定の青と紫で出ないようにする */
+:where(a:any-link) { color: var(--accent); text-decoration: none; }
+:where(a:any-link:not(.btn):hover) { text-decoration: underline; }
 
 /* 画面の土台は 1 画面ぶんで止め、ページ全体は動かさない（送るのは各ペインの中だけ）。
    基準の親を持たない絶対配置の要素（読み上げ用の .sr-only など）が長い一覧の下に置かれると、
@@ -633,6 +636,7 @@ pre.body { white-space: pre-wrap; background: var(--subtle-bg); border: 1px soli
 .law-gap summary { cursor: pointer; }
 .law-gap ul { margin: calc(6px * var(--space-scale)) 0 0; padding-left: 20px; max-height: 40vh; overflow-y: auto; }
 .law-gap li, .law-gap li div, .law-gap a, .law-gap .link-btn { color: inherit; overflow-wrap: anywhere; }
+.law-gap a { text-decoration: underline; }
 /* 稼働状況の警戒の帯（仕様書 第23.8.7節「警戒のときの知らせ」） */
 .suspended-banner.danger { background: var(--danger-soft); color: var(--danger); border-bottom-color: var(--danger-line); }
 .row { display: flex; gap: calc(8px * var(--space-scale)); margin-top: calc(10px * var(--space-scale)); }
@@ -680,6 +684,8 @@ pre.body { white-space: pre-wrap; background: var(--subtle-bg); border: 1px soli
 .field select { width: 100%; padding: calc(8px * var(--space-scale)) calc(10px * var(--space-scale)); border: 1px solid var(--line); border-radius: 4px; font: inherit; background: var(--input-bg); }
 .field .small { display: block; margin-top: calc(4px * var(--space-scale)); }
 .row input { flex: 1; padding: calc(6px * var(--space-scale)) calc(8px * var(--space-scale)); border: 1px solid var(--line); border-radius: 4px; font: inherit; }
+/* 印（四角・丸）は横に引き伸ばさない。伸ばすと、印と文字が離れる */
+.row input:where([type="checkbox"], [type="radio"]) { flex: none; padding: 0; }
 .row { align-items: center; }
 /* 並びの中のボタンは縮めない（知らせの文が出たときに、ボタンの字が 1 字ずつ縦に並ばないように）。
    「wrap」の並びは、入りきらなければ次の行へ回す */
