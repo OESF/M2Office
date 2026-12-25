@@ -332,8 +332,9 @@ export const accountingDeadlines: Tool = {
     const service = ctx.accounting?.service;
     if (!service) return UNAVAILABLE;
     const r = await service.deadlines.view(who(ctx));
-    if ('error' in r) return { available: false, reason: r.error };
     const brief = args['brief'] === true;
+    // ブリーフでは、会計を始めていない会社も使っていない会社と同じに扱う（始め方の案内がブリーフに書き写されないように）
+    if ('error' in r) return brief ? UNAVAILABLE : { available: false, reason: r.error };
     const { officer, sole } = r.deadlines;
     const all = r.deadlines.items.filter((i) => i.kind !== 'prepay');
     const own = all.some((i) => i.owner);

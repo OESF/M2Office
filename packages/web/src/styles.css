@@ -668,6 +668,12 @@ pre.body { white-space: pre-wrap; background: var(--subtle-bg); border: 1px soli
 /* 並びの中のボタンは縮めない（知らせの文が出たときに、ボタンの字が 1 字ずつ縦に並ばないように）。
    「wrap」の並びは、入りきらなければ次の行へ回す */
 .row > .btn { flex-shrink: 0; }
+/* 余った幅を取る（空の span なら、続くボタンを右に寄せる）。部品ごとの決めが勝つよう、強さを持たせない */
+:where(.grow) { flex: 1 1 auto; min-width: 0; }
+/* 成果物の題名と書き出し。どちらも無ければ場所を取らない */
+.artifact-head { margin: 0; }
+.artifact-head h3 { margin: 0; }
+.artifact-head:has(h3, button) { margin-bottom: calc(8px * var(--space-scale)); }
 .row.wrap { flex-wrap: wrap; }
 .check { display: inline-flex; align-items: center; gap: calc(4px * var(--space-scale)); margin-right: calc(10px * var(--space-scale)); white-space: nowrap; }
 .ok-msg { color: var(--ok); background: var(--ok-soft); border: 1px solid var(--ok-line); padding: calc(8px * var(--space-scale)) calc(12px * var(--space-scale)); border-radius: 4px; }

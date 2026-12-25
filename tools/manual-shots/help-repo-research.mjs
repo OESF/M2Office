@@ -44,5 +44,5 @@ const FILE = '/src/components.tsx';
 
 await takeHelpShots(answer, [
   ['repo-form', mount(NAME, FILE, 'AgentForm', '', { agent: { id: DEF.id, name: NAME, inputs: DEF.inputs }, fill: input }), [marks([['1', '.field'], ['2', '.field', '知りたいこと'], ['3', '.btn', '実行']])]],
-  ['repo-result', mount(NAME, FILE, 'RunView', '', { detail: DONE, viewerId: 'u-tanaka' }), [marks([['1', '.card .reply'], ['2', '.artifact-tools button'], ['3', '.reply h2, .reply h3, .reply h4', '主な部品']])]],
+  ['repo-result', mount(NAME, FILE, 'RunView', '', { detail: DONE, viewerId: 'u-tanaka' }), [marks([['1', '.card .reply'], ['2', '.artifact-head button'], ['3', '.reply h2, .reply h3, .reply h4', '主な部品']])]],
 ]);

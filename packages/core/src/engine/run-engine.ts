@@ -103,7 +103,7 @@ import type { WebReviewService } from '../web-review/service.js';
 import type { LaborCalendar } from '../hr/calendar-service.js';
 import { answerOfSteps } from '../memory/work.js';
 import { BRIEF_LINK_NOTE, collectLinks, restoreLinks, shortenLinks } from '../brief/links.js';
-import { briefStepTools } from '../brief/sections.js';
+import { briefStepTools, emptySections } from '../brief/sections.js';
 import { substituteArguments } from '../extensions/skill.js';
 import { AI_NOT_CONFIGURED_MESSAGE, aiAvailable } from '../llm/unconfigured.js';
 import { GoogleQuestionError, type GoogleQuestion } from '../google/agent/errors.js';
@@ -1495,6 +1495,7 @@ export class RunEngine {
       let text = '';
       let tokensUsed = selection.tokensUsed;
       let spent = selection.response ? costOf(selection.response) : 0;
+      const startedAt = Date.now();
       // 必ず呼ぶツールを促したか（一度だけ）
       let nudged = false;
       // 点検する段（第55.13節）では、この段で作った成果物を見分けるため、始める前の成果物を覚えておく
@@ -1509,9 +1510,15 @@ export class RunEngine {
         history.length = 0;
         nudged = false;
         text = '';
+        // 前と同じ呼び出しだけの往復が続いた数。進んでいないので、続けさせない
+        let repeated = 0;
+        const asking = new Set<string>();
+        const overLimit = () => run.tokensUsed + tokensUsed >= def.limits.maxTokens || (Date.now() - startedAt) / 1000 >= def.limits.timeoutSec;
         for (let round = 1; round <= MAX_TOOL_ROUNDS; round++) {
+          // 往復が長く続いても、止められたらすぐにやめる（続きは、段のあとの確かめが止める）
+          if (round > 1 && (await repo.getRun(run.tenantId, run.id))?.status === 'cancelled') break;
           // 最後の往復ではツールを使わせない。ここまでに分かったことで答えさせる
-          const lastRound = round === MAX_TOOL_ROUNDS;
+          const lastRound = round === MAX_TOOL_ROUNDS || repeated >= MAX_REPEATED_ROUNDS || (round > 1 && overLimit());
           // スキルの effort から決まる推論の強さ（仕様書 第12.12.2節）。無ければ標準
           const tier = def.tier ?? 'standard';
           const messages: LlmChatMessage[] = [
@@ -1541,7 +1548,7 @@ export class RunEngine {
           // 2026-09-26 に oesf で、議事録の共有の段が知識への登録を呼び忘れた
           const called = new Set([...toolResults.map((t) => (t as { name?: string }).name), ...deferred.map((d) => d.name)]);
           const missing = (step.required ?? []).filter((n) => !called.has(n) && stepTools.includes(n));
-          if (calls.length === 0 && missing.length > 0 && !nudged && round < MAX_TOOL_ROUNDS - 1) {
+          if (calls.length === 0 && missing.length > 0 && !nudged && !lastRound && round < MAX_TOOL_ROUNDS - 1) {
             nudged = true;
             history.push({ role: 'assistant', content: res.text });
             history.push({ role: 'user', content: `この段で必ず呼ぶツールを、まだ呼んでいません: ${missing.join('、')}。指示に従って呼んでください。` });
@@ -1552,6 +1559,9 @@ export class RunEngine {
             text = withoutToolBlocks(res.text);
             break;
           }
+          const keys = calls.map((c) => `${c.name}:${JSON.stringify(c.args ?? {})}`);
+          repeated = keys.every((k) => asking.has(k)) ? repeated + 1 : 0;
+          for (const k of keys) asking.add(k);
           const roundResults: unknown[] = [];
           for (const call of calls) {
             const tool = registry.get(call.name);
@@ -1735,7 +1745,8 @@ export class RunEngine {
         // 届ける文は、見出しの印と項目の順をそろえ、本人が外した項目を除く（第9.5.5.1.5節）
         if (def.steps.at(-1)?.id === step.id) {
           const kind = briefKindOf(def.id);
-          text = tidyBrief(text, kind, kind ? omittedSections(briefPrefs, kind) : []);
+          const found = [...previous.flatMap((s) => ((s.output as { tools?: unknown } | null)?.tools as unknown[] | undefined) ?? []), ...toolResults];
+          text = tidyBrief(text, kind, kind ? [...omittedSections(briefPrefs, kind), ...emptySections(found)] : []);
         }
       }
 
@@ -2706,10 +2717,15 @@ const resultText = (json: string, limit: number): string => (json.length <= limi
  *
  * @remarks
  * 最後の 1 回は**ツールを使わせない**。ここまでに分かったことで答えさせ、
- * ツールの呼び出しだけでステップが終わるのを防ぐ。ツールを使えるのは 3 往復（第 0.110.1 版で 2 から 3 に）。
- * 前の結果を使う操作が続く段（文書を保存し、その ID で共有し、そのリンクで投稿する）が 2 往復では足りなかった。
+ * ツールの呼び出しだけでステップが終わるのを防ぐ。
+ * 暴走を止めるためだけの上限で、仕事の量を決めるものではない（1 本の会話の段と同じ数）。推論は道具を 1 つずつ呼ぶことがあり、
+ * 4 回では、朝のブリーフが関心の分野の 3 つ目と一般のニュースを調べられなかった。
+ * ふだんの歯止めは、量と時間の上限（`limits`）と、同じ呼び出しの繰り返し（{@link MAX_REPEATED_ROUNDS}）で掛ける
  */
-const MAX_TOOL_ROUNDS = 4;
+const MAX_TOOL_ROUNDS = CONVERSATION_MAX_ROUNDS;
+
+/** 前と同じ呼び出しだけの往復が、これだけ続いたら、道具を使わせずに答えさせる。 */
+const MAX_REPEATED_ROUNDS = 2;
 
 /*
   段の 1 回の推論には、出してよい量の上限を渡さない（仕様書 第9.3.2節「1 回の出力の量」。第 0.679.0 版）。モデル自身の上限に任せ、

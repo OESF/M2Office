@@ -143,23 +143,58 @@ test('文で終わったら、そこで終わり（余計に呼ばない）', as
   assert.equal(llm.seen.length, 1);
 });
 
-test('上限までツールを呼び続けても、最後は文で終わらせる', async () => {
-  // 毎回ちがう問い合わせを返し続ける推論
-  const llm = new ScriptedLlm([
-    CALL('knowledge.search', { query: 'あ' }),
-    CALL('knowledge.search', { query: 'い' }),
-    CALL('knowledge.search', { query: 'う' }),
-    'ここまでで分かったことをお伝えします。',
-  ]);
+test('道具を 1 つずつ何度も呼ぶ段でも、要るだけ調べ終えてから答える', async () => {
+  // 朝のブリーフは、天気のあとに関心の分野を 1 つずつ調べる。4 往復で打ち切っていたとき、3 つ目の分野からを調べられなかった
+  const llm = new ScriptedLlm([...['あ', 'い', 'う', 'え', 'お', 'か'].map((query) => CALL('knowledge.search', { query })), '6 つ調べました。']);
   const { engine, run, repo } = engineFor(QA_DEF, llm);
 
   await engine.advance(run);
-  assert.equal(llm.seen.length, 4, '4 往復で打ち切る（ツールを使えるのは 3 往復。第 0.110.1 版）');
-  // 最後の往復ではツールを使わせない
-  const last = llm.seen[3]!.messages.map((m) => m.content).join('\n');
-  assert.match(last, /これ以上ツールは使えません/);
-  const out = repo.steps[0]!['output'] as { text: string };
-  assert.equal(out.text, 'ここまでで分かったことをお伝えします。');
+  const out = repo.steps[0]!['output'] as { text: string; tools: unknown[] };
+  assert.equal(out.tools.length, 6);
+  assert.equal(out.text, '6 つ調べました。');
+});
+
+/** 毎回ちがう言葉で調べ続け、道具を使えないと言われたら文で答える推論。 */
+class EndlessLlm implements LlmProvider {
+  readonly name = 'endless';
+  asked = 0;
+  constructor(private readonly tokens: number) {}
+  async complete(req: LlmRequest) {
+    const last = String(req.messages.at(-1)?.content ?? '');
+    if (last.startsWith('社内の規程や文書を探します')) return { text: '', tokensUsed: 0 };
+    this.asked += 1;
+    return { text: last.includes('これ以上ツールは使えません') ? 'ここまでで分かったことをお伝えします。' : CALL('knowledge.search', { query: `言葉${this.asked}` }), tokensUsed: this.tokens };
+  }
+}
+
+test('ツールを呼び続けても、最後は文で終わらせる。量の上限に達したら、往復の途中でも答えさせる', async () => {
+  for (const [tokens, rounds] of [[1, 30], [3_000, 5]] as const) {
+    const llm = new EndlessLlm(tokens);
+    const { engine, run, repo } = engineFor(QA_DEF, llm);
+    await engine.advance(run);
+    assert.equal(llm.asked, rounds, '30 往復か、実行の量の上限（10,000）を超えたところで打ち切る');
+    assert.equal((repo.steps[0]!['output'] as { text: string }).text, 'ここまでで分かったことをお伝えします。');
+  }
+});
+
+test('同じ呼び出しを繰り返すだけの推論は、2 往復続いたら答えさせる', async () => {
+  const llm = new ScriptedLlm([...Array.from({ length: 3 }, () => CALL('knowledge.search', { query: 'あ' })), '分かりました。']);
+  const { engine, run, repo } = engineFor(QA_DEF, llm);
+
+  await engine.advance(run);
+  assert.equal(llm.seen.length, 4);
+  assert.match(llm.seen[3]!.messages.map((m) => m.content).join('\n'), /これ以上ツールは使えません/);
+  assert.equal((repo.steps[0]!['output'] as { text: string }).text, '分かりました。');
+});
+
+test('往復の途中で止められたら、続きの推論を呼ばない', async () => {
+  const llm = new EndlessLlm(1);
+  const { engine, run, repo } = engineFor(QA_DEF, llm);
+  const complete = llm.complete.bind(llm);
+  llm.complete = async (req) => { if (llm.asked === 1) repo.runs[0] = { ...repo.runs[0]!, status: 'cancelled' }; return complete(req); };
+
+  assert.equal((await engine.advance(run)).outcome, 'cancelled');
+  assert.equal(llm.asked, 1, '道具を呼んでいる間に止めたら、次の往復へ進まない');
 });
 
 test('ツールの囲みしか返さなくても、答えとしては残さない', async () => {
@@ -244,11 +279,11 @@ test('道具は、推論の道具呼び出しの機能で渡し、結果は呼�
 
 test('道具呼び出しの機能でも、最後の往復は道具を渡さず、結果をデータとして文で渡す', async () => {
   const call = (q: string): LlmToolCall => ({ id: `c-${q}`, name: 'knowledge.search', args: { query: q } });
-  const llm = new NativeLlm([{ calls: [call('あ')] }, { calls: [call('い')] }, { calls: [call('う')] }], 'ここまでで分かったことをお伝えします。');
+  const llm = new NativeLlm([{ calls: [call('あ')] }, { calls: [call('あ')] }, { calls: [call('あ')] }], 'ここまでで分かったことをお伝えします。');
   const { engine, run, repo } = engineFor(QA_DEF, llm);
 
   await engine.advance(run);
-  assert.equal(llm.toolRequests.length, 3, '道具を使えるのは 3 往復');
+  assert.equal(llm.toolRequests.length, 3, '同じ呼び出しが 2 往復続いたら、道具を渡さない');
   assert.equal(llm.textRequests.length, 1, '最後の 1 回は文だけで問う');
   const last = llm.textRequests[0]!.messages.map((m) => m.content).join('\n');
   assert.match(last, /これ以上ツールは使えません/);

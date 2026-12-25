@@ -640,8 +640,11 @@ export function RunView({
       {artifacts.map((a: Artifact) => (
         <div className="card" key={a.id}>
           {/* 題名は、成果物が 2 つ以上あって見分けが要るときだけ出す。書き出し（第52章）は題名の横に小さく置く */}
-          {artifacts.length > 1 && <h3>{a.title}</h3>}
-          {!a.slideDeckId && !a.fileId && a.body.trim() && <div className="row wrap artifact-tools"><span className="grow" /><ExportButton kind="artifact" id={`${a.runId}:${a.id}`} /></div>}
+          <div className="row wrap artifact-head">
+            {artifacts.length > 1 && <h3>{a.title}</h3>}
+            <span className="grow" />
+            {!a.slideDeckId && !a.fileId && a.body.trim() && <ExportButton kind="artifact" id={`${a.runId}:${a.id}`} />}
+          </div>
           {/* 作ったスライドは URL を並べずにボタンにし、共有と作り直しを置く（第9.4.2節「作ったスライドの扱い」） */}
           {a.slideDeckId && <SlideDeckActions deckId={a.slideDeckId} {...(onOpenRun && detail.job?.requestedBy === viewerId ? { onOpenRun } : {})} />}
           {/* 書式として読み、改行を保つ。生の文字で出すと「## 決定事項」「**…**」がそのまま見える（2026-09-25 に確認） */}

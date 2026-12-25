@@ -12,7 +12,7 @@ import {
   type Job, type Notification, type Run,
 } from '@m2office/shared';
 import {
-  AG05_WEEKLY_BRIEF, MORNING_BRIEF, MemoryFileStore, MockWorkspaceConnector, RunEngine, ToolRegistry, answerBriefSettings, briefStepTools,
+  AG05_WEEKLY_BRIEF, MORNING_BRIEF, MemoryFileStore, MockWorkspaceConnector, RunEngine, ToolRegistry, accountingDeadlines, answerBriefSettings, briefStepTools, emptySections,
   type LlmProvider, type LlmRequest, type Repository, type Tool,
 } from '../src/index.js';
 
@@ -98,6 +98,34 @@ test('秘書に頼む: 在庫や税も外せる。短い言い方は 1 つに決
   assert.match((await answerBriefSettings(repo, answering({ ask: true }), 't', 'u', 'ブリーフの項目を選びたい'))!.text, /項目を選ぶ/);
 });
 
+test('道具が答えて伝えることの無い項目を、記録から決める。失敗・呼んでいない・一部だけ読めたものは入れない', () => {
+  const call = (name: string, result: unknown) => ({ name, risk: 'read', result });
+  assert.deepEqual(emptySections([
+    call('accounting.deadlines', { available: false, reason: '会計は使えません' }),
+    call('subsidies.brief', { available: true, path: '/subsidies', items: [] }),
+    call('project.brief', { available: true, today: [], late: [], waiting: [], owned: [] }),
+    call('memo.list', { available: true, overdue: [], today: [], upcoming: [], untimed: [] }),
+    call('learning.progress', { available: false, note: '比べられません' }),
+  ]).sort(), ['learning', 'memo', 'projects', 'subsidies', 'tax']);
+  assert.deepEqual(emptySections([
+    call('hr.deadlines', { available: true, items: [{ title: '年末調整' }] }),
+    call('inquiries.brief', { available: true, mine: [], waitingReply: { count: 2, items: [] } }),
+    call('inventory.forecast', { available: true, items: [], notRead: '読めていないものがあります' }),
+    call('crm.followups', { source: 'google', available: false, reason: '取得できませんでした: 断られました' }),
+    { name: 'sales.brief', error: '落ちました' },
+    call('memo.list', { available: false, reason: 'メモを読めませんでした' }),
+    call('web_review.report', { available: true, summary: '伸びました', highlights: [] }),
+    call('approvals.pending', { count: 0, items: [] }), call('calendar.list', { items: [] }),
+    call('project.mine', { available: true, late: [] }), call('project.brief', { available: true, owned: ['遅れ'] }),
+  ]), []);
+});
+
+test('ブリーフの税の期限は、会計を始めていない会社に始め方の案内を返さない。秘書には理由を返す', async () => {
+  const ctx = { tenantId: 't', userId: 'u', accounting: { service: { deadlines: { view: async () => ({ error: '先に「設定」で、帳簿を付け始める月を決めてください' }) } } } } as unknown as Parameters<Tool['invoke']>[1];
+  assert.doesNotMatch(JSON.stringify(await accountingDeadlines.invoke({ days: 7, brief: true }, ctx)), /設定/);
+  assert.match(JSON.stringify(await accountingDeadlines.invoke({}, ctx)), /帳簿を付け始める月/);
+});
+
 test('実行エンジン: 外した項目の道具を推論に見せず、推論が書いてしまっても届けない', async () => {
   const now = new Date().toISOString();
   const prompts: string[] = [];
@@ -106,16 +134,16 @@ test('実行エンジン: 外した項目の道具を推論に見せず、推論
   const steps: Record<string, unknown>[] = [];
   const tool = (name: string): Tool => ({ name, risk: 'read', activityLabel: name, description: name, args: { properties: {} }, async invoke() { return { available: true, items: [] }; } });
   const registry = new ToolRegistry();
-  for (const n of ['inventory.forecast', 'tasks.list']) registry.register(tool(n));
+  for (const n of ['inventory.forecast', 'tasks.list', 'subsidies.brief']) registry.register(tool(n));
   const llm = {
     name: 'fake',
     async completeTools(req: { tools: { name: string }[]; messages: { content: string }[] }) {
       seenTools.push(req.tools.map((t) => t.name));
-      return { text: '集めた', toolCalls: [], usage: { inputTokens: 1, outputTokens: 1 }, model: 'fake' };
+      return { text: '集めた', toolCalls: seenTools.length === 1 ? [{ id: 'c1', name: 'subsidies.brief', args: {} }] : [], usage: { inputTokens: 1, outputTokens: 1 }, model: 'fake' };
     },
     async complete(req: LlmRequest) {
       prompts.push(req.messages.map((m) => m.content).join('\n'));
-      return { text: '今朝のこと\n\n## 在庫\n\n- 【あと 3 日】トナー\n\n## ToDo\n\n- 見積', usage: { inputTokens: 1, outputTokens: 1 }, model: 'fake' };
+      return { text: '今朝のこと\n\n## 在庫\n\n- 【あと 3 日】トナー\n\n## 補助金・助成金の締め切り\n\n- 取得できませんでした\n\n## ToDo\n\n- 見積', usage: { inputTokens: 1, outputTokens: 1 }, model: 'fake' };
     },
   } as unknown as LlmProvider;
   const prefs = structuredClone(DEFAULT_USER_SETTINGS);
@@ -134,9 +162,9 @@ test('実行エンジン: 外した項目の道具を推論に見せず、推論
     listUserCompartments: async () => [], listUserGroupIds: async () => [], saveBrief: async () => undefined,
   } as unknown as Repository;
   const def = {
-    ...MORNING_BRIEF, tools: ['inventory.forecast', 'tasks.list'],
+    ...MORNING_BRIEF, tools: ['inventory.forecast', 'tasks.list', 'subsidies.brief'],
     steps: [
-      { id: 'collect', type: 'agent' as const, instruction: '集める', tools: ['inventory.forecast', 'tasks.list'], required: ['inventory.forecast'] },
+      { id: 'collect', type: 'agent' as const, instruction: '集める', tools: ['inventory.forecast', 'tasks.list', 'subsidies.brief'], required: ['inventory.forecast'] },
       { id: 'write', type: 'agent' as const, instruction: 'まとめる', tools: [] },
     ],
   };

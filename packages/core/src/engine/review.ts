@@ -60,7 +60,7 @@ export interface ReviewReply {
   reason: string;
 }
 
-/** 点検の役が読む往復の上限（第9.3.2節の往復と同じ）。 */
+/** 点検の役が読む往復の上限（第55.13.2節。作業の段の上限とは別に数える）。 */
 export const REVIEW_READ_ROUNDS = 4;
 
 /** 直しの回数の上限（Q-477）。 */
