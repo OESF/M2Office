@@ -1591,6 +1591,30 @@ test('行ったことの記録: 失敗の形・番号と URL の印を言葉の�
   assert.deepEqual(adminCallsOf({ text: 'x' }), []);
 });
 
+test('接続から 1 つも読めなかった業務は、終わりの答えの最初に M2Office がそう書く。読めていれば書かない', async () => {
+  const { connectorTools, unreadNoteText } = await import('../src/index.js');
+  const wiki = { id: 'wiki', name: '見本の百科', transport: 'http' as const, url: 'https://wiki.example/mcp', auth: { type: 'none' as const }, tools: [{ name: 'ask', description: '聞く', risk: 'read' as const }] };
+  const run = async (ok: boolean) => {
+    const def: AgentDefinition = { ...SHARE_DEF, id: 'wiki-test', tools: ['wiki.ask'], steps: [{ id: 'work', type: 'agent', instruction: '調べる' }] };
+    const w = setup(def, { name: 'wiki.ask', args: {} });
+    const registry = new ToolRegistry().extend(connectorTools(wiki, { listTools: async () => ({ ok: true, tools: [] }), callTool: async () => (ok ? { ok: true, text: '答え', truncated: false } : { ok: false, error: '1 validation error' }) }));
+    let filled: readonly string[] = [];
+    let round = 0;
+    const engine = new RunEngine({
+      repo: w.repo as unknown as Repository, registry, connector: w.connector, files: w.files, resolveDefinition: () => def,
+      fillMissingArgs: async (_t, names) => { filled = names; },
+      llm: { name: 'x', async complete() { return { text: round++ === 0 ? '```tool\n{"name":"wiki.ask","args":{}}\n```' : '調べてまとめました。', tokensUsed: 1 }; } },
+    });
+    assert.equal((await engine.advance(w.run)).outcome, 'completed');
+    assert.deepEqual(filled, ['wiki.ask'], '進める前に、足りない定義を写す');
+    return (w.repo.steps.at(-1)!.output as { text: string }).text;
+  };
+  assert.equal(await run(false), '**取得できなかったものがあります**\n- 「見本の百科」から情報を取得できませんでした\n\n調べてまとめました。');
+  assert.equal(await run(true), '調べてまとめました。');
+  const rec = (ok: boolean) => ({ name: 'wiki.ask', risk: 'read' as const, label: '', service: '見本の百科', target: '', ok });
+  assert.equal(unreadNoteText([rec(false), rec(true)]), '', '渡す値を直して読めたら、書かない');
+});
+
 test('1 本の会話: 理由つきの却下は会話に返して直させ、理由なしの却下は業務を終える', async () => {
   const w = conversationWorld([
     { calls: [{ name: 'clinic-site.confirm_notice_change', args: { confirmationToken: 'b'.repeat(64) } }] },

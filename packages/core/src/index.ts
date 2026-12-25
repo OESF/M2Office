@@ -156,7 +156,7 @@ export * from './help/index.js';
 export * from './extensions/index.js';
 export * from './counterparts/index.js';
 
-export { ToolRegistry, validateToolArgs, toolGoogleScopes } from './tools/registry.js';
+export { ToolRegistry, argsUnknown, validateToolArgs, toolGoogleScopes } from './tools/registry.js';
 export type { Tool, ToolContext, ArgSpec, ToolArgsSchema, ReturnSpec, ToolReturnsSchema, GoogleScope, GoogleScopeLevel } from './tools/registry.js';
 export { checkToolReturns, describeReturns, COMMON_RETURNS } from './tools/returns.js';
 export { TOOL_GAP_KEEP_DAYS, toolGapName, toolGaps, type ToolGap, type ToolGapKind } from './tools/gaps.js';
@@ -192,7 +192,7 @@ export type { AdvanceResult, RunEngineDeps } from './engine/run-engine.js';
 export { validateDefinition } from './engine/validate.js';
 export { todayJst } from './engine/run-engine.js';
 export { describeCall, jpDate, type DescribedCall, type DescribeContext } from './engine/describe-call.js';
-export { adminCallsOf, changesState, failedNoteText, failureOf, marksOf, recordCall, recordsOfSteps, type RecordedCall, type RecordedFile } from './engine/done-record.js';
+export { adminCallsOf, changesState, failedNoteText, failureOf, marksOf, recordCall, recordsOfSteps, unreadNoteText, type RecordedCall, type RecordedFile } from './engine/done-record.js';
 export { composeApprovalPresent, describeContext, executedCalls, hideInternalIds, repeatsArtifact, type ExecutedCall } from './engine/approval-present.js';
 export { enqueueJob, setEnqueueAiGuard } from './engine/enqueue.js';
 export { cancelRun, createdDriveLinks, CANCELLABLE } from './engine/cancel.js';

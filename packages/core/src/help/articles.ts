@@ -42,6 +42,11 @@ export interface HelpArticle {
   group?: string;
   /** この内蔵の拡張を使える人だけに出す（マニュアルの章と、業務の要点の記事）。`hr-self` は本人の「給与・勤怠」を使える人。 */
   extension?: string;
+  /**
+   * この業務を使える人だけに出す（入れている会社でだけ使えるクルーの使い方の記事。業務の ID）。
+   * 業務の記事も、この記事と同じ区分（`group`）に入れる（第6.10.7節）。
+   */
+  agent?: string;
   /** 木の中の並びの順（記事の `order`。マニュアルの章は 0 がはじめに）。 */
   order?: number;
   /**
@@ -84,6 +89,7 @@ export function parseArticle(text: string): HelpArticle {
     ...(attrs['business'] ? { business: attrs['business'] } : {}),
     ...(attrs['group'] ? { group: attrs['group'] } : {}),
     ...(attrs['extension'] ? { extension: attrs['extension'] } : {}),
+    ...(attrs['agent'] ? { agent: attrs['agent'] } : {}),
     ...(/^\d+$/.test(attrs['order'] ?? '') ? { order: Number(attrs['order']) } : {}),
     ...(/^[a-z0-9-]+$/.test(attrs['api'] ?? '') ? { api: attrs['api'] } : {}),
   };
@@ -174,8 +180,8 @@ export class HelpCatalog {
   /** 見られる記事（本文は図の行を含む）。 */
   private visible(ctx: HelpContext, scope?: HelpScope): HelpArticle[] {
     const allowed = new Set(audiencesFor(ctx.roles));
-    const agentArticles = (ctx.agents ?? this.agents)
-      .filter((a) => !ctx.disabledAgents.includes(a.id) && !RETIRED_AGENT_IDS.has(a.id))
+    const agents = (ctx.agents ?? this.agents).filter((a) => !ctx.disabledAgents.includes(a.id) && !RETIRED_AGENT_IDS.has(a.id));
+    const agentArticles = agents
       .map((a): HelpArticle => ({
         id: `agent-${a.id}`, title: a.name, audience: 'all', category: 'agents',
         // くわしい使い方の記事（`related` にこの業務を挙げたもの）を先に案内する
@@ -185,7 +191,8 @@ export class HelpCatalog {
     // 業務のマニュアルの章と要点の記事は、その業務を使える人だけに出す（第6.10.7節・第6.10.7.3節）。
     // 使える業務を渡されないとき（秘書の答えの材料）は、マニュアルの章だけを出さない
     const usable = ctx.extensions ? new Set(ctx.extensions) : null;
-    const shown = (a: HelpArticle) => (usable ? !a.extension || usable.has(a.extension) : a.category !== 'manual');
+    const running = new Set(agents.map((a) => a.id));
+    const shown = (a: HelpArticle) => (!a.agent || running.has(a.agent)) && (usable ? !a.extension || usable.has(a.extension) : a.category !== 'manual');
     const off = new Set(ctx.withoutExtensions ?? []);
     const hidden = this.official.filter((a) => a.extension && off.has(a.extension) && a.category !== 'manual').map((a) => a.title);
     return [...this.official, ...agentArticles]
@@ -200,6 +207,9 @@ export class HelpCatalog {
    */
   private placeOf(agentId: string, ctx: HelpContext): Pick<HelpArticle, 'business' | 'extension' | 'group'> {
     const g = ctx.groupOf?.(agentId);
+    // クルーの使い方の記事が分野を書いていれば、業務の記事も同じ分野に入れる（記事と業務が別の区分に分かれないように）
+    const own = this.official.find((x) => x.agent === agentId && x.group);
+    if (own) return { group: own.group! };
     if (!g || g.id.startsWith('agent:')) return {};
     if (g.id.startsWith('ext:')) {
       const ext = g.id.slice(4);

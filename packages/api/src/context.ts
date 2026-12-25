@@ -1284,6 +1284,7 @@ export function buildDeps(): AppDeps {
     connectionBlocked: (tenantId, connectionId) => ai.connectionBlocked(tenantId, connectionId),
     resolveDefinition: async (id, version, tenantId) => (await tenantView(tenantId)).resolve(id, version),
     registryFor: async (tenantId) => (await tenantView(tenantId)).registry,
+    fillMissingArgs: (tenantId, toolNames) => hub.fillMissingArgs(tenantId, toolNames),
     definitionOrigin: async (tenantId, agentId) => (await tenantView(tenantId)).entryOf(agentId)?.origin ?? null,
     isAvailable,
     // 止めた実行に後から書き込まれた中身も消す（仕様書 第6.5.2.1節）

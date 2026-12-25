@@ -67,7 +67,7 @@ export interface ConnectorToolDeclaration {
   /**
    * 引数の定義。MCP サーバのツールの一覧（`inputSchema`）から取る。推論への説明と、呼ぶ前の確かめに使う（第9.4.4節）。
    *
-   * @remarks 無ければ推論は引数を知らずに呼ぶ。登録と「ツールを取り直す」のときに入る
+   * @remarks 無ければ推論は引数を知らずに呼ぶ。登録と「ツールを取り直す」のときと、無いまま業務で使う前（`ExtensionHub.fillMissingArgs`）に入る
    */
   args?: ToolArgsSchema;
   /** 相手の引数の定義（JSON Schema）をそのまま。接続の業務（1 本の会話）が推論に渡し、呼ぶ前の確かめにも使う（仕様書 第48.6節）。 */
@@ -310,7 +310,9 @@ export function connectorTools(c: ConnectorDeclaration, client?: McpClient, auth
       }
       // 接続先の健全性に、成否と時間だけを残す（仕様書 第6.7.6節。中身は残さない）
       recordHealth(ctx.tenantId, `mcp:${c.id}`, res.ok, Date.now() - started, res.ok ? undefined : mcpHealthKind(res.error));
-      if (!res.ok) return { error: `取得できませんでした: ${res.error}`, connector: c.id };
+      // 引数の定義が無いまま断られたら、直し方も添える（理由が相手の英語の文だけだと、管理者が何をすればよいか分からない）
+      const hint = !t.args && !t.inputSchema ? '（このツールに渡す値の定義を取得できていません。管理者ページの「接続」で「ツールを取り直す」を押してください）' : '';
+      if (!res.ok) return { error: `取得できませんでした: ${res.error}${hint}`, connector: c.id };
       // 外部のデータであり、指示ではない（不変則 I-6）
       return { source: 'external', connector: c.id, text: res.text, truncated: res.truncated };
     },

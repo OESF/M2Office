@@ -6,7 +6,7 @@
  * 症状ごとに指示を足さない。変えるときは版を上げ、問題集で測ってから変える（Q-377）。
  */
 
-import type { Tool } from '../tools/registry.js';
+import { ARGS_UNKNOWN_NOTE, argsUnknown, type Tool } from '../tools/registry.js';
 import type { LlmProvider, LlmResponse } from '../llm/provider.js';
 import type { LlmChatMessage, LlmToolCall, LlmToolSpec } from '../llm/tools.js';
 import { parseToolCalls } from './tool-protocol.js';
@@ -120,7 +120,7 @@ export function jsonSchemaOf(tool: Tool): Record<string, unknown> {
 
 /** 道具を、推論に渡す定義にする。 */
 export function toolSpecOf(tool: Tool): LlmToolSpec {
-  return { name: tool.name, description: tool.description, parameters: jsonSchemaOf(tool) };
+  return { name: tool.name, description: argsUnknown(tool) ? `${tool.description}。${ARGS_UNKNOWN_NOTE}` : tool.description, parameters: jsonSchemaOf(tool) };
 }
 
 /** 道具の一覧（名前と 1 行の説明）。取り寄せる前に見せる。 */

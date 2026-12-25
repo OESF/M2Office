@@ -9,6 +9,7 @@
  * @see 仕様書 第12.10節 持ち運べる拡張機能
  */
 
+import { randomUUID } from 'node:crypto';
 import { withTemplateEffect } from '../effect/works.js';
 import { missingSettings } from './settings.js';
 import { toRoleFiles } from './skill.js';
@@ -257,6 +258,9 @@ export interface ExtensionHubDeps {
   logger?: Logger;
 }
 
+/** 引数の定義を問い合わせ直すまでの時間。 */
+const ARGS_RETRY_MS = 10 * 60_000;
+
 export class ExtensionHub {
   private readonly log: Logger;
 
@@ -457,6 +461,53 @@ export class ExtensionHub {
   async callMcpTool(url: string, name: string, args: Record<string, unknown>, headers?: Record<string, string>): ReturnType<McpClient['callTool']> {
     if (!this.deps.mcp) return { ok: false, error: 'コネクタへの接続口が用意されていません' };
     return this.deps.mcp.callTool(url, name, args, headers);
+  }
+
+  /** 引数の定義を最後に問い合わせた時刻（会社と接続ごと）。つながらない相手を、実行のたびに待たないため。 */
+  private readonly askedArgs = new Map<string, number>();
+
+  /**
+   * 業務が使う接続のツールに引数の定義が無ければ、相手に問い合わせて写す（仕様書 第12.11.3節「引数の定義」）。実行を進める前に呼ぶ。
+   *
+   * @param toolNames 業務が使うツールの名前
+   * @returns 定義を写したツールの名前（写すものが無ければ空）
+   * @remarks
+   * 定義を写すようになる前（第 0.690.0 版より前）に登録した接続と、つながらないまま登録した接続のため。定義が無いと、推論は渡す値を知らずに空で呼ぶ。
+   * 認証の要る接続は、本人の許可が要るので問い合わせない（管理者の取り直しで入る）。
+   * 失敗しても実行は止めない。同じ接続には {@link ARGS_RETRY_MS} の間、問い合わせ直さない。
+   * 危険度: write-internal（会社の接続の記録に、相手の定義を写す。説明と危険度は変えない）
+   */
+  async fillMissingArgs(tenantId: string, toolNames: readonly string[], now = Date.now()): Promise<string[]> {
+    const { repo, mcp } = this.deps;
+    if (!mcp || !toolNames.some((n) => n.includes('.'))) return [];
+    const used = new Set(toolNames);
+    const lacks = (c: TenantConnection) => c.tools.filter((t) => !t.args && !t.inputSchema && used.has(connectorToolName(c.id, t.name)));
+    const filled: string[] = [];
+    for (const conn of (await repo.listConnections(tenantId)).filter((c) => c.auth.type === 'none' && lacks(c).length > 0)) {
+      const key = `${tenantId}:${conn.id}`;
+      if (now - (this.askedArgs.get(key) ?? -Infinity) < ARGS_RETRY_MS) continue;
+      this.askedArgs.set(key, now);
+      const listed = await mcp.listTools(conn.url).catch((err: unknown) => ({ ok: false as const, error: String(err) }));
+      if (!listed.ok) {
+        this.log.warn('接続のツールの引数の定義を取得できませんでした', { tenantId, connectionId: conn.id, error: listed.error });
+        continue;
+      }
+      // 問い合わせている間に管理者が直していることがあるので、読み直してから写す
+      const latest = (await repo.listConnections(tenantId)).find((c) => c.id === conn.id && c.url === conn.url);
+      if (!latest) continue;
+      const before = new Set(lacks(latest).map((t) => t.name));
+      const next = withListedArgs(latest, listed.tools);
+      const names = next.tools.filter((t) => before.has(t.name) && (t.args || t.inputSchema)).map((t) => t.name);
+      if (names.length === 0) continue;
+      const at = new Date(now).toISOString();
+      await repo.saveConnection({ ...next, updatedAt: at });
+      await repo.appendAudit({
+        id: randomUUID(), tenantId, actorType: 'system', actorId: 'connector-args', action: 'connection.mcp.refresh',
+        targetType: 'connection', targetId: conn.id, detail: { auto: true, args: names }, occurredAt: at,
+      });
+      filled.push(...names.map((n) => connectorToolName(conn.id, n)));
+    }
+    return filled;
   }
 
   /** 内蔵のツールの名前の頭の部分（`gmail` など）。会社の接続の ID に使えない。 */

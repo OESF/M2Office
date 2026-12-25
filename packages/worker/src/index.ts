@@ -769,6 +769,7 @@ const engine = new RunEngine({
   aiGuard: async (tenantId, userId) => (await aiMeter.check(tenantId, userId)).blocked?.message ?? null,
   connectionBlocked: (tenantId, connectionId) => ai.connectionBlocked(tenantId, connectionId),
   registryFor: async (tenantId) => (await hub.forTenant(tenantId)).registry,
+  fillMissingArgs: (tenantId, toolNames) => hub.fillMissingArgs(tenantId, toolNames),
   // 止めた実行に後から書き込まれた中身も消す（仕様書 第6.5.2.1節）
   onCancelled: async (run) => { await retention.purgeRun(run, 'disconnect', new Date()); },
   // 業務から業務へ頼んだとき（コラム・お知らせ → MCP のサイト）、子の結果を親に返す（仕様書 第48.8節）

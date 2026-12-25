@@ -30,6 +30,7 @@ related: [start-secretary, start-agents]
 | `order` | （任意）木の中の並びの順（数） |
 | `api` | （任意）開発者向けの記事の下に出す API の定義の名前（`docs/api/<名前>.openapi.yaml`）。Swagger UI で出す（仕様書 第6.10.7.4節） |
 | `extension` | （任意）その内蔵の拡張を使える人にだけ出す（`business-cards`・`inventory`・`hr`・`signage`。本人の「給与・勤怠」は `hr-self`）。会社で入れていない業務の記事は出さない |
+| `agent` | （任意）この業務を使える人にだけ出す。入れている会社でだけ使えるクルーの使い方の記事に、業務の ID（`<クルーの ID>:<業務の名前>`）を書く。`related` にも `agent-<業務の ID>` を書く。業務の記事も、この記事の `group` に入る |
 
 ワークスペースのヘルプは管理者向け（`audience: admin`）の記事を出さず、管理者ページのヘルプは管理者向けの記事（`category: admin` と管理者向けの更新情報）だけを出します。用語と問い合わせは両方に出します（仕様書 第6.10.7節）。
 
@@ -52,7 +53,7 @@ related: [start-secretary, start-agents]
 
 - **図が無くても分かる文にしてください。** 秘書の答えと検索には、図を使いません
 - 説明（代わりの文字）には、図の中で見てほしい所を書きます
-- 図は、本物の画面に架空の会社のデータを渡して撮ります（`npm run docs:help-shots`。作り方は [tools/manual-shots/help.mjs](../../tools/manual-shots/help.mjs) と、記事ごとの `help-mail.mjs`・`help-briefs.mjs`・`help-knowledge-qa.mjs`・`help-minutes.mjs`・`help-scheduling.mjs`・`help-lookup.mjs`）。本物の会社や人のデータが写った画面を使いません
+- 図は、本物の画面に架空の会社のデータを渡して撮ります（`npm run docs:help-shots`。作り方は [tools/manual-shots/help.mjs](../../tools/manual-shots/help.mjs) と、記事ごとの `help-mail.mjs`・`help-briefs.mjs`・`help-knowledge-qa.mjs`・`help-minutes.mjs`・`help-scheduling.mjs`・`help-lookup.mjs`・`help-repo-research.mjs`）。本物の会社や人のデータが写った画面を使いません
 - 図の番号は、撮るときに重ねます。本文では「図の 1」のように指します
 - 画面の形や文言を変えたら、撮り直します。**撮ったら、必ず 1 枚ずつ開いて確かめてください**
 

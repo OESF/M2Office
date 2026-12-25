@@ -176,6 +176,19 @@ export function failedNoteText(calls: RecordedCall[], files: RecordedFile[] = []
 }
 
 /**
+ * 接続から情報を取得できなかったこと（段の型の業務の答えの最初に置く。第49.7節。第 0.818.0 版）。
+ *
+ * 同じ接続を 1 度でも読めていれば書かない（渡す値を直して読めたときに、できなかったと伝えないため）。
+ *
+ * @returns Markdown。どの接続も読めていれば空
+ */
+export function unreadNoteText(calls: RecordedCall[]): string {
+  const reads = calls.filter((c) => c.service && c.risk === 'read');
+  const failed = [...new Set(reads.map((c) => c.service!))].filter((s) => reads.every((c) => c.service !== s || !c.ok));
+  return failed.length ? ['**取得できなかったものがあります**', ...failed.map((s) => `- 「${s}」から情報を取得できませんでした`)].join('\n') : '';
+}
+
+/**
  * 管理者の画面に出す、段の呼び出しの記録（第6.2.4節・第49.7節。第 0.606.2 版）。
  *
  * 道具の言い方・成否・見える状態を変えたか・行えなかった理由だけを返す。**指したもの（引数）と印は返さない**

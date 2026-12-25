@@ -292,6 +292,20 @@ test('業務の記事は、その業務を関連に挙げた使い方の記事�
   assert.equal(catalog.guideOf('minutes', ctx), null);
 });
 
+test('クルーの使い方の記事（agent）は、その業務を使える人だけに出し、業務の記事も同じ区分に入れる（仕様書 第6.10.8節）', () => {
+  const id = 'jp.example.crew:work';
+  const crew = { ...OFFICIAL_AGENTS[0]!, id, name: '見本のクルー' };
+  const article = parseArticle(`---\nid: start-crew\ntitle: 見本のクルーの使い方\naudience: all\ncategory: start\ngroup: 知識と調べもの\nagent: ${id}\nrelated: [agent-${id}]\n---\n本文`);
+  const catalog = new HelpCatalog([article], OFFICIAL_AGENTS, registry);
+  const base: HelpContext = { roles: [], disabledAgents: [], automation: DEFAULT_TENANT_SETTINGS.automation, groupOf: () => ({ id: 'ext:jp.example.crew', name: '見本のクルー' }) };
+  assert.equal(catalog.get('start-crew', { ...base, agents: OFFICIAL_AGENTS }), null, '入れていない会社には出さない');
+  const on = { ...base, agents: [...OFFICIAL_AGENTS, crew] };
+  assert.equal(catalog.get('start-crew', on)?.title, '見本のクルーの使い方');
+  assert.equal(catalog.guideOf(id, on), 'start-crew');
+  assert.equal(catalog.get(`agent-${id}`, on)?.group, '知識と調べもの');
+  assert.equal(catalog.get('start-crew', { ...on, disabledAgents: [id] }), null, '切った業務の記事は出さない');
+});
+
 test('記事の図の読み込み: images/ の中の PNG だけを返す', () => {
   const dir = new URL('../../../docs/help', import.meta.url).pathname;
   assert.equal(readHelpImage(dir, 'mail-list.png')?.subarray(1, 4).toString(), 'PNG');

@@ -49,7 +49,7 @@ for (const f of readdirSync(helpDir).filter((f) => f.endsWith('.md') && f !== 'R
     if (!m[2].trim()) problems.push(`${f}: 図の説明（代わりの文字）がありません: ${m[3]}`);
     usedImages.add(m[3]);
   }
-  articles.set(attrs.id, { file: f, related, group: attrs.category === 'start' ? attrs.group : undefined });
+  articles.set(attrs.id, { file: f, related, agent: attrs.agent, group: attrs.category === 'start' ? attrs.group : undefined });
 }
 
 for (const n of existsSync(join(helpDir, 'images')) ? readdirSync(join(helpDir, 'images')) : []) {
@@ -61,12 +61,22 @@ const agentIds = new Set();
 for (const f of readdirSync(join(root, 'packages/core/src'), { recursive: true }).filter((f) => /^agents\/[^/]+\.ts$|^[^/]+\/agents\.ts$/.test(f))) {
   for (const m of readFileSync(join(root, 'packages/core/src', f), 'utf8').matchAll(/^ {2}id: '([^']+)',/gm)) agentIds.add(m[1]);
 }
+// 公式の配布元のクルーの業務（`<クルーの ID>:<業務の名前>`）
+for (const d of readdirSync(join(root, 'extensions'), { withFileTypes: true }).filter((d) => d.isDirectory())) {
+  const role = join(root, 'extensions', d.name, 'ROLE.md');
+  if (!existsSync(role)) continue;
+  const text = readFileSync(role, 'utf8');
+  const [crew, name] = [/^\s*m2office-id:\s*(\S+)/m.exec(text)?.[1], /^name:\s*(\S+)/m.exec(text)?.[1]];
+  if (crew && name) agentIds.add(`${crew}:${name}`);
+}
 // 業務の分野の名前（使い方の記事の group。第6.10.7節）
 const fields = [.../AGENT_GROUP_LABELS[^{]*\{([^}]*)\}/.exec(readFileSync(join(root, 'packages/shared/src/types/agent.ts'), 'utf8'))[1].matchAll(/: '([^']+)'/g)].map((m) => m[1]);
 const exists = (id) => articles.has(id) || (id.startsWith('agent-') && agentIds.has(id.slice(6)));
 
 for (const [id, a] of articles) {
   if (a.group && !fields.includes(a.group)) problems.push(`${a.file}: group の「${a.group}」は業務の分野にありません（${fields.join('・')}）`);
+  if (a.agent && !agentIds.has(a.agent)) problems.push(`${a.file}: agent の ${a.agent} が見つかりません`);
+  if (a.agent && !a.related.includes(`agent-${a.agent}`)) problems.push(`${a.file}: agent を書いた記事は、related に agent-${a.agent} も書いてください`);
   for (const r of a.related) if (!exists(r)) problems.push(`${a.file}: related の ${r} が見つかりません（${id}）`);
 }
 

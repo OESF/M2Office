@@ -465,6 +465,18 @@ export class ToolRegistry {
 }
 
 /**
+ * 渡す値が分からない接続のツールか（相手の引数の定義を取得できていない。仕様書 第12.11.3節）。
+ *
+ * @remarks 「渡す値が無い」と見分ける。「引数なし」と推論に伝えると、必須の値も空で呼んでしまう
+ */
+export function argsUnknown(tool: Pick<Tool, 'connection' | 'args' | 'jsonSchema'>): boolean {
+  return !!tool.connection && !tool.args && !tool.jsonSchema;
+}
+
+/** 渡す値が分からないツールの説明に添える文。 */
+export const ARGS_UNKNOWN_NOTE = '渡す値の定義は取得できていない（値が要らないという意味ではない）。業務の手順に書かれた名前で値を渡し、断られたら理由に出た名前で渡し直す';
+
+/**
  * 引数を定義に照らして確かめる。
  *
  * @returns 見つかった問題。空なら呼んでよい

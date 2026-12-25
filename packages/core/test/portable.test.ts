@@ -16,8 +16,8 @@ import type { AddressInfo } from 'node:net';
 import JSZip from 'jszip';
 import {
   BUILTIN_TOOLS, ExtensionHub, HttpMcpClient, OFFICIAL_AGENTS, StubLlmProvider, ToolRegistry,
-  buildSkillPackage, connectorTools, consentSnapshot, encodeFiles, loadCompiledExtension, loadExtension, loadExtensionFiles, packExtension,
-  readExtensionDir, unpackExtension,
+  argsFromInputSchema, argsUnknown, buildSkillPackage, bundledConnection, connectorTools, consentSnapshot, encodeFiles, loadCompiledExtension, loadExtension, loadExtensionFiles, packExtension,
+  readExtensionDir, toolSpecOf, unpackExtension,
   type ConnectorDeclaration, type ExtensionFiles, type InstalledExtension, type McpClient,
   type PrivateExtension, type Repository, type TenantConnection,
 } from '../src/index.js';
@@ -208,6 +208,59 @@ test('導入して有効なときだけ、業務エージェントとコネク�
   assert.equal(view.connections[0]?.origin, 'extension:jp.m2office.samples.deepwiki-research', '同梱の接続として登録された');
   assert.equal(view.entryOf(id)?.installed?.enabled, false, '無効でも導入の記録は残る');
   assert.equal((await hub.forTenant('b')).isAvailable(id), false, 'ほかの会社には影響しない');
+});
+
+test('引数の定義を持たない同梱の接続は、業務で使う前に相手の一覧から写す。つながらない相手は続けて待たない', async () => {
+  const { pkg } = loadExtension(DEEPWIKI, registry);
+  const conn = { ...bundledConnection('a', pkg!.connectors[0]!, pkg!.manifest.id, 'u') };
+  let saved: TenantConnection = conn;
+  const audits: { action: string; detail: unknown }[] = [];
+  const repo = {
+    listConnections: async (t: string) => (t === 'a' ? [saved] : []),
+    saveConnection: async (c: TenantConnection) => { saved = c; },
+    appendAudit: async (x: { action: string; detail: unknown }) => { audits.push(x); },
+  } as unknown as Repository;
+  let up = false;
+  let asked = 0;
+  const schema = { type: 'object', properties: { repoName: { type: 'string', description: 'owner/repo' }, question: { type: 'string', description: '質問' } }, required: ['repoName', 'question'] };
+  const mcp: McpClient = {
+    listTools: async () => {
+      asked++;
+      return up ? { ok: true, tools: [{ name: 'ask_wiki_question', description: 'Ask', args: argsFromInputSchema(schema)!, inputSchema: schema }, { name: 'other', description: '宣言に無い' }] } : { ok: false, error: 'fetch failed' };
+    },
+    callTool: async () => ({ ok: false, error: 'Missing required argument' }),
+  };
+  const before = connectorTools(saved, mcp).find((t) => t.name === 'deepwiki.ask_wiki_question')!;
+  assert.equal(argsUnknown(before), true);
+  assert.match(toolSpecOf(before).description, /値が要らないという意味ではない/, '「渡すものが無い」とは伝えない');
+  assert.match((await before.invoke({}, {} as never) as { error: string }).error, /ツールを取り直す/, '断られたら、直し方を添える');
+
+  const hub = new ExtensionHub({ repo, registry, official: OFFICIAL_AGENTS, packages: [pkg!], mcp });
+  const tools = pkg!.agents[0]!.tools;
+  assert.deepEqual(await hub.fillMissingArgs('a', ['document.create'], 0), []);
+  assert.equal(asked, 0, 'その接続を使わない業務では問い合わせない');
+  assert.deepEqual(await hub.fillMissingArgs('a', tools, 0), []);
+  up = true;
+  assert.deepEqual(await hub.fillMissingArgs('a', tools, 60_000), []);
+  assert.equal(asked, 1, 'つながらなかった相手には、しばらく問い合わせ直さない');
+  assert.deepEqual(await hub.fillMissingArgs('a', tools, 11 * 60_000), ['deepwiki.ask_wiki_question']);
+  assert.deepEqual(saved.tools.map((t) => t.name), pkg!.connectors[0]!.tools.map((t) => t.name), '同意していないツールは増やさない');
+  assert.equal(saved.tools[0]!.description, pkg!.connectors[0]!.tools[0]!.description);
+  assert.deepEqual(audits.map((x) => x.action), ['connection.mcp.refresh']);
+  const after = connectorTools(saved, mcp).find((t) => t.name === 'deepwiki.ask_wiki_question')!;
+  assert.deepEqual((toolSpecOf(after).parameters as { required: string[] }).required, ['repoName', 'question']);
+  assert.equal(argsUnknown(after), false);
+});
+
+test('認証の要る接続には、業務の前に自動で問い合わせない（本人の許可が要る）', async () => {
+  const c = { ...bundledConnection('a', loadExtension(DEEPWIKI, registry).pkg!.connectors[0]!, 'x', 'u'), auth: { type: 'oauth' as const } };
+  let asked = 0;
+  const hub = new ExtensionHub({
+    repo: { listConnections: async () => [c] } as unknown as Repository, registry, official: [], packages: [],
+    mcp: { listTools: async () => { asked++; return { ok: true, tools: [] }; }, callTool: async () => ({ ok: true, text: '', truncated: false }) },
+  });
+  assert.deepEqual(await hub.fillMissingArgs('a', ['deepwiki.ask_wiki_question']), []);
+  assert.equal(asked, 0);
 });
 
 test('同意したときより権限が増えた版は、再同意するまで使えない', async () => {

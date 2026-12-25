@@ -29,7 +29,7 @@ import {
 import type { Repository } from '../repository/types.js';
 import type { LlmMessage, LlmProvider, LlmResponse } from '../llm/provider.js';
 import { imageModel, costJpy } from '../llm/models.js';
-import { validateToolArgs, type PreparedCall, type Tool, type ToolContext, type ToolRegistry } from '../tools/registry.js';
+import { ARGS_UNKNOWN_NOTE, argsUnknown, validateToolArgs, type PreparedCall, type Tool, type ToolContext, type ToolRegistry } from '../tools/registry.js';
 import { ConnectorUnavailableError, type WorkspaceConnector } from '../connectors/types.js';
 import type { FileStore } from '../files/store.js';
 import type { ResearchProvider } from '../research/provider.js';
@@ -41,7 +41,7 @@ import { ApprovalForbiddenError, GoogleAnswerError, RunNotResumableError } from 
 import { stepLabel } from '../agents/index.js';
 import { savedMinutesPerRun } from '../effect/works.js';
 import { describeCall } from './describe-call.js';
-import { failedNoteText, recordCall, type RecordedCall } from './done-record.js';
+import { failedNoteText, recordCall, recordsOfSteps, unreadNoteText, type RecordedCall } from './done-record.js';
 import { composeApprovalPresent, describeContext } from './approval-present.js';
 import { validateDefinition } from './validate.js';
 import { selectConnectionTools } from './tool-select.js';
@@ -175,6 +175,10 @@ export interface RunEngineDeps {
    * 省略時は `registry` を使う。
    */
   registryFor?(tenantId: string): Promise<ToolRegistry>;
+  /**
+   * 実行を進める前に、業務が使う接続のツールの、足りない引数の定義を写す（仕様書 第12.11.3節）。省略時は何もしない。
+   */
+  fillMissingArgs?(tenantId: string, toolNames: readonly string[]): Promise<unknown>;
   /**
    * その会社で業務エージェントを使えるか（拡張機能を導入しているか。仕様書 第12.9.3節）。
    * 省略時は、解決できる定義はすべて使えるものとする。
@@ -449,6 +453,7 @@ export class RunEngine {
 
     const def = await this.deps.resolveDefinition(job.agentId, job.agentVersion, run.tenantId);
     if (!def) return this.fail(run, `エージェント定義が見つかりません: ${job.agentId}`);
+    await this.deps.fillMissingArgs?.(run.tenantId, def.tools);
     const registry = this.deps.registryFor ? await this.deps.registryFor(run.tenantId) : this.deps.registry;
     // 使う AI を決める。前の段で使った種類があれば、それを受け継ぐ（途中で切り替えない。第16.3.7.1節）
     const before = this.deps.llmForRun
@@ -1734,6 +1739,11 @@ export class RunEngine {
         }
       }
 
+      // 接続から 1 つも読めなかったときは、終わりの答えの最初に M2Office が書く（第49.7節）。推論が「まとめました」と書いても、読めなかったことが分かるように
+      if (mode === 'run' && !briefing && text.trim() && def.steps.at(-1)?.id === step.id) {
+        text = [unreadNoteText([...recordsOfSteps(previous), ...record]), text].filter(Boolean).join('\n\n');
+      }
+
       // 呼び出しの記録は段の出力に残す。利用者の画面には出さず、管理者の画面の実行の詳細で見る（第49.7節。第 0.606.2 版）
       const output = { text, tools: toolResults, ...(record.length ? { record } : {}), ...(mode === 'plan' ? { planned: true } : {}), ...(selection.selected ? { selectedTools: selection.selected } : {}) };
       await repo.updateRunStep(run.tenantId, {
@@ -2600,7 +2610,7 @@ function describeTools(tools: Tool[]): string[] {
   return tools.map((t) => {
     const props = Object.entries(t.args?.properties ?? {});
     const req = new Set(t.args?.required ?? []);
-    const argText = props.length === 0 ? '引数なし'
+    const argText = props.length === 0 ? (argsUnknown(t) ? ARGS_UNKNOWN_NOTE : '引数なし')
       : props.map(([k, v]) => `${k}（${v.type}${req.has(k) ? '・必須' : ''}${v.enum ? `・${v.enum.join('|')}` : ''}）: ${v.description}`).join('、');
     return `- ${t.name}（${t.risk}）: ${t.description}。${argText}`;
   });
