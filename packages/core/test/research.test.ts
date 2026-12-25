@@ -12,7 +12,7 @@ import type { AddressInfo } from 'node:net';
 import { COMPANY_SLIDE_DESIGN_ID, companySlideDesign, isCompanySlideDesign, type AgentDefinition } from '@m2office/shared';
 import {
   BUILTIN_TOOLS, DEFAULT_DESIGN, GeminiResearchProvider, MockResearchProvider, MockWorkspaceConnector, ToolRegistry,
-  normalizeSlidePlan, planOutline, validateDefinition, pieChartPng, pieChartSvg, type ToolContext,
+  normalizeSlidePlan, planOutline, SLIDE_LAYOUTS, validateDefinition, pieChartPng, pieChartSvg, type ToolContext,
 } from '../src/index.js';
 
 const registry = new ToolRegistry();
@@ -27,8 +27,18 @@ test('サンプルの構成（表紙を含む 8 ページ）は検証を通る',
   if ('error' in r) return;
   assert.equal(r.plan.slides.length + 1, 8);
   assert.deepEqual(r.warnings, []);
-  assert.match(planOutline(r.plan), /## 3\. 見本では A が最も多い（BAR）/);
+  assert.match(planOutline(r.plan), /## 3\. 見本では A が最も多い（棒グラフ）/);
   assert.match(planOutline(r.plan), /（発表者のメモ）/);
+});
+
+test('中身の一覧に、レイアウトとグラフの種類の内部の名前を出さない。会社のテンプレートの見本の名前はそのまま出す（第 0.822.0 版）', () => {
+  for (const layout of SLIDE_LAYOUTS) {
+    const line = planOutline({ title: 't', slides: [{ layout, title: '見出し' }] }).split('\n').at(-1)!;
+    assert.doesNotMatch(line, /[A-Z_]{3,}/, line);
+  }
+  const chart = planOutline({ title: 't', slides: [{ layout: 'CHART', title: '見出し', chartType: 'LINE', chartCategories: ['1 月'], chartSeries: [{ name: '数', values: [1] }] }] });
+  assert.match(chart, /グラフ（折れ線）: 1 月/);
+  assert.match(planOutline({ title: 't', slides: [{ layout: '3カード比較', title: '見出し' }] }), /見出し（3カード比較）/);
 });
 
 test('構成の誤りは作らずに理由を返す', () => {

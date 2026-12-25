@@ -136,7 +136,7 @@ export {
   GeminiResearchProvider, MockResearchProvider, type ResearchProvider, type ResearchResult,
 } from './research/provider.js';
 export {
-  normalizeSlidePlan, planOutline, isStandardLayout, SlidePlanError, SLIDE_LAYOUTS, CHART_TYPES, MAX_SLIDES,
+  normalizeSlidePlan, planOutline, isStandardLayout, SlidePlanError, SLIDE_LAYOUTS, SLIDE_LAYOUT_LABEL, CHART_TYPES, CHART_TYPE_LABEL, MAX_SLIDES,
   type SlidePlan, type SlideSpec, type SlideLayout, type ChartType,
 } from './slides/plan.js';
 export { PostgresSlideImageHost, isPublicImageBase, SLIDE_IMAGE_TTL_MS } from './slides/image-host.js';

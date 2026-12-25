@@ -256,16 +256,20 @@ export class HelpCatalog {
    */
   search(query: string, ctx: HelpContext, limit = 3, scope?: HelpScope): HelpHit[] {
     const concepts = helpConcepts(query);
-    if (concepts.length === 0) return [];
-    const terms = concepts.flatMap((c) => c.alternatives);
+    const nouns = loneNouns(query);
+    if (concepts.length === 0 && nouns.length === 0) return [];
+    const terms = [...concepts.flatMap((c) => c.alternatives), ...nouns];
     // 言葉の多い記事どうしは点が頭打ちで並ぶ。そのときは、題名をそのまま言われた記事を先にする（「秘書の使い方を教えて」）
     const asked = normalizeForSearch(query);
     const named = (h: { article: HelpArticle }) => Number(asked.includes(normalizeForSearch(h.article.title)));
     const scored = this.list(ctx, scope)
       .map((article) => {
         const m = matchConcepts(concepts, { heading: article.title, path: [], body: article.body });
-        const relevant = m.inHeading > 0 || (m.total >= 2 && m.matched === m.total);
-        const score = relevant ? m.score * weightOf(article.category) : 0;
+        // 漢字 1 文字の名詞は、題名に 1 語として立っているときだけ数える。それだけでは決めず、ほかの言葉もすべて当たるときに返す
+        const titled = nouns.length ? loneNouns(article.title) : [];
+        const lone = nouns.filter((n) => titled.includes(n)).length;
+        const relevant = m.inHeading > 0 || (m.total >= 2 && m.matched === m.total) || (lone > 0 && m.matched === m.total);
+        const score = relevant ? (m.score + lone * 3) * weightOf(article.category) : 0;
         return { article, score: Math.round(score * 100) / 100 };
       })
       .filter((h) => h.score >= 1)
@@ -363,6 +367,21 @@ export function helpConcepts(query: string): SearchConcept[] {
   const longs = raw.filter((t) => !raw.some((u) => u !== t && u.includes(t)));
   const ours = (t: string) => Object.entries(OTHER_NAMES).filter(([k]) => t.includes(k)).map(([, v]) => v);
   return longs.map((t) => ({ term: t, alternatives: [...new Set([t, ...raw.filter((u) => u !== t && t.includes(u)), ...ours(t)])] }));
+}
+
+/** 1 語として立っている漢字 1 文字の名詞（「表を」「鍵の」「表・」）。前後が漢字の字（「発表」「表示」）と、送り仮名の続く動詞（「作り」）は当たらない。 */
+const LONE_NOUN = /(?<!\p{Script=Han})\p{Script=Han}(?=[をのにがはでともへ・、。？?！!\s]|から|まで|$)/gu;
+/** 1 文字では手がかりにならない語（疑問・人・時・場所を指すだけのもの）。 */
+const VAGUE_NOUNS = new Set([...'何誰人私今後前時中次他方物事日月年上下']);
+
+/**
+ * 漢字 1 文字の名詞を取り出す（「表を作りたい」の「表」）。
+ *
+ * @remarks 検索の言葉の取り出し（`extractTerms`）は 2 文字以上だけを拾う。1 文字の語は、どの文の中にも当たりやすいため、題名とだけ比べる
+ * @example loneNouns('表を作りたい') // → ['表']
+ */
+export function loneNouns(text: string): string[] {
+  return [...new Set([...normalizeForSearch(text).matchAll(LONE_NOUN)].map((m) => m[0]))].filter((c) => !VAGUE_NOUNS.has(c));
 }
 
 /** 問い合わせ文を検索語に分ける（`helpConcepts` の言葉を平らにしたもの）。 */

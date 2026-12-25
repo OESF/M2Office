@@ -21,6 +21,13 @@ export const SLIDE_LAYOUTS = [
 ] as const;
 export type SlideLayout = (typeof SLIDE_LAYOUTS)[number];
 
+/** 標準のレイアウトの、画面に出す言葉（中身の一覧で使う。推論とのやり取りは {@link SLIDE_LAYOUTS} の名前のまま）。 */
+export const SLIDE_LAYOUT_LABEL: Record<SlideLayout, string> = {
+  STATEMENT: '大きな一文', SECTION: '区切り', BIG_NUMBER: '大きな数字', KPI: '数字のカード', BAR: '棒グラフ', SHARE: '割合の図', PROGRESS: '進み具合の図',
+  STEPS: '手順の図', TIMELINE: '時の流れの図', CARDS: 'カード', COMPARISON: '対比', MATRIX: '4 つのますの図', PYRAMID: '積み上げの図',
+  CHECKLIST: 'チェックの一覧', TABLE: '表', BULLET: '箇条書き', CHART: 'グラフ', IMAGE: '画像',
+};
+
 /** 文字だけのレイアウト（図の割合に数えない）。 */
 export const TEXT_LAYOUTS: readonly SlideLayout[] = ['BULLET', 'TABLE'];
 
@@ -43,6 +50,9 @@ export interface SlideItem {
 /** グラフの種類。 */
 export const CHART_TYPES = ['COLUMN', 'BAR', 'LINE', 'AREA', 'SCATTER', 'PIE'] as const;
 export type ChartType = (typeof CHART_TYPES)[number];
+
+/** グラフの種類の、画面に出す言葉。 */
+export const CHART_TYPE_LABEL: Record<ChartType, string> = { COLUMN: '縦の棒', BAR: '横の棒', LINE: '折れ線', AREA: '面', SCATTER: '散布図', PIE: '円' };
 
 /**
  * 本文のスライド 1 枚。
@@ -366,7 +376,7 @@ export function planOutline(plan: SlidePlan): string {
   if (plan.imagePrompt) out.push(`（表紙の画像）${plan.imagePrompt}`);
   if (plan.notes) out.push(`（発表者のメモ）${plan.notes}`);
   plan.slides.forEach((s, i) => {
-    out.push('', `## ${i + 1}. ${s.title || s.message || ''}（${s.layout}）`);
+    out.push('', `## ${i + 1}. ${s.title || s.message || ''}（${isStandardLayout(s.layout) ? SLIDE_LAYOUT_LABEL[s.layout] : s.layout}）`);
     if (s.message && s.message !== s.title) out.push(`**${s.message}**`);
     if (s.sub) out.push(s.sub);
     for (const it of s.items ?? []) {
@@ -380,7 +390,7 @@ export function planOutline(plan: SlidePlan): string {
     }
     for (const st of s.stats ?? []) out.push(`- ${st.icon ? `${st.icon} ` : ''}**${st.value}${st.unit ?? ''}** ${st.label}`);
     if (s.chartType) {
-      out.push(`- グラフ（${s.chartType}）: ${s.chartCategories?.join('・')}`);
+      out.push(`- グラフ（${CHART_TYPE_LABEL[s.chartType]}）: ${s.chartCategories?.join('・')}`);
       for (const se of s.chartSeries ?? []) out.push(`  - ${se.name}: ${se.values.join(', ')}`);
     }
     if (s.imagePrompt) out.push(`- 画像: ${s.imagePrompt}${s.caption ? `（${s.caption}）` : ''}`);

@@ -54,3 +54,13 @@ test('会議の準備: ほかの参加者とのやり取りだけでメールを
   assert.match(write, /## 会議/);
   assert.match(write, /関係するメールの要点（[^）]*\[件名\]\(url\)/, '元のメールを開けるリンクを付ける（第 0.821.0 版）');
 });
+
+test('表の作成: メールは本文まで読み、添付にしか無い値は推測せずに書き残す（第9.5.5.2節。第 0.822.0 版）', () => {
+  const def = OFFICIAL_AGENTS.find((a) => a.id === 'sheet-builder')!;
+  const collect = def.steps.find((s) => s.id === 'collect')!;
+  assert.ok(collect.tools!.includes('gmail.search') && collect.tools!.includes('gmail.get'), '探す道具だけでは、本文の初めの数行しか読めない');
+  assert.ok(!def.steps.find((s) => s.id === 'build')!.tools!.includes('gmail.get'));
+  assert.match(collect.instruction!, /gmail\.get で 1 通ずつ読む/);
+  assert.match(collect.instruction!, /添付ファイルにある/);
+  assert.match(collect.instruction!, /省かずに書き出す/, '長い結果が削られても、値が次の段に残るように');
+});

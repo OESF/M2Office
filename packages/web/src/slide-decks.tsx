@@ -19,11 +19,11 @@ export const DOCUMENT_AGENT_ID = 'document-draft';
 /** 業務「表の作成」の ID。 */
 export const SHEET_AGENT_ID = 'sheet-builder';
 
-/** 種類ごとの、作り直す業務・開くボタン・一覧の見出し。 */
-const KIND: Record<SlideDeckKind, { agent: string; open: string; list: string }> = {
-  slides: { agent: SLIDES_AGENT_ID, open: 'Google スライドで開く', list: '作ったスライド' },
-  doc: { agent: DOCUMENT_AGENT_ID, open: 'Google ドキュメントで開く', list: '作った文書' },
-  sheet: { agent: SHEET_AGENT_ID, open: 'Google スプレッドシートで開く', list: '作った表' },
+/** 種類ごとの、作り直す業務・開くボタン・一覧の見出し・「直してほしいこと」の例。 */
+const KIND: Record<SlideDeckKind, { agent: string; open: string; list: string; example: string }> = {
+  slides: { agent: SLIDES_AGENT_ID, open: 'Google スライドで開く', list: '作ったスライド', example: '全体を 5 ページに、3 枚目の数字を最新に' },
+  doc: { agent: DOCUMENT_AGENT_ID, open: 'Google ドキュメントで開く', list: '作った文書', example: 'お客様向けのていねいな言い方に、連絡先を最後に足して' },
+  sheet: { agent: SHEET_AGENT_ID, open: 'Google スプレッドシートで開く', list: '作った表', example: '金額の大きい順に、期限の列を足して' },
 };
 
 const SHARINGS: SlideDeckSharing[] = ['private', 'company'];
@@ -129,7 +129,7 @@ function ReviseBox({ deck, onOpenRun }: { deck: SlideDeckSummary; onOpenRun: (ru
     <div className="slide-deck-revise">
       <textarea
         aria-label="直してほしいこと" rows={2} value={text} onChange={(e) => setText(e.target.value)}
-        placeholder="直してほしいこと（例: 全体を 5 ページに、3 枚目の数字を最新に）"
+        placeholder={`直してほしいこと（例: ${KIND[deck.kind].example}）`}
       />
       <button className="btn" onClick={() => void revise()} disabled={busy || !text.trim()}>{busy ? '始めています…' : '作り直す'}</button>
       {error && <p className="error small">{error}</p>}

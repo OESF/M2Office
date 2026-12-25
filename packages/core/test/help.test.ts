@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import {
-  BUILTIN_EXTENSIONS, OFFICIAL_AGENTS, RETIRED_AGENT_IDS, ToolRegistry, BUILTIN_TOOLS, HelpCatalog, agentHelpMarkdown, buildAgentHelp, connectorTools, helpConcepts, parseArticle, parseManual, readHelpImage, withoutHelpImages,
+  BUILTIN_EXTENSIONS, OFFICIAL_AGENTS, RETIRED_AGENT_IDS, ToolRegistry, BUILTIN_TOOLS, HelpCatalog, agentHelpMarkdown, buildAgentHelp, connectorTools, helpConcepts, loneNouns, parseArticle, parseManual, readHelpImage, withoutHelpImages,
   resolveOfficialAgent, type HelpContext,
 } from '../src/index.js';
 import { DEFAULT_TENANT_SETTINGS } from '@m2office/shared';
@@ -161,6 +161,9 @@ test('使い方の質問には、その記事を最初に返す（公式の記�
     ['Gemini の鍵はどこで設定する？', 'admin-connectors', ['admin']],
     ['会議室を予約したい', 'start-reservations', ['member']],
     ['社用車の予約を取り消すには？', 'start-reservations', ['member']],
+    ['表を作りたい', 'start-sheets', ['member']],
+    ['表にまとめたい', 'start-sheets', ['member']],
+    ['スプレッドシートを作りたい', 'start-sheets', ['member']],
   ];
   for (const [q, want, roles] of cases) {
     assert.equal(catalog.search(q, ctx(roles))[0]?.article.id, want, q);
@@ -186,6 +189,16 @@ test('長い言葉に含まれる短い言葉は、長い言葉とまとめて 1
   assert.ok(c[1]!.alternatives.includes('止め'), '「止めたい」から「止める」にも当たる語幹を持つ');
   assert.ok(helpConcepts('誰に見られますか').some((x) => x.term === '見られ'), '漢字 1 文字の動詞の語幹を拾う');
   assert.ok(!helpConcepts('承認はどうやるの？').some((x) => x.term.endsWith('は')), '助詞で始まる送り仮名は拾わない');
+});
+
+test('漢字 1 文字の名詞は、題名に 1 語として立っているときだけ手がかりにする（第6.10.6節。第 0.822.0 版）', () => {
+  assert.deepEqual(loneNouns('表を作りたい'), ['表']);
+  assert.deepEqual(loneNouns('スライド・文書・表のテンプレート'), ['表']);
+  assert.deepEqual(loneNouns('発表の練習で表示を直す'), [], '長い言葉の一部と、送り仮名の続く動詞は拾わない');
+  assert.deepEqual(loneNouns('誰に何が見られますか'), [], '疑問の言葉は拾わない');
+  // 1 文字の言葉だけでは決めない。ほかの言葉が当たらなければ返さない
+  const ids = officialCatalog().search('鍵の貸し出しは誰に頼む？', ctx(['admin'])).map((h) => h.article.id);
+  assert.ok(!ids.includes('admin-gemini-key'), ids.join('、'));
 });
 
 test('更新情報は、使い方の質問で案内の記事に勝たない（仕様書 第6.10.7.1節）', () => {
