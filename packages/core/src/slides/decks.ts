@@ -36,6 +36,13 @@ export interface SlideDeck {
   plan: SlidePlan | null;
   /** 文書の本文（Markdown。スライドと表では `null`）。 */
   body: string | null;
+  /**
+   * 録音から作った文書の文字起こしの全文（第9.5.5.3節、ADR-0221）。録音から作ったものでなければ `null` か無し。
+   * 一覧（`listMine`・`listShared`）では中身を読まず、あるものは空の文字にする。
+   */
+  transcript?: string | null;
+  /** 文字起こしを、文書の最後に付けているか。 */
+  transcriptShown?: boolean;
   /** 表の列と行（作り直すため。表のほかは `null`）。 */
   table?: { columns: string[]; rows: string[][] } | null;
   /** AI が作った画像の頼み（場所の名前 → 頼み）。作り直すときに、同じ頼みの画像を使い回す。 */
@@ -51,23 +58,23 @@ export interface SlideDeck {
 export interface SlideDeckStore {
   save(deck: SlideDeck): Promise<void>;
   get(tenantId: string, id: string): Promise<SlideDeck | null>;
-  /** 本人が作ったもの（新しい順）。`offset` から `limit` 件。 */
-  listMine(tenantId: string, userId: string, limit: number, kind?: SlideDeckKind, offset?: number): Promise<SlideDeck[]>;
+  /** 本人が作ったもの（新しい順）。`offset` から `limit` 件。`recordings` なら、録音から作ったものだけ。 */
+  listMine(tenantId: string, userId: string, limit: number, kind?: SlideDeckKind, offset?: number, recordings?: boolean): Promise<SlideDeck[]>;
   /** 会社で共有されたもの（本人のものを除く。新しい順）。`offset` から `limit` 件。 */
-  listShared(tenantId: string, exceptUserId: string, limit: number, kind?: SlideDeckKind, offset?: number): Promise<SlideDeck[]>;
+  listShared(tenantId: string, exceptUserId: string, limit: number, kind?: SlideDeckKind, offset?: number, recordings?: boolean): Promise<SlideDeck[]>;
   /** {@link listMine} と同じ絞り込みでの数（ページを数える。仕様書 第6.8節 原則 u14）。 */
-  countMine(tenantId: string, userId: string, kind?: SlideDeckKind): Promise<number>;
+  countMine(tenantId: string, userId: string, kind?: SlideDeckKind, recordings?: boolean): Promise<number>;
   /** {@link listShared} と同じ絞り込みでの数（ページを数える。仕様書 第6.8節 原則 u14）。 */
-  countShared(tenantId: string, exceptUserId: string, kind?: SlideDeckKind): Promise<number>;
+  countShared(tenantId: string, exceptUserId: string, kind?: SlideDeckKind, recordings?: boolean): Promise<number>;
   remove(tenantId: string, id: string): Promise<void>;
 }
 
 /** 秘書の道具が一度に読む件数の上限（画面はページで送る。仕様書 第6.8節 原則 u14）。 */
 export const SLIDE_DECK_LIST_MAX = 100;
 
-/** 置き場の絞り込み（本人のもの・会社で共有されたもの。一覧と数で同じにする）。$1 は会社、$2 は利用者、$3 は種類。 */
-const MINE_WHERE = 'tenant_id = $1 and user_id = $2 and kind = $3';
-const SHARED_WHERE = `tenant_id = $1 and sharing = 'company' and user_id <> $2 and kind = $3`;
+/** 置き場の絞り込み（本人のもの・会社で共有されたもの。一覧と数で同じにする）。$1 は会社、$2 は利用者、$3 は種類、$4 は録音から作ったものだけか。 */
+const MINE_WHERE = 'tenant_id = $1 and user_id = $2 and kind = $3 and (not $4::boolean or transcript is not null)';
+const SHARED_WHERE = `tenant_id = $1 and sharing = 'company' and user_id <> $2 and kind = $3 and (not $4::boolean or transcript is not null)`;
 
 /** 作った後にこれより長く経ってから変わっていれば、人が手を入れたとみなす（組み立ての後の画像とメモの書き込みの分の余裕）。 */
 export const HAND_EDIT_GRACE_MS = 30_000;
@@ -83,6 +90,8 @@ export const EXPORT_MIME: Record<SlideDeckFormat, string> = {
 type Row = Omit<SlideDeck, 'imagePrompts'> & { imagePrompts: Record<string, string> | null };
 const COLUMNS = `id, kind, tenant_id as "tenantId", user_id as "userId", presentation_id as "presentationId", title, design, template, theme_id as "theme", sharing,
   request, plan, body, table_data as "table", image_prompts as "imagePrompts", run_id as "runId", built_at as "builtAt", created_at as "createdAt", updated_at as "updatedAt"`;
+/** 一覧で読む列。文字起こしは長いので、有るか無いかだけを読む。 */
+const LIST_COLUMNS = `${COLUMNS}, case when transcript is null then null else '' end as transcript, transcript_shown as "transcriptShown"`;
 const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : String(v));
 const fromRow = (r: Row): SlideDeck => ({
   ...r, imagePrompts: r.imagePrompts ?? {}, builtAt: iso(r.builtAt), createdAt: iso(r.createdAt), updatedAt: iso(r.updatedAt),
@@ -114,39 +123,39 @@ export class PostgresSlideDeckStore implements SlideDeckStore {
 
   async save(d: SlideDeck): Promise<void> {
     await this.q(d.tenantId,
-      `insert into slide_decks (id, tenant_id, user_id, presentation_id, title, design, template, sharing, request, plan, image_prompts, run_id, built_at, created_at, updated_at, theme_id, kind, body, table_data)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+      `insert into slide_decks (id, tenant_id, user_id, presentation_id, title, design, template, sharing, request, plan, image_prompts, run_id, built_at, created_at, updated_at, theme_id, kind, body, table_data, transcript, transcript_shown)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
        on conflict (id) do update set presentation_id = excluded.presentation_id, title = excluded.title, design = excluded.design,
-         template = excluded.template, theme_id = excluded.theme_id, sharing = excluded.sharing, request = excluded.request, plan = excluded.plan, body = excluded.body, table_data = excluded.table_data,
+         template = excluded.template, theme_id = excluded.theme_id, sharing = excluded.sharing, request = excluded.request, plan = excluded.plan, body = excluded.body, table_data = excluded.table_data, transcript = excluded.transcript, transcript_shown = excluded.transcript_shown,
          image_prompts = excluded.image_prompts, run_id = excluded.run_id, built_at = excluded.built_at, updated_at = excluded.updated_at
        where slide_decks.tenant_id = excluded.tenant_id`,
       [d.id, d.tenantId, d.userId, d.presentationId, d.title, d.design, d.template, d.sharing, d.request,
-        d.plan ? JSON.stringify(d.plan) : null, JSON.stringify(d.imagePrompts), d.runId, d.builtAt, d.createdAt, d.updatedAt, d.theme, d.kind, d.body, d.table ? JSON.stringify(d.table) : null]);
+        d.plan ? JSON.stringify(d.plan) : null, JSON.stringify(d.imagePrompts), d.runId, d.builtAt, d.createdAt, d.updatedAt, d.theme, d.kind, d.body, d.table ? JSON.stringify(d.table) : null, d.transcript ?? null, d.transcriptShown ?? true]);
   }
 
   async get(tenantId: string, id: string): Promise<SlideDeck | null> {
-    const rows = await this.q<Row>(tenantId, `select ${COLUMNS} from slide_decks where tenant_id = $1 and id = $2`, [tenantId, id]);
+    const rows = await this.q<Row>(tenantId, `select ${COLUMNS}, transcript, transcript_shown as "transcriptShown" from slide_decks where tenant_id = $1 and id = $2`, [tenantId, id]);
     return rows[0] ? fromRow(rows[0]) : null;
   }
 
-  async listMine(tenantId: string, userId: string, limit: number, kind: SlideDeckKind = 'slides', offset = 0): Promise<SlideDeck[]> {
+  async listMine(tenantId: string, userId: string, limit: number, kind: SlideDeckKind = 'slides', offset = 0, recordings = false): Promise<SlideDeck[]> {
     return (await this.q<Row>(tenantId,
-      `select ${COLUMNS} from slide_decks where ${MINE_WHERE} order by updated_at desc, id desc limit $4 offset $5`,
-      [tenantId, userId, kind, limit, Math.max(0, Math.floor(offset))])).map(fromRow);
+      `select ${LIST_COLUMNS} from slide_decks where ${MINE_WHERE} order by updated_at desc, id desc limit $5 offset $6`,
+      [tenantId, userId, kind, recordings, limit, Math.max(0, Math.floor(offset))])).map(fromRow);
   }
 
-  async listShared(tenantId: string, exceptUserId: string, limit: number, kind: SlideDeckKind = 'slides', offset = 0): Promise<SlideDeck[]> {
+  async listShared(tenantId: string, exceptUserId: string, limit: number, kind: SlideDeckKind = 'slides', offset = 0, recordings = false): Promise<SlideDeck[]> {
     return (await this.q<Row>(tenantId,
-      `select ${COLUMNS} from slide_decks where ${SHARED_WHERE} order by updated_at desc, id desc limit $4 offset $5`,
-      [tenantId, exceptUserId, kind, limit, Math.max(0, Math.floor(offset))])).map(fromRow);
+      `select ${LIST_COLUMNS} from slide_decks where ${SHARED_WHERE} order by updated_at desc, id desc limit $5 offset $6`,
+      [tenantId, exceptUserId, kind, recordings, limit, Math.max(0, Math.floor(offset))])).map(fromRow);
   }
 
-  async countMine(tenantId: string, userId: string, kind: SlideDeckKind = 'slides'): Promise<number> {
-    return (await this.q<{ n: number }>(tenantId, `select count(*)::int as n from slide_decks where ${MINE_WHERE}`, [tenantId, userId, kind]))[0]?.n ?? 0;
+  async countMine(tenantId: string, userId: string, kind: SlideDeckKind = 'slides', recordings = false): Promise<number> {
+    return (await this.q<{ n: number }>(tenantId, `select count(*)::int as n from slide_decks where ${MINE_WHERE}`, [tenantId, userId, kind, recordings]))[0]?.n ?? 0;
   }
 
-  async countShared(tenantId: string, exceptUserId: string, kind: SlideDeckKind = 'slides'): Promise<number> {
-    return (await this.q<{ n: number }>(tenantId, `select count(*)::int as n from slide_decks where ${SHARED_WHERE}`, [tenantId, exceptUserId, kind]))[0]?.n ?? 0;
+  async countShared(tenantId: string, exceptUserId: string, kind: SlideDeckKind = 'slides', recordings = false): Promise<number> {
+    return (await this.q<{ n: number }>(tenantId, `select count(*)::int as n from slide_decks where ${SHARED_WHERE}`, [tenantId, exceptUserId, kind, recordings]))[0]?.n ?? 0;
   }
 
   async remove(tenantId: string, id: string): Promise<void> {
@@ -174,32 +183,32 @@ export class InMemorySlideDeckStore implements SlideDeckStore {
     return d && d.tenantId === tenantId ? structuredClone(d) : null;
   }
 
-  async listMine(tenantId: string, userId: string, limit: number, kind: SlideDeckKind = 'slides', offset = 0): Promise<SlideDeck[]> {
-    return this.mine(tenantId, userId, kind)
+  async listMine(tenantId: string, userId: string, limit: number, kind: SlideDeckKind = 'slides', offset = 0, recordings = false): Promise<SlideDeck[]> {
+    return this.mine(tenantId, userId, kind, recordings)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id)).slice(offset, offset + limit).map((d) => structuredClone(d));
   }
 
-  async listShared(tenantId: string, exceptUserId: string, limit: number, kind: SlideDeckKind = 'slides', offset = 0): Promise<SlideDeck[]> {
-    return this.shared(tenantId, exceptUserId, kind)
+  async listShared(tenantId: string, exceptUserId: string, limit: number, kind: SlideDeckKind = 'slides', offset = 0, recordings = false): Promise<SlideDeck[]> {
+    return this.shared(tenantId, exceptUserId, kind, recordings)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id)).slice(offset, offset + limit).map((d) => structuredClone(d));
   }
 
-  async countMine(tenantId: string, userId: string, kind: SlideDeckKind = 'slides'): Promise<number> {
-    return this.mine(tenantId, userId, kind).length;
+  async countMine(tenantId: string, userId: string, kind: SlideDeckKind = 'slides', recordings = false): Promise<number> {
+    return this.mine(tenantId, userId, kind, recordings).length;
   }
 
-  async countShared(tenantId: string, exceptUserId: string, kind: SlideDeckKind = 'slides'): Promise<number> {
-    return this.shared(tenantId, exceptUserId, kind).length;
+  async countShared(tenantId: string, exceptUserId: string, kind: SlideDeckKind = 'slides', recordings = false): Promise<number> {
+    return this.shared(tenantId, exceptUserId, kind, recordings).length;
   }
 
   /** 本人のもの（一覧と数で同じにする絞り込み）。 */
-  private mine(tenantId: string, userId: string, kind: SlideDeckKind): SlideDeck[] {
-    return [...this.decks.values()].filter((d) => d.tenantId === tenantId && d.userId === userId && d.kind === kind);
+  private mine(tenantId: string, userId: string, kind: SlideDeckKind, recordings: boolean): SlideDeck[] {
+    return [...this.decks.values()].filter((d) => d.tenantId === tenantId && d.userId === userId && d.kind === kind && (!recordings || d.transcript != null));
   }
 
   /** 会社で共有されたもの（一覧と数で同じにする絞り込み）。 */
-  private shared(tenantId: string, exceptUserId: string, kind: SlideDeckKind): SlideDeck[] {
-    return [...this.decks.values()].filter((d) => d.tenantId === tenantId && d.sharing === 'company' && d.userId !== exceptUserId && d.kind === kind);
+  private shared(tenantId: string, exceptUserId: string, kind: SlideDeckKind, recordings: boolean): SlideDeck[] {
+    return [...this.decks.values()].filter((d) => d.tenantId === tenantId && d.sharing === 'company' && d.userId !== exceptUserId && d.kind === kind && (!recordings || d.transcript != null));
   }
 
   async remove(tenantId: string, id: string): Promise<void> {
@@ -264,14 +273,14 @@ export class SlideDeckService {
     return {
       id: d.id, kind: d.kind, title: d.title, design: d.design ?? d.template, sharing: d.sharing,
       url: links.url, pptxUrl: links.exports.pptx ?? null, downloads: links.url ? FORMATS[d.kind] : [],
-      ...(ownerName ? { ownerName } : {}), mine: d.userId === viewer.userId, createdAt: d.createdAt, updatedAt: d.updatedAt,
+      ...(ownerName ? { ownerName } : {}), mine: d.userId === viewer.userId, ...(d.transcript != null ? { recording: true } : {}), createdAt: d.createdAt, updatedAt: d.updatedAt,
     };
   }
 
   /** 本人が作ったものと、会社で共有されたものの数（一覧と同じ絞り込み。仕様書 第6.8節 原則 u14）。 */
-  async counts(viewer: SlideDeckViewer, kind: SlideDeckKind = 'slides'): Promise<{ mine: number; shared: number }> {
+  async counts(viewer: SlideDeckViewer, kind: SlideDeckKind = 'slides', recordings = false): Promise<{ mine: number; shared: number }> {
     const [mine, shared] = await Promise.all([
-      this.deps.store.countMine(viewer.tenantId, viewer.userId, kind), this.deps.store.countShared(viewer.tenantId, viewer.userId, kind),
+      this.deps.store.countMine(viewer.tenantId, viewer.userId, kind, recordings), this.deps.store.countShared(viewer.tenantId, viewer.userId, kind, recordings),
     ]);
     return { mine, shared };
   }
@@ -279,13 +288,13 @@ export class SlideDeckService {
   /**
    * 本人が作ったものと、会社で共有されたもの（新しい順）。
    *
-   * @param page 画面のページ（それぞれの飛ばす数と 1 ページの数。仕様書 第6.8節 原則 u14）。無ければ {@link SLIDE_DECK_LIST_MAX} 件まで
+   * @param page 画面のページ（それぞれの飛ばす数と 1 ページの数。仕様書 第6.8節 原則 u14）。無ければ {@link SLIDE_DECK_LIST_MAX} 件まで。`recordings` なら、録音から作ったものだけ
    */
-  async list(viewer: SlideDeckViewer, kind: SlideDeckKind = 'slides', page: { limit?: number; mineOffset?: number; sharedOffset?: number } = {}): Promise<{ mine: SlideDeckSummary[]; shared: SlideDeckSummary[] }> {
+  async list(viewer: SlideDeckViewer, kind: SlideDeckKind = 'slides', page: { limit?: number; mineOffset?: number; sharedOffset?: number; recordings?: boolean } = {}): Promise<{ mine: SlideDeckSummary[]; shared: SlideDeckSummary[] }> {
     const limit = page.limit ?? SLIDE_DECK_LIST_MAX;
     const [mine, shared] = await Promise.all([
-      this.deps.store.listMine(viewer.tenantId, viewer.userId, limit, kind, page.mineOffset ?? 0),
-      this.deps.store.listShared(viewer.tenantId, viewer.userId, limit, kind, page.sharedOffset ?? 0),
+      this.deps.store.listMine(viewer.tenantId, viewer.userId, limit, kind, page.mineOffset ?? 0, page.recordings),
+      this.deps.store.listShared(viewer.tenantId, viewer.userId, limit, kind, page.sharedOffset ?? 0, page.recordings),
     ]);
     const names = new Map<string, string>();
     for (const id of new Set(shared.map((d) => d.userId))) {

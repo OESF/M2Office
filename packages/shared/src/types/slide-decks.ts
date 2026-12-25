@@ -38,6 +38,8 @@ export interface SlideDeckSummary {
   ownerName?: string;
   /** 見ている人が作ったものか（作り直す・共有の切り替え・削除は作った人だけ）。 */
   mine: boolean;
+  /** 録音から作った文書（業務「録音のまとめ」。第9.5.5.3節）。違えば付けない。 */
+  recording?: boolean;
   createdAt: string;
   updatedAt: string;
 }

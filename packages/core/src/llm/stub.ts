@@ -469,7 +469,11 @@ function chooseTools(tools: string[], prompt: string): Call[] {
   if (has('tasks.create') && /起票|タスク|ToDo/.test(instruction)) {
     return [{ name: 'tasks.create', args: { title: '決定事項の対応', due: null } }];
   }
-  // 本人のドライブに文書を作る基本の業務（文書の作成・録音のまとめ。第9.5.5.2節・第9.5.5.3節）。
+  // 録音のまとめ（第9.5.5.3節）。文字起こしは道具が付ける
+  if (has('docs.draft') && instruction.includes('transcriptFileId')) {
+    return [{ name: 'docs.draft', args: { title: extractField(prompt, 'title') || '録音のまとめ（スタブ生成）', body: '［スタブ］録音の要点', transcriptFileId: extractField(prompt, 'fileId'), request: extractField(prompt, 'request') } }];
+  }
+  // 本人のドライブに文書を作る業務。
   // 議事録の共有の段（成果物をそのまま保存する。artifactId を渡す）は除く
   if (has('docs.create') && instruction.includes('docs.create') && !/artifactId/.test(instruction)) {
     const read = /"text":\s*"((?:[^"\\]|\\.)*)"/.exec(previous)?.[1] ?? '';

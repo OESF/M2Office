@@ -261,7 +261,7 @@ S1（道具の約束）の下調べとして、組み込みの道具をすべて
 
 | 組み | 役割の違い（説明に書く） |
 |---|---|
-| `docs.create` と `docs.draft` | `docs.create` は 1 回きり置く文書（ID はファイルの ID。`docs.append`・`drive.share` で使う。成果物をそのまま入れられる）。`docs.draft` はあとで直す文書（ID は `draftId`。`docs.get`・`docs.share` で使う。頼みを覚える） |
+| `docs.create` と `docs.draft` | `docs.create` は 1 回きり置く文書（ID はファイルの ID。`docs.append`・`drive.share` で使う。成果物をそのまま入れられる）。`docs.draft` はあとで直す文書（ID は `draftId`。`docs.get`・`docs.share` で使う。頼みを覚える。録音から作るときは、文字起こしの全文をそのまま付ける） |
 | `sheets.create` と `sheets.draft` | 上と同じ（`sheets.append` で行を足すのは `sheets.create` の表） |
 | `sheet.read` と `sheets.read` | 渡されたファイル（Excel・CSV）と、Google スプレッドシート |
 | `sheet.render`・`docx.render` と `sheets.create`・`docs.create` | 成果物のファイル（ダウンロードして渡すもの）と、ドライブのファイル |

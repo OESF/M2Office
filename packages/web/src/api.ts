@@ -4329,9 +4329,9 @@ export const api = {
   /** スライドの作成で選べる会社のテンプレートと、会社の既定（第9.4.2節「組み込みのデザイン」）。組み込みのデザインは画面が持つ。 */
   slideDesigns: () => call<{ templates: { name: string; description: string }[]; company: SlideDesign | null; defaultChoice: string }>('/agents/slide-designs'),
   /** 作ったスライドの一覧（本人のものと会社で共有されたもの。仕様書 第9.4.2節「作ったスライドの扱い」）。 */
-  slideDecks: (kind: SlideDeckKind = 'slides', page: { mineOffset?: number; sharedOffset?: number } = {}) =>
+  slideDecks: (kind: SlideDeckKind = 'slides', page: { mineOffset?: number; sharedOffset?: number; recordings?: boolean } = {}) =>
     call<{ mine: SlideDeckSummary[]; shared: SlideDeckSummary[]; mineTotal: number; sharedTotal: number }>(
-      `/slide-decks?kind=${kind}${page.mineOffset ? `&mineOffset=${page.mineOffset}` : ''}${page.sharedOffset ? `&sharedOffset=${page.sharedOffset}` : ''}`),
+      `/slide-decks?kind=${kind}${page.recordings ? '&recordings=1' : ''}${page.mineOffset ? `&mineOffset=${page.mineOffset}` : ''}${page.sharedOffset ? `&sharedOffset=${page.sharedOffset}` : ''}`),
   /** 作ったスライド 1 件。 */
   slideDeck: (id: string) => call<SlideDeckSummary>(`/slide-decks/${encodeURIComponent(id)}`),
   /** 共有の範囲を切り替える（作った人だけ）。 */

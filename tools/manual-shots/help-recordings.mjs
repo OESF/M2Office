@@ -12,18 +12,42 @@ import { mount } from './shots.mjs';
 
 // ---- 架空のデータ ----------------------------------------------------------------------------------
 
-const ANSWER = `Google ドキュメント「新しいお店の棚の並べ方」を作りました。
+const ANSWER = `「新しいお店の棚の並べ方」を作りました。
+
+いちばん大事なことは、入口の近くに、子どもがさわれる見本のおもちゃを置くことです。
+
+要確認の箇所が 1 つあります: 奥の棚の幅`;
+const BODY = `# 新しいお店の棚の並べ方
 
 - 入口の近くには、子どもがさわれる見本のおもちゃを置く
 - 文具は、レジの横の低い棚にまとめる
-- 棚の高さは、見本家具の寸法を見てから決める（要確認: 奥の棚の幅）`;
-const DONE = finishedRun(DEF.id, {}, ANSWER, { steps: DEF.steps.map((s) => [s.id, s.label]) });
+- 棚の高さは、見本家具の寸法を見てから決める
+
+## 考えたこと
+
+- 大人の目の高さに合わせると、子どもの手が届かない
+- レジの横なら、待っているあいだに文具を見てもらえる
+
+## やること
+
+- 見本家具に、奥の棚の幅を聞く（要確認: 奥の棚の幅）`;
+/** 録音から作った文書 1 件。 */
+const deck = (id, title, { sharing = 'private', days = 0 } = {}) => ({
+  id, kind: 'doc', title, design: null, sharing, url: 'https://docs.google.com/mihon', pptxUrl: null, downloads: ['docx', 'pdf'], mine: true, recording: true,
+  createdAt: ago(days * 1440), updatedAt: ago(days * 1440),
+});
+const DECKS = [deck('r1', '新しいお店の棚の並べ方'), deck('r2', '見本工房との打ち合わせ（看板の大きさ）', { sharing: 'company', days: 6 })];
+const DONE = finishedRun(DEF.id, {}, ANSWER, {
+  steps: DEF.steps.map((s) => [s.id, s.label]), artifacts: [{ id: 'art-1', runId: 'r1', kind: 'document', title: DECKS[0].title, body: BODY, slideDeckId: 'r1', createdAt: ago(1) }],
+});
 /** 録り始めたばかりの録音。 */
 const REC = { id: 'rec-1', seconds: 0, nextSeq: 0, startedAt: ago(0) };
 
 /** 画面からの要求への答え。 */
 function answer({ path, method }) {
   const p = path.replace(/^\/v1/, '').split('?')[0];
+  if (p === '/slide-decks') return json({ mine: DECKS, shared: [], mineTotal: DECKS.length, sharedTotal: 0 });
+  if (p === '/slide-decks/r1') return json(DECKS[0]);
   if (p === '/files/recordings/current') return json({ recording: null });
   if (p === '/files/recordings/meeting') return json({ meeting: { title: '見本工房との打ち合わせ', start: ago(5), end: ago(-55), attendees: [] } });
   if (p === '/files/recordings') return json({ recording: REC, resumed: false });
@@ -43,7 +67,10 @@ const recorder = mount('録音のまとめ', '/src/Recorder.tsx', 'RecorderDialo
 const SHOTS = [
   ['recording-notes-form', mount(DEF.name, FILE, 'AgentForm', '', { agent: { id: DEF.id, name: DEF.name, inputs: DEF.inputs }, fill: { request: '箇条書きで短く' } }),
     ["document.querySelector('textarea').style.minHeight = '64px';", marks([['1', '.file-drop'], ['2', '#style'], ['3', '#title'], ['4', '#request']])]],
-  ['recording-notes-result', mount(DEF.name, FILE, 'RunView', '', { detail: DONE, viewerId: 'u-tanaka' }), [marks([['1', '.reply p'], ['2', '.reply li']])]],
+  ['recording-notes-result', mount(DEF.name, FILE, 'RunView', '', { detail: DONE, viewerId: 'u-tanaka' }, ['onOpenRun']),
+    [marks([['1', '.slide-deck-actions .row-actions'], ['2', '.slide-deck-revise textarea'], ['3', '.slide-deck-revise .btn'], ['4', '.reply h1, .reply h2, .reply h3, .reply h4', '新しいお店の棚の並べ方']])]],
+  ['recording-notes-list', mount(DEF.name, '/src/slide-decks.tsx', 'SlideDeckList', '', { kind: 'doc', recordings: true }, ['onOpenRun']),
+    [marks([['1', '.slide-deck-row a.btn'], ['2', '.slide-deck-row .btn', '作り直す', 'top'], ['3', '.slide-deck-sharing', '', 'top'], ['4', '.slide-deck-row .btn', '削除', 'top']])]],
   ['recorder-choose', recorder, [FLAT, marks([['1', '.recorder .btn', '会議の音も', 'bottom'], ['2', '.recorder .btn', 'マイクだけ', 'bottom']])]],
   ['recorder-recording', `${SOUND}${recorder}`, [FLAT, "click('マイクだけ'); await new Promise((r) => setTimeout(r, 4000));",
     marks([['1', '.recorder-head'], ['2', '.recorder-level', '', 'top'], ['3', '.recorder .btn', '止める', 'bottom'], ['4', '.recorder .btn', 'キャンセル', 'bottom']])]],

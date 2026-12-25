@@ -3,6 +3,7 @@
  *
  * 作ったスライドと同じ置き場（種類 `doc`）を使う。作り直しは同じファイルの本文を入れ替え（URL と共有はそのまま）、
  * 人が Google ドキュメントで手を入れた後なら上書きせずに新しいファイルに作る。会社で共有は会社の Workspace のドメインへの閲覧だけ。
+ * 録音から作った文書では、文字起こしの全文を本文と分けて覚え、文書の最後にそのまま付ける（第9.5.5.3節、ADR-0221）。
  * テンプレート（Google ドキュメントのテンプレート ギャラリーから作ったもの）を選べば、その見た目で作る（第9.5.5.2節「文書のテンプレート」、Q-267）。
  */
 
@@ -13,10 +14,13 @@ import { unlessAsked } from '../google/agent/errors.js';
 import { withoutGoogleQuestions } from '../google/agent/scope.js';
 import { HAND_EDIT_GRACE_MS, draftLinks, type SlideDeck } from '../slides/decks.js';
 import { SlideThemeUnavailableError } from '../slides/theme.js';
-import { DRAFT_SUMMARY, common, rArr, rBool, rStr } from './returns.js';
+import { composeWithTranscript, nameSpeakers, withoutTranscript } from '../files/doc-transcript.js';
+import { TRANSCRIPT_NOTE, fileToText, splitParts, textPartOf } from '../files/to-text.js';
+import { DRAFT_SUMMARY, common, opt, rArr, rBool, rNum, rStr } from './returns.js';
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 const S = (description: string) => ({ type: 'string' as const, description });
+const SA = (description: string) => ({ type: 'array' as const, description, items: { type: 'string' as const, description: '要素' } });
 const who = (ctx: ToolContext) => ({ tenantId: ctx.tenantId, userId: ctx.userId });
 
 /** 本文の上限（文字）。 */
@@ -75,6 +79,13 @@ export async function swapDraft(ctx: ToolContext, prev: SlideDeck, fileId: strin
   });
 }
 
+/** 本人の録音の文字起こしを読む。文字にし終えた録音は、聞き直さずに文字起こしが返る（第9.4.5節）。録音でないファイルは断る。 */
+async function transcriptOf(ctx: ToolContext, fileId: string): Promise<{ text: string } | { reason: string }> {
+  const r = await fileToText(ctx.repo, ctx.files, ctx.tenantId, fileId, ctx.userId, ctx.ocr, ctx.transcribe ? { transcribe: ctx.transcribe } : {});
+  if (!r.ok) return { reason: r.note ?? '録音を読めませんでした' };
+  return r.note?.startsWith(TRANSCRIPT_NOTE) ? { text: r.text } : { reason: '録音の文字起こしではないファイルです' };
+}
+
 /**
  * 文書を作る。前に作った文書を直すときは、同じファイルの本文を入れ替える。
  *
@@ -89,31 +100,56 @@ export const docsDraft: Tool = {
   helpText: 'あなたのドライブに Google ドキュメントを作ります。前に作った文書を直すこともできます。共有はしません',
   description: '本人のドライブに Google ドキュメントを作る（共有しない）。あとで直す文書で、返す draftId を docs.get・docs.share に渡す（1 回きり置くなら docs.create）。body は Markdown（# 題名・## 見出し・箇条書き・表）。'
     + '前に作った文書を直すときは draftId（docs.get で読んだもの）と、頼みの分だけ直した本文を渡す（同じファイルの本文が入れ替わる）。request には依頼の文を渡す。'
+    + '録音から作る文書では transcriptFileId に録音のファイルの ID を渡すと、文書の最後に文字起こしの全文をそのまま付ける（body に文字起こしを書かない。文字起こしだけの文書なら body を渡さない）。'
     + 'template にテンプレートの名前か theme:<ID>（無ければ会社の既定。「標準」なら使わない）を渡すと、そのテンプレートの見た目（字体・色・ヘッダー・フッター）で作る',
   args: {
     properties: {
       title: S('題名'),
-      body: S('本文（Markdown）'),
+      body: S('本文（Markdown。文字起こしだけの文書のときだけ省ける）'),
       draftId: S('直す、前に作った文書の ID（直すときだけ）'),
       template: S('テンプレートの名前か theme:<ID>（任意。「標準」なら使わない）'),
       request: S('依頼の文（直す頼みも。覚えておき、次に直すときに読む）'),
+      transcriptFileId: S('文字起こしの全文を付ける、録音のファイルの ID（録音から作るときだけ）'),
+      transcript: S('録音から作った文書に文字起こしを「付ける」か「付けない」か（任意。無ければ、新しい文書では付け、直すときは前と同じ）'),
+      speakerNames: SA('話した人の名前が分かったとき、文字起こしの名札に添える名前（「話者 1=鈴木 美咲」の形）'),
     },
-    required: ['title', 'body'],
+    required: ['title'],
   },
   google: { scope: 'drive.file', level: 'non-sensitive' },
   /** 返すもの（仕様書 第54.4.2節）。 */
-  returns: { properties: { artifactId: rStr('成果物の ID'), draftId: rStr('直すときに渡す ID（docs.get・docs.share。覚えられないときは null）', { nullable: true }), documentId: rStr('ドライブのファイルの ID'), url: rStr('開くリンク（見本のデータでは null）', { nullable: true }), title: rStr('題名', { label: true }), template: rStr('使ったテンプレート（使わなければ「標準」）'), sharing: rStr('共有の範囲（下書きを覚えられないときは null）', { enum: ['会社で共有', '自分だけ'], nullable: true }), rebuilt: rBool('前のファイルを書き換えたか'), warnings: rArr(rStr('注意'), '作るときの注意') } },
+  returns: { properties: { artifactId: rStr('成果物の ID'), draftId: rStr('直すときに渡す ID（docs.get・docs.share。覚えられないときは null）', { nullable: true }), documentId: rStr('ドライブのファイルの ID'), url: rStr('開くリンク（見本のデータでは null）', { nullable: true }), title: rStr('題名', { label: true }), template: rStr('使ったテンプレート（使わなければ「標準」）'), sharing: rStr('共有の範囲（下書きを覚えられないときは null）', { enum: ['会社で共有', '自分だけ'], nullable: true }), rebuilt: rBool('前のファイルを書き換えたか'), transcriptAttached: opt(rBool('文書の最後に文字起こしを付けたか（録音から作った文書だけ）')), warnings: rArr(rStr('注意'), '作るときの注意') } },
   async invoke(args, ctx) {
     const title = str(args['title']).slice(0, 200) || '無題の文書';
-    const body = str(args['body']);
-    if (!body) return { available: false, reason: '本文（body）を渡してください' };
     const warnings: string[] = [];
-    if (body.length > BODY_MAX) warnings.push(`本文が長いため、${BODY_MAX} 文字までにしました`);
-    const text = body.slice(0, BODY_MAX);
     const p = who(ctx);
     const draftId = str(args['draftId']);
     const prev = draftId && ctx.slideDecks ? await ctx.slideDecks.store.get(ctx.tenantId, draftId) : null;
     if (draftId && (!prev || prev.userId !== ctx.userId || prev.kind !== 'doc')) return { available: false, reason: '直す文書が見つかりません（作った人だけが直せます。docs.list で探してください）' };
+    // 文字起こし（第9.5.5.3節）。直すときは前のものを引き継ぐ
+    let written = str(args['body']);
+    let transcript = prev?.transcript ?? null;
+    if (str(args['transcriptFileId'])) {
+      const t = await transcriptOf(ctx, str(args['transcriptFileId']));
+      if ('text' in t) transcript = t.text;
+      else if (!written) return { available: false, reason: t.reason };
+      else warnings.push(`文字起こしを付けられませんでした（${t.reason}）`);
+    }
+    const names = Array.isArray(args['speakerNames']) ? args['speakerNames'].map(str).filter(Boolean) : [];
+    const wish = str(args['transcript']);
+    // 本文を渡されなければ、前の本文のまま（名前や文字起こしだけを直す頼み。まとめが消えないようにする）
+    if (!written && prev?.transcript != null) written = prev.body ?? '';
+    if (transcript !== null && names.length > 0) {
+      const named = nameSpeakers(transcript, names);
+      transcript = named.text;
+      if (named.missed.length > 0) warnings.push(`文字起こしに名前を添えられませんでした（${named.missed.join('、')}）`);
+    }
+    const shown = transcript !== null && (wish ? !/付けない|外す|なし/.test(wish) : prev?.transcriptShown ?? true);
+    const body = transcript !== null ? withoutTranscript(written) : written;
+    if (!body && !shown) return { available: false, reason: '本文（body）を渡してください' };
+    if (body.length > BODY_MAX) warnings.push(`本文が長いため、${BODY_MAX} 文字までにしました`);
+    const text = body.slice(0, BODY_MAX);
+    /** ファイルに入れる文（文字起こしつき）。 */
+    const whole = shown ? composeWithTranscript(text, transcript!) : text;
     // テンプレート（第9.5.5.2節「文書のテンプレート」）
     const chosen = await chooseTemplate(ctx, str(args['template']), prev);
     if (chosen.warning) warnings.push(chosen.warning);
@@ -134,15 +170,15 @@ export const docsDraft: Tool = {
         replaceOld = true;
       } else {
         replaced = template
-          ? await ctx.connector.docs.rewrite(p, { documentId: prev.presentationId, title, body: text })
-          : await ctx.connector.docs.replace(p, { documentId: prev.presentationId, title, body: text });
+          ? await ctx.connector.docs.rewrite(p, { documentId: prev.presentationId, title, body: whole })
+          : await ctx.connector.docs.replace(p, { documentId: prev.presentationId, title, body: whole });
         if (!replaced && !mock) warnings.push('前のファイルを書き換えられなかったため、新しいファイルに作りました');
       }
     }
     let file = replaced;
     if (!file && template) {
       try {
-        file = await ctx.connector.docs.createFromTemplate(p, { templateId: template.presentationId, templateName: template.name, title, body: text });
+        file = await ctx.connector.docs.createFromTemplate(p, { templateId: template.presentationId, templateName: template.name, title, body: whole });
       } catch (err) {
         // テンプレートを開けなければ「標準」で作り、理由を残す
         if (!(err instanceof SlideThemeUnavailableError)) throw err;
@@ -150,7 +186,7 @@ export const docsDraft: Tool = {
         template = null;
       }
     }
-    file ??= await ctx.connector.docs.create(p, { title, body: text, folderId: null });
+    file ??= await ctx.connector.docs.create(p, { title, body: whole, folderId: null });
     // テンプレートを変えて新しいファイルにしたら、共有の範囲を引き継ぎ、前のファイルをごみ箱へ
     const swapped = prev && replaceOld && prev.presentationId !== file.id ? await swapDraft(ctx, prev, file.id, 'テンプレートを変えたため') : null;
     if (swapped) warnings.push(...swapped.warnings);
@@ -162,21 +198,21 @@ export const docsDraft: Tool = {
       id: keep ? prev.id : randomUUID(), kind: 'doc' as const, tenantId: ctx.tenantId, userId: ctx.userId, presentationId: file.id,
       title, design: template?.name ?? null, template: null, theme: template?.id ?? null, sharing: swapped?.sharing ?? (keep ? prev.sharing : 'private' as const),
       request: [keep ? prev.request : '', request].filter(Boolean).join('\n直す頼み: ').slice(-4000),
-      plan: null, body: text, imagePrompts: {}, runId: ctx.runId, builtAt, createdAt: keep ? prev.createdAt : now, updatedAt: now,
+      plan: null, body: text, transcript, transcriptShown: shown || transcript === null, imagePrompts: {}, runId: ctx.runId, builtAt, createdAt: keep ? prev.createdAt : now, updatedAt: now,
     } : null;
     if (draft) await ctx.slideDecks!.store.save(draft);
-    // 成果物は本文そのもの（画面はボタンと本文を出す。リンクは文に書かない）
+    // 成果物は本文そのもの（画面はボタンと本文を出す。リンクは文に書かない）。文字起こしは長いので、本文があるときは載せない
     const artifactId = randomUUID();
     await ctx.repo.createArtifact({
       id: artifactId, runId: ctx.runId, tenantId: ctx.tenantId, kind: 'document', title,
-      body: [text, ...(warnings.length ? ['', '---', ...warnings.map((w) => `注意: ${w}`)] : [])].join('\n'),
+      body: [text || composeWithTranscript('', transcript!), ...(warnings.length ? ['', '---', ...warnings.map((w) => `注意: ${w}`)] : [])].join('\n'),
       ...(draft ? { slideDeckId: draft.id } : {}),
       createdAt: now,
     });
     const source = ctx.connector.sourceFor(ctx.tenantId);
     return {
       artifactId, draftId: draft?.id ?? null, documentId: file.id, url: draftLinks('doc', file.id).url, title,
-      template: template?.name ?? STANDARD, sharing: draft ? SLIDE_DECK_SHARING_LABEL[draft.sharing] : null, rebuilt: !!replaced, warnings, ...(source === 'mock' ? { source } : {}),
+      template: template?.name ?? STANDARD, sharing: draft ? SLIDE_DECK_SHARING_LABEL[draft.sharing] : null, rebuilt: !!replaced, ...(transcript !== null ? { transcriptAttached: shown } : {}), warnings, ...(source === 'mock' ? { source } : {}),
     };
   },
 };
@@ -215,17 +251,23 @@ export const docsGet: Tool = {
   risk: 'read',
   activityLabel: '前の文書を読んでいます',
   helpText: '前に作った文書の本文を読みます（直すため）',
-  description: '前に作った文書の本文（Markdown）・頼み・共有の範囲を返す。直す頼みのときは、この本文を頼みの分だけ直して docs.draft に draftId と一緒に渡す',
-  args: { properties: { draftId: S('文書の ID（docs.list の id）') }, required: ['draftId'] },
+  description: '前に作った文書の本文（Markdown）・頼み・共有の範囲を返す。直す頼みのときは、この本文を頼みの分だけ直して docs.draft に draftId と一緒に渡す。'
+    + '録音から作った文書では transcript に文字起こしも返す（長ければ transcriptParts に分ける）。文字起こしは docs.draft が付け直すので、本文に書かない',
+  args: { properties: { draftId: S('文書の ID（docs.list の id）'), transcriptPart: { type: 'number', description: '読む文字起こしの部分の番号（1 から。省略すると 1）' } }, required: ['draftId'] },
   google: { scope: 'drive.file', level: 'non-sensitive' },
   /** 返すもの（仕様書 第54.4.2節）。 */
-  returns: { properties: { draftId: rStr('文書の ID'), title: rStr('題名', { label: true }), sharing: rStr('共有の範囲（会社で共有・自分だけ）'), request: rStr('作ったときの頼み'), mine: rBool('本人が作ったものか'), body: rStr('本文（Markdown）'), ...common('note') } },
+  returns: { properties: { draftId: rStr('文書の ID'), title: rStr('題名', { label: true }), sharing: rStr('共有の範囲（会社で共有・自分だけ）'), request: rStr('作ったときの頼み'), mine: rBool('本人が作ったものか'), body: rStr('本文（Markdown）'), transcript: opt(rStr('録音の文字起こし（録音から作った文書だけ。長いときはその部分）', { external: true })), transcriptPart: opt(rNum('いまの部分の番号（1 から）')), transcriptParts: opt(rNum('文字起こしの部分の数')), transcriptAttached: opt(rBool('文書の最後に文字起こしを付けているか')), ...common('note') } },
   async invoke(args, ctx) {
     if (!ctx.slideDecks) return { available: false, reason: '作った文書を読めません' };
     const d = await ctx.slideDecks.get(who(ctx), str(args['draftId']));
     if (!d || d.kind !== 'doc') return { available: false, reason: '文書が見つかりません' };
+    const attached = d.transcriptShown ?? true;
+    // 文書に付けていない文字起こしは、作った人にだけ見せる（会社で共有した人は、まとめだけを見せたつもりのため）
+    const parts = d.transcript != null && (attached || d.userId === ctx.userId) ? splitParts(d.transcript, textPartOf(ctx.materialChars)) : [];
+    const part = Math.min(parts.length, Math.max(1, Math.round(typeof args['transcriptPart'] === 'number' ? args['transcriptPart'] : 1)));
     return {
       draftId: d.id, title: d.title, sharing: SLIDE_DECK_SHARING_LABEL[d.sharing], request: d.request, mine: d.userId === ctx.userId, body: d.body ?? '',
+      ...(parts.length > 0 ? { transcript: parts[part - 1], ...(parts.length > 1 ? { transcriptPart: part, transcriptParts: parts.length } : {}), transcriptAttached: attached } : {}),
       ...(d.userId === ctx.userId ? {} : { note: 'ほかの人の文書は直せません。直したいときは、この本文で新しく作ってください（draftId を渡さない）' }),
     };
   },

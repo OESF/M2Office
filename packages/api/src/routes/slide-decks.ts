@@ -28,15 +28,16 @@ export function slideDecksRoute(deps: AppDeps) {
   app.use('/:id', async (c, next) => (ID.test(c.req.param('id')) ? next() : c.json({ error: '見つかりません' }, 404)));
 
   /**
-   * 本人が作ったもの（mine）と、会社で共有されたもの（shared）。新しい順。`kind` は `slides`（既定）か `doc`・`sheet`。
+   * 本人が作ったもの（mine）と、会社で共有されたもの（shared）。新しい順。`kind` は `slides`（既定）か `doc`・`sheet`。`recordings=1` なら、録音から作ったものだけ（第9.5.5.3節）。
    * それぞれ `mineOffset`・`sharedOffset` で 1 ページ（50 件）ずつ返し、`mineTotal`・`sharedTotal` にすべての数を添える（第6.8節 原則 u14）。
    */
   app.get('/', async (c) => {
     const q = c.req.query('kind');
     const kind = q === 'doc' || q === 'sheet' ? q : 'slides';
+    const recordings = c.req.query('recordings') === '1';
     const [lists, counts] = await Promise.all([
-      service.list(who(c), kind, { limit: PAGE, mineOffset: offsetOf(c.req.query('mineOffset')), sharedOffset: offsetOf(c.req.query('sharedOffset')) }),
-      service.counts(who(c), kind),
+      service.list(who(c), kind, { limit: PAGE, mineOffset: offsetOf(c.req.query('mineOffset')), sharedOffset: offsetOf(c.req.query('sharedOffset')), recordings }),
+      service.counts(who(c), kind, recordings),
     ]);
     return c.json({ ...lists, mineTotal: counts.mine, sharedTotal: counts.shared });
   });

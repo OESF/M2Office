@@ -18,6 +18,10 @@ export const SLIDES_AGENT_ID = 'slides';
 export const DOCUMENT_AGENT_ID = 'document-draft';
 /** 業務「表の作成」の ID。 */
 export const SHEET_AGENT_ID = 'sheet-builder';
+/** 業務「録音のまとめ」の ID。作り直すのは「文書の作成」（第9.5.5.3節）。 */
+export const RECORDING_AGENT_ID = 'recording-notes';
+/** 録音から作った文書の「直してほしいこと」の例。 */
+const RECORDING_EXAMPLE = '話者 1 は鈴木さん、決まったことをもっとくわしく';
 
 /** 種類ごとの、作り直す業務・開くボタン・一覧の見出し・「直してほしいこと」の例。 */
 const KIND: Record<SlideDeckKind, { agent: string; open: string; list: string; example: string }> = {
@@ -129,7 +133,7 @@ function ReviseBox({ deck, onOpenRun }: { deck: SlideDeckSummary; onOpenRun: (ru
     <div className="slide-deck-revise">
       <textarea
         aria-label="直してほしいこと" rows={2} value={text} onChange={(e) => setText(e.target.value)}
-        placeholder={`直してほしいこと（例: ${KIND[deck.kind].example}）`}
+        placeholder={`直してほしいこと（例: ${deck.recording ? RECORDING_EXAMPLE : KIND[deck.kind].example}）`}
       />
       <button className="btn" onClick={() => void revise()} disabled={busy || !text.trim()}>{busy ? '始めています…' : '作り直す'}</button>
       {error && <p className="error small">{error}</p>}
@@ -206,8 +210,10 @@ function DeckRow({ deck, onOpenRun, onChanged, onRemoved }: {
 
 /**
  * 作ったスライド・文書の一覧（本人のものと、会社で共有されたもの）。業務の画面の頼む欄の下に置く。
+ *
+ * @param recordings 録音から作った文書だけを並べる（業務「録音のまとめ」の画面）
  */
-export function SlideDeckList({ kind = 'slides', onOpenRun }: { kind?: SlideDeckKind; onOpenRun: (runId: string) => void }) {
+export function SlideDeckList({ kind = 'slides', recordings = false, onOpenRun }: { kind?: SlideDeckKind; recordings?: boolean; onOpenRun: (runId: string) => void }) {
   const [mine, setMine] = useState<SlideDeckSummary[] | null>(null);
   const [shared, setShared] = useState<SlideDeckSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -219,7 +225,7 @@ export function SlideDeckList({ kind = 'slides', onOpenRun }: { kind?: SlideDeck
   useEffect(() => { setMinePage(0); setSharedPage(0); }, [kind]);
   useEffect(() => {
     let alive = true;
-    api.slideDecks(kind, { mineOffset: minePage * PAGE_SIZE, sharedOffset: sharedPage * PAGE_SIZE }).then((r) => {
+    api.slideDecks(kind, { mineOffset: minePage * PAGE_SIZE, sharedOffset: sharedPage * PAGE_SIZE, recordings }).then((r) => {
       if (!alive) return;
       setMine(r.mine);
       setShared(r.shared);
@@ -230,7 +236,7 @@ export function SlideDeckList({ kind = 'slides', onOpenRun }: { kind?: SlideDeck
       if (sharedPage > last(r.sharedTotal)) setSharedPage(last(r.sharedTotal));
     }).catch((err) => { if (alive) setError(describeError(err, '一覧を読めませんでした')); });
     return () => { alive = false; };
-  }, [kind, minePage, sharedPage, stamp]);
+  }, [kind, recordings, minePage, sharedPage, stamp]);
   if (error) return <p className="error">{error}</p>;
   if (!mine || (mine.length === 0 && shared.length === 0)) return null;
   const replace = (d: SlideDeckSummary) => setMine((list) => (list ?? []).map((x) => (x.id === d.id ? d : x)));
