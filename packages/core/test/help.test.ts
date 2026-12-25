@@ -164,6 +164,8 @@ test('使い方の質問には、その記事を最初に返す（公式の記�
     ['表を作りたい', 'start-sheets', ['member']],
     ['表にまとめたい', 'start-sheets', ['member']],
     ['スプレッドシートを作りたい', 'start-sheets', ['member']],
+    ['録音のまとめの使い方', 'start-recording-notes', ['member']],
+    ['会議を録音するには？', 'start-recordings', ['member']],
   ];
   for (const [q, want, roles] of cases) {
     assert.equal(catalog.search(q, ctx(roles))[0]?.article.id, want, q);

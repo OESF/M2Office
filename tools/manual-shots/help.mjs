@@ -19,12 +19,12 @@ export const json = (v, status = 200) => ({ status, type: 'application/json', bo
 /**
  * 番号の丸を、見つけた要素の左に重ねる操作を作る。
  *
- * @param list [番号, 要素の選び方, 文字の始まり（任意）, 'right'（左に余白が無いとき。右端の内側に重ねる）か 'top'（ボタンが横に並ぶとき。字を隠さないよう真上に置く）] の並び。見つからなければ止める（画面の形が変わったことに気づくため）
+ * @param list [番号, 要素の選び方, 文字の始まり（任意）, 'right'（左に余白が無いとき。右端の内側に重ねる）か 'top'（ボタンが横に並ぶとき。字を隠さないよう真上に置く）か 'bottom'（真上に字があるとき。真下に置く）] の並び。見つからなければ止める（画面の形が変わったことに気づくため）
  */
 export const marks = (list) => `for (const [n, sel, text, side] of ${js(list)}) {
   const el = [...document.querySelectorAll(sel)].find((x) => !text || x.textContent.trim().startsWith(text)); if (!el) throw new Error('番号を付ける所がありません: ' + n);
   const r = el.getBoundingClientRect(); const b = document.createElement('div'); b.textContent = n;
-  b.style.cssText = 'position:absolute;z-index:99;width:24px;height:24px;border-radius:50%;background:#d9480f;color:#fff;font:700 14px/24px sans-serif;text-align:center;box-shadow:0 0 0 2px #fff;left:' + ((side === 'right' ? r.right - 26 : side === 'top' ? r.left + r.width / 2 - 12 : r.left - 30) + scrollX) + 'px;top:' + (r.top + scrollY + (side === 'top' ? -28 : Math.min(r.height / 2, 60) - 12)) + 'px';
+  b.style.cssText = 'position:absolute;z-index:99;width:24px;height:24px;border-radius:50%;background:#d9480f;color:#fff;font:700 14px/24px sans-serif;text-align:center;box-shadow:0 0 0 2px #fff;left:' + ((side === 'right' ? r.right - 26 : side === 'top' || side === 'bottom' ? r.left + r.width / 2 - 12 : r.left - 30) + scrollX) + 'px;top:' + (r.top + scrollY + (side === 'top' ? -28 : side === 'bottom' ? r.height + 4 : Math.min(r.height / 2, 60) - 12)) + 'px';
   document.body.append(b); }`;
 /** 番号を置く余白を左に取る。 */
 const GUTTER = "document.querySelector('[data-shot]').style.paddingLeft = '44px'; document.activeElement?.blur();";

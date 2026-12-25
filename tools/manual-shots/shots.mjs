@@ -95,7 +95,7 @@ export async function openShots(out) {
     });
     if (answer) await cdp('Fetch.enable', { patterns: [{ urlPattern: '*/v1/*' }] });
     const run = async (expression) => {
-      const r = await cdp('Runtime.evaluate', { expression: `(async () => { ${HELPERS} ${expression} })()`, awaitPromise: true, returnByValue: true });
+      const r = await cdp('Runtime.evaluate', { expression: `(async () => { ${HELPERS} ${expression} })()`, awaitPromise: true, returnByValue: true, userGesture: true });
       if (r.exceptionDetails) throw new Error(`${expression.slice(0, 80)}: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}`);
       return r.result.value;
     };
