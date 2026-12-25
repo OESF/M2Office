@@ -34,8 +34,9 @@ const fill = (label, value) => { const el = find(label, 'label').querySelector('
  *
  * @param file 画面の部品のファイル（`/src/` から）と、その中の名前
  * @param props 渡すもの（`tab` と `onTab` は、ここで足す。画面の中でタブを押せば切り替わる）
+ * @param noop 何もしない関数として渡すものの名前。渡したときだけ出るボタンや欄を写すため
  */
-export const mount = (title, file, name, tab, props = {}) => `
+export const mount = (title, file, name, tab, props = {}, noop = []) => `
 const main = await (await fetch('/src/main.tsx')).text();
 const ReactDOM = (await import(main.match(/"([^"]*deps\\/react-dom_client[^"]*)"/)[1])).default;
 const React = (await import(main.match(/"([^"]*deps\\/react\\.js[^"]*)"/)[1])).default;
@@ -45,7 +46,7 @@ const box = document.createElement('div'); box.dataset.shot = '1'; box.style.pad
 const h = document.createElement('h1'); h.textContent = ${js(title)}; h.style.cssText = 'font-size:18px;margin:0 0 12px'; box.append(h);
 const body = document.createElement('div'); box.append(body);
 const root = ReactDOM.createRoot(body);
-const render = (tab) => root.render(React.createElement(View, { changeKey: '', ...${js(props)}, tab, onTab: render }));
+const render = (tab) => root.render(React.createElement(View, { changeKey: '', ...${js(props)}, ...Object.fromEntries(${js(noop)}.map((n) => [n, () => undefined])), tab, onTab: render }));
 render(${js(tab)});
 await new Promise((r) => setTimeout(r, 1200));`;
 
