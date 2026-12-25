@@ -37,7 +37,7 @@ test('分野: 拡張機能はその ID で、公式の業務は分野で決ま�
   // 取り込んだスキル: 調べるものは「調べもの」、資料を作るものは「資料の作成」。名前を先に見る
   assert.equal(agentAreaOf('skill', 'jp.example.repo', { name: 'リポジトリ調査（DeepWiki）', description: 'リポジトリについて DeepWiki に質問し、答えを資料にまとめる' })?.id, 'area:research');
   assert.equal(agentAreaOf('skill', 'jp.example.evidence', { name: '専門の情報', description: '疑問を専門のサービスに尋ね、論文にもとづく答えを資料に残す' })?.id, 'area:research');
-  assert.equal(agentAreaOf('skill', 'jp.example.slides', { name: 'スライドの作成（見本）', description: 'テーマを Web で調べ、スライドにまとめる' })?.id, 'area:documents');
+  assert.equal(agentAreaOf('skill', 'jp.example.slides', { name: 'ロールの見本（スライドの作成）', description: 'テーマを Web で調べ、スライドにまとめる' })?.id, 'area:documents');
   // どちらでもないスキルは、その拡張機能でまとめる（ADR-0061 のまま）
   assert.equal(agentAreaOf('skill', 'jp.example.hello', { name: 'あいさつ（サンプル）', description: '名前を受け取ってあいさつを返す' }), null);
   assert.equal(agentAreaOf('mail', 'jp.example.skill'), null);

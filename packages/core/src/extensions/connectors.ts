@@ -111,7 +111,7 @@ export function checkConnector(c: ConnectorDeclaration, reserved: ReadonlySet<st
   if (typeof c.id !== 'string' || !/^[a-z0-9][a-z0-9-]*$/.test(c.id)) {
     p.push('id は英小文字・数字・ハイフンで書いてください（例: deepwiki）');
   } else if (reserved.has(c.id)) {
-    p.push(`id ${c.id} はすでに使われています（内蔵のツールかほかのコネクタと重なります）`);
+    p.push(`id ${c.id} はすでに使われています（内蔵のツールかほかの接続と重なります）`);
   }
   if (!c.name) p.push('name がありません');
   if (c.transport !== 'http') {
@@ -289,7 +289,7 @@ export function connectorTools(c: ConnectorDeclaration, client?: McpClient, auth
       },
     } : {}),
     async invoke(args: Record<string, unknown>, ctx) {
-      if (!client) return { error: '取得できませんでした: コネクタが接続されていません' };
+      if (!client) return { error: '取得できませんでした: 外部のサービスに接続されていません' };
       let headers: Record<string, string> | undefined;
       if (c.auth.type !== 'none') {
         if (!auth) return { error: '取得できませんでした: 認証の要る接続を使う準備がありません', connector: c.id };

@@ -65,7 +65,7 @@ export function siteHandOff(repo: Repository, agentsOf: (tenantId: string) => Pr
   return async (who, connectionId, request, opts = {}) => {
     const { parent, label, files } = opts;
     const def = (await agentsOf(who.tenantId)).find((a) => a.id === siteConnectionAgentId(connectionId));
-    if (!def) return { error: 'MCP でつないだサイトの業務を使えません（管理者が「接続 › コネクタ（MCP）」で役割を確かめていないか、サイトの更新を入れていません）' };
+    if (!def) return { error: 'MCP でつないだサイトの業務を使えません（管理者が「接続 › 外部のサービス（MCP）」で役割を確かめていないか、サイトの更新を入れていません）' };
     const { runId } = await enqueueJob(repo, {
       tenantId: who.tenantId, requestedBy: who.userId, def, input: { request, ...(label ? { [REQUEST_LABEL]: label } : {}), ...(parent ? { parent } : {}), ...(files?.length ? { files } : {}) }, origin: 'secretary', actor: { type: 'user', id: who.userId },
     });

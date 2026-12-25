@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
 import { RISK_LEVELS, type RiskLevel } from '@m2office/shared';
 import {
-  CONNECTION_PRESETS, CONNECTOR_ROLE_WORDS, CONNECTOR_TOOL_ROLES, applyReviewedRoles, checkConnector, checkOutboundUrl, connectionAgentId,
+  CONNECTION_PRESETS, CONNECTOR_ROLE_WORDS, CONNECTOR_TOOL_ROLES, applyReviewedRoles, checkConnector, checkOutboundUrl, connectionAgentId, connectionOriginText,
   discoverOAuthEndpoints, isLocalPolicy, parseSiteInfo, presetById, siteConnectionAgentId, siteInfoTool,
   type ConnectorAuth, type ConnectorToolRole, type TenantConnection,
 } from '@m2office/core';
@@ -80,7 +80,7 @@ export function mcpConnectionsRoute(deps: AppDeps) {
     for (const x of view.connections) {
       items.push({
         id: x.id, name: x.name, description: x.description, url: x.url, auth: x.auth.type, authState: await authOf(x),
-        origin: x.origin, originText: x.origin === 'manual' ? '管理者が登録' : `拡張機能に同梱（${x.origin.slice('extension:'.length)}）`,
+        origin: x.origin, originText: connectionOriginText(x.origin, view.entries),
         tools: x.tools.map((t) => ({
           name: t.name, description: t.description, risk: t.risk, riskText: RISK_WORDS[t.risk],
           enabled: !view.disabledTools.has(`${x.id}.${t.name}`),

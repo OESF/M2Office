@@ -566,7 +566,7 @@ function shareable(x: ExtensionView): boolean {
 function Title({ item: x, badge = true }: { item: ExtensionView; badge?: boolean }) {
   const parts = [
     x.counts.agents > 0 && `業務エージェント ${x.counts.agents}`,
-    x.counts.connectors > 0 && `コネクタ ${x.counts.connectors}`,
+    x.counts.connectors > 0 && `接続 ${x.counts.connectors}`,
     x.counts.tools > 0 && `ツール ${x.counts.tools}`,
   ].filter(Boolean);
   return (
@@ -1049,7 +1049,7 @@ function ShareReview({ draftId, busy, onSubmit, onCancel, onClose }: {
 /**
  * 詳細。業務エージェント、同梱の接続、説明。
  *
- * @remarks 接続のツールの危険度と入り切りは「接続 › コネクタ（MCP）」で決める（会社の接続。仕様書 第12.11.0節）
+ * @remarks 接続のツールの危険度と入り切りは「接続 › 外部のサービス（MCP）」で決める（会社の接続。仕様書 第12.11.0節）
  */
 function Details({ item: x }: { item: ExtensionView; onChanged: () => void }) {
   return (
@@ -1062,7 +1062,7 @@ function Details({ item: x }: { item: ExtensionView; onChanged: () => void }) {
       )}
       {x.connectors.length > 0 && (
         <>
-          <h4>同梱の接続 <HelpTip article={isCrew(x) ? 'admin-crews' : 'admin-extensions'}>導入すると会社の接続として登録されます。ツールの危険度と入り切りは「接続 › コネクタ（MCP）」で決めます。</HelpTip></h4>
+          <h4>同梱の接続 <HelpTip article={isCrew(x) ? 'admin-crews' : 'admin-extensions'}>導入すると会社の接続として登録されます。ツールの危険度と入り切りは「接続 › 外部のサービス（MCP）」で決めます。</HelpTip></h4>
           <ul className="small">
             {x.connectors.map((c) => <li key={c.id}>{c.name}（<code>{c.id}</code>）: <code>{c.url}</code></li>)}
           </ul>

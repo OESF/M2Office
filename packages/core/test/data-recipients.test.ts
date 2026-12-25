@@ -41,7 +41,7 @@ test('使っている機能のつなぎと、会社が登録したコネクタ�
   });
   assert.equal(m.get('line')!.active, true);
   assert.equal(m.get('wordpress')!.active, false, 'コラムを入れていなければ使っていない');
-  assert.match(m.get('connector:c1')!.name, /見本の販売管理（コネクタ。mcp\.example\.jp）/);
+  assert.match(m.get('connector:c1')!.name, /見本の販売管理（会社の接続。mcp\.example\.jp）/);
   assert.equal(m.has('canva'), false, 'Canva のつなぎが無ければ出さない');
 });
 

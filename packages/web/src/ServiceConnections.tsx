@@ -91,7 +91,7 @@ function WordPressCard({ settings, onChanged }: { settings: WebColumnSettings; o
 }
 
 /**
- * MCP でつないだサイト（仕様書 第47.3節）。「接続 › コネクタ（MCP）」で登録した接続のうち、推論が会社のサイトを扱うとしたもの。
+ * MCP でつないだサイト（仕様書 第47.3節）。「接続 › 外部のサービス（MCP）」で登録した接続のうち、推論が会社のサイトを扱うとしたもの。
  * 秘書が、頼みと話の流れから対象のサイトを選ぶ（第47.6節）。
  */
 function McpSites({ options, onScopeSaved }: { options: AccessOptions | null; onScopeSaved: () => void }) {
@@ -105,9 +105,9 @@ function McpSites({ options, onScopeSaved }: { options: AccessOptions | null; on
       {items.map((c) => (
         <SiteRow
           key={c.id} name={c.profile?.siteName || c.name} kind="MCP" url={c.profile?.siteUrl ?? null}
-          // 役割を確かめるまでは使えない（「接続 › コネクタ（MCP）」で確かめる。第47.4.1節）
+          // 役割を確かめるまでは使えない（「接続 › 外部のサービス（MCP）」で確かめる。第47.4.1節）
           state={c.profile?.agentId ? '接続中' : '役割を確かめていません'} warn={!c.profile?.agentId}
-          account={`コネクタ: ${c.name}（${c.authState.text}）`} title={c.profile?.summary ?? ''}
+          account={`接続: ${c.name}（${c.authState.text}）`} title={c.profile?.summary ?? ''}
           scope={options ? { target: siteScopeTarget(`mcp:${c.id}`), options, onSaved: onScopeSaved } : null}
         >
           {c.authState.type === 'oauth' && <McpUsers id={c.id} />}

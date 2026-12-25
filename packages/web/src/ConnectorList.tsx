@@ -1,5 +1,5 @@
 /**
- * @file 管理者ページ「接続 › コネクタ（MCP）」。会社の接続を登録し、ツールの危険度と入り切りを決める（仕様書 第6.6.3.0節、ADR-0037）。
+ * @file 管理者ページ「接続 › 外部のサービス（MCP）」。会社の接続を登録し、ツールの危険度と入り切りを決める（仕様書 第6.6.3.0節、ADR-0037）。
  *
  * コネクタは拡張機能の一部ではなく、ツールを供給する会社の資源である。秘書・公式の業務・拡張機能のどれからでも使う。
  * 認証の要る接続（Slack など）は、認証情報を登録し、管理者が自分で接続して確かめてからツールを取り直す（仕様書 第12.11.6.2節）。
@@ -94,18 +94,18 @@ export function ConnectorList() {
 
   return (
     <>
-      <PageTitle trail={['接続', 'コネクタ（MCP）']} help={{
+      <PageTitle trail={['接続', '外部のサービス（MCP）']} help={{
         article: 'admin-connectors',
         text: '外部のサービス（MCP サーバ）への接続です。秘書・業務・クルー・拡張機能のどれからでも使えます。',
       }} />
       {error && <p className="error">{error}</p>}
-      {/* 追加の欄。コネクタがあるときは畳んでおき、「＋ コネクタを追加」で開く（1 件も無ければはじめから開く） */}
+      {/* 追加の欄。接続があるときは畳んでおき、「＋ 接続を追加」で開く（1 件も無ければはじめから開く） */}
       {!adding && items && items.length > 0 && (
-        <p><button className="btn ghost small" onClick={() => setAdding(true)}>＋ コネクタを追加</button></p>
+        <p><button className="btn ghost small" onClick={() => setAdding(true)}>＋ 接続を追加</button></p>
       )}
       {(adding || (items && items.length === 0)) && (
       <div className="card">
-        <h3>コネクタを追加</h3>
+        <h3>接続を追加</h3>
         {presets.filter((p) => !items?.some((c) => c.id === p.id)).length > 0 && (
           <div className="row small preset-row">
             {presets.filter((p) => !items?.some((c) => c.id === p.id)).map((p) => (
@@ -136,12 +136,12 @@ export function ConnectorList() {
       </div>
       )}
       {!items && !error && <p className="muted">読み込み中…</p>}
-      {items && items.length === 0 && <p className="muted">コネクタはまだありません</p>}
+      {items && items.length === 0 && <p className="muted">接続はまだありません</p>}
       {items?.map((c) => {
         const st = checks[c.id];
         return (
-          <div key={c.id} className={`card fold-row${openIds.has(c.id) ? ' open' : ''}`}>
-            {/* 閉じているときは名前・認証の状態・ツールの数・出どころを 1 行で出す（コネクタが増えても見渡せるように） */}
+          <div key={c.id} className={`card fold-row conn-row${openIds.has(c.id) ? ' open' : ''}`}>
+            {/* 閉じているときは名前・認証の状態・ツールの数・出どころを 1 行で出す（接続が増えても見渡せるように） */}
             <button className="fold-head" onClick={() => setOpen(c.id, !openIds.has(c.id))} aria-expanded={openIds.has(c.id)}>
               <Icon name={openIds.has(c.id) ? 'caret-down' : 'caret-right'} className="nav-caret" />
               <strong>{c.name}</strong>

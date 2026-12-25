@@ -37,7 +37,7 @@ const READ_BY_M2OFFICE: [RegExp, string][] = [
   [/^settings\.json$/, '会社ごとの設定'],
   [/^icon\.png$/, 'アイコン'],
   [/^evals\/[^/]+\.json$/, '評価のケース'],
-  [/^connectors\/[^/]+\.json$/, 'コネクタ'],
+  [/^connectors\/[^/]+\.json$/, '接続の宣言'],
 ];
 
 /** 宣言の場所の呼び方。 */

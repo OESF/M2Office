@@ -1,4 +1,4 @@
-# 部品の在庫 ― コネクタの見本（MCP サーバーつき）
+# 部品の在庫 ― 接続の見本（MCP サーバーつき）
 
 外の MCP サーバーにつなぎ、その道具で調べて答えるクルーの見本です（開発者マニュアル 第10章）。つなぐ先の MCP サーバーも [examples/mcp-servers/parts-catalog](../../mcp-servers/parts-catalog/) に置いています。
 

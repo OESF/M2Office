@@ -890,7 +890,7 @@
 ## 6.5 スライドを作る（調べてスライドにまとめる）
 
 `web.research` と `slides.create` を組み合わせると、「〇〇について調べて、8 ページほどのスライドにまとめて」という業務を作れます。
-サンプルは [extensions/research-slides](../../extensions/research-slides/)（「スライドの作成（見本）」。ROLE.md。本体の「スライドの作成」と同じ動き）です（仕様書 第9.4.2節）。
+サンプルは [extensions/research-slides](../../extensions/research-slides/)（「ロールの見本（スライドの作成）」。ROLE.md。本体の「スライドの作成」と同じ動き）です（仕様書 第9.4.2節）。
 
 ```markdown
 ---

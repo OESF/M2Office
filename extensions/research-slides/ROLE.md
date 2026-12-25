@@ -6,7 +6,7 @@ argument-hint: ローカルで動く LLM の最近の製品動向を 8 ページ
 allowed-tools: web.research slides.template slides.create
 metadata:
   author: M2Office
-  version: "2.2.0"
+  version: "2.2.1"
   m2office-icon: slides
   m2office-id: jp.m2office.samples.research-slides
   m2office-examples: |
@@ -14,7 +14,7 @@ metadata:
     国内の生成 AI の導入事例を 6 ページで
 ---
 
-# スライドの作成（見本）
+# ロールの見本（スライドの作成）
 
 次の依頼のテーマを Web で調べ、出典つきのスライドにまとめる。
 

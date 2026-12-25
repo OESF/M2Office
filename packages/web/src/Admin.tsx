@@ -61,7 +61,7 @@ const TABS: {
     ],
   },
   {
-    id: 'connectors', label: '接続', icon: 'connectors', description: 'Gemini・Google Workspace・WordPress・LINE・窓口のメール・コネクタ（MCP）・外部のアプリ', group: '設定',
+    id: 'connectors', label: '接続', icon: 'connectors', description: 'Gemini・Google Workspace・WordPress・LINE・窓口のメール・外部のサービス（MCP）・外部のアプリ', group: '設定',
     pages: [
       { id: 'gemini', label: 'Gemini' },
       // Google の小分けは並べて、頭に「Google」を付ける（仕様書 第6.6.2節「画面の構成」）
@@ -74,7 +74,7 @@ const TABS: {
       { id: 'wordpress', label: '更新サイト' },
       { id: 'line', label: 'LINE 公式アカウント' },
       { id: 'mailbox', label: '窓口のメール' },
-      { id: 'mcp', label: 'コネクタ（MCP）' },
+      { id: 'mcp', label: '外部のサービス（MCP）' },
       { id: 'apps', label: '外部のアプリ' },
       // M2Office がデータを渡す先（委託先。仕様書 第16.11.3節 G-3）
       { id: 'recipients', label: 'データの渡し先' },

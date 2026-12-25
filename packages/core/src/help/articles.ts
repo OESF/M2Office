@@ -336,6 +336,13 @@ const STOP_WORDS = new Set([
   '方法', '使い方', 'やり方', '使い', '教え', '知り', '聞き', '場合', 'm2office',
 ]);
 
+/**
+ * 画面で使わない呼び名と、M2Office での呼び名（仕様書 第6.6.3節）。
+ *
+ * @remarks ほかのアプリや前の版の言葉で尋ねても、いまの言葉で書いた記事に届くようにする
+ */
+const OTHER_NAMES: Record<string, string> = { 'コネクタ': '接続' };
+
 /** 漢字 1 文字に送り仮名が続く語（「見られ」「止め」「取れ」）。助詞で始まる送り仮名は除く。 */
 const KANJI_STEM = /(?<![\p{Script=Han}])\p{Script=Han}(?![はがをにでとのへやもか])[\p{Script=Hiragana}]{1,2}/gu;
 
@@ -354,7 +361,8 @@ export function helpConcepts(query: string): SearchConcept[] {
   const stems = [...q.matchAll(KANJI_STEM)].map((m) => m[0]);
   const raw = [...new Set([...extractTerms(query), ...stems])].filter((t) => !STOP_WORDS.has(t));
   const longs = raw.filter((t) => !raw.some((u) => u !== t && u.includes(t)));
-  return longs.map((t) => ({ term: t, alternatives: [t, ...raw.filter((u) => u !== t && t.includes(u))] }));
+  const ours = (t: string) => Object.entries(OTHER_NAMES).filter(([k]) => t.includes(k)).map(([, v]) => v);
+  return longs.map((t) => ({ term: t, alternatives: [...new Set([t, ...raw.filter((u) => u !== t && t.includes(u)), ...ours(t)])] }));
 }
 
 /** 問い合わせ文を検索語に分ける（`helpConcepts` の言葉を平らにしたもの）。 */

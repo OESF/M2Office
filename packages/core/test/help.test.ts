@@ -318,3 +318,8 @@ test('置き換えて使わなくなった業務の記事は、一覧にも検�
   for (const id of RETIRED_AGENT_IDS) assert.equal(catalog.get(`agent-${id}`, ctx), null, id);
   assert.ok(catalog.get('agent-mail-reply-send', ctx));
 });
+
+test('検索: 画面で使わない「コネクタ」で尋ねても、接続の設定の記事が先に出る（第6.6.3節）', () => {
+  const hits = officialCatalog().search('コネクタ', ctx(['admin']));
+  assert.equal(hits[0]?.article.id, 'admin-connectors');
+});

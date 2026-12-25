@@ -9,7 +9,7 @@
 | いちばん小さいクルー | あいさつ |
 | 道具を組み合わせた実務の業務 | 週報の下書き |
 | 長い文書を、資料を見ながら確かめる | 契約書チェック |
-| 本体の業務と同じ動きを、ロールで書く | スライドの作成（見本） |
+| 本体の業務と同じ動きを、ロールで書く | ロールの見本（スライドの作成） |
 | 外のサービス（MCP サーバ）につなぐ | リポジトリ調査（DeepWiki） |
 | 表で記録を持ち、知らせる（第9章） | 台帳のひな形（7 つ） |
 | メールの窓口で社外の人を受ける | 問い合わせの窓口係 |
@@ -28,7 +28,7 @@
 |---|---|---|---|
 | あいさつ | [extensions/hello-world](../../extensions/hello-world/) | いちばん小さいクルー（第3章） | `ROLE.md` の前書き（`name`・`description`・`allowed-tools: ""`・`metadata`）と、`HELP.md`・`evals/hello.json` の最小の形 |
 | リポジトリ調査（DeepWiki） | [extensions/deepwiki-research](../../extensions/deepwiki-research/) | コネクタを同梱するクルー（第10章） | `connectors/deepwiki.json` の宣言と、`allowed-tools` の `deepwiki.<道具>` の書き方。接続先に送られるものの説明 |
-| スライドの作成（見本） | [extensions/research-slides](../../extensions/research-slides/) | 本体の業務と同じ動きをロールで書く（第6.5節） | 調べもの（`web.research`）からスライドの下書きまでの道具のつなぎ方 |
+| ロールの見本（スライドの作成） | [extensions/research-slides](../../extensions/research-slides/) | 本体の業務と同じ動きをロールで書く（第6.5節） | 調べもの（`web.research`）からスライドの下書きまでの道具のつなぎ方 |
 | 契約書チェック | [extensions/contract-review](../../extensions/contract-review/) | 長い文書を、補助の資料を見ながら確かめる | `reference/` に契約の種類ごとの観点を分け、本文から参照する。`effort` で強い推論を使い、`metadata.m2office-private` で秘書の記憶に入れない |
 
 ## 14.3 台帳のひな形（`extensions/templates/`）

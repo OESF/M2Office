@@ -437,7 +437,7 @@ export class ExtensionHub {
   async checkConnector(c: ConnectorDeclaration, headers?: Record<string, string>): Promise<
     { ok: true; tools: { name: string; provided: boolean }[] } | { ok: false; error: string }
   > {
-    if (!this.deps.mcp) return { ok: false, error: 'コネクタへの接続口が用意されていません' };
+    if (!this.deps.mcp) return { ok: false, error: '外部のサービスへの接続口が用意されていません' };
     const res = await this.deps.mcp.listTools(c.url, headers);
     if (!res.ok) return res;
     return { ok: true, tools: c.tools.map((t) => ({ name: t.name, provided: res.tools.some((x) => x.name === t.name) })) };
@@ -449,7 +449,7 @@ export class ExtensionHub {
    * @returns ツールの一覧（名前・説明・読むだけの目印）。接続できなければ理由
    */
   async listMcpTools(url: string, headers?: Record<string, string>): ReturnType<McpClient['listTools']> {
-    if (!this.deps.mcp) return { ok: false, error: 'コネクタへの接続口が用意されていません' };
+    if (!this.deps.mcp) return { ok: false, error: '外部のサービスへの接続口が用意されていません' };
     return this.deps.mcp.listTools(url, headers);
   }
 
@@ -459,7 +459,7 @@ export class ExtensionHub {
    * @remarks 危険度: read（呼ぶ側が読む道具だけを渡す）
    */
   async callMcpTool(url: string, name: string, args: Record<string, unknown>, headers?: Record<string, string>): ReturnType<McpClient['callTool']> {
-    if (!this.deps.mcp) return { ok: false, error: 'コネクタへの接続口が用意されていません' };
+    if (!this.deps.mcp) return { ok: false, error: '外部のサービスへの接続口が用意されていません' };
     return this.deps.mcp.callTool(url, name, args, headers);
   }
 
@@ -550,6 +550,22 @@ export function bundledConnection(tenantId: string, c: ConnectorDeclaration, ext
     tenantId, id: c.id, name: c.name, description: c.description ?? '', transport: c.transport, url: c.url, auth: c.auth,
     tools: c.tools.map((t) => ({ ...t })), origin: `extension:${extensionId}`, createdBy: by, createdAt: now, updatedAt: now,
   };
+}
+
+/**
+ * 接続の登録の由来を、管理者に見せる言葉にする（第6.6.3.0節）。
+ *
+ * クルーに同梱の接続は、ID ではなくクルーの名前（会社の呼び名があれば呼び名）で出す。
+ *
+ * @param origin 登録の由来（`manual`、または `extension:<拡張機能の ID>`）
+ * @param entries 会社から見た拡張機能。もう無いクルーは名前が分からないので ID を出す
+ */
+export function connectionOriginText(origin: string, entries: Pick<ExtensionEntry, 'pkg' | 'origin'>[]): string {
+  if (!origin.startsWith('extension:')) return '管理者が登録';
+  const id = origin.slice('extension:'.length);
+  const from = entries.find((e) => e.pkg.manifest.id === id);
+  if (!from) return `クルーに同梱（${id}）`;
+  return `${from.origin === 'builtin' ? '拡張機能' : 'クルー'}「${from.pkg.manifest.name}」に同梱`;
 }
 
 /**

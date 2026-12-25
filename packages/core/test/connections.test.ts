@@ -9,7 +9,7 @@ import { DEFAULT_TENANT_SETTINGS } from '@m2office/shared';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  BUILTIN_TOOLS, ExtensionHub, OFFICIAL_AGENTS, ToolRegistry, consentSnapshot, isConnectionToolName, loadExtensionFiles,
+  BUILTIN_TOOLS, ExtensionHub, OFFICIAL_AGENTS, ToolRegistry, connectionOriginText, consentSnapshot, isConnectionToolName, loadExtensionFiles,
   type InstalledExtension, type Repository, type TenantConnection,
 } from '../src/index.js';
 
@@ -91,4 +91,15 @@ test('秘書の調べものは、会社の接続の読むだけのツールを�
   assert.ok(!lookup.tools.includes('freee.create_invoice'));
   assert.ok(view.resolve('secretary-lookup', 1)!.tools.includes('freee.list_deals'), '実行のときの定義にも入る');
   assert.ok(!OFFICIAL_AGENTS.find((a) => a.id === 'secretary-lookup')!.tools.includes('freee.list_deals'), '公式の定義そのものは変えない');
+});
+
+test('接続の登録の由来は、クルーの名前で出す。もう無いクルーは ID を出す（第6.6.3.0節）', () => {
+  const entries = [
+    { origin: 'private', pkg: { manifest: { id: 'jp.example.parts', name: '部品の在庫' } } },
+    { origin: 'builtin', pkg: { manifest: { id: 'jp.example.inside', name: '見本の拡張' } } },
+  ] as never;
+  assert.equal(connectionOriginText('manual', entries), '管理者が登録');
+  assert.equal(connectionOriginText('extension:jp.example.parts', entries), 'クルー「部品の在庫」に同梱');
+  assert.equal(connectionOriginText('extension:jp.example.inside', entries), '拡張機能「見本の拡張」に同梱');
+  assert.equal(connectionOriginText('extension:jp.example.gone', entries), 'クルーに同梱（jp.example.gone）');
 });

@@ -325,6 +325,11 @@ body.resizing { cursor: col-resize; user-select: none; }
 .fold-head:hover { background: var(--accent-soft); }
 /* 右端に寄せるもの（日時など） */
 .fold-head .tail { margin-left: auto; text-align: right; }
+/* 接続の行は出どころの文が長い。狭い画面では次の行に送り、名前とツールの数を縦に割らない */
+@media (max-width: 680px) {
+  .conn-row .fold-head { flex-wrap: wrap; }
+  .conn-row .fold-head .tail { flex-basis: 100%; margin-left: 0; text-align: left; overflow-wrap: anywhere; }
+}
 .fold-body { padding: 0 calc(16px * var(--space-scale)) calc(12px * var(--space-scale)); border-top: 1px solid var(--line); }
 /* 開いた中の囲みは、枠を重ねない */
 .fold-body .card { border: none; padding: calc(12px * var(--space-scale)) 0 0; margin-bottom: 0; background: none; }

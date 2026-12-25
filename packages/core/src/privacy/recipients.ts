@@ -101,7 +101,7 @@ export function buildDataRecipients(f: DataRecipientFacts): DataRecipient[] {
     },
     ...(f.canvaAvailable ? [{ id: 'canva', name: 'Canva', purpose: '販促物を Canva で仕上げる（本人がつないだとき）', data: '販促物のデザインと画像', location: '国外を含む（Canva の設備）', contract: 'operator' as const, active: f.extensions.printDesigns }] : []),
     ...f.connectors.map((c) => ({
-      id: `connector:${c.id}`, name: `${c.name}（コネクタ。${host(c.url)}）`, purpose: '会社が登録したコネクタの道具を業務が呼ぶ', data: '業務が道具に渡す入力（会社の AI の方針で社外に出さないものは除く）',
+      id: `connector:${c.id}`, name: `${c.name}（会社の接続。${host(c.url)}）`, purpose: '会社が登録した接続の道具を業務が呼ぶ', data: '業務が道具に渡す入力（会社の AI の方針で社外に出さないものは除く）',
       location: '接続先の事業者による', contract: 'company' as const, active: true,
     })),
   ];

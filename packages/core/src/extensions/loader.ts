@@ -386,7 +386,7 @@ function loadPackageFiles(
   ]);
   const unknown = manifest.permissions.tools.filter((t) => !local.get(t));
   if (unknown.length > 0) {
-    problems.push(`manifest.json: permissions.tools に、内蔵のツールにもこのクルーのコネクタにも無いツールがあります: ${unknown.join(', ')}`);
+    problems.push(`manifest.json: permissions.tools に、内蔵のツールにもこのクルーの接続の宣言にも無いツールがあります: ${unknown.join(', ')}`);
   }
 
   // 評価のケース（見本の応答を含む）を、業務エージェントごとに集める
@@ -403,7 +403,7 @@ function loadPackageFiles(
   const takenAgents = new Set(options.takenAgents ?? []);
   const agentFiles = under('agents', '.json');
   if (agentFiles.length === 0 && connectors.length === 0 && declarations.tables.length === 0) {
-    problems.push('業務エージェント（agents/*.json）・コネクタ（connectors/*.json）・表（tables/*.json）のどれかが 1 つ以上必要です');
+    problems.push('業務エージェント（agents/*.json）・接続の宣言（connectors/*.json）・表（tables/*.json）のどれかが 1 つ以上必要です');
   }
   for (const f of agentFiles) {
     const raw = json<AgentDefinition>(f);
