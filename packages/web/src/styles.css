@@ -139,6 +139,15 @@
 /* 大きさと行間を指定していない文字（ブラウザの既定の 16px、行間はこの書体の既定の 1.5）にも倍率を掛ける */
 body { margin: 0; background: var(--bg); font-size: calc(16px * var(--font-scale)); line-height: calc(1.5 * var(--line-scale)); }
 button { font: inherit; cursor: pointer; }
+/*
+  入力欄の土台（仕様書 第6.8節 原則 u15）。画面ごとの指定が無い欄が、ブラウザーの既定（等幅の小さい字・黒い枠）で出ないようにする。
+  :where() は強さが 0 なので、画面ごとの指定がいつも勝つ。使えない欄の字の色は、ブラウザーの薄い色のままにする
+*/
+:where(textarea, select, input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])) {
+  font: inherit; padding: calc(6px * var(--space-scale)) calc(8px * var(--space-scale));
+  border: 1px solid var(--line); border-radius: 4px; background-color: var(--input-bg);
+}
+:where(textarea, select, input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])):where(:enabled) { color: var(--ink); }
 
 /* 画面の土台は 1 画面ぶんで止め、ページ全体は動かさない（送るのは各ペインの中だけ）。
    基準の親を持たない絶対配置の要素（読み上げ用の .sr-only など）が長い一覧の下に置かれると、
@@ -3146,8 +3155,12 @@ fieldset.law-eyes legend { padding: 0 0 4px; }
 .slide-deck-actions .row-actions, .slide-deck-row .row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: calc(8px * var(--space-scale)); }
 .slide-deck-actions a.btn, .slide-deck-row a.btn { text-decoration: none; }
 .slide-deck-revise { display: flex; flex-direction: column; gap: calc(6px * var(--space-scale)); max-width: 640px; }
+.slide-deck-revise textarea { width: 100%; padding: calc(8px * var(--space-scale)) calc(10px * var(--space-scale)); resize: vertical; }
 .slide-deck-revise .btn { align-self: flex-start; }
 .slide-deck-sharing { display: inline-flex; align-items: center; gap: calc(6px * var(--space-scale)); }
+.slide-deck-actions .slide-deck-sharing select { padding: calc(8px * var(--space-scale)) calc(10px * var(--space-scale)); }
+/* 一覧の行では、となりの小さいボタンと字の大きさをそろえる */
+.slide-deck-row .slide-deck-sharing select { font-size: calc(12px * var(--font-scale)); padding: calc(3px * var(--space-scale)) calc(6px * var(--space-scale)); }
 .slide-decks { margin-top: calc(24px * var(--space-scale)); }
 .slide-deck-list { list-style: none; padding: 0; }
 .slide-deck-row { display: flex; flex-direction: column; gap: calc(6px * var(--space-scale)); padding: calc(10px * var(--space-scale)) calc(14px * var(--space-scale)); border-bottom: 1px solid var(--line); }
@@ -4136,6 +4149,8 @@ fieldset.law-eyes legend { padding: 0 0 4px; }
 .projects-log, .projects-members { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: calc(6px * var(--space-scale)); }
 /* メンバーと協力者の行の印（「名刺」「人事の台帳」）は、行が詰まっても 1 字ずつ折り返さない */
 .projects-members .badge { white-space: nowrap; }
+/* 協力者の行の窓口の選択。となりの小さいボタンと字の大きさをそろえる */
+.projects-members select { font-size: calc(12px * var(--font-scale)); padding: calc(3px * var(--space-scale)) calc(6px * var(--space-scale)); }
 .projects-log li { overflow-wrap: anywhere; white-space: pre-line; }
 .projects-refs { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 .projects-refs input { min-width: 14em; }
