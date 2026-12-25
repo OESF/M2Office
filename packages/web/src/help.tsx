@@ -10,12 +10,12 @@
 import {
   createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode,
 } from 'react';
-import { briefLineLabel } from '@m2office/shared';
+import { answerTagsToMarkdown, briefLineLabel } from '@m2office/shared';
 import { isAppPath, parseInline, parseMarkdown, type MdList } from './markdown.js';
 import { api, describeError, type AgentHelpView, type HelpArticleMeta, type HelpScope } from './api.js';
-import { AGENT_GROUP_LABELS } from '@m2office/shared';
 import { Icon } from './nav.js';
 import { allBranches, defaultOpenKeys, loadHelpState, openTo, saveHelpState } from './help-state.js';
+import { buildTree, shortTitle, type TreeNode } from './help-tree.js';
 
 /** ヘルプセンターで記事を開く合図の名前。 */
 const OPEN_EVENT = 'm2o:open-help';
@@ -125,69 +125,6 @@ function BackLink({ back }: { back?: { label: string; go: () => void } }) {
       {back.label}へ戻る
     </button>
   );
-}
-
-/** 木の 1 つの枝（区分・業務）。`items` は葉（記事）、`nodes` は下の枝。 */
-interface TreeNode { key: string; label: string; items: HelpArticleMeta[]; nodes?: TreeNode[]; closed?: boolean; itemsFirst?: boolean }
-
-/** 更新情報の版（`updates-v0-11-0` → [0, 11, 0]）。新しい順に並べるため。 */
-const versionOf = (id: string) => (/v(\d+)-(\d+)-(\d+)/.exec(id) ?? []).slice(1).map(Number);
-const newestFirst = (a: HelpArticleMeta, b: HelpArticleMeta) => {
-  const x = versionOf(a.id); const y = versionOf(b.id);
-  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (y[i] ?? 0) - (x[i] ?? 0);
-  return a.id.localeCompare(b.id);
-};
-/** 記事の `order` の順（無いものは後ろ）。 */
-const byOrder = (a: HelpArticleMeta, b: HelpArticleMeta) => (a.order ?? 99) - (b.order ?? 99);
-/** 管理者ページの木では「（管理者）」を省く（管理者向けの記事だけを出すため）。 */
-const shortTitle = (t: string) => t.replace(/（管理者）$/, '');
-/** 管理者向けの記事の小分けの順。無い小分けは後ろへ。 */
-const ADMIN_GROUPS = ['はじめに', '設定', '記録', '開発者'];
-
-/**
- * ヘルプの木を組み立てる（仕様書 第6.10.7節）。
- *
- * ワークスペース: はじめに・業務・よくある質問・更新情報。「業務」の下は、ダッシュボードの業務のまとまりと同じ形にする:
- * 公式の業務は分野（メール・予定など）の区分、内蔵の拡張はその区分（要点の記事・付属の業務・マニュアルの章）、
- * ほかの拡張機能は拡張機能の名前の区分。まとまりを持たない業務だけ「業務」の直下に置く。
- * 管理者ページ: 管理者向けの記事を小分け（はじめに・設定・記録・開発者）ごとに・管理者向けの更新情報。
- * 用語と問い合わせは木に入れず、木の下の小さな入口にする。
- */
-function buildTree(items: HelpArticleMeta[], manuals: { id: string; title: string }[], scope: HelpScope): TreeNode[] {
-  const updates: TreeNode = { key: 'updates', label: '更新情報', items: items.filter((i) => i.category === 'updates').sort(newestFirst), closed: true };
-  if (scope === 'admin') {
-    const admin = items.filter((i) => i.category === 'admin');
-    const groups = [...new Set(admin.map((i) => i.group ?? 'そのほか'))]
-      .sort((a, b) => (ADMIN_GROUPS.indexOf(a) + 1 || 99) - (ADMIN_GROUPS.indexOf(b) + 1 || 99));
-    return [...groups.map((g) => ({ key: `admin:${g}`, label: g, items: admin.filter((i) => (i.group ?? 'そのほか') === g).sort(byOrder) })), updates];
-  }
-  const agents = items.filter((i) => i.category === 'agents');
-  // 公式の業務の分野の区分（メール・予定など）。分野の決まった順（ダッシュボードと同じ）、そのほかの拡張機能は後ろ
-  const fieldOrder = Object.values(AGENT_GROUP_LABELS);
-  const rank = (g: string) => (fieldOrder.indexOf(g) + 1) || 99;
-  const groupNames = [...new Set(agents.filter((i) => !i.business && i.group).map((i) => i.group!))].sort((x, y) => rank(x) - rank(y));
-  const groups: TreeNode[] = groupNames.map((g) => ({
-    key: `group:${g}`, label: g, items: agents.filter((i) => !i.business && i.group === g), closed: true,
-  }));
-  // 内蔵の拡張の区分: 要点の記事、付属の業務、マニュアルの章の順
-  const businessIds = [...new Set(items.filter((i) => i.business).map((i) => i.business!))];
-  const businesses: TreeNode[] = businessIds.map((id) => {
-    const own = items.filter((i) => i.business === id);
-    const guide = own.filter((i) => i.category !== 'manual' && i.category !== 'agents').sort(byOrder);
-    const chapters = own.filter((i) => i.category === 'manual').sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-    const manual = manuals.find((m) => m.id === id);
-    return {
-      key: `business:${id}`, label: manual?.title ?? guide[0]?.title ?? id,
-      items: [...guide, ...own.filter((i) => i.category === 'agents')], closed: true, itemsFirst: true,
-      nodes: chapters.length ? [{ key: `manual:${id}`, label: 'マニュアル', items: chapters, closed: true }] : [],
-    };
-  });
-  return [
-    { key: 'start', label: 'はじめに', items: items.filter((i) => i.category === 'start' && !i.business).sort(byOrder) },
-    { key: 'business', label: '業務', items: agents.filter((i) => !i.business && !i.group), nodes: [...groups, ...businesses] },
-    { key: 'faq', label: 'よくある質問', items: items.filter((i) => i.category === 'faq') },
-    updates,
-  ].filter((n) => n.items.length > 0 || (n.nodes?.length ?? 0) > 0);
 }
 
 /**
@@ -377,6 +314,9 @@ function ApiSpecFrame({ name }: { name: string }) {
   );
 }
 
+/** 公式の記事の図の URL（仕様書 第6.10.9.1節）。 */
+const helpImageUrl = (name: string) => `/v1/help/images/${encodeURIComponent(name)}`;
+
 function ArticleView({ id, items, onOpen, onBack }: {
   id: string; items: HelpArticleMeta[]; onOpen: (id: string) => void; onBack: () => void;
 }) {
@@ -399,7 +339,7 @@ function ArticleView({ id, items, onOpen, onBack }: {
       {article && (
         <article className="card article">
           <h1>{article.title}</h1>
-          <Markdown text={article.body} />
+          <MdImageContext.Provider value={helpImageUrl}><Markdown text={article.body} /></MdImageContext.Provider>
           {article.api && <ApiSpecFrame name={article.api} />}
           <CompanyNote key={`note:${article.id}`} articleId={article.id} note={article.companyNote?.text ?? null} canEdit={article.canEditNote} />
           {(prev || next) && (
@@ -432,16 +372,21 @@ function ArticleView({ id, items, onOpen, onBack }: {
  * 行ごとに読むため、見出しのすぐ次の行に箇条書きが続いても崩れない（`parseMarkdown`）。
  * HTML としては解釈せず、React の要素として組み立てる。記事に書かれたタグは文字のまま出る。
  */
-export function Markdown({ text, lineBreaks = false, labels = false }: {
+export function Markdown({ text, lineBreaks = false, labels = false, answer = false }: {
   text: string;
   /** 段落の中の改行を保つ（業務の答え・成果物・送る本文）。ヘルプの記事は保たない。 */
   lineBreaks?: boolean;
   /** 箇条書きの先頭の【…】を、色の付いたラベルにする（ブリーフ。仕様書 第9.5.5.1.5節）。 */
   labels?: boolean;
+  /**
+   * 推論が本人に向けて書いた答えか。混じった HTML のタグを、同じ意味の書式に読み替えてから読む（仕様書 第6.2.2.1節）。
+   * 承認の画面と、送る・公開する文には付けない（実際の文と食い違わないように、書かれたとおりに出す）。
+   */
+  answer?: boolean;
 }) {
   return (
     <>
-      {parseMarkdown(text, { lineBreaks }).map((b, i) => {
+      {parseMarkdown(answer ? answerTagsToMarkdown(text) : text, { lineBreaks }).map((b, i) => {
         switch (b.kind) {
           case 'h2': return <h2 key={i}>{inline(b.text)}</h2>;
           case 'h3': return <h3 key={i}>{inline(b.text)}</h3>;
@@ -521,15 +466,16 @@ function MdAppLink({ text, href }: { text: string; href: string }) {
 }
 
 /**
- * 本文の中の、同じ置き場の図（`images/名前.svg`）の URL を返す口。
- * 与えた画面（運営者のヘルプ。仕様書 第23.8.16節「図」）でだけ図を出し、ほかの画面では書いたままの行を文字で出す。
+ * 本文の中の、同じ置き場の図（`images/名前.png`・`.svg`）の URL を返す口。
+ * 与えた画面（ヘルプの記事。仕様書 第6.10.9.1節。運営者のヘルプ。第23.8.16節「図」）でだけ図を出し、ほかの画面では書いたままの行を文字で出す。
  */
 export const MdImageContext = createContext<((name: string) => string) | null>(null);
 
-/** 同じ置き場の図を、出す口があれば `<img>` で出す（SVG の中のスクリプトは動かない）。無ければ文字にする。 */
+/** 同じ置き場の図を、出す口があれば `<img>` で出す（SVG の中のスクリプトは動かない）。画面の見本（PNG）には枠を付け、押すと別のタブで大きく開く。出す口が無ければ文字にする。 */
 function MdDocImage({ alt, name, line }: { alt: string; name: string; line: string }) {
   const url = useContext(MdImageContext);
   if (!url) return <p>{line}</p>;
+  if (name.endsWith('.png')) return <a className="md-shot" href={url(name)} target="_blank" rel="noopener"><img className="md-img" src={url(name)} alt={alt} loading="lazy" /></a>;
   return <img className="md-img md-figure" src={url(name)} alt={alt} loading="lazy" />;
 }
 
@@ -603,12 +549,13 @@ export function AgentHelpTip({ agentId, onExample, extension }: {
       {help.body && <div className="md agent-help-body"><Markdown text={help.body.replace(/^#\s+.*\n+/, '')} lineBreaks /></div>}
       {/* 会社の補足（第6.10.7節）。管理者がヘルプセンターの業務の記事で書く */}
       {help.companyNote && <div className="company-note"><h4>当社の補足</h4><p className="small">{help.companyNote}</p></div>}
-      {help.does.length > 0 && (
+      {help.can.length > 0 && (
         <div>
-          <h4>この業務がすること</h4>
-          <ul>{help.does.map((d) => <li key={d}>{d}</li>)}</ul>
+          <h4>できること</h4>
+          <ul>{help.can.map((d) => <li key={d}>{d}</li>)}</ul>
         </div>
       )}
+      {help.services.length > 0 && <p className="small">つないだ外部のサービス（{help.services.join('・')}）も使います。</p>}
       {help.flow.length > 0 && (
         <div className="flow-mini">
           <span className="muted small">進み方</span>
@@ -643,11 +590,11 @@ export function AgentHelpTip({ agentId, onExample, extension }: {
         <>
           {help.notes.length > 0 && <ul className="notes">{help.notes.map((n) => <li key={n}>{n}</li>)}</ul>}
           {help.faq.map((f) => <details key={f.q}><summary>{f.q}</summary><p>{f.a}</p></details>)}
-          <button className="link-btn" onClick={() => { close(); openHelp(`agent-${help.agentId}`); }}>
-            ヘルプセンターで開く
-          </button>
         </>
       )}
+      <p><button className="link-btn" onClick={() => { close(); openHelp(help.guide ?? `agent-${help.agentId}`); }}>
+        {help.guide ? 'くわしい使い方を開く' : 'ヘルプセンターで開く'}
+      </button></p>
       {extension && <p className="muted small">{extension.name}・提供: {extension.publisher}</p>}
     </div>
       )}

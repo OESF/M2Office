@@ -8,7 +8,7 @@
 import type { AgentDefinition, AgentStep, ApprovalStep, Artifact, RunStep } from '@m2office/shared';
 import type { ToolRegistry } from '../tools/registry.js';
 import { stepLabel } from '../agents/index.js';
-import { hideInternalIds } from '@m2office/shared';
+import { answerTagsToMarkdown, hideInternalIds } from '@m2office/shared';
 import { describeCall, describeDone, type DescribeContext } from './describe-call.js';
 import { scanHtml } from '../site-updates/segments.js';
 
@@ -126,7 +126,7 @@ export function composeApprovalPresent(p: {
       continue;
     }
     // 推論の文には内部の ID が混じりうる。承認する人に見せる前に取り除く
-    material.push(`### ${label}`, '', demote(cut(hideInternalIds(text), TEXT_MAX)), '');
+    material.push(`### ${label}`, '', demote(cut(answerTagsToMarkdown(hideInternalIds(text)), TEXT_MAX)), '');
   }
   for (const a of shownArtifacts) {
     material.push(`### 成果物「${a.title}」`, '', demote(cut(a.body, ARTIFACT_MAX)), '');

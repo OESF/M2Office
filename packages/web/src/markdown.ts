@@ -28,7 +28,7 @@ export type MdBlock =
   /** M2Office の画像（承認の画面のカバー画像など）。`/v1/files/{ID}/view` だけを出し、外の画像は読まない。 */
   | { kind: 'image'; alt: string; src: string }
   /**
-   * 同じ置き場の図（`![説明](images/名前.svg)`）。出せるかは、表示する画面が決める（運営者のヘルプ。仕様書 第23.8.16節「図」）。
+   * 同じ置き場の図（`![説明](images/名前.png)`。PNG か SVG）。出せるかは、表示する画面が決める（ヘルプの記事。仕様書 第6.10.9.1節。運営者のヘルプ。第23.8.16節「図」）。
    * 出せない画面では、書いたままの行（`line`）を文字で出す。
    */
   | { kind: 'doc-image'; alt: string; name: string; line: string };
@@ -68,7 +68,7 @@ export function splitTableRow(line: string): string[] {
 /** 画像の行（`![代わりの文](/v1/files/{ID}/view)`）。 */
 const IMAGE_LINE = /^!\[([^\]]*)\]\((\/v1\/files\/[A-Za-z0-9_-]{1,128}\/view)\)$/;
 /** 同じ置き場の図の行（`![説明](images/名前.svg)`）。名前は小文字・数字・ハイフンだけ（置き場の外を指させない）。 */
-const DOC_IMAGE_LINE = /^!\[([^\]]*)\]\(images\/([a-z0-9][a-z0-9-]{0,63}\.svg)\)$/;
+const DOC_IMAGE_LINE = /^!\[([^\]]*)\]\(images\/([a-z0-9][a-z0-9-]{0,63}\.(?:png|svg))\)$/;
 
 /**
  * Markdown を、表示のまとまりに分ける。

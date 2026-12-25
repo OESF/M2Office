@@ -51,6 +51,9 @@ export async function splitAttendees(ctx: Pick<ToolContext, 'repo' | 'tenantId' 
   return { internal, external: emails.filter((e) => !internal.includes(e)) };
 }
 
+/** 候補のメールの件名。承認の画面に出すものと、送るものを同じにする。 */
+const mailSubject = (args: Record<string, unknown>): string => str(args['subject']) || `${str(args['title']) || '打ち合わせ'}の日程のご相談`;
+
 /** 渡された候補を整える（過去・長すぎるもの・形の違うものを落とす）。 */
 function candidatesOf(v: unknown, now: number): { start: string; end: string }[] {
   return (Array.isArray(v) ? v : []).map((x) => (x ?? {}) as Record<string, unknown>)
@@ -101,7 +104,7 @@ export const scheduleSendCandidates: Tool = {
     if (!cands.length) return { kind: 'problem', reason: 'これからの日時の候補がありません' };
     return {
       kind: 'ready', args: { ...args, attendees: emails, candidates: cands }, audience: 'external',
-      shown: `宛先: ${external.join('、')}\n候補: ${cands.map((c, i) => `${i + 1}. ${slotText(c)}`).join(' / ')}`,
+      shown: [`宛先: ${external.join('、')}`, `件名: ${mailSubject(args)}`, `候補: ${cands.map((c, i) => `${i + 1}. ${slotText(c)}`).join(' / ')}`, '', str(args['body'])].join('\n'),
       notes: ['送ったあと、候補の時間をあなたのカレンダーに「仮押さえ」として入れ、相手の返事を 7 日待ちます'],
     };
   },
@@ -114,7 +117,7 @@ export const scheduleSendCandidates: Tool = {
     if (!cands.length) return { source, available: false, sent: false, reason: 'これからの日時の候補がありません' };
     const title = str(args['title']) || '打ち合わせ';
     const p = { tenantId: ctx.tenantId, userId: ctx.userId };
-    const sent = await ctx.connector.mail.send(p, { to: external, cc: [], subject: str(args['subject']) || `${title}の日程のご相談`, body: str(args['body']), replyTo: null });
+    const sent = await ctx.connector.mail.send(p, { to: external, cc: [], subject: mailSubject(args), body: str(args['body']), replyTo: null });
     // 仮押さえ（参加者を入れないので誰にも届かない）。入れられなくても候補は送れているので、Google の問いでは止めない
     const candidates: ScheduleCandidate[] = [];
     for (const c of cands) {
@@ -194,7 +197,7 @@ export const scheduleInvite: Tool = {
     const r = await ctx.repo.getScheduleRequest(ctx.tenantId, str(args['requestId']));
     if (!r || r.requestedBy !== ctx.userId || r.status !== 'chosen' || r.chosenIndex === null) return { kind: 'problem', reason: '招待できる日程調整がありません' };
     const c = r.candidates[r.chosenIndex]!;
-    return { kind: 'ready', args, audience: 'external', shown: `${r.title} ${slotText(c)}\n招く人: ${[...r.internalAttendees, ...r.externalAttendees].join('、')}` };
+    return { kind: 'ready', args, audience: 'external', shown: `予定: ${r.title}\n日時: ${slotText(c)}\n招く人: ${[...r.internalAttendees, ...r.externalAttendees].join('、')}` };
   },
   async invoke(args, ctx) {
     const source = ctx.connector.sourceFor(ctx.tenantId);

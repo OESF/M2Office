@@ -11,7 +11,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import type {
   AutomationPolicy, CompanyInfo, Role, SlideTemplate, TenantSettings, User, WritingStyle,
 } from '@m2office/shared';
-import { COMPANY_SLIDE_DESIGN_ID, SLIDE_DESIGNS, TAX_CATEGORY_LABELS, type SlideDesign, type TaxRateEntry } from '@m2office/shared';
+import { COMPANY_SLIDE_DESIGN_ID, ROLE_LABELS, SLIDE_DESIGNS, TAX_CATEGORY_LABELS, type SlideDesign, type TaxRateEntry } from '@m2office/shared';
 import { api, describeError, type ConsolidationView, type KnowledgeItemView, type KnowledgeSectionView, type KnowledgeVersionView, type SettingsCatalogItem } from './api.js';
 import { PageTitle, type PageHelp } from './help.js';
 import { EffectSettingsPage } from './EffectSettings.js';
@@ -720,10 +720,6 @@ const USER_HELP: Record<string, PageHelp> = {
   invite: { article: 'admin-users', text: 'メールアドレスと権限を指定して招待します。ログインは各自の Google アカウントで行います。' },
   groups: { article: 'admin-groups', text: '業務を使える人と、権限区画を割り当てる人のまとまりです。Google Chat のスペースとは別のものです。' },
   compartments: { article: 'admin-groups', text: '給与や評価のような機微なデータを隔てる区画です。区画ごとに、入れるグループと人を割り当てます。' },
-};
-
-const ROLE_LABELS: Record<Role, string> = {
-  admin: '管理者', approver: '承認者', member: '一般', external: '外部協力者', developer: '開発者',
 };
 
 /** ユーザーと権限（第6.6.4節）。 */

@@ -12,6 +12,8 @@
 import type { AgentDefinition, AutomationPolicy } from '@m2office/shared';
 import type { ToolRegistry } from '../tools/registry.js';
 import { agentHelpMarkdown, buildAgentHelp, type AgentHelpView } from './agent-help.js';
+import { RETIRED_AGENT_IDS } from '../agents/index.js';
+import { withoutHelpImages } from './images.js';
 import { extractTerms, matchConcepts, normalizeForSearch, type SearchConcept } from '../knowledge/search.js';
 
 /** 記事の読み手。`all` は全員、`approver` は承認者と管理者、`admin` は管理者だけ。 */
@@ -34,7 +36,7 @@ export interface HelpArticle {
   /** 業務の区分（マニュアルの名前。例: `inventory`）。ヘルプの木で、同じ業務の下にまとめる（第6.10.7.3節）。 */
   business?: string;
   /**
-   * 木の中の小分け。管理者向けの記事は「はじめに」「設定」「記録」など。
+   * 木の中の小分け。管理者向けの記事は「はじめに」「設定」「記録」など。1 つの業務の使い方の記事は、その業務の分野（「メール」「ブリーフ」など）。
    * 業務の記事は、業務のまとまりの名前（分野の「メール」など・拡張機能の名前。第6.10.7節）。
    */
   group?: string;
@@ -150,6 +152,7 @@ export interface HelpHit {
  * @remarks
  * 業務の記事は、その会社で有効な業務だけを出す（仕様書 第6.10.7節）。
  * 役割で見られない記事は、一覧にも検索にも出さない（第6.10.6節）。
+ * 置き換えて使わなくなった業務（`RETIRED_AGENT_IDS`）の記事は出さない。
  */
 export class HelpCatalog {
   constructor(
@@ -162,13 +165,21 @@ export class HelpCatalog {
    * 見られる記事の一覧。
    *
    * @param scope 出す所（省略時はすべて。秘書の答えの材料など）
+   * @remarks 本文から図の行を除いて返す（検索・秘書の答え・補足の案の材料になるため。第6.10.9.1節）。図を出すのは、1 件を開く `get` だけ
    */
   list(ctx: HelpContext, scope?: HelpScope): HelpArticle[] {
+    return this.visible(ctx, scope).map((a) => ({ ...a, body: withoutHelpImages(a.body) }));
+  }
+
+  /** 見られる記事（本文は図の行を含む）。 */
+  private visible(ctx: HelpContext, scope?: HelpScope): HelpArticle[] {
     const allowed = new Set(audiencesFor(ctx.roles));
     const agentArticles = (ctx.agents ?? this.agents)
-      .filter((a) => !ctx.disabledAgents.includes(a.id))
+      .filter((a) => !ctx.disabledAgents.includes(a.id) && !RETIRED_AGENT_IDS.has(a.id))
       .map((a): HelpArticle => ({
-        id: `agent-${a.id}`, title: a.name, audience: 'all', category: 'agents', related: ['start-agents'],
+        id: `agent-${a.id}`, title: a.name, audience: 'all', category: 'agents',
+        // くわしい使い方の記事（`related` にこの業務を挙げたもの）を先に案内する
+        related: [...this.guidesOf(a.id), 'start-agents'],
         body: agentHelpMarkdown(this.agentHelp(a, ctx)), source: 'agent', ...this.placeOf(a.id, ctx),
       }));
     // 業務のマニュアルの章と要点の記事は、その業務を使える人だけに出す（第6.10.7節・第6.10.7.3節）。
@@ -199,14 +210,27 @@ export class HelpCatalog {
     return { group: g.name };
   }
 
+  /** その業務を `related` に挙げた、使い方の記事。 */
+  private guidesOf(agentId: string): string[] {
+    return this.official.filter((o) => o.category === 'start' && o.related.includes(`agent-${agentId}`)).map((o) => o.id);
+  }
+
+  /**
+   * 業務の「？」から開く、くわしい使い方の記事。無い（または見られない）ときは `null` で、業務の記事を開く。
+   */
+  guideOf(agentId: string, ctx: HelpContext): string | null {
+    const seen = new Set(this.visible(ctx).map((a) => a.id));
+    return this.guidesOf(agentId).find((id) => seen.has(id)) ?? null;
+  }
+
   /** 業務の説明を組み立てる（仕様書 第6.10.5節）。 */
   agentHelp(def: AgentDefinition, ctx: HelpContext): AgentHelpView {
     return buildAgentHelp(def, ctx.registry ?? this.registry);
   }
 
-  /** 記事を 1 件返す。見られない記事は `null`（存在を示さない）。 */
+  /** 記事を 1 件返す（本文は図の行を含む。画面で開くため）。見られない記事は `null`（存在を示さない）。 */
   get(id: string, ctx: HelpContext): HelpArticle | null {
-    return this.list(ctx).find((a) => a.id === id) ?? null;
+    return this.visible(ctx).find((a) => a.id === id) ?? null;
   }
 
   /**
@@ -224,6 +248,9 @@ export class HelpCatalog {
     const concepts = helpConcepts(query);
     if (concepts.length === 0) return [];
     const terms = concepts.flatMap((c) => c.alternatives);
+    // 言葉の多い記事どうしは点が頭打ちで並ぶ。そのときは、題名をそのまま言われた記事を先にする（「秘書の使い方を教えて」）
+    const asked = normalizeForSearch(query);
+    const named = (h: { article: HelpArticle }) => Number(asked.includes(normalizeForSearch(h.article.title)));
     const scored = this.list(ctx, scope)
       .map((article) => {
         const m = matchConcepts(concepts, { heading: article.title, path: [], body: article.body });
@@ -232,7 +259,7 @@ export class HelpCatalog {
         return { article, score: Math.round(score * 100) / 100 };
       })
       .filter((h) => h.score >= 1)
-      .sort((a, b) => b.score - a.score);
+      .sort((a, b) => b.score - a.score || named(b) - named(a));
     const top = scored[0]?.score ?? 0;
     return scored
       .filter((h) => h.score >= top * 0.3)

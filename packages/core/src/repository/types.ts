@@ -12,6 +12,17 @@ import type { ConnectorDeclaration } from '../extensions/connectors.js';
 import type { ToolGap } from '../tools/gaps.js';
 import type { ConnectionProfile } from '../connectors/profile.js';
 
+/** 質問に答える業務の実行 1 件（{@link Repository.listAskedRuns}）。 */
+export interface AskedRun {
+  runId: string;
+  jobId: string;
+  requestedBy: string;
+  /** 質問の文。無ければ空。 */
+  question: string;
+  status: string;
+  startedAt: string;
+}
+
 /**
  * 永続化層のインターフェース。
  *
@@ -43,10 +54,11 @@ export interface Repository {
    * @param opts.agentId 指定すれば、その業務の実行に絞る（社内ナレッジ Q&A のこれまでの質問。第9.5.4節）
    * @param opts.before 指定すれば、この時刻より前に始まったものだけ（続きを読む）
    * @param opts.offset 先頭から飛ばす件数（実行履歴の画面のページ。第6.8節 原則 u14）
+   * @param opts.kept 中身（依頼の入力と答え）を消していないものだけにする。中身を読む所で使う（第9.5.4節）
    */
   listRunsWithJobs(
     tenantId: string,
-    opts: { limit: number; requestedBy?: string; agentId?: string; before?: string; offset?: number },
+    opts: { limit: number; requestedBy?: string; agentId?: string; before?: string; offset?: number; kept?: boolean },
   ): Promise<{ run: Run; job: Job }[]>;
   /** 実行の数（依頼した人・業務で絞れる）。実行履歴の画面のページを数える（第6.8節 原則 u14）。 */
   countRuns(tenantId: string, opts: { requestedBy?: string; agentId?: string }): Promise<number>;
@@ -589,6 +601,8 @@ export interface Repository {
   deleteFile(tenantId: string, id: string): Promise<void>;
   /** その業務の実行のうち、`before` より前に始まり、中身をまだ消していないもの（採用支援の応募書類を消す。第9.6.6節）。 */
   listRunsToPurge(tenantId: string, agentId: string, before: string, limit: number): Promise<{ runId: string; jobId: string; input: Record<string, unknown> }[]>;
+  /** 質問に答える業務の実行のうち、中身をまだ消していないもの（`userId` で依頼した人に絞れる。古い質問と答えの整理。第9.5.4節）。 */
+  listAskedRuns(tenantId: string, agentId: string, userId?: string): Promise<AskedRun[]>;
   /**
    * 実行の中身を消す（ステップの入出力・承認の表示・通知の本文・成果物・依頼の入力）。扱ったファイルの ID を返す（中身は呼び出し側が置き場から消す）。
    * 実行の記録（いつ・誰が・何の業務を）は残す

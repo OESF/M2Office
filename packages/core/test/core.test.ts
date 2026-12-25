@@ -685,7 +685,7 @@ test('承認の画面に出す推論の文から、内部の ID を取り除く�
     async complete(req: LlmRequest) {
       system = String(req.messages[0]?.content ?? '');
       if (req.context?.stepId === 'draft' && ctx.repo.artifacts.length > 0) {
-        return { text: `作りました。成果物 ID: \`${ctx.repo.artifacts[0]!.id}\``, tokensUsed: 1 };
+        return { text: `作りました。成果物 ID: \`${ctx.repo.artifacts[0]!.id}\`\n<h3>要点</h3>`, tokensUsed: 1 };
       }
       return base.complete(req);
     },
@@ -695,6 +695,9 @@ test('承認の画面に出す推論の文から、内部の ID を取り除く�
   const present = ctx.repo.approvals.find((a) => a.id === first.approvalId)!.present;
   assert.ok(!present.includes(ctx.repo.artifacts[0]!.id), '成果物の ID を出さない');
   assert.match(present, /### 作成\n\n作りました。/);
+  // 推論がタグで書いた見出しも、見出しとして出す。推論への指示にも「タグを使わない」を入れる（第6.2.2.1節）
+  assert.match(present, /^#### 要点$/m);
+  assert.match(system, /HTML のタグで書式を付けない/);
   assert.match(system, /利用者に見せる文には、成果物・ファイル・文書・実行などの ID を書かない/);
 });
 
@@ -1128,6 +1131,22 @@ test('ツールの呼び出しを業務の言葉にする（知らないツー�
     '**メールを送ります**: 宛先 a@x.example／件名「件」\n> 本文');
   const unknown = describeCall({ name: 'x.do', args: { fileId: 'secret-id', title: '報告' } }, { helpText: () => '報告を作ります。社外へは出しません' });
   assert.equal(unknown, '**報告を作ります**: 報告');
+  assert.equal(describeCall({ name: 'x.send', args: { body: '切れる文' }, shown: '宛先: a@x.example\n\n本文', notes: ['返事を待ちます'] }, { helpText: () => '送ります。確認の後です' }),
+    '**送ります**\n宛先: a@x.example\n\n本文\n\n- 返事を待ちます', '承認の前に確かめた中身は、知らないツールでも必ず出す');
+});
+
+test('社外への送信とお金の確定は、承認の前に確かめた中身（宛先・金額・本文）を承認の画面に出す（第9.3.3節）', () => {
+  // 宛先と本文を引数から出すもの（確かめた中身を作らない）
+  const fromArgs = new Set(['gmail.send', 'calendar.create', 'calendar.update', 'calendar.cancel', 'drive.share']);
+  const checked = BUILTIN_TOOLS.filter((t) => t.prepare && ['external-send', 'financial'].includes(t.risk) && !fromArgs.has(t.name));
+  assert.ok(checked.length >= 10, `確かめるツールが少なすぎます: ${checked.map((t) => t.name).join('、')}`);
+  for (const t of checked) {
+    assert.ok(describeCall({ name: t.name, args: {}, shown: '確かめた中身' }, { helpText: () => t.helpText }).includes('確かめた中身'), `${t.name} の確かめた中身が、承認の画面に出ません`);
+  }
+});
+
+test('承認の権限が無いときの知らせは、権限を日本語の名前で出す', () => {
+  assert.match(new ApprovalForbiddenError('a1', { approverRole: ['admin', 'approver'], approverUserId: null }).message, /必要な権限: 管理者・承認者/);
 });
 
 test('ほかの実行の成果物と、Google から読んだ記録で作った議事録の扱い', async () => {

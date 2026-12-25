@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import {
-  BUILTIN_EXTENSIONS, OFFICIAL_AGENTS, ToolRegistry, BUILTIN_TOOLS, HelpCatalog, buildAgentHelp, helpConcepts, parseArticle, parseManual,
+  BUILTIN_EXTENSIONS, OFFICIAL_AGENTS, RETIRED_AGENT_IDS, ToolRegistry, BUILTIN_TOOLS, HelpCatalog, agentHelpMarkdown, buildAgentHelp, connectorTools, helpConcepts, parseArticle, parseManual, readHelpImage, withoutHelpImages,
   resolveOfficialAgent, type HelpContext,
 } from '../src/index.js';
 import { DEFAULT_TENANT_SETTINGS } from '@m2office/shared';
@@ -48,9 +48,34 @@ test('すべてのツールが「すること」と活動の表示名を持つ',
   }
 });
 
-test('受信箱整理の説明は「送信しない」ことを、危険度から正しく書く', () => {
+test('業務の説明に、ツールの説明と、承認で止まらない業務の進み方を並べない（仕様書 第6.10.5節、ADR-0220）', () => {
+  const tools = new Set(BUILTIN_TOOLS.map((t) => t.helpText));
+  for (const a of [...OFFICIAL_AGENTS, ...BUILTIN_EXTENSIONS.flatMap((e) => e.pkg.agents)]) {
+    const h = buildAgentHelp(a, registry);
+    assert.ok(![h.summary, ...h.can, ...h.notes].some((x) => tools.has(x)), `${a.id} にツールの説明がそのまま載っている`);
+    assert.ok(h.can.length <= 7 && h.can.every((x) => x.length <= 60), `${a.id} の「できること」が長い`);
+    if (h.approvals.length === 0) assert.deepEqual(h.flow, [], a.id);
+  }
+  assert.ok(help('secretary-lookup').can.length > 0);
+});
+
+test('つないだ外部のサービスは、ツールの数だけ並べず、名前を 1 度だけ出す', () => {
+  const r = new ToolRegistry();
+  const auth = { type: 'none' as const };
+  const slack = ['slack_read_channel', 'slack_search_public', 'slack_read_thread'].map((name) => ({ name, risk: 'read' as const, description: name }));
+  for (const t of [...BUILTIN_TOOLS, ...connectorTools({ id: 'slack', name: 'Slack', url: 'https://mcp.example/slack', auth, tools: slack } as never)]) r.register(t);
+  const def = resolveOfficialAgent('secretary-lookup', 1)!;
+  const h = buildAgentHelp({ ...def, tools: [...def.tools, ...slack.map((t) => `slack.${t.name}`)] }, r);
+  assert.deepEqual(h.services, ['Slack']);
+  const text = agentHelpMarkdown(h);
+  assert.match(text, /つないだ外部のサービス（Slack）も使います/);
+  assert.doesNotMatch(text, /slack_|ツール/);
+  assert.deepEqual(help('secretary-lookup').services, [], 'つないでいなければ出さない');
+});
+
+test('受信箱整理の説明は、送るのが本人であることを書き、決まり文句を並べない', () => {
   const h = help('inbox-triage');
-  assert.ok(h.does.some((d) => d.includes('送信はしません')));
+  assert.ok(h.notes.some((d) => d.includes('ご自身で送信')));
   assert.equal((h as { safeguards?: unknown }).safeguards, undefined, 'どの業務にも同じになる決まり文句は並べない（第 0.130.0 版）');
   assert.deepEqual(h.approvals, []);
 });
@@ -244,4 +269,38 @@ test('開発者向けの記事は、API の定義の名前（api）を持てる�
   assert.equal(ok.group, '開発者');
   const bad = parseArticle('---\nid: admin-developer-y\ntitle: つなぎ\naudience: admin\ncategory: admin\napi: ../secret\n---\n本文');
   assert.equal(bad.api, undefined);
+});
+
+test('記事の図: 開いた記事の本文には残し、一覧・検索・秘書の答えの材料からは除く（仕様書 第6.10.9.1節）', () => {
+  const text = '---\nid: pic\ntitle: 図のある記事\naudience: all\ncategory: start\n---\n初めの段落。\n\n![とても珍しい言葉ゴンドラの図](images/mail-list.png)\n\n次の段落。';
+  const catalog = new HelpCatalog([parseArticle(text)], [], registry);
+  const ctx: HelpContext = { roles: ['member'], disabledAgents: [], automation: DEFAULT_TENANT_SETTINGS.automation };
+  assert.match(catalog.get('pic', ctx)!.body, /!\[とても珍しい言葉ゴンドラの図\]\(images\/mail-list\.png\)/);
+  assert.equal(catalog.list(ctx).find((a) => a.id === 'pic')!.body, '初めの段落。\n\n次の段落。');
+  assert.deepEqual(catalog.search('ゴンドラ', ctx), []);
+  assert.doesNotMatch(catalog.search('図のある記事', ctx)[0]!.article.body, /images\//);
+  assert.equal(withoutHelpImages('図の無い本文\n\n- 1 行'), '図の無い本文\n\n- 1 行');
+});
+
+test('業務の記事は、その業務を関連に挙げた使い方の記事を先に案内する', () => {
+  const guide = (id: string, category: string) => parseArticle(`---\nid: ${id}\ntitle: ${id}\naudience: all\ncategory: ${category}\nrelated: [agent-morning-brief]\n---\n本文`);
+  const catalog = new HelpCatalog([guide('start-briefs', 'start'), guide('updates-v0', 'updates')], OFFICIAL_AGENTS, registry);
+  const ctx: HelpContext = { roles: ['member'], disabledAgents: [], automation: DEFAULT_TENANT_SETTINGS.automation };
+  assert.deepEqual(catalog.get('agent-morning-brief', ctx)!.related, ['start-briefs', 'start-agents']);
+  assert.deepEqual(catalog.get('agent-minutes', ctx)!.related, ['start-agents']);
+  assert.equal(catalog.guideOf('morning-brief', ctx), 'start-briefs');
+  assert.equal(catalog.guideOf('minutes', ctx), null);
+});
+
+test('記事の図の読み込み: images/ の中の PNG だけを返す', () => {
+  const dir = new URL('../../../docs/help', import.meta.url).pathname;
+  assert.equal(readHelpImage(dir, 'mail-list.png')?.subarray(1, 4).toString(), 'PNG');
+  for (const name of ['../mail.md', '..%2Fmail.md', 'MAIL-LIST.png', 'mail-list.svg', 'none.png', '']) assert.equal(readHelpImage(dir, name), null, name);
+});
+
+test('置き換えて使わなくなった業務の記事は、一覧にも検索にも出さない', () => {
+  const ctx: HelpContext = { roles: ['member'], disabledAgents: [], automation: DEFAULT_TENANT_SETTINGS.automation };
+  const catalog = new HelpCatalog([], OFFICIAL_AGENTS, registry);
+  for (const id of RETIRED_AGENT_IDS) assert.equal(catalog.get(`agent-${id}`, ctx), null, id);
+  assert.ok(catalog.get('agent-mail-reply-send', ctx));
 });

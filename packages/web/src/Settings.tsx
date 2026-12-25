@@ -872,13 +872,13 @@ function SecretaryGrowth({ reloadKey }: { reloadKey: number }) {
         {g.profile && <span className="muted small">{new Date(g.profile.updatedAt).toLocaleDateString('ja-JP')} にまとめました</span>}
       </div>
       {!g.profile ? <p className="muted small">まだまとめていません</p>
-        : sections.length === 0 ? <div className="growth-section"><Markdown text={g.profile.body} /></div>
+        : sections.length === 0 ? <div className="growth-section"><Markdown text={g.profile.body} answer /></div>
         : (
           <div className="growth-profile">
             {sections.map((s) => (
               <section key={s.heading} className={s.unknown ? 'growth-section unknown' : 'growth-section'}>
                 <h5>{s.heading}</h5>
-                {s.unknown ? <p className="muted small">まだ分かりません</p> : <Markdown text={s.body} />}
+                {s.unknown ? <p className="muted small">まだ分かりません</p> : <Markdown text={s.body} answer />}
               </section>
             ))}
           </div>

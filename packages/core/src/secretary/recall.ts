@@ -118,7 +118,7 @@ export async function recall(
     safe(() => repo.listConversationsOfDay(tenantId, userId, jstDay(now))),
     safe(() => repo.listConversationDigests(tenantId, userId, DIGEST_SCAN)),
     safe(() => repo.listMemories(tenantId, userId)),
-    safe(() => repo.listRunsWithJobs(tenantId, { limit: WORK_MAX, requestedBy: userId })),
+    safe(() => repo.listRunsWithJobs(tenantId, { limit: WORK_MAX, requestedBy: userId, kept: true })),
     Promise.resolve().then(() => repo.getUserProfile(tenantId, userId)).catch(() => null),
     Promise.resolve().then(() => repo.getUserSettings(tenantId, userId)).catch(() => null),
     safe(() => repo.listCaseNotes(tenantId, userId, { limit: CASES_MAX })),

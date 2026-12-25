@@ -171,7 +171,7 @@ export const rulesMailSend: Tool = {
     if (!ctx.companyRules) return { kind: 'problem', reason: NOT_READY.reason };
     const p = await ctx.companyRules.service.mailPlan(who(ctx), str(args['noticeId']), str(args['message']));
     if (isRuleError(p)) return { kind: 'problem', reason: p.error };
-    return { kind: 'ready', args, audience: 'external', shown: `宛先（1 人 1 通）: ${p.to.map((x) => `${x.name} <${x.email}>`).join('、')}\n件名: ${p.subject}` };
+    return { kind: 'ready', args, audience: 'external', shown: `宛先（1 人 1 通）: ${p.to.map((x) => `${x.name} <${x.email}>`).join('、')}\n件名: ${p.subject}\n\n${p.body}` };
   },
   async invoke(args, ctx) {
     const source = ctx.connector.sourceFor(ctx.tenantId);

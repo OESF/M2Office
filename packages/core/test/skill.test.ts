@@ -164,7 +164,6 @@ test('HELP.md を業務の説明の本文にし、ツールの説明と組み立
   assert.match(def.help?.body ?? '', /規程に合わない点/);
   const view = buildAgentHelp(def, registry);
   assert.match(view.body ?? '', /規程に合わない点/);
-  assert.deepEqual(view.does, []);
   assert.deepEqual(view.flow, []);
 });
 

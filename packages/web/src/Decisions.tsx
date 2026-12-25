@@ -288,7 +288,7 @@ function Report({ data, onFocus }: { data: DecisionDetail; onFocus: (code: strin
       {r.sections.map((sec) => (
         <div key={sec.heading} className="dcs-report-sec">
           <h3>{sec.heading}</h3>
-          <Markdown text={sec.body} lineBreaks />
+          <Markdown text={sec.body} lineBreaks answer />
           {sec.unverified && <p className="small"><span className="badge warn">数字を確かめられません</span> {sec.unverified.join(' ／ ')}</p>}
           {sec.heading === '分かれ目' && pivots.length > 0 && (
             <div className="row wrap">{pivots.map((c) => <button key={c.code} className="link small" onClick={() => onFocus(c.code)}>{c.code} へ</button>)}</div>
@@ -573,7 +573,7 @@ function Speech({ t, claims, replied, focused, onFocus }: { t: DecisionTurn; cla
         {t.rewritten && <span className="badge">書き直し</span>}
       </div>
       {t.role === 'judge' && t.stage === 'report'
-        ? <Markdown text={t.text} lineBreaks />
+        ? <Markdown text={t.text} lineBreaks answer />
         : (
           <div className="dcs-pre">
             {lines.map((line, i) => {

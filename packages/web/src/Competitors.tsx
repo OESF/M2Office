@@ -266,7 +266,7 @@ export function Competitors({ changeKey = '', onColumn, onAnnouncement }: {
             </button>
             {/* 書き出し（第52章）。地図の評価と口コミは書き出さない（Q-429） */}
             {shownReport === r.id && <div className="row wrap"><span className="grow" /><ExportButton kind="competitor-report" id={r.id} /></div>}
-            {shownReport === r.id && <div className="competitors-report-body"><Markdown text={gatherMapSource(stripTableLinks(r.text))} lineBreaks /></div>}
+            {shownReport === r.id && <div className="competitors-report-body"><Markdown text={gatherMapSource(stripTableLinks(r.text))} lineBreaks answer /></div>}
             {shownReport === r.id && r.themes.length > 0 && (
               <div className="competitors-themes">
                 <h4>コラムの話題</h4>

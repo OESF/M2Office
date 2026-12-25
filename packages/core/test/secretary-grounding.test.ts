@@ -86,6 +86,7 @@ test('一般論を会社の決まりとして断定させない指示を、必�
 
   // 見つからなかったときに、正直に言わせる
   assert.match(persona, /会社の決まりには書かれていません/);
+  assert.match(persona, /HTML のタグは使いません/);
   // 一般論を述べるなら、会社の決まりでないことを明示させる
   assert.match(persona, /一般的には/);
   assert.match(persona, /出典なしに会社の決まりとして断定してはいけません/);

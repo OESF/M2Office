@@ -5,12 +5,13 @@
  */
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { hideInternalIds, type Artifact, type RunStep } from '@m2office/shared';
+import { hideInternalIds, roleLabel, type Artifact, type RunStep } from '@m2office/shared';
 import {
   api, describeError, type AgentSummary, type ApprovalView, type DecidedApprovalView, type JsonSchemaField, type RunDetail,
 } from './api.js';
 import { Markdown, openHelp } from './help.js';
 import { GoogleQuestionCard } from './GoogleAgent.js';
+import { debugMode } from './debug.js';
 import { Icon } from './nav.js';
 import { Pager, usePaged } from './Pager.js';
 import { keyLabel, useHotkey } from './keys.js';
@@ -454,6 +455,15 @@ export function answerOf(steps: RunStep[]): string {
   return '';
 }
 
+/** 残す期間を過ぎるなどして中身を消した実行なら、そのことを言う（仕様書 第9.5.4節・第14.3.2節）。消していなければ `null`。 */
+export function erasedNote(steps: RunStep[]): string | null {
+  const erased = steps.some((s) => {
+    const o = s.output as { removed?: unknown; redacted?: unknown } | null;
+    return !!o && (typeof o.removed === 'string' || o.redacted === true);
+  });
+  return erased ? 'この実行の中身は、残す期間を過ぎたなどの理由で削除されています。' : null;
+}
+
 /** 比べるために、書式の記号と空白を落とす。 */
 const plain = (t: string) => t.replace(/[#*`>\-_|]/g, '').replace(/\s+/g, '');
 
@@ -524,7 +534,7 @@ function StepProgress({ plan, steps }: { plan: { stepId: string; label: string }
  * **本人が読むものと、本人が決めることだけを出す。**
  * 動いている間は「動いていること」と「いま何をしているか」だけ。終わったら途中の表示を消し、
  * 結果と成果物だけを残す。実行 ID・トークン数・費用・段の一覧・ツールの一覧は、
- * 利用者が変えられないため既定では出さない（閉じた「実行の記録」の中に置く）。
+ * 利用者には使い道が無いため出さない（段・ツール・ID は、デバッグモードのときだけ出す）。
  *
  * @param viewerId 見ている人。依頼した本人にだけ「中止」を出す（第9.3.1節）
  * @param onCancelled 中止したあとに呼ぶ。呼び出し側が読み直す
@@ -612,8 +622,8 @@ export function RunView({
         <div className="card">
           {run.failureReason && <p className="error">{run.failureReason}</p>}
           {answer && !repeated
-            ? <div className="reply"><Markdown text={answer} lineBreaks /></div>
-            : !run.failureReason && artifacts.length === 0 && <p className="muted">結果がありません。</p>}
+            ? <div className="reply"><Markdown text={answer} lineBreaks answer /></div>
+            : !run.failureReason && artifacts.length === 0 && <p className="muted">{erasedNote(steps) ?? '結果がありません。'}</p>}
         </div>
       )}
       {/* 誰がいつ判断したか（仕様書 第6.2.5節）。閉じた実行の記録の中ではなく、結果の近くに出す */}
@@ -635,7 +645,7 @@ export function RunView({
           {/* 作ったスライドは URL を並べずにボタンにし、共有と作り直しを置く（第9.4.2節「作ったスライドの扱い」） */}
           {a.slideDeckId && <SlideDeckActions deckId={a.slideDeckId} {...(onOpenRun && detail.job?.requestedBy === viewerId ? { onOpenRun } : {})} />}
           {/* 書式として読み、改行を保つ。生の文字で出すと「## 決定事項」「**…**」がそのまま見える（2026-09-25 に確認） */}
-          <div className="reply"><Markdown text={a.body} lineBreaks /></div>
+          <div className="reply"><Markdown text={a.body} lineBreaks answer /></div>
           {a.fileId && (
             <button className="btn ghost small"
               onClick={() => void api.download(a.fileId!, a.body.replace(/（.*）$/, ''))}>
@@ -644,13 +654,17 @@ export function RunView({
           )}
         </div>
       ))}
-      {/*
-        承認する人は、判断の前に中身を確かめる必要がある（原則 u2）。
-        **既定は閉じる。** 開いたときだけ段・ツール・ID を出す（仕様書 第6.2.2.2節）
-      */}
-      {done && (
+      {/* 別の AI の点検を通した業務だけ。何を指摘し、どう直したかは、答えを信じてよいかの材料になる（第55.13.5節） */}
+      {done && steps.some((x) => x.kind === 'review' || x.kind === 'revise') && (
         <details className="record">
-          <summary>実行の記録（確認用）</summary>
+          <summary>点検の記録</summary>
+          <ReviewRecord steps={steps} />
+        </details>
+      )}
+      {/* 段・ツール・ID は、利用者には使い道が無い。デバッグモードのときだけ出す（仕様書 第6.2.2.2節） */}
+      {done && debugMode() && (
+        <details className="record">
+          <summary>実行の記録（デバッグ）</summary>
           <ul className="steps">
             {steps.map((x) => (
               <li key={x.id}>
@@ -665,7 +679,6 @@ export function RunView({
               </li>
             ))}
           </ul>
-          <ReviewRecord steps={steps} />
           <h4>使ったツール</h4>
           <Evidence steps={steps} />
           <p className="muted small">実行 ID: {run.id}</p>
@@ -829,7 +842,7 @@ export function ApprovalRow({ approval, busy, onDecide, defaultOpen = false }: {
           <div className="reply"><Markdown text={approval.present} lineBreaks /></div>
           <p className="muted small">
             {approval.approverUserId ? 'あなたの依頼です'
-              : `承認できる役割: ${approval.approverRole.join(' / ')}`}
+              : `承認できる役割: ${approval.approverRole.map(roleLabel).join('・')}`}
           </p>
           <button className="btn" disabled={busy} onClick={() => onDecide(approval.id, 'approved')}>
             承認する
@@ -884,15 +897,14 @@ const FINDING_KIND: Record<string, string> = { confirmed: '確か', fix: '直す
 /**
  * 点検の記録（仕様書 第55.13.5節）。別の AI の点検と、作業の役の直しを 1 回ずつ並べる。点検しない業務では何も出さない。
  *
- * @remarks 実行の記録（既定で閉じる）の中に置く。指摘ごとの判定・引用・直したか・作業の役の返答・使ったモデル・費用を出す
+ * @remarks 閉じた「点検の記録」の中に置く。指摘ごとの判定・引用・直したか・作業の役の返答を出す。使ったモデルと費用は、デバッグモードのときだけ出す
  */
 export function ReviewRecord({ steps }: { steps: RunStep[] }) {
   const rows = steps.filter((s) => s.kind === 'review' || s.kind === 'revise');
   if (rows.length === 0) return null;
-  const yen = (v: unknown) => (typeof v === 'number' ? `${v.toFixed(1)} 円` : '');
+  const yen = (v: unknown) => (debugMode() && typeof v === 'number' ? `${v.toFixed(1)} 円` : '');
   return (
     <>
-      <h4>点検の記録</h4>
       {rows.map((s) => {
         const o = (s.output ?? {}) as {
           ok?: boolean; error?: string; findings?: ShownFinding[] | number[]; models?: string[]; costJpy?: number;
@@ -914,7 +926,7 @@ export function ReviewRecord({ steps }: { steps: RunStep[] }) {
           <div key={s.id} className="small">
             <p>
               点検{o.ok === false ? `: 行えませんでした（${o.error ?? ''}）` : ''}{' '}
-              <span className="muted">{[o.models?.join('・'), yen(o.costJpy), o.dropped ? `引用が見つからず採らなかった指摘 ${o.dropped}` : ''].filter(Boolean).join('・')}</span>
+              <span className="muted">{[debugMode() ? o.models?.join('・') : '', yen(o.costJpy), o.dropped ? `引用が見つからず採らなかった指摘 ${o.dropped}` : ''].filter(Boolean).join('・')}</span>
             </p>
             {findings.length > 0 && (
               <ul>

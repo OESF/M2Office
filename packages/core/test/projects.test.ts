@@ -494,7 +494,7 @@ test('ツール: 約束どおりの形で返し、切っている会社と利用
   const context = tools.get('project.partner_context')!;
   assert.deepEqual(checkToolReturns(context.returns!, await context.invoke({ projectId: s.id, partnerId: pid }, ctx)), []);
   const prepared = await sendTool.prepare!({ projectId: s.id, partnerId: pid, subject: 'x', body: 'y' }, ctx);
-  assert.ok(prepared.kind === 'ready' && prepared.audience === 'external' && prepared.shown === '宛先: 山田さん（見本工務店） <yamada@mihon.example>', '宛先は協力者の記録から決め、社外として承認を通す');
+  assert.ok(prepared.kind === 'ready' && prepared.audience === 'external' && prepared.shown === '宛先: 山田さん（見本工務店） <yamada@mihon.example>\n件名: x\n\ny', '宛先は協力者の記録から決め、件名・本文と一緒に出し、社外として承認を通す');
   s.setSettings({ projects: { enabled: false } });
   assert.equal((await tools.get('project.mine')!.invoke({}, ctx) as { available: boolean }).available, false);
   assert.equal((await s.store.getProject(T, s.id))!.chatSpace, '営業部');

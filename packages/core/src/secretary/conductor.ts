@@ -18,6 +18,7 @@ import { silentLogger, type Logger } from '../log/logger.js';
 import type { MemoryLearning } from '../memory/learn.js';
 import { learnableWork, readWorkAnswers } from '../memory/work.js';
 import type { PlanRunner } from './plan.js';
+import { QA_AGENT_ID } from '../retention/qa-history.js';
 
 export interface ConductorDeps {
   repo: Repository;
@@ -31,6 +32,8 @@ export interface ConductorDeps {
   plans?: Pick<PlanRunner, 'onRequested' | 'onResumed' | 'onStepRun'>;
   /** 社内ナレッジ Q&A が会社の知識に当たる箇所を見つけられなかった問いを残す（誰が聞いたかは渡さない。第11.13.6節） */
   knowledgeGap?(tenantId: string, question: string, source: 'knowledge-qa'): Promise<void>;
+  /** 社内ナレッジ Q&A の新しい答えが出たとき、その人の前の同じ質問と答えを消す（第9.5.4節、ADR-0219） */
+  tidyQa?(tenantId: string, userId: string): Promise<unknown>;
   logger?: Logger;
 }
 
@@ -127,6 +130,10 @@ export class SecretaryConductor {
     // 社内ナレッジ Q&A の検索が 0 件なら、答えられなかった問いとして残す（第11.13.6節）。学ぶかどうかとは別に行う
     if (job.agentId === 'knowledge-qa' && this.deps.knowledgeGap && typeof job.input['question'] === 'string') {
       await this.recordGap(event.tenantId, run.id, job.input['question']).catch((err: unknown) => this.log.warn('答えられなかった問いを残せませんでした', { err: String(err) }));
+    }
+    // 同じ質問の古い答えを残さない（第9.5.4節）。消せなくても学びは続ける（定期の見回りが後で消す）
+    if (job.agentId === QA_AGENT_ID && this.deps.tidyQa) {
+      await this.deps.tidyQa(event.tenantId, event.userId).catch((err: unknown) => this.log.warn('前の質問と答えを消せませんでした', { tenantId: event.tenantId, err: String(err) }));
     }
     const agents = await this.agents(event.tenantId);
     if (!learnableWork({ run, job }, agents)) return { event, action: 'skipped', reason: '学ぶ対象ではない業務' };

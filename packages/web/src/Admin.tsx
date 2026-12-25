@@ -821,10 +821,6 @@ function originLabel(origin: string | null): string {
   return ({ menu: 'メニュー', secretary: '秘書', schedule: '定時実行', api: 'API', rule: '決まり', mail: 'メール' } as Record<string, string>)[origin ?? ''] ?? '—';
 }
 
-function roleLabel(role: string): string {
-  return ({ admin: '管理者', approver: '承認者', member: '一般', external: '外部協力者', developer: '開発者' } as Record<string, string>)[role] ?? role;
-}
-
 /** 申請の状態の呼び名。 */
 const SUPPORT_STATE: Record<SupportGrant['state'], string> = {
   requested: '許すか待ち', approved: '閲覧できる', denied: '断った', revoked: '切った', ended: '運営が終えた', withdrawn: '取り下げられた', expired: '期限で終わった',

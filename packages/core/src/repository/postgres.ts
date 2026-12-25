@@ -14,7 +14,7 @@ import type {
   StoredFile, Tenant, TenantSettings, User, UserGroup, GroupChatSpace, UserSettings,
 } from '@m2office/shared';
 import { DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, STANDARD_SYNONYMS, normalizeTextSize } from '@m2office/shared';
-import type { AgentEvent, Plan, PlanStep, DecidedApproval, AuditQuery, CompartmentAssignment, Conversation, ConversationDigest, MemoryCandidate, Promotion, CredentialKind, GoogleConnection, UserPhoto, TenantCredential, TenantConnection, ConnectionSecret, UserConnection, DisabledConnectorTool, InstalledExtension, PrivateExtension, KnowledgeEmbedItem, KnowledgeEmbedStatus, KnowledgeItem, KnowledgeSearchOptions, KnowledgeSearchResult, KnowledgeSectionView, KnowledgeStatus, KnowledgeVersion, Memory, MemoryEmbedItem, CaseNote, LiveRecording, QuoteRecord, ScheduleRequest, Repository, RunStatRow, UserProfile } from './types.js';
+import type { AgentEvent, AskedRun, Plan, PlanStep, DecidedApproval, AuditQuery, CompartmentAssignment, Conversation, ConversationDigest, MemoryCandidate, Promotion, CredentialKind, GoogleConnection, UserPhoto, TenantCredential, TenantConnection, ConnectionSecret, UserConnection, DisabledConnectorTool, InstalledExtension, PrivateExtension, KnowledgeEmbedItem, KnowledgeEmbedStatus, KnowledgeItem, KnowledgeSearchOptions, KnowledgeSearchResult, KnowledgeSectionView, KnowledgeStatus, KnowledgeVersion, Memory, MemoryEmbedItem, CaseNote, LiveRecording, QuoteRecord, ScheduleRequest, Repository, RunStatRow, UserProfile } from './types.js';
 import { SPLIT_VERSION, citationOf, splitKnowledge } from '../knowledge/sections.js';
 import { FUSION_DEPTH, SEARCH_CANDIDATES, SEMANTIC_THRESHOLD, asksOldVersion, bigrams, expandTerms, extractTerms, fuseRankings, limitSections, normalizeForSearch, orderSections, rankSections, rewritesOf } from '../knowledge/search.js';
 import { createHash } from 'node:crypto';
@@ -255,7 +255,7 @@ export class PostgresRepository implements Repository {
 
   async listRunsWithJobs(
     tenantId: string,
-    opts: { limit: number; requestedBy?: string; agentId?: string; before?: string; offset?: number },
+    opts: { limit: number; requestedBy?: string; agentId?: string; before?: string; offset?: number; kept?: boolean },
   ): Promise<{ run: Run; job: Job }[]> {
     const rows = await this.q<{ run: Run; job: Job }>(tenantId, 
       `select json_build_object(
@@ -272,8 +272,9 @@ export class PostgresRepository implements Repository {
          from runs r join jobs j on j.id = r.job_id and j.tenant_id = r.tenant_id
         where r.tenant_id = $1 and ($2::text is null or j.requested_by = $2)
           and ($4::text is null or j.agent_id = $4) and ($5::timestamptz is null or r.started_at < $5)
+          and (not $7::boolean or r.contents_purged_at is null)
         order by r.started_at desc, r.id desc limit $3 offset $6`,
-      [tenantId, opts.requestedBy ?? null, opts.limit, opts.agentId ?? null, opts.before ?? null, Math.max(0, Math.floor(opts.offset ?? 0))],
+      [tenantId, opts.requestedBy ?? null, opts.limit, opts.agentId ?? null, opts.before ?? null, Math.max(0, Math.floor(opts.offset ?? 0)), opts.kept === true],
     );
     // json_build_object は時刻を ISO 形式の文字列で返すが、タイムゾーン表記を揃える
     return rows.map(({ run, job }) => ({
@@ -2135,6 +2136,16 @@ export class PostgresRepository implements Repository {
         where r.tenant_id = $1 and j.agent_id = $2 and r.started_at < $3 and r.contents_purged_at is null
         order by r.started_at limit $4`,
       [tenantId, agentId, before, limit]);
+  }
+
+  async listAskedRuns(tenantId: string, agentId: string, userId?: string): Promise<AskedRun[]> {
+    const rows = await this.q<AskedRun>(tenantId,
+      `select r.id as "runId", j.id as "jobId", j.requested_by as "requestedBy", coalesce(j.input->>'question', '') as question, r.status, r.started_at as "startedAt"
+         from runs r join jobs j on j.id = r.job_id and j.tenant_id = r.tenant_id
+        where r.tenant_id = $1 and j.agent_id = $2 and ($3::text is null or j.requested_by = $3) and r.contents_purged_at is null
+        order by r.started_at desc limit 20000`,
+      [tenantId, agentId, userId ?? null]);
+    return rows.map((r) => ({ ...r, startedAt: iso(r.startedAt)! }));
   }
 
   async purgeRunContents(tenantId: string, runId: string, jobId: string, at: string): Promise<string[]> {

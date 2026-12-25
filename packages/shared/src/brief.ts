@@ -5,6 +5,7 @@
  * 決まった見出しの名前の行を見つけて `##` を付ける。前に届いたブリーフも、同じやり方で分けて出せる。
  */
 
+import { answerTagsToMarkdown } from './text/answer-tags.js';
 import { BRIEF_SECTIONS, WEEKLY_SECTIONS, type BriefSection, type BriefSettings, type WeeklySection } from './types/settings.js';
 
 /** 項目の種類。画面のアイコンを決める。 */
@@ -61,7 +62,8 @@ function headingOf(line: string, marked: boolean): string | null {
  * @returns `lead` は最初の見出しより前の文（いちばん気をつけること）。見出しが 1 つも無ければ、全体が `lead` になる
  */
 export function briefParts(body: string): { lead: string; parts: BriefPart[] } {
-  const lines = body.split('\n');
+  // 見出しをタグ（<h3>天気</h3>）で書くことがある。先に読み替えないと、項目に分けられない
+  const lines = answerTagsToMarkdown(body).split('\n');
   const marked = lines.filter((l) => HASHED.test(l.trim())).length >= 2;
   const lead: string[] = [];
   const parts: { kind: BriefPartKind; title: string; lines: string[] }[] = [];

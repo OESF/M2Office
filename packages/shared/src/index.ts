@@ -68,6 +68,8 @@ export * from './types/slide-decks.js';
 export * from './types/google-apis.js';
 export * from './types/deliveries.js';
 export * from './text/internal-ids.js';
+export * from './text/answer-tags.js';
+export * from './text/question-key.js';
 export * from './text/paths.js';
 export * from './text/audit-labels.js';
 export * from './text/agent-name.js';

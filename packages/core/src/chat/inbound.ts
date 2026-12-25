@@ -10,6 +10,7 @@
  */
 
 import { createHash, createPublicKey, verify as verifySignature, type JsonWebKey } from 'node:crypto';
+import { answerTagsToMarkdown } from '@m2office/shared';
 import type pg from 'pg';
 import { createPool } from '../repository/pool.js';
 import { toChatText } from '../connectors/google/chat.js';
@@ -200,7 +201,7 @@ export class ChatTokenVerifier {
 
 /** 秘書の答えの Chat の文。Chat の書式に直し、長ければ切って、画面で開くリンクを添える。 */
 export function chatReplyText(text: string, link: string | null): string {
-  const body = toChatText(text);
+  const body = toChatText(answerTagsToMarkdown(text));
   return link ? `${body}\n<${link}|画面で開く>` : body;
 }
 

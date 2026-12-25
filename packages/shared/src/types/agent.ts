@@ -153,6 +153,12 @@ export interface Limits {
 export interface AgentHelp {
   /** 1〜2 文の概要。業務のカードに出す。 */
   summary: string;
+  /**
+   * できること（仕様書 第6.10.5節、ADR-0220）。使う人の目的の言葉で、1 行に 1 つ、7 つまで。
+   *
+   * @remarks 概要と実行例で足りる業務には書かない。道具の名前や仕組みは書かない
+   */
+  can?: string[];
   /** 実行例。押すと入力欄に入る。 */
   examples?: { title: string; input: Record<string, unknown> }[];
   /** 注意点。止まる条件や、できないこと。 */
@@ -163,7 +169,7 @@ export interface AgentHelp {
   /**
    * 書き手が書いた利用者向けの説明（Markdown。スキルの `HELP.md`。仕様書 第12.12.4節）。
    *
-   * @remarks あれば業務の説明の本文にし、ツールの説明から作る「この業務がすること」と「進み方」は出さない
+   * @remarks あれば業務の説明の本文にし、「進み方」は出さない
    */
   body?: string;
 }

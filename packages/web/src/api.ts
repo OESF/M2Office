@@ -649,7 +649,9 @@ export interface AgentHelpView {
   inputs: { key: string; title: string; required: boolean }[];
   flow: string[];
   approvals: { step: string; who: string }[];
-  does: string[];
+  can: string[];
+  /** つないだ外部のサービスの名前。 */
+  services: string[];
   examples: { title: string; input: Record<string, unknown> }[];
   notes: string[];
   faq: { q: string; a: string }[];
@@ -657,6 +659,8 @@ export interface AgentHelpView {
   body?: string;
   /** 会社の補足（管理者が書いた社内向けの説明。第6.10.7節） */
   companyNote?: string | null;
+  /** くわしい使い方の記事の ID。あれば「ヘルプセンターで開く」で、業務の記事の代わりに開く */
+  guide?: string | null;
 }
 
 /** 管理者の初期設定チェックリストの 1 項目。 */
@@ -4398,10 +4402,10 @@ export const api = {
     }),
   /** 本人の実行（新しい順に 50 件。`offset` で古いページ。`total` はすべての数。仕様書 第6.8節 原則 u14）。 */
   jobs: (offset = 0) => call<{ items: { run: Run; job: { agentId: string } | null }[]; total: number }>(`/jobs${offset > 0 ? `?offset=${offset}` : ''}`),
-  /** 本人のある業務の実行（新しい順。`before` で続き。社内ナレッジ Q&A のこれまでの質問。第9.5.4節）。 */
+  /** 本人のある業務の、中身の残っている実行（新しい順。`before` で続き。社内ナレッジ Q&A のこれまでの質問。第9.5.4節）。 */
   jobsOf: (agentId: string, o: { limit?: number; before?: string } = {}) =>
     call<{ items: { run: Run; job: { agentId: string; input: Record<string, unknown>; createdAt: string } | null }[] }>(
-      `/jobs?${new URLSearchParams({ agentId, limit: String(o.limit ?? 20), ...(o.before ? { before: o.before } : {}) })}`,
+      `/jobs?${new URLSearchParams({ agentId, kept: '1', limit: String(o.limit ?? 20), ...(o.before ? { before: o.before } : {}) })}`,
     ),
   /** 朝のブリーフ・週次ブリーフ（仕様書 第9.5.5.1.2節）。見られるのは本人だけ。 */
   briefs: {

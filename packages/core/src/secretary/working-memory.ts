@@ -286,7 +286,7 @@ export async function loadWorkingMemory(
   const oldest = weekDays.at(-1);
   const [weekRows, work] = oldest ? await Promise.all([
     safe(() => repo.listConversationsBetween?.(tenantId, userId, jstDay(new Date(`${oldest}T12:00:00+09:00`)).from, today.from, WEEK_TURN_CHARS)),
-    safe(() => repo.listRunsWithJobs(tenantId, { limit: 200, requestedBy: userId })),
+    safe(() => repo.listRunsWithJobs(tenantId, { limit: 200, requestedBy: userId, kept: true })),
   ]) : [[], []];
   const dayOf = dayOfIso;
   const nameOf = (id: string) => agents.find((a) => a.id === id)?.name ?? '業務';

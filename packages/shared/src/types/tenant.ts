@@ -19,6 +19,16 @@ export interface Tenant {
 
 export type Role = 'admin' | 'approver' | 'member' | 'external' | 'developer';
 
+/** 権限の、画面に出す名前。 */
+export const ROLE_LABELS: Record<Role, string> = {
+  admin: '管理者', approver: '承認者', member: '一般', external: '外部協力者', developer: '開発者',
+};
+
+/** 権限の ID を、画面に出す名前にする。知らない ID はそのまま返す。 */
+export function roleLabel(role: string): string {
+  return (ROLE_LABELS as Record<string, string>)[role] ?? role;
+}
+
 export interface User {
   id: string;
   tenantId: string;

@@ -297,6 +297,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'accounting.income.expire': '残す期間を過ぎた確定申告の答えを消した',
   'accounting.income.purge': '確定申告の準備の、古い頼みと答えを消した',
   'recruiting.purge': '採用支援の、古い応募書類と結果を消した',
+  'knowledge.qa.purge': '社内ナレッジ Q&A の、古い質問と答えを消した',
   'accounting.payroll_on': '給与の合計を帳簿につないだ',
   'accounting.payroll_off': '給与の合計を帳簿から外した',
   // 経費の精算（仕様書 第57章。支払先と額は記録に残さない）

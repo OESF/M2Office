@@ -13,7 +13,7 @@ Node.js 22 以上。単体では動かさず、他のパッケージから参照
 ```
 src/types/agent.ts    エージェント定義のスキーマ（schema_version: 1）と危険度
 src/types/run.ts      ジョブ・実行・ステップ・承認・成果物
-src/types/tenant.ts   テナント・利用者・要求ごとの文脈
+src/types/tenant.ts   テナント・利用者・要求ごとの文脈・権限の画面での名前（`roleLabel`）
 src/types/audit.ts    監査ログ
 src/types/cards.ts    名刺管理（連絡先・名刺・読み取った項目・範囲。仕様書 第27章）
 src/types/deliveries.ts 外部のアプリからの配信の依頼（依頼・結果・停止の形・上限 DELIVERY_MAX_RECIPIENTS・1 日の上限・照合の値と結果を持つ日数。仕様書 第13.4.4節）

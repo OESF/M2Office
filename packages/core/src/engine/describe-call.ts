@@ -131,8 +131,14 @@ export function describeCall(call: DescribedCall, ctx: DescribeContext = {}): st
       // **送り先を含むすべての引数**を出す（承認する人が、どこへ何が行くかを見て判断できるように。2026-09-27 に Slack で確認）
       const conn = ctx.connectionOf?.(call.name);
       if (conn) return describeConnectionCall(conn, a, call.shown);
-      // 知らないツールは、ツールの説明と、ID でない文字の引数だけを出す
       const help = ctx.helpText?.(call.name) ?? 'この業務の操作を行います';
+      // 承認の前の確かめで組み立てた中身（宛先・金額・本文など）があれば、必ずそれを出す。上に行を足し忘れても、
+      // 宛先の見えない承認にしないため（日程の候補・請求書の発行・会員への LINE などで抜けていた。第9.3.3節）
+      if (call.shown) {
+        const notes = call.notes?.length ? `\n\n${call.notes.map((n) => `- ${n}`).join('\n')}` : '';
+        return `**${help.replace(/。.*$/, '')}**\n${call.shown}${notes}`;
+      }
+      // 確かめた中身も無いツールは、ツールの説明と、ID でない文字の引数だけを出す
       const shown = Object.entries(a)
         .filter(([k, v]) => typeof v === 'string' && v.trim() && !/id$/i.test(k))
         .map(([, v]) => (String(v).length > 80 ? `${String(v).slice(0, 80)}…` : String(v)));

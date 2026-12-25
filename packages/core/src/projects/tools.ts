@@ -804,6 +804,10 @@ export const projectPartnerContext: Tool = {
   },
 };
 
+/** 協力者へのメールの件名と本文。承認の画面に出すものと、送るものを同じにする。 */
+const partnerSubject = (args: Record<string, unknown>) => str(args['subject']).slice(0, 300) || '作業の進み具合のおうかがい';
+const partnerBody = (args: Record<string, unknown>) => str(args['body']).slice(0, 10_000);
+
 /**
  * 協力者に問い合わせのメールを送る（業務「協力者に問い合わせる」の送る段。承認の直後だけ。第62.19.2節）。
  *
@@ -833,7 +837,7 @@ export const projectPartnerSend: Tool = {
     const c = await service.partnerMailCheck(who(ctx), str(args['projectId']), str(args['partnerId']));
     if (!c.ok) return { kind: 'problem', reason: c.reason };
     // 社内の人（人事の台帳）でも、アカウントの無い人へのメールは社外への送信として承認を通す（第62.19.2節）
-    return { kind: 'ready', args, audience: 'external', shown: `宛先: ${c.label} <${c.to}>`, notes: ['送ったあと、このメールへの返事だけを読んで、作業の進み具合を記録します'] };
+    return { kind: 'ready', args, audience: 'external', shown: [`宛先: ${c.label} <${c.to}>`, `件名: ${partnerSubject(args)}`, '', partnerBody(args)].join('\n'), notes: ['送ったあと、このメールへの返事だけを読んで、作業の進み具合を記録します'] };
   },
   async invoke(args, ctx) {
     const source = ctx.connector.sourceFor(ctx.tenantId);
@@ -843,8 +847,8 @@ export const projectPartnerSend: Tool = {
     const partnerId = str(args['partnerId']);
     const c = await service.partnerMailCheck(who(ctx), projectId, partnerId);
     if (!c.ok) return { source, sent: false, available: false, reason: c.reason };
-    const subject = str(args['subject']).slice(0, 300) || '作業の進み具合のおうかがい';
-    const body = str(args['body']).slice(0, 10_000);
+    const subject = partnerSubject(args);
+    const body = partnerBody(args);
     if (!body) return { source, sent: false, available: false, reason: '本文がありません' };
     const res = await ctx.connector.mail.send({ tenantId: ctx.tenantId, userId: ctx.userId }, { to: [c.to], cc: [], subject, body, replyTo: null });
     const taskIds = Array.isArray(args['taskIds']) ? args['taskIds'].map(str).filter(Boolean) : [];

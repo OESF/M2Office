@@ -30,10 +30,10 @@ const hasLate = (p: BriefPart): boolean => p.body.split('\n').some((l) => briefL
 export function BriefBody({ text }: { text: string }) {
   const id = useId();
   const { lead, parts } = briefParts(text);
-  if (parts.length === 0) return <div className="md"><Markdown text={text} lineBreaks labels /></div>;
+  if (parts.length === 0) return <div className="md"><Markdown text={text} lineBreaks labels answer /></div>;
   return (
     <div className="brief md">
-      {lead && <div className="brief-lead"><Markdown text={lead} lineBreaks labels /></div>}
+      {lead && <div className="brief-lead"><Markdown text={lead} lineBreaks labels answer /></div>}
       {parts.length >= JUMP_FROM && (
         <nav className="brief-jump" aria-label="項目へ移動">
           {parts.map((p, i) => (
@@ -47,7 +47,7 @@ export function BriefBody({ text }: { text: string }) {
       {parts.map((p, i) => (
         <section key={i} id={`${id}${i}`} className={`brief-part is-${p.kind}`}>
           <h2><Icon name={ICONS[p.kind]} />{p.title}</h2>
-          {p.body && <Markdown text={p.body} lineBreaks labels />}
+          {p.body && <Markdown text={p.body} lineBreaks labels answer />}
         </section>
       ))}
     </div>

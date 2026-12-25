@@ -61,8 +61,9 @@ test('社外の人に候補を送ると、仮押さえを入れ、返事を待�
   const { ctx, requests, connector } = world();
   const prepared = await tool('schedule.send_candidates').prepare!({ title: '打ち合わせ', attendees: ['me@alpha.example.jp'], candidates: cands, subject: 's', body: 'b' }, ctx);
   assert.equal(prepared.kind, 'problem', '社外の人がいなければ使わない');
-  const ready = await tool('schedule.send_candidates').prepare!({ title: '打ち合わせ', attendees: ['me@alpha.example.jp', 'tanaka@customer.example.jp'], candidates: cands, subject: 's', body: 'b' }, ctx);
+  const ready = await tool('schedule.send_candidates').prepare!({ title: '打ち合わせ', attendees: ['me@alpha.example.jp', 'tanaka@customer.example.jp'], candidates: cands, subject: '日程のご相談', body: 'ご都合はいかがですか' }, ctx);
   assert.equal(ready.kind, 'ready');
+  assert.match(ready.kind === 'ready' ? ready.shown ?? '' : '', /^宛先: tanaka@customer\.example\.jp\n件名: 日程のご相談\n候補: 1\. .+\n\nご都合はいかがですか$/, '宛先・件名・候補・本文を承認の画面に出す');
   assert.equal(ready.kind === 'ready' && ready.audience, 'external', '承認を自動で通さない');
   const r = await tool('schedule.send_candidates').invoke({ title: '打ち合わせ', attendees: ['me@alpha.example.jp', 'tanaka@customer.example.jp'], candidates: cands, subject: '日程のご相談', body: '候補です' }, ctx) as Record<string, unknown>;
   assert.equal(r['sent'], true);
@@ -87,6 +88,7 @@ test('返事で候補が選ばれたら、招待の業務を始める。招待�
   assert.deepEqual(jobs[0]?.input['requestId'], req.id);
   const prepared = await tool('schedule.invite').prepare!({ requestId: req.id }, ctx);
   assert.equal(prepared.kind === 'ready' && prepared.audience, 'external');
+  assert.match(prepared.kind === 'ready' ? prepared.shown ?? '' : '', /日時: .+\n招く人: me@alpha\.example\.jp、tanaka@customer\.example\.jp$/, '日時と招く人を承認の画面に出す');
   const inv = await tool('schedule.invite').invoke({ requestId: req.id }, ctx) as Record<string, unknown>;
   assert.equal(inv['invited'], true);
   assert.equal(requests.get(req.id)?.status, 'done');

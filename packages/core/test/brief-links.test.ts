@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, briefLineLabel, briefParts, tidyBrief,
-  type AgentDefinition, type Job, type Notification, type Run,
+  answerTagsToMarkdown, type AgentDefinition, type Job, type Notification, type Run,
 } from '@m2office/shared';
 import {
   AG05_WEEKLY_BRIEF, MORNING_BRIEF, MemoryFileStore, MockWorkspaceConnector, RunEngine, ToolRegistry,
@@ -44,6 +44,10 @@ test('道具が返していない行き先のリンクは外し、文字だけ�
   const out = restoreLinks(`[記事](https://made-up.example/a)・[別](link:00000000)・[クリーム](${ITEM})・[メールを開く](/mail)・[他](/admin)`, links, '最後に [メールを開く](/mail) を添える');
   assert.equal(out, `記事・別・[クリーム](${ITEM})・[メールを開く](/mail)・他`);
   assert.equal(restoreLinks('[危険](javascript:alert)', links), '危険');
+  const known = new Set([NEWS]);
+  const newsMark = shortenLinks({ url: NEWS }, known).url;
+  // タグで書かれたリンクも、読み替えてから行き先を確かめる（第6.2.2.1節）
+  assert.equal(restoreLinks(answerTagsToMarkdown(`<a href="${newsMark}">記事</a>・<a href="https://made-up.example/a">作り話</a>`), known), `[記事](${NEWS})・作り話`);
 });
 
 test('件名の角括弧と、行き先の括弧があっても、画面でリンクとして読める形にする', () => {

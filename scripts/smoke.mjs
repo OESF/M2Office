@@ -830,8 +830,8 @@ console.log('\n■ 19. ヘルプと案内');
   hidden.status === 404 ? ok('管理者向けの記事は、ID を指定しても一般の利用者には見えない（404）') : ng(`見えてしまう（${hidden.status}）`);
 
   const { body: inbox } = await call('a', '/v1/help/agents/inbox-triage', {}, 'member');
-  inbox.does?.some((d) => d.includes('送信はしません')) && inbox.flow?.join('→') === '取得→分類→下書き'
-    ? ok('業務の説明を定義から作る（受信箱整理は「送信はしません」）') : ng('業務の説明が不正', JSON.stringify(inbox).slice(0, 160));
+  inbox.notes?.some((d) => d.includes('ご自身で送信')) && !('does' in inbox) && inbox.flow?.length === 0
+    ? ok('業務の説明を定義から作る（道具の説明と、承認の無い業務の進み方は並べない）') : ng('業務の説明が不正', JSON.stringify(inbox).slice(0, 160));
 
   const ask = (message) => call('a', '/v1/secretary', { method: 'POST', body: JSON.stringify({ message }) }, 'member');
   const { body: howto } = await ask('承認はどうやるの？');

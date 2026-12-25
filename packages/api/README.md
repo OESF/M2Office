@@ -150,7 +150,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `PUT /v1/me/photo` | 本人のアバターを入れる（`file`。中身で PNG・JPEG を確かめる。1 MB まで。上書き）。`{ photo }` に新しい URL を返す（仕様書 第6.5.1.2節） |
 | `DELETE /v1/me/photo` | 本人が入れたアバターを削除する（Google の写真に戻る）。入れていなければ 404 |
 | `POST /v1/jobs` | ジョブを作成し待ち行列へ入れる。実行はワーカーが担う |
-| `GET /v1/jobs` | **本人が依頼した**実行の一覧。`agentId`（業務）・`before`（時刻。続き）・`limit`（1〜50）で絞れる（社内ナレッジ Q&A のこれまでの質問。仕様書 第9.5.4節）。`offset` でページを送り、`total`（すべての数）を返す（第6.8節 原則 u14） |
+| `GET /v1/jobs` | **本人が依頼した**実行の一覧。`agentId`（業務）・`before`（時刻。続き）・`limit`（1〜50）で絞れる（社内ナレッジ Q&A のこれまでの質問。仕様書 第9.5.4節）。`kept=1` で、中身を消したものを除く。`offset` でページを送り、`total`（すべての数）を返す（第6.8節 原則 u14） |
 | `GET /v1/briefs?agent=…&before=…` | 本人の朝のブリーフ・週次ブリーフの一覧（新しい順・30 件ずつ・本文なし）と、いままとめている実行（仕様書 第9.5.5.1.2節） |
 | `GET /v1/briefs/:runId` ／ `DELETE /v1/briefs/:runId` | 本人のブリーフ 1 件の本文 ／ 削除。本人のものでなければ 404 |
 | `GET /v1/mail` | 本人のメールの画面（返事が要る・対応が要る・返事待ち・目を通すだけ・宣伝・お知らせ、並べるカテゴリー（`categories`）と 1 件ごとのカテゴリー、見回りの様子と最後の取得、AI の上限で止めているか）。まだ一度も見ていなければ、その場で見る（仕様書 第9.5.1.1節）。代理アクセスでは 404 |
@@ -703,9 +703,10 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `PUT /v1/admin/apps/:id/name` ／ `POST /v1/admin/apps/:id/rekey` ／ `POST /v1/admin/apps/:id/stop` ・ `resume` ／ `DELETE /v1/admin/apps/:id` | 管理者: 名前を変える ／ 鍵を出し直す（前の鍵はすぐ無効）／ 止める・動かす ／ 止めてあるアプリを削除する（動いていれば 409） |
 | `POST /v1/admin/apps/preview/inventory-catalog` | 管理者: 機能「商品の一覧を読む」の見本（`itemIds`・`showCount`・`price`・`employeePrice`） |
 | `GET /v1/help/api/:name` | 開発者向けの記事の API の定義（`docs/api/<名前>.openapi.yaml`）を、Swagger UI のページ（HTML）で返す。管理者だけ。応答の CSP の `sandbox` で切り離し、外へ送らない（仕様書 第6.10.7.4節） |
+| `GET /v1/help/images/:name` | 公式の記事の図（`docs/help/images/` の PNG。ログインしている人だけ。仕様書 第6.10.9.1節）。無ければ 404 |
 | `GET /v1/help/search?q=&scope=` | 記事の検索（出す所の記事の中から） |
 | `GET /v1/debug/events` ／ `DELETE` | デバッグモード（`M2O_DEBUG=true`）の本人の記録（新しい順。`after` でそれより後だけ）／ 消す。デバッグモードでなければ 404（仕様書 第20.4.1節） |
-| `GET /v1/help/agents/:agentId` | 業務の説明（定義から自動で作る） |
+| `GET /v1/help/agents/:agentId` | 業務の説明（定義から自動で作る）。くわしい使い方の記事があれば `guide` にその ID |
 | `PUT /v1/help/notes/:id` | 会社の補足を書く・直す（管理者だけ。`text`。空なら消す。記事の本文 `GET /v1/help/articles/:id` は `companyNote` と `canEditNote` を、業務の説明は `companyNote` を返す。仕様書 第6.10.7節） |
 | `POST /v1/help/feedback/suggest` ／ `POST /v1/help/feedback/dismiss` | 管理者だけ: 答えられなかった質問から会社の補足の案（記事と文の案。会社のやり方は推測しない。出せなければ 422）／ 片付いた質問を外す（言い方の小さな違いもまとめて。仕様書 第6.10.7節） |
 | `POST` ／ `GET /v1/help/feedback` | 記事が役に立ったか（`articleId`・`source`: article か secretary・`helpful`。押し直せば置き換える）／ ヘルプの見直し（管理者だけ。答えられなかった質問と記事ごとの件数。名前は出さない。仕様書 第6.10.10節） |

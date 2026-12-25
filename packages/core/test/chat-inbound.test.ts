@@ -142,4 +142,6 @@ test('置き場: 鍵のハッシュから会社を引き、同じ発言は 1 回
 test('答えの文: Chat の書式に直し、画面で開くリンクを添える', () => {
   assert.equal(chatReplyText('## 予定\n**10 時** 定例', 'https://a.m2office.example/runs/r1'), '*予定*\n*10 時* 定例\n<https://a.m2office.example/runs/r1|画面で開く>');
   assert.equal(chatReplyText('はい', null), 'はい');
+  // 推論がタグで書いた見出しも、Chat の書式にする（仕様書 第6.2.2.1節）
+  assert.equal(chatReplyText('<h3>予定</h3>\n- <b>10 時</b> 定例', null), '*予定*\n- *10 時* 定例');
 });

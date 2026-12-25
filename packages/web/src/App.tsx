@@ -12,7 +12,7 @@ import { LawGapNote } from './law-gap.js';
 import { SalesDocs } from './SalesDocs.js';
 import { QUOTE_AGENT_ID, QuoteList } from './quotes.js';
 import { DOCUMENT_AGENT_ID, SHEET_AGENT_ID, SLIDES_AGENT_ID, SlideDeckList } from './slide-decks.js';
-import { LIBRARY_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, CARDS_EXTENSION_ID, HR_EXTENSION_ID, INVENTORY_EXTENSION_ID, SIGNAGE_EXTENSION_ID, WEB_COLUMNS_EXTENSION_ID, INQUIRIES_EXTENSION_ID, COMPETITORS_EXTENSION_ID, ANNOUNCEMENTS_EXTENSION_ID, CONTRACTS_EXTENSION_ID, SALES_DOCS_EXTENSION_ID, RESERVATIONS_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, DECISIONS_EXTENSION_ID, MEMBERS_EXTENSION_ID, PRINT_DESIGNS_EXTENSION_ID, WEB_REVIEW_EXTENSION_ID, RECEPTION_EXTENSION_ID, EXPENSES_EXTENSION_ID, ACCOUNTING_EXTENSION_ID, SOLE_ACCOUNTING_EXTENSION_ID, CRM_EXTENSION_ID, PROJECTS_EXTENSION_ID, ACCOUNTING_NAME, SOLE_ACCOUNTING_NAME, SECRETARY_FILES_MAX, SECRETARY_MESSAGE_MAX, MAIL_MENU_ID, isCrewIcon, readingSideOf, showsCaptions, type Notification, type UserSettings } from '@m2office/shared';
+import { LIBRARY_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, CARDS_EXTENSION_ID, HR_EXTENSION_ID, INVENTORY_EXTENSION_ID, SIGNAGE_EXTENSION_ID, WEB_COLUMNS_EXTENSION_ID, INQUIRIES_EXTENSION_ID, COMPETITORS_EXTENSION_ID, ANNOUNCEMENTS_EXTENSION_ID, CONTRACTS_EXTENSION_ID, SALES_DOCS_EXTENSION_ID, RESERVATIONS_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, DECISIONS_EXTENSION_ID, MEMBERS_EXTENSION_ID, PRINT_DESIGNS_EXTENSION_ID, WEB_REVIEW_EXTENSION_ID, RECEPTION_EXTENSION_ID, EXPENSES_EXTENSION_ID, ACCOUNTING_EXTENSION_ID, SOLE_ACCOUNTING_EXTENSION_ID, CRM_EXTENSION_ID, PROJECTS_EXTENSION_ID, ACCOUNTING_NAME, SOLE_ACCOUNTING_NAME, SECRETARY_FILES_MAX, SECRETARY_MESSAGE_MAX, MAIL_MENU_ID, isCrewIcon, readingSideOf, roleLabel, showsCaptions, type Notification, type UserSettings } from '@m2office/shared';
 import {
   addCategory, assignCategory, checkCategoryName, groupMenu, removeCategory, swapCategories, togglePinned, type MenuSection,
 } from './menu.js';
@@ -1594,7 +1594,7 @@ function CanvasView({ result, onOpenAgent }: {
         <span className="muted small">{result.via === 'voice' ? '声でのご依頼' : 'ご依頼'}</span>
         <span>{result.request}</span>
       </p>
-      {result.brief ? <BriefBody text={result.text} /> : <div className="md"><Markdown text={result.text} lineBreaks /></div>}
+      {result.brief ? <BriefBody text={result.text} /> : <div className="md"><Markdown text={result.text} lineBreaks answer /></div>}
       {/* 答えの書き出し（第52.8節）。長い答えだけに置く（短い返事に出すと邪魔になる） */}
       {result.conversationId && result.text.length >= 200 && <ExportButton kind="secretary-answer" id={result.conversationId} />}
       {result.suggestedAgent && (
@@ -2198,7 +2198,7 @@ function NoticeRow({ notice, onRead, onOpenBrief, onAsk, selected, onSelect, onD
       </div>
       {open && (
         <div className="fold-body">
-          {notice.kind === 'brief' ? <BriefBody text={notice.body} /> : <div className="reply"><Markdown text={notice.body} lineBreaks /></div>}
+          {notice.kind === 'brief' ? <BriefBody text={notice.body} /> : <div className="reply"><Markdown text={notice.body} lineBreaks answer /></div>}
           {laws.length > 0 && (
             <div className="row wrap">{laws.map((title, i) => (
               <button key={i} className="btn ghost small" onClick={() => onAsk!(`制度の変更の知らせ「${title}」を詳しく教えて`)}>{laws.length === 1 ? '詳しく' : `「${title}」を詳しく`}</button>
@@ -2208,10 +2208,6 @@ function NoticeRow({ notice, onRead, onOpenBrief, onAsk, selected, onSelect, onD
       )}
     </div>
   );
-}
-
-function roleLabel(role: string): string {
-  return ({ admin: '管理者', approver: '承認者', member: '一般', external: '外部協力者', developer: '開発者' } as Record<string, string>)[role] ?? role;
 }
 
 /** 利用者のカードに出す属性。ロールのうち最も強いもの（仕様書 第6.1.1節）。 */

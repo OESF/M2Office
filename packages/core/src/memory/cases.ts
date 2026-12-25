@@ -250,7 +250,7 @@ export class CaseNoteBuilder {
     const digests = (await repo.listConversationDigests(tenantId, userId, FIRST_DAYS + 2).catch(() => []))
       .filter((d) => d.compartment === null && d.day >= since)
       .sort((a, b) => a.day.localeCompare(b.day));
-    const runs = (await repo.listRunsWithJobs(tenantId, { limit: 100, requestedBy: userId }).catch(() => []))
+    const runs = (await repo.listRunsWithJobs(tenantId, { limit: 100, requestedBy: userId, kept: true }).catch(() => []))
       .filter(({ run }) => jstDay(new Date(run.startedAt)) >= since);
     // メールのカテゴリーの動き（第11.13.8節）。前に作った時より後に動いたもの。初めては 14 日
     const o = { tenantId, userId };

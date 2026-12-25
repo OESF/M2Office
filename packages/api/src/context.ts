@@ -1672,8 +1672,8 @@ export function buildHub(repo: Repository, registry: ToolRegistry, log: Logger, 
   });
 }
 
-/** 公式のヘルプの記事の置き場。既定はリポジトリ直下の `docs/help`。 */
-function helpDir(): string {
+/** 公式のヘルプの記事と図（`images/`）の置き場。既定はリポジトリ直下の `docs/help`。 */
+export function helpDir(): string {
   return process.env['HELP_DIR'] ?? appPath('docs', 'help');
 }
 

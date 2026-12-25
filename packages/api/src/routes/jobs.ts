@@ -76,7 +76,7 @@ export function jobsRoute(deps: AppDeps) {
 
   /**
    * 本人の実行の一覧（新しい順）。`agentId` で業務を、`before`（時刻）で続きを、`limit`（1〜50）で件数を絞れる
-   * （社内ナレッジ Q&A のこれまでの質問。仕様書 第9.5.4節）。
+   * （社内ナレッジ Q&A のこれまでの質問。仕様書 第9.5.4節）。`kept=1` なら、中身を消したものを除く。
    */
   app.get('/', async (c) => {
     const ctx = c.get('ctx');
@@ -89,7 +89,7 @@ export function jobsRoute(deps: AppDeps) {
     const offset = offsetOf(c.req.query('offset'));
     const [items, total] = await Promise.all([
       deps.repo.listRunsWithJobs(ctx.tenant.id, {
-        limit, requestedBy: ctx.user.id, ...(agentId ? { agentId } : {}), ...(before ? { before } : {}), ...(offset ? { offset } : {}),
+        limit, requestedBy: ctx.user.id, ...(agentId ? { agentId } : {}), ...(before ? { before } : {}), ...(offset ? { offset } : {}), ...(c.req.query('kept') === '1' ? { kept: true } : {}),
       }),
       deps.repo.countRuns(ctx.tenant.id, { requestedBy: ctx.user.id, ...(agentId ? { agentId } : {}) }),
     ]);

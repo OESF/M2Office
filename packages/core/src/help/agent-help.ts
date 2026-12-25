@@ -1,8 +1,8 @@
 /**
  * @file 業務のヘルプを、エージェント定義から組み立てる。
  *
- * 入力・進み方・承認の場所・「すること／しないこと」は定義とツールから機械的に作り、
- * 人が書くのは定義の `help` にある補足だけにする。業務が増えてもヘルプの書き漏れが起きない。
+ * 入力・承認の場所・進み方・つないだ外部のサービスは定義から機械的に作り、何ができるかは定義の `help` に人が書く。
+ * **ツールの説明は並べない。** AI が中で使う道具の一覧は、使う人が知りたいことの答えにならない（ADR-0220）。
  *
  * @see 仕様書 第6.10.5節 業務のヘルプは定義から作る
  */
@@ -18,18 +18,20 @@ export interface AgentHelpView {
   summary: string;
   /** 入力するもの。 */
   inputs: { key: string; title: string; required: boolean }[];
-  /** 進み方（ステップの表示名）。 */
+  /** 進み方（ステップの表示名）。承認で止まる業務だけ。止まらない業務では空。 */
   flow: string[];
   /** 承認が入る場所と、判断する人。 */
   approvals: { step: string; who: string }[];
-  /** この業務がすること（使うツールの説明）。 */
-  does: string[];
+  /** できること（人が書いたもの。無ければ空）。 */
+  can: string[];
+  /** この業務が使う、会社でつないだ外部のサービスの名前（Slack など）。 */
+  services: string[];
   examples: { title: string; input: Record<string, unknown> }[];
   notes: string[];
   faq: { q: string; a: string }[];
   /**
    * 書き手が書いた利用者向けの説明（スキルの `HELP.md`。仕様書 第12.12.4節）。
-   * あれば説明の本文にする。スキルの業務では `does`（ツールの説明）と `flow`（組み立てた段）を空にする
+   * あれば説明の本文にする。スキルの業務では `flow`（組み立てた段）を空にする
    */
   body?: string;
 }
@@ -40,7 +42,7 @@ const ROLE_NAMES: Record<string, string> = { admin: '管理者', approver: '承�
  * エージェント定義から業務のヘルプを組み立てる。
  *
  * @param def エージェント定義
- * @param registry ツールの登録簿。ツールの「すること」を引く
+ * @param registry ツールの登録簿。つないだ外部のサービスの名前を引く
  *
  * @remarks
  * どの業務にも同じになる決まり文句（「社外へ送ることはありません」など）は載せない（仕様書 第6.10.5節、第 0.130.0 版）
@@ -49,7 +51,7 @@ export function buildAgentHelp(
   def: AgentDefinition,
   registry: ToolRegistry,
 ): AgentHelpView {
-  const tools = registry.allowed(def.tools);
+  const services = registry.allowed(def.tools).flatMap((t) => (t.connection ? [t.connection.name] : []));
   const props = (def.inputs['properties'] ?? {}) as Record<string, { title?: string; format?: string }>;
   const required = new Set((def.inputs['required'] ?? []) as string[]);
 
@@ -71,10 +73,11 @@ export function buildAgentHelp(
     summary: def.help?.summary ?? def.description,
     // 形 hidden の欄は、画面の操作や秘書が渡す値であり、人が入力するものではない（仕様書 第9.2.8節）
     inputs: Object.entries(props).filter(([, p]) => p.format !== 'hidden').map(([key, p]) => ({ key, title: p.title ?? key, required: required.has(key) })),
-    // スキルの業務では、組み立てた段の名前とツールの説明を出さない（仕組みを見せるだけ。第12.12.4節）
-    flow: def.skill ? [] : def.steps.map((s) => stepLabel(s)),
+    // 承認で止まらない業務の「調べる → まとめる」は、使う人に何も伝えない。スキルの業務の組み立てた段も出さない（第12.12.4節）
+    flow: def.skill || approvals.length === 0 ? [] : def.steps.map((s) => stepLabel(s)),
     approvals,
-    does: def.skill ? [] : [...new Set(tools.map((t) => t.helpText))],
+    can: def.help?.can ?? [],
+    services: [...new Set(services)],
     examples,
     notes: def.help?.notes ?? [],
     faq: def.help?.faq ?? [],
@@ -91,7 +94,8 @@ export function agentHelpMarkdown(v: AgentHelpView): string {
   const lines = [v.summary, ''];
   // 書き手の説明（HELP.md）があれば、それを本文にする。見出しは記事の見出しより小さくする
   if (v.body) lines.push(v.body.replace(/^#\s+.*\n+/, '').replace(/^(#{1,5})\s/gm, '#$1 '), '');
-  if (v.does.length > 0) lines.push('## この業務がすること', ...v.does.map((d) => `- ${d}`), '');
+  if (v.can.length > 0) lines.push('## できること', ...v.can.map((d) => `- ${d}`), '');
+  if (v.services.length > 0) lines.push(`つないだ外部のサービス（${v.services.join('・')}）も使います。`, '');
   if (v.flow.length > 0) lines.push('## 進み方', v.flow.join(' → '), '');
   if (v.approvals.length > 0) {
     lines.push('## 承認が入る場所', ...v.approvals.map((a) => `- **${a.step}**: ${a.who}が判断します`), '');

@@ -1298,6 +1298,8 @@ code.uri { background: var(--subtle-bg); border: 1px solid var(--line); border-r
 .sources .fold .source { margin-top: calc(6px * var(--space-scale)); }
 /* 改行を保つ段落（業務の答え・成果物・送る本文） */
 .md-br { white-space: pre-line; }
+/* 枠の中の説明の文は薄くするが、答えの文は読むものなので、箇条書きと同じ濃さにする */
+.reply p.md-br, .md p.md-br { color: var(--ink); }
 .md-table th, .md-table td { min-width: 6em; }
 .md-table .md-code { overflow-wrap: anywhere; }
 
@@ -2184,6 +2186,9 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .md-img { display: block; max-width: min(100%, 600px); height: auto; border-radius: 6px; border: 1px solid var(--line); margin: calc(6px * var(--space-scale)) 0; }
 /* 運営者マニュアルの図（仕様書 第23.8.16節「図」）。本文の幅いっぱいに出し、枠と角の丸めは付けない（図の中に枠がある） */
 .md-img.md-figure { max-width: 100%; width: 100%; border: 0; border-radius: 0; }
+/* ヘルプの記事の画面の見本（仕様書 第6.10.9.1節）。本文の幅まで出し、押すと別のタブで大きく開く */
+.md-shot { display: block; margin: calc(10px * var(--space-scale)) 0 calc(14px * var(--space-scale)); }
+.md-shot .md-img { max-width: 100%; margin: 0; cursor: zoom-in; }
 /* マスター管理画面の設定。広い画面でも枠が伸びすぎないよう、幅に上限を置く */
 .ops-settings { max-width: 1080px; }
 .columns-cover { display: flex; flex-wrap: wrap; gap: calc(12px * var(--space-scale)); align-items: flex-start; }
@@ -2704,7 +2709,10 @@ fieldset.law-eyes legend { padding: 0 0 4px; }
 
 /* 社内ナレッジ Q&A の質問の欄。実行は欄の右（仕様書 第9.5.4節） */
 .ask-box { display: flex; gap: 8px; align-items: flex-end; }
-.ask-box textarea { flex: 1; min-width: 0; resize: vertical; }
+.ask-box textarea {
+  flex: 1; min-width: 0; resize: vertical; padding: calc(8px * var(--space-scale)) calc(10px * var(--space-scale));
+  border: 1px solid var(--line); border-radius: 4px; font: inherit; color: var(--ink); background: var(--input-bg);
+}
 .ask-box .btn { flex: none; }
 
 /* 管理の画面（パソコン）のメッセージの欄。スタッフのページと同じ部品を、広い幅に合わせて並べる（仕様書 第31.9.4節） */

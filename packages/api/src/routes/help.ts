@@ -7,9 +7,9 @@
  */
 
 import { Hono } from 'hono';
-import { noteText, queryEmbedder, suggestHelpNote, type HelpContext, type HelpScope } from '@m2office/core';
+import { noteText, queryEmbedder, readHelpImage, suggestHelpNote, type HelpContext, type HelpScope } from '@m2office/core';
 import { bkExtensionOf, LIBRARY_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, RECEPTION_EXTENSION_ID, EXPENSES_EXTENSION_ID, ACCOUNTING_EXTENSION_ID, CRM_EXTENSION_ID, PROJECTS_EXTENSION_ID, CARDS_EXTENSION_ID, HR_EXTENSION_ID, INVENTORY_EXTENSION_ID, SIGNAGE_EXTENSION_ID, WEB_COLUMNS_EXTENSION_ID, INQUIRIES_EXTENSION_ID, COMPETITORS_EXTENSION_ID, ANNOUNCEMENTS_EXTENSION_ID, WEB_REVIEW_EXTENSION_ID, CONTRACTS_EXTENSION_ID, SALES_DOCS_EXTENSION_ID, RESERVATIONS_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, DECISIONS_EXTENSION_ID, MEMBERS_EXTENSION_ID, PRINT_DESIGNS_EXTENSION_ID } from '@m2office/shared';
-import type { AppDeps } from '../context.js';
+import { helpDir, type AppDeps } from '../context.js';
 import { API_DOCS_CSP, apiDocsPage } from '../api-docs-page.js';
 import { agentGroup } from '../agent-group.js';
 import type { AppEnv } from '../middleware/tenant.js';
@@ -74,6 +74,17 @@ export function helpRoute(deps: AppDeps) {
     return c.html(apiDocsPage(doc.title, doc.text));
   });
 
+  /**
+   * 公式の記事の図（`docs/help/images/` の PNG。第6.10.9.1節）。ログインしている人なら誰でも。
+   *
+   * @remarks 図は架空のデータで撮った画面の見本で、会社のデータを含まない。だから記事ごとの出し分けはしない。置き場の外と PNG 以外は返さない
+   */
+  app.get('/images/:name', (c) => {
+    const png = readHelpImage(helpDir(), c.req.param('name'));
+    if (!png) return c.json({ error: '図が見つかりません' }, 404);
+    return c.body(new Uint8Array(png), 200, { 'content-type': 'image/png', 'x-content-type-options': 'nosniff', 'cache-control': 'private, max-age=300' });
+  });
+
   /** 記事の本文と、会社の補足（第6.10.7節）。管理者には補足を書けることを返す。 */
   app.get('/articles/:id', async (c) => {
     const { tenant, user } = c.get('ctx');
@@ -118,7 +129,7 @@ export function helpRoute(deps: AppDeps) {
     if (!def || ctx.disabledAgents.includes(def.id)) return c.json({ error: '業務が見つかりません' }, 404);
     // 会社の補足（業務の説明の記事 `agent-<業務の ID>` に書いたもの。第6.10.7節）
     const note = await deps.helpNotes.get(tenant.id, `agent-${def.id}`);
-    return c.json({ ...deps.help.agentHelp(def, ctx), companyNote: note?.text ?? null });
+    return c.json({ ...deps.help.agentHelp(def, ctx), companyNote: note?.text ?? null, guide: deps.help.guideOf(def.id, ctx) });
   });
 
   /** 記事が役に立ったか（ヘルプセンターの記事か、秘書の答え。押し直せば置き換える。第6.10.10節）。本人が読める記事だけ。 */
