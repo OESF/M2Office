@@ -84,7 +84,7 @@ git status --short                       # 未コミットの変更・未追跡�
 | 1 | 仕様書が更新済み | 変更した機能が `specification.md` にあるか。実装状況（第24.4節）が今の実装と合っているか。未決事項（第26章）の状態 |
 | 2 | テスト（評価セットを含む）が通る | `npm test`（ファイルヘッダー・ヘルプ・ツールの一覧の確認と単体テスト） |
 | 3 | 型とビルドが通る | `npm run typecheck` と `npm run build -w packages/web` |
-| 4 | テナント境界のテストが通る | `npm run smoke`。**開発サーバー（`npm run dev`）とデータベースが動いているときだけ**実行できる。動いていなければ、起動してよいかを尋ねる。勝手に起動・再起動しない |
+| 4 | テナント境界のテストを含む通しの確認が通る | `npm run smoke:isolated`（約 7 分。Docker だけがあれば動く。使い捨てのデータベースで流すので、開発のデータと鍵には触れない）。`npm run smoke` は見本の会社の Gemini の鍵を消すので使わない |
 | 4.1 | 依存の脆弱性と静的解析 | `npm run security:check`（「高」以上が無いこと。窓口に届かなければ「未確認」）。GitHub の Security の画面で CodeQL の新しい指摘が無いか（見られなければ「未確認」）（リリース規定 第6.1節の 9） |
 | 4.2 | Node.js のサポートの表 | `packages/shared/src/types/runtime.ts` の `NODE_RELEASE_LINES` を、公式の予定（https://raw.githubusercontent.com/nodejs/Release/main/schedule.json）と見比べる。違えば直してテストを流し直す（届かなければ「未確認」）。動いている Node.js のサポートの終わりまで 6 か月を切っていれば、更新を「配備で行うこと」に書く。セキュリティの修正の下限（`secure`）も、公式のセキュリティの発表（https://nodejs.org/en/blog/vulnerability）と見比べ、新しい発表があれば直して M2Medical に値を伝える（リリース規定 第6.1節の 10） |
 | 4.3 | 画面から入れた給与の表 | クラウド版のマスター管理画面の「法令の表」→「画面から入れた給与の表」に、本体に入っていない表があるかを三浦さんに尋ねる。あれば、書き出したファイルを `packages/core/src/hr/law/` に足し、`index.ts` の `LAW_BOOK` に並べてテストを流す（聞けなければ「未確認」）（リリース規定 第6.1節の 11） |

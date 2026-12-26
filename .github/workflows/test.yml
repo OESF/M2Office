@@ -1,0 +1,70 @@
+# テストを、まっさらなサーバーで流す（仕様書 第20.2.4.1節）。
+# main への push と pull request のたびに回す。鍵は使わない（推論は自動テスト用のスタブ、Google は見本の接続）。
+name: test
+
+on:
+  push:
+    branches: [main, 'ci/**'] # ci/ で始まる枝は、この流れそのものを直すときの試し用
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 同じ枝に続けて push したら、前の回は止める
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: 型・ビルド・文書の検査
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build -w packages/web
+      - run: npm run test:docs
+      - run: npm run test:long
+
+  unit:
+    name: 単体テスト（${{ matrix.shard }}/4）
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: { shard: [1, 2, 3, 4] }
+    services:
+      db: &db
+        image: pgvector/pgvector:pg17
+        env: { POSTGRES_USER: m2office, POSTGRES_PASSWORD: m2office, POSTGRES_DB: m2office }
+        ports: ['3105:5432']
+        options: --health-cmd "pg_isready -U m2office" --health-interval 3s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run db:migrate && npm run db:seed
+      - run: npm run test:unit
+        env:
+          TEST_SHARD: ${{ matrix.shard }}/4
+
+  smoke:
+    name: 通しの確認
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      db: *db
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run smoke:isolated
+        env:
+          SMOKE_DB: postgres://m2office:m2office@localhost:3105/m2office

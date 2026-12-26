@@ -417,6 +417,10 @@ function chooseTools(tools: string[], prompt: string): Call[] {
   if (has('schedule.confirm_prepare') && instruction.includes('schedule.confirm_prepare')) {
     return [{ name: 'schedule.confirm_prepare', args: { requestId: extractField(prompt, 'requestId') } }];
   }
+  // 会社の決まりをメールで知らせる（第63.8節）: 知らせの ID と文を、入力のまま渡す
+  for (const name of ['rules.mail_context', 'rules.mail_send']) {
+    if (has(name) && instruction.includes(name)) return [{ name, args: { noticeId: extractField(prompt, 'noticeId'), message: extractField(prompt, 'message') } }];
+  }
   if (has('deliveries.send') && instruction.includes('deliveries.send')) {
     return [{ name: 'deliveries.send', args: { deliveryId: extractField(prompt, 'deliveryId') } }];
   }

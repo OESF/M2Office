@@ -682,7 +682,7 @@ SKILL.md で同梱していない接続のツールを `allowed-tools` に書く
 ```bash
 npm run typecheck
 npm test --prefix ../..          # 単体テスト（承認ゲート、通知の宛先、定時実行の時刻など）
-node ../../scripts/smoke.mjs     # API とワーカーを起動した状態で
+npm run smoke:isolated --prefix ../..   # 通しの確認（使い捨てのデータベースで流す）
 ```
 
 ## 関連文書

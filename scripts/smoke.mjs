@@ -104,12 +104,13 @@ console.log('\n■ 1. 疎通と一覧');
 
   const { body } = await call('a', '/v1/agents');
   // 拡張機能を導入している場合はその分が増えるため、公式の業務エージェントだけを数える
-  const official = (body.agents ?? []).filter((a) => !a.extension);
+  // 採用支援は人事区画に入った人にだけ見えるため、前の回の設定が残っているかで変わる。数えない（■ 101 で別に確かめる）
+  const official = (body.agents ?? []).filter((a) => !a.extension && a.id !== 'recruiting');
   // 段取りの報告（第10.14節）・日程調整の招待・外部のアプリからの配信（第13.4.4節）・メールの返事を送る（第9.5.1.1節）はメニューに出ない中の業務。
   // メールの整理と返信待ちの追跡は、第 0.540.0 版でメールの画面に置き換えた（前の実行の記録のため定義は残し、メニューに出さない）
   // 会社の見た目（第46章）・拡張機能を作る（第50.8節）・報告の書き出し（第52章）・会社の決まりづくりとその知らせ（第63章）は秘書や画面から頼む業務で、メニューに出ない
-  official.length === 25 && official.filter((a) => a.menu === false).map((a) => a.id).sort().join() === 'company-design,company-rules,company-rules-mail,delivery-send,extension-builder,inbox-triage,mail-reply-send,reply-followup,report-export,scheduling-confirm,secretary-plan-report'
-    ? ok(`公式の業務エージェントが 25 件（うち中の業務と置き換えた業務 11。${official.map((a) => a.name).join(' / ')}）`)
+  official.length === 24 && official.filter((a) => a.menu === false).map((a) => a.id).sort().join() === 'company-design,company-rules,company-rules-mail,delivery-send,extension-builder,inbox-triage,mail-reply-send,reply-followup,report-export,scheduling-confirm,secretary-plan-report'
+    ? ok(`公式の業務エージェントが 24 件（うち中の業務と置き換えた業務 11。${official.map((a) => a.name).join(' / ')}）`)
     : ng('エージェントの一覧が取得できない', JSON.stringify(body));
 }
 
@@ -10282,6 +10283,103 @@ console.log('\n■ 151. クルーのロール（ROLE.md で取り込める・SKI
   mine?.originText === '自社' && builtin.length > 0 && builtin.every((x) => x.originText === '')
     ? ok('出どころの印: 取り込んだクルーは「自社」、組み込みの拡張機能は印なし') : ng('印が違う', JSON.stringify({ mine: mine?.originText, builtin: builtin.map((x) => x.originText) }));
   await call('a', `/v1/admin/extensions/${ID}`, { method: 'DELETE' });
+}
+
+console.log('\n■ 152. 承認の後に動く中の業務を、最後まで動かす（日程調整の招待・外部のアプリからの配信・決まりの知らせのメール。第20.2.4.1節）');
+if (!process.env.SMOKE_ISOLATED) {
+  ok('返事の見回りが 15 分ごとのため、使い捨ての環境（npm run smoke:isolated）でだけ確かめる');
+} else {
+  const { default: pg } = await import('pg');
+  const owner = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL });
+  await owner.connect();
+  /** 業務の実行が、指定した状態になるまで待って返す。 */
+  const latestRun = async (agentId, statuses, since, timeoutMs = 60_000) => {
+    const end = Date.now() + timeoutMs;
+    for (;;) {
+      const { rows } = await owner.query('select r.id, r.status, r.failure_reason from runs r join jobs j on j.id = r.job_id where j.agent_id = $1 and j.created_at >= $2 order by j.created_at desc limit 1', [agentId, since]);
+      if ((rows[0] && statuses.includes(rows[0].status)) || Date.now() > end) return rows[0] ?? null;
+      await sleep(500);
+    }
+  };
+  /** 承認して、終わるまで待つ。 */
+  const approveRun = async (runId, who = 'admin') => {
+    const ap = await approvalFor('a', runId, who);
+    if (!ap) return { status: '承認が見つからない' };
+    const r = await call('a', `/v1/approvals/${ap.id}`, { method: 'POST', body: JSON.stringify({ decision: 'approved', comment: null }) }, who);
+    if (r.status !== 200) return { status: `承認できない（${r.status}）`, present: ap.present };
+    const done = await waitFor('a', runId, ['completed', 'failed'], 30_000, who);
+    return { status: done?.run?.status, reason: done?.run?.failureReason, out: JSON.stringify((done?.steps ?? []).map((s) => s.output)), present: ap.present ?? '' };
+  };
+  const END = ['awaiting_approval', 'completed', 'failed'];
+  try {
+    // 日程調整の招待: 社外の人の返事で候補が選ばれたら始まり、承認の後に予定を作る
+    const since = new Date();
+    const { body: j } = await call('a', '/v1/jobs', { method: 'POST', body: JSON.stringify({ agentId: 'scheduling', input: { title: '見本工房様と打ち合わせ', attendees: 'member@alpha.example.jp, suzuki@workshop.example.jp', durationMin: '60' } }) }, 'member');
+    await waitFor('a', j.runId, END, 30_000, 'member');
+    const sent = await approveRun(j.runId, 'member');
+    const invite = sent.status === 'completed' ? await latestRun('scheduling-confirm', END, since) : null;
+    const invited = invite?.status === 'awaiting_approval' ? await approveRun(invite.id, 'member') : invite;
+    invited?.status === 'completed' ? ok('日程調整の招待: 返事で決まった候補を、承認の後に予定にして招待する') : ng('日程調整の招待が最後まで進まない', JSON.stringify({ sent, invite, invited }).slice(0, 700));
+  } catch (err) {
+    ng('日程調整の招待の確認が途中で止まった', String(err));
+  }
+
+  let appId = null;
+  try {
+    // 外部のアプリからの配信: 承認の後、ワーカーが 1 通ずつ送る
+    await call('a', '/v1/admin/extensions/inquiries/enabled', { method: 'PUT', body: JSON.stringify({ enabled: true }) });
+    const box = await call('a', '/v1/admin/extensions/inquiries/mailbox/connect', { method: 'POST', body: '{}' });
+    const made = await call('a', '/v1/admin/apps', { method: 'POST', body: JSON.stringify({ name: 'スモークの配信の最後まで' }) });
+    appId = made.body?.app?.id;
+    await call('a', `/v1/admin/apps/${appId}`, { method: 'PUT', body: JSON.stringify({ functions: ['deliveries.send'], settings: { deliveries: { maxRecipients: 10 } } }) });
+    const asApp = (path, init = {}) => fetch(`${API}${path}`, { ...init, headers: { 'x-tenant': 'a', authorization: `Bearer ${made.body?.key}`, 'content-type': 'application/json' } }).then(async (r) => ({ status: r.status, body: await r.json().catch(() => null) }));
+    const since = new Date();
+    const requestId = `smoke-${Date.now()}`;
+    const accepted = await asApp('/v1/deliveries', { method: 'POST', body: JSON.stringify({
+      requestId, title: '休業のお知らせ', channel: 'mail', sendAt: null, values: {}, logo: null,
+      template: { subject: '年末の休業のお知らせ', html: '', text: '{{name}} 様\n年末は休業します。\n{{unsubscribe_url}}', line: null },
+      recipients: [{ recipientId: 'r1', name: '見本 一郎', email: 'ichiro@workshop.example.jp' }, { recipientId: 'r2', name: '見本 二郎', email: 'jiro@workshop.example.jp' }],
+    }) });
+    const run = await latestRun('delivery-send', END, since, 30_000);
+    const done = run?.status === 'awaiting_approval' ? await approveRun(run.id) : run;
+    let results = null;
+    for (const end = Date.now() + 90_000; Date.now() < end; await sleep(1000)) {
+      results = await asApp(`/v1/deliveries/${requestId}/results`);
+      if ((results.body?.results ?? []).length >= 2) break;
+    }
+    done?.status === 'completed' && (results?.body?.results ?? []).length === 2 && results.body.results.every((r) => r.status === 'sent')
+      ? ok('外部のアプリからの配信: 承認の後、宛先ごとに 1 通ずつ送り、結果を取りに来られる')
+      : ng('外部のアプリからの配信が最後まで進まない', JSON.stringify({ box: box.body, accepted, run, done, results: results?.body }).slice(0, 900));
+  } catch (err) {
+    ng('外部のアプリからの配信の確認が途中で止まった', String(err));
+  } finally {
+    if (appId) {
+      await call('a', `/v1/admin/apps/${appId}/stop`, { method: 'POST', body: '{}' }).catch(() => undefined);
+      await call('a', `/v1/admin/apps/${appId}`, { method: 'DELETE' }).catch(() => undefined);
+    }
+  }
+
+  try {
+    // 会社の決まりをメールで知らせる: 決まりを 1 つ決め、アカウントの無い従業員に、承認の後に送る
+    await call('a', '/v1/admin/extensions/hr/enabled', { method: 'PUT', body: JSON.stringify({ enabled: true }) });
+    await call('a', '/v1/hr/employees', { method: 'POST', body: JSON.stringify({ name: '見本 三郎', code: `mail-${Date.now()}`, email: 'saburo@workshop.example.jp', hiredOn: '2024-04-01', employment: 'part', terms: { wageType: 'hourly', wageAmount: 1300, weeklyHours: 20, weeklyDays: 3, socialInsurance: false, employmentInsurance: true, work: '受付' } }) });
+    let d = (await call('a', '/v1/company-rules', { method: 'POST', body: JSON.stringify({ kind: 'expense' }) })).body;
+    const id = d.id;
+    for (let i = 0; i < 20 && d?.question; i++) d = (await call('a', `/v1/company-rules/${id}/answers`, { method: 'POST', body: JSON.stringify({ questionId: d.question.id, answer: { state: 'omakase' } }) })).body;
+    const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(new Date());
+    const decided = await call('a', `/v1/company-rules/${id}/decide`, { method: 'POST', body: JSON.stringify({ effectiveFrom: today }) });
+    const told = await call('a', `/v1/company-rules/${id}/notify`, { method: 'POST', body: JSON.stringify({ message: '経費の決まりを決めました。', mail: true }) });
+    const runId = told.body?.mailRunId;
+    if (runId) await waitFor('a', runId, END, 30_000);
+    const done = runId ? await approveRun(runId) : null;
+    done?.status === 'completed' && /saburo@workshop\.example\.jp/.test(JSON.stringify(done.present)) && /"sent":1/.test(done.out.replaceAll('\\', ''))
+      ? ok('会社の決まりをメールで知らせる: 宛先と本文を見せて承認を求め、アカウントの無い従業員に送る')
+      : ng('決まりの知らせのメールが最後まで進まない', JSON.stringify({ d, decided: decided.body, told: told.body, done }).slice(0, 1200));
+    await dropKnowledge(decided.body?.knowledgeId);
+  } catch (err) {
+    ng('決まりの知らせのメールの確認が途中で止まった', String(err));
+  }
+  await owner.end();
 }
 
 console.log('');

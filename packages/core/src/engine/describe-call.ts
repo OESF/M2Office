@@ -6,6 +6,8 @@
  * （2026-09-25 の受け入れテストで、承認した人が何を承認したのか分からなかった）。
  */
 
+import { choiceLabel } from './choice-labels.js';
+
 /** 呼び出し 1 件。 */
 export interface DescribedCall {
   name: string;
@@ -99,7 +101,7 @@ export function describeCall(call: DescribedCall, ctx: DescribeContext = {}): st
       return [`**メールの下書きを作ります**（送りません）: 宛先 ${str(a['to']) || '（なし）'}／件名「${str(a['subject']) || '（件名なし）'}」`, quote(str(a['body']))].join('\n');
     case 'calendar.create': {
       const who = list(a['attendees']);
-      return `**予定を登録し、招待を送ります**: ${str(a['title']) || '（題名なし）'}（${jpDate(str(a['start']))}〜${jpDate(str(a['end']))}）${who.length ? `／参加者 ${who.join('、')}` : ''}`;
+      return `**${who.length ? '予定を登録し、招待を送ります' : '予定を登録します'}**: ${str(a['title']) || '（題名なし）'}（${jpDate(str(a['start']))}〜${jpDate(str(a['end']))}）${who.length ? `／参加者 ${who.join('、')}` : ''}`;
     }
     case 'calendar.update': {
       const parts = [
@@ -142,7 +144,8 @@ export function describeCall(call: DescribedCall, ctx: DescribeContext = {}): st
       // 確かめた中身も無いツールは、ツールの説明と、ID でない文字の引数だけを出す
       const shown = Object.entries(a)
         .filter(([k, v]) => typeof v === 'string' && v.trim() && !/id$/i.test(k))
-        .map(([, v]) => (String(v).length > 80 ? `${String(v).slice(0, 80)}…` : String(v)));
+        .map(([k, v]) => choiceLabel(call.name, k, String(v).trim()))
+        .map((v) => (v.length > 80 ? `${v.slice(0, 80)}…` : v));
       return `**${help.replace(/。.*$/, '')}**${shown.length ? `: ${shown.join('／')}` : ''}`;
     }
   }
