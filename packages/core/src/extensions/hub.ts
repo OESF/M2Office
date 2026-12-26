@@ -13,7 +13,7 @@ import { randomUUID } from 'node:crypto';
 import { withTemplateEffect } from '../effect/works.js';
 import { missingSettings } from './settings.js';
 import { toRoleFiles } from './skill.js';
-import { RISK_ORDER, SITE_UPDATES_EXTENSION_ID, isCrewIcon, type AgentDefinition, type RiskLevel, type TenantSettings } from '@m2office/shared';
+import { RISK_ORDER, SITE_UPDATES_EXTENSION_ID, isCrewIcon, type AgentDefinition, type CrewGuide, type RiskLevel, type TenantSettings } from '@m2office/shared';
 import type { InstalledExtension, PrivateExtensionSource, Repository, TenantConnection } from '../repository/types.js';
 import type { ToolRegistry } from '../tools/registry.js';
 import type { McpClient, McpToolInfo } from '../connectors/mcp.js';
@@ -151,6 +151,17 @@ export interface ExtensionEntry {
    * @remarks クルーのファイルのアイコン（`icon.png`・`m2office-icon`）より先に出す。クルーのファイルには書かない
    */
   companyIcon?: string;
+  /** AI が、いまの中身の使い方をもう見たか（足りていると見たときも真。第6.10.5.2節）。 */
+  guideFresh?: boolean;
+}
+
+/**
+ * AI が書いた使い方が、いまの中身から書いたものか（第6.10.5.2節）。版が違うか、書いた後に取り込み直していれば古い。
+ *
+ * @param importedAt いまの中身を取り込んだ日時
+ */
+export function isFreshGuide(guide: CrewGuide | null | undefined, version: string, importedAt: string | Date): boolean {
+  return !!guide?.madeAt && guide.version === version && new Date(guide.madeAt).getTime() >= new Date(importedAt).getTime();
 }
 
 /**
@@ -316,7 +327,7 @@ export class ExtensionHub {
       repo.listDisabledConnectorTools(tenantId), repo.getTenantSettings(tenantId),
     ]);
     const disabledTools = new Set(disabledRows.map((d) => connectorToolName(d.connectorId, d.toolName)));
-    const packages: { pkg: ExtensionPackage; origin: 'official' | 'private'; community?: PrivateExtensionSource }[] =
+    const packages: { pkg: ExtensionPackage; origin: 'official' | 'private'; community?: PrivateExtensionSource; importedAt?: string }[] =
       this.deps.packages.map((pkg) => ({ pkg, origin: 'official' }));
     const takenAgents = new Set(this.officialAgents().map((a) => a.id));
     for (const rec of privates) {
@@ -330,14 +341,18 @@ export class ExtensionHub {
       for (const a of pkg.agents) takenAgents.add(a.id);
       // 会社やコミュニティの拡張機能の点検の観点（REVIEW.md）は、段 4（開発キット）までは効かせない（第55.13.1節、Q-487）
       const own = { ...pkg, agents: pkg.agents.map(withoutReview) };
-      packages.push({ pkg: own, origin: 'private', ...(rec.source?.kind === 'community' ? { community: rec.source } : {}) });
+      packages.push({ pkg: own, origin: 'private', importedAt: rec.importedAt, ...(rec.source?.kind === 'community' ? { community: rec.source } : {}) });
     }
 
-    const entries: ExtensionEntry[] = packages.map(({ pkg: filed, origin, community }) => {
+    const entries: ExtensionEntry[] = packages.map(({ pkg: filed, origin, community, importedAt }) => {
       const rec = installed.find((i) => i.extensionId === filed.manifest.id) ?? null;
       // 会社の呼び名（第54.8.2節）。メニュー・管理者ページ・秘書・知らせは呼び名を使い、元の名前は originalName に残す
       const alias = rec?.displayName?.trim() && rec.displayName.trim() !== filed.manifest.name ? rec.displayName.trim() : null;
-      const pkg = alias ? { ...filed, manifest: { ...filed.manifest, name: alias } } : filed;
+      const named = alias ? { ...filed, manifest: { ...filed.manifest, name: alias } } : filed;
+      // 説明の足りないクルーに AI が書いた使い方（第6.10.5.2節）。いまの中身から書いたものだけを出す
+      const guideFresh = importedAt !== undefined && isFreshGuide(rec?.guide, filed.manifest.version, importedAt);
+      const guide = guideFresh && !rec?.guide?.hidden ? rec?.guide?.text : '';
+      const pkg = guide ? { ...named, agents: named.agents.map((a) => (a.help ? { ...a, help: { ...a.help, aiBody: guide } } : a)) } : named;
       const needsReconsent = rec !== null && !covers(rec.consentedPermissions, consentSnapshot(pkg));
       // 要るもの（第54.4.6節）。入れた後に業務を切った・接続を外したら、使えないものにする（表のデータは消さない）
       const unmet = [
@@ -348,7 +363,7 @@ export class ExtensionHub {
       return {
         pkg, origin, installed: rec, needsReconsent, unmet, active: rec !== null && rec.enabled && !needsReconsent && unmet.length === 0,
         ...(community ? { community } : {}), ...(alias ? { originalName: filed.manifest.name } : {}),
-        ...(isCrewIcon(rec?.iconName) ? { companyIcon: rec.iconName } : {}),
+        ...(isCrewIcon(rec?.iconName) ? { companyIcon: rec.iconName } : {}), ...(guideFresh ? { guideFresh } : {}),
       };
     });
     // 内蔵の拡張（名刺管理・在庫管理・人事・給与・サイネージ。第12.13節）。導入の手順は無く、会社の設定の入り切りだけで決まる

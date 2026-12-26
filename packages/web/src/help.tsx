@@ -507,7 +507,7 @@ function inline(s: string): ReactNode {
  * 説明は一度読めば済む。毎回、入力欄の上に置くと、繰り返し使う人にとっては
  * 入力欄を下へ押し下げるだけのものになる。
  *
- * @param onExample 実行例を押したときに、入力欄へ入れる値を受け取る
+ * @param onExample 実行例を押したときに、入力欄へ入れる値を受け取る（表を持つクルーの画面では、秘書の入力欄へ入れる）
  * @param extension クルーか拡張機能の業務なら、その名前と提供者。説明の最後に出す（入力の画面には出さない）
  */
 export function AgentHelpTip({ agentId, onExample, extension }: {
@@ -550,9 +550,16 @@ export function AgentHelpTip({ agentId, onExample, extension }: {
       >？</button>
       {open && at && (
     <div className="helptip-pop agent-help" role="note" style={{ top: at.top, left: at.left, width: at.width }}>
-      <p className="summary">{help.summary}</p>
+      {help.summary && <p className="summary">{help.summary}</p>}
       {/* 書き手が書いた説明（スキルの HELP.md。仕様書 第12.12.4節）。あれば本文にする */}
       {help.body && <div className="md agent-help-body"><Markdown text={help.body.replace(/^#\s+.*\n+/, '')} lineBreaks /></div>}
+      {/* 書き手の説明が足りないクルーに、AI が書いた使い方（仕様書 第6.10.5.2節）。書き手のものと見分けられるようにする */}
+      {help.aiBody && (
+        <div className="md agent-help-body">
+          <Markdown text={help.aiBody} lineBreaks />
+          <p className="muted small">AI がクルーの中身から作った説明です</p>
+        </div>
+      )}
       {/* 会社の補足（第6.10.7節）。管理者がヘルプセンターの業務の記事で書く */}
       {help.companyNote && <div className="company-note"><h4>当社の補足</h4><p className="small">{help.companyNote}</p></div>}
       {help.can.length > 0 && (

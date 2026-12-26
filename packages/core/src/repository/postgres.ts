@@ -12,6 +12,7 @@ import { createPool } from './pool.js';
 import type {
   Approval, Artifact, AuditEvent, Brief, Job, JobOrigin, Notification, Run, RunStep, Schedule, Session,
   StoredFile, Tenant, TenantSettings, User, UserGroup, GroupChatSpace, UserSettings,
+  CrewGuide,
 } from '@m2office/shared';
 import { DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, STANDARD_SYNONYMS, normalizeTextSize } from '@m2office/shared';
 import type { AgentEvent, AskedRun, Plan, PlanStep, DecidedApproval, AuditQuery, CompartmentAssignment, Conversation, ConversationDigest, MemoryCandidate, Promotion, CredentialKind, GoogleConnection, UserPhoto, TenantCredential, TenantConnection, ConnectionSecret, UserConnection, DisabledConnectorTool, InstalledExtension, PrivateExtension, KnowledgeEmbedItem, KnowledgeEmbedStatus, KnowledgeItem, KnowledgeSearchOptions, KnowledgeSearchResult, KnowledgeSectionView, KnowledgeStatus, KnowledgeVersion, Memory, MemoryEmbedItem, CaseNote, LiveRecording, QuoteRecord, ScheduleRequest, Repository, RunFilter, RunStatRow, UserProfile } from './types.js';
@@ -2468,7 +2469,7 @@ export class PostgresRepository implements Repository {
     return this.q<InstalledExtension>(tenantId,
       `select tenant_id as "tenantId", extension_id as "extensionId", version,
               consented_permissions as "consentedPermissions", installed_by as "installedBy",
-              installed_at as "installedAt", enabled, display_name as "displayName", icon_name as "iconName"
+              installed_at as "installedAt", enabled, display_name as "displayName", icon_name as "iconName", guide
          from tenant_extensions where tenant_id = $1 order by installed_at`,
       [tenantId]);
   }
@@ -2889,6 +2890,13 @@ export class PostgresRepository implements Repository {
     const rows = await this.q<{ extension_id: string }>(tenantId,
       `update tenant_extensions set icon_name = $3 where tenant_id = $1 and extension_id = $2 returning extension_id`,
       [tenantId, extensionId, icon]);
+    return rows.length > 0;
+  }
+
+  async patchExtensionGuide(tenantId: string, extensionId: string, patch: CrewGuide): Promise<boolean> {
+    const rows = await this.q<{ extension_id: string }>(tenantId,
+      `update tenant_extensions set guide = coalesce(guide, '{}'::jsonb) || $3::jsonb where tenant_id = $1 and extension_id = $2 returning extension_id`,
+      [tenantId, extensionId, JSON.stringify(patch)]);
     return rows.length > 0;
   }
 

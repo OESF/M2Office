@@ -1016,7 +1016,20 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
             if (!app) return extAppsLoaded ? <p className="muted">このクルーは見つからないか、使えません。</p> : <p className="muted">読み込み中…</p>;
             return (
               <>
-                <ViewTitle>{app.name}</ViewTitle>
+                <ViewTitle>
+                  {app.name}{' '}
+                  {/* クルーの使い方（仕様書 第6.10.5.2節）。例は秘書の入力欄に入れるだけで、送らない（見本が本物の記録にならないように） */}
+                  {app.agentId && (
+                    <AgentHelpTip
+                      agentId={app.agentId}
+                      extension={app.publisher ? { name: app.name, publisher: app.publisher } : null}
+                      onExample={(input) => {
+                        const text = Object.values(input).find((v): v is string => typeof v === 'string' && v.trim() !== '');
+                        if (text) setHomeRequest({ kind: 'write', text, n: Date.now() });
+                      }}
+                    />
+                  )}
+                </ViewTitle>
                 <ExtensionApp app={app} table={view.table} recordId={view.recordId} changeKey={extChangeKey}
                   onOpen={(table, recordId) => setView({ kind: 'extApp', extensionId: app.id, table, recordId, name: app.name })} />
               </>
@@ -1416,7 +1429,7 @@ const VIEW_LABELS: Record<string, string> = {
 };
 
 /** 最初の画面から秘書の帯へ渡す頼み（仕様書 第6.1.5節）。\`n\` は頼むたびに変える番号。 */
-type HomeRequest = { kind: 'ask'; text: string; n: number } | { kind: 'voice'; n: number };
+type HomeRequest = { kind: 'ask' | 'write'; text: string; n: number } | { kind: 'voice'; n: number };
 
 /**
  * 最初の画面（仕様書 第6.1.5節、ADR-0119）。秘書の顔と名乗り・呼びかけ・今日の様子・次の頼みの候補・会話の例を出す。
@@ -1823,6 +1836,8 @@ function SecretaryBar({ drive, lookups, avatar, captions, request, onRequestTake
   useEffect(() => {
     if (!request || busy) return;
     onRequestTaken();
+    // クルーの説明の例は、入力欄に入れるだけにして、本人が直してから送る（仕様書 第6.10.5.2節）
+    if (request.kind === 'write') { setText(request.text); box.current?.focus(); return; }
     if (request.kind === 'voice') { if (!call) void toggleVoice(); } else void send(request.text);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request, busy]);

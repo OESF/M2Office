@@ -609,6 +609,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `GET` ／ `DELETE /v1/admin/extensions/share-drafts/:id` ／ `POST …/share-drafts/:id/submit` | 管理者: 出す形の中身と除いたもの ／ 取りやめる ／ 承認として運営の受け付けに置く（本文 `approve: true` が要る。`author` で作った人として載せる名前。社外に出るもの。監査ログ `extension.share_template`） |
 | `POST /v1/admin/extensions/:id/install` | 管理者: 同意して導入（本文に `consent: true`）。導入すると有効になる。同梱の接続は会社の接続として登録する（同じ ID が別の接続先で登録済みなら `notices` で知らせる）。公式のスキルの写しを入れると、元の公式のスキルを切る（`notices` で知らせ、監査ログに残す。第50.19.5節） |
 | `PUT /v1/admin/extensions/:id/name` | 管理者: 入れたクルーの名前を会社の呼び名に変える（本文に `name`。空で元の名前に戻す）。クルーのファイルと働きには触らず、版も上げない。ほかのクルーと同じ名前なら 400。一覧の `originalName` に元の名前、`renamable`・`editable` に名前を変えられるか・画面で直せるかを返す（第54.8.2節） |
+| `PUT /v1/admin/extensions/:id/guide` | 管理者: 説明の足りないクルーに AI が書いた使い方を、出さない・また出す（本文に `hidden`）。出さない間は書き直しもしない（仕様書 第6.10.5.2節） |
 | `PUT /v1/admin/extensions/:id/enabled` | 管理者: 有効・無効の切り替え（本文に `enabled`）。権限が増えた版は 409。必須の会社ごとの設定が空なら 409（第54.7.1節）。内蔵の拡張（名刺管理・在庫管理）は会社の設定で入り切りし、データは消さない（導入と削除は 409。仕様書 第12.13節） |
 | `GET /v1/admin/extensions/:id/company-settings` | 管理者: 拡張機能の会社ごとの設定（`items`: 項目と値・`missing`: 必須なのに空の項目・`choices`: 人とグループの候補）。仕様書 第54.7.1節 |
 | `GET /v1/admin/extensions/community` | 管理者: コミュニティの配布元の目録（`enabled`・`items`: 名前・説明・作った人・ライセンス・版・入れている版・新しい版があるか）。`M2O_COMMUNITY_CATALOG` が空なら `enabled: false`。運営が中身を確かめていない（未審査）。仕様書 第54.7.2節 |

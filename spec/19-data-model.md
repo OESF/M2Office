@@ -104,7 +104,7 @@
 | `tenants` | tenant | テナント台帳。アプリは参照のみ |
 | `users`・`compartments`・`jobs`・`runs`・`approvals`・`artifacts`・`knowledge_items`・`audit_events`・`schedules`・`notifications`・`sessions`・`files`・`tenant_settings`・`user_settings` | 同名のエンティティ | `tenant_id` による RLS（第8.5.5節） |
 | `run_steps`・`compartment_members` | run_step・compartment_member | 親の表（`runs`・`compartments`）を通じた RLS |
-| `tenant_extensions` | installation（導入と同意した権限、有効・無効） | `tenant_id` による RLS |
+| `tenant_extensions` | installation（導入と同意した権限、有効・無効、会社の呼び名とアイコン、AI が書いた使い方） | `tenant_id` による RLS |
 | `tenant_extension_packages` | extension（ファイルから取り込んだ自社専用のもの。第12.10.6節） | `tenant_id` による RLS |
 | `user_groups`・`user_group_members` | user_group・user_group_member（第16.7節） | `tenant_id` による RLS |
 | `compartment_groups` | compartment_group（第16.7.5節） | `tenant_id` による RLS |

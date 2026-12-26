@@ -172,6 +172,23 @@ export interface AgentHelp {
    * @remarks あれば業務の説明の本文にし、「進み方」は出さない
    */
   body?: string;
+  /**
+   * AI がクルーの中身から書いた使い方（Markdown。仕様書 第6.10.5.2節）。書き手の説明が足りないときだけある。
+   *
+   * @remarks 書き手の説明の下に、出どころを付けて出す。クルーのファイルには無く、会社ごとの組み立てのときに足す
+   */
+  aiBody?: string;
+}
+
+/** AI がクルーの中身から書いた使い方の記録（導入の記録に持つ。仕様書 第6.10.5.2節）。 */
+export interface CrewGuide {
+  /** 元にしたクルーの版。いまの版と違えば出さない。 */
+  version?: string;
+  madeAt?: string;
+  /** 使い方（Markdown）。書き手の説明で足りていれば空。 */
+  text?: string;
+  /** 管理者が出さないことにした。 */
+  hidden?: boolean;
 }
 
 /** 品質検証用のテストケース（仕様書 第18.2節）。 */

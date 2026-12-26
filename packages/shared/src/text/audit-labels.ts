@@ -93,6 +93,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'extension.uninstall': 'クルーか拡張機能を削除した',
   'extension.enable': 'クルーか拡張機能を有効にした',
   'extension.disable': 'クルーか拡張機能を無効にした',
+  'extension.guide': 'クルーの AI が書いた使い方を足したか、出すかを変えた',
   'extension.tool.toggle': 'ツールを入り切りした',
   'user.invite': '利用者を招待した',
   'user.invite_refused': '窓口のアカウントを利用者として招待しようとしたので断った',

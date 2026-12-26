@@ -4,7 +4,7 @@
  * @see 仕様書 第50.8節・第50.19.5節・第50.19.6節・第50.19.10節
  */
 
-import { DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, type TenantSettings } from '@m2office/shared';
+import { DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, type CrewGuide, type TenantSettings } from '@m2office/shared';
 import {
   BUILTIN_TOOLS, ExtTableService, ExtensionBuilder, ExtensionLifecycle, MemoryExtRecordStore, MemoryExtensionUsageStore, MemoryExtensionVersionStore,
   MemoryRuleFiringStore, MemoryTemplateShareStore, ToolRegistry, decodeFiles, loadExtensionFiles,
@@ -73,6 +73,7 @@ export function setup(official: ExtensionPackage[] = [], extra: { templates?: Ex
     setExtensionEnabled: async (_t: string, id: string, on: boolean) => { const x = records_.find((r) => r.extensionId === id); if (x) x.enabled = on; return !!x; },
     setExtensionDisplayName: async (_t: string, id: string, name: string | null) => { const x = records_.find((r) => r.extensionId === id); if (x) x.displayName = name; return !!x; },
     setExtensionIconName: async (_t: string, id: string, icon: string | null) => { const x = records_.find((r) => r.extensionId === id); if (x) x.iconName = icon; return !!x; },
+    patchExtensionGuide: async (_t: string, id: string, patch: CrewGuide) => { const x = records_.find((r) => r.extensionId === id); if (x) x.guide = { ...x.guide, ...patch }; return !!x; },
     listUsers: async () => [
       { id: 'u-admin', tenantId: 't1', email: 'a@x.example', displayName: '管理者', roles: ['admin'], status: 'active' },
       { id: 'u-admin2', tenantId: 't1', email: 'b@x.example', displayName: '副管理者', roles: ['admin'], status: 'active' },
@@ -126,7 +127,7 @@ export function setup(official: ExtensionPackage[] = [], extra: { templates?: Ex
     hub: hub as never, repo: repo as never, usage, firings, versions, builder, llmFor: async () => llm,
   });
   return {
-    builder, privates, installed, installedRecords: records_, audits, notifications, records, versions, tables, usage, firings, digests, learningOff, lifecycle, shares, templates,
+    builder, repo: repo as unknown as Repository, privates, installed, installedRecords: records_, audits, notifications, records, versions, tables, usage, firings, digests, learningOff, lifecycle, shares, templates,
     settings: () => settings,
   };
 }

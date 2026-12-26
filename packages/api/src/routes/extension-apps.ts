@@ -129,6 +129,8 @@ export function extensionAppsRoute(deps: AppDeps) {
       apps: apps.map((e) => ({
         id: e.pkg.manifest.id, name: e.pkg.manifest.name, description: e.pkg.manifest.description ?? '', icon: e.pkg.icon, origin: e.origin,
         tidied: tidied.has(e.pkg.manifest.id), version: e.pkg.manifest.version,
+        // 題名の「？」で説明を出す業務（第6.10.5.2節）。クルーのロールは 1 つなので、その業務の説明がクルーの説明になる
+        agentId: e.pkg.agents[0]?.id ?? null, publisher: e.pkg.manifest.publisher.name,
         // 計算の本体は返さない（囲いの文書だけが持つ）。見本は画面が使うたびに囲いの中で通す
         // 画面の HTML は返さない（囲いの文書だけが持つ）
         views: (e.pkg.views ?? []).map((v) => ({

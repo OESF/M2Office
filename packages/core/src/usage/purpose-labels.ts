@@ -19,7 +19,7 @@ const PURPOSE_LABELS: Record<string, string> = {
   'worker:memory': '会話から覚えること', 'worker:inquiries': '問い合わせの見張り', 'worker:announcements': 'お知らせの作成（予約）',
   'worker:effect': '効果のレポート（毎月）', 'worker:law-watch': '制度の見回り', 'worker:profile': '秘書の本人の像', 'worker:memory-embed': '記憶の意味の検索の準備', 'worker:cases': '秘書の案件ノート', 'worker:library': '資料の整理', 'worker:mail': 'メールの片付け', 'api:mail': 'メールの片付け（下書きの直し）',
   'worker:cards': '名刺管理（読み取り）', 'worker:inventory': '在庫管理（相場と需要の予測）', 'worker:minutes': '議事録の作成・共有（会議の後）', 'worker:schedule': '日程調整（返事の見張り）',
-  'worker:sales-mail': '受注と販売の書類（注文書の読み取り）', 'worker:site-chat': 'サイトのチャット（質問の案）', 'worker:extension-prepare': '拡張機能の準備', 'worker:crew-icons': 'クルーのアイコン選び',
+  'worker:sales-mail': '受注と販売の書類（注文書の読み取り）', 'worker:site-chat': 'サイトのチャット（質問の案）', 'worker:extension-prepare': '拡張機能の準備', 'worker:crew-icons': 'クルーのアイコン選び', 'worker:crew-guide': 'クルーの使い方の作成',
   'projects:import': 'プロジェクト管理（表の取り込み）', 'app:knowledge.search': '外部のアプリからの知識の検索', eval: '動作の評価（開発用）',
   'api:sales': '受注と販売の書類', 'api:quotes': '見積書の作成', 'api:briefs': 'ブリーフ', 'api:memos': 'メモと催促', 'api:notices': 'お知らせ', 'api:slide-decks': 'スライドの作成', 'api:slide-themes': 'スライドの作成（テーマ）',
   'api:agents': '業務の一覧', 'api:jobs': '業務の依頼', 'api:runs': '業務の実行', 'api:approvals': '承認', 'api:schedules': '定時実行', 'api:notifications': '通知', 'api:exports': '報告の書き出し', 'api:extension-apps': 'クルーの画面',

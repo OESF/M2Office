@@ -1051,7 +1051,21 @@ function ShareReview({ draftId, busy, onSubmit, onCancel, onClose }: {
  *
  * @remarks 接続のツールの危険度と入り切りは「接続 › 外部のサービス（MCP）」で決める（会社の接続。仕様書 第12.11.0節）
  */
-function Details({ item: x }: { item: ExtensionView; onChanged: () => void }) {
+function Details({ item: x, onChanged }: { item: ExtensionView; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const hideGuide = async (hidden: boolean) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.admin.hideCrewGuide(x.id, hidden);
+      onChanged();
+    } catch (e) {
+      setError(describeError(e, '変えられませんでした'));
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <div className="ext-details">
       {x.agents.length > 0 && (
@@ -1072,6 +1086,19 @@ function Details({ item: x }: { item: ExtensionView; onChanged: () => void }) {
         <details className="fold">
           <summary>説明</summary>
           <div className="ext-readme"><Markdown text={x.readme} /></div>
+        </details>
+      )}
+      {/* 説明が足りないので AI が書いた使い方（仕様書 第6.10.5.2節）。違っていれば、管理者が出さないことにできる */}
+      {x.aiGuide && (
+        <details className="fold">
+          <summary>AI が書いた使い方{x.aiGuide.hidden && '（出していません）'}</summary>
+          <div className="ext-readme"><Markdown text={x.aiGuide.text} lineBreaks /></div>
+          <div className="row small">
+            <button className="btn ghost small" disabled={busy} onClick={() => void hideGuide(!x.aiGuide!.hidden)}>
+              {x.aiGuide.hidden ? 'この使い方を出す' : 'この使い方を出さない'}
+            </button>
+          </div>
+          {error && <p className="error small">{error}</p>}
         </details>
       )}
     </div>

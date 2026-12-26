@@ -474,6 +474,9 @@ export interface ExtApp {
   origin: string;
   /** 使っていないので左のメニューから外している（使えば戻る。仕様書 第50.19.6節）。 */
   tidied?: boolean;
+  /** 題名の「？」で説明を出す業務（仕様書 第6.10.5.2節）。 */
+  agentId?: string | null;
+  publisher?: string;
   /** 版（見本を通した結果を残すときに添える）。 */
   version: string;
   tables: ExtTable[];
@@ -658,6 +661,8 @@ export interface AgentHelpView {
   faq: { q: string; a: string }[];
   /** 書き手が書いた利用者向けの説明（スキルの HELP.md。仕様書 第12.12.4節）。 */
   body?: string;
+  /** AI がクルーの中身から書いた使い方（仕様書 第6.10.5.2節）。 */
+  aiBody?: string;
   /** 会社の補足（管理者が書いた社内向けの説明。第6.10.7節） */
   companyNote?: string | null;
   /** くわしい使い方の記事の ID。あれば「ヘルプセンターで開く」で、業務の記事の代わりに開く */
@@ -1485,6 +1490,8 @@ export interface ExtensionView {
     maxRisk: string; maxRiskText: string;
     tools: { name: string; does: string; risk: string | null }[];
   };
+  /** 説明が足りないので AI が書いた使い方（仕様書 第6.10.5.2節）。`hidden` は管理者が出さないことにしたもの。 */
+  aiGuide?: { text: string; hidden: boolean };
   /** 公式の配布元か、ファイルから取り込んだもの（自社専用）か、中核に組み込んだ内蔵の拡張（仕様書 第12.13節）か。 */
   origin: 'official' | 'private' | 'builtin';
   originText: string;
@@ -4308,6 +4315,9 @@ export const api = {
       }
     },
     /** 入れたクルーの名前を会社の呼び名に変える（空で元の名前に戻す。仕様書 第54.8.2節）。 */
+    /** AI が書いた使い方を、出さない・また出す（仕様書 第6.10.5.2節）。 */
+    hideCrewGuide: (id: string, hidden: boolean) =>
+      call<{ ok: true }>(`/admin/extensions/${encodeURIComponent(id)}/guide`, { method: 'PUT', body: JSON.stringify({ hidden }) }),
     renameExtension: (id: string, name: string) =>
       call<{ ok: true; name: string; originalName: string; previous: string }>(`/admin/extensions/${encodeURIComponent(id)}/name`, { method: 'PUT', body: JSON.stringify({ name }) }),
     /** 会社の接続（コネクタ。仕様書 第12.11.0節）。 */

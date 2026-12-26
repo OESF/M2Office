@@ -34,7 +34,15 @@ export interface AgentHelpView {
    * あれば説明の本文にする。スキルの業務では `flow`（組み立てた段）を空にする
    */
   body?: string;
+  /** AI がクルーの中身から書いた使い方（仕様書 第6.10.5.2節）。書き手の説明の下に、出どころを付けて出す。 */
+  aiBody?: string;
 }
+
+/** 日本語の文字（かな・漢字）があるか。 */
+export const hasJapanese = (text: string): boolean => /[\u3040-\u30ff\u4e00-\u9fff]/.test(text);
+
+/** AI が書いた使い方に付ける、出どころ。 */
+export const AI_GUIDE_LABEL = 'AI がクルーの中身から作った説明';
 
 const ROLE_NAMES: Record<string, string> = { admin: '管理者', approver: '承認者', member: '一般の利用者' };
 
@@ -70,7 +78,8 @@ export function buildAgentHelp(
   return {
     agentId: def.id,
     name: def.name,
-    summary: def.help?.summary ?? def.description,
+    // 外国語の概要は、AI が書いた日本語の使い方があれば出さない（使い方が「何をしてくれるか」から始まる。第6.10.5.2節）
+    summary: def.help?.aiBody && !hasJapanese(def.help.summary) ? '' : def.help?.summary ?? def.description,
     // 形 hidden の欄は、画面の操作や秘書が渡す値であり、人が入力するものではない（仕様書 第9.2.8節）
     inputs: Object.entries(props).filter(([, p]) => p.format !== 'hidden').map(([key, p]) => ({ key, title: p.title ?? key, required: required.has(key) })),
     // 承認で止まらない業務の「調べる → まとめる」は、使う人に何も伝えない。スキルの業務の組み立てた段も出さない（第12.12.4節）
@@ -82,6 +91,7 @@ export function buildAgentHelp(
     notes: def.help?.notes ?? [],
     faq: def.help?.faq ?? [],
     ...(def.help?.body ? { body: def.help.body } : {}),
+    ...(def.help?.aiBody ? { aiBody: def.help.aiBody } : {}),
   };
 }
 
@@ -94,6 +104,7 @@ export function agentHelpMarkdown(v: AgentHelpView): string {
   const lines = [v.summary, ''];
   // 書き手の説明（HELP.md）があれば、それを本文にする。見出しは記事の見出しより小さくする
   if (v.body) lines.push(v.body.replace(/^#\s+.*\n+/, '').replace(/^(#{1,5})\s/gm, '#$1 '), '');
+  if (v.aiBody) lines.push(`## 使い方（${AI_GUIDE_LABEL}）`, v.aiBody, '');
   if (v.can.length > 0) lines.push('## できること', ...v.can.map((d) => `- ${d}`), '');
   if (v.services.length > 0) lines.push(`つないだ外部のサービス（${v.services.join('・')}）も使います。`, '');
   if (v.flow.length > 0) lines.push('## 進み方', v.flow.join(' → '), '');

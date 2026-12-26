@@ -25,7 +25,7 @@ export {
 } from './skill.js';
 export {
   ExtensionHub, bundledConnection, connectionOriginText, withListedArgs, withOriginalName, crewLabel, consentSnapshot, consentCovers, decodeFiles, encodeFiles, blockedByDisabledTool, BUILTIN_EXTENSIONS, builtinSection, builtinOn, unmetRequirements,
-  type TenantExtensions, type ExtensionEntry, type ConsentSnapshot, type ExtensionHubDeps, type BuiltinSection,
+  type TenantExtensions, type ExtensionEntry, type ConsentSnapshot, type ExtensionHubDeps, type BuiltinSection, isFreshGuide,
 } from './hub.js';
 export {
   inferRequires, parseRequires, hasConnection, BUILTIN_BUSINESS_IDS, REQUIRABLE_CONNECTIONS, REQUIRED_CONNECTION_LABELS,

@@ -6,7 +6,7 @@
 
 import type {
   Approval, Artifact, AuditEvent, Brief, Job, JobOrigin, Notification, Run, RunStatus, RunStep, Schedule, Session,
-  StoredFile, Tenant, TenantSettings, User, UserGroup, GroupChatSpace, UserSettings, TaxCategory,
+  StoredFile, Tenant, TenantSettings, User, UserGroup, GroupChatSpace, UserSettings, TaxCategory, CrewGuide,
 } from '@m2office/shared';
 import type { ConnectorDeclaration } from '../extensions/connectors.js';
 import type { ToolGap } from '../tools/gaps.js';
@@ -607,6 +607,8 @@ export interface Repository {
   setExtensionDisplayName(tenantId: string, extensionId: string, name: string | null): Promise<boolean>;
   /** 入れたクルーの会社のアイコン（線のアイコンの名前）を変える（`null` でクルーのファイルのアイコンに戻す。第54.8.3節）。導入していなければ `false`。 */
   setExtensionIconName(tenantId: string, extensionId: string, icon: string | null): Promise<boolean>;
+  /** 入れたクルーの、AI が書いた使い方（第6.10.5.2節）を直す。渡した項目だけを変える（書く処理と、管理者が出さないことにする操作が重なっても消し合わない）。導入していなければ `false`。 */
+  patchExtensionGuide(tenantId: string, extensionId: string, patch: CrewGuide): Promise<boolean>;
   /** ファイルから取り込んだ拡張機能（自社専用。第12.10.3節）。 */
   listPrivateExtensions(tenantId: string): Promise<PrivateExtension[]>;
   /** 取り込んだ拡張機能を保存する。同じ ID があれば置き換える。 */
@@ -1403,6 +1405,8 @@ export interface InstalledExtension {
   displayName?: string | null;
   /** 会社のアイコン（線のアイコンの名前。第54.8.3節）。無ければ、クルーのファイルのアイコンを出す。 */
   iconName?: string | null;
+  /** AI がクルーの中身から書いた使い方（第6.10.5.2節）。 */
+  guide?: CrewGuide | null;
 }
 
 /** ファイルから取り込んだ拡張機能（自社専用）。 */

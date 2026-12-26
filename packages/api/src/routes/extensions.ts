@@ -124,6 +124,8 @@ export function extensionsRoute(deps: AppDeps) {
       origin: e.origin,
       // 会社で選んだアイコン（第54.8.3節）。クルーのファイルの画像（icon.png）より先に出す
       ...(e.companyIcon ? { icon: null, iconName: e.companyIcon } : {}),
+      // AI が書いた使い方（第6.10.5.2節）。出さないことにしたものも、戻せるように返す
+      ...(e.guideFresh && e.installed?.guide?.text ? { aiGuide: { text: e.installed.guide.text, hidden: e.installed.guide.hidden === true } } : {}),
       // 会社の呼び名があるときの元の名前（第54.8.2節）。呼び名は name に入っている
       originalName: e.originalName ?? null,
       // 名前を変えられる（入れたクルー。内蔵の拡張は除く）・画面で直せる（自社のクルー。コミュニティは除く）
@@ -1369,6 +1371,24 @@ export function extensionsRoute(deps: AppDeps) {
     if (typeof body.name !== 'string') return c.json({ error: 'name に新しい名前を指定してください（空なら元の名前に戻します）' }, 400);
     const r = await deps.extensionBuilder.rename(tenant.id, { userId: user.id, admin: true }, c.req.param('id'), body.name);
     return r.ok ? c.json(r) : c.json({ error: r.reason }, r.reason.includes('見つかりません') ? 404 : 400);
+  });
+
+  /**
+   * AI が書いた使い方を、出さない・また出す（第6.10.5.2節）。監査ログに残す。
+   *
+   * @remarks 出さない間は書き直しもしない。クルーのファイルには触らない
+   */
+  app.put('/:id/guide', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const body = await c.req.json<{ hidden?: unknown }>().catch(() => ({ hidden: undefined }));
+    if (typeof body.hidden !== 'boolean') return c.json({ error: 'hidden に true か false を指定してください' }, 400);
+    const id = c.req.param('id');
+    if (!await deps.repo.patchExtensionGuide(tenant.id, id, { hidden: body.hidden })) return c.json({ error: 'クルーが見つかりません' }, 404);
+    await deps.repo.appendAudit({
+      id: crypto.randomUUID(), tenantId: tenant.id, actorType: 'user', actorId: user.id, action: 'extension.guide',
+      targetType: 'extension', targetId: id, detail: { hidden: body.hidden }, occurredAt: new Date().toISOString(),
+    });
+    return c.json({ ok: true });
   });
 
   /**
