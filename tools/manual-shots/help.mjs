@@ -101,10 +101,10 @@ export function approvalOf({ def, gate, texts = {}, artifacts = [], calls, done 
  * @param shots [名前, 画面を出す操作, 続けて行う操作, 画面全体を写すときの指定（任意。`path`・`width`・`height`・`clip`・`pad`）] の並び。画面全体のときは、部品だけを出さずにそのままの画面を撮る
  * @remarks 1 枚ずつ撮る。同時に撮ると、画面の大きさを変えた直後の描き直しが間に合わず、同じ所が繰り返し写ることがある
  */
-export async function takeHelpShots(answer, shots) {
+export async function takeHelpShots(answer, shots, { now = NOW } = {}) {
   const { shot, close } = await openShots(OUT);
   const take = async ([name, screen, steps, full]) => {
-    const png = Buffer.from(await shot({ url: `${BASE}${full?.path ?? '/login'}`, width: 760, now: NOW, answer, steps: full ? [screen, ...steps] : [screen, GUTTER, ...steps], ...full && { width: full.width, height: full.height, clip: full.clip, pad: full.pad } }), 'base64');
+    const png = Buffer.from(await shot({ url: `${BASE}${full?.path ?? '/login'}`, width: 760, now, answer, steps: full ? [screen, ...steps] : [screen, GUTTER, ...steps], ...full && { width: full.width, height: full.height, clip: full.clip, pad: full.pad } }), 'base64');
     writeFileSync(new URL(`${name}.png`, OUT), png);
     console.log(`${name}.png（${Math.round(png.length / 1024)} KB）`);
   };

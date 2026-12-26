@@ -1,0 +1,71 @@
+/**
+ * @file ヘルプの図に使う、個人事業主の架空の店（見本文具店）の 2026 年の帳簿と確定申告の答え。
+ *
+ * 税金の額は本物の計算の部品が出す。置き場はメモリーの中だけで、データベースにも AI にも届かない。
+ */
+
+import { Hono } from 'hono';
+import { accountingRoute } from '../../packages/api/src/routes/accounting.ts';
+import { line } from '../../packages/core/src/accounting/posting.ts';
+import { AccountingService, MemoryAccountingStore } from '../../packages/core/src/index.ts';
+import { BK_SOLE_CLOSING_KINDS, DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, bkDefaultAccounts } from '../../packages/shared/src/index.ts';
+
+const ME = { id: 'tanaka', name: '田中 一郎' };
+const T = 't-mihon';
+const who = { tenantId: T, userId: ME.id };
+/** 画面の中の今（2027 年 2 月 17 日の朝）。 */
+export const NOW_FILING = '2027-02-17T01:00:00Z';
+const ok = (r) => { if (r && typeof r === 'object' && 'error' in r) throw new Error(`見本の店を作れません: ${r.error}`); return r; };
+
+/** 見本の店を作り、画面からの要求に答える関数を返す。 */
+export async function soleShop() {
+  const settings = {
+    ...DEFAULT_TENANT_SETTINGS, company: { ...DEFAULT_TENANT_SETTINGS.company, businessForm: 'sole', legalName: '見本文具店' },
+    accounting: { ...DEFAULT_TENANT_SETTINGS.accounting, enabled: true, officerUserIds: [ME.id], startMonth: '2026-01', taxpayer: 'exempt', taxRule: null, taxMethod: 'included', sole: { ...DEFAULT_TENANT_SETTINGS.accounting.sole, filing: 'blue' } },
+  };
+  const users = [{ id: ME.id, email: 'tanaka@mihon.example', displayName: ME.name, roles: ['admin'], status: 'active' }];
+  const repo = {
+    listUsers: async () => users, findUserById: async (_t, id) => users.find((u) => u.id === id) ?? null, getTenantSettings: async () => settings, saveTenantSettings: async () => undefined, listUserGroupIds: async () => [], getUserSettings: async () => DEFAULT_USER_SETTINGS,
+    createNotification: async () => undefined, appendAudit: async () => undefined, listUserCompartments: async () => [], listCompartments: async () => [], isCompartmentMember: async () => false,
+  };
+  const store = new MemoryAccountingStore();
+  const service = new AccountingService({
+    store, repo, now: () => new Date(NOW_FILING), files: { put: async () => undefined, get: async () => null, remove: async () => undefined }, expenses: { listItems: async () => [] }, payroll: { listRuns: async () => [], listSlips: async () => [] },
+    employees: { listEmployees: async () => [] }, sales: { listDocs: async () => [], listOrders: async () => [] }, llmFor: async () => ({ name: 'gemini', complete: async () => { throw new Error('AI は使わない'); } }),
+  });
+  await store.saveAccounts(T, bkDefaultAccounts('sole'));
+  const add = (date, party, debit, credit, amount) => store.addEntry(T, { date, party, memo: '', source: 'manual', sourceId: '', decided: 'user', reason: '', lines: [...line('debit', debit, amount), ...line('credit', credit, amount)] }, ME.id);
+  for (let m = 1; m <= 12; m += 1) {
+    const day = (d) => `2026-${String(m).padStart(2, '0')}-${d}`;
+    await add(day('28'), '店の売上', 'cash', 'sales', 780_000 + ((m * 37) % 11) * 14_000);
+    await add(day('20'), '見本文具卸', 'purchase', 'cash', 352_000 + ((m * 29) % 7) * 6_000);
+    await add(day('25'), '見本不動産', 'rent', 'cash', 88_000);
+    await add(day('26'), '見本電力', 'utilities', 'cash', 12_400 + ((m * 13) % 5) * 1_100);
+    await add(day('27'), '見本通信', 'communication', 'cash', 7_800);
+  }
+  for (let m = 1; m <= 12; m += 1) { const month = `2026-${String(m).padStart(2, '0')}`; await store.closeMonth(T, { month, status: 'closed', closedBy: ME.id, closedAt: '2027-01-10T00:00:00Z' }, await store.fingerprint(T, month)); }
+  for (const k of BK_SOLE_CLOSING_KINDS) ok(await service.closing.act(who, '2026-12', k, 'none'));
+  ok(await service.income.setOwner(who, ME.id));
+  ok(await service.income.saveFiler(who, { name: ME.name, nameKana: 'タナカ イチロウ', postalCode: '1000001', address: '東京都見本区見本町 1-2-3', phone: '03-0000-0000', taxOffice: '01101' }));
+  ok(await service.income.answer(who, 2026, {
+    birthDate: '1981-06-14', job: '文具店', shop: '見本文具店', checked: true,
+    spouse: { name: '田中 恵子', relation: '妻', birthDate: '1983-09-02', pay: 960_000, pension: 0, other: 0, disability: 'none', cohabiting: true, address: '' },
+    relatives: [{ name: '田中 陸', relation: '子', birthDate: '2009-04-21', pay: 0, pension: 0, other: 0, disability: 'none', cohabiting: true, address: '' }],
+    social: [{ label: '国民健康保険', amount: 412_000 }, { label: '国民年金', amount: 214_000 }], small: [{ kind: 'mutual', amount: 240_000 }],
+    life: [{ kind: 'newGeneral', company: '見本生命', amount: 84_000 }], gifts: [{ to: '見本県見本市', kind: 'furusato', amount: 30_000, on: '2026-11-08', address: '見本県見本市' }],
+  }));
+  // 次の年の 1 月。按分をまだ決めていない支払いが 2 つある
+  await add('2027-01-26', '見本電力', 'utilities', 'cash', 13_500);
+  await add('2027-01-27', '見本通信', 'communication', 'cash', 7_800);
+  await add('2027-01-29', '見本損保', 'insurance', 'cash', 5_600);
+  ok(await service.setShare(who, { accountId: 'utilities', party: '見本電力', label: '自宅の電気', basis: '家 60 平方メートルのうち、仕事部屋が 12 平方メートル', business: 12, total: 60, fromYear: 2027 }));
+  ok(await service.setShare(who, { accountId: 'rent', party: '見本不動産', label: '店の家賃', basis: '全額を事業に使う', businessPct: 100, fromYear: 2026 }));
+  const app = new Hono();
+  app.use('*', async (x, next) => { x.set('ctx', { tenant: { id: T }, user: { id: ME.id } }); await next(); });
+  app.route('/v1/accounting', accountingRoute({ accounting: service }));
+  return async ({ path, method, body }) => {
+    if (path.startsWith('/v1/law-gaps')) return { status: 200, type: 'application/json', body: '{"rows":[]}' };
+    if (!path.startsWith('/v1/accounting')) return { status: 404, type: 'application/json', body: '{}' };
+    const r = await app.request(path, { method, headers: { 'content-type': 'application/json' }, ...(body && method !== 'GET' ? { body } : {}) }); return { status: r.status, type: 'application/json', body: Buffer.from(await r.arrayBuffer()) };
+  };
+}

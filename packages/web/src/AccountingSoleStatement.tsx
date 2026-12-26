@@ -77,7 +77,7 @@ export function AccountingSoleStatement({ o, changeKey, onTab }: { o: Accounting
 function Notes({ value, busy, onSave }: { value: string; busy: boolean; onSave: (s: string) => void }) {
   const [text, setText] = useState(value);
   useEffect(() => setText(value), [value]);
-  return <label className="exp-wide">本年中における特殊事情<textarea rows={2} maxLength={BK_SOLE_LIMITS.notesChars} value={text} disabled={busy} onChange={(e) => setText(e.target.value)} onBlur={() => { if (text !== value) onSave(text); }} /></label>;
+  return <label className="exp-wide bk-notes">本年中における特殊事情<textarea rows={2} maxLength={BK_SOLE_LIMITS.notesChars} value={text} disabled={busy} onChange={(e) => setText(e.target.value)} onBlur={() => { if (text !== value) onSave(text); }} /></label>;
 }
 
 /** 1 ページ分の欄と表。 */

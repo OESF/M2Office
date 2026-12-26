@@ -98,7 +98,7 @@ function AttendanceTab() {
       </div>
       {data.close && <p className="small muted">締めました（{data.close.closedAt.slice(0, 10)}）</p>}
       {error && <p className="error">{error}</p>}
-      <div className="table-scroll"><table className="table hr-table">
+      <div className="table-scroll"><table className="table hr-table att-table">
         <thead><tr><th>氏名</th><th>出勤</th><th>労働</th><th>法定外</th><th>60 時間超</th><th>深夜</th><th>休日</th><th>有給</th><th>点検</th></tr></thead>
         <tbody>
           {data.rows.map((r) => (
@@ -158,7 +158,7 @@ function EmployeeAttendance({ employeeId, month, closed, onChanged }: { employee
               <tr key={d.date} className={d.type !== 'workday' ? 'muted' : ''}>
                 <td>{mdw(d.date)}{d.leaveDays ? ' 有給' : ''}</td><td>{time(d.in)}</td><td>{time(d.out)}</td><td>{hm(d.breakMinutes)}</td>
                 <td>{hm(d.workMinutes)}</td><td>{hm(d.overtimeMinutes)}</td><td>{hm(d.nightMinutes)}</td>
-                <td className={d.issues.length ? 'error' : ''}>{d.issues.join('・')}</td>
+                <td className={d.issues.length ? 'error-inline' : ''}>{d.issues.join('・')}</td>
                 <td>{!closed && <button className="btn ghost small" onClick={() => setFixing({ date: d.date, in: time(d.in) || '09:00', out: time(d.out) || '18:00', bs: '', be: '' })}>直す</button>}</td>
               </tr>
             )

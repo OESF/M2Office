@@ -532,14 +532,14 @@ function LibraryDetail({ id, onBack, onOpen }: { id: string; onBack: () => void;
     void act(async () => { await api.library.update(id, patch); load(); }, '直しました');
   };
 
-  if (error && !item) return <div><BackButton label="資料の一覧へ" onClick={onBack} /><p className="error" role="alert">{error}</p></div>;
+  if (error && !item) return <div><BackButton label="資料の一覧" onClick={onBack} /><p className="error" role="alert">{error}</p></div>;
   if (!item) return <p className="muted">読み込んでいます…</p>;
   const mine = item.mine;
   // メールのやり取りの資料（第44.18節）。本人だけのもので、共有しない。開くのは Gmail
   const thread = item.format === 'mail';
   return (
     <div className="library-detail">
-      <BackButton label="資料の一覧へ" onClick={onBack} />
+      <BackButton label="資料の一覧" onClick={onBack} />
       <div className="row wrap library-actions">
         {/* 本人が実際の資料を開いたら、確かめた記録にする（第44.16.1節） */}
         {item.driveUrl && <a className="btn" href={item.driveUrl} target="_blank" rel="noreferrer" onClick={() => { if (item.mine && !thread) void api.library.opened(item.id).then(load); }}>{thread ? 'メールを開く' : '開く'}</a>}

@@ -1,0 +1,63 @@
+/**
+ * @file ヘルプの記事「法人会計」「個人事業会計」（docs/help/start-accounting.md・start-sole-accounting.md）に載せる、画面の見本を撮る。
+ *
+ * 本物の画面の部品を、架空の会社（{@link sampleCompany}）と架空の店（{@link soleShop}）の帳簿につないで撮る。数字はどれも本物の会計の処理が計算したもので、
+ * データベースにも AI にも届かない。画面の形や文言を変えたら、撮り直して図を新しくする。
+ *
+ * 使い方: 画面の開発サーバーを動かしたまま `npm run docs:help-shots`（この 2 本だけなら `node --import tsx tools/manual-shots/help-accounting.mjs`。図の名前を並べれば、その図だけ撮る）
+ *   SHOTS_URL で画面のアドレスを変えられる（既定 http://a.localhost:3104。`WEB_HTTPS=false WEB_PORT=3104 npm run dev -w packages/web`）
+ */
+
+import { sampleCompany } from './accounting-sample.mjs';
+import { ACCOUNT_KIN, ADVICE, LATER_PARTS, ONLY_ANSWER, REPAIR, SLIP, ask, keep, openStep, part, pickList, type, wait } from './accounting-steps.mjs';
+import { GUTTER, marks, takeHelpShots } from './help.mjs';
+import { mount } from './shots.mjs';
+import { NOW_FILING, soleShop } from './sole-sample.mjs';
+
+const WIDE = { width: 900, path: '/expense-entry' };
+const office = (tab) => mount('法人会計（ベータ版・評価用）', '/src/Accounting.tsx', 'Accounting', tab);
+const sole = (tab) => mount('個人事業会計（ベータ版・評価用）', '/src/Accounting.tsx', 'Accounting', tab, { sole: true });
+/** タブの並びとベータ版の 1 行は、初めの図だけに出す。 */
+const bare = "document.querySelectorAll('.rcp-tabs, .bk-beta').forEach((x) => { x.style.display = 'none'; });";
+const names = process.argv.slice(2);
+
+/** 1 つの場面の図を撮る。見本の帳簿は、撮る図があるときだけ作る。 */
+async function scene(make, shots) {
+  const list = shots.filter(([name]) => names.length === 0 || names.includes(name));
+  if (list.length === 0) return;
+  const { answer, now } = await make();
+  await takeHelpShots(answer, list.map(([name, screen, ...steps]) => [name, screen, [GUTTER, ...steps], WIDE]), { now });
+}
+const company = (until, ...answers) => async () => { const c = await sampleCompany(until); c.ai.answers.push(...answers); return { answer: c.answer(), now: c.clock.now }; };
+
+await scene(company('fresh'), [
+  ['acc-settings', office('settings'), bare, marks([[1, '.bk form label, .bk-beta ~ * label, form label', '付け始める月'], [2, 'label', '消費税', 'top'], [3, 'button', '保存'], [4, 'h3', '見られる人']])],
+]);
+await scene(company('start', ACCOUNT_KIN), [
+  ['acc-accounts', office('settings'), bare, pickList, wait(1500), part('科目'), marks([[1, 'h4, h3, strong', '足す科目'], [2, 'th', '標準の科目', 'top'], [3, 'button', '入れる']])],
+]);
+await scene(company('december', ['中小企業の経営者の相談相手です', ADVICE], ['会社の人の質問を分けて', { kind: 'tax', outside: null }], ['会社の人の税の質問から', REPAIR], SLIP), [
+  ['acc-money', office(null), marks([[1, '.rcp-tabs'], [2, '.exp-item'], [3, 'label, button', '書類を入れる'], [4, 'button', '現金の出し入れを入れる'], [5, 'button', '請求書・経費']])],
+  ['acc-slip', office('slip'), bare, type('.bk form input', '昨日、見本電器で蛍光灯を 2,200 円、現金で買った'), "click('伝票にする')", wait(800), "document.querySelectorAll('.exp-month').forEach((x) => x.remove())", marks([[1, '.bk form input'], [2, 'button', '出金伝票'], [3, 'tr', '合計'], [4, 'button', '入れる', 'after']])],
+  ['acc-review', office('review'), bare, "document.querySelectorAll('.exp-list > li').forEach((x, i) => { if (![0, 1, 2, 7, 12].includes(i)) x.remove(); })", marks([[1, '.exp-list > li'], [2, '.exp-list > li button', 'これでよい', 'top'], [3, '.exp-list > li:last-child'], [4, 'button', '科目の決まっている', 'left']])],
+  ['acc-close', office('close'), bare, "[...document.querySelectorAll('li')].filter((x) => /^2026 年 [4-7] 月/.test(x.textContent)).forEach((x) => x.remove())", marks([[1, '.bk-checks, ul', '何のお金か'], [2, 'button', '2026 年 11 月を締める'], [3, 'button', '2026 年 10 月を開け直す']])],
+  ['acc-books', office('books'), bare, "click('決算書')", wait(800), "document.querySelectorAll('table').forEach((t) => [...t.rows].slice(9).forEach((x) => x.remove()))", marks([[1, 'button', '月の推移'], [2, 'input[type="month"]'], [3, 'label', '年度の始めから', 'left'], [4, 'table']])],
+  ['acc-outlook', office('outlook'), bare, keep('.exp-item, .bk-measure', "/^経営セーフティ共済/.test(x.textContent)"), LATER_PARTS, marks([[1, 'table'], [2, 'input[placeholder*="パソコン"]'], [3, '.exp-item, .bk-measure', '経営セーフティ'], [4, '.exp-check', '使う']])],
+  ['acc-advice', office('advice'), bare, wait(1500), "[...document.querySelectorAll('.bk-action')].slice(1).forEach((x) => x.remove())", marks([[1, 'input[aria-label="相談したいこと"]'], [2, 'summary', 'もしもの計算'], [3, 'h3, h4, strong', '変わったこと'], [4, 'h3, h4, strong', '打ち手の案'], [5, 'summary', 'もとにした数字']])],
+  ['acc-tax', office('advice'), bare, ...ask('店のエアコンを 45 万円で直した。経費になる？'), "click('元に戻す修理')", wait(200), "click('答える', '.bk-tax button')", wait(1200), "click('根拠')", ONLY_ANSWER, marks([[1, '.bk-tax strong, .bk-tax h3, .bk-tax p', '全額を'], [2, '.bk-tax table'], [3, 'button', '伝票にする'], [4, 'summary', '根拠']])],
+  ['acc-export', office('export'), bare, marks([[1, 'label', '形'], [2, 'label', '月（から）'], [3, 'button', '書き出す']])],
+]);
+await scene(company('april'), [
+  ['acc-closing', office('closing'), bare, marks([[1, 'button', '台帳に入れる', 'top'], [2, 'button', '仕訳を入れる'], [3, 'button', '該当なし', 'after'], [4, '.bk-step', '棚卸'], [5, 'button', '決算の書類', 'left']])],
+]);
+await scene(company('may'), [
+  ['acc-deadlines', office('return'), bare, part('期限'), openStep('法人税の申告'), "document.querySelectorAll('.segmented, .bk-closing > .row').forEach((x) => x.remove())", marks([[1, '.bk-step', '2027 年 5 月 31 日　消費税'], [2, '.bk-step', '2027 年 5 月 31 日　法人税'], [3, 'summary', 'その先の 1 年']])],
+  ['acc-return', office('return'), bare, part('国に納める税金', '確かめること'), marks([[1, '.segmented, .seg'], [2, 'h3', '国に納める'], [3, 'button', 'e-Tax に読み込むファイル'], [4, 'button', '出したことを残す', 'after'], [5, 'h3', '確かめること']])],
+]);
+await scene(async () => ({ answer: await soleShop(), now: NOW_FILING }), [
+  ['sole-money', sole(null), wait(500), marks([[1, '[role=tab]', '決算書', 'top'], [2, '[role=tab]', '確定申告', 'top'], [3, '[role=tab]', '消費税の申告'], [4, '[role=tab]', '按分', 'bottom']])],
+  ['sole-shares', sole('shares'), bare, wait(500), marks([[1, '.exp-item'], [2, 'button', '按分を決める', 'top'], [3, 'button', '全額が事業', 'top'], [4, '.exp-name', '自宅の電気']])],
+  ['sole-statement', sole('statement'), bare, wait(800), "for (const r of document.querySelectorAll('tbody tr')) if (r.lastElementChild.textContent.trim() === '0') r.remove()", marks([[1, 'h3, strong, p', '所得金額'], [2, 'label', '確定申告を e-Tax'], [3, 'button', '1 ページ'], [4, 'button', '控え（PDF）', 'left']])],
+  ['sole-income', sole('income'), bare, wait(1200), "{ const h = [...document.querySelectorAll('h3')].find((x) => x.textContent === '申告書の欄'); (h.closest('section') ?? h.parentElement).style.display = 'none'; }", marks([[1, 'h3', '期限'], [2, 'h3', '所得税の確定申告'], [3, 'button', 'e-Tax に読み込むファイル'], [4, 'h3', 'あなたのこと'], [5, 'button, label', '源泉徴収票・証明書', 'left']])],
+  ['sole-sheet', sole('income'), bare, wait(1200), "click('第一表　税金の計算')", wait(500), part('申告書の欄'), "document.querySelectorAll('.bk-closing > .row, .row').forEach((x) => { if (!x.closest('section')) x.style.display = 'none'; })", marks([[1, '.bk-step', '第一表　税金'], [2, 'tbody tr:nth-child(2)']])],
+]);
