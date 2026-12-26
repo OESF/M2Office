@@ -88,7 +88,7 @@ export function exportsRoute(deps: AppDeps) {
       });
       return c.json({ kind: 'google', apiKey, appId: clientId.split('-')[0]!, accessToken: t.accessToken });
     } catch {
-      return c.json({ error: 'Google に確かめられませんでした。個人設定の「接続」で Google につなぎ直してください' }, 409);
+      return c.json({ error: 'Google に確かめられませんでした。個人設定の「Google 連携」で Google につなぎ直してください' }, 409);
     }
   });
 

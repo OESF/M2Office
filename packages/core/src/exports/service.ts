@@ -162,7 +162,7 @@ export class ReportExportService {
     const content = await this.deps.resolve(who, { kind, id, ...(part ? { part } : {}) });
     if ('error' in content) return { kind: 'error', status: content.status, error: content.error };
     if (!(await this.canUseDrive(who, via === 'screen' ? 'screen' : 'agent'))) {
-      return { kind: 'error', status: 409, error: 'Google ドライブにつないでいません。個人設定の「接続」で Google につないでください' };
+      return { kind: 'error', status: 409, error: 'Google ドライブにつないでいません。個人設定の「Google 連携」で Google につないでください' };
     }
     const self: ConnectorPrincipal = { tenantId: who.tenantId, userId: who.userId };
     const p = via === 'screen' ? byPerson(self) : self;
@@ -206,7 +206,7 @@ export class ReportExportService {
     if (!EXPORT_FORMATS_OF[kind].includes(req.format)) return { ok: false, error: `この報告は ${EXPORT_FORMAT_LABELS[req.format] ?? 'その形'} に書き出せません` };
     const content = await this.deps.resolve(who, { kind, id: String(req.source.id ?? ''), ...(req.source.part ? { part: req.source.part } : {}) });
     if ('error' in content) return { ok: false, error: content.error };
-    if (!(await this.canUseDrive(who, 'agent'))) return { ok: false, error: 'Google ドライブにつないでいません。個人設定の「接続」で Google につないでください' };
+    if (!(await this.canUseDrive(who, 'agent'))) return { ok: false, error: 'Google ドライブにつないでいません。個人設定の「Google 連携」で Google につないでください' };
     const p: ConnectorPrincipal = { tenantId: who.tenantId, userId: who.userId };
     try {
       let folder: DriveFile | null = null;

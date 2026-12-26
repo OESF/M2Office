@@ -213,7 +213,7 @@ export function ExportButton({ kind, id, part, label = '書き出す' }: { kind:
     const { o, c } = got;
     const f = o.canUseDrive || DOWNLOADABLE.includes(o.last.format) ? o.last.format : o.formats.find((x) => DOWNLOADABLE.includes(x));
     if (!f) {
-      setMessage({ text: 'Google ドライブにつないでいません。個人設定の「接続」で Google につないでください', error: true });
+      setMessage({ text: 'Google ドライブにつないでいません。個人設定の「Google 連携」で Google につないでください', error: true });
       return;
     }
     await go(o, f, defaultPlace(o, f, kind, c), c);
@@ -227,7 +227,7 @@ export function ExportButton({ kind, id, part, label = '書き出す' }: { kind:
     const usable = o.formats.filter((x) => o.canUseDrive || DOWNLOADABLE.includes(x));
     const f = usable.includes(o.last.format) ? o.last.format : usable[0];
     if (!f) {
-      setMessage({ text: 'Google ドライブにつないでいません。個人設定の「接続」で Google につないでください', error: true });
+      setMessage({ text: 'Google ドライブにつないでいません。個人設定の「Google 連携」で Google につないでください', error: true });
       return;
     }
     setFormat(f);

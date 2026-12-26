@@ -444,7 +444,8 @@ export const MdRefContext = createContext<((href: string) => (() => void) | null
 function MdRef({ text, href }: { text: string; href: string }) {
   const open = useContext(MdRefContext)?.(href);
   if (!open) return <>{text}</>;
-  return <a className="link md-link" href={href} onClick={(e) => { e.preventDefault(); open(); }}>{text}</a>;
+  // 本文に書かれた文字をそのままリンク先にしない（記号を変換し、別のしくみの URL として読まれないようにする）
+  return <a className="link md-link" href={encodeURIComponent(href)} onClick={(e) => { e.preventDefault(); open(); }}>{text}</a>;
 }
 
 /**

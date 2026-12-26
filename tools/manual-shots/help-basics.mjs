@@ -1,5 +1,5 @@
 /**
- * @file ヘルプの「基本の操作」の記事（画面の見方・秘書の使い方・承認のしかた・秘書にできること・業務を実行する・メモと催促・定時実行・秘書に覚えてもらう・個人設定。docs/help/start-*.md）に載せる、画面の見本を撮る。
+ * @file ヘルプの「基本の操作」の記事（画面の見方・秘書の使い方・承認のしかた・秘書にできること・業務を実行する・メモと催促・定時実行・秘書に覚えてもらう・個人設定・音声・報告を書き出す。docs/help/start-*.md、report-export.md）に載せる、画面の見本を撮る。
  *
  * ほかの記事の道具と違い、部品だけでなく**画面全体**をそのまま動かして撮る（上の帯・左のメニュー・秘書の場所を説明するため）。
  * 画面からの要求（`/v1/`）はすべてこの道具が答え、架空の会社のデータだけを渡す。API・データベース・AI には届かない。
@@ -178,6 +178,15 @@ const GOOGLE = {
   scopes: ['gmail.readonly', 'gmail.send', 'calendar.events', 'tasks', 'drive.file'].map((scope) => ({ scope, label: googleScopeLabel(scope), granted: true })),
 };
 
+// 報告を書き出す（ブリーフの画面を例にする）
+const BRIEF_FILE = '朝のブリーフ 2026年12月21日';
+const BRIEFS = ['12-21', '12-18', '12-17', '12-16'].map((d, i) => ({ runId: `b${i}`, agentId: 'morning-brief', title: '朝のブリーフ', createdAt: `2026-${d}T07:30:00+09:00` }));
+const BRIEF = ['おはようございます。13 時から見本工房さんとの打ち合わせです。', '', '## 今日の予定', '- **13:00〜14:00** 見本工房 打ち合わせ（見本工房 本社）', '- **16:00〜16:30** 部内の定例（オンライン）', '', '## ToDo', '- 【今日まで】出展の申込書の下書きを確かめる'].join('\n');
+const EXPORT_OPTIONS = {
+  formats: ['gdoc', 'pdf'], last: { format: 'gdoc', destination: 'default', folderId: 'd1', folderName: '朝礼の資料' }, canPickFolder: true, canUseDrive: true,
+  previous: [{ name: '朝のブリーフ 2026年12月18日', url: 'https://docs.google.com/document/d/1', format: 'gdoc', at: ago(60 * 72) }],
+};
+
 /** 秘書に渡す書類の見本。 */
 const FILES = ['見本工房_見積書.pdf', '見本家具_見積書.pdf'];
 
@@ -190,12 +199,15 @@ function answer({ path, method }) {
     '/me': ME, '/me/settings': { ...SETTINGS, menu: { ...SETTINGS.menu, pinned: scene.pinned } }, '/agents': { agents: AGENTS }, '/approvals': { items: scene.approvals }, '/approvals/decided': { items: DECIDED, total: DECIDED.length }, '/jobs': { items: scene.jobs, total: scene.jobs.length }, '/runs/r1': RUNNING, '/runs/h2': PREP,
     [`/help/agents/${SCHEDULING.id}`]: { ...buildAgentHelp(SCHEDULING, registry), companyNote: null, guide: 'start-scheduling' }, '/memos': MEMOS,
     '/schedules': { items: SCHEDULES }, '/me/growth': GROWTH, '/me/memories': { items: MEMORIES }, '/me/cases': { items: CASES, total: CASES.length }, '/me/conversations': { items: TALKS, total: TALKS.length }, '/me/promotions': { items: [{ id: 'p1', text: '見積もりの控えは「見積」フォルダーに入れる', status: 'approved', comment: null, createdAt: ago(60 * 48), decidedAt: ago(60 * 48) }] }, '/mail/lessons': items,
+    '/briefs': { items: BRIEFS, more: false, running: null }, '/briefs/b0': { brief: { ...BRIEFS[0], body: BRIEF } }, '/exports/options': EXPORT_OPTIONS,
     '/me/usage': USAGE, '/me/sessions': items, '/me/google': GOOGLE, '/me/google-agent': { available: false, connected: false, googleEmail: null, connectedAt: null, missing: [] }, '/cards/google': { connected: true, granted: false, auto: false },
     '/notifications': { items: scene.notices, unread: scene.notices.length ? 1 : 3, total: scene.notices.length, offset: 0, pageSize: 50 }, '/secretary/lookups': { items: scene.lookups }, '/secretary/lookups/claim': { items: [] }, '/secretary/home': HOME,
     '/mail/count': { reply: 2 }, '/onboarding/tour': { completedAt: ago(9999) }, '/extension-apps': { apps: [] }, '/me/connections': { items: [] }, '/me/app-links': { items: [] },
     '/me/canva': { configured: false, connected: false, connectedAt: null }, '/law-gaps': { rows: [] },
   };
   if (p === '/secretary' && method === 'POST') return json({ layer: 'full', evidence: [], tokensUsed: 0, elapsedMs: 900, ...scene.reply });
+  if (p === '/exports' && method === 'POST') return scene.external ? json({ error: '社外の人が見られるフォルダです', external: scene.external }, 409) : json({ name: BRIEF_FILE, url: 'https://docs.google.com/document/d/2', folderName: 'M2Office／ブリーフ', replaced: false, external: false });
+  if (p === '/me/voice-test' && method === 'POST') return json({ text: '田中さん、秘書のみらいです。よろしくお願いします。', audio: '', sampleRate: 24000, notes: [] });
   if (p === '/files' && method === 'POST') { scene.uploaded = (scene.uploaded ?? 0) + 1; return json({ id: `f${scene.uploaded}`, name: FILES[scene.uploaded - 1] }); }
   return p in table ? json(table[p]) : json({ error: `見本の答えがありません: ${method} ${p}` }, 404);
 }
@@ -216,6 +228,24 @@ const wide = { width: 1200, height: 760 };
 
 /** 左に番号を置く余白を取る。 */
 const ROOM = "document.querySelector('main.canvas').style.padding = '20px 48px';";
+
+/**
+ * 秘書との音声を始めたところにする。マイク・スピーカー・サーバーへの接続は使わず、画面に届く知らせだけをまねる。
+ *
+ * @param said 届いたことにする知らせ（聞こえた言葉 `heard`・秘書の言葉 `reply`・画面に出す答え `secretary`）
+ */
+const talk = (...said) => `navigator.mediaDevices.getUserMedia = async () => ({ getTracks: () => [] });
+const node = () => ({ gain: {}, connect: (x) => x });
+window.AudioContext = class { audioWorklet = { addModule: async () => {} }; createMediaStreamSource() { return node(); } createGain() { return node(); } close() {} };
+window.AudioWorkletNode = class { port = {}; connect(x) { return x; } };
+let line; window.WebSocket = class extends EventTarget { static OPEN = 1; readyState = 1; send() {} close() {} constructor() { super(); line = this; setTimeout(() => this.dispatchEvent(new Event('open')), 50); } };
+document.querySelector('.secretary-avatar').click(); await new Promise((r) => setTimeout(r, 500));
+for (const m of ${JSON.stringify(said)}) { line.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(m) })); await new Promise((r) => setTimeout(r, 150)); }
+document.activeElement?.blur(); if (!document.querySelector('.secretary-caption')) throw new Error('字幕が出ていません');
+// 番号を文のすぐ横に付けられるよう、文の幅に縮める
+for (const s of ['.secretary-caption', '.secretary-status']) document.querySelector(s).style.width = 'fit-content';`;
+const SAY_TABLE = '今月届いた見積もりを、表にして画面に出して';
+const BRIEF_PAGE = { path: '/agents/morning-brief', width: 1100, height: 900 };
 
 const SHOTS = [
   // 画面の見方
@@ -269,9 +299,24 @@ picker.files = dt.files; picker.dispatchEvent(new Event('change', { bubbles: tru
   ['settings-secretary', {}, [ROOM, marks([['1', 'main .field', '秘書の名前'], ['2', 'main .field', '応対スタイル'], ['3', 'main .field', '提案の積極性', 'corner'], ['4', 'main .field', '音声で話したとき'], ['5', 'main .field', '話し方の指示'], ['6', 'main .field', 'アバター']])], { path: '/settings/secretary', width: 1100, height: 1600, clip: ['main h1', 'main .card'], pad: [40, 14] }],
   ['settings-notify', {}, [ROOM, marks([['1', 'main .notify-group'], ['2', 'main .quiet-hours'], ['3', 'main .check', '会社の休みの日'], ['4', 'main .check', 'Chat']])], { path: '/settings/notifications', width: 1100, height: 1600, clip: ['main h1', 'main .card'], pad: [40, 14] }],
   ['settings-google', {}, [ROOM, marks([['1', 'main .grant-list'], ['2', 'main .btn', '接続し直す', 'bottom'], ['3', 'main .btn', '許可の状況', 'bottom'], ['4', 'main .btn', '切断', 'after']])], { path: '/settings/google', width: 1100, height: 900, clip: ['main h1', 'main .card'], pad: [40, 22] }],
+  // 音声で秘書に話しかける
+  ['voice-talk', {}, [talk({ type: 'heard', text: '明日の予定は？' }, { type: 'reply', text: '明日は 10 時から部内の定例、15 時から見本家具さんの来社です。' }),
+    marks([['1', '.secretary-avatar', '', 'top'], ['2', '.secretary-caption', '', 'after'], ['3', '.secretary .icon-btn', '音声を終わる', 'top'], ['4', '.secretary-status', '', 'after']])], { path: '/', width: 1000, height: 760, clip: ['.pane-footer'], pad: [0, 6] }],
+  ['voice-canvas', {}, [canvas(560), talk({ type: 'heard', text: SAY_TABLE }, { type: 'secretary', request: SAY_TABLE, reply: { text: QUOTES, layer: 'full', evidence: [] } }, { type: 'reply', text: '見積もりは 3 件です。くわしくは画面に出しました。' }),
+    marks([['1', '.secretary-caption', '', 'after'], ['2', '.canvas-request', '', 'right'], ['3', '.canvas-result table', '', 'corner']])], { path: '/', width: 1360, height: 640 }],
+  ['voice-settings', {}, [ROOM, "{ const el = [...document.querySelectorAll('main .field')].find((f) => f.querySelector('label').textContent === '話し方の指示').querySelector('input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, 'ゆっくり、短めに話して'); el.dispatchEvent(new Event('input', { bubbles: true })); }",
+    "click('声を試す', 'main .btn'); await new Promise((r) => setTimeout(r, 600)); [...document.querySelectorAll('main .grid2 .field')].forEach((f) => { if (/^(秘書の名前|自分の呼ばれ方|応対スタイル|提案の積極性)/.test(f.textContent)) f.style.display = 'none'; });",
+    marks([['1', 'main .check', '声で答える'], ['2', 'main .check', '会話を文字で出す'], ['3', 'main .grid2 .field', '声おまかせ', 'corner'], ['4', 'main .field', '話し方の指示'], ['5', 'main .btn', '声を試す', 'after'], ['6', '.voice-test-result']])], { path: '/settings/secretary', width: 1100, height: 1600, clip: ['main .card h3', 'main .card .check', '.voice-test-result'], pad: [40, 14] }],
+  // 報告を書き出す
+  ['export-button', {}, [ROOM, "document.querySelector('.briefs-meta .export-actions .btn').click(); await new Promise((r) => setTimeout(r, 700)); document.activeElement?.blur();",
+    marks([['1', '.export-actions .btn', '書き出す', 'top'], ['2', '.export-more', '', 'top'], ['3', '.export-note', '', 'after']])], { ...BRIEF_PAGE, clip: ['.briefs-head', '.briefs-body', '.briefs-list'], pad: [40, 14] }],
+  ['export-menu', {}, [ROOM, "document.querySelector('.briefs-meta .export-more').click(); await new Promise((r) => setTimeout(r, 700)); document.activeElement?.blur();",
+    marks([['1', '.export-field select', '', 'top'], ['2', '.export-field:nth-of-type(2) select', '', 'top'], ['3', '.export-form .btn', '書き出す', 'top'], ['4', '.export-auto-open'], ['5', '.export-menu-previous']])], { ...BRIEF_PAGE, clip: ['.briefs-head', '.briefs-body', '.export-menu', '.briefs-list'], pad: [40, 14] }],
+  ['export-external', { external: { folderName: '見本工房との共有', people: 2, domains: ['mihon-kobo.example'], anyone: false, unknown: false } }, [ROOM, "document.querySelector('main.canvas').style.paddingTop = '44px';", "document.querySelector('.briefs-meta .export-actions .btn').click(); await new Promise((r) => setTimeout(r, 700)); document.activeElement?.blur(); document.querySelectorAll('.briefs-body > :not(.briefs-meta), .briefs-item:not(.on)').forEach((x) => { x.style.display = 'none'; });",
+    marks([['1', '.export-note.warn'], ['2', '.export-note .btn', '書き出す', 'bottom'], ['3', '.export-note .btn', 'キャンセル', 'bottom']])], { ...BRIEF_PAGE, clip: ['.briefs-head', '.briefs-meta'], pad: [40, 30] }],
 ];
 const only = process.argv.slice(2);
 for (const [name, set, steps, full] of SHOTS.filter(([n]) => only.length === 0 || only.includes(n))) {
-  Object.assign(scene, { approvals: [], reply: { text: PLAN }, pinned: null, jobs: [], notices: [], lookups: [], uploaded: 0 }, set);
+  Object.assign(scene, { approvals: [], reply: { text: PLAN }, pinned: null, jobs: [], notices: [], lookups: [], uploaded: 0, external: null }, set);
   await takeHelpShots(answer, [[name, READY, steps, full]]);
 }
