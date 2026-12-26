@@ -16,15 +16,24 @@ export const ago = (min) => new Date(Date.parse(NOW) - min * 60_000).toISOString
 /** 画面からの要求への答え（JSON）。 */
 export const json = (v, status = 200) => ({ status, type: 'application/json', body: JSON.stringify(v) });
 
+/** 番号の丸（直径 24px）を置く所。`r` は要素の枠、`mid` は縦の真ん中（長い要素では上のほう）。 */
+const PLACES = `{
+  left: [r.left - 30, mid], right: [r.right - 26, mid], after: [r.right + 8, mid], middle: [center, mid],
+  top: [center, r.top - 28], bottom: [center, r.bottom + 4], corner: [r.right - 34, r.top + 10],
+}`;
 /**
- * 番号の丸を、見つけた要素の左に重ねる操作を作る。
+ * 番号の丸を、見つけた要素に重ねる操作を作る。
  *
- * @param list [番号, 要素の選び方, 文字の始まり（任意）, 'right'（左に余白が無いとき。右端の内側に重ねる）か 'top'（ボタンが横に並ぶとき。字を隠さないよう真上に置く）か 'bottom'（真上に字があるとき。真下に置く）] の並び。見つからなければ止める（画面の形が変わったことに気づくため）
+ * @param list [番号, 要素の選び方, 文字の始まり（任意）, 置く所（任意）] の並び。見つからなければ止める（画面の形が変わったことに気づくため）。置く所は次のどれか
+ *   - `left`（既定）: 左の外 ／ `after`: 右の外（短い字やボタン）
+ *   - `right`: 右端の内側（左に余白が無いとき） ／ `middle`: 真ん中（横に長い帯）
+ *   - `top`・`bottom`: 真上・真下（ボタンが横に並ぶとき。字を隠さないほう） ／ `corner`: 右上の角の内側（画面の区画を指すとき）
  */
 export const marks = (list) => `for (const [n, sel, text, side] of ${js(list)}) {
   const el = [...document.querySelectorAll(sel)].find((x) => !text || x.textContent.trim().startsWith(text)); if (!el) throw new Error('番号を付ける所がありません: ' + n);
-  const r = el.getBoundingClientRect(); const b = document.createElement('div'); b.textContent = n;
-  b.style.cssText = 'position:absolute;z-index:99;width:24px;height:24px;border-radius:50%;background:#d9480f;color:#fff;font:700 14px/24px sans-serif;text-align:center;box-shadow:0 0 0 2px #fff;left:' + ((side === 'right' ? r.right - 26 : side === 'top' || side === 'bottom' ? r.left + r.width / 2 - 12 : r.left - 30) + scrollX) + 'px;top:' + (r.top + scrollY + (side === 'top' ? -28 : side === 'bottom' ? r.height + 4 : Math.min(r.height / 2, 60) - 12)) + 'px';
+  const r = el.getBoundingClientRect(), center = r.left + r.width / 2 - 12, mid = r.top + Math.min(r.height / 2, 60) - 12;
+  const [x, y] = (${PLACES})[side || 'left']; const b = document.createElement('div'); b.textContent = n;
+  b.style.cssText = 'position:absolute;z-index:99;width:24px;height:24px;border-radius:50%;background:#d9480f;color:#fff;font:700 14px/24px sans-serif;text-align:center;box-shadow:0 0 0 2px #fff;left:' + (x + scrollX) + 'px;top:' + (y + scrollY) + 'px';
   document.body.append(b); }`;
 /** 番号を置く余白を左に取る。 */
 const GUTTER = "document.querySelector('[data-shot]').style.paddingLeft = '44px'; document.activeElement?.blur();";
@@ -68,13 +77,13 @@ export function approvalOf({ def, gate, texts = {}, artifacts = [], calls, done 
  * 図をまとめて撮る。
  *
  * @param answer `/v1/` への要求に答える関数
- * @param shots [名前, 画面を出す操作, 続けて行う操作] の並び
+ * @param shots [名前, 画面を出す操作, 続けて行う操作, 画面全体を写すときの指定（任意。`path`・`width`・`height`・`clip`・`pad`）] の並び。画面全体のときは、部品だけを出さずにそのままの画面を撮る
  * @remarks 1 枚ずつ撮る。同時に撮ると、画面の大きさを変えた直後の描き直しが間に合わず、同じ所が繰り返し写ることがある
  */
 export async function takeHelpShots(answer, shots) {
   const { shot, close } = await openShots(OUT);
-  const take = async ([name, screen, steps]) => {
-    const png = Buffer.from(await shot({ url: `${BASE}/login`, width: 760, now: NOW, answer, steps: [screen, GUTTER, ...steps] }), 'base64');
+  const take = async ([name, screen, steps, full]) => {
+    const png = Buffer.from(await shot({ url: `${BASE}${full?.path ?? '/login'}`, width: 760, now: NOW, answer, steps: full ? [screen, ...steps] : [screen, GUTTER, ...steps], ...full && { width: full.width, height: full.height, clip: full.clip, pad: full.pad } }), 'base64');
     writeFileSync(new URL(`${name}.png`, OUT), png);
     console.log(`${name}.png（${Math.round(png.length / 1024)} KB）`);
   };

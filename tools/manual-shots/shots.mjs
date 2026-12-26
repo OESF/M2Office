@@ -78,13 +78,15 @@ export async function openShots(out) {
   };
   const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => { const id = ++seq; waiting.set(id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })); });
 
-  /** 新しいタブで開き、操作してから PNG を撮る。`answer` は `/v1/` への要求に答える関数、`now` は画面の中の時計（省けば、いまの時刻）。 */
-  async function shot({ url, width, scale = 2, mobile = false, answer, now, steps = [], maxHeight = 6000 }) {
+  /**
+   * 新しいタブで開き、操作してから PNG を撮る。`answer` は `/v1/` への要求に答える関数、`now` は画面の中の時計（省けば、いまの時刻）。
+   * `height` は画面の高さを決めて撮るとき（画面全体を写すとき）、`clip` は写す所の選び方の並び（それぞれを囲む範囲を、`pad`（横と縦）の余白を付けて切り抜く）。 */
+  async function shot({ url, width, scale = 2, mobile = false, answer, now, steps = [], maxHeight = 6000, height: fixed, clip, pad: [padX, padY] = [8, 8] }) {
     const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     const cdp = (method, params) => send(method, params, sessionId);
     await cdp('Page.enable');
-    await cdp('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: scale, mobile });
+    await cdp('Emulation.setDeviceMetricsOverride', { width, height: fixed ?? 700, deviceScaleFactor: scale, mobile });
     await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
     if (now) await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `{ const Real = Date, at = Real.parse(${js(now)}); window.Date = class extends Real { constructor(...a) { if (a.length > 0) super(...a); else super(at); } static now() { return at; } }; }` });
     listeners.set(sessionId, ({ requestId, request }) => {
@@ -102,10 +104,14 @@ export async function openShots(out) {
     await cdp('Page.navigate', { url });
     await sleep(2500);
     for (const s of steps) { await run(s); await sleep(500); }
-    const height = Math.min(maxHeight, Math.ceil(await run('return (document.querySelector("[data-shot]") ?? document.querySelector("main") ?? document.body).getBoundingClientRect().bottom + 12')));
-    await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile });
+    const area = clip && await run(`const boxes = ${js(clip)}.map((sel) => { const el = document.querySelector(sel); if (!el) throw new Error('切り抜く所がありません: ' + sel); return el.getBoundingClientRect(); });
+      const x = Math.max(0, Math.min(...boxes.map((b) => b.left)) - ${padX}), y = Math.max(0, Math.min(...boxes.map((b) => b.top)) - ${padY});
+      return { x, y, width: Math.min(innerWidth, Math.max(...boxes.map((b) => b.right)) + ${padX}) - x, height: Math.min(innerHeight, Math.max(...boxes.map((b) => b.bottom)) + ${padY}) - y, scale: 1 };`);
+    const height = fixed ?? Math.min(maxHeight, Math.ceil(await run('return (document.querySelector("[data-shot]") ?? document.querySelector("main") ?? document.body).getBoundingClientRect().bottom + 12')));
+    // 高さを決めた画面では、大きさを変えない（開いた一覧は、大きさが変わると閉じるため）
+    if (!fixed) await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile });
     await sleep(300);
-    const { data } = await cdp('Page.captureScreenshot', { format: 'png' });
+    const { data } = await cdp('Page.captureScreenshot', { format: 'png', ...(area ? { clip: area } : {}) });
     await send('Target.closeTarget', { targetId });
     return data;
   }

@@ -53,7 +53,7 @@ related: [start-secretary, start-agents]
 
 - **図が無くても分かる文にしてください。** 秘書の答えと検索には、図を使いません
 - 説明（代わりの文字）には、図の中で見てほしい所を書きます
-- 図は、本物の画面に架空の会社のデータを渡して撮ります（`npm run docs:help-shots`。作り方は [tools/manual-shots/help.mjs](../../tools/manual-shots/help.mjs) と、記事ごとの `help-mail.mjs`・`help-briefs.mjs`・`help-knowledge-qa.mjs`・`help-meeting-prep.mjs`・`help-minutes.mjs`・`help-scheduling.mjs`・`help-lookup.mjs`・`help-drafts.mjs`・`help-recordings.mjs`・`help-repo-research.mjs`）。本物の会社や人のデータが写った画面を使いません
+- 図は、本物の画面に架空の会社のデータを渡して撮ります（`npm run docs:help-shots`。作り方は [tools/manual-shots/help.mjs](../../tools/manual-shots/help.mjs) と、記事ごとの `help-basics.mjs`（画面全体を写すもの）・`help-mail.mjs`・`help-briefs.mjs`・`help-knowledge-qa.mjs`・`help-meeting-prep.mjs`・`help-minutes.mjs`・`help-scheduling.mjs`・`help-lookup.mjs`・`help-drafts.mjs`・`help-recordings.mjs`・`help-repo-research.mjs`）。本物の会社や人のデータが写った画面を使いません
 - 図の番号は、撮るときに重ねます。本文では「図の 1」のように指します
 - 画面の形や文言を変えたら、撮り直します。**撮ったら、必ず 1 枚ずつ開いて確かめてください**
 
