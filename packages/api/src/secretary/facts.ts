@@ -6,7 +6,7 @@
  */
 
 import { canDecide } from '@m2office/shared';
-import type { Logger } from '@m2office/core';
+import { jstDay, type Logger } from '@m2office/core';
 import type { AppDeps } from '../context.js';
 
 /** 最初の画面に題名を添える未読のお知らせの数の上限。 */
@@ -21,9 +21,8 @@ export async function greetingFacts(
   deps: AppDeps, tenantId: string, userId: string, log: Logger,
 ): Promise<string[]> {
   const facts: string[] = [];
-  const day = new Date();
-  const from = new Date(day.getFullYear(), day.getMonth(), day.getDate()).toISOString();
-  const to = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1).toISOString();
+  // 「今日」は日本時間で決める。サーバーの時計の地域で決めると、世界標準時のサーバーで 9 時間ずれる
+  const { from, to } = jstDay(new Date());
   try {
     const events = await deps.connector.calendar.list({ tenantId, userId }, { from, to });
     const ahead = events.filter((e) => Date.parse(e.start) > Date.now());

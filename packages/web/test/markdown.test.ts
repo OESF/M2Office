@@ -142,16 +142,17 @@ test('答えに書かれたリンクは、http(s) と mailto だけを押せる�
 });
 
 test('時候の一言は、時刻と曜日から選ぶ（仕様書 第6.1.5節）', () => {
-  // 2026-09-24 は木曜日
-  assert.equal(timeGreeting(new Date('2026-09-24T07:00:00+09:00')), 'おはようございます');
-  assert.equal(timeGreeting(new Date('2026-09-24T13:00:00+09:00')), 'こんにちは');
-  assert.equal(timeGreeting(new Date('2026-09-24T20:00:00+09:00')), 'お疲れさまです');
-  assert.equal(timeGreeting(new Date('2026-09-24T23:30:00+09:00')), '遅くまでお疲れさまです');
-  assert.equal(timeGreeting(new Date('2026-09-25T03:00:00+09:00')), '遅くまでお疲れさまです');
+  // 画面は見ている人の時計で決めるので、その機械の時計の日時で確かめる。2026-09-24 は木曜日
+  const at = (day: number, hour: number, minute = 0) => new Date(2026, 8, day, hour, minute);
+  assert.equal(timeGreeting(at(24, 7)), 'おはようございます');
+  assert.equal(timeGreeting(at(24, 13)), 'こんにちは');
+  assert.equal(timeGreeting(at(24, 20)), 'お疲れさまです');
+  assert.equal(timeGreeting(at(24, 23, 30)), '遅くまでお疲れさまです');
+  assert.equal(timeGreeting(at(25, 3)), '遅くまでお疲れさまです');
 
   // 土曜・日曜は、時刻より優先する
-  assert.equal(timeGreeting(new Date('2026-09-26T09:00:00+09:00')), '休日にお疲れさまです');
-  assert.equal(timeGreeting(new Date('2026-09-27T21:00:00+09:00')), '休日にお疲れさまです');
+  assert.equal(timeGreeting(at(26, 9)), '休日にお疲れさまです');
+  assert.equal(timeGreeting(at(27, 21)), '休日にお疲れさまです');
 });
 
 test('引用は、行の区切りを保って 1 つのまとまりにする（承認の画面で送る本文を見せる。仕様書 第9.3.3節）', () => {
