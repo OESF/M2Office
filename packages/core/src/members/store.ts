@@ -5,6 +5,7 @@
  * 取り消された記録（`reversal_of` で指された記録）は、来店の回数と最後の来店に数えない。
  */
 
+import { phoneQueryDigits } from '../repository/phone-query.js';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { createPool } from '../repository/pool.js';
@@ -169,7 +170,7 @@ export class PostgresMemberStore implements MemberStore {
     if (w) {
       params.push(`%${w.replace(/[\\%_]/g, (x) => `\\${x}`)}%`);
       const p = `$${params.length}`;
-      params.push(w.replace(/\D/g, '') || '-');
+      params.push(phoneQueryDigits(w) || '-');
       where += ` and (m.nickname ilike ${p} or m.number::text = $${params.length} or regexp_replace(m.phone, '[^0-9]', '', 'g') like '%' || $${params.length} || '%')`;
     }
     params.push(Math.min(Math.max(q.limit ?? 1000, 1), 5000));
@@ -347,7 +348,7 @@ export class MemoryMemberStore implements MemberStore {
 
   async list(tenantId: string, q: { search?: string; limit?: number } = {}): Promise<StoredMember[]> {
     const w = q.search?.trim() ?? '';
-    const digits = w.replace(/\D/g, '');
+    const digits = phoneQueryDigits(w);
     return [...this.members.values()].filter((m) => m.tenantId === tenantId && !m.mergedInto)
       .filter((m) => !w || m.nickname.includes(w) || String(m.number) === digits || (!!digits && m.phone.replace(/\D/g, '').includes(digits)))
       .sort((a, b) => b.number - a.number).slice(0, q.limit ?? 1000).map((m) => this.withStats(m));

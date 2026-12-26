@@ -10,6 +10,7 @@
  * @see 仕様書 第27.11節 データモデル
  */
 
+import { phoneQueryDigits } from '../repository/phone-query.js';
 import pg from 'pg';
 import { createPool } from '../repository/pool.js';
 import type { CardCorners, CardFields, Contact, ContactCard, ContactChange, ContactScope } from '@m2office/shared';
@@ -424,7 +425,7 @@ export class PostgresContactStore implements ContactStore {
   private contactFilter(who: CardViewer, query: ContactQuery): { where: string; params: unknown[] } {
     const terms = (query.q ?? '').trim().split(/[\s　]+/).filter(Boolean).slice(0, 4);
     const likes = terms.length > 0 ? terms.map((t) => `%${t.replace(/[\\%_]/g, '\\$&')}%`) : null;
-    const digits = terms.length === 1 ? terms[0]!.replace(/[^0-9]/g, '') : '';
+    const digits = terms.length === 1 ? phoneQueryDigits(terms[0]!) : '';
     return {
       where: `k.tenant_id = $1 and k.status = $2
           and ($3::text = 'all' or k.scope = $3)
