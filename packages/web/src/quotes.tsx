@@ -154,7 +154,7 @@ export function QuoteView({ id, onBack, onOpen, onOpenRun, onOpenSales, backLabe
         <iframe className="sales-pdf" title="PDF" src={`${api.quotes.pdfUrl(d.id)}?v=${stamp}`} />
         <div className="card sales-side">
           <p><strong>{d.party.name || d.party.person || '宛先なし'}</strong>{d.party.name && d.party.person && <> {d.party.person} 様</>}</p>
-          <p className="small">発行日 {dayLabel(d.issuedOn)}　有効期限 {dayLabel(d.validUntil)}</p>
+          <p className="small"><span className="nowrap">発行日 {dayLabel(d.issuedOn)}</span>　<span className="nowrap">有効期限 {dayLabel(d.validUntil)}</span></p>
           <p>合計 <strong>{yen(d.total)}</strong></p>
           <p className="small muted">{d.taxLines.map((x) => (x.rate === 0 ? `対象外 ${yen(x.base)}` : `${taxRateLabel(x.rate)} ${yen(x.base)}・消費税 ${yen(x.tax)}`)).join('　')}</p>
           {r.taxNotes.map((n) => <p key={n} className="small"><span className="badge warn">予定</span> {n}</p>)}

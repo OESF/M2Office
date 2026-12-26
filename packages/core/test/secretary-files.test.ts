@@ -1,12 +1,12 @@
 /**
  * @file 秘書にいくつものファイルを渡すことの単体テスト（仕様書 第10.10.7節）。ファイルの欄が 2 つの業務には 2 つを名前から振り分けて 1 回頼む・
- * 1 つずつに同じことをする依頼はファイルごとに頼む・まとめる依頼と取り次ぐ先が無いときは全部を調べものに渡す・見つからないファイル・5 つまで。
+ * まとめて受け取る欄のある業務（採用支援）には全部を渡して 1 回頼む・1 つずつに同じことをする依頼はファイルごとに頼む・まとめる依頼と取り次ぐ先が無いときは全部を調べものに渡す・見つからないファイル・5 つまで。
  */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AgentDefinition } from '@m2office/shared';
-import { Secretary, type LlmProvider, type Repository } from '../src/index.js';
+import { OFFICIAL_AGENTS, Secretary, type LlmProvider, type Repository } from '../src/index.js';
 
 const agent = (id: string, fields: string[]) => ({
   schemaVersion: 1, id, version: 1, name: id === 'review' ? '契約書チェック' : '見積もりの読み取り', category: 'skill', description: '書類を読む', locale: 'ja-JP', compartment: null,
@@ -15,6 +15,7 @@ const agent = (id: string, fields: string[]) => ({
 }) as unknown as AgentDefinition;
 const REVIEW = agent('review', ['契約書', '前の版']);
 const QUOTE = agent('quote', ['見積書']);
+const RECRUITING = OFFICIAL_AGENTS.find((a) => a.id === 'recruiting')!;
 
 const NAMES: Record<string, string> = { f1: '取引基本契約書_前回.pdf', f2: '取引基本契約書_修正版.pdf', f3: '見積書_C社.pdf', f4: '見積書_D社.pdf' };
 
@@ -102,4 +103,20 @@ test('学ばない業務に決まったら、まとめて扱う依頼でも調�
   assert.deepEqual(s.started.map((x) => x.input), [{ 見積書: 'f3' }, { 見積書: 'f4' }]);
   assert.match(reply.text, /2 件に分けて頼みました/);
   assert.equal(s.lookups.length, 0);
+});
+
+test('まとめて受け取る欄のある業務（採用支援）に比べる依頼なら、調べものに回さず、全部を渡して 1 回頼む', async () => {
+  Object.assign(NAMES, { c1: '職務経歴書_A.pdf', c2: '職務経歴書_B.pdf', c3: '職務経歴書_C.pdf' });
+  const s = setup('recruiting', { request: '要約して比べる', moreFileIds: '推論が作った値', __each: false }, [RECRUITING]);
+  const reply = await s.secretary.respond('t', 'u1', 'この 3 人の応募書類を要約して比べて', ['c1', 'c2', 'c3']);
+  assert.deepEqual(s.started, [{ agent: 'recruiting', input: { request: '要約して比べる', fileId: 'c1', moreFileIds: 'c2,c3' } }]);
+  assert.match(reply.text, /3 つのファイルを渡して頼みました/);
+  assert.equal(s.lookups.length, 0);
+  assert.doesNotMatch(s.prompts[0]!, /moreFileIds/, 'ファイルの欄は推論に埋めさせない');
+});
+
+test('まとめて受け取る欄のある業務でも、1 人ずつ別々に、という依頼はファイルごとに頼む', async () => {
+  const s = setup('recruiting', { request: '要約して', __each: true }, [RECRUITING]);
+  await s.secretary.respond('t', 'u1', 'この 2 人の応募書類を、それぞれ別々に要約して', ['c1', 'c2']);
+  assert.deepEqual(s.started.map((x) => x.input), [{ request: '要約して', fileId: 'c1' }, { request: '要約して', fileId: 'c2' }]);
 });

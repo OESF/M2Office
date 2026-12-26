@@ -652,7 +652,7 @@ export function RunView({
           <div className="reply"><Markdown text={a.body} lineBreaks answer /></div>
           {a.fileId && (
             <button className="btn ghost small"
-              onClick={() => void api.download(a.fileId!, a.body.replace(/（.*）$/, ''))}>
+              onClick={() => void api.download(a.fileId!)}>
               ダウンロード
             </button>
           )}

@@ -3,7 +3,7 @@ id: start-sales-docs
 title: 受注と販売の書類
 audience: all
 category: start
-related: [start-secretary, admin-extensions, start-secretary-examples]
+related: [start-quotes, start-secretary, admin-extensions, start-secretary-examples]
 business: sales-docs
 extension: sales-docs
 ---
@@ -55,7 +55,7 @@ extension: sales-docs
 
 - 秘書に「見本商事から、この前の見積でお願いしますと電話」と話すと、その取引先のいちばん新しい見積書から受注を作ります
 - 注文書を取り込んだときや電話の注文を入れたときも、同じ取引先の提出済みの見積書のうち、品目がいちばん合うものに AI がつなぎます
-- 見積書の作り方・再見積・失注は、業務「見積書の作成」の画面の下の「作った見積書」から行います（その業務のヘルプを見てください）
+- 見積書の作り方・再見積・失注は、業務「見積書の作成」の画面の下の「作った見積書」から行います（[見積書の作成の使い方](start-quotes)）
 
 ### メールに届いた注文書を自動で入れる
 

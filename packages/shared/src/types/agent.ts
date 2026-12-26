@@ -318,6 +318,17 @@ export function fileInputKey(def: Pick<AgentDefinition, 'inputs'>): string | nul
   return Object.entries(props).find(([, p]) => p?.format === 'file')?.[0] ?? null;
 }
 
+/**
+ * 業務の入力のうち、2 つ目からのファイルをまとめて受け取る欄の名前（仕様書 第10.10.7節）。無ければ `null`。
+ *
+ * @remarks
+ * 採用支援の `moreFileIds`（ほかの応募書類）のように、ファイルの ID を「,」で区切って入れる。この欄を持つ業務には、比べる・まとめる依頼を 1 回で頼める
+ */
+export function moreFilesInputKey(def: Pick<AgentDefinition, 'inputs'>): string | null {
+  const props = ((def.inputs as { properties?: Record<string, unknown> }).properties) ?? {};
+  return 'fileId' in props && 'moreFileIds' in props ? 'moreFileIds' : null;
+}
+
 /** 秘書に一度に渡せるファイルの数（仕様書 第10.10.2節・第10.10.7節）。 */
 export const SECRETARY_FILES_MAX = 5;
 

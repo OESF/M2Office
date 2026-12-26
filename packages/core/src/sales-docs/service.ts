@@ -1643,7 +1643,8 @@ export function quoteDiff(prev: Pick<SalesDocument, 'items' | 'total'>, next: Pi
     }
   }
   for (const a of after) if (!before.some((x) => itemKey(x) === itemKey(a))) out.push(`${a.name} を足しました`);
-  const disc = (items: SalesItem[]) => -items.filter(isDiscountLine).reduce((n, i) => n + itemAmount(i), 0);
+  // 0 から引く（符号を反転すると、値引きの行が無いときに「-0 円」と出る）
+  const disc = (items: SalesItem[]) => items.filter(isDiscountLine).reduce((n, i) => n - itemAmount(i), 0);
   if (disc(prev.items) !== disc(next.items)) out.push(`出精値引き ${yenText(disc(prev.items))} → ${yenText(disc(next.items))}`);
   return out;
 }

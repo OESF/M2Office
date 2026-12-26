@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_TENANT_SETTINGS } from '@m2office/shared';
 import {
-  BUILTIN_TOOLS, MemoryFileStore, MockWorkspaceConnector, quoteTotals, type QuoteItem, type QuoteRecord, type Repository, type ToolContext,
+  BUILTIN_TOOLS, MemoryFileStore, MockWorkspaceConnector, describeCall, quoteTotals, type QuoteItem, type QuoteRecord, type Repository, type ToolContext,
 } from '../src/index.js';
 import { buildRawMessage } from '../src/connectors/google/mime.js';
 
@@ -76,6 +76,13 @@ test('送り先が無ければ送らない（取得できなかった形で返�
 test('メールに添えられるのは、この実行で作ったファイルか本人のファイルだけ。添えたメールは multipart になる', async () => {
   const { ctx, connector, files, fileMeta } = ctxWith();
   const made = await tool('quote.create').invoke({ items: [{ name: 'a', unitPrice: 100 }] }, ctx) as Record<string, unknown>;
+  // 承認の画面に、添えるファイルの名前を出す。渡せないファイルなら、承認を求めずに理由を返す
+  const mailArgs = { to: ['yamada@example.co.jp'], subject: '御見積書', body: 'ご確認ください', attachments: [made['fileId']] };
+  const ready = await tool('gmail.send').prepare!(mailArgs, ctx);
+  assert.deepEqual(ready, { kind: 'ready', args: mailArgs, notes: [`添えるファイル: ${made['fileName']}`] });
+  assert.match(describeCall({ name: 'gmail.send', args: mailArgs, notes: [`添えるファイル: ${made['fileName']}`] }), /> ご確認ください\n\n- 添えるファイル: 御見積書_Q-.+\.pdf$/);
+  assert.equal((await tool('gmail.send').prepare!({ ...mailArgs, attachments: ['f-other'] }, ctx)).kind, 'problem');
+  assert.deepEqual(await tool('gmail.send').prepare!({ to: ['a@example.co.jp'], subject: 's', body: 'b' }, ctx), { kind: 'ready', args: { to: ['a@example.co.jp'], subject: 's', body: 'b' } });
   const sent = await tool('gmail.send').invoke({ to: ['yamada@example.co.jp'], subject: '御見積書', body: 'ご確認ください', attachments: [made['fileId']] }, ctx) as Record<string, unknown>;
   assert.equal(sent['sent'], true);
   assert.deepEqual(sent['attached'], [made['fileName']]);

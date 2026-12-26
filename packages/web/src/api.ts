@@ -1761,8 +1761,9 @@ export interface SecretaryReply {
  *
  * @remarks
  * リンクで直接開かず、API と同じ経路（Cookie・テナントの指定）で取り出してから保存させる。
+ * 名前を渡さなければ、保存してあるファイルの名前（応答の `content-disposition`）を使う。
  */
-async function download(fileId: string, name: string): Promise<void> {
+async function download(fileId: string, name?: string): Promise<void> {
   const res = await fetch(`/v1/files/${fileId}/content`, {
     credentials: 'same-origin',
     headers: devTenant ? { 'x-tenant': devTenant } : {},
@@ -1771,7 +1772,7 @@ async function download(fileId: string, name: string): Promise<void> {
   const url = URL.createObjectURL(await res.blob());
   const a = document.createElement('a');
   a.href = url;
-  a.download = name;
+  a.download = name ?? decodeURIComponent(/filename\*=UTF-8''([^;]+)/i.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? 'file');
   a.click();
   URL.revokeObjectURL(url);
 }

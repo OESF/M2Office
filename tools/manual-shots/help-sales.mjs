@@ -34,8 +34,8 @@ const order = (id, number, name, items, o = {}) => ({
   createdBy: 'u1', createdByName: '田中 一郎', createdAt: '2026-12-15T02:00:00Z', updatedAt: '2026-12-15T02:00:00Z', ...o,
 });
 const KOBO = order('so-1', 'S-20261215-001', '見本工房', [TRAY, COASTER], {
-  party: party('見本工房', '山本 直子'), customerRef: 'PO-1208', deliverTo: '見本工房 本店', terms: '月末締め 翌月末払い', status: 'partial', delivered: [30, 0], sourceFileId: 'f1', quoteNumber: 'Q-20261210-002', quoteId: 'sd-q',
-  flags: [{ kind: 'quote', text: '木のコースター の単価 500 円 が、見積（Q-20261210-002）の 480 円 と違います' }],
+  party: party('見本工房', '山本 直子'), customerRef: 'PO-1208', deliverTo: '見本工房 本店', terms: '月末締め 翌月末払い', status: 'partial', delivered: [30, 0], sourceFileId: 'f1', quoteNumber: 'Q-20261210-02', quoteId: 'sd-q',
+  flags: [{ kind: 'quote', text: '木のコースター の単価 500 円 が、見積（Q-20261210-02）の 480 円 と違います' }],
   progress: progress({ acknowledged: true, deliveredRate: 33, unbilledDeliveries: 1, next: { label: '納品書を作る', action: 'delivery' } }),
   stock: [{ index: 1, itemId: 'i2', itemName: '木のコースター', held: 60, reservationId: 'rv1', availableAtLink: 85 }],
 });
@@ -44,10 +44,10 @@ const orders = [
   KOBO,
   order('so-3', 'S-20261207-001', '見本家具', [item('木の丸いす', 'ST-01', 12, '脚', 8500)], { orderedOn: '2026-12-07', dueOn: '2026-12-18', customerRef: 'K-0091', progress: progress({ acknowledged: true }) }),
   order('so-4', 'S-20261130-003', '見本運輸', [item('荷札の箱', '', 200, '個', 320)], {
-    orderedOn: '2026-11-30', dueOn: '2026-12-10', status: 'delivered', quoteNumber: 'Q-20261125-001', progress: progress({ deliveredRate: 100, unbilledDeliveries: 2 }),
+    orderedOn: '2026-11-30', dueOn: '2026-12-10', status: 'delivered', quoteNumber: 'Q-20261125-01', progress: progress({ deliveredRate: 100, unbilledDeliveries: 2 }),
   }),
   order('so-5', 'S-20261116-001', '見本印刷', [item('名入れの木札', 'NF-10', 50, '枚', 900)], {
-    orderedOn: '2026-11-16', dueOn: '2026-11-28', status: 'invoiced', customerRef: '26-118', quoteNumber: 'Q-20261110-004（再見積 2）', progress: progress({ acknowledged: true, deliveredRate: 100, invoiced: 'all' }),
+    orderedOn: '2026-11-16', dueOn: '2026-11-28', status: 'invoiced', customerRef: '26-118', quoteNumber: 'Q-20261110-04（再見積 2）', progress: progress({ acknowledged: true, deliveredRate: 100, invoiced: 'all' }),
   }),
 ];
 const doc = (id, kind, number, to, items, o = {}) => ({
@@ -56,7 +56,7 @@ const doc = (id, kind, number, to, items, o = {}) => ({
   createdAt: '2026-12-18T02:00:00Z', ...o,
 });
 const DELIVERY = doc('sd-d', 'delivery', 'D-20261218-001', KOBO.party, [TRAY]);
-const QUOTE = doc('sd-q', 'quote', 'Q-20261210-002', KOBO.party, [TRAY, item('木のコースター', 'CS-02', 60, '枚', 480)], { issuedOn: '2026-12-10', validUntil: '2027-01-09', outcome: 'won', orderId: null });
+const QUOTE = doc('sd-q', 'quote', 'Q-20261210-02', KOBO.party, [TRAY, item('木のコースター', 'CS-02', 60, '枚', 480)], { issuedOn: '2026-12-10', validUntil: '2027-01-09', outcome: 'won', orderId: null });
 const documents = [DELIVERY, doc('sd-a', 'acknowledgement', 'A-20261215-001', KOBO.party, KOBO.items, { issuedOn: '2026-12-15' }), QUOTE];
 const DRAFT = doc('sd-i', 'invoice', null, KOBO.party, [{ ...TRAY, group: '12/18 納品 D-20261218-001' }], { issuedOn: '2026-12-21', dueOn: '2027-01-31', orderId: null, deliveryIds: ['sd-d'] });
 const FROM = ['見本商事株式会社', '〒000-0000 東京都見本区見本町 4-5-6', '電話 03-0000-0000', '登録番号 T0000000000000'];

@@ -75,6 +75,19 @@ export const gmailSend: Tool = {
   google: { scope: 'gmail.send', level: 'sensitive' },
   /** 返すもの（仕様書 第54.4.2節）。 */
   returns: { properties: { sent: rBool('送れたか。false なら理由は reason'), messageId: opt(rStr('送ったメールの ID')), threadId: opt(rStr('スレッドの ID')), attached: opt(rArr(rStr('ファイルの名前'), '添えたファイル')) } },
+  /**
+   * 承認の前に、添えるファイルを確かめる（仕様書 第9.3.3節）。名前を承認の画面に出し、見つからない・大きすぎるなら承認を求めずに理由を返す。
+   *
+   * @remarks 添えるファイルも社外へ出るため、送り先・件名・本文と同じく、承認する人に見せる
+   */
+  async prepare(args, ctx): Promise<PreparedCall> {
+    const ids = list(args['attachments']);
+    if (ids.length === 0) return { kind: 'ready', args };
+    const found = await mailAttachments(ctx, ids).catch(() => null);
+    if (!found) return { kind: 'unchecked', reason: '添えるファイルを読めませんでした' };
+    if ('reason' in found) return { kind: 'problem', reason: found.reason };
+    return { kind: 'ready', args, notes: [`添えるファイル: ${found.files.map((f) => f.name).join('、')}`] };
+  },
   async invoke(args, ctx) {
     const to = list(args['to']);
     if (to.length === 0) return { source: ctx.connector.sourceFor(ctx.tenantId), sent: false, available: false, reason: '宛先がありません' };

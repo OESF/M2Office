@@ -95,7 +95,7 @@ test('再見積: 同じ番号の新しい版で前の版を残し、全体の値
   assert.deepEqual(lines.map((l) => [l.taxRate, l.unitPrice]), [[10, -2000], [8, -3000]]);
   assert.equal(second.doc.subtotal, 45000);
   assert.ok(second.diff.some((x) => x.includes('値引き')), '合計の違い');
-  assert.ok(second.diff.some((x) => x.startsWith('出精値引き')));
+  assert.ok(second.diff.some((x) => x.startsWith('出精値引き 0 円 → ')), second.diff.join(' / '));
   // 一覧は新しい版だけ。前の版は置き換え済みで残る
   const list = await service.listQuotes(who);
   assert.deepEqual(list.map((d) => d.version), [2]);

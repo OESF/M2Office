@@ -70,7 +70,8 @@ export function describeCall(call: DescribedCall, ctx: DescribeContext = {}): st
       const cc = list(a['cc']);
       return [
         `**メールを送ります**: 宛先 ${list(a['to']).join('、') || '（なし）'}${cc.length ? `／CC ${cc.join('、')}` : ''}／件名「${str(a['subject']) || '（件名なし）'}」`,
-        quote(str(a['body'])),
+        // 添えるファイルの名前は、承認の前に確かめたもの（記録の引数は ID になっている）
+        `${quote(str(a['body']))}${call.notes?.length ? `\n\n${call.notes.map((n) => `- ${n}`).join('\n')}` : ''}`,
       ].join('\n');
     }
     case 'mail.bulk_send':

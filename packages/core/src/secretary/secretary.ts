@@ -10,7 +10,7 @@ import { applyNotifyPreference, notifyPreferenceRequest } from '../notify/prefer
 import { AiLimitError } from '../usage/ai-usage.js';
 import { watchGoogleUse } from '../google/use.js';
 import { randomUUID } from 'node:crypto';
-import { SECRETARY_COMMAND_CHARS, SECRETARY_FILES_MAX, SECRETARY_MESSAGE_MAX, SECRETARY_MESSAGE_TOO_LONG, fileInputKey, routeText, secondFileInputKey, type AgentDefinition, type UserSettings } from '@m2office/shared';
+import { SECRETARY_COMMAND_CHARS, SECRETARY_FILES_MAX, SECRETARY_MESSAGE_MAX, SECRETARY_MESSAGE_TOO_LONG, fileInputKey, moreFilesInputKey, routeText, secondFileInputKey, type AgentDefinition, type UserSettings } from '@m2office/shared';
 import type { Conversation, ConversationMention, Repository } from '../repository/types.js';
 import type { LlmProvider } from '../llm/provider.js';
 import type { WorkspaceConnector } from '../connectors/types.js';
@@ -1146,6 +1146,7 @@ export class Secretary {
   /**
    * いくつものファイルを、1 つの業務に頼む（第10.10.7節）。
    * 業務にファイルの欄が 2 つあり、ファイルが 2 つなら、どちらの欄に入れるかを推論が名前から決めて 1 回頼む（契約書の新しい版と前の版など）。
+   * ファイルをまとめて受け取る欄（`moreFileIds`）を持つ業務に、比べる・まとめる依頼なら、全部を渡して 1 回頼む（2 人の応募書類の比較など）。
    * そうでなく、依頼が 1 つずつに同じことをするもの（「この 3 つの契約書をチェックして」）か、学ばない業務なら、ファイルごとに頼む。
    *
    * @returns 頼めなければ `null`（まとめて扱う依頼。呼び出し側が調べものに回す）
@@ -1160,15 +1161,20 @@ export class Secretary {
     const filled = await fillInputs(agent, message, context, llm, undefined, files);
     const suggested = { id: agent.id, version: agent.version, name: agent.name };
     const two = !!secondFileInputKey(agent) && files.length === 2;
+    const moreKey = moreFilesInputKey(agent);
+    // まとめて受け取れる業務には、比べる・まとめる依頼を 1 回で頼む。調べものに回すと、その業務の決まり（応募書類なら、書かない事柄と消す期限）が働かない
+    const together = !two && !filled.each && !!moreKey;
     // 学ばない業務の書類は、学ぶ「調べもの」に回さない（ADR-0207）
-    if (!two && !filled.each && !agent.private) return null;
+    if (!two && !together && !filled.each && !agent.private) return null;
     if (filled.missing.filter((m) => m !== (agent.inputs as { properties?: Record<string, { title?: string }> }).properties?.[fileKey]?.title).length > 0) {
       return {
         reply: { layer: 'light', text: `「${agent.name}」に頼むには、${filled.missing.join('、')}が要ります。教えてください。`, evidence: [{ label: '判定', value: reason }], suggestedAgent: suggested, tokensUsed: filled.tokensUsed },
         keep: true,
       };
     }
-    const inputs = two ? [filled.input] : files.map((f) => ({ ...filled.input, [fileKey]: f.id }));
+    const inputs = two ? [filled.input]
+      : together ? [{ ...filled.input, [fileKey]: files[0]!.id, [moreKey!]: files.slice(1).map((f) => f.id).join(',') }]
+        : files.map((f) => ({ ...filled.input, [fileKey]: f.id }));
     const runs: string[] = [];
     for (const input of inputs) {
       const started = await this.deps.startAgent(tenantId, userId, agent, input);
@@ -1179,7 +1185,7 @@ export class Secretary {
     return {
       reply: {
         layer: 'light',
-        text: two ? `担当の業務「${agent.name}」に、2 つのファイルを渡して頼みました。終わりましたらお伝えします。`
+        text: two || together ? `担当の業務「${agent.name}」に、${files.length} つのファイルを渡して頼みました。終わりましたらお伝えします。`
           : `担当の業務「${agent.name}」に、ファイルごとに ${runs.length} 件に分けて頼みました。終わりましたら 1 件ずつお伝えします。`,
         evidence: [{ label: '判定', value: reason }],
         lookup: { runId: runs[0]!, request: message },
@@ -2179,7 +2185,8 @@ export async function fillInputs(
   const props = schema.properties ?? {};
   const fileKey = fileInputKey(agent);
   // ファイルの欄は推論に埋めさせない（ファイルの ID を推測で作らせない）
-  const keys = Object.keys(props).filter((k) => k !== fileKey && props[k]?.format !== 'file');
+  const moreKey = moreFilesInputKey(agent);
+  const keys = Object.keys(props).filter((k) => k !== fileKey && k !== moreKey && props[k]?.format !== 'file');
   const second = secondFileInputKey(agent);
   const many = files && files.length > 1 ? files : null;
   // 2 つ目のファイルの欄があれば、前に渡したファイルと比べる依頼かだけを推論に読ませる（第28.13節）
