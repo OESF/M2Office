@@ -70,6 +70,9 @@ export interface Reading {
   tokensUsed: number;
 }
 
+/** 状況を渡したときに、今回の頼みの前に付ける見出し。 */
+export const READ_REQUEST_LABEL = '今回の頼み（この頼みの先を選ぶ。上の「いまの状況」の依頼は、もう済んだもの）:';
+
 /** 読み取りの指示（system）。 */
 export function readingPrompt(input: ReadingInput): string {
   const choices = [
@@ -93,7 +96,7 @@ export function readingPrompt(input: ReadingInput): string {
     '- 探す・読む・見せる頼みと、作る・送る頼みを取り違えないでください（「送らないで、探して」は探す頼み）',
     '- 選べる先の説明に書かれていることを頼まれたら、その先を選んでください。秘書が手順を説明して済ませる answer にはしないでください',
     ...(input.fileGiven ? ['- ファイルを渡されています。そのファイルについての問い・頼みは、ファイルを扱う業務の仕事です'] : []),
-    ...(input.situation ? ['- 頼みは「いまの状況」の続きのことがあります。「それも」「同じように」「〇〇の分も」は、最後に頼んだ業務と同じ先を選んでください。開いている画面は、本人がいま見ているものです。頼みの言葉だけでは何のことか決めきれないときは、その画面のことを言っているとみなして選んでください。頼みがほかのことをはっきり言っていれば（メールの画面を見ながら今日の予定を尋ねるなど）、画面に合わせないでください'] : []),
+    ...(input.situation ? ['- 頼みは「いまの状況」の続きのことがあります。「それも」「同じように」「〇〇の分も」は、最後に頼んだ業務と同じ先を選んでください。前の業務の答えが問いで終わっているときは、まず頼みがその問いの答えになっているかを見てください。答えになっていれば（聞かれた名前・額・選び方・「おまかせ」など）その業務を選び、別の用事の頼みなら、続きとみなさず、その用事の先を選んでください。「いまの状況」の依頼は前のもので、今回の頼みではありません。開いている画面は、本人がいま見ているものです。頼みの言葉だけでは何のことか決めきれないときは、その画面のことを言っているとみなして選んでください。頼みがほかのことをはっきり言っていれば（メールの画面を見ながら今日の予定を尋ねるなど）、画面に合わせないでください'] : []),
     ...(input.openItem ? [`- 本人はいま ${input.openItem}`] : []),
     ...(input.openWork ? [`- 本人はいま、業務「${input.openWork.name}」（先の ID: ${input.openWork.id}）の画面を開いています。その業務が扱う記録を足す・直す・探す・数える頼みなら、この先を選んでください（業務の名前を言わなくても）。画面を開いていることだけを理由に選ばないでください。その業務の説明に無いものの頼みや、別のものを管理する台帳・仕組みを新しく作る頼み、ほかの先のことをはっきり言っている頼みは、その先を選んでください`] : []),
     ...(input.differences?.length ? ['', ...input.differences] : []),
@@ -159,7 +162,8 @@ export async function readRequest(llm: LlmProvider, input: ReadingInput): Promis
       messages: [
         { role: 'system', content: readingPrompt(input) },
         ...(input.situation ? [{ role: 'user' as const, content: `いまの状況:\n${input.situation}` }] : []),
-        { role: 'user', content: input.message },
+        // 状況（前の頼みと答え）の後ろに続くので、見出しを付ける。付けないと、1 つ前の頼みを今回の頼みと読むことがある
+        { role: 'user', content: input.situation ? `${READ_REQUEST_LABEL}\n${input.message}` : input.message },
       ],
     });
     const kindsOf = Object.fromEntries(input.choices.filter((c) => c.kinds?.length).map((c) => [c.id, c.kinds!.map((k) => k.kind)]));

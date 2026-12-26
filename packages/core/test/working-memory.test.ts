@@ -12,6 +12,7 @@ import {
   DAY_RECORD_MAX, MEMORY_BUDGET, OFFICIAL_AGENTS, Secretary, delegateContext, loadWorkingMemory, mentionsFromTools,
   referredDays, routeSituation, situationText, weekText, type Conversation, type LlmProvider, type Repository,
 } from '../src/index.js';
+import { READ_REQUEST_LABEL, readRequest } from '../src/secretary/reading.js';
 
 // 2026-11-16 は月曜日。日本時間の 15 時
 const MONDAY = new Date('2026-11-16T06:00:00Z');
@@ -210,7 +211,7 @@ test('業務を選ぶ推論に、いまの状況（最後に頼んだ業務・�
   assert.equal(routing.user.length, 2, '状況と依頼を分けて渡す');
   assert.match(routing.user[0]!, /最後に頼んだ業務: 調べもの「見本商事の資料を探して」/);
   assert.match(routing.user[0]!, /開いている画面: ナレッジの整理。開いている 1 件: 資料「保守契約書」/);
-  assert.equal(routing.user[1], '試作社のも同じように');
+  assert.equal(routing.user[1], `${READ_REQUEST_LABEL}\n試作社のも同じように`);
   // 頼んだ業務と開いていた 1 件を、話に出たものとして会話ログに残す
   assert.deepEqual(appended.at(-1)?.mentions?.map((x) => x.kind), ['run', 'screen']);
 });
@@ -321,4 +322,13 @@ test('業務を始めなかった頼みには、始まっていないことを�
   const broken = await persona('{"to": "知らない先"}');
   assert.match(broken.system, /どの業務も始まっていません/);
   assert.equal(broken.traces.find((x) => x.target === 'unreadable')?.detail?.['answer'], '{"to": "知らない先"}');
+});
+
+test('読み取りには、前の頼みと取り違えないよう、今回の頼みに見出しを付けて渡す（第49.5節）', async () => {
+  const seen: string[][] = [];
+  const llm = { name: 'x', complete: async (r: { messages: { content: string }[] }) => { seen.push(r.messages.map((m) => m.content)); return { text: '{"reason":"","to":"answer"}', tokensUsed: 1 }; } } as unknown as LlmProvider;
+  await readRequest(llm, { message: '経費の決まりづくりを続けて', choices: [], situation: '- 10:00 依頼: 机の片付けをカレンダーに入れて' });
+  await readRequest(llm, { message: '今日の予定は？', choices: [] });
+  assert.equal(seen[0]!.at(-1), `${READ_REQUEST_LABEL}\n経費の決まりづくりを続けて`);
+  assert.equal(seen[1]!.at(-1), '今日の予定は？');
 });

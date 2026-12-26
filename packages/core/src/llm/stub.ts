@@ -82,7 +82,7 @@ export class StubLlmProvider implements LlmProvider {
     const sampleAt = user.indexOf('M2O-QUOTE-SAMPLE:');
     if (sampleAt !== -1) return { text: user.slice(sampleAt + 'M2O-QUOTE-SAMPLE:'.length).split('\n')[0] ?? '', tokensUsed: 32 };
     // 秘書の頼みの読み取り（仕様書 第49.5節）を自動テストで通しで確かめるための、決まった応答
-    const reading = stubReading(system, user);
+    const reading = stubReading(system, user.replace(/^今回の頼み（[^\n]*\n/, ''));
     if (reading !== null) return { text: reading, tokensUsed: 16 };
     // 秘書の段取り（仕様書 第10.14節）を自動テストで通しで確かめるための、決まった応答
     const planned = stubPlanning(system, user);

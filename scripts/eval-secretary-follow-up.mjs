@@ -18,7 +18,7 @@
  *
  * `--set <名前>` は `docs/evals/<名前>/cases.json` を使う（既定は secretary-follow-up）。問題の `connections` は会社の接続の名前、
  * `expect.routeIn` はどれかに回れば合格の先、`expect.notRoute` は回ってはならない先。先の `mail-check` はメールの確認、`open` は話に出たものを開く。
- * `features` は使える機能（inventory・notices・reservations・cards・approvals・plans・schedules・site）。`expect.read` は読み取りが選ぶべき先（`inventory:stock` など。
+ * `features` は使える機能（inventory・notices・reservations・cards・approvals・plans・schedules・site・rules）。`expect.read` は読み取りが選ぶべき先（`inventory:stock` など。
  * 機能は見本なので、扱いの中身は採点しない）、`expect.notRead` は選んではならない先（`inventory:*` のように頭で指せる）、`expect.ownTodo` は本人の用事と読むか。
  *
  * `--tenant <サブドメイン>` は、データベース（DATABASE_URL）からその会社を引き、アプリと同じ仕組み（TenantAiResolver）で
@@ -80,6 +80,8 @@ if (!stub && !tenantSub && llm.name !== 'gemini') { console.error('GEMINI_API_KE
 if (!stub && llm.name === 'unconfigured') { console.error(`会社「${tenantSub}」の推論が設定されていません`); process.exit(1); }
 
 const AGENTS = OFFICIAL_AGENTS.filter((a) => ['secretary-lookup', 'document-draft', 'slides', 'quote', 'scheduling', 'sheet-builder', 'calendar-register', 'minutes', 'extension-builder'].includes(a.id));
+/** 会社の決まりづくり（features に rules があるとき）。問いを続けて出す業務の途中で、別の用事を頼まれたときを見る。 */
+const RULES = OFFICIAL_AGENTS.filter((a) => a.id === 'company-rules');
 /** 表を持つクルーの見本（features に crew があるとき）。説明の 1 文に品目のことは書かず、表の名前だけから選べるかを見る。 */
 const CREW = {
   ...AGENTS.find((a) => a.id === 'document-draft'), id: 'community.craft-orders:craft-orders', name: '注文と制作',
@@ -164,7 +166,7 @@ async function runCase(c, workingMemory) {
   const reads = [];
   let ownTodo = false;
   const s = new Secretary({
-    repo, llm, connector, agents: [...AGENTS, ...(f.has('crew') ? [CREW] : []), ...(f.has('cards') ? [CARD_UPDATE, CARD_BULK_MAIL] : []), ...(f.has('site') ? SITE_UPDATE_AGENTS.filter((a) => a.id === 'site-updates:edit') : [])], workingMemory, mail,
+    repo, llm, connector, agents: [...AGENTS, ...(f.has('rules') ? RULES : []), ...(f.has('crew') ? [CREW] : []), ...(f.has('cards') ? [CARD_UPDATE, CARD_BULK_MAIL] : []), ...(f.has('site') ? SITE_UPDATE_AGENTS.filter((a) => a.id === 'site-updates:edit') : [])], workingMemory, mail,
     onTrace: (_t, _u, action, target, detail) => { if (action === 'secretary.read') { reads.push(target); ownTodo = detail?.ownTodo === true; } },
     ...(f.has('inventory') ? { inventory: { access: async () => true, service: anything() } } : {}),
     // お知らせの見本: 本人に 1 件届いている
