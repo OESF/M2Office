@@ -691,7 +691,7 @@ pre.body { white-space: pre-wrap; background: var(--subtle-bg); border: 1px soli
 
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 calc(16px * var(--space-scale)); }
 .field select { width: 100%; padding: calc(8px * var(--space-scale)) calc(10px * var(--space-scale)); border: 1px solid var(--line); border-radius: 4px; font: inherit; background: var(--input-bg); }
-.field .small { display: block; margin-top: calc(4px * var(--space-scale)); }
+.field .small:not(.row) { display: block; margin-top: calc(4px * var(--space-scale)); }
 .row input { flex: 1; padding: calc(6px * var(--space-scale)) calc(8px * var(--space-scale)); border: 1px solid var(--line); border-radius: 4px; font: inherit; }
 /* 印（四角・丸）は横に引き伸ばさない。伸ばすと、印と文字が離れる */
 .row input:where([type="checkbox"], [type="radio"]) { flex: none; padding: 0; }
@@ -2116,12 +2116,14 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 /* まとめてのメール（仕様書 第27.9.1節）。宛先の一覧・見本 */
 .bulk-mail h3 { margin-top: calc(16px * var(--space-scale)); }
 .bulk-search { align-items: center; flex-wrap: wrap; }
+.bulk-search input[type="date"] { width: auto; font-size: calc(14px * var(--font-scale)); }
 .bulk-recipients td { vertical-align: middle; }
 .bulk-recipients tr.muted td { color: var(--muted); }
 .bulk-sample { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: calc(10px * var(--space-scale)) calc(14px * var(--space-scale)); }
 .bulk-sample pre { white-space: pre-wrap; word-break: break-word; font-family: inherit; margin: calc(6px * var(--space-scale)) 0 0; }
 .bulk-problems { padding-left: 1.2em; }
 .bulk-mail textarea { width: 100%; }
+.bulk-mail .field > .row { margin-bottom: calc(6px * var(--space-scale)); }
 
 /* 動いている間の経過した時間と段の進み具合（仕様書 第6.2.2.2節） */
 .elapsed { color: var(--muted); margin-left: 4px; font-variant-numeric: tabular-nums; }
@@ -2257,6 +2259,9 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .inquiries-filter { margin-bottom: calc(8px * var(--space-scale)); }
 .inquiries-search { margin-left: auto; max-width: 220px; }
 .inquiries-summary { max-width: 32em; }
+/* 状態・担当・日時は、字の途中で折り返さない（狭い幅では、表を横に流す） */
+.inquiries-list .nowrap, .inquiries-list .badge { white-space: nowrap; }
+.inquiries-list button.link { text-align: left; }
 .inquiries-overdue { color: var(--danger); }
 .inquiries-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: calc(8px * var(--space-scale)) calc(14px * var(--space-scale)); max-width: 960px; }
 .inquiries-fields label { display: flex; flex-direction: column; gap: 2px; font-size: calc(12px * var(--font-scale)); color: var(--muted); }
@@ -2276,7 +2281,7 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .inquiries-filter select { max-width: 180px; }
 .inquiries-split { margin-left: calc(8px * var(--space-scale)); }
 .inquiries-panel { border: 1px solid var(--line); border-radius: 8px; padding: calc(8px * var(--space-scale)) calc(12px * var(--space-scale)); margin-bottom: calc(10px * var(--space-scale)); }
-.inquiries-review { white-space: pre-wrap; margin: 0; }
+.inquiries-review { white-space: pre-wrap; margin: calc(10px * var(--space-scale)) 0 0; }
 .inquiries-mail-body { border-left: 3px solid var(--line); padding: 4px 0 4px 10px; margin-top: 4px; }
 .inquiries-mail-body pre, .inquiries-reply-sent pre { white-space: pre-wrap; font-family: inherit; margin: 4px 0 0; }
 .inquiries-replies .row input { flex: 1 1 320px; min-width: 0; }
@@ -4077,6 +4082,10 @@ fieldset.law-eyes legend { padding: 0 0 4px; }
 /* お客様との関係（仕様書 第60.10節） */
 .crm { display: flex; flex-direction: column; gap: 12px; }
 .crm-stack { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+/* 間は gap で空けるので、見出しとカードの余白は足さない。タブは字の幅にする */
+.crm-stack h4, .crm-stack .card { margin: 0; }
+section.crm-stack { margin-top: 10px; }
+.crm > .segmented { align-self: flex-start; }
 /* 狭い幅では横に流し、字ごとに折り返さない。名前と中身の列だけ折り返す */
 .crm table th, .crm table td { white-space: nowrap; }
 .crm table td.crm-wrap { white-space: normal; min-width: 9em; }
@@ -4088,6 +4097,8 @@ fieldset.law-eyes legend { padding: 0 0 4px; }
 .crm-timeline li { overflow-wrap: anywhere; }
 .crm-deal, .crm-followup { display: flex; flex-direction: column; gap: 6px; }
 .crm-deal p, .crm-followup p { margin: 0; }
+.crm-followup .row { flex-wrap: wrap; }
+.crm-followup .link { text-align: left; }
 .crm-deal-account { align-self: flex-start; }
 .crm-deal-head, .crm-deal .row.small { flex-wrap: wrap; }
 .crm-deal-head strong { flex: 1 1 12em; min-width: 0; overflow-wrap: anywhere; }

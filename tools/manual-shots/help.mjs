@@ -36,7 +36,7 @@ export const marks = (list) => `for (const [n, sel, text, side] of ${js(list)}) 
   b.style.cssText = 'position:absolute;z-index:99;width:24px;height:24px;border-radius:50%;background:#d9480f;color:#fff;font:700 14px/24px sans-serif;text-align:center;box-shadow:0 0 0 2px #fff;left:' + (x + scrollX) + 'px;top:' + (y + scrollY) + 'px';
   document.body.append(b); }`;
 /** 番号を置く余白を左に取る。 */
-const GUTTER = "document.querySelector('[data-shot]').style.paddingLeft = '44px'; document.activeElement?.blur();";
+export const GUTTER = "document.querySelector('[data-shot]').style.paddingLeft = '44px'; document.activeElement?.blur();";
 
 /**
  * 終わった業務の答えの画面に渡すもの（`RunView` の `detail`）を作る。

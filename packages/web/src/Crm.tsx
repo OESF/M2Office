@@ -25,6 +25,8 @@ const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo', y
 const dayLabel = (d: string) => { const [, m, dd] = d.slice(0, 10).split('-'); return `${Number(m)}/${Number(dd)}`; };
 const when = (iso: string) => new Date(iso).toLocaleDateString('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'numeric', day: 'numeric' });
 const yen = (n: number | null, estimated = false) => (n === null ? '—' : `${n.toLocaleString('ja-JP')} 円${estimated ? '（推定）' : ''}`);
+/** 件数と額の合計。額の分かるものが 1 つも無ければ、「0 円」とせず件数だけにする。 */
+const countAndSum = (count: number, sum: number) => `${count} 件${sum > 0 ? `・${yen(sum)}` : ''}`;
 /** 欄の数（空なら `null`。数でなければ `undefined`）。 */
 const numberOf = (v: string): number | null | undefined => { const t = v.replace(/[,，円%％\s]/g, ''); if (!t) return null; const n = Number(t); return Number.isFinite(n) && n >= 0 ? n : undefined; };
 const STATUS_BADGE: Record<CrmAccountStatus, string> = { prospect: 'badge warn', active: 'badge ok', dormant: 'badge', none: 'badge' };
@@ -148,7 +150,7 @@ function AccountList({ changeKey, users, onOpen }: { changeKey: string; users: {
                 </td>
                 <td className="crm-wrap"><button className="link" onClick={(e) => { e.stopPropagation(); onOpen(a.id); }}>{a.name}</button></td>
                 <td><span className={STATUS_BADGE[a.status]}>{CRM_ACCOUNT_STATUS_LABELS[a.status]}</span></td>
-                <td>{a.openDeals > 0 ? `${a.openDeals} 件・${yen(a.openAmount)}` : <span className="muted">—</span>}</td>
+                <td>{a.openDeals > 0 ? countAndSum(a.openDeals, a.openAmount) : <span className="muted">—</span>}</td>
                 <td>{a.ownerName || <span className="muted">—</span>}</td>
                 <td className="small">{a.lastEventAt ? when(a.lastEventAt) : '—'}</td>
               </tr>
@@ -499,7 +501,7 @@ function DealBoard({ changeKey, stages, onOpen }: { changeKey: string; stages: C
       {deals && deals.length === 0 && <p className="muted">商談はまだありません。</p>}
       {deals && deals.length > 0 && groups.filter((g) => g.deals.length > 0).map((g) => (
         <section key={g.stage.key} className="crm-stack">
-          <h4>{g.stage.name}<span className="small muted">　{g.deals.length} 件・{yen(g.deals.reduce((n, d) => n + (d.amount ?? 0), 0))}</span></h4>
+          <h4>{g.stage.name}<span className="small muted">　{countAndSum(g.deals.length, g.deals.reduce((n, d) => n + (d.amount ?? 0), 0))}</span></h4>
           {g.deals.map((d) => <DealRow key={d.id} deal={d} stages={stageSet} onChanged={load} onOpen={() => onOpen(d.accountId)} project={projects[d.id]} />)}
         </section>
       ))}
@@ -507,7 +509,7 @@ function DealBoard({ changeKey, stages, onOpen }: { changeKey: string; stages: C
         <div className="table-scroll"><table className="table crm-owners">
           <thead><tr><th>担当</th><th>動いている商談</th><th>見込み</th><th>この 90 日にまとまった</th></tr></thead>
           <tbody>
-            {owners.map((o) => <tr key={o.ownerId || 'none'}><td>{o.ownerName}</td><td>{o.open} 件</td><td>{yen(o.openAmount)}</td><td>{o.won90} 件・{yen(o.wonAmount90)}</td></tr>)}
+            {owners.map((o) => <tr key={o.ownerId || 'none'}><td>{o.ownerName}</td><td>{o.open} 件</td><td>{o.openAmount > 0 ? yen(o.openAmount) : <span className="muted">—</span>}</td><td>{countAndSum(o.won90, o.wonAmount90)}</td></tr>)}
           </tbody>
         </table></div>
       )}

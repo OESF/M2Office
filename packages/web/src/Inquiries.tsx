@@ -213,11 +213,11 @@ function InquiryList({ onOpen, changeKey, onColumn }: { onOpen: (id: string) => 
                     {i.nextTask ? <>{due && <span className="small">{dayLabel(due)} </span>}{i.nextTask.what}</> : <span className="muted">—</span>}
                   </td>
                   <td><button className="link" onClick={(e) => { e.stopPropagation(); onOpen(i.id); }}>{whoOf(i)}</button></td>
-                  <td>{INQUIRY_CHANNEL_LABELS[i.channel]}</td>
+                  <td className="nowrap">{INQUIRY_CHANNEL_LABELS[i.channel]}</td>
                   <td className="inquiries-summary">{i.category && <span className="badge">{i.category}</span>} {i.summary}</td>
-                  <td>{i.nextTask?.assigneeName || i.receivedByName}</td>
+                  <td className="nowrap">{i.nextTask?.assigneeName || i.receivedByName}</td>
                   <td><span className={STATUS_BADGE[i.status]}>{INQUIRY_STATUS_LABELS[i.status]}</span></td>
-                  <td className="small">{when(i.lastAt)}</td>
+                  <td className="small nowrap">{when(i.lastAt)}</td>
                 </tr>
               );
             })}
