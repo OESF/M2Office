@@ -5,10 +5,11 @@
  */
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { hideInternalIds, roleLabel, type Artifact, type RunStep } from '@m2office/shared';
+import { REJECT_REASON_MAX, hideInternalIds, roleLabel, type Artifact, type RunStep } from '@m2office/shared';
 import {
   api, describeError, type AgentSummary, type ApprovalView, type DecidedApprovalView, type JsonSchemaField, type RunDetail,
 } from './api.js';
+import { decisionText, rejectReasonField } from './approval-text.js';
 import { Markdown, openHelp } from './help.js';
 import { GoogleQuestionCard } from './GoogleAgent.js';
 import { debugMode } from './debug.js';
@@ -695,20 +696,18 @@ export function RunView({
  * 実行の承認の段ごとに、誰がいつ判断したか（仕様書 第6.2.5節）。自動で通過したものは「自動で通過」。
  */
 function Decisions({ detail }: { detail: RunDetail }) {
-  const gates = detail.steps.filter((x) => x.kind === 'approval' && (x.status === 'succeeded' || x.status === 'failed'));
+  // 却下した段は `rejected` で終わる
+  const gates = detail.steps.filter((x) => x.kind === 'approval' && ['succeeded', 'rejected', 'failed'].includes(x.status));
   if (gates.length === 0) return null;
   return (
     <div className="decisions small">
-      {gates.map((g) => {
-        const d = detail.decisions?.find((x) => x.runStepId === g.id);
-        const automatic = (g.output as { automatic?: boolean } | null)?.automatic;
-        const text = d?.decidedBy
-          ? `${d.decidedBy}さんが ${when(d.decidedAt)} に${d.decision === 'approved' ? '承認' : '却下'}${d.comment ? `（${d.comment}）` : ''}`
-          : automatic ? '自動で通過（社外にもお金にも関わらないため）'
-          : d ? (d.decision === 'approved' ? '承認' : '却下') : '判断の記録がありません';
+      {gates.map((g) => (
         // 承認の段が 1 つなら段の名前は要らない（定義を外した業務では段の ID になり、読めない）
-        return <p key={g.id} className="muted">{gates.length > 1 ? `${g.label}: ` : '承認: '}{text}</p>;
-      })}
+        <p key={g.id} className="muted">
+          {gates.length > 1 && g.label !== g.stepId ? `${g.label}: ` : '承認: '}
+          {decisionText(detail.decisions?.find((x) => x.runStepId === g.id), g.output, when)}
+        </p>
+      ))}
     </div>
   );
 }
@@ -720,25 +719,13 @@ export function ApprovalTray({
   items: ApprovalView[];
   onDecided: () => void;
 }) {
-  const [busy, setBusy] = useState<string | null>(null);
-
-  async function decide(id: string, decision: 'approved' | 'rejected') {
-    setBusy(id);
-    try {
-      await api.decide(id, decision);
-      onDecided();
-    } finally {
-      setBusy(null);
-    }
-  }
-
   return (
     <>
       {items.length === 0
         ? <div className="card"><p className="muted">承認待ちはありません</p></div>
         : items.map((a) => (a.googleQuestion
           ? <GoogleQuestionCard key={a.id} approval={a} onDone={onDecided} />
-          : <ApprovalRow key={a.id} approval={a} busy={busy === a.id} onDecide={decide} />))}
+          : <ApprovalRow key={a.id} approval={a} onDecided={onDecided} />))}
       {/* 判断したもの（仕様書 第6.2.5節）。判断を待つものの下に並べる。判断するたびに読み直す */}
       <DecidedApprovals reloadKey={items.map((a) => a.id).join(',')} />
     </>
@@ -774,18 +761,18 @@ function DecidedRow({ item }: { item: DecidedApprovalView }) {
   const approved = item.decision === 'approved';
   return (
     <div className={`card fold-row${open ? ' open' : ''}`}>
-      <button className="fold-head" onClick={() => setOpen(!open)} aria-expanded={open}>
+      <button className="fold-head approval-head" onClick={() => setOpen(!open)} aria-expanded={open}>
         <Icon name={open ? 'caret-down' : 'caret-right'} className="nav-caret" />
         <strong>{item.agentName}</strong>
         <span className={`status ${approved ? 'completed' : 'failed'}`}>{approved ? '承認' : '却下'}</span>
-        {item.requestedBy && <span className="muted small">{item.requestedBy}さんの依頼</span>}
+        {item.requestedBy && <span className="muted small who">{item.requestedBy}さんの依頼</span>}
         <span className="muted small tail">{when(item.decidedAt)}</span>
       </button>
       {open && (
         <div className="fold-body decided">
           <p className="small">
             <strong>{approved ? '承認しました' : '却下しました'}</strong>（{when(item.decidedAt)}）
-            {item.comment && <>　コメント: {item.comment}</>}
+            {item.comment && <>　{approved ? 'コメント' : '理由'}: {item.comment}</>}
           </p>
           <h4>実際に行ったこと</h4>
           {!approved ? <p className="muted small">行っていません（却下したため）</p>
@@ -801,7 +788,7 @@ function DecidedRow({ item }: { item: DecidedApprovalView }) {
                 ))}
               </ul>
             )}
-          <h4>承認したときの画面</h4>
+          <h4>{approved ? '承認' : '却下'}したときの画面</h4>
           <div className="reply"><Markdown text={item.present} lineBreaks /></div>
           <a className="btn ghost small" href={`/runs/${encodeURIComponent(item.runId)}${location.search}`}>実行の詳細を開く</a>
         </div>
@@ -822,22 +809,45 @@ function when(at: string | null): string {
  * **判断のボタンは、開いたときにだけ出す。** 中身を見ずに押せてしまうと、
  * 承認が形だけのものになる（不変則 I-11 と同じ考え方）。
  * 1 件目は開いた状態で出す。ほとんどの場合、判断するのはその 1 件だからである。
+ *
+ * **却下するときは、理由を書く欄を出す**（第6.2.4.1節）。書かなくても却下できる。欄は「却下する」を押したときにだけ出し、
+ * 承認する人の画面をふさがない。
  */
-export function ApprovalRow({ approval, busy, onDecide, defaultOpen = false }: {
+export function ApprovalRow({ approval, onDecided, defaultOpen = false }: {
   approval: ApprovalView;
-  busy: boolean;
-  onDecide: (id: string, decision: 'approved' | 'rejected') => void;
+  /** 判断が済んだら呼ぶ（一覧を読み直す）。 */
+  onDecided: () => void;
   /** 開いた形で出す（秘書の会話の中では、いま判断するものなので開いておく。仕様書 第47.5節）。 */
   defaultOpen?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  /** 却下の理由。`null` は、まだ「却下する」を押していない。 */
+  const [reason, setReason] = useState<string | null>(null);
   const first = firstLine(approval.present);
+  const ask = rejectReasonField(approval);
+
+  async function decide(decision: 'approved' | 'rejected') {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.decide(approval.id, decision, decision === 'rejected' ? reason?.trim() || undefined : undefined);
+      onDecided();
+    } catch (e) {
+      setError(describeError(e, decision === 'approved' ? '承認できませんでした' : '却下できませんでした'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className={`card fold-row${open ? ' open' : ''}`}>
-      <button className="fold-head" onClick={() => setOpen(!open)} aria-expanded={open}>
+      <button className="fold-head approval-head" onClick={() => setOpen(!open)} aria-expanded={open}>
         <Icon name={open ? 'caret-down' : 'caret-right'} className="nav-caret" />
         <strong>{approval.agentName ?? '承認の依頼'}</strong>
-        <span className="muted small">{first}</span>
+        {approval.requestedBy && <span className="muted small who">{approval.requestedBy}さんの依頼</span>}
+        <span className="muted small about">{first}</span>
         <span className="muted small tail">{ago(approval.createdAt)}</span>
       </button>
       {open && (
@@ -847,12 +857,25 @@ export function ApprovalRow({ approval, busy, onDecide, defaultOpen = false }: {
             {approval.approverUserId ? 'あなたの依頼です'
               : `承認できる役割: ${approval.approverRole.map(roleLabel).join('・')}`}
           </p>
-          <button className="btn" disabled={busy} onClick={() => onDecide(approval.id, 'approved')}>
-            承認する
-          </button>{' '}
-          <button className="btn danger" disabled={busy} onClick={() => onDecide(approval.id, 'rejected')}>
-            却下する
-          </button>
+          {reason === null ? (
+            <>
+              <button className="btn" disabled={busy} onClick={() => void decide('approved')}>承認する</button>{' '}
+              <button className="btn danger" disabled={busy} onClick={() => setReason('')}>却下する</button>
+            </>
+          ) : (
+            <div className="field reject-reason">
+              <label>
+                {ask.label}
+                <textarea
+                  autoFocus rows={2} maxLength={REJECT_REASON_MAX} value={reason} placeholder={ask.placeholder}
+                  disabled={busy} onChange={(e) => setReason(e.target.value)}
+                />
+              </label>
+              <button className="btn danger" disabled={busy} onClick={() => void decide('rejected')}>却下する</button>{' '}
+              <button className="btn ghost" disabled={busy} onClick={() => setReason(null)}>戻る</button>
+            </div>
+          )}
+          {error && <p className="error small">{error}</p>}
         </div>
       )}
     </div>

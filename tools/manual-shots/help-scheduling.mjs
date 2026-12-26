@@ -33,7 +33,7 @@ const INVITE = approvalOf({
 
 const answer = ({ path, method }) => json({ error: `見本の答えがありません: ${method} ${path}` }, 404);
 const FILE = '/src/components.tsx';
-const row = (approval) => mount('承認の画面', FILE, 'ApprovalRow', '', { approval, busy: false, defaultOpen: true });
+const row = (approval) => mount('承認の画面', FILE, 'ApprovalRow', '', { approval, defaultOpen: true });
 
 await takeHelpShots(answer, [
   ['scheduling-form', mount('日程調整', FILE, 'AgentForm', '', { agent: { id: DEF.id, name: DEF.name, inputs: DEF.inputs }, fill: { title: TITLE, attendees: `${SUZUKI}, ${YAMAMOTO}`, durationMin: '60', period: '1 月 12 日からの週' } }),

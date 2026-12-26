@@ -63,7 +63,7 @@ const SHARE = {
     def: MINUTES, gate: 'gate-share',
     artifacts: [{ id: 'art-1', runId: 'r1', kind: 'document', title: `${TITLE} 議事録`, createdAt: ago(3), body: `# ${TITLE}（12 月 21 日）\n\n参加者: 田中 一郎、鈴木 美咲、高橋 健\n\n## 決定事項\n- 看板は、店の名前だけの木の看板にする\n- 開店の日は 4 月 1 日のまま動かさない` }],
     calls: [{ name: 'chat.post', args: { space: 'spaces/1', text: `【議事録】${TITLE}（12 月 21 日）\n決定: 木の看板にする／開店の日は 4 月 1 日のまま` }, shown: '見本工房との打ち合わせ' }],
-  }), id: 'a-share', createdAt: ago(25),
+  }), id: 'a-share', createdAt: ago(25), requestedBy: '高橋 健',
 };
 const INVITE = {
   ...approvalOf({
@@ -117,6 +117,9 @@ const SHOTS = [
   // 承認のしかた
   ['approval-canvas', { approvals: [SEND] }, [canvas(760), marks([['1', '.talk .reply h2, .talk .reply h3', '判断するもの', 'right'], ['2', '.talk .reply h2, .talk .reply h3', '承認すると', 'right'], ['3', '.talk .btn', '承認する', 'bottom'], ['4', '.talk .btn', '却下する', 'bottom']])], { path: '/', width: 1760, height: 980, clip: ['.talk-head', '.talk .fold-row'], pad: [16, 18] }],
   ['approval-tray', { approvals: [SHARE, INVITE] }, [ROOM, `click(${JSON.stringify(MINUTES.name)}, 'main .fold-head')`, marks([['1', 'main .fold-head'], ['2', 'main .reply h2, main .reply h3', '判断するもの', 'right'], ['3', 'main .reply h2, main .reply h3', '承認すると', 'right'], ['4', 'main .btn', '承認する', 'bottom']])], { path: '/approvals', width: 1160, height: 1000, clip: ['main h1', 'main .fold-row.open', 'main .fold-row:nth-of-type(2)'], pad: [40, 12] }],
+  ['approval-reject', { approvals: [SHARE, INVITE] }, [ROOM, `click(${JSON.stringify(MINUTES.name)}, 'main .fold-head')`, "click('却下する', 'main .btn');", `await new Promise((r) => setTimeout(r, 300)); const why = document.querySelector('.reject-reason textarea');
+Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(why, '投稿先は「店舗」のスペースにしてください'); why.dispatchEvent(new Event('input', { bubbles: true })); why.blur();`,
+    marks([['1', '.reject-reason textarea', '', 'right'], ['2', '.reject-reason .btn', '却下する', 'bottom'], ['3', '.reject-reason .btn', '戻る', 'bottom']])], { path: '/approvals', width: 1160, height: 1100, clip: ['.fold-row.open .fold-body > p', '.reject-reason'], pad: [40, 34] }],
   ['approval-decided', {}, [ROOM, `click(${JSON.stringify(SCHEDULING.name)}, 'main .fold-head')`, marks([['1', 'main .fold-head'], ['2', '.decided .done-list', '', 'right'], ['3', '.decided .reply', '', 'right'], ['4', '.decided a.btn', '', 'after']])], { path: '/approvals', width: 1160, height: 900, clip: ['main .section-title', 'main .fold-row.open', 'main .fold-row:last-of-type'], pad: [40, 12] }],
 ];
 const only = process.argv.slice(2);

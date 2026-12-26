@@ -1173,6 +1173,10 @@ export interface PresencePairView extends PresenceView {
 /** 承認の依頼 1 件。`runId` は秘書の会話の中に、頼んだ業務の承認を出すのに使う（仕様書 第47.5節）。 */
 export type ApprovalView = Approval & {
   agentName: string | null; runId?: string | null;
+  /** 頼んだ人の名前。自分の依頼なら `null`、見つからなければ空（仕様書 第6.2.4.1節）。 */
+  requestedBy?: string | null;
+  /** 却下の理由を書くと、それに沿って直して続ける業務（1 本の会話の業務。仕様書 第48.4節）。 */
+  resumable?: boolean;
   /** 一連の流れの中の承認（秘書に頼んで起こした業務で、本人が判断する、12 時間の内のもの）。承認トレイには出さず、秘書のキャンバスで判断する（仕様書 第47.5節） */
   inFlow?: boolean;
   /** Google の確かめ（仕様書 第14.3.6.6節）。あれば、承認ではなく Google の選べる答えを出す。本人のものにだけ付く */
@@ -4419,11 +4423,11 @@ export const api = {
   /** 実行を途中で止める（仕様書 第9.3.1節）。止められるのは依頼した本人だけ。 */
   cancelRun: (id: string) =>
     call<{ ok: true; leftoverLinks: string[] }>(`/runs/${id}/cancel`, { method: 'POST' }),
-  /** 承認待ち。どの業務かを添える（仕様書 第6.2.4節）。 */
+  /** 承認待ち。どの業務か、だれの依頼かを添える（仕様書 第6.2.4節・第6.2.4.1節）。 */
   approvals: () => call<{ items: ApprovalView[] }>('/approvals'),
-  /** 自分が判断した承認と却下（仕様書 第6.2.5節）。新しい順に 100 件まで。 */
   /** 本人が判断したもの（新しい順に 50 件ずつ。`total` はすべての数。仕様書 第6.8節 原則 u14）。 */
   decidedApprovals: (offset = 0) => call<{ items: DecidedApprovalView[]; total: number }>(`/approvals/decided${offset > 0 ? `?offset=${offset}` : ''}`),
+  /** 承認か却下を伝える。`comment` は却下の理由（書かなければ付けない。仕様書 第6.2.4.1節）。 */
   decide: (id: string, decision: 'approved' | 'rejected', comment?: string) =>
     call<{ runId: string }>(`/approvals/${id}`, {
       method: 'POST',

@@ -1268,27 +1268,12 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
  * 判断したら、一覧を読み直す（業務が続きから進み、終われば秘書が結果を伝える）
  */
 function InlineApprovals({ items, onDecided }: { items: ApprovalView[]; onDecided: () => void }) {
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
   if (items.length === 0) return null;
-  async function decide(id: string, decision: 'approved' | 'rejected') {
-    setBusy(id);
-    setError(null);
-    try {
-      await api.decide(id, decision);
-      onDecided();
-    } catch (e) {
-      setError(describeError(e, decision === 'approved' ? '承認できませんでした' : '却下できませんでした'));
-    } finally {
-      setBusy(null);
-    }
-  }
   return (
     <div className="canvas-approvals">
       {items.map((a) => (a.googleQuestion
         ? <GoogleQuestionCard key={a.id} approval={a} onDone={onDecided} />
-        : <ApprovalRow key={a.id} approval={a} busy={busy === a.id} onDecide={(id, d) => void decide(id, d)} defaultOpen />))}
-      {error && <p className="error small">{error}</p>}
+        : <ApprovalRow key={a.id} approval={a} onDecided={onDecided} defaultOpen />))}
     </div>
   );
 }

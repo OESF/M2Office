@@ -56,5 +56,5 @@ await takeHelpShots(answer, [
   ['minutes-form', mount('議事録の作成・共有', FILE, 'AgentForm', '', { agent: { id: DEF.id, name: DEF.name, inputs: DEF.inputs }, fill: { title: TITLE, space: '新店舗の準備' } }),
     ["document.querySelector('textarea').style.minHeight = '64px';", marks([['1', '#title'], ['2', '.file-drop'], ['3', '#transcript'], ['4', '#space']])]],
   ['minutes-result', mount('議事録の作成・共有', FILE, 'RunView', '', { detail: DONE, viewerId: 'u-tanaka' }), [marks([['1', '.card .reply'], ['2', '.reply h2, .reply h3, .reply h4', '決定事項'], ['3', '.md-table, .reply table'], ['4', '.reply h2, .reply h3, .reply h4', '保留']])]],
-  ['minutes-approval', mount('承認トレイ', FILE, 'ApprovalRow', '', { approval: SHARE, busy: false, defaultOpen: true }), [marks([['1', '.reply h2, .reply h3', '判断するもの'], ['2', '.reply h2, .reply h3', '承認すると'], ['3', '.btn', '承認する']])]],
+  ['minutes-approval', mount('承認トレイ', FILE, 'ApprovalRow', '', { approval: SHARE, defaultOpen: true }), [marks([['1', '.reply h2, .reply h3', '判断するもの'], ['2', '.reply h2, .reply h3', '承認すると'], ['3', '.btn', '承認する']])]],
 ]);

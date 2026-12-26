@@ -7,7 +7,7 @@
  */
 
 import { Hono } from 'hono';
-import { agentDisplayName, canDecide } from '@m2office/shared';
+import { REJECT_REASON_MAX, agentDisplayName, canDecide } from '@m2office/shared';
 import { ApprovalForbiddenError, GoogleAnswerError, RunNotResumableError, describeContext, executedCalls, isInFlowApproval, withCompartments } from '@m2office/core';
 import type { AppDeps } from '../context.js';
 import { passCorrection } from '../corrections.js';
@@ -41,6 +41,12 @@ export function approvalsRoute(deps: AppDeps) {
     const view = await deps.tenantView(ctx.tenant.id);
     // Google の確かめ（第14.3.6.6節）は、問いの文と選べる答えを添える。本人のものだけを引く
     const asked = new Map((await deps.googleAgent.store.openQuestions(ctx.tenant.id, ctx.user.id)).map((q) => [q.approvalId, q]));
+    // 却下の理由がだれに伝わるかを画面に出すため、ほかの人の依頼なら名前を添える（第6.2.4.1節）
+    const names = new Map<string, string>();
+    const nameOf = async (userId: string) => {
+      if (!names.has(userId)) names.set(userId, (await deps.repo.findUserById(ctx.tenant.id, userId))?.displayName ?? '');
+      return names.get(userId)!;
+    };
     const items = [];
     for (const a of pending) {
       const step = await deps.repo.getRunStepById(ctx.tenant.id, a.runStepId);
@@ -58,6 +64,9 @@ export function approvalsRoute(deps: AppDeps) {
       const q = asked.get(a.id);
       items.push({
         ...a, agentName, runId: run?.id ?? null, inFlow,
+        requestedBy: job && job.requestedBy !== ctx.user.id ? await nameOf(job.requestedBy) : null,
+        // 1 本の会話の業務は、却下の理由を書くと、それに沿って直して続ける（第48.4節）
+        resumable: !!(step?.input as { conversation?: boolean } | null)?.conversation,
         ...(q ? { googleQuestion: { title: q.title, message: q.message, choices: q.choices, expiresAt: q.expiresAt } } : {}),
       });
     }
@@ -107,25 +116,30 @@ export function approvalsRoute(deps: AppDeps) {
   app.post('/:id', async (c) => {
     const ctx = c.get('ctx');
     const id = c.req.param('id');
-    const body = await c.req.json<{ decision: 'approved' | 'rejected'; comment?: string }>();
+    const body = await c.req.json<{ decision: 'approved' | 'rejected'; comment?: string | null }>();
 
     if (body.decision !== 'approved' && body.decision !== 'rejected') {
       return c.json({ error: 'decision は approved か rejected を指定してください' }, 400);
+    }
+    // 空白だけの理由は、書かなかったものとして扱う（1 本の会話の業務は、理由の有無で続けるか終えるかが変わる）
+    const comment = typeof body.comment === 'string' ? body.comment.trim() || null : null;
+    if (comment && comment.length > REJECT_REASON_MAX) {
+      return c.json({ error: `理由は ${REJECT_REASON_MAX} 文字までにしてください` }, 400);
     }
 
     try {
       const result = await deps.engine.decideApproval(
         ctx.tenant.id, id, body.decision, { id: ctx.user.id, roles: ctx.user.roles },
-        body.comment ?? null,
+        comment,
       );
       // 本人が自分の業務を理由を添えて差し戻したら、直しとして学ぶ（第11.13.7節 ③）。ほかの人の業務の差し戻しは、その人の好みにしない
-      if (body.decision === 'rejected' && body.comment?.trim()) {
+      if (body.decision === 'rejected' && comment) {
         const run = await deps.repo.getRun(ctx.tenant.id, result.runId).catch(() => null);
         const job = run ? await deps.repo.getJob(ctx.tenant.id, run.jobId).catch(() => null) : null;
         if (job && job.requestedBy === ctx.user.id) {
           passCorrection(deps, {
             tenantId: ctx.tenant.id, userId: ctx.user.id, kind: 'reject', agentId: job.agentId, agentName: job.agentName ?? job.agentId,
-            correction: body.comment, context: '',
+            correction: comment, context: '',
           });
         }
       }

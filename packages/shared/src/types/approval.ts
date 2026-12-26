@@ -8,6 +8,9 @@
 
 import type { Approval } from './run.js';
 
+/** 却下の理由の長さの上限（仕様書 第6.2.4.1節）。長い文が誤って貼られたときに、お知らせや学びへ流さないためのもの。 */
+export const REJECT_REASON_MAX = 2000;
+
 /**
  * その利用者が承認を判断できるかどうかを返す。
  *
