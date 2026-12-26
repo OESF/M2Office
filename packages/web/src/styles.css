@@ -2843,6 +2843,7 @@ fieldset.law-eyes legend { padding: 0 0 4px; }
 .memory-fold > summary { font-size: calc(14px * var(--font-scale)); color: var(--ink); font-weight: 600; }
 .memory-fold[open] > summary { margin-bottom: calc(8px * var(--space-scale)); }
 /* 日付とボタンの列は中身の幅だけにし、折り返さない */
+.conversation-log { margin-top: calc(10px * var(--space-scale)); }
 .memory-fold td.nowrap, .memory-fold th.nowrap, .memory-fold td.num, .conversation-log td.num { white-space: nowrap; width: 1%; }
 
 /* システムログと証拠保全（仕様書 第16.10.4節・第16.10.5節） */

@@ -1,5 +1,5 @@
 /**
- * @file ヘルプの「基本の操作」の記事（画面の見方・秘書の使い方・承認のしかた・秘書にできること・業務を実行する・メモと催促。docs/help/start-*.md）に載せる、画面の見本を撮る。
+ * @file ヘルプの「基本の操作」の記事（画面の見方・秘書の使い方・承認のしかた・秘書にできること・業務を実行する・メモと催促・定時実行・秘書に覚えてもらう・個人設定。docs/help/start-*.md）に載せる、画面の見本を撮る。
  *
  * ほかの記事の道具と違い、部品だけでなく**画面全体**をそのまま動かして撮る（上の帯・左のメニュー・秘書の場所を説明するため）。
  * 画面からの要求（`/v1/`）はすべてこの道具が答え、架空の会社のデータだけを渡す。API・データベース・AI には届かない。
@@ -10,7 +10,7 @@
 import { AG02_MINUTES as MINUTES, AG03_SCHEDULING as SCHEDULING, OFFICIAL_AGENTS, RETIRED_AGENT_IDS } from '../../packages/core/src/agents/index.ts';
 import { SCHEDULING_CONFIRM as CONFIRM } from '../../packages/core/src/agents/scheduling-confirm.ts';
 import { SLIDES } from '../../packages/core/src/agents/basic.ts';
-import { BUILTIN_TOOLS, ToolRegistry, buildAgentHelp, stepLabel } from '../../packages/core/src/index.ts';
+import { BUILTIN_TOOLS, ToolRegistry, buildAgentHelp, describeRule, googleScopeLabel, stepLabel } from '../../packages/core/src/index.ts';
 import { memoTimeText } from '../../packages/core/src/memos/read.ts';
 import { memoAddedText } from '../../packages/core/src/secretary/memos.ts';
 import { DEFAULT_USER_SETTINGS } from '../../packages/shared/src/index.ts';
@@ -125,6 +125,59 @@ const NOTICES = [
   notice('n3', '「会議の資料を作る」の期限です。終わりましたか', 60 * 17 + 30), notice('n2', '17:00までの「会議の資料を作る」、進んでいますか', 60 * 20 + 30, true), notice('n1', '13:00 です。見積の確認', 60 * 21 + 30, true),
 ];
 
+// 定時実行
+const schedule = (id, agentId, rule, next, last, over = {}) => ({ id, tenantId: 't-mihon', userId: 'u-tanaka', agentId, rule, label: describeRule(rule), input: {}, timezone: 'Asia/Tokyo', enabled: true, nextRunAt: at(...next), lastRunAt: last && at(...last), ...over });
+const SCHEDULES = [
+  schedule('t1', 'morning-brief', { kind: 'business', hour: 7, minute: 30 }, ['07:30', 22], ['07:30', 21]),
+  schedule('t2', 'weekly-brief', { kind: 'weekly', weekday: 1, hour: 7, minute: 0 }, ['07:00', 28], ['07:00', 21]),
+  schedule('t3', 'meeting-prep', { kind: 'weekdays', hour: 8, minute: 30 }, ['08:30', 22], null, { enabled: false }),
+];
+
+// 秘書に覚えてもらう
+const REMEMBER = '山田さんは経理の担当';
+const GROWTH = {
+  memories: 4, learnedThisWeek: 2, preferences: 2, promoted: 1, corrections: { thisWeek: 2, lastWeek: 5, per100: 4 },
+  profile: { updatedAt: ago(60 * 30), body: `## 役割と担当
+- 営業と店舗の内装の窓口
+- 見積もりの確認と承認
+
+## よく関わる人と取引先
+- 山田さん（経理）
+- 見本工房の山本様
+
+## いま進んでいること
+- 新しい看板づくり（大きさは次回決める）
+
+## よく頼むこと
+- 会議の準備と議事録
+
+## 仕事のやり方の好み
+- 見積書の宛名は「御中」にする
+
+## よく使う言葉
+- （まだ分かりません）` },
+};
+const remembered = (id, text, over = {}) => ({ id, text, source: 'secretary', createdAt: ago(60 * 24), kind: 'fact', agentName: null, ...over });
+const MEMORIES = [
+  remembered('k1', REMEMBER), remembered('k2', '答えは短く、結論から書く', { kind: 'preference' }),
+  remembered('k3', '見積はいつも税込みで書く', { kind: 'preference', agentName: '見積書の作成' }), remembered('k4', '「資料にして」はスライドの作成に取り次ぐ', { kind: 'routing' }),
+];
+const CASES = [
+  { id: 'c1', title: '新しい看板づくり', state: '見本工房から見積もりが届いた', nextStep: '大きさを決めて返事をする', dueOn: '2027-01-15', lastDay: '2026-12-21', mailCategory: { id: 'm1', name: '見本工房' } },
+  { id: 'c2', title: '商品の棚の入れ替え', state: '見本家具の返事を待っている', nextStep: '棚の寸法を伝える', dueOn: '2026-12-18', lastDay: '2026-12-17', mailCategory: null },
+];
+const TALKS = [
+  { id: 'l1', message: '看板の見積もり、どうなった？', reply: '見本工房から 88,000 円（税込）の見積もりが届いています。期限は 1/15 です。', layer: 'full', agentId: null, runId: null, createdAt: ago(25), mentions: [{ kind: 'mail', title: '看板のお見積もり', url: 'https://mail.google.com/mail/u/0/#all/1' }] },
+  { id: 'l2', message: '山田さんは経理の担当だと覚えておいて', reply: `覚えました: ${REMEMBER}`, layer: 'direct', agentId: null, runId: null, createdAt: ago(60 * 20), mentions: [] },
+];
+
+// 個人設定
+const USAGE = { seat: '標準', thisMonth: { runs: 64, costJpy: 0 }, availableAgents: 18, ai: { usedJpy: 420, limitJpy: 3000 }, compartments: [], compartmentLabels: [], groups: ['営業部'], plan: null };
+const GOOGLE = {
+  available: true, connected: true, googleEmail: ME.user.email, connectedAt: ago(60 * 24 * 40), checkedAt: ago(60), needsReconnect: false,
+  scopes: ['gmail.readonly', 'gmail.send', 'calendar.events', 'tasks', 'drive.file'].map((scope) => ({ scope, label: googleScopeLabel(scope), granted: true })),
+};
+
 /** 秘書に渡す書類の見本。 */
 const FILES = ['見本工房_見積書.pdf', '見本家具_見積書.pdf'];
 
@@ -136,6 +189,8 @@ function answer({ path, method }) {
   const table = {
     '/me': ME, '/me/settings': { ...SETTINGS, menu: { ...SETTINGS.menu, pinned: scene.pinned } }, '/agents': { agents: AGENTS }, '/approvals': { items: scene.approvals }, '/approvals/decided': { items: DECIDED, total: DECIDED.length }, '/jobs': { items: scene.jobs, total: scene.jobs.length }, '/runs/r1': RUNNING, '/runs/h2': PREP,
     [`/help/agents/${SCHEDULING.id}`]: { ...buildAgentHelp(SCHEDULING, registry), companyNote: null, guide: 'start-scheduling' }, '/memos': MEMOS,
+    '/schedules': { items: SCHEDULES }, '/me/growth': GROWTH, '/me/memories': { items: MEMORIES }, '/me/cases': { items: CASES, total: CASES.length }, '/me/conversations': { items: TALKS, total: TALKS.length }, '/me/promotions': { items: [{ id: 'p1', text: '見積もりの控えは「見積」フォルダーに入れる', status: 'approved', comment: null, createdAt: ago(60 * 48), decidedAt: ago(60 * 48) }] }, '/mail/lessons': items,
+    '/me/usage': USAGE, '/me/sessions': items, '/me/google': GOOGLE, '/me/google-agent': { available: false, connected: false, googleEmail: null, connectedAt: null, missing: [] }, '/cards/google': { connected: true, granted: false, auto: false },
     '/notifications': { items: scene.notices, unread: scene.notices.length ? 1 : 3, total: scene.notices.length, offset: 0, pageSize: 50 }, '/secretary/lookups': { items: scene.lookups }, '/secretary/lookups/claim': { items: [] }, '/secretary/home': HOME,
     '/mail/count': { reply: 2 }, '/onboarding/tour': { completedAt: ago(9999) }, '/extension-apps': { apps: [] }, '/me/connections': { items: [] }, '/me/app-links': { items: [] },
     '/me/canva': { configured: false, connected: false, connectedAt: null }, '/law-gaps': { rows: [] },
@@ -154,6 +209,9 @@ const canvas = (px) => `document.querySelector('.panes').style.setProperty('--ta
 const ask = (text) => `const box = document.querySelector('.secretary-input textarea');
 Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, ${JSON.stringify(text)}); box.dispatchEvent(new Event('input', { bubbles: true }));
 await new Promise((r) => setTimeout(r, 200)); document.querySelector('.secretary .send').click(); await new Promise((r) => setTimeout(r, 900)); document.activeElement?.blur();`;
+/** 欄に値を入れる（選ぶ欄・時刻・長い文）。 */
+const write = (sel, value) => `{ const el = document.querySelector(${JSON.stringify(sel)}); Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, ${JSON.stringify(value)}); el.dispatchEvent(new Event(el.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true })); await new Promise((r) => setTimeout(r, 200)); }`;
+const GEAR = "document.querySelector('.user-card .gear').click(); await new Promise((r) => setTimeout(r, 300)); if (!document.querySelector('.settings-menu')) throw new Error('個人設定の一覧が開いていません');";
 const wide = { width: 1200, height: 760 };
 
 /** 左に番号を置く余白を取る。 */
@@ -195,6 +253,22 @@ picker.files = dt.files; picker.dispatchEvent(new Event('change', { bubbles: tru
   ['memo-notice', { notices: NOTICES }, [ROOM, marks([['1', 'main .notice-line', '13:00'], ['2', 'main .notice-line', '17:00'], ['3', 'main .notice-line', '「会議']])], { path: '/notifications', width: 1100, height: 700, clip: ['main h1', 'main .fold-row:last-of-type'], pad: [40, 12] }],
   ['memo-mobile', {}, ["const page = document.querySelector('.m-memo'); page.style.cssText = 'max-width:390px;min-height:0;margin:24px auto;padding:12px 16px 24px;border:1px solid var(--line);border-radius:28px;background:var(--panel)';",
     marks([['1', '.m-memo-record', '', 'after'], ['2', '.m-memo-input'], ['3', '.m-memo-section'], ['4', '.m-memo-actions .btn', '済み', 'top'], ['5', '.m-memo-actions .btn', 'あとで', 'top']])], { path: '/m/memo', width: 800, height: 760, clip: ['.m-memo'], pad: [205, 16] }],
+  // 定時実行
+  ['schedule-list', {}, [ROOM, marks([['1', 'main .btn', '追加', 'after'], ['2', 'main .card h3 .status', '', 'after'], ['3', 'main .card .kv'], ['4', 'main .card .btn', '編集', 'bottom'], ['5', 'main .card .btn', '停止する', 'bottom'], ['6', 'main .card .btn', '今すぐ実行', 'bottom'], ['7', 'main .card .btn', '削除', 'after']])], { path: '/schedules', width: 1100, height: 900, clip: ['main h1', 'main .card:last-of-type'], pad: [40, 14] }],
+  ['schedule-add', {}, [ROOM, "click('追加', 'main .btn'); await new Promise((r) => setTimeout(r, 300));", write('#schedule-agent', 'document-draft'), write('#schedule-kind', 'weekly'), write('#schedule-weekday', '5'), write('#schedule-time', '16:00'),
+    write('main .field textarea', '今週の仕事のまとめを 1 ページで。来週の予定も最後に入れる'), marks([['1', '#schedule-agent'], ['2', '.schedule-when'], ['3', 'main .field textarea'], ['4', 'main .btn', '保存', 'bottom']])], { path: '/schedules', width: 1100, height: 1100, clip: ['main h1', 'main .card'], pad: [40, 14] }],
+  // 秘書に覚えてもらう
+  ['memory-tell', { reply: { text: `覚えました: ${REMEMBER}\n個人設定の「記憶とデータ」で、覚えていることの確認と削除ができます。` } }, [canvas(760), ask('山田さんは経理の担当だと覚えておいて'), marks([['1', '.canvas-request', '', 'right'], ['2', '.canvas-result .md', '', 'right']])], { path: '/', width: 1760, height: 760, clip: ['aside.talk .talk-head', '.canvas-result'], pad: [16, 14] }],
+  ['memory-growth', {}, [ROOM, marks([['1', 'main .growth .tiles'], ['2', 'main .growth-head']])], { path: '/settings/memory', width: 1100, height: 1200, clip: ['main h1', 'main .growth'], pad: [40, 14] }],
+  ['memory-list', {}, [ROOM, "document.querySelectorAll('main .memory-fold').forEach((d) => { if (/進んでいる案件|覚えていること/.test(d.querySelector('summary').textContent)) d.open = true; }); await new Promise((r) => setTimeout(r, 300));",
+    marks([['1', 'main .card .check', '覚えることを許す'], ['2', 'main .memory-fold summary', '進んでいる案件'], ['3', 'main .memory-fold summary', '覚えていること'], ['4', 'main .memory-fold .badge', '好み'], ['5', 'main .memory-fold summary', 'しまったもの']])], { path: '/settings/memory', width: 1100, height: 2000, clip: ['main .card:nth-of-type(2)'], pad: [40, 14] }],
+  ['memory-log', {}, [ROOM, marks([['1', 'main .card .check', '会話を残す'], ['2', "main input[placeholder='言葉で探す']"], ['3', '.conversation-mentions', '', 'left'], ['4', '.conversation-log .btn', '削除', 'top']])], { path: '/settings/memory', width: 1100, height: 2000, clip: ['main .card:nth-of-type(3)'], pad: [40, 14] }],
+  // 個人設定
+  ['settings-menu', {}, [GEAR, marks([['1', '.user-card .gear', '', 'top'], ['2', '.settings-menu', '', 'corner']])], { path: '/', width: 1000, height: 640 }],
+  ['settings-profile', {}, [ROOM, marks([['1', 'main .card', '利用状況', 'corner'], ['2', 'main .profile-avatar'], ['3', 'main .field', '自宅'], ['4', 'main .field', 'いつもの勤務地', 'corner'], ['5', 'main .btn', '保存', 'after']])], { path: '/settings/profile', width: 1100, height: 1200, clip: ['main h1', 'main .card:last-of-type'], pad: [40, 14] }],
+  ['settings-secretary', {}, [ROOM, marks([['1', 'main .field', '秘書の名前'], ['2', 'main .field', '応対スタイル'], ['3', 'main .field', '提案の積極性', 'corner'], ['4', 'main .field', '音声で話したとき'], ['5', 'main .field', '話し方の指示'], ['6', 'main .field', 'アバター']])], { path: '/settings/secretary', width: 1100, height: 1600, clip: ['main h1', 'main .card'], pad: [40, 14] }],
+  ['settings-notify', {}, [ROOM, marks([['1', 'main .notify-group'], ['2', 'main .quiet-hours'], ['3', 'main .check', '会社の休みの日'], ['4', 'main .check', 'Chat']])], { path: '/settings/notifications', width: 1100, height: 1600, clip: ['main h1', 'main .card'], pad: [40, 14] }],
+  ['settings-google', {}, [ROOM, marks([['1', 'main .grant-list'], ['2', 'main .btn', '接続し直す', 'bottom'], ['3', 'main .btn', '許可の状況', 'bottom'], ['4', 'main .btn', '切断', 'after']])], { path: '/settings/google', width: 1100, height: 900, clip: ['main h1', 'main .card'], pad: [40, 22] }],
 ];
 const only = process.argv.slice(2);
 for (const [name, set, steps, full] of SHOTS.filter(([n]) => only.length === 0 || only.includes(n))) {

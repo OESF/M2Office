@@ -326,6 +326,8 @@ function ArticleView({ id, items, onOpen, onBack }: {
     setArticle(null); setError(null);
     api.help.get(id).then(setArticle).catch((e) => setError(describeError(e, '記事を開けませんでした')));
   }, [id]);
+  // 本文の中のほかの記事へのリンク。目次に無い記事（管理者だけの記事など）は文字のままにする（仕様書 第6.10.9節）
+  const follow = (href: string) => (items.some((i) => i.id === href) ? () => onOpen(href) : null);
   // マニュアルの章なら、前の章と次の章（仕様書 第6.10.7.3節）
   const chapters = article?.category === 'manual'
     ? items.filter((i) => i.category === 'manual' && i.business === article.business).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)) : [];
@@ -339,7 +341,9 @@ function ArticleView({ id, items, onOpen, onBack }: {
       {article && (
         <article className="card article">
           <h1>{article.title}</h1>
-          <MdImageContext.Provider value={helpImageUrl}><Markdown text={article.body} /></MdImageContext.Provider>
+          <MdRefContext.Provider value={follow}>
+            <MdImageContext.Provider value={helpImageUrl}><Markdown text={article.body} /></MdImageContext.Provider>
+          </MdRefContext.Provider>
           {article.api && <ApiSpecFrame name={article.api} />}
           <CompanyNote key={`note:${article.id}`} articleId={article.id} note={article.companyNote?.text ?? null} canEdit={article.canEditNote} />
           {(prev || next) && (
@@ -430,16 +434,17 @@ function MdListView({ list, lineBreaks, labels }: { list: MdList; lineBreaks: bo
 }
 
 /**
- * 本文の中の、同じ置き場の Markdown のファイルへの参照（`05-suspension.md`）を開く口。
- * 与えた画面（運営者のヘルプ。仕様書 第23.8.16節）でだけ押せるリンクにし、ほかの画面では文字のまま出す。
+ * 本文の中の、同じ置き場の記事への参照（`05-suspension.md`・`start-briefs`）を開く口。開ける参照には、開く操作を返す。
+ * 与えた画面（ヘルプの記事。仕様書 第6.10.9節。運営者のヘルプ。第23.8.16節）でだけ押せるリンクにし、
+ * ほかの画面と、開けない参照（その人が見られない記事など。`null` を返す）は文字のまま出す。
  */
-export const MdRefContext = createContext<((href: string) => void) | null>(null);
+export const MdRefContext = createContext<((href: string) => (() => void) | null) | null>(null);
 
 /** 参照を、開く口があれば押せるリンクに、無ければ文字にする。 */
 function MdRef({ text, href }: { text: string; href: string }) {
-  const open = useContext(MdRefContext);
+  const open = useContext(MdRefContext)?.(href);
   if (!open) return <>{text}</>;
-  return <a className="link md-link" href={href} onClick={(e) => { e.preventDefault(); open(href); }}>{text}</a>;
+  return <a className="link md-link" href={href} onClick={(e) => { e.preventDefault(); open(); }}>{text}</a>;
 }
 
 /**

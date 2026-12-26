@@ -73,7 +73,7 @@ export function OpsHelp({ chapter, onChapter }: { chapter: string | null; onChap
   };
   const open = (id: string) => { onChapter(id); setReading(true); window.scrollTo?.(0, 0); };
   // 本文の中の章へのリンク（`NN-名前.md`）は、その章を開く
-  const follow = (href: string) => open(href.replace(/\.md$/, ''));
+  const follow = (href: string) => (/\.md$/.test(href) ? () => open(href.replace(/\.md$/, '')) : null);
   const at = all.findIndex((c) => c.id === current);
   const prev = at > 0 ? all[at - 1] : undefined;
   const next = at >= 0 ? all[at + 1] : undefined;

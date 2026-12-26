@@ -41,7 +41,7 @@ export type MdInline =
   | { kind: 'link'; text: string; href: string }
   /** 画面の中の場所（`/inquiries/…` など）。同じタブで開く（仕様書 第6.2.2.1節） */
   | { kind: 'app'; text: string; href: string }
-  /** 同じ置き場の Markdown のファイル（`05-suspension.md`）への参照。押して開けるかは、表示する画面が決める（運営者のヘルプの章。仕様書 第23.8.16節） */
+  /** 同じ置き場の記事への参照（運営者のヘルプの章 `05-suspension.md`、ヘルプの記事の ID `start-briefs`）。押して開けるかは、表示する画面が決める（仕様書 第6.10.9節・第23.8.16節） */
   | { kind: 'ref'; text: string; href: string };
 
 const FENCE = /^\s*```\s*([\w-]*)\s*$/;
@@ -211,7 +211,7 @@ export function parseInline(s: string): MdInline[] {
       const href = m[3]!;
       out.push(/^(https?:\/\/|mailto:)/i.test(href) ? { kind: 'link', text: m[2], href }
         : isAppPath(href) ? { kind: 'app', text: m[2], href }
-        : /^[\w-]+\.md$/.test(href) ? { kind: 'ref', text: m[2], href } : { kind: 'text', text: m[2] });
+        : /^[\w-]+\.md$|^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(href) ? { kind: 'ref', text: m[2], href } : { kind: 'text', text: m[2] });
     } else if (m[4] !== undefined) out.push({ kind: 'strong', text: m[4] });
     else {
       // 文の終わりの「.」「,」などは URL に含めない

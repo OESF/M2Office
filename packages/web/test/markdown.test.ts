@@ -70,6 +70,11 @@ test('行の中のコード・リンク・太字を読み、相対のリンク�
   assert.ok(!parseInline('[危ない](javascript:alert(1))').some((n) => n.kind === 'link'), 'http(s) 以外は押せるリンクにしない');
   // 同じ置き場の Markdown のファイルへの参照は ref（運営者のヘルプの章。開けるかは表示する画面が決める）
   assert.deepEqual(parseInline('[第 5 章](05-suspension.md)'), [{ kind: 'ref', text: '第 5 章', href: '05-suspension.md' }]);
+  // ヘルプの記事の ID も ref（目次にある記事だけを、ヘルプの画面が押せるようにする）
+  assert.deepEqual(parseInline('[承認のしかた](start-approvals)'), [{ kind: 'ref', text: '承認のしかた', href: 'start-approvals' }]);
+  for (const href of ['../start-approvals', 'start/approvals', 'start-approvals?x=1', 'start:approvals', 'javascript:alert(1)']) {
+    assert.deepEqual(parseInline(`[x](${href})`).filter((n) => n.kind !== 'text'), [], href);
+  }
 });
 
 test('画面の中の場所へのリンクは押せるようにし、ほかのサイト・問い合わせの部分・スクリプトは文字のまま（仕様書 第6.2.2.1節）', () => {

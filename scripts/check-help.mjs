@@ -10,6 +10,7 @@
  * 7. マスター管理画面の「？」（`chapter: '…'`）が、運営者マニュアル（`docs/ops-manual/`）の実在する章を指す（仕様書 第23.8.16節）
  * 8. 運営者マニュアルの本文が指す図が、`images/` の中に実在する SVG で、説明（代わりの文字）がある（仕様書 第23.8.16節「図」）
  * 9. 公式の記事の図が、1 行に 1 枚で `docs/help/images/` の中の実在する PNG を指し、説明（代わりの文字）がある。どの記事も使っていない図が残っていない（仕様書 第6.10.9.1節）
+ * 10. 記事の本文の中の、ほかの記事へのリンク（`[文字](記事の ID)`）が実在する記事を指す（仕様書 第6.10.9節）
  *
  * 業務の記事（`agent-<ID>`）は定義から自動で作るため、公式エージェントの ID と照合する。
  *
@@ -49,7 +50,7 @@ for (const f of readdirSync(helpDir).filter((f) => f.endsWith('.md') && f !== 'R
     if (!m[2].trim()) problems.push(`${f}: 図の説明（代わりの文字）がありません: ${m[3]}`);
     usedImages.add(m[3]);
   }
-  articles.set(attrs.id, { file: f, related, agent: attrs.agent, group: attrs.category === 'start' ? attrs.group : undefined });
+  articles.set(attrs.id, { file: f, related, agent: attrs.agent, group: attrs.category === 'start' ? attrs.group : undefined, links: [...text.matchAll(/(?<!!)\[[^\]]+\]\(([a-z][a-z0-9-]*)\)/g)].map((m) => m[1]) });
 }
 
 for (const n of existsSync(join(helpDir, 'images')) ? readdirSync(join(helpDir, 'images')) : []) {
@@ -78,6 +79,7 @@ for (const [id, a] of articles) {
   if (a.agent && !agentIds.has(a.agent)) problems.push(`${a.file}: agent の ${a.agent} が見つかりません`);
   if (a.agent && !a.related.includes(`agent-${a.agent}`)) problems.push(`${a.file}: agent を書いた記事は、related に agent-${a.agent} も書いてください`);
   for (const r of a.related) if (!exists(r)) problems.push(`${a.file}: related の ${r} が見つかりません（${id}）`);
+  for (const r of a.links) if (!exists(r)) problems.push(`${a.file}: 本文のリンクの記事 ${r} が見つかりません`);
 }
 
 // 画面からの参照
