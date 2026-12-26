@@ -35,7 +35,7 @@ function ledger(template, name, screen) {
   files.set(`screens/${screen.table}.json`, JSON.stringify(screen));
   const { tables, screens, problems } = readDeclarations(files, id);
   if (problems.length > 0) throw new Error(`${template}: ${problems.join('／')}`);
-  entries.push({ active: true, origin: 'built', pkg: { manifest: { id, name, version: '1.0.0', description: '' }, icon: 'box', tables, screens } });
+  entries.push({ active: true, origin: 'built', pkg: { manifest: { id, name, version: '1.0.0', description: '', publisher: { name: '見本商事' } }, agents: [{ id: `${id}:${template}` }], icon: 'box', tables, screens } });
   return async (key, by, data) => {
     const ref = { extensionId: id, extensionName: name, table: tables.find((t) => t.key === key), tables };
     const r = await service.create(T, { userId: by, admin: false }, ref, data, new Date(NOW));
@@ -68,7 +68,7 @@ for (const [n, customer, item, request, received_on, due, owner, status] of [
 const app = new Hono();
 app.use('*', async (x, next) => { x.set('ctx', { tenant: { id: T }, user: { id: ME.id, roles: ['admin'] } }); await next(); });
 app.route('/v1/extension-apps', extensionAppsRoute({
-  tenantView: async () => ({ entries }), extensionTables: service, extensionUsage: { tidied: async () => new Set() }, extensionCalcChecks: { list: async () => [] },
+  tenantView: async () => ({ entries }), hub: { iconNameOf: () => null }, extensionTables: service, extensionUsage: { tidied: async () => new Set() }, extensionCalcChecks: { list: async () => [] },
   repo: { getTenantSettings: async () => DEFAULT_TENANT_SETTINGS, listUserGroupIds: async () => [], listUsers: async () => users, appendAudit: async () => undefined },
 }));
 /** 画面からの要求に、本物の口で答える。 */

@@ -79,7 +79,12 @@ const llm = stub ? new StubLlmProvider() : tenantSub ? await tenantLlm(tenantSub
 if (!stub && !tenantSub && llm.name !== 'gemini') { console.error('GEMINI_API_KEY がありません（会社の鍵で回すときは --tenant <サブドメイン>）'); process.exit(1); }
 if (!stub && llm.name === 'unconfigured') { console.error(`会社「${tenantSub}」の推論が設定されていません`); process.exit(1); }
 
-const AGENTS = OFFICIAL_AGENTS.filter((a) => ['secretary-lookup', 'document-draft', 'slides', 'quote', 'scheduling', 'sheet-builder', 'calendar-register', 'minutes'].includes(a.id));
+const AGENTS = OFFICIAL_AGENTS.filter((a) => ['secretary-lookup', 'document-draft', 'slides', 'quote', 'scheduling', 'sheet-builder', 'calendar-register', 'minutes', 'extension-builder'].includes(a.id));
+/** 表を持つクルーの見本（features に crew があるとき）。説明の 1 文に品目のことは書かず、表の名前だけから選べるかを見る。 */
+const CREW = {
+  ...AGENTS.find((a) => a.id === 'document-draft'), id: 'community.craft-orders:craft-orders', name: '注文と制作',
+  description: '手作りの品の注文を受けて記録し、制作の状況に答える', routeHint: '手作りの品の注文を受けて記録し、制作の状況に答える。記録する表: 注文・品目', help: {},
+};
 const WEEKDAYS = ['日曜日', '月曜日', '火曜日', '水曜日', '木曜日', '金曜日', '土曜日'];
 
 /** 今日より前の直近のその曜日の、日本時間 10 時。 */
@@ -159,7 +164,7 @@ async function runCase(c, workingMemory) {
   const reads = [];
   let ownTodo = false;
   const s = new Secretary({
-    repo, llm, connector, agents: [...AGENTS, ...(f.has('cards') ? [CARD_UPDATE, CARD_BULK_MAIL] : []), ...(f.has('site') ? SITE_UPDATE_AGENTS.filter((a) => a.id === 'site-updates:edit') : [])], workingMemory, mail,
+    repo, llm, connector, agents: [...AGENTS, ...(f.has('crew') ? [CREW] : []), ...(f.has('cards') ? [CARD_UPDATE, CARD_BULK_MAIL] : []), ...(f.has('site') ? SITE_UPDATE_AGENTS.filter((a) => a.id === 'site-updates:edit') : [])], workingMemory, mail,
     onTrace: (_t, _u, action, target, detail) => { if (action === 'secretary.read') { reads.push(target); ownTodo = detail?.ownTodo === true; } },
     ...(f.has('inventory') ? { inventory: { access: async () => true, service: anything() } } : {}),
     // お知らせの見本: 本人に 1 件届いている
@@ -193,6 +198,7 @@ async function runCase(c, workingMemory) {
   for (const n of c.expect.notRead ?? []) if (n.endsWith('*') ? read.startsWith(n.slice(0, -1)) : read === n) problems.push(`読み取り: ${read}（選んではならない）`);
   if (c.expect.ownTodo !== undefined && ownTodo !== c.expect.ownTodo) problems.push(`本人の用事: ${ownTodo}（期待 ${c.expect.ownTodo}）`);
   for (const s of c.expect.answerContains ?? []) if (!reply.text.includes(s)) problems.push(`答えに「${s}」が無い`);
+  for (const s of c.expect.answerNot ?? []) if (reply.text.includes(s)) problems.push(`答えに「${s}」がある（行っていない）`);
   for (const s of c.expect.contextContains ?? []) if (!started.some((x) => x.context.includes(s))) problems.push(`業務への材料に「${s}」が無い`);
   return { ok: problems.length === 0, got, problems, answer: reply.text.slice(0, 160).replace(/\n/g, ' '), ms: Date.now() - began };
 }

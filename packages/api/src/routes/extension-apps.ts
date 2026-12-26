@@ -128,6 +128,8 @@ export function extensionAppsRoute(deps: AppDeps) {
     return c.json({
       apps: apps.map((e) => ({
         id: e.pkg.manifest.id, name: e.pkg.manifest.name, description: e.pkg.manifest.description ?? '', icon: e.pkg.icon, origin: e.origin,
+        // 左のメニューの絵（作った人が選んだ名前。画像の icon とは別）
+        iconName: deps.hub.iconNameOf(e.pkg),
         tidied: tidied.has(e.pkg.manifest.id), version: e.pkg.manifest.version,
         // 題名の「？」で説明を出す業務（第6.10.5.2節）。クルーのロールは 1 つなので、その業務の説明がクルーの説明になる
         agentId: e.pkg.agents[0]?.id ?? null, publisher: e.pkg.manifest.publisher.name,

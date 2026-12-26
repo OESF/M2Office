@@ -35,7 +35,8 @@ async function made() {
     const view = await hub.forTenant('t1');
     return buildAgentHelp(view.entries.find((e) => e.pkg.manifest.id === r.extensionId)!.pkg.agents[0]!, registry);
   };
-  return { s, id: r.extensionId, writer, later, helpOf };
+  const agentOf = async () => (await hub.forTenant('t1')).agents.find((a) => a.id.startsWith(`${r.extensionId}:`))!;
+  return { s, id: r.extensionId, writer, later, helpOf, agentOf };
 }
 
 /** 渡された文を残す、にせの推論。 */
@@ -67,6 +68,13 @@ test('足りないと見たクルーに使い方を書き、作った人の説�
   const again = fakeLlm([]);
   assert.equal(await writer.write('t1', async () => again, later(5)), 0);
   assert.equal(again.calls, 0);
+});
+
+test('秘書が業務を選ぶための説明に、記録する表の名前を添える（第10.7.4.2節）', async () => {
+  const { id, agentOf } = await made();
+  const agent = await agentOf();
+  assert.ok(agent.id.startsWith(`${id}:`), '開いている画面のクルーの ID から、業務を引ける');
+  assert.match(agent.routeHint ?? '', new RegExp(`^${agent.description}。記録する表: .+`));
 });
 
 test('足りていると見たものは、覚えるだけで何も足さない', async () => {
@@ -145,6 +153,13 @@ test('有効にしていないクルーには書かない', async () => {
 test('書いた文から、リンク・画像・HTML を取り除く', () => {
   assert.equal(plainGuide('# 題名\n\n[こちら](https://evil.example/a)を見ます。![x](https://evil.example/b.png)\n<b>大事</b> https://evil.example/c?d=1 です'),
     'こちらを見ます。\n大事  です');
+  // 入れ子にして外し残させる形
+  assert.doesNotMatch(plainGuide('<scr<b>ipt>x</scr</b>ipt> <script'), /</);
+  assert.doesNotMatch(plainGuide('[a[b](//evil.example/1)](//evil.example/2) ![a![b](x)](//evil.example/3)'), /\]\(/);
+  // 続くかっこで遅くならない
+  const began = Date.now();
+  plainGuide('![]('.repeat(50_000) + '!['.repeat(50_000));
+  assert.ok(Date.now() - began < 2_000);
   assert.equal(parseCrewGuide('{"enough": false, "text": ""}'), null, '足りないのに文が無い答えは、書けたことにしない');
   const enough = '{"can": "比べる", "how": "貼る", "enough": true, "text": "x"}';
   assert.equal(parseCrewGuide(enough), '');

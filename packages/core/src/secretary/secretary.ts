@@ -667,10 +667,16 @@ export class Secretary {
     const openItem = wm.screen?.item && wm.screen.item.kind !== 'mail-category'
       ? `${wm.screen.item.kind === '資料' ? `資料「${wm.screen.item.title ?? ''}」` : '「いまの状況」の、開いている 1 件（メール・取引先など。題名はデータ）'}を開いています。頼みが「これ」「この資料」「このメール」などでこれを指し、中身や関わることを尋ねる・似たものを探すなら${lookup ? ` ${LOOKUP_AGENT_ID}` : '、それを読める先'}を選んでください（秘書は中身を読んでいない）`
       : undefined;
+    // 開いているクルーの画面の業務（第10.7.4.3節）。取り次げる業務の中から選ぶので、画面の言う ID をそのまま信じない
+    const crewId = wm.screen?.crewId;
+    const crew = crewId ? enabled.find((a) => a.id.startsWith(`${crewId}:`)) : undefined;
     // 各機能の頼み（第49.5節・第49.12節 段 3）。使える機能だけを選べる先にする。種類は読み取りが決め、言葉の一覧で見分けない
     const features = await this.featureChoices(tenantId, userId, enabled, lookup);
     const routed = await this.route(routeMessage, enabled, llm, lookup, true, connections.map((c) => c.name), false, routeHints(routingMemories, routeMessage),
-      routeSituation(wm), { mentions, mailCheck: !!this.deps.mail, howTo: !!this.deps.help, signage: !!this.deps.signage, extra: features.choices, ...(openItem ? { openItem } : {}) });
+      routeSituation(wm), { mentions, mailCheck: !!this.deps.mail, howTo: !!this.deps.help, signage: !!this.deps.signage, extra: features.choices, ...(openItem ? { openItem } : {}),
+        ...(crew ? { openWork: { id: crew.id, name: crew.name } } : {}),
+        // 読めなかった答えを残す（残さないと、なぜ業務に回らなかったかを後で確かめられない）
+        onUnreadable: (text) => this.trace(tenantId, userId, 'secretary.read', 'unreadable', { message: cmd, answer: text.slice(0, 500) }) });
     const reading = routed.reading;
     this.lastReading.set(`${tenantId}\u0000${userId}`, reading);
     // 前のやり取り・前に頼んだ仕事を尋ねるだけの問いは、業務に取り次がず、覚えていることから答える（第10.7.3節・第10.7.4.1節）
@@ -918,6 +924,8 @@ export class Secretary {
       // 指示の終わりにも同じ確かめを置く（覚えていることの後ろの ANSWER_FRESH と対。2026-11-16）
       '\n',
       ANSWER_FRESH,
+      '\n',
+      nothingStarted(reading?.changes === true),
     ].join('');
     const messages: { role: 'system' | 'user'; content: string }[] = [
       { role: 'system', content: persona },
@@ -1589,7 +1597,7 @@ export class Secretary {
     fileGiven = false,
     routing: { direct: string | null; hints: string[] } = { direct: null, hints: [] },
     situation = '',
-    more: { mentions?: { title: string }[]; mailCheck?: boolean; howTo?: boolean; signage?: boolean; openItem?: string; extra?: ReadingChoice[] } = {},
+    more: { mentions?: { title: string }[]; mailCheck?: boolean; howTo?: boolean; signage?: boolean; openItem?: string; openWork?: { id: string; name: string }; extra?: ReadingChoice[]; onUnreadable?: (text: string) => void } = {},
   ): Promise<{ agent?: AgentDefinition; plan?: boolean; reason: string; tokensUsed: number; reading: Reading | null }> {
     const candidates = [...agents, ...(lookup ? [lookup] : [])];
     const preferred = routing.direct ? candidates.find((a) => a.id === routing.direct) : undefined;
@@ -1618,6 +1626,8 @@ export class Secretary {
       message, choices, situation, differences: ROUTE_DIFFERENCES, hints: routing.hints, fileGiven,
       ...(more.mentions?.length ? { mentions: more.mentions } : {}),
       ...(more.openItem ? { openItem: more.openItem } : {}),
+      ...(more.openWork ? { openWork: more.openWork } : {}),
+      ...(more.onUnreadable ? { onUnreadable: more.onUnreadable } : {}),
     });
     if (!reading) return { reason: '読み取れなかったため、秘書が答えます', tokensUsed: 0, reading: null };
     if (allowPlan && reading.to === PLAN_ROUTE_ID) {
@@ -2113,6 +2123,21 @@ const ROUTE_DIFFERENCES = [
   '- 文書・スライド・下書き・返信を「作る」依頼 → それを作る業務。探すだけの依頼には選ばない',
   '- 外の最新の情報（Web・ニュース・時刻表・天気）を調べる依頼 → 調べもの（Web を調べる業務があればそちら）',
 ];
+
+/**
+ * 層 3 に渡す、この頼みで何も始まっていないという事実（第10.7.4.3節）。
+ *
+ * @param changes 何かを足す・直す・送る頼みと読み取ったか
+ * @remarks 渡さないと、始まっていない業務を「担当の業務に頼みました」と答えることがある。言葉の一覧で答えを見張らず、記録の事実を材料として渡す
+ */
+function nothingStarted(changes: boolean): string {
+  return [
+    '（M2Office の記録: この頼みでは、どの業務も始まっていません。予定・文書・台帳などの記録も変わっていません。',
+    '「担当の業務に頼みました」「足しました」「終わりましたらお伝えします」のように、始まった・行ったと読める答えを書かないでください。',
+    ...(changes ? ['文章を考える・直す頼みなら、ここで書いて答えます。記録に足す・直す・消す・送る頼みなら、まだ行えていないことを先に 1 文で伝え、どの業務の何のことかを 1 つだけ尋ねてください。'] : []),
+    '）',
+  ].join('');
+}
 
 /** 業務の頼み方の例（ヘルプの実行例の 1 つ目）。業務を選ぶ推論が似た業務を見分ける手がかりにする（第10.7.4.6節）。 */
 function routeExample(a: AgentDefinition): string {

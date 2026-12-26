@@ -471,6 +471,8 @@ export interface ExtApp {
   id: string;
   name: string;
   description: string;
+  /** 左のメニューの絵の名前（クルーが選んだもの）。 */
+  iconName?: string | null;
   origin: string;
   /** 使っていないので左のメニューから外している（使えば戻る。仕様書 第50.19.6節）。 */
   tidied?: boolean;

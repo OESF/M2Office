@@ -479,7 +479,9 @@ export class RunEngine {
     try {
       validateDefinition(def, registry);
     } catch (err) {
-      return this.fail(run, err instanceof Error ? err.message : String(err));
+      // 理由には道具の名前が並ぶので、本人には出さず、サーバーの記録に残す（第9.4節）
+      this.log.error('業務の定義が規則に反しているため、始められません', { runId: run.id, tenantId: run.tenantId, agentId: def.id, reason: err instanceof Error ? err.message : String(err) });
+      return this.fail(run, 'この業務は、作りに誤りがあるため始められません。管理者に伝えてください');
     }
 
     if (this.deps.isAvailable && !(await this.deps.isAvailable(run.tenantId, def.id))) {
@@ -1664,8 +1666,18 @@ export class RunEngine {
               tool.risk === 'write-internal' && !gatedByApproval &&
               writeInternalNeedsApproval(settings.automation, def.id)
             ) {
-              // 社内への書き込みは、会社の設定で承認が必要なら実行せずに記録して止める
-              deferred.push(call);
+              // 社内への書き込みは、会社の設定で承認が必要なら実行せずに記録して止める。
+              // 確かめる口を持つ道具は、名前と中身を引いて画面に出す（内部の ID を出さない。第9.4節）。行えないと分かれば、本人に尋ねずに推論へ返す
+              const check = tool.prepare
+                ? await tool.prepare(call.args, this.toolContext(run, def, run.cursor, requestedBy, registry, ai.research, ai.llm, undefined, await this.originOf(run.tenantId, def)))
+                : null;
+              if (check?.kind === 'problem') {
+                roundResults.push({ name: call.name, risk: tool.risk, error: `この操作は行えません: ${check.reason}` });
+                continue;
+              }
+              deferred.push(check?.kind === 'ready'
+                ? { name: call.name, args: check.args, ...(check.shown ? { shown: check.shown } : {}), ...(check.notes?.length ? { notes: check.notes } : {}) }
+                : call);
               roundResults.push({ name: call.name, risk: tool.risk, pending: '本人の確認を待っています' });
               continue;
             }

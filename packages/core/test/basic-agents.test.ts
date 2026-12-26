@@ -23,6 +23,13 @@ test('基本の業務は公式に入り、定義の検証を通る', () => {
   }
 });
 
+test('公式の業務は、すべて定義の検証を通る（通らない業務は、頼まれるたびに始められずに止まる）', () => {
+  const broken = OFFICIAL_AGENTS.flatMap((def) => {
+    try { validateDefinition(def, registry); return []; } catch (err) { return [`${def.id}: ${(err as Error).message}`]; }
+  });
+  assert.deepEqual(broken, []);
+});
+
 test('基本の業務は送らない・社外に共有しない（ツールは read か draft、承認は無い。スライドの会社の中の共有だけは write-internal）', () => {
   for (const id of IDS) {
     const def = OFFICIAL_AGENTS.find((a) => a.id === id)!;

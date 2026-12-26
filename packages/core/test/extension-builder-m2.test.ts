@@ -127,6 +127,32 @@ test('似たものを探す: 使えるものがあれば新しく作らず使い
   assert.doesNotMatch(fresh.seen[0]!, /頼んだ人が使えるクルー/);
 });
 
+test('似たものを直す: 前の表・項目・名前が失われる直しになったら、前のものには触らず、新しく作る', async () => {
+  const s = setup();
+  const made = await s.builder.build('t1', admin, '機材', fakeLlm([JSON.stringify(DRAFT)]));
+  assert.ok(made.ok);
+  const before = JSON.stringify([...s.privates]);
+  const keys = { ...DRAFT, name: 'warehouse-keys', title: '鍵の貸し出し' };
+  // 似たものを作り替えようとする → 前のものは変えない → ひな形だけを見て、新しく作る
+  const llm = capturingLlm([JSON.stringify({ reuse: { id: made.extensionId, revise: true } }), JSON.stringify(keys), JSON.stringify(keys)]);
+  const built = await s.builder.build('t1', admin, '倉庫の鍵の貸し出しを管理する台帳を作って', llm);
+  assert.ok(built.ok, JSON.stringify(built));
+  assert.equal(built.reused, undefined);
+  assert.equal(built.extensionId, 'skill.warehouse-keys');
+  assert.equal(s.privates.length, 2);
+  assert.equal(JSON.stringify([s.privates.find((p) => p.extensionId === made.extensionId)]), before, '前のものは 1 文字も変わらない');
+  assert.doesNotMatch(llm.seen[2]!, /頼んだ人が使えるクルー（データ）/);
+
+  const fewer = { ...DRAFT, tables: DRAFT.tables.map((t) => ({ ...t, fields: t.fields.filter((f) => f.key !== 'due') })) };
+  const kept = await s.builder.build('t1', admin, '貸し出しを簡単にしたい', fakeLlm([
+    JSON.stringify({ reuse: { id: made.extensionId, revise: true } }), JSON.stringify(fewer), JSON.stringify({ ...DRAFT, name: 'simple-lending' }),
+  ]));
+  assert.ok(kept.ok && kept.extensionId === 'skill.simple-lending', '項目が 1 つでも消えるなら、直さない');
+  // 直す頼み（extensions.revise）では、これまでどおり外せる
+  const cut = await s.builder.revise('t1', admin, made.extensionId, '返す予定日を外して', fakeLlm([JSON.stringify(fewer)]));
+  assert.ok(cut.ok, JSON.stringify(cut));
+});
+
 test('似たものを直す: 直せる人なら直し、直せない人なら直さずに使って管理者だと伝える。一覧に無い ID は使わない', async () => {
   const s = setup();
   const made = await s.builder.build('t1', admin, '機材', fakeLlm([JSON.stringify(DRAFT)]));

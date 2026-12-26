@@ -772,6 +772,12 @@ export const extensionsSettings: Tool = {
   },
 };
 
+/** 道具に渡された設定の値（項目の名前か key → 値）。形が違えば空。 */
+function settingValues(args: Record<string, unknown>): Record<string, unknown> {
+  const v = args['values'];
+  return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {};
+}
+
 /**
  * 拡張機能の会社ごとの設定を入れる・直す（管理者と、その拡張機能を入れた人）。
  *
@@ -783,7 +789,7 @@ export const extensionsSetSettings: Tool = {
   risk: 'write-internal',
   activityLabel: 'クルーの設定を入れています',
   helpText: 'クルーの会社ごとの設定を入れる・直します（管理者と、そのクルーを入れた人）',
-  description: 'extension（クルーの名前）の設定を values（項目の名前か key → 値）で入れる。人は名前かメールアドレス、グループは名前、フォルダはドライブのリンク、'
+  description: 'extension（クルーの名前）の設定を values（項目の名前か key → 値）で入れる。人は名前かメールアドレス（頼んだ人なら「私」）、グループは名前、フォルダはドライブのリンク、'
     + 'choice は選択肢の文字、number は数。空の文字はその項目を消す。本人が言った値だけを入れ、推測で埋めない。'
     + 'ok が真なら、入れた値（items の text）と、まだ足りない項目（missing）を伝える。missing が空になれば、そのクルーが動くようになったと伝える。'
     + 'ok が false なら reason と problems（候補が何人もいるときは名前の候補）をそのまま伝えて聞き直す',
@@ -794,11 +800,17 @@ export const extensionsSetSettings: Tool = {
     },
     required: ['extension', 'values'],
   },
+  async prepare(args, ctx) {
+    const c = ctx.extensionSettings;
+    if (!c) return { kind: 'problem', reason: '会社ごとの設定の準備がありません' };
+    const r = await c.service.preview(ctx.tenantId, await c.actor(), str(args['extension']), settingValues(args));
+    if (!r.ok) return { kind: 'problem', reason: [r.reason, ...(r.problems ?? []), ...(r.choices?.length ? [`候補: ${r.choices.join('・')}`] : [])].join('。') };
+    return { kind: 'ready', args, shown: [`「${r.name}」`, ...r.items.map((i) => `- ${i.name}: ${i.text ?? '（空にする）'}`)].join('\n') };
+  },
   async invoke(args, ctx) {
     const c = ctx.extensionSettings;
     if (!c) return { ok: false, reason: '会社ごとの設定の準備がありません' };
-    const values = args['values'] && typeof args['values'] === 'object' && !Array.isArray(args['values']) ? args['values'] as Record<string, unknown> : {};
-    const r = await c.service.set(ctx.tenantId, await c.actor(), str(args['extension']), values);
+    const r = await c.service.set(ctx.tenantId, await c.actor(), str(args['extension']), settingValues(args));
     if (!r.ok) return r;
     return { ok: true, extension: r.name, items: r.items.map(({ name, text }) => ({ name, text })), missing: r.missing };
   },

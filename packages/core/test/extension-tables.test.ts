@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { User } from '@m2office/shared';
 import {
-  BUILTIN_TOOLS, ExtTableService, MemoryExtRecordStore, ToolRegistry, checkRecord, loadExtensionFiles, readDeclarations,
+  jpDate, BUILTIN_TOOLS, ExtTableService, MemoryExtRecordStore, ToolRegistry, checkRecord, loadExtensionFiles, readDeclarations,
   screenFor, tableToolName, tableTools, type TableDeclaration, type TableRef, type ToolContext,
 } from '../src/index.js';
 
@@ -66,6 +66,9 @@ function setup() {
   const ref = (key: string): TableRef => ({ extensionId: 'skill.equipment-lending', extensionName: '機材の貸し出し', table: tables.find((t) => t.key === key)!, tables });
   return { store, service, notes, audits, tables, ref };
 }
+
+/** 日本時間の今日（`YYYY-MM-DD`）。 */
+const todayJstDate = () => new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
 
 const member = (userId: string) => ({ userId, admin: false });
 
@@ -231,8 +234,46 @@ test('表の道具: 探す・足す・直す・削除を項目ごとの引数で
   assert.equal(found.sums['数'], 1);
   assert.ok((await get('loans', 'update').invoke({ id: made.record.id, status: '返却済み' }, ctx) as { ok: boolean }).ok);
   assert.ok((await get('loans', 'delete').invoke({ id: made.record.id }, ctx) as { ok: boolean }).ok);
+  // 操作の確認の画面に出す中身: 項目の名前と、人・参照の名前。内部の ID は出さない（第9.4節）
+  const projector = (await get('equipment', 'search').invoke({}, ctx) as { records: { id: string }[] }).records[0]!.id;
+  const total = (await get('loans', 'search').invoke({}, ctx) as { total: number }).total;
+  const check = await get('loans', 'create').prepare!({ item: projector, borrower: '田中', count: 2 }, ctx);
+  assert.ok(check.kind === 'ready');
+  assert.equal(check.shown, '- 機材: プロジェクター\n- 借りた人: 田中 花子\n- 貸した日: ' + jpDate(todayJstDate()) + '\n- 数: 2 台\n- 状態: 貸し出し中');
+  const lost = await get('loans', 'create').prepare!({ item: '8cc18e9b-36a6-420c-b193-849cfaa18c29', borrower: '山本' }, ctx);
+  assert.equal(lost.kind, 'problem', '承認しても記録できない値は、確認に出さずに理由を返す');
+  assert.match((lost as { reason: string }).reason, /機材: .*見つかりません。借りた人: 会社の利用者に「山本」が見つかりません/);
+  // 「担当は私」は頼んだ人のこと
+  const mine = await get('loans', 'create').prepare!({ item: 'プロジェクター', borrower: '私' }, ctx) as { shown: string };
+  assert.match(mine.shown, /- 借りた人: (?!私)\S+/);
+  const kept = await get('loans', 'create').invoke({ item: 'プロジェクター', borrower: '田中' }, ctx) as { record: { id: string } };
+  assert.deepEqual(await get('loans', 'update').prepare!({ id: kept.record.id, status: '返却済み' }, ctx),
+    { kind: 'ready', args: { id: kept.record.id, status: '返却済み' }, shown: '「プロジェクター」\n- 状態: 返却済み' }, '直すときは、どの記録の何を変えるか');
+  assert.equal((await get('loans', 'delete').prepare!({ id: kept.record.id }, ctx) as { shown: string }).shown, '「プロジェクター」');
+  assert.equal((await get('loans', 'delete').prepare!({ id: 'none' }, ctx)).kind, 'unchecked');
+  assert.equal((await get('loans', 'search').invoke({}, ctx) as { total: number }).total, total + 1, '確かめるだけでは何も書かない');
   const none = await get('loans', 'search').invoke({}, { ...ctx, extensionTables: undefined } as ToolContext) as { ok: boolean };
   assert.equal(none.ok, false, '表の処理が無ければ使えないと返す');
+});
+
+test('探す道具は、当たった記録をすべて返したとき、計算の項目（金額）の合計も返す', async () => {
+  const { service } = setup();
+  const { tables, problems } = declared({ 'tables/orders.json': {
+    name: '注文', scope: 'shared',
+    fields: [
+      { key: 'customer', name: 'お名前', type: 'text', required: true },
+      { key: 'price', name: '単価', type: 'number', unit: '円' }, { key: 'quantity', name: '数', type: 'number' },
+      { key: 'amount', name: '金額', type: 'formula', formula: 'price * quantity', unit: '円' },
+    ],
+  } });
+  assert.deepEqual(problems, []);
+  const tools = tableTools('skill.equipment-lending', '注文', tables);
+  const run = (op: 'search' | 'create', args: Record<string, unknown>) => tools.find((x) => x.name === tableToolName('skill.equipment-lending', 'orders', op))!
+    .invoke(args, { tenantId: 't1', userId: 'u-sato', extensionTables: { service, actor: async () => member('u-sato') } } as unknown as ToolContext);
+  await run('create', { customer: '鈴木様', price: 6800, quantity: 2 });
+  await run('create', { customer: '佐藤様', price: 6800, quantity: 3 });
+  assert.deepEqual((await run('search', {}) as { sums: unknown }).sums, { 単価: 13600, 数: 5, 金額: 34000 });
+  assert.deepEqual((await run('search', { limit: 1 }) as { sums: unknown }).sums, { 単価: 13600, 数: 5 }, '一部しか返していなければ、計算の項目の合計は出さない');
 });
 
 test('拡張機能の読み込み: SKILL.md と表を合わせて読み、ツールを書かなければ表の道具をすべて使う', () => {

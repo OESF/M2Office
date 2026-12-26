@@ -3689,7 +3689,8 @@ td.num > button.link ~ button.link { margin-left: calc(8px * var(--space-scale))
 .company-design-css pre { max-height: 320px; overflow: auto; white-space: pre; font-size: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 6px; }
 
 /* 秘書のキャンバスの中の承認（仕様書 第47.5節）。結果の上に並べる */
-.canvas-approvals { display: grid; gap: 0.5rem; margin-bottom: 0.75rem; }
+/* 列に下限 0 を付ける。付けないと、長い 1 行に押されて欄が右にはみ出し、端が切れる */
+.canvas-approvals { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; margin-bottom: 0.75rem; }
 
 /* つないでいるサイト 1 つ。REST API と MCP を同じ形で並べる（仕様書 第47.3節） */
 .site-row { display: grid; gap: 4px; padding-block: 12px; border-bottom: 1px solid var(--line); }

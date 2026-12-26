@@ -18,6 +18,7 @@ import {
 } from './declaration.js';
 import { computeFormulas, type ReferenceData } from './formula.js';
 import { LOCATION_LIMITS, hasPosition, isLocationValue, locationText, type Geocoder, type LocationValue } from './location.js';
+import { isSelfWord } from '../members/self-word.js';
 import type { RuleDeclaration } from './rules.js';
 import type { ExtRecord, ExtRecordChange, ExtRecordStore, RecordGroups, RecordQuery, RecordVisibility } from './store.js';
 import { extensionUseDay, type ExtensionUsageStore } from './usage.js';
@@ -146,6 +147,12 @@ const TABLE_TIMEZONE = 'Asia/Tokyo';
 /** 上限の 9 割で管理者に知らせる（第50.4.3節）。 */
 const NEAR_LIMIT = 0.9;
 
+/** 人の項目の値を引けなかったときの理由。 */
+const personMissing = (f: FieldDeclaration, v: string) => `${f.name}: 会社の利用者に「${v}」が見つかりません（ほかの人と区別できないときも同じです）`;
+
+/** 参照の項目の値を引けなかったときの理由。 */
+const refMissing = (f: FieldDeclaration, v: string) => `${f.name}: 「${v}」の記録が見つかりません`;
+
 export class ExtTableService {
   /** 書き終えたあとに呼ぶ（決まりを動かす）。失敗しても書き込みは取り消さない。 */
   private onWriteHandler: ((e: WriteEvent) => Promise<void>) | null = null;
@@ -266,7 +273,7 @@ export class ExtTableService {
       }
       if (f.type === 'bool') { q.equals!.push({ key: f.key, value: v === true || v === 'true' || v === 'はい' }); continue; }
       let value = String(v);
-      if (f.type === 'person') value = (await this.resolvePerson(tenantId, value)) ?? value;
+      if (f.type === 'person') value = (await this.resolvePerson(tenantId, who, value)) ?? value;
       if (f.type === 'ref') value = (await this.resolveRef(tenantId, who, ref, f, value)) ?? value;
       q.equals!.push({ key: f.key, value, ...(f.type === 'choice' && f.multiple ? { contains: true } : {}) });
     }
@@ -426,6 +433,36 @@ export class ExtTableService {
   }
 
   /**
+   * 書く前に、書いたらどうなるかを見せる形にする（操作の確認の画面。第9.4節）。何も書かない。
+   *
+   * @param id 直す・削除するときの記録の ID。足すときは省く
+   * @returns 見られる記録が無ければ `null`
+   * @remarks 人と参照は名前にする。承認しても記録できない値は `problems` に理由を返す（承認した後で断られないように）。住所の位置は引かない
+   */
+  async preview(tenantId: string, who: Actor, ref: TableRef, input: Record<string, unknown>, id?: string): Promise<{ view: RecordView; problems: string[] } | null> {
+    const t = ref.table;
+    const cur = id ? await this.deps.store.get(tenantId, ref.extensionId, t.key, id) : null;
+    if (id && (!cur || cur.deletedAt || !this.canSee(t, who, cur))) return null;
+    const now = new Date();
+    const { values, problems } = checkRecord(t, input, id ? 'update' : 'create', todayIn(TABLE_TIMEZONE, now));
+    const places = Object.fromEntries(Object.entries(values).filter(([, v]) => isLocationValue(v)));
+    const rest = Object.fromEntries(Object.entries(values).filter(([k]) => !(k in places)));
+    for (const f of t.fields) {
+      const v = rest[f.key];
+      if (typeof v !== 'string' || (f.type !== 'person' && f.type !== 'ref')) continue;
+      const found = f.type === 'person' ? await this.resolvePerson(tenantId, who, v) : await this.resolveRef(tenantId, who, ref, f, v);
+      if (found) rest[f.key] = found; else problems.push(f.type === 'person' ? personMissing(f, v) : refMissing(f, v));
+    }
+    await this.checkUnique(tenantId, ref, rest, problems, cur?.id);
+    const at = now.toISOString();
+    const [view] = await this.views(tenantId, who, ref, [{
+      id: cur?.id ?? 'preview', tenantId, extensionId: ref.extensionId, table: t.key, data: { ...cur?.data, ...rest, ...places },
+      people: [], searchText: '', createdBy: who.userId, updatedBy: who.userId, createdAt: at, updatedAt: at, deletedAt: null, deletedBy: null,
+    }], now);
+    return { view: view!, problems };
+  }
+
+  /**
    * 人・参照・ファイルの値を確かめ、名前で渡されたものを ID にする（秘書が「田中さん」「プロジェクター」と渡しても受ける）。
    * 場所の項目は、住所があって位置が無ければ位置を引く（第50.19.9節）。
    *
@@ -441,12 +478,12 @@ export class ExtTableService {
       const v = out[f.key];
       if (typeof v !== 'string') continue;
       if (f.type === 'person') {
-        const id = await this.resolvePerson(tenantId, v);
-        if (id) out[f.key] = id; else problems.push(`${f.name}: 会社の利用者に「${v}」が見つかりません（ほかの人と区別できないときも同じです）`);
+        const id = await this.resolvePerson(tenantId, who, v);
+        if (id) out[f.key] = id; else problems.push(personMissing(f, v));
       }
       if (f.type === 'ref') {
         const id = await this.resolveRef(tenantId, who, ref, f, v);
-        if (id) out[f.key] = id; else problems.push(`${f.name}: 「${v}」の記録が見つかりません`);
+        if (id) out[f.key] = id; else problems.push(refMissing(f, v));
       }
       if (f.type === 'file' && !(await this.deps.repo.getFile(tenantId, v))) problems.push(`${f.name}: ファイルが見つかりません`);
     }
@@ -467,8 +504,10 @@ export class ExtTableService {
     return hit ? { ...cur, lat: hit.lat, lng: hit.lng, precision: hit.precision } : cur;
   }
 
-  /** 利用者を ID・メールアドレス・表示名で引く。1 人に決まらなければ `null`。 */
-  private async resolvePerson(tenantId: string, v: string): Promise<string | null> {
+  /** 利用者を ID・メールアドレス・表示名で引く。「私」は頼んだ人。1 人に決まらなければ `null`。 */
+  private async resolvePerson(tenantId: string, who: Actor, v: string): Promise<string | null> {
+    // 秘書は「担当は私」を、そのまま渡すことがある。頼んだ人のこと
+    if (!who.system && isSelfWord(v)) return who.userId;
     const users = (await this.deps.repo.listUsers(tenantId)).filter((u) => u.status === 'active');
     const exact = users.find((u) => u.id === v || u.email.toLowerCase() === v.toLowerCase());
     if (exact) return exact.id;

@@ -45,6 +45,10 @@ export interface ReadingInput {
   fileGiven?: boolean;
   /** 本人が開いている 1 件（「資料「保守契約書」」など。第10.7.4.3節）。 */
   openItem?: string;
+  /** 開いている画面が、選べる先のどれかの画面のとき、その先（クルーの画面など。第10.7.4.3節）。 */
+  openWork?: { id: string; name: string };
+  /** 推論の答えが決まった形で読めなかったとき、その答えを受け取る（デバッグの記録のため）。 */
+  onUnreadable?: (text: string) => void;
 }
 
 /** 読み取りの結果。 */
@@ -91,6 +95,7 @@ export function readingPrompt(input: ReadingInput): string {
     ...(input.fileGiven ? ['- ファイルを渡されています。そのファイルについての問い・頼みは、ファイルを扱う業務の仕事です'] : []),
     ...(input.situation ? ['- 頼みは「いまの状況」の続きのことがあります。「それも」「同じように」「〇〇の分も」は、最後に頼んだ業務と同じ先を選んでください。開いている画面は、本人がいま見ているものです。頼みの言葉だけでは何のことか決めきれないときは、その画面のことを言っているとみなして選んでください。頼みがほかのことをはっきり言っていれば（メールの画面を見ながら今日の予定を尋ねるなど）、画面に合わせないでください'] : []),
     ...(input.openItem ? [`- 本人はいま ${input.openItem}`] : []),
+    ...(input.openWork ? [`- 本人はいま、業務「${input.openWork.name}」（先の ID: ${input.openWork.id}）の画面を開いています。その業務が扱う記録を足す・直す・探す・数える頼みなら、この先を選んでください（業務の名前を言わなくても）。画面を開いていることだけを理由に選ばないでください。その業務の説明に無いものの頼みや、別のものを管理する台帳・仕組みを新しく作る頼み、ほかの先のことをはっきり言っている頼みは、その先を選んでください`] : []),
     ...(input.differences?.length ? ['', ...input.differences] : []),
     ...(input.hints?.length ? ['', 'この人の取り次ぎの好み（この人はこの言い方のとき、この先を頼む。似た頼みなら従う）:', ...input.hints.map((h) => `- ${h}`)] : []),
     '',
@@ -159,6 +164,7 @@ export async function readRequest(llm: LlmProvider, input: ReadingInput): Promis
     });
     const kindsOf = Object.fromEntries(input.choices.filter((c) => c.kinds?.length).map((c) => [c.id, c.kinds!.map((k) => k.kind)]));
     const parsed = parseReading(res.text, input.choices.map((c) => c.id), input.mentions?.length ?? 0, kindsOf);
+    if (!parsed) input.onUnreadable?.(res.text);
     return parsed ? { ...parsed, tokensUsed: res.tokensUsed } : null;
   } catch {
     return null;

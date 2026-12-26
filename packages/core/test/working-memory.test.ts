@@ -281,3 +281,44 @@ test('前の仕事を尋ねるだけの問いは、読み取りが refersBack �
   assert.equal(started.length, 0);
 });
 
+
+/** 表を持つクルーの業務（見本）。 */
+const CREW = {
+  ...OFFICIAL_AGENTS.find((a) => a.id === 'document-draft')!, id: 'community.craft-orders:craft-orders', name: '注文と制作',
+  description: '注文を記録する', routeHint: '注文を記録する。記録する表: 注文・品目',
+};
+
+test('クルーの画面から頼むと、その画面の業務を手がかりとして読み取りに渡す（第10.7.4.3節）', async () => {
+  const { repo } = secretaryRepo([]);
+  const ask = async (crewId: string) => {
+    const llm = llmSeeing(JSON.stringify({ to: 'answer' }));
+    const s = new Secretary({ repo, llm, connector: {} as never, agents: [CREW] });
+    await s.respond('t', 'u1', '革の名刺入れ、6,800 円で品目に足して', undefined, { screen: { view: 'extApp', label: '注文と制作', crewId } });
+    return llm.seen.find((x) => x.system.startsWith('秘書への頼みを読み取り'))!.system;
+  };
+  const system = await ask('community.craft-orders');
+  assert.match(system, /業務「注文と制作」（先の ID: community\.craft-orders:craft-orders）の画面を開いています/);
+  assert.match(system, /- community\.craft-orders:craft-orders: 注文と制作 — 注文を記録する。記録する表: 注文・品目/);
+  assert.match(system, /画面を開いていることだけを理由に選ばないでください/, '手がかりにとどめ、決め打ちにしない');
+  assert.match(system, /新しく作る頼み、ほかの先のことをはっきり言っている頼みは、その先を選んでください/, '別の台帳を作る頼みを、開いているクルーに取らせない');
+  assert.doesNotMatch(await ask('community.unknown'), /の画面を開いています。その業務/, '本人が使えない業務は渡さない');
+});
+
+test('業務を始めなかった頼みには、始まっていないことを答える段に渡す（第10.7.4.3節）', async () => {
+  const persona = async (route: string) => {
+    const { repo } = secretaryRepo([]);
+    const llm = llmSeeing(route);
+    const traces: { target: string; detail?: Record<string, unknown> }[] = [];
+    const s = new Secretary({ repo, llm, connector: {} as never, agents: [], onTrace: (_t, _u, _a, target, detail) => { traces.push({ target, ...(detail ? { detail } : {}) }); } });
+    await s.respond('t', 'u1', '革の名刺入れを品目に足して');
+    return { system: llm.seen.find((x) => x.system.includes('従業員に付く秘書'))!.system, traces };
+  };
+  const writing = await persona(JSON.stringify({ to: 'answer', changes: true }));
+  assert.match(writing.system, /どの業務も始まっていません/);
+  assert.match(writing.system, /まだ行えていないことを先に 1 文で伝え/);
+  assert.doesNotMatch((await persona(JSON.stringify({ to: 'answer', changes: false }))).system, /まだ行えていないことを先に 1 文で伝え/, '尋ねるだけの頼みには要らない');
+  // 読めなかった答えは、デバッグの記録に残す
+  const broken = await persona('{"to": "知らない先"}');
+  assert.match(broken.system, /どの業務も始まっていません/);
+  assert.equal(broken.traces.find((x) => x.target === 'unreadable')?.detail?.['answer'], '{"to": "知らない先"}');
+});

@@ -322,7 +322,7 @@ metadata:
 
 ```json
 { "name": "x.jp.example.team-3p.updates.search", "does": "クルー「チームの週報（3P）」の表「週報」を探します（見られる記録だけ）", "risk": "read" }
-{ "name": "x.jp.example.team-3p.updates.create", "does": "クルー「チームの週報（3P）」の表「週報」に記録を足します（会社の中の表だけ。社外には送りません）", "risk": "write-internal" }
+{ "name": "x.jp.example.team-3p.updates.create", "does": "クルー「チームの週報（3P）」の表「週報」に記録を足します。会社の中の表だけに書き、社外には送りません", "risk": "write-internal" }
 ```
 
 全体の危険度は `external-send`（「社外や他の人へ送る（必ず承認のあと）」）です。

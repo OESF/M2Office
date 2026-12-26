@@ -8,10 +8,11 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import { jpDate } from '../engine/describe-call.js';
 import { saveFile } from '../files/service.js';
 import { REPLACEMENT } from '../files/pdf-render.js';
 
-import type { ArgSpec, Tool, ToolContext } from '../tools/registry.js';
+import type { ArgSpec, PreparedCall, Tool, ToolContext } from '../tools/registry.js';
 import {
   FIELD_TYPE_LABELS, fieldOf, printFor, screenFor, tableToolName, type FieldDeclaration, type ScreenDeclaration, type TableDeclaration,
 } from './declaration.js';
@@ -48,7 +49,7 @@ function argOf(f: FieldDeclaration): ArgSpec {
         : { type: 'string', description: label, enum: f.choices ?? [] };
     case 'date': return { type: 'string', description: `${label}。YYYY-MM-DD` };
     case 'datetime': return { type: 'string', description: `${label}。ISO 8601（例: 2026-12-10T10:00:00+09:00）` };
-    case 'person': return { type: 'string', description: `${label}。会社の利用者の名前かメールアドレス` };
+    case 'person': return { type: 'string', description: `${label}。会社の利用者の名前かメールアドレス。頼んだ人なら「私」` };
     case 'ref': return { type: 'string', description: `${label}。参照する記録の見出しか ID` };
     case 'file': return { type: 'string', description: `${label}。会社のファイルの ID` };
     case 'location': return { type: 'string', description: `${label}。住所（地図の位置は M2Office が住所から引く）` };
@@ -80,6 +81,35 @@ function valuesFrom(t: TableDeclaration, args: Record<string, unknown>): Record<
     if (f && f.type !== 'formula') out[k] = v;
   }
   return out;
+}
+
+/**
+ * 操作の確認の画面に出す、書く中身（項目の名前と値を 1 行ずつ。第9.4節）。
+ *
+ * @returns 表が使えない・記録が見えないときは、確かめられなかったことにする
+ */
+async function preparedWrite(t: TableDeclaration, ref: TableRef, args: Record<string, unknown>, ctx: ToolContext, mode: 'create' | 'update' | 'delete'): Promise<PreparedCall> {
+  const u = await use(ctx);
+  if (!u) return { kind: 'unchecked', reason: UNAVAILABLE.reason };
+  const values = mode === 'delete' ? {} : valuesFrom(t, args);
+  const v = await u.tc.service.preview(ctx.tenantId, u.who, ref, values, mode === 'create' ? undefined : String(args['id'] ?? ''));
+  if (!v) return { kind: 'unchecked', reason: '対象の記録が見つかりませんでした' };
+  // 承認しても記録できない値なら、確認に出さずに推論へ返す（承認した後で断られないように）
+  if (v.problems.length > 0) return { kind: 'problem', reason: v.problems.join('。') };
+  const all = plain(t, v.view).fields as Record<string, unknown>;
+  // 数は桁を区切り、日付は日本の書き方にする（ほかの操作の確認とそろえる）
+  for (const f of t.fields) {
+    const x = v.view.values[f.key];
+    if (typeof x === 'number') all[f.name] = `${x.toLocaleString('ja-JP')}${f.unit ? ` ${f.unit}` : ''}`;
+    else if (typeof x === 'string' && /^\d{4}-\d{2}-\d{2}(T|$)/.test(x) && f.type !== 'text' && f.type !== 'longtext') all[f.name] = jpDate(x);
+  }
+  // 直すときは、変える項目だけを出す（計算の項目は変わった後の答えを出す）
+  const given = new Set(Object.keys(values).map((k) => fieldOf(t, k)?.name));
+  const computed = new Set(t.fields.filter((f) => f.type === 'formula').map((f) => f.name));
+  const lines = mode === 'delete' ? [] : Object.entries(all)
+    .filter(([name]) => mode === 'create' || given.has(name) || computed.has(name))
+    .map(([name, x]) => `- ${name}: ${typeof x === 'boolean' ? (x ? 'はい' : 'いいえ') : String(x).replace(/\s+/g, ' ').slice(0, 200)}`);
+  return { kind: 'ready', args, shown: [...(mode === 'create' ? [] : [`「${v.view.title}」`]), ...lines].join('\n') };
 }
 
 /** 道具の文脈から、表の処理と頼んだ人を引く。 */
@@ -171,6 +201,13 @@ export function tableTools(
           sums: t.fields.filter((f) => f.type === 'number').map((f) => f.key),
         });
         const sums = Object.fromEntries(Object.entries(res.sums).map(([k, n]) => [fieldOf(t, k)?.name ?? k, n]));
+        // 計算の項目（金額など）は保存していないので、当たった記録をすべて返したときだけ合計を出す。無いと、推論が単価の合計を売上のように答える
+        if (res.records.length === res.total) {
+          for (const f of t.fields.filter((x) => x.type === 'formula')) {
+            const values = res.records.map((r) => r.values[f.key]).filter((x): x is number => typeof x === 'number');
+            if (values.length > 0) sums[f.name] = values.reduce((n, x) => n + x, 0);
+          }
+        }
         return {
           ok: true, table: t.name, total: res.total, records: res.records.map((r) => plain(t, r)),
           ...(Object.keys(sums).length > 0 ? { sums } : {}), ...(res.problems.length > 0 ? { problems: res.problems } : {}),
@@ -182,9 +219,10 @@ export function tableTools(
       name: tableToolName(extensionId, t.key, 'create'),
       risk: 'write-internal',
       activityLabel: `${t.name}に記録を足しています`,
-      helpText: `${where}に記録を足します（会社の中の表だけ。社外には送りません）`,
+      helpText: `${where}に記録を足します。会社の中の表だけに書き、社外には送りません`,
       description: `${where}に記録を 1 件足す。値は項目ごとの引数で渡す。宣言に合わない値は足さず、理由（problems）を返すので、直して呼び直すか本人に聞く。数を桁に丸めたなど、値を変えて足したときは notes に書くので、本人への答えに添える`,
       args: { properties: fieldArgs, required: t.fields.filter((f) => f.type !== 'formula' && f.required && f.default === undefined).map((f) => f.key) },
+      prepare: (args, ctx) => preparedWrite(t, ref, args, ctx, 'create'),
       async invoke(args, ctx) {
         const u = await use(ctx);
         if (!u) return UNAVAILABLE;
@@ -199,9 +237,10 @@ export function tableTools(
       name: tableToolName(extensionId, t.key, 'update'),
       risk: 'write-internal',
       activityLabel: `${t.name}の記録を直しています`,
-      helpText: `${where}の記録を直します（会社の中の表だけ。社外には送りません）`,
+      helpText: `${where}の記録を直します。会社の中の表だけに書き、社外には送りません`,
       description: `${where}の記録を 1 件直す。id は search で引いた記録の ID。渡した項目だけを変える。値を変えて書いたときは notes に書くので、本人への答えに添える`,
       args: { properties: { id: { type: 'string', description: '直す記録の ID' }, ...fieldArgs }, required: ['id'] },
+      prepare: (args, ctx) => preparedWrite(t, ref, args, ctx, 'update'),
       async invoke(args, ctx) {
         const u = await use(ctx);
         if (!u) return UNAVAILABLE;
@@ -219,6 +258,7 @@ export function tableTools(
       helpText: `${where}の記録を削除します（30 日のうちは戻せます）`,
       description: `${where}の記録を 1 件削除する（削除の印を付ける。30 日のうちは画面から戻せる）。id は search で引いた記録の ID`,
       args: { properties: { id: { type: 'string', description: '削除する記録の ID' } }, required: ['id'] },
+      prepare: (args, ctx) => preparedWrite(t, ref, args, ctx, 'delete'),
       async invoke(args, ctx) {
         const u = await use(ctx);
         if (!u) return UNAVAILABLE;

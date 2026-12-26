@@ -172,6 +172,8 @@ async function screenOf(deps: AppDeps, tenantId: string, userId: string, raw: un
   const kind = typeof r.item?.kind === 'string' && SCREEN_TOKEN.test(r.item.kind) ? r.item.kind : null;
   const id = typeof r.item?.id === 'string' && SCREEN_TOKEN.test(r.item.id) ? r.item.id : null;
   let item: ScreenContext['item'];
+  // クルーの画面は、業務を選ぶ手がかりにだけ使う（秘書が、本人が使える業務の中から引く）
+  if (kind === 'crew') return { view, ...(label ? { label } : {}), ...(id ? { crewId: id } : {}) };
   if (kind && id) {
     if (kind === 'library') {
       const found = await Promise.resolve().then(() => deps.library.service.get({ tenantId, userId }, id)).catch(() => null);

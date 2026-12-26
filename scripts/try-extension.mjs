@@ -80,7 +80,7 @@ async function deploy() {
   if (inst.status !== 200) { ng(`入れられませんでした: ${inst.body.error ?? inst.status}`); return null; }
   const item = (await call('/v1/admin/extensions')).body.items?.find((x) => x.id === pkg.manifest.id);
   ok(`${pkg.manifest.name}（${pkg.manifest.id} ${pkg.manifest.version}）を見本の会社（${TENANT}）に入れました`);
-  for (const u of item?.unmet ?? []) console.log(`    \x1b[33m足りないもの\x1b[0m: ${u}（管理者ページの拡張機能の詳細か、秘書に頼んで入れる）`);
+  for (const u of item?.unmet ?? []) console.log(`    \x1b[33m足りないもの\x1b[0m: ${u}（管理者ページの「クルー」でカードを開くか、秘書に頼んで入れる）`);
   return pkg;
 }
 

@@ -125,6 +125,14 @@ test('必須の項目が空のあいだは動かさず、入れると動く。�
   assert.deepEqual((await service.view('a', id) as { missing: string[] }).missing, ['経理の担当', '確かめ方']);
 
   // 入れた人（管理者でない）も入れられる。名前で項目を指せる
+  // 「担当は私」は頼んだ人のこと。確かめるだけでは何も入れない（操作の確認の画面。第9.4節）
+  const seen = await service.preview('a', { userId: 'u-tanaka', admin: true }, '経費', { 経理の担当: '私' });
+  assert.ok(seen.ok && seen.items.length === 1);
+  assert.equal(seen.items[0]!.name, '経理の担当');
+  assert.match(seen.items[0]!.text!, /^田中 一郎（/);
+  assert.equal((await service.preview('a', { userId: 'u-tanaka', admin: true }, '経費', { 経理の担当: '居ない人' })).ok, false);
+  const still = await service.view('a', '経費');
+  assert.ok(still.ok && still.missing.includes('経理の担当'), '確かめただけでは入らない');
   const ok = await service.set('a', { userId: 'u-tanaka', admin: false }, 'expense-check', { 経理の担当: '田中 一郎', mode: 'ふつう', 回すグループ: '経理' });
   assert.ok(ok.ok, JSON.stringify(ok));
   assert.deepEqual(ok.missing, []);

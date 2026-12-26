@@ -602,7 +602,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
     ...(me.competitors ? [{ id: COMPETITORS_EXTENSION_ID, name: '競合の分析', description: '近くの同業や同じような事業の会社を探し、公開のページから動きと違いをまとめる', icon: 'research' as IconName, agent: null }] : []),
     ...(me.webColumns ? [{ id: WEB_COLUMNS_EXTENSION_ID, name: 'コラムの作成', description: 'テーマを調べて出典つきのコラムを書き、承認して WordPress に入れる', icon: 'doc' as IconName, agent: null }] : []),
     // 宣言で作る拡張機能（第50.5節）。使える人にだけ API が返す。使っていないので片付けたものは出さない（開けば戻る。第50.19.6節）
-    ...extApps.filter((x) => !x.tidied).map((x) => ({ id: x.id, name: x.name, description: x.description, icon: 'folder' as IconName, agent: null })),
+    ...extApps.filter((x) => !x.tidied).map((x) => ({ id: x.id, name: x.name, description: x.description, icon: isCrewIcon(x.iconName) ? x.iconName : 'folder' as IconName, agent: null })),
   ];
   const allMenuAgents = orderAgents(menuItems, menu.order).filter((a) => !menu.hidden.includes(a.id));
   // ピン止めした業務だけを上に出し、ほかはカテゴリーごと・「ほかの業務」にたたむ（仕様書 第6.1.1節「業務の並び」）。
@@ -1372,6 +1372,7 @@ function screenOf(v: View): SecretaryScreen {
       case 'library': return v.itemId ? { kind: 'library', id: v.itemId } : null;
       case 'mail': return v.threadId ? { kind: 'mail', id: v.threadId } : null;
       case 'run': return { kind: 'run', id: v.runId };
+      case 'extApp': return { kind: 'crew', id: v.extensionId };
       case 'cards': return v.contactId ? { kind: 'contact', id: v.contactId } : null;
       case 'inventory': return v.itemId ? { kind: 'inventory', id: v.itemId } : null;
       case 'columns': return v.columnId ? { kind: 'column', id: v.columnId } : null;

@@ -9,6 +9,7 @@
 
 import { randomUUID } from 'node:crypto';
 import type { TenantSettings, User, UserGroup } from '@m2office/shared';
+import { isSelfWord } from '../members/self-word.js';
 import type { Repository } from '../repository/types.js';
 import type { ExtensionEntry } from './hub.js';
 
@@ -107,6 +108,8 @@ const loose = (s: string) => s.replace(/[\s　]+/g, '').replace(/(さん|様|く
 export interface SettingLookup {
   users: readonly User[];
   groups: readonly UserGroup[];
+  /** 頼んだ人。「私」をこの人にする。 */
+  self?: string;
 }
 
 /**
@@ -120,6 +123,7 @@ export function normalizeSetting(item: SettingItem, input: unknown, lookup: Sett
   if (!s) return { ok: false, problem: `「${item.name}」は文字で入れてください` };
   switch (item.type) {
     case 'person': {
+      if (lookup.self && isSelfWord(s)) return { ok: true, value: lookup.self };
       const active = lookup.users.filter((u) => u.status === 'active');
       const exact = active.filter((u) => u.id === s || u.email.toLowerCase() === s.toLowerCase() || loose(u.displayName) === loose(s));
       const found = exact.length > 0 ? exact : active.filter((u) => loose(u.displayName).includes(loose(s)));
@@ -249,11 +253,44 @@ export class ExtensionSettings {
     | { ok: true; extensionId: string; name: string; items: SettingView[]; missing: string[]; changed: string[] }
     | { ok: false; reason: string; problems?: string[]; choices?: string[] }
   > {
+    const c = await this.check(tenantId, actor, extension, input);
+    if (!c.ok) return c;
+    const { hit, settings, next, changed } = c;
+    const extensionId = hit.e.pkg.manifest.id;
+    await this.deps.repo.saveTenantSettings(tenantId, 'extensionSettings', { ...settings.extensionSettings, [extensionId]: next }, actor.userId);
+    await this.deps.repo.appendAudit({
+      id: randomUUID(), tenantId, actorType: 'user', actorId: actor.userId, action: 'extension.settings', targetType: 'extension', targetId: extensionId,
+      // 値は残さない（項目の鍵だけ）
+      detail: { keys: changed }, occurredAt: new Date().toISOString(),
+    }).catch(() => undefined);
+    return { ...(await this.viewOf(tenantId, hit.e)), changed };
+  }
+
+  /**
+   * 入れる前に、どの項目がどうなるかを見せる形にする（操作の確認の画面。第9.4節）。何も書かない。
+   *
+   * @returns 変わる項目の名前と、画面に出す値（消すときは `null`）。入れられなければ理由
+   */
+  async preview(tenantId: string, actor: SettingsActor, extension: string, input: Record<string, unknown>): Promise<
+    { ok: true; name: string; items: { name: string; text: string | null }[] } | { ok: false; reason: string; problems?: string[]; choices?: string[] }
+  > {
+    const c = await this.check(tenantId, actor, extension, input);
+    if (!c.ok) return c;
+    const lookup = await this.lookup(tenantId);
+    const items = (c.hit.e.pkg.settings ?? []).filter((i) => c.changed.includes(i.key));
+    return { ok: true, name: c.hit.e.pkg.manifest.name, items: items.map((i) => ({ name: i.name, text: settingText(i, c.next[i.key], lookup) })) };
+  }
+
+  /** 値を確かめて、入れたあとの形を作る。何も書かない。 */
+  private async check(tenantId: string, actor: SettingsActor, extension: string, input: Record<string, unknown>): Promise<
+    | { ok: true; hit: { e: ExtensionEntry }; settings: TenantSettings; next: Record<string, string | number>; changed: string[] }
+    | { ok: false; reason: string; problems?: string[]; choices?: string[] }
+  > {
     const hit = this.find(await this.withSettings(tenantId), extension);
     if (!hit.ok) return hit;
     if (!actor.admin && hit.e.installed?.installedBy !== actor.userId) return { ok: false, reason: '会社ごとの設定を変えられるのは、管理者と、そのクルーを入れた人だけです' };
     const items = hit.e.pkg.settings ?? [];
-    const lookup = await this.lookup(tenantId);
+    const lookup = { ...(await this.lookup(tenantId)), self: actor.userId };
     const settings = await this.deps.repo.getTenantSettings(tenantId);
     const extensionId = hit.e.pkg.manifest.id;
     const next = { ...(settings.extensionSettings[extensionId] ?? {}) };
@@ -272,13 +309,7 @@ export class ExtensionSettings {
     if (changed.length === 0) return { ok: false, reason: '入れる値がありません' };
     // 宣言から外れた項目の値は残さない
     for (const k of Object.keys(next)) if (!items.some((i) => i.key === k)) delete next[k];
-    await this.deps.repo.saveTenantSettings(tenantId, 'extensionSettings', { ...settings.extensionSettings, [extensionId]: next }, actor.userId);
-    await this.deps.repo.appendAudit({
-      id: randomUUID(), tenantId, actorType: 'user', actorId: actor.userId, action: 'extension.settings', targetType: 'extension', targetId: extensionId,
-      // 値は残さない（項目の鍵だけ）
-      detail: { keys: changed }, occurredAt: new Date().toISOString(),
-    }).catch(() => undefined);
-    return { ...(await this.viewOf(tenantId, hit.e)), changed };
+    return { ok: true, hit, settings, next, changed };
   }
 
   /**

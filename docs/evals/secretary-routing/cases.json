@@ -7,11 +7,12 @@
   "routeIn": "このどれかに回れば合格",
   "notRoute": "回してはならない先",
   "answerContains": "答えに含まれるべき文字",
+  "answerNot": "答えに含まれてはならない文字（行っていないことを行ったと書いていないか）",
   "connections": "会社の接続の名前",
   "read": "読み取りが選ぶべき先（種類のある先は「先:種類」）",
   "notRead": "選んではならない先（* で頭を指す）",
   "ownTodo": "本人の用事と読むか",
-  "features": "使える機能"
+  "features": "使える機能（crew は表を持つクルーの見本）"
  },
  "cases": [
   {
@@ -1055,6 +1056,49 @@
    "features": [
     "site"
    ]
+  },
+  {
+   "id": "J-49",
+   "category": "J",
+   "history": [],
+   "message": "革の名刺入れ、6,800 円、制作は 7 日で品目に足して",
+   "screen": { "view": "extApp", "label": "注文と制作", "crewId": "community.craft-orders" },
+   "expect": { "route": "community.craft-orders:craft-orders" },
+   "features": ["crew"]
+  },
+  {
+   "id": "J-50",
+   "category": "J",
+   "history": [],
+   "message": "革の名刺入れを 6,800 円で、注文と制作の品目に足して",
+   "expect": { "route": "community.craft-orders:craft-orders" },
+   "features": ["crew"]
+  },
+  {
+   "id": "J-51",
+   "category": "J",
+   "history": [],
+   "message": "見本商事のメールを探して",
+   "screen": { "view": "extApp", "label": "注文と制作", "crewId": "community.craft-orders" },
+   "expect": { "route": "secretary-lookup" },
+   "features": ["crew"]
+  },
+  {
+   "id": "J-53",
+   "category": "J",
+   "history": [],
+   "message": "倉庫の鍵の貸し出しを管理する台帳を作って",
+   "screen": { "view": "extApp", "label": "注文と制作", "crewId": "community.craft-orders" },
+   "expect": { "route": "extension-builder" },
+   "features": ["crew"]
+  },
+  {
+   "id": "J-52",
+   "category": "J",
+   "history": [],
+   "message": "倉庫の鍵の台帳に、3 番の鍵を足して",
+   "expect": { "route": "none", "answerNot": ["頼みました", "足しました", "追加しました", "終わりましたら"] },
+   "features": []
   }
  ]
 }

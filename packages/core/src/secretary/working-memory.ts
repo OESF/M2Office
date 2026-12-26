@@ -52,6 +52,8 @@ export interface ScreenContext {
   label?: string;
   /** 開いている 1 件か、絞って見ているもの（メールのカテゴリーは `mail-category`）。種類・ID・題名だけ（中身は送らない）。 */
   item?: { kind: string; id: string; title?: string };
+  /** 開いているのがクルーの画面なら、そのクルー（拡張機能）の ID。業務を選ぶ手がかりにする。 */
+  crewId?: string;
 }
 
 /** 1 日の記録（1 週間の記憶の 1 日分）。 */

@@ -125,7 +125,11 @@ export type BuildResult =
     /** 当て直しで M2Office ではできないとしたこと（第50.19.10節 M4-2）。 */
     cannot?: string[];
   }
-  | { ok: false; reason: string; problems?: string[] };
+  | {
+    ok: false; reason: string; problems?: string[];
+    /** 足すだけの直しに収まらず、前からあるものを直さなかった（何も変えていない）。第50.19.6節 */
+    apart?: true;
+  };
 
 type Deps = {
   hub: Pick<ExtensionHub, 'validateImport' | 'forTenant'> & { templatePackages?(): ExtensionPackage[]; iconNameOf?(pkg: ExtensionPackage): string | null };
@@ -149,6 +153,8 @@ type Deps = {
 export interface BuildOptions {
   /** 似たものを探さずに新しく作る（「新しく作って」と頼まれたとき）。 */
   fresh?: boolean;
+  /** 会社の前からあるクルーを使わずに作る（ひな形は見る）。前からあるものを足すだけでは直せなかったとき。 */
+  apart?: boolean;
   /** 秘書が繰り返しに気づいて先回りで作る（Q-408）。本人だけが使える形で入れ、社外へ送る道具は使わない。 */
   proactive?: boolean;
 }
@@ -286,7 +292,8 @@ function draftPrompt(
   return [
     'あなたは M2Office のクルーを作る係です。会社の人の頼みから、表で記録を管理する仕組み（台帳・受付簿・チェックリスト・記録）を設計し、決まった形の JSON だけを返します。表のほかに、予定・メール・ToDo・文書などの M2Office の道具も使えます。',
     hasCandidates
-      ? '先に、頼んだ人が使えるクルー（あとに示す）を見ます。頼みにそのまま使えるものがあれば、新しく作らず {"reuse": {"id": "その ID", "revise": false, "why": "短い理由"}} だけを返します。表や項目・決まりを足せば使えるなら "revise": true にします。'
+      ? '先に、頼んだ人が使えるクルー（あとに示す）を見ます。頼みにそのまま使えるものがあれば、新しく作らず {"reuse": {"id": "その ID", "revise": false, "why": "短い理由"}} だけを返します。前の表・項目・名前・選択肢をすべて残したまま、足すだけで使えるなら "revise": true にします。'
+        + '前からあるものは、いま会社で使っています。別のものの記録に作り替えません（機材の貸し出しがあるときに、鍵の貸し出しを頼まれたら、新しく作る）。'
         + '記録するものが違えば、名前が似ていても使いません。合うものが無ければ、下の形の下書きを返します。'
       : '',
     // 会社の拡張機能を先に、次に公式のひな形を見る（第50.19.10節、Q-416）
@@ -831,6 +838,21 @@ function fileOrder(path: string): number {
   return i < 0 ? order.length : i;
 }
 
+/** 足すだけでは直せなかったので、前からあるものを変えなかった。 */
+const APART: BuildResult = { ok: false, reason: '前からあるクルーを変えずに、新しく作る必要があります', apart: true };
+
+/** 新しい版で、前の版の表・項目・選択肢が消えるか、名前か種類が変わるか（足すだけなら偽）。 */
+function losesAny(prev: TableDeclaration[], next: TableDeclaration[]): boolean {
+  return prev.some((old) => {
+    const t = next.find((x) => x.key === old.key);
+    if (!t || t.name !== old.name || t.scope !== old.scope) return true;
+    return old.fields.some((o) => {
+      const f = t.fields.find((x) => x.key === o.key);
+      return !f || f.name !== o.name || f.type !== o.type || (o.choices ?? []).some((c) => !(f.choices ?? []).includes(c));
+    });
+  });
+}
+
 export class ExtensionBuilder {
   constructor(private readonly deps: Deps) {}
 
@@ -848,13 +870,17 @@ export class ExtensionBuilder {
     const view = await this.deps.hub.forTenant(tenantId);
     // 先回りで作るものは本人だけが使う（管理者が頼んだときも。Q-408）
     const actor: Actor = opts.proactive ? { userId: who.userId, admin: false } : who;
-    const candidates = opts.fresh ? [] : await this.usable(tenantId, who.userId, view.entries);
+    const candidates = opts.fresh || opts.apart ? [] : await this.usable(tenantId, who.userId, view.entries);
     // 会社の拡張機能の次に、公式のひな形を見る（第50.19.10節、Q-416）。推論の回数は増やさない（同じ推論の中で決める）
     const templates = opts.fresh ? [] : templateSummaries(this.templates());
     const drafted = await this.draft(tenantId, llm, industry, null, request, (d) => uniqueId(privates, d.name), '1.0.0', view.registry,
       { candidates, templates, noSending: opts.proactive === true });
     if (!drafted.ok) return drafted;
-    if ('reuse' in drafted) return this.reuse(tenantId, actor, drafted.reuse, request, llm, view.entries);
+    if ('reuse' in drafted) {
+      const r = await this.reuse(tenantId, actor, drafted.reuse, request, llm, view.entries);
+      // 使っているものから何かが失われる直しになったら、前のものには触らず、新しく作る
+      return !r.ok && r.apart ? this.build(tenantId, who, request, llm, { ...opts, apart: true }) : r;
+    }
     if ('template' in drafted) return this.fromTemplate(tenantId, actor, drafted.template, request, llm, view.registry, opts);
     const { draft, files, pkg, extensionId } = drafted;
     const note = `${opts.proactive ? '用意した' : '作った'}: ${request.slice(0, 200)}`;
@@ -1389,7 +1415,9 @@ export class ExtensionBuilder {
   /**
    * 新しく作らず、前からあるものを使う・直す（第50.19.6節）。片付けていれば戻す。
    *
-   * @remarks 直せない人（会社の全員に出したもの・一般の利用者）なら直さずに使い、直すのは管理者だと伝える
+   * @remarks
+   * 直せない人（会社の全員に出したもの・一般の利用者）なら直さずに使い、直すのは管理者だと伝える。
+   * 直すのは、足すだけで済むとき。表・項目・選択肢・名前が失われる直しは行わず、`apart` を返す（頼みは「作って」で、使っているものを変えてよいとは言っていない）
    */
   private async reuse(
     tenantId: string, who: Actor, pick: { id: string; revise: boolean; why: string }, request: string, llm: LlmProvider, entries: ExtensionEntry[],
@@ -1402,7 +1430,7 @@ export class ExtensionBuilder {
       ...(restored ? ['メニューから外していたので、戻しました'] : [])];
     const canRevise = pick.revise && !('reason' in await this.current(tenantId, who, pick.id));
     if (canRevise) {
-      const r = await this.revise(tenantId, who, pick.id, request, llm);
+      const r = await this.revise(tenantId, who, pick.id, request, llm, { addOnly: true });
       if (!r.ok) return r;
       return { ...r, changes: [...head, ...r.changes], reused: 'revise' };
     }
@@ -1418,8 +1446,10 @@ export class ExtensionBuilder {
    * @remarks
    * 一般の利用者は、自分が作って自分だけが使っている拡張機能だけを直せる。会社の全員に出したものは管理者が直す。
    * 人が書いたスキルには表・画面・決まりを足し、公式のスキルには自社専用の写しを作って足す（第50.19.5節、Q-406）
+   *
+   * @param opts.addOnly 足すだけの直しに限る。何かが失われる直しになったら、何も変えずに `apart` を返す
    */
-  async revise(tenantId: string, who: Actor, extensionId: string, request: string, llm: LlmProvider): Promise<BuildResult> {
+  async revise(tenantId: string, who: Actor, extensionId: string, request: string, llm: LlmProvider, opts: { addOnly?: boolean } = {}): Promise<BuildResult> {
     const view = await this.deps.hub.forTenant(tenantId);
     const entry = view.entries.find((e) => e.pkg.manifest.id === extensionId);
     if (entry?.origin === 'official') return this.copyOfficial(tenantId, who, entry, view.entries, request, llm, view.registry);
@@ -1434,9 +1464,9 @@ export class ExtensionBuilder {
         const rebased = await this.rebase(tenantId, cur, upstream);
         if ('reason' in rebased) return { ok: false, reason: rebased.reason, problems: rebased.problems };
         return this.augment(tenantId, who, { ...rebased, scope: cur.scope }, request, llm, view.registry, note,
-          [`公式の版 ${upstream.pkg.manifest.version} の中身に写し直しました（表・画面・決まりはそのまま）`], { auto: false });
+          [`公式の版 ${upstream.pkg.manifest.version} の中身に写し直しました（表・画面・決まりはそのまま）`], { auto: false, ...opts });
       }
-      return this.augment(tenantId, who, cur, request, llm, view.registry, note, [], { auto: false });
+      return this.augment(tenantId, who, cur, request, llm, view.registry, note, [], { auto: false, ...opts });
     }
     const prevDraft = draftFromPackage(cur.pkg, cur.files);
     const version = bump(cur.pkg.manifest.version);
@@ -1454,6 +1484,7 @@ export class ExtensionBuilder {
     });
     if (!drafted.ok) return drafted;
     if ('reuse' in drafted || 'template' in drafted) return { ok: false, reason: '直す下書きを作れませんでした' };
+    if (opts.addOnly && (drafted.pkg.manifest.name !== cur.pkg.manifest.name || losesAny(cur.pkg.tables ?? [], drafted.pkg.tables ?? []))) return APART;
     const moved = await this.migrate(tenantId, who, extensionId, cur.pkg.tables ?? [], drafted.pkg.tables ?? [], llm);
     if (!moved.ok) return moved;
     const pending = await this.install(tenantId, who, drafted.pkg, drafted.files, note, view.registry, { auto: true });
@@ -1804,7 +1835,7 @@ export class ExtensionBuilder {
    */
   private async augment(
     tenantId: string, who: Actor, cur: { pkg: ExtensionPackage; files: ExtensionFiles; scope: 'me' | 'all' }, request: string, llm: LlmProvider,
-    registry: ToolRegistry, note: string, before: string[], opts: { auto: boolean; basis?: InstalledExtension | null },
+    registry: ToolRegistry, note: string, before: string[], opts: { auto: boolean; basis?: InstalledExtension | null; addOnly?: boolean },
   ): Promise<BuildResult> {
     const extensionId = cur.pkg.manifest.id;
     const skillText = dec(cur.files.get(ROLE_FILE));
@@ -1840,6 +1871,7 @@ export class ExtensionBuilder {
       messages.push({ role: 'user', content: `確かめで次の問題がありました。直した JSON 全体を返してください:\n- ${problems.join('\n- ')}` });
     }
     if (!done) return { ok: false, reason: '表を足した形が確かめを通りませんでした。頼み方を変えてもう一度お試しください', problems };
+    if (opts.addOnly && losesAny(prevTables, done.pkg.tables ?? [])) return APART;
     const moved = await this.migrate(tenantId, who, extensionId, prevTables, done.pkg.tables ?? [], llm);
     if (!moved.ok) return moved;
     const pending = await this.install(tenantId, who, done.pkg, done.files, note, registry, opts);

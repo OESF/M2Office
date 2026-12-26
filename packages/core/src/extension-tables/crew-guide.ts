@@ -45,13 +45,18 @@ const CHECK_SCHEMA = {
  * AI が書いた文から、リンク・画像・HTML を取り除く。
  *
  * @remarks クルーの中身は会社の外の人が書いたデータで、使い方に紛れて外のページへ誘う文が入りうる（不変則 I-6）。
- * 使い方に外の住所は要らないので、選んで残さずにすべて外す
+ * 使い方に外の住所は要らないので、選んで残さずにすべて外す。入れ子にして残った形も、リンクやタグとして読めないようにする
  */
 export function plainGuide(text: string): string {
-  return text
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/<\/?[a-zA-Z][^>]*>/g, '')
+  // かっこの中に同じかっこを含めない（含めると、かっこの続く長い文で遅くなる）
+  const linked = text
+    .replace(/!\[[^[\]]*\]\([^()]*\)/g, '')
+    .replace(/\[([^[\]]*)\]\([^()]*\)/g, '$1')
+    .replaceAll('](', '] (');
+  // 「<」はすべて外し、タグの形なら「>」までを外す
+  const [head = '', ...rest] = linked.split('<');
+  const plain = head + rest.map((p) => (/^\/?[a-zA-Z]/.test(p) && p.includes('>') ? p.slice(p.indexOf('>') + 1) : p)).join('');
+  return plain
     .replace(/https?:\/\/[\x21-\x7e]+/gi, '')
     .replace(/^#\s+.*\n+/, '')
     .replace(/\n{3,}/g, '\n\n')
