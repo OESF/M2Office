@@ -9,7 +9,7 @@
  */
 
 import { KOMUTEN, ME, deals, event, followup, followups, rows, stages } from './crm-sample.mjs';
-import { GUTTER, json, marks, takeHelpShots } from './help.mjs';
+import { GUTTER, hide, json, marks, takeHelpShots, type } from './help.mjs';
 import { js, mount } from './shots.mjs';
 
 // ---- 名刺管理 ---------------------------------------------------------------------------------------
@@ -122,10 +122,6 @@ const WIDE = { width: 940 };
 const cardScreen = (contactId) => mount('名刺管理', '/src/Cards.tsx', 'Cards', '', { contactId, admin: true, mailer: { email: 'tanaka@mihon.example', google: true } }, ['onOpen', 'onApprovals', 'onInquiry']);
 const crmScreen = (tab, accountId = null) => mount('顧客管理', '/src/Crm.tsx', 'Crm', tab, { accountId }, ['onGo', 'onOpenRun']);
 const inquiryScreen = (inquiryId) => mount('問い合わせの記録', '/src/Inquiries.tsx', 'Inquiries', '', { inquiryId, userId: 'u1' }, ['onOpen', 'onContact', 'onColumn']);
-/** React の管理する入力欄に、文字を入れる。 */
-const type = (sel, text) => `{ const el = document.querySelector(${js(sel)}); Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, ${js(text)}); el.dispatchEvent(new Event('input', { bubbles: true })); }`;
-/** 図に要らない部分を隠す。 */
-const hide = (...sels) => `for (const el of document.querySelectorAll(${js(sels.join(', '))})) el.style.display = 'none';`;
 /** 見出しから次の見出しまでを隠す。 */
 const hideParts = (...titles) => `for (const h3 of document.querySelectorAll('.inquiries > h3')) if (${js(titles)}.includes(h3.textContent)) { let el = h3; do { el.style.display = 'none'; el = el.nextElementSibling; } while (el && el.tagName !== 'H3' && !el.classList.contains('inquiries-replies')); }`;
 const BULK = [

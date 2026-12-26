@@ -1588,6 +1588,7 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 
 /* 在庫の画面（仕様書 第29章）。使える数を先に出し、記録の欄は狭い幅でも折り返す */
 .inventory button.link { background: none; border: none; padding: 0; cursor: pointer; color: inherit; text-align: left; }
+.inventory button.link.danger, .hr button.link.danger { color: var(--danger); }
 .inventory-table tr.clickable { cursor: pointer; }
 .inventory-table tr.clickable:hover td { background: var(--accent-soft); }
 .inventory-table .marks { white-space: nowrap; text-align: right; }
@@ -2425,7 +2426,7 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .contracts-note.is-error { color: var(--danger); }
 .contracts-filter { flex-wrap: wrap; }
 .contracts-filter select { max-width: 200px; }
-.contracts-search { margin-left: auto; max-width: 240px; }
+.contracts-search { margin-left: auto; max-width: 290px; }
 .contracts-table-wrap { overflow-x: auto; }
 .contracts-table .nowrap, .contracts-table .badge { white-space: nowrap; }
 /* 販売の書類と受注（仕様書 第42.5.4節） */
@@ -2441,6 +2442,10 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .sales-side p { margin: 0; }
 .sales-ask { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 8px; }
 .sales-ask .btn { align-self: flex-start; }
+.sales-ask label { display: flex; flex-direction: column; gap: 4px; }
+.sales-ask input, .sales-ask textarea { width: 100%; box-sizing: border-box; }
+/* 合計や宛先は、欄の説明の色（薄い字）にしない */
+.contracts .card p:not([class]) { color: var(--ink); }
 .sales-links p { margin: 2px 0; }
 .sales-manual .sales-line { align-items: flex-end; }
 .sales-manual .unit-input { max-width: 70px; }
@@ -2482,6 +2487,8 @@ fieldset.law-eyes legend { padding: 0 0 4px; }
 .contracts-detail label.check, .contracts-manual label.check { flex-direction: row; align-items: center; }
 .contracts-detail .row, .contracts-manual .row { align-items: flex-end; flex-wrap: wrap; }
 .contracts-detail .row > label, .contracts-manual .row > label { min-width: 0; }
+/* 選ぶ欄と日付の欄の高さを打つ欄にそろえ、見出しの位置がずれないようにする */
+.contracts-detail .row > label > :is(select, input:not([type="checkbox"])), .contracts-manual .row > label > :is(select, input:not([type="checkbox"])) { height: calc(38px * var(--font-scale)); box-sizing: border-box; }
 .contracts-detail textarea { width: 100%; }
 .contracts-rule { margin: 8px 0; padding: 6px 12px; border-left: 3px solid var(--line); color: var(--muted); font-size: calc(13px * var(--font-scale)); }
 
@@ -2559,7 +2566,7 @@ fieldset.law-eyes legend { padding: 0 0 4px; }
 .mbr-note { margin: 0; font-size: calc(13px * var(--font-scale)); }
 .mbr-note.is-ok { color: var(--ok); }
 .mbr-note.is-error { color: var(--danger); }
-.mbr-search { margin-left: auto; max-width: 240px; }
+.mbr-search { margin-left: auto; max-width: 290px; }
 .mbr-table-wrap { overflow-x: auto; }
 .mbr-form, .mbr-rewards { margin-bottom: 0; }
 .mbr-num { width: 90px; }
@@ -2591,7 +2598,9 @@ fieldset.law-eyes legend { padding: 0 0 4px; }
 .m-mbr-points { font-size: 40px; font-weight: 700; margin: 0; text-align: center; }
 .m-mbr-points small { font-size: 16px; }
 .m-mbr-buy { display: flex; gap: 8px; }
-.m-mbr-buy input { flex: 1; font-size: 18px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--ink); }
+.m-mbr-buy .btn { white-space: nowrap; }
+.m-mbr .m-hits { margin: 0 0 10px; }
+.m-mbr-buy input { flex: 1; min-width: 0; font-size: 18px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--ink); }
 .m-mbr-rewards { display: flex; flex-direction: column; gap: 6px; }
 .m-mbr-qr { width: 240px; height: 240px; align-self: center; background: #fff; border-radius: 8px; padding: 8px; }
 .m-mbr .m-search { display: block; width: 100%; box-sizing: border-box; margin-bottom: 10px; }

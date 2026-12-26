@@ -37,6 +37,27 @@ export const marks = (list) => `for (const [n, sel, text, side] of ${js(list)}) 
   document.body.append(b); }`;
 /** 番号を置く余白を左に取る。 */
 export const GUTTER = "document.querySelector('[data-shot]').style.paddingLeft = '44px'; document.activeElement?.blur();";
+/** React の管理する入力欄に、文字を入れる。 */
+export const type = (sel, text) => `{ const el = document.querySelector(${js(sel)}); Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, ${js(text)}); el.dispatchEvent(new Event('input', { bubbles: true })); }`;
+/** 図に要らない部分を隠す。 */
+export const hide = (...sels) => `for (const el of document.querySelectorAll(${js(sels.join(', '))})) el.style.display = 'none';`;
+/**
+ * スマホのページを 2 つ、横に並べて出す操作を作る。1 つ目は `.phone:nth-child(1)`、2 つ目は `.phone:nth-child(2)` で指す。
+ *
+ * カメラの映像の代わりに `camera`（SVG の文字）を写す。カメラは求めない。
+ */
+export const phones = (file, name, props, camera) => `
+const image = new Image(); image.src = 'data:image/svg+xml,' + encodeURIComponent(${js(camera)}); await image.decode();
+const canvas = Object.assign(document.createElement('canvas'), { width: 640, height: 480 }); const draw = () => canvas.getContext('2d').drawImage(image, 0, 0, 640, 480);
+draw(); setInterval(draw, 100); navigator.mediaDevices.getUserMedia = async () => canvas.captureStream(15);
+const main = await (await fetch('/src/main.tsx')).text();
+const ReactDOM = (await import(main.match(/"([^"]*deps\\/react-dom_client[^"]*)"/)[1])).default;
+const React = (await import(main.match(/"([^"]*deps\\/react\\.js[^"]*)"/)[1])).default;
+const { ${name}: View } = await import(${js(file)});
+document.getElementById('root').remove();
+const box = document.createElement('div'); box.dataset.shot = '1'; box.style.cssText = 'display:flex;gap:56px;align-items:flex-start;padding:16px 16px 16px 44px'; document.body.append(box);
+for (let i = 0; i < 2; i++) { const p = document.createElement('div'); p.className = 'phone'; p.style.cssText = 'flex:1;min-width:0;border:1px solid var(--line);border-radius:18px;overflow:hidden;background:var(--bg)'; box.append(p); ReactDOM.createRoot(p).render(React.createElement(View, ${js(props)})); }
+await new Promise((r) => setTimeout(r, 1200)); for (const el of document.querySelectorAll('.m-inv')) el.style.minHeight = '0';`;
 
 /**
  * 終わった業務の答えの画面に渡すもの（`RunView` の `detail`）を作る。

@@ -100,7 +100,7 @@ export function MobileMembers({ me }: { me: Me }) {
             <div className="m-mbr-rewards">
               {card.rewards.map((r) => (
                 <button key={r.id} className="m-hit" disabled={busy || !r.enough} onClick={() => void act(() => api.members.useReward(card.member.id, r.id), r.name)}>
-                  {r.name}（{r.points} ポイント）{r.enough ? '' : ' ・足りません'}
+                  {r.name}（{r.points} ポイント{r.enough ? '' : '・足りません'}）
                 </button>
               ))}
             </div>

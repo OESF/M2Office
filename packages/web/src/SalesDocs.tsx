@@ -163,7 +163,7 @@ function OrderList({ onOpen, changeKey }: { onOpen: (id: string) => void; change
                   <td><span className={ORDER_BADGE[o.status]}>{SALES_ORDER_STATUS_LABELS[o.status]}</span></td>
                   {/* 受注から先の進み具合（無い段は「—」。第42.14.5節） */}
                   <td className="nowrap small">{o.quoteNumber ?? '—'}</td>
-                  <td className="small">{o.progress?.acknowledged ? '出した' : '—'}</td>
+                  <td className="nowrap small">{o.progress?.acknowledged ? '出した' : '—'}</td>
                   <td className="num small">{o.progress ? `${o.progress.deliveredRate}%` : '—'}</td>
                   <td className="nowrap small">{billLabel(o)}</td>
                 </tr>
@@ -568,7 +568,7 @@ function DocView({ id, onBack, onOpen, onOpenRun, changeKey }: {
         <BackButton label="書類の一覧" onClick={onBack} />
         <NoteText note={note} />
       </div>
-      <h2>{SALES_DOC_KIND_LABELS[d.kind]} {docNumber(d)} <DocStatus d={d} /></h2>
+      <h2>{SALES_DOC_KIND_LABELS[d.kind]}{d.number && ` ${docNumber(d)}`} <DocStatus d={d} /></h2>
       {d.notices.length > 0 && <ul className="sales-flags">{d.notices.map((n, i) => <li key={i}><span className="badge warn">知らせ</span> {n}</li>)}</ul>}
       {d.cancelReason && <p className="small muted">取り消しの理由: {d.cancelReason}</p>}
       {!latest && <p className="small"><span className="badge">古い版</span> {r.versions[0] && <button className="link" onClick={() => onOpen(r.versions[0]!.id)}>新しい版を開く</button>}</p>}
