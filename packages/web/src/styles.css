@@ -364,6 +364,8 @@ body.resizing { cursor: col-resize; user-select: none; }
 .notice-delete { flex: none; margin-right: calc(8px * var(--space-scale)); }
 .notice-line .fold-head .chip { flex: none; white-space: nowrap; }
 .card h3 { margin: 0 0 calc(8px * var(--space-scale)); font-size: calc(14px * var(--font-scale)); }
+/* 小見出しは、囲みの見出し（14px）より大きくしない。部品ごとの決まりがあれば、そちらが勝つ */
+:where(.card) h4 { font-size: calc(13px * var(--font-scale)); }
 .card p { margin: 0 0 calc(10px * var(--space-scale)); color: var(--muted); }
 
 .field { margin-bottom: calc(12px * var(--space-scale)); }
@@ -373,6 +375,9 @@ body.resizing { cursor: col-resize; user-select: none; }
   border-radius: 4px; font: inherit; background: var(--input-bg);
 }
 .field textarea { min-height: 110px; resize: vertical; }
+/* 欄の名前の中に入力欄を入れる書き方でも、名前の字の大きさと色をそろえる */
+label.field { display: block; font-size: calc(12px * var(--font-scale)); color: var(--muted); }
+label.field > input, label.field > select, label.field > textarea { font-size: calc(14px * var(--font-scale)); color: var(--ink); margin-top: calc(4px * var(--space-scale)); }
 /* 却下の理由（仕様書 第6.2.4.1節）。1〜2 行で足りるので、低く出す */
 .reject-reason textarea { min-height: 0; margin-top: calc(4px * var(--space-scale)); color: var(--ink); font-size: calc(14px * var(--font-scale)); }
 
@@ -401,6 +406,11 @@ body.resizing { cursor: col-resize; user-select: none; }
 .steps li { display: flex; gap: calc(10px * var(--space-scale)); padding: calc(8px * var(--space-scale)) 0; border-bottom: 1px dashed var(--line); }
 .steps .seq { color: var(--muted); width: 22px; }
 .steps .name { flex: 1; }
+.steps .status { align-self: flex-start; }
+/* 管理者の実行の一覧: 段が使った道具の記録は、段の名前の下の行に出す */
+.steps li:has(> .run-calls) { flex-wrap: wrap; }
+.steps .run-calls { flex: 1 0 100%; margin: 0; padding-left: 50px; }
+.steps .run-calls li { display: list-item; padding: 0; border: none; }
 .status { font-size: calc(12px * var(--font-scale)); padding: 1px calc(8px * var(--space-scale)); border-radius: 999px; background: var(--neutral-soft); color: var(--muted); }
 .status.succeeded { background: var(--ok-soft); color: var(--ok); }
 .status.awaiting { background: var(--warn-soft); color: var(--warn); }
@@ -632,6 +642,7 @@ pre.body { white-space: pre-wrap; background: var(--subtle-bg); border: 1px soli
 .btn.wide .sub { display: block; font-size: calc(11px * var(--font-scale)); color: var(--muted); }
 .btn.small { padding: calc(3px * var(--space-scale)) calc(10px * var(--space-scale)); font-size: calc(12px * var(--font-scale)); }
 .small { font-size: calc(12px * var(--font-scale)); }
+.nowrap { white-space: nowrap; }
 .link { color: var(--accent); font-size: calc(13px * var(--font-scale)); text-decoration: none; }
 .link:hover { text-decoration: underline; }
 /* 文の中のリンク（仕様書 第6.2.2.1節）。画面の部品としてのリンクと違い、まわりの文と同じ大きさにする */
@@ -680,6 +691,8 @@ pre.body { white-space: pre-wrap; background: var(--subtle-bg); border: 1px soli
 .status-tile.alert { border-color: var(--danger-line); background: var(--danger-soft); }
 .status-tile-head { display: flex; justify-content: space-between; align-items: center; gap: calc(8px * var(--space-scale)); font-size: calc(13px * var(--font-scale)); }
 .status-tile .small { overflow-wrap: anywhere; }
+.row + .stats { margin-top: calc(12px * var(--space-scale)); }
+.card .support-ask { color: var(--ink); font-size: calc(14px * var(--font-scale)); }
 .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: calc(12px * var(--space-scale)) calc(16px * var(--space-scale)); min-width: 160px; }
 .stat span { display: block; font-size: calc(12px * var(--font-scale)); color: var(--muted); }
 .stat strong { font-size: calc(22px * var(--font-scale)); }
@@ -691,7 +704,8 @@ pre.body { white-space: pre-wrap; background: var(--subtle-bg); border: 1px soli
 
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 calc(16px * var(--space-scale)); }
 .field select { width: 100%; padding: calc(8px * var(--space-scale)) calc(10px * var(--space-scale)); border: 1px solid var(--line); border-radius: 4px; font: inherit; background: var(--input-bg); }
-.field .small:not(.row) { display: block; margin-top: calc(4px * var(--space-scale)); }
+.field .small:not(.row):not(.copy-row) { display: block; margin-top: calc(4px * var(--space-scale)); }
+.field .row > .small, .field .copy-row > .small { margin-top: 0; }
 .row input { flex: 1; padding: calc(6px * var(--space-scale)) calc(8px * var(--space-scale)); border: 1px solid var(--line); border-radius: 4px; font: inherit; }
 /* 印（四角・丸）は横に引き伸ばさない。伸ばすと、印と文字が離れる */
 .row input:where([type="checkbox"], [type="radio"]) { flex: none; padding: 0; }
@@ -778,6 +792,7 @@ pre.body { white-space: pre-wrap; background: var(--subtle-bg); border: 1px soli
 @media (min-width: 1600px) { .board { --board-scale: 1.15; } }
 @media (min-width: 2000px) { .board { --board-scale: 1.35; } }
 @media (min-width: 2560px) { .board { --board-scale: 1.6; } }
+.board-head .spacer { flex: 1; }
 .board-head {
   display: flex; align-items: baseline; gap: 14px;
   padding: calc(14px * var(--board-scale)) calc(24px * var(--board-scale)) 0;
@@ -881,6 +896,7 @@ p.waiting { margin: calc(6px * var(--space-scale)) 0 0; font-size: calc(12px * v
 .agent-body { display: flex; flex-direction: column; gap: calc(4px * var(--space-scale)); min-width: 0; }
 .agent-name { font-weight: 600; font-size: calc(13px * var(--font-scale)); }
 .agent-now { display: flex; flex-wrap: wrap; gap: calc(4px * var(--space-scale)); min-height: 20px; align-items: center; }
+.agent-now > .muted { font-size: calc(13px * var(--font-scale)); }
 .agent-now .chip { font-size: calc(11px * var(--font-scale)); padding: 1px calc(8px * var(--space-scale)); }
 /* まとまりの中の業務（第6.7.4.2.1節）。動いているものだけを囲みの中に出し、すべては開いたときに出す */
 .agent-state:has(.agent-members) { align-items: flex-start; }
@@ -1077,6 +1093,9 @@ tr.muted td { color: var(--muted); }
 .ext-page.dragging { outline: 2px dashed var(--accent); outline-offset: 6px; border-radius: 8px; }
 .ext-head { display: flex; align-items: center; justify-content: space-between; gap: calc(12px * var(--space-scale)); flex-wrap: wrap; }
 .ext-head h1 { margin-bottom: 0; }
+div.ext-head { margin-bottom: calc(12px * var(--space-scale)); }
+.ext-page h2 { font-size: calc(15px * var(--font-scale)); margin: calc(14px * var(--space-scale)) 0 calc(8px * var(--space-scale)); }
+.consent h2 { font-size: calc(15px * var(--font-scale)); margin-top: calc(4px * var(--space-scale)); }
 /* 管理者ページの拡張機能: AI に作ってもらう入口（仕様書 第50.19.5節） */
 .ext-build { display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; margin-bottom: calc(16px * var(--space-scale)); }
 .ext-build textarea { flex: 1 1 320px; min-width: 0; }
@@ -1090,7 +1109,7 @@ tr.muted td { color: var(--muted); }
 /* 導入済みの拡張機能はアコーディオン。閉じているときはどれも同じ形（仕様書 第6.6.5節）。
    名前は左、スイッチはどのカードも同じ列、開く印はいちばん右に置く（列の幅を決めてそろえる） */
 .ext-acc-row { display: grid; grid-template-columns: minmax(0, 1fr) calc(92px * var(--font-scale)) calc(96px * var(--font-scale)) 32px; align-items: center; gap: calc(12px * var(--space-scale)); }
-.ext-head {
+button.ext-head {
   display: flex; justify-content: flex-start; align-items: center; min-width: 0; width: 100%;
   background: none; border: 0; padding: 0; color: inherit; font: inherit; text-align: left; cursor: pointer;
 }
@@ -1115,6 +1134,7 @@ tr.muted td { color: var(--muted); }
 .ext-accordion > .ext-inline, .ext-accordion > .crew-editor { border-top: 1px solid var(--line); margin-top: calc(10px * var(--space-scale)); padding-top: calc(10px * var(--space-scale)); }
 /* クルーを画面で直す（仕様書 第54.8.2節）。左にファイル、右に中身。狭い画面では縦に並べる */
 .crew-editor-body { display: grid; grid-template-columns: minmax(10rem, 16rem) 1fr; gap: calc(10px * var(--space-scale)); min-width: 0; }
+.crew-editor-side > .link { justify-self: start; padding-left: 0; }
 .crew-editor-files { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; align-content: start; max-height: 32rem; overflow: auto; font-size: 0.9em; }
 .crew-editor-files .link { text-align: left; word-break: break-all; }
 .crew-editor-files .link.on { font-weight: 700; text-decoration: underline; }
@@ -1728,7 +1748,10 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 /* 管理者ページの拡張機能の、在庫管理の設定（第29.4.1節） */
 .ext-inventory { display: flex; flex-direction: column; gap: calc(6px * var(--space-scale)); margin-top: calc(6px * var(--space-scale)); }
 .ext-inventory .row.wrap { flex-wrap: wrap; gap: calc(4px * var(--space-scale)) calc(14px * var(--space-scale)); }
+.ext-inventory.row { flex-direction: row; gap: calc(4px * var(--space-scale)) calc(14px * var(--space-scale)); }
 .ext-inventory input.num { width: 5em; }
+.ext-inventory input[type="email"] { min-width: 18em; }
+.ext-inventory input[placeholder^="1234567890"] { min-width: 13em; }
 .booking-sources { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
 .booking-sources .booking-created { padding: 8px; border: 1px solid var(--accent); border-radius: 8px; background: var(--accent-soft); }
 .booking-sources code.copyable { display: block; word-break: break-all; user-select: all; margin: 4px 0; }
@@ -2743,7 +2766,11 @@ fieldset.law-eyes legend { padding: 0 0 4px; }
 .key-banner input { flex: 1; font-family: var(--mono, monospace); }
 .app-section-title { margin: calc(4px * var(--space-scale)) 0 0; }
 .app-functions { list-style: none; margin: 0; padding: 0; display: grid; gap: calc(6px * var(--space-scale)); }
-.app-functions .check { white-space: normal; flex-wrap: wrap; gap: calc(6px * var(--space-scale)); }
+.app-functions .check { white-space: normal; gap: calc(6px * var(--space-scale)); }
+/* 道の名前が長いときは、機能の名前の下（行の左端）へ落とさず、名前の右で折り返す */
+.app-functions .check > span { min-width: 0; }
+.app-functions .check > .small { flex: 1 1 0; min-width: 30%; overflow-wrap: anywhere; }
+.app-setting > .publish-body, .app-setting .table-scroll, .app-setting + .table-scroll { margin-top: calc(10px * var(--space-scale)); }
 .app-setting > label.small { display: flex; align-items: center; gap: calc(8px * var(--space-scale)); margin-top: calc(6px * var(--space-scale)); }
 .sales-unmatched-list li { padding: calc(8px * var(--space-scale)) 0; border-bottom: 1px solid var(--line); display: grid; gap: 4px; }
 .sales-unmatched-list li:last-child { border-bottom: 0; }
@@ -2815,7 +2842,11 @@ fieldset.law-eyes legend { padding: 0 0 4px; }
 .effect-gain { width: 78px; text-align: right; color: var(--accent); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .effect-work .link { justify-self: start; }
 .effect-settings details { margin-top: 18px; }
-.effect-within li { display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 6px 0; }
+.effect-settings summary { font-size: calc(13px * var(--font-scale)); cursor: pointer; }
+.effect-times .num-input { margin-inline: 4px; }
+/* 表の行の右に文字だけのボタンが並ぶとき、隣の言葉とつながって読めないように離す */
+td.num > button.link ~ button.link { margin-left: calc(8px * var(--space-scale)); }
+.effect-within li { font-size: calc(13px * var(--font-scale)); display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 6px 0; }
 .effect-save { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 16px; }
 @media (max-width: 820px) {
   .effect-row { grid-template-columns: minmax(0, 1fr); }
@@ -2869,6 +2900,7 @@ fieldset.law-eyes legend { padding: 0 0 4px; }
 .memory-fold td.nowrap, .memory-fold th.nowrap, .memory-fold td.num, .conversation-log td.num { white-space: nowrap; width: 1%; }
 
 /* システムログと証拠保全（仕様書 第16.10.4節・第16.10.5節） */
+.log-digests .badge { margin-right: calc(4px * var(--space-scale)); white-space: nowrap; }
 .log-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: calc(8px * var(--space-scale)); margin-bottom: calc(10px * var(--space-scale)); }
 .log-filter { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted); }
 .log-filter select, .log-filter input { font: inherit; font-size: 14px; color: var(--ink); padding: 4px 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); }
@@ -3243,6 +3275,8 @@ fieldset.law-eyes legend { padding: 0 0 4px; }
 .google-extra-name { font-weight: 600; }
 .google-extra-uses { flex-basis: 100%; }
 .google-extra > .field { margin-top: calc(10px * var(--space-scale)); }
+.google-extra .field .field { margin-top: calc(14px * var(--space-scale)); }
+#google-client .row + .field { margin-top: calc(12px * var(--space-scale)); }
 .google-step { border-top: 1px solid var(--line); padding: calc(12px * var(--space-scale)) 0; }
 .google-step h4 { display: flex; align-items: center; flex-wrap: wrap; gap: calc(8px * var(--space-scale)); margin: 0 0 calc(6px * var(--space-scale)); font-size: calc(14px * var(--font-scale)); }
 .google-step .badge { flex: none; white-space: nowrap; }
@@ -3250,6 +3284,7 @@ fieldset.law-eyes legend { padding: 0 0 4px; }
 .google-step .google-status { margin: calc(8px * var(--space-scale)) 0; }
 .google-step .google-status li { max-width: 640px; }
 .google-status li.google-gap { max-width: none; flex-wrap: wrap; }
+.google-status li.google-gap > span:first-child { font-size: calc(13px * var(--font-scale)); }
 /* 社内ナレッジ Q&A のこれまでの質問と答え（仕様書 第9.5.4節） */
 .qa-list { list-style: none; padding: 0; margin: calc(12px * var(--space-scale)) 0; display: grid; gap: calc(8px * var(--space-scale)); }
 .qa-item { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
@@ -3611,6 +3646,7 @@ fieldset.law-eyes legend { padding: 0 0 4px; }
 
 /* 会社の見た目（第46章） */
 .company-design { display: flex; flex-direction: column; gap: 12px; max-width: 760px; }
+.company-design > p, .company-design > ul { margin: 0; }
 .company-design-preview { width: 100%; max-width: 760px; aspect-ratio: 1200 / 630; border-radius: 8px; border: 1px solid var(--line); }
 .company-design .row input:not([type="file"]) { flex: 1; min-width: 0; }
 .company-design-css pre { max-height: 320px; overflow: auto; white-space: pre; font-size: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 6px; }
@@ -4236,8 +4272,8 @@ section.crm-stack { margin-top: 10px; }
 .rule-free input { flex: 1; min-width: 0; }
 .rule-free .btn { flex: none; }
 .rule-details { margin-top: calc(10px * var(--space-scale)); }
-.rule-details summary { cursor: pointer; }
-.rule-answers { list-style: none; margin: calc(6px * var(--space-scale)) 0 0; padding: 0; }
+.rule-details summary { font-size: calc(13px * var(--font-scale)); cursor: pointer; }
+.rule-answers { font-size: calc(14px * var(--font-scale)); list-style: none; margin: calc(6px * var(--space-scale)) 0 0; padding: 0; }
 .rule-answers li, .rule-addition { display: flex; justify-content: space-between; align-items: flex-start; gap: calc(12px * var(--space-scale)); padding: calc(6px * var(--space-scale)) 0; border-bottom: 1px solid var(--line); }
 .rule-answers li > span:first-child, .rule-addition > span { min-width: 0; overflow-wrap: anywhere; }
 .rule-addition .link-btn, .rule-answers .link-btn { flex: none; }

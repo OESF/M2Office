@@ -93,7 +93,9 @@ export async function openShots(out) {
       const url = new URL(request.url);
       void Promise.resolve(answer({ path: url.pathname + url.search, method: request.method, body: request.postData }))
         .catch((e) => ({ status: 500, type: 'text/plain', body: String(e) }))
-        .then((r) => cdp('Fetch.fulfillRequest', { requestId, responseCode: r.status ?? 200, responseHeaders: [{ name: 'content-type', value: r.type }], body: Buffer.from(r.body).toString('base64') }));
+        .then((r) => cdp('Fetch.fulfillRequest', { requestId, responseCode: r.status ?? 200, responseHeaders: [{ name: 'content-type', value: r.type }], body: Buffer.from(r.body).toString('base64') }))
+        // 画面を移った・閉じた後の要求には答えられない（撮る図には関わらない）
+        .catch(() => undefined);
     });
     if (answer) await cdp('Fetch.enable', { patterns: [{ urlPattern: '*/v1/*' }] });
     const run = async (expression) => {

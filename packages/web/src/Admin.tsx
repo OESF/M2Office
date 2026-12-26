@@ -377,7 +377,7 @@ function Usage() {
               {data.items.map((i) => (
                 <tr key={i.agentId}>
                   <td>{i.name}</td><td className="num">{i.runs}</td>
-                  <td className="num">{i.tokens.toLocaleString()}</td><td className="num">{i.costJpy} 円</td>
+                  <td className="num">{i.tokens.toLocaleString()}</td><td className="num">{yen(i.costJpy)}</td>
                 </tr>
               ))}
             </tbody>
@@ -522,7 +522,7 @@ function HelpReview() {
       {error && <p className="error">{error}</p>}
       {data && (
         <>
-          <h2>答えられなかった質問（直近 {data.missDays} 日）</h2>
+          <h3>答えられなかった質問（直近 {data.missDays} 日）</h3>
           {data.misses.length === 0
             ? <p className="muted">ありません</p>
             : (
@@ -544,7 +544,7 @@ function HelpReview() {
                 ))}</tbody>
               </table>
             )}
-          <h2>記事が役に立ったか</h2>
+          <h3>記事が役に立ったか</h3>
           {data.ratings.length === 0
             ? <p className="muted">まだありません</p>
             : (
@@ -672,7 +672,7 @@ function RunRow({ run, requester, contentFor }: { run: AdminRun; requester: stri
           {content && <RunView detail={content} viewerId="" onCancelled={() => undefined} />}
           {detail && (
             <>
-              {detail.failureReason && <p className="error">{detail.failureReason}</p>}
+              {detail.failureReason && <p className="error small">{detail.failureReason}</p>}
               <ul className="steps">
                 {detail.steps.map((st) => (
                   <li key={st.seq}>
@@ -697,7 +697,7 @@ function RunRow({ run, requester, contentFor }: { run: AdminRun; requester: stri
               </ul>
               <dl className="kv">
                 <dt>終わり</dt><dd>{detail.endedAt ? time(detail.endedAt) : '—'}</dd>
-                <dt>消費</dt><dd>{detail.tokensUsed} トークン（{detail.costJpy} 円）</dd>
+                <dt>消費</dt><dd>{detail.tokensUsed.toLocaleString('ja-JP')} トークン（{yen(detail.costJpy)}）</dd>
                 <dt>削減時間の推計</dt><dd>{detail.savedMinutes} 分</dd>
                 <dt>実行 ID</dt><dd className="small">{detail.id}</dd>
               </dl>
@@ -849,8 +849,8 @@ function SupportAccess() {
       {items && items.length === 0 && <p className="muted">申請はありません</p>}
       {items?.map((g) => (
         <div key={g.id} className="card">
-          <p><strong>{g.operatorLabel}</strong> <span className="muted small">{when(g.requestedAt)}</span> <span className="badge">{SUPPORT_STATE[g.state]}</span></p>
-          <p>{g.scope === 'runs' ? '管理者ページと、許した方が依頼した業務の結果' : '管理者ページ'}を見る。理由: {g.reason}</p>
+          <p className="support-ask"><strong>{g.operatorLabel}</strong> <span className="muted small">{when(g.requestedAt)}</span> <span className="badge">{SUPPORT_STATE[g.state]}</span></p>
+          <p className="support-ask">{g.scope === 'runs' ? '管理者ページと、許した方が依頼した業務の結果' : '管理者ページ'}を見る。理由: {g.reason}</p>
           {g.state === 'approved' && <p className="small">{when(g.expiresAt)} まで閲覧できます（閲覧 {g.views} 回）</p>}
           {g.state !== 'requested' && g.state !== 'approved' && g.views > 0 && <p className="small muted">閲覧 {g.views} 回</p>}
           {g.state === 'requested' && (

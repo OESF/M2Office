@@ -11,11 +11,10 @@ import { describeError, type MachineApi, type MachineView } from './api.js';
 import { PageTitle, openHelp, type PageHelp } from './help.js';
 import { HealthNotes, HealthPanel, healthAnchor } from './health-panel.js';
 import { SystemLogs, type LogSource } from './SystemLogs.js';
+import { bytesText } from './resource-card.js';
 import { RuntimeCard } from './runtime-card.js';
 import { ResultNote } from './save.js';
 
-/** バイトを GB・MB で表す。 */
-const bytesText = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`);
 /** 日時を「10/7 2:03」の形で表す。 */
 const whenText = (iso: string) => { const d = new Date(iso); return `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
 

@@ -148,7 +148,7 @@ test('見本の会社のデータを入れる。1 つの業務の失敗で止め
 });
 
 test('体験版に導入する公式の拡張機能は、同梱の接続を持たないもの（DeepWiki の調べものは除く）', () => {
-  const official = loadExtensions(new URL('../../../extensions', import.meta.url).pathname, new ToolRegistry(BUILTIN_TOOLS), OFFICIAL_AGENTS.map((a) => a.id)).packages;
+  const official = loadExtensions(new URL('../../../extensions', import.meta.url).pathname, new ToolRegistry().extend(BUILTIN_TOOLS), OFFICIAL_AGENTS.map((a) => a.id)).packages;
   const chosen = demoOfficialPackages(official).map((p) => p.manifest.id);
   assert.ok(chosen.length > 0 && chosen.length < official.length);
   for (const p of official) assert.equal(chosen.includes(p.manifest.id), p.connectors.length === 0, p.manifest.id);

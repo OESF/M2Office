@@ -110,7 +110,7 @@ export function ConnectorList() {
           <div className="row small preset-row">
             {presets.filter((p) => !items?.some((c) => c.id === p.id)).map((p) => (
               <button key={p.id} className="btn small ghost" title={p.description} disabled={busy === `preset/${p.id}`}
-                onClick={() => void addPreset(p)}>{p.name}を追加</button>
+                onClick={() => void addPreset(p)}>{p.name} を追加</button>
             ))}
           </div>
         )}
@@ -411,7 +411,7 @@ function ManualClient({ st, clientId, setClientId, secret, setSecret, busy, save
         </div>
       </div>
       <details className="small">
-        <summary>{st.preset ? `${st.preset.name}の側で行うこと` : '相手のサービスで行うこと'}（権限 {st.scopes.length} 件）</summary>
+        <summary>{st.preset ? `${st.preset.name} の側で行うこと` : '相手のサービスで行うこと'}（権限 {st.scopes.length} 件）</summary>
         {st.preset && <ol>{st.preset.setup.map((s) => <li key={s}>{s}</li>)}</ol>}
         <p><code>{st.scopes.join(' ')}</code></p>
         {st.preset && <p className="muted">出典: {st.preset.source}（{st.preset.checkedAt} 確認）</p>}

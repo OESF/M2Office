@@ -137,7 +137,7 @@ export function SystemLogs({ source }: { source: LogSource }) {
         </div>
         {error && <p className="error">{error}</p>}
         {digests && digests.length > 0 && (
-          <p className="small">
+          <p className="small log-digests">
             改ざんの確かめ: {digests.map((d) => <span key={d.day} className={`badge ${d.intact === false ? 'warn' : 'ok'}`} title={`${d.rows} 行 / ${d.sha256}`}>{d.day.slice(5)} {d.intact === false ? '合いません' : '合っています'}</span>)}
           </p>
         )}
@@ -264,7 +264,7 @@ function Evidence({ source }: { source: LogSource }) {
               <td className="nowrap">{p.rangeFrom.slice(0, 10)}〜{p.rangeTo.slice(0, 10)}</td>
               <td>{p.reason}</td>
               <td>{KIND_LABEL[p.createdKind]}</td>
-              <td><span className={`badge ${p.status === 'ready' ? 'ok' : p.status === 'failed' ? 'warn' : ''}`}>{STATUS_LABEL[p.status]}</span>{p.failure && <span className="small muted"> {p.failure}</span>}</td>
+              <td className="nowrap"><span className={`badge ${p.status === 'ready' ? 'ok' : p.status === 'failed' ? 'warn' : ''}`}>{STATUS_LABEL[p.status]}</span>{p.failure && <span className="small muted"> {p.failure}</span>}</td>
               <td>{bytes(p.size)}</td>
               <td className="small mono" title={p.sha256 ?? ''}>{p.sha256 ? `${p.sha256.slice(0, 12)}…` : '—'}</td>
               <td className="nowrap">

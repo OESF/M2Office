@@ -774,7 +774,7 @@ export function UserSettings({ meId, page }: { meId: string; page: string }) {
               <td>
                 <button className="btn ghost small" disabled={saver.busy} onClick={() => toggleStatus(u)}>
                   {u.status === 'active' ? '利用中（停止する）' : '停止中（再開する）'}
-                </button>
+                </button>{' '}
                 <button className="btn ghost small" disabled={saver.busy} onClick={() => forgetSignatures(u)}>メールから得た名刺の変更を削除</button>
               </td>
             </tr>

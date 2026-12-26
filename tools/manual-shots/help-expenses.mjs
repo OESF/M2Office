@@ -66,7 +66,7 @@ const answerFor = (scene) => ({ path, method }) => {
   if (p.endsWith('/submit') && scene.sent) { scene.items = scene.items.map((x) => ({ ...x, status: 'submitted' })); return json({ submitted: 2, left: [], paper: [] }); }
   if (p.endsWith('/submit')) { scene.items = SENT; return json({ submitted: 2, left: [], paper: SENT.map((x) => ({ id: x.id, discard: x.receipt.paper === 'discard', reason: x.receipt.paperReason })) }); }
   if (p.endsWith('/fare')) return json({ oneWay: 580, distanceKm: null, source: 'ai', note: '乗換の案内のページ', mapUrl: '', message: '' });
-  if (p === '/expenses') return json({ ...home, officer: !!scene.officer, admin: !!scene.officer, scan: !!scene.scan });
+  if (p === '/expenses') return json({ ...home, officer: !!scene.officer, admin: !!scene.officer, scan: !!scene.scan, scanAvailable: !!scene.scanAvailable });
   if (p === '/expense-entry') return json({ ...common, passes: [], name: PART.name, companyName: '見本商事株式会社', categories: DEFAULT_EXPENSE_CATEGORIES, items: scene.items, total: scene.items.length });
   if (p === '/expenses/items') return json({ items: scene.items ?? mine, total: (scene.items ?? mine).length });
   if (p === '/expenses/review') return json({ items: review, total: review.length, payroll: null });
@@ -94,6 +94,9 @@ const SHOTS = [
     marks([[1, '.phone:nth-child(1) .exp-pick'], [2, '.phone:nth-child(1) .exp-submit button'], [3, '.phone:nth-child(2) .exp-status', '', 'after']])], { items: [part(pens), part({ ...trip, note: '見本工房へ配達' })], sent: true }],
   ['exp-review', office('review'), ["click('気になるところの無い')", "[...document.querySelectorAll('.exp-item.is-flagged .exp-row')][0].click()", hide('.exp-receipt', '.exp-history'),
     marks([[1, 'button', '気になるところの無い', 'top'], [2, '.exp-item.is-flagged'], [3, 'button', '確定する', 'top'], [4, 'button', '差し戻す', 'top']])], { officer: true }],
+  ['exp-scan-start', office('settings'), ["for (const el of document.querySelector('.exp-scan').parentElement.children) if (!el.matches('.exp-scan')) el.style.display = 'none'; document.querySelectorAll('.exp-scan input').forEach((x) => x.click());",
+    marks([[1, '.exp-scan a', '規程のひな形', 'after'], [2, '.exp-scan .exp-check'], [3, '.exp-scan .btn', '使い始める', 'after']])], { officer: true, scanAvailable: true }],
+  ['exp-scan-export', office('export'), ["{ const el = document.querySelector('.exp-form select'); el.value = 'archive'; el.dispatchEvent(new Event('change', { bubbles: true })); }", marks([[1, 'label', '形'], [2, 'label', '入れた日（から）'], [3, 'button', '書き出す']])], { officer: true }],
   ['exp-export', office('export'), [marks([[1, 'label', '形'], [2, 'label', '経費の日付（から）'], [3, 'button', '書き出す']])], { officer: true }],
 ];
 const only = process.argv.slice(2);

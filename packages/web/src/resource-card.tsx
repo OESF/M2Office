@@ -19,7 +19,7 @@ export const RESOURCE_DANGER = 90;
 export const resourceLevel = (pct: number): 'ok' | 'warn' | 'danger' => (pct >= RESOURCE_DANGER ? 'danger' : pct >= RESOURCE_WARN ? 'warn' : 'ok');
 
 /** バイトを 2 の累乗で数えて表す（1 GB 未満は MB）。 */
-const size = (b: number) => (b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(1)} GB` : `${Math.round(b / 1024 ** 2)} MB`);
+export const bytesText = (b: number) => (b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(1)} GB` : `${Math.round(b / 1024 ** 2)} MB`);
 const pctText = (p: number) => `${p < 10 ? p.toFixed(1) : Math.round(p)}%`;
 /** 通信の速さ（Mbps。1 未満は kbps）。 */
 export const mbpsText = (v: number) => (v >= 1 ? `${v < 10 ? v.toFixed(1) : Math.round(v)} Mbps` : `${Math.round(v * 1000)} kbps`);
@@ -192,7 +192,7 @@ export function ResourceCard({ env, loadSamples, filesBytes, refresh = 0 }: {
   const swap = m?.swapTotal && m.swapFree !== null ? (1 - m.swapFree / m.swapTotal) * 100 : null;
   const disk = m?.diskTotal && m.diskFree !== null ? (1 - m.diskFree / m.diskTotal) * 100 : null;
   const db = env.database;
-  const diskParts = [db ? `データベース ${size(db.bytes)}` : null, filesBytes != null ? `ファイル ${size(filesBytes)}` : null].filter(Boolean);
+  const diskParts = [db ? `データベース ${bytesText(db.bytes)}` : null, filesBytes != null ? `ファイル ${bytesText(filesBytes)}` : null].filter(Boolean);
   return (
     // 稼働状況の区分の札「サーバーの資源」から移る先（第23.8.7節「全体の状態」）
     <div className="card resource-card" id="health-resources">
@@ -200,10 +200,10 @@ export function ResourceCard({ env, loadSamples, filesBytes, refresh = 0 }: {
       <div className="rc-meters">
         <Meter label="CPU の負荷" pct={cpu}
           text={m?.load && m.cores ? `1 分 ${m.load[0].toFixed(2)}・5 分 ${m.load[1].toFixed(2)}・15 分 ${m.load[2].toFixed(2)} ／ ${m.cores} コア` : undefined} />
-        <Meter label="メモリー" pct={mem} text={mem !== null ? `${size(m!.memTotal! - m!.memFree!)} ／ ${size(m!.memTotal!)}` : undefined} />
+        <Meter label="メモリー" pct={mem} text={mem !== null ? `${bytesText(m!.memTotal! - m!.memFree!)} ／ ${bytesText(m!.memTotal!)}` : undefined} />
         <Meter label="Swap" pct={swapNone ? null : swap} none={swapNone ? 'なし' : undefined}
-          text={swap !== null ? `${size(m!.swapTotal! - m!.swapFree!)} ／ ${size(m!.swapTotal!)}` : undefined} />
-        <Meter label="ディスク" pct={disk} text={disk !== null ? `${size(m!.diskTotal! - m!.diskFree!)} ／ ${size(m!.diskTotal!)}` : undefined}
+          text={swap !== null ? `${bytesText(m!.swapTotal! - m!.swapFree!)} ／ ${bytesText(m!.swapTotal!)}` : undefined} />
+        <Meter label="ディスク" pct={disk} text={disk !== null ? `${bytesText(m!.diskTotal! - m!.diskFree!)} ／ ${bytesText(m!.diskTotal!)}` : undefined}
           sub={disk !== null && diskParts.length ? `うち ${diskParts.join('・')}` : undefined} />
         <Meter label="データベースの接続" pct={db && db.max ? (db.connections / db.max) * 100 : null} text={db ? `${db.connections} ／ ${db.max}` : undefined} />
       </div>

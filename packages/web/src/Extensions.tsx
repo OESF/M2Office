@@ -348,7 +348,7 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, pa
                         <CrewIcon name={t.name} description={t.description} iconName={t.iconName} />
                         <div>
                           <div><strong>{t.name}</strong> <span className="muted small">{t.version}</span> <span className="badge">ひな形</span></div>
-                          <div className="muted small">表: {t.tables.join('・')}</div>
+                          {t.tables.length > 0 && <div className="muted small">表: {t.tables.join('・')}</div>}
                         </div>
                       </div>
                       <p className="small">{t.description}</p>
