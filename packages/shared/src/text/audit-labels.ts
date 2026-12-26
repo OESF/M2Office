@@ -24,6 +24,8 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'run.complete': '業務が完了した',
   'run.fail': '業務が失敗した',
   'run.dismiss_failure': '失敗した業務を確認した',
+  'run.remove': '実行履歴の業務の結果を削除した',
+  'run.records.purge': '1 年を過ぎた実行の、途中の記録を消した',
   'run.cancel': '業務を止めた',
   'run.expire': '承認待ちの業務を期限切れにした',
   'run.await_approval': '業務が承認待ちになった',

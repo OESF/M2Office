@@ -5,6 +5,9 @@
  * 会社の管理者ページの「稼働の報告」を組み立てる。稼働率は、障害（止まった）の時間だけを数え、計画停止を除く（第17章）。
  */
 
+import { jstMonth } from '../usage/ai-usage.js';
+import { shiftMonth } from '../usage/months.js';
+
 /** 影響の種類。 */
 export type IncidentImpact = 'down' | 'degraded' | 'maintenance';
 
@@ -39,6 +42,9 @@ export interface ServiceReport {
   maintenanceMinutes: number;
   incidents: ServiceIncident[];
 }
+
+/** まとめて並べる月の数（画面と書き出し）。 */
+export const SERVICE_REPORT_MONTHS = 12;
 
 /** その月（日本時間）の始まりと終わり。 */
 export function monthRange(month: string): { from: Date; to: Date } {
@@ -80,4 +86,32 @@ export function serviceReport(month: string, incidents: ServiceIncident[], now: 
     uptime: total > 0 ? Math.floor((1 - down / total) * 10_000) / 100 : null,
     incidents: [...incidents].sort((a, b) => b.startedAt.localeCompare(a.startedAt)),
   };
+}
+
+/** 並べる期間の始まり（{@link SERVICE_REPORT_MONTHS} か月前か、会社を作った月の遅いほう）の月（`YYYY-MM`）。 */
+export function serviceReportSince(now: Date, createdAt: Date | null): string {
+  const oldest = shiftMonth(jstMonth(now).month, 1 - SERVICE_REPORT_MONTHS);
+  const created = createdAt && jstMonth(createdAt).month;
+  return created && created > oldest ? created : oldest;
+}
+
+/**
+ * 今月までの稼働の報告を、新しい月から順に組み立てる。
+ *
+ * @param since いちばん古い月（{@link serviceReportSince}）。会社を作る前の月は、動いていた記録が無いので並べない
+ * @param incidents その期間に重なる障害・計画停止（会社に関わるもの）
+ */
+export function serviceReports(since: string, incidents: ServiceIncident[], now: Date = new Date()): ServiceReport[] {
+  const out: ServiceReport[] = [];
+  for (let m = jstMonth(now).month; m >= since; m = shiftMonth(m, -1)) {
+    const { from, to } = monthRange(m);
+    const inMonth = incidents.filter((i) => Date.parse(i.startedAt) < to.getTime() && (!i.endedAt || Date.parse(i.endedAt) > from.getTime()));
+    out.push(serviceReport(m, inMonth, now));
+  }
+  return out;
+}
+
+/** 何か月分かの報告に出てくる障害・計画停止（月をまたぐものは 1 つにする。新しい順）。 */
+export function serviceIncidentsOf(reports: ServiceReport[]): ServiceIncident[] {
+  return [...new Map(reports.flatMap((r) => r.incidents).map((i) => [i.id, i])).values()].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
 }

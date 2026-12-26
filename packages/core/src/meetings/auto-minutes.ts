@@ -98,7 +98,7 @@ export class AutoMinutes {
       meetings.push(m);
     }
     if (!meetings.length) return 0;
-    const past = (await this.deps.repo.listRunsWithJobs(tenantId, { limit: 200, requestedBy: userId }))
+    const past = (await this.deps.repo.listRunsWithJobs(tenantId, { limit: 200, requestedBy: userId, removed: true }))
       .map((r) => r.job).filter((j) => j.agentId === MINUTES_AGENT_ID);
     let started = 0;
     for (const m of meetings) {

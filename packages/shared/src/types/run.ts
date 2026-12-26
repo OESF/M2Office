@@ -21,7 +21,12 @@ export type RunStatus = (typeof RUN_STATUSES)[number];
  * ジョブの起動経路。監査と分析に使う。`rule` は宣言で作る拡張機能の決まりから始めたもの（仕様書 第50.6.2節）。
  * `mail` は拡張機能のメールの窓口に、社内の人が送ったメールで始めたもの（第54.5.2節）。
  */
-export type JobOrigin = 'secretary' | 'menu' | 'schedule' | 'api' | 'rule' | 'mail' | 'chat' | 'form' | 'call';
+export const JOB_ORIGIN_LABELS = {
+  menu: 'メニュー', secretary: '秘書', schedule: '定時実行', rule: '決まり', mail: 'メール', chat: 'Chat', form: 'フォーム', call: '外からの呼び出し', api: 'API',
+} as const;
+
+/** 起動経路の ID（呼び名は {@link JOB_ORIGIN_LABELS}）。 */
+export type JobOrigin = keyof typeof JOB_ORIGIN_LABELS;
 
 export interface Job {
   id: string;

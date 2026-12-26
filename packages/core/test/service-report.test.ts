@@ -7,7 +7,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { monthRange, serviceReport, type ServiceIncident } from '../src/index.js';
+import { monthRange, serviceIncidentsOf, serviceReport, serviceReports, serviceReportsContent, serviceReportSince, type ServiceIncident } from '../src/index.js';
 
 const inc = (id: string, impact: ServiceIncident['impact'], startedAt: string, endedAt: string | null): ServiceIncident => ({ id, title: id, impact, body: '', updates: [], startedAt, endedAt });
 
@@ -40,4 +40,21 @@ test('続いている障害はいままでを数え、まだ来ていない月�
   assert.equal(r.minutes, 33 * 60, '月の始まり（9/30 15:00Z）からいままで');
   assert.equal(serviceReport('2027-01', [], now).uptime, null);
   assert.equal(serviceReport('2026-09', [], now).uptime, 100);
+});
+
+test('12 か月をまとめて並べる: 会社を作った月まで。月をまたぐ障害は両方の月に数え、経過は 1 つにする', () => {
+  const now = new Date('2026-12-26T03:00:00Z');
+  assert.equal(serviceReportSince(now, new Date('2026-09-30T16:00:00Z')), '2026-10', '日本時間で 10 月に作った会社');
+  assert.equal(serviceReportSince(now, new Date('2020-01-01T00:00:00Z')), '2026-01', '12 か月まで');
+  assert.equal(serviceReportSince(now, null), '2026-01');
+  const rs = serviceReports('2026-10', [
+    inc('over', 'down', '2026-10-31T14:00:00Z', '2026-10-31T17:00:00Z'),
+    inc('plan', 'maintenance', '2026-12-13T14:00:00Z', '2026-12-13T15:00:00Z'),
+  ], now);
+  assert.deepEqual(rs.map((r) => [r.month, r.downMinutes, r.maintenanceMinutes, r.incidents.length]), [['2026-12', 0, 60, 1], ['2026-11', 120, 0, 1], ['2026-10', 60, 0, 1]]);
+  assert.deepEqual(serviceIncidentsOf(rs).map((i) => i.id), ['plan', 'over']);
+  const doc = serviceReportsContent(rs);
+  assert.equal(doc.title, '稼働の報告（2026 年 10 月〜2026 年 12 月）');
+  assert.match(doc.body, /\| 2026 年 11 月 \| 99\.72% \| 2 時間 0 分 \| 0 分 \|/);
+  assert.equal(doc.body.match(/^### /gm)?.length, 2);
 });

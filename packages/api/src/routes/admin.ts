@@ -1,5 +1,5 @@
 /**
- * @file 管理者ページ（`/admin`）が使う API。利用状況・実行の一覧・定時実行の一覧・設定・ユーザー・知識を扱う。
+ * @file 管理者ページ（`/admin`）が使う API。利用状況・実行の一覧・定時実行の登録・設定・ユーザー・知識を扱う。
  *
  * 管理者ロールを持つ者だけが呼べる。管理者でも、他人の会話や実行の中身は見られない（不変則 I-10）。
  *
@@ -11,11 +11,11 @@ import { Hono, type Context } from 'hono';
 import { maskClientId,
   agentDisplayName,
   isValidInvoiceNumber, parsePresentationId, findSlideDesign, isCompanySlideDesign, COMPANY_SLIDE_DESIGN_ID, type AutomationPolicy, type CompanyInfo, type Role, type SlideTemplate, type TenantSettings,
-  type AuditEvent, type User, type WritingStyle, DEFAULT_AI_PER_USER_SHARE, DEFAULT_QUOTE_STYLE
+  type AuditEvent, type User, type WritingStyle, DEFAULT_AI_PER_USER_SHARE, DEFAULT_QUOTE_STYLE, JOB_ORIGIN_LABELS, RUN_STATUSES, type JobOrigin, type RunStatus,
 } from '@m2office/shared';
 import { semanticSearchEnabled,
   checkEffectWorks, effectWorkOf, GOOGLE_DATA_RETENTION_DAYS, KNOWLEDGE_MAX_CHARS,
-  adminCallsOf, describeRule, scheduleBlocker, scheduleChecks, stepLabel, toolGoogleScopes, type AuditQuery, jstMonth, purposeLabel,
+  adminCallsOf, runRecordsSince, describeRule, scheduleBlocker, scheduleChecks, stepLabel, toolGoogleScopes, type AuditQuery, jstMonth, purposeLabel,
   detectKind, readQuoteSample, MAX_FILE_BYTES, serviceReport, monthRange,
   fileToText, RETIRED_AGENT_IDS,
 } from '@m2office/core';
@@ -51,24 +51,48 @@ export function adminRoute(deps: AppDeps) {
   });
 
   /**
-   * 実行の一覧。状態・費用・起動経路だけを返す（第6.6.8節）。
-   * `offset` から 50 件ずつのページで返し、`total` はすべての数（仕様書 第6.8節 原則 u14）。
+   * 実行の一覧。状態・費用・起動経路だけを返す（第6.6.8節・第6.6.8.2節）。出すのは 1 年まで（第19.3節）。
+   * `offset` から 50 件ずつのページで返し、`total` は条件に合うすべての数（仕様書 第6.8節 原則 u14）。
+   * `origin`（起動経路）・`status`（状態）・`agent`（業務）・`user`（依頼した人）で絞れる。`choices` は絞り込みの選択肢で、1 年の間に実際にあるものだけ
    */
   app.get('/runs', async (c) => {
     const { tenant } = c.get('ctx');
-    const [rows, total] = await Promise.all([
-      deps.repo.listRunsWithJobs(tenant.id, { limit: PAGE, offset: offsetOf(c.req.query('offset')) }),
-      deps.repo.countRuns(tenant.id, {}),
+    const { origin, status, agent, user } = c.req.query();
+    if (origin && !Object.hasOwn(JOB_ORIGIN_LABELS, origin)) return c.json({ error: '起動経路が違います' }, 400);
+    if (status && !(RUN_STATUSES as readonly string[]).includes(status)) return c.json({ error: '状態が違います' }, 400);
+    const since = runRecordsSince();
+    const filter = {
+      since, removed: true,
+      ...(origin ? { origin: origin as JobOrigin } : {}), ...(status ? { status: status as RunStatus } : {}), ...(agent ? { agentId: agent } : {}), ...(user ? { requestedBy: user } : {}),
+    };
+    const [rows, total, facets, schedules, users, { allAgents }] = await Promise.all([
+      deps.repo.listRunsWithJobs(tenant.id, { ...filter, limit: PAGE, offset: offsetOf(c.req.query('offset')) }),
+      deps.repo.countRuns(tenant.id, filter),
+      deps.repo.runFacets(tenant.id, since),
+      deps.repo.listSchedules(tenant.id, null),
+      deps.repo.listUsers(tenant.id),
+      deps.tenantView(tenant.id),
     ]);
-    const { allAgents } = await deps.tenantView(tenant.id);
+    const nameOf = (id: string, kept?: string | null) => agentDisplayName(allAgents.find((a) => a.id === id)?.name, id, kept ?? undefined);
     // 入力（job.input）と成果物は返さない。状態を見るためのものであり、中身を見るためではない
     const items = rows.map(({ run: r, job }) => ({
       id: r.id, status: r.status, startedAt: r.startedAt, endedAt: r.endedAt,
       tokensUsed: r.tokensUsed, costJpy: r.costJpy,
-      agentId: job.agentId, agentName: agentDisplayName(allAgents.find((a) => a.id === job.agentId)?.name, job.agentId, job.agentName),
+      agentId: job.agentId, agentName: nameOf(job.agentId, job.agentName),
       origin: job.origin, requestedBy: job.requestedBy,
     }));
-    return c.json({ items, total });
+    // 定時実行の登録だけがあって、まだ動いていない業務と人も選べるようにする
+    const agents = new Map([...schedules.map((x) => [x.agentId, nameOf(x.agentId)] as const), ...facets.agents.map((x) => [x.id, nameOf(x.id, x.name)] as const)]);
+    const people = new Set([...facets.userIds, ...schedules.map((x) => x.userId)]);
+    const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, 'ja');
+    return c.json({
+      items, total,
+      choices: {
+        origins: Object.keys(JOB_ORIGIN_LABELS).filter((o) => o === 'schedule' || facets.origins.includes(o as JobOrigin)),
+        agents: [...agents].map(([id, name]) => ({ id, name })).sort(byName),
+        people: [...people].map((id) => ({ id, name: users.find((u) => u.id === id)?.displayName ?? id })).sort(byName),
+      },
+    });
   });
 
   /**
@@ -116,7 +140,8 @@ export function adminRoute(deps: AppDeps) {
   app.get('/runs/:id', async (c) => {
     const { tenant } = c.get('ctx');
     const run = await deps.repo.getRun(tenant.id, c.req.param('id'));
-    if (!run) return c.json({ error: '実行が見つかりません' }, 404);
+    // 一覧に出さなくなった 1 年より前のものは、番号を知っていても返さない（第19.3節）
+    if (!run || Date.parse(run.startedAt) < Date.parse(runRecordsSince())) return c.json({ error: '実行が見つかりません' }, 404);
     const job = await deps.repo.getJob(tenant.id, run.jobId);
     const view = await deps.tenantView(tenant.id);
     const def = job ? view.allAgents.find((a) => a.id === job.agentId) : undefined;
@@ -169,7 +194,9 @@ export function adminRoute(deps: AppDeps) {
   });
 
   /**
-   * 今月の AI の利用と上限（仕様書 第6.6.2節、ADR-0079）。用途ごと・人ごとの内訳。費用は概算。
+   * AI の利用と上限（仕様書 第6.6.2節、ADR-0079）。月ごとの合計と、1 か月の用途ごと・人ごとの内訳・前の月の額。費用は概算。
+   *
+   * `month`（`YYYY-MM`）で月を選ぶ。省くと今月。上限に当たった印は今月だけに付ける（前の月の上限は残していない）
    *
    * @remarks 業務の中身は返さない（用途の名前と数だけ）
    */
@@ -178,19 +205,22 @@ export function adminRoute(deps: AppDeps) {
     const meter = deps.ai.meter();
     const settings = (await deps.repo.getTenantSettings(tenant.id)).aiLimits;
     const source = (await deps.ai.geminiFor(tenant.id)).source;
-    const { month, start } = jstMonth(new Date());
-    if (!meter) return c.json({ month, recorded: false, settings, source, platformCap: null, monthlyJpy: null, userLimitJpy: null, usedJpy: 0, calls: 0, byPurpose: [], byUser: [] });
+    const { month } = jstMonth(new Date());
+    if (!meter) return c.json({ month, current: month, months: [], prev: null, recorded: false, settings, source, platformCap: null, monthlyJpy: null, userLimitJpy: null, usedJpy: 0, calls: 0, byPurpose: [], byUser: [] });
     const [t, limit, userLimit, users, view] = await Promise.all([
-      meter.totals(tenant.id, start), meter.monthlyLimit(tenant.id), meter.userLimit(tenant.id), deps.repo.listUsers(tenant.id), deps.tenantView(tenant.id),
+      meter.monthView(tenant.id, c.req.query('month') || undefined), meter.monthlyLimit(tenant.id), meter.userLimit(tenant.id), deps.repo.listUsers(tenant.id), deps.tenantView(tenant.id),
     ]);
     const yen = (v: number) => Math.round(v * 100) / 100;
+    if (!t) return c.json({ error: 'その月の記録はありません' }, 404);
+    const total = <T extends { costJpy: number }>(m: T): T => ({ ...m, costJpy: yen(m.costJpy) });
+    const prevJpy = (v: number | null) => (v === null ? null : yen(v));
     return c.json({
-      month, recorded: true, settings, source, platformCap: source === 'tenant' ? null : meter.platformCap(),
+      month: t.month, current: t.current, months: t.months.map(total), prev: t.prev && total(t.prev), recorded: true, settings, source, platformCap: source === 'tenant' ? null : meter.platformCap(),
       monthlyJpy: limit, userLimitJpy: userLimit === null ? null : Math.round(userLimit), usedJpy: yen(t.costJpy), calls: t.calls,
-      byPurpose: t.byPurpose.map((p) => ({ purpose: p.purpose, label: purposeLabel(p.purpose, view.allAgents), costJpy: yen(p.costJpy), calls: p.calls })),
+      byPurpose: t.byPurpose.map((p) => ({ purpose: p.purpose, label: purposeLabel(p.purpose, view.allAgents), costJpy: yen(p.costJpy), calls: p.calls, prevJpy: prevJpy(p.prevJpy) })),
       byUser: t.byUser.map((u) => ({
-        userId: u.userId, name: u.userId ? users.find((x) => x.id === u.userId)?.displayName ?? '（利用者）' : '自動の処理', costJpy: yen(u.costJpy), calls: u.calls,
-        over: userLimit !== null && !!u.userId && u.costJpy >= userLimit,
+        userId: u.userId, name: u.userId ? users.find((x) => x.id === u.userId)?.displayName ?? '（利用者）' : '自動の処理', costJpy: yen(u.costJpy), calls: u.calls, prevJpy: prevJpy(u.prevJpy),
+        over: t.month === t.current && userLimit !== null && !!u.userId && u.costJpy >= userLimit,
       })),
     });
   });
@@ -310,21 +340,22 @@ export function adminRoute(deps: AppDeps) {
   });
 
   /**
-   * 月ごとの稼働の報告（第16.11.3節 G-9）。本文 `?month=YYYY-MM`（日本時間。既定は今月）。
+   * 月ごとの稼働の報告（第16.11.3節 G-9）。`reports` は新しい月から 12 か月まで（会社を作った月まで）、`report` は今月。
+   * `?month=YYYY-MM`（日本時間）なら、その月の `report` だけを返す。
    *
    * @remarks その会社に関わる障害・計画停止だけを読む（対象の会社の一覧は受け取らない）。稼働率は計画停止を除く。続いているものも返す
    */
   app.get('/service-report', async (c) => {
     const { tenant } = c.get('ctx');
     const now = new Date();
-    const thisMonth = new Date(now.getTime() + 9 * 3_600_000).toISOString().slice(0, 7);
-    const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(c.req.query('month') ?? '') ? c.req.query('month')! : thisMonth;
-    const { from, to } = monthRange(month);
-    const [incidents, open] = await Promise.all([
-      deps.opsSide.serviceIncidents(tenant.id, from, to),
-      deps.opsSide.serviceIncidents(tenant.id, now, new Date(now.getTime() + 1)),
-    ]);
-    return c.json({ report: serviceReport(month, incidents, now), open: open.filter((i) => !i.endedAt) });
+    const month = c.req.query('month') ?? '';
+    const open = (await deps.opsSide.serviceIncidents(tenant.id, now, new Date(now.getTime() + 1))).filter((i) => !i.endedAt);
+    if (/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+      const { from, to } = monthRange(month);
+      return c.json({ report: serviceReport(month, await deps.opsSide.serviceIncidents(tenant.id, from, to), now), open });
+    }
+    const reports = await deps.opsSide.serviceReports(tenant.id, now);
+    return c.json({ report: reports[0], reports, open });
   });
 
   /**

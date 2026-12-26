@@ -1,5 +1,5 @@
 /**
- * @file ヘルプの管理者向けの記事のうち「記録」（ダッシュボード・利用状況・実行の一覧・定時実行の一覧・監査ログ・稼働の報告・不正の兆しの見張り・ヘルプの見直し・データの渡し先・サーバー・サポートの閲覧）に載せる、画面の見本を撮る。
+ * @file ヘルプの管理者向けの記事のうち「記録」（ダッシュボード・利用状況・実行の一覧・監査ログ・稼働の報告・不正の兆しの見張り・ヘルプの見直し・データの渡し先・サーバー・サポートの閲覧）に載せる、画面の見本を撮る。
  *
  * 使い方: 画面の開発サーバーを動かしたまま `node --import tsx tools/manual-shots/help-admin-records.mjs`（図の名前を並べれば、その図だけを撮る）
  *   SHOTS_URL で画面のアドレスを変えられる（既定 http://a.localhost:3104。`WEB_HTTPS=false WEB_PORT=3104 npm run dev -w packages/web`）
@@ -7,7 +7,7 @@
 
 import { AUDIT_CATEGORIES } from '../../packages/api/src/audit/present.ts';
 import { agentArea } from '../../packages/api/src/agent-group.ts';
-import { assignAgentFaces, buildDataRecipients, effectReportMarkdown, describeRule, machineHealth, stepLabel } from '../../packages/core/src/index.ts';
+import { assignAgentFaces, buildDataRecipients, effectReportMarkdown, describeRule, machineHealth, serviceReports, stepLabel } from '../../packages/core/src/index.ts';
 import { auditActionLabel, nodeSupport } from '../../packages/shared/src/index.ts';
 import { AGENTS, ME, USERS, agentName, at, keep, off, takeAdminShots, wait } from './admin-page.mjs';
 import { NOW, ago, marks } from './help.mjs';
@@ -83,13 +83,23 @@ const sse = { type: 'text/event-stream', body: `data: ${JSON.stringify(LIVE)}\n\
 
 // ---- 利用状況・実行の一覧・定時実行・監査ログ ----
 const AI_USAGE = {
-  month: '2026-12', recorded: true, settings: { monthlyJpy: 5000, perUserShare: 0.4 }, source: 'tenant', platformCap: null, monthlyJpy: 5000, userLimitJpy: 2000, usedJpy: 2940, calls: 864,
-  byPurpose: FIGURES.byPurpose, byUser: [['u-tanaka', '田中 一郎', 1120, 322], ['u-suzuki', '鈴木 美咲', 890, 251], ['u-takahashi', '高橋 健', 720, 111], [null, '自動の処理', 210, 180]].map(([userId, name, costJpy, calls]) => ({ userId, name, costJpy, calls, over: false })),
+  month: '2026-12', current: '2026-12', recorded: true,
+  months: [['2026-07', 640, 210], ['2026-08', 1480, 455], ['2026-09', 1910, 590], ['2026-10', 2720, 806], ['2026-11', 3560, 1012], ['2026-12', 2940, 864]].map(([month, costJpy, calls]) => ({ month, costJpy, calls })),
+  prev: { month: '2026-11', costJpy: 2510, calls: 720, untilDay: 21, fromDay: null }, settings: { monthlyJpy: 5000, perUserShare: 0.4 }, source: 'tenant', platformCap: null, monthlyJpy: 5000, userLimitJpy: 2000, usedJpy: 2940, calls: 864,
+  byPurpose: [['秘書', 1240, 642, 980], [agentName('document-draft'), 610, 24, 330], [agentName('minutes'), 520, 18, 610], ['朝のブリーフ', 280, 76, 250], ['メールの片付け', 190, 92, 160], ['コラムの作成', 100, 12, 0], ['競合の分析（見回り）', 0, 0, 180]].map(([label, costJpy, calls, prevJpy], i) => ({ purpose: `p${i}`, label, costJpy, calls, prevJpy })),
+  byUser: [['u-tanaka', '田中 一郎', 1120, 322, 860], ['u-suzuki', '鈴木 美咲', 890, 251, 940], ['u-takahashi', '高橋 健', 550, 111, 310], [null, '自動の処理', 380, 180, 400]].map(([userId, name, costJpy, calls, prevJpy]) => ({ userId, name, costJpy, calls, prevJpy, over: false })),
 };
 const usage = [['morning-brief', 164, 1312000, 330], ['document-draft', 52, 936000, 1290], ['minutes', 41, 1107000, 1180], ['scheduling', 33, 396000, 300]].map(([id, runs, tokens, costJpy]) => ({ agentId: id, name: agentName(id), runs, tokens, costJpy }));
 const USAGE = { items: usage, total: { runs: 290, costJpy: 3100 }, note: null };
 const run = (id, agentId, status, by, origin, min) => ({ id, status, startedAt: ago(min), endedAt: null, tokensUsed: 0, costJpy: 0, agentId, agentName: agentName(agentId), origin, requestedBy: by });
 const RUNS = { total: 290, items: [run('r1', 'document-draft', 'running', 'u-takahashi', 'menu', 2), run('r2', 'scheduling', 'awaiting_approval', 'u-tanaka', 'secretary', 26), run('r3', 'minutes', 'failed', 'u-ogawa', 'menu', 48), run('r4', 'meeting-prep', 'completed', 'u-tanaka', 'secretary', 41), run('r5', 'morning-brief', 'completed', 'u-suzuki', 'schedule', 180)] };
+const CHOICES = {
+  origins: ['menu', 'secretary', 'schedule'], agents: ['document-draft', 'meeting-prep', 'minutes', 'morning-brief', 'scheduling'].map((id) => ({ id, name: agentName(id) })),
+  people: [['u-ogawa', '小川 さやか'], ['u-suzuki', '鈴木 美咲'], ['u-takahashi', '高橋 健'], ['u-tanaka', '田中 一郎']].map(([id, name]) => ({ id, name })),
+};
+// きっかけで絞ったときは、定時実行のものだけを返す
+const SCHEDULED = [run('q1', 'morning-brief', 'completed', 'u-suzuki', 'schedule', 180), run('q2', 'morning-brief', 'completed', 'u-suzuki', 'schedule', 1620)];
+const runsOf = ({ path }) => (path.includes('origin=schedule') ? { total: 2, items: SCHEDULED, choices: CHOICES } : { ...RUNS, choices: CHOICES });
 const drafts = agent('minutes').steps;
 const RUN = {
   id: 'run_7f3c1a92', status: 'failed', startedAt: ago(48), endedAt: ago(47), failureReason: 'Google と接続していません。個人設定の「接続」でつないでください', tokensUsed: 3120, costJpy: 4, savedMinutes: 0, origin: 'menu',
@@ -118,7 +128,9 @@ const AUDIT = {
 // ---- 稼働の報告・ヘルプの見直し・データの渡し先・サポート ----
 const INCIDENT = { id: 'i1', title: '画面が開けない', impact: 'down', startedAt: at('12-08 14:05'), endedAt: at('12-08 14:27'), body: '', updates: [{ at: at('12-08 14:09'), body: '画面を開けない状態を確かめ、直しています' }, { at: at('12-08 14:27'), body: '復旧しました。サーバーの処理の詰まりが原因でした' }] };
 const PLANNED = { id: 'i2', title: 'データベースの更新', impact: 'maintenance', startedAt: at('12-13 23:00'), endedAt: at('12-13 23:40'), body: '', updates: [{ at: at('12-10 10:00'), body: '12 月 13 日の 23 時から 1 時間ほど止めます' }, { at: at('12-13 23:40'), body: '更新が終わりました' }] };
-const SERVICE = { report: { month: '2026-12', minutes: 29_490, downMinutes: 22, uptime: 99.93, maintenanceMinutes: 40, incidents: [PLANNED, INCIDENT] }, open: [] };
+const SLOW = { id: 'i3', title: '予定の読み込みが遅い', impact: 'degraded', startedAt: at('10-06 09:30'), endedAt: at('10-06 11:10'), body: '', updates: [{ at: at('10-06 09:42'), body: '予定の読み込みに時間がかかっています' }, { at: at('10-06 11:10'), body: '復旧しました' }] };
+// 稼働率と止まった時間は、製品の計算で出す
+const SERVICE = { reports: serviceReports('2026-04', [PLANNED, INCIDENT, SLOW], new Date(NOW)), open: [] };
 const FEEDBACK = {
   missDays: 90, misses: [{ question: '議事録はどこに共有すればいい？', count: 6, lastAt: ago(60 * 5) }, { question: '経費の締め日はいつ？', count: 3, lastAt: ago(60 * 29) }, { question: 'パソコンを持ち出すときの手続きは？', count: 1, lastAt: ago(60 * 70) }],
   ratings: [{ articleId: 'start-schedules', title: '定時実行の使い方', helpful: 4, notHelpful: 3 }, { articleId: 'start-mail', title: 'メールの使い方', helpful: 12, notHelpful: 1 }],
@@ -170,7 +182,7 @@ const ALARM = { ...LIVE, security: { ...LIVE.security, signals24h: 2, high24h: 1
 await takeAdminShots({
   '/admin/dashboard/live': LIVE, '/admin/dashboard/stream': () => sse, '/admin/dashboard/stats': STATS, '/admin/effect': { figures: FIGURES }, '/admin/effect/reports': { reports: [{ id: 'er1', month: '2026-11', kind: 'monthly', headline: REPORT.body.summary[0], createdAt: REPORT.createdAt }] },
   '/admin/effect/reports/er1': { report: REPORT, markdown: effectReportMarkdown(REPORT, '見本商事株式会社') },
-  '/admin/usage': USAGE, '/admin/ai-usage': AI_USAGE, '/admin/runs': RUNS, '/admin/runs/r3': RUN, '/admin/schedules': SCHEDULES, '/admin/audit-events': AUDIT,
+  '/admin/usage': USAGE, '/admin/ai-usage': AI_USAGE, '/admin/runs': runsOf, '/admin/runs/r3': RUN, '/admin/schedules': SCHEDULES, '/admin/audit-events': AUDIT,
   '/admin/service-report': SERVICE, '/help/feedback': FEEDBACK, '/help/feedback/suggest': SUGGEST, '/help/articles': { items: [{ id: 'agent-minutes', title: agentName('minutes'), category: 'agents' }], manuals: [] }, '/admin/connections/recipients': RECIPIENTS, '/admin/support': SUPPORT,
   '/admin/machine': MACHINE, '/admin/machine/runtime': RUNTIME, '/admin/machine/runtime/samples': SAMPLES, '/admin/machine/law-watch': { on: true, lastRun: { startedAt: at('12-21 05:00'), finishedAt: at('12-21 05:06'), read: 41, failed: 0 }, trouble: [], left: [] },
   '/admin/machine/logs': LOGS, '/admin/machine/logs/digests': { items: ['2026-12-20', '2026-12-19'].map((day) => ({ day, rows: 18240, nowRows: 18240, sha256: 'x', chain: 'x', intact: true })) }, '/admin/machine/logs/files': { items: [['api.log', 18.2], ['worker.log', 9.6], ['access.log', 31.4]].map(([name, mb]) => ({ name, size: mb * 1e6, updatedAt: ago(4) })), configured: true }, '/admin/machine/evidence': { items: [{ id: 'ev1', scope: 'tenant', tenantId: 't-mihon', reason: '不審なログインの調べ', createdKind: 'user', createdBy: '鈴木 美咲', rangeFrom: at('12-11 00:00'), rangeTo: at('12-18 10:00'), status: 'ready', size: 48_200_000, sha256: '9f2c41ab77e05d13c8', failure: null, createdAt: at('12-18 10:02'), readyAt: at('12-18 10:03'), deletedAt: null }] },
@@ -182,11 +194,14 @@ await takeAdminShots({
   ['ad-flow', '/admin', [keep('.flow'), "document.querySelector('details.fold').open = true;", marks([[1, '.flow'], [2, '.flow p.waiting', '', 'right'], [3, 'details.fold'], [4, '.backlog'], [5, '.events', '', 'left']])], { width: 1000 }],
   ['ad-effect', '/admin', ["click('集計');", wait(900), keep('.effect'), "click('2026 年 11 月');", wait(700), "{ let el = [...document.querySelectorAll('.effect-report h1, .effect-report h2, .effect-report h3, .effect-report h4')].find((x) => x.textContent === '時間の節約'); while (el) { const next = el.nextElementSibling; el.remove(); el = next; } }", marks([[1, '.effect .seg', '', 'left'], [2, '.effect .effect-headline'], [3, '.effect .tiles'], [4, '.effect .dash-grid'], [5, '.effect-reports .row', '', 'left'], [6, '.effect-report .btn', 'コピー', 'left']])], { width: 1000 }],
   ['ad-stats', '/admin', ["click('集計');", wait(900), off('.effect'), marks([[1, '.small-seg:not(.effect .small-seg)', '', 'after'], [2, 'main.canvas > .tiles'], [3, 'main.canvas > .dash-grid'], [4, '.table-scroll'], [5, '.dash-grid.three']])], { width: 1000 }],
-  ['ad-usage', '/admin/usage', [marks([[1, '.stats'], [2, '.meter'], [3, 'label.field'], [4, '.grid2 table'], [5, 'main.canvas > .stats'], [6, 'main.canvas > table']])]],
-  ['ad-runs', '/admin/runs', [`click('${agentName('minutes')}');`, wait(), marks([[1, '.fold-head'], [2, '.fold-row.open .error'], [3, '.fold-row.open .steps'], [4, '.run-calls li', '失敗'], [5, '.fold-row.open .kv']])]],
-  ['ad-schedules', '/admin/schedules', [marks([[1, 'tbody tr:first-child'], [2, 'tbody tr:first-child td:last-child .small', '', 'right'], [3, 'tbody tr:last-child td:last-child .status', '', 'after']])], { width: 1000 }],
+  ['ad-usage', '/admin/usage', ["document.querySelector('.grid2').remove(); document.querySelectorAll('main.canvas > .stats, main.canvas > table, main.canvas > h3, main.canvas > p').forEach((x) => x.remove());",
+    marks([[1, '.aiu-months'], [2, '.stats'], [3, '.meter'], [4, 'label.field'], [5, '.aiu-changes']])], { width: 1000 }],
+  ['ad-usage-detail', '/admin/usage', ["document.querySelectorAll('.card > :not(.grid2)').forEach((x) => x.remove());",
+    marks([[1, '.grid2 table'], [2, '.grid2 table:last-child', '', 'top'], [3, 'main.canvas > .stats'], [4, 'main.canvas > table']])], { width: 1000 }],
+  ['ad-runs', '/admin/runs', [`click('${agentName('minutes')}');`, wait(), marks([[1, '.audit-filter'], [2, '.fold-head'], [3, '.fold-row.open .error'], [4, '.fold-row.open .steps'], [5, '.run-calls li', '失敗'], [6, '.fold-row.open .kv']])], { width: 1000 }],
+  ['ad-schedules', '/admin/runs/schedules', [marks([[1, 'tbody tr:first-child'], [2, 'tbody tr:first-child td:last-child .status', '', 'after'], [3, 'tbody tr:last-child td:last-child .status', '', 'after'], [4, '.fold-row']])], { width: 1000 }],
   ['ad-audit', '/admin/audit', ["document.querySelectorAll('.audit-table tr.clickable')[1].click();", wait(), marks([[1, '.audit-filter'], [2, '.audit-filter .btn', '', 'after'], [3, 'tr[aria-expanded="true"]'], [4, '.audit-detail'], [5, 'main.canvas > .btn', '', 'after']])], { width: 1000 }],
-  ['ad-service', '/admin/service', [marks([[1, 'main.canvas select'], [2, '.stats'], [3, 'main.canvas > .card'], [4, '.row .btn', '書き出す', 'top']])]],
+  ['ad-service', '/admin/service', [marks([[1, '.service-months'], [2, 'main.canvas > .card'], [3, '.row .btn', '書き出す', 'left']])]],
   ['ad-security', '/admin', [keep('.agent-grid'), "[...document.querySelectorAll('.agent-state')].slice(1).forEach((x) => { x.style.display = 'none'; }); document.querySelector('.agent-grid').style.gridTemplateColumns = '380px';", marks([[1, '.security-watch .chip', '', 'after'], [2, '.security-watch .agent-body > .muted.small', 'Google', 'after'], [3, '.security-watch .agent-body > .small:not(.muted)', '', 'after']])], { width: 760, paths: { '/admin/dashboard/live': ALARM, '/admin/dashboard/stream': () => ({ ...sse, body: `data: ${JSON.stringify(ALARM)}\n\n` }) } }],
   ['ad-help-review', '/admin/helpReview', ["click('補足の案');", wait(900), marks([[1, 'tbody tr'], [2, '.note-suggestion select'], [3, '.note-suggestion textarea'], [4, '.note-suggestion .btn'], [5, 'button.link', '外す', 'after'], [6, 'main.canvas > table:last-of-type']])]],
   ['ad-recipients', '/admin/connectors/recipients', ["[...document.querySelectorAll('tbody tr')].slice(8).forEach((x) => { x.style.display = 'none'; });", marks([[1, 'tbody tr'], [2, 'tbody tr:nth-child(5)'], [3, 'tbody tr:nth-child(6)']])], { width: 1100 }],

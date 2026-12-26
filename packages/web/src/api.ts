@@ -270,7 +270,8 @@ export interface ServiceIncidentView {
 
 /** 月ごとの稼働の報告と、いま続いている障害。 */
 export interface ServiceReportView {
-  report: { month: string; minutes: number; downMinutes: number; uptime: number | null; maintenanceMinutes: number; incidents: ServiceIncidentView[] };
+  /** 新しい月から 12 か月まで（会社を作った月まで）。 */
+  reports: { month: string; minutes: number; downMinutes: number; uptime: number | null; maintenanceMinutes: number; incidents: ServiceIncidentView[] }[];
   open: ServiceIncidentView[];
 }
 
@@ -1366,8 +1367,14 @@ export interface AdminRun {
   requestedBy: string;
 }
 
+/** 実行の一覧の絞り込み（仕様書 第6.6.8.2節）。無いものは「すべて」。 */
+export interface AdminRunFilter { origin?: string; status?: string; agent?: string; user?: string }
+
+/** 絞り込みの選択肢。1 年の間に実際にあるものと、定時実行の登録にあるもの。 */
+export interface AdminRunChoices { origins: string[]; agents: { id: string; name: string }[]; people: { id: string; name: string }[] }
+
 /**
- * 管理者の定時実行の一覧の 1 行（仕様書 第6.6.8.2節）。
+ * 管理者の「実行の一覧」に出す定時実行の登録の 1 行（仕様書 第6.6.8.2節）。
  *
  * @remarks **業務の入力は入らない。** `blockedReason` は次の回に動かない理由（起動役と同じ判定）
  */
@@ -3886,8 +3893,8 @@ export const api = {
     approveSupport: (id: string, hours: number) => call<{ item: SupportGrant }>(`/admin/support/${encodeURIComponent(id)}/approve`, { method: 'POST', body: JSON.stringify({ hours }) }),
     denySupport: (id: string) => call<{ item: SupportGrant }>(`/admin/support/${encodeURIComponent(id)}/deny`, { method: 'POST', body: '{}' }),
     revokeSupport: (id: string) => call<{ item: SupportGrant }>(`/admin/support/${encodeURIComponent(id)}/revoke`, { method: 'POST', body: '{}' }),
-    /** 今月の AI の利用と上限（仕様書 第6.6.2節）。用途ごと・人ごと。費用は概算。 */
-    aiUsage: () => call<AiUsageView>('/admin/ai-usage'),
+    /** AI の利用と上限（仕様書 第6.6.2節）。月ごとの合計と、1 か月（省くと今月）の用途ごと・人ごと。費用は概算。 */
+    aiUsage: (month?: string) => call<AiUsageView>(`/admin/ai-usage${month ? `?month=${month}` : ''}`),
     /** 秘書が答えられなかった問い（仕様書 第11.13.6節）。誰が聞いたかは無い。 */
     knowledgeGaps: () => call<{ items: { question: string; count: number; lastAt: string; answered: { knowledgeId: string; title: string } | null }[]; keepDays: number }>('/admin/knowledge/gaps'),
     dismissKnowledgeGap: (question: string) => call<{ ok: true }>('/admin/knowledge/gaps/dismiss', { method: 'POST', body: JSON.stringify({ question }) }),
@@ -3900,7 +3907,11 @@ export const api = {
     createEffectReport: (month: 'this' | 'last') => call<{ report: EffectReport }>('/admin/effect/reports', { method: 'POST', body: JSON.stringify({ month }) }),
     /** Google ドキュメントに書き出す（本人の Google の接続）。 */
     /** 実行の一覧の `offset` から 1 ページ分と、すべての数（第6.8節 原則 u14）。 */
-    runs: (offset = 0) => call<{ items: AdminRun[]; total: number }>(`/admin/runs${offset > 0 ? `?offset=${offset}` : ''}`),
+    /** 実行の一覧（1 年まで）。起動経路・状態・業務・人で絞れる（仕様書 第6.6.8.2節）。 */
+    runs: (filter: AdminRunFilter = {}, offset = 0) => {
+      const q = new URLSearchParams(Object.entries({ ...filter, ...(offset > 0 ? { offset: String(offset) } : {}) }).filter(([, v]) => v) as [string, string][]).toString();
+      return call<{ items: AdminRun[]; total: number; choices: AdminRunChoices }>(`/admin/runs${q ? `?${q}` : ''}`);
+    },
     /** 会社の全員の定時実行（仕様書 第6.6.8.2節）。見るだけ。 */
     schedules: () => call<{ items: AdminSchedule[] }>('/admin/schedules'),
     /** 実行 1 件の状態だけ（仕様書 第6.6.8節）。**中身は返らない。** */
@@ -4049,7 +4060,7 @@ export const api = {
     saveSettings: <K extends keyof TenantSettings>(section: K, value: TenantSettings[K]) =>
       call(`/admin/settings/${section}`, { method: 'PUT', body: JSON.stringify(value) }),
     /** 月ごとの稼働の報告（仕様書 第16.11.3節 G-9）。 */
-    serviceReport: (month: string) => call<ServiceReportView>(`/admin/service-report?month=${encodeURIComponent(month)}`),
+    serviceReport: () => call<ServiceReportView>('/admin/service-report'),
     /** データの渡し先（委託先）の一覧（仕様書 第16.11.3節 G-3）。 */
     dataRecipients: () => call<{ items: DataRecipient[] }>('/admin/connections/recipients'),
     /** 印影（社印）を登録する（仕様書 第15.2.3節）。 */
@@ -4424,6 +4435,8 @@ export const api = {
   /** 実行を途中で止める（仕様書 第9.3.1節）。止められるのは依頼した本人だけ。 */
   cancelRun: (id: string) =>
     call<{ ok: true; leftoverLinks: string[] }>(`/runs/${id}/cancel`, { method: 'POST' }),
+  /** 実行履歴から削除する（仕様書 第6.2.4.2節）。元に戻せない。終わったものを、依頼した本人だけ。 */
+  removeRun: (id: string) => call<{ ok: true }>(`/runs/${id}`, { method: 'DELETE' }),
   /** 承認待ち。どの業務か、だれの依頼かを添える（仕様書 第6.2.4節・第6.2.4.1節）。 */
   approvals: () => call<{ items: ApprovalView[] }>('/approvals'),
   /** 本人が判断したもの（新しい順に 50 件ずつ。`total` はすべての数。仕様書 第6.8節 原則 u14）。 */
@@ -4482,9 +4495,18 @@ export function setSecretaryScreen(screen: SecretaryScreen | null): void {
   secretaryScreen = screen;
 }
 
-/** 今月の AI の利用と上限（管理者ページの利用状況。仕様書 第6.6.2節）。 */
+/** 利用状況の 1 か月の合計。 */
+export interface AiUsageMonthTotal { month: string; costJpy: number; calls: number }
+
+/** AI の利用と上限（管理者ページの利用状況。仕様書 第6.6.2節）。 */
 export interface AiUsageView {
+  /** 見ている月と今月（`YYYY-MM`）。 */
   month: string;
+  current: string;
+  /** 選べる月（古い順。12 か月まで）。 */
+  months: AiUsageMonthTotal[];
+  /** 比べる前の月。`untilDay` はその日までの分、`fromDay` は記録がその日から。記録が無ければ `null`。 */
+  prev: (AiUsageMonthTotal & { untilDay: number | null; fromDay: number | null }) | null;
   /** 記録の仕組みが動いているか。 */
   recorded: boolean;
   settings: { monthlyJpy: number | null; perUserShare: number };
@@ -4497,8 +4519,8 @@ export interface AiUsageView {
   userLimitJpy: number | null;
   usedJpy: number;
   calls: number;
-  byPurpose: { purpose: string; label: string; costJpy: number; calls: number }[];
-  byUser: { userId: string | null; name: string; costJpy: number; calls: number; over: boolean }[];
+  byPurpose: { purpose: string; label: string; costJpy: number; calls: number; prevJpy: number | null }[];
+  byUser: { userId: string | null; name: string; costJpy: number; calls: number; prevJpy: number | null; over: boolean }[];
 }
 
 /** ローカルの形の「機械」の様子（仕様書 第8.6.7節）。 */

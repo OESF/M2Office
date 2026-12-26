@@ -546,7 +546,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `POST /v1/schedules/:id/trigger` | 次の回を今にする（動作確認用） |
 | `DELETE /v1/schedules/:id` | 本人の定時実行を消す。動いている実行は止めない。拡張機能の時刻の入口から作ったものは消さずに止める（`stopped: true`。仕様書 第54.5.1節） |
 | `GET /v1/admin/usage` | 管理者: エージェント別の利用量 |
-| `GET /v1/admin/service-report` | 管理者: 月ごとの稼働の報告（`?month=YYYY-MM`。稼働率（計画停止を除く）・止まった時間・計画停止の時間・その会社に関わる障害の経過）と、いま続いている障害（仕様書 第16.11.3節 G-9） |
+| `GET /v1/admin/service-report` | 管理者: 月ごとの稼働の報告（稼働率（計画停止を除く）・止まった時間・計画停止の時間・その会社に関わる障害の経過）と、いま続いている障害。`reports` は新しい月から 12 か月まで（会社を作った月まで）、`report` は今月。`?month=YYYY-MM` なら、その月の `report` だけ（仕様書 第16.11.3節 G-9） |
 | `GET /v1/admin/machine` | 管理者: ローカルの形の「サーバー」の様子（版・各部の動き・ディスク・証明書・ローカル AI・バックアップ。仕様書 第8.6.7節）と全体の状態（`health`。core の `machineHealth`。第23.8.7節「全体の状態」）。クラウドの形では 404 |
 | `GET /v1/admin/machine/runtime` | 管理者: 稼働環境（M2Office の版・API とワーカーの Node.js の段階とサポートの終わり・PostgreSQL・OS と CPU・メモリー・稼働の形・推論・起動の時刻。API とワーカーが 5 分ごとに置く `runtime_beats` から組み立てる。仕様書 第8.6.7.1節）。クラウドの形では 404（運営の `/v1/ops/runtime` だけ）。データベースの大きさと接続の数・上限（`database`）も返す |
 | `GET /v1/admin/machine/runtime/samples?days=1\|7` | 管理者: サーバーの資源の推移（CPU の負荷・メモリー・Swap・ディスクの使っている割合 % と、受けた・送った通信の速さ Mbps。1 日は 5 分ごと、7 日は 30 分ごと。API が 5 分ごとに `runtime_samples` に置き 7 日で消す）と、直近 24 時間の通信量の合計（`net`）。仕様書 第23.8.7節「機械の資源の図」「ネットワークの様子」。クラウドの形では 404 |
@@ -558,8 +558,9 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `POST /v1/machine-admin/login` | ローカルの形のサーバーの管理者のログイン（`id`・`password`・`code`。認証アプリの 6 桁）。署名した Cookie `m2o_machine`（8 時間）と CSRF の印を返す。5 回の間違いで 15 分 429。会社の判定より前に置く。クラウドの形・サーバーの管理者を作っていないサーバーでは 404（仕様書 第8.6.3節） |
 | `GET /v1/machine-admin/me`・`POST /v1/machine-admin/logout` | サーバーの管理者のログイン状態・ログアウト |
 | `/v1/machine-admin/machine/…` | サーバーの管理者: 管理者ページの `/v1/admin/machine/…` と同じ口（様子・更新・バックアップ・システムログ・証拠保全）。状態を変える操作は CSRF の印が要る。データベースにつながらないときは `GET /machine` だけ返し、ほかは 503 |
-| `GET /v1/admin/ai-usage` | 管理者: 今月の AI の利用と上限（会社の月の上限・1 人の上限・用途ごと・人ごと。仕様書 第6.6.2節）。上限は `PUT /v1/admin/settings/aiLimits`（`monthlyJpy`・`perUserShare`）。AI の利用の上限に当たった要求は 429 |
-| `GET /v1/admin/runs` | 管理者: 全利用者の実行の状態（中身は返さない） |
+| `GET /v1/admin/ai-usage` | 管理者: AI の利用と上限（会社の月の上限・1 人の上限・用途ごと・人ごと。仕様書 第6.6.2節）。`month`（`YYYY-MM`）で月を選ぶ（省くと今月。記録の無い月は 404）。`months` は選べる月の合計（12 か月まで）、`prev` は比べる前の月（今月を見るときは同じ日の同じ時刻まで。`untilDay`・`fromDay`）、各行の `prevJpy` は前の月の額。上限は `PUT /v1/admin/settings/aiLimits`（`monthlyJpy`・`perUserShare`）。AI の利用の上限に当たった要求は 429 |
+| `GET /v1/admin/runs` | 管理者: 全利用者の実行の状態（中身は返さない）。1 年まで。`origin`（起動経路）・`status`・`agent`・`user` で絞り、`offset` で 50 件ずつ。`choices` は絞り込みの選択肢（仕様書 第6.6.8.2節） |
+| `DELETE /v1/runs/:id` | 本人: 終わった実行を実行履歴から削除する。元に戻せない。動いているものは 409、本人のものでなければ 404（仕様書 第6.2.4.2節） |
 | `GET /v1/admin/schedules` | 管理者: 会社の全員の定時実行（人・業務・繰り返し・次回・前回・状態）。次の回に動かないものは、起動役と同じ判定（`scheduleBlocker`）の理由を添える。**業務の入力は返さない**。操作の口は無い（仕様書 第6.6.8.2節） |
 | `GET /v1/admin/runs/:id` | 管理者: 実行 1 件の**状態だけ**。段の表示名と状態・失敗の理由・費用・削減時間まで。**入力・段の入出力・成果物は返さない**（仕様書 第6.6.8節、不変則 I-10） |
 | `GET /v1/admin/users` | 管理者: 利用者の一覧 |

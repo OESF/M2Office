@@ -5,7 +5,7 @@
  */
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { REJECT_REASON_MAX, hideInternalIds, roleLabel, type Artifact, type RunStep } from '@m2office/shared';
+import { JOB_ORIGIN_LABELS, REJECT_REASON_MAX, hideInternalIds, roleLabel, type Artifact, type RunStep } from '@m2office/shared';
 import {
   api, describeError, type AgentSummary, type ApprovalView, type DecidedApprovalView, type JsonSchemaField, type RunDetail,
 } from './api.js';
@@ -894,6 +894,11 @@ function ago(at: string): string {
   if (min < 60) return `${min} 分前`;
   const h = Math.round(min / 60);
   return h < 24 ? `${h} 時間前` : `${Math.round(h / 24)} 日前`;
+}
+
+/** 起動経路の呼び名。記録に無ければ「—」。 */
+export function originLabel(origin: string | null): string {
+  return (JOB_ORIGIN_LABELS as Record<string, string>)[origin ?? ''] ?? origin ?? '—';
 }
 
 /** ステップと実行の状態を、利用者向けの言葉に直す（仕様書 原則 u1）。 */

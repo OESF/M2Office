@@ -1233,6 +1233,7 @@ export function buildDeps(): AppDeps {
       const { from, to } = monthRange(month);
       return serviceReport(month, await opsSide.serviceIncidents(tenantId, from, to), new Date());
     },
+    serviceReports: (tenantId) => opsSide.serviceReports(tenantId),
     extensionTable: async (who, id) => {
       // ID は「拡張機能の ID/表の鍵」。画面の表の書き出しと同じく、利用範囲の中の人だけ（第50章）
       const [extId = '', tableKey = ''] = id.split('/');

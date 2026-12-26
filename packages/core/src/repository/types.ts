@@ -5,12 +5,24 @@
  */
 
 import type {
-  Approval, Artifact, AuditEvent, Brief, Job, Notification, Run, RunStep, Schedule, Session,
+  Approval, Artifact, AuditEvent, Brief, Job, JobOrigin, Notification, Run, RunStatus, RunStep, Schedule, Session,
   StoredFile, Tenant, TenantSettings, User, UserGroup, GroupChatSpace, UserSettings, TaxCategory,
 } from '@m2office/shared';
 import type { ConnectorDeclaration } from '../extensions/connectors.js';
 import type { ToolGap } from '../tools/gaps.js';
 import type { ConnectionProfile } from '../connectors/profile.js';
+
+/**
+ * 実行の絞り込み（一覧と件数で同じ条件を使う）。
+ *
+ * @remarks 本人が実行履歴から削除したものは、`requestedBy` で絞ったときは除く。`removed` を付ければ含める（管理者の一覧・同じ業務を 2 度始めないための確かめ）
+ */
+export interface RunFilter {
+  requestedBy?: string; agentId?: string; status?: RunStatus; origin?: JobOrigin;
+  /** この時刻から後に始まったものだけ（管理者の一覧は 1 年まで。仕様書 第19.3節） */
+  since?: string;
+  removed?: boolean;
+}
 
 /** 質問に答える業務の実行 1 件（{@link Repository.listAskedRuns}）。 */
 export interface AskedRun {
@@ -58,10 +70,24 @@ export interface Repository {
    */
   listRunsWithJobs(
     tenantId: string,
-    opts: { limit: number; requestedBy?: string; agentId?: string; before?: string; offset?: number; kept?: boolean },
+    opts: RunFilter & { limit: number; before?: string; offset?: number; kept?: boolean },
   ): Promise<{ run: Run; job: Job }[]>;
-  /** 実行の数（依頼した人・業務で絞れる）。実行履歴の画面のページを数える（第6.8節 原則 u14）。 */
-  countRuns(tenantId: string, opts: { requestedBy?: string; agentId?: string }): Promise<number>;
+  /** 実行の数（一覧と同じ条件で絞れる）。画面のページを数える（第6.8節 原則 u14）。 */
+  countRuns(tenantId: string, opts: RunFilter): Promise<number>;
+  /** `since` から後の実行にある、業務・依頼した人・起動経路の種類（管理者の一覧の絞り込みの選択肢。仕様書 第6.6.8.2節）。 */
+  runFacets(tenantId: string, since: string): Promise<{ agents: { id: string; name: string | null }[]; userIds: string[]; origins: JobOrigin[] }>;
+  /**
+   * 本人が実行履歴から削除する（仕様書 第6.2.4.2節）。結果・途中の記録・通知の本文・ブリーフを消し、本人の一覧に出さない。扱ったファイルの ID を返す（中身は呼び出し側が置き場から消す）。
+   *
+   * @remarks 承認で見せた中身は、承認した人の履歴（第6.2.5節）なので残す。書類・ナレッジ・配信など、ほかの所で使っているファイルも残す
+   */
+  removeRun(tenantId: string, userId: string, runId: string, at: string): Promise<string[]>;
+  /** `before` より前に削除された実行の、依頼の入力を消す（仕様書 第6.2.4.2節）。消した数を返す。 */
+  clearRemovedInputs(tenantId: string, before: string): Promise<number>;
+  /** 終わった実行のうち、`before` より前に始まり、途中の記録をまだ消していないもの（古い順。仕様書 第19.3節）。 */
+  listRunsToCompact(tenantId: string, before: string, limit: number): Promise<string[]>;
+  /** 実行の途中の記録を消す。`kept` は残す段（途中の記録を落としたもの）、`removed` は消す段の ID。 */
+  compactRun(tenantId: string, runId: string, kept: RunStep[], removed: string[], at: string): Promise<void>;
   /** エージェント別の実行件数・トークン・費用を集計する。 */
   usageByAgent(tenantId: string): Promise<{ agentId: string; runs: number; tokens: number; costJpy: number }[]>;
   /** 実行待ちのジョブを 1 件取り出して `running` にする（ワーカー用）。 */

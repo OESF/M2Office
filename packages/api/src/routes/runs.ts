@@ -1,5 +1,5 @@
 /**
- * @file 実行の詳細（ステップ・根拠・成果物）を返す API と、実行を途中で止める API。
+ * @file 実行の詳細（ステップ・根拠・成果物）を返す API と、実行を途中で止める API・実行履歴から削除する API。
  *
  * 詳細は画面の実行の詳細が表示する。
  *
@@ -115,6 +115,28 @@ export function runsRoute(deps: AppDeps) {
     // 中止は、すでに起きたことを取り消さない。作りかけの文書があれば示す（第9.3.1節）
     const leftoverLinks = await createdDriveLinks(deps.repo, ctx.tenant.id, run.id);
     return c.json({ ok: true, leftoverLinks });
+  });
+
+  /**
+   * 実行履歴から削除する（仕様書 第6.2.4.2節）。結果と途中の記録を消し、本人の一覧に出さない。元に戻せない。
+   *
+   * 削除できるのは**依頼した本人だけ**で、終わった実行だけ。いつ・誰が・何の業務を使ったかは、管理者の一覧と集計に残る。
+   */
+  app.delete('/:id', async (c) => {
+    const ctx = c.get('ctx');
+    const id = c.req.param('id');
+    const run = await deps.repo.getRun(ctx.tenant.id, id);
+    const job = run ? await deps.repo.getJob(ctx.tenant.id, run.jobId) : null;
+    // 本人のものでなければ、存在自体を示さない
+    if (!run || job?.requestedBy !== ctx.user.id) return c.json({ error: '実行が見つかりません' }, 404);
+    if (CANCELLABLE.has(run.status)) return c.json({ error: 'まだ終わっていません。止めてから削除してください' }, 409);
+    const at = new Date().toISOString();
+    for (const file of await deps.repo.removeRun(ctx.tenant.id, ctx.user.id, id, at)) await deps.files.remove(ctx.tenant.id, file).catch(() => undefined);
+    // 消した中身は監査ログに入れない
+    await deps.repo.appendAudit({
+      id: randomUUID(), tenantId: ctx.tenant.id, actorType: 'user', actorId: ctx.user.id, action: 'run.remove', targetType: 'run', targetId: id, detail: {}, occurredAt: at,
+    });
+    return c.json({ ok: true });
   });
 
   return app;

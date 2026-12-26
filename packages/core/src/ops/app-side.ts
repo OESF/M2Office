@@ -15,7 +15,7 @@ import type { OperatorProfile } from './store.js';
 
 /** 顧客の側が読む運営主体（郵便番号は運営の画面だけが使うので、顧客の側の関数は返さない。移行 178）。 */
 export type AppOperatorProfile = Omit<OperatorProfile, 'postalCode'>;
-import type { ServiceIncident } from './incidents.js';
+import { monthRange, serviceReports, serviceReportSince, type ServiceIncident, type ServiceReport } from './incidents.js';
 
 /** 運営主体の設定を覚えておく長さ（5 分）。 */
 const PROFILE_TTL_MS = 5 * 60_000;
@@ -52,6 +52,13 @@ export class OpsAppSide {
     const { rows } = await this.pool.query('select * from m2o_service_incidents($1, $2, $3)', [tenantId, from.toISOString(), to.toISOString()]);
     const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
     return rows.map((r) => ({ id: r.id, title: r.title, impact: r.impact, body: r.body, updates: r.updates ?? [], startedAt: iso(r.started_at)!, endedAt: iso(r.ended_at) }));
+  }
+
+  /** その会社の、今月までの稼働の報告（新しい月から。12 か月か、会社を作った月まで。第16.11.3節 G-9）。 */
+  async serviceReports(tenantId: string, now: Date = new Date()): Promise<ServiceReport[]> {
+    const { rows } = await this.pool.query('select created_at from tenants where id = $1', [tenantId]);
+    const since = serviceReportSince(now, rows[0] ? new Date(rows[0].created_at as string) : null);
+    return serviceReports(since, await this.serviceIncidents(tenantId, monthRange(since).from, now), now);
   }
 
   async recordDaily(day: string): Promise<number> {

@@ -97,7 +97,7 @@ export class ProactiveWatcher {
     if (this.deps.patrol && !await this.deps.patrol.turn({ tenantId, userId: user.id }, 'calendar', user.id, now)) return [];
     const tz = prefs.profile.timezone || 'Asia/Tokyo';
     const p = { tenantId, userId: user.id };
-    const recent = await repo.listRunsWithJobs(tenantId, { limit: 50, requestedBy: user.id });
+    const recent = await repo.listRunsWithJobs(tenantId, { limit: 50, requestedBy: user.id, removed: true });
     const started: string[] = [];
 
     // 前日の移動の知らせがまだなら、48 時間分を 1 回だけ読み、会議の直前の準備にも使う

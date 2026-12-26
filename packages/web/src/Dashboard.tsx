@@ -10,6 +10,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { DEFAULT_AVATAR, presetAvatarUrl } from '@m2office/shared';
 import { api, describeError, type ChecklistItem, type DashboardLive, type DashboardStats, type SecurityWatchStatus } from './api.js';
+import { originLabel } from './components.js';
 import { HealthList } from './health.js';
 import { EffectHeadline, EffectPanel } from './Effect.js';
 import { HelpTip, openHelp } from './help.js';
@@ -855,10 +856,6 @@ function LayerBar({ s }: { s: DashboardStats['secretary'] }) {
 
 function stateLabel(s: string): string {
   return ({ done: '完了', current: '実行中', waiting: '判断待ち', failed: '失敗', todo: 'これから' } as Record<string, string>)[s] ?? s;
-}
-
-function originLabel(o: string): string {
-  return ({ menu: 'メニュー', secretary: '秘書', schedule: '定時実行', api: 'API', rule: '決まり', mail: 'メール', chat: 'Chat', form: 'フォーム', call: '外からの呼び出し' } as Record<string, string>)[o] ?? o;
 }
 
 const time = (iso: string) =>

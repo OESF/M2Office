@@ -172,6 +172,7 @@ export {
 } from './inventory/market.js';
 export { forecastDemand, runDemandForecasts, demandBase, baseFactor, askDemandFactors, demandDue, DEMAND_FACTOR_MIN, DEMAND_FACTOR_MAX, type DemandBase } from './inventory/demand.js';
 export { purgeRecruitingRuns, RECRUITING_KEEP_MS } from './agents/recruiting-retention.js';
+export { compactSteps, runRecordsSince, tidyRunRecords, REMOVED_INPUT_KEEP_DAYS, RUN_RECORD_KEEP_DAYS, type RunRecordsRepo } from './retention/run-records.js';
 export { QA_AGENT_ID, QA_KEEP_MS, qaRunsToPurge, tidyQaHistory } from './retention/qa-history.js';
 export { purgeIncomeReturns } from './accounting/returns/income-keep.js';
 export { INCOME_AGENT_ID, INCOME_KEEP_MS, SOLE_INCOME_DESK, purgeIncomeRuns, withoutIncomeAgent } from './accounting/agents.js';
@@ -286,6 +287,7 @@ export {
   effectiveMonthlyLimit, jstMonth, purposeGroup, AI_LIMIT_COMPANY_MESSAGE, AI_LIMIT_USER_MESSAGE, AI_LIMIT_PLATFORM_MESSAGE, AI_LIMIT_TRIAL_MESSAGE,
   type AiUsageScope, type AiUsageEntry, type AiUsageTotals, type AiUsageStore, type AiLimitSource, type AiUsageMeterDeps, type PlatformAiCap,
 } from './usage/ai-usage.js';
+export { shiftMonth, monthStart, fillMonths, previousRange, withPrevious, AI_USAGE_MONTHS, type AiUsageMonth, type AiUsageMonthView, type AiUsagePrevRange, type AiUsageCompared } from './usage/months.js';
 export { purposeLabel } from './usage/purpose-labels.js';
 export * from './effect/index.js';
 export { voiceWords, voiceWordsLine, correctHeard, mishearOf, addMishear, toKatakana, VOICE_WORDS_MAX, MISHEARS_MAX, type VoiceWord, type Mishear, type VoiceWordsDeps } from './secretary/voice-words.js';
@@ -313,7 +315,7 @@ export {
   type Operator, type OpsSession, type TenantOverview, type OpsAuditEntry,
   type OperatorProfile, type OpsPlatformAiSettings, type TenantDetail, type ServerStatus, type StatusRequest, type OpsProxyGrant, type OpsPasskey, type OpsDemo, OPS_PASSKEY_MAX, OPS_ENROLL_CODE_HOURS, OpsAppSide,
   proxyAllowed, ProxyAccessStore, PROXY_HOURS, PROXY_DEFAULT_HOURS, type ProxyScope, type ProxyGrant, type ProxySessionInfo,
-  serviceReport, monthRange, INCIDENT_IMPACT_LABEL, type IncidentImpact, type ServiceIncident, type ServiceReport, type OpsIncident,
+  serviceReport, serviceReports, serviceReportSince, serviceIncidentsOf, SERVICE_REPORT_MONTHS, monthRange, INCIDENT_IMPACT_LABEL, type IncidentImpact, type ServiceIncident, type ServiceReport, type OpsIncident,
   loadOpsManual, searchOpsManual, linkChapters, opsManualImageRefs, readOpsManualImage, OPS_MANUAL_INTRO, type OpsManualChapter, type OpsManualEntry, type OpsManualImageRef,
   readCloudBackupRun, readRestorePoints, nextNightlyRun, cloudBackupView, CLOUD_BACKUP_STALE_MS, type CloudBackupRun, type CloudBackupInventory, type CloudBackupView, type RestorePoint, type WalArchiveStatus,
   HealthAlerter, nextHealthAlert, healthAlertText, postHealthAlert, HEALTH_ALERT_REMIND_MS, HEALTH_ALERT_INTERVAL_MS, INITIAL_HEALTH_ALERT_STATE, type HealthAlertKind, type HealthAlertState,

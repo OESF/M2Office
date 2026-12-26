@@ -5,8 +5,11 @@
  */
 
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
-import { api, ApiError, describeError, type AdminRun, type AdminRunStatus, type AdminSchedule, type AiUsageView, type AuditFilter, type AuditRowView, type Me, type SupportGrant, type RunDetail } from './api.js';
-import { RunView, statusLabel, SuspendedBanner } from './components.js';
+import { api, ApiError, describeError, type AdminRun, type AdminRunChoices, type AdminRunFilter, type AdminRunStatus, type AdminSchedule, type AuditFilter, type AuditRowView, type Me, type SupportGrant, type RunDetail } from './api.js';
+import { RUN_STATUSES } from '@m2office/shared';
+import { yen } from './ai-usage-changes.js';
+import { AiUsage } from './AiUsage.js';
+import { originLabel, RunView, statusLabel, SuspendedBanner } from './components.js';
 import { DemoBanner } from './demo-terms.js';
 import { MachinePanel } from './Machine.js';
 import {
@@ -25,10 +28,9 @@ import { HelpCenter, PageTitle, useOpenHelp } from './help.js';
 import { Pager, usePaged } from './Pager.js';
 import { AppVersionBadge } from './launcher.js';
 import { Icon, NavHeading, NavItem, SideNavLayout, ThemeToggle, type IconName } from './nav.js';
-import { SaveButton } from './save.js';
 
 type Tab =
-  | 'dashboard' | 'usage' | 'runs' | 'schedules' | 'company' | 'agents' | 'crews' | 'extensions' | 'users' | 'knowledge' | 'audit'
+  | 'dashboard' | 'usage' | 'runs' | 'company' | 'agents' | 'crews' | 'extensions' | 'users' | 'knowledge' | 'audit'
   | 'connectors' | 'setup' | 'help' | 'helpReview' | 'machine' | 'support' | 'service';
 
 /**
@@ -123,8 +125,7 @@ const TABS: {
   { id: 'usage', label: '利用状況', icon: 'usage', description: '業務ごとの実行の件数と費用', group: '記録' },
   // 月ごとの稼働率と障害・計画停止（仕様書 第16.11.3節 G-9。クラウドの形だけ）
   { id: 'service', label: '稼働の報告', icon: 'notifications', description: '月ごとの稼働率と、障害・計画停止の経過', group: '記録' },
-  { id: 'runs', label: '実行の一覧', icon: 'runs', description: '全員の実行の状態と費用（中身は見られません）', group: '記録' },
-  { id: 'schedules', label: '定時実行の一覧', icon: 'schedules', description: '全員の定時実行と、動かないものの理由（見るだけ）', group: '記録' },
+  { id: 'runs', label: '実行の一覧', icon: 'runs', description: '全員の実行の状態と費用、定時実行（中身は見られません）', group: '記録' },
   { id: 'audit', label: '監査ログ', icon: 'audit', description: '誰が何をしたかの記録', group: '記録' },
   { id: 'support', label: 'サポートの閲覧', icon: 'users', description: '運営のサポートが会社の画面を見ることを許す・断る・切る', group: '記録' },
   { id: 'helpReview', label: 'ヘルプの見直し', icon: 'help', description: '秘書が答えられなかった使い方の質問と、記事が役に立ったか', group: '記録' },
@@ -149,6 +150,8 @@ function adminFromUrl(): { tab: Tab; page: string; article: string | null } {
   if (r.tab === 'extensions' && /[?&](share|community)=/.test(location.search)) r.tab = 'crews';
   // コミュニティのクルーの案内（?community=…）は「追加」で開く（第54.7.2節）
   if (r.tab === 'crews' && /[?&]community=/.test(location.search)) r.page = 'add';
+  // 定時実行は、実行の一覧を「定時実行」で絞った画面（/admin/runs/schedules。第6.6.8.2節）。前の /admin/schedules もここへ
+  if (r.tab === 'schedules' || (r.tab === 'runs' && r.page === 'schedules')) return { tab: 'runs', page: 'schedules', article: null };
   const t = TABS.find((x) => x.id === r.tab);
   if (!t) return { tab: 'dashboard', page: '', article: null };
   if (t.id === 'help') return { tab: 'help', page: '', article: r.page };
@@ -313,9 +316,8 @@ export function Admin({ me, onLogout }: { me: Me; onLogout: () => void }) {
             {tab === 'usage' && <Usage />}
             {tab === 'service' && <ServiceReport />}
             {tab === 'machine' && <MachinePanel fns={api.admin} help={{ article: 'admin-machine', text: '社内に置いたサーバーの様子とバックアップです。業務の中身は出ません。' }} />}
-            {tab === 'runs' && <Runs viewer={me.proxy?.scope === 'runs' ? me.user.id : null} />}
+            {tab === 'runs' && <Runs viewer={me.proxy?.scope === 'runs' ? me.user.id : null} page={page} onPage={setPage} />}
             {tab === 'support' && !me.proxy && <SupportAccess />}
-            {tab === 'schedules' && <TenantSchedules />}
             {tab === 'company' && <CompanySettings page={page} />}
             {tab === 'agents' && <AgentSettings page={page} />}
             {tab === 'crews' && <ExtensionSettings kind="crew" focus={extFocus} onOtherKind={() => setTab('extensions')} page={page} onPage={setPage} />}
@@ -360,7 +362,7 @@ function Usage() {
     <>
       <PageTitle trail={['利用状況']} help={{
         article: 'admin-usage',
-        text: '今月の AI の利用と上限、業務ごとのこれまでの実行件数と推論の費用です。費用は概算で、請求額ではありません。',
+        text: '月ごとの AI の利用と前の月からの増減、今月の上限、業務ごとのこれまでの実行件数と推論の費用です。費用は概算で、請求額ではありません。',
       }} />
       <AiUsage />
       {error && <p className="error">{error}</p>}
@@ -390,93 +392,70 @@ function Usage() {
   );
 }
 
-/** 円の表し方。 */
-const yen = (v: number) => `${Math.round(v).toLocaleString('ja-JP')} 円`;
-
-/**
- * 今月の AI の利用と上限（仕様書 第6.6.2節、ADR-0079）。会社の月の上限と 1 人の割合を決め、用途ごと・人ごとの内訳を見る。
- */
-function AiUsage() {
-  const [data, setData] = useState<AiUsageView | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [limit, setLimit] = useState('');
-  const [share, setShare] = useState(4);
-  const load = useCallback(() => {
-    api.admin.aiUsage().then((d) => {
-      setData(d);
-      setLimit(d.settings.monthlyJpy === null ? '' : String(d.settings.monthlyJpy));
-      setShare(Math.round(d.settings.perUserShare * 10));
-    }).catch((e) => setError(describeError(e, '読み込めませんでした')));
-  }, []);
-  useEffect(load, [load]);
-  const save = () => api.admin.saveSettings('aiLimits', { monthlyJpy: limit.trim() === '' ? null : Number(limit), perUserShare: share / 10 })
-    .then(() => { setError(null); load(); });
-  if (!data) return error ? <p className="error">{error}</p> : null;
-  const ratio = data.monthlyJpy ? Math.min(1, data.usedJpy / data.monthlyJpy) : 0;
-  return (
-    <div className="card">
-      <h3>今月の AI の利用（{Number(data.month.slice(5))} 月）</h3>
-      <div className="stats">
-        <div className="stat"><span>使った額</span><strong>{yen(data.usedJpy)}</strong></div>
-        <div className="stat"><span>会社の上限</span><strong>{data.monthlyJpy === null ? '上限なし' : yen(data.monthlyJpy)}</strong></div>
-        <div className="stat"><span>1 人の上限</span><strong>{data.userLimitJpy === null ? '—' : yen(data.userLimitJpy)}</strong></div>
-      </div>
-      {data.monthlyJpy !== null && (
-        <div className={`meter${ratio >= 1 ? ' over' : ratio >= 0.8 ? ' warn' : ''}`} role="progressbar" aria-valuenow={Math.round(ratio * 100)} aria-valuemin={0} aria-valuemax={100}>
-          <span style={{ width: `${ratio * 100}%` }} />
-        </div>
-      )}
-      {data.monthlyJpy !== null && data.usedJpy >= data.monthlyJpy && <p className="warn-msg small">上限に達したため、新しい業務と AI を使う秘書への依頼を止めています</p>}
-      <div className="row">
-        <label className="field">月の上限（円）
-          <input inputMode="numeric" value={limit} placeholder={data.platformCap !== null ? `${data.platformCap.toLocaleString('ja-JP')} まで` : '上限なし'}
-            onChange={(e) => setLimit(e.target.value.replace(/[^0-9]/g, ''))} />
-        </label>
-        <label className="field">1 人の上限
-          <select value={share} onChange={(e) => setShare(Number(e.target.value))}>
-            {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => <option key={n} value={n}>会社の上限の {n} 割</option>)}
-          </select>
-        </label>
-        <SaveButton value={{ limit: limit.trim(), share }} run={save}
-          saved={{ limit: data.settings.monthlyJpy === null ? '' : String(data.settings.monthlyJpy), share: Math.round(data.settings.perUserShare * 10) }} />
-      </div>
-      {error && <p className="error">{error}</p>}
-      {data.byPurpose.length > 0 && (
-        <div className="grid2">
-          <table className="table">
-            <thead><tr><th>用途</th><th className="num">回数</th><th className="num">額</th></tr></thead>
-            <tbody>{data.byPurpose.map((p) => <tr key={p.purpose}><td>{p.label}</td><td className="num">{p.calls}</td><td className="num">{yen(p.costJpy)}</td></tr>)}</tbody>
-          </table>
-          <table className="table">
-            <thead><tr><th>人</th><th className="num">回数</th><th className="num">額</th></tr></thead>
-            <tbody>{data.byUser.map((u) => (
-              <tr key={u.userId ?? 'system'}>
-                <td>{u.name} {u.over && <span className="badge warn">上限</span>}</td><td className="num">{u.calls}</td><td className="num">{yen(u.costJpy)}</td>
-              </tr>
-            ))}</tbody>
-          </table>
-        </div>
-      )}
-    </div>
-  );
-}
-
 /**
  * @param viewer 代理アクセスで業務の結果まで許されたとき、許した管理者の ID（その人が依頼した実行だけ中身を開ける。第23.6.1節）
  */
-function Runs({ viewer }: { viewer: string | null }) {
+function Runs({ viewer, page, onPage }: { viewer: string | null; page: string; onPage: (page: string) => void }) {
+  const [filter, setFilter] = useState<AdminRunFilter>({});
+  const [choices, setChoices] = useState<AdminRunChoices>({ origins: [], agents: [], people: [] });
+  // きっかけの「定時実行」は URL に持つ（/admin/runs/schedules。リンクで開けるように）
+  const scheduled = page === 'schedules';
+  const active: AdminRunFilter = { ...filter, origin: scheduled ? 'schedule' : filter.origin };
   // 50 件ずつのページで送る（第6.8節 原則 u14）
-  const paged = usePaged((offset) => api.admin.runs(offset));
+  const paged = usePaged((offset) => api.admin.runs(active, offset).then((r) => { setChoices(r.choices); return r; }), JSON.stringify(active));
   const error = paged.error ? describeError(paged.error, '読み込めませんでした') : null;
-  const { data: users } = useLoad(api.admin.users);
-  const nameOf = (id: string | null) => users?.items.find((u) => u.id === id)?.displayName ?? id ?? '—';
+  const { data: schedules, error: scheduleError } = useLoad(api.admin.schedules);
+  const nameOf = (id: string) => choices.people.find((u) => u.id === id)?.name ?? id;
+  const set = (k: keyof AdminRunFilter, v: string) => setFilter((f) => ({ ...f, [k]: v || undefined }));
+  const setOrigin = (v: string) => { set('origin', v === 'schedule' ? '' : v); onPage(v === 'schedule' ? 'schedules' : ''); };
+  const blocked = schedules?.items.filter((s) => s.state === 'blocked').length ?? 0;
+  const shown = schedules?.items.filter((s) => (!filter.user || s.userId === filter.user) && (!filter.agent || s.agentId === filter.agent));
   return (
     <>
       <PageTitle trail={['実行の一覧']} help={{
-        article: 'admin-runs',
-        text: '業務の状態です（新しい順）。行を押すと、段の進みと失敗の理由が出ます。入力や成果物の中身は出ません。',
+        article: scheduled ? 'admin-schedules' : 'admin-runs',
+        text: '1 年までの業務の状態です（新しい順）。行を押すと、段の進みと失敗の理由が出ます。入力や成果物の中身は出ません。',
       }} />
+      <div className="card audit-filter">
+        <label className="field">きっかけ
+          <select value={active.origin ?? ''} onChange={(e) => setOrigin(e.target.value)}>
+            <option value="">すべて</option>
+            {choices.origins.map((o) => <option key={o} value={o}>{originLabel(o)}</option>)}
+          </select>
+        </label>
+        <label className="field">状態
+          <select value={filter.status ?? ''} onChange={(e) => set('status', e.target.value)}>
+            <option value="">すべて</option>
+            {RUN_STATUSES.map((x) => <option key={x} value={x}>{statusLabel(x)}</option>)}
+          </select>
+        </label>
+        <label className="field">業務
+          <select value={filter.agent ?? ''} onChange={(e) => set('agent', e.target.value)}>
+            <option value="">すべて</option>
+            {choices.agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+          </select>
+        </label>
+        <label className="field">人
+          <select value={filter.user ?? ''} onChange={(e) => set('user', e.target.value)}>
+            <option value="">全員</option>
+            {choices.people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </label>
+      </div>
       {error && <p className="error">{error}</p>}
+      {/* 動かなかった定時実行は、実行の記録に残らない。絞っていなくても気づけるように、あるときだけ知らせる */}
+      {!scheduled && blocked > 0 && (
+        <p className="blocked-note"><span className="status failed">動かない</span> 定時実行が {blocked} 件あります <button className="link" onClick={() => setOrigin('schedule')}>見る</button></p>
+      )}
+      {scheduled && (
+        <>
+          <h3>定時実行の登録</h3>
+          {scheduleError && <p className="error">{scheduleError}</p>}
+          {shown && (shown.length === 0 ? <p className="muted">登録はありません</p> : <ScheduleTable items={shown} />)}
+          <h3>動いた記録</h3>
+        </>
+      )}
+      {paged.items?.length === 0 && !error && <p className="muted">{Object.values(active).some(Boolean) ? 'この条件の実行はありません' : 'まだ実行はありません'}</p>}
       <Pager page={paged.page} total={paged.total} onPage={paged.setPage} />
       {paged.items?.map((r: AdminRun) => (
         <RunRow key={r.id} run={r} requester={nameOf(r.requestedBy)} contentFor={viewer && r.requestedBy === viewer ? viewer : null} />
@@ -493,13 +472,6 @@ const SCHEDULE_STATE: Record<AdminSchedule['state'], { label: string; className:
   blocked: { label: '動かない', className: 'failed' },
 };
 
-/**
- * 定時実行の一覧（仕様書 第6.6.8.2節）。会社の全員の定時実行を、人・業務・繰り返し・次回・前回・状態で並べる。
- *
- * @remarks
- * **見るだけで操作しない**（本人の権限で動くものを他人が変えない。第6.1.7節）。業務の入力は API も返さない（不変則 I-10）。
- * 次の回に動かないものは、起動役と同じ判定の理由を状態の下に出す
- */
 /**
  * ヘルプの見直し（仕様書 第6.10.10節）。秘書がヘルプに見当たらなかった使い方の質問（同じものをまとめた件数。質問した人は出さない）と、
  * 記事ごとの役に立った・立たなかったの件数。
@@ -605,34 +577,30 @@ function NoteSuggestion({ question, onDone, onCancel }: { question: string; onDo
   );
 }
 
-function TenantSchedules() {
-  const { data, error } = useLoad(api.admin.schedules);
+/**
+ * 会社の全員の定時実行の登録（仕様書 第6.6.8.2節）。人・業務・繰り返し・次回・前回・状態で並べる。
+ *
+ * @remarks
+ * **見るだけで操作しない**（本人の権限で動くものを他人が変えない。第6.1.7節）。業務の入力は API も返さない（不変則 I-10）。
+ * 次の回に動かないものは、起動役と同じ判定の理由を状態の下に出す
+ */
+function ScheduleTable({ items }: { items: AdminSchedule[] }) {
   return (
-    <>
-      <PageTitle trail={['定時実行の一覧']} help={{
-        article: 'admin-schedules',
-        text: '会社の全員の定時実行です。見るだけで、変えるのは本人の画面です。動かないものは理由が出ます。',
-      }} />
-      {error && <p className="error">{error}</p>}
-      {data && data.items.length === 0 && <p className="muted">定時実行はありません</p>}
-      {data && data.items.length > 0 && (
-        <div className="table-scroll"><table className="table schedule-table">
-          <thead><tr><th>人</th><th>業務</th><th>繰り返し</th><th>次回</th><th>前回</th><th>状態</th></tr></thead>
-          <tbody>
-            {data.items.map((s) => (
-              <tr key={s.id}>
-                <td>{s.userName}</td><td>{s.agentName}</td><td>{s.label}</td>
-                <td>{s.state === 'paused' ? '—' : time(s.nextRunAt)}</td><td>{time(s.lastRunAt)}</td>
-                <td>
-                  <span className={`status ${SCHEDULE_STATE[s.state].className}`}>{SCHEDULE_STATE[s.state].label}</span>
-                  {s.blockedReason && <div className="small muted">{s.blockedReason}</div>}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table></div>
-      )}
-    </>
+    <div className="table-scroll"><table className="table schedule-table">
+      <thead><tr><th>人</th><th>業務</th><th>繰り返し</th><th>次回</th><th>前回</th><th>状態</th></tr></thead>
+      <tbody>
+        {items.map((s) => (
+          <tr key={s.id}>
+            <td>{s.userName}</td><td>{s.agentName}</td><td>{s.label}</td>
+            <td>{s.state === 'paused' ? '—' : time(s.nextRunAt)}</td><td>{time(s.lastRunAt)}</td>
+            <td>
+              <span className={`status ${SCHEDULE_STATE[s.state].className}`}>{SCHEDULE_STATE[s.state].label}</span>
+              {s.blockedReason && <div className="small muted">{s.blockedReason}</div>}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table></div>
   );
 }
 
@@ -814,11 +782,6 @@ function Audit() {
       )}
     </>
   );
-}
-
-/** Google の権限の段階の表示（仕様書 第14.3.1節）。 */
-function originLabel(origin: string | null): string {
-  return ({ menu: 'メニュー', secretary: '秘書', schedule: '定時実行', api: 'API', rule: '決まり', mail: 'メール' } as Record<string, string>)[origin ?? ''] ?? '—';
 }
 
 /** 申請の状態の呼び名。 */

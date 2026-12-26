@@ -1,14 +1,16 @@
 /**
  * @file AI の利用の記録と上限の単体テスト（仕様書 第6.6.2節「AI の利用の記録と上限」、ADR-0079）。
  * 実際に効く上限の決め方、月の区切り、上限の確かめ（会社と 1 人）、8 割・10 割・1 人の上限の知らせ（月に 1 度）、
- * 暴走の見張り、AI の呼び出しの包み（記録・業務の実行の中とローカル AI は止めない）、用途と持ち主の受け渡し。
+ * 暴走の見張り、AI の呼び出しの包み（記録・業務の実行の中とローカル AI は止めない）、用途と持ち主の受け渡し、
+ * 月ごとの比較、用途の名前の付け忘れ。
  */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readdir, readFile } from 'node:fs/promises';
 import type { AiLimitSettings, Notification } from '@m2office/shared';
 import {
-  AiUsageMeter, AiLimitError, effectiveMonthlyLimit, jstMonth, meterLlm, purposeGroup, withAiUsage,
+  AiUsageMeter, AiLimitError, effectiveMonthlyLimit, fillMonths, jstMonth, meterLlm, monthStart, previousRange, purposeGroup, purposeLabel, shiftMonth, withAiUsage,
   type AiUsageEntry, type AiUsageStore, type AiUsageTotals, type LlmProvider,
 } from '../src/index.js';
 
@@ -19,8 +21,8 @@ function memoryStore() {
   let clock = new Date('2026-10-15T03:00:00Z');
   const store: AiUsageStore = {
     insert: async (_t, e) => { rows.push({ ...e, at: clock }); },
-    totals: async (_t, since): Promise<AiUsageTotals> => {
-      const xs = rows.filter((r) => r.at >= since);
+    totals: async (_t, since, until): Promise<AiUsageTotals> => {
+      const xs = rows.filter((r) => r.at >= since && (!until || r.at < until));
       const byUser = new Map<string | null, { userId: string | null; costJpy: number; calls: number }>();
       const byPurpose = new Map<string, { purpose: string; costJpy: number; calls: number }>();
       for (const r of xs) {
@@ -28,6 +30,15 @@ function memoryStore() {
         const p = byPurpose.get(r.purpose) ?? { purpose: r.purpose, costJpy: 0, calls: 0 }; p.costJpy += r.costJpy; p.calls++; byPurpose.set(r.purpose, p);
       }
       return { costJpy: xs.reduce((a, r) => a + r.costJpy, 0), calls: xs.length, byUser: [...byUser.values()], byPurpose: [...byPurpose.values()] };
+    },
+    monthly: async (_t, since) => {
+      const m = new Map<string, { month: string; costJpy: number; calls: number; firstAt: Date }>();
+      for (const r of rows.filter((x) => x.at >= since)) {
+        const { month } = jstMonth(r.at);
+        const x = m.get(month) ?? { month, costJpy: 0, calls: 0, firstAt: r.at };
+        x.costJpy += r.costJpy; x.calls++; if (r.at < x.firstAt) x.firstAt = r.at; m.set(month, x);
+      }
+      return [...m.values()].sort((a, b) => a.month.localeCompare(b.month));
     },
     daily: async (_t, since) => {
       const m = new Map<string, number>();
@@ -196,4 +207,61 @@ test('会社ごとの上限の既定: マスター管理画面で変えると、
   cap = 5000;
   assert.equal(await meter.monthlyLimit('t1'), 5000);
   assert.equal(meter.platformCap(), 5000);
+});
+
+test('月ごとの比較: 今月は前の月の同じ日の同じ時刻までと比べ、前の月にだけあった用途も 0 円で残す', async () => {
+  const s = setup({ monthlyJpy: null, perUserShare: 0.4 }, 'tenant');
+  const at = async (iso: string, e: AiUsageEntry) => { s.setClock(new Date(iso)); await s.meter.record('t1', e); };
+  await at('2026-10-07T03:00:00Z', entry('u1', 30));
+  await at('2026-11-10T03:00:00Z', entry('u1', 40));
+  await at('2026-11-10T03:00:00Z', entry(null, 25, 'worker:cards'));
+  await at('2026-11-26T04:00:00Z', entry('u2', 500)); // 前の月の、いまより後の時刻
+  await at('2026-12-26T03:00:00Z', entry('u1', 60));
+  const now = (await s.meter.monthView('t1'))!;
+  assert.deepEqual(now.months.map((m) => [m.month, m.costJpy]), [['2026-10', 30], ['2026-11', 565], ['2026-12', 60]]);
+  assert.deepEqual(now.prev, { month: '2026-11', costJpy: 65, calls: 2, untilDay: 26, fromDay: null });
+  assert.deepEqual(now.byPurpose.map((p) => [p.purpose, p.costJpy, p.prevJpy]), [['secretary', 60, 40], ['worker:cards', 0, 25]]);
+  assert.deepEqual(now.byUser.map((u) => [u.userId, u.costJpy, u.prevJpy]), [['u1', 60, 40], [null, 0, 25]]);
+  // 終わった月は 1 か月分どうし。記録が途中から始まる月は、その日を添える
+  const nov = (await s.meter.monthView('t1', '2026-11'))!;
+  assert.deepEqual([nov.costJpy, nov.prev], [565, { month: '2026-10', costJpy: 30, calls: 1, untilDay: null, fromDay: 7 }]);
+  // 記録の始まった月は比べない（0 円だったとは言えない）。並びに無い月は出さない
+  const oct = (await s.meter.monthView('t1', '2026-10'))!;
+  assert.deepEqual([oct.prev, oct.byPurpose[0]!.prevJpy], [null, null]);
+  assert.equal(await s.meter.monthView('t1', '2026-09'), null);
+  assert.equal(await s.meter.monthView('t1', 'abc'), null);
+});
+
+test('月ごとの比較: 使わなかった月を 0 円で埋め、12 か月まで。前の月が短ければその終わりまで', () => {
+  const m = (month: string) => ({ month, costJpy: 1, calls: 1 });
+  assert.deepEqual(fillMonths([m('2026-10'), m('2026-12')], '2026-12').map((x) => x.costJpy), [1, 0, 1]);
+  assert.equal(fillMonths([m('2025-11'), m('2025-12')], '2026-12').length, 1, '12 か月より前の月は数えない');
+  assert.equal(fillMonths([m('2026-01')], '2026-12').length, 12);
+  assert.deepEqual(fillMonths([], '2026-12'), [{ month: '2026-12', costJpy: 0, calls: 0 }], '使っていなくても今月は出す');
+  assert.equal(shiftMonth('2026-01', -1), '2025-12');
+  const mar = previousRange('2026-03', new Date('2026-03-31T03:00:00Z'), new Date('2026-01-01T00:00:00Z'))!;
+  assert.deepEqual([mar.until, mar.untilDay], [monthStart('2026-03'), null]);
+  // 記録が、比べる範囲より後に始まったなら比べない
+  assert.equal(previousRange('2026-12', new Date('2026-12-05T03:00:00Z'), new Date('2026-11-20T00:00:00Z')), null);
+});
+
+test('用途の名前: コードにある用途のすべてに日本語の名前があり、重ならない', async () => {
+  const root = new URL('../../', import.meta.url);
+  const found = new Set<string>(['eval']);
+  for (const p of ['core', 'api', 'worker']) {
+    const src = new URL(`${p}/src/`, root);
+    for (const f of await readdir(src, { recursive: true })) {
+      if (!f.endsWith('.ts')) continue;
+      const text = await readFile(new URL(f, src), 'utf8');
+      for (const m of text.matchAll(/(?:withAiUsage|enterAiUsage)\(\{[^}]*purpose: '([^']+)'/g)) found.add(purposeGroup(m[1]!));
+    }
+  }
+  // API の口は、名前の最初の段が用途になる（ログインの後の口だけ）
+  const index = await readFile(new URL('api/src/index.ts', root), 'utf8');
+  for (const m of index.slice(index.indexOf('withAiUsage({ userId: user.id')).matchAll(/app\.route\('\/v1\/([^/']+)/g)) if (m[1] !== 'secretary') found.add(`api:${m[1]}`);
+  assert.ok(found.size > 60, `用途を拾えていない（${found.size} 件）`);
+  const labels = [...found].map((p) => [p, purposeLabel(p, [])] as const);
+  assert.deepEqual(labels.filter(([, l]) => /[a-z]{3,}/.test(l.replace(/Web|QR/g, ''))), [], '名前の無い用途（purpose-labels.ts に足す）');
+  const names = labels.map(([, l]) => l);
+  assert.deepEqual(names.filter((l, i) => names.indexOf(l) !== i), [], '同じ名前の用途');
 });

@@ -2820,7 +2820,13 @@ console.log('\n■ 52. 定時実行の画面と秘書からの制御、管理者
     (audits.items ?? []).some((e) => e.action === 'schedule.update' && e.targetId === id && e.actorType === 'secretary')
       ? ok('秘書の操作を監査ログに秘書として残す') : ng('監査ログに秘書の操作が無い');
 
-    // 管理者の「定時実行の一覧」（第6.6.8.2節）。見るだけ・入力を返さない・動かない理由は起動役と同じ判定
+    // 実行の一覧の絞り込み（第6.6.8.2節）
+    const onlySchedule = (await call('a', '/v1/admin/runs?origin=schedule')).body;
+    const badStatus = await call('a', '/v1/admin/runs?status=nothing');
+    (onlySchedule.items ?? []).every((r) => r.origin === 'schedule') && onlySchedule.choices?.origins?.includes('schedule') && badStatus.status === 400
+      ? ok('実行の一覧を起動経路で絞れ、違う状態の名前は断る') : ng('実行の一覧を絞れない', JSON.stringify({ choices: onlySchedule.choices, bad: badStatus.status }));
+
+    // 管理者が見る定時実行の登録（第6.6.8.2節）。見るだけ・入力を返さない・動かない理由は起動役と同じ判定
     const adminList = async (tenant = 'a', who) => (await call(tenant, '/v1/admin/schedules', {}, who));
     const { body: al } = await adminList();
     const row = (al.items ?? []).find((s) => s.id === id);
@@ -7051,6 +7057,10 @@ console.log('\n■ 84. AI の利用の記録と上限（会社の月の上限・
     const sec = (x) => x?.byPurpose?.find((p) => p.purpose === 'secretary')?.calls ?? 0;
     u1?.recorded === true && sec(u1) > sec(u0) && u1.byUser?.some((u) => u.userId === 'u-a-admin')
       ? ok('秘書の AI の呼び出しを、用途と人ごとに記録する') : ng('AI の利用を記録していない', JSON.stringify({ u0: u0?.byPurpose, u1: u1?.byPurpose }));
+    // 月ごとの比較（第6.6.2節）。今月が並びの最後にあり、記録の無い月は 404
+    const noMonth = await call('a', '/v1/admin/ai-usage?month=2020-01');
+    u1?.months?.at(-1)?.month === u1?.current && u1?.month === u1?.current && noMonth.status === 404
+      ? ok('利用状況は月ごとの合計を返し、記録の無い月は選べない') : ng('月ごとの利用が違う', JSON.stringify({ months: u1?.months, cur: u1?.current, no: noMonth.status }));
     const byMember = await call('a', '/v1/admin/ai-usage', {}, 'member');
     const bad = await call('a', '/v1/admin/settings/aiLimits', { method: 'PUT', body: JSON.stringify({ monthlyJpy: 1000, perUserShare: 2 }) });
     byMember.status === 403 && bad.status === 400 ? ok('AI の利用と上限は管理者だけが見て決める。1 人の割合は 1〜10 割') : ng('上限の権限か確かめが違う', JSON.stringify({ m: byMember.status, bad: bad.status }));
@@ -7740,7 +7750,7 @@ console.log('\n■ 105. 障害の知らせと稼働の報告（対象の会社�
     await owner.query(`select ops.close_incident($1,null,'','op-smoke')`, [m.id]);
     const { body: a2 } = await call('a', '/v1/admin/service-report');
     const inc = (a2?.report?.incidents ?? []).find((i) => i.id === o.id);
-    a2?.report?.downMinutes >= 59 && a2?.report?.maintenanceMinutes >= 119 && a2?.report?.uptime < 100 && (a2?.open ?? []).every((i) => i.id !== o.id)
+    a2?.reports?.[0]?.month === a2?.report?.month && a2.reports.length <= 12 && a2?.report?.downMinutes >= 59 && a2?.report?.maintenanceMinutes >= 119 && a2?.report?.uptime < 100 && (a2?.open ?? []).every((i) => i.id !== o.id)
       && inc?.updates?.length === 3 && inc.updates.at(-1).ended === true && /復旧しました/.test(inc.body)
       ? ok('終えると復旧を知らせ、稼働率は止まった時間だけを数える（計画停止は別に数える）') : ng('稼働の報告が違う', JSON.stringify({ report: { ...a2?.report, incidents: undefined }, updates: inc?.updates?.length }));
     const bad = await owner.query(`select ops.close_incident($1,null,'','op-smoke')`, [o.id]).then(() => 'ok', (e) => e.message);

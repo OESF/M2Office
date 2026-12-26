@@ -18,6 +18,7 @@ import { DEFAULT_AI_PER_USER_SHARE, type AiLimitSettings, type Notification } fr
 import type { LlmProvider, LlmResponse } from '../llm/provider.js';
 import type { ResearchProvider } from '../research/provider.js';
 import type { Repository } from '../repository/types.js';
+import { fillMonths, monthStart, monthView, previousRange, shiftMonth, AI_USAGE_MONTHS, type AiUsageMonth, type AiUsageMonthView } from './months.js';
 import { audioCostJpy, costJpy, modelPrice, UNKNOWN_MODEL_PRICE, usdJpy } from '../llm/models.js';
 
 /** 誰の・何のための呼び出しか。 */
@@ -90,8 +91,10 @@ export interface AiUsageTotals {
 /** 記録の置き場。 */
 export interface AiUsageStore {
   insert(tenantId: string, e: AiUsageEntry): Promise<void>;
-  /** `since` からの合計（人ごと・用途ごと）。 */
-  totals(tenantId: string, since: Date): Promise<AiUsageTotals>;
+  /** `since` から（`until` があれば、その手前まで）の合計（人ごと・用途ごと）。 */
+  totals(tenantId: string, since: Date, until?: Date): Promise<AiUsageTotals>;
+  /** 日本の月ごとの合計と、その月のいちばん古い記録の時刻（古い順。記録の無い月は入らない）。`since` から。 */
+  monthly(tenantId: string, since: Date): Promise<(AiUsageMonth & { firstAt: Date })[]>;
   /** 日ごとの費用（日本の日付 → 円）。`since` から。 */
   daily(tenantId: string, since: Date): Promise<{ day: string; costJpy: number }[]>;
   /** 知らせを送った印を付ける。初めてなら `true`（月に 1 度だけ送るため）。 */
@@ -134,10 +137,11 @@ export class PostgresAiUsageStore implements AiUsageStore {
     [tenantId, e.userId, e.purpose.slice(0, 80), e.model, Math.round(e.inputTokens), Math.round(e.outputTokens), e.units, e.costJpy, e.local, e.runId, !!e.platformKey]);
   }
 
-  async totals(tenantId: string, since: Date): Promise<AiUsageTotals> {
+  async totals(tenantId: string, since: Date, until?: Date): Promise<AiUsageTotals> {
     const rows = await this.q<{ user_id: string | null; purpose: string; cost: number; calls: number }>(tenantId,
       `select user_id, purpose, coalesce(sum(cost_jpy), 0)::float8 as cost, count(*)::int as calls
-         from ai_usage where tenant_id = $1 and at >= $2 group by user_id, purpose`, [tenantId, since.toISOString()]);
+         from ai_usage where tenant_id = $1 and at >= $2 and ($3::timestamptz is null or at < $3) group by user_id, purpose`,
+      [tenantId, since.toISOString(), until?.toISOString() ?? null]);
     const byUser = new Map<string | null, { userId: string | null; costJpy: number; calls: number }>();
     const byPurpose = new Map<string, { purpose: string; costJpy: number; calls: number }>();
     let cost = 0;
@@ -162,6 +166,13 @@ export class PostgresAiUsageStore implements AiUsageStore {
     return rows.map((r) => ({ day: r.day, costJpy: r.cost }));
   }
 
+  async monthly(tenantId: string, since: Date): Promise<(AiUsageMonth & { firstAt: Date })[]> {
+    const rows = await this.q<{ month: string; cost: number; calls: number; first_at: Date | string }>(tenantId,
+      `select to_char(at at time zone 'Asia/Tokyo', 'YYYY-MM') as month, coalesce(sum(cost_jpy), 0)::float8 as cost, count(*)::int as calls, min(at) as first_at
+         from ai_usage where tenant_id = $1 and at >= $2 group by 1 order by 1`, [tenantId, since.toISOString()]);
+    return rows.map((r) => ({ month: r.month, costJpy: r.cost, calls: r.calls, firstAt: new Date(r.first_at) }));
+  }
+
   async markAlert(tenantId: string, month: string, level: string, userId: string): Promise<boolean> {
     const rows = await this.q<{ month: string }>(tenantId,
       `insert into ai_usage_alerts (tenant_id, month, level, user_id) values ($1,$2,$3,$4) on conflict do nothing returning month`,
@@ -176,9 +187,10 @@ export class PostgresAiUsageStore implements AiUsageStore {
 }
 
 /**
- * 用途を、利用状況に並べるまとまりにする（`agent:<ID>` は業務ごと、`api:columns/...` は口の最初の段まで）。
+ * 用途を、利用状況に並べるまとまりにする（`agent:<ID>` は業務ごと、`api:columns/...` は口の最初の段まで、`eval:<問題集>` は 1 つに）。
  */
 export function purposeGroup(purpose: string): string {
+  if (purpose.startsWith('eval:')) return 'eval';
   const m = /^(api|worker):([^/:]+)/.exec(purpose);
   return m ? `${m[1]}:${m[2]}` : purpose;
 }
@@ -473,6 +485,27 @@ export class AiUsageMeter {
   /** `since` からの合計（利用状況の画面）。 */
   async totals(tenantId: string, since: Date): Promise<AiUsageTotals> {
     return this.deps.store.totals(tenantId, since);
+  }
+
+  /**
+   * 1 か月の内訳と、前の月からの増減（利用状況の画面。第6.6.2節「月ごとの比較」）。
+   *
+   * @param month 見る月（`YYYY-MM`）。省くと今月
+   * @returns 選べる月（記録が始まった月から今月まで、12 か月まで）に無ければ `null`
+   */
+  async monthView(tenantId: string, month?: string): Promise<AiUsageMonthView | null> {
+    const now = this.now();
+    const current = jstMonth(now).month;
+    const rows = await this.deps.store.monthly(tenantId, monthStart(shiftMonth(current, -AI_USAGE_MONTHS)));
+    const months = fillMonths(rows, current);
+    const target = month ?? current;
+    if (!months.some((m) => m.month === target)) return null;
+    const range = previousRange(target, now, rows[0]?.firstAt ?? null);
+    const [totals, prevTotals] = await Promise.all([
+      this.deps.store.totals(tenantId, monthStart(target), monthStart(shiftMonth(target, 1))),
+      range ? this.deps.store.totals(tenantId, range.from, range.until) : null,
+    ]);
+    return monthView({ month: target, current, months, totals, range, prevTotals });
   }
 
   /** 1 人の上限（円）。会社に上限が無ければ `null`。 */

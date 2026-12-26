@@ -703,6 +703,8 @@ pre.body { white-space: pre-wrap; background: var(--subtle-bg); border: 1px soli
 .canvas:has(.table) { overflow-x: auto; }
 
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 calc(16px * var(--space-scale)); }
+/* 横に並べた表は、長いほうの高さまで引き伸ばさない（引き伸ばすと、短い表の行が間のびする） */
+.grid2 > :is(.table, .table-scroll) { align-self: start; min-width: 0; }
 .field select { width: 100%; padding: calc(8px * var(--space-scale)) calc(10px * var(--space-scale)); border: 1px solid var(--line); border-radius: 4px; font: inherit; background: var(--input-bg); }
 .field .small:not(.row):not(.copy-row) { display: block; margin-top: calc(4px * var(--space-scale)); }
 .field .row > .small, .field .copy-row > .small { margin-top: 0; }
@@ -1454,7 +1456,13 @@ button[aria-busy="true"] { cursor: progress; }
 .audit-filter input[type="date"] { width: auto; }
 .audit-table tr.clickable { cursor: pointer; }
 .audit-table tr.clickable:hover td { background: var(--accent-soft); }
-/* 定時実行の一覧（仕様書 第6.6.8.2節）。人・日時は折り返さず、理由の列だけを折り返す */
+/* 一覧の行（第6.2.4節）。狭い画面では、名前と状態の下に、人と日時を折り返す */
+.fold-head .status { flex: none; white-space: nowrap; }
+.fold-body > .error:first-child { margin-top: calc(10px * var(--space-scale)); }
+@media (max-width: 640px) { .fold-head { flex-wrap: wrap; } }
+/* 実行の一覧で、動かない定時実行があるときの 1 行（仕様書 第6.6.8.2節） */
+.blocked-note { display: flex; flex-wrap: wrap; align-items: center; gap: calc(6px * var(--space-scale)); }
+/* 定時実行の登録（仕様書 第6.6.8.2節）。人・日時は折り返さず、理由の列だけを折り返す */
 .schedule-table td:not(:last-child) { white-space: nowrap; }
 .audit-detail td { background: var(--bg); }
 .audit-detail dd { word-break: break-all; }
@@ -2701,6 +2709,33 @@ fieldset.law-eyes legend { padding: 0 0 4px; }
 .meter > span { display: block; height: 100%; background: var(--accent); }
 .meter.warn > span { background: var(--warn, #c88a12); }
 .meter.over > span { background: var(--danger); }
+
+.table-scroll:has(> .service-months) { margin-top: calc(12px * var(--space-scale)); }
+/* 利用状況の月ごとの比較（第6.6.2節）。棒は押すとその月の内訳になる */
+.aiu-months { display: flex; align-items: flex-end; gap: calc(6px * var(--space-scale)); margin: 0 0 calc(20px * var(--space-scale)); }
+.aiu-month { flex: 1 1 0; min-width: 0; max-width: 96px; padding: calc(4px * var(--space-scale)) 0; border: 0; border-radius: 6px; background: none; color: var(--muted); font: inherit; font-size: calc(12px * var(--font-scale)); line-height: 1.5; text-align: center; cursor: pointer; }
+.aiu-month:hover { background: var(--neutral-soft); }
+.aiu-month[aria-pressed="true"] { color: var(--ink); font-weight: 600; background: var(--accent-soft); }
+.aiu-month > span { display: block; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.aiu-month > .aiu-plot { display: flex; align-items: flex-end; justify-content: center; height: 120px; margin-top: 4px; border-bottom: 1px solid var(--line); }
+.aiu-month .aiu-bar { display: block; width: min(24px, 70%); border-radius: 4px 4px 0 0; background: var(--accent); opacity: .45; }
+.aiu-month:hover .aiu-bar { opacity: .7; }
+.aiu-month[aria-pressed="true"] .aiu-bar { opacity: 1; }
+.aiu-changes { display: grid; grid-template-columns: minmax(0, max-content) minmax(80px, 320px) max-content; gap: calc(6px * var(--space-scale)) calc(12px * var(--space-scale)); align-items: center; margin: 0 0 calc(20px * var(--space-scale)); font-size: calc(13px * var(--font-scale)); }
+.aiu-change { display: contents; }
+.aiu-change > .num { text-align: right; font-variant-numeric: tabular-nums; }
+/* まん中の線から、増えた分は右、減った分は左に伸ばす */
+.aiu-track { position: relative; height: 14px; background: linear-gradient(var(--line), var(--line)) center / 1px 100% no-repeat; }
+.aiu-track > i { position: absolute; top: 1px; bottom: 1px; min-width: 2px; }
+.aiu-track > i.up { left: 50%; border-radius: 0 4px 4px 0; background: var(--warn); }
+.aiu-track > i.down { right: 50%; border-radius: 4px 0 0 4px; background: var(--accent); }
+@media (max-width: 680px) {
+  .aiu-months { gap: 2px; }
+  /* 月が多いと字が重なるので、棒と月の数字だけにする（額と増減は、押した月の欄に出る） */
+  .aiu-months.many :is(.aiu-amount, .aiu-diff, .aiu-unit) { display: none; }
+  .aiu-table td:first-child { min-width: 8em; }
+  .grid2 > .table-scroll + .table-scroll { margin-top: calc(16px * var(--space-scale)); }
+}
 
 /* 秘書の欄の「ドライブから」の見本の一覧（見本の会社だけ。第10.10.8節） */
 .secretary-main { position: relative; }

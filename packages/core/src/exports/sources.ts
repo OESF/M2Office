@@ -22,7 +22,7 @@ import type { ProjectService } from '../projects/service.js';
 import type { ServiceReport } from '../ops/incidents.js';
 import {
   answerContent, artifactContent, briefContent, competitorListContent, competitorReportContent, contractsContent, decisionReportContent,
-  effectContent, inquiriesContent, plainTableContent, reservationsContent, serviceReportContent, subsidyContent, subsidyListContent,
+  effectContent, inquiriesContent, plainTableContent, reservationsContent, serviceReportContent, serviceReportsContent, subsidyContent, subsidyListContent,
   webReviewContent, type ExportContent, type ExportTableContent,
 } from './content.js';
 import type { ExportSourceResolver, ExportViewer } from './service.js';
@@ -45,6 +45,8 @@ export interface ExportSourceDeps {
   secretaryAnswer?: (tenantId: string, userId: string, id: string) => Promise<{ message: string; reply: string; createdAt: string } | null>;
   /** 稼働の報告（管理者だけ。月 `YYYY-MM`）。 */
   serviceReport?: (tenantId: string, month: string) => Promise<ServiceReport>;
+  /** 今月までの稼働の報告（管理者だけ。画面と同じ 12 か月まで）。 */
+  serviceReports?: (tenantId: string) => Promise<ServiceReport[]>;
   /** 拡張機能のアプリの表（`拡張機能の ID/表の鍵`。見られなければ `null`）。 */
   extensionTable?: (who: ExportViewer, id: string) => Promise<ExportTableContent | null>;
   /** 名刺の一覧（管理者だけ。会社で共有のものだけ）。 */
@@ -130,7 +132,8 @@ export function exportSources(deps: ExportSourceDeps): ExportSourceResolver {
       }
       case 'service-report': {
         if (!isAdmin(who)) return { error: '稼働の報告を書き出せるのは管理者です', status: 403 };
-        if (!deps.serviceReport) return ONLY_SCREEN;
+        if (!deps.serviceReport || !deps.serviceReports) return ONLY_SCREEN;
+        if (id === 'recent') return serviceReportsContent(await deps.serviceReports(who.tenantId));
         if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(id)) return NOT_FOUND;
         return serviceReportContent(await deps.serviceReport(who.tenantId, id));
       }

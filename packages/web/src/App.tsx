@@ -1287,6 +1287,9 @@ function InlineApprovals({ items, onDecided }: { items: ApprovalView[]; onDecide
  *
  * @param callMe 本人の呼ばれ方（第6.5.3節）。設定が無ければ表示名に「さん」
  */
+/** 終わった実行の状態。削除できるのはこれだけ。 */
+const ENDED_RUNS: readonly string[] = ['completed', 'failed', 'cancelled', 'expired'];
+
 /**
  * 実行履歴の 1 行（仕様書 第6.2.4節）。
  *
@@ -1294,10 +1297,11 @@ function InlineApprovals({ items, onDecided }: { items: ApprovalView[]; onDecide
  * **画面を移らず、その場で開く。** 別の画面へ飛ばすと、戻る道が無く一覧を見失う
  * （2026-09-25 に実機で確認）。開いたときにだけ中身を取りに行く。
  */
-function HistoryRow({ run, agentName, viewerId }: {
+function HistoryRow({ run, agentName, viewerId, onRemoved }: {
   run: { id: string; status: string; startedAt: string };
   agentName: string;
   viewerId: string;
+  onRemoved: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState<RunDetail | null>(null);
@@ -1323,6 +1327,13 @@ function HistoryRow({ run, agentName, viewerId }: {
           {error && <p className="error">{error}</p>}
           {!error && !detail && <p className="muted">読み込み中…</p>}
           {detail && <RunView detail={detail} viewerId={viewerId} onCancelled={load} />}
+          {/* 結果は期限なく残るので、いらないものは本人が削除できる（第6.2.4.2節）。元に戻せないので 1 度だけ確かめる */}
+          {detail && ENDED_RUNS.includes(detail.run.status) && (
+            <button className="btn ghost small danger" onClick={() => {
+              if (!window.confirm('この結果を削除します。元に戻せません。\n\nGoogle ドライブに作ったファイルや、送ったメールは残ります。')) return;
+              api.removeRun(run.id).then(onRemoved).catch((e) => setError(describeError(e, '削除できませんでした')));
+            }}>削除</button>
+          )}
         </div>
       )}
     </div>
@@ -2066,14 +2077,17 @@ function HistoryList({ latest, viewerId, nameOf }: {
   const newest = latest[0]?.run.id ?? '';
   const { reload } = paged;
   useEffect(() => { void reload(); }, [newest, reload]);
-  const items = paged.page === 0 ? latest : (paged.items ?? []);
+  // 削除したものは、一覧を読み直すまで待たずに外す
+  const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
+  const items = (paged.page === 0 ? latest : (paged.items ?? [])).filter((x) => !gone.has(x.run.id));
   if (items.length === 0 && paged.page === 0) return <p className="muted">まだ履歴はありません</p>;
   const pager = <Pager page={paged.page} total={Math.max(paged.total, latest.length)} onPage={paged.setPage} />;
   return (
     <>
       {pager}
       {items.map(({ run, job }) => (
-        <HistoryRow key={run.id} run={run} viewerId={viewerId} agentName={nameOf(job?.agentId)} />
+        <HistoryRow key={run.id} run={run} viewerId={viewerId} agentName={nameOf(job?.agentId)}
+          onRemoved={() => { setGone((g) => new Set([...g, run.id])); void reload(); }} />
       ))}
       {items.length > 10 && pager}
     </>

@@ -10,11 +10,11 @@
 import pg from 'pg';
 import { createPool } from './pool.js';
 import type {
-  Approval, Artifact, AuditEvent, Brief, Job, Notification, Run, RunStep, Schedule, Session,
+  Approval, Artifact, AuditEvent, Brief, Job, JobOrigin, Notification, Run, RunStep, Schedule, Session,
   StoredFile, Tenant, TenantSettings, User, UserGroup, GroupChatSpace, UserSettings,
 } from '@m2office/shared';
 import { DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, STANDARD_SYNONYMS, normalizeTextSize } from '@m2office/shared';
-import type { AgentEvent, AskedRun, Plan, PlanStep, DecidedApproval, AuditQuery, CompartmentAssignment, Conversation, ConversationDigest, MemoryCandidate, Promotion, CredentialKind, GoogleConnection, UserPhoto, TenantCredential, TenantConnection, ConnectionSecret, UserConnection, DisabledConnectorTool, InstalledExtension, PrivateExtension, KnowledgeEmbedItem, KnowledgeEmbedStatus, KnowledgeItem, KnowledgeSearchOptions, KnowledgeSearchResult, KnowledgeSectionView, KnowledgeStatus, KnowledgeVersion, Memory, MemoryEmbedItem, CaseNote, LiveRecording, QuoteRecord, ScheduleRequest, Repository, RunStatRow, UserProfile } from './types.js';
+import type { AgentEvent, AskedRun, Plan, PlanStep, DecidedApproval, AuditQuery, CompartmentAssignment, Conversation, ConversationDigest, MemoryCandidate, Promotion, CredentialKind, GoogleConnection, UserPhoto, TenantCredential, TenantConnection, ConnectionSecret, UserConnection, DisabledConnectorTool, InstalledExtension, PrivateExtension, KnowledgeEmbedItem, KnowledgeEmbedStatus, KnowledgeItem, KnowledgeSearchOptions, KnowledgeSearchResult, KnowledgeSectionView, KnowledgeStatus, KnowledgeVersion, Memory, MemoryEmbedItem, CaseNote, LiveRecording, QuoteRecord, ScheduleRequest, Repository, RunFilter, RunStatRow, UserProfile } from './types.js';
 import { SPLIT_VERSION, citationOf, splitKnowledge } from '../knowledge/sections.js';
 import { FUSION_DEPTH, SEARCH_CANDIDATES, SEMANTIC_THRESHOLD, asksOldVersion, bigrams, expandTerms, extractTerms, fuseRankings, limitSections, normalizeForSearch, orderSections, rankSections, rewritesOf } from '../knowledge/search.js';
 import { createHash } from 'node:crypto';
@@ -245,18 +245,44 @@ export class PostgresRepository implements Repository {
     );
   }
 
-  async countRuns(tenantId: string, opts: { requestedBy?: string; agentId?: string }): Promise<number> {
+  /** 実行の絞り込みの条件（`$1` は会社）。一覧と件数で同じものを使う。 */
+  private runWhere(o: RunFilter): { sql: string; params: unknown[] } {
+    const params: unknown[] = [];
+    const sql: string[] = [];
+    const add = (cond: string, v: unknown) => { params.push(v); sql.push(`and ${cond.replace('?', `$${params.length + 1}`)}`); };
+    if (o.requestedBy !== undefined) add('j.requested_by = ?', o.requestedBy);
+    if (o.agentId !== undefined) add('j.agent_id = ?', o.agentId);
+    if (o.origin !== undefined) add('j.origin = ?', o.origin);
+    if (o.status !== undefined) add('r.status = ?', o.status);
+    if (o.since !== undefined) add('r.started_at >= ?::timestamptz', o.since);
+    if (o.requestedBy !== undefined && !o.removed) sql.push('and r.owner_removed_at is null');
+    return { sql: sql.join(' '), params };
+  }
+
+  async countRuns(tenantId: string, opts: RunFilter): Promise<number> {
+    const w = this.runWhere(opts);
     const rows = await this.q<{ n: string }>(tenantId,
-      `select count(*) as n from runs r join jobs j on j.id = r.job_id and j.tenant_id = r.tenant_id
-        where r.tenant_id = $1 and ($2::text is null or j.requested_by = $2) and ($3::text is null or j.agent_id = $3)`,
-      [tenantId, opts.requestedBy ?? null, opts.agentId ?? null]);
+      `select count(*) as n from runs r join jobs j on j.id = r.job_id and j.tenant_id = r.tenant_id where r.tenant_id = $1 ${w.sql}`,
+      [tenantId, ...w.params]);
     return Number(rows[0]?.n ?? 0);
+  }
+
+  async runFacets(tenantId: string, since: string): Promise<{ agents: { id: string; name: string | null }[]; userIds: string[]; origins: JobOrigin[] }> {
+    const rows = await this.q<{ agentId: string; name: string | null; userId: string; origin: JobOrigin }>(tenantId,
+      `select j.agent_id as "agentId", max(j.agent_name) as name, j.requested_by as "userId", j.origin
+         from runs r join jobs j on j.id = r.job_id and j.tenant_id = r.tenant_id
+        where r.tenant_id = $1 and r.started_at >= $2 group by j.agent_id, j.requested_by, j.origin`, [tenantId, since]);
+    const agents = new Map<string, string | null>();
+    for (const r of rows) agents.set(r.agentId, agents.get(r.agentId) ?? r.name);
+    return { agents: [...agents].map(([id, name]) => ({ id, name })), userIds: [...new Set(rows.map((r) => r.userId))], origins: [...new Set(rows.map((r) => r.origin))] };
   }
 
   async listRunsWithJobs(
     tenantId: string,
-    opts: { limit: number; requestedBy?: string; agentId?: string; before?: string; offset?: number; kept?: boolean },
+    opts: RunFilter & { limit: number; before?: string; offset?: number; kept?: boolean },
   ): Promise<{ run: Run; job: Job }[]> {
+    const w = this.runWhere(opts);
+    const n = w.params.length + 1;
     const rows = await this.q<{ run: Run; job: Job }>(tenantId, 
       `select json_build_object(
                 'id', r.id, 'jobId', r.job_id, 'tenantId', r.tenant_id, 'status', r.status,
@@ -268,13 +294,12 @@ export class PostgresRepository implements Repository {
                 'id', j.id, 'tenantId', j.tenant_id, 'agentId', j.agent_id,
                 'agentVersion', j.agent_version, 'requestedBy', j.requested_by,
                 'origin', j.origin, 'input', j.input, 'createdAt', j.created_at,
-                'planStepId', j.plan_step_id) as job
+                'planStepId', j.plan_step_id, 'agentName', j.agent_name) as job
          from runs r join jobs j on j.id = r.job_id and j.tenant_id = r.tenant_id
-        where r.tenant_id = $1 and ($2::text is null or j.requested_by = $2)
-          and ($4::text is null or j.agent_id = $4) and ($5::timestamptz is null or r.started_at < $5)
-          and (not $7::boolean or r.contents_purged_at is null)
-        order by r.started_at desc, r.id desc limit $3 offset $6`,
-      [tenantId, opts.requestedBy ?? null, opts.limit, opts.agentId ?? null, opts.before ?? null, Math.max(0, Math.floor(opts.offset ?? 0)), opts.kept === true],
+        where r.tenant_id = $1 ${w.sql} and ($${n + 1}::timestamptz is null or r.started_at < $${n + 1})
+          and (not $${n + 2}::boolean or r.contents_purged_at is null)
+        order by r.started_at desc, r.id desc limit $${n + 3} offset $${n + 4}`,
+      [tenantId, ...w.params, opts.before ?? null, opts.kept === true, opts.limit, Math.max(0, Math.floor(opts.offset ?? 0))],
     );
     // json_build_object は時刻を ISO 形式の文字列で返すが、タイムゾーン表記を揃える
     return rows.map(({ run, job }) => ({
@@ -2160,6 +2185,58 @@ export class PostgresRepository implements Repository {
       await client.query(`update jobs set input = '{}'::jsonb where tenant_id = $1 and id = $2`, [tenantId, jobId]);
       await client.query(`update runs set contents_purged_at = $3 where tenant_id = $1 and id = $2`, [tenantId, runId, at]);
       return files.rows.map((f) => f.id);
+    });
+  }
+
+  async removeRun(tenantId: string, userId: string, runId: string, at: string): Promise<string[]> {
+    const removed = JSON.stringify({ removed: '本人が削除しました' });
+    return this.inTenant(tenantId, async (client) => {
+      const mine = await client.query(
+        `update runs r set owner_removed_at = $4, contents_purged_at = coalesce(r.contents_purged_at, $4)
+          where r.tenant_id = $1 and r.id = $3 and r.status in ('completed', 'failed', 'cancelled', 'expired') and r.owner_removed_at is null
+            and exists (select 1 from jobs j where j.id = r.job_id and j.tenant_id = r.tenant_id and j.requested_by = $2)`, [tenantId, userId, runId, at]);
+      if (!mine.rowCount) return [];
+      await client.query(`update run_steps set input = null, output = $3::jsonb where run_id = $2 and run_id in (select id from runs where tenant_id = $1)`, [tenantId, runId, removed]);
+      await client.query(`update notifications set body = '（削除しました）' where tenant_id = $1 and run_id = $2`, [tenantId, runId]);
+      await client.query(`delete from artifacts where tenant_id = $1 and run_id = $2`, [tenantId, runId]);
+      await client.query(`delete from briefs where tenant_id = $1 and run_id = $2`, [tenantId, runId]);
+      // ほかの所で使っているファイル（書類・見積・発注・ナレッジ・コラムの写真・配信に添えたもの・別の依頼に渡したもの）は残す
+      const files = await client.query<{ id: string }>(
+        `delete from files f where f.tenant_id = $1 and f.run_id = $2
+            and not exists (select 1 from quotes x where x.tenant_id = $1 and x.file_id = f.id)
+            and not exists (select 1 from sales_documents x where x.tenant_id = $1 and x.file_id = f.id)
+            and not exists (select 1 from inventory_orders x where x.tenant_id = $1 and x.file_id = f.id)
+            and not exists (select 1 from library_items x where x.tenant_id = $1 and x.file_id = f.id)
+            and not exists (select 1 from web_column_photos x where x.tenant_id = $1 and x.file_id = f.id)
+            and not exists (select 1 from bulk_mails x where x.tenant_id = $1 and x.run_id = $2)
+            and not exists (select 1 from deliveries x where x.tenant_id = $1 and x.run_id = $2)
+            and not exists (select 1 from announcements x where x.tenant_id = $1 and x.run_id = $2)
+            and not exists (select 1 from jobs j, jsonb_each_text(j.input) e where j.tenant_id = $1 and e.value = f.id and j.id <> (select job_id from runs where id = $2))
+          returning f.id`, [tenantId, runId]);
+      return files.rows.map((f) => f.id);
+    });
+  }
+
+  async clearRemovedInputs(tenantId: string, before: string): Promise<number> {
+    const rows = await this.q<{ id: string }>(tenantId,
+      `update jobs j set input = '{}'::jsonb from runs r
+        where j.tenant_id = $1 and r.tenant_id = $1 and r.job_id = j.id and r.owner_removed_at < $2 and j.input <> '{}'::jsonb returning j.id`, [tenantId, before]);
+    return rows.length;
+  }
+
+  async listRunsToCompact(tenantId: string, before: string, limit: number): Promise<string[]> {
+    const rows = await this.q<{ id: string }>(tenantId,
+      `select id from runs where tenant_id = $1 and started_at < $2 and records_purged_at is null
+          and status in ('completed', 'failed', 'cancelled', 'expired') order by started_at limit $3`, [tenantId, before, limit]);
+    return rows.map((r) => r.id);
+  }
+
+  async compactRun(tenantId: string, runId: string, kept: RunStep[], removed: string[], at: string): Promise<void> {
+    await this.inTenant(tenantId, async (client) => {
+      const own = 'run_id = $2 and run_id in (select id from runs where tenant_id = $1)';
+      for (const s of kept) await client.query(`update run_steps set input = null, output = $4 where ${own} and id = $3`, [tenantId, runId, s.id, s.output === null ? null : JSON.stringify(s.output)]);
+      if (removed.length) await client.query(`delete from run_steps where ${own} and id = any($3::text[])`, [tenantId, runId, removed]);
+      await client.query(`update runs set records_purged_at = $3 where tenant_id = $1 and id = $2`, [tenantId, runId, at]);
     });
   }
 

@@ -14,7 +14,7 @@ export {
 } from './store.js';
 export { OpsAppSide } from './app-side.js';
 export { loadOpsManual, searchOpsManual, linkChapters, opsManualImageRefs, readOpsManualImage, OPS_MANUAL_INTRO, type OpsManualChapter, type OpsManualEntry, type OpsManualImageRef } from './manual.js';
-export { serviceReport, monthRange, INCIDENT_IMPACT_LABEL, type IncidentImpact, type ServiceIncident, type ServiceReport } from './incidents.js';
+export { serviceReport, serviceReports, serviceReportSince, serviceIncidentsOf, SERVICE_REPORT_MONTHS, monthRange, INCIDENT_IMPACT_LABEL, type IncidentImpact, type ServiceIncident, type ServiceReport } from './incidents.js';
 export { proxyAllowed, ProxyAccessStore, PROXY_HOURS, PROXY_DEFAULT_HOURS, type ProxyScope, type ProxyGrant, type ProxySessionInfo } from './proxy.js';
 export { readCloudBackupRun, readRestorePoints, nextNightlyRun, cloudBackupView, CLOUD_BACKUP_STALE_MS, type CloudBackupRun, type CloudBackupInventory, type CloudBackupView, type RestorePoint, type WalArchiveStatus } from './cloud-backup.js';
 export { HealthAlerter, nextHealthAlert, healthAlertText, postHealthAlert, HEALTH_ALERT_REMIND_MS, HEALTH_ALERT_INTERVAL_MS, INITIAL_HEALTH_ALERT_STATE, type HealthAlertKind, type HealthAlertState } from './health-alert.js';

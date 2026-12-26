@@ -12,7 +12,7 @@ import {
   type Artifact, type Brief, type Competitor, type CompetitorReport, type Contract, type DecisionDetail, type Inquiry, type Reservation,
   type Subsidy, type WebReviewNumber, type WebReviewReport,
 } from '@m2office/shared';
-import { INCIDENT_IMPACT_LABEL, type ServiceReport } from '../ops/incidents.js';
+import { INCIDENT_IMPACT_LABEL, serviceIncidentsOf, type ServiceReport } from '../ops/incidents.js';
 
 /** 文書として書き出す中身（本文は Markdown）。 */
 export interface ExportDocContent {
@@ -267,24 +267,42 @@ export function briefContent(b: Brief): ExportDocContent {
   return { kind: 'doc', title: b.title, body, ai: true, feature: b.agentId === 'weekly-brief' ? '週次ブリーフ' : '朝のブリーフ', path: '/briefs' };
 }
 
-/** 稼働の報告（管理者。第52.9節 段 2）。中身は運営の知らせから計算したもので、AI は書いていない。 */
-export function serviceReportContent(r: ServiceReport): ExportDocContent {
-  const dur = (m: number) => (m >= 60 ? `${Math.floor(m / 60)} 時間 ${m % 60} 分` : `${m} 分`);
+/** 分を「◯ 時間 ◯ 分」にする。 */
+const serviceDuration = (m: number) => (m >= 60 ? `${Math.floor(m / 60)} 時間 ${m % 60} 分` : `${m} 分`);
+
+/** 障害と計画停止の経過の見出しと文。無ければ、無かったと書く。 */
+function serviceIncidentLines(incidents: ServiceReport['incidents']): string[] {
   const when = (iso: string) => {
     const d = new Date(Date.parse(iso) + 9 * 3_600_000);
-    return `${d.getUTCMonth() + 1}/${d.getUTCDate()} ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
+    return `${d.getUTCFullYear()}/${d.getUTCMonth() + 1}/${d.getUTCDate()} ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
   };
+  return ['## 障害と計画停止', '', ...(incidents.length
+    ? incidents.flatMap((i) => [`### ${INCIDENT_IMPACT_LABEL[i.impact]}: ${i.title}`, '', `${when(i.startedAt)}〜${i.endedAt ? when(i.endedAt) : '続いています'}`, '', i.body, ''])
+    : ['ありませんでした。', ''])];
+}
+
+/** 稼働の報告 1 か月分（管理者。第52.9節 段 2）。中身は運営の知らせから計算したもので、AI は書いていない。 */
+export function serviceReportContent(r: ServiceReport): ExportDocContent {
   const lines = [
     '| 項目 | 値 |', '|---|---|',
     `| 稼働率 | ${r.uptime === null ? '数えられる時間がありません' : `${r.uptime}%`} |`,
-    `| 止まった時間 | ${dur(r.downMinutes)} |`, `| 計画停止 | ${dur(r.maintenanceMinutes)} |`, '',
-    '## 障害と計画停止', '',
-    ...(r.incidents.length
-      ? r.incidents.flatMap((i) => [`### ${INCIDENT_IMPACT_LABEL[i.impact]}: ${i.title}`, '', `${when(i.startedAt)}〜${i.endedAt ? when(i.endedAt) : '続いています'}`, '', i.body, ''])
-      : ['ありませんでした。', '']),
+    `| 止まった時間 | ${serviceDuration(r.downMinutes)} |`, `| 計画停止 | ${serviceDuration(r.maintenanceMinutes)} |`, '',
+    ...serviceIncidentLines(r.incidents),
     '稼働率は計画停止を除いて数えています。',
   ];
   return { kind: 'doc', title: `稼働の報告（${monthLabel(r.month)}）`, body: lines.join('\n'), ai: false, feature: '稼働の報告', path: '/admin/service-report' };
+}
+
+/** 稼働の報告を月ごとに並べたもの（画面と同じ並び。新しい月から）。 */
+export function serviceReportsContent(reports: ServiceReport[]): ExportDocContent {
+  const span = reports.length > 1 ? `${monthLabel(reports.at(-1)!.month)}〜${monthLabel(reports[0]!.month)}` : monthLabel(reports[0]?.month ?? '');
+  const lines = [
+    '| 月 | 稼働率 | 止まった時間 | 計画停止 |', '|---|---|---|---|',
+    ...reports.map((r) => `| ${monthLabel(r.month)} | ${r.uptime === null ? '—' : `${r.uptime}%`} | ${serviceDuration(r.downMinutes)} | ${serviceDuration(r.maintenanceMinutes)} |`), '',
+    ...serviceIncidentLines(serviceIncidentsOf(reports)),
+    '稼働率は計画停止を除いて数えています。',
+  ];
+  return { kind: 'doc', title: `稼働の報告（${span}）`, body: lines.join('\n'), ai: false, feature: '稼働の報告', path: '/admin/service-report' };
 }
 
 // ── 段 3 ──────────────────────────────────────────────
