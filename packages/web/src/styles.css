@@ -860,7 +860,7 @@ a.chip:hover { color: var(--text); }
 .chip.failed { background: var(--danger); color: var(--on-accent); }
 @keyframes pulse { 50% { opacity: .55; } }
 @media (prefers-reduced-motion: reduce) { .chip.current { animation: none; } }
-.waiting { margin: calc(6px * var(--space-scale)) 0 0; font-size: calc(12px * var(--font-scale)); color: var(--warn); }
+p.waiting { margin: calc(6px * var(--space-scale)) 0 0; font-size: calc(12px * var(--font-scale)); color: var(--warn); }
 .failed-note { margin: calc(6px * var(--space-scale)) 0 0; font-size: calc(12px * var(--font-scale)); color: var(--danger); }
 
 /*
