@@ -83,7 +83,7 @@ export interface AppDeps {
   /** ヘルプの記事（仕様書 第6.10節）。業務のマニュアルの章を含む。 */
   help: HelpCatalog;
   /** ヘルプで読める業務のマニュアル（名前・木の区分の名前・どの内蔵の拡張のものか。第6.10.7.3節）。 */
-  helpManuals: { id: string; title: string; extension: string }[];
+  helpManuals: HelpManual[];
   /** 外部のアプリ（仕様書 第13.4.1節）。鍵・機能・承認・回数の上限・書き込みの通知の番号。 */
   apps: ExternalApps;
   /** 外部のアプリの機能「アカウントを結び付ける」（第11.12節）。結び付いた本人として行う機能は、ここで本人を引く。 */
@@ -1740,6 +1740,9 @@ function apiDocsDir(): string {
   return process.env['API_DOCS_DIR'] ?? appPath('docs', 'api');
 }
 
+/** 読み込んだ業務のマニュアル。 */
+export type HelpManual = ManualMeta & { id: string };
+
 function manualDir(): string {
   return process.env['MANUAL_DIR'] ?? appPath('docs', 'manual');
 }
@@ -1750,8 +1753,8 @@ function manualDir(): string {
  * @remarks
  * `manual.json`（名前と内蔵の拡張の ID）の無いフォルダーは読まない。読めないマニュアルがあっても起動は止めず、記録して飛ばす。
  */
-export function loadManuals(dir: string, log: Logger): { list: { id: string; title: string; extension: string }[]; articles: HelpArticle[] } {
-  const list: { id: string; title: string; extension: string }[] = [];
+export function loadManuals(dir: string, log: Logger): { list: HelpManual[]; articles: HelpArticle[] } {
+  const list: HelpManual[] = [];
   const articles: HelpArticle[] = [];
   let names: string[] = [];
   try {
@@ -1766,7 +1769,7 @@ export function loadManuals(dir: string, log: Logger): { list: { id: string; tit
       if (!meta.title || !meta.extension) throw new Error('manual.json に title と extension が要ります');
       const files = readdirSync(join(dir, id)).filter((f) => f.endsWith('.md')).map((name) => ({ name, text: readFileSync(join(dir, id, name), 'utf8') }));
       articles.push(...parseManual(id, meta, files));
-      list.push({ id, title: meta.title, extension: meta.extension });
+      list.push({ id, title: meta.title, extension: meta.extension, ...(meta.under ? { under: meta.under } : {}), ...(meta.pdf ? { pdf: meta.pdf } : {}) });
     } catch (err) {
       log.warn('業務のマニュアルを読めませんでした', { manual: id, err });
     }

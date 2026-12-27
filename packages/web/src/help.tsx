@@ -12,7 +12,7 @@ import {
 } from 'react';
 import { answerTagsToMarkdown, briefLineLabel } from '@m2office/shared';
 import { isAppPath, parseInline, parseMarkdown, type MdList } from './markdown.js';
-import { api, describeError, type AgentHelpView, type HelpArticleMeta, type HelpScope } from './api.js';
+import { api, describeError, type AgentHelpView, type HelpArticleMeta, type HelpManualMeta, type HelpScope } from './api.js';
 import { Icon } from './nav.js';
 import { allBranches, defaultOpenKeys, loadHelpState, openTo, saveHelpState } from './help-state.js';
 import { buildTree, shortTitle, type TreeNode } from './help-tree.js';
@@ -184,7 +184,7 @@ export function HelpCenter({ initial, back, onReplayTour, onArticle, scope = 'wo
   scope?: HelpScope;
 }) {
   const [items, setItems] = useState<HelpArticleMeta[]>([]);
-  const [manuals, setManuals] = useState<{ id: string; title: string }[]>([]);
+  const [manuals, setManuals] = useState<HelpManualMeta[]>([]);
   // 開いた枝と開いていた記事を端末に覚え、開き直すと前の状態で開く（第6.10.7節）。記事を指定して開いたときはその記事
   const [stored] = useState(() => loadHelpState(scope));
   const restored = useRef(!initial && !!stored.article);
@@ -272,7 +272,7 @@ export function HelpCenter({ initial, back, onReplayTour, onArticle, scope = 'wo
               ))}
             </div>
           ) : articleId ? (
-            <ArticleView id={articleId} items={items} onOpen={open} onBack={() => setArticleId(null)} />
+            <ArticleView id={articleId} items={items} manuals={manuals} onOpen={open} onBack={() => setArticleId(null)} />
           ) : (
             <Landing tree={tree} onOpen={open} admin={admin} />
           )}
@@ -317,8 +317,8 @@ function ApiSpecFrame({ name }: { name: string }) {
 /** 公式の記事の図の URL（仕様書 第6.10.9.1節）。 */
 const helpImageUrl = (name: string) => `/v1/help/images/${encodeURIComponent(name)}`;
 
-function ArticleView({ id, items, onOpen, onBack }: {
-  id: string; items: HelpArticleMeta[]; onOpen: (id: string) => void; onBack: () => void;
+function ArticleView({ id, items, manuals, onOpen, onBack }: {
+  id: string; items: HelpArticleMeta[]; manuals: HelpManualMeta[]; onOpen: (id: string) => void; onBack: () => void;
 }) {
   const [article, setArticle] = useState<Awaited<ReturnType<typeof api.help.get>> | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -330,10 +330,11 @@ function ArticleView({ id, items, onOpen, onBack }: {
   const follow = (href: string) => (items.some((i) => i.id === href) ? () => onOpen(href) : null);
   // マニュアルの章なら、前の章と次の章（仕様書 第6.10.7.3節）
   const chapters = article?.category === 'manual'
-    ? items.filter((i) => i.category === 'manual' && i.business === article.business).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)) : [];
+    ? items.filter((i) => i.category === 'manual' && i.manual === article.manual).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)) : [];
   const at = chapters.findIndex((c) => c.id === id);
   const prev = at > 0 ? chapters[at - 1] : undefined;
   const next = at >= 0 ? chapters[at + 1] : undefined;
+  const pdf = manuals.find((m) => m.pdf && m.id === article?.manual);
   return (
     <>
       <button className="link-btn help-toc-link" onClick={onBack}>‹ 目次</button>
@@ -352,6 +353,7 @@ function ArticleView({ id, items, onOpen, onBack }: {
               {next && <button className="btn ghost small" onClick={() => onOpen(next.id)}>{next.title} ›</button>}
             </div>
           )}
+          {pdf && <p><a className="small" href={`/v1/help/manuals/${encodeURIComponent(pdf.id)}/pdf`} target="_blank" rel="noopener noreferrer">「{pdf.title}」を PDF で読む</a></p>}
           <HelpRating key={`rating:${article.id}`} articleId={article.id} source="article" />
           {article.related.length > 0 && (
             <div className="related">

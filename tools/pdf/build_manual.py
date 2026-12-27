@@ -3,12 +3,13 @@
 
 Markdown は章ごとに分けたまま保守し、配布と通読のときだけ 1 本にまとめる。
 
-使い方: python3 tools/pdf/build_manual.py [マニュアルの名前] [出力の PDF] [--owner=作成の法人 --company=会社名 --contact=担当者 --to=宛先 --release=v0.50.0]
+使い方: python3 tools/pdf/build_manual.py [マニュアルの名前] [出力の PDF] [--owner=作成の法人 --release=v0.50.0 | --digest]
   マニュアルの名前: developer（既定。docs/developer/）・crew-guide（クルー開発ガイド。docs/crew-guide/）・getting-started（管理者のはじめかた。docs/getting-started/）・getting-started-user（利用者のはじめかた。docs/getting-started-user/）・hr-payroll（docs/manual/hr-payroll/）・inventory（docs/manual/inventory/）・site-chat（docs/manual/site-chat/）・expenses（経費の精算。docs/manual/expenses/）・accounting（法人会計。docs/manual/accounting/）・sole-accounting（個人事業会計。docs/manual/sole-accounting/）・crm（顧客管理。docs/manual/crm/）・projects（プロジェクト管理。docs/manual/projects/）・ops（運営者。docs/ops-manual/）・
     server-admin（サーバー管理者マニュアル。運営者マニュアルのうちサーバーを預かる人の章を、本の順に番号を振り直して 1 冊にしたもの。印刷用）・
     expenses-phone（経費の精算のうち、アカウントの無い人に配る章だけ）・
-    hr-review（人事・給与の計算の根拠の資料。docs/review/hr-payroll/）
-  既定の出力先は各マニュアルのディレクトリの PDF（版管理の対象外）
+    hr-basis（人事・給与の計算の根拠。docs/manual/hr-basis/）
+  既定の出力先は各マニュアルのディレクトリの PDF（版管理の対象外）。ヘルプから開く 3 冊（ops・server-admin・hr-basis）は docs/pdf/（版管理に入れる。まとめて作るのは build_help_pdfs.py）
+  --digest は PDF を作らず、中身（章の文と図）の要約値だけを出す。前に作ったときから変わったかを見分けるのに使う
   --release を付けると、表紙の版に M2Office のリリースの版も出す（紹介のサイトのドキュメントで、タグから作るとき。仕様書 第23.3.1.1節）
   前との互換のため、最初の引数が .pdf で終われば開発者マニュアルの出力先とみなす
 
@@ -19,9 +20,11 @@ Markdown は章ごとに分けたまま保守し、配布と通読のときだ�
   4. 本の順に並べ替えるもの（book）は、章の番号と、本文の「第 N 章」を振り直す。本に無い章は「運営者マニュアル 第 N 章」と書く
   5. build.py で印刷用 HTML にし、Google Chrome で PDF に書き出す。pages のあるものは、できた PDF から見出しのページを調べ、目次に入れてもう 1 度書き出す
 """
-import html, io, json, os, re, subprocess, sys, tempfile, unicodedata
+import hashlib, html, io, json, os, re, subprocess, sys, tempfile, unicodedata
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
+# 画面のヘルプの「PDF で読む」から開く本の置き場。リポジトリとリリースに入れるので、embed（書体を軽く埋め込む組み方）で小さくする（仕様書 第23.8.16節）
+HELP_PDF = os.path.join(ROOT, 'docs', 'pdf')
 
 # マニュアルごとの置き場と表紙
 MANUALS = {
@@ -80,13 +83,13 @@ MANUALS = {
     },
     # 運営者向け。会社の利用者のヘルプ（docs/manual/）には入れない
     'ops': {
-        'dir': os.path.join(ROOT, 'docs', 'ops-manual'), 'pdf': 'ops-manual.pdf',
+        'dir': os.path.join(ROOT, 'docs', 'ops-manual'), 'out': HELP_PDF, 'pdf': 'ops-manual.pdf', 'embed': True, 'pages': True,
         'title': 'M2Office マスター管理画面 運営者マニュアル', 'subtitle': '会社の作成・見守り・停止と再開・代理アクセス',
     },
     # サーバーを預かる人の 1 冊。画面のヘルプはサーバーが動いているときしか読めないため、印刷して手元に置き、引き継ぎにも使う（仕様書 第23.8.16節「印刷した控え」）。
     # book は部ごとの章の並び。運営者マニュアルの章をそのまま使い、番号だけを本の中の順に振り直す（同じ手順を 2 か所に書かない）
     'server-admin': {
-        'dir': os.path.join(ROOT, 'docs', 'ops-manual'), 'pdf': 'server-admin-manual.pdf',
+        'dir': os.path.join(ROOT, 'docs', 'ops-manual'), 'out': HELP_PDF, 'pdf': 'server-admin-manual.pdf', 'embed': True,
         'title': 'M2Office サーバー管理者マニュアル', 'subtitle': '毎日の仕事・更新・バックアップ・復旧・引き継ぎを 1 冊に',
         'intro_file': 'server-admin-intro.md', 'pages': True, 'rest': '運営者マニュアル',
         'book': [
@@ -111,14 +114,12 @@ MANUALS = {
         'dir': os.path.join(ROOT, 'docs', 'manual', 'hr-payroll'), 'pdf': 'hr-payroll-manual.pdf',
         'title': 'M2Office 人事・給与 ユーザーマニュアル', 'subtitle': '担当者の手引きと研修の教材',
     },
-    # 利用する会社が顧問の税理士事務所に出す資料。会社名・担当者・宛先は作るときに入れる（入れなければ書き込む空欄）
-    'hr-review': {
-        'dir': os.path.join(ROOT, 'docs', 'review', 'hr-payroll'), 'pdf': 'hr-payroll-review.pdf',
-        'title': 'M2Office 人事・給与 計算の根拠', 'subtitle': '計算の決まり・法令の表・確かめていただきたい点',
-        'owner_label': '差出人', 'fill': True,
+    # 人事・給与の額をどう計算しているか。画面のヘルプでも PDF でも、人事・給与を使える人だけが読める（仕様書 第6.10.7.3節）
+    'hr-basis': {
+        'dir': os.path.join(ROOT, 'docs', 'manual', 'hr-basis'), 'out': HELP_PDF, 'pdf': 'hr-payroll-basis.pdf', 'embed': True, 'pages': True,
+        'title': 'M2Office 人事・給与 計算の根拠', 'subtitle': '計算の決まり・法令の表・公式の例との照らし合わせ',
     },
 }
-# --company=・--contact=・--to= は、利用する会社が出す資料（fill のあるもの）に入れる会社名・担当者・宛先
 OPTS = {k: v for k, v in (a[2:].split('=', 1) for a in sys.argv[1:] if a.startswith('--') and '=' in a)}
 args = [a for a in sys.argv[1:] if not a.startswith('--')]
 NAME = 'developer' if not args or args[0].endswith('.pdf') else args.pop(0)
@@ -126,7 +127,7 @@ if NAME not in MANUALS:
     sys.exit(f'知らないマニュアルです: {NAME}（{"・".join(MANUALS)}）')
 MANUAL = MANUALS[NAME]
 DOC_DIR = MANUAL['dir']
-OUT = os.path.abspath(args[0]) if args else os.path.join(DOC_DIR, MANUAL['pdf'])
+OUT = os.path.abspath(args[0]) if args else os.path.join(MANUAL.get('out', DOC_DIR), MANUAL['pdf'])
 CHROME = os.environ.get('CHROME', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
 
 chapters = sorted(f for f in os.listdir(DOC_DIR) if re.match(r'^\d{2}-.+\.md$', f))
@@ -242,7 +243,7 @@ def render(md_path, html_path, pages_path=None):
     subprocess.run([sys.executable, os.path.join(os.path.dirname(__file__), 'build.py'), md_path, html_path] + ([pages_path] if pages_path else []), check=True)
     subprocess.run([
         CHROME, '--headless=new', '--disable-gpu', '--no-sandbox', '--no-pdf-header-footer',
-        '--run-all-compositor-stages-before-draw', '--virtual-time-budget=25000',
+        '--run-all-compositor-stages-before-draw', '--virtual-time-budget=25000', *(['--disable-pdf-tagging'] if MANUAL.get('embed') else []),
         f'--print-to-pdf={OUT}', f'file://{html_path}',
     ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
@@ -269,6 +270,14 @@ def heading_pages(html_path):
     return found
 
 
+def digest(parts):
+    """本の中身（題・章の文・図）の要約値。表紙の版と日付は入れない（文が同じなら、版が上がっても作り直さない）。"""
+    h = hashlib.sha256('\n'.join([MANUAL['title'], MANUAL['subtitle'], *parts]).replace(ROOT, '').encode('utf-8'))
+    for path in re.findall(r'\(file://([^)]+)\)', '\n'.join(parts)):
+        h.update(io.open(path, 'rb').read())
+    return h.hexdigest()
+
+
 def main():
     parts = []
     if MANUAL.get('intro', True):
@@ -279,17 +288,12 @@ def main():
     for f in chapters:
         parts.append(convert(f, io.open(os.path.join(DOC_DIR, f), encoding='utf-8').read(), None))
 
+    if '--digest' in sys.argv:
+        print(digest(parts))
+        return
     version = spec_version()
     # 運営主体の法人名は配備ごとに設定する（仕様書 第23.8.14節）。資料には書かず、当面は空欄（表紙に出さない）
     owner = OPTS.get('owner', '')
-    contact = ''
-    if MANUAL.get('fill'):
-        # 本文の {{会社名}}・{{担当者}}・{{宛先}} を入れる。入れなければ手で書き込む空欄にする
-        blank = '＿＿＿＿＿＿＿＿＿＿'
-        values = {'会社名': OPTS.get('company', blank), '担当者': OPTS.get('contact', blank), '宛先': OPTS.get('to', blank)}
-        parts = [re.sub(r'\{\{(会社名|担当者|宛先)\}\}', lambda m: values[m.group(1)], p) for p in parts]
-        owner = OPTS.get('company', blank)
-        contact = OPTS.get('contact', blank)
     front = '\n'.join([
         '---',
         f"title: {MANUAL['title']}",
@@ -297,12 +301,11 @@ def main():
         f"subtitle: {MANUAL['subtitle']}",
         f'updated: {__import__("datetime").date.today().isoformat()}',
         f'owner: {owner}',
-        f"owner_label: {MANUAL.get('owner_label', '作成')}",
-        f'contact: {contact}',
         'wrap_code: true',
         f"leaflet: {'true' if MANUAL.get('leaflet') else 'false'}",
         f"large: {'true' if MANUAL.get('large') else 'false'}",
         f"pages: {'true' if MANUAL.get('pages') else 'false'}",
+        f"embed: {'true' if MANUAL.get('embed') else 'false'}",
         '---',
         f"# {MANUAL['title']}",  # build.py が表紙に回して本文から除く
         '',

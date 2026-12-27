@@ -423,8 +423,8 @@ export const opsApi = {
   health: () => call<{ health: HealthViewRow }>('/health'),
   /** 動いている環境（仕様書 第8.6.7.1節。クラウドの形では運営だけが見る）。 */
   runtime: () => call<RuntimeEnvironment>('/runtime'),
-  /** 運営者のヘルプの章の一覧（仕様書 第23.8.16節）。`q` で題と本文を絞り込む。 */
-  help: (q = '') => call<{ chapters: { id: string; title: string }[] }>(`/help${q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''}`),
+  /** 運営者のヘルプの章の一覧と、「PDF で読む」の本（仕様書 第23.8.16節）。`q` で題と本文を絞り込む。 */
+  help: (q = '') => call<{ chapters: { id: string; title: string }[]; books: { name: string; title: string }[] }>(`/help${q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''}`),
   /** 運営者のヘルプの 1 章（本文は Markdown）。 */
   helpChapter: (id: string) => call<{ chapter: { id: string; title: string; body: string } }>(`/help/${encodeURIComponent(id)}`),
   /** 機械の資源の推移と直近 24 時間の通信量（仕様書 第23.8.7節「機械の資源の図」「ネットワークの様子」）。 */

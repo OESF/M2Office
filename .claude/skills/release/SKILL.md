@@ -219,12 +219,17 @@ related: [<関係する記事の id>]
 2. `README.md` の「現在の版」の行を書き換える（無ければ足す）。手順 5 で了承を得た修正を反映する
 3. `CHANGELOG.md` に新しいエントリを挿入する
 4. 利用者向けの記事 `docs/help/updates-vX-Y-Z.md` を作る
-5. もう一度 `npm test` を実行する（ヘルプの記事の検証を含む）
+5. 画面のヘルプの「PDF で読む」から開く本を作り直す（仕様書 第23.8.16節）。中身が変わった本だけが作り直され、`docs/pdf/` に入る
+   ```bash
+   PATH="$HOME/miniforge3/bin:$PATH" npm run docs:help-pdf
+   git status --short docs/pdf    # 変わった本。何も出なければ、入れるものは無い
+   ```
+6. もう一度 `npm test` を実行する（ヘルプの記事の検証を含む）
 
 ### 7. コミットする
 
 ```bash
-git add package.json package-lock.json packages/*/package.json README.md CHANGELOG.md docs/help/updates-vX-Y-Z.md <手順 5 で直したファイル>
+git add package.json package-lock.json packages/*/package.json README.md CHANGELOG.md docs/help/updates-vX-Y-Z.md docs/pdf <手順 5 で直したファイル>
 git commit -m "$(cat <<'MSG'
 release: Version X.Y.Z — <CHANGELOG と同じ日本語の概要>
 
@@ -270,8 +275,6 @@ git tag -a vX.Y.Z -m "Version X.Y.Z — <CHANGELOG と同じ日本語の概要>"
 
 ```bash
 npm run docs:manual-pdf     # 開発者マニュアル → docs/developer/developer-manual.pdf
-npm run docs:ops-manual-pdf      # 運営者マニュアル → docs/ops-manual/ops-manual.pdf
-npm run docs:server-manual-pdf   # サーバー管理者マニュアル（印刷用）→ docs/ops-manual/server-admin-manual.pdf
 python3 tools/pdf/build.py specification.md <scratchpad>/specification.html
 "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --disable-gpu --no-sandbox \
   --no-pdf-header-footer --run-all-compositor-stages-before-draw --virtual-time-budget=25000 \
@@ -279,7 +282,7 @@ python3 tools/pdf/build.py specification.md <scratchpad>/specification.html
 pdftotext -f 1 -l 1 specification.pdf - | grep draft    # 表紙の版が仕様書の版と合うか
 ```
 
-サーバー管理者マニュアルに載る章（`tools/pdf/build_manual.py` の `server-admin`。図の `images/` を含む）が前のリリースから変わっていれば（`git diff <直近のタグ>..HEAD --stat -- docs/ops-manual`）、**サーバー管理者マニュアルを刷り直す必要がある**ことを報告に書く（サーバーが止まったときに読む印刷。仕様書 第23.8.16節「印刷した控え」）。
+サーバー管理者マニュアルの PDF が前のリリースから変わっていれば（`git diff <直近のタグ>..HEAD --stat -- docs/pdf/server-admin-manual.pdf`）、**サーバー管理者マニュアルを刷り直す必要がある**ことを報告に書く（サーバーが止まったときに読む印刷。仕様書 第23.8.16節「印刷した控え」）。
 
 利用者向けのマニュアル（`docs/getting-started/`・`docs/getting-started-user/`・`docs/manual/`・`docs/developer/`）が前のリリースから変わっていれば（`git diff <直近のタグ>..HEAD --stat -- docs/getting-started docs/getting-started-user docs/manual docs/developer`）、**紹介のサイトのドキュメントを、新しいタグで作り直す必要がある**ことを報告に書く（仕様書 第23.3.1.1節、ADR-0159）。
 

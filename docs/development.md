@@ -376,6 +376,8 @@ npm run publish:export -- ../m2office-export   # 履歴を含めたくない配�
 | [manual/accounting/](manual/accounting/README.md) | 会計のユーザーマニュアル（`npm run docs:accounting-manual-pdf` で PDF。画面の見本は `npm run docs:accounting-shots`） |
 | [manual/crm/](manual/crm/README.md) | 顧客管理のユーザーマニュアル（営業の人向け。`npm run docs:crm-manual-pdf` で PDF。画面の見本は `npm run docs:crm-shots`） |
 | [manual/projects/](manual/projects/README.md) | プロジェクト管理のユーザーマニュアル（責任者とメンバー向け。`npm run docs:projects-manual-pdf` で PDF。画面の見本は `npm run docs:projects-shots`） |
-| [ops-manual/](ops-manual/README.md) | マスター管理画面の運営者マニュアル（運営者向け。画面の「ヘルプ」にも出る。`npm run docs:ops-manual-pdf` で PDF。サーバーを預かる人の章だけを 1 冊にした印刷用は `npm run docs:server-manual-pdf`） |
+| [ops-manual/](ops-manual/README.md) | マスター管理画面の運営者マニュアル（運営者向け。画面の「ヘルプ」にも出る） |
+| [manual/hr-basis/](manual/hr-basis/README.md) | 人事・給与の計算の根拠（給与・税・保険料の計算の決まりと法令の表。計算を変えたら同じ変更で直す） |
+| pdf/ | 画面のヘルプの「PDF で読む」から開く本（サーバー管理者マニュアル・運営者マニュアル・人事・給与の計算の根拠）。`npm run docs:help-pdf` で、中身が変わった本だけを作り直す。リポジトリに入れて配る（仕様書 第23.8.16節） |
 | manual/*/manual.json | 業務のマニュアルをヘルプで章ごとに読むための名前と、どの内蔵の拡張のものか（仕様書 第6.10.7.3節。書き方は help/README.md） |
 | [LICENSE](../LICENSE)・[NOTICE](../NOTICE) | ライセンス（Apache License 2.0）と著作権の表示 |

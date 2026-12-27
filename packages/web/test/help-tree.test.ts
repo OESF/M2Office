@@ -23,3 +23,15 @@ test('1 つの業務の使い方の記事は、「はじめに」ではなく「
     ['ブリーフ', ['start-briefs', 'agent-morning-brief']],
   ]);
 });
+
+test('業務の 2 冊目のマニュアルは、同じ業務の下に、その本の題の枝として 1 冊目の後ろに並ぶ', () => {
+  const chapter = (manual: string, n: number) => meta(`manual-${manual}-0${n}`, `第 ${n} 章`, 'manual', { source: 'manual', business: 'hr-payroll', manual, order: n });
+  const tree = buildTree([
+    chapter('hr-basis', 1), chapter('hr-basis', 0), chapter('hr-payroll', 1), meta('start-hr', '人事・給与', 'start', { business: 'hr-payroll' }),
+  ], [{ id: 'hr-basis', title: '計算の根拠', under: 'hr-payroll', pdf: true }, { id: 'hr-payroll', title: '人事・給与' }], 'workspace');
+  const [hr, ...rest] = tree.find((n) => n.key === 'business')!.nodes!;
+  assert.deepEqual([hr!.label, rest.length], ['人事・給与', 0]);
+  assert.deepEqual(hr!.nodes!.map((n) => [n.label, n.items.map((i) => i.id)]), [
+    ['マニュアル', ['manual-hr-payroll-01']], ['計算の根拠', ['manual-hr-basis-00', 'manual-hr-basis-01']],
+  ]);
+});

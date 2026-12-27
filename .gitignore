@@ -36,11 +36,6 @@ docs/manual/sole-accounting/sole-accounting-manual.pdf
 docs/manual/crm/crm-manual.pdf
 # プロジェクト管理のユーザーマニュアルの PDF は docs/manual/projects/*.md から作る（npm run docs:projects-manual-pdf）
 docs/manual/projects/projects-manual.pdf
-# 人事・給与の計算の根拠の資料の PDF は docs/review/hr-payroll/*.md から作る（npm run docs:hr-review-pdf）
-docs/review/hr-payroll/hr-payroll-review.pdf
-# マスター管理画面の運営者マニュアルの PDF は docs/ops-manual/*.md から作る（npm run docs:ops-manual-pdf）
-docs/ops-manual/ops-manual.pdf
-docs/ops-manual/server-admin-manual.pdf
 # 管理者のはじめかたの PDF は docs/getting-started/*.md から作る（npm run docs:getting-started-pdf）
 docs/getting-started/getting-started.pdf
 # 利用者のはじめかたの PDF は docs/getting-started-user/*.md から作る（npm run docs:getting-started-user-pdf）

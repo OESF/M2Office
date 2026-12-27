@@ -43,6 +43,8 @@ related: [start-secretary, start-agents]
 { "title": "在庫管理", "extension": "inventory" }
 ```
 
+同じ業務の 2 冊目なら `under`（1 冊目のフォルダーの名前）を、章の終わりから PDF を開けるようにするなら `pdf`（`docs/pdf/` の中の名前）を足します（例: `hr-basis/manual.json`）。
+
 章は `# 第 1 章 …` の見出しで始めます（章の題になります）。
 
 画面の見本の図は `![説明](images/名前.png)` を 1 行に 1 枚だけ書きます。PDF とサイトには出し、ヘルプには出しません（本物の画面の横で読むため）。**図が無くても分かる文にしてください。**

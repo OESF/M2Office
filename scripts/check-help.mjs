@@ -144,6 +144,8 @@ for (const d of readdirSync(manualDir, { withFileTypes: true }).filter((d) => d.
   let meta = null;
   try { meta = JSON.parse(readFileSync(join(manualDir, d.name, 'manual.json'), 'utf8')); } catch { problems.push(`docs/manual/${d.name}: manual.json が無いか読めません`); continue; }
   if (!meta.title || !meta.extension) problems.push(`docs/manual/${d.name}/manual.json: title と extension が要ります`);
+  if (meta.under && !existsSync(join(manualDir, meta.under, 'manual.json'))) problems.push(`docs/manual/${d.name}/manual.json: under の ${meta.under} が見つかりません`);
+  if (meta.pdf && !existsSync(join(root, 'docs', 'pdf', meta.pdf))) problems.push(`docs/manual/${d.name}/manual.json: docs/pdf/${meta.pdf} がありません（npm run docs:help-pdf で作ります）`);
   for (const f of readdirSync(join(manualDir, d.name)).filter((f) => /^\d{2}-.+\.md$/.test(f))) {
     chapters++;
     const text = readFileSync(join(manualDir, d.name, f), 'utf8');

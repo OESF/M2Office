@@ -51,9 +51,6 @@ title    = meta.get('title', 'specification')
 version  = meta.get('version', '')
 updated  = meta.get('updated', '')
 owner    = meta.get('owner', '')
-# 表紙の作成者の見出しと、担当（監修のお願いのように、利用する会社が出す資料で使う）
-owner_label = meta.get('owner_label', '作成')
-contact  = meta.get('contact', '')
 status   = meta.get('status', '')
 subtitle = meta.get('subtitle', '中小企業向け AI エージェントシステム')
 version_text = f'{version}（{status}）' if status else version
@@ -167,6 +164,25 @@ if meta.get('pages') == 'true':
     page_of = json.load(io.open(sys.argv[3], encoding='utf-8')) if len(sys.argv) > 3 else {}
     toc = re.sub(r'<a href="#([^"]+)">(.*?)</a>', lambda m: f'<a href="#{m.group(1)}"><span>{m.group(2)}</span><span class="pg">{page_of.get(m.group(1), "")}</span></a>', toc)
 
+# 書体を軽く埋め込む組み方（embed）は、リポジトリとリリースに入れる PDF。Mac の和文の書体は字の形が 1 つずつ図として入り、6 倍ほどの大きさになる。
+# 帳票の書体（assets/fonts の Noto Sans JP。TrueType）なら使った字だけの書体として入る。無い字だけ Mac の書体で補う
+if meta.get('embed') == 'true':
+    fonts = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', 'assets', 'fonts'))
+    CSS += f"""@font-face {{ font-family: 'M2JP'; src: url('file://{fonts}/NotoSansJP-Regular.ttf'); font-weight: 400; }}
+@font-face {{ font-family: 'M2JP'; src: url('file://{fonts}/NotoSansJP-Bold.ttf'); font-weight: 600 700; }}
+body {{ font-family: 'M2JP', 'Hiragino Sans', sans-serif; }}
+pre, code {{ font-family: Menlo, 'M2JP', 'Hiragino Sans'; }}
+pre .jp {{ font-family: 'M2JP', 'Hiragino Sans'; font-size: 120.41%; line-height: 0; }}
+p > svg {{ display: block; width: 100%; height: auto; margin: 10px 0; break-inside: avoid; }}
+svg text, svg tspan {{ font-family: 'M2JP', 'Hiragino Sans', sans-serif !important; }}
+"""
+    # コードの中の和文は、欧文 2 文字の幅にそろえる。@font-face の size-adjust で拡大すると字の形が図として入ってしまうので、文字の大きさで拡大する
+    def widen(m):
+        return re.sub(r'(<[^>]+>)|([\u3000-\u30ff\u3400-\u9fff\uff00-\uff60]+)', lambda x: x.group(1) or f'<span class="jp">{x.group(2)}</span>', m.group(0))
+    content = re.sub(r'<pre>.*?</pre>', widen, content, flags=re.S)
+    # 図も本文と同じ書体で組めるように、読み込む図ではなく HTML の中の図にする
+    content = re.sub(r'<img alt="[^"]*" src="file://([^"]+\.svg)" ?/?>', lambda m: io.open(m.group(1), encoding='utf-8').read(), content)
+
 # 配る紙（leaflet）は 1 章だけの手引き。表紙と目次を付けず、題を 1 ページめの上に置き、字を大きくする（慣れない人が手に持って読む）
 if meta.get('leaflet') == 'true':
     CSS += """body { font-size: 11pt; } table { font-size: 10pt; } td:first-child { min-width: 7em; } h2 { display: none; } h3 { font-size: 14pt; } h4 { font-size: 11.5pt; }
@@ -181,8 +197,7 @@ else:
   <dl>
     <dt>版</dt><dd>{html.escape(version_text)}</dd>
     <dt>最終更新</dt><dd>{html.escape(updated)}</dd>
-    {f'<dt>{html.escape(owner_label)}</dt><dd>{html.escape(owner)}</dd>' if owner else ''}
-    {f'<dt>担当</dt><dd>{html.escape(contact)}</dd>' if contact else ''}
+    {f'<dt>作成</dt><dd>{html.escape(owner)}</dd>' if owner else ''}
   </dl>
 </section>
 <section class="toc"><h2>目次</h2>{toc}</section>"""

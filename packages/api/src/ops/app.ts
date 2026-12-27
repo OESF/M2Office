@@ -12,6 +12,7 @@ import { runtimeEnvironment, sampleDays, capacityView, queueNow, inferenceText, 
   buildGoogleLoginUrl, createPkce, exchangeGoogleLoginCode, googleUserInfo, checkNewTenant, operatorCan, opsDomainAllowed, opsSharedDomain, OPERATOR_ROLES,
   tenantErrorText, welcomeText, tenantsCsv, statusNoticeText, SUSPEND_REASONS, LOCK_REASONS, OpsRuleError,
   OPS_PASSKEY_MAX, parseLogFilter, logExportZip, SYSTEM_LOG_PAGE, SYSTEM_LOG_EXPORT_MAX, SYSTEM_LOG_KEEP_DAYS, appPath, loadOpsManual, searchOpsManual, readOpsManualImage,
+  helpPdfDir, helpPdfHeaders, readHelpPdf, OPS_BOOKS,
   checkGeminiText, defaultGeminiModels, geminiKeyProblem, jstMonth, readCloudBackupRun, readRestorePoints, cloudBackupView, readEdgeStatus, edgeStatusView, opsHealth, type CheckResult, type SecretBox,
   checkNewDemo, demoSubdomain, demoWelcomeText, hashMachinePassword, newGuestLoginId, newGuestPassword, DEMO_COMPANY_NAME, DEMO_EXTEND_MAX_DAYS, DEMO_MAX_DAYS,
   type SystemLogLine, packExtension, ToolRegistry, BUILTIN_TOOLS, checkCrewSubmission, crewFlagLines,
@@ -627,7 +628,17 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
    *
    * @remarks 読むだけ。マニュアルは要求のたびに読む（小さいので、直したらすぐ出る）
    */
-  app.get('/v1/ops/help', (c) => c.json({ chapters: searchOpsManual(loadOpsManual(opsManualDir()), c.req.query('q') ?? '') }));
+  app.get('/v1/ops/help', (c) => c.json({ chapters: searchOpsManual(loadOpsManual(opsManualDir()), c.req.query('q') ?? ''), books: OPS_BOOKS }));
+  /**
+   * ヘルプの「PDF で読む」（第23.8.16節）。運営者マニュアルとサーバー管理者マニュアルだけを返す。
+   *
+   * @remarks 読むだけ。どのロールでも読める（画面の章と同じ中身のため）。同じ置き場にある会社の画面の本は返さない
+   */
+  app.get('/v1/ops/help/pdf/:name', (c) => {
+    const book = OPS_BOOKS.find((b) => b.name === c.req.param('name'));
+    const pdf = book ? readHelpPdf(helpPdfDir(), book.name) : null;
+    return pdf ? c.body(new Uint8Array(pdf), 200, helpPdfHeaders(book!.title)) : c.json({ error: '見つかりません' }, 404);
+  });
   /**
    * 運営者マニュアルの図（第23.8.16節「図」）。`images/` の中の SVG だけを返す。
    *

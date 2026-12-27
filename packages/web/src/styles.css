@@ -3407,6 +3407,10 @@ td.num > button.link ~ button.link { margin-left: calc(8px * var(--space-scale))
 
 /* 運営者のヘルプ（仕様書 第23.8.16節）。会社の画面のヘルプセンターと同じ形で、章を 1 段で並べる */
 .ops-help-list { padding-left: 0; }
+/* 章の一覧の下の「PDF で読む」（仕様書 第23.8.16節） */
+.ops-help-books { border-top: 1px solid var(--line); margin-top: calc(10px * var(--space-scale)); padding-top: calc(8px * var(--space-scale)); }
+.ops-help-books h2 { margin: 0 0 calc(4px * var(--space-scale)); color: var(--muted); font-size: calc(12px * var(--font-scale)); font-weight: 600; }
+.ops-help-books a { text-decoration: none; box-sizing: border-box; }
 
 /* 意思決定支援（仕様書 第43.11節）。慎重の役は暖色、推進の役はアクセントの色、判定の役と人は中立 */
 .dcs { --dcs-con: var(--warn); --dcs-con-soft: var(--warn-soft); --dcs-pro: var(--accent); --dcs-pro-soft: var(--accent-soft); display: flex; flex-direction: column; gap: calc(10px * var(--space-scale)); }

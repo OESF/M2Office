@@ -709,6 +709,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `PUT /v1/admin/apps/:id/name` ／ `POST /v1/admin/apps/:id/rekey` ／ `POST /v1/admin/apps/:id/stop` ・ `resume` ／ `DELETE /v1/admin/apps/:id` | 管理者: 名前を変える ／ 鍵を出し直す（前の鍵はすぐ無効）／ 止める・動かす ／ 止めてあるアプリを削除する（動いていれば 409） |
 | `POST /v1/admin/apps/preview/inventory-catalog` | 管理者: 機能「商品の一覧を読む」の見本（`itemIds`・`showCount`・`price`・`employeePrice`） |
 | `GET /v1/help/api/:name` | 開発者向けの記事の API の定義（`docs/api/<名前>.openapi.yaml`）を、Swagger UI のページ（HTML）で返す。管理者だけ。応答の CSP の `sandbox` で切り離し、外へ送らない（仕様書 第6.10.7.4節） |
+| `GET /v1/help/manuals/:id/pdf` | マニュアルの「PDF で読む」（`manual.json` の `pdf`。置き場は `docs/pdf/`、`HELP_PDF_DIR` で変えられる）。章を読める人だけで、ほかは 404（仕様書 第6.10.7.3節） |
 | `GET /v1/help/images/:name` | 公式の記事の図（`docs/help/images/` の PNG。ログインしている人だけ。仕様書 第6.10.9.1節）。無ければ 404 |
 | `GET /v1/help/search?q=&scope=` | 記事の検索（出す所の記事の中から） |
 | `GET /v1/debug/events` ／ `DELETE` | デバッグモード（`M2O_DEBUG=true`）の本人の記録（新しい順。`after` でそれより後だけ）／ 消す。デバッグモードでなければ 404（仕様書 第20.4.1節） |
@@ -789,9 +790,10 @@ src/signup/           申し込みの口（別のプロセス。仕様書 第23.
 | GET | `/v1/ops/server` | サーバー全体の稼働状況と社外バックアップの様子（毎晩のバックアップの結果・置き場の中身の一覧・戻せる範囲・変更の記録を送った様子・更新の前の戻す点・次の予定。第20.4.6節・第23.8.7節「控えの様子」）と、入口の守りと VPN の様子（`edge`。CrowdSec・国の遮断・WAF・証明書・WireGuard の数。VPS の `m2office-edge-status` が書くファイルを読むだけ。第23.8.7節「ネットワークの様子」）と、全体の状態（`health`。平常・注意・警戒、対応が要るもの（すること・手順付き）、区分ごとの札。core の `opsHealth` が決める。第23.8.7節「全体の状態」） | すべて |
 | GET | `/v1/ops/runtime` | 稼働環境（仕様書 第8.6.7.1節。決めた関数 `ops.runtime_beats()` で読む）。データベースの大きさと接続の数・上限も返す | すべて |
 | GET | `/v1/ops/runtime/samples?days=1\|7` | サーバーの資源の推移（使っている割合 % と通信の速さ Mbps）と、直近 24 時間の通信量の合計（`net`。バイト）、業務の待ちの推移と余力の判断（`queue`。core の `capacityView`）。仕様書 第23.8.7節「機械の資源の図」「ネットワークの様子」「業務の待ちと余力」。決めた関数 `ops.runtime_sample_points()`・`ops.runtime_net_total()`・`ops.run_queue_points()`・`ops.capacity_week()` で読む | すべて |
-| GET | `/v1/ops/help?q=` | 運営者のヘルプの章の一覧（運営者マニュアル `docs/ops-manual/`。`q` で題と本文を絞り込む。置き場は `OPS_MANUAL_DIR` で変えられる。仕様書 第23.8.16節） | すべて |
+| GET | `/v1/ops/help?q=` | 運営者のヘルプの章の一覧（運営者マニュアル `docs/ops-manual/`。`q` で題と本文を絞り込む。置き場は `OPS_MANUAL_DIR` で変えられる）と、「PDF で読む」の本（`books`）。仕様書 第23.8.16節 | すべて |
 | GET | `/v1/ops/help/:id` | 運営者のヘルプの 1 章（本文は Markdown。「第 N 章」は `NN-名前.md` へのリンク） | すべて |
 | GET | `/v1/ops/help/images/:name` | 運営者マニュアルの図（`docs/ops-manual/images/` の SVG だけ。スクリプトと外の読み込みを止める `Content-Security-Policy` を付ける。仕様書 第23.8.16節「図」） | すべて |
+| GET | `/v1/ops/help/pdf/:name` | ヘルプの「PDF で読む」（`server-admin-manual.pdf`・`ops-manual.pdf` だけ。仕様書 第23.8.16節） | すべて |
 | GET・POST | `/v1/ops/incidents` | 障害・計画停止の一覧 ／ 起こす（`title`・`impact`（`down`・`degraded`・`maintenance`）・`body`・`tenants`（無ければすべての会社）・`startedAt`）。対象の会社の管理者に知らせる（仕様書 第16.11.3節 G-9） | すべて |
 | POST | `/v1/ops/incidents/:id/update`・`/v1/ops/incidents/:id/close` | 経過を知らせる ／ 終える（復旧・計画停止の終わり。`endedAt` を渡せる） | すべて |
 | GET・PUT | `/v1/ops/settings/operator` | 運営主体の設定（第23.8.14節） | 見る: すべて・変える: 運営管理者 |

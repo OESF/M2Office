@@ -5,7 +5,7 @@
  */
 
 import { AGENT_GROUP_LABELS } from '@m2office/shared';
-import type { HelpArticleMeta, HelpScope } from './api.js';
+import type { HelpArticleMeta, HelpManualMeta, HelpScope } from './api.js';
 
 /** 木の 1 つの枝（区分・業務）。`items` は葉（記事）、`nodes` は下の枝。 */
 export interface TreeNode { key: string; label: string; items: HelpArticleMeta[]; nodes?: TreeNode[]; closed?: boolean; itemsFirst?: boolean }
@@ -33,7 +33,7 @@ const ADMIN_GROUPS = ['はじめに', '設定', '記録', '開発者'];
  * 管理者ページ: 管理者向けの記事を小分け（はじめに・設定・記録・開発者）ごとに・管理者向けの更新情報。
  * 用語と問い合わせは木に入れず、木の下の小さな入口にする。
  */
-export function buildTree(items: HelpArticleMeta[], manuals: { id: string; title: string }[], scope: HelpScope): TreeNode[] {
+export function buildTree(items: HelpArticleMeta[], manuals: HelpManualMeta[], scope: HelpScope): TreeNode[] {
   const updates: TreeNode = { key: 'updates', label: '更新情報', items: items.filter((i) => i.category === 'updates').sort(newestFirst), closed: true };
   if (scope === 'admin') {
     const admin = items.filter((i) => i.category === 'admin');
@@ -59,10 +59,15 @@ export function buildTree(items: HelpArticleMeta[], manuals: { id: string; title
     const guide = own.filter((i) => i.category !== 'manual' && i.category !== 'agents').sort(byOrder);
     const chapters = own.filter((i) => i.category === 'manual').sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
     const manual = manuals.find((m) => m.id === id);
+    // 業務の 1 冊目は「マニュアル」、2 冊目からはその本の題の枝にする（人事・給与の「計算の根拠」）
+    const books = [...new Set(chapters.map((i) => i.manual ?? id))].sort((a, b) => Number(b === id) - Number(a === id));
     return {
       key: `business:${id}`, label: manual?.title ?? guide[0]?.title ?? id,
       items: [...guide, ...own.filter((i) => i.category === 'agents')], closed: true, itemsFirst: true,
-      nodes: chapters.length ? [{ key: `manual:${id}`, label: 'マニュアル', items: chapters, closed: true }] : [],
+      nodes: books.map((b) => ({
+        key: `manual:${b}`, label: b === id ? 'マニュアル' : manuals.find((m) => m.id === b)?.title ?? b,
+        items: chapters.filter((i) => (i.manual ?? id) === b), closed: true,
+      })),
     };
   });
   return [

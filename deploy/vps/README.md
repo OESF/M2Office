@@ -11,7 +11,7 @@
 | [第 12 章 VPS の用意](../../docs/ops-manual/12-vps-setup.md) | OS の固め・スワップ・WireGuard（`setup.sh` の前に終える） |
 | [第 13 章 M2Office のセットアップ](../../docs/ops-manual/13-vps-m2office-setup.md) | 入口の守りの考え方と、`setup.sh` の走らせ方 |
 | [第 17 章 バックアップと復旧](../../docs/ops-manual/17-backup-recovery.md) | バックアップの見方と、いざというときに戻す手順 |
-| サーバー管理者マニュアル（`npm run docs:server-manual-pdf`） | 上の章と、毎日の仕事・いざというとき・契約と鍵の台帳・引き継ぎを 1 冊にした PDF。印刷して手元に置く |
+| [サーバー管理者マニュアル（PDF）](../../docs/pdf/server-admin-manual.pdf) | 上の章と、毎日の仕事・いざというとき・契約と鍵の台帳・引き継ぎを 1 冊にした PDF。印刷して手元に置く |
 
 ## 入れる
 

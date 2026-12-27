@@ -68,6 +68,8 @@ copy('docs/help', (p) => !p.endsWith('.pdf'));
 copy('docs/manual', (p) => !p.endsWith('.pdf'));
 // 運営者のヘルプ（仕様書 第23.8.16節）。運営の API が読む
 copy('docs/ops-manual', (p) => !p.endsWith('.pdf'));
+// ヘルプの「PDF で読む」から開く本（仕様書 第23.8.16節・第6.10.7.3節）。サーバーでは作れないので、リポジトリに入れたものを配る
+copy('docs/pdf', (p) => !p.endsWith('.md'));
 copy('docs/api', (p) => !p.endsWith('.html') && !p.endsWith('.md'));
 copy('extensions');
 copy('db/migrations');

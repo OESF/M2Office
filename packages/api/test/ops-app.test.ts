@@ -407,6 +407,23 @@ test('運営者マニュアルの図: ログインした運営者にだけ SVG �
   }
 });
 
+test('ヘルプの「PDF で読む」: ログインした運営者なら、どのロールでも 2 冊を開ける。会社の画面の本は返さない（第23.8.16節）', async () => {
+  const { store } = fakeStore();
+  const app = opsApp({ store, config, log });
+  assert.equal((await app.request('/v1/ops/help/pdf/ops-manual.pdf', { headers: OPS })).status, 401);
+  const { cookie } = await login(app, 'admin@ops.example');
+  const { books } = await (await app.request('/v1/ops/help', { headers: { ...OPS, cookie } })).json() as { books: { name: string; title: string }[] };
+  assert.deepEqual(books.map((b) => b.title), ['サーバー管理者マニュアル', '運営者マニュアル']);
+  for (const b of books) {
+    const res = await app.request(`/v1/ops/help/pdf/${b.name}`, { headers: { ...OPS, cookie } });
+    assert.deepEqual([res.status, res.headers.get('content-type')], [200, 'application/pdf'], b.name);
+    assert.ok(res.headers.get('content-disposition')!.includes(encodeURIComponent(b.title)));
+  }
+  for (const name of ['hr-payroll-basis.pdf', '..%2Fops-manual%2FREADME.md', 'books.json', 'none.pdf']) {
+    assert.equal((await app.request(`/v1/ops/help/pdf/${name}`, { headers: { ...OPS, cookie } })).status, 404, name);
+  }
+});
+
 test('AI の Google の接続を切り替える期限: 誰でも見られ、変えられるのは設定を持つロールだけ。無い日付は受けない', async () => {
   const { store, audits } = fakeStore();
   const app = opsApp({ store, config, log });

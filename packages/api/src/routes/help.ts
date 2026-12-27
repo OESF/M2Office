@@ -7,7 +7,7 @@
  */
 
 import { Hono } from 'hono';
-import { noteText, queryEmbedder, readHelpImage, suggestHelpNote, type HelpContext, type HelpScope } from '@m2office/core';
+import { helpPdfDir, helpPdfHeaders, noteText, queryEmbedder, readHelpImage, readHelpPdf, suggestHelpNote, type HelpContext, type HelpScope } from '@m2office/core';
 import { bkExtensionOf, LIBRARY_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, RECEPTION_EXTENSION_ID, EXPENSES_EXTENSION_ID, ACCOUNTING_EXTENSION_ID, CRM_EXTENSION_ID, PROJECTS_EXTENSION_ID, CARDS_EXTENSION_ID, HR_EXTENSION_ID, INVENTORY_EXTENSION_ID, SIGNAGE_EXTENSION_ID, WEB_COLUMNS_EXTENSION_ID, INQUIRIES_EXTENSION_ID, COMPETITORS_EXTENSION_ID, ANNOUNCEMENTS_EXTENSION_ID, WEB_REVIEW_EXTENSION_ID, CONTRACTS_EXTENSION_ID, SALES_DOCS_EXTENSION_ID, RESERVATIONS_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, DECISIONS_EXTENSION_ID, MEMBERS_EXTENSION_ID, PRINT_DESIGNS_EXTENSION_ID } from '@m2office/shared';
 import { helpDir, type AppDeps } from '../context.js';
 import { API_DOCS_CSP, apiDocsPage } from '../api-docs-page.js';
@@ -53,7 +53,7 @@ export function helpRoute(deps: AppDeps) {
     const { tenant, user } = c.get('ctx');
     const ctx = await contextOf(tenant.id, user.id, user.roles);
     const items = deps.help.list(ctx, scopeOf(c.req.query('scope'))).map(({ body: _body, ...meta }) => meta);
-    const manuals = deps.helpManuals.filter((m) => items.some((i) => i.business === m.id && i.category === 'manual')).map(({ id, title }) => ({ id, title }));
+    const manuals = deps.helpManuals.filter((m) => items.some((i) => i.manual === m.id)).map(({ id, title, under, pdf }) => ({ id, title, ...(under ? { under } : {}), pdf: !!pdf }));
     return c.json({ items, manuals });
   });
 
@@ -83,6 +83,21 @@ export function helpRoute(deps: AppDeps) {
     const png = readHelpImage(helpDir(), c.req.param('name'));
     if (!png) return c.json({ error: '図が見つかりません' }, 404);
     return c.body(new Uint8Array(png), 200, { 'content-type': 'image/png', 'x-content-type-options': 'nosniff', 'cache-control': 'private, max-age=300' });
+  });
+
+  /**
+   * マニュアルの「PDF で読む」（第6.10.7.3節）。画面で章を読める人だけ。
+   *
+   * @remarks 使えない業務のマニュアルは、PDF があることも知らせない（403 ではなく 404）
+   */
+  app.get('/manuals/:id/pdf', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const manual = deps.helpManuals.find((m) => m.id === c.req.param('id'));
+    const usable = manual?.pdf ? (await contextOf(tenant.id, user.id, user.roles)).extensions?.includes(manual.extension) : false;
+    const pdf = usable ? readHelpPdf(helpPdfDir(), manual!.pdf!) : null;
+    if (!pdf) return c.json({ error: 'PDF が見つかりません' }, 404);
+    const parent = deps.helpManuals.find((m) => m.id === manual!.under);
+    return c.body(new Uint8Array(pdf), 200, helpPdfHeaders(parent ? `${parent.title}の${manual!.title}` : manual!.title));
   });
 
   /** 記事の本文と、会社の補足（第6.10.7節）。管理者には補足を書けることを返す。 */

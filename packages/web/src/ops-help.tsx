@@ -3,6 +3,7 @@
  *
  * 中身は運営者マニュアル（`docs/ops-manual/`）をそのまま使い、運営の API（`/v1/ops/help`）から読む。
  * 左に章の一覧と絞り込み、右に本文。本文の中の章へのリンク（`NN-名前.md`）は、その章を開き、図（`images/名前.svg`）は運営の API から出す。
+ * 章の一覧の下の「PDF で読む」から、運営者マニュアルとサーバー管理者マニュアルを 1 冊ずつ開ける（印刷や手元の控えのため）。
  * 「？」は会社の画面と同じ部品（`HelpTip`）で、押すと短い説明を出し、「詳しく見る」でその画面の章を開く（第6.10.4.4節）。
  * 説明を画面に常に出すことはしない（原則 u11）。マスター管理画面には秘書が無いので、AI に尋ねる口は置かない。
  */
@@ -54,12 +55,13 @@ export function OpsSubTitle({ title, help }: { title: string; help: OpsPageHelp 
 export function OpsHelp({ chapter, onChapter }: { chapter: string | null; onChapter: (id: string) => void }) {
   const [list, setList] = useState<{ id: string; title: string }[] | null>(null);
   const [all, setAll] = useState<{ id: string; title: string }[]>([]);
+  const [books, setBooks] = useState<{ name: string; title: string }[]>([]);
   const [q, setQ] = useState('');
   const [doc, setDoc] = useState<{ id: string; title: string; body: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reading, setReading] = useState(!!chapter);
 
-  useEffect(() => { opsApi.help().then((r) => { setAll(r.chapters); setList(r.chapters); }).catch(() => setError('ヘルプを読み込めませんでした')); }, []);
+  useEffect(() => { opsApi.help().then((r) => { setAll(r.chapters); setList(r.chapters); setBooks(r.books); }).catch(() => setError('ヘルプを読み込めませんでした')); }, []);
   const current = chapter ?? all[0]?.id ?? null;
   useEffect(() => {
     if (!current) return;
@@ -92,6 +94,12 @@ export function OpsHelp({ chapter, onChapter }: { chapter: string | null; onChap
             <li key={c.id}><button className={`help-leaf${c.id === current ? ' current' : ''}`} onClick={() => open(c.id)}>{c.title}</button></li>
           ))}
         </ul>
+        {books.length > 0 && (
+          <section className="ops-help-books">
+            <h2>PDF で読む</h2>
+            {books.map((b) => <a key={b.name} className="help-leaf" href={`/v1/ops/help/pdf/${encodeURIComponent(b.name)}`} target="_blank" rel="noopener noreferrer">{b.title}</a>)}
+          </section>
+        )}
       </nav>
       <div className="help-body">
         <button className="link-btn help-toc-link" onClick={() => setReading(false)}>‹ 目次</button>

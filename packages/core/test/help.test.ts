@@ -229,7 +229,9 @@ test('業務のマニュアル: README と番号の章を順に記事にし、�
   ]);
   assert.ok(!chapters[2]!.body.startsWith('# '), '章の題の見出しは本文から除く');
   assert.ok(chapters[2]!.body.endsWith('本文\n\n次の文'), '画面の見本の図は、ヘルプには出さない');
-  assert.ok(chapters.every((c) => c.category === 'manual' && c.business === 'inventory' && c.extension === 'inventory'));
+  assert.ok(chapters.every((c) => c.category === 'manual' && c.business === 'inventory' && c.manual === 'inventory' && c.extension === 'inventory'));
+  const second = parseManual('hr-basis', { title: '計算の根拠', extension: 'hr', under: 'hr-payroll', pdf: 'hr-payroll-basis.pdf' }, [{ name: '01-a.md', text: '# 第 1 章\n本文' }]);
+  assert.deepEqual([second[0]!.id, second[0]!.business, second[0]!.manual], ['manual-hr-basis-01', 'hr-payroll', 'hr-basis'], '業務の 2 冊目は、その業務の区分に入れる');
 });
 
 test('ヘルプの出す所: ワークスペースは管理者向けを出さず、管理者ページは管理者向けだけ。マニュアルは使える人だけ（第6.10.7節）', () => {

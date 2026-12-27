@@ -33,8 +33,10 @@ export interface HelpArticle {
   body: string;
   /** `official` は公式の記事、`agent` は定義から作った業務の記事、`manual` は業務のマニュアルの章。 */
   source: 'official' | 'agent' | 'manual';
-  /** 業務の区分（マニュアルの名前。例: `inventory`）。ヘルプの木で、同じ業務の下にまとめる（第6.10.7.3節）。 */
+  /** 業務の区分（その業務のマニュアルの名前。例: `inventory`）。ヘルプの木で、同じ業務の下にまとめる（第6.10.7.3節）。 */
   business?: string;
+  /** どのマニュアルの章か（マニュアルの名前）。1 つの業務に 2 冊目があるとき、`business` と違う（例: 人事・給与の下の `hr-basis`）。 */
+  manual?: string;
   /**
    * 木の中の小分け。管理者向けの記事は「はじめに」「設定」「記録」など。1 つの業務の使い方の記事は、その業務の分野（「メール」「ブリーフ」など）。
    * 業務の記事は、業務のまとまりの名前（分野の「メール」など・拡張機能の名前。第6.10.7節）。
@@ -101,6 +103,10 @@ export interface ManualMeta {
   title: string;
   /** どの内蔵の拡張のものか。使える人だけに出す。 */
   extension: string;
+  /** 業務の 2 冊目のとき、どの業務の区分の下に置くか（1 冊目のマニュアルの名前）。 */
+  under?: string;
+  /** 「PDF で読む」で開く本（`docs/pdf/` の中の名前）。読めるのは、章を読める人だけ。 */
+  pdf?: string;
 }
 
 /**
@@ -123,7 +129,7 @@ export function parseManual(id: string, meta: ManualMeta, files: { name: string;
     const body = (at >= 0 ? [...lines.slice(0, at), ...lines.slice(at + 1)] : lines).filter((l) => !/^!\[[^\]]*\]\(images\/[^)\s]+\)$/.test(l.trim())).join('\n').replace(/\n{3,}/g, '\n\n').trim();
     out.push({
       id: `manual-${id}-${String(order).padStart(2, '0')}`, title, audience: 'all', category: 'manual', related: [], body,
-      source: 'manual', business: id, extension: meta.extension, order,
+      source: 'manual', business: meta.under ?? id, manual: id, extension: meta.extension, order,
     });
   }
   return out.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
