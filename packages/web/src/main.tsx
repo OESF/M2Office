@@ -9,6 +9,7 @@ import { createRoot } from 'react-dom/client';
 import { TableColumns } from './TableColumns.js';
 import { App } from './App.js';
 import { Admin } from './Admin.js';
+import { ClosedCompany } from './Closing.js';
 import { Board } from './Dashboard.js';
 import { Login, takeReturnPath } from './Login.js';
 import { DemoTerms } from './demo-terms.js';
@@ -56,7 +57,7 @@ const MachineAdminRoot = lazy(() => import('./MachineAdmin.js').then((m) => ({ d
  */
 function Root() {
   const [me, setMe] = useState<Me | null>(null);
-  const [state, setState] = useState<'loading' | 'login' | 'ready' | 'error'>('loading');
+  const [state, setState] = useState<'loading' | 'login' | 'ready' | 'closed' | 'error'>('loading');
   const [error, setError] = useState<string | null>(null);
   // セットアップウィザードを「中断」で閉じたか（このタブでは、もう出さない）
   const [wizardClosed, setWizardClosed] = useState(false);
@@ -86,6 +87,10 @@ function Root() {
       if (err instanceof ApiError && err.needsLogin) {
         resetTextSizeForLogin();
         setState('login');
+      } else if (err instanceof ApiError && err.body['cancelled']) {
+        // 解約した会社（仕様書 第23.3.3節）。使えるのは書き出しと、解約の取りやめだけ
+        resetTextSizeForLogin();
+        setState('closed');
       } else {
         setError(err instanceof Error ? err.message : '読み込みに失敗しました');
         setState('error');
@@ -100,6 +105,7 @@ function Root() {
 
   if (state === 'loading') return <p className="muted center">読み込み中…</p>;
   if (state === 'error') return <p className="error center">{error}</p>;
+  if (state === 'closed') return <ClosedCompany onReopened={() => { location.href = '/'; }} onLogout={() => { void api.logout().catch(() => undefined).then(() => setState('login')); }} />;
   if (state === 'login' || !me) return <Login onLoggedIn={() => void load()} />;
 
   const logout = async () => {

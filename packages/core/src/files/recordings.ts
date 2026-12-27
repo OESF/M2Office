@@ -23,7 +23,7 @@ export const RECORDING_UNUSED_MS = 24 * 3_600_000;
 export async function discardStaleRecordings(repo: Repository, files: FileStore, now: Date = new Date(), logger: Logger = silentLogger): Promise<number> {
   const before = new Date(now.getTime() - RECORDING_UNUSED_MS).toISOString();
   let removed = 0;
-  for (const tenantId of await repo.listTenantIds()) {
+  for (const tenantId of await repo.listTenantIds({ closed: true })) {
     try {
       for (const f of await repo.listStaleRecordings(tenantId, before)) {
         await repo.deleteFile(tenantId, f.id);

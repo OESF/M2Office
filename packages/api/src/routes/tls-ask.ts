@@ -35,8 +35,8 @@ export async function tlsAllowed(repo: Pick<Repository, 'findTenantBySubdomain'>
   if (!LABEL.test(label) || FIXED.includes(label)) return false;
   if (demo && label === demo) return true;
   const tenant = await repo.findTenantBySubdomain(label);
-  // 解約した会社の名前では取らない（ほかの状態の会社は、止めていても画面で理由を見せるため取る）
-  return !!tenant && tenant.status !== 'cancelled';
+  // 止めている会社・解約した会社も取る（理由を見せ、データを書き出せるようにするため）。消した会社は台帳に無いので取らない
+  return !!tenant;
 }
 
 /**

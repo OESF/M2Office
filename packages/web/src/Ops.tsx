@@ -30,7 +30,7 @@ const ROLE_LABEL: Record<OperatorRole, string> = { admin: '運営管理者', sup
 const ACTION_LABEL: Record<string, string> = {
   'billing.paid': '入金済みにした', 'billing.category': '請求の区分を変えた', 'billing.contract': 'クラスの契約を入れた', 'billing.cancel': '定額の契約を更新しないことにした', 'billing.settings': '料金の設定を変えた',
   'signup.settings': '申し込みの設定を変えた', 'tenant.signup': '申し込みで会社ができた',
-  'ops.login': 'ログイン', 'ops.logout': 'ログアウト', 'tenant.create': '会社を作った', 'tenant.status': '状態を変えた',
+  'ops.login': 'ログイン', 'ops.logout': 'ログアウト', 'tenant.create': '会社を作った', 'tenant.status': '状態を変えた', 'tenant.purged': '解約から 90 日を過ぎた会社を削除した',
   'log.view': 'システムログを見た', 'log.download': 'システムログをダウンロードした', 'evidence.create': '証拠保全を始めた', 'evidence.download': '保全したものをダウンロードした', 'evidence.delete': '保全したものを削除した',
   'operator.add': '運営者を足した', 'operator.update': '運営者を変えた',
   'passkey.add': 'パスキーを登録した', 'passkey.verify': 'パスキーで確かめた', 'passkey.delete': 'パスキーを削除した',
@@ -361,7 +361,7 @@ function Tenants({ me, onChanged }: { me: OpsMe; onChanged: () => void }) {
                 <tr key={t.id}>
                   <td><a className="link" href="#" onClick={(e) => { e.preventDefault(); setOpenId(t.id); }}>{t.name}</a></td>
                   <td><a className="link" href={`${location.protocol}//${location.host.replace(/^ops\./, `${t.subdomain}.`)}/`} target="_blank" rel="noreferrer">{t.subdomain}</a></td>
-                  <td><span className={`badge ${t.status === 'active' ? 'ok' : t.status === 'trial' ? '' : 'warn'}`}>{STATUS_LABEL[t.status]}</span></td>
+                  <td><span className={`badge ${t.status === 'active' ? 'ok' : t.status === 'trial' ? '' : 'warn'}`}>{STATUS_LABEL[t.status]}</span>{t.purgeAt && <div className="small muted">{when(t.purgeAt)} に削除</div>}</td>
                   <td className="num">{t.usersActive} ／ {t.usersInvited}</td>
                   <td className="num">{t.users30d}</td>
                   <td>{when(t.lastUsedAt)}</td>

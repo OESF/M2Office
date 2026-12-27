@@ -14,6 +14,7 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { heavyTurn } from './turn.js';
 
 /** 場面の間のクロスフェード（秒）。 */
 export const CROSSFADE = 0.5;
@@ -161,7 +162,7 @@ export function ffmpegInfo(env: NodeJS.ProcessEnv = process.env): Promise<Ffmpeg
 
 /** プロセスを動かし、終わるか時間の上限まで待つ。 */
 function run(cmd: string, args: string[], timeoutMs: number): Promise<{ code: number | null; out: string; err: string }> {
-  return new Promise((resolve, reject) => {
+  return heavyTurn(() => new Promise((resolve, reject) => {
     const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     let err = '';
@@ -170,7 +171,7 @@ function run(cmd: string, args: string[], timeoutMs: number): Promise<{ code: nu
     const timer = setTimeout(() => p.kill('SIGKILL'), timeoutMs);
     p.on('error', (e) => { clearTimeout(timer); reject(e); });
     p.on('close', (code) => { clearTimeout(timer); resolve({ code, out, err }); });
-  });
+  }));
 }
 
 /** まとめる中身。 */

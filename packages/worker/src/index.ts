@@ -22,10 +22,11 @@ import {
   InventoryMarketService, PostgresMarketStore, competitorPriceFacts, runMarketWatch,
   defaultGeminiModels, warnHotSwapModels, ProactiveWatcher, ConnectionCredentials, Consolidator, ProfileBuilder, CaseNoteBuilder, KnowledgeGaps, PostgresKnowledgeGapStore, aiUsageMeterFromEnv, enterAiUsage, withAiUsage, setEnqueueAiGuard, AutoMinutes, MINUTES_AGENT_ID, appPath, backupConfigFromEnv, machineDir, readBackupStatus, takeUnnotifiedNextMajor, takeUnnotifiedUpdateFailure, machineStatus, machineConfigFromEnv, machineHealth, HealthAlerter, HEALTH_ALERT_INTERVAL_MS, runtimeEnvironment, inferenceText, restoreTest, runBackup, takeBackupRequest, writeWorkerBeat, OpsAppSide, createPool, offsiteConfigFromEnv, readOffsiteStatus, runOffsite, checkOffsite,
   SecurityWatch, PostgresSecurityStore, googleLoginAccessFrom, DeliveryService, PostgresDeliveryStore, PostgresSlideImageHost, isPublicImageBase, PostgresSlideDeckStore, SlideDeckService, PostgresSlideThemeStore, SlideThemeService, openMailbox, PostgresRuntimeBeatStore, writeRuntimeBeat, WORKER_BEAT_INTERVAL_MS, keepAliveOnTransientErrors,
-  PostgresDemoStore, isDemoTenantId, SignupIdleStore, idleWatchTick, answerOfSteps,
+  PostgresDemoStore, isDemoTenantId, SignupIdleStore, idleWatchTick, PostgresClosingStore, purgeClosedTenants, answerOfSteps,
 } from '@m2office/core';
-import { canRunAgent, fileInputKey } from '@m2office/shared';
+import { canRunAgent, fileInputKey, type Run } from '@m2office/shared';
 import { patrolLoop } from './patrol.js';
+import { laneCount, RUN_LANES, RUN_LANES_PER_TENANT, RunLanes } from './run-lanes.js';
 import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 
@@ -134,6 +135,8 @@ const aiMeter = aiUsageMeterFromEnv({
 setEnqueueAiGuard((tenantId, userId) => aiMeter.assert(tenantId, userId));
 enterAiUsage({ purpose: 'worker' });
 // 長く使われない会社の片付け（第23.3節。第 0.630.0 版で料金の見回りから改めた）
+// 解約した会社の、90 日の後の削除（第23.3.3節）
+const closingStore = new PostgresClosingStore(createPool(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office', { max: 1, name: 'closing' }));
 const signupIdleStore = new SignupIdleStore(createPool(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office', { max: 1, name: 'signup-idle' }));
 const ai = new TenantAiResolver({
   // 運営の鍵はクラウドの形では体験版だけ（第23.4.5節、ADR-0151）
@@ -876,7 +879,10 @@ const CARD_PURGE_INTERVAL_MS = Number(process.env['CARD_PURGE_INTERVAL_MS'] ?? 3
 let lastCardPurge = 0;
 /** 期限の来た体験版の会社を消す見回りの間隔（第23.3.2節「期限」。毎時。期限から 24 時間以内に消す）。 */
 const DEMO_PURGE_INTERVAL_MS = 3_600_000;
+/** 解約から 90 日を過ぎた会社を消す見回りの間隔（第23.3.3節。毎日）。 */
+const CLOSING_PURGE_INTERVAL_MS = 86_400_000;
 let lastDemoPurge = 0;
+let lastClosingPurge = 0;
 /** 不正の兆しの見回りの間隔（第16.8.3節。重さ高は見つけたらすぐ知らせるため 5 分ごと）。 */
 const SECURITY_INTERVAL_MS = Number(process.env['SECURITY_INTERVAL_MS'] ?? 5 * 60_000);
 let lastSecurityCheck = 0;
@@ -1067,6 +1073,41 @@ const profiles = new ProfileBuilder({
   agentName: async (tenantId, agentId) => (await hub.forTenant(tenantId)).allAgents.find((a) => a.id === agentId)?.name ?? agentId,
 });
 
+/** 業務の実行を同時に進めるところ（仕様書 第9.3節「同時に動かす数」）。 */
+const lanes = new RunLanes({
+  max: laneCount(process.env['RUN_LANES'], RUN_LANES),
+  claim: () => repo.claimNextRun(laneCount(process.env['RUN_LANES_PER_TENANT'], RUN_LANES_PER_TENANT), RUN_STALE_MS),
+  work: advanceRun, log,
+});
+
+/** 取り出した実行を、終わるか承認待ちになるまで進める。 */
+async function advanceRun(run: Run): Promise<void> {
+  const runLog = log.child({ runId: run.id, tenantId: run.tenantId });
+  const startedAt = Date.now();
+  runLog.info('実行を開始', { cursor: run.cursor });
+  // 進めている間は生きている印を付け続ける。印が止まれば、見回りが止まった実行として拾う
+  const beat = setInterval(() => {
+    repo.touchRun(run.tenantId, run.id).catch((err) => runLog.warn('実行の印を付けられませんでした', { err }));
+  }, RUN_HEARTBEAT_MS);
+  const result = await engine.advance(run).finally(() => clearInterval(beat));
+  const ms = Date.now() - startedAt;
+  switch (result.outcome) {
+    case 'completed':
+      runLog.info('実行が完了', { ms });
+      break;
+    case 'awaiting_approval':
+      runLog.info('承認待ちで中断', { approvalId: result.approvalId, ms });
+      break;
+    case 'failed':
+      // 失敗の詳細はエンジンが warn で記録している
+      runLog.info('実行を終了（失敗）', { ms });
+      break;
+    case 'cancelled':
+      runLog.info('実行を終了（途中で止められた）', { ms, reason: result.reason });
+      break;
+  }
+}
+
 process.on('SIGINT', () => { running = false; });
 process.on('SIGTERM', () => { running = false; });
 
@@ -1243,7 +1284,7 @@ async function patrolOnce(): Promise<void> {
       const adopted = await learning.adoptLegacyCandidates(new Date());
       if (adopted > 0) log.info('以前の記憶の候補を覚えたことに移しました', { adopted });
       const before = new Date(Date.now() - AGENT_EVENT_KEEP_DAYS * 86_400_000).toISOString();
-      for (const tenantId of await repo.listTenantIds()) await repo.purgeAgentEvents(tenantId, before);
+      for (const tenantId of await repo.listTenantIds({ closed: true })) await repo.purgeAgentEvents(tenantId, before);
     } catch (err) {
       log.error('会話ログの入れ替えで例外が発生しました', { err });
     }
@@ -1687,6 +1728,12 @@ async function patrolOnce(): Promise<void> {
       log.warn('長く使われない会社の見回りに失敗しました', { err });
     }
   }
+  // 解約から 90 日を過ぎた会社を消す（第23.3.3節）。取り消せないので、消してよいかはデータベースの関数がもう一度確かめる
+  if (Date.now() - lastClosingPurge >= CLOSING_PURGE_INTERVAL_MS) {
+    lastClosingPurge = Date.now();
+    await purgeClosedTenants({ store: closingStore, files, decrypt: (s) => box.decrypt(s), log })
+      .catch((err) => log.error('解約した会社の削除の見回りで例外が発生しました', { err }));
+  }
   // 待っている証拠保全を 1 つずつ作る（待ち行列を止めないよう並べて行う。第16.10.5節）
   if (!evidenceBusy && Date.now() - lastEvidenceCheck >= EVIDENCE_CHECK_MS) {
     lastEvidenceCheck = Date.now();
@@ -1716,38 +1763,11 @@ async function patrolOnce(): Promise<void> {
     }
   }
 
+  // 待っている実行を、空きがあるだけ取り出して走らせる。終わるのを待たずに、見回りを続ける
   try {
-    const run = await repo.claimNextRun();
-    if (run) {
-      handled = true;
-      const runLog = log.child({ runId: run.id, tenantId: run.tenantId });
-      const startedAt = Date.now();
-      runLog.info('実行を開始', { cursor: run.cursor });
-      // 進めている間は生きている印を付け続ける。印が止まれば、見回りが止まった実行として拾う
-      const beat = setInterval(() => {
-        repo.touchRun(run.tenantId, run.id).catch((err) => runLog.warn('実行の印を付けられませんでした', { err }));
-      }, RUN_HEARTBEAT_MS);
-      const result = await engine.advance(run).finally(() => clearInterval(beat));
-      const ms = Date.now() - startedAt;
-      switch (result.outcome) {
-        case 'completed':
-          runLog.info('実行が完了', { ms });
-          break;
-        case 'awaiting_approval':
-          runLog.info('承認待ちで中断', { approvalId: result.approvalId, ms });
-          break;
-        case 'failed':
-          // 失敗の詳細はエンジンが warn で記録している
-          runLog.info('実行を終了（失敗）', { ms });
-          break;
-        case 'cancelled':
-          runLog.info('実行を終了（途中で止められた）', { ms, reason: result.reason });
-          break;
-      }
-    }
+    if ((await lanes.fill()) > 0) handled = true;
   } catch (err) {
-    // 個別の実行の失敗でワーカー全体を落とさない
-    log.error('実行中に例外が発生しました', { err });
+    log.error('待っている実行を取り出せませんでした', { err });
   }
   // 名刺を 1 枚読み取る（第27.4節）。業務の実行と同じ間隔で見る
   try {
@@ -2024,7 +2044,7 @@ async function patrolOnce(): Promise<void> {
     lastSiteEditPurge = Date.now();
     try {
       let n = 0;
-      for (const id of await repo.listTenantIds()) n += await siteUpdates.purgeOld(id);
+      for (const id of await repo.listTenantIds({ closed: true })) n += await siteUpdates.purgeOld(id);
       if (n > 0) log.info('90 日を過ぎたサイトの直しの本文を消しました', { purged: n });
     } catch (err) {
       log.warn('サイトの直しの本文を消せませんでした', { err });
@@ -2070,7 +2090,7 @@ async function patrolOnce(): Promise<void> {
     lastReceptionPurge = Date.now();
     try {
       let n = 0;
-      for (const id of await repo.listTenantIds()) n += await reception.purge(id);
+      for (const id of await repo.listTenantIds({ closed: true })) n += await reception.purge(id);
       if (n > 0) log.info('残す日数を過ぎた来訪の記録を消しました', { purged: n });
     } catch (err) {
       log.warn('来訪の記録を消せませんでした', { err });
@@ -2408,6 +2428,10 @@ async function patrolOnce(): Promise<void> {
 }
 
 await patrolLoop({ running: () => running, once: patrolOnce, sleep, log });
+
+// 進めている実行が終わるのを待ってから、接続を閉じる
+if (lanes.size > 0) log.info('進めている実行が終わるのを待っています', { runs: lanes.size });
+await lanes.drain();
 
 log.info('停止しました');
 await repo.close();

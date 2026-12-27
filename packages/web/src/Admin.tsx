@@ -60,6 +60,8 @@ const TABS: {
       { id: 'invoice', label: '帳票の体裁' },
       { id: 'slides', label: 'スライドと文書の見本' },
       { id: 'dashboard', label: 'ダッシュボードの見せ方' },
+      // データの書き出しと解約（仕様書 第23.3.3節）。解約は管理者がここから行う
+      { id: 'closing', label: '書き出しと解約' },
     ],
   },
   {
@@ -247,7 +249,7 @@ export function Admin({ me, onLogout }: { me: Me; onLogout: () => void }) {
             expanded={t.pages ? tab === t.id : undefined}
             active={tab === t.id} onClick={() => setTab(t.id)} />
           {/* 開いている区分の小分けだけを出す。1 つが 1 画面（第6.6.0節） */}
-          {t.pages && tab === t.id && t.pages.map((x) => (
+          {t.pages && tab === t.id && t.pages.filter((x) => x.id !== 'closing' || (!me.demo && !me.proxy)).map((x) => (
             <NavItem
               key={x.id} className="item nav-sub" icon={t.icon} label={x.label}
               active={page === x.id} onClick={() => setPage(x.id)}

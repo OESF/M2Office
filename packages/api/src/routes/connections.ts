@@ -837,8 +837,8 @@ export function oauthCallbackRoute(deps: AppDeps) {
 
     try {
       const tenant = await deps.repo.findTenantById(pending.tenantId);
-      // 停止中・緊急停止・解約済みの会社にはログインさせない（第23.8.6節）
-      if (!tenant || !isOperational(tenant)) return back('failed');
+      // 停止中・緊急停止の会社にはログインさせない（第23.8.6節）。解約済みの会社は、データを書き出すためにログインできる（第23.3.3節）
+      if (!tenant || (!isOperational(tenant) && tenant.status !== 'cancelled')) return back('failed');
       const { accessToken } = await exchangeGoogleLoginCode({
         clientId: login.clientId, clientSecret: login.clientSecret,
         code, redirectUri: login.redirectUri, codeVerifier: pending.codeVerifier,

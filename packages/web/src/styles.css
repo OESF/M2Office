@@ -388,6 +388,9 @@ label.field > input, label.field > select, label.field > textarea { font-size: c
 .btn:disabled { opacity: .5; cursor: default; }
 .btn.ghost { background: none; color: var(--accent); border: 1px solid var(--accent); }
 .btn.danger { background: none; color: var(--danger); border: 1px solid var(--danger-line); }
+.closed-company { max-width: 720px; margin: calc(48px * var(--space-scale)) auto; padding: 0 16px; }
+.closed-company h1 { margin: 0 0 calc(8px * var(--space-scale)); font-size: calc(20px * var(--font-scale)); }
+.closing-parts { margin: 0 0 calc(12px * var(--space-scale)); padding-left: 1.4em; }
 
 /* 実行の途中の知らせ（仕様書 第6.2.2.2節）。動いていることと、いま何をしているかだけ */
 .card.running .doing {

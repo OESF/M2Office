@@ -1979,8 +1979,29 @@ export interface MemoListView {
   canRecord: boolean;
 }
 
+/** 会社の解約と書き出しの様子（仕様書 第23.3.3節）。 */
+export interface ClosingView {
+  tenantName: string;
+  userName: string;
+  admin: boolean;
+  /** 解約の後に書き出せる日数。 */
+  days: number;
+  canCancel: boolean;
+  canUncancel: boolean;
+  closing: { cancelledAt: string; purgeAt: string; by: string | null; reason?: string } | null;
+  parts: { id: string; label: string; mine: boolean; people: string[] }[];
+  /** いま書き出せないわけ。書き出せるなら `null`。 */
+  busy: string | null;
+}
+
 export const api = {
   download,
+  /** データの書き出しと解約（仕様書 第23.3.3節）。書き出しの中身は、ブラウザが `/v1/closing/export` から直接保存する。 */
+  closing: {
+    get: () => call<ClosingView & { csrfToken: string | null }>('/closing').then((v) => { csrfToken = v.csrfToken; return v; }),
+    cancel: (name: string, reason: string) => call<{ purgeAt: string }>('/closing/cancel', { method: 'POST', body: JSON.stringify({ name, reason }) }),
+    uncancel: () => call<{ status: string }>('/closing/uncancel', { method: 'POST', body: '{}' }),
+  },
   /** デバッグモードのサーバーの記録（仕様書 第20.4.1節「デバッグモード」）。 */
   debug: {
     events: (after?: string) => call<{ events: DebugEvent[] }>(`/debug/events${after ? `?after=${encodeURIComponent(after)}` : ''}`),

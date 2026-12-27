@@ -80,9 +80,9 @@ Hono の外側（Node のサーバーの `upgrade`）で受け、ログイン状
 | 状態 | 受け付けるもの |
 |---|---|
 | `trial`・`active` | すべて |
-| `suspended`（通常の停止） | 閲覧（`GET`。Google のログインの開始を除く）と、ログイン・ログアウト・お知らせの既読・端末のログアウト。ほかは 403（`suspended: true`） |
+| `suspended`（通常の停止） | 閲覧（`GET`。Google のログインの開始を除く）と、ログイン・ログアウト・お知らせの既読・端末のログアウト・解約。ほかは 403（`suspended: true`） |
 | `locked`（緊急停止） | なし。理由は返さない |
-| `cancelled`（解約済み） | なし（持ち出しの実装までは） |
+| `cancelled`（解約済み） | ログインと `/v1/closing` だけ（`allowedWhileCancelled()`）。ほかは 403（`cancelled: true`） |
 
 停止中に受け付ける書き込みを増やすときは、`allowedWhileSuspended()` の表と仕様書の表を同じコミットで直してください。
 ワーカーは、試用・稼働中でない会社の待ち行列の実行と定時実行を取りません（移行 020）。
@@ -121,7 +121,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | メソッド・パス | 内容 |
 |---|---|
 | `GET /health` | 生存確認。テナント不要 |
-| `GET /internal/tls-allowed?domain=` | サーバーの中（127.0.0.1）からだけ。Caddy の On-Demand TLS が、その名前の証明書を取ってよいかを尋ねる。払い出した会社のサブドメイン（解約したものは除く）と運営の決まった名前（親・`www`・`ops`・`signup`）と、体験版の入口（`DEMO_SUBDOMAIN` を決めたとき）だけ 200、ほかは 404（仕様書 第20.4.6節） |
+| `GET /internal/tls-allowed?domain=` | サーバーの中（127.0.0.1）からだけ。Caddy の On-Demand TLS が、その名前の証明書を取ってよいかを尋ねる。払い出した会社のサブドメイン（解約したものも、消すまでは含む）と運営の決まった名前（親・`www`・`ops`・`signup`）と、体験版の入口（`DEMO_SUBDOMAIN` を決めたとき）だけ 200、ほかは 404（仕様書 第20.4.6節） |
 | `GET /v1/security.txt` | 脆弱性の報告の窓口（RFC 9116）。入口が `/.well-known/security.txt` から渡す。テナント不要。設定 `SECURITY_CONTACT` が無ければ 404（仕様書 第16.11.3節 G-11） |
 | `GET /v1/auth/providers` | 使えるログイン手段。認証不要 |
 | `POST /v1/auth/dev-login` | 開発用ログイン。認証不要 |
@@ -684,6 +684,10 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `PUT /v1/me/settings/:section` | 個人設定の 1 区分を保存（`profile`・`secretary`・`notifications`・`memory`・`menu`・`brief`・`launcher`・`display`）。`display`（文字の大きさ。第6.1節）は `textSize` に 70〜130 の 10 刻みの数だけを受け、ほかは 400 で断る。`launcher`（アプリの一覧。第6.1.1.2節）は、出さない Google のサービスと登録したリンク（20 件まで・名前 20 字まで・https と http だけ・ID とパスワードを含む URL は断る）。`brief`（朝のブリーフの関心の分野と外した項目。第6.5.3.1節）は、秘書が最初の分野を選んだ印を画面から変えさせない |
 | `POST /v1/me/voice-test` | 声を試す。本文の秘書の設定（保存の前でもよい）で秘書に名乗らせ、話した文字と声（24 kHz・16 ビットの PCM を base64）を返す。保存しない（仕様書 第10.5.8節） |
 | `PATCH /v1/me/profile` | 表示名の変更 |
+| `GET /v1/closing` | 解約とデータの書き出しの様子（解約した日・消す日・だれが何を書き出せるか）。解約済みでも使える（仕様書 第23.3.3節） |
+| `GET /v1/closing/export` | 本人の見られる範囲を 1 つの ZIP で流す。1 人が同時に 1 つ、全体で 3 つまで（超えると 429） |
+| `POST /v1/closing/cancel` | 解約する（本文 `{ name, reason }`。管理者だけ。`name` は会社の名前）。ローカルの形では 404 |
+| `POST /v1/closing/uncancel` | 解約を取りやめる（管理者だけ。90 日の間） |
 | `GET /v1/me/sessions` | ログイン中の端末 |
 | `DELETE /v1/me/sessions/:id` | 端末を個別にログアウト |
 | `GET /v1/me/usage` | 本人の利用状況（区画は名前 `compartments` と、画面に出す説明 `compartmentLabels`） |
@@ -802,8 +806,8 @@ src/signup/           申し込みの口（別のプロセス。仕様書 第23.
 | POST | `/v1/ops/demos/:id/extend`・`/password`・`/end` | 期限を延ばす（1 回に 7 日まで）・パスワードを出し直す（ログイン状態も切る）・早く終える（体験用の会社をすぐ消す） | 運営管理者・サポート |
 | PUT | `/v1/ops/settings/demo` | 体験版の日数と AI の上限の既定と、自分で申し込む体験の設定（`selfSignup`・`dailyLimit`・`monthlyAiCapJpy`。省けば今のまま） | 運営管理者 |
 | GET・PUT | `/v1/ops/tax-rates` | 消費税の税率の表（法令の表の 1 つ。第15.1.1.1節）。運営が直していなければ同梱の表と `bundled: true`、全社の下書きの数 `drafts`。PUT は行をまとめて置き換える（直した行と足した行は出典の URL と確認した日が要る。予定を確定にした行は会社の管理者に知らせる） | 見る: すべて・変える: 運営管理者 |
-| GET・PUT | `/v1/ops/settings/google-deadline` | AI の Google の接続を MCP に切り替える期限の日（`deadline`: `YYYY-MM-DD`。仕様書 第14.3.6.3節）。変えられるのは設定を持つロールだけ。操作履歴に残る |
-| GET・PUT | `/v1/ops/settings/google-limits` | AI の Google の接続（MCP）の、会社・製品ごとの 1 日の上限と、人の頼みごとに残す分（`daily`・`reserve`。仕様書 第14.3.6.8節）。見回りの間隔は、この数と人数から決まる。変えられるのは設定を持つロールだけ。操作履歴に残る |
+| GET・PUT | `/v1/ops/settings/google-deadline` | AI の Google の接続を MCP に切り替える期限の日（`deadline`: `YYYY-MM-DD`。仕様書 第14.3.6.3節）。操作履歴に残る | 見る: すべて・変える: 運営管理者 |
+| GET・PUT | `/v1/ops/settings/google-limits` | AI の Google の接続（MCP）の、会社・製品ごとの 1 日の上限と、人の頼みごとに残す分（`daily`・`reserve`。仕様書 第14.3.6.8節）。見回りの間隔は、この数と人数から決まる。操作履歴に残る | 見る: すべて・変える: 運営管理者 |
 | GET | `/v1/ops/google-agents` | 各社の、AI の Google の接続の準備の様子（状態・AI 用のクライアントの有無・つないでいる人数と許可した人数・確かめた日時・7 日でいちばん多い日の回数。仕様書 第14.3.6.3節）。人の名前と中身は返さない | すべて |
 | GET | `/v1/ops/law-watch` | 制度の見張り（仕様書 第59章）。見つけた変更（税率の案といまの表との比べ・AI の見立て・会社の決まりの部品・急ぐか `urgent`・会社の画面に出ているか `gap`・開発に渡す指示文と Issue の画面 `dev` つき）・見る先の様子・法令の表の更新待ち・次の版の様子 `next`・これから 3 か月で変わるもの `ahead`・画面から入れる給与の表 `entries`・本体の表と値が違うもの `conflicts`・前の見回り | すべて |
 | POST | `/v1/ops/law-watch/run` | 今すぐ見回る（202。終わりを待たない。動いていれば 409） | 運営管理者 |

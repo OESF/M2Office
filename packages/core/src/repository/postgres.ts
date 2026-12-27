@@ -330,7 +330,7 @@ export class PostgresRepository implements Repository {
    * `for update skip locked` により、ワーカーを複数動かしても
    * 同じ実行を二重に処理しない（仕様書 第17章 二重実行防止）。
    */
-  async claimNextRun(): Promise<Run | null> {
+  async claimNextRun(perTenant: number, freshMs: number): Promise<Run | null> {
     // テナントを横断して待ち行列を見るのはこの関数だけであり、
     // データベース側の関数（security definer）に閉じ込めている
     const rows = await this.q<Run>(
@@ -340,7 +340,8 @@ export class PostgresRepository implements Repository {
               tokens_used as "tokensUsed", cost_jpy as "costJpy",
               saved_minutes as "savedMinutes",
               failure_reason as "failureReason"
-         from m2o_claim_next_run()`,
+         from m2o_claim_next_run($1::int, make_interval(secs => $2::float8))`,
+      [perTenant, freshMs / 1000],
     );
     return rows[0] ?? null;
   }
@@ -520,8 +521,8 @@ export class PostgresRepository implements Repository {
       [tenantId, createdBefore]);
   }
 
-  async listTenantIds(): Promise<string[]> {
-    const rows = await this.q<{ id: string }>(null, `select id from tenants order by id`);
+  async listTenantIds(opts: { closed?: boolean } = {}): Promise<string[]> {
+    const rows = await this.q<{ id: string }>(null, `select id from tenants ${opts.closed ? '' : "where status <> 'cancelled'"} order by id`);
     return rows.map((r) => r.id);
   }
 

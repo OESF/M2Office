@@ -90,8 +90,14 @@ export interface Repository {
   compactRun(tenantId: string, runId: string, kept: RunStep[], removed: string[], at: string): Promise<void>;
   /** エージェント別の実行件数・トークン・費用を集計する。 */
   usageByAgent(tenantId: string): Promise<{ agentId: string; runs: number; tokens: number; costJpy: number }[]>;
-  /** 実行待ちのジョブを 1 件取り出して `running` にする（ワーカー用）。 */
-  claimNextRun(): Promise<Run | null>;
+  /**
+   * 実行待ちのジョブを 1 件取り出して `running` にする（ワーカー用。仕様書 第9.3節「同時に動かす数」）。
+   * 動いている実行が `perTenant` 件に達している会社の分は取り出さない。動いている数の少ない会社を先にする。
+   *
+   * @param perTenant 1 社で同時に動かす数の上限
+   * @param freshMs 生きている印がこれより古い実行は、動いている数に入れない（ミリ秒）
+   */
+  claimNextRun(perTenant: number, freshMs: number): Promise<Run | null>;
   /** 進めている実行に、生きている印を付ける（30 秒おき。仕様書 第9.3節）。`running` でなければ何もしない。 */
   touchRun(tenantId: string, runId: string): Promise<void>;
   /**
@@ -128,8 +134,12 @@ export interface Repository {
   /** 承認の権限区画を埋める（区画に属さない業務は空の文字）。 */
   setApprovalCompartment(tenantId: string, id: string, compartment: string): Promise<void>;
 
-  /** すべての会社の ID（保持期間の見回りのため。テナント台帳の参照）。 */
-  listTenantIds(): Promise<string[]>;
+  /**
+   * 会社の ID の一覧（見回りのため。テナント台帳の参照）。解約済みの会社は入れない（解約した会社のメールや予定を読まない）。
+   *
+   * @param opts.closed 解約済みの会社も入れる。保持期間の片付けと証拠保全だけが使う（解約の後の 90 日も、古いものは消し続ける）
+   */
+  listTenantIds(opts?: { closed?: boolean }): Promise<string[]>;
   /** 終わった実行のうち、保持期間の処理がまだで、指定した時刻より前に終わったもの（古い順）。 */
   listRunsForRetention(tenantId: string, endedBefore: string, limit: number): Promise<Run[]>;
   /** その人が依頼した終わった実行のうち、Google 由来の中身をまだ消していないもの（連携の解除のとき）。 */

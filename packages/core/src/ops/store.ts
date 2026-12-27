@@ -73,6 +73,10 @@ export interface TenantOverview {
   filesBytes: number;
   extensions: number;
   googleConnections: number;
+  /** 解約済みの会社の、データを消す日時（第23.3.3節）。解約していなければ `null`。 */
+  purgeAt: string | null;
+  /** 会社の管理者が解約したか（`false` は、長く使われなかったため）。 */
+  closedByAdmin: boolean;
   /** この 24 時間の不正の兆しの数と、そのうち重いもの（第16.8節・第23.8.3節。中身と人は返さない）。 */
   securitySignals24h: number;
   securityHigh24h: number;
@@ -1099,8 +1103,9 @@ export class OpsStore {
 
   /** 会社ごとの数（その場で数える）。 */
   async tenantOverview(): Promise<TenantOverview[]> {
-    const [{ rows }, sec] = await Promise.all([
+    const [{ rows }, closings, sec] = await Promise.all([
       this.pool.query('select * from ops.tenant_overview()'),
+      this.pool.query<{ tenant_id: string; purge_at: Date; by_admin: boolean }>('select * from ops.closings()').then((x) => new Map(x.rows.map((r) => [r.tenant_id, r]))),
       // 不正の兆しの数（移行 124 より前のデータベースでは読めないので、0 として扱う）
       this.pool.query('select * from ops.tenant_security()').then((x) => x.rows as { tenant_id: string; signals_24h: number; high_24h: number }[]).catch(() => []),
     ]);
@@ -1110,6 +1115,7 @@ export class OpsStore {
       usersActive: r.users_active, usersInvited: r.users_invited, users30d: r.users_30d, lastUsedAt: iso(r.last_used_at),
       runsToday: r.runs_today, runs30d: r.runs_30d, runsFailed30d: r.runs_failed_30d, conversations30d: r.conversations_30d,
       aiCostMonth: Number(r.ai_cost_month), filesBytes: Number(r.files_bytes), extensions: r.extensions, googleConnections: r.google_connections,
+      purgeAt: iso(closings.get(r.id)?.purge_at ?? null), closedByAdmin: closings.get(r.id)?.by_admin ?? false,
       securitySignals24h: signals.get(r.id)?.signals_24h ?? 0, securityHigh24h: signals.get(r.id)?.high_24h ?? 0,
     }));
   }

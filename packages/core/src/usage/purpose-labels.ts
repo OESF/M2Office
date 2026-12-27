@@ -12,7 +12,7 @@ const PURPOSE_LABELS: Record<string, string> = {
   'api:columns': 'コラムの作成', 'api:print-designs': '販促物の作成', 'api:library': 'ナレッジの整理', 'api:site-updates': 'サイトの更新', 'api:competitors': '競合の分析', 'api:cards': '名刺管理',
   'api:inventory': '在庫管理', 'api:signage': 'サイネージ', 'api:announcements': 'お知らせの作成', 'api:inquiries': '問い合わせの記録', 'site-chat': 'サイトのチャット', reception: '受付（声の受付）', 'api:reception': '受付', 'api:expenses': '経費の精算', 'api:accounting': '会計', 'api:crm': '顧客管理', 'worker:crm': '顧客管理（定期の処理）', 'api:projects': 'プロジェクト管理', 'api:company-rules': '会社の決まりづくり', 'worker:projects': 'プロジェクト管理（遅れの見回り）', 'worker:accounting': '会計（定期の処理）', 'expense-entry': '経費の精算（本人のスマホ）', 'worker:expenses': '経費の規程の読み取り',
   'api:web-review': 'Webの分析', 'api:contracts': '契約書の管理', 'api:subsidies': '補助金・助成金', 'api:decisions': '意思決定支援', 'api:members': '会員とポイント',
-  'api:hr': '人事・給与', 'api:reservations': '予約', 'api:knowledge': '知識', 'api:files': 'ファイル', 'api:me': '個人設定', 'api:admin': '管理者ページ',
+  'api:hr': '人事・給与', 'api:reservations': '予約', 'api:knowledge': '知識', 'api:files': 'ファイル', 'api:me': '個人設定', 'api:admin': '管理者ページ', 'api:closing': 'データの書き出しと解約',
   'api:effect': '効果のレポート',
   'worker:competitors': '競合の分析（見回り）', 'worker:columns': 'コラムの作成（予定とテーマ案）', 'worker:web-review': 'Webの分析（月の便り）',
   'worker:subsidies': '補助金・助成金（月の調べもの）', 'worker:decisions': '意思決定支援（討論）', 'worker:knowledge': '秘書が学んだことの整理', 'worker:knowledge-embed': '知識の意味の検索の準備', 'worker:proactive': '秘書の先回り',

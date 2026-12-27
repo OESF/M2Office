@@ -128,7 +128,7 @@ export function parseCsv(text: string): string[][] {
   return rows;
 }
 
-function csvEscape(v: string | number | boolean | null): string {
+export function csvEscape(v: string | number | boolean | null): string {
   const s = v === null ? '' : typeof v === 'string' ? csvText(v) : String(v);
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }

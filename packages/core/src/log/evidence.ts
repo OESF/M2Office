@@ -91,7 +91,7 @@ export class EvidenceBuilder {
       files.push({ path, size: bytes.byteLength, sha256: sha(bytes), ...(count !== undefined ? { count } : {}) });
     };
     const all = p.scope === 'all';
-    const tenants = all ? await this.deps.repo.listTenantIds() : p.tenantId ? [p.tenantId] : [];
+    const tenants = all ? await this.deps.repo.listTenantIds({ closed: true }) : p.tenantId ? [p.tenantId] : [];
 
     // システムログ（会社の保全は、その会社の分と、機械の保全なら会社に属さない分も）
     const lines: unknown[] = [];

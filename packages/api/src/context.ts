@@ -15,7 +15,7 @@ import {
   withoutIncomeAgent, PostgresRepository, ToolRegistry, BUILTIN_TOOLS, GoogleDataRetention, GoogleRevocation, agentUsesGoogle,
   MailEntrance, PostgresMailEntranceStore, scheduleChecks, CounterpartService, PostgresCounterpartStore, ChatEntrance, PostgresChatEntranceStore, FormEntrance, PostgresFormEntranceStore, SiteChatService, PostgresSiteChatStore, type SiteChatForInquiry, siteChatReaderFrom, CallEntrance, PostgresCallEntranceStore, ExtensionSettings, CommunityCatalog,
   RunEngine, Secretary, OFFICIAL_AGENTS, buildConnector, LocalFileStore,
-  createLoggerFromEnv, HelpCatalog, BufferedHealthSink, PostgresHealthStore, installHealthSink, BufferedGoogleUsageSink, PostgresGoogleUsageStore, installGoogleUsageSink, type GoogleUsageStore, installPoolLogger, keepAliveOnTransientErrors, workerDown, PostgresApiGapStore, installApiGapSink, createPool, OpsAppSide, ProxyAccessStore, type HealthStore, parseArticle, parseManual, ExtensionHub, HttpMcpClient, loadExtensions, loadTemplates, PostgresTemplateShareStore,
+  ClosingService, PostgresClosingStore, type ReadyMade, createLoggerFromEnv, HelpCatalog, BufferedHealthSink, PostgresHealthStore, installHealthSink, BufferedGoogleUsageSink, PostgresGoogleUsageStore, installGoogleUsageSink, type GoogleUsageStore, installPoolLogger, keepAliveOnTransientErrors, workerDown, PostgresApiGapStore, installApiGapSink, createPool, OpsAppSide, ProxyAccessStore, type HealthStore, parseArticle, parseManual, ExtensionHub, HttpMcpClient, loadExtensions, loadTemplates, PostgresTemplateShareStore,
   TenantAiResolver, platformAi, platformKeyAllowed, secretBoxFromEnv, enqueueJob, LOOKUP_AGENT_ID, businessDayChecker, deploymentFromEnv, localLlmFromEnv, buildGoogleAgent, googleAgentPreview, type GoogleAgent,
   defaultGeminiModels, ConnectionCredentials, type ConnectionAuthProvider,
   PostgresChatInboxStore, type ChatInboxStore,
@@ -393,6 +393,8 @@ export interface AppDeps {
     books: HrBooksExport;
     access(tenantId: string, userId: string): Promise<HrSettings | null>;
   };
+  /** 会社の解約・データの書き出し・取りやめ（仕様書 第23.3.3節）。 */
+  closing: ClosingService;
   /**
    * 体験版（仕様書 第23.3.2節、ADR-0115）。`subdomain` は入口の名前（`DEMO_SUBDOMAIN`）で、無ければ体験版を使わない。
    * `seed` は体験用の会社に見本の会社のデータを入れる（最初のログインのときに 1 度だけ）
@@ -403,6 +405,9 @@ export interface AppDeps {
     challengeSecret: string;
   };
 }
+
+/** 経費の精算ができた年。書き出しで、領収書を年ごとに分けるときの始まり。 */
+const EXPENSES_SINCE = 2026;
 
 /**
  * 設定から依存を組み立てる。
@@ -1497,6 +1502,29 @@ export function buildDeps(): AppDeps {
     }),
     photoOf: (tenantId, employeeId) => hrService.photo(tenantId, employeeId),
   });
+  const hrBooksExport = new HrBooksExport({ service: hrService, attendance, payroll, yea, social: social.deps.store, labor, repo });
+  // 会社の解約とデータの書き出し（第23.3.3節）。書き出しは長く続くので、接続の置き場を分ける
+  const closingPool = createPool(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office', { max: 3, name: 'closing' });
+  const closing = new ClosingService({
+    store: new PostgresClosingStore(closingPool), pool: closingPool, repo, files, log: log.child({ component: 'closing' }),
+    bookOfficers: (t) => accounting.officers(t), expenseOfficers: (t) => expenses.officers(t),
+    sharedTables: async (t) => (await hub.forTenant(t)).entries.flatMap((e) => (e.pkg.tables ?? []).filter((x) => x.scope !== 'mine').map((x) => `${e.pkg.manifest.id}:${x.key}`)),
+    readyMade: (tenantId, userId) => [
+      { part: 'hr', name: '法定の帳簿.zip', make: async () => { const b = await hrBooksExport.build(tenantId, userId); return b.summary.rows > 0 ? b.bytes : null; } },
+      { part: 'books', name: '電子帳簿.zip', make: async () => { const b = await accounting.exportFile({ tenantId, userId }, { format: 'archive' }); return 'bytes' in b ? b.bytes : null; } },
+      // 領収書の画像と記録は、1 年ずつに分ける（1 つの ZIP に入る大きさに上限があるため）
+      ...Array.from({ length: new Date().getFullYear() - EXPENSES_SINCE + 1 }, (_, i) => EXPENSES_SINCE + i).map((y): ReadyMade => ({
+        part: 'expenses', name: `領収書と記録_${y}年.zip`,
+        make: async () => {
+          const b = await expenses.exportFile({ tenantId, userId }, { format: 'archive', from: `${y}-01-01`, to: `${y}-12-31` });
+          if ('bytes' in b) return b.bytes;
+          if (/ありません$/.test(b.error)) return null;
+          throw new Error(b.error);
+        },
+      })),
+    ],
+  });
+
   return {
     proxy: new ProxyAccessStore(createPool(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office', { max: 2, name: 'proxy' })),
     opsSide,
@@ -1632,6 +1660,7 @@ export function buildDeps(): AppDeps {
     mail,
     webReview,
     effect,
+    closing,
     // サイネージ（第31章）
     signage,
     // 人事・給与（第30章）。台帳は人事区画の人だけが扱い、勤怠と有給は本人も扱う
@@ -1643,7 +1672,7 @@ export function buildDeps(): AppDeps {
       shifts: new ShiftService({ store: shiftStore, hrStore: hrService.deps.store, repo }),
       terminals: hrTerminals,
       labor, yea,
-      books: new HrBooksExport({ service: hrService, attendance, payroll, yea, social: social.deps.store, labor, repo }),
+      books: hrBooksExport,
     },
   };
 }

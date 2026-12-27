@@ -32,7 +32,7 @@ export interface RunContentsRule {
 export async function purgeRunContentsOf(rule: RunContentsRule, repo: Repository, files: FileStore, now: Date = new Date()): Promise<number> {
   const before = new Date(now.getTime() - rule.keepMs).toISOString();
   let purged = 0;
-  for (const tenantId of await repo.listTenantIds()) {
+  for (const tenantId of await repo.listTenantIds({ closed: true })) {
     for (const r of await repo.listRunsToPurge(tenantId, rule.agentId, before, 100).catch(() => [])) {
       const made = await repo.purgeRunContents(tenantId, r.runId, r.jobId, now.toISOString());
       // 入力に渡したファイル（本人が上げたもの）も消す

@@ -501,6 +501,9 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'hr.payroll.consent': '給与明細を画面で受け取る同意を変えた',
   // 運営の操作（マスター管理画面。仕様書 第23.8.6節・第23.6.1節）
   'tenant.create': '会社を作った',
+  'tenant.export': 'データをまとめて書き出した',
+  'tenant.cancelled': '解約した',
+  'tenant.uncancelled': '解約を取りやめた',
   'tenant.status': '試用と稼働を切り替えた',
   'tenant.suspend_requested': 'ご利用の停止が申請された',
   'tenant.suspend_scheduled': 'ご利用の停止を予告した',

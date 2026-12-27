@@ -135,7 +135,7 @@ export class GoogleDataRetention {
   async sweep(now: Date): Promise<{ expired: number; redacted: number }> {
     let expired = 0;
     let redacted = 0;
-    for (const tenantId of await this.deps.repo.listTenantIds()) {
+    for (const tenantId of await this.deps.repo.listTenantIds({ closed: true })) {
       try {
         expired += await this.expireStaleApprovals(tenantId, now);
         // メールの一覧は、片付いてから 7 日で消す（会社の保持の日数には合わせず、決まった日数。第14.3.2節）

@@ -118,6 +118,9 @@ export interface TenantRow {
   filesBytes: number;
   extensions: number;
   googleConnections: number;
+  /** 解約済みの会社の、データを消す日時と、管理者が解約したか（第23.3.3節）。 */
+  purgeAt?: string | null;
+  closedByAdmin?: boolean;
   /** この 24 時間の不正の兆しの数と、そのうち重いもの（中身と人は返さない）。古い API では無い。 */
   securitySignals24h?: number;
   securityHigh24h?: number;

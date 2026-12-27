@@ -53,16 +53,20 @@ function start(name, file) {
   children.push(child);
 }
 let stopping = false;
-/** 立てたものだけを片付ける。 */
-function stop() {
+/** 立てたものだけを片付ける。10 秒で終わらないものは強く止める（データベースが先に消えると、つなぎ直しを続けて残る）。 */
+async function stop() {
   if (stopping) return;
   stopping = true;
-  for (const c of children) c.kill('SIGTERM');
+  await Promise.all(children.filter((c) => c.exitCode === null && c.signalCode === null).map((c) => new Promise((done) => {
+    const force = setTimeout(() => c.kill('SIGKILL'), 10_000);
+    c.once('exit', () => { clearTimeout(force); done(); });
+    c.kill('SIGTERM');
+  })));
   if (!given) { try { execFileSync('docker', ['rm', '-f', '-v', CONTAINER], { stdio: 'ignore' }); } catch { /* もう無い */ } }
   if (logs !== work) rmSync(work, { recursive: true, force: true });
 }
-process.on('SIGINT', () => { stop(); process.exit(130); });
-process.on('SIGTERM', () => { stop(); process.exit(143); });
+process.on('SIGINT', () => { void stop().then(() => process.exit(130)); });
+process.on('SIGTERM', () => { void stop().then(() => process.exit(143)); });
 
 /** 返事があるまで待つ。 */
 async function until(label, ready, limitMs = 90_000) {
@@ -144,6 +148,6 @@ try {
       try { console.error(`--- ${name} の記録の終わり ---\n${readFileSync(join(logs, `${name}.log`), 'utf8').split('\n').slice(-40).join('\n')}`); } catch { /* 立てる前に止まった */ }
     }
   }
-  stop();
+  await stop();
 }
 process.exit(failed ? 1 : 0);

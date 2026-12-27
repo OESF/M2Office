@@ -16,6 +16,7 @@ import { api, describeError, type ConsolidationView, type KnowledgeItemView, typ
 import { PageTitle, type PageHelp } from './help.js';
 import { EffectSettingsPage } from './EffectSettings.js';
 import { SaveButton, useBriefNote } from './save.js';
+import { ClosingSettings } from './Closing.js';
 import { CompanyRules } from './CompanyRules.js';
 import { CompanyDesignSettings } from './CompanyDesign.js';
 import { CompartmentSettings, GroupSettings, ScopeField, useAccessOptions } from './Scope.js';
@@ -128,6 +129,7 @@ export function CompanySettings({ page }: { page: string }) {
   return (
     <>
       <PageTitle trail={['会社情報', title]} help={COMPANY_HELP[page]} />
+      {page === 'closing' && <ClosingSettings />}
       {page === 'basic' && (
       <div className="card">
         {/*
@@ -273,6 +275,7 @@ const TITLES: Record<string, string> = {
   invoice: '帳票の体裁',
   slides: 'スライドと文書の見本',
   dashboard: 'ダッシュボードの見せ方',
+  closing: '書き出しと解約',
 };
 
 /** 小分けごとの「？」の説明（仕様書 第6.10.4.4節）。開いている画面のことを書く。 */
@@ -283,6 +286,7 @@ const COMPANY_HELP: Record<string, PageHelp> = {
   invoice: { article: 'admin-setup', text: '請求書などの PDF に出すロゴ・振込先・支払期限・備考です。文面の書き方は「自社の書き方」で決めます。' },
   slides: { article: 'admin-slides', text: 'Google スライドで作った自社のファイルを、スライドを作るときの見本として使います。URL を貼るだけで登録できます。' },
   dashboard: { article: 'admin-dashboard', text: 'ダッシュボードの人の状態を、個人名で出すか、人数と業務だけにするかを決めます。壁のモニターに映すときに見直してください。' },
+  closing: { article: 'admin-closing', text: '会社のデータを ZIP で書き出します。見られる範囲だけが入ります。解約すると、90 日の間は書き出しだけができ、その後にすべて削除されます。' },
 };
 
 /**

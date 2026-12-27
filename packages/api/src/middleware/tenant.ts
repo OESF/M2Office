@@ -91,9 +91,9 @@ export function resolveTenant(deps: AppDeps) {
     if (tenant.status === 'locked') {
       return c.json({ error: 'この会社のご利用は、現在停止しています。管理者にお問い合わせください' }, 403);
     }
-    // 解約済みは「エクスポートのみ」だが、持ち出しが未実装のためすべて拒否する（第23.3節）
-    if (tenant.status === 'cancelled') {
-      return c.json({ error: 'この会社のご契約は終了しています' }, 403);
+    // 解約済みは、ログインと、データの書き出し・解約の取りやめだけを受け付ける（第23.3.3節）。画面は `cancelled` を見てその画面を出す
+    if (tenant.status === 'cancelled' && !allowedWhileCancelled(c.req.path)) {
+      return c.json({ error: 'この会社は解約済みです', cancelled: true }, 403);
     }
     // 通常の停止は閲覧のみ。業務の依頼・承認・設定の変更は受け付けない（第23.8.6節）
     if (tenant.status === 'suspended' && !allowedWhileSuspended(c.req.method, c.req.path)) {
@@ -157,12 +157,23 @@ const WRITES_WHILE_SUSPENDED: { method: string; path: RegExp }[] = [
   { method: 'POST', path: /^\/v1\/auth\/(dev-login|logout)$/ },
   // お知らせの既読。業務のデータを変えない
   { method: 'POST', path: /^\/v1\/notifications\/[^/]+\/read$/ },
+  // 解約。停止中の会社も、データを受け取って離れられるようにする（第23.3.3節）
+  { method: 'POST', path: /^\/v1\/closing\/cancel$/ },
   // ログイン中の端末のログアウト。乗っ取りへの備え（R-13）
   { method: 'DELETE', path: /^\/v1\/me\/sessions\/[^/]+$/ },
   // サイネージの画面の生きている知らせ。停止中も画面は流れを流し続ける（第31.9.1節）
   { method: 'POST', path: /^\/v1\/signage-play\/heartbeat$/ },
   { method: 'POST', path: /^\/v1\/signage-play\/interrupts\/[^/]+\/ended$/ },
 ];
+
+/**
+ * 解約済みの会社で、この要求を受け付けるか。ログインと、解約の口（書き出し・取りやめ）だけを通す。
+ *
+ * @see 仕様書 第23.3.3節
+ */
+export function allowedWhileCancelled(path: string): boolean {
+  return /^\/v1\/closing(\/|$)/.test(path) || /^\/v1\/auth\/(providers|google\/start|exchange|dev-login|logout)$/.test(path);
+}
 
 /**
  * 通常の停止の間に、この要求を受け付けるか。

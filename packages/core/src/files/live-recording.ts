@@ -156,7 +156,7 @@ async function removeLiveRecording(repo: Repository, store: FileStore, tenantId:
 export async function discardStaleLiveRecordings(repo: Repository, store: FileStore, now: Date = new Date(), logger: Logger = silentLogger): Promise<number> {
   const before = new Date(now.getTime() - LIVE_RECORDING_STALE_MS).toISOString();
   let removed = 0;
-  for (const tenantId of await repo.listTenantIds()) {
+  for (const tenantId of await repo.listTenantIds({ closed: true })) {
     try {
       for (const rec of await repo.listStaleLiveRecordings(tenantId, before)) {
         await removeLiveRecording(repo, store, tenantId, rec.id, await repo.listLiveRecordingParts(tenantId, rec.id));

@@ -27,10 +27,10 @@ test('待ち受け先の既定は 127.0.0.1。M2O_LISTEN_HOST で変えられる
 });
 
 test('証明書は、払い出した会社のサブドメインと運営の決まった名前だけに取る', async () => {
-  for (const name of ['m2office.net', 'www.m2office.net', 'ops.m2office.net', 'signup.m2office.net', 'alpha.m2office.net', 'ALPHA.m2office.net.', 'stopped.m2office.net']) {
+  for (const name of ['m2office.net', 'www.m2office.net', 'ops.m2office.net', 'signup.m2office.net', 'alpha.m2office.net', 'ALPHA.m2office.net.', 'stopped.m2office.net', 'gone.m2office.net']) {
     assert.equal(await tlsAllowed(repo, name, BASE), true, name);
   }
-  for (const name of ['nobody.m2office.net', 'gone.m2office.net', 'a.b.m2office.net', 'alpha.attacker.example', 'm2office.net.attacker.example', '', 'x.m2office.net', '-bad.m2office.net']) {
+  for (const name of ['nobody.m2office.net', 'a.b.m2office.net', 'alpha.attacker.example', 'm2office.net.attacker.example', '', 'x.m2office.net', '-bad.m2office.net']) {
     assert.equal(await tlsAllowed(repo, name, BASE), false, name);
   }
   assert.equal(await tlsAllowed(repo, 'alpha.m2office.net', ''), false, '親のドメインが無ければ取らない');

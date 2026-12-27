@@ -13,6 +13,7 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { heavyTurn } from './turn.js';
 
 /** 録音の形式。 */
 export type AudioKind = 'mp3' | 'm4a' | 'wav';
@@ -207,12 +208,12 @@ async function splitWithFfmpeg(bytes: Uint8Array, kind: AudioKind, segmentSec: n
     const input = join(dir, `in.${kind}`);
     await writeFile(input, bytes);
     // 音を変えずに（-c copy）時間で分ける。録音は消す決まりなので、作業の場所は終わったらすぐ消す
-    const code = await new Promise<number | null>((resolve) => {
+    const code = await heavyTurn(() => new Promise<number | null>((resolve) => {
       const p = spawn(path, ['-hide_banner', '-loglevel', 'error', '-i', input, '-map', '0:a', '-c', 'copy', '-f', 'segment', '-segment_time', String(segmentSec), '-reset_timestamps', '1', join(dir, `part-%03d.${kind}`)], { stdio: 'ignore' });
       const timer = setTimeout(() => p.kill('SIGKILL'), 5 * 60_000);
       p.on('error', () => { clearTimeout(timer); resolve(null); });
       p.on('close', (c) => { clearTimeout(timer); resolve(c); });
-    });
+    }));
     if (code !== 0) return null;
     const names = (await readdir(dir)).filter((f) => f.startsWith('part-')).sort();
     if (names.length === 0) return null;

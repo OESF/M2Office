@@ -89,6 +89,7 @@ import { extensionAppsRoute } from './routes/extension-apps.js';
 import { adminRoute } from './routes/admin.js';
 import { mcpConnectionsRoute } from './routes/mcp-connections.js';
 import { meRoute } from './routes/me.js';
+import { closingRoute } from './routes/closing.js';
 import { filesRoute } from './routes/files.js';
 import { dashboardRoute } from './routes/dashboard.js';
 import { effectRoute } from './routes/effect.js';
@@ -433,6 +434,8 @@ app.route('/v1/admin/support', supportAccessRoute(deps));
 app.route('/v1/admin/apps', adminAppsRoute(deps));
 app.route('/v1/admin', adminRoute(deps));
 app.route('/v1/files', filesRoute(deps));
+// 会社の解約とデータの書き出し（第23.3.3節）
+app.route('/v1/closing', closingRoute(deps));
 app.route('/v1/help', helpRoute(deps));
 app.route('/v1/debug', debugRoute(deps));
 app.route('/v1/onboarding', onboardingRoute(deps));

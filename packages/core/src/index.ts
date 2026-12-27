@@ -254,6 +254,10 @@ export * from './reservations/index.js';
 export * from './subsidies/index.js';
 export * from './decisions/index.js';
 export * from './signup/index.js';
+export {
+  ClosingService, PostgresClosingStore, ClosingError, CLOSING_DAYS, purgeClosedTenants, EXPORT_SHEETS, NOT_EXPORTED, EXPORT_PART_LABELS, isWithheldColumn, zipStream,
+  type ClosingStore, type TenantClosing, type ExportPart, type ExportPartView, type ReadyMade, type ZipEntry,
+} from './closing/index.js';
 export * from './print-designs/index.js';
 export * from './library/index.js';
 export * from './site-updates/index.js';
