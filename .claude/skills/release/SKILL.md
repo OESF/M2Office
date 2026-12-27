@@ -271,7 +271,7 @@ git tag -a vX.Y.Z -m "Version X.Y.Z — <CHANGELOG と同じ日本語の概要>"
 ```bash
 npm run docs:manual-pdf     # 開発者マニュアル → docs/developer/developer-manual.pdf
 npm run docs:ops-manual-pdf      # 運営者マニュアル → docs/ops-manual/ops-manual.pdf
-npm run docs:ops-recovery-pdf    # バックアップと復旧の手順書（印刷用）→ docs/ops-manual/ops-recovery.pdf
+npm run docs:server-manual-pdf   # サーバー管理者マニュアル（印刷用）→ docs/ops-manual/server-admin-manual.pdf
 python3 tools/pdf/build.py specification.md <scratchpad>/specification.html
 "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --disable-gpu --no-sandbox \
   --no-pdf-header-footer --run-all-compositor-stages-before-draw --virtual-time-budget=25000 \
@@ -279,7 +279,7 @@ python3 tools/pdf/build.py specification.md <scratchpad>/specification.html
 pdftotext -f 1 -l 1 specification.pdf - | grep draft    # 表紙の版が仕様書の版と合うか
 ```
 
-運営者マニュアルの第 12 章・第 13 章・第 17 章・第 18 章（図の `images/` を含む）が前のリリースから変わっていれば（`git diff <直近のタグ>..HEAD --stat -- docs/ops-manual`）、**バックアップと復旧の手順書を刷り直す必要がある**ことを報告に書く（サーバーが止まったときに読む印刷。仕様書 第23.8.16節「印刷した控え」）。
+サーバー管理者マニュアルに載る章（`tools/pdf/build_manual.py` の `server-admin`。図の `images/` を含む）が前のリリースから変わっていれば（`git diff <直近のタグ>..HEAD --stat -- docs/ops-manual`）、**サーバー管理者マニュアルを刷り直す必要がある**ことを報告に書く（サーバーが止まったときに読む印刷。仕様書 第23.8.16節「印刷した控え」）。
 
 利用者向けのマニュアル（`docs/getting-started/`・`docs/getting-started-user/`・`docs/manual/`・`docs/developer/`）が前のリリースから変わっていれば（`git diff <直近のタグ>..HEAD --stat -- docs/getting-started docs/getting-started-user docs/manual docs/developer`）、**紹介のサイトのドキュメントを、新しいタグで作り直す必要がある**ことを報告に書く（仕様書 第23.3.1.1節、ADR-0159）。
 

@@ -5,7 +5,7 @@
 
 **目指す形: VPS が開ける口を、HTTPS（443）・HTTP（80）・WireGuard の UDP の 3 つだけにする。** 保守の SSH は、VPS に立てる WireGuard の網からだけ通します。この章を終えると、開いている口は WireGuard だけになり、SSH には WireGuard からしか入れなくなります。80・443 は、M2Office を入れる第 13 章で開けます。
 
-M2Office 本体（Node.js・PostgreSQL・Caddy・CrowdSec と置き場所）は、この章では入れません（第 13 章）。セットアップの手順（`deploy/vps/setup.sh`。これから作る）でまとめて入れます。
+M2Office 本体（Node.js・PostgreSQL・Caddy・CrowdSec と置き場所）は、この章では入れません（第 13 章）。セットアップの命令（`deploy/vps/setup.sh`）でまとめて入れます。
 
 ## 1. 用意するもの
 
@@ -198,7 +198,7 @@ WireGuard を入れ、VPS の鍵の組を作ります。
 sudo apt install -y wireguard && sudo sh -c 'umask 077; wg genkey > /etc/wireguard/server.key; wg pubkey < /etc/wireguard/server.key > /etc/wireguard/server.pub' && sudo cat /etc/wireguard/server.pub
 ```
 
-最後に出た 1 行が **VPS の公開の鍵**です。手元の端末の設定で使うのでバックアップます（公開の鍵は人に見られてもかまいません）。
+最後に出た 1 行が **VPS の公開の鍵**です。手元の端末の設定で使うので控えます（公開の鍵は人に見られてもかまいません）。
 
 網の設定のファイルを作ります。
 

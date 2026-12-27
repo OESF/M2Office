@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """Markdown（仕様書・開発者マニュアル）を印刷用 HTML に変換する。
 
-使い方: python build.py <入力の Markdown> <出力の HTML>
+使い方: python build.py <入力の Markdown> <出力の HTML> [見出しの ID ごとのページの番号の JSON]
 
 仕様書は章ごとのファイルに分けてある。入口（specification.md）の include の行の順につないでから変換する。
 """
-import io, os, re, sys, html, datetime
+import io, json, os, re, sys, html, datetime
 import markdown
 
 SRC = sys.argv[1]
@@ -43,6 +43,8 @@ body = re.sub(r'^#\s+.*?\n(\n>.*?\n)*', '', body, count=1, flags=re.S)
 md = markdown.Markdown(extensions=['tables', 'fenced_code', 'toc', 'sane_lists', 'attr_list'],
                        extension_configs={'toc': {'toc_depth': '2-3'}})
 content = md.convert(body)
+# チェック欄の行は、四角だけを出して箇条書きの点を付けない
+content = content.replace('<li>□ ', '<li class="check">□ ')
 toc = md.toc
 
 title    = meta.get('title', 'specification')
@@ -126,6 +128,7 @@ blockquote { border-left: 3px solid #0f766e; background: #f5f9f9; margin: 12px 0
              padding: 8px 14px; color: #33413f; font-size: 9pt; page-break-inside: avoid; }
 ul, ol { margin: 8px 0; padding-left: 1.6em; }
 li { margin: 3px 0; }
+li.check { list-style: none; margin-left: -1.2em; padding-left: 1.4em; text-indent: -1.4em; }
 hr { display: none; }
 a { color: #0f766e; text-decoration: none; }
 """
@@ -142,6 +145,27 @@ if meta.get('large') == 'true':
     CSS += " p > img { width: auto; max-width: 100%; max-height: 175mm; margin: 10px auto; }\n"
     # 題を「ユーザーマニュ／アル」のように語の途中で折らず、空白の所で折る
     CSS += ".cover h1 { word-break: keep-all; }\n"
+
+# ページの番号（pages）は、印刷して引く冊子。ページの下と目次に番号を出す。目次の番号は 2 度めに組むときに渡される（1 度めは同じ幅の空き）
+if meta.get('pages') == 'true':
+    CSS += "@page { @bottom-center { content: counter(page); font-size: 9pt; color: #555; } } @page :first { @bottom-center { content: none; } }\n"
+    CSS += ".toc li a { display: flex; align-items: baseline; gap: 6px; } .toc li a::before { content: ''; order: 1; flex: 1; border-bottom: 1px dotted #aab4b4; } .toc .pg { order: 2; width: 2.4em; text-align: right; font-variant-numeric: tabular-nums; }\n"
+    CSS += ".cover h1 { word-break: keep-all; }\n"
+    CSS += "th { min-width: 3.6em; }\n"
+    # 手で書き込む表（中身の 3 分の 1 以上が空の表）は、欄を同じ幅に広げて行を高くし、ページの途中で切らない
+    CSS += "table.fill { table-layout: fixed; page-break-inside: avoid; } table.fill td { height: 9mm; } table.keep { page-break-inside: avoid; } ol { padding-left: 2em; }\n"
+
+    def fill(m):
+        cells = re.findall(r'<td[^>]*>(.*?)</td>', m.group(0), re.S)
+        blank = sum(1 for c in cells if not c.strip())
+        parts_row = '<strong>' in m.group(0) and '#ch' in m.group(0)  # 章の対応の表の、部の見出しの行は書き込む欄ではない
+        if cells and blank * 3 >= len(cells) and not parts_row:
+            return m.group(0).replace('<table>', '<table class="fill">', 1)
+        # 短い表は、1 行だけが次のページに残らないように、まとめて送る
+        return m.group(0).replace('<table>', '<table class="keep">', 1) if m.group(0).count('<tr>') <= 10 else m.group(0)
+    content = re.sub(r'<table>.*?</table>', fill, content, flags=re.S)
+    page_of = json.load(io.open(sys.argv[3], encoding='utf-8')) if len(sys.argv) > 3 else {}
+    toc = re.sub(r'<a href="#([^"]+)">(.*?)</a>', lambda m: f'<a href="#{m.group(1)}"><span>{m.group(2)}</span><span class="pg">{page_of.get(m.group(1), "")}</span></a>', toc)
 
 # 配る紙（leaflet）は 1 章だけの手引き。表紙と目次を付けず、題を 1 ページめの上に置き、字を大きくする（慣れない人が手に持って読む）
 if meta.get('leaflet') == 'true':

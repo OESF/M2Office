@@ -58,7 +58,7 @@
     "docs:expenses-shots": "node --import tsx tools/manual-shots/expenses.mjs",
     "docs:hr-review-pdf": "python3 tools/pdf/build_manual.py hr-review",
     "docs:ops-manual-pdf": "python3 tools/pdf/build_manual.py ops",
-    "docs:ops-recovery-pdf": "python3 tools/pdf/build_manual.py ops-recovery",
+    "docs:server-manual-pdf": "python3 tools/pdf/build_manual.py server-admin",
     "docs:getting-started-pdf": "python3 tools/pdf/build_manual.py getting-started",
     "docs:getting-started-user-pdf": "python3 tools/pdf/build_manual.py getting-started-user",
     "docs:tools": "node --import tsx scripts/gen-tool-docs.mjs",

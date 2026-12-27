@@ -11,6 +11,7 @@
  * 8. 運営者マニュアルの本文が指す図が、`images/` の中に実在する SVG で、説明（代わりの文字）がある（仕様書 第23.8.16節「図」）
  * 9. 公式の記事の図が、1 行に 1 枚で `docs/help/images/` の中の実在する PNG を指し、説明（代わりの文字）がある。どの記事も使っていない図が残っていない（仕様書 第6.10.9.1節）
  * 10. 記事の本文の中の、ほかの記事へのリンク（`[文字](記事の ID)`）が実在する記事を指す（仕様書 第6.10.9節）
+ * 11. 運営者マニュアルの「第 N 章」が、実在する章を指す（仕様書 第23.8.16節）
  *
  * 業務の記事（`agent-<ID>`）は定義から自動で作るため、公式エージェントの ID と照合する。
  *
@@ -121,6 +122,13 @@ for (const f of readdirSync(join(root, 'docs', 'ops-manual')).filter((f) => f ==
     if (!/^images\/[a-z0-9][a-z0-9-]{0,63}\.svg$/.test(m[2])) problems.push(`${at}: 図は images/ の中の SVG（小文字・数字・ハイフンの名前）だけを指せます: ${m[2]}`);
     else if (!existsSync(join(root, 'docs', 'ops-manual', m[2]))) problems.push(`${at}: 図 ${m[2]} が見つかりません`);
     if (!m[1].trim()) problems.push(`${at}: 図の説明（代わりの文字）がありません`);
+  }
+}
+// 運営者マニュアルと、印刷するサーバー管理者マニュアルのはじめにの「第 N 章」が、実在する章を指すこと（無い章へ案内しない。第23.8.16節）
+const opsNumbers = new Set([...opsChapters].map((id) => Number(id.slice(0, 2))));
+for (const f of readdirSync(join(root, 'docs', 'ops-manual')).filter((f) => f.endsWith('.md'))) {
+  for (const m of readFileSync(join(root, 'docs', 'ops-manual', f), 'utf8').matchAll(/第 (\d+) 章/g)) {
+    if (!opsNumbers.has(Number(m[1]))) problems.push(`docs/ops-manual/${f}: ${m[0]} が見つかりません`);
   }
 }
 // API のチェックリストが指す記事

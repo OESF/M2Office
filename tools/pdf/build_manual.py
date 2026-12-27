@@ -5,7 +5,7 @@ Markdown は章ごとに分けたまま保守し、配布と通読のときだ�
 
 使い方: python3 tools/pdf/build_manual.py [マニュアルの名前] [出力の PDF] [--owner=作成の法人 --company=会社名 --contact=担当者 --to=宛先 --release=v0.50.0]
   マニュアルの名前: developer（既定。docs/developer/）・crew-guide（クルー開発ガイド。docs/crew-guide/）・getting-started（管理者のはじめかた。docs/getting-started/）・getting-started-user（利用者のはじめかた。docs/getting-started-user/）・hr-payroll（docs/manual/hr-payroll/）・inventory（docs/manual/inventory/）・site-chat（docs/manual/site-chat/）・expenses（経費の精算。docs/manual/expenses/）・accounting（法人会計。docs/manual/accounting/）・sole-accounting（個人事業会計。docs/manual/sole-accounting/）・crm（顧客管理。docs/manual/crm/）・projects（プロジェクト管理。docs/manual/projects/）・ops（運営者。docs/ops-manual/）・
-    ops-recovery（運営者マニュアルのうち全体の構成・バックアップと復旧の章と、新しい VPS を用意して入れる章だけ。サーバーが止まったときに読む印刷用）・
+    server-admin（サーバー管理者マニュアル。運営者マニュアルのうちサーバーを預かる人の章を、本の順に番号を振り直して 1 冊にしたもの。印刷用）・
     expenses-phone（経費の精算のうち、アカウントの無い人に配る章だけ）・
     hr-review（人事・給与の計算の根拠の資料。docs/review/hr-payroll/）
   既定の出力先は各マニュアルのディレクトリの PDF（版管理の対象外）
@@ -16,9 +16,10 @@ Markdown は章ごとに分けたまま保守し、配布と通読のときだ�
   1. README（はじめに）と各章を番号順につなぐ
   2. 見出しを 1 段下げる（章 = H2。build.py は H2 ごとに改ページする）
   3. 章どうしのリンクを PDF の中のリンクに、リポジトリのファイルへのリンクをパスの表記に直す。図（`images/名前.svg`）は置き場の絶対パスにして埋め込む
-  4. build.py で印刷用 HTML にし、Google Chrome で PDF に書き出す
+  4. 本の順に並べ替えるもの（book）は、章の番号と、本文の「第 N 章」を振り直す。本に無い章は「運営者マニュアル 第 N 章」と書く
+  5. build.py で印刷用 HTML にし、Google Chrome で PDF に書き出す。pages のあるものは、できた PDF から見出しのページを調べ、目次に入れてもう 1 度書き出す
 """
-import io, os, re, subprocess, sys, tempfile
+import html, io, json, os, re, subprocess, sys, tempfile, unicodedata
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 
@@ -82,12 +83,19 @@ MANUALS = {
         'dir': os.path.join(ROOT, 'docs', 'ops-manual'), 'pdf': 'ops-manual.pdf',
         'title': 'M2Office マスター管理画面 運営者マニュアル', 'subtitle': '会社の作成・見守り・停止と再開・代理アクセス',
     },
-    # 画面のヘルプはサーバーが動いているときしか読めないため、復旧に要る章だけを印刷して手元に置く（仕様書 第23.8.16節「印刷した控え」）。
-    # chapters に並べた順に載せ、はじめに（README）は載せない。全体の構成（第 18 章）を先に置き、何を戻すのかの見通しを立てられるようにする
-    'ops-recovery': {
-        'dir': os.path.join(ROOT, 'docs', 'ops-manual'), 'pdf': 'ops-recovery.pdf',
-        'title': 'M2Office バックアップと復旧の手順書', 'subtitle': 'サーバーが止まったときに読む印刷用の手順書',
-        'chapters': ['18-architecture.md', '17-backup-recovery.md', '12-vps-setup.md', '13-vps-m2office-setup.md'], 'intro': False,
+    # サーバーを預かる人の 1 冊。画面のヘルプはサーバーが動いているときしか読めないため、印刷して手元に置き、引き継ぎにも使う（仕様書 第23.8.16節「印刷した控え」）。
+    # book は部ごとの章の並び。運営者マニュアルの章をそのまま使い、番号だけを本の中の順に振り直す（同じ手順を 2 か所に書かない）
+    'server-admin': {
+        'dir': os.path.join(ROOT, 'docs', 'ops-manual'), 'pdf': 'server-admin-manual.pdf',
+        'title': 'M2Office サーバー管理者マニュアル', 'subtitle': '毎日の仕事・更新・バックアップ・復旧・引き継ぎを 1 冊に',
+        'intro_file': 'server-admin-intro.md', 'pages': True, 'rest': '運営者マニュアル',
+        'book': [
+            ('全体を知る・毎日の仕事', ['18-architecture.md', '21-server-admin.md', '07-server.md']),
+            ('いざというとき', ['22-emergency.md', '17-backup-recovery.md', '14-incidents.md', '11-system-logs.md']),
+            ('用意する・入れる・更新する', ['12-vps-setup.md', '13-vps-m2office-setup.md', '10-deploy.md']),
+            ('GitHub・台帳・引き継ぎ', ['23-github-release.md', '24-ledger.md', '25-handover.md']),
+            ('マスター管理画面に入る人', ['01-login.md', '02-operators.md']),
+        ],
     },
     # クラウド版を使い始める会社の管理者に渡す手引き（申し込み・はじめの設定・招待・Google とのつなぎ方）。画面のヘルプは使い始めてからしか読めないため、印刷して渡す
     'getting-started': {
@@ -124,8 +132,17 @@ CHROME = os.environ.get('CHROME', '/Applications/Google Chrome.app/Contents/MacO
 chapters = sorted(f for f in os.listdir(DOC_DIR) if re.match(r'^\d{2}-.+\.md$', f))
 if MANUAL.get('chapters'):
     chapters = [f for f in MANUAL['chapters'] if f in chapters]
+if MANUAL.get('book'):
+    listed = [f for _, files in MANUAL['book'] for f in files]
+    missing = [f for f in listed if f not in chapters]
+    if missing:
+        sys.exit(f'本に載せる章がありません: {"・".join(missing)}')
+    chapters = listed
+# 画面のヘルプの章の番号 → 本の中の番号（book のときだけ）
+renumber = {int(f[:2]): i for i, f in enumerate(chapters, 1)} if MANUAL.get('book') else {}
+INTRO = MANUAL.get('intro_file', 'README.md')
 anchor = {f: f'ch{f[:2]}' for f in chapters}
-anchor['README.md'] = 'intro'
+anchor[INTRO] = 'intro'
 
 
 def spec_version():
@@ -133,17 +150,50 @@ def spec_version():
     return m.group(1) if m else ''
 
 
+def renumber_refs(line):
+    """本文の「第 N 章」を本の中の番号にする。コード（`…`）の中は変えない。本に無い章は、どの本の章かを書き添える。"""
+    if not renumber:
+        return line
+    rest = MANUAL['rest']
+
+    def one(m):
+        n = int(m.group(2))
+        if n in renumber:
+            return f'{m.group(1)}第 {renumber[n]} 章'
+        # 「第 3 章〜第 6 章」の後ろには、書き添えを繰り返さない
+        return m.group(0) if m.group(1) else f'{rest} 第 {n} 章'
+
+    parts = re.split(r'(`[^`]*`)', line)
+    return ''.join(p if i % 2 else re.sub(r'(〜?)第 (\d+) 章', one, p) for i, p in enumerate(parts))
+
+
+def chapter_table():
+    """本の章と、画面のヘルプの章の番号を並べた表。"""
+    rows = ['| 本の章 | 題 | 画面のヘルプの章 |', '|---|---|---|']
+    for part, files in MANUAL['book']:
+        rows.append(f'| **{part}** | | |')
+        for f in files:
+            n = int(f[:2])
+            title = re.sub(r'^# 第 \d+ 章 ', '', io.open(os.path.join(DOC_DIR, f), encoding='utf-8').readline().strip())
+            rows.append(f'| [第 {renumber[n]} 章](#{anchor[f]}) | {title} | 第 {n} 章 |')
+    return '\n'.join(rows)
+
+
 def convert(name, text, first_heading):
     """見出しを 1 段下げ、リンクを直す。コードブロックの中は触らない。"""
-    out, in_code, done_first = [], False, False
+    out, in_code, done_first, indent = [], False, False, 0
     for line in text.split('\n'):
-        if line.startswith('```'):
+        if line.lstrip().startswith('```'):
+            # 箇条書きの中の字下げした囲みは、変換の部品が囲みと認めないので、字下げを外す（番号は次の行の数字のまま続く）
+            if not in_code:
+                indent = len(line) - len(line.lstrip())
             in_code = not in_code
-            out.append(line)
+            out.append(line[indent:])
             continue
         if in_code:
-            out.append(line)
+            out.append(line[indent:] if not line[:indent].strip() else line)
             continue
+        line = renumber_refs(line)
         # 印刷では、チェックリストの「[ ]」を四角にする
         line = re.sub(r'^(\s*)- \[ \] ', r'\1- □ ', line)
         m = re.match(r'^(#{1,5})\s+(.*)$', line)
@@ -187,11 +237,45 @@ def fix_links(line):
     return re.sub(r'(?<!!)\[([^\]]+)\]\(([^)\s]+)\)', repl, line)
 
 
+def render(md_path, html_path, pages_path=None):
+    """Markdown を印刷用 HTML にし、PDF に書き出す。"""
+    subprocess.run([sys.executable, os.path.join(os.path.dirname(__file__), 'build.py'), md_path, html_path] + ([pages_path] if pages_path else []), check=True)
+    subprocess.run([
+        CHROME, '--headless=new', '--disable-gpu', '--no-sandbox', '--no-pdf-header-footer',
+        '--run-all-compositor-stages-before-draw', '--virtual-time-budget=25000',
+        f'--print-to-pdf={OUT}', f'file://{html_path}',
+    ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def heading_pages(html_path):
+    """目次に並ぶ見出し（ID）ごとに、PDF の何ページめにあるかを調べる。見出しは目次の順に現れるので、前の見出しの後ろから探す。"""
+    toc = re.search(r'<section class="toc">.*?</section>', io.open(html_path, encoding='utf-8').read(), re.S).group(0)
+    # PDF の字は形の似た別の文字（「入」の部首など）で取れることがあるので、両方をそろえてから比べる
+    flat = lambda s: re.sub(r'\s+', '', unicodedata.normalize('NFKC', s))
+    heads = [(i, flat(html.unescape(re.sub(r'<[^>]+>', '', t)))) for i, t in re.findall(r'<a href="#([^"]+)">(.*?)</a>', toc)]
+    text = subprocess.run(['pdftotext', '-layout', OUT, '-'], check=True, capture_output=True, text=True).stdout
+    pages = [[flat(line) for line in p.split('\n')] for p in text.split('\f')]
+    # 1 つめの見出しが出る 1 度めは目次の中、2 度めが本文
+    first = [n for n, p in enumerate(pages) if heads[0][1] in p][1]
+    found, page, row = {}, first, 0
+    for ident, title in heads:
+        # 長い見出しは 2 行に折れるので、行の頭どうしで比べる
+        at = next(((n, r) for n in range(page, len(pages)) for r, line in enumerate(pages[n])
+                   if (n, r) >= (page, row) and line and (line == title or (len(line) >= 12 and title.startswith(line)))), None)
+        if at is None:
+            sys.exit(f'目次の見出しのページが分かりません: {title}')
+        page, row = at[0], at[1] + 1
+        found[ident] = page + 1
+    return found
+
+
 def main():
     parts = []
     if MANUAL.get('intro', True):
-        readme = io.open(os.path.join(DOC_DIR, 'README.md'), encoding='utf-8').read()
-        parts.append(convert('README.md', readme, 'はじめに'))
+        intro = io.open(os.path.join(DOC_DIR, INTRO), encoding='utf-8').read()
+        parts.append(convert(INTRO, intro, 'はじめに'))
+        if MANUAL.get('book'):
+            parts[0] = parts[0].replace('{{章の対応}}', chapter_table())
     for f in chapters:
         parts.append(convert(f, io.open(os.path.join(DOC_DIR, f), encoding='utf-8').read(), None))
 
@@ -218,6 +302,7 @@ def main():
         'wrap_code: true',
         f"leaflet: {'true' if MANUAL.get('leaflet') else 'false'}",
         f"large: {'true' if MANUAL.get('large') else 'false'}",
+        f"pages: {'true' if MANUAL.get('pages') else 'false'}",
         '---',
         f"# {MANUAL['title']}",  # build.py が表紙に回して本文から除く
         '',
@@ -225,12 +310,12 @@ def main():
     work = tempfile.mkdtemp(prefix='m2o-manual-')
     md_path, html_path = os.path.join(work, 'manual.md'), os.path.join(work, 'manual.html')
     io.open(md_path, 'w', encoding='utf-8').write(front + '\n\n'.join(parts) + '\n')
-    subprocess.run([sys.executable, os.path.join(os.path.dirname(__file__), 'build.py'), md_path, html_path], check=True)
-    subprocess.run([
-        CHROME, '--headless=new', '--disable-gpu', '--no-sandbox', '--no-pdf-header-footer',
-        '--run-all-compositor-stages-before-draw', '--virtual-time-budget=25000',
-        f'--print-to-pdf={OUT}', f'file://{html_path}',
-    ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    render(md_path, html_path)
+    if MANUAL.get('pages'):
+        # 目次のページの番号は、組んでみないと分からない。1 度めの PDF から調べ、桁の決まった欄に入れて組み直す（行数が変わらないので、ページはずれない）
+        pages_path = os.path.join(work, 'pages.json')
+        io.open(pages_path, 'w', encoding='utf-8').write(json.dumps(heading_pages(html_path)))
+        render(md_path, html_path, pages_path)
     print('PDF 生成:', OUT, f'({os.path.getsize(OUT):,} バイト)')
 
 
