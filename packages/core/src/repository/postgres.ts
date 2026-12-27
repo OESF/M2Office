@@ -1586,7 +1586,7 @@ export class PostgresRepository implements Repository {
     await this.q(p.tenantId,
       `update plans set context = $3, status = $4, question = $5, report_run_id = $6, note = $7,
                         updated_at = $8, finished_at = $9
-        where tenant_id = $1 and id = $2`,
+        where tenant_id = $1 and id = $2 and status <> 'cancelled'`,
       [p.tenantId, p.id, p.context, p.status, p.question, p.reportRunId, p.note, p.updatedAt, p.finishedAt]);
   }
 
@@ -1615,7 +1615,7 @@ export class PostgresRepository implements Repository {
   async updatePlanStep(s: PlanStep): Promise<void> {
     await this.q(s.tenantId,
       `update plan_steps set status = $3, run_id = $4, attempts = $5, asked = $6, answer = $7, note = $8, updated_at = $9
-        where tenant_id = $1 and id = $2`,
+        where tenant_id = $1 and id = $2 and status <> 'cancelled'`,
       [s.tenantId, s.id, s.status, s.runId, s.attempts, s.asked, s.answer, s.note, s.updatedAt]);
   }
 

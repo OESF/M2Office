@@ -332,7 +332,11 @@ export interface Repository {
   getPlan(tenantId: string, id: string): Promise<Plan | null>;
   /** 本人の、まだ終わっていない段取り（新しい順）。 */
   listActivePlans(tenantId: string, userId: string): Promise<Plan[]>;
-  /** 段取りを書き換える。`waiting_input` から `running` にするとイベント `plan.resumed` が書かれる。 */
+  /**
+   * 段取りを書き換える。`waiting_input` から `running` にするとイベント `plan.resumed` が書かれる。
+   *
+   * @remarks 取りやめた段取りは書き換えない（読んでから書くまでの間に本人が取りやめたとき、動いている状態に戻さないため）。段も同じ
+   */
   updatePlan(p: Plan): Promise<void>;
   createPlanSteps(steps: PlanStep[]): Promise<void>;
   listPlanSteps(tenantId: string, planId: string): Promise<PlanStep[]>;

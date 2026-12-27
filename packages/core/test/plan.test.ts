@@ -34,11 +34,12 @@ function world() {
     createPlan: async (p: Plan) => { plans.set(p.id, p); },
     getPlan: async (_t: string, id: string) => plans.get(id) ?? null,
     listActivePlans: async () => [...plans.values()].filter((p) => ['planning', 'running', 'waiting_input'].includes(p.status)),
-    updatePlan: async (p: Plan) => { plans.set(p.id, p); },
+    // 取りやめたものは書き換えない（本物の置き場と同じ）
+    updatePlan: async (p: Plan) => { if (plans.get(p.id)?.status !== 'cancelled') plans.set(p.id, p); },
     createPlanSteps: async (s: PlanStep[]) => { for (const x of s) steps.set(x.id, x); },
     listPlanSteps: async (_t: string, planId: string) => [...steps.values()].filter((s) => s.planId === planId).sort((a, b) => a.seq - b.seq),
     getPlanStep: async (_t: string, id: string) => steps.get(id) ?? null,
-    updatePlanStep: async (s: PlanStep) => { steps.set(s.id, s); },
+    updatePlanStep: async (s: PlanStep) => { if (steps.get(s.id)?.status !== 'cancelled') steps.set(s.id, s); },
     getRun: async (_t: string, id: string) => runs.get(id)?.run ?? null,
     getJob: async (_t: string, id: string) => [...runs.values()].find((r) => r.job.id === id)?.job ?? null,
     listRunSteps: async (_t: string, id: string) => [{ output: { text: runs.get(id)?.answer ?? '' } }],
@@ -222,6 +223,27 @@ test('取りやめると、動いている段を止め、終わった段の成�
   assert.deepEqual(steps.map((x) => x.status), ['completed', 'cancelled']);
   assert.equal((await s.repo.getPlan('t', plan.id))!.status, 'cancelled');
   assert.ok(s.audits.includes('secretary.plan.cancel'));
+});
+
+test('段取りを組んでいる間・業務を起こしている間に取りやめたら、動き出さない', async () => {
+  const draft = { steps: [{ agent: 'ask', purpose: '調べる', after: [] }, { agent: 'ask', purpose: 'まとめる', after: [] }] };
+  // 組んでいる間（推論を待つ間）
+  const w = world();
+  const plan = await createPlan(w.repo, 't', 'u', '取引先訪問の準備', '', NOW);
+  const llm: LlmProvider = { name: 'test', complete: async (req) => { await cancelPlan(w.repo, plan, NOW); return llmOf(draft).complete(req); } };
+  await new PlanRunner({ repo: w.repo, llmFor: async () => llm, agentsFor: async () => AGENTS, enqueue: w.enqueue }).onRequested('t', plan.id, NOW);
+  assert.equal(w.plans.get(plan.id)?.status, 'cancelled');
+  assert.equal(w.started.length, 0);
+  assert.equal(w.steps.size, 0);
+  // 1 つ目の業務を起こしている間
+  const v = world();
+  const second = await createPlan(v.repo, 't', 'u', '取引先訪問の準備', '', NOW);
+  const enqueue: typeof v.enqueue = async (...a) => { await cancelPlan(v.repo, second, NOW); return v.enqueue(...a); };
+  await new PlanRunner({ repo: v.repo, llmFor: async () => llmOf(draft), agentsFor: async () => AGENTS, enqueue }).onRequested('t', second.id, NOW);
+  assert.equal(v.plans.get(second.id)?.status, 'cancelled');
+  assert.equal(v.started.length, 1, '2 つ目は起こさない');
+  assert.equal(v.runs.get('run-1')?.run.status, 'cancelled', '起こしたばかりの業務も止める');
+  assert.ok([...v.steps.values()].every((s) => s.status === 'cancelled'));
 });
 
 test('段取りを組めなければ、そのことを報告する', async () => {

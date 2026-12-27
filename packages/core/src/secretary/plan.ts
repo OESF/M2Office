@@ -68,8 +68,10 @@ export async function createPlan(
  * 段取りを取りやめる（第10.14節）。動いている業務を止め、終わった業務の成果は残す。
  *
  * @returns 止めた業務の数
+ * @remarks 先に段取りを取りやめにしてから、動いている業務を止める。分身が同時に業務を起こしていても、分身の側で取りやめに気づいて止める
  */
 export async function cancelPlan(repo: Repository, plan: Plan, now: Date = new Date()): Promise<number> {
+  await repo.updatePlan({ ...plan, status: 'cancelled', question: null, updatedAt: now.toISOString(), finishedAt: now.toISOString() });
   const steps = await repo.listPlanSteps(plan.tenantId, plan.id);
   let stopped = 0;
   for (const step of steps) {
@@ -84,7 +86,6 @@ export async function cancelPlan(repo: Repository, plan: Plan, now: Date = new D
     }
     await repo.updatePlanStep({ ...step, status: 'cancelled', updatedAt: now.toISOString() });
   }
-  await repo.updatePlan({ ...plan, status: 'cancelled', question: null, updatedAt: now.toISOString(), finishedAt: now.toISOString() });
   await audit(repo, plan.tenantId, plan.userId, 'secretary.plan.cancel', plan.id);
   return stopped;
 }
@@ -202,6 +203,8 @@ export class PlanRunner {
         { role: 'user', content: planningPrompt(plan.request, plan.context, agents) },
       ],
     });
+    // 組んでいる間に本人が取りやめていれば、何も起こさない
+    if (await this.cancelled(plan)) return;
     const draft = parsePlan(res.text, agents);
     const at = now.toISOString();
     const steps: PlanStep[] = draft.steps.map((s, i) => ({
@@ -288,6 +291,7 @@ export class PlanRunner {
       const filled = def.id === LOOKUP_AGENT_ID
         ? { input: { request: step.purpose, ...(context ? { context } : {}) }, missing: [] as string[] }
         : await fillInputs(def, step.purpose, context, llm);
+      if (await this.cancelled(plan)) return;
       if (filled.missing.length > 0) {
         if (!step.asked) {
           // 本人に 1 回だけ聞く（第10.14節）。答えを待つ間、ほかの段は進める
@@ -306,10 +310,25 @@ export class PlanRunner {
         continue;
       }
       await repo.updatePlanStep({ ...step, status: 'running', runId, attempts: step.attempts + 1, updatedAt: at });
+      // 起こしている間に取りやめられていれば、起こしたばかりの業務も止める（取りやめの側からは、まだ見えていないことがある）
+      if (await this.cancelled(plan)) {
+        const run = await repo.getRun(plan.tenantId, runId);
+        const job = run ? await repo.getJob(plan.tenantId, run.jobId) : null;
+        if (run && job && CANCELLABLE.has(run.status)) {
+          await cancelRun(repo, job, run, '段取りを取りやめました', { actorType: 'user', actorId: plan.userId }, { planId: plan.id }, now);
+        }
+        return;
+      }
       slots--;
     }
+    if (await this.cancelled(plan)) return;
     steps = await repo.listPlanSteps(plan.tenantId, plan.id);
     if (steps.every((s) => STEP_DONE.has(s.status))) await this.report(plan, steps, agents, now);
+  }
+
+  /** 本人が取りやめたか。推論や業務を起こすのを待つ間に変わるので、そのつど読み直す。 */
+  private async cancelled(plan: Plan): Promise<boolean> {
+    return (await this.deps.repo.getPlan(plan.tenantId, plan.id))?.status === 'cancelled';
   }
 
   /** すべての段が終わったら、「段取りの報告」を本人として起こす。届け方は業務の結果と同じ（第10.11.7節）。 */
