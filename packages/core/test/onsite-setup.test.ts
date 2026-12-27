@@ -72,6 +72,31 @@ test('スクリプトの文法', () => {
   execFileSync('/bin/bash', ['-n', frontSh]);
 });
 
+test('夜の自動の更新は、1 桁目が同じ版だけを選ぶ。1 桁目が上がった版は update.json に書いて、手で入れるのを待つ（ADR-0224）', () => {
+  const body = readFileSync(join(onsite, 'update.sh'), 'utf8');
+  const pick = /^pick_tag\(\) \{\n[\s\S]*?\n\}$/m.exec(body)![0];
+  const record = /^record\(\) \{\n[\s\S]*?\n\}$/m.exec(body)![0];
+  const dir = mkdtempSync(join(tmpdir(), 'm2o-update-'));
+  const sh = (script: string, locale: string) => execFileSync('/bin/bash', ['-c', `set -uo pipefail\n${pick}\n${record}\n${script}`], {
+    encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+    env: { ...process.env, ...localeEnv(locale), MACHINE_DIR: dir, NODE_BIN: process.execPath, NOW: '2027-01-01T00:00:00Z', SERVICE_USER: 'none' },
+  }).trim();
+  const tags = "printf 'v10.0.0\\nv2.0.0\\nv2.0.0-rc1\\nv1.10.0\\nv1.9.3\\nv0.99.0\\n'";
+  for (const locale of LOCALES) {
+    assert.equal(sh(`${tags} | pick_tag 1 v1.9.3`, locale), 'v1.10.0');
+    assert.equal(sh(`${tags} | pick_tag 1 v0.73.0`, locale), 'v0.99.0');
+    assert.equal(sh(`${tags} | pick_tag 0 v1.9.3`, locale), 'v10.0.0', '手で入れるときは、いちばん新しい版');
+    assert.equal(sh(`${tags} | pick_tag 1 ''`, locale), '', 'いまの版が分からなければ、自動では入れない');
+  }
+  const next = () => (JSON.parse(readFileSync(join(dir, 'update.json'), 'utf8')) as { nextMajor?: string }).nextMajor;
+  sh('LATEST=v2.0.0; record none v1.10.0 v1.10.0', 'C');
+  assert.equal(next(), 'v2.0.0');
+  sh("LATEST=''; record failed v1.10.0 '' 'タグを取れませんでした'", 'C');
+  assert.equal(next(), 'v2.0.0', '一覧を取れなかった晩に消さない');
+  sh('LATEST=v2.0.0; record updated v1.10.0 v2.0.0', 'C');
+  assert.equal(next(), undefined, '入れたら消える');
+});
+
 test('雛形がすべて埋まり、launchd の設定は正しい形', () => {
   const out = render({ TLS_BLOCK: '\\ttls admin@example.jp {\\n\\t\\tdns cloudflare tok-123\\n\\t}' });
   const env = readFileSync(join(out, 'm2office.env'), 'utf8');

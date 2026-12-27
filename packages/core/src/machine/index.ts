@@ -26,7 +26,7 @@ export {
   machineSessionKey, issueMachineSession, verifyMachineSession, machineCsrf, MachineLoginThrottle,
   MACHINE_ADMIN_SESSION_MS, MACHINE_ADMIN_MAX_FAILURES, MACHINE_ADMIN_LOCK_MS, MACHINE_ADMIN_ACTOR, type MachineAdminConfig,
 } from './machine-admin.js';
-export { readUpdateStatus, holdUpdates, takeUnnotifiedUpdateFailure, type UpdateRecord, type UpdateSettings, type UpdateStatus } from './update.js';
+export { readUpdateStatus, holdUpdates, takeUnnotifiedUpdateFailure, takeUnnotifiedNextMajor, type UpdateRecord, type UpdateSettings, type UpdateStatus } from './update.js';
 
 /** 機械の様子の知らせを置く場所（`M2O_MACHINE_DIR`。無ければ `.data/machine`）。 */
 export function machineDir(env: Record<string, string | undefined>): string {

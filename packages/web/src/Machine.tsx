@@ -175,6 +175,7 @@ function MachineUpdate({ fns, data, onChanged, onError }: { fns: MachineApi; dat
           <span className={`badge ${data.last.result === 'updated' || data.last.result === 'none' ? 'ok' : 'warn'}`}>{whenText(data.last.at)} {UPDATE_RESULT[data.last.result] ?? data.last.result}</span>
           {' '}<span className="small muted">{data.last.result === 'none' ? data.last.from : `${data.last.from} → ${data.last.to}`}{data.last.error ? `（${data.last.error}）` : ''}</span>
         </> : <span className="muted">まだありません</span>}</dd>
+        {data.nextMajor && <><dt>大きな更新</dt><dd><span className="badge warn">{data.nextMajor}</span> <span className="small muted">自動では入りません（導入した技術者が手で入れます）</span></dd></>}
         {data.heldUntil && <><dt>止めている</dt><dd>{whenText(data.heldUntil)} まで</dd></>}
       </dl>
       {s?.auto && (data.heldUntil

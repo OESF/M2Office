@@ -6,7 +6,8 @@
 #   sudo deploy/onsite/update.sh --tag v0.19.0    # 決めたタグを入れる
 #   sudo deploy/onsite/update.sh --check          # 新しいタグがあるかだけを見る
 #   sudo deploy/onsite/update.sh --allow-unsigned # 署名の鍵が入っていないサーバーで、手で入れる（自動では使えない）
-#   （夜の自動の更新は launchd が --auto で呼ぶ。会社の管理者が「サーバー」で止めていれば飛ばす）
+#   （夜の自動の更新は launchd が --auto で呼ぶ。会社の管理者が「サーバー」で止めていれば飛ばす。
+#     入れるのは 1 桁目が同じ版だけ。1 桁目が上がった版は「サーバー」に出し、技術者が更新情報を読んでから手で入れる。ADR-0224）
 #
 # 流れ: タグを取る → 署名を確かめる → バックアップを取る → 止める → 切り替えて組み立て直す → データベースの移行 → 動かす → 確かめる。
 # 確かめに失敗したら、前のタグと更新の前のバックアップに戻し、結果を「サーバー」の置き場の update.json に書く（ワーカーが会社の管理者に知らせる）。
@@ -44,16 +45,26 @@ log() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
 as_owner() { sudo -H -u "$OWNER" env PATH="$NPM_DIR:/usr/bin:/bin:/usr/sbin:/sbin" "$@"; }
 git_() { as_owner git -C "$REPO_DIR" "$@"; }
 
-# 結果を update.json に足す（新しい 10 回分を残す）
+# 入れる版を選ぶ。標準入力はタグの一覧（新しい順）。自動のときは、いまの版と 1 桁目が同じものだけから選ぶ
+pick_tag() {
+  local auto=$1 current=$2 tags
+  tags=$(grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$')
+  if [ "$auto" = 1 ]; then tags=$(printf '%s\n' "$tags" | grep -E "^${current%%.*}\."); fi
+  printf '%s\n' "$tags" | head -1
+}
+
+# 結果を update.json に足す（新しい 10 回分を残す）。1 桁目が上がった版が出ていれば、その版も書く（`nextMajor`）
 record() {
   local result=$1 from=$2 to=$3 error=${4:-}
   "$NODE_BIN" -e '
-    const fs = require("fs"); const [file, at, result, from, to, error] = process.argv.slice(1);
+    const fs = require("fs"); const [file, at, result, from, to, latest, error] = process.argv.slice(1);
     let d = { history: [] }; try { d = JSON.parse(fs.readFileSync(file, "utf8")); } catch {}
     const r = { at, from, to, result, ...(error ? { error } : {}) };
     if (result === "none") d.checkedAt = at; else d.history = [...(d.history ?? []), r].slice(-10);
+    const major = (v) => Number((/^v(\d+)\./.exec(v) ?? [])[1] ?? NaN);
+    if (latest) { if (major(latest) > major(result === "updated" ? to : from)) d.nextMajor = latest; else delete d.nextMajor; }
     fs.writeFileSync(file, JSON.stringify(d));
-  ' "$MACHINE_DIR/update.json" "$NOW" "$result" "$from" "$to" "$error"
+  ' "$MACHINE_DIR/update.json" "$NOW" "$result" "$from" "$to" "$LATEST" "$error"
   chown "$SERVICE_USER:$SERVICE_USER" "$MACHINE_DIR/update.json" 2>/dev/null || true
 }
 
@@ -64,10 +75,15 @@ if [ "$AUTO" = 1 ]; then
   [ -z "$held" ] || { log "会社の管理者が $held まで止めています"; exit 0; }
 fi
 
+LATEST=''
 FROM=$(git_ describe --tags --exact-match HEAD 2>/dev/null || git_ rev-parse --short HEAD)
+# タグの付いていないところから動いているときは、直前のタグの 1 桁目とみなす
+BASE=$(git_ describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null || true)
 log "いまの版: $FROM"
 git_ fetch --tags --force --quiet origin || { record failed "$FROM" '' 'リリースのタグを取れませんでした'; log 'タグを取れませんでした'; exit 1; }
-TO=${WANT:-$(git_ tag -l 'v[0-9]*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)}
+TAGS=$(git_ tag -l 'v[0-9]*' --sort=-v:refname)
+LATEST=$(printf '%s\n' "$TAGS" | pick_tag 0 '')
+TO=${WANT:-$(printf '%s\n' "$TAGS" | pick_tag "$AUTO" "$BASE")}
 [ -n "$TO" ] || { log 'リリースのタグがありません'; exit 0; }
 if [ "$TO" = "$FROM" ]; then
   log "新しい版はありません（${FROM}）"
@@ -75,6 +91,7 @@ if [ "$TO" = "$FROM" ]; then
   exit 0
 fi
 log "新しい版: $TO"
+if [ -n "$BASE" ] && [ "${TO%%.*}" != "${BASE%%.*}" ]; then log "注意: 1 桁目が変わる版です。先に更新情報を読んでください（docs/release-process.md 第3章）"; fi
 [ "$CHECK" = 1 ] && exit 0
 
 # 署名を確かめる（鍵は setup.sh が入れたときのものに固定している）

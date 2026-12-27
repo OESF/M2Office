@@ -39,7 +39,12 @@ export interface UpdateStatus {
   history: UpdateRecord[];
   /** 会社の管理者が止めている（延ばしている）なら、その期限。 */
   heldUntil: string | null;
+  /** 1 桁目が上がった版が出ているなら、その版。自動では入れない（ADR-0224）。 */
+  nextMajor: string | null;
 }
+
+/** 知らせた印（`update-notified.json`）。 */
+interface UpdateNotified { at?: string; major?: string }
 
 async function readJson<T>(path: string): Promise<T | null> {
   try { return JSON.parse(await readFile(path, 'utf8')) as T; } catch { return null; }
@@ -49,12 +54,12 @@ async function readJson<T>(path: string): Promise<T | null> {
 export async function readUpdateStatus(dir: string, now: Date = new Date()): Promise<UpdateStatus> {
   const [settings, file, hold] = await Promise.all([
     readJson<UpdateSettings>(join(dir, 'update-settings.json')),
-    readJson<{ history?: UpdateRecord[] }>(join(dir, 'update.json')),
+    readJson<{ history?: UpdateRecord[]; nextMajor?: string }>(join(dir, 'update.json')),
     readJson<{ until?: string }>(join(dir, 'update-hold.json')),
   ]);
   const history = (file?.history ?? []).filter((r) => r && typeof r.at === 'string').slice(-10);
   const until = hold?.until && Date.parse(hold.until) > now.getTime() ? hold.until : null;
-  return { settings, last: history[history.length - 1] ?? null, history, heldUntil: until };
+  return { settings, last: history[history.length - 1] ?? null, history, heldUntil: until, nextMajor: file?.nextMajor ?? null };
 }
 
 /**
@@ -78,8 +83,25 @@ export async function holdUpdates(dir: string, days: number | null, by: string, 
 export async function takeUnnotifiedUpdateFailure(dir: string): Promise<UpdateRecord | null> {
   const { last } = await readUpdateStatus(dir);
   if (!last || (last.result !== 'rolled-back' && last.result !== 'failed')) return null;
-  const done = await readJson<{ at?: string }>(join(dir, 'update-notified.json'));
+  const done = await readJson<UpdateNotified>(join(dir, 'update-notified.json'));
   if (done?.at === last.at) return null;
-  await writeFile(join(dir, 'update-notified.json'), JSON.stringify({ at: last.at }));
+  await writeFile(join(dir, 'update-notified.json'), JSON.stringify({ ...done, at: last.at }));
   return last;
+}
+
+/**
+ * まだ知らせていない、1 桁目が上がった版を返し、知らせた印を付ける（ワーカーが見回りで呼ぶ）。
+ *
+ * @returns 知らせる版。無ければ `null`
+ * @remarks 直すのは最新の版だけなので、気づかずに前の 1 桁目に残ると、セキュリティの修正も届かなくなる
+ */
+export async function takeUnnotifiedNextMajor(dir: string): Promise<string | null> {
+  const { nextMajor } = await readUpdateStatus(dir);
+  if (!nextMajor) return null;
+  const done = await readJson<UpdateNotified>(join(dir, 'update-notified.json'));
+  // 同じ 1 桁目の続きの版（v2.0.1 など）では、知らせ直さない
+  const major = nextMajor.split('.')[0]!;
+  if (done?.major === major) return null;
+  await writeFile(join(dir, 'update-notified.json'), JSON.stringify({ ...done, major }));
+  return nextMajor;
 }

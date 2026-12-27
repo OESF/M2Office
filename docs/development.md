@@ -123,6 +123,7 @@ npm run build:release -- --install
 ```bash
 npm test        # ファイルヘッダー・ヘルプの記事の確認と単体テスト（開発の DB が動いていなければ、DB を使うテストだけを、わけを付けて飛ばす）。時間を測る long-input.test.ts は、ほかが終わってから 1 つで流す
 npm run smoke:isolated   # 通しの確認。使い捨てのデータベース（Docker）・API・ワーカーを自分で立て、終わったら消す。約 7 分。開発のデータと鍵には触れない（仕様書 第20.2.4.1節）
+npm run smoke:upgrade    # v0.73.0 のデータをいまの版へ移行し、行が減っていないことを確かめてから、同じ通しの確認を流す（仕様書 第20.2.4.2節）
 npm run smoke   # 通しの確認を、起動してある npm run dev に向けて流す。見本の会社にデータを書き、その会社の Gemini の鍵を消す
 SMOKE_EXTERNAL=1 npm run smoke   # 外部の MCP サーバ（DeepWiki）への実際の問い合わせも確かめる
 npm run eval:contract-review     # 契約書チェックの評価（本物の推論。--yes で回す。費用がかかる。意味の点は別の AI の判定の役が GEMINI_API_KEY で判定し、--rejudge で答えを判定し直せる。仕様書 第28.15節・第55.7節）

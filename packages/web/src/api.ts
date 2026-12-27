@@ -4566,6 +4566,8 @@ export interface MachineView {
     settings: { auto: boolean; signed: boolean; hour: number } | null;
     last: { at: string; from: string; to: string; result: 'updated' | 'rolled-back' | 'failed' | 'none'; error?: string } | null;
     heldUntil: string | null;
+    /** 1 桁目が上がった版が出ているなら、その版。自動では入れない。 */
+    nextMajor: string | null;
   };
   /** 全体の状態（仕様書 第23.8.7節「全体の状態」の「ローカルの形の判断の決まり」）。 */
   health: HealthViewRow;

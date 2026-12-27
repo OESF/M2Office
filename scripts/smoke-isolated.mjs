@@ -6,6 +6,9 @@
  *
  * 使い方: `npm run smoke:isolated`（Docker が要る）。GitHub のように空のデータベースがもうあるときは、`SMOKE_DB=postgres://持ち主:合言葉@ホスト:ポート/名前` を渡す。
  *
+ * `SMOKE_FROM=<古い版のデータ（.sql.gz）>` を渡すと、空からではなく、そのデータを入れてから移行して流す（データの引き継ぎの確かめ。`npm run smoke:upgrade`）。
+ * `SMOKE_DUMP=<ファイル>` を渡すと、終わったときのデータを `SMOKE_FROM` で読める形で書き出す（引き継ぎの元のデータを作り直すとき）。
+ *
  * @remarks
  * `.env` は読まない。鍵や Google のつなぎを持ち込むと、本物の推論や本物の Google で動いてしまうため、渡す値をここで決める。
  *
@@ -13,9 +16,10 @@
  */
 
 import { execFileSync, spawn } from 'node:child_process';
-import { createWriteStream, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { createWriteStream, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { hostname, tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { gunzipSync, gzipSync } from 'node:zlib';
 
 const ROOT = join(import.meta.dirname, '..');
 const API_PORT = process.env.SMOKE_API_PORT ?? '3111';
@@ -28,6 +32,7 @@ const as = (role) => { const u = new URL(owner); u.username = role; u.password =
 
 const work = mkdtempSync(join(tmpdir(), 'm2office-smoke-'));
 const logs = process.env.SMOKE_LOG_DIR ?? work;
+mkdirSync(logs, { recursive: true });
 const env = {
   PATH: process.env.PATH, HOME: process.env.HOME, TZ: process.env.TZ ?? 'Asia/Tokyo',
   API_PORT, WORKER_PORT: '3112', WEB_PORT: '3100', BASE_DOMAIN: 'lvh.me', API_URL: `http://localhost:${API_PORT}`,
@@ -69,6 +74,46 @@ async function until(label, ready, limitMs = 90_000) {
   throw new Error(`${label}が時間内に始まりませんでした`);
 }
 
+/** 表ごとの行の数。 */
+async function countRows(db) {
+  const { rows } = await db.query("select relname from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind = 'r' order by 1");
+  const out = new Map();
+  for (const { relname } of rows) {
+    out.set(relname, Number((await db.query(`select count(*) n from "${relname}"`)).rows[0].n));
+  }
+  return out;
+}
+/** 持ち主のロールでデータベースを開いて使う。 */
+async function withOwner(pg, use) {
+  const db = new pg.Client({ connectionString: owner.href });
+  await db.connect();
+  try { return await use(db); } finally { await db.end(); }
+}
+/** 古い版のデータを空のデータベースに入れ、いまの版へ移行し、行が減っていないことを確かめる。 */
+async function upgradeFrom(pg, file) {
+  const sql = gunzipSync(readFileSync(resolve(ROOT, file))).toString('utf8');
+  const before = await withOwner(pg, async (db) => {
+    for (const role of ['m2office_app', 'm2office_ops', 'm2office_signup']) {
+      await db.query(`do $$ begin if not exists (select 1 from pg_roles where rolname = '${role}') then create role ${role} login nosuperuser nobypassrls password '${role}'; end if; end $$`);
+    }
+    await db.query(sql);
+    await db.query('reset all');
+    return countRows(db);
+  });
+  run(['scripts/migrate.mjs']);
+  const after = await withOwner(pg, countRows);
+  const lost = [...before].filter(([t, n]) => (after.get(t) ?? 0) < n).map(([t, n]) => `${t}: ${n} 行 → ${after.has(t) ? `${after.get(t)} 行` : '表が無い'}`);
+  if (lost.length) throw new Error(`引き継いだデータが減りました\n  ${lost.join('\n  ')}`);
+  console.log(`古い版のデータ（${before.size} 表・${[...before.values()].reduce((a, b) => a + b, 0)} 行）を、いまの版へ引き継ぎました`);
+}
+/** いまのデータを、`SMOKE_FROM` で読める形（psql の命令を含まない SQL）で書き出す。 */
+function dumpTo(file) {
+  const sql = execFileSync('docker', ['exec', CONTAINER, 'pg_dump', '-U', 'm2office', '--inserts', '--rows-per-insert=200', '--no-owner', 'm2office'], { maxBuffer: 1024 * 1024 * 1024 }).toString('utf8');
+  // 流した機械の名前（人の名前が入ることがある）を残さない
+  writeFileSync(resolve(ROOT, file), gzipSync(sql.replaceAll(hostname(), 'sample-host').replace(/^\\(un)?restrict .*$/gm, ''), { level: 9 }));
+  console.log(`データを書き出しました: ${file}`);
+}
+
 let failed = true;
 try {
   if (!given) {
@@ -80,8 +125,8 @@ try {
     const db = new pg.Client({ connectionString: owner.href });
     try { await db.connect(); await db.query('select 1'); return true; } catch { return false; } finally { await db.end().catch(() => undefined); }
   });
-  run(['scripts/migrate.mjs']);
-  run(['scripts/seed.mjs']);
+  if (process.env.SMOKE_FROM) await upgradeFrom(pg, process.env.SMOKE_FROM);
+  else { run(['scripts/migrate.mjs']); run(['scripts/seed.mjs']); }
   start('api', 'packages/api/src/index.ts');
   start('worker', 'packages/worker/src/index.ts');
   await until('API', () => fetch(`${env.API_URL}/health`).then((r) => r.ok, () => false));
@@ -90,6 +135,7 @@ try {
     spawn(process.execPath, [process.env.SMOKE_SCRIPT ?? 'scripts/smoke.mjs'], { cwd: ROOT, env, stdio: 'inherit' }).on('exit', resolve);
   });
   failed = code !== 0;
+  if (process.env.SMOKE_DUMP) dumpTo(process.env.SMOKE_DUMP);
 } catch (err) {
   console.error(err instanceof Error ? err.message : err);
 } finally {

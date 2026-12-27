@@ -57,12 +57,12 @@ test('設定: 控えは置き場があるときだけ。入口の名前は APP_B
 });
 
 test('更新の様子: update.sh の結果を読み、止める・延ばす印を書き、失敗は 1 度だけ知らせる（第8.6.4節）', async () => {
-  const { mkdtemp, writeFile } = await import('node:fs/promises');
+  const { mkdtemp, readFile, writeFile } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
-  const { readUpdateStatus, holdUpdates, takeUnnotifiedUpdateFailure } = await import('../src/index.js');
+  const { readUpdateStatus, holdUpdates, takeUnnotifiedUpdateFailure, takeUnnotifiedNextMajor } = await import('../src/index.js');
   const dir = await mkdtemp(join(tmpdir(), 'm2o-update-'));
-  assert.deepEqual(await readUpdateStatus(dir), { settings: null, last: null, history: [], heldUntil: null });
+  assert.deepEqual(await readUpdateStatus(dir), { settings: null, last: null, history: [], heldUntil: null, nextMajor: null });
   await writeFile(join(dir, 'update-settings.json'), JSON.stringify({ auto: true, signed: true, hour: 3 }));
   await writeFile(join(dir, 'update.json'), JSON.stringify({ history: [
     { at: '2026-10-06T18:30:00Z', from: 'v0.17.0', to: 'v0.18.0', result: 'updated' },
@@ -80,6 +80,15 @@ test('更新の様子: update.sh の結果を読み、止める・延ばす印�
   assert.equal((await readUpdateStatus(dir, now)).heldUntil, null);
   const first = await takeUnnotifiedUpdateFailure(dir);
   assert.equal(first?.to, 'v0.19.0');
+  assert.equal(await takeUnnotifiedUpdateFailure(dir), null);
+  // 1 桁目が上がった版は、1 桁目ごとに 1 度だけ知らせる。失敗を知らせた印は消さない（ADR-0224）
+  assert.equal(await takeUnnotifiedNextMajor(dir), null);
+  const file = JSON.parse(await readFile(join(dir, 'update.json'), 'utf8'));
+  await writeFile(join(dir, 'update.json'), JSON.stringify({ ...file, nextMajor: 'v2.0.0' }));
+  assert.equal((await readUpdateStatus(dir)).nextMajor, 'v2.0.0');
+  assert.equal(await takeUnnotifiedNextMajor(dir), 'v2.0.0');
+  await writeFile(join(dir, 'update.json'), JSON.stringify({ ...file, nextMajor: 'v2.0.1' }));
+  assert.equal(await takeUnnotifiedNextMajor(dir), null);
   assert.equal(await takeUnnotifiedUpdateFailure(dir), null);
 });
 

@@ -5601,6 +5601,8 @@ console.log('\n■ 67. 問い合わせの記録の段 2（窓口のアカウン�
   const { rows: saved } = await owner.query(`select tenant_id, inquiries from tenant_settings where tenant_id in ('t-alpha', 't-beta')`);
   const cleanup = async () => {
     await owner.query(`delete from inquiries where tenant_id = 't-alpha' and created_at >= $1`, [startedAt]);
+    // 前の回のデータの上で流すと（第20.2.4.2節）、ワーカーがつないだままの箱から先に読んだ分が残っていることがある
+    await owner.query(`delete from inquiries where tenant_id = 't-alpha' and id in (select inquiry_id from inquiry_mail_messages where tenant_id = 't-alpha')`);
     await owner.query(`delete from inquiry_mail_messages where tenant_id = 't-alpha'`);
     await owner.query(`delete from inquiry_mail_cursors where tenant_id = 't-alpha'`);
     await owner.query(`delete from tenant_credentials where tenant_id = 't-alpha' and kind = 'inquiry_mailbox'`);
@@ -5925,7 +5927,7 @@ console.log('\n■ 70. お知らせの作成の段 1（下書き・1 回の承�
     const a = made.body?.announcement;
     const d = a ? (await call('a', `/v1/announcements/${a.id}`, {}, 'member')).body : null;
     made.status === 201 && /休業/.test(a?.title ?? '') && a?.startDate?.endsWith('-12-28') && a?.endDate?.endsWith('-01-05')
-      && JSON.stringify(a?.channels) === JSON.stringify(['web', 'line']) && d?.available?.line === true && d?.wordpress === false
+      && JSON.stringify(a?.channels) === JSON.stringify(['web', 'line', ...(a?.mailContactIds?.length ? ['mail'] : [])]) && d?.available?.line === true && d?.wordpress === false
       ? ok('1 行の頼みから、題名・期間と、出し先ごとの文の下書きを作る（つないでいる出し先だけ。店頭の画面を使っていない会社では外す）')
       : ng('下書きが違う', JSON.stringify({ status: made.status, title: a?.title, start: a?.startDate, end: a?.endDate, channels: a?.channels, available: d?.available }).slice(0, 400));
     const other = a ? await call('b', `/v1/announcements/${a.id}`) : { status: 0 };
@@ -10372,7 +10374,7 @@ if (!process.env.SMOKE_ISOLATED) {
     const runId = told.body?.mailRunId;
     if (runId) await waitFor('a', runId, END, 30_000);
     const done = runId ? await approveRun(runId) : null;
-    done?.status === 'completed' && /saburo@workshop\.example\.jp/.test(JSON.stringify(done.present)) && /"sent":1/.test(done.out.replaceAll('\\', ''))
+    done?.status === 'completed' && /saburo@workshop\.example\.jp/.test(JSON.stringify(done.present)) && /"sent":[1-9]/.test(done.out.replaceAll('\\', '')) && !/"failed"/.test(done.out)
       ? ok('会社の決まりをメールで知らせる: 宛先と本文を見せて承認を求め、アカウントの無い従業員に送る')
       : ng('決まりの知らせのメールが最後まで進まない', JSON.stringify({ d, decided: decided.body, told: told.body, done }).slice(0, 1200));
     await dropKnowledge(decided.body?.knowledgeId);

@@ -69,3 +69,18 @@ jobs:
       - run: npm run smoke:isolated
         env:
           SMOKE_DB: postgres://m2office:m2office@localhost:3105/m2office
+
+  upgrade:
+    name: データの引き継ぎ（v0.73.0 から）
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      db: *db
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run smoke:upgrade
+        env:
+          SMOKE_DB: postgres://m2office:m2office@localhost:3105/m2office

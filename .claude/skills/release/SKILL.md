@@ -50,9 +50,10 @@ git status --short                       # 未コミットの変更・未追跡�
 |---|---|---|
 | データベースの移行 | `git diff <タグ>..HEAD --stat -- db/migrations` | 追加した移行のファイル名と、`npm run db:migrate` が要ること。**巻き戻せない移行**が無いか（列の削除・改名などは別リリースに分ける。リリース規定 第6.2節・第7章） |
 | 環境変数 | `git diff <タグ>..HEAD -- .env.example` | 追加・変更した変数と既定値 |
-| Google の権限 | `git diff <タグ>..HEAD -- packages/core/src/tools/` で、ツールの `google.scope` の変化を見る | 求める権限が増えたら、**再同意が要る**ことと対象（リリース規定 第3.1節で MAJOR 扱い） |
-| 公開 API | `git diff <タグ>..HEAD --stat -- packages/api/src/routes` と `packages/api/README.md` | 追加・変更したエンドポイント。破壊的変更の有無 |
-| エージェント定義スキーマ | `packages/shared` の `schema_version` | 変われば MAJOR の候補 |
+| Google の権限 | `git diff <タグ>..HEAD -- packages/core/src/tools/` で、ツールの `google.scope` の変化を見る | 求める権限が増えたら、**再同意が要る**ことと対象（版は MINOR。リリース規定 第3.3節）。更新情報のいちばん上に書く |
+| 公開 API | `git diff <タグ>..HEAD --stat -- packages/api/src/routes` と `packages/api/README.md` | 追加・変更したエンドポイント。約束した API（`docs/api/m2office-apps.openapi.yaml`）と、サイトに貼る部品（`/v1/public/`）を壊していないか |
+| エージェント定義スキーマ | `packages/shared` の `schema_version` | 変われば、前の形のクルーが動き続けるかを確かめる（動かなければ MAJOR） |
+| 約束の写し | `git diff <タグ>..HEAD --stat -- docs/promises` と `packages/api/test/promises-v1.test.ts` の結果 | 写しが消えたり書き換わったりしていれば、約束を壊していないか（リリース規定 第3.1節・第3.2節） |
 
 ### 2. 新しい版の番号を決める
 
@@ -60,12 +61,12 @@ git status --short                       # 未コミットの変更・未追跡�
 
 | 区分 | 該当する変更 |
 |---|---|
-| **MAJOR** | 公開 API の破壊的変更 / エージェント定義スキーマのメジャー更新 / 巻き戻せないデータ移行 / 既存の操作手順が変わる画面の改変 / **求める権限が増えた（再同意が要る）** / 上限値を厳しくした |
-| **MINOR** | 機能の追加 / 新しいエージェントの追加 / 後方互換のある API の追加 / 既存の挙動を変えない既定値の追加 / 上限値を緩めた |
-| **PATCH** | 不具合の修正 / 文言の修正 / 性能の改善 / 挙動が変わらない依存パッケージの更新 |
+| **MAJOR** | 1.x の約束を壊す（外部のアプリの API・サイトに貼る部品・クルーの形式・データと更新。リリース規定 第3.1節） / 前の版に戻せなくなるデータの変更 |
+| **MINOR** | 機能の追加 / 画面・文言・操作の手順の変更 / 既定値や上限値の変更 / **求める権限が増えた（再同意が要る）** |
+| **PATCH** | 不具合・文言の直し / 性能の改善 / セキュリティの修正 / 法令の表の更新 / 挙動が変わらない依存パッケージの更新 |
 
-**迷ったら大きいほうに倒す**（リリース規定 第3.1節）。迷うときは素直に「MINOR と PATCH のどちらにしますか」と聞く。
-いまは `1.0.0` より前（`0.x.y`）なので、MAJOR に当たる変更があったときは、`0.x` の MINOR を上げる運用でよいかを確かめる。
+MINOR と PATCH で迷ったら MINOR にする。MAJOR に当たりそうなときは、足す形に直せないかを先に考え、三浦さんに確かめる（リリース規定 第3.4節・第9章）。
+`1.0.0` より前（`0.x.y`）は、MAJOR に当たる変更でも MINOR を上げる。
 
 版を持つ場所（**すべて同じ番号にそろえる**）:
 - ルートの `package.json` と `packages/*/package.json`（`shared`・`core`・`api`・`worker`・`web`）の `"version"`
@@ -89,6 +90,7 @@ git status --short                       # 未コミットの変更・未追跡�
 | 4.2 | Node.js のサポートの表 | `packages/shared/src/types/runtime.ts` の `NODE_RELEASE_LINES` を、公式の予定（https://raw.githubusercontent.com/nodejs/Release/main/schedule.json）と見比べる。違えば直してテストを流し直す（届かなければ「未確認」）。動いている Node.js のサポートの終わりまで 6 か月を切っていれば、更新を「配備で行うこと」に書く。セキュリティの修正の下限（`secure`）も、公式のセキュリティの発表（https://nodejs.org/en/blog/vulnerability）と見比べ、新しい発表があれば直して M2Medical に値を伝える（リリース規定 第6.1節の 10） |
 | 4.3 | 画面から入れた給与の表 | クラウド版のマスター管理画面の「法令の表」→「画面から入れた給与の表」に、本体に入っていない表があるかを三浦さんに尋ねる。あれば、書き出したファイルを `packages/core/src/hr/law/` に足し、`index.ts` の `LAW_BOOK` に並べてテストを流す（聞けなければ「未確認」）（リリース規定 第6.1節の 11） |
 | 4.4 | 会社に知らせた制度の変更 | クラウド版のマスター管理画面の「法令の表」→「会社に知らせたもの」に、前のリリースの後に知らせたか取り下げたものがあるかを三浦さんに尋ねる。あれば、「書き出す」で保存したファイルで `packages/core/src/law-bulletins/bundled.ts` を置き換えてテストを流す（聞けなければ「未確認」）（リリース規定 第6.1節の 12） |
+| 4.5 | 約束の写し（MINOR と MAJOR） | `npm run promises:freeze` を流し、足した口・道具・見本のクルーを `docs/promises/v1/` に入れる（コミットに含める）。約束が壊れていれば止まるので、写しではなくコードを直す。データの引き継ぎは `npm run smoke:upgrade`（GitHub の「データの引き継ぎ」が通っていればよい）（リリース規定 第6.1節の 13） |
 | 5 | データの移行と巻き戻しの手順 | 手順 1 で拾った移行について、巻き戻しの方法（移行を逆にする SQL、または前の版に戻しても動くこと）をリリースノートに書けるか |
 | 6 | 利用者に見える変更について、ヘルプを更新した | 画面・文言・挙動の変更に対応する `docs/help/*.md` の変更があるか |
 | 7 | README を更新した | 手順 5 |

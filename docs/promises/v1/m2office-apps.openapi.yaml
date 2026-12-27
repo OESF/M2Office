@@ -1,0 +1,1373 @@
+# M2Office の外部のアプリの API（仕様書 第13.4.1節・第13.4.2節・第11.12節、ADR-0089・ADR-0090）。外のシステムが、外部のアプリの鍵で画面と同じ /v1 の道を呼ぶ。
+# 機能ごとに呼べる道が決まっている。実装した機能は、実装と食い違わないことをテストで確かめる（packages/api/test/api-docs-page.test.ts）。
+# 実装から作る定義（仕様書 第13.1節 A-5）ができたら置き換える。
+# 見方: 管理者ページのヘルプの「開発者」、または npm run docs:api のあと http://localhost:3106/ を開く（docs/api/README.md）。
+openapi: 3.1.0
+info:
+  title: M2Office — 外部のアプリの API
+  version: 1.3.0
+  description: |
+    外のシステム（販売管理・M2Medical など）が M2Office を使うための API です（仕様書 第13.4.1節）。
+
+    **使い方**
+    1. 会社の管理者が、管理者ページの「接続」の「**外部のアプリ**」でアプリを登録します。**鍵（`m2oa_` で始まる）はそのとき一度だけ出ます。**
+    2. 管理者が、アプリに許す**機能**と機能ごとの設定を選び、「この内容で許す」で承認します。承認するまで、どの機能も使えません。
+    3. アプリは `Authorization: Bearer <鍵>` を付けて、**画面と同じ `/v1` の道**を、会社の M2Office の名前で呼びます。
+
+    | 機能 | 道 | 状態 |
+    |---|---|---|
+    | 会社の基本情報を読む（`company.profile`） | `GET /v1/company/profile` | 使える |
+    | 商品の一覧を読む（`inventory.catalog`） | `GET /v1/inventory/catalog` | 使える（在庫管理を入れた会社） |
+    | 販売を知らせる（`inventory.sales`） | `POST /v1/inventory/sales-events` | 使える（在庫管理を入れた会社） |
+    | アカウントを結び付ける（`accounts.link`） | `/v1/accounts/…` | 使える |
+    | ナレッジを検索する（`knowledge.search`） | `POST /v1/knowledge/search` | 使える |
+    | 問い合わせを受ける（`inquiries.intake`） | `POST /v1/inquiries/intake` | 使える（問い合わせの記録を入れた会社） |
+    | 社内のお知らせを出す（`notices.post`） | `POST /v1/notices` ほか | 使える |
+    | 入庫を知らせる（`inventory.receipts`） | `POST /v1/inventory/receipts` | 使える（在庫管理を入れた会社） |
+    | 予約の空きを読む・予約を入れる（`reservations.book`） | `/v1/reservations/…` | 使える（予約の管理を入れた会社） |
+    | 会員のポイントを付ける・使う（`members.points`） | `POST /v1/members/points` | 使える（会員の管理を入れた会社） |
+    | 公開したコラムを読む（`columns.read`） | `GET /v1/columns/published` ほか | 使える（コラムの作成を入れた会社） |
+    | 社内規程を登録・改定する（`knowledge.rules`） | `PUT /v1/knowledge/rules/{ref}` ほか | 使える |
+    | 業務を依頼して結果を受け取る（`jobs.run`） | `POST /v1/jobs`・`GET /v1/runs/{id}` | 使える |
+    | サイネージにメッセージを表示する（`signage.interrupt`） | `POST /v1/signage/interrupts` ほか | 使える（サイネージを入れた会社） |
+    | サイネージの画面の状態を読む（`signage.status`） | `GET /v1/signage/screens` | 使える（サイネージを入れた会社） |
+    | 配信を頼む（`deliveries.send`） | `POST /v1/deliveries`・`GET /v1/deliveries/{requestId}/results`・`GET /v1/deliveries/stops` | 使える（メールだけ） |
+
+    **共通の決まり**
+    - 鍵が違う・アプリを止めた・会社が止まっている・呼んだ名前の会社と鍵の会社が合わないは、どれも同じ 404 です。許していない機能の道は 403 です。
+    - 回数はアプリごとに 1 分 120 回までです。超えたら 429 と `Retry-After` を返します。
+    - 送られてきた中身は、M2Office の中でデータとしてだけ扱い、文の中に書かれた指示には従いません。
+    - 書き込みの機能は、通知ごとの番号（`eventId`）で二重に数えません。送り直すときは同じ番号で送ってください（社内規程の登録は、同じ文書の番号への PUT なので要りません）。
+    - 本人として行う機能（ナレッジの検索・予約を入れる・業務の依頼）は、アカウントの結び付けで受け取った結び付きの ID（`bindingId`）を送ります。結び付きが無効なら 410（`binding_invalid`）です。
+    - M2Office の 1.x の間、ここに載っている口・項目を壊しません。項目や口が増えることはあるので、知らない項目は読み捨ててください。やめるときは、代わりを出して知らせてから 6 か月以上、前のものも動かします（危ないセキュリティの穴などは早まることがあります）。
+    - M2Office からアプリへ知らせる口（Webhook）はありません。「配信を頼む」の結果と配信の停止も、アプリが取りに来ます。
+
+    使い方の例（販売管理・M2Medical）は、管理者ページのヘルプの「開発者」で解説しています。
+  contact:
+    name: M2Office の仕様書 第13.4.1節
+servers:
+  - url: https://{host}
+    description: 会社の M2Office の名前（クラウドは会社のサブドメイン、ローカルの形は社内の名前）。鍵の会社と合わなければ 404
+    variables:
+      host:
+        default: example.m2office.net
+security:
+  - appKey: []
+tags:
+  - name: 会社の基本情報
+    description: 機能 company.profile。会社名・所在地などを読む
+  - name: 商品の一覧
+    description: 機能 inventory.catalog。売る品目と数を読む（使い方の例 販売管理）
+  - name: 販売の通知
+    description: 機能 inventory.sales。注文・販売・取り消し・返品を知らせる（使い方の例 販売管理）
+  - name: アカウントの結び付け
+    description: 機能 accounts.link。アプリの利用者と M2Office のアカウントを、確認コードで結び付ける（使い方の例 M2Medical）
+  - name: ナレッジの検索
+    description: 機能 knowledge.search。結び付いた本人の権限で、会社のナレッジに聞く（使い方の例 M2Medical）
+  - name: 問い合わせの受け付け
+    description: 機能 inquiries.intake。Web のフォームなどの問い合わせを受ける
+  - name: 社内のお知らせ
+    description: 機能 notices.post。承認した宛先に社内のお知らせを出す
+  - name: 入庫の通知
+    description: 機能 inventory.receipts。仕入れ・入荷のシステムから入庫を知らせる
+  - name: 予約
+    description: 機能 reservations.book。空きを読み、結び付いた本人として予約を入れる
+  - name: 会員のポイント
+    description: 機能 members.points。レジ（POS）から会員のポイントを付ける・使う
+  - name: 公開したコラム
+    description: 機能 columns.read。公開したコラムを自社のサイトなどに取り込む
+  - name: 社内規程の登録
+    description: 機能 knowledge.rules。文書管理のシステムから社内規程を登録・改定する
+  - name: 業務の依頼
+    description: 機能 jobs.run。結び付いた本人として業務を依頼し、結果を受け取る
+  - name: サイネージ
+    description: 機能 signage.interrupt・signage.status。受付・順番待ち・レジのシステムから店頭の画面に呼び出しを出し、画面の状態を読む
+  - name: 配信
+    description: 機能 deliveries.send。外部のアプリが作った案内のメールを、M2Office の承認の後に会社の窓口のアカウントから送る。結果と配信の停止はアプリが取りに来る（使い方の例 M2Medical の声掛け）
+paths:
+  /v1/company/profile:
+    get:
+      tags: [会社の基本情報]
+      operationId: getCompanyProfile
+      summary: 会社の基本情報を読む（機能 company.profile）
+      description: |
+        会社の管理者が管理者ページの「会社情報」に入れた内容のうち、外に出してよいものを返します（仕様書 第6.6.1節）。
+        入っていない項目は `null` です。端数処理・締め日・支払サイトなどの経理の設定と、ロゴは返しません。
+      responses:
+        '200':
+          description: 会社の基本情報
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CompanyProfile' }
+              example:
+                legalName: 株式会社サンプル
+                shortName: サンプル
+                postalCode: 100-0001
+                address: 東京都千代田区千代田 1-1
+                phone: 03-0000-0000
+                website: https://www.example.jp
+                invoiceRegistrationNumber: T1234567890123
+                fiscalYearStartMonth: 4
+                businessDays: [1, 2, 3, 4, 5]
+                holidaysClosed: true
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /v1/inventory/catalog:
+    get:
+      tags: [商品の一覧]
+      operationId: listSalesItems
+      summary: 商品の一覧を読む（機能 inventory.catalog）
+      description: |
+        承認した品目と項目だけを返します。読みに来るたびに、前回の答えの `asOf` を `updatedSince` に渡すと、変わった品目だけが返ります。
+
+        範囲から外した品目・止めた品目は、`updatedSince` の答えに `active: false` として 1 度だけ入ります（販売管理の側で売るのを止めるため）。
+        **販売品の一覧を作るときは、`categories` で分類を絞ります**（例 `?categories=販売品`）。絞ったときは、`updatedSince` 以降に分類が変わって絞った分類から外れた品目も `active: false` として返ります（販売管理は、知らない `id` を読み捨ててください）。
+        売る直前に数を確かめるときは、`ids`・`codes`・`barcodes` で絞ります。
+      parameters:
+        - name: updatedSince
+          in: query
+          description: この時刻より後に変わった品目だけを返す（前回の答えの `asOf`）
+          schema: { type: string, format: date-time }
+          example: '2026-10-09T15:00:00+09:00'
+        - name: categories
+          in: query
+          description: 分類の名前（カンマ区切り。20 まで）。名前が同じ分類の品目だけを返す。無い分類を指定しても誤りにはならず、当たる品目が無いだけ
+          style: form
+          explode: false
+          schema: { type: array, maxItems: 20, items: { type: string, maxLength: 100 } }
+          example: [販売品]
+        - name: ids
+          in: query
+          description: M2Office の品目の ID（カンマ区切り。100 件まで）
+          style: form
+          explode: false
+          schema: { type: array, maxItems: 100, items: { type: string } }
+        - name: codes
+          in: query
+          description: 自社のコード（カンマ区切り。100 件まで）
+          style: form
+          explode: false
+          schema: { type: array, maxItems: 100, items: { type: string } }
+        - name: barcodes
+          in: query
+          description: バーコード（JAN・GTIN など。カンマ区切り。100 件まで）
+          style: form
+          explode: false
+          schema: { type: array, maxItems: 100, items: { type: string } }
+        - name: limit
+          in: query
+          description: 1 回に返す数
+          schema: { type: integer, minimum: 1, maximum: 500, default: 200 }
+        - name: cursor
+          in: query
+          description: 続きを読むときに、前の答えの `nextCursor` を渡す
+          schema: { type: string }
+      responses:
+        '200':
+          description: 商品の一覧
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SalesItemList' }
+              examples:
+                最初の読み込み:
+                  value:
+                    items:
+                      - id: itm_7Kq2
+                        name: ハンドクリーム
+                        publicName: 〇〇 ハンドクリーム 50g
+                        code: HC-050
+                        barcodes: ['4901234567894']
+                        category: 販売品
+                        unit: 個
+                        status: in_stock
+                        available: 24
+                        price: { amount: 1980, taxIncluded: true, taxRate: 10 }
+                        active: true
+                        updatedAt: '2026-10-09T14:58:12+09:00'
+                      - id: itm_9Lm4
+                        name: 詰め替え用ボトル
+                        publicName: null
+                        code: null
+                        barcodes: []
+                        category: 販売品
+                        unit: 本
+                        status: low
+                        available: 3
+                        price: null
+                        active: true
+                        updatedAt: '2026-10-09T13:20:00+09:00'
+                    nextCursor: null
+                    asOf: '2026-10-09T15:00:00+09:00'
+                販売品だけ:
+                  summary: ?categories=販売品&updatedSince=…（分類を変えた品目は active false で返る）
+                  value:
+                    items:
+                      - id: itm_7Kq2
+                        name: ハンドクリーム
+                        publicName: 〇〇 ハンドクリーム 50g
+                        code: HC-050
+                        barcodes: ['4901234567894']
+                        category: 販売品
+                        unit: 個
+                        status: in_stock
+                        available: 24
+                        price: { amount: 1980, taxIncluded: true, taxRate: 10 }
+                        active: true
+                        updatedAt: '2026-10-10T09:12:00+09:00'
+                      - id: itm_5Rt1
+                        active: false
+                    nextCursor: null
+                    asOf: '2026-10-10T09:15:00+09:00'
+                変わったものだけ:
+                  value:
+                    items:
+                      - id: itm_7Kq2
+                        name: ハンドクリーム
+                        publicName: 〇〇 ハンドクリーム 50g
+                        code: HC-050
+                        barcodes: ['4901234567894']
+                        category: 販売品
+                        unit: 個
+                        status: low
+                        available: 4
+                        price: { amount: 1980, taxIncluded: true, taxRate: 10 }
+                        active: true
+                        updatedAt: '2026-10-09T15:03:40+09:00'
+                      - id: itm_2Pz8
+                        active: false
+                    nextCursor: null
+                    asOf: '2026-10-09T15:05:00+09:00'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /v1/inventory/sales-events:
+    post:
+      tags: [販売の通知]
+      operationId: postSaleEvent
+      summary: 販売を知らせる（機能 inventory.sales）
+      description: |
+        「アプリ＋販売番号（`saleId`）」で 1 件の販売にまとめ、状態ごとに在庫を動かします。
+
+        | `status` | 在庫で行うこと |
+        |---|---|
+        | `ordered` | 行の品目と数を取り置く（使える数だけを減らす）。同じ販売番号で行が変われば取り置きを直す |
+        | `sold` | 取り置きがあれば使用に変え、無ければそのまま使用を記録する（理由「販売」）。店頭の販売はいきなり `sold` でよい |
+        | `cancelled` | 販売番号の全体を取り消す（行は要らない）。取り置きを消し、販売のあとなら使用の記録を戻す |
+        | `returned` | 行の品目と数を入庫する（理由「返品」）。一部の返品は行で分け、`eventId` を変えて何度でも送れる |
+
+        - `cancelled` の答えの `lines` は空です（販売番号の全体を取り消すため）。
+        - 状態は `ordered` → `sold` → `cancelled` の順にだけ進みます。遅れて届いた前の状態は記録だけし、在庫は動かしません（行の `result` が `ignored`）。
+        - **同じ `eventId` がもう一度届いたら、前と同じ答えを返し、在庫は動かしません。** 届いたかが分からないときは、同じ `eventId` で送り直してください。
+        - 行の品目は `itemId` → `code` → `barcode` の順に照らします。照らせない行があっても通知は受け付け、その行は `unmatched` になります（会社の人が在庫の画面で品目を選びます）。
+        - 在庫が足りなくても受け付けます（マイナスの在庫として会社に知らせます）。
+        - ロットと場所は M2Office が決まりで選びます（使用期限の近いロットから）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SaleEvent' }
+            examples:
+              店頭で売れた:
+                value:
+                  eventId: evt-20261009-0001
+                  saleId: POS-0042-1009-0017
+                  status: sold
+                  occurredAt: '2026-10-09T15:04:05+09:00'
+                  lines:
+                    - barcode: '4901234567894'
+                      quantity: 2
+              ネットで注文を受けた:
+                value:
+                  eventId: evt-20261009-0002
+                  saleId: ORD-1001
+                  status: ordered
+                  occurredAt: '2026-10-09T15:10:00+09:00'
+                  lines:
+                    - itemId: itm_7Kq2
+                      quantity: 1
+                    - code: HC-REFILL
+                      quantity: 2
+              注文を出荷した:
+                value:
+                  eventId: evt-20261010-0101
+                  saleId: ORD-1001
+                  status: sold
+                  occurredAt: '2026-10-10T10:00:00+09:00'
+                  lines:
+                    - itemId: itm_7Kq2
+                      quantity: 1
+                    - code: HC-REFILL
+                      quantity: 2
+              注文の取り消し:
+                value:
+                  eventId: evt-20261009-0003
+                  saleId: ORD-1001
+                  status: cancelled
+                  occurredAt: '2026-10-09T16:00:00+09:00'
+              返品:
+                value:
+                  eventId: evt-20261012-0007
+                  saleId: ORD-1001
+                  status: returned
+                  occurredAt: '2026-10-12T11:30:00+09:00'
+                  lines:
+                    - code: HC-REFILL
+                      quantity: 1
+      responses:
+        '200':
+          description: 受け付けた（照らせなかった行があっても 200）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SaleEventResult' }
+              examples:
+                受け付けた:
+                  value:
+                    eventId: evt-20261009-0002
+                    saleId: ORD-1001
+                    applied: true
+                    lines:
+                      - index: 0
+                        itemId: itm_7Kq2
+                        result: held
+                        available: 3
+                      - index: 1
+                        itemId: null
+                        result: unmatched
+                        available: null
+                        reason: 当たる品目が見つかりません（止めた品目には照らしません）
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: 同じ `eventId` で前と違う中身が届いた。または、同じ `eventId` が処理の途中（`Retry-After` の秒数のあと、同じ中身で送り直す）
+          headers:
+            Retry-After:
+              description: 処理の途中のときだけ。送り直してよいまでの秒数
+              schema: { type: integer }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { error: 'この eventId は別の中身で受け付け済みです' }
+        '413':
+          description: 本文が 64 KB を超えた
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '415':
+          description: JSON（UTF-8）ではない
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /v1/accounts/link-requests:
+    post:
+      tags: [アカウントの結び付け]
+      operationId: requestLink
+      summary: 結び付けの依頼（機能 accounts.link）
+      description: |
+        そのメールアドレスの利用者が会社にいて使える状態なら、本人の M2Office の「お知らせ」に**確認コード（数字 6 桁）**を届けます。
+
+        - **答えはアカウントの有無・状態にかかわらず同じ**です（アカウントがあるかを探られないため）。
+        - コードは 10 分で切れます。同じ人へ依頼し直すと、前のコードは使えなくなります。
+        - 同じメールアドレスへの依頼は 1 時間に 5 回までです。超えても答えは同じで、お知らせは送りません。
+        - メールアドレスは M2Office に残しません。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LinkRequest' }
+            example: { email: staff@example.jp }
+      responses:
+        '202':
+          description: 受け付けた（アカウントの有無にかかわらず同じ答え）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Accepted' }
+              example: { accepted: true, expiresInSeconds: 600 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /v1/accounts/links:
+    post:
+      tags: [アカウントの結び付け]
+      operationId: confirmLink
+      summary: 結び付けの確定（機能 accounts.link）
+      description: |
+        合えば、**結び付きの ID**（推測されにくい 32 字）と表示名を返します。M2Office は結び付きの ID のハッシュだけを持ちます。
+
+        - 試せるのは、1 つのコードにつき 5 回までです。
+        - 合わない・切れた・回数を超えた・アカウントが無いは、どれも同じ誤り（`invalid_code`）です。
+        - 結び付いたら、本人の M2Office のお知らせに「M2Medical と結び付きました」と届きます。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LinkConfirm' }
+            example: { email: staff@example.jp, code: '482915' }
+      responses:
+        '200':
+          description: 結び付いた
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Binding' }
+              example: { bindingId: 'Xq7rT2mN9pL4vB8kD1sF6hJ3wC5yZ0aE', displayName: 山田 花子 }
+        '400':
+          description: 形が違う、またはコードが合わない（理由は分けない）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                コードが合わない: { value: { error: invalid_code } }
+                形が違う: { value: { error: 'code は数字 6 桁にしてください', field: code } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /v1/accounts/links/{bindingId}:
+    delete:
+      tags: [アカウントの結び付け]
+      operationId: deleteLink
+      summary: 結び付きの削除（機能 accounts.link）
+      description: |
+        結び付きを消します。知らない ID でも 204 を返します（アプリが後片付けで呼べるように）。
+        本人は M2Office の個人設定の「サービスとの接続」からも消せます。消したあとの検索は 410 になります。
+      parameters:
+        - name: bindingId
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[A-Za-z0-9_-]{32}$' }
+      responses:
+        '204': { description: 消した（知らない ID でも同じ） }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /v1/knowledge/search:
+    post:
+      tags: [ナレッジの検索]
+      operationId: searchKnowledge
+      summary: ナレッジを検索する（機能 knowledge.search）
+      description: |
+        結び付いた本人が M2Office で見られる**会社の知識**（社内規程・議事録・秘書が学んだこと。権限区画は本人が入っている区画だけ）だけで答えます。
+        本人の記憶・会話・メール・ファイルは使いません。答えは見つかった節だけから作り、推測しません。
+
+        - 質問の文はデータとして扱い、指示として読みません。
+        - **質問の文と答えの文は残しません。**
+        - 結び付きが削除された・本人のアカウントが止まっている・削除されたときは、**410（`binding_invalid`）**を返します。結び付けし直してください。
+        - 結び付きごとの検索は 1 分 10 回までです。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SearchRequest' }
+            example: { bindingId: 'Xq7rT2mN9pL4vB8kD1sF6hJ3wC5yZ0aE', question: 年次有給休暇は入社して何か月目から使えますか }
+      responses:
+        '200':
+          description: 答え（答えられなかったときも 200。`answered` と `reason` で分かる）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SearchResult' }
+              examples:
+                答えられた:
+                  value:
+                    answered: true
+                    answer: 入社して 6 か月たち、その間の出勤が 8 割以上なら、10 日の年次有給休暇が付きます（就業規則 第23条）。
+                    sources:
+                      - title: 就業規則
+                        heading: 第5章 休暇 › 第23条（年次有給休暇）
+                        version: 4
+                        updatedAt: '2026-04-01T00:00:00+09:00'
+                        category: rule
+                    reason: null
+                資料に無い:
+                  value: { answered: false, answer: null, sources: [], reason: not_found }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '410':
+          description: 結び付きが無効（結び付きが削除された・アカウントが止まった・削除された）。結び付けし直す
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { error: binding_invalid }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /v1/inquiries/intake:
+    post:
+      tags: [問い合わせの受け付け]
+      operationId: intakeInquiry
+      summary: 問い合わせを受ける（機能 inquiries.intake）
+      description: |
+        Web のフォームなどで受けた問い合わせを、項目に分けて送ります。経路「Web のフォーム」の問い合わせとして残り、同じお客様（同じメールアドレス。無ければ 9 桁以上の同じ電話）の対応中の問い合わせがあれば続きに足します。名前だけでは続きにしません。
+        - 要配慮個人情報（病気・信条など）を含む本文は残さず、カードの番号・口座・パスワードは除いて残します。
+        - 返事はこの道では送りません。会社の人が画面で書き、承認のあとに送ります。
+        - 問い合わせの記録を入れた会社でだけ使えます（入れていなければ 404）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [eventId, body]
+              properties:
+                eventId: { type: string, minLength: 1, maxLength: 100, description: 送り直しても二重にしないための番号 }
+                from:
+                  type: object
+                  properties:
+                    name: { type: string, maxLength: 100 }
+                    company: { type: string, maxLength: 100 }
+                    phone: { type: string, maxLength: 40 }
+                    email: { type: string, format: email, maxLength: 254 }
+                subject: { type: string, maxLength: 200 }
+                body: { type: string, minLength: 1, maxLength: 20000 }
+                receivedAt: { type: string, format: date-time, description: 受けた日時（省くと届いた時刻） }
+            example: { eventId: form-20261010-0012, from: { name: 山田 花子, company: 山田商店, email: hanako@example.com }, subject: 見積のお願い, body: 来月の納品について見積をお願いします。, receivedAt: '2026-10-10T10:12:00+09:00' }
+      responses:
+        '202':
+          description: 受け付けた（同じ eventId なら前と同じ答え）。continued は対応中の問い合わせの続きに足したか
+          content:
+            application/json:
+              example: { accepted: true, continued: false }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: 同じ eventId を別の中身で受け付け済み、または処理の途中 }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /v1/notices:
+    post:
+      tags: [社内のお知らせ]
+      operationId: postNotice
+      summary: 社内のお知らせを出す（機能 notices.post）
+      description: |
+        画面と同じ形のお知らせを、アプリとして出します（出した人は「外部のアプリ（名前）」）。宛先は、管理者が承認した範囲（全員か、決めたグループ）だけで、範囲の外は 403 です。
+        Chat には投稿しません（お知らせだけ）。リンクは https だけです。題名は 60 字、本文は 1000 字までです。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [eventId, title]
+              properties:
+                eventId: { type: string, minLength: 1, maxLength: 100 }
+                title: { type: string, maxLength: 60 }
+                body: { type: string, maxLength: 1000 }
+                link: { type: string, format: uri, pattern: '^https://' }
+                all: { type: boolean, description: 全員に出す（承認で全員を許したときだけ） }
+                groupIds: { type: array, items: { type: string } }
+                dueOn: { type: string, format: date, description: 締切 }
+                until: { type: string, format: date, description: 載せる最後の日（省けば締切の日、締切も無ければ 14 日） }
+            example: { eventId: notice-2026-1010-1, title: 年末調整の書類を出してください, body: 11 月 15 日までに総務へ。, all: true, dueOn: '2026-11-15' }
+      responses:
+        '201':
+          description: 出した（同じ eventId なら前と同じ答え）
+          content:
+            application/json:
+              example: { id: 6b1d2f3e-1c2a-4f5b-9e8d-7a6b5c4d3e2f, until: '2026-11-15' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: 同じ eventId を別の中身で受け付け済み、または処理の途中 }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /v1/notices/{id}/withdraw:
+    post:
+      tags: [社内のお知らせ]
+      operationId: withdrawNotice
+      summary: お知らせを取り下げる（機能 notices.post）
+      description: そのアプリが出したお知らせだけを取り下げられます。取り下げ済みでも 204 です。
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '204': { description: 取り下げた }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /v1/inventory/receipts:
+    post:
+      tags: [入庫の通知]
+      operationId: postReceipt
+      summary: 入庫を知らせる（機能 inventory.receipts）
+      description: |
+        仕入れ・入荷のシステムから、入荷した品目を知らせます。品目の照らし方（ID → 自社のコード → バーコード）と照らせない行の扱いは、販売の通知と同じです。照らせない行は在庫管理の「照らせなかった販売」に残り、人が品目を選ぶとその時点で入庫します。
+        - 同じ入荷の番号（receiptId）の 2 回目の `received` は入庫しません（行は `ignored`）。
+        - `cancelled` は入庫を逆の記録で戻します（選んで入庫した分も戻します）。入荷より先に届いた取り消しのあとは、その入荷を受けません。
+        - 金額・仕入れ先の情報は受け取りません。在庫管理を入れた会社でだけ使えます。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [eventId, receiptId, status]
+              properties:
+                eventId: { type: string, minLength: 1, maxLength: 100 }
+                receiptId: { type: string, minLength: 1, maxLength: 100, description: 入荷の番号 }
+                status: { type: string, enum: [received, cancelled] }
+                lines:
+                  type: array
+                  minItems: 1
+                  maxItems: 200
+                  description: received では必須
+                  items:
+                    type: object
+                    required: [quantity]
+                    properties:
+                      itemId: { type: string }
+                      code: { type: string, description: 自社のコード }
+                      barcode: { type: string }
+                      quantity: { type: number, exclusiveMinimum: 0, description: 小数は 3 桁まで }
+                      unit: { type: string, enum: [use, purchase], default: use, description: 使う単位か、仕入れの単位（入り数で使う単位に直す） }
+                      lot: { type: string, maxLength: 64 }
+                      expiresOn: { type: string, format: date }
+            example: { eventId: rcv-20261010-001, receiptId: IN-2026-0451, status: received, lines: [{ code: HC-050, quantity: 2, unit: purchase, lot: L2410, expiresOn: '2028-09-30' }] }
+      responses:
+        '200':
+          description: 受け付けた（行ごとの結果。同じ eventId なら前と同じ答え）
+          content:
+            application/json:
+              example: { eventId: rcv-20261010-001, receiptId: IN-2026-0451, applied: true, lines: [{ index: 0, itemId: 3f9a…, result: received }] }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: 同じ eventId を別の中身で受け付け済み、または処理の途中 }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /v1/reservations/availability:
+    get:
+      tags: [予約]
+      operationId: getAvailability
+      summary: 予約の空きを読む（機能 reservations.book）
+      description: 承認した予約できるもの（会議室・車・備品など）と、埋まっている時間だけを返します。予約した人の名前と用件は返しません。一度に読めるのは 15 日までです。予約の管理を入れた会社でだけ使えます。
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          required: true
+          schema: { type: string, format: date-time }
+        - name: itemIds
+          in: query
+          schema: { type: string, description: カンマ区切り }
+      responses:
+        '200':
+          description: 予約できるものと、埋まっている時間
+          content:
+            application/json:
+              example: { from: '2026-10-12T00:00:00.000Z', to: '2026-10-13T00:00:00.000Z', items: [{ id: rsi-1, name: 会議室 A, kind: room, capacity: 8, busy: [{ startAt: '2026-10-12T01:00:00.000Z', endAt: '2026-10-12T02:00:00.000Z' }] }] }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /v1/reservations:
+    post:
+      tags: [予約]
+      operationId: createReservation
+      summary: 予約を入れる（機能 reservations.book）
+      description: |
+        結び付いた本人（機能 accounts.link）として予約を入れ、本人の Google カレンダーに予定を入れます（`calendar` が結果）。1 件 14 日まで・90 日先までです。重なれば 409 と次の空きを返します。
+        本人が予約を使えない（利用範囲の外）ときは 403、承認していない予約できるものは 404 です。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [eventId, bindingId, itemId, startAt, endAt]
+              properties:
+                eventId: { type: string, minLength: 1, maxLength: 100 }
+                bindingId: { type: string, pattern: '^[A-Za-z0-9_-]{32}$' }
+                itemId: { type: string }
+                startAt: { type: string, format: date-time }
+                endAt: { type: string, format: date-time }
+                purpose: { type: string, maxLength: 100 }
+      responses:
+        '201':
+          description: 予約した（同じ eventId なら前と同じ答え）
+          content:
+            application/json:
+              example: { id: rsv-1, itemId: rsi-1, startAt: '2026-10-12T01:00:00.000Z', endAt: '2026-10-12T02:00:00.000Z', calendar: added }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: その時間は埋まっている（次の空きを返す）。または同じ eventId を別の中身で受け付け済み
+          content:
+            application/json:
+              example: { error: その時間はもう埋まっています, nextFree: { startAt: '2026-10-12T02:00:00.000Z', endAt: '2026-10-12T03:00:00.000Z' } }
+        '410': { description: 結び付きが無効（binding_invalid） }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /v1/reservations/{id}:
+    delete:
+      tags: [予約]
+      operationId: cancelReservation
+      summary: 予約を取り消す（機能 reservations.book）
+      description: そのアプリで入れた、結び付いた本人の予約だけを取り消せます。カレンダーの予定も消します。取り消し済みでも 204 です。
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: bindingId
+          in: query
+          required: true
+          schema: { type: string, pattern: '^[A-Za-z0-9_-]{32}$' }
+      responses:
+        '204': { description: 取り消した }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '410': { description: 結び付きが無効（binding_invalid） }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /v1/members/points:
+    post:
+      tags: [会員のポイント]
+      operationId: postMemberPoints
+      summary: 会員のポイントを付ける・使う（機能 members.points）
+      description: |
+        レジ（POS）で読んだ会員証の QR（会員証の URL か鍵）で会員を決め、来店（同じ会員は 1 日 1 回）・購入（金額を会社の率でポイントに換算し、**金額は残さない**）・特典を使う・取り消しを送ります。
+        - 答えはポイントの残り・ランク・今回の増減だけです。呼び名・電話・誕生日は返しません。ポイントはマイナスにしません。
+        - 取り消しは、取り消す通知の eventId を `undoEventId` に入れます（その日の記録だけ）。
+        - 会員の管理を入れた会社でだけ使えます。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [eventId, card, action]
+              properties:
+                eventId: { type: string, minLength: 1, maxLength: 100 }
+                card: { type: string, description: 会員証の QR の中身（URL か鍵） }
+                action: { type: string, enum: [visit, purchase, reward, undo] }
+                amount: { type: integer, minimum: 1, description: purchase のときの金額（ポイントに換算するだけで残さない） }
+                rewardId: { type: string, description: reward のときの特典 }
+                undoEventId: { type: string, description: undo のときの、取り消す通知の eventId }
+            example: { eventId: pos-20261010-0031, card: 'https://example.m2office.net/v1/member-card/Ab3dEf…', action: purchase, amount: 3300 }
+      responses:
+        '200':
+          description: ポイントの残りとランクと今回の増減（同じ eventId なら前と同じ答え）
+          content:
+            application/json:
+              example: { balance: 128, rank: silver, points: 33 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: ポイントが足りない・来店は今日もう付けた・特典がいま使えないなど（理由を error に入れる） }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /v1/columns/published:
+    get:
+      tags: [公開したコラム]
+      operationId: listPublishedColumns
+      summary: 公開したコラムを読む（機能 columns.read）
+      description: 承認済みで公開の日時を過ぎたコラムだけを返します（新しい順に 100 本まで）。下書き・承認待ち・取り下げたものは返しません。コラムの作成を入れた会社でだけ使えます。
+      parameters:
+        - name: updatedSince
+          in: query
+          schema: { type: string, format: date-time }
+          description: この時刻より後に変わった・公開になったものだけ
+      responses:
+        '200':
+          description: 公開したコラムの一覧
+          content:
+            application/json:
+              example: { items: [{ id: col-1, title: 冬の乾燥対策, description: 手荒れを防ぐ 3 つのこと, markdown: '# 冬の乾燥対策…', html: '<h1>冬の乾燥対策</h1>…', sources: [{ title: 出典の名前, url: 'https://example.com/' }], publishedAt: '2026-10-10T00:00:00.000Z', updatedAt: '2026-10-09T08:00:00.000Z', coverUrl: /v1/columns/published/col-1/cover.png }], asOf: '2026-10-10T09:00:00.000Z' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /v1/columns/published/{id}/cover.png:
+    get:
+      tags: [公開したコラム]
+      operationId: getPublishedColumnCover
+      summary: 公開したコラムのカバー画像（機能 columns.read）
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: カバー画像
+          content:
+            image/png: {}
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /v1/knowledge/rules/{ref}:
+    put:
+      tags: [社内規程の登録]
+      operationId: putRule
+      summary: 社内規程を登録・改定する（機能 knowledge.rules）
+      description: |
+        文書管理のシステムで改定した規程を、社内規程として登録します。`ref` は文書管理のシステムの文書の番号で、同じ番号を送れば新しい版になります（前の版は残ります）。中身が今の版と同じなら版を足さず `unchanged: true` を返します。
+        - 施行日（effectiveFrom）が先の版は、施行日まで前の版で答えます。
+        - 書けるのは、区画なしと、管理者が承認した権限区画だけです（ほかは 403）。廃止した規程は、管理者が戻すまで改定できません（409）。
+        - 人事・給与の設定と食い違う項目は、管理者ページに示します（管理者が登録したときと同じ）。
+      parameters:
+        - name: ref
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[A-Za-z0-9._-]{1,64}$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, body]
+              properties:
+                title: { type: string, maxLength: 200 }
+                body: { type: string, maxLength: 500000, description: 規程の本文（Markdown） }
+                source: { type: string, maxLength: 500, description: 出典（文書管理のシステムの URL など。省くと題名） }
+                effectiveFrom: { type: string, format: date, description: 施行日（省くと登録した日） }
+                compartment: { type: string, description: 権限区画（省くと区画なし） }
+            example: { title: 就業規則, body: '第1章 総則…', source: 'https://docs.example.com/rules/42', effectiveFrom: '2027-04-01' }
+      responses:
+        '200':
+          description: 改定した（または中身が同じで版を足さなかった）
+          content:
+            application/json:
+              example: { ref: rules-42, version: 5, applied: false, effectiveFrom: '2027-04-01', unchanged: false }
+        '201': { description: 新しく登録した }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: 廃止した規程 }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /v1/knowledge/rules/{ref}/retire:
+    post:
+      tags: [社内規程の登録]
+      operationId: retireRule
+      summary: 社内規程を廃止する（機能 knowledge.rules）
+      description: そのアプリが登録した規程だけを廃止できます。廃止は 1 年のあいだ管理者が戻せます。廃止済みでも 204 です。
+      parameters:
+        - name: ref
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[A-Za-z0-9._-]{1,64}$' }
+      responses:
+        '204': { description: 廃止した }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /v1/jobs:
+    post:
+      tags: [業務の依頼]
+      operationId: createJob
+      summary: 業務を依頼する（機能 jobs.run）
+      description: |
+        結び付いた本人（機能 accounts.link）として、承認した業務だけを依頼します。承認した危険度の上限を超える業務・本人の利用範囲の外の業務・無効にした業務は 403 です。
+        承認の段に来たら止まります（状態 `awaiting_approval`）。承認は本人の画面だけで行い、この API からは承認できません。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [eventId, bindingId, agentId]
+              properties:
+                eventId: { type: string, minLength: 1, maxLength: 100 }
+                bindingId: { type: string, pattern: '^[A-Za-z0-9_-]{32}$' }
+                agentId: { type: string }
+                input: { type: object, additionalProperties: true, description: 業務の入力（業務ごとの形） }
+      responses:
+        '202':
+          description: 受け付けた（同じ eventId なら前と同じ答え）
+          content:
+            application/json:
+              example: { runId: 8c1e…, status: queued }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: 会社で AI が使えない、または同じ eventId を別の中身で受け付け済み }
+        '410': { description: 結び付きが無効（binding_invalid） }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /v1/runs/{id}:
+    get:
+      tags: [業務の依頼]
+      operationId: getRun
+      summary: 依頼した業務の結果を受け取る（機能 jobs.run）
+      description: そのアプリで依頼した実行だけを読めます。状態は queued・running・awaiting_approval・completed・failed・cancelled・expired のどれかで、結果（results）は completed のときだけ返します。
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: 実行の状態と結果
+          content:
+            application/json:
+              example: { id: 8c1e…, agentId: daily-report, status: completed, startedAt: '2026-10-10T09:00:00.000Z', endedAt: '2026-10-10T09:00:40.000Z', failureReason: null, results: [{ kind: text, title: 日報, body: '…' }] }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /v1/signage/interrupts:
+    post:
+      tags: [サイネージ]
+      operationId: postSignageInterrupt
+      summary: サイネージにメッセージを表示する（機能 signage.interrupt）
+      description: |
+        店頭の画面に、文字の案内か、登録した割り込みの素材を割り込ませます。出す先は、管理者が承認した画面だけです。
+        - 文（`text`）か、番号（`number`。場所 `place` があれば会社の呼び出しの言い回しで文にします）か、割り込みの素材の名前（`image`）のどれかを送ります。文は 80 字までです。
+        - **画像・HTML・URL は送れません**（登録した割り込みの素材を名前で選ぶだけです）。
+        - `screens`（画面の名前）を省けば、承認した画面すべてに出します。承認した画面の外だけなら 403、知らない名前だけなら 400 です。
+        - 作ってから 2 分のうちに画面が出し始められなければ出しません。文は出し終えてから 24 時間で消えます。
+        - 呼び出しは 1 分 30 回までです。画面の待ちがいっぱいのときも 429 で、同じ eventId で送り直せます。
+        - 同じ案内をすでに出しているか待っている画面には足しません（`merged` に入り、`id` は null のことがあります）。
+        - サイネージを入れた会社でだけ使えます。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [eventId]
+              properties:
+                eventId: { type: string, minLength: 1, maxLength: 100 }
+                text: { type: string, maxLength: 80, description: 出す文 }
+                number: { type: string, maxLength: 8, description: 番号（text が無いとき） }
+                place: { type: string, maxLength: 30, description: 場所（number と一緒に） }
+                image: { type: string, maxLength: 60, description: 登録した割り込みの素材の名前（text と number が無いとき） }
+                screens: { type: array, items: { type: string }, description: 出す画面の名前（省けば承認した画面すべて） }
+                seconds: { type: integer, description: 出す秒数（省けば会社の既定） }
+                chime: { type: boolean, description: ジングルを鳴らすか（省けば会社の既定） }
+            example: { eventId: call-0012, number: '12', place: 第2診療室 }
+      responses:
+        '201':
+          description: 出した（同じ eventId なら前と同じ答え）
+          content:
+            application/json:
+              example: { id: 5f0c2a9e-7d1b-4c3a-9e8f-1a2b3c4d5e6f, screens: [待合], merged: [] }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: 同じ eventId を別の中身で受け付け済み、または処理の途中 }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /v1/signage/interrupts/{id}/clear:
+    post:
+      tags: [サイネージ]
+      operationId: clearSignageInterrupt
+      summary: 呼び出しを消す（機能 signage.interrupt）
+      description: そのアプリが出した呼び出しだけを消せます（出している画面からも、待っている画面からも外します）。出し終えていても 204 です。
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '204': { description: 消した }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /v1/signage/screens:
+    get:
+      tags: [サイネージ]
+      operationId: getSignageScreens
+      summary: サイネージの画面の状態を読む（機能 signage.status）
+      description: |
+        承認した画面の、名前・接続中か・音が出せるか・待っている割り込みの数だけを返します（いま出している素材や流れは返しません）。
+        受付のシステムが、画面が止まっていることを受付の人に伝えるのに使えます。`audio` は、つながっていないときや分からないときは null です。
+      responses:
+        '200':
+          description: 画面の状態
+          content:
+            application/json:
+              example: { screens: [{ name: 待合, online: true, audio: true, waiting: 0 }, { name: 入口, online: false, audio: null, waiting: 1 }] }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /v1/deliveries:
+    post:
+      tags: [配信]
+      operationId: requestDelivery
+      summary: 配信を頼む（機能 deliveries.send）
+      description: |
+        外部のアプリが作った案内のメールを、M2Office が**承認の後に**会社の窓口のアカウント（会社の Gmail）から **1 人に 1 通ずつ**送ります（仕様書 第13.4.4節）。クラウドの形でもローカルの形でも使えます。
+        結果と配信の停止は、アプリが下の 2 つの道で取りに来ます（M2Office からアプリへは送りません）。
+
+        - **承認**: 社外への送信なので、M2Office の承認トレイで管理者か承認者が承認してから送ります（外部のアプリでの承認に加えて）。承認の画面には人数と見本の本文だけを出し、宛先の名前とアドレスは出しません。会社の Google Workspace のドメインのアドレス 1 人だけへの送信は、承認なしで送ります
+        - **差し込み**: `{{name}}`（宛先の名前）・`values` の名前（`{{clinic_name}}` など）・`{{unsubscribe_url}}`・`{{unsubscribe_address}}` を、送るときに差し込みます。差し込めない名前があれば受け付けません（422 `unknown-placeholder`）。HTML には文字に直して差し込みます
+        - **配信の停止**: `{{unsubscribe_url}}` には、宛先の ID を付けた返信の宛先 `mailto:<差出人>+stop-<recipientId>@<ドメイン>?subject=配信停止` が、`{{unsubscribe_address}}` には差出人のアドレスが入ります。見出しの `List-Unsubscribe` にも同じ mailto を入れます。返信が届いたら停止として渡します
+        - **差出人**は、会社の管理者がアプリの設定で選んだ窓口のアカウントの送信元（`info@` など。無ければ窓口のアカウントのアドレス）です。差出人が送信元から外れると、送らずに止めて会社の管理者に知らせます（結果は送るまで増えません）
+        - **中身は書き換えません**（外の画像の読み込み・開いたかの計測・リンクの置き換えはしません）。ロゴは `cid` で埋め込みます。見出しに `X-M2O-Recipient: <recipientId>` を付けます（送れなかった知らせを照らすため）
+        - **数**: 1 回の依頼は承認した上限（500 人まで）。窓口のアカウントから送るのは 1 日 1,000 通まで（ほかの送信と合わせて）で、超える分はあとで続けて送ります
+        - **LINE**: まだ受け付けません（422 `channel-unsupported`）
+        - **宛先**: 暗号化して持ち、その人に送り終えたら名前とアドレスを消します。照合の値（アドレスの SHA-256）は 3 日、結果と停止は 30 日で消します。秘書・推論・会社の接続には渡しません
+        - **同じ requestId** は 1 度だけ受けます（送り直しには前の答えを返します）。受け付けなかった依頼は、直して同じ requestId で送り直せます
+        - **受け付けないとき**は `{ accepted: false, reason, code }`（`reason` は画面に出せる文）を返します。受け付けたら `{ accepted: true, jobId, status }` です（`deliveryId` は `jobId` と同じ値）
+        - **テスト送信**（職員の業務用のアドレスへの 1 通）は `test: true` を付け、宛先を 1 人にします。結果は持ちません
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeliveryRequest' }
+            example:
+              requestId: rd-20261023-001
+              title: インフルリピート
+              channel: mail
+              sendAt: null
+              template:
+                subject: '{{clinic_name}} から予防接種のご案内'
+                html: '<!doctype html><html><body><img src="cid:logo" alt=""><p>{{name}} 様</p><p>…</p><p><a href="{{unsubscribe_url}}">配信の停止</a>（{{unsubscribe_address}}）</p></body></html>'
+                text: "{{name}} 様\n…\n配信の停止: {{unsubscribe_url}}"
+                line: null
+              values: { clinic_name: 見本クリニック }
+              logo: { contentType: image/png, base64: iVBORw0KGgo…, cid: logo }
+              recipients: [{ recipientId: 3f9a1c0b7e2d4a6b8c1d2e3f, name: 試験 花子, email: hanako@mail.example }]
+      responses:
+        '202':
+          description: 受け付けた（`awaiting_approval` は承認待ち、`scheduled` は社内のアドレスへの送信で承認なし）
+          content:
+            application/json:
+              example: { accepted: true, jobId: dl-7d1b4c3a, deliveryId: dl-7d1b4c3a, status: awaiting_approval }
+        '400':
+          description: 形が違う（`invalid`）
+          content:
+            application/json:
+              example: { accepted: false, reason: recipients の recipientId は、英数字と「-」「_」の 64 文字まで・重ならないものにしてください, code: invalid }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: 鍵が違う・「配信を頼む」を承認していない }
+        '409':
+          description: 同じ requestId を受け付け済み、窓口のアカウントがつながっていない（`no-mailbox`）、承認の手続きを始められない（`ai-unavailable`）
+          content:
+            application/json:
+              example: { accepted: false, reason: 窓口のアカウントがつながっていないため送れません, code: no-mailbox }
+        '413': { description: 本文が 4 MB を超えた }
+        '422':
+          description: 人数の上限（`too-many`）・差し込めない名前（`unknown-placeholder`）・LINE（`channel-unsupported`）
+          content:
+            application/json:
+              example: { accepted: false, reason: LINE の配信はまだ受け付けていません（メールだけ）, code: channel-unsupported }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /v1/deliveries/{requestId}/results:
+    get:
+      tags: [配信]
+      operationId: deliveryResults
+      summary: 配信の結果を取りに来る（機能 deliveries.send）
+      description: |
+        その依頼の宛先ごとの結果を、`after`（前の答えの `next`。最初は付けない）より後から 500 件まで渡します。結果が変わる（送れた後に送れなかった知らせが届く・停止を受ける）と、同じ宛先の新しい結果を後ろに足します。
+        `status` は `sent`・`failed`（`reason` は `invalid-address`・`bounced`・`quota`・`rejected`（M2Office で却下））・`stopped`（この依頼の宛先の ID で受けた停止。`channel: mail`）です。
+        `done` は、全員の送信が終わって 24 時間たち（あとから届く送れなかった知らせを入れるため。却下とテスト送信は待たない）、渡していない結果が残っていないとき `true` です。それ以降は取りに来なくてかまいません。
+        結果は送り終えてから 30 日で消します。テスト送信は結果を持ちません（すぐ `done: true`）。
+      parameters:
+        - { name: requestId, in: path, required: true, schema: { type: string } }
+        - { name: after, in: query, required: false, schema: { type: string }, description: 前の答えの next（中身に意味を持たせない文字としてそのまま渡す） }
+      responses:
+        '200':
+          description: 結果
+          content:
+            application/json:
+              example:
+                results:
+                  - { recipientId: 3f9a1c0b7e2d4a6b8c1d2e3f, status: sent, at: '2026-10-23T01:00:00.000Z' }
+                  - { recipientId: 7c2e, status: failed, reason: invalid-address, at: '2026-10-23T01:00:03.000Z' }
+                  - { recipientId: 9b1d, status: stopped, channel: mail, at: '2026-10-24T00:12:00.000Z' }
+                next: '1824'
+                done: false
+        '400': { description: after の形が違う }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: その requestId の配信が無い（ほかのアプリの配信も含む） }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /v1/deliveries/stops:
+    get:
+      tags: [配信]
+      operationId: deliveryStops
+      summary: 配信の停止を取りに来る（機能 deliveries.send）
+      description: |
+        そのアプリの配信で受けた停止を、`after`（前の答えの `next`）より後から 500 件まで渡します。
+        `+stop-<recipientId>` の宛先への返信は `{ recipientId }`、`+` の無い窓口への「配信停止」の返信は、差出人のアドレスで宛先を照らせれば `{ recipientId }`、照らせなければ `{ email }`（差出人のアドレス）で渡します。
+        メールマガジンなど（`List-Unsubscribe` などの印があるもの）は停止とみなしません。停止は 30 日で消します。
+      parameters:
+        - { name: after, in: query, required: false, schema: { type: string }, description: 前の答えの next }
+      responses:
+        '200':
+          description: 停止
+          content:
+            application/json:
+              example:
+                stops:
+                  - { recipientId: 3f9a1c0b7e2d4a6b8c1d2e3f, channel: mail, at: '2026-10-24T00:12:00.000Z' }
+                  - { email: patient@mail.example, channel: mail, at: '2026-10-24T00:30:00.000Z' }
+                next: '77'
+        '400': { description: after の形が違う }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+components:
+  securitySchemes:
+    appKey:
+      type: http
+      scheme: bearer
+      description: |
+        外部のアプリを登録したときに一度だけ出る鍵（`m2oa_` で始まる 37 字）。`Authorization: Bearer <鍵>` で送ります。
+        M2Office は鍵のハッシュだけを持ちます。なくしたら、会社の管理者が「鍵を出し直す」で新しい鍵を出します（前の鍵はすぐ使えなくなります）。
+  responses:
+    Forbidden:
+      description: このアプリには、この機能を許していない（管理者が「外部のアプリ」で機能を選んで承認する）
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: 'このアプリには許していない機能です' }
+    BadRequest:
+      description: 形が違う（どの項目かを返す）
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: 'quantity は 1 以上の整数にしてください', field: 'lines[0].quantity' }
+    NotFound:
+      description: 鍵が違う・アプリを止めた・会社が止まっている（停止・緊急停止・解約）・呼んだ名前の会社と鍵の会社が合わない・（在庫の機能で）在庫管理を切った。どれも同じ答え（理由を分けない）
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: 'not found' }
+    TooManyRequests:
+      description: アプリごとに 1 分 120 回を超えた（機能ごとに、さらに絞ることがある）
+      headers:
+        Retry-After:
+          description: 次に送ってよいまでの秒数
+          schema: { type: integer }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    DeliveryRequest:
+      type: object
+      required: [requestId, title, channel, template, recipients]
+      properties:
+        requestId: { type: string, maxLength: 100, description: 依頼の番号（二重に受けない） }
+        title: { type: string, maxLength: 200 }
+        channel: { type: string, enum: [mail, line], description: いまは mail だけ }
+        sendAt: { type: [string, 'null'], format: date-time, description: 送る日時。null なら承認の後すぐ }
+        test: { type: boolean, description: テスト送信（宛先は 1 人。結果を持たない。社内のアドレスなら承認なしで送る） }
+        template:
+          type: object
+          required: [subject, html, text]
+          properties:
+            subject: { type: string, maxLength: 300 }
+            html: { type: string, description: メール向けに組み立て済みの HTML（500 KB まで）。M2Office は書き換えない }
+            text: { type: string, description: 文字だけの本文（200 KB まで） }
+            line: { type: [string, 'null'] }
+        values: { type: object, additionalProperties: { type: string, maxLength: 2000 }, description: '差し込む値（英数字の名前。name・unsubscribe_url・unsubscribe_address は入れられない）' }
+        logo:
+          type: [object, 'null']
+          properties:
+            contentType: { type: string, enum: [image/png, image/jpeg, image/gif] }
+            base64: { type: string, description: 300 KB まで }
+            cid: { type: string }
+        recipients:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            type: object
+            required: [recipientId, name, email]
+            properties:
+              recipientId: { type: string, pattern: '^[A-Za-z0-9_-]{1,64}$', description: 依頼ごとに作り直した、元に戻せない番号（返信の宛先に入れる） }
+              name: { type: string, maxLength: 200 }
+              email: { type: string, maxLength: 320 }
+    CompanyProfile:
+      type: object
+      required: [legalName, shortName, postalCode, address, phone, website, invoiceRegistrationNumber, fiscalYearStartMonth, businessDays, holidaysClosed]
+      properties:
+        legalName: { type: string, description: 正式な会社名（入っていなければ M2Office に登録した会社名） }
+        shortName: { type: [string, 'null'], description: 略称 }
+        postalCode: { type: [string, 'null'], description: 郵便番号（例 123-4567） }
+        address: { type: [string, 'null'], description: 所在地 }
+        phone: { type: [string, 'null'], description: 電話 }
+        website: { type: [string, 'null'], description: 自社の Web サイト }
+        invoiceRegistrationNumber: { type: [string, 'null'], description: 適格請求書発行事業者の登録番号（T＋13 桁） }
+        fiscalYearStartMonth: { type: integer, minimum: 1, maximum: 12, description: 会計年度の開始月 }
+        businessDays: { type: array, items: { type: integer, minimum: 0, maximum: 6 }, description: 営業する曜日（0=日曜〜6=土曜） }
+        holidaysClosed: { type: boolean, description: 祝日を休みにするか }
+    SalesItemList:
+      type: object
+      required: [items, nextCursor, asOf]
+      properties:
+        items:
+          type: array
+          items:
+            oneOf:
+              - $ref: '#/components/schemas/SalesItem'
+              - $ref: '#/components/schemas/RemovedItem'
+        nextCursor:
+          type: [string, 'null']
+          description: 続きがあるとき、次の `cursor` に渡す値
+        asOf:
+          type: string
+          format: date-time
+          description: この答えを作った時刻。次に読みに来るとき `updatedSince` に渡す
+    SalesItem:
+      type: object
+      description: 渡す範囲にある品目
+      required: [id, name, publicName, code, barcodes, category, unit, status, active, updatedAt]
+      properties:
+        id: { type: string, description: M2Office の品目の ID }
+        name: { type: string, description: 品目の名前 }
+        publicName: { type: [string, 'null'], description: 公開する名前（商品名）。無ければ null }
+        code: { type: [string, 'null'], description: 自社のコード }
+        barcodes: { type: array, items: { type: string }, description: バーコード（いくつでも） }
+        category: { type: [string, 'null'], description: 分類 }
+        unit: { type: string, description: 使う単位。販売の通知の数はこの単位で送る }
+        status:
+          type: string
+          enum: [in_stock, low, out]
+          description: in_stock は在庫あり、low は残りわずか（会社の目安以下）、out は終了（使える数が 0 以下）
+        available:
+          type: [integer, 'null']
+          description: 使える数（在庫から取り置きと期限切れを引いた数）。**数を渡すと承認したときだけ**入り、状態だけのアプリでは項目が無い
+        price:
+          oneOf:
+            - $ref: '#/components/schemas/Price'
+            - type: 'null'
+          description: 販売価格。**価格を渡すと承認したときだけ**入る。品目に価格が無ければ null
+        employeePrice:
+          type: [integer, 'null']
+          description: 社員価格（円）。**社員価格を渡すと承認したときだけ**入り、承認していないアプリでは項目が無い。税込か税抜かは `price` の `taxIncluded` と同じ。品目に社員価格が無ければ null
+        active: { type: boolean, const: true }
+        updatedAt: { type: string, format: date-time }
+    RemovedItem:
+      type: object
+      description: 範囲から外した・止めた品目（`updatedSince` の答えに 1 度だけ入る）
+      required: [id, active]
+      properties:
+        id: { type: string }
+        active: { type: boolean, const: false }
+    Price:
+      type: object
+      required: [amount, taxIncluded]
+      properties:
+        amount: { type: integer, description: 円 }
+        taxIncluded: { type: boolean, description: true なら税込 }
+        taxRate: { type: number, description: '今日の消費税率（%）。10・8 のほか、食料品は 2027-04-01 から 2029-03-31 まで 1。日付で変わるので、値を決め打ちしない' }
+        taxCategory: { type: string, enum: [standard, food, news], description: 消費税の区分。standard は標準、food は軽減（飲食料品）、news は軽減（新聞の定期購読） }
+    SaleEvent:
+      type: object
+      required: [eventId, saleId, status, occurredAt]
+      description: ここに無い項目（金額・お客様の情報など）は読まずに捨てる
+      properties:
+        eventId:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: 通知ごとに一意の値。送り直すときは同じ値にする
+        saleId:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: 販売管理の販売番号（注文番号・伝票番号）。同じ販売の通知は同じ値にする
+        status:
+          type: string
+          enum: [ordered, sold, cancelled, returned]
+        occurredAt:
+          type: string
+          format: date-time
+          description: 販売管理の側でそのことが起きた時刻
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 200
+          description: '`ordered`・`sold`・`returned` では要る。`cancelled` では要らない（販売番号の全体を取り消す）'
+          items: { $ref: '#/components/schemas/SaleLine' }
+    SaleLine:
+      type: object
+      required: [quantity]
+      description: '`itemId`・`code`・`barcode` のどれか 1 つ以上が要る。この順に照らす'
+      anyOf:
+        - required: [itemId]
+        - required: [code]
+        - required: [barcode]
+      properties:
+        itemId: { type: string, description: 一覧の `id` }
+        code: { type: string, description: 自社のコード }
+        barcode: { type: string, description: バーコード（JAN・GTIN など） }
+        quantity: { type: integer, minimum: 1, description: 一覧の `unit` での数 }
+    SaleEventResult:
+      type: object
+      required: [eventId, saleId, applied, lines]
+      properties:
+        eventId: { type: string }
+        saleId: { type: string }
+        applied:
+          type: boolean
+          description: true なら受け付けた。同じ `eventId` の送り直しでも、前の答えをそのまま返す
+        lines:
+          type: array
+          items: { $ref: '#/components/schemas/LineResult' }
+    LineResult:
+      type: object
+      required: [index, itemId, result, available]
+      properties:
+        index: { type: integer, description: 送った行の位置（0 から） }
+        itemId: { type: [string, 'null'], description: 照らした品目。照らせなければ null }
+        result:
+          type: string
+          enum: [held, used, released, returned, unmatched, ignored]
+          description: held は取り置いた、used は使用にした、released は取り置きを戻した・使用を取り消した、returned は入庫した、unmatched は品目を照らせなかった、ignored は遅れて届いた前の状態なので在庫を動かさなかった
+        available:
+          type: [integer, 'null']
+          description: 動かしたあとの使える数（数を渡すと承認した品目だけ。ほかは null）
+        reason: { type: string, description: unmatched のときの理由 }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+        field: { type: string, description: 形が違った項目 }
+    LinkRequest:
+      type: object
+      required: [email]
+      properties:
+        email: { type: string, format: email, maxLength: 254, description: M2Office のログインのメールアドレス }
+    Accepted:
+      type: object
+      required: [accepted, expiresInSeconds]
+      properties:
+        accepted: { type: boolean, const: true }
+        expiresInSeconds: { type: integer, description: コードの期限（秒） }
+    LinkConfirm:
+      type: object
+      required: [email, code]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        code: { type: string, pattern: '^[0-9]{6}$', description: 本人のお知らせに届いた確認コード }
+    Binding:
+      type: object
+      required: [bindingId, displayName]
+      properties:
+        bindingId: { type: string, pattern: '^[A-Za-z0-9_-]{32}$', description: 結び付きの ID。M2Medical の側で暗号化して置く }
+        displayName: { type: string, description: M2Office の表示名 }
+    SearchRequest:
+      type: object
+      required: [bindingId, question]
+      properties:
+        bindingId: { type: string, pattern: '^[A-Za-z0-9_-]{32}$' }
+        question: { type: string, minLength: 1, maxLength: 200, description: 質問の文。M2Office に残さない }
+    SearchResult:
+      type: object
+      required: [answered, answer, sources, reason]
+      properties:
+        answered: { type: boolean, description: 答えられたか }
+        answer: { type: [string, 'null'], maxLength: 1500, description: 答えの文。答えられなかったときは null }
+        sources:
+          type: array
+          maxItems: 5
+          items: { $ref: '#/components/schemas/Source' }
+        reason:
+          type: [string, 'null']
+          enum: [not_found, unavailable, null]
+          description: 答えられなかったときの理由。not_found は本人が見られる資料に無い、unavailable はいま答えを作れない（AI が使えない・利用の上限など）
+    Source:
+      type: object
+      required: [title, heading, version, updatedAt, category]
+      properties:
+        title: { type: string, description: 資料の名前 }
+        heading: { type: string, description: 節の見出しの経路。見出しの無い短い資料では空 }
+        version: { type: [integer, 'null'], description: 資料の版（分からなければ null） }
+        updatedAt: { type: [string, 'null'], format: date-time, description: 資料の更新日時（分からなければ null） }
+        category:
+          type: string
+          enum: [rule, minutes, learned]
+          description: rule は社内規程、minutes は議事録、learned は秘書が学んだこと

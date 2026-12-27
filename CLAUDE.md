@@ -83,4 +83,4 @@ M2Medical は M2Office の共通の部品（見た目・画面の部品・業務
 | エージェント定義スキーマ | 整数（`schema_version`） |
 | 仕様書 | `0.x.y` |
 
-迷ったら大きいほうに倒す。判断基準は [docs/release-process.md](docs/release-process.md) 第3章。
+1 桁目を上げるのは、1.x の約束（外部のアプリの API・サイトに貼る部品・クルーの形式・データと更新。ADR-0224）を壊すときだけ。約束の写し（`docs/promises/`）と比べるテストが落ちたら、写しではなくコードを足す形に直す。判断基準は [docs/release-process.md](docs/release-process.md) 第3章。
