@@ -2,7 +2,7 @@
 # @file クラウドの形の更新（Xserver の VPS。仕様書 第20.4.6節「更新」、ADR-0113）。リリースのタグを取ってきて、組み立て直して入れる。
 #
 # 使い方（技術者が VPS の上で。管理者の権限で走らせる）:
-#   sudo /opt/m2office/app/deploy/vps/update.sh --check                          # 新しいタグがあるかだけを見る
+#   sudo /opt/m2office/app/deploy/vps/update.sh --check                          # 新しいタグがあるかと、その署名だけを見る
 #   sudo /opt/m2office/app/deploy/vps/update.sh --tag v0.21.0 --allow-unsigned  # 決めたタグを入れる（署名を始める v1.0 までは --allow-unsigned を付ける）
 #   sudo /opt/m2office/app/deploy/vps/update.sh --allow-unsigned                 # いちばん新しいリリースのタグを入れる
 #
@@ -49,6 +49,19 @@ log() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" | tee -a "$LOG_FILE
 as_owner() { sudo -H -u "$OWNER" "$@"; }
 git_() { as_owner git -C "$REPO_DIR" "$@"; }
 
+# タグの署名を確かめる。$1 はタグの名前、$2 は鍵の一覧（allowed_signers）。
+# 署名の中に書かれた名前も見る（署名のある古いタグを、新しい番号の名前で置き直されたものを入れないため）。
+# 鍵の一覧の置き場は、リポジトリの持ち主から読めないことがあるので、読める写しを渡す
+tag_signed() {
+  local tag=$1 list ok=1
+  list=$(mktemp /tmp/m2o-signers.XXXXXX) || return 1
+  if cat "$2" > "$list" && chmod 644 "$list" \
+    && git_ -c gpg.format=ssh -c "gpg.ssh.allowedSignersFile=$list" verify-tag "refs/tags/$tag" >/dev/null 2>&1 \
+    && [ "$(git_ for-each-ref --format='%(tag)' "refs/tags/$tag")" = "$tag" ]; then ok=0; fi
+  rm -f "$list"
+  return $ok
+}
+
 FROM=$(git_ describe --tags --exact-match HEAD 2>/dev/null || git_ rev-parse --short HEAD)
 log "いまの版: $FROM"
 git_ fetch --tags --force --quiet origin || { log 'リリースのタグを取れませんでした'; exit 1; }
@@ -57,11 +70,16 @@ TO=${WANT:-$(git_ tag -l 'v[0-9]*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+
 git_ rev-parse --verify --quiet "refs/tags/$TO" >/dev/null || { log "タグ $TO がありません"; exit 1; }
 if [ "$TO" = "$FROM" ]; then log "新しい版はありません（${FROM}）"; exit 0; fi
 log "入れる版: $TO"
-[ "$CHECK" = 1 ] && exit 0
+if [ "$CHECK" = 1 ]; then
+  if [ ! -f "$ALLOWED_SIGNERS" ]; then log '署名を確かめる鍵は入っていません'
+  elif tag_signed "$TO" "$ALLOWED_SIGNERS"; then log '署名を確かめました（まだ入れていません）'
+  else log "タグ $TO の署名を確かめられません。このままでは入りません"; fi
+  exit 0
+fi
 
 # 署名を確かめる（鍵は導入のときに固定した一覧。v1.0 から）
 if [ -f "$ALLOWED_SIGNERS" ]; then
-  git_ -c gpg.format=ssh -c "gpg.ssh.allowedSignersFile=$ALLOWED_SIGNERS" verify-tag "$TO" >/dev/null 2>&1 \
+  tag_signed "$TO" "$ALLOWED_SIGNERS" \
     || { log "タグ $TO の署名を確かめられません。入れません"; exit 1; }
   log '署名を確かめました'
 elif [ "$ALLOW_UNSIGNED" = 0 ]; then

@@ -70,7 +70,8 @@ sudo /opt/m2office/app/deploy/vps/update.sh --check
 sudo /opt/m2office/app/deploy/vps/update.sh --tag <リリースのタグ> --allow-unsigned
 ```
 
-- タグへの署名を始める v1.0 までは、`--allow-unsigned` を付けて技術者が手で入れる。v1.0 からは `/etc/m2office/allowed_signers` の鍵で署名を確かめ、夜の自動の更新も入れる。
+- タグへの署名を始める v1.0 までは、`--allow-unsigned` を付けて技術者が手で入れる。v1.0 からは `/etc/m2office/allowed_signers`（root の持ち物。運営の公開鍵は `deploy/allowed_signers`。置き方は運営のマニュアル 第 13 章 手順 8）の鍵で署名を確かめ、夜の自動の更新も入れる。鍵を置いた後は、`--allow-unsigned` は効かない。
+- `--check` は、新しいタグがあるかと、その署名だけを見る。
 - 雛形（`deploy/vps/`）が変わった版では、入れた後に `setup.sh` を走らせ直すよう示す。
 
 ## 社外バックアップ

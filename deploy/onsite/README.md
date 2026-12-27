@@ -38,7 +38,7 @@ git clone --branch v0.18.0 https://github.com/OESF/M2Office.git /Library/M2Offic
 | 置き場 | データの置き場・バックアップの置き場・別の置き場へバックアップを送るか（送るなら置き場。NAS は `rest:https://<NAS>:<ポート>/<道>/` と rest-server の利用者・合言葉・証明書、S3 互換は `s3:https://<口>/<バケット>/<道>` と地域・アクセスキー）・API とデータベースのポート |
 | AI | ローカル AI の口とモデル・埋め込みのモデル・Gemini の鍵（外部の AI を使う会社だけ） |
 | Google のログイン | 会社の OAuth クライアントの ID とシークレット（後でもよい） |
-| 更新 | 署名を確かめる鍵のファイル（`allowed_signers`）・夜に自動で更新するか・時刻 |
+| 更新 | 署名を確かめる鍵のファイル（`allowed_signers`。既定は運営の公開鍵）・夜に自動で更新するか・時刻 |
 | サーバーの管理者 | ID（既定 `machine`）。2 回目からは「作り直しますか」（忘れた・漏れたときだけ「はい」） |
 
 鍵・シークレット・合言葉は、貼っても画面に何も出ません。1 回だけ貼って Enter を押すと、受け取った字数が出ます（`deploy/shared/ask-secret.sh`）。
@@ -84,11 +84,11 @@ launchd で動かし、共通の入口（`/Library/M2Front`。無ければ作る
 
 ```bash
 sudo /Library/M2Office/app/deploy/onsite/update.sh           # いちばん新しいリリースのタグを入れる
-sudo /Library/M2Office/app/deploy/onsite/update.sh --check   # 新しいタグがあるかだけを見る
+sudo /Library/M2Office/app/deploy/onsite/update.sh --check   # 新しいタグがあるかと、その署名だけを見る
 sudo /Library/M2Office/app/deploy/onsite/update.sh --tag v0.19.0
 ```
 
-- タグの**署名を確かめてから**入れる（運営の SSH の署名。`git verify-tag`）。鍵が入っていないサーバーでは、手で `--allow-unsigned` を付けたときだけ入れる。自動の更新は鍵が要る。
+- タグの**署名を確かめてから**入れる（運営の SSH の署名。`git verify-tag`）。署名の中の番号が、タグの番号と同じことも確かめる。鍵が入っていないサーバーでは、手で `--allow-unsigned` を付けたときだけ入れる。自動の更新は鍵が要る。
 - 流れ: バックアップを取る → 止める → タグに切り替えて組み立て直す → データベースの移行 → 動かす → 確かめる。失敗したら前のタグと更新の前のバックアップに戻す。
 - 夜の自動の更新は、**1 桁目が同じ版だけ**を入れる。1 桁目が上がった版（`v1.x` に対する `v2.0.0`）は、「サーバー」の「更新」に出て、会社の管理者に知らせが届く。更新情報と `CHANGELOG.md` を読んでから、上のコマンドで手で入れる（リリース規定 第3章）。
 - 結果は管理者ページの「サーバー」の「更新」に出る。失敗したら会社の管理者に知らせが届く。会社の管理者は「サーバー」で自動の更新を延ばせる。
@@ -159,15 +159,18 @@ M2Office は遠隔の保守の仕組みを持ちません（第 0.492.0 版で�
 
 ## 運営: リリースのタグに署名する
 
-ローカルの形のサーバーは、署名のあるタグだけを自動で入れる。運営は SSH の鍵でタグに署名する。
+サーバーは、署名のあるタグだけを自動で入れる。運営は SSH の鍵でタグに署名する。鍵は署名だけに使うものを作り、パスフレーズを付ける。秘密の鍵は運営の手元の 1 台だけに置き、控えを 1 つ別の場所に保管する。
 
 ```bash
+ssh-keygen -t ed25519 -C m2office-release -f ~/.ssh/m2office_release   # 最初の 1 回だけ
 git config gpg.format ssh
-git config user.signingkey ~/.ssh/<署名の鍵>.pub
-git tag -s v0.19.0 -m "Version 0.19.0 — …"
+git config user.signingkey ~/.ssh/m2office_release.pub
+git tag -s v1.0.0 -m "Version 1.0.0 — …"
 ```
 
-サーバーに入れる `allowed_signers` は、`<メールアドレス> namespaces="git" <公開鍵>` の 1 行。導入のときに技術者が入れ、`setup.sh` が `/Library/M2Office/allowed_signers` に固定する。
+鍵をなくしたときと漏れたときは、新しい鍵を作り、各サーバーの `allowed_signers` を手で入れ替える。動いている M2Office とデータには影響しない。
+
+サーバーに入れる `allowed_signers` は、`<鍵の名前> namespaces="git" <公開鍵>` の 1 行（鍵の名前は空白の無い文字。例 `m2office-release`）。運営の公開鍵は [`deploy/allowed_signers`](../allowed_signers) にあり、`setup.sh` の既定になる。fork で自社の版を配る会社は、自社の鍵のファイルを指定する。導入のときに技術者が入れ、`setup.sh` が `/Library/M2Office/allowed_signers` に固定する。
 
 ## 試す（開発の Macで）
 

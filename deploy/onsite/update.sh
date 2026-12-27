@@ -4,7 +4,7 @@
 # 使い方:
 #   sudo deploy/onsite/update.sh                  # いちばん新しいリリースのタグを入れる（技術者が手で）
 #   sudo deploy/onsite/update.sh --tag v0.19.0    # 決めたタグを入れる
-#   sudo deploy/onsite/update.sh --check          # 新しいタグがあるかだけを見る
+#   sudo deploy/onsite/update.sh --check          # 新しいタグがあるかと、その署名だけを見る
 #   sudo deploy/onsite/update.sh --allow-unsigned # 署名の鍵が入っていないサーバーで、手で入れる（自動では使えない）
 #   （夜の自動の更新は launchd が --auto で呼ぶ。会社の管理者が「サーバー」で止めていれば飛ばす。
 #     入れるのは 1 桁目が同じ版だけ。1 桁目が上がった版は「サーバー」に出し、技術者が更新情報を読んでから手で入れる。ADR-0224）
@@ -44,6 +44,19 @@ OWNER=$(stat -f %Su "$REPO_DIR")
 log() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
 as_owner() { sudo -H -u "$OWNER" env PATH="$NPM_DIR:/usr/bin:/bin:/usr/sbin:/sbin" "$@"; }
 git_() { as_owner git -C "$REPO_DIR" "$@"; }
+
+# タグの署名を確かめる。$1 はタグの名前、$2 は鍵の一覧（allowed_signers）。
+# 署名の中に書かれた名前も見る（署名のある古いタグを、新しい番号の名前で置き直されたものを入れないため）。
+# 鍵の一覧の置き場は、リポジトリの持ち主から読めないことがあるので、読める写しを渡す
+tag_signed() {
+  local tag=$1 list ok=1
+  list=$(mktemp /tmp/m2o-signers.XXXXXX) || return 1
+  if cat "$2" > "$list" && chmod 644 "$list" \
+    && git_ -c gpg.format=ssh -c "gpg.ssh.allowedSignersFile=$list" verify-tag "refs/tags/$tag" >/dev/null 2>&1 \
+    && [ "$(git_ for-each-ref --format='%(tag)' "refs/tags/$tag")" = "$tag" ]; then ok=0; fi
+  rm -f "$list"
+  return $ok
+}
 
 # 入れる版を選ぶ。標準入力はタグの一覧（新しい順）。自動のときは、いまの版と 1 桁目が同じものだけから選ぶ
 pick_tag() {
@@ -92,11 +105,16 @@ if [ "$TO" = "$FROM" ]; then
 fi
 log "新しい版: $TO"
 if [ -n "$BASE" ] && [ "${TO%%.*}" != "${BASE%%.*}" ]; then log "注意: 1 桁目が変わる版です。先に更新情報を読んでください（docs/release-process.md 第3章）"; fi
-[ "$CHECK" = 1 ] && exit 0
+if [ "$CHECK" = 1 ]; then
+  if [ -z "${ALLOWED_SIGNERS:-}" ] || [ ! -f "$ALLOWED_SIGNERS" ]; then log '署名を確かめる鍵は入っていません'
+  elif tag_signed "$TO" "$ALLOWED_SIGNERS"; then log '署名を確かめました（まだ入れていません）'
+  else log "タグ $TO の署名を確かめられません。このままでは入りません"; fi
+  exit 0
+fi
 
 # 署名を確かめる（鍵は setup.sh が入れたときのものに固定している）
 if [ -n "${ALLOWED_SIGNERS:-}" ] && [ -f "$ALLOWED_SIGNERS" ]; then
-  if ! git_ -c gpg.format=ssh -c "gpg.ssh.allowedSignersFile=$ALLOWED_SIGNERS" verify-tag "$TO" >/dev/null 2>&1; then
+  if ! tag_signed "$TO" "$ALLOWED_SIGNERS"; then
     record failed "$FROM" "$TO" 'タグの署名を確かめられませんでした'
     log "タグ $TO の署名を確かめられません。入れません"; exit 1
   fi

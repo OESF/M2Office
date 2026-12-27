@@ -198,7 +198,8 @@ ask_secret GOOGLE_LOGIN_CLIENT_SECRET 'クライアントのシークレット' 
 say '6. 更新（仕様書 第8.6.4節）'
 info '署名つきのリリースのタグを夜に見に行き、あれば入れます。署名を確かめる鍵（allowed_signers）が要ります'
 def_signers=${ALLOWED_SIGNERS_SOURCE:-}
-[ -z "$def_signers" ] && [ -f "$SCRIPT_DIR/allowed_signers" ] && def_signers="$SCRIPT_DIR/allowed_signers"
+# 公開のリポジトリから入れたときは、運営の公開鍵を既定にする（fork で自社の版を配る会社は、自社の鍵のファイルを指定する）
+[ -z "$def_signers" ] && [ -f "$REPO_DIR/deploy/allowed_signers" ] && def_signers="$REPO_DIR/deploy/allowed_signers"
 ask ALLOWED_SIGNERS_SOURCE '署名を確かめる鍵のファイル（無ければ空。自動の更新は切ります）' "$def_signers"
 AUTO_UPDATE=no
 if [ -n "$ALLOWED_SIGNERS_SOURCE" ]; then

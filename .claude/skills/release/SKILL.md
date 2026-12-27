@@ -243,9 +243,22 @@ MSG
 
 署名の鍵（`git config user.signingkey`）が設定されていれば、署名つきのタグにする。ローカルの形の機械は、署名を確かめられたタグだけを自動で入れる（仕様書 第8.6.4節）。
 
+署名のパスフレーズは三浦さんが自分で入れる。**`git tag -s` は自分で実行せず**、次の 1 行を三浦さんに渡して、終わったと聞いてから先に進む。パスフレーズを尋ねない・受け取らない。
+
 ```bash
-git config --get user.signingkey >/dev/null && git tag -s vX.Y.Z -m "Version X.Y.Z — <CHANGELOG と同じ日本語の概要>" \
-  || git tag -a vX.Y.Z -m "Version X.Y.Z — <CHANGELOG と同じ日本語の概要>"
+git tag -s vX.Y.Z -m "Version X.Y.Z — <CHANGELOG と同じ日本語の概要>"
+```
+
+終わったら、署名と番号、指しているコミットを確かめる（`Good "git" signature` が出て、`tag` の行が `vX.Y.Z`、`object` がリリースのコミット）。
+
+```bash
+git -c gpg.ssh.allowedSignersFile="$PWD/deploy/allowed_signers" verify-tag vX.Y.Z; git cat-file tag vX.Y.Z | head -3; git rev-parse HEAD
+```
+
+鍵が設定されていないときだけ、署名なしの注釈付きタグを作る。
+
+```bash
+git tag -a vX.Y.Z -m "Version X.Y.Z — <CHANGELOG と同じ日本語の概要>"
 ```
 
 署名の鍵が無いときは、署名なしのタグになったこと（ローカルの形の自動の更新では入らないこと）を報告に書く。

@@ -217,7 +217,10 @@ sudo /opt/m2office/app/deploy/vps/update.sh --tag <リリースのタグ> --allo
 ```
 
 - 入れる前に、データベースのバックアップを `/var/backups/m2office/pre-update/` に取ります（直近の 3 回）。組み立て・移行・動きの確かめのどれかで失敗したら、前の版とバックアップに戻します
-- `--allow-unsigned` は、タグへの署名を始める v1.0 までの間だけ付けます
+- `--allow-unsigned` は、タグへの署名を始める v1.0 までの間だけ付けます。署名を確かめる鍵（公開鍵の一覧）を `/etc/m2office/allowed_signers` に置いた後は、付けても効かず、運営の署名のある版だけが入ります
+- 鍵を置くのは 1 度だけです。`sudo install -m 644 -o root -g root /opt/m2office/app/deploy/allowed_signers /etc/m2office/allowed_signers` を実行します。置く前に、`awk '{print $3, $4}' /opt/m2office/app/deploy/allowed_signers | ssh-keygen -lf -` で出る `SHA256:` の文字が、運営から別に聞いたものと同じことを確かめます。版を更新しても、置いた鍵は変わりません
+- `--check` を付けると、新しい版があるかと、その署名だけを見ます。入れることはありません
+- 「署名を確かめられません」と出たら、入れずに運営に連絡します。運営が出した版ではないか、鍵を入れ替えた後の版です
 - 最後に「deploy/vps の雛形が変わっています」と出たら、`setup.sh` を走らせ直します（前の答えのまま Enter で進めます）
 - 記録は `/var/log/m2office/update.log` に残ります
 

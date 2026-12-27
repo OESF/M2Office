@@ -97,6 +97,49 @@ test('夜の自動の更新は、1 桁目が同じ版だけを選ぶ。1 桁目�
   assert.equal(next(), undefined, '入れたら消える');
 });
 
+test('更新のタグの署名: 決めた鍵で署名し、名前も合うタグだけを通す（第8.6.4節）', () => {
+  const pick = (f: string) => /^tag_signed\(\) \{\n[\s\S]*?\n\}$/m.exec(readFileSync(join(root, f), 'utf8'))![0];
+  const fn = pick('deploy/onsite/update.sh');
+  assert.equal(pick('deploy/vps/update.sh'), fn, 'クラウドの形とローカルの形で、確かめ方をそろえる');
+
+  // 運営の公開鍵の一覧。秘密の鍵や、ほかの用途の鍵を置かない
+  for (const line of readFileSync(join(root, 'deploy/allowed_signers'), 'utf8').trim().split('\n')) assert.match(line, /^[\w.@-]+ namespaces="git" ssh-ed25519 [A-Za-z0-9+/=]+( [\w.@-]+)?$/);
+
+  const dir = mkdtempSync(join(tmpdir(), 'm2o-sign-'));
+  const repo = join(dir, 'repo');
+  const run = (cmd: string, args: string[]) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' } });
+  const git = (...args: string[]) => run('git', ['-C', repo, '-c', 'user.name=test', '-c', 'user.email=test@example.jp', '-c', 'gpg.format=ssh', ...args]);
+  for (const k of ['release', 'other']) run('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', k, '-f', join(dir, k)]);
+  const signers = join(dir, 'allowed_signers');
+  writeFileSync(signers, `m2office-release namespaces="git" ${readFileSync(join(dir, 'release.pub'), 'utf8')}`);
+  run('git', ['init', '-q', repo]);
+  const signed = (tag: string, key: string) => git('-c', `user.signingkey=${join(dir, key)}.pub`, 'tag', '-s', tag, '-m', tag);
+  git('commit', '-q', '--allow-empty', '-m', '1');
+  signed('v1.0.0', 'release');
+  git('commit', '-q', '--allow-empty', '-m', '2');
+  signed('v1.0.1', 'other');
+  git('tag', '-a', 'v1.0.2', '-m', 'v1.0.2');
+  git('tag', 'v1.0.3');
+  git('update-ref', 'refs/tags/v1.0.4', 'refs/tags/v1.0.0');
+  // 署名のあるタグの中身だけを、別のコミットに書き換えたもの
+  const forged = git('cat-file', 'tag', 'v1.0.0').replace(/^object .*$/m, `object ${git('rev-parse', 'HEAD').trim()}`).replace(/^tag .*$/m, 'tag v1.0.5');
+  writeFileSync(join(dir, 'forged'), forged);
+  git('update-ref', 'refs/tags/v1.0.5', git('hash-object', '-t', 'tag', '-w', join(dir, 'forged')).trim());
+
+  const ok = (tag: string, list = signers) => {
+    const script = `set -uo pipefail\ngit_() { git -C "$REPO" "$@"; }\n${fn}\nif tag_signed "$1" "$2"; then echo yes; else echo no; fi`;
+    return execFileSync('/bin/bash', ['-c', script, '_', tag, list], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, REPO: repo } }).trim();
+  };
+  assert.equal(ok('v1.0.0'), 'yes');
+  assert.equal(ok('v1.0.1'), 'no', '別の鍵の署名');
+  assert.equal(ok('v1.0.2'), 'no', '署名の無いタグ');
+  assert.equal(ok('v1.0.3'), 'no', '注釈の無いタグ');
+  assert.equal(ok('v1.0.4'), 'no', '署名のある古い版を、新しい番号で置き直したもの');
+  assert.equal(ok('v1.0.5'), 'no', '署名の後に中身を書き換えたもの');
+  assert.equal(ok('v9.9.9'), 'no', '無いタグ');
+  assert.equal(ok('v1.0.0', join(dir, 'none')), 'no', '鍵の一覧を読めない');
+});
+
 test('雛形がすべて埋まり、launchd の設定は正しい形', () => {
   const out = render({ TLS_BLOCK: '\\ttls admin@example.jp {\\n\\t\\tdns cloudflare tok-123\\n\\t}' });
   const env = readFileSync(join(out, 'm2office.env'), 'utf8');
