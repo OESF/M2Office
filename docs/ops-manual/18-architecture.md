@@ -3,7 +3,7 @@
 クラウドの形の M2Office が、どの部品でできていて、それぞれがどこで何をしているかをまとめた章です（仕様書 第20.4.6節・第23.8.16節「全体の構成」）。
 VPS の用意（第 12 章）・セットアップ（第 13 章）・バックアップと復旧（第 17 章）の手順が、全体のどこに当たる作業なのかを分かってから手を動かせるように、はじめに読んでください。
 
-この章はクラウドの形（運営が動かす VPS）だけを扱います。会社が自分のサーバーで動かすローカルの形には運営の画面が無く、構成は `deploy/onsite/README.md` にあります。
+この章はクラウドの形（運営が動かす VPS）だけを扱います。会社が自分のサーバーで動かすローカルの形には運営の画面が無く、入れ方は「自社サーバー ガイド」（`docs/self-host/`）にあります。
 
 ![クラウドの形の全体の構成。外から順に、Xserver のパケットフィルター、サーバーのファイアウォール（ufw・国の遮断・CrowdSec の止める役）、入口の Caddy（証明書と WAF）と WireGuard を通る。奥に API・ワーカー・運営の API・SSH と update.sh があり、PostgreSQL とファイルを毎晩 m2office-backup が Google Cloud Storage へ送る。入口の守りと VPN の数は m2office-edge-status が 5 分ごとに集める。土台は Ubuntu 26.04 LTS。外部に Google・Gemini・Let's Encrypt・Cloud Storage・GitHub・地域の登録機関・CrowdSec の中央がある](images/cloud-architecture.svg)
 

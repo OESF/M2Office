@@ -4,7 +4,7 @@
 Markdown は章ごとに分けたまま保守し、配布と通読のときだけ 1 本にまとめる。
 
 使い方: python3 tools/pdf/build_manual.py [マニュアルの名前] [出力の PDF] [--owner=作成の法人 --release=v0.50.0 | --digest]
-  マニュアルの名前: developer（既定。docs/developer/）・crew-guide（クルー開発ガイド。docs/crew-guide/）・getting-started（管理者のはじめかた。docs/getting-started/）・getting-started-user（利用者のはじめかた。docs/getting-started-user/）・hr-payroll（docs/manual/hr-payroll/）・inventory（docs/manual/inventory/）・site-chat（docs/manual/site-chat/）・expenses（経費の精算。docs/manual/expenses/）・accounting（法人会計。docs/manual/accounting/）・sole-accounting（個人事業会計。docs/manual/sole-accounting/）・crm（顧客管理。docs/manual/crm/）・projects（プロジェクト管理。docs/manual/projects/）・ops（運営者。docs/ops-manual/）・
+  マニュアルの名前: developer（既定。docs/developer/）・crew-guide（クルー開発ガイド。docs/crew-guide/）・getting-started（管理者のはじめかた。docs/getting-started/）・getting-started-user（利用者のはじめかた。docs/getting-started-user/）・hr-payroll（docs/manual/hr-payroll/）・inventory（docs/manual/inventory/）・site-chat（docs/manual/site-chat/）・expenses（経費の精算。docs/manual/expenses/）・accounting（法人会計。docs/manual/accounting/）・sole-accounting（個人事業会計。docs/manual/sole-accounting/）・crm（顧客管理。docs/manual/crm/）・projects（プロジェクト管理。docs/manual/projects/）・self-host（自社サーバー ガイド。docs/self-host/）・ops（運営者。docs/ops-manual/）・
     server-admin（サーバー管理者マニュアル。運営者マニュアルのうちサーバーを預かる人の章を、本の順に番号を振り直して 1 冊にしたもの。印刷用）・
     expenses-phone（経費の精算のうち、アカウントの無い人に配る章だけ）・
     hr-basis（人事・給与の計算の根拠。docs/manual/hr-basis/）
@@ -99,6 +99,11 @@ MANUALS = {
             ('GitHub・台帳・引き継ぎ', ['23-github-release.md', '24-ledger.md', '25-handover.md']),
             ('マスター管理画面に入る人', ['01-login.md', '02-operators.md']),
         ],
+    },
+    # 社内の Mac に自社だけの M2Office を入れて動かす人の手引き（仕様書 第8.6.1節・第23.3.1.1節）
+    'self-host': {
+        'dir': os.path.join(ROOT, 'docs', 'self-host'), 'pdf': 'self-host.pdf',
+        'title': 'M2Office 自社サーバー ガイド', 'subtitle': '社内の Mac に入れる・更新する・守る・戻す',
     },
     # クラウド版を使い始める会社の管理者に渡す手引き（申し込み・はじめの設定・招待・Google とのつなぎ方）。画面のヘルプは使い始めてからしか読めないため、印刷して渡す
     'getting-started': {

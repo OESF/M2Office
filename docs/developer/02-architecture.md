@@ -66,7 +66,7 @@
 社内の 1 台（Mac mini・Mac Studio）に、その会社だけの M2Office を入れる形です（`M2O_DEPLOYMENT=onsite`。仕様書 第8.6節）。
 
 - 動くプロセスとパッケージは、VPS と同じです（API・ワーカー・PostgreSQL・Caddy）。運営の API と申し込みの口は動きません
-- 入れ方は [deploy/onsite/README.md](../../deploy/onsite/README.md) にあります。運営の鍵・サーバー・契約を前提にせず完結します
+- 入れ方は[自社サーバー ガイド](../self-host/README.md)にあります。運営の鍵・サーバー・契約を前提にせず完結します
 - AI の推論は、社内のローカル AI（OpenAI 互換の口）にもできます
 
 ## 2.5 構成を変えるとき

@@ -86,6 +86,7 @@ npm run docs:expenses-manual-pdf    # → docs/manual/expenses/expenses-manual.p
 npm run docs:accounting-manual-pdf  # → docs/manual/accounting/accounting-manual.pdf
 npm run docs:crm-manual-pdf         # → docs/manual/crm/crm-manual.pdf
 npm run docs:projects-manual-pdf    # → docs/manual/projects/projects-manual.pdf
+npm run docs:self-host-pdf          # → docs/self-host/self-host.pdf（自社サーバー ガイド）
 ```
 
 `build_manual.py` の最初の引数でマニュアルを選びます（`developer`・`hr-payroll`・`inventory`・`site-chat`・`expenses`・`expenses-phone`・`accounting`・`crm`・`projects`）。つなぎ方は開発者マニュアルと同じで、

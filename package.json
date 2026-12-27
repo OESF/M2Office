@@ -57,6 +57,7 @@
     "docs:accounting-shots": "node --import tsx tools/manual-shots/accounting.mjs",
     "docs:expenses-shots": "node --import tsx tools/manual-shots/expenses.mjs",
     "docs:help-pdf": "python3 tools/pdf/build_help_pdfs.py",
+    "docs:self-host-pdf": "python3 tools/pdf/build_manual.py self-host",
     "docs:getting-started-pdf": "python3 tools/pdf/build_manual.py getting-started",
     "docs:getting-started-user-pdf": "python3 tools/pdf/build_manual.py getting-started-user",
     "docs:tools": "node --import tsx scripts/gen-tool-docs.mjs",

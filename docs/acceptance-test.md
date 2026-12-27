@@ -213,7 +213,7 @@ Google Cloud の設定は[はじめての設定](google-setup.md)のとおりに
 
 ### K. 社内のサーバー
 
-新しい Mac に、[ローカルの形の導入](../deploy/onsite/README.md)のとおりに入れます。
+新しい Mac に、[自社サーバー ガイド](self-host/README.md)のとおりに入れます。
 
 | # | やること | 合格の線 |
 |---|---|---|

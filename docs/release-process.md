@@ -169,7 +169,7 @@ Claude Code の `/release` スキル（[.claude/skills/release/SKILL.md](../.cla
 | コミット | 1 行目を `release: Version X.Y.Z — <概要>` とする |
 | タグ | 注釈付きタグ `vX.Y.Z`。**署名の鍵（SSH）があれば署名する**（`git tag -s`）。パスフレーズは三浦さんが自分で入れるので、`git tag -s` は三浦さんがターミナルで実行する。ローカルの形の機械は、署名を確かめられたタグだけを自動で入れる（仕様書 第8.6.4節） |
 | 印刷する手順書 | 画面のヘルプの「PDF で読む」から開く本（`docs/pdf/`。サーバー管理者マニュアル・運営者マニュアル・人事・給与の計算の根拠）を、**タグを付ける前に** `npm run docs:help-pdf` で作り直し、変わった本だけをリリースのコミットに入れる（文が同じ本は作り直されない）。`docs/ops-manual/` のうちサーバー管理者マニュアルに載る章（`tools/pdf/build_manual.py` の `server-admin`。図の `images/` を含む）が変わった版では、刷り直し、書き込んだ表を写してから古い印刷を捨てる（仕様書 第23.8.16節「印刷した控え」「構成の章の保ち方」）。`deploy/vps/` の構成が変わった版では、第 18 章と図が直っているかも確かめる |
-| 公開のドキュメント | 利用者向けのマニュアル（`docs/getting-started/`・`docs/getting-started-user/`・`docs/manual/`・`docs/developer/`）が変わった版では、紹介のサイトのドキュメントを新しいタグで作り直す（仕様書 第23.3.1.1節、ADR-0159）。原稿はサイトの側で直さない |
+| 公開のドキュメント | サイトに出すマニュアル（`docs/getting-started/`・`docs/getting-started-user/`・`docs/manual/`・`docs/developer/`・`docs/crew-guide/`・`docs/self-host/`・`docs/ops-manual/`）が変わった版では、紹介のサイトのドキュメントを新しいタグで作り直す（仕様書 第23.3.1.1節、ADR-0159）。原稿はサイトの側で直さない |
 | 画面の版 | 画面はビルドのときにルートの `package.json` の版を埋め込み、上の帯に出す（仕様書 第6.1.1.1節）。**リリースのコミットの後に `npm run build -w packages/web` で作り直し、埋め込まれた版を確かめる**。作り直しを省くと、画面の版が古いまま残る |
 
 ### 6.1 事前の確認

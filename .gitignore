@@ -40,6 +40,8 @@ docs/manual/projects/projects-manual.pdf
 docs/getting-started/getting-started.pdf
 # 利用者のはじめかたの PDF は docs/getting-started-user/*.md から作る（npm run docs:getting-started-user-pdf）
 docs/getting-started-user/getting-started-user.pdf
+# npm run docs:self-host-pdf で作る（自社サーバー ガイド）
+docs/self-host/self-host.pdf
 *.log
 
 # エディタと OS
