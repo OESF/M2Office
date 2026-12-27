@@ -5,7 +5,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { RuntimeEnvironment } from '@m2office/shared';
+import type { CapacityWeek, RuntimeEnvironment } from '@m2office/shared';
 import { edgeStatusView, jstShort, machineHealth, opsHealth, type CloudBackupView, type EdgeStatus, type MachineStatus, type ServerStatus, type TenantOverview } from '../src/index.js';
 
 const now = Date.parse('2026-11-03T09:45:00.000Z');
@@ -149,4 +149,26 @@ test('ローカルの形: 社内のバックアップが 26 時間より前で�
   const none = machineHealth(null, null, now);
   assert.equal(none.level, 'caution');
   assert.ok(none.areas.every((a) => a.level === 'caution'));
+});
+
+test('業務の待ち: 上限で順番を待っているのか、空きがあるのに始まらないのかを分ける。1 社の上限での待ちは注意にしない。余力の判断は資源の区分に出る', () => {
+  const capacity = (now0: Partial<NonNullable<CapacityWeek['now']>>, o: Partial<CapacityWeek> = {}): CapacityWeek => ({
+    now: { at: ago(30_000), lanes: 4, perTenant: 2, running: 4, waiting: 0, held: 0, waitS: 0, heldS: 0, ...now0 },
+    queueSince: ago(7 * 86_400_000), wait: { days: 0, minutes: 0, maxS: 0 }, held: { days: 0, minutes: 0, maxS: 0 },
+    machineSince: ago(7 * 86_400_000), memory: 40, cpuHours: 0, swapDays: 0, disk: 10, ...o,
+  });
+  const old = { ...status, queue: { ...status.queue, queued: 3, oldestQueuedAt: ago(6 * 60_000) } };
+  const titles = (c: CapacityWeek | null) => opsHealth({ ...calm(), status: old, capacity: c }, now).items.map((i) => i.title);
+  assert.deepEqual(titles(capacity({ waiting: 3, waitS: 360 })), ['業務が混んでいます']);
+  assert.deepEqual(titles(capacity({ waiting: 3, waitS: 360, running: 1 })), ['待ちが詰まっています']);
+  assert.deepEqual(titles(capacity({ held: 3, heldS: 360 })), [], '1 社の上限で待っているだけなら、注意にしない');
+  assert.deepEqual(titles(null), ['待ちが詰まっています'], '記録が無ければ、待ちの長さだけで決める');
+  assert.deepEqual(titles(capacity({ at: ago(10 * 60_000) })), ['待ちが詰まっています'], '古い記録は使わない');
+
+  const busy = capacity({}, { wait: { days: 4, minutes: 52, maxS: 480 } });
+  const h = opsHealth({ ...calm(), capacity: busy }, now);
+  assert.deepEqual(h.items.map((i) => [i.area, i.level, i.title, i.notify]), [['resources', 'caution', '同時に動かす数を増やす時期です', true]]);
+  const local = machineHealth(null, { ...runtime, deployment: 'onsite' }, now, busy).items.find((i) => i.notify);
+  assert.match(local!.action, /保守の窓口に頼み/);
+  assert.equal(local!.guide, 'admin-machine');
 });

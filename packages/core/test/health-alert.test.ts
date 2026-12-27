@@ -5,7 +5,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { HEALTH_ALERT_REMIND_MS, HealthAlerter, healthAlertText, postHealthAlert, type OpsHealthItem, type OpsHealthView } from '../src/index.js';
+import { HEALTH_ADVICE_REPEAT_MS, HEALTH_ALERT_REMIND_MS, HealthAlerter, healthAlertText, postHealthAlert, type OpsHealthItem, type OpsHealthView } from '../src/index.js';
 
 const item = (level: 'alert' | 'caution', title: string): OpsHealthItem => ({ area: 'jobs', level, title, detail: '最終応答 11/4 9:00', action: '技術者に連絡する', guide: '07-server' });
 const view = (...items: OpsHealthItem[]): OpsHealthView => ({
@@ -55,4 +55,22 @@ test('受け口へは {"text": …} を POST し、2xx でなければ投げる'
   assert.deepEqual(JSON.parse(String(calls[0]!.init.body)), { text: '本文' });
   const bad = (async () => new Response('no', { status: 404 })) as unknown as typeof fetch;
   await assert.rejects(postHealthAlert('https://hooks.slack.example/x', '本文', bad), /404/);
+});
+
+test('余力の判断は、注意でも当てはまったときに 1 度だけ送り、同じものは 7 日のあいだ送り直さない。警戒の知らせを妨げない', async () => {
+  const sent: string[] = [];
+  const a = new HealthAlerter(async (t, kind) => { sent.push(`${kind}:${t.title}`); }, '稼働状況');
+  const lanes: OpsHealthItem = { ...item('caution', '同時に動かす数を増やす時期です'), detail: '直近 7 日: 混んだ日が 4 日', action: '技術者に頼む', notify: true };
+  const server: OpsHealthItem = { ...lanes, title: 'サーバーを大きくする時期です' };
+  assert.equal(await a.check(view(lanes), 0), 'advice');
+  assert.equal(await a.check(view(lanes), 5 * 60_000), null);
+  assert.equal(await a.check(view(), 3_600_000), null);
+  assert.equal(await a.check(view(lanes), 2 * 3_600_000), null, '出たり消えたりしても送り直さない');
+  assert.equal(await a.check(view(server), 3 * 3_600_000), 'advice', '判断が変わったら送る');
+  assert.equal(await a.check(view(item('alert', 'ワーカーが応答しません'), lanes), 4 * 3_600_000), 'alert');
+  assert.equal(await a.check(view(lanes), 5 * 3_600_000), 'recover', '注意に戻れば回復を送り、判断は送り直さない');
+  assert.equal(await a.check(view(lanes), HEALTH_ADVICE_REPEAT_MS), 'advice', '7 日たっても続いていれば、もう 1 度送る');
+  assert.equal(sent[0], 'advice:【お知らせ】M2Office: 同時に動かす数を増やす時期です');
+  const text = healthAlertText('advice', view(lanes), '稼働状況');
+  assert.equal(text.body, '直近 7 日: 混んだ日が 4 日\nすること: 技術者に頼む\n稼働状況で詳しく見られます。');
 });

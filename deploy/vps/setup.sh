@@ -285,6 +285,9 @@ DB_OWNER_PASSWORD=$(env_value MIGRATION_DATABASE_URL | sed -E 's#^postgres://[^:
 DB_APP_PASSWORD=$(env_value DATABASE_URL | sed -E 's#^postgres://[^:]+:([^@]+)@.*#\1#'); [ -n "$DB_APP_PASSWORD" ] || DB_APP_PASSWORD=$(rand_hex 24)
 DB_OPS_PASSWORD=$(env_value OPS_DATABASE_URL | sed -E 's#^postgres://[^:]+:([^@]+)@.*#\1#'); [ -n "$DB_OPS_PASSWORD" ] || DB_OPS_PASSWORD=$(rand_hex 24)
 DB_SIGNUP_PASSWORD=$(env_value SIGNUP_DATABASE_URL | sed -E 's#^postgres://[^:]+:([^@]+)@.*#\1#'); [ -n "$DB_SIGNUP_PASSWORD" ] || DB_SIGNUP_PASSWORD=$(rand_hex 24)
+# 業務を同時に動かす数は、設定のファイルで変えた値を残す（尋ねない。空なら既定）
+RUN_LANES=$(env_value RUN_LANES)
+RUN_LANES_PER_TENANT=$(env_value RUN_LANES_PER_TENANT)
 SIGNUP_SECRET=$(env_value SIGNUP_SECRET); [ -n "$SIGNUP_SECRET" ] || SIGNUP_SECRET=$(rand_hex 32)
 
 # ---- 6. 設定のファイルを雛形から作る ----
@@ -302,6 +305,8 @@ WG_NETWORK=$WG_NETWORK
 WAF_ENGINE=$WAF_ENGINE
 CLOUDFLARE_FRONT=$CLOUDFLARE_FRONT
 DEMO_SUBDOMAIN=$DEMO_SUBDOMAIN
+RUN_LANES=$RUN_LANES
+RUN_LANES_PER_TENANT=$RUN_LANES_PER_TENANT
 CLOUDFLARE_SNIPPET='$CLOUDFLARE_SNIPPET'
 CLOUDFLARE_GLOBAL='$CLOUDFLARE_GLOBAL'
 SITE_PREVIEW_USER=$SITE_PREVIEW_USER

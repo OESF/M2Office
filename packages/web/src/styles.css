@@ -3366,6 +3366,8 @@ td.num > button.link ~ button.link { margin-left: calc(8px * var(--space-scale))
 .rc-swatch.disk { background: var(--rc-disk); }
 .rc-swatch.rxMbps { background: var(--rc-rx); }
 .rc-swatch.txMbps { background: var(--rc-tx); }
+.rc-swatch.waitMin { background: var(--rc-rx); }
+.rc-swatch.heldMin { background: var(--rc-tx); }
 .rc-net { margin-top: calc(6px * var(--space-scale)); }
 .rc-svg { width: 100%; height: auto; display: block; overflow: visible; touch-action: pan-y; }
 .rc-grid { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
@@ -3381,6 +3383,8 @@ td.num > button.link ~ button.link { margin-left: calc(8px * var(--space-scale))
 .rc-line.disk { stroke: var(--rc-disk); }
 .rc-line.rxMbps { stroke: var(--rc-rx); }
 .rc-line.txMbps { stroke: var(--rc-tx); }
+.rc-line.waitMin { stroke: var(--rc-rx); }
+.rc-line.heldMin { stroke: var(--rc-tx); }
 .rc-cursor { stroke: var(--muted); stroke-width: 1; vector-effect: non-scaling-stroke; }
 /* セキュリティの推移（仕様書 第23.8.7節「セキュリティの推移」）。区分ごとの小さな棒の図 */
 .et { margin-bottom: calc(12px * var(--space-scale)); }

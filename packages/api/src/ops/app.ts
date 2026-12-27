@@ -8,7 +8,7 @@
 
 import { Hono, type Context, type Next } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
-import { runtimeEnvironment, sampleDays, inferenceText, localLlmFromEnv, deploymentFromEnv,
+import { runtimeEnvironment, sampleDays, capacityView, queueNow, inferenceText, localLlmFromEnv, deploymentFromEnv,
   buildGoogleLoginUrl, createPkce, exchangeGoogleLoginCode, googleUserInfo, checkNewTenant, operatorCan, opsDomainAllowed, opsSharedDomain, OPERATOR_ROLES,
   tenantErrorText, welcomeText, tenantsCsv, statusNoticeText, SUSPEND_REASONS, LOCK_REASONS, OpsRuleError,
   OPS_PASSKEY_MAX, parseLogFilter, logExportZip, SYSTEM_LOG_PAGE, SYSTEM_LOG_EXPORT_MAX, SYSTEM_LOG_KEEP_DAYS, appPath, loadOpsManual, searchOpsManual, readOpsManualImage,
@@ -129,7 +129,7 @@ export function opsServerReader(deps: Pick<OpsDeps, 'store' | 'cloudBackupFile' 
   };
   const server = async () => {
     const { start } = jstMonth(new Date());
-    const [status, last, archive, points, edgeRaw, env, tenants, platformAi] = await Promise.all([
+    const [status, last, archive, points, edgeRaw, env, tenants, platformAi, capacity] = await Promise.all([
       store.serverStatus(),
       deps.cloudBackupFile ? readCloudBackupRun(deps.cloudBackupFile) : Promise.resolve(null),
       deps.cloudBackupFile ? store.walArchiveStatus() : Promise.resolve(null),
@@ -139,6 +139,8 @@ export function opsServerReader(deps: Pick<OpsDeps, 'store' | 'cloudBackupFile' 
       runtime().catch(() => null),
       store.tenantOverview().catch(() => null),
       Promise.all([store.platformAiSettings(), store.platformAiTotal(start)]).then(([s, used]) => ({ usedJpy: Math.round(used), capJpy: s.platformCapJpy })).catch(() => null),
+      // 余力の判断の材料（第23.8.7節「業務の待ちと余力」）。読めなければ判断を出さない
+      store.capacityWeek().catch(() => null),
     ]);
     // 社外の控え（第20.4.6節「控え」・第23.8.7節「控えの様子」）。毎晩の控えの結果、変更の記録を送った様子、更新の前の戻す点。
     // 入口の守りと VPN（第23.8.7節「ネットワークの様子」）。root の仕組みが書いた数を読むだけ
@@ -149,7 +151,7 @@ export function opsServerReader(deps: Pick<OpsDeps, 'store' | 'cloudBackupFile' 
       backup,
       edge,
       // バックアップとセキュリティは、入れる形（置き場を決めてある）のときだけ区分に出す
-      health: opsHealth({ status, runtime: env, tenants, platformAi, ...(backup ? { backup } : {}), ...(edge ? { edge } : {}) }),
+      health: opsHealth({ status, runtime: env, capacity, tenants, platformAi, ...(backup ? { backup } : {}), ...(edge ? { edge } : {}) }),
     };
   };
   return { runtime, server };
@@ -650,11 +652,14 @@ export function opsApp(deps: OpsDeps): Hono<OpsEnv> {
   /**
    * 機械の資源の推移（第23.8.7節「機械の資源の図」）。`?days=1`（既定。5 分ごと）か `?days=7`（30 分ごと）。
    *
-   * @remarks 使っている割合（%）と通信の速さ・直近 24 時間の通信量の合計（`net`。第23.8.7節「ネットワークの様子」）だけを返す。秘密の値・業務の中身・個人の情報は返さない
+   * 業務の待ちの推移と余力の判断（`queue`。第23.8.7節「業務の待ちと余力」）も返す。
+   *
+   * @remarks 使っている割合（%）と通信の速さ・直近 24 時間の通信量の合計（`net`。第23.8.7節「ネットワークの様子」）・業務の待ちの数だけを返す。秘密の値・業務の中身・個人の情報は返さない
    */
   app.get('/v1/ops/runtime/samples', async (c) => {
-    const [samples, net] = await Promise.all([store.runtimeSamples(sampleDays(c.req.query('days'))), store.runtimeNetTotal()]);
-    return c.json({ samples, net });
+    const days = sampleDays(c.req.query('days'));
+    const [samples, net, points, week] = await Promise.all([store.runtimeSamples(days), store.runtimeNetTotal(), store.runQueuePoints(days), store.capacityWeek()]);
+    return c.json({ samples, net, queue: { points, now: queueNow(week), capacity: capacityView(week, { onsite: false }) } });
   });
 
   // 障害・計画停止の知らせ（第16.11.3節 G-9）。運営者なら誰でも出せる（急ぐため）。対象の会社の管理者に知らせ、会社の監査ログに残す

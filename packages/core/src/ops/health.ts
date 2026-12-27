@@ -7,8 +7,9 @@
  * 運営の画面は `opsHealth`、ローカルの形の管理者ページ「サーバー」は `machineHealth`（第 0.512.0 版）。
  */
 
-import type { RuntimeEnvironment } from '@m2office/shared';
+import type { CapacityWeek, RuntimeEnvironment } from '@m2office/shared';
 import type { MachineStatus } from '../machine/status.js';
+import { capacityView, queueNow } from './capacity.js';
 import type { CloudBackupView } from './cloud-backup.js';
 import type { EdgeStatusView } from './edge-status.js';
 import type { ServerStatus, TenantOverview } from './store.js';
@@ -31,6 +32,8 @@ export interface OpsHealthItem {
   action: string;
   /** 手順。運営者マニュアルの章（`07-server`）か、運営の画面（`page:tenants`）。ローカルの形はヘルプの記事（`admin-machine`）。 */
   guide: string;
+  /** 注意でも、当てはまったときに 1 度だけ知らせるもの（余力の判断。第23.8.7節「業務の待ちと余力」）。 */
+  notify?: boolean;
 }
 
 /** 区分ごとの札。 */
@@ -55,6 +58,8 @@ export interface OpsHealthView {
 export interface OpsHealthInput {
   status?: ServerStatus | null;
   runtime?: RuntimeEnvironment | null;
+  /** 直近 7 日の業務の待ちとサーバーの資源（余力の判断。第23.8.7節「業務の待ちと余力」）。読めなければ判断を出さない。 */
+  capacity?: CapacityWeek | null;
   /** バックアップを入れる形（クラウドの形で、結果のファイルの置き場を決めてある）のときだけ渡す。 */
   backup?: CloudBackupView | null;
   /** セキュリティを集める形のときだけ渡す。 */
@@ -123,18 +128,23 @@ export function jstShort(iso: string | null | undefined): string {
   return `${p['month']}/${p['day']} ${p['hour']}:${p['minute']}`;
 }
 
-type Push = (level: OpsHealthItem['level'], title: string, detail: string | null, action: string, guide: string) => void;
+type Push = (level: OpsHealthItem['level'], title: string, detail: string | null, action: string, guide: string, notify?: boolean) => void;
 /** 区分ごとの判断。対応が要るものを足し、平常のときの一言を返す。 */
 type Judge = (push: Push) => string;
 
 /** 業務の実行（待ち行列・実行・ワーカー・定時実行）。 */
-function jobs(s: ServerStatus, now: number): Judge {
+function jobs(s: ServerStatus, now: number, capacity?: CapacityWeek | null): Judge {
   return (push) => {
     const last = s.workers[0]?.at ?? null;
     if (!last || now - Date.parse(last) > OPS_HEALTH_RULES.workerSilentMs) {
       push('alert', 'ワーカーが応答しません', `最終応答 ${jstShort(last)}`, '業務が止まっています。技術者に連絡し、ワーカーを起動し直してもらう（systemctl status m2office-worker）', '07-server');
     }
-    if (s.queue.oldestQueuedAt && now - Date.parse(s.queue.oldestQueuedAt) > OPS_HEALTH_RULES.queueOldMs) {
+    // 上限で順番を待っているだけのもの（全体・1 社）と、空きがあるのに始まらないものを分ける。ワーカーの記録が無ければ、待ちの長さだけで決める
+    const q = queueNow(capacity, now);
+    const old = q ? q.waitS * 1000 > OPS_HEALTH_RULES.queueOldMs : !!s.queue.oldestQueuedAt && now - Date.parse(s.queue.oldestQueuedAt) > OPS_HEALTH_RULES.queueOldMs;
+    if (old && q && q.running >= q.lanes) {
+      push('caution', '業務が混んでいます', `待ち ${n(q.waiting)} 件・最長 ${n(q.waitS / 60)} 分（同時に動かす数 ${n(q.lanes)} 件がいっぱい）`, '順に始まるので、待てばよい。毎日のように続くなら、サーバーの資源の「業務の待ち」に出る判断に従う', '07-server');
+    } else if (old) {
       push('caution', '待ちが詰まっています', `待ち ${n(s.queue.queued)} 件・最も古い ${jstShort(s.queue.oldestQueuedAt)}`, 'ワーカーが稼働中かを見る。続くなら技術者に連絡する', '07-server');
     }
     if (s.schedulesLate > 0) {
@@ -150,7 +160,7 @@ function jobs(s: ServerStatus, now: number): Judge {
 }
 
 /** サーバーの資源（ディスク・メモリー・CPU・データベースの接続）。 */
-function resources(env: RuntimeEnvironment): Judge {
+function resources(env: RuntimeEnvironment, capacity?: CapacityWeek | null, now: number = Date.now()): Judge {
   return (push) => {
     const m = env.machine;
     if (!m) {
@@ -172,6 +182,8 @@ function resources(env: RuntimeEnvironment): Judge {
     if (m.load && m.cores && m.load[2] > m.cores) {
       push('caution', 'CPU の負荷が高い状態が続いています', `15 分の平均 ${pct((m.load[2] / m.cores) * 100)}`, '処理の暴走か攻撃を疑う。続くなら技術者に連絡する', '07-server');
     }
+    const room = capacity ? capacityView(capacity, { onsite: env.deployment === 'onsite' }, now) : null;
+    if (room?.action) push('caution', room.title, room.detail, room.action, '07-server', true);
     const db = env.database;
     if (db && db.max > 0) {
       const used = (db.connections / db.max) * 100;
@@ -309,7 +321,7 @@ function combine(order: { area: OpsHealthArea; label: string }[], judges: Partia
     if (!(area in judges)) continue;
     const judge = judges[area];
     const mine: OpsHealthItem[] = [];
-    const push: Push = (level, title, detail, action, guide) => mine.push({ area, level, title, detail, action, guide });
+    const push: Push = (level, title, detail, action, guide, notify) => mine.push({ area, level, title, detail, action, guide, ...(notify ? { notify } : {}) });
     let summary: string;
     if (judge) summary = judge(push);
     else { push('caution', `${label}を読めませんでした`, null, '続くなら技術者に知らせる', '07-server'); summary = '読めませんでした'; }
@@ -330,8 +342,8 @@ function combine(order: { area: OpsHealthArea; label: string }[], judges: Partia
  */
 export function opsHealth(input: OpsHealthInput, now: number = Date.now()): OpsHealthView {
   const judges: Partial<Record<OpsHealthArea, Judge | null>> = {};
-  if ('status' in input) { judges.jobs = input.status ? jobs(input.status, now) : null; judges.external = input.status ? external(input.status) : null; }
-  if ('runtime' in input) { judges.resources = input.runtime ? resources(input.runtime) : null; judges.runtime = input.runtime ? runtimeJudge(input.runtime) : null; }
+  if ('status' in input) { judges.jobs = input.status ? jobs(input.status, now, input.capacity) : null; judges.external = input.status ? external(input.status) : null; }
+  if ('runtime' in input) { judges.resources = input.runtime ? resources(input.runtime, input.capacity, now) : null; judges.runtime = input.runtime ? runtimeJudge(input.runtime) : null; }
   if ('backup' in input) judges.backup = input.backup ? backup(input.backup) : null;
   if ('edge' in input) judges.security = input.edge ? security(input.edge) : null;
   if ('tenants' in input) judges.tenants = input.tenants ? tenants(input.tenants) : null;
@@ -382,10 +394,10 @@ function machineBackup(m: MachineStatus, now: number): Judge {
 }
 
 /** ローカルの形のサーバーの資源（運営の画面と同じ決まりに、バックアップのディスクを足す）。 */
-function machineResources(env: RuntimeEnvironment | null, m: MachineStatus): Judge {
+function machineResources(env: RuntimeEnvironment | null, m: MachineStatus, capacity: CapacityWeek | null | undefined, now: number): Judge {
   return (push) => {
     let summary = '読めませんでした';
-    if (env) summary = resources(env)(push);
+    if (env) summary = resources(env, capacity, now)(push);
     else push('caution', 'サーバーの資源を読めませんでした', null, '続くなら技術者に知らせる', '07-server');
     const d = m.disk.backup;
     if (d && d.total > 0 && (1 - d.free / d.total) * 100 >= OPS_HEALTH_RULES.diskCaution) {
@@ -414,11 +426,12 @@ function machineUpdate(m: MachineStatus): Judge {
  *
  * @param machine 「サーバー」の様子（読めなければ `null`）
  * @param runtime 動いている環境（読めなければ `null`）
+ * @param capacity 直近 7 日の業務の待ちとサーバーの資源（読めなければ、余力の判断を出さない）
  */
-export function machineHealth(machine: MachineStatus | null, runtime: RuntimeEnvironment | null, now: number = Date.now()): OpsHealthView {
+export function machineHealth(machine: MachineStatus | null, runtime: RuntimeEnvironment | null, now: number = Date.now(), capacity?: CapacityWeek | null): OpsHealthView {
   const v = combine(MACHINE_HEALTH_AREAS, {
     parts: machine ? parts(machine) : null,
-    resources: machine ? machineResources(runtime, machine) : (runtime ? resources(runtime) : null),
+    resources: machine ? machineResources(runtime, machine, capacity, now) : (runtime ? resources(runtime, capacity, now) : null),
     backup: machine ? machineBackup(machine, now) : null,
     update: machine ? machineUpdate(machine) : null,
     runtime: runtime ? runtimeJudge(runtime) : null,

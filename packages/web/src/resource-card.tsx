@@ -4,11 +4,12 @@
  * CPU の負荷・メモリー・Swap・ディスク・データベースの接続を、全体に対する割合の棒（80% で注意・90% で危険の色）で出し、
  * CPU の負荷・メモリー・Swap・ディスクの直近 24 時間（7 日に切り替え）の推移を折れ線で出す。図のライブラリは使わず SVG で描く。
  * 機械の通信量（受信と送信）は単位が違うので、現在の速度・直近 24 時間の合計と、別の折れ線で出す（第23.8.7節「ネットワークの様子」）。
+ * 業務の待ちは、余力の判断（足りている・数を増やす・サーバーを大きくする）と待ちの長さの折れ線で出す（第23.8.7節「業務の待ちと余力」）。
  * 色だけに頼らず、割合の数も必ず出す。取れなかった値は棒を出さずに「取得できなかった」と出す（推測で埋めない）。
  */
 
 import { useCallback, useEffect, useMemo, useState, type PointerEvent } from 'react';
-import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint } from '@m2office/shared';
+import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint, RunQueuePoint, RunQueueReport } from '@m2office/shared';
 
 /** 注意の色にする割合（%）。 */
 export const RESOURCE_WARN = 80;
@@ -68,6 +69,27 @@ const NET_SERIES = [
   { key: 'txMbps', label: '送信速度' },
 ] as const;
 type NetKey = (typeof NET_SERIES)[number]['key'];
+const QUEUE_SERIES = [
+  { key: 'waitMin', label: '全体の上限での待ち' },
+  { key: 'heldMin', label: '1 社の上限での待ち' },
+] as const;
+type QueueKey = (typeof QUEUE_SERIES)[number]['key'];
+type TrendKind = 'pct' | 'net' | 'queue';
+type TrendKey = SeriesKey | NetKey | QueueKey;
+/** 図の 1 点。種類ごとに持つ値が違うので、無い値は `null` とみなす。 */
+type TrendPoint = { at: string } & Partial<Record<TrendKey, number | null>>;
+const TREND: Record<TrendKind, { series: readonly { key: TrendKey; label: string }[]; name: string; text: (v: number) => string }> = {
+  pct: { series: SERIES, name: 'サーバーの資源の推移', text: (v) => pctText(v) },
+  net: { series: NET_SERIES, name: 'サーバーの通信速度の推移', text: (v) => mbpsText(v) },
+  queue: { series: QUEUE_SERIES, name: '業務の待ちの推移', text: (v) => minutesText(v) },
+};
+/** 待ちの長さ（分。60 分からは時間）。 */
+export const minutesText = (v: number) => (v >= 60 ? `${Math.round(v / 6) / 10} 時間` : `${v > 0 && v < 10 ? v.toFixed(1).replace(/\.0$/, '') : Math.round(v)} 分`);
+/** 待ちの図の縦軸の上（分。見やすい区切りに丸める）。 */
+export function queueAxisTop(max: number): number {
+  for (const t of [2, 5, 10, 20, 30, 60, 120, 240, 480, 960]) if (max <= t) return t;
+  return Math.ceil(max / 1440) * 1440;
+}
 
 const W = 640;
 const H = 200;
@@ -78,12 +100,12 @@ const PAD = { left: 54, right: 8, top: 12, bottom: 24 };
 const jst = (iso: string, o: Intl.DateTimeFormatOptions) => new Date(iso).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', ...o });
 
 /** 1 本の線の道（点の間が 2 区切り以上あいたら線を切る。止まっていた間をつながない）。 */
-function linePath<K extends string>(samples: readonly (RuntimeSamplePoint & Record<K, number | null>)[], key: K, step: number,
+function linePath(samples: readonly TrendPoint[], key: TrendKey, step: number,
   x: (t: number) => number, y: (v: number) => number): string {
   let d = '';
   let prev: number | null = null;
   for (const s of samples) {
-    const v = s[key];
+    const v = s[key] ?? null;
     const t = Date.parse(s.at);
     if (v === null) { prev = null; continue; }
     // 線の始まりには短い線を足す（前後が無い 1 点だけでも、丸い端で点として見える）
@@ -94,26 +116,26 @@ function linePath<K extends string>(samples: readonly (RuntimeSamplePoint & Reco
 }
 
 /**
- * 推移の折れ線。割合（%）の図と、通信の速さ（Mbps）の図で使う。
+ * 推移の折れ線。割合（%）・通信の速さ（Mbps）・業務の待ち（分）の図で使う。
  *
  * @param days 1 日（5 分ごと）か 7 日（30 分ごと）
- * @param kind 割合の図か通信の図か
+ * @param kind 図の種類
  */
-function Trend({ samples, days, kind = 'pct' }: { samples: RuntimeSamplePoint[]; days: RuntimeSampleDays; kind?: 'pct' | 'net' }) {
+function Trend({ samples, days, kind = 'pct' }: { samples: readonly TrendPoint[]; days: RuntimeSampleDays; kind?: TrendKind }) {
   const [hover, setHover] = useState<number | null>(null);
   const end = Date.now();
   const start = end - days * 86_400_000;
   const step = (days > 1 ? 30 : 5) * 60_000;
-  const series: readonly { key: SeriesKey | NetKey; label: string }[] = kind === 'net' ? NET_SERIES : SERIES;
+  const { series, name: label, text: valueText } = TREND[kind];
   const top = useMemo(() => {
     if (kind === 'net') return netAxisTop(Math.max(0, ...samples.flatMap((s) => [s.rxMbps ?? 0, s.txMbps ?? 0])));
+    if (kind === 'queue') return queueAxisTop(Math.max(0, ...samples.flatMap((s) => [s.waitMin ?? 0, s.heldMin ?? 0])));
     const cpuMax = Math.max(0, ...samples.map((s) => s.cpu ?? 0));
     return cpuMax > 100 ? Math.ceil(cpuMax / 50) * 50 : 100;
   }, [samples, kind]);
   const x = (t: number) => PAD.left + ((t - start) / (end - start)) * (W - PAD.left - PAD.right);
   const y = (v: number) => PAD.top + (1 - v / top) * (H - PAD.top - PAD.bottom);
-  const valueText = (v: number) => (kind === 'net' ? mbpsText(v) : pctText(v));
-  const gridValues = kind === 'net' ? [0, top / 2, top] : [0, 50, 100, ...(top > 100 ? [top] : [])];
+  const gridValues = kind !== 'pct' ? [0, top / 2, top] : [0, 50, 100, ...(top > 100 ? [top] : [])];
   // 横軸の目盛り: 1 日は 6 時間ごと、7 日は 1 日ごと（日本の時刻の区切り）
   const ticks = useMemo(() => {
     const unit = days > 1 ? 86_400_000 : 6 * 3_600_000;
@@ -131,12 +153,11 @@ function Trend({ samples, days, kind = 'pct' }: { samples: RuntimeSamplePoint[];
     setHover(best);
   };
   const h = hover !== null ? samples[hover] : null;
-  const label = kind === 'net' ? 'サーバーの通信速度の推移' : 'サーバーの資源の推移';
   return (
     <div className="rc-trend">
       <p className="rc-readout small" aria-live="polite">
         {h
-          ? <>{jst(h.at, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}　{series.map((s) => `${s.label} ${h[s.key] === null ? '—' : valueText(h[s.key]!)}`).join('・')}</>
+          ? <>{jst(h.at, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}　{series.map((s) => `${s.label} ${h[s.key] == null ? '—' : valueText(h[s.key]!)}`).join('・')}</>
           : series.map((s) => <span key={s.key} className="rc-legend"><i className={`rc-swatch ${s.key}`} />{s.label}</span>)}
       </p>
       <svg className="rc-svg" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${label}（${days > 1 ? '7 日' : '24 時間'}）`}
@@ -144,10 +165,10 @@ function Trend({ samples, days, kind = 'pct' }: { samples: RuntimeSamplePoint[];
         {gridValues.map((v) => (
           <g key={v}>
             <line className="rc-grid" x1={PAD.left} x2={W - PAD.right} y1={y(v)} y2={y(v)} />
-            <text className="rc-axis" x={PAD.left - 4} y={y(v)} textAnchor="end" dominantBaseline="middle">{kind === 'net' ? (v === 0 ? '0' : mbpsText(v)) : `${v}%`}</text>
+            <text className="rc-axis" x={PAD.left - 4} y={y(v)} textAnchor="end" dominantBaseline="middle">{kind === 'pct' ? `${v}%` : v === 0 ? '0' : valueText(v)}</text>
           </g>
         ))}
-        {/* 通信の図には注意の線を引かない（回線の上限は契約によって違い、機械からは分からないため） */}
+        {/* 通信と待ちの図には注意の線を引かない（回線の上限は契約によって違い、待ちは続いているかで判断するため） */}
         {kind === 'pct' && <line className="rc-limit warn" x1={PAD.left} x2={W - PAD.right} y1={y(RESOURCE_WARN)} y2={y(RESOURCE_WARN)} />}
         {kind === 'pct' && <line className="rc-limit danger" x1={PAD.left} x2={W - PAD.right} y1={y(RESOURCE_DANGER)} y2={y(RESOURCE_DANGER)} />}
         {ticks.map((t) => (
@@ -172,16 +193,17 @@ function Trend({ samples, days, kind = 'pct' }: { samples: RuntimeSamplePoint[];
  */
 export function ResourceCard({ env, loadSamples, filesBytes, refresh = 0 }: {
   env: RuntimeEnvironment;
-  loadSamples: (days: RuntimeSampleDays) => Promise<{ samples: RuntimeSamplePoint[]; net?: RuntimeNetTotal }>;
+  loadSamples: (days: RuntimeSampleDays) => Promise<{ samples: RuntimeSamplePoint[]; net?: RuntimeNetTotal; queue?: RunQueueReport }>;
   filesBytes?: number | null;
   refresh?: number;
 }) {
   const [days, setDays] = useState<RuntimeSampleDays>(1);
   const [samples, setSamples] = useState<RuntimeSamplePoint[] | null>(null);
   const [net, setNet] = useState<RuntimeNetTotal | null>(null);
+  const [queue, setQueue] = useState<RunQueueReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const read = useCallback(() => {
-    loadSamples(days).then((r) => { setSamples(r.samples); setNet(r.net ?? null); setError(null); }).catch(() => setError('推移を読み込めませんでした'));
+    loadSamples(days).then((r) => { setSamples(r.samples); setNet(r.net ?? null); setQueue(r.queue ?? null); setError(null); }).catch(() => setError('推移を読み込めませんでした'));
   }, [loadSamples, days]);
   useEffect(() => { read(); const t = window.setInterval(read, 300_000); return () => clearInterval(t); }, [read, refresh]);
 
@@ -218,8 +240,32 @@ export function ResourceCard({ env, loadSamples, filesBytes, refresh = 0 }: {
         : !samples ? null
           : samples.length === 0 ? <p className="muted small">まだ記録がありません</p>
             : <Trend samples={samples} days={days} />}
+      {queue && <QueueSection queue={queue} days={days} />}
       {samples && <NetSection samples={samples} net={net} days={days} />}
     </div>
+  );
+}
+
+/**
+ * 業務の待ちと余力の判断（第23.8.7節「業務の待ちと余力」）。待ちが無かったときは図を出さない（真っ平らな線を見せない）。
+ */
+function QueueSection({ queue, days }: { queue: RunQueueReport; days: RuntimeSampleDays }) {
+  const { capacity: c, now, points } = queue;
+  const waited = points.some((p: RunQueuePoint) => p.waitMin > 0 || p.heldMin > 0);
+  return (
+    <>
+      <div className="rc-trend-head">
+        <h4>業務の待ち</h4>
+        <span className={`badge ${c.action ? 'warn' : c.kind === 'ok' ? 'ok' : 'muted-badge'}`}>{c.title}</span>
+      </div>
+      <dl className="kv rc-net">
+        <dt>現在</dt>
+        <dd>{now ? `実行中 ${now.running} ／ ${now.lanes} 件・待ち ${now.waiting + now.held} 件` : '取得できなかった'}</dd>
+        <dt>判断の理由</dt><dd>{c.detail}</dd>
+        {c.action && <><dt>すること</dt><dd>{c.action}</dd></>}
+      </dl>
+      {waited && <Trend samples={points} days={days} kind="queue" />}
+    </>
   );
 }
 

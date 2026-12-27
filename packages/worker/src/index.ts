@@ -1073,12 +1073,17 @@ const profiles = new ProfileBuilder({
   agentName: async (tenantId, agentId) => (await hub.forTenant(tenantId)).allAgents.find((a) => a.id === agentId)?.name ?? agentId,
 });
 
-/** 業務の実行を同時に進めるところ（仕様書 第9.3節「同時に動かす数」）。 */
+/** 同時に動かす数の上限（全体と 1 社。仕様書 第9.3節「同時に動かす数」）。 */
+const RUN_LANES_MAX = laneCount(process.env['RUN_LANES'], RUN_LANES);
+const RUN_LANES_TENANT_MAX = laneCount(process.env['RUN_LANES_PER_TENANT'], RUN_LANES_PER_TENANT);
+/** 業務の実行を同時に進めるところ。 */
 const lanes = new RunLanes({
-  max: laneCount(process.env['RUN_LANES'], RUN_LANES),
-  claim: () => repo.claimNextRun(laneCount(process.env['RUN_LANES_PER_TENANT'], RUN_LANES_PER_TENANT), RUN_STALE_MS),
+  max: RUN_LANES_MAX,
+  claim: () => repo.claimNextRun(RUN_LANES_TENANT_MAX, RUN_STALE_MS),
   work: advanceRun, log,
 });
+// 1 分ごとに、業務の待ちを数えて置く。どれだけ待たされたかと、待ちのわけ（全体の上限か 1 社の上限か）を後から確かめ、余力を判断する（第23.8.7節「業務の待ちと余力」）
+setInterval(() => void runtimeBeats.sampleQueue(RUN_LANES_MAX, RUN_LANES_TENANT_MAX, RUN_STALE_MS).catch((err) => log.warn('業務の待ちを記録できませんでした', { err })), WORKER_BEAT_INTERVAL_MS).unref();
 
 /** 取り出した実行を、終わるか承認待ちになるまで進める。 */
 async function advanceRun(run: Run): Promise<void> {
@@ -1212,13 +1217,14 @@ const onsiteLaw = onsite ? (() => {
 
 /** いまの「サーバー」の全体の状態（「サーバー」の API と同じ材料。読めない部分は null にして注意にする）。 */
 async function machineHealthNow() {
-  const [status, runtime] = await Promise.all([
+  const [status, runtime, capacity] = await Promise.all([
     machineStatus(machineConfigFromEnv(process.env, appVersion())).catch(() => null),
     Promise.all([runtimeBeats.read(), runtimeBeats.postgresVersion().catch(() => null), runtimeBeats.database().catch(() => null)])
       .then(([beats, postgres, database]) => runtimeEnvironment(beats, postgres, { deployment: 'onsite', debug: process.env['M2O_DEBUG'] === 'true', inference: inferenceText(localLlmFromEnv(process.env), 'onsite'), database }))
       .catch(() => null),
+    runtimeBeats.capacityWeek().catch(() => null),
   ]);
-  return machineHealth(status, runtime);
+  return machineHealth(status, runtime, Date.now(), capacity);
 }
 
 /** 会議の後の議事録を見回る間隔（10 分）。 */

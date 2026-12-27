@@ -18,7 +18,7 @@ import type { BkSoleAnswers, BkSoleChecks, BkSoleStatementView } from '@m2office
 import type { Project, ProjectAlert, ProjectCalendarChoice, ProjectEvent, ProjectForEmployee, ProjectImpact, ProjectLink, ProjectLinkedInfo, ProjectMember, ProjectPartner, ProjectStatus, ProjectTask, ProjectTaskRef, ProjectTaskStatus, ProjectVisibility } from '@m2office/shared';
 import type { AnyCompanyRuleKind, CompanyRuleAnswer, CompanyRuleDocKind, CompanyRuleDraftView, CompanyRuleReading, CompanyRulesOverview, RuleTermsCheck, WorkRulesForm } from '@m2office/shared';
 import type { ExportExternalView, ExportOptionsView, ExportRequest, ExportResultView, ExportSourceKind } from '@m2office/shared';
-import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint, NodeSecurityNotice, DeliveryView, DataRecipient, InventoryMarketCheck, InventoryUsageRow, InventoryWeeklyUsage, CardCorners, CardEnglish, LibraryFacets, LibraryItem, LibraryGraph, LibraryItemPage, LibraryItemView, LibraryMailState, LibraryProgress, LibraryShareScope, PrintDesign, PrintDesignDetailView, PrintKind, PrintSize, PrintState,
+import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint, RunQueueReport, NodeSecurityNotice, DeliveryView, DataRecipient, InventoryMarketCheck, InventoryUsageRow, InventoryWeeklyUsage, CardCorners, CardEnglish, LibraryFacets, LibraryItem, LibraryGraph, LibraryItemPage, LibraryItemView, LibraryMailState, LibraryProgress, LibraryShareScope, PrintDesign, PrintDesignDetailView, PrintKind, PrintSize, PrintState,
   Approval, Artifact, Brief, InventoryOrder, Notification, Run, RunStep, Schedule, ScheduleRule, Tenant,
   TenantSettings, User, UserSettings, CardFields, Contact, ContactChange, ContactScope,
   InventoryItem, InventoryItemKind, InventoryItemView, InventoryLocation, InventoryMove, InventoryMoveKind, InventoryOutPurpose, InventorySettings, InventoryStockRow, InventoryTaxReview,
@@ -223,7 +223,7 @@ function machineFns(base: string) {
     /** 動いている環境（仕様書 第8.6.7.1節）。 */
     runtime: () => call<RuntimeEnvironment>(`${base}/runtime`),
     /** 機械の資源の推移と直近 24 時間の通信量（仕様書 第23.8.7節「機械の資源の図」「ネットワークの様子」）。 */
-    runtimeSamples: (days: RuntimeSampleDays) => call<{ samples: RuntimeSamplePoint[]; net: RuntimeNetTotal }>(`${base}/runtime/samples?days=${days}`),
+    runtimeSamples: (days: RuntimeSampleDays) => call<{ samples: RuntimeSamplePoint[]; net: RuntimeNetTotal; queue: RunQueueReport }>(`${base}/runtime/samples?days=${days}`),
     /** 機械のシステムログ（仕様書 第16.10.4節）。 */
     systemLogs: (q: SystemLogQuery) => call<SystemLogPage>(`${base}/logs?${logQuery(q)}`),
     systemLogDigests: (q: SystemLogQuery) => call<{ items: SystemLogDigestView[] }>(`${base}/logs/digests?${logQuery(q)}`),

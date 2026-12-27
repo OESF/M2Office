@@ -23,7 +23,7 @@ const ANSWERS = {
   GEMINI_API_KEY: '', GOOGLE_LOGIN_CLIENT_ID: '', GOOGLE_LOGIN_CLIENT_SECRET: '', M2O_OPS_ALERT_WEBHOOK: 'https://chat.googleapis.com/v1/spaces/AAA/messages?key=k&token=t', SECRET_KEY: 'k'.repeat(64),
   DB_OWNER_PASSWORD: 'owner-pass', DB_APP_PASSWORD: 'app-pass', DB_OPS_PASSWORD: 'ops-pass',
   RELEASE_DIR: '/opt/m2office/app/dist-release', DATA_DIR: '/var/lib/m2office', LOG_DIR: '/var/log/m2office', CADDY_LOG_DIR: '/var/log/caddy',
-  SITE_DIR: '/var/www/m2office-site', API_PORT: '3101', OPS_PORT: '3102', SIGNUP_PORT: '3103', DB_SIGNUP_PASSWORD: 'x', SIGNUP_SECRET: 'x', DEMO_SUBDOMAIN: 'demo',
+  SITE_DIR: '/var/www/m2office-site', API_PORT: '3101', OPS_PORT: '3102', SIGNUP_PORT: '3103', DB_SIGNUP_PASSWORD: 'x', SIGNUP_SECRET: 'x', DEMO_SUBDOMAIN: 'demo', RUN_LANES: '6', RUN_LANES_PER_TENANT: '',
 };
 
 /** 雛形を埋めて、出力先を返す。 */
@@ -70,6 +70,9 @@ test('雛形がすべて埋まり、API は機械の中だけで待ち受ける�
     assert.match(env, /^OPS_GOOGLE_DOMAIN=example\.jp,partner\.example\.co\.jp$/m);
     // 体験版の入口の名前（第23.3.2節）
     assert.match(env, /^DEMO_SUBDOMAIN=demo$/m);
+    // 業務を同時に動かす数は、変えた値が残る。空なら既定（第9.3節）
+    assert.match(env, /^RUN_LANES=6$/m);
+    assert.match(env, /^RUN_LANES_PER_TENANT=$/m);
     // 警戒のときの知らせの受け口（第23.8.7節「警戒のときの知らせ」）。URL の ? と & はそのまま入る
     assert.match(env, /^M2O_OPS_ALERT_WEBHOOK=https:\/\/chat\.googleapis\.com\/v1\/spaces\/AAA\/messages\?key=k&token=t$/m);
     const api = readFileSync(join(out, 'systemd/m2office-api.service'), 'utf8');

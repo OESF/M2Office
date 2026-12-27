@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
 import {
   holdUpdates, machineDir, onsiteLawView, writeOnsiteLawSwitch,
-  appPath, backupConfigFromEnv, machineConfigFromEnv, machineStatus, machineHealth, requestBackup, runtimeEnvironment, sampleDays, inferenceText, localLlmFromEnv,
+  appPath, backupConfigFromEnv, machineConfigFromEnv, machineStatus, machineHealth, capacityView, queueNow, requestBackup, runtimeEnvironment, sampleDays, inferenceText, localLlmFromEnv,
 } from '@m2office/core';
 import type { AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
@@ -42,8 +42,8 @@ export function machineRoute(deps: AppDeps) {
     if (deps.ai.deployment() !== 'onsite') return c.json({ error: 'ローカルの形だけで使えます' }, 404);
     const version = (() => { try { return (JSON.parse(readFileSync(appPath('package.json'), 'utf8')) as { version?: string }).version ?? '0'; } catch { return '0'; } })();
     // 稼働環境を読めなければ null にし、その区分を「読めませんでした」にする（推測しない）
-    const [status, runtime] = await Promise.all([machineStatus(machineConfigFromEnv(process.env, version)), readRuntime().catch(() => null)]);
-    return c.json({ ...status, health: machineHealth(status, runtime) });
+    const [status, runtime, capacity] = await Promise.all([machineStatus(machineConfigFromEnv(process.env, version)), readRuntime().catch(() => null), deps.runtime.store.capacityWeek().catch(() => null)]);
+    return c.json({ ...status, health: machineHealth(status, runtime, Date.now(), capacity) });
   });
 
   /**
@@ -60,12 +60,15 @@ export function machineRoute(deps: AppDeps) {
   /**
    * 機械の資源の推移（第23.8.7節「機械の資源の図」）。`?days=1`（既定。5 分ごと）か `?days=7`（30 分ごと）。クラウドの形では 404。
    *
-   * @remarks 使っている割合（%）と通信の速さ・直近 24 時間の通信量の合計（`net`。第23.8.7節「ネットワークの様子」）だけを返す。秘密の値・業務の中身・個人の情報は返さない
+   * 業務の待ちの推移と余力の判断（`queue`。第23.8.7節「業務の待ちと余力」）も返す。
+   *
+   * @remarks 使っている割合（%）と通信の速さ・直近 24 時間の通信量の合計（`net`。第23.8.7節「ネットワークの様子」）・業務の待ちの数だけを返す。秘密の値・業務の中身・個人の情報は返さない
    */
   app.get('/runtime/samples', async (c) => {
     if (deps.ai.deployment() !== 'onsite') return c.json({ error: 'ローカルの形だけで使えます' }, 404);
-    const [samples, net] = await Promise.all([deps.runtime.store.samples(sampleDays(c.req.query('days'))), deps.runtime.store.netTotal()]);
-    return c.json({ samples, net });
+    const [days, store] = [sampleDays(c.req.query('days')), deps.runtime.store];
+    const [samples, net, points, week] = await Promise.all([store.samples(days), store.netTotal(), store.queuePoints(days), store.capacityWeek()]);
+    return c.json({ samples, net, queue: { points, now: queueNow(week), capacity: capacityView(week, { onsite: true }) } });
   });
 
   /**

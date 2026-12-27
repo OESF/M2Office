@@ -8,7 +8,8 @@
 import type { EvidencePackage, SystemLogDigest, SystemLogFilter, SystemLogLine } from '../log/store.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type pg from 'pg';
-import type { BkSampleScene, RuntimeBeat, RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint, TaxRateEntry } from '@m2office/shared';
+import { queuePointFromRow } from './capacity.js';
+import type { BkSampleScene, CapacityWeek, RunQueuePoint, RuntimeBeat, RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint, TaxRateEntry } from '@m2office/shared';
 import { beatFromRow, databaseFromRow, DATABASE_USAGE_SQL, netTotalFromRow, samplePointFromRow } from '../machine/runtime.js';
 import type { NewTenantInput, OperatorRole } from './rules.js';
 import type { IncidentImpact, ServiceIncident } from './incidents.js';
@@ -609,6 +610,18 @@ export class OpsStore {
   async runtimeSamples(days: RuntimeSampleDays): Promise<RuntimeSamplePoint[]> {
     const { rows } = await this.pool.query('select * from ops.runtime_sample_points($1)', [days]);
     return rows.map(samplePointFromRow);
+  }
+
+  /** 業務の待ちの推移（第23.8.7節「業務の待ちと余力」。決めた関数 ops.run_queue_points() で読む）。 */
+  async runQueuePoints(days: RuntimeSampleDays): Promise<RunQueuePoint[]> {
+    const { rows } = await this.pool.query('select * from ops.run_queue_points($1)', [days]);
+    return rows.map(queuePointFromRow);
+  }
+
+  /** 直近 7 日の、業務の待ちとサーバーの資源のまとめ（決めた関数 ops.capacity_week() で読む）。 */
+  async capacityWeek(): Promise<CapacityWeek> {
+    const { rows } = await this.pool.query<{ w: CapacityWeek }>('select ops.capacity_week() as w');
+    return rows[0]!.w;
   }
 
   /** 直近 24 時間の通信量の合計（第23.8.7節「ネットワークの様子」。決めた関数 ops.runtime_net_total() で読む）。 */

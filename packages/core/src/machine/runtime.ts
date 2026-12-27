@@ -15,9 +15,10 @@ import { readFile } from 'node:fs/promises';
 import os from 'node:os';
 import type pg from 'pg';
 import {
-  nodeSupport, type NodeSecurityNotice, type RuntimeBeat, type RuntimeEnvironment, type RuntimeMachine, type RuntimeNetTotal, type RuntimeProcess, type RuntimeSampleDays, type RuntimeSamplePoint,
+  nodeSupport, type CapacityWeek, type RunQueuePoint, type NodeSecurityNotice, type RuntimeBeat, type RuntimeEnvironment, type RuntimeMachine, type RuntimeNetTotal, type RuntimeProcess, type RuntimeSampleDays, type RuntimeSamplePoint,
 } from '@m2office/shared';
 import { diskSpace } from './backup.js';
+import { queuePointFromRow } from '../ops/capacity.js';
 import { createPool } from '../repository/pool.js';
 import type { LocalLlmConfig } from '../llm/local.js';
 
@@ -189,6 +190,18 @@ export interface RuntimeBeatStore {
   samples(days: RuntimeSampleDays): Promise<RuntimeSamplePoint[]>;
   /** 直近 24 時間の通信量の合計（第23.8.7節「ネットワークの様子」）。 */
   netTotal(): Promise<RuntimeNetTotal>;
+  /**
+   * いまの業務の待ちを数えて置き、7 日より古いものを消す（ワーカーが 1 分ごとに呼ぶ。第23.8.7節「業務の待ちと余力」）。
+   *
+   * @param lanes 同時に動かす数の上限（全体）
+   * @param perTenant 同時に動かす数の上限（1 社）
+   * @param staleMs 生きている印がこれより古い実行は、動いている数に入れない
+   */
+  sampleQueue(lanes: number, perTenant: number, staleMs: number): Promise<void>;
+  /** 業務の待ちの推移。 */
+  queuePoints(days: RuntimeSampleDays): Promise<RunQueuePoint[]>;
+  /** 直近 7 日の、業務の待ちとサーバーの資源のまとめ（余力の判断の材料）。 */
+  capacityWeek(): Promise<CapacityWeek>;
   /** データベースの大きさと接続の数・上限（取れなければ `null`）。 */
   database(): Promise<RuntimeEnvironment['database']>;
 }
@@ -275,6 +288,20 @@ export class PostgresRuntimeBeatStore implements RuntimeBeatStore {
   async netTotal(): Promise<RuntimeNetTotal> {
     const { rows } = await this.pool.query('select * from runtime_net_total(24)').catch(() => ({ rows: [] }));
     return netTotalFromRow(rows[0]);
+  }
+
+  async sampleQueue(lanes: number, perTenant: number, staleMs: number): Promise<void> {
+    await this.pool.query(`select m2o_sample_run_queue($1, $2, $3 * interval '1 millisecond')`, [lanes, perTenant, staleMs]);
+  }
+
+  async queuePoints(days: RuntimeSampleDays): Promise<RunQueuePoint[]> {
+    const { rows } = await this.pool.query('select * from run_queue_points($1)', [days]);
+    return rows.map(queuePointFromRow);
+  }
+
+  async capacityWeek(): Promise<CapacityWeek> {
+    const { rows } = await this.pool.query<{ w: CapacityWeek }>('select capacity_week() as w');
+    return rows[0]!.w;
   }
 
   async database(): Promise<RuntimeEnvironment['database']> {

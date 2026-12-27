@@ -94,6 +94,10 @@ sudo /Library/M2Office/app/deploy/onsite/update.sh --tag v0.19.0
 - 結果は管理者ページの「サーバー」の「更新」に出る。失敗したら会社の管理者に知らせが届く。会社の管理者は「サーバー」で自動の更新を延ばせる。
 - `update.sh` は入口（Caddy）に触れない。`brew upgrade caddy` をすると、Caddy に足した DNS の事業者のつなぎが外れる。そのときは `setup.sh` を走らせ直す（足し直して入口を動かし直す。M2Medical と同じサーバーなら、M2Medical のつなぎも足し直す）。
 
+## 業務を同時に動かす数
+
+既定は、全体で 4 件・1 社で 2 件（仕様書 第9.3節）。「サーバー」の「業務の待ち」に「同時に動かす数を増やす時期です」と出たら、`/Library/M2Office/m2office.env` の `RUN_LANES`（全体）と `RUN_LANES_PER_TENANT`（1 社）を、画面の「すること」の数に直し、ワーカーを起動し直す（`sudo launchctl kickstart -k system/jp.m2office.worker`）。`setup.sh` を走らせ直しても、直した数は残る。
+
 ## 制度の見回り
 
 税・社会保険・労務の制度の変更は、M2Office の更新で届きます。更新を待たずに気づきたい会社は、管理者ページの「サーバー」の「制度の見回り」を入れます（初めは切）。

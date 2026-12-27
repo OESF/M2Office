@@ -195,3 +195,70 @@ export interface RuntimeNetTotal {
 
 /** 推移を見る長さ（日）。 */
 export type RuntimeSampleDays = 1 | 7;
+
+/** 業務の待ちの、ある時点の様子（ワーカーが 1 分ごとに置く。第23.8.7節「業務の待ちと余力」）。待ちの長さは秒。 */
+export interface RunQueueNow {
+  at: string;
+  /** 同時に動かす数の上限（全体と 1 社）。 */
+  lanes: number;
+  perTenant: number;
+  running: number;
+  /** 全体の上限で待っている数と、1 社の上限で待っている数。それぞれのいちばん長い待ち。 */
+  waiting: number;
+  held: number;
+  waitS: number;
+  heldS: number;
+}
+
+/** 待ちのまとめ。`days` は 1 分以上の待ちが 10 分以上あった日の数、`minutes` は待ちのあった分の数。 */
+export interface RunQueueWait {
+  days: number;
+  minutes: number;
+  maxS: number;
+}
+
+/** 直近 7 日の、業務の待ちとサーバーの資源のまとめ（余力の判断の材料）。取れなかった値は `null`。 */
+export interface CapacityWeek {
+  now: RunQueueNow | null;
+  queueSince: string | null;
+  wait: RunQueueWait;
+  held: RunQueueWait;
+  machineSince: string | null;
+  /** メモリーの使用の平均（%）。 */
+  memory: number | null;
+  /** CPU の負荷が、1 時間の平均でコアの数以上だった時間の数。 */
+  cpuHours: number;
+  /** Swap を平均 10% 以上使った日の数。macOS は `null`（空いても減らず、大きさも変わるので数えない）。 */
+  swapDays: number | null;
+  /** ディスクの使用（%。いちばん新しい値）。 */
+  disk: number | null;
+}
+
+/** 余力の判断の種類。`recording` は記録が足りない。 */
+export type CapacityKind = 'recording' | 'ok' | 'lanes' | 'server' | 'both' | 'disk';
+
+/** 余力の判断（画面と知らせに出す文）。 */
+export interface CapacityView {
+  kind: CapacityKind;
+  title: string;
+  /** 理由の数。 */
+  detail: string;
+  /** すること。無ければ `null`。 */
+  action: string | null;
+}
+
+/** 業務の待ちの推移の 1 点（その区切りの中のいちばん長い待ち。分）。 */
+export interface RunQueuePoint {
+  at: string;
+  waitMin: number;
+  heldMin: number;
+  running: number;
+  lanes: number;
+}
+
+/** 業務の待ちの欄に出すもの（推移・いまの様子・余力の判断）。`now` は、ワーカーの記録が 3 分より古ければ `null`。 */
+export interface RunQueueReport {
+  points: RunQueuePoint[];
+  now: RunQueueNow | null;
+  capacity: CapacityView;
+}

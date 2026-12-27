@@ -549,7 +549,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `GET /v1/admin/service-report` | 管理者: 月ごとの稼働の報告（稼働率（計画停止を除く）・止まった時間・計画停止の時間・その会社に関わる障害の経過）と、いま続いている障害。`reports` は新しい月から 12 か月まで（会社を作った月まで）、`report` は今月。`?month=YYYY-MM` なら、その月の `report` だけ（仕様書 第16.11.3節 G-9） |
 | `GET /v1/admin/machine` | 管理者: ローカルの形の「サーバー」の様子（版・各部の動き・ディスク・証明書・ローカル AI・バックアップ。仕様書 第8.6.7節）と全体の状態（`health`。core の `machineHealth`。第23.8.7節「全体の状態」）。クラウドの形では 404 |
 | `GET /v1/admin/machine/runtime` | 管理者: 稼働環境（M2Office の版・API とワーカーの Node.js の段階とサポートの終わり・PostgreSQL・OS と CPU・メモリー・稼働の形・推論・起動の時刻。API とワーカーが 5 分ごとに置く `runtime_beats` から組み立てる。仕様書 第8.6.7.1節）。クラウドの形では 404（運営の `/v1/ops/runtime` だけ）。データベースの大きさと接続の数・上限（`database`）も返す |
-| `GET /v1/admin/machine/runtime/samples?days=1\|7` | 管理者: サーバーの資源の推移（CPU の負荷・メモリー・Swap・ディスクの使っている割合 % と、受けた・送った通信の速さ Mbps。1 日は 5 分ごと、7 日は 30 分ごと。API が 5 分ごとに `runtime_samples` に置き 7 日で消す）と、直近 24 時間の通信量の合計（`net`）。仕様書 第23.8.7節「機械の資源の図」「ネットワークの様子」。クラウドの形では 404 |
+| `GET /v1/admin/machine/runtime/samples?days=1\|7` | 管理者: サーバーの資源の推移（CPU の負荷・メモリー・Swap・ディスクの使っている割合 % と、受けた・送った通信の速さ Mbps。1 日は 5 分ごと、7 日は 30 分ごと。API が 5 分ごとに `runtime_samples` に置き 7 日で消す）と、直近 24 時間の通信量の合計（`net`）、業務の待ちの推移と余力の判断（`queue`。core の `capacityView`）。仕様書 第23.8.7節「機械の資源の図」「ネットワークの様子」「業務の待ちと余力」。クラウドの形では 404 |
 | `POST /v1/admin/machine/backup` | 管理者: 今すぐバックアップを取る（ワーカーが次の見回りで取る。202。バックアップの置き場が無ければ 400） |
 | `GET・PUT /v1/admin/machine/law-watch` | 管理者（ローカルの形だけ）: 制度の見回りの様子（前の見回り・読めなかった先・届けなかったもの）と、入り切り（本文 `on`。監査ログに残す。仕様書 第59.13節） |
 | `GET /v1/admin/machine/logs` | 管理者（ローカルの形だけ。クラウドの形は 404）: システムログ（`from`・`to`・`levels`・`service`・`q`・`requestId`・`runId`・`before`・`beforeId`。新しい順に 200 件）。最初の 1 回を監査ログ `log.view` に残す（仕様書 第16.10.4節） |
@@ -788,7 +788,7 @@ src/signup/           申し込みの口（別のプロセス。仕様書 第23.
 | GET | `/v1/ops/health` | 全体の状態だけ（どの画面にも出す警戒の帯のため。第23.8.7節「警戒のときの知らせ」）。運営のプロセスは、`M2O_OPS_ALERT_WEBHOOK` があれば同じ判断を 5 分ごとに行い、警戒を Google Chat か Slack へ知らせる | すべて |
 | GET | `/v1/ops/server` | サーバー全体の稼働状況と社外バックアップの様子（毎晩のバックアップの結果・置き場の中身の一覧・戻せる範囲・変更の記録を送った様子・更新の前の戻す点・次の予定。第20.4.6節・第23.8.7節「控えの様子」）と、入口の守りと VPN の様子（`edge`。CrowdSec・国の遮断・WAF・証明書・WireGuard の数。VPS の `m2office-edge-status` が書くファイルを読むだけ。第23.8.7節「ネットワークの様子」）と、全体の状態（`health`。平常・注意・警戒、対応が要るもの（すること・手順付き）、区分ごとの札。core の `opsHealth` が決める。第23.8.7節「全体の状態」） | すべて |
 | GET | `/v1/ops/runtime` | 稼働環境（仕様書 第8.6.7.1節。決めた関数 `ops.runtime_beats()` で読む）。データベースの大きさと接続の数・上限も返す | すべて |
-| GET | `/v1/ops/runtime/samples?days=1\|7` | サーバーの資源の推移（使っている割合 % と通信の速さ Mbps）と、直近 24 時間の通信量の合計（`net`。バイト）。仕様書 第23.8.7節「機械の資源の図」「ネットワークの様子」。決めた関数 `ops.runtime_sample_points()`・`ops.runtime_net_total()` で読む | すべて |
+| GET | `/v1/ops/runtime/samples?days=1\|7` | サーバーの資源の推移（使っている割合 % と通信の速さ Mbps）と、直近 24 時間の通信量の合計（`net`。バイト）、業務の待ちの推移と余力の判断（`queue`。core の `capacityView`）。仕様書 第23.8.7節「機械の資源の図」「ネットワークの様子」「業務の待ちと余力」。決めた関数 `ops.runtime_sample_points()`・`ops.runtime_net_total()`・`ops.run_queue_points()`・`ops.capacity_week()` で読む | すべて |
 | GET | `/v1/ops/help?q=` | 運営者のヘルプの章の一覧（運営者マニュアル `docs/ops-manual/`。`q` で題と本文を絞り込む。置き場は `OPS_MANUAL_DIR` で変えられる。仕様書 第23.8.16節） | すべて |
 | GET | `/v1/ops/help/:id` | 運営者のヘルプの 1 章（本文は Markdown。「第 N 章」は `NN-名前.md` へのリンク） | すべて |
 | GET | `/v1/ops/help/images/:name` | 運営者マニュアルの図（`docs/ops-manual/images/` の SVG だけ。スクリプトと外の読み込みを止める `Content-Security-Policy` を付ける。仕様書 第23.8.16節「図」） | すべて |
