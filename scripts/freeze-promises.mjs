@@ -44,9 +44,13 @@ writeFileSync(at('tools.json'), `{\n${Object.entries(tools).map(([k, v]) => `${J
 const samples = join(ROOT, 'examples/extensions');
 let added = 0;
 for (const name of readdirSync(samples, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name)) {
-  const file = at(`crews/${name}.m2ext`);
-  if (existsSync(file) && !force) continue;
-  writeFileSync(file, (await packExtension(readExtensionDir(join(samples, name)))).data);
-  added++;
+  const { data } = await packExtension(readExtensionDir(join(samples, name)));
+  try {
+    writeFileSync(at(`crews/${name}.m2ext`), data, { flag: force ? 'w' : 'wx' });
+    added++;
+  } catch (error) {
+    // もうある写しは、出した版の形のまま残す
+    if (error.code !== 'EEXIST') throw error;
+  }
 }
 console.log(`約束の写しを残しました（v${version}。道具 ${Object.keys(tools).length}・クルー ${added} 件を書き出し）`);
