@@ -340,7 +340,7 @@ M2Office の設定の置き場（`/etc/m2office`）の見張りは、セット�
 | 症状 | まず確かめること |
 |---|---|
 | SSH で入れなくなった | Xserver の管理画面のコンソールで入り、`/etc/ssh/sshd_config.d/10-hardening.conf` と `sudo ufw status` を確かめる。直したら `sudo systemctl reload ssh` |
-| WireGuard でつながらない | 手元のアプリでトンネルが有効か（再起動のあとに切れていたら、手順 8 の「手元の端末を登録する」の 5 のオンデマンドを入れる。Mac なら `scutil --nc list` で `Connected` か）。VPS の上で `sudo wg show`（自分の `peer` があるか・`latest handshake` が出るか）と `sudo systemctl status wg-quick@wg0`。Xserver のパケットフィルターに UDP 51820 があるか。どうしても入れなければ、Xserver の管理画面のコンソールで入る |
+| WireGuard でつながらない | 前はつながっていたなら、まず第 22 章「VPN が通じないとき」のつなぎ直し。初めてなら、手元のアプリでトンネルが有効か（再起動のあとに切れていたら、手順 8 の「手元の端末を登録する」の 5 のオンデマンドを入れる。Mac なら `scutil --nc list` で `Connected` か）。VPS の上で `sudo wg show`（自分の `peer` があるか・`latest handshake` が出るか）と `sudo systemctl status wg-quick@wg0`。Xserver のパケットフィルターに UDP 51820 があるか。どうしても入れなければ、Xserver の管理画面のコンソールで入る |
 | メモリが足りず遅い | `free -h` と `top`。スワップを毎日使っていれば、運営に知らせてプランを上げる |
 | 自動の再起動が困る時間に起きた | `/etc/apt/apt.conf.d/52m2office-reboot` の時刻を確かめる（M2Office の更新の 3 時と重ねない） |
 
