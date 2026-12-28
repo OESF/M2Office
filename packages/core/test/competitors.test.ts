@@ -10,7 +10,7 @@ import { DEFAULT_TENANT_SETTINGS, REPORT_MAP_SOURCE_LINE, gatherMapSource, type 
 import { candidateMoves, changedFacts, confirmMoves, movesOf, sameFact } from '../src/competitors/analyze.js';
 import {
   CompetitorService, CompetitorWatch, MemoryCompetitorStore, MockPageFetcher, MOCK_SITES, StubLlmProvider, COMPETITOR_TOOLS,
-  checkUrl, crawlerUserAgent, isBlockedAddress, parseRobots, readHtml, robotsAllows,
+  checkUrl, crawlerUserAgent, encodeShiftJis, isBlockedAddress, pageText, parseRobots, readHtml, robotsAllows,
   type Repository, type ToolContext,
   suggestAnnouncements, competitorLinksFrom,
 } from '../src/index.js';
@@ -495,4 +495,49 @@ test('届ける人: 定期の見回りの結果を、管理者のほかに選ん
   const got = (id: string) => notes.filter((n) => n.userId === id && /競合の動き/.test(n.title)).length;
   assert.equal(got('boss'), 1, '管理者には届く');
   assert.equal(got('u1'), 1, '選んだ人にも届く');
+});
+
+/** Shift_JIS の 2 バイトの字を EUC-JP に直す（見本を作るため。半角カナは使わない）。 */
+function toEucJp(text: string): Uint8Array {
+  const s = encodeShiftJis(text);
+  const out: number[] = [];
+  for (let i = 0; i < s.length; i += 1) {
+    let a = s[i]!;
+    if (a < 0x80) { out.push(a); continue; }
+    let b = s[(i += 1)]!;
+    a = (a - (a >= 0xe0 ? 0xc1 : 0x81)) * 2 + 0x21;
+    if (b >= 0x9f) { a += 1; b -= 0x7e; } else b -= b >= 0x80 ? 0x20 : 0x1f;
+    out.push(a + 0x80, b + 0x80);
+  }
+  return Uint8Array.from(out);
+}
+
+test('文字コード: 印が後ろにあっても、無くても、中身と違っても、日本語を読める', () => {
+  const body = '<p>飲食料品の消費税率の引下げについて、お知らせします。ポスターとＱ＆Ａを掲載しました。</p>'.repeat(5);
+  const html = (meta: string, before = '') => `<!DOCTYPE html><html><head>${before}${meta}<title>税率</title></head><body>${body}</body></html>`;
+  // 飾りの指定が先に長く書かれ、印が 2 KB より後ろにある
+  const late = html('<meta http-equiv="Content-Type" content="text/html; charset=shift_jis">', `<style>${'.news-box { padding: 20px; }\n'.repeat(100)}</style>`);
+  assert.ok(late.indexOf('charset') > 2_048);
+  assert.equal(pageText(encodeShiftJis(late), 'text/html'), late);
+  // 印が無い
+  const none = html('');
+  assert.equal(pageText(encodeShiftJis(none), 'text/html'), none);
+  assert.equal(pageText(toEucJp(none), 'text/html'), none);
+  assert.equal(pageText(new TextEncoder().encode(none), 'text/html'), none);
+  // 印が中身と違う
+  const wrong = html('<meta charset="utf-8">');
+  assert.equal(pageText(encodeShiftJis(wrong), 'text/html; charset=UTF-8'), wrong);
+  const wrong2 = html('<meta charset="shift_jis">');
+  assert.equal(pageText(new TextEncoder().encode(wrong2), ''), wrong2);
+});
+
+test('文字コード: 少し壊れた字のあるページは印のとおりに読み、どう読んでも化けるページは読めなかったとする', () => {
+  const enc = new TextEncoder();
+  const few = Buffer.concat([enc.encode(`<meta charset="utf-8"><p>${'お知らせです。'.repeat(20)}`), Buffer.from([0xff, 0xfe, 0xff]), enc.encode('おわり</p>')]);
+  const text = pageText(few, 'text/html');
+  assert.ok(text.includes('お知らせです。') && text.includes('おわり'));
+  const noise = Buffer.concat([enc.encode('<p>'), Buffer.from(Array.from({ length: 400 }, (_, i) => (i % 2 ? 0xff : 0x80)))]);
+  assert.throws(() => pageText(noise, 'text/html'), /文字化け/);
+  // robots.txt は、添え書きが化けていても決まりを読む
+  assert.equal(robotsAllows(parseRobots(pageText(Buffer.concat([Buffer.from('# '), noise, Buffer.from('\nUser-agent: *\nDisallow: /private/\n')]), 'text/plain', 'text')), '/private/x'), false);
 });

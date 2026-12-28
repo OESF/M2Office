@@ -6,6 +6,7 @@
 
 import type pg from 'pg';
 import type { LawRun, LawTriage, LawWatchChange } from '@m2office/shared';
+import { BROKEN_CHAR } from '../competitors/fetcher.js';
 import { toLawGapRow, type LawGapRow } from '../law-bulletins/gaps.js';
 import { changeCode } from './handled.js';
 
@@ -54,6 +55,8 @@ export interface LawWatchStore {
   saveTellNote(id: string, note: string): Promise<void>;
   /** 読み直した中身に替える。見立てと、文を作れなかったわけは消す（読み直した文でやり直すため）。番号と状態は変えない。 */
   rewriteChange(id: string, c: LawChangeText): Promise<void>;
+  /** 文字化けした題名を、正しく読めた題名に直す（「ほかのページ」の題名も）。化けていない題名には触れない。 */
+  retitle(url: string, title: string): Promise<void>;
   /** 月のまとめを送ったか。 */
   digestSent(month: string): Promise<boolean>;
   saveDigest(month: string, body: string): Promise<void>;
@@ -165,6 +168,13 @@ export class PostgresLawWatchStore implements LawWatchStore {
       [id, c.kind, c.what, c.quote, c.stage, c.from, c.to, c.boundary, c.audience, c.areas, JSON.stringify(c.taxRows), c.unverified]);
   }
 
+  async retitle(url: string, title: string): Promise<void> {
+    await this.pool.query('update ops.law_changes set title = $2 where url = $1 and strpos(title, $3) > 0', [url, title, BROKEN_CHAR]);
+    await this.pool.query(
+      `update ops.law_changes set also = (select jsonb_agg(case when a->>'url' = $1 and strpos(a->>'title', $3) > 0 then a || jsonb_build_object('title', $2::text) else a end order by n) from jsonb_array_elements(also) with ordinality as x(a, n))
+        where exists (select 1 from jsonb_array_elements(also) a where a->>'url' = $1 and strpos(a->>'title', $3) > 0)`, [url, title, BROKEN_CHAR]);
+  }
+
   async digestSent(month: string): Promise<boolean> {
     return (await this.pool.query('select 1 from ops.law_digests where month = $1', [month])).rows.length > 0;
   }
@@ -247,6 +257,9 @@ export class MemoryLawWatchStore implements LawWatchStore {
   async saveTriage(id: string, t: LawTriage) { const r = this.rows.find((x) => x.id === id); if (r) r.triage = structuredClone(t); }
   async saveTellNote(id: string, note: string) { const r = this.rows.find((x) => x.id === id); if (r) r.tellNote = note; }
   async rewriteChange(id: string, c: LawChangeText) { const r = this.rows.find((x) => x.id === id); if (r) Object.assign(r, structuredClone(c), { triage: null, tellNote: '' }); }
+  async retitle(url: string, title: string) {
+    for (const r of this.rows) for (const x of [r, ...r.also]) if (x.url === url && x.title.includes(BROKEN_CHAR)) x.title = title;
+  }
   async digestSent(month: string) { return this.digests.has(month); }
   async saveDigest(month: string, body: string) { this.digests.set(month, body); }
   async startRun(trigger: LawRun['trigger'], _by: string, now: Date) {

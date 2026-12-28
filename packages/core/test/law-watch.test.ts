@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { datesIn, unverifiedParts, checkLawTaxRows, TAX_RATE_TABLE, type TaxRateEntry } from '@m2office/shared';
 import {
-  feedLines, isOfficialUrl, LAW_BOOK, LAW_PAGES_PER_SOURCE, LAW_SOURCES, lastLawSlot, lawTableStates, LawWatch, MemoryLawWatchStore, MockPageFetcher, pageLines, readRevisions,
+  encodeShiftJis, feedLines, isOfficialUrl, LAW_BOOK, LAW_PAGES_PER_SOURCE, LAW_SOURCES, lastLawSlot, lawTableStates, LawWatch, MemoryLawBulletinStore, MemoryLawWatchStore, MockPageFetcher, pageLines, pageText, readRevisions,
   type LawSource, type LlmProvider, type LlmRequest, type MockSite,
 } from '../src/index.js';
 
@@ -135,6 +135,70 @@ test('AI が使えない・読めないときは見た印を進めず、次の�
   assert.equal((await w.watch.run('manual', 'op'))!.found, 1);
   s = (await w.watch.sourceStates())[0]!;
   assert.deepEqual([s.pending.length, s.note], [0, '']);
+});
+
+test('AI の答えの形が崩れたら、その場で 1 度だけ答え直させる。続けて崩れたら、わけを日本語で残して次の回に回す', async () => {
+  const pages = () => ({ [NEWS]: { body: list(item('令和8年12月18日', '税率の引下げ')) }, [DETAIL]: { body: detail } });
+  const bad = '{"changes":[{"what":"税率が下がる",}]}';
+  const isRead = (req: LlmRequest) => req.tier === 'standard' && !String(req.messages[0]!.content).includes('verdict');
+  const w = watcher(pages(), [PAGE], (req) => (isRead(req) && req.messages.length === 2 ? bad : normal(req)));
+  assert.equal((await w.watch.run('manual', 'op'))!.found, 1);
+  const again = w.seen.find((r) => r.messages.length > 2)!;
+  assert.deepEqual([again.messages[2]!.content, again.messages[3]!.role], [bad, 'user']);
+  assert.equal((await w.watch.sourceStates())[0]!.pending.length, 0);
+  const x = watcher(pages(), [PAGE], (req) => (isRead(req) ? bad : normal(req)));
+  assert.equal((await x.watch.run('manual', 'op'))!.found, 0);
+  const s = (await x.watch.sourceStates())[0]!;
+  assert.deepEqual([s.pending.length, s.note], [1, 'AI で読めなかったページがあります（AI の答えの形が崩れていて、読めませんでした）']);
+  assert.equal(x.seen.filter(isRead).length, 2);
+});
+
+test('文字化けしたページは AI に渡さず、見た印を進めない。読めるようになれば、続きから読む', async () => {
+  const store = new MemoryLawWatchStore();
+  const page = (...items: string[]) => encodeShiftJis(list(...items));
+  const old = item('令和8年12月18日', '税率の引下げ');
+  let bytes: Uint8Array = page(old);
+  const { llm, seen } = fakeAi(normal);
+  const pages = new MockPageFetcher({ [DETAIL]: { body: detail }, 'https://www.nta.go.jp/y.htm': { body: detail } });
+  const fetcher = { delayMs: 0, get: async (url: string) => (url === NEWS ? { url, status: 200, contentType: 'text/html', text: pageText(bytes, 'text/html') } : pages.get(url)) };
+  const watch = new LawWatch({ store, fetcher, sources: [PAGE], now: () => NOW, ai: async () => ({ llm }) });
+  assert.equal((await watch.run('manual', 'op'))!.found, 1);
+  const calls = seen.length;
+  bytes = page(old).map((b, i) => (b > 0x7f ? (i % 2 ? 0xff : 0x80) : b));
+  assert.equal((await watch.run('manual', 'op'))!.failed, 1);
+  assert.equal(seen.length, calls);
+  let s = (await watch.sourceStates())[0]!;
+  assert.deepEqual([s.fails, s.pending.length], [1, 0]);
+  assert.match(s.error, /文字化け/);
+  bytes = page(item('令和8年12月20日', '様式の変更', '/y.htm'), old);
+  await watch.run('manual', 'op');
+  s = (await watch.sourceStates())[0]!;
+  assert.deepEqual([s.fails, s.error], [0, '']);
+  const picked = String(seen[calls]!.messages[1]!.content);
+  assert.ok(picked.includes('様式の変更') && !picked.includes('税率の引下げ'));
+});
+
+test('文字化けしたまま残った記録は、正しく読めた回に題名を直す。一覧の文から取り出したものは片付けて読み直す', async () => {
+  const [store, bulletins] = [new MemoryLawWatchStore(), new MemoryLawBulletinStore()];
+  const bad = '\uFFFDa\uFFFDX\uFFFD';
+  const add = (id: string, over: object) => store.addChange({ id, dedupeKey: id, sourceId: 'nta', kind: 'notice', title: '題名', what: '判定が変わる', quote: '', url: DETAIL, publishedOn: null, stage: null, from: null, to: null, boundary: '', audience: '', areas: [], taxRows: [], unverified: [], ...over });
+  const text = { title: '判定について', what: 'x', todo: '', from: null, to: null, boundaryOn: null, areas: [], facts: [] };
+  await add('pdf', { title: bad });
+  await add('page', { title: '国税庁', url: NEWS, quote: bad });
+  await add('fine', { title: 'もとの題名', url: 'https://www.nta.go.jp/z.htm' });
+  await store.addAlso('fine', { title: bad, url: DETAIL });
+  for (const [changeId, url] of [['pdf', DETAIL], ['page', NEWS]] as const) await bulletins.add({ ...text, changeId, material: '', unverified: [], source: { title: bad, url, quote: '', checkedOn: '2026-12-28' } });
+  const { llm } = fakeAi(normal);
+  const fetcher = new MockPageFetcher({ [NEWS]: { body: list(item('令和8年12月18日', '取扱通達の改正（PDF）')) }, [DETAIL]: { body: detail } });
+  await new LawWatch({ store, bulletins, fetcher, sources: [PAGE], now: () => NOW, ai: async () => ({ llm }) }).run('manual', 'op');
+  const title = '令和8年12月18日 取扱通達の改正（PDF）';
+  assert.deepEqual([(await store.change('pdf'))!.title, (await store.change('pdf'))!.status], [title, 'open']);
+  assert.deepEqual([(await store.change('fine'))!.title, (await store.change('fine'))!.also], ['もとの題名', [{ title, url: DETAIL }]]);
+  assert.equal((await store.change('page'))!.status, 'auto');
+  const of = async (id: string) => (await bulletins.list()).find((b) => b.changeId === id)!;
+  assert.deepEqual([(await of('pdf')).source.title, (await of('pdf')).state, (await of('page')).state], [title, 'draft', 'dismissed']);
+  // 中身を前に読めている先を、題名が直っただけで新しい変更として並べ直さない
+  assert.equal((await store.changes()).length, 3);
 });
 
 test('中を読めないページ（読めない PDF・表計算・外のサイト）は、題名と URL を残す。外のサイトへは出ていかない', async () => {

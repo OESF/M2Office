@@ -12,7 +12,7 @@
 import { randomUUID } from 'node:crypto';
 import { LAW_ENTRY_TABLES, type LawArticleChange, type LawEntryTableId, type LawNextTable, type LawRun, type LawSourceState, type LawTableState, type LawWatchChange } from '@m2office/shared';
 import { partsCiting, partsCitingArticles } from '../company-rules/citing.js';
-import { FetchError, type PageAccept, type PageFetcher } from '../competitors/fetcher.js';
+import { BROKEN_CHAR, FetchError, type PageAccept, type PageFetcher } from '../competitors/fetcher.js';
 import { pageLines, readHtml, type PageLine } from '../competitors/html.js';
 import type { LawBook } from '../hr/law/types.js';
 import { materialChars } from '../llm/material.js';
@@ -220,10 +220,11 @@ export class LawWatch {
     const marks = lines.map((l) => lineMark(l.text));
     const seen = new Set(prev?.seen ?? []);
     const floor = addDays(ctx.today, -LAW_FIRST_DAYS);
+    const mended = await this.mend(source, lines, res.url, ctx);
     const taken = new Set<string>();
     const fresh = lines.filter((l, i) => {
       const mark = marks[i]!;
-      if (taken.has(mark) || l.text.length < 6) return false;
+      if (taken.has(mark) || l.text.length < 6 || mended.has(l.url ?? '')) return false;
       taken.add(mark);
       if (seen.size > 0) return !seen.has(mark);
       // 初めてのときは、最近の日付の付いた行だけ
@@ -281,6 +282,37 @@ export class LawWatch {
       }
     }
     return keep(left, note);
+  }
+
+  /**
+   * 文字化けしたまま残った記録を、正しく読めた行で直す（第59.7節）。
+   *
+   * 化けたのは一覧のページの文だけなので、リンクの先を読んだ中身は正しい。題名だけを直し、同じ先を読み直さない。
+   * 一覧のページの文そのものから取り出した変更は当てにならないので片付け、正しい行から読み直す。
+   *
+   * @returns この回に題名を直した先
+   */
+  private async mend(source: LawSource, lines: PageLine[], here: string, ctx: RunContext): Promise<Set<string>> {
+    const broken = (s: string | undefined) => !!s?.includes(BROKEN_CHAR);
+    const { store, bulletins } = this.deps;
+    const rows = await store.changes(1_000);
+    const own = new Set([here, source.url, source.open]);
+    for (const c of rows) {
+      if (c.status !== 'open' || c.sourceId !== source.id || !own.has(c.url) || c.kind === 'unread' || ![c.what, c.quote, c.triage?.quote].some(broken)) continue;
+      await store.setStatus(c.id, 'auto', '文字化けした文から読み取ったものでした。正しく読めた文で読み直します', 'M2Office');
+      await this.dropDraft(c.id);
+    }
+    const urls = new Set([
+      ...rows.flatMap((c) => [c, ...c.also]).filter((x) => broken(x.title)).map((x) => x.url),
+      ...((await bulletins?.list()) ?? []).filter((b) => broken(b.source.title)).map((b) => b.source.url),
+    ]);
+    for (const l of lines) {
+      if (!l.url || !urls.has(l.url) || ctx.mended.has(l.url) || broken(l.text)) continue;
+      await store.retitle(l.url, l.text.slice(0, 300));
+      await bulletins?.retitle(l.url, l.text.slice(0, 200));
+      ctx.mended.add(l.url);
+    }
+    return ctx.mended;
   }
 
   /** 公式のページを開く。PDF は文字にして読む（会社のファイルを読むのと同じ部品）。 */
@@ -593,6 +625,8 @@ interface RunContext {
   costJpy: number;
   /** この回にもう読んだページ。 */
   done: Set<string>;
+  /** この回に、化けた題名を直した先（中身は前に読めているので、読み直さない）。 */
+  mended: Set<string>;
   /** この回に見た、法令の版の一覧（新しい順）。改正の前と後を比べるため。 */
   laws: { source: LawSource; all: LawRevision[] }[];
   /** この回に開いたページの文（仕分けで読み直さないため）。 */
@@ -605,7 +639,7 @@ interface OpenedPage extends OfficialPage {
   headline: string;
 }
 
-const newContext = (today: string): RunContext => ({ today, read: 0, failed: 0, found: 0, skipped: [], tokens: 0, costJpy: 0, done: new Set(), laws: [], texts: new Map() });
+const newContext = (today: string): RunContext => ({ today, read: 0, failed: 0, found: 0, skipped: [], tokens: 0, costJpy: 0, done: new Set(), mended: new Set(), laws: [], texts: new Map() });
 
 /** 次の版の様子を残す行の番号（見る先の記録と同じ表に置く）。見つけた変更の `sourceId` にもなる。 */
 export const nextId = (id: string, dueOn: string) => `next:${id}:${dueOn}`;

@@ -32,6 +32,15 @@ dbTest('制度の見張りの置き場: 見立てと状態を書いて読める�
     await store.rewriteChange(id, text);
     const again = (await store.change(id))!;
     assert.deepEqual(again, { ...got, ...text, triage: null, tellNote: '' });
+    // 化けた題名だけを直す（「ほかのページ」も、同じ住所の化けたものだけ）
+    const [here, other, bad] = [`https://www.nta.go.jp/${id}.pdf`, `https://www.nta.go.jp/${id}-2.pdf`, '\uFFFDa\uFFFD'];
+    await store.addAlso(id, { title: bad, url: here }); await store.addAlso(id, { title: bad, url: other }); await store.addAlso(id, { title: '正しい', url: here });
+    await store.retitle(here, '直した');
+    await store.retitle('https://laws.e-gov.go.jp/', '替えない');
+    assert.deepEqual([(await store.change(id))!.title, (await store.change(id))!.also], ['確かめ', [{ title: '直した', url: here }, { title: bad, url: other }, { title: '正しい', url: here }]]);
+    await pool.query('update ops.law_changes set title = $2, url = $3 where id = $1', [id, bad, here]);
+    await store.retitle(here, '直した');
+    assert.equal((await store.change(id))!.title, '直した');
     assert.ok(await store.setStatus(id, 'dev', '', '運営'));
     assert.equal((await store.waiting()).find((c) => c.id === id)?.dedupeKey, key);
     assert.ok((await store.changes()).some((c) => c.id === id));

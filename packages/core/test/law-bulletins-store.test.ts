@@ -28,6 +28,12 @@ dbTest('会社に知らせる文の置き場: 案は変更ごとに 1 つ。見�
     const b = (await store.get(id))!;
     assert.deepEqual([b.state, b.from, b.areas, b.facts, b.unverified, b.source.checkedOn, await store.material(id)], ['draft', '1999-03-01', ['sales'], ['food-items'], ['数（1%）'], '1999-01-01', '元の文']);
     assert.equal(await mine(id), undefined, '案は読めない');
+    // 出典の化けた題名を直しても、見ていた文は変わらないので、そのまま直せる
+    const url = `https://www.nta.go.jp/${randomUUID()}.pdf`;
+    await ops.query(`update ops.law_bulletins set source_title = $2, source_url = $3 where id = $1`, [id, '\uFFFDa\uFFFD', url]);
+    await store.retitle(url, '通達の改正');
+    await store.retitle(url, '替えない');
+    assert.equal((await store.get(id))!.source.title, '通達の改正');
     assert.equal(await store.edit(id, b.updatedAt, { ...b, title: '直した' }, []), true);
     assert.equal(await store.send(id, b.updatedAt, '管理', ''), false, '前の文のままでは知らせられない');
     const now = (await store.get(id))!;

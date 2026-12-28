@@ -7,6 +7,7 @@
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import type { LawBulletin, LawBulletinPost, LawBulletinText } from '@m2office/shared';
+import { BROKEN_CHAR } from '../competitors/fetcher.js';
 
 /** 足す下書き。 */
 export type NewLawBulletin = LawBulletinText & { changeId: string; source: LawBulletin['source']; material: string; unverified: string[] };
@@ -30,6 +31,8 @@ export interface LawBulletinStore {
   reopen(id: string): Promise<boolean>;
   /** 知らせたものを取り下げる。 */
   withdraw(id: string, by: string, note: string): Promise<boolean>;
+  /** 出典の文字化けした題名を、正しく読めた題名に直す。文は変えないので、直した日時は進めない。 */
+  retitle(url: string, title: string): Promise<void>;
   /** 会社に届くもの（知らせたものと、取り下げたもの）。 */
   posts(): Promise<LawBulletinPost[]>;
 }
@@ -108,6 +111,10 @@ export class PostgresLawBulletinStore implements LawBulletinStore {
     return this.changed(`update ops.law_bulletins set state = 'withdrawn', closed_by = $2, closed_at = now(), note = $3 where id = $1 and state = 'sent'`, [id, by, note]);
   }
 
+  async retitle(url: string, title: string): Promise<void> {
+    await this.pool.query('update ops.law_bulletins set source_title = $2 where source_url = $1 and strpos(source_title, $3) > 0', [url, title, BROKEN_CHAR]);
+  }
+
   async posts(): Promise<LawBulletinPost[]> {
     return (await this.pool.query('select * from m2o_law_bulletins()')).rows.map(toBulletinPost);
   }
@@ -157,6 +164,9 @@ export class MemoryLawBulletinStore implements LawBulletinStore {
     const r = this.find(id, 'sent');
     if (r) Object.assign(r, { state: 'withdrawn', closedBy: by, closedAt: this.stamp(), note });
     return !!r;
+  }
+  async retitle(url: string, title: string) {
+    for (const r of this.rows) if (r.source.url === url && r.source.title.includes(BROKEN_CHAR)) r.source.title = title;
   }
   async posts() {
     return this.rows.filter((r) => r.state === 'sent' || r.state === 'withdrawn').map((r): LawBulletinPost => structuredClone({

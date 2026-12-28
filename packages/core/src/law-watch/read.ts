@@ -7,7 +7,7 @@
 
 import { material } from '../llm/material.js';
 import { isIssueDate, LAW_AREA_LABELS, isTaxTableCategory, plainText, unverifiedParts, type LawArea, type LawChangeKind, type LawStage, type LawTaxRow } from '@m2office/shared';
-import type { LlmProvider } from '../llm/provider.js';
+import type { LlmProvider, LlmRequest } from '../llm/provider.js';
 import type { PageLine } from '../competitors/html.js';
 
 /** 取り出した変更（元の文との突き合わせを済ませたもの）。 */
@@ -35,18 +35,36 @@ export const AREAS = Object.keys(LAW_AREA_LABELS) as LawArea[];
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 const day = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) ? v : null);
 
-/** JSON で答えさせる。形が崩れていれば例外（見落としにしないため、呼ぶ側が「読めなかった」として次の回に回す）。 */
+/** AI の答えの形が崩れていたときのわけ（画面にも出る）。 */
+const BROKEN_ANSWER = 'AI の答えの形が崩れていて、読めませんでした';
+
+/**
+ * JSON で答えさせる。形が崩れていれば、1 度だけ答え直させる。
+ *
+ * @throws 答え直しても崩れているとき（見落としにしないため、呼ぶ側が「読めなかった」として次の回に回す）
+ */
 export async function askJson(llm: LlmProvider, tier: 'fast' | 'standard', system: string, user: string): Promise<Record<string, unknown>> {
-  return parseJson((await llm.complete({ tier, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] })).text);
+  const messages: LlmRequest['messages'] = [{ role: 'system', content: system }, { role: 'user', content: user }];
+  const { text } = await llm.complete({ tier, messages });
+  try {
+    return parseJson(text);
+  } catch {
+    // 空の答えは会話に入れられない（受け付けない提供者がある）ので、同じことをもう一度頼む
+    const again: LlmRequest['messages'] = text.trim() ? [{ role: 'assistant', content: text }, { role: 'user', content: '答えが JSON として読めない形でした。同じ中身を、初めに頼んだ形の正しい JSON だけで、全体を答え直してください。' }] : [];
+    return parseJson((await llm.complete({ tier, messages: [...messages, ...again] })).text);
+  }
 }
 
 function parseJson(text: string): Record<string, unknown> {
   const a = text.indexOf('{');
   const b = text.lastIndexOf('}');
-  if (a < 0 || b <= a) throw new Error('AI の答えを読めませんでした');
-  const v = JSON.parse(text.slice(a, b + 1)) as unknown;
-  if (!v || typeof v !== 'object') throw new Error('AI の答えを読めませんでした');
-  return v as Record<string, unknown>;
+  if (a < 0 || b <= a) throw new Error(BROKEN_ANSWER);
+  try {
+    // 「{」から「}」までなので、読めれば必ずオブジェクト
+    return JSON.parse(text.slice(a, b + 1)) as Record<string, unknown>;
+  } catch {
+    throw new Error(BROKEN_ANSWER);
+  }
 }
 
 /**

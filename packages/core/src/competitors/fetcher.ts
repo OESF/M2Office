@@ -4,6 +4,7 @@
  * 社外の公開のページだけを読む。**社内のネットワーク・自分自身・クラウドの管理用のアドレスには、つなぐ瞬間に断る**
  * （名前を引いた後に行き先を変える手口に備え、接続の時に引いたアドレスを確かめる）。転送は 3 回まで、毎回確かめ直す。
  * 名乗り（User-Agent）を付け、15 秒・2 MB で打ち切る。HTML と文字のページだけを受け取る。
+ * 文字コードは印と中身から見分け（{@link pageText}）、それでも化けたページは読めなかったものとして返す。
  * 開発の見本の会社では、外に出ない見本の口（{@link MockPageFetcher}）を使う。
  */
 
@@ -187,7 +188,10 @@ export class HttpPageFetcher implements PageFetcher {
         });
         stream.on('end', () => {
           const all = Buffer.concat(chunks);
-          resolve(BINARY.has(accept) ? { status, contentType, text: '', location, bytes: all } : { status, contentType, text: decode(all, contentType), location });
+          if (BINARY.has(accept)) return resolve({ status, contentType, text: '', location, bytes: all });
+          try {
+            resolve({ status, contentType, text: pageText(all, contentType, accept), location });
+          } catch (err) { reject(err); }
         });
         stream.on('error', (err) => reject(new FetchError(`読めませんでした（${err.message}）`)));
       });
@@ -198,16 +202,57 @@ export class HttpPageFetcher implements PageFetcher {
   }
 }
 
-/** 文字の符号を見て読む（UTF-8 のほか、日本のサイトに多い Shift_JIS と EUC-JP）。 */
-function decode(buf: Buffer, contentType: string): string {
-  const head = buf.subarray(0, 2048).toString('latin1');
-  const charset = (/charset=["']?([\w-]+)/i.exec(contentType)?.[1] ?? /<meta[^>]+charset=["']?([\w-]+)/i.exec(head)?.[1] ?? /^\s*<\?xml[^>]{0,200}?encoding=["']([\w-]+)/i.exec(head)?.[1] ?? 'utf-8').toLowerCase();
+/** 文字コードの印を探す範囲（バイト）。飾りの指定が先に長く書かれ、印が 2 KB より後ろにあるページがある。 */
+const CHARSET_HEAD = 64 * 1024;
+/** 読み違えると出る、置き換えの字。 */
+export const BROKEN_CHAR = '\uFFFD';
+
+/**
+ * ページの中身を文字にする。
+ *
+ * 印（`Content-Type`・`<meta>`・XML の宣言）のとおりに読み、化けたときだけ、UTF-8・EUC-JP・Shift_JIS の順に中身から見分ける。
+ * 印が無いページも、印が中身と違うページもあるため。
+ *
+ * @remarks ほかの読み方に替えるのは、化けた字が 10 分の 1 より減るときだけ。壊れた字が元から少し混ざるページを、別の言葉に読み違えないため。
+ *   EUC-JP を先に試すのは、EUC-JP の文は Shift_JIS としても（半角カナの並びに）読めてしまい、逆は読めないため
+ * @throws {FetchError} どの読み方でも化けるとき。化けた文を読んだことにして AI に渡さない（robots.txt は、決まりの行が英字なので読む）
+ */
+export function pageText(buf: Uint8Array, contentType: string, accept: PageAccept = 'html'): string {
+  const head = Buffer.from(buf.buffer, buf.byteOffset, Math.min(buf.byteLength, CHARSET_HEAD)).toString('latin1');
+  const charset = (/charset=["']?([\w-]+)/i.exec(contentType)?.[1] ?? /<meta[^>]{1,500}?charset=["']?([\w-]+)/i.exec(head)?.[1] ?? /^\s*<\?xml[^>]{0,200}?encoding=["']([\w-]+)/i.exec(head)?.[1] ?? 'utf-8').toLowerCase();
   const label = /shift[_-]?jis|sjis|x-sjis|windows-31j|cp932/.test(charset) ? 'shift_jis' : /euc-jp/.test(charset) ? 'euc-jp' : 'utf-8';
-  try {
-    return new TextDecoder(label).decode(buf);
-  } catch {
-    return buf.toString('utf8');
+  const read = (name: string) => new TextDecoder(name).decode(buf);
+  let best = read(label);
+  let broken = brokenCount(best);
+  const limit = broken / 10;
+  for (const name of ['utf-8', 'euc-jp', 'shift_jis']) {
+    if (broken === 0) break;
+    if (name === label) continue;
+    const text = read(name);
+    const n = brokenCount(text);
+    if (n < limit && n < broken) { best = text; broken = n; }
   }
+  if (accept !== 'text' && isGarbled(best, broken)) throw new FetchError('文字化けして読めませんでした（文字コードを見分けられません）');
+  return best;
+}
+
+/** 置き換えの字の数。 */
+function brokenCount(text: string): number {
+  let n = 0;
+  for (let at = text.indexOf(BROKEN_CHAR); at >= 0; at = text.indexOf(BROKEN_CHAR, at + 1)) n += 1;
+  return n;
+}
+
+/**
+ * 文字化けしていて、読んだことにできないか。
+ *
+ * 英字でない字のうち、置き換えの字が 5 つに 1 つより多ければ化けたものとする。壊れた字が少し混ざるだけのページは読む。
+ */
+function isGarbled(text: string, broken: number): boolean {
+  if (broken < 20) return false;
+  let wide = 0;
+  for (let i = 0; i < text.length; i += 1) if (text.charCodeAt(i) > 0x7f) wide += 1;
+  return broken * 5 > wide;
 }
 
 /** 見本の口のページ（URL ごと）。robots.txt も置ける。 */
