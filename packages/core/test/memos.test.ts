@@ -92,6 +92,27 @@ test('残す・並べる・済み・あとで。ほかの人のメモは扱え�
   assert.ok(audits.every((e) => !JSON.stringify(e.detail).includes('資料')), '監査ログに本文を残さない');
 });
 
+test('時刻の過ぎたメモは翌日から「今日」に出さない。期限のあるものは済むまで出す', async () => {
+  const { memos } = setup();
+  const visit = await memos.add('t1', 'u1', { text: '約束', remindAt: jst('2026-12-10T10:00'), source: 'secretary' }, NOW);
+  await memos.add('t1', 'u1', { text: '見積を出す', dueAt: jst('2026-12-10T17:00'), source: 'secretary' }, NOW);
+  await memos.add('t1', 'u1', { text: '資料を作る', remindAt: jst('2026-12-10T09:00'), dueAt: jst('2026-12-11T17:00'), source: 'secretary' }, NOW);
+  const at = async (local: string) => {
+    const o = await memos.overview('t1', 'u1', new Date(jst(local)));
+    const names = (list: { text: string }[]) => list.map((m) => m.text);
+    return { overdue: names(o.overdue), today: names(o.today), upcoming: names(o.upcoming), past: names(o.past) };
+  };
+  assert.deepEqual(await at('2026-12-10T23:59'), { overdue: ['見積を出す'], today: ['資料を作る', '約束'], upcoming: [], past: [] }, 'その日のうちは、時刻を過ぎても今日のもの');
+  assert.deepEqual(await at('2026-12-11T00:00'), { overdue: ['見積を出す'], today: ['資料を作る'], upcoming: [], past: ['約束'] }, '知らせが昨日でも、期限が今日なら今日のもの');
+  assert.deepEqual(await at('2026-12-28T07:00'), { overdue: ['資料を作る', '見積を出す'], today: [], upcoming: [], past: ['約束'] });
+  // 過ぎたものも、秘書に聞けば出て、会話で済みにできる
+  const later = new Date(jst('2026-12-28T07:00'));
+  const llm = fakeLlm((system) => { assert.match(system, /3\. .*約束/); return '{"index":3,"action":"done"}'; });
+  assert.match((await answerMemo({ memos, llm }, 't1', 'u1', 'メモを見せて', 'list', 'secretary', later))?.text ?? '', /過ぎたもの\n- 12\/10 10:00 約束/);
+  assert.match((await answerMemo({ memos, llm }, 't1', 'u1', '約束のメモは済み', 'update', 'secretary', later))?.text ?? '', /「約束」を済みにしました/);
+  assert.equal((await memos.get('t1', 'u1', visit.id))?.state, 'done');
+});
+
 test('知らせ: 時刻に 1 度だけ。期限の前に 1 度と、期限に「終わりましたか」', async () => {
   const { memos, sent } = setup();
   const m = await memos.add('t1', 'u1', {

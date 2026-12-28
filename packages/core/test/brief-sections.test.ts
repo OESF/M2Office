@@ -104,7 +104,7 @@ test('道具が答えて伝えることの無い項目を、記録から決め�
     call('accounting.deadlines', { available: false, reason: '会計は使えません' }),
     call('subsidies.brief', { available: true, path: '/subsidies', items: [] }),
     call('project.brief', { available: true, today: [], late: [], waiting: [], owned: [] }),
-    call('memo.list', { available: true, overdue: [], today: [], upcoming: [], untimed: [] }),
+    call('memo.list', { available: true, overdue: [], today: [], upcoming: [], untimed: [], past: [] }),
     call('learning.progress', { available: false, note: '比べられません' }),
   ]).sort(), ['learning', 'memo', 'projects', 'subsidies', 'tax']);
   assert.deepEqual(emptySections([

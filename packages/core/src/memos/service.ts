@@ -16,6 +16,9 @@ import { localParts, memoTimeText, readMemo } from './read.js';
 /** 知らせる時刻からこれより遅れたら、知らせずに送ったことにする（ワーカーが長く止まっていたとき。時間）。 */
 const STALE_HOURS = 24;
 
+/** 過ぎたメモを見せる数（新しいものから）。 */
+const PAST_MAX = 50;
+
 /** 「あとで」とだけ言われたときに延ばす長さ（分）。 */
 export const MEMO_SNOOZE_MIN = 30;
 
@@ -48,21 +51,33 @@ export type MemoAction =
 export interface MemoOverview {
   /** 期限を過ぎて済んでいないやること。 */
   overdue: SecretaryMemo[];
-  /** 今日のメモ（知らせる時刻か期限が今日）。時刻の順。 */
+  /** 今日のメモ（知らせる時刻か期限が今日）。時刻の順。**過ぎた日のものは入れない**（{@link past}）。 */
   today: SecretaryMemo[];
   /** 明日以降のメモ。時刻の順。 */
   upcoming: SecretaryMemo[];
   /** 時刻の無い、残っているメモ。新しい順。 */
   untimed: SecretaryMemo[];
+  /** 知らせる時刻が昨日より前に過ぎ、期限を持たないまま残っているメモ。新しい順に {@link PAST_MAX} 件まで。朝のブリーフには出さない。 */
+  past: SecretaryMemo[];
   /** 最近済んだ・やめたメモ（7 日）。新しい順。 */
   closed: SecretaryMemo[];
 }
 
-/** ISO の時刻が、その時間帯の同じ日か。 */
-function sameDay(iso: string, now: Date, timeZone: string): boolean {
-  const a = localParts(new Date(iso), timeZone);
-  const b = localParts(now, timeZone);
-  return a.y === b.y && a.mo === b.mo && a.d === b.d;
+/** その時間帯の日付を、大小を比べられる数にする（2026-12-28 → 20261228）。 */
+function dayNumber(at: Date, timeZone: string): number {
+  const p = localParts(at, timeZone);
+  return p.y * 10_000 + p.mo * 100 + p.d;
+}
+
+/**
+ * メモの、今日以降でいちばん早い時刻（知らせる時刻か期限）。
+ *
+ * @returns 時刻を持たないか、どちらも昨日より前なら `null`
+ * @remarks 「昨日知らせて、期限は今日」のメモを過ぎたものにしないため、早いほうではなく今日以降のほうを見る
+ */
+function nextWhen(m: Pick<SecretaryMemo, 'remindAt' | 'dueAt'>, now: Date, timeZone: string): string | null {
+  const today = dayNumber(now, timeZone);
+  return [m.remindAt, m.dueAt].filter((t): t is string => !!t).sort().find((t) => dayNumber(new Date(t), timeZone) >= today) ?? null;
 }
 
 /** メモの、並べる基準の時刻（知らせる時刻か期限の早いほう）。 */
@@ -149,10 +164,15 @@ export class MemoService {
     const byWhen = (a: SecretaryMemo, b: SecretaryMemo) => (memoWhen(a) ?? '').localeCompare(memoWhen(b) ?? '');
     const overdue = open.filter((m) => m.kind === 'todo' && m.dueAt && Date.parse(m.dueAt) < now.getTime()).sort(byWhen);
     const rest = open.filter((m) => !overdue.includes(m));
-    const today = rest.filter((m) => { const w = memoWhen(m); return !!w && (sameDay(w, now, timeZone) || Date.parse(w) < now.getTime()); }).sort(byWhen);
-    const upcoming = rest.filter((m) => { const w = memoWhen(m); return !!w && !today.includes(m); }).sort(byWhen);
+    const next = new Map(rest.map((m) => [m.id, nextWhen(m, now, timeZone)]));
+    const byNext = (a: SecretaryMemo, b: SecretaryMemo) => (next.get(a.id) ?? '').localeCompare(next.get(b.id) ?? '');
+    const isToday = (t: string) => dayNumber(new Date(t), timeZone) === dayNumber(now, timeZone);
+    const today = rest.filter((m) => { const t = next.get(m.id); return !!t && isToday(t); }).sort(byNext);
+    const upcoming = rest.filter((m) => { const t = next.get(m.id); return !!t && !isToday(t); }).sort(byNext);
+    // 済みにし忘れた約束が、いつまでも「今日」に残らないように分ける
+    const past = rest.filter((m) => memoWhen(m) && !next.get(m.id)).sort((a, b) => byWhen(b, a)).slice(0, PAST_MAX);
     const untimed = rest.filter((m) => !memoWhen(m));
-    return { overdue, today, upcoming, untimed, closed: closed.sort((a, b) => (b.closedAt ?? '').localeCompare(a.closedAt ?? '')), timeZone };
+    return { overdue, today, upcoming, untimed, past, closed: closed.sort((a, b) => (b.closedAt ?? '').localeCompare(a.closedAt ?? '')), timeZone };
   }
 
   /** 本人のメモを探す（言葉で絞る。ツール `memo.list` と秘書が使う）。 */

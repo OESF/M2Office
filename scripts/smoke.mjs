@@ -9621,7 +9621,7 @@ console.log('\n■ 140. 秘書のメモ（本人の境界・ほかの会社・�
     if (id) made.push(id);
     add.status === 201 && id && add.body.memo.state === 'open' ? ok('打ったメモを残せる') : ng('メモを残せない', JSON.stringify(add.body));
     const mine = await call('a', '/v1/memos', {}, 'member');
-    const all = (b) => [...(b?.overdue ?? []), ...(b?.today ?? []), ...(b?.upcoming ?? []), ...(b?.untimed ?? []), ...(b?.closed ?? [])];
+    const all = (b) => [...(b?.overdue ?? []), ...(b?.today ?? []), ...(b?.upcoming ?? []), ...(b?.untimed ?? []), ...(b?.past ?? []), ...(b?.closed ?? [])];
     all(mine.body).some((m) => m.id === id) && typeof mine.body.canRecord === 'boolean' ? ok('本人の一覧に載る（録れるかも返す）') : ng('本人の一覧に無い', JSON.stringify(mine.body).slice(0, 200));
     const admin = await call('a', '/v1/memos', {}, 'admin');
     !all(admin.body).some((m) => m.id === id) ? ok('同じ会社の管理者にも見えない（本人だけ）') : ng('ほかの人に見えた');

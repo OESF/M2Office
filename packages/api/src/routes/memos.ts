@@ -52,7 +52,7 @@ export function memosRoute(deps: AppDeps) {
     const v = (list: SecretaryMemo[]) => list.map((m) => view(m, now, o.timeZone));
     const recordRefusal = await recordingUnavailable(deps, tenant.id);
     return c.json({
-      overdue: v(o.overdue), today: v(o.today), upcoming: v(o.upcoming), untimed: v(o.untimed), closed: v(o.closed),
+      overdue: v(o.overdue), today: v(o.today), upcoming: v(o.upcoming), untimed: v(o.untimed), past: v(o.past), closed: v(o.closed),
       // 録る押し釦を出すか（録音を文字にできない会社では、打つ欄だけにする。第10.17.7節）
       canRecord: recordRefusal === null,
     });

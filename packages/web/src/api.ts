@@ -1979,6 +1979,8 @@ export interface MemoListView {
   today: MemoView[];
   upcoming: MemoView[];
   untimed: MemoView[];
+  /** 知らせる時刻の日が過ぎた、期限の無いメモ。 */
+  past: MemoView[];
   closed: MemoView[];
   /** 録る押し釦を出すか（録音を文字にできない会社では出さない）。 */
   canRecord: boolean;

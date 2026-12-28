@@ -149,6 +149,7 @@ export function MobileMemo() {
           {section('今日', data.today)}
           {section('近いうち', data.upcoming)}
           {section('時刻の無いもの', data.untimed)}
+          {section('過ぎたもの', data.past)}
           {section('済んだもの', data.closed)}
         </>
       )}

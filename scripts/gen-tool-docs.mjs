@@ -24,8 +24,9 @@ const LEVEL = { restricted: '制限付き', sensitive: '機密', 'non-sensitive'
 
 const tools = [...BUILTIN_TOOLS].sort((a, b) =>
   RISK_ORDER.indexOf(a.risk) - RISK_ORDER.indexOf(b.risk) || a.name.localeCompare(b.name));
-// 表の区切りを崩さないよう、先に「\」を、次に「|」を逃がす（「\」を残すと、元の文の「\|」が区切りに化ける）
-const esc = (s) => String(s).replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
+// 表の区切りを崩さないよう、先に「\」を、次に「|」を逃がす（「\」を残すと、元の文の「\|」が区切りに化ける）。
+// 説明の中の改行は、行が割れて表が切れるので空白にする
+const esc = (s) => String(s).replace(/\s*\n\s*/g, ' ').replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
 
 const lines = [
   START,

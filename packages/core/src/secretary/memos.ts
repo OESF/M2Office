@@ -128,7 +128,7 @@ function actedText(m: SecretaryMemo, action: MemoAction, now: Date, timeZone: st
   }
 }
 
-/** 一覧を答えにする（今日・期限を過ぎたもの・近いうち・時刻の無いもの）。 */
+/** 一覧を答えにする（期限を過ぎたもの・今日・近いうち・時刻の無いもの・過ぎたもの）。 */
 export function memoOverviewText(o: Awaited<ReturnType<MemoService['overview']>>, now: Date): string {
   const tz = o.timeZone;
   const block = (title: string, list: SecretaryMemo[]) => (list.length ? [`${title}`, ...list.map((m) => `- ${memoLine(m, now, tz)}`)] : []);
@@ -137,6 +137,7 @@ export function memoOverviewText(o: Awaited<ReturnType<MemoService['overview']>>
     ...block('今日', o.today),
     ...block('近いうち', o.upcoming.slice(0, 10)),
     ...block('時刻の無いもの', o.untimed.slice(0, 10)),
+    ...block('過ぎたもの', o.past.slice(0, 10)),
   ];
   return lines.length ? lines.join('\n') : '残っているメモはありません';
 }
@@ -161,8 +162,8 @@ export async function answerMemo(
   }
   const o = await memos.overview(tenantId, userId, now);
   if (kind === 'list') return { text: memoOverviewText(o, now), evidence: [], action: 'list' };
-  // 直す: 知らせたもの（期限を過ぎた・今日）を先に見せる
-  const list = [...o.overdue, ...o.today, ...o.upcoming, ...o.untimed].slice(0, 30);
+  // 直す: 知らせたもの（期限を過ぎた・今日・過ぎた）を先に見せる
+  const list = [...o.overdue, ...o.today, ...o.past, ...o.upcoming, ...o.untimed].slice(0, 100);
   if (list.length === 0) return { text: '残っているメモはありません', evidence: [], action: 'update' };
   if (!usable) return null;
   const res = await usable.complete({
