@@ -12,6 +12,7 @@ export * from './rule-runner.js';
 export * from './tools.js';
 export * from './transfer.js';
 export * from './versions.js';
+export * from './reimport.js';
 export * from './usage.js';
 export * from './calc.js';
 export * from './views.js';

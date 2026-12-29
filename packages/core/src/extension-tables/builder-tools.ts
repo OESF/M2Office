@@ -358,13 +358,20 @@ export const extensionsImportUrl: Tool = {
   helpText: '管理者が渡した GitHub の公開のスキルのフォルダを取り込み、M2Office の道具に当て直します。入れるのは管理者が中身を見てからです',
   description: '管理者が渡した GitHub のスキルのフォルダの URL（url。https://github.com/…/tree/…）から取り込み、そのままでは働かないところを M2Office の道具に当て直す。'
     + 'name と、adapted.changes（当て直したこと・使う道具・できないこと）を伝え、管理者ページの「クルー」で使う道具を見て入れると伝える。'
-    + 'adapted が無ければ、そのまま取り込めたか、ライセンスのため当て直さなかった（license）と伝える。ok が false なら reason と problems を伝える。URL は本人が渡したものだけを使い、自分で探さない',
-  args: { properties: { url: { type: 'string', description: '管理者が渡した GitHub のフォルダの URL' } }, required: ['url'] },
+    + 'adapted が無ければ、そのまま取り込めたか、ライセンスのため当て直さなかった（license）と伝える。ok が false なら reason と problems を伝える。'
+    + 'loss があれば、まだ入れていない。会社で直した所（files・edits）と消える項目（removed）を伝え、本人が置き換えると言ったときだけ replace を true にして呼び直す。URL は本人が渡したものだけを使い、自分で探さない',
+  args: {
+    properties: {
+      url: { type: 'string', description: '管理者が渡した GitHub のフォルダの URL' },
+      replace: { type: 'boolean', description: 'loss を伝えたあと、本人が置き換えると言ったときだけ true' },
+    },
+    required: ['url'],
+  },
   async invoke(args, ctx) {
     const b = ctx.extensionBuilder;
     if (!b) return UNAVAILABLE;
     await ctx.progress?.('GitHub から読んでいます');
-    return b.builder.importGithub(ctx.tenantId, await b.actor(), str(args['url']), b.llm);
+    return b.builder.importGithub(ctx.tenantId, await b.actor(), str(args['url']), b.llm, { replace: args['replace'] === true });
   },
 };
 

@@ -15,7 +15,7 @@ import { currentText, editPayload } from './crew-editor.js';
 import { Fragment, useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { adminPath } from './route.js';
 import { JinglePlayer } from './signage-audio.js';
-import { api, ApiError, describeError, type AccessOptions, type CommunityExtensionView, type CrewFilesView, type ExtCompanySettings, type ExtensionTemplateView, type ExtensionView, type HrProposalField, type ScopeValue, type TemplateShareDraftView, type WebReviewSetupView } from './api.js';
+import { api, ApiError, describeError, importLossOf, type ImportedExtension, type ImportLoss, type AccessOptions, type CommunityExtensionView, type CrewFilesView, type ExtCompanySettings, type ExtensionTemplateView, type ExtensionView, type HrProposalField, type ScopeValue, type TemplateShareDraftView, type WebReviewSetupView } from './api.js';
 import {
   INVENTORY_FEATURES, SIGNAGE_DEFAULT_COLOR, SIGNAGE_JINGLES, type HrSettings, type InventoryBookingSource, type InventoryFeature, type InventorySettings,
   type SignageSettings, type SignageSound, COLUMN_INDUSTRIES, COLUMN_RULE_SET_LABELS, COLUMN_PLAN_FREQUENCY_LABELS, type ColumnPlanFrequency, type ColumnBgmTrack, type WebColumnSettings, COMPETITORS_AUTO_RANGE, COMPETITORS_NOTIFY_MAX, COMPETITOR_WATCH_LABELS, competitorAutoMax, competitorWatch, competitorsMax, type CompetitorSettings, type AnnouncementSettings, type ContractSettings, type SalesDocsSettings, type MemberSettings, type WebReviewSettings, crewFileKind, crewFileStarter, guessCrewIcon, isCrewIcon, type CrewStarterContext } from '@m2office/shared';
@@ -77,6 +77,7 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, pa
   // コミュニティに公開する形の下書き（管理者が見て承認する。第54.7.3節）
   const [sharing, setSharing] = useState<string | null>(() => new URLSearchParams(location.search).get('share'));
   // ファイルから取り込んだ自社のクルーを出す前の、「自分たちで書いたもの」かの確かめ（第54.7.3節）
+  const [replacing, setReplacing] = useState<{ name: string; loss: ImportLoss; go: () => void } | null>(null);
   const [askOwn, setAskOwn] = useState<ExtensionView | null>(null);
   // 画面で直しているクルー（第54.8.2節「編集」）
   const [editing, setEditing] = useState<string | null>(null);
@@ -122,58 +123,54 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, pa
     }
   };
 
-  /** ファイルを取り込み、通れば同意の画面を開く。 */
-  const importFile = async (file: File) => {
-    // スキルの形式で除いたファイル（プログラムなど）があれば、取り込めたことと一緒に知らせる（仕様書 第12.12.4節）
+  /**
+   * 取り込んで、通れば同意の画面を開く（ファイル・GitHub・コミュニティで同じ）。
+   *
+   * @param read 取り込む。会社で直した内容などが消えるときは断られるので、消えるものを見せ、「置き換える」を選んだら `replace` を付けて送り直す（第12.10.2.1節）
+   */
+  const importWith = async (name: string, read: (replace: boolean) => Promise<ImportedExtension>, done: string, replace = false) => {
+    setReplacing(null);
+    // スキルの形式で除いたファイル（プログラムなど）や、移した値があれば、取り込めたことと一緒に知らせる（仕様書 第12.12.4節・第50.9節）
     let notes: string[] = [];
-    const done = `「${file.name}」の内容を確認して導入してください`;
+    const lost: { loss: ImportLoss | null } = { loss: null };
     await act(async () => {
-      const res = await api.admin.importExtension(file);
-      notes = res.notices ?? [];
-      if (res.item) {
-        if (res.item.installed && !res.item.needsReconsent) setOpened(res.item.id);
-        else setConsenting(res.item.id);
-        onPage?.('installed');
+      try {
+        const res = await read(replace);
+        notes = res.notices ?? [];
+        if (res.item) {
+          if (res.item.installed && !res.item.needsReconsent) setOpened(res.item.id);
+          else setConsenting(res.item.id);
+          onPage?.('installed');
+        }
+      } catch (e) {
+        lost.loss = importLossOf(e);
+        if (!lost.loss) throw e;
       }
     }, done);
-    if (notes.length > 0) setNotice({ kind: 'ok', text: done, problems: notes });
+    if (lost.loss) {
+      setNotice(null);
+      setReplacing({ name, loss: lost.loss, go: () => void importWith(name, read, done, true) });
+    } else if (notes.length > 0) setNotice((n) => (n?.kind === 'ok' ? { kind: 'ok', text: done, problems: notes } : n));
   };
+
+  const importFile = (file: File) =>
+    importWith(file.name, (replace) => api.admin.importExtension(file, replace), `「${file.name}」の内容を確認して導入してください`);
 
   /** GitHub の公開のスキルのフォルダから取り込む（第50.19.10節 M4-2）。当て直しは後ろで行い、終わったら知らせが届く。 */
   const importUrl = async () => {
     const target = url.trim();
     if (!target) return;
-    let notes: string[] = [];
-    const done = '内容を確認して導入してください';
-    await act(async () => {
-      const res = await api.admin.importExtensionUrl(target);
-      notes = res.notices ?? [];
+    await importWith(target.split('/').filter(Boolean).pop() ?? target, async (replace) => {
+      const res = await api.admin.importExtensionUrl(target, replace);
       setUrl('');
-      if (res.item) {
-        if (res.item.installed && !res.item.needsReconsent) setOpened(res.item.id);
-        else setConsenting(res.item.id);
-        onPage?.('installed');
-      }
-    }, done);
-    if (notes.length > 0) setNotice({ kind: 'ok', text: done, problems: notes });
+      return res;
+    }, '内容を確認して導入してください');
   };
 
   /** コミュニティの拡張機能を取り込み（新しい版への更新も同じ）、同意の画面を開く（第54.7.2節）。 */
-  const importCommunity = async (x: CommunityExtensionView) => {
-    let notes: string[] = [];
-    const done = x.installed ? `「${x.name}」を ${x.version} にしました。使う道具が増えていれば、確かめてから使えます` : `「${x.name}」の内容を確認して導入してください`;
-    await act(async () => {
-      const res = await api.admin.importCommunityExtension(x.id);
-      notes = res.notices ?? [];
-      setCommunity(null);
-      if (res.item) {
-        if (res.item.installed && !res.item.needsReconsent) setOpened(res.item.id);
-        else setConsenting(res.item.id);
-        onPage?.('installed');
-      }
-    }, done);
-    if (notes.length > 0) setNotice({ kind: 'ok', text: done, problems: notes });
-  };
+  const importCommunity = (x: CommunityExtensionView) =>
+    importWith(x.name, (replace) => api.admin.importCommunityExtension(x.id, replace),
+      x.installed ? `「${x.name}」を ${x.version} にしました。使う道具が増えていれば、確かめてから使えます` : `「${x.name}」の内容を確認して導入してください`);
 
   /**
    * コミュニティに公開する形を作る（まだ送らない）。できたら中身を見せる。
@@ -315,6 +312,7 @@ export function ExtensionSettings({ kind = 'crew', focus = null, onOtherKind, pa
       </div>
 
       {noticeBox}
+      {replacing && <ReplacePanel name={replacing.name} loss={replacing.loss} busy={busy} onReplace={replacing.go} onCancel={() => setReplacing(null)} />}
       {consentItem && !consentHere && consentPanel}
 
       {/* 追加（第6.6.5節）: 作ってもらう・公式・ひな形・コミュニティ・GitHub・ファイル */}
@@ -984,6 +982,40 @@ function CrewEditor({ id, onClose, onSaved }: { id: string; onClose: () => void;
         <button className="btn ghost" disabled={busy || !dirty} onClick={() => void run(true)}>確かめる</button>
         <button className="btn" disabled={busy || !dirty} onClick={() => void run(false)}>{busy ? '導入しています…' : '保存して導入する'}</button>
         <button className="btn ghost" disabled={busy} onClick={close}>閉じる</button>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * 取り込み直すと消えるものを見せ、置き換えるかを決める（仕様書 第12.10.2.1節、ADR-0228）。消えるものがあるときだけ出る。
+ */
+function ReplacePanel({ name, loss, busy, onReplace, onCancel }: {
+  name: string; loss: ImportLoss; busy: boolean; onReplace: () => void; onCancel: () => void;
+}) {
+  const box = useRef<HTMLElement>(null);
+  useEffect(() => { box.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, []);
+  const day = (at: string) => new Date(at).toLocaleDateString('ja-JP', { timeZone: 'Asia/Tokyo' });
+  return (
+    <section ref={box} className="consent">
+      <h2>「{name}」で置き換えると、消えるものがあります</h2>
+      {loss.files.length > 0 && (
+        <>
+          <h3>会社で直した所</h3>
+          <ul className="small">{loss.files.map((f) => <li key={f}>{f}</li>)}</ul>
+          {loss.edits.length > 0 && <ul className="small muted">{loss.edits.map((e) => <li key={`${e.at}${e.note}`}>{day(e.at)} {e.note}</li>)}</ul>}
+        </>
+      )}
+      {loss.removed.length > 0 && (
+        <>
+          <h3>表と項目</h3>
+          <ul className="small">{loss.removed.map((r) => <li key={r}>{r}</li>)}</ul>
+        </>
+      )}
+      <p className="small">いまの版は残ります。表と項目の値は、30 日のうちに秘書に「前の版に戻して」と頼めば戻せます。</p>
+      <div className="row">
+        <button className="btn" disabled={busy} onClick={onReplace}>置き換える</button>
+        <button className="btn ghost" disabled={busy} onClick={onCancel}>キャンセル</button>
       </div>
     </section>
   );

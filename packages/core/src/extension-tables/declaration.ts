@@ -55,7 +55,7 @@ export interface FieldDeclaration {
   unit?: string;
   /** 参照する表の鍵（`ref` だけ。同じ拡張機能の表）。 */
   table?: string;
-  /** 前の版での名前（名前を変えたとき。第50.9節）。値は鍵で引き継ぐので、画面の表示の切り替えにだけ使う。 */
+  /** 前の版での名前（名前を変えたとき）か、前の版での鍵（鍵を変えたとき。第50.9節）。鍵が同じなら値はそのまま、鍵を変えたなら新しい鍵に写す。 */
   renamed_from?: string;
   /** 選択肢の元にする基準のデータの列（`choice` だけ。第50.19.7節）。読み込むときに `choices` を作る。 */
   choices_from?: { data: string; column: string };

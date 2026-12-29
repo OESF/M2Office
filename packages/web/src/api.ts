@@ -566,6 +566,18 @@ export class ApiError extends Error {
   }
 }
 
+/** 取り込んだ拡張機能。 */
+export interface ImportedExtension { ok: true; item: ExtensionView | null; notices?: string[] }
+
+/** 取り込み直すと消えるもの（仕様書 第12.10.2.1節）。 */
+export interface ImportLoss { files: string[]; edits: { note: string; at: string }[]; removed: string[] }
+
+/** 消えるものがあるので取り込まなかったという答えなら、その中身を返す。 */
+export function importLossOf(e: unknown): ImportLoss | null {
+  const loss = e instanceof ApiError && e.status === 409 ? e.body['loss'] as Partial<ImportLoss> | undefined : undefined;
+  return loss ? { files: loss.files ?? [], edits: loss.edits ?? [], removed: loss.removed ?? [] } : null;
+}
+
 /** 会計への書き出しを受け取る。ファイルの名前と、渡す前に確かめてほしいことも返す。 */
 async function fetchExport(path: string, input: object, fallback: string): Promise<{ name: string; notes: string[]; blob: Blob }> {
   const res = await fetch(path, {
@@ -4154,15 +4166,15 @@ export const api = {
     /** コミュニティの配布元の目録（仕様書 第54.7.2節）。`enabled` が偽なら、この M2Office では使っていない。 */
     communityExtensions: () => call<{ enabled: boolean; url?: string | null; items: CommunityExtensionView[]; error?: string }>('/admin/extensions/community'),
     /** コミュニティの拡張機能を取り込む（新しい版への更新も同じ）。導入は同意の画面で行う。 */
-    importCommunityExtension: (id: string) =>
-      call<{ ok: true; item: ExtensionView | null; notices?: string[] }>(`/admin/extensions/community/${encodeURIComponent(id)}/import`, { method: 'POST', body: '{}' }),
+    importCommunityExtension: (id: string, replace = false) =>
+      call<ImportedExtension>(`/admin/extensions/community/${encodeURIComponent(id)}/import`, { method: 'POST', body: JSON.stringify({ replace }) }),
     extensionTemplates: () => call<{ templates: ExtensionTemplateView[] }>('/admin/extensions/templates'),
     /** ひな形を直さずに写して入れる。 */
     copyExtensionTemplate: (id: string) =>
       call<{ ok: true; extensionId: string; name: string; path: string | null; pending: string[] }>(`/admin/extensions/templates/${encodeURIComponent(id)}/copy`, { method: 'POST', body: '{}' }),
     /** GitHub の公開のスキルのフォルダから取り込む（仕様書 第50.19.10節 M4-2）。 */
-    importExtensionUrl: (url: string) =>
-      call<{ ok: true; item: ExtensionView | null; notices?: string[] }>('/admin/extensions/import-url', { method: 'POST', body: JSON.stringify({ url }) }),
+    importExtensionUrl: (url: string, replace = false) =>
+      call<ImportedExtension>('/admin/extensions/import-url', { method: 'POST', body: JSON.stringify({ url, replace }) }),
     /** コミュニティに公開する形を作る（まだ送らない。クラウド版だけ）。`ownWork` はファイルから取り込んだ自社のクルーを「自分たちで書いた」と確かめたとき。 */
     prepareTemplateShare: (id: string, ownWork = false) =>
       call<{ ok: true; draftId: string }>(`/admin/extensions/${encodeURIComponent(id)}/share-template`, { method: 'POST', body: JSON.stringify({ ownWork }) }),
@@ -4200,9 +4212,9 @@ export const api = {
     setScope: (target: string, scope: ScopeValue) =>
       call(`/admin/access/${encodeURIComponent(target)}`, { method: 'PUT', body: JSON.stringify({ scope }) }),
     uninstallExtension: (id: string) => call(`/admin/extensions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-    /** `.m2ext` を取り込む。本文はファイルのバイト列そのもの。 */
-    importExtension: (file: Blob) =>
-      call<{ ok: true; item: ExtensionView | null; notices?: string[] }>('/admin/extensions/import', {
+    /** `.m2ext` を取り込む。本文はファイルのバイト列そのもの。消えるものがあれば 409（`importLossOf`）。`replace` で置き換える。 */
+    importExtension: (file: Blob, replace = false) =>
+      call<ImportedExtension>(`/admin/extensions/import${replace ? '?replace=1' : ''}`, {
         method: 'POST', body: file, headers: { 'content-type': 'application/octet-stream' },
       }),
     /** 名刺管理の、取り込んだ名刺の既定の範囲（仕様書 第27.7節）。 */

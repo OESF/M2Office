@@ -1095,7 +1095,7 @@ tr.muted td { color: var(--muted); }
 .checklist .link-btn { display: inline; }
 .warn-text { color: var(--warn); }
 .consent { background: var(--consent-bg); border: 1px solid var(--warn-line); border-radius: 6px; padding: calc(10px * var(--space-scale)) calc(14px * var(--space-scale)); margin-top: calc(8px * var(--space-scale)); }
-.consent h4 { margin: 0 0 calc(6px * var(--space-scale)); font-size: calc(13px * var(--font-scale)); }
+.consent h3, .consent h4 { margin: 0 0 calc(6px * var(--space-scale)); font-size: calc(13px * var(--font-scale)); }
 
 /* 拡張機能（仕様書 第12.10.5節） */
 .ext-page { position: relative; }

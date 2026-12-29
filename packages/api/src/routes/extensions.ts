@@ -15,11 +15,11 @@
 
 import { randomUUID } from 'node:crypto';
 import { bodyLimit } from 'hono/body-limit';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { SOLE_ACCOUNTING_EXTENSION_ID, maskClientId,
   CARDS_EXTENSION_ID, HR_EXTENSION_ID, INVENTORY_EXTENSION_ID, INVENTORY_FEATURES, SIGNAGE_EXTENSION_ID, SIGNAGE_JINGLES, WEB_COLUMNS_EXTENSION_ID, INQUIRIES_EXTENSION_ID, COMPETITORS_EXTENSION_ID, ANNOUNCEMENTS_EXTENSION_ID, WEB_REVIEW_EXTENSION_ID, CONTRACTS_EXTENSION_ID, SALES_DOCS_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, MEMBERS_EXTENSION_ID, WEB_REVIEW_SCOPES, COLUMN_INDUSTRIES, type WebColumnSettings, type HrSettings, type InventorySettings, type RiskLevel, type SignageSettings,
 } from '@m2office/shared';
-import { type BookingSourceRecord,
+import { type BookingSourceRecord, type ReimportLoss,
   builtinSection, decodeFiles, isBuiltExtension, isDemoTenantId, unpackExtension, EXTENSION_FILE_MAX_BYTES, type AdaptSignals, type ExtensionFiles,
   detectKind, MAX_FILE_BYTES, LAW_BOOK, itemRule, createPkce, buildGoogleAuthUrl, revokeGoogleToken, MAILBOX_SCOPES, type ExtensionEntry, type ExtensionPackage, type TenantExtensions,
   fetchGithubFolder, parseGithubFolderUrl, tableTools,
@@ -1087,6 +1087,7 @@ export function extensionsRoute(deps: AppDeps) {
    * @remarks
    * 取り込むだけで、導入（権限への同意）は別に行う。検証を通らなければ、問題の一覧を返して保存しない。
    * 同じ ID の自社専用の拡張機能があれば置き換える。権限が増えていれば、使う前に再同意が要る。
+   * 会社で直した内容や値のある項目が消えるときは、409 と `loss` を返して入れない。`?replace=1` で置き換える（第12.10.2.1節、ADR-0228）
    */
   app.post('/import', async (c) => {
     const { tenant, user } = c.get('ctx');
@@ -1100,8 +1101,8 @@ export function extensionsRoute(deps: AppDeps) {
       return c.json({ error: '取り込めませんでした', problems: unpacked.problems }, 400);
     }
     const who = { userId: user.id, admin: true };
-    const r = await deps.extensionBuilder.importPackage(tenant.id, who, unpacked.files, data.length, { kind: 'file' });
-    if (!r.ok) return c.json({ error: r.reason, problems: r.problems }, 400);
+    const r = await deps.extensionBuilder.importPackage(tenant.id, who, unpacked.files, data.length, { kind: 'file' }, await importOptions(tenant.id, c.req.query('replace') === '1'));
+    if (!r.ok) return notImported(c, r);
     const adapting = await adaptLater(tenant.id, who, r.extensionId, unpacked.files, r.signals, r.adaptable);
     return c.json({ ok: true, notices: [...r.notices, ...adapting], item: await itemOf(tenant.id, r.extensionId) });
   });
@@ -1113,7 +1114,7 @@ export function extensionsRoute(deps: AppDeps) {
    */
   app.post('/import-url', async (c) => {
     const { tenant, user } = c.get('ctx');
-    const body = await c.req.json<{ url?: unknown }>().catch(() => ({} as { url?: unknown }));
+    const body = await c.req.json<{ url?: unknown; replace?: unknown }>().catch(() => ({} as { url?: unknown; replace?: unknown }));
     const url = typeof body.url === 'string' ? body.url.trim() : '';
     const folder = url ? parseGithubFolderUrl(url) : null;
     if (!folder) return c.json({ error: 'GitHub の公開のリポジトリの、スキルのフォルダの URL（https://github.com/{持ち主}/{リポジトリ}/tree/{版}/{フォルダ}）を入れてください' }, 400);
@@ -1121,8 +1122,8 @@ export function extensionsRoute(deps: AppDeps) {
     if (read.problems.length > 0) return c.json({ error: '取り込めませんでした', problems: read.problems }, 400);
     const who = { userId: user.id, admin: true };
     const size = [...read.files.values()].reduce((n, b) => n + b.length, 0);
-    const r = await deps.extensionBuilder.importPackage(tenant.id, who, read.files, size, { kind: 'github', url });
-    if (!r.ok) return c.json({ error: r.reason, problems: r.problems }, 400);
+    const r = await deps.extensionBuilder.importPackage(tenant.id, who, read.files, size, { kind: 'github', url }, await importOptions(tenant.id, body.replace === true));
+    if (!r.ok) return notImported(c, r);
     const adapting = await adaptLater(tenant.id, who, r.extensionId, read.files, r.signals, r.adaptable);
     return c.json({ ok: true, notices: [...r.notices, ...adapting], item: await itemOf(tenant.id, r.extensionId) });
   });
@@ -1147,6 +1148,17 @@ export function extensionsRoute(deps: AppDeps) {
       })
       .catch((err) => deps.log.warn('スキルの当て直しに失敗しました', { tenantId, extensionId, error: (err as Error).message }));
     return ['そのままでは働かないところがあるので、AI が M2Office の道具に当て直しています。終わったら知らせます（入れるのはそのあとでも、いまでもかまいません）'];
+  }
+
+  /** 取り込みに渡すもの。推論は、減らした選択肢の値の移し先を決めるときにだけ使う（使えなければ既定値に移す）。 */
+  async function importOptions(tenantId: string, replace: boolean) {
+    const llm = await deps.ai.llmFor(tenantId).catch(() => undefined);
+    return { replace, ...(llm ? { llm } : {}) };
+  }
+
+  /** 取り込めなかったときの答え。消えるものがあるだけなら 409 で、画面が確かめて `replace` を付けて送り直す（第12.10.2.1節）。 */
+  function notImported(c: Context, r: { reason: string; problems: string[]; loss?: ReimportLoss }) {
+    return r.loss ? c.json({ error: r.reason, problems: [], loss: r.loss }, 409) : c.json({ error: r.reason, problems: r.problems }, 400);
   }
 
   /** 一覧の 1 件（取り込んだあとに画面へ返す）。 */
@@ -1193,6 +1205,7 @@ export function extensionsRoute(deps: AppDeps) {
   app.post('/community/:id/import', async (c) => {
     const { tenant, user } = c.get('ctx');
     if (!deps.communityCatalog.enabled) return c.json({ error: 'この M2Office ではコミュニティの配布元を使っていません' }, 404);
+    const body = await c.req.json<{ replace?: unknown }>().catch(() => ({} as { replace?: unknown }));
     const read = await deps.communityCatalog.read(c.req.param('id'));
     if (!read.ok) return c.json({ error: read.reason, problems: read.problems ?? [] }, read.reason === 'コミュニティの目録にありません' ? 404 : 400);
     const { entry, files } = read;
@@ -1201,8 +1214,8 @@ export function extensionsRoute(deps: AppDeps) {
     const r = await deps.extensionBuilder.importPackage(tenant.id, who, files, size, {
       kind: 'community', url: `${deps.communityCatalog.url}/tree/${entry.commit}/${entry.path}`,
       from: { kind: 'community', id: entry.id, version: entry.version, commit: entry.commit, author: entry.author, license: entry.license },
-    });
-    if (!r.ok) return c.json({ error: r.reason, problems: r.problems }, 400);
+    }, await importOptions(tenant.id, body.replace === true));
+    if (!r.ok) return notImported(c, r);
     const adapting = await adaptLater(tenant.id, who, r.extensionId, files, r.signals, r.adaptable);
     return c.json({ ok: true, notices: [...r.notices, ...adapting], item: await itemOf(tenant.id, r.extensionId) });
   });

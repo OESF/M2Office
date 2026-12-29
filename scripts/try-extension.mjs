@@ -69,7 +69,7 @@ async function deploy() {
   for (const n of notices) console.log(`    \x1b[33m注意\x1b[0m: ${n}`);
   const { data } = await packExtension(readExtensionDir(dir));
   if (data.length > EXTENSION_FILE_MAX_BYTES) { ng(`大きすぎます（${data.length} バイト。5 MB まで）`); return null; }
-  const imp = await call('/v1/admin/extensions/import', { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: data });
+  const imp = await call('/v1/admin/extensions/import?replace=1', { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: data });
   if (imp.status !== 200) {
     ng(`取り込めませんでした: ${imp.body.error ?? imp.status}`);
     for (const p of imp.body.problems ?? []) console.log(`    ${p}`);

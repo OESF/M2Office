@@ -52,6 +52,7 @@ import {
 } from './declaration.js';
 import type { ExtRecordStore } from './store.js';
 import type { ExtensionVersionStore } from './versions.js';
+import { ADAPT_NOTE, companyEdits, IMPORT_NOTES, lostEdits, shownEdits, type ReimportLoss } from './reimport.js';
 import type { ExtensionUsageStore } from './usage.js';
 import { searchTextOf, type Actor } from './service.js';
 import { jsonPart } from '../llm/json.js';
@@ -1038,7 +1039,7 @@ export class ExtensionBuilder {
     if (from && (!built || !from.id.startsWith(TEMPLATE_ID_PREFIX))) return { ok: false, reason: '公式のクルーの写しは、ほかの人が書いたものなので出せません' };
     if (!built) {
       const history = await this.deps.versions.list(tenantId, extensionId).catch(() => []);
-      if (history.some((v) => v.note.startsWith('GitHub から取り込み'))) return { ok: false, reason: 'GitHub から取り込んだクルーは、ほかの人が書いたものなので出せません' };
+      if (history.some((v) => v.note.startsWith(IMPORT_NOTES.github))) return { ok: false, reason: 'GitHub から取り込んだクルーは、ほかの人が書いたものなので出せません' };
       if (!opts.ownWork) {
         return {
           ok: false, needsOwnWork: true,
@@ -1217,12 +1218,15 @@ export class ExtensionBuilder {
    *
    * @param original 取り込む前のファイル（プログラムを含みうる。保存はしない）
    * @param source 取り込み元（監査ログと版の記録に残す）
-   * @returns 取り込んだものと、そのままでは働かないところ（当て直しの手がかり。第50.19.10節 M4-2）
-   * @remarks 危険度: write-internal。同じ ID の自社専用の拡張機能があれば置き換える。権限が増えていれば、使う前に再同意が要る
+   * @param opts.replace 会社で直した内容や値のある項目が消えても置き換える（示したものを見て、管理者が選んだとき）
+   * @param opts.llm 減らした選択肢の値の移し先を決める推論（無ければ既定値か最初の選択肢）
+   * @returns 取り込んだものと、そのままでは働かないところ（当て直しの手がかり。第50.19.10節 M4-2）。`loss` があれば、消えるものがあるので入れていない
+   * @remarks 危険度: write-internal。同じ ID の自社専用の拡張機能があれば置き換える（消えるものがあれば先に示す。第12.10.2.1節、ADR-0228）。
+   * 記録の値は、直したときと同じに移す（第50.9節）。権限が増えていれば、使う前に再同意が要る
    */
-  async importPackage(tenantId: string, who: Actor, original: ExtensionFiles, sizeBytes: number, source: { kind: 'file' } | { kind: 'github'; url: string } | { kind: 'community'; url: string; from: PrivateExtensionSource }): Promise<
+  async importPackage(tenantId: string, who: Actor, original: ExtensionFiles, sizeBytes: number, source: { kind: 'file' } | { kind: 'github'; url: string } | { kind: 'community'; url: string; from: PrivateExtensionSource }, opts: { replace?: boolean; llm?: LlmProvider } = {}): Promise<
     | { ok: true; extensionId: string; version: string; notices: string[]; signals: AdaptSignals | null; adaptable: boolean }
-    | { ok: false; reason: string; problems: string[] }
+    | { ok: false; reason: string; problems: string[]; loss?: ReimportLoss }
   > {
     const { pkg, problems, notices = [], keep } = await this.deps.hub.validateImport(tenantId, original);
     if (!pkg || problems.length > 0) return { ok: false, reason: '検証を通りませんでした', problems: [...problems, ...notices] };
@@ -1237,6 +1241,18 @@ export class ExtensionBuilder {
     }
     const now = new Date().toISOString();
     const files = keep ?? original;
+    const held = await this.heldBefore(tenantId, pkg.manifest.id);
+    let changes: string[] = [];
+    if (held) {
+      const next = pkg.tables ?? [];
+      const plan = await this.movePlans(tenantId, pkg.manifest.id, held.tables, next);
+      if (!plan.ok) return { ok: false, reason: plan.reason, problems: [] };
+      const loss = await this.reimportLoss(tenantId, pkg.manifest.id, held, files, next);
+      if (loss && !opts.replace) return { ok: false, reason: `「${pkg.manifest.name}」を置き換えると、消えるものがあります`, problems: [], loss };
+      const moved = await this.migrate(tenantId, who, pkg.manifest.id, held.tables, next, opts.llm);
+      if (!moved.ok) return { ok: false, reason: moved.reason, problems: [] };
+      changes = moved.changes;
+    }
     // スキルの形式なら、除いたファイル（プログラムなど）を保存しない（第12.12.4節）
     await this.deps.repo.savePrivateExtension({
       tenantId, extensionId: pkg.manifest.id, version: pkg.manifest.version, files: encodeFiles(files), sizeBytes, importedBy: who.userId, importedAt: now,
@@ -1247,27 +1263,62 @@ export class ExtensionBuilder {
     await this.deps.records.markRemoved(tenantId, pkg.manifest.id, false, who.userId);
     await this.deps.versions.save({
       tenantId, extensionId: pkg.manifest.id, version: pkg.manifest.version, files: encodeFiles(files), sizeBytes,
-      note: source.kind === 'github' ? `GitHub から取り込み: ${source.url}` : source.kind === 'community' ? `コミュニティから取り込み: ${source.from.id}@${source.from.version}（${source.from.commit.slice(0, 12)}）` : 'ファイルから取り込み', savedBy: who.userId, savedAt: now,
+      note: source.kind === 'github' ? `${IMPORT_NOTES.github}: ${source.url}` : source.kind === 'community' ? `${IMPORT_NOTES.community}: ${source.from.id}@${source.from.version}（${source.from.commit.slice(0, 12)}）` : IMPORT_NOTES.file, savedBy: who.userId, savedAt: now,
     });
     await this.audit(tenantId, who.userId, 'extension.import', pkg.manifest.id, {
-      version: pkg.manifest.version, sizeBytes, ...(source.kind === 'github' ? { source: 'github', url: source.url } : {}),
+      version: pkg.manifest.version, sizeBytes, ...(held?.current ? { from: held.version, replaced: opts.replace === true } : {}), ...(source.kind === 'github' ? { source: 'github', url: source.url } : {}),
       ...(source.kind === 'community' ? { source: 'community', url: source.url, commit: source.from.commit } : {}),
     });
     const signals = adaptSignals(original, files);
-    return { ok: true, extensionId: pkg.manifest.id, version: pkg.manifest.version, notices, signals, adaptable: !!signals && licenseAllowsAdaptation(signals.license) };
+    return { ok: true, extensionId: pkg.manifest.id, version: pkg.manifest.version, notices: [...notices, ...changes], signals, adaptable: !!signals && licenseAllowsAdaptation(signals.license) };
+  }
+
+  /**
+   * 取り込む前に入っていた版（表と中身）。削除したあと 30 日のうちに取り込み直すときは、残してある版から表を読む（記録が戻るため）。
+   *
+   * @returns 入れたことが無ければ `null`。`current` は、いま入っているか
+   */
+  private async heldBefore(tenantId: string, extensionId: string): Promise<{ version: string; files: ExtensionFiles; tables: TableDeclaration[]; current: boolean } | null> {
+    const rec = (await this.deps.repo.listPrivateExtensions(tenantId)).find((p) => p.extensionId === extensionId);
+    const last = rec ? null : (await this.deps.versions.list(tenantId, extensionId))[0];
+    const kept = rec ?? (last ? await this.deps.versions.get(tenantId, extensionId, last.version) : null);
+    if (!kept) return null;
+    const files = decodeFiles(kept.files);
+    const { pkg } = await this.deps.hub.validateImport(tenantId, files);
+    return { version: kept.version, files, tables: pkg?.tables ?? [], current: !!rec };
+  }
+
+  /** 取り込み直すと消えるもの（第12.10.2.1節）。無ければ `null`。 */
+  private async reimportLoss(
+    tenantId: string, extensionId: string, held: { files: ExtensionFiles; tables: TableDeclaration[]; current: boolean }, files: ExtensionFiles, next: TableDeclaration[],
+  ): Promise<ReimportLoss | null> {
+    const removed = (await this.removedItems(tenantId, extensionId, held.tables, next)).filter((r) => r.count > 0).map((r) => r.text);
+    let lost: string[] = [];
+    let edits: ReimportLoss['edits'] = [];
+    // 削除したクルーを入れ直すときは、直した中身も本人が消したものなので数えない
+    if (held.current) {
+      const seen = companyEdits(await this.deps.versions.list(tenantId, extensionId));
+      if (seen.edits.length > 0) {
+        const base = seen.base ? await this.deps.versions.get(tenantId, extensionId, seen.base) : null;
+        lost = lostEdits(base ? decodeFiles(base.files) : null, held.files, files);
+        if (lost.length > 0) edits = shownEdits(seen.edits);
+      }
+    }
+    return lost.length > 0 || removed.length > 0 ? { files: lost, edits, removed } : null;
   }
 
   /**
    * GitHub の公開のリポジトリのスキルのフォルダから取り込み、働かないところがあれば当て直す（第50.19.10節 M4-2、Q-418）。管理者だけ。
    *
    * @param llm 当て直す推論（無ければ取り込むだけ）
+   * @param opts.replace 会社で直した内容が消えても置き換える（消えるものを伝えたうえで、本人が選んだとき）
    * @remarks
    * 危険度: write-internal。GitHub から読むだけで、会社のデータは送らない。読んだものはファイルからの取り込みと同じに確かめる。
    * 秘書が自分で探して入れることはしない（管理者が渡した URL だけ）
    */
-  async importGithub(tenantId: string, who: Actor, url: string, llm?: LlmProvider): Promise<
+  async importGithub(tenantId: string, who: Actor, url: string, llm?: LlmProvider, opts: { replace?: boolean } = {}): Promise<
     | { ok: true; extensionId: string; version: string; name: string; notices: string[]; adapted: BuildResult | null; license: string }
-    | { ok: false; reason: string; problems?: string[] }
+    | { ok: false; reason: string; problems?: string[]; loss?: ReimportLoss }
   > {
     if (!who.admin) return { ok: false, reason: '取り込むのは管理者です。管理者に頼んでください' };
     const folder = parseGithubFolderUrl(url);
@@ -1275,7 +1326,7 @@ export class ExtensionBuilder {
     const read = await fetchGithubFolder(folder, this.deps.fetch ?? fetch);
     if (read.problems.length > 0) return { ok: false, reason: '取り込めませんでした', problems: read.problems };
     const size = [...read.files.values()].reduce((n, b) => n + b.length, 0);
-    const imported = await this.importPackage(tenantId, who, read.files, size, { kind: 'github', url });
+    const imported = await this.importPackage(tenantId, who, read.files, size, { kind: 'github', url }, { ...(opts.replace ? { replace: true } : {}), ...(llm ? { llm } : {}) });
     if (!imported.ok) return imported;
     const entry = (await this.deps.hub.forTenant(tenantId)).entries.find((e) => e.pkg.manifest.id === imported.extensionId);
     const adapted = imported.signals && llm ? await this.adapt(tenantId, who, imported.extensionId, read.files, imported.signals, llm) : null;
@@ -1358,7 +1409,7 @@ export class ExtensionBuilder {
     await this.noteDropped(tenantId, done.dropped);
     const moved = await this.migrate(tenantId, who, extensionId, prevTables, done.pkg.tables ?? []);
     if (!moved.ok) return moved;
-    const pending = await this.install(tenantId, who, done.pkg, done.files, `当て直した: ${signals.origin}`, view.registry, { auto: false });
+    const pending = await this.install(tenantId, who, done.pkg, done.files, `${ADAPT_NOTE}${signals.origin}`, view.registry, { auto: false });
     await this.audit(tenantId, who.userId, 'extension.adapt', extensionId, {
       from: rec.version, to: version, origin: signals.origin, tools: done.tools, cannot: done.d.cannot.length, tables: (done.pkg.tables ?? []).map((t) => t.key),
     });
@@ -1741,16 +1792,24 @@ export class ExtensionBuilder {
 
   /** 直した版で消える表と項目を、値のある記録の件数と並べる（画面で直す前の確かめ。第54.8.2節）。 */
   private async removedWithCounts(tenantId: string, extensionId: string, prev: TableDeclaration[], next: TableDeclaration[]): Promise<string[]> {
-    const out: string[] = [];
+    return (await this.removedItems(tenantId, extensionId, prev, next)).map((r) => r.text);
+  }
+
+  /** 消える表と項目と、値のある記録の件数。鍵を変えて引き継ぐ項目は数えない。 */
+  private async removedItems(tenantId: string, extensionId: string, prev: TableDeclaration[], next: TableDeclaration[]): Promise<{ text: string; count: number }[]> {
+    const out: { text: string; count: number }[] = [];
     for (const old of prev) {
       const t = next.find((x) => x.key === old.key);
       if (!t) {
-        out.push(`表「${old.name}」（記録 ${await this.deps.records.count(tenantId, extensionId, old.key)} 件）`);
+        const count = await this.deps.records.count(tenantId, extensionId, old.key);
+        out.push({ text: `表「${old.name}」（記録 ${count} 件）`, count });
         continue;
       }
+      const carried = carriedKeys(old, t);
       for (const f of old.fields) {
-        if (t.fields.some((x) => x.key === f.key)) continue;
-        out.push(`「${old.name}」の項目「${f.name}」（値のある記録 ${await this.countWithValue(tenantId, extensionId, old.key, f.key)} 件）`);
+        if (carried.has(f.key)) continue;
+        const count = await this.countWithValue(tenantId, extensionId, old.key, f.key);
+        out.push({ text: `「${old.name}」の項目「${f.name}」（値のある記録 ${count} 件）`, count });
       }
     }
     return out;
@@ -2010,7 +2069,35 @@ export class ExtensionBuilder {
   }
 
   /**
-   * 版を上げるときのデータの扱い（第50.9節）。消した項目と表は 30 日残し、種類の変更と選択肢を減らしたときは値を移す。
+   * 値を移す項目を並べる（種類の変更・選択肢を減らした・鍵を変えた。第50.9節）。記録は変えない。
+   *
+   * @returns 変えられない種類の変更に値があれば止める（件数を示す）
+   */
+  private async movePlans(tenantId: string, extensionId: string, prev: TableDeclaration[], next: TableDeclaration[]): Promise<
+    { ok: true; plans: { t: TableDeclaration; from: FieldDeclaration; to: FieldDeclaration }[] } | { ok: false; reason: string }
+  > {
+    const plans: { t: TableDeclaration; from: FieldDeclaration; to: FieldDeclaration }[] = [];
+    for (const t of next) {
+      const old = prev.find((p) => p.key === t.key);
+      if (!old) continue;
+      for (const f of t.fields) {
+        const o = sourceField(old, t, f);
+        if (!o) continue;
+        const typeChanged = o.type !== f.type;
+        const choicesCut = f.type === 'choice' && (o.choices ?? []).some((c) => !(f.choices ?? []).includes(c));
+        if (!typeChanged && !choicesCut && o.key === f.key) continue;
+        if (typeChanged && !TYPE_CHANGES[o.type]?.includes(f.type)) {
+          const n = await this.countWithValue(tenantId, extensionId, t.key, o.key);
+          if (n > 0) return { ok: false, reason: `「${t.name}」の「${o.name}」を${typeLabel(o)}から${typeLabel(f)}に変えられません（値の入った記録が ${n} 件あります）。新しい項目を足して移すよう頼んでください` };
+        }
+        plans.push({ t, from: o, to: f });
+      }
+    }
+    return { ok: true, plans };
+  }
+
+  /**
+   * 版を上げるときのデータの扱い（第50.9節）。消した項目と表は 30 日残し、種類・鍵の変更と選択肢を減らしたときは値を移す。
    *
    * @returns 変えられない値があれば止める（件数を示す）
    */
@@ -2020,23 +2107,9 @@ export class ExtensionBuilder {
     const store = this.deps.records;
     const changes: string[] = [];
     // まず止めるべきもの（変えられない種類の変更で値があるもの）を確かめる
-    const plans: { t: TableDeclaration; from: FieldDeclaration; to: FieldDeclaration }[] = [];
-    for (const t of next) {
-      const old = prev.find((p) => p.key === t.key);
-      if (!old) continue;
-      for (const f of t.fields) {
-        const o = old.fields.find((x) => x.key === f.key);
-        if (!o) continue;
-        const typeChanged = o.type !== f.type;
-        const choicesCut = f.type === 'choice' && (o.choices ?? []).some((c) => !(f.choices ?? []).includes(c));
-        if (!typeChanged && !choicesCut) continue;
-        if (typeChanged && !TYPE_CHANGES[o.type]?.includes(f.type)) {
-          const n = await this.countWithValue(tenantId, extensionId, t.key, f.key);
-          if (n > 0) return { ok: false, reason: `「${t.name}」の「${o.name}」を${typeLabel(o)}から${typeLabel(f)}に変えられません（値の入った記録が ${n} 件あります）。新しい項目を足して移すよう頼んでください` };
-        }
-        plans.push({ t, from: o, to: f });
-      }
-    }
+    const planned = await this.movePlans(tenantId, extensionId, prev, next);
+    if (!planned.ok) return planned;
+    const { plans } = planned;
     // 消した表・戻した表、消した項目・戻した項目（30 日のうちは戻せる）
     for (const old of prev) {
       const t = next.find((x) => x.key === old.key);
@@ -2045,10 +2118,12 @@ export class ExtensionBuilder {
         changes.push(`表「${old.name}」を外しました（記録は 30 日残し、そのうちは戻せます）`);
         continue;
       }
+      const carried = carriedKeys(old, t);
       for (const f of old.fields) {
         if (!t.fields.some((x) => x.key === f.key)) {
+          // 鍵を変えた項目の元の値も、写したあと 30 日は残す
           await store.markFieldRemoved(tenantId, extensionId, t.key, f.key, true);
-          changes.push(`「${t.name}」の「${f.name}」を外しました（値は 30 日残し、そのうちは戻せます）`);
+          if (!carried.has(f.key)) changes.push(`「${t.name}」の「${f.name}」を外しました（値は 30 日残し、そのうちは戻せます）`);
         }
       }
     }
@@ -2057,14 +2132,14 @@ export class ExtensionBuilder {
       for (const f of t.fields) await store.markFieldRemoved(tenantId, extensionId, t.key, f.key, false);
       const old = prev.find((p) => p.key === t.key);
       for (const f of t.fields) {
-        const o = old?.fields.find((x) => x.key === f.key);
+        const o = old ? sourceField(old, t, f) : undefined;
         if (o && o.name !== f.name) changes.push(`「${t.name}」の「${o.name}」を「${f.name}」に改めました（値は引き継ぎます）`);
         if (old && !o) changes.push(`「${t.name}」に「${f.name}」を足しました`);
       }
     }
     // 種類の変更と、減らした選択肢の値を移す
     for (const { t, from, to } of plans) {
-      const values = await this.distinctValues(tenantId, extensionId, t.key, to.key);
+      const values = await this.distinctValues(tenantId, extensionId, t.key, from.key);
       const map = new Map<string, unknown>();
       for (const v of values) {
         const converted = convert(from, to, v);
@@ -2078,7 +2153,7 @@ export class ExtensionBuilder {
           map.set(JSON.stringify(v), to.multiple ? [chosen.get(label) ?? to.choices![0]!] : chosen.get(label) ?? (to.default as string | undefined) ?? to.choices![0]!);
         }
       }
-      const n = await this.rewrite(tenantId, who, extensionId, t, to.key, map);
+      const n = await this.rewrite(tenantId, who, extensionId, t, from.key, to.key, map);
       if (n > 0) changes.push(`「${t.name}」の「${to.name}」の値を ${n} 件、新しい形に移しました`);
     }
     return { ok: true, changes };
@@ -2106,16 +2181,19 @@ export class ExtensionBuilder {
     return out;
   }
 
-  /** 値を移す（変えた記録に残る）。 */
-  private async rewrite(tenantId: string, who: Actor, extensionId: string, t: TableDeclaration, key: string, map: Map<string, unknown>): Promise<number> {
+  /** 値を移す（変えた記録に残る）。鍵を変えた項目は、前の鍵 `from` の値を新しい鍵 `to` に写す。 */
+  private async rewrite(tenantId: string, who: Actor, extensionId: string, t: TableDeclaration, from: string, to: string, map: Map<string, unknown>): Promise<number> {
     let n = 0;
     const at = new Date().toISOString();
     for (let offset = 0; ; offset += 200) {
       const page = await this.deps.records.search(tenantId, extensionId, t.key, { visibility: { kind: 'all' }, limit: 200, offset });
       for (const r of page.records) {
-        const k = JSON.stringify(r.data[key]);
-        if (!map.has(k) || JSON.stringify(map.get(k)) === k) continue;
-        const data = { ...r.data, [key]: map.get(k) };
+        const k = JSON.stringify(r.data[from]);
+        const blank = r.data[from] === undefined || r.data[from] === null || r.data[from] === '';
+        // 写す元が空なら、写した先に残っている古い値も空にする（前の版に戻したとき）
+        const value = map.has(k) ? map.get(k) : from !== to && blank ? null : undefined;
+        if (value === undefined || JSON.stringify(r.data[to] ?? null) === JSON.stringify(value)) continue;
+        const data = { ...r.data, [to]: value };
         await this.deps.records.update(tenantId, extensionId, t.key, r.id, { data, people: r.people, searchText: searchTextOf(t, data) }, who.userId, at);
         n++;
       }
@@ -2347,6 +2425,25 @@ export function convert(from: FieldDeclaration, to: FieldDeclaration, v: unknown
   }
   const r = checkValue(to, v);
   return r.ok ? r.value : undefined;
+}
+
+/**
+ * 新しい版の項目に値を引き継ぐ、前の版の項目（第50.9節）。同じ鍵、無ければ前の名前か前の鍵（`renamed_from`）で当てる。
+ *
+ * @param next 新しい版の表。まだ使っている項目からは引き継がない
+ * @remarks 前の版に戻したときは、逆向き（前の版の `renamed_from` が指す項目）にも当てる
+ */
+export function sourceField(old: TableDeclaration, next: TableDeclaration, f: FieldDeclaration): FieldDeclaration | undefined {
+  const same = old.fields.find((x) => x.key === f.key);
+  if (same) return same;
+  const free = old.fields.filter((x) => !next.fields.some((y) => y.key === x.key));
+  return (f.renamed_from ? free.find((x) => x.name === f.renamed_from || x.key === f.renamed_from) : undefined)
+    ?? free.find((x) => x.renamed_from !== undefined && (x.renamed_from === f.name || x.renamed_from === f.key));
+}
+
+/** 新しい版に値を引き継ぐ、前の版の項目の鍵。 */
+function carriedKeys(old: TableDeclaration, next: TableDeclaration): Set<string> {
+  return new Set(next.fields.map((f) => sourceField(old, next, f)?.key).filter((k): k is string => k !== undefined));
 }
 
 /** 減らした選択肢の値を、どの選択肢に移すかを推論に決めさせる（第50.9節）。推論が無ければ空。 */

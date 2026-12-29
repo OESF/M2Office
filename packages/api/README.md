@@ -602,8 +602,8 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `GET /v1/oauth/connection/callback` | 認証の要る会社の接続（Slack など）の相手からの戻り（ログイン不要。state で照合し、認可を暗号化して保存して個人設定へ戻す。仕様書 第12.11.6.3節） |
 | `GET /v1/admin/google-permissions` | 管理者: この会社の業務が求める Google の権限と段階（制限付きかどうか）、使うツールと業務 |
 | `GET /v1/admin/extensions` | 管理者: 拡張機能の一覧（公式・自社専用）、構成要素、必要な権限の説明、導入と有効・無効の状態。公式のスキルの写しは `copiedFrom`（元の ID・名前・写したときの版・いまの公式の版 `latest`。第50.19.5節）。左のメニューから外しているものは `tidied`（第50.19.6節） |
-| `POST /v1/admin/extensions/import` | 管理者: `.m2ext` を取り込む（本文はファイルのバイト列。5 MB まで）。検証を通らなければ `problems` を返す。そのままでは働かないスキルは、後ろで M2Office の道具に当て直し、終わったら知らせる（仕様書 第50.19.10節 M4-2） |
-| `POST /v1/admin/extensions/import-url` | 管理者: GitHub の公開のリポジトリの、スキルのフォルダの URL（`url`。`https://github.com/{持ち主}/{リポジトリ}/tree/{版}/{フォルダ}`）から取り込む。`api.github.com` と `raw.githubusercontent.com` だけを読み、会社のデータは送らない。当て直しはファイルの取り込みと同じ |
+| `POST /v1/admin/extensions/import` | 管理者: `.m2ext` を取り込む（本文はファイルのバイト列。5 MB まで）。検証を通らなければ `problems` を返す。会社で直した内容や値のある項目が消えるときは、入れずに 409 と `loss`（`files`・`edits`・`removed`）を返し、`?replace=1` で置き換える（仕様書 第12.10.2.1節）。そのままでは働かないスキルは、後ろで M2Office の道具に当て直し、終わったら知らせる（仕様書 第50.19.10節 M4-2） |
+| `POST /v1/admin/extensions/import-url` | 管理者: GitHub の公開のリポジトリの、スキルのフォルダの URL（`url`。`https://github.com/{持ち主}/{リポジトリ}/tree/{版}/{フォルダ}`）から取り込む。`api.github.com` と `raw.githubusercontent.com` だけを読み、会社のデータは送らない。消えるものがあるとき（置き換えは本文の `replace: true`）と、当て直しはファイルの取り込みと同じ |
 | `GET /v1/admin/extensions/templates` ／ `POST /v1/admin/extensions/templates/:id/copy` | 管理者: 公式のひな形（`extensions/templates/`）／ ひな形を直さずに写して自社専用として入れる（推論を使わない。監査ログ `extension.copy_template`）。仕様書 第50.19.10節 |
 | `POST /v1/admin/extensions/:id/share-template` | 管理者: コミュニティに公開する形を作る（仕様書 第54.7.3節）。AI が作ったクルーは AI が会社の情報を除き、ファイルから取り込んだクルーは本文 `ownWork: true`（自分たちで書いた）のときだけ、そのまま確かめる。インジェクションの点検（`review`）を添えて会社の中の下書きに置く（まだ送らない。クラウド版だけ。7 日で消える）。`ownWork` が要るときは `needsOwnWork: true` |
 | `GET` ／ `DELETE /v1/admin/extensions/share-drafts/:id` ／ `POST …/share-drafts/:id/submit` | 管理者: 出す形の中身と除いたもの ／ 取りやめる ／ 承認として運営の受け付けに置く（本文 `approve: true` が要る。`author` で作った人として載せる名前。社外に出るもの。監査ログ `extension.share_template`） |

@@ -2165,6 +2165,22 @@ console.log('\n■ 41. 帳票の PDF（第9.4.1節、Q-59・Q-57）');
       : ng('体裁が出ない', text.slice(0, 160));
   }
 
+  // 会社で直したあとの取り込み直しは、消えるものを示して止める。選べば置き換え、前の版は残す（第12.10.2.1節）
+  const upload = (query = '') => call('a', `/v1/admin/extensions/import${query}`, { method: 'POST', body: bytes, headers: { 'content-type': 'application/octet-stream' } });
+  const same = await upload();
+  const opened = (await call('a', `/v1/extension-apps/${EXT}/files`)).body;
+  const fixed = await call('a', `/v1/extension-apps/${EXT}/files`, { method: 'PUT', body: JSON.stringify({ base: opened.version, files: { 'references/会社の決まり.md': '# 会社の決まり' } }) });
+  const stopped = await upload();
+  const kept = (await call('a', `/v1/extension-apps/${EXT}/files`)).body;
+  const replaced = await upload('?replace=1');
+  const back = await call('a', `/v1/extension-apps/${EXT}/rollback`, { method: 'POST', body: JSON.stringify({ version: fixed.body.version }) });
+  const again = (await call('a', `/v1/extension-apps/${EXT}/files`)).body;
+  const has = (x) => x.files?.some((f) => f.path === 'references/会社の決まり.md') === true;
+  same.status === 200 && fixed.status === 200 && stopped.status === 409 && stopped.body.loss?.files?.[0] === 'references/会社の決まり.md' && has(kept)
+    && replaced.status === 200 && back.status === 200 && has(again)
+    ? ok('クルーの取り込み直しは、会社で直した所が消えるときだけ止めて示す。置き換えても前の版に戻せる')
+    : ng('取り込み直しの扱いが違う', JSON.stringify({ same: same.status, fixed: fixed.body, stopped: stopped.body, replaced: replaced.body, back: back.body }).slice(0, 600));
+
   await call('a', `/v1/admin/extensions/${EXT}`, { method: 'DELETE' });
   // 後片付け: 帳票の体裁を戻す
   await call('a', '/v1/admin/settings/invoice', {

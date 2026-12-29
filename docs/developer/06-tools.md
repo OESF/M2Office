@@ -527,7 +527,7 @@
 | `extensions.bind_chat_window` | `window`（必須）: 結びつける窓口（窓口の名前かクルーの名前） |
 | `extensions.build` | `request`（必須）: 本人の頼み（何を管理したいか）。要約しない、`fresh`: 似たものを探さずに新しく作る（本人が新しく作ってと言ったときだけ） |
 | `extensions.create_call_url` | `window`（必須）: URL を作る入口（入口の名前かクルーの名前） |
-| `extensions.import_url` | `url`（必須）: 管理者が渡した GitHub のフォルダの URL |
+| `extensions.import_url` | `url`（必須）: 管理者が渡した GitHub のフォルダの URL、`replace`: loss を伝えたあと、本人が置き換えると言ったときだけ true |
 | `extensions.rename` | `crew`（必須）: 名前を変えるクルー（いまの名前・元の名前・ID）、`name`（必須）: 新しい名前。空なら元の名前に戻す |
 | `extensions.rename_mail_window` | `window`（必須）: 変える窓口（いまの名前か、窓口・クルーの名前）、`address`（必須）: 新しい名前（例: seikyu） |
 | `extensions.renew_call_url` | `window`（必須）: 作り直す入口（入口の名前かクルーの名前） |
