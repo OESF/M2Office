@@ -81,6 +81,7 @@ npm run dev
 | [実装状況](docs/implementation-status.md) | 全員 | いま入っている機能と、まだのもの |
 | [開発者マニュアル](docs/developer/README.md) | 拡張機能を作る人 | 業務エージェントとコネクタの作り方 |
 | [クルー開発ガイド](docs/crew-guide/README.md) | クルーを作る開発者・SIer | 公式のひな形を 1 つずつ読み解く教科書 |
+| [導入・開発ガイド](docs/integrator-guide/README.md) | 導入と開発を仕事にする会社・SIer | 構成・AI の制御・連携・データ分離・セキュリティ・互換性・商用での利用・案件の進め方 |
 | [運営者マニュアル](docs/ops-manual/README.md) | サービスを運営する人 | マスター管理画面の使い方と、VPS への入れ方 |
 | [ヘルプの記事](docs/help/) | 利用者 | 画面のヘルプセンターに出る記事 |
 | [人事・給与](docs/manual/hr-payroll/README.md)（[計算の根拠](docs/manual/hr-basis/README.md)）・[在庫管理](docs/manual/inventory/README.md)・[サイトのチャット](docs/manual/site-chat/README.md)・[経費の精算](docs/manual/expenses/README.md)・[法人会計](docs/manual/accounting/README.md)・[個人事業会計](docs/manual/sole-accounting/README.md)（どちらもベータ版・評価用）・[顧客管理](docs/manual/crm/README.md)・[プロジェクト管理](docs/manual/projects/README.md) | 担当者と、経費を出す人・営業の人・個人事業主・プロジェクトの責任者とメンバー | 業務のユーザーマニュアル |

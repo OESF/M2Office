@@ -4,7 +4,7 @@
 Markdown は章ごとに分けたまま保守し、配布と通読のときだけ 1 本にまとめる。
 
 使い方: python3 tools/pdf/build_manual.py [マニュアルの名前] [出力の PDF] [--owner=作成の法人 --release=v0.50.0 | --digest]
-  マニュアルの名前: developer（既定。docs/developer/）・crew-guide（クルー開発ガイド。docs/crew-guide/）・getting-started（管理者のはじめかた。docs/getting-started/）・getting-started-user（利用者のはじめかた。docs/getting-started-user/）・hr-payroll（docs/manual/hr-payroll/）・inventory（docs/manual/inventory/）・site-chat（docs/manual/site-chat/）・expenses（経費の精算。docs/manual/expenses/）・accounting（法人会計。docs/manual/accounting/）・sole-accounting（個人事業会計。docs/manual/sole-accounting/）・crm（顧客管理。docs/manual/crm/）・projects（プロジェクト管理。docs/manual/projects/）・self-host（自社サーバー ガイド。docs/self-host/）・ops（運営者。docs/ops-manual/）・
+  マニュアルの名前: developer（既定。docs/developer/）・crew-guide（クルー開発ガイド。docs/crew-guide/）・integrator-guide（導入・開発ガイド。docs/integrator-guide/）・getting-started（管理者のはじめかた。docs/getting-started/）・getting-started-user（利用者のはじめかた。docs/getting-started-user/）・hr-payroll（docs/manual/hr-payroll/）・inventory（docs/manual/inventory/）・site-chat（docs/manual/site-chat/）・expenses（経費の精算。docs/manual/expenses/）・accounting（法人会計。docs/manual/accounting/）・sole-accounting（個人事業会計。docs/manual/sole-accounting/）・crm（顧客管理。docs/manual/crm/）・projects（プロジェクト管理。docs/manual/projects/）・self-host（自社サーバー ガイド。docs/self-host/）・ops（運営者。docs/ops-manual/）・
     server-admin（サーバー管理者マニュアル。運営者マニュアルのうちサーバーを預かる人の章を、本の順に番号を振り直して 1 冊にしたもの。印刷用）・
     expenses-phone（経費の精算のうち、アカウントの無い人に配る章だけ）・
     hr-basis（人事・給与の計算の根拠。docs/manual/hr-basis/）
@@ -36,6 +36,11 @@ MANUALS = {
     'crew-guide': {
         'dir': os.path.join(ROOT, 'docs', 'crew-guide'), 'pdf': 'crew-guide.pdf',
         'title': 'M2Office クルー開発ガイド', 'subtitle': 'ひな形を読み解く',
+    },
+    # 導入と開発を仕事にする会社（ソフトウェアハウス・SIer）に渡す、判断と設計の資料（仕様書 第23.3.1.1節）
+    'integrator-guide': {
+        'dir': os.path.join(ROOT, 'docs', 'integrator-guide'), 'pdf': 'integrator-guide.pdf',
+        'title': 'M2Office 導入・開発ガイド', 'subtitle': '仕事として引き受ける会社へ',
     },
     'inventory': {
         'dir': os.path.join(ROOT, 'docs', 'manual', 'inventory'), 'pdf': 'inventory-manual.pdf',

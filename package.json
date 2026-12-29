@@ -43,6 +43,7 @@
     "ext:pack": "node --import tsx scripts/pack-extension.mjs",
     "docs:manual-pdf": "python3 tools/pdf/build_manual.py",
     "docs:crew-guide-pdf": "python3 tools/pdf/build_manual.py crew-guide",
+    "docs:integrator-pdf": "python3 tools/pdf/build_manual.py integrator-guide",
     "docs:hr-manual-pdf": "python3 tools/pdf/build_manual.py hr-payroll",
     "docs:inventory-manual-pdf": "python3 tools/pdf/build_manual.py inventory",
     "docs:site-chat-manual-pdf": "python3 tools/pdf/build_manual.py site-chat",
