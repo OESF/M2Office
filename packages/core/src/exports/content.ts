@@ -255,6 +255,7 @@ export function webReviewContent(r: WebReviewReport): ExportDocContent {
   if (a?.sources.length) lines.push('### どこから来たか', '', ...a.sources.slice(0, 5).map((x) => `- ${x.label}: ${num(x.sessions)} 回`), '');
   if (a?.topPages.length) lines.push('### よく見られたページ', '', ...a.topPages.map((p) => `- ${p.title || p.path}: ${num(p.views)} 回`), '');
   if (s?.topQueries.length) lines.push('### 押された検索の言葉', '', ...s.topQueries.map((q) => `- ${q.query}: ${num(q.clicks)} 回`), '');
+  if (r.figures.noRecord) lines.push(...Object.values(r.figures.noRecord), '');
   if (r.figures.missing.length) lines.push(`取得できなかったもの: ${r.figures.missing.join('／')}`, '');
   lines.push('数字は Google アナリティクスと Search Console の値から M2Office が計算したものです。文は AI が書いたものです。');
   return { kind: 'doc', title: `Web の月の便り（${monthLabel(r.month)}）`, body: lines.join('\n'), ai: true, feature: 'Webの分析', path: '/web-review' };

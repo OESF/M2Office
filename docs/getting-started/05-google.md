@@ -44,6 +44,9 @@ M2Office の管理者ページの「**接続 › Google Workspace**」のいち�
 | Google Slides API | スライドの作成 |
 | People API | 名刺の連絡先・社内の人を探す |
 | Google Meet REST API | 議事録（Meet の文字起こしを読む） |
+| Google Analytics Data API | Webの分析（アナリティクスの数字） |
+| Google Analytics Admin API | Webの分析（サイトを選ぶ） |
+| Google Search Console API | Webの分析（検索の数字） |
 
 使わない機能の API も、有効にしておいて構いません（費用はかからず、害もありません）。
 

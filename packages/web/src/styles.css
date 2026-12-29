@@ -39,6 +39,8 @@
   --shadow-lg: rgba(0, 0, 0, .2);
   --shadow-knob: 0 1px 2px rgba(0, 0, 0, .25);
   --backdrop: rgba(15, 30, 30, .35);
+  /* Webの分析の「どこから来たか」（第34.22節）。検索・直接・SNS・ほかのサイト・地図・広告・そのほか */
+  --source-search: #257de0; --source-direct: #f47230; --source-sns: #00b894; --source-referral: #f2a600; --source-maps: #ee7fac; --source-ads: #008a17; --source-other: #94a3b8;
   /* 資料のつながりの画面（第44.17.2節）。資料の種類を描き分ける 8 色・取引先の点・線 */
   --graph-1: #0f766e; --graph-2: #2563eb; --graph-3: #b45309; --graph-4: #7c3aed;
   --graph-5: #be185d; --graph-6: #15803d; --graph-7: #0369a1; --graph-8: #a16207;
@@ -91,6 +93,7 @@
   --shadow-lg: rgba(0, 0, 0, .6);
   --shadow-knob: 0 1px 2px rgba(0, 0, 0, .6);
   --backdrop: rgba(0, 0, 0, .55);
+  --source-search: #338ced; --source-direct: #e76624; --source-sns: #00a888; --source-referral: #d28e05; --source-maps: #e24d8b; --source-ads: #0aac23; --source-other: #64748b;
   --graph-1: #2dd4bf; --graph-2: #60a5fa; --graph-3: #fbbf24; --graph-4: #a78bfa;
   --graph-5: #f472b6; --graph-6: #4ade80; --graph-7: #38bdf8; --graph-8: #facc15;
   --graph-tag: #94a3b8; --graph-tag-bg: #1e293b; --graph-link: rgba(226, 232, 240, .72); --graph-hub-link: rgba(203, 213, 225, .5); --graph-dim: rgba(71, 85, 105, .35);
@@ -129,6 +132,7 @@
     --shadow-lg: rgba(0, 0, 0, .6);
     --shadow-knob: 0 1px 2px rgba(0, 0, 0, .6);
     --backdrop: rgba(0, 0, 0, .55);
+    --source-search: #338ced; --source-direct: #e76624; --source-sns: #00a888; --source-referral: #d28e05; --source-maps: #e24d8b; --source-ads: #0aac23; --source-other: #64748b;
     --graph-1: #2dd4bf; --graph-2: #60a5fa; --graph-3: #fbbf24; --graph-4: #a78bfa;
     --graph-5: #f472b6; --graph-6: #4ade80; --graph-7: #38bdf8; --graph-8: #facc15;
     --graph-tag: #94a3b8; --graph-tag-bg: #1e293b; --graph-link: rgba(226, 232, 240, .72); --graph-hub-link: rgba(203, 213, 225, .5); --graph-dim: rgba(71, 85, 105, .35);
@@ -2397,9 +2401,7 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .web-review-summary { white-space: pre-line; font-size: 1.05em; }
 .web-review-points { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
 .web-review-points p { margin: 4px 0 0; }
-.web-review-figures { margin-top: 12px; display: grid; gap: 12px; }
-.web-review-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
-.web-review-lists ul { margin: 4px 0 0; padding-left: 1.2em; }
+.web-review-figures table { margin-top: calc(8px * var(--space-scale)); }
 .web-review-months { display: flex; flex-wrap: wrap; gap: 8px 16px; list-style: none; padding: 0; margin: 0; }
 .web-review-months [aria-current="true"] { font-weight: 600; }
 .web-review-draft { white-space: pre-wrap; font-family: inherit; background: var(--bg); border: 1px solid var(--line); padding: 8px; border-radius: 6px; }
@@ -2408,6 +2410,73 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .web-review-finding.is-done, .web-review-finding.is-dismissed { opacity: 0.6; }
 .web-review-advice { white-space: pre-line; margin: 0; }
 .columns-metrics { color: var(--muted); }
+/* Webの分析の図（第34.22節）。色は隣どうしで見分けられることを確かめた並び。字は図の中に入れない */
+.web-review-report { display: grid; gap: calc(18px * var(--space-scale)); grid-template-columns: minmax(0, 1fr); }
+.web-review-report > * { margin: 0; }
+.web-review-report h3 { margin: 0 0 calc(8px * var(--space-scale)); font-size: calc(14px * var(--font-scale)); }
+.web-review-report .web-review-summary, .web-review-points p, .web-review-finding .web-review-advice { color: var(--ink); }
+.wr-section { min-width: 0; }
+.wr-flow { list-style: none; margin: 0; padding: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: calc(22px * var(--space-scale)); }
+.wr-flow li { position: relative; display: flex; flex-direction: column; gap: calc(2px * var(--space-scale)); padding: calc(10px * var(--space-scale)) calc(12px * var(--space-scale)); background: var(--subtle-bg); border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+.wr-flow li + li::before { content: ""; position: absolute; left: calc(-15px * var(--space-scale)); top: 50%; width: 7px; height: 7px; border: solid var(--muted); border-width: 2px 2px 0 0; transform: translateY(-50%) rotate(45deg); }
+.wr-flow-label { font-size: calc(12px * var(--font-scale)); color: var(--muted); }
+.wr-flow strong { font-size: calc(24px * var(--font-scale)); line-height: 1.2; }
+.wr-flow strong small { font-size: calc(12px * var(--font-scale)); font-weight: 400; }
+.wr-change { font-size: calc(12px * var(--font-scale)); }
+.wr-legend { list-style: none; margin: calc(8px * var(--space-scale)) 0; padding: 0; display: flex; flex-wrap: wrap; gap: calc(4px * var(--space-scale)) calc(16px * var(--space-scale)); font-size: calc(12px * var(--font-scale)); }
+.wr-legend i, .wr-picked i { display: inline-block; margin-right: 5px; vertical-align: middle; }
+.wr-key { width: 10px; height: 10px; border-radius: 3px; }
+.wr-line-key { width: 14px; height: 3px; border-radius: 2px; }
+.wr-mark { width: 0; height: 0; border: solid transparent; border-width: 0 4px 7px; border-bottom-color: var(--muted); }
+.wr-plot { position: relative; height: 180px; margin: calc(14px * var(--space-scale)) 0 0; }
+.wr-plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.wr-grid { position: absolute; left: 0; right: 0; border-top: 1px solid var(--line); }
+.wr-grid small { position: absolute; left: 0; bottom: 1px; font-size: calc(10px * var(--font-scale)); color: var(--muted); }
+.wr-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.wr-event-line, .wr-picked-line { stroke: var(--muted); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.wr-event-line { stroke-dasharray: 2 3; opacity: .7; }
+.wr-picked-line { opacity: .5; }
+.wr-dot { position: absolute; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; box-shadow: 0 0 0 2px var(--panel); }
+.wr-dot.on { width: 10px; height: 10px; margin: -5px 0 0 -5px; }
+.wr-line.is-users { stroke: var(--accent); }
+.wr-line.is-clicks { stroke: var(--source-search); }
+.wr-dot.is-users, .wr-line-key.is-users { background: var(--accent); }
+.wr-dot.is-clicks, .wr-line-key.is-clicks { background: var(--source-search); }
+.wr-hits { position: absolute; inset: 0; display: grid; }
+.wr-hits span { cursor: pointer; }
+.wr-months { display: grid; }
+.wr-months button { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 1px; min-width: 0; min-height: 40px; padding: 12px 0 2px; position: relative; border: 0; border-radius: 6px; background: none; color: var(--muted); font: inherit; font-size: calc(11px * var(--font-scale)); line-height: 1.2; cursor: pointer; }
+.wr-months button[aria-pressed="true"] { background: var(--accent-soft); color: var(--ink); font-weight: 600; }
+.wr-months button .wr-mark { position: absolute; top: 3px; }
+.wr-months em { font-style: normal; }
+.wr-months small { font-size: calc(10px * var(--font-scale)); font-weight: 400; }
+.wr-picked { display: flex; flex-wrap: wrap; gap: calc(4px * var(--space-scale)) calc(16px * var(--space-scale)); margin-top: calc(8px * var(--space-scale)); font-size: calc(13px * var(--font-scale)); }
+.wr-picked ul { flex-basis: 100%; list-style: none; margin: 0; padding: 0; }
+.wr-band { display: flex; gap: 2px; height: 26px; }
+.wr-band span { flex: 1 1 0; min-width: 3px; }
+.wr-band span:first-child { border-radius: 5px 0 0 5px; }
+.wr-band span:last-child { border-radius: 0 5px 5px 0; }
+.wr-band span:only-child { border-radius: 5px; }
+.wr-band .is-search, .wr-key.is-search { background: var(--source-search); }
+.wr-band .is-direct, .wr-key.is-direct { background: var(--source-direct); }
+.wr-band .is-sns, .wr-key.is-sns { background: var(--source-sns); }
+.wr-band .is-referral, .wr-key.is-referral { background: var(--source-referral); }
+.wr-band .is-maps, .wr-key.is-maps { background: var(--source-maps); }
+.wr-band .is-ads, .wr-key.is-ads { background: var(--source-ads); }
+.wr-band .is-other, .wr-key.is-other { background: var(--source-other); }
+.wr-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: calc(18px * var(--space-scale)) calc(28px * var(--space-scale)); }
+.wr-bars, .wr-rising { list-style: none; margin: 0; padding: 0; display: grid; gap: calc(8px * var(--space-scale)); font-size: calc(13px * var(--font-scale)); }
+.wr-bars li, .wr-rising li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px calc(10px * var(--space-scale)); align-items: baseline; }
+.wr-bar-label, .wr-rising li > span:first-child { overflow-wrap: anywhere; }
+.wr-bar-value { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wr-bar { grid-column: 1 / -1; height: 8px; }
+.wr-bar span { display: block; height: 100%; min-width: 2px; border-radius: 0 4px 4px 0; background: var(--accent); }
+.wr-bar.is-search span { background: var(--source-search); }
+@media (max-width: 680px) {
+  .wr-flow { grid-auto-flow: row; }
+  .wr-flow li + li::before { left: 50%; top: calc(-15px * var(--space-scale)); transform: translateX(-50%) rotate(135deg); }
+  .wr-months em { display: none; }
+}
 
 /* 接続先（仕様書 第6.7.6節）。状態は点の色と言葉の両方で示す。呼び出しが続いていれば線が流れる */
 .health-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: calc(12px * var(--space-scale)); }

@@ -227,7 +227,7 @@ src/web-review/  Webの分析（内蔵の拡張。第34章の段 1・段 2）。
                  見本の口 MockWebData）、数字（figures.ts。期間・サイトの選び方・月の便りの数字・秘書の問い。数字はここで計算する）、
                  置き場（store.ts。月の便り・直すべき所・ページごとの数字。PostgreSQL とメモリ）、処理（service.ts。つなぐ・外す・選ぶ・状態と依頼文の下書き・問い・
                  月の便りと知らせ・直すべき所の見回り・ワーカーの tick）、直すべき所（findings.ts。6 つの種類の基準・依頼文の下書き・案の推論）、
-                 コラムとのつなぎ（columns.ts。公開されたコラムの URL を WordPress から読む）、
+                 コラムとのつなぎ（columns.ts。公開されたコラムの URL と公開の日時を WordPress から読む）、移り変わりの図の印（events.ts。第34.22節）、
                  ツール（tools.ts。web_review.report・ask・status・select・findings・request_send）、付属の業務（agents.ts。Web について聞く・Web の依頼文を送る）
 src/apps/        外部のアプリ（第13.4.1節・第13.4.2節）。アプリの置き場（PostgreSQL とメモリ）、登録・承認（機能ごとの設定の確かめ）・鍵（m2oa_。
                  ハッシュだけを持つ）・停止・削除、機能ごとの道（appFunctionFor）・回数の上限・呼び出しの数・書き込みの通知を二重に数えない番号

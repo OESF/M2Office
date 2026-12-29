@@ -681,11 +681,22 @@ export function extensionsRoute(deps: AppDeps) {
     return c.json({ ok: true });
   });
 
-  /** Webの分析: 担当が見られるプロパティとサイトと、いまの状態（設定の画面で選ぶ）。 */
-  app.get(`/${WEB_REVIEW_EXTENSION_ID}/candidates`, async (c) => {
-    const { tenant } = c.get('ctx');
-    const [candidates, status] = await Promise.all([deps.webReview.service.candidates(tenant.id), deps.webReview.service.status(tenant.id)]);
-    return c.json({ candidates: 'error' in candidates ? null : candidates, error: 'error' in candidates ? candidates.error : null, status });
+  /** Webの分析の設定の画面に出すもの（見られるプロパティとサイト・いまの状態・有効になっていない API と、有効にする画面の URL）。 */
+  const webReviewView = async (tenantId: string) => {
+    const [candidates, status, apis] = await Promise.all([
+      deps.webReview.service.candidates(tenantId), deps.webReview.service.status(tenantId), deps.webReview.service.apis(tenantId),
+    ]);
+    return { candidates: 'error' in candidates ? null : candidates, error: 'error' in candidates ? candidates.error : null, status, apis };
+  };
+
+  /** Webの分析: 担当が見られるプロパティとサイトと、いまの状態と、API の用意（設定の画面で選ぶ）。 */
+  app.get(`/${WEB_REVIEW_EXTENSION_ID}/candidates`, async (c) => c.json(await webReviewView(c.get('ctx').tenant.id)));
+
+  /** Webの分析: API を有効にした後の確かめ直し。まだ選んでいないプロパティとサイトを選び直す（第34.22節）。 */
+  app.post(`/${WEB_REVIEW_EXTENSION_ID}/recheck`, async (c) => {
+    const { tenant, user } = c.get('ctx');
+    await deps.webReview.service.recheck({ tenantId: tenant.id, userId: user.id });
+    return c.json(await webReviewView(tenant.id));
   });
 
   /** Webの分析: 制作会社の宛先（`email`・`name`。`null` で外す。第34.21節）。 */

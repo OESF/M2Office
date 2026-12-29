@@ -60,6 +60,9 @@ M2Office の管理者ページ「接続 › Google Workspace」の **基本の�
 | Google Meet REST API | 議事録（Meet の文字起こしを読む） |
 | Google Picker API | ファイルを選ぶ画面（手順 6 で使う） |
 | Admin SDK API | ログインの見張り（手順 8 で使う） |
+| Google Analytics Data API | Webの分析（アナリティクスの数字） |
+| Google Analytics Admin API | Webの分析（サイトを選ぶ） |
+| Google Search Console API | Webの分析（検索の数字） |
 
 使わない機能の API も、有効にしておいてかまいません（費用はかからず、害もありません）。
 

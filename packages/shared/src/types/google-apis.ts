@@ -24,7 +24,13 @@ export const GOOGLE_APIS: readonly GoogleApi[] = [
   { service: 'meet.googleapis.com', label: 'Google Meet REST API' },
   { service: 'picker.googleapis.com', label: 'Google Picker API' },
   { service: 'admin.googleapis.com', label: 'Admin SDK API' },
+  { service: 'analyticsdata.googleapis.com', label: 'Google Analytics Data API' },
+  { service: 'analyticsadmin.googleapis.com', label: 'Google Analytics Admin API' },
+  { service: 'searchconsole.googleapis.com', label: 'Google Search Console API' },
 ];
+
+/** Webの分析が使う API（拡張機能の設定の「まとめて有効にする」。仕様書 第34.22節）。 */
+export const WEB_REVIEW_APIS: readonly string[] = ['analyticsdata.googleapis.com', 'analyticsadmin.googleapis.com', 'searchconsole.googleapis.com'];
 
 /** サービスの名前から、画面に出す名前（一覧に無ければサービスの名前のまま）。 */
 export function googleApiLabel(service: string): string {

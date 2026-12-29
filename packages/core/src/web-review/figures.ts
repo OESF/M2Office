@@ -6,8 +6,8 @@
  */
 
 import {
-  WEB_REVIEW_BREAKDOWNS, WEB_REVIEW_FEW_USERS, WEB_REVIEW_METRICS, WEB_REVIEW_PERIODS,
-  type WebReviewBreakdown, type WebReviewFigures, type WebReviewMetric, type WebReviewNumber, type WebReviewPeriod,
+  WEB_REVIEW_BREAKDOWNS, WEB_REVIEW_FEW_USERS, WEB_REVIEW_METRICS, WEB_REVIEW_PERIODS, WEB_REVIEW_TREND_MONTHS,
+  type WebReviewBreakdown, type WebReviewFigures, type WebReviewMetric, type WebReviewNumber, type WebReviewPeriod, type WebReviewTrendPoint,
 } from '@m2office/shared';
 import { WebDataError, type WebData, type WebProperty, type WebSite } from './data.js';
 
@@ -141,7 +141,25 @@ export const INQUIRY_PAGE = /contact|inquiry|toiawase|otoiawase|form|reserve|yoy
 
 // ---- 月の便りの数字 ---------------------------------------------------------------------------
 
+const dayLabel = (d: string) => `${Number(d.slice(5, 7))} 月 ${Number(d.slice(8, 10))} 日`;
+
+/**
+ * つながって読めたが、その月の記録が 1 件も無いときの一文。いつから記録があるかを確かめて添える（第34.22節）。
+ *
+ * @param firstAfter その月より後で、はじめて記録のある日を探す。確かめられなければ投げる
+ */
+async function noRecordText(name: string, month: string, firstAfter: () => Promise<string | null>): Promise<string> {
+  const m = `${Number(month.slice(5))} 月`;
+  const first = await firstAfter().catch(() => undefined);
+  if (first) return `${name}: つながっていますが、${m}の記録はありません。記録は ${dayLabel(first)}から始まっています。`;
+  const why = first === null ? '登録したばかりなら、数日たつと出はじめます。' : '';
+  return `${name}: つながっていますが、${m}の記録はありません。${why}`;
+}
+
 const reason = (err: unknown) => (err instanceof WebDataError ? err.message : `読めませんでした（${err instanceof Error ? err.message : String(err)}）`);
+
+/** 読めたが、記録が 1 件も無かった（失敗ではない）。 */
+class NoRecordError extends Error {}
 
 /**
  * 月の便りの数字を、API の値から計算する（第34.4節）。
@@ -154,6 +172,9 @@ export async function monthFigures(data: WebData, month: string, target: { prope
   const prev = monthRange(shiftMonth(month, -1));
   const ly = monthRange(shiftMonth(month, -12));
   const missing: string[] = [];
+  const noRecord: NonNullable<WebReviewFigures['noRecord']> = {};
+  // その月の後（きょうまで）。記録がいつ始まったかを見る
+  const after = { start: monthRange(shiftMonth(month, 1)).start, end: jstToday() };
   let analytics: WebReviewFigures['analytics'] = null;
   let search: WebReviewFigures['search'] = null;
 
@@ -162,8 +183,9 @@ export async function monthFigures(data: WebData, month: string, target: { prope
     const pid = target.propertyId;
     try {
       const totals = ['activeUsers', 'newUsers', 'sessions', 'screenPageViews', 'engagementRate', 'keyEvents'];
-      const [c, p, y] = await Promise.all([cur, prev, ly].map((r) => data.report(pid, { ...r, metrics: totals }).then((rows) => rows[0]?.values ?? null).catch(() => null)));
-      if (!c) throw new WebDataError('アナリティクスの数字を読めませんでした', 'failed');
+      // その月が読めない理由（API が有効でないなど）は、そのまま残す。比べる月は、読めなくても続ける
+      const [c, p, y] = await Promise.all([cur, prev, ly].map((r) => data.report(pid, { ...r, metrics: totals }).then((rows) => rows[0]?.values ?? null).catch((err: unknown) => { if (r === cur) throw err; return null; })));
+      if (!c) throw new NoRecordError();
       const num = (i: number): WebReviewNumber => ({ value: c[i] ?? null, previous: p?.[i] ?? null, lastYear: y?.[i] ?? null });
       // 問い合わせのページへ進んだ数（キーイベントがあればその数。無ければ URL で数える）
       const useKey = (c[5] ?? 0) > 0;
@@ -190,7 +212,11 @@ export async function monthFigures(data: WebData, month: string, target: { prope
         regions: regions.filter((r) => r.dims[0] && r.dims[0] !== '(not set)').slice(0, 3).map((r) => ({ label: label(REGION_LABELS, r.dims[0]!), users: r.values[0] ?? 0 })),
       };
     } catch (err) {
-      missing.push(`アナリティクス: ${reason(err)}`);
+      if (err instanceof NoRecordError) {
+        noRecord.analytics = await noRecordText('アナリティクス', month, async () => (after.start > after.end ? null
+          : (await data.report(target.propertyId!, { ...after, metrics: ['activeUsers'], dimensions: ['date'], limit: 400 }))
+            .map((r) => (r.dims[0] ?? '').replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3')).filter(Boolean).sort()[0] ?? null));
+      } else missing.push(`アナリティクス: ${reason(err)}`);
     }
   }
 
@@ -198,8 +224,8 @@ export async function monthFigures(data: WebData, month: string, target: { prope
   else {
     const site = target.siteUrl;
     try {
-      const [c, p, y] = await Promise.all([cur, prev, ly].map((r) => data.search(site, r).then((rows) => rows[0] ?? null).catch(() => null)));
-      if (!c) throw new WebDataError('Search Console の数字を読めませんでした（まだ数字が無いか、読めません）', 'failed');
+      const [c, p, y] = await Promise.all([cur, prev, ly].map((r) => data.search(site, r).then((rows) => rows[0] ?? null).catch((err: unknown) => { if (r === cur) throw err; return null; })));
+      if (!c) throw new NoRecordError();
       const n = (k: 'clicks' | 'impressions' | 'ctr' | 'position'): WebReviewNumber => ({ value: c[k], previous: p?.[k] ?? null, lastYear: y?.[k] ?? null });
       const [now, before] = await Promise.all([
         data.search(site, { ...cur, dimensions: ['query'], limit: 250 }),
@@ -213,12 +239,48 @@ export async function monthFigures(data: WebData, month: string, target: { prope
           .filter((r) => r.clicks > r.previous).sort((a, b) => (b.clicks - b.previous) - (a.clicks - a.previous)).slice(0, 3),
       };
     } catch (err) {
-      missing.push(`Search Console: ${reason(err)}`);
+      if (err instanceof NoRecordError) {
+        noRecord.search = await noRecordText('Search Console', month, async () => (after.start > after.end ? null
+          : (await data.search(target.siteUrl!, { ...after, dimensions: ['date'], limit: 400 })).map((r) => r.keys[0] ?? '').filter(Boolean).sort()[0] ?? null));
+      } else missing.push(`Search Console: ${reason(err)}`);
     }
   }
 
   const users = analytics?.users.value ?? null;
-  return { month, ...cur, few: users !== null && users < WEB_REVIEW_FEW_USERS, analytics, search, missing };
+  return { month, ...cur, few: users !== null && users < WEB_REVIEW_FEW_USERS, analytics, search, missing, ...(noRecord.analytics || noRecord.search ? { noRecord } : {}) };
+}
+
+/**
+ * 13 か月の移り変わり（第34.22節）。対象の月で終わる 13 か月の、サイトに来た人と検索で押された回数。
+ *
+ * @returns 古い順。数字の無い月は `null`（0 とはしない）。通信の失敗などで読み切れなければ `null` を返し、後でもう一度読む
+ * @remarks 許可や権限が無くて片方が読めないときは、その片方だけを `null` にして返す
+ */
+export async function monthTrend(data: WebData, month: string, target: { propertyId: string | null; siteUrl: string | null }): Promise<WebReviewTrendPoint[] | null> {
+  const months = Array.from({ length: WEB_REVIEW_TREND_MONTHS }, (_, i) => shiftMonth(month, i - WEB_REVIEW_TREND_MONTHS + 1));
+  const range = { start: monthRange(months[0]!).start, end: monthRange(month).end };
+  const none = (err: unknown): Map<string, number> => {
+    if (err instanceof WebDataError && err.kind !== 'failed') return new Map();
+    throw err;
+  };
+  try {
+    const [users, clicks] = await Promise.all([
+      target.propertyId
+        ? data.report(target.propertyId, { ...range, metrics: ['activeUsers'], dimensions: ['yearMonth'], limit: 20 })
+          .then((rows) => new Map(rows.map((r) => [`${(r.dims[0] ?? '').slice(0, 4)}-${(r.dims[0] ?? '').slice(4, 6)}`, r.values[0] ?? 0]))).catch(none)
+        : new Map<string, number>(),
+      target.siteUrl
+        ? data.search(target.siteUrl, { ...range, dimensions: ['date'], limit: 500 }).then((rows) => {
+          const sum = new Map<string, number>();
+          for (const r of rows) sum.set((r.keys[0] ?? '').slice(0, 7), (sum.get((r.keys[0] ?? '').slice(0, 7)) ?? 0) + r.clicks);
+          return sum;
+        }).catch(none)
+        : new Map<string, number>(),
+    ]);
+    return months.map((m) => ({ month: m, users: users.get(m) ?? null, clicks: clicks.get(m) ?? null }));
+  } catch {
+    return null;
+  }
 }
 
 /** 比べた率（%）。前が無い・0 なら `null`。 */

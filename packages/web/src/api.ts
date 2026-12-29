@@ -35,7 +35,7 @@ import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSam
   CompetitorOverview, CompetitorFact, CompetitorReport, CompetitorSettings,
   Announcement, AnnouncementDetail, AnnouncementPreview, AnnouncementRecipient, AnnouncementRecipientsRefined, AnnouncementSettings, AnnouncementTexts,
   Contract, ContractSettings, SalesDocsSettings, SalesDocument, SalesOrder, SalesSuggestions, TaxRateEntry, ReservableItem, ReservableKind, Reservation, ReservationRule, ReservationSeries, Subsidy, SubsidyContact, SubsidyProfile, SubsidyStatus, Member, MemberPoint, MemberRank, MemberReward, MemberSettings, MemberAudience, MemberMessage,
-  WebReviewCandidates, WebReviewReport, WebReviewReportBrief, WebReviewSettings, WebReviewStatus, WebReviewFinding, WebReviewFindingStatus, WebPageMetrics,
+  WebReviewApis, WebReviewCandidates, WebReviewEvent, WebReviewReport, WebReviewReportBrief, WebReviewSettings, WebReviewStatus, WebReviewFinding, WebReviewFindingStatus, WebPageMetrics,
   EffectFigures, EffectPeriod, EffectReport, EffectReportBrief, SlideDeckFormat, SlideDeckKind, SlideDeckSharing, SlideDeckSummary, SlideThemeSummary,
   DecisionDetail, DecisionMaterial, DecisionPerson, DecisionStreamEvent, DecisionSummary, TextSize,
 } from '@m2office/shared';
@@ -135,6 +135,9 @@ async function fetchBlob(path: string): Promise<Blob | null> {
 /** 規程から作った設定の案の 1 項目（仕様書 第30.8.2節）。 */
 /** 作った書類と、示すこと（販売の書類と受注。仕様書 第42章）。 */
 /** 「効果の推計」の 1 業務（仕様書 第6.7.12節）。 */
+/** Webの分析の設定の画面に出すもの（第34.18節・第34.22節）。 */
+export interface WebReviewSetupView { candidates: WebReviewCandidates | null; error: string | null; status: WebReviewStatus; apis: WebReviewApis }
+
 export interface EffectCatalogItem {
   id: string; name: string;
   /** 仕事の分野（「メール」など） */
@@ -2389,10 +2392,10 @@ export const api = {
   /** Webの分析（内蔵の拡張。仕様書 第34章）。 */
   webReview: {
     /** 状態（始める前の手伝い）といちばん新しい便りと、便りの一覧。 */
-    overview: () => call<{ status: WebReviewStatus; latest: WebReviewReport | null; reports: WebReviewReportBrief[]; admin: boolean; findings: WebReviewFinding[]; checkedAt: string | null; checkRequested: boolean; agency: { email: string; name: string } | null }>('/web-review'),
+    overview: () => call<{ status: WebReviewStatus; latest: WebReviewReport | null; events: WebReviewEvent[]; reports: WebReviewReportBrief[]; admin: boolean; findings: WebReviewFinding[]; checkedAt: string | null; checkRequested: boolean; agency: { email: string; name: string } | null }>('/web-review'),
     /** 依頼文を制作会社に送る業務を始める（承認の後に送る。第34.21節）。 */
     sendRequest: (findingId: string, to?: string) => call<{ runId: string }>(`/web-review/findings/${encodeURIComponent(findingId)}/send`, { method: 'POST', body: JSON.stringify(to ? { to } : {}) }),
-    report: (month: string) => call<{ report: WebReviewReport }>(`/web-review/reports/${encodeURIComponent(month)}`),
+    report: (month: string) => call<{ report: WebReviewReport; events: WebReviewEvent[] }>(`/web-review/reports/${encodeURIComponent(month)}`),
     /** 直すべき所の状態を変える（見た・済んだ・見送り。第34.19節）。 */
     setFinding: (id: string, status: WebReviewFindingStatus) =>
       call<{ ok: true }>(`/web-review/findings/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ status }) }),
@@ -4267,8 +4270,10 @@ export const api = {
     /** Webの分析の担当の許可をつなぐ（Google の認可の URL。見本の会社ではすぐつながる。第34.18節）。 */
     connectWebReview: () => call<{ url?: string; connected?: boolean }>('/admin/extensions/web-review/connect', { method: 'POST', body: '{}' }),
     disconnectWebReview: () => call<{ ok: true }>('/admin/extensions/web-review/connection', { method: 'DELETE' }),
-    /** 担当が見られるプロパティとサイトと、いまの状態。 */
-    webReviewCandidates: () => call<{ candidates: WebReviewCandidates | null; error: string | null; status: WebReviewStatus }>('/admin/extensions/web-review/candidates'),
+    /** 担当が見られるプロパティとサイトと、いまの状態と、有効になっていない API。 */
+    webReviewCandidates: () => call<WebReviewSetupView>('/admin/extensions/web-review/candidates'),
+    /** API を有効にした後の確かめ直し（まだ選んでいないプロパティとサイトを選び直す。第34.22節）。 */
+    recheckWebReview: () => call<WebReviewSetupView>('/admin/extensions/web-review/recheck', { method: 'POST', body: '{}' }),
     /** 制作会社の宛先（依頼文を承認の後に送る。第34.21節）。 */
     setWebReviewAgency: (email: string | null, name = '') => call<{ ok: true }>('/admin/extensions/web-review/agency', { method: 'PUT', body: JSON.stringify({ email, name }) }),
     selectWebReview: (p: { propertyId?: string | null; siteUrl?: string | null }) =>

@@ -113,13 +113,22 @@ await take({
 
 // ---- Web の分析 ----
 const n = (value, previous, lastYear = null) => ({ value, previous, lastYear });
+/** 13 か月の移り変わり（来た人・検索で押された回数）。 */
+const WEB_TREND = [[1210, 540], [1150, 510], [1240, 560], [1180, 530], [1420, 640], [1510, 690], [1390, 620], [1300, 600], [1340, 640], [1290, 610], [1470, 730], [1600, 820], [1840, 980]]
+  .map(([users, clicks], i) => ({ month: new Date(Date.UTC(2025, 10 + i, 1)).toISOString().slice(0, 7), users, clicks }));
+/** サイトにしたこと（図の印）。 */
+const WEB_EVENTS = [
+  { date: '2026-03-02', kind: 'announcement', title: '新学期の名入れフェア' }, { date: '2026-08-20', kind: 'siteUpdate', title: '名入れのご注文' },
+  { date: '2026-09-10', kind: 'column', title: 'ペンの選び方' }, { date: '2026-11-04', kind: 'column', title: '手帳の選び方' }, { date: '2026-11-16', kind: 'announcement', title: '年末の営業のご案内' },
+];
 const WEB_REPORT = {
   id: 'wr11', month: '2026-11', createdAt: at('12-03 07:00'), summary: 'サイトに来た人は 1,840 人で、10 月より 15% 増えました。「手帳」で探して来る人が増えています。', good: '手帳の選び方の記事が、検索から 210 回読まれました。', concern: '名入れのページを見た人のうち、問い合わせのページへ進んだ人が少なめです。',
   next: ['名入れのページの上のほうに、値段と日数を書く', '手帳の記事から、名入れのページへのリンクを足す'],
   figures: {
     month: '2026-11', start: '2026-11-01', end: '2026-11-30', few: false, missing: [],
-    analytics: { users: n(1840, 1600), newUsers: n(1390, 1190), sessions: n(2310, 2040), pageViews: n(5480, 4900), engagementRate: n(0.58, 0.55), inquiries: { ...n(42, 35), basis: 'pages' }, sources: [{ label: '検索', sessions: 1320 }, { label: '直接', sessions: 480 }, { label: 'SNS', sessions: 310 }], topPages: [{ path: '/', title: 'トップページ', views: 1420 }, { path: '/column/techo', title: '手帳の選び方', views: 690 }, { path: '/order', title: '名入れのご注文', views: 540 }], mobileShare: 0.71, regions: [] },
-    search: { impressions: n(24600, 21900), clicks: n(980, 820), ctr: n(0.04, 0.037), position: n(12.4, 13.8), topQueries: [{ query: '手帳 選び方', clicks: 210, impressions: 3900 }, { query: '名入れ ペン 1本から', clicks: 96, impressions: 1100 }], risingQueries: [] },
+    analytics: { users: n(1840, 1600), newUsers: n(1390, 1190), sessions: n(2310, 2040), pageViews: n(5480, 4900), engagementRate: n(0.58, 0.55), inquiries: { ...n(42, 35), basis: 'pages' }, sources: [{ label: '検索', sessions: 1320 }, { label: '直接', sessions: 480 }, { label: 'SNS', sessions: 260 }, { label: 'ほかのサイト', sessions: 140 }, { label: '地図', sessions: 90 }, { label: 'メール', sessions: 20 }], topPages: [{ path: '/', title: 'トップページ', views: 1420 }, { path: '/column/techo', title: '手帳の選び方', views: 690 }, { path: '/order', title: '名入れのご注文', views: 540 }], mobileShare: 0.71, regions: [] },
+    search: { impressions: n(24600, 21900), clicks: n(980, 820), ctr: n(0.04, 0.037), position: n(12.4, 13.8), topQueries: [{ query: '手帳 選び方', clicks: 210, impressions: 3900 }, { query: '名入れ ペン 1本から', clicks: 96, impressions: 1100 }, { query: '見本商事', clicks: 74, impressions: 160 }], risingQueries: [{ query: '手帳 選び方', clicks: 210, previous: 88 }, { query: '名入れ ペン 1本から', clicks: 96, previous: 61 }] },
+    trend: WEB_TREND,
   },
 };
 const finding = (id, kind, target, title, advice, o = {}) => ({ id, kind, target, title, figures: {}, advice, requestDraft: null, columnId: null, status: 'new', foundAt: at('12-21 06:00'), updatedAt: at('12-21 06:00'), ...o });
@@ -127,7 +136,7 @@ const finding = (id, kind, target, title, advice, o = {}) => ({ id, kind, target
 const webReview = mount('Webの分析', '/src/WebReview.tsx', 'WebReview', null, { month: null }, ['onOpen']).replace("changeKey: '',", 'columns: { open() {}, async create() {} },');
 await take({
   '/web-review': {
-    status: { state: 'ready', connection: null, property: { id: '1', name: '見本商事' }, siteUrl: 'https://www.mihon-shoji.example', advice: '', requestDraft: null }, latest: WEB_REPORT,
+    status: { state: 'ready', connection: null, property: { id: '1', name: '見本商事' }, siteUrl: 'https://www.mihon-shoji.example', advice: '', requestDraft: null }, latest: WEB_REPORT, events: WEB_EVENTS,
     reports: [{ id: 'wr11', month: '2026-11', summary: '', createdAt: NOW }, { id: 'wr10', month: '2026-10', summary: '', createdAt: NOW }], admin: true, checkedAt: at('12-21 06:00'), checkRequested: false, agency: { email: 'support@web-seisaku.example' },
     findings: [
       finding('wf1', 'lowCtr', '/order', '名入れのご注文', '検索の結果に 1,100 回出ていますが、押した人は少なめです。題名に「1 本から・3 日で」と入れると、選ばれやすくなります。', { requestDraft: { subject: '名入れのご注文のページの題名について', body: 'お世話になっております。\n名入れのご注文のページの題名を、次のように変えていただけますか。\n\n名入れのペン・ノート｜1 本から、3 日で仕上げます' } }),
@@ -136,6 +145,6 @@ await take({
     ],
   },
 }, [
-  ['wr-report', webReview, ["for (const x of document.querySelector('.web-review').children) if (!x.classList.contains('web-review-report')) x.style.display = 'none';", marks([[1, '.web-review-summary'], [2, '.web-review-points'], [3, '.web-review-report h4', '次にやること'], [4, '.web-review-figures table'], [5, '.web-review-lists']])], 960],
+  ['wr-report', webReview, ["for (const x of document.querySelector('.web-review').children) if (!x.classList.contains('web-review-report')) x.style.display = 'none';", marks([[1, '.web-review-summary'], [2, '.wr-section h3', 'お客様の流れ'], [3, '.wr-section h3', '13 か月'], [4, '.wr-section h3', 'どこから'], [5, '.wr-columns'], [6, '.web-review-points'], [7, '.web-review-report h3', '次にやること'], [8, '.web-review-figures summary']])], 960],
   ['wr-findings', webReview, ["document.querySelector('.web-review-finding details').open = true;", off('.web-review-report, .web-review > .card:has(.web-review-months)'), marks([[1, 'button', '今すぐチェック', 'after'], [2, '.web-review-finding .badge'], [3, '.web-review-finding summary'], [4, '.web-review-finding button', '制作会社に送る', 'after'], [5, '.web-review-finding:nth-child(2) button'], [6, '.web-review-finding:nth-child(3) button', '書き直し']])], 960],
 ]);

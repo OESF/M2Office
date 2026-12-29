@@ -82,6 +82,10 @@ const FIGURES_RETURNS: ReturnSpec = rObj({
     kinds: rArr(rObj({ label: rStr('種類'), count: rNum('数') }, '種類 1 つ'), '種類ごとの数（競合の名前は入れない）'),
   }, '競合の動きの数（使っていなければ null か無い）', { nullable: true })),
   closureDays: opt(rNum('その月の休業の日数')),
+  noRecord: opt(rObj({ analytics: opt(rStr('アナリティクスの記録が無いわけ')), search: opt(rStr('Search Console の記録が無いわけ')) }, 'つながっているが、その月の記録がまだ無いもの（取れなかったのとは違う）')),
+  trend: opt(rArr(rObj({
+    month: rStr('月（YYYY-MM）'), users: rNum('サイトに来た人', { nullable: true }), clicks: rNum('検索で押された回数', { nullable: true }),
+  }, '1 か月'), '13 か月の移り変わり（古い順。数字の無い月は null）')),
 }, '便りの数字（プログラムが計算したもの）');
 
 /** 直すべき所の依頼文の下書き（送らない）。 */

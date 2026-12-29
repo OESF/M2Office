@@ -9,6 +9,8 @@
 import type { Repository } from '../repository/types.js';
 import type { SecretBox } from '../secrets/box.js';
 import type { MailboxAgent } from '../inquiries/mailbox.js';
+import { googleApiLabel } from '@m2office/shared';
+import { noteApiDisabled, noteApiOk } from '../google/api-gaps.js';
 import { GOOGLE_OAUTH_ENDPOINTS, refreshGoogleAccessToken, type GoogleOAuthEndpoints } from '../google/oauth.js';
 
 /** 担当の許可を預ける、会社の鍵の置き場の種類。 */
@@ -48,7 +50,7 @@ export interface AnalyticsQuery {
 export interface SearchQuery {
   start: string;
   end: string;
-  dimensions?: ('query' | 'page' | 'device')[];
+  dimensions?: ('query' | 'page' | 'device' | 'date')[];
   limit?: number;
   filter?: { dimension: 'query' | 'page'; contains: string };
 }
@@ -68,7 +70,12 @@ export interface InspectResult {
   /** 登録の状態（Search Console の日本語の文） */
   coverage: string;
   robots: string;
+  /** 読めたか（`SUCCESSFUL`・`NOT_FOUND` など）。Google がまだ読みに来ていなければ `PAGE_FETCH_STATE_UNSPECIFIED` */
   fetch: string;
+  /** 登録してよいとページが言っているか（`INDEXING_ALLOWED`・`BLOCKED_BY_META_TAG` など） */
+  indexing?: string;
+  /** 正式な URL（Google が選んだもの、無ければページが示すもの）。分からなければ空 */
+  canonical?: string;
 }
 
 /** 表示の速さ（PageSpeed Insights のスマホ。段 2）。 */
@@ -93,11 +100,14 @@ export interface WebData {
   inspect(siteUrl: string, url: string): Promise<InspectResult>;
   /** 表示の速さ（スマホ）。Google の無料の診断で、許可は使わない */
   pageSpeed(url: string): Promise<PageSpeedResult>;
+  /** 有効になっていない API（サービスの名前）。3 つを 1 度ずつ軽く呼んで確かめる。ほかの理由で読めないものは入れない */
+  disabledApis(): Promise<string[]>;
 }
 
 /** 読めなかった理由の種類。`apiDisabled` は Google Cloud の側で API が有効でない。`auth` は許可が取り消された・切れた。 */
 export class WebDataError extends Error {
-  constructor(message: string, readonly kind: 'apiDisabled' | 'auth' | 'denied' | 'failed') {
+  /** @param service 有効でない API（`apiDisabled` のとき。サービスの名前） */
+  constructor(message: string, readonly kind: 'apiDisabled' | 'auth' | 'denied' | 'failed', readonly service: string | null = null) {
     super(message);
   }
 }
@@ -121,6 +131,12 @@ const ENDPOINTS: WebDataEndpoints = {
   oauth: GOOGLE_OAUTH_ENDPOINTS,
 };
 
+/** 呼んだ URL から、有効にする API（サービスの名前）。`www.googleapis.com` の下の Search Console も見分ける。 */
+function apiOf(url: string): string {
+  const u = new URL(url);
+  return u.pathname.startsWith('/webmasters/') ? 'searchconsole.googleapis.com' : u.hostname;
+}
+
 /** 担当の許可で Google の API を読む口。 */
 export class GoogleWebData implements WebData {
   private token: { value: string; expiresAt: number } | null = null;
@@ -128,6 +144,8 @@ export class GoogleWebData implements WebData {
   constructor(
     private readonly creds: { clientId: string; clientSecret: string; refreshToken: string },
     private readonly endpoints: WebDataEndpoints = ENDPOINTS,
+    /** API が有効だった・有効でなかったことを受け取る（会社ごとの「有効になっていない API」に載せる） */
+    private readonly onApi: { ok(service: string): void; disabled(service: string): void } | null = null,
   ) {}
 
   private async accessToken(force = false): Promise<string> {
@@ -148,16 +166,33 @@ export class GoogleWebData implements WebData {
         signal: AbortSignal.timeout(30_000),
       }).catch((err: unknown) => { throw new WebDataError(`Google に届きませんでした（${err instanceof Error ? err.message : String(err)}）`, 'failed'); });
       if (res.status === 401 && attempt === 0) continue;
-      if (res.ok) return await res.json() as T;
+      if (res.ok) {
+        this.onApi?.ok(apiOf(url));
+        return await res.json() as T;
+      }
       const text = await res.text().catch(() => '');
       if (res.status === 403 && /SERVICE_DISABLED|has not been used|is disabled/i.test(text)) {
-        throw new WebDataError('Google Cloud のプロジェクトで、アナリティクスか Search Console の API が有効になっていません。管理者が有効にしてください', 'apiDisabled');
+        // どの API か（Google の答えにあればそれ、無ければ呼んだ先から）
+        const service = /"service":\s*"([a-z-]+\.googleapis\.com)"/.exec(text)?.[1] ?? apiOf(url);
+        this.onApi?.disabled(service);
+        throw new WebDataError(`会社の Google Cloud で ${googleApiLabel(service)} が有効になっていません。管理者が有効にしてください`, 'apiDisabled', service);
       }
       if (res.status === 401) throw new WebDataError('担当の Google の許可が取り消されたか、期限が切れています。管理者がつなぎ直してください', 'auth');
       if (res.status === 403) throw new WebDataError('このプロパティかサイトを見る権限がありません', 'denied');
       throw new WebDataError(`Google から読めませんでした（${res.status}）`, 'failed');
     }
     throw new WebDataError('担当の Google の許可が取り消されたか、期限が切れています。管理者がつなぎ直してください', 'auth');
+  }
+
+  async disabledApis(): Promise<string[]> {
+    const tries = await Promise.allSettled([
+      // プロパティ 0 は、どの会社にも共通の指標の一覧。プロパティを選ぶ前でも確かめられる
+      this.call(`${this.endpoints.data}/properties/0/metadata`),
+      this.call(`${this.endpoints.admin}/accountSummaries?pageSize=1`),
+      this.call(`${this.endpoints.search}/sites`),
+    ]);
+    const out = tries.flatMap((t) => (t.status === 'rejected' && t.reason instanceof WebDataError && t.reason.kind === 'apiDisabled' && t.reason.service ? [t.reason.service] : []));
+    return [...new Set(out)];
   }
 
   async properties(): Promise<WebProperty[]> {
@@ -207,10 +242,11 @@ export class GoogleWebData implements WebData {
   }
 
   async inspect(siteUrl: string, url: string): Promise<InspectResult> {
-    const r = await this.call<{ inspectionResult?: { indexStatusResult?: { verdict?: string; coverageState?: string; robotsTxtState?: string; pageFetchState?: string } } }>(
+    const r = await this.call<{ inspectionResult?: { indexStatusResult?: { verdict?: string; coverageState?: string; robotsTxtState?: string; pageFetchState?: string; indexingState?: string; googleCanonical?: string; userCanonical?: string } } }>(
       this.endpoints.inspect, { method: 'POST', body: JSON.stringify({ inspectionUrl: url, siteUrl, languageCode: 'ja-JP' }) });
     const x = r.inspectionResult?.indexStatusResult ?? {};
-    return { verdict: x.verdict ?? 'VERDICT_UNSPECIFIED', coverage: x.coverageState ?? '', robots: x.robotsTxtState ?? '', fetch: x.pageFetchState ?? '' };
+    return { verdict: x.verdict ?? 'VERDICT_UNSPECIFIED', coverage: x.coverageState ?? '', robots: x.robotsTxtState ?? '', fetch: x.pageFetchState ?? '',
+      indexing: x.indexingState ?? '', canonical: x.googleCanonical || x.userCanonical || '' };
   }
 
   /**
@@ -252,6 +288,20 @@ export class MockWebData implements WebData {
    */
   constructor(private readonly host = 'www.alpha.example.jp', private readonly now: () => number = Date.now) {}
 
+  async disabledApis(): Promise<string[]> {
+    return [];
+  }
+
+  /** 期間の中の月の、初日と末日（月ごとに読むとき）。 */
+  private monthsIn(q: { start: string; end: string }): { start: string; end: string }[] {
+    const out: { start: string; end: string }[] = [];
+    for (let [y, m] = q.start.split('-').map(Number) as [number, number]; ; m === 12 ? (y += 1, m = 1) : (m += 1)) {
+      const start = `${y}-${String(m).padStart(2, '0')}-01`;
+      if (start > q.end) return out;
+      out.push({ start, end: new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10) });
+    }
+  }
+
   async properties(): Promise<WebProperty[]> {
     return [{ id: 'properties/100001', name: '見本のサイト', account: '見本の会社', uris: [`https://${this.host}/`] }];
   }
@@ -261,6 +311,10 @@ export class MockWebData implements WebData {
   }
 
   async report(_propertyId: string, q: AnalyticsQuery): Promise<{ dims: string[]; values: number[] }[]> {
+    // 月ごとの数は、その月だけを読んだ合計と同じにする
+    if (q.dimensions?.[0] === 'yearMonth') {
+      return Promise.all(this.monthsIn(q).map(async (r) => ({ dims: [r.start.slice(0, 7).replace('-', '')], values: (await this.report(_propertyId, { ...r, metrics: q.metrics }))[0]!.values })));
+    }
     const k = factorOf(q.start) * daysOf(q);
     const base: Record<string, number> = {
       activeUsers: Math.round(40 * k), newUsers: Math.round(29 * k), sessions: Math.round(55 * k), screenPageViews: Math.round(120 * k),
@@ -286,6 +340,10 @@ export class MockWebData implements WebData {
   }
 
   async search(_siteUrl: string, q: SearchQuery): Promise<SearchRow[]> {
+    // 日ごとの数は、月の合計を 1 日の行にまとめて返す（足し合わせると月の合計と同じ）
+    if (q.dimensions?.[0] === 'date') {
+      return Promise.all(this.monthsIn(q).map(async (r) => ({ ...(await this.search(_siteUrl, r))[0]!, keys: [r.start] })));
+    }
     const k = factorOf(q.start) * daysOf(q);
     const total = { clicks: Math.round(21 * k), impressions: Math.round(640 * k) };
     const dims = q.dimensions ?? [];
@@ -353,5 +411,7 @@ export async function openWebData(deps: WebDataDeps, tenantId: string, host?: st
   const client = await deps.repo.getTenantCredential(tenantId, 'google_oauth');
   const clientId = typeof client?.meta['clientId'] === 'string' ? client.meta['clientId'] : '';
   if (!client?.secretEnc || !clientId || !cred.secretEnc) throw new WebDataError('会社の Google 接続の設定がありません。管理者に伝えてください', 'failed');
-  return new GoogleWebData({ clientId, clientSecret: deps.box.decrypt(client.secretEnc), refreshToken: deps.box.decrypt(cred.secretEnc) });
+  return new GoogleWebData({ clientId, clientSecret: deps.box.decrypt(client.secretEnc), refreshToken: deps.box.decrypt(cred.secretEnc) }, ENDPOINTS, {
+    ok: (service) => noteApiOk(tenantId, service), disabled: (service) => noteApiDisabled(tenantId, service),
+  });
 }

@@ -197,13 +197,15 @@ export async function ensureWordPressTerm(a: WordPressAuth, taxonomyBase: string
  *
  * @returns 読めなければ `null`
  */
-export async function getWordPressPost(a: WordPressAuth, ref: string): Promise<{ status: string; link: string } | null> {
+export async function getWordPressPost(a: WordPressAuth, ref: string): Promise<{ status: string; link: string; publishedAt: string | null } | null> {
   const { restBase, id } = parseWpRef(ref);
   try {
-    const res = await outboundFetch(`${a.siteUrl}/wp-json/wp/v2/${restBase}/${encodeURIComponent(id)}?context=edit&_fields=status,link`, { headers: headers(a), signal: AbortSignal.timeout(TIMEOUT_MS) });
+    const res = await outboundFetch(`${a.siteUrl}/wp-json/wp/v2/${restBase}/${encodeURIComponent(id)}?context=edit&_fields=status,link,date_gmt`, { headers: headers(a), signal: AbortSignal.timeout(TIMEOUT_MS) });
     if (!res.ok) return null;
-    const v = await res.json() as { status?: string; link?: string };
-    return { status: v.status ?? '', link: v.link ?? '' };
+    const v = await res.json() as { status?: string; link?: string; date_gmt?: string };
+    // `date_gmt` は協定世界時で、時差の印が付かない（例: `2026-08-03T01:00:00`）
+    const at = Date.parse(`${v.date_gmt ?? ''}Z`);
+    return { status: v.status ?? '', link: v.link ?? '', publishedAt: Number.isNaN(at) ? null : new Date(at).toISOString() };
   } catch {
     return null;
   }

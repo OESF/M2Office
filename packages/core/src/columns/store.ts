@@ -14,6 +14,16 @@ import type {
 /** 足す版（番号は置き場が決める）。 */
 export type NewColumnVersion = Omit<WebColumnVersion, 'version' | 'createdAt' | 'createdByName'>;
 
+/** WordPress に入れたコラム（公開されていれば URL と公開の日時が分かる）。 */
+export interface PlacedColumn {
+  id: string;
+  title: string;
+  wpPostId: string | null;
+  webUrl: string | null;
+  /** WordPress で公開された日時（ISO）。まだ・分からなければ `null` */
+  publishedAt: string | null;
+}
+
 /** コラムの置き場。 */
 export interface ColumnStore {
   /** 新しく直した順。`offset` から `limit` 件（既定 200）。 */
@@ -36,7 +46,9 @@ export interface ColumnStore {
   /** 貼るだけのページの鍵から会社を引く（ログインの無い人が読む）。無ければ `null` */
   tenantByPageKey(key: string): Promise<string | null>;
   /** WordPress に入れたコラム（記事の ID と、公開された URL。Webの分析が読む。第34.19節） */
-  placed(tenantId: string): Promise<{ id: string; title: string; wpPostId: string | null; webUrl: string | null }[]>;
+  placed(tenantId: string): Promise<PlacedColumn[]>;
+  /** WordPress で公開された記事の URL と日時を残す（見回りが知ったもの。更新の日時は変えず、一覧の並びを動かさない）。 */
+  setPublished(tenantId: string, id: string, p: { webUrl: string; publishedAt: string | null }): Promise<void>;
   /** 承認へ進めた版の指紋（承認の後に版が変わっていないかを確かめる）。 */
   submittedDigest(tenantId: string, id: string): Promise<string | null>;
   delete(tenantId: string, id: string): Promise<void>;
@@ -193,12 +205,16 @@ export class PostgresColumnStore implements ColumnStore {
     return rows[0]?.t ?? null;
   }
 
-  async placed(tenantId: string): Promise<{ id: string; title: string; wpPostId: string | null; webUrl: string | null }[]> {
-    const rows = await this.q<{ id: string; title: string | null; wp_post_id: string | null; web_url: string | null }>(tenantId,
-      `select c.id, v.title, c.wp_post_id, c.web_url from web_columns c
+  async placed(tenantId: string): Promise<PlacedColumn[]> {
+    const rows = await this.q<{ id: string; title: string | null; wp_post_id: string | null; web_url: string | null; published_at: Date | string | null }>(tenantId,
+      `select c.id, v.title, c.wp_post_id, c.web_url, c.published_at from web_columns c
          left join web_column_versions v on v.tenant_id = c.tenant_id and v.column_id = c.id and v.version = coalesce(c.submitted_version, c.current_version)
         where c.tenant_id = $1 and c.wp_post_id is not null order by c.updated_at desc limit 200`, [tenantId]);
-    return rows.map((r) => ({ id: r.id, title: r.title ?? '', wpPostId: r.wp_post_id, webUrl: r.web_url }));
+    return rows.map((r) => ({ id: r.id, title: r.title ?? '', wpPostId: r.wp_post_id, webUrl: r.web_url, publishedAt: r.published_at ? new Date(r.published_at).toISOString() : null }));
+  }
+
+  async setPublished(tenantId: string, id: string, p: { webUrl: string; publishedAt: string | null }): Promise<void> {
+    await this.q(tenantId, 'update web_columns set web_url = $3, published_at = $4 where tenant_id = $1 and id = $2', [tenantId, id, p.webUrl, p.publishedAt]);
   }
 
   async submittedDigest(tenantId: string, id: string): Promise<string | null> {
@@ -344,9 +360,14 @@ export class MemoryColumnStore implements ColumnStore {
     return this.pageKeys.get(key) ?? null;
   }
 
-  async placed(tenantId: string): Promise<{ id: string; title: string; wpPostId: string | null; webUrl: string | null }[]> {
+  async placed(tenantId: string): Promise<PlacedColumn[]> {
     return [...this.columns.values()].filter((c) => c.tenantId === tenantId && c.wpPostId)
-      .map((c) => ({ id: c.id, title: c.title, wpPostId: c.wpPostId, webUrl: (c as { webUrl?: string | null }).webUrl ?? null }));
+      .map((c) => ({ id: c.id, title: c.title, wpPostId: c.wpPostId, webUrl: (c as { webUrl?: string | null }).webUrl ?? null, publishedAt: (c as { publishedAt?: string | null }).publishedAt ?? null }));
+  }
+
+  async setPublished(tenantId: string, id: string, p: { webUrl: string; publishedAt: string | null }): Promise<void> {
+    const c = this.col(tenantId, id);
+    if (c) Object.assign(c, p);
   }
 
   async submittedDigest(tenantId: string, id: string): Promise<string | null> {

@@ -5,12 +5,13 @@
  * 数字は {@link monthFigures}・{@link answerAsk} がプログラムで計算し、推論は月の便りの文を書くだけ（ADR-0067 決定 6）。
  * 月の便りは、毎月 3 日の 8 時（日本時間）以降に、ワーカーが先月分を 1 回だけ作る。
  * 段 2 で、週に 1 回の直すべき所の見回り（{@link findIssues}）と、コラムごとの数字を足した（第34.19節）。
+ * 13 か月の移り変わり（{@link monthTrend}）と、足りない API の確かめは第34.22節。
  */
 
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  WEB_REVIEW_EXTENSION_ID, WEB_REVIEW_REPORT_DAY, WEB_REVIEW_REPORT_HOUR, canUseAgent,
-  type WebPageMetrics, type WebReviewCandidates, type WebReviewFigures, type WebReviewFinding, type WebReviewFindingStatus,
+  WEB_REVIEW_APIS, WEB_REVIEW_EXTENSION_ID, WEB_REVIEW_REPORT_DAY, WEB_REVIEW_REPORT_HOUR, canUseAgent, googleApiLabel, googleEnableApiUrl, googleProjectNumber,
+  type TenantSettings, type WebPageMetrics, type WebReviewApis, type WebReviewCandidates, type WebReviewEvent, type WebReviewFigures, type WebReviewFinding, type WebReviewFindingStatus,
   type WebReviewReport, type WebReviewReportBrief, type WebReviewSettings, type WebReviewStatus,
 } from '@m2office/shared';
 import type { Repository } from '../repository/types.js';
@@ -18,10 +19,11 @@ import type { LlmProvider } from '../llm/provider.js';
 import { silentLogger, type Logger } from '../log/logger.js';
 import { noticeList } from '../notify/list.js';
 import { WEB_REVIEW_KIND, WebDataError, openWebData, type WebData, type WebDataDeps } from './data.js';
-import { answerAsk, changeRate, hostOf, lastMonthOf, monthFigures, pickSite, type WebAnswer, type WebAsk } from './figures.js';
-import type { WebReviewStore } from './store.js';
+import { answerAsk, changeRate, hostOf, lastMonthOf, monthFigures, monthTrend, pickSite, type WebAnswer, type WebAsk } from './figures.js';
+import type { NewWebReviewReport, WebReviewStore } from './store.js';
 import { findIssues, pathOf, requestDraftFor, writeSuggestions } from './findings.js';
 import type { WebReviewColumns } from './columns.js';
+import type { WebReviewEvents } from './events.js';
 import type { InquiryCounts } from '../inquiries/links.js';
 import type { CompetitorLinks } from '../competitors/links.js';
 import { openMailbox } from '../inquiries/mailbox.js';
@@ -42,6 +44,8 @@ export interface WebReviewServiceDeps {
   competitors?: CompetitorLinks;
   /** その日がお知らせで出した休業の期間に入るか（休業の月は、数の上下を休業のせいと添える。第35.7節） */
   closedOn?(tenantId: string, day: string): Promise<boolean>;
+  /** サイトにしたこと（移り変わりの図の印。第34.22節） */
+  events?: WebReviewEvents;
   /** 依頼文を送る業務（「Web の依頼文を送る」）を始める。実行の ID を返す（第34.21節） */
   submitter?(tenantId: string, userId: string, input: { findingId: string; to: string }): Promise<string>;
   logger?: Logger;
@@ -54,6 +58,10 @@ export interface WebReviewViewer {
 }
 
 const SYSTEM = 'system';
+/** 「今すぐチェック」を頼んでから、チェック中と見なす長さ。これを過ぎたら、できなかったものとする（ワーカーが止まっているときなど）。 */
+const CHECKING_MS = 15 * 60_000;
+/** 移り変わりの数字を読み切れなかったとき、もう一度読むまでの間隔。 */
+const TREND_RETRY_MS = 6 * 3_600_000;
 
 /**
  * 利用者がいま Webの分析を使えるか（会社の入り切りと利用範囲。第34.12節）。
@@ -117,7 +125,7 @@ export function plainReport(f: WebReviewFigures): ReportText {
   return {
     summary: lines.slice(0, 3).join('\n'),
     good: f.few ? '来た人がまだ少ないため、上がり下がりは書いていません。' : best && best.rate > 0 ? `${best.label}が前の月より ${signed(best.rate)} 増えました。` : '目立って増えた数字はありませんでした。',
-    concern: f.missing.length ? `取得できなかった数字があります（${f.missing.join('／')}）。` : f.few ? '来た人がまだ少ない月です。' : worst && worst.rate < 0 ? `${worst.label}が前の月より ${signed(worst.rate)} 減りました。` : '目立って減った数字はありませんでした。',
+    concern: f.missing.length ? `取得できなかった数字があります（${f.missing.join('／')}）。` : f.noRecord ? Object.values(f.noRecord).join('\n') : f.few ? '来た人がまだ少ない月です。' : worst && worst.rate < 0 ? `${worst.label}が前の月より ${signed(worst.rate)} 減りました。` : '目立って減った数字はありませんでした。',
     next: next.slice(0, 3),
   };
 }
@@ -137,7 +145,7 @@ export async function writeReport(llm: LlmProvider | null, f: WebReviewFigures, 
   const a = f.analytics;
   const s = f.search;
   const numbers = {
-    month: f.month, few: f.few, missing: f.missing,
+    month: f.month, few: f.few, missing: f.missing, noRecord: f.noRecord ?? null,
     site: a ? {
       people: rate(a.users), newPeople: rate(a.newUsers), visits: rate(a.sessions), pagesSeen: rate(a.pageViews),
       readCarefullyRate: rate(a.engagementRate), inquiries: { ...rate(a.inquiries), countedBy: a.inquiries.basis === 'keyEvents' ? 'キーイベント' : '問い合わせのページを見た回数' },
@@ -155,6 +163,7 @@ export async function writeReport(llm: LlmProvider | null, f: WebReviewFigures, 
         content: [
           `中小企業「${company || '（名前なし）'}」の Web サイトの、${Number(f.month.slice(5))} 月の便りを書いてください。読む人は Web に詳しくない経営者です。`,
           '数字は下の JSON のものだけを使い、自分で計算しない（増減の率は changeFromPrevious・changeFromLastYear をそのまま使う。単位は %）。数字が null のものは「取得できませんでした」とし、推し量らない。',
+          'noRecord に書いてあるものは、取得に失敗したのではなく、つながってはいて、その月の記録がまだ無いだけ。「取得できませんでした」とは書かず、まだ記録が無いと書く。',
           'few が true なら、率の上がり下がりを書かない（来た人が少なく、たまたまの差が大きいため）。数だけを書く。',
           '「セッション」「エンゲージメント率」「CTR」「インプレッション」などの言葉を使わず、「サイトに来た回数」「じっくり読まれた割合」「検索で表示されて押された割合」「検索で表示された回数」と言う。averageRank は小さいほど上位。',
           'summary は 3 行まで（先月と前の年の同じ月と比べた要約）、good はよかったこと 1〜2 文、concern は気になること 1〜2 文、next は次にやること 1〜3 つ（具体的に。ページの直し・コラムのテーマ・制作会社に頼むこと）。因果を言い切らない。',
@@ -201,6 +210,10 @@ export function accessRequestDraft(email: string, company: string, website: stri
  */
 export class WebReviewService {
   private readonly log: Logger;
+  /** 移り変わりの数字を最後に読もうとした時刻（会社ごと。読めない会社を 1 分ごとに読み直さない） */
+  private readonly trendTried = new Map<string, number>();
+  /** 数字が何も無くて便りを作れなかった月と時刻（会社ごと） */
+  private readonly monthlyTried = new Map<string, { month: string; at: number }>();
 
   constructor(private readonly deps: WebReviewServiceDeps) {
     this.log = deps.logger ?? silentLogger;
@@ -284,13 +297,38 @@ export class WebReviewService {
   }
 
   /**
-   * 会社の Web サイトに合うプロパティとサイトを選ぶ（決まった規則。第34.18節）。選べなかったものは空のまま（候補を画面に並べる）。
+   * Webの分析が使う API の用意（設定の画面。第34.22節）。つないでいれば、有効になっていない API を Google に軽く呼んで確かめる。
+   *
+   * @remarks M2Office は API を自分で有効にしない（会社の Google Cloud の設定を変えられる広い許可が要るため）。有効にする画面の URL を返す
    */
-  async autoSelect(who: WebReviewViewer): Promise<void> {
+  async apis(tenantId: string): Promise<WebReviewApis> {
+    const client = await this.deps.repo.getTenantCredential(tenantId, 'google_oauth').catch(() => null);
+    const clientId = client?.meta['clientId'];
+    const services = await this.open(tenantId).then((d) => d?.disabledApis() ?? []).catch(() => [] as string[]);
+    return {
+      disabled: services.map((service) => ({ service, label: googleApiLabel(service) })),
+      enableUrl: googleEnableApiUrl(services.length ? services : WEB_REVIEW_APIS, typeof clientId === 'string' ? googleProjectNumber(clientId) : null),
+    };
+  }
+
+  /** API を有効にした後の確かめ直し（管理者）。プロパティもサイトもまだ選んでいなければ、選び直す。 */
+  async recheck(who: WebReviewViewer): Promise<void> {
+    const w = (await this.deps.repo.getTenantSettings(who.tenantId)).webReview;
+    if (w.connection && (!w.property || !w.siteUrl)) await this.autoSelect(who, true);
+  }
+
+  /**
+   * 会社の Web サイトに合うプロパティとサイトを選ぶ（決まった規則。第34.18節）。選べなかったものは空のまま（候補を画面に並べる）。
+   *
+   * @param keep すでに選んだものは変えない（確かめ直しのとき）
+   */
+  async autoSelect(who: WebReviewViewer, keep = false): Promise<void> {
     const c = await this.candidates(who.tenantId);
     if ('error' in c) return;
     const settings = await this.deps.repo.getTenantSettings(who.tenantId);
     const picked = pickSite(settings.company.website, c.properties, c.sites);
+    if (keep && settings.webReview.property) picked.property = null;
+    if (keep && settings.webReview.siteUrl) picked.site = null;
     if (!picked.property && !picked.site) return;
     await this.save(who.tenantId, who.userId, {
       property: picked.property ? { id: picked.property.id, name: picked.property.name } : settings.webReview.property,
@@ -339,7 +377,12 @@ export class WebReviewService {
     if (w.property || w.siteUrl) return { ...base, state: 'ready', advice: '' };
     const c = await this.candidates(tenantId);
     if ('error' in c) {
-      if (c.kind === 'apiDisabled') return { ...base, state: 'apiDisabled', advice: '会社の Google Cloud のプロジェクトで、Google Analytics Data API・Google Analytics Admin API・Google Search Console API を有効にしてください（管理者の作業です）' };
+      if (c.kind === 'apiDisabled') {
+        // 1 つずつ断られるたびに直すことにならないよう、足りないものをまとめて伝える
+        const { disabled } = await this.apis(tenantId);
+        const names = (disabled.length ? disabled.map((x) => x.label) : WEB_REVIEW_APIS.map(googleApiLabel)).join('・');
+        return { ...base, state: 'apiDisabled', advice: `会社の Google Cloud で ${names} が有効になっていません。管理者が拡張機能の設定の「まとめて有効にする」で有効にしてください` };
+      }
       return { ...base, state: 'notConnected', advice: c.error };
     }
     if (!c.properties.length && !c.sites.length) {
@@ -392,12 +435,37 @@ export class WebReviewService {
     if (await this.deps.store.get(tenantId, month)) return null;
     const data = await this.open(tenantId);
     if (!data) return null;
-    const figures = await monthFigures(data, month, { propertyId: w.property?.id ?? null, siteUrl: w.siteUrl });
+    // 読めなかった月を 1 分ごとに読み直さない（知らせも、月に 1 回だけにする）
+    const tried = this.monthlyTried.get(tenantId);
+    if (tried?.month === month && Date.now() - tried.at < TREND_RETRY_MS) return null;
+    const report = await this.compose(tenantId, month, settings, data);
     // 両方とも読めなかった（許可が取り消されたなど）月は作らず、担当に知らせる
-    if (!figures.analytics && !figures.search) {
-      await this.notify(tenantId, [w.connection.connectedBy], 'Web の便りを作れませんでした', noticeList(figures.missing, '件'));
+    if ('missing' in report) {
+      this.monthlyTried.set(tenantId, { month, at: Date.now() });
+      // 記録がまだ無いだけなら、失敗ではないので知らせない
+      if (report.missing.length && tried?.month !== month) await this.notify(tenantId, [w.connection.connectedBy], 'Web の便りを作れませんでした', noticeList(report.missing, '件'));
       return null;
     }
+    const id = await this.deps.store.add(tenantId, report);
+    if (!id) return null;
+    await this.audit(tenantId, SYSTEM, 'web_review.report', { month, missing: report.figures.missing.length });
+    const admins = (await this.deps.repo.listUsers(tenantId)).filter((u) => u.status === 'active' && u.roles.includes('admin')).map((u) => u.id);
+    await this.notify(tenantId, [...new Set([w.connection.connectedBy, ...admins])], `${Number(month.slice(5))} 月の Web の便りが届きました`, report.summary);
+    return this.deps.store.get(tenantId, month);
+  }
+
+  /**
+   * 便りの中身（数字と文）を作る。置き場には入れない。
+   *
+   * @returns アナリティクスも Search Console も数字が無ければ、取れなかったものだけを返す
+   */
+  private async compose(tenantId: string, month: string, settings: TenantSettings, data: WebData): Promise<NewWebReviewReport | { missing: string[] }> {
+    const w = settings.webReview;
+    const figures = await monthFigures(data, month, { propertyId: w.property?.id ?? null, siteUrl: w.siteUrl });
+    if (!figures.analytics && !figures.search) return { missing: figures.missing };
+    // 13 か月の移り変わり（第34.22節）。読み切れなければ付けず、見回りが後から足す
+    const trend = await monthTrend(data, month, { propertyId: w.property?.id ?? null, siteUrl: w.siteUrl });
+    if (trend) figures.trend = trend;
     // 競合の動きの数（公開のページの事実から数えたもの。名前は入れない）は推論にも渡す
     figures.competitors = this.deps.competitors ? await this.deps.competitors.monthMoves(tenantId, month).catch(() => null) : null;
     // 休業の日数（お知らせで出した休業の期間）。あれば数の上下の理由として添える
@@ -420,12 +488,50 @@ export class WebReviewService {
       const web = r.bySource.filter((x) => /web|ウェブ|ホームページ|サイト|検索|google|グーグル/i.test(x.label)).reduce((t, x) => t + x.count, 0);
       text.summary = `${text.summary}\n問い合わせの記録では、問い合わせが ${r.value} 件（前の月 ${r.previous} 件）${web ? `、そのうち Web や検索で知った人が ${web} 件` : ''}でした。`;
     }
-    const id = await this.deps.store.add(tenantId, { month, figures, ...text });
-    if (!id) return null;
-    await this.audit(tenantId, SYSTEM, 'web_review.report', { month, missing: figures.missing.length });
-    const admins = (await this.deps.repo.listUsers(tenantId)).filter((u) => u.status === 'active' && u.roles.includes('admin')).map((u) => u.id);
-    await this.notify(tenantId, [...new Set([w.connection.connectedBy, ...admins])], `${Number(month.slice(5))} 月の Web の便りが届きました`, text.summary);
-    return this.deps.store.get(tenantId, month);
+    return { month, figures, ...text };
+  }
+
+  /**
+   * 移り変わりの数字を持っていない便りに、後から足す（この作りの前に届いた便りと、読み切れなかった便り。第34.22節）。
+   * いちばん新しい便りに取れなかった数字があり、読めるようになったかわけが変わっていれば、作り直す（知らせは出さない）。
+   *
+   * @returns 足した便りの数。読めなければ、間を空けて次の見回りでもう一度読む
+   */
+  async fillTrends(tenantId: string, now: Date = new Date()): Promise<number> {
+    if (now.getTime() - (this.trendTried.get(tenantId) ?? 0) < TREND_RETRY_MS) return 0;
+    const months = await this.deps.store.withoutTrend(tenantId);
+    if (!months.length) return 0;
+    this.trendTried.set(tenantId, now.getTime());
+    const settings = await this.deps.repo.getTenantSettings(tenantId);
+    const w = settings.webReview;
+    const data = await this.open(tenantId, now);
+    if (!data) return 0;
+    let n = 0;
+    const latest = await this.deps.store.latest(tenantId);
+    if (latest && latest.month === months[0] && latest.figures.missing.length) {
+      // 読めなかったわけが前と同じなら、文を書き直さない（推論を無駄に呼ばない）
+      const peek = await monthFigures(data, latest.month, { propertyId: w.property?.id ?? null, siteUrl: w.siteUrl });
+      const again = JSON.stringify(peek.missing) === JSON.stringify(latest.figures.missing) ? null : await this.compose(tenantId, latest.month, settings, data);
+      if (again && !('missing' in again)) {
+        await this.deps.store.replace(tenantId, again);
+        n += 1;
+        if (again.figures.trend) months.shift();
+      }
+    }
+    for (const month of months) {
+      const trend = await monthTrend(data, month, { propertyId: w.property?.id ?? null, siteUrl: w.siteUrl });
+      if (!trend) break;
+      await this.deps.store.setTrend(tenantId, month, trend);
+      n += 1;
+    }
+    return n;
+  }
+
+  /** 便りの移り変わりの期間に、会社がサイトにしたこと（図の印。古い順）。読めなければ空。 */
+  async events(tenantId: string, r: WebReviewReport | null): Promise<WebReviewEvent[]> {
+    const first = r?.figures.trend?.[0]?.month;
+    if (!r || !first || !this.deps.events) return [];
+    return this.deps.events(tenantId, `${first}-01`, r.figures.end).catch(() => []);
   }
 
   private async notify(tenantId: string, userIds: string[], title: string, body: string): Promise<void> {
@@ -453,8 +559,18 @@ export class WebReviewService {
         const w = (await this.deps.repo.getTenantSettings(tenantId)).webReview;
         if (!w.enabled || !w.connection) continue;
         if (reportTime && await this.createMonthly(tenantId, month)) created += 1;
+        if (w.property || w.siteUrl) await this.fillTrends(tenantId, now);
         // 直すべき所の見回り（週に 1 回・今すぐチェック。第34.19節）
-        if ((w.property || w.siteUrl) && this.checkDue(w, now) && await this.checkFindings(tenantId, now)) checked += 1;
+        if ((w.property || w.siteUrl) && this.checkDue(w, now)) {
+          let done = false;
+          try {
+            done = !!(await this.checkFindings(tenantId, now));
+          } finally {
+            // 読めずに終わったら、頼みを取り下げる。画面が「チェック中」のまま止まらず、できなかったと伝えられるように
+            if (!done && w.checkRequestedAt) await this.save(tenantId, SYSTEM, { checkRequestedAt: null });
+          }
+          if (done) checked += 1;
+        }
       } catch (err) {
         this.log.warn('Webの分析の見回りに失敗しました', { tenantId, error: String(err) });
       }
@@ -493,7 +609,6 @@ export class WebReviewService {
     }, company, now);
     // 押されないページの題名と説明文・足す見出しの案（推論）。案があれば説明に足し、依頼文を作り直す
     const ideas = await writeSuggestions(await this.deps.llmFor(tenantId).catch(() => null), r.findings);
-    const origin = this.originOf(settings.company.website, w.siteUrl);
     // 合う記事が無い言葉に、その話題をページに載せている競合の数を添える（名前は入れない。第36.21節）
     const topics = this.deps.competitors
       ? await this.deps.competitors.topicCounts(tenantId, r.findings.filter((f) => f.kind === 'missingContent').map((f) => f.target)).catch(() => new Map<string, number>())
@@ -506,12 +621,14 @@ export class WebReviewService {
       const base = rivals ? `${f.advice}\n見ている競合のうち ${rivals} 社が、この話題をページに載せています。` : f.advice;
       if (rivals) f.figures = { ...f.figures, competitors: rivals };
       const advice = idea ? `${base}\n案:\n${idea}` : base;
-      const requestDraft = f.requestDraft ? requestDraftFor(f.kind, { url: origin ? `${origin}${f.target}` : f.target, title: f.title }, advice, company) : null;
+      const requestDraft = f.requestDraft ? (idea ? requestDraftFor(f.kind, { url: f.url, title: f.title }, advice, company) : f.requestDraft) : null;
       if ((await this.deps.store.putFinding(tenantId, { kind: f.kind, target: f.target, title: f.title, figures: f.figures, advice, requestDraft, columnId: f.columnId }, now)) === 'new') {
         fresh += 1;
         freshTitles.push(f.title);
       }
     }
+    // 確かめ直して、もう当てはまらないものは一覧から外す（直したのに残り続けないように）
+    for (const c of r.checked) await this.deps.store.dropFindings(tenantId, c.kind, c.targets, r.findings.filter((f) => f.kind === c.kind).map((f) => f.target));
     for (const m of r.pageMetrics) await this.deps.store.putPageMetrics(tenantId, m);
     await this.save(tenantId, SYSTEM, { checkedAt: now.toISOString(), checkRequestedAt: null });
     await this.audit(tenantId, SYSTEM, 'web_review.check', { found: r.findings.length, fresh, missing: r.missing.length });
@@ -544,6 +661,11 @@ export class WebReviewService {
     if (!w.connection) return '担当がまだ Google とつないでいません';
     await this.save(who.tenantId, who.userId, { checkRequestedAt: new Date().toISOString() });
     return null;
+  }
+
+  /** 「今すぐチェック」の途中か（画面の「チェック中…」）。 */
+  checking(w: WebReviewSettings, now: Date = new Date()): boolean {
+    return !!w.checkRequestedAt && now.getTime() - Date.parse(w.checkRequestedAt) < CHECKING_MS;
   }
 
   /** コラムの数字（この 28 日。見回りのときに置いたもの）。公開されていない・まだ見回っていなければ `null`。 */

@@ -86,6 +86,31 @@ export interface WebReviewNumber {
   lastYear: number | null;
 }
 
+/** 移り変わりの 1 か月（第34.22節）。その月の数字が無い・読めないときは `null`。 */
+export interface WebReviewTrendPoint {
+  /** `2026-09` */
+  month: string;
+  /** サイトに来た人 */
+  users: number | null;
+  /** 検索で押された回数 */
+  clicks: number | null;
+}
+
+/** 移り変わりに出す月の数（同じ月を前の年と比べられるように 13 か月）。 */
+export const WEB_REVIEW_TREND_MONTHS = 13;
+
+/** サイトにしたこと（移り変わりの図の印。第34.22節）。外に出したものの題名だけを持つ。 */
+export interface WebReviewEvent {
+  /** 日付（日本時間。`2026-08-03`） */
+  date: string;
+  kind: 'column' | 'announcement' | 'siteUpdate';
+  /** コラム・お知らせ・直したページの題名 */
+  title: string;
+}
+
+/** サイトにしたことの呼び方。 */
+export const WEB_REVIEW_EVENT_LABELS: Record<WebReviewEvent['kind'], string> = { column: 'コラムを公開', announcement: 'お知らせを出した', siteUpdate: 'ページを更新' };
+
 /** 便りの数字（プログラムが API の値から計算したもの）。 */
 export interface WebReviewFigures {
   /** 対象の月（`2026-09`）と期間。 */
@@ -124,6 +149,10 @@ export interface WebReviewFigures {
   } | null;
   /** 取れなかったもの（理由つき） */
   missing: string[];
+  /** つながって読めたが、その月の記録が 1 件も無いもの（失敗の `missing` とは分ける。第34.22節）。値は画面に出す一文 */
+  noRecord?: { analytics?: string; search?: string };
+  /** 13 か月の移り変わり（古い順。第34.22節）。まだ読んでいなければ無い（ワーカーが後から足す） */
+  trend?: WebReviewTrendPoint[];
   /** 問い合わせの記録の件数（段 3。第34.9節。プログラムが数えた件数だけ。使っていなければ無い） */
   inquiryRecords?: { value: number; previous: number; bySource: { label: string; count: number }[] } | null;
   /** 競合の分析の、その月の動きの数（第36.21節。競合の名前は入れない。使っていなければ無い） */
@@ -177,6 +206,14 @@ export interface WebReviewStatus {
   advice: string;
   /** 制作会社に閲覧の権限をもらう依頼文の下書き（nothingVisible のとき） */
   requestDraft: { subject: string; body: string } | null;
+}
+
+/** Google の API の用意（設定の画面。第34.22節）。 */
+export interface WebReviewApis {
+  /** 有効になっていない API（つないでいて、確かめられたものだけ） */
+  disabled: { service: string; label: string }[];
+  /** まとめて有効にする画面の URL（足りないものがあればそれだけ、無ければ 3 つとも） */
+  enableUrl: string;
 }
 
 /** サイトの候補（設定の画面で選ぶ）。 */

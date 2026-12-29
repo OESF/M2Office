@@ -37,13 +37,17 @@ export function webReviewColumnsFrom(deps: { store: ColumnStore; repo: Repositor
       }
       const out: { id: string; title: string; url: string }[] = [];
       for (const c of placed) {
-        if (c.webUrl) { out.push({ id: c.id, title: c.title, url: c.webUrl }); continue; }
+        if (c.webUrl) {
+          out.push({ id: c.id, title: c.title, url: c.webUrl });
+          if (c.publishedAt) continue;
+        }
         if (!auth || !c.wpPostId) continue;
         const post = await getWordPressPost(auth, c.wpPostId);
         // 公開されたものだけ（下書き・予約の記事の URL は、まだ読まれない）
         if (post?.status === 'publish' && /^https?:\/\//.test(post.link)) {
-          await deps.store.update(tenantId, c.id, { webUrl: post.link });
-          out.push({ id: c.id, title: c.title, url: post.link });
+          // 公開の日時は、移り変わりの図の印に使う（第34.22節）
+          await deps.store.setPublished(tenantId, c.id, { webUrl: post.link, publishedAt: post.publishedAt });
+          if (!c.webUrl) out.push({ id: c.id, title: c.title, url: post.link });
         }
       }
       return out;

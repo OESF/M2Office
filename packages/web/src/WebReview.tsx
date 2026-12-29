@@ -1,5 +1,5 @@
 /**
- * @file Webの分析の画面（仕様書 第34.18節・第34.19節）。いちばん新しい月の便り（4 つの見出しと数字の短い表）・前の月の便りの一覧・
+ * @file Webの分析の画面（仕様書 第34.18節・第34.19節・第34.22節）。いちばん新しい月の便り（要約と図と、畳んだ数字の表）・前の月の便りの一覧・
  * 直すべき所（理由と直し方・制作会社への依頼文の下書き・コラムなら書き直しを頼む・合う記事の無い言葉はコラムにする）。
  *
  * 数字はプログラムが API の値から計算したもので、文は推論が書いたもの。取れなかった数字は「取得できませんでした」と出す。
@@ -9,10 +9,12 @@
 import { useEffect, useState } from 'react';
 import {
   WEB_REVIEW_FINDING_LABELS,
-  type WebReviewFinding, type WebReviewFindingStatus, type WebReviewNumber, type WebReviewReport, type WebReviewReportBrief, type WebReviewStatus,
+  type WebReviewEvent, type WebReviewFinding, type WebReviewFindingStatus, type WebReviewNumber, type WebReviewReport, type WebReviewReportBrief, type WebReviewStatus,
 } from '@m2office/shared';
 import { api, describeError } from './api.js';
+import { Busy } from './components.js';
 import { ExportButton } from './ExportButton.js';
+import { CustomerFlow, PagesAndWords, SourceBand, TrendChart } from './WebReviewCharts.js';
 
 const monthLabel = (m: string) => `${m.slice(0, 4)} 年 ${Number(m.slice(5, 7))} 月`;
 const num = (v: number | null, digits = 0) => (v === null ? '取得できませんでした' : v.toLocaleString('ja-JP', { maximumFractionDigits: digits }));
@@ -24,7 +26,7 @@ const rate = (n: WebReviewNumber) => {
   return `${r > 0 ? '+' : ''}${r}%`;
 };
 
-/** 数字の短い表（見る指標を AI が絞ったもの。第34.4節）。 */
+/** くわしい数字の表（ふだんは畳んでおく。第34.22節）。 */
 function Figures({ r }: { r: WebReviewReport }) {
   const a = r.figures.analytics;
   const s = r.figures.search;
@@ -43,48 +45,51 @@ function Figures({ r }: { r: WebReviewReport }) {
     rows.push(['検索で押された回数', `${num(s.clicks.value)} 回`, few ? '' : rate(s.clicks)]);
     rows.push(['検索の平均の順位', `${num(s.position.value, 1)} 位`, '']);
   }
+  if (!rows.length) return null;
   return (
-    <div className="web-review-figures">
+    <details className="web-review-figures">
+      <summary>くわしい数字</summary>
       <table className="table">
         <thead><tr><th>{monthLabel(r.month)}</th><th>数</th><th>前の月と比べて</th></tr></thead>
         <tbody>{rows.map(([k, v, d]) => <tr key={k}><td>{k}</td><td>{v}</td><td>{d}</td></tr>)}</tbody>
       </table>
-      <div className="web-review-lists">
-        {a && a.sources.length > 0 && (
-          <div><h4>どこから来たか</h4><ul>{a.sources.slice(0, 5).map((x) => <li key={x.label}>{x.label} <span className="muted">{num(x.sessions)} 回</span></li>)}</ul></div>
-        )}
-        {a && a.topPages.length > 0 && (
-          <div><h4>よく見られたページ</h4><ul>{a.topPages.map((p) => <li key={p.path}>{p.title || p.path} <span className="muted">{num(p.views)} 回</span></li>)}</ul></div>
-        )}
-        {s && s.topQueries.length > 0 && (
-          <div><h4>押された検索の言葉</h4><ul>{s.topQueries.map((q) => <li key={q.query}>{q.query} <span className="muted">{num(q.clicks)} 回</span></li>)}</ul></div>
-        )}
-      </div>
-      {r.figures.inquiryRecords && (
-        <p className="small">問い合わせの記録: {r.figures.inquiryRecords.value} 件（前の月 {r.figures.inquiryRecords.previous} 件）
-          {r.figures.inquiryRecords.bySource.length > 0 && <span className="muted">　{r.figures.inquiryRecords.bySource.slice(0, 5).map((x) => `${x.label} ${x.count}`).join('・')}</span>}</p>
-      )}
-      {!!r.figures.closureDays && <p className="small">休業の期間: {r.figures.closureDays} 日</p>}
-      {r.figures.competitors && r.figures.competitors.changes > 0 && (
-        <p className="small">近くの同業の動き: {r.figures.competitors.changes} 件
-          <span className="muted">　{r.figures.competitors.kinds.map((x) => `${x.label} ${x.count}`).join('・')}</span></p>
-      )}
-      {r.figures.missing.length > 0 && <p className="muted small">取得できなかったもの: {r.figures.missing.join('／')}</p>}
-    </div>
+    </details>
   );
 }
 
-/** 月の便り 1 つ。 */
-function Report({ r }: { r: WebReviewReport }) {
+/** 図のほかに添える数（問い合わせをどこで知ったか・休業・同業の動き・取れなかったもの）。 */
+function Extras({ r }: { r: WebReviewReport }) {
+  const { inquiryRecords: q, closureDays, competitors, missing, noRecord } = r.figures;
+  return (
+    <>
+      {q && q.bySource.length > 0 && <p className="small">届いた問い合わせは、どこで知ったか: {q.bySource.slice(0, 5).map((x) => `${x.label} ${x.count}`).join('・')}</p>}
+      {!!closureDays && <p className="small">休業の期間: {closureDays} 日</p>}
+      {competitors && competitors.changes > 0 && (
+        <p className="small">近くの同業の動き: {competitors.changes} 件
+          <span className="muted">　{competitors.kinds.map((x) => `${x.label} ${x.count}`).join('・')}</span></p>
+      )}
+      {noRecord && Object.values(noRecord).map((x) => <p key={x} className="muted small">{x}</p>)}
+      {missing.length > 0 && <p className="muted small">取得できなかったもの: {missing.join('／')}</p>}
+    </>
+  );
+}
+
+/** 月の便り 1 つ。要約 → 図 → よかったこと・気になること → 次にやること → くわしい数字（畳む）の順（第34.22節）。 */
+function Report({ r, events }: { r: WebReviewReport; events: WebReviewEvent[] }) {
   return (
     <div className="card web-review-report">
       <div className="row wrap"><h2 className="grow">{monthLabel(r.month)}の便り</h2><ExportButton kind="web-review" id={r.month} /></div>
       <p className="web-review-summary">{r.summary}</p>
+      <CustomerFlow r={r} />
+      {r.figures.trend && r.figures.trend.length > 0 && <TrendChart key={r.month} trend={r.figures.trend} events={events} />}
+      {r.figures.analytics && <SourceBand sources={r.figures.analytics.sources} />}
+      <PagesAndWords r={r} />
+      <Extras r={r} />
       <div className="web-review-points">
-        <div><h4>よかったこと</h4><p>{r.good}</p></div>
-        <div><h4>気になること</h4><p>{r.concern}</p></div>
+        <div><h3>よかったこと</h3><p>{r.good}</p></div>
+        <div><h3>気になること</h3><p>{r.concern}</p></div>
       </div>
-      {r.next.length > 0 && (<><h4>次にやること</h4><ol>{r.next.map((x) => <li key={x}>{x}</li>)}</ol></>)}
+      {r.next.length > 0 && (<div><h3>次にやること</h3><ol>{r.next.map((x) => <li key={x}>{x}</li>)}</ol></div>)}
       <Figures r={r} />
     </div>
   );
@@ -98,6 +103,9 @@ export interface WebReviewColumnLinks {
   open(columnId: string): void;
 }
 
+/** チェックが終わったかを見に行く間隔。 */
+const CHECK_POLL_MS = 5_000;
+const dayTime = (iso: string) => new Date(iso).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const day = (iso: string) => new Date(iso).toLocaleDateString('ja-JP', { month: 'numeric', day: 'numeric' });
 
 /** 直すべき所 1 つ。 */
@@ -166,10 +174,10 @@ function Finding({ f, columns, agency, onStatus, onError }: {
  */
 export function WebReview({ month, onOpen, columns = null }: { month: string | null; onOpen: (month: string | null) => void; columns?: WebReviewColumnLinks | null }) {
   const [data, setData] = useState<{
-    status: WebReviewStatus; latest: WebReviewReport | null; reports: WebReviewReportBrief[]; admin: boolean;
+    status: WebReviewStatus; latest: WebReviewReport | null; events: WebReviewEvent[]; reports: WebReviewReportBrief[]; admin: boolean;
     findings: WebReviewFinding[]; checkedAt: string | null; checkRequested: boolean; agency?: { email: string; name: string } | null;
   } | null>(null);
-  const [shown, setShown] = useState<WebReviewReport | null>(null);
+  const [shown, setShown] = useState<{ report: WebReviewReport; events: WebReviewEvent[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const load = () => api.webReview.overview().then((r) => { setData(r); setError(null); }).catch((e) => setError(describeError(e, '読み込めませんでした')));
   useEffect(() => { void load(); }, []);
@@ -177,16 +185,32 @@ export function WebReview({ month, onOpen, columns = null }: { month: string | n
     api.webReview.setFinding(id, status).then(() => setData((d) => (d ? { ...d, findings: d.findings.map((f) => (f.id === id ? { ...f, status } : f)) } : d)))
       .catch((e) => setError(describeError(e, '変えられませんでした')));
   };
+  const [checkNote, setCheckNote] = useState<{ ok: boolean; text: string } | null>(null);
+  // チェックの間は、終わるまで見に行き、終わったら結果に替える。前のチェックの日時のままなら、できなかったとき
+  const checking = data?.checkRequested ?? false;
+  const checkedAt = data?.checkedAt ?? null;
+  useEffect(() => {
+    if (!checking) return;
+    const timer = setInterval(() => {
+      api.webReview.overview().then((r) => {
+        if (r.checkRequested) return;
+        setData(r);
+        setCheckNote(r.checkedAt !== checkedAt ? { ok: true, text: 'チェックしました' } : { ok: false, text: 'チェックできませんでした。時間をおいて、もう一度お試しください' });
+      }).catch(() => undefined);
+    }, CHECK_POLL_MS);
+    return () => clearInterval(timer);
+  }, [checking, checkedAt]);
   const check = () => {
-    api.webReview.check().then(() => setData((d) => (d ? { ...d, checkRequested: true } : d))).catch((e) => setError(describeError(e, '頼めませんでした')));
+    setCheckNote(null);
+    api.webReview.check().then(() => setData((d) => (d ? { ...d, checkRequested: true } : d))).catch((e) => setCheckNote({ ok: false, text: describeError(e, 'チェックを始められませんでした') }));
   };
   useEffect(() => {
     if (!month) { setShown(null); return; }
-    api.webReview.report(month).then((r) => setShown(r.report)).catch((e) => setError(describeError(e, 'その月の便りを読めませんでした')));
+    api.webReview.report(month).then((r) => setShown(r)).catch((e) => setError(describeError(e, 'その月の便りを読めませんでした')));
   }, [month]);
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p className="muted">読み込んでいます…</p>;
-  const report = month ? shown : data.latest;
+  const report = month ? shown?.report ?? null : data.latest;
   const st = data.status;
   return (
     <div className="web-review">
@@ -203,19 +227,26 @@ export function WebReview({ month, onOpen, columns = null }: { month: string | n
           )}
         </div>
       )}
+      {report ? <Report r={report} events={(month ? shown?.events : data.events) ?? []} /> : st.state === 'ready' && <div className="card"><p className="muted">まだ便りがありません。毎月 3 日の朝に、先月の分が届きます</p></div>}
       {st.state === 'ready' && (
         <div className="card">
           <div className="row wrap">
             <h2>直すべき所</h2>
-            {data.checkedAt && <span className="muted small">{day(data.checkedAt)}に確かめました</span>}
-            {data.admin && <button className="btn ghost small" disabled={data.checkRequested} onClick={check}>{data.checkRequested ? 'まもなく確かめます' : '今すぐチェック'}</button>}
+            {data.checkRequested
+              ? <span className="small" role="status"><Busy>チェック中…</Busy></span>
+              : (
+                <>
+                  {data.checkedAt && <span className="muted small">最後のチェック: {dayTime(data.checkedAt)}</span>}
+                  {data.admin && <button className="btn ghost small" onClick={check}>今すぐチェック</button>}
+                  {checkNote && <span className={`inquiries-note is-${checkNote.ok ? 'ok' : 'error'}`} role="status">{checkNote.text}</span>}
+                </>
+              )}
           </div>
           {data.findings.length === 0
-            ? <p className="muted">{data.checkedAt ? '直すべき所は見つかっていません' : 'まだ確かめていません'}</p>
+            ? <p className="muted">{data.checkedAt ? '直すべき所は見つかっていません' : 'まだチェックしていません'}</p>
             : <ul className="web-review-findings">{data.findings.map((f) => <Finding key={f.id} f={f} columns={columns} agency={data.agency?.email ?? ''} onStatus={(s) => setStatus(f.id, s)} onError={setError} />)}</ul>}
         </div>
       )}
-      {report ? <Report r={report} /> : st.state === 'ready' && <div className="card"><p className="muted">まだ便りがありません。毎月 3 日の朝に、先月の分が届きます</p></div>}
       {data.reports.length > 1 && (
         <div className="card">
           <h3>これまでの便り</h3>

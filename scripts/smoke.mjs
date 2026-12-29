@@ -6077,7 +6077,12 @@ console.log('\n■ 72. Webの分析の段 1・段 2（担当の許可・サイ�
     const cand = (await call('a', '/v1/admin/extensions/web-review/candidates')).body;
     const badPick = await call('a', '/v1/admin/extensions/web-review/selection', { method: 'PUT', body: JSON.stringify({ siteUrl: 'sc-domain:other.example.jp' }) });
     cand?.candidates?.properties?.length === 1 && cand.candidates.sites.length === 1 && badPick.status === 400
-      ? ok('候補を出し、見られないサイトは選べない') : ng('候補か選び方が違う', JSON.stringify({ cand, bad: badPick.status }).slice(0, 300));
+      && Array.isArray(cand.apis?.disabled) && ['analyticsdata', 'analyticsadmin', 'searchconsole'].every((x) => cand.apis.enableUrl.includes(`${x}.googleapis.com`))
+      ? ok('候補と、3 つの API をまとめて有効にする画面の URL を出し、見られないサイトは選べない') : ng('候補か選び方が違う', JSON.stringify({ cand, bad: badPick.status }).slice(0, 300));
+    const recheckMember = await call('a', '/v1/admin/extensions/web-review/recheck', { method: 'POST', body: '{}' }, 'member');
+    const recheck = await call('a', '/v1/admin/extensions/web-review/recheck', { method: 'POST', body: '{}' });
+    recheckMember.status === 403 && recheck.status === 200 && recheck.body.status?.siteUrl === 'sc-domain:alpha.example.jp'
+      ? ok('API を有効にした後の確かめ直しは管理者だけ。選んだサイトは変えない') : ng('確かめ直しが違う', JSON.stringify({ member: recheckMember.status, body: recheck.body }).slice(0, 300));
     const ext = (await call('a', '/v1/admin/extensions')).body;
     const entry = (ext.extensions ?? ext.items ?? []).find((x) => (x.id ?? x.manifest?.id) === 'web-review');
     entry && !JSON.stringify(entry).includes('refresh') && JSON.stringify(entry).includes('alpha.example.jp')
@@ -6099,6 +6104,13 @@ console.log('\n■ 72. Webの分析の段 1・段 2（担当の許可・サイ�
       && r.figures?.inquiryRecords && typeof r.figures.inquiryRecords.value === 'number' && /問い合わせの記録では/.test(r.summary)
       ? ok('月の便りに、プログラムが計算した数字と、要約・よかったこと・気になること・次にやることと、問い合わせの記録の件数を入れる')
       : ng('月の便りが違う', JSON.stringify(after).slice(0, 400));
+    r?.figures?.trend?.length === 13 && r.figures.trend[12].month === month && r.figures.trend[12].users === r.figures.analytics.users.value && Array.isArray(after.events)
+      ? ok('便りに 13 か月の移り変わりと、サイトにしたことの印を添える') : ng('移り変わりが違う', JSON.stringify({ trend: r?.figures?.trend, events: after?.events }).slice(0, 300));
+    // 前の版で作った便り（移り変わりが無い）には、見回りが後から足す
+    await owner.query(`update web_review_reports set figures = figures - 'trend' where tenant_id = 't-alpha'`);
+    const filled = await service.fillTrends('t-alpha');
+    const { rows: [refilled] } = await owner.query(`select jsonb_array_length(figures->'trend') as n, summary from web_review_reports where tenant_id = 't-alpha' and month = $1`, [month]);
+    filled === 1 && refilled?.n === 13 && refilled.summary === r?.summary ? ok('前に届いた便りに、移り変わりを後から足す（文は変えない）') : ng('移り変わりを足せない', JSON.stringify({ filled, refilled }).slice(0, 200));
     await service.createMonthly('t-alpha', month);
     await inquiryStore.close?.();
     const { rows: count } = await owner.query(`select count(*)::int as n from web_review_reports where tenant_id = 't-alpha'`);

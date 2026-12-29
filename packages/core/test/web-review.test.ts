@@ -1,7 +1,7 @@
 /**
  * @file Webの分析の段 1・段 2 の単体テスト（仕様書 第34.18節・第34.19節）。期間の決め方・サイトの選び方・月の便りの数字（プログラムが計算する）・
  * 秘書の問い（決まった一覧の外は呼ばない）・担当の許可とサイトの自動の選択・月に 1 回の便りと知らせ・ツール・
- * 直すべき所（6 つの種類・依頼文・状態・また見つかったとき）・コラムごとの数字。見本の口（MockWebData）で確かめる。
+ * 直すべき所（6 つの種類・依頼文・状態・また見つかったとき）・コラムごとの数字・13 か月の移り変わりと印・足りない API（第34.22節）。見本の口（MockWebData）で確かめる。
  */
 
 import { test } from 'node:test';
@@ -9,11 +9,11 @@ import assert from 'node:assert/strict';
 import { DEFAULT_TENANT_SETTINGS, type Notification, type TenantCredential, type TenantSettings } from '@m2office/shared';
 import {
   MemoryWebReviewStore, MockWebData, WebReviewService, WEB_REVIEW_TOOLS, accessRequestDraft, answerAsk, checkAsk, monthFigures, periodRange, pickSite, plainWebReport,
-  findIssues, rankBand, requestDraftFor, inquiryCountsFrom, closedDaysBetween, MockWorkspaceConnector, BUILTIN_TOOLS, type WebReviewColumns, type InquiryStore,
+  GoogleWebData, WebDataError, monthTrend, shiftMonth, webReviewEventsFrom, findIssues, rankBand, requestDraftFor, inquiryCountsFrom, closedDaysBetween, MockWorkspaceConnector, BUILTIN_TOOLS, type WebReviewColumns, type InquiryStore,
   type Repository, type ToolContext,
 } from '../src/index.js';
 
-function setup(opts: { website?: string; columns?: WebReviewColumns; links?: Partial<Pick<ConstructorParameters<typeof WebReviewService>[0], 'inquiries' | 'competitors' | 'closedOn'>> } = {}) {
+function setup(opts: { website?: string; columns?: WebReviewColumns; links?: Partial<Pick<ConstructorParameters<typeof WebReviewService>[0], 'inquiries' | 'competitors' | 'closedOn' | 'events'>> } = {}) {
   let settings: TenantSettings = {
     ...DEFAULT_TENANT_SETTINGS,
     company: { ...DEFAULT_TENANT_SETTINGS.company, legalName: '株式会社アルファ商事', shortName: 'アルファ', website: opts.website ?? 'https://www.alpha.example.jp/' },
@@ -371,4 +371,203 @@ test('書き方の傾向: 読まれた時間の長い上半分のコラムの、
   await put('c', 50, 40);
   await put('d', 10, 300);
   assert.equal(await service.columnTendency('t1'), 'これまでのコラムのうち、じっくり読まれたものは 2,400 字前後・見出し 4 つ前後でした。長さと見出しの数の目安にしてください');
+});
+
+/** Google の答えのまね。`answer` が返したものを、その URL の答えにする。 */
+function withFetch<T>(answer: (url: string, body: Record<string, unknown>) => { status?: number; body: unknown }, run: () => Promise<T>): Promise<T> {
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('oauth2')) return new Response(JSON.stringify({ access_token: 'at', expires_in: 3600 }), { status: 200, headers: { 'content-type': 'application/json' } });
+    const r = answer(url, typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {});
+    return new Response(JSON.stringify(r.body), { status: r.status ?? 200, headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+  return run().finally(() => { globalThis.fetch = real; });
+}
+
+const disabledBody = (service: string | null) => ({ error: { status: 'PERMISSION_DENIED', message: 'has not been used in project before or it is disabled', details: [{ reason: 'SERVICE_DISABLED', ...(service ? { metadata: { service } } : {}) }] } });
+
+test('足りない API: 3 つを 1 度ずつ確かめ、有効でないものだけを名前で返す。権限の無いだけのものは入れない（第34.22節）', async () => {
+  const seen: string[] = [];
+  const data = new GoogleWebData({ clientId: 'c', clientSecret: 's', refreshToken: 'r' }, undefined, { ok: (s) => seen.push(`ok:${s}`), disabled: (s) => seen.push(`ng:${s}`) });
+  await withFetch((url) => {
+    if (url.includes('analyticsadmin')) return { status: 403, body: disabledBody('analyticsadmin.googleapis.com') };
+    if (url.includes('/webmasters/')) return { status: 403, body: disabledBody(null) };
+    return { status: 403, body: { error: { status: 'PERMISSION_DENIED', message: 'no access' } } };
+  }, async () => {
+    assert.deepEqual((await data.disabledApis()).sort(), ['analyticsadmin.googleapis.com', 'searchconsole.googleapis.com']);
+    await assert.rejects(data.properties(), /Google Analytics Admin API が有効になっていません/);
+  });
+  assert.ok(seen.includes('ng:searchconsole.googleapis.com'), '「有効になっていない API」に載せる');
+  assert.ok(!seen.some((s) => s.includes('analyticsdata')));
+});
+
+test('13 か月の移り変わり: 月ごとの数は、その月だけを読んだ数と同じ。数字の無い月は 0 とせず、読み切れなければ付けない', async () => {
+  const data = new MockWebData('www.alpha.example.jp');
+  const target = { propertyId: 'properties/100001', siteUrl: 'sc-domain:alpha.example.jp' };
+  const f = await monthFigures(data, '2026-09', target);
+  const trend = (await monthTrend(data, '2026-09', target))!;
+  assert.equal(trend.length, 13);
+  assert.equal(trend[0]!.month, '2025-09');
+  assert.deepEqual(trend[12], { month: '2026-09', users: f.analytics!.users.value, clicks: f.search!.clicks.value });
+  assert.equal(trend[11]!.users, f.analytics!.users.previous);
+  assert.equal(trend[0]!.users, f.analytics!.users.lastYear);
+
+  const google = new GoogleWebData({ clientId: 'c', clientSecret: 's', refreshToken: 'r' });
+  const rows = await withFetch((url) => (url.includes('/webmasters/')
+    ? { body: { rows: [{ keys: ['2026-08-31'], clicks: 2, impressions: 9, ctr: 0.1, position: 4 }, { keys: ['2026-09-01'], clicks: 3, impressions: 9, ctr: 0.1, position: 4 }, { keys: ['2026-09-30'], clicks: 4, impressions: 9, ctr: 0.1, position: 4 }] } }
+    : { body: { rows: [{ dimensionValues: [{ value: '202609' }], metricValues: [{ value: '120' }] }] } }), () => monthTrend(google, '2026-09', target));
+  assert.deepEqual(rows!.slice(-2), [{ month: '2026-08', users: null, clicks: 2 }, { month: '2026-09', users: 120, clicks: 7 }]);
+  assert.equal(rows![0]!.users, null);
+
+  const down = await withFetch(() => ({ status: 500, body: {} }), () => monthTrend(new GoogleWebData({ clientId: 'c', clientSecret: 's', refreshToken: 'r' }), '2026-09', target));
+  assert.equal(down, null, '通信の失敗では、欠けた図を残さない');
+});
+
+test('移り変わりは便りに付ける。前に届いた便りには見回りが後から足す', async () => {
+  const { service, store } = setup();
+  await service.connect(boss, { email: 'boss@alpha.example.jp', refreshToken: null });
+  await service.createMonthly('t1', '2026-09');
+  const r = (await store.get('t1', '2026-09'))!;
+  assert.equal(r.figures.trend?.length, 13);
+  const { trend: _trend, ...old } = r.figures;
+  await store.add('t1', { ...r, month: '2026-08', figures: { ...old, month: '2026-08' } });
+  assert.deepEqual(await store.withoutTrend('t1'), ['2026-08']);
+  assert.equal(await service.fillTrends('t1', OCT4), 1);
+  assert.equal((await store.get('t1', '2026-08'))!.figures.trend?.at(-1)?.month, '2026-08');
+  assert.equal((await store.get('t1', '2026-08'))!.summary, r.summary, '文は変えない');
+  assert.equal(shiftMonth('2026-09', -12), '2025-09');
+});
+
+test('サイトにしたことの印: 外に出したものだけを日付の順に並べ、下書き・元に戻したもの・サイトに出していないお知らせは入れない', async () => {
+  const at = (d: string) => `${d}T01:00:00.000Z`;
+  const page = (title: string, result: string, wpStatus = 'publish') => ({ title, result, wpStatus });
+  const events = webReviewEventsFrom({
+    columns: { placed: async () => [
+      { id: 'c1', title: '春の手入れ', wpPostId: '1', webUrl: 'https://www.alpha.example.jp/column/spring/', publishedAt: '2026-08-31T16:00:00.000Z' },
+      { id: 'c2', title: '下書き', wpPostId: '2', webUrl: null, publishedAt: null },
+    ] } as never,
+    announcements: { list: async () => [
+      { title: '夏の休み', status: 'ended', channels: ['web', 'line'], publishedAt: at('2026-08-01') },
+      { title: 'LINE だけ', status: 'published', channels: ['line'], publishedAt: at('2026-08-02') },
+      { title: '予約', status: 'scheduled', channels: ['web'], publishedAt: null },
+    ] } as never,
+    siteEdits: { list: async () => [
+      { status: 'applied', revertOf: null, appliedAt: at('2026-08-10'), pages: [page('料金', 'applied'), page('料金', 'applied'), page('書きかけ', 'applied', 'draft'), page('失敗', 'failed')], actions: [] },
+      { status: 'reverted', revertOf: null, appliedAt: at('2026-08-11'), pages: [page('戻した', 'applied')], actions: [] },
+      { status: 'applied', revertOf: null, appliedAt: at('2025-01-01'), pages: [page('期間の外', 'applied')], actions: [] },
+    ] } as never,
+  });
+  assert.deepEqual(await events('t1', '2025-09-01', '2026-09-30'), [
+    { date: '2026-08-01', kind: 'announcement', title: '夏の休み' },
+    { date: '2026-08-10', kind: 'siteUpdate', title: '料金' },
+    { date: '2026-09-01', kind: 'column', title: '春の手入れ' },
+  ]);
+});
+
+test('今すぐチェック: 終わるまでチェック中とし、読めなければ頼みを取り下げて終える（ずっとチェック中にしない）', async () => {
+  const { service, settings, creds } = setup();
+  await service.connect(boss, { email: 'boss@alpha.example.jp', refreshToken: null });
+  await service.tick(OCT4);
+  const checkedAt = settings().webReview.checkedAt;
+  await service.requestCheck(boss);
+  assert.equal(service.checking(settings().webReview), true);
+  assert.equal(service.checking(settings().webReview, new Date(Date.now() + 16 * 60_000)), false, '長くかかりすぎたら、できなかったものとする');
+  creds.clear();
+  (service as unknown as { deps: { data: { sourceFor: () => string } } }).deps.data.sourceFor = () => 'google';
+  assert.equal((await service.tick(OCT4)).checked, 0);
+  assert.equal(settings().webReview.checkRequestedAt, null);
+  assert.equal(settings().webReview.checkedAt, checkedAt, '前のチェックの日時は変えない');
+});
+
+test('登録の状態: 会社情報の URL と正式な URL が違っても、正式なほうで確かめる。Google がまだ知らないページは、不具合と言わず 1 件にまとめる', async () => {
+  const known = { verdict: 'PASS', coverage: '送信して登録されました', robots: 'ALLOWED', fetch: 'SUCCESSFUL' };
+  const unknown = { verdict: 'NEUTRAL', coverage: 'URL が Google に認識されていません', robots: 'ROBOTS_TXT_STATE_UNSPECIFIED', fetch: 'PAGE_FETCH_STATE_UNSPECIFIED', indexing: 'INDEXING_STATE_UNSPECIFIED', canonical: '' };
+  const paths = ['/', '/cases/', '/agents/', '/gone/', '/members/'];
+  const asked: string[] = [];
+  const site = (registered: string[]) => Object.assign(new MockWebData('www.alpha.example.jp'), {
+    report: async (_p: string, q: { dimensions?: string[] }) => (q.dimensions?.[1] === 'pageTitle' ? paths.map((p) => ({ dims: [p, `題名 ${p}`], values: [50] })) : []),
+    search: async () => [],
+    pageSpeed: async () => ({ score: 90, opportunities: [] }),
+    inspect: async (_s: string, url: string) => {
+      asked.push(url);
+      const u = new URL(url);
+      // `www` 付きは、トップだけを「代替ページ」として知っている
+      if (u.hostname.startsWith('www.')) return u.pathname === '/' ? { verdict: 'NEUTRAL', coverage: '代替ページ（適切な canonical タグあり）', robots: 'ALLOWED', fetch: 'SUCCESSFUL', canonical: 'https://alpha.example.jp/' } : unknown;
+      if (u.pathname === '/gone/') return { verdict: 'FAIL', coverage: '見つかりませんでした（404）', robots: 'ALLOWED', fetch: 'NOT_FOUND' };
+      if (u.pathname === '/members/') return { verdict: 'NEUTRAL', coverage: 'noindex タグによって除外されました', robots: 'ALLOWED', fetch: 'SUCCESSFUL', indexing: 'BLOCKED_BY_META_TAG' };
+      return registered.includes(u.pathname) ? known : unknown;
+    },
+  });
+  const target = { propertyId: 'properties/1', siteUrl: 'sc-domain:alpha.example.jp', origin: 'https://www.alpha.example.jp', companyNames: [], columns: [] };
+  const all = await findIssues(site(['/', '/cases/', '/agents/']), target, 'アルファ', OCT4);
+  assert.deepEqual(all.findings.map((f) => f.target), ['/gone/', '/members/'], '正式な URL で登録されていれば出さない');
+  assert.ok(asked.slice(1).every((u) => u.startsWith('https://alpha.example.jp/')));
+  assert.match(all.findings[0]!.advice, /ページが見つかりません（404）/);
+  assert.match(all.findings[1]!.advice, /noindex/);
+
+  const some = await findIssues(site(['/']), target, 'アルファ', OCT4);
+  const f = some.findings.find((x) => x.target === 'サイトマップ')!;
+  assert.match(f.title, /2 つ/);
+  assert.match(f.advice, /ページの不具合ではありません/);
+  assert.doesNotMatch(f.advice, /読めませんでした|エラー/);
+  assert.match(f.requestDraft!.body, /https:\/\/alpha\.example\.jp\/cases\//);
+});
+
+test('直すべき所: 確かめ直して当てはまらなくなったものは一覧から外す。人が決めたものと、確かめられなかったものは残す', async () => {
+  const { service, store } = setup();
+  await service.connect(boss, { email: 'boss@alpha.example.jp', refreshToken: null });
+  const old = (kind: 'notIndexed' | 'slowMobile', target: string) => store.putFinding('t1', { kind, target, title: target, figures: {}, advice: '', requestDraft: null, columnId: null }, OCT4);
+  await old('notIndexed', '/');
+  await old('notIndexed', '/not-checked/');
+  await old('slowMobile', '/');
+  const slow = (await service.findings('t1')).find((f) => f.kind === 'slowMobile')!;
+  await service.setFindingStatus({ tenantId: 't1', userId: 'u1' }, slow.id, 'dismissed');
+  await service.checkFindings('t1', OCT4);
+  const now = await store.findings('t1');
+  assert.ok(!now.some((f) => f.kind === 'notIndexed' && f.target === '/'));
+  assert.ok(now.some((f) => f.target === '/not-checked/'));
+  assert.equal((await store.finding('t1', slow.id))!.status, 'dismissed');
+});
+
+test('記録が無いだけの月: 取得の失敗と分け、つながっていることと、いつから記録があるかを伝える。権限や API のわけは、そのまま出す（第34.22節）', async () => {
+  const target = { propertyId: 'properties/100001', siteUrl: 'sc-domain:alpha.example.jp' };
+  const withSearch = (search: MockWebData['search']) => Object.assign(new MockWebData('www.alpha.example.jp'), { search });
+  const row = (day: string) => ({ keys: [day], clicks: 1, impressions: 5, ctr: 0.2, position: 9 });
+  const late = await monthFigures(withSearch(async (_s, q) => (q.dimensions?.[0] === 'date' ? [row('2026-10-15'), row('2026-10-12')] : [])), '2026-09', target);
+  assert.equal(late.search, null);
+  assert.deepEqual(late.missing, []);
+  assert.equal(late.noRecord?.search, 'Search Console: つながっていますが、9 月の記録はありません。記録は 10 月 12 日から始まっています。');
+  assert.match(plainWebReport(late).concern, /記録は 10 月 12 日から/);
+  const none = await monthFigures(withSearch(async () => []), '2026-09', target);
+  assert.match(none.noRecord!.search!, /登録したばかりなら、数日たつと出はじめます/);
+  const denied = await monthFigures(withSearch(async () => { throw new WebDataError('このプロパティかサイトを見る権限がありません', 'denied'); }), '2026-09', target);
+  assert.equal(denied.noRecord, undefined);
+  assert.match(denied.missing[0]!, /見る権限がありません/);
+});
+
+test('取れなかった数字のある便り: 見回りが読み直して作り直す（知らせは増やさない）', async () => {
+  const { service, store, notes } = setup();
+  await service.connect(boss, { email: 'boss@alpha.example.jp', refreshToken: null });
+  await service.createMonthly('t1', '2026-09');
+  const r = (await store.get('t1', '2026-09'))!;
+  const { trend: _t, ...old } = r.figures;
+  await store.replace('t1', { ...r, concern: '前の文', figures: { ...old, search: null, missing: ['Search Console: 読めませんでした'] } });
+  const before = notes.length;
+  assert.equal(await service.fillTrends('t1', OCT4), 1);
+  const again = (await store.get('t1', '2026-09'))!;
+  assert.ok(again.figures.search && again.figures.trend?.length === 13);
+  assert.deepEqual(again.figures.missing, []);
+  assert.notEqual(again.concern, '前の文');
+  assert.equal(notes.length, before);
+});
+
+test('数字が何も読めない月: 便りを作れなかった知らせは、月に 1 回だけ', async () => {
+  const { service, notes, creds } = setup();
+  await service.connect(boss, { email: 'boss@alpha.example.jp', refreshToken: null });
+  const fail = async () => { throw new WebDataError('読めません', 'failed'); };
+  (service as unknown as { open: unknown }).open = async () => Object.assign(new MockWebData('www.alpha.example.jp'), { report: fail, search: fail });
+  assert.ok(creds);
+  for (let i = 0; i < 3; i += 1) assert.equal(await service.createMonthly('t1', '2026-09'), null);
+  assert.equal(notes.filter((n) => /作れませんでした/.test(n.title)).length, 1);
 });

@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { createPool } from '../repository/pool.js';
 import type {
-  WebPageMetrics, WebReviewFigures, WebReviewFinding, WebReviewFindingKind, WebReviewFindingStatus, WebReviewReport, WebReviewReportBrief,
+  WebPageMetrics, WebReviewFigures, WebReviewTrendPoint, WebReviewFinding, WebReviewFindingKind, WebReviewFindingStatus, WebReviewReport, WebReviewReportBrief,
 } from '@m2office/shared';
 
 /** 新しい月の便り。 */
@@ -34,6 +34,12 @@ export interface WebReviewStore {
    * @returns 置いたら ID、すでにあれば `null`
    */
   add(tenantId: string, r: NewWebReviewReport): Promise<string | null>;
+  /** 便りを作り直したものに置き換える（取れなかった数字があった便り）。届いた日時は変えない */
+  replace(tenantId: string, r: NewWebReviewReport): Promise<void>;
+  /** 移り変わりの数字をまだ持っていない便りの月（新しい順。第34.22節） */
+  withoutTrend(tenantId: string): Promise<string[]>;
+  /** 便りに移り変わりの数字を足す（文とほかの数字は変えない） */
+  setTrend(tenantId: string, month: string, trend: WebReviewTrendPoint[]): Promise<void>;
   /**
    * 直すべき所を置く。同じ種類・同じ対象があれば数字と案を新しくする（見送りはそのまま、済んだは 28 日を過ぎていれば新しいに戻す）。
    *
@@ -48,6 +54,13 @@ export interface WebReviewStore {
   markRequestSent(tenantId: string, id: string, at: string): Promise<void>;
   /** ページごとの数字（この 28 日）を置き換える */
   putPageMetrics(tenantId: string, m: Omit<WebPageMetrics, 'updatedAt'>): Promise<void>;
+  /**
+   * もう当てはまらない直すべき所を消す。人が決めたもの（済んだ・見送り）と、依頼を送ったものは残す。
+   *
+   * @param checked 今回確かめた対象（`null` なら、その種類のすべて）
+   * @param keep 今回も見つかった対象
+   */
+  dropFindings(tenantId: string, kind: WebReviewFinding['kind'], checked: string[] | null, keep: string[]): Promise<void>;
   pageMetrics(tenantId: string, path: string): Promise<WebPageMetrics | null>;
 }
 
@@ -149,6 +162,19 @@ export class PostgresWebReviewStore implements WebReviewStore {
     return rows[0]?.id ?? null;
   }
 
+  async replace(tenantId: string, r: NewWebReviewReport): Promise<void> {
+    await this.q(tenantId, 'update web_review_reports set figures = $3, summary = $4, good = $5, concern = $6, next = $7 where tenant_id = $1 and month = $2',
+      [tenantId, r.month, JSON.stringify(r.figures), r.summary, r.good, r.concern, r.next]);
+  }
+
+  async withoutTrend(tenantId: string): Promise<string[]> {
+    return (await this.q<{ month: string }>(tenantId, `select month from web_review_reports where tenant_id = $1 and figures->'trend' is null order by month desc`, [tenantId])).map((r) => r.month);
+  }
+
+  async setTrend(tenantId: string, month: string, trend: WebReviewTrendPoint[]): Promise<void> {
+    await this.q(tenantId, `update web_review_reports set figures = figures || jsonb_build_object('trend', $3::jsonb) where tenant_id = $1 and month = $2`, [tenantId, month, JSON.stringify(trend)]);
+  }
+
   async putFinding(tenantId: string, f: NewWebReviewFinding, now: Date = new Date()): Promise<'new' | 'updated'> {
     const [old] = await this.q<FindingRow>(tenantId, `select ${FINDING_COLUMNS} from web_review_findings where tenant_id = $1 and kind = $2 and target = $3`, [tenantId, f.kind, f.target]);
     const body = [f.title, JSON.stringify(f.figures), f.advice, f.requestDraft ? JSON.stringify(f.requestDraft) : null, f.columnId];
@@ -182,6 +208,11 @@ export class PostgresWebReviewStore implements WebReviewStore {
 
   async markRequestSent(tenantId: string, id: string, at: string): Promise<void> {
     await this.q(tenantId, `update web_review_findings set request_sent_at = $3, status = 'seen', updated_at = now() where tenant_id = $1 and id = $2`, [tenantId, id, at]);
+  }
+
+  async dropFindings(tenantId: string, kind: WebReviewFinding['kind'], checked: string[] | null, keep: string[]): Promise<void> {
+    await this.q(tenantId, `delete from web_review_findings where tenant_id = $1 and kind = $2 and status in ('new', 'seen') and request_sent_at is null
+      and ($3::text[] is null or target = any($3)) and not (target = any($4))`, [tenantId, kind, checked, keep]);
   }
 
   async putPageMetrics(tenantId: string, m: Omit<WebPageMetrics, 'updatedAt'>): Promise<void> {
@@ -226,6 +257,20 @@ export class MemoryWebReviewStore implements WebReviewStore {
     return id;
   }
 
+  async replace(tenantId: string, r: NewWebReviewReport): Promise<void> {
+    const old = this.rows.get(`${tenantId}:${r.month}`);
+    if (old) Object.assign(old, r);
+  }
+
+  async withoutTrend(tenantId: string): Promise<string[]> {
+    return [...this.rows.values()].filter((r) => r.tenantId === tenantId && !r.figures.trend).map((r) => r.month).sort().reverse();
+  }
+
+  async setTrend(tenantId: string, month: string, trend: WebReviewTrendPoint[]): Promise<void> {
+    const r = this.rows.get(`${tenantId}:${month}`);
+    if (r) r.figures = { ...r.figures, trend };
+  }
+
   private readonly found = new Map<string, WebReviewFinding & { tenantId: string }>();
   private readonly metrics = new Map<string, WebPageMetrics>();
 
@@ -263,6 +308,13 @@ export class MemoryWebReviewStore implements WebReviewStore {
   async markRequestSent(tenantId: string, id: string, at: string): Promise<void> {
     const x = this.found.get(id);
     if (x && x.tenantId === tenantId) this.found.set(id, { ...x, status: 'seen', requestSentAt: at, updatedAt: at });
+  }
+
+  async dropFindings(tenantId: string, kind: WebReviewFinding['kind'], checked: string[] | null, keep: string[]): Promise<void> {
+    for (const [id, f] of this.found) {
+      if (f.tenantId === tenantId && f.kind === kind && (f.status === 'new' || f.status === 'seen') && !f.requestSentAt
+        && (!checked || checked.includes(f.target)) && !keep.includes(f.target)) this.found.delete(id);
+    }
   }
 
   async putPageMetrics(tenantId: string, m: Omit<WebPageMetrics, 'updatedAt'>): Promise<void> {

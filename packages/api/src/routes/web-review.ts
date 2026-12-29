@@ -39,7 +39,7 @@ export function webReviewRoute(deps: AppDeps) {
       service.status(tenant.id), service.report(tenant.id), service.reports(tenant.id), service.isAdmin(tenant.id, user.id),
       service.findings(tenant.id), deps.repo.getTenantSettings(tenant.id),
     ]);
-    return c.json({ status, latest, reports, admin, findings, checkedAt: settings.webReview.checkedAt ?? null, checkRequested: !!settings.webReview.checkRequestedAt, agency: settings.webReview.agency ?? null });
+    return c.json({ status, events: await service.events(tenant.id, latest), latest, reports, admin, findings, checkedAt: settings.webReview.checkedAt ?? null, checkRequested: service.checking(settings.webReview), agency: settings.webReview.agency ?? null });
   });
 
   /** 直すべき所（`all=1` なら済んだ・見送りも）。 */
@@ -76,8 +76,9 @@ export function webReviewRoute(deps: AppDeps) {
   app.get('/reports/:month', async (c) => {
     const month = c.req.param('month');
     if (!MONTH.test(month)) return c.json({ error: '月が読めません' }, 400);
-    const report = await service.report(c.get('ctx').tenant.id, month);
-    return report ? c.json({ report }) : c.json({ error: 'その月の便りはありません' }, 404);
+    const tenantId = c.get('ctx').tenant.id;
+    const report = await service.report(tenantId, month);
+    return report ? c.json({ report, events: await service.events(tenantId, report) }) : c.json({ error: 'その月の便りはありません' }, 404);
   });
 
   return app;

@@ -11,7 +11,7 @@ import {
   type WebPageMetrics, type WebReviewFindingKind,
 } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
-import { WebDataError, type WebData } from './data.js';
+import { WebDataError, type InspectResult, type SearchRow, type WebData } from './data.js';
 import { jstToday } from './figures.js';
 import { jsonPart } from '../llm/json.js';
 
@@ -24,9 +24,21 @@ export interface FindingDraft {
   advice: string;
   requestDraft: { subject: string; body: string } | null;
   columnId: string | null;
+  /** 依頼文に書くページの URL */
+  url: string;
   /** 推論に書いてもらう案（題名と説明文・足す見出し）と、そのページに来た検索の言葉 */
   suggest?: { what: 'titles' | 'headings'; queries: string[] };
 }
+
+/** 見つからなくなったものを一覧から外すための、今回確かめた範囲。 */
+export interface CheckedScope {
+  kind: WebReviewFindingKind;
+  /** 確かめた対象。`null` なら、その種類をすべて確かめた */
+  targets: string[] | null;
+}
+
+/** Google がまだ知らないページをまとめた 1 件の、対象の名前。 */
+export const UNKNOWN_PAGES_TARGET = 'サイトマップ';
 
 /** 探す相手。 */
 export interface FindTarget {
@@ -65,11 +77,52 @@ const median = (xs: number[]) => {
 const pct = (v: number) => `${(v * 100).toFixed(1)}%`;
 const reason = (err: unknown) => (err instanceof WebDataError ? err.message : `読めませんでした（${err instanceof Error ? err.message : String(err)}）`);
 
-/** 登録されていない理由を、ふつうの言葉で。 */
-function indexExplain(r: { coverage: string; robots: string; fetch: string }): string {
+/**
+ * Google がまだ知らないページか（読みに来たことが無い）。ページの不具合ではないので、読めないページとは分ける。
+ *
+ * @remarks このとき「読めたか」は `PAGE_FETCH_STATE_UNSPECIFIED`（分からない）になる。失敗と取り違えない
+ */
+const isUnknown = (r: InspectResult) => (!r.fetch || /UNSPECIFIED/.test(r.fetch)) && !/DISALLOWED/.test(r.robots) && !/BLOCKED/.test(r.indexing ?? '');
+
+/** ページを読めなかったわけ（Google の答えの種類ごと）。 */
+const FETCH_REASONS: Record<string, string> = {
+  NOT_FOUND: 'ページが見つかりません（404）', SOFT_404: '中身の無いページと見なされています', SERVER_ERROR: 'サーバーのエラーになりました',
+  ACCESS_DENIED: 'ログインが要るページになっています', ACCESS_FORBIDDEN: 'サーバーが Google を断っています', REDIRECT_ERROR: '転送がうまくいっていません',
+  BLOCKED_ROBOTS_TXT: 'サイトの robots.txt で止めています', BLOCKED_4XX: 'サーバーが断っています',
+};
+
+/** 登録されていない理由を、ふつうの言葉で（Google の答えに書いてあることだけを言う）。 */
+function indexExplain(r: InspectResult): string {
   if (/DISALLOWED/.test(r.robots)) return 'サイトの robots.txt で、Google がこのページを読むのを止めています。';
-  if (r.fetch && !/SUCCESSFUL/.test(r.fetch)) return 'Google がこのページを読めていません（ページが見つからない・サーバーのエラーなど）。';
-  return 'Google はページを見つけていますが、登録していません。内容が薄い・ほかのページとよく似ている・ページの中で登録しないように指定している、などが考えられます。';
+  if (/BLOCKED/.test(r.indexing ?? '')) return 'ページの中で、Google に登録しないように指定しています（noindex）。検索に出したいページなら、指定を外してください。';
+  if (r.fetch && !/SUCCESSFUL/.test(r.fetch)) return `Google がこのページを読もうとして、読めませんでした（${FETCH_REASONS[r.fetch] ?? 'わけは Search Console で確かめられます'}）。`;
+  return 'Google はページを読みましたが、まだ登録していません。内容が薄い・ほかのページとよく似ている、などが考えられます。新しいページなら、待てば登録されることもあります。';
+}
+
+const bareHost = (h: string) => h.replace(/^www\./, '');
+
+/**
+ * サイトの正式な入口（`https://example.jp`）を決める。会社情報の URL は `www` の有無や `http` が違うことがあり、そのまま Google に尋ねると「知らない URL」と答えられるため。
+ *
+ * 選んだサイトが URL ならその入口、次に検索に出ているページの URL でいちばん多い入口、無ければトップページの正式な URL から決める。どれも分からなければ会社情報のまま。
+ */
+async function canonicalOrigin(data: WebData, t: FindTarget, pages: { keys: string[]; impressions: number }[]): Promise<string> {
+  const parse = (v: string): URL | null => { try { return new URL(v); } catch { return null; } };
+  const chosen = t.siteUrl ? parse(t.siteUrl) : null;
+  if (chosen && /^https?:$/.test(chosen.protocol)) return chosen.origin;
+  const own = parse(t.origin);
+  if (!own || !t.siteUrl) return t.origin;
+  const same = (u: URL | null): u is URL => !!u && bareHost(u.hostname) === bareHost(own.hostname);
+  const seen = new Map<string, number>();
+  for (const p of pages) {
+    const u = parse(p.keys[0] ?? '');
+    if (same(u)) seen.set(u.origin, (seen.get(u.origin) ?? 0) + p.impressions);
+  }
+  const most = [...seen].sort((a, b) => b[1] - a[1])[0];
+  if (most) return most[0];
+  const top = await data.inspect(t.siteUrl, `${t.origin}/`).catch(() => null);
+  const canonical = parse(top?.canonical ?? '');
+  return same(canonical) ? canonical.origin : t.origin;
 }
 
 /** 依頼文の下書き（制作会社へ。送らない）。 */
@@ -106,15 +159,19 @@ export function requestDraftFor(kind: WebReviewFindingKind, page: { url: string;
  * @remarks 種類ごとに読み、読めなかったものは `missing` に理由を残してほかを続ける。種類ごとに多くて {@link WEB_REVIEW_FINDINGS_PER_KIND} 個
  */
 export async function findIssues(data: WebData, t: FindTarget, company: string, now: Date = new Date()):
-  Promise<{ findings: FindingDraft[]; pageMetrics: Omit<WebPageMetrics, 'updatedAt'>[]; missing: string[] }> {
+  Promise<{ findings: FindingDraft[]; pageMetrics: Omit<WebPageMetrics, 'updatedAt'>[]; missing: string[]; checked: CheckedScope[] }> {
   const today = jstToday(now);
   const r28 = { start: addDays(today, -28), end: addDays(today, -1) };
   const recent = { start: addDays(today, -91), end: addDays(today, -1) };
   const before = { start: addDays(today, -182), end: addDays(today, -92) };
   const findings: FindingDraft[] = [];
   const missing: string[] = [];
+  const checked: CheckedScope[] = [];
+  let pageRows: SearchRow[] | null = null;
+  if (t.siteUrl) pageRows = await data.search(t.siteUrl, { ...r28, dimensions: ['page'], limit: 250 }).catch(() => null);
+  const origin = await canonicalOrigin(data, t, pageRows ?? []);
   const columnByPath = new Map(t.columns.map((c) => [pathOf(c.url), c]));
-  const urlOf = (path: string) => (t.origin ? `${t.origin}${path}` : path);
+  const urlOf = (path: string) => (origin ? `${origin}${path}` : path);
   const titles = new Map<string, string>();
   const push = (f: FindingDraft) => {
     if (findings.filter((x) => x.kind === f.kind).length < WEB_REVIEW_FINDINGS_PER_KIND) findings.push(f);
@@ -123,7 +180,7 @@ export async function findIssues(data: WebData, t: FindTarget, company: string, 
     const column = columnByPath.get(path) ?? null;
     const title = column?.title || titles.get(path) || path;
     push({
-      kind, target: path, title, figures, advice, columnId: column?.id ?? null,
+      kind, target: path, title, figures, advice, columnId: column?.id ?? null, url: urlOf(path),
       // コラムは書き直しを頼むので、依頼文は作らない
       requestDraft: column ? null : requestDraftFor(kind, { url: urlOf(path), title }, advice, company),
       ...(suggest ? { suggest } : {}),
@@ -150,6 +207,7 @@ export async function findIssues(data: WebData, t: FindTarget, company: string, 
         forPage('fading', path, { views: cur, previousViews: prev },
           `この 3 か月に見られた回数は ${cur.toLocaleString('ja-JP')} 回で、その前の 3 か月（${prev.toLocaleString('ja-JP')} 回）の半分未満です。情報が古くなっていないか見直しませんか。`);
       }
+      checked.push({ kind: 'fading', targets: null });
     } catch (err) {
       missing.push(`アナリティクス: ${reason(err)}`);
     }
@@ -159,7 +217,7 @@ export async function findIssues(data: WebData, t: FindTarget, company: string, 
   if (t.siteUrl) {
     const site = t.siteUrl;
     try {
-      const pages = (await data.search(site, { ...r28, dimensions: ['page'], limit: 250 })).map((p) => ({ ...p, path: pathOf(p.keys[0] ?? '') }));
+      const pages = (pageRows ?? await data.search(site, { ...r28, dimensions: ['page'], limit: 250 })).map((p) => ({ ...p, path: pathOf(p.keys[0] ?? '') }));
       for (const p of pages) {
         if (p.impressions < 500) continue;
         const others = pages.filter((x) => x !== p && rankBand(x.position) === rankBand(p.position) && x.impressions >= 50);
@@ -186,11 +244,12 @@ export async function findIssues(data: WebData, t: FindTarget, company: string, 
         const word = q.keys[0] ?? '';
         if (!word || names.some((n) => word.includes(n))) continue;
         push({
-          kind: 'missingContent', target: word, title: word, columnId: null, requestDraft: null,
+          kind: 'missingContent', target: word, title: word, columnId: null, requestDraft: null, url: '',
           figures: { impressions: q.impressions, clicks: q.clicks, position: Math.round(q.position * 10) / 10 },
           advice: `「${word}」で検索に ${q.impressions.toLocaleString('ja-JP')} 回表示されましたが、平均の順位は ${q.position.toFixed(1)} 位で、ほとんど見られていません。この言葉に合う記事が無い見込みです。次のコラムのテーマにどうですか。`,
         });
       }
+      checked.push(...(['lowCtr', 'nearFirstPage', 'missingContent'] as const).map((kind) => ({ kind, targets: null })));
     } catch (err) {
       missing.push(`Search Console: ${reason(err)}`);
     }
@@ -198,23 +257,41 @@ export async function findIssues(data: WebData, t: FindTarget, company: string, 
 
   // ---- 登録の状態と表示の速さ（よく見られるページとコラムのページ。合わせて 10 まで） ----
   const toCheck = [...new Set([...topPaths, ...t.columns.map((c) => pathOf(c.url))])].slice(0, WEB_REVIEW_PAGES_TO_CHECK);
-  if (t.origin && toCheck.length) {
+  if (origin && toCheck.length) {
     if (t.siteUrl) {
+      const done: string[] = [];
+      const unknown: string[] = [];
       for (const path of toCheck) {
         try {
-          const r = await data.inspect(t.siteUrl, urlOf(path));
+          let r = await data.inspect(t.siteUrl, urlOf(path));
+          // ほかの URL が正式なら、正式なほうが登録されているかを見る（登録されていれば、直す所は無い）
+          if (r.verdict !== 'PASS' && r.canonical && r.canonical !== urlOf(path)) r = await data.inspect(t.siteUrl, r.canonical).catch(() => r);
+          done.push(path);
           if (r.verdict === 'PASS') continue;
+          if (isUnknown(r)) { unknown.push(path); continue; }
           forPage('notIndexed', path, { coverage: r.coverage || r.verdict },
-            `Google の検索に出ていません（${r.coverage || '登録されていません'}）。${indexExplain(r)}直すと、検索から来る人が増えます。`);
+            `Google の検索に出ていません（${r.coverage || '登録されていません'}）。${indexExplain(r)}`);
         } catch (err) {
           missing.push(`登録の状態: ${reason(err)}`);
           break;
         }
       }
+      if (unknown.length) {
+        // 1 ページずつ直すものではないので、1 件にまとめる
+        const names = unknown.slice(0, 5).map((p) => titles.get(p) || p).join('・');
+        const advice = `Google がまだ見つけていないページが ${unknown.length} つあります（${names}${unknown.length > 5 ? ' など' : ''}）。ページの不具合ではありません。Search Console の「サイトマップ」に、サイトのページの一覧（サイトマップ）を送ると、見つけてもらえます。もう送ってあれば、登録まで数日から数週間かかることがあるので、お待ちください。`;
+        push({
+          kind: 'notIndexed', target: UNKNOWN_PAGES_TARGET, title: `Google がまだ知らないページ（${unknown.length} つ）`, figures: { pages: unknown.length }, advice, columnId: null, url: `${origin}/`,
+          requestDraft: requestDraftFor('notIndexed', { url: unknown.map(urlOf).join('\n　　　　'), title: 'Google への登録' }, advice, company),
+        });
+      }
+      checked.push({ kind: 'notIndexed', targets: done.length === toCheck.length ? [...done, UNKNOWN_PAGES_TARGET] : done });
     }
+    const measured: string[] = [];
     for (const path of toCheck) {
       try {
         const r = await data.pageSpeed(urlOf(path));
+        if (r.score !== null) measured.push(path);
         if (r.score === null || r.score >= 50) continue;
         const why = r.opportunities.slice(0, 3).map((o) => `${o.title}（約 ${(o.savingsMs / 1000).toFixed(1)} 秒短くできる）`);
         forPage('slowMobile', path, { score: r.score },
@@ -224,6 +301,7 @@ export async function findIssues(data: WebData, t: FindTarget, company: string, 
         break;
       }
     }
+    checked.push({ kind: 'slowMobile', targets: measured });
   }
 
   // ---- コラムごとの数字（この 28 日） ----
@@ -256,7 +334,7 @@ export async function findIssues(data: WebData, t: FindTarget, company: string, 
     pageMetrics.push({ path, ...r28, views, readSeconds, searchClicks, searchImpressions, queries });
   }
 
-  return { findings, pageMetrics, missing };
+  return { findings, pageMetrics, missing, checked };
 }
 
 /**

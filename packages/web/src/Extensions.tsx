@@ -15,10 +15,10 @@ import { currentText, editPayload } from './crew-editor.js';
 import { Fragment, useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { adminPath } from './route.js';
 import { JinglePlayer } from './signage-audio.js';
-import { api, ApiError, describeError, type AccessOptions, type CommunityExtensionView, type CrewFilesView, type ExtCompanySettings, type ExtensionTemplateView, type ExtensionView, type HrProposalField, type ScopeValue, type TemplateShareDraftView } from './api.js';
+import { api, ApiError, describeError, type AccessOptions, type CommunityExtensionView, type CrewFilesView, type ExtCompanySettings, type ExtensionTemplateView, type ExtensionView, type HrProposalField, type ScopeValue, type TemplateShareDraftView, type WebReviewSetupView } from './api.js';
 import {
   INVENTORY_FEATURES, SIGNAGE_DEFAULT_COLOR, SIGNAGE_JINGLES, type HrSettings, type InventoryBookingSource, type InventoryFeature, type InventorySettings,
-  type SignageSettings, type SignageSound, COLUMN_INDUSTRIES, COLUMN_RULE_SET_LABELS, COLUMN_PLAN_FREQUENCY_LABELS, type ColumnPlanFrequency, type ColumnBgmTrack, type WebColumnSettings, COMPETITORS_AUTO_RANGE, COMPETITORS_NOTIFY_MAX, COMPETITOR_WATCH_LABELS, competitorAutoMax, competitorWatch, competitorsMax, type CompetitorSettings, type AnnouncementSettings, type ContractSettings, type SalesDocsSettings, type MemberSettings, type WebReviewSettings, type WebReviewCandidates, type WebReviewStatus, crewFileKind, crewFileStarter, guessCrewIcon, isCrewIcon, type CrewStarterContext } from '@m2office/shared';
+  type SignageSettings, type SignageSound, COLUMN_INDUSTRIES, COLUMN_RULE_SET_LABELS, COLUMN_PLAN_FREQUENCY_LABELS, type ColumnPlanFrequency, type ColumnBgmTrack, type WebColumnSettings, COMPETITORS_AUTO_RANGE, COMPETITORS_NOTIFY_MAX, COMPETITOR_WATCH_LABELS, competitorAutoMax, competitorWatch, competitorsMax, type CompetitorSettings, type AnnouncementSettings, type ContractSettings, type SalesDocsSettings, type MemberSettings, type WebReviewSettings, crewFileKind, crewFileStarter, guessCrewIcon, isCrewIcon, type CrewStarterContext } from '@m2office/shared';
 import { HelpTip, Markdown } from './help.js';
 import { Icon } from './nav.js';
 import { SITE_CHAT_STATUS_LABEL } from './SiteChat.js';
@@ -1341,11 +1341,13 @@ function SignageFields({ settings, busy, onChanged }: { settings: SignageSetting
  * Webの分析の担当の許可（仕様書 第34.18節）。「Google とつなぐ」で Google の認可の画面へ移り、アナリティクスと Search Console を
  * 見られるアカウントを選んで、読み取りの 2 つだけを許す。つないだ管理者が担当。戻ってきたら結果（`?webreview=`）を出す。
  * 会社の Web サイトに合うプロパティとサイトを決められなかったときだけ、候補から選ぶ欄を出す。
+ * 使う API が有効になっていなければ、名前と「まとめて有効にする」を出す（第34.22節）。つなぐ前は、3 つとも有効にする道を置く。
  */
 function WebReviewFields({ settings, busy, onChanged }: { settings: WebReviewSettings; busy: boolean; onChanged: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
-  const [view, setView] = useState<{ candidates: WebReviewCandidates | null; status: WebReviewStatus } | null>(null);
+  const [view, setView] = useState<WebReviewSetupView | null>(null);
+  const [apiNote, setApiNote] = useState<string | null>(null);
   const [result] = useState(() => {
     const r = new URLSearchParams(location.search).get('webreview');
     if (r) history.replaceState(null, '', location.pathname);
@@ -1357,12 +1359,21 @@ function WebReviewFields({ settings, busy, onChanged }: { settings: WebReviewSet
   };
   const connected = !!settings.connection;
   useEffect(() => {
-    if (!connected) { setView(null); return; }
-    api.admin.webReviewCandidates().then((r) => setView({ candidates: r.candidates, status: r.status })).catch(() => setView(null));
+    api.admin.webReviewCandidates().then(setView).catch(() => setView(null));
   }, [connected, settings.property?.id, settings.siteUrl]);
   const run = (p: Promise<unknown>, fallback: string) => {
     setWorking(true);
     p.then(() => { setError(null); onChanged(); }).catch((e) => setError(describeError(e, fallback))).finally(() => setWorking(false));
+  };
+  /** API を有効にした後の確かめ直し。まだなら、反映まで待つことがあると伝える。 */
+  const recheck = () => {
+    setWorking(true);
+    setApiNote(null);
+    api.admin.recheckWebReview().then((r) => {
+      setView(r); setError(null);
+      setApiNote(r.apis.disabled.length ? 'まだ有効になっていません。有効にしたばかりなら、数分たってから確かめてください' : '有効になっています');
+      onChanged();
+    }).catch((e) => setError(describeError(e, '確かめられませんでした'))).finally(() => setWorking(false));
   };
   const connect = () => {
     setWorking(true);
@@ -1374,6 +1385,7 @@ function WebReviewFields({ settings, busy, onChanged }: { settings: WebReviewSet
     run(api.admin.disconnectWebReview(), '外せませんでした');
   };
   const c = view?.candidates;
+  const missing = view?.apis.disabled ?? [];
   return (
     <div className="small ext-inventory">
       <div className="row wrap">
@@ -1383,6 +1395,23 @@ function WebReviewFields({ settings, busy, onChanged }: { settings: WebReviewSet
           : <button className="btn small" disabled={busy || working} onClick={connect}>{working ? 'つないでいます…' : 'Google とつなぐ'}</button>}
         {result && <span className={`inquiries-note is-${result === 'connected' ? 'ok' : 'error'}`}>{RESULT_TEXT[result] ?? 'つなげませんでした'}</span>}
       </div>
+      {view && !connected && (
+        <div className="row wrap">
+          <a className="btn ghost small" href={view.apis.enableUrl} target="_blank" rel="noreferrer">使う API をまとめて有効にする</a>
+        </div>
+      )}
+      {view && connected && (missing.length > 0 || apiNote) && (
+        <div className="row wrap">
+          {missing.length > 0 && (
+            <>
+              <span className="warn-msg">有効になっていない API: {missing.map((x) => x.label).join('・')}</span>
+              <a className="btn small" href={view.apis.enableUrl} target="_blank" rel="noreferrer">まとめて有効にする</a>
+              <button className="btn ghost small" disabled={busy || working} onClick={recheck}>{working ? '確かめています…' : '確かめ直す'}</button>
+            </>
+          )}
+          {apiNote && <span className={`inquiries-note is-${missing.length ? 'error' : 'ok'}`} role="status">{apiNote}</span>}
+        </div>
+      )}
       {connected && c && (
         <div className="row wrap">
           <label className="row">アナリティクス
@@ -1409,7 +1438,7 @@ function WebReviewFields({ settings, busy, onChanged }: { settings: WebReviewSet
           </label>
         </div>
       )}
-      {view && view.status.state !== 'ready' && view.status.advice && <p className="muted">{view.status.advice}</p>}
+      {view && connected && !missing.length && view.status.state !== 'ready' && view.status.advice && <p className="muted">{view.status.advice}</p>}
       {error && <p className="error">{error}</p>}
     </div>
   );
