@@ -10,7 +10,7 @@ export const ME = { id: 'u1', name: '田中 一郎' };
 export const stages = { stages: [...DEFAULT_CRM_STAGES], source: 'ai', version: 1, updatedAt: '2026-12-01T00:00:00Z' };
 const account = (id, name, o = {}) => ({
   id, name, kana: '', kind: 'company', status: 'active', statusByPerson: false, ownerId: ME.id, ownerByPerson: false, industry: '', address: '', website: '', domains: [],
-  referral: '', summary: '', summaryAt: null, mergedInto: null, lastEventAt: '2026-12-18T05:00:00Z', createdAt: '2026-10-01T00:00:00Z', updatedAt: '2026-12-18T05:00:00Z', ownerName: ME.name, ...o,
+  referral: '', summary: '', summaryAt: null, mergedInto: null, lastEventAt: '2026-12-18T05:00:00Z', createdAt: '2026-10-01T00:00:00Z', updatedAt: '2026-12-18T05:00:00Z', ownerName: ME.name, audience: null, restricted: false, ...o,
 });
 const deal = (id, accountId, accountName, o = {}) => ({
   id, accountId, accountName, title: '', ownerId: ME.id, ownerName: ME.name, stage: 'propose', stageByPerson: false, amount: null, amountEstimated: true, amountBasis: '', probability: 40,

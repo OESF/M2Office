@@ -36,10 +36,12 @@ export function scopeSummary(scope: ScopeValue | undefined, options: Pick<Access
  * 利用範囲の編集。全員／指定を選び、指定ならグループと人を選ぶ。
  *
  * @param allowAll `false` なら「全員」を出さない（権限区画は全員を持たない。第16.3.2節）
+ * @param allLabel 「全員」の呼び方（お客様なら「会社で共有」。第60.18.2節）
+ * @param allowEmpty だれも選ばないままでもよいか（お客様は、主な担当がいつも見られるため）
  */
-export function ScopeEditor({ value, onChange, options, allowAll = true }: {
-  value: ScopeValue; onChange: (v: ScopeValue) => void; options: Pick<AccessOptions, 'groups' | 'users'>;
-  allowAll?: boolean;
+export function ScopeEditor({ value, onChange, options, allowAll = true, allLabel = '全員', allowEmpty = false }: {
+  value: ScopeValue; onChange: (v: ScopeValue) => void; options: { groups: AccessOptions['groups']; users: { id: string; displayName: string }[] };
+  allowAll?: boolean; allLabel?: string; allowEmpty?: boolean;
 }) {
   const picked = value === 'all' ? { groups: [], users: [] } : value;
   const toggle = (kind: 'groups' | 'users', id: string) => {
@@ -51,7 +53,7 @@ export function ScopeEditor({ value, onChange, options, allowAll = true }: {
       {allowAll && (
         <>
           <label className="check">
-            <input type="radio" checked={value === 'all'} onChange={() => onChange('all')} /> 全員
+            <input type="radio" checked={value === 'all'} onChange={() => onChange('all')} /> {allLabel}
           </label>
           <label className="check">
             <input type="radio" checked={value !== 'all'} onChange={() => onChange(picked)} /> 指定したグループと人だけ
@@ -79,7 +81,7 @@ export function ScopeEditor({ value, onChange, options, allowAll = true }: {
               </label>
             ))}
           </div>
-          {allowAll && picked.groups.length === 0 && picked.users.length === 0 && (
+          {allowAll && !allowEmpty && picked.groups.length === 0 && picked.users.length === 0 && (
             <p className="warn-msg small">グループか人を 1 つ以上選んでください。</p>
           )}
         </div>

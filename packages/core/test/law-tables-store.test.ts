@@ -11,7 +11,7 @@ import pg from 'pg';
 import { OpsAppSide, PostgresLawTableStore, type BuiltLawTable } from '../src/index.js';
 import { dbTest } from './db.js';
 
-const OPS = 'postgres://m2office_ops:m2office_ops@localhost:3105/m2office';
+const OPS = process.env['OPS_DATABASE_URL'] ?? 'postgres://m2office_ops:m2office_ops@localhost:3105/m2office';
 const OWNER = process.env['DATABASE_OWNER_URL'] ?? 'postgres://m2office:m2office@localhost:3105/m2office';
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
 const ready = (c: pg.Client) => c.query('select how from ops.law_tables limit 0');

@@ -13,7 +13,7 @@ import type { CompanyDesignView, LawGap, MailOverview, OnsiteLawWatchView, MailT
 import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from '@m2office/shared';
 import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, ReceptionPurpose, ReceptionResponseKind, ReceptionSettings, ReceptionVisitView } from '@m2office/shared';
 import type { ExpenseCategory, ExpenseFareResult, ExpenseItem, ExpenseOutsidePerson, ExpensePass, ExpensePerson, ExpenseRulesView, ExpensesSettings } from '@m2office/shared';
-import type { CrmAccount, CrmAccountStatus, CrmDeal, CrmEvent, CrmFollowup, CrmLinkKind, CrmLostReason, CrmManualEventKind, CrmRecordConsent, CrmStageSet } from '@m2office/shared';
+import type { CrmAccount, CrmAudience, CrmAccountStatus, CrmDeal, CrmEvent, CrmFollowup, CrmLinkKind, CrmLostReason, CrmManualEventKind, CrmRecordConsent, CrmStageSet } from '@m2office/shared';
 import type { BkSoleAnswers, BkSoleChecks, BkSoleStatementView } from '@m2office/shared';
 import type { Project, ProjectAlert, ProjectCalendarChoice, ProjectEvent, ProjectForEmployee, ProjectImpact, ProjectLink, ProjectLinkedInfo, ProjectMember, ProjectPartner, ProjectStatus, ProjectTask, ProjectTaskRef, ProjectTaskStatus, ProjectVisibility } from '@m2office/shared';
 import type { AnyCompanyRuleKind, CompanyRuleAnswer, CompanyRuleDocKind, CompanyRuleDraftView, CompanyRuleReading, CompanyRulesOverview, RuleTermsCheck, WorkRulesForm } from '@m2office/shared';
@@ -2846,6 +2846,11 @@ export const api = {
       return call<{ accounts: CrmAccountRow[]; total: number }>(`/crm/accounts?${p.toString()}`);
     },
     account: (id: string) => call<CrmAccountDetailView>(`/crm/accounts/${encodeURIComponent(id)}`),
+    /** 見せる人を選ぶときに読むもの（選べるグループと、元の業務では見える記録の数。第60.18.2節）。 */
+    audience: (id: string) => call<CrmAudienceChoices>(`/crm/accounts/${encodeURIComponent(id)}/audience`),
+    /** 見せる人を決める（`null` なら会社で共有）。 */
+    setAudience: (id: string, audience: CrmAudience | null) =>
+      call<{ names: string[]; included: boolean; moved: number }>(`/crm/accounts/${encodeURIComponent(id)}/audience`, { method: 'PUT', body: JSON.stringify({ audience }) }),
     updateAccount: (id: string, patch: { name?: string; status?: CrmAccountStatus; ownerId?: string }) => call<{ ok: true }>(`/crm/accounts/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
     merge: (id: string, intoId: string) => call<{ ok: true }>(`/crm/accounts/${encodeURIComponent(id)}/merge`, { method: 'POST', body: JSON.stringify({ intoId }) }),
     separate: (id: string) => call<{ ok: true }>(`/crm/accounts/${encodeURIComponent(id)}/separate`, { method: 'POST', body: '{}' }),
@@ -2856,7 +2861,7 @@ export const api = {
     write: (id: string, text: string) => call<{ done: string[]; read: boolean }>(`/crm/accounts/${encodeURIComponent(id)}/write`, { method: 'POST', body: JSON.stringify({ text }) }),
     addEvent: (id: string, e: { kind: CrmManualEventKind; on: string; summary: string }) => call<{ ok: true }>(`/crm/accounts/${encodeURIComponent(id)}/events`, { method: 'POST', body: JSON.stringify(e) }),
     addDeal: (id: string, d: { title: string; amount: number | null; expectedOn: string | null; probability: number | null }) => call<{ id: string }>(`/crm/accounts/${encodeURIComponent(id)}/deals`, { method: 'POST', body: JSON.stringify(d) }),
-    deals: (open?: boolean) => call<{ deals: CrmDeal[]; stages: CrmStageSet; owners: CrmOwnerTotal[]; projects: Record<string, ProjectLinkedInfo> }>(`/crm/deals${open === undefined ? '' : `?open=${open}`}`),
+    deals: (open?: boolean) => call<{ deals: CrmDeal[]; stages: CrmStageSet; /** 見られない商談を除いた合計か */ partial: boolean; owners: CrmOwnerTotal[]; projects: Record<string, ProjectLinkedInfo> }>(`/crm/deals${open === undefined ? '' : `?open=${open}`}`),
     updateDeal: (id: string, patch: { title?: string; stage?: string; amount?: number | null; expectedOn?: string | null; probability?: number; nextStep?: string; outcome?: 'won' | 'lost'; lostReason?: CrmLostReason; note?: string; ownerId?: string }) =>
       call<{ ok: true }>(`/crm/deals/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
     followups: (q: { all?: boolean; done?: boolean } = {}) => call<{ followups: CrmFollowup[] }>(`/crm/followups?${q.all ? 'all=1&' : ''}${q.done ? 'done=1' : ''}`),
@@ -4707,7 +4712,10 @@ export interface WordPressUserView {
 }
 
 /** お客様の一覧の 1 行。 */
-export type CrmAccountRow = CrmAccount & { ownerName: string; openDeals: number; openAmount: number; nextFollowup: { title: string; dueOn: string } | null };
+export type CrmAccountRow = CrmAccount & { ownerName: string; openDeals: number; openAmount: number; nextFollowup: { title: string; dueOn: string } | null; /** 管理者に、名前と見せる人だけを見せる行か */ restricted: boolean };
+
+/** 見せる人を選ぶときに読むもの。 */
+export interface CrmAudienceChoices { groups: { id: string; name: string; memberCount: number }[]; elsewhere: { label: string; count: number }[] }
 
 /** お客様 1 件の詳しい中身。 */
 /** プロジェクトの一覧の 1 件（第62.10節）。 */
@@ -4794,6 +4802,10 @@ export interface CrmAccountDetailView {
   followups: CrmFollowup[];
   /** このお客様にまとめたお客様（「別の会社」で戻せる）。 */
   merged: { id: string; name: string }[];
+  /** 見せる人の名前（会社で共有なら空）と、見せる人を決められるか。 */
+  audience: { names: string[]; canDecide: boolean };
+  /** 管理者が、見せる人に入っていないお客様を開いた（中身は空）。 */
+  restricted: boolean;
   /** 商談に結んだプロジェクトの進み具合（商談の ID → 進み具合。見られるものだけ。第62.18.8節）。 */
   projects?: Record<string, ProjectLinkedInfo>;
 }

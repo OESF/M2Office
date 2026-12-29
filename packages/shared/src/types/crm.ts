@@ -27,6 +27,16 @@ export type CrmLinkKind = 'contact' | 'party' | 'inquiry' | 'visit' | 'contract'
 /** 結んだ理由。`person` は人が会話か画面で結んだもの。 */
 export type CrmLinkReason = 'domain' | 'email' | 'name' | 'ai' | 'person';
 
+/**
+ * お客様を見せる人（第60.18.2節）。形は業務の「利用できる人」（`AccessScope`）と同じ。
+ *
+ * 主な担当は、ここに無くてもいつも見える。空の並びだけなら、主な担当だけに見せる。
+ */
+export interface CrmAudience {
+  groups: string[];
+  users: string[];
+}
+
 /** お客様 1 件（第60.4節・第60.13節）。 */
 export interface CrmAccount {
   id: string;
@@ -49,6 +59,8 @@ export interface CrmAccount {
   domains: string[];
   /** 紹介の経路（分からなければ空）。 */
   referral: string;
+  /** 見せる人（第60.18.2節）。`null` なら会社で共有。 */
+  audience: CrmAudience | null;
   /** AI の一言のまとめ（作っていなければ空）と、作った時刻。 */
   summary: string;
   summaryAt: string | null;
@@ -95,7 +107,7 @@ export const CRM_MANUAL_EVENT_KINDS = ['visited', 'call', 'meeting', 'talk', 'me
 export type CrmManualEventKind = typeof CRM_MANUAL_EVENT_KINDS[number];
 
 /** 出来事の元（第60.5.1節）。 */
-export type CrmEventSource = 'cards' | 'mail' | 'calendar' | 'reception' | 'inquiries' | 'sales' | 'contracts' | 'talk' | 'followup';
+export type CrmEventSource = 'cards' | 'mail' | 'calendar' | 'reception' | 'inquiries' | 'sales' | 'contracts' | 'talk' | 'followup' | 'minutes';
 
 /** 出来事 1 つ（第60.5節）。 */
 export interface CrmEvent {
@@ -207,6 +219,22 @@ export interface CrmDeal {
   closedAt: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/** 商談の段階を動かした元。AI が話や書いた一言から読んだ・人が直した・見積書や受注などの出来事（第60.18.3節）。 */
+export type CrmStepBy = 'ai' | 'person' | 'event';
+
+/** 商談の段階の動き 1 つ（第60.18.3節）。前の版で作った商談の、記録を始める前の動きは無い（推測で埋めない）。 */
+export interface CrmDealStep {
+  id: string;
+  dealId: string;
+  /** 前の段階の鍵（商談ができたときは `null`）。 */
+  from: string | null;
+  to: string;
+  by: CrmStepBy;
+  /** 動かした人（プログラムなら空）。 */
+  byId: string;
+  at: string;
 }
 
 /** フォローを作った元（第60.7節）。 */

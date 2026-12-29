@@ -69,7 +69,7 @@ export interface ProjectServiceDeps {
    * プロジェクトを作る元（顧客管理の商談・販売の受注）の材料（第62.18.8節）。依頼者が見られなければ `null`。
    * `title` は記録に残す呼び名、`text` は計画の案に渡す材料（お客様・品目・額・納期）。
    */
-  sourceOf?: (who: ProjectViewer, kind: ProjectSourceKind, id: string) => Promise<{ title: string; text: string } | null>;
+  sourceOf?: (who: ProjectViewer, kind: ProjectSourceKind, id: string) => Promise<{ title: string; text: string; limited?: boolean } | null>;
   /** 意思決定支援（第62.18.9節）。`start` は相談を始めて ID を返す（使えなければ理由の文で投げる）。`outcome` は見られなければ `null`。 */
   decisions?: {
     start(who: ProjectViewer, topic: string): Promise<string>;
@@ -260,7 +260,10 @@ export interface MyTask {
 export type PlanResult =
   | { status: 'questions'; questions: string[] }
   | {
-    status: 'created'; projectId: string; name: string; tasks: number; milestones: number; dueOn: string | null; finish: string | null; shortBy: number;
+    status: 'created'; projectId: string; name: string;
+    /** メンバーだけが見られるか（見せる人を決めたお客様の商談から作ると、頼まれなくても `true`。第60.18.2節）。 */
+    membersOnly: boolean;
+    tasks: number; milestones: number; dueOn: string | null; finish: string | null; shortBy: number;
     critical: string[]; unknownPeople: string[]; doneWhen: string[];
     /** 参考にした、終わったプロジェクトの名前（第62.18.4節）。 */
     basedOn: string[];
@@ -394,6 +397,9 @@ export function parseProjectDay(v: string, today: string): string | null {
 function mailAddress(from: string): string {
   return (from.match(/<([^>]+)>/)?.[1] ?? from).trim().toLowerCase();
 }
+
+/** 画面と道具に渡す形。元の商談・受注の題名は、元を見られない人にお客様の名前が渡るので外す（第60.18.2節）。 */
+const outward = (p: Project): Project => ({ ...p, sourceTitle: '' });
 
 /** プロジェクト管理の処理。 */
 export class ProjectService {
@@ -553,7 +559,7 @@ export class ProjectService {
       const impact = mine.some((a) => a.impact === 'large') ? 'large' : mine.some((a) => a.impact === 'medium') ? 'medium' : mine.length ? 'small' : null;
       const next = tasks.filter((t) => t.kind === 'milestone' && t.status !== 'done').sort((a, b) => (a.dueOn ?? '9').localeCompare(b.dueOn ?? '9'))[0];
       out.push({
-        project: p, ownerName: names.get(p.ownerId) ?? '', role: this.roleOf(p, members, who.userId), progress: this.progressOf(tasks), tasks: tasks.length, impact,
+        project: outward(p), ownerName: names.get(p.ownerId) ?? '', role: this.roleOf(p, members, who.userId), progress: this.progressOf(tasks), tasks: tasks.length, impact,
         nextMilestone: next ? { title: next.title, dueOn: next.dueOn } : null,
         forecastEnd: tasks.length ? forecast(this.planTasks(tasks), links, today, biz).end : null,
       });
@@ -585,7 +591,7 @@ export class ProjectService {
     const end = fc.end;
     const shortBy = l.project.dueOn && end && end > l.project.dueOn ? businessDaysBetween(l.project.dueOn, end, biz) : 0;
     return {
-      project: l.project, ownerName: names.get(l.project.ownerId) ?? '', role: l.role, canEdit: l.role !== null,
+      project: outward(l.project), ownerName: names.get(l.project.ownerId) ?? '', role: l.role, canEdit: l.role !== null,
       members: l.members.map((m) => ({ ...m, name: names.get(m.userId) ?? '' })),
       tasks: tasks.map((t) => ({
         ...t, assigneeName: t.partnerId && partnerOf.has(t.partnerId) ? partnerLabel(partnerOf.get(t.partnerId)!) : names.get(t.assigneeId) ?? '',
@@ -705,9 +711,11 @@ export class ProjectService {
     const doneWhen = Array.isArray(j['doneWhen']) ? (j['doneWhen'] as unknown[]).map((x) => txt(x, 300)).filter(Boolean).slice(0, PROJECT_LIMITS.doneWhen) : [];
     const dueOn = isDay(j['dueOn']) ? j['dueOn'] : null;
     const assumptions = txt(j['assumptions'], 1000);
+    // 見せる人を決めたお客様の商談なら、メンバーだけで始める（お客様の名前と商談の中身が、作業の題名などに写るため。第60.18.2節）
+    const visibility: ProjectVisibility = source?.limited ? 'members' : o.visibility ?? 'company';
     const projectId = await this.deps.store.createProject(who.tenantId, {
       name, purpose: txt(j['purpose'], 2000), doneWhen, dueOn, priorities: [txt(j['priorities'], 2000), assumptions ? `前提: ${assumptions}` : ''].filter(Boolean).join('\n'),
-      ownerId: who.userId, status: 'active', visibility: o.visibility ?? 'company', meetingKeys: [], createdBy: who.userId,
+      ownerId: who.userId, status: 'active', visibility, meetingKeys: [], createdBy: who.userId,
       ...(source && o.from ? { sourceKind: o.from.kind, sourceId: o.from.id, sourceTitle: source.title } : {}),
     });
     await this.deps.store.setMember(who.tenantId, { projectId, userId: who.userId, role: 'owner', note: '' });
@@ -779,7 +787,7 @@ export class ProjectService {
     });
     await this.audit(who, 'project.create', projectId, { name, by: 'ai' });
     return {
-      status: 'created', projectId, name, tasks: tasks.filter((t) => t.kind === 'task').length, milestones: tasks.filter((t) => t.kind === 'milestone').length,
+      status: 'created', projectId, name, membersOnly: visibility === 'members', tasks: tasks.filter((t) => t.kind === 'task').length, milestones: tasks.filter((t) => t.kind === 'milestone').length,
       dueOn, finish: placed.finish, shortBy, critical: tasks.filter((t) => critical.has(t.id) && t.kind === 'task').map((t) => t.title).slice(0, 10), unknownPeople, doneWhen,
       basedOn: past.names,
     };

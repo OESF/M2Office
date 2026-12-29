@@ -5,6 +5,7 @@
 export * from './match.js';
 export * from './sources.js';
 export * from './store.js';
+export * from './visibility.js';
 export * from './service.js';
 export * from './tools.js';
 export * from './agents.js';

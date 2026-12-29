@@ -21,6 +21,13 @@ export interface ProjectSourceDeps {
 
 const yen = (n: number | null) => (n === null ? '不明' : `${n.toLocaleString('ja-JP')} 円`);
 
+/** 元の材料。`limited` は、見せる人を決めたお客様の商談か（顧客管理の「見せる人」。第60.18.2節）。 */
+export interface ProjectSource {
+  title: string;
+  text: string;
+  limited?: boolean;
+}
+
 /** 受注を、計画の案に渡す行にする。 */
 function orderLines(o: SalesOrder): string[] {
   return [
@@ -41,7 +48,7 @@ function orderLines(o: SalesOrder): string[] {
  */
 export function projectSourceOf(deps: ProjectSourceDeps) {
   const salesOk = async (who: ProjectViewer) => !!deps.sales && !!(await deps.sales.access(who.tenantId, who.userId).catch(() => null));
-  return async (who: ProjectViewer, kind: ProjectSourceKind, id: string): Promise<{ title: string; text: string } | null> => {
+  return async (who: ProjectViewer, kind: ProjectSourceKind, id: string): Promise<ProjectSource | null> => {
     if (kind === 'sales-order') {
       if (!(await salesOk(who))) return null;
       const d = await deps.sales!.service.getOrder(who, id).catch(() => null);
@@ -49,8 +56,9 @@ export function projectSourceOf(deps: ProjectSourceDeps) {
       return { title: `受注 ${d.order.number}（${d.order.party.name || 'お客様不明'}）`, text: orderLines(d.order).join('\n') };
     }
     if (!deps.crm || !(await deps.crm.access(who.tenantId, who.userId).catch(() => null))) return null;
-    const deal = (await deps.crm.deals(who).catch(() => null))?.deals.find((d) => d.id === id);
-    if (!deal) return null;
+    const found = await deps.crm.deal(who, id).catch(() => null);
+    if (!found) return null;
+    const { deal, limited } = found;
     const lines = [
       `商談: ${deal.title}`,
       `お客様: ${deal.accountName || '不明'}`,
@@ -63,7 +71,7 @@ export function projectSourceOf(deps: ProjectSourceDeps) {
       const d = await deps.sales!.service.getOrder(who, orderId).catch(() => null);
       if (d) lines.push('', '結んだ受注:', ...orderLines(d.order));
     }
-    return { title: `商談「${deal.title}」（${deal.accountName || 'お客様不明'}）`, text: lines.join('\n') };
+    return { title: `商談「${deal.title}」（${deal.accountName || 'お客様不明'}）`, text: lines.join('\n'), limited };
   };
 }
 

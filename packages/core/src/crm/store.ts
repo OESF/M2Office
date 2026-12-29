@@ -1,7 +1,7 @@
 /**
- * @file お客様との関係の置き場（仕様書 第60.13節）。PostgreSQL（行単位の制限つき）と、テスト用のメモリ。
+ * @file お客様との関係の置き場（仕様書 第60.13節・第60.18.11節）。PostgreSQL（行単位の制限つき）と、テスト用のメモリ。
  *
- * お客様・結び・商談・段階・出来事・フォロー・覚えた直し・本人の答えを持つ。
+ * お客様（見せる人を含む）・結び・商談・段階とその動き・出来事・フォロー・覚えた直し・本人の答えを持つ。
  * ほかの業務の記録（名刺・書類・問い合わせ・契約・来訪）は写さず、ID で結ぶだけにする（第60.3節の考え方 2）。
  * まとめたお客様は消さずに `mergedInto` を持たせ、結び・出来事・商談・フォローは初めに結んだお客様（`homeId`）を覚えておく
  * （「別の会社」と言われたら戻すため）。
@@ -10,21 +10,28 @@
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import type {
-  CrmAccount, CrmAccountStatus, CrmDeal, CrmEvent, CrmFollowup, CrmLink, CrmLinkKind, CrmRecordConsent, CrmStageSet,
+  CrmAccount, CrmAccountStatus, CrmDeal, CrmDealStep, CrmEvent, CrmFollowup, CrmLink, CrmLinkKind, CrmRecordConsent, CrmStageSet, CrmStepBy,
 } from '@m2office/shared';
 import { createPool } from '../repository/pool.js';
 
 /** 置き場に持つお客様（担当の名前は持たない。見せるときに引く）。 */
-export type StoredAccount = CrmAccount & { nameKey: string };
+export type StoredAccount = CrmAccount & {
+  nameKey: string;
+  /** 会社の代表の電話と、番地までそろえた住所の鍵（第60.18.7節。画面には出さない）。 */
+  phoneKeys: string[];
+  addressKeys: string[];
+  /** 見せる人がだれもいなくなったことを、管理者に知らせた日時（第60.18.2節）。 */
+  audienceAskedAt: string | null;
+};
 
 /** 新しく入れるお客様。 */
-export type NewAccount = Omit<StoredAccount, 'id' | 'createdAt' | 'updatedAt' | 'summary' | 'summaryAt' | 'mergedInto' | 'lastEventAt'>
-  & Partial<Pick<StoredAccount, 'summary' | 'summaryAt' | 'lastEventAt'>>;
+export type NewAccount = Omit<StoredAccount, 'id' | 'createdAt' | 'updatedAt' | 'summary' | 'summaryAt' | 'mergedInto' | 'lastEventAt' | 'audience' | 'audienceAskedAt' | 'phoneKeys' | 'addressKeys'>
+  & Partial<Pick<StoredAccount, 'summary' | 'summaryAt' | 'lastEventAt' | 'audience' | 'phoneKeys' | 'addressKeys'>>;
 
 /** 直せるお客様の項目。 */
 export type AccountPatch = Partial<Pick<StoredAccount,
   'name' | 'nameKey' | 'kana' | 'kind' | 'status' | 'statusByPerson' | 'ownerId' | 'ownerByPerson' | 'industry' | 'address' | 'website'
-  | 'domains' | 'referral' | 'summary' | 'summaryAt' | 'mergedInto' | 'lastEventAt'>>;
+  | 'domains' | 'referral' | 'summary' | 'summaryAt' | 'mergedInto' | 'lastEventAt' | 'audience' | 'audienceAskedAt' | 'phoneKeys' | 'addressKeys'>>;
 
 /** お客様の一覧の絞り込み。 */
 export interface AccountQuery {
@@ -44,6 +51,14 @@ export type NewDeal = Omit<StoredDeal, 'id' | 'createdAt' | 'updatedAt' | 'homeI
 
 /** 直せる商談の項目。 */
 export type DealPatch = Partial<Omit<StoredDeal, 'id' | 'createdAt' | 'updatedAt' | 'homeId'>>;
+
+/** 商談の段階を動かした元（だれが・いつ）。段階の動きの記録に残す（第60.18.3節）。 */
+export interface DealMove {
+  by: CrmStepBy;
+  /** 動かした人（プログラムなら空）。 */
+  byId: string;
+  at: string;
+}
 
 /** 置き場に持つ出来事。 */
 export type StoredEvent = Omit<CrmEvent, 'userName'> & { homeId: string };
@@ -101,6 +116,8 @@ export interface CrmStore {
   getAccount(tenantId: string, id: string): Promise<StoredAccount | null>;
   /** まとめていないお客様のすべて（束ねるときに使う）。 */
   allAccounts(tenantId: string): Promise<StoredAccount[]>;
+  /** 見せる人を決めたお客様のすべて（まとめたものも。見せてよいかを確かめるときに使う。第60.18.2節）。 */
+  limitedAccounts(tenantId: string): Promise<StoredAccount[]>;
   /** このお客様にまとめたお客様（「別の会社」で戻す候補）。 */
   mergedAccounts(tenantId: string, intoId: string): Promise<StoredAccount[]>;
   createAccount(tenantId: string, a: NewAccount): Promise<string>;
@@ -127,8 +144,23 @@ export interface CrmStore {
 
   listDeals(tenantId: string, q?: { accountId?: string; open?: boolean; ownerId?: string; limit?: number }): Promise<StoredDeal[]>;
   getDeal(tenantId: string, id: string): Promise<StoredDeal | null>;
-  createDeal(tenantId: string, d: NewDeal): Promise<string>;
-  updateDeal(tenantId: string, id: string, patch: DealPatch): Promise<void>;
+  /** 商談を作り、初めの段階を動きの記録に残す。 */
+  createDeal(tenantId: string, d: NewDeal, move: DealMove): Promise<string>;
+  /**
+   * 商談を直す。段階が変わったら、動きの記録に残す（第60.18.3節）。
+   *
+   * @param move 段階を動かした元。`patch.stage` を渡すときは必ず渡す（渡さなければ投げる。記録の付け忘れを防ぐため）
+   */
+  updateDeal(tenantId: string, id: string, patch: DealPatch, move?: DealMove): Promise<void>;
+  /** 段階の動き（古い順）。`dealId` を省くと会社のすべて。 */
+  dealSteps(tenantId: string, dealId?: string): Promise<CrmDealStep[]>;
+  /**
+   * 段階の並びを直したときに、商談と動きの記録の段階の鍵を付け替える（1 度に入れ替える）。
+   * 並びを直しただけで商談は動いていないので、動きの記録は足さない。
+   *
+   * @param map 前の鍵 → 新しい鍵
+   */
+  renameStages(tenantId: string, map: Record<string, string>): Promise<void>;
 
   getStages(tenantId: string): Promise<CrmStageSet | null>;
   saveStages(tenantId: string, set: Omit<CrmStageSet, 'updatedAt'>): Promise<void>;
@@ -170,8 +202,11 @@ const toAccount = (r: any): StoredAccount => ({
   id: r.id, name: r.name, nameKey: r.name_key, kana: r.kana, kind: r.kind, status: r.status, statusByPerson: r.status_by_person,
   ownerId: r.owner_id, ownerByPerson: r.owner_by_person, industry: r.industry, address: r.address, website: r.website, domains: r.domains ?? [],
   referral: r.referral, summary: r.summary, summaryAt: isoOrNull(r.summary_at), mergedInto: r.merged_into, lastEventAt: isoOrNull(r.last_event_at),
+  audience: r.audience ? { groups: r.audience.groups ?? [], users: r.audience.users ?? [] } : null, audienceAskedAt: isoOrNull(r.audience_asked_at),
+  phoneKeys: r.phone_keys ?? [], addressKeys: r.address_keys ?? [],
   createdAt: iso(r.created_at), updatedAt: iso(r.updated_at),
 });
+const toStep = (r: any): CrmDealStep => ({ id: r.id, dealId: r.deal_id, from: r.from_stage, to: r.to_stage, by: r.by_kind, byId: r.by_id, at: iso(r.at) });
 const toLink = (r: any): CrmLink => ({ accountId: r.account_id, kind: r.kind, refId: r.ref_id, label: r.label, reason: r.reason });
 const toDeal = (r: any): StoredDeal => ({
   id: r.id, accountId: r.account_id, title: r.title, ownerId: r.owner_id, stage: r.stage, stageByPerson: r.stage_by_person,
@@ -203,6 +238,7 @@ const ACCOUNT_COLUMNS: Record<keyof AccountPatch, string> = {
   name: 'name', nameKey: 'name_key', kana: 'kana', kind: 'kind', status: 'status', statusByPerson: 'status_by_person', ownerId: 'owner_id',
   ownerByPerson: 'owner_by_person', industry: 'industry', address: 'address', website: 'website', domains: 'domains', referral: 'referral',
   summary: 'summary', summaryAt: 'summary_at', mergedInto: 'merged_into', lastEventAt: 'last_event_at',
+  audience: 'audience', audienceAskedAt: 'audience_asked_at', phoneKeys: 'phone_keys', addressKeys: 'address_keys',
 };
 
 /** 商談の直せる項目と列の対応。 */
@@ -220,12 +256,17 @@ const FOLLOWUP_COLUMNS: Record<keyof FollowupPatch, string> = {
   notifiedAt: 'notified_at', dealId: 'deal_id',
 };
 
+/** `jsonb` の列に入る項目（文字にして渡す）。 */
+const JSON_FIELDS: ReadonlySet<string> = new Set(['draft', 'audience']);
+
+const NO_MOVE = '商談の段階を変えるときは、動かした元が要ります（第60.18.3節）';
+
 /** 直す文（`set` の並び）を、決まった列の対応から作る。 */
 function setsOf<P extends object>(patch: P, columns: Record<keyof P, string>, params: unknown[]): string[] {
   const sets: string[] = [];
   for (const [k, v] of Object.entries(patch) as [keyof P, unknown][]) {
     if (v === undefined || !columns[k]) continue;
-    params.push(k === 'draft' && v !== null ? JSON.stringify(v) : v);
+    params.push(JSON_FIELDS.has(String(k)) && v !== null ? JSON.stringify(v) : v);
     sets.push(`${columns[k]} = $${params.length}`);
   }
   return sets;
@@ -296,6 +337,10 @@ export class PostgresCrmStore implements CrmStore {
     return (await this.q(tenantId, `select * from crm_accounts where tenant_id = $1 and merged_into is null order by created_at`, [tenantId])).map(toAccount);
   }
 
+  async limitedAccounts(tenantId: string): Promise<StoredAccount[]> {
+    return (await this.q(tenantId, `select * from crm_accounts where tenant_id = $1 and audience is not null`, [tenantId])).map(toAccount);
+  }
+
   async mergedAccounts(tenantId: string, intoId: string): Promise<StoredAccount[]> {
     return (await this.q(tenantId, `select * from crm_accounts where tenant_id = $1 and merged_into = $2 order by name limit 200`, [tenantId, intoId])).map(toAccount);
   }
@@ -304,10 +349,10 @@ export class PostgresCrmStore implements CrmStore {
     const id = `cra-${randomUUID()}`;
     await this.q(tenantId,
       `insert into crm_accounts (id, tenant_id, name, name_key, kana, kind, status, status_by_person, owner_id, owner_by_person, industry, address,
-         website, domains, referral, summary, summary_at, last_event_at)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
+         website, domains, referral, summary, summary_at, last_event_at, audience, phone_keys, address_keys)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
       [id, tenantId, a.name, a.nameKey, a.kana, a.kind, a.status, a.statusByPerson, a.ownerId, a.ownerByPerson, a.industry, a.address, a.website,
-        a.domains, a.referral, a.summary ?? '', a.summaryAt ?? null, a.lastEventAt ?? null]);
+        a.domains, a.referral, a.summary ?? '', a.summaryAt ?? null, a.lastEventAt ?? null, a.audience ? JSON.stringify(a.audience) : null, a.phoneKeys ?? [], a.addressKeys ?? []]);
     return id;
   }
 
@@ -401,24 +446,54 @@ export class PostgresCrmStore implements CrmStore {
     return r ? toDeal(r) : null;
   }
 
-  async createDeal(tenantId: string, d: NewDeal): Promise<string> {
+  private async addStep(c: pg.PoolClient, tenantId: string, dealId: string, from: string | null, to: string, move: DealMove): Promise<void> {
+    await c.query(`insert into crm_deal_steps (id, tenant_id, deal_id, from_stage, to_stage, by_kind, by_id, at) values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [`crs-${randomUUID()}`, tenantId, dealId, from, to, move.by, move.byId, move.at]);
+  }
+
+  async createDeal(tenantId: string, d: NewDeal, move: DealMove): Promise<string> {
     const id = `crd-${randomUUID()}`;
-    await this.q(tenantId,
-      `insert into crm_deals (id, tenant_id, account_id, title, owner_id, stage, stage_by_person, amount, amount_estimated, amount_basis, probability,
-         probability_basis, expected_on, source, outcome, lost_reason, outcome_note, competitor, revisit_on, quote_ids, order_ids, contract_ids,
-         next_step, last_activity_at, closed_at, home_id)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $3)`,
-      [id, tenantId, d.accountId, d.title.slice(0, 200), d.ownerId, d.stage, d.stageByPerson, d.amount, d.amountEstimated, d.amountBasis.slice(0, 300),
-        d.probability, d.probabilityBasis.slice(0, 300), d.expectedOn, d.source.slice(0, 100), d.outcome, d.lostReason, d.outcomeNote.slice(0, 2000),
-        d.competitor.slice(0, 200), d.revisitOn, d.quoteIds, d.orderIds, d.contractIds, d.nextStep.slice(0, 300), d.lastActivityAt, d.closedAt]);
+    await this.tx(tenantId, async (c) => {
+      await c.query(
+        `insert into crm_deals (id, tenant_id, account_id, title, owner_id, stage, stage_by_person, amount, amount_estimated, amount_basis, probability,
+           probability_basis, expected_on, source, outcome, lost_reason, outcome_note, competitor, revisit_on, quote_ids, order_ids, contract_ids,
+           next_step, last_activity_at, closed_at, home_id)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $3)`,
+        [id, tenantId, d.accountId, d.title.slice(0, 200), d.ownerId, d.stage, d.stageByPerson, d.amount, d.amountEstimated, d.amountBasis.slice(0, 300),
+          d.probability, d.probabilityBasis.slice(0, 300), d.expectedOn, d.source.slice(0, 100), d.outcome, d.lostReason, d.outcomeNote.slice(0, 2000),
+          d.competitor.slice(0, 200), d.revisitOn, d.quoteIds, d.orderIds, d.contractIds, d.nextStep.slice(0, 300), d.lastActivityAt, d.closedAt]);
+      await this.addStep(c, tenantId, id, null, d.stage, move);
+    });
     return id;
   }
 
-  async updateDeal(tenantId: string, id: string, patch: DealPatch): Promise<void> {
+  async updateDeal(tenantId: string, id: string, patch: DealPatch, move?: DealMove): Promise<void> {
+    if (patch.stage !== undefined && !move) throw new Error(NO_MOVE);
     const params: unknown[] = [tenantId, id];
     const sets = setsOf(patch, DEAL_COLUMNS, params);
     if (!sets.length) return;
-    await this.q(tenantId, `update crm_deals set ${sets.join(', ')}, updated_at = now() where tenant_id = $1 and id = $2`, params);
+    await this.tx(tenantId, async (c) => {
+      // 前の段階を読んでから直す（2 つの直しが重なっても、動きが 1 つずつ残るように行をおさえる）
+      const before = patch.stage === undefined ? null
+        : (await c.query<{ stage: string }>(`select stage from crm_deals where tenant_id = $1 and id = $2 for update`, [tenantId, id])).rows[0]?.stage ?? null;
+      await c.query(`update crm_deals set ${sets.join(', ')}, updated_at = now() where tenant_id = $1 and id = $2`, params);
+      if (move && before !== null && patch.stage !== undefined && before !== patch.stage) await this.addStep(c, tenantId, id, before, patch.stage, move);
+    });
+  }
+
+  async dealSteps(tenantId: string, dealId?: string): Promise<CrmDealStep[]> {
+    return (await this.q(tenantId, `select * from crm_deal_steps where tenant_id = $1 and ($2::text is null or deal_id = $2) order by at, created_at`,
+      [tenantId, dealId ?? null])).map(toStep);
+  }
+
+  async renameStages(tenantId: string, map: Record<string, string>): Promise<void> {
+    if (!Object.keys(map).length) return;
+    const params = [tenantId, JSON.stringify(map)];
+    await this.tx(tenantId, async (c) => {
+      await c.query(`update crm_deals set stage = $2::jsonb ->> stage, updated_at = now() where tenant_id = $1 and $2::jsonb ? stage`, params);
+      await c.query(`update crm_deal_steps set to_stage = coalesce($2::jsonb ->> to_stage, to_stage), from_stage = coalesce($2::jsonb ->> from_stage, from_stage)
+        where tenant_id = $1 and ($2::jsonb ? to_stage or $2::jsonb ? from_stage)`, params);
+    });
   }
 
   async getStages(tenantId: string): Promise<CrmStageSet | null> {
@@ -544,6 +619,7 @@ export class MemoryCrmStore implements CrmStore {
   readonly links: (CrmLink & { tenantId: string; homeId: string })[] = [];
   readonly events: (StoredEvent & { tenantId: string; createdAt: string })[] = [];
   readonly deals = new Map<string, StoredDeal & { tenantId: string }>();
+  readonly steps: (CrmDealStep & { tenantId: string })[] = [];
   readonly followups = new Map<string, StoredFollowup & { tenantId: string }>();
   readonly lessonRows: (CrmLesson & { tenantId: string })[] = [];
   readonly stageSets = new Map<string, CrmStageSet>();
@@ -585,6 +661,10 @@ export class MemoryCrmStore implements CrmStore {
     return [...this.accounts.values()].filter((a) => a.tenantId === tenantId && !a.mergedInto).map((a) => this.strip(a));
   }
 
+  async limitedAccounts(tenantId: string): Promise<StoredAccount[]> {
+    return [...this.accounts.values()].filter((a) => a.tenantId === tenantId && a.audience).map((a) => this.strip(a));
+  }
+
   async mergedAccounts(tenantId: string, intoId: string): Promise<StoredAccount[]> {
     return [...this.accounts.values()].filter((a) => a.tenantId === tenantId && a.mergedInto === intoId).map((a) => this.strip(a));
   }
@@ -592,7 +672,7 @@ export class MemoryCrmStore implements CrmStore {
   async createAccount(tenantId: string, a: NewAccount): Promise<string> {
     const id = `cra-${randomUUID()}`;
     const at = this.now();
-    this.accounts.set(id, { summary: '', summaryAt: null, lastEventAt: null, ...structuredClone(a), id, tenantId, mergedInto: null, createdAt: at, updatedAt: at });
+    this.accounts.set(id, { summary: '', summaryAt: null, lastEventAt: null, audience: null, audienceAskedAt: null, phoneKeys: [], addressKeys: [], ...structuredClone(a), id, tenantId, mergedInto: null, createdAt: at, updatedAt: at });
     return id;
   }
 
@@ -677,18 +757,35 @@ export class MemoryCrmStore implements CrmStore {
     return d && d.tenantId === tenantId ? this.strip(d) : null;
   }
 
-  async createDeal(tenantId: string, d: NewDeal): Promise<string> {
+  private addStep(tenantId: string, dealId: string, from: string | null, to: string, move: DealMove): void {
+    this.steps.push({ id: `crs-${randomUUID()}`, tenantId, dealId, from, to, ...move });
+  }
+
+  async createDeal(tenantId: string, d: NewDeal, move: DealMove): Promise<string> {
     const id = `crd-${randomUUID()}`;
     const at = this.now();
     this.deals.set(id, { ...structuredClone(d), id, tenantId, homeId: d.accountId, createdAt: at, updatedAt: at });
+    this.addStep(tenantId, id, null, d.stage, move);
     return id;
   }
 
-  async updateDeal(tenantId: string, id: string, patch: DealPatch): Promise<void> {
+  async updateDeal(tenantId: string, id: string, patch: DealPatch, move?: DealMove): Promise<void> {
+    if (patch.stage !== undefined && !move) throw new Error(NO_MOVE);
     const d = this.deals.get(id);
     if (!d || d.tenantId !== tenantId) return;
+    if (move && patch.stage !== undefined && patch.stage !== d.stage) this.addStep(tenantId, id, d.stage, patch.stage, move);
     for (const [k, v] of Object.entries(patch)) if (v !== undefined) (d as Record<string, unknown>)[k] = structuredClone(v);
     d.updatedAt = this.now();
+  }
+
+  async dealSteps(tenantId: string, dealId?: string): Promise<CrmDealStep[]> {
+    return this.steps.filter((x) => x.tenantId === tenantId && (!dealId || x.dealId === dealId)).sort((a, b) => a.at.localeCompare(b.at)).map((x) => this.strip(x));
+  }
+
+  async renameStages(tenantId: string, map: Record<string, string>): Promise<void> {
+    const to = (k: string) => (Object.hasOwn(map, k) ? map[k]! : k);
+    for (const d of this.deals.values()) if (d.tenantId === tenantId) d.stage = to(d.stage);
+    for (const x of this.steps) if (x.tenantId === tenantId) { x.to = to(x.to); x.from = x.from === null ? null : to(x.from); }
   }
 
   async getStages(tenantId: string): Promise<CrmStageSet | null> {

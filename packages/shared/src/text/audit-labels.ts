@@ -318,6 +318,8 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'crm.account': 'お客様を直した',
   'crm.merge': 'お客様をまとめた',
   'crm.separate': 'まとめたお客様を分けた',
+  'crm.visibility': 'お客様を見せる人を決めた',
+  'crm.visibility_self': '見せる人を決めたお客様に自分を足した',
   'crm.quiet': 'お客様のフォローを止めた',
   'crm.stages': '商談の段階を直した',
   'crm.followup_done': 'フォローを済ませた',

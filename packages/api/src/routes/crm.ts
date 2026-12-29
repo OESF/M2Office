@@ -3,12 +3,13 @@
  *
  * - 記録はプログラムと AI が付ける。人は、お客様・出来事・商談を足すことと、名前・状態・担当・商談の値・同じ会社か別の会社かを直すことができる。
  *   「書く」欄に打った一言は AI が振り分ける（第60.10節）
+ * - 見せる人を決めたお客様は、見られる人にだけ返す（確かめは処理 CrmService の側。第60.18.2節）
  * - フォローのメールは、業務「フォローのメール」を始めるだけ。送るのは承認の後（第9.4.0節）
  * - 担当ごとの数は、商談の数・見込み・まとまった数だけ。活動の量は返さない（第60.12節）
  */
 
 import { Hono, type Context } from 'hono';
-import { AI_NOT_CONFIGURED_MESSAGE, CRM_FOLLOWUP_MAIL, aiAvailable, enqueueJob, withAiUsage } from '@m2office/core';
+import { AI_NOT_CONFIGURED_MESSAGE, CRM_FOLLOWUP_MAIL, CRM_HIDDEN_MESSAGE, aiAvailable, enqueueJob, withAiUsage } from '@m2office/core';
 import { CRM_ACCOUNT_STATUS_LABELS, CRM_LOST_REASON_LABELS, CRM_MANUAL_EVENT_KINDS, type CrmAccountStatus, type CrmLostReason, type CrmManualEventKind, type ProjectLinkedInfo } from '@m2office/shared';
 import type { AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
@@ -88,10 +89,32 @@ export function crmRoute(deps: AppDeps) {
     return ok ? c.json({ ok: true }) : badId(c);
   });
 
-  /** お客様を手で足す（同じ名前のお客様がいれば、それを返す）。 */
+  /** 見せる人を選ぶときに読むもの（選べるグループと、元の業務では見える記録の数）。主な担当と会社の管理者だけ。 */
+  app.get('/accounts/:id/audience', async (c) => {
+    const id = c.req.param('id');
+    const d = ID.test(id) ? await service.detail(who(c), id) : null;
+    if (!d) return badId(c);
+    if (!d.audience.canDecide) return c.json({ error: '見せる人を決められるのは、主な担当と会社の管理者だけです' }, 403);
+    const groups = (await deps.repo.listGroups(who(c).tenantId)).map((g) => ({ id: g.id, name: g.name, memberCount: g.memberIds.length }));
+    return c.json({ groups, elsewhere: await service.outsideRecords(who(c), d.account.id) });
+  });
+
+  /** 見せる人を決める（`audience` が `null` なら会社で共有）。 */
+  app.put('/accounts/:id/audience', async (c) => {
+    const id = c.req.param('id');
+    if (!ID.test(id)) return badId(c);
+    const given = (await body(c))['audience'] as { groups?: unknown; users?: unknown } | null | undefined;
+    if (given === undefined || (given !== null && typeof given !== 'object')) return c.json({ error: '見せる人が読めません' }, 400);
+    const ids = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, 1000) : []);
+    const r = await service.setVisibility(who(c), id, given ? { groups: ids(given.groups), users: ids(given.users) } : null);
+    return r.ok ? c.json({ names: r.names, included: r.included, moved: r.moved }) : c.json({ error: r.reason }, 403);
+  });
+
+  /** お客様を手で足す（同じ名前のお客様がいれば、それを返す。見せない人には、いることだけを伝える）。 */
   app.post('/accounts', async (c) => {
     const b = await body(c);
     const r = await service.addAccount(who(c), { name: str(b['name']), kind: b['kind'] === 'person' ? 'person' : 'company' });
+    if (r === 'hidden') return c.json({ error: CRM_HIDDEN_MESSAGE }, 409);
     return r ? c.json(r) : c.json({ error: 'お客様の名前を入れてください' }, 400);
   });
 
@@ -133,7 +156,8 @@ export function crmRoute(deps: AppDeps) {
     const id = c.req.param('id');
     const into = str((await body(c))['intoId']);
     if (!ID.test(id) || !ID.test(into)) return badId(c);
-    return (await service.merge(who(c), id, into)) ? c.json({ ok: true }) : c.json({ error: 'まとめられません' }, 400);
+    const r = await service.merge(who(c), id, into);
+    return r.ok ? c.json({ ok: true }) : c.json({ error: r.reason }, 400);
   });
 
   /** 「別の会社」（まとめたのを戻す）。`id` はまとめられた側。 */

@@ -641,6 +641,22 @@ test('受注から: 元の受注の中身を計画の材料にして結び、商
   assert.equal((await s.service.linkedTo(who('u3'), 'sales-order', ['so-1'])).size, 0, 'メンバーだけのプロジェクトは、メンバーでない人に出さない');
 });
 
+test('見せる人を決めたお客様の商談から: 頼まれなくても「メンバーだけ」で始め、元の題名は外に渡さない（第60.18.2節）', async () => {
+  const s = setup({ llm: () => PLAN, sourceOf: async (_w, _k, id) => ({ title: '商談「新店舗」（見本商事）', text: 'お客様: 見本商事', limited: id === 'crd-1' }) });
+  const make = async (id: string) => {
+    const r = await s.service.planFromGoal(who(), { request: 'この商談の納品まで', answers: '田中さんと', visibility: 'company', from: { kind: 'crm-deal', id } });
+    assert.ok(r.status === 'created');
+    return r;
+  };
+  const limited = await make('crd-1');
+  assert.equal(limited.membersOnly, true);
+  assert.equal((await s.store.getProject(T, limited.projectId))!.visibility, 'members');
+  const open = await make('crd-2');
+  assert.equal(open.membersOnly, false);
+  assert.equal((await s.service.detail(who(), open.projectId))!.project.sourceTitle, '');
+  assert.ok((await s.service.list(who())).every((i) => i.project.sourceTitle === ''));
+});
+
 test('意思決定支援への受け渡し: 責任者だけが材料を添えて相談を始め、結論が出たら記録に 1 度だけ残す', async () => {
   const topics: string[] = [];
   let status = 'debating';

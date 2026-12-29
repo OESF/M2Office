@@ -18,7 +18,7 @@ import type { FileStore } from '../src/files/store.js';
 import { dbTest } from './db.js';
 
 const OWNER = process.env['MIGRATION_DATABASE_URL'] ?? 'postgres://m2office:m2office@localhost:3105/m2office';
-const READY = { url: OWNER, migration: 292, ready: (c: pg.Client) => c.query(`select 'm2o_tenant_purge(text)'::regprocedure`) };
+const READY = { url: OWNER, migration: 295, ready: (c: pg.Client) => c.query(`select 'm2o_tenant_purge(text)'::regprocedure, (select max(by_kind) from crm_deal_steps)`) };
 
 async function* list(...entries: [string, string][]): AsyncGenerator<ZipEntry> {
   for (const [path, text] of entries) yield { path, size: Buffer.byteLength(text), body: [Buffer.from(text)] };
@@ -140,6 +140,23 @@ dbTest('書き出し・解約・取りやめ・削除: 見える範囲だけを�
     assert.ok(![...all.values()].some((v) => v.includes('別会社 次郎')), 'ほかの会社のものは入らない');
     const own = await read({ userId: member, parts: ['mine'], compartments: [], sharedTables: [] });
     assert.ok(![...own.values()].some((v) => v.includes('管理 花子')), '自分の分だけを書き出すときは、ほかの人の情報が入らない');
+
+    // 見せる人を決めたお客様（第60.18.2節）: 見せる人に入っていない管理者の書き出しには、名前も中身も入らない。見せる人の書き出しには入る
+    await db.query(`insert into crm_accounts (id, tenant_id, name, name_key, owner_id, audience) values ($1, $3, '内緒の会社', 'k1', $4, '{"groups": [], "users": []}'), ($2, $3, 'ふつうの会社', 'k2', $4, null)`, [`cra1-${sub}`, `cra2-${sub}`, a, member]);
+    await db.query(`insert into crm_events (id, tenant_id, account_id, home_id, kind, at, summary, source, source_id) values ($1, $2, $3, $3, 'talk', now(), '内緒の話', 'talk', 'x')`, [`cre-${sub}`, a, `cra1-${sub}`]);
+    await db.query(`insert into crm_deals (id, tenant_id, account_id, home_id, title, stage) values ($1, $2, $3, $3, '内緒の商談', 'quote')`, [`crd-${sub}`, a, `cra1-${sub}`]);
+    await db.query(`insert into crm_deal_steps (id, tenant_id, deal_id, to_stage, by_kind, at) values ($1, $2, $3, 'quote', 'event', now())`, [`crs-${sub}`, a, `crd-${sub}`]);
+    await db.query(`insert into crm_lessons (id, tenant_id, kind, a, note, by_kind) values ($1, $3, 'no_followup', $4, '内緒のわけ', 'person'), ($2, $3, 'no_followup', $5, 'ふつうのわけ', 'person')`, [`crl1-${sub}`, `crl2-${sub}`, a, `cra1-${sub}`, `cra2-${sub}`]);
+    const has = (got: Map<string, string>, word: string) => [...got.values()].some((v) => v.includes(word));
+    const byAdmin = await read({});
+    assert.ok(has(byAdmin, 'ふつうの会社') && has(byAdmin, 'ふつうのわけ') && !has(byAdmin, '内緒の') && !has(byAdmin, `crs-${sub}`));
+    const byOwner = await read({ userId: member, parts: ['mine'], compartments: [], sharedTables: [] });
+    assert.ok(has(byOwner, '内緒の会社') && has(byOwner, '内緒の話') && has(byOwner, '内緒の商談') && !has(byOwner, 'ふつうの会社'));
+    const inGroup = `ug-${sub}`;
+    await db.query(`insert into user_groups (id, tenant_id, name) values ($1, $2, '役員')`, [inGroup, a]);
+    await db.query(`insert into user_group_members (tenant_id, group_id, user_id) values ($1, $2, $3)`, [a, inGroup, admin]);
+    await db.query(`update crm_accounts set audience = jsonb_build_object('groups', jsonb_build_array($2::text), 'users', '[]'::jsonb) where id = $1`, [`cra1-${sub}`, inGroup]);
+    assert.ok(has(await read({}), '内緒の商談'), 'グループで見せる人に入れば、入る');
 
     const as = async (sql: string, params: unknown[]) => { await db.query(`select set_config('app.tenant_id', $1, true)`, [a]); return (await db.query(sql, params)).rows[0]; };
     const refused = async (sql: string, params: unknown[], why: RegExp) => { await db.query('savepoint r'); await assert.rejects(as(sql, params), why); await db.query('rollback to savepoint r'); };

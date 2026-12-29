@@ -5,18 +5,20 @@
  * 決まった値は欄でも入れられる（お客様・出来事・商談を足す、商談の値を直す。第60.10節）。項目を足す・並びを決める画面は作らない。
  * メールと予定を記録に使うかは、この画面を初めて開いたときに 1 度だけ聞く（第60.5.2節）。あとは秘書に言えば変えられる。
  * 説明文は常には出さない（原則 u11）。結果の知らせは押したボタンの横に出す（原則 u12）。
+ * お客様ごとに見せる人を決められる（主な担当と会社の管理者。第60.18.2節）。見せる人に入っていない管理者には、名前と見せる人だけを出す。
  * 秘書が記録を直し終えたら読み直す（`changeKey`）。
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CRM_ACCOUNT_STATUS_LABELS, CRM_EVENT_KIND_LABELS, CRM_LIMITS, CRM_LOST_REASON_LABELS, CRM_MANUAL_EVENT_KINDS,
-  type CrmAccountStatus, type CrmDeal, type CrmFollowup, type CrmLostReason, type CrmManualEventKind, type CrmRecordConsent, type CrmStageSet, type ProjectLinkedInfo,
+  type CrmAccount, type CrmAccountStatus, type CrmDeal, type CrmFollowup, type CrmLostReason, type CrmManualEventKind, type CrmRecordConsent, type CrmStageSet, type ProjectLinkedInfo,
 } from '@m2office/shared';
-import { api, describeError, type CrmAccountDetailView, type CrmAccountRow, type CrmOwnerTotal } from './api.js';
+import { api, describeError, type CrmAccountDetailView, type CrmAccountRow, type CrmAudienceChoices, type CrmOwnerTotal, type ScopeValue } from './api.js';
 import { PAGE_SIZE, Pager } from './Pager.js';
 import { BackButton } from './back-button.js';
-import { useBriefNote } from './save.js';
+import { SaveButton, useBriefNote } from './save.js';
+import { ScopeEditor } from './Scope.js';
 
 /** 画面のタブ。 */
 export type CrmTab = 'accounts' | 'deals' | 'followups';
@@ -149,7 +151,7 @@ function AccountList({ changeKey, users, onOpen }: { changeKey: string; users: {
                   {a.nextFollowup ? <><span className="small">{dayLabel(a.nextFollowup.dueOn)} </span>{a.nextFollowup.title}</> : <span className="muted">—</span>}
                 </td>
                 <td className="crm-wrap"><button className="link" onClick={(e) => { e.stopPropagation(); onOpen(a.id); }}>{a.name}</button></td>
-                <td><span className={STATUS_BADGE[a.status]}>{CRM_ACCOUNT_STATUS_LABELS[a.status]}</span></td>
+                <td>{a.restricted ? <span className="badge">見せる人だけ</span> : <span className={STATUS_BADGE[a.status]}>{CRM_ACCOUNT_STATUS_LABELS[a.status]}</span>}</td>
                 <td>{a.openDeals > 0 ? countAndSum(a.openDeals, a.openAmount) : <span className="muted">—</span>}</td>
                 <td>{a.ownerName || <span className="muted">—</span>}</td>
                 <td className="small">{a.lastEventAt ? when(a.lastEventAt) : '—'}</td>
@@ -175,14 +177,14 @@ function AccountView({ id, overview, changeKey, onBack, onOpen, onOpenRun }: {
   const [mergeHits, setMergeHits] = useState<CrmAccountRow[]>([]);
   const [fTitle, setFTitle] = useState('');
   const [fDue, setFDue] = useState('');
-  const [form, setForm] = useState<'name' | 'event' | 'deal' | null>(null);
+  const [form, setForm] = useState<'name' | 'event' | 'deal' | 'audience' | null>(null);
   const load = useCallback(() => {
     api.crm.account(id).then((r) => { setD(r); setError(null); if (r.account.id !== id) onOpen(r.account.id); }).catch((e) => setError(describeError(e, '読めませんでした')));
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(load, [load, changeKey]);
   useEffect(() => {
     if (mergeQ.trim().length < 2) { setMergeHits([]); return; }
-    const t = setTimeout(() => { api.crm.accounts({ q: mergeQ.trim() }).then((r) => setMergeHits(r.accounts.filter((a) => a.id !== id).slice(0, 5))).catch(() => setMergeHits([])); }, 250);
+    const t = setTimeout(() => { api.crm.accounts({ q: mergeQ.trim() }).then((r) => setMergeHits(r.accounts.filter((a) => a.id !== id && !a.restricted).slice(0, 5))).catch(() => setMergeHits([])); }, 250);
     return () => clearTimeout(t);
   }, [mergeQ, id]);
   const act = async (fn: () => Promise<unknown>, ok: string, fail: string) => {
@@ -192,6 +194,25 @@ function AccountView({ id, overview, changeKey, onBack, onOpen, onOpenRun }: {
   if (error) return <><BackButton label="お客様の一覧" onClick={onBack} /><p className="error">{error}</p></>;
   if (!d) return <p className="muted">読み込んでいます…</p>;
   const a = d.account;
+  const viewers = d.audience.names.length > 0 ? d.audience.names.join('・') : '会社で共有';
+  const audience = (
+    <>
+      {d.audience.canDecide
+        ? <button className="btn ghost small crm-audience-button" aria-expanded={form === 'audience'} onClick={() => setForm(form === 'audience' ? null : 'audience')}>見せる人: {viewers}</button>
+        : a.audience && <span className="small crm-audience-button">見せる人: {viewers}</span>}
+    </>
+  );
+  const audienceForm = form === 'audience' && <AudienceForm key={JSON.stringify(a.audience)} account={a} users={overview.users} onSaved={load} />;
+  if (d.restricted) {
+    return (
+      <div className="crm-stack crm-account">
+        <BackButton label="お客様の一覧" onClick={onBack} />
+        <div className="row crm-account-head"><h3>{a.name}</h3>{a.ownerName && <span className="small">担当 {a.ownerName}</span>}{audience}</div>
+        {audienceForm}
+        <p className="muted">中身は、見せる人だけが見られます。</p>
+      </div>
+    );
+  }
   const open = d.followups.filter((f) => !f.doneAt);
   return (
     <div className="crm-stack crm-account">
@@ -206,8 +227,10 @@ function AccountView({ id, overview, changeKey, onBack, onOpen, onOpenRun }: {
           <option value="">担当なし</option>
           {overview.users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
         </select>
+        {audience}
         <NoteText note={note} />
       </div>
+      {audienceForm}
       {form === 'name' && <RenameAccount name={a.name} onSave={(name) => act(async () => { await api.crm.updateAccount(a.id, { name }); setForm(null); }, '名前を直しました', '直せませんでした')} />}
       {a.summary && <p className="crm-summary">{a.summary}</p>}
       <WriteBox accountId={a.id} onDone={load} />
@@ -267,6 +290,33 @@ function AccountView({ id, overview, changeKey, onBack, onOpen, onOpenRun }: {
           </div>
         ))}
       </section>
+    </div>
+  );
+}
+
+/** 見せる人を決める（会社で共有か、選んだグループと人だけ。主な担当はいつも見られる）。 */
+function AudienceForm({ account, users, onSaved }: { account: CrmAccount & { ownerName: string }; users: { id: string; name: string }[]; onSaved: () => void }) {
+  const saved: ScopeValue = account.audience ?? 'all';
+  const [value, setValue] = useState<ScopeValue>(saved);
+  const [choices, setChoices] = useState<CrmAudienceChoices | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => { api.crm.audience(account.id).then(setChoices).catch((e) => setError(describeError(e, '読めませんでした'))); }, [account.id]);
+  if (error) return <p className="error">{error}</p>;
+  if (!choices) return null;
+  const others = users.filter((u) => u.id !== account.ownerId).map((u) => ({ id: u.id, displayName: u.name }));
+  return (
+    <div className="card crm-stack crm-audience">
+      <ScopeEditor value={value} onChange={setValue} options={{ groups: choices.groups, users: others }} allLabel="会社で共有" allowEmpty={account.ownerId !== ''} />
+      {value !== 'all' && account.ownerName && <p className="small">主な担当の{account.ownerName}さんは、いつも見られます。</p>}
+      {value !== 'all' && choices.elsewhere.length > 0 && (
+        <p className="small">元の業務では、そこを使える人に見えます: {choices.elsewhere.map((x) => `${x.label} ${x.count} 件`).join('・')}</p>
+      )}
+      <div className="row">
+        <SaveButton value={value} saved={saved} label="決める" fail="決められませんでした" className="btn small"
+          disabled={value !== 'all' && !account.ownerId && value.groups.length === 0 && value.users.length === 0}
+          run={() => api.crm.setAudience(account.id, value === 'all' ? null : value)}
+          done={(r) => { setTimeout(onSaved, 1500); return r.moved > 0 ? `決めました。フォロー ${r.moved} 件を主な担当に移しました` : '決めました'; }} />
+      </div>
     </div>
   );
 }
@@ -482,9 +532,10 @@ function DealBoard({ changeKey, stages, onOpen }: { changeKey: string; stages: C
   const [projects, setProjects] = useState<Record<string, ProjectLinkedInfo>>({});
   const [stageSet, setStageSet] = useState(stages);
   const [closed, setClosed] = useState(false);
+  const [partial, setPartial] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(() => {
-    api.crm.deals(closed ? undefined : true).then((r) => { setDeals(r.deals); setOwners(r.owners); setProjects(r.projects ?? {}); setStageSet(r.stages); setError(null); })
+    api.crm.deals(closed ? undefined : true).then((r) => { setDeals(r.deals); setOwners(r.owners); setProjects(r.projects ?? {}); setStageSet(r.stages); setPartial(r.partial); setError(null); })
       .catch((e) => setError(describeError(e, '読めませんでした')));
   }, [closed]);
   useEffect(load, [load, changeKey]);
@@ -496,6 +547,7 @@ function DealBoard({ changeKey, stages, onOpen }: { changeKey: string; stages: C
       <div className="row inquiries-filter">
         <button className={closed ? 'btn ghost small' : 'btn small'} onClick={() => setClosed(false)}>動いている</button>
         <button className={closed ? 'btn small' : 'btn ghost small'} onClick={() => setClosed(true)}>すべて</button>
+        {partial && <span className="small muted">見られる商談だけの合計</span>}
       </div>
       {error && <p className="error">{error}</p>}
       {deals && deals.length === 0 && <p className="muted">商談はまだありません。</p>}

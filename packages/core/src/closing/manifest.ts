@@ -45,6 +45,11 @@ const OPEN_PROJECT = "exists (select 1 from projects p where p.id = t.project_id
 /** 参加している人だけに見せるプロジェクトのうち、本人が担当か参加者のもの。 */
 const MEMBER_OF = (id: string) => `exists (select 1 from projects p where p.id = ${id} and p.tenant_id = $1 and p.visibility = 'members'
   and (p.owner_id = $2 or exists (select 1 from project_members pm where pm.project_id = p.id and pm.tenant_id = $1 and pm.user_id = $2)))`;
+/** 本人が見られるお客様（会社で共有か、主な担当か、見せる人に入っている。仕様書 第60.18.2節）。`limited` なら、見せる人を決めたものだけ。 */
+const SEEN_CUSTOMER = (id: string, limited = false) => `exists (select 1 from crm_accounts a where a.id = ${id} and a.tenant_id = $1 and ${limited ? 'a.audience is not null' : 'true'}
+  and (a.audience is null or a.owner_id = $2 or a.audience->'users' ? $2
+    or exists (select 1 from user_group_members m where m.tenant_id = $1 and m.user_id = $2 and a.audience->'groups' ? m.group_id)))`;
+const SEEN_DEAL = "exists (select 1 from crm_deals d where d.id = t.deal_id and d.tenant_id = $1 and " + SEEN_CUSTOMER('d.account_id') + ')';
 const MY_EXPENSE = "exists (select 1 from exp_items i where i.id = t.item_id and i.tenant_id = $1 and i.person_kind = 'user' and i.person_id = $2)";
 
 const own = (table: string, label: string, column = 'user_id', more: Partial<ExportSheet> = {}): ExportSheet =>
@@ -104,6 +109,10 @@ export const EXPORT_SHEETS: readonly ExportSheet[] = [
   { table: 'project_tasks', part: 'mine', label: '参加者だけのプロジェクトの作業', where: MEMBER_OF('t.project_id') },
   { table: 'project_events', part: 'mine', label: '参加者だけのプロジェクトの記録', where: MEMBER_OF('t.project_id') },
   { table: 'project_task_refs', part: 'mine', label: '参加者だけのプロジェクトの資料', where: MEMBER_OF('t.project_id') },
+  { table: 'crm_accounts', part: 'mine', label: '見せる人を決めたお客様', where: SEEN_CUSTOMER('t.id', true) },
+  { table: 'crm_deals', part: 'mine', label: '見せる人を決めたお客様の商談', where: SEEN_CUSTOMER('t.account_id', true) },
+  { table: 'crm_events', part: 'mine', label: '見せる人を決めたお客様との出来事', where: SEEN_CUSTOMER('t.account_id', true) },
+  { table: 'crm_followups', part: 'mine', label: '見せる人を決めたお客様へのフォロー', where: SEEN_CUSTOMER('t.account_id', true) },
   own('extension_records', '自分が作ったクルーの記録', 'created_by'),
   own('user_settings', '個人設定'),
   own('user_uploaded_photos', '自分のアバター', 'user_id', { pk: 'user_id', bytes: 'bytes' }),
@@ -127,13 +136,16 @@ export const EXPORT_SHEETS: readonly ExportSheet[] = [
   company('contact_cards', '名刺の画像', { where: "t.scope = 'company'", fileIds: ['front_file_id', 'back_file_id'] }),
   company('contact_changes', '名刺の変更', { where: "t.scope = 'company'" }),
   company('counterparts', '取引先の見立て'),
-  company('crm_accounts', 'お客様'),
+  company('crm_accounts', 'お客様', { where: SEEN_CUSTOMER('t.id') }),
   company('crm_stages', '商談の段'),
-  company('crm_deals', '商談'),
-  company('crm_events', 'お客様との出来事'),
-  company('crm_followups', 'お客様へのフォロー'),
-  company('crm_links', 'お客様との結び付き'),
-  company('crm_lessons', 'お客様の見分け方で覚えたこと'),
+  company('crm_deals', '商談', { where: SEEN_CUSTOMER('t.account_id') }),
+  company('crm_deal_steps', '商談の段階の動き', { where: SEEN_DEAL }),
+  company('crm_events', 'お客様との出来事', { where: SEEN_CUSTOMER('t.account_id') }),
+  company('crm_followups', 'お客様へのフォロー', { where: SEEN_CUSTOMER('t.account_id') }),
+  company('crm_links', 'お客様との結び付き', { where: SEEN_CUSTOMER('t.account_id') }),
+  company('crm_relations', 'お客様どうしの関係', { where: `${SEEN_CUSTOMER('t.account_id')} and (t.other_account_id is null or ${SEEN_CUSTOMER('t.other_account_id')})` }),
+  company('crm_months', '営業の月ごとの控え', { pk: 'month' }),
+  company('crm_lessons', 'お客様の見分け方で覚えたこと', { where: `not exists (select 1 from crm_accounts x where x.tenant_id = $1 and x.id in (t.a, t.b) and not ${SEEN_CUSTOMER('x.id')})` }),
   company('inquiries', '問い合わせ'),
   company('inquiry_events', '問い合わせのやり取り'),
   company('inquiry_tasks', '問い合わせの対応'),

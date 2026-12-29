@@ -58,6 +58,7 @@ const LABELS: Record<string, Record<string, string>> = {
   'crm.followup_done.action': { done: '済ませる', add: '足す', quiet: '当分作らない' },
   'crm.account_update.action': { update: '直す', merge: 'まとめる', separate: '分ける' },
   'crm.account_update.status': CRM_ACCOUNT_STATUS_LABELS,
+  'crm.visibility.action': { show: '見る', only: 'この人たちだけに見せる', add: '見せる人を足す', remove: '見せる人から外す', company: '会社で共有に戻す' },
   'crm.consent.choice': YES_NO,
   'project.update.status': PROJECT_STATUS_LABELS,
   'project.calendar.choice': YES_NO,

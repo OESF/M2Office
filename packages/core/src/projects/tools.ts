@@ -195,6 +195,7 @@ export const projectPlan: Tool = {
       doneWhen: opt(rArr(rStr('終わりの姿'), '終わりの姿')),
       unknownPeople: opt(rArr(rStr('名前'), '会社の人に当たらなかった名前（担当を空にした）')),
       basedOn: opt(rArr(rStr('プロジェクトの名前'), '参考にした、終わった似たプロジェクト')),
+      membersOnly: opt(rBool('メンバーだけが見られるか（見せる人を決めたお客様の商談から作ると、頼まれなくても true になる。そのときは一言伝える）')),
     },
   },
   async invoke(args, ctx) {
@@ -209,7 +210,7 @@ export const projectPlan: Tool = {
     if (r.status === 'questions') return { available: true, status: 'questions', questions: r.questions };
     return {
       available: true, status: 'created', name: r.name, path: projectPath(r.projectId), tasks: r.tasks, milestones: r.milestones, dueOn: r.dueOn, finish: r.finish,
-      shortBy: r.shortBy, critical: r.critical, doneWhen: r.doneWhen, unknownPeople: r.unknownPeople, basedOn: r.basedOn,
+      shortBy: r.shortBy, critical: r.critical, doneWhen: r.doneWhen, unknownPeople: r.unknownPeople, basedOn: r.basedOn, membersOnly: r.membersOnly,
     };
   },
 };

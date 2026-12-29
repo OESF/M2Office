@@ -18,6 +18,9 @@ export interface CrmSourceContact {
   company: string;
   emails: string[];
   ownerUserId: string;
+  /** 会社の代表の電話（携帯と FAX は入れない）と、名刺の住所（第60.18.7節）。 */
+  officePhones?: string[];
+  address?: string;
   /** 最後に名刺を交換した日（`YYYY-MM-DD`。分からなければ `null`）。 */
   receivedOn: string | null;
 }
@@ -31,6 +34,8 @@ export interface CrmSourceDoc {
   partyName: string;
   partyEmail: string;
   partyPerson: string;
+  partyPhone?: string;
+  partyAddress?: string;
   total: number;
   issuedOn: string;
   validUntil: string | null;
@@ -48,6 +53,8 @@ export interface CrmSourceOrder {
   partyName: string;
   partyEmail: string;
   partyPerson: string;
+  partyPhone?: string;
+  partyAddress?: string;
   total: number;
   orderedOn: string | null;
   quoteId: string | null;
@@ -99,6 +106,8 @@ export interface CrmSources {
   contacts?(tenantId: string): Promise<CrmSourceContact[]>;
   docs?(tenantId: string): Promise<CrmSourceDoc[]>;
   orders?(tenantId: string): Promise<CrmSourceOrder[]>;
+  /** 販売の書類の、取引先の覚えの名前（敬称・締め日・支払い条件は写さず、結ぶだけにする。第60.18.7節）。 */
+  parties?(tenantId: string): Promise<{ name: string }[]>;
   inquiries?(tenantId: string): Promise<CrmSourceInquiry[]>;
   contracts?(tenantId: string): Promise<CrmSourceContract[]>;
   visits?(tenantId: string): Promise<CrmSourceVisit[]>;
@@ -125,21 +134,23 @@ export function crmSourcesFrom(stores: {
   if (contacts) {
     out.contacts = async (tenantId) => (await contacts.listContacts({ tenantId, userId: READER }, { scope: 'company', status: 'active', limit: READ_MAX }))
       .filter((c) => c.scope === 'company')
-      .map((c) => ({ id: c.id, name: c.name, company: c.company, emails: c.emails.map((e) => e.toLowerCase()), ownerUserId: c.ownerUserId, receivedOn: c.lastReceivedOn }));
+      .map((c) => ({ id: c.id, name: c.name, company: c.company, emails: c.emails.map((e) => e.toLowerCase()), ownerUserId: c.ownerUserId, receivedOn: c.lastReceivedOn,
+        officePhones: c.phones.filter((p) => p.kind === 'main').map((p) => p.number), address: c.address }));
   }
   if (salesDocs) {
     out.docs = async (tenantId) => (await salesDocs.listDocs(tenantId, { status: 'issued', withSuperseded: true, limit: READ_MAX }))
       .filter((d) => d.kind === 'quote' || d.kind === 'delivery')
       .map((d) => ({
         id: d.id, kind: d.kind as 'quote' | 'delivery', number: d.number ?? '', version: d.version, partyName: d.party.name, partyEmail: d.party.email.toLowerCase(),
-        partyPerson: d.party.person, total: d.total, issuedOn: d.issuedOn, validUntil: d.validUntil ?? null, outcome: d.outcome ?? null,
+        partyPerson: d.party.person, partyPhone: d.party.phone, partyAddress: d.party.address, total: d.total, issuedOn: d.issuedOn, validUntil: d.validUntil ?? null, outcome: d.outcome ?? null,
         outcomeNote: d.outcomeNote ?? '', orderId: d.orderId, subject: d.subject ?? '', createdBy: d.createdBy,
       }));
     out.orders = async (tenantId) => (await salesDocs.listOrders(tenantId, { limit: READ_MAX }))
       .map((o) => ({
-        id: o.id, number: o.number, partyName: o.party.name, partyEmail: o.party.email.toLowerCase(), partyPerson: o.party.person, total: o.total,
+        id: o.id, number: o.number, partyName: o.party.name, partyEmail: o.party.email.toLowerCase(), partyPerson: o.party.person, partyPhone: o.party.phone, partyAddress: o.party.address, total: o.total,
         orderedOn: o.orderedOn, quoteId: o.quoteId, cancelled: o.cancelled, createdAt: o.createdAt, createdBy: o.createdBy,
       }));
+    out.parties = async (tenantId) => (await salesDocs.listParties(tenantId)).map((p) => ({ name: p.name }));
   }
   if (inquiries) {
     out.inquiries = async (tenantId) => {

@@ -88,7 +88,7 @@ test('ロール: 運営管理者はすべて、サポートは会社まで、監
 });
 
 const OWNER = process.env['MIGRATION_DATABASE_URL'] ?? 'postgres://m2office:m2office@localhost:3105/m2office';
-const OPS = 'postgres://m2office_ops:m2office_ops@localhost:3105/m2office';
+const OPS = process.env['OPS_DATABASE_URL'] ?? 'postgres://m2office_ops:m2office_ops@localhost:3105/m2office';
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
 const needs = (migration: number) => ({ url: OPS, migration, ready: (c: pg.Client) => c.query('select 1 from ops.operators limit 0') });
 

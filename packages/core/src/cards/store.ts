@@ -13,7 +13,7 @@
 import { phoneQueryDigits } from '../repository/phone-query.js';
 import pg from 'pg';
 import { createPool } from '../repository/pool.js';
-import type { CardCorners, CardFields, Contact, ContactCard, ContactChange, ContactScope } from '@m2office/shared';
+import type { CardCorners, CardFields, Contact, ContactCard, ContactChange, ContactPhone, ContactScope } from '@m2office/shared';
 import type { GoogleContactLink, GoogleContactPrefs, GoogleContactStore } from './google-contacts.js';
 
 /** 誰として見るか。自分だけの名刺は `userId` の人のものだけが見える。 */
@@ -58,6 +58,8 @@ export interface ContactSummary {
   department: string;
   title: string;
   emails: string[];
+  phones: ContactPhone[];
+  address: string;
   status: 'active' | 'trash';
   trashedAt: string | null;
   /** いちばん新しい名刺（縮小の画像に使う）。 */
@@ -451,7 +453,7 @@ export class PostgresContactStore implements ContactStore {
     const f = this.contactFilter(who, query);
     return this.q<ContactSummary>(who,
       `select k.id, k.scope, k.owner_user_id as "ownerUserId", k.name, k.name_kana as "nameKana", k.company,
-              k.department, k.title, k.emails, k.status, k.trashed_at as "trashedAt",
+              k.department, k.title, k.emails, k.phones, k.address, k.status, k.trashed_at as "trashedAt",
               last.id as "cardId", last.front_file_id as "frontFileId", coalesce(last.front_rotation, 0) as "frontRotation",
               last.front_corners as "frontCorners",
               f.kind as "frontKind", to_char(last.received_on, 'YYYY-MM-DD') as "lastReceivedOn",

@@ -100,7 +100,7 @@ test('会社ごと: 使っている機能の分だけ。秘書の答えにも添
   assert.deepEqual(r.unsupported!.map((x) => [x.title, x.areas]), [['題 a', ['会計']]]);
 });
 
-const OPS = 'postgres://m2office_ops:m2office_ops@localhost:3105/m2office';
+const OPS = process.env['OPS_DATABASE_URL'] ?? 'postgres://m2office_ops:m2office_ops@localhost:3105/m2office';
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
 
 dbTest('置き場（PostgreSQL）: 会社の側は、対応待ちの変更と知らせた文だけを関数で読める', { url: APP, migration: 284, ready: (c) => c.query('select * from m2o_law_gaps() limit 0') }, async () => {

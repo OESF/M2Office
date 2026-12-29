@@ -11,7 +11,7 @@ import pg from 'pg';
 import { OpsAppSide, PostgresLawBulletinStore, PostgresLawNoticeStore, type NewLawBulletin } from '../src/index.js';
 import { dbTest } from './db.js';
 
-const OPS = 'postgres://m2office_ops:m2office_ops@localhost:3105/m2office';
+const OPS = process.env['OPS_DATABASE_URL'] ?? 'postgres://m2office_ops:m2office_ops@localhost:3105/m2office';
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
 // 施行日を遠い昔にして、開発のワーカーが会社に届けないようにする
 const draft = (changeId: string): NewLawBulletin => ({

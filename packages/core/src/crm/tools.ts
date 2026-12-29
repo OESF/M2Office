@@ -3,17 +3,20 @@
  *
  * 会社がお客様との関係を切っているときと、利用範囲の外の人には「使えない」と返す（呼ぶたびに `access()` で確かめる）。
  * お客様の記録は会社のデータなので、秘書の記憶と本人の像に写さない（付属の業務は学ばない業務の印を持つ。第60.9節）。
+ * 見せる人を決めたお客様は、見られる人の依頼でだけ扱う（確かめは処理の側。第60.18.2節）。
  * 社外に出すのは業務「フォローのメール」の送る段だけで、承認の後に `gmail.send` で送る（第9.4.0節）。ここのツールは社内に書くだけ。
  */
 
 import {
   CRM_ACCOUNT_STATUS_LABELS, CRM_LOST_REASON_LABELS, CRM_MANUAL_EVENT_KINDS,
-  type CrmAccountStatus, type CrmDeal, type CrmLostReason, type CrmManualEventKind, type ProjectLinkedInfo,
+  type CrmAccountStatus, type CrmAudience, type CrmDeal, type CrmLostReason, type CrmManualEventKind, type ProjectLinkedInfo,
 } from '@m2office/shared';
 import type { Tool, ToolContext } from '../tools/registry.js';
 import { common, opt, rArr, rBool, rNum, rObj, rStr } from '../tools/returns.js';
-import { crmDay, type CrmService } from './service.js';
+import { isSelfWord } from '../members/self-word.js';
+import { crmDay, type CrmFound, type CrmService } from './service.js';
 import type { StoredAccount } from './store.js';
+import { CRM_ADMIN_HIDDEN_MESSAGE, CRM_HIDDEN_MESSAGE } from './visibility.js';
 
 /** ツールに渡すお客様との関係の文脈。 */
 export interface CrmToolContext {
@@ -37,6 +40,17 @@ const who = (ctx: ToolContext) => ({ tenantId: ctx.tenantId, userId: ctx.userId 
 export const crmAccountPath = (id: string) => `/crm/accounts/${encodeURIComponent(id)}`;
 
 const candidateOf = (a: StoredAccount) => ({ id: a.id, label: a.name });
+
+/**
+ * お客様が 1 件に決まらなかったときの答え。見せる人に入っていない人には「あなたが見られるお客様の記録にない」とだけ返し、いることは言わない。
+ *
+ * @param many いくつも当たったときの文
+ */
+function notFound(name: string, found: CrmFound, many = `「${name}」に当たるお客様がいくつもあります`) {
+  if (found.candidates.length) return { reason: many, candidates: found.candidates.map(candidateOf) };
+  if (found.hidden?.admin) return { reason: CRM_ADMIN_HIDDEN_MESSAGE };
+  return { reason: name ? `「${name}」は、あなたが見られるお客様の記録にありません` : 'お客様の名前が要ります' };
+}
 
 const DEAL_RETURN = rObj({
   id: rStr('商談の ID（crm.deal_update の dealId に渡す）'),
@@ -104,14 +118,10 @@ export const crmFind: Tool = {
     const name = str(args['account']);
     if (!name) {
       const { accounts } = await service.listAccounts(who(ctx), { limit: 10 });
-      return { available: true, list: accounts.map((a) => ({ name: a.name, status: CRM_ACCOUNT_STATUS_LABELS[a.status], next: a.nextFollowup ? `${a.nextFollowup.dueOn} ${a.nextFollowup.title}` : '', path: crmAccountPath(a.id) })) };
+      return { available: true, list: accounts.filter((a) => !a.restricted).map((a) => ({ name: a.name, status: CRM_ACCOUNT_STATUS_LABELS[a.status], next: a.nextFollowup ? `${a.nextFollowup.dueOn} ${a.nextFollowup.title}` : '', path: crmAccountPath(a.id) })) };
     }
     const found = await service.findAccount(who(ctx), name);
-    if (!found.account) {
-      return found.candidates.length
-        ? { available: false, reason: `「${name}」に当たるお客様がいくつもあります`, candidates: found.candidates.map(candidateOf) }
-        : { available: false, reason: `「${name}」はお客様の記録にありません` };
-    }
+    if (!found.account) return { available: false, ...notFound(name, found) };
     const d = (await service.detail(who(ctx), found.account.id))!;
     const set = await service.stages(ctx.tenantId);
     const stageName = (key: string) => set.stages.find((s) => s.key === key)?.name ?? key;
@@ -232,6 +242,7 @@ export const crmLog: Tool = {
       ...(str(args['followupTitle']) && dayArg(args['followupDueOn']) ? { followup: { title: str(args['followupTitle']), dueOn: dayArg(args['followupDueOn'])! } } : {}),
     });
     if ('candidates' in r) {
+      if (r.hidden) return { available: false, recorded: false, reason: r.hidden.admin ? CRM_ADMIN_HIDDEN_MESSAGE : `「${account}」は${CRM_HIDDEN_MESSAGE}` };
       return { available: false, recorded: false, reason: r.candidates.length ? `「${account}」に当たるお客様がいくつもあります` : 'お客様の名前が読めません', candidates: r.candidates.map(candidateOf) };
     }
     return { available: true, recorded: true, account: r.account.name, created: r.created, dealId: r.dealId, followupId: r.followupId, path: crmAccountPath(r.account.id) };
@@ -267,7 +278,7 @@ export const crmDealUpdate: Tool = {
     let dealId = str(args['dealId']);
     if (!dealId) {
       const found = await service.findAccount(who(ctx), str(args['account']));
-      if (!found.account) return { available: false, updated: false, reason: '商談のお客様が分かりません', ...(found.candidates.length ? { candidates: found.candidates.map(candidateOf) } : {}) };
+      if (!found.account) return { available: false, updated: false, ...notFound(str(args['account']), found, '商談のお客様が分かりません') };
       const open = (await service.deals(who(ctx), { open: true })).deals.filter((d) => d.accountId === found.account!.id);
       if (open.length !== 1) {
         return open.length
@@ -284,7 +295,7 @@ export const crmDealUpdate: Tool = {
       ...(num(args['probability']) !== undefined ? { probability: num(args['probability'])!, probabilityBasis: str(args['probabilityBasis']) || '会話から' } : {}),
       ...(str(args['nextStep']) ? { nextStep: str(args['nextStep']) } : {}), ...(outcome ? { outcome } : {}), ...(lostReason ? { lostReason } : {}),
       ...(str(args['note']) ? { note: str(args['note']) } : {}), ...(str(args['competitor']) ? { competitor: str(args['competitor']) } : {}),
-    });
+    }, undefined, 'ai');
     return ok ? { available: true, updated: true, dealId } : { available: false, updated: false, reason: '商談が見つかりません' };
   },
 };
@@ -305,6 +316,7 @@ export const crmPipeline: Tool = {
     properties: {
       ...common('available', 'reason'),
       stages: opt(rArr(rObj({ stage: rStr('段階', { label: true }), count: rNum('商談の数'), amount: rNum('見込みの額の合計（円）') }, '段階 1 つ'), '動いている商談')),
+      note: opt(rStr('数と合計に入れていないものがあるときの断り（そのまま添える）')),
       won: opt(rNum('まとまった数')), lost: opt(rNum('まとまらなかった数')),
       lostReasons: opt(rArr(rObj({ reason: rStr('理由', { label: true }), count: rNum('数') }, '理由 1 つ'), 'まとまらなかった理由')),
       competitors: opt(rArr(rStr('競合の名前'), '理由に出てきた競合')),
@@ -316,7 +328,7 @@ export const crmPipeline: Tool = {
     if (!service) return UNAVAILABLE;
     const months = Math.max(1, Math.min(36, num(args['months']) ?? 3));
     const since = new Date(Date.now() - months * 30 * 86_400_000).toISOString();
-    const { deals, stages } = await service.deals(who(ctx));
+    const { deals, stages, partial } = await service.deals(who(ctx));
     const open = deals.filter((d) => d.outcome === null);
     const closed = deals.filter((d) => d.outcome && (d.closedAt ?? '') >= since);
     const reasons = new Map<string, number>();
@@ -330,6 +342,7 @@ export const crmPipeline: Tool = {
         const list = open.filter((d) => d.stage === s.key);
         return { stage: s.name, count: list.length, amount: list.reduce((n, d) => n + (d.amount ?? 0), 0) };
       }),
+      ...(partial ? { note: '見られる商談だけの合計' } : {}),
       won: closed.filter((d) => d.outcome === 'won').length, lost: closed.filter((d) => d.outcome === 'lost').length,
       lostReasons: [...reasons].sort((a, b) => b[1] - a[1]).map(([reason, count]) => ({ reason, count })),
       competitors: [...new Set(closed.map((d) => d.competitor).filter(Boolean))].slice(0, 10),
@@ -371,7 +384,7 @@ export const crmFollowupDone: Tool = {
       return ok ? { available: true, done: true, count: 1 } : { available: false, done: false, reason: 'フォローが見つからないか、済んでいます' };
     }
     const found = await service.findAccount(who(ctx), str(args['account']));
-    if (!found.account) return { available: false, done: false, reason: 'お客様が分かりません', ...(found.candidates.length ? { candidates: found.candidates.map(candidateOf) } : {}) };
+    if (!found.account) return { available: false, done: false, ...notFound(str(args['account']), found) };
     if (action === 'add') {
       const dueOn = dayArg(args['dueOn']);
       if (!str(args['title']) || !dueOn) return { available: false, done: false, reason: '何をするかと期限（YYYY-MM-DD）が要ります' };
@@ -415,13 +428,14 @@ export const crmAccountUpdate: Tool = {
     const service = await serviceOf(ctx);
     if (!service) return { ...UNAVAILABLE, done: false };
     const found = await service.findAccount(who(ctx), str(args['account']));
-    if (!found.account) return { available: false, done: false, reason: 'お客様が分かりません', ...(found.candidates.length ? { candidates: found.candidates.map(candidateOf) } : {}) };
+    if (!found.account) return { available: false, done: false, ...notFound(str(args['account']), found) };
     const action = str(args['action']);
     if (action === 'merge') {
       const into = await service.findAccount(who(ctx), str(args['into']));
-      if (!into.account) return { available: false, done: false, reason: 'まとめ先のお客様が分かりません', ...(into.candidates.length ? { candidates: into.candidates.map(candidateOf) } : {}) };
-      const ok = await service.merge(who(ctx), found.account.id, into.account.id);
-      return { available: ok, done: ok, path: crmAccountPath(into.account.id) };
+      if (!into.account) return { available: false, done: false, ...notFound(str(args['into']), into) };
+      const r = await service.merge(who(ctx), found.account.id, into.account.id);
+      if (!r.ok) return { available: false, done: false, reason: r.reason };
+      return { available: true, done: true, path: crmAccountPath(into.account.id) };
     }
     if (action === 'separate') {
       const merged = await service.mergedInto(who(ctx), found.account.id);
@@ -442,7 +456,91 @@ export const crmAccountUpdate: Tool = {
     }
     const status = ['prospect', 'active', 'dormant', 'none'].includes(str(args['status'])) ? str(args['status']) as CrmAccountStatus : undefined;
     const ok = await service.updateAccount(who(ctx), found.account.id, { ...(str(args['name']) ? { name: str(args['name']) } : {}), ...(status ? { status } : {}), ...(ownerId !== undefined ? { ownerId } : {}) });
-    return { available: ok, done: ok, path: crmAccountPath(found.account.id) };
+    return { available: ok, done: ok, path: crmAccountPath(found.account.id), ...(ok ? {} : { reason: '見せる人を決めたお客様の担当を、見せる人でない人に替えられるのは、主な担当と会社の管理者だけです' }) };
+  },
+};
+
+/**
+ * お客様を見せる人を見る・決める（「見本商事は営業部だけに見せて」「見本商事を鈴木さんにも見せて」「見本商事はみんなに見せていい」。第60.18.2節）。
+ *
+ * @remarks 危険度 `write-internal`。決められるのは主な担当と会社の管理者だけ（確かめは処理の側）
+ */
+export const crmVisibility: Tool = {
+  name: 'crm.visibility',
+  risk: 'write-internal',
+  activityLabel: 'お客様を見せる人を確かめています',
+  helpText: 'お客様を見せる人とグループを決め、会社で共有に戻します',
+  description: [
+    'お客様 1 件を見せる人を見る・決める。action が show なら今の見せる人を返す。only なら members の人とグループだけに見せる。add なら足す、remove なら外す。company なら会社で共有に戻す。',
+    '主な担当は、いつも見せる人に入る（members に書かなくてよい）。決められるのは主な担当と会社の管理者。elsewhere は、元の業務の「利用できる人」には今までどおり見える記録。',
+  ].join(''),
+  args: {
+    properties: {
+      account: { type: 'string', description: 'お客様の名前' },
+      action: { type: 'string', enum: ['show', 'only', 'add', 'remove', 'company'], description: 'show 見る・only この人たちだけ・add 足す・remove 外す・company 会社で共有' },
+      members: { type: 'array', items: { type: 'string', description: 'グループの名前か、人の名前かメールアドレス（本人なら「自分」）' }, description: '見せる人とグループ（only・add・remove のとき）' },
+    },
+    required: ['account', 'action'],
+  },
+  returns: {
+    properties: {
+      ...common('available', 'reason', 'candidates'),
+      done: opt(rBool('決めたか')), account: opt(rStr('お客様の名前', { label: true })), shared: opt(rBool('会社で共有か')),
+      viewers: opt(rArr(rStr('グループか人の名前'), '見せる人（会社で共有なら空）')),
+      elsewhere: opt(rArr(rStr('「名刺 2 件」の形'), '元の業務では、そこを使える人に見える記録')),
+      moved: opt(rNum('見られなくなった人から主な担当へ移したフォローの数')), path: opt(rStr('お客様の画面の場所')),
+    },
+  },
+  async invoke(args, ctx) {
+    const service = await serviceOf(ctx);
+    if (!service) return { ...UNAVAILABLE, done: false };
+    const name = str(args['account']);
+    const found = await service.findAccount(who(ctx), name);
+    const target = found.account ?? (found.hidden?.admin ? found.hidden.account : null);
+    if (!target) return { available: false, done: false, ...notFound(name, found) };
+    const path = crmAccountPath(target.id);
+    const action = str(args['action']);
+    const now = target.audience;
+    if (!['only', 'add', 'remove', 'company'].includes(action)) {
+      const d = await service.detail(who(ctx), target.id);
+      return { available: true, done: false, account: target.name, shared: !now, viewers: d?.audience.names ?? [], path };
+    }
+    let audience: CrmAudience | null = null;
+    if (action !== 'company') {
+      const [groups, users] = await Promise.all([ctx.repo.listGroups(ctx.tenantId), ctx.repo.listUsers(ctx.tenantId)]);
+      const flat = (s: string) => s.normalize('NFKC').replace(/\s/g, '').toLowerCase();
+      const picked: CrmAudience = { groups: [], users: [] };
+      const words = (Array.isArray(args['members']) ? args['members'] : []).map((x) => String(x).trim()).filter(Boolean);
+      if (!words.length) return { available: false, done: false, reason: '見せる人かグループの名前が要ります' };
+      for (const w of words) {
+        if (isSelfWord(w)) { picked.users.push(ctx.userId); continue; }
+        const key = flat(w);
+        const group = groups.find((g) => flat(g.name) === key);
+        if (group) { picked.groups.push(group.id); continue; }
+        const person = key.replace(/(さん|様|くん|ちゃん)$/, '');
+        const active = users.filter((u) => u.status === 'active');
+        const same = active.filter((u) => flat(u.email) === key || flat(u.displayName) === person);
+        const hits = same.length ? same : active.filter((u) => person && flat(u.displayName).includes(person));
+        if (hits.length !== 1) {
+          return {
+            available: false, done: false, reason: hits.length ? `「${w}」に当たる人がいくつもいます` : `「${w}」という人もグループも見つかりません`,
+            ...(hits.length ? { candidates: hits.map((u) => ({ id: u.id, label: u.displayName || u.email })) } : {}),
+          };
+        }
+        picked.users.push(hits[0]!.id);
+      }
+      if (action !== 'only' && !now) {
+        return { available: false, done: false, account: target.name, shared: true, path, reason: action === 'add' ? 'このお客様は会社で共有しているので、もう全員に見えています' : 'このお客様は会社で共有しています。見せる人を決めるときは、だれだけに見せるかを言ってください' };
+      }
+      if (action === 'remove' && picked.users.includes(target.ownerId)) return { available: false, done: false, account: target.name, path, reason: '主な担当は、いつも見せる人に入ります。外すには、先に担当を替えてください' };
+      audience = action === 'only' ? picked
+        : action === 'add' ? { groups: [...now!.groups, ...picked.groups], users: [...now!.users, ...picked.users] }
+          : { groups: now!.groups.filter((g) => !picked.groups.includes(g)), users: now!.users.filter((u) => !picked.users.includes(u)) };
+    }
+    const r = await service.setVisibility(who(ctx), target.id, audience);
+    if (!r.ok) return { available: false, done: false, account: target.name, path, reason: r.reason };
+    const outside = audience ? await service.outsideRecords(who(ctx), target.id) : [];
+    return { available: true, done: true, account: target.name, shared: !audience, viewers: r.names, elsewhere: outside.map((o) => `${o.label} ${o.count} 件`), moved: r.moved, path };
   },
 };
 
@@ -522,7 +620,7 @@ export const crmFollowupContext: Tool = {
     let id = str(args['followupId']);
     if (!id) {
       const found = await service.findAccount(who(ctx), str(args['account']));
-      if (!found.account) return { available: false, reason: 'お客様が分かりません', ...(found.candidates.length ? { candidates: found.candidates.map(candidateOf) } : {}) };
+      if (!found.account) return { available: false, ...notFound(str(args['account']), found) };
       const open = (await service.followups(who(ctx), { all: true })).filter((f) => f.accountId === found.account!.id && f.needsContact);
       if (open.length) id = open[0]!.id;
       else id = (await service.addFollowup(who(ctx), found.account.id, { title: 'お客様に連絡する', dueOn: crmDay(new Date()) })) ?? '';
@@ -589,4 +687,4 @@ export const crmFollowupSent: Tool = {
 };
 
 /** お客様との関係のツール（組み込みのツールに足す）。 */
-export const CRM_TOOLS: Tool[] = [crmFind, crmFollowups, crmLog, crmDealUpdate, crmPipeline, crmFollowupDone, crmAccountUpdate, crmStages, crmConsent, crmFollowupContext, crmFollowupDraft, crmFollowupSent];
+export const CRM_TOOLS: Tool[] = [crmFind, crmFollowups, crmLog, crmDealUpdate, crmPipeline, crmFollowupDone, crmAccountUpdate, crmVisibility, crmStages, crmConsent, crmFollowupContext, crmFollowupDraft, crmFollowupSent];

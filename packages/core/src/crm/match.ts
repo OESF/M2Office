@@ -1,5 +1,6 @@
 /**
- * @file お客様を見分ける決まり（仕様書 第60.4節）。名前の鍵・メールのドメイン・確かな一致と、AI に読ませる迷う組の見つけ方。
+ * @file お客様を見分ける決まり（仕様書 第60.4節）。名前の鍵・メールのドメイン・確かな一致と、AI に読ませる迷う組
+ * （名前が似たもの・代表の電話か番地までの住所が同じもの。第60.18.7節）の見つけ方。
  *
  * プログラムで確かなもの（同じドメイン・同じ名前の鍵）を先に結び、迷うもの（名前の一方が他方を含むなど）だけを AI に読ませる。
  * 迷ったときは結ばずに別のお客様にしておく（人に選ばせない。ADR-0028）。
@@ -85,4 +86,87 @@ export function ambiguousPairs(accounts: readonly { id: string; nameKey: string;
 /** 組の鍵（ID の小さいほうを先）。 */
 export function pairKey(a: string, b: string): [string, string] {
   return a < b ? [a, b] : [b, a];
+}
+
+/** 会社の代表とみなさない番号の頭（携帯と IP 電話）。 */
+const NOT_OFFICE = /^(?:070|080|090|050)/;
+
+/**
+ * 会社の代表の電話を比べる鍵（数字だけにし、国の番号 81 を 0 に戻す。第60.18.7節）。
+ *
+ * @returns 9 桁以上の数字。携帯の番号や、短すぎるもの（内線など）は空
+ */
+export function phoneKeyOf(phone: string): string {
+  const text = phone.normalize('NFKC');
+  let d = text.replace(/\D/g, '');
+  if (/^\s*\+\s*81/.test(text)) d = `0${d.slice(2).replace(/^0/, '')}`;
+  return d.length >= 9 && d.length <= 15 && !NOT_OFFICE.test(d) ? d : '';
+}
+
+/** 「一丁目」のような漢数字の丁目（1〜19）。 */
+const KANJI_CHOME = /([一二三四五六七八九]?十[一二三四五六七八九]?|[一二三四五六七八九])丁目/g;
+const KANJI_DIGIT: Record<string, number> = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+const kanjiNumber = (s: string): number => {
+  const [tens, ones] = s.includes('十') ? s.split('十') : ['', s];
+  return (s.includes('十') ? (tens ? KANJI_DIGIT[tens]! : 1) * 10 : 0) + (ones ? KANJI_DIGIT[ones]! : 0);
+};
+
+/**
+ * 住所を、番地までそろえた鍵にする（郵便番号・都道府県・空白・建物の名前と階を除き、「1丁目2番3号」と「1-2-3」をそろえる。第60.18.7節）。
+ *
+ * @returns 鍵。番地まで分からない住所（丁目までのものなど）は空
+ */
+export function addressKeyOf(address: string): string {
+  const s = address.normalize('NFKC').slice(0, 300)
+    .replace(/〒?\s*\d{3}-?\d{4}(?!\d)/, '').replace(/\s+/g, '')
+    .replace(/^(?:東京都|北海道|京都府|大阪府|[^都道府県\d]{2,3}県)/, '')
+    .replace(KANJI_CHOME, (_m, n: string) => `${kanjiNumber(n)}丁目`)
+    .replace(/[‐‑‒–—―−ーｰ](?=\d)/g, '-');
+  const body = s.replace(/丁目の?(?=\d)/g, '-').replace(/(?:番地の?|番の?|の)(?=\d)/g, '-');
+  const m = /^[^\d]{2,60}\d{1,6}(?:(?:-|条[東西南北]?|線[東西南北]?)\d{1,6}){0,5}/.exec(body);
+  if (!m) return '';
+  // 丁目や条で終わっていれば、番地が分からない
+  if (/^(?:丁目|条)/.test(body.slice(m[0].length))) return '';
+  return m[0].toLowerCase();
+}
+
+/** 同じ電話か住所を持つお客様が、これより多ければ組にしない（大きなビルや、代行の番号）。 */
+const SHARED_MAX = 5;
+
+/** 同じ会社かもしれない組と、そう考えたわけ。 */
+export interface CrmPair {
+  pair: [string, string];
+  /** `name` は名前が似ている、`phone` は代表の電話が同じ、`address` は番地まで同じ住所。 */
+  why: ('name' | 'phone' | 'address')[];
+}
+
+/**
+ * AI に読ませる組を集める。名前が似たもの（{@link ambiguousPairs}）に、代表の電話か番地までの住所が同じものを足す（第60.18.7節）。
+ * 電話や住所が同じだけでは結ばない（同じ建物の別の会社があるため）。ここで返すのは、AI に確かめさせる組だけ。
+ *
+ * @param judged すでに AI か人が答えた組（`a|b` の形。小さいほうを先）
+ */
+export function pairsToJudge(
+  accounts: readonly { id: string; nameKey: string; kind: string; phoneKeys: string[]; addressKeys: string[] }[], judged: ReadonlySet<string>, max: number,
+): CrmPair[] {
+  const out = new Map<string, CrmPair>();
+  for (const pair of ambiguousPairs(accounts, judged, max)) out.set(pair.join('|'), { pair, why: ['name'] });
+  const companies = accounts.filter((a) => a.kind === 'company');
+  for (const why of ['phone', 'address'] as const) {
+    const groups = new Map<string, string[]>();
+    for (const a of companies) for (const k of new Set(why === 'phone' ? a.phoneKeys : a.addressKeys)) groups.set(k, [...(groups.get(k) ?? []), a.id]);
+    for (const ids of groups.values()) {
+      if (ids.length < 2 || ids.length > SHARED_MAX) continue;
+      for (let i = 0; i < ids.length; i++) {
+        for (let j = i + 1; j < ids.length; j++) {
+          const pair = pairKey(ids[i]!, ids[j]!);
+          const key = pair.join('|');
+          if (judged.has(key)) continue;
+          const old = out.get(key);
+          if (old) { if (!old.why.includes(why)) old.why.push(why); } else if (out.size < max) out.set(key, { pair, why: [why] });
+        }
+      }
+    }
+  }
+  return [...out.values()];
 }
