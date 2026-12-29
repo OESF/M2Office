@@ -12,6 +12,22 @@ M2Office へのログインは、会社の **Google Workspace のアカウント
 
 申し込みに使ったアカウントが、そのまま M2Office の管理者になります。**申し込む前に、会社のアカウントでログインできることを確かめてください。**
 
+### プランの選び方
+
+**おすすめは Business Standard です。** 会社で使い続けると、メールと書類がたまっていきます。Standard なら、保存容量が 1 人あたり 2 TB あります。**Business Starter でも、次の表の違いを除いて、同じように使えます。**
+
+| 違うところ | Business Starter | Business Standard 以上 |
+|---|---|---|
+| 保存容量（1 人あたり。メール・ドライブ・写真の合計） | 30 GB | 2 TB 以上 |
+| Google Meet の文字起こしと録画 | 使えません | 使えます |
+| Meet の会議の後に、議事録を自動で作る | 動きません（文字起こしが無いため） | 動きます |
+
+Starter で議事録を作るときは、M2Office で会議を録音するか、録音のファイルを渡します。パソコンの Chrome か Edge なら、オンライン会議の相手の声も録れます。
+
+M2Office の AI は、次の節の Gemini の API キーで動きます。Google Workspace のプランに付いている Gemini の違いは、M2Office には影響しません。
+
+プランの内容は 2026 年 12 月に確かめたものです。契約の前に、Google の[プランの比較](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions)で最新の内容を確かめてください。
+
 ## 2. Gemini の API キー
 
 M2Office の AI は、会社の Gemini の API キーで動きます。AI の利用料は、Google から会社へ直接請求されます。
