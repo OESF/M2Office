@@ -197,7 +197,7 @@
 | API | `GET /v1/reservations`（`from`・`to`。15 日まで）、`GET /v1/reservations/mine`、`POST /v1/reservations`（重なれば 409 と `conflict`）、`PATCH`／`DELETE /v1/reservations/:id`、`POST /v1/reservations/:id/finish`、`GET`／`POST /v1/reservations/items`、`PATCH /v1/reservations/items/:id`、`PUT /v1/reservations/items/order` |
 | 表 | `reservable_items`・`reservations` と会社の設定 `reservations`（移行 093） |
 
-**段 1 で行っていないこと**（段 2 以降）: 繰り返しの予約、秘書の日程調整で会議と一緒に会議室を取ること、管理コンソールのリソースとのつなぎ（Q-182）、本物の Google カレンダーでの確かめ（開発の環境は見本のカレンダーで確かめた）。
+**段 1 で行っていないこと**（この版の時点。いまの残りは第24.4.4節。段 2 以降）: 繰り返しの予約、秘書の日程調整で会議と一緒に会議室を取ること、管理コンソールのリソースとのつなぎ（Q-182）、本物の Google カレンダーでの確かめ（開発の環境は見本のカレンダーで確かめた）。
 
 ### 37.18 段 2 の実装の決まり（第 0.277.0 版）
 
@@ -214,4 +214,4 @@
 | API | `POST /v1/reservations/series`、`GET`／`DELETE /v1/reservations/series/:id` |
 | 表 | `reservation_series` と、予約の繰り返しの印 `reservations.series_id`（移行 096） |
 
-**段 2 で行っていないこと**: 管理コンソールのリソースとのつなぎ（Q-182）、繰り返しの決まりそのものを後から変えること（止めて作り直す）、Google カレンダーの繰り返しの予定としてまとめること（回ごとの予定にしている）。
+**段 2 で行っていないこと**（この版の時点。いまの残りは第24.4.4節）: 管理コンソールのリソースとのつなぎ（Q-182）、繰り返しの決まりそのものを後から変えること（止めて作り直す）、Google カレンダーの繰り返しの予定としてまとめること（回ごとの予定にしている）。

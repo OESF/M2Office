@@ -243,7 +243,7 @@ LINE の一斉配信は、問い合わせの記録の段 3（LINE のつなぎ�
 | API | `GET`／`POST /v1/announcements`、`GET`／`PATCH`／`DELETE /v1/announcements/:id`、`GET /v1/announcements/:id/preview`、`POST /v1/announcements/:id/submit`、`POST /v1/announcements/:id/cancel`、`GET /v1/announcements/:id/copy`、`GET /v1/announcements/:id/screen.png`、`GET /v1/announcements/line/status`、`PUT /v1/admin/extensions/announcements/settings` |
 | 表 | `announcements`・`announcement_outputs` と会社の設定 `announcements`（移行 075） |
 
-**段 1 で行っていないこと**（段 2 以降）: メール（まとめてのメール）、休業の期間を覚える（第35.7節）、流す画面を選ぶ画面の欄、競合の分析からのお知らせの案（第36.9節）、本物の WordPress と LINE での確かめ（開発の環境は WordPress の無い形と見本の LINE で確かめた）。
+**段 1 で行っていないこと**（この版の時点。いまの残りは第24.4.4節。段 2 以降）: メール（まとめてのメール）、休業の期間を覚える（第35.7節）、流す画面を選ぶ画面の欄、競合の分析からのお知らせの案（第36.9節）、本物の WordPress と LINE での確かめ（開発の環境は WordPress の無い形と見本の LINE で確かめた）。
 
 ### 35.18 段 2 の実装の決まり（第 0.244.0 版）
 
@@ -264,7 +264,7 @@ LINE の一斉配信は、問い合わせの記録の段 3（LINE のつなぎ�
 | API | `GET /v1/announcements/:id/recipients`（メールの宛先の名前とアドレス）。`PATCH /v1/announcements/:id` に `mailContactIds` と `texts.mail` を足した |
 | 表 | `announcements.mail_contact_ids`、`announcement_outputs` の出し先に `mail`、`bulk_mails.from_mailbox`（移行 077） |
 
-**段 2 で行っていないこと**（後で）: 本物の WordPress・LINE・窓口のアカウントでの確かめ（開発の環境は見本の口で確かめた）。秘書が予定の候補を出すときに休業日を避けること・Webの分析で休業の月を添えること・流す画面を選ぶ欄は、第 0.247.0 版で実装した。
+**段 2 で行っていないこと**（この版の時点。いまの残りは第24.4.4節。後で）: 本物の WordPress・LINE・窓口のアカウントでの確かめ（開発の環境は見本の口で確かめた）。秘書が予定の候補を出すときに休業日を避けること・Webの分析で休業の月を添えること・流す画面を選ぶ欄は、第 0.247.0 版で実装した。
 
 ### 35.19 メールの宛先を絞る（第 0.260.0 版）
 

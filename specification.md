@@ -1,9 +1,9 @@
 ---
 title: M2Office 仕様書
-version: 0.844.3
+version: 0.845.0
 status: draft
 created: 2026-09-20
-updated: 2026-12-29
+updated: 2026-12-30
 owner: 三浦
 tags: [M2Office, specification, ai-agent, sme, saas, platform, google-workspace, gemini, secretary-agent]
 ---
@@ -49,6 +49,7 @@ tags: [M2Office, specification, ai-agent, sme, saas, platform, google-workspace,
 | 画面を確認する | 第6.1節（ワークスペース）→ 第6.5節（個人設定）→ 第6.6節（管理者ページ）→ 第6.7節（ダッシュボード）→ 第6.10節（ヘルプ） |
 | 運営を設計する | 第23章（運営バックヤード。第23.8節がマスター管理画面） |
 | いま何ができているかを知る | 第24.4節（現在の実装状況） |
+| **何が残っているかを知る** | 第24.4.4節（残っているものの台帳） |
 
 **急ぐ場合は、第1.3節（事業機会）と第2.3節（共通基盤と拡張）の 2 節だけで骨子が分かる。**
 

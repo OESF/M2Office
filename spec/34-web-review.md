@@ -216,7 +216,7 @@ Search Console とアナリティクスの数字から、**直すと効きそう
 | API | `GET /v1/web-review`（状態といちばん新しい便り）、`GET /v1/web-review/reports`、`GET /v1/web-review/reports/:month`、`POST /v1/admin/extensions/web-review/connect`、`DELETE /v1/admin/extensions/web-review/connection`、`GET /v1/admin/extensions/web-review/candidates`、`PUT /v1/admin/extensions/web-review/selection` |
 | 表 | `web_review_reports`（月の便り）と会社の設定 `webReview`。会社の鍵の置き場の種類に `web_review` を足した（移行 079） |
 
-**段 1 で行っていないこと**（段 2 以降）: 直すべき所（Search Console・PageSpeed Insights）・依頼文から送ること・コラムの作成とのつなぎ（第34.8節）・問い合わせの記録との突き合わせ（第34.9節）・`web_review_findings` と `web_page_metrics`、本物のアナリティクスと Search Console での確かめ（Google Cloud の側の準備が要る）。
+**段 1 で行っていないこと**（この版の時点。いまの残りは第24.4.4節。段 2 以降）: 直すべき所（Search Console・PageSpeed Insights）・依頼文から送ること・コラムの作成とのつなぎ（第34.8節）・問い合わせの記録との突き合わせ（第34.9節）・`web_review_findings` と `web_page_metrics`、本物のアナリティクスと Search Console での確かめ（Google Cloud の側の準備が要る）。
 
 ### 34.19 段 2 の実装の決まり（第 0.246.0 版）
 
@@ -254,7 +254,7 @@ Search Console とアナリティクスの数字から、**直すと効きそう
 - **まだ知らないページと、読めなかったページを分ける**: 検査の「読めたか」が分からない（`PAGE_FETCH_STATE_UNSPECIFIED`）は、Google がまだ読みに来ていないという意味で、ページの不具合ではない。まだ知らないページは 1 ページずつ出さず、**1 件にまとめて**、サイトマップを送ることと、送ってあれば待てばよいことを伝える
 - **わけは、Google の答えに書いてあることだけを言う**: robots.txt で止めている・noindex の指定・見つからない（404）・サーバーのエラーなどを言い分け、どれでもなければ考えられることとして伝える
 
-**段 2 で行っていないこと**（後で）: 依頼文を承認の後に M2Office から送ること、コラムの作成の週 1 回のテーマ案（第32.6節。コラムの作成の段 2）への受け渡し、月の便りに競合の要点と検索で負けている言葉を添えること（第36.20節）、問い合わせの記録との突き合わせ（段 3）、本物のアナリティクス・Search Console・PageSpeed Insights での確かめ。
+**段 2 で行っていないこと**（この版の時点。いまの残りは第24.4.4節。後で）: 依頼文を承認の後に M2Office から送ること、コラムの作成の週 1 回のテーマ案（第32.6節。コラムの作成の段 2）への受け渡し、月の便りに競合の要点と検索で負けている言葉を添えること（第36.20節）、問い合わせの記録との突き合わせ（段 3）、本物のアナリティクス・Search Console・PageSpeed Insights での確かめ。
 
 ### 34.20 段 3 とほかの拡張とのつなぎの実装の決まり（第 0.247.0 版）
 
