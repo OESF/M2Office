@@ -54,10 +54,12 @@ export interface PublicMaterials {
 export function urlsIn(texts: string[]): string[] {
   const found = texts.flatMap((t) => t.match(/https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+/g) ?? []);
   return [...new Set(found.map((u) => {
-    let url = u.replace(/[.,;:!?'*]+$/, '');
+    // 頭から「#」の前まで。終わりの記号は 1 字ずつ外す（正規表現だと、同じ記号が長く続く文で遅くなる）
+    let url = u.split('#', 1)[0]!;
+    while (/[.,;:!?'*]$/.test(url)) url = url.slice(0, -1);
     // 「（https://…/）」のように、かっこで囲んだ中の URL
     if (url.endsWith(')') && !url.includes('(')) url = url.slice(0, -1);
-    return url.replace(/#.*$/, '');
+    return url;
   }))];
 }
 

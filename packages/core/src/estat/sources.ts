@@ -63,7 +63,7 @@ export interface EstatSource {
 
 /** 分類の名前から、頭の番号と、表の中だけの断りを外す（「1001 うるち米Ａ」「Ｇ情報通信業」「75宿泊業（※…を除く）」）。 */
 export const plainName = (c: Pick<EstatClass, 'name'>): string =>
-  c.name.replace(/（※[^）]*）/g, '').replace(/^(?:[Ａ-Ｚ]|\d+(?:\.\d+)*[a-z]?|\d\*)\s*(?=[^\d\s歳年月人,～〜])/, '').replace(/^うち/, '').trim() || c.name;
+  c.name.replace(/（※[^（）]*）/g, '').replace(/^(?:[Ａ-Ｚ]|\d+(?:\.\d+)*[a-z]?|\d\*)\s*(?=[^\d\s歳年月人,～〜])/, '').replace(/^うち/, '').trim() || c.name;
 
 const n = (v: number, digits = 1): string => v.toLocaleString('ja-JP', { maximumFractionDigits: digits });
 const signed = (v: number): string => `${v > 0 ? '+' : ''}${n(v)}%`;
@@ -91,7 +91,7 @@ const place = (a: EstatClass | undefined): string => (a ? plainName(a) : '全国
 export const ESTAT_SOURCES: EstatSource[] = [
   {
     id: 'prices', label: '消費者物価指数', code: '00200573', title: /^消費者物価指数（\d{4}年基準）$/, known: '0004052037',
-    use: '家庭が買う品物とサービスの値段の動き（月ごと）。小麦粉・バター・卵・ケーキ・外食・理髪料・電気代・ガソリン・家賃・月謝など。会社どうしの仕入れ値や、金額そのものは分からない',
+    use: '家庭が買う約 700 の品物とサービスの値段の動き（月ごと）。野菜・果物・肉・魚・パン・菓子・酒とその材料、外食、理美容、電気・ガス・ガソリン、家賃、習い事、衣類、日用品、宿泊など。会社どうしの仕入れ値や、金額そのものは分からない',
     axis: 'cat01', word: '品目', itemsMax: 6, tabs: ['指数', '前年同月比'],
     // いちばん新しい月は、全国の値がまだ無いことがあるので、3 か月分と、それぞれの 1〜3 年前を引く
     times: (all) => {
@@ -116,7 +116,7 @@ export const ESTAT_SOURCES: EstatSource[] = [
   },
   {
     id: 'household', label: '家計調査', code: '00200561', title: /^品目分類 品目分類（\d{4}年改定）（総数：金額）$/, name: /二人以上の世帯/, known: '0004023601',
-    use: '1 世帯が何にいくら使ったか（月ごと）。ケーキ・菓子・外食・カット代・歯科診療代・補習教育（塾）・医薬品・旅行など。1 人暮らしの世帯と、会社の支出は入らない',
+    use: '1 世帯が何にいくら使ったか（月ごと）。野菜・果物・肉・魚・パン・菓子・酒、外食、理美容、歯科などの診療代、塾、医薬品、旅行など。1 人暮らしの世帯と、会社の支出は入らない',
     axis: 'cat01', word: '品目', itemsMax: 5, tabs: ['金額'], fixed: { cat02: '^二人以上の世帯（2000年' }, nation: true,
     item: (c) => c.unit === '円' && /^(?:0011|0[1-9]|10)/.test(c.code),
     times: (all) => all.filter(isMonth).slice(0, 26),
@@ -210,7 +210,7 @@ export const ESTAT_SOURCES: EstatSource[] = [
   },
   {
     id: 'offices', label: '経済センサス‐活動調査', code: '00200553', title: /^産業\(小分類\)別全事業所数－全国、都道府県、市区町村$/, known: '0004005687',
-    use: '市区町村ごと・業種ごとの、店や事業所の数（5 年に 1 度）。同じ町に同業が何軒あるかが分かる。美容業・歯科診療所・学習塾・そば店・菓子の小売など細かい業種まである。売上と、店の名前は分からない',
+    use: '市区町村ごと・業種ごとの、店や事業所の数（5 年に 1 度）。同じ町に同業が何軒あるかが分かる。理美容・診療所・整体や鍼灸などの施術（療術業など）・学習塾・飲食店・小売・工場・建設など、約 700 の細かい業種がある。売上と、店の名前は分からない',
     axis: 'cat01', word: '業種', itemsMax: 3, tabs: ['事業所数'], times: years(1),
     item: (c) => !c.name.startsWith('管理，補助的'),
     note: 'その年の 6 月の数。その後の開店と閉店は入らない',

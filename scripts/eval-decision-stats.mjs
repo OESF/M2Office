@@ -54,7 +54,7 @@ const byId = new Map(ESTAT_SOURCES.map((s) => [s.id, s]));
 
 // 問題集の答えが、本物の分類にあるか
 const lists = new Map(await Promise.all(ESTAT_SOURCES.map(async (s) => { const m = await reader.meta(s); return [s.id, { items: m.axes[s.axis].filter((c) => !s.item || s.item(c)).map(plainName), areas: m.axes.area ?? [] }]; })));
-const wrongCases = cases.flatMap((c) => [...(c.expect.must ?? []), ...(c.expect.any ?? [])].flatMap((e) => {
+const wrongCases = cases.flatMap((c) => [...(c.expect.must ?? []), ...(c.expect.any ?? []), ...(c.expect.not ?? [])].flatMap((e) => {
   const l = lists.get(e.stat);
   if (!l) return [`${c.name}: 統計「${e.stat}」が一覧に無い`];
   return [...(l.items.some((x) => new RegExp(e.item).test(x)) ? [] : [`${c.name}: 「${e.item}」が ${byId.get(e.stat).label} の分類に無い`]),
@@ -117,6 +117,7 @@ function differences(e, got) {
   for (const m of e.must ?? []) if (!got.picks.some((p) => hits(p, m))) out.push(`${label(m)}を選んでいない`);
   if (e.any && !e.any.some((m) => got.picks.some((p) => hits(p, m)))) out.push(`${e.any.map(label).join('・')}のどれも選んでいない`);
   for (const s of e.never ?? []) if (got.picks.some((p) => p.source === s)) out.push(`関係の無い${byId.get(s).label}を選んだ`);
+  for (const m of e.not ?? []) for (const p of got.picks) for (const i of p.items) if (p.source === m.stat && new RegExp(m.item).test(plainName(i))) out.push(`違う分類「${plainName(i)}」を選んだ`);
   if (e.none && got.picks.length) out.push('統計の要らない判断で選んだ');
   if (e.atMost !== undefined && got.picks.length > e.atMost) out.push(`${got.picks.length} つ選んだ`);
   if (e.missing && !got.missing.length) out.push('一覧で分からないものを挙げていない');
