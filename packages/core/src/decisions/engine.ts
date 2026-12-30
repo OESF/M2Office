@@ -25,7 +25,7 @@ import { silentLogger, type Logger } from '../log/logger.js';
 import { citesBooks, ungroundedSentences } from './books.js';
 import { materialNumbers, parseJsonObject, parseSpeech, splitReport, type ParsedClaim } from './format.js';
 import {
-  JUDGE_SYSTEM, UNVERIFIED, claimLine, compareAsk, debateContext, digAsk, framingAsk, materialsText, reportAsk, roleSystem, speechAsk, summaryAsk,
+  DECISION_JUDGE_SYSTEM, UNVERIFIED, claimLine, compareAsk, debateContext, digAsk, framingAsk, materialsText, reportAsk, roleSystem, speechAsk, summaryAsk,
 } from './prompts.js';
 import { reviewReport, type DecisionReviewSources } from './review.js';
 import type { DecisionStore, StoredDecision } from './store.js';
@@ -445,7 +445,7 @@ class RunContext {
     const viewpoints = debate === 1 ? session.viewpoints : [...session.viewpoints].reverse();
     const context = await this.contextFor(session, debate, viewpoints, issue ?? null);
     const res = await this.call('advanced', [
-      { role: 'system', content: JUDGE_SYSTEM },
+      { role: 'system', content: DECISION_JUDGE_SYSTEM },
       { role: 'user', content: summaryAsk({ context, label, claims: mine, leans: [...lastLean.values()], final, ...(issue ? { issue } : {}) }) },
     ]);
     const j = parseJsonObject(res.text) ?? {};
@@ -518,7 +518,7 @@ class RunContext {
     const max = Math.min(DECISION_LIMITS.digIssuesMax, candidates.length, remaining);
     const viewpoints = debate === 1 ? session.viewpoints : [...session.viewpoints].reverse();
     const context = await this.contextFor(session, debate, viewpoints, null);
-    const res = await this.call('advanced', [{ role: 'system', content: JUDGE_SYSTEM }, { role: 'user', content: digAsk({ context, candidates, max }) }]);
+    const res = await this.call('advanced', [{ role: 'system', content: DECISION_JUDGE_SYSTEM }, { role: 'user', content: digAsk({ context, candidates, max }) }]);
     const j = parseJsonObject(res.text) ?? {};
     const picked = (Array.isArray(j['digs']) ? j['digs'] as Record<string, unknown>[] : [])
       .map((d) => ({ issue: s(d['issue'], 40), question: s(d['question'], 200) }))
@@ -542,7 +542,7 @@ class RunContext {
     if (!d.question) {
       // 人が選んだ論点は、決着させたい問いを判定の役が書く
       const context = await this.contextFor(session, debate, viewpoints, d.issue);
-      const res = await this.call('advanced', [{ role: 'system', content: JUDGE_SYSTEM }, { role: 'user', content: digAsk({ context, candidates: [d.issue], max: 1 }) }]);
+      const res = await this.call('advanced', [{ role: 'system', content: DECISION_JUDGE_SYSTEM }, { role: 'user', content: digAsk({ context, candidates: [d.issue], max: 1 }) }]);
       const j = parseJsonObject(res.text) ?? {};
       const first = Array.isArray(j['digs']) ? (j['digs'] as Record<string, unknown>[])[0] : undefined;
       d = { ...d, question: s(first?.['question'], 200) || `論点「${d.issue}」はどちらが正しいか` };
@@ -586,7 +586,7 @@ class RunContext {
   /** 2 つの討論の突き合わせ（第43.6.4節）。 */
   async compare(session: StoredDecision): Promise<DecisionComparison> {
     const [one, two] = await Promise.all([this.debateDigest(1), this.debateDigest(2)]);
-    const res = await this.call('advanced', [{ role: 'system', content: JUDGE_SYSTEM }, { role: 'user', content: compareAsk({ question: session.question, one, two }) }]);
+    const res = await this.call('advanced', [{ role: 'system', content: DECISION_JUDGE_SYSTEM }, { role: 'user', content: compareAsk({ question: session.question, one, two }) }]);
     const j = parseJsonObject(res.text) ?? {};
     const comparison: DecisionComparison = {
       agreement: j['agreement'] === 'agree' ? 'agree' : 'split',
@@ -605,7 +605,7 @@ class RunContext {
   /** 判定の役に、途中の文を見せずに書かせる（点検が終わるまで出さない報告のため）。 */
   private async compose(content: string): Promise<string> {
     let text = '';
-    const res = await completeStreaming(this.llm, { tier: 'advanced', messages: [{ role: 'system', content: JUDGE_SYSTEM }, { role: 'user', content }] }, (chunk) => { text += chunk; });
+    const res = await completeStreaming(this.llm, { tier: 'advanced', messages: [{ role: 'system', content: DECISION_JUDGE_SYSTEM }, { role: 'user', content }] }, (chunk) => { text += chunk; });
     this.addCost(res);
     return text || res.text;
   }

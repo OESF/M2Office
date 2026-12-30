@@ -15,7 +15,7 @@ import {
   type Subsidy, type WebReviewNumber, type WebReviewReport,
 } from '@m2office/shared';
 import { reviewMarkdown, reviewTitle } from '../crm/forecast.js';
-import { rowText } from '../decisions/lookback.js';
+import { inOneLine, rowText } from '../decisions/lookback.js';
 import { INCIDENT_IMPACT_LABEL, serviceIncidentsOf, type ServiceReport } from '../ops/incidents.js';
 
 /** 文書として書き出す中身（本文は Markdown）。 */
@@ -200,9 +200,9 @@ function followLines(d: DecisionDetail): string[] {
   const f = d.follow;
   if (!f.outcomes.length) return [];
   const value = (v: { value: number | null; period: string; missing: string }, unit: DecisionCheck['unit']): string => (v.value === null ? v.missing || '取得できなかった' : `${decisionNumberText(v.value, unit)}（${decisionPeriodText(v.period)}）`);
-  const cell = (t: string): string => t.replace(/\|/g, '｜').replace(/\s*\n\s*/g, ' ');
+  const cell = (t: string): string => inOneLine(t.replace(/\|/g, '｜'));
   return [
-    '## 決めたこと', '', ...f.outcomes.map((o) => `- ${decisionOutcomeLine(o)}${o.note ? `: ${o.note.replace(/\s*\n\s*/g, ' ')}` : ''}`), '',
+    '## 決めたこと', '', ...f.outcomes.map((o) => `- ${decisionOutcomeLine(o)}${o.note ? `: ${inOneLine(o.note)}` : ''}`), '',
     ...(f.checks.length ? [
       '## 確かめること', '', '| 見るもの | 決めたとき | やめる目安 | いま |', '|---|---|---|---|',
       ...f.checks.map((c) => `| ${cell(c.paramName ? `${c.what}（${c.paramName}）` : c.what)} | ${c.source === 'ask' ? '' : value(c.baseline, c.unit)} | ${cell(decisionStopText(c))} | ${cell(c.source === 'ask' ? c.answer ?? 'まだ答えがありません' : c.values[0] ? value(c.values[0], c.unit) : '')} |`), '',

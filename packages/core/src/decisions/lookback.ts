@@ -34,6 +34,9 @@ const str = (v: unknown, max: number): string => (typeof v === 'string' ? v.trim
 const POINTS_MAX = 10;
 const POINT_CHARS = 1000;
 
+/** 改行を空白にして 1 行にする（長い空白が続いても遅くならないように、正規表現を使わない）。 */
+export const inOneLine = (t: string): string => t.split('\n').map((x) => x.trim()).filter(Boolean).join(' ');
+
 /** 表の 1 行を文にする。 */
 export function rowText(r: DecisionLookbackRow): string {
   const stop = decisionStopText(r);
@@ -82,7 +85,7 @@ export function lookbackText(answer: unknown, i: LookbackInput): LookbackText {
   const o = (answer && typeof answer === 'object' ? answer : {}) as Record<string, unknown>;
   const allowed = [...i.table.map(rowText), ...i.others, reportText(i.report), i.outcome.note, i.question];
   const sections = FIELDS[i.kind].flatMap(([key, heading]) => {
-    const points = (Array.isArray(o[key]) ? o[key] as unknown[] : []).map((x) => str(x, POINT_CHARS).replace(/\s*\n\s*/g, ' ')).filter(Boolean).slice(0, POINTS_MAX);
+    const points = (Array.isArray(o[key]) ? o[key] as unknown[] : []).map((x) => inOneLine(str(x, POINT_CHARS))).filter(Boolean).slice(0, POINTS_MAX);
     if (!points.length) return [];
     const unverified = points.flatMap((p) => ungroundedSentences(p, allowed));
     return [{ heading, body: points.map((p) => `- ${p}`).join('\n'), ...(unverified.length ? { unverified } : {}) }];

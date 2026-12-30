@@ -19,7 +19,7 @@ const REPORT_CHARS = 3000;
 
 /** 数字のある文と表の行を外す。 */
 export function withoutNumbers(text: string): string {
-  return text.split(/(?<=[。！？\n])/).filter((t) => !numbersIn(t).length && !/[〇一二三四五六七八九十百千]+(?:円|万|億|割|パーセント)/.test(t)).join('').trim();
+  return text.split(/(?<=[。！？\n])/).filter((t) => !numbersIn(t).length && !/[〇一二三四五六七八九十百千](?:円|万|億|割|パーセント)/.test(t)).join('').trim();
 }
 
 /** 近い問いの相談を AI に選ばせる。 */

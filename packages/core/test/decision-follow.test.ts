@@ -8,11 +8,13 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
-import { DEFAULT_TENANT_SETTINGS, type DecisionNumberKey, type DecisionOutcome, type DecisionReport, type TenantSettings } from '@m2office/shared';
+import { DECISION_NUMBERS, DEFAULT_TENANT_SETTINGS, type DecisionNumberKey, type DecisionOutcome, type DecisionReport, type TenantSettings } from '@m2office/shared';
 import {
   DecisionNumbers, DecisionService, MemoryDecisionStore, NUMBER_HIDDEN, PostgresDecisionStore, checkDrafts, countStockouts, decisionNumbers, hasCrossed, decisionReportContent, decisionsBrief, decisionsDecide, decisionsFind, lookbackText,
   previousMaterials, withoutNumbers, type ChecksInput, type LlmProvider, type LlmRequest, type LlmResponse, type NumberSource, type Repository, type ToolContext,
 } from '../src/index.js';
+import { checksFaults, makeChecks } from '../src/decisions/checks.js';
+import { inOneLine } from '../src/decisions/lookback.js';
 import type { FileStore } from '../src/files/store.js';
 import { dbTest } from './db.js';
 
@@ -48,6 +50,29 @@ test('確かめること: 目安は、引用した文に本当にある数だけ
   assert.equal(checkDrafts({ checks: [{ ...RATE, stop: { ...RATE.stop, value: 25 } }] }, input()).checks[0]!.stop, null);
   const soap = checkDrafts({ checks: [{ what: '使った量', source: 'inventory.usage', param: '石けん（個）' }, { what: '問い合わせ', source: 'inquiries.count', param: '' }] }, input()).checks;
   assert.deepEqual(soap.map((c) => [c.source, c.param]), [['inventory.usage', 'i1'], ['inquiries.count', '']]);
+});
+
+test('確かめること: 一言に書かれた見たいことが抜けていたら、わけを伝えて 1 度だけ答え直させる。名前の書き方の違いは受ける', async () => {
+  const wants = input({ outcome: { ...OUTCOME, note: '石けんの使う量が減らないかを見たい' } });
+  const missed = { asked: ['石けんの使う量'], checks: [{ ...RATE, for: 0 }], lookOn: '2027-04-10' };
+  const good = { ...missed, checks: [{ for: 1, what: 'inventory.usage', source: '月に使った量', param: '石けん' }, { ...RATE, for: 0 }] };
+  assert.match(checksFaults(missed, wants).join(), /asked の 1 番「石けんの使う量」/);
+  const answers: unknown[] = [missed, good];
+  const asks: string[] = [];
+  const complete = async (r: LlmRequest): Promise<LlmResponse> => { asks.push(r.messages.at(-1)!.content); return { text: JSON.stringify(answers.shift()), tokensUsed: 1 }; };
+  const label = DECISION_NUMBERS['inventory.usage'].label;
+  good.checks[0]!.source = label;
+  const made = await makeChecks({ name: 'fake', complete }, wants);
+  assert.equal(asks.length, 2);
+  assert.match(asks[1]!, /石けんの使う量/);
+  assert.deepEqual(made.checks.map((c) => [c.what, c.source, c.param]), [[label, 'inventory.usage', 'i1'], ['粗利率', 'books.gross_rate', '']]);
+  // 選べない名前・読めない数字・本文に無い引用は、わけを挙げる。合っていれば何も挙げない
+  assert.deepEqual(checksFaults(good, wants), []);
+  const bad = checksFaults({ checks: [{ what: 'a', source: 'inventory.usage', param: 'シャンプー' }, { what: 'b', source: 'books.unknown' }, { ...RATE, stop: { ...RATE.stop, quote: '書かれていない文' } }, { ...RATE, stop: { ...RATE.stop, value: 25 } }] }, wants);
+  assert.deepEqual(bad.map((x) => /param|source|quote は|value/.exec(x)![0]), ['param', 'source', 'quote は', 'value']);
+  assert.match(checksFaults({ checks: [] }, wants).join(), /checks が空です/, '一言の中の「空にする」に従わせない');
+  assert.match(checksFaults({ checks: [{ what: '使った量', source: 'ask', near: 'inventory.usage', same: true }] }, wants).join(), /「inventory\.usage」で足りる/);
+  assert.match(checksFaults({ asked: ['粗利率が 30% を下回ったらやめる'], checks: [{ for: 1, what: '粗利率', source: 'books.gross_rate', stop: null }] }, wants).join(), /数が書かれています/);
 });
 
 test('振り返る日: AI が決めるのは 1〜6 か月後。本人が言った時期は、そのとおりにする', () => {
@@ -213,6 +238,10 @@ test('「3 か月続けて」の目安: 続いた月がそろうまで、越え�
   assert.equal(read('粗利率が 30% を下回ったら、見直す', 3).stop, null);
   assert.equal(read('粗利率が 30% を下回る月が続くなら、見直す', 2).stop?.months, 2);
   assert.equal(read('粗利率が 30% を下回ったら、続けるのをやめる', 1).stop?.months, 1);
+  // 向きが引用と逆なら、数にしない（越えていないのに知らせてしまわないように）
+  assert.equal(read('粗利率が 30% を超えたら、広げる', 1).stop, null);
+  assert.equal(read('粗利率が 30% を超えていなければ、見直す', 1).stop?.when, 'below');
+  assert.equal(read('仕事が増えても、粗利率が 30% を下回ったら見直す', 1).stop?.when, 'below');
 });
 
 test('目安の見張り: 月が出そろってから見て、越えた日に 1 度だけ知らせる。戻ってまた越えたら、もう一度知らせる', async () => {
@@ -485,6 +514,14 @@ test('数字の出どころ: 終わった月の会社全体の数だけを読む
   assert.deepEqual((await read('members.count'))[1], NUMBER_HIDDEN);
   const keys = (await n.available(boss, { books: false, sales: false })).map((x) => x.key);
   assert.ok(!keys.some((k) => /^(books|crm|members|inventory)\./.test(k)) && keys.includes('projects.late_tasks'), '使わない相談・使えない機能・選べる品目の無いものは出さない');
+});
+
+test('空白や漢数字が長く続く文でも、処理が遅くならない', () => {
+  const started = Date.now();
+  assert.equal(inOneLine(`a${' '.repeat(200_000)}b`).length, 200_002);
+  assert.equal(inOneLine('一 \n\n  二\n'), '一 二');
+  assert.equal(withoutNumbers('千'.repeat(200_000)).length, 200_000);
+  assert.ok(Date.now() - started < 3000);
 });
 
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';

@@ -96,6 +96,17 @@ test('点検: できなかったとき・直しが崩れたとき・止めたと
   assert.equal(decisionReviewLine(stopped.review), '別の AI の点検を行えませんでした（途中で止めたため）');
 });
 
+test('点検: 直しの返事だけで報告の全文が無ければ、1 度だけ頼み直す。見出しが減った報告は届けない', async () => {
+  const asks: string[] = [];
+  const answers = ['直しました。', FIXED];
+  const got = await reviewReport(REPORT, SOURCES, { review: reviewer([[WRONG], [GOOD]]), revise: async (ask) => { asks.push(ask); return answers.shift()!; } });
+  assert.deepEqual([got.text, results(got.review), asks.length], [FIXED, ['confirmed', 'fixed'], 2]);
+  assert.match(asks[0]!, /報告の全文[\s\S]*報告を最後まで書いた後に付けます。$/, '頼みは、書くものの指示で終える');
+  assert.match(asks[1]!, /全文がありませんでした/);
+  const half = await reviewReport(REPORT, SOURCES, { review: reviewer([[WRONG]]), revise: async () => FIXED.split('## 進めるなら')[0]! });
+  assert.deepEqual([half.text, results(half.review)], [REPORT, ['unfixed']]);
+});
+
 test('討論から: 点検の途中で削除したら、報告をまとめ直さない', async () => {
   const store = new MemoryDecisionStore();
   let drafts = 0;

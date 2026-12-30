@@ -88,7 +88,18 @@ function differences(e, got) {
   return out;
 }
 
-const llm = tenantSub ? await tenantLlm(tenantSub) : platformAi(process.env).llm;
+const base = tenantSub ? await tenantLlm(tenantSub) : platformAi(process.env).llm;
+/** 窓口の「混み合っている」（429）は、待ってから頼み直す。測りたいのは答えの中身で、窓口の混み具合ではないため。 */
+const llm = Object.assign(Object.create(base), {
+  async complete(req) {
+    for (let n = 1; ; n++) {
+      try { return await base.complete(req); } catch (e) {
+        if (n > 4 || !String(e?.message ?? e).includes('429')) throw e;
+        await new Promise((r) => { setTimeout(r, n * 15_000); });
+      }
+    }
+  },
+});
 if (!tenantSub && llm.name !== 'gemini') { console.error('GEMINI_API_KEY がありません（会社の鍵で回すときは --tenant <サブドメイン>）'); process.exit(1); }
 if (llm.name === 'unconfigured') { console.error(`会社「${tenantSub}」の推論が設定されていません`); process.exit(1); }
 

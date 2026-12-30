@@ -20,7 +20,7 @@ export const DECISION_REVIEW_ASPECTS = [
   '3. **見立てと論点の表**: 見立てと、その理由が、論点の表の優勢と食い違っていないか。慎重が優勢の論点が並ぶのに、条件も付けずに進めてよいとしているなら誤りです。優勢と違う見立てでも、理由を書いて説明していれば誤りではありません。',
   '4. **やめる目安と前提**: 進めてよい（条件つきを含む）とする報告に、やめる目安があるか。推測で議論した大事な点が「確かめていない前提」に書かれているか。',
   '5. **主張の番号**: 「議論の流れ」と「分かれ目」が挙げた番号の主張が、記録の中身・話し手・状態と合っているか。',
-  '6. **確かめられる形**: 見る数字とやめる目安が、後で確かめられる形か（何が・いくつになったら・いつまでに）。「様子を見て戻す」のように、どれかが欠けていれば誤りです。',
+  '6. **確かめられる形**: やめる目安が、後で確かめられる形か（何が・いくつになったら・いつまでに）。「様子を見て戻す」のように、どれかが欠けていれば誤りです。見る数字は、何を見るかが分かればよく、いくつ・いつまでにが無くても誤りではありません。',
   '',
   '次のものは誤りにしないでください。',
   '- 条件・やめる目安・最初の一歩に書かれた率・額・期間（判定の役の案なので、材料に無くてよい）',
@@ -44,6 +44,20 @@ export interface DecisionReviewSources {
   claims: string;
   /** 論点の表（論点ごとの優勢と、その理由。突き合わせの結果も） */
   issues: string;
+}
+
+/** 直しの頼みの終わりに置く指示。指摘への返事だけや、直した所だけでなく、報告の全文を書かせる。 */
+const REWRITE = [
+  '',
+  '# 書くもの',
+  '指摘を直した**報告の全文**を、「## 見立て」から始めて、前の答えと同じ見出しで最後まで書いてください。直していない所も省かずに写します。',
+  '「直しました」のような返事だけで終えないでください。「## 点検への返答」は、報告を最後まで書いた後に付けます。',
+].join('\n');
+
+/** 報告の形が保たれているか（前の報告にあった見出しが、どれも残っている）。 */
+function keepsShape(next: string, before: string): boolean {
+  const have = new Set(splitReport(next).map((s) => s.heading));
+  return have.has('見立て') && splitReport(before).every((s) => have.has(s.heading));
 }
 
 /** 点検に要るもの。 */
@@ -71,7 +85,7 @@ const samePoint = (p: DecisionReviewPoint, f: ReviewFinding): boolean =>
  *
  * @param draft 判定の役が書いた報告（見出しつきの文）
  * @returns 届ける報告の文と、点検の結果。点検できなくても報告は返す（点検していないことを結果に書く）
- * @remarks 直した報告の形が崩れたとき（「見立て」の見出しが消えたなど）は、直す前の報告を届け、直せなかった点として残す
+ * @remarks 直した報告の形が崩れたとき（前の報告にあった見出しが消えたなど）は、1 度だけ頼み直す。それでも崩れていれば、直す前の報告を届け、直せなかった点として残す
  */
 export async function reviewReport(draft: string, sources: DecisionReviewSources, deps: DecisionReviewDeps): Promise<{ text: string; review: DecisionReview }> {
   const given = [
@@ -106,15 +120,17 @@ export async function reviewReport(draft: string, sources: DecisionReviewSources
     }
 
     await deps.onPhase?.('revise');
-    let revised = '';
     let failure = '';
+    let rewritten = splitReply('');
     try {
-      revised = await deps.revise(revisionAsk(text, must));
+      const ask = `${revisionAsk(text, must)}\n${REWRITE}`;
+      rewritten = splitReply(await deps.revise(ask));
+      if (!keepsShape(rewritten.answer, text)) rewritten = splitReply(await deps.revise(`${ask}\n\n前に頼んだときは、報告の全文がありませんでした。見出しを 1 つも省かずに書いてください。`));
     } catch (err) {
       failure = err instanceof Error ? err.message.slice(0, 200) : String(err);
     }
-    const { answer, replies } = splitReply(revised);
-    if (!failure && !splitReport(answer).some((s) => s.heading === '見立て')) failure = '直した報告の形が崩れていました';
+    const { answer, replies } = rewritten;
+    if (!failure && !keepsShape(answer, text)) failure = '直した報告の形が崩れていました';
     if (failure) return done([...kept, ...fixed, ...must.map((f) => pointOf(f, 'unfixed'))], failure);
     fixed = [...fixed, ...must.filter((f) => !replies.some((r) => r.index === f.index && !r.fixed)).map((f) => pointOf(f, 'fixed'))];
     previous = { must, replies };
