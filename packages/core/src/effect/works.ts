@@ -56,6 +56,7 @@ export const EFFECT_WORKS: Readonly<Record<string, EffectWork>> = {
   'crm:followup-mail': w('前に話したことを読み返し、フォローのメールを書く', 15, 3),
   // プロジェクト
   'projects:assist': w('作業を洗い出して期日と担当を決め、遅れを確かめる', 30, 5),
+  'projects:import': w('ほかの道具の工程表を見ながら、作業と担当と期日を入力し直す', 40, 3),
   'projects:weekly-chat': w('進み具合を集めて週の報告を書き、チームに流す', 30, 5),
   'projects:partner-ask': w('協力者ごとに、進み具合をうかがうメールを書く', 10, 2),
   // 問い合わせ

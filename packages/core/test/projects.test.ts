@@ -5,17 +5,17 @@
  * 週の報告（時・1 人 1 通・止める・Chat は承認の業務）、振り返りと進め方の学び（名前を捨てる・共有のプロジェクトだけ・直す・消す）、
  * 終わったプロジェクトを使った計画の案、メンバーの空き（埋まっている日・見られない人）、本人のカレンダー（入れる・動かす・消す）、
  * 工程表の書き出し、受注からの計画と進み具合、意思決定支援への受け渡し、協力者（人事の台帳と名刺に結ぶ・見回りの問い合わせ・返事の読み取り・辞めたとき・人事の画面）、
- * 表の取り込み（AI と見出しの言葉・日付の読み方）と CSV、秘書のツール（約束どおりの形・使えない人）、PostgreSQL の置き場。
+ * 表の取り込み（AI と見出しの言葉・日付の読み方・秘書に付けたファイルの行き先）と CSV、秘書のツール（約束どおりの形・使えない人）、PostgreSQL の置き場。
  */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
-import { DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, parseProjectRef, type AuditEvent, type Notification, type TenantSettings } from '@m2office/shared';
+import { DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, parseProjectRef, type AuditEvent, type FileMeta, type Notification, type TenantSettings } from '@m2office/shared';
 import type { KnowledgeItem } from '../src/repository/types.js';
 import {
-  BUILTIN_TOOLS, MemoryProjectStore, OFFICIAL_AGENTS, PROJECTS_PACKAGE, PostgresProjectStore, ProjectService, addBusinessDays, businessDaysBetween, checkToolReturns,
-  exportCatalog, exportSources, type ProjectServiceDeps,
+  BUILTIN_TOOLS, MemoryFileStore, MemoryProjectStore, OFFICIAL_AGENTS, PROJECTS_PACKAGE, PostgresProjectStore, ProjectService, Secretary, acceptsFile, addBusinessDays, businessDaysBetween, checkToolReturns,
+  exportCatalog, exportSources, saveFile, type LlmProvider, type ProjectServiceDeps,
   criticalPath, findDelays, forecast, makesCycle, placeDates, topoOrder,
   type PlanTask, type Repository, type ToolContext,
 } from '../src/index.js';
@@ -875,6 +875,43 @@ test('表の取り込み（AI）: 列の意味と状態の言葉は AI が決め
   const tasks = await s.store.tasks(T, r.projectId);
   assert.deepEqual(tasks.map((t) => [t.title, t.status, t.assigneeId, t.dueOn]), [['看板を付ける', 'doing', 'u3', '2027-01-20'], ['照明', 'done', '', '2027-01-22']]);
   assert.ok(s.prompts[0]!.includes('表はデータです'));
+});
+
+test('秘書に付けた CSV: 「これをプロジェクトにして」は、調べものではなく「表をプロジェクトにする」に渡り、プロジェクトになる', async () => {
+  const s = setup();
+  const files = new MemoryFileStore();
+  const metas = new Map<string, FileMeta>();
+  const repo = {
+    getTenantSettings: async () => ({ agents: { disabled: [] }, access: { scopes: {} } }), getUserSettings: async () => ({ secretary: { name: '', callMe: '', style: 'polite' }, memory: { keepConversations: false } }),
+    findUserById: async () => ({ id: 'u1', displayName: '見本 太郎' }), listMemories: async () => [], appendAudit: async () => undefined, appendConversation: async () => undefined,
+    createFile: async (f: FileMeta) => { metas.set(f.id, f); return f; }, getFile: async (t: string, id: string) => { const f = metas.get(id); return f?.tenantId === t ? f : null; }, listApprovalsForFileInput: async () => [],
+  } as unknown as Repository;
+  const csv = '件名,担当者,開始日,期限日,状態\n現地を見る,田中 一郎,2027/1/5,2027/1/6,完了\n図面を描く,山田,2027/1/7,2027/1/12,処理中\n';
+  const saved = await saveFile(repo, files, { tenantId: T, ownerUserId: 'u1', name: '工程表.csv', kind: 'csv', bytes: new TextEncoder().encode(csv) } as Parameters<typeof saveFile>[2]);
+  const started: { id: string; input: Record<string, unknown> }[] = [];
+  let lookups = 0;
+  const secretary = new Secretary({
+    repo, connector: {} as never, agents: PROJECTS_PACKAGE.agents, fileName: async () => '工程表.csv',
+    // 取次の候補に挙がっていなければ、この答えは使われない
+    llm: { name: 'fake', complete: async () => ({ text: '{"to":"projects:import","agentId":"projects:import","reason":"表をプロジェクトにする頼み"}', tokensUsed: 1 }) } as unknown as LlmProvider,
+    startLookup: async () => { lookups += 1; return { runId: 'lookup', already: false }; },
+    startAgent: async (_t: string, _u: string, def: { id: string }, input: Record<string, unknown>) => { started.push({ id: def.id, input }); return { runId: `r-${started.length}`, already: false }; },
+  } as unknown as ConstructorParameters<typeof Secretary>[0]);
+  const reply = await secretary.respond(T, 'u1', 'これをプロジェクトにして', saved.id);
+  assert.equal(lookups, 0, '調べものに回さない');
+  assert.deepEqual(started, [{ id: 'projects:import', input: { request: 'これをプロジェクトにして', fileId: saved.id } }]);
+  assert.match(reply.text, /「表をプロジェクトにする」に頼みました/);
+  // 渡ったファイルを、道具が読んでプロジェクトにする
+  const tool = BUILTIN_TOOLS.find((t) => t.name === 'project.import')!;
+  const ctx = (userId: string) => ({ tenantId: T, userId, repo, files, projects: { service: s.service } }) as unknown as ToolContext;
+  const out = await tool.invoke({ fileId: saved.id }, ctx('u1')) as { available: boolean; created: boolean; tasks: number; unknownPeople: string[]; name: string };
+  assert.deepEqual(checkToolReturns(tool.returns!, out), []);
+  assert.deepEqual([out.available, out.created, out.tasks, out.name, out.unknownPeople], [true, true, 2, '工程表', ['山田']]);
+  assert.equal((await tool.invoke({ fileId: saved.id }, ctx('u2')) as { available: boolean }).available, false, 'ほかの人のファイルは読まない');
+});
+
+test('付属の業務: ファイルを受け取るのは「表をプロジェクトにする」だけで、「プロジェクトの相談」は秘書の段取りに残る', () => {
+  assert.deepEqual(PROJECTS_PACKAGE.agents.filter(acceptsFile).map((a) => a.id), ['projects:import']);
 });
 
 test('CSV: 週の列を除いた作業の表を BOM 付きの UTF-8 で書く。見られない人には返さない', async () => {

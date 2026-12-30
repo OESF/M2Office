@@ -10475,5 +10475,30 @@ try {
   ng('ほかの CRM からの取り込みの確認が途中で止まった', String(err));
 }
 
+console.log('\n■ 154. 秘書に付けた表（CSV）を、プロジェクトにする（本物のワーカー。第62.19.4節）');
+// 会社 a は、ここまでの確認で「社内への書き込みも承認する」になっている。既定（承認なし）で最後まで進むことを見るので、この間だけ既定に合わせる
+const automation154 = (await call('a', '/v1/admin/settings')).body?.automation ?? { writeInternal: 'require', perAgent: {} };
+try {
+  await call('a', '/v1/admin/settings/automation', { method: 'PUT', body: JSON.stringify({ ...automation154, writeInternal: 'allow' }) });
+  for (const t of ['a', 'b']) await call(t, '/v1/admin/extensions/projects/enabled', { method: 'PUT', body: JSON.stringify({ enabled: true }) });
+  const name = `工程表${Date.now()}`;
+  const form = new FormData();
+  form.append('file', new Blob(['件名,担当者,開始日,期限日,状態\n現地を見る,,2027/1/5,2027/1/6,完了\n図面を描く,,2027/1/7,2027/1/12,処理中\n'], { type: 'text/csv' }), `${name}.csv`);
+  const file = await (await fetch(`${API}/v1/files`, { method: 'POST', body: form, headers: { 'x-tenant': 'a', 'x-user': 'member@alpha.example.jp' } })).json();
+  const { body: reply } = await call('a', '/v1/secretary', { method: 'POST', body: JSON.stringify({ message: 'この表をプロジェクトにするのをお願い', fileId: file.id }) }, 'member');
+  /「表をプロジェクトにする」に頼みました/.test(reply.text ?? '') && reply.lookup?.runId
+    ? ok('表を付けた頼みは、調べものではなく「表をプロジェクトにする」に渡る') : ng('表が業務に渡らない', JSON.stringify(reply).slice(0, 600));
+  const list = async (t) => ((await call(t, '/v1/projects/list', {}, t === 'a' ? 'member' : 'admin')).body.items ?? []).map((x) => x.project);
+  let made = null;
+  for (const end = Date.now() + 60_000; Date.now() < end && !made; await sleep(700)) made = (await list('a')).find((p) => p.name === name) ?? null;
+  const detail = made ? (await call('a', `/v1/projects/${made.id}`, {}, 'member')).body : {};
+  (detail.tasks ?? []).map((t) => t.title).sort().join('・') === '図面を描く・現地を見る' && !(await list('b')).some((p) => p.name === name)
+    ? ok('渡した表の作業が入ったプロジェクトができる。ほかの会社からは見えない') : ng('プロジェクトにならない', JSON.stringify({ made, tasks: detail.tasks }).slice(0, 800));
+} catch (err) {
+  ng('秘書に付けた表の確認が途中で止まった', String(err));
+} finally {
+  await call('a', '/v1/admin/settings/automation', { method: 'PUT', body: JSON.stringify(automation154) });
+}
+
 console.log('');
 console.log(process.exitCode ? '\x1b[31m一部の確認に失敗しました\x1b[0m' : '\x1b[32mすべての確認を通過しました\x1b[0m');

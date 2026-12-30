@@ -216,6 +216,12 @@ function chooseTools(tools: string[], prompt: string): Call[] {
     if (to && attachment) return [{ name: 'gmail.send', args: { to: [to], subject: extractField(previous, 'subjectHint') || '御見積書', body: '見積書をお送りします。ご確認ください。', attachments: [attachment] } }];
   }
 
+  // 秘書に付けた表をプロジェクトにする（第62.19.4節）
+  if (has('project.import') && instruction.includes('project.import')) {
+    const id = extractField(prompt, 'fileId');
+    if (id) return [{ name: 'project.import', args: { fileId: id } }];
+  }
+
   // メールの返事を送る（第9.5.1.1節）。本人が確かめた控えを送る
   if (has('mail.reply_send') && instruction.includes('mail.reply_send')) {
     const id = extractField(prompt, 'threadId');
