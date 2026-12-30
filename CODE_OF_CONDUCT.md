@@ -12,5 +12,5 @@ Issues・Discussions・Pull Request・そのほかプロジェクトの場のす
 
 ## 守られなかったとき
 
-運営（MarkBrain Lab.）は、決まりに反する書き込みを消し、繰り返す人の参加を止めることがあります。
+運営（Mark Brain Labs.）は、決まりに反する書き込みを消し、繰り返す人の参加を止めることがあります。
 決まりに反する振る舞いを見たときは、その書き込みの「Report content」で GitHub に知らせてください。

@@ -1,6 +1,6 @@
 ---
 title: M2Office 仕様書
-version: 0.847.0
+version: 0.847.1
 status: draft
 created: 2026-09-20
 updated: 2026-12-30
@@ -67,17 +67,17 @@ tags: [M2Office, specification, ai-agent, sme, saas, platform, google-workspace,
 
 ### 0.4 運営主体
 
-M2Office のプロジェクトと本番（m2office.net）の運営主体は **MarkBrain Lab.**（代表 三浦雅孝）である（第 0.630.0 版。2026-12-11 に三浦さんが決めた。Q-138、ADR-0157）。
+M2Office のプロジェクトと本番（m2office.net）の運営主体は **Mark Brain Labs.**（代表 三浦雅孝）である（第 0.630.0 版。2026-12-11 に三浦さんが決めた。Q-138、ADR-0157）。
 仲間たちと運営するオープンソースのコミュニティで、法人格は持たない。すべて無償で公開し、サポートは GitHub の上で行う（第2.1.1節）。
 
 | 項目 | 内容 |
 |---|---|
-| 名前 | MarkBrain Lab. |
+| 名前 | Mark Brain Labs.（第 0.847.1 版でロゴの表記にそろえた。それより前の記録には「MarkBrain Lab.」と書いてある） |
 | 代表 | 三浦雅孝 |
 | 連絡 | GitHub の Issues と Discussions（第22.5節）。非公開の窓口は脆弱性の報告と個人の情報の請求だけ |
 
 製品の作り（コード・既定値・テスト）には運営主体の名前を埋め込まず、配備ごとにマスター管理画面で入れる（第23.8.14節）。ソースを使ってほかの人が配備するときは、その人が運営主体になる。
-本書で「M2Office 運営」と記す場合は MarkBrain Lab. を指す。
+本書で「M2Office 運営」と記す場合は Mark Brain Labs. を指す。
 第23章の運営バックヤードは、運営が M2Office のクラウド版を運営するための仕組みである。
 
 **規約と契約書に要る項目は、本書では一覧だけを定める**（Q-42 で決定）。

@@ -96,7 +96,7 @@ M2Office は **Apache License 2.0** で、本体をすべて公開する（第 0
 | 著作権の名義 | 「The M2Office Authors」のまま（`NOTICE`）。貢献した人の著作権は、その人に残る |
 | 寄付 | GitHub Sponsors（`.github/FUNDING.yml`。第21.4節）。アカウントができてから置く |
 | 名前 | 「M2Office」は登録商標にする（代表が個人で出願する。出願はこれから）。ソースを使ってほかの人がクラウドのサービスを運営するのは自由だが、同じ名前は使えない（Q-293・Q-160） |
-| 置き場の移し | 運営の GitHub の組織（MarkBrain Lab.）を作り、`OESF/M2Office` を移す。GitHub が古い URL から転送するので、取得の手順はそのままでよい。移した後に README・手順書の URL を直す |
+| 置き場の移し | 運営の GitHub の組織（Mark Brain Labs.）を作り、`OESF/M2Office` を移す。GitHub が古い URL から転送するので、取得の手順はそのままでよい。移した後に README・手順書の URL を直す |
 
 ---
 
