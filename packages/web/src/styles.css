@@ -3502,6 +3502,7 @@ td.num > button.link ~ button.link { margin-left: calc(8px * var(--space-scale))
 .dcs-head h2 { margin: calc(4px * var(--space-scale)) 0; font-size: calc(18px * var(--font-scale)); }
 .dcs-head p { margin: 4px 0; }
 .dcs-pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.dcs-source { overflow-wrap: anywhere; }
 .dcs-materials ol { padding-left: 1.2em; }
 .dcs-materials li p { margin: 2px 0 8px; }
 .dcs-books { margin: 2px 0 10px; min-width: 0; }

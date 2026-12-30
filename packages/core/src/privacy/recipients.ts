@@ -34,6 +34,8 @@ export interface DataRecipientFacts {
   receptionVoice?: boolean;
   /** 受付の端末で社員証の打刻を使うか（人事・給与が許している。第30.6.4節）。受付係の声を作るときに呼び名を渡す。省けば使っていない。 */
   receptionBadge?: boolean;
+  /** 意思決定支援で国の統計を使うか（拡張と会社の設定が入りで、配備にアプリケーション ID がある。第43.20.9節）。省けば使っていない。 */
+  estat?: boolean;
 }
 
 const UNSET = '（運営が設定していません）';
@@ -86,6 +88,10 @@ export function buildDataRecipients(f: DataRecipientFacts): DataRecipient[] {
       // ブリーフの天気（第9.5.5.1.3節）と、受付係の一声に使う天気（第56.28節）。予報の区域の番号だけを送る。ブリーフは全員に届くので、いつも使う渡し先
       id: 'jma', name: '気象庁（天気予報）', purpose: 'ブリーフで会社・自宅・出張先の天気を伝える。受付係が、会社の地域の今日の天気に合う一声をかける',
       data: '予報の区域の番号だけ（住所や名前、予定の中身、人の情報は渡さない）', location: '日本（気象庁の設備）', contract: 'operator', active: true,
+    },
+    {
+      id: 'estat', name: '総務省（政府統計の総合窓口 e-Stat）', purpose: '意思決定支援の材料に、国の統計の数字を引く',
+      data: '統計・表・品目や業種・地域の番号だけ（会社の名前・お題・金額・人の情報は渡さない）', location: '日本（政府の設備）', contract: 'operator', active: !!f.estat,
     },
     { id: 'wordpress', name: '会社の WordPress', purpose: 'コラムの公開・サイトのページの直し', data: 'コラムの本文と画像・直したページの本文', location: '会社の Web サイトの置き場', contract: 'company', active: (f.extensions.columns || f.extensions.siteUpdates) && f.credentials.has('wordpress') },
     { id: 'wordpress-org', name: 'WordPress.org', purpose: 'サイトのプラグイン・テーマ・本体に新しい版があるかを調べる', data: 'プラグインとテーマの名前（サイトの名前や URL は渡さない）', location: '国外を含む（WordPress.org の設備）', contract: 'operator', active: f.extensions.siteUpdates && f.credentials.has('wordpress') },

@@ -14,10 +14,12 @@ export const DECISIONS_EXTENSION_ID = 'decisions';
 /** 会社の設定。 */
 export interface DecisionSettings {
   enabled: boolean;
+  /** 国の統計と、お題に書かれた公開のページを材料にするか（第43.20.9節） */
+  publicData: boolean;
 }
 
-/** 意思決定支援は既定で切り（第43.2節）。 */
-export const DEFAULT_DECISION_SETTINGS: DecisionSettings = { enabled: false };
+/** 意思決定支援は既定で切り（第43.2節）。公開の統計とページは、使い始めたら既定で入り。 */
+export const DEFAULT_DECISION_SETTINGS: DecisionSettings = { enabled: false, publicData: true };
 
 /** 決まりの数（第43.5節・第43.6節）。 */
 export const DECISION_LIMITS = {
@@ -104,12 +106,18 @@ export type DecisionLean = 'con' | 'pro' | 'even' | 'open';
 export const DECISION_LEAN_LABELS: Record<DecisionLean, string> = { con: '慎重が優勢', pro: '推進が優勢', even: '互角', open: '決着前' };
 
 /** 材料の種類。 */
-export type DecisionMaterialKind = 'attachment' | 'company' | 'knowledge' | 'data' | 'drive' | 'human' | 'books' | 'sales' | 'previous';
+export type DecisionMaterialKind = 'attachment' | 'company' | 'knowledge' | 'data' | 'drive' | 'human' | 'books' | 'sales' | 'previous' | 'statistics' | 'page';
 
 /** 材料の種類の名前。 */
 export const DECISION_MATERIAL_KIND_LABELS: Record<DecisionMaterialKind, string> = {
-  attachment: '添付', company: '会社情報', knowledge: '会社の知識', data: '社内のデータ', drive: 'ドライブ', human: '経営者の発言', books: '会社の数字', sales: '営業の数字', previous: '前の判断',
+  attachment: '添付', company: '会社情報', knowledge: '会社の知識', data: '社内のデータ', drive: 'ドライブ', human: '経営者の発言', books: '会社の数字', sales: '営業の数字', previous: '前の判断', statistics: '統計', page: 'ページ',
 };
+
+/** e-Stat の利用規約が、使う人の見られる所に出すよう求める文（第43.20.9節）。**文は変えない**。 */
+export const ESTAT_CREDIT = 'このサービスは、政府統計総合窓口(e-Stat)のAPI機能を使用していますが、サービスの内容は国によって保証されたものではありません。';
+
+/** 統計の材料に添える出典。表から選んで単位を直しているので、加工したことも書く。 */
+export const ESTAT_SOURCE_NOTE = '出典：政府統計の総合窓口(e-Stat)（https://www.e-stat.go.jp/）の統計を、M2Office が選んで加工';
 
 /**
  * 帳簿の数字の扱い（第58.25節）。`asked` は使うと決めてまだ集めていない、`used` は使った。

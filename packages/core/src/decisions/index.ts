@@ -11,6 +11,7 @@ export * from './checks.js';
 export * from './lookback.js';
 export * from './follow.js';
 export * from './previous.js';
+export * from './public-data.js';
 export * from './format.js';
 export * from './prompts.js';
 export * from './books.js';

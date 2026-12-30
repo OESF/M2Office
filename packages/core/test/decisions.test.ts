@@ -113,7 +113,7 @@ function fakeLlm(opts: { freshUntil?: number; failOn?: RegExp } = {}): LlmProvid
 }
 
 function setup(llm: LlmProvider = fakeLlm()) {
-  const settings: TenantSettings = { ...DEFAULT_TENANT_SETTINGS, decisions: { enabled: true }, company: { ...DEFAULT_TENANT_SETTINGS.company, legalName: '株式会社アルファ商事' } };
+  const settings: TenantSettings = { ...DEFAULT_TENANT_SETTINGS, decisions: { enabled: true, publicData: true }, company: { ...DEFAULT_TENANT_SETTINGS.company, legalName: '株式会社アルファ商事' } };
   const users = [
     { id: 'boss', roles: ['admin'], status: 'active' },
     { id: 'exec', roles: ['member'], status: 'active' },

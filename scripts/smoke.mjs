@@ -9128,6 +9128,14 @@ console.log('\n■ 135. 意思決定支援（報告の点検の結果・決め�
     stream.status === 200 && stream.type.startsWith('text/event-stream') && stream.buffering === 'no' && /retry: 2000/.test(stream.text) && /event: change/.test(stream.text)
       ? ok('順次の差分を SSE で流す（串に溜めさせない印つき）') : ng('順次の差分が違う', JSON.stringify({ ...stream, text: stream.text.slice(0, 200) }));
 
+    // 国の統計と公開のページを使うか（第43.20.9節）。もう一度入れるので、使える人を広げる前に確かめる
+    const pubMember = await call('a', '/v1/admin/extensions/decisions/settings', { method: 'PUT', body: JSON.stringify({ publicData: false }) }, 'member');
+    const pubBad = await call('a', '/v1/admin/extensions/decisions/settings', { method: 'PUT', body: '{}' });
+    const pubOff = await call('a', '/v1/admin/extensions/decisions/settings', { method: 'PUT', body: JSON.stringify({ publicData: false }) });
+    await call('a', '/v1/admin/extensions/decisions/enabled', { method: 'PUT', body: JSON.stringify({ enabled: true }) });
+    const { rows: [pub] } = await owner.query(`select decisions from tenant_settings where tenant_id = 't-alpha'`);
+    pubMember.status === 403 && pubBad.status === 400 && pubOff.status === 200 && pub.decisions.publicData === false && pub.decisions.enabled === true
+      ? ok('国の統計と公開のページを使うかは管理者だけが変えられ、入れ直しても残る') : ng('公開の統計とページの設定が違う', JSON.stringify({ member: pubMember.status, bad: pubBad.status, off: pubOff.status, pub }));
     // 共有（見るだけ）。一般利用者にも使えるようにしてから確かめる
     await call('a', '/v1/admin/access/decisions', { method: 'PUT', body: JSON.stringify({ scope: 'all' }) });
     const beforeShare = await call('a', `/v1/decisions/${id}`, {}, 'member');
@@ -9206,7 +9214,7 @@ console.log('\n■ 135. 意思決定支援（報告の点検の結果・決め�
       && decided.follow?.outcomes?.map((o) => o.choice).join() === 'go,drop' && decided.follow.state === 'making' && decided.follow.viewers.length === 1
       && seen?.outcomes?.length === 2 && seen.viewers.length === 0 && !('fromId' in decided.session)
       ? ok('決めたことは始めた人だけが 4 つから記録でき、決め直しても前の記録が残る（共有した人は見るだけ。ほかの会社は 404）')
-      : ng('決めたことの記録が違う', JSON.stringify({ s: [wrong.status, noDate.status, otherDecide.status, memberDecide.status, dropped.status, went.status], follow: decided.follow, seen }).slice(0, 600));
+      : ng('決めたことの記録が違う', JSON.stringify({ s: [wrong.status, noDate.status, otherDecide.status, memberDecide.status, dropped.status, went.status], follow: decided.follow, seen }).slice(0, 1600));
     // 確かめることは、推論を通さずに行を置いて確かめる
     await owner.query(`insert into decision_checks (id, tenant_id, session_id, what, source, question, due) values ('dcc-smoke', 't-alpha', $1, '近所の反応', 'ask', '近所の反応はどうでしたか', current_date + 90)`, [id]);
     await owner.query(`update decision_sessions set follow_state = 'watching', look_on = current_date + 90 where id = $1`, [id]);

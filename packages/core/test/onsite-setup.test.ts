@@ -36,7 +36,7 @@ const ANSWERS = {
   GOOGLE_LOGIN_CLIENT_ID: '', GOOGLE_LOGIN_CLIENT_SECRET: '', SECRET_KEY: 'k'.repeat(64), DB_APP_PASSWORD: 'app-pass', DB_OWNER_PASSWORD: 'owner-pass', UPDATE_HOUR: '3',
   OFFSITE_REPOSITORY: 's3:https://s3.example/bucket/m2office', OFFSITE_PASSWORD: 'offsite-pass', OFFSITE_ACCESS_KEY_ID: 'AKID', OFFSITE_SECRET_ACCESS_KEY: 'SKEY',
   OFFSITE_REGION: '', OFFSITE_REST_USER: '', OFFSITE_REST_PASSWORD: '', OFFSITE_CACERT: '', RESTIC_BIN: '/opt/homebrew/opt/restic/bin/restic', FFMPEG_BIN: '/opt/homebrew/opt/ffmpeg/bin/ffmpeg',
-  MACHINE_ADMIN_ID: 'machine', MACHINE_ADMIN_PASSWORD_HASH: 'scrypt:16384:8:1:c2FsdA:aGFzaA', MACHINE_ADMIN_TOTP: 'JBSWY3DPEHPK3PXP', RUN_LANES: '', RUN_LANES_PER_TENANT: '4',
+  MACHINE_ADMIN_ID: 'machine', MACHINE_ADMIN_PASSWORD_HASH: 'scrypt:16384:8:1:c2FsdA:aGFzaA', MACHINE_ADMIN_TOTP: 'JBSWY3DPEHPK3PXP', RUN_LANES: '', RUN_LANES_PER_TENANT: '4', ESTAT_APP_ID: '',
 };
 
 function render(extra: Record<string, string>, locale = 'C') {

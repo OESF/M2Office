@@ -748,6 +748,7 @@ function InstalledCard({ item: x, busy, focused = false, options, onChanged, onT
       {x.webReview && on && <WebReviewFields settings={x.webReview} busy={busy} onChanged={onChanged} />}
       {x.contracts && on && <ContractStorageFields settings={x.contracts} busy={busy} onChanged={onChanged} />}
       {x.salesDocs && on && <SalesDocsFields settings={x.salesDocs} busy={busy} onChanged={onChanged} />}
+      {x.decisions && on && <DecisionFields publicData={x.decisions.publicData} busy={busy} onChanged={onChanged} />}
       {x.crm && on && <CrmFields managers={x.crm.managers} survey={x.crm.survey} busy={busy} onChanged={onChanged} />}
       {x.subsidies && on && <SubsidyFields settings={x.subsidies} busy={busy} onChanged={onChanged} />}
       {x.members && on && <MemberFields settings={x.members} busy={busy} onChanged={onChanged} />}
@@ -1756,6 +1757,20 @@ function CrmFields({ managers, survey, busy, onChanged }: { managers: string[]; 
       <label className="check"><input type="checkbox" checked={survey} disabled={busy} onChange={(e) => ask(e.target.checked)} />お客様に満足度を聞く</label>
       {error && <p className="error">{error}</p>}
       <CrmMove />
+    </div>
+  );
+}
+
+/** 意思決定支援の設定（国の統計と、お題に書かれた公開のページを材料にするか。仕様書 第43.20.9節）。 */
+function DecisionFields({ publicData, busy, onChanged }: { publicData: boolean; busy: boolean; onChanged: () => void }) {
+  const [error, setError] = useState<string | null>(null);
+  const use = (on: boolean) => {
+    api.admin.setDecisionPublicData(on).then(() => { setError(null); onChanged(); }).catch((e) => setError(describeError(e, '変えられませんでした')));
+  };
+  return (
+    <div className="small ext-inventory">
+      <label className="check"><input type="checkbox" checked={publicData} disabled={busy} onChange={(e) => use(e.target.checked)} />国の統計と、お題に書かれた公開のページを使う</label>
+      {error && <p className="error">{error}</p>}
     </div>
   );
 }

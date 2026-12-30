@@ -13,7 +13,7 @@ import { DECISIONS_EXTENSION_ID, DECISION_LIMITS, type AgentDefinition } from '@
 import type { ExtensionPackage } from '../extensions/loader.js';
 
 /** 内蔵の拡張の版。付属の業務やツールが変わったら上げる。 */
-export const DECISIONS_EXTENSION_VERSION = '1.4.0';
+export const DECISIONS_EXTENSION_VERSION = '1.5.0';
 
 /** 材料集めで読むツール（会社のデータの読み出しだけ。人事・給与と、個人を返すものは入れない）。 */
 export const DECISION_GATHER_TOOLS = [

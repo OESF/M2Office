@@ -17,7 +17,7 @@ import { randomUUID } from 'node:crypto';
 import { bodyLimit } from 'hono/body-limit';
 import { Hono, type Context } from 'hono';
 import { SOLE_ACCOUNTING_EXTENSION_ID, maskClientId,
-  CARDS_EXTENSION_ID, HR_EXTENSION_ID, INVENTORY_EXTENSION_ID, INVENTORY_FEATURES, SIGNAGE_EXTENSION_ID, SIGNAGE_JINGLES, WEB_COLUMNS_EXTENSION_ID, INQUIRIES_EXTENSION_ID, COMPETITORS_EXTENSION_ID, ANNOUNCEMENTS_EXTENSION_ID, WEB_REVIEW_EXTENSION_ID, CONTRACTS_EXTENSION_ID, SALES_DOCS_EXTENSION_ID, CRM_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, MEMBERS_EXTENSION_ID, WEB_REVIEW_SCOPES, COLUMN_INDUSTRIES, type WebColumnSettings, type HrSettings, type InventorySettings, type RiskLevel, type SignageSettings,
+  CARDS_EXTENSION_ID, HR_EXTENSION_ID, INVENTORY_EXTENSION_ID, INVENTORY_FEATURES, SIGNAGE_EXTENSION_ID, SIGNAGE_JINGLES, WEB_COLUMNS_EXTENSION_ID, INQUIRIES_EXTENSION_ID, COMPETITORS_EXTENSION_ID, ANNOUNCEMENTS_EXTENSION_ID, WEB_REVIEW_EXTENSION_ID, CONTRACTS_EXTENSION_ID, SALES_DOCS_EXTENSION_ID, CRM_EXTENSION_ID, DECISIONS_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, MEMBERS_EXTENSION_ID, WEB_REVIEW_SCOPES, COLUMN_INDUSTRIES, type WebColumnSettings, type HrSettings, type InventorySettings, type RiskLevel, type SignageSettings,
 } from '@m2office/shared';
 import { type BookingSourceRecord, type ReimportLoss,
   builtinSection, decodeFiles, isBuiltExtension, isDemoTenantId, unpackExtension, EXTENSION_FILE_MAX_BYTES, type AdaptSignals, type ExtensionFiles,
@@ -203,6 +203,8 @@ export function extensionsRoute(deps: AppDeps) {
         ...(e.pkg.manifest.id === SALES_DOCS_EXTENSION_ID ? { salesDocs: settings.salesDocs } : {}),
         // 顧客管理: 営業の責任者（第60.18.8節）と、満足度を聞くか（第60.19.5節）
         ...(e.pkg.manifest.id === CRM_EXTENSION_ID ? { crm: { managers: settings.crm.managers, survey: settings.crm.survey === true } } : {}),
+        // 意思決定支援: 公開の統計とページを使うか（第43.20.9節）
+        ...(e.pkg.manifest.id === DECISIONS_EXTENSION_ID ? { decisions: { publicData: settings.decisions.publicData } } : {}),
         // 補助金・助成金の案内: 会社の関心と業種（第39.3節）
         // 会員とポイント: 来店のポイント・購入の率・有効期限・LINE の会員証（第40.4節）
         ...(e.pkg.manifest.id === MEMBERS_EXTENSION_ID ? { members: settings.members } : {}),
@@ -1353,6 +1355,20 @@ export function extensionsRoute(deps: AppDeps) {
     if (!Array.isArray(body.managers) || body.managers.some((x) => typeof x !== 'string')) return c.json({ error: 'managers に利用者の ID の並びを指定してください' }, 400);
     const r = await deps.crm.setManagers({ tenantId: tenant.id, userId: user.id }, body.managers as string[]);
     return r.ok ? c.json({ ok: true }) : c.json({ error: r.reason }, 400);
+  });
+
+  /** 意思決定支援で、公開の統計とページを使うか（管理者だけ。第43.20.9節）。 */
+  app.put(`/${DECISIONS_EXTENSION_ID}/settings`, async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const body = await c.req.json<{ publicData?: unknown }>().catch(() => ({} as { publicData?: unknown }));
+    if (typeof body.publicData !== 'boolean') return c.json({ error: 'publicData に、使うかどうかを指定してください' }, 400);
+    const { decisions } = await deps.repo.getTenantSettings(tenant.id);
+    await deps.repo.saveTenantSettings(tenant.id, 'decisions', { ...decisions, publicData: body.publicData }, user.id);
+    await deps.repo.appendAudit({
+      id: randomUUID(), tenantId: tenant.id, actorType: 'user', actorId: user.id, action: 'extension.settings', targetType: 'extension', targetId: DECISIONS_EXTENSION_ID,
+      detail: { publicData: body.publicData }, occurredAt: new Date().toISOString(),
+    });
+    return c.json({ ok: true });
   });
 
   /** 補助金・助成金の案内の、会社の関心と業種を直す（管理者だけ。第39.12節）。 */

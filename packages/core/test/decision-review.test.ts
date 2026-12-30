@@ -138,7 +138,7 @@ function debater(on: (user: string, tier: string | undefined) => Promise<void> |
 }
 
 function setup(llm: LlmProvider, store: DecisionStore = new MemoryDecisionStore()) {
-  const settings: TenantSettings = { ...DEFAULT_TENANT_SETTINGS, decisions: { enabled: true } };
+  const settings: TenantSettings = { ...DEFAULT_TENANT_SETTINGS, decisions: { enabled: true, publicData: true } };
   const repo = {
     listUsers: async () => ['boss', 'exec'].map((id) => ({ id, roles: ['admin'], status: 'active' })),
     getTenantSettings: async () => settings, listTenantIds: async () => ['t1'], listUserGroupIds: async () => [],
@@ -186,7 +186,7 @@ test('討論から: 点検が終わるまで報告を出さず、進みを出す
   assert.deepEqual(d.turns.filter((t) => t.stage === 'report').map((t) => [t.done, t.text]), [[true, FIXED]], '発言の順にも、直した報告だけを残す');
   assert.ok(!('reportedAt' in d.session) && !('briefedAt' in d.session), '画面に出さない欄');
   assert.match(decisionReportContent(d, false)!.body, /別の AI が点検しました。確かめた点 1・直した点 1/);
-  const ctx = { ...boss, decisions: { service: s.service, access: async () => ({ enabled: true }) } } as unknown as ToolContext;
+  const ctx = { ...boss, decisions: { service: s.service, access: async () => ({ enabled: true, publicData: true }) } } as unknown as ToolContext;
   const found = await decisionsFind.invoke({}, ctx) as { review: string; path: string };
   assert.match(found.review, /直した点 1/);
   assert.equal(found.path, `/decisions/${id}`);

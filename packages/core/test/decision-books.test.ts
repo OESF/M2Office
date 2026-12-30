@@ -128,7 +128,7 @@ async function setup(store: DecisionStore = new MemoryDecisionStore(), sales?: D
   const audits: object[] = [];
   const notes: object[] = [];
   const repo = {
-    listUsers: async () => users, getTenantSettings: async () => ({ ...DEFAULT_TENANT_SETTINGS, decisions: { enabled: true } }), listTenantIds: async () => ['t1'], listUserGroupIds: async () => [],
+    listUsers: async () => users, getTenantSettings: async () => ({ ...DEFAULT_TENANT_SETTINGS, decisions: { enabled: true, publicData: true } }), listTenantIds: async () => ['t1'], listUserGroupIds: async () => [],
     getUserSettings: async () => ({ notifications: { kinds: {} } }), createNotification: async (n: object) => { notes.push(n); }, appendAudit: async (a: object) => { audits.push(a); }, getFile: async () => null,
   } as unknown as Repository;
   const books: DecisionBooksPort = c.service.decisionBooks;

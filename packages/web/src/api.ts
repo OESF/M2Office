@@ -1578,6 +1578,8 @@ export interface ExtensionView {
   salesDocs?: SalesDocsSettings;
   /** 顧客管理: 営業の責任者（空なら会社の管理者。第60.18.8節）。 */
   crm?: { managers: string[]; survey: boolean };
+  /** 意思決定支援: 公開の統計とページを使うか（第43.20.9節） */
+  decisions?: { publicData: boolean };
   /** 補助金・助成金の案内の設定（会社の関心と業種。第39.3節）。補助金・助成金の案内のときだけある。 */
   subsidies?: { interest: string; industry: string; profile: SubsidyProfile | null };
   /** 会員とポイントの設定（第40.4節）。会員とポイントのときだけある。 */
@@ -4369,6 +4371,8 @@ export const api = {
     /** 販売の書類と受注の、メールに届いた注文書を受注に入れるか（第42.13.1節）。 */
     /** 営業の責任者を決める（空なら会社の管理者が受け持つ。第60.18.8節）。 */
     setCrmManagers: (managers: string[]) => call<{ ok: true }>('/admin/extensions/crm/settings', { method: 'PUT', body: JSON.stringify({ managers }) }),
+    /** 意思決定支援で、公開の統計とページを使うか（仕様書 第43.20.9節）。 */
+    setDecisionPublicData: (publicData: boolean) => call<{ ok: true }>('/admin/extensions/decisions/settings', { method: 'PUT', body: JSON.stringify({ publicData }) }),
     /** お客様に満足度を聞くか（第60.19.5節）。 */
     setCrmSurvey: (survey: boolean) => call<{ ok: true }>('/admin/extensions/crm/settings', { method: 'PUT', body: JSON.stringify({ survey }) }),
     setSalesDocsMailIntake: (mailIntake: boolean) => call<{ ok: true }>('/admin/extensions/sales-docs/settings', { method: 'PUT', body: JSON.stringify({ mailIntake }) }),

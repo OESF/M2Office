@@ -7,7 +7,7 @@
  */
 
 import {
-  type CrmReview,
+  type CrmReview, ESTAT_CREDIT, ESTAT_SOURCE_NOTE,
   CONTRACT_KIND_LABELS, CONTRACT_STATUS_LABELS, CONTRACT_UNKNOWN_LABELS, decisionSpeaker, INQUIRY_CHANNEL_LABELS, INQUIRY_STATUS_LABELS,
   INQUIRY_TEMPERATURE_LABELS, REPORT_MAP_SOURCE_LINE, SUBSIDY_FIT_LABELS, SUBSIDY_KIND_LABELS, SUBSIDY_STATUS_LABELS, decisionDateText, decisionNumberText, decisionOutcomeLine, decisionPeriodText, decisionReviewLine,
   decisionReviewPoints, decisionStopText,
@@ -235,7 +235,7 @@ export function decisionReportContent(d: DecisionDetail, withDebate: boolean): E
   if (unfixed.length) lines.push('## 点検で見つかり、直せなかった点', '', ...unfixed.map((p) => `- ${p.reason}`), '');
   lines.push(...followLines(d));
   if (s.missing.length) lines.push('## 材料に無かったもの', '', ...s.missing.map((m) => `- ${m}`), '');
-  if (d.materials.length) lines.push('## 材料', '', ...d.materials.map((m) => `- 材料 ${m.no}: ${m.title}（${m.source}）`), '');
+  if (d.materials.length) lines.push('## 材料', '', ...d.materials.map((m) => `- 材料 ${m.no}: ${m.title}（${m.source}）`), '', ...(d.materials.some((m) => m.kind === 'statistics') ? [ESTAT_SOURCE_NOTE, '', ESTAT_CREDIT, ''] : []));
   if (withDebate) {
     lines.push('## 討論の全文', '');
     for (const t of [...d.turns].sort((a, b) => a.seq - b.seq)) {

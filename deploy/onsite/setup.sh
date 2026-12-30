@@ -189,6 +189,7 @@ else
   LOCAL_LLM_MODEL=''; LOCAL_LLM_EMBED_MODEL=''
 fi
 ask_secret GEMINI_API_KEY 'Gemini の鍵（外部の AI を使う会社だけ。後から管理者ページでも入れられる）' "$(env_value GEMINI_API_KEY)" gemini
+ask_secret ESTAT_APP_ID '国の統計（e-Stat）のアプリケーション ID（意思決定支援で使う。使わないなら空のまま。外すなら -）' "$(env_value ESTAT_APP_ID)"
 
 say '5. Google のログイン（会社の OAuth クライアント。後から管理者ページの「接続」でも入れられる）'
 info "戻り先: https://$HOST/v1/oauth/google/login-callback と https://$HOST/v1/oauth/google/callback"
@@ -327,7 +328,7 @@ answers="$work/answers"
     GOOGLE_LOGIN_CLIENT_SECRET SECRET_KEY DB_APP_PASSWORD DB_OWNER_PASSWORD UPDATE_HOUR \
     OFFSITE_REPOSITORY OFFSITE_PASSWORD OFFSITE_ACCESS_KEY_ID OFFSITE_SECRET_ACCESS_KEY OFFSITE_REGION \
     OFFSITE_REST_USER OFFSITE_REST_PASSWORD OFFSITE_CACERT RESTIC_BIN FFMPEG_BIN \
-    MACHINE_ADMIN_ID MACHINE_ADMIN_PASSWORD_HASH MACHINE_ADMIN_TOTP RUN_LANES RUN_LANES_PER_TENANT; do
+    MACHINE_ADMIN_ID MACHINE_ADMIN_PASSWORD_HASH MACHINE_ADMIN_TOTP RUN_LANES RUN_LANES_PER_TENANT ESTAT_APP_ID; do
     printf '%s=%s\n' "$k" "${!k}"
   done
   printf 'TLS_BLOCK=%s\n' "$(tls_block)"

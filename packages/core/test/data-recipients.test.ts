@@ -56,6 +56,13 @@ test('宣言で作る拡張機能の地図: 地図の絵は場所の項目を使
   assert.equal(byId({ ...base, deployment: 'onsite', maps: { used: true, geocoder: true } }).get('address-registry')!.contract, 'machine');
 });
 
+test('国の統計（e-Stat）: 意思決定支援で使うときだけ使っている。渡すのは番号だけ', () => {
+  assert.equal(byId(base).get('estat')!.active, false);
+  const m = byId({ ...base, estat: true }).get('estat')!;
+  assert.equal(m.active, true);
+  assert.match(m.data, /番号だけ（会社の名前・お題・金額・人の情報は渡さない）/);
+});
+
 test('サイトのチャットの推論: 稼働中で問い合わせの記録を使い、外部の AI を使うときだけ使っている。伏せた質問を渡し、IP アドレスは渡さない', () => {
   assert.equal(byId(base).get('site-chat')!.active, false, '動いていなければ使っていない');
   const on = { ...base, extensions: { ...base.extensions, inquiries: true }, siteChat: true };

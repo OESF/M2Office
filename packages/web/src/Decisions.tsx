@@ -12,8 +12,8 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DECISION_CHOICE_LABELS, DECISION_CLAIM_KIND_LABELS, DECISION_CLAIM_STATE_LABELS, DECISION_END_LABELS, DECISION_LEAN_LABELS, DECISION_LIMITS, DECISION_MATERIAL_KIND_LABELS,
-  DECISION_REVIEW_RESULT_LABELS, DECISION_STATUS_LABELS, decisionReviewLine, decisionReviewPoints, decisionSpeaker,
-  type DecisionClaim, type DecisionDetail, type DecisionPerson, type DecisionIssueState, type DecisionLean, type DecisionReview, type DecisionReviewPoint,
+  DECISION_REVIEW_RESULT_LABELS, DECISION_STATUS_LABELS, decisionReviewLine, decisionReviewPoints, decisionSpeaker, ESTAT_CREDIT, ESTAT_SOURCE_NOTE,
+  type DecisionClaim, type DecisionDetail, type DecisionMaterial, type DecisionPerson, type DecisionIssueState, type DecisionLean, type DecisionReview, type DecisionReviewPoint,
   type DecisionStreamEvent, type DecisionSummary, type DecisionTurn,
 } from '@m2office/shared';
 import { api, describeError } from './api.js';
@@ -271,6 +271,14 @@ function DecisionView({ id, onBack, onOpen }: { id: string; onBack: () => void; 
   );
 }
 
+/** 統計とページの出どころ（どの統計のいつの値か・どのページか。仕様書 第43.20.9節）。 */
+function MaterialSource({ m }: { m: DecisionMaterial }) {
+  if (m.kind !== 'statistics' && m.kind !== 'page') return null;
+  const url = /https?:\/\/\S+$/.exec(m.source)?.[0];
+  const name = url ? m.source.slice(0, -url.length).trim() : m.source;
+  return <div className="small muted dcs-source">{name} {url && <a href={url} target="_blank" rel="noreferrer noopener">{m.kind === 'page' ? url : '表を見る'}</a>}</div>;
+}
+
 /** 材料の一覧（畳める）。 */
 function Materials({ data }: { data: DecisionDetail }) {
   if (data.materials.length === 0 && data.session.missing.length === 0) return null;
@@ -282,11 +290,13 @@ function Materials({ data }: { data: DecisionDetail }) {
           <li key={m.no} id={`dcs-m-${m.no}`}>
             <span className="badge">材料 {m.no}</span> <span className="small muted">{DECISION_MATERIAL_KIND_LABELS[m.kind]}</span> {m.title}
             {!m.ok && <span className="badge warn">読めなかった</span>}
+            <MaterialSource m={m} />
             {m.kind === 'books' || m.kind === 'sales' ? <div className="small dcs-books"><Markdown text={m.summary} lineBreaks /></div> : <p className="small dcs-pre">{m.summary}</p>}
           </li>
         ))}
       </ol>
       {data.session.missing.length > 0 && <p className="small">材料に無いもの: {data.session.missing.join('、')}</p>}
+      {data.materials.some((m) => m.kind === 'statistics') && <p className="small muted dcs-credit">{ESTAT_SOURCE_NOTE}<br />{ESTAT_CREDIT}</p>}
     </details>
   );
 }

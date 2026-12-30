@@ -102,7 +102,7 @@ function figures() {
 function setup(o: { answer?: (user: string, tier: string | undefined) => unknown; numbers?: DecisionNumbers; store?: MemoryDecisionStore } = {}) {
   const store = o.store ?? new MemoryDecisionStore();
   const told: { userId: string; title: string; body: string }[] = [];
-  const settings: TenantSettings = { ...DEFAULT_TENANT_SETTINGS, decisions: { enabled: true } };
+  const settings: TenantSettings = { ...DEFAULT_TENANT_SETTINGS, decisions: { enabled: true, publicData: true } };
   const users = ['boss', 'exec'].map((id) => ({ id, roles: ['admin'], status: 'active', displayName: id === 'exec' ? '役員 太郎' : id, email: `${id}@a.example` }));
   const repo = {
     listUsers: async () => users, findUserById: async (_t: string, id: string) => users.find((u) => u.id === id) ?? null,
@@ -394,7 +394,7 @@ test('ブリーフ: まだ決めていない相談は、報告から 1 週間た
   const id = await s.done();
   const decided = await s.done({ topic: '決めたもの' });
   await s.service.decide(boss, decided, { choice: 'drop' });
-  const ctx = { ...boss, decisions: { service: s.service, access: async () => ({ enabled: true }) } } as unknown as ToolContext;
+  const ctx = { ...boss, decisions: { service: s.service, access: async () => ({ enabled: true, publicData: true }) } } as unknown as ToolContext;
   const und = async (iso: string) => { s.at(iso); return ((await decisionsBrief.invoke({}, ctx)) as { undecided: { path: string }[] }).undecided.map((x) => x.path); };
   assert.deepEqual(await und('2027-01-14T00:00:00Z'), []);
   assert.deepEqual(await und('2027-01-17T00:00:00Z'), [`/decisions/${id}`]);
@@ -403,7 +403,7 @@ test('ブリーフ: まだ決めていない相談は、報告から 1 週間た
 
 test('秘書: どの相談か決めきれなければ記録せず候補を返す。記録した中身と、決めたこと・振り返りを返す', async () => {
   const s = setup();
-  const ctx = { ...boss, decisions: { service: s.service, access: async () => ({ enabled: true }) } } as unknown as ToolContext;
+  const ctx = { ...boss, decisions: { service: s.service, access: async () => ({ enabled: true, publicData: true }) } } as unknown as ToolContext;
   const call = (args: Record<string, unknown>) => decisionsDecide.invoke(args, ctx) as Promise<{ ok: boolean; reason?: string; candidates?: unknown[]; done?: string[]; decided?: string; checks?: { id: string }[] }>;
   assert.match((await call({ choice: 'go' })).reason!, /ありません/);
   const a = await s.done();

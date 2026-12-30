@@ -177,6 +177,7 @@ ask_secret GOOGLE_LOGIN_CLIENT_SECRET 'Google のログインの OAuth クライ
 M2O_OPS_ALERT_WEBHOOK=$(env_value M2O_OPS_ALERT_WEBHOOK)
 ask_secret M2O_OPS_ALERT_WEBHOOK '警戒を知らせる Google Chat か Slack の受け口（Webhook の URL。使わないなら空のまま。外すなら -）' "$M2O_OPS_ALERT_WEBHOOK"
 [ -z "$M2O_OPS_ALERT_WEBHOOK" ] || [[ "$M2O_OPS_ALERT_WEBHOOK" =~ ^https://[^[:space:]]+$ ]] || die '警戒を知らせる受け口は https:// で始まる URL にしてください'
+ask_secret ESTAT_APP_ID '国の統計（e-Stat）のアプリケーション ID（意思決定支援で使う。使わないなら空のまま。外すなら -）' "$(env_value ESTAT_APP_ID)"
 [[ "$BASE_DOMAIN" =~ ^[a-z0-9.-]+\.[a-z]+$ ]] || die "ドメインの形が違います: $BASE_DOMAIN"
 [[ "$ACME_EMAIL" == *@* ]] || die '証明書の連絡先のメールアドレスを入れてください'
 # 運営者に許すドメイン（仕様書 第23.8.9節「提携会社の運営者」）。空白を除いて小文字にそろえ、1 つ以上を求める（空だと誰でも運営者に登録できてしまう）
@@ -316,6 +317,7 @@ GEMINI_API_KEY=$GEMINI_API_KEY
 GOOGLE_LOGIN_CLIENT_ID=$GOOGLE_LOGIN_CLIENT_ID
 GOOGLE_LOGIN_CLIENT_SECRET=$GOOGLE_LOGIN_CLIENT_SECRET
 M2O_OPS_ALERT_WEBHOOK=$M2O_OPS_ALERT_WEBHOOK
+ESTAT_APP_ID=$ESTAT_APP_ID
 SECRET_KEY=$SECRET_KEY
 DB_OWNER_PASSWORD=$DB_OWNER_PASSWORD
 DB_APP_PASSWORD=$DB_APP_PASSWORD

@@ -378,6 +378,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `GET /v1/contracts/by-company?name=` ／ `POST /v1/contracts/:id/review` | 名刺管理の会社と同じ相手の契約（第38.18節）／ 契約書チェックで見直す（ドライブの契約書を本人のファイルに写して契約書チェックを起こす。実行の ID を返す） |
 | `POST /v1/sales/orders/:id/acknowledgement` ／ `PATCH /v1/sales/orders/:id/stock` ／ `GET /v1/sales/stock-items` | 受注から注文請書を作る（すぐ発行。第42.13.5節）／ 品目の在庫のつながりを直す（`index`・`itemId`。外すなら `null`。第42.13.4節）／ つなげる在庫の品目（在庫管理を使える人だけ。使えなければ空） |
 | `PUT /v1/admin/extensions/crm/settings` | 管理者: 顧客管理の営業の責任者（`managers`。第60.18.8節）と、お客様に満足度を聞くか（`survey`。第60.19.5節）。渡した項目だけを変える |
+| `PUT /v1/admin/extensions/decisions/settings` | 管理者: 意思決定支援で、国の統計と公開のページを使うか（`publicData`。既定は使う。第43.20.9節） |
 | `PUT /v1/admin/extensions/sales-docs/settings` | 管理者: メールに届いた注文書を受注に入れるか（`mailIntake`。第42.13.1節） |
 | `GET /v1/law-gaps` | 施行日を過ぎても M2Office が対応していない制度の変更（会社が使っている機能の分だけ。無ければ空。仕様書 第59.7.1節） |
 | `GET /v1/tax-rates` | 消費税の税率の表（読むだけ。運営が直したもの、無ければ同梱の表。仕様書 第15.1.1.1節） |

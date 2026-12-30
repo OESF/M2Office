@@ -128,13 +128,13 @@ export const DECISION_JUDGE_SYSTEM = [
   '決めるのは経営者です。あなたは判断の材料と論点の整理を出すだけです。',
 ].join('\n');
 
-/** 材料の一覧の文（役に渡す。上限の字数で切る）。会社の数字は計算した文のまま渡すので、上限に数えず、切らない（第58.25.2節）。 */
+/** 材料の一覧の文（役に渡す。上限の字数で切る）。会社の数字と国の統計は計算した文のまま渡し、示されたページは数が決まっているので、上限に数えず、切らない（第58.25.2節・第43.20.9節）。 */
 export function materialsText(materials: DecisionMaterial[], missing: string[]): string {
   const lines: string[] = [];
   let used = 0;
-  const computed = (m: DecisionMaterial) => m.kind === 'books' || m.kind === 'sales';
-  const books = materials.filter(computed);
-  const rest = materials.filter((m) => !computed(m));
+  const whole = (m: DecisionMaterial) => m.kind === 'books' || m.kind === 'sales' || (m.ok && (m.kind === 'statistics' || m.kind === 'page'));
+  const uncut = materials.filter(whole);
+  const rest = materials.filter((m) => !whole(m));
   for (const m of rest) {
     const head = `[材料 ${m.no}]（${DECISION_MATERIAL_KIND_LABELS[m.kind]}）${m.title}${m.ok ? '' : '（読めなかった）'}`;
     const body = m.ok ? m.summary : '中身を読めませんでした';
@@ -144,7 +144,7 @@ export function materialsText(materials: DecisionMaterial[], missing: string[]):
     lines.push(`${head}\n${text}`);
     used += head.length + text.length;
   }
-  for (const m of books) lines.push(`[材料 ${m.no}]（${DECISION_MATERIAL_KIND_LABELS[m.kind]}）${m.title}\n${m.summary}`);
+  for (const m of uncut) lines.push(`[材料 ${m.no}]（${DECISION_MATERIAL_KIND_LABELS[m.kind]}）${m.title}\n${m.summary}`);
   if (lines.length === 0) lines.push('（材料はありません。数を言うときは「推測」と書いてください）');
   if (missing.length) lines.push(`材料に無いもの: ${missing.join('、')}`);
   return lines.join('\n');

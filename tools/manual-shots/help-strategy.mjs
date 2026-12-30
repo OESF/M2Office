@@ -69,6 +69,14 @@ const DECISION = {
   mine: true, rev: 9,
   follow: { state: 'none', outcomes: [], checks: [], lookbacks: [], lookOn: null, delayed: '', problem: '', projectId: null, viewers: ['鈴木 美咲'], canProject: true },
 };
+/** 開いた材料（国の統計と、お題に書いたページ。値は見本）。 */
+const PUBLIC = {
+  ...DECISION, session: { ...DECISION.session, missing: ['小麦粉の輸入価格の見通し'] },
+  materials: [
+    { kind: 'statistics', title: '消費者物価指数（小麦粉・ビスケット）', source: '消費者物価指数（総務省）2026年11月 https://www.e-stat.go.jp/dbview?sid=0004052037', summary: '2026年11月の値（基準の年を 100 とする指数）\n- 小麦粉（全国）: 指数 104.5、前の年の同じ月より +5.4%\n- ビスケット（全国）: 指数 118.2、前の年の同じ月より +6.1%\n読み方: 家庭が店で買う値段の動きで、仕入れ値そのものではない。' },
+    { kind: 'page', title: '価格改定のお知らせ｜見本の菓子店', source: 'https://kashi.example/news/price', summary: '2026 年 10 月から、焼き菓子の詰め合わせを平均 7% 値上げした。理由は原材料と包材の値上がり。' },
+  ].map((m, i) => ({ no: i + 1, ok: true, ...m })),
+};
 /** 決めたことと、確かめること（値上げの相談の 2 か月後）。 */
 const check = (id, what, source, unit, before, stop, now, extra = {}) => ({ id, what, source, param: '', paramName: '', unit, baseline: { period: '2026-11', value: before, missing: '' }, stop, stopText: '', due: '2027-03-22', crossed: false, question: '', answer: null, values: now === null ? [] : [{ period: '2027-01', value: now, missing: '', crossed: false, readAt: NOW }], ...extra });
 const DECIDED = {
@@ -95,11 +103,12 @@ const summary = (id, title, status, verdict, min, mine = true, choice = null) =>
 const decisions = (id) => mount('意思決定支援', '/src/Decisions.tsx', 'Decisions', null, { id }, ['onOpen']);
 await take({
   '/decisions': { items: [summary('dc1', DECISION.session.question, 'done', DECISION.session.report.verdict, 190), summary('dc2', '2 つ目の店を、駅前に出すべきか', 'debating', null, 3), summary('dc3', '配送を、外の会社に任せるべきか', 'done', '繁忙期の 2 か月だけ任せ、費用と苦情の数を比べる', 60 * 24 * 6, false, 'conditional')], total: 3 },
-  '/decisions/books': { available: true, sales: true }, '/decisions/dc1': DECISION, '/decisions/dc4': { ...DECISION, follow: DECIDED }, '/decisions/dc5': { ...DECISION, follow: LOOKED },
+  '/decisions/books': { available: true, sales: true }, '/decisions/dc1': DECISION, '/decisions/dc4': { ...DECISION, follow: DECIDED }, '/decisions/dc5': { ...DECISION, follow: LOOKED }, '/decisions/dc6': PUBLIC,
   '/decisions/people': { items: [{ id: 'u2', name: '鈴木 美咲', reason: null }, { id: 'u3', name: '高橋 健', reason: null }, { id: 'u4', name: '小川 さやか', reason: '帳簿を見られない人' }] },
 }, [
   ['dc-new', decisions(null), [type('.dcs-new textarea', '主力の商品を 10% 値上げしたい。どう思う？'), marks([[1, '.dcs-new textarea'], [2, '.dcs-new label.btn', '', 'bottom'], [3, '.dcs-new .dcs-turns', '', 'bottom'], [4, '.dcs-new label', '突き合わせ', 'bottom'], [5, '.dcs-new label', '帳簿の数字', 'bottom'], [6, '.dcs-new label', '営業の数字', 'bottom'], [7, '.dcs-new .btn:not(.ghost)', '始める', 'bottom'], [8, '.dcs-item']])]],
   ['dc-report', decisions('dc1'), [off('.dcs-controls, .dcs-modes, .dcs-flow, .dcs-follow'), marks([[1, '.dcs-head h2'], [2, '.dcs-materials summary'], [3, '.dcs-review summary'], [4, '.dcs-verdict'], [5, '.dcs-report-sec h3'], [6, '.dcs-report h3', '論点の表']])]],
+  ['dc-public', decisions('dc6'), ["document.querySelector('.dcs-materials').open = true; document.querySelectorAll('.dcs-materials li').forEach((l) => { l.style.marginTop = '30px'; })", wait(200), off('.dcs-follow, .dcs-controls, .dcs-modes, .dcs-flow, .dcs-report, .dcs-head'), marks([[1, '.dcs-materials .badge', '', 'top'], [2, '.dcs-source a', '', 'after'], [3, '.dcs-materials li:nth-child(2) .badge', '', 'top']])]],
   ['dc-flow', decisions('dc1'), [off('.dcs-follow, .dcs-controls, .dcs-report, .dcs-materials, .dcs-head'), marks([[1, '.dcs-modes .seg'], [2, '.dcs-issue header .dcs-lean', '', 'top'], [3, '.dcs-claim .dcs-code'], [4, '.dcs-claim.refuted .dcs-state'], [5, '.dcs-claim.pivot .badge', '', 'top'], [6, '.dcs-issue header button', '掘り下げる', 'top']])]],
   ['dc-order', decisions('dc1'), ["click('発言の順')", wait(300), off('.dcs-follow, .dcs-controls, .dcs-report, .dcs-materials, .dcs-head')]],
   ['dc-lean', decisions('dc1'), ["click('優勢の推移')", wait(300), off('.dcs-follow, .dcs-controls, .dcs-report, .dcs-materials, .dcs-head')]],

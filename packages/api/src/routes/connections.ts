@@ -222,6 +222,7 @@ export function connectionsRoute(deps: AppDeps) {
       siteChat,
       receptionVoice: settings.reception.enabled && settings.reception.dailyVoiceLimit > 0,
       receptionBadge: settings.hr.enabled && settings.hr.terminal.badgeAllowed,
+      estat: settings.decisions.enabled && settings.decisions.publicData && !!env('ESTAT_APP_ID'),
     });
     return c.json({ items });
   });

@@ -33,6 +33,7 @@ import { DecisionFollowUp, FollowError, followView, scopeOf, type DecideInput } 
 import type { FollowBrief } from './follow-store.js';
 import type { DecisionNumbers } from './numbers.js';
 import { previousMaterials } from './previous.js';
+import { DECISION_PAGES_MAX, pageMaterials, statMaterials, urlsIn, type DecisionPublicDeps, type PublicMaterials } from './public-data.js';
 import type { DecisionStore, StoredDecision } from './store.js';
 
 /** 操作する人。 */
@@ -56,6 +57,8 @@ export interface DecisionServiceDeps {
   numbers?: DecisionNumbers;
   /** プロジェクト管理（「プロジェクトにする」。第43.20.4節）。無ければ出さない */
   projects?: DecisionProjectsPort;
+  /** 国の統計と、示された公開のページ（第43.20.9節）。無ければ使わない */
+  publicData?: DecisionPublicDeps;
   now?: () => Date;
   logger?: Logger;
   /** 材料集めの実行を待つ間隔と上限（ミリ秒。自動テストで短くする） */
@@ -387,6 +390,8 @@ export class DecisionService {
     const materials = await store.materials(who.tenantId, id);
     await store.addMaterials(who.tenantId, id, [{ no: Math.max(0, ...materials.map((m) => m.no)) + 1, kind: 'human', title: `経営者の発言（人${n}）`, source: '経営者', summary: body, ok: true }]);
     if (s.books === 'used') await this.recalculate(who, s);
+    // 始まる前なら、材料集めのときに読む
+    if (s.status !== 'queued' || s.question) await this.addPages(who.tenantId, s, body);
     if (continueAfter && (s.status === 'done' || s.status === 'stopped')) await this.continueDebate(who, id, DECISION_LIMITS.turnsDefault);
     await this.audit(who, 'decision.interject', id, { chars: body.length });
   }
@@ -527,6 +532,39 @@ export class DecisionService {
     }]);
   }
 
+  /** 途中の一言に書かれた公開のページを読んで、材料に足す（第43.20.9節）。読めなくても、一言は失敗にしない。 */
+  private async addPages(tenantId: string, s: StoredDecision, body: string): Promise<void> {
+    const urls = urlsIn([body]);
+    if (!urls.length || !this.deps.publicData || !(await this.deps.repo.getTenantSettings(tenantId)).decisions.publicData) return;
+    const read = (await this.deps.store.materials(tenantId, s.id)).filter((m) => m.kind === 'page');
+    const got = await pageMaterials(this.deps.publicData.pagesFor(tenantId), await this.deps.llmFor(tenantId), s.question || s.topic,
+      urls.filter((u) => !read.some((m) => m.source === u && m.ok)), DECISION_PAGES_MAX - read.length, this.deps.publicData.sleep).catch(() => null);
+    if (!got) return;
+    // 読んでいる間に、ほかの材料が足されていることがある
+    const last = Math.max(0, ...(await this.deps.store.materials(tenantId, s.id)).map((m) => m.no));
+    await this.deps.store.addMaterials(tenantId, s.id, got.materials.map((m, i) => ({ ...m, no: last + i + 1 })));
+    if (got.missing.length) {
+      const now = await this.deps.store.get(tenantId, s.id);
+      if (now) await this.deps.store.update(tenantId, s.id, { missing: [...new Set([...now.missing, ...got.missing])].slice(0, 10) });
+    }
+  }
+
+  /** 国の統計と、お題と始める前の一言に書かれたページ（第43.20.9節）。 */
+  private async gatherPublic(tenantId: string, s: StoredDecision, framing: { question: string; viewpoints: string[] }): Promise<PublicMaterials> {
+    const p = this.deps.publicData;
+    const settings = await this.deps.repo.getTenantSettings(tenantId);
+    if (!p) return { materials: [], missing: [] };
+    const said = await this.saidOf(tenantId, s.id);
+    const urls = urlsIn([s.topic, ...said]);
+    if (!settings.decisions.publicData) return { materials: [], missing: urls.length ? ['お題に書かれたページ（会社の設定で読みません）'] : [] };
+    const llm = await this.deps.llmFor(tenantId);
+    const [stats, pages] = await Promise.all([
+      statMaterials(p.statsFor(tenantId), llm, { question: framing.question, topic: [s.topic, ...said].join('\n'), viewpoints: framing.viewpoints, region: settings.company.address.replace(/^〒?\s*\d{3}-?\d{4}/, '').replace(/[\d０-９].*$/, '').trim() }),
+      pageMaterials(p.pagesFor(tenantId), llm, framing.question, urls, DECISION_PAGES_MAX, p.sleep),
+    ]);
+    return { materials: [...pages.materials, ...stats.materials], missing: [...pages.missing, ...stats.missing] };
+  }
+
   /** 営業の数字を材料に足す（第60.18.9節）。商談が無ければ使わなかったことにし、ふつうの相談と同じように共有できる。 */
   private async addSales(tenantId: string, s: StoredDecision, got: { materials: DecisionMaterial[]; missing: string[] }): Promise<{ materials: DecisionMaterial[]; missing: string[] }> {
     if (s.sales === 'off' || !this.deps.sales) return got;
@@ -548,7 +586,14 @@ export class DecisionService {
    * 材料を集め、営業の数字（第60.18.9節）と帳簿の数字を足す（第58.25節）。帳簿の数字は、材料集めの業務（推論と、業務の実行の記録）を通さない。
    */
   private async gatherAll(tenantId: string, s: StoredDecision, framing: { question: string; viewpoints: string[] }, onProgress: (text: string) => Promise<void>): Promise<{ materials: DecisionMaterial[]; missing: string[] }> {
-    const got = await this.gatherNumbers(tenantId, s, framing, onProgress);
+    // 公開の統計とページは、社内の材料を集めている間に読む（待ち時間を延ばさない）
+    const outside = this.gatherPublic(tenantId, s, framing).catch((err: unknown): PublicMaterials => {
+      this.log.warn('公開の統計とページを材料にできませんでした', { tenantId, sessionId: s.id, err: err instanceof Error ? err.message : String(err) });
+      return { materials: [], missing: ['公開の統計とページ（読めませんでした）'] };
+    });
+    const inside = await this.gatherNumbers(tenantId, s, framing, onProgress);
+    const open = await outside;
+    const got = { materials: [...inside.materials, ...open.materials], missing: [...open.missing, ...inside.missing] };
     // 前の判断は、数字を使う相談かが決まってから入れる（使わない相談には、数字を外して入れる。第43.20.7節）
     const now = await this.deps.store.get(tenantId, s.id);
     if (!now || now.stopRequested || now.trashedAt) return got;

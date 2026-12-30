@@ -89,7 +89,7 @@ create table if not exists decision_lookbacks (
 create index if not exists decision_lookbacks_session on decision_lookbacks (session_id, created_at desc);
 
 alter table decision_materials drop constraint if exists decision_materials_kind_check;
-alter table decision_materials add constraint decision_materials_kind_check check (kind in ('attachment', 'company', 'knowledge', 'data', 'drive', 'human', 'books', 'sales', 'previous'));
+alter table decision_materials add constraint decision_materials_kind_check check (kind in ('attachment', 'company', 'knowledge', 'data', 'drive', 'human', 'books', 'sales', 'previous')) not valid;  -- 後で足した種類（統計・ページ）の行があっても止まらないよう、ここでは確かめない（最後の形は移行 305）
 
 do $$
 declare t text;
