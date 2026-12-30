@@ -13,6 +13,7 @@ import { grounded, numbersIn } from '../llm/grounding.js';
 import { parseJsonObject } from '../decisions/format.js';
 import type { Repository } from '../repository/types.js';
 import { closedCount, crmMonth, figureLines, forecastOf, isStalled, openingLine, reviewFigures, trendFigures } from './forecast.js';
+import { ALL_DEALS } from './store.js';
 import type { CrmClosing, CrmStore, StoredDeal, StoredMonth } from './store.js';
 import type { CrmViewers } from './visibility.js';
 
@@ -40,7 +41,7 @@ export interface OpenBook {
 
 /** 会社の商談を、見せる人を決めたお客様のものを除いて集める。 */
 export async function openBook(store: CrmStore, tenantId: string, set: CrmStageSet, viewers: CrmViewers): Promise<OpenBook> {
-  const [all, steps] = await Promise.all([store.listDeals(tenantId, { limit: 10_000 }), store.dealSteps(tenantId)]);
+  const [all, steps] = await Promise.all([store.listDeals(tenantId, { limit: ALL_DEALS }), store.dealSteps(tenantId)]);
   const deals = all.filter((d) => viewers.of(d.accountId) === null);
   const ids = new Set(deals.map((d) => d.id));
   return { deals, steps: steps.filter((s) => ids.has(s.dealId)), set, partial: deals.length < all.length };

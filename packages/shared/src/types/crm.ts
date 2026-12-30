@@ -54,6 +54,8 @@ export interface CrmAccount {
   /** 業種（AI が出来事から読んだもの。分からなければ空）。 */
   industry: string;
   address: string;
+  /** 会社の代表の電話（ほかの CRM から取り込んだもの。名刺と書類の電話は、元の業務のものを見る）。 */
+  phone: string;
   website: string;
   /** 会社のメールのドメイン（小文字。フリーメールと自分の会社のドメインは持たない）。 */
   domains: string[];
@@ -66,6 +68,8 @@ export interface CrmAccount {
   summaryAt: string | null;
   /** まとめた先（ほかのお客様にまとめたとき、その ID。一覧には出さない）。 */
   mergedInto: string | null;
+  /** ほかの CRM からの取り込みで作ったとき、その取り込み（第60.19.2節）。 */
+  importId: string | null;
   /** 最後の出来事の時刻（無ければ `null`）。 */
   lastEventAt: string | null;
   createdAt: string;
@@ -107,7 +111,7 @@ export const CRM_MANUAL_EVENT_KINDS = ['visited', 'call', 'meeting', 'talk', 'me
 export type CrmManualEventKind = typeof CRM_MANUAL_EVENT_KINDS[number];
 
 /** 出来事の元（第60.5.1節）。 */
-export type CrmEventSource = 'cards' | 'mail' | 'calendar' | 'reception' | 'inquiries' | 'sales' | 'contracts' | 'talk' | 'followup' | 'minutes';
+export type CrmEventSource = 'cards' | 'mail' | 'calendar' | 'reception' | 'inquiries' | 'sales' | 'contracts' | 'talk' | 'followup' | 'minutes' | 'import';
 
 /** 出来事 1 つ（第60.5節）。 */
 export interface CrmEvent {
@@ -217,6 +221,8 @@ export interface CrmDeal {
   contractIds: string[];
   /** 次の一手の一言（AI が書く。無ければ空）。 */
   nextStep: string;
+  /** ほかの CRM からの取り込みで作ったとき、その取り込み。確度の実績には数えない（第60.19.2節）。 */
+  importId: string | null;
   lastActivityAt: string;
   closedAt: string | null;
   createdAt: string;
@@ -519,4 +525,80 @@ export interface CrmNewsItem {
   on: string;
   title: string;
   url: string;
+}
+
+// ───────────────────────── ほかの CRM からの取り込み（第60.19.2節） ─────────────────────────
+
+/** 取り込みの上限。暴走を止めるためだけに大きく置く。 */
+export const CRM_IMPORT_LIMITS = {
+  /** ファイル 1 つの大きさと、1 度に渡すファイルを合わせた大きさ（バイト）。 */
+  fileBytes: 50 * 1024 * 1024,
+  totalBytes: 100 * 1024 * 1024,
+  files: 100,
+  /** 1 度に読む行の合計。 */
+  rows: 100_000,
+  /** 取り消せる日数。 */
+  undoDays: 30,
+  /** 結果に出す、読めなかった行の数。 */
+  problems: 200,
+} as const;
+
+/** 取り込む表の中身（会社・人・商談・活動）。`other` は当てはまる場所の無い表。 */
+export type CrmImportKind = 'company' | 'person' | 'deal' | 'activity';
+
+/** 取り込んだ種類の呼び方。 */
+export const CRM_IMPORT_KIND_LABELS: Record<CrmImportKind, string> = { company: 'お客様', person: '連絡先', deal: '商談', activity: '出来事' };
+
+/** 取り込みの状態。 */
+export type CrmImportState = 'queued' | 'running' | 'done' | 'failed' | 'undo_queued' | 'undoing' | 'undone';
+
+/** 種類ごとの数。`filled` は、いまのものの空いている所を埋めた（前に取り込んだ値を新しくした）数、`same` は変えなかった数。 */
+export interface CrmImportCount { added: number; filled: number; same: number }
+
+/** 取り込みの結果（第60.19.2節「伝えること」）。 */
+export interface CrmImportReport {
+  counts: Record<CrmImportKind, CrmImportCount>;
+  /** 新しく「配信の停止」に入れたアドレスの数。 */
+  optOuts: number;
+  /** 読んだ表と、何の表と読んだか（`null` は当てはまる場所が無く、取り込まなかった表）。 */
+  tables: { name: string; kind: CrmImportKind | null; rows: number; /** 列を決めたのが AI か、見出しの言葉か */ by: 'ai' | 'words' }[];
+  /** 開けなかったファイルと理由。 */
+  unreadable: { name: string; reason: string }[];
+  /** 読めなかった行か値（{@link CRM_IMPORT_LIMITS.problems} 件まで）と、その全部の数。 */
+  problems: { table: string; row: number; reason: string }[];
+  problemCount: number;
+  /** 当てはまる場所が無く、取り込まなかった列。 */
+  unusedColumns: { table: string; columns: string[] }[];
+  /** 会社の人に当たらず、担当を空にした名前。 */
+  unknownOwners: string[];
+  /** そのほかに伝えること（名刺管理を使っていない・削除を求められた人の確かめなど）。 */
+  notes: string[];
+}
+
+/** 取り消しの結果。 */
+export interface CrmImportUndoReport {
+  removed: Record<CrmImportKind, number>;
+  /** 埋めた所を元に戻した数。 */
+  restored: number;
+  /** 残したものと理由（取り消した人に見せてよいものだけ）と、その全部の数。 */
+  kept: { kind: CrmImportKind; name: string; reason: string }[];
+  keptCount: number;
+}
+
+/** 取り込み 1 回（設定の画面と秘書の答え）。 */
+export interface CrmImport {
+  id: string;
+  /** 取り込んだ人。 */
+  userId: string;
+  files: { name: string; size: number }[];
+  state: CrmImportState;
+  report: CrmImportReport | null;
+  undoReport: CrmImportUndoReport | null;
+  /** 取り込めなかった理由（失敗したときだけ）。 */
+  error: string;
+  createdAt: string;
+  finishedAt: string | null;
+  undoneAt: string | null;
+  /** いま取り消せるか（{@link CRM_IMPORT_LIMITS.undoDays} 日のうち）。 */
+  canUndo: boolean;
 }

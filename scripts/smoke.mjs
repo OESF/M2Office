@@ -3365,7 +3365,7 @@ console.log('\n■ 57. 名刺管理（内蔵の拡張。第27章、ADR-0042）')
       const p1 = (await call('a', `/v1/cards/bulk-mails/${bulkId}`, {}, 'member')).body;
       const reasons = Object.fromEntries((p1.excluded ?? []).map((x) => [x.name, x.reason]));
       draft.status === 201 && p1.recipients?.length === 2 && /メールアドレスがありません/.test(reasons[`一斉三 ${tag}`] ?? '')
-        && /名刺を交換していません/.test(reasons[`一斉表 ${tag}`] ?? '') && p1.advertising === true
+        && /名刺の交換も、続いている取引もありません/.test(reasons[`一斉表 ${tag}`] ?? '') && p1.advertising === true
         && p1.sample?.subject === `一斉一 ${tag}様 発表会のお礼` && p1.sample.body.startsWith(`株式会社一斉\n一斉一 ${tag} 様`)
         && p1.sample.body.includes('株式会社アルファ商事') && p1.sample.body.includes('配信を停止') && (p1.problems ?? []).length === 0
         ? ok('まとめてのメールの下書き: 宛名を差し込んだ見本を出し、メールアドレスの無い人と、宣伝なら表から取り込んだだけの人を理由つきで除く')
@@ -7169,6 +7169,16 @@ console.log('\n■ 86. 名刺の裏面（裏の見分けと組み方・英語の
   };
   const created = new Set();
   const find = async (q) => { const hit = (await list(q)).items?.[0]; if (hit) created.add(hit.id); return hit; };
+  // 読み取りが「済み」になった後に、裏の中身（英語の表記など）が連絡先に入る。間の一瞬を見ないよう、入るまで待つ（入らなければ、最後に読んだものをそのまま確かめる）
+  const withBack = async (id) => {
+    let d = null;
+    for (let i = 0; i < 30; i++) {
+      d = (await call('a', `/v1/cards/${id}`, {}, 'member')).body;
+      if (d?.cards?.[0]?.hasBack && d.contact?.english?.company) break;
+      await sleep(500);
+    }
+    return d;
+  };
   try {
     // 1. 表→裏の順。宣伝だけの裏（氏名も連絡先も無い）も、渡した順で直前の表と組にし、英語の表記・裏の文・関連会社・商品とサービスを足す
     await upload([
@@ -7178,7 +7188,7 @@ console.log('\n■ 86. 名刺の裏面（裏の見分けと組み方・英語の
     ]);
     await settle();
     const a = await find(`裏面 太郎 ${tag}`);
-    const ad = a ? (await call('a', `/v1/cards/${a.id}`, {}, 'member')).body : null;
+    const ad = a ? await withBack(a.id) : null;
     ad?.cards?.[0]?.hasBack && ad.contact.english?.name === `Taro Uramen ${tag}` && /グループ会社/.test(ad.contact.backText ?? '')
       && ad.contact.related?.includes('ウラメンホールディングス') && ad.contact.products?.includes(`ウラ商品${tag}`) && ad.cards.length === 1
       ? ok('まとめて渡した宣伝だけの裏を、渡した順で直前の表と組にし、英語の表記・裏の文・関連会社・商品とサービスを足す')
@@ -7196,7 +7206,7 @@ console.log('\n■ 86. 名刺の裏面（裏の見分けと組み方・英語の
     ]);
     await settle();
     const b = await find(`表 花子 ${tag}`);
-    const bd = b ? (await call('a', `/v1/cards/${b.id}`, {}, 'member')).body : null;
+    const bd = b ? await withBack(b.id) : null;
     bd?.cards?.[0]?.hasBack && bd.contact.english?.company === 'Omote Trading'
       ? ok('先に渡した裏は、後から来た表と中身（メールと Web のドメイン）で組にする') : ng('最初が裏のときに組にならない', JSON.stringify({ cards: bd?.cards, english: bd?.contact?.english }).slice(0, 400));
 
@@ -10410,6 +10420,59 @@ if (!process.env.SMOKE_ISOLATED) {
     ng('決まりの知らせのメールの確認が途中で止まった', String(err));
   }
   await owner.end();
+}
+
+console.log('\n■ 153. ほかの CRM からの取り込み・取り消し・書き出し（本物のワーカー。会社の管理者だけ・会社の境界。第60.19.2節・第60.19.3節）');
+try {
+  await call('a', '/v1/admin/extensions/crm/enabled', { method: 'PUT', body: JSON.stringify({ enabled: true }) });
+  await call('b', '/v1/admin/extensions/crm/enabled', { method: 'PUT', body: JSON.stringify({ enabled: true }) });
+  await call('a', '/v1/admin/extensions/business-cards/enabled', { method: 'PUT', body: JSON.stringify({ enabled: true }) });
+  const tag = `取込${Date.now()}`;
+  const send = async (who, files) => {
+    const form = new FormData();
+    for (const [name, text] of files) form.append('file', new Blob([text], { type: 'text/csv' }), name);
+    const r = await fetch(`${API}/v1/crm/imports`, { method: 'POST', body: form, headers: { 'x-tenant': 'a', 'x-user': `${who}@alpha.example.jp` } });
+    return { status: r.status, body: await r.json().catch(() => null) };
+  };
+  const files = [
+    ['会社.csv', `会社ID,会社名,業種,電話番号\nC-${tag}-1,${tag}商事,卸売,03-0000-0001\n`],
+    ['担当者.csv', `氏名,会社ID,役職,メールアドレス,配信停止\n見本 太郎,C-${tag}-1,部長,taro@${Date.now()}.example,\n`],
+    ['案件.csv', `案件ID,会社ID,案件名,フェーズ,金額,受注予定日\nD-${tag}-1,C-${tag}-1,${tag}の改修,見積,1200000,2027/03/31\n`],
+    ['活動.csv', `活動日,会社ID,活動種別,件名\n2026/11/20,C-${tag}-1,訪問,現地を見た\n`],
+  ];
+  const settle = async (id) => {
+    for (const end = Date.now() + 60_000; Date.now() < end; await sleep(700)) {
+      const i = ((await call('a', '/v1/crm/imports')).body.items ?? []).find((x) => x.id === id);
+      if (i && ['done', 'failed', 'undone'].includes(i.state)) return i;
+    }
+    return null;
+  };
+  const find = async (t) => ((await call(t, `/v1/crm/accounts?q=${encodeURIComponent(tag)}`)).body.accounts ?? []);
+  const denied = await send('member', files);
+  const deniedExport = await call('a', '/v1/crm/export?format=csv', {}, 'member');
+  const started = await send('admin', files);
+  const done = started.status === 201 ? await settle(started.body.id) : null;
+  const mine = await find('a');
+  const detail = mine[0] ? (await call('a', `/v1/crm/accounts/${mine[0].id}`)).body : {};
+  const added = Object.values(done?.report?.counts ?? {}).map((c) => c.added);
+  denied.status === 400 && deniedExport.status === 403 && done?.state === 'done' && JSON.stringify(added) === '[1,1,1,1]' && mine.length === 1 && detail.deals?.some((d) => d.amount === 1200000) && detail.events?.some((e) => /現地を見た/.test(e.summary))
+    ? ok('4 つの表を、お客様・連絡先・商談・出来事にする。会社の管理者でない人は断る') : ng('取り込みの結果が違う', JSON.stringify({ denied, deniedExport: deniedExport.status, started, done, mine, detail }).slice(0, 1200));
+  (await find('b')).length === 0 && !((await call('b', '/v1/crm/imports')).body.items ?? []).some((x) => x.id === started.body.id) && (await call('b', `/v1/crm/imports/${started.body.id}/undo`, { method: 'POST', body: '{}' })).status === 400
+    ? ok('ほかの会社からは、取り込みもお客様も見えず、取り消せない') : ng('会社の境界を越えた', '');
+  const again = await settle((await send('admin', files)).body.id);
+  Object.values(again?.report?.counts ?? { x: { added: 1 } }).every((c) => c.added === 0) && (await find('a')).length === 1
+    ? ok('同じ表をもう一度渡しても増えない') : ng('2 度目の取り込みで増えた', JSON.stringify(again).slice(0, 800));
+  const file = await fetch(`${API}/v1/crm/export?format=csv`, { headers: { 'x-tenant': 'a', 'x-user': 'admin@alpha.example.jp' } });
+  const head = Buffer.from(await file.arrayBuffer()).subarray(0, 2).toString('latin1');
+  file.status === 200 && head === 'PK' && file.headers.get('x-m2o-left-out') !== null ? ok('お客様の記録を、表ごとの CSV を入れた ZIP で書き出す') : ng('書き出しが違う', `${file.status} ${head}`);
+  await call('a', `/v1/crm/imports/${again.id}/undo`, { method: 'POST', body: '{}' });
+  await settle(again.id);
+  await call('a', `/v1/crm/imports/${started.body.id}/undo`, { method: 'POST', body: '{}' });
+  let undone = null;
+  for (const end = Date.now() + 60_000; Date.now() < end && undone?.state !== 'undone'; await sleep(700)) undone = ((await call('a', '/v1/crm/imports')).body.items ?? []).find((x) => x.id === started.body.id);
+  undone?.state === 'undone' && (await find('a')).length === 0 ? ok('取り消すと、足したお客様・商談・出来事が消える') : ng('取り消しの結果が違う', JSON.stringify({ undone, left: await find('a') }).slice(0, 1000));
+} catch (err) {
+  ng('ほかの CRM からの取り込みの確認が途中で止まった', String(err));
 }
 
 console.log('');

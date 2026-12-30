@@ -108,8 +108,9 @@ export const byProgram = (basis: string): boolean => /^段階「[^」]{1,60}」�
  * - 数えるのは、段階の動きの記録がある、閉じた商談だけ。どの段階を通ったか分からないもの（いきなり受注を入れたものなど）は数えない
  * - 途中の段階を飛ばしたものは、より先の段階まで進んだものとして、手前の段階にも数える
  * - その段階まで進んだ商談が少ないときは、段階の目安のまま
+ * - ほかの CRM から取り込んだ商談は数えない（どの段階を通ったか分からないため。第60.19.2節）
  */
-export function oddsOf(set: Pick<CrmStageSet, 'stages'>, deals: readonly Pick<StoredDeal, 'id' | 'outcome'>[], steps: readonly CrmDealStep[]): CrmOdds {
+export function oddsOf(set: Pick<CrmStageSet, 'stages'>, deals: readonly (Pick<StoredDeal, 'id' | 'outcome'> & { importId?: string | null })[], steps: readonly CrmDealStep[]): CrmOdds {
   const body = set.stages.filter((s) => s.role !== 'won' && s.role !== 'lost');
   const place = new Map(body.map((s, i) => [s.key, i]));
   const furthest = new Map<string, number>();
@@ -119,7 +120,7 @@ export function oddsOf(set: Pick<CrmStageSet, 'stages'>, deals: readonly Pick<St
       if (i !== undefined && i > (furthest.get(s.dealId) ?? -1)) furthest.set(s.dealId, i);
     }
   }
-  const closed = deals.flatMap((d) => { const at = furthest.get(d.id); return d.outcome && at !== undefined ? [{ at, won: d.outcome === 'won' }] : []; });
+  const closed = deals.flatMap((d) => { const at = furthest.get(d.id); return d.outcome && !d.importId && at !== undefined ? [{ at, won: d.outcome === 'won' }] : []; });
   const enough = closed.length > CRM_ACTUAL_MIN_CLOSED;
   return new Map(body.map((s, i) => {
     const reached = enough ? closed.filter((d) => d.at >= i) : [];
@@ -164,7 +165,8 @@ export function reviewFigures(o: {
   const spent = new Map<string, number[]>();
   for (const d of o.deals) {
     const list = stepsOf.get(d.id) ?? [];
-    for (let i = 1; i < list.length; i++) {
+    // 取り込んだ商談は、初めの段階にいつ入ったか分からない
+    for (let i = d.importId ? 2 : 1; i < list.length; i++) {
       const [enter, leave] = [list[i - 1]!, list[i]!];
       if (enter.to !== leave.from || !inside(leave.at)) continue;
       spent.set(enter.to, [...(spent.get(enter.to) ?? []), Math.max(0, (Date.parse(leave.at) - Date.parse(enter.at)) / DAY)]);
@@ -174,7 +176,7 @@ export function reviewFigures(o: {
     won: { count: won.length, amount: won.reduce((n, d) => n + (d.amount ?? 0), 0), noAmount: won.filter((d) => d.amount === null).length },
     lost: { count: lost.length, reasons: [...reasons].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count) },
     // いつできた商談かは、初めの段階の記録で見る（前からある見積書を後で取り込んでも、その月の新しい商談にしない）
-    created: o.deals.filter((d) => inside(stepsOf.get(d.id)?.find((s) => s.from === null)?.at ?? d.createdAt)).length,
+    created: o.deals.filter((d) => !d.importId && inside(stepsOf.get(d.id)?.find((s) => s.from === null)?.at ?? d.createdAt)).length,
     sources: [...sources].map(([source, r]) => ({ source, ...r })).sort((a, b) => b.closed - a.closed),
     stages: o.set.stages.filter((s) => s.role !== 'won' && s.role !== 'lost' && spent.has(s.key)).map((s) => {
       const days = spent.get(s.key)!;

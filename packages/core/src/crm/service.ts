@@ -13,6 +13,7 @@
 
 import { randomUUID } from 'node:crypto';
 import {
+  CRM_IMPORT_KIND_LABELS, CRM_IMPORT_LIMITS, type CrmImport, type CrmImportKind,
   CRM_EXTENSION_ID, CRM_KEEP_YEARS, CRM_LIMITS, CRM_PERSON_ITEM_LABELS, CRM_EVENT_KIND_LABELS, CRM_LOST_REASON_LABELS, CRM_MANAGERS_MAX, CRM_RELATION_LABELS, CRM_MANUAL_EVENT_KINDS, DEFAULT_CRM_STAGES, bkFiscalStartOf, bkShiftMonth, canUseAgent,
   type CrmAccount, type CrmAccountStatus, type CrmAudience, type CrmDeal, type CrmEventKind, type CrmEventSource, type CrmFollowup, type CrmFollowupDraft,
   type CrmExpiredAccount, type CrmPerson, type CrmPersonErased, type CrmPersonRecord,
@@ -35,11 +36,15 @@ import { closeMonth, keepLessons, keepOpening, lostNotes, notesFrom, openBook, r
 import { linkCompetitors } from './rivals.js';
 import { dealWithoutPerson, gatherPerson, paperSources, crmPeopleOf, personBlocks, type CrmPersonPort, type Gathered } from './person.js';
 import { customerNews, type NewsResult } from './news.js';
+import { ImportError, runImport, undoImport, type CrmContactsPort, type ImportHost } from './import.js';
+import { crmExportCsvs, crmExportFile, crmExportTables, type CrmExportFormat } from './export.js';
+import type { FileStore } from '../files/store.js';
 import { renderDocx } from '../files/docx.js';
 import type { PageFetcher } from '../competitors/fetcher.js';
 import type { ResearchProvider } from '../research/provider.js';
 import type { CrmSourceContact, CrmSourceDoc, CrmSourceInquiry, CrmSourceOrder, CrmSources } from './sources.js';
-import type { CrmStore, NewEvent, StoredAccount, StoredDeal, StoredEvent, StoredFollowup } from './store.js';
+import { ALL_DEALS } from './store.js';
+import type { CrmStore, NewEvent, StoredAccount, StoredDeal, StoredEvent, StoredFollowup, StoredImport } from './store.js';
 import { CRM_ADMIN_HIDDEN_MESSAGE, CRM_HIDDEN_MESSAGE, audienceNames, crmGate, crmViewers, sameAudience, type CrmGate, type CrmViewers } from './visibility.js';
 
 /** 誰として扱うか。 */
@@ -67,6 +72,10 @@ export interface CrmServiceDeps {
   competitors?(tenantId: string): Promise<{ id: string; name: string }[]>;
   /** 本人の求めで、名刺と問い合わせを読み、削除する口（第60.18.10節）。渡さなければ、その画面は使えない。 */
   people?: CrmPersonPort;
+  /** 名刺管理の連絡先と配信の停止の口（ほかの CRM からの取り込みと書き出し。第60.19.2節）。 */
+  contacts?: CrmContactsPort;
+  /** 取り込みのファイルの置き場。渡さなければ、取り込みは使えない。 */
+  files?: FileStore;
   /** お客様の Web サイトを読む口（訪問の準備。第60.18.8節）。外に出さない会社では `null`。 */
   pagesFor?(tenantId: string): PageFetcher | null;
   logger?: Logger;
@@ -103,6 +112,10 @@ const ESCALATE_EVERY_MS = 6.5 * DAY;
 const MINUTES_DAYS = 14;
 /** お客様と話したことになる出来事（こちらから出したもののほかに）。 */
 const TALKED: readonly CrmEventKind[] = ['meeting', 'minutes', 'visit', 'visited', 'call', 'talk'];
+/** 取り込んだ記録から作るフォローの、担当 1 人の 1 日の上限（第60.19.2節）。 */
+const IMPORTED_FOLLOWUPS_PER_DAY = 5;
+/** 途中で止まった取り込みを、取り直す回数。 */
+const IMPORT_TRIES = 3;
 /** まとまらなかった商談を掘り起こすまでの日数。 */
 const REVISIT_DAYS = 180;
 
@@ -534,7 +547,8 @@ export class CrmService {
     // 名刺（会社で共有のもの）。交換した日ごとに「会った」を 1 つ
     const contacts = await sources.contacts?.(tenantId).catch(() => []) ?? [];
     for (const c of contacts) {
-      if (c.receivedOn && cardsSeen.has(`${c.id}:${c.receivedOn}`)) continue;
+      // もう付けたものと、結び終えていて付ける出来事の無いもの（表や取り込みからの連絡先）は飛ばす
+      if (c.receivedOn ? cardsSeen.has(`${c.id}:${c.receivedOn}`) : ix.links.has(`contact:${c.id}`)) continue;
       const a = await this.resolve(tenantId, { kind: 'contact', refId: c.id, label: c.name, company: c.company, person: c.name, emails: c.emails, ownerHint: c.ownerUserId }, ix);
       if (!a || !c.receivedOn) continue;
       await add({ accountId: a.id, dealId: null, kind: 'met', at: `${c.receivedOn}T00:00:00.000Z`, direction: 'none', summary: `${c.name}様と名刺を交換した`,
@@ -656,6 +670,8 @@ export class CrmService {
     for (const c of contacts) put(ix.links.get(`contact:${c.id}`), c.officePhones ?? [], c.address ?? '');
     for (const d of papers) put(ix.links.get(`party:${nameKeyOf(d.partyName) || d.partyName}`), d.partyPhone ? [d.partyPhone] : [], d.partyAddress ?? '');
     for (const a of await this.deps.store.allAccounts(tenantId)) {
+      // 取り込んだ代表の電話と所在地も、同じ会社を見つける手がかりにする
+      if (a.kind === 'company' && (a.phone || a.address)) put(a.id, a.phone ? [a.phone] : [], a.address);
       const x = a.kind === 'company' ? found.get(a.id) : undefined;
       const phoneKeys = [...(x?.phones ?? [])].sort().slice(0, 20);
       const addressKeys = [...(x?.addresses ?? [])].sort().slice(0, 20);
@@ -952,12 +968,13 @@ export class CrmService {
   /** お客様の状態と担当を、出来事と商談から決め直す（人が直したものは変えない）。 */
   private async refreshStates(tenantId: string, set: CrmStageSet): Promise<void> {
     const stats = await this.deps.store.eventStats(tenantId);
-    const deals = await this.deps.store.listDeals(tenantId, { limit: 10_000 });
+    const dealsOf = new Map<string, StoredDeal[]>();
+    for (const d of await this.deps.store.listDeals(tenantId, { limit: ALL_DEALS })) { const list = dealsOf.get(d.accountId); if (list) list.push(d); else dealsOf.set(d.accountId, [d]); }
     const meet = this.stageOf(set, 'meet').key;
     const users = new Set((await this.deps.repo.listUsers(tenantId)).filter((u) => u.status === 'active').map((u) => u.id));
     const viewers = await this.viewers(tenantId);
     for (const a of await this.deps.store.allAccounts(tenantId)) {
-      const mine = deals.filter((d) => d.accountId === a.id);
+      const mine = dealsOf.get(a.id) ?? [];
       const lastWon = mine.filter((d) => d.outcome === 'won').map((d) => d.closedAt ?? d.lastActivityAt).sort().at(-1) ?? null;
       const open = mine.some((d) => d.outcome === null && d.stage !== meet);
       const status: CrmAccountStatus = a.status === 'none' && a.statusByPerson ? 'none'
@@ -1202,7 +1219,7 @@ export class CrmService {
     let created = 0;
     const quiet = new Map((await store.lessons(tenantId, 'no_followup')).filter((l) => !l.untilOn || l.untilOn >= today).map((l) => [l.a, l.note]));
     const accounts = new Map((await store.allAccounts(tenantId)).map((a) => [a.id, a]));
-    const deals = await store.listDeals(tenantId, { limit: 10_000 });
+    const deals = await store.listDeals(tenantId, { limit: ALL_DEALS });
     const set = await this.stages(tenantId);
     const sources = this.deps.sources;
     const docs = await sources.docs?.(tenantId).catch(() => []) ?? [];
@@ -1212,22 +1229,34 @@ export class CrmService {
     await this.askForViewers(tenantId, viewers);
     await this.rehome(tenantId, viewers);
     const people = new Set((await this.deps.repo.listUsers(tenantId)).filter((u) => u.status === 'active').map((u) => u.id));
+    // 取り込んだ古い記録から、フォローを一度に大量に作らない（動いている商談のものが先に並ぶ。第60.19.2節）
+    const imported = (accountId: string, dealId?: string | null) => !!(dealId ? deals.find((d) => d.id === dealId)?.importId : accounts.get(accountId)?.importId);
+    const importedToday = new Map<string, number>();
+    if (deals.some((d) => d.importId) || [...accounts.values()].some((a) => a.importId)) {
+      for (const f of await store.listFollowups(tenantId, { open: false, limit: 100_000 })) {
+        if (f.origin === 'ai' && jstDay(new Date(f.createdAt)) === today && imported(f.accountId, f.dealId)) importedToday.set(f.ownerId, (importedToday.get(f.ownerId) ?? 0) + 1);
+      }
+    }
     const make = async (accountId: string, f: { dealId?: string | null; title: string; reason: string; signal: string; dueOn?: string; needsContact: boolean }) => {
       if (budget <= 0 || quiet.has(accountId)) return;
       const a = accounts.get(accountId);
       if (!a) return;
       const deal = f.dealId ? deals.find((d) => d.id === f.dealId) : null;
+      const ownerId = [deal?.ownerId, a.ownerId].find((u) => u && people.has(u) && viewers.sees(accountId, u)) ?? '';
+      const old = imported(accountId, f.dealId);
+      if (old && (importedToday.get(ownerId) ?? 0) >= IMPORTED_FOLLOWUPS_PER_DAY) return;
       const id = await store.createFollowup(tenantId, {
         accountId, dealId: f.dealId ?? null, title: f.title, reason: f.reason, signal: f.signal, dueOn: f.dueOn ?? today,
-        ownerId: [deal?.ownerId, a.ownerId].find((u) => u && people.has(u) && viewers.sees(accountId, u)) ?? '', origin: 'ai', needsContact: f.needsContact, draft: null,
+        ownerId, origin: 'ai', needsContact: f.needsContact, draft: null,
       });
-      if (id) { created += 1; budget -= 1; }
+      if (id) { created += 1; budget -= 1; if (old) importedToday.set(ownerId, (importedToday.get(ownerId) ?? 0) + 1); }
     };
     const eventsAfter = async (accountId: string, at: string, out = true) =>
       (await store.eventsOf(tenantId, accountId, 50)).some((e) => e.at > at && (!out || e.direction === 'out' || TALKED.includes(e.kind)));
 
     // 見積の返事待ち・有効期限が近い・止まっている商談・掘り起こし
-    for (const d of deals) {
+    // 動いている商談を先にする
+    for (const d of [...deals].sort((x, y) => Number(!!x.outcome) - Number(!!y.outcome))) {
       const stage = set.stages.find((s) => s.key === d.stage);
       if (d.outcome === null) {
         const quotes = docs.filter((q) => d.quoteIds.includes(q.id) && q.kind === 'quote' && !q.outcome);
@@ -1309,6 +1338,166 @@ export class CrmService {
     return { created, closed, notified };
   }
 
+  // ───────────────────────── ほかの CRM からの取り込みと書き出し（第60.19.2節・第60.19.3節） ─────────────────────────
+
+  /** 取り込みを受け付ける。中身は後ろ（ワーカー）で読み、終わったら知らせる。会社の管理者だけ。 */
+  async startImport(who: CrmViewer, files: readonly { name: string; bytes: Uint8Array }[]): Promise<{ ok: true; id: string } | { ok: false; reason: string }> {
+    const store = this.deps.files;
+    if (!store) return { ok: false, reason: '取り込みを使えません' };
+    if (!await this.isAdmin(who)) return { ok: false, reason: '取り込めるのは、会社の管理者だけです' };
+    if (!files.length) return { ok: false, reason: 'ファイルを選んでください' };
+    if (files.length > CRM_IMPORT_LIMITS.files) return { ok: false, reason: `1 度に渡せるファイルは ${CRM_IMPORT_LIMITS.files} 個までです` };
+    const big = files.find((f) => f.bytes.byteLength > CRM_IMPORT_LIMITS.fileBytes);
+    if (big) return { ok: false, reason: `「${big.name.slice(0, 80)}」が大きすぎます（1 つ ${CRM_IMPORT_LIMITS.fileBytes / 1024 / 1024} MB まで）` };
+    if (files.reduce((n, f) => n + f.bytes.byteLength, 0) > CRM_IMPORT_LIMITS.totalBytes) return { ok: false, reason: `合わせて ${CRM_IMPORT_LIMITS.totalBytes / 1024 / 1024} MB までです。何回かに分けてください` };
+    const kept: StoredImport['files'] = [];
+    try {
+      for (const f of files) {
+        const key = `crmimp-${randomUUID()}`;
+        await store.put(who.tenantId, key, f.bytes);
+        kept.push({ name: f.name.slice(0, 200), size: f.bytes.byteLength, key });
+      }
+      return { ok: true, id: await this.deps.store.createImport(who.tenantId, who.userId, kept) };
+    } catch (err) {
+      for (const f of kept) await store.remove(who.tenantId, f.key).catch(() => undefined);
+      throw err;
+    }
+  }
+
+  /** 取り込みの一覧（新しい順）。会社の管理者でなければ `null`。 */
+  async imports(who: CrmViewer): Promise<CrmImport[] | null> {
+    if (!await this.isAdmin(who)) return null;
+    return (await this.deps.store.listImports(who.tenantId)).map((i) => this.importView(i));
+  }
+
+  private importView(i: StoredImport): CrmImport {
+    const { tries: _t, files, ...rest } = i;
+    const canUndo = (i.state === 'done' || i.state === 'failed') && !!i.finishedAt && this.now().getTime() - Date.parse(i.finishedAt) < CRM_IMPORT_LIMITS.undoDays * DAY;
+    return { ...rest, files: files.map(({ name, size }) => ({ name, size })), canUndo };
+  }
+
+  /**
+   * 取り込みを取り消す（後ろで進め、終わったら知らせる）。会社の管理者だけ。
+   *
+   * @param id 省くと、いちばん新しい取り込み
+   */
+  async undoImport(who: CrmViewer, id?: string): Promise<{ ok: true; id: string; files: string[] } | { ok: false; reason: string }> {
+    const list = await this.imports(who);
+    if (!list) return { ok: false, reason: '取り消せるのは、会社の管理者だけです' };
+    const i = id ? list.find((x) => x.id === id) : list.find((x) => x.state !== 'undone');
+    if (!i) return { ok: false, reason: '取り込みが見つかりません' };
+    if (i.state === 'queued' || i.state === 'running') return { ok: false, reason: 'まだ取り込んでいます。終わってから取り消してください' };
+    if (i.state === 'undo_queued' || i.state === 'undoing') return { ok: false, reason: 'いま取り消しています' };
+    if (!i.canUndo) return { ok: false, reason: i.state === 'undone' ? 'もう取り消してあります' : `取り消せるのは、取り込んでから ${CRM_IMPORT_LIMITS.undoDays} 日のうちです` };
+    await this.deps.store.updateImport(who.tenantId, i.id, { state: 'undo_queued', tries: 0 });
+    return { ok: true, id: i.id, files: i.files.map((f) => f.name) };
+  }
+
+  private async importHost(tenantId: string, userId: string): Promise<ImportHost> {
+    const set = await this.stages(tenantId);
+    const gate = await this.gate({ tenantId, userId });
+    return {
+      tenantId, store: this.deps.store, repo: this.deps.repo, files: this.deps.files!, contacts: this.deps.contacts ?? null, llm: await this.deps.llmFor(tenantId).catch(() => null), set,
+      oddsAt: (stage) => this.oddsAt(tenantId, set, stage),
+      lost: (note) => { const lostReason = note ? lostReasonOf(note) : null; return { lostReason, competitor: lostReason === 'competitor' ? competitorIn(note) : '' }; },
+      sees: (id) => gate.sees(id), now: this.now, log: this.log,
+    };
+  }
+
+  /**
+   * 待っている取り込みか取り消しを、1 つ進める（ワーカーが呼ぶ。会社をまたいで 1 つ確保する）。
+   *
+   * @returns 進めたか（無ければ `false`）
+   */
+  async runNextImport(): Promise<boolean> {
+    const { store, files } = this.deps;
+    if (!files) return false;
+    const job = await store.claimImport();
+    if (!job) return false;
+    const { tenantId, id } = job;
+    const row = await store.getImport(tenantId, id);
+    if (!row) return true;
+    const undo = job.state === 'undoing';
+    const who: CrmViewer = { tenantId, userId: row.userId };
+    const settled = this.now().toISOString();
+    try {
+      if (row.tries > IMPORT_TRIES) throw new ImportError('途中で何度も止まったため、やめました');
+      if (!(await this.deps.repo.getTenantSettings(tenantId)).crm?.enabled) throw new ImportError('顧客管理を使っていないため、進められませんでした');
+      const host = await this.importHost(tenantId, row.userId);
+      if (undo) {
+        const undoReport = await undoImport(host, row);
+        await store.updateImport(tenantId, id, { state: 'undone', undoReport, undoneAt: settled, error: '' });
+        await this.audit(who, 'crm.import_undo', id, { removed: undoReport.removed, restored: undoReport.restored, kept: undoReport.keptCount });
+      } else {
+        const report = await runImport(host, row);
+        await store.updateImport(tenantId, id, { state: 'done', report, finishedAt: settled, error: '' });
+        await this.audit(who, 'crm.import', id, { files: row.files.length, counts: report.counts, unread: report.problemCount });
+      }
+      await this.sync(tenantId).catch((err: unknown) => this.log.warn('取り込みの後の見回りに失敗しました', { tenantId, err }));
+    } catch (err) {
+      if (!(err instanceof ImportError)) this.log.error(undo ? '取り込みを取り消せませんでした' : '取り込めませんでした', { tenantId, id, err });
+      const reason = err instanceof ImportError ? err.message : undo ? '途中で失敗しました。もう一度取り消すと、続きから進みます' : '途中で失敗しました。入った分は残っています。もう一度取り込むと、続きから足します';
+      // 取り消しの失敗では、もう一度取り消せるように戻す
+      await store.updateImport(tenantId, id, undo ? { state: row.report ? 'done' : 'failed', error: reason } : { state: 'failed', error: reason, finishedAt: settled });
+    }
+    if (!undo) {
+      for (const f of row.files) if (f.key) await files.remove(tenantId, f.key).catch((err: unknown) => this.log.warn('取り込んだファイルを消せませんでした', { tenantId, err }));
+      await store.updateImport(tenantId, id, { files: row.files.map((f) => ({ ...f, key: '' })) });
+    }
+    const done = await store.getImport(tenantId, id);
+    if (done) await this.notify(tenantId, row.userId, importTitle(done), `${importLines(this.importView(done)).slice(0, 3).join('。')}。[くわしく見る](/admin/extensions)`);
+    return true;
+  }
+
+  /** 取り消せる期間を過ぎた取り込みの、元に戻すための値を消す（元の CRM の鍵は残す）。 */
+  async tidyImports(tenantId: string): Promise<void> {
+    await this.deps.store.dropImportValues(tenantId, new Date(this.now().getTime() - CRM_IMPORT_LIMITS.undoDays * DAY).toISOString());
+  }
+
+  /**
+   * 表を書き出す（第60.19.3節）。会社の管理者だけ。監査の記録には、件数と形だけを残す。
+   *
+   * @param only 書き出す表の名前（省くと全部）。秘書に「お客様の一覧だけ」と頼まれたとき
+   * @param apart CSV を ZIP にまとめず、表ごとのファイルにするか（秘書が渡すとき）
+   * @returns 管理者でなければ `null`
+   */
+  async exportTables(who: CrmViewer, format: CrmExportFormat, only: readonly string[] = [], apart = false): Promise<{ files: { name: string; bytes: Uint8Array }[]; mime: string; counts: { label: string; count: number }[]; leftOut: number } | null> {
+    if (!await this.isAdmin(who)) return null;
+    const { store, contacts, sources } = this.deps;
+    const { tenantId } = who;
+    const people = contacts && await contacts.enabled(tenantId) ? await contacts.list(tenantId) : [];
+    const emails = [...new Set(people.flatMap((c) => c.emails.map((e) => e.toLowerCase())))];
+    const [accounts, links, deals, events, followups, stages, names, gate, optedOut] = await Promise.all([
+      store.allAccounts(tenantId), store.allLinks(tenantId), store.listDeals(tenantId, { limit: ALL_DEALS }), store.allEvents(tenantId), store.listFollowups(tenantId, { open: true, limit: 100_000 }),
+      this.stages(tenantId), this.names(tenantId), this.gate(who), sources.optedOut?.(tenantId, emails) ?? new Set<string>(),
+    ]);
+    const all = crmExportTables({ accounts, contacts: people, links, deals, events, followups, stages, names, optedOut, sees: (id) => gate.sees(id) });
+    const t = { ...all, sheets: only.length ? all.sheets.filter((s) => only.includes(s.title)) : all.sheets };
+    const counts = t.sheets.map((s) => ({ label: s.title, count: s.rows.length }));
+    await this.audit(who, 'crm.export', 'export', { format, counts: Object.fromEntries(counts.map((c) => [c.label, c.count])) });
+    const day = jstDay(this.now());
+    if (format === 'csv' && apart) return { files: await crmExportCsvs(t, day), mime: 'text/csv', counts, leftOut: t.leftOut };
+    const { name, bytes, mime } = await crmExportFile(t, format, day);
+    return { files: [{ name, bytes }], mime, counts, leftOut: t.leftOut };
+  }
+
+  /**
+   * 続いている取引のあるお客様（受注か、まとまった商談が 2 件以上。または続いている契約がある）の連絡先だけを返す（第27.9.1節、Q-715）。
+   * 取り込んだ商談も数える。顧客管理を使っていない会社では空。
+   */
+  async continuingContacts(tenantId: string, contactIds: readonly string[]): Promise<Set<string>> {
+    if (!contactIds.length || !(await this.deps.repo.getTenantSettings(tenantId)).crm?.enabled) return new Set();
+    const links = await this.deps.store.allLinks(tenantId);
+    const won = new Map<string, number>();
+    // 1 つの商談に受注がいくつも付いていれば、その数だけ取引があったとみなす
+    for (const d of await this.deps.store.listDeals(tenantId, { limit: ALL_DEALS })) if (d.outcome === 'won') won.set(d.accountId, (won.get(d.accountId) ?? 0) + Math.max(1, d.orderIds.length));
+    const today = jstDay(this.now());
+    const running = new Set((await this.deps.sources.contracts?.(tenantId).catch(() => []) ?? []).filter((c) => c.status !== 'ended' && (!c.endOn || c.endOn >= today || c.autoRenew)).map((c) => c.id));
+    const contracted = new Set(links.filter((l) => l.kind === 'contract' && running.has(l.refId)).map((l) => l.accountId));
+    const wanted = new Set(contactIds);
+    return new Set(links.filter((l) => l.kind === 'contact' && wanted.has(l.refId) && ((won.get(l.accountId) ?? 0) >= 2 || contracted.has(l.accountId))).map((l) => l.refId));
+  }
+
   // ───────────────────────── 売上の見込み（第60.18.3節） ─────────────────────────
 
   /** 段階ごとの確度（閉じた商談が貯まっていれば会社の実績。Q-701）。見せる人を決めたお客様の商談は数えない（割合から様子が分かるため）。 */
@@ -1327,7 +1516,7 @@ export class CrmService {
   private async refreshOdds(tenantId: string, set: CrmStageSet, book: OpenBook): Promise<number> {
     const odds = await this.odds(tenantId, set, book);
     let n = 0;
-    for (const d of await this.deps.store.listDeals(tenantId, { open: true, limit: 10_000 })) {
+    for (const d of await this.deps.store.listDeals(tenantId, { open: true, limit: ALL_DEALS })) {
       const o = odds.get(d.stage);
       if (!o || !byProgram(d.probabilityBasis) || (o.probability === d.probability && o.basis === d.probabilityBasis)) continue;
       await this.deps.store.updateDeal(tenantId, d.id, { probability: o.probability, probabilityBasis: o.basis });
@@ -1361,7 +1550,7 @@ export class CrmService {
   /** 売上の見込み。依頼者に見せない商談は数えず、除いたことだけを返す（件数と額は返さない。第60.18.2節）。 */
   async forecast(who: CrmViewer): Promise<CrmForecastView> {
     const gate = await this.gate(who);
-    const all = await this.deps.store.listDeals(who.tenantId, { limit: 10_000 });
+    const all = await this.deps.store.listDeals(who.tenantId, { limit: ALL_DEALS });
     const list = all.filter((d) => gate.sees(d.accountId));
     return this.forecastView(who.tenantId, list, list.length < all.length);
   }
@@ -1539,7 +1728,7 @@ export class CrmService {
     const last = (a: StoredAccount) => a.lastEventAt ?? a.createdAt;
     const list = (await this.deps.store.allAccounts(tenantId)).filter((a) => a.status === 'none' && last(a) < limit);
     if (!list.length) return [];
-    const open = new Set((await this.deps.store.listDeals(tenantId, { open: true, limit: 10_000 })).map((d) => d.accountId));
+    const open = new Set((await this.deps.store.listDeals(tenantId, { open: true, limit: ALL_DEALS })).map((d) => d.accountId));
     return list.filter((a) => !open.has(a.id)).sort((x, y) => last(x).localeCompare(last(y)));
   }
 
@@ -1728,7 +1917,7 @@ export class CrmService {
     if (!(await this.deps.repo.getTenantSettings(tenantId)).crm?.enabled || !competitorIds.length) return [];
     const viewers = await this.viewers(tenantId);
     const out: { competitorId: string; ownerId: string; account: string; title: string }[] = [];
-    for (const d of await this.deps.store.listDeals(tenantId, { open: true, limit: 10_000 })) {
+    for (const d of await this.deps.store.listDeals(tenantId, { open: true, limit: ALL_DEALS })) {
       if (!d.competitorId || !competitorIds.includes(d.competitorId) || !viewers.sees(d.accountId, d.ownerId) || !(await this.able(tenantId, d.ownerId))) continue;
       out.push({ competitorId: d.competitorId, ownerId: d.ownerId, account: (await this.deps.store.getAccount(tenantId, d.accountId))?.name ?? '', title: d.title });
     }
@@ -1741,7 +1930,7 @@ export class CrmService {
     const viewers = await this.viewers(tenantId);
     const seen = new Map<string, { name: string; id: string | null }>();
     const since = new Date(this.now().getTime() - 365 * DAY).toISOString();
-    for (const d of (await this.deps.store.listDeals(tenantId, { limit: 10_000 })).sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt))) {
+    for (const d of (await this.deps.store.listDeals(tenantId, { limit: ALL_DEALS })).sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt))) {
       const key = nameKeyOf(d.competitor);
       if (!key || d.lastActivityAt < since || viewers.of(d.accountId) !== null) continue;
       if (!seen.has(key) || (d.competitorId && !seen.get(key)!.id)) seen.set(key, { name: d.competitor, id: d.competitorId || null });
@@ -1752,7 +1941,7 @@ export class CrmService {
   /** 競合の一覧に足した会社を、その名前の出てくる商談に結ぶ。 */
   async linkRival(tenantId: string, name: string, competitorId: string): Promise<void> {
     const key = nameKeyOf(name);
-    for (const d of await this.deps.store.listDeals(tenantId, { limit: 10_000 })) if (key && nameKeyOf(d.competitor) === key) await this.deps.store.updateDeal(tenantId, d.id, { competitorId });
+    for (const d of await this.deps.store.listDeals(tenantId, { limit: ALL_DEALS })) if (key && nameKeyOf(d.competitor) === key) await this.deps.store.updateDeal(tenantId, d.id, { competitorId });
   }
 
   private async accountOfLink(tenantId: string, kind: CrmLinkKind, refId: string): Promise<string | null> {
@@ -1878,7 +2067,7 @@ export class CrmService {
     const names = await this.names(who.tenantId);
     const gate = await this.gate(who);
     const all = (await store.listAccounts(who.tenantId, { ...q, limit: 5000, offset: 0 })).filter((a) => gate.sees(a.id));
-    const deals = await store.listDeals(who.tenantId, { open: true, limit: 10_000 });
+    const deals = await store.listDeals(who.tenantId, { open: true, limit: ALL_DEALS });
     const followups = await store.listFollowups(who.tenantId, { open: true, limit: 5000 });
     const today = jstDay(this.now());
     const rows: (CrmAccountListRow & { rank: number })[] = all.map((a) => {
@@ -2407,7 +2596,7 @@ export class CrmService {
     const since = new Date(this.now().getTime() - 90 * DAY).toISOString();
     const rows = new Map<string, { open: number; openAmount: number; won90: number; wonAmount90: number }>();
     const gate = await this.gate(who);
-    for (const d of await this.deps.store.listDeals(who.tenantId, { limit: 10_000 })) {
+    for (const d of await this.deps.store.listDeals(who.tenantId, { limit: ALL_DEALS })) {
       if (!gate.sees(d.accountId)) continue;
       const r = rows.get(d.ownerId) ?? { open: 0, openAmount: 0, won90: 0, wonAmount90: 0 };
       if (d.outcome === null) { r.open += 1; r.openAmount += d.amount ?? 0; }
@@ -2424,11 +2613,43 @@ function view(a: StoredAccount): CrmAccount {
   return rest;
 }
 
+/** 取り込みの知らせの題名。 */
+function importTitle(i: Pick<StoredImport, 'state' | 'error'>): string {
+  if (i.state === 'undone') return 'お客様の取り込みを取り消しました';
+  if (i.state === 'failed') return 'お客様の記録を取り込めませんでした';
+  return i.error ? '取り込みを取り消せませんでした' : 'お客様の記録を取り込みました';
+}
+
+/** 取り込みの結果を、短い文の並びにする（知らせと秘書で同じものを使う。第60.19.2節「伝えること」）。 */
+export function importLines(i: CrmImport): string[] {
+  const kinds = Object.keys(CRM_IMPORT_KIND_LABELS) as CrmImportKind[];
+  if (i.undoReport && i.state === 'undone') {
+    const u = i.undoReport;
+    const gone = kinds.filter((k) => u.removed[k]).map((k) => `${CRM_IMPORT_KIND_LABELS[k]} ${u.removed[k]} 件`);
+    return [gone.length ? `消したもの: ${gone.join('・')}` : '消したものはありません', ...(u.restored ? [`元の値に戻したもの: ${u.restored} 件`] : []), ...(u.keptCount ? [`残したもの: ${u.keptCount} 件`] : [])];
+  }
+  if (i.error || !i.report) return [i.error || '取り込んでいます'];
+  const r = i.report;
+  const added = kinds.filter((k) => r.counts[k].added).map((k) => `${CRM_IMPORT_KIND_LABELS[k]} ${r.counts[k].added} 件`);
+  const filled = kinds.filter((k) => r.counts[k].filled).map((k) => `${CRM_IMPORT_KIND_LABELS[k]} ${r.counts[k].filled} 件`);
+  return [
+    added.length ? `足したもの: ${added.join('・')}` : '新しく足したものはありません',
+    ...(filled.length ? [`いまのものに足したもの: ${filled.join('・')}`] : []),
+    ...(r.problemCount ? [`読めなかった所: ${r.problemCount} 件`] : []),
+    ...(r.unreadable.length ? [`開けなかったファイル: ${r.unreadable.map((u) => `${u.name}（${u.reason}）`).join('・')}`] : []),
+    ...(r.tables.some((t) => !t.kind) ? [`入れる場所が無く、取り込まなかった表: ${r.tables.filter((t) => !t.kind).map((t) => t.name).join('・')}`] : []),
+    ...(r.unusedColumns.length ? [`取り込まなかった列: ${r.unusedColumns.map((u) => `${u.columns.join('、')}（${u.table}）`).join('・')}`] : []),
+    ...(r.optOuts ? [`配信の停止に入れたアドレス: ${r.optOuts} 件`] : []),
+    ...(r.unknownOwners.length ? [`会社の人に当たらず、担当を空にした名前: ${r.unknownOwners.join('、')}`] : []),
+    ...r.notes,
+  ];
+}
+
 /** 見せる人に入っていない管理者に見せる形（名前・種類・担当・見せる人だけ。ほかはすべて空にする。第60.18.2節）。 */
 function coverView(a: StoredAccount): CrmAccount {
   return {
     id: a.id, name: a.name, kind: a.kind, ownerId: a.ownerId, audience: a.audience, kana: '', status: 'prospect', statusByPerson: false, ownerByPerson: false,
-    industry: '', address: '', website: '', domains: [], referral: '', summary: '', summaryAt: null, mergedInto: null, lastEventAt: null, createdAt: '', updatedAt: '',
+    industry: '', address: '', phone: '', website: '', domains: [], referral: '', summary: '', summaryAt: null, mergedInto: null, importId: null, lastEventAt: null, createdAt: '', updatedAt: '',
   };
 }
 

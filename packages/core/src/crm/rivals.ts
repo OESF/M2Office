@@ -9,6 +9,7 @@ import type { LlmProvider } from '../llm/provider.js';
 import { aiAvailable } from '../llm/unconfigured.js';
 import { parseJsonObject } from '../decisions/format.js';
 import { nameKeyOf } from './match.js';
+import { ALL_DEALS } from './store.js';
 import type { CrmStore } from './store.js';
 
 /** 見たが、一覧に当たる会社が無かった印（まだ見ていないものは `null`）。 */
@@ -27,7 +28,7 @@ export async function linkCompetitors(o: {
 }): Promise<number> {
   if (!o.list) return 0;
   const weekly = new Date(o.now.getTime() + 9 * 3_600_000).getUTCDay() === 1;
-  const open = (await o.store.listDeals(o.tenantId, { limit: 10_000 })).filter((d) => nameKeyOf(d.competitor) && (d.competitorId === null || (weekly && d.competitorId === NO_RIVAL)));
+  const open = (await o.store.listDeals(o.tenantId, { limit: ALL_DEALS })).filter((d) => nameKeyOf(d.competitor) && (d.competitorId === null || (weekly && d.competitorId === NO_RIVAL)));
   if (!open.length) return 0;
   const rivals = (await o.list(o.tenantId)).filter((r) => nameKeyOf(r.name));
   if (!rivals.length) return 0;

@@ -96,8 +96,9 @@ agent01.png ～ agent80.png
 | 72 | 会社の決まりづくり（`company-rules`） | 公式のカタログ |
 | 73 | 会社の決まりをメールで知らせる（`company-rules-mail`） | 公式のカタログ |
 | 74 | 確定申告の準備（`sole-accounting:income`） | 個人事業会計 |
+| 75 | お客様の取り込み（`crm:import`） | 顧客管理 |
 
-**未使用: 75〜80**
+**未使用: 76〜80**
 
 ### 業務を足すとき
 

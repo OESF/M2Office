@@ -2,18 +2,19 @@
  * @file お客様との関係（内蔵の拡張）の付属の業務と、拡張機能の一覧に並べるための形（仕様書 第60.9節）。
  *
  * - 「お客様の相談」: 秘書から頼まれて、お客様の様子を答え、話したことを記録し、商談とフォローを直す。社外には送らない
+ * - 「お客様の取り込み」: 渡されたほかの CRM の表を受け付ける（会社の管理者だけ。第60.19.2節）
  * - 「フォローのメール」: フォローの下書きを作り、本人が承認したあとに送る（第9.4.0節）
  *
- * どちらも学ばない業務の印（`private`）を持つ。お客様の記録は会社のデータで、秘書の記憶と本人の像に写さない（第60.9節）。
+ * どれも学ばない業務の印（`private`）を持つ。お客様の記録は会社のデータで、秘書の記憶と本人の像に写さない（第60.9節）。
  */
 
 import { CRM_EXTENSION_ID, type AgentDefinition } from '@m2office/shared';
 import type { ExtensionPackage } from '../extensions/loader.js';
 
 /** 内蔵の拡張の版。付属の業務やツールが変わったら上げる。 */
-export const CRM_EXTENSION_VERSION = '1.4.0';
+export const CRM_EXTENSION_VERSION = '1.5.0';
 
-const ASSIST_TOOLS = ['crm.find', 'crm.visit_news', 'crm.followups', 'crm.log', 'crm.deal_update', 'crm.pipeline', 'crm.followup_done', 'crm.account_update', 'crm.visibility', 'crm.relate', 'crm.managers', 'crm.stages', 'crm.forecast', 'crm.review', 'crm.fiscal_year', 'crm.consent'];
+const ASSIST_TOOLS = ['crm.find', 'crm.visit_news', 'crm.followups', 'crm.log', 'crm.deal_update', 'crm.pipeline', 'crm.followup_done', 'crm.account_update', 'crm.visibility', 'crm.relate', 'crm.managers', 'crm.stages', 'crm.forecast', 'crm.review', 'crm.fiscal_year', 'crm.consent', 'crm.import_undo', 'crm.export'];
 
 /** 付属の業務「お客様の相談」（秘書から）。 */
 export const CRM_ASSIST: AgentDefinition = {
@@ -26,7 +27,7 @@ export const CRM_ASSIST: AgentDefinition = {
   description: 'お客様の様子を答え、話したことを記録して、商談とフォローを進めます',
   routeHint: [
     'お客様・取引先・見込みのお客様との関係の頼み。「見本商事とはいまどうなってる？」「明日の訪問の準備をして」「今日、見本商事に行ってきた。来月に予算が決まるらしい」、',
-    '「今週フォローすべきお客様は？」「見本商事の件は他社に決まった」「まとまらなかった商談の理由は？」「今期の見込みは？」「来月の売上はどれくらいになりそう？」「先月の営業の振り返りを見せて」「見本商事と見本商事販売は同じ会社」「見本商事は営業部だけに見せて」「見本商事の親会社は見本ホールディングス」「見本商事のフォローは自分がやる」「営業の責任者は鈴木さん」「お客様とのメールは記録しないで」。',
+    '「今週フォローすべきお客様は？」「見本商事の件は他社に決まった」「まとまらなかった商談の理由は？」「今期の見込みは？」「来月の売上はどれくらいになりそう？」「先月の営業の振り返りを見せて」「見本商事と見本商事販売は同じ会社」「見本商事は営業部だけに見せて」「見本商事の親会社は見本ホールディングス」「見本商事のフォローは自分がやる」「営業の責任者は鈴木さん」「お客様とのメールは記録しないで」「お客様の一覧を CSV でちょうだい」「前の CRM のデータを取り込みたい」「さっきの取り込みを取り消して」。',
     'お客様にメールを送る頼みは「フォローのメール」。見積書・請求書を作る頼みは含めない',
   ].join(''),
   locale: 'ja-JP',
@@ -56,6 +57,8 @@ export const CRM_ASSIST: AgentDefinition = {
         '「決まった」「受注した」は deal.outcome を won、「他社に決まった」「見送りになった」は lost にし、理由を note に入れる（crm.log か crm.deal_update）。',
         'フォローの一覧は crm.followups。済ませた・要らない・当分連絡しないは crm.followup_done。「自分がやる」「〇〇さんに替えて」は action を assign にする。',
         '親会社・子会社・紹介してくれた先・代理店だと言われた、違うと言われたら crm.relate。営業の責任者を言われたら crm.managers。',
+        'お客様の一覧や商談を CSV・Excel で欲しい、書き出して、と言われたら crm.export。取り込みを取り消してと言われたら crm.import_undo。',
+        'ほかの CRM のデータを取り込みたいと言われたら、書き出した CSV か Excel を全部まとめて秘書に渡すか、ZIP なら管理者ページの「拡張機能」→「顧客管理」の「取り込む」から渡せることを伝える（会社の管理者だけ）。',
         '同じ会社・別の会社・担当・状態を言われたら crm.account_update。段階の並びを直したいと言われたら crm.stages の request に頼みの文を渡す。',
         '「だれだけに見せて」「だれにも見せて」「みんなに見せていい」「だれに見えている？」は crm.visibility。elsewhere が返ったら、その記録は元の業務を使える人には今までどおり見えることを、件数と一緒に短く伝える。',
         'メールと予定を記録に使う・使わないと言われたら crm.consent。',
@@ -89,8 +92,8 @@ export const CRM_ASSIST: AgentDefinition = {
       'これまでの経緯と動いている商談を答え、訪問の準備に新しい知らせを添える',
       '訪問や電話で話したことを記録し、次にやることを覚える',
       'フォローの要るお客様を、急ぐ順に挙げる',
-      '商談の段階・額・時期を直し、月ごとの売上の見込みを答える',
-      '月に 1 度の営業の振り返りから、まとまる割合や理由を答える',
+      '商談の段階・額・時期を直し、売上の見込みと月の振り返りを答える',
+      'お客様・商談などの記録を、Excel か CSV で渡す（会社の管理者だけ）',
       '同じ会社の記録を 1 つにまとめ、親会社や紹介してくれた先との関係を覚える',
       'お客様ごとに見せる人を決め、フォローの担当を替える',
     ],
@@ -104,6 +107,58 @@ export const CRM_ASSIST: AgentDefinition = {
     notes: ['お客様の新しい知らせは、会社のお客様だけ、会社の Web サイトから 3 件まで探します。Web に出す言葉は会社名だけです', '名刺・見積書・受注・問い合わせ・来訪からは、自動で記録します', 'お客様とのメールと予定は、あなたが許したときだけ一言で残します'],
   },
   face: 66,
+};
+
+/** 付属の業務「お客様の取り込み」（ほかの CRM の表を秘書に渡したとき。第60.19.2節）。 */
+export const CRM_IMPORT: AgentDefinition = {
+  schemaVersion: 1,
+  id: `${CRM_EXTENSION_ID}:import`,
+  version: 1,
+  name: 'お客様の取り込み',
+  category: 'sample',
+  description: 'ほかの CRM から書き出した表を、お客様や商談の記録に入れます',
+  routeHint: 'ほかの CRM・営業の管理のサービス・表計算から書き出した、お客様・取引先・担当者・商談・活動の表を、顧客管理に入れる頼み。「前の CRM のデータを取り込んで」「この顧客の一覧を入れて」。名刺の写真や、相手の氏名と連絡先だけの名刺の表は含めない',
+  locale: 'ja-JP',
+  compartment: null,
+  menu: false,
+  private: true,
+  inputs: {
+    type: 'object',
+    required: ['fileId'],
+    properties: {
+      fileId: { type: 'string', title: 'ほかの CRM から書き出した表（CSV・Excel）', format: 'file' },
+      moreFileIds: { type: 'string', title: 'ほかの表', format: 'hidden' },
+      request: { type: 'string', title: '頼みたいこと', format: 'textarea', examples: ['前の CRM のデータを取り込んで'] },
+    },
+  },
+  tools: ['crm.import'],
+  steps: [
+    {
+      id: 'import',
+      type: 'agent',
+      tools: ['crm.import'],
+      required: ['crm.import'],
+      label: '表を受け付ける',
+      instruction: [
+        'fileId と moreFileIds（「,」で区切ったファイルの ID）を全部、crm.import の fileIds に入れて 1 回だけ呼ぶ。',
+        '受け付けたら、ファイルの名前と、後ろで取り込んで終わったら知らせること、30 日のうちは取り消せることを短く伝える。取り込んだ件数はまだ分からないので書かない。',
+        'started が false なら、理由（reason）をそのまま伝える。',
+      ].join('\n'),
+    },
+  ],
+  constraints: ['社外に送らない', '取り込んだ件数を推測で書かない'],
+  limits: { maxSteps: 4, maxTokens: 1_000_000, timeoutSec: 300 },
+  help: {
+    summary: '前に使っていた CRM や表計算から書き出した表を受け付け、お客様・連絡先・商談・出来事として顧客管理に入れます。列の意味は AI が読みます。',
+    can: [
+      'お客様・連絡先・商談・活動の表を、つながりを保って入れる',
+      '同じお客様がいれば増やさず、空いている所だけを埋める',
+      '終わったら、入れた数と読めなかった所を知らせる',
+    ],
+    examples: [{ title: '前の CRM から移す', input: { request: '前の CRM のデータを取り込んで' } }],
+    notes: ['会社の管理者だけが使えます。取り込んでから 30 日のうちは取り消せます', 'いくつもの表は、一度に渡してください。ZIP は管理者ページの「拡張機能」→「顧客管理」から渡せます'],
+  },
+  face: 75,
 };
 
 /** 付属の業務「フォローのメール」（秘書とフォローの画面から）。 */
@@ -179,7 +234,7 @@ export const CRM_FOLLOWUP_MAIL: AgentDefinition = {
 };
 
 /** お客様との関係の付属の業務。 */
-export const CRM_AGENTS: AgentDefinition[] = [CRM_ASSIST, CRM_FOLLOWUP_MAIL];
+export const CRM_AGENTS: AgentDefinition[] = [CRM_ASSIST, CRM_IMPORT, CRM_FOLLOWUP_MAIL];
 
 /** お客様との関係を、拡張機能の一覧に並べるための形（第12.13節「公式・内蔵」）。 */
 export const CRM_PACKAGE: ExtensionPackage = {
@@ -191,7 +246,7 @@ export const CRM_PACKAGE: ExtensionPackage = {
     publisher: { name: 'M2Office', verified: true },
     platform_schema: '>=1 <2',
     // フォローのメールは送るツールを使うため、最上位の危険度は「社外へ送る」（内蔵の拡張なので再同意は無い）
-    permissions: { tools: [...ASSIST_TOOLS, 'crm.quote_context', 'crm.followup_context', 'crm.followup_draft', 'crm.followup_sent', 'gmail.send'], max_risk_level: 'external-send' },
+    permissions: { tools: [...ASSIST_TOOLS, 'crm.import', 'crm.quote_context', 'crm.followup_context', 'crm.followup_draft', 'crm.followup_sent', 'gmail.send'], max_risk_level: 'external-send' },
   },
   agents: CRM_AGENTS,
   connectors: [],

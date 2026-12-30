@@ -52,6 +52,7 @@ export const EFFECT_WORKS: Readonly<Record<string, EffectWork>> = {
   'business-cards:bulk-mail': w('相手ごとに宛名と本文を変えて、1 通ずつ送る', 35, 5),
   // お客様
   'crm:assist': w('過去のやり取りを探して読み、話したことを記録する', 10, 2),
+  'crm:import': w('前の CRM の一覧を見ながら、お客様と商談を入力し直す', 180, 15),
   'crm:followup-mail': w('前に話したことを読み返し、フォローのメールを書く', 15, 3),
   // プロジェクト
   'projects:assist': w('作業を洗い出して期日と担当を決め、遅れを確かめる', 30, 5),

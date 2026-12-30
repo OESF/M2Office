@@ -13,7 +13,7 @@ import type { CompanyDesignView, LawGap, MailOverview, OnsiteLawWatchView, MailT
 import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from '@m2office/shared';
 import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, ReceptionPurpose, ReceptionResponseKind, ReceptionSettings, ReceptionVisitView } from '@m2office/shared';
 import type { ExpenseCategory, ExpenseFareResult, ExpenseItem, ExpenseOutsidePerson, ExpensePass, ExpensePerson, ExpenseRulesView, ExpensesSettings } from '@m2office/shared';
-import type { CrmAccount, CrmAudience, CrmAccountStatus, CrmDeal, CrmEvent, CrmForecastView, CrmReview, CrmFollowup, CrmLinkKind, CrmLostReason, CrmManualEventKind, CrmRecordConsent, CrmExpiredAccount, CrmPerson, CrmPersonErased, CrmPersonRecord, CrmRelation, CrmStageSet } from '@m2office/shared';
+import type { CrmAccount, CrmAudience, CrmAccountStatus, CrmDeal, CrmEvent, CrmForecastView, CrmImport, CrmReview, CrmFollowup, CrmLinkKind, CrmLostReason, CrmManualEventKind, CrmRecordConsent, CrmExpiredAccount, CrmPerson, CrmPersonErased, CrmPersonRecord, CrmRelation, CrmStageSet } from '@m2office/shared';
 import type { BkSoleAnswers, BkSoleChecks, BkSoleStatementView } from '@m2office/shared';
 import type { Project, ProjectAlert, ProjectCalendarChoice, ProjectEvent, ProjectForEmployee, ProjectImpact, ProjectLink, ProjectLinkedInfo, ProjectMember, ProjectPartner, ProjectStatus, ProjectTask, ProjectTaskRef, ProjectTaskStatus, ProjectVisibility } from '@m2office/shared';
 import type { AnyCompanyRuleKind, CompanyRuleAnswer, CompanyRuleDocKind, CompanyRuleDraftView, CompanyRuleReading, CompanyRulesOverview, RuleTermsCheck, WorkRulesForm } from '@m2office/shared';
@@ -335,6 +335,11 @@ async function postBlob(path: string, body?: unknown): Promise<{ blob: Blob; hea
 
 /** GET で作ったファイルを受け取って保存させる（システムログ・証拠保全のダウンロード）。失敗なら ApiError。 */
 async function getAndSave(path: string, fallbackName: string): Promise<void> {
+  await getAndSaveWith(path, fallbackName);
+}
+
+/** {@link getAndSave} と同じ。応答の見出しも返す。 */
+async function getAndSaveWith(path: string, fallbackName: string): Promise<Headers> {
   const res = await fetch(`/v1${path}`, { credentials: 'same-origin', headers: { ...(devTenant ? { 'x-tenant': devTenant } : {}) } });
   if (!res.ok) {
     const body = await res.json().catch(() => ({ error: '通信に失敗しました' }));
@@ -344,6 +349,7 @@ async function getAndSave(path: string, fallbackName: string): Promise<void> {
   const utf8 = /filename\*=UTF-8''([^;]+)/.exec(disposition)?.[1];
   const name = utf8 ? decodeURIComponent(utf8) : /filename="([^"]+)"/.exec(disposition)?.[1] ?? fallbackName;
   saveBlob(await res.blob(), name);
+  return res.headers;
 }
 
 /** 読んだ中身を、名前を付けて保存させる。 */
@@ -2892,6 +2898,16 @@ export const api = {
     /** フォローのメールを書く（業務「フォローのメール」を始める。送るのは承認の後）。 */
     mail: (id: string) => call<{ runId: string }>(`/crm/followups/${encodeURIComponent(id)}/mail`, { method: 'POST', body: '{}' }),
     setConsent: (choice: 'yes' | 'no', forget = false) => call<{ choice: 'yes' | 'no'; removed: number }>('/crm/consent', { method: 'PUT', body: JSON.stringify({ choice, forget }) }),
+    /** ほかの CRM からの取り込み（会社の管理者だけ。後ろで進む。第60.19.2節）。`lines` は結果の文。 */
+    imports: () => call<{ items: (CrmImport & { lines: string[] })[] }>('/crm/imports'),
+    startImport: (files: File[]) => {
+      const form = new FormData();
+      for (const f of files) form.append('file', f);
+      return postForm<{ id: string }>('/crm/imports', form);
+    },
+    undoImport: (id: string) => call<{ ok: true }>(`/crm/imports/${encodeURIComponent(id)}/undo`, { method: 'POST', body: '{}' }),
+    /** お客様の記録を書き出して保存する。見られないため除いたお客様の数を返す（第60.19.3節）。 */
+    exportTables: async (format: 'csv' | 'xlsx') => Number((await getAndSaveWith(`/crm/export?format=${format}`, format === 'csv' ? 'お客様の記録.zip' : 'お客様の記録.xlsx')).get('x-m2o-left-out') ?? 0),
     sync: () => call<{ accounts: number; events: number; deals: number }>('/crm/sync', { method: 'POST', body: '{}' }),
   },
   /** 経費の精算（仕様書 第57章）。 */
@@ -4261,7 +4277,7 @@ export const api = {
       call<{ ok: true }>('/admin/extensions/business-cards/settings', { method: 'PUT', body: JSON.stringify({ bulkMailAdminApproval }) }),
     /** 配信を停止したアドレスの一覧（新しい順。`q` はアドレスの一部。仕様書 第27.9.1節）。 */
     cardsOptOuts: (q = '') =>
-      call<{ items: { email: string; source: 'url' | 'reply'; createdAt: string }[] }>(`/admin/extensions/business-cards/opt-outs?q=${encodeURIComponent(q)}`),
+      call<{ items: { email: string; source: 'url' | 'reply' | 'import'; createdAt: string }[] }>(`/admin/extensions/business-cards/opt-outs?q=${encodeURIComponent(q)}`),
     /** 配信の停止を外す（本人から求められたとき）。 */
     removeCardsOptOut: (email: string) =>
       call<{ ok: true }>('/admin/extensions/business-cards/opt-outs/remove', { method: 'POST', body: JSON.stringify({ email }) }),

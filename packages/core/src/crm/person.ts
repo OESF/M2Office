@@ -22,6 +22,7 @@ import type { Repository } from '../repository/types.js';
 import { partyKey, type SalesDocStore } from '../sales-docs/store.js';
 import { nameKeyOf, personKeyOf } from './match.js';
 import type { CrmSourceDoc, CrmSourceOrder, CrmSources } from './sources.js';
+import { ALL_DEALS } from './store.js';
 import type { CrmErasure, CrmStore, StoredAccount, StoredDeal, StoredEvent, StoredFollowup } from './store.js';
 
 /** 問い合わせ 1 件と、その中のやり取り。 */
@@ -362,7 +363,7 @@ export async function gatherPerson(d: GatherInput, account: StoredAccount, of: s
       followups.push(f);
       items.push({ key: `followup:${f.id}`, kind: 'followup', on: f.dueOn, account: a.name, text: `${f.title}${f.reason ? `（${f.reason}）` : ''}`, lines: draft, others: others([f.title, f.reason, ...draft].join('\n')), doubt });
     }
-    if (!mine) deals.push(...(await d.store.listDeals(d.tenantId, { accountId: a.id, limit: 10_000 })).filter((x) => doubtOf(dealText(x)) === ''));
+    if (!mine) deals.push(...(await d.store.listDeals(d.tenantId, { accountId: a.id, limit: ALL_DEALS })).filter((x) => doubtOf(dealText(x)) === ''));
   }
 
   const party = (p: { name: string; person: string; email: string }) => (!!p.email && emails.has(lower(p.email)))

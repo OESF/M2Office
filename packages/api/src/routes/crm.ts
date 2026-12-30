@@ -6,12 +6,14 @@
  * - 見せる人を決めたお客様は、見られる人にだけ返す（確かめは処理 CrmService の側。第60.18.2節）
  * - フォローのメールは、業務「フォローのメール」を始めるだけ。送るのは承認の後（第9.4.0節）
  * - 本人の求めでまとめる・削除する口と、5 年たったお客様を削除する口は、会社の管理者だけ（確かめは処理の側。第60.18.10節）。秘書からは呼ばせない
+ * - ほかの CRM からの取り込み・取り消しと書き出しも、会社の管理者だけ（第60.19.2節・第60.19.3節）。取り込みは受け付けるだけで、ワーカーが進める
  * - 担当ごとの数は、商談の数・見込み・まとまった数だけ。活動の量は返さない（第60.12節）
  */
 
 import { Hono, type Context } from 'hono';
-import { AI_NOT_CONFIGURED_MESSAGE, CRM_FOLLOWUP_MAIL, CRM_HIDDEN_MESSAGE, aiAvailable, enqueueJob, reviewMarkdown, reviewTitle, withAiUsage } from '@m2office/core';
-import { CRM_ACCOUNT_STATUS_LABELS, CRM_LOST_REASON_LABELS, CRM_MANUAL_EVENT_KINDS, type CrmAccountStatus, type CrmLostReason, type CrmManualEventKind, type ProjectLinkedInfo } from '@m2office/shared';
+import { bodyLimit } from 'hono/body-limit';
+import { AI_NOT_CONFIGURED_MESSAGE, CRM_FOLLOWUP_MAIL, CRM_HIDDEN_MESSAGE, aiAvailable, enqueueJob, importLines, reviewMarkdown, reviewTitle, withAiUsage } from '@m2office/core';
+import { CRM_ACCOUNT_STATUS_LABELS, CRM_IMPORT_LIMITS, CRM_LOST_REASON_LABELS, CRM_MANUAL_EVENT_KINDS, type CrmAccountStatus, type CrmLostReason, type CrmManualEventKind, type ProjectLinkedInfo } from '@m2office/shared';
 import type { AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
 
@@ -22,6 +24,9 @@ const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 const PERSON = /^(?:contact|inquiry):[A-Za-z0-9_-]{1,80}$/;
 const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, 50_000) : []);
 const day = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) ? v : null);
+/** 取り込みの要求の大きさ（ファイルの合計に、区切りの分を足す）。 */
+const IMPORT_BODY_MAX = CRM_IMPORT_LIMITS.totalBytes + 1024 * 1024;
+const ADMIN_ONLY = '使えるのは、会社の管理者だけです';
 
 /**
  * お客様との関係の API（ログインの後）。
@@ -326,6 +331,40 @@ export function crmRoute(deps: AppDeps) {
     if (b['choice'] !== 'yes' && b['choice'] !== 'no') return c.json({ error: '答えが読めません' }, 400);
     const removed = await service.setConsent(who(c), b['choice'], b['forget'] === true);
     return c.json({ choice: b['choice'], removed });
+  });
+
+  /** ほかの CRM からの取り込みの一覧（新しい順）。`lines` は結果の文。 */
+  app.get('/imports', async (c) => {
+    const items = await service.imports(who(c));
+    return items ? c.json({ items: items.map((i) => ({ ...i, lines: importLines(i) })) }) : c.json({ error: ADMIN_ONLY }, 403);
+  });
+
+  /** ほかの CRM の表を受け付ける（本文: `file` をいくつでも。CSV・Excel・ZIP）。 */
+  app.post('/imports',
+    bodyLimit({ maxSize: IMPORT_BODY_MAX, onError: (c) => c.json({ error: `合わせて ${CRM_IMPORT_LIMITS.totalBytes / 1024 / 1024} MB までです。何回かに分けてください` }, 413) }),
+    async (c) => {
+      const form = await c.req.parseBody({ all: true });
+      const files = [form['file']].flat().filter((f): f is File => f instanceof File);
+      const r = await service.startImport(who(c), await Promise.all(files.map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) }))));
+      return r.ok ? c.json({ id: r.id }, 201) : c.json({ error: r.reason }, 400);
+    });
+
+  /** 取り込みを取り消す（30 日のうち）。 */
+  app.post('/imports/:id/undo', async (c) => {
+    const id = c.req.param('id');
+    if (!ID.test(id)) return badId(c);
+    const r = await service.undoImport(who(c), id);
+    return r.ok ? c.json({ ok: true }) : c.json({ error: r.reason }, 400);
+  });
+
+  /** お客様の記録を書き出す（`format` は csv（ZIP）か xlsx）。見られないため除いたお客様の数を `x-m2o-left-out` で返す。 */
+  app.get('/export', async (c) => {
+    const r = await service.exportTables(who(c), c.req.query('format') === 'csv' ? 'csv' : 'xlsx');
+    if (!r) return c.json({ error: ADMIN_ONLY }, 403);
+    const f = r.files[0]!;
+    return new Response(f.bytes as Uint8Array<ArrayBuffer>, {
+      headers: { 'content-type': r.mime, 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(f.name)}`, 'cache-control': 'no-store', 'x-m2o-left-out': String(r.leftOut) },
+    });
   });
 
   /** いま見回る（画面を開いたとき。記録の元から束ね直す）。会社ごとに 1 分に 1 回まで（続けて開いても読み直さない）。 */

@@ -11,7 +11,10 @@ import {
   CRM_ACCOUNT_STATUS_LABELS, CRM_LOST_REASON_LABELS, CRM_MANUAL_EVENT_KINDS, CRM_RELATION_KINDS,
   type CrmAccountStatus, type CrmAudience, type CrmDeal, type CrmLostReason, type CrmManualEventKind, type ProjectLinkedInfo,
 } from '@m2office/shared';
+import { randomUUID } from 'node:crypto';
+import { loadFile, saveFile } from '../files/service.js';
 import type { Tool, ToolContext } from '../tools/registry.js';
+import { CRM_EXPORT_TITLES } from './export.js';
 import { common, opt, rArr, rBool, rNum, rObj, rStr } from '../tools/returns.js';
 import { isSelfWord } from '../members/self-word.js';
 import { relationKindOf } from './relations.js';
@@ -997,5 +1000,110 @@ export const crmQuoteContext: Tool = {
   },
 };
 
+/** 渡せるファイルの ID の並び（「,」で区切ったものも受ける）。 */
+const fileIdsOf = (v: unknown) => [...new Set((Array.isArray(v) ? v : [v]).flatMap((x) => str(x).split(',')).map((x) => x.trim()).filter(Boolean))];
+const IMPORT_AT_SETTINGS = '管理者ページの「拡張機能」→「顧客管理」の「取り込む」から渡してください（ZIP と、50 MB までのファイルを渡せます）';
+
+/**
+ * ほかの CRM の表を取り込む（「前の CRM のデータを取り込んで」。第60.19.2節）。渡されたファイルの写しを受け付け、後ろで読む。
+ *
+ * @remarks 危険度 `write-internal`。会社の管理者だけ（確かめは処理の側）。表の中身は後ろの処理がデータとして読み、このツールは返さない
+ */
+export const crmImport: Tool = {
+  name: 'crm.import',
+  risk: 'write-internal',
+  activityLabel: 'お客様の記録を受け付けています',
+  helpText: 'ほかの CRM から書き出した表を、お客様・連絡先・商談・出来事として取り込みます（会社の管理者だけ）',
+  description: 'ほかの CRM や表計算から書き出した、お客様・連絡先・商談・活動の表を取り込む。渡されたファイル（CSV か Excel）の ID を全部、1 回で fileIds に渡す（分けると、表どうしのつながりが読めない）。後ろで進み、終わると本人に知らせる',
+  args: { properties: { fileIds: { type: 'array', items: { type: 'string', description: 'ファイルの ID' }, description: '渡されたファイルの ID（全部）' } }, required: ['fileIds'] },
+  returns: { properties: { ...common('available', 'reason'), started: opt(rBool('取り込みを始めたか')), files: opt(rArr(rStr('ファイルの名前'), '受け付けたファイル')), note: opt(rStr('このあとの進み方')) } },
+  async invoke(args, ctx) {
+    const service = await serviceOf(ctx);
+    if (!service) return { ...UNAVAILABLE, started: false };
+    const ids = fileIdsOf(args['fileIds']);
+    if (!ids.length) return { available: false, started: false, reason: `取り込むファイルがありません。秘書に CSV か Excel を渡すか、${IMPORT_AT_SETTINGS}` };
+    const files: { name: string; bytes: Uint8Array }[] = [];
+    for (const id of ids) {
+      const f = await loadFile(ctx.repo, ctx.files, ctx.tenantId, id, { id: ctx.userId, roles: [] });
+      if (!f) return { available: false, started: false, reason: '渡されたファイルが見つかりません' };
+      if (f.meta.kind !== 'csv' && f.meta.kind !== 'xlsx') return { available: false, started: false, reason: `「${f.meta.name}」は表ではありません。CSV か Excel を渡してください` };
+      files.push({ name: f.meta.name, bytes: f.bytes });
+    }
+    const r = await service.startImport(who(ctx), files);
+    return r.ok
+      ? { available: true, started: true, files: files.map((f) => f.name), note: '後ろで取り込み、終わったら知らせます。30 日のうちは取り消せます' }
+      : { available: false, started: false, reason: r.reason };
+  },
+};
+
+/**
+ * いちばん新しい取り込みを取り消す（「さっきの取り込みを取り消して」。第60.19.2節）。
+ *
+ * @remarks 危険度 `write-internal`。会社の管理者だけ（確かめは処理の側）。後から使い始めたお客様と、人が直した値は残す
+ */
+export const crmImportUndo: Tool = {
+  name: 'crm.import_undo',
+  risk: 'write-internal',
+  activityLabel: '取り込みを取り消しています',
+  helpText: 'ほかの CRM からの、いちばん新しい取り込みを取り消します（会社の管理者だけ。30 日のうち）',
+  description: '「取り込みを取り消して」「取り込む前に戻して」と頼まれたときだけ呼ぶ。いちばん新しい取り込みを取り消す。後ろで進み、終わると本人に知らせる',
+  args: { properties: {} },
+  returns: { properties: { ...common('available', 'reason'), started: opt(rBool('取り消しを始めたか')), files: opt(rArr(rStr('ファイルの名前'), '取り消す取り込みのファイル')), note: opt(rStr('残るもの')) } },
+  async invoke(_args, ctx) {
+    const service = await serviceOf(ctx);
+    if (!service) return { ...UNAVAILABLE, started: false };
+    const r = await service.undoImport(who(ctx));
+    return r.ok
+      ? { available: true, started: true, files: r.files, note: '取り込んだ後に使い始めたお客様と、人が直した値と、配信の停止は残します。終わったら知らせます' }
+      : { available: false, started: false, reason: r.reason };
+  },
+};
+
+/**
+ * お客様の記録を表にして渡す（「お客様の一覧を CSV でちょうだい」。第60.19.3節）。依頼者のファイルとして作る。
+ *
+ * @remarks 危険度 `write-internal`（依頼者のファイルを作る。社外には送らない）。会社の管理者だけ（確かめは処理の側）。中身は返さず、件数だけを返す
+ */
+export const crmExport: Tool = {
+  name: 'crm.export',
+  risk: 'write-internal',
+  activityLabel: 'お客様の記録を書き出しています',
+  helpText: 'お客様・連絡先・商談・出来事・フォローを、Excel か CSV にします（会社の管理者だけ）',
+  description: '「お客様の一覧を CSV でちょうだい」「顧客管理のデータを Excel で書き出して」と頼まれたときに呼ぶ。tables に要る表だけを渡す（省くと全部）。CSV は表ごとに 1 つのファイルになる。leftOut が 1 以上なら、見られないため除いたお客様の数として伝える',
+  args: {
+    properties: {
+      format: { type: 'string', enum: ['xlsx', 'csv'], description: 'ファイルの形（言われなければ xlsx）' },
+      tables: { type: 'array', items: { type: 'string', enum: [...CRM_EXPORT_TITLES], description: '表の名前' }, description: '書き出す表（省くと全部）' },
+    },
+  },
+  returns: {
+    properties: {
+      ...common('available', 'reason'),
+      files: opt(rArr(rObj({ fileId: rStr('作ったファイルの ID'), name: rStr('ファイルの名前', { label: true }) }, '1 つのファイル'), '作ったファイル')),
+      counts: opt(rArr(rObj({ label: rStr('表の名前'), count: rNum('行の数') }, '1 つの表'), '表ごとの行の数')), leftOut: opt(rNum('見られないため除いたお客様の数')),
+    },
+  },
+  async invoke(args, ctx) {
+    const service = await serviceOf(ctx);
+    if (!service) return UNAVAILABLE;
+    const format = args['format'] === 'csv' ? 'csv' : 'xlsx';
+    const only = (Array.isArray(args['tables']) ? args['tables'] : []).map(str).filter((t) => CRM_EXPORT_TITLES.includes(t));
+    const r = await service.exportTables(who(ctx), format, only, true);
+    if (!r) return { available: false, reason: 'お客様の記録を書き出せるのは、会社の管理者だけです' };
+    const files: { fileId: string; name: string }[] = [];
+    for (const f of r.files) {
+      const meta = await saveFile(ctx.repo, ctx.files, { tenantId: ctx.tenantId, ownerUserId: ctx.userId, name: f.name, kind: format, bytes: f.bytes, origin: 'generated', runId: ctx.runId });
+      files.push({ fileId: meta.id, name: f.name });
+      if (ctx.runId) {
+        await ctx.repo.createArtifact({
+          id: randomUUID(), runId: ctx.runId, tenantId: ctx.tenantId, kind: `file:${format}`, title: f.name,
+          body: `${f.name}（${Math.ceil(f.bytes.byteLength / 1024)} KB）`, fileId: meta.id, createdAt: new Date().toISOString(),
+        });
+      }
+    }
+    return { available: true, files, counts: r.counts, leftOut: r.leftOut };
+  },
+};
+
 /** お客様との関係のツール（組み込みのツールに足す）。 */
-export const CRM_TOOLS: Tool[] = [crmFind, crmVisitNews, crmQuoteContext, crmFollowups, crmLog, crmDealUpdate, crmPipeline, crmFollowupDone, crmAccountUpdate, crmVisibility, crmRelate, crmManagers, crmStages, crmForecast, crmReview, crmFiscalYear, crmConsent, crmFollowupContext, crmFollowupDraft, crmFollowupSent];
+export const CRM_TOOLS: Tool[] = [crmFind, crmVisitNews, crmQuoteContext, crmFollowups, crmLog, crmDealUpdate, crmPipeline, crmFollowupDone, crmAccountUpdate, crmVisibility, crmRelate, crmManagers, crmStages, crmForecast, crmReview, crmFiscalYear, crmConsent, crmImport, crmImportUndo, crmExport, crmFollowupContext, crmFollowupDraft, crmFollowupSent];

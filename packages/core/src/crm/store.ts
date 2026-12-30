@@ -10,7 +10,7 @@
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import type {
-  CrmAccount, CrmAccountStatus, CrmReview, CrmDeal, CrmDealStep, CrmEvent, CrmFollowup, CrmLink, CrmLinkKind, CrmRecordConsent, CrmRelationKind, CrmRelationSource, CrmStageSet, CrmStepBy,
+  CrmAccount, CrmAccountStatus, CrmImportKind, CrmImportReport, CrmImportState, CrmImportUndoReport, CrmReview, CrmDeal, CrmDealStep, CrmEvent, CrmFollowup, CrmLink, CrmLinkKind, CrmRecordConsent, CrmRelationKind, CrmRelationSource, CrmStageSet, CrmStepBy,
 } from '@m2office/shared';
 import { createPool } from '../repository/pool.js';
 
@@ -25,13 +25,13 @@ export type StoredAccount = CrmAccount & {
 };
 
 /** 新しく入れるお客様。 */
-export type NewAccount = Omit<StoredAccount, 'id' | 'createdAt' | 'updatedAt' | 'summary' | 'summaryAt' | 'mergedInto' | 'lastEventAt' | 'audience' | 'audienceAskedAt' | 'phoneKeys' | 'addressKeys'>
-  & Partial<Pick<StoredAccount, 'summary' | 'summaryAt' | 'lastEventAt' | 'audience' | 'phoneKeys' | 'addressKeys'>>;
+export type NewAccount = Omit<StoredAccount, 'id' | 'createdAt' | 'updatedAt' | 'summary' | 'summaryAt' | 'mergedInto' | 'lastEventAt' | 'audience' | 'audienceAskedAt' | 'phoneKeys' | 'addressKeys' | 'phone' | 'importId'>
+  & Partial<Pick<StoredAccount, 'summary' | 'summaryAt' | 'lastEventAt' | 'audience' | 'phoneKeys' | 'addressKeys' | 'phone' | 'importId'>>;
 
 /** 直せるお客様の項目。 */
 export type AccountPatch = Partial<Pick<StoredAccount,
   'name' | 'nameKey' | 'kana' | 'kind' | 'status' | 'statusByPerson' | 'ownerId' | 'ownerByPerson' | 'industry' | 'address' | 'website'
-  | 'domains' | 'referral' | 'summary' | 'summaryAt' | 'mergedInto' | 'lastEventAt' | 'audience' | 'audienceAskedAt' | 'phoneKeys' | 'addressKeys'>>;
+  | 'phone' | 'domains' | 'referral' | 'summary' | 'summaryAt' | 'mergedInto' | 'lastEventAt' | 'audience' | 'audienceAskedAt' | 'phoneKeys' | 'addressKeys'>>;
 
 /** お客様の一覧の絞り込み。 */
 export interface AccountQuery {
@@ -47,10 +47,10 @@ export interface AccountQuery {
 export type StoredDeal = Omit<CrmDeal, 'accountName' | 'ownerName'> & { homeId: string };
 
 /** 新しく入れる商談。競合は、後から一覧の会社に結ぶ（第60.18.9節）。 */
-export type NewDeal = Omit<StoredDeal, 'id' | 'createdAt' | 'updatedAt' | 'homeId' | 'competitorId'>;
+export type NewDeal = Omit<StoredDeal, 'id' | 'createdAt' | 'updatedAt' | 'homeId' | 'competitorId' | 'importId'> & Partial<Pick<StoredDeal, 'importId'>>;
 
 /** 直せる商談の項目。 */
-export type DealPatch = Partial<Omit<StoredDeal, 'id' | 'createdAt' | 'updatedAt' | 'homeId'>>;
+export type DealPatch = Partial<Omit<StoredDeal, 'id' | 'createdAt' | 'updatedAt' | 'homeId' | 'importId'>>;
 
 /** 商談の段階を動かした元（だれが・いつ）。段階の動きの記録に残す（第60.18.3節）。 */
 export interface DealMove {
@@ -59,6 +59,9 @@ export interface DealMove {
   byId: string;
   at: string;
 }
+
+/** 会社の商談のすべてを読むときの上限（取り込んだものも入れて、欠けずに読めるだけ大きく置く）。 */
+export const ALL_DEALS = 200_000;
 
 /** 置き場に持つ出来事。 */
 export type StoredEvent = Omit<CrmEvent, 'userName'> & { homeId: string };
@@ -169,6 +172,37 @@ export interface CrmConsentRow {
   calendarCursor: string | null;
 }
 
+/** 置き場に持つ取り込み 1 回（第60.19.7節）。`key` は、渡されたファイルの置き場の鍵（読み終えて消したら空）。 */
+export interface StoredImport {
+  id: string;
+  userId: string;
+  files: { name: string; size: number; key: string }[];
+  state: CrmImportState;
+  report: CrmImportReport | null;
+  undoReport: CrmImportUndoReport | null;
+  error: string;
+  /** 進め始めた回数（途中で止まるファイルを、取り直し続けないため）。 */
+  tries: number;
+  createdAt: string;
+  finishedAt: string | null;
+  undoneAt: string | null;
+}
+
+/** 直せる取り込みの項目。 */
+export type ImportPatch = Partial<Pick<StoredImport, 'files' | 'state' | 'report' | 'undoReport' | 'error' | 'tries' | 'finishedAt' | 'undoneAt'>>;
+
+/** 取り込んだもの 1 つ（第60.19.7節）。`sourceKey` は元の CRM での鍵、`refId` は入った先。 */
+export interface CrmImportItem {
+  importId: string;
+  kind: CrmImportKind;
+  sourceKey: string;
+  refId: string;
+  action: 'added' | 'filled' | 'matched';
+  /** 埋める前と後の値（取り消すため。取り消せる期間を過ぎたら `null`）。足したものは `after` だけを持つ。 */
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+}
+
 /** お客様との関係の置き場。 */
 export interface CrmStore {
   listAccounts(tenantId: string, q?: AccountQuery): Promise<StoredAccount[]>;
@@ -179,6 +213,8 @@ export interface CrmStore {
   allAccounts(tenantId: string): Promise<StoredAccount[]>;
   /** 見せる人を決めたお客様のすべて（まとめたものも。見せてよいかを確かめるときに使う。第60.18.2節）。 */
   limitedAccounts(tenantId: string): Promise<StoredAccount[]>;
+  /** ほかのお客様にまとめたお客様のすべて。 */
+  foldedAccounts(tenantId: string): Promise<StoredAccount[]>;
   /** このお客様にまとめたお客様（「別の会社」で戻す候補）。 */
   mergedAccounts(tenantId: string, intoId: string): Promise<StoredAccount[]>;
   createAccount(tenantId: string, a: NewAccount): Promise<string>;
@@ -266,8 +302,35 @@ export interface CrmStore {
 
   /** 本人の求めで記録を消し、元の ID だけを覚える（残した書類から、同じ出来事をもう一度付けないため。第60.18.10節）。 */
   erase(tenantId: string, what: CrmErasure): Promise<void>;
+  /** 本人の求めなどで消した出来事の覚えがあるか（取り込みの結果に、確かめるよう添えるため）。 */
+  hasForgotten(tenantId: string): Promise<boolean>;
   /** お客様を、まとめたお客様・出来事・商談・フォロー・結び・関係ごと消す（第60.18.10節）。 */
   removeAccount(tenantId: string, id: string): Promise<void>;
+
+  /** 出来事のすべて（古い順。書き出しに使う）。 */
+  allEvents(tenantId: string): Promise<StoredEvent[]>;
+  /** 出来事をまとめて足す。同じ元のものか、その元を削除したものは足さない。 @returns 足した出来事の、元の ID → 出来事の ID */
+  addEvents(tenantId: string, events: NewEvent[]): Promise<Map<string, string>>;
+  /** 出来事を消し、お客様の最後の出来事の時刻を数え直す（覚えは残さない。取り消しに使う）。 @returns 消した数 */
+  removeEvents(tenantId: string, ids: string[]): Promise<number>;
+  /** 商談を消す（AI がその商談に作ったフォローも消す。取り消しに使う）。 */
+  removeDeal(tenantId: string, id: string): Promise<void>;
+
+  createImport(tenantId: string, userId: string, files: StoredImport['files']): Promise<string>;
+  getImport(tenantId: string, id: string): Promise<StoredImport | null>;
+  /** 取り込み（新しい順）。 */
+  listImports(tenantId: string, limit?: number): Promise<StoredImport[]>;
+  /** 取り込みを直す。直すたびに、動いている印（`touched_at`）も新しくする。 */
+  updateImport(tenantId: string, id: string, patch: ImportPatch): Promise<void>;
+  /** 次に進める取り込みか取り消しを 1 つ確保する（会社をまたぐ。ワーカーだけが呼ぶ）。無ければ `null`。 */
+  claimImport(): Promise<{ id: string; tenantId: string; state: 'running' | 'undoing' } | null>;
+  /** 取り込んだもの（古い順）。`importId` を省くと、会社のすべての取り込みの分。 */
+  importItems(tenantId: string, importId?: string): Promise<CrmImportItem[]>;
+  /** 取り込んだものを書く（同じ取り込みの同じ鍵は書き換える）。 */
+  saveImportItems(tenantId: string, items: CrmImportItem[]): Promise<void>;
+  removeImportItems(tenantId: string, importId: string, keys: { kind: CrmImportKind; sourceKey: string }[]): Promise<void>;
+  /** この日時より前に終わった取り込みの、戻すための値を消す（元の鍵と入った先は残す）。 */
+  dropImportValues(tenantId: string, before: string): Promise<void>;
 
   getConsent(tenantId: string, userId: string): Promise<CrmConsentRow | null>;
   saveConsent(tenantId: string, userId: string, choice: 'yes' | 'no'): Promise<void>;
@@ -290,7 +353,7 @@ const toAccount = (r: any): StoredAccount => ({
   ownerId: r.owner_id, ownerByPerson: r.owner_by_person, industry: r.industry, address: r.address, website: r.website, domains: r.domains ?? [],
   referral: r.referral, summary: r.summary, summaryAt: isoOrNull(r.summary_at), mergedInto: r.merged_into, lastEventAt: isoOrNull(r.last_event_at),
   audience: r.audience ? { groups: r.audience.groups ?? [], users: r.audience.users ?? [] } : null, audienceAskedAt: isoOrNull(r.audience_asked_at),
-  phoneKeys: r.phone_keys ?? [], addressKeys: r.address_keys ?? [],
+  phoneKeys: r.phone_keys ?? [], addressKeys: r.address_keys ?? [], phone: r.phone ?? '', importId: r.import_id ?? null,
   createdAt: iso(r.created_at), updatedAt: iso(r.updated_at),
 });
 const toStep = (r: any): CrmDealStep => ({ id: r.id, dealId: r.deal_id, from: r.from_stage, to: r.to_stage, by: r.by_kind, byId: r.by_id, at: iso(r.at) });
@@ -301,7 +364,7 @@ const toDeal = (r: any): StoredDeal => ({
   probability: r.probability, probabilityBasis: r.probability_basis, expectedOn: day(r.expected_on), source: r.source, outcome: r.outcome,
   lostReason: r.lost_reason, outcomeNote: r.outcome_note, competitor: r.competitor, competitorId: r.competitor_id ?? null, revisitOn: day(r.revisit_on), quoteIds: r.quote_ids ?? [],
   orderIds: r.order_ids ?? [], contractIds: r.contract_ids ?? [], nextStep: r.next_step, lastActivityAt: iso(r.last_activity_at),
-  closedAt: isoOrNull(r.closed_at), homeId: r.home_id, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at),
+  importId: r.import_id ?? null, closedAt: isoOrNull(r.closed_at), homeId: r.home_id, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at),
 });
 const toEvent = (r: any): StoredEvent => ({
   id: r.id, accountId: r.account_id, dealId: r.deal_id, kind: r.kind, at: iso(r.at), direction: r.direction, summary: r.summary,
@@ -322,12 +385,19 @@ const toMonth = (r: any): StoredMonth => ({ month: r.month, opening: r.opening ?
 const toConsent = (r: any): CrmConsentRow => ({
   userId: r.user_id, choice: r.choice, answeredAt: iso(r.answered_at), mailCursor: isoOrNull(r.mail_cursor), calendarCursor: isoOrNull(r.calendar_cursor),
 });
+const toImport = (r: any): StoredImport => ({
+  id: r.id, userId: r.user_id, files: r.files ?? [], state: r.state, report: r.report ?? null, undoReport: r.undo_report ?? null, error: r.error, tries: r.tries,
+  createdAt: iso(r.created_at), finishedAt: isoOrNull(r.finished_at), undoneAt: isoOrNull(r.undone_at),
+});
+const toImportItem = (r: any): CrmImportItem => ({
+  importId: r.import_id, kind: r.kind, sourceKey: r.source_key, refId: r.ref_id, action: r.action, before: r.before_values ?? null, after: r.after_values ?? null,
+});
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
 /** お客様の直せる項目と列の対応（利用者の入力を列名に使わない）。 */
 const ACCOUNT_COLUMNS: Record<keyof AccountPatch, string> = {
   name: 'name', nameKey: 'name_key', kana: 'kana', kind: 'kind', status: 'status', statusByPerson: 'status_by_person', ownerId: 'owner_id',
-  ownerByPerson: 'owner_by_person', industry: 'industry', address: 'address', website: 'website', domains: 'domains', referral: 'referral',
+  ownerByPerson: 'owner_by_person', industry: 'industry', address: 'address', phone: 'phone', website: 'website', domains: 'domains', referral: 'referral',
   summary: 'summary', summaryAt: 'summary_at', mergedInto: 'merged_into', lastEventAt: 'last_event_at',
   audience: 'audience', audienceAskedAt: 'audience_asked_at', phoneKeys: 'phone_keys', addressKeys: 'address_keys',
 };
@@ -347,8 +417,17 @@ const FOLLOWUP_COLUMNS: Record<keyof FollowupPatch, string> = {
   notifiedAt: 'notified_at', remindedAt: 'reminded_at', escalatedAt: 'escalated_at', dealId: 'deal_id',
 };
 
+/** 取り込みの直せる項目と列の対応。 */
+const IMPORT_COLUMNS: Record<keyof ImportPatch, string> = {
+  files: 'files', state: 'state', report: 'report', undoReport: 'undo_report', error: 'error', tries: 'tries', finishedAt: 'finished_at', undoneAt: 'undone_at',
+};
+
+/** まとめて書くときの、1 回の行の数。 */
+const BULK = 500;
+const chunks = <T>(list: readonly T[], size = BULK): T[][] => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
+
 /** `jsonb` の列に入る項目（文字にして渡す）。 */
-const JSON_FIELDS: ReadonlySet<string> = new Set(['draft', 'audience']);
+const JSON_FIELDS: ReadonlySet<string> = new Set(['draft', 'audience', 'files', 'report', 'undoReport']);
 
 const NO_MOVE = '商談の段階を変えるときは、動かした元が要ります（第60.18.3節）';
 
@@ -428,6 +507,14 @@ export class PostgresCrmStore implements CrmStore {
     return (await this.q(tenantId, `select * from crm_accounts where tenant_id = $1 and merged_into is null order by created_at`, [tenantId])).map(toAccount);
   }
 
+  async foldedAccounts(tenantId: string): Promise<StoredAccount[]> {
+    return (await this.q(tenantId, `select * from crm_accounts where tenant_id = $1 and merged_into is not null`, [tenantId])).map(toAccount);
+  }
+
+  async hasForgotten(tenantId: string): Promise<boolean> {
+    return (await this.q(tenantId, 'select 1 from crm_forgotten where tenant_id = $1 limit 1', [tenantId])).length > 0;
+  }
+
   async limitedAccounts(tenantId: string): Promise<StoredAccount[]> {
     return (await this.q(tenantId, `select * from crm_accounts where tenant_id = $1 and audience is not null`, [tenantId])).map(toAccount);
   }
@@ -440,10 +527,11 @@ export class PostgresCrmStore implements CrmStore {
     const id = `cra-${randomUUID()}`;
     await this.q(tenantId,
       `insert into crm_accounts (id, tenant_id, name, name_key, kana, kind, status, status_by_person, owner_id, owner_by_person, industry, address,
-         website, domains, referral, summary, summary_at, last_event_at, audience, phone_keys, address_keys)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
+         website, domains, referral, summary, summary_at, last_event_at, audience, phone_keys, address_keys, phone, import_id)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)`,
       [id, tenantId, a.name, a.nameKey, a.kana, a.kind, a.status, a.statusByPerson, a.ownerId, a.ownerByPerson, a.industry, a.address, a.website,
-        a.domains, a.referral, a.summary ?? '', a.summaryAt ?? null, a.lastEventAt ?? null, a.audience ? JSON.stringify(a.audience) : null, a.phoneKeys ?? [], a.addressKeys ?? []]);
+        a.domains, a.referral, a.summary ?? '', a.summaryAt ?? null, a.lastEventAt ?? null, a.audience ? JSON.stringify(a.audience) : null, a.phoneKeys ?? [], a.addressKeys ?? [],
+        a.phone ?? '', a.importId ?? null]);
     return id;
   }
 
@@ -531,7 +619,7 @@ export class PostgresCrmStore implements CrmStore {
     if (q.ownerId) { params.push(q.ownerId); where.push(`owner_id = $${params.length}`); }
     if (q.open === true) where.push('outcome is null');
     if (q.open === false) where.push('outcome is not null');
-    params.push(Math.min(Math.max(q.limit ?? 1000, 1), 10000));
+    params.push(Math.min(Math.max(q.limit ?? 1000, 1), ALL_DEALS));
     return (await this.q(tenantId, `select * from crm_deals where ${where.join(' and ')} order by last_activity_at desc limit $${params.length}`, params)).map(toDeal);
   }
 
@@ -551,11 +639,11 @@ export class PostgresCrmStore implements CrmStore {
       await c.query(
         `insert into crm_deals (id, tenant_id, account_id, title, owner_id, stage, stage_by_person, amount, amount_estimated, amount_basis, probability,
            probability_basis, expected_on, source, outcome, lost_reason, outcome_note, competitor, revisit_on, quote_ids, order_ids, contract_ids,
-           next_step, last_activity_at, closed_at, home_id)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $3)`,
+           next_step, last_activity_at, closed_at, import_id, home_id)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $3)`,
         [id, tenantId, d.accountId, d.title.slice(0, 200), d.ownerId, d.stage, d.stageByPerson, d.amount, d.amountEstimated, d.amountBasis.slice(0, 300),
           d.probability, d.probabilityBasis.slice(0, 300), d.expectedOn, d.source.slice(0, 100), d.outcome, d.lostReason, d.outcomeNote.slice(0, 2000),
-          d.competitor.slice(0, 200), d.revisitOn, d.quoteIds, d.orderIds, d.contractIds, d.nextStep.slice(0, 300), d.lastActivityAt, d.closedAt]);
+          d.competitor.slice(0, 200), d.revisitOn, d.quoteIds, d.orderIds, d.contractIds, d.nextStep.slice(0, 300), d.lastActivityAt, d.closedAt, d.importId ?? null]);
       await this.addStep(c, tenantId, id, null, d.stage, move);
     });
     return id;
@@ -757,6 +845,109 @@ export class PostgresCrmStore implements CrmStore {
     });
   }
 
+  async allEvents(tenantId: string): Promise<StoredEvent[]> {
+    return (await this.q(tenantId, `select * from crm_events where tenant_id = $1 order by at, created_at`, [tenantId])).map(toEvent);
+  }
+
+  async addEvents(tenantId: string, events: NewEvent[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    for (const part of chunks(events)) {
+      await this.tx(tenantId, async (c) => {
+        const rows = part.map((e) => ({ ...e, id: `cre-${randomUUID()}`, summary: e.summary.slice(0, 2000), sourceId: e.sourceId.slice(0, 300) }));
+        const r = await c.query<{ id: string; source_id: string }>(
+          `insert into crm_events (id, tenant_id, account_id, deal_id, kind, at, direction, summary, source, source_id, user_id, home_id)
+           select x.id, $1, x."accountId", x."dealId", x.kind, x.at, x.direction, x.summary, x.source, x."sourceId", x."userId", x."accountId"
+             from jsonb_to_recordset($2::jsonb) as x(id text, "accountId" text, "dealId" text, kind text, at timestamptz, direction text, summary text, source text, "sourceId" text, "userId" text)
+            where not exists (select 1 from crm_forgotten f where f.tenant_id = $1 and f.source = x.source and f.source_id = x."sourceId")
+           on conflict (tenant_id, source, source_id) do nothing returning id, source_id`, [tenantId, JSON.stringify(rows)]);
+        for (const x of r.rows) out.set(x.source_id, x.id);
+        await this.recount(c, tenantId, [...new Set(part.map((e) => e.accountId))]);
+      });
+    }
+    return out;
+  }
+
+  /** お客様の最後の出来事の時刻を数え直す。 */
+  private async recount(c: pg.PoolClient, tenantId: string, accountIds: string[]): Promise<void> {
+    await c.query(`update crm_accounts a set last_event_at = (select max(at) from crm_events e where e.tenant_id = $1 and e.account_id = a.id), updated_at = now()
+      where a.tenant_id = $1 and a.id = any($2::text[])`, [tenantId, accountIds]);
+  }
+
+  async removeEvents(tenantId: string, ids: string[]): Promise<number> {
+    let n = 0;
+    for (const part of chunks(ids, 5000)) {
+      await this.tx(tenantId, async (c) => {
+        const r = await c.query<{ account_id: string }>('delete from crm_events where tenant_id = $1 and id = any($2::text[]) returning account_id', [tenantId, part]);
+        n += r.rowCount ?? 0;
+        await this.recount(c, tenantId, [...new Set(r.rows.map((x) => x.account_id))]);
+      });
+    }
+    return n;
+  }
+
+  async removeDeal(tenantId: string, id: string): Promise<void> {
+    await this.tx(tenantId, async (c) => {
+      await c.query(`delete from crm_followups where tenant_id = $1 and deal_id = $2 and origin = 'ai'`, [tenantId, id]);
+      await c.query('delete from crm_deals where tenant_id = $1 and id = $2', [tenantId, id]);
+    });
+  }
+
+  async createImport(tenantId: string, userId: string, files: StoredImport['files']): Promise<string> {
+    const id = `cri-${randomUUID()}`;
+    await this.q(tenantId, 'insert into crm_imports (id, tenant_id, user_id, files) values ($1, $2, $3, $4)', [id, tenantId, userId, JSON.stringify(files)]);
+    return id;
+  }
+
+  async getImport(tenantId: string, id: string): Promise<StoredImport | null> {
+    const r = (await this.q(tenantId, 'select * from crm_imports where tenant_id = $1 and id = $2', [tenantId, id]))[0];
+    return r ? toImport(r) : null;
+  }
+
+  async listImports(tenantId: string, limit = 20): Promise<StoredImport[]> {
+    return (await this.q(tenantId, 'select * from crm_imports where tenant_id = $1 order by created_at desc limit $2', [tenantId, limit])).map(toImport);
+  }
+
+  async updateImport(tenantId: string, id: string, patch: ImportPatch): Promise<void> {
+    const params: unknown[] = [tenantId, id];
+    const sets = setsOf(patch, IMPORT_COLUMNS, params);
+    await this.q(tenantId, `update crm_imports set ${[...sets, 'touched_at = now()'].join(', ')} where tenant_id = $1 and id = $2`, params);
+  }
+
+  async claimImport(): Promise<{ id: string; tenantId: string; state: 'running' | 'undoing' } | null> {
+    const r = (await this.pool.query<{ id: string; tenant_id: string; state: 'running' | 'undoing' }>('select id, tenant_id, state from m2o_claim_crm_import()')).rows[0];
+    return r ? { id: r.id, tenantId: r.tenant_id, state: r.state } : null;
+  }
+
+  async importItems(tenantId: string, importId?: string): Promise<CrmImportItem[]> {
+    return (await this.q(tenantId,
+      `select i.* from crm_import_items i join crm_imports m on m.id = i.import_id
+        where i.tenant_id = $1 and ($2::text is null or i.import_id = $2) order by m.created_at, i.created_at`, [tenantId, importId ?? null])).map(toImportItem);
+  }
+
+  async saveImportItems(tenantId: string, items: CrmImportItem[]): Promise<void> {
+    for (const part of chunks(items)) {
+      await this.q(tenantId,
+        `insert into crm_import_items (tenant_id, import_id, kind, source_key, ref_id, action, before_values, after_values)
+         select $1, x."importId", x.kind, x."sourceKey", x."refId", x.action, nullif(x.before, 'null'::jsonb), nullif(x.after, 'null'::jsonb)
+           from jsonb_to_recordset($2::jsonb) as x("importId" text, kind text, "sourceKey" text, "refId" text, action text, before jsonb, after jsonb)
+         on conflict (tenant_id, import_id, kind, source_key) do update set ref_id = excluded.ref_id, action = excluded.action,
+           before_values = excluded.before_values, after_values = excluded.after_values`, [tenantId, JSON.stringify(part)]);
+    }
+  }
+
+  async removeImportItems(tenantId: string, importId: string, keys: { kind: CrmImportKind; sourceKey: string }[]): Promise<void> {
+    for (const part of chunks(keys, 5000)) {
+      await this.q(tenantId, 'delete from crm_import_items where tenant_id = $1 and import_id = $2 and (kind, source_key) in (select * from unnest($3::text[], $4::text[]))',
+        [tenantId, importId, part.map((k) => k.kind), part.map((k) => k.sourceKey)]);
+    }
+  }
+
+  async dropImportValues(tenantId: string, before: string): Promise<void> {
+    await this.q(tenantId,
+      `update crm_import_items i set before_values = null, after_values = null from crm_imports m
+        where i.tenant_id = $1 and m.id = i.import_id and m.finished_at < $2 and (i.before_values is not null or i.after_values is not null)`, [tenantId, before]);
+  }
+
   async getConsent(tenantId: string, userId: string): Promise<CrmConsentRow | null> {
     const r = (await this.q(tenantId, `select * from crm_consents where tenant_id = $1 and user_id = $2`, [tenantId, userId]))[0];
     return r ? toConsent(r) : null;
@@ -795,6 +986,8 @@ export class MemoryCrmStore implements CrmStore {
   readonly relationRows: (StoredRelation & { tenantId: string; homeId: string })[] = [];
   readonly stageSets = new Map<string, CrmStageSet>();
   readonly consentRows = new Map<string, CrmConsentRow & { tenantId: string }>();
+  readonly importRows = new Map<string, StoredImport & { tenantId: string; touchedAt: string }>();
+  readonly importItemRows: (CrmImportItem & { tenantId: string })[] = [];
   private seq = 0;
   private readonly clock: () => Date;
 
@@ -832,6 +1025,14 @@ export class MemoryCrmStore implements CrmStore {
     return [...this.accounts.values()].filter((a) => a.tenantId === tenantId && !a.mergedInto).map((a) => this.strip(a));
   }
 
+  async foldedAccounts(tenantId: string): Promise<StoredAccount[]> {
+    return [...this.accounts.values()].filter((a) => a.tenantId === tenantId && a.mergedInto).map((a) => this.strip(a));
+  }
+
+  async hasForgotten(tenantId: string): Promise<boolean> {
+    return this.forgotten.some((f) => f.tenantId === tenantId);
+  }
+
   async limitedAccounts(tenantId: string): Promise<StoredAccount[]> {
     return [...this.accounts.values()].filter((a) => a.tenantId === tenantId && a.audience).map((a) => this.strip(a));
   }
@@ -843,7 +1044,7 @@ export class MemoryCrmStore implements CrmStore {
   async createAccount(tenantId: string, a: NewAccount): Promise<string> {
     const id = `cra-${randomUUID()}`;
     const at = this.now();
-    this.accounts.set(id, { summary: '', summaryAt: null, lastEventAt: null, audience: null, audienceAskedAt: null, phoneKeys: [], addressKeys: [], ...structuredClone(a), id, tenantId, mergedInto: null, createdAt: at, updatedAt: at });
+    this.accounts.set(id, { summary: '', summaryAt: null, lastEventAt: null, audience: null, audienceAskedAt: null, phoneKeys: [], addressKeys: [], phone: '', importId: null, ...structuredClone(a), id, tenantId, mergedInto: null, createdAt: at, updatedAt: at });
     return id;
   }
 
@@ -935,7 +1136,7 @@ export class MemoryCrmStore implements CrmStore {
   async createDeal(tenantId: string, d: NewDeal, move: DealMove): Promise<string> {
     const id = `crd-${randomUUID()}`;
     const at = this.now();
-    this.deals.set(id, { ...structuredClone(d), competitorId: null, id, tenantId, homeId: d.accountId, createdAt: at, updatedAt: at });
+    this.deals.set(id, { importId: null, ...structuredClone(d), competitorId: null, id, tenantId, homeId: d.accountId, createdAt: at, updatedAt: at });
     this.addStep(tenantId, id, null, d.stage, move);
     return id;
   }
@@ -1122,6 +1323,98 @@ export class MemoryCrmStore implements CrmStore {
     const a = this.accounts.get(id);
     if (!a) return;
     a.lastEventAt = this.events.filter((e) => e.tenantId === tenantId && e.accountId === id).map((e) => e.at).sort().at(-1) ?? null;
+  }
+
+  async allEvents(tenantId: string): Promise<StoredEvent[]> {
+    return this.events.filter((e) => e.tenantId === tenantId).sort((a, b) => a.at.localeCompare(b.at)).map(({ tenantId: _t, createdAt: _c, ...e }) => ({ ...e }));
+  }
+
+  async addEvents(tenantId: string, events: NewEvent[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    for (const e of events) if (await this.addEvent(tenantId, e)) out.set(e.sourceId, this.events.at(-1)!.id);
+    return out;
+  }
+
+  async removeEvents(tenantId: string, ids: string[]): Promise<number> {
+    const gone = new Set(ids);
+    const touched = new Set<string>();
+    let n = 0;
+    for (let i = this.events.length - 1; i >= 0; i--) {
+      const e = this.events[i]!;
+      if (e.tenantId === tenantId && gone.has(e.id)) { touched.add(e.accountId); this.events.splice(i, 1); n += 1; }
+    }
+    for (const id of touched) this.recountLast(tenantId, id);
+    return n;
+  }
+
+  async removeDeal(tenantId: string, id: string): Promise<void> {
+    if (this.deals.get(id)?.tenantId !== tenantId) return;
+    this.deals.delete(id);
+    for (const f of [...this.followups.values()]) if (f.tenantId === tenantId && f.dealId === id) { if (f.origin === 'ai') this.followups.delete(f.id); else f.dealId = null; }
+    for (const e of this.events) if (e.tenantId === tenantId && e.dealId === id) e.dealId = null;
+    for (let i = this.steps.length - 1; i >= 0; i--) if (this.steps[i]!.tenantId === tenantId && this.steps[i]!.dealId === id) this.steps.splice(i, 1);
+  }
+
+  async createImport(tenantId: string, userId: string, files: StoredImport['files']): Promise<string> {
+    const id = `cri-${randomUUID()}`;
+    const at = this.now();
+    this.importRows.set(id, { id, tenantId, userId, files: structuredClone(files), state: 'queued', report: null, undoReport: null, error: '', tries: 0, createdAt: at, finishedAt: null, undoneAt: null, touchedAt: at });
+    return id;
+  }
+
+  async getImport(tenantId: string, id: string): Promise<StoredImport | null> {
+    const r = this.importRows.get(id);
+    if (!r || r.tenantId !== tenantId) return null;
+    const { tenantId: _t, touchedAt: _a, ...rest } = r;
+    return structuredClone(rest);
+  }
+
+  async listImports(tenantId: string, limit = 20): Promise<StoredImport[]> {
+    const ids = [...this.importRows.values()].filter((r) => r.tenantId === tenantId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit).map((r) => r.id);
+    return (await Promise.all(ids.map((id) => this.getImport(tenantId, id)))).filter((r): r is StoredImport => !!r);
+  }
+
+  async updateImport(tenantId: string, id: string, patch: ImportPatch): Promise<void> {
+    const r = this.importRows.get(id);
+    if (!r || r.tenantId !== tenantId) return;
+    for (const [k, v] of Object.entries(patch)) if (v !== undefined) (r as unknown as Record<string, unknown>)[k] = structuredClone(v);
+    r.touchedAt = this.now();
+  }
+
+  async claimImport(): Promise<{ id: string; tenantId: string; state: 'running' | 'undoing' } | null> {
+    const r = [...this.importRows.values()].filter((x) => x.state === 'queued' || x.state === 'undo_queued').sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+    if (!r) return null;
+    const state = r.state === 'queued' ? 'running' as const : 'undoing' as const;
+    Object.assign(r, { state, tries: r.tries + 1, touchedAt: this.now() });
+    return { id: r.id, tenantId: r.tenantId, state };
+  }
+
+  async importItems(tenantId: string, importId?: string): Promise<CrmImportItem[]> {
+    const at = (id: string) => this.importRows.get(id)?.createdAt ?? '';
+    return this.importItemRows.filter((i) => i.tenantId === tenantId && (!importId || i.importId === importId))
+      .sort((a, b) => at(a.importId).localeCompare(at(b.importId))).map((i) => this.strip(i));
+  }
+
+  async saveImportItems(tenantId: string, items: CrmImportItem[]): Promise<void> {
+    for (const i of items) {
+      const old = this.importItemRows.find((x) => x.tenantId === tenantId && x.importId === i.importId && x.kind === i.kind && x.sourceKey === i.sourceKey);
+      if (old) Object.assign(old, structuredClone(i)); else this.importItemRows.push({ ...structuredClone(i), tenantId });
+    }
+  }
+
+  async removeImportItems(tenantId: string, importId: string, keys: { kind: CrmImportKind; sourceKey: string }[]): Promise<void> {
+    const gone = new Set(keys.map((k) => `${k.kind}|${k.sourceKey}`));
+    for (let i = this.importItemRows.length - 1; i >= 0; i--) {
+      const x = this.importItemRows[i]!;
+      if (x.tenantId === tenantId && x.importId === importId && gone.has(`${x.kind}|${x.sourceKey}`)) this.importItemRows.splice(i, 1);
+    }
+  }
+
+  async dropImportValues(tenantId: string, before: string): Promise<void> {
+    for (const i of this.importItemRows) {
+      const m = this.importRows.get(i.importId);
+      if (i.tenantId === tenantId && m?.finishedAt && m.finishedAt < before) { i.before = null; i.after = null; }
+    }
   }
 
   async getConsent(tenantId: string, userId: string): Promise<CrmConsentRow | null> {

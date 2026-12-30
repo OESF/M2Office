@@ -18,7 +18,7 @@ import { JinglePlayer } from './signage-audio.js';
 import { api, ApiError, describeError, importLossOf, type ImportedExtension, type ImportLoss, type AccessOptions, type CommunityExtensionView, type CrewFilesView, type ExtCompanySettings, type ExtensionTemplateView, type ExtensionView, type HrProposalField, type ScopeValue, type TemplateShareDraftView, type WebReviewSetupView } from './api.js';
 import {
   INVENTORY_FEATURES, SIGNAGE_DEFAULT_COLOR, SIGNAGE_JINGLES, type HrSettings, type InventoryBookingSource, type InventoryFeature, type InventorySettings,
-  type SignageSettings, type SignageSound, COLUMN_INDUSTRIES, COLUMN_RULE_SET_LABELS, COLUMN_PLAN_FREQUENCY_LABELS, type ColumnPlanFrequency, type ColumnBgmTrack, type WebColumnSettings, COMPETITORS_AUTO_RANGE, COMPETITORS_NOTIFY_MAX, CRM_MANAGERS_MAX, COMPETITOR_WATCH_LABELS, competitorAutoMax, competitorWatch, competitorsMax, type CompetitorSettings, type AnnouncementSettings, type ContractSettings, type SalesDocsSettings, type MemberSettings, type WebReviewSettings, crewFileKind, crewFileStarter, guessCrewIcon, isCrewIcon, type CrewStarterContext } from '@m2office/shared';
+  type SignageSettings, type SignageSound, COLUMN_INDUSTRIES, COLUMN_RULE_SET_LABELS, COLUMN_PLAN_FREQUENCY_LABELS, type ColumnPlanFrequency, type ColumnBgmTrack, type WebColumnSettings, COMPETITORS_AUTO_RANGE, COMPETITORS_NOTIFY_MAX, CRM_IMPORT_KIND_LABELS, CRM_MANAGERS_MAX, type CrmImport, type CrmImportState, COMPETITOR_WATCH_LABELS, competitorAutoMax, competitorWatch, competitorsMax, type CompetitorSettings, type AnnouncementSettings, type ContractSettings, type SalesDocsSettings, type MemberSettings, type WebReviewSettings, crewFileKind, crewFileStarter, guessCrewIcon, isCrewIcon, type CrewStarterContext } from '@m2office/shared';
 import { HelpTip, Markdown } from './help.js';
 import { Icon } from './nav.js';
 import { SITE_CHAT_STATUS_LABEL } from './SiteChat.js';
@@ -1223,7 +1223,7 @@ const INVENTORY_READY: InventoryFeature[] = ['lots', 'units', 'order', 'reserve'
 function OptOuts({ count, onChanged }: { count: number; onChanged: () => void }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
-  const [items, setItems] = useState<{ email: string; source: 'url' | 'reply'; createdAt: string }[] | null>(null);
+  const [items, setItems] = useState<{ email: string; source: 'url' | 'reply' | 'import'; createdAt: string }[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(() => {
     api.admin.cardsOptOuts(q).then((r) => setItems(r.items)).catch((e) => setError(describeError(e, '読み込めませんでした')));
@@ -1253,7 +1253,7 @@ function OptOuts({ count, onChanged }: { count: number; onChanged: () => void })
             {(items ?? []).map((o) => (
               <li key={o.email}>
                 <span>{o.email}</span>
-                <span className="muted">{new Date(o.createdAt).toLocaleDateString('ja-JP')}・{o.source === 'url' ? '停止の URL' : '返信'}</span>
+                <span className="muted">{new Date(o.createdAt).toLocaleDateString('ja-JP')}・{{ url: '停止の URL', reply: '返信', import: '取り込み' }[o.source]}</span>
                 <button className="link small" onClick={() => void remove(o.email)}>停止を外す</button>
               </li>
             ))}
@@ -1751,7 +1751,76 @@ function CrmFields({ managers, busy, onChanged }: { managers: string[]; busy: bo
         ))}
       </div>
       {error && <p className="error">{error}</p>}
+      <CrmMove />
     </div>
+  );
+}
+
+const IMPORT_STATE: Record<CrmImportState, string> = { queued: '待っています', running: '取り込んでいます…', done: '取り込みました', failed: '取り込めませんでした', undo_queued: '取り消しています…', undoing: '取り消しています…', undone: '取り消しました' };
+const importing = (i: Pick<CrmImport, 'state'>) => ['queued', 'running', 'undo_queued', 'undoing'].includes(i.state);
+
+/** ほかの CRM からの取り込みと、書き出し（仕様書 第60.19.2節・第60.19.3節）。取り込みは後ろで進むので、動いている間だけ読み直す。 */
+function CrmMove() {
+  const [items, setItems] = useState<(CrmImport & { lines: string[] })[]>([]);
+  const [working, setWorking] = useState<'import' | 'csv' | 'xlsx' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [leftOut, setLeftOut] = useState(0);
+  const load = useCallback(() => api.crm.imports().then((r) => setItems(r.items)).catch((e) => setError(describeError(e, '取り込みの様子を読めませんでした'))), []);
+  useEffect(() => { void load(); }, [load]);
+  const moving = items.some(importing);
+  useEffect(() => {
+    if (!moving) return undefined;
+    const t = setInterval(() => void load(), 3000);
+    return () => clearInterval(t);
+  }, [moving, load]);
+  const run = (kind: 'import' | 'csv' | 'xlsx', what: () => Promise<unknown>, failed: string) => {
+    setWorking(kind);
+    setError(null);
+    what().catch((e) => setError(describeError(e, failed))).finally(() => setWorking(null));
+  };
+  const pick = (files: File[]) => run('import', () => api.crm.startImport(files).then(load), '取り込めませんでした');
+  const save = (format: 'csv' | 'xlsx') => run(format, () => api.crm.exportTables(format).then(setLeftOut), '書き出せませんでした');
+  const undo = (id: string) => {
+    if (!window.confirm('この取り込みを取り消しますか。取り込んだ後に使い始めたお客様と、人が直した値は残ります')) return;
+    run('import', () => api.crm.undoImport(id).then(load), '取り消せませんでした');
+  };
+  return (
+    <>
+      <div className="row wrap">
+        <span>ほかの CRM から:</span>
+        <label className={`btn ghost small exp-pick${working ? ' is-busy' : ''}`}>{working === 'import' ? '送っています…' : '取り込む'}
+          <input type="file" accept=".csv,.tsv,.txt,.xlsx,.zip" multiple disabled={!!working} aria-label="ほかの CRM の表を取り込む" onChange={(e) => { const f = Array.from(e.target.files ?? []); e.target.value = ''; if (f.length) pick(f); }} />
+        </label>
+        <span>お客様の記録:</span>
+        <button className="btn ghost small" disabled={!!working} onClick={() => save('xlsx')}>{working === 'xlsx' ? '書き出しています…' : 'Excel で書き出す'}</button>
+        <button className="btn ghost small" disabled={!!working} onClick={() => save('csv')}>{working === 'csv' ? '書き出しています…' : 'CSV で書き出す'}</button>
+        {leftOut > 0 && <span className="muted">あなたが見られないお客様 {leftOut} 件を除きました</span>}
+      </div>
+      {error && <p className="error">{error}</p>}
+      {items.slice(0, 5).map((i) => (
+        <details key={i.id} className="crm-import" open={i.id === items[0]?.id && !importing(i) && i.state !== 'undone'}>
+          <summary>{new Date(i.createdAt).toLocaleDateString('ja-JP')}・{i.files[0]?.name}{i.files.length > 1 ? ` ほか ${i.files.length - 1} つ` : ''}・{IMPORT_STATE[i.state]}</summary>
+          {!importing(i) && (
+            <>
+              <ul>{i.lines.map((l) => <li key={l}>{l}</li>)}</ul>
+              {i.state !== 'undone' && !!i.report?.problems.length && (
+                <details>
+                  <summary>読めなかった所{i.report.problemCount > i.report.problems.length ? `（はじめの ${i.report.problems.length} 件）` : ''}</summary>
+                  <ul>{i.report.problems.map((p, n) => <li key={n}>{p.table} の {p.row} 行目: {p.reason}</li>)}</ul>
+                </details>
+              )}
+              {i.state === 'undone' && !!i.undoReport?.kept.length && (
+                <details>
+                  <summary>残したもの</summary>
+                  <ul>{i.undoReport.kept.map((k, n) => <li key={n}>{CRM_IMPORT_KIND_LABELS[k.kind]}「{k.name}」: {k.reason}</li>)}</ul>
+                </details>
+              )}
+              {i.canUndo && <button className="link" disabled={!!working} onClick={() => undo(i.id)}>取り消す</button>}
+            </>
+          )}
+        </details>
+      ))}
+    </>
   );
 }
 

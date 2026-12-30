@@ -210,9 +210,12 @@
 | `crm.account_update` | write-internal | — | お客様の名前・状態・担当を直し、同じ会社をまとめ、まとめたのを分けます |
 | `crm.consent` | write-internal | — | 自分のお客様とのメールと予定を、会社のお客様の記録に一言で残すかを変えます |
 | `crm.deal_update` | write-internal | — | 商談の段階・額・時期・確度・結びを直します |
+| `crm.export` | write-internal | — | お客様・連絡先・商談・出来事・フォローを、Excel か CSV にします（会社の管理者だけ） |
 | `crm.fiscal_year` | write-internal | — | 売上の見込みを年度で出すための、決算の月を覚えます |
 | `crm.followup_done` | write-internal | — | フォローを済ませる・足す・担当を替える・そのお客様のフォローを当分止めます |
 | `crm.followup_sent` | write-internal | — | フォローのメールを送ったことをお客様の記録に残し、フォローを済ませます |
+| `crm.import` | write-internal | — | ほかの CRM から書き出した表を、お客様・連絡先・商談・出来事として取り込みます（会社の管理者だけ） |
+| `crm.import_undo` | write-internal | — | ほかの CRM からの、いちばん新しい取り込みを取り消します（会社の管理者だけ。30 日のうち） |
 | `crm.log` | write-internal | — | 訪問・打ち合わせ・話したことをお客様の記録に残し、商談とフォローを直します |
 | `crm.managers` | write-internal | — | 期限を過ぎたフォローの知らせを受ける、営業の責任者を決めます |
 | `crm.relate` | write-internal | — | 親会社・子会社・紹介してくれた先・代理店として、お客様どうしを結び、違っていれば外します |
@@ -524,9 +527,12 @@
 | `crm.account_update` | `action`（必須）: update 直す・merge まとめる・separate 分ける（update・merge・separate）、`account`（必須）: お客様の名前、`into`: まとめ先のお客様の名前（merge のとき）、`other`: 分けるお客様の名前（separate のとき）、`name`: 新しい名前、`status`: 状態（prospect・active・dormant・none）、`owner`: 担当の名前かメールアドレス |
 | `crm.consent` | `choice`（必須）: 残すなら yes、残さないなら no（yes・no）、`forget`: no のとき、これまで残した分も消すか |
 | `crm.deal_update` | `dealId`: 商談の ID、`account`: お客様の名前、`title`: 商談の題名、`stage`: 段階の名前、`amount`: 見込みの額（円）、`expectedOn`: まとまる見込みの時期（YYYY-MM-DD）、`probability`: 確度（0〜100）、`probabilityBasis`: 確度の根拠、`nextStep`: 次の一手、`outcome`: まとまったら won、まとまらなかったら lost（won・lost）、`lostReason`: まとまらなかった理由の分け方（省けば note から推す）（price・timing・competitor・no_need・no_contact・other）、`note`: まとまらなかった理由の言葉、`competitor`: 競合の名前（ほかに検討している会社。まとまらなかったなら決まった先） |
+| `crm.export` | `format`: ファイルの形（言われなければ xlsx）（xlsx・csv）、`tables`: 書き出す表（省くと全部） |
 | `crm.fiscal_year` | `closingMonth`（必須）: 決算の月（1〜12） |
 | `crm.followup_done` | `action`（必須）: done 済ませる・add 足す・quiet 当分作らない・assign 担当を替える（done・add・quiet・assign）、`followupId`: フォローの ID、`account`: お客様の名前、`title`: 何をするか（add のとき）、`dueOn`: 期限（YYYY-MM-DD。add のとき）、`untilOn`: いつまで作らないか（YYYY-MM-DD。quiet のとき。省けば無期限）、`note`: 何をしたか・理由の一言、`owner`: 新しい担当の名前かメールアドレス（本人なら「自分」。assign のとき） |
 | `crm.followup_sent` | `followupId`（必須）: フォローの ID、`subject`: 送ったメールの件名 |
+| `crm.import` | `fileIds`（必須）: 渡されたファイルの ID（全部） |
+| `crm.import_undo` | なし |
 | `crm.log` | `account`（必須）: お客様の名前、`kind`: visited はこちらから訪問、call は電話、meeting は打ち合わせ（来てもらったときも）、talk はそのほかの会話、memo は記録だけ（visited・call・meeting・talk・memo）、`summary`（必須）: 何があったかの一言（話した人の言葉を短く）、`at`: いつか（ISO 8601。省けば今）、`dealTitle`: 商談の題名（新しく作るとき）、`stage`: 商談の段階の名前、`amount`: 見込みの額（円）、`expectedOn`: まとまる見込みの時期（YYYY-MM-DD）、`probability`: 確度（0〜100）、`probabilityBasis`: 確度の根拠（話した言葉から短く）、`nextStep`: 商談の次の一手、`outcome`: まとまったら won、まとまらなかったら lost（won・lost）、`note`: まとまらなかった理由、`competitor`: 競合の名前（ほかに検討している会社。まとまらなかったなら決まった先）、`followupTitle`: 次にやること、`followupDueOn`: 次にやることの期限（YYYY-MM-DD）、`relationName`: 話に出た、関係のある会社の名前、`relationKind`: お客様から見て、相手の会社が何に当たるか（parent 親会社・child 子会社・referrer 紹介してくれた先・agent 代理店）（parent・child・referrer・agent） |
 | `crm.managers` | `members`: 営業の責任者（3 人まで。省けば見るだけ）、`reset`: 決めない形に戻すか |
 | `crm.relate` | `account`（必須）: お客様の名前、`other`（必須）: 相手の会社の名前、`kind`: お客様から見て、相手の会社が何に当たるか（parent 親会社・child 子会社・referrer 紹介してくれた先・agent 代理店）（parent・child・referrer・agent）、`remove`: 外すか |
@@ -805,9 +811,12 @@
 | `crm.account_update` | `available?`: false なら、取れなかった・行えなかった。理由は reason、`reason?`: 行えなかった理由（利用者に見せてよい業務の言葉）、`candidates[]?`{id・label}: 1 つに決まらなかったときの候補。呼んだ側が選び直す、`done?`: 行えたか、`path?`: お客様の画面の場所 |
 | `crm.consent` | `available?`: false なら、取れなかった・行えなかった。理由は reason、`reason?`: 行えなかった理由（利用者に見せてよい業務の言葉）、`choice?`: いまの答え、`removed?`: 消した出来事の数 |
 | `crm.deal_update` | `available?`: false なら、取れなかった・行えなかった。理由は reason、`reason?`: 行えなかった理由（利用者に見せてよい業務の言葉）、`candidates[]?`{id・label}: 1 つに決まらなかったときの候補。呼んだ側が選び直す、`updated?`: 直したか、`dealId?`: 直した商談の ID |
+| `crm.export` | `available?`: false なら、取れなかった・行えなかった。理由は reason、`reason?`: 行えなかった理由（利用者に見せてよい業務の言葉）、`files[]?`{fileId・name}: 作ったファイル、`counts[]?`{label・count}: 表ごとの行の数、`leftOut?`: 見られないため除いたお客様の数 |
 | `crm.fiscal_year` | `available?`: false なら、取れなかった・行えなかった。理由は reason、`reason?`: 行えなかった理由（利用者に見せてよい業務の言葉）、`startMonth?`: 年度の始まりの月 |
 | `crm.followup_done` | `available?`: false なら、取れなかった・行えなかった。理由は reason、`reason?`: 行えなかった理由（利用者に見せてよい業務の言葉）、`candidates[]?`{id・label}: 1 つに決まらなかったときの候補。呼んだ側が選び直す、`count?`: 一覧の数、`done?`: 行えたか |
 | `crm.followup_sent` | `available?`: false なら、取れなかった・行えなかった。理由は reason、`reason?`: 行えなかった理由（利用者に見せてよい業務の言葉）、`recorded?`: 記録したか |
+| `crm.import` | `available?`: false なら、取れなかった・行えなかった。理由は reason、`reason?`: 行えなかった理由（利用者に見せてよい業務の言葉）、`started?`: 取り込みを始めたか、`files[]?`: 受け付けたファイル、`note?`: このあとの進み方 |
+| `crm.import_undo` | `available?`: false なら、取れなかった・行えなかった。理由は reason、`reason?`: 行えなかった理由（利用者に見せてよい業務の言葉）、`started?`: 取り消しを始めたか、`files[]?`: 取り消す取り込みのファイル、`note?`: 残るもの |
 | `crm.log` | `available?`: false なら、取れなかった・行えなかった。理由は reason、`reason?`: 行えなかった理由（利用者に見せてよい業務の言葉）、`candidates[]?`{id・label}: 1 つに決まらなかったときの候補。呼んだ側が選び直す、`recorded?`: 記録したか、`account?`: お客様の名前、`created?`: お客様を新しく作ったか、`dealId?`: 直した・作った商談の ID、`followupId?`: 足したフォローの ID、`relationNote?`: 関係を結べなかった理由（結べたなら無い）、`path?`: お客様の画面の場所 |
 | `crm.managers` | `available?`: false なら、取れなかった・行えなかった。理由は reason、`reason?`: 行えなかった理由（利用者に見せてよい業務の言葉）、`candidates[]?`{id・label}: 1 つに決まらなかったときの候補。呼んだ側が選び直す、`done?`: 決めたか、`managers[]?`: 営業の責任者（空なら、会社の管理者に知らせる） |
 | `crm.relate` | `available?`: false なら、取れなかった・行えなかった。理由は reason、`reason?`: 行えなかった理由（利用者に見せてよい業務の言葉）、`candidates[]?`{id・label}: 1 つに決まらなかったときの候補。呼んだ側が選び直す、`done?`: 行えたか、`relations[]?`: 今の関係、`path?`: お客様の画面の場所 |

@@ -25,7 +25,7 @@ alter table crm_deals add column if not exists competitor_id text;
 
 alter table crm_events drop constraint if exists crm_events_source_check;
 alter table crm_events add constraint crm_events_source_check
-  check (source in ('cards', 'mail', 'calendar', 'reception', 'inquiries', 'sales', 'contracts', 'talk', 'followup', 'minutes'));
+  check (source in ('cards', 'mail', 'calendar', 'reception', 'inquiries', 'sales', 'contracts', 'talk', 'followup', 'minutes')) not valid;
 
 create table if not exists crm_deal_steps (
   id          text primary key,

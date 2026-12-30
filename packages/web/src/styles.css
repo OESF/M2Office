@@ -1765,6 +1765,8 @@ iframe.card-img.large { border: 1px solid var(--line); background: #fff; }
 .ext-inventory .row.wrap { flex-wrap: wrap; gap: calc(4px * var(--space-scale)) calc(14px * var(--space-scale)); }
 .ext-inventory.row { flex-direction: row; gap: calc(4px * var(--space-scale)) calc(14px * var(--space-scale)); }
 .ext-inventory input.num { width: 5em; }
+.crm-import ul { margin: calc(4px * var(--space-scale)) 0; padding-left: 1.4em; overflow-wrap: anywhere; }
+.crm-import details ul { max-height: 16em; overflow-y: auto; }
 .ext-inventory input[type="email"] { min-width: 18em; }
 .ext-inventory input[placeholder^="1234567890"] { min-width: 13em; }
 .booking-sources { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }

@@ -450,6 +450,8 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `GET /v1/crm/forecast` ／ `GET /v1/crm/reviews` ／ `GET /v1/crm/reviews/:month` | 売上の見込み（月ごと・3 か月・年度の合計と、数えた商談。見られない商談は除き `partial: true`。第60.18.3節）／ 営業の振り返りのある月 ／ 1 か月分（`YYYY-MM` か `latest`。数字と Markdown の本文。第60.18.4節） |
 | `GET /v1/crm/accounts/:id/people` ／ `GET …/:id/person?of=` ／ `POST …/:id/person/file` ／ `POST …/:id/person/erase` | 本人からの求め（第60.18.10節。会社の管理者だけ。ほかは空か 404）: お客様の側の人 ／ その人の記録（迷うものの印と、残すものの数）／ 選んだもの（`{ of, keys }`）を Word に ／ 選んだものを消す（消した数と残したもの） |
 | `GET /v1/crm/expired` ／ `POST /v1/crm/expired/erase` | 取引なしで 5 年たったお客様（会社の管理者だけ）／ 選んだお客様（`{ ids }`）を消す。期間を過ぎていないものは消さない |
+| `GET` ／ `POST /v1/crm/imports` ／ `POST …/:id/undo` | ほかの CRM からの取り込み（第60.19.2節。会社の管理者だけ）: 一覧と結果（`lines` は結果の文）／ ファイルを受け付ける（`file` をいくつでも。CSV・Excel・ZIP。合わせて 100 MB まで。中身はワーカーが読む）／ 取り消す（30 日のうち） |
+| `GET /v1/crm/export?format=` | お客様・連絡先・商談・出来事・フォローの表（`csv` は ZIP、`xlsx` は 1 つの Excel。会社の管理者だけ。第60.19.3節）。見られないため除いたお客様の数を `x-m2o-left-out` で返す |
 | `GET /v1/crm/events/:id/minutes` | お客様の経緯に結んだ議事録を読む（いまも会社で共有しているものだけ。見られないお客様のものは 404。第60.18.6節） |
 | `GET /v1/company-rules/read/:knowledgeId` ／ `GET …/file?doc=&format=` | 決めた会社の決まりを読む（仕様書 第63.8節。会社の全員。区画の決まりは、入っている人だけ。ほかは 404）。開いた日を残す ／ `main`（本文）か `poster`（貼り出す知らせ）を `pdf`・`docx` で受け取る |
 | `GET /v1/company-rules` ／ `PUT /v1/company-rules/settings` | 管理者: 勧める決まり・下書き・決めた決まりと知らせの様子・見直すとよいこと `reviews` ／ 働いている人の数 `headcount`・残業があるか `overtime`・今は要らない `notNeeded`・10 人の知らせを閉じる `closeNearTen`・36 協定の案内を閉じる `agreement36` |

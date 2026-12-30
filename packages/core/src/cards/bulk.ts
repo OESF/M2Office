@@ -129,7 +129,7 @@ export interface BulkMailStore {
   contactsByIds(who: CardViewer, ids: string[]): Promise<BulkContact[]>;
   /** 配信を停止したアドレス（小文字）。 */
   optedOut(tenantId: string, emails: string[]): Promise<Set<string>>;
-  addOptOut(tenantId: string, email: string, source: 'url' | 'reply'): Promise<boolean>;
+  addOptOut(tenantId: string, email: string, source: OptOutRecord['source']): Promise<boolean>;
   countOptOuts(tenantId: string): Promise<number>;
   /** 配信を停止したアドレスの一覧（新しい順。`q` はアドレスの一部）。 */
   listOptOuts(tenantId: string, q: string, limit: number): Promise<OptOutRecord[]>;
@@ -212,18 +212,20 @@ export interface BulkMailServiceDeps {
   llmFor(tenantId: string): Promise<LlmProvider>;
   /** 窓口のアカウント（お知らせの作成のメールを、窓口のアカウントから送るため。第35.6.3節） */
   mailbox?: MailboxDeps;
+  /** 続いている取引のあるお客様の連絡先だけを返す（名刺の交換が無くても宣伝を送れる。第27.9.1節、Q-715）。顧客管理を使っていなければ空。 */
+  continuing?(tenantId: string, contactIds: string[]): Promise<ReadonlySet<string>>;
   logger?: Logger;
 }
 
-/** まとめてのメールの操作。画面（API）・ツール（秘書と業務）・ワーカー（送信）が同じものを使う。 */
 /** 配信を停止したアドレス 1 つ（管理者の画面に出す。第27.9.1節「停止を外す」）。 */
 export interface OptOutRecord {
   email: string;
-  /** `url`（停止の URL）か `reply`（返信の「配信停止」）。 */
-  source: 'url' | 'reply';
+  /** `url`（停止の URL）・`reply`（返信の「配信停止」）・`import`（ほかの CRM からの取り込み。第60.19.2節）。 */
+  source: 'url' | 'reply' | 'import';
   createdAt: string;
 }
 
+/** まとめてのメールの操作。画面（API）・ツール（秘書と業務）・ワーカー（送信）が同じものを使う。 */
 export class BulkMailService {
   private readonly log: Logger;
 
@@ -299,6 +301,8 @@ export class BulkMailService {
       const c = r.contactId ? contacts.get(r.contactId) : undefined;
       return c?.emails[0] ? [lower(c.emails[0])] : [];
     }));
+    const noCard = [...contacts.values()].filter((c) => !c.hasCard).map((c) => c.id);
+    const continuing = ad && noCard.length && mail.status !== 'sending' && mail.status !== 'done' ? await this.deps.continuing?.(who.tenantId, noCard).catch(() => null) ?? new Set<string>() : new Set<string>();
     const recipients: BulkPreviewRecipient[] = [];
     const excluded: BulkPreview['excluded'] = [];
     const seen = new Set<string>();
@@ -318,7 +322,7 @@ export class BulkMailService {
           : !email ? 'メールアドレスがありません'
             : optedOut.has(email) ? '配信を停止しています'
               : seen.has(email) ? '同じメールアドレスの人がほかにいます'
-                : ad && !c.hasCard ? '名刺を交換していません（表から取り込んだ名刺には宣伝を送れません）'
+                : ad && !c.hasCard && !continuing.has(c.id) ? '名刺の交換も、続いている取引もありません（宣伝は送れません）'
                   : null;
         if (reason) excluded.push({ ...row, reason });
         else { recipients.push(row); seen.add(email); }
@@ -672,7 +676,7 @@ export class PostgresBulkMailStore implements BulkMailStore {
     return new Set(rows.map((r) => r.email));
   }
 
-  async addOptOut(tenantId: string, email: string, source: 'url' | 'reply'): Promise<boolean> {
+  async addOptOut(tenantId: string, email: string, source: OptOutRecord['source']): Promise<boolean> {
     const rows = await this.q<{ email: string }>({ tenantId, userId: '' },
       `insert into mail_opt_outs (tenant_id, email, source) values ($1, $2, $3) on conflict do nothing returning email`, [tenantId, lower(email), source]);
     return rows.length > 0;
@@ -684,7 +688,7 @@ export class PostgresBulkMailStore implements BulkMailStore {
   }
 
   async listOptOuts(tenantId: string, q: string, limit: number): Promise<OptOutRecord[]> {
-    const rows = await this.q<{ email: string; source: 'url' | 'reply'; created_at: Date | string }>({ tenantId, userId: '' },
+    const rows = await this.q<{ email: string; source: OptOutRecord['source']; created_at: Date | string }>({ tenantId, userId: '' },
       `select email, source, created_at from mail_opt_outs where tenant_id = $1 and ($2 = '' or strpos(email, $2) > 0)
         order by created_at desc limit $3`, [tenantId, lower(q), limit]);
     return rows.map((r) => ({ email: r.email, source: r.source, createdAt: new Date(r.created_at).toISOString() }));

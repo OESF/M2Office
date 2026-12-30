@@ -37,7 +37,7 @@ export async function readSheet(
   const maxRows = opts.maxRows ?? 500;
   if (kind === 'csv') {
     const { text, encoding } = decodeText(bytes);
-    const rows = parseCsv(text).map((r) => r.map(cell));
+    const rows = parseCsv(text).map((r) => r.map(plainCell));
     return { sheets: ['CSV'], sheet: 'CSV', rows: rows.slice(0, maxRows), totalRows: rows.length, encoding };
   }
 
@@ -168,13 +168,14 @@ export function csvSafeText(v: string): string {
 }
 
 /** CSV の値。空は null、数値として読めるものも文字列のまま返す（先頭の 0 を落とさないため）。文字として読ませる形（`="…"`）は元に戻す（{@link csvText}）。 */
-function cell(v: string): string | null {
+export function plainCell(v: string): string | null {
   if (v === '') return null;
   const text = /^="(.*)"$/s.exec(v);
   return text ? text[1]!.replace(/""/g, '"') : v;
 }
 
-function excelCell(v: ExcelJS.CellValue): string | number | boolean | null {
+/** Excel の値を、文字列・数値・真偽値・空のどれかにする（数式は計算の結果、日付は ISO の形）。 */
+export function excelCell(v: ExcelJS.CellValue): string | number | boolean | null {
   if (v === null || v === undefined) return null;
   if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return v;
   if (v instanceof Date) return v.toISOString();

@@ -25,7 +25,7 @@ import {
   PostgresDemoStore, demoSubdomain, isDemoTenantId, seedDemoCompany, BUILTIN_EXTENSIONS, type DemoStore,
   type FileStore, type TenantExtensions, type HelpArticle, type ManualMeta, type LlmProvider, type Logger, type Repository, type WorkspaceConnector, aiUsageMeterFromEnv, setEnqueueAiGuard, appPath,
   siteHandOff, userSites, outputSiteOf, siteChildFinished,
-  ExpenseService, PostgresExpenseStore, CrmService, type InquiryCustomerContext, PostgresCrmStore, PostgresGoogleCopies, crmSourcesFrom, crmPersonPortFrom, decisionSales, ProjectService, PostgresProjectStore, COMPANY_RULES_MAIL, ruleHrFactsFrom, ruleHrDiffsFrom, ruleTermsFrom, ruleExpenseDriftsFrom, extensionRulesFrom, overtimeUntilFrom, CompanyRuleService, PostgresCompanyRuleStore, PROJECTS_PARTNER_ASK, projectSourceOf, projectDecisionsFrom, projectStaffFrom, projectCardsFrom, expensePeopleFrom, expensePayrollFrom, AccountingService, PostgresAccountingStore, buildSampleBooks, stockValueFrom,
+  ExpenseService, PostgresExpenseStore, CrmService, type InquiryCustomerContext, PostgresCrmStore, PostgresGoogleCopies, crmSourcesFrom, crmContactsPortFrom, crmPersonPortFrom, decisionSales, ProjectService, PostgresProjectStore, COMPANY_RULES_MAIL, ruleHrFactsFrom, ruleHrDiffsFrom, ruleTermsFrom, ruleExpenseDriftsFrom, extensionRulesFrom, overtimeUntilFrom, CompanyRuleService, PostgresCompanyRuleStore, PROJECTS_PARTNER_ASK, projectSourceOf, projectDecisionsFrom, projectStaffFrom, projectCardsFrom, expensePeopleFrom, expensePayrollFrom, AccountingService, PostgresAccountingStore, buildSampleBooks, stockValueFrom,
   ReceptionService, PostgresReceptionStore, receptionCardOf, receptionAddressOf, receptionPlacesOf, ReceptionDevices, PostgresDeviceStore, ReceptionKiosk, JmaWeather, receptionMoment,
 } from '@m2office/core';
 import {
@@ -550,6 +550,8 @@ export function buildDeps(): AppDeps {
       repo, box, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log,
       // お知らせの作成のメールは窓口のアカウントから送る（第35.6.3節）
       mailbox: { repo, box, sourceFor: (tenantId) => connector.sourceFor(tenantId), agent: googleAgent.mailbox },
+      // 続いている取引のあるお客様（第27.9.1節）。顧客管理は後で作るので、呼ばれたときに引く
+      continuing: (tenantId, ids) => crm.continuingContacts(tenantId, ids),
     }),
     // 本人の Google の連絡先へのつなぎ（第27.15節）
     google: new GoogleContactsService({ store: contactStore, connector, repo, logger: log }),
@@ -986,6 +988,8 @@ export function buildDeps(): AppDeps {
     store: crmStore,
     pagesFor: (tenantId) => (noOutside(tenantId) ? null : new HttpPageFetcher(crawlerUserAgent(appVersion(), process.env['CRAWLER_CONTACT_URL']), 1_000)),
     // 本人の求めで名刺と問い合わせを読み、削除する口（第60.18.10節）
+    // ほかの CRM からの取り込みと書き出し（第60.19.2節・第60.19.3節）。取り込みの中身はワーカーが読む
+    files, contacts: crmContactsPortFrom({ repo, contacts: contactStore, bulkMail: bulkMailStore, inquiries: inquiries.service.store }),
     people: crmPersonPortFrom({ contacts: contactStore, cards: cards.service, inquiries: inquiries.service.store, salesDocs: salesDocs.service.deps.store, repo }),
     repo, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log, mail: mailStore, calendar: connector.calendar, patrol: googleAgent.patrol,
     sources: crmSourcesFrom({
