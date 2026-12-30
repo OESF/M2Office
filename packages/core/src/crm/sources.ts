@@ -81,6 +81,10 @@ export interface CrmSourceInquiry {
   firstAt: string;
   lastAt: string;
   receivedBy: string;
+  /** 名刺の連絡先・届いた口・どこで知ったか（配った案内と結ぶ。第60.19.4節）。 */
+  contactId?: string | null;
+  channel?: string;
+  source?: string;
   replies: { id: string; sentAt: string; by: string }[];
   /** 届いた 1 通ごとの、AI の見立て（古い順。推論が使えなかったものは無い。第60.18.5節）。 */
   readings?: Omit<InquiryEventReading, 'inquiryId'>[];
@@ -189,7 +193,7 @@ export function crmSourcesFrom(stores: {
           .map((r) => ({ id: r.id, sentAt: r.sentAt!, by: r.createdBy }));
         res.push({
           id: i.id, name: i.from.name, company: i.from.company, email: i.from.email.toLowerCase(), summary: i.summary, status: i.status,
-          firstAt: i.firstAt, lastAt: i.lastAt, receivedBy: i.receivedBy, replies, readings: readings.get(i.id) ?? [],
+          firstAt: i.firstAt, lastAt: i.lastAt, receivedBy: i.receivedBy, contactId: i.contactId, channel: i.channel, source: i.source, replies, readings: readings.get(i.id) ?? [],
         });
       }
       return res;

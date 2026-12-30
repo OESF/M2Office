@@ -8,7 +8,7 @@
 
 import { material } from '../llm/material.js';
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import type { InquiryParty, InquiryTemperature } from '@m2office/shared';
+import type { CrmLineStats, InquiryParty, InquiryTemperature } from '@m2office/shared';
 import type { LlmProvider } from '../llm/provider.js';
 import type { Repository } from '../repository/types.js';
 import type { SecretBox } from '../secrets/box.js';
@@ -34,8 +34,16 @@ export interface LineClient {
   quota(): Promise<{ limit: number | null; used: number }>;
   /**
    * 友だち全員に送る（一斉配信。友だち 1 人に 1 通として今月の通数に数えられる。お知らせの作成 第35.6.2節）。
+   *
+   * @returns LINE が付けた要求の ID（集計を引く鍵。分からなければ `null`）
    */
-  broadcast(text: string): Promise<void>;
+  broadcast(text: string): Promise<string | null>;
+  /**
+   * 一斉配信の集計（人を特定しない。第60.19.4節）。20 人より少ない値は LINE が出さないので `null`。引けなければ全体が `null`。
+   *
+   * @remarks LINE が数字を新しくするのは、送ってから 14 日の間だけ
+   */
+  broadcastStats(requestId: string): Promise<CrmLineStats | null>;
   /**
    * 送れる友だちの数（ブロックした人を除く）。LINE の統計は前の日までのため、引けなければ `null`（お知らせの作成 第35.6.2節）。
    */
@@ -62,14 +70,18 @@ export function verifyLineSignature(secret: string, rawBody: string, signature: 
 export class LineApiClient implements LineClient {
   constructor(private readonly token: string, private readonly base = 'https://api.line.me') {}
 
-  private async call<T>(path: string, init: RequestInit = {}): Promise<T> {
+  private async request(path: string, init: RequestInit = {}): Promise<Response> {
     const res = await fetch(`${this.base}${path}`, {
       ...init, headers: { authorization: `Bearer ${this.token}`, 'content-type': 'application/json', ...(init.headers ?? {}) },
       signal: AbortSignal.timeout(15_000),
     }).catch((err: unknown) => { throw new LineUnavailableError(`LINE に届きませんでした（${err instanceof Error ? err.message : String(err)}）`); });
     if (res.status === 401) throw new LineUnavailableError('LINE のアクセストークンが違うか、取り消されています。管理者がつなぎ直してください');
     if (!res.ok) throw new LineUnavailableError(`LINE が断りました（${res.status}）`);
-    const text = await res.text();
+    return res;
+  }
+
+  private async call<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const text = await (await this.request(path, init)).text();
     return (text ? JSON.parse(text) : {}) as T;
   }
 
@@ -100,8 +112,19 @@ export class LineApiClient implements LineClient {
     return { limit: q.type === 'limited' ? Number(q.value ?? 0) : null, used: Number(c.totalUsage ?? 0) };
   }
 
-  async broadcast(text: string): Promise<void> {
-    await this.call('/v2/bot/message/broadcast', { method: 'POST', body: JSON.stringify({ messages: [{ type: 'text', text: text.slice(0, 5000) }] }) });
+  async broadcast(text: string): Promise<string | null> {
+    const res = await this.request('/v2/bot/message/broadcast', { method: 'POST', body: JSON.stringify({ messages: [{ type: 'text', text: text.slice(0, 5000) }] }) });
+    return res.headers.get('x-line-request-id');
+  }
+
+  async broadcastStats(requestId: string): Promise<CrmLineStats | null> {
+    const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+    try {
+      const r = await this.call<{ overview?: { delivered?: unknown; uniqueImpression?: unknown; uniqueClick?: unknown } }>(`/v2/bot/insight/message/event?requestId=${encodeURIComponent(requestId)}`);
+      return r.overview ? { delivered: n(r.overview.delivered), opened: n(r.overview.uniqueImpression), clicked: n(r.overview.uniqueClick) } : null;
+    } catch {
+      return null;
+    }
   }
 
   async followers(): Promise<number | null> {
@@ -156,10 +179,15 @@ export class MockLineClient implements LineClient {
     return { limit: 200, used: (mockPushed.get(this.tenantId) ?? []).reduce((n, p) => n + (p.count ?? 1), 0) };
   }
 
-  async broadcast(text: string): Promise<void> {
+  async broadcast(text: string): Promise<string | null> {
     const list = mockPushed.get(this.tenantId) ?? [];
     list.push({ to: '*', text, count: MOCK_LINE_FOLLOWERS });
     mockPushed.set(this.tenantId, list);
+    return `mock-line-${list.length}`;
+  }
+
+  async broadcastStats(): Promise<CrmLineStats | null> {
+    return { delivered: MOCK_LINE_FOLLOWERS, opened: 24, clicked: null };
   }
 
   async followers(): Promise<number | null> {

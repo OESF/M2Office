@@ -17,6 +17,8 @@ export * from './news.js';
 export * from './import-read.js';
 export * from './import.js';
 export * from './export.js';
+export * from './outreach-port.js';
+export * from './outreach.js';
 export * from './service.js';
 export * from './tools.js';
 export * from './agents.js';

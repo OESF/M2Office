@@ -6,8 +6,8 @@
  */
 
 import {
-  CRM_ACTUAL_MIN_CLOSED, CRM_LOST_REASON_LABELS, CRM_REVIEW_MIN_CLOSED, bkFiscalYear, bkShiftMonth,
-  type CrmDealStep, type CrmForecast, type CrmForecastMonth, type CrmForecastSum, type CrmReview, type CrmReviewFigures, type CrmStageSet,
+  CRM_ACTUAL_MIN_CLOSED, CRM_LOST_REASON_LABELS, CRM_REVIEW_MIN_CLOSED, bkFiscalYear, bkShiftMonth, outreachFigures, outreachReach,
+  type CrmDealStep, type CrmForecast, type CrmForecastMonth, type CrmForecastSum, type CrmOutreachNumbers, type CrmReview, type CrmReviewFigures, type CrmStageSet,
 } from '@m2office/shared';
 import type { StoredDeal } from './store.js';
 
@@ -219,11 +219,15 @@ export function openingLine(r: Pick<CrmReview, 'opening' | 'figures'>): string {
 /** 数えた日（日本時間の「12 月 1 日」）。 */
 const madeDay = (iso: string): string => { const d = new Date(Date.parse(iso) + 9 * 3_600_000); return `${d.getUTCMonth() + 1} 月 ${d.getUTCDate()} 日`; };
 
+/** 配った案内 1 つを、1 行にする（第60.19.4節）。 */
+export const outreachLine = (o: CrmOutreachNumbers): string => `${madeDay(o.sentAt)}の「${o.title}」（${outreachReach(o)}）: ${outreachFigures(o).join('・')}`;
+
 /** 振り返りを Markdown にする（画面・書き出し・秘書で同じ文を出す）。 */
 export function reviewMarkdown(r: CrmReview): string {
   return [
     '## 数字', '', ...[...figureLines(r.figures), openingLine(r), `止まっている商談 ${r.stalled} 件（${madeDay(r.madeAt)}の時点）`].map((x) => `- ${x}`), '',
     ...(r.half ? ['## 直近 6 か月', '', ...figureLines(r.half).map((x) => `- ${x}`), ''] : []),
+    ...(r.outreach?.length ? [`## 配った案内（${madeDay(r.madeAt)}までに分かったこと）`, '', ...r.outreach.map((o) => `- ${outreachLine(o)}`), ''] : []),
     ...(r.text ? [r.text, ''] : []),
     ...(r.partial ? ['見せる人を決めたお客様の商談は、入れていません。'] : []),
   ].join('\n').trim();

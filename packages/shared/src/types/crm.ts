@@ -94,7 +94,9 @@ export type CrmEventKind =
   | 'quote' | 'quote_lost' | 'order' | 'delivered'
   | 'contract' | 'talk' | 'followup_done'
   // 人が入れたもの（秘書への話・画面の「書く」と欄。第60.10節）
-  | 'visited' | 'call' | 'memo';
+  | 'visited' | 'call' | 'memo'
+  // まとめてのメールかお知らせのメールを送った（第60.19.4節）
+  | 'outreach';
 
 /** 出来事の種類の呼び方。 */
 export const CRM_EVENT_KIND_LABELS: Record<CrmEventKind, string> = {
@@ -102,7 +104,7 @@ export const CRM_EVENT_KIND_LABELS: Record<CrmEventKind, string> = {
   inquiry: '問い合わせが届いた', inquiry_reply: '問い合わせに返事をした', inquiry_done: '問い合わせが済んだ',
   quote: '見積書を出した', quote_lost: '見積が失注になった', order: '受注した', delivered: '納めた',
   contract: '契約を結んだ', talk: '話した', followup_done: 'フォローを済ませた',
-  visited: '訪問した', call: '電話した', memo: 'メモ',
+  visited: '訪問した', call: '電話した', memo: 'メモ', outreach: '案内を送った',
 };
 
 /** 人が画面の欄で入れられる出来事の種類（第60.10節）。 */
@@ -111,7 +113,7 @@ export const CRM_MANUAL_EVENT_KINDS = ['visited', 'call', 'meeting', 'talk', 'me
 export type CrmManualEventKind = typeof CRM_MANUAL_EVENT_KINDS[number];
 
 /** 出来事の元（第60.5.1節）。 */
-export type CrmEventSource = 'cards' | 'mail' | 'calendar' | 'reception' | 'inquiries' | 'sales' | 'contracts' | 'talk' | 'followup' | 'minutes' | 'import';
+export type CrmEventSource = 'cards' | 'mail' | 'calendar' | 'reception' | 'inquiries' | 'sales' | 'contracts' | 'talk' | 'followup' | 'minutes' | 'import' | 'outreach';
 
 /** 出来事 1 つ（第60.5節）。 */
 export interface CrmEvent {
@@ -419,6 +421,8 @@ export interface CrmReview {
   /** AI の文（分かったことと、来月に試すこと）。書いていなければ空。 */
   text: string;
   madeAt: string;
+  /** その月に配った案内（会社で見せるものだけ。作った日に数えたもの。第60.19.4節）。 */
+  outreach?: CrmOutreachNumbers[];
 }
 
 /** 振り返りで傾向を言う、閉じた商談の数の下限（これより少ない月は数だけを出す。第60.18.4節）。 */
@@ -601,4 +605,109 @@ export interface CrmImport {
   undoneAt: string | null;
   /** いま取り消せるか（{@link CRM_IMPORT_LIMITS.undoDays} 日のうち）。 */
   canUndo: boolean;
+}
+
+// ───────────────────────── 案内の効果（第60.19.4節） ─────────────────────────
+
+/** 配った案内の元（まとめてのメールか、お知らせ）。 */
+export type CrmOutreachSource = 'bulk' | 'announcement';
+/** 案内を出した先（サイネージは、相手も反応も分からないので入れない）。 */
+export type CrmOutreachChannel = 'mail' | 'web' | 'line';
+/** 案内とつながったものの種類。 */
+export type CrmOutreachKind = 'reply' | 'inquiry' | 'deal' | 'order';
+/** つながったものの呼び方。 */
+export const CRM_OUTREACH_KIND_LABELS: Record<CrmOutreachKind, string> = { reply: '返事', inquiry: '問い合わせ', deal: '商談', order: '受注' };
+
+/** 案内の効果を見る期間（日）。 */
+export const CRM_OUTREACH_DAYS = 60;
+/** 配った相手がこれより少なければ、割合を出さない（人）。 */
+export const CRM_OUTREACH_MIN_RATE = 20;
+
+/** LINE が出す、一斉配信の集計（人を特定しない）。20 人より少ない値は LINE が出さないので `null`。 */
+export interface CrmLineStats {
+  delivered: number | null;
+  /** 開いた人の数。 */
+  opened: number | null;
+  /** 文の中の URL を押した人の数。 */
+  clicked: number | null;
+}
+
+/** つながったものの数。`direct` は「この案内から」、`after` は「案内の後に」。 */
+export interface CrmOutreachCount {
+  direct: number;
+  after: number;
+}
+
+/** 案内 1 つの数（第60.19.4節）。 */
+export interface CrmOutreachNumbers {
+  source: CrmOutreachSource;
+  title: string;
+  sentAt: string;
+  channels: CrmOutreachChannel[];
+  /** メールを送った人の数。 */
+  mailSent: number;
+  /** LINE で送った友だちの数（LINE に出していなければ `null`）。 */
+  lineSent: number | null;
+  /** 返事をくれた人の数。数えられないなら `null`（0 件とは言わない）。 */
+  replies: number | null;
+  inquiries: CrmOutreachCount;
+  deals: CrmOutreachCount;
+  orders: CrmOutreachCount;
+  /** 配信を停止した人の数。 */
+  stopped: number;
+  /** Web の記事が見られた数（分からなければ `null`）。 */
+  webViews: number | null;
+  line: CrmLineStats | null;
+}
+
+/** 案内とつながったもの 1 つ。 */
+export interface CrmOutreachItem {
+  kind: CrmOutreachKind;
+  at: string;
+  direct: boolean;
+  /** 根拠の一言（「案内の後に」なら空）。 */
+  basis: string;
+  /** お客様（相手がお客様にいなければ空）。 */
+  accountId: string;
+  accountName: string;
+}
+
+/** 案内 1 つの効果（画面と秘書の答え）。 */
+export interface CrmOutreachEffect extends CrmOutreachNumbers {
+  id: string;
+  sourceId: string;
+  /** 会社で見せるか（`false` なら、送った本人だけに見える）。 */
+  shared: boolean;
+  /** 最後に数えた日時（まだなら `null`）。 */
+  countedAt: string | null;
+  /** 数え終わる日（`YYYY-MM-DD`）と、終わったか。 */
+  until: string;
+  ended: boolean;
+  /** 依頼者に見せないお客様の分を除いたか。 */
+  partial: boolean;
+  items: CrmOutreachItem[];
+}
+
+/** つながったものの数を、「問い合わせ 3 件（この案内から 1 件）」の形にする。 */
+const countText = (label: string, c: CrmOutreachCount): string =>
+  `${label} ${c.direct + c.after} 件${c.direct ? `（この案内から ${c.direct} 件）` : ''}`;
+
+/** 配った数の言葉（「メール 30 人・LINE 120 人・Web」）。 */
+export function outreachReach(o: Pick<CrmOutreachNumbers, 'channels' | 'mailSent' | 'lineSent'>): string {
+  return [
+    ...(o.channels.includes('mail') ? [`メール ${o.mailSent} 人`] : []), ...(o.channels.includes('line') ? [o.lineSent === null ? 'LINE' : `LINE ${o.lineSent} 人`] : []),
+    ...(o.channels.includes('web') ? ['Web'] : []),
+  ].join('・');
+}
+
+/** 案内 1 つの数を、画面・秘書・振り返りで同じ言葉の並びにする。分からない数は、そう書く。 */
+export function outreachFigures(o: CrmOutreachNumbers): string[] {
+  const rate = o.replies && o.mailSent >= CRM_OUTREACH_MIN_RATE ? `（配った相手の ${Math.round((o.replies / o.mailSent) * 1000) / 10}%）` : '';
+  return [
+    ...(o.channels.includes('mail') ? [o.replies === null ? '返事は数えられていません' : `返事 ${o.replies} 件${rate}`] : []),
+    countText('問い合わせ', o.inquiries), countText('新しい商談', o.deals), countText('受注', o.orders),
+    ...(o.channels.includes('mail') ? [`配信の停止 ${o.stopped} 件`] : []),
+    ...(o.webViews === null ? [] : [`記事が見られた数 ${o.webViews} 回`]),
+    ...(o.line ? [o.line.opened === null ? 'LINE で開いた人は、少ないため出ません' : `LINE で開いた人 ${o.line.opened} 人`, ...(o.line.clicked === null ? [] : [`LINE でリンクを押した人 ${o.line.clicked} 人`])] : []),
+  ];
 }

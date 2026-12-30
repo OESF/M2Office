@@ -986,7 +986,8 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
                 // 承認へ進めたら、画面を移らずに秘書のキャンバスで判断する（流れの中の承認。仕様書 第47.5節）
                 onApprovals={() => { void refresh(); setTalkOpen(true); }}
                 {...(me.inquiries ? { onInquiry: (inquiryId: string) => setView({ kind: 'inquiries', inquiryId }) } : {})}
-                {...(me.contracts ? { onContract: (contractId: string) => setView({ kind: 'contracts', contractId }) } : {})} />
+                {...(me.contracts ? { onContract: (contractId: string) => setView({ kind: 'contracts', contractId }) } : {})}
+                {...(me.crm ? { onCustomer: (accountId: string) => setView({ kind: 'crm', tab: null, accountId }) } : {})} />
             </>
           )}
           {view.kind === 'inventory' && (
@@ -1150,7 +1151,8 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
             <>
               <ViewTitle>お知らせの作成 <HelpTip article="start-announcements">休業などのお知らせを 1 つ作ると、Web サイト・LINE・サイネージの画面ごとの文を作り、承認の後にまとめて出します。</HelpTip></ViewTitle>
               <Announcements announcementId={view.announcementId} onOpen={(announcementId) => setView({ kind: 'announcements', announcementId })}
-                onApprovals={() => { void refresh(); }} changeKey={announcementChangeKey} />
+                onApprovals={() => { void refresh(); }} changeKey={announcementChangeKey}
+                {...(me.crm ? { onCustomer: (accountId: string) => setView({ kind: 'crm', tab: null, accountId }) } : {})} />
             </>
           )}
           {view.kind === 'webReview' && (

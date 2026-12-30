@@ -93,7 +93,7 @@ export interface AnnouncementOutput {
   channel: AnnouncementChannel;
   status: 'waiting' | 'done' | 'failed' | 'ended';
   /** 結果（Web は記事の URL・LINE は送った数・サイネージの画面は流した画面） */
-  result: { link?: string; editUrl?: string; postId?: string; sent?: number; assetId?: string; screens?: string[]; draft?: boolean; bulkMailId?: string; queued?: number; restBase?: string; /** MCP でつないだサイトに頼んだとき、そのサイトの名前と頼んだ実行（第47.6節） */ site?: string; runId?: string };
+  result: { link?: string; editUrl?: string; postId?: string; sent?: number; assetId?: string; screens?: string[]; /** LINE の一斉配信に LINE が付けた要求の ID（集計を引く鍵。第60.19.4節） */ requestId?: string; draft?: boolean; bulkMailId?: string; queued?: number; restBase?: string; /** MCP でつないだサイトに頼んだとき、そのサイトの名前と頼んだ実行（第47.6節） */ site?: string; runId?: string };
   reason: string;
   doneAt: string | null;
 }

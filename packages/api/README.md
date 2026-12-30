@@ -447,6 +447,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `POST /v1/crm/accounts` ／ `POST …/:id/write` ／ `POST …/:id/events` ／ `POST …/:id/deals` | 手で入れる（第60.10節）: お客様を足す（同じ名前のお客様がいれば `existed: true` でそれを返す）／「書く」欄の一言を AI が出来事・商談・次にやることに振り分ける（AI が使えなければメモとして残し `read: false`）／ 出来事を足す（`visited`・`call`・`meeting`・`talk`・`memo`、日付と一言）／ 商談を足す（題名・見込みの額・時期・確度） |
 | `GET /v1/crm/deals` ／ `PATCH /v1/crm/deals/:id` | 商談（段階ごと・担当ごとの数と見込みの額。結んだプロジェクトの進み具合 `projects` は、プロジェクト管理を使えて見られるものだけ）／ 段階・額・時期・確度・結びを直す |
 | `GET /v1/crm/followups` ／ `POST …/:id/done` ／ `POST …/:id/owner` ／ `POST …/:id/mail` | フォロー（`all=1` で全員の分）／ 済んだ・要らない ／ 担当を替える（本文 `{ ownerId }`。省けば自分。第60.18.8節）／ 業務「フォローのメール」を始める（下書き → 承認 → 送る。動いているものがあればそれを返す） |
+| `GET /v1/crm/outreach?source=&id=` | まとめてのメール（`bulk`）とお知らせ（`announcement`）の効果（第60.19.4節）。新しい順に 100 件まで。`id` を渡せば 1 つだけ。会社で見せる案内と、自分が送ったものだけを返し、見られないお客様の分は除いて `partial` で知らせる |
 | `GET /v1/crm/forecast` ／ `GET /v1/crm/reviews` ／ `GET /v1/crm/reviews/:month` | 売上の見込み（月ごと・3 か月・年度の合計と、数えた商談。見られない商談は除き `partial: true`。第60.18.3節）／ 営業の振り返りのある月 ／ 1 か月分（`YYYY-MM` か `latest`。数字と Markdown の本文。第60.18.4節） |
 | `GET /v1/crm/accounts/:id/people` ／ `GET …/:id/person?of=` ／ `POST …/:id/person/file` ／ `POST …/:id/person/erase` | 本人からの求め（第60.18.10節。会社の管理者だけ。ほかは空か 404）: お客様の側の人 ／ その人の記録（迷うものの印と、残すものの数）／ 選んだもの（`{ of, keys }`）を Word に ／ 選んだものを消す（消した数と残したもの） |
 | `GET /v1/crm/expired` ／ `POST /v1/crm/expired/erase` | 取引なしで 5 年たったお客様（会社の管理者だけ）／ 選んだお客様（`{ ids }`）を消す。期間を過ぎていないものは消さない |

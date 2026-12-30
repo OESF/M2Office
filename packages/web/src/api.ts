@@ -13,7 +13,7 @@ import type { CompanyDesignView, LawGap, MailOverview, OnsiteLawWatchView, MailT
 import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from '@m2office/shared';
 import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, ReceptionPurpose, ReceptionResponseKind, ReceptionSettings, ReceptionVisitView } from '@m2office/shared';
 import type { ExpenseCategory, ExpenseFareResult, ExpenseItem, ExpenseOutsidePerson, ExpensePass, ExpensePerson, ExpenseRulesView, ExpensesSettings } from '@m2office/shared';
-import type { CrmAccount, CrmAudience, CrmAccountStatus, CrmDeal, CrmEvent, CrmForecastView, CrmImport, CrmReview, CrmFollowup, CrmLinkKind, CrmLostReason, CrmManualEventKind, CrmRecordConsent, CrmExpiredAccount, CrmPerson, CrmPersonErased, CrmPersonRecord, CrmRelation, CrmStageSet } from '@m2office/shared';
+import type { CrmAccount, CrmAudience, CrmAccountStatus, CrmDeal, CrmEvent, CrmForecastView, CrmImport, CrmOutreachEffect, CrmOutreachSource, CrmReview, CrmFollowup, CrmLinkKind, CrmLostReason, CrmManualEventKind, CrmRecordConsent, CrmExpiredAccount, CrmPerson, CrmPersonErased, CrmPersonRecord, CrmRelation, CrmStageSet } from '@m2office/shared';
 import type { BkSoleAnswers, BkSoleChecks, BkSoleStatementView } from '@m2office/shared';
 import type { Project, ProjectAlert, ProjectCalendarChoice, ProjectEvent, ProjectForEmployee, ProjectImpact, ProjectLink, ProjectLinkedInfo, ProjectMember, ProjectPartner, ProjectStatus, ProjectTask, ProjectTaskRef, ProjectTaskStatus, ProjectVisibility } from '@m2office/shared';
 import type { AnyCompanyRuleKind, CompanyRuleAnswer, CompanyRuleDocKind, CompanyRuleDraftView, CompanyRuleReading, CompanyRulesOverview, RuleTermsCheck, WorkRulesForm } from '@m2office/shared';
@@ -2884,6 +2884,8 @@ export const api = {
     deals: (open?: boolean) => call<{ deals: CrmDeal[]; stages: CrmStageSet; /** 見られない商談を除いた合計か */ partial: boolean; owners: CrmOwnerTotal[]; projects: Record<string, ProjectLinkedInfo> }>(`/crm/deals${open === undefined ? '' : `?open=${open}`}`),
     /** 売上の見込みと、数えた商談（第60.18.3節）。 */
     forecast: () => call<CrmForecastView>('/crm/forecast'),
+    /** 案内の効果（まとめてのメールとお知らせ。第60.19.4節）。`id` を渡せば 1 つだけ。 */
+    outreach: (source: CrmOutreachSource, id?: string) => call<{ outreaches: CrmOutreachEffect[] }>(`/crm/outreach?source=${source}${id ? `&id=${encodeURIComponent(id)}` : ''}`),
     /** 営業の振り返りのある月（新しい順。第60.18.4節）。 */
     reviews: () => call<{ months: string[] }>('/crm/reviews'),
     review: (month: string) => call<{ review: CrmReview; title: string; body: string }>(`/crm/reviews/${encodeURIComponent(month)}`),

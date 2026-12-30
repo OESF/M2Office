@@ -8,8 +8,8 @@
  */
 
 import {
-  CRM_ACCOUNT_STATUS_LABELS, CRM_LOST_REASON_LABELS, CRM_MANUAL_EVENT_KINDS, CRM_RELATION_KINDS,
-  type CrmAccountStatus, type CrmAudience, type CrmDeal, type CrmLostReason, type CrmManualEventKind, type ProjectLinkedInfo,
+  CRM_ACCOUNT_STATUS_LABELS, CRM_LOST_REASON_LABELS, CRM_MANUAL_EVENT_KINDS, CRM_OUTREACH_KIND_LABELS, CRM_RELATION_KINDS, outreachFigures, outreachReach,
+  type CrmAccountStatus, type CrmAudience, type CrmDeal, type CrmLostReason, type CrmManualEventKind, type CrmOutreachEffect, type ProjectLinkedInfo,
 } from '@m2office/shared';
 import { randomUUID } from 'node:crypto';
 import { loadFile, saveFile } from '../files/service.js';
@@ -775,6 +775,57 @@ export const crmReview: Tool = {
   },
 };
 
+/** 案内の数を、ツールの答えの形にする。 */
+const outreachAnswer = (o: CrmOutreachEffect) => ({
+  title: o.title, kind: o.source === 'bulk' ? 'まとめてのメール' : 'お知らせ', sentOn: crmDay(new Date(o.sentAt)), reach: outreachReach(o), figures: outreachFigures(o),
+  dealsDirect: o.deals.direct, ordersDirect: o.orders.direct, ongoing: !o.ended, counted: o.countedAt !== null, onlyYou: !o.shared,
+  path: o.source === 'announcement' ? `/announcements/${encodeURIComponent(o.sourceId)}` : '/cards',
+  results: o.items.slice(0, 20).map((i) => ({
+    what: CRM_OUTREACH_KIND_LABELS[i.kind], on: crmDay(new Date(i.at)), direct: i.direct, basis: i.basis, account: i.accountName || 'お客様の記録が無い方', ...(i.accountId ? { path: crmAccountPath(i.accountId) } : {}),
+  })),
+});
+
+/**
+ * 配った案内（まとめてのメールとお知らせ）の効果（「先週の案内の反応は？」。第60.19.4節）。
+ *
+ * @remarks 危険度 `read`。会社で見せる案内と、依頼者が送ったものだけ。依頼者に見せないお客様の分は入れず、`note` で断る
+ */
+export const crmOutreach: Tool = {
+  name: 'crm.outreach',
+  risk: 'read',
+  activityLabel: '案内の効果を見ています',
+  helpText: 'まとめてのメールとお知らせを配った後の、返事・問い合わせ・商談・受注を返します',
+  description: [
+    'まとめてのメールとお知らせの効果を、新しい順に返す。figures は数の文。direct が true のものは「この案内から」（返信か、中身が案内のこと）、false は「案内の後に」（配った相手だが、案内のこととは言い切れない）。',
+    'query で題名、days で配ってからの日数を絞る。ongoing はまだ数えている途中（配ってから 60 日）、counted が false ならまだ数えていない。',
+  ].join(''),
+  args: { properties: { query: { type: 'string', description: '題名に入っている言葉（省けばすべて）' }, days: { type: 'number', description: '何日前までに配ったものか（省けば 90）' } } },
+  returns: {
+    properties: {
+      ...common('available', 'reason'), note: opt(rStr('答えに必ず添える断り')),
+      outreaches: opt(rArr(rObj({
+        title: rStr('題名', { label: true }), kind: rStr('まとめてのメールか、お知らせか'), sentOn: rStr('配った日'), reach: rStr('配った数'), figures: rArr(rStr('数の文'), '分かった数'),
+        dealsDirect: rNum('この案内からの商談の数'), ordersDirect: rNum('この案内からの受注の数'), ongoing: rBool('まだ数えている途中か'), counted: rBool('数えたか'), onlyYou: rBool('依頼者だけに見えるか'), path: rStr('画面の場所'),
+        results: rArr(rObj({
+          what: rStr('返事・問い合わせ・商談・受注'), on: rStr('日付'), direct: rBool('この案内からか'), basis: rStr('根拠'), account: rStr('お客様'), path: opt(rStr('お客様の画面')),
+        }, 'つながったもの 1 つ'), 'つながったもの'),
+      }, '案内 1 つ'), '案内（新しい順）')),
+    },
+  },
+  async invoke(args, ctx) {
+    const service = await serviceOf(ctx);
+    if (!service) return UNAVAILABLE;
+    const days = Math.min(Math.max(Math.round(Number(args['days']) || 90), 1), 730);
+    const q = str(args['query']).normalize('NFKC').toLowerCase();
+    const list = (await service.outreach(who(ctx), { days, limit: 100 })).filter((o) => !q || o.title.normalize('NFKC').toLowerCase().includes(q));
+    if (!list.length) return { available: false, reason: q ? `題名に「${str(args['query'])}」のある案内は、${days} 日の間には見つかりません` : `${days} 日の間に配った案内はありません` };
+    return {
+      available: true, outreaches: list.slice(0, 10).map(outreachAnswer),
+      note: ['「案内の後に」は、案内の効果とは言い切れない', ...(list.some((o) => o.partial) ? ['見られるお客様の分だけの数'] : [])].join('。'),
+    };
+  },
+};
+
 /**
  * 売上の見込みで使う、決算の月を覚える（「うちは 9 月決算」。第60.18.3節）。
  *
@@ -1106,4 +1157,4 @@ export const crmExport: Tool = {
 };
 
 /** お客様との関係のツール（組み込みのツールに足す）。 */
-export const CRM_TOOLS: Tool[] = [crmFind, crmVisitNews, crmQuoteContext, crmFollowups, crmLog, crmDealUpdate, crmPipeline, crmFollowupDone, crmAccountUpdate, crmVisibility, crmRelate, crmManagers, crmStages, crmForecast, crmReview, crmFiscalYear, crmConsent, crmImport, crmImportUndo, crmExport, crmFollowupContext, crmFollowupDraft, crmFollowupSent];
+export const CRM_TOOLS: Tool[] = [crmFind, crmVisitNews, crmQuoteContext, crmFollowups, crmLog, crmDealUpdate, crmPipeline, crmFollowupDone, crmAccountUpdate, crmVisibility, crmRelate, crmManagers, crmStages, crmForecast, crmOutreach, crmReview, crmFiscalYear, crmConsent, crmImport, crmImportUndo, crmExport, crmFollowupContext, crmFollowupDraft, crmFollowupSent];

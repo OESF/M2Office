@@ -12,9 +12,9 @@ import { CRM_EXTENSION_ID, type AgentDefinition } from '@m2office/shared';
 import type { ExtensionPackage } from '../extensions/loader.js';
 
 /** 内蔵の拡張の版。付属の業務やツールが変わったら上げる。 */
-export const CRM_EXTENSION_VERSION = '1.5.0';
+export const CRM_EXTENSION_VERSION = '1.6.0';
 
-const ASSIST_TOOLS = ['crm.find', 'crm.visit_news', 'crm.followups', 'crm.log', 'crm.deal_update', 'crm.pipeline', 'crm.followup_done', 'crm.account_update', 'crm.visibility', 'crm.relate', 'crm.managers', 'crm.stages', 'crm.forecast', 'crm.review', 'crm.fiscal_year', 'crm.consent', 'crm.import_undo', 'crm.export'];
+const ASSIST_TOOLS = ['crm.find', 'crm.visit_news', 'crm.followups', 'crm.log', 'crm.deal_update', 'crm.pipeline', 'crm.followup_done', 'crm.account_update', 'crm.visibility', 'crm.relate', 'crm.managers', 'crm.stages', 'crm.forecast', 'crm.review', 'crm.outreach', 'crm.fiscal_year', 'crm.consent', 'crm.import_undo', 'crm.export'];
 
 /** 付属の業務「お客様の相談」（秘書から）。 */
 export const CRM_ASSIST: AgentDefinition = {
@@ -27,7 +27,7 @@ export const CRM_ASSIST: AgentDefinition = {
   description: 'お客様の様子を答え、話したことを記録して、商談とフォローを進めます',
   routeHint: [
     'お客様・取引先・見込みのお客様との関係の頼み。「見本商事とはいまどうなってる？」「明日の訪問の準備をして」「今日、見本商事に行ってきた。来月に予算が決まるらしい」、',
-    '「今週フォローすべきお客様は？」「見本商事の件は他社に決まった」「まとまらなかった商談の理由は？」「今期の見込みは？」「来月の売上はどれくらいになりそう？」「先月の営業の振り返りを見せて」「見本商事と見本商事販売は同じ会社」「見本商事は営業部だけに見せて」「見本商事の親会社は見本ホールディングス」「見本商事のフォローは自分がやる」「営業の責任者は鈴木さん」「お客様とのメールは記録しないで」「お客様の一覧を CSV でちょうだい」「前の CRM のデータを取り込みたい」「さっきの取り込みを取り消して」。',
+    '「今週フォローすべきお客様は？」「見本商事の件は他社に決まった」「まとまらなかった商談の理由は？」「今期の見込みは？」「来月の売上はどれくらいになりそう？」「先月の営業の振り返りを見せて」「先週の案内の反応は？」「どの案内がいちばん商談につながった？」「見本商事と見本商事販売は同じ会社」「見本商事は営業部だけに見せて」「見本商事の親会社は見本ホールディングス」「見本商事のフォローは自分がやる」「営業の責任者は鈴木さん」「お客様とのメールは記録しないで」「お客様の一覧を CSV でちょうだい」「前の CRM のデータを取り込みたい」「さっきの取り込みを取り消して」。',
     'お客様にメールを送る頼みは「フォローのメール」。見積書・請求書を作る頼みは含めない',
   ].join(''),
   locale: 'ja-JP',
@@ -64,6 +64,7 @@ export const CRM_ASSIST: AgentDefinition = {
         'メールと予定を記録に使う・使わないと言われたら crm.consent。',
         '売上の見込みを聞かれたら crm.forecast。額は返った値のまま伝え、note の断りと、left（合計に入れていないもの）を添える。「うちは 9 月決算」と言われたら crm.fiscal_year。',
         '営業の振り返り（先月・前の月・試すとよいこと）を聞かれたら crm.review。',
+        'まとめてのメールやお知らせの反応・効果を聞かれたら crm.outreach。figures の文のまま伝え、「この案内から」と「案内の後に」を分けて言い、note の断りを添える。返事が数えられていないものを 0 件と言わない。',
         'ほかに検討している会社を言われたら、crm.log か crm.deal_update の competitor に入れる。',
         '商談の流れ・まとまらなかった理由・担当ごとの数を聞かれたら crm.pipeline。人ごとのメールや訪問の数は数えない。note が返ったら、合計にそのまま添える。',
         'candidates が返ったら、候補を並べてどれかを聞き返す。お客様が見つからなければ、新しいお客様として記録してよいかを聞かずに crm.log で作ってよい（出来事を言われたときだけ）。',

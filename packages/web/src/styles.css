@@ -4294,6 +4294,17 @@ section.crm-stack { margin-top: 10px; }
 .crm-timeline { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .crm-timeline li { overflow-wrap: anywhere; }
 /* 売上の見込みの図。2 色は、明るい画面と暗い画面のそれぞれで、色の見え方の違う人にも見分けられることを確かめたもの */
+/* 案内の効果（第60.19.4節） */
+.crm-outreach { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.crm-outreach p, .crm-outreach h4 { margin: 0; }
+.crm-outreach-figures { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.crm-outreach-figures li { padding: 2px 10px; border: 1px solid var(--line); border-radius: 8px; font-variant-numeric: tabular-nums; }
+.crm-outreach-items { margin: 0; padding-left: 1.2em; line-height: 1.7; overflow-wrap: anywhere; }
+.crm-outreach-list { margin-top: 24px; }
+.crm-outreach-list details { padding: 6px 0; border-top: 1px solid var(--line); }
+.crm-outreach-list summary { cursor: pointer; overflow-wrap: anywhere; }
+/* 開いたら同じ数が中に出るので、見出しの数は隠す */
+.crm-outreach-list details[open] summary .small { display: none; }
 .crm-forecast { --won: #0d9488; --open: #d97706; display: flex; flex-direction: column; gap: 10px; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .crm-forecast { --won: #14a394; } }
 :root[data-theme="dark"] .crm-forecast { --won: #14a394; }

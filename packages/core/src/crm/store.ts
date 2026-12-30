@@ -10,7 +10,7 @@
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import type {
-  CrmAccount, CrmAccountStatus, CrmImportKind, CrmImportReport, CrmImportState, CrmImportUndoReport, CrmReview, CrmDeal, CrmDealStep, CrmEvent, CrmFollowup, CrmLink, CrmLinkKind, CrmRecordConsent, CrmRelationKind, CrmRelationSource, CrmStageSet, CrmStepBy,
+  CrmAccount, CrmAccountStatus, CrmLineStats, CrmOutreachChannel, CrmOutreachKind, CrmOutreachSource, CrmImportKind, CrmImportReport, CrmImportState, CrmImportUndoReport, CrmReview, CrmDeal, CrmDealStep, CrmEvent, CrmFollowup, CrmLink, CrmLinkKind, CrmRecordConsent, CrmRelationKind, CrmRelationSource, CrmStageSet, CrmStepBy,
 } from '@m2office/shared';
 import { createPool } from '../repository/pool.js';
 
@@ -203,6 +203,56 @@ export interface CrmImportItem {
   after: Record<string, unknown> | null;
 }
 
+/** 置き場に持つ、配った案内 1 つ（第60.19.7節）。`shared` が `false` なら、送った人だけが読める。 */
+export interface StoredOutreach {
+  id: string;
+  source: CrmOutreachSource;
+  sourceId: string;
+  title: string;
+  sentAt: string;
+  channels: CrmOutreachChannel[];
+  advertising: boolean;
+  shared: boolean;
+  senderId: string;
+  mailSent: number;
+  lineSent: number | null;
+  stopped: number;
+  repliesCounted: boolean;
+  webViews: number | null;
+  lineStats: CrmLineStats | null;
+  /** 返事をどこまで読んだか。 */
+  repliesUntil: string | null;
+  countedAt: string | null;
+}
+
+/** 案内を記すときに書くもの（数え直しの結果は {@link OutreachPatch} で書く）。 */
+export type NewOutreach = Pick<StoredOutreach, 'id' | 'source' | 'sourceId' | 'title' | 'sentAt' | 'channels' | 'advertising' | 'shared' | 'senderId' | 'mailSent' | 'lineSent'>;
+
+/** 数え直しで書くもの。 */
+export type OutreachPatch = Partial<Pick<StoredOutreach, 'stopped' | 'repliesCounted' | 'webViews' | 'lineStats' | 'repliesUntil' | 'countedAt'>>;
+
+/** 案内とつながったもの 1 つ（第60.19.7節）。返事の `refId` は相手のアドレスの照合の印。 */
+export interface StoredOutreachResult {
+  outreachId: string;
+  kind: CrmOutreachKind;
+  refId: string;
+  /** 結んだときのお客様（まとめた先は、読むときにたどる）。 */
+  accountId: string | null;
+  at: string;
+  direct: boolean;
+  basis: string;
+  /** AI が中身を読んだか。 */
+  judged: boolean;
+  /** 数に入れるか（案内のことでないと分かったものは、読み直さないために残すだけ）。 */
+  counted: boolean;
+}
+
+/** 案内を読み書きする人（会社で見せないものは、送った本人として読み書きする）。 */
+export interface OutreachReader {
+  tenantId: string;
+  userId: string;
+}
+
 /** お客様との関係の置き場。 */
 export interface CrmStore {
   listAccounts(tenantId: string, q?: AccountQuery): Promise<StoredAccount[]>;
@@ -313,6 +363,22 @@ export interface CrmStore {
   addEvents(tenantId: string, events: NewEvent[]): Promise<Map<string, string>>;
   /** 出来事を消し、お客様の最後の出来事の時刻を数え直す（覚えは残さない。取り消しに使う）。 @returns 消した数 */
   removeEvents(tenantId: string, ids: string[]): Promise<number>;
+  /** 配った案内（新しい順）。会社で見せるものと、本人が送ったものだけ。 */
+  listOutreach(who: OutreachReader, q?: { since?: string; source?: CrmOutreachSource; sourceId?: string; limit?: number }): Promise<StoredOutreach[]>;
+  /** 案内を記す（同じ ID があれば、題名・配った数・会社で見せるかを新しくする。数えた結果は変えない）。 */
+  saveOutreach(who: OutreachReader, o: NewOutreach): Promise<void>;
+  updateOutreach(who: OutreachReader, id: string, patch: OutreachPatch): Promise<void>;
+  /** 案内とつながったもの（新しい順。数に入れないものも返す）。 */
+  outreachResults(who: OutreachReader, ids: string[]): Promise<StoredOutreachResult[]>;
+  /** 返事を足す（同じ人の返事があれば足さない）。 */
+  addOutreachReplies(who: OutreachReader, rows: StoredOutreachResult[]): Promise<void>;
+  /** 返事のほかの、つながったものを置き換える。 */
+  replaceOutreachResults(who: OutreachReader, outreachId: string, rows: StoredOutreachResult[]): Promise<void>;
+  /** 本人のまとめてのメールを、会社で見せる・見せないに変える（第60.5.2節の答えに合わせる）。`forget` なら、お客様に付けた「案内を送った」も消す。 @returns 消した出来事の数 */
+  shareOutreach(who: OutreachReader, shared: boolean, forget?: boolean): Promise<number>;
+  /** 相手の照合の印に当たる返事を消す（本人の求め。第60.18.10節）。 */
+  removeOutreachReplies(who: OutreachReader, refIds: string[]): Promise<void>;
+
   /** 商談を消す（AI がその商談に作ったフォローも消す。取り消しに使う）。 */
   removeDeal(tenantId: string, id: string): Promise<void>;
 
@@ -389,6 +455,14 @@ const toImport = (r: any): StoredImport => ({
   id: r.id, userId: r.user_id, files: r.files ?? [], state: r.state, report: r.report ?? null, undoReport: r.undo_report ?? null, error: r.error, tries: r.tries,
   createdAt: iso(r.created_at), finishedAt: isoOrNull(r.finished_at), undoneAt: isoOrNull(r.undone_at),
 });
+const toOutreach = (r: any): StoredOutreach => ({
+  id: r.id, source: r.source, sourceId: r.source_id, title: r.title, sentAt: iso(r.sent_at), channels: r.channels ?? [], advertising: r.advertising, shared: r.shared,
+  senderId: r.sender_id, mailSent: r.mail_sent, lineSent: r.line_sent ?? null, stopped: r.stopped, repliesCounted: r.replies_counted, webViews: r.web_views ?? null,
+  lineStats: r.line_stats ?? null, repliesUntil: isoOrNull(r.replies_until), countedAt: isoOrNull(r.counted_at),
+});
+const toOutreachResult = (r: any): StoredOutreachResult => ({
+  outreachId: r.outreach_id, kind: r.kind, refId: r.ref_id, accountId: r.account_id ?? null, at: iso(r.at), direct: r.direct, basis: r.basis, judged: r.judged, counted: r.counted,
+});
 const toImportItem = (r: any): CrmImportItem => ({
   importId: r.import_id, kind: r.kind, sourceKey: r.source_key, refId: r.ref_id, action: r.action, before: r.before_values ?? null, after: r.after_values ?? null,
 });
@@ -422,12 +496,17 @@ const IMPORT_COLUMNS: Record<keyof ImportPatch, string> = {
   files: 'files', state: 'state', report: 'report', undoReport: 'undo_report', error: 'error', tries: 'tries', finishedAt: 'finished_at', undoneAt: 'undone_at',
 };
 
+/** 案内の数え直しで書く項目と列の対応。 */
+const OUTREACH_COLUMNS: Record<keyof OutreachPatch, string> = {
+  stopped: 'stopped', repliesCounted: 'replies_counted', webViews: 'web_views', lineStats: 'line_stats', repliesUntil: 'replies_until', countedAt: 'counted_at',
+};
+
 /** まとめて書くときの、1 回の行の数。 */
 const BULK = 500;
 const chunks = <T>(list: readonly T[], size = BULK): T[][] => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
 
 /** `jsonb` の列に入る項目（文字にして渡す）。 */
-const JSON_FIELDS: ReadonlySet<string> = new Set(['draft', 'audience', 'files', 'report', 'undoReport']);
+const JSON_FIELDS: ReadonlySet<string> = new Set(['draft', 'audience', 'files', 'report', 'undoReport', 'lineStats']);
 
 const NO_MOVE = '商談の段階を変えるときは、動かした元が要ります（第60.18.3節）';
 
@@ -577,6 +656,8 @@ export class PostgresCrmStore implements CrmStore {
          on conflict (tenant_id, source, source_id) do nothing`,
         [`cre-${randomUUID()}`, tenantId, e.accountId, e.dealId, e.kind, e.at, e.direction, e.summary.slice(0, 2000), e.source, e.sourceId.slice(0, 300), e.userId]);
       if (!r.rowCount) return false;
+      // 案内を送っただけでは、最後のやり取りの日を新しくしない（疎遠になったお客様へのフォローを止めないため。第60.19.4節）
+      if (e.kind === 'outreach') return true;
       await c.query(`update crm_accounts set last_event_at = greatest(coalesce(last_event_at, $3), $3), updated_at = now() where tenant_id = $1 and id = $2`,
         [tenantId, e.accountId, e.at]);
       return true;
@@ -594,7 +675,7 @@ export class PostgresCrmStore implements CrmStore {
 
   async eventStats(tenantId: string): Promise<Map<string, { last: string; count: number; users: Record<string, number> }>> {
     const rows = await this.q<{ account_id: string; user_id: string; n: number; last: unknown }>(tenantId,
-      `select account_id, user_id, count(*)::int as n, max(at) as last from crm_events where tenant_id = $1 group by account_id, user_id`, [tenantId]);
+      `select account_id, user_id, count(*)::int as n, max(at) as last from crm_events where tenant_id = $1 and kind <> 'outreach' group by account_id, user_id`, [tenantId]);
     const out = new Map<string, { last: string; count: number; users: Record<string, number> }>();
     for (const r of rows) {
       const s = out.get(r.account_id) ?? { last: '', count: 0, users: {} };
@@ -801,7 +882,7 @@ export class PostgresCrmStore implements CrmStore {
       }
       await c.query(`update crm_accounts set merged_into = $3, updated_at = now() where tenant_id = $1 and id = $2`, [tenantId, fromId, intoId]);
       await c.query(`update crm_accounts set merged_into = $3 where tenant_id = $1 and merged_into = $2`, [tenantId, fromId, intoId]);
-      await c.query(`update crm_accounts set last_event_at = (select max(at) from crm_events where tenant_id = $1 and account_id = $2), updated_at = now()
+      await c.query(`update crm_accounts set last_event_at = (select max(at) from crm_events where tenant_id = $1 and account_id = $2 and kind <> 'outreach'), updated_at = now()
         where tenant_id = $1 and id = $2`, [tenantId, intoId]);
     });
   }
@@ -813,7 +894,7 @@ export class PostgresCrmStore implements CrmStore {
       }
       await c.query(`update crm_accounts set merged_into = null, updated_at = now() where tenant_id = $1 and id = $2`, [tenantId, id]);
       for (const a of [id, fromId]) {
-        await c.query(`update crm_accounts set last_event_at = (select max(at) from crm_events where tenant_id = $1 and account_id = $2), updated_at = now()
+        await c.query(`update crm_accounts set last_event_at = (select max(at) from crm_events where tenant_id = $1 and account_id = $2 and kind <> 'outreach'), updated_at = now()
           where tenant_id = $1 and id = $2`, [tenantId, a]);
       }
     });
@@ -831,7 +912,7 @@ export class PostgresCrmStore implements CrmStore {
         [tenantId, what.links.map((l) => l.kind), what.links.map((l) => l.refId)]);
       await c.query('delete from crm_relations where tenant_id = $1 and id = any($2::text[])', [tenantId, what.relations]);
       await c.query(`insert into crm_forgotten (tenant_id, source, source_id) select $1, s, i from unnest($2::text[], $3::text[]) as t(s, i) on conflict do nothing`, [tenantId, sources, ids]);
-      await c.query(`update crm_accounts a set last_event_at = (select max(at) from crm_events e where e.tenant_id = $1 and e.account_id = a.id), updated_at = now()
+      await c.query(`update crm_accounts a set last_event_at = (select max(at) from crm_events e where e.tenant_id = $1 and e.account_id = a.id and e.kind <> 'outreach'), updated_at = now()
         where a.tenant_id = $1 and a.id = any($2::text[])`, [tenantId, [...new Set(gone.rows.map((r) => r.account_id))]]);
     });
   }
@@ -843,6 +924,83 @@ export class PostgresCrmStore implements CrmStore {
       await c.query('delete from crm_lessons where tenant_id = $1 and (a = any($2::text[]) or b = any($2::text[]))', [tenantId, ids]);
       await c.query('delete from crm_accounts where tenant_id = $1 and id = any($2::text[])', [tenantId, ids]);
     });
+  }
+
+  private async as<T extends pg.QueryResultRow>(who: OutreachReader, text: string, params: unknown[] = []): Promise<T[]> {
+    return this.tx(who.tenantId, async (c) => {
+      await c.query(`select set_config('app.user_id', $1, true)`, [who.userId]);
+      return (await c.query<T>(text, params)).rows;
+    });
+  }
+
+  async listOutreach(who: OutreachReader, q: { since?: string; source?: CrmOutreachSource; sourceId?: string; limit?: number } = {}): Promise<StoredOutreach[]> {
+    const where = ['tenant_id = $1'];
+    const params: unknown[] = [who.tenantId];
+    if (q.since) { params.push(q.since); where.push(`sent_at >= $${params.length}`); }
+    if (q.source) { params.push(q.source); where.push(`source = $${params.length}`); }
+    if (q.sourceId) { params.push(q.sourceId); where.push(`source_id = $${params.length}`); }
+    params.push(q.limit ?? 1000);
+    return (await this.as(who, `select * from crm_outreach where ${where.join(' and ')} order by sent_at desc, id limit $${params.length}`, params)).map(toOutreach);
+  }
+
+  async saveOutreach(who: OutreachReader, o: NewOutreach): Promise<void> {
+    await this.as(who,
+      `insert into crm_outreach (id, tenant_id, source, source_id, title, sent_at, channels, advertising, shared, sender_id, mail_sent, line_sent)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+       on conflict (id) do update set title = excluded.title, sent_at = excluded.sent_at, channels = excluded.channels, advertising = excluded.advertising,
+         shared = excluded.shared, mail_sent = excluded.mail_sent, line_sent = excluded.line_sent`,
+      [o.id, who.tenantId, o.source, o.sourceId, o.title.slice(0, 200), o.sentAt, o.channels, o.advertising, o.shared, o.senderId, o.mailSent, o.lineSent]);
+  }
+
+  async updateOutreach(who: OutreachReader, id: string, patch: OutreachPatch): Promise<void> {
+    const params: unknown[] = [who.tenantId, id];
+    const sets = setsOf(patch, OUTREACH_COLUMNS, params);
+    if (sets.length) await this.as(who, `update crm_outreach set ${sets.join(', ')} where tenant_id = $1 and id = $2`, params);
+  }
+
+  async outreachResults(who: OutreachReader, ids: string[]): Promise<StoredOutreachResult[]> {
+    if (!ids.length) return [];
+    return (await this.as(who, `select * from crm_outreach_results where tenant_id = $1 and outreach_id = any($2::text[]) order by at desc, ref_id`, [who.tenantId, ids])).map(toOutreachResult);
+  }
+
+  private async putResults(c: pg.PoolClient, tenantId: string, rows: StoredOutreachResult[], onConflict: string): Promise<void> {
+    if (!rows.length) return;
+    await c.query(
+      `insert into crm_outreach_results (tenant_id, outreach_id, kind, ref_id, account_id, at, direct, basis, judged, counted)
+       select $1, x."outreachId", x.kind, x."refId", x."accountId", x.at, x.direct, x.basis, x.judged, x.counted
+         from jsonb_to_recordset($2::jsonb) as x("outreachId" text, kind text, "refId" text, "accountId" text, at timestamptz, direct boolean, basis text, judged boolean, counted boolean)
+       on conflict (tenant_id, outreach_id, kind, ref_id) ${onConflict}`,
+      [tenantId, JSON.stringify(rows.map((r) => ({ ...r, basis: r.basis.slice(0, 300) })))]);
+  }
+
+  async addOutreachReplies(who: OutreachReader, rows: StoredOutreachResult[]): Promise<void> {
+    await this.tx(who.tenantId, async (c) => {
+      await c.query(`select set_config('app.user_id', $1, true)`, [who.userId]);
+      await this.putResults(c, who.tenantId, rows, 'do nothing');
+    });
+  }
+
+  async replaceOutreachResults(who: OutreachReader, outreachId: string, rows: StoredOutreachResult[]): Promise<void> {
+    await this.tx(who.tenantId, async (c) => {
+      await c.query(`select set_config('app.user_id', $1, true)`, [who.userId]);
+      await c.query(`delete from crm_outreach_results where tenant_id = $1 and outreach_id = $2 and kind <> 'reply'`, [who.tenantId, outreachId]);
+      await this.putResults(c, who.tenantId, rows, 'do nothing');
+    });
+  }
+
+  async shareOutreach(who: OutreachReader, shared: boolean, forget = false): Promise<number> {
+    return this.tx(who.tenantId, async (c) => {
+      await c.query(`select set_config('app.user_id', $1, true)`, [who.userId]);
+      await c.query(`update crm_outreach set shared = $3 where tenant_id = $1 and sender_id = $2 and source = 'bulk' and shared <> $3`, [who.tenantId, who.userId, shared]);
+      if (!forget) return 0;
+      const r = await c.query(`delete from crm_events where tenant_id = $1 and source = 'outreach'
+        and split_part(source_id, ':', 1) in (select id from crm_outreach where tenant_id = $1 and sender_id = $2 and source = 'bulk')`, [who.tenantId, who.userId]);
+      return r.rowCount ?? 0;
+    });
+  }
+
+  async removeOutreachReplies(who: OutreachReader, refIds: string[]): Promise<void> {
+    await this.as(who, `delete from crm_outreach_results where tenant_id = $1 and kind = 'reply' and ref_id = any($2::text[])`, [who.tenantId, refIds]);
   }
 
   async allEvents(tenantId: string): Promise<StoredEvent[]> {
@@ -869,7 +1027,7 @@ export class PostgresCrmStore implements CrmStore {
 
   /** お客様の最後の出来事の時刻を数え直す。 */
   private async recount(c: pg.PoolClient, tenantId: string, accountIds: string[]): Promise<void> {
-    await c.query(`update crm_accounts a set last_event_at = (select max(at) from crm_events e where e.tenant_id = $1 and e.account_id = a.id), updated_at = now()
+    await c.query(`update crm_accounts a set last_event_at = (select max(at) from crm_events e where e.tenant_id = $1 and e.account_id = a.id and e.kind <> 'outreach'), updated_at = now()
       where a.tenant_id = $1 and a.id = any($2::text[])`, [tenantId, accountIds]);
   }
 
@@ -988,6 +1146,8 @@ export class MemoryCrmStore implements CrmStore {
   readonly consentRows = new Map<string, CrmConsentRow & { tenantId: string }>();
   readonly importRows = new Map<string, StoredImport & { tenantId: string; touchedAt: string }>();
   readonly importItemRows: (CrmImportItem & { tenantId: string })[] = [];
+  readonly outreachRows: (StoredOutreach & { tenantId: string })[] = [];
+  private outreachLinks: (StoredOutreachResult & { tenantId: string })[] = [];
   private seq = 0;
   private readonly clock: () => Date;
 
@@ -1082,7 +1242,7 @@ export class MemoryCrmStore implements CrmStore {
     if ([...this.events, ...this.forgotten].some((x) => x.tenantId === tenantId && x.source === e.source && x.sourceId === e.sourceId)) return false;
     this.events.push({ ...structuredClone(e), id: `cre-${randomUUID()}`, tenantId, homeId: e.accountId, createdAt: this.now() });
     const a = this.accounts.get(e.accountId);
-    if (a && (!a.lastEventAt || a.lastEventAt < e.at)) a.lastEventAt = e.at;
+    if (a && e.kind !== 'outreach' && (!a.lastEventAt || a.lastEventAt < e.at)) a.lastEventAt = e.at;
     return true;
   }
 
@@ -1098,7 +1258,7 @@ export class MemoryCrmStore implements CrmStore {
 
   async eventStats(tenantId: string): Promise<Map<string, { last: string; count: number; users: Record<string, number> }>> {
     const out = new Map<string, { last: string; count: number; users: Record<string, number> }>();
-    for (const e of this.events.filter((x) => x.tenantId === tenantId)) {
+    for (const e of this.events.filter((x) => x.tenantId === tenantId && x.kind !== 'outreach')) {
       const s = out.get(e.accountId) ?? { last: '', count: 0, users: {} };
       if (e.at > s.last) s.last = e.at;
       s.count += 1;
@@ -1310,6 +1470,7 @@ export class MemoryCrmStore implements CrmStore {
     };
     const deals = [...this.deals.values()].filter((d) => d.tenantId === tenantId && ids.includes(d.accountId)).map((d) => d.id);
     drop(this.events, (e) => ids.includes(e.accountId));
+    this.outreachLinks = this.outreachLinks.filter((r) => !(r.tenantId === tenantId && r.accountId && ids.includes(r.accountId)));
     drop(this.links, (l) => ids.includes(l.accountId));
     drop(this.relationRows, (r) => ids.includes(r.accountId) || (!!r.otherAccountId && ids.includes(r.otherAccountId)));
     drop(this.steps, (x) => deals.includes(x.dealId));
@@ -1322,7 +1483,60 @@ export class MemoryCrmStore implements CrmStore {
   private recountLast(tenantId: string, id: string): void {
     const a = this.accounts.get(id);
     if (!a) return;
-    a.lastEventAt = this.events.filter((e) => e.tenantId === tenantId && e.accountId === id).map((e) => e.at).sort().at(-1) ?? null;
+    a.lastEventAt = this.events.filter((e) => e.tenantId === tenantId && e.accountId === id && e.kind !== 'outreach').map((e) => e.at).sort().at(-1) ?? null;
+  }
+
+  /** 案内を読めるか（会社で見せるものか、本人が送ったもの。データベースの行単位の分離と同じ決まり）。 */
+  private outreachFor(who: OutreachReader): (StoredOutreach & { tenantId: string })[] {
+    return this.outreachRows.filter((o) => o.tenantId === who.tenantId && (o.shared || o.senderId === who.userId));
+  }
+
+  async listOutreach(who: OutreachReader, q: { since?: string; source?: CrmOutreachSource; sourceId?: string; limit?: number } = {}): Promise<StoredOutreach[]> {
+    return this.outreachFor(who).filter((o) => (!q.since || o.sentAt >= q.since) && (!q.source || o.source === q.source) && (!q.sourceId || o.sourceId === q.sourceId))
+      .sort((a, b) => b.sentAt.localeCompare(a.sentAt) || a.id.localeCompare(b.id)).slice(0, q.limit ?? 1000).map(({ tenantId: _t, ...o }) => structuredClone(o));
+  }
+
+  async saveOutreach(who: OutreachReader, o: NewOutreach): Promise<void> {
+    const old = this.outreachRows.find((x) => x.tenantId === who.tenantId && x.id === o.id);
+    if (old) Object.assign(old, structuredClone(o));
+    else this.outreachRows.push({ stopped: 0, repliesCounted: false, webViews: null, lineStats: null, repliesUntil: null, countedAt: null, ...structuredClone(o), tenantId: who.tenantId });
+  }
+
+  async updateOutreach(who: OutreachReader, id: string, patch: OutreachPatch): Promise<void> {
+    const o = this.outreachFor(who).find((x) => x.id === id);
+    if (o) Object.assign(o, structuredClone(patch));
+  }
+
+  async outreachResults(who: OutreachReader, ids: string[]): Promise<StoredOutreachResult[]> {
+    const mine = new Set(this.outreachFor(who).map((o) => o.id));
+    return this.outreachLinks.filter((r) => r.tenantId === who.tenantId && ids.includes(r.outreachId) && mine.has(r.outreachId))
+      .sort((a, b) => b.at.localeCompare(a.at) || a.refId.localeCompare(b.refId)).map(({ tenantId: _t, ...r }) => ({ ...r }));
+  }
+
+  async addOutreachReplies(who: OutreachReader, rows: StoredOutreachResult[]): Promise<void> {
+    for (const r of rows) {
+      if (this.outreachLinks.some((x) => x.tenantId === who.tenantId && x.outreachId === r.outreachId && x.kind === r.kind && x.refId === r.refId)) continue;
+      this.outreachLinks.push({ ...r, tenantId: who.tenantId });
+    }
+  }
+
+  async replaceOutreachResults(who: OutreachReader, outreachId: string, rows: StoredOutreachResult[]): Promise<void> {
+    this.outreachLinks = this.outreachLinks.filter((r) => !(r.tenantId === who.tenantId && r.outreachId === outreachId && r.kind !== 'reply'));
+    await this.addOutreachReplies(who, rows);
+  }
+
+  async shareOutreach(who: OutreachReader, shared: boolean, forget = false): Promise<number> {
+    const before = this.events.length;
+    for (const o of this.outreachRows.filter((x) => x.tenantId === who.tenantId && x.senderId === who.userId && x.source === 'bulk')) {
+      o.shared = shared;
+      if (forget) for (let i = this.events.length - 1; i >= 0; i--) if (this.events[i]!.source === 'outreach' && this.events[i]!.sourceId.startsWith(`${o.id}:`)) this.events.splice(i, 1);
+    }
+    return before - this.events.length;
+  }
+
+  async removeOutreachReplies(who: OutreachReader, refIds: string[]): Promise<void> {
+    const mine = new Set(this.outreachFor(who).map((o) => o.id));
+    this.outreachLinks = this.outreachLinks.filter((r) => !(r.tenantId === who.tenantId && r.kind === 'reply' && mine.has(r.outreachId) && refIds.includes(r.refId)));
   }
 
   async allEvents(tenantId: string): Promise<StoredEvent[]> {

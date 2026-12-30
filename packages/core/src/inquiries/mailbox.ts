@@ -119,7 +119,7 @@ export interface Mailbox {
     inline?: { cid: string; mime: string; bytes: Uint8Array }[];
     /** 足す見出し（`X-` で始まる名前だけ）。 */
     headers?: Record<string, string>;
-  }): Promise<{ messageId: string }>;
+  }): Promise<{ messageId: string; /** 送ったメールのスレッド（分かる口だけ）。返事が、どのメールへのものかを確かめる */ threadId?: string }>;
   /** この日時より後に送ったメールのおよその数（Gmail の 1 日の上限に合わせて送る量を抑えるため。第13.4.4節）。 */
   countSent(since: Date): Promise<number>;
 }
@@ -235,14 +235,14 @@ export class GoogleMailbox implements Mailbox {
     return r.resultSizeEstimate ?? 0;
   }
 
-  async send(m: Parameters<Mailbox['send']>[0]): Promise<{ messageId: string }> {
+  async send(m: Parameters<Mailbox['send']>[0]): Promise<{ messageId: string; threadId?: string }> {
     const raw = buildRawMessage({
       from: m.from, to: [m.to], cc: [], subject: m.subject, body: m.body, inReplyTo: m.inReplyTo, references: m.references,
       ...(m.listUnsubscribe ? { listUnsubscribe: m.listUnsubscribe } : {}), ...(m.html ? { html: m.html } : {}), ...(m.inline?.length ? { inline: m.inline } : {}),
       ...(m.headers ? { headers: m.headers } : {}),
     });
-    const r = await this.call<{ id: string }>('/messages/send', { method: 'POST', body: JSON.stringify({ raw, ...(m.threadId ? { threadId: m.threadId } : {}) }) });
-    return { messageId: r.id };
+    const r = await this.call<{ id: string; threadId?: string }>('/messages/send', { method: 'POST', body: JSON.stringify({ raw, ...(m.threadId ? { threadId: m.threadId } : {}) }) });
+    return { messageId: r.id, ...(r.threadId ? { threadId: r.threadId } : {}) };
   }
 }
 
@@ -332,7 +332,7 @@ export class MockMailbox implements Mailbox {
     return [this.address, `sales@${this.domain}`];
   }
 
-  async send(m: Parameters<Mailbox['send']>[0]): Promise<{ messageId: string }> {
+  async send(m: Parameters<Mailbox['send']>[0]): Promise<{ messageId: string; threadId?: string }> {
     const id = `mock-sent-${Math.random().toString(36).slice(2, 10)}`;
     const list = mockSent.get(this.address) ?? [];
     list.push({
@@ -341,7 +341,7 @@ export class MockMailbox implements Mailbox {
       ...(m.html ? { html: m.html } : {}), ...(m.headers ? { headers: m.headers } : {}), ...(m.listUnsubscribe ? { listUnsubscribe: m.listUnsubscribe } : {}),
     } as MailItem);
     mockSent.set(this.address, list);
-    return { messageId: id };
+    return { messageId: id, threadId: m.threadId ?? `thread-${id}` };
   }
 
   async countSent(since: Date): Promise<number> {

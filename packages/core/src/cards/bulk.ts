@@ -71,6 +71,8 @@ export interface BulkRecipient {
   status: 'selected' | 'pending' | 'sending' | 'sent' | 'failed' | 'skipped';
   reason: string | null;
   sentAt: string | null;
+  /** 送ったメールのスレッド（分からなければ `null`。返事を数えるときに使う。第60.19.4節）。 */
+  threadId?: string | null;
 }
 
 /** 宛先に選べる連絡先の今の値。 */
@@ -120,9 +122,11 @@ export interface BulkMailStore {
   updateMail(who: CardViewer, id: string, patch: Partial<Pick<BulkMail, 'subject' | 'body' | 'advertising' | 'judgedDigest' | 'status' | 'runId' | 'approvedDigest' | 'approvedAt' | 'finishedAt' | 'fromMailbox' | 'byPerson'>>): Promise<void>;
   deleteMail(who: CardViewer, id: string): Promise<void>;
   /** 選んだ宛先を入れ替える（下書きのときだけ）。 */
-  replaceRecipients(who: CardViewer, mailId: string, rows: Omit<BulkRecipient, 'id' | 'status' | 'reason' | 'sentAt'>[]): Promise<void>;
+  replaceRecipients(who: CardViewer, mailId: string, rows: Omit<BulkRecipient, 'id' | 'status' | 'reason' | 'sentAt' | 'threadId'>[]): Promise<void>;
   listRecipients(who: CardViewer, mailId: string): Promise<BulkRecipient[]>;
-  setRecipient(who: CardViewer, id: string, status: BulkRecipient['status'], reason: string | null): Promise<void>;
+  /** 本人が送ったもののうち、この日時より後に承認したもの（送っている途中のものも。新しい順）。 */
+  sentMails(who: CardViewer, since: string): Promise<BulkMail[]>;
+  setRecipient(who: CardViewer, id: string, status: BulkRecipient['status'], reason: string | null, threadId?: string): Promise<void>;
   /** 宛先の名前とアドレスを、承認したときのものに揃える。 */
   replaceRecipientFields(who: CardViewer, id: string, r: BulkPreviewRecipient): Promise<void>;
   /** 見られる連絡先の今の値（自分だけの名刺は持ち主だけ）。 */
@@ -424,6 +428,7 @@ export class BulkMailService {
         const ad = mail.advertising !== false;
         let body = renderBulk(mail.body, r);
         let listUnsubscribe: string | undefined;
+        let threadId: string | undefined;
         if (ad) {
           const settings = await repo.getTenantSettings(who.tenantId);
           listUnsubscribe = `${await appUrl(who.tenantId)}/v1/unsubscribe/${this.unsubscribeToken(who.tenantId, r.email)}`;
@@ -433,13 +438,13 @@ export class BulkMailService {
           // お知らせの作成のメールは、窓口のアカウントから送る（第35.6.3節・Q-178）
           const mb = this.deps.mailbox ? await openMailbox(this.deps.mailbox, who.tenantId) : null;
           if (!mb) throw new Error('窓口のアカウントを開けません');
-          await mb.send({ from: mb.address, to: r.email, subject: renderBulk(mail.subject, r), body, inReplyTo: null, references: null, threadId: null, ...(listUnsubscribe ? { listUnsubscribe } : {}) });
+          threadId = (await mb.send({ from: mb.address, to: r.email, subject: renderBulk(mail.subject, r), body, inReplyTo: null, references: null, threadId: null, ...(listUnsubscribe ? { listUnsubscribe } : {}) })).threadId;
         } else {
-          await connector.mail.send(mail.byPerson ? byPerson(who) : who, {
+          threadId = (await connector.mail.send(mail.byPerson ? byPerson(who) : who, {
             to: [r.email], cc: [], subject: renderBulk(mail.subject, r), body, replyTo: null, ...(listUnsubscribe ? { listUnsubscribe } : {}),
-          });
+          })).threadId;
         }
-        await store.setRecipient(who, r.id, 'sent', null);
+        await store.setRecipient(who, r.id, 'sent', null, threadId);
       }
     } catch (err) {
       const stopped = isGoogleBlocked(err) || (err instanceof MailboxUnavailableError && err.blocked);
@@ -565,7 +570,7 @@ const MAIL_COLUMNS = `
   to_json(finished_at) #>> '{}' as "finishedAt", to_json(created_at) #>> '{}' as "createdAt", from_mailbox as "fromMailbox", by_person as "byPerson"`;
 
 const RECIPIENT_COLUMNS = `
-  id, contact_id as "contactId", seq, email, name, company, status, reason, to_json(sent_at) #>> '{}' as "sentAt"`;
+  id, contact_id as "contactId", seq, email, name, company, status, reason, to_json(sent_at) #>> '{}' as "sentAt", thread_id as "threadId"`;
 
 /** 書き換えてよい列（利用者の入力を列名に使わない）。 */
 const MAIL_FIELD_COLUMNS: Record<string, string> = {
@@ -633,7 +638,7 @@ export class PostgresBulkMailStore implements BulkMailStore {
     await this.q(who, `delete from bulk_mails where tenant_id = $1 and id = $2`, [who.tenantId, id]);
   }
 
-  async replaceRecipients(who: CardViewer, mailId: string, rows: Omit<BulkRecipient, 'id' | 'status' | 'reason' | 'sentAt'>[]): Promise<void> {
+  async replaceRecipients(who: CardViewer, mailId: string, rows: Omit<BulkRecipient, 'id' | 'status' | 'reason' | 'sentAt' | 'threadId'>[]): Promise<void> {
     await this.q(who, `delete from bulk_mail_recipients where tenant_id = $1 and bulk_mail_id = $2`, [who.tenantId, mailId]);
     for (const r of rows) {
       await this.q(who,
@@ -648,11 +653,16 @@ export class PostgresBulkMailStore implements BulkMailStore {
       [who.tenantId, mailId]);
   }
 
-  async setRecipient(who: CardViewer, id: string, status: BulkRecipient['status'], reason: string | null): Promise<void> {
+  async sentMails(who: CardViewer, since: string): Promise<BulkMail[]> {
+    return this.q<BulkMail>(who, `select ${MAIL_COLUMNS} from bulk_mails where tenant_id = $1 and status in ('sending', 'done') and approved_at >= $2 order by approved_at desc limit 1000`,
+      [who.tenantId, since]);
+  }
+
+  async setRecipient(who: CardViewer, id: string, status: BulkRecipient['status'], reason: string | null, threadId?: string): Promise<void> {
     await this.q(who,
-      `update bulk_mail_recipients set status = $3, reason = $4, sent_at = case when $3 = 'sent' then now() else sent_at end
+      `update bulk_mail_recipients set status = $3, reason = $4, sent_at = case when $3 = 'sent' then now() else sent_at end, thread_id = coalesce($5, thread_id)
         where tenant_id = $1 and id = $2`,
-      [who.tenantId, id, status, reason]);
+      [who.tenantId, id, status, reason, threadId ?? null]);
   }
 
   async replaceRecipientFields(who: CardViewer, id: string, r: BulkPreviewRecipient): Promise<void> {

@@ -343,7 +343,9 @@ export async function gatherPerson(d: GatherInput, account: StoredAccount, of: s
   /** この人の名刺・問い合わせ・来訪から付いた出来事か。 */
   const own = (e: StoredEvent) => {
     const id = e.sourceId.slice(0, e.sourceId.lastIndexOf(':'));
-    return (e.source === 'cards' && cards.has(id) && !cards.get(id)!.doubt) || (e.source === 'inquiries' && inquiryIds.has(id)) || (e.source === 'reception' && visitIds.has(id));
+    // 案内を送った出来事は、案内の ID の後に、受け取った人の名刺の ID を持つ（第60.19.4節）
+    const to = e.source === 'outreach' ? e.sourceId.slice(e.sourceId.lastIndexOf(':') + 1) : '';
+    return (cards.has(to) && !cards.get(to)!.doubt) || (e.source === 'cards' && cards.has(id) && !cards.get(id)!.doubt) || (e.source === 'inquiries' && inquiryIds.has(id)) || (e.source === 'reception' && visitIds.has(id));
   };
   const events: StoredEvent[] = [];
   const followups: StoredFollowup[] = [];

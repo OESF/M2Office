@@ -94,7 +94,7 @@ const PHONE_LABELS: Record<PhoneKind, string> = { main: '代表', direct: '直�
  * @param onOpen 詳細を開く・一覧に戻る（URL を合わせる）
  * @param mailer メールの開き方（本人のアカウントの Gmail か `mailto:`）
  */
-export function Cards({ contactId, onOpen, mailer, admin = false, onApprovals, onInquiry, onContract }: {
+export function Cards({ contactId, onOpen, mailer, admin = false, onApprovals, onInquiry, onContract, onCustomer }: {
   contactId: string | null;
   onOpen: (contactId: string | null) => void;
   mailer: Mailer;
@@ -106,11 +106,13 @@ export function Cards({ contactId, onOpen, mailer, admin = false, onApprovals, o
   onInquiry?: (inquiryId: string) => void;
   /** 契約を開く（契約の管理を使える人だけ。会社の詳細に、その会社との契約を並べる。第38.18節）。 */
   onContract?: (contractId: string) => void;
+  /** お客様を開く（顧客管理を使える人だけ。まとめてのメールの効果から。第60.19.4節）。 */
+  onCustomer?: (accountId: string) => void;
 }) {
   // まとめてのメールの画面（第27.9.1節）。一覧で選んだ名刺をはじめの宛先にする
   const [bulk, setBulk] = useState<CardSummary[] | null>(null);
   if (contactId) return <CardDetailView id={contactId} onBack={() => onOpen(null)} onOpen={onOpen} mailer={mailer} {...(onInquiry ? { onInquiry } : {})} {...(onContract ? { onContract } : {})} />;
-  if (bulk) return <BulkMailView initial={bulk} onClose={() => setBulk(null)} onSubmitted={() => { setBulk(null); onApprovals?.(); }} />;
+  if (bulk) return <BulkMailView initial={bulk} onClose={() => setBulk(null)} onSubmitted={() => { setBulk(null); onApprovals?.(); }} {...(onCustomer ? { onCustomer } : {})} />;
   return <CardListView onOpen={onOpen} admin={admin} onBulk={setBulk} />;
 }
 

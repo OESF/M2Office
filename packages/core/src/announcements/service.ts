@@ -724,12 +724,13 @@ export class AnnouncementService {
     if (quota?.limit !== null && quota !== null && quota.used + followers > quota.limit) {
       return fail(`今月の残りは ${Math.max(0, quota.limit - quota.used)} 通で、このお知らせは ${followers} 通になるため送りませんでした`);
     }
+    let requestId: string | null;
     try {
-      await opened.client.broadcast(a.texts.line);
+      requestId = await opened.client.broadcast(a.texts.line);
     } catch (err) {
       return fail(err instanceof LineUnavailableError ? err.message : 'LINE で送れませんでした');
     }
-    await this.deps.store.setOutput(who.tenantId, a.id, 'line', { status: 'done', result: { sent: followers }, reason: '', doneAt: at });
+    await this.deps.store.setOutput(who.tenantId, a.id, 'line', { status: 'done', result: { sent: followers, ...(requestId ? { requestId } : {}) }, reason: '', doneAt: at });
     await this.audit(who, 'announcement.line', a.id, { sent: followers });
     return null;
   }

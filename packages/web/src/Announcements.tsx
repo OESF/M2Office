@@ -17,6 +17,7 @@ import { PAGE_SIZE, Pager } from './Pager.js';
 import { copyText } from './clipboard.js';
 import { Markdown } from './help.js';
 import { BackButton } from './back-button.js';
+import { AnnouncementEffect } from './crm-outreach.js';
 import { SaveButton, useBriefNote } from './save.js';
 
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
@@ -99,7 +100,7 @@ const editOf = (a: AnnouncementDetail['announcement']) => ({
 });
 
 /** 1 件。 */
-function Detail({ id, onBack, onApprovals, changeKey }: { id: string; onBack: () => void; onApprovals: () => void; changeKey: string }) {
+function Detail({ id, onBack, onApprovals, changeKey, onCustomer }: { id: string; onBack: () => void; onApprovals: () => void; changeKey: string; onCustomer?: (accountId: string) => void }) {
   const [d, setD] = useState<AnnouncementDetail | null>(null);
   const [p, setP] = useState<AnnouncementPreview | null>(null);
   const [edit, setEdit] = useState<ReturnType<typeof editOf> | null>(null);
@@ -258,6 +259,7 @@ function Detail({ id, onBack, onApprovals, changeKey }: { id: string; onBack: ()
           </ul>
         </div>
       )}
+      {onCustomer && a.publishedAt && <AnnouncementEffect id={id} changeKey={changeKey} onCustomer={onCustomer} />}
 
       {p && p.problems.length > 0 && <ul className="error small">{p.problems.map((x) => <li key={x}>{x}</li>)}</ul>}
       <div className="row wrap">
@@ -280,14 +282,16 @@ function Detail({ id, onBack, onApprovals, changeKey }: { id: string; onBack: ()
  * @param announcementId 開いているお知らせ（無ければ一覧）
  * @param changeKey 秘書がお知らせを作り終えたら変わる（読み直す）
  */
-export function Announcements({ announcementId, onOpen, onApprovals, changeKey = '' }: {
+export function Announcements({ announcementId, onOpen, onApprovals, changeKey = '', onCustomer }: {
   announcementId: string | null;
   onOpen: (id: string | null) => void;
   onApprovals: () => void;
   changeKey?: string;
+  /** お客様を開く（顧客管理を使える人だけ。案内の効果から。第60.19.4節）。 */
+  onCustomer?: (accountId: string) => void;
 }) {
   return announcementId
-    ? <Detail id={announcementId} onBack={() => onOpen(null)} onApprovals={onApprovals} changeKey={changeKey} />
+    ? <Detail id={announcementId} onBack={() => onOpen(null)} onApprovals={onApprovals} changeKey={changeKey} {...(onCustomer ? { onCustomer } : {})} />
     : <List onOpen={(id) => onOpen(id)} changeKey={changeKey} />;
 }
 

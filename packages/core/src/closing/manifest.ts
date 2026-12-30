@@ -52,6 +52,9 @@ const SEEN_CUSTOMER = (id: string, limited = false) => `exists (select 1 from cr
 const SEEN_DEAL = "exists (select 1 from crm_deals d where d.id = t.deal_id and d.tenant_id = $1 and " + SEEN_CUSTOMER('d.account_id') + ')';
 const MY_EXPENSE = "exists (select 1 from exp_items i where i.id = t.item_id and i.tenant_id = $1 and i.person_kind = 'user' and i.person_id = $2)";
 
+/** 本人だけに見える案内の効果（メールを顧客管理に残すと答えていない人の、まとめてのメール。仕様書 第60.19.4節）。 */
+const MY_OUTREACH = (t: string) => `(${t}.sender_id = $2 and not ${t}.shared)`;
+
 const own = (table: string, label: string, column = 'user_id', more: Partial<ExportSheet> = {}): ExportSheet =>
   ({ table, part: 'mine', label, where: `t.${column} = $2`, ...more });
 const company = (table: string, label: string, more: Partial<ExportSheet> = {}): ExportSheet => ({ table, part: 'company', label, ...more });
@@ -113,6 +116,8 @@ export const EXPORT_SHEETS: readonly ExportSheet[] = [
   { table: 'crm_deals', part: 'mine', label: '見せる人を決めたお客様の商談', where: SEEN_CUSTOMER('t.account_id', true) },
   { table: 'crm_events', part: 'mine', label: '見せる人を決めたお客様との出来事', where: SEEN_CUSTOMER('t.account_id', true) },
   { table: 'crm_followups', part: 'mine', label: '見せる人を決めたお客様へのフォロー', where: SEEN_CUSTOMER('t.account_id', true) },
+  own('crm_outreach', '自分だけに見える案内の効果', 'sender_id', { where: MY_OUTREACH('t') }),
+  { table: 'crm_outreach_results', part: 'mine', label: '自分だけに見える案内とつながったもの', pk: 'ref_id', where: `exists (select 1 from crm_outreach o where o.id = t.outreach_id and ${MY_OUTREACH('o')})` },
   own('extension_records', '自分が作ったクルーの記録', 'created_by'),
   own('user_settings', '個人設定'),
   own('user_uploaded_photos', '自分のアバター', 'user_id', { pk: 'user_id', bytes: 'bytes' }),
@@ -145,6 +150,9 @@ export const EXPORT_SHEETS: readonly ExportSheet[] = [
   company('crm_links', 'お客様との結び付き', { where: SEEN_CUSTOMER('t.account_id') }),
   company('crm_relations', 'お客様どうしの関係', { where: `${SEEN_CUSTOMER('t.account_id')} and (t.other_account_id is null or ${SEEN_CUSTOMER('t.other_account_id')})` }),
   company('crm_months', '営業の月ごとの控え', { pk: 'month' }),
+  company('crm_outreach', '案内の効果', { where: 't.shared' }),
+  company('crm_outreach_results', '案内とつながったもの', { pk: 'ref_id', where: `exists (select 1 from crm_outreach o where o.id = t.outreach_id and o.shared) and (t.account_id is null or (${SEEN_CUSTOMER('t.account_id')}
+    and not exists (select 1 from crm_accounts m where m.id = t.account_id and m.tenant_id = $1 and m.merged_into is not null and not ${SEEN_CUSTOMER('m.merged_into')})))` }),
   company('crm_lessons', 'お客様の見分け方で覚えたこと', { where: `not exists (select 1 from crm_accounts x where x.tenant_id = $1 and x.id in (t.a, t.b) and not ${SEEN_CUSTOMER('x.id')})` }),
   company('inquiries', '問い合わせ'),
   company('inquiry_events', '問い合わせのやり取り'),

@@ -145,8 +145,9 @@ src/crm/         顧客管理（内蔵の拡張。第60章）。束ね方（matc
                  売上の見込みと振り返りの数字の計算（forecast.ts。保存も推論もしない）、月の控えと振り返りの文（review.ts）、競合の一覧との結び（rivals.ts）、意思決定支援に渡す営業の数字（decision-material.ts）、
                  本人からの求めに集める 1 人の記録（person.ts。名前の見分け・ほかの人の印・消すもの）、お客様の会社の新しい知らせ（news.ts）、
                  処理（service.ts。束ね直し・商談・フォローの見回りと知らせ・不満と解約の話の知らせ・営業の責任者・返事の下書きへの手がかり・
-                 許した人のメールと予定・同じ会社と別の会社・会話の記録・手で入れる口と「書く」欄の読み分け）、ツール（tools.ts。crm.* の 23）、付属の業務「お客様の相談」「お客様の取り込み」「フォローのメール」（agents.ts）、
-                 ほかの CRM からの取り込みと取り消し（import-read.ts が表と列と値を読み、import.ts が入れる）、表の書き出し（export.ts）
+                 許した人のメールと予定・同じ会社と別の会社・会話の記録・手で入れる口と「書く」欄の読み分け）、ツール（tools.ts。crm.* の 24）、付属の業務「お客様の相談」「お客様の取り込み」「フォローのメール」（agents.ts）、
+                 ほかの CRM からの取り込みと取り消し（import-read.ts が表と列と値を読み、import.ts が入れる）、表の書き出し（export.ts）、
+                 まとめてのメールとお知らせの効果（outreach-port.ts が配った記録と返事を読み、outreach.ts が見分けて数える）
 src/company-rules/ 会社の決まりづくり（第63章）。問い（questions.ts）、条文の部品（parts.ts。直したら `npm run docs:rule-parts`）、組み立てと確かめ
                  （compose.ts。推論を使わない）、勧める決まり（recommend.ts）、自由に書いた答えと直しの読み取り（read.ts）、処理（service.ts）、置き場（store.ts）、
                  Word と PDF（files.ts）、秘書の道具と業務（tools.ts・agents.ts。会社の決まりにする道具は無い）、答えの形（answers.ts）、不利になる直しの見つけ方（worsened.ts）。

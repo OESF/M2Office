@@ -447,7 +447,8 @@ export function parseImportDay(raw: string, order: DayOrder): ParsedDay | null {
     rest = v.slice(m[0].length);
   }
   if (!day) return null;
-  const t = /^[\sT,]*(?:\([月火水木金土日]\)\s*)?(午前|午後)?\s*(\d{1,2})[:時](\d{2})(?:分|:\d{2}(?:\.\d+)?)?\s*(AM|PM)?/i.exec(rest);
+  // 空白と区切りは先に除く（長い空白の並びで、読むのに時間がかからないようにする）
+  const t = /^(?:\([月火水木金土日]\))?(午前|午後)?(\d{1,2})[:時](\d{2})(?:分|:\d{2}(?:\.\d+)?)?(AM|PM)?/i.exec(rest.replace(/[\s,]|T(?=\d)/g, ''));
   if (!t) return { day, at: null };
   let h = Number(t[2]);
   const pm = t[1] === '午後' || t[4]?.toUpperCase() === 'PM';
@@ -520,6 +521,8 @@ export function stageOfWord(word: string, stages: readonly CrmStage[]): StageWor
 
 /** 活動の種類の言葉を、よくある言い方で読む。分からなければメモ。 */
 export function eventKindOfWord(word: string): CrmEventKind {
+  // M2Office から書き出した表の「案内を送った」。やり取りとしては数えない種類なので、メモにしない（第60.19.4節）
+  if (word.trim() === CRM_EVENT_KIND_LABELS.outreach) return 'outreach';
   const exact = KIND_BY_LABEL.get(word.trim());
   if (exact) return exact;
   const w = headKey(word);

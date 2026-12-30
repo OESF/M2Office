@@ -231,6 +231,14 @@ export function crmRoute(deps: AppDeps) {
   /** 売上の見込みと、数えた商談（第60.18.3節）。見られない商談は入れず、除いたことだけを `partial` で返す。 */
   app.get('/forecast', async (c) => c.json(await service.forecast(who(c))));
 
+  /** 案内の効果（まとめてのメールとお知らせ。新しい順。第60.19.4節）。`source` と `id` で 1 つに絞る。 */
+  app.get('/outreach', async (c) => {
+    const source = c.req.query('source');
+    const id = c.req.query('id');
+    if ((source !== undefined && source !== 'bulk' && source !== 'announcement') || (id !== undefined && (!source || !ID.test(id)))) return badId(c);
+    return c.json({ outreaches: await service.outreach(who(c), { ...(source ? { source } : {}), ...(id ? { sourceId: id } : {}), limit: 100 }) });
+  });
+
   /** 営業の振り返りのある月（新しい順。第60.18.4節）。 */
   app.get('/reviews', async (c) => c.json({ months: await service.reviewMonths(who(c).tenantId) }));
 

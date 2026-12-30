@@ -10500,5 +10500,47 @@ try {
   await call('a', '/v1/admin/settings/automation', { method: 'PUT', body: JSON.stringify(automation154) });
 }
 
+console.log('\n■ 155. まとめてのメールの効果（本物のワーカー。残すと答えるまでは送った本人だけ・答えるとお客様の記録に付く・会社の境界。第60.19.4節）');
+if (!process.env.SMOKE_ISOLATED) console.log('  （お客様を束ねる見回りの間隔が長いので、使い捨ての通しの確認だけで見ます）');
+else try {
+  for (const [t, id] of [['a', 'crm'], ['b', 'crm'], ['a', 'business-cards']]) await call(t, `/v1/admin/extensions/${id}/enabled`, { method: 'PUT', body: JSON.stringify({ enabled: true }) });
+  const tag = `案内${Date.now()}`;
+  const until = async (read, sec = 60) => {
+    for (const end = Date.now() + sec * 1000; Date.now() < end; await sleep(700)) { const v = await read(); if (v) return v; }
+    return null;
+  };
+  const card = Buffer.concat([
+    Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'),
+    Buffer.from(`\nM2O-CARD:${JSON.stringify({ isCard: true, cardCount: 1, textTop: 'up', name: `見本 太郎 ${tag}`, company: `${tag}商事`, emails: [`o${Date.now()}@sample.example`] })}\n`, 'utf8'),
+  ]);
+  const form = new FormData();
+  form.append('file', new Blob([card]), 'o.png');
+  form.append('scope', 'company');
+  await fetch(`${API}/v1/cards`, { method: 'POST', body: form, headers: { 'x-tenant': 'a', 'x-user': 'member@alpha.example.jp' } });
+  const contact = await until(async () => (await call('a', `/v1/cards?q=${encodeURIComponent(tag)}`, {}, 'member')).body.items?.[0]);
+  await call('a', '/v1/crm/consent', { method: 'PUT', body: JSON.stringify({ choice: 'no' }) }, 'member');
+  const mail = (await call('a', '/v1/cards/bulk-mails', { method: 'POST', body: JSON.stringify({ contactIds: [contact?.id], subject: `${tag}のご案内`, body: '{氏名} 様\n\n新しい品をそろえました。' }) }, 'member')).body;
+  const submit = (await call('a', `/v1/cards/bulk-mails/${mail.id}/submit`, { method: 'POST', body: '{}' }, 'member')).body;
+  await waitFor('a', submit.runId, ['awaiting_approval', 'failed', 'completed'], 20000, 'member');
+  const appr = await approvalFor('a', submit.runId, 'member');
+  await call('a', `/v1/approvals/${appr?.id}`, { method: 'POST', body: JSON.stringify({ decision: 'approved' }) }, 'member');
+  const effect = async (t, who) => ((await call(t, `/v1/crm/outreach?source=bulk&id=${mail.id}`, {}, who)).body.outreaches ?? [])[0];
+  const mine = await until(() => effect('a', 'member'));
+  mine?.mailSent === 1 && mine.shared === false && mine.title === `${tag}のご案内` && !(await effect('a', 'admin')) && !(await effect('b', 'admin'))
+    ? ok('送ったメールの効果は、残すと答えていなければ送った本人だけに出る') : ng('まとめてのメールの効果が違う', JSON.stringify({ mine, sent: (await call('a', `/v1/cards/bulk-mails/${mail.id}`, {}, 'member')).body.progress }));
+  await call('a', '/v1/crm/consent', { method: 'PUT', body: JSON.stringify({ choice: 'yes' }) }, 'member');
+  const noted = await until(async () => {
+    const a = (await call('a', `/v1/crm/accounts?q=${encodeURIComponent(tag)}`)).body.accounts?.[0];
+    return a && (await call('a', `/v1/crm/accounts/${a.id}`)).body.events?.find((e) => e.kind === 'outreach');
+  });
+  noted?.summary?.includes(`案内「${tag}のご案内」を送った`) && (await effect('a', 'admin'))?.shared === true && !(await effect('b', 'admin'))
+    ? ok('残すと答えると、会社で見えて、相手のお客様の記録に「案内を送った」が付く。ほかの会社からは見えない') : ng('お客様の記録に付かない', JSON.stringify({ noted, admin: await effect('a', 'admin') }));
+  const stop = (await call('a', '/v1/crm/consent', { method: 'PUT', body: JSON.stringify({ choice: 'no', forget: true }) }, 'member')).body;
+  stop.removed >= 1 && !(await effect('a', 'admin')) && !!(await effect('a', 'member'))
+    ? ok('残さないと答え直すと、付けた分が消え、送った本人だけの数に戻る') : ng('答え直しの結果が違う', JSON.stringify(stop));
+} catch (err) {
+  ng('まとめてのメールの効果の確認が途中で止まった', String(err));
+}
+
 console.log('');
 console.log(process.exitCode ? '\x1b[31m一部の確認に失敗しました\x1b[0m' : '\x1b[32mすべての確認を通過しました\x1b[0m');

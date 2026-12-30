@@ -17,7 +17,7 @@ import {
   CRM_EXTENSION_ID, CRM_KEEP_YEARS, CRM_LIMITS, CRM_PERSON_ITEM_LABELS, CRM_EVENT_KIND_LABELS, CRM_LOST_REASON_LABELS, CRM_MANAGERS_MAX, CRM_RELATION_LABELS, CRM_MANUAL_EVENT_KINDS, DEFAULT_CRM_STAGES, bkFiscalStartOf, bkShiftMonth, canUseAgent,
   type CrmAccount, type CrmAccountStatus, type CrmAudience, type CrmDeal, type CrmEventKind, type CrmEventSource, type CrmFollowup, type CrmFollowupDraft,
   type CrmExpiredAccount, type CrmPerson, type CrmPersonErased, type CrmPersonRecord,
-  type CrmForecastDeal, type CrmForecastView, type CrmReview, type CrmLinkKind, type CrmLinkReason, type CrmLostReason, type CrmManualEventKind, type CrmRecordConsent, type CrmRelation, type CrmRelationKind, type CrmSettings, type CrmStage, type CrmStageRole, type CrmStageSet, type CrmStepBy,
+  type CrmForecastDeal, type CrmForecastView, type CrmReview, type CrmLinkKind, type CrmLinkReason, type CrmOutreachEffect, type CrmOutreachNumbers, type CrmOutreachSource, type CrmLostReason, type CrmManualEventKind, type CrmRecordConsent, type CrmRelation, type CrmRelationKind, type CrmSettings, type CrmStage, type CrmStageRole, type CrmStageSet, type CrmStepBy,
 } from '@m2office/shared';
 import type { Repository } from '../repository/types.js';
 import type { LlmProvider } from '../llm/provider.js';
@@ -37,6 +37,8 @@ import { linkCompetitors } from './rivals.js';
 import { dealWithoutPerson, gatherPerson, paperSources, crmPeopleOf, personBlocks, type CrmPersonPort, type Gathered } from './person.js';
 import { customerNews, type NewsResult } from './news.js';
 import { ImportError, runImport, undoImport, type CrmContactsPort, type ImportHost } from './import.js';
+import { countOutreach, outreachEnd, outreachNumbers, outreachPersonRef, registerOutreach, type OutreachDeps } from './outreach.js';
+import type { CrmOutreachPort } from './outreach-port.js';
 import { crmExportCsvs, crmExportFile, crmExportTables, type CrmExportFormat } from './export.js';
 import type { FileStore } from '../files/store.js';
 import { renderDocx } from '../files/docx.js';
@@ -44,7 +46,7 @@ import type { PageFetcher } from '../competitors/fetcher.js';
 import type { ResearchProvider } from '../research/provider.js';
 import type { CrmSourceContact, CrmSourceDoc, CrmSourceInquiry, CrmSourceOrder, CrmSources } from './sources.js';
 import { ALL_DEALS } from './store.js';
-import type { CrmStore, NewEvent, StoredAccount, StoredDeal, StoredEvent, StoredFollowup, StoredImport } from './store.js';
+import type { CrmStore, NewEvent, StoredAccount, StoredDeal, StoredEvent, StoredFollowup, StoredImport, StoredOutreach } from './store.js';
 import { CRM_ADMIN_HIDDEN_MESSAGE, CRM_HIDDEN_MESSAGE, audienceNames, crmGate, crmViewers, sameAudience, type CrmGate, type CrmViewers } from './visibility.js';
 
 /** 誰として扱うか。 */
@@ -74,6 +76,8 @@ export interface CrmServiceDeps {
   people?: CrmPersonPort;
   /** 名刺管理の連絡先と配信の停止の口（ほかの CRM からの取り込みと書き出し。第60.19.2節）。 */
   contacts?: CrmContactsPort;
+  /** 配った案内を読む口（第60.19.4節）。数えるのはワーカーだけなので、画面と秘書の側では渡さなくてよい。 */
+  outreach?: CrmOutreachPort;
   /** 取り込みのファイルの置き場。渡さなければ、取り込みは使えない。 */
   files?: FileStore;
   /** お客様の Web サイトを読む口（訪問の準備。第60.18.8節）。外に出さない会社では `null`。 */
@@ -116,6 +120,8 @@ const TALKED: readonly CrmEventKind[] = ['meeting', 'minutes', 'visit', 'visited
 const IMPORTED_FOLLOWUPS_PER_DAY = 5;
 /** 途中で止まった取り込みを、取り直す回数。 */
 const IMPORT_TRIES = 3;
+/** 新しく配った案内を、30 分ごとの見回りで何日前まで見るか（それより前は、1 日 1 回の数え直しが見る）。 */
+const OUTREACH_NOTE_DAYS = 3;
 /** まとまらなかった商談を掘り起こすまでの日数。 */
 const REVISIT_DAYS = 180;
 
@@ -1026,7 +1032,9 @@ export class CrmService {
    */
   async setConsent(who: CrmViewer, choice: 'yes' | 'no', forget = false): Promise<number> {
     await this.deps.store.saveConsent(who.tenantId, who.userId, choice);
-    const removed = choice === 'no' && forget ? await this.deps.store.deleteUserEvents(who.tenantId, who.userId) : 0;
+    // まとめてのメールの効果も、残すと答えた人の分だけを会社で見せる（第60.19.4節）
+    const unsent = await this.deps.store.shareOutreach(who, choice === 'yes', choice === 'no' && forget);
+    const removed = unsent + (choice === 'no' && forget ? await this.deps.store.deleteUserEvents(who.tenantId, who.userId) : 0);
     await this.audit(who, choice === 'yes' ? 'crm.consent_on' : 'crm.consent_off', who.userId, { removed });
     return removed;
   }
@@ -1087,6 +1095,63 @@ export class CrmService {
       }
     }
     return added;
+  }
+
+  // ───────────────────────── 案内の効果（第60.19.4節） ─────────────────────────
+
+  private outreachDeps(tenantId: string): OutreachDeps | null {
+    const { store, sources, outreach: port, llmFor } = this.deps;
+    return port ? { store, sources, port, tenantId, now: this.now(), llm: () => llmFor(tenantId).catch(() => null), log: this.log } : null;
+  }
+
+  /** 新しく配った案内を記し、相手のお客様に「案内を送った」を付ける（30 分ごと）。 @returns 付けた出来事の数 */
+  async noteOutreach(tenantId: string): Promise<number> {
+    const d = this.outreachDeps(tenantId);
+    return d && (await this.deps.repo.getTenantSettings(tenantId)).crm?.enabled ? (await registerOutreach(d, OUTREACH_NOTE_DAYS)).events : 0;
+  }
+
+  /** 配ってから 60 日の案内の、つながったものを数え直す（1 日 1 回）。 @returns 数え直した案内の数 */
+  async patrolOutreach(tenantId: string): Promise<number> {
+    const d = this.outreachDeps(tenantId);
+    return d && (await this.deps.repo.getTenantSettings(tenantId)).crm?.enabled ? countOutreach(d) : 0;
+  }
+
+  /**
+   * 案内の効果（新しい順）。会社で見せるものと、本人が送ったものだけ。
+   * 依頼者に見せないお客様の分は、数からも一覧からも除き、`partial` で断る（第60.18.2節）。
+   *
+   * @param q 案内 1 つ（まとめてのメールかお知らせの ID）か、配った日の範囲
+   */
+  async outreach(who: CrmViewer, q: { source?: CrmOutreachSource; sourceId?: string; days?: number; limit?: number } = {}): Promise<CrmOutreachEffect[]> {
+    const gate = await this.gate(who);
+    return this.outreachViews(who, await this.deps.store.listOutreach(who, {
+      ...(q.source ? { source: q.source } : {}), ...(q.sourceId ? { sourceId: q.sourceId } : {}), limit: q.limit ?? 30,
+      ...(q.days ? { since: new Date(this.now().getTime() - q.days * DAY).toISOString() } : {}),
+    }), (id) => gate.sees(id));
+  }
+
+  private async outreachViews(who: CrmViewer, rows: StoredOutreach[], sees: (accountId: string) => boolean): Promise<CrmOutreachEffect[]> {
+    const results = (await this.deps.store.outreachResults(who, rows.map((o) => o.id))).filter((r) => r.counted);
+    const names = new Map<string, StoredAccount | null>();
+    for (const r of results) if (r.accountId && !names.has(r.accountId)) names.set(r.accountId, await this.live(who.tenantId, r.accountId));
+    return rows.map((o) => {
+      const all = results.filter((r) => r.outreachId === o.id).map((r) => ({ r, a: r.accountId ? names.get(r.accountId) ?? null : null }));
+      const seen = all.filter(({ r, a }) => !r.accountId || (sees(r.accountId) && (!a || sees(a.id))));
+      const end = outreachEnd(o.sentAt);
+      return {
+        ...outreachNumbers(o, seen.map((x) => x.r)), id: o.id, sourceId: o.sourceId, shared: o.shared, countedAt: o.countedAt, until: jstDay(new Date(end)), ended: this.now().toISOString() > end,
+        partial: seen.length < all.length,
+        items: seen.map(({ r, a }) => ({ kind: r.kind, at: r.at, direct: r.direct, basis: r.basis, accountId: a?.id ?? '', accountName: a?.name ?? '' })),
+      };
+    });
+  }
+
+  /** その月（`YYYY-MM`）に配った、会社で見せる案内の数。見せる人を決めたお客様の分は入れない（振り返りは、顧客管理を使える人すべてに届くため）。 */
+  private async outreachOfMonth(tenantId: string, month: string, viewers: CrmViewers): Promise<CrmOutreachNumbers[]> {
+    const who = { tenantId, userId: SYSTEM };
+    const rows = (await this.deps.store.listOutreach(who, { since: new Date(Date.parse(`${month}-01T00:00:00Z`) - DAY).toISOString() })).filter((o) => o.shared && crmMonth(o.sentAt) === month);
+    return (await this.outreachViews(who, rows.reverse(), (id) => viewers.of(id) === null))
+      .map(({ id: _i, sourceId: _s, shared: _h, countedAt: _c, until: _u, ended: _e, partial: _p, items: _t, ...n }) => n);
   }
 
   // ───────────────────────── AI: 同じお客様か・一言のまとめ ─────────────────────────
@@ -1600,7 +1665,7 @@ export class CrmService {
     await this.tellExpired(tenantId).catch((err: unknown) => this.log.warn('5 年たったお客様を知らせられませんでした', { tenantId, err }));
     const rivals = await linkCompetitors({ store: this.deps.store, tenantId, list: this.deps.competitors, llm: () => this.deps.llmFor(tenantId), now: this.now() })
       .catch((err: unknown) => { this.log.warn('商談の競合を一覧に結べませんでした', { tenantId, err }); return 0; });
-    return { reviewed: await this.makeReview(tenantId, book), odds, rivals };
+    return { reviewed: await this.makeReview(tenantId, book, viewers), odds, rivals };
   }
 
   // ───────────────────────── 本人からの求めと、残す期間（第60.18.10節） ─────────────────────────
@@ -1682,6 +1747,7 @@ export class CrmService {
     const forget = [
       ...events.filter((e) => e.source !== 'talk' && e.source !== 'followup').map(({ source, sourceId }) => ({ source, sourceId })),
       ...await from('cards'), ...await from('inquiries'),
+      ...[...await store.eventSourceIds(who.tenantId, 'outreach')].filter((id) => cards.includes(id.slice(id.lastIndexOf(':') + 1))).map((sourceId) => ({ source: 'outreach' as const, sourceId })),
     ];
     const followups = g.followups.filter((f) => picked.has(`followup:${f.id}`)).map((f) => f.id);
     const referred = (await store.relations(who.tenantId)).filter((x) => !x.otherAccountId && g.person.names.some((n) => nameKeyOf(n) === nameKeyOf(x.otherName))).map((x) => x.id);
@@ -1689,6 +1755,10 @@ export class CrmService {
       events: events.map((e) => e.id), followups, relations: referred, forget,
       links: [...cards.map((refId) => ({ kind: 'contact' as const, refId })), ...inquiryIds.map((refId) => ({ kind: 'inquiry' as const, refId }))],
     });
+    // 案内への返事は、相手のアドレスの照合の印だけを持つ。それも消す（第60.19.4節）
+    const refs = g.person.emails.map((e) => outreachPersonRef(who.tenantId, e));
+    // 送った人だけに見える案内の分は、その人としてでないと消せない
+    if (refs.length) for (const u of await this.deps.repo.listUsers(who.tenantId)) await store.removeOutreachReplies({ tenantId: who.tenantId, userId: u.id }, refs);
     for (const d of g.deals) await store.updateDeal(who.tenantId, d.id, dealWithoutPerson(d, g.person));
     // AI のまとめには名前が入りうるので空にする。残った出来事から、次の見回りで書き直す
     for (const id of new Set([a.id, ...events.map((e) => e.accountId)])) await store.updateAccount(who.tenantId, id, { summary: '', summaryAt: null });
@@ -1856,7 +1926,7 @@ export class CrmService {
   }
 
   /** 先月の振り返りを作って届ける。AI が使えなければ数字だけで届け、文は後の見回りで書き足す（届け直さない）。 @returns 届けた人の数 */
-  private async makeReview(tenantId: string, book: OpenBook): Promise<number> {
+  private async makeReview(tenantId: string, book: OpenBook, viewers: CrmViewers): Promise<number> {
     const { store, repo } = this.deps;
     const now = this.now();
     const today = jstDay(now);
@@ -1867,7 +1937,8 @@ export class CrmService {
       const company = (await repo.getTenantSettings(tenantId)).company;
       const closed = await this.deps.closedOn?.(tenantId, today).catch(() => false) ?? false;
       if (new Date(now.getTime() + 9 * 3_600_000).getUTCHours() < 8 || closedReason(company ?? {}, today, closed) !== null) return 0;
-      await store.saveMonth(tenantId, month, { closing: await closeMonth(store, tenantId, month, book, now) });
+      const outreach = await this.outreachOfMonth(tenantId, month, viewers);
+      await store.saveMonth(tenantId, month, { closing: { ...await closeMonth(store, tenantId, month, book, now), ...(outreach.length ? { outreach } : {}) } });
     }
     const review = reviewOf(await store.getMonth(tenantId, month));
     if (!review) return 0;

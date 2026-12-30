@@ -11,7 +11,7 @@ import pg from 'pg';
 import { DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, notificationPath, type Contact, type Notification, type SalesItem, type TenantSettings } from '@m2office/shared';
 import {
   CrmService, MemoryCrmStore, MemoryInquiryStore, MemorySalesDocStore, MockPageFetcher, PostgresContactStore, PostgresCrmStore, SalesDocService, crmPersonPortFrom, crmSourcesFrom, crmQuoteContext, crmVisitNews,
-  customerNews, datesIn, mentionOf, withoutPerson, type CrmSourceContact, type Repository, type ToolContext,
+  customerNews, datesIn, mentionOf, outreachPersonRef, withoutPerson, type CrmSourceContact, type Repository, type ToolContext,
 } from '../src/index.js';
 import { dbTest } from './db.js';
 
@@ -152,6 +152,31 @@ test('削除して残るもの: 選んだ記録だけを消し、ほかの人の
   assert.equal(notificationPath(s.notes.find((n) => n.title.includes('名刺の削除'))!), '/cards/p2');
   const audit = s.audits.find((x) => x.action === 'crm.person_erase');
   assert.ok(audit && !JSON.stringify(audit).includes('山田'), '監査ログに名前を残さない');
+});
+
+test('配った案内の記録と、返事の照合の印も、本人のものだけを開示して消す', async () => {
+  const s = setup();
+  s.cards.push(card({ id: 'c1' }), card({ id: 'c2', name: '田中 一', emails: ['tanaka@mihon.example'] }));
+  await s.service.sync(T);
+  const a = await s.accountOf('見本商事');
+  const at = '2026-12-05T00:00:00.000Z';
+  for (const [c, n] of [['c1', '山田 太郎'], ['c2', '田中 一']]) {
+    await s.store.addEvent(T, { accountId: a.id, dealId: null, kind: 'outreach', at, direction: 'none', summary: `案内「休業」を送った（${n}様）`, source: 'outreach', sourceId: `ot_1:${c}`, userId: 'u2' });
+  }
+  // 会社で見せる案内と、送った人だけに見える案内
+  const ref = (e: string) => outreachPersonRef(T, e);
+  for (const [id, shared] of [['ot_1', true], ['ot_2', false]] as const) {
+    const w = { tenantId: T, userId: 'u2' };
+    await s.store.saveOutreach(w, { id, source: 'bulk', sourceId: id, title: '休業', sentAt: at, channels: ['mail'], advertising: false, shared, senderId: 'u2', mailSent: 2, lineSent: null });
+    await s.store.addOutreachReplies(w, ['yamada@mihon.example', 'tanaka@mihon.example'].map((e) => ({ outreachId: id, kind: 'reply' as const, refId: ref(e), accountId: a.id, at, direct: true, basis: '案内への返信', judged: true, counted: true })));
+  }
+  const r = (await s.service.personRecord(boss, a.id, 'contact:c1'))!;
+  const texts = r.items.map((i) => i.text).join('\n');
+  assert.ok(texts.includes('（山田 太郎様）') && !texts.includes('田中'), texts);
+  await s.service.erasePerson(boss, a.id, 'contact:c1', r.items.map((i) => i.key));
+  assert.deepEqual((await s.store.eventsOf(T, a.id)).filter((e) => e.source === 'outreach').map((e) => e.sourceId), ['ot_1:c2']);
+  assert.deepEqual((await s.store.outreachResults({ tenantId: T, userId: 'u2' }, ['ot_1', 'ot_2'])).map((x) => x.refId), [ref('tanaka@mihon.example'), ref('tanaka@mihon.example')]);
+  assert.equal(await s.store.addEvent(T, { accountId: a.id, dealId: null, kind: 'outreach', at, direction: 'none', summary: 'もう一度', source: 'outreach', sourceId: 'ot_1:c1', userId: 'u2' }), false, '見回りが、もう一度付けない');
 });
 
 test('見せる人に入っていないお客様は、名前だけを示す。消した名刺と問い合わせから付いた出来事は、そちらからも消す', async () => {

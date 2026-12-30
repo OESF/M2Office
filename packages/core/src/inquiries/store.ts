@@ -205,6 +205,8 @@ export interface InquiryStore {
   mailLog(tenantId: string, messageId: string): Promise<MailLog | null>;
   /** そのスレッドを問い合わせにしたなら、その問い合わせ。 */
   inquiryOfThread(tenantId: string, threadId: string): Promise<string | null>;
+  /** これらのスレッドに、窓口のアカウントへ届いたメール（問い合わせでないと見分けたものも。古い順）。配った案内への返事を数える（第60.19.4節）。 */
+  arrivedOn(tenantId: string, threadIds: string[]): Promise<Pick<MailLog, 'threadId' | 'inquiryId' | 'subject' | 'receivedAt'>[]>;
   /** 問い合わせでないと見分けたメール（新しい順）。 */
   skippedMails(tenantId: string, limit?: number, offset?: number): Promise<InquiryMailSkipped[]>;
   /** 問い合わせでないと見分けたメールの数（ページを数える。第6.8節 原則 u14）。 */
@@ -586,6 +588,13 @@ export class PostgresInquiryStore implements InquiryStore {
     } : null;
   }
 
+  async arrivedOn(tenantId: string, threadIds: string[]): Promise<Pick<MailLog, 'threadId' | 'inquiryId' | 'subject' | 'receivedAt'>[]> {
+    if (!threadIds.length) return [];
+    const rows = await this.q<{ thread_id: string; inquiry_id: string | null; subject: string; received_at: Date | string }>(tenantId,
+      `select thread_id, inquiry_id, subject, received_at from inquiry_mail_messages where tenant_id = $1 and thread_id = any($2::text[]) and direction = 'in' order by received_at`, [tenantId, threadIds]);
+    return rows.map((r) => ({ threadId: r.thread_id, inquiryId: r.inquiry_id, subject: r.subject, receivedAt: iso(r.received_at) }));
+  }
+
   async inquiryOfThread(tenantId: string, threadId: string): Promise<string | null> {
     const rows = await this.q<{ inquiry_id: string }>(tenantId,
       `select m.inquiry_id from inquiry_mail_messages m join inquiries i on i.tenant_id = m.tenant_id and i.id = m.inquiry_id
@@ -953,6 +962,11 @@ export class MemoryInquiryStore implements InquiryStore {
     if (!m) return null;
     const { tenantId: _t, ...rest } = m;
     return rest;
+  }
+
+  async arrivedOn(tenantId: string, threadIds: string[]): Promise<Pick<MailLog, 'threadId' | 'inquiryId' | 'subject' | 'receivedAt'>[]> {
+    return this.mails.filter((m) => m.tenantId === tenantId && m.direction === 'in' && threadIds.includes(m.threadId)).sort((a, b) => a.receivedAt.localeCompare(b.receivedAt))
+      .map(({ threadId, inquiryId, subject, receivedAt }) => ({ threadId, inquiryId, subject, receivedAt }));
   }
 
   async inquiryOfThread(tenantId: string, threadId: string): Promise<string | null> {

@@ -135,13 +135,13 @@ export class McpMailbox implements Mailbox {
    *
    * @remarks 送信は社外に出る。M2Office の承認の後か、決まった形の返信だけが呼ぶ（第9.4.0節）
    */
-  async send(m: Parameters<Mailbox['send']>[0]): Promise<{ messageId: string }> {
+  async send(m: Parameters<Mailbox['send']>[0]): Promise<{ messageId: string; threadId?: string }> {
     if (m.inline?.length) throw new MailboxUnavailableError('画像を埋め込んだメールは、AI のための Google のつなぎでは送れません');
     return this.guard(async () => {
       const res = await this.client.call(this.p, 'gmail', 'send_message', {
         to: [m.to], subject: m.subject, body: m.body, ...(m.html ? { htmlBody: m.html } : {}), ...(m.threadId ? { replyThreadId: m.threadId } : {}),
       });
-      return { messageId: String(res['id'] ?? '') };
+      return { messageId: String(res['id'] ?? ''), ...(res['threadId'] ? { threadId: String(res['threadId']) } : {}) };
     });
   }
 }

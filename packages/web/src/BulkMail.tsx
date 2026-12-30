@@ -7,6 +7,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
+import { SentMailEffects } from './crm-outreach.js';
 import { api, describeError, type BulkMailPreview, type CardSummary } from './api.js';
 
 /** 宛先の候補（探して加えた名刺）。 */
@@ -29,11 +30,13 @@ const toCandidate = (c: CardSummary): Candidate => ({
  * @param initial 名刺の一覧で選んだ名刺（はじめの宛先）
  * @param onClose 名刺の一覧に戻る
  * @param onSubmitted 承認へ進めた後（承認トレイへ移る）
+ * @param onCustomer お客様を開く（顧客管理を使える人だけに渡す。送ったメールの効果を下に出す。第60.19.4節）
  */
-export function BulkMailView({ initial, onClose, onSubmitted }: {
+export function BulkMailView({ initial, onClose, onSubmitted, onCustomer }: {
   initial: CardSummary[];
   onClose: () => void;
   onSubmitted: () => void;
+  onCustomer?: (accountId: string) => void;
 }) {
   const [candidates, setCandidates] = useState<Candidate[]>(() => initial.map(toCandidate));
   const [chosen, setChosen] = useState<Set<string>>(() => new Set(initial.map((c) => c.id)));
@@ -208,6 +211,8 @@ export function BulkMailView({ initial, onClose, onSubmitted }: {
           {sendCount > 0 ? `${sendCount} 人への送信を承認へ進める` : '承認へ進める'}
         </button>
       </div>
+
+      {onCustomer && <SentMailEffects onCustomer={onCustomer} />}
     </div>
   );
 }

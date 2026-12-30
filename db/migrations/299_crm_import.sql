@@ -63,7 +63,7 @@ alter table crm_deals add column if not exists import_id text;
 
 alter table crm_events drop constraint if exists crm_events_source_check;
 alter table crm_events add constraint crm_events_source_check
-  check (source in ('cards', 'mail', 'calendar', 'reception', 'inquiries', 'sales', 'contracts', 'talk', 'followup', 'minutes', 'import'));
+  check (source in ('cards', 'mail', 'calendar', 'reception', 'inquiries', 'sales', 'contracts', 'talk', 'followup', 'minutes', 'import')) not valid;
 
 alter table mail_opt_outs drop constraint if exists mail_opt_outs_source_check;
 alter table mail_opt_outs add constraint mail_opt_outs_source_check check (source in ('url', 'reply', 'import'));
