@@ -1,5 +1,5 @@
 /**
- * @file 意思決定支援の API（仕様書 第43章）。相談の一覧・開始・中身・順次の差分（SSE）・割り込み・止める・続ける・掘り下げる・材料の追加・共有・ゴミ箱。
+ * @file 意思決定支援の API（仕様書 第43章）。相談の一覧・開始・中身・順次の差分（SSE）・割り込み・止める・続ける・掘り下げる・材料の追加・共有・ゴミ箱・決めたことの記録と振り返り。
  *
  * - 使えない会社・人には、どの口も使わせない（第12.13節・第16.7.3節）。
  * - 中身は始めた人と共有された人だけに返す（第43.9節）。操作は始めた人だけ（処理の側で確かめる）。
@@ -9,6 +9,7 @@
 
 import { Hono, type Context } from 'hono';
 import { DecisionError, DECISIONS_UNAVAILABLE, type DecisionViewer } from '@m2office/core';
+import type { DecisionChoice } from '@m2office/shared';
 import type { AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
 import { PAGE, offsetOf } from '../paging.js';
@@ -48,7 +49,7 @@ export function decisionsRoute(deps: AppDeps) {
 
   /** 相談を始める（討論はワーカーが進める）。 */
   app.post('/', async (c) => {
-    const body = await c.req.json<{ topic?: unknown; turns?: unknown; crossCheck?: unknown; fileIds?: unknown; books?: unknown; sales?: unknown }>().catch(() => ({} as Record<string, unknown>));
+    const body = await c.req.json<{ topic?: unknown; turns?: unknown; crossCheck?: unknown; fileIds?: unknown; books?: unknown; sales?: unknown; fromId?: unknown }>().catch(() => ({} as Record<string, unknown>));
     try {
       const s = await service.start(who(c), {
         topic: typeof body.topic === 'string' ? body.topic : '',
@@ -57,6 +58,7 @@ export function decisionsRoute(deps: AppDeps) {
         fileIds: Array.isArray(body.fileIds) ? body.fileIds.filter((x): x is string => typeof x === 'string') : [],
         ...(body.books === false ? { books: false } : {}),
         ...(body.sales === false ? { sales: false } : {}),
+        ...(typeof body.fromId === 'string' && ID.test(body.fromId) ? { fromId: body.fromId } : {}),
       });
       return c.json({ id: s.id }, 201);
     } catch (err) { return fail(c, err); }
@@ -174,6 +176,37 @@ export function decisionsRoute(deps: AppDeps) {
     const ids = Array.isArray(body.userIds) ? body.userIds.filter((x): x is string => typeof x === 'string' && ID.test(x)) : [];
     try { await service.share(who(c), id, ids); return c.json({ ok: true }); } catch (err) { return fail(c, err); }
   });
+
+  /** 決めたことの口に共通の受け取り方（ID と本文を確かめてから動かす）。 */
+  const act = (fn: (w: DecisionViewer, id: string, body: Record<string, unknown>, c: Context<AppEnv>) => Promise<object | void>) => async (c: Context<AppEnv>) => {
+    const id = c.req.param('id') ?? '';
+    if (!ID.test(id)) return c.json({ error: '相談が見つかりません' }, 404);
+    const body: unknown = await c.req.json().catch(() => ({}));
+    try { return c.json({ ok: true, ...await fn(who(c), id, (body && typeof body === 'object' ? body : {}) as Record<string, unknown>, c) }); } catch (err) { return fail(c, err); }
+  };
+  const text = (v: unknown): string => (typeof v === 'string' ? v : '');
+
+  /** 決めたことを記録する（始めた人だけ。第43.20.4節）。 */
+  app.post('/:id/decide', act(async (w, id, b) => { await service.decide(w, id, { choice: text(b['choice']) as DecisionChoice, note: text(b['note']), until: text(b['until']) || null }); }));
+
+  /** 確かめることを、本人の言葉で直す（第43.20.5節）。 */
+  app.post('/:id/checks', act((w, id, b) => service.fixChecks(w, id, text(b['text']))));
+
+  /** 人に聞くことへの答え。 */
+  app.post('/:id/checks/:checkId/answer', act(async (w, id, b, c) => {
+    const checkId = c.req.param('checkId') ?? '';
+    if (!ID.test(checkId)) throw new DecisionError('確かめることが見つかりません', 404);
+    await service.answerCheck(w, id, checkId, text(b['text']));
+  }));
+
+  /** 振り返る日を変える。 */
+  app.put('/:id/look-on', act(async (w, id, b) => ({ on: await service.setLookOn(w, id, b['on']) })));
+
+  /** もう振り返らない。 */
+  app.delete('/:id/look-on', act((w, id) => service.stopLookback(w, id)));
+
+  /** 決めたことから、プロジェクトの計画の案を作る（第43.20.4節）。 */
+  app.post('/:id/project', act((w, id) => service.makeProject(w, id)));
 
   /** ゴミ箱に入れる（30 日後に消す）。 */
   app.delete('/:id', async (c) => {

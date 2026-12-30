@@ -203,19 +203,19 @@ test('朝のブリーフ: 本人が始めて終わった相談だけを 1 度載
   await s.service.share(boss, id, ['exec']);
   const at = (min: number) => new Date(Date.now() + min * 60_000);
   const first = await s.service.brief(boss, at(1));
-  assert.deepEqual(first, [{ id, question: '主力商品 A を値上げするか', verdict: '条件つきで進めてよい' }]);
-  assert.ok((await s.service.brief({ ...boss, userId: 'exec' }, at(1))).every((x) => x.id !== id), '共有された相談は載せない');
-  assert.equal((await s.service.brief(boss, at(5))).length, 1, 'すぐに作り直したブリーフには、もう一度載せる');
-  assert.equal((await s.service.brief(boss, at(24 * 60))).length, 0, '次の日には載せない');
+  assert.deepEqual(first.finished, [{ id, question: '主力商品 A を値上げするか', verdict: '条件つきで進めてよい' }]);
+  assert.ok((await s.service.brief({ ...boss, userId: 'exec' }, at(1))).finished.every((x) => x.id !== id), '共有された相談は載せない');
+  assert.equal((await s.service.brief(boss, at(5))).finished.length, 1, 'すぐに作り直したブリーフには、もう一度載せる');
+  assert.equal((await s.service.brief(boss, at(24 * 60))).finished.length, 0, '次の日には載せない');
   // 続けて、もう一度終わった
   const mem = (s.store as MemoryDecisionStore).sessions.get(id)!;
   await s.store.update('t1', id, { reportedAt: at(25 * 60).toISOString(), report: { ...mem.report!, verdict: '月 30 万円の投資なら進めてよい' } });
-  assert.deepEqual((await s.service.brief(boss, at(48 * 60))).map((x) => x.verdict), [null]);
+  assert.deepEqual((await s.service.brief(boss, at(48 * 60))).finished.map((x) => x.verdict), [null]);
   // 2 週間を過ぎたもの・点検が入る前の版でまとめたもの
   Object.assign(mem, { briefedAt: null });
-  assert.equal((await s.service.brief(boss, at(20 * 24 * 60))).length, 0);
+  assert.equal((await s.service.brief(boss, at(20 * 24 * 60))).finished.length, 0);
   Object.assign(mem, { reportedAt: null });
-  assert.equal((await s.service.brief(boss, at(1))).length, 0);
+  assert.equal((await s.service.brief(boss, at(1))).finished.length, 0);
   const off = { ...boss, decisions: { service: s.service, access: async () => null } } as unknown as ToolContext;
   assert.equal((await decisionsBrief.invoke({}, off) as { available: boolean }).available, false);
 });

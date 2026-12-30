@@ -9062,7 +9062,7 @@ console.log('\n■ 134. 本人が入れるアバター（入れた画像を先�
   }
 }
 
-console.log('\n■ 135. 意思決定支援（報告の点検の結果・入り切り・利用範囲は管理者だけから・お題の確かめ・ターン数の上限・止める・一言・共有は見るだけ・順次の差分・ゴミ箱・会社の境界。第43章）');
+console.log('\n■ 135. 意思決定支援（報告の点検の結果・決めたことの記録と振り返り・入り切り・利用範囲は管理者だけから・お題の確かめ・ターン数の上限・止める・一言・共有は見るだけ・順次の差分・ゴミ箱・会社の境界。第43章）');
 {
   const { default: pg } = await import('pg');
   const owner = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL ?? 'postgres://m2office:m2office@localhost:3105/m2office' });
@@ -9190,6 +9190,49 @@ console.log('\n■ 135. 意思決定支援（報告の点検の結果・入り�
     const reviewed = (await call('a', `/v1/decisions/${id}`)).body.session ?? {};
     reviewed.report?.verdict === '見送るのが妥当' && reviewed.review?.points?.[0]?.result === 'fixed' && !('reportedAt' in reviewed) && !('briefedAt' in reviewed)
       ? ok('報告には別の AI の点検の結果が付き、朝のブリーフの印は返さない') : ng('点検の結果の返し方が違う', JSON.stringify(reviewed).slice(0, 400));
+
+    // 決めたことの記録と振り返り（第43.20.4節〜第43.20.6節）
+    const send = (path, body, who, method = 'POST') => call('a', `/v1/decisions/${id}/${path}`, { method, body: JSON.stringify(body) }, who);
+    const wrong = await send('decide', { choice: 'maybe' });
+    const noDate = await send('decide', { choice: 'later' });
+    const otherDecide = await call('b', `/v1/decisions/${id}/decide`, { method: 'POST', body: JSON.stringify({ choice: 'go' }) });
+    await call('a', `/v1/decisions/${id}/shares`, { method: 'PUT', body: JSON.stringify({ userIds: ['u-a-member'] }) });
+    const memberDecide = await send('decide', { choice: 'go' }, 'member');
+    const dropped = await send('decide', { choice: 'drop', note: '家賃が高い' });
+    const went = await send('decide', { choice: 'go', note: '来月から' });
+    const decided = (await call('a', `/v1/decisions/${id}`)).body;
+    const seen = (await call('a', `/v1/decisions/${id}`, {}, 'member')).body.follow;
+    wrong.status === 400 && noDate.status === 400 && otherDecide.status === 404 && memberDecide.status === 403 && dropped.status === 200 && went.status === 200
+      && decided.follow?.outcomes?.map((o) => o.choice).join() === 'go,drop' && decided.follow.state === 'making' && decided.follow.viewers.length === 1
+      && seen?.outcomes?.length === 2 && seen.viewers.length === 0 && !('fromId' in decided.session)
+      ? ok('決めたことは始めた人だけが 4 つから記録でき、決め直しても前の記録が残る（共有した人は見るだけ。ほかの会社は 404）')
+      : ng('決めたことの記録が違う', JSON.stringify({ s: [wrong.status, noDate.status, otherDecide.status, memberDecide.status, dropped.status, went.status], follow: decided.follow, seen }).slice(0, 600));
+    // 確かめることは、推論を通さずに行を置いて確かめる
+    await owner.query(`insert into decision_checks (id, tenant_id, session_id, what, source, question, due) values ('dcc-smoke', 't-alpha', $1, '近所の反応', 'ask', '近所の反応はどうでしたか', current_date + 90)`, [id]);
+    await owner.query(`update decision_sessions set follow_state = 'watching', look_on = current_date + 90 where id = $1`, [id]);
+    const day = new Date(Date.now() + 200 * 86_400_000).toISOString().slice(0, 10);
+    const answered = await send('checks/dcc-smoke/answer', { text: '好評だった' });
+    const memberAnswer = await send('checks/dcc-smoke/answer', { text: 'x' }, 'member');
+    const past = await send('look-on', { on: '2020-01-01' }, 'admin', 'PUT');
+    const moved = await send('look-on', { on: day }, 'admin', 'PUT');
+    const watched = (await call('a', `/v1/decisions/${id}`)).body.follow;
+    const halt = await send('look-on', {}, 'admin', 'DELETE');
+    const halted = (await call('a', `/v1/decisions/${id}`)).body.follow;
+    answered.status === 200 && memberAnswer.status === 403 && past.status === 400 && moved.body.on === day && watched?.checks?.[0]?.answer === '好評だった' && watched.checks[0].due === day && watched.lookOn === day
+      && halt.status === 200 && halted?.state === 'stopped'
+      ? ok('聞かれたことに答え、振り返る日を変え、振り返りをやめられる（過ぎた日と、共有された人は断る）')
+      : ng('振り返りの操作が違う', JSON.stringify({ s: [answered.status, memberAnswer.status, past.status, moved.status, halt.status], watched, state: halted?.state }).slice(0, 600));
+    const wall = new pg.Client({ connectionString: process.env.DATABASE_URL ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office' });
+    await wall.connect();
+    try {
+      await wall.query('begin');
+      await wall.query(`select set_config('app.tenant_id', 't-beta', true)`);
+      const { rows: [n] } = await wall.query('select (select count(*) from decision_outcomes where session_id = $1) + (select count(*) from decision_checks where session_id = $1) as n', [id]);
+      await wall.query('rollback');
+      Number(n.n) === 0 ? ok('決めたことと確かめることの表は、ほかの会社から読めない（行単位の制限）') : ng('ほかの会社の決めたことが見えた', String(n.n));
+    } finally {
+      await wall.end();
+    }
 
     const del = await call('a', `/v1/decisions/${id}`, { method: 'DELETE' });
     const gone = await call('a', `/v1/decisions/${id}`);

@@ -59,6 +59,8 @@ export type NewPoint = Pick<StoredPoint, 'memberId' | 'kind' | 'points' | 'rewar
 /** 会員の置き場。 */
 export interface MemberStore {
   list(tenantId: string, q?: { search?: string; limit?: number }): Promise<StoredMember[]>;
+  /** 会員の数（まとめたものは数えない）。 */
+  count(tenantId: string): Promise<number>;
   get(tenantId: string, id: string): Promise<StoredMember | null>;
   byCardKey(tenantId: string, key: string): Promise<StoredMember | null>;
   byLineUser(tenantId: string, lineUserId: string): Promise<StoredMember | null>;
@@ -175,6 +177,10 @@ export class PostgresMemberStore implements MemberStore {
     }
     params.push(Math.min(Math.max(q.limit ?? 1000, 1), 5000));
     return (await this.q<MemberRow>(tenantId, `${MEMBER_SELECT} where ${where} order by m.number desc limit $${params.length}`, params)).map(toMember);
+  }
+
+  async count(tenantId: string): Promise<number> {
+    return Number((await this.q<{ n: string }>(tenantId, 'select count(*) as n from members where tenant_id = $1 and merged_into is null', [tenantId]))[0]?.n ?? 0);
   }
 
   async get(tenantId: string, id: string): Promise<StoredMember | null> {
@@ -353,6 +359,7 @@ export class MemoryMemberStore implements MemberStore {
       .filter((m) => !w || m.nickname.includes(w) || String(m.number) === digits || (!!digits && m.phone.replace(/\D/g, '').includes(digits)))
       .sort((a, b) => b.number - a.number).slice(0, q.limit ?? 1000).map((m) => this.withStats(m));
   }
+  async count(tenantId: string): Promise<number> { return [...this.members.values()].filter((m) => m.tenantId === tenantId && !m.mergedInto).length; }
 
   async get(tenantId: string, id: string): Promise<StoredMember | null> {
     const m = this.members.get(id);

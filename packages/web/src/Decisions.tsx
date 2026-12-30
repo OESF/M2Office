@@ -1,6 +1,6 @@
 /**
  * @file 意思決定支援の画面（仕様書 第43.11節）。相談の一覧と新しい相談、相談の画面（判断の問い・材料・討論の推移・報告・割り込み・止める・続ける・
- * 掘り下げる・共有・削除）。
+ * 掘り下げる・共有・削除）。決めたことと振り返りは `DecisionFollow.tsx`。
  *
  * - 討論の推移は 3 つの見せ方で切り替える（第43.11.1節）: 論点の流れ（主張のつながりを線でたどる。崩された主張は線で消し、答えの無い主張は目立たせる）・
  *   発言の順（全文）・優勢の推移（論点ごとの優勢の移り変わりの表）。突き合わせを使った相談は、討論 1・討論 2・突き合わせを切り替える。
@@ -11,7 +11,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  DECISION_CLAIM_KIND_LABELS, DECISION_CLAIM_STATE_LABELS, DECISION_END_LABELS, DECISION_LEAN_LABELS, DECISION_LIMITS, DECISION_MATERIAL_KIND_LABELS,
+  DECISION_CHOICE_LABELS, DECISION_CLAIM_KIND_LABELS, DECISION_CLAIM_STATE_LABELS, DECISION_END_LABELS, DECISION_LEAN_LABELS, DECISION_LIMITS, DECISION_MATERIAL_KIND_LABELS,
   DECISION_REVIEW_RESULT_LABELS, DECISION_ROLE_LABELS, DECISION_STATUS_LABELS, decisionReviewLine, decisionReviewPoints,
   type DecisionClaim, type DecisionDetail, type DecisionPerson, type DecisionIssueState, type DecisionLean, type DecisionReview, type DecisionReviewPoint,
   type DecisionStreamEvent, type DecisionSummary, type DecisionTurn,
@@ -19,6 +19,7 @@ import {
 import { api, describeError } from './api.js';
 import { BackButton } from './back-button.js';
 import { Busy } from './components.js';
+import { DecisionFollowCard } from './DecisionFollow.js';
 import { Markdown } from './help.js';
 import { Pager, usePaged } from './Pager.js';
 import { ExportButton } from './ExportButton.js';
@@ -36,7 +37,7 @@ export function Decisions({ id, onOpen, changeKey }: {
   /** 秘書が相談を始めた・終えたたびに変わる値。変わったら一覧を読み直す。 */
   changeKey: string;
 }) {
-  return id ? <DecisionView id={id} onBack={() => onOpen(null)} /> : <DecisionList onOpen={onOpen} changeKey={changeKey} />;
+  return id ? <DecisionView key={id} id={id} onBack={() => onOpen(null)} onOpen={onOpen} /> : <DecisionList onOpen={onOpen} changeKey={changeKey} />;
 }
 
 /** 一覧と新しい相談。 */
@@ -67,6 +68,7 @@ function DecisionList({ onOpen, changeKey }: { onOpen: (id: string) => void; cha
                 <span className="dcs-item-title">{x.title}</span>
                 <span className="row wrap dcs-item-meta">
                   <StatusBadge status={x.status} />
+                  {x.choice && <span className="badge">{DECISION_CHOICE_LABELS[x.choice]}</span>}
                   {x.verdict && <span className="small">{x.verdict}</span>}
                   {!x.mine && <span className="badge">共有</span>}
                   <span className="small muted">{timeLabel(x.updatedAt)}</span>
@@ -87,9 +89,9 @@ function StatusBadge({ status }: { status: DecisionSummary['status'] }) {
   return <span className={cls}>{DECISION_STATUS_LABELS[status]}</span>;
 }
 
-/** 新しい相談（お題・添付・ターン数・突き合わせ・帳簿の数字・営業の数字）。 */
-function NewDecision({ onStarted }: { onStarted: (id: string) => void }) {
-  const [topic, setTopic] = useState('');
+/** 新しい相談（お題・添付・ターン数・突き合わせ・帳簿の数字・営業の数字）。`from` は「もう一度相談する」のもとの相談（前の報告・決めたこと・振り返りを材料にする）。 */
+function NewDecision({ onStarted, from }: { onStarted: (id: string) => void; from?: { id: string; topic: string } }) {
+  const [topic, setTopic] = useState(from?.topic ?? '');
   const [turns, setTurns] = useState<number>(DECISION_LIMITS.turnsDefault);
   const [crossCheck, setCrossCheck] = useState(false);
   // 帳簿を見られる人にだけ出す。既定は入り（第58.25.4節）
@@ -117,7 +119,7 @@ function NewDecision({ onStarted }: { onStarted: (id: string) => void }) {
   const start = () => {
     setError(null);
     setBusy('始めています');
-    api.decisions.start({ topic, turns, crossCheck, fileIds: files.map((f) => f.id), books, sales })
+    api.decisions.start({ topic, turns, crossCheck, fileIds: files.map((f) => f.id), books, sales, ...(from ? { fromId: from.id } : {}) })
       .then((r) => onStarted(r.id))
       .catch((e) => { setError(describeError(e, '始められませんでした')); setBusy(null); });
   };
@@ -164,6 +166,7 @@ function merge(d: DecisionDetail, ev: DecisionStreamEvent): DecisionDetail {
     ...d,
     rev: Math.max(d.rev, ev.rev),
     session: ev.session ? { ...d.session, ...ev.session } : d.session,
+    follow: ev.follow ?? d.follow,
     materials: upsert(d.materials, ev.materials, (m) => String(m.no)).sort((a, b) => a.no - b.no),
     turns: upsert(d.turns, ev.turns, (t) => t.id).sort((a, b) => a.seq - b.seq),
     claims: upsert(d.claims, ev.claims, (c) => c.code),
@@ -174,13 +177,14 @@ function merge(d: DecisionDetail, ev: DecisionStreamEvent): DecisionDetail {
 type Mode = 'flow' | 'order' | 'lean';
 
 /** 相談の画面。 */
-function DecisionView({ id, onBack }: { id: string; onBack: () => void }) {
+function DecisionView({ id, onBack, onOpen }: { id: string; onBack: () => void; onOpen: (id: string) => void }) {
   const [data, setData] = useState<DecisionDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>('flow');
   const [debate, setDebate] = useState<number | 'compare'>(1);
   const [focus, setFocus] = useState<string | null>(null);
+  const [again, setAgain] = useState(false);
   const revRef = useRef(0);
 
   const load = useCallback(() => {
@@ -189,9 +193,11 @@ function DecisionView({ id, onBack }: { id: string; onBack: () => void }) {
   useEffect(load, [load]);
 
   const running = !!data && RUNNING.has(data.session.status);
+  // 確かめることを作っているあいだも、できたらすぐ出せるように受け取る（第43.20.5節）
+  const live = running || data?.follow.state === 'making';
   // 動いているあいだは差分を受け取り続ける。切れたら、最後に受け取った番号からつなぎ直す
   useEffect(() => {
-    if (!running) return;
+    if (!live) return;
     let stop: (() => void) | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let closed = false;
@@ -203,7 +209,7 @@ function DecisionView({ id, onBack }: { id: string; onBack: () => void }) {
     };
     open();
     return () => { closed = true; stop?.(); if (timer) clearTimeout(timer); };
-  }, [id, running]);
+  }, [id, live]);
 
   const act = (p: Promise<unknown>, fail: string) => {
     setNote(null);
@@ -235,6 +241,8 @@ function DecisionView({ id, onBack }: { id: string; onBack: () => void }) {
       </div>
       <Materials data={data} />
       {s.report && <Report data={data} onFocus={(code) => { setFocus(code); setMode('flow'); setDebate(code.startsWith('2:') ? 2 : 1); }} />}
+      {s.report && !running && <DecisionFollowCard data={data} act={act} onAgain={() => setAgain(true)} />}
+      {again && <NewDecision from={{ id: s.id, topic: s.question || s.topic }} onStarted={onOpen} />}
       {data.mine && <Controls data={data} running={running} act={act} />}
       {note && <p className="error">{note}</p>}
       <div className="row wrap dcs-modes">

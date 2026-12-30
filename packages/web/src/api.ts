@@ -37,7 +37,7 @@ import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSam
   Contract, ContractSettings, SalesDocsSettings, SalesDocument, SalesOrder, SalesSuggestions, TaxRateEntry, ReservableItem, ReservableKind, Reservation, ReservationRule, ReservationSeries, Subsidy, SubsidyContact, SubsidyProfile, SubsidyStatus, Member, MemberPoint, MemberRank, MemberReward, MemberSettings, MemberAudience, MemberMessage,
   WebReviewApis, WebReviewCandidates, WebReviewEvent, WebReviewReport, WebReviewReportBrief, WebReviewSettings, WebReviewStatus, WebReviewFinding, WebReviewFindingStatus, WebPageMetrics,
   EffectFigures, EffectPeriod, EffectReport, EffectReportBrief, SlideDeckFormat, SlideDeckKind, SlideDeckSharing, SlideDeckSummary, SlideThemeSummary,
-  DecisionDetail, DecisionMaterial, DecisionPerson, DecisionStreamEvent, DecisionSummary, TextSize,
+  DecisionChoice, DecisionDetail, DecisionMaterial, DecisionPerson, DecisionStreamEvent, DecisionSummary, TextSize,
 } from '@m2office/shared';
 import { debugMode, recordCall } from './debug.js';
 import type { HealthViewRow } from './health-panel.js';
@@ -2695,7 +2695,7 @@ export const api = {
     /** 自分の相談と、共有された相談。`offset` から 1 ページ分と、すべての数（第6.8節 原則 u14）。 */
     list: (offset = 0) => call<{ items: DecisionSummary[]; total: number }>(`/decisions${offset > 0 ? `?offset=${offset}` : ''}`),
     /** 相談を始める（討論はワーカーが進める）。添付は先に `uploadFile` で上げた ID。 */
-    start: (input: { topic: string; turns?: number; crossCheck?: boolean; fileIds?: string[]; books?: boolean; sales?: boolean }) =>
+    start: (input: { topic: string; turns?: number; crossCheck?: boolean; fileIds?: string[]; books?: boolean; sales?: boolean; fromId?: string }) =>
       call<{ id: string }>('/decisions', { method: 'POST', body: JSON.stringify(input) }),
     /** 相談の中身（全文・主張・優勢の推移・材料）。 */
     get: (id: string) => call<DecisionDetail>(`/decisions/${encodeURIComponent(id)}`),
@@ -2709,6 +2709,15 @@ export const api = {
     dig: (id: string, issue: string, turns: number) => call<{ ok: true }>(`/decisions/${encodeURIComponent(id)}/dig`, { method: 'POST', body: JSON.stringify({ issue, turns }) }),
     addMaterial: (id: string, fileId: string) => call<{ material: DecisionMaterial }>(`/decisions/${encodeURIComponent(id)}/materials`, { method: 'POST', body: JSON.stringify({ fileId }) }),
     share: (id: string, userIds: string[]) => call<{ ok: true }>(`/decisions/${encodeURIComponent(id)}/shares`, { method: 'PUT', body: JSON.stringify({ userIds }) }),
+    /** 決めたことを記録する（第43.20.4節）。 */
+    decide: (id: string, input: { choice: DecisionChoice; note: string; until?: string }) => call<{ ok: true }>(`/decisions/${encodeURIComponent(id)}/decide`, { method: 'POST', body: JSON.stringify(input) }),
+    /** 確かめることを、言葉で直す。 */
+    fixChecks: (id: string, text: string) => call<{ ok: true }>(`/decisions/${encodeURIComponent(id)}/checks`, { method: 'POST', body: JSON.stringify({ text }) }),
+    answerCheck: (id: string, checkId: string, text: string) => call<{ ok: true }>(`/decisions/${encodeURIComponent(id)}/checks/${encodeURIComponent(checkId)}/answer`, { method: 'POST', body: JSON.stringify({ text }) }),
+    setLookOn: (id: string, on: string) => call<{ ok: true; on: string }>(`/decisions/${encodeURIComponent(id)}/look-on`, { method: 'PUT', body: JSON.stringify({ on }) }),
+    stopLookback: (id: string) => call<{ ok: true }>(`/decisions/${encodeURIComponent(id)}/look-on`, { method: 'DELETE' }),
+    /** 決めたことから、プロジェクトの計画の案を作る。 */
+    makeProject: (id: string) => call<{ ok: true; projectId: string }>(`/decisions/${encodeURIComponent(id)}/project`, { method: 'POST', body: '{}' }),
     trash: (id: string) => call<{ ok: true }>(`/decisions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     /**
      * 討論の差分を受け取り続ける（SSE。仕様書 第43.11.2節）。

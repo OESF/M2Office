@@ -9,7 +9,7 @@ import type { ProjectSourceKind, SalesOrder } from '@m2office/shared';
 import type { CrmService } from '../crm/service.js';
 import type { SalesDocService } from '../sales-docs/service.js';
 import type { DecisionService } from '../decisions/service.js';
-import type { ProjectServiceDeps, ProjectViewer } from './service.js';
+import type { ProjectService, ProjectServiceDeps, ProjectViewer } from './service.js';
 
 type Access = (tenantId: string, userId: string) => Promise<unknown>;
 
@@ -88,6 +88,23 @@ export function projectDecisionsFrom(service: DecisionService, access: Access) {
     outcome: async (who: ProjectViewer, id: string): Promise<{ status: string; verdict: string | null } | null> => {
       const d = await service.detail(who, id);
       return d ? { status: d.session.status, verdict: d.session.report?.verdict ?? null } : null;
+    },
+    /** 決めたことのうち、進める・見送るの別だけ（一言は渡さない。第43.20.4節） */
+    choice: (who: ProjectViewer, id: string) => service.choiceFor(who, id),
+  };
+}
+
+/**
+ * 意思決定支援の「プロジェクトにする」に渡す口を作る（第43.20.4節）。頼んだ人の権限で計画の案を作る。
+ *
+ * @param service 使うときに引く（意思決定支援とプロジェクト管理は、互いに頼み合うため）
+ */
+export function decisionProjectsFrom(service: () => ProjectService, access: Access) {
+  return {
+    can: async (who: ProjectViewer): Promise<boolean> => !!(await access(who.tenantId, who.userId).catch(() => null)),
+    async plan(who: ProjectViewer, request: string): Promise<{ projectId: string } | { error: string }> {
+      const r = await service().planFromGoal(who, { request, answers: '（聞きたいことがあれば、確かめる作業として計画に入れてください）' });
+      return r.status === 'created' ? { projectId: r.projectId } : { error: r.status === 'error' ? r.reason : '計画の案を作るのに足りないことがあります。プロジェクトの画面から作ってください' };
     },
   };
 }

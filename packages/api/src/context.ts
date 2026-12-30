@@ -20,7 +20,7 @@ import {
   defaultGeminiModels, ConnectionCredentials, type ConnectionAuthProvider,
   PostgresChatInboxStore, type ChatInboxStore,
   CardService, PostgresContactStore, cardsAccess, type ContactStore, GoogleContactsService, TerminalService, PostgresTerminalStore, BadgeService, PostgresBadgeStore, BulkMailService, PostgresBulkMailStore, NoticeService, PostgresNoticeStore, MemoService, PostgresMemoStore, ExtTableService, PostgresExtRecordStore, type ExtRecordStore, PostgresExtensionVersionStore, type ExtensionVersionStore, ExtensionBuilder, ExtRuleRunner, PostgresRuleFiringStore, PostgresExtensionUsageStore, type ExtensionUsageStore, PostgresExtCalcCheckStore, type ExtCalcCheckStore, geocoderFromUrl,
-  LawBulletinService, LawGaps, PostgresLawNoticeStore, PostgresLawBulletinStore, PostgresLawWatchStore, type LawBulletinStore, type LawWatchStore, lawFactsFrom, officialPageReader, InventoryService, InventoryWatch, InventoryBookings, InventoryPublisher, InventorySales, PostgresSalesStore, ExternalApps, PostgresAppStore, AppLinks, AppKnowledgeSearch, SecurityWatch, PostgresSecurityStore, googleLoginAccessFrom, PostgresRuntimeBeatStore, DeliveryService, PostgresDeliveryStore, DELIVERY_SEND, PostgresSlideImageHost, PostgresSlideDeckStore, SlideDeckService, PostgresSlideThemeStore, SlideThemeService, openMailbox, JanLookupService, PostgresInventoryStore, inventoryAccess, ColumnService, PostgresColumnStore, InquiryService, PostgresInquiryStore, inquiriesAccess, contactBookFrom, CompetitorService, PostgresCompetitorStore, competitorsAccess, crawlerUserAgent, isLocalPolicy, AnnouncementService, PostgresAnnouncementStore, announcementsAccess, ContractService, PostgresContractStore, contractsAccess, SalesDocService, PostgresSalesDocStore, salesDocsAccess, salesInventoryFrom, CONTRACT_REVIEW_AGENT_ID, ReservationService, PostgresReservationStore, reservationsAccess, SubsidyService, PostgresSubsidyStore, MockResearchProvider, subsidiesAccess, DecisionService, PostgresDecisionStore, decisionsAccess, MemberService, PostgresMemberStore, membersAccess, PrintDesignService, PostgresPrintDesignStore, printDesignsAccess, withAiUsage, MailService, MailWatch, PostgresMailStore, LibraryService, LibraryMailWatch, LibraryKeeper, PostgresLibraryStore, libraryAccess, libraryReaderFor, libraryContactOf, CanvaService, HttpCanvaApi, MockCanvaApi, PostgresCanvaConnectionStore, MEMBER_LINE_SEND, LineApiVerifier, MockLineVerifier, JGrantsApi, MockJGrants, signageForAnnouncements, ANNOUNCEMENT_PUBLISH, WEB_COLUMN_PLACE, announcementMailFrom, SiteUpdateService, CompanyDesignService, PostgresCompanyDesignStore, PostgresSiteEditStore, PostgresWordPressUserStore, siteUpdatesAccess, SITE_UPDATE_APPLY, WebReviewService, PostgresWebReviewStore, webReviewAccess, WEB_REVIEW_REQUEST, EffectService, PostgresEffectStore, KnowledgeGaps, PostgresKnowledgeGapStore, PostgresSystemLogStore, SystemLogSink, attachLogSink, webReviewColumnsFrom, webReviewEventsFrom, inquiryCountsFrom, competitorLinksFrom, ColumnPlanner, columnMaterialsFrom, HttpPageFetcher, webColumnsAccess, ColumnSignageService, PostgresColumnSignageStore, signageForColumns, HrService, PostgresHrStore, hrAccess, SignageService, SignageInterrupts, PostgresSignageStore, signageAccess, applyStockChanges, AttendanceService, PostgresAttendanceStore, PayrollService, PostgresPayrollStore, LiveLawBook, LaborCalendar, YearEndService, PostgresYeaStore, SocialInsuranceService, PostgresSocialStore, LaborInsuranceService, PostgresLaborStore, ShiftService, PostgresShiftStore, HrBooksExport,
+  LawBulletinService, LawGaps, PostgresLawNoticeStore, PostgresLawBulletinStore, PostgresLawWatchStore, type LawBulletinStore, type LawWatchStore, lawFactsFrom, officialPageReader, InventoryService, InventoryWatch, InventoryBookings, InventoryPublisher, InventorySales, PostgresSalesStore, ExternalApps, PostgresAppStore, AppLinks, AppKnowledgeSearch, SecurityWatch, PostgresSecurityStore, googleLoginAccessFrom, PostgresRuntimeBeatStore, DeliveryService, PostgresDeliveryStore, DELIVERY_SEND, PostgresSlideImageHost, PostgresSlideDeckStore, SlideDeckService, PostgresSlideThemeStore, SlideThemeService, openMailbox, JanLookupService, PostgresInventoryStore, inventoryAccess, ColumnService, PostgresColumnStore, InquiryService, PostgresInquiryStore, inquiriesAccess, contactBookFrom, CompetitorService, PostgresCompetitorStore, competitorsAccess, crawlerUserAgent, isLocalPolicy, AnnouncementService, PostgresAnnouncementStore, announcementsAccess, ContractService, PostgresContractStore, contractsAccess, SalesDocService, PostgresSalesDocStore, salesDocsAccess, salesInventoryFrom, CONTRACT_REVIEW_AGENT_ID, ReservationService, PostgresReservationStore, reservationsAccess, SubsidyService, PostgresSubsidyStore, MockResearchProvider, subsidiesAccess, DecisionService, PostgresDecisionStore, decisionNumbersFrom, decisionProjectsFrom, decisionsAccess, MemberService, PostgresMemberStore, membersAccess, PrintDesignService, PostgresPrintDesignStore, printDesignsAccess, withAiUsage, MailService, MailWatch, PostgresMailStore, LibraryService, LibraryMailWatch, LibraryKeeper, PostgresLibraryStore, libraryAccess, libraryReaderFor, libraryContactOf, CanvaService, HttpCanvaApi, MockCanvaApi, PostgresCanvaConnectionStore, MEMBER_LINE_SEND, LineApiVerifier, MockLineVerifier, JGrantsApi, MockJGrants, signageForAnnouncements, ANNOUNCEMENT_PUBLISH, WEB_COLUMN_PLACE, announcementMailFrom, SiteUpdateService, CompanyDesignService, PostgresCompanyDesignStore, PostgresSiteEditStore, PostgresWordPressUserStore, siteUpdatesAccess, SITE_UPDATE_APPLY, WebReviewService, PostgresWebReviewStore, webReviewAccess, WEB_REVIEW_REQUEST, EffectService, PostgresEffectStore, KnowledgeGaps, PostgresKnowledgeGapStore, PostgresSystemLogStore, SystemLogSink, attachLogSink, webReviewColumnsFrom, webReviewEventsFrom, inquiryCountsFrom, competitorLinksFrom, ColumnPlanner, columnMaterialsFrom, HttpPageFetcher, webColumnsAccess, ColumnSignageService, PostgresColumnSignageStore, signageForColumns, HrService, PostgresHrStore, hrAccess, SignageService, SignageInterrupts, PostgresSignageStore, signageAccess, applyStockChanges, AttendanceService, PostgresAttendanceStore, PayrollService, PostgresPayrollStore, LiveLawBook, LaborCalendar, YearEndService, PostgresYeaStore, SocialInsuranceService, PostgresSocialStore, LaborInsuranceService, PostgresLaborStore, ShiftService, PostgresShiftStore, HrBooksExport,
   type SecretBox, type GeminiModels,
   PostgresDemoStore, demoSubdomain, isDemoTenantId, seedDemoCompany, BUILTIN_EXTENSIONS, type DemoStore,
   type FileStore, type TenantExtensions, type HelpArticle, type ManualMeta, type LlmProvider, type Logger, type Repository, type WorkspaceConnector, aiUsageMeterFromEnv, setEnqueueAiGuard, appPath,
@@ -761,9 +761,10 @@ export function buildDeps(): AppDeps {
     store: new PostgresChatEntranceStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
     repo, entries: async (tenantId) => (await hub.forTenant(tenantId)).entries, checks: scheduleChecks({ repo, hub, connector }), logger: log,
   });
+  const inquiryStore = new PostgresInquiryStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office');
   const inquiries = {
     service: new InquiryService({
-      store: new PostgresInquiryStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
+      store: inquiryStore,
       repo, llmFor: (tenantId) => ai.llmFor(tenantId), contacts: contactBookFrom(contactStore, cardsAccess(repo)), logger: log,
       // 窓口のアカウント（第33.18節）。見本の会社では見本の箱
       mailbox: { repo, box, sourceFor: (tenantId) => connector.sourceFor(tenantId), agent: googleAgent.mailbox },
@@ -1006,7 +1007,7 @@ export function buildDeps(): AppDeps {
     }),
   });
   // プロジェクト管理（内蔵の拡張。仕様書 第62章）
-  const projects = new ProjectService({
+  const projects: ProjectService = new ProjectService({
     store: new PostgresProjectStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
     repo, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log,
     // メンバーの予定の埋まり具合と本人のカレンダー（第62.18.5節・第62.18.6節）、受注からの計画（第62.18.8節）、意思決定支援への相談（第62.18.9節）
@@ -1088,10 +1089,14 @@ export function buildDeps(): AppDeps {
     access: subsidiesAccess(repo),
   };
   // 意思決定支援（内蔵の拡張。仕様書 第43章）。推論は会社の AI の方針に従う（ローカルの方針ならローカル AI）
-  const decisions = {
+  const memberStore = new PostgresMemberStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office');
+  const decisions: { service: DecisionService; access: ReturnType<typeof decisionsAccess> } = {
     service: new DecisionService({
       store: new PostgresDecisionStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
       repo, files, logger: log, llmFor: (tenantId) => ai.llmFor(tenantId), books: accounting.decisionBooks, sales: decisionSales(crm, repo),
+      // 決めたことの振り返りで読む数字と、「プロジェクトにする」（第43.20節）
+      numbers: decisionNumbersFrom(repo, () => ({ accounting, orders: salesDocs.service.deps.store, crm, inquiries: inquiryStore, inventory: inventoryStore, members: memberStore, web: webReviewStore, projects })),
+      projects: decisionProjectsFrom(() => projects, (tenantId, userId) => projects.access(tenantId, userId)),
     }),
     access: decisionsAccess(repo),
   };
@@ -1100,7 +1105,7 @@ export function buildDeps(): AppDeps {
   const mockLineVerifier = new MockLineVerifier();
   const members = {
     service: new MemberService({
-      store: new PostgresMemberStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
+      store: memberStore,
       repo, logger: log, lineFor: (tenantId) => (connector.sourceFor(tenantId) === 'mock' ? mockLineVerifier : lineVerifier),
       // 会員への LINE の知らせ（第40.18節）。会社の LINE 公式アカウントで、承認の後に送る
       line: { repo, box, sourceFor: (tenantId) => connector.sourceFor(tenantId) },
@@ -1207,9 +1212,10 @@ export function buildDeps(): AppDeps {
     }).catch((err: unknown) => log.warn('見本の会社のメールの見回りに失敗しました', { err })).finally(() => { mailMockBusy = false; });
   }, Number(process.env['MAIL_POLL_MS'] ?? 60_000)).unref();
   // Webの分析（内蔵の拡張。仕様書 第34章）。担当の許可（アナリティクスと Search Console の読み取りだけ）で読む
+  const webReviewStore = new PostgresWebReviewStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office');
   const webReview = {
     service: new WebReviewService({
-      store: new PostgresWebReviewStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
+      store: webReviewStore,
       repo, data: { repo, box, sourceFor: (tenantId) => connector.sourceFor(tenantId), agent: googleAgent.mailbox }, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log,
       // 公開されたコラムの数字を読む（段 2。第34.19節）
       columns: webReviewColumnsFrom({ store: columns.service.store, repo, box }),

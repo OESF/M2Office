@@ -13,8 +13,8 @@
 import { ANSWER_GUARD, material } from '../llm/material.js';
 import { randomUUID } from 'node:crypto';
 import {
-  DECISIONS_EXTENSION_ID, DECISION_LIMITS, canUseAgent, clampDecisionTurns,
-  type DecisionDetail, type DecisionMaterial, type DecisionMaterialKind, type DecisionPerson, type DecisionSettings, type DecisionStartInput, type DecisionStreamEvent,
+  DECISIONS_EXTENSION_ID, DECISION_CHOICE_LABELS, DECISION_LIMITS, canUseAgent, clampDecisionTurns,
+  type DecisionDetail, type DecisionFollow, type DecisionMaterial, type DecisionOutcome, type DecisionMaterialKind, type DecisionPerson, type DecisionSettings, type DecisionStartInput, type DecisionStreamEvent,
   type DecisionSummary,
 } from '@m2office/shared';
 import type { Repository } from '../repository/types.js';
@@ -29,6 +29,10 @@ import { DECISION_GATHER } from './agents.js';
 import { inBooks, inSales, type DecisionBooksMaterial, type DecisionBooksPort, type DecisionSalesPort } from './books.js';
 import { DecisionEngine } from './engine.js';
 import { parseJsonObject } from './format.js';
+import { DecisionFollowUp, FollowError, followView, scopeOf, type DecideInput } from './follow.js';
+import type { FollowBrief } from './follow-store.js';
+import type { DecisionNumbers } from './numbers.js';
+import { previousMaterials } from './previous.js';
 import type { DecisionStore, StoredDecision } from './store.js';
 
 /** 操作する人。 */
@@ -48,9 +52,22 @@ export interface DecisionServiceDeps {
   books?: DecisionBooksPort;
   /** 営業の数字を頼む口（顧客管理。第60.18.9節）。無ければ営業の数字を使わない */
   sales?: DecisionSalesPort;
+  /** 決めたことの振り返りで読む数字（第43.20.5節）。無ければ、確かめることはすべて人に聞く */
+  numbers?: DecisionNumbers;
+  /** プロジェクト管理（「プロジェクトにする」。第43.20.4節）。無ければ出さない */
+  projects?: DecisionProjectsPort;
+  now?: () => Date;
   logger?: Logger;
   /** 材料集めの実行を待つ間隔と上限（ミリ秒。自動テストで短くする） */
   gatherPoll?: { everyMs: number; timeoutMs: number };
+}
+
+/** プロジェクト管理に頼めること（「プロジェクトにする」）。 */
+export interface DecisionProjectsPort {
+  /** その人が、プロジェクト管理を使えるか。 */
+  can(who: DecisionViewer): Promise<boolean>;
+  /** 決めたことの文から、計画の案を作る。足りないことは聞き返さず、案の中に作業として入れる。 */
+  plan(who: DecisionViewer, request: string): Promise<{ projectId: string } | { error: string }>;
 }
 
 /** 失敗の理由（画面と秘書にそのまま返す）。 */
@@ -110,6 +127,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export class DecisionService {
   private readonly log: Logger;
   readonly engine: DecisionEngine;
+  /** 決めたことの記録と振り返り */
+  readonly follow: DecisionFollowUp;
   /** 差分を流している人が帳簿を見られるかの覚え（{@link BOOKS_RECHECK_MS}） */
   private readonly seen = new Map<string, { ok: boolean; at: number }>();
 
@@ -122,6 +141,98 @@ export class DecisionService {
       notify: (tenantId, s, title, body) => this.notify(tenantId, s, title, body),
       logger: this.log,
     });
+    this.follow = new DecisionFollowUp({
+      store: deps.store, llmFor: deps.llmFor, ...(deps.numbers ? { numbers: deps.numbers } : {}), log: this.log,
+      notify: (tenantId, s, title, body) => this.notify(tenantId, s, title, body),
+      active: async (tenantId, userId) => (await deps.repo.findUserById(tenantId, userId))?.status === 'active' && !!(await decisionsAccess(deps.repo)(tenantId, userId)),
+    });
+  }
+
+  private now(): Date { return this.deps.now?.() ?? new Date(); }
+
+  /** 画面に渡す、決めたことと振り返り。見える人の名前は、始めた人だけに渡す。 */
+  private async followOf(who: DecisionViewer, s: StoredDecision): Promise<DecisionFollow> {
+    const mine = s.createdBy === who.userId;
+    const names = mine && s.sharedWith.length ? await this.deps.repo.listUsers(who.tenantId) : [];
+    return followView(await this.deps.store.follow.get(who.tenantId, s.id), {
+      viewers: names.filter((u) => s.sharedWith.includes(u.id)).map((u) => u.displayName || u.email),
+      canProject: mine && !!this.deps.projects && await this.deps.projects.can(who).catch(() => false),
+    });
+  }
+
+  /** 記録と振り返りの操作。受け付けられないときの理由を、画面と秘書に返せる形にする。 */
+  private async following<T>(fn: () => Promise<T>): Promise<T> {
+    try { return await fn(); } catch (err) { throw err instanceof FollowError ? new DecisionError(err.message) : err; }
+  }
+
+  /**
+   * 決めたことを記録する（始めた人だけ。第43.20.4節）。
+   *
+   * @throws {DecisionError} 討論が終わっていない・選び方が正しくない・いつまでかが無い
+   */
+  async decide(who: DecisionViewer, id: string, input: DecideInput): Promise<DecisionOutcome> {
+    const s = await this.own(who, id);
+    if (s.status !== 'done' && s.status !== 'stopped') throw new DecisionError('討論が終わってから記録できます', 409);
+    const o = await this.following(() => this.follow.decide(who.tenantId, s, input, who.userId, this.now()));
+    await this.audit(who, 'decision.decide', id, { choice: o.choice });
+    return o;
+  }
+
+  /** 確かめることを、本人の言葉で直す（始めた人だけ）。 */
+  async fixChecks(who: DecisionViewer, id: string, text: string): Promise<void> {
+    await this.own(who, id);
+    await this.following(() => this.follow.fix(who.tenantId, id, text));
+    await this.audit(who, 'decision.checks', id);
+  }
+
+  /** 人に聞くことへの答えを残す（始めた人だけ）。 @returns 何への答えか */
+  async answerCheck(who: DecisionViewer, id: string, checkId: string, text: string): Promise<string> {
+    await this.own(who, id);
+    const what = await this.following(() => this.follow.answer(who.tenantId, id, checkId, text));
+    await this.audit(who, 'decision.answer', id);
+    return what;
+  }
+
+  /** 振り返る日を変える（始めた人だけ）。 @returns 決めた日 */
+  async setLookOn(who: DecisionViewer, id: string, on: unknown): Promise<string> {
+    await this.own(who, id);
+    const day = await this.following(() => this.follow.setLookOn(who.tenantId, id, on, this.now()));
+    await this.audit(who, 'decision.look_on', id, { on: day });
+    return day;
+  }
+
+  /** もう振り返らない（始めた人だけ）。 */
+  async stopLookback(who: DecisionViewer, id: string): Promise<void> {
+    await this.own(who, id);
+    await this.following(() => this.follow.stop(who.tenantId, id));
+    await this.audit(who, 'decision.look_stop', id);
+  }
+
+  /**
+   * 決めたことから、プロジェクトの計画の案を作る（第43.20.4節）。頼まれたときだけ。
+   *
+   * @throws {DecisionError} 進めると決めていない・プロジェクト管理を使えない・案を作れない
+   */
+  async makeProject(who: DecisionViewer, id: string): Promise<{ projectId: string }> {
+    const s = await this.own(who, id);
+    const f = await this.deps.store.follow.get(who.tenantId, id);
+    const o = f?.outcomes[0];
+    if (!o || (o.choice !== 'go' && o.choice !== 'conditional')) throw new DecisionError('「進める」か「条件をつけて進める」と記録した相談だけ、プロジェクトにできます', 409);
+    if (f!.projectId) return { projectId: f!.projectId };
+    if (!this.deps.projects || !(await this.deps.projects.can(who))) throw new DecisionError('プロジェクト管理を使えません', 403);
+    const steps = s.report?.sections.find((x) => x.heading === '進めるなら')?.body ?? '';
+    const r = await this.deps.projects.plan(who, [`「${s.question || s.topic.slice(0, 200)}」について、${DECISION_CHOICE_LABELS[o.choice]}と決めた。これを進める。`, ...(o.note ? [`条件や理由: ${o.note}`] : []), ...(steps ? [`進め方の材料:\n${steps}`] : [])].join('\n'));
+    if ('error' in r) throw new DecisionError(r.error, 409);
+    await this.deps.store.follow.set(who.tenantId, id, { projectId: r.projectId });
+    await this.audit(who, 'decision.project', id, { projectId: r.projectId });
+    return r;
+  }
+
+  /** プロジェクトの記録に残す、進める・見送るの別（第43.20.4節）。一言は渡さない。先に延ばしたものと、記録の無いものは `null`。 */
+  async choiceFor(who: DecisionViewer, id: string): Promise<{ id: string; label: '進める' | '見送る' } | null> {
+    const s = await this.visible(who, id);
+    const o = s ? (await this.deps.store.follow.get(who.tenantId, id))?.outcomes[0] : null;
+    return o && o.choice !== 'later' ? { id: o.id, label: o.choice === 'drop' ? '見送る' : '進める' } : null;
   }
 
   private async audit(who: DecisionViewer, action: string, targetId: string, detail: Record<string, unknown> = {}): Promise<void> {
@@ -203,7 +314,8 @@ export class DecisionService {
     if (!aiAvailable(llm)) throw new DecisionError('AI が使えないため、討論を始められません（管理者ページの「接続」で AI を設定してください）', 409);
     const books = input.books !== false && (await this.canUseBooks(who)) ? 'asked' : 'off';
     const sales = input.sales !== false && (await this.canUseSales(who)) ? 'asked' : 'off';
-    const s = await this.deps.store.create(who.tenantId, { createdBy: who.userId, topic, turns: clampDecisionTurns(input.turns), crossCheck: !!input.crossCheck, fileIds, books, sales });
+    const from = input.fromId ? await this.own(who, input.fromId) : null;
+    const s = await this.deps.store.create(who.tenantId, { createdBy: who.userId, topic, turns: clampDecisionTurns(input.turns), crossCheck: !!input.crossCheck, fileIds, books, sales, ...(from ? { fromId: from.id } : {}) });
     await this.audit(who, 'decision.start', s.id, { turns: s.turns, crossCheck: s.crossCheck, files: fileIds.length, books: books !== 'off', sales: sales !== 'off' });
     return s;
   }
@@ -223,11 +335,12 @@ export class DecisionService {
    *
    * @remarks ブリーフはメールや Chat にも届くため、見立てに額や率が入っていれば見立てを渡さない（相談の画面で読む）
    */
-  async brief(who: DecisionViewer, now: Date = new Date()): Promise<{ id: string; question: string; verdict: string | null }[]> {
-    return (await this.deps.store.forBrief(who.tenantId, who.userId, now)).map((s) => {
+  async brief(who: DecisionViewer, now: Date = this.now()): Promise<{ finished: { id: string; question: string; verdict: string | null }[] } & FollowBrief> {
+    const finished = (await this.deps.store.forBrief(who.tenantId, who.userId, now)).map((s) => {
       const verdict = s.report?.verdict ?? '';
       return { id: s.id, question: s.question || s.topic.slice(0, 80), verdict: verdict && !FIGURE.test(verdict) ? verdict : null };
     });
+    return { finished, ...await this.deps.store.follow.forBrief(who.tenantId, who.userId, now, DecisionFollowUp.undecidedBefore(now)) };
   }
 
   /** 相談の中身（見られなければ `null`）。 */
@@ -237,15 +350,18 @@ export class DecisionService {
     // 差分の始めから読み、通し番号も一緒に返す（画面はこれより後の差分を受け取る）
     const all = await this.deps.store.changes(who.tenantId, id, 0);
     return {
-      session: publicSession(s), materials: all.materials ?? [], turns: all.turns ?? [], claims: all.claims ?? [], issueStates: all.issueStates ?? [],
+      session: publicSession(s), materials: all.materials ?? [], turns: all.turns ?? [], claims: all.claims ?? [], issueStates: all.issueStates ?? [], follow: await this.followOf(who, s),
       mine: s.createdBy === who.userId, rev: all.rev,
     };
   }
 
   /** `since` より後の差分（画面に流す。見られなければ `null`）。 */
   async changes(who: DecisionViewer, id: string, since: number): Promise<DecisionStreamEvent | null> {
-    if (!(await this.visible(who, id, true))) return null;
+    const s = await this.visible(who, id, true);
+    if (!s) return null;
     const ev = await this.deps.store.changes(who.tenantId, id, since);
+    // 決めたことと振り返りが動くのは討論の後だけなので、討論の間の差分には添えない
+    if (ev.session && (ev.session.status === 'done' || ev.session.status === 'stopped')) ev.follow = await this.followOf(who, s);
     if (ev.session) ev.session = publicSession(ev.session as StoredDecision);
     return ev;
   }
@@ -432,6 +548,18 @@ export class DecisionService {
    * 材料を集め、営業の数字（第60.18.9節）と帳簿の数字を足す（第58.25節）。帳簿の数字は、材料集めの業務（推論と、業務の実行の記録）を通さない。
    */
   private async gatherAll(tenantId: string, s: StoredDecision, framing: { question: string; viewpoints: string[] }, onProgress: (text: string) => Promise<void>): Promise<{ materials: DecisionMaterial[]; missing: string[] }> {
+    const got = await this.gatherNumbers(tenantId, s, framing, onProgress);
+    // 前の判断は、数字を使う相談かが決まってから入れる（使わない相談には、数字を外して入れる。第43.20.7節）
+    const now = await this.deps.store.get(tenantId, s.id);
+    if (!now || now.stopRequested || now.trashedAt) return got;
+    const previous = await previousMaterials(this.deps.store, await this.deps.llmFor(tenantId), tenantId, now, framing.question, scopeOf(now)).catch((err: unknown) => {
+      this.log.warn('前の判断を材料にできませんでした', { tenantId, sessionId: s.id, err: err instanceof Error ? err.message : String(err) });
+      return [];
+    });
+    return { ...got, materials: [...got.materials, ...previous] };
+  }
+
+  private async gatherNumbers(tenantId: string, s: StoredDecision, framing: { question: string; viewpoints: string[] }, onProgress: (text: string) => Promise<void>): Promise<{ materials: DecisionMaterial[]; missing: string[] }> {
     const got = await this.addSales(tenantId, s, await this.gather(tenantId, s, framing, onProgress));
     if (s.books === 'off' || !this.deps.books) return got;
     await onProgress('帳簿の数字を計算しています');
@@ -515,7 +643,7 @@ export class DecisionService {
 
 /** 画面に出さない欄を外す。 */
 export function publicSession(s: StoredDecision): DecisionDetail['session'] {
-  const { fileIds: _f, gatherRunId: _g, pending: _p, stopRequested: _s, workerAt: _w, trashedAt: _t, reportedAt: _r, briefedAt: _b, ...rest } = s;
+  const { fileIds: _f, gatherRunId: _g, pending: _p, stopRequested: _s, workerAt: _w, trashedAt: _t, reportedAt: _r, briefedAt: _b, fromId: _o, choice: _c, ...rest } = s;
   return rest;
 }
 
@@ -574,8 +702,40 @@ export class DecisionRunner {
     }
   }
 
+  private making: Promise<void> | null = null;
+
+  /**
+   * 記録したばかりの判断の、確かめることを裏で作る（第43.20.5節）。前の分がまだ動いていれば、何もしない。
+   *
+   * @remarks 決めたことの記録は 1 日に何件も無いので、会社を順に 1 つずつ見る
+   */
+  makeChecks(now: Date = new Date()): void {
+    this.making ??= this.eachTenant('確かめることを作れませんでした', (id) => this.service.follow.make(id, now)).finally(() => { this.making = null; });
+  }
+
+  /** 目安の見張りと、振り返り（1 時間に 1 回。第43.20.6節）。 */
+  async patrol(now: Date = new Date()): Promise<void> {
+    await this.eachTenant('決めたことの振り返りができませんでした', async (id) => {
+      const r = await this.service.follow.patrol(id, now);
+      if (r.crossed + r.lookbacks + r.asked + r.later > 0) this.opts.logger?.info('決めたことの振り返りを進めました', { tenantId: id, ...r });
+    });
+  }
+
+  /** 意思決定支援を使っている会社を順に見る。会社ごとの失敗は、ほかの会社を止めない。 */
+  private async eachTenant(failed: string, fn: (tenantId: string) => Promise<unknown>): Promise<void> {
+    for (const tenantId of await this.repo.listTenantIds()) {
+      try {
+        if (!(await this.repo.getTenantSettings(tenantId)).decisions?.enabled) continue;
+        await withAiUsage({ purpose: 'worker:decision-follow' }, () => fn(tenantId));
+      } catch (err) {
+        this.opts.logger?.warn(failed, { tenantId, err: err instanceof Error ? err.message : String(err) });
+      }
+    }
+  }
+
   /** 動いている相談が終わるまで待つ（自動テストと、ワーカーを止めるとき）。 */
   async idle(): Promise<void> {
+    await this.making;
     while (this.running.size) await Promise.allSettled([...this.running.values()]);
   }
 }

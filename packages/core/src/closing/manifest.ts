@@ -39,6 +39,7 @@ export interface ExportSheet {
 
 const MY_JOB = 'exists (select 1 from runs r join jobs j on j.id = r.job_id where r.id = t.run_id and r.tenant_id = $1 and j.requested_by = $2)';
 const MY_SESSION = 'exists (select 1 from decision_sessions s where s.id = t.session_id and s.tenant_id = $1 and s.created_by = $2)';
+const MY_CHECK = 'exists (select 1 from decision_checks c join decision_sessions s on s.id = c.session_id where c.id = t.check_id and s.tenant_id = $1 and s.created_by = $2)';
 const MY_EMPLOYEE = 't.employee_id in (select e.id from hr_employees e where e.tenant_id = $1 and e.user_id = $2)';
 const OPEN_KNOWLEDGE = '(t.compartment is null or t.compartment = any($3))';
 const OPEN_PROJECT = "exists (select 1 from projects p where p.id = t.project_id and p.tenant_id = $1 and p.visibility = 'company')";
@@ -97,6 +98,10 @@ export const EXPORT_SHEETS: readonly ExportSheet[] = [
   own('decision_turns', '意思決定支援の討論', 'id', { where: MY_SESSION }),
   own('decision_materials', '意思決定支援の材料', 'session_id', { where: MY_SESSION }),
   own('decision_claims', '意思決定支援の論点', 'session_id', { where: MY_SESSION }),
+  own('decision_outcomes', '意思決定支援の決めたこと', 'session_id', { where: MY_SESSION }),
+  own('decision_checks', '意思決定支援の確かめること', 'session_id', { where: MY_SESSION }),
+  own('decision_check_values', '意思決定支援の確かめた値', 'check_id', { where: MY_CHECK }),
+  own('decision_lookbacks', '意思決定支援の振り返り', 'session_id', { where: MY_SESSION }),
   own('bk_income_returns', '所得税の確定申告の答え', 'owner_user_id'),
   { table: 'exp_items', part: 'mine', label: '自分の経費', where: "(t.person_kind = 'user' and t.person_id = $2)" },
   { table: 'exp_receipts', part: 'mine', label: '自分の経費の領収書', where: MY_EXPENSE, stored: [{ key: (id) => `expense-receipt-${id}` }] },

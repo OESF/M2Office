@@ -1650,6 +1650,12 @@ export class CrmService {
     return { forecast, deals: deals.slice(0, 2000), partial };
   }
 
+  /** 終わった商談の月と額（意思決定支援の振り返りで数える。見せる人を決めたお客様は入れない。第43.20.5節）。 */
+  async closedDeals(tenantId: string): Promise<{ month: string; won: boolean; amount: number | null }[]> {
+    const { deals } = await openBook(this.deps.store, tenantId, await this.stages(tenantId), await this.viewers(tenantId));
+    return deals.filter((d) => d.outcome && d.closedAt).map((d) => ({ month: crmMonth(d.closedAt!), won: d.outcome === 'won', amount: d.amount }));
+  }
+
   /** 会社の営業の数字（意思決定支援に渡す。見せる人を決めたお客様は、だれが頼んでも入れない。第60.18.9節）。 */
   async figures(tenantId: string): Promise<CrmForecastView & { half: CrmReview['figures']; stalled: number }> {
     const book = await openBook(this.deps.store, tenantId, await this.stages(tenantId), await this.viewers(tenantId));

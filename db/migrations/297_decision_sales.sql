@@ -9,4 +9,4 @@
 
 alter table decision_sessions add column if not exists sales text not null default 'off' check (sales in ('off', 'asked', 'used'));
 alter table decision_materials drop constraint if exists decision_materials_kind_check;
-alter table decision_materials add constraint decision_materials_kind_check check (kind in ('attachment', 'company', 'knowledge', 'data', 'drive', 'human', 'books', 'sales'));
+alter table decision_materials add constraint decision_materials_kind_check check (kind in ('attachment', 'company', 'knowledge', 'data', 'drive', 'human', 'books', 'sales')) not valid;

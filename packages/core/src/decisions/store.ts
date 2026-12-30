@@ -8,8 +8,9 @@
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { createPool } from '../repository/pool.js';
+import { BRIEF_AGAIN_MS, BRIEF_FRESH_MS, BRIEF_MAX, MemoryDecisionFollowStore, PostgresDecisionFollowStore, type DecisionFollowStore } from './follow-store.js';
 import type {
-  DecisionBooksUse, DecisionClaim, DecisionComparison, DecisionDig, DecisionEndReason, DecisionIssueState, DecisionMaterial, DecisionReport,
+  DecisionBooksUse, DecisionChoice, DecisionClaim, DecisionComparison, DecisionDig, DecisionEndReason, DecisionIssueState, DecisionMaterial, DecisionReport,
   DecisionReview, DecisionSession, DecisionStage, DecisionStatus, DecisionStreamEvent, DecisionSummary, DecisionTurn, DecisionRole,
 } from '@m2office/shared';
 
@@ -31,14 +32,11 @@ export interface StoredDecision extends DecisionSession {
   reportedAt: string | null;
   /** 朝のブリーフに出した日時（{@link DecisionStore.forBrief} が付ける） */
   briefedAt: string | null;
+  /** もう一度相談したときの、前の相談（第43.20.6節） */
+  fromId: string | null;
+  /** いまの判断（記録が無ければ `null`） */
+  choice: DecisionChoice | null;
 }
-
-/** 朝のブリーフに載せる、報告から日が経ちすぎていない相談（長い休みの後でも載る長さ）。 */
-const BRIEF_DAYS = 14;
-/** 続けて作り直したブリーフに、同じ相談をもう一度載せてよい時間（ミリ秒）。 */
-const BRIEF_AGAIN_MS = 10 * 60_000;
-/** 1 回のブリーフに載せる数。 */
-const BRIEF_MAX = 10;
 
 /** 相談の書き換えられる欄。 */
 export type DecisionPatch = Partial<Pick<StoredDecision,
@@ -58,7 +56,9 @@ export interface DecisionTurnDraft {
 
 /** 置き場。 */
 export interface DecisionStore {
-  create(tenantId: string, d: { createdBy: string; topic: string; turns: number; crossCheck: boolean; fileIds: string[]; books: DecisionBooksUse; sales: DecisionBooksUse }): Promise<StoredDecision>;
+  /** 決めたことの記録と振り返り（第43.20.4節〜第43.20.6節） */
+  readonly follow: DecisionFollowStore;
+  create(tenantId: string, d: { createdBy: string; topic: string; turns: number; crossCheck: boolean; fileIds: string[]; books: DecisionBooksUse; sales: DecisionBooksUse; fromId?: string }): Promise<StoredDecision>;
   get(tenantId: string, id: string): Promise<StoredDecision | null>;
   /** 自分の相談と、共有された相談（ゴミ箱のものは除く）。新しい順。`page` で 1 ページ分だけ返す（既定は 200 件。仕様書 第6.8節 原則 u14）。
    * `books`・`sales` が偽なら、帳簿の数字・営業の数字を使った相談のうち、共有されただけのものを除く（第58.25.5節・第60.18.9節）。 */
@@ -114,6 +114,7 @@ interface SessionRow {
   status: DecisionStatus; end_reason: DecisionEndReason | null; end_note: string; progress: string; missing: unknown; digs: unknown;
   comparison: unknown; report: unknown; review: unknown; reported_at: unknown; briefed_at: unknown; ai: 'local' | 'cloud' | null; cost_jpy: unknown; file_ids: string[] | null; gather_run_id: string | null; pending: unknown;
   stop_requested: boolean; worker_at: unknown; created_at: unknown; updated_at: unknown; trashed_at: unknown; rev: unknown; books: DecisionBooksUse; sales: DecisionBooksUse; shared?: string[] | null;
+  from_id: string | null; choice?: DecisionChoice | null;
 }
 
 const toSession = (r: SessionRow): StoredDecision => ({
@@ -124,7 +125,7 @@ const toSession = (r: SessionRow): StoredDecision => ({
   ai: r.ai, costJpy: r.cost_jpy === null || r.cost_jpy === undefined ? null : Number(r.cost_jpy), books: r.books, sales: r.sales, sharedWith: r.shared ?? [],
   createdAt: iso(r.created_at), updatedAt: iso(r.updated_at), rev: num(r.rev),
   fileIds: r.file_ids ?? [], gatherRunId: r.gather_run_id, pending: (r.pending as DecisionPending | null) ?? null, stopRequested: r.stop_requested,
-  workerAt: isoOrNull(r.worker_at), trashedAt: isoOrNull(r.trashed_at),
+  workerAt: isoOrNull(r.worker_at), trashedAt: isoOrNull(r.trashed_at), fromId: r.from_id, choice: r.choice ?? null,
 });
 
 interface TurnRow {
@@ -155,11 +156,13 @@ interface MaterialRow { no: number; kind: DecisionMaterial['kind']; title: strin
 
 const toMaterial = (r: MaterialRow): DecisionMaterial => ({ no: r.no, kind: r.kind, title: r.title, source: r.source, summary: r.summary, ok: r.ok });
 
-const SESSION_SELECT = `select s.*, coalesce((select array_agg(user_id order by user_id) from decision_shares x where x.session_id = s.id), '{}') as shared from decision_sessions s`;
+const SESSION_SELECT = `select s.*, coalesce((select array_agg(user_id order by user_id) from decision_shares x where x.session_id = s.id), '{}') as shared,
+  (select o.choice from decision_outcomes o where o.session_id = s.id order by o.created_at desc, o.id desc limit 1) as choice from decision_sessions s`;
 
 /** PostgreSQL の置き場。会社ごとに `app.tenant_id` を入れて行単位の制限を効かせる。 */
 export class PostgresDecisionStore implements DecisionStore {
   private readonly pool: pg.Pool;
+  readonly follow: DecisionFollowStore = new PostgresDecisionFollowStore((tenantId, text, params) => this.q(tenantId, text, params));
 
   constructor(connectionString: string) {
     this.pool = createPool(connectionString, { max: 6, name: 'decisions' });
@@ -181,11 +184,11 @@ export class PostgresDecisionStore implements DecisionStore {
     }
   }
 
-  async create(tenantId: string, d: { createdBy: string; topic: string; turns: number; crossCheck: boolean; fileIds: string[]; books: DecisionBooksUse; sales: DecisionBooksUse }): Promise<StoredDecision> {
+  async create(tenantId: string, d: { createdBy: string; topic: string; turns: number; crossCheck: boolean; fileIds: string[]; books: DecisionBooksUse; sales: DecisionBooksUse; fromId?: string }): Promise<StoredDecision> {
     const id = `dcs-${randomUUID()}`;
     await this.q(tenantId,
-      `insert into decision_sessions (id, tenant_id, created_by, topic, turns, cross_check, file_ids, books, sales) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-      [id, tenantId, d.createdBy, d.topic, d.turns, d.crossCheck, d.fileIds, d.books, d.sales]);
+      `insert into decision_sessions (id, tenant_id, created_by, topic, turns, cross_check, file_ids, books, sales, from_id) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+      [id, tenantId, d.createdBy, d.topic, d.turns, d.crossCheck, d.fileIds, d.books, d.sales, d.fromId ?? null]);
     return (await this.get(tenantId, id))!;
   }
 
@@ -334,7 +337,7 @@ export class PostgresDecisionStore implements DecisionStore {
       `${SESSION_SELECT} where s.tenant_id = $1 and s.created_by = $2 and s.trashed_at is null and s.status in ('done', 'stopped') and s.report is not null
          and s.reported_at > $3 and (s.briefed_at is null or s.briefed_at < s.reported_at or s.briefed_at > $4)
        order by s.reported_at desc limit ${BRIEF_MAX}`,
-      [tenantId, userId, new Date(now.getTime() - BRIEF_DAYS * 86_400_000), new Date(now.getTime() - BRIEF_AGAIN_MS)]);
+      [tenantId, userId, new Date(now.getTime() - BRIEF_FRESH_MS), new Date(now.getTime() - BRIEF_AGAIN_MS)]);
     await this.q(tenantId,
       `update decision_sessions set briefed_at = $3 where tenant_id = $1 and id = any($2) and (briefed_at is null or briefed_at < reported_at)`, [tenantId, rows.map((r) => r.id), now]);
     return rows.map(toSession);
@@ -373,7 +376,7 @@ export class PostgresDecisionStore implements DecisionStore {
 /** 一覧の 1 件にする。 */
 export function summaryOf(s: StoredDecision, userId: string): DecisionSummary {
   return {
-    id: s.id, title: s.question || s.topic.slice(0, 80), status: s.status, verdict: s.report?.verdict ?? null, createdBy: s.createdBy,
+    id: s.id, title: s.question || s.topic.slice(0, 80), status: s.status, verdict: s.report?.verdict ?? null, choice: s.choice, createdBy: s.createdBy,
     mine: s.createdBy === userId, createdAt: s.createdAt, updatedAt: s.updatedAt,
   };
 }
@@ -387,22 +390,27 @@ export class MemoryDecisionStore implements DecisionStore {
   readonly claimRows: (DecisionClaim & { tenantId: string; sessionId: string; rev: number })[] = [];
   readonly issueRows: (DecisionIssueState & { tenantId: string; sessionId: string; rev: number })[] = [];
   readonly shares: { tenantId: string; sessionId: string; userId: string }[] = [];
+  readonly follow: MemoryDecisionFollowStore = new MemoryDecisionFollowStore({
+    row: (tenantId, id) => { const s = this.sessions.get(id); return s && s.tenantId === tenantId ? { ...s, finished: ['done', 'stopped'].includes(s.status) && !!s.report } : null; },
+    ids: (tenantId) => [...this.sessions.values()].filter((s) => s.tenantId === tenantId).map((s) => s.id),
+    touch: (tenantId, id, reorder) => { const s = this.sessions.get(id); if (s && s.tenantId === tenantId) { s.rev = this.next(); if (reorder) s.updatedAt = this.now(); } },
+  });
 
   private next(): number { return ++this.revSeq; }
   private now(): string { return new Date().toISOString(); }
 
   private view(s: StoredDecision & { tenantId: string }): StoredDecision {
     const { tenantId: _t, ...rest } = s;
-    return structuredClone({ ...rest, sharedWith: this.shares.filter((x) => x.sessionId === s.id).map((x) => x.userId).sort() });
+    return structuredClone({ ...rest, choice: this.follow.choiceOf(s.id), sharedWith: this.shares.filter((x) => x.sessionId === s.id).map((x) => x.userId).sort() });
   }
 
-  async create(tenantId: string, d: { createdBy: string; topic: string; turns: number; crossCheck: boolean; fileIds: string[]; books: DecisionBooksUse; sales: DecisionBooksUse }): Promise<StoredDecision> {
+  async create(tenantId: string, d: { createdBy: string; topic: string; turns: number; crossCheck: boolean; fileIds: string[]; books: DecisionBooksUse; sales: DecisionBooksUse; fromId?: string }): Promise<StoredDecision> {
     const id = `dcs-${randomUUID()}`;
     const at = this.now();
     this.sessions.set(id, {
       tenantId, id, createdBy: d.createdBy, topic: d.topic, question: '', viewpoints: [], turns: d.turns, crossCheck: d.crossCheck, status: 'queued',
       endReason: null, endNote: '', progress: '', missing: [], digs: [], comparison: null, report: null, review: null, reportedAt: null, briefedAt: null, ai: null, costJpy: null, books: d.books, sales: d.sales, sharedWith: [],
-      createdAt: at, updatedAt: at, rev: this.next(), fileIds: [...d.fileIds], gatherRunId: null, pending: null, stopRequested: false, workerAt: null, trashedAt: null,
+      createdAt: at, updatedAt: at, rev: this.next(), fileIds: [...d.fileIds], gatherRunId: null, pending: null, stopRequested: false, workerAt: null, trashedAt: null, fromId: d.fromId ?? null, choice: null,
     });
     return this.view(this.sessions.get(id)!);
   }
@@ -541,7 +549,7 @@ export class MemoryDecisionStore implements DecisionStore {
   async forBrief(tenantId: string, userId: string, now: Date): Promise<StoredDecision[]> {
     const t = now.getTime();
     const list = [...this.sessions.values()].filter((s) => s.tenantId === tenantId && s.createdBy === userId && !s.trashedAt && (s.status === 'done' || s.status === 'stopped')
-      && s.report && s.reportedAt && Date.parse(s.reportedAt) > t - BRIEF_DAYS * 86_400_000
+      && s.report && s.reportedAt && Date.parse(s.reportedAt) > t - BRIEF_FRESH_MS
       && (!s.briefedAt || s.briefedAt < s.reportedAt || Date.parse(s.briefedAt) > t - BRIEF_AGAIN_MS))
       .sort((a, b) => b.reportedAt!.localeCompare(a.reportedAt!)).slice(0, BRIEF_MAX);
     const views = list.map((s) => this.view(s));

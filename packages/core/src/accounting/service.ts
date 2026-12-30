@@ -30,7 +30,7 @@ import type { Repository } from '../repository/types.js';
 import { SALES_LIST_MAX, type SalesDocStore, type StoredDoc } from '../sales-docs/store.js';
 import { askAccounts, askLayout, ASK_ROWS, draftSlip, readOpening, readVoucher, type AccountGuess, type VoucherReading } from './ai.js';
 import { askAdvice, askWhatIf, buildFacts, parseWhatIf, salesMaterial, shapeOf, whatIfAnswer, whatIfText } from './advice.js';
-import { accountOf, monthRange, monthResults, monthsBetween, trialBalance, whatIf, type Books } from './calc.js';
+import { accountOf, costShape, monthRange, monthResults, monthsBetween, trialBalance, whatIf, type Books } from './calc.js';
 import { AccountingSole } from './sole.js';
 import { shareDrafts, sharePct, shareProblem, shareSourceId } from './shares.js';
 import { buildStatements } from './statements.js';
@@ -283,6 +283,14 @@ export class AccountingService {
         // 税の見込みは法人の計算なので、個人事業では渡さない（第61.18節）
         const outlook = c.form === 'sole' ? [] : (await this.outlook.facts(c).catch(() => [])).map((f) => f.text);
         return { month: r.month, sample: !!c.sample, facts: m.facts, sales: m.input.material, results: m.input.results, shape: m.shape, cash: m.cash, outlook };
+      },
+      months: async (tenantId) => {
+        const c = await this.load(tenantId);
+        const r = c ? this.readMonth(c) : null;
+        if (!c || !r?.closed) return [];
+        const books = await this.books(c, r.month);
+        return monthResults(books, monthsBetween(c.start, r.month), new Set(c.periods.map((p) => p.month)), this.cashAccounts(c)).filter((m) => m.closed)
+          .map((m) => ({ month: m.month, sales: m.sales, gross: m.gross, operating: m.operating, cash: m.cash, fixed: costShape(books, m.month, m.month).fixed }));
       },
     });
     this.accounts = new AccountingAccounts({

@@ -12,6 +12,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   CRM_SURVEY_AGAIN_DAYS, CRM_SURVEY_COMMENT_MAX, CRM_SURVEY_LOW, CRM_SURVEY_OPEN_DAYS, surveyFigures,
   type CrmSettings, type CrmSurveyFigures, type CrmSurveyMonth, type CrmSurveyRecipient, type CrmSurveyScore, type CrmSurveyTrigger,
+  bkShiftMonth,
 } from '@m2office/shared';
 import { unsubscribeKey } from '../cards/bulk.js';
 import type { MailConnector } from '../connectors/types.js';
@@ -658,6 +659,18 @@ export class CrmSurveys {
       if (answered) out.push({ accountId: a.id, account: a.name, name: r.name, question: r.question, score: r.score!, comment: r.comment, on: jstDay(r.answeredAt!) });
     }
     return { on: await this.enabled(who.tenantId), figures: surveyFigures(sent, out.map((x) => x.score)), answers: out.sort((x, y) => y.on.localeCompare(x.on)), partial };
+  }
+
+  /** その月までの 3 か月の満足度の平均（意思決定支援の振り返りで見る。第43.20.5節）。見せる人を決めたお客様の分は入れず、答えが少なければ `null`。 */
+  async averageUntil(tenantId: string, month: string): Promise<number | null> {
+    const viewers = await this.host.viewers(tenantId);
+    const scores: number[] = [];
+    for (const r of await this.deps.store.list(tenantId)) {
+      if (r.score === null || crmMonth(r.answeredAt!) <= bkShiftMonth(month, -3) || crmMonth(r.answeredAt!) > month) continue;
+      const a = await this.host.live(tenantId, r.accountId);
+      if (a && viewers.of(a.id) === null && viewers.of(r.accountId) === null) scores.push(r.score);
+    }
+    return surveyFigures(0, scores).average;
   }
 
   /**

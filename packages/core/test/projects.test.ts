@@ -660,10 +660,12 @@ test('見せる人を決めたお客様の商談から: 頼まれなくても「
 test('意思決定支援への受け渡し: 責任者だけが材料を添えて相談を始め、結論が出たら記録に 1 度だけ残す', async () => {
   const topics: string[] = [];
   let status = 'debating';
+  let choice: { id: string; label: string } | null = null;
   const s = await seeded({
     decisions: {
       start: async (_w, topic) => { topics.push(topic); return 'd-1'; },
       outcome: async () => ({ status, verdict: status === 'done' ? '期日を 1 週間延ばし、チラシは外に頼む' : null }),
+      choice: async () => choice,
     },
   });
   assert.equal((await s.service.consult(who('u2'), s.id)).ok, false, '責任者でなければ始めない');
@@ -683,6 +685,13 @@ test('意思決定支援への受け渡し: 責任者だけが材料を添えて
   const ev = (await s.store.events(T, s.id)).filter((e) => e.kind === 'consult');
   assert.equal(ev.length, 2);
   assert.ok(ev.some((e) => e.text === '意思決定支援の結論: 期日を 1 週間延ばし、チラシは外に頼む'));
+  // 決めたことを記録したら、進める・見送るの別だけを 1 度残す（第43.20.4節）
+  choice = { id: 'o1', label: '進める' };
+  await s.service.consults(T);
+  await s.service.consults(T);
+  choice = { id: 'o2', label: '見送る' };
+  await s.service.consults(T);
+  assert.deepEqual((await s.store.events(T, s.id)).filter((e) => e.text.startsWith('意思決定支援で相談した')).map((e) => e.text).sort(), ['意思決定支援で相談したことを、「見送る」と決めました', '意思決定支援で相談したことを、「進める」と決めました'].sort());
   assert.ok(s.audits.some((a) => a.action === 'project.consult'));
 });
 

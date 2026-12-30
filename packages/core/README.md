@@ -83,13 +83,16 @@ src/subsidies/   補助金・助成金の案内（内蔵の拡張。第39章の�
 src/closing/     会社の解約・データの書き出し・90 日の後の削除（第23.3.3節）。書き出す表の一覧（manifest.ts。会社のデータを持つ表は必ずここに書く）、
                  流しながら作る ZIP（zip.ts）、見られる範囲だけの書き出し（export.ts）、解約と削除（service.ts）
 src/signup/      クラウド版の申し込みのデータベースの口と、長く使われない会社の片付け（第23.3.1節・第23.3節）
-src/decisions/   意思決定支援（内蔵の拡張。第43章の段 1）。慎重・推進・判定の 3 役の討論。置き場（store.ts。相談・材料・発言の全文・主張・
+src/decisions/   意思決定支援（内蔵の拡張。第43章の段 1・段 2 の順 2 まで）。慎重・推進・判定の 3 役の討論。置き場（store.ts。相談・材料・発言の全文・主張・
                  論点の優勢の推移・共有。行を書くたびに通し番号 rev を振り、画面は差分を受け取る）、発言の形（format.ts。主張の見出しの行・要旨・
                  報告の見出し）、役への指示（prompts.ts）、報告の点検（review.ts。別の AI が材料・主張の記録・論点の表と突き合わせ、
                  判定の役が 2 回まで直す。部品は engine/review.ts と共通。評価は npm run eval:decision-review）、討論を進める処理（engine.ts。本討論は指定の 7 割・3 ターンごとの途中のまとめ・
                  早めの終わり・深掘り・突き合わせ・報告。置き場から進み具合を作り直すので、止まったワーカーの続きから受け持てる）、
                  処理（service.ts。見せる範囲・割り込み・止める・続ける・掘り下げる・材料の追加・共有・ゴミ箱、材料集めの業務を動かして待つ、
-                 ワーカーが裏で討論を進める DecisionRunner）、ツール（tools.ts。decisions.start・add_material・interject・find・brief（朝のブリーフに終わった討論を載せる））、
+                 ワーカーが裏で討論を進める DecisionRunner）、ツール（tools.ts。decisions.start・add_material・interject・find・decide（決めたことの記録と、確かめることの直し）・brief（朝のブリーフ））、
+                 決めたことの記録と振り返り（follow.ts。記録・確かめることの作成・目安の見張り・振り返り。置き場は follow-store.ts）、確かめることを AI に選ばせて確かめる
+                 （checks.ts。目安は引用した文にあるものだけ。評価は npm run eval:decision-checks）、会社の数字を読む口（numbers.ts・number-sources.ts。月が出そろってから・本人が見られるものだけ）、
+                 振り返りの文（lookback.ts）、前の判断を材料にする（previous.ts）、
                  帳簿の数字の口と印（books.ts。会計の表は直接読まない）、付属の業務「意思決定支援」「意思決定支援の材料集め」（agents.ts。人事・給与のツールは持たない）
 src/members/     会員とポイント（内蔵の拡張。第40章の段 1・段 2）。置き場（store.ts。会員・追記のみのポイントの記録・特典。数は記録から求める）、
                  処理（service.ts。会員を作る・来店は 1 日 1 回・購入は率で換算して金額を残さない・特典・取り消し・調整・まとめる・削除・

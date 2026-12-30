@@ -74,6 +74,8 @@ export interface ProjectServiceDeps {
   decisions?: {
     start(who: ProjectViewer, topic: string): Promise<string>;
     outcome(who: ProjectViewer, id: string): Promise<{ status: string; verdict: string | null } | null>;
+    /** 決めたことの記録（進める・見送るの別だけ）。まだ決めていない・先に延ばしたものは `null`。 */
+    choice?(who: ProjectViewer, id: string): Promise<{ id: string; label: string } | null>;
   };
   /**
    * 人事の台帳（アカウントの無い社内の人を協力者に結ぶ。第62.19.1節）。名前・呼び名・メールアドレス・アカウント・退職日だけを受け取る（第30.4節 H-3）。
@@ -1580,7 +1582,13 @@ export class ProjectService {
     if (!this.deps.decisions) return 0;
     const { store } = this.deps;
     let n = 0;
-    for (const p of (await store.listProjects(tenantId)).filter((x) => x.consultId && !x.consultDone)) {
+    for (const p of (await store.listProjects(tenantId)).filter((x) => x.consultId)) {
+      if (p.consultDone) {
+        // 決めたことを記録したら、その別だけを残す（一言は本人のものなので渡さない。同じ記録は 1 度だけ。第43.20.4節）
+        const c = await this.deps.decisions.choice?.({ tenantId, userId: p.ownerId }, p.consultId!).catch(() => null);
+        if (c) await store.addEvent(tenantId, { projectId: p.id, taskId: null, kind: 'consult', userId: PROJECT_SYSTEM, text: `意思決定支援で相談したことを、「${c.label}」と決めました`, sourceId: `consult:${p.consultId}:${c.id}` });
+        continue;
+      }
       const o = await this.deps.decisions.outcome({ tenantId, userId: p.ownerId }, p.consultId!).catch(() => undefined);
       if (o === undefined) continue;
       if (o && !['done', 'stopped', 'failed'].includes(o.status)) continue;

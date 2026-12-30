@@ -6,7 +6,7 @@
  * 並べ忘れは `test/describe-choices.test.ts` が見つける。
  */
 
-import { COMPANY_RULE_LABELS, CRM_ACCOUNT_STATUS_LABELS, CRM_LOST_REASON_LABELS, CRM_RELATION_LABELS, LIBRARY_SHARE_LABELS, PROJECT_STATUS_LABELS } from '@m2office/shared';
+import { COMPANY_RULE_LABELS, CRM_ACCOUNT_STATUS_LABELS, CRM_LOST_REASON_LABELS, CRM_RELATION_LABELS, DECISION_CHOICE_LABELS, LIBRARY_SHARE_LABELS, PROJECT_STATUS_LABELS } from '@m2office/shared';
 
 /** お客様から見て、相手の会社が何に当たるか。 */
 const CRM_RELATION_NAMES: Record<string, string> = Object.fromEntries(Object.entries(CRM_RELATION_LABELS).map(([k, v]) => [k, v.label]));
@@ -54,6 +54,7 @@ const LABELS: Record<string, Record<string, string>> = {
   'accounting.income_answer.widow': { none: '寡婦・ひとり親ではない', widow: '寡婦', 'single-parent': 'ひとり親' },
   'accounting.income_answer.widow_by': { death: '死別', divorce: '離婚', unknown: '生死不明', missing: '未帰還' },
   'accounting.income_answer.resident': { self: '住民税は自分で納める', salary: '住民税は給与から引く' },
+  'decisions.decide.choice': DECISION_CHOICE_LABELS,
   'crm.log.kind': { visited: '訪問', call: '電話', meeting: '打ち合わせ', talk: '会話', memo: '記録だけ' },
   'crm.log.outcome': { won: 'まとまった', lost: 'まとまらなかった' },
   'crm.deal_update.outcome': { won: 'まとまった', lost: 'まとまらなかった' },

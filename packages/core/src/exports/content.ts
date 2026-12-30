@@ -9,11 +9,13 @@
 import {
   type CrmReview,
   CONTRACT_KIND_LABELS, CONTRACT_STATUS_LABELS, CONTRACT_UNKNOWN_LABELS, DECISION_ROLE_LABELS, INQUIRY_CHANNEL_LABELS, INQUIRY_STATUS_LABELS,
-  INQUIRY_TEMPERATURE_LABELS, REPORT_MAP_SOURCE_LINE, SUBSIDY_FIT_LABELS, SUBSIDY_KIND_LABELS, SUBSIDY_STATUS_LABELS, decisionReviewLine, decisionReviewPoints,
-  type Artifact, type Brief, type Competitor, type CompetitorReport, type Contract, type DecisionDetail, type Inquiry, type Reservation,
+  INQUIRY_TEMPERATURE_LABELS, REPORT_MAP_SOURCE_LINE, SUBSIDY_FIT_LABELS, SUBSIDY_KIND_LABELS, SUBSIDY_STATUS_LABELS, decisionDateText, decisionNumberText, decisionOutcomeLine, decisionPeriodText, decisionReviewLine,
+  decisionReviewPoints, decisionStopText,
+  type Artifact, type Brief, type Competitor, type CompetitorReport, type Contract, type DecisionCheck, type DecisionDetail, type Inquiry, type Reservation,
   type Subsidy, type WebReviewNumber, type WebReviewReport,
 } from '@m2office/shared';
 import { reviewMarkdown, reviewTitle } from '../crm/forecast.js';
+import { rowText } from '../decisions/lookback.js';
 import { INCIDENT_IMPACT_LABEL, serviceIncidentsOf, type ServiceReport } from '../ops/incidents.js';
 
 /** 文書として書き出す中身（本文は Markdown）。 */
@@ -193,6 +195,25 @@ export function subsidyContent(s: Subsidy): ExportDocContent {
   return { kind: 'doc', title: `補助金・助成金「${s.name}」`, body, ai: true, feature: '補助金・助成金の案内', path: '/subsidies' };
 }
 
+/** 決めたこと・確かめること・振り返り（第43.20節）。まだ決めていなければ、何も出さない。 */
+function followLines(d: DecisionDetail): string[] {
+  const f = d.follow;
+  if (!f.outcomes.length) return [];
+  const value = (v: { value: number | null; period: string; missing: string }, unit: DecisionCheck['unit']): string => (v.value === null ? v.missing || '取得できなかった' : `${decisionNumberText(v.value, unit)}（${decisionPeriodText(v.period)}）`);
+  const cell = (t: string): string => t.replace(/\|/g, '｜').replace(/\s*\n\s*/g, ' ');
+  return [
+    '## 決めたこと', '', ...f.outcomes.map((o) => `- ${decisionOutcomeLine(o)}${o.note ? `: ${o.note.replace(/\s*\n\s*/g, ' ')}` : ''}`), '',
+    ...(f.checks.length ? [
+      '## 確かめること', '', '| 見るもの | 決めたとき | やめる目安 | いま |', '|---|---|---|---|',
+      ...f.checks.map((c) => `| ${cell(c.paramName ? `${c.what}（${c.paramName}）` : c.what)} | ${c.source === 'ask' ? '' : value(c.baseline, c.unit)} | ${cell(decisionStopText(c))} | ${cell(c.source === 'ask' ? c.answer ?? 'まだ答えがありません' : c.values[0] ? value(c.values[0], c.unit) : '')} |`), '',
+    ] : []),
+    ...f.lookbacks.flatMap((l) => [
+      `## ${l.kind === 'premise' ? '見送った理由の見直し' : '振り返り'}（${decisionDateText(l.on)}）`, '', ...(l.gist ? [l.gist, ''] : []), ...(l.table.length ? [...l.table.map(rowText), ''] : []),
+      ...l.sections.flatMap((x) => [`### ${x.heading}`, '', x.body, '', ...(x.unverified?.length ? [`数字を確かめられません: ${x.unverified.join(' ／ ')}`, ''] : [])]),
+    ]),
+  ];
+}
+
 /**
  * 意思決定支援の報告（第52.9節 段 2）。
  *
@@ -212,6 +233,7 @@ export function decisionReportContent(d: DecisionDetail, withDebate: boolean): E
   if (disputed.length) lines.push('## 点検で意見が分かれた点', '', ...disputed.flatMap((p) => [`- 点検の役: ${p.reason}`, ...(p.reportQuote ? [`  - 報告: 「${p.reportQuote}」`] : []), ...(p.sourceQuote ? [`  - 材料・主張: 「${p.sourceQuote}」`] : []), `  - 判定の役: ${p.judge}`]), '');
   const unfixed = s.review ? decisionReviewPoints(s.review, 'unfixed') : [];
   if (unfixed.length) lines.push('## 点検で見つかり、直せなかった点', '', ...unfixed.map((p) => `- ${p.reason}`), '');
+  lines.push(...followLines(d));
   if (s.missing.length) lines.push('## 材料に無かったもの', '', ...s.missing.map((m) => `- ${m}`), '');
   if (d.materials.length) lines.push('## 材料', '', ...d.materials.map((m) => `- 材料 ${m.no}: ${m.title}（${m.source}）`), '');
   if (withDebate) {

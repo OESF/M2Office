@@ -6,6 +6,8 @@
  * 討論の推移（どの主張に、どの材料でどう反論し、どこで流れが変わったか）を、報告と同じくらい大事な成果として残す（第43.6.2節）。
  */
 
+import type { DecisionChoice, DecisionFollow } from './decision-follow.js';
+
 /** 意思決定支援の拡張機能の ID。 */
 export const DECISIONS_EXTENSION_ID = 'decisions';
 
@@ -98,11 +100,11 @@ export type DecisionLean = 'con' | 'pro' | 'even' | 'open';
 export const DECISION_LEAN_LABELS: Record<DecisionLean, string> = { con: '慎重が優勢', pro: '推進が優勢', even: '互角', open: '決着前' };
 
 /** 材料の種類。 */
-export type DecisionMaterialKind = 'attachment' | 'company' | 'knowledge' | 'data' | 'drive' | 'human' | 'books' | 'sales';
+export type DecisionMaterialKind = 'attachment' | 'company' | 'knowledge' | 'data' | 'drive' | 'human' | 'books' | 'sales' | 'previous';
 
 /** 材料の種類の名前。 */
 export const DECISION_MATERIAL_KIND_LABELS: Record<DecisionMaterialKind, string> = {
-  attachment: '添付', company: '会社情報', knowledge: '会社の知識', data: '社内のデータ', drive: 'ドライブ', human: '経営者の発言', books: '会社の数字', sales: '営業の数字',
+  attachment: '添付', company: '会社情報', knowledge: '会社の知識', data: '社内のデータ', drive: 'ドライブ', human: '経営者の発言', books: '会社の数字', sales: '営業の数字', previous: '前の判断',
 };
 
 /**
@@ -283,6 +285,8 @@ export interface DecisionSummary {
   title: string;
   status: DecisionStatus;
   verdict: string | null;
+  /** 決めたこと（記録が無ければ `null`） */
+  choice: DecisionChoice | null;
   createdBy: string;
   /** 自分の相談か（共有されたものは偽） */
   mine: boolean;
@@ -339,6 +343,8 @@ export interface DecisionDetail {
   turns: DecisionTurn[];
   claims: DecisionClaim[];
   issueStates: DecisionIssueState[];
+  /** 決めたことと振り返り（第43.20.4節〜第43.20.6節） */
+  follow: DecisionFollow;
   /** 見ている人が始めた人か（共有・消す・止めるができる） */
   mine: boolean;
   /** この中身の通し番号（画面はこれより後の差分を受け取る） */
@@ -354,6 +360,7 @@ export interface DecisionStreamEvent {
   turns?: DecisionTurn[];
   claims?: DecisionClaim[];
   issueStates?: DecisionIssueState[];
+  follow?: DecisionFollow;
 }
 
 /** 新しい相談の依頼。 */
@@ -368,6 +375,8 @@ export interface DecisionStartInput {
   books?: boolean;
   /** 営業の数字を使うか（省けば使う。始めた人が顧客管理を使えないときは使わない。第60.18.9節） */
   sales?: boolean;
+  /** もう一度相談するときの、前の相談の ID（本人の相談だけ。前の報告・決めたこと・振り返りを材料に入れる。第43.20.6節） */
+  fromId?: string;
 }
 
 /** 共有の相手に選べる人。`reason` があれば、その相談では選べない。 */

@@ -171,6 +171,8 @@ export interface DecisionMaterialDeps {
   canView(who: { tenantId: string; userId: string }): Promise<boolean>;
   /** 締めた最後の月までの数字。会計を使っていない・締めた月が無ければ `null`。 */
   open(tenantId: string): Promise<{ month: string; facts: BkFact[]; sales: SalesMaterial | null; results: BkMonthResult[]; shape: CostShape; cash: number; outlook: string[]; /** 見本の帳簿の数字か（第58.29節） */ sample?: boolean } | null>;
+  /** 締めた月ごとの数字（古い順）。 */
+  months(tenantId: string): Promise<Awaited<ReturnType<DecisionBooksPort['months']>>>;
   llmFor(tenantId: string): Promise<LlmProvider>;
   log: Logger;
 }
@@ -211,5 +213,6 @@ export function decisionBooks(deps: DecisionMaterialDeps): DecisionBooksPort {
       const o = (await deps.canView(who)) ? await deps.open(who.tenantId) : null;
       return o ? topicOf(who.tenantId, o, topic, said) : { materials: [], missing: [] };
     },
+    async months(who) { return (await deps.canView(who)) ? deps.months(who.tenantId) : []; },
   };
 }

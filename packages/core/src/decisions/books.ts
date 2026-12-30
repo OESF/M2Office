@@ -4,7 +4,7 @@
  * 意思決定支援は帳簿の表を読まず、ここにある頼みだけを使う。数字は会計のプログラムが計算した文のまま受け取り、材料集めの AI には渡さない。
  */
 
-import type { DecisionMaterial } from '@m2office/shared';
+import type { BkMonthResult, DecisionMaterial } from '@m2office/shared';
 import { grounded, numbersIn } from '../llm/grounding.js';
 
 /** 帳簿から受け取る材料。 */
@@ -28,6 +28,8 @@ export interface DecisionBooksPort {
   materials(who: { tenantId: string; userId: string }, topic: string, said: string[]): Promise<DecisionBooksMaterial>;
   /** このお題の計算だけを、後の発言を入れてやり直す。 */
   topic(who: { tenantId: string; userId: string }, topic: string, said: string[]): Promise<DecisionBooksMaterial>;
+  /** 締めた月ごとの数字（古い順。振り返りで読む。第43.20.5節）。帳簿を見られない人・締めた月が無い会社では空。 */
+  months(who: { tenantId: string; userId: string }): Promise<(Pick<BkMonthResult, 'month' | 'sales' | 'gross' | 'operating' | 'cash'> & { fixed: number })[]>;
 }
 
 /** 顧客管理に頼めること（営業の数字。第60.18.9節）。文は顧客管理のプログラムが作ったまま受け取る。 */

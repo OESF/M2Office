@@ -64,20 +64,46 @@ const DECISION = {
   claims: CLAIMS,
   issueStates: [lean(I1, '3 ターン目の後', 'even', null, ''), lean(I2, '3 ターン目の後', 'con', 'A1-2', ''), lean(I1, '6 ターン目の後', 'con', 'A2-1', '去年の上げ幅との違いに、答えが出ていない'), lean(I2, '6 ターン目の後', 'pro', 'B2-2', '売る数が減っても利益が残る案が出た')],
   mine: true, rev: 9,
+  follow: { state: 'none', outcomes: [], checks: [], lookbacks: [], lookOn: null, delayed: '', problem: '', projectId: null, viewers: ['鈴木 美咲'], canProject: true },
 };
-const summary = (id, title, status, verdict, min, mine = true) => ({ id, title, status, verdict, createdBy: 'u1', mine, createdAt: ago(min), updatedAt: ago(min) });
+/** 決めたことと、確かめること（値上げの相談の 2 か月後）。 */
+const check = (id, what, source, unit, before, stop, now, extra = {}) => ({ id, what, source, param: '', paramName: '', unit, baseline: { period: '2026-11', value: before, missing: '' }, stop, stopText: '', due: '2027-03-22', crossed: false, question: '', answer: null, values: now === null ? [] : [{ period: '2027-01', value: now, missing: '', crossed: false, readAt: NOW }], ...extra });
+const DECIDED = {
+  ...DECISION.follow, state: 'watching', lookOn: '2027-03-22',
+  outcomes: [{ id: 'o1', choice: 'conditional', note: '上げるのは 3 品だけ、4 月から 5%。常連のお客様には先に伝える', until: null, by: 'u1', at: at('12-22 10:00') }],
+  checks: [
+    check('c1', '粗利率', 'books.gross_rate', '%', 33.4, { when: 'below', value: 30, months: 1 }, 34.1), check('c2', '月の売上', 'books.sales', '円', 3120000, { when: 'below', value: 2808000, months: 1 }, 3055000),
+    check('c3', '常連のお客様の反応', 'ask', '', null, null, null, { baseline: { period: '', value: null, missing: '' }, question: '常連のお客様の反応は、どうでしたか' }),
+  ],
+};
+const row = (what, unit, before, stop, now, text = '') => ({ what, unit, before, beforeOn: before === null ? '' : '2026-11', stop, stopText: '', now, nowOn: now === null ? '' : '2027-02', crossed: false, text });
+const LOOKED = {
+  ...DECIDED, state: 'done', lookOn: '2027-03-22', checks: [],
+  lookbacks: [{
+    id: 'l1', on: '2027-03-22', kind: 'result', gist: '粗利率は上がり、常連のお客様も離れていません', changed: true,
+    table: [row('粗利率', '%', 33.4, { when: 'below', value: 30, months: 1 }, 34.6), row('月の売上', '円', 3120000, { when: 'below', value: 2808000, months: 1 }, 3090000), row('常連のお客様の反応', '', null, null, null, '値段のことを言う方は 2 人だけ。来る回数は変わらない')],
+    sections: [
+      { heading: '合っていたこと', body: '- 先に伝えれば常連のお客様は離れない、という見立ては合っていました' }, { heading: 'まだ分からないこと', body: '- 新しいお客様が減ったかどうかは、数字がありません' },
+      { heading: '同じ時期に起きたほかのこと', body: '- 近くの店が 2 月に値上げをしました。値上げの影響が小さく見えているかもしれません' }, { heading: 'これから考えること', body: '- 残りの品も上げるか、3 品のまま続けるか' },
+    ],
+  }],
+};
+const summary = (id, title, status, verdict, min, mine = true, choice = null) => ({ id, title, status, verdict, choice, createdBy: 'u1', mine, createdAt: ago(min), updatedAt: ago(min) });
 const decisions = (id) => mount('意思決定支援', '/src/Decisions.tsx', 'Decisions', null, { id }, ['onOpen']);
 await take({
-  '/decisions': { items: [summary('dc1', DECISION.session.question, 'done', DECISION.session.report.verdict, 190), summary('dc2', '2 つ目の店を、駅前に出すべきか', 'debating', null, 3), summary('dc3', '配送を、外の会社に任せるべきか', 'done', '繁忙期の 2 か月だけ任せ、費用と苦情の数を比べる', 60 * 24 * 6, false)], total: 3 },
-  '/decisions/books': { available: true, sales: true }, '/decisions/dc1': DECISION,
-  '/decisions/people': { items: [{ id: 'u2', name: '鈴木 美咲', reason: '' }, { id: 'u3', name: '高橋 健', reason: '' }, { id: 'u4', name: '小川 さやか', reason: '帳簿を見られない人' }] },
+  '/decisions': { items: [summary('dc1', DECISION.session.question, 'done', DECISION.session.report.verdict, 190), summary('dc2', '2 つ目の店を、駅前に出すべきか', 'debating', null, 3), summary('dc3', '配送を、外の会社に任せるべきか', 'done', '繁忙期の 2 か月だけ任せ、費用と苦情の数を比べる', 60 * 24 * 6, false, 'conditional')], total: 3 },
+  '/decisions/books': { available: true, sales: true }, '/decisions/dc1': DECISION, '/decisions/dc4': { ...DECISION, follow: DECIDED }, '/decisions/dc5': { ...DECISION, follow: LOOKED },
+  '/decisions/people': { items: [{ id: 'u2', name: '鈴木 美咲', reason: null }, { id: 'u3', name: '高橋 健', reason: null }, { id: 'u4', name: '小川 さやか', reason: '帳簿を見られない人' }] },
 }, [
   ['dc-new', decisions(null), [type('.dcs-new textarea', '主力の商品を 10% 値上げしたい。どう思う？'), marks([[1, '.dcs-new textarea'], [2, '.dcs-new label.btn', '', 'bottom'], [3, '.dcs-new .dcs-turns', '', 'bottom'], [4, '.dcs-new label', '突き合わせ', 'bottom'], [5, '.dcs-new label', '帳簿の数字', 'bottom'], [6, '.dcs-new label', '営業の数字', 'bottom'], [7, '.dcs-new .btn:not(.ghost)', '始める', 'bottom'], [8, '.dcs-item']])]],
-  ['dc-report', decisions('dc1'), [off('.dcs-controls, .dcs-modes, .dcs-flow'), marks([[1, '.dcs-head h2'], [2, '.dcs-materials summary'], [3, '.dcs-review summary'], [4, '.dcs-verdict'], [5, '.dcs-report-sec h3'], [6, '.dcs-report h3', '論点の表']])]],
-  ['dc-flow', decisions('dc1'), [off('.dcs-controls, .dcs-report, .dcs-materials, .dcs-head'), marks([[1, '.dcs-modes .seg'], [2, '.dcs-issue header .dcs-lean', '', 'top'], [3, '.dcs-claim .dcs-code'], [4, '.dcs-claim.refuted .dcs-state'], [5, '.dcs-claim.pivot .badge', '', 'top'], [6, '.dcs-issue header button', '掘り下げる', 'top']])]],
-  ['dc-order', decisions('dc1'), ["click('発言の順')", wait(300), off('.dcs-controls, .dcs-report, .dcs-materials, .dcs-head')]],
-  ['dc-lean', decisions('dc1'), ["click('優勢の推移')", wait(300), off('.dcs-controls, .dcs-report, .dcs-materials, .dcs-head')]],
-  ['dc-controls', decisions('dc1'), ["click('共有')", wait(400), off('.dcs-modes, .dcs-flow, .dcs-report, .dcs-materials, .dcs-head'), marks([[1, '.dcs-interject'], [2, '.dcs-controls button', '続ける', 'top'], [3, '.dcs-controls button', '共有', 'top'], [4, '.dcs-share']])]],
+  ['dc-report', decisions('dc1'), [off('.dcs-controls, .dcs-modes, .dcs-flow, .dcs-follow'), marks([[1, '.dcs-head h2'], [2, '.dcs-materials summary'], [3, '.dcs-review summary'], [4, '.dcs-verdict'], [5, '.dcs-report-sec h3'], [6, '.dcs-report h3', '論点の表']])]],
+  ['dc-flow', decisions('dc1'), [off('.dcs-follow, .dcs-controls, .dcs-report, .dcs-materials, .dcs-head'), marks([[1, '.dcs-modes .seg'], [2, '.dcs-issue header .dcs-lean', '', 'top'], [3, '.dcs-claim .dcs-code'], [4, '.dcs-claim.refuted .dcs-state'], [5, '.dcs-claim.pivot .badge', '', 'top'], [6, '.dcs-issue header button', '掘り下げる', 'top']])]],
+  ['dc-order', decisions('dc1'), ["click('発言の順')", wait(300), off('.dcs-follow, .dcs-controls, .dcs-report, .dcs-materials, .dcs-head')]],
+  ['dc-lean', decisions('dc1'), ["click('優勢の推移')", wait(300), off('.dcs-follow, .dcs-controls, .dcs-report, .dcs-materials, .dcs-head')]],
+  ['dc-decide', decisions('dc1'), ["click('条件をつけて進める')", wait(200), type('.dcs-choose textarea', '上げるのは 3 品だけ、4 月から 5%。常連のお客様には先に伝える'), off('.dcs-controls, .dcs-modes, .dcs-flow, .dcs-report, .dcs-materials, .dcs-head'), marks([[1, '.dcs-choose .btn', '条件をつけて', 'top'], [2, '.dcs-choose textarea'], [3, '.dcs-choose .btn', '記録する'], [4, '.dcs-choose span.muted', '', 'after']])]],
+  ['dc-checks', decisions('dc4'), [off('.dcs-controls, .dcs-modes, .dcs-flow, .dcs-report, .dcs-materials, .dcs-head'), marks([[1, '.dcs-follow .dcs-verdict'], [2, '.dcs-follow .btn', 'プロジェクトにする', 'after'], [3, '.dcs-checks tbody td'], [4, '.dcs-checks tbody td:nth-child(3)'], [5, '.dcs-answer'], [6, '.dcs-checks .dcs-interject'], [7, '.dcs-look-on']])]],
+  ['dc-lookback', decisions('dc5'), [off('.dcs-controls, .dcs-modes, .dcs-flow, .dcs-report, .dcs-materials, .dcs-head'), marks([[1, '.dcs-follow .btn', 'もう一度', 'after'], [2, '.dcs-lookback .dcs-verdict'], [3, '.dcs-lookback tbody td'], [4, '.dcs-lookback h4']])]],
+  ['dc-controls', decisions('dc1'), ["click('共有')", wait(400), off('.dcs-follow, .dcs-modes, .dcs-flow, .dcs-report, .dcs-materials, .dcs-head'), marks([[1, '.dcs-interject'], [2, '.dcs-controls button', '続ける', 'top'], [3, '.dcs-controls button', '共有', 'top'], [4, '.dcs-share']])]],
 ]);
 
 // ---- 競合の分析 ----

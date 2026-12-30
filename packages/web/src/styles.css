@@ -3516,8 +3516,37 @@ td.num > button.link ~ button.link { margin-left: calc(8px * var(--space-scale))
 .dcs-review summary { cursor: pointer; }
 .dcs-review ul, .dcs-disputed ul { margin: calc(6px * var(--space-scale)) 0 0; padding-left: 1.2em; color: var(--ink); display: flex; flex-direction: column; gap: calc(8px * var(--space-scale)); }
 .dcs-review li, .dcs-disputed li { overflow-wrap: anywhere; }
+/* 決めたことと振り返り（第43.20節） */
+.dcs-follow, .dcs-choose, .dcs-checks, .dcs-lookback { display: flex; flex-direction: column; gap: calc(8px * var(--space-scale)); min-width: 0; }
+.dcs-follow { gap: calc(14px * var(--space-scale)); }
+.dcs-follow h3 { font-size: calc(14px * var(--font-scale)); margin: 0 0 4px; color: var(--ink); }
+.dcs-follow h4 { font-size: calc(13px * var(--font-scale)); margin: 0 0 4px; color: var(--ink); }
+.dcs-follow p { margin: 0 0 6px; color: var(--ink); }
+.dcs-follow .warn.small { color: var(--warn); }
+.dcs-choose textarea { width: 100%; box-sizing: border-box; }
+.dcs .dcs-date { flex: none; width: auto; }
+.dcs-stack .badge { white-space: nowrap; }
+/* 幅が狭いときは、1 つの行を縦に積む（列の名前は、値の前に出す） */
+.dcs-follow { container-type: inline-size; }
+@container (max-width: 460px) {
+  .dcs-table.dcs-stack thead { display: none; }
+  .dcs-table.dcs-stack, .dcs-table.dcs-stack tbody, .dcs-table.dcs-stack tr, .dcs-table.dcs-stack td { display: block; }
+  .dcs-table.dcs-stack tr { border: 1px solid var(--line); padding: 6px 8px; }
+  .dcs-table.dcs-stack tr + tr { border-top: 0; }
+  .dcs-table.dcs-stack td { border: 0; padding: 2px 0; }
+  .dcs-table.dcs-stack tbody tr > td { background: transparent; }
+  .dcs-table.dcs-stack td:first-child { font-weight: 600; }
+  .dcs-table.dcs-stack td:empty { display: none; }
+  .dcs-table.dcs-stack td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); font-size: calc(12px * var(--font-scale)); }
+  .dcs-table.dcs-stack td[data-label] > div.small { display: inline-block; margin-left: 6px; }
+}
+.dcs-answer { display: flex; flex-direction: column; gap: 4px; }
+.dcs-answer input { flex: 1 1 10em; min-width: 8em; }
+.dcs-look-on { display: flex; flex-wrap: wrap; gap: 4px calc(10px * var(--space-scale)); align-items: center; }
+.dcs-look-on > div { flex-basis: 100%; }
+.dcs-before ul { margin: 6px 0 0; padding-left: 1.2em; }
 .dcs-controls { display: flex; flex-direction: column; gap: 6px; }
-.dcs-interject { flex: 1 1 18em; min-width: 0; }
+.row > .dcs-interject { flex: 1 1 18em; min-width: 0; }
 .dcs-share { border: 1px solid var(--line); border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
 .dcs-modes { justify-content: space-between; }
 .dcs-flow { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: calc(12px * var(--space-scale)); align-items: start; }
