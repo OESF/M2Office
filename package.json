@@ -79,6 +79,7 @@
     "eval:crm-import": "node --env-file-if-exists=.env scripts/eval-crm-import.mjs",
     "eval:crm-outreach": "node --env-file-if-exists=.env scripts/eval-crm-outreach.mjs",
     "eval:crm-survey": "node --env-file-if-exists=.env scripts/eval-crm-survey.mjs",
+    "eval:decision-review": "node --env-file-if-exists=.env scripts/eval-decision-review.mjs",
     "eval:inquiry-signals": "node --env-file-if-exists=.env scripts/eval-inquiry-signals.mjs",
     "eval:tax-questions": "node --env-file-if-exists=.env scripts/eval-tax-questions.mjs",
     "eval:law-triage": "node --env-file-if-exists=.env scripts/eval-law-triage.mjs",

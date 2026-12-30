@@ -12,7 +12,7 @@ import { Icon, type IconName } from './nav.js';
 /** 項目の種類ごとのアイコン。画面の左のメニューと同じものを使う。 */
 const ICONS: Record<BriefPartKind, IconName> = {
   memo: 'pin', notice: 'notifications', weather: 'sun', calendar: 'calendar', todo: 'tasks', mail: 'mail', approval: 'approvals',
-  inventory: 'inventory', deadline: 'schedules', inquiry: 'phone', subsidy: 'doc', sales: 'sheet', customer: 'users', project: 'clipboard',
+  inventory: 'inventory', deadline: 'schedules', inquiry: 'phone', subsidy: 'doc', sales: 'sheet', customer: 'users', project: 'clipboard', decision: 'scale',
   topic: 'research', news: 'book', event: 'place', contact: 'cards', web: 'report', learning: 'user', other: 'briefing',
 };
 

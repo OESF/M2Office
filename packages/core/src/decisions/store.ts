@@ -10,7 +10,7 @@ import pg from 'pg';
 import { createPool } from '../repository/pool.js';
 import type {
   DecisionBooksUse, DecisionClaim, DecisionComparison, DecisionDig, DecisionEndReason, DecisionIssueState, DecisionMaterial, DecisionReport,
-  DecisionSession, DecisionStage, DecisionStatus, DecisionStreamEvent, DecisionSummary, DecisionTurn, DecisionRole,
+  DecisionReview, DecisionSession, DecisionStage, DecisionStatus, DecisionStreamEvent, DecisionSummary, DecisionTurn, DecisionRole,
 } from '@m2office/shared';
 
 /** 討論のあとに頼まれたこと（ワーカーが受け取って行う）。 */
@@ -27,11 +27,22 @@ export interface StoredDecision extends DecisionSession {
   stopRequested: boolean;
   workerAt: string | null;
   trashedAt: string | null;
+  /** 報告を届けた日時 */
+  reportedAt: string | null;
+  /** 朝のブリーフに出した日時（{@link DecisionStore.forBrief} が付ける） */
+  briefedAt: string | null;
 }
+
+/** 朝のブリーフに載せる、報告から日が経ちすぎていない相談（長い休みの後でも載る長さ）。 */
+const BRIEF_DAYS = 14;
+/** 続けて作り直したブリーフに、同じ相談をもう一度載せてよい時間（ミリ秒）。 */
+const BRIEF_AGAIN_MS = 10 * 60_000;
+/** 1 回のブリーフに載せる数。 */
+const BRIEF_MAX = 10;
 
 /** 相談の書き換えられる欄。 */
 export type DecisionPatch = Partial<Pick<StoredDecision,
-  'question' | 'viewpoints' | 'status' | 'endReason' | 'endNote' | 'progress' | 'missing' | 'digs' | 'comparison' | 'report' | 'ai' | 'costJpy' |
+  'question' | 'viewpoints' | 'status' | 'endReason' | 'endNote' | 'progress' | 'missing' | 'digs' | 'comparison' | 'report' | 'review' | 'reportedAt' | 'ai' | 'costJpy' |
   'pending' | 'stopRequested' | 'turns' | 'gatherRunId' | 'books' | 'sales'>>;
 
 /** 新しい発言。 */
@@ -79,6 +90,12 @@ export interface DecisionStore {
   addIssueStates(tenantId: string, sessionId: string, states: DecisionIssueState[]): Promise<void>;
   issueStates(tenantId: string, sessionId: string): Promise<DecisionIssueState[]>;
   setShares(tenantId: string, sessionId: string, userIds: string[], by: string): Promise<void>;
+  /**
+   * 本人が始めた相談のうち、前のブリーフの後に報告が届いたもの（新しい順）。返したものには、出した印を付ける。
+   *
+   * @remarks 印は一覧の並びと画面の差分を変えない。すぐに作り直したブリーフ（10 分のうち）には、同じものをもう一度返す
+   */
+  forBrief(tenantId: string, userId: string, now: Date): Promise<StoredDecision[]>;
   /** ゴミ箱に入れる（30 日後に消す。第43.9節）。 */
   trash(tenantId: string, id: string): Promise<void>;
   /** ゴミ箱に入れてから `before` より前の相談を消す。 */
@@ -95,7 +112,7 @@ const arr = <T>(v: unknown): T[] => (Array.isArray(v) ? v as T[] : []);
 interface SessionRow {
   id: string; created_by: string; topic: string; question: string; viewpoints: unknown; turns: number; cross_check: boolean;
   status: DecisionStatus; end_reason: DecisionEndReason | null; end_note: string; progress: string; missing: unknown; digs: unknown;
-  comparison: unknown; report: unknown; ai: 'local' | 'cloud' | null; cost_jpy: unknown; file_ids: string[] | null; gather_run_id: string | null; pending: unknown;
+  comparison: unknown; report: unknown; review: unknown; reported_at: unknown; briefed_at: unknown; ai: 'local' | 'cloud' | null; cost_jpy: unknown; file_ids: string[] | null; gather_run_id: string | null; pending: unknown;
   stop_requested: boolean; worker_at: unknown; created_at: unknown; updated_at: unknown; trashed_at: unknown; rev: unknown; books: DecisionBooksUse; sales: DecisionBooksUse; shared?: string[] | null;
 }
 
@@ -103,6 +120,7 @@ const toSession = (r: SessionRow): StoredDecision => ({
   id: r.id, createdBy: r.created_by, topic: r.topic, question: r.question, viewpoints: arr<string>(r.viewpoints), turns: r.turns,
   crossCheck: r.cross_check, status: r.status, endReason: r.end_reason, endNote: r.end_note, progress: r.progress, missing: arr<string>(r.missing),
   digs: arr<DecisionDig>(r.digs), comparison: (r.comparison as DecisionComparison | null) ?? null, report: (r.report as DecisionReport | null) ?? null,
+  review: (r.review as DecisionReview | null) ?? null, reportedAt: isoOrNull(r.reported_at), briefedAt: isoOrNull(r.briefed_at),
   ai: r.ai, costJpy: r.cost_jpy === null || r.cost_jpy === undefined ? null : Number(r.cost_jpy), books: r.books, sales: r.sales, sharedWith: r.shared ?? [],
   createdAt: iso(r.created_at), updatedAt: iso(r.updated_at), rev: num(r.rev),
   fileIds: r.file_ids ?? [], gatherRunId: r.gather_run_id, pending: (r.pending as DecisionPending | null) ?? null, stopRequested: r.stop_requested,
@@ -196,10 +214,10 @@ export class PostgresDecisionStore implements DecisionStore {
   async update(tenantId: string, id: string, patch: DecisionPatch): Promise<void> {
     const cols: Record<keyof DecisionPatch, string> = {
       question: 'question', viewpoints: 'viewpoints', status: 'status', endReason: 'end_reason', endNote: 'end_note', progress: 'progress',
-      missing: 'missing', digs: 'digs', comparison: 'comparison', report: 'report', ai: 'ai', costJpy: 'cost_jpy', pending: 'pending',
+      missing: 'missing', digs: 'digs', comparison: 'comparison', report: 'report', review: 'review', reportedAt: 'reported_at', ai: 'ai', costJpy: 'cost_jpy', pending: 'pending',
       stopRequested: 'stop_requested', turns: 'turns', gatherRunId: 'gather_run_id', books: 'books', sales: 'sales',
     };
-    const json = new Set(['viewpoints', 'missing', 'digs', 'comparison', 'report', 'pending']);
+    const json = new Set(['viewpoints', 'missing', 'digs', 'comparison', 'report', 'review', 'pending']);
     const sets: string[] = [];
     const params: unknown[] = [tenantId, id];
     for (const [k, v] of Object.entries(patch) as [keyof DecisionPatch, unknown][]) {
@@ -311,6 +329,17 @@ export class PostgresDecisionStore implements DecisionStore {
     await this.q(tenantId, `update decision_sessions set rev = nextval('decision_rev'), updated_at = now() where tenant_id = $1 and id = $2`, [tenantId, sessionId]);
   }
 
+  async forBrief(tenantId: string, userId: string, now: Date): Promise<StoredDecision[]> {
+    const rows = await this.q<SessionRow>(tenantId,
+      `${SESSION_SELECT} where s.tenant_id = $1 and s.created_by = $2 and s.trashed_at is null and s.status in ('done', 'stopped') and s.report is not null
+         and s.reported_at > $3 and (s.briefed_at is null or s.briefed_at < s.reported_at or s.briefed_at > $4)
+       order by s.reported_at desc limit ${BRIEF_MAX}`,
+      [tenantId, userId, new Date(now.getTime() - BRIEF_DAYS * 86_400_000), new Date(now.getTime() - BRIEF_AGAIN_MS)]);
+    await this.q(tenantId,
+      `update decision_sessions set briefed_at = $3 where tenant_id = $1 and id = any($2) and (briefed_at is null or briefed_at < reported_at)`, [tenantId, rows.map((r) => r.id), now]);
+    return rows.map(toSession);
+  }
+
   async trash(tenantId: string, id: string): Promise<void> {
     await this.q(tenantId, `update decision_sessions set trashed_at = now(), stop_requested = true, rev = nextval('decision_rev') where tenant_id = $1 and id = $2`, [tenantId, id]);
   }
@@ -372,7 +401,7 @@ export class MemoryDecisionStore implements DecisionStore {
     const at = this.now();
     this.sessions.set(id, {
       tenantId, id, createdBy: d.createdBy, topic: d.topic, question: '', viewpoints: [], turns: d.turns, crossCheck: d.crossCheck, status: 'queued',
-      endReason: null, endNote: '', progress: '', missing: [], digs: [], comparison: null, report: null, ai: null, costJpy: null, books: d.books, sales: d.sales, sharedWith: [],
+      endReason: null, endNote: '', progress: '', missing: [], digs: [], comparison: null, report: null, review: null, reportedAt: null, briefedAt: null, ai: null, costJpy: null, books: d.books, sales: d.sales, sharedWith: [],
       createdAt: at, updatedAt: at, rev: this.next(), fileIds: [...d.fileIds], gatherRunId: null, pending: null, stopRequested: false, workerAt: null, trashedAt: null,
     });
     return this.view(this.sessions.get(id)!);
@@ -507,6 +536,17 @@ export class MemoryDecisionStore implements DecisionStore {
     }
     const s = this.sessions.get(sessionId);
     if (s) { s.rev = this.next(); s.updatedAt = this.now(); }
+  }
+
+  async forBrief(tenantId: string, userId: string, now: Date): Promise<StoredDecision[]> {
+    const t = now.getTime();
+    const list = [...this.sessions.values()].filter((s) => s.tenantId === tenantId && s.createdBy === userId && !s.trashedAt && (s.status === 'done' || s.status === 'stopped')
+      && s.report && s.reportedAt && Date.parse(s.reportedAt) > t - BRIEF_DAYS * 86_400_000
+      && (!s.briefedAt || s.briefedAt < s.reportedAt || Date.parse(s.briefedAt) > t - BRIEF_AGAIN_MS))
+      .sort((a, b) => b.reportedAt!.localeCompare(a.reportedAt!)).slice(0, BRIEF_MAX);
+    const views = list.map((s) => this.view(s));
+    for (const s of list) if (!s.briefedAt || s.briefedAt < s.reportedAt!) s.briefedAt = now.toISOString();
+    return views;
   }
 
   async trash(tenantId: string, id: string): Promise<void> {

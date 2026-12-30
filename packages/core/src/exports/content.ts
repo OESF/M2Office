@@ -9,7 +9,7 @@
 import {
   type CrmReview,
   CONTRACT_KIND_LABELS, CONTRACT_STATUS_LABELS, CONTRACT_UNKNOWN_LABELS, DECISION_ROLE_LABELS, INQUIRY_CHANNEL_LABELS, INQUIRY_STATUS_LABELS,
-  INQUIRY_TEMPERATURE_LABELS, REPORT_MAP_SOURCE_LINE, SUBSIDY_FIT_LABELS, SUBSIDY_KIND_LABELS, SUBSIDY_STATUS_LABELS,
+  INQUIRY_TEMPERATURE_LABELS, REPORT_MAP_SOURCE_LINE, SUBSIDY_FIT_LABELS, SUBSIDY_KIND_LABELS, SUBSIDY_STATUS_LABELS, decisionReviewLine, decisionReviewPoints,
   type Artifact, type Brief, type Competitor, type CompetitorReport, type Contract, type DecisionDetail, type Inquiry, type Reservation,
   type Subsidy, type WebReviewNumber, type WebReviewReport,
 } from '@m2office/shared';
@@ -205,8 +205,13 @@ export function decisionReportContent(d: DecisionDetail, withDebate: boolean): E
   const lines = [
     `## 判断の問い`, '', s.question || s.topic, '',
     `## 見立て`, '', s.report.verdict || UNKNOWN, '',
+    ...(s.review ? [decisionReviewLine(s.review), ''] : []),
     ...s.report.sections.flatMap((x) => [`## ${x.heading}`, '', x.body, '', ...(x.unverified?.length ? [`数字を確かめられません: ${x.unverified.join(' ／ ')}`, ''] : [])]),
   ];
+  const disputed = s.review ? decisionReviewPoints(s.review, 'disputed') : [];
+  if (disputed.length) lines.push('## 点検で意見が分かれた点', '', ...disputed.flatMap((p) => [`- 点検の役: ${p.reason}`, ...(p.reportQuote ? [`  - 報告: 「${p.reportQuote}」`] : []), ...(p.sourceQuote ? [`  - 材料・主張: 「${p.sourceQuote}」`] : []), `  - 判定の役: ${p.judge}`]), '');
+  const unfixed = s.review ? decisionReviewPoints(s.review, 'unfixed') : [];
+  if (unfixed.length) lines.push('## 点検で見つかり、直せなかった点', '', ...unfixed.map((p) => `- ${p.reason}`), '');
   if (s.missing.length) lines.push('## 材料に無かったもの', '', ...s.missing.map((m) => `- ${m}`), '');
   if (d.materials.length) lines.push('## 材料', '', ...d.materials.map((m) => `- 材料 ${m.no}: ${m.title}（${m.source}）`), '');
   if (withDebate) {

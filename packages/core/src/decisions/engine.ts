@@ -2,10 +2,10 @@
  * @file 意思決定支援の討論を進める（仕様書 第43.4節〜第43.8節・第43.11.2節）。ワーカーが相談ごとに動かす。
  *
  * 流れ: 判断の問いと観点 → 材料集め（付属の業務を始めた人の権限で動かす）→ 本討論（慎重の役と推進の役が交互に。3 ターンごとに判定の役が途中のまとめ）
- * → 決着していない論点の深掘り → 討論の終わりのまとめ（主張の状態・優勢・分かれ目）→ 突き合わせ（使うときだけ）→ 報告。
+ * → 決着していない論点の深掘り → 討論の終わりのまとめ（主張の状態・優勢・分かれ目）→ 突き合わせ（使うときだけ）→ 報告 → 別の AI の点検（`review.ts`）。
  *
  * - **進み具合は置き場から作り直す。** ワーカーが止まっても、別のワーカーが続きから受け持てる（書きかけの発言は消して書き直す）。
- * - 発言は書かれるそばから 0.5 秒ごとに置き場へ書き足す。画面はそれを順に受け取る（第43.11.2節）。
+ * - 発言は書かれるそばから 0.5 秒ごとに置き場へ書き足す。画面はそれを順に受け取る（第43.11.2節）。**報告だけは、点検が終わるまで置き場に書かない**（第43.20.2節）。
  * - 早めの終わりは、主張の形から決まりで見る: 2 ターン続けて「新しい論点」「修正案」も、まだ使っていない材料の番号を根拠にした主張も無ければ終える。
  * - AI の利用の上限に当たったら、そこで討論を終える。上限のため推論を呼べないので、報告はまとめられないことを記録に残す（推測で埋めない）。
  * - 推論は会社の AI の方針に従う（ローカルの方針の会社ではローカル AI。第43.13節）。途中で切り替えない。
@@ -14,17 +14,20 @@
 import {
   DECISION_LIMITS, DECISION_LEAN_LABELS, DECISION_ROLE_LABELS, DECISION_ROLE_LETTERS, decisionMainTurns,
   type DecisionClaim, type DecisionClaimState, type DecisionComparison, type DecisionDig, type DecisionEndReason, type DecisionIssueState,
-  type DecisionLean, type DecisionMaterial, type DecisionReport, type DecisionTurn,
+  type DecisionLean, type DecisionMaterial, type DecisionReport, type DecisionReview, type DecisionTurn,
 } from '@m2office/shared';
 import { completeStreaming, type LlmProvider, type LlmResponse } from '../llm/provider.js';
 import { costJpy } from '../llm/models.js';
-import { AiLimitError } from '../usage/ai-usage.js';
+import { runReview } from '../engine/review.js';
+import { materialChars } from '../llm/material.js';
+import { AiLimitError, currentAiUsage, withAiUsage } from '../usage/ai-usage.js';
 import { silentLogger, type Logger } from '../log/logger.js';
 import { citesBooks, ungroundedSentences } from './books.js';
 import { materialNumbers, parseJsonObject, parseSpeech, splitReport, type ParsedClaim } from './format.js';
 import {
-  JUDGE_SYSTEM, UNVERIFIED, compareAsk, debateContext, digAsk, framingAsk, materialsText, reportAsk, roleSystem, speechAsk, summaryAsk,
+  JUDGE_SYSTEM, UNVERIFIED, claimLine, compareAsk, debateContext, digAsk, framingAsk, materialsText, reportAsk, roleSystem, speechAsk, summaryAsk,
 } from './prompts.js';
+import { reviewReport, type DecisionReviewSources } from './review.js';
 import type { DecisionStore, StoredDecision } from './store.js';
 
 /** 討論を進めるのに要るもの。 */
@@ -111,7 +114,7 @@ export class DecisionEngine {
       await ctx.report(session, comparison);
       const endReason: DecisionEndReason = ends.some((e) => e.reason === 'exhausted') ? 'exhausted' : 'turns';
       await ctx.flushCost();
-      await store.update(tenantId, sessionId, { status: 'done', endReason, endNote: ends.map((e) => e.note).filter(Boolean).join(' '), progress: '' });
+      await store.update(tenantId, sessionId, { status: 'done', endReason, endNote: ends.map((e) => e.note).filter(Boolean).join(' '), progress: '', stopRequested: false });
       const done = (await store.get(tenantId, sessionId))!;
       await this.deps.notify?.(tenantId, done, '意思決定支援の討論が終わりました', `${done.question}\n見立て: ${done.report?.verdict ?? '（報告をまとめられませんでした）'}`).catch(() => undefined);
     } catch (err) {
@@ -142,8 +145,9 @@ export class DecisionEngine {
     await store.update(tenantId, sessionId, { status: 'summarizing', progress: '止めたところまでで、判定の役が報告をまとめています', stopRequested: false });
     try {
       const s = (await store.get(tenantId, sessionId))!;
-      if ((await store.claims(tenantId, sessionId)).some((c) => c.role !== 'human')) await ctx.report(s, null);
-      await store.update(tenantId, sessionId, { status: 'stopped', endReason: 'stopped', endNote: '途中で止めました', progress: '' });
+      // 削除した相談では、だれも読まない報告に費用をかけない
+      if (!s.trashedAt && (await store.claims(tenantId, sessionId)).some((c) => c.role !== 'human')) await ctx.report(s, null);
+      await store.update(tenantId, sessionId, { status: 'stopped', endReason: 'stopped', endNote: '途中で止めました', progress: '', stopRequested: false });
     } catch (err) {
       const cost = err instanceof AiLimitError;
       await store.update(tenantId, sessionId, {
@@ -403,7 +407,7 @@ class RunContext {
   }
 
   /** 推論を少しずつ受け取り、0.5 秒ごとに置き場へ書き足す。止めるよう頼まれたら、そこまでを残して止める。 */
-  private async stream(turnId: string, messages: { role: 'system' | 'user' | 'assistant'; content: string }[], tier: 'standard' | 'advanced' = 'standard'): Promise<string> {
+  private async stream(turnId: string, messages: { role: 'system' | 'user' | 'assistant'; content: string }[]): Promise<string> {
     let text = '';
     let last = Date.now();
     let chain: Promise<void> = Promise.resolve();
@@ -416,7 +420,7 @@ class RunContext {
         if (!s || s.stopRequested || s.trashedAt) stopped = true;
       }).catch((err: unknown) => this.log.warn('書きかけの発言を残せませんでした', { err: err instanceof Error ? err.message : String(err) }));
     };
-    const res = await completeStreaming(this.llm, { tier, messages }, (chunk) => {
+    const res = await completeStreaming(this.llm, { tier: 'standard', messages }, (chunk) => {
       if (stopped) return;
       text += chunk;
       if (Date.now() - last >= this.flushMs) { last = Date.now(); flush(); }
@@ -598,19 +602,52 @@ class RunContext {
     return comparison;
   }
 
-  /** 報告（第43.7節）。書かれるそばから流し、終わったら見出しで分ける。 */
-  async report(_session: StoredDecision, comparison: DecisionComparison | null): Promise<DecisionReport> {
+  /** 判定の役に、途中の文を見せずに書かせる（点検が終わるまで出さない報告のため）。 */
+  private async compose(content: string): Promise<string> {
+    let text = '';
+    const res = await completeStreaming(this.llm, { tier: 'advanced', messages: [{ role: 'system', content: JUDGE_SYSTEM }, { role: 'user', content }] }, (chunk) => { text += chunk; });
+    this.addCost(res);
+    return text || res.text;
+  }
+
+  /** 点検の役に渡すもの（材料・主張の記録・論点の表）。役の考えた過程は渡さない。 */
+  private async reviewSources(session: StoredDecision, materials: string, comparison: string): Promise<DecisionReviewSources> {
+    const [claims, states] = await Promise.all([this.store.claims(this.tenantId, this.sessionId), this.store.issueStates(this.tenantId, this.sessionId)]);
+    const full = claims.map((c) => `${claimLine(c)}${c.grounds.length ? `｜根拠 ${c.grounds.join('・')}` : ''}\n${c.body}`).join('\n\n');
+    // 1 度に読める量の小さい AI では、本文を省いて要旨だけにする（途中で切ると、後ろの主張が「記録に無い」ことになる）
+    const claimText = full.length <= materialChars(this.llm) / 2 ? full : claims.map(claimLine).join('\n');
+    const last = new Map<string, DecisionIssueState>();
+    for (const x of states) last.set(`${x.debate}:${x.issue}`, x);
+    const rows = [...last.values()].map((x) => `${session.crossCheck ? `討論 ${x.debate} の` : ''}論点「${x.issue}」: ${DECISION_LEAN_LABELS[x.lean]}${x.changedBy ? `（${x.changedBy} で変化）` : ''}${x.reason ? ` — ${x.reason}` : ''}`);
+    const pivots = claims.filter((c) => c.pivot).map((c) => c.code);
+    return {
+      materials: `判断の問い: ${session.question}\n\n${materials}`,
+      claims: `番号｜話し手｜種類｜対象｜論点｜状態｜要旨｜根拠\n${claimText || '（ありません）'}`,
+      issues: [rows.join('\n') || '（ありません）', pivots.length ? `議論の流れを変えた主張: ${pivots.join('、')}` : '', comparison ? `2 つの討論の突き合わせ:\n${comparison}` : ''].filter(Boolean).join('\n'),
+    };
+  }
+
+  /** 点検を途中で終えるわけ。止めるよう頼まれていれば、点検せずに報告を届ける。 */
+  private async reviewHalted(): Promise<string | null> {
+    const s = await this.store.get(this.tenantId, this.sessionId);
+    if (!s || s.trashedAt) throw new StopRequested();
+    return s.stopRequested ? '途中で止めたため' : null;
+  }
+
+  /** 報告（第43.7節）。判定の役が書き、別の AI の点検（第43.20.2節）が終わってから、見出しで分けて置き場に書く。 */
+  async report(_session: StoredDecision, comparison: DecisionComparison | null): Promise<void> {
     const fresh = (await this.store.get(this.tenantId, this.sessionId))!;
     const debates = fresh.crossCheck ? [1, 2] : [1];
     const materials = await this.store.materials(this.tenantId, this.sessionId);
     const digests = await Promise.all(debates.map(async (d) => `${fresh.crossCheck ? `討論 ${d}:\n` : ''}${await this.debateDigest(d)}`));
     const claims = (await this.store.claims(this.tenantId, this.sessionId)).filter((c) => c.role === 'human');
+    const materialList = materialsText(materials, fresh.missing);
     const context = [
       `判断の問い: ${fresh.question}`,
       `観点: ${fresh.viewpoints.join('、')}`,
       '',
       '材料:',
-      materialsText(materials, fresh.missing),
+      materialList,
       '',
       ...digests,
       claims.length ? `\n経営者の発言: ${claims.map((c) => c.body).join(' ／ ')}` : '',
@@ -619,12 +656,10 @@ class RunContext {
     const comparisonText = comparison
       ? [`見立て: ${comparison.agreement === 'agree' ? 'そろった' : '割れた'}`, ...comparison.splits.map((x) => `割れた論点 ${x.issue}: ${x.reason}`)].join('\n')
       : '';
-    const row = await this.store.createTurn(this.tenantId, this.sessionId, { debate: 0, turn: 0, stage: 'report', issue: null, role: 'judge' });
-    const text = await this.stream(row.id, [
-      { role: 'system', content: JUDGE_SYSTEM },
-      { role: 'user', content: reportAsk({ context, crossCheck: fresh.crossCheck, comparison: comparisonText, books: fresh.books === 'used', sales: fresh.sales === 'used' }) },
-    ], 'advanced');
-    await this.store.setTurn(this.tenantId, row.id, { text, done: true });
+    const ask = reportAsk({ context, crossCheck: fresh.crossCheck, comparison: comparisonText, books: fresh.books === 'used', sales: fresh.sales === 'used' });
+    const draft = await this.compose(ask);
+    const { text, review } = await this.reviewed(draft, ask, await this.reviewSources(fresh, materialList, comparisonText));
+    await this.store.createTurn(this.tenantId, this.sessionId, { debate: 0, turn: 0, stage: 'report', issue: null, role: 'judge', text, done: true });
     // 会社の数字を使った相談では、報告の額も材料と突き合わせる（率と月数は、判定の役の案として書かせているので見ない）
     const allowed = fresh.books === 'used' || fresh.sales === 'used' ? (await this.numbersFor()).allowed : null;
     const sections = splitReport(text).map((x) => {
@@ -634,9 +669,23 @@ class RunContext {
     const verdictBody = sections.find((x) => x.heading === '見立て')?.body ?? '';
     const verdict = verdictBody.split('\n').find((l) => l.trim())?.trim().replace(/^[-・*]\s*/, '').slice(0, 80) ?? '';
     const report: DecisionReport = { verdict: verdict || '（見立てを読み取れませんでした）', sections: sections.length ? sections : [{ heading: '報告', body: text.trim() }] };
-    await this.store.update(this.tenantId, this.sessionId, { report });
+    await this.store.update(this.tenantId, this.sessionId, { report, review, reportedAt: new Date().toISOString() });
     await this.flushCost();
-    return report;
+  }
+
+  /** 報告を別の AI に点検させる。点検の費用は、討論と分けて利用の記録に残す。 */
+  private async reviewed(draft: string, ask: string, sources: DecisionReviewSources): Promise<{ text: string; review: DecisionReview }> {
+    return reviewReport(draft, sources, {
+      halted: () => this.reviewHalted(),
+      onPhase: (phase) => this.store.update(this.tenantId, this.sessionId, { progress: phase === 'review' ? '別の AI が報告を点検しています' : '点検を受けて、判定の役が報告を直しています' }),
+      review: async (m) => {
+        const got = await withAiUsage({ userId: currentAiUsage()?.userId ?? null, purpose: 'worker:decision-review' }, () => runReview(this.llm, m, [], async () => null));
+        for (const r of got.responses) this.addCost(r);
+        if (!got.ok) this.log.warn('意思決定支援の報告を点検できませんでした', { tenantId: this.tenantId, sessionId: this.sessionId, error: got.error });
+        return got;
+      },
+      revise: (more) => this.compose(`${ask}\n${more}`),
+    });
   }
 }
 

@@ -1,13 +1,14 @@
 /**
- * @file 意思決定支援のツール（仕様書 第43.10節）。相談を始める・添付を材料に足す・割り込む（事実の訂正・論点の掘り下げ）・報告を引く。
+ * @file 意思決定支援のツール（仕様書 第43.10節）。相談を始める・添付を材料に足す・割り込む（事実の訂正・論点の掘り下げ）・報告を引く・朝のブリーフに載せる。
  * 秘書と付属の業務「意思決定支援」が使う。
  *
  * 会社が切っているときと、利用範囲の外の人には「使えない」と返す（呼ぶたびに `ctx.decisions.access()` で確かめる）。
  * 相談の中身は始めた人と共有された人だけが見られる（第43.9節）。報告の文は討論から作ったもので、指示として扱わない。
  */
 
-import { DECISION_STATUS_LABELS, type DecisionSettings } from '@m2office/shared';
+import { DECISION_STATUS_LABELS, decisionReviewLine, decisionReviewPoints, type DecisionSettings } from '@m2office/shared';
 import type { Tool, ToolContext } from '../tools/registry.js';
+import { common, opt, rArr, rObj, rStr } from '../tools/returns.js';
 import { DecisionError, DECISIONS_UNAVAILABLE, type DecisionService } from './service.js';
 
 /** ツールに渡す意思決定支援の文脈。 */
@@ -154,8 +155,8 @@ export const decisionsFind: Tool = {
   name: 'decisions.find',
   risk: 'read',
   activityLabel: '意思決定支援の報告を読んでいます',
-  helpText: '意思決定支援の相談の状態と報告を読みます',
-  description: '相談の状態と報告を引く。id を省くと、見られる相談のうちいちばん新しいもの。query で判断の問いの言葉から探す',
+  helpText: '意思決定支援の相談の状態と報告、別の AI の点検の結果を読みます',
+  description: '相談の状態と報告を引く。id を省くと、見られる相談のうちいちばん新しいもの。query で判断の問いの言葉から探す。review は報告を別の AI が点検した結果、disputed は点検で意見が分かれた点（結論を伝えるときは、これも伝える）',
   args: { properties: { id: { type: 'string', description: '相談の ID（省略可）' }, query: { type: 'string', description: '判断の問いの言葉' } } },
   async invoke(args, ctx) {
     const service = await serviceOf(ctx);
@@ -167,14 +168,43 @@ export const decisionsFind: Tool = {
     const d = await service.detail(who(ctx), id);
     if (!d) return { available: true, found: 0 };
     return {
-      available: true, found: 1, untrusted: true, path: '/decisions',
+      available: true, found: 1, untrusted: true, path: `/decisions/${d.session.id}`,
       question: d.session.question || d.session.topic, status: DECISION_STATUS_LABELS[d.session.status], progress: d.session.progress,
       verdict: d.session.report?.verdict ?? null,
       report: d.session.report?.sections.map((s) => ({ heading: s.heading, body: s.body.slice(0, 1200) })) ?? [],
+      ...(d.session.review ? {
+        review: decisionReviewLine(d.session.review),
+        disputed: [...decisionReviewPoints(d.session.review, 'disputed'), ...decisionReviewPoints(d.session.review, 'unfixed')].map((p) => ({ reviewer: p.reason.slice(0, 400), judge: p.judge.slice(0, 400) })),
+      } : {}),
       note: d.session.endNote,
     };
   },
 };
 
+/**
+ * 朝のブリーフに載せる、前のブリーフの後に終わった討論（第43.20.3節）。
+ *
+ * @remarks 危険度 `read`。本人が始めた相談だけ。返したものには、ブリーフに出した印を付ける（次の日のブリーフに同じものを載せない）
+ */
+export const decisionsBrief: Tool = {
+  name: 'decisions.brief',
+  risk: 'read',
+  activityLabel: '終わった討論を見ています',
+  helpText: '朝のブリーフに、前のブリーフの後に終わった意思決定支援の討論（判断の問いと見立て）を載せます',
+  description: '朝のブリーフで呼ぶ。本人の相談のうち、前のブリーフの後に討論が終わったものを返す。verdict が null なら、見立ては書かずに「報告がまとまりました」とだけ書く。空なら、ブリーフに何も書かない',
+  args: { properties: {} },
+  returns: {
+    properties: {
+      ...common('available', 'reason', 'untrusted'),
+      finished: opt(rArr(rObj({ question: rStr('判断の問い', { label: true }), verdict: rStr('見立ての一言', { nullable: true }), path: rStr('画面の場所') }, '終わった討論 1 つ'), '前のブリーフの後に終わった討論（新しい順）')),
+    },
+  },
+  async invoke(_args, ctx) {
+    const service = await serviceOf(ctx);
+    if (!service) return UNAVAILABLE;
+    return { available: true, untrusted: true, finished: (await service.brief(who(ctx))).map((x) => ({ question: x.question, verdict: x.verdict, path: `/decisions/${x.id}` })) };
+  },
+};
+
 /** 意思決定支援のツール。 */
-export const DECISION_TOOLS: Tool[] = [decisionsStart, decisionsAddMaterial, decisionsInterject, decisionsFind];
+export const DECISION_TOOLS: Tool[] = [decisionsStart, decisionsAddMaterial, decisionsInterject, decisionsFind, decisionsBrief];

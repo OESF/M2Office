@@ -22,6 +22,7 @@ const TOOLS: readonly { section: BriefSection | WeeklySection; tools: readonly s
   { section: 'sales', tools: ['sales.brief'] },
   { section: 'customers', tools: ['crm.followups'] },
   { section: 'projects', tools: ['project.mine', 'project.brief'] },
+  { section: 'decisions', tools: ['decisions.brief'] },
   { section: 'contacts', tools: ['contacts.changes'] },
   { section: 'web', tools: ['web_review.report'] },
   { section: 'learning', tools: ['learning.progress'] },
@@ -31,7 +32,7 @@ const TOOLS: readonly { section: BriefSection | WeeklySection; tools: readonly s
 ];
 
 /** あるときだけ書く項目のうち、道具が一覧を返すもの。一覧がすべて空なら、伝えることが無い。 */
-const LISTED: ReadonlySet<string> = new Set(['memo', 'inventory', 'labor', 'tax', 'inquiries', 'subsidies', 'sales', 'customers', 'projects', 'contacts']);
+const LISTED: ReadonlySet<string> = new Set(['memo', 'inventory', 'labor', 'tax', 'inquiries', 'subsidies', 'sales', 'customers', 'projects', 'decisions', 'contacts']);
 /** 使う会社・担当の人だけに関わる項目。道具の `available: false` は「使っていない」で、失敗ではない。 */
 const OPTIONAL: ReadonlySet<string> = new Set([...LISTED, 'web', 'learning'].filter((s) => s !== 'memo'));
 
@@ -76,7 +77,7 @@ export function emptySections(results: readonly unknown[]): string[] {
 }
 
 /** 週次に無い項目（朝だけ）。週次の道具を決めるときに数えない。 */
-const MORNING_ONLY: readonly string[] = ['memo', 'news'];
+const MORNING_ONLY: readonly string[] = ['memo', 'decisions', 'news'];
 
 /**
  * その段で推論に渡す道具から、本人が外した項目のものを除く。

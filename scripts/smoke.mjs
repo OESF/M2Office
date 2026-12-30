@@ -9062,7 +9062,7 @@ console.log('\n■ 134. 本人が入れるアバター（入れた画像を先�
   }
 }
 
-console.log('\n■ 135. 意思決定支援（入り切り・利用範囲は管理者だけから・お題の確かめ・ターン数の上限・止める・一言・共有は見るだけ・順次の差分・ゴミ箱・会社の境界。第43章）');
+console.log('\n■ 135. 意思決定支援（報告の点検の結果・入り切り・利用範囲は管理者だけから・お題の確かめ・ターン数の上限・止める・一言・共有は見るだけ・順次の差分・ゴミ箱・会社の境界。第43章）');
 {
   const { default: pg } = await import('pg');
   const owner = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL ?? 'postgres://m2office:m2office@localhost:3105/m2office' });
@@ -9182,6 +9182,14 @@ console.log('\n■ 135. 意思決定支援（入り切り・利用範囲は管�
     } finally {
       await app.end();
     }
+
+    // 終わった相談の報告には点検の結果が付き、ブリーフの印は返さない（第43.20.13節）。討論は回さず、終わった形の行を作って確かめる
+    await owner.query(`update decision_sessions set status = 'done', report = $2, review = $3, reported_at = now() where id = $1`, [id,
+      JSON.stringify({ verdict: '見送るのが妥当', sections: [{ heading: '見立て', body: '見送るのが妥当' }] }),
+      JSON.stringify({ ok: true, problem: '', points: [{ result: 'fixed', reason: '額が材料と違う', reportQuote: 'x', sourceQuote: 'y', judge: '' }] })]);
+    const reviewed = (await call('a', `/v1/decisions/${id}`)).body.session ?? {};
+    reviewed.report?.verdict === '見送るのが妥当' && reviewed.review?.points?.[0]?.result === 'fixed' && !('reportedAt' in reviewed) && !('briefedAt' in reviewed)
+      ? ok('報告には別の AI の点検の結果が付き、朝のブリーフの印は返さない') : ng('点検の結果の返し方が違う', JSON.stringify(reviewed).slice(0, 400));
 
     const del = await call('a', `/v1/decisions/${id}`, { method: 'DELETE' });
     const gone = await call('a', `/v1/decisions/${id}`);

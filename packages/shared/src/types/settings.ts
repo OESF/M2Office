@@ -702,7 +702,7 @@ export function stepTextSize(from: TextSize, dir: 1 | -1): TextSize {
 /**
  * 項目を使える人を決める、業務の名前（`/v1/me` の項目と同じ名前）。使えない人の設定の画面には、その項目を並べない。
  */
-export type BriefNeed = 'inventory' | 'hr' | 'accounting' | 'inquiries' | 'subsidies' | 'salesDocs' | 'crm' | 'projects' | 'cards' | 'webReview';
+export type BriefNeed = 'inventory' | 'hr' | 'accounting' | 'inquiries' | 'subsidies' | 'salesDocs' | 'crm' | 'projects' | 'decisions' | 'cards' | 'webReview';
 
 /** ブリーフの、選べる項目 1 つ。 */
 export interface BriefSectionDef<Id extends string> {
@@ -716,7 +716,7 @@ export interface BriefSectionDef<Id extends string> {
 /** 朝のブリーフで外せる項目（仕様書 第9.5.5.1.1節）。社内のお知らせは外せない。 */
 export type BriefSection =
   | 'memo' | 'weather' | 'schedule' | 'tasks' | 'mail' | 'approvals' | 'inventory' | 'labor' | 'tax' | 'inquiries'
-  | 'subsidies' | 'sales' | 'customers' | 'projects' | 'topics' | 'news';
+  | 'subsidies' | 'sales' | 'customers' | 'projects' | 'decisions' | 'topics' | 'news';
 
 /** 外せる項目と、その呼び方。**この並びが、朝のブリーフの項目の順になる**（第9.5.5.1.5節）。 */
 export const BRIEF_SECTIONS: readonly BriefSectionDef<BriefSection>[] = [
@@ -734,12 +734,13 @@ export const BRIEF_SECTIONS: readonly BriefSectionDef<BriefSection>[] = [
   { id: 'sales', label: '受注と請求書', needs: 'salesDocs' },
   { id: 'customers', label: 'お客様のフォロー', needs: 'crm' },
   { id: 'projects', label: 'プロジェクトの作業', needs: 'projects' },
+  { id: 'decisions', label: '意思決定支援', needs: 'decisions' },
   { id: 'topics', label: '関心の分野' },
   { id: 'news', label: '一般のニュース' },
 ];
 
 /** 週次ブリーフで外せる項目（仕様書 第9.5.5.1.1節・第9.5.5節、ADR-0048）。社内のお知らせは外せない。 */
-export type WeeklySection = Exclude<BriefSection, 'memo' | 'news'> | 'events' | 'contacts' | 'web' | 'learning';
+export type WeeklySection = Exclude<BriefSection, 'memo' | 'decisions' | 'news'> | 'events' | 'contacts' | 'web' | 'learning';
 
 /** 週次ブリーフで外せる項目と、その呼び方。**この並びが、週次ブリーフの項目の順になる**。 */
 export const WEEKLY_SECTIONS: readonly BriefSectionDef<WeeklySection>[] = [

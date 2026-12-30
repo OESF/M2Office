@@ -235,6 +235,44 @@ export interface DecisionReport {
   }[];
 }
 
+/** 報告の点検の、点ごとの結果。 */
+export const DECISION_REVIEW_RESULT_LABELS = {
+  confirmed: '確かめた', fixed: '直した', disputed: '意見が分かれた', unfixed: '直せなかった', note: '気になる',
+} as const;
+
+/** 報告の点検の 1 点（第43.20.2節）。引用は、報告・材料・主張に本当にあるかをプログラムが確かめたもの。 */
+export interface DecisionReviewPoint {
+  result: keyof typeof DECISION_REVIEW_RESULT_LABELS;
+  /** 点検の役の言い分 */
+  reason: string;
+  /** 報告からの引用（直した点は、直す前の報告） */
+  reportQuote: string;
+  /** 材料・主張の記録・論点の表からの引用（材料に無いことの指摘では空） */
+  sourceQuote: string;
+  /** 判定の役の言い分（意見が分かれた点だけ） */
+  judge: string;
+}
+
+/** 報告を、討論に加わらない別の AI が点検した結果（第43.20.2節）。 */
+export interface DecisionReview {
+  /** 点検できたか。できなければ `problem` に理由 */
+  ok: boolean;
+  /** 点検できなかった理由。点検できたときは、途中で終えた理由（無ければ空） */
+  problem: string;
+  points: DecisionReviewPoint[];
+}
+
+/** 点検の結果の点を、結果ごとに選ぶ。 */
+export const decisionReviewPoints = (r: DecisionReview, result: DecisionReviewPoint['result']): DecisionReviewPoint[] => r.points.filter((p) => p.result === result);
+
+/** 報告の上に出す、点検の結果の 1 行。点検できなかったときは、点検を経ていないことを書く（第55.5節）。 */
+export function decisionReviewLine(r: DecisionReview): string {
+  if (!r.ok) return `別の AI の点検を行えませんでした（${r.problem || '理由は分かりません'}）`;
+  const n = (x: DecisionReviewPoint['result']) => decisionReviewPoints(r, x).length;
+  const unfixed = n('unfixed');
+  return `別の AI が点検しました。確かめた点 ${n('confirmed')}・直した点 ${n('fixed')}・意見が分かれた点 ${n('disputed')}${unfixed ? `・直せなかった点 ${unfixed}` : ''}${r.problem ? `（${r.problem}）` : ''}`;
+}
+
 /** 報告の見出し（この順に書かせる）。 */
 export const DECISION_REPORT_HEADINGS = ['見立て', '本当の争点', '議論の流れ', '分かれ目', '確かめていない前提', '第三の案', '進めるなら', '専門家に確かめること'] as const;
 
@@ -276,6 +314,8 @@ export interface DecisionSession {
   digs: DecisionDig[];
   comparison: DecisionComparison | null;
   report: DecisionReport | null;
+  /** 報告の点検の結果。点検が始まる前の版でまとめた報告は `null` */
+  review: DecisionReview | null;
   /** 使った AI（社内・外部） */
   ai: 'local' | 'cloud' | null;
   /** AI の費用の目安（円。分からなければ `null`） */

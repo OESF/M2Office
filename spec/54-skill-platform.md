@@ -372,7 +372,7 @@ S1（道具の約束）の下調べとして、組み込みの道具をすべて
 | 販促物 | `print.create`・`remake`・`revise`・`announce`・`signage` | 同じ |
 | コラム | `columns.draft`・`prepare`・`cover`・`preview`・`place`・`signage_make`・`themes` | 同じ。時間のかかる作業は、始めた作業の ID と状態を返す |
 | サイトの更新 | `site_updates.*`（12） | 同じ。第54.4.1節のとおり、読むものから |
-| 競合・意思決定 | `competitors.check`・`competitors.discover`・`decisions.start`・`decisions.interject`・`decisions.find`・`decisions.add_material` | 始めた作業の ID と状態を返す。意思決定支援は経営者の相談なので、開くかを改めて決める |
+| 競合・意思決定 | `competitors.check`・`competitors.discover`・`decisions.start`・`decisions.interject`・`decisions.find`・`decisions.brief`・`decisions.add_material` | 始めた作業の ID と状態を返す。意思決定支援は経営者の相談なので、開くかを改めて決める |
 
 段 C は、内蔵の業務を作り直すときに合わせて行う（第54.11節）。中身は第54.4.5節で決めた（第 0.652.0 版）。
 

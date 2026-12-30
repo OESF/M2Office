@@ -14,7 +14,7 @@ import type { SlideDeckService } from '../slides/decks.js';
 import type { SlideThemeService } from '../slides/themes.js';
 import { currentAiUsage, withAiUsage } from '../usage/ai-usage.js';
 import {
-  MAX_REVISIONS, disputedSection, mustFix, revisionAsk, reviewHeader, runReview, splitReply, unfixedSection,
+  MAX_REVISIONS, disputedSection, mustFix, replyFor, revisionAsk, reviewHeader, runReview, splitReply, unfixedSection,
   type ReviewFinding, type ReviewReply, type ReviewTally,
 } from './review.js';
 import { transcribeRecording } from '../files/transcribe.js';
@@ -2471,19 +2471,6 @@ export class RunEngine {
       this.log.warn('業務の結果を頼んだ業務に返せませんでした', { runId: run.id, tenantId: run.tenantId, err: err instanceof Error ? err.message : 'unknown' });
     }
   }
-}
-
-/**
- * 最後の点検でも直すべきとされた指摘に、前の直しでの作業の役の返答を結ぶ（仕様書 第55.13.5節「意見が分かれた点」）。
- *
- * @remarks 番号は点検ごとに振り直すため、元の文書の引用が重なるか、観点の番号が同じ指摘で「直さない」と返したものを探す
- */
-function replyFor(f: ReviewFinding, previous: { must: ReviewFinding[]; replies: ReviewReply[] } | null): ReviewReply | null {
-  if (!previous) return null;
-  const declined = previous.must.filter((p) => previous.replies.some((r) => r.index === p.index && !r.fixed));
-  const same = declined.find((p) => (p.sourceQuote && f.sourceQuote && (p.sourceQuote.includes(f.sourceQuote) || f.sourceQuote.includes(p.sourceQuote)))
-    || (p.aspect !== null && p.aspect === f.aspect));
-  return same ? previous.replies.find((r) => r.index === same.index) ?? null : null;
 }
 
 /**

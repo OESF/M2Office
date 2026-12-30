@@ -68,6 +68,9 @@ const SALES_REASON = '顧客管理を使えない人です（営業の数字を�
 /** 流している間に、共有された人がまだ帳簿を見られるかを確かめ直す間隔（ミリ秒）。0.5 秒ごとの差分のたびには調べない。 */
 const BOOKS_RECHECK_MS = 5_000;
 
+/** 額・率の書かれた文（ブリーフに会社の数字を書かないための見分け）。 */
+const FIGURE = /[\d０-９〇一二三四五六七八九十百千][\d０-９〇一二三四五六七八九十百千,，.．]{0,20}\s?(?:円|万|億|千|割|%|％|パーセント)/;
+
 /** 使えないときの文。 */
 export const DECISIONS_UNAVAILABLE = '意思決定支援は使えません（会社で切っているか、利用範囲の外です）';
 
@@ -213,6 +216,18 @@ export class DecisionService {
   /** 一覧と同じ絞り込みでの数（ページを数える。仕様書 第6.8節 原則 u14）。 */
   async count(who: DecisionViewer): Promise<number> {
     return this.deps.store.count(who.tenantId, who.userId, { books: await this.canUseBooks(who), sales: await this.canUseSales(who) });
+  }
+
+  /**
+   * 朝のブリーフに載せる、前のブリーフの後に終わった討論（第43.20.3節）。本人が始めた相談だけで、共有された相談は入れない。
+   *
+   * @remarks ブリーフはメールや Chat にも届くため、見立てに額や率が入っていれば見立てを渡さない（相談の画面で読む）
+   */
+  async brief(who: DecisionViewer, now: Date = new Date()): Promise<{ id: string; question: string; verdict: string | null }[]> {
+    return (await this.deps.store.forBrief(who.tenantId, who.userId, now)).map((s) => {
+      const verdict = s.report?.verdict ?? '';
+      return { id: s.id, question: s.question || s.topic.slice(0, 80), verdict: verdict && !FIGURE.test(verdict) ? verdict : null };
+    });
   }
 
   /** 相談の中身（見られなければ `null`）。 */
@@ -500,7 +515,7 @@ export class DecisionService {
 
 /** 画面に出さない欄を外す。 */
 export function publicSession(s: StoredDecision): DecisionDetail['session'] {
-  const { fileIds: _f, gatherRunId: _g, pending: _p, stopRequested: _s, workerAt: _w, trashedAt: _t, ...rest } = s;
+  const { fileIds: _f, gatherRunId: _g, pending: _p, stopRequested: _s, workerAt: _w, trashedAt: _t, reportedAt: _r, briefedAt: _b, ...rest } = s;
   return rest;
 }
 

@@ -39,6 +39,14 @@ const DECISION = {
   session: {
     id: 'dc1', createdBy: 'u1', topic: '主力の商品を 10% 値上げしたい。どう思う？', question: '主力の商品の値段を、来年の 4 月から 10% 上げるべきか', viewpoints: ['お客様', '利益', '競合', '社員'], turns: 10, crossCheck: false,
     status: 'done', endReason: 'turns', endNote: '', progress: '', missing: ['競合が値上げする予定'], digs: [], comparison: null, ai: 'cloud', costJpy: 38, books: 'used', sharedWith: [], createdAt: ago(220), updatedAt: ago(190), rev: 9,
+    review: {
+      ok: true, problem: '', points: [
+        { result: 'confirmed', reason: '見立ては、論点の表と合っています', reportQuote: 'よく売れる 3 品だけ 5% 上げ', sourceQuote: '', judge: '' },
+        { result: 'confirmed', reason: '競合の値上げの予定は、材料にありません', reportQuote: '競合が値上げする予定は、材料にありませんでした。', sourceQuote: '材料に無いもの: 競合が値上げする予定', judge: '' },
+        { result: 'confirmed', reason: '議論の流れは、主張の記録と合っています', reportQuote: '常連のお客様が離れる心配から始まり', sourceQuote: '常連のお客様が売上の 6 割', judge: '' },
+        { result: 'fixed', reason: 'やめる目安に、いつまでに見るかがありませんでした', reportQuote: '売れた数が大きく減ったとき', sourceQuote: '', judge: '' },
+      ],
+    },
     report: {
       verdict: '一度に 10% ではなく、よく売れる 3 品だけ 5% 上げ、3 か月の数字を見て残りを決める',
       sections: [
@@ -65,7 +73,7 @@ await take({
   '/decisions/people': { items: [{ id: 'u2', name: '鈴木 美咲', reason: '' }, { id: 'u3', name: '高橋 健', reason: '' }, { id: 'u4', name: '小川 さやか', reason: '帳簿を見られない人' }] },
 }, [
   ['dc-new', decisions(null), [type('.dcs-new textarea', '主力の商品を 10% 値上げしたい。どう思う？'), marks([[1, '.dcs-new textarea'], [2, '.dcs-new label.btn', '', 'bottom'], [3, '.dcs-new .dcs-turns', '', 'bottom'], [4, '.dcs-new label', '突き合わせ', 'bottom'], [5, '.dcs-new label', '帳簿の数字', 'bottom'], [6, '.dcs-new label', '営業の数字', 'bottom'], [7, '.dcs-new .btn:not(.ghost)', '始める', 'bottom'], [8, '.dcs-item']])]],
-  ['dc-report', decisions('dc1'), [off('.dcs-controls, .dcs-modes, .dcs-flow'), marks([[1, '.dcs-head h2'], [2, '.dcs-materials summary'], [3, '.dcs-verdict'], [4, '.dcs-report-sec h3'], [5, '.dcs-report h3', '論点の表']])]],
+  ['dc-report', decisions('dc1'), [off('.dcs-controls, .dcs-modes, .dcs-flow'), marks([[1, '.dcs-head h2'], [2, '.dcs-materials summary'], [3, '.dcs-review summary'], [4, '.dcs-verdict'], [5, '.dcs-report-sec h3'], [6, '.dcs-report h3', '論点の表']])]],
   ['dc-flow', decisions('dc1'), [off('.dcs-controls, .dcs-report, .dcs-materials, .dcs-head'), marks([[1, '.dcs-modes .seg'], [2, '.dcs-issue header .dcs-lean', '', 'top'], [3, '.dcs-claim .dcs-code'], [4, '.dcs-claim.refuted .dcs-state'], [5, '.dcs-claim.pivot .badge', '', 'top'], [6, '.dcs-issue header button', '掘り下げる', 'top']])]],
   ['dc-order', decisions('dc1'), ["click('発言の順')", wait(300), off('.dcs-controls, .dcs-report, .dcs-materials, .dcs-head')]],
   ['dc-lean', decisions('dc1'), ["click('優勢の推移')", wait(300), off('.dcs-controls, .dcs-report, .dcs-materials, .dcs-head')]],

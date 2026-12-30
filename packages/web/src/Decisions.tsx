@@ -4,6 +4,7 @@
  *
  * - 討論の推移は 3 つの見せ方で切り替える（第43.11.1節）: 論点の流れ（主張のつながりを線でたどる。崩された主張は線で消し、答えの無い主張は目立たせる）・
  *   発言の順（全文）・優勢の推移（論点ごとの優勢の移り変わりの表）。突き合わせを使った相談は、討論 1・討論 2・突き合わせを切り替える。
+ * - 報告は、別の AI の点検が終わってから出す。点検の結果を報告の上に 1 行で出し、押すと点ごとの判定と引用が開く（第43.20.2節）。
  * - 討論は書かれるそばから流して見せる（第43.11.2節）。差分を SSE で受け取り、切れたら最後に受け取った番号からつなぎ直す。
  * - AI の発言はすべて全文で見られる。説明文は常に出さない（原則 u11）。
  */
@@ -11,8 +12,9 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DECISION_CLAIM_KIND_LABELS, DECISION_CLAIM_STATE_LABELS, DECISION_END_LABELS, DECISION_LEAN_LABELS, DECISION_LIMITS, DECISION_MATERIAL_KIND_LABELS,
-  DECISION_ROLE_LABELS, DECISION_STATUS_LABELS,
-  type DecisionClaim, type DecisionDetail, type DecisionPerson, type DecisionIssueState, type DecisionLean, type DecisionStreamEvent, type DecisionSummary, type DecisionTurn,
+  DECISION_REVIEW_RESULT_LABELS, DECISION_ROLE_LABELS, DECISION_STATUS_LABELS, decisionReviewLine, decisionReviewPoints,
+  type DecisionClaim, type DecisionDetail, type DecisionPerson, type DecisionIssueState, type DecisionLean, type DecisionReview, type DecisionReviewPoint,
+  type DecisionStreamEvent, type DecisionSummary, type DecisionTurn,
 } from '@m2office/shared';
 import { api, describeError } from './api.js';
 import { BackButton } from './back-button.js';
@@ -281,12 +283,51 @@ function Materials({ data }: { data: DecisionDetail }) {
   );
 }
 
+/** 点検の指摘 1 つ（言い分と、確かめた引用）。 */
+function ReviewPoint({ p }: { p: DecisionReviewPoint }) {
+  return (
+    <li>
+      <span className={p.result === 'disputed' || p.result === 'unfixed' ? 'badge warn' : 'badge'}>{DECISION_REVIEW_RESULT_LABELS[p.result]}</span> {p.reason}
+      {p.reportQuote && <div className="small muted">報告: 「{p.reportQuote}」</div>}
+      {p.sourceQuote && <div className="small muted">材料・主張: 「{p.sourceQuote}」</div>}
+      {p.judge && <div className="small">判定の役: {p.judge}</div>}
+    </li>
+  );
+}
+
+/** 報告の上の、点検の結果の 1 行（第55.5節）。押すと、点ごとの判定と引用が開く。 */
+function ReviewLine({ review }: { review: DecisionReview }) {
+  const line = decisionReviewLine(review);
+  if (review.points.length === 0) return <p className={review.ok ? 'dcs-review' : 'dcs-review warn'}>{line}</p>;
+  return (
+    <details className="dcs-review">
+      <summary>{line}</summary>
+      <ul>{review.points.map((p, i) => <ReviewPoint key={i} p={p} />)}</ul>
+    </details>
+  );
+}
+
+/** 点検で意見が分かれた点と、直せなかった点。報告を読む人が、どちらが正しいかを決める。 */
+function Disputed({ review }: { review: DecisionReview }) {
+  const disputed = decisionReviewPoints(review, 'disputed');
+  const points = [...disputed, ...decisionReviewPoints(review, 'unfixed')];
+  if (points.length === 0) return null;
+  return (
+    <div className="dcs-report-sec dcs-disputed">
+      <h3>{disputed.length > 0 ? '点検で意見が分かれた点' : '点検で見つかり、直せなかった点'}</h3>
+      <ul>{points.map((p, i) => <ReviewPoint key={i} p={p} />)}</ul>
+    </div>
+  );
+}
+
 /** 報告（第43.7節の欄の順）。論点の表は討論の記録から作る。 */
 function Report({ data, onFocus }: { data: DecisionDetail; onFocus: (code: string) => void }) {
   const r = data.session.report!;
+  const review = data.session.review;
   const pivots = data.claims.filter((c) => c.pivot);
   return (
     <section className="card dcs-report">
+      {review && <ReviewLine review={review} />}
       <p className="dcs-verdict">{r.verdict}</p>
       {r.sections.map((sec) => (
         <div key={sec.heading} className="dcs-report-sec">
@@ -298,6 +339,7 @@ function Report({ data, onFocus }: { data: DecisionDetail; onFocus: (code: strin
           )}
         </div>
       ))}
+      {review && <Disputed review={review} />}
       <IssueTable data={data} />
     </section>
   );

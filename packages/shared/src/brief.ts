@@ -11,7 +11,7 @@ import { BRIEF_SECTIONS, WEEKLY_SECTIONS, type BriefSection, type BriefSettings,
 /** 項目の種類。画面のアイコンを決める。 */
 export type BriefPartKind =
   | 'memo' | 'notice' | 'weather' | 'calendar' | 'todo' | 'mail' | 'approval' | 'inventory' | 'deadline' | 'inquiry'
-  | 'subsidy' | 'sales' | 'customer' | 'project' | 'topic' | 'news' | 'event' | 'contact' | 'web' | 'learning' | 'other';
+  | 'subsidy' | 'sales' | 'customer' | 'project' | 'decision' | 'topic' | 'news' | 'event' | 'contact' | 'web' | 'learning' | 'other';
 
 /** ブリーフの項目 1 つ。 */
 export interface BriefPart {
@@ -25,7 +25,7 @@ export interface BriefPart {
 const KINDS: readonly [RegExp, BriefPartKind][] = [
   [/承認/, 'approval'], [/メモ/, 'memo'], [/お知らせ/, 'notice'], [/天気/, 'weather'], [/在庫/, 'inventory'],
   [/労務|申告|届出/, 'deadline'], [/問い合わせ/, 'inquiry'], [/補助金|助成金/, 'subsidy'], [/受注|請求/, 'sales'], [/フォロー/, 'customer'],
-  [/プロジェクト/, 'project'], [/メール/, 'mail'], [/分野/, 'topic'], [/ニュース/, 'news'], [/イベント/, 'event'],
+  [/プロジェクト/, 'project'], [/意思決定/, 'decision'], [/メール/, 'mail'], [/分野/, 'topic'], [/ニュース/, 'news'], [/イベント/, 'event'],
   [/名刺/, 'contact'], [/ToDo|期限/i, 'todo'], [/予定/, 'calendar'], [/Web/i, 'web'], [/秘書の学び/, 'learning'],
 ];
 
@@ -33,7 +33,7 @@ const KINDS: readonly [RegExp, BriefPartKind][] = [
 const KNOWN: ReadonlySet<string> = new Set([
   '今日のメモ', '社内のお知らせ', '天気', '今日の天気', '今日の予定', 'ToDo', '今日のToDo', '今日が期限のToDo', '今日が期限のToDoと期限切れ',
   '返事の要りそうなメール', '承認待ち', '在庫', '労務の期限', '税の申告と届出の期限', '問い合わせ', '補助金・助成金', '補助金・助成金の締め切り',
-  '受注と請求書', 'お客様のフォロー', 'プロジェクトの作業', '関心の分野', '主なニュース', 'ひとこと',
+  '受注と請求書', 'お客様のフォロー', 'プロジェクトの作業', '意思決定支援', '関心の分野', '主なニュース', 'ひとこと',
   '今週の予定', '今週の期限', '今週の天気予報', '関心の分野の先週の動き', '今週のイベント', '承認待ちとメール', '名刺が新しくなった人', 'Webの便り', '秘書の学び',
 ]);
 
@@ -80,7 +80,7 @@ export function briefParts(body: string): { lead: string; parts: BriefPart[] } {
 /** 種類から、選べる項目を決める。労務と税の期限は種類が同じなので、名前で分ける。 */
 const SECTION_OF: Partial<Record<BriefPartKind, BriefSection | WeeklySection>> = {
   memo: 'memo', weather: 'weather', calendar: 'schedule', todo: 'tasks', mail: 'mail', approval: 'approvals', inventory: 'inventory',
-  inquiry: 'inquiries', subsidy: 'subsidies', sales: 'sales', customer: 'customers', project: 'projects', topic: 'topics', news: 'news',
+  inquiry: 'inquiries', subsidy: 'subsidies', sales: 'sales', customer: 'customers', project: 'projects', decision: 'decisions', topic: 'topics', news: 'news',
   event: 'events', contact: 'contacts', web: 'web', learning: 'learning',
 };
 

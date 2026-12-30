@@ -3511,6 +3511,11 @@ td.num > button.link ~ button.link { margin-left: calc(8px * var(--space-scale))
 .dcs-verdict.warn { color: var(--warn); }
 .dcs-report h3 { font-size: calc(14px * var(--font-scale)); margin: calc(10px * var(--space-scale)) 0 4px; color: var(--ink); }
 .dcs-report-sec p { color: var(--ink); }
+.dcs-review { margin: 0 0 calc(8px * var(--space-scale)); font-size: calc(13px * var(--font-scale)); color: var(--muted); }
+.dcs-review.warn { color: var(--warn); }
+.dcs-review summary { cursor: pointer; }
+.dcs-review ul, .dcs-disputed ul { margin: calc(6px * var(--space-scale)) 0 0; padding-left: 1.2em; color: var(--ink); display: flex; flex-direction: column; gap: calc(8px * var(--space-scale)); }
+.dcs-review li, .dcs-disputed li { overflow-wrap: anywhere; }
 .dcs-controls { display: flex; flex-direction: column; gap: 6px; }
 .dcs-interject { flex: 1 1 18em; min-width: 0; }
 .dcs-share { border: 1px solid var(--line); border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }

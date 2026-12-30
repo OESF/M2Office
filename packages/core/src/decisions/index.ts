@@ -6,6 +6,7 @@ export * from './store.js';
 export * from './format.js';
 export * from './prompts.js';
 export * from './books.js';
+export * from './review.js';
 export * from './engine.js';
 export * from './service.js';
 export * from './tools.js';
