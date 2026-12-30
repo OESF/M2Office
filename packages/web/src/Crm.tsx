@@ -9,24 +9,26 @@
  * ほかのお客様との関係（親会社・紹介してくれた先など）は、お客様の名前の下に 1 行で出す（第60.18.7節）。議事録は経緯の行から開いて読む。
  * フォローは「自分がやる」か、ほかの人に替えられる（第60.18.8節）。
  * 「商談」の上に売上の見込みを出し、そこから営業の振り返りを開く（crm-forecast.tsx。第60.18.3節・第60.18.4節）。
+ * 会社の管理者には、本人の求めでまとめる・削除する「この人の記録」と、5 年たったお客様を出す（crm-person.tsx。第60.18.10節）。
  * 秘書が記録を直し終えたら読み直す（`changeKey`）。
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  CRM_ACCOUNT_STATUS_LABELS, CRM_EVENT_KIND_LABELS, CRM_LIMITS, CRM_LOST_REASON_LABELS, CRM_MANUAL_EVENT_KINDS,
+  CRM_ACCOUNT_STATUS_LABELS, CRM_EVENT_KIND_LABELS, CRM_KEEP_YEARS, CRM_LIMITS, CRM_LOST_REASON_LABELS, CRM_MANUAL_EVENT_KINDS,
   type CrmAccount, type CrmAccountStatus, type CrmDeal, type CrmFollowup, type CrmLostReason, type CrmManualEventKind, type CrmRecordConsent, type CrmStageSet, type ProjectLinkedInfo,
 } from '@m2office/shared';
 import { api, describeError, type CrmAccountDetailView, type CrmAccountRow, type CrmAudienceChoices, type CrmOwnerTotal, type ScopeValue } from './api.js';
 import { PAGE_SIZE, Pager } from './Pager.js';
 import { BackButton } from './back-button.js';
 import { Forecast, Review } from './crm-forecast.js';
+import { CrmExpired, CrmPeople } from './crm-person.js';
 import { Markdown } from './help.js';
 import { SaveButton, useBriefNote } from './save.js';
 import { ScopeEditor } from './Scope.js';
 
 /** 画面のタブ。 */
-export type CrmTab = 'accounts' | 'deals' | 'followups' | 'followups-all' | 'review';
+export type CrmTab = 'accounts' | 'deals' | 'followups' | 'followups-all' | 'review' | 'expired';
 
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const dayLabel = (d: string) => { const [, m, dd] = d.slice(0, 10).split('-'); return `${Number(m)}/${Number(dd)}`; };
@@ -61,7 +63,7 @@ export function Crm({ tab, accountId, month = null, onGo, onOpenRun, changeKey =
   onOpenRun: (runId: string) => void;
   changeKey?: string;
 }) {
-  const [overview, setOverview] = useState<{ me: string; consent: CrmRecordConsent; stages: CrmStageSet; users: { id: string; name: string }[] } | null>(null);
+  const [overview, setOverview] = useState<{ me: string; consent: CrmRecordConsent; stages: CrmStageSet; users: { id: string; name: string }[]; expired: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [synced, setSynced] = useState(0);
   useEffect(() => {
@@ -79,14 +81,14 @@ export function Crm({ tab, accountId, month = null, onGo, onOpenRun, changeKey =
       {overview.consent === 'unasked' && <ConsentCard onAnswer={(c) => setOverview({ ...overview, consent: c })} />}
       {accountId
         ? <AccountView key={accountId} id={accountId} overview={overview} changeKey={key} onBack={() => onGo(null, null)} onOpen={(id) => onGo(null, id)} onOpenRun={onOpenRun} />
-        : tab === 'review' ? <Review month={month} onMonth={(m) => onGo('review', null, m)} onBack={() => onGo('deals', null)} /> : (
+        : tab === 'review' ? <Review month={month} onMonth={(m) => onGo('review', null, m)} onBack={() => onGo('deals', null)} /> : tab === 'expired' ? <CrmExpired onBack={() => onGo(null, null)} /> : (
           <>
             <div className="segmented" role="tablist" aria-label="お客様">
               <button role="tab" aria-selected={current === 'accounts'} className={current === 'accounts' ? 'on' : ''} onClick={() => onGo(null, null)}>お客様</button>
               <button role="tab" aria-selected={current === 'deals'} className={current === 'deals' ? 'on' : ''} onClick={() => onGo('deals', null)}>商談</button>
               <button role="tab" aria-selected={current === 'followups'} className={current === 'followups' ? 'on' : ''} onClick={() => onGo('followups', null)}>フォロー</button>
             </div>
-            {current === 'accounts' && <AccountList changeKey={key} users={overview.users} onOpen={(id) => onGo(null, id)} />}
+            {current === 'accounts' && <AccountList changeKey={key} users={overview.users} onOpen={(id) => onGo(null, id)} expired={overview.expired} onExpired={() => onGo('expired', null)} />}
             {current === 'deals' && <DealBoard changeKey={key} stages={overview.stages} onOpen={(id) => onGo(null, id)} onReview={() => onGo('review', null)} />}
             {current === 'followups' && <FollowupList key={String(all)} all={all} onAll={(v) => onGo(v ? 'followups-all' : 'followups', null)} me={overview.me} users={overview.users} changeKey={key} onOpen={(id) => onGo(null, id)} onOpenRun={onOpenRun} />}
           </>
@@ -116,7 +118,9 @@ function ConsentCard({ onAnswer }: { onAnswer: (c: CrmRecordConsent) => void }) 
 }
 
 /** お客様の一覧（今動くべき順）。 */
-function AccountList({ changeKey, users, onOpen }: { changeKey: string; users: { id: string; name: string }[]; onOpen: (id: string) => void }) {
+function AccountList({ changeKey, users, onOpen, expired, onExpired }: {
+  changeKey: string; users: { id: string; name: string }[]; onOpen: (id: string) => void; expired: number; onExpired: () => void;
+}) {
   const [rows, setRows] = useState<CrmAccountRow[] | null>(null);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);
@@ -135,6 +139,7 @@ function AccountList({ changeKey, users, onOpen }: { changeKey: string; users: {
   return (
     <div className="crm-stack">
       <AddAccount onAdded={onOpen} />
+      {expired > 0 && <div className="row"><button className="link" onClick={onExpired}>{CRM_KEEP_YEARS} 年たったお客様 {expired} 件</button></div>}
       <div className="row inquiries-filter">
         <select value={status} aria-label="状態" onChange={(e) => setStatus(e.target.value as CrmAccountStatus | '')}>
           <option value="">状態: すべて</option>
@@ -287,6 +292,8 @@ function AccountView({ id, overview, changeKey, onBack, onOpen, onOpenRun }: {
           ))}
         </ul>
       </section>
+
+      <CrmPeople accountId={a.id} onChanged={load} onGone={onBack} />
 
       <section className="crm-stack crm-merge">
         <h4>同じ会社</h4>

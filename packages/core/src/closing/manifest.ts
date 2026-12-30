@@ -304,7 +304,7 @@ export const NOT_EXPORTED: Readonly<Record<string, string>> = {
     'signage_phrases', 'help_notes'].map((t) => [t, CACHE])),
   // 仕組みの記録
   ...Object.fromEntries(['agent_events', 'ai_usage_alerts', 'bk_bank_files', 'bk_income_deadlines', 'bk_owners', 'bk_state', 'call_entrance_log', 'case_note_runs', 'chat_dm_spaces', 'chat_inbound_messages',
-    'chat_last_mentions', 'chat_pending_replies', 'chat_window_bindings', 'company_rule_reviews', 'competitor_jobs', 'connection_health', 'crm_consents', 'decision_issue_states', 'decision_shares',
+    'chat_last_mentions', 'chat_pending_replies', 'chat_window_bindings', 'company_rule_reviews', 'competitor_jobs', 'connection_health', 'crm_consents', 'crm_forgotten', 'decision_issue_states', 'decision_shares',
     'delivery_recipients', 'delivery_state', 'delivery_stops', 'disabled_connector_tools', 'exp_state', 'ext_app_events', 'ext_app_refs', 'ext_app_usage', 'extension_field_removals', 'extension_record_changes',
     'extension_removals', 'extension_rule_firings', 'extension_tidied', 'extension_use_days', 'form_entrance_log', 'google_api_gaps', 'google_api_usage', 'google_contact_prefs', 'google_mcp_usage',
     'help_misses', 'help_ratings', 'hr_alerts', 'hr_calendar_alerts', 'inquiry_line_events', 'inquiry_mail_cursors', 'inquiry_mail_messages', 'inventory_app_receipts', 'law_notices', 'learning_weeks',

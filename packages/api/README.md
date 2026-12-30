@@ -448,6 +448,8 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `GET /v1/crm/deals` ／ `PATCH /v1/crm/deals/:id` | 商談（段階ごと・担当ごとの数と見込みの額。結んだプロジェクトの進み具合 `projects` は、プロジェクト管理を使えて見られるものだけ）／ 段階・額・時期・確度・結びを直す |
 | `GET /v1/crm/followups` ／ `POST …/:id/done` ／ `POST …/:id/owner` ／ `POST …/:id/mail` | フォロー（`all=1` で全員の分）／ 済んだ・要らない ／ 担当を替える（本文 `{ ownerId }`。省けば自分。第60.18.8節）／ 業務「フォローのメール」を始める（下書き → 承認 → 送る。動いているものがあればそれを返す） |
 | `GET /v1/crm/forecast` ／ `GET /v1/crm/reviews` ／ `GET /v1/crm/reviews/:month` | 売上の見込み（月ごと・3 か月・年度の合計と、数えた商談。見られない商談は除き `partial: true`。第60.18.3節）／ 営業の振り返りのある月 ／ 1 か月分（`YYYY-MM` か `latest`。数字と Markdown の本文。第60.18.4節） |
+| `GET /v1/crm/accounts/:id/people` ／ `GET …/:id/person?of=` ／ `POST …/:id/person/file` ／ `POST …/:id/person/erase` | 本人からの求め（第60.18.10節。会社の管理者だけ。ほかは空か 404）: お客様の側の人 ／ その人の記録（迷うものの印と、残すものの数）／ 選んだもの（`{ of, keys }`）を Word に ／ 選んだものを消す（消した数と残したもの） |
+| `GET /v1/crm/expired` ／ `POST /v1/crm/expired/erase` | 取引なしで 5 年たったお客様（会社の管理者だけ）／ 選んだお客様（`{ ids }`）を消す。期間を過ぎていないものは消さない |
 | `GET /v1/crm/events/:id/minutes` | お客様の経緯に結んだ議事録を読む（いまも会社で共有しているものだけ。見られないお客様のものは 404。第60.18.6節） |
 | `GET /v1/company-rules/read/:knowledgeId` ／ `GET …/file?doc=&format=` | 決めた会社の決まりを読む（仕様書 第63.8節。会社の全員。区画の決まりは、入っている人だけ。ほかは 404）。開いた日を残す ／ `main`（本文）か `poster`（貼り出す知らせ）を `pdf`・`docx` で受け取る |
 | `GET /v1/company-rules` ／ `PUT /v1/company-rules/settings` | 管理者: 勧める決まり・下書き・決めた決まりと知らせの様子・見直すとよいこと `reviews` ／ 働いている人の数 `headcount`・残業があるか `overtime`・今は要らない `notNeeded`・10 人の知らせを閉じる `closeNearTen`・36 協定の案内を閉じる `agreement36` |

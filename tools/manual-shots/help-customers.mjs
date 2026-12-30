@@ -8,7 +8,7 @@
  *   SHOTS_URL で画面のアドレスを変えられる（既定 http://a.localhost:3104。`WEB_HTTPS=false WEB_PORT=3104 npm run dev -w packages/web`）
  */
 
-import { KOMUTEN, ME, RELATIONS, deals, event, followup, followups, forecast, review, rows, stages } from './crm-sample.mjs';
+import { KOMUTEN, ME, RELATIONS, deals, event, expired, followup, followups, forecast, people, person, review, rows, stages } from './crm-sample.mjs';
 import { GUTTER, hide, json, marks, takeHelpShots, type } from './help.mjs';
 import { js, mount } from './shots.mjs';
 
@@ -100,7 +100,10 @@ function answer({ path, method }) {
   if (p === '/cards/c0/meetings') return json({ available: true, days: [{ date: '2026-12-18', events: [{ start: '2026-12-18T04:00:00Z', title: '暮らしの道具の展示会' }] }] });
   if (p === '/cards/bulk-mails' && method === 'POST') return json({ id: 'b1' });
   if (p === '/cards/bulk-mails/b1') return json(method === 'GET' ? bulkPreview : { ok: true });
-  if (p === '/crm') return json({ me: ME.id, consent: 'yes', stages, users: [ME, { id: 'u2', name: '鈴木 花子' }, { id: 'u3', name: '佐藤 健' }] });
+  if (p === '/crm') return json({ me: ME.id, consent: 'yes', stages, users: [ME, { id: 'u2', name: '鈴木 花子' }, { id: 'u3', name: '佐藤 健' }], expired: 0 });
+  if (p === '/crm/accounts/a1/people') return json({ people });
+  if (p === '/crm/accounts/a1/person') return json(person);
+  if (p === '/crm/expired') return json({ accounts: expired });
   if (p === '/crm/sync') return json({ accounts: 0, events: 0, deals: 0 });
   if (p === '/crm/accounts') return json({ accounts: rows, total: rows.length });
   if (p === '/crm/accounts/a1') return json(account);
@@ -145,6 +148,11 @@ const SHOTS = [
     "[...document.querySelectorAll('.crm-audience label')].find((l) => l.textContent.includes('営業部')).querySelector('input').click();",
     hide('.back-btn', '.crm-account > :not(.crm-account-head):not(.crm-audience)'), marks([['1', '.crm-audience-button', '', 'top'], ['2', '.crm-audience label.check'], ['3', '.crm-audience label', '営業部'], ['4', '.crm-audience .btn', '決める', 'after']]),
   ]],
+  ['crm-person', crmScreen(null, 'a1'), [
+    "click('この人の記録')", WAIT, hide('.back-btn', '.crm-account > :not(.crm-people)'),
+    marks([['1', '.crm-people .row .btn', 'この人の記録', 'after'], ['2', '.crm-person li input'], ['3', '.crm-person .badge', 'ほかの人', 'after'], ['4', '.crm-person .badge.warn', '', 'after'], ['5', '.crm-person > .row .btn', 'この人の記録をまとめる', 'bottom'], ['6', '.crm-person > .row .btn', 'この人の記録を削除', 'bottom']]),
+  ]],
+  ['crm-expired', crmScreen('expired'), ["document.querySelector('.crm-expired li input').click();", "[...document.querySelectorAll('.crm-expired .btn')].find((b) => b.textContent === '削除').click();", hide('.back-btn')]],
   ['crm-followups', crmScreen('followups-all'), [marks([['1', '.crm-followup'], ['2', '.crm-followup .btn', 'メールを書く', 'bottom'], ['3', '.crm-followup .btn', '済んだ', 'bottom'], ['4', '.crm-followup .btn', '要らない', 'bottom'], ['5', '.crm-followup .btn', '自分がやる', 'after']])]],
   ['crm-forecast', crmScreen('deals'), ["document.querySelector('.crm-month.now + .crm-month').click();", WAIT, hide('.crm-forecast ~ *'), marks([['1', '.crm-sum'], ['2', '.crm-plot'], ['3', '.crm-month-deals'], ['4', '.crm-forecast > p.muted'], ['5', '.crm-forecast-head .btn', '振り返り', 'bottom']])]],
   ['crm-review', crmScreen('review'), [hide('.back-btn')]],

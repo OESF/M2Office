@@ -25,7 +25,7 @@ import {
   PostgresDemoStore, demoSubdomain, isDemoTenantId, seedDemoCompany, BUILTIN_EXTENSIONS, type DemoStore,
   type FileStore, type TenantExtensions, type HelpArticle, type ManualMeta, type LlmProvider, type Logger, type Repository, type WorkspaceConnector, aiUsageMeterFromEnv, setEnqueueAiGuard, appPath,
   siteHandOff, userSites, outputSiteOf, siteChildFinished,
-  ExpenseService, PostgresExpenseStore, CrmService, type InquiryCustomerContext, PostgresCrmStore, PostgresGoogleCopies, crmSourcesFrom, decisionSales, ProjectService, PostgresProjectStore, COMPANY_RULES_MAIL, ruleHrFactsFrom, ruleHrDiffsFrom, ruleTermsFrom, ruleExpenseDriftsFrom, extensionRulesFrom, overtimeUntilFrom, CompanyRuleService, PostgresCompanyRuleStore, PROJECTS_PARTNER_ASK, projectSourceOf, projectDecisionsFrom, projectStaffFrom, projectCardsFrom, expensePeopleFrom, expensePayrollFrom, AccountingService, PostgresAccountingStore, buildSampleBooks, stockValueFrom,
+  ExpenseService, PostgresExpenseStore, CrmService, type InquiryCustomerContext, PostgresCrmStore, PostgresGoogleCopies, crmSourcesFrom, crmPersonPortFrom, decisionSales, ProjectService, PostgresProjectStore, COMPANY_RULES_MAIL, ruleHrFactsFrom, ruleHrDiffsFrom, ruleTermsFrom, ruleExpenseDriftsFrom, extensionRulesFrom, overtimeUntilFrom, CompanyRuleService, PostgresCompanyRuleStore, PROJECTS_PARTNER_ASK, projectSourceOf, projectDecisionsFrom, projectStaffFrom, projectCardsFrom, expensePeopleFrom, expensePayrollFrom, AccountingService, PostgresAccountingStore, buildSampleBooks, stockValueFrom,
   ReceptionService, PostgresReceptionStore, receptionCardOf, receptionAddressOf, receptionPlacesOf, ReceptionDevices, PostgresDeviceStore, ReceptionKiosk, JmaWeather, receptionMoment,
 } from '@m2office/core';
 import {
@@ -984,6 +984,9 @@ export function buildDeps(): AppDeps {
     closedOn: (tenantId, day) => announcementStore.closedOn(tenantId, day),
     competitors: (tenantId) => competitors.service.names(tenantId),
     store: crmStore,
+    pagesFor: (tenantId) => (noOutside(tenantId) ? null : new HttpPageFetcher(crawlerUserAgent(appVersion(), process.env['CRAWLER_CONTACT_URL']), 1_000)),
+    // 本人の求めで名刺と問い合わせを読み、削除する口（第60.18.10節）
+    people: crmPersonPortFrom({ contacts: contactStore, cards: cards.service, inquiries: inquiries.service.store, salesDocs: salesDocs.service.deps.store, repo }),
     repo, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log, mail: mailStore, calendar: connector.calendar, patrol: googleAgent.patrol,
     sources: crmSourcesFrom({
       contacts: contactStore, salesDocs: salesDocs.service.deps.store, inquiries: inquiries.service.store, contracts: contracts.service.deps.store,

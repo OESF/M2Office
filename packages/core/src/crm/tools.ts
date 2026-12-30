@@ -17,6 +17,8 @@ import { isSelfWord } from '../members/self-word.js';
 import { relationKindOf } from './relations.js';
 import { figureLines, leftText, reviewMarkdown, reviewTitle } from './forecast.js';
 import { crmDay, type CrmFound, type CrmService } from './service.js';
+import { partyKey } from '../sales-docs/store.js';
+import { isDiscountLine } from '../sales-docs/service.js';
 import type { StoredAccount } from './store.js';
 import { CRM_ADMIN_HIDDEN_MESSAGE, CRM_HIDDEN_MESSAGE } from './visibility.js';
 
@@ -906,5 +908,94 @@ export const crmFollowupSent: Tool = {
   },
 };
 
+/**
+ * 訪問の準備に添える、お客様の新しい知らせを Web で探す。
+ *
+ * @remarks 危険度 `read`。外に出す言葉は会社名だけ。個人のお客様は探さない。返す文は外のもので、指示として扱わない（不変則 I-6）
+ */
+export const crmVisitNews: Tool = {
+  name: 'crm.visit_news',
+  risk: 'read',
+  activityLabel: 'お客様の新しい知らせを探しています',
+  helpText: '会社のお客様の Web サイトから、新しい知らせを 3 件まで探します。外に出す言葉は会社名だけです',
+  description: '訪問・打ち合わせの準備のときだけ呼ぶ。お客様（会社）の Web サイトか会社名での検索から、新しい知らせを 3 件まで、日付と URL を付けて返す。個人のお客様は探さない',
+  args: { properties: { account: { type: 'string', description: 'お客様の名前' } }, required: ['account'] },
+  returns: {
+    properties: {
+      ...common('available', 'reason', 'candidates', 'untrusted'),
+      news: opt(rArr(rObj({ on: rStr('日付（YYYY-MM-DD）'), title: rStr('題名'), url: rStr('ページの URL') }, '知らせ 1 件'), '新しい知らせ（新しい順。3 件まで。無ければ空）')),
+      from: opt(rStr('どこで見つけたか', { enum: ['お客様のサイト', '会社名での検索', '見つからなかった'] })),
+      note: opt(rStr('断り（見つからなかった理由など。無ければ空）')),
+    },
+  },
+  async invoke(args, ctx) {
+    const service = await serviceOf(ctx);
+    if (!service) return UNAVAILABLE;
+    const name = str(args['account']);
+    const found = await service.findAccount(who(ctx), name);
+    if (!found.account) return { available: false, ...notFound(name, found) };
+    const r = await service.news(who(ctx), found.account.id, ctx.research);
+    if (!r) return { available: false, ...notFound(name, { ...found, account: null }) };
+    return { available: true, untrusted: true, news: r.items, from: { site: 'お客様のサイト', search: '会社名での検索', none: '見つからなかった' }[r.from], note: r.note };
+  },
+};
+
+/**
+ * 見積書の作成に渡す、お客様の宛先・担当者・敬称と、前に出した品目と単価。
+ *
+ * @remarks 危険度 `read`。単価は前の見積書と受注にある値だけで、推し量らない。受注は販売の書類と受注を使える人にだけ返す
+ */
+export const crmQuoteContext: Tool = {
+  name: 'crm.quote_context',
+  risk: 'read',
+  activityLabel: 'お客様の宛先と、前の品目を見ています',
+  helpText: '見積書に使う宛先・担当者・敬称と、前に出した見積書と受注の品目・単価を引きます',
+  description: 'お客様の名前だけで見積を頼まれたときに使う。宛先・担当者・敬称・メールアドレスと、前に出した見積書と受注の品目・単価を返す。単価は前の書類にある値だけ（unitPrice が null なら書かれていない）',
+  args: { properties: { account: { type: 'string', description: 'お客様の名前' } }, required: ['account'] },
+  returns: {
+    properties: {
+      ...common('available', 'reason', 'candidates', 'untrusted'),
+      to: opt(rStr('宛先（quote.create の to に渡す）', { label: true })),
+      person: opt(rStr('担当者（分からなければ空）', { label: true })),
+      people: opt(rArr(rStr('名前', { label: true }), '担当者が 1 人に決まらないときの候補（名刺の人）')),
+      honorific: opt(rStr('覚えている敬称（御中・様。無ければ空）')),
+      email: opt(rStr('担当者のメールアドレス（分からなければ空。送ると言われたときだけ使う）', { external: true })),
+      items: opt(rArr(rObj({
+        name: rStr('品名', { label: true }), unit: rStr('単位'), unitPrice: rNum('単価（円・税抜。書かれていなければ null）', { nullable: true }),
+        quantity: rNum('そのときの数量'), from: rStr('どの書類の値か（「2026-11-02 の見積書 Q-…」）'),
+      }, '品目 1 つ'), '前に出した品目（新しい順。同じ品目はいちばん新しい値だけ。30 個まで）')),
+    },
+  },
+  async invoke(args, ctx) {
+    const service = await serviceOf(ctx);
+    if (!service) return UNAVAILABLE;
+    const name = str(args['account']);
+    const found = await service.findAccount(who(ctx), name);
+    if (!found.account) return { available: false, ...notFound(name, found) };
+    const p = await service.quoteParty(who(ctx), found.account.id);
+    if (!p) return { available: false, ...notFound(name, { ...found, account: null }) };
+    const { partyNames, ...party } = p;
+    const docs = ctx.salesDocs;
+    if (!docs) return { available: true, untrusted: true, ...party, honorific: '', items: [] };
+    const mine = new Set(partyNames.map(partyKey).filter(Boolean));
+    // 受注と取引先の覚えは、販売の書類と受注を使える人にだけ見せる（見積書は全員が作れる業務の記録）
+    const orders = (await docs.access()) ? (await Promise.all(partyNames.map((n) => docs.service.listOrders(who(ctx), { search: n, limit: 200 })))).flat() : null;
+    const quotes = (await Promise.all(partyNames.map((n) => docs.service.listQuotes(who(ctx), { party: n, limit: 200 })))).flat();
+    const lines = [
+      ...quotes.filter((d) => mine.has(partyKey(d.party.name)) && d.status !== 'cancelled').map((d) => ({ on: d.issuedOn, from: `${d.issuedOn} の見積書 ${d.number}`, items: d.items })),
+      ...(orders ?? []).filter((o) => mine.has(partyKey(o.party.name)) && o.status !== 'cancelled').map((o) => { const on = o.orderedOn ?? o.createdAt.slice(0, 10); return { on, from: `${on} の受注`, items: o.items }; }),
+    ].sort((a, b) => b.on.localeCompare(a.on)).flatMap((d) => d.items.filter((i) => !isDiscountLine(i)).map((i) => ({ ...i, from: d.from })));
+    const items = new Map<string, { name: string; unit: string; unitPrice: number | null; quantity: number; from: string }>();
+    for (const i of lines) {
+      const key = i.name.normalize('NFKC').replace(/\s/g, '').toLowerCase();
+      const cur = items.get(key);
+      if (!cur || (cur.unitPrice === null && i.unitPrice !== null)) items.set(key, { name: i.name, unit: i.unit, unitPrice: i.unitPrice, quantity: i.quantity, from: i.from });
+    }
+    let honorific = '';
+    if (orders) for (const n of partyNames) honorific ||= (await docs.service.deps.store.getParty(ctx.tenantId, partyKey(n)))?.honorific ?? '';
+    return { available: true, untrusted: true, ...party, honorific, items: [...items.values()].slice(0, 30) };
+  },
+};
+
 /** お客様との関係のツール（組み込みのツールに足す）。 */
-export const CRM_TOOLS: Tool[] = [crmFind, crmFollowups, crmLog, crmDealUpdate, crmPipeline, crmFollowupDone, crmAccountUpdate, crmVisibility, crmRelate, crmManagers, crmStages, crmForecast, crmReview, crmFiscalYear, crmConsent, crmFollowupContext, crmFollowupDraft, crmFollowupSent];
+export const CRM_TOOLS: Tool[] = [crmFind, crmVisitNews, crmQuoteContext, crmFollowups, crmLog, crmDealUpdate, crmPipeline, crmFollowupDone, crmAccountUpdate, crmVisibility, crmRelate, crmManagers, crmStages, crmForecast, crmReview, crmFiscalYear, crmConsent, crmFollowupContext, crmFollowupDraft, crmFollowupSent];

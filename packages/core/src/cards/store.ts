@@ -60,6 +60,7 @@ export interface ContactSummary {
   emails: string[];
   phones: ContactPhone[];
   address: string;
+  website: string;
   /** 名刺の裏に並んでいた関連会社・グループ会社。 */
   related?: string[];
   status: 'active' | 'trash';
@@ -210,6 +211,13 @@ export interface ContactStore extends GoogleContactStore {
   purgeCards(ids: string[]): Promise<number>;
   /** 利用者の自分だけの名刺（連絡先）の数。止めるときに管理者へ件数だけを示す（第27.7節、Q-94。中身は返さない）。 */
   countPersonalContacts(tenantId: string, userId: string): Promise<number>;
+  /**
+   * 「自分だけ」の名刺に同じ人がいる利用者（メールアドレスか、氏名と会社名が同じ。第60.18.10節）。中身は返さない。
+   * その持ち主に削除を頼む知らせを送るためだけに使い、だれがいるかを、ほかの人（管理者にも）に見せない。
+   */
+  privateHolders(tenantId: string, p: { emails: string[]; name: string; company: string }): Promise<{ userId: string; contactId: string }[]>;
+  /** 名刺の無い連絡先（問い合わせから作ったもの）のうち、ごみ箱に 30 日あるものを消す。 @returns 消した連絡先の会社（1 件に 1 つ） */
+  purgeBareContacts(): Promise<string[]>;
   /** メールアドレスのどれかが当たる、使っている連絡先と見張りの状態（小文字で比べる。第27.6.1節）。 */
   signatureTargets(who: CardViewer, emails: string[]): Promise<SignatureTarget[]>;
   saveSignatureState(who: CardViewer, contactId: string, state: SignatureState): Promise<void>;
@@ -455,7 +463,7 @@ export class PostgresContactStore implements ContactStore {
     const f = this.contactFilter(who, query);
     return this.q<ContactSummary>(who,
       `select k.id, k.scope, k.owner_user_id as "ownerUserId", k.name, k.name_kana as "nameKana", k.company,
-              k.department, k.title, k.emails, k.phones, k.address, k.related, k.status, k.trashed_at as "trashedAt",
+              k.department, k.title, k.emails, k.phones, k.address, k.website, k.related, k.status, k.trashed_at as "trashedAt",
               last.id as "cardId", last.front_file_id as "frontFileId", coalesce(last.front_rotation, 0) as "frontRotation",
               last.front_corners as "frontCorners",
               f.kind as "frontKind", to_char(last.received_on, 'YYYY-MM-DD') as "lastReceivedOn",
@@ -613,6 +621,16 @@ export class PostgresContactStore implements ContactStore {
   async countPersonalContacts(tenantId: string, userId: string): Promise<number> {
     const res = await this.pool.query<{ n: number }>('select m2o_count_personal_contacts($1, $2) as n', [tenantId, userId]);
     return res.rows[0]?.n ?? 0;
+  }
+
+  async privateHolders(tenantId: string, p: { emails: string[]; name: string; company: string }): Promise<{ userId: string; contactId: string }[]> {
+    const rows = await this.q<{ owner_user_id: string; contact_id: string }>({ tenantId, userId: '' },
+      'select owner_user_id, contact_id from m2o_private_contact_holders($1, $2, $3, $4)', [tenantId, p.emails.map((e) => e.toLowerCase()), p.name, p.company]);
+    return rows.map((r) => ({ userId: r.owner_user_id, contactId: r.contact_id }));
+  }
+
+  async purgeBareContacts(): Promise<string[]> {
+    return (await this.pool.query<{ tenant_id: string }>('select tenant_id from m2o_purge_bare_contacts()')).rows.map((r) => r.tenant_id);
   }
 
   async purgeCards(ids: string[]): Promise<number> {

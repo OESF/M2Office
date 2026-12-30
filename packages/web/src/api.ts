@@ -13,7 +13,7 @@ import type { CompanyDesignView, LawGap, MailOverview, OnsiteLawWatchView, MailT
 import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from '@m2office/shared';
 import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, ReceptionPurpose, ReceptionResponseKind, ReceptionSettings, ReceptionVisitView } from '@m2office/shared';
 import type { ExpenseCategory, ExpenseFareResult, ExpenseItem, ExpenseOutsidePerson, ExpensePass, ExpensePerson, ExpenseRulesView, ExpensesSettings } from '@m2office/shared';
-import type { CrmAccount, CrmAudience, CrmAccountStatus, CrmDeal, CrmEvent, CrmForecastView, CrmReview, CrmFollowup, CrmLinkKind, CrmLostReason, CrmManualEventKind, CrmRecordConsent, CrmRelation, CrmStageSet } from '@m2office/shared';
+import type { CrmAccount, CrmAudience, CrmAccountStatus, CrmDeal, CrmEvent, CrmForecastView, CrmReview, CrmFollowup, CrmLinkKind, CrmLostReason, CrmManualEventKind, CrmRecordConsent, CrmExpiredAccount, CrmPerson, CrmPersonErased, CrmPersonRecord, CrmRelation, CrmStageSet } from '@m2office/shared';
 import type { BkSoleAnswers, BkSoleChecks, BkSoleStatementView } from '@m2office/shared';
 import type { Project, ProjectAlert, ProjectCalendarChoice, ProjectEvent, ProjectForEmployee, ProjectImpact, ProjectLink, ProjectLinkedInfo, ProjectMember, ProjectPartner, ProjectStatus, ProjectTask, ProjectTaskRef, ProjectTaskStatus, ProjectVisibility } from '@m2office/shared';
 import type { AnyCompanyRuleKind, CompanyRuleAnswer, CompanyRuleDocKind, CompanyRuleDraftView, CompanyRuleReading, CompanyRulesOverview, RuleTermsCheck, WorkRulesForm } from '@m2office/shared';
@@ -320,15 +320,15 @@ async function sendRaw<T>(method: 'POST' | 'PUT', path: string, body: Blob, head
 }
 
 /** POST で作ったファイルを受け取る（振込データ）。失敗なら ApiError（`problems` つき）。 */
-async function postBlob(path: string): Promise<{ blob: Blob; headers: Headers }> {
+async function postBlob(path: string, body?: unknown): Promise<{ blob: Blob; headers: Headers }> {
   const res = await fetch(`/v1${path}`, {
-    method: 'POST', credentials: 'same-origin',
-    headers: { ...(devTenant ? { 'x-tenant': devTenant } : {}), ...(csrfToken ? { 'x-csrf-token': csrfToken } : {}) },
+    method: 'POST', credentials: 'same-origin', ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...(devTenant ? { 'x-tenant': devTenant } : {}), ...(csrfToken ? { 'x-csrf-token': csrfToken } : {}) },
   });
   if (!res.ok) {
-    const body = await res.json().catch(() => ({ error: '通信に失敗しました' }));
-    const problems = Array.isArray(body.problems) ? body.problems.map((p: unknown) => (typeof p === 'string' ? p : `${(p as { where: string }).where}: ${(p as { text: string }).text}`)) : [];
-    throw new ApiError(body.error ?? `エラー (${res.status})`, res.status, false, null, problems);
+    const failure = await res.json().catch(() => ({ error: '通信に失敗しました' }));
+    const problems = Array.isArray(failure.problems) ? failure.problems.map((p: unknown) => (typeof p === 'string' ? p : `${(p as { where: string }).where}: ${(p as { text: string }).text}`)) : [];
+    throw new ApiError(failure.error ?? `エラー (${res.status})`, res.status, false, null, problems);
   }
   return { blob: await res.blob(), headers: res.headers };
 }
@@ -2838,7 +2838,7 @@ export const api = {
   /** お客様との関係（仕様書 第60章）。記録は AI が付け、人が直すのは名前・状態・担当・商談・同じ会社か別の会社かだけ。 */
   crm: {
     /** メールと予定を使うかの答え・段階の並び・担当の候補。 */
-    overview: () => call<{ me: string; consent: CrmRecordConsent; stages: CrmStageSet; users: { id: string; name: string }[] }>('/crm'),
+    overview: () => call<{ me: string; consent: CrmRecordConsent; stages: CrmStageSet; users: { id: string; name: string }[]; expired: number }>('/crm'),
     accounts: (q: { q?: string; status?: CrmAccountStatus | ''; owner?: string; offset?: number } = {}) => {
       const p = new URLSearchParams();
       if (q.q) p.set('q', q.q);
@@ -2848,6 +2848,18 @@ export const api = {
       return call<{ accounts: CrmAccountRow[]; total: number }>(`/crm/accounts?${p.toString()}`);
     },
     account: (id: string) => call<CrmAccountDetailView>(`/crm/accounts/${encodeURIComponent(id)}`),
+    /** お客様に結んだ人・選んだ人の記録・まとめた Word・削除（会社の管理者だけ。第60.18.10節）。 */
+    people: (id: string) => call<{ people: CrmPerson[] }>(`/crm/accounts/${encodeURIComponent(id)}/people`),
+    person: (id: string, of: string) => call<CrmPersonRecord>(`/crm/accounts/${encodeURIComponent(id)}/person?of=${encodeURIComponent(of)}`),
+    personFile: async (id: string, of: string, keys: string[]) => {
+      const { blob, headers } = await postBlob(`/crm/accounts/${encodeURIComponent(id)}/person/file`, { of, keys });
+      const name = /filename\*=UTF-8''([^;]+)/.exec(headers.get('content-disposition') ?? '')?.[1];
+      saveBlob(blob, name ? decodeURIComponent(name) : '記録.docx');
+    },
+    erasePerson: (id: string, of: string, keys: string[]) => call<CrmPersonErased>(`/crm/accounts/${encodeURIComponent(id)}/person/erase`, { method: 'POST', body: JSON.stringify({ of, keys }) }),
+    /** 取引なしで 5 年たったお客様（会社の管理者だけ。第60.18.10節）。 */
+    expired: () => call<{ accounts: CrmExpiredAccount[] }>('/crm/expired'),
+    eraseExpired: (ids: string[]) => call<{ accounts: number; failed: number }>('/crm/expired/erase', { method: 'POST', body: JSON.stringify({ ids }) }),
     /** 見せる人を選ぶときに読むもの（選べるグループと、元の業務では見える記録の数。第60.18.2節）。 */
     audience: (id: string) => call<CrmAudienceChoices>(`/crm/accounts/${encodeURIComponent(id)}/audience`),
     /** 見せる人を決める（`null` なら会社で共有）。 */

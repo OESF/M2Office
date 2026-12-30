@@ -31,6 +31,28 @@ export const RELATIONS = [
   { id: 'r1', label: '親会社', accountId: null, name: '見本ホールディングス', source: 'cards' },
   { id: 'r2', label: '紹介してくれた先', accountId: 'a4', name: '見本物流', source: 'talk' },
 ];
+/** 見本工務店の側の人と、本人から求められたときに集めた記録（第60.18.10節）。 */
+export const people = [
+  { of: 'contact:c1', name: '山本 健', detail: '総務部 課長' },
+  { of: 'contact:c2', name: '小川 翔', detail: '工事部' },
+];
+const item = (key, on, text, o = {}) => ({ key, kind: key.split(':')[0], on, account: key.startsWith('card') || key.startsWith('inquiry') ? '' : '見本工務店', text, lines: [], others: [], doubt: '', ...o });
+export const person = {
+  name: '山本 健', company: '見本工務店', deals: 1, kept: [{ label: '販売の書類', count: 2 }, { label: '受注', count: 1 }], elsewhere: [], whole: null,
+  items: [
+    item('card:c1', '2026-11-05', '山本 健', { lines: ['見本工務店 総務部 課長', '03-0000-0000', 'yamamoto@komuten.example'] }),
+    item('inquiry:q1', '2026-12-04', 'メール: 倉庫の屋根の雨漏りと床のひび割れを直したい', { lines: ['山本 健・見本工務店・yamamoto@komuten.example', '2026-12-04 届いた: 倉庫の屋根の雨漏りと床のひび割れを直したい'] }),
+    item('event:e4', '2026-12-18', '訪問した: 山本さんと小川さんに会えた。来月に予算が決まる', { others: ['小川 翔'] }),
+    item('event:e2', '2026-11-05', '名刺を交換した: 山本 健様と名刺を交換した'),
+    item('event:e1', '2026-10-20', '電話した: 杉山本部長から折り返し', { doubt: '同じ名字の別の人かもしれません' }),
+    item('followup:f9', '2027-01-08', '山本さんに予算の結果を聞く'),
+  ],
+};
+/** 取引なしで 5 年たったお客様（第60.18.10節）。 */
+export const expired = [
+  { id: 'x1', name: '見本縫製', lastOn: '2021-03-18', gone: [{ label: '名刺', count: 2 }, { label: '商談', count: 1 }, { label: '出来事', count: 9 }], kept: [{ label: '見積書と納品書', count: 3 }] },
+  { id: 'x2', name: 'サンプル園芸', lastOn: '2021-09-02', gone: [{ label: '名刺', count: 1 }, { label: '出来事', count: 4 }], kept: [] },
+];
 export const deals = [
   deal('d1', 'a1', '見本工務店', { title: '倉庫の改修', stage: 'propose', amount: 800000, amountBasis: '会話から（推定）', probability: 40, expectedOn: '2027-01-31', nextStep: '予算が決まったら見積を出す' }),
   deal('d2', 'a2', 'サンプル精機', { title: '事務所の空調の入れ替え', stage: 'quote', amount: 1450000, amountEstimated: false, amountBasis: '見積書の合計', probability: 60, expectedOn: '2027-01-15', nextStep: '見積の返事をうかがう' }),

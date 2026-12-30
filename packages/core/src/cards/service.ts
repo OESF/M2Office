@@ -746,7 +746,9 @@ export class CardService {
     if (!canManage(contact, user)) return '消せるのは、取り込んだ本人と管理者です';
     const cards = await store.listCardsOfContact(who, contactId);
     await this.removeFiles(who.tenantId, cards.flatMap((c) => [c.frontFileId, c.backFileId]), cards.map((c) => c.id));
-    await store.purgeCards(cards.map((c) => c.id));
+    if (cards.length) await store.purgeCards(cards.map((c) => c.id));
+    // 名刺の無い連絡先（問い合わせから作ったもの）は、名刺と一緒には消えないので、連絡先を消す
+    else await store.deleteContactWithoutCards(who, contactId);
     await this.audit(who.tenantId, { type: 'user', id: user.id }, 'contact.purge', 'contact', contactId, { cards: cards.length });
     return null;
   }
@@ -766,6 +768,10 @@ export class CardService {
    * @returns 消した名刺の数
    */
   async purgeExpired(): Promise<number> {
+    const bare = await this.deps.store.purgeBareContacts();
+    for (const tenantId of new Set(bare)) {
+      await this.audit(tenantId, { type: 'system', id: 'cards' }, 'contact.purge', 'contact', 'expired', { contacts: bare.filter((t) => t === tenantId).length });
+    }
     const expired = await this.deps.store.expiredCards();
     if (expired.length === 0) return 0;
     for (const e of expired) await this.removeFiles(e.tenantId, [e.frontFileId, e.backFileId], expired.map((x) => x.cardId));

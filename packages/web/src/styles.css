@@ -4278,6 +4278,16 @@ section.crm-stack { margin-top: 10px; }
 .crm-summary { margin: 0; }
 .crm-relations { flex-wrap: wrap; column-gap: 14px; align-items: baseline; }
 .crm-relations span, .crm-relations .link { overflow-wrap: anywhere; text-align: left; font-size: inherit; }
+.crm-person h5 { margin: 0 0 4px; font-size: calc(13px * var(--font-scale)); }
+.crm-person ul, .crm-expired ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.crm-person p, .crm-expired h3, .crm-expired p { margin: 0; }
+.crm-person label, .crm-expired label { display: flex; gap: 8px; align-items: baseline; }
+.crm-person label > span, .crm-expired label > span { min-width: 0; overflow-wrap: anywhere; }
+.crm-person .badge { display: inline-block; max-width: 100%; white-space: normal; }
+.crm-person { margin-top: 8px; }
+.crm-person details { margin-left: 24px; }
+.crm-person details p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.crm-people .row { flex-wrap: wrap; }
 .crm-minutes { margin-top: 6px; }
 .crm-timeline { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .crm-timeline li { overflow-wrap: anywhere; }

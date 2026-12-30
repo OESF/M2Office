@@ -34,7 +34,8 @@ const detail = (written) => ({
 function answer(path, method, scene) {
   const p = path.replace(/^\/v1/, '').split('?')[0];
   const json = (v) => ({ type: 'application/json', body: JSON.stringify(v) });
-  if (p === '/crm') return json({ me: ME.id, consent: 'yes', stages, users: [ME] });
+  if (p === '/crm') return json({ me: ME.id, consent: 'yes', stages, users: [ME], expired: 0 });
+  if (p === '/crm/accounts/a1/people') return json({ people: [] });
   if (p === '/crm/sync') return json({ accounts: 0, events: 0, deals: 0 });
   if (p === '/crm/accounts') return json({ accounts: rows, total: rows.length });
   if (p === '/crm/accounts/a1/write' && method === 'POST') { scene.written = true; return json({ done: ['訪問した', '商談', '次にやること（01/08 まで）'], read: true }); }

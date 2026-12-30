@@ -71,3 +71,7 @@ test('表の作成: メールは本文まで読み、添付にしか無い値は
   assert.match(collect.instruction!, /添付ファイルにある/);
   assert.match(collect.instruction!, /省かずに書き出す/, '長い結果が削られても、値が次の段に残るように');
 });
+
+test('公式の業務は、版を 1 のままにする（更新の前からの承認待ち・定時の実行・版を省いた呼び出しが、業務を見つけられなくなるため）', () => {
+  assert.deepEqual(OFFICIAL_AGENTS.filter((a) => a.version !== 1).map((a) => `${a.id}: ${a.version}`), []);
+});

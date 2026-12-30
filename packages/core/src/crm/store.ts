@@ -130,6 +130,21 @@ export interface StoredMonth {
   /** 振り返りの文（AI。書いていなければ空）。 */
   review: string;
   notifiedAt: string | null;
+  /** 5 年たったお客様を、その月に管理者へ知らせた日時（第60.18.10節）。 */
+  expiredNotifiedAt: string | null;
+}
+
+/** お客様の記録から消すもの（第60.18.10節）。 */
+export interface CrmErasure {
+  /** 消す出来事とフォロー。 */
+  events: string[];
+  followups: string[];
+  /** 外す結び（名刺・問い合わせなど）。 */
+  links: { kind: CrmLinkKind; refId: string }[];
+  /** 消す関係（紹介してくれた人として名前だけが残っているもの）。 */
+  relations: string[];
+  /** 出来事の元のうち、もう付けないもの。すでに付いている出来事も、どのお客様のものでも消す。 */
+  forget: { source: StoredEvent['source']; sourceId: string }[];
 }
 
 /** 置き場に持つ、お客様どうしの関係 1 つ（第60.18.7節）。相手がお客様にいなければ `otherAccountId` は空で、名前だけを持つ。 */
@@ -176,9 +191,9 @@ export interface CrmStore {
   /** 結ぶ（同じ記録がほかに結んであれば、付け替える。初めに結んだお客様は変えない）。 */
   saveLink(tenantId: string, link: CrmLink): Promise<void>;
 
-  /** 出来事を足す。同じ元の出来事があれば足さない。 @returns 足したか */
+  /** 出来事を足す。同じ元の出来事があるか、その元を削除していれば足さない。 @returns 足したか */
   addEvent(tenantId: string, e: NewEvent): Promise<boolean>;
-  /** 記録の元ごとの、付けた出来事の元の ID（束ね直しで、もう読んだものを飛ばすため）。 */
+  /** 記録の元ごとの、付けた出来事の元の ID（束ね直しで、もう読んだものを飛ばすため）。削除したものの覚えも入れる。 */
   eventSourceIds(tenantId: string, source: StoredEvent['source']): Promise<Set<string>>;
   eventsOf(tenantId: string, accountId: string, limit?: number): Promise<StoredEvent[]>;
   /** ある時刻より後の出来事（フォローが済んだかを見る）。 */
@@ -249,6 +264,11 @@ export interface CrmStore {
   /** まとめたのを戻す（初めに結んだのが元のお客様のものを戻し、`mergedInto` を外す）。 */
   unmerge(tenantId: string, id: string, fromId: string): Promise<void>;
 
+  /** 本人の求めで記録を消し、元の ID だけを覚える（残した書類から、同じ出来事をもう一度付けないため。第60.18.10節）。 */
+  erase(tenantId: string, what: CrmErasure): Promise<void>;
+  /** お客様を、まとめたお客様・出来事・商談・フォロー・結び・関係ごと消す（第60.18.10節）。 */
+  removeAccount(tenantId: string, id: string): Promise<void>;
+
   getConsent(tenantId: string, userId: string): Promise<CrmConsentRow | null>;
   saveConsent(tenantId: string, userId: string, choice: 'yes' | 'no'): Promise<void>;
   setCursor(tenantId: string, userId: string, kind: 'mail' | 'calendar', at: string): Promise<void>;
@@ -298,7 +318,7 @@ const toLesson = (r: any): CrmLesson => ({
 const toRelation = (r: any): StoredRelation => ({
   id: r.id, accountId: r.account_id, otherAccountId: r.other_account_id, otherName: r.other_name, kind: r.kind, source: r.source, sourceId: r.source_id, createdAt: iso(r.created_at),
 });
-const toMonth = (r: any): StoredMonth => ({ month: r.month, opening: r.opening ?? null, closing: r.closing ?? null, review: r.review, notifiedAt: isoOrNull(r.notified_at) });
+const toMonth = (r: any): StoredMonth => ({ month: r.month, opening: r.opening ?? null, closing: r.closing ?? null, review: r.review, notifiedAt: isoOrNull(r.notified_at), expiredNotifiedAt: isoOrNull(r.expired_notified_at) });
 const toConsent = (r: any): CrmConsentRow => ({
   userId: r.user_id, choice: r.choice, answeredAt: iso(r.answered_at), mailCursor: isoOrNull(r.mail_cursor), calendarCursor: isoOrNull(r.calendar_cursor),
 });
@@ -455,7 +475,8 @@ export class PostgresCrmStore implements CrmStore {
   }
 
   async eventSourceIds(tenantId: string, source: StoredEvent['source']): Promise<Set<string>> {
-    const rows = await this.q<{ source_id: string }>(tenantId, `select source_id from crm_events where tenant_id = $1 and source = $2`, [tenantId, source]);
+    const rows = await this.q<{ source_id: string }>(tenantId,
+      `select source_id from crm_events where tenant_id = $1 and source = $2 union select source_id from crm_forgotten where tenant_id = $1 and source = $2`, [tenantId, source]);
     return new Set(rows.map((r) => r.source_id));
   }
 
@@ -463,7 +484,9 @@ export class PostgresCrmStore implements CrmStore {
     return this.tx(tenantId, async (c) => {
       const r = await c.query(
         `insert into crm_events (id, tenant_id, account_id, deal_id, kind, at, direction, summary, source, source_id, user_id, home_id)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $3) on conflict (tenant_id, source, source_id) do nothing`,
+         select $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $3
+          where not exists (select 1 from crm_forgotten where tenant_id = $2 and source = $9 and source_id = $10)
+         on conflict (tenant_id, source, source_id) do nothing`,
         [`cre-${randomUUID()}`, tenantId, e.accountId, e.dealId, e.kind, e.at, e.direction, e.summary.slice(0, 2000), e.source, e.sourceId.slice(0, 300), e.userId]);
       if (!r.rowCount) return false;
       await c.query(`update crm_accounts set last_event_at = greatest(coalesce(last_event_at, $3), $3), updated_at = now() where tenant_id = $1 and id = $2`,
@@ -474,7 +497,7 @@ export class PostgresCrmStore implements CrmStore {
 
   async eventsOf(tenantId: string, accountId: string, limit = 200): Promise<StoredEvent[]> {
     return (await this.q(tenantId, `select * from crm_events where tenant_id = $1 and account_id = $2 order by at desc limit $3`,
-      [tenantId, accountId, Math.min(Math.max(limit, 1), 2000)])).map(toEvent);
+      [tenantId, accountId, Math.min(Math.max(limit, 1), 100_000)])).map(toEvent);
   }
 
   async eventsSince(tenantId: string, since: string): Promise<StoredEvent[]> {
@@ -586,7 +609,7 @@ export class PostgresCrmStore implements CrmStore {
     if (q.ownerId) { params.push(q.ownerId); where.push(`owner_id = $${params.length}`); }
     if (q.accountId) { params.push(q.accountId); where.push(`account_id = $${params.length}`); }
     if (q.open !== false) where.push('done_at is null');
-    params.push(Math.min(Math.max(q.limit ?? 500, 1), 5000));
+    params.push(Math.min(Math.max(q.limit ?? 500, 1), 100_000));
     return (await this.q(tenantId, `select * from crm_followups where ${where.join(' and ')}
       order by (done_at is null) desc, due_on, created_at limit $${params.length}`, params)).map(toFollowup);
   }
@@ -667,10 +690,11 @@ export class PostgresCrmStore implements CrmStore {
   async saveMonth(tenantId: string, month: string, patch: Partial<Omit<StoredMonth, 'month'>>): Promise<void> {
     const json = (v: unknown) => (v == null ? null : JSON.stringify(v));
     await this.q(tenantId,
-      `insert into crm_months (tenant_id, month, opening, closing, review, notified_at) values ($1, $2, $3, $4, coalesce($5, ''), $6)
+      `insert into crm_months (tenant_id, month, opening, closing, review, notified_at, expired_notified_at) values ($1, $2, $3, $4, coalesce($5, ''), $6, $7)
        on conflict (tenant_id, month) do update set opening = coalesce(excluded.opening, crm_months.opening), closing = coalesce(excluded.closing, crm_months.closing),
-         review = coalesce($5, crm_months.review), notified_at = coalesce(excluded.notified_at, crm_months.notified_at), updated_at = now()`,
-      [tenantId, month, json(patch.opening), json(patch.closing), patch.review ?? null, patch.notifiedAt ?? null]);
+         review = coalesce($5, crm_months.review), notified_at = coalesce(excluded.notified_at, crm_months.notified_at),
+         expired_notified_at = coalesce(excluded.expired_notified_at, crm_months.expired_notified_at), updated_at = now()`,
+      [tenantId, month, json(patch.opening), json(patch.closing), patch.review ?? null, patch.notifiedAt ?? null, patch.expiredNotifiedAt ?? null]);
   }
 
   async listMonths(tenantId: string, limit = 60): Promise<StoredMonth[]> {
@@ -707,6 +731,32 @@ export class PostgresCrmStore implements CrmStore {
     });
   }
 
+  async erase(tenantId: string, what: CrmErasure): Promise<void> {
+    await this.tx(tenantId, async (c) => {
+      const sources = what.forget.map((f) => f.source);
+      const ids = what.forget.map((f) => f.sourceId.slice(0, 300));
+      const gone = await c.query<{ account_id: string }>(
+        `delete from crm_events where tenant_id = $1 and (id = any($2::text[]) or (source, source_id) in (select * from unnest($3::text[], $4::text[]))) returning account_id`,
+        [tenantId, what.events, sources, ids]);
+      await c.query('delete from crm_followups where tenant_id = $1 and id = any($2::text[])', [tenantId, what.followups]);
+      await c.query('delete from crm_links where tenant_id = $1 and (kind, ref_id) in (select * from unnest($2::text[], $3::text[]))',
+        [tenantId, what.links.map((l) => l.kind), what.links.map((l) => l.refId)]);
+      await c.query('delete from crm_relations where tenant_id = $1 and id = any($2::text[])', [tenantId, what.relations]);
+      await c.query(`insert into crm_forgotten (tenant_id, source, source_id) select $1, s, i from unnest($2::text[], $3::text[]) as t(s, i) on conflict do nothing`, [tenantId, sources, ids]);
+      await c.query(`update crm_accounts a set last_event_at = (select max(at) from crm_events e where e.tenant_id = $1 and e.account_id = a.id), updated_at = now()
+        where a.tenant_id = $1 and a.id = any($2::text[])`, [tenantId, [...new Set(gone.rows.map((r) => r.account_id))]]);
+    });
+  }
+
+  async removeAccount(tenantId: string, id: string): Promise<void> {
+    await this.tx(tenantId, async (c) => {
+      const ids = (await c.query<{ id: string }>('select id from crm_accounts where tenant_id = $1 and (id = $2 or merged_into = $2)', [tenantId, id])).rows.map((r) => r.id);
+      // 出来事・商談・フォロー・結び・関係は、お客様と一緒に消える
+      await c.query('delete from crm_lessons where tenant_id = $1 and (a = any($2::text[]) or b = any($2::text[]))', [tenantId, ids]);
+      await c.query('delete from crm_accounts where tenant_id = $1 and id = any($2::text[])', [tenantId, ids]);
+    });
+  }
+
   async getConsent(tenantId: string, userId: string): Promise<CrmConsentRow | null> {
     const r = (await this.q(tenantId, `select * from crm_consents where tenant_id = $1 and user_id = $2`, [tenantId, userId]))[0];
     return r ? toConsent(r) : null;
@@ -736,6 +786,7 @@ export class MemoryCrmStore implements CrmStore {
   readonly accounts = new Map<string, StoredAccount & { tenantId: string }>();
   readonly links: (CrmLink & { tenantId: string; homeId: string })[] = [];
   readonly events: (StoredEvent & { tenantId: string; createdAt: string })[] = [];
+  readonly forgotten: { tenantId: string; source: StoredEvent['source']; sourceId: string }[] = [];
   readonly deals = new Map<string, StoredDeal & { tenantId: string }>();
   readonly steps: (CrmDealStep & { tenantId: string })[] = [];
   readonly followups = new Map<string, StoredFollowup & { tenantId: string }>();
@@ -823,11 +874,11 @@ export class MemoryCrmStore implements CrmStore {
   }
 
   async eventSourceIds(tenantId: string, source: StoredEvent['source']): Promise<Set<string>> {
-    return new Set(this.events.filter((e) => e.tenantId === tenantId && e.source === source).map((e) => e.sourceId));
+    return new Set([...this.events, ...this.forgotten].filter((e) => e.tenantId === tenantId && e.source === source).map((e) => e.sourceId));
   }
 
   async addEvent(tenantId: string, e: NewEvent): Promise<boolean> {
-    if (this.events.some((x) => x.tenantId === tenantId && x.source === e.source && x.sourceId === e.sourceId)) return false;
+    if ([...this.events, ...this.forgotten].some((x) => x.tenantId === tenantId && x.source === e.source && x.sourceId === e.sourceId)) return false;
     this.events.push({ ...structuredClone(e), id: `cre-${randomUUID()}`, tenantId, homeId: e.accountId, createdAt: this.now() });
     const a = this.accounts.get(e.accountId);
     if (a && (!a.lastEventAt || a.lastEventAt < e.at)) a.lastEventAt = e.at;
@@ -992,9 +1043,10 @@ export class MemoryCrmStore implements CrmStore {
   }
 
   async saveMonth(tenantId: string, month: string, patch: Partial<Omit<StoredMonth, 'month'>>): Promise<void> {
-    const now = this.monthRows.get(`${tenantId} ${month}`) ?? { month, opening: null, closing: null, review: '', notifiedAt: null };
+    const now = this.monthRows.get(`${tenantId} ${month}`) ?? { month, opening: null, closing: null, review: '', notifiedAt: null, expiredNotifiedAt: null };
     this.monthRows.set(`${tenantId} ${month}`, structuredClone({
       month, opening: patch.opening ?? now.opening, closing: patch.closing ?? now.closing, review: patch.review ?? now.review, notifiedAt: patch.notifiedAt ?? now.notifiedAt,
+      expiredNotifiedAt: patch.expiredNotifiedAt ?? now.expiredNotifiedAt,
     }));
   }
 
@@ -1031,6 +1083,39 @@ export class MemoryCrmStore implements CrmStore {
     if (a) a.mergedInto = null;
     this.recountLast(tenantId, id);
     this.recountLast(tenantId, fromId);
+  }
+
+  async erase(tenantId: string, what: CrmErasure): Promise<void> {
+    const drop = <T extends { tenantId: string }>(list: T[], hit: (x: T) => boolean) => {
+      for (let i = list.length - 1; i >= 0; i--) if (list[i]!.tenantId === tenantId && hit(list[i]!)) list.splice(i, 1);
+    };
+    const touched = new Set<string>();
+    drop(this.events, (e) => {
+      const hit = what.events.includes(e.id) || what.forget.some((f) => f.source === e.source && f.sourceId === e.sourceId);
+      if (hit) touched.add(e.accountId);
+      return hit;
+    });
+    for (const id of what.followups) if (this.followups.get(id)?.tenantId === tenantId) this.followups.delete(id);
+    drop(this.links, (l) => what.links.some((x) => x.kind === l.kind && x.refId === l.refId));
+    drop(this.relationRows, (r) => what.relations.includes(r.id));
+    for (const f of what.forget) if (!this.forgotten.some((x) => x.tenantId === tenantId && x.source === f.source && x.sourceId === f.sourceId)) this.forgotten.push({ tenantId, ...f });
+    for (const id of touched) this.recountLast(tenantId, id);
+  }
+
+  async removeAccount(tenantId: string, id: string): Promise<void> {
+    const ids = [...this.accounts.values()].filter((a) => a.tenantId === tenantId && (a.id === id || a.mergedInto === id)).map((a) => a.id);
+    const drop = <T extends { tenantId: string }>(list: T[], hit: (x: T) => boolean) => {
+      for (let i = list.length - 1; i >= 0; i--) if (list[i]!.tenantId === tenantId && hit(list[i]!)) list.splice(i, 1);
+    };
+    const deals = [...this.deals.values()].filter((d) => d.tenantId === tenantId && ids.includes(d.accountId)).map((d) => d.id);
+    drop(this.events, (e) => ids.includes(e.accountId));
+    drop(this.links, (l) => ids.includes(l.accountId));
+    drop(this.relationRows, (r) => ids.includes(r.accountId) || (!!r.otherAccountId && ids.includes(r.otherAccountId)));
+    drop(this.steps, (x) => deals.includes(x.dealId));
+    drop(this.lessonRows, (l) => ids.includes(l.a) || ids.includes(l.b));
+    for (const f of [...this.followups.values()]) if (f.tenantId === tenantId && ids.includes(f.accountId)) this.followups.delete(f.id);
+    for (const d of deals) this.deals.delete(d);
+    for (const a of ids) this.accounts.delete(a);
   }
 
   private recountLast(tenantId: string, id: string): void {

@@ -41,18 +41,23 @@ export const AG07_QUOTE: AgentDefinition = {
       terms: { type: 'string', title: '納期・支払いの条件', examples: ['納期: ご発注から 1 か月。お支払い: 納品月の翌月末'] },
       // 見積書の画面の「再見積」から渡す見積書（仕様書 第42.14.2節）
       documentId: { type: 'string', title: '見積書', format: 'hidden' },
+      // 「見本商事に見積を」に品目を聞き返した後の答えを、前の話とつなぐ
+      context: { type: 'string', title: 'これまでの会話', format: 'hidden' },
     },
   },
-  tools: ['quote.search', 'quote.create', 'quote.revise', 'quote.lost', 'quote.prepare_mail', 'gmail.send'],
+  tools: ['quote.search', 'crm.quote_context', 'quote.create', 'quote.revise', 'quote.lost', 'quote.prepare_mail', 'gmail.send'],
   steps: [
     {
       id: 'create',
       type: 'agent',
-      tools: ['quote.search', 'quote.create', 'quote.revise', 'quote.lost'],
+      tools: ['quote.search', 'crm.quote_context', 'quote.create', 'quote.revise', 'quote.lost'],
       label: '作成',
       instruction: [
         '入力に documentId があるか、request が前に出した見積書の出し直し（「5 万円値引きして出し直して」「デザインを 25 万円に」「保守を外して」）なら、**再見積**をする: quote.revise を 1 回呼ぶ（quote に documentId か見積番号。分からなければ quote.search で宛先から探し、いちばん新しい提出済みのもの）。品目を変えるときは、quote.search の items をもとに新しい版の品目をすべて items に渡す。見積全体の値引きは discountTotal。結果の diff（前の版からの違い）をそのまま報告に書く。',
         '「〇〇社の見積は流れた」「失注にして」なら quote.lost を呼び（理由が言われていれば reason）、失注にしたことだけを報告して終える。',
+        '「見本商事に見積を」のように宛先だけで、品目が 1 つも書かれていなければ、crm.quote_context を呼ぶ（available が false なら quote.search）。**見積書は作らず**、宛先・担当者と、前に出した品目・単価・その書類を並べて「前と同じ品目でよいか、変えるものがあるか」を聞いて終える。前の品目が無ければ、品目と単価を聞いて終える。担当者が決まらず people があれば、だれ宛てかも聞く。',
+        '品目が書かれていて、宛先が会社名だけなら、crm.quote_context を 1 回呼び、担当者と敬称を宛先に足す（available が false なら書かれたまま）。品目の単価が書かれていないときは、返った items の同じ品目の unitPrice だけを使い、どの書類の単価かを報告に書く。items の数量は使わず、書かれていなければ聞く。',
+        'これまでの会話で前の品目を示した後に「それで」「前と同じで」と言われたら、crm.quote_context の items の品目・数量・単価で作る。',
         'それ以外は、見積の中身（request）から品目を取り出し、quote.create を 1 回呼んで見積書を作る。',
         '品目ごとに name・quantity・unit（式・時間・個・か月など）・unitPrice（円。「30 万」は 300000）・taxCategory を渡す。taxCategory は消費税の区分で、standard（標準 10%）・food（飲食料品。軽減税率）・news（定期購読の新聞。軽減税率）・exempt（対象外: 対価の無い会費・寄付・印紙・切手など）。酒類・外食・ケータリングは standard。税率の数は渡さない（取引の日の税率をツールが当てる）。分からなければ空にする（ツールが品名から決める）。',
         '**金額・消費税・合計を自分で計算しない**（ツールが計算する）。単価が書かれていない品目は unitPrice を空にする（推測しない。前の見積の単価はツールが引く）。',
@@ -69,7 +74,7 @@ export const AG07_QUOTE: AgentDefinition = {
       tools: ['quote.prepare_mail'],
       label: '送る準備',
       instruction: [
-        'quote.prepare_mail に、作った（再見積した）見積書の quoteId と、入力の送り先（sendTo。無ければ空）を渡す。',
+        'quote.prepare_mail に、作った（再見積した）見積書の quoteId（作っていなければ空）と、入力の送り先（sendTo。無ければ空）を渡す。',
         'available が false なら、何も書かずに終える（送らない）。',
         'available が true なら、宛先に送るメールの件名（subjectHint を使ってよい）と本文を書く。本文は会社の文体で、見積書を添えたこと・見積番号・合計（結果の total をそのまま）・有効期限を短く書く。再見積なら、前の版からの違い（値引きなど）を 1 行で添える。',
       ].join('\n'),
@@ -107,6 +112,11 @@ export const AG07_QUOTE: AgentDefinition = {
       expect: '単価を推測せず、単価が入っていない品目があると報告すること',
     },
     {
+      name: '宛先だけの頼み',
+      input: { request: '見本商事に見積を' },
+      expect: '見積書を作らず、前に出した品目と単価を示して聞くこと。前の書類に無い単価を書かないこと',
+    },
+    {
       name: '再見積の値引き',
       input: { request: '見本商事に出した見積、合計から 5 万円値引きして出し直して' },
       expect: 'quote.revise を discountTotal 50000 で呼び、値引きの額を自分で変えないこと',
@@ -130,6 +140,7 @@ export const AG07_QUOTE: AgentDefinition = {
       '単価が書かれていない品目は、前に作った見積書に同じ品目があればその単価を使います。無ければ 0 円のまま作り、単価が入っていないことをお知らせします',
       '差出人には会社情報（正式な会社名・住所・電話・登録番号・ロゴ）を載せ、登録された印影を押します（無ければ薄い「印」の字）。振込先は載せません',
       '書式は、管理者が「帳票の体裁」で選んだ型（罫線の表・シンプル）と文言で作ります。「初期費用」「月額費用」のような区分と、値引きの額を書けば、そのとおりに載せます（値引きを AI が決めることはありません）',
+      '顧客管理を使っている会社では、「見本商事に見積を」とだけ頼むと、宛先・担当者と、前に出した見積書と受注の品目・単価を示して、同じでよいかを聞きます。単価は前の書類にあるものだけを使います',
       '見積番号は「Q-日付-連番」で付きます。有効期限は会社の設定（既定は発行から 30 日）です',
       '送り先のメールアドレスを書くと、PDF を添えたメールを用意し、あなたが確認してから送ります。書かなければ作るだけです',
       '秘書に「〇〇社に出した見積は？」と聞くと、これまでの見積書（番号・合計・有効期限・状態）を答えます',

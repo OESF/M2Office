@@ -512,7 +512,8 @@ const crm: CrmService = new CrmService({
   closedOn: (tenantId, day) => announcementStore.closedOn(tenantId, day),
   // 商談に出てきた競合を、競合の分析の一覧に結ぶ（第60.18.9節）
   competitors: (tenantId) => competitors.names(tenantId),
-  store: crmStore, repo, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log, mail: mailStore, calendar: connector.calendar, patrol: googleAgent.patrol,
+  store: crmStore,
+  pagesFor: (tenantId) => (noOutside(tenantId) ? null : new HttpPageFetcher(crawlerUserAgent(appVersion(), process.env['CRAWLER_CONTACT_URL']), 1_000)), repo, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log, mail: mailStore, calendar: connector.calendar, patrol: googleAgent.patrol,
   sources: crmSourcesFrom({
     contacts: contactStore, salesDocs: salesDocs.deps.store, inquiries: inquiryStore, contracts: contracts.deps.store, reception: receptionStore, knowledge: repo,
     optedOut: (tenantId, emails) => bulkMailStore.optedOut(tenantId, emails),

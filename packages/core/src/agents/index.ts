@@ -121,6 +121,10 @@ export function assignAgentFaces(defs: Pick<AgentDefinition, 'id' | 'face'>[]): 
  * @param agentId エージェントの識別子
  * @param version 定義の版
  * @returns 見つかった定義。無ければ `undefined`
+ *
+ * @remarks
+ * 公式の業務は、中身を直しても版を 1 のままにする。いまの定義しか持たないので、版を上げると、
+ * 更新の前から承認を待っている実行・定時の実行・版を省いた呼び出しが、業務を見つけられなくなる。
  */
 export function resolveOfficialAgent(
   agentId: string,

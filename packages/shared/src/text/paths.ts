@@ -60,10 +60,11 @@ export function notificationPath(n: { kind: string; runId: string | null; body?:
   if (n.kind === 'accounting') return /\]\((\/(?:sole-)?accounting(?:\/(?:review|close|books|shares|advice|export|settings))?)\)/.exec(n.body ?? '')?.[1] ?? '/accounting';
   // お客様のフォローの知らせ（第60.7節）は、本文に添えた画面（フォロー・お客様 1 件）を開く
   if (n.kind === 'crmReview') return /\]\((\/crm\/review\/\d{4}-\d{2})\)/.exec(n.body ?? '')?.[1] ?? '/crm/review';
-  if (n.kind === 'crm') return /\]\((\/crm(?:\/(?:followups|deals|accounts\/[A-Za-z0-9_-]{1,80}))?)\)/.exec(n.body ?? '')?.[1] ?? '/crm/followups';
+  if (n.kind === 'crm') return /\]\((\/crm(?:\/(?:followups|deals|expired|accounts\/[A-Za-z0-9_-]{1,80}))?)\)/.exec(n.body ?? '')?.[1] ?? '/crm/followups';
   // 会社の決まりの知らせ（第63.8節）は、本文に添えた決まりを開く
   if (n.kind === 'notice') {
-    const m = /\]\((\/rules\/[A-Za-z0-9_-]{1,80})\)/.exec(n.body ?? '');
+    // 会社の決まりと、名刺の削除のお願い（第60.18.10節）
+    const m = /\]\((\/(?:rules|cards)\/[A-Za-z0-9_-]{1,80})\)/.exec(n.body ?? '');
     if (m) return m[1]!;
   }
   // プロジェクトの知らせ（第62.7節・第62.8節）は、本文に添えた画面（プロジェクト 1 件・自分の作業）を開く

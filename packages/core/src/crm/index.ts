@@ -12,6 +12,8 @@ export * from './forecast.js';
 export * from './review.js';
 export * from './rivals.js';
 export * from './decision-material.js';
+export * from './person.js';
+export * from './news.js';
 export * from './service.js';
 export * from './tools.js';
 export * from './agents.js';

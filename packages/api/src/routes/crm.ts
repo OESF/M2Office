@@ -5,6 +5,7 @@
  *   「書く」欄に打った一言は AI が振り分ける（第60.10節）
  * - 見せる人を決めたお客様は、見られる人にだけ返す（確かめは処理 CrmService の側。第60.18.2節）
  * - フォローのメールは、業務「フォローのメール」を始めるだけ。送るのは承認の後（第9.4.0節）
+ * - 本人の求めでまとめる・削除する口と、5 年たったお客様を削除する口は、会社の管理者だけ（確かめは処理の側。第60.18.10節）。秘書からは呼ばせない
  * - 担当ごとの数は、商談の数・見込み・まとまった数だけ。活動の量は返さない（第60.12節）
  */
 
@@ -18,6 +19,8 @@ const ID = /^[A-Za-z0-9_-]{1,80}$/;
 const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 const UNAVAILABLE = '顧客管理は使えません（会社で切っているか、利用範囲の外です）';
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+const PERSON = /^(?:contact|inquiry):[A-Za-z0-9_-]{1,80}$/;
+const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, 50_000) : []);
 const day = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) ? v : null);
 
 /**
@@ -51,7 +54,7 @@ export function crmRoute(deps: AppDeps) {
   app.get('/', async (c) => {
     const w = who(c);
     const users = (await deps.repo.listUsers(w.tenantId)).filter((u) => u.status === 'active').map((u) => ({ id: u.id, name: u.displayName || u.email }));
-    return c.json({ me: w.userId, consent: await service.consent(w), stages: await service.stages(w.tenantId), users });
+    return c.json({ me: w.userId, consent: await service.consent(w), stages: await service.stages(w.tenantId), users, expired: await service.expiredCount(w) });
   });
 
   /** お客様の一覧（今動くべき順）。 */
@@ -88,6 +91,51 @@ export function crmRoute(deps: AppDeps) {
       ...(b['kind'] === 'company' || b['kind'] === 'person' ? { kind: b['kind'] } : {}),
     });
     return ok ? c.json({ ok: true }) : badId(c);
+  });
+
+  /** お客様に結んだ人（会社の管理者だけ。ほかの人には空。第60.18.10節）。 */
+  app.get('/accounts/:id/people', async (c) => {
+    const id = c.req.param('id');
+    return ID.test(id) ? c.json({ people: await service.people(who(c), id) }) : badId(c);
+  });
+
+  /** 選んだ人の記録（`of` は人。会社の管理者だけ）。 */
+  app.get('/accounts/:id/person', async (c) => {
+    const id = c.req.param('id');
+    const of = c.req.query('of') ?? '';
+    const r = ID.test(id) && PERSON.test(of) ? await service.personRecord(who(c), id, of) : null;
+    return r ? c.json(r) : badId(c);
+  });
+
+  /** 選んだ記録を 1 つの Word にする（保存はしない。本人に送るのは人）。 */
+  app.post('/accounts/:id/person/file', async (c) => {
+    const id = c.req.param('id');
+    const b = await body(c);
+    const r = ID.test(id) && PERSON.test(str(b['of'])) ? await service.personFile(who(c), id, str(b['of']), strings(b['keys'])) : null;
+    if (!r) return badId(c);
+    return new Response(Buffer.from(r.bytes), {
+      headers: {
+        'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff',
+        'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(r.name)}`,
+      },
+    });
+  });
+
+  /** 選んだ記録を削除する（元に戻せない）。 */
+  app.post('/accounts/:id/person/erase', async (c) => {
+    const id = c.req.param('id');
+    const b = await body(c);
+    const r = ID.test(id) && PERSON.test(str(b['of'])) ? await service.erasePerson(who(c), id, str(b['of']), strings(b['keys'])) : null;
+    return r ? c.json(r) : badId(c);
+  });
+
+  /** 取引なしで、最後の出来事から 5 年たったお客様（会社の管理者だけ。ほかの人には空）。 */
+  app.get('/expired', async (c) => c.json({ accounts: await service.expiredAccounts(who(c)) }));
+
+  /** 5 年たったお客様を削除する（元に戻せない）。 */
+  app.post('/expired/erase', async (c) => {
+    const r = await service.eraseExpired(who(c), strings((await body(c))['ids']));
+    return r ? c.json(r) : badId(c);
   });
 
   /** 見せる人を選ぶときに読むもの（選べるグループと、元の業務では見える記録の数）。主な担当と会社の管理者だけ。 */

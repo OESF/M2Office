@@ -13,8 +13,9 @@
 
 import { randomUUID } from 'node:crypto';
 import {
-  CRM_EXTENSION_ID, CRM_LIMITS, CRM_EVENT_KIND_LABELS, CRM_LOST_REASON_LABELS, CRM_MANAGERS_MAX, CRM_RELATION_LABELS, CRM_MANUAL_EVENT_KINDS, DEFAULT_CRM_STAGES, bkFiscalStartOf, bkShiftMonth, canUseAgent,
+  CRM_EXTENSION_ID, CRM_KEEP_YEARS, CRM_LIMITS, CRM_PERSON_ITEM_LABELS, CRM_EVENT_KIND_LABELS, CRM_LOST_REASON_LABELS, CRM_MANAGERS_MAX, CRM_RELATION_LABELS, CRM_MANUAL_EVENT_KINDS, DEFAULT_CRM_STAGES, bkFiscalStartOf, bkShiftMonth, canUseAgent,
   type CrmAccount, type CrmAccountStatus, type CrmAudience, type CrmDeal, type CrmEventKind, type CrmEventSource, type CrmFollowup, type CrmFollowupDraft,
+  type CrmExpiredAccount, type CrmPerson, type CrmPersonErased, type CrmPersonRecord,
   type CrmForecastDeal, type CrmForecastView, type CrmReview, type CrmLinkKind, type CrmLinkReason, type CrmLostReason, type CrmManualEventKind, type CrmRecordConsent, type CrmRelation, type CrmRelationKind, type CrmSettings, type CrmStage, type CrmStageRole, type CrmStageSet, type CrmStepBy,
 } from '@m2office/shared';
 import type { Repository } from '../repository/types.js';
@@ -32,6 +33,11 @@ import { dropRelations, judgeRelations, linkNamedRelations, relationKindOf, rela
 import { byProgram, crmMonth, forecastOf, forecastPlace, guideBasis, isStalled, oddsOf, reviewTitle, weighted, type CrmOdds } from './forecast.js';
 import { closeMonth, keepLessons, keepOpening, lostNotes, notesFrom, openBook, reviewOf, reviewSeason, writeReview, type OpenBook } from './review.js';
 import { linkCompetitors } from './rivals.js';
+import { dealWithoutPerson, gatherPerson, paperSources, crmPeopleOf, personBlocks, type CrmPersonPort, type Gathered } from './person.js';
+import { customerNews, type NewsResult } from './news.js';
+import { renderDocx } from '../files/docx.js';
+import type { PageFetcher } from '../competitors/fetcher.js';
+import type { ResearchProvider } from '../research/provider.js';
 import type { CrmSourceContact, CrmSourceDoc, CrmSourceInquiry, CrmSourceOrder, CrmSources } from './sources.js';
 import type { CrmStore, NewEvent, StoredAccount, StoredDeal, StoredEvent, StoredFollowup } from './store.js';
 import { CRM_ADMIN_HIDDEN_MESSAGE, CRM_HIDDEN_MESSAGE, audienceNames, crmGate, crmViewers, sameAudience, type CrmGate, type CrmViewers } from './visibility.js';
@@ -59,6 +65,10 @@ export interface CrmServiceDeps {
   closedOn?(tenantId: string, day: string): Promise<boolean>;
   /** 競合の一覧（第36章。見ている会社の ID と名前）。地図の会社の名前を引くと費用がかかるため、結んでいない競合があるときだけ呼ぶ（第60.18.9節）。 */
   competitors?(tenantId: string): Promise<{ id: string; name: string }[]>;
+  /** 本人の求めで、名刺と問い合わせを読み、削除する口（第60.18.10節）。渡さなければ、その画面は使えない。 */
+  people?: CrmPersonPort;
+  /** お客様の Web サイトを読む口（訪問の準備。第60.18.8節）。外に出さない会社では `null`。 */
+  pagesFor?(tenantId: string): PageFetcher | null;
   logger?: Logger;
   /** 今の時刻（テストで差し替える）。 */
   now?: () => Date;
@@ -1398,9 +1408,262 @@ export class CrmService {
     const odds = await this.refreshOdds(tenantId, set, book);
     if (odds) book = await openBook(this.deps.store, tenantId, set, viewers);
     await keepOpening(this.deps.store, tenantId, book, jstDay(this.now()));
+    await this.tellExpired(tenantId).catch((err: unknown) => this.log.warn('5 年たったお客様を知らせられませんでした', { tenantId, err }));
     const rivals = await linkCompetitors({ store: this.deps.store, tenantId, list: this.deps.competitors, llm: () => this.deps.llmFor(tenantId), now: this.now() })
       .catch((err: unknown) => { this.log.warn('商談の競合を一覧に結べませんでした', { tenantId, err }); return 0; });
     return { reviewed: await this.makeReview(tenantId, book), odds, rivals };
+  }
+
+  // ───────────────────────── 本人からの求めと、残す期間（第60.18.10節） ─────────────────────────
+
+  /** お客様に結んだ人（会社の管理者だけ。ほかの人には空）。 */
+  async people(who: CrmViewer, accountId: string): Promise<CrmPerson[]> {
+    const a = this.deps.people && await this.isAdmin(who) ? await this.reach(who, accountId) : null;
+    return a ? crmPeopleOf(this.deps.people!, this.deps.sources, who.tenantId, await this.deps.store.linksOf(who.tenantId, a.id)) : [];
+  }
+
+  private async gather(who: CrmViewer, accountId: string, of: string): Promise<{ a: StoredAccount; g: Gathered } | null> {
+    if (!this.deps.people || !(await this.isAdmin(who))) return null;
+    const a = await this.reach(who, accountId);
+    if (!a) return null;
+    const gate = await this.gate(who);
+    const g = await gatherPerson({
+      store: this.deps.store, port: this.deps.people, sources: this.deps.sources, tenantId: who.tenantId, sees: (id) => gate.sees(id),
+      staff: (await this.deps.repo.listUsers(who.tenantId)).map((u) => u.displayName).filter(Boolean),
+    }, a, of);
+    return g && { a, g };
+  }
+
+  /**
+   * 選んだ人の記録を集める（会社の管理者だけ）。
+   *
+   * @param of 人（{@link CrmPerson} の `of`）
+   * @returns 管理者でない・見られないお客様・そのお客様の人でないなら `null`
+   */
+  async personRecord(who: CrmViewer, accountId: string, of: string): Promise<CrmPersonRecord | null> {
+    return (await this.gather(who, accountId, of))?.g.record ?? null;
+  }
+
+  /** 選んだ記録を 1 つの Word にする。本人に送るのは人（ここでは送らない）。 */
+  async personFile(who: CrmViewer, accountId: string, of: string, keys: string[]): Promise<{ name: string; bytes: Uint8Array } | null> {
+    const r = await this.gather(who, accountId, of);
+    if (!r) return null;
+    const { record } = r.g;
+    const company = (await this.deps.repo.getTenantSettings(who.tenantId)).company;
+    const on = jstDay(this.now());
+    const title = `${record.name}様の記録`;
+    const bytes = await renderDocx(title, personBlocks(record, new Set(keys), CRM_PERSON_ITEM_LABELS, company?.legalName || company?.shortName || '', on));
+    await this.audit(who, 'crm.person_export', r.a.id, { items: record.items.filter((i) => keys.includes(i.key)).length });
+    return { name: `${title}_${on}.docx`, bytes };
+  }
+
+  /**
+   * 選んだ記録を削除する（会社の管理者だけ。取り消せない。秘書からは呼ばせない）。
+   * 名刺と問い合わせは元の記録ごと消し、商談は残して名前だけを消す。帳簿の保存の決まりがある書類は残す。
+   * 「自分だけ」の名刺を持っている人には、削除を頼む知らせを送る。だれかがいたかは、依頼者にも返さない（不変則 I-10）。
+   *
+   * @param keys 画面で選んだもの。集め直して、いまも当たるものだけを消す
+   */
+  async erasePerson(who: CrmViewer, accountId: string, of: string, keys: string[]): Promise<CrmPersonErased | null> {
+    const r = await this.gather(who, accountId, of);
+    if (!r) return null;
+    const { a, g } = r;
+    const port = this.deps.people!;
+    const { store } = this.deps;
+    const picked = new Set(keys.filter((k) => g.record.items.some((i) => i.key === k)));
+    if (!picked.size) return { cards: 0, inquiries: 0, events: 0, followups: 0, deals: 0, account: false, failed: 0, kept: g.record.kept };
+
+    const cards: string[] = [];
+    let failed = 0;
+    for (const c of g.cards.filter((x) => picked.has(`card:${x.id}`))) {
+      if (await port.removeCard(who, c.id).catch((err: unknown) => { this.log.warn('名刺を削除できませんでした', { tenantId: who.tenantId, err }); return false; })) cards.push(c.id);
+      else failed += 1;
+    }
+    const inquiries = g.inquiries.filter((x) => picked.has(`inquiry:${x.inquiry.id}`));
+    const inquiryIds = inquiries.map((x) => x.inquiry.id);
+    if (inquiryIds.length && !(await port.removeInquiries(who.tenantId, inquiryIds).then(() => true).catch((err: unknown) => { this.log.warn('問い合わせを削除できませんでした', { tenantId: who.tenantId, err }); return false; }))) {
+      failed += inquiryIds.length;
+      inquiryIds.length = 0;
+    }
+
+    // 消した名刺と問い合わせから付いた出来事は、見せる人に入っていないお客様のものも消す（元の記録が無くなるため）
+    const events = g.events.filter((e) => picked.has(`event:${e.id}`));
+    const gone = new Set([...cards, ...inquiries.filter((x) => inquiryIds.includes(x.inquiry.id)).flatMap((x) => [x.inquiry.id, ...x.events.map((e) => e.id), ...x.replies.map((y) => y.id)])]);
+    const from = async (source: 'cards' | 'inquiries') => [...await store.eventSourceIds(who.tenantId, source)].filter((id) => gone.has(id.slice(0, id.lastIndexOf(':')))).map((sourceId) => ({ source, sourceId }));
+    const forget = [
+      ...events.filter((e) => e.source !== 'talk' && e.source !== 'followup').map(({ source, sourceId }) => ({ source, sourceId })),
+      ...await from('cards'), ...await from('inquiries'),
+    ];
+    const followups = g.followups.filter((f) => picked.has(`followup:${f.id}`)).map((f) => f.id);
+    const referred = (await store.relations(who.tenantId)).filter((x) => !x.otherAccountId && g.person.names.some((n) => nameKeyOf(n) === nameKeyOf(x.otherName))).map((x) => x.id);
+    await store.erase(who.tenantId, {
+      events: events.map((e) => e.id), followups, relations: referred, forget,
+      links: [...cards.map((refId) => ({ kind: 'contact' as const, refId })), ...inquiryIds.map((refId) => ({ kind: 'inquiry' as const, refId }))],
+    });
+    for (const d of g.deals) await store.updateDeal(who.tenantId, d.id, dealWithoutPerson(d, g.person));
+    // AI のまとめには名前が入りうるので空にする。残った出来事から、次の見回りで書き直す
+    for (const id of new Set([a.id, ...events.map((e) => e.accountId)])) await store.updateAccount(who.tenantId, id, { summary: '', summaryAt: null });
+
+    // 個人のお客様で、記録がすべて消えたなら、お客様ごと消す
+    const whole = g.whole && !failed && g.record.items.every((i) => picked.has(i.key) || i.doubt) ? g.whole : null;
+    if (whole) await this.dropAccount(who.tenantId, whole.id);
+
+    const holders = await port.privateHolders(who.tenantId, { emails: g.person.emails, name: g.record.name, company: g.person.company }).catch(() => []);
+    for (const h of new Map(holders.map((x) => [x.userId, x])).values()) {
+      await this.deps.repo.createNotification({
+        id: randomUUID(), tenantId: who.tenantId, userId: h.userId, kind: 'notice', title: '名刺の削除をお願いします', runId: null, readAt: null, createdAt: this.now().toISOString(),
+        body: `${g.record.company ? `${g.record.company}の` : ''}${g.record.name}様から、記録の削除を求められました。あなたの「自分だけ」の名刺に同じ方がいます。[名刺を開く](/cards/${h.contactId})`.slice(0, 400),
+      });
+    }
+    const done = { cards: cards.length, inquiries: inquiryIds.length, events: events.length, followups: followups.length, deals: g.deals.length };
+    await this.audit(who, 'crm.person_erase', a.id, { ...done, account: !!whole, failed });
+    return { ...done, account: !!whole, failed, kept: g.record.kept };
+  }
+
+  /** お客様を消し、残した書類から同じお客様を作り直さないよう、元の ID を覚える。 */
+  private async dropAccount(tenantId: string, id: string): Promise<void> {
+    const { store, sources } = this.deps;
+    const [links, events] = await Promise.all([store.linksOf(tenantId, id), store.eventsOf(tenantId, id, 20_000)]);
+    const [docs, orders] = await Promise.all([sources.docs?.(tenantId) ?? [], sources.orders?.(tenantId) ?? []]);
+    await store.erase(tenantId, {
+      events: [], followups: [], links: [], relations: [],
+      forget: [...events.filter((e) => e.source !== 'talk' && e.source !== 'followup').map(({ source, sourceId }) => ({ source, sourceId })), ...paperSources(links, docs, orders)],
+    });
+    await store.removeAccount(tenantId, id);
+  }
+
+  /** 取引なしになり、最後の出来事から 5 年たったお客様（動いている商談があるものは除く。古い順）。 */
+  private async expired(tenantId: string): Promise<StoredAccount[]> {
+    const now = this.now();
+    const limit = new Date(Date.UTC(now.getUTCFullYear() - CRM_KEEP_YEARS, now.getUTCMonth(), now.getUTCDate())).toISOString();
+    const last = (a: StoredAccount) => a.lastEventAt ?? a.createdAt;
+    const list = (await this.deps.store.allAccounts(tenantId)).filter((a) => a.status === 'none' && last(a) < limit);
+    if (!list.length) return [];
+    const open = new Set((await this.deps.store.listDeals(tenantId, { open: true, limit: 10_000 })).map((d) => d.accountId));
+    return list.filter((a) => !open.has(a.id)).sort((x, y) => last(x).localeCompare(last(y)));
+  }
+
+  /** 残す期間を過ぎたお客様の数（会社の管理者だけ。ほかの人には 0）。 */
+  async expiredCount(who: CrmViewer): Promise<number> {
+    return this.deps.people && await this.isAdmin(who) ? (await this.expired(who.tenantId)).length : 0;
+  }
+
+  /** 残す期間を過ぎたお客様（会社の管理者だけ。ほかの人には空）。中身は返さず、名前と数だけを返す（見せる人を決めたお客様も入るため）。 */
+  async expiredAccounts(who: CrmViewer): Promise<CrmExpiredAccount[]> {
+    if (!(await this.isAdmin(who))) return [];
+    const list = await this.expired(who.tenantId);
+    if (!list.length) return [];
+    const { store, sources } = this.deps;
+    const [docs, orders, links] = await Promise.all([sources.docs?.(who.tenantId) ?? [], sources.orders?.(who.tenantId) ?? [], store.allLinks(who.tenantId)]);
+    const out: CrmExpiredAccount[] = [];
+    for (const a of list.slice(0, 200)) {
+      const mine = links.filter((l) => l.accountId === a.id);
+      const of = (kind: CrmLinkKind) => new Set(mine.filter((l) => l.kind === kind).map((l) => l.refId));
+      const parties = of('party');
+      const hit = (name: string) => parties.has(nameKeyOf(name) || name);
+      const counts = (xs: [string, number][]) => xs.filter(([, n]) => n > 0).map(([label, count]) => ({ label, count }));
+      out.push({
+        id: a.id, name: a.name, lastOn: jstDay(new Date(a.lastEventAt ?? a.createdAt)),
+        gone: counts([['名刺', of('contact').size], ['問い合わせ', of('inquiry').size], ['商談', (await store.listDeals(who.tenantId, { accountId: a.id })).length], ['出来事', (await store.eventsOf(who.tenantId, a.id, 20_000)).length]]),
+        kept: counts([['見積書と納品書', docs.filter((d) => hit(d.partyName)).length], ['受注', orders.filter((o) => hit(o.partyName)).length], ['契約', of('contract').size]]),
+      });
+    }
+    return out;
+  }
+
+  /**
+   * 残す期間を過ぎたお客様を、名刺と問い合わせごと削除する（会社の管理者だけ。取り消せない）。
+   *
+   * @param ids 画面で選んだもの。いまも期間を過ぎているものだけを消す
+   * @returns 削除したお客様の数と、削除できずに残った数。管理者でなければ `null`
+   */
+  async eraseExpired(who: CrmViewer, ids: string[]): Promise<{ accounts: number; failed: number } | null> {
+    const port = this.deps.people;
+    if (!port || !(await this.isAdmin(who))) return null;
+    let accounts = 0;
+    let failed = 0;
+    for (const a of (await this.expired(who.tenantId)).filter((x) => ids.includes(x.id))) {
+      try {
+        const links = await this.deps.store.linksOf(who.tenantId, a.id);
+        const active = new Set((await port.cards(who.tenantId)).map((c) => c.id));
+        let left = 0;
+        for (const l of links.filter((x) => x.kind === 'contact' && active.has(x.refId))) if (!(await port.removeCard(who, l.refId))) left += 1;
+        // 名刺が 1 つでも残ったら、次の束ね直しでお客様が戻るので、お客様は消さない
+        if (left) { failed += 1; continue; }
+        await port.removeInquiries(who.tenantId, links.filter((x) => x.kind === 'inquiry').map((x) => x.refId));
+        await this.dropAccount(who.tenantId, a.id);
+        accounts += 1;
+      } catch (err) {
+        failed += 1;
+        this.log.warn('5 年たったお客様を削除できませんでした', { tenantId: who.tenantId, accountId: a.id, err });
+      }
+    }
+    if (accounts) await this.audit(who, 'crm.expired_erase', 'expired', { accounts, failed });
+    return { accounts, failed };
+  }
+
+  /** 残す期間を過ぎたお客様を、月に 1 回、顧客管理を使える管理者にまとめて知らせる。 @returns 知らせた人の数 */
+  private async tellExpired(tenantId: string): Promise<number> {
+    const month = jstDay(this.now()).slice(0, 7);
+    if ((await this.deps.store.getMonth(tenantId, month))?.expiredNotifiedAt) return 0;
+    const list = await this.expired(tenantId);
+    if (!list.length) return 0;
+    const names = list.slice(0, 5).map((a) => a.name).join('、');
+    let sent = 0;
+    for (const u of await this.deps.repo.listUsers(tenantId)) {
+      if (!u.roles.includes('admin') || !(await this.able(tenantId, u.id))) continue;
+      if (await this.notify(tenantId, u.id, `最後のやり取りから ${CRM_KEEP_YEARS} 年たったお客様が ${list.length} 件あります`,
+        `${names.slice(0, 250)}${list.length > 5 ? ' ほか' : ''}。残すか削除するかを決めてください。[確かめる](/crm/expired)`)) sent += 1;
+    }
+    await this.deps.store.saveMonth(tenantId, month, { expiredNotifiedAt: this.now().toISOString() });
+    return sent;
+  }
+
+  // ───────────────────────── 訪問の準備と見積書の案（第60.18.7節・第60.18.8節） ─────────────────────────
+
+  /**
+   * お客様の Web サイトから新しい知らせを探す（会社のお客様だけ）。外に出す言葉は会社名だけ。
+   *
+   * @param research 調べる口（サイトが分からないときに、会社名で探す。使えなければ `undefined`）
+   * @returns 見られないお客様なら `null`
+   */
+  async news(who: CrmViewer, accountId: string, research?: ResearchProvider): Promise<NewsResult | null> {
+    const a = await this.reach(who, accountId);
+    if (!a) return null;
+    if (a.kind === 'person') return { items: [], from: 'none', note: '個人のお客様なので、Web では探しません' };
+    const ids = new Set((await this.deps.store.linksOf(who.tenantId, a.id)).filter((l) => l.kind === 'contact').map((l) => l.refId));
+    const sites = (await this.deps.sources.contacts?.(who.tenantId).catch(() => []) ?? []).filter((c) => ids.has(c.id)).map((c) => c.website ?? '');
+    return customerNews({
+      pages: this.deps.pagesFor?.(who.tenantId) ?? null, research: research ?? null, llm: () => this.deps.llmFor(who.tenantId).catch(() => null), now: this.now(),
+    }, { name: a.name, sites: [a.website, ...sites, ...a.domains].filter(Boolean) });
+  }
+
+  /**
+   * 見積書の作成に渡す、お客様の宛先と担当者（第60.18.7節）。前の書類の宛先を先に使い、無ければ名刺から引く。
+   *
+   * @returns 見られないお客様なら `null`。担当者が決まらなければ `person` は空で、候補を `people` に入れる
+   */
+  async quoteParty(who: CrmViewer, accountId: string): Promise<{ to: string; partyNames: string[]; person: string; people: string[]; email: string } | null> {
+    const a = await this.reach(who, accountId);
+    if (!a) return null;
+    const { sources, store } = this.deps;
+    const links = await store.linksOf(who.tenantId, a.id);
+    const parties = new Set(links.filter((l) => l.kind === 'party').map((l) => l.refId));
+    const mine = (name: string) => parties.has(nameKeyOf(name) || name) || nameKeyOf(name) === a.nameKey.replace(/^p:/, '');
+    const [docs, orders, contacts] = await Promise.all([sources.docs?.(who.tenantId) ?? [], sources.orders?.(who.tenantId) ?? [], sources.contacts?.(who.tenantId) ?? []]);
+    const past = [
+      ...docs.filter((d) => mine(d.partyName)).map((d) => ({ on: d.issuedOn, name: d.partyName, person: d.partyPerson, email: d.partyEmail })),
+      ...orders.filter((o) => !o.cancelled && mine(o.partyName)).map((o) => ({ on: o.orderedOn ?? o.createdAt.slice(0, 10), name: o.partyName, person: o.partyPerson, email: o.partyEmail })),
+    ].sort((x, y) => y.on.localeCompare(x.on));
+    const ids = new Set(links.filter((l) => l.kind === 'contact').map((l) => l.refId));
+    const cards = contacts.filter((c) => ids.has(c.id));
+    const person = past.find((p) => p.person)?.person ?? (cards.length === 1 ? cards[0]!.name : '');
+    const card = cards.find((c) => c.name.replace(/[\s　]/g, '') === person.replace(/[\s　]/g, ''));
+    return {
+      to: past[0]?.name ?? (cards.find((c) => c.company)?.company || a.name), partyNames: [...new Set([a.name, ...past.map((p) => p.name)])],
+      person: a.kind === 'person' ? '' : person, people: person ? [] : cards.map((c) => c.name).filter(Boolean).slice(0, 10),
+      email: past.find((p) => p.email && (!person || p.person === person))?.email ?? card?.emails[0] ?? '',
+    };
   }
 
   /** 先月の振り返りを作って届ける。AI が使えなければ数字だけで届け、文は後の見回りで書き足す（届け直さない）。 @returns 届けた人の数 */

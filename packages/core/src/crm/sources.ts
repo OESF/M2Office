@@ -24,6 +24,8 @@ export interface CrmSourceContact {
   /** 会社の代表の電話（携帯と FAX は入れない）と、名刺の住所（第60.18.7節）。 */
   officePhones?: string[];
   address?: string;
+  /** 名刺に書かれた Web サイト（訪問の準備で読む。第60.18.8節）。 */
+  website?: string;
   /** 名刺の裏に並んでいた関連会社・グループ会社の名前（第60.18.7節）。 */
   related?: string[];
   /** 最後に名刺を交換した日（`YYYY-MM-DD`。分からなければ `null`）。 */
@@ -157,7 +159,7 @@ export function crmSourcesFrom(stores: {
     out.contacts = async (tenantId) => (await contacts.listContacts({ tenantId, userId: READER }, { scope: 'company', status: 'active', limit: READ_MAX }))
       .filter((c) => c.scope === 'company')
       .map((c) => ({ id: c.id, name: c.name, company: c.company, emails: c.emails.map((e) => e.toLowerCase()), ownerUserId: c.ownerUserId, receivedOn: c.lastReceivedOn,
-        officePhones: c.phones.filter((p) => p.kind === 'main').map((p) => p.number), address: c.address, related: c.related ?? [] }));
+        officePhones: c.phones.filter((p) => p.kind === 'main').map((p) => p.number), address: c.address, website: c.website ?? '', related: c.related ?? [] }));
   }
   if (salesDocs) {
     out.docs = async (tenantId) => (await salesDocs.listDocs(tenantId, { status: 'issued', withSuperseded: true, limit: READ_MAX }))

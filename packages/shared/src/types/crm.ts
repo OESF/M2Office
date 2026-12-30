@@ -436,3 +436,87 @@ export const CRM_LIMITS = {
   sameJudgementsPerDay: 40,
   stages: 12,
 } as const;
+
+/** お客様の側の人 1 人（会社で共有の名刺か、問い合わせの相手。第60.18.10節）。 */
+export interface CrmPerson {
+  /** どの記録から選んだか（`contact:名刺の ID` か `inquiry:問い合わせの ID`）。 */
+  of: string;
+  name: string;
+  /** 部署と役職、名刺が無ければメールアドレスか電話番号。 */
+  detail: string;
+}
+
+/** 本人の記録 1 つの種類と呼び方。 */
+export const CRM_PERSON_ITEM_LABELS = { card: '名刺', inquiry: '問い合わせ', event: '出来事', followup: 'フォロー' } as const;
+/** 本人の記録 1 つの種類。 */
+export type CrmPersonItemKind = keyof typeof CRM_PERSON_ITEM_LABELS;
+
+/** 本人の記録 1 つ（まとめる・削除するときに、1 つずつ選べる）。 */
+export interface CrmPersonItem {
+  /** 選ぶときの鍵（種類と記録の ID）。 */
+  key: string;
+  kind: CrmPersonItemKind;
+  /** 日付（`YYYY-MM-DD`。分からなければ空）。 */
+  on: string;
+  /** どのお客様の記録か（名刺と問い合わせでは空）。 */
+  account: string;
+  /** 1 行目。 */
+  text: string;
+  /** 続きの行（名刺の項目・問い合わせのやり取り）。 */
+  lines: string[];
+  /** 書かれている、ほかの人の名前。 */
+  others: string[];
+  /** 別の人かもしれない理由（確かなら空）。空でないものは、初めは選ばない。 */
+  doubt: string;
+}
+
+/** 本人の求めで集めた記録（第60.18.10節）。 */
+export interface CrmPersonRecord {
+  name: string;
+  company: string;
+  items: CrmPersonItem[];
+  /** 名前が書かれている商談の数（商談は残し、名前だけを消す）。 */
+  deals: number;
+  /** 残すもの（帳簿の保存の決まりで残す書類など）と、その数。 */
+  kept: { label: string; count: number }[];
+  /** 依頼者が見せる人に入っていないので中身を出していない、この人の記録があるお客様の名前。 */
+  elsewhere: string[];
+  /** この人がお客様そのもの（個人のお客様）なら、お客様の名前。すべて選んで削除すると、お客様ごと消す。 */
+  whole: string | null;
+}
+
+/** 本人の求めで削除した数。 */
+export interface CrmPersonErased {
+  cards: number;
+  inquiries: number;
+  events: number;
+  followups: number;
+  deals: number;
+  /** お客様ごと消したか。 */
+  account: boolean;
+  /** 削除できずに残った名刺と問い合わせの数。 */
+  failed: number;
+  kept: { label: string; count: number }[];
+}
+
+/** 残す期間を過ぎたお客様 1 件（第60.18.10節）。 */
+export interface CrmExpiredAccount {
+  id: string;
+  name: string;
+  /** 最後の出来事の日（`YYYY-MM-DD`。出来事が無ければ、記録ができた日）。 */
+  lastOn: string;
+  /** 一緒に消えるもの・残すものの数。 */
+  gone: { label: string; count: number }[];
+  kept: { label: string; count: number }[];
+}
+
+/** 取引なしのお客様の記録を残す年数。過ぎたら、管理者に月に 1 回知らせる（自動では消さない。第60.18.10節）。 */
+export const CRM_KEEP_YEARS = 5;
+
+/** お客様の Web サイトか、会社名で探した新しい知らせ 1 件（訪問の準備。第60.18.8節）。 */
+export interface CrmNewsItem {
+  /** 日付（`YYYY-MM-DD`）。 */
+  on: string;
+  title: string;
+  url: string;
+}
