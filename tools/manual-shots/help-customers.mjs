@@ -8,7 +8,7 @@
  *   SHOTS_URL で画面のアドレスを変えられる（既定 http://a.localhost:3104。`WEB_HTTPS=false WEB_PORT=3104 npm run dev -w packages/web`）
  */
 
-import { KOMUTEN, ME, RELATIONS, deals, event, followup, followups, rows, stages } from './crm-sample.mjs';
+import { KOMUTEN, ME, RELATIONS, deals, event, followup, followups, forecast, review, rows, stages } from './crm-sample.mjs';
 import { GUTTER, hide, json, marks, takeHelpShots, type } from './help.mjs';
 import { js, mount } from './shots.mjs';
 
@@ -106,6 +106,9 @@ function answer({ path, method }) {
   if (p === '/crm/accounts/a1') return json(account);
   if (p === '/crm/accounts/a1/audience') return json({ groups: [{ id: 'g1', name: '営業部', memberCount: 4 }, { id: 'g2', name: '役員', memberCount: 2 }], elsewhere: [{ label: '見積書', count: 2 }, { label: '問い合わせの記録', count: 1 }] });
   if (p === '/crm/deals') return json({ deals: [deals[0], deals[3]], stages, partial: false, owners: [{ ownerId: ME.id, ownerName: ME.name, open: 2, openAmount: 1420000, won90: 3, wonAmount90: 2100000 }] });
+  if (p === '/crm/forecast') return json(forecast);
+  if (p === '/crm/reviews') return json({ months: ['2026-11', '2026-10', '2026-09'] });
+  if (p === '/crm/reviews/2026-11') return json(review);
   if (p === '/crm/followups') return json({ followups: followups.map((f) => (f.id === 'f3' ? { ...f, ownerId: 'u2', ownerName: '鈴木 花子' } : f)) });
   if (p === '/inquiries/chat') return json({ started: true, items: [], total: 0 });
   if (p === '/inquiries') return json(url.searchParams.has('contactId') ? { items: [YAMAMOTO], total: 1, facets: { categories: [], assignees: [] } } : { items: inquiries, total: inquiries.length, facets: { categories: ['見積もり', '予約', '質問'], assignees: [ME] } });
@@ -143,7 +146,9 @@ const SHOTS = [
     hide('.back-btn', '.crm-account > :not(.crm-account-head):not(.crm-audience)'), marks([['1', '.crm-audience-button', '', 'top'], ['2', '.crm-audience label.check'], ['3', '.crm-audience label', '営業部'], ['4', '.crm-audience .btn', '決める', 'after']]),
   ]],
   ['crm-followups', crmScreen('followups-all'), [marks([['1', '.crm-followup'], ['2', '.crm-followup .btn', 'メールを書く', 'bottom'], ['3', '.crm-followup .btn', '済んだ', 'bottom'], ['4', '.crm-followup .btn', '要らない', 'bottom'], ['5', '.crm-followup .btn', '自分がやる', 'after']])]],
-  ['crm-deals', crmScreen('deals'), [marks([['1', '.crm-deal select', '', 'top'], ['2', '.crm-deal .btn', '直す', 'after'], ['3', '.crm-deal .btn', 'まとまった', 'bottom'], ['4', '.crm-owners']])]],
+  ['crm-forecast', crmScreen('deals'), ["document.querySelector('.crm-month.now + .crm-month').click();", WAIT, hide('.crm-forecast ~ *'), marks([['1', '.crm-sum'], ['2', '.crm-plot'], ['3', '.crm-month-deals'], ['4', '.crm-forecast > p.muted'], ['5', '.crm-forecast-head .btn', '振り返り', 'bottom']])]],
+  ['crm-review', crmScreen('review'), [hide('.back-btn')]],
+  ['crm-deals', crmScreen('deals'), [hide('.crm-forecast'), marks([['1', '.crm-deal select', '', 'top'], ['2', '.crm-deal .btn', '直す', 'after'], ['3', '.crm-deal .btn', 'まとまった', 'bottom'], ['4', '.crm-owners']])]],
   ['inquiries-list', inquiryScreen(null), [GUTTER, type('.inquiries-entry input', WROTE), marks([['1', '.inquiries-entry'], ['2', '.inquiries-filter .btn', '対応中'], ['3', '.inquiries-filter .btn', '問い合わせでないもの'], ['4', '.inquiries-list tbody td']])], WIDE],
   ['inquiries-detail', inquiryScreen('q1'), [hide('.back-btn', '.inquiries-replies', '.inquiries-danger'), marks([['1', '.inquiries-fields'], ['2', '.inquiries-tasks'], ['3', '.inquiries-events'], ['4', '.inquiries-mail button', 'メールを開く', 'after'], ['5', '.inquiries-events ~ .inquiries-entry']])]],
   ['inquiries-reply', inquiryScreen('q1'), [hide('.back-btn', '.inquiries > .row', '.inquiries > h2', '.inquiries-fields', '.inquiries-fields + p', '.inquiries-entry'), hideParts('次にやること', '会話の履歴'), marks([['1', '.inquiries-replies > .row'], ['2', '.inquiries-reply-edit label', '宛先'], ['3', '.inquiries-reply-edit label', '本文'], ['4', '.inquiries-reply-edit .btn', '承認へ進む', 'bottom']])]],

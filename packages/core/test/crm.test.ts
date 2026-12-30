@@ -9,9 +9,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
-import { DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, type Notification, type TenantSettings } from '@m2office/shared';
+import { DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, notificationPath, type Notification, type TenantSettings } from '@m2office/shared';
 import {
-  BUILTIN_TOOLS, CRM_PACKAGE, CrmService, PERSONAL_MAIL_DOMAINS, emailsIn, MemoryCrmStore, PostgresCrmStore, addressKeyOf, ambiguousPairs, nameKeyOf, pairsToJudge, personKeyOf, phoneKeyOf, projectSourceOf, saveRelation,
+  BUILTIN_TOOLS, CRM_PACKAGE, CrmService, decisionSales, exportCatalog, exportSources, PERSONAL_MAIL_DOMAINS, emailsIn, MemoryCrmStore, PostgresCrmStore, addressKeyOf, ambiguousPairs, nameKeyOf, pairsToJudge, personKeyOf, phoneKeyOf, projectSourceOf, saveRelation,
   type CrmSourceContact, type CrmSourceDoc, type CrmSourceInquiry, type CrmSourceOrder, type Repository, type ToolContext,
 } from '../src/index.js';
 import { dbTest } from './db.js';
@@ -22,7 +22,7 @@ const T = 't1';
 
 function setup(opts: { enabled?: boolean; admin?: boolean; llm?: (prompt: string) => string } = {}) {
   let clock = NOW;
-  let settings: TenantSettings = { ...DEFAULT_TENANT_SETTINGS, crm: { enabled: opts.enabled ?? true, managers: [] } };
+  let settings: TenantSettings = { ...DEFAULT_TENANT_SETTINGS, crm: { enabled: opts.enabled ?? true, managers: [], fiscalStartMonth: null } };
   const users = [
     { id: 'u1', email: 'u1@alpha.example.jp', displayName: '佐藤 花子', roles: ['member'], status: 'active' },
     { id: 'u2', email: 'u2@alpha.example.jp', displayName: '鈴木 次郎', roles: ['member'], status: 'active' },
@@ -32,6 +32,8 @@ function setup(opts: { enabled?: boolean; admin?: boolean; llm?: (prompt: string
   const groups = [{ id: 'g-sales', tenantId: T, name: '営業部', description: '', memberIds: ['u2'] }];
   const parties: { name: string }[] = [];
   const notes: Notification[] = [];
+  const knowledge: { title: string; body: string }[] = [];
+  const rivals: { id: string; name: string }[] = [];
   const audits: { action: string }[] = [];
   const repo = {
     listUsers: async () => users,
@@ -41,6 +43,7 @@ function setup(opts: { enabled?: boolean; admin?: boolean; llm?: (prompt: string
     listGroups: async () => groups,
     listUserGroupIds: async (_t: string, id: string) => groups.filter((g) => g.memberIds.includes(id)).map((g) => g.id),
     getUserSettings: async () => DEFAULT_USER_SETTINGS,
+    saveKnowledge: async (k: { title: string; body: string }) => { knowledge.push(k); },
     createNotification: async (n: Notification) => { notes.push(n); },
     appendAudit: async (e: { action: string }) => { audits.push(e); },
   } as unknown as Repository;
@@ -61,10 +64,10 @@ function setup(opts: { enabled?: boolean; admin?: boolean; llm?: (prompt: string
     },
     llmFor: async () => (opts.llm ? ({ complete: async (r: { messages: { content: string }[] }) => { prompts.push(r.messages[0]!.content); return { text: opts.llm!(r.messages[0]!.content) }; } }) as never : null),
     mail: { threadsSince: async () => src.threads } as never,
-    closedOn: async (_t, day) => src.closed.has(day),
+    closedOn: async (_t, day) => src.closed.has(day), competitors: async () => rivals,
   });
   return {
-    service, store, repo, src, users, groups, parties, notes, audits, prompts,
+    service, store, repo, src, users, groups, parties, notes, audits, prompts, knowledge, rivals,
     setClock: (d: Date) => { clock = d; },
     setSettings: (s: Partial<TenantSettings>) => { settings = { ...settings, ...s }; },
   };
@@ -856,6 +859,176 @@ test('ツール: 関係・営業の責任者・担当を替える・話に出た
   assert.deepEqual((await run('crm.managers', { reset: true }, 'boss'))['managers'], []);
   assert.equal((await run('crm.followup_done', { action: 'assign', account: '見本商事', owner: '鈴木さん' }))['count'], 1);
   assert.equal((await s.service.followups(who('u2')))[0]?.title, '資料を送る');
+});
+
+/** 見積書から、額と時期の違う商談を 3 社ぶん作る。 */
+async function threeDeals(s: ReturnType<typeof setup>) {
+  s.src.docs = [
+    quote({ id: 'q1', total: 1_000_000 }), quote({ id: 'q2', number: 'Q-2', partyName: '見本工業', partyEmail: 'a@kogyo.example', total: 3_000_000 }),
+    quote({ id: 'q3', number: 'Q-3', partyName: '見本食品', partyEmail: 'a@food.example', total: 500_000 }),
+  ];
+  await s.service.sync(T);
+  const { deals } = await s.service.deals(who());
+  const of = (q: string) => deals.find((d) => d.quoteIds.includes(q))!;
+  await s.service.updateDeal(who(), of('q1').id, { expectedOn: '2027-01-15', probability: 50, probabilityBasis: '会話から' });
+  await s.service.updateDeal(who(), of('q2').id, { expectedOn: '2027-02-10', probability: 10, probabilityBasis: '会話から' });
+  await s.service.updateDeal(who(), of('q3').id, { expectedOn: '2026-12-22' });
+  return { a: of('q1'), b: of('q2'), c: of('q3') };
+}
+
+test('見込み: 見せる人を決めたお客様の商談は、見られない人の合計・商談・道具・意思決定支援から除き、除いたことだけを伝える', async () => {
+  const s = setup({ admin: true });
+  const d = await threeDeals(s);
+  assert.ok((await s.service.setVisibility(who(), d.b.accountId, { groups: [], users: ['u1'] })).ok);
+  const mine = await s.service.forecast(who());
+  const other = await s.service.forecast(who('u2'));
+  assert.equal(mine.partial, false);
+  assert.equal(mine.forecast.quarter.all, 4_500_000);
+  assert.equal(other.partial, true);
+  assert.equal(other.forecast.quarter.all, 1_500_000);
+  assert.ok(!JSON.stringify(other).includes('見本工業'));
+  assert.equal((await s.service.forecast(who('boss'))).forecast.quarter.all, 1_500_000, '管理者にも、見せる人に入っていなければ見せない');
+  const ctx = (userId: string) => ({ tenantId: T, userId, repo: s.repo, crm: { service: s.service } }) as unknown as ToolContext;
+  const run = (name: string, args: Record<string, unknown>, u = 'u1') => BUILTIN_TOOLS.find((t) => t.name === name)!.invoke(args, ctx(u)) as Promise<Record<string, unknown>>;
+  const t = await run('crm.forecast', {}, 'u2');
+  assert.match(String(t['note']), /予想.*見られる商談だけの合計/);
+  assert.ok(!JSON.stringify(t).includes('見本工業'));
+  const january = await run('crm.forecast', { month: '2027-01' });
+  assert.deepEqual((january['deals'] as { account: string; weighted: number }[]).map((x) => [x.account, x.weighted]), [['株式会社見本商事', 500_000]]);
+  // 意思決定支援には、だれが始めた相談でも入れず、名前も渡さない
+  const port = decisionSales(s.service, s.repo);
+  const text = (await port.materials(who())).map((m) => `${m.title}\n${m.summary}`).join('\n');
+  assert.match(text, /いちばん大きい商談: 1,000,000 円/);
+  assert.ok(!/見本商事|見本工業|見本食品|3,000,000|3,300,000/.test(text));
+  s.setSettings({ crm: { enabled: false, managers: [], fiscalStartMonth: null } });
+  assert.deepEqual([await port.canView(who()), await port.viewers(T), await port.materials(who())], [false, [], []]);
+});
+
+test('年度: 会計を使っていれば会計の年度。使っていなければ、決算の月を言えば覚える', async () => {
+  const s = setup();
+  await threeDeals(s);
+  assert.equal((await s.service.forecast(who())).forecast.year, null);
+  const ctx = { tenantId: T, userId: 'u1', repo: s.repo, crm: { service: s.service } } as unknown as ToolContext;
+  const fiscal = (closingMonth: number) => BUILTIN_TOOLS.find((t) => t.name === 'crm.fiscal_year')!.invoke({ closingMonth }, ctx) as Promise<Record<string, unknown>>;
+  assert.equal((await fiscal(13))['available'], false);
+  assert.equal((await fiscal(12))['startMonth'], 1);
+  assert.equal((await fiscal(9))['startMonth'], 10);
+  const y = (await s.service.forecast(who())).forecast.year!;
+  assert.deepEqual([y.from, y.to], ['2026-10', '2027-09']);
+  assert.ok(s.audits.some((a) => a.action === 'crm.fiscal_year'));
+  s.setSettings({ accounting: { ...DEFAULT_TENANT_SETTINGS.accounting, enabled: true }, company: { ...DEFAULT_TENANT_SETTINGS.company, fiscalYearStartMonth: 4 } });
+  assert.equal((await fiscal(9))['available'], false);
+  assert.equal((await s.service.forecast(who())).forecast.year!.from, '2026-04');
+});
+
+test('まとまる時期を過ぎた商談は、担当のフォローにする。時期を直したら済む', async () => {
+  const s = setup();
+  const d = await threeDeals(s);
+  s.setClock(new Date('2026-12-24T01:00:00Z'));
+  await s.service.patrolFollowups(T);
+  const past = async () => (await s.service.followups(who())).filter((f) => f.title === 'まとまる時期を確かめる');
+  assert.deepEqual((await past()).map((f) => f.dealId), [d.c.id]);
+  assert.equal((await s.service.forecast(who())).forecast.left.past, 1);
+  await s.service.updateDeal(who(), d.c.id, { expectedOn: '2027-01-20' });
+  await s.service.patrolFollowups(T);
+  assert.equal((await past()).length, 0);
+});
+
+test('振り返り: 月の初めの営業日に 1 度だけ作り、使える人に届ける。見せる人を決めたお客様は入れず、学びを会社の知識に入れる', async () => {
+  const answer = JSON.stringify({ findings: ['まとまらなかった商談 4 件はすべて値段が理由でした'], tries: ['4 件の見積を見直し、先に予算を聞く'], lessons: ['見積の前に予算を聞く'] });
+  const s = setup({ llm: (p) => (p.includes('営業の振り返りを書きます') ? answer : '{}') });
+  const names = ['見本商事', '見本工業', '見本食品', '見本運輸', '見本印刷', '見本家具'];
+  s.src.docs = names.map((n, i) => quote({ id: `q${i}`, number: `Q-${i}`, partyName: n, partyEmail: `a@s${i}.example`, total: 100_000 * (i + 1) }));
+  await s.service.sync(T);
+  const { deals } = await s.service.deals(who());
+  const of = (i: number) => deals.find((d) => d.quoteIds.includes(`q${i}`))!;
+  await s.service.updateDeal(who(), of(0).id, { outcome: 'won' });
+  for (const i of [1, 2, 3, 4]) await s.service.updateDeal(who(), of(i).id, { outcome: 'lost', lostReason: 'price', note: '高いと言われた' });
+  await s.service.updateDeal(who(), of(5).id, { outcome: 'won' });
+  assert.ok((await s.service.setVisibility(who(), of(5).accountId, { groups: [], users: ['u1'] })).ok);
+  assert.equal((await s.service.patrolMonth(T)).reviewed, 0, '月の途中では作らない');
+  s.notes.length = 0;
+  // 1 月 1 日〜3 日は休みの日とする
+  for (const day of ['2027-01-01', '2027-01-02', '2027-01-03']) s.src.closed.add(day);
+  s.setClock(new Date('2027-01-01T01:00:00Z'));
+  assert.equal((await s.service.patrolMonth(T)).reviewed, 0, '休みの日には作らない');
+  s.setClock(new Date('2027-01-04T01:00:00Z'));
+  assert.equal((await s.service.patrolMonth(T)).reviewed, 3);
+  assert.equal((await s.service.patrolMonth(T)).reviewed, 0, '2 度届けない');
+  const n = s.notes.filter((x) => x.kind === 'crmReview');
+  assert.equal(n.length, 3);
+  assert.match(n[0]!.body, /まとまった商談 1 件・100,000 円（税込）、まとまらなかった商談 4 件/);
+  assert.match(n[0]!.body, /\/crm\/review\/2026-12/);
+  assert.equal(notificationPath(n[0]!), '/crm/review/2026-12');
+  const r = (await s.service.review(T))!;
+  assert.deepEqual([r.month, r.figures.won.count, r.partial], ['2026-12', 1, true]);
+  assert.match(r.text, /4 件はすべて値段/);
+  assert.deepEqual(await s.service.reviewMonths(T), ['2026-12']);
+  assert.equal(s.knowledge.length, 1);
+  assert.ok(!names.some((x) => s.knowledge[0]!.body.includes(x)));
+  assert.equal(await s.service.review(T, '2026-10'), null);
+  // 書き出しは、顧客管理を使える人だけ
+  const viewer = { tenantId: T, userId: 'u2', roles: ['member'] } as never;
+  const doc = await exportSources({ repo: s.repo, crm: s.service })(viewer, { kind: 'crm-review', id: 'latest' }) as { title: string; body: string };
+  assert.match(doc.title, /2026 年 12 月の営業の振り返り/);
+  assert.match(doc.body, /見せる人を決めたお客様の商談は、入れていません/);
+  assert.deepEqual((await exportCatalog({ repo: s.repo, crm: s.service })(viewer, 'crm-review')).map((x) => x.id), ['2026-12']);
+  s.setSettings({ crm: { enabled: false, managers: [], fiscalStartMonth: null } });
+  assert.equal((await exportSources({ repo: s.repo, crm: s.service })(viewer, { kind: 'crm-review', id: 'latest' }) as { status?: number }).status, 403);
+});
+
+test('振り返り: 商談の動きが無かった月は作らない。個人設定で切った人には届けない', async () => {
+  const quiet = setup();
+  quiet.setClock(new Date('2027-01-04T01:00:00Z'));
+  assert.equal((await quiet.service.patrolMonth(T)).reviewed, 0);
+  assert.equal(await quiet.service.review(T), null);
+  const s = setup();
+  s.src.docs = [quote({ id: 'q1' })];
+  await s.service.sync(T);
+  s.repo.getUserSettings = async (_t, id) => ({ ...DEFAULT_USER_SETTINGS, notifications: { ...DEFAULT_USER_SETTINGS.notifications, kinds: { ...DEFAULT_USER_SETTINGS.notifications.kinds, crmReview: id !== 'u2' } } });
+  s.setClock(new Date('2027-01-05T01:00:00Z'));
+  await s.service.patrolMonth(T);
+  assert.deepEqual(s.notes.filter((n) => n.kind === 'crmReview').map((n) => n.userId), ['u1', 'u4']);
+});
+
+test('競合: 動いている商談にも競合を残し、一覧の会社に結ぶ。ぶつかっている商談と候補の名前は、見せてよいものだけを渡す', async () => {
+  const s = setup();
+  const d = await threeDeals(s);
+  await s.service.updateDeal(who(), d.a.id, { competitor: 'サンプル建設' });
+  await s.service.updateDeal(who(), d.b.id, { competitor: '見知らぬ工務店' });
+  s.rivals.push({ id: 'c1', name: '株式会社サンプル建設' });
+  assert.equal((await s.service.patrolMonth(T)).rivals, 1);
+  assert.deepEqual((await s.service.competitorDeals(T, ['c1'])).map((x) => [x.ownerId, x.account]), [['u1', '株式会社見本商事']]);
+  assert.deepEqual((await s.service.rivalNames(T)).map((x) => [x.name, x.id]).sort(), [['サンプル建設', 'c1'], ['見知らぬ工務店', null]].sort());
+  await s.service.setVisibility(who(), d.b.accountId, { groups: [], users: ['u1'] });
+  assert.deepEqual((await s.service.rivalNames(T)).map((x) => x.name), ['サンプル建設'], '見せる人を決めたお客様の競合は、一覧の候補に出さない');
+  await s.service.updateDeal(who(), d.a.id, { competitor: '別の会社' });
+  assert.deepEqual(await s.service.competitorDeals(T, ['c1']), [], '名前が変わったら結びを外す');
+});
+
+dbTest('置き場（PostgreSQL）: 月の控えと、商談の競合の結びを持つ', { url: APP, migration: 297, ready: (c) => c.query('select sales from decision_sessions limit 0') }, async () => {
+  const store = new PostgresCrmStore(APP);
+  const t = 't-alpha';
+  const month = '1999-01';
+  const clear = async () => {
+    const c = new pg.Client({ connectionString: APP });
+    await c.connect();
+    await c.query(`select set_config('app.tenant_id', $1, false)`, [t]);
+    await c.query('delete from crm_months where tenant_id = $1 and month = $2', [t, month]);
+    await c.end();
+  };
+  try {
+    await clear();
+    await store.saveMonth(t, month, { opening: { on: '1999-01-04', forecast: 10, all: 20 } });
+    await store.saveMonth(t, month, { review: '## 分かったこと', notifiedAt: '1999-02-01T00:00:00.000Z' });
+    const m = (await store.getMonth(t, month))!;
+    assert.deepEqual([m.opening, m.review, m.closing], [{ on: '1999-01-04', forecast: 10, all: 20 }, '## 分かったこと', null]);
+    assert.equal(await store.getMonth('t-beta', month), null, 'ほかの会社には見えない');
+    assert.ok((await store.listMonths(t)).some((x) => x.month === month));
+  } finally {
+    await clear().catch(() => undefined);
+    await store.close();
+  }
 });
 
 dbTest('置き場（PostgreSQL）: 関係・もう一度の知らせ・責任者への知らせの日を持つ。まとめても関係が付いてくる', { url: APP, migration: 296, ready: (c) => c.query('select reminded_at, escalated_at from crm_followups limit 0') }, async () => {

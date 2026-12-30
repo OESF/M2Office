@@ -110,6 +110,13 @@ export interface BkMeasure {
 export interface BkLeftover { title: string; body: string; path: string }
 
 /** 「年度の見込み」の画面に出すもの。 */
+export interface BkOutlookDeals {
+  /** 今月から年度の終わりまで。`forecast` は見込み、`all` はすべてまとまったときの額（税込）。 */
+  months: { month: string; forecast: number; all: number }[];
+  /** 見られない商談を除いたか。 */
+  partial: boolean;
+}
+
 export interface BkOutlookView {
   from: string;
   to: string;

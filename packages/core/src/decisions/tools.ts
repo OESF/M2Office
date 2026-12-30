@@ -65,6 +65,7 @@ export const decisionsStart: Tool = {
       crossCheck: { type: 'boolean', description: '突き合わせるか' },
       fileId: { type: 'string', description: '材料にする添付のファイルの ID' },
       books: { type: 'boolean', description: '帳簿の数字を材料に使うか。「帳簿は使わないで」と言われたときだけ false' },
+      sales: { type: 'boolean', description: '顧客管理の営業の数字を材料に使うか。「営業の数字は使わないで」と言われたときだけ false' },
     },
     required: ['topic'],
   },
@@ -75,9 +76,9 @@ export const decisionsStart: Tool = {
       const fileId = str(args['fileId']);
       const s = await service.start(who(ctx), {
         topic: str(args['topic']), ...(typeof args['turns'] === 'number' ? { turns: args['turns'] } : {}),
-        crossCheck: args['crossCheck'] === true, fileIds: fileId ? [fileId] : [], ...(args['books'] === false ? { books: false } : {}),
+        crossCheck: args['crossCheck'] === true, fileIds: fileId ? [fileId] : [], ...(args['books'] === false ? { books: false } : {}), ...(args['sales'] === false ? { sales: false } : {}),
       });
-      return { available: true, ok: true, id: s.id, turns: s.turns, crossCheck: s.crossCheck, books: s.books !== 'off', path: '/decisions', note: '討論はワーカーが進めます。終わったらお知らせします' };
+      return { available: true, ok: true, id: s.id, turns: s.turns, crossCheck: s.crossCheck, books: s.books !== 'off', sales: s.sales !== 'off', path: '/decisions', note: '討論はワーカーが進めます。終わったらお知らせします' };
     });
   },
 };

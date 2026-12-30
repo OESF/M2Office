@@ -33,13 +33,14 @@ function taxSite() {
  * 見本の会社の帳簿を作る。
  *
  * @param until `fresh`（付け始める前）・`start`（始めの残高を入れたところ）・`december`（2026 年 12 月。10 月まで締め、11 月の確認待ちが残る）・`april`（2027 年 4 月。年度の最後まで締め、決算はこれから）・`may`（2027 年 5 月。決算も申告書もできた）
+ * @param deals 「年度の見込み」に添える、商談の見込み（顧客管理の `forecast` の答え）。省けば、顧客管理を使っていない会社
  */
-export async function sampleCompany(until) {
+export async function sampleCompany(until, deals = null) {
   const [scene, today] = STAGES[until];
   const c = await buildSampleCompany({ scene, today, startMonth: '2026-04', profile: SAMPLE_SHOP, userId: 'sato', users: USERS, viewerUserIds: ['mihon'], pages: taxSite() });
   const app = new Hono();
   app.use('*', async (x, next) => { x.set('ctx', { tenant: { id: c.me.tenantId }, user: { id: x.req.header('x-sample-user') ?? 'sato' } }); await next(); });
-  app.route('/v1/accounting', accountingRoute({ accounting: c.service }));
+  app.route('/v1/accounting', accountingRoute({ accounting: c.service, crm: { access: async () => deals ? 'member' : null, forecast: async () => deals } }));
   /** 画面からの要求に、本物の口で答える。 */
   const answer = (user = 'sato') => async ({ path, method, body }) => {
     // 画面の部品を出す前の、もとの画面からの要求

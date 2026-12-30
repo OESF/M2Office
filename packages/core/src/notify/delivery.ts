@@ -47,6 +47,7 @@ export const NOTIFICATION_KIND_LABELS: Record<string, string> = {
   expense: '経費の精算',
   accounting: '会計',
   crm: '顧客管理',
+  crmReview: '営業の振り返り',
   project: 'プロジェクト管理',
   law: '制度の変更',
   print: '販促物の作成',

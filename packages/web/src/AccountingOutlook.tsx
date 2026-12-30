@@ -5,7 +5,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { BK_MEASURE_KINDS, BK_OUTLOOK_LIMITS, BK_PLAN_KINDS, bkShiftMonth, type BkMeasure, type BkMeasureAsk, type BkOutlookFacts, type BkOutlookSaved, type BkOutlookTotals, type BkOutlookView, type BkPlanDraft, type BkPlanKind, type BkRange } from '@m2office/shared';
+import { BK_MEASURE_KINDS, BK_OUTLOOK_LIMITS, BK_PLAN_KINDS, bkShiftMonth, type BkMeasure, type BkMeasureAsk, type BkOutlookFacts, type BkOutlookSaved, type BkOutlookTotals, type BkOutlookDeals, type BkOutlookView, type BkPlanDraft, type BkPlanKind, type BkRange } from '@m2office/shared';
 import type { AccountingTab } from './Accounting.js';
 import { monthText } from './AccountingEntry.js';
 import { AccountingDeadlines } from './AccountingDeadlines.js';
@@ -21,10 +21,11 @@ type Save = (p: Partial<BkOutlookSaved> | { facts: Record<string, unknown> }) =>
 /** 「年度の見込み」の画面。 */
 export function AccountingOutlook({ changeKey, onTab }: { changeKey: string; onTab: (t: AccountingTab) => void }) {
   const [v, setV] = useState<BkOutlookView | null>(null);
+  const [deals, setDeals] = useState<BkOutlookDeals | null>(null);
   const [year, setYear] = useState<string | undefined>();
   const [note, setNote] = useState<ExpenseNote>(null);
   const [busy, setBusy] = useState(false);
-  const load = useCallback((y?: string) => api.accounting.outlook(y).then((r) => setV(r.outlook)).catch((e) => setNote({ kind: 'error', text: describeError(e, '読めませんでした') })), []);
+  const load = useCallback((y?: string) => api.accounting.outlook(y).then((r) => { setV(r.outlook); setDeals(r.deals ?? null); }).catch((e) => setNote({ kind: 'error', text: describeError(e, '読めませんでした') })), []);
   useEffect(() => { void load(year); }, [load, year, changeKey]);
   if (!v) return <><ExpenseNoteText note={note} />{!note && <p className="muted">計算しています…</p>}</>;
   const save = async (p: object): Promise<boolean> => {
@@ -57,6 +58,14 @@ export function AccountingOutlook({ changeKey, onTab }: { changeKey: string; onT
         <details className="exp-month"><summary className="small">いまは使えないもの（{no.length}）</summary>
           <ul className="exp-list">{no.map((m) => <Measure key={m.id} m={m} v={v} busy={busy} save={(p) => void save(p)} />)}</ul>
         </details>
+      )}
+      {deals && (
+        <section className="exp-month"><h3>商談の見込み<span className="small muted">　税込・計算には入れていません{deals.partial ? '・見られる商談だけの合計' : ''}</span></h3>
+          <div className="table-scroll"><table className="table bk-table" aria-label="商談の見込み">
+            <thead><tr><th>月</th><th className="num">見込み</th><th className="num">すべてまとまったとき</th></tr></thead>
+            <tbody>{deals.months.map((m) => <tr key={m.month}><th scope="row">{monthText(m.month)}</th><td className="num">{yen(m.forecast)}</td><td className="num">{yen(m.all)}</td></tr>)}</tbody>
+          </table></div>
+        </section>
       )}
       {v.leftovers.length > 0 && (
         <section className="exp-month"><h3>落とし忘れ</h3>

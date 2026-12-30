@@ -61,10 +61,10 @@ const summary = (id, title, status, verdict, min, mine = true) => ({ id, title, 
 const decisions = (id) => mount('意思決定支援', '/src/Decisions.tsx', 'Decisions', null, { id }, ['onOpen']);
 await take({
   '/decisions': { items: [summary('dc1', DECISION.session.question, 'done', DECISION.session.report.verdict, 190), summary('dc2', '2 つ目の店を、駅前に出すべきか', 'debating', null, 3), summary('dc3', '配送を、外の会社に任せるべきか', 'done', '繁忙期の 2 か月だけ任せ、費用と苦情の数を比べる', 60 * 24 * 6, false)], total: 3 },
-  '/decisions/books': { available: true }, '/decisions/dc1': DECISION,
+  '/decisions/books': { available: true, sales: true }, '/decisions/dc1': DECISION,
   '/decisions/people': { items: [{ id: 'u2', name: '鈴木 美咲', reason: '' }, { id: 'u3', name: '高橋 健', reason: '' }, { id: 'u4', name: '小川 さやか', reason: '帳簿を見られない人' }] },
 }, [
-  ['dc-new', decisions(null), [type('.dcs-new textarea', '主力の商品を 10% 値上げしたい。どう思う？'), marks([[1, '.dcs-new textarea'], [2, '.dcs-new label.btn', '', 'bottom'], [3, '.dcs-new .dcs-turns', '', 'bottom'], [4, '.dcs-new label', '突き合わせ', 'bottom'], [5, '.dcs-new label', '帳簿の数字', 'bottom'], [6, '.dcs-new .btn:not(.ghost)', '始める', 'bottom'], [7, '.dcs-item']])]],
+  ['dc-new', decisions(null), [type('.dcs-new textarea', '主力の商品を 10% 値上げしたい。どう思う？'), marks([[1, '.dcs-new textarea'], [2, '.dcs-new label.btn', '', 'bottom'], [3, '.dcs-new .dcs-turns', '', 'bottom'], [4, '.dcs-new label', '突き合わせ', 'bottom'], [5, '.dcs-new label', '帳簿の数字', 'bottom'], [6, '.dcs-new label', '営業の数字', 'bottom'], [7, '.dcs-new .btn:not(.ghost)', '始める', 'bottom'], [8, '.dcs-item']])]],
   ['dc-report', decisions('dc1'), [off('.dcs-controls, .dcs-modes, .dcs-flow'), marks([[1, '.dcs-head h2'], [2, '.dcs-materials summary'], [3, '.dcs-verdict'], [4, '.dcs-report-sec h3'], [5, '.dcs-report h3', '論点の表']])]],
   ['dc-flow', decisions('dc1'), [off('.dcs-controls, .dcs-report, .dcs-materials, .dcs-head'), marks([[1, '.dcs-modes .seg'], [2, '.dcs-issue header .dcs-lean', '', 'top'], [3, '.dcs-claim .dcs-code'], [4, '.dcs-claim.refuted .dcs-state'], [5, '.dcs-claim.pivot .badge', '', 'top'], [6, '.dcs-issue header button', '掘り下げる', 'top']])]],
   ['dc-order', decisions('dc1'), ["click('発言の順')", wait(300), off('.dcs-controls, .dcs-report, .dcs-materials, .dcs-head')]],

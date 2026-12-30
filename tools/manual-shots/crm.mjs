@@ -9,7 +9,7 @@
  *   SHOTS_URL で画面のアドレスを変えられる（既定 http://a.localhost:3104。`WEB_HTTPS=false WEB_PORT=3104 npm run dev -w packages/web`）
  */
 
-import { KOMUTEN, ME, RELATIONS, deals, event, followup, followups, rows, stages } from './crm-sample.mjs';
+import { KOMUTEN, ME, RELATIONS, deals, event, followup, followups, forecast, review, rows, stages } from './crm-sample.mjs';
 import { BASE, js, openShots } from './shots.mjs';
 
 const OUT = new URL('../../docs/manual/crm/images/', import.meta.url);
@@ -40,6 +40,9 @@ function answer(path, method, scene) {
   if (p === '/crm/accounts/a1/write' && method === 'POST') { scene.written = true; return json({ done: ['訪問した', '商談', '次にやること（01/08 まで）'], read: true }); }
   if (p === '/crm/accounts/a1') return json(detail(scene.written));
   if (p === '/crm/deals') return json({ deals: scene.few ? [deals[0], deals[3]] : deals, stages, partial: false, owners: [{ ownerId: ME.id, ownerName: ME.name, open: 4, openAmount: 2870000, won90: 3, wonAmount90: 2100000 }] });
+  if (p === '/crm/forecast') return json(forecast);
+  if (p === '/crm/reviews') return json({ months: ['2026-11'] });
+  if (p === '/crm/reviews/2026-11') return json(review);
   if (p === '/crm/followups') return json({ followups });
   return { status: 404, ...json({ error: `見本の答えがありません: ${method} ${p}` }) };
 }
@@ -82,9 +85,14 @@ try {
     { caption: '②「お客様」のタブ（今動くべき順）', data: await phone({ steps: [crm(null), trim('.crm-list th:nth-child(n+4), .crm-list td:nth-child(n+4)')] }) },
   ], 860);
   await compose('deals', [
-    { caption: '①「商談」のタブ（段階ごと）', data: await phone({ scene: { few: true }, steps: [crm('deals'), trim('.table-scroll')] }) },
-    { caption: '② 商談の「直す」を押したところ', data: await phone({ scene: { few: true }, steps: [crm('deals'), "click('直す')", trim('.table-scroll')] }) },
+    { caption: '①「商談」のタブ（段階ごと）', data: await phone({ scene: { few: true }, steps: [crm('deals'), trim('.crm-forecast, .table-scroll')] }) },
+    { caption: '② 商談の「直す」を押したところ', data: await phone({ scene: { few: true }, steps: [crm('deals'), "click('直す')", trim('.crm-forecast, .table-scroll')] }) },
   ], 860);
+  await compose('forecast', [
+    { caption: '①「商談」の上の「売上の見込み」', data: await phone({ steps: [crm('deals'), trim('.crm-forecast ~ *')] }) },
+    { caption: '② 棒を押すと、その月の商談が出ます', data: await phone({ steps: [crm('deals'), "document.querySelector('.crm-month.now + .crm-month').click();", 'await new Promise((r) => setTimeout(r, 400));', trim('.crm-forecast ~ *')] }) },
+    { caption: '③「振り返り」（先月の営業のまとめ）', data: await phone({ steps: [crm('review')] }) },
+  ], 1200);
 } finally {
   await close();
 }

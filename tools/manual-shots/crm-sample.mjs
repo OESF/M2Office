@@ -5,6 +5,7 @@
  */
 
 import { DEFAULT_CRM_STAGES } from '../../packages/shared/src/index.ts';
+import { forecastOf, forecastPlace, reviewMarkdown, reviewTitle, weighted } from '../../packages/core/src/crm/forecast.ts';
 
 export const ME = { id: 'u1', name: '田中 一郎' };
 export const stages = { stages: [...DEFAULT_CRM_STAGES], source: 'ai', version: 1, updatedAt: '2026-12-01T00:00:00Z' };
@@ -16,6 +17,7 @@ const deal = (id, accountId, accountName, o = {}) => ({
   id, accountId, accountName, title: '', ownerId: ME.id, ownerName: ME.name, stage: 'propose', stageByPerson: false, amount: null, amountEstimated: true, amountBasis: '', probability: 40,
   probabilityBasis: '段階「提案」の目安', expectedOn: null, source: '会話', outcome: null, lostReason: null, outcomeNote: '', competitor: '', revisitOn: null, quoteIds: [], orderIds: [], contractIds: [],
   nextStep: '', lastActivityAt: '2026-12-18T05:00:00Z', closedAt: null, createdAt: '2026-11-01T00:00:00Z', updatedAt: '2026-12-18T05:00:00Z', ...o,
+  probabilityBasis: `段階「${stages.stages.find((s) => s.key === (o.stage ?? 'propose'))?.name}」の目安`,
 });
 export const followup = (id, accountId, accountName, title, dueOn, o = {}) => ({
   id, accountId, accountName, dealId: null, title, reason: '', signal: '', dueOn, ownerId: ME.id, ownerName: ME.name, origin: 'ai', needsContact: true, draft: null, runId: null, doneAt: null,
@@ -48,3 +50,33 @@ export const rows = [
   { ...KOMUTEN, openDeals: 1, openAmount: 800000, nextFollowup: null },
   { ...account('a3', '見本ホーム', { status: 'prospect' }), openDeals: 1, openAmount: 0, nextFollowup: null },
 ];
+
+/** まとまった商談（売上の見込みの図に、年度の初めからの額を出すため）。 */
+const WON = [['2026-04', 420000], ['2026-05', 910000], ['2026-07', 1280000], ['2026-08', 350000], ['2026-10', 760000], ['2026-11', 1540000], ['2026-12', 480000]]
+  .map(([m, amount], i) => deal(`w${i}`, `aw${i}`, ['見本食品', '見本設備', 'サンプル印刷', '見本運輸', '見本家具', '見本電機', '見本造園'][i], {
+    title: ['厨房の改修', '配管の点検', '工場の床の補修', '車庫の扉', '店の内装', '分電盤の取り替え', '植え込みの柵'][i], stage: 'won', outcome: 'won', amount, amountEstimated: false, probability: 100, closedAt: `${m}-12T03:00:00Z`,
+  }));
+const TODAY = '2026-12-21';
+const counted = [...deals, ...WON];
+/** 売上の見込み（`GET /crm/forecast` の答え）。計算は本物の部品で行う。 */
+export const forecast = {
+  forecast: forecastOf(counted, TODAY, 4), partial: false,
+  deals: counted.flatMap((d) => {
+    const place = d.outcome ? { month: d.closedAt.slice(0, 7) } : forecastPlace(d, TODAY);
+    return 'month' in place ? [{
+      id: d.id, accountId: d.accountId, accountName: d.accountName, title: d.title, month: place.month, won: d.outcome === 'won', amount: d.amount, estimated: d.amountEstimated,
+      probability: d.probability, basis: d.probabilityBasis, weighted: d.outcome ? d.amount : weighted(d),
+    }] : [];
+  }).sort((a, b) => b.weighted - a.weighted),
+};
+const figures = {
+  won: { count: 4, amount: 2650000, noAmount: 0 }, lost: { count: 3, reasons: [{ reason: 'price', count: 2 }, { reason: 'timing', count: 1 }] }, created: 6,
+  sources: [{ source: '紹介', won: 3, closed: 3 }, { source: '問い合わせ', won: 1, closed: 4 }], stages: [{ stage: '提案', days: 12, count: 7 }, { stage: '見積', days: 16, count: 6 }],
+};
+const reviewed = {
+  month: '2026-11', figures, half: null, stalled: 2, opening: { on: '2026-11-02', forecast: 2200000, all: 4300000 }, partial: false, madeAt: '2026-12-01T23:00:00Z',
+  text: ['## 分かったこと', '', '- 紹介の 3 件はすべてまとまり、問い合わせは 4 件のうち 1 件でした', '- まとまらなかった 3 件のうち 2 件は、値段が理由でした', '', '## 来月に試すこと', '',
+    '- 値段で断られた 2 件を見直し、見積の前に予算を聞く', '- 紹介でまとまった 3 件のお客様に、知り合いをもう 1 社ずつ紹介してもらえないか聞く'].join('\n'),
+};
+/** 営業の振り返り（`GET /crm/reviews/2026-11` の答え）。 */
+export const review = { review: reviewed, title: reviewTitle('2026-11'), body: reviewMarkdown(reviewed) };

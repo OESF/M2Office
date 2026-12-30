@@ -164,7 +164,7 @@ type View =
   | { kind: 'accounting'; tab: Exclude<AccountingTab, 'shares' | 'statement' | 'income'> | null }
   | { kind: 'soleAccounting'; tab: SoleAccountingTab | null }
   | { kind: 'expenses'; tab: 'review' | 'people' | 'export' | 'settings' | null }
-  | { kind: 'crm'; tab: 'deals' | 'followups' | 'followups-all' | null; accountId: string | null }
+  | { kind: 'crm'; tab: 'deals' | 'followups' | 'followups-all' | 'review' | null; accountId: string | null; month?: string }
   | { kind: 'projects'; mine: boolean; projectId: string | null }
   | { kind: 'rule'; knowledgeId: string }
   | { kind: 'siteUpdates' }
@@ -200,7 +200,7 @@ function viewPath(v: View): string {
     case 'webReview': return routePath({ kind: 'webReview', month: v.month });
     case 'decisions': return routePath({ kind: 'decisions', decisionId: v.decisionId });
     case 'expenses': return routePath({ kind: 'expenses', tab: v.tab });
-    case 'crm': return routePath({ kind: 'crm', tab: v.tab, accountId: v.accountId });
+    case 'crm': return routePath({ kind: 'crm', tab: v.tab, accountId: v.accountId, ...(v.month ? { month: v.month } : {}) });
     case 'rule': return routePath({ kind: 'rule', knowledgeId: v.knowledgeId });
     case 'projects': return routePath({ kind: 'projects', mine: v.mine, projectId: v.projectId });
     case 'accounting': return routePath({ kind: 'accounting', tab: v.tab });
@@ -239,7 +239,7 @@ function viewOf(r: Route): View | null {
     case 'webReview': return { kind: 'webReview', month: r.month };
     case 'decisions': return { kind: 'decisions', decisionId: r.decisionId };
     case 'expenses': return { kind: 'expenses', tab: r.tab };
-    case 'crm': return { kind: 'crm', tab: r.tab, accountId: r.accountId };
+    case 'crm': return { kind: 'crm', tab: r.tab, accountId: r.accountId, ...(r.month ? { month: r.month } : {}) };
     case 'rule': return { kind: 'rule', knowledgeId: r.knowledgeId };
     case 'projects': return { kind: 'projects', mine: r.mine, projectId: r.projectId };
     case 'accounting': return { kind: 'accounting', tab: r.tab };
@@ -1106,8 +1106,8 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
           {view.kind === 'crm' && (
             <>
               <ViewTitle>顧客管理 <HelpTip article="start-crm">名刺・見積書・受注・問い合わせから、お客様ごとの経緯と商談を AI がまとめます。お客様の画面の「書く」に打つか、秘書に「今日、見本商事に行ってきた」と話せば記録します。</HelpTip></ViewTitle>
-              <Crm tab={view.tab === null ? null : view.tab} accountId={view.accountId} changeKey={crmChangeKey}
-                onGo={(tab, accountId) => setView({ kind: 'crm', tab: tab === 'accounts' ? null : tab, accountId })} onOpenRun={(runId) => setView({ kind: 'run', runId })} />
+              <Crm tab={view.tab === null ? null : view.tab} accountId={view.accountId} month={view.month ?? null} changeKey={crmChangeKey}
+                onGo={(tab, accountId, month) => setView({ kind: 'crm', tab: tab === 'accounts' ? null : tab, accountId, ...(month ? { month } : {}) })} onOpenRun={(runId) => setView({ kind: 'run', runId })} />
             </>
           )}
           {view.kind === 'rule' && (

@@ -26,7 +26,7 @@ import { enqueueJob } from '../engine/enqueue.js';
 import { withAiUsage } from '../usage/ai-usage.js';
 import { silentLogger, type Logger } from '../log/logger.js';
 import { DECISION_GATHER } from './agents.js';
-import { inBooks, type DecisionBooksMaterial, type DecisionBooksPort } from './books.js';
+import { inBooks, inSales, type DecisionBooksMaterial, type DecisionBooksPort, type DecisionSalesPort } from './books.js';
 import { DecisionEngine } from './engine.js';
 import { parseJsonObject } from './format.js';
 import type { DecisionStore, StoredDecision } from './store.js';
@@ -46,6 +46,8 @@ export interface DecisionServiceDeps {
   llmFor(tenantId: string): Promise<LlmProvider>;
   /** 会社の数字を頼む口（会計。第58.25節）。無ければ帳簿の数字を使わない */
   books?: DecisionBooksPort;
+  /** 営業の数字を頼む口（顧客管理。第60.18.9節）。無ければ営業の数字を使わない */
+  sales?: DecisionSalesPort;
   logger?: Logger;
   /** 材料集めの実行を待つ間隔と上限（ミリ秒。自動テストで短くする） */
   gatherPoll?: { everyMs: number; timeoutMs: number };
@@ -61,6 +63,8 @@ export class DecisionError extends Error {
 
 /** 帳簿を見られない人を共有の相手に選べないわけ。 */
 const BOOKS_REASON = '帳簿を見られない人です（帳簿の数字を使った相談のため）';
+/** 営業の数字を使った相談で、選べない人に出すわけ。 */
+const SALES_REASON = '顧客管理を使えない人です（営業の数字を使った相談のため）';
 /** 流している間に、共有された人がまだ帳簿を見られるかを確かめ直す間隔（ミリ秒）。0.5 秒ごとの差分のたびには調べない。 */
 const BOOKS_RECHECK_MS = 5_000;
 
@@ -129,8 +133,25 @@ export class DecisionService {
     return this.deps.books ? this.deps.books.canView(who) : false;
   }
 
+  /** その人が、営業の数字を使えるか（新しい相談のスイッチを出すか。第60.18.9節）。 */
+  async canUseSales(who: DecisionViewer): Promise<boolean> {
+    return this.deps.sales ? this.deps.sales.canView(who) : false;
+  }
+
+  /** 相談に使った数字を、その人がいまも見られるか。 */
+  private async canSeeNumbers(who: DecisionViewer, s: Pick<StoredDecision, 'books' | 'sales'>): Promise<boolean> {
+    return (s.books === 'off' || await this.canUseBooks(who)) && (s.sales === 'off' || await this.canUseSales(who));
+  }
+
+  /** 相談に使った数字を見られない人の、選べないわけ。使っていなければ、だれにも付かない。 */
+  private async barred(tenantId: string, s: Pick<StoredDecision, 'books' | 'sales'>): Promise<(userId: string) => string | null> {
+    const books = s.books === 'off' ? null : new Set((await this.deps.books?.viewers(tenantId)) ?? []);
+    const sales = s.sales === 'off' ? null : new Set((await this.deps.sales?.viewers(tenantId)) ?? []);
+    return (id) => (books && !books.has(id) ? BOOKS_REASON : sales && !sales.has(id) ? SALES_REASON : null);
+  }
+
   /**
-   * 見られる相談か（始めた人か、共有された人）。帳簿の数字を使った相談は、共有された人がいまも帳簿を見られるかを確かめる。
+   * 見られる相談か（始めた人か、共有された人）。帳簿か営業の数字を使った相談は、共有された人がいまもそれを見られるかを確かめる。
    *
    * @param streaming 差分を流しているときは、確かめた結果を少しの間使い回す
    */
@@ -139,11 +160,11 @@ export class DecisionService {
     if (!s || s.trashedAt) return null;
     if (s.createdBy === who.userId) return s;
     if (!s.sharedWith.includes(who.userId)) return null;
-    if (s.books === 'off') return s;
-    const key = `${who.tenantId}:${who.userId}`;
+    if (s.books === 'off' && s.sales === 'off') return s;
+    const key = `${who.tenantId}:${who.userId}:${s.books !== 'off'}:${s.sales !== 'off'}`;
     const last = this.seen.get(key);
     if (streaming && last && Date.now() - last.at < BOOKS_RECHECK_MS) return last.ok ? s : null;
-    const ok = await this.canUseBooks(who);
+    const ok = await this.canSeeNumbers(who, s);
     if (streaming) {
       if (this.seen.size > 500) this.seen.clear();
       this.seen.set(key, { ok, at: Date.now() });
@@ -178,19 +199,20 @@ export class DecisionService {
     const llm = await this.deps.llmFor(who.tenantId);
     if (!aiAvailable(llm)) throw new DecisionError('AI が使えないため、討論を始められません（管理者ページの「接続」で AI を設定してください）', 409);
     const books = input.books !== false && (await this.canUseBooks(who)) ? 'asked' : 'off';
-    const s = await this.deps.store.create(who.tenantId, { createdBy: who.userId, topic, turns: clampDecisionTurns(input.turns), crossCheck: !!input.crossCheck, fileIds, books });
-    await this.audit(who, 'decision.start', s.id, { turns: s.turns, crossCheck: s.crossCheck, files: fileIds.length, books: books !== 'off' });
+    const sales = input.sales !== false && (await this.canUseSales(who)) ? 'asked' : 'off';
+    const s = await this.deps.store.create(who.tenantId, { createdBy: who.userId, topic, turns: clampDecisionTurns(input.turns), crossCheck: !!input.crossCheck, fileIds, books, sales });
+    await this.audit(who, 'decision.start', s.id, { turns: s.turns, crossCheck: s.crossCheck, files: fileIds.length, books: books !== 'off', sales: sales !== 'off' });
     return s;
   }
 
   /** 自分の相談と、共有された相談の一覧。`page` で 1 ページ分だけ返す（仕様書 第6.8節 原則 u14）。 */
   async list(who: DecisionViewer, page: { limit?: number; offset?: number } = {}): Promise<DecisionSummary[]> {
-    return this.deps.store.list(who.tenantId, who.userId, { ...page, books: await this.canUseBooks(who) });
+    return this.deps.store.list(who.tenantId, who.userId, { ...page, books: await this.canUseBooks(who), sales: await this.canUseSales(who) });
   }
 
   /** 一覧と同じ絞り込みでの数（ページを数える。仕様書 第6.8節 原則 u14）。 */
   async count(who: DecisionViewer): Promise<number> {
-    return this.deps.store.count(who.tenantId, who.userId, await this.canUseBooks(who));
+    return this.deps.store.count(who.tenantId, who.userId, { books: await this.canUseBooks(who), sales: await this.canUseSales(who) });
   }
 
   /** 相談の中身（見られなければ `null`）。 */
@@ -306,9 +328,9 @@ export class DecisionService {
   async people(who: DecisionViewer, id?: string): Promise<DecisionPerson[]> {
     const users = await this.deps.repo.listUsers(who.tenantId);
     const s = id ? await this.own(who, id) : null;
-    const viewers = s && s.books !== 'off' ? new Set((await this.deps.books?.viewers(who.tenantId)) ?? []) : null;
+    const why = s ? await this.barred(who.tenantId, s) : () => null;
     return users.filter((u) => u.status === 'active' && u.id !== who.userId)
-      .map((u) => ({ id: u.id, name: u.displayName || u.email, ...(viewers && !viewers.has(u.id) ? { reason: BOOKS_REASON } : {}) }));
+      .map((u) => { const reason = why(u.id); return { id: u.id, name: u.displayName || u.email, ...(reason ? { reason } : {}) }; });
   }
 
   /** 共有する人を決める（見るだけ。第43.9節）。 */
@@ -318,9 +340,10 @@ export class DecisionService {
     const active = new Set(users.filter((u) => u.status === 'active').map((u) => u.id));
     const ids = [...new Set(userIds)].filter((u) => u !== who.userId);
     if (ids.some((u) => !active.has(u))) throw new DecisionError('共有できない人が含まれています', 400);
-    if (s.books !== 'off' && ids.length > 0) {
-      const viewers = new Set((await this.deps.books?.viewers(who.tenantId)) ?? []);
-      if (ids.some((u) => !viewers.has(u))) throw new DecisionError('帳簿の数字を使った相談は、帳簿を見られる人にだけ共有できます。ほかの人に見せるときは、「帳簿の数字を使う」を切って、同じお題で始めてください', 403);
+    if (ids.length > 0) {
+      const why = await this.barred(who.tenantId, s);
+      if (ids.some((u) => why(u) === SALES_REASON)) throw new DecisionError('営業の数字を使った相談は、顧客管理を使える人にだけ共有できます。ほかの人に見せるときは、「営業の数字を使う」を切って、同じお題で始めてください', 403);
+      if (ids.some((u) => why(u) === BOOKS_REASON)) throw new DecisionError('帳簿の数字を使った相談は、帳簿を見られる人にだけ共有できます。ほかの人に見せるときは、「帳簿の数字を使う」を切って、同じお題で始めてください', 403);
     }
     await this.deps.store.setShares(who.tenantId, id, ids, who.userId);
     await this.audit(who, 'decision.share', id, { users: ids.length });
@@ -373,11 +396,28 @@ export class DecisionService {
     }]);
   }
 
+  /** 営業の数字を材料に足す（第60.18.9節）。商談が無ければ使わなかったことにし、ふつうの相談と同じように共有できる。 */
+  private async addSales(tenantId: string, s: StoredDecision, got: { materials: DecisionMaterial[]; missing: string[] }): Promise<{ materials: DecisionMaterial[]; missing: string[] }> {
+    if (s.sales === 'off' || !this.deps.sales) return got;
+    let failed = false;
+    const list = await this.deps.sales.materials({ tenantId, userId: s.createdBy }).catch((err: unknown) => {
+      this.log.warn('営業の数字を材料にできませんでした', { tenantId, sessionId: s.id, err: err instanceof Error ? err.message : String(err) });
+      failed = true;
+      return [];
+    });
+    await this.deps.store.update(tenantId, s.id, { sales: list.length > 0 ? 'used' : 'off' });
+    if (!list.length) return failed ? { ...got, missing: ['営業の数字（読めませんでした）', ...got.missing] } : got;
+    return {
+      materials: [...got.materials, ...list.map((m): DecisionMaterial => ({ no: 0, kind: 'sales', title: m.title, source: '顧客管理', summary: m.summary, ok: true }))],
+      missing: got.missing.filter((m) => !inSales(m)),
+    };
+  }
+
   /**
-   * 材料を集め、帳簿の数字を足す（第58.25節）。帳簿の数字は、材料集めの業務（推論と、業務の実行の記録）を通さない。
+   * 材料を集め、営業の数字（第60.18.9節）と帳簿の数字を足す（第58.25節）。帳簿の数字は、材料集めの業務（推論と、業務の実行の記録）を通さない。
    */
   private async gatherAll(tenantId: string, s: StoredDecision, framing: { question: string; viewpoints: string[] }, onProgress: (text: string) => Promise<void>): Promise<{ materials: DecisionMaterial[]; missing: string[] }> {
-    const got = await this.gather(tenantId, s, framing, onProgress);
+    const got = await this.addSales(tenantId, s, await this.gather(tenantId, s, framing, onProgress));
     if (s.books === 'off' || !this.deps.books) return got;
     await onProgress('帳簿の数字を計算しています');
     const b = await this.deps.books.materials({ tenantId, userId: s.createdBy }, s.topic, await this.saidOf(tenantId, s.id)).catch((err: unknown): DecisionBooksMaterial => {

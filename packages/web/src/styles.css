@@ -4281,6 +4281,42 @@ section.crm-stack { margin-top: 10px; }
 .crm-minutes { margin-top: 6px; }
 .crm-timeline { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .crm-timeline li { overflow-wrap: anywhere; }
+/* 売上の見込みの図。2 色は、明るい画面と暗い画面のそれぞれで、色の見え方の違う人にも見分けられることを確かめたもの */
+.crm-forecast { --won: #0d9488; --open: #d97706; display: flex; flex-direction: column; gap: 10px; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .crm-forecast { --won: #14a394; } }
+:root[data-theme="dark"] .crm-forecast { --won: #14a394; }
+.crm-forecast h4, .crm-forecast h5, .crm-forecast p, .crm-review h3 { margin: 0; }
+.crm-forecast-head { flex-wrap: wrap; align-items: baseline; margin: 0; }
+.crm-review h2 { font-size: calc(15px * var(--font-scale)); margin: 16px 0 6px; }
+.crm-review h3 { font-size: calc(17px * var(--font-scale)); }
+.crm-review ul { margin: 0; padding-left: 1.4em; line-height: 1.7; }
+.crm-sums { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px; }
+.crm-sum { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.crm-sum strong { font-size: calc(20px * var(--font-scale)); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.crm-legend { flex-wrap: wrap; column-gap: 14px; }
+.crm-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.crm-legend i { width: 10px; height: 10px; border-radius: 2px; }
+.crm-legend i.won, .crm-bar.won { background: var(--won); }
+.crm-legend i.open, .crm-bar.open { background: var(--open); }
+.crm-legend i.all { height: 2px; width: 14px; background: var(--muted); }
+.crm-readout { min-height: 1.6em; }
+.crm-plot { position: relative; display: flex; height: 180px; margin-top: 20px; border-top: 1px dashed var(--line); }
+.crm-axis { position: absolute; bottom: 100%; right: 0; }
+.crm-month { flex: 1 1 0; min-width: 0; padding: 0; border: 0; border-radius: 6px 6px 0 0; background: none; color: inherit; font: inherit; cursor: pointer; display: flex; flex-direction: column; }
+.crm-month:hover, .crm-month.on { background: var(--accent-soft); }
+.crm-month:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.crm-col { position: relative; flex: 1; width: min(24px, 70%); margin: 0 auto; display: flex; flex-direction: column; justify-content: flex-end; }
+.crm-bar { display: block; flex: none; min-height: 2px; }
+.crm-bar.open, .crm-bar.top { border-radius: 4px 4px 0 0; }
+.crm-bar.stacked { border-bottom: 2px solid var(--panel); box-sizing: border-box; min-height: 4px; }
+.crm-all { position: absolute; left: -4px; right: -4px; height: 2px; background: var(--muted); }
+.crm-tick { border-top: 1px solid var(--line); padding: 2px 0; text-align: center; color: var(--muted); white-space: nowrap; }
+.crm-month.now .crm-tick { color: var(--ink); font-weight: 600; }
+.crm-month-deals ul { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.crm-month-deals li { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: baseline; font-size: calc(13px * var(--font-scale)); }
+.crm-month-deals li > * { overflow-wrap: anywhere; text-align: left; }
+.crm-forecast-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 520px) { .crm-tick-unit { display: none; } }
 .crm-deal, .crm-followup { display: flex; flex-direction: column; gap: 6px; }
 .crm-deal p, .crm-followup p { margin: 0; }
 .crm-followup .row { flex-wrap: wrap; }

@@ -32,7 +32,7 @@ export interface StoredDecision extends DecisionSession {
 /** 相談の書き換えられる欄。 */
 export type DecisionPatch = Partial<Pick<StoredDecision,
   'question' | 'viewpoints' | 'status' | 'endReason' | 'endNote' | 'progress' | 'missing' | 'digs' | 'comparison' | 'report' | 'ai' | 'costJpy' |
-  'pending' | 'stopRequested' | 'turns' | 'gatherRunId' | 'books'>>;
+  'pending' | 'stopRequested' | 'turns' | 'gatherRunId' | 'books' | 'sales'>>;
 
 /** 新しい発言。 */
 export interface DecisionTurnDraft {
@@ -47,13 +47,13 @@ export interface DecisionTurnDraft {
 
 /** 置き場。 */
 export interface DecisionStore {
-  create(tenantId: string, d: { createdBy: string; topic: string; turns: number; crossCheck: boolean; fileIds: string[]; books: DecisionBooksUse }): Promise<StoredDecision>;
+  create(tenantId: string, d: { createdBy: string; topic: string; turns: number; crossCheck: boolean; fileIds: string[]; books: DecisionBooksUse; sales: DecisionBooksUse }): Promise<StoredDecision>;
   get(tenantId: string, id: string): Promise<StoredDecision | null>;
   /** 自分の相談と、共有された相談（ゴミ箱のものは除く）。新しい順。`page` で 1 ページ分だけ返す（既定は 200 件。仕様書 第6.8節 原則 u14）。
-   * `books` が偽なら、帳簿の数字を使った相談のうち、共有されただけのものを除く（第58.25.5節）。 */
-  list(tenantId: string, userId: string, page?: { limit?: number; offset?: number; books?: boolean }): Promise<DecisionSummary[]>;
+   * `books`・`sales` が偽なら、帳簿の数字・営業の数字を使った相談のうち、共有されただけのものを除く（第58.25.5節・第60.18.9節）。 */
+  list(tenantId: string, userId: string, page?: { limit?: number; offset?: number; books?: boolean; sales?: boolean }): Promise<DecisionSummary[]>;
   /** 一覧と同じ絞り込みでの数（ページを数える。仕様書 第6.8節 原則 u14）。 */
-  count(tenantId: string, userId: string, books?: boolean): Promise<number>;
+  count(tenantId: string, userId: string, can?: { books?: boolean; sales?: boolean }): Promise<number>;
   update(tenantId: string, id: string, patch: DecisionPatch): Promise<void>;
   /** 動かす必要のある相談（始める前・途中のもの）の ID。 */
   workList(tenantId: string): Promise<string[]>;
@@ -96,14 +96,14 @@ interface SessionRow {
   id: string; created_by: string; topic: string; question: string; viewpoints: unknown; turns: number; cross_check: boolean;
   status: DecisionStatus; end_reason: DecisionEndReason | null; end_note: string; progress: string; missing: unknown; digs: unknown;
   comparison: unknown; report: unknown; ai: 'local' | 'cloud' | null; cost_jpy: unknown; file_ids: string[] | null; gather_run_id: string | null; pending: unknown;
-  stop_requested: boolean; worker_at: unknown; created_at: unknown; updated_at: unknown; trashed_at: unknown; rev: unknown; books: DecisionBooksUse; shared?: string[] | null;
+  stop_requested: boolean; worker_at: unknown; created_at: unknown; updated_at: unknown; trashed_at: unknown; rev: unknown; books: DecisionBooksUse; sales: DecisionBooksUse; shared?: string[] | null;
 }
 
 const toSession = (r: SessionRow): StoredDecision => ({
   id: r.id, createdBy: r.created_by, topic: r.topic, question: r.question, viewpoints: arr<string>(r.viewpoints), turns: r.turns,
   crossCheck: r.cross_check, status: r.status, endReason: r.end_reason, endNote: r.end_note, progress: r.progress, missing: arr<string>(r.missing),
   digs: arr<DecisionDig>(r.digs), comparison: (r.comparison as DecisionComparison | null) ?? null, report: (r.report as DecisionReport | null) ?? null,
-  ai: r.ai, costJpy: r.cost_jpy === null || r.cost_jpy === undefined ? null : Number(r.cost_jpy), books: r.books, sharedWith: r.shared ?? [],
+  ai: r.ai, costJpy: r.cost_jpy === null || r.cost_jpy === undefined ? null : Number(r.cost_jpy), books: r.books, sales: r.sales, sharedWith: r.shared ?? [],
   createdAt: iso(r.created_at), updatedAt: iso(r.updated_at), rev: num(r.rev),
   fileIds: r.file_ids ?? [], gatherRunId: r.gather_run_id, pending: (r.pending as DecisionPending | null) ?? null, stopRequested: r.stop_requested,
   workerAt: isoOrNull(r.worker_at), trashedAt: isoOrNull(r.trashed_at),
@@ -163,11 +163,11 @@ export class PostgresDecisionStore implements DecisionStore {
     }
   }
 
-  async create(tenantId: string, d: { createdBy: string; topic: string; turns: number; crossCheck: boolean; fileIds: string[]; books: DecisionBooksUse }): Promise<StoredDecision> {
+  async create(tenantId: string, d: { createdBy: string; topic: string; turns: number; crossCheck: boolean; fileIds: string[]; books: DecisionBooksUse; sales: DecisionBooksUse }): Promise<StoredDecision> {
     const id = `dcs-${randomUUID()}`;
     await this.q(tenantId,
-      `insert into decision_sessions (id, tenant_id, created_by, topic, turns, cross_check, file_ids, books) values ($1, $2, $3, $4, $5, $6, $7, $8)`,
-      [id, tenantId, d.createdBy, d.topic, d.turns, d.crossCheck, d.fileIds, d.books]);
+      `insert into decision_sessions (id, tenant_id, created_by, topic, turns, cross_check, file_ids, books, sales) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [id, tenantId, d.createdBy, d.topic, d.turns, d.crossCheck, d.fileIds, d.books, d.sales]);
     return (await this.get(tenantId, id))!;
   }
 
@@ -176,20 +176,20 @@ export class PostgresDecisionStore implements DecisionStore {
     return rows[0] ? toSession(rows[0]) : null;
   }
 
-  /** 一覧と数で同じにする絞り込み（$1 は会社、$2 は見る人、$3 は帳簿を見られるか）。 */
+  /** 一覧と数で同じにする絞り込み（$1 は会社、$2 は見る人、$3 は帳簿を見られるか、$4 は顧客管理を使えるか）。 */
   private static readonly LIST_WHERE = `s.tenant_id = $1 and s.trashed_at is null
-         and (s.created_by = $2 or (($3 or s.books = 'off') and exists (select 1 from decision_shares x where x.session_id = s.id and x.user_id = $2)))`;
+         and (s.created_by = $2 or (($3 or s.books = 'off') and ($4 or s.sales = 'off') and exists (select 1 from decision_shares x where x.session_id = s.id and x.user_id = $2)))`;
 
-  async list(tenantId: string, userId: string, page: { limit?: number; offset?: number; books?: boolean } = {}): Promise<DecisionSummary[]> {
+  async list(tenantId: string, userId: string, page: { limit?: number; offset?: number; books?: boolean; sales?: boolean } = {}): Promise<DecisionSummary[]> {
     const rows = await this.q<SessionRow>(tenantId,
       `${SESSION_SELECT} where ${PostgresDecisionStore.LIST_WHERE}
-       order by s.updated_at desc, s.id desc limit $4 offset $5`,
-      [tenantId, userId, page.books ?? true, Math.min(Math.max(page.limit ?? 200, 1), 500), Math.max(0, Math.floor(page.offset ?? 0))]);
+       order by s.updated_at desc, s.id desc limit $5 offset $6`,
+      [tenantId, userId, page.books ?? true, page.sales ?? true, Math.min(Math.max(page.limit ?? 200, 1), 500), Math.max(0, Math.floor(page.offset ?? 0))]);
     return rows.map(toSession).map((s) => summaryOf(s, userId));
   }
 
-  async count(tenantId: string, userId: string, books = true): Promise<number> {
-    const rows = await this.q<{ n: number }>(tenantId, `select count(*)::int as n from decision_sessions s where ${PostgresDecisionStore.LIST_WHERE}`, [tenantId, userId, books]);
+  async count(tenantId: string, userId: string, can: { books?: boolean; sales?: boolean } = {}): Promise<number> {
+    const rows = await this.q<{ n: number }>(tenantId, `select count(*)::int as n from decision_sessions s where ${PostgresDecisionStore.LIST_WHERE}`, [tenantId, userId, can.books ?? true, can.sales ?? true]);
     return rows[0]?.n ?? 0;
   }
 
@@ -197,7 +197,7 @@ export class PostgresDecisionStore implements DecisionStore {
     const cols: Record<keyof DecisionPatch, string> = {
       question: 'question', viewpoints: 'viewpoints', status: 'status', endReason: 'end_reason', endNote: 'end_note', progress: 'progress',
       missing: 'missing', digs: 'digs', comparison: 'comparison', report: 'report', ai: 'ai', costJpy: 'cost_jpy', pending: 'pending',
-      stopRequested: 'stop_requested', turns: 'turns', gatherRunId: 'gather_run_id', books: 'books',
+      stopRequested: 'stop_requested', turns: 'turns', gatherRunId: 'gather_run_id', books: 'books', sales: 'sales',
     };
     const json = new Set(['viewpoints', 'missing', 'digs', 'comparison', 'report', 'pending']);
     const sets: string[] = [];
@@ -367,12 +367,12 @@ export class MemoryDecisionStore implements DecisionStore {
     return structuredClone({ ...rest, sharedWith: this.shares.filter((x) => x.sessionId === s.id).map((x) => x.userId).sort() });
   }
 
-  async create(tenantId: string, d: { createdBy: string; topic: string; turns: number; crossCheck: boolean; fileIds: string[]; books: DecisionBooksUse }): Promise<StoredDecision> {
+  async create(tenantId: string, d: { createdBy: string; topic: string; turns: number; crossCheck: boolean; fileIds: string[]; books: DecisionBooksUse; sales: DecisionBooksUse }): Promise<StoredDecision> {
     const id = `dcs-${randomUUID()}`;
     const at = this.now();
     this.sessions.set(id, {
       tenantId, id, createdBy: d.createdBy, topic: d.topic, question: '', viewpoints: [], turns: d.turns, crossCheck: d.crossCheck, status: 'queued',
-      endReason: null, endNote: '', progress: '', missing: [], digs: [], comparison: null, report: null, ai: null, costJpy: null, books: d.books, sharedWith: [],
+      endReason: null, endNote: '', progress: '', missing: [], digs: [], comparison: null, report: null, ai: null, costJpy: null, books: d.books, sales: d.sales, sharedWith: [],
       createdAt: at, updatedAt: at, rev: this.next(), fileIds: [...d.fileIds], gatherRunId: null, pending: null, stopRequested: false, workerAt: null, trashedAt: null,
     });
     return this.view(this.sessions.get(id)!);
@@ -383,22 +383,22 @@ export class MemoryDecisionStore implements DecisionStore {
     return s && s.tenantId === tenantId ? this.view(s) : null;
   }
 
-  async list(tenantId: string, userId: string, page: { limit?: number; offset?: number; books?: boolean } = {}): Promise<DecisionSummary[]> {
+  async list(tenantId: string, userId: string, page: { limit?: number; offset?: number; books?: boolean; sales?: boolean } = {}): Promise<DecisionSummary[]> {
     const offset = Math.max(0, Math.floor(page.offset ?? 0));
-    return this.visibleTo(tenantId, userId, page.books ?? true)
+    return this.visibleTo(tenantId, userId, page)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id))
       .slice(offset, offset + (page.limit ?? 200))
       .map((s) => summaryOf(this.view(s), userId));
   }
 
-  async count(tenantId: string, userId: string, books = true): Promise<number> {
-    return this.visibleTo(tenantId, userId, books).length;
+  async count(tenantId: string, userId: string, can: { books?: boolean; sales?: boolean } = {}): Promise<number> {
+    return this.visibleTo(tenantId, userId, can).length;
   }
 
   /** 一覧と数で同じにする絞り込み。 */
-  private visibleTo(tenantId: string, userId: string, books: boolean) {
+  private visibleTo(tenantId: string, userId: string, can: { books?: boolean; sales?: boolean }) {
     return [...this.sessions.values()]
-      .filter((s) => s.tenantId === tenantId && !s.trashedAt && (s.createdBy === userId || ((books || s.books === 'off') && this.shares.some((x) => x.sessionId === s.id && x.userId === userId))));
+      .filter((s) => s.tenantId === tenantId && !s.trashedAt && (s.createdBy === userId || (((can.books ?? true) || s.books === 'off') && ((can.sales ?? true) || s.sales === 'off') && this.shares.some((x) => x.sessionId === s.id && x.userId === userId))));
   }
 
   async update(tenantId: string, id: string, patch: DecisionPatch): Promise<void> {

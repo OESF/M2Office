@@ -59,6 +59,7 @@ export function notificationPath(n: { kind: string; runId: string | null; body?:
   // 個人事業会計（第61.3節）の知らせは、個人事業会計の画面を開く
   if (n.kind === 'accounting') return /\]\((\/(?:sole-)?accounting(?:\/(?:review|close|books|shares|advice|export|settings))?)\)/.exec(n.body ?? '')?.[1] ?? '/accounting';
   // お客様のフォローの知らせ（第60.7節）は、本文に添えた画面（フォロー・お客様 1 件）を開く
+  if (n.kind === 'crmReview') return /\]\((\/crm\/review\/\d{4}-\d{2})\)/.exec(n.body ?? '')?.[1] ?? '/crm/review';
   if (n.kind === 'crm') return /\]\((\/crm(?:\/(?:followups|deals|accounts\/[A-Za-z0-9_-]{1,80}))?)\)/.exec(n.body ?? '')?.[1] ?? '/crm/followups';
   // 会社の決まりの知らせ（第63.8節）は、本文に添えた決まりを開く
   if (n.kind === 'notice') {

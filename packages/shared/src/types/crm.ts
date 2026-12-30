@@ -206,8 +206,10 @@ export interface CrmDeal {
   lostReason: CrmLostReason | null;
   /** 結びの理由の一言（まとまらなかった理由など）。 */
   outcomeNote: string;
-  /** 競合の名前（まとまらなかった理由に出てきたもの）。 */
+  /** 競合の名前（相見積もりの相手か、決まった相手）。無ければ空。 */
   competitor: string;
+  /** 競合の一覧（第36章）の会社に結んだとき、その ID（第60.18.9節）。 */
+  competitorId: string | null;
   /** 掘り起こしの時期（まとまらなかった商談。`YYYY-MM-DD`）。 */
   revisitOn: string | null;
   quoteIds: string[];
@@ -314,10 +316,109 @@ export interface CrmSettings {
   enabled: boolean;
   /** 営業の責任者（利用者の ID。{@link CRM_MANAGERS_MAX} 人まで）。空なら会社の管理者が受け持つ（第60.18.8節）。 */
   managers: string[];
+  /**
+   * 年度の始まりの月（1〜12。「うちは 9 月決算」なら 10）。会計を使っている会社では、会計の年度を使い、ここは見ない。
+   * 決めていなければ `null`（見込みは 3 か月だけを出す。第60.18.3節）。
+   */
+  fiscalStartMonth: number | null;
 }
 
 /** 既定（切り）。 */
-export const DEFAULT_CRM_SETTINGS: CrmSettings = { enabled: false, managers: [] };
+export const DEFAULT_CRM_SETTINGS: CrmSettings = { enabled: false, managers: [], fiscalStartMonth: null };
+
+/** 売上の見込みの、ある期間の額（円。税込）。見込みは予想で、お金の確定ではない（第60.18.3節）。 */
+export interface CrmForecastSum {
+  /** まとまった件数と額。 */
+  wonCount: number;
+  won: number;
+  /** 動いている商談の件数（額と時期の分かるものだけ）。 */
+  count: number;
+  /** 見込み（動いている商談の額 × 確度の合計）。まとまった額は入れない。 */
+  forecast: number;
+  /** 見込みのうち、額が推定のもの。 */
+  estimated: number;
+  /** 動いている商談が、すべてまとまったときの額（確度をかけない合計）。まとまった額は入れない。 */
+  all: number;
+}
+
+/** 売上の見込みの 1 か月。`month` は `YYYY-MM`。 */
+export interface CrmForecastMonth extends CrmForecastSum { month: string }
+
+/** 売上の見込み（第60.18.3節）。 */
+export interface CrmForecast {
+  /** 数えた日（日本時間）。 */
+  asOf: string;
+  /** 今月を含む 3 か月と、年度が分かれば年度の初めから終わりまで（古い順）。 */
+  months: CrmForecastMonth[];
+  /** 今月を含む 3 か月の合計。 */
+  quarter: CrmForecastSum;
+  /** 今の年度。分からなければ `null`。 */
+  year: (CrmForecastSum & { from: string; to: string }) | null;
+  /** 見込みに入れていない商談の件数。額か時期が分からないもの・時期を過ぎたもの・出している月より先のもの。 */
+  left: { noAmount: number; noDate: number; past: number; later: number };
+  /** まとまったのに額の分からない件数（出している月の分）。 */
+  wonNoAmount: number;
+}
+
+/** 見込みに数えた商談 1 件（図の月を押したときと、「見込みが大きいのはどれ？」に使う）。 */
+export interface CrmForecastDeal {
+  id: string;
+  accountId: string;
+  accountName: string;
+  title: string;
+  month: string;
+  /** まとまった商談か（そうでなければ動いている商談）。 */
+  won: boolean;
+  /** 額。まとまったのに額の分からないものは `null`。 */
+  amount: number | null;
+  estimated: boolean;
+  probability: number;
+  basis: string;
+  /** 額 × 確度（まとまった商談は、額そのもの）。 */
+  weighted: number;
+}
+
+/** 見込みと、数えた商談（見込みの大きい順）。`partial` は、依頼者に見せない商談を除いたか。 */
+export interface CrmForecastView {
+  forecast: CrmForecast;
+  deals: CrmForecastDeal[];
+  partial: boolean;
+}
+
+/** 営業の振り返りの数字（第60.18.4節）。見せる人を決めたお客様の商談は入れない。 */
+export interface CrmReviewFigures {
+  won: { count: number; amount: number; /** 額の分からない件数 */ noAmount: number };
+  lost: { count: number; reasons: { reason: CrmLostReason | 'unknown'; count: number }[] };
+  /** 新しい商談の数。 */
+  created: number;
+  /** 出どころごとの、閉じた数とまとまった数（多い順）。 */
+  sources: { source: string; won: number; closed: number }[];
+  /** 段階ごとにかかった日数の平均と、数えた商談の数（段階の動きの記録があるものだけ）。 */
+  stages: { stage: string; days: number; count: number }[];
+}
+
+/** 月 1 回の営業の振り返り（第60.18.4節）。 */
+export interface CrmReview {
+  /** `YYYY-MM`。 */
+  month: string;
+  figures: CrmReviewFigures;
+  /** 直近 6 か月の数字（閉じた商談が少ない月だけ）。 */
+  half: CrmReviewFigures | null;
+  /** 止まっている商談の数（作った日に数えたもの）。 */
+  stalled: number;
+  /** 月の初めに控えた見込み。控えが無ければ `null`（後から推測で埋めない）。 */
+  opening: { on: string; forecast: number; all: number } | null;
+  /** 見せる人を決めたお客様の商談を除いたか。 */
+  partial: boolean;
+  /** AI の文（分かったことと、来月に試すこと）。書いていなければ空。 */
+  text: string;
+  madeAt: string;
+}
+
+/** 振り返りで傾向を言う、閉じた商談の数の下限（これより少ない月は数だけを出す。第60.18.4節）。 */
+export const CRM_REVIEW_MIN_CLOSED = 5;
+/** 確度を会社の実績に替える、閉じた商談の数（これを超えたら。第60.18.3節、Q-701）。 */
+export const CRM_ACTUAL_MIN_CLOSED = 20;
 
 /** 数の上限。暴走を止めるためだけに大きく置く。 */
 export const CRM_LIMITS = {

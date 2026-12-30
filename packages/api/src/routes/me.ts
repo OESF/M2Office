@@ -10,7 +10,7 @@ import {
   agentDisplayName, needsCompartments,
   BRIEF_SECTIONS, WEEKLY_SECTIONS, VOICE_CHOICES, VOICE_STYLE_MAX, isValidAvatar, type UserSettings, type MenuCategory,
   SOLE_ACCOUNTING_EXTENSION_ID, LIBRARY_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, RECEPTION_EXTENSION_ID, EXPENSES_EXTENSION_ID, ACCOUNTING_EXTENSION_ID, CRM_EXTENSION_ID, PROJECTS_EXTENSION_ID, CARDS_EXTENSION_ID, HR_EXTENSION_ID, SIGNAGE_EXTENSION_ID, INVENTORY_EXTENSION_ID, WEB_COLUMNS_EXTENSION_ID, INQUIRIES_EXTENSION_ID, COMPETITORS_EXTENSION_ID, ANNOUNCEMENTS_EXTENSION_ID, WEB_REVIEW_EXTENSION_ID, CONTRACTS_EXTENSION_ID, RESERVATIONS_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, DECISIONS_EXTENSION_ID, MEMBERS_EXTENSION_ID, PRINT_DESIGNS_EXTENSION_ID, MENU_CATEGORY_MAX, MENU_CATEGORY_NAME_MAX,
-  GOOGLE_APP_IDS, LAUNCHER_LABEL_MAX, LAUNCHER_LINK_MAX, checkLauncherUrl, type LauncherLink, isTextSize, DEFAULT_QUIET_HOURS,
+  GOOGLE_APP_IDS, LAUNCHER_LABEL_MAX, LAUNCHER_LINK_MAX, checkLauncherUrl, type LauncherLink, isTextSize, DEFAULT_QUIET_HOURS, DEFAULT_USER_SETTINGS,
 } from '@m2office/shared';
 import { LEARNED_SOURCE, correctionProgress, cleanTopics, buildPresence, loadFile, refusalMessage, refuseToRemember, jstMonth, ensureChatDm, CHAT_DM_SETUP_SCOPE, NOTIFICATION_KIND_LABELS, photoMime, HR_PHOTO_MAX_BYTES } from '@m2office/core';
 import { userSites, type AppDeps } from '../context.js';
@@ -186,7 +186,7 @@ export function meRoute(deps: AppDeps) {
   app.put('/settings/:section', async (c) => {
     const { tenant, user } = c.get('ctx');
     const { allAgents } = await deps.tenantView(tenant.id);
-    const checked = validate(c.req.param('section'), await c.req.json<unknown>(), allAgents.map((a) => a.id));
+    const checked = validateUserSettings(c.req.param('section'), await c.req.json<unknown>(), allAgents.map((a) => a.id));
     if ('error' in checked) return c.json({ error: checked.error }, 400);
     let value = checked.value;
     if (checked.section === 'menu') {
@@ -227,7 +227,7 @@ export function meRoute(deps: AppDeps) {
    */
   app.post('/voice-test', async (c) => {
     const { tenant, user } = c.get('ctx');
-    const checked = validate('secretary', await c.req.json<unknown>().catch(() => ({})), []);
+    const checked = validateUserSettings('secretary', await c.req.json<unknown>().catch(() => ({})), []);
     if ('error' in checked) return c.json({ error: checked.error }, 400);
     const prefs = checked.value as UserSettings['secretary'];
     if (!prefs.speak) return c.json({ error: '「声で答える」を切っているため、声を試せません' }, 400);
@@ -582,7 +582,8 @@ async function myAiUsage(deps: AppDeps, tenantId: string, userId: string): Promi
 
 type Section = keyof UserSettings;
 
-function validate(
+/** 個人設定の 1 つの欄を確かめて、残す形にする（知らない項目は捨てる）。 */
+export function validateUserSettings(
   section: string, body: unknown, agentIds: string[],
 ): { section: Section; value: unknown } | { error: string } {
   const o = (body ?? {}) as Record<string, unknown>;
@@ -630,11 +631,8 @@ function validate(
     }
     case 'notifications': {
       const k = (o['kinds'] ?? {}) as Record<string, unknown>;
-      const kinds = {
-        brief: k['brief'] !== false, run: k['run'] !== false,
-        approval: k['approval'] !== false, failure: k['failure'] !== false, inventory: k['inventory'] !== false, attendance: k['attendance'] !== false,
-        signage: k['signage'] !== false, inquiry: k['inquiry'] !== false, competitor: k['competitor'] !== false, announcement: k['announcement'] !== false, webReview: k['webReview'] !== false, column: k['column'] !== false, contract: k['contract'] !== false, reservation: k['reservation'] !== false, subsidy: k['subsidy'] !== false, decision: k['decision'] !== false, member: k['member'] !== false, print: k['print'] !== false, library: k['library'] !== false, mail: k['mail'] !== false,
-      };
+      // 種類は既定の一覧から取る（ここに並べ直すと、後から足した種類を切れなくなるため）
+      const kinds = Object.fromEntries(Object.keys(DEFAULT_USER_SETTINGS.notifications.kinds).map((x) => [x, k[x] !== false])) as UserSettings['notifications']['kinds'];
       const q = o['quietHours'] as { from?: string; to?: string } | null | undefined;
       const hhmm = /^([01]\d|2[0-3]):[0-5]\d$/;
       if (q && (!hhmm.test(q.from ?? '') || !hhmm.test(q.to ?? ''))) {

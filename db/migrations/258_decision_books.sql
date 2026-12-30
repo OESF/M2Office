@@ -11,4 +11,4 @@
 alter table decision_sessions add column if not exists books text not null default 'off' check (books in ('off', 'asked', 'used'));
 alter table decision_claims add column if not exists unverified boolean not null default false;
 alter table decision_materials drop constraint if exists decision_materials_kind_check;
-alter table decision_materials add constraint decision_materials_kind_check check (kind in ('attachment', 'company', 'knowledge', 'data', 'drive', 'human', 'books'));
+alter table decision_materials add constraint decision_materials_kind_check check (kind in ('attachment', 'company', 'knowledge', 'data', 'drive', 'human', 'books')) not valid;  -- 移行は毎回すべて流すため、後で足した種類（営業の数字）の行があっても止まらないよう、ここでは確かめない（最後の形は移行 297）

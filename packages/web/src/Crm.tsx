@@ -8,6 +8,7 @@
  * お客様ごとに見せる人を決められる（主な担当と会社の管理者。第60.18.2節）。見せる人に入っていない管理者には、名前と見せる人だけを出す。
  * ほかのお客様との関係（親会社・紹介してくれた先など）は、お客様の名前の下に 1 行で出す（第60.18.7節）。議事録は経緯の行から開いて読む。
  * フォローは「自分がやる」か、ほかの人に替えられる（第60.18.8節）。
+ * 「商談」の上に売上の見込みを出し、そこから営業の振り返りを開く（crm-forecast.tsx。第60.18.3節・第60.18.4節）。
  * 秘書が記録を直し終えたら読み直す（`changeKey`）。
  */
 
@@ -19,12 +20,13 @@ import {
 import { api, describeError, type CrmAccountDetailView, type CrmAccountRow, type CrmAudienceChoices, type CrmOwnerTotal, type ScopeValue } from './api.js';
 import { PAGE_SIZE, Pager } from './Pager.js';
 import { BackButton } from './back-button.js';
+import { Forecast, Review } from './crm-forecast.js';
 import { Markdown } from './help.js';
 import { SaveButton, useBriefNote } from './save.js';
 import { ScopeEditor } from './Scope.js';
 
 /** 画面のタブ。 */
-export type CrmTab = 'accounts' | 'deals' | 'followups' | 'followups-all';
+export type CrmTab = 'accounts' | 'deals' | 'followups' | 'followups-all' | 'review';
 
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const dayLabel = (d: string) => { const [, m, dd] = d.slice(0, 10).split('-'); return `${Number(m)}/${Number(dd)}`; };
@@ -47,13 +49,15 @@ function NoteText({ note: given }: { note: Note }) {
  *
  * @param tab 開いているタブ（`null` はお客様）
  * @param accountId 開いているお客様（無ければ一覧）
- * @param onGo タブとお客様を開く
+ * @param month 開いている営業の振り返りの月（`null` はいちばん新しい月）
+ * @param onGo タブ・お客様・振り返りの月を開く
  * @param onOpenRun 業務の実行（フォローのメールの承認）を開く
  * @param changeKey 秘書が記録を直し終えるたびに変わる値。変わったら読み直す
  */
-export function Crm({ tab, accountId, onGo, onOpenRun, changeKey = '' }: {
+export function Crm({ tab, accountId, month = null, onGo, onOpenRun, changeKey = '' }: {
   tab: CrmTab | null; accountId: string | null;
-  onGo: (tab: CrmTab | null, accountId: string | null) => void;
+  month?: string | null;
+  onGo: (tab: CrmTab | null, accountId: string | null, month?: string) => void;
   onOpenRun: (runId: string) => void;
   changeKey?: string;
 }) {
@@ -75,7 +79,7 @@ export function Crm({ tab, accountId, onGo, onOpenRun, changeKey = '' }: {
       {overview.consent === 'unasked' && <ConsentCard onAnswer={(c) => setOverview({ ...overview, consent: c })} />}
       {accountId
         ? <AccountView key={accountId} id={accountId} overview={overview} changeKey={key} onBack={() => onGo(null, null)} onOpen={(id) => onGo(null, id)} onOpenRun={onOpenRun} />
-        : (
+        : tab === 'review' ? <Review month={month} onMonth={(m) => onGo('review', null, m)} onBack={() => onGo('deals', null)} /> : (
           <>
             <div className="segmented" role="tablist" aria-label="お客様">
               <button role="tab" aria-selected={current === 'accounts'} className={current === 'accounts' ? 'on' : ''} onClick={() => onGo(null, null)}>お客様</button>
@@ -83,7 +87,7 @@ export function Crm({ tab, accountId, onGo, onOpenRun, changeKey = '' }: {
               <button role="tab" aria-selected={current === 'followups'} className={current === 'followups' ? 'on' : ''} onClick={() => onGo('followups', null)}>フォロー</button>
             </div>
             {current === 'accounts' && <AccountList changeKey={key} users={overview.users} onOpen={(id) => onGo(null, id)} />}
-            {current === 'deals' && <DealBoard changeKey={key} stages={overview.stages} onOpen={(id) => onGo(null, id)} />}
+            {current === 'deals' && <DealBoard changeKey={key} stages={overview.stages} onOpen={(id) => onGo(null, id)} onReview={() => onGo('review', null)} />}
             {current === 'followups' && <FollowupList key={String(all)} all={all} onAll={(v) => onGo(v ? 'followups-all' : 'followups', null)} me={overview.me} users={overview.users} changeKey={key} onOpen={(id) => onGo(null, id)} onOpenRun={onOpenRun} />}
           </>
         )}
@@ -368,6 +372,7 @@ function DealRow({ deal, stages, onChanged, onOpen, project }: { deal: CrmDeal; 
         {deal.expectedOn && <span>時期 {dayLabel(deal.expectedOn)}</span>}
         {deal.ownerName && <span>担当 {deal.ownerName}</span>}
         {deal.outcome === 'lost' && <span>理由 {deal.lostReason ? CRM_LOST_REASON_LABELS[deal.lostReason] : '不明'}{deal.competitor ? `（${deal.competitor}）` : ''}</span>}
+        {deal.outcome === null && deal.competitor && <span>競合 {deal.competitor}</span>}
       </div>
       {deal.nextStep && deal.outcome === null && <p className="small">次の一手: {deal.nextStep}</p>}
       {deal.outcome === null && (
@@ -535,8 +540,9 @@ function EditDeal({ deal, busy, onSave }: { deal: CrmDeal; busy: boolean; onSave
   );
 }
 
-/** 商談（段階ごと）と担当ごとの数。 */
-function DealBoard({ changeKey, stages, onOpen }: { changeKey: string; stages: CrmStageSet; onOpen: (accountId: string) => void }) {
+/** 商談（売上の見込み・段階ごと）と担当ごとの数。 */
+function DealBoard({ changeKey, stages, onOpen, onReview }: { changeKey: string; stages: CrmStageSet; onOpen: (accountId: string) => void; onReview: () => void }) {
+  const [saved, setSaved] = useState(0);
   const [deals, setDeals] = useState<CrmDeal[] | null>(null);
   const [owners, setOwners] = useState<CrmOwnerTotal[]>([]);
   const [projects, setProjects] = useState<Record<string, ProjectLinkedInfo>>({});
@@ -554,6 +560,7 @@ function DealBoard({ changeKey, stages, onOpen }: { changeKey: string; stages: C
     .map((s) => ({ stage: s, deals: (deals ?? []).filter((d) => d.stage === s.key) })), [stageSet, deals, closed]);
   return (
     <div className="crm-stack">
+      <Forecast changeKey={`${changeKey}|${saved}`} onOpen={onOpen} onReview={onReview} />
       <div className="row inquiries-filter">
         <button className={closed ? 'btn ghost small' : 'btn small'} onClick={() => setClosed(false)}>動いている</button>
         <button className={closed ? 'btn small' : 'btn ghost small'} onClick={() => setClosed(true)}>すべて</button>
@@ -564,7 +571,7 @@ function DealBoard({ changeKey, stages, onOpen }: { changeKey: string; stages: C
       {deals && deals.length > 0 && groups.filter((g) => g.deals.length > 0).map((g) => (
         <section key={g.stage.key} className="crm-stack">
           <h4>{g.stage.name}<span className="small muted">　{countAndSum(g.deals.length, g.deals.reduce((n, d) => n + (d.amount ?? 0), 0))}</span></h4>
-          {g.deals.map((d) => <DealRow key={d.id} deal={d} stages={stageSet} onChanged={load} onOpen={() => onOpen(d.accountId)} project={projects[d.id]} />)}
+          {g.deals.map((d) => <DealRow key={d.id} deal={d} stages={stageSet} onChanged={() => { load(); setSaved((n) => n + 1); }} onOpen={() => onOpen(d.accountId)} project={projects[d.id]} />)}
         </section>
       ))}
       {owners.length > 0 && (

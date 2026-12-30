@@ -374,6 +374,41 @@ test('変わったかの見分け: 印が同じページは前の回の事実を
   assert.ok(r2!.themes.every((t) => !t.includes('見本の競合')), '話題に競合の名前を入れない');
 });
 
+test('商談とのつなぎ: 一覧に無い競合は公式のサイトを確かめて候補に足し、動いたら関わる商談の担当に、その人の商談だけを添えて知らせる', async () => {
+  const ctx = setup();
+  const deps = (ctx.service as unknown as { deps: ConstructorParameters<typeof CompetitorService>[0] }).deps;
+  const linked: [string, string][] = [];
+  let ids: readonly string[] = [];
+  deps.deals = {
+    rivals: async () => [{ name: '見本の競合 A', id: null }, { name: '株式会社アルファ商事', id: null }, { name: 'サイトの無い会社', id: null }],
+    link: async (_t, name, id) => { linked.push([name, id]); },
+    with: async (_t, moved) => { ids = moved; return [{ competitorId: moved[0]!, ownerId: 'u1', account: '見本商事', title: '新店舗の内装' }]; },
+  };
+  const llm = new StubLlmProvider();
+  deps.llmFor = async () => ({
+    name: 'fake', complete: async (r: Parameters<typeof llm.complete>[0]) => {
+      const text = r.messages.map((m) => m.content).join('\n');
+      if (/公式/.test(text) && text.includes('見本の競合 A') && !/候補/.test(text)) return { text: '{"url": "https://shop-a.example.jp/"}', tokensUsed: 1 };
+      return llm.complete(r);
+    },
+  }) as never;
+  await ctx.service.requestDiscover(who);
+  await ctx.watch.tick({ wait: true });
+  const rows = (await ctx.service.overview(who)).competitors;
+  const a = rows.filter((c) => c.url.includes('shop-a.example.jp'));
+  assert.equal(a.length, 1, '地図や AI の候補と重ねない');
+  assert.equal(a[0]!.reason, '商談に出てきた競合');
+  assert.deepEqual(linked, [['見本の競合 A', a[0]!.id]]);
+  assert.ok((await ctx.service.names('t1')).some((x) => x.id === a[0]!.id && x.name === '見本の競合 A'));
+  const deliver = (ctx.service as unknown as { deliver: (t: string, n: number, h: string[], m: string[], d: Date) => Promise<number> }).deliver.bind(ctx.service);
+  ctx.notes.length = 0;
+  assert.equal(await deliver('t1', 1, ['見本の競合 A: 値下げ'], [a[0]!.id], new Date()), 2);
+  assert.deepEqual(ids, [a[0]!.id]);
+  assert.match(ctx.notes.find((n) => n.userId === 'u1')!.body, /関わる商談: 見本商事「新店舗の内装」/);
+  assert.ok(!ctx.notes.find((n) => n.userId === 'boss')!.body.includes('見本商事'), '担当でない人には商談を出さない');
+  assert.equal(await deliver('t1', 0, [], [], new Date()), 1, '動きが無ければ、商談の担当には届けない');
+});
+
 test('問い合わせとのつなぎ: 「どこで知ったか」に競合の名前が出た件数だけをレポートに添える', async () => {
   const ctx = setup();
   const repo = (ctx.service as unknown as { deps: { repo: Repository } }).deps.repo;

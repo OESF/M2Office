@@ -65,6 +65,7 @@ order: 4
 | 意思決定支援 | 報告（「討論も書き出す」なら討論の全文も） | Google ドキュメント・PDF・Word |
 | Webの分析 | 月の便り | Google ドキュメント・PDF・Word |
 | 契約の管理・問い合わせの記録・予約 | 一覧 | Google スプレッドシート・Excel・PDF |
+| 顧客管理 | 営業の振り返り | Google ドキュメント・PDF・Word |
 | プロジェクト管理 | 工程表（作業の表と週ごとの棒） | Google スプレッドシート・Excel・PDF |
 | クルーの表・名刺 | 表 | Google スプレッドシート |
 | 効果のレポート・稼働の報告（管理者） | レポート | Google ドキュメント・PDF・Word（稼働の報告は Google ドキュメントと PDF） |

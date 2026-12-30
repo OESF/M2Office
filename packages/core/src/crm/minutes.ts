@@ -15,8 +15,15 @@ const NEAR_DAYS = 3;
 /** 会社の名前の鍵が、これより短ければ「様」「社」などが続くときだけ当てる（ふつうの言葉と取り違えないため）。 */
 const SHORT_NAME = 3;
 
+const TITLE_DATE = /[（(](?:\d{4}-)?\d{1,2}[-/]\d{1,2}[)）]$/;
+
 /** 題名の終わりに付いた日付（登録の日）を除く。 */
-export const minutesTitle = (title: string): string => title.replace(/(?:\s*[（(](?:\d{4}-)?\d{1,2}[-/]\d{1,2}[)）])+\s*$/, '').trim() || title.trim();
+export function minutesTitle(title: string): string {
+  let t = title.trim();
+  // 1 つずつ外す（「何度も続く」を 1 つの正規表現で探すと、長い文で時間がかかるため）
+  for (let m = TITLE_DATE.exec(t); m; m = TITLE_DATE.exec(t)) t = t.slice(0, m.index).trimEnd();
+  return t || title.trim();
+}
 
 /** 参加者を書いた行（「参加者:」と、その下の箇条書き）。 */
 export function participantLines(body: string): string {
@@ -32,8 +39,13 @@ export function participantLines(body: string): string {
 
 /** 決まったことの初めの 1 つ（「決定事項」の下の初めの行。無ければ空）。 */
 export function firstDecision(body: string): string {
-  const m = /(?:^|\n)#+[^\n]*(?:決定|決まったこと)[^\n]*\n+([^\n#][^\n]*)/.exec(body);
-  return m ? m[1]!.replace(/^[\s*\-・]+/, '').replace(/\*\*/g, '').trim().slice(0, 200) : '';
+  const lines = body.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i]!.startsWith('#') || !(lines[i]!.includes('決定') || lines[i]!.includes('決まったこと'))) continue;
+    const next = lines.slice(i + 1, i + 20).find((x) => x.trim());
+    if (next && !next.startsWith('#')) return next.slice(0, 1000).replace(/^[\s*\-・]+/, '').replaceAll('**', '').trim().slice(0, 200);
+  }
+  return '';
 }
 
 /** 文の中に名前の出てくる会社のお客様。ほかの当たった名前に含まれるだけのものは除く（「見本」と「見本商事」なら「見本商事」）。 */

@@ -85,7 +85,7 @@ function StatusBadge({ status }: { status: DecisionSummary['status'] }) {
   return <span className={cls}>{DECISION_STATUS_LABELS[status]}</span>;
 }
 
-/** 新しい相談（お題・添付・ターン数・突き合わせ・帳簿の数字）。 */
+/** 新しい相談（お題・添付・ターン数・突き合わせ・帳簿の数字・営業の数字）。 */
 function NewDecision({ onStarted }: { onStarted: (id: string) => void }) {
   const [topic, setTopic] = useState('');
   const [turns, setTurns] = useState<number>(DECISION_LIMITS.turnsDefault);
@@ -93,7 +93,9 @@ function NewDecision({ onStarted }: { onStarted: (id: string) => void }) {
   // 帳簿を見られる人にだけ出す。既定は入り（第58.25.4節）
   const [canBooks, setCanBooks] = useState(false);
   const [books, setBooks] = useState(true);
-  useEffect(() => { api.decisions.books().then((r) => setCanBooks(r.available)).catch(() => setCanBooks(false)); }, []);
+  const [canSales, setCanSales] = useState(false);
+  const [sales, setSales] = useState(true);
+  useEffect(() => { api.decisions.books().then((r) => { setCanBooks(r.available); setCanSales(r.sales); }).catch(() => { setCanBooks(false); setCanSales(false); }); }, []);
   const [files, setFiles] = useState<{ id: string; name: string }[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -113,7 +115,7 @@ function NewDecision({ onStarted }: { onStarted: (id: string) => void }) {
   const start = () => {
     setError(null);
     setBusy('始めています');
-    api.decisions.start({ topic, turns, crossCheck, fileIds: files.map((f) => f.id), books })
+    api.decisions.start({ topic, turns, crossCheck, fileIds: files.map((f) => f.id), books, sales })
       .then((r) => onStarted(r.id))
       .catch((e) => { setError(describeError(e, '始められませんでした')); setBusy(null); });
   };
@@ -140,6 +142,7 @@ function NewDecision({ onStarted }: { onStarted: (id: string) => void }) {
         </label>
         <label className="small row"><input type="checkbox" checked={crossCheck} onChange={(e) => setCrossCheck(e.target.checked)} />突き合わせ</label>
         {canBooks && <label className="small row"><input type="checkbox" checked={books} onChange={(e) => setBooks(e.target.checked)} />帳簿の数字を使う</label>}
+        {canSales && <label className="small row"><input type="checkbox" checked={sales} onChange={(e) => setSales(e.target.checked)} />営業の数字を使う</label>}
         <button className="btn" disabled={!topic.trim() || !!busy} onClick={start}>{busy ? <Busy>{busy}</Busy> : '始める'}</button>
       </div>
       {error && <p className="error">{error}</p>}
@@ -269,7 +272,7 @@ function Materials({ data }: { data: DecisionDetail }) {
           <li key={m.no} id={`dcs-m-${m.no}`}>
             <span className="badge">材料 {m.no}</span> <span className="small muted">{DECISION_MATERIAL_KIND_LABELS[m.kind]}</span> {m.title}
             {!m.ok && <span className="badge warn">読めなかった</span>}
-            {m.kind === 'books' ? <div className="small dcs-books"><Markdown text={m.summary} lineBreaks /></div> : <p className="small dcs-pre">{m.summary}</p>}
+            {m.kind === 'books' || m.kind === 'sales' ? <div className="small dcs-books"><Markdown text={m.summary} lineBreaks /></div> : <p className="small dcs-pre">{m.summary}</p>}
           </li>
         ))}
       </ol>
@@ -384,7 +387,7 @@ function SharePicker({ id, current, onDone, act }: { id: string; current: string
           </label>
         ))}
       </div>
-      {people.some((p) => p.reason) && <p className="small muted">選べない人: {people.filter((p) => p.reason).map((p) => p.name).join('、')}。帳簿の数字を使った相談は、帳簿を見られる人にだけ共有できます。</p>}
+      {people.some((p) => p.reason) && <p className="small muted">選べない人: {[...new Set(people.flatMap((p) => p.reason ?? []))].map((r) => `${people.filter((p) => p.reason === r).map((p) => p.name).join('、')} … ${r}`).join('／')}</p>}
       <div className="row">
         <button className="btn small" onClick={() => { act(api.decisions.share(id, [...picked]), '共有を変えられませんでした'); onDone(); }}>保存</button>
         <button className="btn ghost small" onClick={onDone}>キャンセル</button>

@@ -9,12 +9,13 @@
  */
 
 import { Hono, type Context } from 'hono';
-import { AI_NOT_CONFIGURED_MESSAGE, CRM_FOLLOWUP_MAIL, CRM_HIDDEN_MESSAGE, aiAvailable, enqueueJob, withAiUsage } from '@m2office/core';
+import { AI_NOT_CONFIGURED_MESSAGE, CRM_FOLLOWUP_MAIL, CRM_HIDDEN_MESSAGE, aiAvailable, enqueueJob, reviewMarkdown, reviewTitle, withAiUsage } from '@m2office/core';
 import { CRM_ACCOUNT_STATUS_LABELS, CRM_LOST_REASON_LABELS, CRM_MANUAL_EVENT_KINDS, type CrmAccountStatus, type CrmLostReason, type CrmManualEventKind, type ProjectLinkedInfo } from '@m2office/shared';
 import type { AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
 
 const ID = /^[A-Za-z0-9_-]{1,80}$/;
+const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 const UNAVAILABLE = '顧客管理は使えません（会社で切っているか、利用範囲の外です）';
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 const day = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) ? v : null);
@@ -172,6 +173,20 @@ export function crmRoute(deps: AppDeps) {
     const open = c.req.query('open');
     const r = await service.deals(who(c), open === undefined ? {} : { open: open !== 'false' });
     return c.json({ ...r, owners: await service.ownerTotals(who(c)), projects: await linked(c, r.deals.map((x) => x.id)) });
+  });
+
+  /** 売上の見込みと、数えた商談（第60.18.3節）。見られない商談は入れず、除いたことだけを `partial` で返す。 */
+  app.get('/forecast', async (c) => c.json(await service.forecast(who(c))));
+
+  /** 営業の振り返りのある月（新しい順。第60.18.4節）。 */
+  app.get('/reviews', async (c) => c.json({ months: await service.reviewMonths(who(c).tenantId) }));
+
+  /** その月の営業の振り返り（`latest` はいちばん新しい月）。 */
+  app.get('/reviews/:month', async (c) => {
+    const month = c.req.param('month');
+    if (month !== 'latest' && !MONTH.test(month)) return badId(c);
+    const r = await service.review(who(c).tenantId, month === 'latest' ? undefined : month);
+    return r ? c.json({ review: r, title: reviewTitle(r.month), body: reviewMarkdown(r) }) : badId(c);
   });
 
   /** 商談を直す（段階・額・時期・確度・次の一手・結び）。 */

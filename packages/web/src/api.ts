@@ -8,12 +8,12 @@
  */
 
 import type { CompanyDesignView, LawGap, MailOverview, OnsiteLawWatchView, MailThreadDetail, SiteEditView, SlideDesign,
-  BkAccount, BkAccountFile, BkAccountItem, BkAccountPlan, BkListRow, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkCorpAnswers, BkCorpFormat, BkCorpView, BkIncomeAnswers, BkIncomeClosed, BkIncomeFormat, BkIncomeRead, BkIncomeView, BkCtAnswers, BkDeadlineView, BkOutlookView, BkPlanDraft, BkFiler, BkReturnFormat, BkReturnView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkShare, BkSlipDraft, BkStatements, BkSection, BkTaxRecord, BkTrial, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings, BkSampleMark,
+  BkAccount, BkAccountFile, BkAccountItem, BkAccountPlan, BkListRow, BkAdvice, BkAsset, BkAssetGuess, BkAssetOption, BkBankAccount, BkBankRow, BkCheck, BkClosingAnswers, BkClosingKind, BkClosingView, BkCorpAnswers, BkCorpFormat, BkCorpView, BkIncomeAnswers, BkIncomeClosed, BkIncomeFormat, BkIncomeRead, BkIncomeView, BkCtAnswers, BkDeadlineView, BkOutlookDeals, BkOutlookView, BkPlanDraft, BkFiler, BkReturnFormat, BkReturnView, BkEntry, BkExportFormat, BkMonthResult, BkNote, BkPeriod, BkRule, BkShare, BkSlipDraft, BkStatements, BkSection, BkTaxRecord, BkTrial, BkVoucher, BkWhatIf, BkWhatIfResult, AccountingSettings, BkSampleMark,
 } from '@m2office/shared';
 import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from '@m2office/shared';
 import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, ReceptionPurpose, ReceptionResponseKind, ReceptionSettings, ReceptionVisitView } from '@m2office/shared';
 import type { ExpenseCategory, ExpenseFareResult, ExpenseItem, ExpenseOutsidePerson, ExpensePass, ExpensePerson, ExpenseRulesView, ExpensesSettings } from '@m2office/shared';
-import type { CrmAccount, CrmAudience, CrmAccountStatus, CrmDeal, CrmEvent, CrmFollowup, CrmLinkKind, CrmLostReason, CrmManualEventKind, CrmRecordConsent, CrmRelation, CrmStageSet } from '@m2office/shared';
+import type { CrmAccount, CrmAudience, CrmAccountStatus, CrmDeal, CrmEvent, CrmForecastView, CrmReview, CrmFollowup, CrmLinkKind, CrmLostReason, CrmManualEventKind, CrmRecordConsent, CrmRelation, CrmStageSet } from '@m2office/shared';
 import type { BkSoleAnswers, BkSoleChecks, BkSoleStatementView } from '@m2office/shared';
 import type { Project, ProjectAlert, ProjectCalendarChoice, ProjectEvent, ProjectForEmployee, ProjectImpact, ProjectLink, ProjectLinkedInfo, ProjectMember, ProjectPartner, ProjectStatus, ProjectTask, ProjectTaskRef, ProjectTaskStatus, ProjectVisibility } from '@m2office/shared';
 import type { AnyCompanyRuleKind, CompanyRuleAnswer, CompanyRuleDocKind, CompanyRuleDraftView, CompanyRuleReading, CompanyRulesOverview, RuleTermsCheck, WorkRulesForm } from '@m2office/shared';
@@ -2687,14 +2687,14 @@ export const api = {
     /** 自分の相談と、共有された相談。`offset` から 1 ページ分と、すべての数（第6.8節 原則 u14）。 */
     list: (offset = 0) => call<{ items: DecisionSummary[]; total: number }>(`/decisions${offset > 0 ? `?offset=${offset}` : ''}`),
     /** 相談を始める（討論はワーカーが進める）。添付は先に `uploadFile` で上げた ID。 */
-    start: (input: { topic: string; turns?: number; crossCheck?: boolean; fileIds?: string[]; books?: boolean }) =>
+    start: (input: { topic: string; turns?: number; crossCheck?: boolean; fileIds?: string[]; books?: boolean; sales?: boolean }) =>
       call<{ id: string }>('/decisions', { method: 'POST', body: JSON.stringify(input) }),
     /** 相談の中身（全文・主張・優勢の推移・材料）。 */
     get: (id: string) => call<DecisionDetail>(`/decisions/${encodeURIComponent(id)}`),
     /** 共有の相手に選べる人。 */
     people: (id: string) => call<{ items: DecisionPerson[] }>(`/decisions/people?id=${encodeURIComponent(id)}`),
     /** 帳簿の数字を使えるか（第58.25.4節）。 */
-    books: () => call<{ available: boolean }>('/decisions/books'),
+    books: () => call<{ available: boolean; sales: boolean }>('/decisions/books'),
     interject: (id: string, text: string) => call<{ ok: true }>(`/decisions/${encodeURIComponent(id)}/interject`, { method: 'POST', body: JSON.stringify({ text }) }),
     stop: (id: string) => call<{ ok: true }>(`/decisions/${encodeURIComponent(id)}/stop`, { method: 'POST', body: '{}' }),
     continue: (id: string, turns: number) => call<{ ok: true }>(`/decisions/${encodeURIComponent(id)}/continue`, { method: 'POST', body: JSON.stringify({ turns }) }),
@@ -2864,6 +2864,11 @@ export const api = {
     addEvent: (id: string, e: { kind: CrmManualEventKind; on: string; summary: string }) => call<{ ok: true }>(`/crm/accounts/${encodeURIComponent(id)}/events`, { method: 'POST', body: JSON.stringify(e) }),
     addDeal: (id: string, d: { title: string; amount: number | null; expectedOn: string | null; probability: number | null }) => call<{ id: string }>(`/crm/accounts/${encodeURIComponent(id)}/deals`, { method: 'POST', body: JSON.stringify(d) }),
     deals: (open?: boolean) => call<{ deals: CrmDeal[]; stages: CrmStageSet; /** 見られない商談を除いた合計か */ partial: boolean; owners: CrmOwnerTotal[]; projects: Record<string, ProjectLinkedInfo> }>(`/crm/deals${open === undefined ? '' : `?open=${open}`}`),
+    /** 売上の見込みと、数えた商談（第60.18.3節）。 */
+    forecast: () => call<CrmForecastView>('/crm/forecast'),
+    /** 営業の振り返りのある月（新しい順。第60.18.4節）。 */
+    reviews: () => call<{ months: string[] }>('/crm/reviews'),
+    review: (month: string) => call<{ review: CrmReview; title: string; body: string }>(`/crm/reviews/${encodeURIComponent(month)}`),
     updateDeal: (id: string, patch: { title?: string; stage?: string; amount?: number | null; expectedOn?: string | null; probability?: number; nextStep?: string; outcome?: 'won' | 'lost'; lostReason?: CrmLostReason; note?: string; ownerId?: string }) =>
       call<{ ok: true }>(`/crm/deals/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
     followups: (q: { all?: boolean; done?: boolean } = {}) => call<{ followups: CrmFollowup[] }>(`/crm/followups?${q.all ? 'all=1&' : ''}${q.done ? 'done=1' : ''}`),
@@ -2968,7 +2973,7 @@ export const api = {
     reopen: (month: string, reason: string) => call<{ month: string }>('/accounting/reopen', { method: 'POST', body: JSON.stringify({ month, reason }) }),
     lock: (month: string, matched: boolean) => call<{ from: string; to: string }>('/accounting/lock', { method: 'POST', body: JSON.stringify({ month, matched }) }),
     /** 決算（第58.18節）。年度は終わりの月で指す。 */
-    outlook: (year?: string) => call<{ outlook: BkOutlookView }>(`/accounting/outlook${year ? `?year=${year}` : ''}`),
+    outlook: (year?: string) => call<{ outlook: BkOutlookView; deals?: BkOutlookDeals }>(`/accounting/outlook${year ? `?year=${year}` : ''}`),
     saveOutlook: (year: string, answers: object) => call<{ outlook: BkOutlookView }>('/accounting/outlook', { method: 'PUT', body: JSON.stringify({ year, answers }) }),
     deadlines: () => call<{ deadlines: BkDeadlineView }>('/accounting/deadlines'),
     markDeadline: (key: string, action: 'done' | 'skip' | 'undo' | 'meeting' | 'prior' | 'kept', more: { on?: string | null; value?: number | null } = {}) => call<{ deadlines: BkDeadlineView }>('/accounting/deadlines', { method: 'PUT', body: JSON.stringify({ key, action, ...more }) }),

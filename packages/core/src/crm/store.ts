@@ -10,7 +10,7 @@
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import type {
-  CrmAccount, CrmAccountStatus, CrmDeal, CrmDealStep, CrmEvent, CrmFollowup, CrmLink, CrmLinkKind, CrmRecordConsent, CrmRelationKind, CrmRelationSource, CrmStageSet, CrmStepBy,
+  CrmAccount, CrmAccountStatus, CrmReview, CrmDeal, CrmDealStep, CrmEvent, CrmFollowup, CrmLink, CrmLinkKind, CrmRecordConsent, CrmRelationKind, CrmRelationSource, CrmStageSet, CrmStepBy,
 } from '@m2office/shared';
 import { createPool } from '../repository/pool.js';
 
@@ -46,8 +46,8 @@ export interface AccountQuery {
 /** 置き場に持つ商談（名前は持たない。見せるときに引く）。 */
 export type StoredDeal = Omit<CrmDeal, 'accountName' | 'ownerName'> & { homeId: string };
 
-/** 新しく入れる商談。 */
-export type NewDeal = Omit<StoredDeal, 'id' | 'createdAt' | 'updatedAt' | 'homeId'>;
+/** 新しく入れる商談。競合は、後から一覧の会社に結ぶ（第60.18.9節）。 */
+export type NewDeal = Omit<StoredDeal, 'id' | 'createdAt' | 'updatedAt' | 'homeId' | 'competitorId'>;
 
 /** 直せる商談の項目。 */
 export type DealPatch = Partial<Omit<StoredDeal, 'id' | 'createdAt' | 'updatedAt' | 'homeId'>>;
@@ -108,6 +108,28 @@ export interface CrmLesson {
   byKind: 'ai' | 'person';
   byId: string;
   createdAt: string;
+}
+
+/** 月の初めに控えた見込み（その月の分。円・税込。第60.18.3節）。見せる人を決めたお客様の商談は入れない。 */
+export interface CrmOpening {
+  /** 控えた日（`YYYY-MM-DD`）。 */
+  on: string;
+  /** 見込み（控えた日までにまとまった額を含む）と、すべてまとまったときの額。 */
+  forecast: number;
+  all: number;
+}
+
+/** 月が終わってから締めた数字（{@link CrmReview} のうち、AI の文のほか）。`moved` は、商談の動きがあったか（無ければ振り返りを作らない）。 */
+export type CrmClosing = Pick<CrmReview, 'figures' | 'half' | 'stalled' | 'partial' | 'madeAt'> & { moved: boolean };
+
+/** 月の控え（第60.13節 `crm_months`）。 */
+export interface StoredMonth {
+  month: string;
+  opening: CrmOpening | null;
+  closing: CrmClosing | null;
+  /** 振り返りの文（AI。書いていなければ空）。 */
+  review: string;
+  notifiedAt: string | null;
 }
 
 /** 置き場に持つ、お客様どうしの関係 1 つ（第60.18.7節）。相手がお客様にいなければ `otherAccountId` は空で、名前だけを持つ。 */
@@ -213,6 +235,12 @@ export interface CrmStore {
   linkRelation(tenantId: string, id: string, otherAccountId: string): Promise<void>;
   removeRelation(tenantId: string, id: string): Promise<void>;
 
+  getMonth(tenantId: string, month: string): Promise<StoredMonth | null>;
+  /** 月の控えを書く（渡した項目だけ。無ければ作る）。 */
+  saveMonth(tenantId: string, month: string, patch: Partial<Omit<StoredMonth, 'month'>>): Promise<void>;
+  /** 月の控え（新しい順）。 */
+  listMonths(tenantId: string, limit?: number): Promise<StoredMonth[]>;
+
   /** 出来事 1 つ。 */
   getEvent(tenantId: string, id: string): Promise<StoredEvent | null>;
 
@@ -251,7 +279,7 @@ const toDeal = (r: any): StoredDeal => ({
   id: r.id, accountId: r.account_id, title: r.title, ownerId: r.owner_id, stage: r.stage, stageByPerson: r.stage_by_person,
   amount: r.amount == null ? null : Number(r.amount), amountEstimated: r.amount_estimated, amountBasis: r.amount_basis,
   probability: r.probability, probabilityBasis: r.probability_basis, expectedOn: day(r.expected_on), source: r.source, outcome: r.outcome,
-  lostReason: r.lost_reason, outcomeNote: r.outcome_note, competitor: r.competitor, revisitOn: day(r.revisit_on), quoteIds: r.quote_ids ?? [],
+  lostReason: r.lost_reason, outcomeNote: r.outcome_note, competitor: r.competitor, competitorId: r.competitor_id ?? null, revisitOn: day(r.revisit_on), quoteIds: r.quote_ids ?? [],
   orderIds: r.order_ids ?? [], contractIds: r.contract_ids ?? [], nextStep: r.next_step, lastActivityAt: iso(r.last_activity_at),
   closedAt: isoOrNull(r.closed_at), homeId: r.home_id, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at),
 });
@@ -270,6 +298,7 @@ const toLesson = (r: any): CrmLesson => ({
 const toRelation = (r: any): StoredRelation => ({
   id: r.id, accountId: r.account_id, otherAccountId: r.other_account_id, otherName: r.other_name, kind: r.kind, source: r.source, sourceId: r.source_id, createdAt: iso(r.created_at),
 });
+const toMonth = (r: any): StoredMonth => ({ month: r.month, opening: r.opening ?? null, closing: r.closing ?? null, review: r.review, notifiedAt: isoOrNull(r.notified_at) });
 const toConsent = (r: any): CrmConsentRow => ({
   userId: r.user_id, choice: r.choice, answeredAt: iso(r.answered_at), mailCursor: isoOrNull(r.mail_cursor), calendarCursor: isoOrNull(r.calendar_cursor),
 });
@@ -287,7 +316,7 @@ const ACCOUNT_COLUMNS: Record<keyof AccountPatch, string> = {
 const DEAL_COLUMNS: Record<keyof DealPatch, string> = {
   accountId: 'account_id', title: 'title', ownerId: 'owner_id', stage: 'stage', stageByPerson: 'stage_by_person', amount: 'amount',
   amountEstimated: 'amount_estimated', amountBasis: 'amount_basis', probability: 'probability', probabilityBasis: 'probability_basis',
-  expectedOn: 'expected_on', source: 'source', outcome: 'outcome', lostReason: 'lost_reason', outcomeNote: 'outcome_note', competitor: 'competitor',
+  expectedOn: 'expected_on', source: 'source', outcome: 'outcome', lostReason: 'lost_reason', outcomeNote: 'outcome_note', competitor: 'competitor', competitorId: 'competitor_id',
   revisitOn: 'revisit_on', quoteIds: 'quote_ids', orderIds: 'order_ids', contractIds: 'contract_ids', nextStep: 'next_step',
   lastActivityAt: 'last_activity_at', closedAt: 'closed_at',
 };
@@ -630,6 +659,24 @@ export class PostgresCrmStore implements CrmStore {
     await this.q(tenantId, `delete from crm_relations where tenant_id = $1 and id = $2`, [tenantId, id]);
   }
 
+  async getMonth(tenantId: string, month: string): Promise<StoredMonth | null> {
+    const r = (await this.q(tenantId, `select * from crm_months where tenant_id = $1 and month = $2`, [tenantId, month]))[0];
+    return r ? toMonth(r) : null;
+  }
+
+  async saveMonth(tenantId: string, month: string, patch: Partial<Omit<StoredMonth, 'month'>>): Promise<void> {
+    const json = (v: unknown) => (v == null ? null : JSON.stringify(v));
+    await this.q(tenantId,
+      `insert into crm_months (tenant_id, month, opening, closing, review, notified_at) values ($1, $2, $3, $4, coalesce($5, ''), $6)
+       on conflict (tenant_id, month) do update set opening = coalesce(excluded.opening, crm_months.opening), closing = coalesce(excluded.closing, crm_months.closing),
+         review = coalesce($5, crm_months.review), notified_at = coalesce(excluded.notified_at, crm_months.notified_at), updated_at = now()`,
+      [tenantId, month, json(patch.opening), json(patch.closing), patch.review ?? null, patch.notifiedAt ?? null]);
+  }
+
+  async listMonths(tenantId: string, limit = 60): Promise<StoredMonth[]> {
+    return (await this.q(tenantId, `select * from crm_months where tenant_id = $1 order by month desc limit $2`, [tenantId, limit])).map(toMonth);
+  }
+
   async getEvent(tenantId: string, id: string): Promise<StoredEvent | null> {
     const r = (await this.q(tenantId, `select * from crm_events where tenant_id = $1 and id = $2`, [tenantId, id]))[0];
     return r ? toEvent(r) : null;
@@ -693,6 +740,7 @@ export class MemoryCrmStore implements CrmStore {
   readonly steps: (CrmDealStep & { tenantId: string })[] = [];
   readonly followups = new Map<string, StoredFollowup & { tenantId: string }>();
   readonly lessonRows: (CrmLesson & { tenantId: string })[] = [];
+  readonly monthRows = new Map<string, StoredMonth>();
   readonly relationRows: (StoredRelation & { tenantId: string; homeId: string })[] = [];
   readonly stageSets = new Map<string, CrmStageSet>();
   readonly consentRows = new Map<string, CrmConsentRow & { tenantId: string }>();
@@ -836,7 +884,7 @@ export class MemoryCrmStore implements CrmStore {
   async createDeal(tenantId: string, d: NewDeal, move: DealMove): Promise<string> {
     const id = `crd-${randomUUID()}`;
     const at = this.now();
-    this.deals.set(id, { ...structuredClone(d), id, tenantId, homeId: d.accountId, createdAt: at, updatedAt: at });
+    this.deals.set(id, { ...structuredClone(d), competitorId: null, id, tenantId, homeId: d.accountId, createdAt: at, updatedAt: at });
     this.addStep(tenantId, id, null, d.stage, move);
     return id;
   }
@@ -936,6 +984,22 @@ export class MemoryCrmStore implements CrmStore {
   async removeRelation(tenantId: string, id: string): Promise<void> {
     const i = this.relationRows.findIndex((r) => r.tenantId === tenantId && r.id === id);
     if (i >= 0) this.relationRows.splice(i, 1);
+  }
+
+  async getMonth(tenantId: string, month: string): Promise<StoredMonth | null> {
+    const m = this.monthRows.get(`${tenantId} ${month}`);
+    return m ? structuredClone(m) : null;
+  }
+
+  async saveMonth(tenantId: string, month: string, patch: Partial<Omit<StoredMonth, 'month'>>): Promise<void> {
+    const now = this.monthRows.get(`${tenantId} ${month}`) ?? { month, opening: null, closing: null, review: '', notifiedAt: null };
+    this.monthRows.set(`${tenantId} ${month}`, structuredClone({
+      month, opening: patch.opening ?? now.opening, closing: patch.closing ?? now.closing, review: patch.review ?? now.review, notifiedAt: patch.notifiedAt ?? now.notifiedAt,
+    }));
+  }
+
+  async listMonths(tenantId: string, limit = 60): Promise<StoredMonth[]> {
+    return [...this.monthRows].filter(([k]) => k.startsWith(`${tenantId} `)).map(([, m]) => structuredClone(m)).sort((x, y) => y.month.localeCompare(x.month)).slice(0, limit);
   }
 
   async getEvent(tenantId: string, id: string): Promise<StoredEvent | null> {

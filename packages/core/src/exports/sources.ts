@@ -19,11 +19,12 @@ import type { ContractService } from '../contracts/service.js';
 import type { InquiryService } from '../inquiries/service.js';
 import type { ReservationService } from '../reservations/service.js';
 import type { ProjectService } from '../projects/service.js';
+import type { CrmService } from '../crm/service.js';
 import type { ServiceReport } from '../ops/incidents.js';
 import {
   answerContent, artifactContent, briefContent, competitorListContent, competitorReportContent, contractsContent, decisionReportContent,
   effectContent, inquiriesContent, plainTableContent, reservationsContent, serviceReportContent, serviceReportsContent, subsidyContent, subsidyListContent,
-  webReviewContent, type ExportContent, type ExportTableContent,
+  crmReviewContent, webReviewContent, type ExportContent, type ExportTableContent,
 } from './content.js';
 import type { ExportSourceResolver, ExportViewer } from './service.js';
 
@@ -53,6 +54,8 @@ export interface ExportSourceDeps {
   cards?: (who: ExportViewer) => Promise<ExportTableContent | null>;
   /** プロジェクトの工程表（見られるプロジェクトだけ。第62.18.7節）。 */
   projects?: { service: ProjectService; access: Access };
+  /** 営業の振り返り（顧客管理を使える人だけ。第60.18.4節）。 */
+  crm?: CrmService;
 }
 
 const NOT_FOUND = { error: '報告が見つかりません', status: 404 as const };
@@ -125,6 +128,12 @@ export function exportSources(deps: ExportSourceDeps): ExportSourceResolver {
         // ID は月（`2026-11`）
         const r = await deps.webReview!.service.report(who.tenantId, id);
         return r ? webReviewContent(r) : NOT_FOUND;
+      }
+      case 'crm-review': {
+        if (!deps.crm || !(await deps.crm.access(who.tenantId, who.userId))) return FORBIDDEN('顧客管理');
+        // ID は月（`2026-11`）か、いちばん新しい `latest`
+        const r = await deps.crm.review(who.tenantId, id === 'latest' ? undefined : id);
+        return r ? crmReviewContent(r) : NOT_FOUND;
       }
       case 'brief': {
         const b = await deps.repo.getBrief(who.tenantId, who.userId, id);
@@ -233,6 +242,12 @@ export function exportCatalog(deps: ExportSourceDeps) {
       tasks.push((async () => {
         if (!(await gate(deps.webReview))) return;
         for (const r of await deps.webReview!.service.reports(who.tenantId, 6)) push('web-review', r.month, `Web の月の便り（${r.month}）`, r.month);
+      })());
+    }
+    if (want('crm-review') && deps.crm) {
+      tasks.push((async () => {
+        if (!(await deps.crm!.access(who.tenantId, who.userId))) return;
+        for (const m of (await deps.crm!.reviewMonths(who.tenantId)).slice(0, 6)) push('crm-review', m, `営業の振り返り（${m}）`, m);
       })());
     }
     if (want('brief')) {

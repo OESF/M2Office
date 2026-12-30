@@ -32,6 +32,7 @@ const KIND_WORDS: [RegExp, string][] = [
   [/受付|来客|来訪/, 'reception'],
   [/経費/, 'expense'],
   [/帳簿|月の締め/, 'accounting'],
+  [/(?:営業|商談)の振り返り/, 'crmReview'],
   [/顧客管理|お客様|フォロー|商談/, 'crm'],
   [/プロジェクト|工程|段取り/, 'project'],
   [/制度(?:の変更)?/, 'law'],

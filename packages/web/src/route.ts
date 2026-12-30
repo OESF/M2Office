@@ -42,8 +42,8 @@ export type Route =
   /** AI の受付（仕様書 第56章）。`tab` は記録（records）・設定（settings）。`checkinId` があれば返事の画面。 */
   | { kind: 'reception'; tab: 'records' | 'settings' | null; checkinId: string | null }
   | { kind: 'expenses'; tab: 'review' | 'people' | 'export' | 'settings' | null }
-  /** お客様との関係（仕様書 第60章）。`tab` は商談（deals）・フォロー（followups）。`accountId` があればお客様 1 件。 */
-  | { kind: 'crm'; tab: 'deals' | 'followups' | 'followups-all' | null; accountId: string | null }
+  /** お客様との関係（仕様書 第60章）。`tab` は商談（deals）・フォロー（followups）・営業の振り返り（review。`month` が無ければいちばん新しい月）。`accountId` があればお客様 1 件。 */
+  | { kind: 'crm'; tab: 'deals' | 'followups' | 'followups-all' | 'review' | null; accountId: string | null; month?: string }
   /** プロジェクト管理（仕様書 第62章）。`mine` は自分の作業。`projectId` があればプロジェクト 1 件。 */
   | { kind: 'projects'; mine: boolean; projectId: string | null }
   /** 決めた会社の決まりを読むページ（仕様書 第63.8節）。`/rules/{社内規程の ID}`。 */
@@ -110,6 +110,8 @@ export function parseRoute(pathname: string): Route {
     const a = id(rest[0]);
     return a && rest.length === 1 ? { kind: 'crm', tab: null, accountId: a } : { kind: 'unknown' };
   }
+  // その月の営業の振り返り（`/crm/review/2026-11`。仕様書 第60.18.4節）
+  if (head === 'crm' && second === 'review' && rest.length === 1) return /^\d{4}-(0[1-9]|1[0-2])$/.test(rest[0]!) ? { kind: 'crm', tab: 'review', accountId: null, month: rest[0]! } : { kind: 'unknown' };
   // 全員のフォロー（営業の責任者への知らせから開く。仕様書 第60.18.8節）
   if (head === 'crm' && second === 'followups' && rest.length === 1 && rest[0] === 'all') return { kind: 'crm', tab: 'followups-all', accountId: null };
   if (rest.length > 0) return { kind: 'unknown' };
@@ -141,7 +143,7 @@ export function parseRoute(pathname: string): Route {
     case 'projects': return second === undefined ? { kind: 'projects', mine: false, projectId: null }
       : second === 'mine' ? { kind: 'projects', mine: true, projectId: null } : id(second) ? { kind: 'projects', mine: false, projectId: id(second) } : { kind: 'unknown' };
     case 'crm': return second === undefined ? { kind: 'crm', tab: null, accountId: null }
-      : second === 'deals' || second === 'followups' ? { kind: 'crm', tab: second, accountId: null } : { kind: 'unknown' };
+      : second === 'deals' || second === 'followups' || second === 'review' ? { kind: 'crm', tab: second, accountId: null } : { kind: 'unknown' };
     case 'expenses': return second === undefined ? { kind: 'expenses', tab: null }
       : second === 'review' || second === 'people' || second === 'export' || second === 'settings' ? { kind: 'expenses', tab: second } : { kind: 'unknown' };
     case 'site-updates': return second === undefined ? { kind: 'siteUpdates' } : { kind: 'unknown' };
@@ -183,7 +185,7 @@ export function routePath(route: Route): string {
     case 'expenses': return route.tab ? `/expenses/${route.tab}` : '/expenses';
     case 'rule': return `/rules/${enc(route.knowledgeId)}`;
     case 'projects': return route.projectId ? `/projects/${enc(route.projectId)}` : route.mine ? '/projects/mine' : '/projects';
-    case 'crm': return route.accountId ? `/crm/accounts/${enc(route.accountId)}` : route.tab === 'followups-all' ? '/crm/followups/all' : route.tab ? `/crm/${route.tab}` : '/crm';
+    case 'crm': return route.accountId ? `/crm/accounts/${enc(route.accountId)}` : route.tab === 'followups-all' ? '/crm/followups/all' : route.tab === 'review' && route.month ? `/crm/review/${route.month}` : route.tab ? `/crm/${route.tab}` : '/crm';
     case 'reception': return route.checkinId ? `/reception/checkins/${enc(route.checkinId)}` : route.tab ? `/reception/${route.tab}` : '/reception';
     case 'siteUpdates': return '/site-updates';
     case 'decisions': return route.decisionId ? `/decisions/${enc(route.decisionId)}` : '/decisions';

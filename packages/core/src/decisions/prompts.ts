@@ -73,8 +73,9 @@ export const JUDGE_SYSTEM = [
 export function materialsText(materials: DecisionMaterial[], missing: string[]): string {
   const lines: string[] = [];
   let used = 0;
-  const books = materials.filter((m) => m.kind === 'books');
-  const rest = materials.filter((m) => m.kind !== 'books');
+  const computed = (m: DecisionMaterial) => m.kind === 'books' || m.kind === 'sales';
+  const books = materials.filter(computed);
+  const rest = materials.filter((m) => !computed(m));
   for (const m of rest) {
     const head = `[材料 ${m.no}]（${DECISION_MATERIAL_KIND_LABELS[m.kind]}）${m.title}${m.ok ? '' : '（読めなかった）'}`;
     const body = m.ok ? m.summary : '中身を読めませんでした';
@@ -204,7 +205,7 @@ export function compareAsk(p: { question: string; one: string; two: string }): s
 }
 
 /** 報告の頼み（第43.7節）。見出しごとに書かせ、書かれるそばから流す。 */
-export function reportAsk(p: { context: string; crossCheck: boolean; comparison: string; books?: boolean }): string {
+export function reportAsk(p: { context: string; crossCheck: boolean; comparison: string; books?: boolean; sales?: boolean }): string {
   const headings = DECISION_REPORT_HEADINGS.filter((h) => p.crossCheck || h !== '本当の争点');
   return [
     p.context,
@@ -221,6 +222,7 @@ export function reportAsk(p: { context: string; crossCheck: boolean; comparison:
     '「第三の案」は、討論から出た折衷や別の打ち手。',
     '「進めるなら」は、条件・最初の一歩・見る数字・やめる目安（「3 か月で客数が 15% 以上減ったら戻す」のように数で）。',
     p.books ? '会社の数字とこのお題の計算があるので、「見立て」の理由には損と得の境目を、「進めるなら」のやめる目安には見る額を、材料にある額のまま書きます。決算の前の、会社全体の数字であることも添えます。' : '',
+    p.sales ? '営業の数字があるので、見込みの額を理由に使うときは、材料にある額のまま書き、予想であって決まった売上ではないことを添えます。' : '',
     '「専門家に確かめること」は、税・法務・労務に関わる点があれば相談先（税理士・弁護士・社会保険労務士など）と一緒に。断定しない。無ければ「ありません」。',
     '数は材料と討論に出たものだけを使い、作らないでください。',
   ].filter((l) => l !== '').join('\n');

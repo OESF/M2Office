@@ -48,7 +48,7 @@ export function decisionsRoute(deps: AppDeps) {
 
   /** 相談を始める（討論はワーカーが進める）。 */
   app.post('/', async (c) => {
-    const body = await c.req.json<{ topic?: unknown; turns?: unknown; crossCheck?: unknown; fileIds?: unknown; books?: unknown }>().catch(() => ({} as Record<string, unknown>));
+    const body = await c.req.json<{ topic?: unknown; turns?: unknown; crossCheck?: unknown; fileIds?: unknown; books?: unknown; sales?: unknown }>().catch(() => ({} as Record<string, unknown>));
     try {
       const s = await service.start(who(c), {
         topic: typeof body.topic === 'string' ? body.topic : '',
@@ -56,13 +56,14 @@ export function decisionsRoute(deps: AppDeps) {
         crossCheck: body.crossCheck === true,
         fileIds: Array.isArray(body.fileIds) ? body.fileIds.filter((x): x is string => typeof x === 'string') : [],
         ...(body.books === false ? { books: false } : {}),
+        ...(body.sales === false ? { sales: false } : {}),
       });
       return c.json({ id: s.id }, 201);
     } catch (err) { return fail(c, err); }
   });
 
-  /** 帳簿の数字を使えるか（新しい相談に「帳簿の数字を使う」を出すか。仕様書 第58.25.4節）。 */
-  app.get('/books', async (c) => c.json({ available: await service.canUseBooks(who(c)) }));
+  /** 帳簿の数字と営業の数字を使えるか（新しい相談に「帳簿の数字を使う」「営業の数字を使う」を出すか。仕様書 第58.25.4節・第60.18.9節）。 */
+  app.get('/books', async (c) => c.json({ available: await service.canUseBooks(who(c)), sales: await service.canUseSales(who(c)) }));
 
   /** 共有の相手に選べる人。`id` の相談が帳簿の数字を使っていれば、選べない人に `reason` を付ける。 */
   app.get('/people', async (c) => {

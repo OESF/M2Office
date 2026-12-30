@@ -28,6 +28,9 @@ import { RobotsCache } from './robots.js';
 import { MOCK_SITES } from './mock-sites.js';
 import type { CompetitorStore, StoredCompetitor, StoredJob } from './store.js';
 
+/** 1 回に、商談の競合から候補として調べる名前の数。 */
+const DEAL_RIVALS = 5;
+
 /** 競合の分析の処理に使うもの。 */
 export interface CompetitorServiceDeps {
   store: CompetitorStore;
@@ -52,6 +55,17 @@ export interface CompetitorServiceDeps {
    * 問い合わせの記録の「どこで知ったか」（第36.9節・第36.20節）。決まった日時より後の問い合わせのもの。問い合わせの記録を使っていなければ空
    */
   inquirySources?(tenantId: string, since: string): Promise<string[]>;
+  /**
+   * 顧客管理の商談とのつなぎ（第60.18.9節）。無ければ商談を見ない。
+   *
+   * `rivals` は商談に出てきた競合の名前（一覧の会社に結んであれば `id`）、`link` は候補から一覧に足した会社を商談に結ぶこと、
+   * `with` は動いた競合とぶつかっている商談（担当がいまも見られるものだけ）。
+   */
+  deals?: {
+    rivals(tenantId: string): Promise<{ name: string; id: string | null }[]>;
+    link(tenantId: string, name: string, competitorId: string): Promise<void>;
+    with(tenantId: string, competitorIds: readonly string[]): Promise<{ competitorId: string; ownerId: string; account: string; title: string }[]>;
+  };
   /** 自動テスト用: 読む口・地図の口・待ち方の差し替え */
   fetcherFor?(tenantId: string): PageFetcher;
   placesFor?(tenantId: string): Promise<PlacesClient | null>;
@@ -389,6 +403,18 @@ export class CompetitorService {
     };
   }
 
+  /** 見ている競合の ID と名前（顧客管理が、商談に出てきた競合を結ぶのに使う）。地図の店の名前は、呼ぶたびに引き直す。 */
+  async names(tenantId: string): Promise<{ id: string; name: string }[]> {
+    const rows = (await this.deps.store.list(tenantId)).filter((c) => c.status === 'watching');
+    const client = rows.some((c) => c.placeId && !c.name) ? (await this.places(tenantId)).client : null;
+    const out: { id: string; name: string }[] = [];
+    for (const c of rows) {
+      const name = c.name || (await this.view(c, null, 0, client)).name;
+      if (name) out.push({ id: c.id, name });
+    }
+    return out;
+  }
+
   /** 1 社（自社なら `null`）の事実（新しい回から）。 */
   async facts(who: CompetitorViewer, competitorId: string | null): Promise<CompetitorFact[]> {
     if (competitorId && !(await this.deps.store.get(who.tenantId, competitorId))) return [];
@@ -534,12 +560,13 @@ export class CompetitorService {
   }
 
   /** レポートを作り、動きのはじめの 3 件（知らせに使う）も返す。 */
-  private async writeReportNow(who: CompetitorViewer, now = new Date()): Promise<{ report: CompetitorReport; highlights: string[] }> {
+  private async writeReportNow(who: CompetitorViewer, now = new Date()): Promise<{ report: CompetitorReport; highlights: string[]; movedIds: string[] }> {
     const { store } = this.deps;
     const [profile, rows] = await Promise.all([store.profile(who.tenantId), store.list(who.tenantId)]);
     const { client } = await this.places(who.tenantId);
     const subjects: ReportSubject[] = [];
-    for (const c of rows.filter((x) => x.status === 'watching')) {
+    const watching = rows.filter((x) => x.status === 'watching');
+    for (const c of watching) {
       const v = await this.view(c, profile, 0, client);
       const all = await store.facts(who.tenantId, c.id);
       const periods = [...new Set(all.map((f) => f.period))].sort().reverse();
@@ -575,7 +602,7 @@ export class CompetitorService {
     const report = { period: competitorPeriodOf(now), text, changes: moves.length, themes, announcementIdeas, changeKinds, createdBy: who.userId };
     const id = await store.addReport(who.tenantId, report);
     await this.audit(who, 'competitor.report', id, { competitors: subjects.length, changes: moves.length });
-    return { report: { ...report, id, createdAt: new Date().toISOString() }, highlights: moves };
+    return { report: { ...report, id, createdAt: new Date().toISOString() }, highlights: moves, movedIds: watching.filter((_, i) => movesOf(subjects[i]!).length > 0).map((c) => c.id) };
   }
 
   /**
@@ -619,24 +646,34 @@ export class CompetitorService {
   /**
    * 定期の見回りの結果を、利用範囲の中の管理者と、管理者が選んだ人に届ける（第36.19節・第36.22節。個人設定で切っていれば届けない）。
    *
+   * 動いた競合とぶつかっている商談の担当には、「関わる商談」を添えて届ける（競合の分析を使える人だけ。第60.18.9節）。
+   *
    * @param highlights 動きのすべて（「競合の名前: 事実」）。本文に入るだけ 1 行に 1 つ並べ、入らない数は「ほか N 件」にする
+   * @param movedIds 動きのあった競合の ID
    */
-  private async deliver(tenantId: string, changes: number, highlights: string[], now: Date): Promise<number> {
+  private async deliver(tenantId: string, changes: number, highlights: string[], movedIds: readonly string[], now: Date): Promise<number> {
     const { repo } = this.deps;
     const settings = await repo.getTenantSettings(tenantId);
     const day = dateIn('Asia/Tokyo', now);
     const title = `競合の動き（${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))} の見回り）`;
     const head = `前の回から ${changes} 件の動きがありました。`;
-    const body = changes ? `${head}\n\n${noticeList(highlights, '件', NOTICE_BODY_LIMIT - head.length - 2)}` : '前の回から大きな動きはありませんでした';
+    const clash = new Map<string, string[]>();
+    for (const d of movedIds.length ? await this.deps.deals?.with(tenantId, movedIds).catch(() => []) ?? [] : []) clash.set(d.ownerId, [...(clash.get(d.ownerId) ?? []), `${d.account}「${d.title}」`]);
+    const bodyFor = (userId: string) => {
+      if (!changes) return '前の回から大きな動きはありませんでした';
+      const mine = clash.get(userId) ?? [];
+      const top = mine.length ? `${head}\n関わる商談: ${mine.slice(0, 2).map((x) => (x.length > 50 ? `${x.slice(0, 50)}…` : x)).join('、')}${mine.length > 2 ? ` ほか ${mine.length - 2} 件` : ''}` : head;
+      return `${top}\n\n${noticeList(highlights, '件', NOTICE_BODY_LIMIT - top.length - 2)}`;
+    };
     let sent = 0;
     for (const u of await repo.listUsers(tenantId)) {
-      if (u.status !== 'active' || !(u.roles.includes('admin') || (settings.competitors.notifyUsers ?? []).includes(u.id))) continue;
+      if (u.status !== 'active' || !(u.roles.includes('admin') || (settings.competitors.notifyUsers ?? []).includes(u.id) || clash.has(u.id))) continue;
       const groups = await repo.listUserGroupIds(tenantId, u.id);
       if (!canUseAgent(settings.access, COMPETITORS_EXTENSION_ID, u.id, groups)) continue;
       const prefs = await repo.getUserSettings(tenantId, u.id).catch(() => null);
       if (prefs?.notifications.kinds.competitor === false) continue;
       await repo.createNotification({
-        id: randomUUID(), tenantId, userId: u.id, kind: 'competitor', title, body: body.slice(0, 300), runId: null, readAt: null, createdAt: now.toISOString(),
+        id: randomUUID(), tenantId, userId: u.id, kind: 'competitor', title, body: bodyFor(u.id).slice(0, 300), runId: null, readAt: null, createdAt: now.toISOString(),
       }).then(() => { sent += 1; }).catch((err: unknown) => this.log.warn('競合の動きを知らせられませんでした', { error: String(err) }));
     }
     return sent;
@@ -706,7 +743,7 @@ export class CompetitorService {
     await progress('自社の像をまとめています');
     const built = await this.buildProfile(who, progress);
     const { profile, selfPlaceId, places, mapNote } = built;
-    const rows = await store.list(who.tenantId);
+    let rows = await store.list(who.tenantId);
     const manual = rows.filter((c) => c.origin === 'manual' && c.status === 'watching').length;
     const autoMax = competitorAutoMax((await this.deps.repo.getTenantSettings(who.tenantId)).competitors);
     const room = Math.max(0, Math.min(autoMax, competitorsMax(autoMax) - manual));
@@ -721,6 +758,11 @@ export class CompetitorService {
     const keep: string[] = [];
     let note = mapNote;
     await progress('競合を探しています');
+    keep.push(...await this.fromDeals(who, profile, r, rows, { room, own: [settings.company.website, profile.website], removedOrigins, companyName }));
+    const left = Math.max(0, room - keep.length);
+    // 商談から足した会社を、地図と AI の候補でもう 1 度足さない
+    if (keep.length) rows = await store.list(who.tenantId);
+    const dealHosts = rows.filter((c) => keep.includes(c.id) && c.url).map((c) => hostOf(c.url));
     if (profile.area.local) {
       if (!places || !profile.geo) {
         note = note || '地図から探せませんでした';
@@ -738,16 +780,16 @@ export class CompetitorService {
         } catch (err) {
           note = err instanceof PlacesUnavailableError ? err.message : '地図から探せませんでした';
         }
-        const ownHosts = new Set([hostOf(settings.company.website), hostOf(profile.website)].filter(Boolean));
+        const ownHosts = new Set([hostOf(settings.company.website), hostOf(profile.website), ...dealHosts].filter(Boolean));
         const pool = hits.filter((h) => h.id !== selfPlaceId && !removedPlaces.has(h.id) && !manualPlaces.has(h.id) && !sameName(h.name, companyName)
           && !(h.website && ownHosts.has(hostOf(h.website)))
           && h.lat !== null && h.lng !== null && distanceM(profile.geo!, { lat: h.lat, lng: h.lng }) <= radius)
           // 業種の言葉で見つけたものを先に、それぞれ近い順（種類だけで見つけたものは業種が違うことが多い）
           .sort((a, b) => (Number(!fromKeyword.has(a.id)) - Number(!fromKeyword.has(b.id)))
             || distanceM(profile.geo!, { lat: a.lat!, lng: a.lng! }) - distanceM(profile.geo!, { lat: b.lat!, lng: b.lng! }))
-          .slice(0, Math.max(20, room * 2));
+          .slice(0, Math.max(20, left * 2));
         const candidates: Candidate[] = pool.map((h) => ({ name: h.name, url: h.website, primaryType: h.primaryType, summary: '' }));
-        const kept = (await checkCandidates(r.llm, profile, companyName, candidates, profile.website)).slice(0, room);
+        const kept = (await checkCandidates(r.llm, profile, companyName, candidates, profile.website)).slice(0, left);
         for (const k of kept) {
           const h = pool[k.index]!;
           keep.push(await store.add(who.tenantId, { origin: 'map', placeId: h.id, name: '', url: '', lat: h.lat, lng: h.lng, reason: k.reason, createdBy: who.userId }));
@@ -755,7 +797,7 @@ export class CompetitorService {
       }
     } else {
       const exclude = rows.map((c) => c.name || c.url).filter(Boolean);
-      const suggested = await suggestCompetitors(r.llm, profile, companyName, exclude, room);
+      const suggested = await suggestCompetitors(r.llm, profile, companyName, exclude, left);
       const candidates: Candidate[] = [];
       for (const sgt of suggested) {
         const origin = safeOrigin(sgt.url);
@@ -766,7 +808,7 @@ export class CompetitorService {
         if (top.read === 0) continue;
         candidates.push({ name: sgt.name, url: top.pages[0]!.url, primaryType: '', summary: `${top.pages[0]!.title} ${top.pages[0]!.description}` });
       }
-      const kept = (await checkCandidates(r.llm, profile, companyName, candidates)).slice(0, room);
+      const kept = (await checkCandidates(r.llm, profile, companyName, candidates)).slice(0, left);
       for (const k of kept) {
         const c = candidates[k.index]!;
         const same = rows.find((x) => x.url && safeOrigin(x.url) === safeOrigin(c.url) && x.status === 'watching');
@@ -774,12 +816,44 @@ export class CompetitorService {
       }
       if (suggested.length === 0) note = note || '商圏の無い業種のため、AI が同業を挙げようとしましたが、確かな会社を挙げられませんでした。競合の URL を入れてください';
     }
-    const dropped = await store.dropAutoExcept(who.tenantId, keep);
-    await this.audit(who, 'competitor.discover', 'discover', { local: profile.area.local, radiusM: profile.area.radiusM, found: keep.length, dropped });
+    const kept = [...new Set(keep)];
+    const dropped = await store.dropAutoExcept(who.tenantId, kept);
+    await this.audit(who, 'competitor.discover', 'discover', { local: profile.area.local, radiusM: profile.area.radiusM, found: kept.length, dropped });
     const checked = await this.checkAll(who, progress, { quietIfNone: true, ...(opts.scheduled ? { scheduled: true } : {}) });
-    const found = `競合を ${keep.length} 社見つけました${note ? `（${note}）` : ''}`;
+    const found = `競合を ${kept.length} 社見つけました${note ? `（${note}）` : ''}`;
     if (!opts.scheduled) await this.notify(who, '競合を探し終えました', found);
     return { ok: true, message: `${found}。${checked.message}` };
+  }
+
+  /**
+   * 商談に出てきた競合を、競合の候補にする（第60.18.9節）。もう一覧にある会社は残し、無い名前は公式のサイトを確かめてから足す。
+   *
+   * @returns 一覧に残す競合の ID（AI が見つけたものの枠の中）
+   */
+  private async fromDeals(who: CompetitorViewer, profile: CompetitorProfile, r: Awaited<ReturnType<CompetitorService['reader']>>, rows: readonly StoredCompetitor[],
+    o: { room: number; own: string[]; removedOrigins: ReadonlySet<string>; companyName: string }): Promise<string[]> {
+    const rivals = await this.deps.deals?.rivals(who.tenantId).catch(() => []) ?? [];
+    const keep = rivals.flatMap((x) => { const c = rows.find((y) => y.id === x.id); return c?.status === 'watching' && c.origin !== 'manual' ? [c.id] : []; }).slice(0, o.room);
+    const ownHosts = new Set(o.own.map(hostOf).filter(Boolean));
+    for (const x of rivals.filter((y) => !y.id && !sameName(y.name, o.companyName)).slice(0, DEAL_RIVALS)) {
+      if (keep.length >= o.room) break;
+      const url = await findUrlByName(r.llm, x.name, profile.location ?? '').catch(() => '');
+      const origin = safeOrigin(url);
+      if (!origin || o.removedOrigins.has(origin) || ownHosts.has(hostOf(url))) continue;
+      const same = rows.find((c) => c.status === 'watching' && c.url && safeOrigin(c.url) === origin);
+      if (same) {
+        await this.deps.deals!.link(who.tenantId, x.name, same.id);
+        if (same.origin !== 'manual') keep.push(same.id);
+        continue;
+      }
+      if (r.fetcher.delayMs > 0) await (this.deps.sleep ?? ((ms: number) => new Promise((res) => setTimeout(res, ms))))(r.fetcher.delayMs);
+      const top = await readSite({ ...r, llm: null }, url, 1);
+      if (top.read === 0) continue;
+      const id = await this.deps.store.add(who.tenantId, { origin: 'ai', placeId: null, name: x.name, url: top.pages[0]!.url, lat: null, lng: null, reason: '商談に出てきた競合', createdBy: who.userId });
+      await this.deps.deals!.link(who.tenantId, x.name, id);
+      keep.push(id);
+    }
+    return [...new Set(keep)];
   }
 
   /**
@@ -855,10 +929,10 @@ export class CompetitorService {
       failed += r.failed;
     }
     await progress('レポートを書いています');
-    const { report, highlights } = await this.writeReportNow(who);
+    const { report, highlights, movedIds } = await this.writeReportNow(who);
     await this.audit(who, 'competitor.check', 'all', { competitors: watching.length, pages: read, failed, scheduled: !!opts.scheduled });
     const message = `${watching.length} 社を見回り、${read} ページを読みました${failed ? `（${failed} ページは読めませんでした）` : ''}。レポートを作りました`;
-    if (opts.scheduled) await this.deliver(who.tenantId, report.changes, highlights, new Date());
+    if (opts.scheduled) await this.deliver(who.tenantId, report.changes, highlights, movedIds, new Date());
     else if (!opts.quietIfNone) await this.notify(who, '競合を見回りました', `${message}${report.changes ? `。\n前の回から ${report.changes} 件変わっていました` : ''}`);
     return { ok: true, message };
   }

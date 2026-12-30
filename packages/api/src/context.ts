@@ -25,7 +25,7 @@ import {
   PostgresDemoStore, demoSubdomain, isDemoTenantId, seedDemoCompany, BUILTIN_EXTENSIONS, type DemoStore,
   type FileStore, type TenantExtensions, type HelpArticle, type ManualMeta, type LlmProvider, type Logger, type Repository, type WorkspaceConnector, aiUsageMeterFromEnv, setEnqueueAiGuard, appPath,
   siteHandOff, userSites, outputSiteOf, siteChildFinished,
-  ExpenseService, PostgresExpenseStore, CrmService, type InquiryCustomerContext, PostgresCrmStore, PostgresGoogleCopies, crmSourcesFrom, ProjectService, PostgresProjectStore, COMPANY_RULES_MAIL, ruleHrFactsFrom, ruleHrDiffsFrom, ruleTermsFrom, ruleExpenseDriftsFrom, extensionRulesFrom, overtimeUntilFrom, CompanyRuleService, PostgresCompanyRuleStore, PROJECTS_PARTNER_ASK, projectSourceOf, projectDecisionsFrom, projectStaffFrom, projectCardsFrom, expensePeopleFrom, expensePayrollFrom, AccountingService, PostgresAccountingStore, buildSampleBooks, stockValueFrom,
+  ExpenseService, PostgresExpenseStore, CrmService, type InquiryCustomerContext, PostgresCrmStore, PostgresGoogleCopies, crmSourcesFrom, decisionSales, ProjectService, PostgresProjectStore, COMPANY_RULES_MAIL, ruleHrFactsFrom, ruleHrDiffsFrom, ruleTermsFrom, ruleExpenseDriftsFrom, extensionRulesFrom, overtimeUntilFrom, CompanyRuleService, PostgresCompanyRuleStore, PROJECTS_PARTNER_ASK, projectSourceOf, projectDecisionsFrom, projectStaffFrom, projectCardsFrom, expensePeopleFrom, expensePayrollFrom, AccountingService, PostgresAccountingStore, buildSampleBooks, stockValueFrom,
   ReceptionService, PostgresReceptionStore, receptionCardOf, receptionAddressOf, receptionPlacesOf, ReceptionDevices, PostgresDeviceStore, ReceptionKiosk, JmaWeather, receptionMoment,
 } from '@m2office/core';
 import {
@@ -831,6 +831,8 @@ export function buildDeps(): AppDeps {
       // 問い合わせの「どこで知ったか」（競合の名前が出た件数だけをレポートに添える。第36.20節）
       inquirySources: async (tenantId, since) => ((await repo.getTenantSettings(tenantId)).inquiries.enabled
         ? (await inquiries.service.store.list(tenantId, { status: 'all', since, limit: 500 })).map((i) => i.source) : []),
+      // 商談に出てきた競合と、ぶつかっている商談（第60.18.9節）。顧客管理は後で作るので、呼ばれたときに引く
+      deals: { rivals: (t) => crm.rivalNames(t), link: (t, name, id) => crm.linkRival(t, name, id), with: (t, ids) => crm.competitorDeals(t, ids) },
     }),
     access: competitorsAccess(repo),
   };  competitorFactsOf = competitorPriceFacts(competitors.service.store, repo);
@@ -980,6 +982,7 @@ export function buildDeps(): AppDeps {
   // お客様との関係（内蔵の拡張。仕様書 第60章）。名刺・販売の書類・問い合わせ・契約・来訪は読むだけで書き換えない
   const crm: CrmService = new CrmService({
     closedOn: (tenantId, day) => announcementStore.closedOn(tenantId, day),
+    competitors: (tenantId) => competitors.service.names(tenantId),
     store: crmStore,
     repo, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log, mail: mailStore, calendar: connector.calendar, patrol: googleAgent.patrol,
     sources: crmSourcesFrom({
@@ -1073,7 +1076,7 @@ export function buildDeps(): AppDeps {
   const decisions = {
     service: new DecisionService({
       store: new PostgresDecisionStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
-      repo, files, logger: log, llmFor: (tenantId) => ai.llmFor(tenantId), books: accounting.decisionBooks,
+      repo, files, logger: log, llmFor: (tenantId) => ai.llmFor(tenantId), books: accounting.decisionBooks, sales: decisionSales(crm, repo),
     }),
     access: decisionsAccess(repo),
   };
@@ -1237,7 +1240,7 @@ export function buildDeps(): AppDeps {
   const opsSide = new OpsAppSide(createPool(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office', { max: 1, name: 'ops' }));
   let answerOf: NonNullable<ExportSourceDeps['secretaryAnswer']> = async () => null;
   const exportSourceDeps: ExportSourceDeps = {
-    repo, effect, competitors, subsidies, decisions, webReview, contracts, inquiries, reservations,
+    repo, effect, competitors, subsidies, decisions, webReview, contracts, inquiries, reservations, crm,
     projects: { service: projects, access: (tenantId, userId) => projects.access(tenantId, userId) },
     secretaryAnswer: (tenantId, userId, id) => answerOf(tenantId, userId, id),
     serviceReport: async (tenantId, month) => {

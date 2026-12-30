@@ -15,6 +15,7 @@ import type { Tool, ToolContext } from '../tools/registry.js';
 import { common, opt, rArr, rBool, rNum, rObj, rStr } from '../tools/returns.js';
 import { isSelfWord } from '../members/self-word.js';
 import { relationKindOf } from './relations.js';
+import { figureLines, leftText, reviewMarkdown, reviewTitle } from './forecast.js';
 import { crmDay, type CrmFound, type CrmService } from './service.js';
 import type { StoredAccount } from './store.js';
 import { CRM_ADMIN_HIDDEN_MESSAGE, CRM_HIDDEN_MESSAGE } from './visibility.js';
@@ -36,6 +37,10 @@ async function serviceOf(ctx: ToolContext): Promise<CrmService | null> {
 }
 
 const who = (ctx: ToolContext) => ({ tenantId: ctx.tenantId, userId: ctx.userId });
+
+/** 振り返りの画面の場所。 */
+const reviewPath = (month: string) => `/crm/review/${month}`;
+const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 
 /** お客様の画面の場所。 */
 export const crmAccountPath = (id: string) => `/crm/accounts/${encodeURIComponent(id)}`;
@@ -224,7 +229,7 @@ export const crmLog: Tool = {
       nextStep: { type: 'string', description: '商談の次の一手' },
       outcome: { type: 'string', enum: ['won', 'lost'], description: 'まとまったら won、まとまらなかったら lost' },
       note: { type: 'string', description: 'まとまらなかった理由' },
-      competitor: { type: 'string', description: '決まった競合の名前' },
+      competitor: { type: 'string', description: '競合の名前（ほかに検討している会社。まとまらなかったなら決まった先）' },
       followupTitle: { type: 'string', description: '次にやること' },
       followupDueOn: { type: 'string', description: '次にやることの期限（YYYY-MM-DD）' },
       relationName: { type: 'string', description: '話に出た、関係のある会社の名前' },
@@ -295,7 +300,7 @@ export const crmDealUpdate: Tool = {
       probabilityBasis: { type: 'string', description: '確度の根拠' }, nextStep: { type: 'string', description: '次の一手' },
       outcome: { type: 'string', enum: ['won', 'lost'], description: 'まとまったら won、まとまらなかったら lost' },
       lostReason: { type: 'string', enum: Object.keys(CRM_LOST_REASON_LABELS), description: 'まとまらなかった理由の分け方（省けば note から推す）' },
-      note: { type: 'string', description: 'まとまらなかった理由の言葉' }, competitor: { type: 'string', description: '決まった競合の名前' },
+      note: { type: 'string', description: 'まとまらなかった理由の言葉' }, competitor: { type: 'string', description: '競合の名前（ほかに検討している会社。まとまらなかったなら決まった先）' },
     },
   },
   returns: { properties: { ...common('available', 'reason', 'candidates'), updated: opt(rBool('直したか')), dealId: opt(rStr('直した商談の ID')) } },
@@ -683,6 +688,110 @@ export const crmStages: Tool = {
   },
 };
 
+const SUM = {
+  total: rNum('売上の見込み（円・税込）。まとまった額と、動いている商談の見込みを足したもの'), won: rNum('そのうち、もうまとまった額（円）'),
+  forecast: rNum('そのうち、動いている商談の見込み（円。額 × 確度）'), estimated: rNum('動いている商談の見込みのうち、推定の額から計算した分（円）'),
+  best: rNum('動いている商談がすべてまとまったときの額（円・税込。もうまとまった額を含む）'),
+};
+
+/**
+ * 売上の見込み（「今期の見込みは？」「来月はどれくらい？」「見込みが大きいのはどれ？」。第60.18.3節）。
+ *
+ * @remarks 危険度 `read`。額はプログラムが計算する。依頼者に見せない商談は入れず、`note` で断る
+ */
+export const crmForecast: Tool = {
+  name: 'crm.forecast',
+  risk: 'read',
+  activityLabel: '売上の見込みを計算しています',
+  helpText: '商談から計算した、月ごとの売上の見込みを返します',
+  description: [
+    '売上の見込みを返す。months は今月から 3 か月と年度の終わりまで、quarter は今月から 3 か月の合計、year は今の年度の合計。deals は見込みの大きい順の商談（month に YYYY-MM を渡すと、その月のものだけ）。',
+    'left は合計に入れていない商談。year が無いときは年度が分からないので、決算の月を聞いて crm.fiscal_year で覚える。',
+  ].join(''),
+  args: { properties: { month: { type: 'string', description: '商談を見る月（YYYY-MM。省けば出している月すべて）' } } },
+  returns: {
+    properties: {
+      ...common('available', 'reason'), path: opt(rStr('画面の場所')), asOf: opt(rStr('数えた日')), note: opt(rStr('額に必ず添える断り')),
+      months: opt(rArr(rObj({ month: rStr('月（YYYY-MM）', { label: true }), ...SUM }, '月 1 つ'), '月ごとの見込み')),
+      quarter: opt(rObj(SUM, '今月から 3 か月の合計')), year: opt(rObj({ from: rStr('年度の初めの月'), to: rStr('年度の終わりの月'), ...SUM }, '今の年度の合計')),
+      left: opt(rArr(rStr('分け方と件数'), '合計に入れていない商談')),
+      deals: opt(rArr(rObj({
+        account: rStr('お客様', { label: true }), title: rStr('商談'), month: rStr('まとまる見込みの月'), amount: opt(rNum('額（円・税込）')), estimated: rBool('額が推定か'),
+        probability: rNum('確度（%）'), basis: rStr('確度の根拠'), weighted: rNum('見込みに入れた額（円）'), path: rStr('お客様の画面'),
+      }, '商談 1 件'), '見込みの大きい商談')),
+    },
+  },
+  async invoke(args, ctx) {
+    const service = await serviceOf(ctx);
+    if (!service) return UNAVAILABLE;
+    const { forecast: f, deals, partial } = await service.forecast(who(ctx));
+    const sum = (s: { won: number; forecast: number; estimated: number; all: number }) => ({ total: s.won + s.forecast, won: s.won, forecast: s.forecast, estimated: s.estimated, best: s.won + s.all });
+    const month = str(args['month']);
+    const list = deals.filter((d) => (MONTH.test(month) ? d.month === month : !d.won));
+    return {
+      available: true, asOf: f.asOf, path: '/crm/deals',
+      note: ['税込。予想で、決まった売上ではない', ...(partial ? ['見られる商談だけの合計'] : [])].join('。'),
+      months: f.months.map((m) => ({ month: m.month, ...sum(m) })), quarter: sum(f.quarter), ...(f.year ? { year: { from: f.year.from, to: f.year.to, ...sum(f.year) } } : {}),
+      left: leftText(f),
+      deals: list.slice(0, 10).map((d) => ({
+        account: d.accountName, title: d.title, month: d.month, ...(d.amount === null ? {} : { amount: d.amount }), estimated: d.estimated,
+        probability: d.probability, basis: d.basis, weighted: d.weighted, path: crmAccountPath(d.accountId),
+      })),
+    };
+  },
+};
+
+/**
+ * 月に 1 度の営業の振り返りを読む（「先月の振り返りを見せて」「最近まとまらない理由は？」。第60.18.4節）。
+ *
+ * @remarks 危険度 `read`。見せる人を決めたお客様の商談は入っていない。人ごとの成績は出さない
+ */
+export const crmReview: Tool = {
+  name: 'crm.review',
+  risk: 'read',
+  activityLabel: '営業の振り返りを見ています',
+  helpText: '月に 1 度の営業の振り返り（まとまった数と割合・理由・来月に試すこと）を返します',
+  description: '営業の振り返りを返す。month（YYYY-MM）を省けばいちばん新しい月。figures は数字、text は振り返りの全文（Markdown）、months は読める月',
+  args: { properties: { month: { type: 'string', description: '見たい月（YYYY-MM。省けばいちばん新しい月）' } } },
+  returns: {
+    properties: {
+      ...common('available', 'reason'), path: opt(rStr('画面の場所')), title: opt(rStr('題名', { label: true })), figures: opt(rArr(rStr('数字の文'), 'その月の数字')),
+      text: opt(rStr('振り返りの全文')), months: opt(rArr(rStr('月（YYYY-MM）'), '読める月（新しい順）')),
+    },
+  },
+  async invoke(args, ctx) {
+    const service = await serviceOf(ctx);
+    if (!service) return UNAVAILABLE;
+    const month = str(args['month']);
+    const months = await service.reviewMonths(ctx.tenantId);
+    const r = await service.review(ctx.tenantId, MONTH.test(month) ? month : undefined);
+    if (!r) return { available: false, reason: months.length ? 'その月の振り返りはありません' : '営業の振り返りはまだありません（月の初めに、先月の分を作ります）', months };
+    return { available: true, title: reviewTitle(r.month), figures: figureLines(r.figures), text: reviewMarkdown(r), months, path: reviewPath(r.month) };
+  },
+};
+
+/**
+ * 売上の見込みで使う、決算の月を覚える（「うちは 9 月決算」。第60.18.3節）。
+ *
+ * @remarks 危険度 `write-internal`。会計を使っている会社では、会計の年度に合わせるので覚えない
+ */
+export const crmFiscalYear: Tool = {
+  name: 'crm.fiscal_year',
+  risk: 'write-internal',
+  activityLabel: '決算の月を覚えています',
+  helpText: '売上の見込みを年度で出すための、決算の月を覚えます',
+  description: '会社の決算の月を覚える（売上の見込みを年度で出すのに使う）。closingMonth は決算の月（9 月決算なら 9）',
+  args: { properties: { closingMonth: { type: 'number', description: '決算の月（1〜12）' } }, required: ['closingMonth'] },
+  returns: { properties: { ...common('available', 'reason'), startMonth: opt(rNum('年度の始まりの月')) } },
+  async invoke(args, ctx) {
+    const service = await serviceOf(ctx);
+    if (!service) return UNAVAILABLE;
+    const closing = num(args['closingMonth']) ?? 0;
+    const r = await service.setFiscalStart(who(ctx), closing === 12 ? 1 : closing >= 1 && closing < 12 ? closing + 1 : 0);
+    return r.ok ? { available: true, startMonth: r.month } : { available: false, reason: r.reason };
+  },
+};
+
 /**
  * メールと予定をお客様の記録に使うかを変える（「お客様とのメールは記録しないで」。第60.5.2節）。
  *
@@ -798,4 +907,4 @@ export const crmFollowupSent: Tool = {
 };
 
 /** お客様との関係のツール（組み込みのツールに足す）。 */
-export const CRM_TOOLS: Tool[] = [crmFind, crmFollowups, crmLog, crmDealUpdate, crmPipeline, crmFollowupDone, crmAccountUpdate, crmVisibility, crmRelate, crmManagers, crmStages, crmConsent, crmFollowupContext, crmFollowupDraft, crmFollowupSent];
+export const CRM_TOOLS: Tool[] = [crmFind, crmFollowups, crmLog, crmDealUpdate, crmPipeline, crmFollowupDone, crmAccountUpdate, crmVisibility, crmRelate, crmManagers, crmStages, crmForecast, crmReview, crmFiscalYear, crmConsent, crmFollowupContext, crmFollowupDraft, crmFollowupSent];

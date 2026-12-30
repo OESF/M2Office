@@ -8,7 +8,7 @@
 
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { BK_ACTION_LABELS, BK_LIMITS, bkMonthEnd, type BkSource } from '@m2office/shared';
+import { BK_ACTION_LABELS, BK_LIMITS, bkMonthEnd, type BkOutlookDeals, type BkSource } from '@m2office/shared';
 import type { AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
 import { receiptKind, receiptLimit, receiptResponse } from './expenses.js';
@@ -52,6 +52,14 @@ export function accountingRoute(deps: AppDeps) {
     if (!('error' in r)) return c.json(r, ok);
     const e = String(r.error);
     return c.json(r, e.endsWith('見つかりません') ? 404 : REFUSED.test(e) ? 403 : 400);
+  };
+  /** 見ている年度の、今月から先の商談の見込み。商談が無い・顧客管理を使えない・年度が過ぎているときは何も返さない。 */
+  const dealsOf = async (w: { tenantId: string; userId: string }, o: { from: string; to: string }): Promise<{ deals?: BkOutlookDeals }> => {
+    if (!(await deps.crm.access(w.tenantId, w.userId).catch(() => null))) return {};
+    const f = await deps.crm.forecast(w).catch(() => null);
+    const months = f?.forecast.months.filter((m) => m.month >= f.forecast.asOf.slice(0, 7) && m.month >= o.from && m.month <= o.to) ?? [];
+    if (!f || !months.some((m) => m.forecast > 0 || m.all > 0)) return {};
+    return { deals: { months: months.map((m) => ({ month: m.month, forecast: m.forecast, all: m.all })), partial: f.partial } };
   };
   const bytesOf = async (c: Context<AppEnv>) => new Uint8Array(await c.req.arrayBuffer());
 
@@ -151,7 +159,15 @@ export function accountingRoute(deps: AppDeps) {
 
   // ---- 年度の見込みと、特例の比べ（第58.21節） ------------------------------------------------------
 
-  app.get('/outlook', async (c) => send(c, await service.outlook.view(who(c), c.req.query('year'))));
+  /**
+   * 年度の見込み。顧客管理も使える人には、商談の見込みを月ごとに添える（税込。計算には入れない。仕様書 第60.18.9節）。
+   * 見られない商談があれば、除いたことを `partial` で返す。
+   */
+  app.get('/outlook', async (c) => {
+    const r = await service.outlook.view(who(c), c.req.query('year'));
+    if ('error' in r) return send(c, r);
+    return send(c, { ...r, ...(await dealsOf(who(c), r.outlook)) });
+  });
   /** 予定・選んだ特例・質問への答えを残す（本文 `{ year, answers: { plans?, chosen?, facts? } }`）。帳簿は変えない。 */
   app.put('/outlook', async (c) => { const b = await body(c); return send(c, await service.outlook.save(who(c), b['year'], b['answers'])); });
   /** 言葉から、予定の案を作る（本文 `{ text }`）。残さない。 */

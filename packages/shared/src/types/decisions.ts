@@ -98,11 +98,11 @@ export type DecisionLean = 'con' | 'pro' | 'even' | 'open';
 export const DECISION_LEAN_LABELS: Record<DecisionLean, string> = { con: '慎重が優勢', pro: '推進が優勢', even: '互角', open: '決着前' };
 
 /** 材料の種類。 */
-export type DecisionMaterialKind = 'attachment' | 'company' | 'knowledge' | 'data' | 'drive' | 'human' | 'books';
+export type DecisionMaterialKind = 'attachment' | 'company' | 'knowledge' | 'data' | 'drive' | 'human' | 'books' | 'sales';
 
 /** 材料の種類の名前。 */
 export const DECISION_MATERIAL_KIND_LABELS: Record<DecisionMaterialKind, string> = {
-  attachment: '添付', company: '会社情報', knowledge: '会社の知識', data: '社内のデータ', drive: 'ドライブ', human: '経営者の発言', books: '会社の数字',
+  attachment: '添付', company: '会社情報', knowledge: '会社の知識', data: '社内のデータ', drive: 'ドライブ', human: '経営者の発言', books: '会社の数字', sales: '営業の数字',
 };
 
 /**
@@ -282,6 +282,8 @@ export interface DecisionSession {
   costJpy: number | null;
   /** 帳簿の数字の扱い */
   books: DecisionBooksUse;
+  /** 営業の数字（顧客管理）の扱い。`off` でない相談は、顧客管理を使える人にだけ共有できる（第60.18.9節） */
+  sales: DecisionBooksUse;
   /** 共有した人 */
   sharedWith: string[];
   createdAt: string;
@@ -324,6 +326,8 @@ export interface DecisionStartInput {
   fileIds?: string[];
   /** 帳簿の数字を使うか（省けば使う。始めた人が帳簿を見られないときは、使うと書いても使わない。第58.25.4節） */
   books?: boolean;
+  /** 営業の数字を使うか（省けば使う。始めた人が顧客管理を使えないときは使わない。第60.18.9節） */
+  sales?: boolean;
 }
 
 /** 共有の相手に選べる人。`reason` があれば、その相談では選べない。 */

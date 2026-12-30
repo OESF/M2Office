@@ -622,11 +622,11 @@ class RunContext {
     const row = await this.store.createTurn(this.tenantId, this.sessionId, { debate: 0, turn: 0, stage: 'report', issue: null, role: 'judge' });
     const text = await this.stream(row.id, [
       { role: 'system', content: JUDGE_SYSTEM },
-      { role: 'user', content: reportAsk({ context, crossCheck: fresh.crossCheck, comparison: comparisonText, books: fresh.books === 'used' }) },
+      { role: 'user', content: reportAsk({ context, crossCheck: fresh.crossCheck, comparison: comparisonText, books: fresh.books === 'used', sales: fresh.sales === 'used' }) },
     ], 'advanced');
     await this.store.setTurn(this.tenantId, row.id, { text, done: true });
     // 会社の数字を使った相談では、報告の額も材料と突き合わせる（率と月数は、判定の役の案として書かせているので見ない）
-    const allowed = fresh.books === 'used' ? (await this.numbersFor()).allowed : null;
+    const allowed = fresh.books === 'used' || fresh.sales === 'used' ? (await this.numbersFor()).allowed : null;
     const sections = splitReport(text).map((x) => {
       const unverified = allowed ? ungroundedSentences(x.body, allowed, true) : [];
       return unverified.length ? { ...x, unverified } : x;

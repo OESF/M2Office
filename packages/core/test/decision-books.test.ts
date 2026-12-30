@@ -10,7 +10,7 @@ import pg from 'pg';
 import { BK_WHAT_IF_NONE, DEFAULT_TENANT_SETTINGS, type BkWhatIf, type DecisionMaterial } from '@m2office/shared';
 import {
   DECISION_GATHER_TOOLS, DecisionRunner, DecisionService, MemoryDecisionStore, PostgresDecisionStore, decisionReportContent, inBooks, materialsText, ungroundedSentences,
-  type DecisionBooksPort, type DecisionStore, type LlmProvider, type LlmRequest, type Repository,
+  type DecisionBooksPort, type DecisionSalesPort, type DecisionStore, type LlmProvider, type LlmRequest, type Repository,
 } from '../src/index.js';
 import { askTopic, checkConditions, topicTable } from '../src/accounting/decision-material.js';
 import type { CostShape } from '../src/accounting/calc.js';
@@ -119,7 +119,7 @@ function debater(seen: string[]): LlmProvider {
   return { name: 'fake', complete, async completeStream(r, on) { const x = await complete(r); on(x.text); return x; } };
 }
 
-async function setup(store: DecisionStore = new MemoryDecisionStore()) {
+async function setup(store: DecisionStore = new MemoryDecisionStore(), sales?: DecisionSalesPort) {
   const seen: string[] = [];
   const llm = debater(seen);
   const c = await company({ docs: DOCS, llm });
@@ -132,7 +132,7 @@ async function setup(store: DecisionStore = new MemoryDecisionStore()) {
     getUserSettings: async () => ({ notifications: { kinds: {} } }), createNotification: async (n: object) => { notes.push(n); }, appendAudit: async (a: object) => { audits.push(a); }, getFile: async () => null,
   } as unknown as Repository;
   const books: DecisionBooksPort = c.service.decisionBooks;
-  const service = new DecisionService({ store, repo, files: {} as FileStore, llmFor: async () => llm, books });
+  const service = new DecisionService({ store, repo, files: {} as FileStore, llmFor: async () => llm, books, ...(sales ? { sales } : {}) });
   const gathered: unknown[] = [];
   // 材料集めの業務の代わり。会社の数字は、この外で足される
   (service as unknown as { gather: unknown }).gather = async (...a: unknown[]) => { gathered.push(a[2]); return { materials: [{ no: 0, kind: 'company', title: '会社情報', source: '', summary: '青葉', ok: true }], missing: ['粗利', '競合の値段'] }; };
@@ -225,6 +225,44 @@ test('見せる範囲: 見られない人の相談には数字が入らず、共
   assert.ok((await s.service.detail(s.as('acc'), id))!.materials.some((m) => m.kind === 'books'));
 });
 
+test('営業の数字: 顧客管理を使える人の相談にだけ入り、使った相談は、使える人にだけ共有できる。外せば開けない', async () => {
+  let can = ['ceo', 'other'];
+  let list = [{ title: '営業の数字: 売上の見込み', summary: '- 今月から 3 か月: 1,234,000 円' }];
+  const sales: DecisionSalesPort = { canView: async (w) => can.includes(w.userId), viewers: async () => can, materials: async () => list };
+  const s = await setup(new MemoryDecisionStore(), sales);
+  const { id } = await s.service.start(s.as('ceo'), { topic: '営業の人を 1 人増やすか', turns: 1, books: false });
+  await assert.rejects(s.service.share(s.as('ceo'), id, ['acc']), /顧客管理を使える人にだけ/);
+  await s.run();
+  const d = (await s.service.detail(s.as('ceo'), id))!;
+  assert.deepEqual([d.session.books, d.session.sales], ['off', 'used']);
+  assert.equal(d.materials.filter((m) => m.kind === 'sales').length, 1);
+  assert.ok(s.seen.some((x) => x.includes('予想であって決まった売上ではない')), '報告で、予想だと断らせる');
+  assert.ok(JSON.stringify(s.audits).includes('"sales":true') && !JSON.stringify(s.audits).includes('1,234,000'));
+  assert.deepEqual((await s.service.people(s.as('ceo'), id)).filter((x) => x.reason).map((x) => x.id), ['acc', 'hr']);
+  await s.service.share(s.as('ceo'), id, ['other']);
+  assert.ok(await s.service.detail(s.as('other'), id));
+  can = [];
+  assert.equal(await s.service.detail(s.as('other'), id), null);
+  assert.equal(await s.service.count(s.as('other')), 0);
+  assert.ok(await s.service.detail(s.as('ceo'), id), '始めた人は見続けられる');
+  // 帳簿と営業の両方を使った相談は、両方を見られる人にだけ
+  can = ['ceo', 'other'];
+  const both = await s.service.start(s.as('ceo'), { topic: '10% 値上げしたい', turns: 1 });
+  await s.run();
+  await assert.rejects(s.service.share(s.as('ceo'), both.id, ['acc']), /顧客管理を使える人にだけ/);
+  await assert.rejects(s.service.share(s.as('ceo'), both.id, ['other']), /帳簿を見られる人にだけ/);
+  // 使わないと決めた・使えない・商談が無い
+  const off = await s.service.start(s.as('ceo'), { topic: '移転するか', turns: 1, books: false, sales: false });
+  const none = await s.service.start(s.as('hr'), { topic: '移転するか', turns: 1, sales: true });
+  await s.run();
+  for (const [u, x] of [['ceo', off.id], ['hr', none.id]] as const) assert.equal((await s.service.detail(s.as(u), x))!.session.sales, 'off');
+  list = [];
+  const empty = await s.service.start(s.as('ceo'), { topic: '移転するか', turns: 1, books: false });
+  await s.run();
+  assert.equal((await s.service.detail(s.as('ceo'), empty.id))!.session.sales, 'off', '商談が無ければ使わなかったことにする');
+  await s.service.share(s.as('ceo'), empty.id, ['acc']);
+});
+
 test('締めた月が無ければ使わず、「材料に無いもの」に出し、ふつうの相談として共有できる', async () => {
   const s = await setup();
   s.c.store.listPeriods = async () => [];
@@ -239,21 +277,26 @@ test('締めた月が無ければ使わず、「材料に無いもの」に出�
 const APP = process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office';
 const OWNER = process.env['DATABASE_OWNER_URL'] ?? 'postgres://m2office:m2office@localhost:3105/m2office';
 
-dbTest('置き場（PostgreSQL）: 帳簿の数字の扱い・印・材料の種類を残し、見られない人の一覧から除く', { url: OWNER, migration: 258, ready: (c) => c.query('select books from decision_sessions limit 0') }, async () => {
+dbTest('置き場（PostgreSQL）: 帳簿と営業の数字の扱い・印・材料の種類を残し、見られない人の一覧から除く', { url: OWNER, migration: 297, ready: (c) => c.query('select books, sales from decision_sessions limit 0') }, async () => {
   const owner = new pg.Pool({ connectionString: OWNER, max: 2 });
   const t = `t-dcb-${randomUUID().slice(0, 8)}`;
   const store = new PostgresDecisionStore(APP);
   try {
     await owner.query('INSERT INTO tenants (id, name, subdomain) VALUES ($1, $1, $1)', [t]);
-    const s = await store.create(t, { createdBy: 'a', topic: 'x', turns: 1, crossCheck: false, fileIds: [], books: 'asked' });
-    assert.equal(s.books, 'asked');
+    const s = await store.create(t, { createdBy: 'a', topic: 'x', turns: 1, crossCheck: false, fileIds: [], books: 'asked', sales: 'off' });
+    assert.deepEqual([s.books, s.sales], ['asked', 'off']);
     await store.update(t, s.id, { books: 'used' });
     await store.setShares(t, s.id, ['b'], 'a');
     await store.addMaterials(t, s.id, [{ no: 1, kind: 'books', title: '会社の数字', source: '会計', summary: '1 円', ok: true }]);
     await store.upsertClaims(t, s.id, [{ code: 'A1-1', debate: 1, turnId: 'x', role: 'con', issue: 'i', kind: 'new', target: null, grounds: [], gist: '', body: '', state: 'standing', stateReason: '', refutedBy: null, pivot: false, unverified: true }]);
     assert.deepEqual([(await store.get(t, s.id))!.books, (await store.claims(t, s.id))[0]!.unverified, (await store.materials(t, s.id))[0]!.kind], ['used', true, 'books']);
-    assert.deepEqual([await store.count(t, 'b'), await store.count(t, 'b', false), await store.count(t, 'a', false)], [1, 0, 1]);
+    assert.deepEqual([await store.count(t, 'b'), await store.count(t, 'b', { books: false }), await store.count(t, 'a', { books: false, sales: false })], [1, 0, 1]);
     assert.deepEqual([(await store.list(t, 'b')).length, (await store.list(t, 'b', { books: false })).length], [1, 0]);
+    // 営業の数字だけを使った相談は、顧客管理を使えるかだけで決まる
+    await store.update(t, s.id, { books: 'off', sales: 'used' });
+    await store.addMaterials(t, s.id, [{ no: 2, kind: 'sales', title: '営業の数字', source: '顧客管理', summary: '1 円', ok: true }]);
+    assert.deepEqual([await store.count(t, 'b', { books: false }), await store.count(t, 'b', { sales: false }), (await store.list(t, 'b', { books: false, sales: true })).length], [1, 0, 1]);
+    assert.deepEqual([(await store.get(t, s.id))!.sales, (await store.materials(t, s.id)).at(-1)!.kind], ['used', 'sales']);
   } finally {
     await owner.query('DELETE FROM tenants WHERE id = $1', [t]);
     await owner.end();

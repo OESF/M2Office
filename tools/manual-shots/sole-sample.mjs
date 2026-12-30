@@ -62,7 +62,7 @@ export async function soleShop() {
   ok(await service.setShare(who, { accountId: 'rent', party: '見本不動産', label: '店の家賃', basis: '全額を事業に使う', businessPct: 100, fromYear: 2026 }));
   const app = new Hono();
   app.use('*', async (x, next) => { x.set('ctx', { tenant: { id: T }, user: { id: ME.id } }); await next(); });
-  app.route('/v1/accounting', accountingRoute({ accounting: service }));
+  app.route('/v1/accounting', accountingRoute({ accounting: service, crm: { access: async () => null } }));
   return async ({ path, method, body }) => {
     if (path.startsWith('/v1/law-gaps')) return { status: 200, type: 'application/json', body: '{"rows":[]}' };
     if (!path.startsWith('/v1/accounting')) return { status: 404, type: 'application/json', body: '{}' };

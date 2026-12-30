@@ -7,11 +7,13 @@
  */
 
 import {
+  type CrmReview,
   CONTRACT_KIND_LABELS, CONTRACT_STATUS_LABELS, CONTRACT_UNKNOWN_LABELS, DECISION_ROLE_LABELS, INQUIRY_CHANNEL_LABELS, INQUIRY_STATUS_LABELS,
   INQUIRY_TEMPERATURE_LABELS, REPORT_MAP_SOURCE_LINE, SUBSIDY_FIT_LABELS, SUBSIDY_KIND_LABELS, SUBSIDY_STATUS_LABELS,
   type Artifact, type Brief, type Competitor, type CompetitorReport, type Contract, type DecisionDetail, type Inquiry, type Reservation,
   type Subsidy, type WebReviewNumber, type WebReviewReport,
 } from '@m2office/shared';
+import { reviewMarkdown, reviewTitle } from '../crm/forecast.js';
 import { INCIDENT_IMPACT_LABEL, serviceIncidentsOf, type ServiceReport } from '../ops/incidents.js';
 
 /** 文書として書き出す中身（本文は Markdown）。 */
@@ -259,6 +261,11 @@ export function webReviewContent(r: WebReviewReport): ExportDocContent {
   if (r.figures.missing.length) lines.push(`取得できなかったもの: ${r.figures.missing.join('／')}`, '');
   lines.push('数字は Google アナリティクスと Search Console の値から M2Office が計算したものです。文は AI が書いたものです。');
   return { kind: 'doc', title: `Web の月の便り（${monthLabel(r.month)}）`, body: lines.join('\n'), ai: true, feature: 'Webの分析', path: '/web-review' };
+}
+
+/** 月に 1 度の営業の振り返り（第60.18.4節）。画面と同じ本文を使う。 */
+export function crmReviewContent(r: CrmReview): ExportDocContent {
+  return { kind: 'doc', title: reviewTitle(r.month), body: reviewMarkdown(r), ai: !!r.text, feature: '顧客管理', path: `/crm/review/${r.month}` };
 }
 
 /** 朝・週のブリーフ（第52.9節 段 2）。 */

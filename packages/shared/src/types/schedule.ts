@@ -53,7 +53,7 @@ export interface Schedule {
  * `memo` は秘書のメモの知らせと催促（仕様書 第10.17.3節）。本人が時刻を決めた知らせは、Chat の控える時にも届ける（Q-401）。
  * `law` は制度の変更の知らせ（税・社会保険・労務。仕様書 第59.12.7節）。
  */
-export type NotificationKind = 'brief' | 'run' | 'approval' | 'failure' | 'security' | 'inventory' | 'attendance' | 'signage' | 'inquiry' | 'competitor' | 'announcement' | 'webReview' | 'column' | 'contract' | 'reservation' | 'subsidy' | 'decision' | 'member' | 'print' | 'usage' | 'usageSelf' | 'effect' | 'knowledgeGap' | 'notice' | 'machine' | 'service' | 'support' | 'library' | 'mail' | 'site' | 'memo' | 'extension' | 'reception' | 'expense' | 'accounting' | 'crm' | 'project' | 'company-rule' | 'law';
+export type NotificationKind = 'brief' | 'run' | 'approval' | 'failure' | 'security' | 'inventory' | 'attendance' | 'signage' | 'inquiry' | 'competitor' | 'announcement' | 'webReview' | 'column' | 'contract' | 'reservation' | 'subsidy' | 'decision' | 'member' | 'print' | 'usage' | 'usageSelf' | 'effect' | 'knowledgeGap' | 'notice' | 'machine' | 'service' | 'support' | 'library' | 'mail' | 'site' | 'memo' | 'extension' | 'reception' | 'expense' | 'accounting' | 'crm' | 'crmReview' | 'project' | 'company-rule' | 'law';
 
 /**
  * 朝のブリーフ・週次ブリーフの 1 回分（仕様書 第9.5.5.1.2節、Q-246）。本人が受け取る成果物として、実行の記録と同じ期間残す。

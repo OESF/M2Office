@@ -30,6 +30,19 @@ export interface DecisionBooksPort {
   topic(who: { tenantId: string; userId: string }, topic: string, said: string[]): Promise<DecisionBooksMaterial>;
 }
 
+/** 顧客管理に頼めること（営業の数字。第60.18.9節）。文は顧客管理のプログラムが作ったまま受け取る。 */
+export interface DecisionSalesPort {
+  /** その人が、いま顧客管理を使えるか。 */
+  canView(who: { tenantId: string; userId: string }): Promise<boolean>;
+  /** いま顧客管理を使える人の ID。 */
+  viewers(tenantId: string): Promise<string[]>;
+  /** 見込み・まとまる割合・まとまらない理由・止まっている商談。商談が無ければ空。 */
+  materials(who: { tenantId: string; userId: string }): Promise<{ title: string; summary: string }[]>;
+}
+
+/** 材料集めの AI が「無い」と書いた材料のうち、営業の数字にあるもの。 */
+export const inSales = (missing: string): boolean => /商談|受注の見込み|売上の見込み|成約|失注/.test(missing) && !/ごと|別|商品|品目|製品|店舗|メニュー/.test(missing);
+
 /** 材料集めの AI が「無い」と書いた材料のうち、会社の数字にあるもの。商品ごと・店ごとのものは、帳簿に無いので残す。 */
 export const inBooks = (missing: string): boolean => /粗利|原価|利益|固定費|動かない費用|変動費|人件費|手元|現金|資金|損益|売上の推移/.test(missing) && !/ごと|別|商品|品目|製品|店舗|メニュー/.test(missing);
 
@@ -51,8 +64,8 @@ export function ungroundedSentences(text: string, allowed: string[], yenOnly = f
   });
 }
 
-/** 根拠に会社の数字を挙げているか。 */
+/** 根拠に会社の数字（帳簿か営業）を挙げているか。 */
 export const citesBooks = (grounds: string[], materials: DecisionMaterial[]): boolean => {
-  const books = new Set(materials.filter((m) => m.kind === 'books').map((m) => m.no));
+  const books = new Set(materials.filter((m) => m.kind === 'books' || m.kind === 'sales').map((m) => m.no));
   return grounds.some((g) => { const n = /材料\s*(\d+)/.exec(g); return !!n && books.has(Number(n[1])); });
 };
