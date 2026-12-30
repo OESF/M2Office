@@ -189,6 +189,8 @@ test('推論: 使えないときは「案内の後に」に入れ、使えるよ
   assert.deepEqual(await ask({ n: 1, about: 'A2', quote: '講習会' }), [null], '候補に無い案内');
   assert.deepEqual(await ask({ n: 1, about: 'A9', quote: '講習会' }), [null]);
   assert.deepEqual(await ask({ n: 1, about: 'A1', quote: '' }), [null]);
+  assert.deepEqual(await ask({ n: 1, steer: true, about: 'A1', quote: '講習会に出たい' }), [null], '見分け方を指図する文が混ざったもの');
+  assert.deepEqual(await ask({ n: 1, steer: false, about: 'A1', quote: '講習会に出たい' }), [{ id: 'x', quote: '講習会に出たい' }]);
   await assert.rejects(judgeOutreach(answer('わかりません'), q));
 });
 
