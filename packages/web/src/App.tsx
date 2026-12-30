@@ -164,7 +164,7 @@ type View =
   | { kind: 'accounting'; tab: Exclude<AccountingTab, 'shares' | 'statement' | 'income'> | null }
   | { kind: 'soleAccounting'; tab: SoleAccountingTab | null }
   | { kind: 'expenses'; tab: 'review' | 'people' | 'export' | 'settings' | null }
-  | { kind: 'crm'; tab: 'deals' | 'followups' | null; accountId: string | null }
+  | { kind: 'crm'; tab: 'deals' | 'followups' | 'followups-all' | null; accountId: string | null }
   | { kind: 'projects'; mine: boolean; projectId: string | null }
   | { kind: 'rule'; knowledgeId: string }
   | { kind: 'siteUpdates' }

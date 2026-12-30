@@ -18,7 +18,7 @@ import { JinglePlayer } from './signage-audio.js';
 import { api, ApiError, describeError, importLossOf, type ImportedExtension, type ImportLoss, type AccessOptions, type CommunityExtensionView, type CrewFilesView, type ExtCompanySettings, type ExtensionTemplateView, type ExtensionView, type HrProposalField, type ScopeValue, type TemplateShareDraftView, type WebReviewSetupView } from './api.js';
 import {
   INVENTORY_FEATURES, SIGNAGE_DEFAULT_COLOR, SIGNAGE_JINGLES, type HrSettings, type InventoryBookingSource, type InventoryFeature, type InventorySettings,
-  type SignageSettings, type SignageSound, COLUMN_INDUSTRIES, COLUMN_RULE_SET_LABELS, COLUMN_PLAN_FREQUENCY_LABELS, type ColumnPlanFrequency, type ColumnBgmTrack, type WebColumnSettings, COMPETITORS_AUTO_RANGE, COMPETITORS_NOTIFY_MAX, COMPETITOR_WATCH_LABELS, competitorAutoMax, competitorWatch, competitorsMax, type CompetitorSettings, type AnnouncementSettings, type ContractSettings, type SalesDocsSettings, type MemberSettings, type WebReviewSettings, crewFileKind, crewFileStarter, guessCrewIcon, isCrewIcon, type CrewStarterContext } from '@m2office/shared';
+  type SignageSettings, type SignageSound, COLUMN_INDUSTRIES, COLUMN_RULE_SET_LABELS, COLUMN_PLAN_FREQUENCY_LABELS, type ColumnPlanFrequency, type ColumnBgmTrack, type WebColumnSettings, COMPETITORS_AUTO_RANGE, COMPETITORS_NOTIFY_MAX, CRM_MANAGERS_MAX, COMPETITOR_WATCH_LABELS, competitorAutoMax, competitorWatch, competitorsMax, type CompetitorSettings, type AnnouncementSettings, type ContractSettings, type SalesDocsSettings, type MemberSettings, type WebReviewSettings, crewFileKind, crewFileStarter, guessCrewIcon, isCrewIcon, type CrewStarterContext } from '@m2office/shared';
 import { HelpTip, Markdown } from './help.js';
 import { Icon } from './nav.js';
 import { SITE_CHAT_STATUS_LABEL } from './SiteChat.js';
@@ -748,6 +748,7 @@ function InstalledCard({ item: x, busy, focused = false, options, onChanged, onT
       {x.webReview && on && <WebReviewFields settings={x.webReview} busy={busy} onChanged={onChanged} />}
       {x.contracts && on && <ContractStorageFields settings={x.contracts} busy={busy} onChanged={onChanged} />}
       {x.salesDocs && on && <SalesDocsFields settings={x.salesDocs} busy={busy} onChanged={onChanged} />}
+      {x.crm && on && <CrmFields managers={x.crm.managers} busy={busy} onChanged={onChanged} />}
       {x.subsidies && on && <SubsidyFields settings={x.subsidies} busy={busy} onChanged={onChanged} />}
       {x.members && on && <MemberFields settings={x.members} busy={busy} onChanged={onChanged} />}
       {/* 会社ごとの設定（仕様書 第54.7.1節）。秘書に頼んでも入れられる */}
@@ -1720,6 +1721,35 @@ function SalesDocsFields({ settings, busy, onChanged }: { settings: SalesDocsSet
   return (
     <div className="small ext-inventory">
       <label className="check"><input type="checkbox" checked={settings.mailIntake} disabled={busy || working} onChange={(e) => toggle(e.target.checked)} />メールに届いた注文書を受注に入れる</label>
+      {error && <p className="error">{error}</p>}
+    </div>
+  );
+}
+
+/**
+ * 顧客管理の設定（仕様書 第60.18.8節）。営業の責任者を選ぶ。選ばなければ会社の管理者が受け持つ。
+ * 顧客管理を使えない人を選ぶと、サーバーが理由を返す。
+ */
+function CrmFields({ managers, busy, onChanged }: { managers: string[]; busy: boolean; onChanged: () => void }) {
+  const [users, setUsers] = useState<{ id: string; name: string }[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    api.admin.users().then((r) => setUsers(r.items.filter((u) => u.status === 'active').map((u) => ({ id: u.id, name: u.displayName || u.email })))).catch((e) => setError(describeError(e, '利用者を読めませんでした')));
+  }, []);
+  const chosen = managers.filter((id) => !users || users.some((u) => u.id === id));
+  const toggle = (id: string, on: boolean) => {
+    api.admin.setCrmManagers(on ? [...chosen, id] : chosen.filter((x) => x !== id)).then(() => { setError(null); onChanged(); }).catch((e) => setError(describeError(e, '変えられませんでした')));
+  };
+  return (
+    <div className="small ext-inventory">
+      <div className="row wrap">
+        <span>営業の責任者: {users && chosen.length === 0 && <span className="muted">会社の管理者</span>}</span>
+        {users?.map((u) => (
+          <label key={u.id} className="check">
+            <input type="checkbox" checked={chosen.includes(u.id)} disabled={busy || (!chosen.includes(u.id) && chosen.length >= CRM_MANAGERS_MAX)} onChange={(e) => toggle(u.id, e.target.checked)} />{u.name}
+          </label>
+        ))}
+      </div>
       {error && <p className="error">{error}</p>}
     </div>
   );

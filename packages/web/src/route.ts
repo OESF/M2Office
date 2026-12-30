@@ -43,7 +43,7 @@ export type Route =
   | { kind: 'reception'; tab: 'records' | 'settings' | null; checkinId: string | null }
   | { kind: 'expenses'; tab: 'review' | 'people' | 'export' | 'settings' | null }
   /** お客様との関係（仕様書 第60章）。`tab` は商談（deals）・フォロー（followups）。`accountId` があればお客様 1 件。 */
-  | { kind: 'crm'; tab: 'deals' | 'followups' | null; accountId: string | null }
+  | { kind: 'crm'; tab: 'deals' | 'followups' | 'followups-all' | null; accountId: string | null }
   /** プロジェクト管理（仕様書 第62章）。`mine` は自分の作業。`projectId` があればプロジェクト 1 件。 */
   | { kind: 'projects'; mine: boolean; projectId: string | null }
   /** 決めた会社の決まりを読むページ（仕様書 第63.8節）。`/rules/{社内規程の ID}`。 */
@@ -110,6 +110,8 @@ export function parseRoute(pathname: string): Route {
     const a = id(rest[0]);
     return a && rest.length === 1 ? { kind: 'crm', tab: null, accountId: a } : { kind: 'unknown' };
   }
+  // 全員のフォロー（営業の責任者への知らせから開く。仕様書 第60.18.8節）
+  if (head === 'crm' && second === 'followups' && rest.length === 1 && rest[0] === 'all') return { kind: 'crm', tab: 'followups-all', accountId: null };
   if (rest.length > 0) return { kind: 'unknown' };
   switch (head) {
     case undefined: return { kind: 'home' };
@@ -181,7 +183,7 @@ export function routePath(route: Route): string {
     case 'expenses': return route.tab ? `/expenses/${route.tab}` : '/expenses';
     case 'rule': return `/rules/${enc(route.knowledgeId)}`;
     case 'projects': return route.projectId ? `/projects/${enc(route.projectId)}` : route.mine ? '/projects/mine' : '/projects';
-    case 'crm': return route.accountId ? `/crm/accounts/${enc(route.accountId)}` : route.tab ? `/crm/${route.tab}` : '/crm';
+    case 'crm': return route.accountId ? `/crm/accounts/${enc(route.accountId)}` : route.tab === 'followups-all' ? '/crm/followups/all' : route.tab ? `/crm/${route.tab}` : '/crm';
     case 'reception': return route.checkinId ? `/reception/checkins/${enc(route.checkinId)}` : route.tab ? `/reception/${route.tab}` : '/reception';
     case 'siteUpdates': return '/site-updates';
     case 'decisions': return route.decisionId ? `/decisions/${enc(route.decisionId)}` : '/decisions';

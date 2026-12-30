@@ -6,7 +6,10 @@
  * 並べ忘れは `test/describe-choices.test.ts` が見つける。
  */
 
-import { COMPANY_RULE_LABELS, CRM_ACCOUNT_STATUS_LABELS, CRM_LOST_REASON_LABELS, LIBRARY_SHARE_LABELS, PROJECT_STATUS_LABELS } from '@m2office/shared';
+import { COMPANY_RULE_LABELS, CRM_ACCOUNT_STATUS_LABELS, CRM_LOST_REASON_LABELS, CRM_RELATION_LABELS, LIBRARY_SHARE_LABELS, PROJECT_STATUS_LABELS } from '@m2office/shared';
+
+/** お客様から見て、相手の会社が何に当たるか。 */
+const CRM_RELATION_NAMES: Record<string, string> = Object.fromEntries(Object.entries(CRM_RELATION_LABELS).map(([k, v]) => [k, v.label]));
 
 const STYLES = { real: 'リアル', illustration: 'イラスト', anime: 'アニメ', fantasy: 'ファンタジー' };
 const UNITS = { unit: '使う単位', pack: '仕入れの単位' };
@@ -55,7 +58,9 @@ const LABELS: Record<string, Record<string, string>> = {
   'crm.log.outcome': { won: 'まとまった', lost: 'まとまらなかった' },
   'crm.deal_update.outcome': { won: 'まとまった', lost: 'まとまらなかった' },
   'crm.deal_update.lostReason': CRM_LOST_REASON_LABELS,
-  'crm.followup_done.action': { done: '済ませる', add: '足す', quiet: '当分作らない' },
+  'crm.followup_done.action': { done: '済ませる', add: '足す', quiet: '当分作らない', assign: '担当を替える' },
+  'crm.log.relationKind': CRM_RELATION_NAMES,
+  'crm.relate.kind': CRM_RELATION_NAMES,
   'crm.account_update.action': { update: '直す', merge: 'まとめる', separate: '分ける' },
   'crm.account_update.status': CRM_ACCOUNT_STATUS_LABELS,
   'crm.visibility.action': { show: '見る', only: 'この人たちだけに見せる', add: '見せる人を足す', remove: '見せる人から外す', company: '会社で共有に戻す' },

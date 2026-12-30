@@ -24,6 +24,11 @@ export const followup = (id, accountId, accountName, title, dueOn, o = {}) => ({
 export const event = (id, kind, label, at, summary, userName = ME.name) => ({ id, accountId: 'a1', dealId: null, kind, label, at, direction: 'out', summary, source: 'talk', sourceId: '', userId: userName ? ME.id : '', userName });
 
 export const KOMUTEN = account('a1', '見本工務店', { summary: '倉庫の改修を相談中。来月に予算が決まる見込み。決めるのは社長。' });
+/** 見本工務店と、ほかの会社との関係。 */
+export const RELATIONS = [
+  { id: 'r1', label: '親会社', accountId: null, name: '見本ホールディングス', source: 'cards' },
+  { id: 'r2', label: '紹介してくれた先', accountId: 'a4', name: '見本物流', source: 'talk' },
+];
 export const deals = [
   deal('d1', 'a1', '見本工務店', { title: '倉庫の改修', stage: 'propose', amount: 800000, amountBasis: '会話から（推定）', probability: 40, expectedOn: '2027-01-31', nextStep: '予算が決まったら見積を出す' }),
   deal('d2', 'a2', 'サンプル精機', { title: '事務所の空調の入れ替え', stage: 'quote', amount: 1450000, amountEstimated: false, amountBasis: '見積書の合計', probability: 60, expectedOn: '2027-01-15', nextStep: '見積の返事をうかがう' }),

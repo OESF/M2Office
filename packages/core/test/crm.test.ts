@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import pg from 'pg';
 import { DEFAULT_TENANT_SETTINGS, DEFAULT_USER_SETTINGS, type Notification, type TenantSettings } from '@m2office/shared';
 import {
-  BUILTIN_TOOLS, CRM_PACKAGE, CrmService, PERSONAL_MAIL_DOMAINS, emailsIn, MemoryCrmStore, PostgresCrmStore, addressKeyOf, ambiguousPairs, nameKeyOf, pairsToJudge, personKeyOf, phoneKeyOf, projectSourceOf,
+  BUILTIN_TOOLS, CRM_PACKAGE, CrmService, PERSONAL_MAIL_DOMAINS, emailsIn, MemoryCrmStore, PostgresCrmStore, addressKeyOf, ambiguousPairs, nameKeyOf, pairsToJudge, personKeyOf, phoneKeyOf, projectSourceOf, saveRelation,
   type CrmSourceContact, type CrmSourceDoc, type CrmSourceInquiry, type CrmSourceOrder, type Repository, type ToolContext,
 } from '../src/index.js';
 import { dbTest } from './db.js';
@@ -22,7 +22,7 @@ const T = 't1';
 
 function setup(opts: { enabled?: boolean; admin?: boolean; llm?: (prompt: string) => string } = {}) {
   let clock = NOW;
-  let settings: TenantSettings = { ...DEFAULT_TENANT_SETTINGS, crm: { enabled: opts.enabled ?? true } };
+  let settings: TenantSettings = { ...DEFAULT_TENANT_SETTINGS, crm: { enabled: opts.enabled ?? true, managers: [] } };
   const users = [
     { id: 'u1', email: 'u1@alpha.example.jp', displayName: '佐藤 花子', roles: ['member'], status: 'active' },
     { id: 'u2', email: 'u2@alpha.example.jp', displayName: '鈴木 次郎', roles: ['member'], status: 'active' },
@@ -37,6 +37,7 @@ function setup(opts: { enabled?: boolean; admin?: boolean; llm?: (prompt: string
     listUsers: async () => users,
     findUserById: async (_t: string, id: string) => users.find((u) => u.id === id) ?? null,
     getTenantSettings: async () => settings,
+    saveTenantSettings: async (_t: string, section: keyof TenantSettings, value: never) => { settings = { ...settings, [section]: value }; },
     listGroups: async () => groups,
     listUserGroupIds: async (_t: string, id: string) => groups.filter((g) => g.memberIds.includes(id)).map((g) => g.id),
     getUserSettings: async () => DEFAULT_USER_SETTINGS,
@@ -47,17 +48,20 @@ function setup(opts: { enabled?: boolean; admin?: boolean; llm?: (prompt: string
     contacts: [] as CrmSourceContact[], docs: [] as CrmSourceDoc[], orders: [] as CrmSourceOrder[], inquiries: [] as CrmSourceInquiry[],
     threads: [] as { threadId: string; from: string; subject: string; summary: string; lastAt: string; sentAt: string | null; sentTo: string; recipients: { to: string[]; cc: string[] }; lastMessageId: string; updatedAt: string }[],
     optedOut: new Set<string>(),
+    minutes: [] as { id: string; title: string; body: string; at: string }[],
+    closed: new Set<string>(),
   };
   const prompts: string[] = [];
   const store = new MemoryCrmStore(() => clock);
   const service = new CrmService({
     store, repo, now: () => clock,
     sources: {
-      contacts: async () => src.contacts, docs: async () => src.docs, orders: async () => src.orders, inquiries: async () => src.inquiries, parties: async () => parties,
+      contacts: async () => src.contacts, docs: async () => src.docs, orders: async () => src.orders, inquiries: async () => src.inquiries, parties: async () => parties, minutes: async () => src.minutes,
       optedOut: async (_t, emails) => new Set(emails.filter((e) => src.optedOut.has(e))),
     },
     llmFor: async () => (opts.llm ? ({ complete: async (r: { messages: { content: string }[] }) => { prompts.push(r.messages[0]!.content); return { text: opts.llm!(r.messages[0]!.content) }; } }) as never : null),
     mail: { threadsSince: async () => src.threads } as never,
+    closedOn: async (_t, day) => src.closed.has(day),
   });
   return {
     service, store, repo, src, users, groups, parties, notes, audits, prompts,
@@ -625,4 +629,267 @@ test('束ね方: 代表の電話か住所が同じお客様を、手がかりを
   assert.equal(s.prompts.length, 1, '答えた組は読み直さない');
   const many = Array.from({ length: 6 }, (_, i) => ({ id: `x${i}`, nameKey: `会社${i}${'あいうえおか'[i]}`, kind: 'company', phoneKeys: ['0312345678'], addressKeys: [] }));
   assert.equal(pairsToJudge(many, new Set(), 100).filter((p) => p.why.includes('phone')).length, 0, '大きなビルや代行の番号は組にしない');
+});
+
+// ───────────────────────── 段 2 の順 2: 兆し・議事録・関係・期限を過ぎたフォロー（第60.18.5〜60.18.8節） ─────────────────────────
+
+type Read = NonNullable<CrmSourceInquiry['readings']>[number];
+const inquiry = (o: Partial<CrmSourceInquiry> & { id: string }): CrmSourceInquiry => ({
+  name: '山田 太郎', company: '株式会社見本商事', email: 'yamada@mihon.example', summary: '納品が遅いとのお叱り', status: 'open',
+  firstAt: '2026-12-20T23:00:00.000Z', lastAt: '2026-12-20T23:00:00.000Z', receivedBy: 'mailbox', replies: [], ...o,
+});
+const read = (o: Partial<Read> & { id: string }): Read => ({ at: '2026-12-20T23:00:00.000Z', summary: '納品が遅いとのお叱り', first: true, signal: null, fresh: false, ...o });
+const DAY_MS = 86_400_000;
+
+test('兆し: 不満は主な担当へのフォローにして、その日のうちに 1 度だけ知らせる。窓口の名前を担当にしない', async () => {
+  const s = setup();
+  s.src.contacts = [contact({ id: 'c1' })];
+  await s.service.sync(T);
+  s.src.inquiries = [inquiry({ id: 'i1', readings: [read({ id: 'e1', signal: 'unhappy' })] })];
+  await s.service.sync(T);
+  const [f, ...rest] = await s.service.followups(who());
+  assert.equal(rest.length, 0);
+  assert.equal(f?.title, '不満の声に応える');
+  assert.equal(f?.dueOn, '2026-12-21');
+  assert.equal(f?.ownerId, 'u1');
+  assert.deepEqual(s.notes.map((n) => [n.userId, n.title]), [['u1', '株式会社見本商事様から、強い不満の声が届きました']]);
+  assert.equal((await s.service.deals(who())).deals.length, 0, '苦情から商談を作らない');
+  await s.service.sync(T);
+  await s.service.patrolFollowups(T);
+  assert.equal(s.notes.length, 1, '同じことを重ねて知らせない');
+  // 3 日答えていなくても「返事をする」を重ねない
+  s.setClock(new Date(NOW.getTime() + 4 * DAY_MS));
+  await s.service.patrolFollowups(T);
+  assert.equal((await s.service.followups(who(), { all: true })).length, 1);
+  // 返事をしたら済む
+  s.src.inquiries = [inquiry({ id: 'i1', readings: [read({ id: 'e1', signal: 'unhappy' })], replies: [{ id: 'r1', sentAt: '2026-12-24T00:00:00.000Z', sentBy: 'u1', summary: 'お詫び' }] as never })];
+  await s.service.sync(T);
+  await s.service.patrolFollowups(T);
+  assert.equal((await s.service.followups(who(), { all: true })).length, 0);
+});
+
+test('兆し: 受けた人が担当なら知らせを重ねない。返事をした後・古いもの・片付けたものは知らせない', async () => {
+  const s = setup();
+  s.src.contacts = [contact({ id: 'c1' })];
+  s.src.inquiries = [inquiry({ id: 'i1', receivedBy: 'u1', readings: [read({ id: 'e1', signal: 'cancel' })] })];
+  await s.service.sync(T);
+  assert.equal(s.notes.length, 0);
+  assert.equal((await s.service.followups(who()))[0]?.title, '解約・取りやめの話に応える');
+  const quiet = async (o: Partial<CrmSourceInquiry>, r: Partial<Read> = {}) => {
+    const q = setup();
+    q.src.contacts = [contact({ id: 'c1' })];
+    q.src.inquiries = [inquiry({ id: 'i1', readings: [read({ id: 'e1', signal: 'unhappy', ...r })], ...o })];
+    await q.service.sync(T);
+    return q.notes.length + (await q.service.followups(who(), { all: true })).length;
+  };
+  assert.equal(await quiet({ replies: [{ id: 'r1', sentAt: '2026-12-21T00:00:00.000Z', sentBy: 'u1', summary: '' }] as never }), 0, '返事をした後');
+  assert.equal(await quiet({ firstAt: '2026-12-01T00:00:00.000Z' }, { at: '2026-12-01T00:00:00.000Z' }), 0, '古いもの');
+  assert.equal(await quiet({ status: 'done' }), 0, '済んだもの');
+});
+
+test('兆し: 担当がいなければ管理者に知らせる。見せる人を決めたお客様は、見られない人に知らせない', async () => {
+  const s = setup({ admin: true });
+  s.src.inquiries = [inquiry({ id: 'i1', readings: [read({ id: 'e1', signal: 'unhappy' })] })];
+  await s.service.sync(T);
+  assert.deepEqual(s.notes.map((n) => n.userId), ['boss']);
+  const v = setup({ admin: true });
+  v.src.contacts = [contact({ id: 'c1' })];
+  await v.service.sync(T);
+  const id = (await v.service.listAccounts(who())).accounts[0]!.id;
+  assert.ok((await v.service.setVisibility(who('u1'), id, { groups: [], users: [] })).ok);
+  v.src.inquiries = [inquiry({ id: 'i1', receivedBy: 'u2', readings: [read({ id: 'e1', signal: 'unhappy' })] })];
+  await v.service.sync(T);
+  assert.deepEqual(v.notes.map((n) => n.userId), ['u1']);
+  v.setClock(new Date(NOW.getTime() + 20 * DAY_MS));
+  await v.service.patrolFollowups(T);
+  assert.ok(v.notes.every((n) => n.userId === 'u1'), '期限を過ぎても、見られない管理者には知らせない');
+});
+
+test('問い合わせから商談: 新しい相談だけ作り、別の相談なら動いている商談があっても分ける。見立てが無ければ今までどおり', async () => {
+  const s = setup();
+  s.src.contacts = [contact({ id: 'c1' })];
+  const first = read({ id: 'e1', summary: '見積もりのお願い', fresh: true });
+  s.src.inquiries = [inquiry({ id: 'i1', summary: '見積もりのお願い', readings: [first] })];
+  assert.equal((await s.service.sync(T)).deals, 1);
+  s.src.inquiries = [inquiry({ id: 'i1', summary: '見積もりのお願い', readings: [first, read({ id: 'e2', first: false, at: '2026-12-21T00:00:00.000Z', summary: '納期の質問' })] })];
+  assert.equal((await s.service.sync(T)).deals, 0, '続きの連絡では作らない');
+  s.src.inquiries.push(inquiry({ id: 'i2', summary: '別の店舗の相談', readings: [read({ id: 'e3', summary: '別の店舗の相談', fresh: true })] }));
+  assert.equal((await s.service.sync(T)).deals, 1, '別の相談は分ける');
+  s.src.inquiries.push(inquiry({ id: 'i3', summary: '読めなかった連絡' }));
+  assert.equal((await s.service.sync(T)).deals, 0, '見立てが無ければ、動いている商談があるときは作らない');
+  const { deals } = await s.service.deals(who());
+  assert.deepEqual(deals.map((d) => d.title).sort(), ['別の店舗の相談', '見積もりのお願い']);
+  assert.ok(deals.every((d) => d.ownerId === 'u1'), '窓口の名前を担当にせず、お客様の担当にする');
+  const d = await s.service.detail(who(), deals[0]!.accountId);
+  assert.equal(d!.events.filter((e) => e.kind === 'inquiry').length, 4);
+  assert.equal((await s.service.sync(T)).events, 0);
+});
+
+test('返事の手がかり: 見られる人にだけ渡し、見込みの額・確度・失注の理由は出さない', async () => {
+  const s = setup();
+  s.src.contacts = [contact({ id: 'c1' })];
+  const lost = quote({ id: 'q2', number: 'Q-2', subject: '看板', outcome: 'lost', outcomeNote: '値段が高いと言われた' });
+  s.src.docs = [lost];
+  await s.service.sync(T);
+  s.src.docs = [lost, quote({ id: 'q1' })];
+  await s.service.sync(T);
+  const from = { company: '', email: 'yamada@mihon.example' };
+  const c = await s.service.replyContext(who(), 'i-new', from);
+  assert.ok(c && c.shared.length > 0);
+  assert.ok(c.internal.some((x) => x.includes('新店舗の内装')));
+  const all = JSON.stringify(c);
+  assert.doesNotMatch(all, /確度|見込み|%/);
+  assert.doesNotMatch(all, /値段が高い/);
+  assert.equal(await s.service.replyContext({ tenantId: T, userId: 'mailbox' }, 'i-new', from), null, '人でない窓口には渡さない');
+  assert.equal(await s.service.replyContext(who(), 'i-new', { company: '知らない会社', email: 'x@other.example' }), null);
+  const id = (await s.service.listAccounts(who())).accounts[0]!.id;
+  await s.service.setVisibility(who('u1'), id, { groups: [], users: [] });
+  assert.equal(await s.service.replyContext(who('u2'), 'i-new', from), null, '見られない人には渡さない');
+  assert.ok(await s.service.replyContext(who('u1'), 'i-new', from));
+});
+
+test('議事録: 題名か参加者で分かるお客様にだけ結び、画面から読める。共有をやめたら読めない', async () => {
+  const s = setup();
+  s.src.contacts = [contact({ id: 'c1' })];
+  await s.service.sync(T);
+  s.src.minutes = [
+    { id: 'k1', title: '見本商事様 打ち合わせ', body: '## 決まったこと\n- 1 月に試作を出す\n', at: '2026-12-20T05:00:00.000Z' },
+    { id: 'k2', title: '社内の定例', body: '見本商事の話も少し出た。', at: '2026-12-20T05:00:00.000Z' },
+  ];
+  await s.service.sync(T);
+  const id = (await s.service.listAccounts(who())).accounts[0]!.id;
+  const got = (await s.service.detail(who(), id))!.events.filter((e) => e.kind === 'minutes');
+  assert.equal(got.length, 1, '本文に名前が出ただけの議事録は付けない');
+  assert.match(got[0]!.summary, /試作/);
+  assert.equal((await s.service.sync(T)).events, 0);
+  assert.match((await s.service.minutes(who(), got[0]!.id))!.body, /試作/);
+  await s.service.setVisibility(who('u1'), id, { groups: [], users: [] });
+  assert.equal(await s.service.minutes(who('u2'), got[0]!.id), null, '見られない人は読めない');
+  s.src.minutes = [];
+  assert.equal(await s.service.minutes(who('u1'), got[0]!.id), null);
+});
+
+test('関係: 会話で結び、両側から見え、違うと言われたら外して AI が結び直さない', async () => {
+  const s = setup({ llm: () => '{"answers":[{"no":1,"kind":"parent"}]}' });
+  s.src.contacts = [contact({ id: 'c1', related: ['見本ホールディングス'] }), contact({ id: 'c2', company: '見本工業', emails: ['a@kogyo.example'] })];
+  await s.service.sync(T);
+  const by = async (name: string) => (await s.service.findAccount(who(), name)).account!;
+  const shoji = await by('見本商事');
+  const kogyo = await by('見本工業');
+  assert.equal(await s.service.judgeRelations(T), 1);
+  assert.equal(await s.service.judgeRelations(T), 0);
+  const rel = async (id: string, u = 'u1') => (await s.service.detail(who(u), id))!.relations.map((r) => `${r.label}: ${r.name}`);
+  assert.deepEqual(await rel(shoji.id), ['親会社: 見本ホールディングス']);
+  assert.equal((await s.service.findAccount(who(), '見本ホールディングス')).account, null, 'お客様は作らない');
+  assert.ok((await s.service.relate(who(), shoji.id, { name: '見本工業', kind: 'referrer' })).ok);
+  assert.deepEqual(await rel(kogyo.id), ['紹介した先: 株式会社見本商事']);
+  // 見せないお客様との関係は、名前も出さない
+  await s.service.updateAccount(who(), kogyo.id, { ownerId: 'u2' });
+  assert.ok((await s.service.setVisibility(who('u2'), kogyo.id, { groups: [], users: [] })).ok);
+  assert.deepEqual(await rel(shoji.id), ['親会社: 見本ホールディングス']);
+  assert.equal((await rel(shoji.id, 'u2')).length, 2);
+  assert.equal((await s.service.relate(who('u1'), shoji.id, { name: '見本工業', kind: 'agent' })).ok, false);
+  assert.ok((await s.service.relate(who(), shoji.id, { name: '見本ホールディングス', remove: true })).ok);
+  assert.equal(await s.service.judgeRelations(T), 0);
+  assert.deepEqual(await rel(shoji.id), []);
+  assert.equal((await s.service.relate(who(), shoji.id, { name: '見本ホールディングス', remove: true })).ok, false);
+});
+
+test('期限を過ぎたフォロー: 3 営業日で担当にもう一度、7 営業日で営業の責任者に週 1 回まとめて。人の名前は書かない', async () => {
+  const s = setup({ admin: true });
+  s.src.contacts = [contact({ id: 'c1' })];
+  await s.service.sync(T);
+  const id = (await s.service.listAccounts(who())).accounts[0]!.id;
+  await s.service.addFollowup(who(), id, { title: '見積もりの返事を聞く', dueOn: '2026-12-21' });
+  await s.service.patrolFollowups(T);
+  const count = (u: string, re: RegExp) => s.notes.filter((n) => n.userId === u && re.test(n.title)).length;
+  assert.equal(count('u1', /お客様のフォローが 1 件/), 1);
+  const at = async (d: string) => { s.setClock(new Date(`${d}T01:00:00Z`)); await s.service.patrolFollowups(T); };
+  s.src.closed.add('2026-12-24');
+  await at('2026-12-24');
+  assert.equal(count('u1', /期限を過ぎた/), 0, '休業の日は数えない');
+  await at('2026-12-25');
+  assert.equal(count('u1', /期限を過ぎた/), 1);
+  await at('2026-12-28');
+  assert.equal(count('u1', /期限を過ぎた/), 1, 'もう一度は 1 回だけ');
+  assert.equal(count('boss', /待っている/), 0);
+  await at('2027-01-08');
+  assert.equal(count('boss', /待っているフォローが 1 件/), 1);
+  assert.doesNotMatch(JSON.stringify(s.notes.filter((n) => n.userId === 'boss')), /佐藤/);
+  await at('2027-01-09');
+  assert.equal(count('boss', /待っている/), 1, '週に 1 回');
+  await at('2027-01-15');
+  assert.equal(count('boss', /待っている/), 2);
+  // 責任者を決めると、その人に届く
+  assert.equal((await s.service.setManagers(who('u1'), ['u2'])).ok, false, '決められるのは管理者だけ');
+  assert.ok((await s.service.setManagers(who('boss'), ['u2'])).ok);
+  assert.equal((await s.service.setManagers(who('boss'), ['u1', 'u2', 'u4', 'boss'])).ok, false, '3 人まで');
+  assert.equal((await s.service.setManagers(who('boss'), ['nobody'])).ok, false);
+  await at('2027-01-22');
+  assert.equal(count('boss', /待っている/), 2);
+  assert.equal(count('u2', /待っている/), 1);
+  // 自分がやる・ほかの人に替える
+  const f = (await s.service.followups(who('u2'), { all: true }))[0]!;
+  const before = s.notes.length;
+  assert.ok((await s.service.assignFollowup(who('u2'), f.id, 'u2')).ok);
+  assert.equal(s.notes.length, before, '自分には知らせない');
+  assert.ok((await s.service.assignFollowup(who('u2'), f.id, 'u4')).ok);
+  assert.equal(s.notes.at(-1)?.userId, 'u4');
+  assert.equal((await s.service.assignFollowup(who('u2'), f.id, 'nobody')).ok, false);
+});
+
+test('ツール: 関係・営業の責任者・担当を替える・話に出た紹介', async () => {
+  const s = setup({ admin: true });
+  s.src.contacts = [contact({ id: 'c1' })];
+  await s.service.sync(T);
+  const ctx = (userId: string) => ({ tenantId: T, userId, repo: s.repo, crm: { service: s.service } }) as unknown as ToolContext;
+  const run = (name: string, args: Record<string, unknown>, u = 'u1') => BUILTIN_TOOLS.find((t) => t.name === name)!.invoke(args, ctx(u)) as Promise<Record<string, unknown>>;
+  const linked = await run('crm.relate', { account: '見本商事', other: '見本ホールディングス', kind: 'parent' });
+  assert.deepEqual(linked['relations'], ['親会社: 見本ホールディングス']);
+  assert.deepEqual((await run('crm.find', { account: '見本商事' }))['relations'], ['親会社: 見本ホールディングス']);
+  const logged = await run('crm.log', { account: '見本商事', summary: '見本工業さんの紹介で相談', relationName: '見本工業', relationKind: 'referrer', followupTitle: '資料を送る', followupDueOn: '2026-12-25' });
+  assert.equal(logged['available'], true);
+  assert.equal(logged['relationNote'], undefined);
+  assert.equal(((await run('crm.find', { account: '見本商事' }))['relations'] as string[]).length, 2);
+  assert.equal((await run('crm.managers', { members: ['鈴木'] }))['done'], false, '管理者だけ');
+  assert.deepEqual((await run('crm.managers', { members: ['鈴木'] }, 'boss'))['managers'], ['鈴木 次郎']);
+  assert.deepEqual((await run('crm.managers', { reset: true }, 'boss'))['managers'], []);
+  assert.equal((await run('crm.followup_done', { action: 'assign', account: '見本商事', owner: '鈴木さん' }))['count'], 1);
+  assert.equal((await s.service.followups(who('u2')))[0]?.title, '資料を送る');
+});
+
+dbTest('置き場（PostgreSQL）: 関係・もう一度の知らせ・責任者への知らせの日を持つ。まとめても関係が付いてくる', { url: APP, migration: 296, ready: (c) => c.query('select reminded_at, escalated_at from crm_followups limit 0') }, async () => {
+  const store = new PostgresCrmStore(APP);
+  const t = 't-alpha';
+  const tag = `crm-rel-${Date.now()}`;
+  const made: string[] = [];
+  const mk = async (name: string) => {
+    const id = await store.createAccount(t, { name: `${tag} ${name}`, nameKey: `${tag}${name}`, domains: [], kana: '', kind: 'company', status: 'prospect', statusByPerson: false, ownerId: 'u1', ownerByPerson: false, industry: '', address: '', website: '', referral: '' });
+    made.push(id);
+    return id;
+  };
+  try {
+    const [a, b, c] = [await mk('甲'), await mk('乙'), await mk('丙')];
+    await saveRelation(store, t, { accountId: a, other: { id: b, name: '乙' }, kind: 'child', source: 'person', sourceId: '' });
+    await saveRelation(store, t, { accountId: a, other: { id: null, name: `${tag} 丁` }, kind: 'referrer', source: 'talk', sourceId: '' });
+    const of = async (tenant: string, id: string) => (await store.relations(tenant)).filter((r) => r.accountId === id);
+    assert.equal((await of(t, a)).length, 2);
+    assert.equal((await of('t-beta', a)).length, 0, 'ほかの会社には見えない');
+    await store.merge(t, a, c);
+    assert.equal((await of(t, c)).length, 2);
+    const id = await store.createFollowup(t, { accountId: c, dealId: null, title: '電話', reason: '', signal: `t:${tag}`, dueOn: '2026-12-01', ownerId: '', origin: 'ai', needsContact: false, draft: null });
+    const at = '2026-12-21T01:00:00.000Z';
+    await store.updateFollowup(t, id!, { remindedAt: at, escalatedAt: at });
+    const f = (await store.listFollowups(t, { open: true, limit: 5000 })).find((x) => x.id === id);
+    assert.equal(new Date(f!.remindedAt!).toISOString(), at);
+    assert.ok(Date.parse((await store.lastEscalatedAt(t))!) >= Date.parse(at));
+  } finally {
+    const c = new pg.Client({ connectionString: APP });
+    await c.connect();
+    await c.query(`select set_config('app.tenant_id', $1, false)`, [t]);
+    await c.query('delete from crm_consents where tenant_id = $1 and user_id = $2', [t, 'u9']).catch(() => undefined);
+    await c.query('delete from crm_accounts where tenant_id = $1 and id = any($2)', [t, made]).catch(() => undefined);
+    await c.end();
+    await store.close();
+  }
 });

@@ -50,7 +50,7 @@ export function crmRoute(deps: AppDeps) {
   app.get('/', async (c) => {
     const w = who(c);
     const users = (await deps.repo.listUsers(w.tenantId)).filter((u) => u.status === 'active').map((u) => ({ id: u.id, name: u.displayName || u.email }));
-    return c.json({ consent: await service.consent(w), stages: await service.stages(w.tenantId), users });
+    return c.json({ me: w.userId, consent: await service.consent(w), stages: await service.stages(w.tenantId), users });
   });
 
   /** お客様の一覧（今動くべき順）。 */
@@ -206,6 +206,23 @@ export function crmRoute(deps: AppDeps) {
     const b = await body(c);
     const ok = await service.finishFollowup(who(c), id, b['drop'] === true ? 'dropped' : 'person', str(b['note']));
     return ok ? c.json({ ok: true }) : c.json({ error: 'フォローが見つからないか、済んでいます' }, 404);
+  });
+
+  /** フォローの担当を替える（`ownerId` を省けば「自分がやる」。第60.18.8節）。 */
+  app.post('/followups/:id/owner', async (c) => {
+    const id = c.req.param('id');
+    if (!ID.test(id)) return badId(c);
+    const given = str((await body(c))['ownerId']);
+    if (given && !ID.test(given)) return c.json({ error: '担当が読めません' }, 400);
+    const r = await service.assignFollowup(who(c), id, given || who(c).userId);
+    return r.ok ? c.json({ ok: true }) : c.json({ error: r.reason }, 409);
+  });
+
+  /** お客様に結んだ議事録を読む（いまも会社で共有しているものだけ。第60.18.6節）。 */
+  app.get('/events/:id/minutes', async (c) => {
+    const id = c.req.param('id');
+    const m = ID.test(id) ? await service.minutes(who(c), id) : null;
+    return m ? c.json(m) : c.json({ error: '議事録が見つからないか、会社での共有をやめています' }, 404);
   });
 
   /** フォローを足す。 */

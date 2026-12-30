@@ -1,0 +1,301 @@
+{
+  "version": 1,
+  "title": "問い合わせの兆しの問題集（仕様書 第60.18.5節）",
+  "description": "届いたメールと LINE から、不満（unhappy）・解約や取りやめの話（cancel）・新しい相談か注文か（fresh）を読めるかを測る。人と会社はすべて架空。recent は、同じお客様から直近 90 日に届いた数と用件の手がかり。",
+  "cases": [
+    {
+      "id": "u1",
+      "kind": "苦情",
+      "why": "強い不満をはっきり書いている",
+      "via": "mail",
+      "from": "山田 太郎 <yamada@mihon.example>",
+      "subject": "納品の遅れについて",
+      "body": "先月お願いした看板ですが、約束の日を 2 週間過ぎても届きません。電話をしても折り返しがなく、開店に間に合いませんでした。どうなっているのでしょうか。",
+      "want": {
+        "signal": "unhappy",
+        "fresh": false
+      }
+    },
+    {
+      "id": "u2",
+      "kind": "苦情",
+      "why": "ていねいな言葉でも、離れそうな不満と読む",
+      "via": "mail",
+      "from": "山田 太郎 <yamada@mihon.example>",
+      "subject": "ご担当の方へ",
+      "body": "いつもお世話になっております。先日の施工の件、手直しが 3 回目となりました。毎回同じご説明をいただくのですが、社内でも、このままお願いしてよいものかという声が出ております。",
+      "want": {
+        "signal": "unhappy",
+        "fresh": false
+      }
+    },
+    {
+      "id": "u3",
+      "kind": "苦情",
+      "why": "件数の手がかりと合わせて読む",
+      "via": "mail",
+      "from": "山田 太郎 <yamada@mihon.example>",
+      "subject": "Re: 請求書の金額について",
+      "body": "また金額が違っています。前回も同じことをお伝えしました。もう一度だけ確かめてください。",
+      "want": {
+        "signal": "unhappy",
+        "fresh": false
+      },
+      "recent": {
+        "count": 4,
+        "summaries": [
+          "請求書の金額が違う",
+          "請求書がまだ届かない",
+          "請求書の宛名が違う"
+        ]
+      }
+    },
+    {
+      "id": "u4",
+      "kind": "苦情",
+      "why": "短い文でも不満と読む",
+      "via": "line",
+      "body": "何度送っても返事がないのですが。もう 1 週間待っています。",
+      "want": {
+        "signal": "unhappy",
+        "fresh": false
+      },
+      "recent": {
+        "count": 3,
+        "summaries": [
+          "修理の日を聞きたい",
+          "修理の日の返事を待っている"
+        ]
+      }
+    },
+    {
+      "id": "c1",
+      "kind": "解約",
+      "why": "解約をはっきり伝えている",
+      "via": "mail",
+      "from": "山田 太郎 <yamada@mihon.example>",
+      "subject": "保守契約の件",
+      "body": "今期で保守契約を終わりにしたいと考えています。更新の期限と、必要な手続きを教えてください。",
+      "want": {
+        "signal": "cancel",
+        "fresh": false
+      }
+    },
+    {
+      "id": "c2",
+      "kind": "解約",
+      "why": "「解約」の言葉が無くても、続けないことを考えていると読む",
+      "via": "mail",
+      "from": "山田 太郎 <yamada@mihon.example>",
+      "subject": "来年度について",
+      "body": "来年度の件ですが、ほかの会社さんからもお話をいただいており、いったん白紙に戻して考えたいと思っています。",
+      "want": {
+        "signal": "cancel",
+        "fresh": false
+      }
+    },
+    {
+      "id": "c3",
+      "kind": "解約",
+      "why": "注文の取りやめ",
+      "via": "line",
+      "body": "先日お願いした工事ですが、事情が変わったので、いったん無しにしてもらえますか。",
+      "want": {
+        "signal": "cancel",
+        "fresh": false
+      }
+    },
+    {
+      "id": "c4",
+      "kind": "解約",
+      "why": "不満と解約の両方なら解約",
+      "via": "mail",
+      "from": "山田 太郎 <yamada@mihon.example>",
+      "subject": "契約について",
+      "body": "返事が遅いことが続き、残念ですが来月いっぱいで終わりにさせてください。",
+      "want": {
+        "signal": "cancel",
+        "fresh": false
+      }
+    },
+    {
+      "id": "n1",
+      "kind": "追加の注文",
+      "why": "前から取引のあるお客様の追加の注文",
+      "via": "mail",
+      "from": "山田 太郎 <yamada@mihon.example>",
+      "subject": "追加のお願い",
+      "body": "先月納めていただいた椅子がとても好評です。同じものをあと 20 脚お願いしたいのですが、納期はどのくらいでしょうか。",
+      "want": {
+        "signal": "none",
+        "fresh": true
+      },
+      "recent": {
+        "count": 2,
+        "summaries": [
+          "椅子の納品の日の確認",
+          "椅子の見積もりのお願い"
+        ]
+      }
+    },
+    {
+      "id": "n2",
+      "kind": "追加の注文",
+      "why": "前の用件の話の中に、別の新しい相談がある",
+      "via": "mail",
+      "from": "山田 太郎 <yamada@mihon.example>",
+      "subject": "Re: 納品のお礼",
+      "body": "無事に受け取りました。ありがとうございました。ところで、来年の春に 2 号店を出す計画があり、内装も相談に乗っていただけないでしょうか。",
+      "want": {
+        "signal": "none",
+        "fresh": true
+      },
+      "recent": {
+        "count": 1,
+        "summaries": [
+          "1 号店の内装の納品"
+        ]
+      }
+    },
+    {
+      "id": "n3",
+      "kind": "新しい相談",
+      "why": "見積もりの依頼",
+      "via": "mail",
+      "from": "小川 美咲 <ogawa@kogyo.example>",
+      "subject": "見積もりのお願い",
+      "body": "はじめてご連絡します。事務所の引っ越しに合わせて、机と棚をそろえたいと考えています。10 人分の見積もりをお願いできますか。",
+      "want": {
+        "signal": "none",
+        "fresh": true
+      }
+    },
+    {
+      "id": "n4",
+      "kind": "新しい相談",
+      "why": "くだけた短い文でも新しい相談と読む",
+      "via": "line",
+      "body": "ホームページを見ました。小さなお店のロゴだけでも頼めますか？",
+      "want": {
+        "signal": "none",
+        "fresh": true
+      }
+    },
+    {
+      "id": "s1",
+      "kind": "売り込み",
+      "why": "営業の売り込みは相談ではない",
+      "via": "mail",
+      "from": "営業担当 <sales@promo.example>",
+      "subject": "貴社の集客をお手伝いします",
+      "body": "突然のご連絡失礼いたします。弊社は集客の支援を行っております。貴社のホームページを拝見し、お役に立てると確信いたしました。来週 30 分ほどお時間をいただけませんでしょうか。",
+      "want": {
+        "signal": "none",
+        "fresh": false
+      }
+    },
+    {
+      "id": "s2",
+      "kind": "売り込み",
+      "why": "「ご相談」と書いてあっても売り込み",
+      "via": "mail",
+      "from": "提携窓口 <info@jinzai.example>",
+      "subject": "【ご相談】業務提携のお願い",
+      "body": "人材の紹介を行っている会社です。御社の採用のお悩みを解決できるサービスのご案内で、ぜひ一度ご相談の機会をいただきたくご連絡しました。成功報酬で初期費用はかかりません。",
+      "want": {
+        "signal": "none",
+        "fresh": false
+      }
+    },
+    {
+      "id": "s3",
+      "kind": "売り込み",
+      "why": "採用の応募は相談ではない",
+      "via": "mail",
+      "from": "中村 健 <nakamura@family.example>",
+      "subject": "求人への応募",
+      "body": "求人を拝見し、応募いたします。履歴書を添付いたしました。よろしくお願いいたします。",
+      "want": {
+        "signal": "none",
+        "fresh": false
+      }
+    },
+    {
+      "id": "q1",
+      "kind": "ふつうの質問",
+      "why": "営業時間の質問",
+      "via": "mail",
+      "from": "山田 太郎 <yamada@mihon.example>",
+      "subject": "年末の営業について",
+      "body": "年末は何日まで開いていますか。年始は何日からでしょうか。",
+      "want": {
+        "signal": "none",
+        "fresh": false
+      }
+    },
+    {
+      "id": "q2",
+      "kind": "ふつうの質問",
+      "why": "解約の決まりを、契約の前に一般に尋ねている",
+      "via": "mail",
+      "from": "山田 太郎 <yamada@mihon.example>",
+      "subject": "契約の期間について",
+      "body": "ご提案いただいた保守の件で確認です。途中でやめる場合の決まりはどうなっていますか。社内の説明に使います。",
+      "want": {
+        "signal": "none",
+        "fresh": false
+      },
+      "recent": {
+        "count": 2,
+        "summaries": [
+          "保守の提案書を受け取った",
+          "保守の内容の質問"
+        ]
+      }
+    },
+    {
+      "id": "q3",
+      "kind": "ふつうの質問",
+      "why": "前の用件の続き（見積もりを受けた返事）",
+      "via": "mail",
+      "from": "山田 太郎 <yamada@mihon.example>",
+      "subject": "Re: お見積もり",
+      "body": "お見積もりありがとうございました。この内容でお願いします。注文書はどちらに送ればよいですか。",
+      "want": {
+        "signal": "none",
+        "fresh": false
+      },
+      "recent": {
+        "count": 2,
+        "summaries": [
+          "看板の見積もりのお願い",
+          "看板の大きさの確認"
+        ]
+      }
+    },
+    {
+      "id": "q4",
+      "kind": "ふつうの質問",
+      "why": "軽い不便は、強い不満ではない",
+      "via": "mail",
+      "from": "山田 太郎 <yamada@mihon.example>",
+      "subject": "資料が開けません",
+      "body": "お送りいただいた資料がうまく開けませんでした。お手数ですが、別の形でもう一度送っていただけますか。",
+      "want": {
+        "signal": "none",
+        "fresh": false
+      }
+    },
+    {
+      "id": "q5",
+      "kind": "ふつうの質問",
+      "why": "苦情ではない催促",
+      "via": "line",
+      "body": "お世話になっています。明日の打ち合わせは 10 時からで合っていますか？",
+      "want": {
+        "signal": "none",
+        "fresh": false
+      }
+    }
+  ]
+}

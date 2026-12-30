@@ -85,7 +85,7 @@ export interface CrmLink {
 
 /** 出来事の種類（第60.5.1節）。 */
 export type CrmEventKind =
-  | 'met' | 'mail_in' | 'mail_out' | 'meeting' | 'visit'
+  | 'met' | 'mail_in' | 'mail_out' | 'meeting' | 'minutes' | 'visit'
   | 'inquiry' | 'inquiry_reply' | 'inquiry_done'
   | 'quote' | 'quote_lost' | 'order' | 'delivered'
   | 'contract' | 'talk' | 'followup_done'
@@ -94,7 +94,7 @@ export type CrmEventKind =
 
 /** 出来事の種類の呼び方。 */
 export const CRM_EVENT_KIND_LABELS: Record<CrmEventKind, string> = {
-  met: '名刺を交換した', mail_in: 'メールが届いた', mail_out: 'メールを送った', meeting: '打ち合わせ', visit: '来社した',
+  met: '名刺を交換した', mail_in: 'メールが届いた', mail_out: 'メールを送った', meeting: '打ち合わせ', minutes: '議事録ができた', visit: '来社した',
   inquiry: '問い合わせが届いた', inquiry_reply: '問い合わせに返事をした', inquiry_done: '問い合わせが済んだ',
   quote: '見積書を出した', quote_lost: '見積が失注になった', order: '受注した', delivered: '納めた',
   contract: '契約を結んだ', talk: '話した', followup_done: 'フォローを済ませた',
@@ -277,14 +277,47 @@ export interface CrmFollowup {
 /** メールと予定をお客様の記録に使うかの、本人の答え（第60.5.2節）。`unasked` はまだ聞いていない。 */
 export type CrmRecordConsent = 'unasked' | 'yes' | 'no';
 
+/** お客様どうしの関係。相手が何に当たるか（親会社・子会社・紹介してくれた先・代理店。第60.18.7節）。 */
+export type CrmRelationKind = 'parent' | 'child' | 'referrer' | 'agent';
+
+/** 関係の種類のすべて。 */
+export const CRM_RELATION_KINDS: readonly CrmRelationKind[] = ['parent', 'child', 'referrer', 'agent'];
+
+/** 相手が何に当たるかの呼び方。`reverse` は、結んだ相手の側から見たとき。 */
+export const CRM_RELATION_LABELS: Record<CrmRelationKind, { label: string; reverse: string }> = {
+  parent: { label: '親会社', reverse: '子会社' },
+  child: { label: '子会社', reverse: '親会社' },
+  referrer: { label: '紹介してくれた先', reverse: '紹介した先' },
+  agent: { label: '代理店', reverse: '代理店として担当している先' },
+};
+
+/** 関係を結んだ元（名刺の裏の関連会社・秘書への話や「書く」・人が直した）。 */
+export type CrmRelationSource = 'cards' | 'talk' | 'person';
+
+/** お客様 1 件から見た、関係 1 つ（第60.18.7節）。 */
+export interface CrmRelation {
+  id: string;
+  /** 見せる名前（「親会社」「紹介した先」など、このお客様から見た呼び方）。 */
+  label: string;
+  /** 相手のお客様。お客様にいなければ `null` で、名前だけを持つ。 */
+  accountId: string | null;
+  name: string;
+  source: CrmRelationSource;
+}
+
+/** 営業の責任者の数の上限（第60.18.8節）。 */
+export const CRM_MANAGERS_MAX = 3;
+
 /** 会社の設定 `crm`（第60章）。 */
 export interface CrmSettings {
   /** 使うか（既定は切り）。 */
   enabled: boolean;
+  /** 営業の責任者（利用者の ID。{@link CRM_MANAGERS_MAX} 人まで）。空なら会社の管理者が受け持つ（第60.18.8節）。 */
+  managers: string[];
 }
 
 /** 既定（切り）。 */
-export const DEFAULT_CRM_SETTINGS: CrmSettings = { enabled: false };
+export const DEFAULT_CRM_SETTINGS: CrmSettings = { enabled: false, managers: [] };
 
 /** 数の上限。暴走を止めるためだけに大きく置く。 */
 export const CRM_LIMITS = {

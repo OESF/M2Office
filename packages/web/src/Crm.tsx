@@ -6,6 +6,8 @@
  * メールと予定を記録に使うかは、この画面を初めて開いたときに 1 度だけ聞く（第60.5.2節）。あとは秘書に言えば変えられる。
  * 説明文は常には出さない（原則 u11）。結果の知らせは押したボタンの横に出す（原則 u12）。
  * お客様ごとに見せる人を決められる（主な担当と会社の管理者。第60.18.2節）。見せる人に入っていない管理者には、名前と見せる人だけを出す。
+ * ほかのお客様との関係（親会社・紹介してくれた先など）は、お客様の名前の下に 1 行で出す（第60.18.7節）。議事録は経緯の行から開いて読む。
+ * フォローは「自分がやる」か、ほかの人に替えられる（第60.18.8節）。
  * 秘書が記録を直し終えたら読み直す（`changeKey`）。
  */
 
@@ -17,11 +19,12 @@ import {
 import { api, describeError, type CrmAccountDetailView, type CrmAccountRow, type CrmAudienceChoices, type CrmOwnerTotal, type ScopeValue } from './api.js';
 import { PAGE_SIZE, Pager } from './Pager.js';
 import { BackButton } from './back-button.js';
+import { Markdown } from './help.js';
 import { SaveButton, useBriefNote } from './save.js';
 import { ScopeEditor } from './Scope.js';
 
 /** 画面のタブ。 */
-export type CrmTab = 'accounts' | 'deals' | 'followups';
+export type CrmTab = 'accounts' | 'deals' | 'followups' | 'followups-all';
 
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const dayLabel = (d: string) => { const [, m, dd] = d.slice(0, 10).split('-'); return `${Number(m)}/${Number(dd)}`; };
@@ -54,7 +57,7 @@ export function Crm({ tab, accountId, onGo, onOpenRun, changeKey = '' }: {
   onOpenRun: (runId: string) => void;
   changeKey?: string;
 }) {
-  const [overview, setOverview] = useState<{ consent: CrmRecordConsent; stages: CrmStageSet; users: { id: string; name: string }[] } | null>(null);
+  const [overview, setOverview] = useState<{ me: string; consent: CrmRecordConsent; stages: CrmStageSet; users: { id: string; name: string }[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [synced, setSynced] = useState(0);
   useEffect(() => {
@@ -65,7 +68,8 @@ export function Crm({ tab, accountId, onGo, onOpenRun, changeKey = '' }: {
   const key = `${changeKey}|${synced}`;
   if (error) return <p className="error">{error}</p>;
   if (!overview) return <p className="muted">読み込んでいます…</p>;
-  const current = tab ?? 'accounts';
+  const all = tab === 'followups-all';
+  const current = all ? 'followups' : tab ?? 'accounts';
   return (
     <div className="crm">
       {overview.consent === 'unasked' && <ConsentCard onAnswer={(c) => setOverview({ ...overview, consent: c })} />}
@@ -80,7 +84,7 @@ export function Crm({ tab, accountId, onGo, onOpenRun, changeKey = '' }: {
             </div>
             {current === 'accounts' && <AccountList changeKey={key} users={overview.users} onOpen={(id) => onGo(null, id)} />}
             {current === 'deals' && <DealBoard changeKey={key} stages={overview.stages} onOpen={(id) => onGo(null, id)} />}
-            {current === 'followups' && <FollowupList changeKey={key} onOpen={(id) => onGo(null, id)} onOpenRun={onOpenRun} />}
+            {current === 'followups' && <FollowupList key={String(all)} all={all} onAll={(v) => onGo(v ? 'followups-all' : 'followups', null)} me={overview.me} users={overview.users} changeKey={key} onOpen={(id) => onGo(null, id)} onOpenRun={onOpenRun} />}
           </>
         )}
     </div>
@@ -166,7 +170,7 @@ function AccountList({ changeKey, users, onOpen }: { changeKey: string; users: {
 
 /** お客様 1 件（経緯・商談・フォロー・まとめたお客様）。 */
 function AccountView({ id, overview, changeKey, onBack, onOpen, onOpenRun }: {
-  id: string; overview: { stages: CrmStageSet; users: { id: string; name: string }[] }; changeKey: string;
+  id: string; overview: { me: string; stages: CrmStageSet; users: { id: string; name: string }[] }; changeKey: string;
   onBack: () => void; onOpen: (id: string) => void; onOpenRun: (runId: string) => void;
 }) {
   const [d, setD] = useState<CrmAccountDetailView | null>(null);
@@ -230,6 +234,11 @@ function AccountView({ id, overview, changeKey, onBack, onOpen, onOpenRun }: {
         {audience}
         <NoteText note={note} />
       </div>
+      {d.relations.length > 0 && (
+        <div className="row small crm-relations">
+          {d.relations.map((r) => <span key={r.id}>{r.label}: {r.accountId ? <button className="link" onClick={() => onOpen(r.accountId!)}>{r.name}</button> : r.name}</span>)}
+        </div>
+      )}
       {audienceForm}
       {form === 'name' && <RenameAccount name={a.name} onSave={(name) => act(async () => { await api.crm.updateAccount(a.id, { name }); setForm(null); }, '名前を直しました', '直せませんでした')} />}
       {a.summary && <p className="crm-summary">{a.summary}</p>}
@@ -244,7 +253,7 @@ function AccountView({ id, overview, changeKey, onBack, onOpen, onOpenRun }: {
       {open.length > 0 && (
         <section className="crm-stack">
           <h4>フォロー</h4>
-          {open.map((f) => <FollowupRow key={f.id} f={f} onChanged={load} onOpenRun={onOpenRun} />)}
+          {open.map((f) => <FollowupRow key={f.id} f={f} me={overview.me} users={overview.users} onChanged={load} onOpenRun={onOpenRun} />)}
         </section>
       )}
       <div className="row crm-add-followup">
@@ -269,6 +278,7 @@ function AccountView({ id, overview, changeKey, onBack, onOpen, onOpenRun }: {
             <li key={e.id}>
               <span className="small">{when(e.at)}</span> <span className="badge">{e.label}</span> {e.summary}
               {e.userName && <span className="small muted">（{e.userName}）</span>}
+              {e.kind === 'minutes' && <MinutesText eventId={e.id} />}
             </li>
           ))}
         </ul>
@@ -569,8 +579,26 @@ function DealBoard({ changeKey, stages, onOpen }: { changeKey: string; stages: C
   );
 }
 
-/** フォロー 1 件（済んだ・要らない・メールを書く）。 */
-function FollowupRow({ f, onChanged, onOpenRun, onOpen }: { f: CrmFollowup; onChanged: () => void; onOpenRun: (runId: string) => void; onOpen?: () => void }) {
+/** 経緯の議事録を、その場で開いて読む。 */
+function MinutesText({ eventId }: { eventId: string }) {
+  const [body, setBody] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const toggle = () => {
+    setOpen(!open);
+    if (!open && body === null) api.crm.minutes(eventId).then((m) => { setBody(m.body); setError(null); }).catch((e) => setError(describeError(e, '読めませんでした')));
+  };
+  return (
+    <>
+      {' '}<button className="link small" aria-expanded={open} onClick={toggle}>{open ? '閉じる' : '議事録を読む'}</button>
+      {open && error && <p className="error">{error}</p>}
+      {open && body !== null && <div className="card md crm-minutes"><Markdown text={body} lineBreaks /></div>}
+    </>
+  );
+}
+
+/** フォロー 1 件（済んだ・要らない・メールを書く・担当を替える）。 */
+function FollowupRow({ f, me, users, onChanged, onOpenRun, onOpen }: { f: CrmFollowup; me: string; users: { id: string; name: string }[]; onChanged: () => void; onOpenRun: (runId: string) => void; onOpen?: () => void }) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note>(null);
   const run = (fn: () => Promise<unknown>) => {
@@ -584,7 +612,10 @@ function FollowupRow({ f, onChanged, onOpenRun, onOpen }: { f: CrmFollowup; onCh
         <span className={overdue ? 'inquiries-overdue small' : 'small'}>{dayLabel(f.dueOn)}</span>
         {onOpen && <button className="link" onClick={onOpen}>{f.accountName}</button>}
         <strong>{f.title}</strong>
-        {f.ownerName && <span className="small muted">{f.ownerName}</span>}
+        <select className="small" value={f.ownerId} aria-label="フォローの担当" disabled={busy} onChange={(e) => run(() => api.crm.assign(f.id, e.target.value))}>
+          {!users.some((u) => u.id === f.ownerId) && <option value={f.ownerId}>{f.ownerName || '担当なし'}</option>}
+          {users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+        </select>
       </div>
       {f.reason && <p className="small">{f.reason}</p>}
       <div className="row">
@@ -593,6 +624,7 @@ function FollowupRow({ f, onChanged, onOpenRun, onOpen }: { f: CrmFollowup; onCh
         )}
         <button className="btn ghost small" disabled={busy} onClick={() => run(() => api.crm.finish(f.id))}>済んだ</button>
         <button className="btn ghost small" disabled={busy} onClick={() => run(() => api.crm.finish(f.id, true))}>要らない</button>
+        {f.ownerId !== me && <button className="btn ghost small" disabled={busy} onClick={() => run(() => api.crm.assign(f.id))}>自分がやる</button>}
         <NoteText note={note} />
       </div>
     </div>
@@ -600,9 +632,8 @@ function FollowupRow({ f, onChanged, onOpenRun, onOpen }: { f: CrmFollowup; onCh
 }
 
 /** フォローの一覧（自分のもの。全員のものにも切り替えられる）。 */
-function FollowupList({ changeKey, onOpen, onOpenRun }: { changeKey: string; onOpen: (accountId: string) => void; onOpenRun: (runId: string) => void }) {
+function FollowupList({ all, onAll, me, users, changeKey, onOpen, onOpenRun }: { all: boolean; onAll: (all: boolean) => void; me: string; users: { id: string; name: string }[]; changeKey: string; onOpen: (accountId: string) => void; onOpenRun: (runId: string) => void }) {
   const [list, setList] = useState<CrmFollowup[] | null>(null);
-  const [all, setAll] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(() => {
     api.crm.followups({ all }).then((r) => { setList(r.followups); setError(null); }).catch((e) => setError(describeError(e, '読めませんでした')));
@@ -611,12 +642,12 @@ function FollowupList({ changeKey, onOpen, onOpenRun }: { changeKey: string; onO
   return (
     <div className="crm-stack">
       <div className="row inquiries-filter">
-        <button className={all ? 'btn ghost small' : 'btn small'} onClick={() => setAll(false)}>自分</button>
-        <button className={all ? 'btn small' : 'btn ghost small'} onClick={() => setAll(true)}>全員</button>
+        <button className={all ? 'btn ghost small' : 'btn small'} onClick={() => onAll(false)}>自分</button>
+        <button className={all ? 'btn small' : 'btn ghost small'} onClick={() => onAll(true)}>全員</button>
       </div>
       {error && <p className="error">{error}</p>}
       {list && list.length === 0 && <p className="muted">いまやることはありません。</p>}
-      {list?.map((f) => <FollowupRow key={f.id} f={f} onChanged={load} onOpenRun={onOpenRun} onOpen={() => onOpen(f.accountId)} />)}
+      {list?.map((f) => <FollowupRow key={f.id} f={f} me={me} users={users} onChanged={load} onOpenRun={onOpenRun} onOpen={() => onOpen(f.accountId)} />)}
     </div>
   );
 }

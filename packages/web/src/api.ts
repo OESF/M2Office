@@ -13,7 +13,7 @@ import type { CompanyDesignView, LawGap, MailOverview, OnsiteLawWatchView, MailT
 import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from '@m2office/shared';
 import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, ReceptionPurpose, ReceptionResponseKind, ReceptionSettings, ReceptionVisitView } from '@m2office/shared';
 import type { ExpenseCategory, ExpenseFareResult, ExpenseItem, ExpenseOutsidePerson, ExpensePass, ExpensePerson, ExpenseRulesView, ExpensesSettings } from '@m2office/shared';
-import type { CrmAccount, CrmAudience, CrmAccountStatus, CrmDeal, CrmEvent, CrmFollowup, CrmLinkKind, CrmLostReason, CrmManualEventKind, CrmRecordConsent, CrmStageSet } from '@m2office/shared';
+import type { CrmAccount, CrmAudience, CrmAccountStatus, CrmDeal, CrmEvent, CrmFollowup, CrmLinkKind, CrmLostReason, CrmManualEventKind, CrmRecordConsent, CrmRelation, CrmStageSet } from '@m2office/shared';
 import type { BkSoleAnswers, BkSoleChecks, BkSoleStatementView } from '@m2office/shared';
 import type { Project, ProjectAlert, ProjectCalendarChoice, ProjectEvent, ProjectForEmployee, ProjectImpact, ProjectLink, ProjectLinkedInfo, ProjectMember, ProjectPartner, ProjectStatus, ProjectTask, ProjectTaskRef, ProjectTaskStatus, ProjectVisibility } from '@m2office/shared';
 import type { AnyCompanyRuleKind, CompanyRuleAnswer, CompanyRuleDocKind, CompanyRuleDraftView, CompanyRuleReading, CompanyRulesOverview, RuleTermsCheck, WorkRulesForm } from '@m2office/shared';
@@ -1568,6 +1568,8 @@ export interface ExtensionView {
   contracts?: ContractSettings;
   /** 販売の書類と受注（メールに届いた注文書を受注に入れるか。第42.13.1節） */
   salesDocs?: SalesDocsSettings;
+  /** 顧客管理: 営業の責任者（空なら会社の管理者。第60.18.8節）。 */
+  crm?: { managers: string[] };
   /** 補助金・助成金の案内の設定（会社の関心と業種。第39.3節）。補助金・助成金の案内のときだけある。 */
   subsidies?: { interest: string; industry: string; profile: SubsidyProfile | null };
   /** 会員とポイントの設定（第40.4節）。会員とポイントのときだけある。 */
@@ -2836,7 +2838,7 @@ export const api = {
   /** お客様との関係（仕様書 第60章）。記録は AI が付け、人が直すのは名前・状態・担当・商談・同じ会社か別の会社かだけ。 */
   crm: {
     /** メールと予定を使うかの答え・段階の並び・担当の候補。 */
-    overview: () => call<{ consent: CrmRecordConsent; stages: CrmStageSet; users: { id: string; name: string }[] }>('/crm'),
+    overview: () => call<{ me: string; consent: CrmRecordConsent; stages: CrmStageSet; users: { id: string; name: string }[] }>('/crm'),
     accounts: (q: { q?: string; status?: CrmAccountStatus | ''; owner?: string; offset?: number } = {}) => {
       const p = new URLSearchParams();
       if (q.q) p.set('q', q.q);
@@ -2866,6 +2868,10 @@ export const api = {
       call<{ ok: true }>(`/crm/deals/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
     followups: (q: { all?: boolean; done?: boolean } = {}) => call<{ followups: CrmFollowup[] }>(`/crm/followups?${q.all ? 'all=1&' : ''}${q.done ? 'done=1' : ''}`),
     finish: (id: string, drop = false) => call<{ ok: true }>(`/crm/followups/${encodeURIComponent(id)}/done`, { method: 'POST', body: JSON.stringify({ drop }) }),
+    /** フォローの担当を替える（`ownerId` を省けば自分。第60.18.8節）。 */
+    assign: (id: string, ownerId?: string) => call<{ ok: true }>(`/crm/followups/${encodeURIComponent(id)}/owner`, { method: 'POST', body: JSON.stringify(ownerId ? { ownerId } : {}) }),
+    /** お客様に結んだ議事録を読む（第60.18.6節）。 */
+    minutes: (eventId: string) => call<{ title: string; body: string }>(`/crm/events/${encodeURIComponent(eventId)}/minutes`),
     /** フォローのメールを書く（業務「フォローのメール」を始める。送るのは承認の後）。 */
     mail: (id: string) => call<{ runId: string }>(`/crm/followups/${encodeURIComponent(id)}/mail`, { method: 'POST', body: '{}' }),
     setConsent: (choice: 'yes' | 'no', forget = false) => call<{ choice: 'yes' | 'no'; removed: number }>('/crm/consent', { method: 'PUT', body: JSON.stringify({ choice, forget }) }),
@@ -4311,6 +4317,8 @@ export const api = {
       call<{ items: ExtSettingItem[]; missing: string[] }>(`/admin/extensions/${encodeURIComponent(id)}/company-settings`, { method: 'PUT', body: JSON.stringify({ values }) }),
     connectContractStorage: () => call<{ ok: true; folderName: string }>('/admin/extensions/contracts/storage', { method: 'PUT', body: '{}' }),
     /** 販売の書類と受注の、メールに届いた注文書を受注に入れるか（第42.13.1節）。 */
+    /** 営業の責任者を決める（空なら会社の管理者が受け持つ。第60.18.8節）。 */
+    setCrmManagers: (managers: string[]) => call<{ ok: true }>('/admin/extensions/crm/settings', { method: 'PUT', body: JSON.stringify({ managers }) }),
     setSalesDocsMailIntake: (mailIntake: boolean) => call<{ ok: true }>('/admin/extensions/sales-docs/settings', { method: 'PUT', body: JSON.stringify({ mailIntake }) }),
     /** お知らせを入れられる WordPress の記事の種類と、いまの入れ先（第45.20節）。 */
     announcementWebTypes: () => call<{ types: { restBase: string; name: string; news: boolean }[]; current: string; auto: boolean }>('/admin/extensions/announcements/web-types'),
@@ -4800,6 +4808,8 @@ export interface CrmAccountDetailView {
   events: (CrmEvent & { label: string; userName: string })[];
   deals: CrmDeal[];
   followups: CrmFollowup[];
+  /** ほかのお客様との関係（見せないお客様との関係は入らない。第60.18.7節）。 */
+  relations: CrmRelation[];
   /** このお客様にまとめたお客様（「別の会社」で戻せる）。 */
   merged: { id: string; name: string }[];
   /** 見せる人の名前（会社で共有なら空）と、見せる人を決められるか。 */

@@ -8,10 +8,10 @@ import assert from 'node:assert/strict';
 import { DEFAULT_TENANT_SETTINGS, type Notification, type TenantSettings } from '@m2office/shared';
 import {
   InquiryService, InquiryWatch, MemoryInquiryStore, MockMailbox, StubLlmProvider, INQUIRY_TOOLS, guessMail, monthStats, reviewText, sentSummary,
-  type Repository, type TenantCredential, type ToolContext,
+  type InquiryServiceDeps, type LlmProvider, type Repository, type TenantCredential, type ToolContext,
 } from '../src/index.js';
 
-function setup(opts: { closureOn?: (tenantId: string, day: string) => Promise<{ startDate: string; endDate: string } | null> } = {}) {
+function setup(opts: { closureOn?: (tenantId: string, day: string) => Promise<{ startDate: string; endDate: string } | null>; llm?: LlmProvider; customerContext?: InquiryServiceDeps['customerContext'] } = {}) {
   MockMailbox.clear();
   let settings: TenantSettings = { ...DEFAULT_TENANT_SETTINGS, inquiries: { enabled: true, mailbox: null } };
   const creds = new Map<string, TenantCredential>();
@@ -38,7 +38,8 @@ function setup(opts: { closureOn?: (tenantId: string, day: string) => Promise<{ 
   } as unknown as Repository;
   const store = new MemoryInquiryStore();
   const service = new InquiryService({
-    store, repo, llmFor: async () => new StubLlmProvider(),
+    store, repo, llmFor: async () => opts.llm ?? new StubLlmProvider(),
+    ...(opts.customerContext ? { customerContext: opts.customerContext } : {}),
     mailbox: { repo, box: { encrypt: (s: string) => `enc:${s}`, decrypt: (s: string) => s.slice(4) } as never, sourceFor: () => 'mock' },
     ...(opts.closureOn ? { closureOn: opts.closureOn } : {}),
   });
@@ -319,4 +320,45 @@ test('メールの窓口: 入口が受けたメールは問い合わせにせず
   const open = await service.list(member, { status: 'open' });
   assert.deepEqual(new Set(externals.map((e) => e.inquiryId)), new Set(open.map((i) => i.id)));
   assert.ok(reviewed[0]!.includes('info@alpha.example.jp'));
+});
+
+test('見立て: 届いた 1 通ごとに兆しと新しい相談かを残し、同じ推論で読む。見立ての無い答えは推測で埋めない', async () => {
+  const prompts: string[] = [];
+  const answer = (o: Record<string, unknown>) => JSON.stringify({ isInquiry: true, channel: 'mail', from: {}, category: 'その他', summary: '納品が遅い', temperature: 'high', ...o });
+  let extra: Record<string, unknown> = { signal: 'unhappy', fresh: false };
+  const llm: LlmProvider = { name: 'fake', complete: async (req) => { prompts.push(String(req.messages.at(-1)?.content ?? '')); return { text: answer(extra), tokensUsed: 1 }; } };
+  const a = setup({ llm });
+  await a.service.connectMailbox(admin, { email: 'info@alpha.example.jp', refreshToken: null });
+  const mails = await a.service.ingest('t1');
+  assert.ok(mails.created > 0);
+  const got = await a.store.readings('t1', '2000-01-01T00:00:00.000Z');
+  assert.ok(got.length > 0 && got.every((r) => r.signal === 'unhappy' && !r.fresh));
+  assert.ok(prompts.length <= 4, '1 通に 1 回だけ読む（推論の回数を増やさない）');
+  assert.ok(prompts.every((x) => x.includes('signal') && x.includes('fresh')));
+  extra = {};
+  const b = setup({ llm });
+  await b.service.connectMailbox(admin, { email: 'info@alpha.example.jp', refreshToken: null });
+  await b.service.ingest('t1');
+  assert.equal((await b.store.readings('t1', '2000-01-01T00:00:00.000Z')).length, 0);
+});
+
+test('返事の下書き: お客様の記録を渡し、社内のメモは返事に書かないよう指示する。記録が読めなくても下書きは作る', async () => {
+  const prompts: string[] = [];
+  const llm: LlmProvider = { name: 'fake', complete: async (req) => { const x = req.messages.map((m) => String(m.content)).join('\n'); prompts.push(x); return { text: x.includes('isInquiry') ? JSON.stringify({ isInquiry: true, channel: 'mail', from: {}, summary: '見積もりのお願い' }) : 'ご連絡ありがとうございます。', tokensUsed: 1 }; } };
+  const run = async (customerContext: NonNullable<InquiryServiceDeps['customerContext']>) => {
+    const s = setup({ llm, customerContext });
+    await s.service.connectMailbox(admin, { email: 'info@alpha.example.jp', refreshToken: null });
+    await s.service.ingest('t1');
+    const i = (await s.service.list(member, { status: 'open' }))[0]!;
+    return s.service.draftReply(member, i.id);
+  };
+  const asked: string[] = [];
+  assert.ok('reply' in await run(async (w) => { asked.push(w.userId); return { shared: ['2026-10-01 受注: 看板'], internal: ['値段を気にしている'] }; }));
+  assert.deepEqual(asked, ['u1'], '返事を書く人として確かめる');
+  const p = prompts.at(-1)!;
+  assert.match(p, /受注: 看板/);
+  assert.match(p, /値段を気にしている/);
+  assert.match(p, /返事に書かない/);
+  assert.ok('reply' in await run(async () => { throw new Error('読めない'); }));
+  assert.doesNotMatch(prompts.at(-1)!, /社内のメモ/);
 });

@@ -13,21 +13,25 @@
 
 import { randomUUID } from 'node:crypto';
 import {
-  CRM_EXTENSION_ID, CRM_LIMITS, CRM_EVENT_KIND_LABELS, CRM_LOST_REASON_LABELS, CRM_MANUAL_EVENT_KINDS, DEFAULT_CRM_STAGES, canUseAgent,
+  CRM_EXTENSION_ID, CRM_LIMITS, CRM_EVENT_KIND_LABELS, CRM_LOST_REASON_LABELS, CRM_MANAGERS_MAX, CRM_RELATION_LABELS, CRM_MANUAL_EVENT_KINDS, DEFAULT_CRM_STAGES, canUseAgent,
   type CrmAccount, type CrmAccountStatus, type CrmAudience, type CrmDeal, type CrmEventKind, type CrmEventSource, type CrmFollowup, type CrmFollowupDraft,
-  type CrmLinkKind, type CrmLinkReason, type CrmLostReason, type CrmManualEventKind, type CrmRecordConsent, type CrmSettings, type CrmStage, type CrmStageRole, type CrmStageSet, type CrmStepBy,
+  type CrmLinkKind, type CrmLinkReason, type CrmLostReason, type CrmManualEventKind, type CrmRecordConsent, type CrmRelation, type CrmRelationKind, type CrmSettings, type CrmStage, type CrmStageRole, type CrmStageSet, type CrmStepBy,
 } from '@m2office/shared';
 import type { Repository } from '../repository/types.js';
 import type { LlmProvider } from '../llm/provider.js';
 import type { CalendarConnector } from '../connectors/types.js';
 import type { GooglePatrol } from '../google/agent/patrol.js';
 import type { MailStore } from '../mail/store.js';
+import type { InquiryCustomerContext } from '../inquiries/service.js';
+import { closedReason } from '../scheduler/business-days.js';
 import { silentLogger, type Logger } from '../log/logger.js';
 import { parseJsonObject } from '../decisions/format.js';
 import { addressKeyOf, domainOf, emailsIn, isCompanyDomain, nameKeyOf, pairKey, pairsToJudge, personKeyOf, phoneKeyOf } from './match.js';
-import type { CrmSourceContact, CrmSourceDoc, CrmSourceOrder, CrmSources } from './sources.js';
+import { firstDecision, matchMinutes, minutesTitle } from './minutes.js';
+import { dropRelations, judgeRelations, linkNamedRelations, relationKindOf, relationsOf, saveRelation } from './relations.js';
+import type { CrmSourceContact, CrmSourceDoc, CrmSourceInquiry, CrmSourceOrder, CrmSources } from './sources.js';
 import type { CrmStore, NewEvent, StoredAccount, StoredDeal, StoredEvent, StoredFollowup } from './store.js';
-import { CRM_ADMIN_HIDDEN_MESSAGE, audienceNames, crmGate, crmViewers, sameAudience, type CrmGate, type CrmViewers } from './visibility.js';
+import { CRM_ADMIN_HIDDEN_MESSAGE, CRM_HIDDEN_MESSAGE, audienceNames, crmGate, crmViewers, sameAudience, type CrmGate, type CrmViewers } from './visibility.js';
 
 /** 誰として扱うか。 */
 export interface CrmViewer {
@@ -48,6 +52,8 @@ export interface CrmServiceDeps {
   calendar?: CalendarConnector;
   /** MCP に切り替えた会社で、予定を読む間隔（第14.3.6.7節）。 */
   patrol?: Pick<GooglePatrol, 'due'>;
+  /** その日が会社の休業の期間に入るか（お知らせで出した休業。営業日を数えるのに使う。第60.18.8節）。 */
+  closedOn?(tenantId: string, day: string): Promise<boolean>;
   logger?: Logger;
   /** 今の時刻（テストで差し替える）。 */
   now?: () => Date;
@@ -70,6 +76,18 @@ const AFTER_DELIVERY_DAYS = 14;
 const RENEWAL_DAYS = 60;
 /** 問い合わせに返事が無いまま、これより長ければフォローを作る（日）。 */
 const INQUIRY_WAIT_DAYS = 2;
+/** 届いてからこれより長くたった不満や解約の話は、知らせない（使い始めたときに、前の分をまとめて知らせないため。日）。 */
+const MOOD_DAYS = 7;
+/** 期限をこれだけ過ぎたら、担当にもう一度知らせる（営業日。第60.18.8節）。 */
+const REMIND_BUSINESS_DAYS = 3;
+/** 期限をこれだけ過ぎたら、営業の責任者に知らせる（営業日。第60.18.8節）。 */
+const ESCALATE_BUSINESS_DAYS = 7;
+/** 営業の責任者に知らせる間隔（週に 1 回。見回りの時刻のずれを見込んで、少し短くする）。 */
+const ESCALATE_EVERY_MS = 6.5 * DAY;
+/** 議事録の相手を探し直す期間（日。お客様が後からできることがあるため。過ぎたら、付けないままにする。第60.18.6節）。 */
+const MINUTES_DAYS = 14;
+/** お客様と話したことになる出来事（こちらから出したもののほかに）。 */
+const TALKED: readonly CrmEventKind[] = ['meeting', 'minutes', 'visit', 'visited', 'call', 'talk'];
 /** まとまらなかった商談を掘り起こすまでの日数。 */
 const REVISIT_DAYS = 180;
 
@@ -117,6 +135,8 @@ export interface CrmAccountDetail {
   events: (StoredEvent & { label: string; userName: string })[];
   deals: CrmDeal[];
   followups: CrmFollowup[];
+  /** ほかのお客様との関係（親会社・紹介してくれた先など。見せないお客様との関係は入れない。第60.18.7節）。 */
+  relations: CrmRelation[];
   /** 見せる人の名前（会社で共有なら空）と、依頼者が見せる人を決められるか（第60.18.2節）。 */
   audience: { names: string[]; canDecide: boolean };
   /** 管理者が、見せる人に入っていないお客様を開いた（名前と見せる人だけで、中身は空）。 */
@@ -491,6 +511,9 @@ export class CrmService {
     const add = async (e: NewEvent) => { if (await this.deps.store.addEvent(tenantId, e)) events += 1; };
     // もう出来事を付けた記録は、束ね直さずに飛ばす（読んだ見積書が何百あっても、毎回 1 件ずつ引かないため）
     const seen = async (source: StoredEvent['source']) => this.deps.store.eventSourceIds(tenantId, source);
+    // 窓口のメールや外部のアプリが受けたものは、人でない名前が入っている。担当には、いま使えている利用者だけを入れる
+    const people = new Set((await this.deps.repo.listUsers(tenantId)).filter((u) => u.status === 'active').map((u) => u.id));
+    const person = (id: string) => (people.has(id) ? id : '');
     const [cardsSeen, inquiriesSeen, salesSeen, contractsSeen, visitsSeen] = await Promise.all([seen('cards'), seen('inquiries'), seen('sales'), seen('contracts'), seen('reception')]);
 
     // 名刺（会社で共有のもの）。交換した日ごとに「会った」を 1 つ
@@ -503,22 +526,32 @@ export class CrmService {
         source: 'cards', sourceId: `${c.id}:${c.receivedOn}`, userId: c.ownerUserId });
     }
 
-    // 問い合わせ。届いた・返事をした・済んだ。届いて動いている商談が無ければ、商談を作る
+    // 問い合わせ。届いた・返事をした・済んだ。新しい相談か注文なら商談を作り、不満と解約の話は担当に知らせる（第60.18.5節）
     for (const i of await sources.inquiries?.(tenantId).catch(() => []) ?? []) {
-      if (inquiriesSeen.has(`${i.id}:in`) && i.replies.every((r) => inquiriesSeen.has(`${r.id}:reply`)) && (i.status === 'open' || inquiriesSeen.has(`${i.id}:done`))) continue;
-      const a = await this.resolve(tenantId, { kind: 'inquiry', refId: i.id, label: i.summary || '問い合わせ', company: i.company, person: i.name, emails: i.email ? [i.email] : [], ownerHint: i.receivedBy }, ix);
+      const first = i.readings?.find((r) => r.first) ?? null;
+      const later = (i.readings ?? []).filter((r) => !r.first);
+      if (inquiriesSeen.has(`${i.id}:in`) && later.every((r) => inquiriesSeen.has(`${r.id}:in`)) && i.replies.every((r) => inquiriesSeen.has(`${r.id}:reply`)) && (i.status === 'open' || inquiriesSeen.has(`${i.id}:done`))) continue;
+      const a = await this.resolve(tenantId, { kind: 'inquiry', refId: i.id, label: i.summary || '問い合わせ', company: i.company, person: i.name, emails: i.email ? [i.email] : [], ownerHint: person(i.receivedBy) }, ix);
       if (!a) continue;
-      const before = events;
-      await add({ accountId: a.id, dealId: null, kind: 'inquiry', at: i.firstAt, direction: 'in', summary: i.summary || '問い合わせ', source: 'inquiries', sourceId: `${i.id}:in`, userId: i.receivedBy });
+      // 届いた 1 通ずつ。初めて記録したときだけ、商談と知らせを作る（名刺だけでは作らない。第60.6節）
+      const arrived = [
+        { sourceId: `${i.id}:in`, id: first?.id ?? '', at: i.firstAt, summary: i.summary || '問い合わせ', reading: first },
+        ...later.map((r) => ({ sourceId: `${r.id}:in`, id: r.id, at: r.at, summary: r.summary || '問い合わせ', reading: r })),
+      ];
+      for (const m of arrived) {
+        if (!await this.deps.store.addEvent(tenantId, { accountId: a.id, dealId: null, kind: 'inquiry', at: m.at, direction: 'in', summary: m.summary, source: 'inquiries', sourceId: m.sourceId, userId: person(i.receivedBy) })) continue;
+        events += 1;
+        if (i.status === 'dropped') continue;
+        // AI が読んでいれば「新しい相談か注文」だけ（動いている商談があっても分ける）。読めていなければ、動いている商談が無いときだけ（Q-705）
+        if ((!m.reading || m.reading.fresh) && daysBetween(m.at, this.now()) <= 180
+          && await this.openDealFor(tenantId, a.id, { title: m.summary === '問い合わせ' ? `${a.name}様からの相談` : m.summary, role: 'consult', source: '問い合わせ', ownerId: person(i.receivedBy) || person(a.ownerId), at: m.at }, set, !!m.reading)) deals += 1;
+        if (m.reading?.signal) await this.hearMood(tenantId, a, i, { ...m, signal: m.reading.signal });
+      }
       for (const r of i.replies) {
         await add({ accountId: a.id, dealId: null, kind: 'inquiry_reply', at: r.sentAt, direction: 'out', summary: `問い合わせ「${i.summary.slice(0, 60)}」に返事をした`, source: 'inquiries', sourceId: `${r.id}:reply`, userId: r.by });
       }
       if (i.status !== 'open') {
         await add({ accountId: a.id, dealId: null, kind: 'inquiry_done', at: i.lastAt, direction: 'none', summary: `問い合わせ「${i.summary.slice(0, 60)}」が${i.status === 'done' ? '済んだ' : '見送りになった'}`, source: 'inquiries', sourceId: `${i.id}:done`, userId: '' });
-      }
-      // 届いたのが初めて記録されたときだけ、商談を作る（名刺だけでは作らない。第60.6節）
-      if (events > before && i.status !== 'dropped' && daysBetween(i.firstAt, this.now()) <= 180) {
-        if (await this.openDealFor(tenantId, a.id, { title: i.summary || `${a.name}様からの相談`, role: 'consult', source: '問い合わせ', ownerId: i.receivedBy, at: i.firstAt }, set)) deals += 1;
       }
     }
 
@@ -587,6 +620,8 @@ export class CrmService {
       ix.links.set(`party:${key}`, a.id);
     }
 
+    events += await this.linkMinutes(tenantId, ix);
+    await linkNamedRelations(this.deps.store, tenantId);
     await this.refreshKeys(tenantId, ix, contacts, [...docs, ...orders]);
     await this.refreshStates(tenantId, set);
     return { accounts: ix.created, events, deals };
@@ -613,9 +648,201 @@ export class CrmService {
     }
   }
 
-  /** 動いている商談が無ければ作る。 @returns 作ったか */
-  private async openDealFor(tenantId: string, accountId: string, o: { title: string; role: CrmStageRole; source: string; ownerId: string; at: string }, set: CrmStageSet): Promise<boolean> {
-    if ((await this.deps.store.listDeals(tenantId, { accountId, open: true })).length > 0) return false;
+  /**
+   * 不満が強い・解約や取りやめの話を、お客様の主な担当へのフォローにして、すぐに知らせる（第60.18.5節）。
+   * もう返事をしたもの・済んだものは知らせない。問い合わせを受けた人が担当なら、もう知っているので知らせを重ねない。
+   * 担当がいなければ、営業の責任者に知らせる（だれにも届かないままにしない）。
+   */
+  private async hearMood(tenantId: string, a: StoredAccount, i: CrmSourceInquiry, m: { id: string; at: string; summary: string; signal: 'unhappy' | 'cancel' }): Promise<void> {
+    if (i.status !== 'open' || i.replies.some((r) => r.sentAt > m.at) || daysBetween(m.at, this.now()) > MOOD_DAYS) return;
+    const { store } = this.deps;
+    const viewers = await this.viewers(tenantId);
+    const able = new Set<string>();
+    for (const u of [a.ownerId, i.receivedBy]) if (u && viewers.sees(a.id, u) && await this.able(tenantId, u)) able.add(u);
+    const ownerId = [a.ownerId, i.receivedBy].find((u) => able.has(u)) ?? '';
+    const cancel = m.signal === 'cancel';
+    const id = await store.createFollowup(tenantId, {
+      accountId: a.id, dealId: null, title: cancel ? '解約・取りやめの話に応える' : '不満の声に応える', reason: `「${m.summary.slice(0, 200)}」`,
+      signal: `mood:${i.id}:${m.id}`, dueOn: jstDay(this.now()), ownerId, origin: 'ai', needsContact: true, draft: null,
+    });
+    if (!id) return;
+    const to = ownerId ? (ownerId === i.receivedBy ? [] : [ownerId]) : (await this.managers(tenantId)).filter((u) => viewers.sees(a.id, u));
+    for (const userId of to) {
+      await this.notify(tenantId, userId, cancel ? `${a.name}様から、解約か取りやめの話が届きました` : `${a.name}様から、強い不満の声が届きました`,
+        `${m.summary.slice(0, 200)}。[お客様を開く](/crm/accounts/${a.id})`);
+    }
+    if (ownerId || to.length) await store.updateFollowup(tenantId, id, { notifiedAt: this.now().toISOString() });
+  }
+
+  /** いま顧客管理を使える、実在の利用者か（窓口のメールなど、人でない名前では使えないとみなす）。 */
+  private async able(tenantId: string, userId: string): Promise<boolean> {
+    const u = await this.deps.repo.findUserById(tenantId, userId);
+    return u?.status === 'active' && !!(await this.access(tenantId, userId));
+  }
+
+  /** 顧客管理の知らせを 1 つ出す（本人が切っていれば出さない）。 @returns 出したか */
+  private async notify(tenantId: string, userId: string, title: string, body: string): Promise<boolean> {
+    const prefs = await this.deps.repo.getUserSettings(tenantId, userId).catch(() => null);
+    if (prefs?.notifications.kinds.crm === false) return false;
+    await this.deps.repo.createNotification({ id: randomUUID(), tenantId, userId, kind: 'crm', title: title.slice(0, 200), body: body.slice(0, 400), runId: null, readAt: null, createdAt: this.now().toISOString() });
+    return true;
+  }
+
+  // ───────────────────────── 営業の責任者（第60.18.8節） ─────────────────────────
+
+  /** 営業の責任者（決めていなければ会社の管理者）。いま顧客管理を使える人だけ。 */
+  private async managers(tenantId: string): Promise<string[]> {
+    const users = (await this.deps.repo.listUsers(tenantId)).filter((u) => u.status === 'active');
+    const set = new Set((await this.deps.repo.getTenantSettings(tenantId)).crm?.managers ?? []);
+    const ok = async (list: typeof users) => {
+      const out: string[] = [];
+      for (const u of list) if (await this.access(tenantId, u.id)) out.push(u.id);
+      return out;
+    };
+    const chosen = await ok(users.filter((u) => set.has(u.id)));
+    return chosen.length ? chosen : ok(users.filter((u) => u.roles.includes('admin')));
+  }
+
+  /** 決めてある営業の責任者（いま使えている利用者だけ。決めていなければ空）。 */
+  async managerList(tenantId: string): Promise<{ id: string; name: string }[]> {
+    const ids = (await this.deps.repo.getTenantSettings(tenantId)).crm?.managers ?? [];
+    const users = (await this.deps.repo.listUsers(tenantId)).filter((u) => u.status === 'active');
+    return ids.flatMap((id) => { const u = users.find((x) => x.id === id); return u ? [{ id, name: u.displayName || u.email }] : []; });
+  }
+
+  /**
+   * 営業の責任者を決める（管理者だけ。{@link CRM_MANAGERS_MAX} 人まで）。空にすると、会社の管理者が受け持つ。
+   *
+   * @returns 決めた人。決められなければ理由
+   */
+  async setManagers(who: CrmViewer, ids: string[]): Promise<{ ok: true; managers: { id: string; name: string }[] } | { ok: false; reason: string }> {
+    if (!(await this.isAdmin(who))) return { ok: false, reason: '営業の責任者を決められるのは、会社の管理者だけです' };
+    const next = [...new Set(ids)];
+    if (next.length > CRM_MANAGERS_MAX) return { ok: false, reason: `営業の責任者は ${CRM_MANAGERS_MAX} 人までです` };
+    const names = await this.names(who.tenantId);
+    for (const id of next) if (!(await this.able(who.tenantId, id))) return { ok: false, reason: `${names.get(id) ?? 'その人'}さんは、顧客管理を使えません。先に「利用できる人」に足してください` };
+    const current = (await this.deps.repo.getTenantSettings(who.tenantId)).crm;
+    await this.deps.repo.saveTenantSettings(who.tenantId, 'crm', { ...current, managers: next }, who.userId);
+    await this.audit(who, 'crm.managers', 'managers', { managers: next });
+    return { ok: true, managers: await this.managerList(who.tenantId) };
+  }
+
+  // ───────────────────────── 議事録（第60.18.6節） ─────────────────────────
+
+  /** 会社の知識に登録した議事録を、相手のお客様の出来事に結ぶ。お客様は作らない。相手が分からなければ付けない。 @returns 足した数 */
+  private async linkMinutes(tenantId: string, ix: Index): Promise<number> {
+    const now = this.now();
+    const list = (await this.deps.sources.minutes?.(tenantId).catch(() => []) ?? []).filter((m) => daysBetween(m.at, now) <= MINUTES_DAYS);
+    if (!list.length) return 0;
+    const seen = new Set([...await this.deps.store.eventSourceIds(tenantId, 'minutes')].map((x) => x.split('|')[0]));
+    const fresh = list.filter((m) => !seen.has(m.id));
+    if (!fresh.length) return 0;
+    const accounts = await this.deps.store.allAccounts(tenantId);
+    const meetings = (await this.deps.store.eventsSince(tenantId, new Date(now.getTime() - 2 * MINUTES_DAYS * DAY).toISOString())).filter((e) => e.source === 'calendar');
+    const accountOf = await this.byAddress(tenantId, ix);
+    let n = 0;
+    for (const m of fresh) {
+      const byEmail: StoredAccount[] = [];
+      for (const e of emailsIn(m.body.slice(0, 200_000)).slice(0, 50)) { const a = await accountOf([e]); if (a) byEmail.push(a); }
+      const decided = firstDecision(m.body);
+      for (const hit of matchMinutes(m, accounts, meetings, byEmail)) {
+        if (await this.deps.store.addEvent(tenantId, { accountId: hit.account.id, dealId: null, kind: 'minutes', at: hit.at ?? m.at, direction: 'none',
+          summary: `${minutesTitle(m.title)}${decided ? `（${decided}）` : ''}`, source: 'minutes', sourceId: `${m.id}|${hit.account.id}`, userId: '' })) n += 1;
+      }
+    }
+    return n;
+  }
+
+  /**
+   * お客様の画面から、結んだ議事録を読む。
+   *
+   * @returns 見られないお客様・議事録でない出来事・もう会社で共有していない議事録なら `null`
+   */
+  async minutes(who: CrmViewer, eventId: string): Promise<{ title: string; body: string } | null> {
+    const e = await this.deps.store.getEvent(who.tenantId, eventId);
+    if (!e || e.source !== 'minutes' || !(await this.reach(who, e.accountId))) return null;
+    const id = e.sourceId.split('|')[0];
+    const m = (await this.deps.sources.minutes?.(who.tenantId) ?? []).find((x) => x.id === id);
+    return m ? { title: m.title, body: m.body } : null;
+  }
+
+  // ───────────────────────── 関係（第60.18.7節） ─────────────────────────
+
+  /** 名刺の裏の関連会社を AI に読ませて、関係を結ぶ。1 日に 1 回呼ぶ。 @returns 結んだ数 */
+  async judgeRelations(tenantId: string): Promise<number> {
+    const contacts = (await this.deps.sources.contacts?.(tenantId).catch(() => []) ?? []).filter((c) => c.related?.length);
+    const llm = contacts.length ? await this.deps.llmFor(tenantId).catch(() => null) : null;
+    if (!llm) return 0;
+    return judgeRelations(this.deps.store, tenantId, llm, contacts, (id) => this.accountOfLink(tenantId, 'contact', id)).catch((err: unknown) => {
+      this.log.warn('お客様どうしの関係を読めませんでした', { tenantId, err });
+      return 0;
+    });
+  }
+
+  /**
+   * お客様どうしの関係を、会話で結ぶ・外す（「見本商事の親会社は見本ホールディングス」「見本商事は見本工業の紹介」「その 2 社は関係ない」）。
+   * 相手がお客様にいなければ、名前だけを残す（お客様は作らない）。外したら覚えて、AI が結び直さない。
+   *
+   * @param p.kind `accountId` のお客様から見て、相手が何に当たるか。外すときに省けば、その相手との関係をすべて外す
+   */
+  async relate(who: CrmViewer, accountId: string, p: { name: string; kind?: CrmRelationKind; remove?: boolean; source?: 'talk' | 'person' }): Promise<{ ok: true } | { ok: false; reason: string; candidates?: StoredAccount[] }> {
+    const a = await this.reach(who, accountId);
+    if (!a) return { ok: false, reason: 'お客様が見つかりません' };
+    const found = await this.findAccount(who, p.name);
+    if (found.hidden) return { ok: false, reason: found.hidden.admin ? CRM_ADMIN_HIDDEN_MESSAGE : `「${p.name}」は${CRM_HIDDEN_MESSAGE}` };
+    if (found.candidates.length > 1) return { ok: false, reason: `「${p.name}」に当たるお客様がいくつもあります`, candidates: found.candidates };
+    const key = nameKeyOf(p.name);
+    if (!key) return { ok: false, reason: '相手の会社の名前が要ります' };
+    // 名前の一部が合うだけのお客様には結ばない（「見本」と言われて「見本商事」に結ぶと、別の会社の関係になる）
+    const hit = found.account && (found.account.nameKey === key || found.account.nameKey === `p:${key}`) ? found.account : null;
+    const other = { id: hit?.id ?? null, name: hit?.name ?? p.name.trim() };
+    const { store } = this.deps;
+    if (p.remove) {
+      const n = await dropRelations(store, who.tenantId, a.id, other, p.kind);
+      if (!n) return { ok: false, reason: `「${a.name}」と「${other.name}」の関係は残っていません` };
+      await store.addLesson(who.tenantId, { kind: 'no_relation', a: a.id, b: nameKeyOf(other.name), note: '', untilOn: null, byKind: 'person', byId: who.userId });
+      if (hit) await store.addLesson(who.tenantId, { kind: 'no_relation', a: hit.id, b: a.nameKey, note: '', untilOn: null, byKind: 'person', byId: who.userId });
+    } else {
+      if (!p.kind) return { ok: false, reason: '何に当たるか（親会社・子会社・紹介してくれた先・代理店）が要ります' };
+      if (hit?.id === a.id) return { ok: false, reason: '同じお客様どうしは結べません' };
+      await store.removeLessons(who.tenantId, 'no_relation', a.id, nameKeyOf(other.name));
+      await saveRelation(store, who.tenantId, { accountId: a.id, other, kind: p.kind, source: p.source ?? 'person', sourceId: '' });
+    }
+    await this.audit(who, p.remove ? 'crm.relation_remove' : 'crm.relation', a.id, { kind: p.kind ?? '' });
+    return { ok: true };
+  }
+
+  // ───────────────────────── 問い合わせの返事の手がかり（第60.18.5節） ─────────────────────────
+
+  /**
+   * 問い合わせの返事の下書きに渡す、お客様の記録。返事を書く人が顧客管理を使えて、そのお客様を見られるときだけ返す。
+   * 見込みの額・確度・段階は渡さない（返事に出ないようにするため。第60.18.1節の 5）。
+   *
+   * @param from 問い合わせの相手（まだお客様に結んでいないときに、いるお客様を探す）
+   */
+  async replyContext(who: CrmViewer, inquiryId: string, from: { company: string; email: string }): Promise<InquiryCustomerContext | null> {
+    if (!(await this.able(who.tenantId, who.userId))) return null;
+    let id = await this.accountOfLink(who.tenantId, 'inquiry', inquiryId);
+    if (!id) {
+      const ix = await this.index(who.tenantId);
+      const email = from.email.trim().toLowerCase();
+      id = (email ? await (await this.byAddress(who.tenantId, ix))([email]) : null)?.id ?? (nameKeyOf(from.company) ? ix.byKey.get(nameKeyOf(from.company))?.id : undefined) ?? null;
+    }
+    const a = id ? await this.reach(who, id) : null;
+    if (!a) return null;
+    const events = (await this.deps.store.eventsOf(who.tenantId, a.id, 100)).filter((e) => e.sourceId !== `${inquiryId}:in`);
+    const line = (e: StoredEvent) => `${jstDay(new Date(e.at))} ${CRM_EVENT_KIND_LABELS[e.kind]}: ${e.summary.slice(0, 200)}`;
+    // 失注の理由・問い合わせの片付けは、こちらの見立てなので渡さない。人が書いた話とメモ・メールの一言・議事録は、社内のメモとして渡す
+    const known: readonly CrmEventSource[] = ['sales', 'contracts', 'inquiries', 'reception', 'cards', 'calendar'];
+    const shared = events.filter((e) => known.includes(e.source) && e.kind !== 'quote_lost' && e.kind !== 'inquiry_done').slice(0, 15).map(line);
+    const deals = (await this.deps.store.listDeals(who.tenantId, { accountId: a.id, open: true })).slice(0, 5).map((d) => `動いている商談: ${d.title}`);
+    const internal = [...deals, ...events.filter((e) => ['talk', 'mail', 'minutes'].includes(e.source)).slice(0, 8).map(line)];
+    return shared.length || internal.length ? { shared, internal } : null;
+  }
+
+  /** 商談を作る。@param always 動いている商談があっても作る（AI が、別の新しい相談か注文と読んだとき） @returns 作ったか */
+  private async openDealFor(tenantId: string, accountId: string, o: { title: string; role: CrmStageRole; source: string; ownerId: string; at: string }, set: CrmStageSet, always = false): Promise<boolean> {
+    if (!always && (await this.deps.store.listDeals(tenantId, { accountId, open: true })).length > 0) return false;
     const stage = this.stageOf(set, o.role);
     await this.deps.store.createDeal(tenantId, {
       accountId, title: o.title.slice(0, CRM_LIMITS.titleChars), ownerId: o.ownerId.startsWith('system') ? '' : o.ownerId, stage: stage.key, stageByPerson: false,
@@ -733,6 +960,26 @@ export class CrmService {
 
   // ───────────────────────── メールと予定（本人が許した分） ─────────────────────────
 
+  /** メールアドレスから、いるお客様を引くもの（名刺のアドレス → 会社のドメインの順）。お客様は作らない。 */
+  private async byAddress(tenantId: string, ix: Index): Promise<(addresses: string[]) => Promise<StoredAccount | null>> {
+    const emailTo = new Map<string, string>();
+    for (const c of await this.deps.sources.contacts?.(tenantId).catch(() => []) ?? []) {
+      const id = ix.links.get(`contact:${c.id}`);
+      if (id) for (const e of c.emails) emailTo.set(e, id);
+    }
+    return async (addresses) => {
+      for (const e of addresses) {
+        const id = emailTo.get(e);
+        if (id) { const a = await this.live(tenantId, id); if (a) return a; }
+      }
+      for (const e of addresses) {
+        const d = domainOf(e);
+        if (isCompanyDomain(d, ix.internal)) { const a = ix.byDomain.get(d); if (a) return a; }
+      }
+      return null;
+    };
+  }
+
   /** 本人の答え（第60.5.2節）。 */
   async consent(who: CrmViewer): Promise<CrmRecordConsent> {
     return (await this.deps.store.getConsent(who.tenantId, who.userId))?.choice ?? 'unasked';
@@ -762,24 +1009,7 @@ export class CrmService {
     const consents = (await this.deps.store.consents(tenantId)).filter((c) => c.choice === 'yes');
     if (!consents.length) return 0;
     const ix = await this.index(tenantId);
-    // 連絡先のアドレス → お客様
-    const contacts = await this.deps.sources.contacts?.(tenantId).catch(() => []) ?? [];
-    const emailTo = new Map<string, string>();
-    for (const c of contacts) {
-      const id = ix.links.get(`contact:${c.id}`);
-      if (id) for (const e of c.emails) emailTo.set(e, id);
-    }
-    const accountOf = async (addresses: string[]): Promise<StoredAccount | null> => {
-      for (const e of addresses) {
-        const id = emailTo.get(e);
-        if (id) { const a = await this.live(tenantId, id); if (a) return a; }
-      }
-      for (const e of addresses) {
-        const d = domainOf(e);
-        if (isCompanyDomain(d, ix.internal)) { const a = ix.byDomain.get(d); if (a) return a; }
-      }
-      return null;
-    };
+    const accountOf = await this.byAddress(tenantId, ix);
     let added = 0;
     const now = this.now();
     for (const c of consents) {
@@ -964,6 +1194,7 @@ export class CrmService {
     const viewers = await this.viewers(tenantId);
     await this.askForViewers(tenantId, viewers);
     await this.rehome(tenantId, viewers);
+    const people = new Set((await this.deps.repo.listUsers(tenantId)).filter((u) => u.status === 'active').map((u) => u.id));
     const make = async (accountId: string, f: { dealId?: string | null; title: string; reason: string; signal: string; dueOn?: string; needsContact: boolean }) => {
       if (budget <= 0 || quiet.has(accountId)) return;
       const a = accounts.get(accountId);
@@ -971,12 +1202,12 @@ export class CrmService {
       const deal = f.dealId ? deals.find((d) => d.id === f.dealId) : null;
       const id = await store.createFollowup(tenantId, {
         accountId, dealId: f.dealId ?? null, title: f.title, reason: f.reason, signal: f.signal, dueOn: f.dueOn ?? today,
-        ownerId: [deal?.ownerId, a.ownerId].find((u) => u && viewers.sees(accountId, u)) ?? '', origin: 'ai', needsContact: f.needsContact, draft: null,
+        ownerId: [deal?.ownerId, a.ownerId].find((u) => u && people.has(u) && viewers.sees(accountId, u)) ?? '', origin: 'ai', needsContact: f.needsContact, draft: null,
       });
       if (id) { created += 1; budget -= 1; }
     };
     const eventsAfter = async (accountId: string, at: string, out = true) =>
-      (await store.eventsOf(tenantId, accountId, 50)).some((e) => e.at > at && (!out || e.direction === 'out' || ['meeting', 'visit', 'visited', 'call', 'talk'].includes(e.kind)));
+      (await store.eventsOf(tenantId, accountId, 50)).some((e) => e.at > at && (!out || e.direction === 'out' || TALKED.includes(e.kind)));
 
     // 見積の返事待ち・有効期限が近い・止まっている商談・掘り起こし
     for (const d of deals) {
@@ -1017,9 +1248,10 @@ export class CrmService {
       if (accountId) await make(accountId, { title: '契約の更新について話す', reason: `契約「${c.title || '契約'}」の${c.autoRenew && c.noticeDeadline === due ? '解約の申し出の期限' : '終わり'}が ${due} です`, signal: `renewal:${c.id}:${due}`, dueOn: addDaysTo(due, -14) < today ? today : addDaysTo(due, -14), needsContact: true });
     }
 
-    // 答えていない問い合わせ
+    // 答えていない問い合わせ（不満や解約の話として知らせたものは、重ねない）
+    const moods = (await store.listFollowups(tenantId, { open: true, limit: 5000 })).filter((f) => f.signal.startsWith('mood:')).map((f) => f.signal);
     for (const i of await sources.inquiries?.(tenantId).catch(() => []) ?? []) {
-      if (i.status !== 'open' || i.replies.length || daysBetween(i.lastAt, now) < INQUIRY_WAIT_DAYS) continue;
+      if (i.status !== 'open' || i.replies.length || daysBetween(i.lastAt, now) < INQUIRY_WAIT_DAYS || moods.some((m) => m.startsWith(`mood:${i.id}:`))) continue;
       const accountId = await this.accountOfLink(tenantId, 'inquiry', i.id);
       if (accountId) await make(accountId, { title: '問い合わせに答える', reason: `「${i.summary.slice(0, 80)}」に、${daysBetween(i.lastAt, now)} 日返事をしていません`, signal: `inquiry:${i.id}`, needsContact: true });
     }
@@ -1052,7 +1284,7 @@ export class CrmService {
       await make(accountId, { title: 'しばらく連絡していないお客様に連絡する', reason: `最後のやり取りから ${daysBetween(last, now)} 日たちました（これまでの受注 ${w.n} 件・${yen(w.total)}）`, signal: `quiet:${accountId}:${last.slice(0, 10)}`, needsContact: true });
     }
 
-    const notified = await this.notifyOwners(tenantId, now, viewers);
+    const notified = await this.notifyOwners(tenantId, now, viewers) + await this.remindLate(tenantId, now, viewers);
     return { created, closed, notified };
   }
 
@@ -1071,8 +1303,8 @@ export class CrmService {
       const closedDeal = deal && deal.outcome !== null && !f.signal.startsWith('revisit:');
       const events = await store.eventsOf(tenantId, f.accountId, 50);
       const after = events.filter((e) => e.at > f.createdAt);
-      const contacted = f.needsContact && after.some((e) => e.direction === 'out' || ['meeting', 'visit', 'visited', 'call', 'talk', 'followup_done'].includes(e.kind));
-      const answered = f.signal.startsWith('inquiry:') && after.some((e) => e.kind === 'inquiry_reply' || e.kind === 'inquiry_done');
+      const contacted = f.needsContact && after.some((e) => e.direction === 'out' || TALKED.includes(e.kind) || e.kind === 'followup_done');
+      const answered = /^(?:inquiry|mood):/.test(f.signal) && after.some((e) => e.kind === 'inquiry_reply' || e.kind === 'inquiry_done');
       const revisitDone = f.signal.startsWith('revisit:') && deal && deal.outcome !== 'lost';
       if (closedDeal || contacted || answered || revisitDone) {
         await store.updateFollowup(tenantId, f.id, { doneAt: this.now().toISOString(), doneBy: 'event' });
@@ -1093,19 +1325,81 @@ export class CrmService {
     for (const [userId, list] of byOwner) {
       const user = await repo.findUserById(tenantId, userId);
       if (!user || user.status !== 'active' || !(await this.access(tenantId, userId))) continue;
-      const prefs = await repo.getUserSettings(tenantId, userId).catch(() => null);
-      if (prefs?.notifications.kinds.crm !== false) {
-        const accounts = await Promise.all(list.slice(0, 3).map((f) => store.getAccount(tenantId, f.accountId)));
-        const head = list.slice(0, 3).map((f, i) => `${accounts[i]?.name ?? ''}: ${f.title}`).join('／');
-        await repo.createNotification({
-          id: randomUUID(), tenantId, userId, kind: 'crm', title: `お客様のフォローが ${list.length} 件あります`,
-          body: `${head}${list.length > 3 ? ' ほか' : ''}。[フォローを開く](/crm/followups)`.slice(0, 400), runId: null, readAt: null, createdAt: now.toISOString(),
-        });
-        n += 1;
-      }
+      if (await this.notify(tenantId, userId, `お客様のフォローが ${list.length} 件あります`, `${await this.heads(tenantId, list)}。[フォローを開く](/crm/followups)`)) n += 1;
       for (const f of list) await store.updateFollowup(tenantId, f.id, { notifiedAt: now.toISOString() });
     }
     return n;
+  }
+
+  /** 知らせに書く、初めの 3 件（お客様の名前と、何をするか）。 */
+  private async heads(tenantId: string, list: readonly StoredFollowup[]): Promise<string> {
+    const accounts = await Promise.all(list.slice(0, 3).map((f) => this.deps.store.getAccount(tenantId, f.accountId)));
+    return `${list.slice(0, 3).map((f, i) => `${accounts[i]?.name ?? ''}: ${f.title}`).join('／')}${list.length > 3 ? ' ほか' : ''}`;
+  }
+
+  /**
+   * 期限を過ぎたフォロー（第60.18.8節）。3 営業日過ぎたら担当にもう一度、7 営業日過ぎたら営業の責任者に週に 1 回まとめて知らせる。
+   *
+   * @remarks 責任者への知らせは「お客様が待っていること」として書き、担当の名前も人ごとの数も書かない（人を比べない。第60.18.1節の 3）
+   * @returns 知らせた人の数
+   */
+  private async remindLate(tenantId: string, now: Date, viewers: CrmViewers): Promise<number> {
+    const { store, repo } = this.deps;
+    const company = (await repo.getTenantSettings(tenantId)).company;
+    const today = jstDay(now);
+    const open = (await store.listFollowups(tenantId, { open: true, limit: 5000 })).filter((f) => f.dueOn < today);
+    if (!open.length) return 0;
+    // 営業する日かを、いちばん古い期限の次の日から数えておく（90 日より前は、過ぎた日数に影響しないので見ない）
+    const business: string[] = [];
+    for (let d = addDaysTo(today, -90); d <= today; d = addDaysTo(d, 1)) {
+      if (closedReason(company ?? {}, d, await this.deps.closedOn?.(tenantId, d).catch(() => false) ?? false) === null) business.push(d);
+    }
+    const lateBy = (from: string) => business.filter((d) => d > from).length;
+    let n = 0;
+
+    const again = new Map<string, StoredFollowup[]>();
+    for (const f of open) {
+      if (!f.notifiedAt || f.remindedAt || !f.ownerId || !viewers.sees(f.accountId, f.ownerId)) continue;
+      // 担当を替えた・遅れて知らせたものは、知らせた日から数える
+      const told = jstDay(new Date(f.notifiedAt));
+      if (lateBy(told > f.dueOn ? told : f.dueOn) >= REMIND_BUSINESS_DAYS) again.set(f.ownerId, [...(again.get(f.ownerId) ?? []), f]);
+    }
+    for (const [userId, list] of again) {
+      if (!(await this.able(tenantId, userId))) continue;
+      if (await this.notify(tenantId, userId, `期限を過ぎたフォローが ${list.length} 件あります`, `${await this.heads(tenantId, list)}。[フォローを開く](/crm/followups)`)) n += 1;
+      for (const f of list) await store.updateFollowup(tenantId, f.id, { remindedAt: now.toISOString() });
+    }
+
+    const waiting = open.filter((f) => lateBy(f.dueOn) >= ESCALATE_BUSINESS_DAYS);
+    const last = waiting.length ? await store.lastEscalatedAt(tenantId) : null;
+    if (!waiting.length || (last && now.getTime() - Date.parse(last) < ESCALATE_EVERY_MS)) return n;
+    const told = new Set<string>();
+    for (const userId of await this.managers(tenantId)) {
+      const list = waiting.filter((f) => f.ownerId !== userId && viewers.sees(f.accountId, userId));
+      if (!list.length) continue;
+      if (await this.notify(tenantId, userId, `お客様が待っているフォローが ${list.length} 件あります`, `${await this.heads(tenantId, list)}。[フォローを開く](/crm/followups/all)`)) n += 1;
+      for (const f of list) told.add(f.id);
+    }
+    for (const id of told) await store.updateFollowup(tenantId, id, { escalatedAt: now.toISOString() });
+    return n;
+  }
+
+  /**
+   * フォローの担当を替える（「自分がやる」と、ほかの人に替える。第60.18.8節）。替えた相手にはすぐに知らせる。
+   *
+   * @returns 替えられなければ理由
+   */
+  async assignFollowup(who: CrmViewer, id: string, ownerId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+    const f = await this.reachFollowup(who, id);
+    if (!f || f.doneAt) return { ok: false, reason: 'フォローが見つからないか、済んでいます' };
+    if (!(await this.able(who.tenantId, ownerId)) || !(await this.viewers(who.tenantId)).sees(f.accountId, ownerId)) return { ok: false, reason: 'その人は、このお客様の記録を見られません' };
+    if (f.ownerId === ownerId) return { ok: true };
+    await this.deps.store.updateFollowup(who.tenantId, id, { ownerId, notifiedAt: this.now().toISOString(), remindedAt: null });
+    if (ownerId !== who.userId) {
+      await this.notify(who.tenantId, ownerId, 'お客様のフォローを受け持つことになりました', `${await this.heads(who.tenantId, [f])}（期限 ${f.dueOn}）。[お客様を開く](/crm/accounts/${f.accountId})`);
+    }
+    await this.audit(who, 'crm.followup_owner', id, { to: ownerId });
+    return { ok: true };
   }
 
   // ───────────────────────── 画面と秘書から ─────────────────────────
@@ -1151,13 +1445,13 @@ export class CrmService {
       names: a.audience ? audienceNames(a, names, await this.groupNames(who.tenantId)) : [],
       canDecide: a.ownerId === who.userId || gate.admin || await this.isAdmin(who),
     };
-    if (!seen) return { account: { ...coverView(a), ownerName: names.get(a.ownerId) ?? '' }, links: [], events: [], deals: [], followups: [], audience, restricted: true };
+    if (!seen) return { account: { ...coverView(a), ownerName: names.get(a.ownerId) ?? '' }, links: [], events: [], deals: [], followups: [], relations: [], audience, restricted: true };
     const { store } = this.deps;
     const events = (await store.eventsOf(who.tenantId, a.id, 300)).map((e) => ({ ...e, label: CRM_EVENT_KIND_LABELS[e.kind], userName: names.get(e.userId) ?? '' }));
     const deals = await this.dealViews(who.tenantId, await store.listDeals(who.tenantId, { accountId: a.id }), names);
     const followups = await this.followupViews(who.tenantId, await store.listFollowups(who.tenantId, { accountId: a.id, open: false, limit: 100 }), names);
     const links = (await store.linksOf(who.tenantId, a.id)).map(({ kind, refId, label }) => ({ kind, refId, label }));
-    return { account: { ...view(a), ownerName: names.get(a.ownerId) ?? '' }, links, events, deals, followups, audience, restricted: false };
+    return { account: { ...view(a), ownerName: names.get(a.ownerId) ?? '' }, links, events, deals, followups, relations: await relationsOf(store, who.tenantId, gate, a.id), audience, restricted: false };
   }
 
   private async dealViews(tenantId: string, deals: StoredDeal[], names?: Map<string, string>): Promise<CrmDeal[]> {
@@ -1171,7 +1465,7 @@ export class CrmService {
     const n = names ?? await this.names(tenantId);
     const accounts = new Map<string, string>();
     for (const f of list) if (!accounts.has(f.accountId)) accounts.set(f.accountId, (await this.deps.store.getAccount(tenantId, f.accountId))?.name ?? '');
-    return list.map(({ notifiedAt: _n, homeId: _h, ...f }) => ({ ...f, accountName: accounts.get(f.accountId) ?? '', ownerName: n.get(f.ownerId) ?? '' }));
+    return list.map(({ notifiedAt: _n, remindedAt: _r, escalatedAt: _e, homeId: _h, ...f }) => ({ ...f, accountName: accounts.get(f.accountId) ?? '', ownerName: n.get(f.ownerId) ?? '' }));
   }
 
   /** 商談 1 件（見られるお客様のものだけ）。`limited` は、見せる人を決めたお客様か。 */
@@ -1314,7 +1608,9 @@ export class CrmService {
     account: string; kind?: CrmManualEventKind; summary: string; at?: string;
     deal?: { title?: string; stage?: string; amount?: number | null; expectedOn?: string | null; probability?: number; probabilityBasis?: string; nextStep?: string; outcome?: 'won' | 'lost'; lostReason?: CrmLostReason; note?: string; competitor?: string };
     followup?: { title: string; dueOn: string };
-  }): Promise<{ account: StoredAccount; dealId: string | null; followupId: string | null; created: boolean } | { candidates: StoredAccount[]; hidden: CrmFound['hidden'] }> {
+    /** 話に出た、ほかの会社との関係（「見本工業さんの紹介で」。第60.18.7節）。 */
+    relation?: { name: string; kind: CrmRelationKind };
+  }): Promise<{ account: StoredAccount; dealId: string | null; followupId: string | null; created: boolean; /** 関係を結べなかった理由（結べたか、言われていなければ無い） */ relationNote?: string } | { candidates: StoredAccount[]; hidden: CrmFound['hidden'] }> {
     const found = await this.findAccount(who, o.account);
     let account = found.account;
     let created = false;
@@ -1329,7 +1625,9 @@ export class CrmService {
       account = (await this.deps.store.getAccount(who.tenantId, id))!;
       created = true;
     }
-    return { ...(await this.recordOn(who, account, o, 'ai')), account, created };
+    const recorded = await this.recordOn(who, account, o, 'ai');
+    const related = o.relation ? await this.relate(who, account.id, { ...o.relation, source: 'talk' }) : null;
+    return { ...recorded, account, created, ...(related && !related.ok ? { relationNote: related.reason } : {}) };
   }
 
   /** 1 つのお客様に、出来事と、商談の更新か新しい商談と、次にやることを付ける（秘書への話・画面の「書く」と欄で共通）。`by` は、段階を読んだのが AI か人か。 */
@@ -1434,6 +1732,7 @@ export class CrmService {
     }, 'ai');
     const done = [CRM_EVENT_KIND_LABELS[parsed.kind]];
     if (r.dealId && parsed.deal) done.push('商談');
+    if (parsed.relation && (await this.relate(who, a.id, { ...parsed.relation, source: 'talk' })).ok) done.push(`${CRM_RELATION_LABELS[parsed.relation.kind].label}（${parsed.relation.name}）`);
     if (r.followupId && parsed.followup) done.push(`次にやること（${parsed.followup.dueOn.slice(5).replace('-', '/')} まで）`);
     return { done, read: true };
   }
@@ -1443,6 +1742,7 @@ export class CrmService {
     kind: CrmManualEventKind; on: string | null;
     deal: { title?: string; stage?: string; amount?: number | null; expectedOn?: string | null; probability?: number; probabilityBasis?: string; outcome?: 'won' | 'lost'; lostReason?: CrmLostReason; note?: string; competitor?: string } | null;
     followup: { title: string; dueOn: string } | null;
+    relation: { name: string; kind: CrmRelationKind } | null;
   } | null> {
     const llm = await this.deps.llmFor(tenantId).catch(() => null);
     if (!llm) return null;
@@ -1456,7 +1756,8 @@ export class CrmService {
       '形: {"kind": "visited（こちらから訪問）・call（電話）・meeting（打ち合わせ・来てもらった）・talk（そのほかの話）・memo（記録だけ）のどれか",',
       ' "on": "出来事の日（書かれていなければ null）",',
       ' "deal": 商談に関わることが無ければ null。あれば {"title": "新しい商談の題名（動いている商談のことなら空）", "stage": "下の段階の名前のどれか（変わったときだけ）", "amount": 見込みの額（円の数）, "expectedOn": "まとまる見込みの時期", "probability": 確度（0〜100）, "probabilityBasis": "確度の根拠を 1 行", "outcome": "won か lost（決まったときだけ）", "lostReason": "price・timing・competitor・no_need・no_contact・other のどれか", "competitor": "競合の名前"},',
-      ' "followup": 次にやることが書かれていれば {"title": "…", "dueOn": "YYYY-MM-DD"}、無ければ null}',
+      ' "followup": 次にやることが書かれていれば {"title": "…", "dueOn": "YYYY-MM-DD"}、無ければ null,',
+      ' "relation": このお客様と、ほかの会社との関係が書かれていれば {"name": "相手の会社の名前", "kind": "このお客様から見て相手が何か。parent 親会社・child 子会社・referrer 紹介してくれた先・agent 代理店"}、無ければ null}',
       `段階: ${set.stages.map((s) => s.name).join('・')}`,
       `動いている商談: ${open.map((d) => `${d.title}（${set.stages.find((s) => s.key === d.stage)?.name ?? d.stage}${d.amount !== null ? `・${yen(d.amount)}` : ''}）`).join('／') || 'なし'}`,
       '',
@@ -1489,7 +1790,13 @@ export class CrmService {
     const f = o['followup'] && typeof o['followup'] === 'object' ? o['followup'] as Record<string, unknown> : null;
     const fTitle = f ? txt(f['title'], CRM_LIMITS.titleChars) : '';
     const fDue = f ? dayOf(f['dueOn']) : null;
-    return { kind, on: dayOf(o['on']), deal: deal && Object.keys(deal).length ? deal : null, followup: fTitle && fDue ? { title: fTitle, dueOn: fDue } : null };
+    const rel = o['relation'] && typeof o['relation'] === 'object' ? o['relation'] as Record<string, unknown> : null;
+    const rKind = rel ? relationKindOf(rel['kind']) : null;
+    const rName = rel ? txt(rel['name'], CRM_LIMITS.nameChars) : '';
+    return {
+      kind, on: dayOf(o['on']), deal: deal && Object.keys(deal).length ? deal : null, followup: fTitle && fDue ? { title: fTitle, dueOn: fDue } : null,
+      relation: rKind && rName ? { name: rName, kind: rKind } : null,
+    };
   }
 
   /** 日本時間のその日の正午（日だけ分かる出来事の時刻）。 */

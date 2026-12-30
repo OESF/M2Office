@@ -446,7 +446,8 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `GET` ／ `PUT /v1/crm/accounts/:id/audience` | お客様を見せる人（第60.18.2節。主な担当と管理者だけ）: 選べるグループと、元の業務では見える記録の数 ／ 決める（本文 `{ audience: { groups, users } }`。`null` で会社で共有）。見せる人に入っていない管理者には、一覧と 1 件で名前と見せる人だけを返す（`restricted: true`）。見られない商談を除いたとき、`/v1/crm/deals` は `partial: true` |
 | `POST /v1/crm/accounts` ／ `POST …/:id/write` ／ `POST …/:id/events` ／ `POST …/:id/deals` | 手で入れる（第60.10節）: お客様を足す（同じ名前のお客様がいれば `existed: true` でそれを返す）／「書く」欄の一言を AI が出来事・商談・次にやることに振り分ける（AI が使えなければメモとして残し `read: false`）／ 出来事を足す（`visited`・`call`・`meeting`・`talk`・`memo`、日付と一言）／ 商談を足す（題名・見込みの額・時期・確度） |
 | `GET /v1/crm/deals` ／ `PATCH /v1/crm/deals/:id` | 商談（段階ごと・担当ごとの数と見込みの額。結んだプロジェクトの進み具合 `projects` は、プロジェクト管理を使えて見られるものだけ）／ 段階・額・時期・確度・結びを直す |
-| `GET /v1/crm/followups` ／ `POST …/:id/done` ／ `POST …/:id/mail` | フォロー（`all=1` で全員の分）／ 済んだ・要らない ／ 業務「フォローのメール」を始める（下書き → 承認 → 送る。動いているものがあればそれを返す） |
+| `GET /v1/crm/followups` ／ `POST …/:id/done` ／ `POST …/:id/owner` ／ `POST …/:id/mail` | フォロー（`all=1` で全員の分）／ 済んだ・要らない ／ 担当を替える（本文 `{ ownerId }`。省けば自分。第60.18.8節）／ 業務「フォローのメール」を始める（下書き → 承認 → 送る。動いているものがあればそれを返す） |
+| `GET /v1/crm/events/:id/minutes` | お客様の経緯に結んだ議事録を読む（いまも会社で共有しているものだけ。見られないお客様のものは 404。第60.18.6節） |
 | `GET /v1/company-rules/read/:knowledgeId` ／ `GET …/file?doc=&format=` | 決めた会社の決まりを読む（仕様書 第63.8節。会社の全員。区画の決まりは、入っている人だけ。ほかは 404）。開いた日を残す ／ `main`（本文）か `poster`（貼り出す知らせ）を `pdf`・`docx` で受け取る |
 | `GET /v1/company-rules` ／ `PUT /v1/company-rules/settings` | 管理者: 勧める決まり・下書き・決めた決まりと知らせの様子・見直すとよいこと `reviews` ／ 働いている人の数 `headcount`・残業があるか `overtime`・今は要らない `notNeeded`・10 人の知らせを閉じる `closeNearTen`・36 協定の案内を閉じる `agreement36` |
 | `POST /v1/company-rules/reviews/keep` | 管理者: 見直すとよいことを「このままにする」（`key`。仕様書 第63.19.4節）。法律の変更と、本体の部品の誤りは 409 |

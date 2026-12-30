@@ -507,9 +507,10 @@ const counterparts = new CounterpartService({
 });
 // お客様との関係（第60章）。記録の元から束ねる・本人が許したメールと予定・フォロー・AI のまとめ。記録の元は読むだけ
 const crm = new CrmService({
+  closedOn: (tenantId, day) => announcementStore.closedOn(tenantId, day),
   store: crmStore, repo, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log, mail: mailStore, calendar: connector.calendar, patrol: googleAgent.patrol,
   sources: crmSourcesFrom({
-    contacts: contactStore, salesDocs: salesDocs.deps.store, inquiries: inquiryStore, contracts: contracts.deps.store, reception: receptionStore,
+    contacts: contactStore, salesDocs: salesDocs.deps.store, inquiries: inquiryStore, contracts: contracts.deps.store, reception: receptionStore, knowledge: repo,
     optedOut: (tenantId, emails) => bulkMailStore.optedOut(tenantId, emails),
   }),
 });
@@ -588,6 +589,8 @@ const inquiries = new InquiryService({
   entrance: mailEntrance,
   // よくある質問の材料に、サイトのチャットの質問を足す（第51.13.1節）
   chatQuestions: async (tenantId, since) => (await siteChat.questions(tenantId, new Date(since), new Date())).questions.map((q) => q.question),
+  // 返事の下書きに、顧客管理の記録を渡す（書く人が見られるお客様だけ。第60.18.5節）
+  customerContext: (who, inquiryId, from) => crm.replyContext(who, inquiryId, from),
 });
 const inquiryWatch = new InquiryWatch({ store: inquiryStore, repo, logger: log });
 // 競合の分析（内蔵の拡張。仕様書 第36章）。受け付けた探す・読む作業を 1 つずつ行う（相手のサイトは間を空けて 1 本ずつ読む）
@@ -2158,7 +2161,7 @@ async function patrolOnce(): Promise<void> {
         if (r.accounts > 0 || r.events > 0 || mail > 0) log.info('お客様の記録を束ねました', { tenantId: id, ...r, mail });
         if (!daily) continue;
         const made = await withAiUsage({ purpose: 'worker:crm' }, async () => ({
-          stages: await crm.ensureStages(id), merged: await crm.judgeSame(id), summaries: await crm.refreshSummaries(id),
+          stages: await crm.ensureStages(id), merged: await crm.judgeSame(id), related: await crm.judgeRelations(id), summaries: await crm.refreshSummaries(id),
         }));
         const f = await crm.patrolFollowups(id);
         log.info('お客様のフォローを見ました', { tenantId: id, ...f, ...made });

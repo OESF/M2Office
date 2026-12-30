@@ -11,21 +11,21 @@ import { CRM_EXTENSION_ID, type AgentDefinition } from '@m2office/shared';
 import type { ExtensionPackage } from '../extensions/loader.js';
 
 /** 内蔵の拡張の版。付属の業務やツールが変わったら上げる。 */
-export const CRM_EXTENSION_VERSION = '1.1.0';
+export const CRM_EXTENSION_VERSION = '1.2.0';
 
-const ASSIST_TOOLS = ['crm.find', 'crm.followups', 'crm.log', 'crm.deal_update', 'crm.pipeline', 'crm.followup_done', 'crm.account_update', 'crm.visibility', 'crm.stages', 'crm.consent'];
+const ASSIST_TOOLS = ['crm.find', 'crm.followups', 'crm.log', 'crm.deal_update', 'crm.pipeline', 'crm.followup_done', 'crm.account_update', 'crm.visibility', 'crm.relate', 'crm.managers', 'crm.stages', 'crm.consent'];
 
 /** 付属の業務「お客様の相談」（秘書から）。 */
 export const CRM_ASSIST: AgentDefinition = {
   schemaVersion: 1,
   id: `${CRM_EXTENSION_ID}:assist`,
-  version: 2,
+  version: 3,
   name: 'お客様の相談',
   category: 'sample',
   description: 'お客様の様子を答え、話したことを記録して、商談とフォローを進めます',
   routeHint: [
     'お客様・取引先・見込みのお客様との関係の頼み。「見本商事とはいまどうなってる？」「明日の訪問の準備をして」「今日、見本商事に行ってきた。来月に予算が決まるらしい」、',
-    '「今週フォローすべきお客様は？」「見本商事の件は他社に決まった」「まとまらなかった商談の理由は？」「見本商事と見本商事販売は同じ会社」「見本商事は営業部だけに見せて」「お客様とのメールは記録しないで」。',
+    '「今週フォローすべきお客様は？」「見本商事の件は他社に決まった」「まとまらなかった商談の理由は？」「見本商事と見本商事販売は同じ会社」「見本商事は営業部だけに見せて」「見本商事の親会社は見本ホールディングス」「見本商事のフォローは自分がやる」「営業の責任者は鈴木さん」「お客様とのメールは記録しないで」。',
     'お客様にメールを送る頼みは「フォローのメール」。見積書・請求書を作る頼みは含めない',
   ].join(''),
   locale: 'ja-JP',
@@ -49,10 +49,11 @@ export const CRM_ASSIST: AgentDefinition = {
       label: 'お客様の記録を扱う',
       instruction: [
         '依頼（request）に合わせてツールを呼ぶ。日付は日本時間の今日から「来月の初め」「来週の金曜」を決めて YYYY-MM-DD にする。',
-        '様子を聞かれたら crm.find。訪問や打ち合わせの準備なら crm.find の結果から、これまでの経緯・動いている商談・前回の話・聞くとよいことを短くまとめる。',
-        '「行ってきた」「電話した」「話した」と出来事を言われたら crm.log。言われた段階・時期・額・確度は deal に入れる。確度の根拠は話した言葉から短く書く。次にやることが言われていれば followup に入れる。',
+        '様子を聞かれたら crm.find。訪問や打ち合わせの準備なら crm.find の結果から、これまでの経緯・動いている商談・前回の話・ほかの会社との関係（relations）・聞くとよいことを短くまとめる。',
+        '「行ってきた」「電話した」「話した」と出来事を言われたら crm.log。言われた段階・時期・額・確度は deal に入れる。確度の根拠は話した言葉から短く書く。次にやることが言われていれば followup に入れる。「見本工業さんの紹介で」のように関係が出たら relationName と relationKind も入れる。',
         '「決まった」「受注した」は deal.outcome を won、「他社に決まった」「見送りになった」は lost にし、理由を note に入れる（crm.log か crm.deal_update）。',
-        'フォローの一覧は crm.followups。済ませた・要らない・当分連絡しないは crm.followup_done。',
+        'フォローの一覧は crm.followups。済ませた・要らない・当分連絡しないは crm.followup_done。「自分がやる」「〇〇さんに替えて」は action を assign にする。',
+        '親会社・子会社・紹介してくれた先・代理店だと言われた、違うと言われたら crm.relate。営業の責任者を言われたら crm.managers。',
         '同じ会社・別の会社・担当・状態を言われたら crm.account_update。段階の並びを直したいと言われたら crm.stages の request に頼みの文を渡す。',
         '「だれだけに見せて」「だれにも見せて」「みんなに見せていい」「だれに見えている？」は crm.visibility。elsewhere が返ったら、その記録は元の業務を使える人には今までどおり見えることを、件数と一緒に短く伝える。',
         'メールと予定を記録に使う・使わないと言われたら crm.consent。',
@@ -84,8 +85,9 @@ export const CRM_ASSIST: AgentDefinition = {
       '訪問や電話で話したことを記録し、次にやることを覚える',
       'フォローの要るお客様を、急ぐ順に挙げる',
       '商談の段階・見込みの額・時期を直し、全体の見込みをまとめる',
-      '同じ会社の記録を 1 つにまとめる',
+      '同じ会社の記録を 1 つにまとめ、親会社や紹介してくれた先との関係を覚える',
       'お客様ごとに、見せる人を決める',
+      'フォローの担当を替え、営業の責任者を決める',
     ],
     examples: [
       { title: '様子を聞く', input: { request: '見本商事とはいまどうなってる？' } },

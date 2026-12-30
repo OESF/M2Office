@@ -38,6 +38,7 @@ test('ワークスペースの画面と URL は行き来できる', () => {
     ['/crm', { kind: 'crm', tab: null, accountId: null }],
     ['/crm/deals', { kind: 'crm', tab: 'deals', accountId: null }],
     ['/crm/followups', { kind: 'crm', tab: 'followups', accountId: null }],
+    ['/crm/followups/all', { kind: 'crm', tab: 'followups-all', accountId: null }],
     ['/crm/accounts/acc-1', { kind: 'crm', tab: null, accountId: 'acc-1' }],
     ['/projects', { kind: 'projects', mine: false, projectId: null }],
     ['/projects/mine', { kind: 'projects', mine: true, projectId: null }],

@@ -10,7 +10,7 @@
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import type {
-  CrmAccount, CrmAccountStatus, CrmDeal, CrmDealStep, CrmEvent, CrmFollowup, CrmLink, CrmLinkKind, CrmRecordConsent, CrmStageSet, CrmStepBy,
+  CrmAccount, CrmAccountStatus, CrmDeal, CrmDealStep, CrmEvent, CrmFollowup, CrmLink, CrmLinkKind, CrmRecordConsent, CrmRelationKind, CrmRelationSource, CrmStageSet, CrmStepBy,
 } from '@m2office/shared';
 import { createPool } from '../repository/pool.js';
 
@@ -67,13 +67,21 @@ export type StoredEvent = Omit<CrmEvent, 'userName'> & { homeId: string };
 export type NewEvent = Omit<StoredEvent, 'id' | 'homeId'>;
 
 /** 置き場に持つフォロー（名前は持たない）。 */
-export type StoredFollowup = Omit<CrmFollowup, 'accountName' | 'ownerName'> & { notifiedAt: string | null; homeId: string };
+export type StoredFollowup = Omit<CrmFollowup, 'accountName' | 'ownerName'> & {
+  /** 担当に知らせた日時。 */
+  notifiedAt: string | null;
+  /** 期限を過ぎて、担当にもう一度知らせた日時（第60.18.8節）。 */
+  remindedAt: string | null;
+  /** 期限を過ぎて、営業の責任者に知らせた日時（第60.18.8節）。 */
+  escalatedAt: string | null;
+  homeId: string;
+};
 
 /** 新しく入れるフォロー。 */
-export type NewFollowup = Omit<StoredFollowup, 'id' | 'createdAt' | 'doneAt' | 'doneBy' | 'notifiedAt' | 'runId' | 'homeId'>;
+export type NewFollowup = Omit<StoredFollowup, 'id' | 'createdAt' | 'doneAt' | 'doneBy' | 'notifiedAt' | 'remindedAt' | 'escalatedAt' | 'runId' | 'homeId'>;
 
 /** 直せるフォローの項目。 */
-export type FollowupPatch = Partial<Pick<StoredFollowup, 'title' | 'reason' | 'dueOn' | 'ownerId' | 'draft' | 'runId' | 'doneAt' | 'doneBy' | 'notifiedAt' | 'dealId'>>;
+export type FollowupPatch = Partial<Pick<StoredFollowup, 'title' | 'reason' | 'dueOn' | 'ownerId' | 'draft' | 'runId' | 'doneAt' | 'doneBy' | 'notifiedAt' | 'remindedAt' | 'escalatedAt' | 'dealId'>>;
 
 /** フォローの絞り込み。 */
 export interface FollowupQuery {
@@ -87,8 +95,11 @@ export interface FollowupQuery {
 /** 覚えた直し（第60.13節 `crm_lessons`）。 */
 export interface CrmLesson {
   id: string;
-  /** `same` は同じ会社、`different` は別の会社、`no_followup` はフォローしない（a はお客様の ID）。 */
-  kind: 'same' | 'different' | 'no_followup';
+  /**
+   * `same` は同じ会社、`different` は別の会社、`no_followup` はフォローしない（a はお客様の ID）、
+   * `no_relation` は関係として結ばない（a はお客様の ID、b は相手の名前の鍵。第60.18.7節）。
+   */
+  kind: 'same' | 'different' | 'no_followup' | 'no_relation';
   /** 同じ・別の会社では、比べた 2 つの名前の鍵（小さいほうを a）。 */
   a: string;
   b: string;
@@ -96,6 +107,19 @@ export interface CrmLesson {
   untilOn: string | null;
   byKind: 'ai' | 'person';
   byId: string;
+  createdAt: string;
+}
+
+/** 置き場に持つ、お客様どうしの関係 1 つ（第60.18.7節）。相手がお客様にいなければ `otherAccountId` は空で、名前だけを持つ。 */
+export interface StoredRelation {
+  id: string;
+  accountId: string;
+  otherAccountId: string | null;
+  otherName: string;
+  /** 相手が何に当たるか。 */
+  kind: CrmRelationKind;
+  source: CrmRelationSource;
+  sourceId: string;
   createdAt: string;
 }
 
@@ -170,6 +194,8 @@ export interface CrmStore {
   /** フォローを足す。同じきっかけの、済んでいないフォローがあれば足さない。 @returns 足した ID（足さなければ `null`） */
   createFollowup(tenantId: string, f: NewFollowup): Promise<string | null>;
   updateFollowup(tenantId: string, id: string, patch: FollowupPatch): Promise<void>;
+  /** 期限を過ぎたフォローを、営業の責任者に最後に知らせた日時（済んだものも数える。週に 1 回にするため）。 */
+  lastEscalatedAt(tenantId: string): Promise<string | null>;
   /** その日に作ったフォローの数（作りすぎを止める）。 */
   followupsCreatedOn(tenantId: string, day: string): Promise<number>;
 
@@ -177,7 +203,20 @@ export interface CrmStore {
   addLesson(tenantId: string, l: Omit<CrmLesson, 'id' | 'createdAt'>): Promise<void>;
   removeLessons(tenantId: string, kind: CrmLesson['kind'], a: string, b: string): Promise<void>;
 
-  /** お客様をまとめる（結び・出来事・商談・フォローをまとめた先に移し、元に `mergedInto` を付ける）。 */
+  /**
+   * お客様どうしの関係のすべて（古い順）。相手がほかのお客様にまとめられていても、結んだときの相手のまま返す
+   * （まとめた先は呼ぶ側がたどる。まとめたのを戻しても、結び直さなくてよいように）。
+   */
+  relations(tenantId: string): Promise<StoredRelation[]>;
+  addRelation(tenantId: string, r: Omit<StoredRelation, 'id' | 'createdAt'>): Promise<string>;
+  /** 名前だけだった相手に、できたお客様を結ぶ。 */
+  linkRelation(tenantId: string, id: string, otherAccountId: string): Promise<void>;
+  removeRelation(tenantId: string, id: string): Promise<void>;
+
+  /** 出来事 1 つ。 */
+  getEvent(tenantId: string, id: string): Promise<StoredEvent | null>;
+
+  /** お客様をまとめる（結び・出来事・商談・フォロー・関係をまとめた先に移し、元に `mergedInto` を付ける）。 */
   merge(tenantId: string, fromId: string, intoId: string): Promise<void>;
   /** まとめたのを戻す（初めに結んだのが元のお客様のものを戻し、`mergedInto` を外す）。 */
   unmerge(tenantId: string, id: string, fromId: string): Promise<void>;
@@ -223,10 +262,13 @@ const toEvent = (r: any): StoredEvent => ({
 const toFollowup = (r: any): StoredFollowup => ({
   id: r.id, accountId: r.account_id, dealId: r.deal_id, title: r.title, reason: r.reason, signal: r.signal, dueOn: day(r.due_on) ?? '',
   ownerId: r.owner_id, origin: r.origin, needsContact: r.needs_contact, draft: r.draft ?? null, runId: r.run_id, doneAt: isoOrNull(r.done_at),
-  doneBy: r.done_by, notifiedAt: isoOrNull(r.notified_at), homeId: r.home_id, createdAt: iso(r.created_at),
+  doneBy: r.done_by, notifiedAt: isoOrNull(r.notified_at), remindedAt: isoOrNull(r.reminded_at), escalatedAt: isoOrNull(r.escalated_at), homeId: r.home_id, createdAt: iso(r.created_at),
 });
 const toLesson = (r: any): CrmLesson => ({
   id: r.id, kind: r.kind, a: r.a, b: r.b, note: r.note, untilOn: day(r.until_on), byKind: r.by_kind, byId: r.by_id, createdAt: iso(r.created_at),
+});
+const toRelation = (r: any): StoredRelation => ({
+  id: r.id, accountId: r.account_id, otherAccountId: r.other_account_id, otherName: r.other_name, kind: r.kind, source: r.source, sourceId: r.source_id, createdAt: iso(r.created_at),
 });
 const toConsent = (r: any): CrmConsentRow => ({
   userId: r.user_id, choice: r.choice, answeredAt: iso(r.answered_at), mailCursor: isoOrNull(r.mail_cursor), calendarCursor: isoOrNull(r.calendar_cursor),
@@ -253,7 +295,7 @@ const DEAL_COLUMNS: Record<keyof DealPatch, string> = {
 /** フォローの直せる項目と列の対応。 */
 const FOLLOWUP_COLUMNS: Record<keyof FollowupPatch, string> = {
   title: 'title', reason: 'reason', dueOn: 'due_on', ownerId: 'owner_id', draft: 'draft', runId: 'run_id', doneAt: 'done_at', doneBy: 'done_by',
-  notifiedAt: 'notified_at', dealId: 'deal_id',
+  notifiedAt: 'notified_at', remindedAt: 'reminded_at', escalatedAt: 'escalated_at', dealId: 'deal_id',
 };
 
 /** `jsonb` の列に入る項目（文字にして渡す）。 */
@@ -543,6 +585,10 @@ export class PostgresCrmStore implements CrmStore {
     await this.q(tenantId, `update crm_followups set ${sets.join(', ')} where tenant_id = $1 and id = $2`, params);
   }
 
+  async lastEscalatedAt(tenantId: string): Promise<string | null> {
+    return isoOrNull((await this.q<{ at: unknown }>(tenantId, `select max(escalated_at) as at from crm_followups where tenant_id = $1`, [tenantId]))[0]?.at);
+  }
+
   async followupsCreatedOn(tenantId: string, d: string): Promise<number> {
     return (await this.q<{ n: number }>(tenantId,
       `select count(*)::int as n from crm_followups where tenant_id = $1 and origin = 'ai' and (created_at at time zone 'Asia/Tokyo')::date = $2::date`,
@@ -564,9 +610,34 @@ export class PostgresCrmStore implements CrmStore {
     await this.q(tenantId, `delete from crm_lessons where tenant_id = $1 and kind = $2 and a = $3 and b = $4`, [tenantId, kind, a, b]);
   }
 
+  async relations(tenantId: string): Promise<StoredRelation[]> {
+    return (await this.q(tenantId, `select * from crm_relations where tenant_id = $1 order by created_at`, [tenantId])).map(toRelation);
+  }
+
+  async addRelation(tenantId: string, r: Omit<StoredRelation, 'id' | 'createdAt'>): Promise<string> {
+    const id = `crr-${randomUUID()}`;
+    await this.q(tenantId,
+      `insert into crm_relations (id, tenant_id, account_id, other_account_id, other_name, kind, source, source_id, home_id) values ($1, $2, $3, $4, $5, $6, $7, $8, $3)`,
+      [id, tenantId, r.accountId, r.otherAccountId, r.otherName.slice(0, 200), r.kind, r.source, r.sourceId.slice(0, 300)]);
+    return id;
+  }
+
+  async linkRelation(tenantId: string, id: string, otherAccountId: string): Promise<void> {
+    await this.q(tenantId, `update crm_relations set other_account_id = $3 where tenant_id = $1 and id = $2`, [tenantId, id, otherAccountId]);
+  }
+
+  async removeRelation(tenantId: string, id: string): Promise<void> {
+    await this.q(tenantId, `delete from crm_relations where tenant_id = $1 and id = $2`, [tenantId, id]);
+  }
+
+  async getEvent(tenantId: string, id: string): Promise<StoredEvent | null> {
+    const r = (await this.q(tenantId, `select * from crm_events where tenant_id = $1 and id = $2`, [tenantId, id]))[0];
+    return r ? toEvent(r) : null;
+  }
+
   async merge(tenantId: string, fromId: string, intoId: string): Promise<void> {
     await this.tx(tenantId, async (c) => {
-      for (const t of ['crm_links', 'crm_events', 'crm_deals', 'crm_followups']) {
+      for (const t of ['crm_links', 'crm_events', 'crm_deals', 'crm_followups', 'crm_relations']) {
         await c.query(`update ${t} set account_id = $3 where tenant_id = $1 and account_id = $2`, [tenantId, fromId, intoId]);
       }
       await c.query(`update crm_accounts set merged_into = $3, updated_at = now() where tenant_id = $1 and id = $2`, [tenantId, fromId, intoId]);
@@ -578,7 +649,7 @@ export class PostgresCrmStore implements CrmStore {
 
   async unmerge(tenantId: string, id: string, fromId: string): Promise<void> {
     await this.tx(tenantId, async (c) => {
-      for (const t of ['crm_links', 'crm_events', 'crm_deals', 'crm_followups']) {
+      for (const t of ['crm_links', 'crm_events', 'crm_deals', 'crm_followups', 'crm_relations']) {
         await c.query(`update ${t} set account_id = $2 where tenant_id = $1 and home_id = $2 and account_id = $3`, [tenantId, id, fromId]);
       }
       await c.query(`update crm_accounts set merged_into = null, updated_at = now() where tenant_id = $1 and id = $2`, [tenantId, id]);
@@ -622,6 +693,7 @@ export class MemoryCrmStore implements CrmStore {
   readonly steps: (CrmDealStep & { tenantId: string })[] = [];
   readonly followups = new Map<string, StoredFollowup & { tenantId: string }>();
   readonly lessonRows: (CrmLesson & { tenantId: string })[] = [];
+  readonly relationRows: (StoredRelation & { tenantId: string; homeId: string })[] = [];
   readonly stageSets = new Map<string, CrmStageSet>();
   readonly consentRows = new Map<string, CrmConsentRow & { tenantId: string }>();
   private seq = 0;
@@ -813,7 +885,7 @@ export class MemoryCrmStore implements CrmStore {
   async createFollowup(tenantId: string, f: NewFollowup): Promise<string | null> {
     if (f.signal && [...this.followups.values()].some((x) => x.tenantId === tenantId && !x.doneAt && x.signal === f.signal)) return null;
     const id = `crf-${randomUUID()}`;
-    this.followups.set(id, { ...structuredClone(f), id, tenantId, homeId: f.accountId, runId: null, doneAt: null, doneBy: null, notifiedAt: null, createdAt: this.now() });
+    this.followups.set(id, { ...structuredClone(f), id, tenantId, homeId: f.accountId, runId: null, doneAt: null, doneBy: null, notifiedAt: null, remindedAt: null, escalatedAt: null, createdAt: this.now() });
     return id;
   }
 
@@ -821,6 +893,10 @@ export class MemoryCrmStore implements CrmStore {
     const f = this.followups.get(id);
     if (!f || f.tenantId !== tenantId) return;
     for (const [k, v] of Object.entries(patch)) if (v !== undefined) (f as Record<string, unknown>)[k] = structuredClone(v);
+  }
+
+  async lastEscalatedAt(tenantId: string): Promise<string | null> {
+    return [...this.followups.values()].filter((f) => f.tenantId === tenantId && f.escalatedAt).map((f) => f.escalatedAt!).sort().at(-1) ?? null;
   }
 
   async followupsCreatedOn(tenantId: string, d: string): Promise<number> {
@@ -843,7 +919,34 @@ export class MemoryCrmStore implements CrmStore {
     }
   }
 
+  async relations(tenantId: string): Promise<StoredRelation[]> {
+    return this.relationRows.filter((r) => r.tenantId === tenantId).map(({ tenantId: _t, homeId: _h, ...r }) => ({ ...r }));
+  }
+
+  async addRelation(tenantId: string, r: Omit<StoredRelation, 'id' | 'createdAt'>): Promise<string> {
+    const id = `crr-${randomUUID()}`;
+    this.relationRows.push({ ...r, id, tenantId, homeId: r.accountId, createdAt: this.now() });
+    return id;
+  }
+
+  async linkRelation(tenantId: string, id: string, otherAccountId: string): Promise<void> {
+    for (const r of this.relationRows) if (r.tenantId === tenantId && r.id === id) r.otherAccountId = otherAccountId;
+  }
+
+  async removeRelation(tenantId: string, id: string): Promise<void> {
+    const i = this.relationRows.findIndex((r) => r.tenantId === tenantId && r.id === id);
+    if (i >= 0) this.relationRows.splice(i, 1);
+  }
+
+  async getEvent(tenantId: string, id: string): Promise<StoredEvent | null> {
+    const e = this.events.find((x) => x.tenantId === tenantId && x.id === id);
+    if (!e) return null;
+    const { tenantId: _t, createdAt: _c, ...rest } = e;
+    return { ...rest };
+  }
+
   async merge(tenantId: string, fromId: string, intoId: string): Promise<void> {
+    for (const r of this.relationRows) if (r.tenantId === tenantId && r.accountId === fromId) r.accountId = intoId;
     for (const l of this.links) if (l.tenantId === tenantId && l.accountId === fromId) l.accountId = intoId;
     for (const e of this.events) if (e.tenantId === tenantId && e.accountId === fromId) e.accountId = intoId;
     for (const d of this.deals.values()) if (d.tenantId === tenantId && d.accountId === fromId) d.accountId = intoId;
@@ -855,6 +958,7 @@ export class MemoryCrmStore implements CrmStore {
   }
 
   async unmerge(tenantId: string, id: string, fromId: string): Promise<void> {
+    for (const r of this.relationRows) if (r.tenantId === tenantId && r.homeId === id && r.accountId === fromId) r.accountId = id;
     for (const l of this.links) if (l.tenantId === tenantId && l.homeId === id && l.accountId === fromId) l.accountId = id;
     for (const e of this.events) if (e.tenantId === tenantId && e.homeId === id && e.accountId === fromId) e.accountId = id;
     for (const d of this.deals.values()) if (d.tenantId === tenantId && d.homeId === id && d.accountId === fromId) d.accountId = id;

@@ -11,6 +11,7 @@ import { createPool } from '../repository/pool.js';
 import type {
   Inquiry, InquiryChannel, InquiryEvent, InquiryMailSkipped, InquiryMonthStats, InquiryParty, InquiryReply, InquiryReplyStatus, InquiryStatus, InquiryTask, InquiryTemperature,
 } from '@m2office/shared';
+import type { InquiryReading, InquiryRecent } from './reading.js';
 
 /** 新しい問い合わせ。 */
 export interface NewInquiry {
@@ -82,6 +83,18 @@ export interface NewInquiryEvent {
   at?: string;
   /** 窓口のアカウントのメールなら、元のメールの参照と届いた宛先。 */
   mail?: { messageId: string; threadId: string; to: string } | null;
+  /** 届いたものの見立て（第60.18.5節）。推論が使えなければ省く。 */
+  reading?: InquiryReading | null;
+}
+
+/** 届いた 1 通と、その見立て（顧客管理が読む。第60.18.5節）。 */
+export interface InquiryEventReading extends InquiryReading {
+  id: string;
+  inquiryId: string;
+  at: string;
+  summary: string;
+  /** その問い合わせの、初めの履歴か。 */
+  first: boolean;
 }
 
 /** 窓口のアカウントで見たメールの記録（同じメールを 2 度読まない。問い合わせでないものの一覧）。 */
@@ -162,12 +175,16 @@ export interface InquiryStore {
    */
   erase(tenantId: string, ids: string[]): Promise<number>;
   addEvent(tenantId: string, inquiryId: string, e: NewInquiryEvent): Promise<string>;
+  /** この日時より後に届いて、AI が見立てを付けたもの（古い順）。 */
+  readings(tenantId: string, since: string): Promise<InquiryEventReading[]>;
+  /** 同じ相手（メールアドレスか LINE の相手）から、この日時より後に届いた数と、最近の用件。 */
+  recentFrom(tenantId: string, who: { email?: string; lineUserId?: string }, since: string): Promise<InquiryRecent>;
   events(tenantId: string, inquiryId: string): Promise<InquiryEvent[]>;
   addTask(tenantId: string, inquiryId: string, t: { assignee: string; what: string; due: string | null; createdBy: string; eventId?: string | null }): Promise<string>;
   /** 会話の履歴 1 つと、その問い合わせの ID。 */
   event(tenantId: string, eventId: string): Promise<(InquiryEvent & { inquiryId: string }) | null>;
-  /** 会話の履歴 1 つと、その履歴から生まれた次にやることを、別の問い合わせに移す（別の問い合わせに分けるとき）。 */
-  moveEvent(tenantId: string, eventId: string, toInquiryId: string): Promise<void>;
+  /** 会話の履歴 1 つと、その履歴から生まれた次にやることを、別の問い合わせに移す（別の問い合わせに分けるとき）。`reading` を渡せば、見立ても付け直す。 */
+  moveEvent(tenantId: string, eventId: string, toInquiryId: string, reading?: InquiryReading | null): Promise<void>;
   tasks(tenantId: string, inquiryId: string): Promise<InquiryTask[]>;
   /** 次にやること 1 つと、その問い合わせの ID。 */
   task(tenantId: string, taskId: string): Promise<(InquiryTask & { inquiryId: string }) | null>;
@@ -439,10 +456,30 @@ export class PostgresInquiryStore implements InquiryStore {
   async addEvent(tenantId: string, inquiryId: string, e: NewInquiryEvent): Promise<string> {
     const id = `iqe-${randomUUID()}`;
     await this.q(tenantId,
-      `insert into inquiry_events (id, tenant_id, inquiry_id, at, direction, channel, summary, body, created_by, mail_message_id, mail_thread_id, mail_to)
-       values ($1, $2, $3, coalesce($4::timestamptz, now()), $5, $6, $7, $8, $9, $10, $11, $12)`,
-      [id, tenantId, inquiryId, e.at ?? null, e.direction, e.channel, e.summary, e.body, e.createdBy, e.mail?.messageId ?? null, e.mail?.threadId ?? null, e.mail?.to ?? null]);
+      `insert into inquiry_events (id, tenant_id, inquiry_id, at, direction, channel, summary, body, created_by, mail_message_id, mail_thread_id, mail_to, signal, fresh)
+       values ($1, $2, $3, coalesce($4::timestamptz, now()), $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+      [id, tenantId, inquiryId, e.at ?? null, e.direction, e.channel, e.summary, e.body, e.createdBy, e.mail?.messageId ?? null, e.mail?.threadId ?? null, e.mail?.to ?? null,
+        e.reading?.signal ?? null, e.reading?.fresh ?? null]);
     return id;
+  }
+
+  async readings(tenantId: string, since: string): Promise<InquiryEventReading[]> {
+    const rows = await this.q<{ id: string; inquiry_id: string; at: Date | string; summary: string; signal: InquiryReading['signal']; fresh: boolean; first: boolean }>(tenantId,
+      `select e.id, e.inquiry_id, e.at, e.summary, e.signal, e.fresh,
+         not exists (select 1 from inquiry_events p where p.tenant_id = e.tenant_id and p.inquiry_id = e.inquiry_id and (p.at, p.created_at, p.id) < (e.at, e.created_at, e.id)) as first
+         from inquiry_events e
+        where e.tenant_id = $1 and e.at > $2 and e.direction = 'in' and e.fresh is not null order by e.at, e.created_at`, [tenantId, since]);
+    return rows.map((r) => ({ id: r.id, inquiryId: r.inquiry_id, at: iso(r.at), summary: r.summary, signal: r.signal, fresh: r.fresh, first: r.first }));
+  }
+
+  async recentFrom(tenantId: string, who: { email?: string; lineUserId?: string }, since: string): Promise<InquiryRecent> {
+    if (!who.email && !who.lineUserId) return { count: 0, summaries: [] };
+    const rows = await this.q<{ summary: string; n: number }>(tenantId,
+      `select e.summary, count(*) over ()::int as n from inquiry_events e join inquiries i on i.tenant_id = e.tenant_id and i.id = e.inquiry_id
+        where e.tenant_id = $1 and e.direction = 'in' and e.at > $2
+          and (($3 <> '' and lower(i.from_email) = $3) or ($4 <> '' and i.line_user_id = $4))
+        order by e.at desc limit 3`, [tenantId, since, (who.email ?? '').toLowerCase(), who.lineUserId ?? '']);
+    return { count: rows[0]?.n ?? 0, summaries: rows.map((r) => r.summary) };
   }
 
   async events(tenantId: string, inquiryId: string): Promise<InquiryEvent[]> {
@@ -464,9 +501,10 @@ export class PostgresInquiryStore implements InquiryStore {
     return rows[0] ? { ...toEvent(rows[0]), inquiryId: rows[0].inquiry_id } : null;
   }
 
-  async moveEvent(tenantId: string, eventId: string, toInquiryId: string): Promise<void> {
+  async moveEvent(tenantId: string, eventId: string, toInquiryId: string, reading?: InquiryReading | null): Promise<void> {
     await this.tx(tenantId, async (c) => {
       await c.query(`update inquiry_events set inquiry_id = $3 where tenant_id = $1 and id = $2`, [tenantId, eventId, toInquiryId]);
+      if (reading) await c.query(`update inquiry_events set signal = $3, fresh = $4 where tenant_id = $1 and id = $2`, [tenantId, eventId, reading.signal, reading.fresh]);
       await c.query(`update inquiry_tasks set inquiry_id = $3 where tenant_id = $1 and event_id = $2`, [tenantId, eventId, toInquiryId]);
     });
   }
@@ -689,7 +727,7 @@ export class PostgresInquiryStore implements InquiryStore {
 /** 自動テスト用のメモリの置き場。 */
 export class MemoryInquiryStore implements InquiryStore {
   readonly rows = new Map<string, Omit<Inquiry, 'nextTask'> & { tenantId: string; idleNotifiedAt: string | null; lineUserId?: string | null }>();
-  readonly allEvents: (InquiryEvent & { tenantId: string; inquiryId: string; createdAt: string })[] = [];
+  readonly allEvents: (InquiryEvent & { tenantId: string; inquiryId: string; createdAt: string; reading: InquiryReading | null })[] = [];
   readonly mails: (MailLog & { tenantId: string })[] = [];
   readonly cursors = new Map<string, string>();
   readonly allReplies: (StoredReply & { tenantId: string })[] = [];
@@ -810,14 +848,31 @@ export class MemoryInquiryStore implements InquiryStore {
     const now = new Date().toISOString();
     this.allEvents.push({
       id, tenantId, inquiryId, at: e.at ?? now, direction: e.direction, channel: e.channel, summary: e.summary, body: e.body,
-      createdBy: e.createdBy, createdByName: '', createdAt: now, mail: e.mail ?? null,
+      createdBy: e.createdBy, createdByName: '', createdAt: now, mail: e.mail ?? null, reading: e.reading ?? null,
     });
     return id;
   }
 
+  async readings(tenantId: string, since: string): Promise<InquiryEventReading[]> {
+    const hits = this.allEvents.filter((e) => e.tenantId === tenantId && e.direction === 'in' && e.reading && e.at > since).sort((a, b) => a.at.localeCompare(b.at));
+    const out: InquiryEventReading[] = [];
+    for (const e of hits) out.push({ id: e.id, inquiryId: e.inquiryId, at: e.at, summary: e.summary, first: (await this.events(tenantId, e.inquiryId))[0]?.id === e.id, ...e.reading! });
+    return out;
+  }
+
+  async recentFrom(tenantId: string, who: { email?: string; lineUserId?: string }, since: string): Promise<InquiryRecent> {
+    const ids = new Set<string>();
+    for (const i of await this.list(tenantId, { status: 'all', limit: 100_000 })) {
+      if (who.email && i.from.email.toLowerCase() === who.email.toLowerCase()) ids.add(i.id);
+      if (who.lineUserId && await this.lineUserIdOf(tenantId, i.id) === who.lineUserId) ids.add(i.id);
+    }
+    const hits = this.allEvents.filter((e) => e.tenantId === tenantId && ids.has(e.inquiryId) && e.direction === 'in' && e.at > since).sort((a, b) => b.at.localeCompare(a.at));
+    return { count: hits.length, summaries: hits.slice(0, 3).map((e) => e.summary) };
+  }
+
   async events(tenantId: string, inquiryId: string): Promise<InquiryEvent[]> {
     return this.allEvents.filter((e) => e.tenantId === tenantId && e.inquiryId === inquiryId).sort((a, b) => a.at.localeCompare(b.at) || a.createdAt.localeCompare(b.createdAt))
-      .map(({ tenantId: _t, inquiryId: _i, createdAt: _c, ...e }) => e);
+      .map(({ tenantId: _t, inquiryId: _i, createdAt: _c, reading: _r, ...e }) => e);
   }
 
   async addTask(tenantId: string, inquiryId: string, t: { assignee: string; what: string; due: string | null; createdBy: string; eventId?: string | null }): Promise<string> {
@@ -832,12 +887,12 @@ export class MemoryInquiryStore implements InquiryStore {
   async event(tenantId: string, eventId: string): Promise<(InquiryEvent & { inquiryId: string }) | null> {
     const e = this.allEvents.find((x) => x.tenantId === tenantId && x.id === eventId);
     if (!e) return null;
-    const { tenantId: _t, createdAt: _c, ...rest } = e;
+    const { tenantId: _t, createdAt: _c, reading: _r, ...rest } = e;
     return rest;
   }
 
-  async moveEvent(tenantId: string, eventId: string, toInquiryId: string): Promise<void> {
-    for (const e of this.allEvents) if (e.tenantId === tenantId && e.id === eventId) e.inquiryId = toInquiryId;
+  async moveEvent(tenantId: string, eventId: string, toInquiryId: string, reading?: InquiryReading | null): Promise<void> {
+    for (const e of this.allEvents) if (e.tenantId === tenantId && e.id === eventId) { e.inquiryId = toInquiryId; if (reading) e.reading = reading; }
     for (const t of this.allTasks) if (t.tenantId === tenantId && t.eventId === eventId) t.inquiryId = toInquiryId;
   }
 

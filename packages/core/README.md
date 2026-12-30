@@ -140,9 +140,10 @@ src/accounting/ 会計（内蔵の拡張。第58章の段 1 と決算）と、�
                  決算（closing-service.ts・closing.ts。9 つの項目の様子・答え・仕訳）、固定資産と償却（assets.ts）、税額の見込み（tax-estimate.ts）、決算の書類（closing-docs.ts）、在庫の額（stock.ts）、
                  法令の表（law/。耐用年数・償却率・法人の税率。表の無い年度では計算しない）、ツール（tools.ts。締める・決算・書き出す道具は無い）、付属の業務「帳簿と経営の相談」（agents.ts）
 src/crm/         顧客管理（内蔵の拡張。第60章）。束ね方（match.ts。名前と電話と住所の鍵・個人のメールのドメイン・AI に読ませる組）、記録の元（sources.ts。
-                 名刺・販売の書類と受注・問い合わせ・契約・来訪を読むだけ）、置き場（store.ts。crm_*。段階の動きも残す）、お客様ごとの見せる人（visibility.ts。画面・秘書・知らせはすべてここで見分ける）、
-                 処理（service.ts。束ね直し・商談・フォローの見回りと知らせ・
-                 許した人のメールと予定・同じ会社と別の会社・会話の記録・手で入れる口と「書く」欄の読み分け）、ツール（tools.ts。crm.* の 13）、付属の業務「お客様の相談」「フォローのメール」（agents.ts）
+                 名刺・販売の書類と受注・問い合わせ・契約・来訪・議事録を読むだけ）、置き場（store.ts。crm_*。段階の動きも残す）、お客様ごとの見せる人（visibility.ts。画面・秘書・知らせはすべてここで見分ける）、
+                 お客様どうしの関係（relations.ts）、議事録の相手の見分け（minutes.ts）、
+                 処理（service.ts。束ね直し・商談・フォローの見回りと知らせ・不満と解約の話の知らせ・営業の責任者・返事の下書きへの手がかり・
+                 許した人のメールと予定・同じ会社と別の会社・会話の記録・手で入れる口と「書く」欄の読み分け）、ツール（tools.ts。crm.* の 15）、付属の業務「お客様の相談」「フォローのメール」（agents.ts）
 src/company-rules/ 会社の決まりづくり（第63章）。問い（questions.ts）、条文の部品（parts.ts。直したら `npm run docs:rule-parts`）、組み立てと確かめ
                  （compose.ts。推論を使わない）、勧める決まり（recommend.ts）、自由に書いた答えと直しの読み取り（read.ts）、処理（service.ts）、置き場（store.ts）、
                  Word と PDF（files.ts）、秘書の道具と業務（tools.ts・agents.ts。会社の決まりにする道具は無い）、答えの形（answers.ts）、不利になる直しの見つけ方（worsened.ts）。

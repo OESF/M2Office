@@ -8,7 +8,7 @@
  *   SHOTS_URL で画面のアドレスを変えられる（既定 http://a.localhost:3104。`WEB_HTTPS=false WEB_PORT=3104 npm run dev -w packages/web`）
  */
 
-import { KOMUTEN, ME, deals, event, followup, followups, rows, stages } from './crm-sample.mjs';
+import { KOMUTEN, ME, RELATIONS, deals, event, followup, followups, rows, stages } from './crm-sample.mjs';
 import { GUTTER, hide, json, marks, takeHelpShots, type } from './help.mjs';
 import { js, mount } from './shots.mjs';
 
@@ -51,7 +51,7 @@ const bulkPreview = {
 // ---- 顧客管理 ---------------------------------------------------------------------------------------
 
 const account = {
-  account: KOMUTEN, links: [], merged: [], audience: { names: [], canDecide: true }, restricted: false, deals: [deals[0]],
+  account: KOMUTEN, relations: RELATIONS, links: [], merged: [], audience: { names: [], canDecide: true }, restricted: false, deals: [deals[0]],
   followups: [followup('f9', 'a1', '見本工務店', '予算の結果を聞く', '2027-01-08', { reason: '「1 月 8 日に決まる」と話していました', origin: 'talk', dealId: 'd1' })],
   events: [
     event('e4', 'visited', '訪問した', '2026-12-18T05:00:00Z', '社長に会えた。来月に予算が決まる。見積は 80 万円くらい'),
@@ -100,13 +100,13 @@ function answer({ path, method }) {
   if (p === '/cards/c0/meetings') return json({ available: true, days: [{ date: '2026-12-18', events: [{ start: '2026-12-18T04:00:00Z', title: '暮らしの道具の展示会' }] }] });
   if (p === '/cards/bulk-mails' && method === 'POST') return json({ id: 'b1' });
   if (p === '/cards/bulk-mails/b1') return json(method === 'GET' ? bulkPreview : { ok: true });
-  if (p === '/crm') return json({ consent: 'yes', stages, users: [ME, { id: 'u2', name: '鈴木 花子' }, { id: 'u3', name: '佐藤 健' }] });
+  if (p === '/crm') return json({ me: ME.id, consent: 'yes', stages, users: [ME, { id: 'u2', name: '鈴木 花子' }, { id: 'u3', name: '佐藤 健' }] });
   if (p === '/crm/sync') return json({ accounts: 0, events: 0, deals: 0 });
   if (p === '/crm/accounts') return json({ accounts: rows, total: rows.length });
   if (p === '/crm/accounts/a1') return json(account);
   if (p === '/crm/accounts/a1/audience') return json({ groups: [{ id: 'g1', name: '営業部', memberCount: 4 }, { id: 'g2', name: '役員', memberCount: 2 }], elsewhere: [{ label: '見積書', count: 2 }, { label: '問い合わせの記録', count: 1 }] });
   if (p === '/crm/deals') return json({ deals: [deals[0], deals[3]], stages, partial: false, owners: [{ ownerId: ME.id, ownerName: ME.name, open: 2, openAmount: 1420000, won90: 3, wonAmount90: 2100000 }] });
-  if (p === '/crm/followups') return json({ followups });
+  if (p === '/crm/followups') return json({ followups: followups.map((f) => (f.id === 'f3' ? { ...f, ownerId: 'u2', ownerName: '鈴木 花子' } : f)) });
   if (p === '/inquiries/chat') return json({ started: true, items: [], total: 0 });
   if (p === '/inquiries') return json(url.searchParams.has('contactId') ? { items: [YAMAMOTO], total: 1, facets: { categories: [], assignees: [] } } : { items: inquiries, total: inquiries.length, facets: { categories: ['見積もり', '予約', '質問'], assignees: [ME] } });
   if (p === '/inquiries/q1') return json(inquiryDetail);
@@ -136,13 +136,13 @@ const SHOTS = [
   ['cards-detail', cardScreen('c0'), [hide('.back-btn'), marks([['1', '.card-scope', '', 'after'], ['2', '.card-actions'], ['3', '.card-fields'], ['4', '.card-exchanges'], ['5', '.card-exchanges', '12 月 20 日']])]],
   ['cards-bulk', cardScreen(null), [...BULK, "document.querySelector('.bulk-mail textarea').rows = 8;", marks([['1', '.bulk-search'], ['2', '.bulk-recipients tbody tr'], ['3', '.bulk-mail .field'], ['4', '.bulk-sample'], ['5', '.bulk-mail > .row .btn']])]],
   ['crm-accounts', crmScreen(null), [GUTTER, marks([['1', '.segmented'], ['2', '.crm-list tbody td'], ['3', '.crm-list tbody td:nth-child(2) button', '見本工務店', 'after']])], WIDE],
-  ['crm-account', crmScreen(null, 'a1'), [type('textarea[aria-label="書く"]', '今日電話。見積は 1 月 10 日までにほしいとのこと'), hide('.crm-merge', '.crm-add-followup', '.back-btn'), marks([['1', '.crm-account-head select', '', 'top'], ['2', '.crm-audience-button', '', 'top'], ['3', '.crm-summary'], ['4', '.crm-write'], ['5', '.crm-followup'], ['6', '.crm-deal'], ['7', '.crm-timeline']])]],
+  ['crm-account', crmScreen(null, 'a1'), [type('textarea[aria-label="書く"]', '今日電話。見積は 1 月 10 日までにほしいとのこと'), hide('.crm-merge', '.crm-add-followup', '.back-btn'), marks([['1', '.crm-account-head select', '', 'top'], ['2', '.crm-audience-button', '', 'top'], ['3', '.crm-summary'], ['4', '.crm-write'], ['5', '.crm-followup'], ['6', '.crm-deal'], ['7', '.crm-timeline'], ['8', '.crm-relations']])]],
   ['crm-audience', crmScreen(null, 'a1'), [
     "click('見せる人: 会社で共有')", WAIT, "document.querySelectorAll('.crm-audience input[type=radio]')[1].click();", WAIT,
     "[...document.querySelectorAll('.crm-audience label')].find((l) => l.textContent.includes('営業部')).querySelector('input').click();",
     hide('.back-btn', '.crm-account > :not(.crm-account-head):not(.crm-audience)'), marks([['1', '.crm-audience-button', '', 'top'], ['2', '.crm-audience label.check'], ['3', '.crm-audience label', '営業部'], ['4', '.crm-audience .btn', '決める', 'after']]),
   ]],
-  ['crm-followups', crmScreen('followups'), [marks([['1', '.crm-followup'], ['2', '.crm-followup .btn', 'メールを書く', 'bottom'], ['3', '.crm-followup .btn', '済んだ', 'bottom'], ['4', '.crm-followup .btn', '要らない', 'bottom']])]],
+  ['crm-followups', crmScreen('followups-all'), [marks([['1', '.crm-followup'], ['2', '.crm-followup .btn', 'メールを書く', 'bottom'], ['3', '.crm-followup .btn', '済んだ', 'bottom'], ['4', '.crm-followup .btn', '要らない', 'bottom'], ['5', '.crm-followup .btn', '自分がやる', 'after']])]],
   ['crm-deals', crmScreen('deals'), [marks([['1', '.crm-deal select', '', 'top'], ['2', '.crm-deal .btn', '直す', 'after'], ['3', '.crm-deal .btn', 'まとまった', 'bottom'], ['4', '.crm-owners']])]],
   ['inquiries-list', inquiryScreen(null), [GUTTER, type('.inquiries-entry input', WROTE), marks([['1', '.inquiries-entry'], ['2', '.inquiries-filter .btn', '対応中'], ['3', '.inquiries-filter .btn', '問い合わせでないもの'], ['4', '.inquiries-list tbody td']])], WIDE],
   ['inquiries-detail', inquiryScreen('q1'), [hide('.back-btn', '.inquiries-replies', '.inquiries-danger'), marks([['1', '.inquiries-fields'], ['2', '.inquiries-tasks'], ['3', '.inquiries-events'], ['4', '.inquiries-mail button', 'メールを開く', 'after'], ['5', '.inquiries-events ~ .inquiries-entry']])]],

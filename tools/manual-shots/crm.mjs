@@ -9,7 +9,7 @@
  *   SHOTS_URL で画面のアドレスを変えられる（既定 http://a.localhost:3104。`WEB_HTTPS=false WEB_PORT=3104 npm run dev -w packages/web`）
  */
 
-import { KOMUTEN, ME, deals, event, followup, followups, rows, stages } from './crm-sample.mjs';
+import { KOMUTEN, ME, RELATIONS, deals, event, followup, followups, rows, stages } from './crm-sample.mjs';
 import { BASE, js, openShots } from './shots.mjs';
 
 const OUT = new URL('../../docs/manual/crm/images/', import.meta.url);
@@ -24,7 +24,7 @@ const before = [
 ];
 const WRITTEN = '今日訪問。社長に会えた。来月に予算が決まる。倉庫の改修で見積は 80 万円くらい。1 月 8 日に結果を聞く';
 const detail = (written) => ({
-  account: KOMUTEN, links: [], merged: [], audience: { names: [], canDecide: true }, restricted: false,
+  account: KOMUTEN, relations: RELATIONS, links: [], merged: [], audience: { names: [], canDecide: true }, restricted: false,
   events: written ? [event('e3', 'visited', '訪問した', '2026-12-21T00:30:00Z', WRITTEN), ...before.slice().reverse()] : before.slice().reverse(),
   deals: written ? [deals[0]] : [],
   followups: written ? [followup('f9', 'a1', '見本工務店', '予算の結果を聞く', '2027-01-08', { origin: 'talk', dealId: 'd1' })] : [],
@@ -34,7 +34,7 @@ const detail = (written) => ({
 function answer(path, method, scene) {
   const p = path.replace(/^\/v1/, '').split('?')[0];
   const json = (v) => ({ type: 'application/json', body: JSON.stringify(v) });
-  if (p === '/crm') return json({ consent: 'yes', stages, users: [ME] });
+  if (p === '/crm') return json({ me: ME.id, consent: 'yes', stages, users: [ME] });
   if (p === '/crm/sync') return json({ accounts: 0, events: 0, deals: 0 });
   if (p === '/crm/accounts') return json({ accounts: rows, total: rows.length });
   if (p === '/crm/accounts/a1/write' && method === 'POST') { scene.written = true; return json({ done: ['訪問した', '商談', '次にやること（01/08 まで）'], read: true }); }

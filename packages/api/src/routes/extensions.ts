@@ -17,7 +17,7 @@ import { randomUUID } from 'node:crypto';
 import { bodyLimit } from 'hono/body-limit';
 import { Hono, type Context } from 'hono';
 import { SOLE_ACCOUNTING_EXTENSION_ID, maskClientId,
-  CARDS_EXTENSION_ID, HR_EXTENSION_ID, INVENTORY_EXTENSION_ID, INVENTORY_FEATURES, SIGNAGE_EXTENSION_ID, SIGNAGE_JINGLES, WEB_COLUMNS_EXTENSION_ID, INQUIRIES_EXTENSION_ID, COMPETITORS_EXTENSION_ID, ANNOUNCEMENTS_EXTENSION_ID, WEB_REVIEW_EXTENSION_ID, CONTRACTS_EXTENSION_ID, SALES_DOCS_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, MEMBERS_EXTENSION_ID, WEB_REVIEW_SCOPES, COLUMN_INDUSTRIES, type WebColumnSettings, type HrSettings, type InventorySettings, type RiskLevel, type SignageSettings,
+  CARDS_EXTENSION_ID, HR_EXTENSION_ID, INVENTORY_EXTENSION_ID, INVENTORY_FEATURES, SIGNAGE_EXTENSION_ID, SIGNAGE_JINGLES, WEB_COLUMNS_EXTENSION_ID, INQUIRIES_EXTENSION_ID, COMPETITORS_EXTENSION_ID, ANNOUNCEMENTS_EXTENSION_ID, WEB_REVIEW_EXTENSION_ID, CONTRACTS_EXTENSION_ID, SALES_DOCS_EXTENSION_ID, CRM_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, MEMBERS_EXTENSION_ID, WEB_REVIEW_SCOPES, COLUMN_INDUSTRIES, type WebColumnSettings, type HrSettings, type InventorySettings, type RiskLevel, type SignageSettings,
 } from '@m2office/shared';
 import { type BookingSourceRecord, type ReimportLoss,
   builtinSection, decodeFiles, isBuiltExtension, isDemoTenantId, unpackExtension, EXTENSION_FILE_MAX_BYTES, type AdaptSignals, type ExtensionFiles,
@@ -201,6 +201,8 @@ export function extensionsRoute(deps: AppDeps) {
         ...(e.pkg.manifest.id === CONTRACTS_EXTENSION_ID ? { contracts: settings.contracts } : {}),
         // 販売の書類と受注: メールに届いた注文書を受注に入れるか（第42.13.1節）
         ...(e.pkg.manifest.id === SALES_DOCS_EXTENSION_ID ? { salesDocs: settings.salesDocs } : {}),
+        // 顧客管理: 営業の責任者（第60.18.8節）
+        ...(e.pkg.manifest.id === CRM_EXTENSION_ID ? { crm: { managers: settings.crm.managers } } : {}),
         // 補助金・助成金の案内: 会社の関心と業種（第39.3節）
         // 会員とポイント: 来店のポイント・購入の率・有効期限・LINE の会員証（第40.4節）
         ...(e.pkg.manifest.id === MEMBERS_EXTENSION_ID ? { members: settings.members } : {}),
@@ -1337,6 +1339,15 @@ export function extensionsRoute(deps: AppDeps) {
       detail: { mailIntake: body.mailIntake }, occurredAt: new Date().toISOString(),
     });
     return c.json({ ok: true });
+  });
+
+  /** 顧客管理の設定（営業の責任者。空なら会社の管理者が受け持つ。第60.18.8節）。 */
+  app.put(`/${CRM_EXTENSION_ID}/settings`, async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const body = await c.req.json<{ managers?: unknown }>().catch(() => ({} as { managers?: unknown }));
+    if (!Array.isArray(body.managers) || body.managers.some((x) => typeof x !== 'string')) return c.json({ error: 'managers に利用者の ID の並びを指定してください' }, 400);
+    const r = await deps.crm.setManagers({ tenantId: tenant.id, userId: user.id }, body.managers as string[]);
+    return r.ok ? c.json({ ok: true }) : c.json({ error: r.reason }, 400);
   });
 
   /** 補助金・助成金の案内の、会社の関心と業種を直す（管理者だけ。第39.12節）。 */

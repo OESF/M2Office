@@ -4276,6 +4276,9 @@ section.crm-stack { margin-top: 10px; }
 .crm-audience-button { overflow-wrap: anywhere; text-align: left; }
 .crm-audience p { margin: 0; }
 .crm-summary { margin: 0; }
+.crm-relations { flex-wrap: wrap; column-gap: 14px; align-items: baseline; }
+.crm-relations span, .crm-relations .link { overflow-wrap: anywhere; text-align: left; font-size: inherit; }
+.crm-minutes { margin-top: 6px; }
 .crm-timeline { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .crm-timeline li { overflow-wrap: anywhere; }
 .crm-deal, .crm-followup { display: flex; flex-direction: column; gap: 6px; }

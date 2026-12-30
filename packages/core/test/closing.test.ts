@@ -18,7 +18,7 @@ import type { FileStore } from '../src/files/store.js';
 import { dbTest } from './db.js';
 
 const OWNER = process.env['MIGRATION_DATABASE_URL'] ?? 'postgres://m2office:m2office@localhost:3105/m2office';
-const READY = { url: OWNER, migration: 295, ready: (c: pg.Client) => c.query(`select 'm2o_tenant_purge(text)'::regprocedure, (select max(by_kind) from crm_deal_steps)`) };
+const READY = { url: OWNER, migration: 296, ready: (c: pg.Client) => c.query(`select 'm2o_tenant_purge(text)'::regprocedure, (select max(by_kind) from crm_deal_steps)`) };
 
 async function* list(...entries: [string, string][]): AsyncGenerator<ZipEntry> {
   for (const [path, text] of entries) yield { path, size: Buffer.byteLength(text), body: [Buffer.from(text)] };

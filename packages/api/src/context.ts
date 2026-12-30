@@ -25,7 +25,7 @@ import {
   PostgresDemoStore, demoSubdomain, isDemoTenantId, seedDemoCompany, BUILTIN_EXTENSIONS, type DemoStore,
   type FileStore, type TenantExtensions, type HelpArticle, type ManualMeta, type LlmProvider, type Logger, type Repository, type WorkspaceConnector, aiUsageMeterFromEnv, setEnqueueAiGuard, appPath,
   siteHandOff, userSites, outputSiteOf, siteChildFinished,
-  ExpenseService, PostgresExpenseStore, CrmService, PostgresCrmStore, PostgresGoogleCopies, crmSourcesFrom, ProjectService, PostgresProjectStore, COMPANY_RULES_MAIL, ruleHrFactsFrom, ruleHrDiffsFrom, ruleTermsFrom, ruleExpenseDriftsFrom, extensionRulesFrom, overtimeUntilFrom, CompanyRuleService, PostgresCompanyRuleStore, PROJECTS_PARTNER_ASK, projectSourceOf, projectDecisionsFrom, projectStaffFrom, projectCardsFrom, expensePeopleFrom, expensePayrollFrom, AccountingService, PostgresAccountingStore, buildSampleBooks, stockValueFrom,
+  ExpenseService, PostgresExpenseStore, CrmService, type InquiryCustomerContext, PostgresCrmStore, PostgresGoogleCopies, crmSourcesFrom, ProjectService, PostgresProjectStore, COMPANY_RULES_MAIL, ruleHrFactsFrom, ruleHrDiffsFrom, ruleTermsFrom, ruleExpenseDriftsFrom, extensionRulesFrom, overtimeUntilFrom, CompanyRuleService, PostgresCompanyRuleStore, PROJECTS_PARTNER_ASK, projectSourceOf, projectDecisionsFrom, projectStaffFrom, projectCardsFrom, expensePeopleFrom, expensePayrollFrom, AccountingService, PostgresAccountingStore, buildSampleBooks, stockValueFrom,
   ReceptionService, PostgresReceptionStore, receptionCardOf, receptionAddressOf, receptionPlacesOf, ReceptionDevices, PostgresDeviceStore, ReceptionKiosk, JmaWeather, receptionMoment,
 } from '@m2office/core';
 import {
@@ -769,6 +769,8 @@ export function buildDeps(): AppDeps {
       entrance: mailEntrance,
       // よくある質問の材料に、サイトのチャットの質問を足す（第51.13.1節。下で作るサイトのチャットを、呼ばれたときに使う）
       chatQuestions: async (tenantId: string, since: string): Promise<string[]> => (await siteChat.questions(tenantId, new Date(since), new Date())).questions.map((q: { question: string }) => q.question),
+      // 返事の下書きに、顧客管理の記録を渡す（書く人が見られるお客様だけ。第60.18.5節。下で作る顧客管理を、呼ばれたときに使う）
+      customerContext: (who, inquiryId, from): Promise<InquiryCustomerContext | null> => crm.replyContext(who, inquiryId, from),
     }),
     access: inquiriesAccess(repo),
   };
@@ -976,12 +978,13 @@ export function buildDeps(): AppDeps {
     page: (tenantId) => (noOutside(tenantId) ? null : lawPage),
   });
   // お客様との関係（内蔵の拡張。仕様書 第60章）。名刺・販売の書類・問い合わせ・契約・来訪は読むだけで書き換えない
-  const crm = new CrmService({
+  const crm: CrmService = new CrmService({
+    closedOn: (tenantId, day) => announcementStore.closedOn(tenantId, day),
     store: crmStore,
     repo, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log, mail: mailStore, calendar: connector.calendar, patrol: googleAgent.patrol,
     sources: crmSourcesFrom({
       contacts: contactStore, salesDocs: salesDocs.service.deps.store, inquiries: inquiries.service.store, contracts: contracts.service.deps.store,
-      reception: receptionStore, optedOut: (tenantId, emails) => bulkMailStore.optedOut(tenantId, emails),
+      reception: receptionStore, knowledge: repo, optedOut: (tenantId, emails) => bulkMailStore.optedOut(tenantId, emails),
     }),
   });
   // プロジェクト管理（内蔵の拡張。仕様書 第62章）
