@@ -15,6 +15,9 @@
  *
  * 読み取りは基盤が行い、崩れていたら呼び出し側が 1 回だけ書き直させる。向けた主張の番号が無い主張を指していたら、
  * 対象を外して「新しい論点」として残す（推測でつながりを作らない）。
+ *
+ * 視点の役（第43.20.8節）も同じ形で書く。番号の頭は `視1-`、種類は「新しい論点」か「補い」だけで、対象は書かない。
+ * まだ出ていない点が無ければ、見出しを書かずに {@link LENS_NOTHING} とだけ書く。
  */
 
 import { DECISION_CLAIM_KIND_LABELS, DECISION_LIMITS, type DecisionClaimKind } from '@m2office/shared';
@@ -46,9 +49,11 @@ const HEADER = /^\s*【([^】\n]{1,300})】\s*$/;
 /** 要旨の区切りの行。 */
 const GIST_START = /^\s*要旨\s*[:：]\s*$/;
 /** 要旨の行の頭（`A3-1:`）。要旨の文は、頭の後ろを切り出して読む（正規表現で文の終わりまで読ませると、長い空白で遅くなる）。 */
-const GIST_HEAD = /^\s*([AB]\d{1,2}-\d)\s*[:：]/;
+const GIST_HEAD = /^\s*((?:[AB]\d{1,2}|視\d)-\d)\s*[:：]/;
+/** 視点の役が、足すことが無いときに書く文。 */
+export const LENS_NOTHING = '足すことはありません';
 /** 主張の番号。 */
-export const CLAIM_CODE = /^(?:\d:)?(?:[AB]\d{1,2}-\d|人\d{1,3})$/;
+export const CLAIM_CODE = /^(?:\d:)?(?:(?:[AB]\d{1,2}|視\d)-\d|人\d{1,3})$/;
 
 /**
  * 欄の頭の言葉（「論点」など）の後ろを返す。頭の言葉の後ろの「:」は省いてよい。
@@ -123,8 +128,10 @@ export function parseHeader(line: string): Omit<ParsedClaim, 'body' | 'gist'> | 
  *
  * @param expectedPrefix この発言の主張の番号の頭（`A3-`）。番号が違えば、頭から順に振り直す
  * @param knownCodes すでにある主張の番号（向けた先が無い主張を指していたら、対象を外して新しい論点にする）
+ * @param lens 視点の役の発言か。対象を持たせず、「足すことはありません」だけの発言を、主張の無い正しい発言として読む
  */
-export function parseSpeech(text: string, expectedPrefix: string, knownCodes: ReadonlySet<string>): ParsedSpeech {
+export function parseSpeech(text: string, expectedPrefix: string, knownCodes: ReadonlySet<string>, lens = false): ParsedSpeech {
+  const max = lens ? DECISION_LIMITS.lensClaimsMax : DECISION_LIMITS.claimsMax;
   const problems: string[] = [];
   const claims: ParsedClaim[] = [];
   const gists = new Map<string, string>();
@@ -149,8 +156,9 @@ export function parseSpeech(text: string, expectedPrefix: string, knownCodes: Re
     if (current) current.body += (current.body ? '\n' : '') + line;
     else if (line.trim()) problems.push('見出しの前に本文がある');
   }
+  if (lens && claims.length === 0 && text.includes(LENS_NOTHING)) return { claims: [], problems: [] };
   if (claims.length === 0) problems.push('主張の見出しが無い');
-  if (claims.length > DECISION_LIMITS.claimsMax) problems.push(`主張が ${DECISION_LIMITS.claimsMax} つを超えている`);
+  if (claims.length > max) problems.push(`主張が ${max} つを超えている`);
   claims.forEach((c, i) => {
     const expected = `${expectedPrefix}${i + 1}`;
     const originalCode = c.code;
@@ -159,7 +167,11 @@ export function parseSpeech(text: string, expectedPrefix: string, knownCodes: Re
     c.body = c.body.trim();
     if (!c.body) problems.push(`${expected} の本文が無い`);
     if (!c.gist) c.gist = firstLine(c.body);
-    if (c.kind === 'new') {
+    if (lens) {
+      // 新しい論点か補いかは、呼ぶ側が、その論点が討論に出ているかで決める
+      c.target = null;
+      c.kind = 'new';
+    } else if (c.kind === 'new') {
       c.target = null;
     } else if (!c.target || !knownCodes.has(c.target)) {
       // 向けた先が無い主張を指していたら、対象を外して新しい論点として残す（推測でつながりを作らない）
@@ -167,7 +179,7 @@ export function parseSpeech(text: string, expectedPrefix: string, knownCodes: Re
       c.kind = 'new';
     }
   });
-  return { claims: claims.slice(0, DECISION_LIMITS.claimsMax), problems };
+  return { claims: claims.slice(0, max), problems };
 }
 
 /** 本文の最初の文（要旨が無いときの代わり）。 */

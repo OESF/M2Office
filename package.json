@@ -81,6 +81,7 @@
     "eval:crm-survey": "node --env-file-if-exists=.env scripts/eval-crm-survey.mjs",
     "eval:decision-review": "node --env-file-if-exists=.env scripts/eval-decision-review.mjs",
     "eval:decision-checks": "node --env-file-if-exists=.env scripts/eval-decision-checks.mjs",
+    "eval:decision-lenses": "node --env-file-if-exists=.env scripts/eval-decision-lenses.mjs",
     "eval:inquiry-signals": "node --env-file-if-exists=.env scripts/eval-inquiry-signals.mjs",
     "eval:tax-questions": "node --env-file-if-exists=.env scripts/eval-tax-questions.mjs",
     "eval:law-triage": "node --env-file-if-exists=.env scripts/eval-law-triage.mjs",

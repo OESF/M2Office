@@ -2,7 +2,7 @@
  * @file 意思決定支援の討論を進める（仕様書 第43.4節〜第43.8節・第43.11.2節）。ワーカーが相談ごとに動かす。
  *
  * 流れ: 判断の問いと観点 → 材料集め（付属の業務を始めた人の権限で動かす）→ 本討論（慎重の役と推進の役が交互に。3 ターンごとに判定の役が途中のまとめ）
- * → 決着していない論点の深掘り → 討論の終わりのまとめ（主張の状態・優勢・分かれ目）→ 突き合わせ（使うときだけ）→ 報告 → 別の AI の点検（`review.ts`）。
+ * → 視点の役の指摘（2〜3 人が 1 回ずつ。第43.20.8節）→ 決着していない論点の深掘り → 討論の終わりのまとめ（主張の状態・優勢・分かれ目）→ 突き合わせ（使うときだけ）→ 報告 → 別の AI の点検（`review.ts`）。
  *
  * - **進み具合は置き場から作り直す。** ワーカーが止まっても、別のワーカーが続きから受け持てる（書きかけの発言は消して書き直す）。
  * - 発言は書かれるそばから 0.5 秒ごとに置き場へ書き足す。画面はそれを順に受け取る（第43.11.2節）。**報告だけは、点検が終わるまで置き場に書かない**（第43.20.2節）。
@@ -12,7 +12,7 @@
  */
 
 import {
-  DECISION_LIMITS, DECISION_LEAN_LABELS, DECISION_ROLE_LABELS, DECISION_ROLE_LETTERS, decisionMainTurns,
+  DECISION_LIMITS, DECISION_LEAN_LABELS, DECISION_ROLE_LABELS, DECISION_ROLE_LETTERS, decisionMainTurns, decisionSpeaker,
   type DecisionClaim, type DecisionClaimState, type DecisionComparison, type DecisionDig, type DecisionEndReason, type DecisionIssueState,
   type DecisionLean, type DecisionMaterial, type DecisionReport, type DecisionReview, type DecisionTurn,
 } from '@m2office/shared';
@@ -23,12 +23,12 @@ import { materialChars } from '../llm/material.js';
 import { AiLimitError, currentAiUsage, withAiUsage } from '../usage/ai-usage.js';
 import { silentLogger, type Logger } from '../log/logger.js';
 import { citesBooks, ungroundedSentences } from './books.js';
-import { materialNumbers, parseJsonObject, parseSpeech, splitReport, type ParsedClaim } from './format.js';
+import { materialNumbers, parseJsonObject, parseSpeech, splitReport, type ParsedClaim, type ParsedSpeech } from './format.js';
 import {
-  DECISION_JUDGE_SYSTEM, UNVERIFIED, claimLine, compareAsk, debateContext, digAsk, framingAsk, materialsText, reportAsk, roleSystem, speechAsk, summaryAsk,
+  DECISION_JUDGE_SYSTEM, UNVERIFIED, claimLine, compareAsk, debateContext, digAsk, framingAsk, lensAsk, lensPickAsk, lensSystem, materialsText, reportAsk, roleSystem, speechAsk, summaryAsk,
 } from './prompts.js';
 import { reviewReport, type DecisionReviewSources } from './review.js';
-import type { DecisionStore, StoredDecision } from './store.js';
+import type { DecisionLens, DecisionPatch, DecisionStore, StoredDecision } from './store.js';
 
 /** 討論を進めるのに要るもの。 */
 export interface DecisionEngineDeps {
@@ -46,6 +46,8 @@ export interface DecisionEngineDeps {
   logger?: Logger;
   /** 書きかけの発言を置き場へ書き足す間隔（ミリ秒。既定 500） */
   flushMs?: number;
+  /** 視点の役に話させるか（既定は話させる）。切るのは、ある報告と無い報告を比べる評価だけ（第43.20.8節） */
+  lenses?: boolean;
 }
 
 /** 止めるよう頼まれた。 */
@@ -188,6 +190,8 @@ class RunContext {
   private cost: number;
   private costDirty = false;
   private readonly progressByDebate = new Map<number, string>();
+  /** 2 つの討論が、相談の同じ欄（視点・深掘り）を同時に読んで書き直さないための順番待ち */
+  private saving: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly deps: DecisionEngineDeps,
@@ -295,13 +299,16 @@ class RunContext {
       if (pending?.kind !== 'continue') await this.summarize(session, debate, AT.main, '本討論の終わり', false);
     }
 
+    // 視点の役（第43.20.8節）。1 つの討論に 1 回だけなので、続ける・掘り下げるときには話さない
+    if (!pending && this.deps.lenses !== false) await this.lensRound(session, debate, viewpoints);
+
     // 深掘り（第43.6.3節）。人が選んだときは、その論点を
     if (pending?.kind === 'dig') {
       await this.dig(session, debate, { debate, issue: pending.issue, question: '', turns: pending.turns, used: 0, byHuman: true, done: false }, order, viewpoints);
     } else if (pending?.kind !== 'continue' && session.turns > DECISION_LIMITS.digMinTurns) {
       const fresh = (await this.store.get(this.tenantId, this.sessionId))!;
       let digs = fresh.digs.filter((d) => d.debate === debate && !d.byHuman);
-      if (digs.length === 0 && !mainEnded) {
+      if (digs.length === 0) {
         const remaining = session.turns - state.lastMainTurn;
         digs = remaining > 0 ? await this.chooseDigs(session, debate, remaining) : [];
         if (digs.length) await this.saveDigs(digs);
@@ -341,6 +348,9 @@ class RunContext {
       const onIssue = new Set(allClaims.filter((c) => c.debate === debate && c.issue === digIssue).map((c) => c.turnId));
       recent = spoken.filter((t) => onIssue.has(t.id) || lastTurns.includes(t.turn));
     }
+    // 視点の役の指摘は、短いので全文を渡す（深掘りでは、その論点のものだけ）
+    const said = new Set(allClaims.filter((c) => c.role === 'lens' && (!digIssue || c.issue === digIssue)).map((c) => c.turnId));
+    recent = [...recent, ...turns.filter((t) => t.debate === debate && t.role === 'lens' && t.done && said.has(t.id))];
     const summaries = turns.filter((t) => t.debate === debate && t.role === 'judge' && t.stage === 'summary' && t.done);
     return debateContext({
       question: fresh?.question ?? session.question,
@@ -363,41 +373,114 @@ class RunContext {
     const context = await this.contextFor(session, p.debate, p.viewpoints, p.dig?.issue ?? null);
     const allClaims = await this.store.claims(this.tenantId, this.sessionId);
     const known = new Set(allClaims.filter((c) => c.debate === p.debate || c.role === 'human').map((c) => bare(c.code)));
-    const messages: { role: 'system' | 'user' | 'assistant'; content: string }[] = [
-      { role: 'system', content: roleSystem(p.role) },
-      { role: 'user', content: `${context}\n\n${speechAsk({ role: p.role, turn: p.turn, prefix, first: p.first, dig: p.dig })}` },
-    ];
-    let text = await this.stream(row.id, messages);
-    let parsed = parseSpeech(text, prefix, known);
-    let rewritten = false;
-    if (parsed.problems.length > 0) {
-      // 形が崩れていたら、その発言だけを 1 回書き直させる（第43.6.2節「形の確かめ」）
-      rewritten = true;
-      await this.store.setTurn(this.tenantId, row.id, { text: '', rewritten: true });
-      messages.push({ role: 'assistant', content: text }, { role: 'user', content: `形が崩れていました（${parsed.problems.join('、')}）。決められた形を守って、同じ内容を書き直してください。` });
-      text = await this.stream(row.id, messages);
-      parsed = parseSpeech(text, prefix, known);
-    }
-    if (parsed.claims.length === 0) {
-      parsed.claims = [{ code: `${prefix}1`, kind: 'new', target: null, issue: '（分類できなかった発言）', grounds: [], body: text.trim(), gist: text.trim().slice(0, 80) }];
-    }
+    const lens = p.dig ? allClaims.filter((c) => c.debate === p.debate && c.role === 'lens' && c.issue === p.dig!.issue).map((c) => bare(c.code)) : [];
+    const { text, claims: parsed, rewritten } = await this.write(row.id, roleSystem(p.role), `${context}\n\n${speechAsk({ role: p.role, turn: p.turn, prefix, first: p.first, dig: p.dig, lens })}`, prefix, (t) => parseSpeech(t, prefix, known));
     const byCode = new Map(allClaims.map((c) => [c.code, c]));
     const pre = debatePrefix(p.debate);
-    const { materials, allowed } = await this.numbersFor();
-    const claims: DecisionClaim[] = parsed.claims.map((c: ParsedClaim) => {
+    await this.keep(row.id, p.debate, p.role, text, rewritten, parsed.map((c) => {
       const target = c.target ? (c.target.startsWith('人') ? c.target : `${pre}${c.target}`) : null;
       // 返しの主張は、向けた主張の論点に属する（論点の流れの同じ列に並べるため）
-      const issue = (target && byCode.get(target)?.issue) || p.dig?.issue || c.issue || '（論点の名前なし）';
-      return {
-        code: `${pre}${c.code}`, debate: p.debate, turnId: row.id, role: p.role, issue, kind: c.kind, target, grounds: c.grounds,
-        gist: c.gist, body: c.body, state: 'standing', stateReason: '', refutedBy: null, pivot: false,
-        // 会社の数字を根拠に挙げているのに、材料に無い数字がある（第58.25.3節）
-        unverified: citesBooks(c.grounds, materials) && ungroundedSentences(`${c.body}\n${c.gist}`, allowed).length > 0,
-      };
-    });
-    await this.store.upsertClaims(this.tenantId, this.sessionId, claims);
-    await this.store.setTurn(this.tenantId, row.id, { text, done: true, ...(rewritten ? { rewritten: true } : {}) });
+      return { ...c, target, issue: (target && byCode.get(target)?.issue) || p.dig?.issue || c.issue };
+    }));
+  }
+
+  /** 発言を書かせて主張を読み取る。形が崩れていたら、その発言だけを 1 回書き直させる（第43.6.2節「形の確かめ」）。 */
+  private async write(turnId: string, system: string, ask: string, prefix: string, parse: (text: string) => ParsedSpeech): Promise<{ text: string; claims: ParsedClaim[]; rewritten: boolean }> {
+    const messages: { role: 'system' | 'user' | 'assistant'; content: string }[] = [{ role: 'system', content: system }, { role: 'user', content: ask }];
+    let text = await this.stream(turnId, messages);
+    let parsed = parse(text);
+    let rewritten = false;
+    if (parsed.problems.length > 0) {
+      rewritten = true;
+      await this.store.setTurn(this.tenantId, turnId, { text: '', rewritten: true });
+      messages.push({ role: 'assistant', content: text }, { role: 'user', content: `形が崩れていました（${parsed.problems.join('、')}）。決められた形を守って、同じ内容を書き直してください。` });
+      text = await this.stream(turnId, messages);
+      parsed = parse(text);
+    }
+    if (parsed.claims.length === 0 && parsed.problems.length > 0) {
+      parsed.claims = [{ code: `${prefix}1`, kind: 'new', target: null, issue: '（分類できなかった発言）', grounds: [], body: text.trim(), gist: text.trim().slice(0, 80) }];
+    }
+    return { text, claims: parsed.claims, rewritten };
+  }
+
+  /** 書き終えた発言と、その主張を残す。 */
+  private async keep(turnId: string, debate: number, role: 'con' | 'pro' | 'lens', text: string, rewritten: boolean, parsed: ParsedClaim[]): Promise<void> {
+    const { materials, allowed } = await this.numbersFor();
+    const claims: DecisionClaim[] = parsed.map((c) => ({
+      code: `${debatePrefix(debate)}${c.code}`, debate, turnId, role, issue: c.issue || '（論点の名前なし）', kind: c.kind, target: c.target, grounds: c.grounds,
+      gist: c.gist, body: c.body, state: 'standing', stateReason: '', refutedBy: null, pivot: false,
+      // 会社の数字を根拠に挙げているのに、材料に無い数字がある（第58.25.3節）
+      unverified: citesBooks(c.grounds, materials) && ungroundedSentences(`${c.body}\n${c.gist}`, allowed).length > 0,
+    }));
+    if (claims.length) await this.store.upsertClaims(this.tenantId, this.sessionId, claims);
+    await this.store.setTurn(this.tenantId, turnId, { text, done: true, ...(rewritten ? { rewritten: true } : {}) });
     await this.flushCost();
+  }
+
+  /**
+   * 視点の役の指摘（第43.20.8節）。判定の役がお題に合う視点を選び、1 人ずつ、まだ出ていない点を話す。
+   *
+   * @remarks 後の人は、先の人の指摘も見て話す（同じ点を 2 人が挙げないように、同時には話させない）。
+   * 選んだ視点は相談に残すので、途中でワーカーが止まっても、話し終えた人にもう一度話させない
+   */
+  private async lensRound(session: StoredDecision, debate: number, viewpoints: string[]): Promise<void> {
+    const fresh = (await this.store.get(this.tenantId, this.sessionId))!;
+    // 深掘りが始まっていれば、視点の役の番は過ぎている
+    if (fresh.digs.some((d) => d.debate === debate)) return;
+    let lenses = fresh.lenses.filter((l) => l.debate === debate);
+    if (lenses.length === 0) {
+      await this.checkStop();
+      await this.progress(debate, '判定の役が、まだ話されていない視点を選んでいます');
+      lenses = await this.chooseLenses(session, debate, viewpoints);
+      await this.saveLenses(lenses);
+    }
+    for (const l of lenses.filter((x) => !x.done)) {
+      await this.checkStop();
+      await this.progress(debate, `${decisionSpeaker({ role: 'lens', issue: l.name })}が、まだ出ていない点を考えています`);
+      await this.speakLens(session, l, viewpoints);
+      await this.saveLenses([{ ...l, done: true }]);
+    }
+  }
+
+  /** 話させる視点を選ぶ。読み取れなければ 1 度だけ頼み直し、それでも無ければ、視点の役なしで進める。 */
+  private async chooseLenses(session: StoredDecision, debate: number, viewpoints: string[]): Promise<DecisionLens[]> {
+    const ask = lensPickAsk(await this.contextFor(session, debate, viewpoints, null));
+    for (let i = 0; i < 2; i++) {
+      const j = parseJsonObject((await this.call('advanced', [{ role: 'system', content: DECISION_JUDGE_SYSTEM }, { role: 'user', content: ask }])).text) ?? {};
+      const picked = (Array.isArray(j['lenses']) ? j['lenses'] as Record<string, unknown>[] : [])
+        .map((x) => ({ name: s(x['name'], 20), why: s(x['why'], 200) }))
+        .filter((x, n, all) => x.name && all.findIndex((y) => y.name === x.name) === n)
+        .slice(0, DECISION_LIMITS.lensesMax);
+      if (picked.length) return picked.map((x, n) => ({ debate, no: n + 1, ...x, done: false }));
+    }
+    this.log.warn('意思決定支援の視点を選べませんでした', { tenantId: this.tenantId, sessionId: this.sessionId, debate });
+    return [];
+  }
+
+  /** 視点の役の 1 回の発言。 */
+  private async speakLens(session: StoredDecision, l: DecisionLens, viewpoints: string[]): Promise<void> {
+    const { lastTurn } = await this.stateOf(l.debate);
+    const context = await this.contextFor(session, l.debate, viewpoints, null);
+    const row = await this.store.createTurn(this.tenantId, this.sessionId, { debate: l.debate, turn: lastTurn, stage: 'lens', issue: l.name, role: 'lens' });
+    await this.store.heartbeat(this.tenantId, this.sessionId);
+    const prefix = `${DECISION_ROLE_LETTERS.lens}${l.no}-`;
+    const { text, claims, rewritten } = await this.write(row.id, lensSystem(l.name, l.why), `${context}\n\n${lensAsk(prefix)}`, prefix, (t) => parseSpeech(t, prefix, new Set(), true));
+    const spoken = new Set((await this.store.claims(this.tenantId, this.sessionId)).filter((c) => c.debate === l.debate).map((c) => c.issue));
+    await this.keep(row.id, l.debate, 'lens', text, rewritten, claims.map((c) => ({ ...c, kind: spoken.has(c.issue) ? 'add' : 'new' })));
+  }
+
+  /** 選んだ視点を相談に書き足す（同じ討論の同じ人は置き換える）。 */
+  private saveLenses(lenses: DecisionLens[]): Promise<void> {
+    return this.saveInOrder(async (now) => ({ lenses: [...now.lenses.filter((x) => !lenses.some((l) => l.debate === x.debate && l.no === x.no)), ...lenses] }));
+  }
+
+  /** 相談の欄を、読んでから書くまでを 1 つずつ行う。 */
+  private saveInOrder(change: (now: StoredDecision) => Promise<DecisionPatch>): Promise<void> {
+    const next = this.saving.then(async () => {
+      await this.store.update(this.tenantId, this.sessionId, await change((await this.store.get(this.tenantId, this.sessionId))!));
+    });
+    this.saving = next.catch(() => undefined);
+    return next;
   }
 
   /** 発言と報告の数字を突き合わせるもと（材料・お題・経営者の発言）。 */
@@ -465,6 +548,8 @@ class RunContext {
       if (!target || !STATES.has(state)) continue;
       const by = state === 'refuted' ? full(item['by']) : null;
       const reason = s(item['reason'], 200);
+      // 視点の役は 2 人の後に話すので、返しが無いのは当たり前。「答えが無い」にはしない
+      if (target.role === 'lens' && state === 'unanswered') continue;
       if (target.state === state && target.refutedBy === by) continue;
       changed.push({ ...target, state, refutedBy: by, stateReason: reason });
     }
@@ -492,6 +577,8 @@ class RunContext {
       if (issues.includes(name)) got.set(name, item);
     }
     const rows: DecisionIssueState[] = issues.map((name) => {
+      // 視点の役だけが話した論点は、どちらの優勢でもない
+      if (mine.every((c) => c.issue !== name || c.role === 'lens')) return { debate, issue: name, at, label, lean: 'open', changedBy: null, reason: s(got.get(name)?.['reason'], 200) };
       const item = got.get(name);
       const lean = LEANS.has(item?.['lean'] as DecisionLean) ? item!['lean'] as DecisionLean : (lastLean.get(name)?.lean ?? 'open');
       const prev = lastLean.get(name)?.lean;
@@ -513,12 +600,13 @@ class RunContext {
     const [states, claims] = await Promise.all([this.store.issueStates(this.tenantId, this.sessionId), this.store.claims(this.tenantId, this.sessionId)]);
     const mainLeans = states.filter((x) => x.debate === debate && x.at === AT.main);
     const unanswered = new Set(claims.filter((c) => c.debate === debate && c.state === 'unanswered').map((c) => c.issue));
-    const candidates = mainLeans.filter((x) => x.lean === 'even' || x.lean === 'open' || unanswered.has(x.issue)).map((x) => x.issue);
+    const lens = [...new Set(claims.filter((c) => c.debate === debate && c.role === 'lens').map((c) => c.issue))];
+    const candidates = [...new Set([...mainLeans.filter((x) => x.lean === 'even' || x.lean === 'open' || unanswered.has(x.issue)).map((x) => x.issue), ...lens])];
     if (candidates.length === 0) return [];
     const max = Math.min(DECISION_LIMITS.digIssuesMax, candidates.length, remaining);
     const viewpoints = debate === 1 ? session.viewpoints : [...session.viewpoints].reverse();
     const context = await this.contextFor(session, debate, viewpoints, null);
-    const res = await this.call('advanced', [{ role: 'system', content: DECISION_JUDGE_SYSTEM }, { role: 'user', content: digAsk({ context, candidates, max }) }]);
+    const res = await this.call('advanced', [{ role: 'system', content: DECISION_JUDGE_SYSTEM }, { role: 'user', content: digAsk({ context, candidates, max, lens }) }]);
     const j = parseJsonObject(res.text) ?? {};
     const picked = (Array.isArray(j['digs']) ? j['digs'] as Record<string, unknown>[] : [])
       .map((d) => ({ issue: s(d['issue'], 40), question: s(d['question'], 200) }))
@@ -531,10 +619,8 @@ class RunContext {
   }
 
   /** 深掘りの一覧を相談に書き足す（同じ討論・同じ論点は置き換える）。 */
-  private async saveDigs(digs: DecisionDig[]): Promise<void> {
-    const s = (await this.store.get(this.tenantId, this.sessionId))!;
-    const rest = s.digs.filter((x) => !digs.some((d) => d.debate === x.debate && d.issue === x.issue && d.byHuman === x.byHuman));
-    await this.store.update(this.tenantId, this.sessionId, { digs: [...rest, ...digs] });
+  private saveDigs(digs: DecisionDig[]): Promise<void> {
+    return this.saveInOrder(async (now) => ({ digs: [...now.digs.filter((x) => !digs.some((d) => d.debate === x.debate && d.issue === x.issue && d.byHuman === x.byHuman)), ...digs] }));
   }
 
   /** 1 つの論点の深掘り。 */
@@ -579,7 +665,14 @@ class RunContext {
     const lines = [end ? end.text : '（まとめがありません）', '', '論点ごとの優勢:'];
     for (const x of last.values()) lines.push(`- ${x.issue}: ${DECISION_LEAN_LABELS[x.lean]}${x.changedBy ? `（${x.changedBy} で変化）` : ''}`);
     lines.push('', '主な主張:');
-    for (const c of claims.filter((y) => y.debate === debate && y.state !== 'refuted').slice(0, 40)) lines.push(`- ${c.code}（${c.issue}）${c.gist}${c.unverified ? `（${UNVERIFIED}）` : ''}`);
+    const said = claims.filter((y) => y.debate === debate && y.state !== 'refuted');
+    for (const c of said.filter((y) => y.role !== 'lens').slice(0, 40)) lines.push(`- ${c.code}（${c.issue}）${c.gist}${c.unverified ? `（${UNVERIFIED}）` : ''}`);
+    const lens = said.filter((c) => c.role === 'lens');
+    if (lens.length) {
+      const who = new Map(turns.map((t) => [t.id, t.issue ?? '']));
+      lines.push('', '視点の役の指摘（どちらの立場でもない）:');
+      for (const c of lens) lines.push(`- ${c.code}（${who.get(c.turnId)}の視点。論点 ${c.issue}。根拠 ${c.grounds.join('・') || '無し'}）${c.body}${c.unverified ? `（${UNVERIFIED}）` : ''}`);
+    }
     return lines.join('\n');
   }
 
@@ -640,7 +733,8 @@ class RunContext {
     const debates = fresh.crossCheck ? [1, 2] : [1];
     const materials = await this.store.materials(this.tenantId, this.sessionId);
     const digests = await Promise.all(debates.map(async (d) => `${fresh.crossCheck ? `討論 ${d}:\n` : ''}${await this.debateDigest(d)}`));
-    const claims = (await this.store.claims(this.tenantId, this.sessionId)).filter((c) => c.role === 'human');
+    const all = await this.store.claims(this.tenantId, this.sessionId);
+    const claims = all.filter((c) => c.role === 'human');
     const materialList = materialsText(materials, fresh.missing);
     const context = [
       `判断の問い: ${fresh.question}`,
@@ -656,7 +750,7 @@ class RunContext {
     const comparisonText = comparison
       ? [`見立て: ${comparison.agreement === 'agree' ? 'そろった' : '割れた'}`, ...comparison.splits.map((x) => `割れた論点 ${x.issue}: ${x.reason}`)].join('\n')
       : '';
-    const ask = reportAsk({ context, crossCheck: fresh.crossCheck, comparison: comparisonText, books: fresh.books === 'used', sales: fresh.sales === 'used' });
+    const ask = reportAsk({ context, crossCheck: fresh.crossCheck, comparison: comparisonText, books: fresh.books === 'used', sales: fresh.sales === 'used', lenses: all.some((c) => c.role === 'lens' && c.state !== 'refuted') });
     const draft = await this.compose(ask);
     const { text, review } = await this.reviewed(draft, ask, await this.reviewSources(fresh, materialList, comparisonText));
     await this.store.createTurn(this.tenantId, this.sessionId, { debate: 0, turn: 0, stage: 'report', issue: null, role: 'judge', text, done: true });

@@ -19,8 +19,23 @@ export type DecisionPending =
   | { kind: 'continue'; turns: number }
   | { kind: 'dig'; issue: string; turns: number };
 
+/** 討論で話す視点の 1 つ（第43.20.8節）。 */
+export interface DecisionLens {
+  debate: number;
+  /** その討論で何人目か（主張の番号 `視2-1` の `2`） */
+  no: number;
+  /** だれの視点か（「お客様」「現場」など） */
+  name: string;
+  /** 選んだわけ（その視点から何を見てほしいか） */
+  why: string;
+  /** 話し終えたか */
+  done: boolean;
+}
+
 /** 置き場に持つ相談（画面に出さない欄を足したもの）。 */
 export interface StoredDecision extends DecisionSession {
+  /** 選んだ視点（どれも 1 人 1 回だけ話す） */
+  lenses: DecisionLens[];
   fileIds: string[];
   /** 材料を集める業務の実行の ID */
   gatherRunId: string | null;
@@ -40,7 +55,7 @@ export interface StoredDecision extends DecisionSession {
 
 /** 相談の書き換えられる欄。 */
 export type DecisionPatch = Partial<Pick<StoredDecision,
-  'question' | 'viewpoints' | 'status' | 'endReason' | 'endNote' | 'progress' | 'missing' | 'digs' | 'comparison' | 'report' | 'review' | 'reportedAt' | 'ai' | 'costJpy' |
+  'question' | 'viewpoints' | 'status' | 'endReason' | 'endNote' | 'progress' | 'missing' | 'lenses' | 'digs' | 'comparison' | 'report' | 'review' | 'reportedAt' | 'ai' | 'costJpy' |
   'pending' | 'stopRequested' | 'turns' | 'gatherRunId' | 'books' | 'sales'>>;
 
 /** 新しい発言。 */
@@ -111,7 +126,7 @@ const arr = <T>(v: unknown): T[] => (Array.isArray(v) ? v as T[] : []);
 
 interface SessionRow {
   id: string; created_by: string; topic: string; question: string; viewpoints: unknown; turns: number; cross_check: boolean;
-  status: DecisionStatus; end_reason: DecisionEndReason | null; end_note: string; progress: string; missing: unknown; digs: unknown;
+  status: DecisionStatus; end_reason: DecisionEndReason | null; end_note: string; progress: string; missing: unknown; lenses: unknown; digs: unknown;
   comparison: unknown; report: unknown; review: unknown; reported_at: unknown; briefed_at: unknown; ai: 'local' | 'cloud' | null; cost_jpy: unknown; file_ids: string[] | null; gather_run_id: string | null; pending: unknown;
   stop_requested: boolean; worker_at: unknown; created_at: unknown; updated_at: unknown; trashed_at: unknown; rev: unknown; books: DecisionBooksUse; sales: DecisionBooksUse; shared?: string[] | null;
   from_id: string | null; choice?: DecisionChoice | null;
@@ -120,7 +135,7 @@ interface SessionRow {
 const toSession = (r: SessionRow): StoredDecision => ({
   id: r.id, createdBy: r.created_by, topic: r.topic, question: r.question, viewpoints: arr<string>(r.viewpoints), turns: r.turns,
   crossCheck: r.cross_check, status: r.status, endReason: r.end_reason, endNote: r.end_note, progress: r.progress, missing: arr<string>(r.missing),
-  digs: arr<DecisionDig>(r.digs), comparison: (r.comparison as DecisionComparison | null) ?? null, report: (r.report as DecisionReport | null) ?? null,
+  lenses: arr<DecisionLens>(r.lenses), digs: arr<DecisionDig>(r.digs), comparison: (r.comparison as DecisionComparison | null) ?? null, report: (r.report as DecisionReport | null) ?? null,
   review: (r.review as DecisionReview | null) ?? null, reportedAt: isoOrNull(r.reported_at), briefedAt: isoOrNull(r.briefed_at),
   ai: r.ai, costJpy: r.cost_jpy === null || r.cost_jpy === undefined ? null : Number(r.cost_jpy), books: r.books, sales: r.sales, sharedWith: r.shared ?? [],
   createdAt: iso(r.created_at), updatedAt: iso(r.updated_at), rev: num(r.rev),
@@ -139,7 +154,7 @@ const toTurn = (r: TurnRow): DecisionTurn => ({
 });
 
 interface ClaimRow {
-  code: string; debate: number; turn_id: string; role: 'con' | 'pro' | 'human'; issue: string; kind: DecisionClaim['kind']; target: string | null;
+  code: string; debate: number; turn_id: string; role: DecisionClaim['role']; issue: string; kind: DecisionClaim['kind']; target: string | null;
   grounds: unknown; gist: string; body: string; state: DecisionClaim['state']; state_reason: string; refuted_by: string | null; pivot: boolean; unverified: boolean;
 }
 
@@ -217,10 +232,10 @@ export class PostgresDecisionStore implements DecisionStore {
   async update(tenantId: string, id: string, patch: DecisionPatch): Promise<void> {
     const cols: Record<keyof DecisionPatch, string> = {
       question: 'question', viewpoints: 'viewpoints', status: 'status', endReason: 'end_reason', endNote: 'end_note', progress: 'progress',
-      missing: 'missing', digs: 'digs', comparison: 'comparison', report: 'report', review: 'review', reportedAt: 'reported_at', ai: 'ai', costJpy: 'cost_jpy', pending: 'pending',
+      missing: 'missing', lenses: 'lenses', digs: 'digs', comparison: 'comparison', report: 'report', review: 'review', reportedAt: 'reported_at', ai: 'ai', costJpy: 'cost_jpy', pending: 'pending',
       stopRequested: 'stop_requested', turns: 'turns', gatherRunId: 'gather_run_id', books: 'books', sales: 'sales',
     };
-    const json = new Set(['viewpoints', 'missing', 'digs', 'comparison', 'report', 'review', 'pending']);
+    const json = new Set(['viewpoints', 'missing', 'lenses', 'digs', 'comparison', 'report', 'review', 'pending']);
     const sets: string[] = [];
     const params: unknown[] = [tenantId, id];
     for (const [k, v] of Object.entries(patch) as [keyof DecisionPatch, unknown][]) {
@@ -409,7 +424,7 @@ export class MemoryDecisionStore implements DecisionStore {
     const at = this.now();
     this.sessions.set(id, {
       tenantId, id, createdBy: d.createdBy, topic: d.topic, question: '', viewpoints: [], turns: d.turns, crossCheck: d.crossCheck, status: 'queued',
-      endReason: null, endNote: '', progress: '', missing: [], digs: [], comparison: null, report: null, review: null, reportedAt: null, briefedAt: null, ai: null, costJpy: null, books: d.books, sales: d.sales, sharedWith: [],
+      endReason: null, endNote: '', progress: '', missing: [], lenses: [], digs: [], comparison: null, report: null, review: null, reportedAt: null, briefedAt: null, ai: null, costJpy: null, books: d.books, sales: d.sales, sharedWith: [],
       createdAt: at, updatedAt: at, rev: this.next(), fileIds: [...d.fileIds], gatherRunId: null, pending: null, stopRequested: false, workerAt: null, trashedAt: null, fromId: d.fromId ?? null, choice: null,
     });
     return this.view(this.sessions.get(id)!);

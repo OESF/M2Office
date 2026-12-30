@@ -1,7 +1,7 @@
 /**
  * @file 意思決定支援（内蔵の拡張。仕様書 第43章）の型と決まり。
  *
- * 経営者のお題について、慎重の役（反対の立場）と推進の役（賛成の立場）の 2 人の AI が討論し、判定の役がまとめて報告する。
+ * 経営者のお題について、慎重の役（反対の立場）と推進の役（賛成の立場）の 2 人の AI が討論し、視点の役が見落としを指摘し、判定の役がまとめて報告する。
  * **決めるのは経営者**で、AI は判断も、決めたことの実行もしない（第43.12節）。
  * 討論の推移（どの主張に、どの材料でどう反論し、どこで流れが変わったか）を、報告と同じくらい大事な成果として残す（第43.6.2節）。
  */
@@ -38,6 +38,10 @@ export const DECISION_LIMITS = {
   speechChars: 600,
   /** 1 回の発言の主張の数 */
   claimsMax: 4,
+  /** 1 つの討論で話す視点の役の人数と、1 人の主張の数（第43.20.8節） */
+  lensesMin: 2,
+  lensesMax: 3,
+  lensClaimsMax: 3,
   /** 役に渡す材料の文の上限（字） */
   materialChars: 8000,
   /** 1 つの相談の添付の数と大きさ */
@@ -51,14 +55,14 @@ export const DECISION_LIMITS = {
   trashDays: 30,
 } as const;
 
-/** 話し手。慎重の役（エージェント A）・推進の役（エージェント B）・判定の役（エージェント C）・人。 */
-export type DecisionRole = 'con' | 'pro' | 'judge' | 'human';
+/** 話し手。慎重の役（エージェント A）・推進の役（エージェント B）・視点の役・判定の役（エージェント C）・人。 */
+export type DecisionRole = 'con' | 'pro' | 'lens' | 'judge' | 'human';
 
 /** 話し手の名前。 */
-export const DECISION_ROLE_LABELS: Record<DecisionRole, string> = { con: '慎重の役', pro: '推進の役', judge: '判定の役', human: '経営者' };
+export const DECISION_ROLE_LABELS: Record<DecisionRole, string> = { con: '慎重の役', pro: '推進の役', lens: '視点の役', judge: '判定の役', human: '経営者' };
 
 /** 主張の番号の頭（`A3-2` の `A`）。 */
-export const DECISION_ROLE_LETTERS: Record<'con' | 'pro', 'A' | 'B'> = { con: 'A', pro: 'B' };
+export const DECISION_ROLE_LETTERS: Record<'con' | 'pro' | 'lens', 'A' | 'B' | '視'> = { con: 'A', pro: 'B', lens: '視' };
 
 /** 相談の状態。 */
 export type DecisionStatus = 'queued' | 'gathering' | 'debating' | 'summarizing' | 'done' | 'stopped' | 'failed';
@@ -77,12 +81,12 @@ export const DECISION_END_LABELS: Record<DecisionEndReason, string> = {
   turns: '指定のターン数に達した', exhausted: '論点が出尽くした', stopped: '途中で止めた', cost: 'AI の費用の上限に当たった', failed: '失敗した',
 };
 
-/** 主張の種類（第43.6.2節）。 */
-export type DecisionClaimKind = 'new' | 'rebut' | 'counter' | 'support' | 'concede' | 'revise';
+/** 主張の種類（第43.6.2節）。`add` は視点の役だけが使う（出ている論点に、まだ話していないことを足す。第43.20.8節）。 */
+export type DecisionClaimKind = 'new' | 'rebut' | 'counter' | 'support' | 'concede' | 'revise' | 'add';
 
 /** 種類の名前（役の出力の見出しにもこの名前を書かせる）。 */
 export const DECISION_CLAIM_KIND_LABELS: Record<DecisionClaimKind, string> = {
-  new: '新しい論点', rebut: '反論', counter: '再反論', support: '裏づけ', concede: '譲歩', revise: '修正案',
+  new: '新しい論点', rebut: '反論', counter: '再反論', support: '裏づけ', concede: '譲歩', revise: '修正案', add: '補い',
 };
 
 /** 主張の状態（判定の役が付ける）。 */
@@ -127,8 +131,8 @@ export interface DecisionMaterial {
   ok: boolean;
 }
 
-/** 発言の段。本討論か、深掘り（論点の名前つき）か、判定の役のまとめ・突き合わせ・報告か。 */
-export type DecisionStage = 'main' | 'dig' | 'summary' | 'compare' | 'report';
+/** 発言の段。本討論か、視点の役の指摘（だれの視点かの名前つき）か、深掘り（論点の名前つき）か、判定の役のまとめ・突き合わせ・報告か。 */
+export type DecisionStage = 'main' | 'lens' | 'dig' | 'summary' | 'compare' | 'report';
 
 /** 発言の 1 つ。全文を残し、画面で略さない（第43.6.2節）。 */
 export interface DecisionTurn {
@@ -140,7 +144,7 @@ export interface DecisionTurn {
   /** 何ターン目か（判定の役のまとめは、そのときのターン） */
   turn: number;
   stage: DecisionStage;
-  /** 深掘りの論点（深掘りのときだけ） */
+  /** 深掘りの論点。視点の役の発言では、だれの視点か（「お客様」など）。ほかは `null` */
   issue: string | null;
   role: DecisionRole;
   /** 本文の全文（書きかけの間は書き足す） */
@@ -156,13 +160,16 @@ export interface DecisionTurn {
   rev: number;
 }
 
+/** 発言の話し手の名前。視点の役は「視点の役（お客様）」のように、だれの視点かを添える。 */
+export const decisionSpeaker = (t: Pick<DecisionTurn, 'role' | 'issue'>): string => (t.role === 'lens' && t.issue ? `${DECISION_ROLE_LABELS.lens}（${t.issue}）` : DECISION_ROLE_LABELS[t.role]);
+
 /** 主張の 1 つ（第43.6.2節）。 */
 export interface DecisionClaim {
-  /** 主張の番号（`A3-2`・`B4-1`・`人2`。討論 2 は `2:A3-2`） */
+  /** 主張の番号（`A3-2`・`B4-1`・`視1-1`・`人2`。討論 2 は `2:A3-2`） */
   code: string;
   debate: number;
   turnId: string;
-  role: 'con' | 'pro' | 'human';
+  role: 'con' | 'pro' | 'lens' | 'human';
   /** 属する論点 */
   issue: string;
   kind: DecisionClaimKind;

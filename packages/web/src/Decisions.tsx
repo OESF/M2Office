@@ -12,7 +12,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DECISION_CHOICE_LABELS, DECISION_CLAIM_KIND_LABELS, DECISION_CLAIM_STATE_LABELS, DECISION_END_LABELS, DECISION_LEAN_LABELS, DECISION_LIMITS, DECISION_MATERIAL_KIND_LABELS,
-  DECISION_REVIEW_RESULT_LABELS, DECISION_ROLE_LABELS, DECISION_STATUS_LABELS, decisionReviewLine, decisionReviewPoints,
+  DECISION_REVIEW_RESULT_LABELS, DECISION_STATUS_LABELS, decisionReviewLine, decisionReviewPoints, decisionSpeaker,
   type DecisionClaim, type DecisionDetail, type DecisionPerson, type DecisionIssueState, type DecisionLean, type DecisionReview, type DecisionReviewPoint,
   type DecisionStreamEvent, type DecisionSummary, type DecisionTurn,
 } from '@m2office/shared';
@@ -27,7 +27,7 @@ import { ExportButton } from './ExportButton.js';
 const RUNNING = new Set(['queued', 'gathering', 'debating', 'summarizing']);
 const timeLabel = (iso: string) => new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
 /** 話し手の色の名前（慎重・推進・判定・人）。 */
-const SIDE: Record<string, string> = { con: 'con', pro: 'pro', judge: 'judge', human: 'human' };
+const SIDE: Record<string, string> = { con: 'con', pro: 'pro', lens: 'lens', judge: 'judge', human: 'human' };
 const LEAN_CLASS: Record<DecisionLean, string> = { con: 'con', pro: 'pro', even: 'even', open: 'open' };
 
 /** 意思決定支援の画面。`id` があれば相談の画面、無ければ一覧。 */
@@ -360,21 +360,23 @@ function IssueTable({ data }: { data: DecisionDetail }) {
     for (const x of data.issueStates.filter((y) => y.debate === 1)) last.set(x.issue, x);
     return [...last.values()].map((x) => {
       const on = data.claims.filter((c) => c.debate === 1 && c.issue === x.issue && c.state !== 'refuted');
-      return { ...x, con: on.filter((c) => c.role === 'con').slice(-2), pro: on.filter((c) => c.role === 'pro').slice(-2) };
+      return { ...x, con: on.filter((c) => c.role === 'con').slice(-2), pro: on.filter((c) => c.role === 'pro').slice(-2), lens: on.filter((c) => c.role === 'lens') };
     });
   }, [data]);
   if (rows.length === 0) return null;
+  const lens = rows.some((x) => x.lens.length > 0);
   return (
     <div className="dcs-table-wrap">
       <h3>論点の表</h3>
       <table className="dcs-table">
-        <thead><tr><th>論点</th><th>慎重の役</th><th>推進の役</th><th>どちらが強いか</th></tr></thead>
+        <thead><tr><th>論点</th><th>慎重の役</th><th>推進の役</th>{lens && <th>視点の役</th>}<th>どちらが強いか</th></tr></thead>
         <tbody>
           {rows.map((x) => (
             <tr key={x.issue}>
               <td>{x.issue}</td>
               <td className="small">{x.con.map((c) => <div key={c.code}>{c.code} {c.gist} <Grounds grounds={c.grounds} /></div>)}</td>
               <td className="small">{x.pro.map((c) => <div key={c.code}>{c.code} {c.gist} <Grounds grounds={c.grounds} /></div>)}</td>
+              {lens && <td className="small">{x.lens.map((c) => <div key={c.code}>{c.code} {c.gist} <Grounds grounds={c.grounds} /></div>)}</td>}
               <td><span className={`dcs-lean ${LEAN_CLASS[x.lean]}`}>{DECISION_LEAN_LABELS[x.lean]}</span>{x.changedBy && <span className="small muted"> 決め手 {x.changedBy}</span>}</td>
             </tr>
           ))}
@@ -613,14 +615,14 @@ function SpeechOrder({ data, debate, focus, onFocus }: { data: DecisionDetail; d
 function Speech({ t, claims, replied, focused, onFocus }: { t: DecisionTurn; claims: DecisionClaim[]; replied: Map<string, number>; focused: boolean; onFocus: (code: string) => void }) {
   const ref = useRef<HTMLLIElement>(null);
   useEffect(() => { if (focused) ref.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, [focused]);
-  const who = t.role === 'judge' ? (t.stage === 'report' ? '判定の役の報告' : t.stage === 'compare' ? '判定の役（突き合わせ）' : '判定の役') : DECISION_ROLE_LABELS[t.role];
+  const who = t.role === 'judge' ? (t.stage === 'report' ? '判定の役の報告' : t.stage === 'compare' ? '判定の役（突き合わせ）' : '判定の役') : decisionSpeaker(t);
   const lines = t.text.split('\n');
   let claimIndex = 0;
   return (
     <li ref={ref} className={`dcs-speech ${SIDE[t.role]}${focused ? ' focus' : ''}`}>
       <div className="row wrap small dcs-speech-meta">
         <strong>{who}</strong>
-        {t.turn > 0 && t.role !== 'judge' && <span className="muted">{t.turn} ターン目</span>}
+        {t.turn > 0 && t.role !== 'judge' && t.role !== 'lens' && <span className="muted">{t.turn} ターン目</span>}
         {!t.done && !t.stopped && <Busy>書いています</Busy>}
         {t.stopped && <span className="badge">途中で止めた</span>}
         {t.rewritten && <span className="badge">書き直し</span>}

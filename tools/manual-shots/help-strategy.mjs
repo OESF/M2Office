@@ -24,16 +24,18 @@ const take = async (paths, shots) => {
 const off = (sel) => `document.querySelectorAll(${JSON.stringify(sel)}).forEach((x) => { x.style.display = 'none'; });`;
 
 // ---- 意思決定支援 ----
-const I1 = 'お客様は離れないか', I2 = '利益は増えるか';
-const claim = (code, issue, kind, target, grounds, gist, o = {}) => ({ code, debate: 1, turnId: code.split('-')[0], role: code[0] === 'A' ? 'con' : 'pro', issue, kind, target, grounds, gist, body: gist, state: 'standing', stateReason: '', refutedBy: null, pivot: false, unverified: false, ...o });
+const I1 = 'お客様は離れないか', I2 = '利益は増えるか', I3 = '先に受けた予約の値段';
+const SPEAKER = { A: 'con', B: 'pro', 視: 'lens' };
+const claim = (code, issue, kind, target, grounds, gist, o = {}) => ({ code, debate: 1, turnId: code.split('-')[0], role: SPEAKER[code[0]], issue, kind, target, grounds, gist, body: gist, state: 'standing', stateReason: '', refutedBy: null, pivot: false, unverified: false, ...o });
 const CLAIMS = [
   claim('A1-1', I1, 'new', null, ['材料 1'], '常連のお客様が売上の 6 割。値上げは足が遠のくきっかけになる'),
   claim('B1-1', I1, 'rebut', 'A1-1', ['材料 4'], '去年 3% 上げたときは、買う回数は減らなかった'),
   claim('A2-1', I1, 'counter', 'B1-1', ['推測'], '10% は去年の 3 倍。同じ結果になるとは言えない', { state: 'unanswered' }),
   claim('A1-2', I2, 'new', null, ['材料 2'], '売る数が 9% 減ると、増えた分は消える', { state: 'refuted', refutedBy: 'B2-2', stateReason: '上げ幅を 5% にすれば、減っても利益が残る' }),
   claim('B2-2', I2, 'revise', 'A1-2', ['材料 1', '材料 2'], 'よく売れる 3 品だけ 5% 上げれば、数が 4% 減っても利益は増える', { pivot: true }),
+  claim('視1-1', I3, 'new', null, ['推測'], '4 月より前に受けた予約を、前の値段で渡すかが決まっていない'),
 ];
-const turn = (id, seq, text) => ({ id, debate: 1, seq, turn: Number(id[1]), stage: 'main', issue: null, role: id[0] === 'A' ? 'con' : 'pro', text, done: true, stopped: false, rewritten: false, createdAt: ago(200 - seq), rev: seq });
+const turn = (id, seq, text, o = {}) => ({ id, debate: 1, seq, turn: Number(id[1]), stage: 'main', issue: null, role: SPEAKER[id[0]], text, done: true, stopped: false, rewritten: false, createdAt: ago(200 - seq), rev: seq, ...o });
 const lean = (issue, label, l, changedBy, reason) => ({ debate: 1, issue, at: label, label, lean: l, changedBy, reason });
 const DECISION = {
   session: {
@@ -52,7 +54,7 @@ const DECISION = {
       sections: [
         { heading: '議論の流れ', body: '常連のお客様が離れる心配から始まり、上げ幅と品数を絞れば利益が残る、という案に落ち着きました。' },
         { heading: '進めるなら', body: '- **最初の一歩**: 1 か月前に、理由と時期を店頭と LINE で伝える\n- **見る数字**: 3 品の売れた数と、常連のお客様の来店の回数\n- **やめる目安**: 3 か月で、売れた数が 10% を超えて減ったとき' },
-        { heading: '確かめていない前提', body: '競合が値上げする予定は、材料にありませんでした。' },
+        { heading: '確かめていない前提', body: '- 競合が値上げする予定は、材料にありませんでした。\n- 4 月より前に受けた予約を、前の値段で渡すかが決まっていません（お客様の視点、視1-1）。' },
       ],
     },
   },
@@ -60,9 +62,10 @@ const DECISION = {
   turns: [
     turn('A1', 1, '【新しい論点】\n常連のお客様が売上の 6 割を占めています（材料 1）。値上げは、足が遠のくきっかけになります。\n【新しい論点】\n売る数が 9% 減ると、値上げで増えた分は消えます（材料 2）。'),
     turn('B1', 2, '【反論】\n去年の 9 月に 3% 上げたとき、常連のお客様の買う回数は減りませんでした（材料 4）。理由を先に伝えたことが効いています。'),
+    turn('視1', 3, '【新しい論点】\n名入れの予約は、受けてから渡すまでに 1 か月かかります。4 月より前に受けた分を新しい値段にすると、約束が違うと受け取られます。前の値段で渡すと決めて、値上げを知らせる紙に書き添えてください。', { stage: 'lens', issue: 'お客様' }),
   ],
   claims: CLAIMS,
-  issueStates: [lean(I1, '3 ターン目の後', 'even', null, ''), lean(I2, '3 ターン目の後', 'con', 'A1-2', ''), lean(I1, '6 ターン目の後', 'con', 'A2-1', '去年の上げ幅との違いに、答えが出ていない'), lean(I2, '6 ターン目の後', 'pro', 'B2-2', '売る数が減っても利益が残る案が出た')],
+  issueStates: [lean(I1, '3 ターン目の後', 'even', null, ''), lean(I2, '3 ターン目の後', 'con', 'A1-2', ''), lean(I1, '6 ターン目の後', 'con', 'A2-1', '去年の上げ幅との違いに、答えが出ていない'), lean(I2, '6 ターン目の後', 'pro', 'B2-2', '売る数が減っても利益が残る案が出た'), lean(I3, '6 ターン目の後', 'open', null, '')],
   mine: true, rev: 9,
   follow: { state: 'none', outcomes: [], checks: [], lookbacks: [], lookOn: null, delayed: '', problem: '', projectId: null, viewers: ['鈴木 美咲'], canProject: true },
 };

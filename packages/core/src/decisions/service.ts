@@ -643,7 +643,7 @@ export class DecisionService {
 
 /** 画面に出さない欄を外す。 */
 export function publicSession(s: StoredDecision): DecisionDetail['session'] {
-  const { fileIds: _f, gatherRunId: _g, pending: _p, stopRequested: _s, workerAt: _w, trashedAt: _t, reportedAt: _r, briefedAt: _b, fromId: _o, choice: _c, ...rest } = s;
+  const { fileIds: _f, gatherRunId: _g, pending: _p, stopRequested: _s, workerAt: _w, trashedAt: _t, reportedAt: _r, briefedAt: _b, fromId: _o, choice: _c, lenses: _l, ...rest } = s;
   return rest;
 }
 

@@ -3487,7 +3487,7 @@ td.num > button.link ~ button.link { margin-left: calc(8px * var(--space-scale))
 .ops-help-books h2 { margin: 0 0 calc(4px * var(--space-scale)); color: var(--muted); font-size: calc(12px * var(--font-scale)); font-weight: 600; }
 .ops-help-books a { text-decoration: none; box-sizing: border-box; }
 
-/* 意思決定支援（仕様書 第43.11節）。慎重の役は暖色、推進の役はアクセントの色、判定の役と人は中立 */
+/* 意思決定支援（仕様書 第43.11節）。慎重の役は暖色、推進の役はアクセントの色、視点の役・判定の役・人は中立 */
 .dcs { --dcs-con: var(--warn); --dcs-con-soft: var(--warn-soft); --dcs-pro: var(--accent); --dcs-pro-soft: var(--accent-soft); display: flex; flex-direction: column; gap: calc(10px * var(--space-scale)); }
 .dcs .row { display: flex; gap: calc(6px * var(--space-scale)); align-items: center; }
 .dcs .row.wrap { flex-wrap: wrap; }
@@ -3561,6 +3561,7 @@ td.num > button.link ~ button.link { margin-left: calc(8px * var(--space-scale))
 .dcs-claim { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; background: var(--panel); }
 .dcs-claim.con { border-left: 4px solid var(--dcs-con); }
 .dcs-claim.pro { border-left: 4px solid var(--dcs-pro); }
+.dcs-claim.lens { border-left: 4px double var(--ink); }
 .dcs-claim.human { border-left: 4px solid var(--muted); }
 .dcs-claim.refuted .dcs-gist { text-decoration: line-through; color: var(--muted); }
 .dcs-claim.unanswered { background: var(--warn-soft); border-color: var(--warn-line); }
@@ -3584,7 +3585,8 @@ td.num > button.link ~ button.link { margin-left: calc(8px * var(--space-scale))
 .dcs-speech { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--panel); max-width: 82%; min-width: 0; }
 .dcs-speech.con { align-self: flex-start; border-left: 4px solid var(--dcs-con); }
 .dcs-speech.pro { align-self: flex-end; border-right: 4px solid var(--dcs-pro); }
-.dcs-speech.judge, .dcs-speech.human { align-self: center; max-width: 92%; background: var(--subtle-bg); }
+.dcs-speech.lens { border-left: 4px double var(--ink); }
+.dcs-speech.lens, .dcs-speech.judge, .dcs-speech.human { align-self: center; max-width: 92%; background: var(--subtle-bg); }
 .dcs-speech.focus { outline: 2px solid var(--accent); }
 .dcs-speech-meta { margin-bottom: 4px; }
 .dcs-claim-line { margin: 6px 0 2px; }

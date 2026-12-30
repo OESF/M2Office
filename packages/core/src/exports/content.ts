@@ -8,7 +8,7 @@
 
 import {
   type CrmReview,
-  CONTRACT_KIND_LABELS, CONTRACT_STATUS_LABELS, CONTRACT_UNKNOWN_LABELS, DECISION_ROLE_LABELS, INQUIRY_CHANNEL_LABELS, INQUIRY_STATUS_LABELS,
+  CONTRACT_KIND_LABELS, CONTRACT_STATUS_LABELS, CONTRACT_UNKNOWN_LABELS, decisionSpeaker, INQUIRY_CHANNEL_LABELS, INQUIRY_STATUS_LABELS,
   INQUIRY_TEMPERATURE_LABELS, REPORT_MAP_SOURCE_LINE, SUBSIDY_FIT_LABELS, SUBSIDY_KIND_LABELS, SUBSIDY_STATUS_LABELS, decisionDateText, decisionNumberText, decisionOutcomeLine, decisionPeriodText, decisionReviewLine,
   decisionReviewPoints, decisionStopText,
   type Artifact, type Brief, type Competitor, type CompetitorReport, type Contract, type DecisionCheck, type DecisionDetail, type Inquiry, type Reservation,
@@ -239,7 +239,7 @@ export function decisionReportContent(d: DecisionDetail, withDebate: boolean): E
   if (withDebate) {
     lines.push('## 討論の全文', '');
     for (const t of [...d.turns].sort((a, b) => a.seq - b.seq)) {
-      lines.push(`### ${DECISION_ROLE_LABELS[t.role]}（${t.turn} ターン目${t.issue ? `・${t.issue}` : ''}）`, '', t.text, '');
+      lines.push(t.role === 'lens' ? `### ${decisionSpeaker(t)}` : `### ${decisionSpeaker(t)}（${t.turn} ターン目${t.issue ? `・${t.issue}` : ''}）`, '', t.text, '');
     }
   }
   return { kind: 'doc', title: `意思決定支援「${(s.question || s.topic).slice(0, 40)}」`, body: lines.join('\n'), ai: true, feature: '意思決定支援', path: `/decisions/${encodeURIComponent(s.id)}` };
