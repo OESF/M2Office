@@ -90,6 +90,9 @@ export class StubLlmProvider implements LlmProvider {
     // メールの画面の振り分け・返事待ちの見分け・下書き（仕様書 第9.5.1.1節）を、開発と自動テストで通しで確かめるための決まった応答
     const mail = stubMail(system, user);
     if (mail !== null) return { text: mail, tokensUsed: 24 };
+    // お客様に満足度を聞く（仕様書 第60.19.5節）を、開発と自動テストで通しで確かめるための決まった応答
+    const survey = stubSurvey(user);
+    if (survey !== null) return { text: survey, tokensUsed: 24 };
     const tools = extractToolNames(system);
     const calls = chooseTools(tools, user);
 
@@ -197,6 +200,11 @@ function chooseTools(tools: string[], prompt: string): Call[] {
   if (has('mail.bulk_send') && instruction.includes('mail.bulk_send')) {
     const id = extractField(prompt, 'bulkMailId');
     if (id) return [{ name: 'mail.bulk_send', args: { bulkMailId: id } }];
+  }
+
+  // 満足度を聞く（仕様書 第60.19.5節）: 見回りが選んだまとまりを出し、承認の後に送る
+  for (const name of ['crm.survey_draft', 'crm.survey_send']) {
+    if (has(name) && instruction.includes(name)) return [{ name, args: { batchId: extractField(prompt, 'batchId') } }];
   }
 
   // 見積書（仕様書 第9.5.8節）: 「デザイン 30 万円」のような書き方から品目を取り、作る → 送り先があれば用意 → 承認の後に送る
@@ -702,6 +710,34 @@ export function stubEmbedding(text: string): number[] {
   }
   const norm = Math.hypot(...v) || 1;
   return v.map((x) => x / norm);
+}
+
+/**
+ * 満足度の調べ（仕様書 第60.19.5節）の推論の見本。言葉で決める。
+ *
+ * - 選ぶ: 済んでいないフォローに「不満」「解約」があれば見送り、ほかは 1 人目に聞く
+ * - 書く: 中身の言葉を入れた決まった文。確かめる: 宣伝ではない
+ * - 一言: 「解約」「ひどい」「相談」で見分ける
+ *
+ * @returns 満足度の調べの推論でなければ `null`
+ */
+function stubSurvey(user: string): string | null {
+  const data = (): Record<string, unknown>[] => { try { return JSON.parse(user.slice(user.lastIndexOf('データ: ') + 5)) as Record<string, unknown>[]; } catch { return []; } };
+  if (user.startsWith('お客様に満足度を聞いてよいかを')) return JSON.stringify({ answers: data().map((x) => ({ no: x['no'], ask: !/不満|解約/.test(JSON.stringify(x['済んでいないフォロー'] ?? '')), person: 1 })) });
+  if (user.startsWith('お客様に満足度を聞く、短いメールの文を')) {
+    return JSON.stringify({ answers: data().map((x) => {
+      const what = typeof x['中身'] === 'string' ? x['中身'].slice(0, 30) : '';
+      return x['きっかけ'] === '納めたもの'
+        ? { no: x['no'], subject: 'お納めしたものについてのお伺い', lead: '先日はありがとうございました。その後のご様子をお聞かせください。', question: `先日お納めした${what || 'もの'}は、いかがでしたか` }
+        : { no: x['no'], subject: 'お問い合わせについてのお伺い', lead: '先日はお問い合わせをいただき、ありがとうございました。', question: '先日のお問い合わせへの対応は、いかがでしたか' };
+    }) });
+  }
+  if (user.startsWith('満足度を聞くメールの文に、宣伝が')) return JSON.stringify({ answers: data().map((x) => ({ no: x['no'], advertising: false })) });
+  if (user.startsWith('お客様が、満足度の調べに')) {
+    const said = user.slice(user.lastIndexOf('データ: '));
+    return JSON.stringify({ signal: /解約/.test(said) ? 'cancel' : /ひどい|不満です/.test(said) ? 'unhappy' : 'none', fresh: /相談したい|見積もりがほしい/.test(said) });
+  }
+  return null;
 }
 
 /**

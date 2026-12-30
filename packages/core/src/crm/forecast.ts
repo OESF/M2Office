@@ -6,7 +6,7 @@
  */
 
 import {
-  CRM_ACTUAL_MIN_CLOSED, CRM_LOST_REASON_LABELS, CRM_REVIEW_MIN_CLOSED, bkFiscalYear, bkShiftMonth, outreachFigures, outreachReach,
+  CRM_ACTUAL_MIN_CLOSED, CRM_LOST_REASON_LABELS, CRM_REVIEW_MIN_CLOSED, bkFiscalYear, bkShiftMonth, outreachFigures, outreachReach, surveyLines,
   type CrmDealStep, type CrmForecast, type CrmForecastMonth, type CrmForecastSum, type CrmOutreachNumbers, type CrmReview, type CrmReviewFigures, type CrmStageSet,
 } from '@m2office/shared';
 import type { StoredDeal } from './store.js';
@@ -228,6 +228,7 @@ export function reviewMarkdown(r: CrmReview): string {
     '## 数字', '', ...[...figureLines(r.figures), openingLine(r), `止まっている商談 ${r.stalled} 件（${madeDay(r.madeAt)}の時点）`].map((x) => `- ${x}`), '',
     ...(r.half ? ['## 直近 6 か月', '', ...figureLines(r.half).map((x) => `- ${x}`), ''] : []),
     ...(r.outreach?.length ? [`## 配った案内（${madeDay(r.madeAt)}までに分かったこと）`, '', ...r.outreach.map((o) => `- ${outreachLine(o)}`), ''] : []),
+    ...(r.survey ? ['## お客様の満足度', '', ...surveyLines(r.survey).map((x) => `- ${x}`), ...(r.survey.voices.length ? [`- 多かった声: ${r.survey.voices.map((v) => `「${v}」`).join('')}`] : []), ''] : []),
     ...(r.text ? [r.text, ''] : []),
     ...(r.partial ? ['見せる人を決めたお客様の商談は、入れていません。'] : []),
   ].join('\n').trim();

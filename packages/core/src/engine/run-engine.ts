@@ -2572,8 +2572,8 @@ export function needsHuman(
   });
 }
 
-/** 送り先に関わらず、いつも人に判断を求めるツール。メールは宛先に関わらず人が見る。Web に載せるもの・問い合わせの返事・サイネージの画面に流すもの・サイトの直しも人が見る（仕様書 第9.4.0節・第32.18.1節・第32.18.6節・第33.18節・第45.6節）。 */
-const ALWAYS_ASK = new Set(['gmail.send', 'mail.bulk_send', 'deliveries.send', 'columns.place', 'inquiries.reply_send', 'announcements.publish', 'web_review.request_send', 'columns.signage_publish', 'site_updates.apply']);
+/** 送り先に関わらず、いつも人に判断を求めるツール。メールは宛先に関わらず人が見る。Web に載せるもの・問い合わせの返事・サイネージの画面に流すもの・サイトの直し・満足度を聞くメールも人が見る（仕様書 第9.4.0節・第32.18.1節・第32.18.6節・第33.18節・第45.6節・第60.19.5節）。 */
+const ALWAYS_ASK = new Set(['gmail.send', 'mail.bulk_send', 'deliveries.send', 'columns.place', 'inquiries.reply_send', 'announcements.publish', 'crm.survey_send', 'web_review.request_send', 'columns.signage_publish', 'site_updates.apply']);
 
 /** 承認の前の確かめで、行えないと分かった操作（記録しない。ADR-0024）。 */
 type UnableCall = {

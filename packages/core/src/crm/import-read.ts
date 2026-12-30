@@ -521,8 +521,9 @@ export function stageOfWord(word: string, stages: readonly CrmStage[]): StageWor
 
 /** 活動の種類の言葉を、よくある言い方で読む。分からなければメモ。 */
 export function eventKindOfWord(word: string): CrmEventKind {
-  // M2Office から書き出した表の「案内を送った」。やり取りとしては数えない種類なので、メモにしない（第60.19.4節）
-  if (word.trim() === CRM_EVENT_KIND_LABELS.outreach) return 'outreach';
+  // M2Office から書き出した表の「案内を送った」「満足度を聞いた」「満足度の答え」。やり取りとしての数え方が違うので、メモにしない（第60.19.4節・第60.19.5節）
+  const own = (['outreach', 'survey_sent', 'survey_answer'] as const).find((k) => word.trim() === CRM_EVENT_KIND_LABELS[k]);
+  if (own) return own;
   const exact = KIND_BY_LABEL.get(word.trim());
   if (exact) return exact;
   const w = headKey(word);

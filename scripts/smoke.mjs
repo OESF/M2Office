@@ -10542,5 +10542,80 @@ else try {
   ng('まとめてのメールの効果の確認が途中で止まった', String(err));
 }
 
+console.log('\n■ 156. お客様に満足度を聞く（本物のワーカー。選ぶ・1 人を外す・承認してから送る・開いただけでは答えにならない・偽の鍵・会社の境界。第60.19.5節）');
+if (!process.env.SMOKE_ISOLATED) console.log('  （お客様を束ねる見回りの間隔が長いので、使い捨ての通しの確認だけで見ます）');
+else {
+  const { default: pg } = await import('pg');
+  const { tsImport } = await import('tsx/esm/api');
+  const owner156 = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL ?? 'postgres://m2office:m2office@localhost:3105/m2office' });
+  await owner156.connect();
+  try {
+    for (const id of ['crm', 'sales-docs']) await call('a', `/v1/admin/extensions/${id}/enabled`, { method: 'PUT', body: JSON.stringify({ enabled: true }) });
+    const tag = `満足度${Date.now()}`;
+    const until = async (read, sec = 60) => {
+      for (const end = Date.now() + sec * 1000; Date.now() < end; await sleep(700)) { const v = await read(); if (v) return v; }
+      return null;
+    };
+    const mailOf = (n) => `info@s${n}-${tag.slice(3)}.example`;
+    // 納めて 15 日たったお客様を 2 社作る（同じドメインなら同じ会社にまとまるので、ドメインを分ける。納品書の日付と宛先のアドレスは、口が無いので置き場で直す）
+    for (const n of [1, 2]) {
+      const o = (await call('a', '/v1/sales/orders', { method: 'POST', body: JSON.stringify({ party: `${tag}商店${n}`, items: [{ name: `棚${n}`, quantity: 1, unit: '台', unitPrice: 1000 * n }] }) })).body.order;
+      const d = (await call('a', `/v1/sales/orders/${o?.id}/delivery`, { method: 'POST', body: '{}' })).body.doc;
+      await owner156.query(`update sales_documents set issued_on = current_date - 15, party = party || jsonb_build_object('email', $2::text) where tenant_id = 't-alpha' and id = $1`, [d?.id, mailOf(n)]);
+    }
+    const accounts = await until(async () => { const l = (await call('a', `/v1/crm/accounts?q=${encodeURIComponent(tag)}`)).body.accounts ?? []; return l.length === 2 ? l : null; });
+    const me = (await call('a', '/v1/me')).body.user?.id ?? (await owner156.query(`select id from users where tenant_id = 't-alpha' and email = 'admin@alpha.example.jp'`)).rows[0]?.id;
+    for (const a of accounts ?? []) await call('a', `/v1/crm/accounts/${a.id}`, { method: 'PATCH', body: JSON.stringify({ ownerId: me }) });
+    const byMember = await call('a', '/v1/admin/extensions/crm/settings', { method: 'PUT', body: JSON.stringify({ survey: true }) }, 'member');
+    const on = await call('a', '/v1/admin/extensions/crm/settings', { method: 'PUT', body: JSON.stringify({ survey: true }) });
+    byMember.status === 403 && on.status === 200 ? ok('満足度を聞くことにできるのは、会社の管理者だけ') : ng('始め方が違う', JSON.stringify({ byMember, on }));
+
+    const { body: reply } = await call('a', '/v1/secretary', { method: 'POST', body: JSON.stringify({ message: 'いま満足度を聞くのをお願い' }) });
+    const runId = reply.lookup?.runId;
+    await waitFor('a', runId, ['awaiting_approval', 'failed', 'completed'], 40000);
+    const appr = await approvalFor('a', runId);
+    const rows = async () => (await owner156.query(`select id, email, state, score, comment from crm_surveys where tenant_id = 't-alpha' and email like $1 order by email`, [`%-${tag.slice(3)}.example`])).rows;
+    const drafts = await rows();
+    appr?.surveyBatchId && drafts.length === 2 && drafts.every((r) => r.state === 'draft') && drafts.every((r) => appr.present.includes(r.email)) && /お答えは、当社の担当が今後の対応に使います/.test(appr.present)
+      ? ok('聞く相手と文面がまとめて承認に並び、承認の前には 1 通も送られない') : ng('承認に並ぶものが違う', JSON.stringify({ reply: reply.text, appr, drafts }).slice(0, 1500));
+    const list = async (who, t = 'a') => call(t, `/v1/crm/surveys/${appr?.surveyBatchId}`, {}, who);
+    const [mine, theirs, other] = [await list('admin'), await list('member'), await list('admin', 'b')];
+    const second = mine.body.items?.find((x) => x.email === mailOf(2));
+    const drop = await call('a', `/v1/crm/surveys/${appr?.surveyBatchId}/recipients/${second?.id}`, { method: 'PUT', body: JSON.stringify({ removed: true }) });
+    second && theirs.status !== 200 && other.status !== 200 && drop.status === 200 ? ok('承認する本人だけが、送る相手を見て 1 人ずつ外せる') : ng('送る相手の外し方が違う', JSON.stringify({ mine, theirs, other, drop }).slice(0, 900));
+    await call('a', `/v1/approvals/${appr?.id}`, { method: 'POST', body: JSON.stringify({ decision: 'approved' }) });
+    await waitFor('a', runId, ['failed', 'completed'], 40000);
+    const sent = await rows();
+    JSON.stringify(sent.map((r) => r.state)) === '["sent","removed"]' ? ok('承認すると、外した人を除いて送る') : ng('送ったものが違う', JSON.stringify(sent));
+
+    const { secretBoxFromEnv } = await tsImport('../packages/core/src/secrets/box.ts', import.meta.url);
+    const key = Buffer.from(secretBoxFromEnv().box.encrypt(JSON.stringify({ t: 't-alpha', s: sent[0]?.id })), 'utf8').toString('base64url');
+    const url = `${API}/v1/public/survey/${key}`;
+    const post = (u, body) => fetch(u, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body });
+    const page = await fetch(url);
+    const html = await page.text();
+    const untouched = (await rows())[0]?.score === null;
+    page.status === 200 && untouched && html.includes('棚1') && !/<script/i.test(html) && /default-src 'none'/.test(page.headers.get('content-security-policy') ?? '')
+      ? ok('答えのページはログイン無しで開き、スクリプトを持たない。開いただけでは答えにならない') : ng('答えのページが違う', `${page.status} ${untouched} ${html.slice(0, 600)}`);
+    const [bad1, bad2, bad3] = [await fetch(`${url.slice(0, -4)}AAAA`), await fetch(`${API}/v1/public/survey/short`), await post(`${url.slice(0, -4)}AAAA`, 'score=5')];
+    const bodies = [await bad1.text(), await bad2.text(), await bad3.text()];
+    [bad1, bad2, bad3].every((r) => r.status === 404) && new Set(bodies).size === 1 ? ok('偽の鍵は、どれも同じ「見つかりません」になる') : ng('偽の鍵の扱いが違う', JSON.stringify([bad1.status, bad2.status, bad3.status]));
+    const none = await post(url, 'comment=x');
+    const low = await post(url, new URLSearchParams({ score: '2', comment: '組み立てがひどい' }).toString());
+    const detail = async () => (await call('a', `/v1/crm/accounts/${accounts?.find((a) => a.name.endsWith('1'))?.id}`)).body;
+    const seen = await detail();
+    none.status === 400 && low.status === 200 && seen.events?.some((e) => e.kind === 'survey_answer' && e.summary === '満足度: 2（組み立てがひどい）') && seen.followups?.some((f) => /満足度の低い答え/.test(f.title))
+      ? ok('答えはお客様の記録に付き、低い答えはその日のフォローになる') : ng('答えの記録が違う', JSON.stringify({ none: none.status, low: low.status, seen }).slice(0, 1500));
+    // スタブの推論はフォローのメールの下書きを書けないので、業務に回したことだけを見る
+    const asked = await until(async () => { const f = (await detail()).followups?.find((x) => /満足度の低い答え/.test(x.title) && x.runId); return f && (await call('a', `/v1/runs/${f.runId}`)).body.run; }, 60);
+    asked?.id ? ok('見回りが一言を読み、低い答えへの返事を「フォローのメール」に回す') : ng('返事の下書きに回らない', JSON.stringify((await detail()).followups).slice(0, 800));
+  } catch (err) {
+    ng('満足度の調べの確認が途中で止まった', String(err));
+  } finally {
+    await call('a', '/v1/admin/extensions/crm/settings', { method: 'PUT', body: JSON.stringify({ survey: false }) });
+    await owner156.end();
+  }
+}
+
 console.log('');
 console.log(process.exitCode ? '\x1b[31m一部の確認に失敗しました\x1b[0m' : '\x1b[32mすべての確認を通過しました\x1b[0m');

@@ -327,6 +327,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `POST` ／ `DELETE /v1/admin/extensions/web-columns/page` | 管理者: 貼るだけのページを入れる（鍵の URL を作り、ページ・JSON・RSS の URL を返す）／ 止める。設定の `plan`（`perMonth`: 1・2・4、`weekday`: 0〜6。null で作らない）は `PUT /v1/admin/extensions/web-columns/settings` |
 | `GET /v1/public/columns/:key` ／ `:key.json` ／ `:key.rss` ／ `:key/:id` ／ `:key/:id/cover.png` | 貼るだけのページ（ログインなし。会社の判定より前）: 承認済みで公開の日時を過ぎたコラムの一覧 ／ データ ／ RSS ／ 記事 ／ カバー画像。鍵が違う・止めた会社は 404。ページはスクリプトを持たない |
 | `GET・POST /v1/public/forms/:key` | **ログインなし**。拡張機能の Web のフォームのページと、送られたものを受ける口（仕様書 第54.5.5節）。会社の判定より前に置き、URL の鍵（32 字）から会社を引く。ページはスクリプトを持たず、外のものを読まず、送り先は同じページだけ（`form-action 'self'`）。どのサイトの iframe にも入れてよい。送るのは `application/x-www-form-urlencoded` で 16 KB まで（超えれば 413）。囮の欄・開いてから 3 秒より早い送信・偽の署名・同じ発信元から 1 時間に 5 回を超えたものは、同じ「送りました」で受けない（発信元はメモリの中で数えるだけで残さない）。開いてから 24 時間を過ぎたら開き直してもらう。鍵が違う・外した・会社を止めたものは同じ 404 |
+| `GET・POST /v1/public/survey/:key` | **ログインなし**。満足度の答えのページと、答え（`score` 1〜5・`comment`）を受ける口（仕様書 第60.19.5節）。会社の判定より前に置き、暗号にした鍵から会社とその 1 通を引く。開いただけでは答えにしない。偽の鍵・消したものは、どれも同じ 404。回数の上限を持ち、推論は呼ばない |
 | `GET /v1/public/site-chat/:key/widget.js` ／ `GET /v1/public/site-chat/:key/` ／ `GET /v1/public/site-chat/:key/icon` ／ `GET /v1/public/site-chat/app.js` ／ `POST /v1/public/site-chat/:key/open` ・ `ask` ・ `feedback` | **ログインなし**。サイトのチャット（仕様書 第51.8節）。会社のサイトに貼る 1 行のスクリプト ／ ポップアップのページ ／ ボタンのロゴ（PNG・JPEG。会社のサイトから読め、中のスクリプトは動かさない。アイコンを吹き出しにした・ロゴが無いときは 404）／ ページの動き ／ 規約に同意して会話を始める（`termsVersion`・`pagePath`）・質問する（`conversationId`・`question`。400 字まで）・「解決した」を残す（`conversationId`・`turnId`・`resolved`）。会社の判定より前に置き、URL の鍵（32 字）から会社を引く。鍵が違う・始めていない・会社を止めたものは 404。ページは同じ場所のスクリプトだけを読み、登録したドメインとその下のサブドメインの HTTPS のページ（と同じ場所）の枠の中でだけ開ける（`frame-ancestors`）。質問などは `application/json` で 4 KB まで（超えれば 413）。同じ発信元から 1 時間に 30 回の質問と 30 回の会話の開始まで（超えれば「混み合っています」の答え。発信元は会社ごとの秘密で混ぜた印にして、メモリにだけ 1 時間持つ） |
 | `POST /v1/hooks/calls/:key` | **ログインなし**。拡張機能の外からの呼び出しの受け口（仕様書 第54.5.6節）。外のシステムの Webhook が呼ぶ。会社の判定より前に置き、URL の鍵（32 字）から会社を引く。中身は JSON・フォームの形・文のどれでもよく 64 KB まで（超えれば 413）。受け付けたら `202` と受付の番号だけを返し、業務の結果は返さない。`Idempotency-Key` か JSON の `eventId` が同じものは 7 日のうち業務を始めない。1 つの入口で 1 分に 20 回・1 日に 200 回まで（超えれば 429 と `Retry-After`）。拡張機能を切った・入れた人が使えないは 503。鍵が違う・止めた・外した・会社を止めたものは同じ 404 |
 | `POST /v1/columns/:id/cover/restore` | 前に作ったカバーに戻す（`fileId`。このコラムの前の版のカバーだけ。本文はいまのまま、新しい版になる） |
@@ -376,6 +377,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `PUT /v1/admin/extensions/contracts/storage` | 管理者: 契約書の置き場（Google ドライブのフォルダ）をつなぐ・つなぎ直す |
 | `GET /v1/contracts/by-company?name=` ／ `POST /v1/contracts/:id/review` | 名刺管理の会社と同じ相手の契約（第38.18節）／ 契約書チェックで見直す（ドライブの契約書を本人のファイルに写して契約書チェックを起こす。実行の ID を返す） |
 | `POST /v1/sales/orders/:id/acknowledgement` ／ `PATCH /v1/sales/orders/:id/stock` ／ `GET /v1/sales/stock-items` | 受注から注文請書を作る（すぐ発行。第42.13.5節）／ 品目の在庫のつながりを直す（`index`・`itemId`。外すなら `null`。第42.13.4節）／ つなげる在庫の品目（在庫管理を使える人だけ。使えなければ空） |
+| `PUT /v1/admin/extensions/crm/settings` | 管理者: 顧客管理の営業の責任者（`managers`。第60.18.8節）と、お客様に満足度を聞くか（`survey`。第60.19.5節）。渡した項目だけを変える |
 | `PUT /v1/admin/extensions/sales-docs/settings` | 管理者: メールに届いた注文書を受注に入れるか（`mailIntake`。第42.13.1節） |
 | `GET /v1/law-gaps` | 施行日を過ぎても M2Office が対応していない制度の変更（会社が使っている機能の分だけ。無ければ空。仕様書 第59.7.1節） |
 | `GET /v1/tax-rates` | 消費税の税率の表（読むだけ。運営が直したもの、無ければ同梱の表。仕様書 第15.1.1.1節） |
@@ -448,6 +450,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `GET /v1/crm/deals` ／ `PATCH /v1/crm/deals/:id` | 商談（段階ごと・担当ごとの数と見込みの額。結んだプロジェクトの進み具合 `projects` は、プロジェクト管理を使えて見られるものだけ）／ 段階・額・時期・確度・結びを直す |
 | `GET /v1/crm/followups` ／ `POST …/:id/done` ／ `POST …/:id/owner` ／ `POST …/:id/mail` | フォロー（`all=1` で全員の分）／ 済んだ・要らない ／ 担当を替える（本文 `{ ownerId }`。省けば自分。第60.18.8節）／ 業務「フォローのメール」を始める（下書き → 承認 → 送る。動いているものがあればそれを返す） |
 | `GET /v1/crm/outreach?source=&id=` | まとめてのメール（`bulk`）とお知らせ（`announcement`）の効果（第60.19.4節）。新しい順に 100 件まで。`id` を渡せば 1 つだけ。会社で見せる案内と、自分が送ったものだけを返し、見られないお客様の分は除いて `partial` で知らせる |
+| `GET /v1/crm/surveys/:id` ／ `PUT …/:id/recipients/:rid` | 承認を待つ、満足度を聞くメールの送る相手（第60.19.5節。承認する本人だけ。ほかの人と、送り始めた後は 404）／ 1 人を外す・戻す（本文 `{ removed }`）。`:id` は `GET /v1/approvals` の `surveyBatchId` |
 | `GET /v1/crm/forecast` ／ `GET /v1/crm/reviews` ／ `GET /v1/crm/reviews/:month` | 売上の見込み（月ごと・3 か月・年度の合計と、数えた商談。見られない商談は除き `partial: true`。第60.18.3節）／ 営業の振り返りのある月 ／ 1 か月分（`YYYY-MM` か `latest`。数字と Markdown の本文。第60.18.4節） |
 | `GET /v1/crm/accounts/:id/people` ／ `GET …/:id/person?of=` ／ `POST …/:id/person/file` ／ `POST …/:id/person/erase` | 本人からの求め（第60.18.10節。会社の管理者だけ。ほかは空か 404）: お客様の側の人 ／ その人の記録（迷うものの印と、残すものの数）／ 選んだもの（`{ of, keys }`）を Word に ／ 選んだものを消す（消した数と残したもの） |
 | `GET /v1/crm/expired` ／ `POST /v1/crm/expired/erase` | 取引なしで 5 年たったお客様（会社の管理者だけ）／ 選んだお客様（`{ ids }`）を消す。期間を過ぎていないものは消さない |

@@ -39,6 +39,7 @@ import { customerNews, type NewsResult } from './news.js';
 import { ImportError, runImport, undoImport, type CrmContactsPort, type ImportHost } from './import.js';
 import { countOutreach, outreachEnd, outreachNumbers, outreachPersonRef, registerOutreach, type OutreachDeps } from './outreach.js';
 import type { CrmOutreachPort } from './outreach-port.js';
+import { CrmSurveys, type CrmSurveyDeps } from './survey.js';
 import { crmExportCsvs, crmExportFile, crmExportTables, type CrmExportFormat } from './export.js';
 import type { FileStore } from '../files/store.js';
 import { renderDocx } from '../files/docx.js';
@@ -78,6 +79,8 @@ export interface CrmServiceDeps {
   contacts?: CrmContactsPort;
   /** 配った案内を読む口（第60.19.4節）。数えるのはワーカーだけなので、画面と秘書の側では渡さなくてよい。 */
   outreach?: CrmOutreachPort;
+  /** 満足度の調べ（第60.19.5節）。渡さなければ、聞くことも答えを受けることもできない。 */
+  survey?: CrmSurveyDeps;
   /** 取り込みのファイルの置き場。渡さなければ、取り込みは使えない。 */
   files?: FileStore;
   /** お客様の Web サイトを読む口（訪問の準備。第60.18.8節）。外に出さない会社では `null`。 */
@@ -198,10 +201,19 @@ export type CrmVisibilityResult =
 export class CrmService {
   private readonly log: Logger;
   private readonly now: () => Date;
+  /** 満足度の調べ（配線していなければ `null`）。 */
+  readonly surveys: CrmSurveys | null;
 
   constructor(readonly deps: CrmServiceDeps) {
     this.log = deps.logger ?? silentLogger;
     this.now = deps.now ?? (() => new Date());
+    this.surveys = deps.survey ? new CrmSurveys({
+      store: deps.store, repo: deps.repo, sources: deps.sources, llmFor: (t) => deps.llmFor(t), now: this.now, log: this.log,
+      ...(deps.closedOn ? { closedOn: deps.closedOn } : {}),
+      gate: (who) => this.gate(who), viewers: (t) => this.viewers(t), managers: (t) => this.managers(t), able: (t, u) => this.able(t, u), isAdmin: (who) => this.isAdmin(who),
+      notify: (t, u, title, body) => this.notify(t, u, title, body), audit: (who, action, id, detail) => this.audit(who, action, id, detail),
+      accountOfLink: (t, kind, id) => this.accountOfLink(t, kind, id), live: (t, id) => this.live(t, id),
+    }, deps.survey) : null;
   }
 
   /**
@@ -1344,8 +1356,9 @@ export class CrmService {
       }
     }
 
-    // 納めた後の様子うかがい
-    for (const doc of docs.filter((x) => x.kind === 'delivery')) {
+    // 納めた後の様子うかがい（満足度を聞いた納品は、重ねてうかがわない。第60.19.5節）
+    const asked = await this.surveys?.askedDeliveries(tenantId) ?? new Set<string>();
+    for (const doc of docs.filter((x) => x.kind === 'delivery' && !asked.has(x.id))) {
       const age = daysBetween(`${doc.issuedOn}T00:00:00.000Z`, now);
       if (age < AFTER_DELIVERY_DAYS || age > AFTER_DELIVERY_DAYS + 30) continue;
       const accountId = await this.accountOfLink(tenantId, 'party', nameKeyOf(doc.partyName) || doc.partyName);
@@ -1684,6 +1697,7 @@ export class CrmService {
     const g = await gatherPerson({
       store: this.deps.store, port: this.deps.people, sources: this.deps.sources, tenantId: who.tenantId, sees: (id) => gate.sees(id),
       staff: (await this.deps.repo.listUsers(who.tenantId)).map((u) => u.displayName).filter(Boolean),
+      surveys: await this.surveys?.rows(who.tenantId) ?? [],
     }, a, of);
     return g && { a, g };
   }
@@ -1759,6 +1773,9 @@ export class CrmService {
     const refs = g.person.emails.map((e) => outreachPersonRef(who.tenantId, e));
     // 送った人だけに見える案内の分は、その人としてでないと消せない
     if (refs.length) for (const u of await this.deps.repo.listUsers(who.tenantId)) await store.removeOutreachReplies({ tenantId: who.tenantId, userId: u.id }, refs);
+    // 満足度の 1 通（アドレスと答え）も消す。付けた出来事を残すと選んだものは、もとの 1 通も残す（第60.19.6節）
+    const leftEvents = g.events.filter((e) => e.source === 'survey' && !picked.has(`event:${e.id}`));
+    await this.surveys?.remove(who.tenantId, g.surveys.filter((id) => !leftEvents.some((e) => e.sourceId.startsWith(`${id}:`))));
     for (const d of g.deals) await store.updateDeal(who.tenantId, d.id, dealWithoutPerson(d, g.person));
     // AI のまとめには名前が入りうるので空にする。残った出来事から、次の見回りで書き直す
     for (const id of new Set([a.id, ...events.map((e) => e.accountId)])) await store.updateAccount(who.tenantId, id, { summary: '', summaryAt: null });
@@ -1789,6 +1806,7 @@ export class CrmService {
       forget: [...events.filter((e) => e.source !== 'talk' && e.source !== 'followup').map(({ source, sourceId }) => ({ source, sourceId })), ...paperSources(links, docs, orders)],
     });
     await store.removeAccount(tenantId, id);
+    await this.surveys?.sweep(tenantId);
   }
 
   /** 取引なしになり、最後の出来事から 5 年たったお客様（動いている商談があるものは除く。古い順）。 */
@@ -1925,6 +1943,11 @@ export class CrmService {
     };
   }
 
+  /** 振り返りの文に出さない名前（お客様と社内の人）。 */
+  private async hiddenNames(tenantId: string): Promise<string[]> {
+    return [...(await this.deps.store.allAccounts(tenantId)).map((a) => a.name), ...(await this.deps.repo.listUsers(tenantId)).flatMap((u) => [u.displayName, u.displayName.split(/[\s　]+/)[0] ?? ''])];
+  }
+
   /** 先月の振り返りを作って届ける。AI が使えなければ数字だけで届け、文は後の見回りで書き足す（届け直さない）。 @returns 届けた人の数 */
   private async makeReview(tenantId: string, book: OpenBook, viewers: CrmViewers): Promise<number> {
     const { store, repo } = this.deps;
@@ -1938,13 +1961,14 @@ export class CrmService {
       const closed = await this.deps.closedOn?.(tenantId, today).catch(() => false) ?? false;
       if (new Date(now.getTime() + 9 * 3_600_000).getUTCHours() < 8 || closedReason(company ?? {}, today, closed) !== null) return 0;
       const outreach = await this.outreachOfMonth(tenantId, month, viewers);
-      await store.saveMonth(tenantId, month, { closing: { ...await closeMonth(store, tenantId, month, book, now), ...(outreach.length ? { outreach } : {}) } });
+      const survey = await this.surveys?.ofMonth(tenantId, month, bkShiftMonth(month, -1), viewers, await this.hiddenNames(tenantId)) ?? null;
+      await store.saveMonth(tenantId, month, { closing: { ...await closeMonth(store, tenantId, month, book, now), ...(outreach.length ? { outreach } : {}), ...(survey ? { survey } : {}) } });
     }
     const review = reviewOf(await store.getMonth(tenantId, month));
     if (!review) return 0;
     if (!review.text) {
       const past = (await store.listMonths(tenantId, 6)).filter((m) => m.month < month).map(reviewOf).filter((r): r is CrmReview => r !== null).slice(0, 2);
-      const names = [...(await store.allAccounts(tenantId)).map((a) => a.name), ...(await repo.listUsers(tenantId)).flatMap((u) => [u.displayName, u.displayName.split(/[\s　]+/)[0] ?? ''])];
+      const names = await this.hiddenNames(tenantId);
       const written = await writeReview({ llm: await this.deps.llmFor(tenantId).catch(() => null), review, past, notes: lostNotes(book.deals, notesFrom(review), month), names })
         .catch((err: unknown) => { this.log.warn('営業の振り返りの文を書けませんでした', { tenantId, err }); return null; });
       if (written?.text) {

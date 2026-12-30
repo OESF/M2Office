@@ -201,8 +201,8 @@ export function extensionsRoute(deps: AppDeps) {
         ...(e.pkg.manifest.id === CONTRACTS_EXTENSION_ID ? { contracts: settings.contracts } : {}),
         // 販売の書類と受注: メールに届いた注文書を受注に入れるか（第42.13.1節）
         ...(e.pkg.manifest.id === SALES_DOCS_EXTENSION_ID ? { salesDocs: settings.salesDocs } : {}),
-        // 顧客管理: 営業の責任者（第60.18.8節）
-        ...(e.pkg.manifest.id === CRM_EXTENSION_ID ? { crm: { managers: settings.crm.managers } } : {}),
+        // 顧客管理: 営業の責任者（第60.18.8節）と、満足度を聞くか（第60.19.5節）
+        ...(e.pkg.manifest.id === CRM_EXTENSION_ID ? { crm: { managers: settings.crm.managers, survey: settings.crm.survey === true } } : {}),
         // 補助金・助成金の案内: 会社の関心と業種（第39.3節）
         // 会員とポイント: 来店のポイント・購入の率・有効期限・LINE の会員証（第40.4節）
         ...(e.pkg.manifest.id === MEMBERS_EXTENSION_ID ? { members: settings.members } : {}),
@@ -1341,10 +1341,15 @@ export function extensionsRoute(deps: AppDeps) {
     return c.json({ ok: true });
   });
 
-  /** 顧客管理の設定（営業の責任者。空なら会社の管理者が受け持つ。第60.18.8節）。 */
+  /** 顧客管理の設定（営業の責任者。空なら会社の管理者が受け持つ。第60.18.8節）と、お客様に満足度を聞くか（第60.19.5節）。渡した項目だけを変える。 */
   app.put(`/${CRM_EXTENSION_ID}/settings`, async (c) => {
     const { tenant, user } = c.get('ctx');
-    const body = await c.req.json<{ managers?: unknown }>().catch(() => ({} as { managers?: unknown }));
+    const body = await c.req.json<{ managers?: unknown; survey?: unknown }>().catch(() => ({} as { managers?: unknown; survey?: unknown }));
+    if (typeof body.survey === 'boolean' && deps.crm.surveys) {
+      const s = await deps.crm.surveys.setEnabled({ tenantId: tenant.id, userId: user.id }, body.survey);
+      if (!s.ok) return c.json({ error: s.reason }, 403);
+      if (body.managers === undefined) return c.json({ ok: true });
+    }
     if (!Array.isArray(body.managers) || body.managers.some((x) => typeof x !== 'string')) return c.json({ error: 'managers に利用者の ID の並びを指定してください' }, 400);
     const r = await deps.crm.setManagers({ tenantId: tenant.id, userId: user.id }, body.managers as string[]);
     return r.ok ? c.json({ ok: true }) : c.json({ error: r.reason }, 400);

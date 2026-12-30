@@ -748,7 +748,7 @@ function InstalledCard({ item: x, busy, focused = false, options, onChanged, onT
       {x.webReview && on && <WebReviewFields settings={x.webReview} busy={busy} onChanged={onChanged} />}
       {x.contracts && on && <ContractStorageFields settings={x.contracts} busy={busy} onChanged={onChanged} />}
       {x.salesDocs && on && <SalesDocsFields settings={x.salesDocs} busy={busy} onChanged={onChanged} />}
-      {x.crm && on && <CrmFields managers={x.crm.managers} busy={busy} onChanged={onChanged} />}
+      {x.crm && on && <CrmFields managers={x.crm.managers} survey={x.crm.survey} busy={busy} onChanged={onChanged} />}
       {x.subsidies && on && <SubsidyFields settings={x.subsidies} busy={busy} onChanged={onChanged} />}
       {x.members && on && <MemberFields settings={x.members} busy={busy} onChanged={onChanged} />}
       {/* 会社ごとの設定（仕様書 第54.7.1節）。秘書に頼んでも入れられる */}
@@ -1727,10 +1727,10 @@ function SalesDocsFields({ settings, busy, onChanged }: { settings: SalesDocsSet
 }
 
 /**
- * 顧客管理の設定（仕様書 第60.18.8節）。営業の責任者を選ぶ。選ばなければ会社の管理者が受け持つ。
+ * 顧客管理の設定（仕様書 第60.18.8節・第60.19.5節）。営業の責任者を選び、お客様に満足度を聞くかを決める。責任者を選ばなければ会社の管理者が受け持つ。
  * 顧客管理を使えない人を選ぶと、サーバーが理由を返す。
  */
-function CrmFields({ managers, busy, onChanged }: { managers: string[]; busy: boolean; onChanged: () => void }) {
+function CrmFields({ managers, survey, busy, onChanged }: { managers: string[]; survey: boolean; busy: boolean; onChanged: () => void }) {
   const [users, setUsers] = useState<{ id: string; name: string }[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -1739,6 +1739,9 @@ function CrmFields({ managers, busy, onChanged }: { managers: string[]; busy: bo
   const chosen = managers.filter((id) => !users || users.some((u) => u.id === id));
   const toggle = (id: string, on: boolean) => {
     api.admin.setCrmManagers(on ? [...chosen, id] : chosen.filter((x) => x !== id)).then(() => { setError(null); onChanged(); }).catch((e) => setError(describeError(e, '変えられませんでした')));
+  };
+  const ask = (on: boolean) => {
+    api.admin.setCrmSurvey(on).then(() => { setError(null); onChanged(); }).catch((e) => setError(describeError(e, '変えられませんでした')));
   };
   return (
     <div className="small ext-inventory">
@@ -1750,6 +1753,7 @@ function CrmFields({ managers, busy, onChanged }: { managers: string[]; busy: bo
           </label>
         ))}
       </div>
+      <label className="check"><input type="checkbox" checked={survey} disabled={busy} onChange={(e) => ask(e.target.checked)} />お客様に満足度を聞く</label>
       {error && <p className="error">{error}</p>}
       <CrmMove />
     </div>

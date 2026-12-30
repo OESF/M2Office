@@ -50,6 +50,8 @@ export interface CrmSourceDoc {
   outcomeNote: string;
   orderId: string | null;
   subject: string;
+  /** 品名（3 つまで。件名の無い書類で、何を納めたかを示すため）。 */
+  goods?: string;
   createdBy: string;
 }
 
@@ -171,7 +173,7 @@ export function crmSourcesFrom(stores: {
       .map((d) => ({
         id: d.id, kind: d.kind as 'quote' | 'delivery', number: d.number ?? '', version: d.version, partyName: d.party.name, partyEmail: d.party.email.toLowerCase(),
         partyPerson: d.party.person, partyPhone: d.party.phone, partyAddress: d.party.address, total: d.total, issuedOn: d.issuedOn, validUntil: d.validUntil ?? null, outcome: d.outcome ?? null,
-        outcomeNote: d.outcomeNote ?? '', orderId: d.orderId, subject: d.subject ?? '', createdBy: d.createdBy,
+        outcomeNote: d.outcomeNote ?? '', orderId: d.orderId, subject: d.subject ?? '', goods: d.items.slice(0, 3).map((i) => i.name).filter(Boolean).join('・') + (d.items.length > 3 ? ' ほか' : ''), createdBy: d.createdBy,
       }));
     out.orders = async (tenantId) => (await salesDocs.listOrders(tenantId, { limit: READ_MAX }))
       .map((o) => ({

@@ -5,7 +5,7 @@
  */
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { JOB_ORIGIN_LABELS, REJECT_REASON_MAX, hideInternalIds, roleLabel, type Artifact, type RunStep } from '@m2office/shared';
+import { JOB_ORIGIN_LABELS, REJECT_REASON_MAX, hideInternalIds, roleLabel, type Artifact, type CrmSurveyRecipient, type RunStep } from '@m2office/shared';
 import {
   api, describeError, type AgentSummary, type ApprovalView, type DecidedApprovalView, type JsonSchemaField, type RunDetail,
 } from './api.js';
@@ -853,6 +853,7 @@ export function ApprovalRow({ approval, onDecided, defaultOpen = false }: {
       {open && (
         <div className="fold-body">
           <div className="reply"><Markdown text={approval.present} lineBreaks /></div>
+          {approval.surveyBatchId && <SurveyRecipients batchId={approval.surveyBatchId} disabled={busy} />}
           <p className="muted small">
             {approval.approverUserId ? 'あなたの依頼です'
               : `承認できる役割: ${approval.approverRole.map(roleLabel).join('・')}`}
@@ -879,6 +880,32 @@ export function ApprovalRow({ approval, onDecided, defaultOpen = false }: {
         </div>
       )}
     </div>
+  );
+}
+
+/** 満足度を聞くメールの送る相手（仕様書 第60.19.5節）。印を外した人には送らない。 */
+function SurveyRecipients({ batchId, disabled }: { batchId: string; disabled: boolean }) {
+  const [items, setItems] = useState<CrmSurveyRecipient[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    api.crm.surveyRecipients(batchId).then((r) => setItems(r.items)).catch((e) => setError(describeError(e, '送る相手を読めませんでした')));
+  }, [batchId]);
+  const toggle = (id: string, removed: boolean) => {
+    api.crm.removeSurveyRecipient(batchId, id, removed)
+      .then(() => { setError(null); setItems((list) => list.map((x) => (x.id === id ? { ...x, removed } : x))); })
+      .catch((e) => setError(describeError(e, '変えられませんでした')));
+  };
+  return (
+    <fieldset className="survey-to small">
+      <legend>送る相手（{items.filter((x) => !x.removed).length} 人）</legend>
+      {items.map((x) => (
+        <label key={x.id} className="check">
+          <input type="checkbox" checked={!x.removed} disabled={disabled} onChange={(e) => toggle(x.id, !e.target.checked)} />
+          <span>{x.account}{x.name && x.name !== x.account ? ` ${x.name}様` : ''} <span className="muted">{x.email}</span></span>
+        </label>
+      ))}
+      {error && <p className="error">{error}</p>}
+    </fieldset>
   );
 }
 

@@ -76,6 +76,6 @@ grant select, insert, update, delete on crm_outreach_results to m2office_app;
 
 alter table crm_events drop constraint if exists crm_events_source_check;
 alter table crm_events add constraint crm_events_source_check
-  check (source in ('cards', 'mail', 'calendar', 'reception', 'inquiries', 'sales', 'contracts', 'talk', 'followup', 'minutes', 'import', 'outreach'));
+  check (source in ('cards', 'mail', 'calendar', 'reception', 'inquiries', 'sales', 'contracts', 'talk', 'followup', 'minutes', 'import', 'outreach')) not valid;
 
 alter table bulk_mail_recipients add column if not exists thread_id text;

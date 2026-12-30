@@ -158,6 +158,11 @@ export function renderBulk(text: string, r: Pick<BulkPreviewRecipient, 'name' | 
   return text.replaceAll('{会社名}', r.company).replaceAll('{氏名}', r.name);
 }
 
+/** 配信の停止の URL に入れる鍵（会社とアドレスを暗号化したもの。中身は外から読めない）。満足度を聞くメールでも使う（第60.19.5節）。 */
+export function unsubscribeKey(box: Pick<SecretBox, 'encrypt'>, tenantId: string, email: string): string {
+  return Buffer.from(box.encrypt(JSON.stringify({ t: tenantId, e: lower(email) })), 'utf8').toString('base64url');
+}
+
 /**
  * 宣伝のメールの末尾の表示（特定電子メール法）。会社の正式名称・住所・問い合わせ先・配信の停止の方法。
  *
@@ -484,9 +489,9 @@ export class BulkMailService {
     return (await this.deps.repo.listUsers(who.tenantId)).find((u) => u.id === who.userId)?.email ?? '';
   }
 
-  /** 配信の停止の URL に入れる鍵（会社とアドレスを暗号化したもの。中身は外から読めない）。 */
+  /** 配信の停止の URL に入れる鍵。 */
   unsubscribeToken(tenantId: string, email: string): string {
-    return Buffer.from(this.deps.box.encrypt(JSON.stringify({ t: tenantId, e: lower(email) })), 'utf8').toString('base64url');
+    return unsubscribeKey(this.deps.box, tenantId, email);
   }
 
   /** 配信の停止の URL の鍵を読む。読めなければ `null`。 */

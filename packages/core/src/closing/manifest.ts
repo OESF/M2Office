@@ -116,6 +116,7 @@ export const EXPORT_SHEETS: readonly ExportSheet[] = [
   { table: 'crm_deals', part: 'mine', label: '見せる人を決めたお客様の商談', where: SEEN_CUSTOMER('t.account_id', true) },
   { table: 'crm_events', part: 'mine', label: '見せる人を決めたお客様との出来事', where: SEEN_CUSTOMER('t.account_id', true) },
   { table: 'crm_followups', part: 'mine', label: '見せる人を決めたお客様へのフォロー', where: SEEN_CUSTOMER('t.account_id', true) },
+  { table: 'crm_surveys', part: 'mine', label: '見せる人を決めたお客様の満足度', where: SEEN_CUSTOMER('t.account_id', true) },
   own('crm_outreach', '自分だけに見える案内の効果', 'sender_id', { where: MY_OUTREACH('t') }),
   { table: 'crm_outreach_results', part: 'mine', label: '自分だけに見える案内とつながったもの', pk: 'ref_id', where: `exists (select 1 from crm_outreach o where o.id = t.outreach_id and ${MY_OUTREACH('o')})` },
   own('extension_records', '自分が作ったクルーの記録', 'created_by'),
@@ -153,6 +154,8 @@ export const EXPORT_SHEETS: readonly ExportSheet[] = [
   company('crm_outreach', '案内の効果', { where: 't.shared' }),
   company('crm_outreach_results', '案内とつながったもの', { pk: 'ref_id', where: `exists (select 1 from crm_outreach o where o.id = t.outreach_id and o.shared) and (t.account_id is null or (${SEEN_CUSTOMER('t.account_id')}
     and not exists (select 1 from crm_accounts m where m.id = t.account_id and m.tenant_id = $1 and m.merged_into is not null and not ${SEEN_CUSTOMER('m.merged_into')})))` }),
+  company('crm_survey_batches', '満足度を聞いた、承認のまとまり'),
+  company('crm_surveys', 'お客様の満足度', { where: SEEN_CUSTOMER('t.account_id') }),
   company('crm_lessons', 'お客様の見分け方で覚えたこと', { where: `not exists (select 1 from crm_accounts x where x.tenant_id = $1 and x.id in (t.a, t.b) and not ${SEEN_CUSTOMER('x.id')})` }),
   company('inquiries', '問い合わせ'),
   company('inquiry_events', '問い合わせのやり取り'),

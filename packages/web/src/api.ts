@@ -13,7 +13,7 @@ import type { CompanyDesignView, LawGap, MailOverview, OnsiteLawWatchView, MailT
 import type { SiteChatAiField, SiteChatConfig, SiteChatQa, SiteChatState } from '@m2office/shared';
 import type { ReceptionCheckinView, ReceptionDevice, ReceptionDeviceRole, ReceptionPurpose, ReceptionResponseKind, ReceptionSettings, ReceptionVisitView } from '@m2office/shared';
 import type { ExpenseCategory, ExpenseFareResult, ExpenseItem, ExpenseOutsidePerson, ExpensePass, ExpensePerson, ExpenseRulesView, ExpensesSettings } from '@m2office/shared';
-import type { CrmAccount, CrmAudience, CrmAccountStatus, CrmDeal, CrmEvent, CrmForecastView, CrmImport, CrmOutreachEffect, CrmOutreachSource, CrmReview, CrmFollowup, CrmLinkKind, CrmLostReason, CrmManualEventKind, CrmRecordConsent, CrmExpiredAccount, CrmPerson, CrmPersonErased, CrmPersonRecord, CrmRelation, CrmStageSet } from '@m2office/shared';
+import type { CrmAccount, CrmAudience, CrmAccountStatus, CrmDeal, CrmEvent, CrmForecastView, CrmImport, CrmOutreachEffect, CrmOutreachSource, CrmReview, CrmSurveyRecipient, CrmFollowup, CrmLinkKind, CrmLostReason, CrmManualEventKind, CrmRecordConsent, CrmExpiredAccount, CrmPerson, CrmPersonErased, CrmPersonRecord, CrmRelation, CrmStageSet } from '@m2office/shared';
 import type { BkSoleAnswers, BkSoleChecks, BkSoleStatementView } from '@m2office/shared';
 import type { Project, ProjectAlert, ProjectCalendarChoice, ProjectEvent, ProjectForEmployee, ProjectImpact, ProjectLink, ProjectLinkedInfo, ProjectMember, ProjectPartner, ProjectStatus, ProjectTask, ProjectTaskRef, ProjectTaskStatus, ProjectVisibility } from '@m2office/shared';
 import type { AnyCompanyRuleKind, CompanyRuleAnswer, CompanyRuleDocKind, CompanyRuleDraftView, CompanyRuleReading, CompanyRulesOverview, RuleTermsCheck, WorkRulesForm } from '@m2office/shared';
@@ -1215,6 +1215,8 @@ export type ApprovalView = Approval & {
   inFlow?: boolean;
   /** Google の確かめ（仕様書 第14.3.6.6節）。あれば、承認ではなく Google の選べる答えを出す。本人のものにだけ付く */
   googleQuestion?: { title: string; message: string; choices: { value: string; label: string }[]; expiresAt: string };
+  /** 満足度を聞くメールの承認なら、送る相手を外すためのまとまりの ID（仕様書 第60.19.5節）。 */
+  surveyBatchId?: string | null;
 };
 
 export interface DashboardLive {
@@ -1575,7 +1577,7 @@ export interface ExtensionView {
   /** 販売の書類と受注（メールに届いた注文書を受注に入れるか。第42.13.1節） */
   salesDocs?: SalesDocsSettings;
   /** 顧客管理: 営業の責任者（空なら会社の管理者。第60.18.8節）。 */
-  crm?: { managers: string[] };
+  crm?: { managers: string[]; survey: boolean };
   /** 補助金・助成金の案内の設定（会社の関心と業種。第39.3節）。補助金・助成金の案内のときだけある。 */
   subsidies?: { interest: string; industry: string; profile: SubsidyProfile | null };
   /** 会員とポイントの設定（第40.4節）。会員とポイントのときだけある。 */
@@ -2900,6 +2902,10 @@ export const api = {
     /** フォローのメールを書く（業務「フォローのメール」を始める。送るのは承認の後）。 */
     mail: (id: string) => call<{ runId: string }>(`/crm/followups/${encodeURIComponent(id)}/mail`, { method: 'POST', body: '{}' }),
     setConsent: (choice: 'yes' | 'no', forget = false) => call<{ choice: 'yes' | 'no'; removed: number }>('/crm/consent', { method: 'PUT', body: JSON.stringify({ choice, forget }) }),
+    /** 承認を待つ、満足度を聞くメールの送る相手（承認する本人だけ。第60.19.5節）。 */
+    surveyRecipients: (id: string) => call<{ items: CrmSurveyRecipient[] }>(`/crm/surveys/${encodeURIComponent(id)}`),
+    removeSurveyRecipient: (id: string, recipientId: string, removed: boolean) =>
+      call<{ ok: true }>(`/crm/surveys/${encodeURIComponent(id)}/recipients/${encodeURIComponent(recipientId)}`, { method: 'PUT', body: JSON.stringify({ removed }) }),
     /** ほかの CRM からの取り込み（会社の管理者だけ。後ろで進む。第60.19.2節）。`lines` は結果の文。 */
     imports: () => call<{ items: (CrmImport & { lines: string[] })[] }>('/crm/imports'),
     startImport: (files: File[]) => {
@@ -4354,6 +4360,8 @@ export const api = {
     /** 販売の書類と受注の、メールに届いた注文書を受注に入れるか（第42.13.1節）。 */
     /** 営業の責任者を決める（空なら会社の管理者が受け持つ。第60.18.8節）。 */
     setCrmManagers: (managers: string[]) => call<{ ok: true }>('/admin/extensions/crm/settings', { method: 'PUT', body: JSON.stringify({ managers }) }),
+    /** お客様に満足度を聞くか（第60.19.5節）。 */
+    setCrmSurvey: (survey: boolean) => call<{ ok: true }>('/admin/extensions/crm/settings', { method: 'PUT', body: JSON.stringify({ survey }) }),
     setSalesDocsMailIntake: (mailIntake: boolean) => call<{ ok: true }>('/admin/extensions/sales-docs/settings', { method: 'PUT', body: JSON.stringify({ mailIntake }) }),
     /** お知らせを入れられる WordPress の記事の種類と、いまの入れ先（第45.20節）。 */
     announcementWebTypes: () => call<{ types: { restBase: string; name: string; news: boolean }[]; current: string; auto: boolean }>('/admin/extensions/announcements/web-types'),

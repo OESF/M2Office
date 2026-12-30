@@ -4,11 +4,11 @@
  * 会社がお客様との関係を切っているときと、利用範囲の外の人には「使えない」と返す（呼ぶたびに `access()` で確かめる）。
  * お客様の記録は会社のデータなので、秘書の記憶と本人の像に写さない（付属の業務は学ばない業務の印を持つ。第60.9節）。
  * 見せる人を決めたお客様は、見られる人の依頼でだけ扱う（確かめは処理の側。第60.18.2節）。
- * 社外に出すのは業務「フォローのメール」の送る段だけで、承認の後に `gmail.send` で送る（第9.4.0節）。ここのツールは社内に書くだけ。
+ * 社外に出すのは、業務「フォローのメール」の送る段（`gmail.send`）と、業務「満足度を聞く」の送る段（`crm.survey_send`）だけで、どちらも承認の後に送る（第9.4.0節）。
  */
 
 import {
-  CRM_ACCOUNT_STATUS_LABELS, CRM_LOST_REASON_LABELS, CRM_MANUAL_EVENT_KINDS, CRM_OUTREACH_KIND_LABELS, CRM_RELATION_KINDS, outreachFigures, outreachReach,
+  CRM_ACCOUNT_STATUS_LABELS, CRM_LOST_REASON_LABELS, CRM_MANUAL_EVENT_KINDS, CRM_OUTREACH_KIND_LABELS, CRM_RELATION_KINDS, outreachFigures, outreachReach, surveyLines,
   type CrmAccountStatus, type CrmAudience, type CrmDeal, type CrmLostReason, type CrmManualEventKind, type CrmOutreachEffect, type ProjectLinkedInfo,
 } from '@m2office/shared';
 import { randomUUID } from 'node:crypto';
@@ -827,6 +827,117 @@ export const crmOutreach: Tool = {
 };
 
 /**
+ * お客様の満足度の答え（「お客様の満足度はどう？」。第60.19.5節）。
+ *
+ * @remarks 危険度 `read`。依頼者に見せないお客様の分は、数にも一覧にも入れず、`note` で断る。担当ごとの点は返さない
+ */
+export const crmSurveys: Tool = {
+  name: 'crm.surveys',
+  risk: 'read',
+  activityLabel: 'お客様の満足度を見ています',
+  helpText: 'お客様に聞いた満足度の、答えの数・段階ごとの数・一言を返します',
+  description: 'お客様に聞いた満足度の答えを返す。figures は数の文（そのまま伝える）。answers は答え（新しい順。score は 1〜5 で 5 がいちばんよい）。account でお客様の名前、days で期間を絞る。on は、いま会社が満足度を聞くことにしているか',
+  args: { properties: { account: { type: 'string', description: 'お客様の名前（省けばすべて）' }, days: { type: 'number', description: '何日前からのものか（省けば 90）' } } },
+  returns: {
+    properties: {
+      ...common('available', 'reason', 'untrusted'), note: opt(rStr('答えに必ず添える断り')), on: opt(rBool('会社が満足度を聞くことにしているか')),
+      figures: opt(rArr(rStr('数の文'), '数')),
+      answers: opt(rArr(rObj({
+        account: rStr('お客様', { label: true }), name: rStr('答えた人'), on: rStr('答えた日'), question: rStr('問い'), score: rNum('満足度（1〜5。5 がいちばんよい）'), comment: rStr('一言（無ければ空）'), path: rStr('お客様の画面'),
+      }, '答え 1 つ'), '答え（新しい順。30 件まで）')),
+    },
+  },
+  async invoke(args, ctx) {
+    const surveys = (await serviceOf(ctx))?.surveys;
+    if (!surveys) return UNAVAILABLE;
+    const days = Math.min(Math.max(Math.round(Number(args['days']) || 90), 1), 1830);
+    const r = await surveys.answers(who(ctx), days);
+    const q = flat(str(args['account']));
+    const list = q ? r.answers.filter((x) => flat(x.account).includes(q)) : r.answers;
+    if (!r.figures.sent && !r.figures.answered) return { available: false, on: r.on, reason: r.on ? `${days}日の間に、満足度を聞いたお客様はいません` : 'お客様に満足度を聞くことにしていません' };
+    if (q && !list.length) return { available: false, on: r.on, reason: `「${str(args['account'])}」からの満足度の答えは、${days} 日の間にはありません` };
+    return {
+      available: true, untrusted: true, on: r.on, ...(q ? {} : { figures: surveyLines(r.figures) }),
+      answers: list.slice(0, 30).map((x) => ({ account: x.account, name: x.name, on: x.on, question: x.question, score: x.score, comment: x.comment, path: crmAccountPath(x.accountId) })),
+      ...(r.partial ? { note: 'あなたが見られるお客様の分だけの数です' } : {}),
+    };
+  },
+};
+
+/**
+ * お客様に満足度を聞くことにする・やめる（「お客様に満足度を聞いて」。第60.19.5節）。
+ *
+ * @remarks 危険度 `write-internal`。決められるのは会社の管理者だけ（確かめは処理の側）。ここではメールを送らない
+ */
+export const crmSurveySettings: Tool = {
+  name: 'crm.survey_settings',
+  risk: 'write-internal',
+  activityLabel: '満足度を聞く設定を変えています',
+  helpText: 'お客様に満足度を聞くことにするか、やめるかを決めます',
+  description: 'お客様に満足度を聞くことにする（on を true）・やめる（false）。省くと、いまの設定を見るだけ。始めると週に 1 回、聞く相手と文面を用意して承認に回す（ここではまだ送らない）。決められるのは会社の管理者だけ',
+  args: { properties: { on: { type: 'boolean', description: '聞くなら true、やめるなら false（省けば見るだけ）' } } },
+  returns: { properties: { ...common('available', 'reason', 'note'), done: opt(rBool('変えたか')), on: opt(rBool('いま聞くことにしているか')) } },
+  async invoke(args, ctx) {
+    const surveys = (await serviceOf(ctx))?.surveys;
+    if (!surveys) return { ...UNAVAILABLE, done: false };
+    if (typeof args['on'] !== 'boolean') return { available: true, done: false, on: await surveys.enabled(ctx.tenantId) };
+    const r = await surveys.setEnabled(who(ctx), args['on']);
+    if (!r.ok) return { available: false, done: false, reason: r.reason };
+    return { available: true, done: true, on: r.on, ...(r.on ? { note: '次の営業日の朝から週に 1 回、納めて 2 週間ほどのお客様と、問い合わせの済んだお客様から選んで、宛先と文面を承認に回す。承認するまでは送らない' } : {}) };
+  },
+};
+
+/**
+ * 満足度を聞く相手と文面を用意する（業務「満足度を聞く」の下書きの段。第60.19.5節）。
+ *
+ * @remarks 危険度 `draft`。社外には送らない。承認する本人の分だけを扱う
+ */
+export const crmSurveyDraft: Tool = {
+  name: 'crm.survey_draft',
+  risk: 'draft',
+  activityLabel: '満足度を聞く相手と文面を用意しています',
+  helpText: '満足度を聞く相手を選び、メールの文面を用意します',
+  description: '満足度を聞く相手と文面を用意して返す。batchId があれば渡す（見回りが選んだ分）。無ければ省く（いま聞ける相手を選ぶ）。返った batchId を crm.survey_send に渡す。available が false なら送る相手がいない（reason を伝える）',
+  args: { properties: { batchId: { type: 'string', description: '見回りが選んだ分の ID（無ければ省く）' } } },
+  returns: { properties: { ...common('available', 'reason'), batchId: opt(rStr('この分の ID')), count: opt(rNum('相手の数')), text: opt(rStr('宛先と文面')) } },
+  async invoke(args, ctx) {
+    const surveys = (await serviceOf(ctx))?.surveys;
+    if (!surveys) return UNAVAILABLE;
+    const r = await surveys.draft(who(ctx), str(args['batchId']), ctx.runId ?? null);
+    return 'reason' in r ? { available: false, reason: r.reason } : { available: true, batchId: r.batchId, count: r.count, text: r.shown };
+  },
+};
+
+/**
+ * 承認された、満足度を聞くメールを 1 人に 1 通ずつ送る（第60.19.5節）。
+ *
+ * @remarks 危険度 `external-send`。承認の段の直後でしか呼べない。承認の前の確かめ（`prepare`）で中身の照合の印を記録し、承認の後に変わっていれば送らない。
+ * 差出人は窓口のアカウントか本人の Gmail なので、Google の許可は送るところで確かめる（窓口から送る会社で、本人の接続を求めないため）
+ */
+export const crmSurveySend: Tool = {
+  name: 'crm.survey_send',
+  risk: 'external-send',
+  activityLabel: '満足度を聞くメールを送っています',
+  helpText: '承認された、満足度を聞くメールを、お客様 1 人に 1 通ずつ送ります',
+  description: '承認された、満足度を聞くメール（batchId）を、お客様 1 人に 1 通ずつ送る',
+  args: { properties: { batchId: { type: 'string', description: 'crm.survey_draft が返した ID' } }, required: ['batchId'] },
+  returns: { properties: { ...common('available', 'reason'), sent: opt(rNum('送った数')), skipped: opt(rNum('除いた数（配信の停止など）')), failed: opt(rNum('送れなかった数')) } },
+  planKey: (args) => `survey:${str(args['batchId'])}`,
+  async prepare(args, ctx) {
+    const surveys = (await serviceOf(ctx))?.surveys;
+    if (!surveys) return { kind: 'problem', reason: UNAVAILABLE.reason };
+    const p = await surveys.prepare(who(ctx), str(args['batchId']));
+    return 'reason' in p ? { kind: 'problem', reason: p.reason } : { kind: 'ready', args: { batchId: str(args['batchId']), digest: p.digest }, shown: p.shown, audience: 'external' };
+  },
+  async invoke(args, ctx) {
+    const surveys = (await serviceOf(ctx))?.surveys;
+    if (!surveys) return UNAVAILABLE;
+    const r = await surveys.send(who(ctx), str(args['batchId']), str(args['digest']));
+    return 'sent' in r ? { available: r.sent > 0 || r.failed === 0, sent: r.sent, skipped: r.skipped, failed: r.failed, ...(r.reason ? { reason: r.reason } : {}) } : { available: false, reason: r.reason };
+  },
+};
+
+/**
  * 売上の見込みで使う、決算の月を覚える（「うちは 9 月決算」。第60.18.3節）。
  *
  * @remarks 危険度 `write-internal`。会計を使っている会社では、会計の年度に合わせるので覚えない
@@ -1157,4 +1268,4 @@ export const crmExport: Tool = {
 };
 
 /** お客様との関係のツール（組み込みのツールに足す）。 */
-export const CRM_TOOLS: Tool[] = [crmFind, crmVisitNews, crmQuoteContext, crmFollowups, crmLog, crmDealUpdate, crmPipeline, crmFollowupDone, crmAccountUpdate, crmVisibility, crmRelate, crmManagers, crmStages, crmForecast, crmOutreach, crmReview, crmFiscalYear, crmConsent, crmImport, crmImportUndo, crmExport, crmFollowupContext, crmFollowupDraft, crmFollowupSent];
+export const CRM_TOOLS: Tool[] = [crmFind, crmVisitNews, crmQuoteContext, crmFollowups, crmLog, crmDealUpdate, crmPipeline, crmFollowupDone, crmAccountUpdate, crmVisibility, crmRelate, crmManagers, crmStages, crmForecast, crmOutreach, crmSurveys, crmSurveySettings, crmSurveyDraft, crmSurveySend, crmReview, crmFiscalYear, crmConsent, crmImport, crmImportUndo, crmExport, crmFollowupContext, crmFollowupDraft, crmFollowupSent];

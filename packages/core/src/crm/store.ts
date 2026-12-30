@@ -9,6 +9,7 @@
 
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
+import { CRM_ONE_WAY_EVENT_KINDS } from '@m2office/shared';
 import type {
   CrmAccount, CrmAccountStatus, CrmLineStats, CrmOutreachChannel, CrmOutreachKind, CrmOutreachSource, CrmImportKind, CrmImportReport, CrmImportState, CrmImportUndoReport, CrmReview, CrmDeal, CrmDealStep, CrmEvent, CrmFollowup, CrmLink, CrmLinkKind, CrmRecordConsent, CrmRelationKind, CrmRelationSource, CrmStageSet, CrmStepBy,
 } from '@m2office/shared';
@@ -656,8 +657,8 @@ export class PostgresCrmStore implements CrmStore {
          on conflict (tenant_id, source, source_id) do nothing`,
         [`cre-${randomUUID()}`, tenantId, e.accountId, e.dealId, e.kind, e.at, e.direction, e.summary.slice(0, 2000), e.source, e.sourceId.slice(0, 300), e.userId]);
       if (!r.rowCount) return false;
-      // 案内を送っただけでは、最後のやり取りの日を新しくしない（疎遠になったお客様へのフォローを止めないため。第60.19.4節）
-      if (e.kind === 'outreach') return true;
+      // 案内を送っただけ・満足度を聞いただけでは、最後のやり取りの日を新しくしない（疎遠になったお客様へのフォローを止めないため。第60.19.4節）
+      if (CRM_ONE_WAY_EVENT_KINDS.includes(e.kind)) return true;
       await c.query(`update crm_accounts set last_event_at = greatest(coalesce(last_event_at, $3), $3), updated_at = now() where tenant_id = $1 and id = $2`,
         [tenantId, e.accountId, e.at]);
       return true;
@@ -675,7 +676,7 @@ export class PostgresCrmStore implements CrmStore {
 
   async eventStats(tenantId: string): Promise<Map<string, { last: string; count: number; users: Record<string, number> }>> {
     const rows = await this.q<{ account_id: string; user_id: string; n: number; last: unknown }>(tenantId,
-      `select account_id, user_id, count(*)::int as n, max(at) as last from crm_events where tenant_id = $1 and kind <> 'outreach' group by account_id, user_id`, [tenantId]);
+      `select account_id, user_id, count(*)::int as n, max(at) as last from crm_events where tenant_id = $1 and kind not in ('outreach', 'survey_sent') group by account_id, user_id`, [tenantId]);
     const out = new Map<string, { last: string; count: number; users: Record<string, number> }>();
     for (const r of rows) {
       const s = out.get(r.account_id) ?? { last: '', count: 0, users: {} };
@@ -882,7 +883,7 @@ export class PostgresCrmStore implements CrmStore {
       }
       await c.query(`update crm_accounts set merged_into = $3, updated_at = now() where tenant_id = $1 and id = $2`, [tenantId, fromId, intoId]);
       await c.query(`update crm_accounts set merged_into = $3 where tenant_id = $1 and merged_into = $2`, [tenantId, fromId, intoId]);
-      await c.query(`update crm_accounts set last_event_at = (select max(at) from crm_events where tenant_id = $1 and account_id = $2 and kind <> 'outreach'), updated_at = now()
+      await c.query(`update crm_accounts set last_event_at = (select max(at) from crm_events where tenant_id = $1 and account_id = $2 and kind not in ('outreach', 'survey_sent')), updated_at = now()
         where tenant_id = $1 and id = $2`, [tenantId, intoId]);
     });
   }
@@ -894,7 +895,7 @@ export class PostgresCrmStore implements CrmStore {
       }
       await c.query(`update crm_accounts set merged_into = null, updated_at = now() where tenant_id = $1 and id = $2`, [tenantId, id]);
       for (const a of [id, fromId]) {
-        await c.query(`update crm_accounts set last_event_at = (select max(at) from crm_events where tenant_id = $1 and account_id = $2 and kind <> 'outreach'), updated_at = now()
+        await c.query(`update crm_accounts set last_event_at = (select max(at) from crm_events where tenant_id = $1 and account_id = $2 and kind not in ('outreach', 'survey_sent')), updated_at = now()
           where tenant_id = $1 and id = $2`, [tenantId, a]);
       }
     });
@@ -912,7 +913,7 @@ export class PostgresCrmStore implements CrmStore {
         [tenantId, what.links.map((l) => l.kind), what.links.map((l) => l.refId)]);
       await c.query('delete from crm_relations where tenant_id = $1 and id = any($2::text[])', [tenantId, what.relations]);
       await c.query(`insert into crm_forgotten (tenant_id, source, source_id) select $1, s, i from unnest($2::text[], $3::text[]) as t(s, i) on conflict do nothing`, [tenantId, sources, ids]);
-      await c.query(`update crm_accounts a set last_event_at = (select max(at) from crm_events e where e.tenant_id = $1 and e.account_id = a.id and e.kind <> 'outreach'), updated_at = now()
+      await c.query(`update crm_accounts a set last_event_at = (select max(at) from crm_events e where e.tenant_id = $1 and e.account_id = a.id and e.kind not in ('outreach', 'survey_sent')), updated_at = now()
         where a.tenant_id = $1 and a.id = any($2::text[])`, [tenantId, [...new Set(gone.rows.map((r) => r.account_id))]]);
     });
   }
@@ -1027,7 +1028,7 @@ export class PostgresCrmStore implements CrmStore {
 
   /** お客様の最後の出来事の時刻を数え直す。 */
   private async recount(c: pg.PoolClient, tenantId: string, accountIds: string[]): Promise<void> {
-    await c.query(`update crm_accounts a set last_event_at = (select max(at) from crm_events e where e.tenant_id = $1 and e.account_id = a.id and e.kind <> 'outreach'), updated_at = now()
+    await c.query(`update crm_accounts a set last_event_at = (select max(at) from crm_events e where e.tenant_id = $1 and e.account_id = a.id and e.kind not in ('outreach', 'survey_sent')), updated_at = now()
       where a.tenant_id = $1 and a.id = any($2::text[])`, [tenantId, accountIds]);
   }
 
@@ -1242,7 +1243,7 @@ export class MemoryCrmStore implements CrmStore {
     if ([...this.events, ...this.forgotten].some((x) => x.tenantId === tenantId && x.source === e.source && x.sourceId === e.sourceId)) return false;
     this.events.push({ ...structuredClone(e), id: `cre-${randomUUID()}`, tenantId, homeId: e.accountId, createdAt: this.now() });
     const a = this.accounts.get(e.accountId);
-    if (a && e.kind !== 'outreach' && (!a.lastEventAt || a.lastEventAt < e.at)) a.lastEventAt = e.at;
+    if (a && !CRM_ONE_WAY_EVENT_KINDS.includes(e.kind) && (!a.lastEventAt || a.lastEventAt < e.at)) a.lastEventAt = e.at;
     return true;
   }
 
@@ -1258,7 +1259,7 @@ export class MemoryCrmStore implements CrmStore {
 
   async eventStats(tenantId: string): Promise<Map<string, { last: string; count: number; users: Record<string, number> }>> {
     const out = new Map<string, { last: string; count: number; users: Record<string, number> }>();
-    for (const e of this.events.filter((x) => x.tenantId === tenantId && x.kind !== 'outreach')) {
+    for (const e of this.events.filter((x) => x.tenantId === tenantId && !CRM_ONE_WAY_EVENT_KINDS.includes(x.kind))) {
       const s = out.get(e.accountId) ?? { last: '', count: 0, users: {} };
       if (e.at > s.last) s.last = e.at;
       s.count += 1;
@@ -1483,7 +1484,7 @@ export class MemoryCrmStore implements CrmStore {
   private recountLast(tenantId: string, id: string): void {
     const a = this.accounts.get(id);
     if (!a) return;
-    a.lastEventAt = this.events.filter((e) => e.tenantId === tenantId && e.accountId === id && e.kind !== 'outreach').map((e) => e.at).sort().at(-1) ?? null;
+    a.lastEventAt = this.events.filter((e) => e.tenantId === tenantId && e.accountId === id && !CRM_ONE_WAY_EVENT_KINDS.includes(e.kind)).map((e) => e.at).sort().at(-1) ?? null;
   }
 
   /** 案内を読めるか（会社で見せるものか、本人が送ったもの。データベースの行単位の分離と同じ決まり）。 */

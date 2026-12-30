@@ -23,6 +23,7 @@ import { partyKey, type SalesDocStore } from '../sales-docs/store.js';
 import { nameKeyOf, personKeyOf } from './match.js';
 import type { CrmSourceDoc, CrmSourceOrder, CrmSources } from './sources.js';
 import { ALL_DEALS } from './store.js';
+import type { StoredSurvey } from './survey-store.js';
 import type { CrmErasure, CrmStore, StoredAccount, StoredDeal, StoredEvent, StoredFollowup } from './store.js';
 
 /** 問い合わせ 1 件と、その中のやり取り。 */
@@ -193,6 +194,8 @@ export interface GatherInput {
   sees: (accountId: string) => boolean;
   /** 会社の利用者の名前（ほかの人として印を付ける）。 */
   staff: string[];
+  /** 会社の満足度の 1 通ずつ（この人に聞いたものを見分けるため。第60.19.6節）。 */
+  surveys?: readonly Pick<StoredSurvey, 'id' | 'email' | 'contactId' | 'trigger' | 'triggerId' | 'question' | 'comment'>[];
 }
 
 /** 集めた記録と、削除するときに使うもの。 */
@@ -204,6 +207,8 @@ export interface Gathered {
   events: StoredEvent[];
   followups: StoredFollowup[];
   deals: StoredDeal[];
+  /** この人に満足度を聞いた 1 通の ID。 */
+  surveys: string[];
   /** この人がお客様そのもの（個人のお客様）なら、そのお客様。 */
   whole: StoredAccount | null;
 }
@@ -340,12 +345,18 @@ export async function gatherPerson(d: GatherInput, account: StoredAccount, of: s
   const inquiryIds = new Set([...inquiries.values()].filter((x) => !x.doubt).flatMap(({ q }) => [q.inquiry.id, ...q.events.map((e) => e.id), ...q.replies.map((r) => r.id)]));
   const visitIds = new Set((await d.sources.visits?.(d.tenantId).catch(() => []) ?? [])
     .filter((v) => (v.email && emails.has(v.email)) || (!!v.name && person.names.some((n) => flat(n) === flat(v.name)) && nameKeyOf(v.company) === nameKeyOf(company))).map((v) => v.id));
-  /** この人の名刺・問い合わせ・来訪から付いた出来事か。 */
+  const asked = new Map((d.surveys ?? []).filter((s) => emails.has(s.email) || (!!s.contactId && !!cards.get(s.contactId) && !cards.get(s.contactId)!.doubt) || (s.trigger === 'inquiry' && inquiryIds.has(s.triggerId))).map((s) => [s.id, s]));
+  /** この人の名刺・問い合わせ・来訪・満足度の調べから付いた出来事か。 */
   const own = (e: StoredEvent) => {
     const id = e.sourceId.slice(0, e.sourceId.lastIndexOf(':'));
     // 案内を送った出来事は、案内の ID の後に、受け取った人の名刺の ID を持つ（第60.19.4節）
     const to = e.source === 'outreach' ? e.sourceId.slice(e.sourceId.lastIndexOf(':') + 1) : '';
-    return (cards.has(to) && !cards.get(to)!.doubt) || (e.source === 'cards' && cards.has(id) && !cards.get(id)!.doubt) || (e.source === 'inquiries' && inquiryIds.has(id)) || (e.source === 'reception' && visitIds.has(id));
+    return (cards.has(to) && !cards.get(to)!.doubt) || (e.source === 'cards' && cards.has(id) && !cards.get(id)!.doubt) || (e.source === 'inquiries' && inquiryIds.has(id)) || (e.source === 'reception' && visitIds.has(id)) || (e.source === 'survey' && asked.has(id));
+  };
+  /** 満足度の答えの、問いと一言の全部（出来事の一言は短くしてあるため）。 */
+  const answerOf = (e: StoredEvent): string[] => {
+    const s = e.kind === 'survey_answer' && e.source === 'survey' ? d.surveys?.find((x) => e.sourceId === `${x.id}:answer`) : undefined;
+    return s ? [`問い: ${s.question}`, ...(s.comment ? [`一言: ${s.comment}`] : [])] : [];
   };
   const events: StoredEvent[] = [];
   const followups: StoredFollowup[] = [];
@@ -356,7 +367,7 @@ export async function gatherPerson(d: GatherInput, account: StoredAccount, of: s
       const doubt = mine || own(e) ? '' : doubtOf(e.summary);
       if (doubt === null) continue;
       events.push(e);
-      items.push({ key: `event:${e.id}`, kind: 'event', on: day(e.at), account: a.name, text: `${CRM_EVENT_KIND_LABELS[e.kind]}: ${e.summary}`, lines: [], others: others(e.summary), doubt });
+      items.push({ key: `event:${e.id}`, kind: 'event', on: day(e.at), account: a.name, text: `${CRM_EVENT_KIND_LABELS[e.kind]}: ${e.summary}`, lines: answerOf(e), others: others([e.summary, ...answerOf(e)].join('\n')), doubt });
     }
     for (const f of await d.store.listFollowups(d.tenantId, { accountId: a.id, open: false, limit: 20_000 })) {
       const draft = f.draft ? [`宛先: ${f.draft.to.join('、')}`, `件名: ${f.draft.subject}`, f.draft.body] : [];
@@ -383,7 +394,7 @@ export async function gatherPerson(d: GatherInput, account: StoredAccount, of: s
   items.sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || b.on.localeCompare(a.on));
   return {
     record: { name: longest, company, items, deals: deals.length, kept, elsewhere, whole: whole?.name ?? null },
-    person, cards: [...cards.values()].map((x) => x.c), inquiries: [...inquiries.values()].map((x) => x.q), events, followups, deals, whole,
+    person, cards: [...cards.values()].map((x) => x.c), inquiries: [...inquiries.values()].map((x) => x.q), events, followups, deals, surveys: [...asked.keys()], whole,
   };
 }
 

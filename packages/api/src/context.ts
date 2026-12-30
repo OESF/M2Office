@@ -25,7 +25,7 @@ import {
   PostgresDemoStore, demoSubdomain, isDemoTenantId, seedDemoCompany, BUILTIN_EXTENSIONS, type DemoStore,
   type FileStore, type TenantExtensions, type HelpArticle, type ManualMeta, type LlmProvider, type Logger, type Repository, type WorkspaceConnector, aiUsageMeterFromEnv, setEnqueueAiGuard, appPath,
   siteHandOff, userSites, outputSiteOf, siteChildFinished,
-  ExpenseService, PostgresExpenseStore, CrmService, type InquiryCustomerContext, PostgresCrmStore, PostgresGoogleCopies, crmSourcesFrom, crmContactsPortFrom, crmPersonPortFrom, decisionSales, ProjectService, PostgresProjectStore, COMPANY_RULES_MAIL, ruleHrFactsFrom, ruleHrDiffsFrom, ruleTermsFrom, ruleExpenseDriftsFrom, extensionRulesFrom, overtimeUntilFrom, CompanyRuleService, PostgresCompanyRuleStore, PROJECTS_PARTNER_ASK, projectSourceOf, projectDecisionsFrom, projectStaffFrom, projectCardsFrom, expensePeopleFrom, expensePayrollFrom, AccountingService, PostgresAccountingStore, buildSampleBooks, stockValueFrom,
+  ExpenseService, PostgresExpenseStore, CrmService, PostgresCrmSurveyStore, type InquiryCustomerContext, PostgresCrmStore, PostgresGoogleCopies, crmSourcesFrom, crmContactsPortFrom, crmPersonPortFrom, decisionSales, ProjectService, PostgresProjectStore, COMPANY_RULES_MAIL, ruleHrFactsFrom, ruleHrDiffsFrom, ruleTermsFrom, ruleExpenseDriftsFrom, extensionRulesFrom, overtimeUntilFrom, CompanyRuleService, PostgresCompanyRuleStore, PROJECTS_PARTNER_ASK, projectSourceOf, projectDecisionsFrom, projectStaffFrom, projectCardsFrom, expensePeopleFrom, expensePayrollFrom, AccountingService, PostgresAccountingStore, buildSampleBooks, stockValueFrom,
   ReceptionService, PostgresReceptionStore, receptionCardOf, receptionAddressOf, receptionPlacesOf, ReceptionDevices, PostgresDeviceStore, ReceptionKiosk, JmaWeather, receptionMoment,
 } from '@m2office/core';
 import {
@@ -715,6 +715,11 @@ export function buildDeps(): AppDeps {
     repo, files, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log, outside: (tenantId) => !noOutside(tenantId),
   });
   const designFor = (tenantId: string) => companyDesign.ensure(tenantId);
+  /** ログインの無い人が開くページ（Web のフォーム・満足度の答え）の色と字体。 */
+  const formLookOf = async (tenantId: string) => {
+    const t = (await companyDesign.current(tenantId))?.tokens;
+    return t ? { primary: t.colors.primary, text: t.colors.text, background: t.colors.background, font: t.typography.bodyJa } : null;
+  };
   const columns = {
     service: new ColumnService({
       design: designFor,
@@ -817,10 +822,7 @@ export function buildDeps(): AppDeps {
       },
     },
     counterparts,
-    look: async (tenantId) => {
-      const t = (await companyDesign.current(tenantId))?.tokens;
-      return t ? { primary: t.colors.primary, text: t.colors.text, background: t.colors.background, font: t.typography.bodyJa } : null;
-    },
+    look: formLookOf,
     logger: log,
   });
   // 競合の分析（内蔵の拡張。仕様書 第36章）。地図は会社の Gemini の鍵で Places API を呼ぶ。見本の会社では見本の地図とサイト
@@ -990,6 +992,12 @@ export function buildDeps(): AppDeps {
     // 本人の求めで名刺と問い合わせを読み、削除する口（第60.18.10節）
     // ほかの CRM からの取り込みと書き出し（第60.19.2節・第60.19.3節）。取り込みの中身はワーカーが読む
     files, contacts: crmContactsPortFrom({ repo, contacts: contactStore, bulkMail: bulkMailStore, inquiries: inquiries.service.store }),
+    // 満足度の調べ（第60.19.5節）。答えを受けるのと、承認の後に送るのはこちら。週に 1 回選ぶのと、一言を読むのはワーカー
+    survey: {
+      store: new PostgresCrmSurveyStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'), box, mail: connector.mail,
+      mailbox: { repo, box, sourceFor: (tenantId) => connector.sourceFor(tenantId), agent: googleAgent.mailbox },
+      appUrl: async (tenantId) => tenantAppUrl((await repo.findTenantById(tenantId))?.subdomain ?? ''), look: formLookOf,
+    },
     people: crmPersonPortFrom({ contacts: contactStore, cards: cards.service, inquiries: inquiries.service.store, salesDocs: salesDocs.service.deps.store, repo }),
     repo, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log, mail: mailStore, calendar: connector.calendar, patrol: googleAgent.patrol,
     sources: crmSourcesFrom({

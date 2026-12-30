@@ -96,7 +96,9 @@ export type CrmEventKind =
   // 人が入れたもの（秘書への話・画面の「書く」と欄。第60.10節）
   | 'visited' | 'call' | 'memo'
   // まとめてのメールかお知らせのメールを送った（第60.19.4節）
-  | 'outreach';
+  | 'outreach'
+  // 満足度の調べ（第60.19.5節）
+  | 'survey_sent' | 'survey_answer';
 
 /** 出来事の種類の呼び方。 */
 export const CRM_EVENT_KIND_LABELS: Record<CrmEventKind, string> = {
@@ -105,7 +107,11 @@ export const CRM_EVENT_KIND_LABELS: Record<CrmEventKind, string> = {
   quote: '見積書を出した', quote_lost: '見積が失注になった', order: '受注した', delivered: '納めた',
   contract: '契約を結んだ', talk: '話した', followup_done: 'フォローを済ませた',
   visited: '訪問した', call: '電話した', memo: 'メモ', outreach: '案内を送った',
+  survey_sent: '満足度を聞いた', survey_answer: '満足度の答え',
 };
+
+/** こちらからの配りもの。お客様とのやり取りに数えず、最後のやり取りの日を新しくしない（疎遠になったお客様へのフォローを止めないため）。 */
+export const CRM_ONE_WAY_EVENT_KINDS: readonly CrmEventKind[] = ['outreach', 'survey_sent'];
 
 /** 人が画面の欄で入れられる出来事の種類（第60.10節）。 */
 export const CRM_MANUAL_EVENT_KINDS = ['visited', 'call', 'meeting', 'talk', 'memo'] as const;
@@ -113,7 +119,7 @@ export const CRM_MANUAL_EVENT_KINDS = ['visited', 'call', 'meeting', 'talk', 'me
 export type CrmManualEventKind = typeof CRM_MANUAL_EVENT_KINDS[number];
 
 /** 出来事の元（第60.5.1節）。 */
-export type CrmEventSource = 'cards' | 'mail' | 'calendar' | 'reception' | 'inquiries' | 'sales' | 'contracts' | 'talk' | 'followup' | 'minutes' | 'import' | 'outreach';
+export type CrmEventSource = 'cards' | 'mail' | 'calendar' | 'reception' | 'inquiries' | 'sales' | 'contracts' | 'talk' | 'followup' | 'minutes' | 'import' | 'outreach' | 'survey';
 
 /** 出来事 1 つ（第60.5節）。 */
 export interface CrmEvent {
@@ -329,10 +335,83 @@ export interface CrmSettings {
    * 決めていなければ `null`（見込みは 3 か月だけを出す。第60.18.3節）。
    */
   fiscalStartMonth: number | null;
+  /** お客様に満足度を聞くか（既定は切り。第60.19.5節）。 */
+  survey: boolean;
 }
 
 /** 既定（切り）。 */
-export const DEFAULT_CRM_SETTINGS: CrmSettings = { enabled: false, managers: [], fiscalStartMonth: null };
+export const DEFAULT_CRM_SETTINGS: CrmSettings = { enabled: false, managers: [], fiscalStartMonth: null, survey: false };
+
+// ───────────────────────── 満足度の調べ（第60.19.5節） ─────────────────────────
+
+/** 満足度の 5 段階の呼び方（5 がいちばんよい）。 */
+export const CRM_SURVEY_SCORES: Record<1 | 2 | 3 | 4 | 5, string> = { 5: 'とても満足', 4: '満足', 3: 'ふつう', 2: '不満', 1: 'とても不満' };
+/** 満足度の答え（1〜5）。 */
+export type CrmSurveyScore = keyof typeof CRM_SURVEY_SCORES;
+/** この点以下を、低い答えとして知らせる。 */
+export const CRM_SURVEY_LOW = 2;
+/** 答えのページを使える日数。 */
+export const CRM_SURVEY_OPEN_DAYS = 60;
+/** 同じ人に続けて聞かない日数（半年）。 */
+export const CRM_SURVEY_AGAIN_DAYS = 183;
+/** 平均を出す、答えの数の下限。 */
+export const CRM_SURVEY_MIN_AVERAGE = 10;
+/** 一言の長さの上限。 */
+export const CRM_SURVEY_COMMENT_MAX = 1000;
+
+/** 満足度を聞くきっかけ（納めた・問い合わせが済んだ）。 */
+export type CrmSurveyTrigger = 'delivery' | 'inquiry';
+/** きっかけの呼び方。 */
+export const CRM_SURVEY_TRIGGER_LABELS: Record<CrmSurveyTrigger, string> = { delivery: '納品', inquiry: '問い合わせ' };
+
+/** 承認を待つ 1 週間分の、送る相手 1 人（承認する人だけに見せる）。 */
+export interface CrmSurveyRecipient {
+  id: string;
+  account: string;
+  name: string;
+  email: string;
+  trigger: CrmSurveyTrigger;
+  question: string;
+  /** 送らないと決めたか。 */
+  removed: boolean;
+}
+
+/** 満足度の答えのまとめ（第60.19.5節「集計」）。 */
+export interface CrmSurveyFigures {
+  /** 聞いた数と、答えの数。 */
+  sent: number;
+  answered: number;
+  /** 段階ごとの答えの数（1 から 5 の順）。 */
+  counts: [number, number, number, number, number];
+  /** 平均（答えが {@link CRM_SURVEY_MIN_AVERAGE} 件より少なければ `null`）。 */
+  average: number | null;
+}
+
+/** 営業の振り返りに載せる満足度（お客様の名前と、担当ごとの点は持たない）。 */
+export interface CrmSurveyMonth extends CrmSurveyFigures {
+  /** 前の月の平均（両方の月が {@link CRM_SURVEY_MIN_AVERAGE} 件以上のときだけ）。 */
+  before: number | null;
+  /** 多かった声（AI がまとめた短い言葉。お客様の名前は入れない）。 */
+  voices: string[];
+}
+
+/** 答えの点から、まとめを作る。 */
+export function surveyFigures(sent: number, scores: readonly number[]): CrmSurveyFigures {
+  const counts: CrmSurveyFigures['counts'] = [0, 0, 0, 0, 0];
+  for (const s of scores) if (Number.isInteger(s) && s >= 1 && s <= 5) counts[s - 1]! += 1;
+  const answered = counts.reduce((a, b) => a + b, 0);
+  const total = counts.reduce((a, n, i) => a + n * (i + 1), 0);
+  return { sent, answered, counts, average: answered >= CRM_SURVEY_MIN_AVERAGE ? Math.round((total / answered) * 10) / 10 : null };
+}
+
+/** まとめを文にする（画面・振り返り・秘書で同じ文を出す）。 */
+export function surveyLines(f: CrmSurveyFigures & Partial<Pick<CrmSurveyMonth, 'before'>>): string[] {
+  const out = [`聞いた ${f.sent} 件・答え ${f.answered} 件`];
+  if (f.answered) out.push(([5, 4, 3, 2, 1] as const).map((s) => `${CRM_SURVEY_SCORES[s]} ${f.counts[s - 1]}`).join('・'));
+  if (f.average !== null) out.push(`平均 ${f.average.toFixed(1)}（5 がいちばんよい）${f.before != null ? `・前の月 ${f.before.toFixed(1)}` : ''}`);
+  else if (f.answered) out.push(`答えが ${CRM_SURVEY_MIN_AVERAGE} 件より少ないので、平均は出していません`);
+  return out;
+}
 
 /** 売上の見込みの、ある期間の額（円。税込）。見込みは予想で、お金の確定ではない（第60.18.3節）。 */
 export interface CrmForecastSum {
@@ -423,6 +502,8 @@ export interface CrmReview {
   madeAt: string;
   /** その月に配った案内（会社で見せるものだけ。作った日に数えたもの。第60.19.4節）。 */
   outreach?: CrmOutreachNumbers[];
+  /** その月の満足度（聞いたか答えのあった月だけ。作った日に数えたもの。第60.19.5節）。 */
+  survey?: CrmSurveyMonth;
 }
 
 /** 振り返りで傾向を言う、閉じた商談の数の下限（これより少ない月は数だけを出す。第60.18.4節）。 */

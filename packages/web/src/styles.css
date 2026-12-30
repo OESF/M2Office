@@ -730,6 +730,10 @@ pre.body { white-space: pre-wrap; background: var(--subtle-bg); border: 1px soli
 .artifact-head:has(h3, button) { margin-bottom: calc(8px * var(--space-scale)); }
 .row.wrap { flex-wrap: wrap; }
 .check { display: inline-flex; align-items: center; gap: calc(4px * var(--space-scale)); margin-right: calc(10px * var(--space-scale)); white-space: nowrap; }
+.survey-to { border: 0; margin: 0; padding: 0; }
+.survey-to legend { padding: 0; font-weight: 600; }
+.survey-to .check { display: flex; align-items: baseline; margin: calc(4px * var(--space-scale)) 0; white-space: normal; }
+.survey-to .check > span { min-width: 0; overflow-wrap: anywhere; }
 .ok-msg { color: var(--ok); background: var(--ok-soft); border: 1px solid var(--ok-line); padding: calc(8px * var(--space-scale)) calc(12px * var(--space-scale)); border-radius: 4px; }
 
 /*

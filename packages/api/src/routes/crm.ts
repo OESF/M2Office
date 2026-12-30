@@ -341,6 +341,22 @@ export function crmRoute(deps: AppDeps) {
     return c.json({ choice: b['choice'], removed });
   });
 
+  /** 承認を待つ、満足度を聞くメールの送る相手（承認する本人だけ。第60.19.5節）。 */
+  app.get('/surveys/:id', async (c) => {
+    const id = c.req.param('id');
+    const items = ID.test(id) ? await service.surveys?.recipients(who(c), id) : null;
+    return items ? c.json({ items }) : badId(c);
+  });
+
+  /** 送る相手を 1 人外す・戻す（送り始める前だけ）。 */
+  app.put('/surveys/:id/recipients/:rid', async (c) => {
+    const [id, rid] = [c.req.param('id'), c.req.param('rid')];
+    const removed = (await body(c))['removed'];
+    if (typeof removed !== 'boolean') return c.json({ error: 'removed に true か false を指定してください' }, 400);
+    const ok = ID.test(id) && ID.test(rid) && await service.surveys?.setRemoved(who(c), id, rid, removed);
+    return ok ? c.json({ ok: true }) : c.json({ error: 'もう送り始めているか、見つかりません' }, 404);
+  });
+
   /** ほかの CRM からの取り込みの一覧（新しい順）。`lines` は結果の文。 */
   app.get('/imports', async (c) => {
     const items = await service.imports(who(c));

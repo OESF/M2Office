@@ -4,6 +4,7 @@
  * - 「お客様の相談」: 秘書から頼まれて、お客様の様子を答え、話したことを記録し、商談とフォローを直す。社外には送らない
  * - 「お客様の取り込み」: 渡されたほかの CRM の表を受け付ける（会社の管理者だけ。第60.19.2節）
  * - 「フォローのメール」: フォローの下書きを作り、本人が承認したあとに送る（第9.4.0節）
+ * - 「満足度を聞く」: 見回りが選んだお客様に満足度を聞くメールを、まとめて 1 回承認したあとに送る（第60.19.5節）
  *
  * どれも学ばない業務の印（`private`）を持つ。お客様の記録は会社のデータで、秘書の記憶と本人の像に写さない（第60.9節）。
  */
@@ -12,9 +13,9 @@ import { CRM_EXTENSION_ID, type AgentDefinition } from '@m2office/shared';
 import type { ExtensionPackage } from '../extensions/loader.js';
 
 /** 内蔵の拡張の版。付属の業務やツールが変わったら上げる。 */
-export const CRM_EXTENSION_VERSION = '1.6.0';
+export const CRM_EXTENSION_VERSION = '1.7.0';
 
-const ASSIST_TOOLS = ['crm.find', 'crm.visit_news', 'crm.followups', 'crm.log', 'crm.deal_update', 'crm.pipeline', 'crm.followup_done', 'crm.account_update', 'crm.visibility', 'crm.relate', 'crm.managers', 'crm.stages', 'crm.forecast', 'crm.review', 'crm.outreach', 'crm.fiscal_year', 'crm.consent', 'crm.import_undo', 'crm.export'];
+const ASSIST_TOOLS = ['crm.find', 'crm.visit_news', 'crm.followups', 'crm.log', 'crm.deal_update', 'crm.pipeline', 'crm.followup_done', 'crm.account_update', 'crm.visibility', 'crm.relate', 'crm.managers', 'crm.stages', 'crm.forecast', 'crm.review', 'crm.outreach', 'crm.surveys', 'crm.survey_settings', 'crm.fiscal_year', 'crm.consent', 'crm.import_undo', 'crm.export'];
 
 /** 付属の業務「お客様の相談」（秘書から）。 */
 export const CRM_ASSIST: AgentDefinition = {
@@ -27,7 +28,7 @@ export const CRM_ASSIST: AgentDefinition = {
   description: 'お客様の様子を答え、話したことを記録して、商談とフォローを進めます',
   routeHint: [
     'お客様・取引先・見込みのお客様との関係の頼み。「見本商事とはいまどうなってる？」「明日の訪問の準備をして」「今日、見本商事に行ってきた。来月に予算が決まるらしい」、',
-    '「今週フォローすべきお客様は？」「見本商事の件は他社に決まった」「まとまらなかった商談の理由は？」「今期の見込みは？」「来月の売上はどれくらいになりそう？」「先月の営業の振り返りを見せて」「先週の案内の反応は？」「どの案内がいちばん商談につながった？」「見本商事と見本商事販売は同じ会社」「見本商事は営業部だけに見せて」「見本商事の親会社は見本ホールディングス」「見本商事のフォローは自分がやる」「営業の責任者は鈴木さん」「お客様とのメールは記録しないで」「お客様の一覧を CSV でちょうだい」「前の CRM のデータを取り込みたい」「さっきの取り込みを取り消して」。',
+    '「今週フォローすべきお客様は？」「見本商事の件は他社に決まった」「まとまらなかった商談の理由は？」「今期の見込みは？」「来月の売上はどれくらいになりそう？」「先月の営業の振り返りを見せて」「先週の案内の反応は？」「どの案内がいちばん商談につながった？」「お客様に満足度を聞いて」「お客様の満足度はどう？」「満足度を聞くのをやめて」「見本商事と見本商事販売は同じ会社」「見本商事は営業部だけに見せて」「見本商事の親会社は見本ホールディングス」「見本商事のフォローは自分がやる」「営業の責任者は鈴木さん」「お客様とのメールは記録しないで」「お客様の一覧を CSV でちょうだい」「前の CRM のデータを取り込みたい」「さっきの取り込みを取り消して」。',
     'お客様にメールを送る頼みは「フォローのメール」。見積書・請求書を作る頼みは含めない',
   ].join(''),
   locale: 'ja-JP',
@@ -65,6 +66,7 @@ export const CRM_ASSIST: AgentDefinition = {
         '売上の見込みを聞かれたら crm.forecast。額は返った値のまま伝え、note の断りと、left（合計に入れていないもの）を添える。「うちは 9 月決算」と言われたら crm.fiscal_year。',
         '営業の振り返り（先月・前の月・試すとよいこと）を聞かれたら crm.review。',
         'まとめてのメールやお知らせの反応・効果を聞かれたら crm.outreach。figures の文のまま伝え、「この案内から」と「案内の後に」を分けて言い、note の断りを添える。返事が数えられていないものを 0 件と言わない。',
+        '「お客様に満足度を聞いて」「満足度を聞くのをやめて」は crm.survey_settings（会社の設定）。始めたら note の中身を伝える。満足度の答えを聞かれたら crm.surveys。figures の文のまま伝え、担当ごとに比べない。平均が無いときは作らない。',
         'ほかに検討している会社を言われたら、crm.log か crm.deal_update の competitor に入れる。',
         '商談の流れ・まとまらなかった理由・担当ごとの数を聞かれたら crm.pipeline。人ごとのメールや訪問の数は数えない。note が返ったら、合計にそのまま添える。',
         'candidates が返ったら、候補を並べてどれかを聞き返す。お客様が見つからなければ、新しいお客様として記録してよいかを聞かずに crm.log で作ってよい（出来事を言われたときだけ）。',
@@ -92,11 +94,11 @@ export const CRM_ASSIST: AgentDefinition = {
     can: [
       'これまでの経緯と動いている商談を答え、訪問の準備に新しい知らせを添える',
       '訪問や電話で話したことを記録し、次にやることを覚える',
-      'フォローの要るお客様を、急ぐ順に挙げる',
+      'フォローの要るお客様を、急ぐ順に挙げ、担当を替える',
       '商談の段階・額・時期を直し、売上の見込みと月の振り返りを答える',
       'お客様・商談などの記録を、Excel か CSV で渡す（会社の管理者だけ）',
-      '同じ会社の記録を 1 つにまとめ、親会社や紹介してくれた先との関係を覚える',
-      'お客様ごとに見せる人を決め、フォローの担当を替える',
+      'お客様に満足度を聞くことを始め、答えと声をまとめて答える',
+      '同じ会社の記録を 1 つにまとめ、親会社などとの関係と、見せる人を覚える',
     ],
     examples: [
       { title: '様子を聞く', input: { request: '見本商事とはいまどうなってる？' } },
@@ -234,8 +236,81 @@ export const CRM_FOLLOWUP_MAIL: AgentDefinition = {
   face: 67,
 };
 
+/** 付属の業務「満足度を聞く」（週に 1 回の見回りと、秘書から。第60.19.5節）。 */
+export const CRM_SURVEY: AgentDefinition = {
+  schemaVersion: 1,
+  id: `${CRM_EXTENSION_ID}:survey`,
+  version: 1,
+  name: '満足度を聞く',
+  category: 'sample',
+  description: 'お客様に満足度を聞くメールを用意し、まとめて承認したあとに送ります',
+  routeHint: '満足度を聞くことにしてある会社で、次の週を待たずに、いま聞ける相手の分を用意する頼み。「今週の分の満足度のメールを、いま用意して」。満足度を聞くことを始める・やめる頼みと、答えを聞く頼みは「お客様の相談」',
+  locale: 'ja-JP',
+  compartment: null,
+  menu: false,
+  private: true,
+  inputs: {
+    type: 'object',
+    properties: {
+      batchId: { type: 'string', title: '見回りが選んだ分', format: 'hidden' },
+      request: { type: 'string', title: '頼みたいこと', format: 'textarea', examples: ['今週の分の満足度のメールを、いま用意して'] },
+    },
+  },
+  tools: ['crm.survey_draft', 'crm.survey_send'],
+  steps: [
+    {
+      id: 'draft',
+      type: 'agent',
+      tools: ['crm.survey_draft'],
+      required: ['crm.survey_draft'],
+      label: '聞く相手と文面を用意する',
+      instruction: [
+        '入力に batchId があれば、それを渡して crm.survey_draft を 1 回呼ぶ。無ければ、何も渡さずに 1 回呼ぶ。',
+        '返った batchId と、相手の数を書く。宛先と文面は、送る前の確認に出るので書かない。',
+        'available が false なら、理由（reason）だけを書く。',
+      ].join('\n'),
+      onEmpty: 'stop',
+      onError: 'stop',
+    },
+    {
+      id: 'gate-send',
+      type: 'approval',
+      label: '送る前の確認',
+      // 社外（お客様）へのメール。差出人が窓口なら営業の責任者、担当の Gmail なら担当が、この業務の依頼者になる（第60.19.5節「承認」）
+      approver: 'requester',
+      approverRole: [],
+      present: 'お客様に満足度を聞くメール（宛先と文面）',
+      onReject: 'stop',
+    },
+    {
+      id: 'send',
+      type: 'agent',
+      tools: ['crm.survey_send'],
+      required: ['crm.survey_send'],
+      label: 'メールを送る',
+      instruction: [
+        '前の段の batchId で crm.survey_send を 1 回呼ぶ。',
+        '送った数と、除いた数・送れなかった数（0 なら書かない）と理由を、返った値のまま短く伝える。',
+      ].join('\n'),
+    },
+  ],
+  constraints: ['承認の前に送らない', '宣伝を入れない', '同じ人に半年に 1 回より多く聞かない'],
+  limits: { maxSteps: 6, maxTokens: 1_000_000, timeoutSec: 1200 },
+  help: {
+    summary: '納めて 2 週間ほどたったお客様と、問い合わせの済んだお客様を週に 1 回 AI が選び、満足度を聞くメールを用意します。宛先と文面をあなたが確かめて承認したあとに送ります。',
+    can: [
+      '苦情の対応中や、大事な商談の途中のお客様を見送る',
+      '納めたものや問い合わせに合わせて、問いを 1 つ書く',
+      '低い答えが届いたら、担当と営業の責任者に知らせ、返事を下書きする',
+    ],
+    examples: [{ title: 'いま用意する', input: { request: '今週の分の満足度のメールを、いま用意して' } }],
+    notes: ['会社が「お客様に満足度を聞いて」と頼むまで、動きません', '承認の画面で、送りたくない相手を 1 人ずつ外せます', '同じ人には半年に 1 回までで、催促はしません'],
+  },
+  face: 80,
+};
+
 /** お客様との関係の付属の業務。 */
-export const CRM_AGENTS: AgentDefinition[] = [CRM_ASSIST, CRM_IMPORT, CRM_FOLLOWUP_MAIL];
+export const CRM_AGENTS: AgentDefinition[] = [CRM_ASSIST, CRM_IMPORT, CRM_FOLLOWUP_MAIL, CRM_SURVEY];
 
 /** お客様との関係を、拡張機能の一覧に並べるための形（第12.13節「公式・内蔵」）。 */
 export const CRM_PACKAGE: ExtensionPackage = {
@@ -246,8 +321,8 @@ export const CRM_PACKAGE: ExtensionPackage = {
     description: 'お客様ごとの経緯と商談を AI がまとめ、次にやることを知らせます',
     publisher: { name: 'M2Office', verified: true },
     platform_schema: '>=1 <2',
-    // フォローのメールは送るツールを使うため、最上位の危険度は「社外へ送る」（内蔵の拡張なので再同意は無い）
-    permissions: { tools: [...ASSIST_TOOLS, 'crm.import', 'crm.quote_context', 'crm.followup_context', 'crm.followup_draft', 'crm.followup_sent', 'gmail.send'], max_risk_level: 'external-send' },
+    // フォローのメールと満足度を聞くメールは送るツールを使うため、最上位の危険度は「社外へ送る」（内蔵の拡張なので再同意は無い）
+    permissions: { tools: [...ASSIST_TOOLS, 'crm.import', 'crm.quote_context', 'crm.followup_context', 'crm.followup_draft', 'crm.followup_sent', 'crm.survey_draft', 'crm.survey_send', 'gmail.send'], max_risk_level: 'external-send' },
   },
   agents: CRM_AGENTS,
   connectors: [],

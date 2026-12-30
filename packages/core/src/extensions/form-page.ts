@@ -9,7 +9,9 @@ import type { FormLook, FormPageView } from './form-entrance.js';
 import { FORM_DONE_DEFAULT, FORM_TOKEN_FIELD, FORM_TRAP_FIELD } from './form-entrance.js';
 import type { FormField } from './triggers.js';
 
-const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+/** HTML の文字として逃がす（公開のページで、外から来た値と会社の値を入れるとき）。 */
+export const escapeHtml = (s: string): string => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+const esc = escapeHtml;
 const HEX = /^#[0-9a-fA-F]{3,8}$/;
 const FONT = /^[\p{L}\p{N} ,'"-]{1,200}$/u;
 const BASE_FONT = 'system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif';
@@ -32,8 +34,8 @@ button{font:inherit;font-weight:600;color:#fff;background:${primary};border:0;bo
 .top{color:#b91c1c;margin:0 0 16px}`;
 }
 
-/** ページの外側。 */
-function shell(title: string, look: FormLook | null, body: string): string {
+/** 公開のページの外側（フォームと、満足度の答えのページ。第60.19.5節）。 */
+export function pageShell(title: string, look: FormLook | null, body: string): string {
   return `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">`
     + `<meta name="robots" content="noindex"><title>${esc(title)}</title><style>${style(look)}</style></head><body><main>${body}</main></body></html>`;
 }
@@ -74,12 +76,12 @@ function fieldHtml(f: FormField, value: string, error: string | undefined): stri
 export function renderFormPage(view: FormPageView, errors: Record<string, string> = {}, values: Record<string, string> = {}): string {
   const s = view.snapshot;
   const head = `<h1>${esc(s.name)}</h1><p class="co">${esc(view.company)}</p>`;
-  if (view.closed) return shell(s.name, view.look, `${head}<p class="msg">このフォームは、いまは受け付けていません。</p>`);
+  if (view.closed) return pageShell(s.name, view.look, `${head}<p class="msg">このフォームは、いまは受け付けていません。</p>`);
   const top = Object.keys(errors).length > 0 ? '<p class="top" role="alert">入力を確かめてください。</p>' : '';
   const fields = s.fields.map((f) => fieldHtml(f, values[f.key] ?? '', errors[f.key])).join('');
   const trap = `<div class="trap" aria-hidden="true"><label for="${FORM_TRAP_FIELD}">空のままにしてください</label>`
     + `<input type="text" id="${FORM_TRAP_FIELD}" name="${FORM_TRAP_FIELD}" tabindex="-1" autocomplete="off"></div>`;
-  return shell(s.name, view.look, `${head}${top}<form method="post" accept-charset="utf-8">`
+  return pageShell(s.name, view.look, `${head}${top}<form method="post" accept-charset="utf-8">`
     + `<input type="hidden" name="${FORM_TOKEN_FIELD}" value="${esc(view.token)}">${trap}${fields}<button type="submit">送信する</button></form>`);
 }
 
@@ -87,18 +89,18 @@ export function renderFormPage(view: FormPageView, errors: Record<string, string
 export function renderFormDone(view: FormPageView, at: string): string {
   const s = view.snapshot;
   const when = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(at));
-  return shell(s.name, view.look, `<h1>${esc(s.name)}</h1><p class="co">${esc(view.company)}</p>`
+  return pageShell(s.name, view.look, `<h1>${esc(s.name)}</h1><p class="co">${esc(view.company)}</p>`
     + `<div class="msg" role="status"><p>${esc(s.done || FORM_DONE_DEFAULT)}</p><p class="co">受け付けた日時: ${esc(when)}</p></div>`);
 }
 
 /** 開いてから時間がたちすぎたときのページ。 */
 export function renderFormExpired(view: FormPageView): string {
   const s = view.snapshot;
-  return shell(s.name, view.look, `<h1>${esc(s.name)}</h1><p class="co">${esc(view.company)}</p>`
+  return pageShell(s.name, view.look, `<h1>${esc(s.name)}</h1><p class="co">${esc(view.company)}</p>`
     + `<p class="msg">ページを開いてから時間がたったため、送信できませんでした。お手数ですが、<a href="">ページを開き直して</a>もう一度入力してください。</p>`);
 }
 
 /** 表示できないときのページ（鍵が違う・外した。区別を出さない）。 */
 export function renderFormMissing(): string {
-  return shell('表示できません', null, '<p class="msg">このページは表示できません。</p>');
+  return pageShell('表示できません', null, '<p class="msg">このページは表示できません。</p>');
 }

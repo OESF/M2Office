@@ -79,6 +79,9 @@ export function describeCall(call: DescribedCall, ctx: DescribeContext = {}): st
     case 'mail.bulk_send':
       // 宛先の一覧・除いた人・見本は、承認の前の確かめで組み立てたもの（仕様書 第27.9.1節）
       return `**まとめてのメールを送ります**（あなたの Gmail から 1 人に 1 通ずつ）\n${call.shown ?? ''}`;
+    case 'crm.survey_send':
+      // 宛先・件名・問いは、承認の前の確かめで組み立てたもの（仕様書 第60.19.5節）
+      return `**お客様に満足度を聞くメールを送ります**\n${call.shown ?? ''}`;
     case 'columns.place':
       // 題名・字数・残った指摘・入れ先は、承認の前の確かめで組み立てたもの（仕様書 第32.18.1節）
       return `**コラムを WordPress に下書きとして入れます**（公開は WordPress の側で行います）\n${call.shown ?? ''}`;

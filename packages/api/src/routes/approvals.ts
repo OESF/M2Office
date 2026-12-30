@@ -8,7 +8,7 @@
 
 import { Hono } from 'hono';
 import { REJECT_REASON_MAX, agentDisplayName, canDecide } from '@m2office/shared';
-import { ApprovalForbiddenError, GoogleAnswerError, RunNotResumableError, describeContext, executedCalls, isInFlowApproval, withCompartments } from '@m2office/core';
+import { ApprovalForbiddenError, CRM_SURVEY, GoogleAnswerError, RunNotResumableError, describeContext, executedCalls, isInFlowApproval, withCompartments } from '@m2office/core';
 import type { AppDeps } from '../context.js';
 import { passCorrection } from '../corrections.js';
 import type { AppEnv } from '../middleware/tenant.js';
@@ -67,6 +67,8 @@ export function approvalsRoute(deps: AppDeps) {
         requestedBy: job && job.requestedBy !== ctx.user.id ? await nameOf(job.requestedBy) : null,
         // 1 本の会話の業務は、却下の理由を書くと、それに沿って直して続ける（第48.4節）
         resumable: !!(step?.input as { conversation?: boolean } | null)?.conversation,
+        // 満足度を聞くメールは、送る相手を 1 人ずつ外せる（第60.19.5節）
+        ...(run && job?.agentId === CRM_SURVEY.id ? { surveyBatchId: await deps.crm.surveys?.waitingOf({ tenantId: ctx.tenant.id, userId: ctx.user.id }, run.id) ?? null } : {}),
         ...(q ? { googleQuestion: { title: q.title, message: q.message, choices: q.choices, expiresAt: q.expiresAt } } : {}),
       });
     }
