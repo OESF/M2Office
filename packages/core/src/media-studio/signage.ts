@@ -21,29 +21,34 @@ export interface MediaSignage {
   screens(tenantId: string): Promise<MediaScreen[]>;
   /** 画像を素材に登録する。同じ中身がもうあれば、それを返す。 */
   addImage(tenantId: string, userId: string, png: Uint8Array, name: string, aiMade: boolean): Promise<{ assetId: string } | { error: string }>;
+  /** 動画を素材に登録する。`sound` なら、スケジュールに「音あり」で足す（第64.11節）。 */
+  addVideo(tenantId: string, userId: string, mp4: Uint8Array, name: string, poster: Uint8Array | null, o: { aiMade: boolean; sound: boolean }): Promise<{ assetId: string } | { error: string }>;
   /** 画面のスケジュールの最後に足す。`replace` の素材が入っていれば、その場所で入れ替える。 */
   place(tenantId: string, userId: string, screenId: string, assetId: string, replace: string | null): Promise<{ error: string } | null>;
 }
 
 /** サイネージの処理を、{@link MediaSignage} にする。 */
 export function signageForMedia(svc: SignageService, access: (tenantId: string, userId: string) => Promise<unknown>): MediaSignage {
+  /** 中身を一時のファイルに書いて、素材に登録する。 */
+  const add = async (t: string, userId: string, bytes: Uint8Array, o: { mime: string; name: string; thumbnail: Uint8Array | null; aiMade: boolean; narration?: boolean }) => {
+    const dir = await mkdtemp(join(tmpdir(), 'm2o-media-'));
+    const path = join(dir, 'asset');
+    try {
+      await writeFile(path, bytes);
+      const r = await svc.addAsset(t, userId, { path, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'), ...o });
+      return 'error' in r ? { error: r.error } : { assetId: r.asset.id };
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  };
   return {
     usable: async (t, u) => !!(await access(t, u)),
     screens: async (t) => (await svc.overview(t)).screens.map((s) => ({ id: s.id, name: s.name, orientation: s.orientation })),
-    async addImage(t, userId, png, name, aiMade) {
+    addImage(t, userId, png, name, aiMade) {
       const bytes = fitPng(png, SIGNAGE_LIMITS.imageBytes);
-      const dir = await mkdtemp(join(tmpdir(), 'm2o-media-'));
-      const path = join(dir, 'image.png');
-      try {
-        await writeFile(path, bytes);
-        const r = await svc.addAsset(t, userId, {
-          path, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'), mime: 'image/png', name, thumbnail: thumbnailPng(bytes), aiMade,
-        });
-        return 'error' in r ? { error: r.error } : { assetId: r.asset.id };
-      } finally {
-        await rm(dir, { recursive: true, force: true });
-      }
+      return add(t, userId, bytes, { mime: 'image/png', name, thumbnail: thumbnailPng(bytes), aiMade });
     },
+    addVideo: (t, userId, mp4, name, poster, o) => add(t, userId, mp4, { mime: 'video/mp4', name, thumbnail: poster ? thumbnailPng(poster) : null, aiMade: o.aiMade, narration: o.sound }),
     place: (t, userId, screenId, assetId, replace) => svc.putInFlows(t, userId, screenId, assetId, replace),
   };
 }

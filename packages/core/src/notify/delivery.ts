@@ -53,6 +53,7 @@ export const NOTIFICATION_KIND_LABELS: Record<string, string> = {
   project: 'プロジェクト管理',
   law: '制度の変更',
   print: '販促物の作成',
+  media: '画像と動画の作成',
   usage: 'AI の利用',
   usageSelf: 'AI の利用',
   effect: '効果のレポート',

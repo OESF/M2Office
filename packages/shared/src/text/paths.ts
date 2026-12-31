@@ -47,6 +47,8 @@ export function notificationPath(n: { kind: string; runId: string | null; body?:
   if (n.kind === 'member') return '/members';
   // 掲示の期間が終わった販促物の知らせは、販促物を開く（第41.8節）
   if (n.kind === 'print') return '/print-designs';
+  // 動画ができた・作れなかった知らせは、本文に添えたその動画を開く（第64.13節）
+  if (n.kind === 'media') return /\]\((\/media\/[A-Za-z0-9_-]{1,80})\)/.exec(n.body ?? '')?.[1] ?? '/media';
   // 資料の古い版の知らせ（第44.8節）
   if (n.kind === 'library') return '/library';
   // 受付の知らせ（第56.9節）は、本文に添えた来訪の記録（返事の画面）を開く

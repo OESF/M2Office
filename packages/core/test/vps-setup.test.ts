@@ -261,6 +261,7 @@ test('WAF: 変更の保存と削除を通し、ファイルを受ける口だけ
     'expenses.ts': { reads: 1, paths: ['/v1/expenses/receipts'] },
     'extensions.ts': { reads: 3, paths: ['/v1/admin/extensions/signage/sounds', '/v1/admin/extensions/web-columns/bgm', '/v1/admin/extensions/import'] },
     'files.ts': { reads: 1, paths: ['/v1/files/recordings/r1/parts/12'] },
+    'media-studio.ts': { reads: 1, paths: ['/v1/media/m1/versions/v1/solid/2'] },
     'memos.ts': { reads: 1, paths: ['/v1/memos/audio'] },
     'reception.ts': { reads: 1, paths: ['/v1/reception/image'] },
     'signage.ts': { reads: 2, paths: ['/v1/signage/assets', '/v1/signage/assets/a1/thumbnail'] },

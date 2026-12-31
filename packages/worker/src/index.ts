@@ -470,10 +470,14 @@ const library = new LibraryService({
 const libraryMail = new LibraryMailWatch({ service: library, store: libraryStore, mail: connector.mail, repo, access: libraryAccess(repo), logger: log, patrol: googleAgent.patrol });
 // 資料の OKF の書き出しと古い版の知らせ（段 3・段 4。第44.8節・第44.16節）。推論は使わない
 const libraryKeeper = new LibraryKeeper({ service: library, store: libraryStore, drive: connector.drive, repo, access: libraryAccess(repo), logger: log, patrol: googleAgent.patrol });
-// 画像と動画の作成（第64章）。ワーカーは秘書の業務からの頼みと、使わなくなった部品の片付けを扱う
+/** コラムのサイネージの置き場。会社の曲は、画像と動画の作成の動画でも使う。 */
+const columnSignageStore = new PostgresColumnSignageStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office');
+// 画像と動画の作成（第64章）。ワーカーは秘書の業務からの頼みと、動画を描くこと、使わなくなった部品の片付けを扱う
 const mediaStudio = new MediaStudioService({
   design: designFor, store: new PostgresMediaStudioStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
   repo, files, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log, signage: signageForMedia(signage, signageAccess(repo)),
+  // 会社の曲は、コラムのナレーション付きスライドと同じ置き場から選ぶ（第64.9節）
+  video: { tracks: columnSignageStore, ...(process.env['MODEL_TTS']?.trim() ? { ttsModel: process.env['MODEL_TTS'].trim() } : {}) },
 });
 // 販促物の作成（第41章）。ワーカーは掲示の期間の見張り（サイネージに流す・外すを含む）と、秘書の業務からの頼みを扱う
 const printDesigns = new PrintDesignService({
@@ -1039,6 +1043,10 @@ let libraryBusy = false;
 const CRM_IMPORT_POLL_MS = Number(process.env['CRM_IMPORT_POLL_MS'] ?? 5_000);
 let lastCrmImportPoll = 0;
 let crmImportBusy = false;
+/** 作るのを待っている動画を見る間隔（第64.13節）。 */
+const MEDIA_VIDEO_POLL_MS = Number(process.env['MEDIA_VIDEO_POLL_MS'] ?? 5_000);
+let lastMediaVideoPoll = 0;
+let mediaVideoBusy = false;
 /** 資料のメールの添付を見る間隔（第44.4節。新しいメールは 15 分ごと、過去のメールはこの間隔で少しずつ進める）。 */
 const LIBRARY_MAIL_POLL_MS = Number(process.env['LIBRARY_MAIL_POLL_MS'] ?? 60_000);
 let lastLibraryMailPoll = 0;
@@ -2308,6 +2316,17 @@ async function patrolOnce(): Promise<void> {
     }).catch((err: unknown) => {
       log.warn('お客様の取り込みを進められませんでした', { err });
     }).finally(() => { crmImportBusy = false; });
+  }
+
+  // 待っている動画を作る（第64.13節）。1 本に数分かかるので、終わるのを待たない。前の回が終わるまで次を始めない
+  if (!mediaVideoBusy && Date.now() - lastMediaVideoPoll >= MEDIA_VIDEO_POLL_MS) {
+    lastMediaVideoPoll = Date.now();
+    mediaVideoBusy = true;
+    void withAiUsage({ purpose: 'worker:media' }, () => mediaStudio.video.run()).then((n) => {
+      if (n > 0) log.info('動画を作りました', { videos: n });
+    }).catch((err: unknown) => {
+      log.warn('動画の見回りに失敗しました', { err });
+    }).finally(() => { mediaVideoBusy = false; });
   }
 
   // 資料を裏で置いて読む（第44.11節）。読むのに時間がかかるので、終わるのを待たない。前の回が終わるまで次を始めない

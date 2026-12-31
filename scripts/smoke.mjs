@@ -7043,7 +7043,7 @@ console.log('\n■ 82. 販促物の作成（入り切り・3 案・選ぶ・会�
   }
 }
 
-console.log('\n■ 158. 画像と動画の作成（入り切り・頼みから作る・字の直し・版を戻す・画像の書き出し・サイネージのスケジュールに足す・入れ替える・上限の設定・削除は作った人と管理者・会社の境界。第64章）');
+console.log('\n■ 158. 画像と動画の作成（入り切り・頼みから作る・字の直し・版を戻す・画像の書き出し・サイネージのスケジュールに足す・入れ替える・動画の台本と映像・上限の設定・削除は作った人と管理者・会社の境界。第64章）');
 {
   const { default: pg } = await import('pg');
   const owner = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL ?? 'postgres://m2office:m2office@localhost:3105/m2office' });
@@ -7098,6 +7098,63 @@ console.log('\n■ 158. 画像と動画の作成（入り切り・頼みから�
     register.body.screens?.length === 0 && sent.body.screens?.[0] === 'スモークの画面' && first.length === 1 && again.status === 200 && same.length === 1 && swapped.status === 200 && second.length === 1 && second[0].asset_id !== first[0].asset_id && assets.length >= 2 && assets.every((x) => x.thumb && x.ai_made === false)
       ? ok('サイネージに送ると、縦の画面には縦の画像をスケジュールの最後に足す。2 度送っても増えず、直したものは入れ替える（前の素材は残る）')
       : ng('サイネージに送れない', JSON.stringify({ register: register.body, sent: sent.body, first, same, swapped: swapped.body, second, assets }));
+
+    // 動画: 台本はすぐに返り、映像は後ろ（ワーカー）で描く。ffmpeg の無い機械では、理由を添えて止まる
+    const movie = await post('/v1/media', { request: 'スモークのメロンパンの動画を作って。1 個 380 円', kind: 'video', seconds: 15, sides: ['portrait'] });
+    const mw = movie.body.work;
+    const mv = movie.body.versions?.[0];
+    if (mw) made.push(mw.id);
+    const until = async (sec = 150) => {
+      for (let i = 0; i < sec; i++) {
+        const d = await call('a', `/v1/media/${mw?.id}`, {}, 'member');
+        const now = d.body.versions?.find((x) => x.id === d.body.work.currentVersionId);
+        if (!now || ['ready', 'failed'].includes(now.video?.state)) return now;
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+      return null;
+    };
+    const scenes = mv?.video?.script.scenes ?? [];
+    movie.status === 201 && mw.kind === 'video' && mv.video.state === 'waiting' && scenes.length >= 3 && scenes.at(-1).kind === 'end' && scenes.some((s) => s.number === '380') && !JSON.stringify(scenes).includes('期間')
+      ? ok('動画を頼むと、台本がすぐに返る（最後の場面は締め。書いていないことは足さない）') : ng('台本が返らない', JSON.stringify(movie).slice(0, 600));
+    const early = await post(`/v1/media/${mw?.id}/signage`, { screenIds: ['sgn-media'] });
+    const film = await until();
+    if (film?.video.state === 'failed' && /ffmpeg/.test(film.video.error ?? '')) {
+      ok(`動画を描く道具（ffmpeg）が無い機械では、理由を出して止まる（映像の確認は飛ばした: ${film.video.error}）`);
+    } else {
+      const url = `/v1/media/${mw?.id}/versions/${film?.id}/portrait`;
+      const get = (q = '', headers = {}) => fetch(`${API}${url}${q}`, { headers: { 'x-tenant': 'a', 'x-user': 'member@alpha.example.jp', ...headers } });
+      const part = await get('', { range: 'bytes=0-99' });
+      const head = Buffer.from(await part.arrayBuffer());
+      const saved = await get('?download=1');
+      await saved.body?.cancel();
+      // できあがった後に、覚えておいた画面へ送り、それから知らせる。知らせが届くまで待つ
+      let notes = [];
+      for (let i = 0; i < 20 && !notes.length; i++) {
+        ({ rows: notes } = await owner.query(`select kind, body from notifications where tenant_id = 't-alpha' and body like $1`, [`%${mw?.id}%`]));
+        if (!notes.length) await new Promise((r) => setTimeout(r, 1000));
+      }
+      const movies = async () => (await owner.query(`select e.asset_id from signage_entries e join signage_assets a on a.tenant_id = e.tenant_id and a.id = e.asset_id where e.tenant_id = 't-alpha' and e.screen_id = 'sgn-media' and a.kind = 'video'`)).rows;
+      const auto = await movies();
+      film?.video.state === 'ready' && early.status === 200 && early.body.later === true && auto.length === 1 && part.status === 206 && head.length === 100 && head.toString('latin1', 4, 8) === 'ftyp' && saved.headers.get('content-type') === 'video/mp4' && /attachment/.test(saved.headers.get('content-disposition') ?? '') && notes.length === 1 && notes[0].kind === 'media' && notes[0].body.includes('スモークの画面')
+        ? ok('映像はワーカーが描き、できたら本人に知らせる。途中から読め、名前を付けて保存できる。できる前に送ると覚えておき、できたら画面のスケジュールに足す')
+        : ng('動画ができない', JSON.stringify({ early, auto, part: part.status, saved: [...saved.headers], notes, state: film?.video.state }).slice(0, 900));
+
+      const toSignage = await post(`/v1/media/${mw?.id}/signage`, { screenIds: ['sgn-media'] });
+      const { rows: clips } = await owner.query(`select kind, duration_ms from signage_assets where tenant_id = 't-alpha' and name like 'スモークのメロンパン%' and kind = 'video'`);
+      toSignage.status === 200 && clips.length === 1 && Math.abs(clips[0].duration_ms - 15000) < 1500 && (await movies()).length === 1 ? ok('動画をサイネージに送ると、素材に入る。もう一度送っても、スケジュールに増えない') : ng('動画を送れない', JSON.stringify({ s: toSignage, clips, movies: await movies() }).slice(0, 500));
+
+      const solidAt = scenes.findIndex((s) => s.solid);
+      const outline = await call('a', `/v1/media/${mw?.id}/versions/${film?.id}/solid`, {}, 'member');
+      const junk = await fetch(`${API}/v1/media/${mw?.id}/versions/${film?.id}/solid/${solidAt}`, { method: 'POST', headers: { 'x-tenant': 'a', 'x-user': 'member@alpha.example.jp', 'content-type': 'video/mp4' }, body: Buffer.from('not a movie') });
+      solidAt >= 0 && outline.status === 200 && outline.body.scenes.length >= 1 && Object.keys(outline.body.glyphs).length > 0 && junk.status === 400
+        ? ok('立体の文字の本格版を描く材料（動き・色・字の輪郭）を返し、映像でないものは受け取らない') : ng('立体の文字の材料が違う', JSON.stringify({ solidAt, o: outline.status, j: junk.status }));
+
+      const cut = scenes.map((s, from) => (from === 0 ? { from, head: '夕方のメロンパン' } : { from }));
+      const fixed = await call('a', `/v1/media/${mw?.id}/script`, { method: 'PATCH', body: JSON.stringify({ scenes: cut }) }, 'member');
+      const remade = await until();
+      fixed.status === 200 && fixed.body.versions?.[0]?.no === 2 && remade?.no === 2 && remade.video.state === 'ready' && remade.video.script.scenes[0].head === '夕方のメロンパン'
+        ? ok('台本を直すと、新しい版として描き直す') : ng('台本を直せない', JSON.stringify({ f: fixed.status, r: remade?.video?.state, e: remade?.video?.error }));
+    }
 
     const limitBad = await call('a', '/v1/admin/extensions/media-studio/settings', { method: 'PUT', body: JSON.stringify({ monthlyImages: -1 }) });
     const limit = await call('a', '/v1/admin/extensions/media-studio/settings', { method: 'PUT', body: JSON.stringify({ monthlyImages: 50 }) });

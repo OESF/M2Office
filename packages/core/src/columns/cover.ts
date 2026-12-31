@@ -121,18 +121,7 @@ export const widthOf = (s: string) => [...s].reduce((n, ch) => n + charWidth(ch)
  * 文を、1 行の字数（全角 1・半角 0.55 で数える）の目安で、言葉の切れ目で割る。お知らせのサイネージの画面の 1 枚でも使う。
  */
 export function wrapAt(text: string, perLine: number): string[] {
-  const words: string[] = [];
-  let before = '';
-  for (const { segment } of new Intl.Segmenter('ja', { granularity: 'word' }).segment(text)) {
-    const last = words.length - 1;
-    // 句読点・空白・助詞（「の」「を」など）は前の言葉に付ける（行の頭に置かない）。「お」「ご」は次の言葉に付ける
-    const joined = NO_START.test(segment) || /^\s+$/.test(segment) || PARTICLE.test(segment) || /^[おご]$/.test(before)
-      // 助詞の後ではない、ひらがなだけの続きは、動きの終わりとみなす（「そろい／ました」「営業／しております」と割らない）
-      || (/^[ぁ-ん]+$/.test(segment) && !/^[おご]$/.test(segment) && /[ぁ-んァ-ヶー一-龠々]$/.test(before) && (segment.length === 1 || !PARTICLE.test(before)));
-    if (last >= 0 && joined && (widthOf(words[last]! + segment) <= perLine || !/^[ぁ-ん]+$/.test(segment) || PARTICLE.test(segment))) words[last] += segment;
-    else words.push(segment);
-    before = segment;
-  }
+  const words = wordPieces(text, perLine);
   // 1 行に収まらない言葉は字で割る
   const pieces = words.flatMap((w) => (widthOf(w) <= perLine ? [w] : wrapChars(w, perLine)));
   const total = widthOf(text);
@@ -152,6 +141,23 @@ export function wrapAt(text: string, perLine: number): string[] {
   }
   if (cur.trim()) lines.push(cur.trimEnd());
   return lines;
+}
+
+/** 文を、行を替えてよい所で分けた言葉の並びにする（句読点・助詞・動きの終わりは、前の言葉に付ける）。 */
+export function wordPieces(text: string, perLine: number): string[] {
+  const words: string[] = [];
+  let before = '';
+  for (const { segment } of new Intl.Segmenter('ja', { granularity: 'word' }).segment(text)) {
+    const last = words.length - 1;
+    // 句読点・空白・助詞（「の」「を」など）は前の言葉に付ける（行の頭に置かない）。「お」「ご」は次の言葉に付ける
+    const joined = NO_START.test(segment) || /^\s+$/.test(segment) || PARTICLE.test(segment) || /^[おご]$/.test(before)
+      // 助詞の後ではない、ひらがなだけの続きは、動きの終わりとみなす（「そろい／ました」「営業／しております」と割らない）
+      || (/^[ぁ-ん]+$/.test(segment) && !/^[おご]$/.test(segment) && /[ぁ-んァ-ヶー一-龠々]$/.test(before) && (segment.length === 1 || !PARTICLE.test(before)));
+    if (last >= 0 && joined && (widthOf(words[last]! + segment) <= perLine || !/^[ぁ-ん]+$/.test(segment) || PARTICLE.test(segment))) words[last] += segment;
+    else words.push(segment);
+    before = segment;
+  }
+  return words;
 }
 
 /** 字で割る（言葉が 1 行に収まらないとき）。 */

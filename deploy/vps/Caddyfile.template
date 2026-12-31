@@ -51,7 +51,7 @@
 			Include @crs-setup.conf.example
 			SecRule REQUEST_FILENAME "@rx ^/v1/(?:ops/auth/callback|oauth/[a-z-]+/(?:login-)?callback)$" "id:10010,phase:1,pass,nolog,ctl:ruleRemoveTargetByTag=OWASP_CRS;ARGS:scope"
 			SecAction "id:10011,phase:1,pass,nolog,t:none,setvar:'tx.allowed_methods=GET HEAD POST OPTIONS PUT PATCH DELETE'"
-			SecRule REQUEST_FILENAME "@rx ^/v1/(?:accounting/(?:accounts/read|opening/read|banks/[^/]+/statement|vouchers)|admin/extensions/(?:import|signage/sounds|web-columns/bgm)|cards|columns/[^/]+/photos|expense-entry/receipts|expenses/receipts|files|files/recordings/[^/]+/parts/[0-9]+|library/items|memos/audio|reception/image|signage/assets|signage/assets/[^/]+/thumbnail)$" "id:10012,phase:1,pass,nolog,t:none,ctl:requestBodyAccess=Off,ctl:ruleRemoveById=920420"
+			SecRule REQUEST_FILENAME "@rx ^/v1/(?:accounting/(?:accounts/read|opening/read|banks/[^/]+/statement|vouchers)|admin/extensions/(?:import|signage/sounds|web-columns/bgm)|cards|columns/[^/]+/photos|expense-entry/receipts|expenses/receipts|files|files/recordings/[^/]+/parts/[0-9]+|library/items|media/[^/]+/versions/[^/]+/solid/[0-9]+|memos/audio|reception/image|signage/assets|signage/assets/[^/]+/thumbnail)$" "id:10012,phase:1,pass,nolog,t:none,ctl:requestBodyAccess=Off,ctl:ruleRemoveById=920420"
 			SecRule REQUEST_HEADERS:Content-Type "!@rx ^(?:application/(?:json|x-www-form-urlencoded|(?:soap\+)?xml|[a-z0-9.-]+\+json)|multipart/form-data|text/xml)(?:[\s;]|$)" "id:10013,phase:1,pass,nolog,t:none,t:lowercase,ctl:requestBodyAccess=Off"
 			SecRule REQUEST_FILENAME "@rx ^/v1/hooks/calls/" "id:10014,phase:1,pass,nolog,t:none,ctl:ruleRemoveById=920420"
 			Include @owasp_crs/*.conf

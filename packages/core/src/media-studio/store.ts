@@ -6,23 +6,47 @@
 
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
-import type { MediaSent, MediaSide, MediaVersion, MediaWork } from '@m2office/shared';
+import type { ColumnImageStyle, MediaSent, MediaSide, MediaVersion, MediaVideo, MediaWork } from '@m2office/shared';
 import { createPool } from '../repository/pool.js';
 
 /** 置き場のもの（作った人の名前は持たない）。 */
 export type StoredWork = Omit<MediaWork, 'createdByName'>;
 
-/** 置き場の版。`parts` は向きごとに使った部品、`scene` は描いた情景（描き直すときに使う）。 */
-export type StoredMediaVersion = MediaVersion & { parts: Partial<Record<MediaSide, string>>; scene: string };
+/** 動画を作るのに使う部品。画面には返さない。 */
+export interface MediaFilm {
+  /** 絵の作風 */
+  style: ColumnImageStyle;
+  /** 医療・健康の内容か */
+  health: boolean;
+  /** 渡された写真の部品（順に使う） */
+  photos: string[];
+  /** 場面ごとの、本格版の映像の部品（台本の場面と同じ並び。無ければ空文字） */
+  clips: string[];
+}
+
+/** 置き場の版。`parts` は向きごとに使った部品、`scene` は描いた情景（描き直すときに使う）、`film` は動画の部品（画像なら `null`）。 */
+export type StoredMediaVersion = MediaVersion & { parts: Partial<Record<MediaSide, string>>; scene: string; film: MediaFilm | null };
+
+/** 作っている動画の版を書き換えるもの。 */
+export interface MediaVideoPatch {
+  video?: Partial<MediaVideo>;
+  film?: MediaFilm;
+  notes?: string[];
+  costJpy?: number;
+  art?: MediaVersion['art'];
+}
 
 /** 新しい版。 */
 export type NewMediaVersion = Omit<StoredMediaVersion, 'no' | 'createdAt'>;
 
+/** 部品の種類。描いた絵・渡された写真・読み上げの音・作る人のパソコンで描いた映像。 */
+export type MediaPartKind = 'image' | 'photo' | 'speech' | 'clip';
+
 /** 部品 1 つ。`ok` が false なら、描けなかったか、確かめで使わなかった回。 */
 export interface MediaPart {
   id: string;
-  kind: 'image' | 'photo';
-  /** 同じ頼みの絵を見分ける印 */
+  kind: MediaPartKind;
+  /** 同じ頼みの絵と読み上げを見分ける印 */
   promptKey: string;
   mime: string;
   ok: boolean;
@@ -46,10 +70,22 @@ export interface MediaStudioStore {
   /** 版に向きを足したときに書き直す。 */
   setSides(tenantId: string, versionId: string, v: Pick<StoredMediaVersion, 'sides' | 'parts' | 'costJpy' | 'notes'>): Promise<void>;
   deleteVersion(tenantId: string, id: string): Promise<void>;
+  /**
+   * 作るのを待っている動画の版を 1 つ受け持つ（作っている途中で止まったままのものは、`staleBefore` より前なら受け持ち直す）。
+   *
+   * @returns 受け持った版と、受け持った回数。無ければ `null`
+   */
+  claimVideo(tenantId: string, staleBefore: string): Promise<{ version: StoredMediaVersion; tries: number } | null>;
+  /**
+   * 動画の版の中身を書き換える。作っている間は、受け持っている印も新しくする。
+   *
+   * @returns 版がまだあるか（作っている途中で削除されたら false）
+   */
+  setVideo(tenantId: string, versionId: string, patch: MediaVideoPatch): Promise<boolean>;
   addPart(tenantId: string, p: MediaPart): Promise<void>;
   getPart(tenantId: string, id: string): Promise<MediaPart | null>;
-  /** 同じ頼みで描いた、使える絵。 */
-  findPart(tenantId: string, promptKey: string): Promise<MediaPart | null>;
+  /** 同じ頼みで作った、使える絵か読み上げ。 */
+  findPart(tenantId: string, promptKey: string, kind?: MediaPartKind): Promise<MediaPart | null>;
   /** 使った日時を、いまにする。 */
   touchPart(tenantId: string, id: string): Promise<void>;
   /** `since` から後に絵を描いた回数（使わなかった回も数える。月の上限）。 */
@@ -61,24 +97,25 @@ export interface MediaStudioStore {
 const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : new Date(String(v ?? '')).toISOString());
 
 interface WorkRow {
-  id: string; kind: 'image'; title: string; request: string; current_version_id: string; sent: MediaSent[] | null; created_by: string; created_at: unknown; updated_at: unknown;
+  id: string; kind: MediaWork['kind']; title: string; request: string; current_version_id: string; sent: MediaSent[] | null; created_by: string; created_at: unknown; updated_at: unknown;
 }
-type Body = Pick<MediaVersion, 'text' | 'look' | 'color' | 'art' | 'style' | 'sides' | 'notes'>;
+type Body = Pick<MediaVersion, 'text' | 'look' | 'color' | 'art' | 'style' | 'sides' | 'notes'> & { video?: MediaVideo | null; film?: MediaFilm | null };
 interface VersionRow {
   id: string; work_id: string; no: number; body: Body; parts: StoredMediaVersion['parts'] | null; scene: string; instruction: string; cost_jpy: string | number; created_by: string; created_at: unknown;
+  state: MediaVideo['state']; tries: number;
 }
-interface PartRow { id: string; kind: 'image' | 'photo'; prompt_key: string; mime: string; ok: boolean }
+interface PartRow { id: string; kind: MediaPartKind; prompt_key: string; mime: string; ok: boolean }
 
 const toWork = (r: WorkRow): StoredWork => ({
   id: r.id, kind: r.kind, title: r.title, request: r.request, currentVersionId: r.current_version_id, sent: r.sent ?? [],
   createdBy: r.created_by, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at),
 });
 const toVersion = (r: VersionRow): StoredMediaVersion => ({
-  id: r.id, workId: r.work_id, no: r.no, ...r.body, parts: r.parts ?? {}, scene: r.scene, instruction: r.instruction, costJpy: Number(r.cost_jpy),
+  id: r.id, workId: r.work_id, no: r.no, ...r.body, video: r.body.video ? { ...r.body.video, state: r.state } : null, film: r.body.film ?? null, parts: r.parts ?? {}, scene: r.scene, instruction: r.instruction, costJpy: Number(r.cost_jpy),
   createdBy: r.created_by, createdAt: iso(r.created_at),
 });
 const toPart = (r: PartRow): MediaPart => ({ id: r.id, kind: r.kind, promptKey: r.prompt_key, mime: r.mime, ok: r.ok });
-const bodyOf = (v: NewMediaVersion): Body => ({ text: v.text, look: v.look, color: v.color, art: v.art, style: v.style, sides: v.sides, notes: v.notes });
+const bodyOf = (v: NewMediaVersion): Body => ({ text: v.text, look: v.look, color: v.color, art: v.art, style: v.style, sides: v.sides, notes: v.notes, ...(v.video ? { video: v.video, film: v.film } : {}) });
 
 /** PostgreSQL の置き場。会社ごとに `app.tenant_id` を入れて行単位の制限を効かせる。 */
 export class PostgresMediaStudioStore implements MediaStudioStore {
@@ -130,9 +167,9 @@ export class PostgresMediaStudioStore implements MediaStudioStore {
   }
 
   private async insertVersion(q: (text: string, params: unknown[]) => Promise<unknown>, tenantId: string, v: NewMediaVersion): Promise<void> {
-    await q(`insert into media_versions (id, tenant_id, work_id, no, body, parts, scene, instruction, cost_jpy, created_by)
-      values ($1, $2, $3, (select coalesce(max(no), 0) + 1 from media_versions where tenant_id = $2 and work_id = $3), $4, $5, $6, $7, $8, $9)`,
-    [v.id, tenantId, v.workId, JSON.stringify(bodyOf(v)), JSON.stringify(v.parts), v.scene, v.instruction, v.costJpy, v.createdBy]);
+    await q(`insert into media_versions (id, tenant_id, work_id, no, body, parts, scene, instruction, cost_jpy, created_by, state)
+      values ($1, $2, $3, (select coalesce(max(no), 0) + 1 from media_versions where tenant_id = $2 and work_id = $3), $4, $5, $6, $7, $8, $9, $10)`,
+    [v.id, tenantId, v.workId, JSON.stringify(bodyOf(v)), JSON.stringify(v.parts), v.scene, v.instruction, v.costJpy, v.createdBy, v.video?.state ?? 'ready']);
   }
 
   async update(tenantId: string, id: string, patch: Partial<Pick<StoredWork, 'title' | 'currentVersionId' | 'sent'>>): Promise<void> {
@@ -169,6 +206,22 @@ export class PostgresMediaStudioStore implements MediaStudioStore {
     await this.q(tenantId, `delete from media_versions where tenant_id = $1 and id = $2`, [tenantId, id]);
   }
 
+  async claimVideo(tenantId: string, staleBefore: string): Promise<{ version: StoredMediaVersion; tries: number } | null> {
+    const rows = await this.q<VersionRow>(tenantId, `update media_versions set state = 'making', claimed_at = now(), tries = tries + 1 where tenant_id = $1 and id = (
+        select id from media_versions where tenant_id = $1 and (state = 'waiting' or (state = 'making' and claimed_at < $2)) order by created_at limit 1 for update skip locked)
+      returning *`, [tenantId, staleBefore]);
+    return rows[0] ? { version: toVersion(rows[0]), tries: rows[0].tries } : null;
+  }
+
+  async setVideo(tenantId: string, versionId: string, p: MediaVideoPatch): Promise<boolean> {
+    const { state, ...video } = p.video ?? {};
+    const rest = { ...(p.film ? { film: p.film } : {}), ...(p.notes ? { notes: p.notes } : {}), ...(p.art ? { art: p.art } : {}) };
+    const rows = await this.q<{ id: string }>(tenantId, `update media_versions set body = body || jsonb_build_object('video', (body -> 'video') || $3::jsonb) || $4::jsonb,
+        state = coalesce($5, state), cost_jpy = coalesce($6, cost_jpy), claimed_at = now()
+      where tenant_id = $1 and id = $2 returning id`, [tenantId, versionId, JSON.stringify(video), JSON.stringify(rest), state ?? null, p.costJpy ?? null]);
+    return rows.length > 0;
+  }
+
   async addPart(tenantId: string, p: MediaPart): Promise<void> {
     await this.q(tenantId, `insert into media_parts (id, tenant_id, kind, prompt_key, mime, ok) values ($1, $2, $3, $4, $5, $6)`, [p.id, tenantId, p.kind, p.promptKey, p.mime, p.ok]);
   }
@@ -178,8 +231,8 @@ export class PostgresMediaStudioStore implements MediaStudioStore {
     return rows[0] ? toPart(rows[0]) : null;
   }
 
-  async findPart(tenantId: string, promptKey: string): Promise<MediaPart | null> {
-    const rows = await this.q<PartRow>(tenantId, `select * from media_parts where tenant_id = $1 and kind = 'image' and prompt_key = $2 and ok order by created_at desc limit 1`, [tenantId, promptKey]);
+  async findPart(tenantId: string, promptKey: string, kind: MediaPartKind = 'image'): Promise<MediaPart | null> {
+    const rows = await this.q<PartRow>(tenantId, `select * from media_parts where tenant_id = $1 and kind = $3 and prompt_key = $2 and ok order by created_at desc limit 1`, [tenantId, promptKey, kind]);
     return rows[0] ? toPart(rows[0]) : null;
   }
 
@@ -201,6 +254,7 @@ export class PostgresMediaStudioStore implements MediaStudioStore {
 export class MemoryMediaStudioStore implements MediaStudioStore {
   readonly works = new Map<string, StoredWork & { tenantId: string }>();
   readonly versionRows = new Map<string, StoredMediaVersion & { tenantId: string }>();
+  private readonly claims = new Map<string, { at: string; tries: number }>();
   readonly parts = new Map<string, MediaPart & { tenantId: string; createdAt: string; lastUsedAt: string }>();
   private clock = 0;
   now: () => Date = () => new Date(Date.now() + this.clock++);
@@ -261,6 +315,26 @@ export class MemoryMediaStudioStore implements MediaStudioStore {
     if (this.versionRows.get(id)?.tenantId === tenantId) this.versionRows.delete(id);
   }
 
+  async claimVideo(tenantId: string, staleBefore: string): Promise<{ version: StoredMediaVersion; tries: number } | null> {
+    const v = [...this.versionRows.values()].find((x) => x.tenantId === tenantId && x.video && (x.video.state === 'waiting' || (x.video.state === 'making' && (this.claims.get(x.id)?.at ?? '') < staleBefore)));
+    if (!v) return null;
+    v.video = { ...v.video!, state: 'making' };
+    const tries = (this.claims.get(v.id)?.tries ?? 0) + 1;
+    this.claims.set(v.id, { at: this.now().toISOString(), tries });
+    const { tenantId: _t, ...version } = v;
+    return { version: structuredClone(version), tries };
+  }
+
+  async setVideo(tenantId: string, versionId: string, p: MediaVideoPatch): Promise<boolean> {
+    const v = this.versionRows.get(versionId);
+    if (v?.tenantId !== tenantId || !v.video) return false;
+    const { video, ...rest } = p;
+    this.versionRows.set(versionId, structuredClone({ ...v, ...Object.fromEntries(Object.entries(rest).filter(([, x]) => x !== undefined)), video: { ...v.video, ...video } }));
+    const c = this.claims.get(versionId);
+    if (c) c.at = this.now().toISOString();
+    return true;
+  }
+
   async addPart(tenantId: string, p: MediaPart): Promise<void> {
     const at = this.now().toISOString();
     this.parts.set(p.id, { ...p, tenantId, createdAt: at, lastUsedAt: at });
@@ -275,8 +349,8 @@ export class MemoryMediaStudioStore implements MediaStudioStore {
     return this.part(tenantId, (p) => p.id === id);
   }
 
-  async findPart(tenantId: string, promptKey: string): Promise<MediaPart | null> {
-    return this.part(tenantId, (p) => p.kind === 'image' && p.promptKey === promptKey);
+  async findPart(tenantId: string, promptKey: string, kind: MediaPartKind = 'image'): Promise<MediaPart | null> {
+    return this.part(tenantId, (p) => p.kind === kind && p.promptKey === promptKey);
   }
 
   async touchPart(tenantId: string, id: string): Promise<void> {

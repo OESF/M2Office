@@ -497,6 +497,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
    * 返る音は 24 kHz・モノラル・16 ビットの PCM（`audio/L16`）か WAV。PCM なら WAV に包んで返す。音が返らなければ `null`
    */
   async generateSpeech(req: LlmSpeechRequest): Promise<{ wav: Uint8Array; durationMs: number } | null> {
+    if (req.style) return this.speakWithStyle(req, req.style);
     const base = this.baseUrl.replace(/\/openai\/?$/, '');
     const res = await fetch(`${base}/models/${encodeURIComponent(req.model)}:generateContent`, {
       ...aiWait(),
@@ -518,6 +519,36 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     const mime = (part.inlineData.mimeType ?? '').toLowerCase();
     const rate = Number(/rate=(\d+)/.exec(mime)?.[1] ?? 24_000);
     const wav = mime.includes('wav') ? bytes : pcmToWav(bytes, rate, 1);
+    return { wav, durationMs: wavDurationMs(wav) };
+  }
+
+  /**
+   * 読み方を付けて読み上げる（仕様書 第64.9節）。
+   *
+   * @remarks 読み方は文に混ぜず、`speech_metadata` の `style` で渡す（混ぜると、読み方まで声に出して読む）。`store: false` で、文と声を Google に残さない
+   */
+  private async speakWithStyle(req: LlmSpeechRequest, style: string): Promise<{ wav: Uint8Array; durationMs: number } | null> {
+    const res = await fetch(`${this.baseUrl.replace(/\/openai\/?$/, '')}/interactions`, {
+      ...aiWait(),
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': this.apiKey },
+      body: JSON.stringify({
+        model: req.model,
+        input: [{ type: 'user_input', content: [{ type: 'text', text: req.text, annotations: [{ type: 'speech_metadata', style }] }] }],
+        response_format: { type: 'audio' },
+        generation_config: { speech_config: [{ voice: req.voice }] },
+        store: false,
+      }),
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      throw new LlmRequestError(`読み上げを作れませんでした (${res.status}${googleReason(body)})`, body);
+    }
+    const json = (await res.json()) as { steps?: { content?: { type?: string; data?: string }[] }[] };
+    const audio = (json.steps ?? []).flatMap((s) => s.content ?? []).find((c) => c.type === 'audio' && c.data);
+    if (!audio?.data) return null;
+    const bytes = new Uint8Array(Buffer.from(audio.data, 'base64'));
+    const wav = Buffer.from(bytes.subarray(0, 4)).toString('latin1') === 'RIFF' ? bytes : pcmToWav(bytes, 24_000, 1);
     return { wav, durationMs: wavDurationMs(wav) };
   }
 

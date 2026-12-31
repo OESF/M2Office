@@ -593,7 +593,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
     // ナレッジの整理（仕様書 第44章）。会社で入れていて利用範囲の人にだけ出す
     ...(me.library ? [{ id: LIBRARY_EXTENSION_ID, name: 'ナレッジの整理', description: 'メールの添付や PC のファイルを集め、AI が整理してつながる知識にする', icon: 'folder' as IconName, agent: null }] : []),
     // 販促物の作成（仕様書 第41章）。会社で入れていて利用範囲の人にだけ出す
-    ...(me.mediaStudio ? [{ id: MEDIA_STUDIO_EXTENSION_ID, name: '画像と動画の作成', description: '画面に映す画像を、頼むだけで作ってサイネージに送る', icon: 'slides' as IconName, agent: null }] : []),
+    ...(me.mediaStudio ? [{ id: MEDIA_STUDIO_EXTENSION_ID, name: '画像と動画の作成', description: '画面に映す画像と動画を、頼むだけで作ってサイネージに送る', icon: 'slides' as IconName, agent: null }] : []),
     ...(me.printDesigns ? [{ id: PRINT_DESIGNS_EXTENSION_ID, name: '販促物の作成', description: 'ポップ・チラシ・パンフレット・案内・ポスターを、頼むだけで作る', icon: 'slides' as IconName, agent: null }] : []),
     ...(me.decisions ? [{ id: DECISIONS_EXTENSION_ID, name: '意思決定支援', description: '経営の判断について、慎重と推進の AI が社内の材料で討論し、見立てと論点を報告する', icon: 'report' as IconName, agent: null }] : []),
     // サイトの更新（仕様書 第45章）。会社で入れていて利用範囲の人にだけ出す

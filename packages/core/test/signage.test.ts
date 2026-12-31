@@ -43,7 +43,7 @@ const reader = (b: Buffer) => async (o: number, l: number) => new Uint8Array(b.s
 
 test('MP4: 映像の箱の H.264・長さ・縦横を読む（moov が後ろにあっても）', async () => {
   const a = mp4();
-  assert.deepEqual(await readMp4(reader(a), a.length), { ok: true, codec: 'avc1', durationMs: 5000, width: 1280, height: 720 });
+  assert.deepEqual(await readMp4(reader(a), a.length), { ok: true, codec: 'avc1', durationMs: 5000, width: 1280, height: 720, frames: 0 });
   const b = mp4('avc3', 1080, 1920, 12_345, true);
   const r = await readMp4(reader(b), b.length);
   assert.ok(r.ok && r.codec === 'avc3' && r.durationMs === 12_345 && r.width === 1080 && r.height === 1920, '後ろの moov・縦の動画');

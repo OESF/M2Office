@@ -18,7 +18,7 @@ import type { BkSoleAnswers, BkSoleChecks, BkSoleStatementView } from '@m2office
 import type { Project, ProjectAlert, ProjectCalendarChoice, ProjectEvent, ProjectForEmployee, ProjectImpact, ProjectLink, ProjectLinkedInfo, ProjectMember, ProjectPartner, ProjectStatus, ProjectTask, ProjectTaskRef, ProjectTaskStatus, ProjectVisibility } from '@m2office/shared';
 import type { AnyCompanyRuleKind, CompanyRuleAnswer, CompanyRuleDocKind, CompanyRuleDraftView, CompanyRuleReading, CompanyRulesOverview, RuleTermsCheck, WorkRulesForm } from '@m2office/shared';
 import type { ExportExternalView, ExportOptionsView, ExportRequest, ExportResultView, ExportSourceKind } from '@m2office/shared';
-import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint, RunQueueReport, NodeSecurityNotice, DeliveryView, DataRecipient, InventoryMarketCheck, InventoryUsageRow, InventoryWeeklyUsage, CardCorners, CardEnglish, LibraryFacets, LibraryItem, LibraryGraph, LibraryItemPage, LibraryItemView, LibraryMailState, LibraryProgress, LibraryShareScope, MediaScreen, MediaSide, MediaText, MediaVersion, MediaWork, MediaWorkDetail, PrintDesign, PrintDesignDetailView, PrintKind, PrintSize, PrintState,
+import type { RuntimeEnvironment, RuntimeNetTotal, RuntimeSampleDays, RuntimeSamplePoint, RunQueueReport, NodeSecurityNotice, DeliveryView, DataRecipient, InventoryMarketCheck, InventoryUsageRow, InventoryWeeklyUsage, CardCorners, CardEnglish, LibraryFacets, LibraryItem, LibraryGraph, LibraryItemPage, LibraryItemView, LibraryMailState, LibraryProgress, LibraryShareScope, MediaKind, MediaScreen, MediaScriptPatch, MediaSeconds, MediaSide, MediaSolidWork, MediaText, MediaVersion, MediaWork, MediaWorkDetail, PrintDesign, PrintDesignDetailView, PrintKind, PrintSize, PrintState,
   Approval, Artifact, Brief, InventoryOrder, Notification, Run, RunStep, Schedule, ScheduleRule, Tenant,
   TenantSettings, User, UserSettings, CardFields, Contact, ContactChange, ContactScope,
   InventoryItem, InventoryItemKind, InventoryItemView, InventoryLocation, InventoryMove, InventoryMoveKind, InventoryOutPurpose, InventorySettings, InventoryStockRow, InventoryTaxReview,
@@ -3176,18 +3176,26 @@ export const api = {
   /** 画像と動画の作成（仕様書 第64章）。 */
   media: {
     /** 一覧（新しく直した順）の 1 ページと、今月描いた絵の数・上限・1 枚の費用の目安。 */
-    list: (offset = 0) => call<{ items: (MediaWork & { version: MediaVersion | null })[]; total: number; usage: { used: number; limit: number; imageJpy: number } }>(`/media${offset ? `?offset=${offset}` : ''}`),
+    list: (offset = 0) => call<{ items: (MediaWork & { version: MediaVersion | null })[]; total: number; usage: { used: number; limit: number; imageJpy: number }; noVideo: string | null }>(`/media${offset ? `?offset=${offset}` : ''}`),
     /** 1 つと版、送れる画面（サイネージを使えなければ null）。 */
-    get: (id: string) => call<MediaWorkDetail & { screens: MediaScreen[] | null; usage: { used: number; limit: number; imageJpy: number }; admin: boolean }>(`/media/${encodeURIComponent(id)}`),
-    create: (input: { request: string; sides?: MediaSide[]; photoFileId?: string }) => call<MediaWorkDetail>('/media', { method: 'POST', body: JSON.stringify(input) }),
+    get: (id: string) => call<MediaWorkDetail & { screens: MediaScreen[] | null; usage: { used: number; limit: number; imageJpy: number }; tracks: { id: string; name: string }[]; admin: boolean }>(`/media/${encodeURIComponent(id)}`),
+    create: (input: { request: string; sides?: MediaSide[]; photoFileIds?: string[]; kind?: MediaKind; seconds?: MediaSeconds }) => call<MediaWorkDetail>('/media', { method: 'POST', body: JSON.stringify(input) }),
     /** 会話で直す（新しい版になる）。 */
     revise: (id: string, instruction: string, photoFileId?: string) => call<MediaWorkDetail>(`/media/${encodeURIComponent(id)}/revise`, { method: 'POST', body: JSON.stringify({ instruction, ...(photoFileId ? { photoFileId } : {}) }) }),
     /** 字をその場で直す（新しい版になる）。 */
     editText: (id: string, text: MediaText) => call<MediaWorkDetail>(`/media/${encodeURIComponent(id)}/text`, { method: 'PATCH', body: JSON.stringify(text) }),
+    /** 動画の台本をその場で直す（新しい版になり、後ろで描き直す）。書かなかった場面は消える。 */
+    editScript: (id: string, patch: MediaScriptPatch) => call<MediaWorkDetail>(`/media/${encodeURIComponent(id)}/script`, { method: 'PATCH', body: JSON.stringify(patch) }),
+    /** 立体の文字の本格版を描くのに要るもの。 */
+    solid: (id: string, versionId: string) => call<MediaSolidWork>(`/media/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}/solid`),
+    /** 描いた 1 場面を渡す（MP4）。 */
+    sendSolid: (id: string, versionId: string, index: number, mp4: Uint8Array) => call<{ partId: string }>(`/media/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}/solid/${index}`, { method: 'POST', body: mp4 as unknown as BodyInit, headers: { 'content-type': 'video/mp4' } }),
+    /** 渡した場面で、本格版を組み直す（新しい版になる）。 */
+    polish: (id: string, versionId: string, clips: Record<string, string>) => call<MediaWorkDetail>(`/media/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}/polish`, { method: 'POST', body: JSON.stringify({ clips }) }),
     restore: (id: string, versionId: string) => call<MediaWorkDetail>(`/media/${encodeURIComponent(id)}/restore`, { method: 'POST', body: JSON.stringify({ versionId }) }),
     rename: (id: string, title: string) => call<{ ok: true }>(`/media/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ title }) }),
     /** サイネージに送る（`screenIds` が空なら、素材に登録するだけ）。 */
-    send: (id: string, input: { screenIds: string[]; replace: boolean }) => call<{ screens: string[]; problems: string[] }>(`/media/${encodeURIComponent(id)}/signage`, { method: 'POST', body: JSON.stringify(input) }),
+    send: (id: string, input: { screenIds: string[]; replace: boolean }) => call<{ screens: string[]; problems: string[]; later?: boolean }>(`/media/${encodeURIComponent(id)}/signage`, { method: 'POST', body: JSON.stringify(input) }),
     remove: (id: string) => call<{ ok: true }>(`/media/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     imageUrl: (id: string, versionId: string, side: MediaSide, opts: { small?: boolean } = {}) => `/v1/media/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}/${side}${opts.small ? '?small=1' : ''}`,
   },

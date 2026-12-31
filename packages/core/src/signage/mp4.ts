@@ -11,7 +11,7 @@ export type ReadAt = (offset: number, length: number) => Promise<Uint8Array>;
 
 /** 読んだ結果。 */
 export type Mp4Info =
-  | { ok: true; codec: string; durationMs: number; width: number; height: number }
+  | { ok: true; codec: string; durationMs: number; width: number; height: number; /** 映像のコマの数（読めなければ 0） */ frames: number }
   | { ok: false; reason: string };
 
 /** H.264 の見本の種類（`avc1`・`avc3`）。 */
@@ -73,6 +73,7 @@ export async function readMp4(read: ReadAt, total: number): Promise<Mp4Info> {
   let codec = '';
   let width = 0;
   let height = 0;
+  let frames = 0;
   // 記憶の上の moov を、箱ごとにたどる
   const walk = (from: number, to: number, inVideo: boolean) => {
     let at = from;
@@ -103,6 +104,9 @@ export async function readMp4(read: ReadAt, total: number): Promise<Mp4Info> {
           width = u16(bytes, entry + 32);
           height = u16(bytes, entry + 34);
         }
+      } else if (k.type === 'stsz' && video && !frames) {
+        // stsz: 版と印（4）・決まった大きさ（4）・コマの数（4）
+        if (k.body + 12 <= k.end) frames = u32(bytes, k.body + 8);
       } else if (CONTAINERS.has(k.type)) {
         walk(k.body, k.end, video);
       }
@@ -115,5 +119,5 @@ export async function readMp4(read: ReadAt, total: number): Promise<Mp4Info> {
   if (!codec) return { ok: false, reason: '映像が入っていません' };
   if (!H264.has(codec)) return { ok: false, reason: `映像の形式が H.264 ではありません（${codec}）。H.264 の MP4 にして渡してください` };
   if (!timescale || !duration) return { ok: false, reason: '動画の長さを読めませんでした' };
-  return { ok: true, codec, durationMs: Math.round((duration / timescale) * 1000), width, height };
+  return { ok: true, codec, durationMs: Math.round((duration / timescale) * 1000), width, height, frames };
 }

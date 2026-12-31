@@ -1,17 +1,19 @@
 /**
- * @file 画像と動画の作成の画面（仕様書 第64.15節）。作ったものの一覧と作る欄／1 つの絵・字の直し・会話で直す・サイネージに送る・書き出し・版・削除。
+ * @file 画像と動画の作成の画面（仕様書 第64.15節）。作ったものの一覧と作る欄／1 つの絵か動画・字と台本の直し・会話で直す・本格的に仕上げる・サイネージに送る・書き出し・版・削除。
  *
  * 字は M2Office が組む。画面は API を経由するだけで、絵も API から読む。説明文は常に出さない（原則 u11）。
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  MEDIA_LIMITS, MEDIA_SIDES, MEDIA_TEXT_LABELS,
-  type MediaScreen, type MediaSide, type MediaText, type MediaVersion, type MediaWork, type MediaWorkDetail,
+  MEDIA_LIMITS, MEDIA_SECONDS, MEDIA_SIDES, MEDIA_TEXT_LABELS,
+  type MediaKind, type MediaScreen, type MediaSeconds, type MediaSide, type MediaText, type MediaVersion, type MediaWork, type MediaWorkDetail,
 } from '@m2office/shared';
 import { api, describeError, saveBlob } from './api.js';
 import { BackButton } from './back-button.js';
 import { Busy } from './components.js';
+import { ScriptEditor, VideoBox } from './MediaVideo.js';
+import { canPolish } from './media-solid-support.js';
 import { PAGE_SIZE, Pager } from './Pager.js';
 import { useBriefNote } from './save.js';
 
@@ -66,7 +68,7 @@ export function MediaStudio({ workId, onOpen, changeKey }: {
 
 /** 一覧と、作る欄。 */
 function WorkList({ onOpen, changeKey }: { onOpen: (id: string) => void; changeKey: string }) {
-  const [data, setData] = useState<{ items: (MediaWork & { version: MediaVersion | null })[]; total: number; usage: Usage } | null>(null);
+  const [data, setData] = useState<{ items: (MediaWork & { version: MediaVersion | null })[]; total: number; usage: Usage; noVideo: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(0);
   const load = useCallback(() => {
@@ -83,14 +85,16 @@ function WorkList({ onOpen, changeKey }: { onOpen: (id: string) => void; changeK
   if (!data) return <p className="muted">読み込み中…</p>;
   return (
     <div className="prd">
-      <CreateBox usage={data.usage} onCreated={onOpen} />
+      <CreateBox usage={data.usage} noVideo={!!data.noVideo} onCreated={onOpen} />
       <Pager page={page} total={data.total} onPage={setPage} />
       <ul className="prd-grid mds-grid">
         {data.items.map((w) => (
           <li key={w.id}>
             <button className="prd-tile card" onClick={() => onOpen(w.id)}>
-              {w.version?.sides[0] && <img src={api.media.imageUrl(w.id, w.version.id, w.version.sides[0], { small: true })} alt="" loading="lazy" />}
+              {w.version?.video && w.version.video.state !== 'ready' ? <span className="mds-tile-wait small">{w.version.video.state === 'failed' ? '作れませんでした' : '作っています…'}</span>
+                : w.version?.sides[0] && <img src={api.media.imageUrl(w.id, w.version.id, w.version.sides[0], { small: true })} alt="" loading="lazy" />}
               <span className="prd-tile-title">{w.title}</span>
+              {w.version?.video && <span className="badge">動画 {w.version.video.script.seconds} 秒</span>}
               <span className="small muted">{timeLabel(w.updatedAt)}{w.createdByName ? `・${w.createdByName}` : ''}</span>
               {w.sent.length > 0 && <span className="small">{w.sent.map((x) => x.screenName).join('・')}</span>}
             </button>
@@ -102,18 +106,24 @@ function WorkList({ onOpen, changeKey }: { onOpen: (id: string) => void; changeK
   );
 }
 
-/** 作る欄（頼みの文・写真・向き）。写真を使わないときだけ、AI の絵の費用の目安を出す。 */
-function CreateBox({ usage, onCreated }: { usage: Usage; onCreated: (id: string) => void }) {
+/** 作る欄（頼みの文・画像か動画か・向き・写真）。写真を使わないときだけ、AI の絵の費用の目安を出す。 */
+function CreateBox({ usage, noVideo, onCreated }: { usage: Usage; noVideo: boolean; onCreated: (id: string) => void }) {
   const [request, setRequest] = useState('');
   const [side, setSide] = useState<MediaSide | 'both' | ''>('');
-  const [photo, setPhoto] = useState<Photo | null>(null);
+  const [kind, setKind] = useState<MediaKind | ''>('');
+  const [seconds, setSeconds] = useState<MediaSeconds | ''>('');
+  const [photos, setPhotos] = useState<Photo[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const max = kind === 'image' ? 1 : MEDIA_LIMITS.photosMax;
+  const pictures = kind === 'video' ? MEDIA_SECONDS[seconds || 30].pictures : 1;
   const create = async () => {
     setBusy(true);
     setError(null);
     try {
-      const r = await api.media.create({ request: request.trim(), ...(side ? { sides: side === 'both' ? SIDES : [side] } : {}), ...(photo ? { photoFileId: photo.id } : {}) });
+      const r = await api.media.create({ request: request.trim(), ...(side ? { sides: side === 'both' ? SIDES : [side] } : {}), ...(photos.length ? { photoFileIds: photos.slice(0, max).map((p) => p.id) } : {}),
+        ...(kind ? { kind } : {}), ...(kind === 'video' && seconds ? { seconds } : {}),
+      });
       onCreated(r.work.id);
     } catch (e) {
       setError(describeError(e, '作れませんでした'));
@@ -122,16 +132,28 @@ function CreateBox({ usage, onCreated }: { usage: Usage; onCreated: (id: string)
   };
   return (
     <div className="prd-create card">
-      <textarea value={request} rows={2} maxLength={MEDIA_LIMITS.requestMax} disabled={busy} aria-label="作りたい画像"
+      <textarea value={request} rows={2} maxLength={MEDIA_LIMITS.requestMax} disabled={busy} aria-label="作りたい画像か動画"
         placeholder="例: 焼きたてメロンパンの画像。1 個 380 円、毎朝 10 時に焼き上がり" onChange={(e) => setRequest(e.target.value)} />
       <div className="row wrap">
+        <select value={kind} disabled={busy} aria-label="画像か動画か" onChange={(e) => { setKind(e.target.value as MediaKind | ''); if (side === 'both') setSide(''); }}>
+          <option value="">おまかせ</option>
+          <option value="image">画像</option>
+          <option value="video" disabled={noVideo}>{noVideo ? '動画（このサーバーでは作れません）' : '動画'}</option>
+        </select>
+        {kind === 'video' && (
+          <select value={seconds} disabled={busy} aria-label="動画の長さ" onChange={(e) => setSeconds((Number(e.target.value) || '') as MediaSeconds | '')}>
+            <option value="">長さはおまかせ</option>
+            {Object.keys(MEDIA_SECONDS).map((s) => <option key={s} value={s}>{s} 秒</option>)}
+          </select>
+        )}
         <select value={side} disabled={busy} aria-label="向き" onChange={(e) => setSide(e.target.value as MediaSide | 'both' | '')}>
           <option value="">画面の向きに合わせる</option>
           {SIDES.map((s) => <option key={s} value={s}>{MEDIA_SIDES[s].label}</option>)}
-          <option value="both">横と縦</option>
+          {kind !== 'video' && <option value="both">横と縦</option>}
         </select>
-        <PhotoButton photo={photo} onPhoto={setPhoto} disabled={busy} />
-        {!photo && <span className="small muted">約 {usage.imageJpy} 円・今月 {usage.used}/{usage.limit} 枚</span>}
+        {photos.slice(0, max).map((p) => <PhotoButton key={p.id} photo={p} onPhoto={() => setPhotos(photos.filter((x) => x.id !== p.id))} disabled={busy} />)}
+        {photos.length < max && <PhotoButton photo={null} onPhoto={(p) => { if (p) setPhotos([...photos, p]); }} disabled={busy} />}
+        {!photos.length && <span className="small muted">約 {usage.imageJpy * pictures} 円{kind === 'video' ? 'まで' : ''}・今月 {usage.used}/{usage.limit} 枚</span>}
         <button className="btn small" disabled={busy || !request.trim()} onClick={() => void create()}>{busy ? <Busy>作っています…</Busy> : '作る'}</button>
       </div>
       {error && <p className="error">{error}</p>}
@@ -141,14 +163,29 @@ function CreateBox({ usage, onCreated }: { usage: Usage; onCreated: (id: string)
 
 /** 作ったもの 1 つ。左に絵、右に中身、下に直す欄。 */
 function WorkView({ id, onBack, changeKey }: { id: string; onBack: () => void; changeKey: string }) {
-  const [data, setData] = useState<(MediaWorkDetail & { screens: MediaScreen[] | null; usage: Usage; admin: boolean }) | null>(null);
+  const [data, setData] = useState<(MediaWorkDetail & { screens: MediaScreen[] | null; usage: Usage; tracks: { id: string; name: string }[]; admin: boolean }) | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<Note>(null);
   const [side, setSide] = useState<MediaSide>('landscape');
   const [sending, setSending] = useState(false);
+  const [seek, setSeek] = useState<{ at: number } | null>(null);
+  const [able, setAble] = useState(false);
+  const stop = useRef<AbortController | null>(null);
   const load = useCallback(() => api.media.get(id).then((r) => { setData(r); setError(null); }).catch((e) => setError(describeError(e, '読めませんでした'))), [id]);
   useEffect(() => { void load(); }, [load, changeKey]);
+  const current = data?.versions.find((x) => x.id === data.work.currentVersionId);
+  const making = current?.video?.state === 'waiting' || current?.video?.state === 'making';
+  // 作っている間は、進み具合を読み直す
+  useEffect(() => {
+    if (!making) return undefined;
+    const timer = setInterval(() => { void load(); }, 3000);
+    return () => clearInterval(timer);
+  }, [making, load]);
+  const solid = current?.video?.state === 'ready' && !current.video.polished && current.video.script.scenes.some((s) => s.solid);
+  useEffect(() => { if (solid) void canPolish().then(setAble); }, [solid]);
+  // 画面を離れたら、描くのをやめる
+  useEffect(() => () => stop.current?.abort(), []);
 
   /** 操作して読み直す。うまくいったら true。 */
   const act = async (doing: string, f: () => Promise<unknown>, failed: string, done?: string): Promise<boolean> => {
@@ -174,6 +211,18 @@ function WorkView({ id, onBack, changeKey }: { id: string; onBack: () => void; c
   const shown = v.sides.includes(side) ? side : v.sides[0]!;
   const url = api.media.imageUrl(w.id, v.id, shown);
   const off = !!busy;
+  /** 立体の文字をこのパソコンで描いて、組み直しを頼む。 */
+  const polish = () => act('立体の文字を描いています…', async () => {
+    const { renderSolids } = await import('./media-solid.js');
+    const control = new AbortController();
+    stop.current = control;
+    const clips: Record<string, string> = {};
+    let shownAt = -1;
+    await renderSolids(await api.media.solid(w.id, v.id), async (index, mp4) => {
+      clips[index] = (await api.media.sendSolid(w.id, v.id, index, mp4)).partId;
+    }, (k) => { const p = Math.floor(k * 100); if (p !== shownAt) { shownAt = p; setBusy(`立体の文字を描いています… ${p}%`); } }, control.signal);
+    await api.media.polish(w.id, v.id, clips);
+  }, '仕上げられませんでした');
 
   return (
     <div className="prd prd-detail">
@@ -183,8 +232,10 @@ function WorkView({ id, onBack, changeKey }: { id: string; onBack: () => void; c
         <NoteText note={note} />
         <span className="row wrap mds-actions">
           {screens && <button className="btn small" disabled={off} aria-expanded={sending} onClick={() => setSending(!sending)}>サイネージに送る</button>}
-          <button className="btn ghost small" disabled={off} onClick={() => void act('書き出しています…', () => saveAs(url, `${w.title}_${MEDIA_SIDES[shown].label}`, 'jpeg'), '書き出せませんでした')}>JPEG で書き出す</button>
-          <button className="btn ghost small" disabled={off} onClick={() => void act('書き出しています…', () => saveAs(url, `${w.title}_${MEDIA_SIDES[shown].label}`, 'png'), '書き出せませんでした')}>PNG で書き出す</button>
+          {solid && able && <button className="btn small" disabled={off} onClick={() => void polish()}>本格的に仕上げる</button>}
+          {v.video ? v.video.state === 'ready' && <a className="btn ghost small" href={`${url}?download=1`} download>MP4 で書き出す</a> : (['jpeg', 'png'] as const).map((form) => (
+            <button key={form} className="btn ghost small" disabled={off} onClick={() => void act('書き出しています…', () => saveAs(url, `${w.title}_${MEDIA_SIDES[shown].label}`, form), '書き出せませんでした')}>{form.toUpperCase()} で書き出す</button>
+          ))}
           <button className="btn ghost small danger" disabled={off} onClick={() => {
             if (window.confirm(`「${w.title}」を削除しますか。${w.sent.length ? 'サイネージに送ったものは、素材とスケジュールに残ります' : ''}`)) {
               void api.media.remove(w.id).then(onBack).catch((e) => setNote({ kind: 'error', text: describeError(e, '削除できませんでした') }));
@@ -198,7 +249,7 @@ function WorkView({ id, onBack, changeKey }: { id: string; onBack: () => void; c
             let text = '';
             const ok = await act('送っています…', async () => {
               const r = await api.media.send(w.id, { screenIds, replace });
-              text = [r.screens.length ? `${r.screens.join('・')} に送りました` : '素材に登録しました', ...r.problems].join('。');
+              text = [r.later ? `できあがったら ${r.screens.join('・')} に送ります` : r.screens.length ? `${r.screens.join('・')} に送りました` : '素材に登録しました', ...r.problems].join('。');
             }, '送れませんでした');
             if (ok) { setSending(false); setNote({ kind: 'ok', text }); }
           }} />
@@ -210,28 +261,29 @@ function WorkView({ id, onBack, changeKey }: { id: string; onBack: () => void; c
               {v.sides.map((s) => <button key={s} className={s === shown ? 'on' : ''} aria-pressed={s === shown} onClick={() => setSide(s)}>{MEDIA_SIDES[s].label}</button>)}
             </div>
           )}
-          <div className={`mds-picture is-${shown}`}>
-            <img src={url} alt={w.title} />
-            {busy && <span className="mds-busy"><Busy>{busy}</Busy></span>}
-          </div>
+          {v.video
+            ? <VideoBox key={v.id} video={v.video} url={url} poster={api.media.imageUrl(w.id, v.id, shown, { small: true })} side={shown} seek={seek} disabled={off} onRetry={() => void act('頼んでいます…', () => api.media.editScript(w.id, {}), '作り直せませんでした')} />
+            : <div className={`mds-picture is-${shown}`}><img src={url} alt={w.title} /></div>}
+          {busy && <p className="mds-busy"><Busy>{busy}</Busy></p>}
         </div>
         <div className="prd-side">
-          <TextEditor key={v.id} text={v.text} disabled={off} onSave={(t) => void act('直しています…', () => api.media.editText(w.id, t), '直せませんでした')} />
+          {v.video ? <ScriptEditor key={`${v.id}:${v.video.state}`} video={v.video} tracks={data.tracks} disabled={off || making} onSeek={(at) => setSeek({ at })} onSave={(patch) => void act('頼んでいます…', () => api.media.editScript(w.id, patch), '直せませんでした')} />
+            : <TextEditor key={v.id} text={v.text} disabled={off} onSave={(t) => void act('直しています…', () => api.media.editText(w.id, t), '直せませんでした')} />}
           {v.notes.length > 0 && <ul className="prd-checks">{v.notes.map((n) => <li key={n} className="small">{n}</li>)}</ul>}
           <p className="small muted mds-made">
-            {v.art === 'ai' ? 'AI の絵' : v.art === 'photo' ? '写真' : '会社の色の地'}{v.costJpy > 0 ? `・${Math.ceil(v.costJpy)} 円` : ''}
+            {v.art === 'ai' ? 'AI の絵' : v.art === 'photo' ? '写真' : '会社の色の地'}{v.video?.polished ? '・立体の文字は本格版' : ''}{v.costJpy > 0 ? `・${Math.ceil(v.costJpy)} 円` : ''}
             {w.sent.map((x) => <span key={x.screenId}><br />{x.screenName}（{timeLabel(x.at)}{x.versionId !== v.id ? '・前の版' : ''}）</span>)}
           </p>
         </div>
       </div>
-      <ReviseBox usage={usage} disabled={off} onRevise={(instruction, photo) => act('直しています…', () => api.media.revise(w.id, instruction, photo?.id), '直せませんでした')} />
+      {!v.video && <ReviseBox usage={usage} disabled={off} onRevise={(instruction, photo) => act('直しています…', () => api.media.revise(w.id, instruction, photo?.id), '直せませんでした')} />}
       {versions.length > 1 && (
         <details className="prd-versions">
           <summary>版（{versions.length}）</summary>
           <ul>
             {versions.map((x) => (
               <li key={x.id}>
-                <img src={api.media.imageUrl(w.id, x.id, x.sides[0]!, { small: true })} alt="" loading="lazy" />
+                {!x.video || x.video.state === 'ready' ? <img src={api.media.imageUrl(w.id, x.id, x.sides[0]!, { small: true })} alt="" loading="lazy" /> : <span className="mds-tile-wait small">{x.video.state === 'failed' ? '作れませんでした' : '作っています…'}</span>}
                 <span className="small">{x.no}. {x.instruction || 'はじめの版'}<br /><span className="muted">{timeLabel(x.createdAt)}</span></span>
                 {x.id === v.id ? <span className="badge">いまの版</span>
                   : <button className="btn ghost small" disabled={off} onClick={() => void act('戻しています…', () => api.media.restore(w.id, x.id), '戻せませんでした')}>この版に戻す</button>}

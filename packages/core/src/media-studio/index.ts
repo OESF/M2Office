@@ -9,3 +9,6 @@ export * from './signage.js';
 export * from './service.js';
 export * from './tools.js';
 export * from './agents.js';
+export * from './script.js';
+export * from './video.js';
+export { renderMovie, type MovieJob } from './motion/job.js';

@@ -2786,11 +2786,25 @@ fieldset.law-eyes legend { padding: 0 0 4px; }
 .mds-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
 .mds-grid .prd-tile img { aspect-ratio: 16 / 9; }
 .mds-actions { margin-left: auto; align-items: center; }
-.mds-main { grid-template-columns: minmax(0, 3fr) minmax(240px, 1fr); }
+.mds-main { grid-template-columns: minmax(0, 5fr) minmax(280px, 2fr); }
 .mds-picture { position: relative; display: flex; justify-content: center; background: var(--neutral-soft); border-radius: 6px; overflow: hidden; }
 .mds-picture img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; }
 .mds-picture.is-portrait img { width: auto; max-width: 100%; height: min(72vh, 720px); aspect-ratio: 9 / 16; }
-.mds-busy { position: absolute; inset: auto 12px 12px; margin: auto; width: fit-content; padding: 6px 12px; border-radius: 999px; background: var(--panel); box-shadow: 0 1px 4px rgba(0, 0, 0, .25); }
+.mds-busy { margin: 8px 0 0; text-align: center; }
+.mds-picture video { display: block; width: 100%; aspect-ratio: 16 / 9; background: #000; }
+.mds-picture.is-portrait video { width: auto; max-width: 100%; height: min(72vh, 720px); aspect-ratio: 9 / 16; }
+.mds-wait { flex-direction: column; align-items: center; gap: 12px; aspect-ratio: 16 / 9; }
+.mds-wait.is-portrait { aspect-ratio: auto; min-height: min(72vh, 720px); }
+.mds-wait progress { width: min(60%, 320px); }
+.mds-tile-wait { display: flex; align-items: center; justify-content: center; aspect-ratio: 16 / 9; background: var(--neutral-soft); border-radius: 6px; }
+.mds-sound { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.mds-sound label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mds-script ol { list-style: none; margin: 12px 0 0; padding: 0 6px 0 0; display: flex; flex-direction: column; gap: 14px; max-height: min(72vh, 720px); overflow-y: auto; }
+.mds-script li { display: flex; flex-direction: column; gap: 4px; }
+.mds-script li input, .mds-script li textarea { width: 100%; min-width: 0; }
+.mds-script li .mds-unit { max-width: 5em; }
+.mds-scene-head { justify-content: space-between; }
+.mds-scene-tools { display: flex; gap: 4px; }
 .mds-made { margin: 0; }
 .mds-save { margin-top: 8px; }
 .prd-revise.card { padding: 12px; display: flex; flex-direction: column; gap: 8px; }

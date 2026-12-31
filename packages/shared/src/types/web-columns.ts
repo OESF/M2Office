@@ -291,6 +291,8 @@ export interface ColumnSignageScene {
   picture: string;
   /** 読み上げ文（ナレーション付きスライドだけ。第32.18.6節 段 3）。 */
   narration?: string;
+  /** その文の読み方（「やさしく語りかけるように」）。読み上げの AI に、文とは別に渡す。 */
+  delivery?: string;
 }
 
 /** できた画像か動画 1 つ。 */
@@ -379,12 +381,12 @@ export const COLUMN_NARRATION_TTS_MODEL = 'gemini-3.8-flash-tts';
 /** ナレーション付きスライドの読み上げの声（Q-232 決定。Gemini の声から M2Office が選んだ 4 つ）。 */
 export type ColumnNarrationVoice = 'calm' | 'bright' | 'soft' | 'strong';
 
-/** 声の選択肢（選ぶ欄の並び順。`voice` は Gemini の声の名前）。 */
-export const COLUMN_NARRATION_VOICES: readonly { id: ColumnNarrationVoice; label: string; voice: string }[] = [
-  { id: 'calm', label: '落ち着いた声', voice: 'Charon' },
-  { id: 'bright', label: '明るい声', voice: 'Zephyr' },
-  { id: 'soft', label: 'やわらかい声', voice: 'Sulafat' },
-  { id: 'strong', label: '力強い声', voice: 'Kore' },
+/** 声の選択肢（選ぶ欄の並び順。`voice` は Gemini の声の名前、`mood` はその声で読むときの調子）。 */
+export const COLUMN_NARRATION_VOICES: readonly { id: ColumnNarrationVoice; label: string; voice: string; mood: string }[] = [
+  { id: 'calm', label: '落ち着いた声', voice: 'Charon', mood: '落ち着いて、語りかけるように温かく' },
+  { id: 'bright', label: '明るい声', voice: 'Zephyr', mood: '明るく、生き生きと' },
+  { id: 'soft', label: 'やわらかい声', voice: 'Sulafat', mood: 'やわらかく、寄り添うように' },
+  { id: 'strong', label: '力強い声', voice: 'Kore', mood: '力強く、はっきりと' },
 ];
 
 /** はじめに選ばれている声（落ち着いた声。Q-232）。 */

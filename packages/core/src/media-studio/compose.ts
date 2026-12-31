@@ -24,7 +24,7 @@ export interface MediaComposeInput {
 }
 
 /** 写真の向きの記録（Exif の 1〜8）を、見える向きに直す行列にする。 */
-function orientMatrix(o: number, w: number, h: number): string {
+export function orientMatrix(o: number, w: number, h: number): string {
   const m: Record<number, number[]> = {
     2: [-1, 0, 0, 1, w, 0], 3: [-1, 0, 0, -1, w, h], 4: [1, 0, 0, -1, 0, h],
     5: [0, 1, 1, 0, 0, 0], 6: [0, 1, -1, 0, h, 0], 7: [0, -1, -1, 0, h, w], 8: [0, -1, 1, 0, 0, w],

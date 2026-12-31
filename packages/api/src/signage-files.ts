@@ -58,8 +58,9 @@ export const HTML_CSP = "sandbox allow-scripts; default-src 'none'; script-src '
  * 素材の中身を返す（`Range` に応じる）。
  *
  * @param range 要求の `Range` の見出し
+ * @param more 足す見出し（保存するときの名前など）。作った後の `Response` に足すと、サーバーの部品が落とすことがあるので、ここで渡す
  */
-export async function serveAsset(files: FileStore, tenantId: string, key: string, mime: string, range: string | undefined): Promise<Response> {
+export async function serveAsset(files: FileStore, tenantId: string, key: string, mime: string, range: string | undefined, more: Record<string, string> = {}): Promise<Response> {
   const headers: Record<string, string> = {
     'content-type': mime === 'text/html' ? 'text/html; charset=utf-8' : mime,
     'x-content-type-options': 'nosniff',
@@ -68,6 +69,7 @@ export async function serveAsset(files: FileStore, tenantId: string, key: string
     'accept-ranges': 'bytes',
     // 素材は中身が変わらない（同じ ID の中身は作り直さない）。端末は取り置きの場所にも置く
     'cache-control': 'private, max-age=86400',
+    ...more,
   };
   if (!files.openRead) {
     const bytes = await files.get(tenantId, key);

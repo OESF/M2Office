@@ -179,7 +179,10 @@ src/design/      会社の見た目（第46章）。値の形と明るさの差�
 src/media-studio/ 画像と動画の作成（内蔵の拡張。第64章）。頼みから字と情景を決める案（plan.ts。頼みに無い数字の字を外す・推論が使えないときの組み方・直しの読み取り）、
                  画像の組み版（compose.ts。絵か写真を画面の向きに切り抜き、見出し・ひとこと・値段・期間を M2Office の書体で置く）、
                  作る・直す・版・サイネージに送る・月の上限・部品の片付け（service.ts）、サイネージへの橋渡し（signage.ts）、表（store.ts）、
-                 ツール（tools.ts。media.create・revise・find・signage）、付属の業務（agents.ts）。動画はまだ作れない
+                 ツール（tools.ts。media.create・revise・find・signage）、付属の業務（agents.ts）。
+                 動画: 台本を作る・点検する・直しを読む（script.ts）、作る・描く順番待ち・台本の直し・本格版の映像の受け取り・知らせ（video.ts）、
+                 描く部品（motion/。字の輪郭（glyphs）・色（palette）・時間割（timeline）・字の組み方（text）・立体の文字（solid）・型 11 種と切り替え（scenes）・1 コマ（frame）・効果音（sound）・別のプロセスで描いて ffmpeg に流す（job・child））。
+                 立体の文字の動きの計算は、ブラウザーと同じもの（packages/shared の media/solid.ts）を使う
 src/print-designs/ 販促物の作成（内蔵の拡張。第41章の段 1）。型 12 種と組み版（templates.ts。mm の SVG・塗り足し・配色 3 通り・字の大きさを枠に合わせる）、
                  書き出し（render.ts。案の小さな画像・印刷の解像度の PNG・実寸と入稿用の PDF）、点検（checks.ts。曜日・連絡先・入りきらない文・推論の誤字と表示の決まり）、
                  置き場（store.ts）、処理（service.ts。3 案・会話で直す・文面を直す・作り直す・書き出し・掲示の期間の見張り）、
@@ -201,7 +204,7 @@ src/signage/     サイネージ（内蔵の拡張。第31章の段 1・段 2・
                  処理（登録と画面の鍵・素材の確かめ・流れの版・再生のページへの答え・生きている知らせ・つながらない知らせ。service.ts）、
                  MP4 の入れ物の記録を読む（mp4.ts。H.264 か・長さ・縦横）・画像の縦横（image-size.ts）。
                  秘書からの依頼は src/secretary/signage.ts（本人の発言を見分けてその場で行う。割り込み・渡された画像を流れに足す・時間帯・設定。ツールの一覧に載せない）
-src/media/       動画をまとめる部品（ナレーション付きスライド。第32.18.6節 段 3）。ffmpeg を別のプロセスとして呼んで MP4 にまとめる（compose.ts。同時に走らせないよう turn.ts で順番を待つ。
+src/media/       動画をまとめる部品（ナレーション付きスライド。第32.18.6節 段 3）。読み上げの読み方は narrator.ts で整える。ffmpeg を別のプロセスとして呼んで MP4 にまとめる（compose.ts。同時に走らせないよう turn.ts で順番を待つ。
                  場面の時間・クロスフェード・BGM を小さくする）、組み込みの BGM の合成（bgm.ts）、WAV の読み書き（wav.ts）、
                  録音の長さの読み取りと 30 分ずつの分け方（audio.ts。MP3・WAV は音を解かずに切り、M4A は ffmpeg で分ける。第9.4.5節）
 src/columns/     Web のコラム（内蔵の拡張。第32章の段 1・段 2）。置き場（コラムと版。PostgreSQL とメモリ。store.ts）、書く・書き直す（writer.ts。

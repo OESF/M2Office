@@ -534,7 +534,7 @@ export class AiUsageMeter {
  * 読み上げ 1 秒の費用の目安（米ドル）。音の出力は 1 秒 25 トークンで、そのモデルのその日の出力の単価を当てる
  * （`gemini-3.8-flash-tts` は 2026 年中 9 ドル、2027-01-01 から 18 ドル。第20.2.2節）。表に無いモデルは高いほうで数える。
  */
-const speechUsdPerSecond = (model: string) => 25 * (modelPrice(model) ?? UNKNOWN_MODEL_PRICE).outputUsd / 1_000_000;
+export const speechUsdPerSecond = (model: string) => 25 * (modelPrice(model) ?? UNKNOWN_MODEL_PRICE).outputUsd / 1_000_000;
 /** Web の調べもの 1 回の検索の費用の目安（米ドル。Google 検索のグラウンディング）。 */
 const GROUNDING_USD = 0.014;
 

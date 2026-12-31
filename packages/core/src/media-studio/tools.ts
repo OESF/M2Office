@@ -9,7 +9,7 @@
 
 import { MEDIA_SIDES, mediaWorkPath, type MediaSide, type MediaStudioSettings, type MediaWork } from '@m2office/shared';
 import type { ReturnSpec, Tool, ToolContext } from '../tools/registry.js';
-import { common, opt, rArr, rNum, rObj, rStr } from '../tools/returns.js';
+import { common, opt, rArr, rBool, rNum, rObj, rStr } from '../tools/returns.js';
 import type { MediaStudioService } from './service.js';
 
 /** ツールに渡す画像と動画の作成の文脈。 */
@@ -50,7 +50,7 @@ async function pick(service: MediaStudioService, ctx: ToolContext, args: Record<
   const q = words(args['query']);
   if (!q.length) {
     const mine = items.find((w) => w.createdBy === ctx.userId);
-    return mine ? { work: mine } : { reason: 'まだ作った画像がありません。先に作ってください' };
+    return mine ? { work: mine } : { reason: 'まだ作ったものがありません。先に作ってください' };
   }
   const found = items.filter((w) => hits(w, q));
   if (found.length === 1) return { work: found[0]! };
@@ -65,7 +65,7 @@ const TARGET_ARGS = (what: string) => ({
 });
 
 const IMAGE_RETURN = (description: string): ReturnSpec => rObj({
-  path: rStr('画像の画面の場所'),
+  path: rStr('開く画面の場所'),
   title: rStr('題名', { label: true }),
   headline: rStr('見出し（無ければ空）'),
   sub: rStr('ひとこと（無ければ空）'),
@@ -74,6 +74,11 @@ const IMAGE_RETURN = (description: string): ReturnSpec => rObj({
   art: rStr('絵', { enum: ['AI の絵', '渡された写真', '会社の色の地'] }),
   sides: rArr(rStr('向き', { enum: SIDE_LABELS }), '作ってある向き'),
   notes: rArr(rStr('伝えること'), '外した字・確かめてほしいこと。断定ではない'),
+  video: opt(rObj({
+    seconds: rNum('長さ（秒）'),
+    state: rStr('作っている段', { enum: ['作っています', 'できています', '作れませんでした'] }),
+    scenes: rArr(rStr('場面に出る字'), '台本の場面（順に）'),
+  }, '動画のとき。画像なら無い')),
 }, description);
 
 const MADE = (key: string, description: string) => ({
@@ -87,36 +92,45 @@ function brief(r: NonNullable<Awaited<ReturnType<MediaStudioService['get']>>>) {
   return {
     path: mediaWorkPath(r.work.id), title: r.work.title, ...v.text, art: v.art === 'ai' ? 'AI の絵' : v.art === 'photo' ? '渡された写真' : '会社の色の地',
     sides: v.sides.map((s) => MEDIA_SIDES[s].label), notes: v.notes,
+    ...(v.video ? {
+      video: {
+        seconds: v.video.script.seconds, state: v.video.state === 'ready' ? 'できています' : v.video.state === 'failed' ? '作れませんでした' : '作っています',
+        scenes: v.video.script.scenes.map((x) => [x.head, `${x.number}${x.unit}`, ...x.lines, x.sub].filter(Boolean).join('／')),
+      },
+    } : {}),
   };
 }
 
 /**
- * 画像を作る（「焼きたてメロンパンの画像を作って。1 個 380 円」）。1 回に 1 つ。
+ * 画像か動画を作る（「焼きたてメロンパンの画像を作って。1 個 380 円」「30 秒の動画にして」）。1 回に 1 つ。動画は台本を決めて返し、描くのは後ろで行う。
  *
  * @remarks 危険度 `write-internal`。社内に物を作るだけ。AI の絵は会社の外部の AI の方針と、月の上限に従う
  */
 export const mediaCreate: Tool = {
   name: 'media.create',
   risk: 'write-internal',
-  activityLabel: '画像を作っています',
-  helpText: '画面（サイネージ）に映す画像を 1 つ作ります',
-  description: '画面（サイネージ）に映す画像を 1 つ作る。request は頼みの文のまま（言い換えない）。photoFileId は渡された写真のファイルの ID（あれば）。side は landscape（横）・portrait（縦）・both（両方）を、言われたときだけ。'
+  activityLabel: '画像か動画を作っています',
+  helpText: '画面（サイネージ）に映す画像か動画を 1 つ作ります',
+  description: '画面（サイネージ）に映す画像か、文字の動く動画を 1 つ作る。request は頼みの文のまま（言い換えない）。photoFileId は渡された写真のファイルの ID（あれば）。side は landscape（横）・portrait（縦）・both（両方。画像だけ）を、言われたときだけ。'
+    + 'kind は image（画像）か video（動画）、seconds は動画の長さ（15・30・60）を、言われたときだけ。動画は台本だけを先に返し、描くのは後ろで進む（数分。できたら本人に知らせる）。できあがりを待たずに答えてよい。'
     + '言われていない値段・期間は入れない。サイネージに出すには、続けて media.signage に workId を渡す（頼まれたときだけ）',
   args: {
     properties: {
       request: { type: 'string', description: '頼みの文' },
       photoFileId: { type: 'string', description: '写真のファイルの ID' },
       side: { type: 'string', enum: ['landscape', 'portrait', 'both'], description: '向き（言われたときだけ）' },
+      kind: { type: 'string', enum: ['image', 'video'], description: '画像か動画か（言われたときだけ）' },
+      seconds: { type: 'string', enum: ['15', '30', '60'], description: '動画の長さ（秒。言われたときだけ）' },
     },
     required: ['request'],
   },
-  returns: { properties: MADE('created', '作った画像') },
+  returns: { properties: MADE('created', '作った画像か動画') },
   async invoke(args, ctx) {
     const service = await serviceOf(ctx);
     if (!service) return UNAVAILABLE;
     const side = str(args['side']);
     const r = await service.create(who(ctx), {
-      request: args['request'], photoFileId: args['photoFileId'], ...(side ? { sides: side === 'both' ? ['landscape', 'portrait'] satisfies MediaSide[] : [side] } : {}),
+      request: args['request'], photoFileId: args['photoFileId'], kind: args['kind'], seconds: args['seconds'], ...(side ? { sides: side === 'both' ? ['landscape', 'portrait'] satisfies MediaSide[] : [side] } : {}),
     });
     return 'error' in r ? failed(r.error) : { available: true, workId: r.work.id, created: brief(r) };
   },
@@ -132,7 +146,7 @@ export const mediaRevise: Tool = {
   risk: 'write-internal',
   activityLabel: '画像を直しています',
   helpText: '作った画像を、頼みのとおりに直します',
-  description: '作った画像を直す（新しい版にする）。物は workId か query（題名の言葉）で指す。どちらも無ければ、頼んだ本人がいちばん新しく直した物。instruction は頼みの文のまま。photoFileId は差し替える写真（あれば）。'
+  description: '作った画像を直す（新しい版にする）。動画は直せないので、台本を画面で直すよう理由を返す。物は workId か query（題名の言葉）で指す。どちらも無ければ、頼んだ本人がいちばん新しく直した物。instruction は頼みの文のまま。photoFileId は差し替える写真（あれば）。'
     + '言葉がいくつにも当たれば、直さずに candidates（id・label）を返すので、選んだ id を workId に入れて呼び直す。サイネージに出している物は変わらないので、送り直すなら media.signage を呼ぶ',
   args: {
     properties: {
@@ -161,14 +175,14 @@ export const mediaRevise: Tool = {
 };
 
 /**
- * 作った画像を探す（「前に作ったメロンパンの画像は？」）。
+ * 作った画像と動画を探す（「前に作ったメロンパンの画像は？」）。
  *
  * @remarks 危険度 `read`
  */
 export const mediaFind: Tool = {
   name: 'media.find',
   risk: 'read',
-  activityLabel: '作った画像を探しています',
+  activityLabel: '作ったものを探しています',
   helpText: '画像と動画の作成で作ったものを探します',
   description: '画像と動画の作成で作ったものを探す。query は題名か頼みの言葉（空なら新しい順）',
   args: { properties: { query: { type: 'string', description: '題名か頼みの言葉' } } },
@@ -178,8 +192,9 @@ export const mediaFind: Tool = {
       ...common('count'),
       items: rArr(rObj({
         id: rStr('作ったものの ID（media.revise・media.signage の workId に渡せる）'),
-        path: rStr('画像の画面の場所'),
+        path: rStr('開く画面の場所'),
         title: rStr('題名', { label: true }),
+        kind: rStr('種類', { enum: ['画像', '動画'] }),
         createdBy: rStr('作った人', { label: true }),
         updatedAt: rStr('最後に直した日時'),
         screens: rArr(rStr('画面の名前', { label: true }), '送ったサイネージの画面'),
@@ -193,7 +208,7 @@ export const mediaFind: Tool = {
     const list = (await service.page(who(ctx), { limit: LOOK, offset: 0 })).items.filter((w) => hits(w, q));
     return {
       available: true, path: mediaWorkPath(), count: list.length,
-      items: list.slice(0, 20).map((w) => ({ id: w.id, path: mediaWorkPath(w.id), title: w.title, createdBy: w.createdByName, updatedAt: w.updatedAt, screens: w.sent.map((x) => x.screenName) })),
+      items: list.slice(0, 20).map((w) => ({ id: w.id, path: mediaWorkPath(w.id), title: w.title, kind: w.kind === 'video' ? '動画' : '画像', createdBy: w.createdByName, updatedAt: w.updatedAt, screens: w.sent.map((x) => x.screenName) })),
     };
   },
 };
@@ -207,9 +222,9 @@ export const mediaFind: Tool = {
 export const mediaSignage: Tool = {
   name: 'media.signage',
   risk: 'write-internal',
-  activityLabel: '画像をサイネージに送っています',
-  helpText: '作った画像を、サイネージの画面に送ります',
-  description: '作った画像をサイネージに送る。**人が「サイネージに出して」と言ったときだけ呼ぶ**。物は workId か query で指す。どちらも無ければ、頼んだ本人がいちばん新しく直した物。'
+  activityLabel: 'サイネージに送っています',
+  helpText: '作った画像と動画を、サイネージの画面に送ります',
+  description: '作った画像か動画をサイネージに送る。作っている途中の動画は、できあがったら送るように覚える（later が true）。**人が「サイネージに出して」と言ったときだけ呼ぶ**。物は workId か query で指す。どちらも無ければ、頼んだ本人がいちばん新しく直した物。'
     + 'screen は画面の名前の言葉（言われなければ空。すべての画面に送る）。action は send（スケジュールの最後に足す）か register（素材に登録するだけ）。'
     + 'replace は no のときだけ、前に送ったものを残して足す（ふつうは前の版と入れ替える）。screen が分からなければ、送らずに screens（画面の名前）を返す',
   args: {
@@ -223,10 +238,11 @@ export const mediaSignage: Tool = {
   returns: {
     properties: {
       workId: rStr('送ったものの ID'),
-      path: rStr('画像の画面の場所'),
+      path: rStr('開く画面の場所'),
       title: rStr('題名', { label: true }),
       sent: rArr(rStr('画面の名前', { label: true }), '送った画面（登録しただけなら空）'),
       count: rNum('送った画面の数'),
+      later: rBool('動画を作っている途中なので、できあがってから送るか'),
       problems: rArr(rStr('送れなかった画面と理由'), '送れなかった画面'),
       screens: opt(rArr(rStr('画面の名前', { label: true }), '選べる画面（画面が分からなかったとき）')),
       ...common('candidates'),
@@ -248,7 +264,7 @@ export const mediaSignage: Tool = {
     const r = await service.send(who(ctx), t.work.id, { screenIds: targets.map((s) => s.id), replace: str(args['replace']) !== 'no' });
     if ('error' in r) return failed(r.error, base);
     return {
-      available: true, ...base, sent: r.screens, count: r.screens.length, problems: r.problems,
+      available: true, ...base, sent: r.screens, count: r.screens.length, later: r.later === true, problems: r.problems,
       ...(!targets.length ? { note: register || all.length ? '素材に登録しました' : '画面がまだ無いので、素材に登録しました' } : {}),
     };
   },

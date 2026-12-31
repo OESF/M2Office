@@ -238,6 +238,8 @@ export interface LlmSpeechRequest {
   text: string;
   /** 声の名前（例: `Charon`）。 */
   voice: string;
+  /** 読み方（感情・速さ・調子。例: 「明るく弾んだ声で」）。文とは別に渡すので、声に出して読まれない。 */
+  style?: string;
 }
 
 /** 動画を作る依頼（{@link LlmProvider.generateVideo}）。 */

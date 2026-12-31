@@ -14,7 +14,7 @@ const PURPOSE_LABELS: Record<string, string> = {
   'api:web-review': 'Webの分析', 'api:contracts': '契約書の管理', 'api:subsidies': '補助金・助成金', 'api:decisions': '意思決定支援', 'api:members': '会員とポイント',
   'api:hr': '人事・給与', 'api:reservations': '予約', 'api:knowledge': '知識', 'api:files': 'ファイル', 'api:me': '個人設定', 'api:admin': '管理者ページ', 'api:closing': 'データの書き出しと解約',
   'api:effect': '効果のレポート',
-  'worker:competitors': '競合の分析（見回り）', 'worker:columns': 'コラムの作成（予定とテーマ案）', 'worker:web-review': 'Webの分析（月の便り）',
+  'worker:competitors': '競合の分析（見回り）', 'worker:columns': 'コラムの作成（予定とテーマ案）', 'worker:web-review': 'Webの分析（月の便り）', 'worker:media': '画像と動画の作成（動画）',
   'worker:subsidies': '補助金・助成金（月の調べもの）', 'worker:decisions': '意思決定支援（討論）', 'worker:decision-review': '意思決定支援（報告の点検）', 'worker:decision-follow': '意思決定支援（決めたことの振り返り）', 'worker:knowledge': '秘書が学んだことの整理', 'worker:knowledge-embed': '知識の意味の検索の準備', 'worker:proactive': '秘書の先回り',
   'worker:memory': '会話から覚えること', 'worker:inquiries': '問い合わせの見張り', 'worker:announcements': 'お知らせの作成（予約）',
   'worker:effect': '効果のレポート（毎月）', 'worker:law-watch': '制度の見回り', 'worker:profile': '秘書の本人の像', 'worker:memory-embed': '記憶の意味の検索の準備', 'worker:cases': '秘書の案件ノート', 'worker:library': '資料の整理', 'worker:mail': 'メールの片付け', 'api:mail': 'メールの片付け（下書きの直し）',

@@ -2,9 +2,10 @@
  * @file 画像と動画の作成（内蔵の拡張。仕様書 第64章）の型と決まり。
  *
  * サイネージなどの画面に映す画像を、一言の頼みから作る。字は M2Office が組み、生成 AI には字の無い絵だけを描かせる（第64.3節）。
- * 動画（第64.6節）は、この型に足していく。
+ * 動画の台本と作っている段の型は `media-video.ts` にある。
  */
 
+import type { MediaVideo } from './media-video.js';
 import type { ColumnImageStyle } from './web-columns.js';
 
 /** 画像と動画の作成の拡張機能の ID。 */
@@ -77,6 +78,8 @@ export interface MediaVersion {
   sides: MediaSide[];
   /** 伝えること（「期間は入れていません」など） */
   notes: string[];
+  /** 動画の中身（画像なら `null`） */
+  video: MediaVideo | null;
   /** この版を作った頼み（最初の版は空） */
   instruction: string;
   /** かかった AI の費用（円。絵の分） */
@@ -94,10 +97,13 @@ export interface MediaSent {
   at: string;
 }
 
+/** 作るものの種類。 */
+export type MediaKind = 'image' | 'video';
+
 /** 作ったもの 1 つ。 */
 export interface MediaWork {
   id: string;
-  kind: 'image';
+  kind: MediaKind;
   title: string;
   /** 作った頼み */
   request: string;
@@ -126,6 +132,10 @@ export const MEDIA_LIMITS = {
   periodMax: 40,
   /** 1 つのものの版の上限（古いものから消す） */
   versionsMax: 30,
+  /** 動画の版の上限（1 本が大きいため、画像より少なくする） */
+  videoVersionsMax: 10,
+  /** 動画に渡せる写真の数 */
+  photosMax: 6,
   scaleMin: 0.7,
   scaleMax: 1.5,
   brightMin: 0.7,

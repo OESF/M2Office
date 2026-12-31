@@ -350,24 +350,25 @@ test('動画の組: Google に断られた依頼は月の回数に数えず、�
 });
 
 /** 読み上げを作る AI の見本（場面ごとに 2 秒の音を返す。読み上げ文を記録する）。 */
-function speakingLlm(said: string[]): LlmProvider {
+function speakingLlm(said: string[], styles: string[] = []): LlmProvider {
   return {
     name: 'gemini',
     complete: async (req) => {
       const p = String(req.messages.at(-1)?.content ?? '');
-      if (p.includes('読み上げ文')) return { text: JSON.stringify({ narrations: ['毎日の歯みがきが大切です。', '夜はとくに丁寧に。'] }), tokensUsed: 1 };
+      if (p.includes('読み上げ文')) return { text: JSON.stringify({ narrations: ['毎日の歯みがきが大切です。', '夜はとくに丁寧に。'], deliveries: ['やさしく語りかけるように', ''] }), tokensUsed: 1 };
       if (p.includes('場面に分けて')) return { text: JSON.stringify({ scenes: [{ caption: '1 日 2 回', picture: '歯ブラシ' }, { caption: '夜は丁寧に', picture: '洗面所' }] }), tokensUsed: 1 };
       return { text: '{}', tokensUsed: 1 };
     },
-    generateSpeech: async (req) => { said.push(`${req.voice}:${req.text}`); return { wav: new Uint8Array([1, 2, 3]), durationMs: 2000 }; },
+    generateSpeech: async (req) => { said.push(`${req.voice}:${req.text}`); styles.push(req.style ?? ''); return { wav: new Uint8Array([1, 2, 3]), durationMs: 2000 }; },
   };
 }
 
 test('ナレーション付きスライド: 場面ごとに読み上げ文と読み上げを作り、選んだ声と BGM で MP4 にまとめ、素材にはナレーション付きの印を付ける', async () => {
   const said: string[] = [];
+  const styles: string[] = [];
   const composed: { scenes: number; bgm: string | null; size: string }[] = [];
   const { service, store, id, sig } = await setup({
-    llm: speakingLlm(said),
+    llm: speakingLlm(said, styles),
     deps: {
       ffmpeg: async () => ({ path: 'ffmpeg', encoder: 'libx264' }),
       compose: async (input) => { composed.push({ scenes: input.scenes.length, bgm: input.bgm?.format ?? null, size: `${input.size.width}x${input.size.height}` }); return { mp4: new Uint8Array([0, 0, 0, 8]), totalMs: 17_000 }; },
@@ -381,6 +382,8 @@ test('ナレーション付きスライド: 場面ごとに読み上げ文と読
   assert.deepEqual([set.voice, set.bgm, set.imageStyle], ['bright', 'builtin:calm', 'anime']);
   assert.deepEqual(set.scenes.map((x) => x.narration), ['毎日の歯みがきが大切です。', '夜はとくに丁寧に。']);
   assert.deepEqual(said, ['Zephyr:毎日の歯みがきが大切です。', 'Zephyr:夜はとくに丁寧に。'], '選んだ声（明るい声 = Zephyr）で場面ごとに読み上げる');
+  assert.match(styles[0]!, /明るく、生き生きと.*やさしく語りかけるように$/, '声の調子と、場面の読み方を渡す');
+  assert.match(styles[1]!, /抑揚をつけて自然に読む。$/, '読み方が無い場面も、棒読みにしない');
   assert.deepEqual(composed, [{ scenes: 2, bgm: 'wav', size: '1920x1080' }], '組み込みの BGM は合成して WAV で渡す');
   assert.deepEqual(set.outputs.map((o) => o.kind), ['video', 'image', 'image']);
   assert.match(set.note, /17 秒のナレーション付きスライド/);
@@ -415,6 +418,10 @@ test('読み上げ: 声を選んで音だけを返させ、返った PCM（audio
     let b = ''; for await (const c of req) b += c;
     const body = JSON.parse(b) as Record<string, unknown>;
     seen.push(body);
+    if (req.url!.endsWith('/interactions')) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ steps: [{ type: 'model_output', content: [{ type: 'audio', mime_type: 'audio/l16', data: pcm.toString('base64') }] }] })); return;
+    }
     if (String((body['contents'] as { parts: { text: string }[] }[])[0]!.parts[0]!.text) === 'だめ') {
       res.writeHead(400, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: { message: 'voice not found' } })); return;
     }
@@ -430,6 +437,11 @@ test('読み上げ: 声を選んで音だけを返させ、返った PCM（audio
     assert.equal(Buffer.from(r!.wav.subarray(0, 4)).toString(), 'RIFF');
     assert.deepEqual((seen[0]!['generationConfig'] as Record<string, unknown>)['responseModalities'], ['AUDIO']);
     assert.equal(JSON.stringify(seen[0]!['generationConfig']).includes('"voiceName":"Charon"'), true);
+    // 読み方は、文に混ぜずに別に渡す
+    const styled = await p.generateSpeech({ model: 'gemini-3.8-flash-tts', text: 'こんにちは', voice: 'Zephyr', style: '明るく' });
+    assert.equal(styled!.durationMs, 1000);
+    assert.deepEqual(seen[1]!['input'], [{ type: 'user_input', content: [{ type: 'text', text: 'こんにちは', annotations: [{ type: 'speech_metadata', style: '明るく' }] }] }]);
+    assert.deepEqual([seen[1]!['store'], seen[1]!['generation_config']], [false, { speech_config: [{ voice: 'Zephyr' }] }]);
     await assert.rejects(p.generateSpeech({ model: 'm', text: 'だめ', voice: 'x' }), /読み上げを作れませんでした \(400: voice not found\)/);
   } finally {
     await new Promise<void>((r) => server.close(() => r()));

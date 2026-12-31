@@ -1170,11 +1170,14 @@ export function buildDeps(): AppDeps {
     }),
     access: printDesignsAccess(repo),
   };
+  // コラムのサイネージの置き場。会社の曲は、画像と動画の作成の動画でも使う
+  const columnSignageStore = new PostgresColumnSignageStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office');
   // 画像と動画の作成（内蔵の拡張。仕様書 第64章）。AI の絵は、会社の外部の AI の方針に従う
   const mediaStudio = {
     service: new MediaStudioService({
       design: designFor, store: new PostgresMediaStudioStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
       repo, files, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log, signage: signageForMedia(signageService, signageAccess(repo)),
+      video: { tracks: columnSignageStore, ...(process.env['MODEL_TTS']?.trim() ? { ttsModel: process.env['MODEL_TTS'].trim() } : {}) },
     }),
     access: mediaStudioAccess(repo),
   };
@@ -1260,7 +1263,7 @@ export function buildDeps(): AppDeps {
   // コラムのテーマ案・予定表・予約・貼るだけのページ（第32.18.4節）。材料はほかの拡張から（使っていなければ空）
   // サイネージ用の画像・動画（第32.18.6節）。作るのはワーカー。画面からは作り始めと、素材への登録を行う（承認は挟まない）
   columns.signage = new ColumnSignageService({
-    store: new PostgresColumnSignageStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
+    store: columnSignageStore,
     columns: columns.service.store, repo, files, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log,
     signage: signageForColumns(signageService),
     ...(process.env['MODEL_TTS']?.trim() ? { ttsModel: process.env['MODEL_TTS'].trim() } : {}),
