@@ -641,7 +641,7 @@ export class DecisionService {
         if (f) files.push(`${id}（${f.name}）`);
       }
       const r = await enqueueJob(repo, {
-        tenantId, requestedBy: s.createdBy, def: DECISION_GATHER, origin: 'api', actor: { type: 'system', id: 'decisions' },
+        tenantId, requestedBy: s.createdBy, def: DECISION_GATHER, origin: 'menu', actor: { type: 'system', id: 'decisions' },
         input: { question: framing.question, viewpoints: framing.viewpoints.join('、'), company: companyText, files: files.join('\n') || '（無し）' },
       });
       runId = r.runId;

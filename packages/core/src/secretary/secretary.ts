@@ -22,6 +22,8 @@ import { ANSWER_FRESH, recall, type QueryEmbed } from './recall.js';
 import { READ_ANSWER, READ_OPEN, readRequest, type Reading, type ReadingChoice } from './reading.js';
 import { silentLogger } from '../log/logger.js';
 import { correctMemory } from './correct.js';
+import { rememberForOthers } from '../memory/team.js';
+import { memoryTextOf } from './memory.js';
 import { SCHEDULE_ACTIONS, answerSchedule, type ScheduleAction } from './schedules.js';
 import { cancelPlan, createPlan, planStatusText } from './plan.js';
 import { AI_NOT_CONFIGURED_MESSAGE, aiAvailable } from '../llm/unconfigured.js';
@@ -1001,13 +1003,15 @@ export class Secretary {
     try {
       const llm = this.deps.llmFor ? await this.deps.llmFor(tenantId) : this.deps.llm;
       // 言い換えは秘書が考える（第11.7.7.0節）。区画の取得と同時に行う
-      const [compartments, synonyms] = await Promise.all([
+      const [compartments, synonyms, groups] = await Promise.all([
         this.deps.repo.listUserCompartments(tenantId, userId), expandQuery(llm, message),
+        // 本人が入っているグループのチーム記憶も探す（第11.14.3節）。引けなければ探さない
+        Promise.resolve().then(() => this.deps.repo.listUserGroupIds(tenantId, userId)).catch(() => []),
       ]);
       // 記憶の検索と同じ埋め込みがあれば使い回す（第11.13.4節）
       const embed = shared ?? queryEmbedder(llm);
       // 本人が入っている区画のすべてから探す（1 つ目だけでなく）
-      const { hits } = await this.deps.repo.searchKnowledge(tenantId, message, compartments, synonyms, embed ? { embed } : {});
+      const { hits } = await this.deps.repo.searchKnowledge(tenantId, message, compartments, synonyms, { groups, ...(embed ? { embed } : {}) });
       if (hits.length === 0) return { text: '', evidence: [] };
       const top = hits.slice(0, KNOWLEDGE_HITS);
       const law = await this.deps.ruleLawNotes?.(tenantId, top.filter((h) => h.category === 'rule').map((h) => h.id)).catch(() => null);
@@ -1671,7 +1675,7 @@ export class Secretary {
     if (this.deps.help && this.deps.helpNoteSet) {
       choices.push({ id: HELP_NOTE, text: 'ヘルプの記事（業務や画面の説明）の会社の補足を書く・消す頼み', kinds: [{ kind: 'write', text: '書く' }, { kind: 'remove', text: '消す' }] });
     }
-    choices.push({ id: MEMORY_FIX, text: '秘書が覚えていることの誤りを直す・忘れさせる頼み（「それは違う、担当は佐藤さん」「〇〇のことは忘れて」）' });
+    choices.push({ id: MEMORY_FIX, text: '秘書が覚えていることの誤りを直す・忘れさせる頼み（「それは違う、担当は佐藤さん」「〇〇のことは忘れて」）と、覚えたことをだれの秘書が使えるようにするかの頼み（「営業部のみんなにも覚えておいて」「それは会社全体のことだよ」「それは私だけの話」）。人にメールやチャットで伝える頼みは別' });
     choices.push({ id: LAUNCHER, text: '上の帯のアプリの一覧（格子のボタン）に、サービスやリンクを足す・外す・並べ替える頼み' });
     if (this.deps.mail) {
       choices.push({ id: MAIL_SORT, text: '届いているメールの分け方（カテゴリー・仕事のまとまり・大事か宣伝か）を直す頼み。付ける・外す・消す・まとめる・名前を変える・「〇〇からのメールは△△の件ではない」。サイトやブログの記事・資料のカテゴリーは、それを扱う業務の仕事（選べる先に無ければ answer）。メールを探す・読む頼みも別' });
@@ -1725,11 +1729,12 @@ export class Secretary {
     }
     if (to === MEMORY_FIX && llm.name !== 'stub') {
       // 秘書が自分で記憶を直す（仕様書 第11.5.3節、ADR-0028）。記憶の話でなければ推論が「無し」と返し、ふつうの答えに進む
-      const fixed = await correctMemory({ repo: this.deps.repo, llm }, tenantId, userId, message).catch(() => null);
+      const turns = (await this.workingMemory(tenantId, userId, message).catch(() => null))?.turns ?? [];
+      const fixed = await correctMemory({ repo: this.deps.repo, llm }, tenantId, userId, message, new Date(), turns.slice(-2)).catch(() => null);
       if (!fixed?.text) return null;
       await this.audit(tenantId, userId, 'secretary.correct', 'memory');
       // 直しとして数える（第11.13.7節 ①）
-      await Promise.resolve().then(() => countCorrection(this.deps.repo, tenantId, userId, 'conversation')).catch(() => undefined);
+      if (!fixed.sharedOnly) await Promise.resolve().then(() => countCorrection(this.deps.repo, tenantId, userId, 'conversation')).catch(() => undefined);
       return { reply: { layer: 'full', text: fixed.text, evidence: fixed.changes, tokensUsed: 0 }, keep: true };
     }
     if (to === LAUNCHER) {
@@ -1785,6 +1790,17 @@ export class Secretary {
 
   /** 照会（層 1）に答える。定型に当たったときと、読み取りが照会を選んだときに使う。 */
   private async answerDirect(tenantId: string, userId: string, cmd: string, direct: DirectQuery): Promise<{ reply: SecretaryReply; keep: boolean }> {
+    if (direct.id === 'memory-remember') {
+      // 「営業部のみんなに覚えておいて」は、チームか会社の知識にする（第11.14.3節）。読めなければ、いつもどおり本人だけのために覚える
+      const shared = await (async () => {
+        const llm = this.deps.llmFor ? await this.deps.llmFor(tenantId) : this.deps.llm;
+        return rememberForOthers({ repo: this.deps.repo, llm }, tenantId, userId, cmd, memoryTextOf(cmd));
+      })().catch(() => null);
+      if (shared) {
+        await this.audit(tenantId, userId, 'secretary.direct', direct.id);
+        return { reply: { layer: 'light', ...shared, tokensUsed: 0 }, keep: true };
+      }
+    }
     const answer = await direct.answer({ tenantId, userId, message: cmd, repo: this.deps.repo, connector: this.deps.connector });
     await this.audit(tenantId, userId, 'secretary.direct', direct.id);
     const { keep = true, ...rest } = answer;

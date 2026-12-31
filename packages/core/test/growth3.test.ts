@@ -91,6 +91,7 @@ test('同じ事柄を別の人の秘書が学んだら、新しく登録せず�
     listMemoryCandidates: async () => [], listMemories: async () => memories, createMemory: async (m: Memory) => { memories.unshift(m); },
     appendAudit: async () => undefined, listPromotions: async () => promotions,
     createPromotion: async (p: { status: string; knowledgeId: string | null; memoryId: string }) => { promotions.push(p); },
+    listGroups: async () => [],
     listKnowledge: async () => [{ id: 'k1', kind: 'promoted', body: '経費の締めは毎月 25 日' }],
     saveKnowledge: async () => assert.fail('新しく登録しない'),
     confirmKnowledge: async (_t: string, id: string) => { confirmed.push(id); },

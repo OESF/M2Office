@@ -820,7 +820,7 @@ export function UserSettings({ meId, page }: { meId: string; page: string }) {
 /** 知識の種類ごとの小分け（仕様書 第11.11.5節）。以前の `items` は社内規程として開く。 */
 const KNOWLEDGE_CATEGORY: Record<string, 'rule' | 'minutes' | 'learned'> = { rules: 'rule', items: 'rule', minutes: 'minutes', learned: 'learned' };
 /** しまった理由の言い方。 */
-const ARCHIVE_REASON: Record<string, string> = { merged: 'まとめた', stale: '新しい事実で古くなった', unused: '半年使われていない', conflict: '会社の決まりと食い違う', 'speaking-style': '秘書の話し方（個人設定で決める）', momentary: 'その時だけのこと' };
+const ARCHIVE_REASON: Record<string, string> = { merged: 'まとめた', stale: '新しい事実で古くなった', unused: '半年使われていない', conflict: '会社の決まりと食い違う', group: 'グループを削除した', 'speaking-style': '秘書の話し方（個人設定で決める）', momentary: 'その時だけのこと' };
 /** 廃止した・しまったものを戻せる期間。 */
 const RESTORE_MS = 365 * 86_400_000;
 /** 日本時間の今日。 */
@@ -989,7 +989,7 @@ function KnowledgeItems({ page }: { page: string }) {
           {active.map((k) => (
             <Fragment key={k.id}>
               <tr>
-                <td>{category === 'learned' ? k.body : k.title}</td>
+                <td>{category === 'learned' ? k.body : k.title}{k.groupId && <>{' '}<span className="badge muted-badge">{k.groupName ?? '削除したグループ'}</span></>}</td>
                 {isRule ? (
                   <td>
                     第 {k.version ?? 1} 版（{day(k.effectiveFrom)}）
@@ -1068,14 +1068,18 @@ function KnowledgeItems({ page }: { page: string }) {
             <tbody>
               {inactive.map((k) => (
                 <tr key={k.id}>
-                  <td>{category === 'learned' ? k.body : k.title}</td>
+                  <td>{category === 'learned' ? k.body : k.title}{k.groupId && <>{' '}<span className="badge muted-badge">{k.groupName ?? '削除したグループ'}</span></>}</td>
                   <td className="muted nowrap">
                     {day(k.statusAt)}
                     {category === 'learned' && k.statusReason && `・${ARCHIVE_REASON[k.statusReason] ?? k.statusReason}`}
                   </td>
                   <td className="num nowrap">
                     {restorable(k)
-                      ? <button className="btn ghost small" disabled={saver.busy} onClick={() => act(() => api.admin.restoreKnowledge(k.id), '戻しました')}>戻す</button>
+                      ? <button className="btn ghost small" disabled={saver.busy} onClick={() => {
+                        // グループが無くなっていれば、戻す先は会社の全員しか無い（第11.14.3節）
+                        const toCompany = !!k.groupId && !k.groupName;
+                        if (!toCompany || confirm('グループがもうないため、会社の全員の秘書が使えるようになります。戻しますか')) act(() => api.admin.restoreKnowledge(k.id, toCompany), '戻しました');
+                      }}>戻す</button>
                       : <span className="muted small">1 年を過ぎました</span>}
                     {category === 'learned' && <>{' '}<button className="btn danger small" disabled={saver.busy}
                       onClick={() => { if (confirm('この知識を削除しますか')) act(() => api.admin.deleteKnowledge(k.id), '削除しました'); }}>削除</button></>}

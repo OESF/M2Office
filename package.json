@@ -77,6 +77,7 @@
     "eval:secretary-follow-up": "node --env-file-if-exists=.env scripts/eval-secretary-follow-up.mjs",
     "eval:connection-runtime": "node --env-file-if-exists=.env scripts/eval-connection-runtime.mjs",
     "eval:memory-kinds": "node --env-file-if-exists=.env scripts/eval-memory-kinds.mjs",
+    "eval:memory-teams": "node --env-file-if-exists=.env scripts/eval-memory-teams.mjs",
     "eval:mail-categories": "node --env-file-if-exists=.env scripts/eval-mail-categories.mjs",
     "eval:crm-import": "node --env-file-if-exists=.env scripts/eval-crm-import.mjs",
     "eval:crm-outreach": "node --env-file-if-exists=.env scripts/eval-crm-outreach.mjs",

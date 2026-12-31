@@ -12,7 +12,7 @@ import {
   SOLE_ACCOUNTING_EXTENSION_ID, LIBRARY_EXTENSION_ID, SITE_UPDATES_EXTENSION_ID, RECEPTION_EXTENSION_ID, EXPENSES_EXTENSION_ID, ACCOUNTING_EXTENSION_ID, CRM_EXTENSION_ID, PROJECTS_EXTENSION_ID, CARDS_EXTENSION_ID, HR_EXTENSION_ID, SIGNAGE_EXTENSION_ID, INVENTORY_EXTENSION_ID, WEB_COLUMNS_EXTENSION_ID, INQUIRIES_EXTENSION_ID, COMPETITORS_EXTENSION_ID, ANNOUNCEMENTS_EXTENSION_ID, WEB_REVIEW_EXTENSION_ID, CONTRACTS_EXTENSION_ID, RESERVATIONS_EXTENSION_ID, SUBSIDIES_EXTENSION_ID, DECISIONS_EXTENSION_ID, MEMBERS_EXTENSION_ID, PRINT_DESIGNS_EXTENSION_ID, MEDIA_STUDIO_EXTENSION_ID, MENU_CATEGORY_MAX, MENU_CATEGORY_NAME_MAX,
   GOOGLE_APP_IDS, LAUNCHER_LABEL_MAX, LAUNCHER_LINK_MAX, checkLauncherUrl, type LauncherLink, isTextSize, DEFAULT_QUIET_HOURS, DEFAULT_USER_SETTINGS,
 } from '@m2office/shared';
-import { LEARNED_SOURCE, correctionProgress, cleanTopics, buildPresence, loadFile, refusalMessage, refuseToRemember, jstMonth, ensureChatDm, CHAT_DM_SETUP_SCOPE, NOTIFICATION_KIND_LABELS, photoMime, HR_PHOTO_MAX_BYTES } from '@m2office/core';
+import { LEARNED_SOURCE, myGroups, correctionProgress, cleanTopics, buildPresence, loadFile, refusalMessage, refuseToRemember, jstMonth, ensureChatDm, CHAT_DM_SETUP_SCOPE, NOTIFICATION_KIND_LABELS, photoMime, HR_PHOTO_MAX_BYTES } from '@m2office/core';
 import { userSites, type AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
 import { PAGE, offsetOf } from '../paging.js';
@@ -376,11 +376,15 @@ export function meRoute(deps: AppDeps) {
     return c.json({ ok: true });
   });
 
-  /** 自分の記憶から、秘書が会社の知識にしたものの履歴（第6.5.4節「昇華の履歴」。判断は秘書が行う。第11.3節）。 */
+  /** 自分の記憶から、秘書が会社やチームの知識にしたものの履歴。チームだけに見せているものは、グループの名前を添える（第6.5.4節「昇華の履歴」。判断は秘書が行う。第11.3節）。 */
   app.get('/promotions', async (c) => {
     const { tenant, user } = c.get('ctx');
-    const items = await deps.repo.listPromotions(tenant.id, { userId: user.id });
-    return c.json({ items });
+    const [items, groups] = await Promise.all([
+      deps.repo.listPromotions(tenant.id, { userId: user.id }), myGroups(deps.repo, tenant.id, user.id),
+    ]);
+    const names = new Map(groups.map((g) => [g.id, g.name]));
+    const seen = new Map((await deps.repo.listKnowledge(tenant.id, { all: true, groups: groups.map((g) => g.id) })).map((k) => [k.id, k.groupId ?? null]));
+    return c.json({ items: items.map((p) => ({ ...p, team: names.get(seen.get(p.knowledgeId ?? '') ?? '') ?? null })) });
   });
 
   /** 会話の要約（第11.9.6節）。逐語が消えた後も残る。 */

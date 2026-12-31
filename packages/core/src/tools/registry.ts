@@ -136,6 +136,12 @@ export interface ToolContext {
   skillFiles?: { path: string; text: string }[];
   /** 組織知識を探す前に、言い換えを秘書に考えさせる（仕様書 第11.7.7.0節）。無ければ言い換えなしで探す。 */
   expandQuery?: (query: string) => Promise<string[][]>;
+  /**
+   * チーム記憶も探すグループ（頼んだ本人が入っているもの。仕様書 第11.14.3節）。
+   *
+   * @remarks 無ければチーム記憶を探さない。本人が頼んだのではない実行（窓口のフォーム・外からの呼び出しなど）では空を返す
+   */
+  teamGroups?: () => Promise<string[]>;
   /** 組織知識を意味でも探すため、質問を埋め込む（仕様書 第11.7.6節）。無ければ言葉だけで探す。 */
   embedQuery?: (query: string) => Promise<{ vector: number[]; model: string } | null>;
   /**

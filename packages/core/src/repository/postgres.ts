@@ -29,7 +29,7 @@ const OLD_VERSION_SCAN = 30;
 const KNOWLEDGE_COLUMNS = `k.id, k.tenant_id as "tenantId", k.kind, k.title, k.body, k.source, k.compartment,
   k.updated_at as "updatedAt", k.version, k.origin_run_id as "originRunId", k.google_derived as "googleDerived",
   k.category, k.status, k.status_at as "statusAt", k.status_reason as "statusReason", k.effective_from::text as "effectiveFrom",
-  k.last_used_at as "lastUsedAt", k.merged_into as "mergedInto", k.confirmations`;
+  k.last_used_at as "lastUsedAt", k.merged_into as "mergedInto", k.confirmations, k.group_id as "groupId"`;
 /** 版の一覧の列（別名 `v` と、その知識 `k`）。 */
 const VERSION_COLUMNS = `v.item_id as "itemId", v.version, v.effective_from::text as "effectiveFrom", v.title, v.source,
   v.compartment, v.saved_by as "savedBy", v.saved_at as "savedAt", (v.version = k.version) as current,
@@ -642,11 +642,12 @@ export class PostgresRepository implements Repository {
           and k.status = 'active'
           and ($5::text[] is null or k.category = any($5::text[]))
           and (s.compartment is null or s.compartment = any($3::text[]))
+          and (k.group_id is null or k.group_id = any($6::text[]))
           and s.search_text like any($2)
         order by (select count(*) from unnest($2::text[]) p where s.search_text like p) desc,
                  k.updated_at desc
         limit $4`,
-      [tenantId, patterns, compartment, SEARCH_CANDIDATES, opts.categories ?? null],
+      [tenantId, patterns, compartment, SEARCH_CANDIDATES, opts.categories ?? null, opts.groups ?? []],
     );
     const ordered = orderSections(concepts, rows);
     // 意味での検索（第11.7.6節）。埋め込んだ節があり、質問を埋め込めたときだけ、言葉の検索と順位の融合で合わせる
@@ -704,10 +705,11 @@ export class PostgresRepository implements Repository {
           and k.status = 'active'
           and ($5::text[] is null or k.category = any($5::text[]))
           and (s.compartment is null or s.compartment = any($3::text[]))
+          and (k.group_id is null or k.group_id = any($7::text[]))
           and s.embedding is not null and s.embedding_model = $4
         order by s.embedding <=> $2::vector
         limit $6`,
-      [tenantId, `[${q.vector.join(',')}]`, compartment, q.model, opts.categories ?? null, FUSION_DEPTH]);
+      [tenantId, `[${q.vector.join(',')}]`, compartment, q.model, opts.categories ?? null, FUSION_DEPTH, opts.groups ?? []]);
     return rows.filter((r) => r.similarity >= SEMANTIC_THRESHOLD).map((r) => ({ ...r, score: Math.round(r.similarity * 100) / 100 }));
   }
 
@@ -816,13 +818,21 @@ export class PostgresRepository implements Repository {
     }
   }
 
-  /** 古い分け方で分けた（または、まだ分けていない）知識を分け直す（第11.7.5節）。 */
+  /**
+   * 古い分け方で分けた（または、まだ分けていない）知識を分け直す（第11.7.5節）。
+   *
+   * @remarks 何人かが同時に探すと、同じ知識を同時に分け直すことがある。行に鍵をかけて順に行い、待つ間にほかで済んだものは飛ばす
+   */
   private async resplitStaleKnowledge(tenantId: string): Promise<void> {
-    const stale = await this.q<{ id: string; title: string; body: string; compartment: string | null }>(tenantId,
-      `select id, title, body, compartment from knowledge_items
-        where tenant_id = $1 and split_version < $2`, [tenantId, SPLIT_VERSION]);
-    for (const k of stale) {
-      await this.inTenant(tenantId, (client) => this.writeSections(client, tenantId, k));
+    const stale = await this.q<{ id: string }>(tenantId,
+      `select id from knowledge_items where tenant_id = $1 and split_version < $2 order by id`, [tenantId, SPLIT_VERSION]);
+    for (const { id } of stale) {
+      await this.inTenant(tenantId, async (client) => {
+        const { rows: [k] } = await client.query<{ id: string; title: string; body: string; compartment: string | null }>(
+          `select id, title, body, compartment from knowledge_items
+            where tenant_id = $1 and id = $2 and split_version < $3 for update`, [tenantId, id, SPLIT_VERSION]);
+        if (k) await this.writeSections(client, tenantId, k);
+      });
     }
   }
 
@@ -1266,7 +1276,7 @@ export class PostgresRepository implements Repository {
       [u.tenantId, u.id, u.displayName, u.roles, u.status]);
   }
 
-  async listKnowledge(tenantId: string, opts: { all?: boolean } = {}): Promise<KnowledgeItem[]> {
+  async listKnowledge(tenantId: string, opts: { all?: boolean; groups?: readonly string[] | 'all' } = {}): Promise<KnowledgeItem[]> {
     await this.applyDueVersions(tenantId);
     return this.q<KnowledgeItem>(tenantId,
       `select ${KNOWLEDGE_COLUMNS},
@@ -1276,8 +1286,15 @@ export class PostgresRepository implements Repository {
                  from knowledge_item_versions v
                 where v.tenant_id = k.tenant_id and v.item_id = k.id and v.version > k.version
                 order by v.version desc limit 1) as pending
-         from knowledge_items k where k.tenant_id = $1 and ($2 or k.status = 'active') order by k.updated_at desc`,
-      [tenantId, !!opts.all]);
+         from knowledge_items k where k.tenant_id = $1 and ($2 or k.status = 'active')
+          and (k.group_id is null or $3 or k.group_id = any($4::text[])) order by k.updated_at desc`,
+      [tenantId, !!opts.all, opts.groups === 'all', Array.isArray(opts.groups) ? opts.groups : []]);
+  }
+
+  async setKnowledgeGroup(tenantId: string, id: string, groupId: string | null): Promise<boolean> {
+    const rows = await this.q<{ id: string }>(tenantId,
+      `update knowledge_items set group_id = $3 where tenant_id = $1 and id = $2 and category = 'learned' returning id`, [tenantId, id, groupId]);
+    return rows.length > 0;
   }
 
   async saveKnowledge(k: KnowledgeItem): Promise<void> {
@@ -1286,15 +1303,15 @@ export class PostgresRepository implements Repository {
     await this.inTenant(k.tenantId, async (client) => {
       const res = await client.query(
         `insert into knowledge_items
-           (id, tenant_id, kind, title, body, source, compartment, updated_at, origin_run_id, google_derived, category, last_used_at)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$8)
+           (id, tenant_id, kind, title, body, source, compartment, updated_at, origin_run_id, google_derived, category, last_used_at, group_id)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$8,$12)
          on conflict (id) do update set kind = excluded.kind, title = excluded.title,
            body = excluded.body, source = excluded.source, compartment = excluded.compartment,
            updated_at = excluded.updated_at, version = knowledge_items.version + 1
          where knowledge_items.tenant_id = excluded.tenant_id`,
-        // 由来（origin_run_id・google_derived）は最初の登録のときだけ書く。上書きの対象に入れない（第9.5.2節）
+        // 由来（origin_run_id・google_derived）と見せるグループは最初の登録のときだけ書く。上書きの対象に入れない（第9.5.2節・第11.14.3節）
         [k.id, k.tenantId, k.kind, k.title, k.body, k.source, k.compartment, k.updatedAt,
-          k.originRunId ?? null, k.googleDerived ?? false, category]);
+          k.originRunId ?? null, k.googleDerived ?? false, category, category === 'learned' ? k.groupId ?? null : null]);
       // 他社の同じ ID には書かない（上の where で更新されない）。その場合は節も作らない
       if (res.rowCount === 0) return;
       await this.writeSections(client, k.tenantId, k);
@@ -2858,9 +2875,15 @@ export class PostgresRepository implements Repository {
   }
 
   async deleteGroup(tenantId: string, groupId: string): Promise<boolean> {
-    const rows = await this.q<{ id: string }>(tenantId,
-      `delete from user_groups where tenant_id = $1 and id = $2 returning id`, [tenantId, groupId]);
-    return rows.length > 0;
+    return this.inTenant(tenantId, async (client) => {
+      const res = await client.query(`delete from user_groups where tenant_id = $1 and id = $2`, [tenantId, groupId]);
+      if (!res.rowCount) return false;
+      // チーム記憶は、会社の全員に開かずにしまう（1 年は戻せる。第11.14.3節）
+      await client.query(
+        `update knowledge_items set status = 'archived', status_at = now(), status_reason = 'group' where tenant_id = $1 and group_id = $2 and status = 'active'`,
+        [tenantId, groupId]);
+      return true;
+    });
   }
 
   async setGroupMembers(tenantId: string, groupId: string, userIds: string[]): Promise<void> {

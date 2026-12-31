@@ -1357,6 +1357,9 @@ export interface KnowledgeItemView {
   lastUsedAt?: string | null;
   /** 確かめた人の数（秘書が学んだこと。仕様書 第11.13.6節）。 */
   confirmations?: number;
+  /** チーム記憶（仕様書 第11.14.3節）なら、見せるグループと、その名前（グループが消えていれば `null`）。 */
+  groupId?: string | null;
+  groupName?: string | null;
 }
 
 /** 社内規程の 1 つの版（仕様書 第11.11.2節）。 */
@@ -1380,6 +1383,8 @@ export interface KnowledgeSectionView {
 export interface PromotionView {
   id: string; text: string; status: 'proposed' | 'pending' | 'approved' | 'rejected' | 'withdrawn';
   comment: string | null; createdAt: string; decidedAt: string | null;
+  /** チームの人だけに見せているとき、そのグループの名前（仕様書 第11.14.3節）。 */
+  team?: string | null;
 }
 
 /** 会話ログの 1 往復（仕様書 第11.9.4.1節）。 */
@@ -4293,8 +4298,8 @@ export const api = {
     knowledgeVersion: (id: string, version: number) => call<{ version: KnowledgeVersionView }>(`/admin/knowledge/${id}/versions/${version}`),
     /** 社内規程・議事録を廃止する（消さない。1 年は戻せる）。 */
     retireKnowledge: (id: string) => call(`/admin/knowledge/${id}/retire`, { method: 'POST' }),
-    /** 廃止した・しまったものを戻す。 */
-    restoreKnowledge: (id: string) => call(`/admin/knowledge/${id}/restore`, { method: 'POST' }),
+    /** 廃止した・しまったものを戻す。グループの消えたチーム記憶は、`toCompany` のときだけ会社の知識として戻る（仕様書 第11.14.3節）。 */
+    restoreKnowledge: (id: string, toCompany = false) => call(`/admin/knowledge/${id}/restore`, { method: 'POST', ...(toCompany ? { body: JSON.stringify({ toCompany }) } : {}) }),
     /** 秘書が学んだことを消す（社内規程と議事録は消せない）。 */
     deleteKnowledge: (id: string) => call(`/admin/knowledge/${id}`, { method: 'DELETE' }),
     extensions: () => call<{ items: ExtensionView[]; canShareTemplates?: boolean }>('/admin/extensions'),

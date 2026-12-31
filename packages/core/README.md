@@ -593,6 +593,7 @@ AG-02 議事録の作成・共有は、承認②のあとに `knowledge.register
 - 段 3（第11.13.5節・第11.13.6節）: `CaseNoteBuilder`（`memory/cases.ts`）が本人ごとに 1 日 1 回、会話の要約と頼んだ業務から案件ノート（`case_notes`）を書き足し、`recall()` は進んでいる案件を 15 件まで渡します。`promote()` は「- 3=K2」の形で、すでにある会社の知識と同じ事柄を見分け、確かめた人の数（`knowledge_items.confirmations`）を増やします（検索は `confirmationWeight()` で秘書が学んだことの中だけ上げる）。`KnowledgeGaps`（`knowledge/gaps.ts`）が答えられなかった問いを誰が聞いたかを残さずに残し、週 1 回探し直して管理者に知らせます
 - 段 2（第11.13.4節）: `MemoryEmbedder`（`memory/embed.ts`）が記憶と会話の要約の埋め込みを後から作り、`recall()` は依頼の文の埋め込み（会社の知識の検索と 1 回で使い回す）で意味の近い事実（類似度 0.5 以上・30 件まで）と要約を選び、足りない分を言葉の重なりと新しさで埋めます。使えなければ段 1 までの選び方に戻ります（`MEMORY_SEMANTIC`）
 - 覚えたことの種類（第49.6節、ADR-0150。`memory/kinds.ts`）: 学ぶ推論は行の頭に「- 話し方: 」「- その時だけ: 」を付け、`parseLearning()` はその行を覚えません。`reviewMemoryKinds()` は、いまある記憶・本人の像の行・会話の要約の文を 1 度だけ推論に確かめさせ（番号と種類だけを返させる）、秘書の話し方とその時だけのことの記憶をしまい（理由 `speaking-style`・`momentary`）、本人の像と要約から話し方のものだけを外します。確かめた日時は本人の設定の `memory.kindsCheckedAt`。週 1 回の整理は、その後に覚えた記憶を確かめます。言葉の一覧では分けません
+- チーム記憶（第11.14.3節、ADR-0237。`memory/team.ts`）: 学ぶ推論に本人のグループを渡し、「- 2=G1」と返したものはそのグループの人だけに見せます（`knowledge_items.group_id`）。「営業部のみんなに覚えておいて」は `rememberForOthers()`、「それは会社全体のことだよ」は `correctMemory()` が受けます。**`searchKnowledge()` と `listKnowledge()` は、`groups` を渡さなければチーム記憶を返しません。** 業務には `teamGroupsOf()` が、本人が頼んだときだけ渡します。指示を直したら `npm run eval:memory-teams` で測ります
 - 以前の二重の承認の関数と API（ADR-0016）はなくしました。`memory/promotion.ts` には、秘書が付ける知識の題名（`promotionTitle()`）だけが残っています
 
 ### 会話で記憶を直す（`secretary/correct.ts`）

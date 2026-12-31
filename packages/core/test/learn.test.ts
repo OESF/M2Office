@@ -54,6 +54,7 @@ class LearnRepo {
   async createPromotion(p: Promotion) { this.promotions.push(p); }
   async updatePromotion(p: Promotion) { this.promotions = this.promotions.map((x) => (x.id === p.id ? p : x)); }
   knowledge: { id: string; kind: string; body: string; source: string; compartment: string | null }[] = [];
+  async listGroups() { return []; }
   async listKnowledge() { return this.knowledge; }
   async saveKnowledge(k: { id: string; kind: string; body: string; source: string; compartment: string | null }) { this.knowledge.push(k); }
   async createNotification(n: { userId: string; title: string }) { this.notifications.push(n); }
@@ -204,7 +205,7 @@ test('新しく覚えたとき、ほかの人にも役立つものを秘書が�
   assert.deepEqual(repo.promotions.map((p) => p.status).sort(), ['approved', 'rejected'], '選ばなかったものも判断済みにする');
   assert.equal(repo.notifications.length, 0, '本人にも管理者にも承認を求めない');
   const audit = repo.audits.find((a) => a.action === 'knowledge.promote.auto');
-  assert.deepEqual(audit?.detail, { promoted: 1 });
+  assert.deepEqual(audit?.detail, { promoted: 1, team: 0 });
   assert.equal(JSON.stringify(audit).includes('佐藤'), false, '監査ログに記憶の中身を入れない');
 
   // 新しく覚えたことが無ければ、判断もしない

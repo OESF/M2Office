@@ -695,13 +695,13 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `POST /v1/admin/users` | 管理者: 利用者の招待（Workspace のドメインのみ。窓口のアカウントとその別名は断る。仕様書 第33.24節） |
 | `POST /v1/admin/users/:id/forget-mail-signatures` | 管理者: Google のデータの削除を求められたとき、その人のメールの署名から名刺を新しくした値を前の値に戻し、変更の記録を消す（`count`。仕様書 第27.6.1節、Q-152） |
 | `PATCH /v1/admin/users/:id` | 管理者: 表示名・ロール・状態（管理者が 0 人になる変更は 409）。止めたときは、止めた業務の数（`stoppedRuns`）と、30 日後に削除される自分だけの名刺の数（`personalCards`。仕様書 第27.7節、Q-94）を返す。止めた日時を持ち、戻すと空にする |
-| `GET /v1/admin/knowledge` | 管理者: 組織知識の一覧（種類 `category`: `rule`・`minutes`・`learned`、状態 `status`: `active`・`retired`・`archived`、施行日と施行日が先の版。廃止・しまったものを含む）と、最後に整理した日と数（`consolidated`。仕様書 第11.11節） |
+| `GET /v1/admin/knowledge` | 管理者: 組織知識の一覧（種類 `category`: `rule`・`minutes`・`learned`、状態 `status`: `active`・`retired`・`archived`、施行日と施行日が先の版。廃止・しまったものを含む。チーム記憶は `groupId` と `groupName`。グループが消えていれば `groupName` は null）と、最後に整理した日と数（`consolidated`。仕様書 第11.11節） |
 | `POST /v1/admin/knowledge` | 管理者: 社内規程の新規の登録（`effectiveFrom` を省くと今日）。ID を発行して 201 で返す（ADR-0019） |
 | `POST /v1/admin/knowledge/from-file` | 管理者: 上げた PDF か Word（本文 `fileId`。本人のファイルだけ）から文字を取り出し、社内規程として登録する（題名はファイルの名前、施行日は今日）。文字を取り出せなければ 422、50 万字を超えれば 400、ほかの形式は 400。セットアップウィザードの段 6（仕様書 第6.10.3節） |
 | `PUT /v1/admin/knowledge/:id` | 管理者: 更新（`new` を指すか、無い ID なら新しい社内規程）。社内規程は版を残し、施行日が先なら施行日まで前の版で答える（`applied: false`）。議事録と秘書が学んだことは版を残さずに直す。廃止・しまったものは 409。本文を節に分け、分けた節を返す（50 万字まで） |
 | `GET /v1/admin/knowledge/:id/sections` | 管理者: 1 件の知識の節（見出しの経路と字数） |
 | `GET /v1/admin/knowledge/:id/versions` ／ `/versions/:version` | 管理者: 社内規程の版の一覧（施行中・施行前）／ 1 つの版の本文 |
-| `POST /v1/admin/knowledge/:id/retire` ／ `/restore` | 管理者: 社内規程・議事録を廃止する（消さない。秘書が学んだことは 409）／ 廃止した・しまったものを戻す（1 年を過ぎたら 409） |
+| `POST /v1/admin/knowledge/:id/retire` ／ `/restore` | 管理者: 社内規程・議事録を廃止する（消さない。秘書が学んだことは 409）／ 廃止した・しまったものを戻す（1 年を過ぎたら 409。グループの消えたチーム記憶は、本文に `toCompany: true` が無ければ 409 と `groupGone`。付ければ会社の知識として戻す。第11.14.3節） |
 | `DELETE /v1/admin/knowledge/:id` | 管理者: 秘書が学んだことを消す（社内規程と議事録は 409） |
 | `GET /v1/me/settings` | 本人の個人設定 |
 | `PUT /v1/me/settings/:section` | 個人設定の 1 区分を保存（`profile`・`secretary`・`notifications`・`memory`・`menu`・`brief`・`launcher`・`display`）。`display`（文字の大きさ。第6.1節）は `textSize` に 70〜130 の 10 刻みの数だけを受け、ほかは 400 で断る。`launcher`（アプリの一覧。第6.1.1.2節）は、出さない Google のサービスと登録したリンク（20 件まで・名前 20 字まで・https と http だけ・ID とパスワードを含む URL は断る）。`brief`（朝のブリーフの関心の分野と外した項目。第6.5.3.1節）は、秘書が最初の分野を選んだ印を画面から変えさせない |
@@ -725,7 +725,7 @@ Google はリダイレクト URI に HTTPS を要求します（例外は `local
 | `DELETE /v1/me/memories/:id` | 1 件を消す。秘書が覚えた文を消すと、同じ文は再び覚えない |
 | `DELETE /v1/me/memories` | すべて消す |
 | `GET /v1/me/memories/archived` ／ `POST /v1/me/memories/:id/restore` | 週 1 回の整理でしまった記憶（理由つき）／ 戻す（仕様書 第11.11.4節） |
-| `GET /v1/me/promotions` | 本人の記憶から、秘書が会社の知識にしたものの履歴（本人のものだけ。第6.5.4節）。本人が出す・管理者が承認する API は第 0.115.0 版でなくした |
+| `GET /v1/me/promotions` | 本人の記憶から、秘書が会社の知識にしたものの履歴（本人のものだけ。グループの人だけに見せているものは `team` にその名前。第6.5.4節）。本人が出す・管理者が承認する API は第 0.115.0 版でなくした |
 | `GET /v1/help/articles?scope=` | ヘルプの記事の一覧（役割と有効な業務で出し分け）と、読めるマニュアルの名前（`manuals`）。`scope=admin` は管理者ページ（管理者向けの記事だけ）、それ以外はワークスペース（管理者向けを除く）。業務のマニュアルの章（`docs/manual/`）は、その業務を使える人にだけ出す（第6.10.7節・第6.10.7.3節） |
 | `GET /v1/help/articles/:id` | 記事の本文。見られない記事は 404 |
 | `GET /v1/admin/apps` ／ `POST /v1/admin/apps` | 管理者: 外部のアプリの一覧（この 7 日の呼び出し・最後に呼ばれた時刻。鍵は返さない）と、この会社で選べる機能 ／ アプリを登録する（`name`。鍵（`m2oa_`）はこの答えでだけ返す。20 まで）。監査ログ `app.create`（第13.4.1節） |

@@ -62,7 +62,7 @@ import { common, opt, rArr, rNum, rObj, rStr } from './returns.js';
 /**
  * 組織知識を検索する。関係の深い節（条など）を、出典を伴って返す（仕様書 第11.7.4節）。
  *
- * @remarks 危険度 read。区画の外の人には区画内の節を返さない。見つからなければ `found: 0` を返し、推測させない。
+ * @remarks 危険度 read。区画の外の人には区画内の節を、グループの外の人にはチーム記憶を返さない。見つからなければ `found: 0` を返し、推測させない。
  */
 export const knowledgeSearch: Tool = {
   name: 'knowledge.search',
@@ -78,7 +78,9 @@ export const knowledgeSearch: Tool = {
     // 言い換えは秘書が考える（第11.7.7.0節）
     const synonyms = ctx.expandQuery ? await ctx.expandQuery(query) : [];
     // 意味でも探す（第11.7.6節）。埋め込めなければ言葉だけで探す
-    const { hits, rewrites } = await ctx.repo.searchKnowledge(ctx.tenantId, query, ctx.compartment, synonyms, ctx.embedQuery ? { embed: ctx.embedQuery } : {});
+    const { hits, rewrites } = await ctx.repo.searchKnowledge(ctx.tenantId, query, ctx.compartment, synonyms, {
+      groups: await ctx.teamGroups?.() ?? [], ...(ctx.embedQuery ? { embed: ctx.embedQuery } : {}),
+    });
     // 会社の決まりより法律のほうが強いので、追いついていない変更を添える（第63.19.1節）
     const law = await ctx.companyRules?.service.lawNotes(ctx.tenantId, hits.filter((h) => h.category === 'rule').map((h) => h.id)).catch(() => null);
     return {

@@ -10,6 +10,7 @@
 import { material } from '../llm/material.js';
 import { randomUUID } from 'node:crypto';
 import { promotionTitle } from './promotion.js';
+import { AUTO_PROMOTED_SOURCE, groupLines, myGroups, type MyGroup } from './team.js';
 import type { LlmProvider } from '../llm/provider.js';
 import type { Conversation, Repository } from '../repository/types.js';
 import { silentLogger, type Logger } from '../log/logger.js';
@@ -112,18 +113,16 @@ export function learningPrompt(conversations: Conversation[], work: WorkAnswer[]
 /** 1 回の判断で見る 1 人の記憶の数の上限。多ければ古い順に次の回へ回す。 */
 const PROMOTION_BATCH = 40;
 
-/** 秘書が会社の知識にしたものの出典（仕様書 第11.3.1節。持ち主の名前は出さない）。 */
-export const AUTO_PROMOTED_SOURCE = '秘書が会話から学んだこと';
-
 /**
  * 会社の知識にするものを選ばせる指示（仕様書 第11.3.1節、ADR-0028）。
  *
  * @param memories ある従業員の記憶（まだ判断していないもの）
- * @param known 会社の知識にすでにある文（重なるものは選ばせない）
+ * @param known 会社と本人のチームの知識にすでにある文（重なるものは選ばせない）
+ * @param groups 本人が入っているグループ。あれば、チームの人だけに見せるもの（第11.14.3節）も選ばせる
  *
  * @remarks 記憶に番号を振り、会社の知識にするものの番号だけを返させる。文を書き換えさせない
  */
-export function promotionPrompt(memories: { text: string }[], known: string[] = []): string {
+export function promotionPrompt(memories: { text: string }[], known: string[] = [], groups: MyGroup[] = []): string {
   return [
     '次は、ある従業員の秘書が、その人との会話から覚えたことの一覧です。',
     '',
@@ -131,10 +130,16 @@ export function promotionPrompt(memories: { text: string }[], known: string[] = 
     '挙げてよいもの: 社内の手順や決まり、担当や窓口、社内の用語や通称、取引先とのやり方、仕事で分かった事実。',
     '挙げてはならないもの: その人だけの好みや癖、その人の予定、ほかの人の個人情報（健康・家族・評価など）、機微なこと、'
       + '在庫の数や残りわずかのような、すぐ変わる数や状態（在庫管理で要るたびに引く）。',
+    ...(groups.length > 0 ? [
+      '挙げるものは、だれに見せるかも決めてください。会社のどの部署の人にも役立つものは「- 1」のように番号だけを書きます。'
+        + '下の「この人のグループ」のどれか 1 つの人だけに役立つもの（そのグループの仕事の手順・担当の割り振り・担当する取引先とのやり方など）は、「- 2=G1」のようにグループの番号を添えます。そのグループの人だけに見えます。',
+      '迷ったら狭いほうにしてください。会社かグループかで迷えばグループに、どのグループか決められない・グループか本人だけかで迷うものは挙げません。',
+    ] : []),
     '会社のほかの人にも役立つもので、下の「会社の知識にすでにあること」と同じ事柄のものは、「- 3=K2」のように、すでにある知識の番号を添えて挙げてください（新しく登録せず、確かめた人を増やします）。',
     '当てはまるものが無ければ、何も書かないでください。番号以外は書かないでください。',
     '',
     ...memories.map((m, i) => `${i + 1}. ${m.text}`),
+    ...(groups.length > 0 ? ['', 'この人のグループ:', ...groupLines(groups)] : []),
     ...(known.length > 0 ? ['', '会社の知識にすでにあること:', ...known.map((k, i) => `K${i + 1}. ${k}`)] : []),
   ].join('\n');
 }
@@ -152,6 +157,23 @@ export function parseSameAsKnown(text: string, max: number, known: number): Map<
     const a = Number(m[1]);
     const b = Number(m[2]);
     if (a >= 1 && a <= max && b >= 1 && b <= known && !out.has(a)) out.set(a, b);
+  }
+  return out;
+}
+
+/**
+ * 応答から、チームの人だけに見せるとされた組を取り出す（「- 2=G1」。1 始まり。第11.14.3節）。
+ *
+ * @returns 記憶の番号 → グループの番号。一覧に無いグループの番号は捨てる（登録しない）
+ */
+export function parseTeamChoices(text: string, max: number, groups: number): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const line of text.split('\n')) {
+    const m = /^[-*\s]*([0-9]+)\s*[=＝]\s*[GgＧ]\s*([0-9]+)\s*$/.exec(line.trim());
+    if (!m) continue;
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    if (a >= 1 && a <= max && b >= 1 && b <= groups && !out.has(a)) out.set(a, b);
   }
   return out;
 }
@@ -299,9 +321,9 @@ export class MemoryLearning {
   }
 
   /**
-   * 本人の記憶から、ほかの人にも役立つものを選び、会社の知識にする（仕様書 第11.3.1節、ADR-0028）。
+   * 本人の記憶から、ほかの人にも役立つものを選び、会社かチームの知識にする（仕様書 第11.3.1節・第11.14.3節、ADR-0028）。
    *
-   * @returns 会社の知識にした数
+   * @returns 会社かチームの知識にした数
    *
    * @remarks
    * 本人にも管理者にも承認を求めない。選ばなかった記憶も「判断した」として残し、選び直さない。
@@ -327,18 +349,22 @@ export class MemoryLearning {
       .reverse().slice(0, PROMOTION_BATCH);
     if (memories.length === 0) return 0;
 
-    // すでにある秘書が学んだこと（同じ事柄なら、確かめた人を増やす。第11.13.6節）
-    const knownItems = (await repo.listKnowledge(tenantId)).filter((k) => k.kind === 'promoted').slice(0, 80);
+    // 本人が入っているグループ。ほかのグループのチーム記憶は読まない（第11.14.3節）
+    const groups = await myGroups(repo, tenantId, userId);
+    // すでにある秘書が学んだこと（同じ事柄なら、確かめた人を増やす。第11.13.6節）。チームのものを先に見せ、会社の知識に重ねて登録しない
+    const knownItems = (await repo.listKnowledge(tenantId, { groups: groups.map((g) => g.id) })).filter((k) => k.kind === 'promoted')
+      .sort((a, b) => Number(!!b.groupId) - Number(!!a.groupId)).slice(0, 80);
     const known = knownItems.map((k) => k.body);
     // 番号を選ぶだけの仕事。高速モデルで足りる（仕様書 第20.2.2節）
     const res = await llm.complete({
       tier: 'fast',
       messages: [
         { role: 'system', content: '日本語で答えます。指定された形式だけを出力します。' },
-        { role: 'user', content: promotionPrompt(memories, known) },
+        { role: 'user', content: promotionPrompt(memories, known, groups) },
       ],
     });
     const chosen = new Set(parseSuggestedNumbers(res.text, memories.length));
+    const teams = parseTeamChoices(res.text, memories.length, groups.length);
     const same = parseSameAsKnown(res.text, memories.length, knownItems.length);
     // この人がすでに確かめた知識（同じ人では増やさない）
     const confirmedByMe = new Set(history.filter((p) => p.status === 'approved' && p.knowledgeId).map((p) => p.knowledgeId!));
@@ -346,13 +372,16 @@ export class MemoryLearning {
     const knownBodies = new Set(known);
     const at = now.toISOString();
     let made = 0;
+    let team = 0;
     for (const [i, memory] of memories.entries()) {
-      const promote = chosen.has(i + 1) && !knownBodies.has(memory.text);
+      // 会社とチームの両方に挙げられたら、狭いほう（チーム）にする
+      const group = teams.has(i + 1) ? groups[teams.get(i + 1)! - 1]! : null;
+      const promote = (chosen.has(i + 1) || !!group) && !knownBodies.has(memory.text);
       let knowledgeId: string | null = null;
       const sameAs = same.get(i + 1);
       const target = sameAs ? knownItems[sameAs - 1] : undefined;
       if (!promote && target) {
-        // すでにある会社の知識と同じ事柄。新しく登録せず、確かめた人を増やす
+        // すでにある会社かチームの知識と同じ事柄。新しく登録せず、確かめた人を増やす
         if (!confirmedByMe.has(target.id)) {
           await repo.confirmKnowledge(tenantId, target.id);
           confirmedByMe.add(target.id);
@@ -360,7 +389,7 @@ export class MemoryLearning {
         }
         const record = {
           tenantId, userId, memoryId: memory.id, text: memory.text, status: 'approved' as const, knowledgeId: target.id,
-          decidedBy: null, comment: '会社の知識にすでにあるものと同じ（確かめた人が増えました）', decidedAt: now.toISOString(),
+          decidedBy: null, comment: `${target.groupId ? 'チーム' : '会社'}の知識にすでにあるものと同じ（確かめた人が増えました）`, decidedAt: now.toISOString(),
         };
         const old = waiting.get(memory.id);
         if (old) await repo.updatePromotion({ ...old, ...record });
@@ -371,16 +400,17 @@ export class MemoryLearning {
         knowledgeId = `promoted-${randomUUID()}`;
         await repo.saveKnowledge({
           id: knowledgeId, tenantId, kind: 'promoted', title: promotionTitle(memory.text), body: memory.text,
-          source: AUTO_PROMOTED_SOURCE, compartment: null, updatedAt: at,
+          source: AUTO_PROMOTED_SOURCE, compartment: null, groupId: group?.id ?? null, updatedAt: at,
         });
         knownBodies.add(memory.text);
         made++;
+        if (group) team++;
       }
       const record = {
         tenantId, userId, memoryId: memory.id, text: memory.text,
         status: promote ? 'approved' as const : 'rejected' as const, knowledgeId,
         // 判断したのは秘書（人ではない）
-        decidedBy: null, comment: promote ? '秘書が会社の知識にしました' : '秘書の判断: 本人だけに関わる、または重なる',
+        decidedBy: null, comment: promote ? `秘書が${group ? 'チーム' : '会社'}の知識にしました` : '秘書の判断: 本人だけに関わる、または重なる',
         decidedAt: at,
       };
       const old = waiting.get(memory.id);
@@ -392,7 +422,7 @@ export class MemoryLearning {
       await repo.appendAudit({
         id: randomUUID(), tenantId, actorType: 'system', actorId: 'learning',
         action: 'knowledge.promote.auto', targetType: 'user', targetId: userId,
-        detail: { promoted: made }, occurredAt: at,
+        detail: { promoted: made, team }, occurredAt: at,
       });
     }
     if (confirmed > 0) {

@@ -233,7 +233,7 @@ export function GroupSettings({ users, onChanged }: {
                   if (next && next.trim() && next !== g.name) void act(() => api.admin.updateGroup(g.id, { name: next }), '名前を変えました');
                 }}>名前の変更</button>{' '}
                 <button className="link small danger" onClick={() => {
-                  if (!confirm(`グループ「${g.name}」を削除しますか。利用者は消えません。利用範囲からこのグループが外れます。`)) return;
+                  if (!confirm(`グループ「${g.name}」を削除しますか。利用者は消えません。利用範囲からこのグループが外れ、このグループの人だけが使っていた「秘書が学んだこと」はしまわれます。`)) return;
                   void act(async () => {
                     const res = await api.admin.deleteGroup(g.id);
                     if (res.emptied.length > 0) {

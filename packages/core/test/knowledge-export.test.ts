@@ -23,6 +23,7 @@ const version = (itemId: string, n: number, over: Partial<KnowledgeVersion> = {}
 async function take(items: KnowledgeItem[], versions: Record<string, KnowledgeVersion[]> = {}, compartments: string[] = []) {
   const repo: KnowledgeExportRepo = {
     listKnowledge: async () => items,
+    listGroups: async () => [{ id: 'g1', tenantId: 't', name: '営業部', description: '', memberIds: [] }],
     listKnowledgeVersions: async (_t, id) => (versions[id] ?? []).map((v) => ({ ...v, body: '' })),
     getKnowledgeVersion: async (_t, id, n) => (versions[id] ?? []).find((v) => v.version === n) ?? null,
   };
@@ -60,6 +61,18 @@ test('会社の決まりは、いまの版・次の版・前の版・廃止し�
   assert.deepEqual([...listed].sort(), [...paths].sort(), '一覧に全部があり、リンクの先がすべてある');
   assert.match(files.get('index.md')!, /okf_version: "0\.2"/);
   assert.ok(![...files.values()].some((t) => t.includes('u-taro')), '登録した人を書かない');
+});
+
+test('チーム記憶は、グループの名前を添えて入れる', async () => {
+  const { files } = await take([
+    item('promoted-a-11111111', { category: 'learned', title: '見積の出し方', groupId: 'g1' }), item('promoted-b-22222222', { category: 'learned', title: '倉庫の鍵', groupId: 'g-gone' }),
+    item('promoted-c-33333333', { category: 'learned', title: '会議室' }),
+  ]);
+  const of = (s: string) => [...files].find(([p]) => p.includes(s))![1];
+  assert.match(of('見積の出し方'), /- 使える人: 営業部/);
+  assert.match(of('倉庫の鍵'), /- 使える人: 削除したグループ/);
+  assert.ok(!of('会議室').includes('使える人'));
+  assert.match(files.get('index.md')!, /見積の出し方\]\([^)]*\) - 営業部/);
 });
 
 test('議事録と秘書が学んだこと: 削除した・しまったものは入れない。題名が無ければ本文の頭を使い、同じ題名でも重ならない', async () => {

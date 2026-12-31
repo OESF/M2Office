@@ -35,6 +35,7 @@ function learnRepo() {
     appendAudit: async () => undefined,
     listPromotions: async () => [],
     createPromotion: async () => undefined,
+    listGroups: async () => [],
     listKnowledge: async () => knowledge,
     saveKnowledge: async (k: { body: string }) => { knowledge.push(k); },
   } as unknown as Repository;

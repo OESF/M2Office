@@ -4,6 +4,7 @@
  * - 1 件を Markdown 1 つにし、`company-rules/`・`minutes/`・`learned/` に分け、`index.md` に一覧を置く
  * - 会社の決まりは、施行している版・次に施行する版・前の版・廃止したものを入れる。議事録の削除したものと、秘書が学んだことのしまったものは入れない
  * - **書き出す人が入っている権限区画のものだけを入れる。** 入らなかったものは、区画の名前を出さずに件数だけを書く（第16.3節）
+ * - チーム記憶（第11.14.3節）は、グループの名前を添えて入れる（書き出せるのは、一覧ですべて見られる管理者だけ）
  * - 登録した人の名前は書かない（`human:admin`・`process:m2office-secretary`）
  */
 
@@ -12,7 +13,7 @@ import { zipStream, type ZipEntry } from '../closing/zip.js';
 import { OKF_VERSION, okfFileBase, okfFrontMatter, okfLabel, okfLink, okfText } from '../okf.js';
 
 /** 書き出しに使う読み出し。 */
-export type KnowledgeExportRepo = Pick<Repository, 'listKnowledge' | 'listKnowledgeVersions' | 'getKnowledgeVersion'>;
+export type KnowledgeExportRepo = Pick<Repository, 'listKnowledge' | 'listKnowledgeVersions' | 'getKnowledgeVersion' | 'listGroups'>;
 
 /** 書き出した件数（監査ログに残す。ファイルの数で数える）。 */
 export interface KnowledgeExportCounts {
@@ -44,6 +45,8 @@ interface Doc {
   version: number | null;
   /** 廃止した日。 */
   retiredAt: string | null;
+  /** チーム記憶なら、見せているグループの名前。 */
+  team: string | null;
   /** 前の版から見た、いまの版。 */
   newer: Pick<Doc, 'title' | 'file'> | null;
   body(): Promise<string>;
@@ -76,6 +79,7 @@ async function render(d: Doc): Promise<string> {
     '',
     ...(d.version ? [`- 版: 第 ${d.version} 版`] : []),
     ...(d.effectiveFrom ? [`- 施行日: ${d.effectiveFrom}`] : []),
+    ...(d.team ? [`- 使える人: ${okfLabel(d.team)}`] : []),
     ...(d.retiredAt ? [`- 廃止した日: ${jstDay(d.retiredAt)}`] : []),
     ...(d.newer ? [`- 新しい版: [${okfLabel(d.newer.title)}](${okfLink(d.newer.file)})`] : []),
     ...(d.source.trim() ? [`- 出典: ${url ? `<${url}>` : okfLabel(d.source)}`] : []),
@@ -88,7 +92,7 @@ async function render(d: Doc): Promise<string> {
 
 /** 一覧（`index.md`）。入れなかったものは、区画の名前を出さずに件数だけを書く。 */
 function indexOf(docs: Doc[], hidden: number, now: Date): string {
-  const line = (d: Doc) => `* [${okfLabel(d.title)}](${okfLink(`${FOLDERS[d.category]}/${d.file}`)})${d.effectiveFrom ? ` - ${d.effectiveFrom} 施行` : ''}`;
+  const line = (d: Doc) => `* [${okfLabel(d.title)}](${okfLink(`${FOLDERS[d.category]}/${d.file}`)})${d.effectiveFrom ? ` - ${d.effectiveFrom} 施行` : ''}${d.team ? ` - ${okfLabel(d.team)}` : ''}`;
   const section = (title: string, list: Doc[]) => (list.length ? [`## ${title}`, '', ...list.map(line), ''] : []);
   const rules = docs.filter((d) => d.category === 'rule');
   return [
@@ -128,7 +132,8 @@ export async function exportKnowledge(
     return name;
   };
 
-  const items = await repo.listKnowledge(tenantId, { all: true });
+  const items = await repo.listKnowledge(tenantId, { all: true, groups: 'all' });
+  const teams = new Map((await repo.listGroups(tenantId)).map((g) => [g.id, g.name]));
   for (const k of items) {
     const category = k.category ?? 'rule';
     const active = (k.status ?? 'active') === 'active';
@@ -140,7 +145,7 @@ export async function exportKnowledge(
     const current: Doc = {
       category, title, file: fileOf(k, title), status: active ? 'stable' : 'deprecated', source: k.source, at: k.updatedAt,
       effectiveFrom: category === 'rule' ? k.effectiveFrom ?? null : null, version: category === 'rule' ? k.version ?? null : null,
-      retiredAt: active ? null : k.statusAt ?? null, newer: null, body: async () => k.body,
+      retiredAt: active ? null : k.statusAt ?? null, newer: null, team: k.groupId ? teams.get(k.groupId) ?? '削除したグループ' : null, body: async () => k.body,
     };
     docs.push(current);
     for (const v of versions) {
@@ -148,7 +153,7 @@ export async function exportKnowledge(
       docs.push({
         category, title: `${v.title.trim() || title}（第 ${v.version} 版）`, file: fileOf(k, v.title || title, ` 第${v.version}版`),
         status: v.pending && active ? 'draft' : 'deprecated', source: v.source, at: v.savedAt, effectiveFrom: v.effectiveFrom, version: v.version,
-        retiredAt: null, newer: v.pending ? null : current,
+        retiredAt: null, team: null, newer: v.pending ? null : current,
         // 一覧を作った後に、残す期間を過ぎて消えることがある。推測で埋めない
         body: async () => (await repo.getKnowledgeVersion(tenantId, k.id, v.version))?.body ?? '（この版の本文を取得できませんでした）',
       });

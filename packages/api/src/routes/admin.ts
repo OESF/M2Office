@@ -539,18 +539,24 @@ export function adminRoute(deps: AppDeps) {
 
   /**
    * 組織知識の一覧と、区画の選択肢（第6.6.6節・第11.11.5節）。社内規程・議事録・秘書が学んだことを、廃止した・しまったものも含めて返す。
-   * 画面は種類ごとに分けて並べる。あわせて、最後に整理した日と数を返す（中身は返さない）。
+   * チーム記憶（第11.14.3節）も返し、グループの名前を添える。画面は種類ごとに分けて並べる。あわせて、最後に整理した日と数を返す（中身は返さない）。
    */
   app.get('/knowledge', async (c) => {
     const { tenant } = c.get('ctx');
-    const [items, compartments, last, embed] = await Promise.all([
-      deps.repo.listKnowledge(tenant.id, { all: true }), deps.repo.listCompartments(tenant.id),
+    const [items, compartments, last, embed, groups] = await Promise.all([
+      deps.repo.listKnowledge(tenant.id, { all: true, groups: 'all' }), deps.repo.listCompartments(tenant.id),
       deps.repo.listAuditSince(tenant.id, ['knowledge.consolidate'], 1),
       deps.repo.knowledgeEmbedStatus(tenant.id).catch(() => null),
+      deps.repo.listGroups(tenant.id),
     ]);
+    const names = new Map(groups.map((g) => [g.id, g.name]));
     const consolidated = last[0] ? { at: last[0].occurredAt, detail: last[0].detail } : null;
     // 意味での検索の準備（第11.7.6.1節）。データベースに pgvector が無い・意味での検索を切っているときは出さない
-    return c.json({ items, compartments, consolidated, semantic: embed?.available && semanticSearchEnabled() ? { ready: embed.ready, total: embed.total } : null });
+    return c.json({
+      // グループが消えていれば、名前は null（戻すと会社の知識になる）
+      items: items.map((k) => (k.groupId ? { ...k, groupName: names.get(k.groupId) ?? null } : k)),
+      compartments, consolidated, semantic: embed?.available && semanticSearchEnabled() ? { ready: embed.ready, total: embed.total } : null,
+    });
   });
 
   /**
@@ -621,7 +627,7 @@ export function adminRoute(deps: AppDeps) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(effectiveFrom) || Number.isNaN(Date.parse(effectiveFrom))) return c.json({ error: '施行日を YYYY-MM-DD で入れてください' }, 400);
     const id = newId || c.req.param('id') === 'new' ? `k-${randomUUID()}` : c.req.param('id')!;
     // 呼ぶ側が ID を指したときに無ければ、その ID で新しい社内規程として作る（第13.3節、ADR-0019）
-    const existing = (await deps.repo.listKnowledge(tenant.id, { all: true })).find((k) => k.id === id) ?? null;
+    const existing = (await deps.repo.listKnowledge(tenant.id, { all: true, groups: 'all' })).find((k) => k.id === id) ?? null;
     if (existing && existing.status !== 'active') return c.json({ error: existing.status === 'retired' ? '廃止した知識です。戻してから直してください' : 'しまった知識です。戻してから直してください' }, 409);
     const source = (body.source ?? '').trim() || title;
     const item = {
@@ -707,7 +713,7 @@ export function adminRoute(deps: AppDeps) {
    */
   app.post('/knowledge/:id/retire', async (c) => {
     const { tenant, user } = c.get('ctx');
-    const item = (await deps.repo.listKnowledge(tenant.id, { all: true })).find((k) => k.id === c.req.param('id'));
+    const item = (await deps.repo.listKnowledge(tenant.id, { all: true, groups: 'all' })).find((k) => k.id === c.req.param('id'));
     if (!item) return c.json({ error: '知識が見つかりません' }, 404);
     if (item.category === 'learned') return c.json({ error: '秘書が学んだことは、廃止ではなく削除します' }, 409);
     if (item.status !== 'active') return c.json({ error: 'すでに廃止しています' }, 409);
@@ -716,13 +722,21 @@ export function adminRoute(deps: AppDeps) {
     return c.json({ ok: true });
   });
 
-  /** 廃止した社内規程・議事録と、しまった秘書が学んだことを戻す（1 年以内。第11.11.2節・第11.11.4節）。 */
+  /**
+   * 廃止した社内規程・議事録と、しまった秘書が学んだことを戻す（1 年以内。第11.11.2節・第11.11.4節）。
+   * グループを消してしまったチーム記憶は、`toCompany: true` のときだけ、会社の知識として戻す（黙って全員に開かない。第11.14.3節）。
+   */
   app.post('/knowledge/:id/restore', async (c) => {
     const { tenant, user } = c.get('ctx');
-    const item = (await deps.repo.listKnowledge(tenant.id, { all: true })).find((k) => k.id === c.req.param('id'));
+    const item = (await deps.repo.listKnowledge(tenant.id, { all: true, groups: 'all' })).find((k) => k.id === c.req.param('id'));
     if (!item) return c.json({ error: '知識が見つかりません' }, 404);
     if (item.status === 'active') return c.json({ error: '使っている知識です' }, 409);
     if (item.statusAt && Date.now() - Date.parse(item.statusAt) > RESTORE_DAYS * 86_400_000) return c.json({ error: '1 年を過ぎたため戻せません' }, 409);
+    if (item.groupId && !(await deps.repo.listGroups(tenant.id)).some((g) => g.id === item.groupId)) {
+      const { toCompany } = await c.req.json<{ toCompany?: unknown }>().catch(() => ({} as { toCompany?: unknown }));
+      if (toCompany !== true) return c.json({ error: 'グループがもうありません。戻すと、会社の全員の秘書が使えるようになります', groupGone: true }, 409);
+      await deps.repo.setKnowledgeGroup(tenant.id, item.id, null);
+    }
     await deps.repo.setKnowledgeStatus(tenant.id, item.id, 'active', null, null, new Date().toISOString());
     const action = item.category === 'rule' ? 'knowledge.rule.restore' : item.category === 'minutes' ? 'knowledge.minutes.restore' : 'knowledge.restore';
     await audit(deps, tenant.id, user.id, action, 'knowledge', item.id, {});
@@ -734,7 +748,7 @@ export function adminRoute(deps: AppDeps) {
    */
   app.delete('/knowledge/:id', async (c) => {
     const { tenant, user } = c.get('ctx');
-    const item = (await deps.repo.listKnowledge(tenant.id, { all: true })).find((k) => k.id === c.req.param('id'));
+    const item = (await deps.repo.listKnowledge(tenant.id, { all: true, groups: 'all' })).find((k) => k.id === c.req.param('id'));
     if (!item) return c.json({ error: '知識が見つかりません' }, 404);
     if (item.category !== 'learned') return c.json({ error: '会社の決まりと議事録は削除せずに廃止します' }, 409);
     await deps.repo.deleteKnowledge(tenant.id, item.id);

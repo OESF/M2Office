@@ -607,7 +607,7 @@ export interface Repository {
   listGroups(tenantId: string): Promise<UserGroup[]>;
   /** グループを作る、または名前と説明を変える。 */
   saveGroup(group: Omit<UserGroup, 'memberIds'>): Promise<void>;
-  /** グループを消す。所属も消える。無ければ `false`。 */
+  /** グループを消す。所属も消える。無ければ `false`。そのグループのチーム記憶は、会社の全員に開かずにしまう（第11.14.3節）。 */
   deleteGroup(tenantId: string, groupId: string): Promise<boolean>;
   /** グループに合う Chat のスペースを覚える・忘れる（`null`。仕様書 第16.7.12.1節）。 */
   setGroupChatSpace(tenantId: string, groupId: string, link: GroupChatSpace | null): Promise<void>;
@@ -688,8 +688,16 @@ export interface Repository {
    * 組織知識の一覧（管理用）。本文を含む。
    *
    * @param opts.all 廃止した・しまったものも返す（管理者の一覧）。既定は使っているものだけ
+   * @param opts.groups チーム記憶も返すグループの ID（本人が入っているもの）。`'all'` は、管理者の一覧と整理だけが使う。
+   * 省けばチーム記憶を返さない（第11.14.3節。渡し忘れても漏れないようにする）
    */
-  listKnowledge(tenantId: string, opts?: { all?: boolean }): Promise<KnowledgeItem[]>;
+  listKnowledge(tenantId: string, opts?: { all?: boolean; groups?: readonly string[] | 'all' }): Promise<KnowledgeItem[]>;
+  /**
+   * 秘書が学んだことを見せる範囲を変える（第11.14.3節）。`groupId` が `null` なら会社の全員。
+   *
+   * @returns 変えたら `true`。秘書が学んだことでなければ変えない
+   */
+  setKnowledgeGroup(tenantId: string, id: string, groupId: string | null): Promise<boolean>;
   /**
    * 社内規程の版を保存する（第11.11.2節）。新しい規程なら作る。施行日が今日（日本時間）までなら施行している版に写して節に分け直し、
    * 先なら版だけを残す（施行日に検索の時点で切り替わる）。
@@ -721,7 +729,11 @@ export interface Repository {
   listRuleHrChecks(tenantId: string): Promise<KnowledgeVersion[]>;
   /** 人事・給与の設定との食い違いを見終えた。 */
   dismissRuleHrCheck(tenantId: string, itemId: string, version: number, at: string): Promise<boolean>;
-  /** 保存し、本文を節に分け直す。古い節と新しい節は 1 つのトランザクションで入れ替える（第11.7.5節）。 */
+  /**
+   * 保存し、本文を節に分け直す。古い節と新しい節は 1 つのトランザクションで入れ替える（第11.7.5節）。
+   *
+   * @remarks 見せるグループ（`groupId`）は、最初の登録のときだけ書く。変えるのは {@link Repository.setKnowledgeGroup} だけ（本文を直したついでに、会社の全員に開かない）
+   */
   saveKnowledge(item: KnowledgeItem): Promise<void>;
   /** 1 件の知識の節（見出しと字数）。分け方の確認に使う（第6.6.6節）。知識が無ければ `null`。 */
   listKnowledgeSections(tenantId: string, itemId: string): Promise<KnowledgeSectionView[] | null>;
@@ -814,6 +826,11 @@ export type KnowledgeStatus = 'active' | 'retired' | 'archived';
 export interface KnowledgeSearchOptions {
   /** 探す種類。既定はすべて。 */
   categories?: KnowledgeCategory[];
+  /**
+   * チーム記憶も探すグループの ID（頼んだ本人が入っているもの。第11.14.3節）。省けばチーム記憶を探さない。
+   * 頼んだ人のいない所（窓口・サイトのチャット・AI の受付）と、外部のアプリからの検索では渡さない
+   */
+  groups?: readonly string[];
   /** 見つけた知識の「使った日」を記録するか。既定は記録する（整理の確かめのための検索では記録しない）。 */
   touch?: boolean;
   /**
@@ -1239,6 +1256,8 @@ export interface KnowledgeItem {
   mergedInto?: string | null;
   /** 確かめた人の数（秘書が学んだこと。何人の秘書が同じことを学んだか。第11.13.6節）。 */
   confirmations?: number;
+  /** 見せるグループ（チーム記憶。第11.14.3節）。`null` なら会社の知識。秘書が学んだことだけに付く。 */
+  groupId?: string | null;
   /** 施行日が先の版（社内規程。一覧でだけ返す）。 */
   pending?: { version: number; effectiveFrom: string } | null;
 }

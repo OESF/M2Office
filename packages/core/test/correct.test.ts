@@ -24,6 +24,7 @@ class Repo {
   audits: AuditEvent[] = [];
   async listMemories() { return this.memories; }
   async listPromotions() { return this.promotions; }
+  async listGroups() { return []; }
   async listKnowledge() { return this.knowledge; }
   async getUserSettings() { return structuredClone(DEFAULT_USER_SETTINGS); }
   async updateMemory(_t: string, _u: string, id: string, text: string) {

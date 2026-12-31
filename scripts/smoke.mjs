@@ -11179,5 +11179,59 @@ console.log('\n■ 165. 会社の知識の書き出し（OKF の形の ZIP。本
   }
 }
 
+console.log('\n■ 166. チーム記憶（グループの人の秘書と業務だけが使う、秘書が学んだこと。第11.14.3節、ADR-0237）');
+{
+  const { default: pg } = await import('pg');
+  const owner = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL ?? 'postgres://m2office:m2office@localhost:3105/m2office' });
+  await owner.connect();
+  const tag = Date.now().toString(36);
+  const word = `紫陽花${tag}`;
+  const id = `promoted-smoke-${tag}`;
+  let groupId = null;
+  const qa = async (who, tenant = 'a') => {
+    const { body: job } = await call(tenant, '/v1/jobs', { method: 'POST', body: JSON.stringify({ agentId: 'knowledge-qa', input: { question: `${word}の合言葉` } }) }, who);
+    return JSON.stringify((await waitFor(tenant, job.runId, ['completed', 'failed'], 20000, who)).steps ?? []);
+  };
+  const listed = async () => (await call('a', '/v1/admin/knowledge')).body.items?.find((k) => k.id === id);
+  try {
+    const { rows: [m] } = await owner.query(`select id from users where tenant_id = 't-alpha' and email = 'member@alpha.example.jp'`);
+    const { body: group } = await call('a', '/v1/admin/groups', { method: 'POST', body: JSON.stringify({ name: `確認用-${tag}` }) });
+    groupId = group.id;
+    await call('a', `/v1/admin/groups/${groupId}/members`, { method: 'PUT', body: JSON.stringify({ userIds: [m.id] }) });
+    await owner.query(`insert into knowledge_items (id, tenant_id, kind, category, title, body, source, updated_at, last_used_at, split_version, group_id)
+      values ($1, 't-alpha', 'promoted', 'learned', $2, $2, '秘書が会話から学んだこと', now(), now(), 0, $3)`, [id, `${word}の合言葉は川と山`, groupId]);
+
+    const [inside, outside, other] = await Promise.all([qa('member'), qa('admin'), qa('admin', 'b')]);
+    inside.includes('川と山') && !outside.includes('川と山') && !other.includes('川と山')
+      ? ok('グループの人が頼んだ業務だけが使う。グループの外の人（管理者も）と、ほかの会社の業務には出ない')
+      : ng('チーム記憶の見える人が合わない', JSON.stringify({ inside: inside.includes('川と山'), outside: outside.includes('川と山'), other: other.includes('川と山') }));
+    const [mine, boss] = await Promise.all(['member', 'admin'].map(async (who) => JSON.stringify((await call('a', '/v1/secretary', { method: 'POST', body: JSON.stringify({ message: `${word}の合言葉は？` }) }, who)).body)));
+    mine.includes('川と山') && !boss.includes('川と山') ? ok('秘書も、グループの人にだけ使って答える') : ng('秘書の使い分けが合わない', JSON.stringify({ mine: mine.slice(0, 400), boss: boss.includes('川と山') }));
+
+    const item = await listed();
+    item?.groupName === `確認用-${tag}` && item.category === 'learned' ? ok('管理者は「秘書が学んだこと」で、グループの名前と一緒に見られる') : ng('管理者の一覧が合わない', JSON.stringify(item));
+    await call('a', `/v1/admin/knowledge/${id}`, { method: 'PUT', body: JSON.stringify({ title: word, body: `${word}の合言葉は川と海` }) });
+    (await listed())?.groupId === groupId && !(await qa('admin')).includes('川と海') ? ok('管理者が文を直しても、会社の全員には開かない') : ng('直したら範囲が広がった', JSON.stringify(await listed()));
+
+    await call('a', `/v1/admin/groups/${groupId}/members`, { method: 'PUT', body: JSON.stringify({ userIds: [] }) });
+    !(await qa('member')).includes('川と海') ? ok('グループを出れば、その時から使えない') : ng('グループを出ても見える');
+
+    await call('a', `/v1/admin/groups/${groupId}`, { method: 'DELETE' });
+    const gone = await listed();
+    const ask = await call('a', `/v1/admin/knowledge/${id}/restore`, { method: 'POST' });
+    const before = await listed();
+    const back = await call('a', `/v1/admin/knowledge/${id}/restore`, { method: 'POST', body: JSON.stringify({ toCompany: true }) });
+    gone?.status === 'archived' && gone.statusReason === 'group' && gone.groupName === null && ask.status === 409 && before?.status === 'archived' && back.status === 200 && (await qa('admin')).includes('川と海')
+      ? ok('グループを削除するとしまう。会社の全員に開くと分かって戻したときだけ、会社の知識になる')
+      : ng('グループの削除のあとが合わない', JSON.stringify({ gone, ask: ask.status, back: back.status }));
+  } catch (err) {
+    ng('チーム記憶の確認が途中で止まった', String(err?.stack ?? err));
+  } finally {
+    await owner.query(`delete from knowledge_items where tenant_id = 't-alpha' and id = $1`, [id]).catch(() => undefined);
+    if (groupId) await owner.query(`delete from user_groups where tenant_id = 't-alpha' and id = $1`, [groupId]).catch(() => undefined);
+    await owner.end();
+  }
+}
+
 console.log('');
 console.log(process.exitCode ? '\x1b[31m一部の確認に失敗しました\x1b[0m' : '\x1b[32mすべての確認を通過しました\x1b[0m');

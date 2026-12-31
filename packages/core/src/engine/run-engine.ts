@@ -54,6 +54,7 @@ import {
 import { FILE_SEND_MAX_PER_RUN, handedFilesOf, sendHandedFile, type FileSendFormat, type HandedFile } from '../connectors/file-send.js';
 import { checkJsonArgs, type LlmChatMessage, type LlmToolCall } from '../llm/tools.js';
 import { expandQuery } from '../knowledge/expand.js';
+import { teamGroupsOf } from '../memory/team.js';
 import { queryEmbedder } from '../knowledge/embed.js';
 import type { CardService } from '../cards/service.js';
 import type { ContactStore } from '../cards/store.js';
@@ -2088,6 +2089,8 @@ export class RunEngine {
       },
       ...(this.deps.slideDecks ? { slideDecks: this.deps.slideDecks } : {}),
       ...(this.deps.slideThemes ? { slideThemes: this.deps.slideThemes } : {}),
+      // チーム記憶（第11.14.3節）。本人が頼んだ業務だけが探せる
+      teamGroups: async () => teamGroupsOf(repo, await repo.getJob(run.tenantId, run.jobId)),
       ...(llm ? { expandQuery: (q: string) => expandQuery(llm, q) } : {}),
       ...(llm && queryEmbedder(llm, this.log) ? { embedQuery: queryEmbedder(llm, this.log)! } : {}),
       // スキルの補助のファイル。skill.read で開く（仕様書 第12.12.2節）

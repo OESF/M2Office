@@ -608,7 +608,7 @@ function ConversationSettings({ settings, saved, onChange, onSave }: {
 }
 
 /**
- * 自分の記憶から、秘書が会社の知識にしたもの（仕様書 第6.5.4節・第11.3節、ADR-0028）。
+ * 自分の記憶から、秘書が会社やチームの知識にしたもの（仕様書 第6.5.4節・第11.3節・第11.14.3節、ADR-0028）。
  *
  * @remarks 判断は秘書が行う。ここは見るだけの場所で、選ばせる操作は置かない。違っていれば秘書に話せば直る（第11.5.3節）。
  */
@@ -620,7 +620,7 @@ function PromotionHistory() {
     <details className="fold memory-fold">
       <summary>会社の知識になったこと（{items.length} 件）</summary>
       <ul className="plain-list">
-        {items.map((p) => <li key={p.id}>{p.text}</li>)}
+        {items.map((p) => <li key={p.id}>{p.text}{p.team && <>{' '}<span className="badge muted-badge">{p.team}だけ</span></>}</li>)}
       </ul>
     </details>
   );
