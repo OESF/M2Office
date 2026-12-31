@@ -74,7 +74,7 @@ export async function renderMovie(job: MovieJob, ffmpeg: FfmpegInfo, onProgress?
         const p = fork(CHILD, [file], {
           stdio: ['ignore', 'ignore', 'pipe', 'ipc'], execArgv: CHILD.endsWith('.ts') ? ['--import', 'tsx'] : [],
           // 鍵やデータベースの接続先を渡さない（描くだけなので要らない）。M2O_APP_ROOT は、本番で字のファイルを読む場所
-          env: Object.fromEntries(['PATH', 'HOME', 'TMPDIR', 'LANG', 'NODE_ENV', 'M2O_APP_ROOT'].flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : []))),
+          env: Object.fromEntries(['PATH', 'HOME', 'TMPDIR', 'LANG', 'NODE_ENV', 'M2O_APP_ROOT', 'MEDIA_VIDEO_TEST_ZOOM'].flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : []))),
         });
         let err = '';
         p.stderr!.on('data', (d: Buffer) => { if (err.length < 20_000) err += d.toString(); });

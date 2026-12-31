@@ -54,6 +54,11 @@ async function call(tenant, path, init = {}, who = 'admin') {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** 会社 a の正式名称と住所を入れる（10 番台の設定の章と同じ値）。これに頼る章が、その章だけを流しても通るようにする。 */
+const companyInfo = () => call('a', '/v1/admin/settings/company', { method: 'PUT', body: JSON.stringify({
+  legalName: '株式会社アルファ商事', fiscalYearStartMonth: 4, invoiceRegistrationNumber: 'T1234567890123', taxRounding: 'floor', closingDay: 'end', address: '東京都', phone: '03-0000-0000', paymentTerms: '翌月末払い',
+}) });
+
 /** 実行が指定した状態になるまで待つ。 */
 async function waitFor(tenant, runId, statuses, timeoutMs = 20000, who = 'admin') {
   const deadline = Date.now() + timeoutMs;
@@ -3285,6 +3290,7 @@ console.log('\n■ 56c. 配備の形と会社の AI の方針（第8.6節・第1
 }
 
 console.log('\n■ 57. 名刺管理（内蔵の拡張。第27章、ADR-0042）');
+await companyInfo();
 {
   const { default: pg57 } = await import('pg');
   const owner57 = new pg57.Client({ connectionString: process.env.MIGRATION_DATABASE_URL ?? 'postgres://m2office:m2office@localhost:3105/m2office' });
@@ -5986,6 +5992,7 @@ console.log('\n■ 70. お知らせの作成の段 1（下書き・1 回の承�
 }
 
 console.log('\n■ 71. お知らせの作成の段 2（メール・休業の期間。第35.18節）');
+await companyInfo();
 {
   const { default: pg } = await import('pg');
   const owner = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL ?? 'postgres://m2office:m2office@localhost:3105/m2office' });
@@ -6619,6 +6626,7 @@ console.log('\n■ 78. 予約（入り切り・予約できるもの・重なり
 }
 
 console.log('\n■ 79. 補助金・助成金の案内（入り切り・利用範囲は管理者だけから・いま調べる・1 日 1 回・状態・会社の境界。第39.17節）');
+await companyInfo();
 {
   const { default: pg } = await import('pg');
   const owner = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL ?? 'postgres://m2office:m2office@localhost:3105/m2office' });
@@ -8912,6 +8920,7 @@ console.log('\n■ 128. 実行の一覧を業務で絞る（社内ナレッジ Q
 }
 
 console.log('\n■ 129. 販売の書類と受注（入り切り・はじめは管理者だけ・注文書の取り込みと印・二重の取り込み・納品書・請求書の下書きと発行・取り消し・会社の境界。第42章）');
+await companyInfo();
 {
   const { default: pg } = await import('pg');
   const owner = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL ?? 'postgres://m2office:m2office@localhost:3105/m2office' });
@@ -10763,6 +10772,7 @@ console.log('\n■ 155. まとめてのメールの効果（本物のワーカ�
 if (!process.env.SMOKE_ISOLATED) console.log('  （お客様を束ねる見回りの間隔が長いので、使い捨ての通しの確認だけで見ます）');
 else try {
   for (const [t, id] of [['a', 'crm'], ['b', 'crm'], ['a', 'business-cards']]) await call(t, `/v1/admin/extensions/${id}/enabled`, { method: 'PUT', body: JSON.stringify({ enabled: true }) });
+  await companyInfo();
   const tag = `案内${Date.now()}`;
   const until = async (read, sec = 60) => {
     for (const end = Date.now() + sec * 1000; Date.now() < end; await sleep(700)) { const v = await read(); if (v) return v; }

@@ -22,7 +22,9 @@ import { paletteOf } from './palette.js';
 import type { MotionPicture, MotionScene } from './scenes.js';
 
 const FPS = MEDIA_FPS;
-const rasterize = (svg: string) => new Resvg(svg, { font: { loadSystemFonts: false } }).render();
+const rasterize = (svg: string, zoom = 1) => new Resvg(svg, { font: { loadSystemFonts: false }, ...(zoom < 1 ? { fitTo: { mode: 'zoom', value: zoom } } : {}) }).render();
+/** 通しの確認だけで使う、映像の縮め方。描く流れは同じまま、絵を小さくして早く終わらせる（仕様書 第20.2.4.3節）。ふだんは 1。 */
+const ZOOM = process.env['MEDIA_VIDEO_TEST_ZOOM'] === '0.25' ? 0.25 : 1;
 
 /** ffmpeg を動かして、終わるまで待つ。 */
 function ffmpeg(path: string, args: string[]): void {
@@ -126,7 +128,7 @@ async function main(file: string): Promise<void> {
   const audio = audioArgs(o);
   const enc = o.ffmpeg.encoder === 'libx264' ? ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20'] : ['-c:v', o.ffmpeg.encoder, '-b:v', '8M'];
   const ff = spawn(o.ffmpeg.path, [
-    '-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${W}x${H}`, '-r', String(FPS), '-i', 'pipe:0', ...audio.inputs,
+    '-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${W * ZOOM}x${H * ZOOM}`, '-r', String(FPS), '-i', 'pipe:0', ...audio.inputs,
     ...(audio.filter ? ['-filter_complex', audio.filter, '-map', '0:v', '-map', '[aout]', '-c:a', 'aac', '-b:a', '160k', '-ar', '48000'] : ['-an']),
     ...enc, '-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv', '-movflags', '+faststart', '-t', String(o.timeline.total), o.out,
   ], { stdio: ['pipe', 'ignore', 'pipe'] });
@@ -138,7 +140,7 @@ async function main(file: string): Promise<void> {
   ff.stdin.on('error', () => { broken = true; });
   const frames = Math.round(o.timeline.total * FPS);
   for (let n = 0; n < frames && !broken; n++) {
-    const px = rasterize(movieFrame(movie, n / FPS)).pixels;
+    const px = rasterize(movieFrame(movie, n / FPS), ZOOM).pixels;
     if (!ff.stdin.write(px)) await Promise.race([once(ff.stdin, 'drain'), closed]);
     if (n % FPS === 0) process.send?.(n / frames);
   }

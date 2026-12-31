@@ -37,7 +37,7 @@ Pull Request では、署名の無いコミットを自動で見つけます。
 ## Pull Request の前に
 
 ```bash
-npm test
+npm test                 # Docker があれば、npm run test:docs と npm run test:fast のほうが速く終わります
 npm run typecheck
 npm run build -w packages/web
 ```

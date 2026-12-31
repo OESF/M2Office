@@ -67,3 +67,6 @@ M2Office_開発キックオフ.pptx
 .data/
 # 税の質問の問題集の、推論の答えの控え
 docs/evals/tax-questions/results/*.calls.json
+
+# 章を選んだ通しの確認が、流す間だけ置くファイル
+scripts/.smoke-only-*.mjs

@@ -83,7 +83,7 @@ MINOR と PATCH で迷ったら MINOR にする。MAJOR に当たりそうなと
 | # | 確認事項 | 確かめ方 |
 |---|---|---|
 | 1 | 仕様書が更新済み | 変更した機能が `specification.md` にあるか。実装状況（第24.4節）が今の実装と合っているか。未決事項（第26章）の状態 |
-| 2 | テスト（評価セットを含む）が通る | `npm test`（ファイルヘッダー・ヘルプ・ツールの一覧の確認と単体テスト） |
+| 2 | テスト（評価セットを含む）が通る | `npm run test:docs`（ファイルヘッダー・ヘルプ・ツールの一覧の確認）と `npm run test:fast`（単体テストの全部。使い捨てのデータベースで流す） |
 | 3 | 型とビルドが通る | `npm run typecheck` と `npm run build -w packages/web` |
 | 4 | テナント境界のテストを含む通しの確認が、本番の組み立てのまま通る | `npm run smoke:release`（約 10 分。まとめた API とワーカーで流す。Docker だけがあれば動く。使い捨てのデータベースで流すので、開発のデータと鍵には触れない）。`npm run smoke` は見本の会社の Gemini の鍵を消すので使わない |
 | 4.1 | 依存の脆弱性と静的解析 | `npm run security:check`（「高」以上が無いこと。窓口に届かなければ「未確認」）。GitHub の Security の画面で CodeQL の新しい指摘が無いか（見られなければ「未確認」）（リリース規定 第6.1節の 9） |
@@ -224,7 +224,7 @@ related: [<関係する記事の id>]
    PATH="$HOME/miniforge3/bin:$PATH" npm run docs:help-pdf
    git status --short docs/pdf    # 変わった本。何も出なければ、入れるものは無い
    ```
-6. もう一度 `npm test` を実行する（ヘルプの記事の検証を含む）
+6. もう一度 `npm run test:docs` と `npm run test:fast` を実行する（ヘルプの記事の検証を含む）
 
 ### 7. コミットする
 

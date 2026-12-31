@@ -122,7 +122,11 @@ npm run build:release -- --install
 
 ```bash
 npm test        # ファイルヘッダー・ヘルプの記事の確認と単体テスト（開発の DB が動いていなければ、DB を使うテストだけを、わけを付けて飛ばす）。時間を測る long-input.test.ts は、ほかが終わってから 1 つで流す
+npm run test:fast                  # 単体テストを、まとめて速く流す。データベースは使い捨て（Docker）。中身と数は npm run test:unit と同じ（仕様書 第20.2.4.3節）
+npm run test:fast -- --changed     # 直した所に関わる単体テストだけ。作っている途中に使う
+npm run test:fast -- crm signage   # 名前にその言葉を含むテストだけ
 npm run smoke:isolated   # 通しの確認。使い捨てのデータベース（Docker）・API・ワーカーを自分で立て、終わったら消す。約 7 分。開発のデータと鍵には触れない（仕様書 第20.2.4.1節）
+SMOKE_ONLY=155,158 npm run smoke:isolated   # 選んだ章だけ。番号は、流したときの見出し（■ 155. …）
 npm run smoke:release    # 同じ確認を、本番の組み立て（dist-release/）の API とワーカーで流す。リリースの前と GitHub で流す
 npm run smoke:upgrade    # v0.73.0 のデータをいまの版へ移行し、行が減っていないことを確かめてから、同じ通しの確認を流す（仕様書 第20.2.4.2節）
 npm run smoke   # 通しの確認を、起動してある npm run dev に向けて流す。見本の会社にデータを書き、その会社の Gemini の鍵を消す
