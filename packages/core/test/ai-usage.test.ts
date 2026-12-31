@@ -13,6 +13,7 @@ import {
   AiUsageMeter, AiLimitError, effectiveMonthlyLimit, fillMonths, jstMonth, meterLlm, monthStart, previousRange, purposeGroup, purposeLabel, shiftMonth, withAiUsage,
   type AiUsageEntry, type AiUsageStore, type AiUsageTotals, type LlmProvider,
 } from '../src/index.js';
+import { usdJpy } from '../src/llm/models.js';
 
 /** 手元の記録の置き場。 */
 function memoryStore() {
@@ -159,6 +160,25 @@ test('包み: 呼び出しごとに用途と人と費用を残す。上限なら
   await withAiUsage({ userId: 'u1', purpose: 'agent:minutes', runId: 'r2' }, () => stub.complete({ tier: 'fast', messages: [] }));
   await new Promise((r) => setTimeout(r, 0));
   assert.deepEqual([s.rows.at(-1)!.local, s.rows.at(-1)!.costJpy], [true, 0]);
+});
+
+test('画像と動画の費用: 画像はモデルごとの 1 枚の値段、動画はできた秒数で数える。動画ができなければ 0 円', async () => {
+  const s = setup({ monthlyJpy: null, perUserShare: 1 });
+  let made = true;
+  const llm = meterLlm('t1', {
+    name: 'fake',
+    complete: async () => ({ text: '', tokensUsed: 0 }),
+    generateImage: async () => ({ bytes: new Uint8Array([1]), mimeType: 'image/png' }),
+    generateVideo: async () => (made ? { bytes: new Uint8Array([1]), mimeType: 'video/mp4' as const } : null),
+  }, s.meter);
+  const video = { model: 'gemini-omni-1.2-flash', prompt: 'p', seconds: 15, aspectRatio: '16:9' as const };
+  await llm.generateImage!({ model: 'gemini-nano-banana-2.1', prompt: 'p', aspectRatio: '16:9' });
+  await llm.generateVideo!(video);
+  made = false;
+  await llm.generateVideo!(video);
+  await new Promise((r) => setTimeout(r, 0));
+  const yen = (usd: number) => Math.round(usd * usdJpy() * 10_000) / 10_000;
+  assert.deepEqual(s.rows.map((r) => [r.units, r.costJpy]), [[1, yen(0.0336)], [15, yen(15 * 0.07)], [0, 0]]);
 });
 
 test('運営の鍵の全体の上限: 運営の鍵の会社だけを止め、管理者に月に 1 度知らせる。記録に運営の鍵の印を付ける（第23.8.14節）', async () => {

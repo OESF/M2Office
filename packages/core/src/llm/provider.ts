@@ -212,9 +212,9 @@ export interface LlmProvider {
    * 動画を作る（コラムのサイネージ用の動画。仕様書 第32.18.6節）。数分かかる。
    *
    * @remarks 持たない提供者（見本・ローカル AI）では未定義にし、呼び出し側は「作れない」と伝える。
-   * 安全の判定で止められたなど、動画が返らなければ `null`。延長できなければ最初の動画だけを返す（`extended: false`）
+   * 安全の判定で止められたなど、動画が返らなければ `null`
    */
-  generateVideo?(req: LlmVideoRequest): Promise<{ bytes: Uint8Array; mimeType: 'video/mp4'; extended: boolean } | null>;
+  generateVideo?(req: LlmVideoRequest): Promise<{ bytes: Uint8Array; mimeType: 'video/mp4' } | null>;
   /**
    * 文を読み上げる（TTS。コラムのナレーション付きスライド。仕様書 第32.18.6節 段 3）。
    *
@@ -242,15 +242,15 @@ export interface LlmSpeechRequest {
 
 /** 動画を作る依頼（{@link LlmProvider.generateVideo}）。 */
 export interface LlmVideoRequest {
-  /** 使うモデル（例: `veo-3.1-lite-generate-preview`）。 */
+  /** 使うモデル（例: `gemini-omni-1.2-flash`。既定は `videoModel()`）。 */
   model: string;
-  /** 最初の 8 秒の指示（英語）。 */
+  /** 指示（英語）。 */
   prompt: string;
   /** 始まりの絵。無ければ指示だけから作る。 */
   image?: { bytes: Uint8Array; mimeType: string };
   aspectRatio: '16:9' | '9:16';
-  /** 延長（7 秒）の指示（英語）。あれば最初の動画を延長する。 */
-  extendPrompt?: string;
+  /** 長さ（秒。3〜15 の整数）。 */
+  seconds: number;
 }
 
 /** 画像を作る依頼（{@link LlmProvider.generateImage}）。 */

@@ -216,6 +216,49 @@ export function imageModel(): string {
 }
 
 /**
+ * 動画を作る既定のモデル（Gemini Omni 1.2 Flash。仕様書 第64.8節・第32.18.6節）。
+ *
+ * @remarks
+ * それまでの Veo 3.1 は 2026-10-22 に終了した（https://ai.google.dev/gemini-api/docs/video）。呼び方も違うため、
+ * Veo の名前では動かない。次に替わるときは `MODEL_VIDEO` で切り替えられる（同じ呼び方のモデルに限る）
+ */
+export const DEFAULT_VIDEO_MODEL = 'gemini-omni-1.2-flash';
+
+/**
+ * 動画を作るモデル（`MODEL_VIDEO` があればそれ、無ければ既定）。
+ *
+ * @remarks 終了した Veo の名前が設定に残っていれば、既定を使う（更新した後も動画が作れないままにしないため）
+ */
+export function videoModel(env: Record<string, string | undefined> = process.env): string {
+  const set = env['MODEL_VIDEO']?.trim();
+  return set && !/^(models\/)?veo-/i.test(set) ? set : DEFAULT_VIDEO_MODEL;
+}
+
+/**
+ * 画像 1 枚の値段（米ドル。1K の大きさ。2026-12-31 に Google の料金表で確認）。
+ *
+ * @remarks 表に無いモデルは、費用を少なく見せないよう、いちばん高いもので数える（{@link imageUsd}）
+ */
+const IMAGE_PRICES: Record<string, number> = {
+  'gemini-nano-banana-2.1': 0.0336,
+  'gemini-nano-banana-3': 0.0336,
+  'gemini-3.1-flash-image': 0.067,
+  'gemini-3-pro-image': 0.134,
+};
+
+/** 画像 1 枚の費用の目安（米ドル）。 */
+export function imageUsd(model: string): number {
+  return IMAGE_PRICES[model.replace(/^models\//, '')] ?? Math.max(...Object.values(IMAGE_PRICES));
+}
+
+/**
+ * 動画 1 秒の費用の目安（米ドル。720p。2026-12-31 に Google の料金表で確認）。
+ *
+ * @remarks 1 秒 5,792 トークンで、出力は 100 万トークンあたり 12 ドル。いまは 1 つのモデルしか無いので、ほかの名前も同じに数える
+ */
+export const VIDEO_USD_PER_SECOND = 0.07;
+
+/**
  * 音声の既定のモデル（仕様書 第20.2.2節・第24.4.2節）。
  *
  * @remarks

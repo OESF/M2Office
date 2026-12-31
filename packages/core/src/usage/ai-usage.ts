@@ -19,7 +19,7 @@ import type { LlmProvider, LlmResponse } from '../llm/provider.js';
 import type { ResearchProvider } from '../research/provider.js';
 import type { Repository } from '../repository/types.js';
 import { fillMonths, monthStart, monthView, previousRange, shiftMonth, AI_USAGE_MONTHS, type AiUsageMonth, type AiUsageMonthView } from './months.js';
-import { audioCostJpy, costJpy, modelPrice, UNKNOWN_MODEL_PRICE, usdJpy } from '../llm/models.js';
+import { audioCostJpy, costJpy, imageUsd, modelPrice, UNKNOWN_MODEL_PRICE, usdJpy, VIDEO_USD_PER_SECOND } from '../llm/models.js';
 
 /** 誰の・何のための呼び出しか。 */
 export interface AiUsageScope {
@@ -530,15 +530,6 @@ export class AiUsageMeter {
   }
 }
 
-/** 画像 1 枚の費用の目安（米ドル。2026-10 の料金表。第32.7.1節）。 */
-const IMAGE_USD = 0.067;
-/**
- * 動画 1 秒の費用の目安（米ドル。720p。2026-10 の料金表）。Lite 0.05・Fast 0.10・それ以外（Veo 3.1）0.40。
- * 費用は動画ができたときだけかかる（断られた依頼・できなかった依頼は 0）。
- */
-const videoUsdPerSecond = (model: string) => (/lite/i.test(model) ? 0.05 : /fast/i.test(model) ? 0.10 : 0.40);
-/** 動画の長さ（秒。8 秒、延長したときは＋7 秒。コラムの動画は延長しない。第32.18.6節）。 */
-const VIDEO_SECONDS = { base: 8, extended: 15 };
 /**
  * 読み上げ 1 秒の費用の目安（米ドル）。音の出力は 1 秒 25 トークンで、そのモデルのその日の出力の単価を当てる
  * （`gemini-3.8-flash-tts` は 2026 年中 9 ドル、2027-01-01 から 18 ドル。第20.2.2節）。表に無いモデルは高いほうで数える。
@@ -613,7 +604,7 @@ export function meterLlm(tenantId: string, inner: LlmProvider, meter: AiUsageMet
     wrapped.generateImage = async (req) => {
       await guard();
       const out = await inner.generateImage!(req);
-      log({ model: 'image', inputTokens: 0, outputTokens: 0, units: out ? 1 : 0, costJpy: local || !out ? 0 : yenOf(IMAGE_USD) });
+      log({ model: 'image', inputTokens: 0, outputTokens: 0, units: out ? 1 : 0, costJpy: local || !out ? 0 : yenOf(imageUsd(req.model)) });
       return out;
     };
   }
@@ -621,8 +612,9 @@ export function meterLlm(tenantId: string, inner: LlmProvider, meter: AiUsageMet
     wrapped.generateVideo = async (req) => {
       await guard();
       const out = await inner.generateVideo!(req);
-      const seconds = !out ? 0 : out.extended ? VIDEO_SECONDS.extended : VIDEO_SECONDS.base;
-      log({ model: req.model, inputTokens: 0, outputTokens: 0, units: seconds, costJpy: local ? 0 : yenOf(seconds * videoUsdPerSecond(req.model)) });
+      // 費用は動画ができたときだけかかる（断られた依頼・できなかった依頼は 0）
+      const seconds = out ? req.seconds : 0;
+      log({ model: req.model, inputTokens: 0, outputTokens: 0, units: seconds, costJpy: local ? 0 : yenOf(seconds * VIDEO_USD_PER_SECOND) });
       return out;
     };
   }

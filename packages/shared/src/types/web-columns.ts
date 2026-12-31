@@ -341,10 +341,6 @@ export const COLUMN_SIGNAGE_DAYS = 30;
 export const COLUMN_SIGNAGE_SECONDS = 8;
 /** サイネージ用の動画を会社で月に作れる本数（作り直しも数える。仕様書 第32.18.6節 段 2）。 */
 export const COLUMN_SIGNAGE_VIDEO_MONTHLY_LIMIT = 10;
-/** サイネージ用の 8 秒の動画のモデル（Veo 3.1 Lite。延長はできない。`MODEL_VIDEO` で変えられる）。 */
-export const COLUMN_SIGNAGE_VIDEO_MODEL = 'veo-3.1-lite-generate-preview';
-/** サイネージ用の 15 秒の動画のモデル（Veo 3.1 Fast。8 秒を作り 7 秒延長する。`MODEL_VIDEO_LONG` で変えられる）。 */
-export const COLUMN_SIGNAGE_VIDEO_LONG_MODEL = 'veo-3.1-fast-generate-preview';
 
 /** コラムの画像と動画の作風（仕様書 第32.7.1節・第32.18.6節。第 0.351.0 版）。作るときに選ぶ。 */
 export type ColumnImageStyle = 'real' | 'illustration' | 'anime' | 'fantasy';
@@ -369,12 +365,12 @@ export function columnImageStyle(v: unknown): ColumnImageStyle {
 export type ColumnSignageVideoSeconds = 8 | 15;
 
 /**
- * 選べる動画の長さと費用の目安（仕様書 第32.18.6節。第 0.349.0 版）。費用は 1 ドル 155 円で、8 秒は Lite（1 秒 0.05 ドル）、
- * 15 秒は Fast（1 秒 0.10 ドル）。費用は動画ができたときだけかかる。選ぶのは頼む人。
+ * 選べる動画の長さと費用の目安（仕様書 第32.18.6節）。1 秒 0.07 ドル・1 ドル 155 円。
+ * 費用は動画ができたときだけかかる。選ぶのは頼む人。
  */
 export const COLUMN_SIGNAGE_VIDEO_LENGTHS: readonly { seconds: ColumnSignageVideoSeconds; label: string }[] = [
-  { seconds: 8, label: '8 秒・約 60 円' },
-  { seconds: 15, label: '15 秒・約 230 円' },
+  { seconds: 8, label: '8 秒・約 90 円' },
+  { seconds: 15, label: '15 秒・約 160 円' },
 ];
 
 /** ナレーション付きスライドの読み上げのモデル（Gemini の TTS。日本語に対応。`MODEL_TTS` で変えられる）。 */

@@ -9,6 +9,7 @@ import { DEFAULT_TENANT_SETTINGS, type Notification, type TenantSettings, type W
 import { createServer, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { OpenAiCompatibleProvider } from '../src/llm/gemini.js';
+import { DEFAULT_VIDEO_MODEL, imageUsd, videoModel } from '../src/llm/models.js';
 import {
   ColumnSignageService, MemoryColumnSignageStore, MemoryColumnStore, MemoryFileStore, StubLlmProvider,
   planScenes, slideSvg, signageDigest, cleanCaption, videoPrompts, checkBeforeAfter, scenePrompt, videoCaption,
@@ -178,16 +179,16 @@ test('場面の画像: 絵だけ・文字だけの層に分けて描ける（ナ
 
 test('動画と画像の指示: 選んだ作風（既定はリアル）で描き、禁止は医療・健康の会社の前と後の比較だけ。字幕は題名と一言', async () => {
   const p = await videoPrompts(new StubLlmProvider(), { title: '歯みがき', scenes: [{ caption: '1 日 2 回', picture: '歯ブラシ' }], rules: ['medical'] });
-  assert.match(p.first, /Photorealistic/, '既定はリアル');
-  assert.match(p.first, /before\/after/);
-  assert.doesNotMatch(p.first, /No people|No text/, '人物や文字の禁止は設けない');
-  assert.ok(!('extend' in p), '延長の指示は作らない（Veo 3.1 Lite は延長に対応していない）');
+  assert.match(p, /Photorealistic/, '既定はリアル');
+  assert.match(p, /before\/after/);
+  assert.doesNotMatch(p, /No people|No text/, '人物や文字の禁止は設けない');
+  assert.match(p, /single continuous shot, no scene cuts\. No dialogue/, '短い場面をつなげず、せりふを入れない');
   const anime = await videoPrompts(new StubLlmProvider(), { title: '歯みがき', scenes: [{ caption: 'a', picture: 'b' }], rules: [], style: 'anime' });
-  assert.match(anime.first, /anime/);
-  assert.doesNotMatch(anime.first, /before\/after/, '医療でない会社には付けない');
-  const llm = fakeLlm(JSON.stringify({ first: 'A toothbrush on a bright shelf.' }));
+  assert.match(anime, /anime/);
+  assert.doesNotMatch(anime, /before\/after/, '医療でない会社には付けない');
+  const llm = fakeLlm(JSON.stringify({ prompt: 'A toothbrush on a bright shelf.' }));
   const q = await videoPrompts(llm, { title: '歯みがき', scenes: [{ caption: 'a', picture: 'b' }], rules: [], style: 'fantasy' });
-  assert.match(q.first, /^A toothbrush on a bright shelf\. Fantastical/, '推論が作風を落としても足す');
+  assert.match(q, /^A toothbrush on a bright shelf\. Fantastical/, '推論が作風を落としても足す');
   const img = scenePrompt({ title: '歯みがき', picture: '歯科医と子ども', rules: [], side: 'landscape', style: 'illustration' });
   assert.ok(img.includes('イラスト') && !img.includes('人物を描かない'));
   assert.equal(videoCaption('歯みがき', [{ caption: '1 日 2 回', picture: '' }]), '歯みがき\n1 日 2 回');
@@ -203,89 +204,92 @@ test('前と後の比較の確かめ: 医療・健康の会社だけ。写って
   assert.equal((await checkBeforeAfter({ name: 'gemini', complete: async () => ({ text: '', tokensUsed: 0 }) }, media, ['medical'])).ok, false);
 });
 
-/** 偽の Veo（作業を頼む・見に行く・受け取る）。延長を断らせることもできる。 */
-async function fakeVeo(opts: { failExtend?: boolean; reject?: string } = {}) {
+/** 偽の Gemini Omni（1 回の応答で動画を返す）。答え方は `reply` で決める。 */
+async function fakeOmni(reply: (base: string) => { status: number; body: unknown }) {
   const seen: { path: string; body: Record<string, unknown> | null; key: string }[] = [];
   const read = (req: IncomingMessage) => new Promise<string>((r) => { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => r(b)); });
-  let ops = 0;
   const server = createServer(async (req, res) => {
     const raw = await read(req);
-    const body = raw ? JSON.parse(raw) as Record<string, unknown> : null;
-    const path = req.url ?? '';
-    seen.push({ path, body, key: String(req.headers['x-goog-api-key'] ?? '') });
-    if (path.endsWith(':predictLongRunning')) {
-      const extend = !!((body?.['instances'] as { video?: unknown }[])?.[0]?.video);
-      if (extend && opts.failExtend) { res.writeHead(400); res.end('{}'); return; }
-      if (opts.reject) { res.writeHead(400, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: { code: 400, message: opts.reject, status: 'INVALID_ARGUMENT' } })); return; }
-      ops += 1;
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ name: `models/veo/operations/op${ops}` }));
-      return;
-    }
-    if (path.includes('/operations/')) {
-      const n = /op(\d+)$/.exec(path)?.[1] ?? '0';
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ done: true, response: { generateVideoResponse: { generatedSamples: [{ video: { uri: `${base}/files/v${n}:download` } }] } } }));
-      return;
-    }
-    if (path.startsWith('/files/')) {
-      res.writeHead(200, { 'content-type': 'video/mp4' });
-      res.end(Buffer.from(path.includes('v2') ? 'LONG-VIDEO' : 'SHORT-VIDEO'));
-      return;
-    }
-    res.writeHead(404); res.end();
+    seen.push({ path: req.url ?? '', body: raw ? JSON.parse(raw) as Record<string, unknown> : null, key: String(req.headers['x-goog-api-key'] ?? '') });
+    if (req.url?.startsWith('/files/')) { res.writeHead(200, { 'content-type': 'video/mp4' }); res.end(Buffer.from('FILE-VIDEO')); return; }
+    const r = reply(base);
+    res.writeHead(r.status, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(r.body));
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { base, seen, close: () => new Promise<void>((r) => server.close(() => r())) };
+  const provider = new OpenAiCompatibleProvider('key-v', { fast: 'f', standard: 's', advanced: 'a' }, `${base}/openai`, 'gemini', undefined, 5000);
+  return { base, seen, provider, close: () => new Promise<void>((r) => server.close(() => r())) };
 }
+const omniVideo = (content: Record<string, unknown>) => ({ status: 200, body: { status: 'completed', steps: [{ type: 'thought', content: [{ type: 'thought', text: '…' }] }, { type: 'model_output', content: [{ type: 'video', mime_type: 'video/mp4', ...content }] }] } });
 
-test('Veo: 作業を頼み、できるまで見に行き、鍵を付けて受け取り、7 秒延長する。延長に失敗したら 8 秒を返す', async () => {
-  const veo = await fakeVeo();
+test('Gemini Omni: 頼まれた長さと向きで 1 回だけ頼み、応答の中の動画を受け取る。Google に残さない', async () => {
+  const omni = await fakeOmni(() => omniVideo({ data: Buffer.from('VIDEO').toString('base64') }));
   try {
-    const p = new OpenAiCompatibleProvider('key-v', { fast: 'f', standard: 's', advanced: 'a' }, `${veo.base}/openai`, 'gemini', undefined, { pollMs: 1, timeoutMs: 5000 });
-    const r = await p.generateVideo({ model: 'veo-3.1-lite-generate-preview', prompt: 'first', extendPrompt: 'more', aspectRatio: '9:16', image: { bytes: new Uint8Array([1, 2]), mimeType: 'image/png' } });
-    assert.equal(Buffer.from(r!.bytes).toString(), 'LONG-VIDEO');
-    assert.equal(r!.extended, true);
-    const first = veo.seen.find((x) => x.path.endsWith(':predictLongRunning'))!;
-    assert.match(first.path, /\/models\/veo-3\.1-lite-generate-preview:predictLongRunning$/);
-    assert.deepEqual(first.body!['parameters'], { aspectRatio: '9:16', resolution: '720p', durationSeconds: 8, personGeneration: 'allow_adult' }, '長さは数で送る（文字列は断られる）');
-    assert.deepEqual((first.body!['instances'] as { image?: unknown }[])[0]!.image, { bytesBase64Encoded: 'AQI=', mimeType: 'image/png' }, '始まりの絵は bytesBase64Encoded で添える（inlineData は Veo で断られる）');
-    const ext = veo.seen.filter((x) => x.path.endsWith(':predictLongRunning'))[1]!;
-    assert.deepEqual(Object.keys((ext.body!['instances'] as { video: Record<string, unknown> }[])[0]!.video).sort(), ['encodedVideo', 'encoding'], '延長の動画は encodedVideo で渡す');
-    assert.ok(veo.seen.every((x) => x.key === 'key-v'), '作業の確かめと受け取りにも鍵を付ける');
+    const r = await omni.provider.generateVideo({ model: 'gemini-omni-1.2-flash', prompt: 'A bakery.', seconds: 15, aspectRatio: '9:16', image: { bytes: new Uint8Array([1, 2]), mimeType: 'image/png' } });
+    assert.equal(Buffer.from(r!.bytes).toString(), 'VIDEO');
+    assert.equal(omni.seen.length, 1, '1 回の応答で受け取る');
+    assert.equal(omni.seen[0]!.path, '/interactions');
+    assert.equal(omni.seen[0]!.key, 'key-v');
+    assert.deepEqual(omni.seen[0]!.body, {
+      model: 'gemini-omni-1.2-flash',
+      input: [{ type: 'image', data: 'AQI=', mime_type: 'image/png' }, { type: 'text', text: 'Use the attached image as the first frame and bring it to life. A bakery.' }],
+      response_format: { type: 'video', aspect_ratio: '9:16', resolution: '720p', duration: '15s' },
+      store: false,
+    });
+    await omni.provider.generateVideo({ model: 'gemini-omni-1.2-flash', prompt: 'A bakery.', seconds: 8, aspectRatio: '16:9' });
+    assert.deepEqual(omni.seen[1]!.body!['input'], [{ type: 'text', text: 'A bakery.' }], '始まりの絵が無ければ、指示だけを送る');
   } finally {
-    await veo.close();
-  }
-  const broken = await fakeVeo({ failExtend: true });
-  try {
-    const p = new OpenAiCompatibleProvider('k', { fast: 'f', standard: 's', advanced: 'a' }, `${broken.base}/openai`, 'gemini', undefined, { pollMs: 1, timeoutMs: 5000 });
-    const r = await p.generateVideo({ model: 'veo', prompt: 'first', extendPrompt: 'more', aspectRatio: '16:9' });
-    assert.equal(Buffer.from(r!.bytes).toString(), 'SHORT-VIDEO');
-    assert.equal(r!.extended, false);
-    assert.equal((broken.seen.find((x) => x.path.endsWith(':predictLongRunning'))!.body!['parameters'] as { personGeneration: string }).personGeneration, 'allow_all', '始まりの絵が無ければ allow_all');
-  } finally {
-    await broken.close();
+    await omni.close();
   }
 });
 
-test('Veo: 断られたら、Google が返した理由を知らせに添える', async () => {
-  const veo = await fakeVeo({ reject: 'durationSeconds  must be a string' });
+test('Gemini Omni: 置き場の URL で返ったら鍵を付けて受け取る。ほかの窓口の URL には鍵を送らない', async () => {
+  const omni = await fakeOmni((base) => omniVideo({ uri: `${base}/files/v1:download?alt=media` }));
   try {
-    const p = new OpenAiCompatibleProvider('k', { fast: 'f', standard: 's', advanced: 'a' }, `${veo.base}/openai`, 'gemini', undefined, { pollMs: 1, timeoutMs: 5000 });
-    await assert.rejects(p.generateVideo({ model: 'veo', prompt: 'first', aspectRatio: '16:9' }), /動画を作れませんでした \(400: durationSeconds must be a string\)/);
+    const r = await omni.provider.generateVideo({ model: 'm', prompt: 'p', seconds: 8, aspectRatio: '16:9' });
+    assert.equal(Buffer.from(r!.bytes).toString(), 'FILE-VIDEO');
+    assert.equal(omni.seen[1]!.key, 'key-v');
   } finally {
-    await veo.close();
+    await omni.close();
   }
+  const other = await fakeOmni(() => omniVideo({ uri: 'http://127.0.0.1:1/files/v1' }));
+  try {
+    await assert.rejects(other.provider.generateVideo({ model: 'm', prompt: 'p', seconds: 8, aspectRatio: '16:9' }), /Google の窓口ではありません/);
+  } finally {
+    await other.close();
+  }
+});
+
+test('Gemini Omni: 断られたら Google の理由を添える。動画が無ければ null', async () => {
+  const refused = await fakeOmni(() => ({ status: 400, body: { error: { code: 400, message: 'duration  is invalid', status: 'INVALID_ARGUMENT' } } }));
+  const failed = await fakeOmni(() => ({ status: 200, body: { status: 'failed', errors: [{ message: 'quota exceeded' }] } }));
+  const empty = await fakeOmni(() => ({ status: 200, body: { status: 'completed', steps: [{ type: 'model_output', content: [{ type: 'text', text: 'blocked' }] }] } }));
+  const ask = { model: 'm', prompt: 'p', seconds: 8, aspectRatio: '16:9' as const };
+  try {
+    await assert.rejects(refused.provider.generateVideo(ask), /動画を作れませんでした \(400: duration is invalid\)/);
+    await assert.rejects(failed.provider.generateVideo(ask), /動画を作れませんでした（quota exceeded）/);
+    assert.equal(await empty.provider.generateVideo(ask), null);
+  } finally {
+    await Promise.all([refused.close(), failed.close(), empty.close()]);
+  }
+});
+
+test('動画と画像のモデル: 終了した Veo の名前が設定に残っていれば既定を使う。知らない画像のモデルは高いほうで数える', () => {
+  assert.equal(videoModel({}), DEFAULT_VIDEO_MODEL);
+  assert.equal(videoModel({ MODEL_VIDEO: 'veo-3.1-lite-generate-preview' }), DEFAULT_VIDEO_MODEL);
+  assert.equal(videoModel({ MODEL_VIDEO: ' gemini-omni-2-flash ' }), 'gemini-omni-2-flash');
+  assert.equal(imageUsd('gemini-nano-banana-2.1'), 0.0336);
+  assert.equal(imageUsd('unknown-image'), 0.134);
 });
 
 test('動画の組: 画面の多い向きで作り、確かめを通れば承認へ。承認の後に字幕つきで素材に登録し、月の上限を数える', async () => {
-  const asked: { extendPrompt?: string }[] = [];
+  const asked: { seconds: number }[] = [];
   const videoLlm: LlmProvider = {
     name: 'gemini',
     complete: async () => ({ text: '{}', tokensUsed: 0 }),
     extractFromImage: async () => ({ text: '{"beforeAfter": false}', tokensUsed: 0 }),
-    generateVideo: async (req) => { asked.push(req); return { bytes: new Uint8Array([0, 0, 0, 8]), mimeType: 'video/mp4', extended: false }; },
+    generateVideo: async (req) => { asked.push(req); return { bytes: new Uint8Array([0, 0, 0, 8]), mimeType: 'video/mp4' }; },
   };
   const { service, store, id, sig } = await setup({ llm: videoLlm, screens: [{ id: 's1', name: '入口', orientation: 'landscape' }, { id: 's2', name: '待合', orientation: 'portrait' }, { id: 's3', name: '奥', orientation: 'portrait' }] });
   const made = await service.make(who, id, 'video') as { id: string };
@@ -294,8 +298,7 @@ test('動画の組: 画面の多い向きで作り、確かめを通れば承認
   const set = (await store.get('t1', made.id))!;
   assert.equal(set.status, 'ready', set.error ?? '');
   assert.equal(set.videoAttempts, 1);
-  assert.ok(asked.length === 1 && asked.every((r) => !r.extendPrompt), '延長は頼まない（8 秒の 1 本。Veo 3.1 Lite は延長に対応していない）');
-  assert.doesNotMatch(set.note, /延長/);
+  assert.deepEqual(asked.map((r) => r.seconds), [8], '8 秒を 1 回で作る');
   assert.deepEqual(set.outputs.map((o) => [o.kind, o.orientation]), [['video', 'portrait'], ['image', 'portrait']], '縦の画面が多いので縦で作り、1 コマ目の画像を添える');
   assert.match(set.note, /横の画面には流しません/);
   await service.register(who, made.id);
@@ -307,29 +310,27 @@ test('動画の組: 画面の多い向きで作り、確かめを通れば承認
   assert.match(String((await service.make(who, id, 'video') as { error: string }).error), /上限（10 本）/);
 });
 
-test('動画の組: 15 秒を選ぶと延長できるモデルで 8 秒を作り 7 秒延長する。延長できなければ 8 秒のまま伝える', async () => {
-  const asked: { model: string; extendPrompt?: string }[] = [];
+test('動画の組: 15 秒を選ぶと、同じモデルに 15 秒を 1 回で頼む', async () => {
+  const asked: { model: string; prompt: string; seconds: number }[] = [];
   const videoLlm: LlmProvider = {
     name: 'gemini',
     complete: async () => ({ text: '{}', tokensUsed: 0 }),
     extractFromImage: async () => ({ text: '{"beforeAfter": false}', tokensUsed: 0 }),
-    generateVideo: async (req) => { asked.push(req); return { bytes: new Uint8Array([0, 0, 0, 8]), mimeType: 'video/mp4', extended: false }; },
+    generateVideo: async (req) => { asked.push(req); return { bytes: new Uint8Array([0, 0, 0, 8]), mimeType: 'video/mp4' }; },
   };
   const { service, store, id } = await setup({ llm: videoLlm, screens: [{ id: 's1', name: '入口', orientation: 'landscape' }] });
   const made = await service.make(who, id, 'video', { seconds: 15 }) as { id: string };
   await service.tick();
   const set = (await store.get('t1', made.id))!;
   assert.equal(set.videoSeconds, 15);
-  assert.equal(asked[0]!.model, 'veo-3.1-fast-generate-preview', '15 秒は延長できる Fast');
-  assert.ok(asked[0]!.extendPrompt && /Photorealistic/.test(asked[0]!.extendPrompt), '延長の指示にも作風を付ける');
-  assert.match(set.note, /延長できなかったため、8 秒の動画にしました/);
+  assert.equal(set.status, 'ready', set.error ?? '');
+  assert.match(asked[0]!.prompt, /Photorealistic/);
   const short = await service.make(who, id, 'video') as { id: string };
   await service.tick();
   assert.equal((await store.get('t1', short.id))!.videoSeconds, 8, '既定は 8 秒');
-  assert.equal(asked[1]!.model, 'veo-3.1-lite-generate-preview');
-  assert.equal(asked[1]!.extendPrompt, undefined);
-  const p15 = await videoPrompts(new StubLlmProvider(), { title: '歯みがき', scenes: [{ caption: 'a', picture: 'b' }], rules: [], seconds: 15 });
-  assert.match(p15.extend ?? '', /^Continue the same scene/);
+  assert.deepEqual(asked.map((r) => [r.model, r.seconds]), [[DEFAULT_VIDEO_MODEL, 15], [DEFAULT_VIDEO_MODEL, 8]]);
+  const p15 = await videoPrompts(new StubLlmProvider(), { title: '歯みがき', scenes: [{ caption: 'a', picture: 'b' }, { caption: 'c', picture: 'd' }], rules: [], seconds: 15 });
+  assert.match(p15, /about: b\. Then move on smoothly to: d\..*At most one smooth transition/, '15 秒は 2 つ目の場面へ移る');
 });
 
 test('動画の組: Google に断られた依頼は月の回数に数えず、理由を残して頼んだ人に動画の題名で知らせる', async () => {

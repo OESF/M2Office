@@ -122,8 +122,8 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     name = 'gemini',
     /** 退避したことを残すロガー（仕様書 第20.2.5節）。無ければ残さない。 */
     private readonly log?: Pick<Logger, 'warn'>,
-    /** 動画の作業を見に行く間隔と、待つ上限（ミリ秒。自動テストで短くする）。 */
-    private readonly video: { pollMs: number; timeoutMs: number } = { pollMs: 10_000, timeoutMs: 30 * 60_000 },
+    /** 動画ができるまで待つ上限（ミリ秒）。 */
+    private readonly videoWaitMs: number = 30 * 60_000,
     /** 埋め込みのモデル（仕様書 第11.7.6.1節）。 */
     private readonly embeddingModel: string = DEFAULT_EMBEDDING_MODEL,
   ) {
@@ -522,60 +522,50 @@ export class OpenAiCompatibleProvider implements LlmProvider {
   }
 
   /**
-   * 動画を作る（Veo。仕様書 第32.18.6節）。720p で 8 秒を作り、延長の指示があれば 7 秒延長する。
+   * 動画を作る（Gemini Omni。仕様書 第64.8節・第32.18.6節）。720p で、頼まれた長さを 1 回で作る。
    *
-   * @remarks 作業を頼み（`predictLongRunning`）、できるまで見に行き、鍵を付けて受け取る。延長に失敗したら最初の動画だけを返す。
-   * 始まりの絵があれば人物は大人だけ（`allow_adult`）、無ければ決まりのとおり `allow_all`（指示で人物を描かないよう頼む）。
-   * 長さ（`durationSeconds`）は数で送る（資料には文字列とあるが、文字列だと「needs to be a number」で断られる）
+   * @remarks
+   * Interactions API に頼み、できあがるまで 1 つの応答を待つ。`store: false` にして、頼みと動画を Google に残さない
+   * （残すと有料の枠で 55 日。続きから直す使い方はしないため要らない）。動画は応答の中（base64）で返る。
+   * 置き場の URL で返ったときは、Google の同じ窓口のものだけを、鍵を付けて受け取る。安全の判定で止められ、動画が無ければ `null`
    */
-  async generateVideo(req: LlmVideoRequest): Promise<{ bytes: Uint8Array; mimeType: 'video/mp4'; extended: boolean } | null> {
+  async generateVideo(req: LlmVideoRequest): Promise<{ bytes: Uint8Array; mimeType: 'video/mp4' } | null> {
     const base = this.baseUrl.replace(/\/openai\/?$/, '');
-    const b64 = (b: Uint8Array) => Buffer.from(b).toString('base64');
-    const first = await this.runVideo(base, req.model, {
-      prompt: req.prompt,
-      // 絵と動画は Google の SDK（google-genai）と同じ形で送る。資料の例の `inlineData` は Veo では断られる（「`inlineData` isn't supported by this model」）
-      ...(req.image ? { image: { bytesBase64Encoded: b64(req.image.bytes), mimeType: req.image.mimeType } } : {}),
-    }, { aspectRatio: req.aspectRatio, resolution: '720p', durationSeconds: 8, personGeneration: req.image ? 'allow_adult' : 'allow_all' });
-    if (!first) return null;
-    if (!req.extendPrompt) return { bytes: first, mimeType: 'video/mp4', extended: false };
-    const longer = await this.runVideo(base, req.model, {
-      prompt: req.extendPrompt, video: { encodedVideo: b64(first), encoding: 'video/mp4' },
-    }, { numberOfVideos: 1, resolution: '720p' }).catch(() => null);
-    return longer ? { bytes: longer, mimeType: 'video/mp4', extended: true } : { bytes: first, mimeType: 'video/mp4', extended: false };
-  }
-
-  /** 動画の作業を 1 つ頼み、できるまで待って受け取る。返らなければ `null`。 */
-  private async runVideo(base: string, model: string, instance: Record<string, unknown>, parameters: Record<string, unknown>): Promise<Uint8Array | null> {
-    const headers = { 'content-type': 'application/json', 'x-goog-api-key': this.apiKey };
-    const res = await fetch(`${base}/models/${encodeURIComponent(model)}:predictLongRunning`, {
-      ...aiWait(),
-      method: 'POST', headers, body: JSON.stringify({ instances: [instance], parameters }),
+    const text = req.image ? `Use the attached image as the first frame and bring it to life. ${req.prompt}` : req.prompt;
+    const res = await fetch(`${base}/interactions`, {
+      ...aiWait(this.videoWaitMs),
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': this.apiKey },
+      body: JSON.stringify({
+        model: req.model,
+        input: [
+          ...(req.image ? [{ type: 'image', data: Buffer.from(req.image.bytes).toString('base64'), mime_type: req.image.mimeType }] : []),
+          { type: 'text', text },
+        ],
+        response_format: { type: 'video', aspect_ratio: req.aspectRatio, resolution: '720p', duration: `${req.seconds}s` },
+        store: false,
+      }),
     });
     if (!res.ok) {
       const body = await res.text().catch(() => '');
       throw new LlmRequestError(`動画を作れませんでした (${res.status}${googleReason(body)})`, body);
     }
-    const op = (await res.json()) as { name?: string };
-    if (!op.name) throw new LlmRequestError('動画を作れませんでした（作業の名前が返りませんでした）', '');
-    const deadline = Date.now() + this.video.timeoutMs;
-    for (;;) {
-      await new Promise((r) => setTimeout(r, this.video.pollMs));
-      const poll = await fetch(`${base}/${op.name}`, { headers: { 'x-goog-api-key': this.apiKey } });
-      if (!poll.ok) throw new LlmRequestError(`動画の作業を確かめられませんでした (${poll.status})`, await poll.text().catch(() => ''));
-      const st = (await poll.json()) as {
-        done?: boolean; error?: { message?: string };
-        response?: { generateVideoResponse?: { generatedSamples?: { video?: { uri?: string } }[] } };
-      };
-      if (st.done) {
-        if (st.error) throw new LlmRequestError('動画を作れませんでした', st.error.message ?? '');
-        const uri = st.response?.generateVideoResponse?.generatedSamples?.[0]?.video?.uri;
-        if (!uri) return null;
-        const file = await fetch(uri, { headers: { 'x-goog-api-key': this.apiKey } });
-        if (!file.ok) throw new LlmRequestError(`動画を受け取れませんでした (${file.status})`, '');
-        return new Uint8Array(await file.arrayBuffer());
-      }
-      if (Date.now() > deadline) throw new LlmRequestError('動画ができるまでに時間がかかりすぎました', '');
+    const json = (await res.json()) as {
+      status?: string; errors?: { message?: string }[];
+      steps?: { type?: string; content?: { type?: string; data?: string; uri?: string }[] }[];
+    };
+    if (json.status === 'failed') {
+      const why = json.errors?.[0]?.message ?? '';
+      throw new LlmRequestError(`動画を作れませんでした${why ? `（${why.replace(/\s+/g, ' ').trim().slice(0, 200)}）` : ''}`, why);
     }
+    const video = (json.steps ?? []).filter((s) => s.type === 'model_output').flatMap((s) => s.content ?? []).find((c) => c.type === 'video' && (c.data || c.uri));
+    if (!video) return null;
+    if (video.data) return { bytes: new Uint8Array(Buffer.from(video.data, 'base64')), mimeType: 'video/mp4' };
+    // 鍵を付けて受け取るので、頼んだ窓口と違う所へは行かない
+    if (new URL(video.uri!).origin !== new URL(base).origin) throw new LlmRequestError('動画を受け取れませんでした（置き場が Google の窓口ではありません）', '');
+    const file = await fetch(video.uri!, { ...aiWait(), headers: { 'x-goog-api-key': this.apiKey } });
+    if (!file.ok) throw new LlmRequestError(`動画を受け取れませんでした (${file.status})`, '');
+    return { bytes: new Uint8Array(await file.arrayBuffer()), mimeType: 'video/mp4' };
   }
 }
 

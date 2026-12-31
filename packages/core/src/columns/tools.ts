@@ -478,7 +478,7 @@ const PAID_SIGNAGE_KINDS = new Set(['video', 'narrated']);
  * 承認済みのコラムから、サイネージ用の画像を作り始める（秘書から。第32.18.6節）。ワーカーが後ろで作り、待たない。
  *
  * @remarks 危険度 `write-internal`。作るだけで、サイネージの画面には流さない（素材にするのはコラムの画面の「素材に登録」）。
- * 動画とナレーション付きスライドはお金がかかる（動画は 1 本 60〜230 円）ため、拡張機能（`ctx.extensionOrigin` が `official` か `private`）からは
+ * 動画とナレーション付きスライドはお金がかかる（動画は 1 本 90〜160 円）ため、拡張機能（`ctx.extensionOrigin` が `official` か `private`）からは
  * 作らず「行えなかった」を返す（Q-467）。できたとき・作れなかったときは、頼んだ人に知らせる
  */
 export const columnsSignageMake: Tool = {
@@ -486,7 +486,7 @@ export const columnsSignageMake: Tool = {
   risk: 'write-internal',
   activityLabel: 'コラムからサイネージの画面用の画像・動画を作り始めています',
   helpText: '承認済みのコラムから、サイネージの画面に流す画像（1 枚か紙芝居）・動画・ナレーション付きスライドを作り始めます。できたらお知らせします。コラムの画面の「素材に登録」でサイネージの素材にします',
-  description: '承認済みのコラムから、サイネージ用の画像を作り始める（待たない）。columnId でコラムを指す。無ければ column（コラムの題名かテーマの言葉）、それも無ければ頼んだ人が書いたいちばん新しい承認済みのコラム。kind は slides（画像）か video（動画）か narrated（ナレーション付きスライド）。動画の seconds は 8（既定・約 60 円）か 15（約 230 円）で、頼んだ人が言ったときだけ 15 にする。拡張機能からは slides だけ作れる。作り始めた組の ID（setId）と状態（status。作っている途中は making）を返す。言葉が 1 つに決まらなければ候補（candidates）を返す',
+  description: '承認済みのコラムから、サイネージ用の画像を作り始める（待たない）。columnId でコラムを指す。無ければ column（コラムの題名かテーマの言葉）、それも無ければ頼んだ人が書いたいちばん新しい承認済みのコラム。kind は slides（画像）か video（動画）か narrated（ナレーション付きスライド）。動画の seconds は 8（既定・約 90 円）か 15（約 160 円）で、頼んだ人が言ったときだけ 15 にする。拡張機能からは slides だけ作れる。作り始めた組の ID（setId）と状態（status。作っている途中は making）を返す。言葉が 1 つに決まらなければ候補（candidates）を返す',
   args: {
     properties: {
       columnId: { type: 'string', description: 'コラムの ID（columns.preview などに渡した columnId。あれば column より先に使う）' },

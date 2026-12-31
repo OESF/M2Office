@@ -1250,9 +1250,6 @@ export function buildDeps(): AppDeps {
     store: new PostgresColumnSignageStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
     columns: columns.service.store, repo, files, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log,
     signage: signageForColumns(signageService),
-    // 動画のモデル（段 2。既定は Veo 3.1 Lite）
-    ...(process.env['MODEL_VIDEO']?.trim() ? { videoModel: process.env['MODEL_VIDEO'].trim() } : {}),
-    ...(process.env['MODEL_VIDEO_LONG']?.trim() ? { videoLongModel: process.env['MODEL_VIDEO_LONG'].trim() } : {}),
     ...(process.env['MODEL_TTS']?.trim() ? { ttsModel: process.env['MODEL_TTS'].trim() } : {}),
   });
   columns.planner = new ColumnPlanner({

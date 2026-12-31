@@ -717,9 +717,6 @@ const columnSignage = new ColumnSignageService({
   store: new PostgresColumnSignageStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
   columns: columns.store, repo, files, llmFor: (tenantId) => ai.llmFor(tenantId), logger: log,
   signage: signageForColumns(signage),
-  // 動画のモデル（段 2。既定は Veo 3.1 Lite）
-  ...(process.env['MODEL_VIDEO']?.trim() ? { videoModel: process.env['MODEL_VIDEO'].trim() } : {}),
-  ...(process.env['MODEL_VIDEO_LONG']?.trim() ? { videoLongModel: process.env['MODEL_VIDEO_LONG'].trim() } : {}),
   ...(process.env['MODEL_TTS']?.trim() ? { ttsModel: process.env['MODEL_TTS'].trim() } : {}),
 });
 // 画面の報告の書き出し（仕様書 第52章）。秘書の付属の業務「報告の書き出し」が使う（画面からの書き出しは API が行う）
