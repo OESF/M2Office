@@ -66,6 +66,8 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: 24, cache: npm }
       - run: npm ci
+      # 動画の映像まで確かめる。下の「データの引き継ぎ」には入れず、ffmpeg の無い機械での動きを確かめる
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg
       - run: npm run smoke:isolated
         env:
           SMOKE_DB: postgres://m2office:m2office@localhost:3105/m2office

@@ -7099,11 +7099,15 @@ console.log('\n■ 158. 画像と動画の作成（入り切り・頼みから�
       ? ok('サイネージに送ると、縦の画面には縦の画像をスケジュールの最後に足す。2 度送っても増えず、直したものは入れ替える（前の素材は残る）')
       : ng('サイネージに送れない', JSON.stringify({ register: register.body, sent: sent.body, first, same, swapped: swapped.body, second, assets }));
 
-    // 動画: 台本はすぐに返り、映像は後ろ（ワーカー）で描く。ffmpeg の無い機械では、理由を添えて止まる
+    // 動画: 台本はすぐに返り、映像は後ろ（ワーカー）で描く。ffmpeg の無い機械では、頼んだときに理由を返す
+    const { noVideo } = (await call('a', '/v1/media', {}, 'member')).body;
     const movie = await post('/v1/media', { request: 'スモークのメロンパンの動画を作って。1 個 380 円', kind: 'video', seconds: 15, sides: ['portrait'] });
     const mw = movie.body.work;
     const mv = movie.body.versions?.[0];
     if (mw) made.push(mw.id);
+    if (noVideo) {
+      movie.status === 400 && /ffmpeg/.test(movie.body.error ?? '') ? ok(`動画を描く道具（ffmpeg）が無い機械では、理由を返して受け付けない（映像の確認は飛ばした: ${noVideo}）`) : ng('ffmpeg の無い機械の動きが違う', JSON.stringify({ noVideo, movie }).slice(0, 400));
+    } else {
     const until = async (sec = 150) => {
       for (let i = 0; i < sec; i++) {
         const d = await call('a', `/v1/media/${mw?.id}`, {}, 'member');
@@ -7118,9 +7122,7 @@ console.log('\n■ 158. 画像と動画の作成（入り切り・頼みから�
       ? ok('動画を頼むと、台本がすぐに返る（最後の場面は締め。書いていないことは足さない）') : ng('台本が返らない', JSON.stringify(movie).slice(0, 600));
     const early = await post(`/v1/media/${mw?.id}/signage`, { screenIds: ['sgn-media'] });
     const film = await until();
-    if (film?.video.state === 'failed' && /ffmpeg/.test(film.video.error ?? '')) {
-      ok(`動画を描く道具（ffmpeg）が無い機械では、理由を出して止まる（映像の確認は飛ばした: ${film.video.error}）`);
-    } else {
+    {
       const url = `/v1/media/${mw?.id}/versions/${film?.id}/portrait`;
       const get = (q = '', headers = {}) => fetch(`${API}${url}${q}`, { headers: { 'x-tenant': 'a', 'x-user': 'member@alpha.example.jp', ...headers } });
       const part = await get('', { range: 'bytes=0-99' });
@@ -7154,6 +7156,7 @@ console.log('\n■ 158. 画像と動画の作成（入り切り・頼みから�
       const remade = await until();
       fixed.status === 200 && fixed.body.versions?.[0]?.no === 2 && remade?.no === 2 && remade.video.state === 'ready' && remade.video.script.scenes[0].head === '夕方のメロンパン'
         ? ok('台本を直すと、新しい版として描き直す') : ng('台本を直せない', JSON.stringify({ f: fixed.status, r: remade?.video?.state, e: remade?.video?.error }));
+    }
     }
 
     const limitBad = await call('a', '/v1/admin/extensions/media-studio/settings', { method: 'PUT', body: JSON.stringify({ monthlyImages: -1 }) });
