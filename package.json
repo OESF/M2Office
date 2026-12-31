@@ -31,6 +31,7 @@
     "test:long": "node --import tsx --test packages/core/test/long-input.test.ts",
     "smoke": "node --env-file-if-exists=.env scripts/smoke.mjs",
     "smoke:isolated": "node scripts/smoke-isolated.mjs",
+    "smoke:release": "npm run build:release && SMOKE_BUILT=1 node scripts/smoke-isolated.mjs",
     "smoke:upgrade": "SMOKE_FROM=docs/promises/v1/v0.73.0.sql.gz node scripts/smoke-isolated.mjs",
     "promises:freeze": "node --import tsx scripts/freeze-promises.mjs",
     "lint:headers": "node scripts/check-headers.mjs",

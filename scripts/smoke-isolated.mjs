@@ -9,6 +9,9 @@
  * `SMOKE_FROM=<古い版のデータ（.sql.gz）>` を渡すと、空からではなく、そのデータを入れてから移行して流す（データの引き継ぎの確かめ。`npm run smoke:upgrade`）。
  * `SMOKE_DUMP=<ファイル>` を渡すと、終わったときのデータを `SMOKE_FROM` で読める形で書き出す（引き継ぎの元のデータを作り直すとき）。
  *
+ * `SMOKE_BUILT=1` を渡すと、ソースではなく、本番の組み立て（`dist-release/`）の API とワーカーで流す（`npm run smoke:release`）。
+ * 組み立てに入れ忘れた部品や、組み立てると変わる道は、ソースで流しても見つからないため（仕様書 第20.4.5節）。
+ *
  * @remarks
  * `.env` は読まない。鍵や Google のつなぎを持ち込むと、本物の推論や本物の Google で動いてしまうため、渡す値をここで決める。
  *
@@ -32,6 +35,8 @@ const as = (role) => { const u = new URL(owner); u.username = role; u.password =
 
 const work = mkdtempSync(join(tmpdir(), 'm2office-smoke-'));
 const logs = process.env.SMOKE_LOG_DIR ?? work;
+/** 本番の組み立ての根。ソースで流すときは `null`。 */
+const built = process.env.SMOKE_BUILT ? join(ROOT, 'dist-release') : null;
 mkdirSync(logs, { recursive: true });
 const env = {
   PATH: process.env.PATH, HOME: process.env.HOME, TZ: process.env.TZ ?? 'Asia/Tokyo',
@@ -39,14 +44,16 @@ const env = {
   MIGRATION_DATABASE_URL: owner.href, DATABASE_OWNER_URL: owner.href, DATABASE_URL: as('m2office_app'), OPS_DATABASE_URL: as('m2office_ops'), SIGNUP_DATABASE_URL: as('m2office_signup'),
   FILE_STORAGE_DIR: join(work, 'files'), LLM_PROVIDER: 'stub', CONNECTOR_MODE: 'mock',
   SMOKE_ISOLATED: '1', SCHEDULE_REPLY_INTERVAL_MS: '3000', CRM_SYNC_INTERVAL_MS: '20000', AUTH_DEV_LOGIN: 'true', AUTH_DEV_HEADERS: 'true', COOKIE_SECURE: 'false', SCHEDULE_INTERVAL_MS: '15000',
+  ...(built ? { M2O_APP_ROOT: built } : {}),
   ...(process.env.SMOKE_EXTERNAL ? { SMOKE_EXTERNAL: process.env.SMOKE_EXTERNAL } : {}),
 };
 
 const children = [];
 const run = (args, opts = {}) => execFileSync(process.execPath, args, { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'inherit'], ...opts });
 /** API かワーカーを立てる。出力は記録のファイルへ。 */
-function start(name, file) {
-  const child = spawn(process.execPath, ['--import', 'tsx', file], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
+function start(name) {
+  const args = built ? [join(built, 'server', `${name}.js`)] : ['--import', 'tsx', `packages/${name}/src/index.ts`];
+  const child = spawn(process.execPath, args, { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
   const out = createWriteStream(join(logs, `${name}.log`));
   child.stdout.pipe(out); child.stderr.pipe(out);
   child.on('exit', (code) => { if (!stopping) console.error(`${name} が途中で止まりました（終了コード ${code}）`); });
@@ -131,10 +138,10 @@ try {
   });
   if (process.env.SMOKE_FROM) await upgradeFrom(pg, process.env.SMOKE_FROM);
   else { run(['scripts/migrate.mjs']); run(['scripts/seed.mjs']); }
-  start('api', 'packages/api/src/index.ts');
-  start('worker', 'packages/worker/src/index.ts');
+  start('api');
+  start('worker');
   await until('API', () => fetch(`${env.API_URL}/health`).then((r) => r.ok, () => false));
-  console.log(`準備ができました（API ${API_PORT}・記録 ${logs}）`);
+  console.log(`準備ができました（${built ? '本番の組み立て' : 'ソース'}・API ${API_PORT}・記録 ${logs}）`);
   const code = await new Promise((resolve) => {
     spawn(process.execPath, [process.env.SMOKE_SCRIPT ?? 'scripts/smoke.mjs'], { cwd: ROOT, env, stdio: 'inherit' }).on('exit', resolve);
   });

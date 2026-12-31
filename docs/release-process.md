@@ -1,9 +1,9 @@
 ---
 title: M2Office リリース規定
-version: 2.0.0
+version: 2.0.1
 status: draft
 created: 2026-09-21
-updated: 2026-12-27
+updated: 2026-12-31
 owner: 三浦
 tags: [M2Office, release, versioning, changelog]
 ---
@@ -178,7 +178,7 @@ Claude Code の `/release` スキル（[.claude/skills/release/SKILL.md](../.cla
 |---|---|---|
 | 1 | 仕様書が更新済みである | 開発規約 第12章 |
 | 2 | エージェントの評価セットが通る | 仕様書 第18.2節 |
-| 3 | テナント境界のテストを含む通しの確認が通る（`npm run smoke:isolated`）。v0.73.0 のデータを引き継いだ通しの確認も通る（`npm run smoke:upgrade`） | 仕様書 第8.5.5節・第20.2.4.1節、本書 第3.2節 |
+| 3 | テナント境界のテストを含む通しの確認が、**本番の組み立てのまま**通る（`npm run smoke:release`）。v0.73.0 のデータを引き継いだ通しの確認も通る（`npm run smoke:upgrade`） | 仕様書 第8.5.5節・第20.2.4.1節・第20.4.5節、本書 第3.2節 |
 | 4 | データ移行の手順と、**巻き戻しの手順**が用意されている | 第7章 |
 | 5 | リリースノート（利用者向け・開発者向け）が書けている | 第5章 |
 | 6 | 権限が増える変更の場合、再同意の導線が用意されている | 仕様書 第12.6節 |

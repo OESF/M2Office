@@ -115,7 +115,7 @@ npm run tenant:create -- --subdomain example --name "会社名" --domain example
 npm run build:release -- --install
 ```
 
-`dist-release/` に、API とワーカーを 1 つずつのファイルにまとめたもの・画面・実行中に読むファイルを組み立てます（仕様書 第20.4.5節）。
+`dist-release/` に、API・ワーカー・動画を描く部品を 1 つずつのファイルにまとめたもの（一覧は `scripts/release-server.mjs`）・画面・実行中に読むファイルを組み立てます（仕様書 第20.4.5節）。
 クラウドのコンテナと、ローカルの形（社内の Mac。仕様書 第8.6.1節）の両方の元になります。ローカルの形は、技術者が GitHub のリリースのタグを取ってきて、対話式の `deploy/onsite/setup.sh` で入れます（手順は[自社サーバー ガイド](self-host/README.md)）。M2Medical と同じサーバーに入れるときの入口の取り決めは [deploy/front/README.md](../deploy/front/README.md)。クラウドの形（Xserver の VPS。仕様書 第20.4.6節）は `deploy/vps/setup.sh` で入れます（手順は [deploy/vps/README.md](../deploy/vps/README.md)）。
 
 ## 動作確認
@@ -123,6 +123,7 @@ npm run build:release -- --install
 ```bash
 npm test        # ファイルヘッダー・ヘルプの記事の確認と単体テスト（開発の DB が動いていなければ、DB を使うテストだけを、わけを付けて飛ばす）。時間を測る long-input.test.ts は、ほかが終わってから 1 つで流す
 npm run smoke:isolated   # 通しの確認。使い捨てのデータベース（Docker）・API・ワーカーを自分で立て、終わったら消す。約 7 分。開発のデータと鍵には触れない（仕様書 第20.2.4.1節）
+npm run smoke:release    # 同じ確認を、本番の組み立て（dist-release/）の API とワーカーで流す。リリースの前と GitHub で流す
 npm run smoke:upgrade    # v0.73.0 のデータをいまの版へ移行し、行が減っていないことを確かめてから、同じ通しの確認を流す（仕様書 第20.2.4.2節）
 npm run smoke   # 通しの確認を、起動してある npm run dev に向けて流す。見本の会社にデータを書き、その会社の Gemini の鍵を消す
 SMOKE_EXTERNAL=1 npm run smoke   # 外部の MCP サーバ（DeepWiki）への実際の問い合わせも確かめる

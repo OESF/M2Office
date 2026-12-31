@@ -15,11 +15,11 @@
  *   M2O_APP_ROOT=$PWD node --env-file-if-exists=m2office.env server/ops.js     # クラウドだけ（仕様書 第23.8.15節）
  */
 
-import { build } from 'esbuild';
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { bundleServers } from './release-server.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const out = join(root, 'dist-release');
@@ -40,22 +40,8 @@ for (const pkg of packages) {
 rmSync(out, { recursive: true, force: true });
 mkdirSync(join(out, 'server'), { recursive: true });
 
-// 1. API とワーカーと運営の API をまとめる
-for (const [name, entry] of [['api', 'packages/api/src/index.ts'], ['worker', 'packages/worker/src/index.ts'], ['ops', 'packages/api/src/ops/index.ts'], ['signup', 'packages/api/src/signup/index.ts']]) {
-  await build({
-    entryPoints: [join(root, entry)],
-    outfile: join(out, 'server', `${name}.js`),
-    bundle: true,
-    platform: 'node',
-    format: 'esm',
-    target: 'node22',
-    sourcemap: true,
-    external: [...external.keys()].flatMap((n) => [n, `${n}/*`]),
-    // まとめた ESM の中で require を使う外のパッケージのため
-    banner: { js: "import { createRequire as __m2oRequire } from 'node:module'; const require = __m2oRequire(import.meta.url);" },
-    logLevel: 'warning',
-  });
-}
+// 1. サーバーのプログラムをまとめる（API・ワーカー・動画を描く部品・運営の API・申し込み）
+await bundleServers(root, out, external.keys());
 
 // 2. 画面（版を埋め込むため、ここで組み立て直す）
 execFileSync('npm', ['run', 'build', '-w', 'packages/web'], { cwd: root, stdio: 'inherit' });
