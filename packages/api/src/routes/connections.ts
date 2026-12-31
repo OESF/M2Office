@@ -195,7 +195,7 @@ export function connectionsRoute(deps: AppDeps) {
    */
   app.get('/recipients', async (c) => {
     const { tenant } = c.get('ctx');
-    const kinds = ['google_oauth', 'google_chat_app', 'line', 'inquiry_mailbox', 'wordpress', 'places', 'web_review'] as const;
+    const kinds = ['google_oauth', 'google_chat_app', 'line', 'inquiry_mailbox', 'wordpress', 'places', 'web_review', 'slack'] as const;
     const [settings, resolved, policy, view, creds, siteChat] = await Promise.all([
       deps.repo.getTenantSettings(tenant.id), deps.ai.geminiFor(tenant.id), deps.ai.policyFor(tenant.id), deps.tenantView(tenant.id),
       Promise.all(kinds.map(async (k) => ((await deps.repo.getTenantCredential(tenant.id, k)) ? k : null))),
@@ -511,6 +511,46 @@ export function connectionsRoute(deps: AppDeps) {
     const { tenant, user } = c.get('ctx');
     const removed = await deps.repo.deleteTenantCredential(tenant.id, 'google_chat_app');
     if (removed) await audit(deps, tenant.id, user.id, 'connection.google.chat_app_delete', 'google_chat_app', {});
+    return c.json({ ok: true });
+  });
+
+  // ---- 受付の知らせを送る Slack（仕様書 第56.31.1節） ----
+
+  /** つなぎの様子（ワークスペースの名前と、鍵が使えなくなったわけ）。鍵は返さない。 */
+  app.get('/slack', async (c) => c.json(await deps.slack.status(c.get('ctx').tenant.id)));
+
+  /** 会社の Slack のアプリの鍵（ボットの鍵）を預ける。本文 `{ token }`。鍵と権限を Slack に確かめてから、暗号にして預かる。 */
+  app.put('/slack', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const body = await c.req.json<{ token?: unknown }>().catch(() => ({} as { token?: unknown }));
+    const r = await deps.slack.connect({ tenantId: tenant.id, userId: user.id }, typeof body.token === 'string' ? body.token : '');
+    if ('error' in r) {
+      await audit(deps, tenant.id, user.id, 'connection.slack_rejected', 'slack', {});
+      return c.json({ error: r.error }, 400);
+    }
+    await audit(deps, tenant.id, user.id, 'connection.slack', 'slack', { team: r.status.team });
+    return c.json(r.status);
+  });
+
+  /** 切断する（鍵を消す）。受付の知らせは、画面と Google Chat にはこれまでどおり届く。 */
+  app.delete('/slack', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    if (await deps.slack.disconnect(tenant.id)) await audit(deps, tenant.id, user.id, 'connection.slack_delete', 'slack', {});
+    return c.json({ ok: true });
+  });
+
+  /** 押した管理者にだけ、1 通送って確かめる。 */
+  app.post('/slack/test', async (c) => {
+    const { tenant, user } = c.get('ctx');
+    const link = `${tenantOrigin(c.req.header('origin'), c.req.header('host'))}/reception`;
+    try {
+      const r = await deps.slack.send({ tenantId: tenant.id, userId: user.id, email: user.email, kindLabel: '受付', title: '受付の知らせは、ここに届きます（試しに送りました）', link });
+      if (r === 'off') return c.json({ error: 'Slack につないでいません' }, 400);
+      if (r === 'nobody') return c.json({ error: 'あなたのメールアドレスの人が、この Slack に見つかりません' }, 400);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : '送れませんでした' }, 502);
+    }
+    await audit(deps, tenant.id, user.id, 'connection.slack_test', 'slack', {});
     return c.json({ ok: true });
   });
 

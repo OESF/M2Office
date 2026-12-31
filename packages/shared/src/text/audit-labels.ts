@@ -64,6 +64,8 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'connection.google.update': 'Google の接続の設定を変えた',
   'connection.google.picker': 'ドライブの写真を選ぶ画面の API キーを登録した',
   'connection.google.chat_app': '通知を送る Chat アプリの鍵を登録した', 'connection.google.chat_app_delete': '通知を送る Chat アプリの鍵を削除した',
+  'connection.slack': '受付の知らせを送る Slack をつないだ', 'connection.slack_rejected': '受付の知らせを送る Slack をつなごうとしたが、Slack で確かめられなかった',
+  'connection.slack_delete': '受付の知らせを送る Slack を切断した', 'connection.slack_test': '受付の知らせを送る Slack を、自分あてに試した',
   'connection.google.chat_app_rejected': '通知を送る Chat アプリの鍵を登録しようとしたが、Google で認証できなかった',
   'connection.google.picker_delete': 'ドライブの写真を選ぶ画面の API キーを消した',
   'connection.google.update_rejected': 'Google の接続の設定が確かめで断られた',
@@ -289,6 +291,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'connection.wordpress_user_delete': '自分の WordPress の利用者の接続を外した',
   // 契約の管理（仕様書 第38章。相手の名前と契約の中身は記録に残さない）
   // AI の受付（仕様書 第56章。来訪者の名前は記録に残さない）
+  'reception.image': '受付係に会社の絵を登録した（絵の権利と、写っている人の同意を確かめた）', 'reception.image_delete': '受付係の会社の絵を削除した',
   'reception.settings': '受付の代わりの人・案内・記録を残す日数を変えた',
   'reception.export': '来訪の記録を書き出した',
   // 会計（仕様書 第58章。相手と額は記録に残さない）

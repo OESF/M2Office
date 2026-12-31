@@ -10,7 +10,7 @@
 
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import {
-  RECEPTION_EXTENSION_ID, RECEPTION_LIMITS, RECEPTION_CODE_PATTERN, VOICE_CHOICES, RECEPTIONIST_PRESETS, RECEPTION_LANGUAGE_LABELS, canUseAgent, receptionCheckinPath,
+  RECEPTION_EXTENSION_ID, RECEPTION_LIMITS, RECEPTION_CODE_PATTERN, VOICE_CHOICES, RECEPTIONIST_PRESETS, RECEPTIONIST_IMAGE, RECEPTION_LANGUAGE_LABELS, canUseAgent, receptionCheckinPath,
   type ReceptionCheckin, type ReceptionCheckinView, type ReceptionOutcome, type ReceptionPurpose, type ReceptionResponseKind,
   type ReceptionLanguage, type ReceptionSettings, type ReceptionSummary, type ReceptionVisit, type ReceptionVisitSource, type ReceptionVisitView, type User,
 } from '@m2office/shared';
@@ -680,8 +680,9 @@ export class ReceptionService {
       next.dailyVoiceLimit = n;
     }
     if (input.persona !== undefined) {
-      // 用意した人物だけを選べる（任意の絵の URL を出させない。第56.10節）
-      if (typeof input.persona !== 'string' || !RECEPTIONIST_PRESETS.some((p) => p.id === input.persona)) return { error: 'その受付係は選べません' };
+      // 用意した人物と、登録した会社の絵だけを選べる（任意の絵の URL を出させない。第56.10節・第56.31.2節）
+      const own = input.persona === RECEPTIONIST_IMAGE.id && current.imageFileId !== null;
+      if (typeof input.persona !== 'string' || !(own || RECEPTIONIST_PRESETS.some((p) => p.id === input.persona))) return { error: 'その受付係は選べません' };
       next.persona = input.persona;
     }
     if (input.language !== undefined) {
@@ -701,6 +702,28 @@ export class ReceptionService {
       occurredAt: this.now().toISOString(),
     });
     return { settings: next };
+  }
+
+  /**
+   * 会社が用意した絵を受付係にする（管理者と受付の担当。第56.31.2節）。`null` なら絵をやめ、既定の人物に戻す。
+   *
+   * @param fileId 保存したファイル（呼ぶ側が、画像であることと、絵の権利・写っている人の同意の印を確かめてから保存する）
+   * @returns 新しい設定と、使わなくなった前の絵（呼ぶ側が消す）
+   */
+  async setImage(who: ReceptionActor, fileId: string | null): Promise<{ error: string } | { settings: ReceptionSettings; previous: string | null }> {
+    if (!(await this.access(who.tenantId, who.userId)) || !(await this.isDesk(who.tenantId, who.userId))) {
+      return { error: '受付の設定を変えられるのは、管理者と受付の担当だけです' };
+    }
+    const { repo } = this.deps;
+    const current = (await repo.getTenantSettings(who.tenantId)).reception;
+    const persona = fileId ? RECEPTIONIST_IMAGE.id : current.persona === RECEPTIONIST_IMAGE.id ? RECEPTIONIST_PRESETS[0]!.id : current.persona;
+    const next: ReceptionSettings = { ...current, imageFileId: fileId, persona };
+    await repo.saveTenantSettings(who.tenantId, 'reception', next, who.userId);
+    await repo.appendAudit({
+      id: randomUUID(), tenantId: who.tenantId, actorType: 'user', actorId: who.userId, action: fileId ? 'reception.image' : 'reception.image_delete',
+      targetType: 'tenant', targetId: who.tenantId, detail: fileId ? { fileId, rightsConfirmed: true } : {}, occurredAt: this.now().toISOString(),
+    });
+    return { settings: next, previous: current.imageFileId };
   }
 
   // ---- 見回り（ワーカーから） ---------------------------------------------------------------

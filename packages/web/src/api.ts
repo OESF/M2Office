@@ -1921,6 +1921,16 @@ export interface CrewFilesView {
 }
 
 /** 会社の接続 1 つ（仕様書 第12.11.0節、ADR-0037）。 */
+/** 受付の知らせを送る Slack のつなぎの様子（仕様書 第56.31.1節）。 */
+export interface SlackConnection {
+  connected: boolean;
+  team: string;
+  botName: string;
+  connectedAt: string | null;
+  /** 鍵が使えなくなったわけ。使えていれば `null` */
+  problem: string | null;
+}
+
 export interface McpConnectionView {
   id: string;
   name: string;
@@ -3097,6 +3107,11 @@ export const api = {
     /** 端末の役割（来客・出退勤・両方。仕様書 第56.27節）。 */
     setDeviceRole: (id: string, role: ReceptionDeviceRole) =>
       call<{ device: ReceptionDevice }>(`/reception/devices/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ role }) }),
+    /** 会社が用意した絵を受付係にする（第56.31.2節）。絵の権利と、写っている人の同意を確かめてから呼ぶ。 */
+    setImage: (image: Blob) => sendRaw<{ settings: ReceptionSettings }>('PUT', '/reception/image?confirmed=1', image),
+    removeImage: () => call<{ settings: ReceptionSettings }>('/reception/image', { method: 'DELETE' }),
+    /** 会社の絵の URL（`fileId` は、替えたときに読み直させるため）。 */
+    imageUrl: (fileId: string) => `/v1/reception/image?v=${encodeURIComponent(fileId)}`,
     /** 受付係の声を試す（第56.10節）。画面に入っている声・話し方・人物で、迎えの言葉を話させる（保存はしない）。 */
     voiceTest: (input: { voice: string; speakingStyle: string; persona: string }) =>
       call<{ text: string; audio: string; sampleRate: number; notes: string[] }>('/reception/voice-test', { method: 'POST', body: JSON.stringify(input) }),
@@ -4366,6 +4381,12 @@ export const api = {
     connectInquiryLine: (secret: string, token: string) =>
       call<{ ok: true; webhookUrl: string }>('/admin/extensions/inquiries/line', { method: 'PUT', body: JSON.stringify({ secret, token }) }),
     disconnectInquiryLine: () => call<{ ok: true }>('/admin/extensions/inquiries/line', { method: 'DELETE' }),
+    /** 受付の知らせを送る Slack（仕様書 第56.31.1節）。鍵は返らない。 */
+    slack: () => call<SlackConnection>('/admin/connections/slack'),
+    connectSlack: (token: string) => call<SlackConnection>('/admin/connections/slack', { method: 'PUT', body: JSON.stringify({ token }) }),
+    disconnectSlack: () => call<{ ok: true }>('/admin/connections/slack', { method: 'DELETE' }),
+    /** 自分にだけ、試しに 1 通送る。 */
+    testSlack: () => call<{ ok: true }>('/admin/connections/slack/test', { method: 'POST', body: '{}' }),
     /** 競合の分析の地図の鍵（Google Cloud の API キー）を預ける。Places API を使えるかを確かめてから預ける。 */
     setCompetitorMapKey: (key: string) => call<{ ok: true }>('/admin/extensions/competitors/map-key', { method: 'PUT', body: JSON.stringify({ key }) }),
     removeCompetitorMapKey: () => call<{ ok: true }>('/admin/extensions/competitors/map-key', { method: 'DELETE' }),

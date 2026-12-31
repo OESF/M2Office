@@ -15,7 +15,7 @@ import {
   withoutIncomeAgent, PostgresRepository, ToolRegistry, BUILTIN_TOOLS, GoogleDataRetention, GoogleRevocation, agentUsesGoogle,
   MailEntrance, PostgresMailEntranceStore, scheduleChecks, CounterpartService, PostgresCounterpartStore, ChatEntrance, PostgresChatEntranceStore, FormEntrance, PostgresFormEntranceStore, SiteChatService, PostgresSiteChatStore, type SiteChatForInquiry, siteChatReaderFrom, CallEntrance, PostgresCallEntranceStore, ExtensionSettings, CommunityCatalog,
   RunEngine, Secretary, OFFICIAL_AGENTS, buildConnector, LocalFileStore,
-  ClosingService, PostgresClosingStore, type ReadyMade, createLoggerFromEnv, HelpCatalog, BufferedHealthSink, PostgresHealthStore, installHealthSink, BufferedGoogleUsageSink, PostgresGoogleUsageStore, installGoogleUsageSink, type GoogleUsageStore, installPoolLogger, keepAliveOnTransientErrors, workerDown, PostgresApiGapStore, installApiGapSink, createPool, OpsAppSide, ProxyAccessStore, type HealthStore, parseArticle, parseManual, ExtensionHub, HttpMcpClient, loadExtensions, loadTemplates, PostgresTemplateShareStore,
+  ClosingService, PostgresClosingStore, SlackReceptionNotifier, type ReadyMade, createLoggerFromEnv, HelpCatalog, BufferedHealthSink, PostgresHealthStore, installHealthSink, BufferedGoogleUsageSink, PostgresGoogleUsageStore, installGoogleUsageSink, type GoogleUsageStore, installPoolLogger, keepAliveOnTransientErrors, workerDown, PostgresApiGapStore, installApiGapSink, createPool, OpsAppSide, ProxyAccessStore, type HealthStore, parseArticle, parseManual, ExtensionHub, HttpMcpClient, loadExtensions, loadTemplates, PostgresTemplateShareStore,
   TenantAiResolver, platformAi, platformKeyAllowed, secretBoxFromEnv, enqueueJob, LOOKUP_AGENT_ID, businessDayChecker, deploymentFromEnv, localLlmFromEnv, buildGoogleAgent, googleAgentPreview, type GoogleAgent,
   defaultGeminiModels, ConnectionCredentials, type ConnectionAuthProvider,
   PostgresChatInboxStore, type ChatInboxStore,
@@ -194,6 +194,8 @@ export interface AppDeps {
   extensionCalcChecks: ExtCalcCheckStore;
   /** Chat で秘書に頼む受け口の置き場（受け口の鍵・受け取った発言・後ろへ回した依頼の返す先。仕様書 第10.16.3節）。 */
   chatInbox: ChatInboxStore;
+  /** 受付の知らせを送る、会社の Slack とのつなぎ（仕様書 第56.31.1節）。 */
+  slack: SlackReceptionNotifier;
   /** Chat の窓口（第54.5.4節）。結びつけたスペースでの言及を窓口の業務へ渡す。 */
   chatEntrance: ChatEntrance;
   /** Web のフォームの入口（第54.5.5節）。公開のページで受け、拡張機能の業務を始める。 */
@@ -1663,6 +1665,7 @@ export function buildDeps(): AppDeps {
     extensionSettings,
     communityCatalog,
     chatInbox: new PostgresChatInboxStore(process.env['DATABASE_URL'] ?? 'postgres://m2office_app:m2office_app@localhost:3105/m2office'),
+    slack: new SlackReceptionNotifier({ repo, box, sourceFor: (tenantId) => connector.sourceFor(tenantId) }),
     inventory,
     columns,
     inquiries,

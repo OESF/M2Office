@@ -1,5 +1,5 @@
 /**
- * @file 管理者ページ「接続」の、会社の外のサービスとのつなぎ（WordPress・LINE 公式アカウント・窓口のメール。仕様書 第6.6.2.1節）。
+ * @file 管理者ページ「接続」の、会社の外のサービスとのつなぎ（WordPress・LINE 公式アカウント・窓口のメール・Slack への知らせ。仕様書 第6.6.2.1節）。
  *
  * いくつかの機能が使う接続なので、拡張機能の設定ではなく「接続」に置く（第 0.361.0 版）。
  * 預けた中身と API の道は、拡張機能の設定にあったときのまま使う。秘密の値は画面に戻さない。
@@ -8,15 +8,15 @@
 import { useEffect, useState } from 'react';
 import type { InquirySettings, WebColumnSettings } from '@m2office/shared';
 import { siteScopeTarget } from '@m2office/shared';
-import { api, describeError, type AccessOptions, type McpConnectionView } from './api.js';
+import { api, describeError, type AccessOptions, type McpConnectionView, type SlackConnection } from './api.js';
 import { ScopeField, useAccessOptions } from './Scope.js';
 import { copyText } from './clipboard.js';
 
 /** 接続の小分けの ID。 */
-export type ServiceConnectionPage = 'wordpress' | 'line' | 'mailbox';
+export type ServiceConnectionPage = 'wordpress' | 'line' | 'mailbox' | 'slack';
 
 /** 小分けの ID か。 */
-export const isServiceConnectionPage = (p: string): p is ServiceConnectionPage => p === 'wordpress' || p === 'line' || p === 'mailbox';
+export const isServiceConnectionPage = (p: string): p is ServiceConnectionPage => p === 'wordpress' || p === 'line' || p === 'mailbox' || p === 'slack';
 
 /**
  * 会社の外のサービスとのつなぎ 1 つ。
@@ -24,6 +24,11 @@ export const isServiceConnectionPage = (p: string): p is ServiceConnectionPage =
  * @remarks 預けた状態は拡張機能の一覧（`GET /v1/admin/extensions`）から読む。拡張機能を入れていなくてもつないでおける
  */
 export function ServiceConnection({ page }: { page: ServiceConnectionPage }) {
+  return page === 'slack' ? <SlackCard /> : <ExtensionConnection page={page} />;
+}
+
+/** 拡張機能の設定に預けたつなぎ（WordPress・LINE・窓口のメール）。 */
+function ExtensionConnection({ page }: { page: Exclude<ServiceConnectionPage, 'slack'> }) {
   const [state, setState] = useState<{ webColumns: WebColumnSettings | null; inquiries: InquirySettings | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const load = () => api.admin.extensions().then((r) => setState({
@@ -253,6 +258,51 @@ function LineCard({ settings, onChanged }: { settings: InquirySettings; onChange
         </div>
       )}
       {error && <p className="error">{error}</p>}
+    </div>
+  );
+}
+
+/**
+ * 受付の知らせを送る Slack（第56.31.1節）。会社の Slack に作ったアプリの鍵を入れると、鍵と権限を Slack に確かめてから預かる。
+ * 人が Slack を読み書きする「外部のサービス（MCP）」の Slack とは別のもの。
+ */
+function SlackCard() {
+  const [state, setState] = useState<SlackConnection | null>(null);
+  const [token, setToken] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [working, setWorking] = useState(false);
+  const run = (work: () => Promise<unknown>, failed: string, done?: string) => {
+    setWorking(true);
+    setError(null);
+    setNotice(null);
+    work().then(async () => { setNotice(done ?? null); setState(await api.admin.slack()); }).catch((e) => setError(describeError(e, failed))).finally(() => setWorking(false));
+  };
+  useEffect(() => { api.admin.slack().then(setState).catch((e) => setError(describeError(e, '読み込めませんでした'))); }, []);
+  const connect = () => run(async () => { await api.admin.connectSlack(token.trim()); setToken(''); }, '接続できませんでした');
+  const disconnect = () => {
+    if (window.confirm('Slack を切断しますか。受付の知らせは Slack に届かなくなります（画面と Google Chat には届きます）')) run(() => api.admin.disconnectSlack(), '切断できませんでした');
+  };
+  if (!state) return error ? <p className="error">{error}</p> : <p className="muted">読み込み中…</p>;
+  return (
+    <div className="card service-connection">
+      {state.connected && (
+        <div className="row wrap">
+          <span className={`badge ${state.problem ? 'warn' : 'ok'}`}>{state.problem ? '送れていません' : '接続中'}</span>
+          <span>{state.team}</span>
+          <button className="btn ghost small" disabled={working} onClick={() => run(() => api.admin.testSlack(), '送れませんでした', 'Slack に送りました')}>自分に試しに送る</button>
+          <button className="btn ghost small" disabled={working} onClick={disconnect}>切断</button>
+        </div>
+      )}
+      {state.problem && <p className="error">{state.problem}</p>}
+      {(!state.connected || state.problem) && (
+        <div className="service-connection-form">
+          <input type="password" value={token} autoComplete="off" placeholder="Bot User OAuth Token（xoxb-…）" aria-label="Slack のアプリの鍵" onChange={(e) => setToken(e.target.value)} />
+          <div className="row"><button className="btn small" disabled={working || !token.trim()} onClick={connect}>{working ? '確かめています…' : state.problem ? 'つなぎ直す' : '接続'}</button></div>
+        </div>
+      )}
+      {notice && <p className="muted" role="status">{notice}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
     </div>
   );
 }

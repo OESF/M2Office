@@ -51,7 +51,7 @@ const REPLY = checkin('c9', '12-21 10:28', '見本食品', '小林 由美', 0, '
   partySize: 2, visitStartAt: at('12-21 10:30'), instruction: '会議室 A に案内',
   transcript: [{ who: 'receptionist', text: 'いらっしゃいませ。QR コードをお持ちでしたら、画面の上のカメラにかざしてください。' }, { who: 'visitor', text: '見本食品の小林です。田中さんと 10 時半に。' }, { who: 'receptionist', text: '小林様、お待ちしておりました。田中にお知らせします。' }],
 });
-const SETTINGS = { enabled: true, fallbackUserIds: ['u4'], guidance: { waiting: '1 階のロビー', directions: '会議室 A は、エレベーターで 3 階へ上がって右手です', fallback: '総務の者が参ります。おかけになってお待ちください', extension: '100 番（受付の横の電話から）' }, retentionDays: 365, voice: '', speakingStyle: '明るく、ゆっくり', dailyVoiceLimit: 200, persona: 'vrm1', language: 'ja', farewell: true };
+const SETTINGS = { enabled: true, fallbackUserIds: ['u4'], guidance: { waiting: '1 階のロビー', directions: '会議室 A は、エレベーターで 3 階へ上がって右手です', fallback: '総務の者が参ります。おかけになってお待ちください', extension: '100 番（受付の横の電話から）' }, retentionDays: 365, voice: '', speakingStyle: '明るく、ゆっくり', dailyVoiceLimit: 200, persona: 'vrm1', imageFileId: null, language: 'ja', farewell: true };
 const SUMMARY = {
   month: '2026-11', count: 38, people: 61, previousCount: 31, replyMinutes: 2, noResponse: 2, stayMinutes: 65,
   months: [['2026-05', 22], ['2026-06', 27], ['2026-07', 30], ['2026-08', 19], ['2026-09', 33], ['2026-10', 31], ['2026-11', 38], ['2026-12', 24]].map(([month, count]) => ({ month, count, people: Math.round(count * 1.6), partial: false })),
@@ -74,7 +74,7 @@ const receptionAnswer = async ({ path }) => {
   // 受付の端末
   if (p === '/reception-kiosk/pairings') return json({ code: '482915' });
   if (p === '/reception-kiosk/pairings/poll') return json({ status: 'registered', key: 'sample' });
-  if (p === '/reception-kiosk/state') return json({ deviceName: '1 階の入口', role: 'visitor', companyName: '見本商事株式会社', logo: null, fallback: '', extension: '', language: 'ja', farewell: true, voice: { available: true }, persona: 'vrm1', colors: null });
+  if (p === '/reception-kiosk/state') return json({ deviceName: '1 階の入口', role: 'visitor', companyName: '見本商事株式会社', logo: null, fallback: '', extension: '', language: 'ja', farewell: true, voice: { available: true }, persona: 'vrm1', image: null, colors: null });
   return json({ ok: true });
 };
 /** 受付の端末のカメラ・マイクと、受付係の声の通信の作りもの。 */

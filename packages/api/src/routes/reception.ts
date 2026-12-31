@@ -10,19 +10,22 @@
  */
 
 import { Hono, type Context } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import QRCode from 'qrcode';
-import { receptionDayOf, renderReceptionNotice, type CheckinInput, type CheckinQuery } from '@m2office/core';
+import { detectKind, receptionDayOf, renderReceptionNotice, saveFile, type CheckinInput, type CheckinQuery } from '@m2office/core';
 import { RECEPTION_EXTENSION_ID, RECEPTION_LIMITS, type ReceptionPurpose } from '@m2office/shared';
 import type { AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
 import { tenantOrigin } from '../tenant-origin.js';
-import { kioskLogo, kioskVoice } from './reception-kiosk.js';
+import { kioskLogo, kioskVoice, receptionImage, sendImage } from './reception-kiosk.js';
 import { speakReceptionSample } from '../voice/reception-relay.js';
 import { answerSample } from '../voice/sample.js';
 
 const ID = /^[A-Za-z0-9_-]{1,80}$/;
 /** 一度に読む予定の期間の長さ */
 const RANGE_MAX_MS = 32 * 86_400_000;
+/** 受付係の絵の大きさの上限（画面が長い辺を 1,200 画素に縮めてから送る。第56.31.2節） */
+const IMAGE_MAX_BYTES = 8 * 1024 * 1024;
 const UNAVAILABLE = '受付は使えません（会社で切っているか、利用範囲の外です）';
 
 /** QR の SVG（会社の画面の `/r/{印}`）。 */
@@ -239,6 +242,51 @@ export function receptionRoute(deps: AppDeps) {
     });
     if ('error' in r) return c.json(r, r.error.includes('だけです') ? 403 : 400);
     return c.json(r);
+  });
+
+  /** 会社が用意した受付係の絵（設定の画面の見本。第56.31.2節）。 */
+  app.get('/image', async (c) => {
+    const { tenantId } = who(c);
+    return sendImage(deps, tenantId, await receptionImage(deps, tenantId), '絵はありません');
+  });
+
+  /** 使わなくなった絵を消す（消せなくても、秘書に渡したファイルの見回りが後で消す）。 */
+  const dropImage = async (tenantId: string, fileId: string | null) => {
+    if (!fileId) return;
+    await deps.repo.deleteFile(tenantId, fileId).then(() => deps.files.remove(tenantId, fileId)).catch(() => undefined);
+  };
+
+  /**
+   * 会社が用意した絵を受付係にする（管理者と受付の担当。第56.31.2節）。本文は PNG か JPEG の中身。
+   *
+   * @remarks `confirmed=1`（絵の権利と、写っている人の同意を確かめた印）が無ければ受け取らない
+   */
+  app.put('/image', bodyLimit({ maxSize: IMAGE_MAX_BYTES, onError: (c) => c.json({ error: '絵が大きすぎます' }, 413) }), async (c) => {
+    const w = who(c);
+    if (!(await service.isDesk(w.tenantId, w.userId))) return c.json({ error: '受付の設定を変えられるのは、管理者と受付の担当だけです' }, 403);
+    if (c.req.query('confirmed') !== '1') return c.json({ error: '絵を使う権利と、写っている人の同意を確かめてください' }, 400);
+    const bytes = new Uint8Array(await c.req.arrayBuffer());
+    const kind = detectKind('image.png', bytes) ?? detectKind('image.jpg', bytes);
+    if (kind !== 'png' && kind !== 'jpeg') return c.json({ error: 'PNG か JPEG の絵を選んでください' }, 415);
+    const file = await saveFile(deps.repo, deps.files, {
+      tenantId: w.tenantId, ownerUserId: w.userId, name: `受付係の絵.${kind === 'png' ? 'png' : 'jpg'}`, kind, bytes, origin: 'upload', runId: null,
+    });
+    const r = await service.setImage(w, file.id);
+    if ('error' in r) {
+      await dropImage(w.tenantId, file.id);
+      return c.json(r, 403);
+    }
+    await dropImage(w.tenantId, r.previous);
+    return c.json({ settings: r.settings });
+  });
+
+  /** 会社が用意した絵をやめる（管理者と受付の担当）。受付係に選んでいれば、既定の人物に戻る。 */
+  app.delete('/image', async (c) => {
+    const w = who(c);
+    const r = await service.setImage(w, null);
+    if ('error' in r) return c.json(r, 403);
+    await dropImage(w.tenantId, r.previous);
+    return c.json({ settings: r.settings });
   });
 
   /**

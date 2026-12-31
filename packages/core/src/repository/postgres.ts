@@ -2571,7 +2571,9 @@ export class PostgresRepository implements Repository {
           and not exists (
             select 1 from tenant_settings t
              where t.tenant_id = f.tenant_id
-               and (t.company->>'logoFileId' = f.id or t.invoice->>'logoFileId' = f.id))
+               and (t.company->>'logoFileId' = f.id or t.invoice->>'logoFileId' = f.id
+                 -- 受付係に使っている会社の絵（第56.31.2節）
+                 or t.reception->>'imageFileId' = f.id))
         returning f.id`,
       [tenantId, before]);
     return rows.map((r) => r.id);

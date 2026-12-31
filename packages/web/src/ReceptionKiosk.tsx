@@ -14,7 +14,7 @@
  * 説明文は常に出さない（原則 u11）。カメラとマイクの掲示だけは、待つ間に小さく出す（第56.12節）。
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { HR_BADGE_PREFIX, RECEPTION_LANGUAGE_LABELS, receptionistOf, type BadgePunchResult, type ReceptionDrawingIssue, type ReceptionKioskState, type ReceptionLanguage } from '@m2office/shared';
 import { WORKLET, toPcm16 } from './voice.js';
 import { Receptionist } from './Receptionist.js';
@@ -159,22 +159,36 @@ function chime(ctx: AudioContext | null): void {
 }
 
 /**
- * 会社のロゴを端末の鍵で読み、画面で使える URL にする（第56.10節）。ロゴが無い・読めなければ null。
- * `version` はロゴを替えると変わる印なので、変わったときだけ読み直す。
+ * 会社の画像（ロゴ・受付係の絵）を端末の鍵で読み、画面で使える URL にする（第56.10節・第56.31.2節）。
+ * `version` は画像を替えると変わる印なので、変わったときだけ読み直す。読めなければ、1 分ごとに読み直す。
+ *
+ * @returns URL。読んでいる間は `undefined`、画像が無い・読めなければ `null`
  */
-function useKioskLogo(key: string | null, version: string | null): string | null {
-  const [url, setUrl] = useState<string | null>(null);
+function useKioskImage(path: string, key: string | null, version: string | null): string | null | undefined {
+  const [url, setUrl] = useState<string | null | undefined>(version ? undefined : null);
   useEffect(() => {
     if (!key || !version) { setUrl(null); return; }
     let made: string | null = null;
     let stopped = false;
-    void kioskFetch('/logo', {}, key).then(async (r) => {
-      if (!r.ok || stopped) return;
-      made = URL.createObjectURL(await r.blob());
-      if (stopped) URL.revokeObjectURL(made); else setUrl(made);
-    }).catch(() => undefined);
-    return () => { stopped = true; if (made) URL.revokeObjectURL(made); };
-  }, [key, version]);
+    let again: number | undefined;
+    setUrl(undefined);
+    const read = async () => {
+      try {
+        const r = await kioskFetch(path, {}, key);
+        if (!r.ok) throw new Error(String(r.status));
+        const blob = await r.blob();
+        if (stopped) return;
+        made = URL.createObjectURL(blob);
+        setUrl(made);
+      } catch {
+        if (stopped) return;
+        setUrl(null);
+        again = window.setTimeout(() => void read(), 60_000);
+      }
+    };
+    void read();
+    return () => { stopped = true; clearTimeout(again); if (made) URL.revokeObjectURL(made); };
+  }, [path, key, version]);
   return url;
 }
 
@@ -194,7 +208,9 @@ function CompanyMark({ name, logo, placeholder = '' }: { name: string | undefine
 export function ReceptionKiosk() {
   const [key, setKey] = useState<string | null>(readKey);
   const [state, setState] = useState<ReceptionKioskState | null>(readState);
-  const logo = useKioskLogo(key, state?.logo ?? null);
+  const logo = useKioskImage('/logo', key, state?.logo ?? null) ?? null;
+  /** 会社が用意した受付係の絵（第56.31.2節） */
+  const portrait = useKioskImage('/persona-image', key, state?.image ?? null);
   const [online, setOnline] = useState(true);
   const [started, setStarted] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
@@ -244,7 +260,7 @@ export function ReceptionKiosk() {
           setState(next);
           saveState(next);
           setVoiceOff(next.voice.available ? null : next.voice.reason);
-          if (receptionistOf(next.persona).kind === 'photo') drawing.current = null;
+          if (receptionistOf(next.persona).kind !== 'vrm') drawing.current = null;
         }
         const h = await kioskFetch('/heartbeat', { method: 'POST', body: JSON.stringify({ drawing: drawing.current }) }, key);
         if (!stop) setOnline(h.ok);
@@ -633,14 +649,14 @@ export function ReceptionKiosk() {
     );
   }
   return (
-    <div className={`rk is-${phase.kind}`} style={state?.colors ? { background: state.colors.background, color: state.colors.text } : undefined}>
+    <div className={`rk is-${phase.kind}`} style={state?.colors ? { background: state.colors.background, color: state.colors.text, '--rk-ring': state.colors.primary } as CSSProperties : undefined}>
       <div className="rk-qr-spot">
         <video ref={video} className="rk-camera" muted playsInline aria-hidden="true" />
         <span className="rk-qr-hint" role="status">{qrNote ?? (role === 'attendance' ? '社員証の QR コードをかざしてください' : 'QR コードは上のカメラにかざしてください')}</span>
       </div>
       <span className="rk-ai">{role === 'attendance' ? '出退勤' : 'AI の受付'}</span>
       <CompanyMark name={state?.companyName} logo={logo} />
-      <Receptionist persona={state?.persona ?? ''} analyser={analyser} active={phase.kind === 'talking' || phase.kind === 'result' || phase.kind === 'punch'} onIssue={(x) => { drawing.current = x; }} />
+      <Receptionist persona={state?.persona ?? ''} image={portrait} analyser={analyser} active={phase.kind === 'talking' || phase.kind === 'result' || phase.kind === 'punch'} onIssue={(x) => { drawing.current = x; }} />
       {phase.kind === 'idle' && role !== 'attendance' && (
         <>
           {voiceOff ? <><p className="rk-caption">「担当者を呼ぶ」を押してください</p>{extension}</> : (

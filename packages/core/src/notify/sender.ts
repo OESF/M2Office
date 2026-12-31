@@ -12,8 +12,8 @@ import type { DataSource } from '../connectors/types.js';
 import type { Logger } from '../log/logger.js';
 import { silentLogger } from '../log/logger.js';
 
-/** 届ける先の種類。 */
-export type NotificationChannel = 'chat';
+/** 届ける先の種類。`slack` は受付の知らせだけ（第56.31.1節）。 */
+export type NotificationChannel = 'chat' | 'slack';
 
 /** 控えとして送る中身。本文は持たない（仕様書 第6.5.5.2節）。 */
 export interface NotificationEnvelope {

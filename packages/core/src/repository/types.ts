@@ -1262,7 +1262,9 @@ export interface RunStatRow {
 /** 接続の設定の種類。 */
 export type CredentialKind = 'gemini' | 'google_oauth' | 'wordpress' | 'inquiry_mailbox' | 'line' | 'places' | 'web_review' | 'google_chat_app' | 'google_login_audit'
   // AI が動かす Google の読み書き（MCP）のためのもの（仕様書 第14.3.6.9節）
-  | 'google_oauth_agent' | 'inquiry_mailbox_agent';
+  | 'google_oauth_agent' | 'inquiry_mailbox_agent'
+  // 受付の知らせを送る、会社の Slack のアプリ（仕様書 第56.31.1節）
+  | 'slack';
 
 /** 会社の接続の設定。`secretEnc` は暗号化した秘密の値、`meta` は秘密でない値。 */
 export interface TenantCredential {

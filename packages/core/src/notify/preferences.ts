@@ -116,6 +116,12 @@ export function notifyPreferenceRequest(message: string): NotifyPreferenceReques
     const kinds = kindsOf(only[1]!);
     return kinds ? { kind: 'chatOnly', kinds } : null;
   }
+  // 「受付の知らせは Slack に送らないで」。Slack に送るのは受付の知らせだけで、Chat と同じ 1 つの設定で切る（第56.31.1節）
+  const slack = new RegExp(`^(.+?)(?:は|を|も)(?:Slack|slack|スラック)に(?:は)?(?:(${NO_NEED}|${STOP})|${SEND}(?:ください|ほしい|いい)?)$`).exec(m);
+  if (slack) {
+    const kinds = kindsOf(slack[1]!);
+    return kinds?.length === 1 && kinds[0] === 'reception' ? { kind: slack[2] ? 'chatOff' : 'chatOn', kinds } : null;
+  }
   const off = new RegExp(`^(.+?)(?:は|を)${CHAT}に(?:は)?(?:${NO_NEED}|${STOP})$`).exec(m);
   if (off) {
     const kinds = kindsOf(off[1]!);
@@ -157,11 +163,11 @@ export function applyNotifyPreference(
       break;
     case 'chatOff':
       next.chatOff = [...new Set([...next.chatOff, ...req.kinds])];
-      text = `${names(req.kinds)}は Chat に送りません（画面には届きます）。`;
+      text = `${names(req.kinds)}は Chat に送りません（画面には届きます）。${req.kinds.includes('reception') ? 'Slack にも送りません。' : ''}`;
       break;
     case 'chatOn':
       next.chatOff = next.chatOff.filter((k) => !req.kinds.includes(k));
-      text = `${names(req.kinds)}も Chat に送ります。`;
+      text = `${names(req.kinds)}も Chat に送ります。${req.kinds.includes('reception') ? '会社が Slack をつないでいれば、Slack にも送ります。' : ''}`;
       break;
     case 'chatOnly':
       next.chatOff = Object.keys(NOTIFICATION_KIND_LABELS).filter((k) => !req.kinds.includes(k));

@@ -8,15 +8,16 @@
  * 説明文は常に出さない（原則 u11）。分からなければ秘書に聞けばよい。
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  RECEPTION_DRAWING_ISSUE_LABELS, RECEPTION_LIMITS, RECEPTION_OUTCOME_LABELS, RECEPTION_PURPOSE_LABELS, RECEPTION_RESPONSE_LABELS, RECEPTION_SOURCE_LABELS, RECEPTIONIST_PRESETS, RECEPTION_LANGUAGE_LABELS, VOICE_CHOICES, receptionistOf,
+  RECEPTION_DRAWING_ISSUE_LABELS, RECEPTION_LIMITS, RECEPTION_OUTCOME_LABELS, RECEPTION_PURPOSE_LABELS, RECEPTION_RESPONSE_LABELS, RECEPTION_SOURCE_LABELS, RECEPTIONIST_IMAGE, RECEPTIONIST_PRESETS, RECEPTION_LANGUAGE_LABELS, VOICE_CHOICES, receptionistOf,
   RECEPTION_DEVICE_ROLE_LABELS, type ReceptionCheckinView, type ReceptionDevice, type ReceptionDeviceRole, type ReceptionLanguage, type ReceptionPurpose, type ReceptionResponseKind, type ReceptionSettings, type ReceptionVisitView,
 } from '@m2office/shared';
 import { api, describeError } from './api.js';
 import { PAGE_SIZE, Pager } from './Pager.js';
 import { ReceptionSummaryView } from './ReceptionSummary.js';
 import { ReceptionistSample } from './Receptionist.js';
+import { receptionImageOf } from './reception-image.js';
 import { copyText } from './clipboard.js';
 import { VoiceTest } from './VoiceTest.js';
 import { SaveButton, useBriefNote } from './save.js';
@@ -380,6 +381,8 @@ function Settings({ overview, onSaved }: { overview: Overview; onSaved: () => vo
   const [v, setV] = useState(saved);
   const set = (p: Partial<typeof v>) => setV({ ...v, ...p });
   const { fallbackUserIds: fallback, guidance, persona, voice, speakingStyle } = v;
+  /** 登録する前に確かめている絵（第56.31.2節） */
+  const [picked, setPicked] = useState<File | null>(null);
   const setGuidance = (p: Partial<typeof guidance>) => set({ guidance: { ...guidance, ...p } });
   const save = async () => {
     await api.reception.saveSettings({ ...v, retentionDays: Number(v.retentionDays), dailyVoiceLimit: Number(v.dailyVoiceLimit) });
@@ -400,7 +403,10 @@ function Settings({ overview, onSaved }: { overview: Overview; onSaved: () => vo
         <span>受付係</span>
         <div className="rcp-personas">
           {RECEPTIONIST_PRESETS.map((p) => <PersonaChoice key={p.id} id={p.id} label={p.label} on={persona === p.id} onPick={() => set({ persona: p.id })} />)}
+          {s.imageFileId && <PersonaChoice id={RECEPTIONIST_IMAGE.id} label={RECEPTIONIST_IMAGE.label} image={api.reception.imageUrl(s.imageFileId)} on={persona === RECEPTIONIST_IMAGE.id} onPick={() => set({ persona: RECEPTIONIST_IMAGE.id })} />}
+          {!s.imageFileId && <AddImage onFile={setPicked} />}
         </div>
+        <OwnImage fileId={s.imageFileId ?? null} picked={picked} onFile={setPicked} onChanged={(next) => { set({ persona: next.persona }); setPicked(null); onSaved(); }} />
       </div>
       <div className="rcp-field">
         <label htmlFor="rcp-voice">受付係の声</label>
@@ -427,14 +433,85 @@ function Settings({ overview, onSaved }: { overview: Overview; onSaved: () => vo
   );
 }
 
-/** 受付係の人物の見本（第56.10節）。 */
-function PersonaChoice({ id, label, on, onPick }: { id: string; label: string; on: boolean; onPick: () => void }) {
+/** 受付係の人物の見本（第56.10節）。会社の絵は `image` の URL を出す。 */
+function PersonaChoice({ id, label, image, on, onPick }: { id: string; label: string; image?: string; on: boolean; onPick: () => void }) {
   return (
     <button type="button" className={`rcp-persona${on ? ' on' : ''}`} aria-pressed={on} onClick={onPick}>
-      <ReceptionistSample persona={id} />
+      <ReceptionistSample persona={id} {...(image ? { image } : {})} />
       <span>{label}</span>
     </button>
   );
+}
+
+/** 絵のファイルを選ぶボタン。 */
+function ImagePick({ className, children, onFile }: { className: string; children: ReactNode; onFile: (f: File) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <button type="button" className={className} onClick={() => input.current?.click()}>{children}</button>
+      <input ref={input} type="file" hidden accept="image/png,image/jpeg" aria-label="受付係の絵"
+        onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onFile(f); }} />
+    </>
+  );
+}
+
+/**
+ * 会社が用意した絵の登録・取り替え・削除（第56.31.2節）。選んだ絵は、権利と同意に印を付けてから登録する。
+ * 登録すると、すぐに受付係になる（ほかの欄の直しは、保存を押すまでそのまま）。
+ */
+function OwnImage({ fileId, picked, onFile, onChanged }: { fileId: string | null; picked: File | null; onFile: (f: File | null) => void; onChanged: (s: ReceptionSettings) => void }) {
+  const [agreed, setAgreed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  useEffect(() => {
+    setAgreed(false);
+    setError(null);
+    if (!picked) { setPreview(null); return; }
+    const url = URL.createObjectURL(picked);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [picked]);
+  const run = (work: () => Promise<{ settings: ReceptionSettings }>, failed: string) => {
+    setBusy(true);
+    setError(null);
+    work().then((r) => onChanged(r.settings)).catch((e) => setError(describeError(e, failed))).finally(() => setBusy(false));
+  };
+  const save = (file: File) => run(async () => {
+    const r = await receptionImageOf(file);
+    if ('error' in r) throw new Error(r.error);
+    return api.reception.setImage(r.image);
+  }, '登録できませんでした');
+  const remove = () => {
+    if (window.confirm('会社の絵を削除しますか。受付係に選んでいれば、「女性（3D）」に戻ります')) run(() => api.reception.removeImage(), '削除できませんでした');
+  };
+  return (
+    <>
+      {picked ? (
+        <div className="rcp-image-confirm">
+          {preview && <ReceptionistSample persona={RECEPTIONIST_IMAGE.id} image={preview} />}
+          <div>
+            <label className="check"><input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />この絵を使う権利があり、写っている人の同意を得ている</label>
+            <div className="row">
+              <button type="button" className="btn small" disabled={!agreed || busy} onClick={() => save(picked)}>{busy ? '登録しています…' : '受付係にする'}</button>
+              <button type="button" className="btn ghost small" disabled={busy} onClick={() => onFile(null)}>キャンセル</button>
+            </div>
+          </div>
+        </div>
+      ) : fileId && (
+        <div className="row">
+          <ImagePick className="btn ghost small" onFile={onFile}>絵を替える</ImagePick>
+          <button type="button" className="btn ghost small" disabled={busy} onClick={remove}>絵を削除</button>
+        </div>
+      )}
+      {error && <p className="error" role="alert">{error}</p>}
+    </>
+  );
+}
+
+/** 絵が無いとき、人物の並びの最後に出す「会社の絵」。 */
+function AddImage({ onFile }: { onFile: (f: File) => void }) {
+  return <ImagePick className="rcp-persona is-add" onFile={onFile}><span className="rcp-persona-plus" aria-hidden="true">＋</span><span>{RECEPTIONIST_IMAGE.label}</span></ImagePick>;
 }
 
 /** 受付の端末（端末で開くアドレスと QR・登録・名前・削除・接続中か。第56.4節）。登録の QR から開いたときは番号を入れておく。 */

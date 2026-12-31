@@ -15,7 +15,7 @@ export interface DataRecipientFacts {
   hosting: { provider: string | null; location: string | null };
   /** 会社の AI の方針の実際（`cloud`・`local-first`・`local-only`）と、Gemini の鍵の出どころ。 */
   ai: { policy: 'cloud' | 'local-first' | 'local-only'; geminiSource: 'tenant' | 'platform' | 'none'; localConfigured: boolean };
-  /** 会社が登録した鍵・接続の種類（`google_oauth`・`google_chat_app`・`line`・`inquiry_mailbox`・`wordpress`・`places`・`web_review`）。 */
+  /** 会社が登録した鍵・接続の種類（`google_oauth`・`google_chat_app`・`line`・`inquiry_mailbox`・`wordpress`・`places`・`web_review`・`slack`）。 */
   credentials: Set<string>;
   /** 入れている内蔵の拡張。 */
   extensions: { webReview: boolean; printDesigns: boolean; competitors: boolean; columns: boolean; inquiries: boolean; library: boolean; siteUpdates: boolean; /** 経費の精算（第57章）。省けば使っていない */ expenses?: boolean; /** 会計（第58章）。省けば使っていない */ accounting?: boolean; /** お客様（第60章）。省けば使っていない */ crm?: boolean; /** プロジェクト管理（第62章）。省けば使っていない */ projects?: boolean };
@@ -66,6 +66,7 @@ export function buildDataRecipients(f: DataRecipientFacts): DataRecipient[] {
       data: `本人が許した範囲で読み書きする中身（メールの下書き・予定・文書など${f.extensions.library ? '。資料のファイルは本人のドライブに置く。本人が入れたときは、受け取ったメールの添付と仕事のやり取りを読む' : ''}）`, location: '会社の Google の契約による', contract: 'company', active: true,
     },
     { id: 'google-chat-app', name: 'Google Chat（会社の Chat アプリ）', purpose: '通知を本人に届ける', data: '通知の題と本文', location: '会社の Google の契約による', contract: 'company', active: f.credentials.has('google_chat_app') },
+    { id: 'slack', name: 'Slack（会社の Slack）', purpose: '受付の知らせを本人に届ける', data: '受付の知らせの題（来訪者の会社と名前・約束の時刻）と、届ける社員のメールアドレス', location: '会社の Slack の契約による', contract: 'company', active: f.credentials.has('slack') },
     { id: 'line', name: 'LINE（会社の LINE 公式アカウント）', purpose: '問い合わせの受け付けと返事', data: '問い合わせのやり取り', location: 'LINE の設備', contract: 'company', active: f.extensions.inquiries && f.credentials.has('line') },
     { id: 'mailbox', name: '窓口のメール（会社の Gmail）', purpose: '問い合わせのメールの受け付けと返事', data: '問い合わせのメールのやり取り', location: '会社の Google の契約による', contract: 'company', active: f.extensions.inquiries && f.credentials.has('inquiry_mailbox') },
     {

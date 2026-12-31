@@ -7,7 +7,7 @@ related: [admin-google-agent, admin-setup, admin-extensions, admin-security-watc
 group: 設定
 order: 1
 ---
-管理者ページの「接続」で、Gemini（AI）と Google Workspace（メール・予定など）、WordPress・LINE 公式アカウント・窓口のメール、ほかのサービス（MCP サーバ）への接続を設定します。
+管理者ページの「接続」で、Gemini（AI）と Google Workspace（メール・予定など）、WordPress・LINE 公式アカウント・窓口のメール・Slack への知らせ、ほかのサービス（MCP サーバ）への接続を設定します。
 鍵やシークレットは、登録したあとは画面に表示しません。変えるときは上書きし、要らなくなったら削除します。
 
 ## Gemini（業務の推論・秘書・Web の調査・音声）
@@ -216,6 +216,44 @@ WordPress は REST API とアプリケーションパスワードで、サイト
 7. M2Office の利用者として招待しない
 
 外部のアプリからの配信（「使い方の例 M2Medical（声掛けの配信）」）では、配信の停止の返信を `info+stop-…@` のような `+` の付いた宛先で受けます。つないだら、別のアドレスから `窓口のアドレスの @ の前+test@…` へ試しに送り、窓口の受信箱に届くことを確かめてください（別名や Google グループの宛先では、届かないことがあります）
+
+## Slack への知らせ（受付）
+
+来訪者が来たときの受付の知らせを、相手の Slack の個別メッセージにも届けます。Google Chat をつないでいれば、両方に届きます。Slack に送るのは受付の知らせだけで、載せるのは来訪者の会社と名前・約束の有無・返事の画面へのリンクだけです。
+
+![Slack をつなぐ欄](images/cn-slack-notify.png)
+
+1. **Bot User OAuth Token**。下の手順で作るアプリの鍵で、`xoxb-` で始まります
+2. 「**接続**」。鍵と権限を Slack に確かめてから預かります
+
+### アプリを作る
+
+1. Slack の管理者のアカウントで `https://api.slack.com/apps` を開き、「Create New App」から「From a manifest」（設定の文から作る）を選びます
+2. ワークスペースを選び、YAML の欄に次の文を貼って進みます
+
+```
+display_information:
+  name: M2Office
+features:
+  bot_user:
+    display_name: M2Office
+oauth_config:
+  scopes:
+    bot:
+      - chat:write
+      - im:write
+      - users:read
+      - users:read.email
+```
+
+3. 「OAuth & Permissions」で「Install to Workspace」を押し、許可します
+4. 出てきた「Bot User OAuth Token」をコピーし、M2Office の「接続 › Slack への知らせ」に入れて「接続」を押します
+5. 「**自分に試しに送る**」を押し、自分の Slack に届くことを確かめます
+
+- 届け先は、**M2Office のメールアドレスと同じアドレスの Slack の人**です。Slack に居ない人には、画面のお知らせと Google Chat だけに届きます
+- 受け取りたくない人は、秘書に「受付の知らせは Slack に送らないで」と頼みます（Google Chat にも送らなくなります）
+- 鍵が使えなくなったら、管理者に知らせます。「送れていません」と出たら、新しい鍵を入れて「つなぎ直す」を押してください
+- 下の「外部のサービス（MCP）」の Slack とは別のものです。あちらは、従業員が業務の中で Slack を読み書きするためのつなぎです
 
 ## 外部のサービス（MCP）
 

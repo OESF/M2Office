@@ -41,8 +41,10 @@ export interface ReceptionSettings {
   speakingStyle: string;
   /** 1 日に声で受付をする回数の上限（0〜1,000。既定 200。超えたら QR とタッチの呼び出しだけ。第56.18節） */
   dailyVoiceLimit: number;
-  /** 受付係の人物（{@link RECEPTIONIST_PRESETS} の ID。第56.10節） */
+  /** 受付係の人物（{@link RECEPTIONIST_PRESETS} の ID か、会社の絵なら {@link RECEPTIONIST_IMAGE} の ID。第56.10節・第56.31.2節） */
   persona: string;
+  /** 会社が用意した受付係の絵のファイルの ID。無ければ null（第56.31.2節） */
+  imageFileId: string | null;
   /** 人の気配で話し始めるときの言葉（第56.30.4節） */
   language: ReceptionLanguage;
   /** 帰るときも受け付けるか（既定は切り。第56.30.3節） */
@@ -59,15 +61,16 @@ export const DEFAULT_RECEPTION_SETTINGS: ReceptionSettings = {
   speakingStyle: '',
   dailyVoiceLimit: 200,
   persona: 'vrm1',
+  imageFileId: null,
   language: 'ja',
   farewell: false,
 };
 
-/** 受付係の人物。`vrm` は 3D（第56.26節）、`photo` は写真のような絵（第56.24節）。 */
+/** 受付係の人物。`vrm` は 3D（第56.26節）、`photo` は写真のような絵（第56.24節）、`still` は会社が用意した止まった絵（第56.31.2節）。 */
 export interface ReceptionistPreset {
   id: string;
   label: string;
-  kind: 'vrm' | 'photo';
+  kind: 'vrm' | 'photo' | 'still';
   /** 人物に合う既定の声（会社が声を選んでいなければ使う） */
   voice: string;
 }
@@ -87,7 +90,10 @@ export const RECEPTIONIST_PRESETS: ReceptionistPreset[] = [
   { id: 'photo5', label: '女性 4', kind: 'photo', voice: 'Autonoe' },
 ];
 
-/** 3D を描けない端末で、代わりに出す写真の人物（第56.26節）。 */
+/** 会社が用意した絵 1 枚の受付係（第56.31.2節）。絵を登録した会社だけが選べる。 */
+export const RECEPTIONIST_IMAGE: ReceptionistPreset = { id: 'image', label: '会社の絵', kind: 'still', voice: 'Leda' };
+
+/** 3D を描けない端末と、会社の絵を読めない間に、代わりに出す写真の人物（第56.26節・第56.31.2節）。 */
 export const RECEPTIONIST_FALLBACK = 'photo1';
 
 /** 3D を描けず、写真の人物に切り替えたわけ（第56.26節）。 */
@@ -104,6 +110,7 @@ export const RECEPTION_DRAWING_ISSUE_LABELS: Record<ReceptionDrawingIssue, strin
  * @remarks 知らない ID（なくした人物を選んでいた会社など）は既定の人物（先頭）にする
  */
 export function receptionistOf(id: string): ReceptionistPreset {
+  if (id === RECEPTIONIST_IMAGE.id) return RECEPTIONIST_IMAGE;
   return RECEPTIONIST_PRESETS.find((p) => p.id === id) ?? RECEPTIONIST_PRESETS[0]!;
 }
 
@@ -354,8 +361,10 @@ export interface ReceptionKioskState {
   farewell: boolean;
   /** 声で受付ができるか。できなければ、その理由（QR とタッチの呼び出しだけで受ける） */
   voice: { available: true } | { available: false; reason: string };
-  /** 受付係の人物（{@link RECEPTIONIST_PRESETS} の ID） */
+  /** 受付係の人物（{@link RECEPTIONIST_PRESETS} か {@link RECEPTIONIST_IMAGE} の ID） */
   persona: string;
+  /** 会社の絵が受付係なら、絵を替えると変わる印（`GET /v1/reception-kiosk/persona-image` で読む）。ほかの人物なら null */
+  image: string | null;
   /** 会社の見た目の色（服と背景に使う。会社の見た目が無ければ null。第46章） */
   colors: { primary: string; onPrimary: string; background: string; surface: string; text: string } | null;
 }

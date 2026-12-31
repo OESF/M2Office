@@ -1,6 +1,6 @@
 /**
  * @file 管理者ページ「接続」。Gemini（自社の鍵・モデル・接続の確認）と Google Workspace（会社の OAuth クライアントの登録、
- * 利用者ごとの接続状況、業務が求める権限）。会社の外のサービス（WordPress・LINE・窓口のメール）は `ServiceConnections.tsx`。
+ * 利用者ごとの接続状況、業務が求める権限）。会社の外のサービス（WordPress・LINE・窓口のメール・Slack への知らせ）は `ServiceConnections.tsx`。
  *
  * AI Radio の「システム接続設定」の作り（伏せ字の入力欄、実際に許可された範囲の表示、サインインのボタン）を引き継ぐ。
  * 秘密の値は画面に出さない。登録済みかどうかと日時だけを示し、上書きと削除だけができる。
@@ -72,7 +72,7 @@ export function Connections({ page }: { page: string }) {
       {page === 'google' && <HealthCard group="google" />}
       {page === 'gemini' && <HealthCard group="ai" />}
       {page === 'retention' && <RetentionCard />}
-      {/* 会社の外のサービス（WordPress・LINE・窓口のメール。第6.6.2.1節） */}
+      {/* 会社の外のサービス（WordPress・LINE・窓口のメール・Slack への知らせ。第6.6.2.1節） */}
       {isServiceConnectionPage(page) && <ServiceConnection page={page} />}
     </>
   );
@@ -702,6 +702,7 @@ const TITLES: Record<string, string> = {
   wordpress: '更新サイト',
   line: 'LINE 公式アカウント',
   mailbox: '窓口のメール',
+  slack: 'Slack への知らせ',
   mcp: '外部のサービス（MCP）',
 };
 
@@ -719,4 +720,5 @@ const CONNECTION_HELP: Record<string, PageHelp> = {
   wordpress: { article: 'admin-connectors', text: 'コラム・お知らせ・サイトの更新が使う会社のサイトです。WordPress は REST API とアプリケーションパスワード（WordPress の「ユーザー → プロフィール」で作ります）でつなぎます。サイトの運営会社が出す MCP でつなぐサイトは「外部のサービス（MCP）」で登録すると、ここにも並びます。' },
   line: { article: 'admin-connectors', text: '問い合わせ・お知らせの配信・会員証に使う LINE 公式アカウントです。接続したときに出る受け口の URL を、LINE の管理画面の Webhook に入れます。' },
   mailbox: { article: 'admin-connectors', text: '問い合わせを受け、まとめてのメールを送る、窓口の Google のアカウント（info@ など）です。' },
+  slack: { article: 'admin-connectors', text: '受付の知らせを、相手の Slack の個別メッセージにも届けます。会社の Slack に作ったアプリの鍵（Bot User OAuth Token）を入れます。作り方は、ヘルプの「Slack への知らせ」にあります。' },
 };

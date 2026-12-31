@@ -37,7 +37,7 @@ src/knowledge/   組織知識の節への分割（章・条・見出し）と、
 src/extensions/  拡張機能の読み込みと検証、.m2ext の作成と展開、コネクタの宣言、会社ごとの見え方、要るもの（業務と接続。requires.ts）、時刻の入口（triggers.ts・trigger-sync.ts）、メールの窓口の入口（mail-entrance.ts。社内の人と、社外の人を受ける窓口。確かめが通らない社内の人のメールの記録と知らせ）、Chat の窓口の入口（chat-entrance.ts。スペースへの結びつけと、結びつけたスペースの頼みで業務を始める）、Web のフォームの入口（form-entrance.ts・form-page.ts。承認して公開するフォーム・ロボットよけ・問い合わせの記録と業務への受け渡し）、外からの呼び出しの入口（call-entrance.ts。入口ごとの URL・二重の呼び出しを除く・入れた人の権限で業務を始める）、会社ごとの設定（settings.ts。settings.json の項目の確かめ・値の確かめと引き当て・必須が空なら動かさない・業務に渡す文）、コミュニティの配布元（community.ts。目録の確かめ・決めたコミットのフォルダを読む・下げたものを切る）、開発キットの部品（devkit.ts。書き始めのファイル・試す相手が手元か・評価のケースの並べ方・答えの文の取り出し）
 src/counterparts/ 知っている相手（仕様書 第53.5節）。名刺・販売の書類・返事をした問い合わせ・契約から集め（sources.ts）、秘書で直す道具（counterparts.list・counterparts.correct）
 src/scheduler/   定時実行の規則と起動役、画面と秘書で共通の操作の決まり（登録できる業務・必須の入力・再開・今すぐ実行）、次の回に動かない理由の判定（blocker.ts。起動役と管理者の一覧が共有）
-src/notify/      通知の転送（Chat）の送信口と、届ける見回り役、秘書への頼みで届け方を変える読み取り（preferences.ts）
+src/notify/      通知の転送（Chat と、受付の知らせの Slack）の送信口と、届ける見回り役、秘書への頼みで届け方を変える読み取り（preferences.ts）
 src/net/         外へ送る前の宛先の確かめ（outbound.ts。管理者が登録した MCP・その認可の口・WordPress の URL で、社内のアドレスへ送らせない。仕様書 第16.9節）
 src/health/      接続先の健全性（呼び出しの成否と時間だけを 1 分単位で貯める受け口・置き場・状態の決め方・推論の包み。第6.7.6節、移行 086）
 src/google/usage.ts  Google Workspace の API を呼んだ回数を、会社ごと・製品ごと・日ごとに数える受け口と置き場（第14.3.5.5節、移行 222）
@@ -622,6 +622,7 @@ AG-02 議事録の作成・共有は、承認②のあとに `knowledge.register
 
 - 本物の送信口は `google-chat.ts` の `GoogleChatAppSender`（会社の Chat アプリのサービスアカウントの鍵でアプリとして、本人との個別メッセージに送る。場所が無くなったら探し直す）。本人との場所の用意は `ensureChatDm`（既存を探す → 本人の許可で作る）。会社ごとに見本と本物を振り分けるのは `RoutingNotificationSender`（仕様書 第6.5.5.2.1節、ADR-0102）
 
+- 受付の知らせ（種類 `reception`）は、会社が Slack をつないでいれば `slack.ts` の `SlackReceptionNotifier` からも本人への個別メッセージに送ります（仕様書 第56.31.1節）。Chat とは別々に送り、届かなかった方だけを 10 分の間試し直します。鍵が使えなくなったら、わけを残して管理者に 1 度知らせます。本文の `&` `<` `>` は `slackEscape` で必ず変えます（来訪者の名乗りを、全員への呼び出しやリンクとして働かせないため）
 - 秘書の先回り（`secretary/proactive.ts` の `ProactiveWatcher`）は、ワーカーから 10 分ごとに呼び、会議の 20〜60 分前に会議の準備を、17 時以降に翌日の移動の調べものを起こします。「あとで〇〇する」を ToDo に入れるのは `Secretary` の中です（仕様書 第10.12節）
 - 朝のブリーフ（`agents/morning-brief.ts`）は通知を作らず、秘書の答えとして届けます（仕様書 第9.5.5.1節）。本人の自宅・勤務地はツール `profile.read`（`tools/profile.ts`）で読みます
 - 通知を作るのは実行エンジン（承認依頼・完了・失敗）と `notification.send`（週次ブリーフ）です。本人が受け取らないと決めた種類は作りません

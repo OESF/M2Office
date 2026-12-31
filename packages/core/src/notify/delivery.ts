@@ -7,6 +7,7 @@
  * ただし秘書のメモの知らせ（`memo`）は、本人が自分で決めた時刻の知らせなので、控える時にも送る（第10.17.3節、Q-401）。
  * メモの催促（期限の前・期限）は、控える時には作られないため、ここで分けなくてよい。
  * 1 つの通知につき送るのは 1 回だけで、送り終えた時刻を通知に記録する。
+ * 受付の知らせだけは、会社がつないでいれば Slack の本人への個別メッセージにも送る（第56.31.1節）。
  */
 
 import { randomUUID } from 'node:crypto';
@@ -14,6 +15,7 @@ import { notificationPath, type Notification, type Tenant, type UserSettings } f
 import type { Repository } from '../repository/types.js';
 import { silentLogger, type Logger } from '../log/logger.js';
 import type { NotificationChannel, NotificationSender } from './sender.js';
+import { SlackUnavailableError, type SlackReceptionNotifier } from './slack.js';
 
 /** 1 回の見回りで 1 社あたり扱う通知の数。 */
 const SWEEP_LIMIT = 50;
@@ -119,6 +121,8 @@ export function channelsOf(settings: UserSettings): NotificationChannel[] {
 export interface NotificationDeliveryDeps {
   repo: Repository;
   sender: NotificationSender;
+  /** 会社の Slack（受付の知らせだけに使う。第56.31.1節）。無ければ Slack には送らない。 */
+  slack?: Pick<SlackReceptionNotifier, 'send'>;
   /** 会社の画面の入口（例: `https://a.m2office.net`）。お知らせごとの画面の道を後ろに足す（仕様書 第6.1.6節）。 */
   linkFor(tenant: Tenant): string;
   /** その日（`YYYY-MM-DD`）が会社の営業日か（第6.6.1節）。休みの日に送らない決まりに使う。無ければ休みの日は見ない。 */
@@ -134,6 +138,8 @@ export interface NotificationDeliveryDeps {
  */
 export class NotificationDelivery {
   private readonly log: Logger;
+  /** 受付の知らせのうち、片方の道だけ済んだもの（もう片方を試し直すとき、済んだ道に送り直さない）。知らせが済めば消す。 */
+  private readonly half = new Map<string, Map<NotificationChannel, string>>();
 
   constructor(private readonly deps: NotificationDeliveryDeps) {
     this.log = deps.logger ?? silentLogger;
@@ -201,30 +207,56 @@ export class NotificationDelivery {
   }
 
   /**
-   * 受付の知らせを 1 件、Chat に送る（第56.9節）。送れなければ、10 分は次の見回りでもう一度試す（本人が Chat を入れていなければ 1 回だけ）。
+   * 受付の知らせを 1 件、Chat と Slack に送る（第56.9節・第56.31.1節）。どちらか一方の失敗で、もう一方を止めない。
+   *
+   * @remarks 送れなかった道だけを、10 分は次の見回りで試し直す。本人が Chat を入れていないときの Chat と、
+   * Slack の鍵が使えない・本人が Slack に居ないときは、試し直しても変わらないので 1 回だけにする
    */
   private async deliverUrgent(tenant: Tenant, user: { id: string; email: string }, n: Notification, now: Date, chatOn: boolean): Promise<{ sent: number; held: number }> {
-    const { repo } = this.deps;
+    const { repo, sender, slack } = this.deps;
     const at = now.toISOString();
     const envelope = {
       tenantId: tenant.id, userId: user.id, email: user.email, kindLabel: NOTIFICATION_KIND_LABELS[n.kind] ?? 'お知らせ', title: n.title,
       link: `${this.deps.linkFor(tenant).replace(/\/+$/, '')}${notificationPath(n)}`,
     };
-    try {
-      await this.deps.sender.chat(envelope);
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
-      // 来訪者を待たせる知らせは、遅れて届いても役に立たない。長く試し直さない
-      const giveUp = !chatOn || Date.parse(n.createdAt) + URGENT_GIVE_UP_MINUTES * 60_000 <= now.getTime();
-      if (chatOn) this.log.warn('受付の知らせを Chat に送れませんでした', { tenantId: tenant.id, userId: user.id, err });
-      await repo.markNotificationDelivered(tenant.id, n.id, giveUp ? at : null, `送れませんでした: ${reason}`);
-      return { sent: 0, held: giveUp ? 0 : 1 };
+    /** 済んだ道と、その結果（送れたら `sent`、送れないと決まったらわけ） */
+    const done = this.half.get(n.id) ?? new Map<NotificationChannel, string>();
+    const waiting: string[] = [];
+    // 来訪者を待たせる知らせは、遅れて届いても役に立たない。長く試し直さない
+    const late = Date.parse(n.createdAt) + URGENT_GIVE_UP_MINUTES * 60_000 <= now.getTime();
+    const attempt = async (channel: NotificationChannel, send: () => Promise<string>, canRetry: (err: unknown) => boolean) => {
+      if (done.has(channel)) return;
+      try {
+        done.set(channel, await send());
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        const retry = canRetry(err);
+        if (retry || channel === 'slack') this.log.warn(`受付の知らせを ${channel === 'chat' ? 'Chat' : 'Slack'} に送れませんでした`, { tenantId: tenant.id, userId: user.id, err });
+        if (retry && !late) waiting.push(reason); else done.set(channel, reason);
+      }
+    };
+    await Promise.all([
+      attempt('chat', async () => { await sender.chat(envelope); return SENT; }, () => chatOn),
+      slack ? attempt('slack', async () => {
+        const r = await slack.send(envelope);
+        return r === 'sent' ? SENT : r === 'nobody' ? 'Slack に本人が見つかりません' : '';
+      }, (err) => !(err instanceof SlackUnavailableError) || err.kind === 'retry') : undefined,
+    ]);
+    const channels = [...done].filter(([, r]) => r === SENT).map(([c]) => c);
+    const failed = [...[...done.values()].filter((r) => r && r !== SENT), ...waiting];
+    const note = [channels.join('・'), failed.length ? `送れませんでした: ${failed.join('、')}` : ''].filter(Boolean).join('。');
+    if (waiting.length) {
+      this.half.set(n.id, done);
+      await repo.markNotificationDelivered(tenant.id, n.id, null, note);
+      return { sent: 0, held: 1 };
     }
-    await repo.markNotificationDelivered(tenant.id, n.id, at, 'chat');
+    this.half.delete(n.id);
+    await repo.markNotificationDelivered(tenant.id, n.id, at, note);
+    if (channels.length === 0) return { sent: 0, held: 0 };
     await repo.appendAudit({
       id: randomUUID(), tenantId: tenant.id, actorType: 'system', actorId: 'notifier',
       action: 'notification.deliver', targetType: 'notification', targetId: n.id,
-      detail: { channels: ['chat'], kind: n.kind, source: this.deps.sender.sourceFor?.(tenant.id) ?? this.deps.sender.source }, occurredAt: at,
+      detail: { channels, kind: n.kind, source: sender.sourceFor?.(tenant.id) ?? sender.source }, occurredAt: at,
     });
     return { sent: 1, held: 0 };
   }
@@ -306,6 +338,9 @@ export const QUIET_EXEMPT_KIND = 'memo';
 
 /** 控える時にも、本人が Chat を入れていなくても、まとめずにすぐ Chat に送る種類（受付の知らせ。第56.9節）。 */
 export const URGENT_KIND = 'reception';
+
+/** 受付の知らせを、その道で送れたしるし。 */
+const SENT = 'sent';
 
 /** 受付の知らせを送り直すのをあきらめるまで（分）。 */
 const URGENT_GIVE_UP_MINUTES = 10;

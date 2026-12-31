@@ -106,4 +106,7 @@ test('受付係の人物: 既定は 3D の人物。知らない ID（なくし�
   assert.equal(receptionistOf('illust-a').id, RECEPTIONIST_PRESETS[0]!.id);
   assert.equal(receptionistOf('photo2').id, 'photo2');
   assert.equal(receptionistOf(RECEPTIONIST_FALLBACK).kind, 'photo');
+  // 会社の絵（第56.31.2節）は、用意した人物の並びには入れない
+  assert.equal(receptionistOf('image').kind, 'still');
+  assert.ok(!RECEPTIONIST_PRESETS.some((p) => p.id === 'image'));
 });

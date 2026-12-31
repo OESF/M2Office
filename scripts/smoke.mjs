@@ -10676,5 +10676,46 @@ else {
   }
 }
 
+console.log('\n■ 157. 受付の Slack への知らせと、会社が用意した受付係の絵（鍵の形・管理者だけ・権利の印・会社の境界。第56.31節）');
+{
+  const slack = (method, body, who = 'admin', tenant = 'a') => call(tenant, '/v1/admin/connections/slack', { method, ...(body ? { body: JSON.stringify(body) } : {}) }, who);
+  const token = ['xoxb', '0000000000', 'smoke'].join('-');  // 本物の鍵の見張り（publish:check）に掛からないよう、分けて書く
+  const image = (method, q = '', bytes = null, who = 'admin') => fetch(`${API}/v1/reception/image${q}`, { method, headers: { 'x-tenant': 'a', 'x-user': `${who}@alpha.example.jp`, 'content-type': 'application/octet-stream' }, ...(bytes ? { body: bytes } : {}) });
+  const reception = async () => (await call('a', '/v1/reception')).body.settings;
+  const before = await call('a', '/v1/admin/extensions');
+  const wasOn = (before.body.items ?? []).find((x) => x.id === 'reception')?.enabled ?? false;
+  try {
+    const bad = await slack('PUT', { token: token.replace('xoxb', 'xoxp') });
+    const byMember = await slack('PUT', { token }, 'member');
+    const on = await slack('PUT', { token });
+    const test = await call('a', '/v1/admin/connections/slack/test', { method: 'POST', body: '{}' });
+    const seen = await slack('GET');
+    const other = await slack('GET', null, 'admin', 'b');
+    const listed = (await call('a', '/v1/admin/connections/recipients')).body.items?.find((x) => x.id === 'slack');
+    bad.status === 400 && byMember.status === 403 && on.status === 200 && test.status === 200 && seen.body.connected === true && !JSON.stringify([on.body, seen.body]).includes('xoxb') && other.body.connected === false && listed?.active === true
+      ? ok('Slack の鍵は管理者だけが預けられ、鍵を返さず、ほかの会社には見えず、データの渡し先に並ぶ') : ng('Slack のつなぎが違う', JSON.stringify({ bad, byMember: byMember.status, on, test, seen, other, listed }).slice(0, 1200));
+
+    await call('a', '/v1/admin/extensions/reception/enabled', { method: 'PUT', body: JSON.stringify({ enabled: true }) });
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+    const noMark = await image('PUT', '', png);
+    const notImage = await image('PUT', '?confirmed=1', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'));
+    const memberPut = await image('PUT', '?confirmed=1', png, 'member');
+    const put = await image('PUT', '?confirmed=1', png);
+    const set = await reception();
+    const got = await image('GET');
+    noMark.status === 400 && notImage.status === 415 && memberPut.status === 403 && put.status === 200 && set?.persona === 'image' && set.imageFileId && got.headers.get('content-type') === 'image/png'
+      ? ok('受付係の絵は、権利の印を付けた PNG か JPEG だけを受付の担当が登録でき、すぐ受付係になる') : ng('受付係の絵の登録が違う', JSON.stringify({ s: [noMark.status, notImage.status, memberPut.status, put.status, got.status], set }));
+    const del = await image('DELETE');
+    const after = await reception();
+    del.status === 200 && after?.persona === 'vrm1' && after.imageFileId === null && (await image('GET')).status === 404 ? ok('絵を削除すると、用意した人物に戻る') : ng('絵の削除が違う', JSON.stringify({ s: del.status, after }));
+  } catch (err) {
+    ng('受付の Slack と絵の確認が途中で止まった', String(err));
+  } finally {
+    await slack('DELETE');
+    await call('a', '/v1/admin/extensions/reception/enabled', { method: 'PUT', body: JSON.stringify({ enabled: wasOn }) });
+  }
+  (await slack('GET')).body.connected === false ? ok('切断すると、鍵が残らない') : ng('切断しても鍵が残る');
+}
+
 console.log('');
 console.log(process.exitCode ? '\x1b[31m一部の確認に失敗しました\x1b[0m' : '\x1b[32mすべての確認を通過しました\x1b[0m');

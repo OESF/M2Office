@@ -13,7 +13,7 @@
 alter table tenant_credentials drop constraint if exists tenant_credentials_kind_check;
 alter table tenant_credentials add constraint tenant_credentials_kind_check
   check (kind in ('gemini', 'google_oauth', 'wordpress', 'inquiry_mailbox', 'line', 'places', 'web_review', 'google_chat_app', 'google_login_audit',
-                  'google_oauth_agent', 'inquiry_mailbox_agent'));
+                  'google_oauth_agent', 'inquiry_mailbox_agent')) not valid;  -- 後で足した種類の行があっても止まらないよう、ここでは確かめない（最後の形は移行 307）
 
 create table if not exists google_agent_links (
   tenant_id    text primary key references tenants(id) on delete cascade,

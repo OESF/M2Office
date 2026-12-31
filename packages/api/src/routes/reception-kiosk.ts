@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import QRCode from 'qrcode';
 import { AiLimitError, AiNotConfiguredError, AiPolicyBlockedError, type KioskDevice } from '@m2office/core';
-import { receptionistOf, type ReceptionKioskState } from '@m2office/shared';
+import { RECEPTIONIST_IMAGE, RECEPTIONIST_PRESETS, receptionistOf, type ReceptionKioskState } from '@m2office/shared';
 import type { AppDeps } from '../context.js';
 import type { AppEnv } from '../middleware/tenant.js';
 import { tenantOrigin } from '../tenant-origin.js';
@@ -56,12 +56,39 @@ export async function kioskColors(deps: AppDeps, tenantId: string): Promise<Rece
 /**
  * 端末に出す会社のロゴ（会社情報のロゴ。画面の左上と同じ PNG・JPEG だけ。第56.10節）。無ければ null。
  */
-export async function kioskLogo(deps: AppDeps, tenantId: string): Promise<{ fileId: string; type: 'image/png' | 'image/jpeg' } | null> {
-  const id = (await deps.repo.getTenantSettings(tenantId)).company.logoFileId;
+export async function kioskLogo(deps: AppDeps, tenantId: string): Promise<KioskImage | null> {
+  return imageFile(deps, tenantId, (await deps.repo.getTenantSettings(tenantId)).company.logoFileId);
+}
+
+/** 会社が用意した受付係の絵（第56.31.2節）。登録していなければ null。 */
+export async function receptionImage(deps: AppDeps, tenantId: string): Promise<KioskImage | null> {
+  return imageFile(deps, tenantId, (await deps.repo.getTenantSettings(tenantId)).reception.imageFileId ?? null);
+}
+
+/** 端末に出す画像のファイル。 */
+export interface KioskImage {
+  fileId: string;
+  type: 'image/png' | 'image/jpeg';
+}
+
+/** 会社の設定にあるファイルが、出してよい画像（PNG・JPEG）ならそれを返す。 */
+async function imageFile(deps: AppDeps, tenantId: string, id: string | null): Promise<KioskImage | null> {
   const meta = id ? await deps.repo.getFile(tenantId, id).catch(() => null) : null;
   if (!id || !meta || (meta.kind !== 'png' && meta.kind !== 'jpeg')) return null;
   return { fileId: id, type: meta.kind === 'png' ? 'image/png' : 'image/jpeg' };
 }
+
+/** 画像を返す（無ければ 404）。画面の権限で中身を働かせず、写しは本人の端末にだけ残す。 */
+export async function sendImage(deps: AppDeps, tenantId: string, image: KioskImage | null, missing: string): Promise<Response> {
+  const bytes = image ? await deps.files.get(tenantId, image.fileId) : null;
+  if (!image || !bytes) return Response.json({ error: missing }, { status: 404 });
+  return new Response(Buffer.from(bytes), {
+    headers: { 'content-type': image.type, 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox", 'cache-control': 'private, max-age=86400' },
+  });
+}
+
+/** 画像を替えると変わる印（ファイルの ID は端末に渡さない）。 */
+const markOf = (kind: string, image: KioskImage | null) => (image ? createHash('sha256').update(`${kind}\u0000${image.fileId}`).digest('base64url').slice(0, 16) : null);
 
 /**
  * 受付の端末の API（`/v1/reception-kiosk`）。
@@ -117,18 +144,21 @@ export function receptionKioskRoute(deps: AppDeps) {
   app.get('/state', async (c) => {
     const tenant = c.get('tenant');
     const settings = await deps.repo.getTenantSettings(tenant.id);
+    // 会社の絵を選んでいて、絵が読めるときだけ絵にする（消えていれば既定の人物）
+    const image = settings.reception.persona === RECEPTIONIST_IMAGE.id ? await receptionImage(deps, tenant.id) : null;
     const state: ReceptionKioskState = {
       deviceName: c.get('device').name,
       role: await devices.effectiveRole(tenant.id, c.get('device')),
       // 受付は会社の顔なので、正式名称を先に出す（第56.10節）
       companyName: settings.company.legalName || settings.company.shortName || tenant.name,
-      logo: await kioskLogo(deps, tenant.id).then((l) => (l ? createHash('sha256').update(`kiosk-logo\u0000${l.fileId}`).digest('base64url').slice(0, 16) : null)),
+      logo: markOf('kiosk-logo', await kioskLogo(deps, tenant.id)),
       fallback: settings.reception.guidance.fallback,
       extension: settings.reception.guidance.extension,
       language: settings.reception.language,
       farewell: settings.reception.farewell,
       voice: await kioskVoice(deps, tenant.id),
-      persona: receptionistOf(settings.reception.persona).id,
+      persona: settings.reception.persona === RECEPTIONIST_IMAGE.id && !image ? RECEPTIONIST_PRESETS[0]!.id : receptionistOf(settings.reception.persona).id,
+      image: markOf('kiosk-persona', image),
       colors: await kioskColors(deps, tenant.id),
     };
     // 出退勤に使う端末は 1 分ごとに読みに来る。その日の一声が無ければ裏で作り始める（第56.28節）
@@ -139,12 +169,13 @@ export function receptionKioskRoute(deps: AppDeps) {
   /** 会社のロゴ（端末の画面の上に出す。無ければ 404。第56.10節）。 */
   app.get('/logo', async (c) => {
     const tenantId = c.get('tenant').id;
-    const logo = await kioskLogo(deps, tenantId);
-    const bytes = logo ? await deps.files.get(tenantId, logo.fileId) : null;
-    if (!logo || !bytes) return c.json({ error: 'ロゴはありません' }, 404);
-    return new Response(Buffer.from(bytes), {
-      headers: { 'content-type': logo.type, 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox", 'cache-control': 'private, max-age=86400' },
-    });
+    return sendImage(deps, tenantId, await kioskLogo(deps, tenantId), 'ロゴはありません');
+  });
+
+  /** 会社が用意した受付係の絵（無ければ 404。第56.31.2節）。 */
+  app.get('/persona-image', async (c) => {
+    const tenantId = c.get('tenant').id;
+    return sendImage(deps, tenantId, await receptionImage(deps, tenantId), '絵はありません');
   });
 
   /** 生きている知らせ（1 分ごと。本文は省ける: 3D を描けず、写真の人物に切り替えているわけ `drawing`。第56.26節）。 */

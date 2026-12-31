@@ -1,9 +1,10 @@
 /**
- * @file 受付係の見た目（仕様書 第56.10節・第56.24節・第56.26節）。3D の人物と、写真のような人物。
+ * @file 受付係の見た目（仕様書 第56.10節・第56.24節・第56.26節・第56.31.2節）。3D の人物と、写真のような人物と、会社が用意した絵。
  *
- * - どの人物も実在しない。材料は `/receptionists/<id>/` に置く
+ * - 用意した人物は、どれも実在しない。材料は `/receptionists/<id>/` に置く
  * - 3D の人物は、描く部品（three.js）を後から読み込み、口の形の重みをなめらかに寄せる（`receptionist-vrm.ts`）。描けない端末では写真の人物に切り替える
  * - 写真の人物は、13 枚の JPEG（`RECEPTIONIST_FRAMES`）を重ねて差し替える。絵は 0.07 秒で溶け合わせて替える
+ * - 会社の絵は 1 枚で、口も瞬きも動かさない。話している間は枠に色の輪を出す
  * - 口の動きは、端末で受付係の声の大きさと帯ごとの強さから決める（`receptionist-voice.ts`）
  */
 
@@ -86,6 +87,12 @@ function Photo({ id, analyser }: { id: string; analyser: AnalyserNode | null }) 
   );
 }
 
+/** 会社が用意した絵。口は動かさないので、話していることを枠の色の輪で伝える（第56.31.2節）。 */
+function Still({ src, analyser, onBroken }: { src: string; analyser: AnalyserNode | null; onBroken: () => void }) {
+  const talking = useLipSync(analyser) !== 'closed';
+  return <div className={`rk-person is-still${talking ? ' is-talking' : ''}`}><img src={src} alt="受付係" onError={onBroken} /></div>;
+}
+
 /**
  * 3D の人物。モデルを読み終えるまでは、同じ構図の静止画を出しておく。
  *
@@ -125,13 +132,15 @@ function Vrm({ id, analyser, active, onIssue }: { id: string; analyser: Analyser
 /**
  * 受付係（瞬き・口の形。3D の人物は呼吸とお辞儀も）。
  *
- * @param persona 人物（`RECEPTIONIST_PRESETS` の ID。知らない ID は既定の人物）
+ * @param persona 人物（`RECEPTIONIST_PRESETS` か `RECEPTIONIST_IMAGE` の ID。知らない ID は既定の人物）
+ * @param image 会社の絵の URL（会社の絵のときだけ）。読んでいる間は `undefined`、読めなければ `null`（写真の人物を出す）
  * @param analyser 受付係の声の分析の口（話していなければ null）
  * @param active お客様に応じている間
  * @param onIssue 3D を描けず、写真の人物に切り替えたとき。描けたら `null`
  */
-export function Receptionist({ persona, analyser, active = false, onIssue }: { persona: string; analyser: AnalyserNode | null; active?: boolean; onIssue?: (issue: ReceptionDrawingIssue | null) => void }) {
+export function Receptionist({ persona, image, analyser, active = false, onIssue }: { persona: string; image?: string | null | undefined; analyser: AnalyserNode | null; active?: boolean; onIssue?: (issue: ReceptionDrawingIssue | null) => void }) {
   const p = receptionistOf(persona);
+  const [broken, setBroken] = useState<string | null>(null);
   const [failed, setFailed] = useState<{ id: string; issue: ReceptionDrawingIssue } | null>(null);
   useEffect(() => {
     if (!failed) return;
@@ -141,12 +150,18 @@ export function Receptionist({ persona, analyser, active = false, onIssue }: { p
   if (p.kind === 'vrm' && failed?.id !== p.id) {
     return <div className="rk-person is-3d"><Vrm id={p.id} analyser={analyser} active={active} onIssue={(x) => { if (x) setFailed({ id: p.id, issue: x }); onIssue?.(x); }} /></div>;
   }
-  return <div className="rk-person"><Photo id={p.kind === 'vrm' ? RECEPTIONIST_FALLBACK : p.id} analyser={analyser} /></div>;
+  if (p.kind === 'still') {
+    // 読み終えるまでは枠だけを出す（別の人物を一瞬見せない）
+    if (image === undefined) return <div className="rk-person is-still" />;
+    if (image && broken !== image) return <Still src={image} analyser={analyser} onBroken={() => setBroken(image)} />;
+  }
+  return <div className="rk-person"><Photo id={p.kind === 'photo' ? p.id : RECEPTIONIST_FALLBACK} analyser={analyser} /></div>;
 }
 
-/** 設定の画面の見本（口は閉じ、写真の人物は瞬きだけ。3D の人物は、重いモデルを読まずに静止画を出す）。 */
-export function ReceptionistSample({ persona }: { persona: string }) {
+/** 設定の画面の見本（口は閉じ、写真の人物は瞬きだけ。3D の人物は、重いモデルを読まずに静止画を出す）。会社の絵は `image` の URL を出す。 */
+export function ReceptionistSample({ persona, image }: { persona: string; image?: string }) {
   const p = receptionistOf(persona);
+  if (image) return <div className="rk-person is-small is-still"><img src={image} alt="" /></div>;
   return (
     <div className="rk-person is-small">
       {p.kind === 'vrm' ? <div className="rk-person-3d"><img src={`/receptionists/${p.id}/poster.jpg`} alt="" /></div> : <Photo id={p.id} analyser={null} />}
